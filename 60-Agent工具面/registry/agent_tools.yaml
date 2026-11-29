@@ -1,0 +1,49 @@
+# 60-Agent工具面 · 能力路由注册表
+
+# 指针层：只登记「工具卡 + 调用入口 + 契约」，不复制实现。
+# 归属各域见 owner；本域不持有 JEV / Wiki / 技能的实体实现。
+
+version: 1
+updated: "2026-11-29"
+domain: 60-Agent工具面
+layer: cross
+primary_chain: cross
+
+tools:
+  - id: JEV_GATE
+    kind: decision_gate
+    label: 能力决策门禁（L1 优先）
+    owner: 34-前端应用训练系统
+    entry: 34-前端应用训练系统/core/jev_gate.py
+    related:
+      - 34-前端应用训练系统/core/sufficiency.py
+      - 34-前端应用训练系统/core/c_drive_v3_router.py
+    contract: 即便 L2 开启，L1 可解的问题先过门禁走 L1；L1 不可解才交 L2
+  - id: LLM_WIKI
+    kind: knowledge_tool
+    label: LLM Wiki（快速调用系统知识/能力）
+    owner: 2-KNOWLEDGE
+    entry: 2-KNOWLEDGE/9-RAG-INFRA/evolution/wiki_compiler.py
+    related:
+      - 2-KNOWLEDGE/wiki
+      - 1-ARCHITECTURE/dream-harness-bridge/packages/cordis-plugin-knowledge-wiki
+    contract: 工具卡；wiki 本体在 2-KNOWLEDGE，本域只索引调用入口
+
+skills:
+  - id: superpowers
+    label: 专用 superpower skills
+    paths:
+      - docs/superpowers
+      - 4-MEMORY/0-元记忆/superpowers/skills
+      - 1-ARCHITECTURE/skills
+  - id: research
+    label: 调研 skills
+    paths:
+      - .trae/skills
+      - 1-ARCHITECTURE/skills/dream-research-workflow
+
+boundaries:
+  - 不接管 MCP 生命周期（47-MCP管理系统）
+  - 不加载插件（53-DSH插件模块）
+  - 不存提示词正文（57-Agent提示词工程）
+  - 不复制组件/技能实现（59-通用组件管理）

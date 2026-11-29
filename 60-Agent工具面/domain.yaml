@@ -1,0 +1,37 @@
+# 60-Agent工具面 · 域声明（domain manifest）
+# 定位：面向 Agent（L2）的统一工具面 / 能力路由指针层。只做注册、发现与门禁编排，
+# 不持有实现：JEV 决策门禁引用 34，LLM Wiki 工具卡引用 2-KNOWLEDGE，
+# superpower/调研 skills 建指针索引。横切于 L1↔L2 边界，服务所有链。
+domain_id: 60-Agent工具面
+name: Agent 工具面 · 能力路由注册表
+layer: cross
+primary_chain: cross
+secondary_chains: [product, training, trade]
+owner: architecture
+maturity: skeleton
+positioning: >
+  统一登记 Agent 可调用的关键工具（决策门禁 / 知识工具 / 技能索引），
+  为 L2 提供"顺手找到工具、快速调用与推理"的单一入口；实现归属各域，本域只存指针。
+entrypoints:
+  registry: registry/agent_tools.yaml
+  gate: gate.py
+contracts:
+  - id: JEV_GATE
+    owner: 34-前端应用训练系统
+    entry: 34-前端应用训练系统/core/jev_gate.py
+    related:
+      - 34-前端应用训练系统/core/sufficiency.py
+      - 34-前端应用训练系统/core/c_drive_v3_router.py
+    rule: 即便 L2 开启，L1 可解的问题也必须先过决策门禁走 L1
+  - id: LLM_WIKI
+    owner: 2-KNOWLEDGE
+    entry: 2-KNOWLEDGE/9-RAG-INFRA/evolution/wiki_compiler.py
+    rule: 只登记工具卡与调用入口，wiki 本体与生成在 2-KNOWLEDGE
+skills:
+  superpowers: [docs/superpowers, 4-MEMORY/0-元记忆/superpowers/skills, 1-ARCHITECTURE/skills]
+  research: [.trae/skills, 1-ARCHITECTURE/skills/dream-research-workflow]
+boundaries:
+  - 不接管 MCP 生命周期（47-MCP管理系统）
+  - 不加载插件（53-DSH插件模块）
+  - 不存提示词正文（57-Agent提示词工程）
+  - 不复制组件/技能实现（59-通用组件管理）

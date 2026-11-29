@@ -52,6 +52,7 @@
 | ★ **三大业务闭环链 评审** | [1-ARCHITECTURE/REVIEW-20261113-THREE-BUSINESS-CLOSED-LOOPS.md](../1-ARCHITECTURE/REVIEW-20261113-THREE-BUSINESS-CLOSED-LOOPS.md) **v1.0** | 条件通过；4 项 P0 阻断、10 项 P1、4 项 P2；DEC-BCL-01—05 裁决建议（3 接受 / 2 有条件接受） | 🔍 需复评 |
 | ★ **三大业务闭环链 施工计划** | [1-ARCHITECTURE/PLAN-20261113-THREE-BUSINESS-CLOSED-LOOPS.md](../1-ARCHITECTURE/PLAN-20261113-THREE-BUSINESS-CLOSED-LOOPS.md) **v0.4.0** | Phase 0—6、16 个任务卡、5 个放行检查点、8 项风险；Phase 0 完成，Phase 1 契约已打通（B+C），G-BCL-1 仍 FAIL（执行层停在 X0 无成交） | 🟡 施工中 |
 | **3+3 架构模块映射** | [1-ARCHITECTURE/3+3架构模块映射.md](../1-ARCHITECTURE/3+3架构模块映射.md) **v1.1** | L0/L1/L2 × 三大能力链模块归属，并链接三大业务闭环链编排 SPEC | 🟡 持续维护 |
+| **Rust 热点评估与试点 SPEC** | [1-ARCHITECTURE/v2/SPEC-20261129-RUST-热点评估与试点-v0.1.md](../1-ARCHITECTURE/v2/SPEC-20261129-RUST-热点评估与试点-v0.1.md) **v0.1** | Python 大脑 + Rust 肌肉 + 语言无关契约；首个试点=54 MERS 统计核(PyO3)；含实测基线(N=100k：rolling_volatility 184.8ms)、候选热点 P0/P1/P2、前置条件(G-LANG/Arrow IPC)、迁移纪律；规划已确认未改生产码 | 🟡 规划（试点 S2） |
 | （历史归档）旧模块化架构 | [1-ARCHITECTURE/WORKBUDDY_OS_MODULAR_ARCHITECTURE.md](../1-ARCHITECTURE/WORKBUDDY_OS_MODULAR_ARCHITECTURE.md) v1.1 | TS 视角早期设计，仅作迁移参考，**所有决策以 v4.2 为准** | 📦 已归档（已加横幅） |
 | （历史归档）旧总览 | [1-ARCHITECTURE/README.md](../1-ARCHITECTURE/README.md) | 描述旧"六大核心系统"，与实际子系统目录 10-16 不匹配 | 📦 已被 v4.2 取代（已加横幅） |
 | 治理章程 | [2-GOVERNANCE/GOVERNANCE_CHARTER.md](../2-GOVERNANCE/GOVERNANCE_CHARTER.md) | 系统根本大法（宪法级） | ✅ |
@@ -186,7 +187,7 @@
 
 | 文档 | 路径 | 版本 |
 |------|------|------|
-| SPEC（交易契约域 SSoT） | [49-交易框架协议/SPEC.md](../49-交易框架协议/SPEC.md) | v0.14.2 |
+| SPEC（交易契约域 SSoT） | [49-交易框架协议/SPEC.md](../49-交易框架协议/SPEC.md) | v0.14.3 |
 | ADR-0001 契约冻结 | [49-交易框架协议/docs/adr/ADR-0001-freeze-trading-contracts-v1.md](../49-交易框架协议/docs/adr/ADR-0001-freeze-trading-contracts-v1.md) | accepted |
 | ADR-0002 双决策链 | [49-交易框架协议/docs/adr/ADR-0002-dual-decision-chain.md](../49-交易框架协议/docs/adr/ADR-0002-dual-decision-chain.md) | accepted |
 | 双决策链终审报告 | [49-交易框架协议/docs/reviews/REVIEW-2026-11-08-dual-chain-final.md](../49-交易框架协议/docs/reviews/REVIEW-2026-11-08-dual-chain-final.md) | 2026-11-08（通过，P1×3 已回填） |
@@ -196,7 +197,7 @@
 
 | 文档 | 路径 | 版本 |
 |------|------|------|
-| SPEC | [50-NN主矛盾评估器/SPEC.md](../50-NN主矛盾评估器/SPEC.md) | v0.2.0（R0 进行中；BTC-USDT-SWAP 灰度 `live:50-bypass`，其余 paper/shadow；live 决策稳定 id） |
+| SPEC | [50-NN主矛盾评估器/SPEC.md](../50-NN主矛盾评估器/SPEC.md) | v0.2.1（2026-11-27 回填：云端每 5 分钟运行、285 测试全绿；70 标的 `live:50-bypass`，BTC/ETH/SOL 归 23-gateway；paper 与 live 双轨记录） |
 | SPEC-M4 | [50-NN主矛盾评估器/SPEC-M4-48信号消费与因子先验接入.md](../50-NN主矛盾评估器/SPEC-M4-48信号消费与因子先验接入.md) | v0.7（40 因子先验 overlay 已上线云端：coef 0.10 / 单笔 ≤100 USDT / attribution 归因） |
 
 ### 52-LobeHub 协议集成
@@ -217,6 +218,7 @@
 | 文档 | 路径 | 版本 |
 |------|------|------|
 | 母 SPEC（L1 能力聚合层） | [54-L1架构能力聚合层/SPEC-54-L1架构能力聚合层.md](../54-L1架构能力聚合层/SPEC-54-L1架构能力聚合层.md) | v1.46（S1–S3 已落地；能力登记表扩至 D-G 组；MERS/Discovery 与二维 T2 待开） |
+| L1 跨域协同聚合 SPEC | [54-L1架构能力聚合层/SPEC-54-L1跨域协同聚合-v0.1.md](../54-L1架构能力聚合层/SPEC-54-L1跨域协同聚合-v0.1.md) | v0.1（三链能力地图对齐看板；V1 跨域检索/V2 联想聚合/G3 工作流 MVP 18 测试全过；附录含关联规则/协同过滤/ANN/LTR 调研） |
 | 统计图表化 SPEC（T1–T4 图 + L1 三层） | [54-L1架构能力聚合层/SPEC-54-统计图表化能力.md](../54-L1架构能力聚合层/SPEC-54-统计图表化能力.md) | v0.22（P0 六项 + L1D-03…09 + L1X-01…04 + DOC-01/02 全部验收；L1S-03…06 四项待办：新闻出口/制品落盘/T4 消费/状态刷新） |
 | 能力卡片全景接入 SPEC（消费侧） | [54-L1架构能力聚合层/SPEC-54-能力卡片全景接入.md](../54-L1架构能力聚合层/SPEC-54-能力卡片全景接入.md) | v1.0（94 项 schema + `op=resolve` 装配器 + R3b 持久化 + R6 60s 缓存/日聚合分档 P95 报表/5 分钟告警 + AC1–AC10 全绿；常驻 resolve worker 热请求 0.05s；AC2 六型取证归档 `acceptance_bundles/20261116_spec54_ac2/`） |
 | 剩余能力放开与产物落盘 SPEC | [54-L1架构能力聚合层/SPEC-54c-剩余能力放开与产物落盘.md](../54-L1架构能力聚合层/SPEC-54c-剩余能力放开与产物落盘.md) | v0.1（E14/G21/G23/A14/A16 全部 `code=ok`；E19 `lights_latest.json`+`lights_daily.jsonl`、K02 `reports/discovery/20261117-0150/` 已落盘；矩阵 ok 82→87；云端双实例取证） |
@@ -263,6 +265,16 @@
 | 业界对标调研 | [57-Agent提示词工程/docs/RESEARCH-20261118-提示词工程业界对标.md](../57-Agent提示词工程/docs/RESEARCH-20261118-提示词工程业界对标.md) | v0.1（Anthropic/OpenAI/Google/LLMOps 四路对标 + 五条收敛铁律 + 冲突项 + 本仓 prompt 版本零命中证据） |
 | 提示词注册表（IF-P-1） | [57-Agent提示词工程/registry/prompt_registry.yaml](../57-Agent提示词工程/registry/prompt_registry.yaml) | schema 1.1（6 处存量资产；根级 persona 统一人格/免责；l2.intent.router 已 gated@0.2.0；晋升留痕见 promotion_log.jsonl） |
 | P1 前置 A/B 多轮回测 | [57-Agent提示词工程/docs/EVAL-20261118-P1-A-B多轮回测.md](../57-Agent提示词工程/docs/EVAL-20261118-P1-A-B多轮回测.md) | v1.0（2 任务类 × 3 轮：准确率无提升；证据声明 0%→100%、C-05 违例 1→0；token +19~35%；结论=P1 按任务类裁剪注入） |
+
+### 60-Agent工具面
+
+| 文档 | 路径 | 版本 |
+|------|------|------|
+| 域 README（定位/边界/迁移） | [60-Agent工具面/README.md](../60-Agent工具面/README.md) | v0.1（cross 指针域：JEV 决策门禁→34、LLM Wiki 工具卡→2-KNOWLEDGE、superpower/调研 skills 索引；不持实现） |
+| 域声明 | [60-Agent工具面/domain.yaml](../60-Agent工具面/domain.yaml) | layer=cross / chain=cross，首个 domain.yaml（域总数 61→62） |
+| Agent 入口 | [60-Agent工具面/AGENTS.md](../60-Agent工具面/AGENTS.md) | 工具面定位与防重叠边界（34/2-KNOWLEDGE/47/53/57/59） |
+| 工具卡注册表 | [60-Agent工具面/registry/agent_tools.yaml](../60-Agent工具面/registry/agent_tools.yaml) | v1（JEV_GATE/LLM_WIKI 工具卡 + superpowers/research skills 索引 + 边界） |
+| 能力决策门禁 | [60-Agent工具面/gate.py](../60-Agent工具面/gate.py) | L1 优先 FAIL-OPEN（l1_first/l2_disabled/l1_insufficient/l1_unknown）；7 测试全过 |
 
 ---
 
@@ -327,7 +339,7 @@
 | RAG检索 | [2-KNOWLEDGE/9-RAG-INFRA/INDEX.md](../2-KNOWLEDGE/9-RAG-INFRA/INDEX.md) v2.0 |
 | 交易知识 | [2-KNOWLEDGE/1-TRADING/经典模式/](../2-KNOWLEDGE/1-TRADING/经典模式/) · [2-KNOWLEDGE/1-TRADING/硬约束总表.md](../2-KNOWLEDGE/1-TRADING/硬约束总表.md) |
 | 自进化 | [23-四层闭环自进化交易架构/docs/TECHNICAL_DESIGN.md](../23-四层闭环自进化交易架构/docs/TECHNICAL_DESIGN.md) v1.13 · [23-四层闭环自进化交易架构/docs/CHANGELOG.md](../23-四层闭环自进化交易架构/docs/CHANGELOG.md) v1.16 |
-| 双决策链 | [49-交易框架协议/SPEC.md](../49-交易框架协议/SPEC.md) v0.14.2 · [50-NN主矛盾评估器/SPEC.md](../50-NN主矛盾评估器/SPEC.md) v0.2.0 · [ADR-0002](../49-交易框架协议/docs/adr/ADR-0002-dual-decision-chain.md) |
+| 双决策链 | [49-交易框架协议/SPEC.md](../49-交易框架协议/SPEC.md) v0.14.3 · [50-NN主矛盾评估器/SPEC.md](../50-NN主矛盾评估器/SPEC.md) v0.2.1 · [ADR-0002](../49-交易框架协议/docs/adr/ADR-0002-dual-decision-chain.md) |
 | 辩论系统 | `.trae/documents/debate-engine-v2-spec.md` v2.0 · `.trae/documents/debate-adjudication-training-spec.md` v1.2 · **jev集成SPEC v1.1**（以上均为本地草稿，`.trae/` 不入库） |
 | Jev 决策模型 | `.trae/documents/debate-jev-integration-spec.md`（本地草稿） v1.1 · `1-ARCHITECTURE/dream-harness-bridge/packages/python-server/{debate_quality_gate,adjudication_validator,jev_score_supplement,jev_preference_judge}.py` |
 | 架构设计 | [ARCHITECTURE_MAP.md](./2-文档地图/ARCHITECTURE_MAP.md) v2.4 · [1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md](../1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md) v4.2 |
