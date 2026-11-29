@@ -331,6 +331,7 @@ python3 scripts/persistence_report.py --symbols BTC --json     # 单资产 JSON 
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v1.7 | 2026-11-29 | 取数入口由 `align.load_price`（硬编码 `{symbol}.close_usd`，仅加密/贵金属直采序列）切换为 `align.load_leader`（按龙头注册表解析 sub_category/metric_name），覆盖全部已绑定龙头含 FRED 代理 value 序列（US100/VIX/CL/DXY 等）；未绑定/未采集捕获 `AlignError` 降级为 `not_collected`，不向上抛异常（保持 report 单资产失败不阻塞契约）。新增 3 测试（未绑定降级 / FRED value 序列取数 / 真实库 US100 high_confidence 冒烟），persistence 33 例全过。配套档1验证：29 龙头批量扫描，8 个 Hurst 达 high confidence。不改 A1–A7 冻结口径 |
 | v1.6 | 2026-11-15 | D-E14/T2 一维首版交付：独立 `conditional_distribution` 出口，R02 PIT 状态轴共享 B05/B10/R01/R08，默认 h=1/2、4 桶；主期限不足降 2 桶、弱后续期限单独降级，h>1 不输出朴素 t/p；54-L1 全量 751 例通过。二维 4×4 仍受样本与 F1–F12 状态特征约束 |
 | v1.0 | 2026-11-14 | 首版落地：A1–A7 + 聚合画像 + 16 测试 + 报告脚本；四资产实测基线 |
 | v1.1 | 2026-11-14 | 按评审报告 §3/§5 修复：B1 趋势 t 显式声明 `hac_corrected=false` + note + 文本披露；B2 IC 非重叠口径改为 h 相位均值 + 极差；B3 Hurst `max_chunk=256` 固定并写入契约；I1 零收益统一跳过 + `n_zero`；I2 `quality.lookback_days`；I3 新增 `contracts/persistence.schema.json`；I4 CLI `--json`；I6 `hurst.max_chunk`。文本层低置信度不展示 regime（反对 2）。测试 18→27，全量 137→146 passed；四资产基线按 max_chunk=256 重算 |

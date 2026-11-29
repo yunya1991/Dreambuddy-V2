@@ -196,8 +196,34 @@ def build_profile(
     vr_qs=(2, 5, 10, 20),
     ic_horizons=(1, 5, 20),
 ) -> dict:
-    """组装单资产延续性画像（A1–A7），所有失败项返回 None 并写 reason。"""
-    prices_map = align.load_price(db_path, symbol, days)
+    """组装单资产延续性画像（A1–A7），所有失败项返回 None 并写 reason。
+
+    取数走 `align.load_leader`（按龙头注册表解析 sub_category/metric_name），
+    覆盖全部已绑定龙头（含 FRED 代理 value 序列），不再局限于 `{symbol}.close_usd`。
+    未绑定/未采集时捕获 `AlignError` 降级为 not_collected，不向上抛异常
+    （保持 report 层单资产失败不阻塞其它资产的契约）。
+    """
+    try:
+        prices_map = align.load_leader(db_path, symbol, days)
+    except align.AlignError as exc:
+        profile = PersistenceProfile(symbol=symbol.upper())
+        profile.quality = {
+            "status": "degraded",
+            "sample_n": 0,
+            "span": "",
+            "align_method": align.ALIGN_METHOD,
+            "timezone": align.TIMEZONE,
+            "min_n": min_n,
+            "lookback_days": days,
+            "degraded_reason": f"not_collected: {exc}",
+            "failed_methods": {},
+            "hurst_confident_n": M.HURST_CONFIDENT_N,
+            "hurst_max_chunk": M.HURST_MAX_CHUNK,
+            "notes": [
+                "not_collected: symbol 未在龙头注册表绑定或 DAL 无历史点，取数入口 load_leader 拒绝",
+            ],
+        }
+        return profile.to_dict()
     dates = sorted(prices_map)
     prices = [prices_map[d] for d in dates]
     span = f"{dates[0]}~{dates[-1]}" if dates else ""

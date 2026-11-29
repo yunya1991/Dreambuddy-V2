@@ -402,3 +402,67 @@ def test_build_profile_on_real_db():
     assert prof["quality"]["status"] == "good"
     assert prof["sample_n"] >= 1000
     assert prof["metrics"]["hurst"]["confidence"] == "low"  # 1094 < 2000
+
+
+# ---------------- load_leader 取数入口切换（覆盖 FRED 代理 value 序列） ----------------
+
+
+def _temp_db_value(tmp_path, prices, sub_category, metric_name="value"):
+    """建指定 sub_category/metric_name 的临时库（模拟 FRED 代理序列，非 close_usd）。"""
+    db = os.path.join(str(tmp_path), f"t_{sub_category}.db")
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "CREATE TABLE mm_metrics (sub_category TEXT, metric_name TEXT, "
+        "timestamp INTEGER, metric_value REAL, source TEXT)"
+    )
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    start = today - datetime.timedelta(days=len(prices))
+    rows = [
+        (
+            sub_category,
+            metric_name,
+            int(
+                datetime.datetime.combine(
+                    start + datetime.timedelta(days=i), datetime.time(16), datetime.timezone.utc
+                ).timestamp()
+            ),
+            v,
+            "test",
+        )
+        for i, v in enumerate(prices)
+    ]
+    conn.executemany("INSERT INTO mm_metrics VALUES (?,?,?,?,?)", rows)
+    conn.commit()
+    conn.close()
+    return db
+
+
+def test_build_profile_degrades_when_symbol_not_collected(tmp_path):
+    """未绑定/未采集 symbol 应降级为 not_collected，不抛异常（单资产失败不阻塞）。"""
+    prices = _prices_from_returns(_iid_returns(n=500))
+    db = _temp_db(tmp_path, prices)  # 库里只有 BTC/close_usd
+    prof = P.build_profile(db, "ZZZ_NOT_A_LEADER", days=800)
+    assert prof["quality"]["status"] == "degraded"
+    assert "not_collected" in prof["quality"]["degraded_reason"]
+    assert prof["sample_n"] == 0
+    assert prof["metrics"] == {}
+
+
+def test_build_profile_reads_fred_value_series_via_load_leader(tmp_path):
+    """切换 load_leader 后，FRED 代理 value 序列（US100→NASDAQCOM/value）可取到数。"""
+    prices = _prices_from_returns(_iid_returns(n=500))
+    db = _temp_db_value(tmp_path, prices, "NASDAQCOM", "value")
+    prof = P.build_profile(db, "US100", days=800)
+    assert prof["sample_n"] > 0
+    assert prof["quality"]["status"] in ("good", "partial")
+    assert "not_collected" not in (prof["quality"].get("degraded_reason") or "")
+
+
+@pytest.mark.skipif(not os.path.isfile(_REAL_DB), reason="本地真实库不存在")
+def test_build_profile_on_real_db_fred_leader_high_confidence():
+    """真实库长历史 FRED 龙头（US100）切换后应取到数，且 Hurst 可达 high confidence。"""
+    prof = P.build_profile(_REAL_DB, "US100", days=8000)
+    assert prof["quality"]["status"] == "good"
+    assert prof["sample_n"] >= 2000
+    assert prof["metrics"]["hurst"]["confidence"] == "high"
+    assert prof["metrics"]["hurst"]["regime_displayable"] is True
