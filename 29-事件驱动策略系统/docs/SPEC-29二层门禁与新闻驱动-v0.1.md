@@ -1,6 +1,6 @@
 # SPEC — 29 事件驱动策略：二层门禁与新闻驱动（v0.1）
 
-> **状态**：Draft（评审中）— P0-0 / P0-1 / P0-3 / P0-8a 已落地（见 §9 状态列）；P0-2（滞回 inline 于 runner，`direction_strength.py` 未拆出）/ P0-4 / P0-5 / P0-6 / P0-7 待建
+> **状态**：Draft（评审中）— P0-0 / P0-1 / P0-2 / P0-3 / P0-4 / P0-5 / P0-6 / P0-7 / P0-8a **全部已落地**（见 §9 状态列）；P1 未开始
 > **日期**：2026-11-30（P0-8a 落地更新 2026-12-01）
 > **范围**：29-事件驱动策略系统、42-神经网络交易协调层、50-NN主矛盾评估器、22-执行引擎中心、13-通用风控模块、39-金融语义蒸馏系统、15-监控告警系统
 > **关联**：[49-交易框架协议](../49-交易框架协议/SPEC.md)、`SPEC-事件驱动策略独立化-共享事件层与弹性约束.md`、`SPEC-Phase2-扩展事件类型与双轨制触发.md`
@@ -262,7 +262,8 @@ flowchart TB
       "strength": 0.83,
       "pulse": {"phase": "acute", "half_life_h": 24, "elapsed_h": 3.5, "handoff_weight": 0.95},
       "layers": ["L4_meme", "L3_growth", "L2_major", "L1_anchor"],
-      "symbols": ["BTC", "ETH", "SOL", "DOGE"]
+      "symbols": ["BTC", "ETH", "SOL", "DOGE"],
+      "event_ids": ["EV-20261130-01"]
     },
     {
       "asset_class": "precious_metal",
@@ -300,6 +301,7 @@ flowchart TB
 
 约束：
 - **按类别输出**：`targets` 每项独立的方向/强度/脉冲，允许同时"多黄金 + 空加密"；无对应类别 target 即视为该类别无门禁。
+- **脉冲刷新**：`targets[].event_ids`（可选）记录该类别当前计入的新闻事件 id；同一类别出现新 id 时脉冲重置 `elapsed_h=0`（`t` 为距最近事件的时间，见 §5.2）。
 - 原子写（`.tmp` + `os.replace`），读写双方都必须容错半截 JSON；
 - `state ∈ {inactive, active, hold, conflict}`；`targets` 为空即 `inactive`；
 - `strength` 是该类别方向的置信度，`targets[].direction=neutral` 时不得触发门禁；
@@ -449,6 +451,8 @@ S0_c   = |S_c| × heat_c                                  # 脉冲初值，按 �
 ```
 S_c(t) = S0_c × 0.5 ** (t / half_life_h)      # 每个资产类别独立衰减；half_life_h 缺省 24（news_shock），可配
 ```
+
+> `t` 为距**最近事件**的时间：同一类别一旦出现新 `event_id`，脉冲重置为 `t=0`（实现比对 `event_ids` 差集；旧状态缺该字段时按累加兼容）。
 
 **三段相位**：
 
@@ -712,12 +716,12 @@ S1 回放结论必须人工评审后才可进 S2。
 |---|---|---|---|
 | P0-0 | `event_asset_matrix.py`：canonical 映射 + sub_type 关键词 + **15 canonical × 11 桶**矩阵（P0-8a 扩 policy 两行） | ✅ 已落地 | 地缘升级→crypto −/gold +/energy +；降息→crypto +/DXY −；CPI 超预期→crypto −；个股事件不外溢；unclassified 只收紧 |
 | P0-1 | `news_event_source.py` + `news_writeback.py`：读 hot_news，按类别聚合方向/脉冲强度，并回写 `news_sentiment_score`；按 `event_id` 单次计权 | ✅ 已落地 | 构造 3 条新闻 → 断言各类别 direction/strength；`sign=0` 类别不受影响；MACRO 广播；空数据 → 无 targets；回写值 ∈ [0,1] |
-| P0-2 | `direction_strength.py`：双轨融合 + 脉冲衰减 + 交接 + 0.75/0.55 滞回 | ⏳ 部分落地（滞回/脉冲 inline 于 `event_gate_runner`；`direction_strength.py` 独立模块未拆出；宏观轨融合未实现，`components.macro` 硬编码 `available=false`） | 同向合并、反向惩罚、阈值边界 0.749/0.750、最短保持、6h 复评、`S(24h)=S0/2`、`w_shock` 边界、residual 时宏观 news 维吃满情绪 |
+| P0-2 | `direction_strength.py`：双轨融合 + 脉冲衰减 + 交接 + 0.75/0.55 滞回 | ✅ 已落地（`direction_strength.py` 独立模块：融合/衰减/滞回/MIN_HOLD/MAX_HOLD；宏观轨融合待 P1；脉冲按 `event_ids` 刷新） | 同向合并、反向惩罚、阈值边界 0.749/0.750、最短保持、6h 复评、`S(24h)=S0/2`、`w_shock` 边界、residual 时宏观 news 维吃满情绪、新事件刷新脉冲 |
 | P0-3 | `event_gate_runner.py`：原子写 VetoState + 42 发布适配 + 平仓意图生成（只生成不提交） | ✅ 已落地（42 发布 / 平仓意图生成待 P1 接线） | 状态 schema 校验；半截 JSON 容错；过期判断 |
-| P0-4 | 29 开仓封禁 | ⏳ 待建 | 断言无 open 出口；`run.py trader` 不再可开仓 |
-| P0-5 | shadow 回放 | ⏳ 待建（P0-8a 已有政策事件回测脚本 `scripts/backtest_policy_events.py` + `runtime/backtest_policy_events.json`） | 近 30 天新闻回放报告：否决单数/平仓数/事后正确率 |
-| P0-6 | 11 域下单加固（§2.5 已核查，补断言） | ⏳ 待建 | 默认模拟客户端；非 evolution 标签下单被拒 |
-| P0-7 | `event_evidence_pack.py`：调 54 层组装四组证据 | ⏳ 待建 | 证据可回溯、`as_of` 无未来、样本不足标 degraded、token 上限 |
+| P0-4 | 29 开仓封禁 | ✅ 已落地（`EventDrivenTrader.ALLOW_OPEN=False`、`_open_position` 抛 `PermissionError`、`run.py` 无 trader 子命令；`tests/test_no_open_path.py` 3 例） | 断言无 open 出口；`run.py trader` 不再可开仓 |
+| P0-5 | shadow 回放 | ✅ 已落地（`scripts/shadow_replay.py`：近 N 天新闻回放 → 否决/平仓/事后正确率 + gate 信号准确率 → `runtime/shadow_replay.json` + `SHADOW-REPLAY.md`；本地新闻仅覆盖 10 天，需云端更长历史复核） | 近 30 天新闻回放报告：否决单数/平仓数/事后正确率 |
+| P0-6 | 11 域下单加固（§2.5 已核查，补断言） | ✅ 已落地（`11-易经推理系统/scripts/memory_l4/polling_trader.py` 启动守卫：实盘客户端未授权拒绝启动；`tests/test_p0_6_startup_guard.py` 5 例） | 默认模拟客户端；非 evolution 标签下单被拒 |
+| P0-7 | `event_evidence_pack.py`：调 54 层组装四组证据 | ✅ 已落地（`event_driven/event_evidence_pack.py`：可注入 loader/runner、`as_of` 钳制、degraded 标注、token 预算裁剪、落盘留痕） | 证据可回溯、`as_of` 无未来、样本不足标 degraded、token 上限 |
 | P0-8 | 传统金融对齐（美股优先，**P0-8a 已完成**）：`policy_support`/`policy_tightening` canonical + `actor/surprise/credibility/capacity` 标签（`event_tag.py`）+ 新闻单次计权校验；`us_index/us_stock/us_etf` 政策事件映射 + 回测 | ✅ 已落地（回测 `insufficient_sample`：policy 归档仅 2 条，见数据缺口注记） | 美股桶可映射；政策事件区分首次/重复；同一新闻只计一次；缺字段降级为收紧；`cn_equity` 移至 P1 |
 | P1-6 | `stat_baseline` + `event_llm_reasoner` + 三方融合 | ⏳ 待建 | schema/引用/数值三重校验；弃权；超时降级；冲突降级；LLM 影响限幅 |
 | P1-7 | 90 天宏观事件 A/B/C 回放 | ⏳ 待建 | Brier/命中率/误平成本；C 未达准入则 LLM 仅审计 |

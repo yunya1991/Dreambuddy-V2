@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .direction_strength import DirectionStrength, FusedClass
 from .news_event_source import NewsTarget, NewsTrack
 
 __all__ = ["EventGateRunner", "default_state_path"]
@@ -91,6 +92,7 @@ class EventGateRunner:
         self.half_life_h = float(half_life_h)
         self.mode = str(mode)
         self._seq = 0
+        self._direction = DirectionStrength(on=self.on, off=self.off, half_life_h=self.half_life_h)
 
     # ---------------------------------------------------------- 读取
 
@@ -135,31 +137,17 @@ class EventGateRunner:
                 return state
             return previous
 
-        candidates = [
-            target
-            for target in track.targets.values()
-            if target.direction in {"long", "short"} and target.strength >= self.off
+        evaluation = self._direction.evaluate(
+            track.targets,
+            macro_view=None,  # P1: 接入 macro_event_source.evaluate_gate_view()
+            previous=previous,
+            now=moment,
+        )
+        state_name = evaluation.state
+        targets = [
+            self._target_payload(fc, track.targets.get(fc.asset_class)) for fc in evaluation.classes
         ]
-        max_strength = max((t.strength for t in candidates), default=0.0)
-        previous_state = str((previous or {}).get("state") or "inactive")
-
-        if max_strength >= self.on:
-            state_name = "active"
-        elif previous_state in {"active", "hold"} and max_strength >= self.off:
-            state_name = "hold"
-        else:
-            state_name = "inactive"
-
-        if state_name == "inactive":
-            candidates = []
-
-        targets = [self._target_payload(t, previous, moment) for t in candidates]
-        if state_name == "active":
-            reason_parts.insert(0, f"news_shock: max_strength {max_strength:.2f} ≥ on")
-        elif state_name == "hold":
-            reason_parts.insert(0, f"news_shock: hold at {max_strength:.2f} (hysteresis)")
-        else:
-            reason_parts.insert(0, f"news_shock: max_strength {max_strength:.2f} < off")
+        reason_parts.insert(0, evaluation.reason)
 
         state = {
             "schema_version": SCHEMA_VERSION,
@@ -169,12 +157,7 @@ class EventGateRunner:
             "thresholds": {"on": self.on, "off": self.off},
             "targets": targets,
             "components": {
-                "macro": {
-                    "event_type": "none",
-                    "phase": "neutral",
-                    "available": False,
-                    "strength": 0.0,
-                },
+                "macro": evaluation.macro,
                 "news": {
                     "window_h": 24,
                     "events": self._events_payload(track, targets),
@@ -183,33 +166,30 @@ class EventGateRunner:
             "reason": "; ".join(reason_parts),
             "audit_id": self._next_audit_id(moment),
             "degraded": degraded,
+            "active_since": evaluation.active_since,
+            "active_direction": evaluation.active_direction,
         }
         self._persist(state, moment)
         return state
 
     # ---------------------------------------------------------- 内部
 
-    def _target_payload(self, target: NewsTarget, previous: dict | None, moment: datetime) -> dict:
-        strength = _clamp(float(target.strength), 0.0, 1.0)
-        if strength >= self.on:
-            phase = "acute"
-        elif strength >= self.off:
-            phase = "decay"
-        else:
-            phase = "residual"
-        handoff = _clamp((strength - self.off) / (self.on - self.off), 0.0, 1.0)
+    def _target_payload(self, fused: FusedClass, target: NewsTarget | None) -> dict:
+        symbols = list(target.symbols) if target is not None else []
+        event_ids = list(target.event_ids) if target is not None else []
         return {
-            "asset_class": target.asset_class,
-            "direction": target.direction,
-            "strength": round(strength, 4),
+            "asset_class": fused.asset_class,
+            "direction": fused.direction,
+            "strength": fused.strength,
             "pulse": {
-                "phase": phase,
+                "phase": fused.phase,
                 "half_life_h": self.half_life_h,
-                "elapsed_h": self._elapsed_hours(target, previous, moment),
-                "handoff_weight": round(handoff, 4),
+                "elapsed_h": fused.elapsed_h,
+                "handoff_weight": fused.handoff_weight,
             },
-            "layers": list(_CRYPTO_LAYERS) if target.asset_class.startswith("crypto_") else [],
-            "symbols": list(target.symbols) or list(_DEFAULT_SYMBOLS.get(target.asset_class, [])),
+            "layers": list(_CRYPTO_LAYERS) if fused.asset_class.startswith("crypto_") else [],
+            "symbols": symbols or list(_DEFAULT_SYMBOLS.get(fused.asset_class, [])),
+            "event_ids": event_ids,
         }
 
     @staticmethod
@@ -253,6 +233,8 @@ class EventGateRunner:
             "reason": reason,
             "audit_id": self._next_audit_id(moment),
             "degraded": degraded,
+            "active_since": None,
+            "active_direction": None,
         }
 
     @staticmethod

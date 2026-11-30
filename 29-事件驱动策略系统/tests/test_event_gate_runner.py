@@ -86,6 +86,38 @@ def test_active_when_strength_above_on(tmp_path):
     assert state["degraded"] is False
 
 
+def _target_ev(event_ids, strength=0.8):
+    from event_driven.news_event_source import NewsTarget
+
+    return NewsTarget(
+        asset_class="crypto_l1l2",
+        direction="short",
+        strength=strength,
+        score=-strength,
+        heat=1.0,
+        symbols=("BTC",),
+        event_ids=tuple(event_ids),
+    )
+
+
+def test_target_persists_event_ids(tmp_path):
+    state = _runner(tmp_path).update(_track([_target()]), now=NOW)
+    assert state["targets"][0]["event_ids"] == ["EV-1"]
+
+
+def test_new_event_refreshes_pulse_across_ticks(tmp_path):
+    """新 event_id 到来 → 脉冲 elapsed_h 重置为 0（SPEC §5.2 t=距最近事件）。"""
+    runner = _runner(tmp_path)
+    s1 = runner.update(_track([_target_ev(("EV-1",))]), now=NOW)
+    assert s1["targets"][0]["pulse"]["elapsed_h"] == 0.0
+    # +5h 内（< MAX_HOLD 6h）：同一事件 → 正常累加
+    s2 = runner.update(_track([_target_ev(("EV-1",))]), now=NOW + timedelta(hours=5))
+    assert abs(s2["targets"][0]["pulse"]["elapsed_h"] - 5.0) < 1e-6
+    # 新事件 → 重置为 0
+    s3 = runner.update(_track([_target_ev(("EV-1", "EV-2"))]), now=NOW + timedelta(hours=5.5))
+    assert s3["targets"][0]["pulse"]["elapsed_h"] == 0.0
+
+
 def test_hold_hysteresis_between_off_and_on(tmp_path):
     runner = _runner(tmp_path)
     runner.update(_track([_target(strength=0.8)]), now=NOW)
@@ -98,9 +130,19 @@ def test_hold_hysteresis_between_off_and_on(tmp_path):
 def test_inactive_below_off(tmp_path):
     runner = _runner(tmp_path)
     runner.update(_track([_target(strength=0.8)]), now=NOW)
-    state = runner.update(_track([_target(strength=0.4)]), now=NOW + timedelta(minutes=5))
+    # 超过 MIN_HOLD(30min) 后跌破 off 才退出；窗口内不退出见下一条测试
+    state = runner.update(_track([_target(strength=0.4)]), now=NOW + timedelta(minutes=40))
     assert state["state"] == "inactive"
     assert state["targets"] == []
+
+
+def test_min_hold_prevents_exit_within_30min(tmp_path):
+    """SPEC §5.3：active 后 30min 内即使跌破 off 也不退出（防抖）。"""
+    runner = _runner(tmp_path)
+    runner.update(_track([_target(strength=0.8)]), now=NOW)
+    state = runner.update(_track([_target(strength=0.4)]), now=NOW + timedelta(minutes=10))
+    assert state["state"] == "active"
+    assert state["active_since"] is not None
 
 
 def test_neutral_target_does_not_trigger(tmp_path):
@@ -153,7 +195,7 @@ def test_audit_appended(tmp_path):
     audit = tmp_path / "event_gate_audit.jsonl"
     runner = _mod().EventGateRunner(tmp_path / "event_veto_state.json", audit_path=audit)
     runner.update(_track([_target()]), now=NOW)
-    runner.update(_track([_target(strength=0.3)]), now=NOW + timedelta(minutes=1))
+    runner.update(_track([_target(strength=0.3)]), now=NOW + timedelta(minutes=40))
     lines = [json.loads(line) for line in audit.read_text(encoding="utf-8").splitlines() if line]
     assert len(lines) == 2
     assert lines[0]["state"] == "active"

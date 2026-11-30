@@ -38,7 +38,7 @@ sudo -n systemctl ...
 
 ## 三、连接纪律（SSH 不稳定是常态）
 
-1. 每次都带 `-o ConnectTimeout=15 -o ServerAliveInterval=5`。
+1. 每次都带 `-o ConnectTimeout=15 -o ServerAliveInterval=5`，并追加 `-o ControlMaster=no -o ControlPath=none`——`~/.ssh/config` 对 `dreambuddy-remote` 配了 `ControlMaster auto` 复用，复用套接字失效时会直接 `Connection closed by 43.160.201.117 port 22`（无 banner、重试无效），禁用复用后握手稳定可复现。
 2. 出现登录横幅后 `Connection closed by remote host`：属间歇性，隔几秒重试同一条命令；不要改方案、不要反复循环。
 3. 单条命令尽量短；循环探测 + 长输出容易断。需要多步时拆成多次调用，先探活再执行。
 4. 长任务（构建）必须后台化并落日志，稍后用日志判断成败：
