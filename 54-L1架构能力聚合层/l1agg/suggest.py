@@ -268,6 +268,15 @@ def generate_candidates(
                 label="美国 CPI 最新值",
                 query="美国CPI最新值",
             )
+            # 宏观数据的落点是美股：补一条美股消息面，避免只停留在指标本身
+            _push(
+                "news",
+                STOCK_SUBJECT,
+                reason="宏观数据最终作用于美股，看消息面如何定价",
+                label="美股最近 24 小时新闻",
+                query="美股最新新闻",
+            )
+            out.sort(key=lambda c: (_DIM_ORDER.get(str(c["dimension"]), 99),) + _sort_pair_key(c))
             return out
 
         for dimension in _SUBJECT_DIMENSIONS:

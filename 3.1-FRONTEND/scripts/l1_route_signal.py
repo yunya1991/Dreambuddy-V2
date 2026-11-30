@@ -152,7 +152,7 @@ def _apply_suggest_ctx(intent: str, message: str) -> None:
         pass
 
 
-def _attach_executor_hooks(result, message: str):
+def _attach_executor_hooks(result, message: str, intent: str = ""):
     """执行器未自带追问时补挂 hooks/suggestions（如新闻检索直返路径）。FAIL-OPEN。"""
     try:
         if not isinstance(result, dict):
@@ -166,6 +166,19 @@ def _attach_executor_hooks(result, message: str):
         dq = _dq()
         symbol = dq._resolve_symbol(message) or ""
         subject = None if symbol else dq._suggest_subject(message)
+        # 宏观绑定（CPI/GDP 等）不指向具体资产，按「宏观」主题联想，避免推出黄金/币种
+        if symbol and not subject:
+            try:
+                from l1agg.leader_registry import resolve as _resolve_binding  # noqa: PLC0415
+
+                binding = _resolve_binding(symbol)
+            except Exception:  # noqa: BLE001
+                binding = None
+            if binding is not None and str(getattr(binding, "asset_class", "")) == "macro":
+                symbol, subject = "", "宏观"
+        # 日历本身是宏观题材，无市场主题时不要退化成币种联想
+        if not symbol and not subject and intent == "calendar_event":
+            subject = "宏观"
         return dq._attach_hooks(result, symbol, subject=subject)
     except Exception:  # noqa: BLE001 — 追问挂载失败绝不阻塞 L1 直答
         return result
@@ -178,7 +191,7 @@ def _run_executor(intent: str, message: str):
         result = EXECUTORS[intent](message)
     except Exception as e:  # noqa: BLE001 — 执行异常降级返回，不外抛
         result = {"success": True, "degraded": True, "answer": f"执行异常: {e}", "data": None}
-    return _attach_executor_hooks(result, message)
+    return _attach_executor_hooks(result, message, intent=intent)
 
 
 _catalog_module = None

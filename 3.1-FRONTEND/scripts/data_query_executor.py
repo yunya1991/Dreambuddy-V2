@@ -276,7 +276,7 @@ def _attach_suggestions(result, symbol, subject=None):
             "news": _evaluate_availability(facts, now_ts=int(time.time())).get("news", "missing"),
             "event": "ready",
         }
-        if str(subject) == _STOCK_SUBJECT:
+        if str(subject) in (_STOCK_SUBJECT, "宏观"):
             try:
                 from l1agg.leader_registry import (
                     resolve as _resolve_binding,  # noqa: PLC0415
@@ -286,6 +286,7 @@ def _attach_suggestions(result, symbol, subject=None):
             except Exception:
                 stock_ready = False
             stock_status = "ready" if stock_ready else "missing"
+        if str(subject) == _STOCK_SUBJECT:
             availability.update(
                 {
                     "compare": stock_status,
@@ -297,6 +298,8 @@ def _attach_suggestions(result, symbol, subject=None):
             )
         elif str(subject) == "宏观":
             availability.update({"calendar": "ready", "macro": "ready"})
+            if stock_ready:
+                availability["news"] = "ready"
         current = {"intent": _SUGGEST_CTX.get("intent") or "", "entity": str(subject).upper()}
     else:
         availability = _evaluate_availability(

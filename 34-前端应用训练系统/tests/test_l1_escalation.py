@@ -153,6 +153,28 @@ def test_stock_ranking_intent_mapping():
     assert "stock_ranking" in lrs.EXECUTORS
 
 
+def test_calendar_answer_does_not_fall_back_to_crypto(monkeypatch):
+    """经济日历是宏观题材：无市场实体时按宏观联想，不要推比特币。"""
+    lrs._SUGGEST_REQ.update({"asked": [], "session_id": "t-cal"})
+    monkeypatch.setitem(
+        lrs.EXECUTORS,
+        "calendar_event",
+        lambda msg: {
+            "success": True,
+            "intent": "calendar_event",
+            "handled": True,
+            "answer": "下一次经济数据事件：2026-12-04 21:30",
+            "data": None,
+        },
+    )
+    result = lrs._run_executor("calendar_event", "美国经济日历")
+    chips = result.get("suggestions") or []
+    assert chips
+    labels = " ".join(str(c.get("label")) for c in chips)
+    assert "比特币" not in labels and "以太坊" not in labels
+    assert "CPI" in labels
+
+
 def test_technical_chart_maps_to_technical_analysis():
     for q in ("比特币日线技术图表", "ETH 走势图", "BTC 技术图表"):
         assert lrs.detect_intent_regex(q) == "technical_analysis", q

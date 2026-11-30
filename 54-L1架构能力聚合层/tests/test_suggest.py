@@ -97,6 +97,21 @@ def test_macro_subject_offers_calendar_and_cpi():
     assert all(c["intent"] in {"calendar_event", "metric_series"} for c in cands)
 
 
+def test_macro_subject_news_points_to_us_stocks():
+    """宏观落点是美股：新闻维度只指向美股主题，不出现 BTC/ETH。"""
+    cands = generate_candidates(
+        "",
+        current={"intent": "calendar_event", "entity": "宏观"},
+        availability={"calendar": "ready", "macro": "ready", "news": "ready"},
+        subject="宏观",
+    )
+    news = [c for c in cands if c["dimension"] == "news"]
+    assert len(news) == 1
+    assert news[0]["entity"] == "美股"
+    labels = " ".join(str(c["label"]) for c in cands)
+    assert "BTC" not in labels and "ETH" not in labels
+
+
 def test_subject_mode_respects_missing_news():
     cands = generate_candidates(
         "",
