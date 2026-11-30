@@ -99,7 +99,7 @@ def test_route_query_l1_has_no_suggestions(monkeypatch, examples):
     monkeypatch.setitem(
         lrs.EXECUTORS, "price_query", lambda m: {"success": True, "answer": "ok", "data": {}}
     )
-    monkeypatch.setattr(lrs, "settle_to_cognitive", lambda *a, **k: None)
+    monkeypatch.setattr(lrs, "settle_to_cognitive", lambda *a, **k: None, raising=False)
     out = lrs.route_query("BTC现在什么价格")
     assert out["handled"] is True
     assert "suggestions" not in out

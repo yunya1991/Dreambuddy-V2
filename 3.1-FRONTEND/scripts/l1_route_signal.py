@@ -806,8 +806,11 @@ def is_compound_query(message: str) -> bool:
         return False
     msg = normalize_aliases(message)
     compare = bool(_COMPOUND_COMPARE.search(msg))
+    single_pair = bool(_SINGLE_PAIR.search(msg))
     parts = [p.strip() for p in _COMPOUND_SPLIT.split(msg) if len(p.strip()) >= 3]
-    if len(parts) >= 2:
+    # 成对比较是单一意图（如「对比黄金和标普500的涨跌幅」），
+    # 子句各自动词不同不代表要拆成两个意图，先放行给 leader_compare
+    if len(parts) >= 2 and not (compare and single_pair):
         intents = {detect_intent_regex(p) for p in parts}
         intents.discard("")
         if len(intents) >= 2:

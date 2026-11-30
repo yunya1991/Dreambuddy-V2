@@ -75,7 +75,7 @@ def test_route_query_contract_unchanged(log, monkeypatch):
     monkeypatch.setitem(
         lrs.EXECUTORS, "price_query", lambda m: {"success": True, "answer": "ok", "data": {}}
     )
-    monkeypatch.setattr(lrs, "settle_to_cognitive", lambda *a, **k: None)
+    monkeypatch.setattr(lrs, "settle_to_cognitive", lambda *a, **k: None, raising=False)
     out = lrs.route_query("BTC现在什么价格")
     assert "suggestions" not in out
     assert out["route_signal"]["decision"] == "L1_DIRECT"

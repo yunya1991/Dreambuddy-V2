@@ -52,7 +52,7 @@ def _patch_executors(monkeypatch):
         monkeypatch.setitem(
             lrs.EXECUTORS, intent, lambda m: {"success": True, "answer": "ok", "data": {}}
         )
-    monkeypatch.setattr(lrs, "settle_to_cognitive", lambda *a, **k: None)
+    monkeypatch.setattr(lrs, "settle_to_cognitive", lambda *a, **k: None, raising=False)
 
 
 class TestCompoundDetector:
@@ -79,6 +79,8 @@ class TestCompoundDetector:
         [
             "BTC和ETH涨跌幅对比",
             "SOL和ETH最近涨幅对比",
+            "对比黄金和标普500的涨跌幅",
+            "对比NVDA和AAPL的涨跌幅",
             "以太坊 最近新闻",
             "BTC现在什么价格",
             "现在能不能上车",
