@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import event_veto  # noqa: E402
 from risk_bridge import precheck  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -224,6 +225,12 @@ def _check(decision: dict[str, Any]) -> str | None:
         return "not_live_decision"
     if decision.get("direction") not in ("long", "short"):
         return "no_direction"
+    # 29 事件门禁：50-nn 反向开仓在真实下单链路口再次校验（FAIL-OPEN）
+    veto_reason = event_veto.deny_reason(
+        str(decision.get("symbol") or ""), str(decision.get("direction") or "")
+    )
+    if veto_reason:
+        return f"EVENT_VETO_29:{veto_reason}"
     execution = decision.get("execution") or {}
     if execution.get("outcome") != "live:50-bypass" or not execution.get("allowed"):
         return "execution_rights_denied"

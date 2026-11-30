@@ -18,7 +18,7 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .direction_strength import DirectionStrength, FusedClass
 from .news_event_source import NewsTarget, NewsTrack
@@ -81,6 +81,7 @@ class EventGateRunner:
         stale_after_s: float = DEFAULT_STALE_AFTER_S,
         half_life_h: float = DEFAULT_HALF_LIFE_H,
         mode: str = "shadow",
+        notifier: Callable[[dict], None] | None = None,
     ) -> None:
         self.state_path = Path(state_path) if state_path else default_state_path()
         self.audit_path = (
@@ -91,6 +92,7 @@ class EventGateRunner:
         self.stale_after_s = float(stale_after_s)
         self.half_life_h = float(half_life_h)
         self.mode = str(mode)
+        self.notifier = notifier
         self._seq = 0
         self._direction = DirectionStrength(on=self.on, off=self.off, half_life_h=self.half_life_h)
 
@@ -170,9 +172,22 @@ class EventGateRunner:
             "active_direction": evaluation.active_direction,
         }
         self._persist(state, moment)
+        self._maybe_notify(previous, state)
         return state
 
     # ---------------------------------------------------------- 内部
+
+    def _maybe_notify(self, previous: dict | None, state: dict) -> None:
+        """inactive→active 时推飞书（SPEC §7.4）；通知失败不影响门禁。"""
+        if self.notifier is None:
+            return
+        prev_state = str((previous or {}).get("state") or "inactive")
+        if prev_state == "active" or state.get("state") != "active":
+            return
+        try:
+            self.notifier(state)
+        except Exception:  # noqa: BLE001 — 通知失败不阻断状态落盘
+            pass
 
     def _target_payload(self, fused: FusedClass, target: NewsTarget | None) -> dict:
         symbols = list(target.symbols) if target is not None else []

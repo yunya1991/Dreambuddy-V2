@@ -1,6 +1,6 @@
 # SPEC — 29 事件驱动策略：二层门禁与新闻驱动（v0.1）
 
-> **状态**：Draft（评审中）— P0-0 / P0-1 / P0-2 / P0-3 / P0-4 / P0-5 / P0-6 / P0-7 / P0-8a **全部已落地**（见 §9 状态列）；P1 未开始
+> **状态**：Draft（评审中）— P0-0 / P0-1 / P0-2 / P0-3 / P0-4 / P0-5 / P0-6 / P0-7 / P0-8a **全部已落地**（见 §9 状态列）；P1-1 / P1-2 / P1-3 / P1-4 / P1-5 **已落地**，其余 P1 未开始
 > **日期**：2026-11-30（P0-8a 落地更新 2026-12-01）
 > **范围**：29-事件驱动策略系统、42-神经网络交易协调层、50-NN主矛盾评估器、22-执行引擎中心、13-通用风控模块、39-金融语义蒸馏系统、15-监控告警系统
 > **关联**：[49-交易框架协议](../49-交易框架协议/SPEC.md)、`SPEC-事件驱动策略独立化-共享事件层与弹性约束.md`、`SPEC-Phase2-扩展事件类型与双轨制触发.md`
@@ -717,7 +717,7 @@ S1 回放结论必须人工评审后才可进 S2。
 | P0-0 | `event_asset_matrix.py`：canonical 映射 + sub_type 关键词 + **15 canonical × 11 桶**矩阵（P0-8a 扩 policy 两行） | ✅ 已落地 | 地缘升级→crypto −/gold +/energy +；降息→crypto +/DXY −；CPI 超预期→crypto −；个股事件不外溢；unclassified 只收紧 |
 | P0-1 | `news_event_source.py` + `news_writeback.py`：读 hot_news，按类别聚合方向/脉冲强度，并回写 `news_sentiment_score`；按 `event_id` 单次计权 | ✅ 已落地 | 构造 3 条新闻 → 断言各类别 direction/strength；`sign=0` 类别不受影响；MACRO 广播；空数据 → 无 targets；回写值 ∈ [0,1] |
 | P0-2 | `direction_strength.py`：双轨融合 + 脉冲衰减 + 交接 + 0.75/0.55 滞回 | ✅ 已落地（`direction_strength.py` 独立模块：融合/衰减/滞回/MIN_HOLD/MAX_HOLD；宏观轨融合待 P1；脉冲按 `event_ids` 刷新） | 同向合并、反向惩罚、阈值边界 0.749/0.750、最短保持、6h 复评、`S(24h)=S0/2`、`w_shock` 边界、residual 时宏观 news 维吃满情绪、新事件刷新脉冲 |
-| P0-3 | `event_gate_runner.py`：原子写 VetoState + 42 发布适配 + 平仓意图生成（只生成不提交） | ✅ 已落地（42 发布 / 平仓意图生成待 P1 接线） | 状态 schema 校验；半截 JSON 容错；过期判断 |
+| P0-3 | `event_gate_runner.py`：原子写 VetoState + 42 发布适配 + 平仓意图生成（只生成不提交） | ✅ 已落地（42 发布待 P1；平仓意图生成由 `close_intent.py` + 22 执行器接线；激活通知 `notifier` 已接 `run.py gate`） | 状态 schema 校验；半截 JSON 容错；过期判断 |
 | P0-4 | 29 开仓封禁 | ✅ 已落地（`EventDrivenTrader.ALLOW_OPEN=False`、`_open_position` 抛 `PermissionError`、`run.py` 无 trader 子命令；`tests/test_no_open_path.py` 3 例） | 断言无 open 出口；`run.py trader` 不再可开仓 |
 | P0-5 | shadow 回放 | ✅ 已落地（`scripts/shadow_replay.py`：近 N 天新闻回放 → 否决/平仓/事后正确率 + gate 信号准确率 → `runtime/shadow_replay.json` + `SHADOW-REPLAY.md`；本地新闻仅覆盖 10 天，需云端更长历史复核） | 近 30 天新闻回放报告：否决单数/平仓数/事后正确率 |
 | P0-6 | 11 域下单加固（§2.5 已核查，补断言） | ✅ 已落地（`11-易经推理系统/scripts/memory_l4/polling_trader.py` 启动守卫：实盘客户端未授权拒绝启动；`tests/test_p0_6_startup_guard.py` 5 例） | 默认模拟客户端；非 evolution 标签下单被拒 |
@@ -730,11 +730,11 @@ S1 回放结论必须人工评审后才可进 S2。
 
 | # | 任务 | 状态 | 测试 |
 |---|---|---|---|
-| P1-1 | 22 `_event_veto_denied`（仅 50-nn open） | ⏳ 待建 | 反向单被拦（`EVENT_VETO_29`）；同向/低强度/过期/平仓单均放行 |
-| P1-2 | 50 读 veto 约束，反向 live 单不生成 | ⏳ 待建 | veto 生效时不产 live 单；shadow 仍落账 |
-| P1-3 | 平仓执行器（reduce-only 市价）+ 全量留痕 | ⏳ 待建 | 单调仓、幂等、限流、失败重试与告警；每笔写 `event_gate_closes.jsonl` |
-| P1-4 | 47 注册 `event29_gate`（open=false, close_only） | ⏳ 待建 | 执行权校验不误伤其他出口 |
-| P1-5 | 15 监控 + 飞书 | ⏳ 待建 | 心跳缺失 P1；veto 激活/平仓通知 |
+| P1-1 | 22 `_event_veto_denied`（仅 50-nn open） | ✅ 已落地（`22/event_veto.py` 统一只读消费 + 网关 `_submit_impl` 第二层 + `x1_live_executor._check` 真实 live 链路口；`EVENT_VETO_ENFORCE=0` 应急关闭） | 反向单被拦（`EVENT_VETO_29`）；同向/低强度/过期/平仓单均放行（`tests/test_event_veto_gate.py`） |
+| P1-2 | 50 读 veto 约束，反向 live 单不生成 | ✅ 已落地（`50/adapters/veto_constraint.py` + `run_live.py` 第一层抑制；`vetoed` 留档；shadow 模式不抑制） | veto 生效时不产 live 单；shadow 仍落账（`tests/test_run_live.py`） |
+| P1-3 | 平仓执行器（reduce-only 市价）+ 全量留痕 | ✅ 已落地（`29/event_driven/close_intent.py` 纯意图生成 + `22/event_veto_close.py` 执行器：撤销 SL/TP→网关提交→5min 幂等→失败重试 1 次→`event_gate_closes.jsonl` 留痕→飞书告警；CLI `--live/--loop`） | 单调仓、幂等、限流、失败重试与告警；每笔写 `event_gate_closes.jsonl`（`29/tests/test_close_intent.py`、`22/tests/test_event_veto_close.py`） |
+| P1-4 | 47 注册 `event29_gate`（open=false, close_only） | ✅ 已落地（`47/registry/execution_rights.json` 顶层 `event29_gate` 能力声明；22 判定仍只读 `symbols/classes/defaults`） | 执行权校验不误伤其他出口（`test_execution_rights_classes.py` 全绿） |
+| P1-5 | 15 监控 + 飞书 | ✅ 已落地（`15/config/monitoring.yaml` 三项产物心跳：state P1 / audit P2 / closes P2；29 激活通知在 `run.py gate` live 模式接线，平仓通知在 22 执行器内） | 心跳缺失 P1；veto 激活/平仓通知 |
 | P1-8 | 矩阵加 regime 维度（risk_on/off × easing/tightening） | ⏳ 待建（依赖 48 regime 可用，P1 前阻塞） | 同一事件在衰退/复苏相位方向相反；regime 缺失回退静态矩阵 |
 | P1-9 | 技术指标定位为 timing/vol gate；固定权重降为先验并滚动校准 | ⏳ 待建 | 技术指标不产生方向票；权重每月滚动、收缩 |
 | P1-10 | 复用 48 `metrics/regime.py` + 40 美林象限，29 侧只做确认/平滑与强度乘数 | ⏳ 待建 | 四态/四相位输出可追溯；数据缺失走降级链；不重复实现 |

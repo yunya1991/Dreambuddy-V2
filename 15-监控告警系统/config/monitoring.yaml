@@ -153,6 +153,23 @@ artifacts:
     timestamp_field: null      # 按 mtime：本地 sync_events_to_cloud 推云后刷新
     ttl_seconds: 93600        # 26h：输入源断更（本地采集停摆）会让新闻榜逐渐空转
     severity: P2
+  # ---- 29 事件门禁（二层门禁：新闻驱动 veto + 平仓留痕）----
+  # event_veto_state 由 29 `run.py gate --loop` 周期重写；心跳缺失即门禁失效（FAIL-OPEN）→ P1。
+  - name: event_veto_state
+    path: 29-事件驱动策略系统/runtime/event_veto_state.json
+    timestamp_field: updated_at
+    ttl_seconds: 300
+    severity: P1
+  - name: event_gate_audit
+    path: 29-事件驱动策略系统/runtime/event_gate_audit.jsonl
+    timestamp_field: updated_at   # 每行是一份完整 VetoState
+    ttl_seconds: 3600
+    severity: P2
+  - name: event_gate_closes
+    path: 29-事件驱动策略系统/runtime/event_gate_closes.jsonl
+    timestamp_field: ts
+    ttl_seconds: 86400
+    severity: P2
 
 # 关键常驻单元存活（systemctl is-active），由 exporter 导出 dreambuddy_unit_active
 units:

@@ -1,0 +1,466 @@
+"""event_veto_close — 29 事件门禁平仓执行器（reduce-only 市价 + 全量留痕）。
+
+SPEC: 29-事件驱动策略系统/docs/SPEC-29二层门禁与新闻驱动-v0.1.md §4.4 / §6 / §7.4
+
+职责：
+    1. 读取 VetoState（29 ``veto_reader``，FAIL-OPEN）；
+    2. 用 29 ``close_intent`` 从 50-NN 受管持仓生成平仓意图；
+    3. 经 ``TradeExecutionGateway`` 提交（平仓不受执行权/13 门禁阻断）；
+    4. 限流（单轮 ≤5）、同持仓 5min 幂等、失败重试 1 次（3s）；
+    5. 每笔成功平仓写 ``29-.../runtime/event_gate_closes.jsonl``（只追加），
+       失败写 ``event_gate_close_audit.jsonl`` 并推飞书告警。
+
+kill-switch：``29_EVENT_GATE_KILL=1`` 或 ``runtime/EVENT_GATE_KILL`` 文件存在 → 整轮跳过。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+_29_DIR = REPO_ROOT / "29-事件驱动策略系统"
+DEFAULT_STATE_PATH = _29_DIR / "runtime" / "event_veto_state.json"
+DEFAULT_CLOSES_PATH = _29_DIR / "runtime" / "event_gate_closes.jsonl"
+DEFAULT_AUDIT_PATH = _29_DIR / "runtime" / "event_gate_close_audit.jsonl"
+KILL_FILE = _29_DIR / "runtime" / "EVENT_GATE_KILL"
+
+DISABLED_ENV_VALUES = ("0", "off", "false", "no")
+_close_intent: Any = None
+
+
+def _load_close_intent() -> Any:
+    """按文件路径加载 29 close_intent（不触发 event_driven 包重依赖）。"""
+    global _close_intent
+    if _close_intent is not None:
+        return _close_intent or None
+    try:
+        path = _29_DIR / "event_driven" / "close_intent.py"
+        spec = importlib.util.spec_from_file_location("_event_close_intent_22", path)
+        if spec is None or spec.loader is None:
+            raise ImportError("close_intent spec unavailable")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _close_intent = module
+    except Exception:  # noqa: BLE001 — 意图生成不可用 → 不平仓（FAIL-OPEN）
+        _close_intent = False
+    return _close_intent or None
+
+
+def _default_alert(level: str, message: str, details: dict | None = None) -> None:
+    """默认推 15 飞书；凭证缺失/导入失败静默（不阻断平仓主流程）。"""
+    try:
+        _15 = REPO_ROOT / "15-监控告警系统"
+        if str(_15) not in sys.path:
+            sys.path.insert(0, str(_15))
+        import feishu_alert  # noqa: PLC0415
+
+        feishu_alert.send_alert(
+            "trading", level, message, details=details or {}, system="event-gate"
+        )
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _tail_lines(path: Path, max_bytes: int = 262_144) -> list[str]:
+    """读取 JSONL 尾部若干行（用于进程重启后的幂等恢复）。"""
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as handle:
+            if size > max_bytes:
+                handle.seek(size - max_bytes)
+                handle.readline()  # 丢弃可能被截断的首行
+            data = handle.read()
+    except OSError:
+        return []
+    return data.decode("utf-8", errors="ignore").splitlines()
+
+
+class EventVetoCloseExecutor:
+    """把 29 VetoState 的逆向持仓转为 reduce-only 平仓单。"""
+
+    def __init__(
+        self,
+        gateway: Any,
+        ledger: Any,
+        *,
+        state_path: str | Path | None = None,
+        closes_path: str | Path | None = None,
+        audit_path: str | Path | None = None,
+        alert_fn: Callable[[str, str, dict], None] | None = None,
+        max_batch: int = 5,
+        ledger_domain: str = "50",
+        idempotent_window_s: float = 300.0,
+        retry_interval_s: float = 3.0,
+        sleep_fn: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self.gateway = gateway
+        self.ledger = ledger
+        self.state_path = Path(state_path) if state_path else DEFAULT_STATE_PATH
+        self.closes_path = Path(closes_path) if closes_path else DEFAULT_CLOSES_PATH
+        self.audit_path = Path(audit_path) if audit_path else DEFAULT_AUDIT_PATH
+        self.alert_fn = alert_fn if alert_fn is not None else _default_alert
+        self.max_batch = max(0, int(max_batch))
+        self.ledger_domain = str(ledger_domain)
+        self.idempotent_window_s = float(idempotent_window_s)
+        self.retry_interval_s = float(retry_interval_s)
+        self.sleep_fn = sleep_fn
+        self._recent: dict[str, datetime] = {}
+        self._primed = False
+
+    # ---------------------------------------------------------- 主入口
+
+    def run_once(self, now: datetime | None = None) -> dict:
+        moment = now or datetime.now(timezone.utc)
+        if self._killed():
+            return {"ok": True, "skipped": "kill_switch", "closed": 0}
+
+        if str(os.getenv("EVENT_VETO_ENFORCE", "1")).lower() in DISABLED_ENV_VALUES:
+            return {"ok": True, "skipped": "veto_disabled", "closed": 0}
+
+        view = self._load_view(moment)
+        if not view.get("enforce"):
+            return {
+                "ok": True,
+                "skipped": "not_enforcing",
+                "reason": view.get("reason") or view.get("state"),
+                "closed": 0,
+            }
+
+        try:
+            positions = self.ledger.list_domain_positions(domain=self.ledger_domain)
+        except Exception as exc:  # noqa: BLE001 — 账本不可用 → 本轮不平
+            self._alert("P1", f"29 事件门禁平仓读取持仓失败: {exc}", {"error": str(exc)})
+            return {"ok": False, "error": f"ledger:{exc}", "closed": 0}
+
+        module = _load_close_intent()
+        if module is None:
+            return {"ok": True, "skipped": "intent_unavailable", "closed": 0}
+
+        intents = module.enumerate_close_intents(
+            view, positions, now=moment, max_batch=self.max_batch
+        )
+        self._prime_recent(moment)
+
+        results: list[dict] = []
+        closed = 0
+        failed = 0
+        for intent in intents:
+            decision_id = str(intent.get("decision_id") or "")
+            last = self._recent.get(decision_id)
+            if last is not None and (moment - last).total_seconds() < self.idempotent_window_s:
+                results.append({"decision_id": decision_id, "skipped": "idempotent"})
+                continue
+            self._recent[decision_id] = moment
+
+            if not self._still_open(intent):
+                # 提交前持仓已消失（被 SL/TP 或人工平掉）→ 记 closed_by_sl 并跳过（SPEC §6.9）
+                self._write_audit(
+                    {
+                        "ts": moment.isoformat(),
+                        "event": "closed_by_sl",
+                        "symbol": intent.get("symbol"),
+                        "pos_side": intent.get("pos_side"),
+                        "decision_id": decision_id,
+                    }
+                )
+                results.append({"decision_id": decision_id, "skipped": "closed_by_sl"})
+                continue
+
+            outcome = self._submit_with_retry(intent)
+            if outcome["executed"]:
+                closed += 1
+                record = self._write_close(intent, outcome, moment)
+                self._alert(
+                    "P2",
+                    f"29 事件门禁平仓成交: {intent['symbol']} {intent['pos_side']}",
+                    {
+                        "symbol": intent["symbol"],
+                        "pos_side": intent["pos_side"],
+                        "qty": intent.get("sz"),
+                        "veto_strength": intent["payload"].get("veto_strength"),
+                        "event_ids": intent["payload"].get("event_ids"),
+                        "audit_id": intent["payload"].get("veto_audit_id"),
+                        "close_px": record.get("close_px"),
+                    },
+                )
+            else:
+                failed += 1
+                self._write_audit(
+                    {
+                        "ts": moment.isoformat(),
+                        "event": "close_failed",
+                        "symbol": intent.get("symbol"),
+                        "pos_side": intent.get("pos_side"),
+                        "qty": intent.get("sz"),
+                        "decision_id": decision_id,
+                        "attempts": outcome["attempts"],
+                        "reason": outcome.get("reason"),
+                        "reason_code": outcome.get("reason_code"),
+                        "veto_audit_id": intent["payload"].get("veto_audit_id"),
+                    }
+                )
+                self._alert(
+                    "P1",
+                    f"29 事件门禁平仓失败: {intent.get('symbol')} {intent.get('pos_side')}",
+                    {
+                        "symbol": intent.get("symbol"),
+                        "pos_side": intent.get("pos_side"),
+                        "decision_id": decision_id,
+                        "reason": outcome.get("reason"),
+                        "reason_code": outcome.get("reason_code"),
+                    },
+                )
+            results.append(
+                {
+                    "decision_id": decision_id,
+                    "symbol": intent.get("symbol"),
+                    "executed": outcome["executed"],
+                    "reason": outcome.get("reason"),
+                }
+            )
+
+        return {
+            "ok": failed == 0,
+            "closed": closed,
+            "failed": failed,
+            "intents": len(intents),
+            "results": results,
+        }
+
+    # ---------------------------------------------------------- 提交
+
+    def _still_open(self, intent: dict) -> bool:
+        """提交前复核持仓是否仍存在（避免 SL/TP 已平后重复下单）。"""
+        try:
+            positions = self.ledger.list_domain_positions(domain=self.ledger_domain)
+        except Exception:  # noqa: BLE001 — 复核失败按仍在持处理，交给网关兜底
+            return True
+        symbol = str(intent.get("symbol") or "")
+        pos_side = str(intent.get("pos_side") or "")
+        for position in positions or []:
+            if (
+                str(position.get("inst_id") or "") == symbol
+                and str(position.get("pos_side") or "").lower() == pos_side
+                and float(position.get("qty") or 0.0) > 0
+            ):
+                return True
+        return False
+
+    def _submit_with_retry(self, intent: dict) -> dict:
+        attempts = 0
+        last: dict = {
+            "executed": False,
+            "reason": "not_submitted",
+            "reason_code": "",
+            "attempts": 0,
+        }
+        for attempt in range(2):
+            attempts += 1
+            self._cancel_sltp(intent)
+            started = time.monotonic()
+            try:
+                result = self.gateway.submit(intent)
+                executed = bool(getattr(result, "executed", False))
+                reason = str(getattr(result, "reason", "") or "")
+                reason_code = str(getattr(result, "reason_code", "") or "")
+                order_result = getattr(result, "order_result", None)
+            except Exception as exc:  # noqa: BLE001 — 提交异常按失败处理并重试
+                executed = False
+                reason = f"submit_exc:{exc}"
+                reason_code = "SUBMIT_EXC"
+                order_result = None
+            last = {
+                "executed": executed,
+                "reason": reason,
+                "reason_code": reason_code,
+                "order_result": order_result,
+                "attempts": attempts,
+                "latency_ms": int((time.monotonic() - started) * 1000),
+            }
+            if executed:
+                break
+            if attempt == 0:
+                try:
+                    self.sleep_fn(self.retry_interval_s)
+                except Exception:  # noqa: BLE001 — 测试注入的 sleep 失败不影响重试
+                    pass
+        return last
+
+    def _cancel_sltp(self, intent: dict) -> None:
+        """提交前撤销同标的 SL/TP 条件单，避免重复成交（SPEC §6 第 9 条）。"""
+        fn = getattr(self.gateway, "cancel_algo_orders", None)
+        if not callable(fn):
+            return
+        try:
+            fn(intent.get("symbol"), source="29-event-gate")
+        except Exception:  # noqa: BLE001 — 撤单失败不阻断平仓（拿不到订单号则跳过）
+            pass
+
+    # ---------------------------------------------------------- 落盘
+
+    def _write_close(self, intent: dict, outcome: dict, moment: datetime) -> dict:
+        payload = intent.get("payload") or {}
+        before = payload.get("position_before") or {}
+        order_result = outcome.get("order_result") or {}
+        record = {
+            "ts": moment.isoformat(),
+            "symbol": intent.get("symbol"),
+            "pos_side": intent.get("pos_side"),
+            "qty": intent.get("sz"),
+            "entry_px": before.get("avg_entry"),
+            "close_px": self._close_px(order_result),
+            "event_id": (payload.get("event_ids") or [None])[0],
+            "veto_strength": payload.get("veto_strength"),
+            "component": payload.get("component"),
+            "reason": intent.get("reason"),
+            "audit_id": payload.get("veto_audit_id"),
+            "decision_id": intent.get("decision_id"),
+            "latency_ms": outcome.get("latency_ms"),
+            "order_result": order_result,
+            # 事后评估字段：由离线任务回填（SPEC §6 第 8 条）
+            "px_1h_later": None,
+            "px_4h_later": None,
+            "px_24h_later": None,
+            "would_be_pnl": None,
+        }
+        self._append_jsonl(self.closes_path, record)
+        return record
+
+    @staticmethod
+    def _close_px(order_result: dict) -> float | None:
+        for key in ("avg_px", "avgPx", "fillPx", "fill_px", "px", "price"):
+            value = order_result.get(key)
+            if value not in (None, ""):
+                try:
+                    return float(value)
+                except (TypeError, ValueError):
+                    continue
+        return None
+
+    def _write_audit(self, record: dict) -> None:
+        self._append_jsonl(self.audit_path, record)
+
+    @staticmethod
+    def _append_jsonl(path: Path, record: dict) -> None:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except OSError:
+            pass  # 留痕失败不阻断主流程（FAIL-OPEN）
+
+    def _prime_recent(self, moment: datetime) -> None:
+        """进程重启后从 closes 尾部恢复 5min 幂等窗口。"""
+        if self._primed:
+            return
+        self._primed = True
+        for line in _tail_lines(self.closes_path):
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            decision_id = str(record.get("decision_id") or "")
+            if not decision_id:
+                continue
+            try:
+                closed_at = datetime.fromisoformat(str(record.get("ts")).replace("Z", "+00:00"))
+            except (TypeError, ValueError):
+                continue
+            if closed_at.tzinfo is None:
+                closed_at = closed_at.replace(tzinfo=timezone.utc)
+            if (moment - closed_at).total_seconds() < self.idempotent_window_s:
+                self._recent.setdefault(decision_id, closed_at)
+
+    # ---------------------------------------------------------- 开关/告警
+
+    def _killed(self) -> bool:
+        if os.getenv("29_EVENT_GATE_KILL") == "1":
+            return True
+        return KILL_FILE.exists()
+
+    def _load_view(self, moment: datetime) -> dict:
+        try:
+            import event_veto  # noqa: PLC0415
+
+            return event_veto.load_view(self.state_path, now=moment)
+        except Exception:  # noqa: BLE001 — 消费异常 → 本轮不执行
+            return {"enforce": False, "reason": "view_error"}
+
+    def _alert(self, level: str, message: str, details: dict) -> None:
+        if self.alert_fn is None:
+            return
+        try:
+            self.alert_fn(level, message, details)
+        except Exception:  # noqa: BLE001 — 告警失败不影响平仓
+            pass
+
+
+# ---------------------------------------------------------------- CLI
+
+
+def _build_runtime() -> tuple[Any, Any]:
+    """构造真实执行栈（凭证必需）；凭证缺失直接抛错，避免"假平仓"。"""
+    from credentials import load_okx_config  # noqa: PLC0415
+    from executors.okx_client import OKXSimulatedClient  # noqa: PLC0415
+    from position_ledger import PositionLedger  # noqa: PLC0415
+    from trade_execution_gateway import TradeExecutionGateway  # noqa: PLC0415
+
+    cfg = load_okx_config()
+    if not cfg or not cfg.get("api_key"):
+        raise RuntimeError("缺少 OKX 凭证（22 credentials.load_okx_config 为空）")
+    raw = OKXSimulatedClient(cfg)
+    ledger = PositionLedger()
+    gateway = TradeExecutionGateway(okx_client=raw, ledger=ledger)
+    return gateway, ledger
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse  # noqa: PLC0415
+
+    parser = argparse.ArgumentParser(description="29 事件门禁平仓执行器")
+    parser.add_argument("--once", action="store_true", help="执行一轮后退出")
+    parser.add_argument("--loop", action="store_true", help="按 interval 循环执行")
+    parser.add_argument("--interval", type=int, default=60, help="循环间隔秒（默认 60）")
+    parser.add_argument("--live", action="store_true", help="真正提交订单；默认只打印待平意图")
+    args = parser.parse_args(argv)
+
+    if not args.live:
+        # 演练：只读状态与持仓，打印会平哪些仓，不触碰网关
+        from position_ledger import PositionLedger  # noqa: PLC0415
+
+        view = EventVetoCloseExecutor(None, None)._load_view(datetime.now(timezone.utc))
+        module = _load_close_intent()
+        positions = PositionLedger().list_domain_positions(domain="50")
+        intents = module.enumerate_close_intents(view, positions) if module else []
+        print(
+            json.dumps(
+                {"enforce": view.get("enforce"), "intents": intents}, ensure_ascii=False, indent=2
+            )
+        )
+        return 0
+
+    gateway, ledger = _build_runtime()
+    executor = EventVetoCloseExecutor(gateway, ledger)
+
+    def _tick() -> dict:
+        summary = executor.run_once()
+        print(json.dumps(summary, ensure_ascii=False))
+        return summary
+
+    if args.loop:
+        while True:
+            _tick()
+            time.sleep(max(1, args.interval))
+    _tick()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

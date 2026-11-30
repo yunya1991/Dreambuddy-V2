@@ -598,6 +598,30 @@ class TradeExecutionGateway:
             self._contract_schema = None
         return self._contract_schema
 
+    def _event_veto_denied(self, sig: FinalDecisionSignal) -> str:
+        """29 事件门禁（SPEC-29 §4.3）：只拦 50-nn 的反向开仓。
+
+        FAIL-OPEN：状态文件不可用/非 live 模式/过期 → 放行。平仓不经过本函数。
+        """
+        if str(sig.source or "") != "50-nn":
+            return ""
+        if str(sig.action or "").lower() != "open":
+            return ""
+        if str(sig.direction or "").lower() not in ("long", "short"):
+            return ""
+        try:
+            if str(REPO_ROOT / "22-执行引擎中心") not in sys.path:
+                sys.path.insert(0, str(REPO_ROOT / "22-执行引擎中心"))
+            import event_veto  # noqa: PLC0415 — 局部导入保持 22 网关可独立加载
+
+            reason = event_veto.deny_reason(sig.symbol, sig.direction)
+        except Exception as exc:  # noqa: BLE001 — 门禁消费异常不阻断主网络
+            logger.warning("[Gateway] event veto 校验异常(FAIL-OPEN): %s", exc)
+            return ""
+        if reason:
+            logger.warning("[Gateway] 事件门禁拒绝: %s", reason)
+        return reason
+
     def _execution_rights_denied(self, sig: FinalDecisionSignal) -> str:
         """标的级单出口校验（49 §2.7 / 47 execution_rights）。
 
@@ -1471,6 +1495,18 @@ class TradeExecutionGateway:
         if self._shadow_only:
             return self._submit_shadow(sig)
 
+        # 29 事件门禁（第二层防御纵深）：仅拦 50-nn 反向开仓，平仓放行
+        _veto_deny = self._event_veto_denied(sig)
+        if _veto_deny:
+            result = ExecutionResult(
+                passed=False,
+                executed=False,
+                reason=_veto_deny,
+                reason_code="EVENT_VETO_29",
+            )
+            self._audit(sig, result)
+            return result
+
         # 标的级单出口（47 execution_rights）：只拦开仓，平仓永远放行
         _rights_deny = self._execution_rights_denied(sig)
         if _rights_deny:
@@ -2045,6 +2081,11 @@ class TradeExecutionGateway:
         }
         if sz is not None:
             kwargs["sz"] = sz
+        # reduce-only 透传：29 事件门禁平仓要求减仓单，客户端支持时才传（否则按 pos_side 自然减仓）
+        if sig.payload.get("reduce_only") and self._accepts_kwarg(
+            self._okx.place_order, "reduce_only"
+        ):
+            kwargs["reduce_only"] = True
         # 23 域出口：交易所侧打标签，便于按域审计（客户端不支持时自动跳过）
         _tag = sig.payload.get("tag") or ("evo23" if sig.source == "23-evolution" else None)
         if _tag and self._accepts_kwarg(self._okx.place_order, "tag"):

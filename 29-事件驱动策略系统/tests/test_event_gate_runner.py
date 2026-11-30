@@ -211,3 +211,13 @@ def test_components_news_present(tmp_path):
     assert news["window_h"] == 24
     assert isinstance(news["events"], list)
     assert "macro" in state["components"]
+
+
+def test_notifier_fires_only_on_transition_to_active(tmp_path):
+    events = []
+    runner = _runner(tmp_path, notifier=events.append)
+    runner.update(_track([_target()]), now=NOW)
+    assert len(events) == 1
+    assert events[0]["state"] == "active"
+    runner.update(_track([_target()]), now=NOW + timedelta(seconds=60))
+    assert len(events) == 1

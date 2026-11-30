@@ -1,0 +1,124 @@
+"""test_close_intent.py — P1-3 平仓意图生成契约（SPEC-29 §4.4 / §6.0-§6.2）。
+
+覆盖：逆向持仓命中、同向保留、强度边界、shadow 不产单、非 50 域忽略、
+domain 缺失回退推断、类别无 target、批量限流与排序、decision_id 幂等键。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from event_driven.close_intent import enumerate_close_intents
+
+NOW = datetime(2026, 11, 30, 10, 0, tzinfo=timezone.utc)
+
+
+def _view(**overrides):
+    payload = {
+        "enforce": True,
+        "mode": "live",
+        "state": "active",
+        "audit_id": "EG-TEST-0001",
+        "threshold_on": 0.75,
+        "targets": [
+            {
+                "asset_class": "crypto_l1l2",
+                "direction": "long",
+                "strength": 0.82,
+                "event_ids": ["EV-20261130-01"],
+            }
+        ],
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _pos(inst_id="BTC-USDT-SWAP", pos_side="short", qty=3.0, domain="50", avg_entry=100.0):
+    return {
+        "inst_id": inst_id,
+        "pos_side": pos_side,
+        "qty": qty,
+        "domain": domain,
+        "avg_entry": avg_entry,
+    }
+
+
+def test_reverse_position_generates_close_intent():
+    intents = enumerate_close_intents(_view(), [_pos()], now=NOW)
+    assert len(intents) == 1
+    intent = intents[0]
+    assert intent["source"] == "29-event-gate"
+    assert intent["action"] == "close"
+    assert intent["direction"] == "short"
+    assert intent["pos_side"] == "short"
+    assert intent["sz"] == 3.0
+    assert intent["payload"]["reduce_only"] is True
+    assert intent["payload"]["veto_audit_id"] == "EG-TEST-0001"
+    assert intent["payload"]["event_ids"] == ["EV-20261130-01"]
+    assert intent["decision_id"] == "29veto|BTC-USDT-SWAP|short|EV-20261130-01|20261130"
+    assert "强度 0.82" in intent["reason"]
+
+
+def test_same_direction_position_is_kept():
+    assert enumerate_close_intents(_view(), [_pos(pos_side="long")], now=NOW) == []
+
+
+def test_strength_below_threshold_is_kept():
+    view = _view(targets=[{"asset_class": "crypto_l1l2", "direction": "long", "strength": 0.74}])
+    assert enumerate_close_intents(view, [_pos()], now=NOW) == []
+
+
+def test_shadow_mode_generates_nothing():
+    assert enumerate_close_intents(_view(enforce=False), [_pos()], now=NOW) == []
+
+
+def test_non_managed_domain_is_ignored():
+    assert enumerate_close_intents(_view(), [_pos(domain="23")], now=NOW) == []
+
+
+def test_missing_domain_falls_back_to_managed_symbols():
+    inferred = enumerate_close_intents(
+        _view(), [_pos(domain="")], now=NOW, managed_symbols={"BTC-USDT-SWAP"}
+    )
+    assert len(inferred) == 1
+    assert inferred[0]["payload"]["source_inferred"] is True
+
+    unknown = enumerate_close_intents(_view(), [_pos(domain="")], now=NOW, managed_symbols={"ETH"})
+    assert unknown == []
+
+
+def test_class_without_target_is_kept():
+    positions = [_pos(inst_id="CL-USDT-SWAP", pos_side="short", qty=5.0)]
+    assert enumerate_close_intents(_view(), positions, now=NOW) == []
+
+
+def test_zero_qty_is_ignored():
+    assert enumerate_close_intents(_view(), [_pos(qty=0.0)], now=NOW) == []
+
+
+def test_batch_limit_and_sort_by_strength_times_notional():
+    positions = [
+        _pos(inst_id="DOGE-USDT-SWAP", qty=1.0),
+        _pos(inst_id="AVAX-USDT-SWAP", qty=10.0),
+        _pos(inst_id="PEPE-USDT-SWAP", qty=5.0),
+    ]
+    view = _view(
+        targets=[
+            {
+                "asset_class": "crypto_l3l4",
+                "direction": "long",
+                "strength": 0.9,
+                "event_ids": ["EV-L4"],
+            }
+        ]
+    )
+    # 幂等键含 inst_id，不同标的不会互相去重
+    intents = enumerate_close_intents(view, positions, now=NOW, max_batch=2)
+    assert [item["symbol"] for item in intents] == ["AVAX-USDT-SWAP", "PEPE-USDT-SWAP"]
+    assert len({item["decision_id"] for item in intents}) == 2
+
+
+def test_duplicate_position_rows_are_deduplicated():
+    row = _pos()
+    intents = enumerate_close_intents(_view(), [row, dict(row)], now=NOW)
+    assert len(intents) == 1

@@ -1,0 +1,180 @@
+"""close_intent — 由 VetoState + 50-NN 持仓快照生成 reduce-only 平仓意图。
+
+SPEC: docs/SPEC-29二层门禁与新闻驱动-v0.1.md §4.4 / §6.0-§6.2
+
+纯函数，只构造决策（不提交订单、不落账）；执行与留痕由 22
+``event_veto_close.EventVetoCloseExecutor`` 负责。
+
+约束：
+    * 仅处理 50-NN 受管持仓（domain == "50"；domain 缺失时按 50 注册表
+      标的清单回退并标 ``source_inferred``）；
+    * 只平「该资产类别方向逆向」的持仓，同向一律保留（D7）；
+    * 排序：``强度 × 名义敞口`` 降序，加密按 L4→L1；
+    * 单轮限量 ``max_batch``（SPEC §6.0：默认 5）。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable
+
+__all__ = ["enumerate_close_intents", "POS_SIDES"]
+
+POS_SIDES = ("long", "short")
+DEFAULT_MAX_BATCH = 5
+DEFAULT_THRESHOLD = 0.75
+_CRYPTO_LAYER_ORDER = {"crypto_l3l4": 0, "crypto_l1l2": 1}
+
+_bucket_fn: Any = None
+
+
+def _bucket_of(symbol: str) -> str | None:
+    """标的 → 敞口桶；复用 40 域分类（event_asset_matrix.bucket_of）。
+
+    以文件路径加载，避免在 22 侧独立加载本模块时触发包内重依赖。
+    """
+    global _bucket_fn
+    if _bucket_fn is None:
+        try:
+            path = Path(__file__).resolve().with_name("event_asset_matrix.py")
+            spec = importlib.util.spec_from_file_location("_event_asset_matrix_close", path)
+            if spec is None or spec.loader is None:
+                raise ImportError("event_asset_matrix spec unavailable")
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _bucket_fn = module.bucket_of
+        except Exception:  # noqa: BLE001 — 分类不可用 → 不产单（FAIL-OPEN）
+            _bucket_fn = False
+    if not _bucket_fn:
+        return None
+    try:
+        return _bucket_fn(symbol)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _as_float(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _notional(position: dict) -> float:
+    qty = _as_float(position.get("qty"))
+    px = _as_float(
+        position.get("avg_entry") or position.get("avg_entry_px") or position.get("mark_px")
+    )
+    return qty * px if px > 0 else qty
+
+
+def enumerate_close_intents(
+    view: dict,
+    positions: Iterable[dict],
+    *,
+    now: datetime | None = None,
+    max_batch: int = DEFAULT_MAX_BATCH,
+    managed_domain: str = "50",
+    managed_symbols: Iterable[str] | None = None,
+) -> list[dict]:
+    """返回待提交的平仓决策列表（已过滤、已排序、已限量）。
+
+    命中条件：
+        1. ``view["enforce"]`` 为真（fresh/hold + mode=live + active/hold）；
+        2. 持仓属于 50-NN 受管域；
+        3. 该类别存在 target 且方向与持仓相反、强度 ≥ 阈值。
+    """
+    if not isinstance(view, dict) or not view.get("enforce"):
+        return []
+    targets = {
+        str(item.get("asset_class")): item
+        for item in (view.get("targets") or [])
+        if isinstance(item, dict)
+    }
+    if not targets:
+        return []
+
+    moment = now or datetime.now(timezone.utc)
+    threshold = _as_float(view.get("threshold_on"), DEFAULT_THRESHOLD) or DEFAULT_THRESHOLD
+    managed = {str(symbol) for symbol in (managed_symbols or [])}
+    date_tag = moment.strftime("%Y%m%d")
+    intents: list[dict] = []
+    seen: set[str] = set()
+
+    for position in positions or []:
+        if not isinstance(position, dict):
+            continue
+        inst_id = str(position.get("inst_id") or position.get("symbol") or "")
+        pos_side = str(position.get("pos_side") or position.get("direction") or "").lower()
+        qty = _as_float(position.get("qty"))
+        if not inst_id or pos_side not in POS_SIDES or qty <= 0:
+            continue
+
+        domain = str(position.get("domain") or "").strip()
+        source_inferred = False
+        if domain:
+            if domain != str(managed_domain):
+                continue
+        else:
+            if inst_id not in managed:
+                continue
+            source_inferred = True
+
+        asset_class = _bucket_of(inst_id)
+        target = targets.get(str(asset_class or ""))
+        if target is None:
+            continue
+        target_dir = str(target.get("direction") or "").lower()
+        if target_dir not in POS_SIDES or target_dir == pos_side:
+            continue
+        strength = _as_float(target.get("strength"))
+        if strength < threshold:
+            continue
+
+        event_ids = [str(event_id) for event_id in (target.get("event_ids") or [])]
+        event_id = event_ids[0] if event_ids else "noevent"
+        decision_id = f"29veto|{inst_id}|{pos_side}|{event_id}|{date_tag}"
+        if decision_id in seen:
+            continue
+        seen.add(decision_id)
+
+        intents.append(
+            {
+                "signal_id": (f"29-event-gate|close|{inst_id}|{moment.strftime('%Y%m%dT%H%M%S')}"),
+                "decision_id": decision_id,
+                "source": "29-event-gate",
+                "symbol": inst_id,
+                "direction": pos_side,
+                "confidence": round(strength, 4),
+                "action": "close",
+                "sz": qty,
+                "pos_side": pos_side,
+                "reason": f"event_veto_close: 29 方向 {target_dir} 强度 {strength:.2f}",
+                "payload": {
+                    "veto_audit_id": str(view.get("audit_id") or ""),
+                    "reduce_only": True,
+                    "event_ids": event_ids,
+                    "veto_strength": round(strength, 4),
+                    "component": "news",
+                    "asset_class": asset_class,
+                    "source_inferred": source_inferred,
+                    "position_before": {
+                        "qty": qty,
+                        "avg_entry": position.get("avg_entry"),
+                        "domain": domain or None,
+                    },
+                },
+                "_sort_key": (
+                    -(strength * _notional(position)),
+                    _CRYPTO_LAYER_ORDER.get(str(asset_class), 9),
+                ),
+            }
+        )
+
+    intents.sort(key=lambda item: item["_sort_key"])
+    for item in intents:
+        item.pop("_sort_key", None)
+    limit = max(0, int(max_batch))
+    return intents[:limit]

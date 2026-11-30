@@ -681,6 +681,15 @@
     "default": "evolution_only",
     "mapping_note": "2026-11-14 起 11 域不再有独立执行出口：所有下单经 22 TradeExecutionGateway。11 域仍需 EXECUTION_AUTHORITY 允许对应 source_tag 才能发起信号，但最终执行权在 22；本表不自动改 11 域运行时配置。"
   },
+  "event29_gate": {
+    "gate": "EVENT_GATE_MODE",
+    "source": "29-event-gate",
+    "executor": "22-执行引擎中心/event_veto_close.py → TradeExecutionGateway（reduce-only 市价平仓）",
+    "open": false,
+    "close_only": true,
+    "scope": "fifty_nn_domain",
+    "mapping_note": "2026-11-30 SPEC-29 二层门禁：29 永久无开仓权，只对 50-NN 受管持仓做事件驱动的 reduce-only 平仓；本块仅为能力声明，22 网关判定仍只读 symbols/classes/defaults，不参与开仓出口归属。平仓不受执行权与 13 门禁阻断；mode=shadow 时只算不平，live 才执行。"
+  },
   "fifty_nn_domain": {
     "gate": "50_KILL_SWITCH",
     "default_outcome": "paper",

@@ -1,0 +1,240 @@
+"""22 事件门禁平仓执行器测试（SPEC-29 §4.4 / §6 / §7.4）。
+
+覆盖：逆向持仓平仓 + 留痕、同向保留、shadow 不执行、5min 幂等、
+超窗重试、失败重试 1 次并告警、kill-switch、持仓读取失败告警。
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+_22_DIR = Path(__file__).resolve().parents[1]
+if str(_22_DIR) not in sys.path:
+    sys.path.insert(0, str(_22_DIR))
+
+from event_veto_close import EventVetoCloseExecutor  # noqa: E402
+
+NOW = datetime(2026, 11, 30, 10, 0, tzinfo=timezone.utc)
+
+
+class _Result:
+    def __init__(self, executed=True, reason="ok", reason_code="PASSED", order_result=None):
+        self.executed = executed
+        self.reason = reason
+        self.reason_code = reason_code
+        self.order_result = (
+            order_result if order_result is not None else {"ok": True, "avg_px": 101.5}
+        )
+
+
+class _Gateway:
+    def __init__(self, results=None):
+        self.calls = []
+        self.cancel_calls = []
+        self._results = list(results or [])
+
+    def cancel_algo_orders(self, inst_id=None, source=""):
+        self.cancel_calls.append((inst_id, source))
+        return {"ok": True}
+
+    def submit(self, decision):
+        self.calls.append(decision)
+        if self._results:
+            return self._results.pop(0)
+        return _Result()
+
+
+class _Ledger:
+    def __init__(self, positions=None, error=None):
+        self._positions = positions or []
+        self._error = error
+
+    def list_domain_positions(self, domain=None, include_closed=False):
+        if self._error:
+            raise RuntimeError(self._error)
+        return [
+            dict(item) for item in self._positions if not domain or item.get("domain") == domain
+        ]
+
+
+def _position(inst_id="BTC-USDT-SWAP", pos_side="short", qty=3.0, domain="50"):
+    return {
+        "inst_id": inst_id,
+        "pos_side": pos_side,
+        "qty": qty,
+        "domain": domain,
+        "avg_entry": 100.0,
+    }
+
+
+def _state_file(tmp_path, *, mode="live", state="active", strength=0.82, age_s=10):
+    moment = datetime.fromtimestamp(NOW.timestamp() - age_s, tz=timezone.utc)
+    payload = {
+        "schema_version": "1.1",
+        "updated_at": moment.isoformat(),
+        "mode": mode,
+        "state": state,
+        "thresholds": {"on": 0.75, "off": 0.55},
+        "targets": [
+            {
+                "asset_class": "crypto_l1l2",
+                "direction": "long",
+                "strength": strength,
+                "event_ids": ["EV-20261130-01"],
+            }
+        ],
+        "audit_id": "EG-TEST-22",
+        "degraded": False,
+    }
+    path = tmp_path / "event_veto_state.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def _recorder(sink):
+    def _fn(level, message, details=None):
+        sink.append((level, message, details))
+
+    return _fn
+
+
+def _executor(tmp_path, gateway, ledger, alerts=None, **kwargs):
+    return EventVetoCloseExecutor(
+        gateway,
+        ledger,
+        state_path=_state_file(tmp_path),
+        closes_path=tmp_path / "event_gate_closes.jsonl",
+        audit_path=tmp_path / "event_gate_close_audit.jsonl",
+        alert_fn=(_recorder(alerts) if alerts is not None else None),
+        sleep_fn=lambda _s: None,
+        **kwargs,
+    )
+
+
+def test_opposite_position_closed_and_recorded(tmp_path):
+    gateway = _Gateway()
+    alerts = []
+    executor = _executor(tmp_path, gateway, _Ledger([_position()]), alerts)
+
+    out = executor.run_once(now=NOW)
+
+    assert out["closed"] == 1
+    assert gateway.cancel_calls == [("BTC-USDT-SWAP", "29-event-gate")]
+    assert len(gateway.calls) == 1
+    decision = gateway.calls[0]
+    assert decision["action"] == "close"
+    assert decision["pos_side"] == "short"
+    assert decision["sz"] == 3.0
+    assert decision["payload"]["reduce_only"] is True
+
+    lines = (tmp_path / "event_gate_closes.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    record = json.loads(lines[0])
+    assert record["symbol"] == "BTC-USDT-SWAP"
+    assert record["pos_side"] == "short"
+    assert record["qty"] == 3.0
+    assert record["entry_px"] == 100.0
+    assert record["close_px"] == 101.5
+    assert record["event_id"] == "EV-20261130-01"
+    assert record["veto_strength"] == 0.82
+    assert record["audit_id"] == "EG-TEST-22"
+    assert record["decision_id"].startswith("29veto|BTC-USDT-SWAP|short|")
+    assert record["latency_ms"] >= 0
+    assert alerts and alerts[0][0] == "P2"
+
+
+def test_same_direction_position_kept(tmp_path):
+    gateway = _Gateway()
+    executor = _executor(tmp_path, gateway, _Ledger([_position(pos_side="long")]))
+    out = executor.run_once(now=NOW)
+    assert out["closed"] == 0
+    assert gateway.calls == []
+
+
+def test_shadow_mode_does_not_close(tmp_path):
+    gateway = _Gateway()
+    executor = _executor(tmp_path, gateway, _Ledger([_position()]))
+    executor.state_path = _state_file(tmp_path, mode="shadow")
+    out = executor.run_once(now=NOW)
+    assert out["skipped"] == "not_enforcing"
+    assert gateway.calls == []
+
+
+def test_idempotent_within_five_minutes(tmp_path):
+    gateway = _Gateway()
+    executor = _executor(tmp_path, gateway, _Ledger([_position()]))
+
+    first = executor.run_once(now=NOW)
+    second = executor.run_once(now=NOW)
+
+    assert first["closed"] == 1
+    assert second["closed"] == 0
+    assert len(gateway.calls) == 1
+    assert second["results"][0]["skipped"] == "idempotent"
+
+
+def test_recloses_after_window(tmp_path):
+    gateway = _Gateway()
+    executor = _executor(tmp_path, gateway, _Ledger([_position()]))
+    executor.run_once(now=NOW)
+    out = executor.run_once(now=NOW.replace(minute=10))
+    assert out["closed"] == 1
+    assert len(gateway.calls) == 2
+
+
+def test_failure_retries_once_and_alerts(tmp_path):
+    gateway = _Gateway([_Result(executed=False, reason="boom", reason_code="X")] * 2)
+    alerts = []
+    executor = _executor(tmp_path, gateway, _Ledger([_position()]), alerts)
+
+    out = executor.run_once(now=NOW)
+
+    assert out["failed"] == 1
+    assert len(gateway.calls) == 2
+    assert any(item[0] == "P1" for item in alerts)
+    assert (tmp_path / "event_gate_closes.jsonl").exists() is False
+    audit = (tmp_path / "event_gate_close_audit.jsonl").read_text(encoding="utf-8")
+    assert "close_failed" in audit
+
+
+def test_kill_switch_blocks_execution(tmp_path, monkeypatch):
+    gateway = _Gateway()
+    executor = _executor(tmp_path, gateway, _Ledger([_position()]))
+    monkeypatch.setenv("29_EVENT_GATE_KILL", "1")
+    out = executor.run_once(now=NOW)
+    assert out["skipped"] == "kill_switch"
+    assert gateway.calls == []
+
+
+def test_ledger_error_alerts_and_skips(tmp_path):
+    alerts = []
+    executor = _executor(tmp_path, _Gateway(), _Ledger(error="db down"), alerts)
+    out = executor.run_once(now=NOW)
+    assert out["closed"] == 0
+    assert out["error"].startswith("ledger:")
+    assert alerts and alerts[0][0] == "P1"
+
+
+class _SequentialLedger:
+    def __init__(self, batches):
+        self._batches = list(batches)
+
+    def list_domain_positions(self, domain=None, include_closed=False):
+        batch = self._batches[0]
+        if len(self._batches) > 1:
+            self._batches.pop(0)
+        return [dict(item) for item in batch if not domain or item.get("domain") == domain]
+
+
+def test_position_gone_before_submit_skips(tmp_path):
+    gateway = _Gateway()
+    executor = _executor(tmp_path, gateway, _SequentialLedger([[_position()], []]))
+    out = executor.run_once(now=NOW)
+    assert out["closed"] == 0
+    assert gateway.calls == []
+    assert out["results"][0]["skipped"] == "closed_by_sl"
+    audit = (tmp_path / "event_gate_close_audit.jsonl").read_text(encoding="utf-8")
+    assert "closed_by_sl" in audit

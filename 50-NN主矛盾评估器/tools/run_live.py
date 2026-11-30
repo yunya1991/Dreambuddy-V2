@@ -49,6 +49,7 @@ from adapters.factor_priors_provider import (  # noqa: E402
     is_overlay_enabled,
     resolve_coef,
 )
+from adapters.veto_constraint import match as match_veto  # noqa: E402
 from adapters.volatility_adapter import atr_pct_for  # noqa: E402
 from chain_events import emit_stage, new_trace_id  # noqa: E402
 from core.decision import make_decision  # noqa: E402
@@ -213,6 +214,7 @@ def run(
         "reason": None,
         "decisions": [],
         "skipped": [],
+        "vetoed": [],
         # M4-4：灰度参数随每次运行留档（归因/复现的唯一入口）
         "overlay": {
             "enabled": overlay_enabled,
@@ -341,6 +343,35 @@ def run(
                 mode="live",
                 reason_category="wait_constraint_freeze",
                 data={"outcome": outcome, "direction": decision.get("direction")},
+                runtime=_RUNTIME,
+                ts=now,
+            )
+            continue
+        # 29 事件门禁（第一层）：反向 live 单不生成；shadow 落账不受影响
+        veto = match_veto(inst_id, str(decision.get("direction") or ""))
+        if veto:
+            decision["vetoed"] = True
+            result["skipped"].append({"symbol": inst_id, "reason": "EVENT_VETO_29"})
+            result["vetoed"].append(
+                {
+                    "symbol": inst_id,
+                    "direction": decision.get("direction"),
+                    "veto_direction": veto.get("direction"),
+                    "asset_class": veto.get("asset_class"),
+                    "strength": veto.get("strength"),
+                    "audit_id": veto.get("audit_id"),
+                }
+            )
+            emit_stage(
+                "M11",
+                "run_live.veto",
+                inst_id,
+                "skip",
+                trace_id=trace,
+                decision_id=did,
+                mode="live",
+                reason_category="wait_constraint_freeze",
+                data={"reason": "EVENT_VETO_29", **result["vetoed"][-1]},
                 runtime=_RUNTIME,
                 ts=now,
             )

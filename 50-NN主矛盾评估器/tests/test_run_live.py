@@ -23,6 +23,12 @@ def _no_network_atr(monkeypatch):
     monkeypatch.setattr(run_live, "atr_pct_for", lambda *_a, **_k: 0.0)
 
 
+@pytest.fixture(autouse=True)
+def _no_veto_by_default(monkeypatch):
+    """默认无 29 事件门禁（避免单测依赖真实 VetoState 文件）；门禁用例自行覆盖。"""
+    monkeypatch.setattr(run_live, "match_veto", lambda *_a, **_k: None)
+
+
 def _evidence(symbol: str, expires_at: datetime) -> dict:
     return {
         "signal_id": f"sig-{symbol}",
@@ -356,3 +362,57 @@ def test_decision_sltp_falls_back_to_class_floor(monkeypatch, tmp_path):
     assert row["sl_pct"] == 3.0
     assert row["tp_pct"] == 6.0
     assert 0 < row["sl_pct"] < 10 and 0 < row["tp_pct"] < 20
+
+
+def _stub_live_inputs(monkeypatch, tmp_path, direction="long"):
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(
+        run_live, "load_evidences", lambda _: [_evidence("ARB", now + timedelta(hours=1))]
+    )
+    monkeypatch.setattr(run_live, "load_rights", lambda: {"symbols": {}})
+    monkeypatch.setattr(run_live, "load_constraints", lambda: {})
+    monkeypatch.setattr(run_live, "is_kill_switch_on", lambda: False)
+    monkeypatch.setattr(run_live, "propagate_resonance", lambda d, e, c: d)
+    monkeypatch.setattr(
+        run_live,
+        "make_decision",
+        lambda evidences, **kwargs: {
+            "signal_id": "50-nn|ARB",
+            "symbol": kwargs["symbol"],
+            "direction": direction,
+            "execution": {"outcome": "live:50-bypass", "allowed": True},
+        },
+    )
+
+
+def test_veto_suppresses_live_decision(monkeypatch, tmp_path):
+    """29 反向 veto 生效时，50 不产 live 单（保留观察，不落 outbox）。"""
+    _stub_live_inputs(monkeypatch, tmp_path, direction="long")
+    monkeypatch.setattr(
+        run_live,
+        "match_veto",
+        lambda symbol, direction: {
+            "asset_class": "crypto_l3l4",
+            "direction": "short",
+            "strength": 0.83,
+            "event_ids": ["EV-1"],
+            "audit_id": "EG-1",
+        },
+    )
+
+    result = run_live.run(tmp_path / "bus.json", tmp_path / "out", ("ARB-USDT-SWAP",), "m-1")
+    assert result["status"] == "skipped"
+    assert result["decisions"] == []
+    assert result["vetoed"][0]["veto_direction"] == "short"
+    assert result["skipped"][0]["reason"] == "EVENT_VETO_29"
+    assert not (tmp_path / "out" / "outbox.jsonl").exists()
+
+
+def test_no_veto_still_emits_live_decision(monkeypatch, tmp_path):
+    _stub_live_inputs(monkeypatch, tmp_path, direction="long")
+    monkeypatch.setattr(run_live, "match_veto", lambda symbol, direction: None)
+
+    result = run_live.run(tmp_path / "bus.json", tmp_path / "out", ("ARB-USDT-SWAP",), "m-1")
+    assert result["status"] == "ok"
+    assert len(result["decisions"]) == 1
+    assert result["vetoed"] == []

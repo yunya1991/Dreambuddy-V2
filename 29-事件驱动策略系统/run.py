@@ -91,7 +91,29 @@ def cmd_gate(args) -> None:
     mode = os.environ.get("EVENT_GATE_MODE") or args.mode
     if mode not in {"shadow", "live"}:
         mode = "shadow"
-    runner = EventGateRunner(mode=mode)
+
+    def _notify(state: dict) -> None:
+        """激活通知（SPEC §7.4 P2）：仅 live 接线，shadow 不推以免噪音。"""
+        try:
+            sys.path.insert(0, str(BASE_DIR.parent / "15-监控告警系统"))
+            import feishu_alert  # noqa: PLC0415
+
+            targets = state.get("targets") or []
+            summary = ", ".join(
+                f"{t.get('asset_class')}:{t.get('direction')}@{float(t.get('strength') or 0):.2f}"
+                for t in targets
+            )
+            feishu_alert.send_alert(
+                "trading",
+                "P2",
+                f"29 事件门禁激活: {summary or '-'}",
+                details={"audit_id": state.get("audit_id"), "reason": state.get("reason")},
+                system="event-gate",
+            )
+        except Exception:  # noqa: BLE001 — 通知失败不影响门禁
+            pass
+
+    runner = EventGateRunner(mode=mode, notifier=(_notify if mode == "live" else None))
     source = NewsEventSource(hot_news_path=args.hot_news or None)
     kill_file = BASE_DIR / "runtime" / "EVENT_GATE_KILL"
 
