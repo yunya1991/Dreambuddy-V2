@@ -51,13 +51,26 @@ _L1AGG_ROOT = os.path.join(
 )
 if _L1AGG_ROOT not in sys.path:
     sys.path.insert(0, _L1AGG_ROOT)
+
+# SPEC-54e P0：联想推荐门控所需的轻量元数据路径（只 stat/exists，不预跑重查询）
+_PROJECT_ROOT = os.path.abspath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+)
+_NEWS_JSON = os.path.join(_PROJECT_ROOT, "39-金融语义蒸馏系统", "hot_news.json")
+_RELATIONSHIP_DB = os.path.join(_L1AGG_ROOT, "data", "relationship_registry.db")
 # S1-c 价格回显（asof 验证 + 默认基准）：加密→BTC；美股→标普/纳指/道指；
 # 美联储/宏观→黄金/美股指数；大宗商品→石油；避险→黄金；其他→BTC。
 from l1agg.align import AlignError as _AlignError  # noqa: E402
 from l1agg.align import load_leader as _load_leader  # noqa: E402
 
 # 四类追问钩子 + 三项可执行能力（龙头对照 / 相关性 Top / 延续性强度）
-from l1agg.hooks import build_hooks, format_hooks  # noqa: E402
+from l1agg.availability import evaluate as _evaluate_availability  # noqa: E402
+from l1agg.hooks import (  # noqa: E402
+    build_hooks,
+    format_hooks,
+    leader_of,
+    peer_of,
+)
 from l1agg.price_echo import (  # noqa: E402
     PriceEchoError as _PriceEchoError,
 )
@@ -89,6 +102,7 @@ from l1agg.series_catalog import (  # noqa: E402
     resolve_metric,
     resolve_whale_metric,
 )
+from l1agg.suggest import build_suggestions as _build_suggestions  # noqa: E402
 
 # SPEC v1.5: 实体别名表（SSoT，39-金融语义蒸馏系统接管维护）
 _ALIASES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "entity_aliases.json")
@@ -147,8 +161,126 @@ def _symbols_in_message(message):
     return out
 
 
+# ---- SPEC-54e P0：会话级联想推荐上下文（入口注入，避免改 7 个执行器签名）----
+_SUGGEST_CTX = {
+    "enabled": None,  # None=跟随环境变量 SUGGESTIONS_ENABLED
+    "asked": (),  # ((intent, entity), ...)
+    "session_id": "",
+    "intent": "",
+    "message": "",
+}
+
+
+def configure_suggestions(*, asked=None, session_id="", intent="", message="", enabled=None):
+    """由入口（main / l1_route_signal）注入会话上下文：本轮意图与已问 (intent, entity)。"""
+    pairs = []
+    if isinstance(asked, (list, tuple)):
+        for item in asked:
+            try:
+                if isinstance(item, dict):
+                    pairs.append((str(item.get("intent") or ""), str(item.get("entity") or "")))
+                elif isinstance(item, (list, tuple)) and len(item) >= 2:
+                    pairs.append((str(item[0]), str(item[1])))
+            except Exception:
+                continue
+    _SUGGEST_CTX["asked"] = tuple(p for p in pairs if p[0] and p[1])
+    _SUGGEST_CTX["session_id"] = str(session_id or "")
+    _SUGGEST_CTX["intent"] = str(intent or "")
+    _SUGGEST_CTX["message"] = str(message or "")
+    if enabled is not None:
+        _SUGGEST_CTX["enabled"] = bool(enabled)
+
+
+def _suggestions_enabled():
+    override = _SUGGEST_CTX.get("enabled")
+    if override is not None:
+        return bool(override)
+    raw = (os.environ.get("SUGGESTIONS_ENABLED", "1") or "1").strip().lower()
+    return raw not in ("0", "false", "off", "no")
+
+
+def _derive_from_result(result):
+    """从本轮结果提取派生信息（相关性 Top1 指标），供 series 维度联想。"""
+    derived = {}
+    data = result.get("data")
+    if isinstance(data, dict):
+        topk = data.get("topk")
+        if isinstance(topk, list) and topk and isinstance(topk[0], dict):
+            label = topk[0].get("label")
+            if label:
+                derived["top_metric"] = str(label)
+    return derived
+
+
+def _availability_facts(symbol, derived):
+    """只读轻量元数据：资产是否在龙头注册表 / 相关性库是否存在 / 新闻制品新鲜度。"""
+    facts = {}
+    try:
+        from l1agg.leader_registry import resolve as _resolve_binding
+
+        resolved = _resolve_binding(symbol) is not None
+    except Exception:
+        resolved = False
+    for dim in ("price", "compare", "persistence"):
+        facts[dim] = {"resolved": resolved}
+    facts["series"] = {"resolved": bool(derived.get("top_metric"))}
+    try:
+        facts["correlation"] = {"exists": os.path.isfile(_RELATIONSHIP_DB)}
+    except Exception:
+        facts["correlation"] = {"exists": False}
+    try:
+        st = os.stat(_NEWS_JSON)
+        facts["news"] = {"mtime_ts": int(st.st_mtime), "non_empty": st.st_size > 64}
+    except Exception:
+        facts["news"] = {"mtime_ts": 0, "non_empty": False}
+    # fundamental / event：P0 默认不查 DAL（SPEC §4.4 允许不生成候选，FAIL-OPEN 为少推荐）
+    return facts
+
+
+def _format_suggestions_text(suggestions):
+    lines = [f"{i}) {s['label']}" for i, s in enumerate(suggestions, 1)]
+    return "\n\n您还可以继续问：\n" + "\n".join(lines)
+
+
+def _attach_suggestions(result, symbol):
+    """生成确定性 suggestions 并挂到 result/data；无候选返回 None（交由回退路径）。"""
+    derived = _derive_from_result(result)
+    availability = _evaluate_availability(
+        _availability_facts(symbol, derived), now_ts=int(time.time())
+    )
+    current = {"intent": _SUGGEST_CTX.get("intent") or "", "entity": (symbol or "").upper()}
+    scorer = (os.environ.get("SUGGEST_SCORER", "rrf") or "rrf").strip().lower()
+    if scorer not in ("rrf", "linear"):
+        scorer = "rrf"
+    suggestions = _build_suggestions(
+        symbol,
+        current=current,
+        asked=_SUGGEST_CTX.get("asked") or (),
+        derived=derived,
+        availability=availability,
+        peer=peer_of(symbol),
+        leader=leader_of(symbol),
+        limit=3,
+        scorer=scorer,
+    )
+    if not suggestions:
+        return None
+    data = result.get("data")
+    if isinstance(data, dict):
+        data["suggestions"] = suggestions
+    result["suggestions"] = suggestions
+    result["answer"] = (result.get("answer") or "") + _format_suggestions_text(suggestions)
+    return suggestions
+
+
 def _attach_hooks(result, symbol, *, at_day=None, subject=None):
-    """给答案追加四类追问钩子（结构化 + 文本可选项）。FAIL-OPEN。"""
+    """答案尾部追问：优先确定性会话级 suggestions，失败/为空回退固定 4 钩子。FAIL-OPEN。"""
+    if _suggestions_enabled():
+        try:
+            if _attach_suggestions(result, symbol):
+                return result
+        except Exception:
+            pass
     try:
         hooks = build_hooks(symbol, at_day=at_day, subject=subject)
     except Exception:
@@ -2447,6 +2579,13 @@ def main():
         req = {}
     intent = req.get("intent", "")
     message = req.get("message", "")
+    # SPEC-54e P0：注入会话上下文（asked / session_id），供联想推荐去重
+    configure_suggestions(
+        asked=req.get("asked"),
+        session_id=req.get("session_id", ""),
+        intent=intent,
+        message=message,
+    )
     try:
         if intent == "data_query":
             result = exec_data_query(message)

@@ -135,6 +135,23 @@ def _dq():
     return _dq_module
 
 
+# SPEC-54e P0：会话上下文（asked / session_id）由入口注入，执行器据此去重联想推荐
+_SUGGEST_REQ = {"asked": (), "session_id": "", "message": ""}
+
+
+def _apply_suggest_ctx(intent: str, message: str) -> None:
+    """把请求级会话上下文转交执行器；失败不影响主链路。"""
+    try:
+        _dq().configure_suggestions(
+            asked=_SUGGEST_REQ.get("asked") or (),
+            session_id=_SUGGEST_REQ.get("session_id") or "",
+            intent=intent,
+            message=message,
+        )
+    except Exception:  # noqa: BLE001 — 联想上下文失败绝不阻塞 L1 直答
+        pass
+
+
 _catalog_module = None
 
 
@@ -835,6 +852,55 @@ def extract_json(raw: str):
     return None
 
 
+# SPEC-54e §4.8.1：L1 无法确定性承接时，产出一条升级 L2 的候选（排第 1）
+_ESCALATION_REASONS = frozenset(
+    {
+        "l1_no_executor",
+        "analysis_requires_l2",
+        "compound_query",
+        "intent_unknown",
+        "recall_empty",
+    }
+)
+
+
+def _first_escalation_reason(reasons) -> str:
+    for reason in reasons or []:
+        key = str(reason)
+        if key in _ESCALATION_REASONS:
+            return key
+    return "recall_empty"
+
+
+def _escalation_enabled() -> bool:
+    """SPEC §八 回滚：ESCALATION_ENABLED=false 独立关闭升级推荐（不影响普通联想）。"""
+    raw = (os.environ.get("ESCALATION_ENABLED", "1") or "1").strip().lower()
+    return raw not in ("0", "false", "off", "no")
+
+
+def _build_escalation(intent: str, reason: str):
+    """构造 1 条 escalate_l2 候选；失败/非矩阵原因/开关关闭返回空表（FAIL-OPEN）。"""
+    if not _escalation_enabled():
+        return []
+    if reason not in _ESCALATION_REASONS:
+        return []
+    try:
+        from l1agg.suggest import escalation_candidate  # noqa: PLC0415 — 懒加载
+
+        question = str(_SUGGEST_REQ.get("message") or "")
+        guess = intent if intent and intent != "unknown" else reason
+        return [
+            escalation_candidate(
+                reason=reason,
+                question=question,
+                has_model=True,
+                missing_capability=guess,
+            )
+        ]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def _unknown_result(
     trace_id: str = "",
     intent: str = "unknown",
@@ -849,6 +915,7 @@ def _unknown_result(
         "data": None,
         "degraded": degraded,
         "trace_id": trace_id,
+        "suggestions": _build_escalation(intent, reason),
         "route_signal": RouteConfidenceResult(
             route_confidence=0.0,
             decision=L2_HANDOFF,
@@ -936,6 +1003,7 @@ def _route_deterministic(
     （阈值本身不变，仍由 route_confidence 单一事实源维护）。
     reason 由调用方指定：确定性注册表 / 产物可用性（EXECUTOR_AVAILABILITY_INTENTS）。
     """
+    _apply_suggest_ctx(intent, message)
     try:
         result = EXECUTORS[intent](message)
     except Exception as e:
@@ -967,11 +1035,21 @@ def _route_deterministic(
     }
 
 
-def _route_query_impl(message: str, intent: str = "", trace_id: str = "") -> dict:
+def _route_query_impl(
+    message: str,
+    intent: str = "",
+    trace_id: str = "",
+    asked=None,
+    session_id: str = "",
+) -> dict:
     """门控主流程：意图 → recall → evaluate_route → L1 直答 / L2 交接（全程 FAIL-OPEN）。
 
     trace_id 由前端入口生成并透传（执行链 SPEC §6.2），L1 直答的 settle 案例落同一 trace。
+    asked/session_id 供 SPEC-54e 联想推荐去重（服务端只校验与截断）。
     """
+    _SUGGEST_REQ["asked"] = tuple(asked or ())[:50]
+    _SUGGEST_REQ["session_id"] = str(session_id or "")
+    _SUGGEST_REQ["message"] = message or ""
     strategy = _routing_strategy()
     intent = (intent or "").strip()
     if intent not in EXECUTORS:
@@ -1053,9 +1131,12 @@ def _route_query_impl(message: str, intent: str = "", trace_id: str = "") -> dic
     }
 
     if signal.decision != L1_DIRECT:
+        # SPEC-54e §4.8.1：召回不足/低置信交 L2 时，给出 1 条 escalation（排第 1）
+        out["suggestions"] = _build_escalation(intent, _first_escalation_reason(signal.reasons))
         return out
 
     # L1 零 token 直答：复用十意图执行器（执行异常不外抛）
+    _apply_suggest_ctx(intent, message)
     try:
         result = EXECUTORS[intent](message)
     except Exception as e:
@@ -1076,16 +1157,37 @@ def _route_query_impl(message: str, intent: str = "", trace_id: str = "") -> dic
     return out
 
 
-def route_query(message: str, intent: str = "", trace_id: str = "") -> dict:
+def route_query(
+    message: str,
+    intent: str = "",
+    trace_id: str = "",
+    asked=None,
+    session_id: str = "",
+) -> dict:
     """对外入口：L2 交接挂建议器实盘建议 + 建议器影子记录（均可关闭）。"""
-    out = attach_to_route_result(_route_query_impl(message, intent, trace_id))
+    out = attach_to_route_result(
+        _route_query_impl(message, intent, trace_id, asked=asked, session_id=session_id)
+    )
     if not out.get("handled"):
+        # SPEC-54e §4.8.5：escalation 固定第 1 位，其余 L1 建议最多 2 条
+        escalation = list(out.get("suggestions") or [])
         try:
             import l1_suggest as _suggest  # noqa: PLC0415 — 可选依赖
 
-            out["suggestions"] = _suggest.build_suggestions(message)
+            extra = _suggest.build_suggestions(message) or []
         except Exception:  # noqa: BLE001 — 建议器失败不影响主链路
-            out["suggestions"] = []
+            extra = []
+        seen = {str(s.get("query") or "") for s in escalation}
+        for item in extra:
+            if len(escalation) >= 3:
+                break
+            query = str((item or {}).get("query") or "")
+            if query and query in seen:
+                continue
+            if item:
+                escalation.append(item)
+                seen.add(query)
+        out["suggestions"] = escalation[:3]
     try:
         import l1_suggest_shadow as _shadow  # noqa: PLC0415 — 可选依赖，缺失不影响主链路
 
@@ -1101,6 +1203,26 @@ def route_query(message: str, intent: str = "", trace_id: str = "") -> dict:
     return out
 
 
+def _record_escalation_gap(result: dict, message: str) -> None:
+    """escalation → 48-涌现架构 gap 流（同缺口聚合）。FAIL-OPEN，不抛异常。"""
+    if not _escalation_enabled():
+        return
+    for item in result.get("suggestions") or []:
+        if not isinstance(item, dict) or item.get("kind") != "escalate_l2":
+            continue
+        from l1agg.gaps import record_escalation_gap  # noqa: PLC0415 — 懒加载
+
+        reasons = (result.get("route_signal") or {}).get("reasons") or []
+        reason = str(item.get("l1_reason") or (reasons[0] if reasons else "unknown"))
+        record_escalation_gap(
+            question=message,
+            l1_reason=reason,
+            intent_guess=str(item.get("missing_capability") or ""),
+            entity=str(item.get("entity") or ""),
+        )
+        return
+
+
 def main():
     try:
         if len(sys.argv) > 1:
@@ -1112,12 +1234,20 @@ def main():
     message = req.get("message", "") or ""
     intent = req.get("intent", "") or ""
     trace_id = req.get("trace_id", "") or ""
+    asked = req.get("asked")
+    session_id = req.get("session_id", "") or ""
     try:
-        result = route_query(message, intent, trace_id)
+        result = route_query(message, intent, trace_id, asked=asked, session_id=session_id)
     except Exception as e:
         # 最终兜底：任何未预期异常都不阻塞前端（前端 FAIL-OPEN 转 L2）
         result = _unknown_result(trace_id)
         result["answer"] = f"路由异常: {e}"
+    # SPEC-54e §4.8.4：升级缺口回流 48-涌现架构（FAIL-OPEN，不影响返回）
+    try:
+        if result.get("handled") is not True:
+            _record_escalation_gap(result, message)
+    except Exception:  # noqa: BLE001
+        pass
     # 保证 JSON 在最后一行输出（供 extract_json 穿透 stdout 噪音）
     print(json.dumps(result, ensure_ascii=False))
 

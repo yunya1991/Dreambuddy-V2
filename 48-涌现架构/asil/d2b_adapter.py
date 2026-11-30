@@ -22,6 +22,8 @@ D2B_TYPES = {
     "interface_mismatch",
     "backtest_evaluator_missing",
     "domain_state_series_missing",
+    # SPEC-54e §4.8.4：L1 升级缺口回流（L1 无可执行能力承接 → 补执行器/意图）
+    "missing_capability",
 }
 
 

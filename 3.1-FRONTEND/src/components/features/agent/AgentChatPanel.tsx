@@ -115,6 +115,35 @@ function collectTaskEvents(messages: UIMessage[]): TaskBoardEvent[] {
   return events;
 }
 
+/** SPEC-54e：L1 联想推荐 chip（确定性建议，点击后按普通消息重发） */
+interface L1SuggestionChip {
+  id?: string;
+  label?: string;
+  query?: string;
+  intent?: string;
+  entity?: string;
+  reason?: string;
+}
+
+/** 从单条 assistant 消息的 data-suggestions part 取建议（无则空数组） */
+function collectSuggestions(message: UIMessage): L1SuggestionChip[] {
+  if (message.role !== "assistant") return [];
+  for (const part of (message.parts ?? []) as Array<{
+    type?: string;
+    data?: unknown;
+  }>) {
+    if (part?.type !== "data-suggestions" || !part.data) continue;
+    const raw = (part.data as { suggestions?: unknown }).suggestions;
+    if (Array.isArray(raw)) {
+      return raw.filter(
+        (item): item is L1SuggestionChip =>
+          !!item && typeof item === "object" && typeof (item as L1SuggestionChip).query === "string",
+      );
+    }
+  }
+  return [];
+}
+
 export interface AgentChatPanelProps {
   sessionId: string;
   /** 会话标题（用于头部展示） */
@@ -402,6 +431,40 @@ function AgentChatPanelInner({
     [agentEnabled, taskId],
   );
 
+  // SPEC-54e：本会话已点击问过的 (intent, entity)，随请求带给服务端做联想去重
+  const askedRef = useRef<Array<[string, string]>>([]);
+  const buildRequestOptions = () => ({
+    body: {
+      agent_enabled: agentEnabled,
+      task_id: taskId,
+      session_id: sessionId,
+      asked: askedRef.current.map(([intent, entity]) => ({ intent, entity })),
+    },
+  });
+
+  /** 点击联想 chip：按普通消息重发，并累计已问能力（P0 前端内存） */
+  const handlePickSuggestion = (chip: L1SuggestionChip) => {
+    if (busy) return;
+    const query = (chip.query || "").trim();
+    if (!query) return;
+    const intent = String(chip.intent || "");
+    const entity = String(chip.entity || "");
+    if (intent && entity) {
+      const next = [
+        ...askedRef.current,
+        [intent, entity] as [string, string],
+      ].slice(-50);
+      askedRef.current = next;
+    }
+    setL2Reviewed(false);
+    setTraceSpans([]);
+    interruptedRef.current = false;
+    retriedRef.current = false;
+    autoRetriedRef.current = false;
+    onTaskStart?.(taskId);
+    void sendMessage({ text: query }, buildRequestOptions());
+  };
+
   // 断网续流：流被网络中断时记下「待恢复」，联网恢复后自动重试该轮一次
   const [online, setOnline] = useState(true);
   const interruptedRef = useRef(false);
@@ -479,7 +542,7 @@ function AgentChatPanelInner({
     autoRetriedRef.current = false;
     // 先告诉工作台任务号：右栏立刻挂载，SPEC/意图事件一到就点亮
     onTaskStart?.(taskId);
-    void sendMessage({ text: composed }, requestOptions);
+    void sendMessage({ text: composed }, buildRequestOptions());
   };
 
   const approveSpecAndContinue = async () => {
@@ -630,7 +693,29 @@ function AgentChatPanelInner({
                       .join("\n")}
                   </div>
                 ) : (
-                  <PartList parts={parts} />
+                  <>
+                    <PartList parts={parts} />
+                    {(() => {
+                      const chips = collectSuggestions(message);
+                      if (chips.length === 0) return null;
+                      return (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {chips.map((chip, index) => (
+                            <button
+                              key={chip.id || `${message.id}-sug-${index}`}
+                              type="button"
+                              disabled={busy}
+                              title={chip.reason || chip.query}
+                              onClick={() => handlePickSuggestion(chip)}
+                              className="rounded-full border border-indigo-500/40 bg-indigo-500/10 px-3 py-1 text-[11px] text-indigo-200 transition-colors hover:bg-indigo-500/20 disabled:opacity-40"
+                            >
+                              {chip.label || chip.query}
+                            </button>
+                          ))}
+                        </div>
+                      );
+                    })()}
+                  </>
                 )}
               </div>
             </div>

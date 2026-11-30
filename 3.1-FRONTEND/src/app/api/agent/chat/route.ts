@@ -145,6 +145,7 @@ function textUiResponse(
   headers?: Record<string, string>,
   spans?: TraceSpan[],
   taskEvents?: TaskBoardEvent[],
+  suggestions?: unknown[],
 ) {
   const stream = createUIMessageStream({
     execute: ({ writer }) => {
@@ -160,6 +161,14 @@ function textUiResponse(
           data: event,
         });
       }
+      // SPEC-54e：确定性联想推荐（可点击 chip），随答案一起下发
+      if (suggestions && suggestions.length > 0) {
+        writer.write({
+          type: "data-suggestions",
+          id: `suggestions-${randomUUID()}`,
+          data: { suggestions },
+        });
+      }
       const id = randomUUID();
       writer.write({ type: "text-start", id });
       writer.write({ type: "text-delta", id, delta: text });
@@ -169,11 +178,13 @@ function textUiResponse(
   return createUIMessageStreamResponse({ stream, headers });
 }
 
-interface L1DirectResult {
+interface L1Attempt {
+  handled: boolean;
   answer: string;
   intent: string;
   data: unknown;
   routeSignal: GateInput["routeSignal"];
+  suggestions: unknown[];
 }
 
 /**
@@ -183,13 +194,20 @@ interface L1DirectResult {
 async function tryL1Direct(
   message: string,
   traceId: string,
-): Promise<L1DirectResult | null> {
+  asked: unknown[] = [],
+  sessionId = "",
+): Promise<L1Attempt | null> {
   const base = l1BaseUrl();
   try {
     const res = await fetch(new URL("/api/data/query", base), {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-request-id": traceId },
-      body: JSON.stringify({ message, trace_id: traceId }),
+      body: JSON.stringify({
+        message,
+        trace_id: traceId,
+        asked,
+        session_id: sessionId,
+      }),
       signal: AbortSignal.timeout(L1_TIMEOUT_MS),
     });
     const json = (await res.json()) as {
@@ -199,26 +217,28 @@ async function tryL1Direct(
         answer?: string;
         intent?: string;
         data?: unknown;
+        suggestions?: unknown;
         route_signal?: GateInput["routeSignal"];
       };
     };
     const data = json?.data;
+    if (json?.ok !== true || !data) return null;
     const decision = String(data?.route_signal?.decision ?? "").toUpperCase();
     const answer = typeof data?.answer === "string" ? data.answer.trim() : "";
-    if (
-      json?.ok === true &&
-      data?.handled === true &&
-      decision === "L1_DIRECT" &&
-      answer
-    ) {
-      return {
-        answer,
-        intent: String(data?.intent ?? "unknown"),
-        data: data?.data,
-        routeSignal: data?.route_signal,
-      };
-    }
-    return null;
+    const payload = (data?.data ?? {}) as { suggestions?: unknown };
+    const directSuggestions = Array.isArray(payload.suggestions) ? payload.suggestions : [];
+    const handoffSuggestions = Array.isArray(data?.suggestions) ? data.suggestions : [];
+    const suggestions =
+      directSuggestions.length > 0 ? directSuggestions : handoffSuggestions;
+    const handled = data?.handled === true && decision === "L1_DIRECT" && !!answer;
+    return {
+      handled,
+      answer,
+      intent: String(data?.intent ?? "unknown"),
+      data: data?.data,
+      routeSignal: data?.route_signal,
+      suggestions,
+    };
   } catch (e) {
     console.warn(
       "[AgentChat] L1 直答降级:",
@@ -712,6 +732,9 @@ export async function POST(request: NextRequest) {
     intent_confirmed?: boolean;
     /** 用户已在对话内确认 SPEC；仅作为确认标记，服务端仍以 L0 状态为准 */
     spec_confirmed?: boolean;
+    /** SPEC-54e：会话去重上下文（前端汇总 intent+entity，服务端只校验与截断） */
+    asked?: unknown;
+    session_id?: string;
   };
   try {
     body = await request.json();
@@ -877,11 +900,14 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  let l1: L1Attempt | null = null;
   if (userText) {
     const endS1 = trace.start("S1", "意图识别与 L1 试探");
-    const l1 = await tryL1Direct(userText, traceId);
-    endS1(l1 ? "done" : "skipped", l1 ? `L1 命中：${l1.intent}` : "未命中，转 L2");
-    if (l1) {
+    const l1Asked = Array.isArray(body.asked) ? body.asked : [];
+    const l1SessionId = typeof body.session_id === "string" ? body.session_id : "";
+    l1 = await tryL1Direct(userText, traceId, l1Asked, l1SessionId);
+    endS1(l1?.handled ? "done" : "skipped", l1?.handled ? `L1 命中：${l1.intent}` : "未命中，转 L2");
+    if (l1?.handled) {
       const gateInput: GateInput = {
         message: userText,
         intent: l1.intent,
@@ -910,7 +936,13 @@ export async function POST(request: NextRequest) {
           `L1 直答：${l1.intent}`,
           "命中确定性数据查询",
         );
-        return textUiResponse(l1.answer, headers, trace.history, preTaskEvents);
+        return textUiResponse(
+          l1.answer,
+          headers,
+          trace.history,
+          preTaskEvents,
+          l1.suggestions,
+        );
       }
       if (!agentEnabled) {
         trace.start("G1", "输出简报", { role: "g" })("done", "门禁未过且 Agent 关闭");
@@ -933,8 +965,24 @@ export async function POST(request: NextRequest) {
       "仅规则回答（AI Agent 未启用）",
       "AI Agent 未启用",
     );
+    // SPEC-54e §4.8.1/§4.8.3：Agent 关闭且 L1 未命中时，给出开启 Agent 的 escalation chip
+    const escalationChips = (l1?.suggestions ?? []).map((item) => {
+      const rec = (item ?? {}) as Record<string, unknown>;
+      if (rec.kind === "escalate_l2") {
+        return {
+          ...rec,
+          label: "开启 AI Agent 让大模型分析（按 token 扣积分）",
+          action: { type: "enable_agent_and_resend" },
+        };
+      }
+      return rec;
+    });
     return textUiResponse(
       "AI Agent 未启用：当前只回答规则类问题。\n\n打开工作台右上角「AI Agent」开关后可使用完整推理（按 token 扣积分）。",
+      undefined,
+      trace.history,
+      preTaskEvents,
+      escalationChips,
     );
   }
 

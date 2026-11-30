@@ -224,6 +224,50 @@ def generate(gap: dict) -> BuildPlan:
             "使 E3 反事实从 insufficient_data 转为可判定"
         )
 
+    elif gap_type == "missing_capability":
+        intent = str(gap.get("intent_guess") or "unsupported_query")
+        safe_intent = (
+            "".join(ch if (ch.isalnum() or ch == "_") else "_" for ch in intent)
+            or "unsupported_query"
+        )
+        module_name = f"54-L1架构能力聚合层/l1agg/capability_{safe_intent}.py"
+        patch = {
+            "add_nodes": [{"id": module_name, "type": "python_file"}],
+            "add_edges": [
+                {
+                    "source": module_name,
+                    "target": "54-L1架构能力聚合层/l1agg/suggest.py",
+                    "kind": "call",
+                },
+                {
+                    "source": module_name,
+                    "target": "3.1-FRONTEND/scripts/l1_route_signal.py",
+                    "kind": "call",
+                },
+            ],
+        }
+        rationale = (
+            f"缺口: {evidence.get('issue', '')}。预期: {expected}。"
+            f"方案: 为 L1 缺失意图 `{intent}` 新增确定性执行器——从 gap 的问题样本归纳输入槽位与"
+            "统计口径，实现纯函数执行器并注册到 EXECUTORS/_EXECUTOR_ATTRS 与能力注册表，"
+            "使同类问题下次可被 L1 直答（不写库、不产生交易信号）。"
+        )
+        steps = [
+            f"1. 从 gap 的 question 样本归纳 `{intent}` 的输入槽位与统计口径",
+            "2. 新增 exec_<intent>() 纯函数（只读制品/DB，无写操作、不产生交易信号）",
+            "3. 注册到 l1_route_signal.EXECUTORS 与 _EXECUTOR_ATTRS，并在 capability_manifest 增条目",
+            "4. 黄金问题集验证：同类问题 L1 直答 handled=true 且 degraded!=true",
+            "5. 在联想推荐中补该意图的下一跳边（availability=ready 才推荐）",
+        ]
+        deps = [
+            "54-L1架构能力聚合层/l1agg",
+            "3.1-FRONTEND/scripts/l1_route_signal.py",
+        ]
+        novelty = (
+            "现有 D2-B 模板仅覆盖架构/文档/回测/域状态；本方案把 L1 能力缺口纳入同一生成链路，"
+            "形成「联想推荐 → 缺口回流 → D2 生方案 → L1 可直答」闭环"
+        )
+
     else:
         module_name = f"unknown_{gap_type}_handler.py"
         patch = {"add_nodes": [], "add_edges": []}
@@ -238,6 +282,7 @@ def generate(gap: dict) -> BuildPlan:
         "interface_mismatch": "extract_signatures",
         "backtest_evaluator_missing": "evaluate_configs",
         "domain_state_series_missing": "collect_series",
+        "missing_capability": "build_l1_executor",
     }
     skeleton = (
         _skeleton(module_name, rationale, steps, entry_by_type.get(gap_type, "run"))
@@ -277,6 +322,7 @@ if __name__ == "__main__":
         "module_missing",
         "backtest_evaluator_missing",
         "domain_state_series_missing",
+        "missing_capability",
     }
     for g in gaps:
         if g.get("gap_type") in d2b_types:

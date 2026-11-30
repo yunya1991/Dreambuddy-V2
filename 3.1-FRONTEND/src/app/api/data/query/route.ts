@@ -70,6 +70,26 @@ export async function POST(request: NextRequest) {
   const intent = typeof rawIntent === 'string' ? rawIntent.slice(0, 64) : '';
   const trace_id = typeof rawTraceId === 'string' ? rawTraceId.slice(0, 64) : '';
 
+  // SPEC-54e：会话去重上下文（服务端只校验与截断，≤50 条）
+  const rawAsked = (body as Record<string, unknown>)?.asked;
+  const asked = Array.isArray(rawAsked)
+    ? rawAsked
+        .slice(0, 50)
+        .map((item) => {
+          if (Array.isArray(item) && item.length >= 2) {
+            return [String(item[0]).slice(0, 64), String(item[1]).slice(0, 32)];
+          }
+          if (item && typeof item === 'object') {
+            const rec = item as Record<string, unknown>;
+            return [String(rec.intent ?? '').slice(0, 64), String(rec.entity ?? '').slice(0, 32)];
+          }
+          return null;
+        })
+        .filter((p): p is [string, string] => !!p && !!p[0] && !!p[1])
+    : [];
+  const rawSessionId = (body as Record<string, unknown>)?.session_id;
+  const session_id = typeof rawSessionId === 'string' ? rawSessionId.slice(0, 64) : '';
+
   if (!message) {
     return NextResponse.json(
       { ok: false, data: null, error: 'message_required' },
@@ -78,7 +98,7 @@ export async function POST(request: NextRequest) {
   }
 
   const scriptPath = path.join(process.cwd(), 'scripts', 'l1_route_signal.py');
-  const payload = JSON.stringify({ message, intent, trace_id });
+  const payload = JSON.stringify({ message, intent, trace_id, asked, session_id });
 
   // 执行链 trace 台账（G-BCL-3）：L1 无 task_id，按 trace_id 聚合；
   // 交接给 L2 的请求标记 handoff，不重复计入执行单元（由 L2 task 台账覆盖）。
