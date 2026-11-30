@@ -97,8 +97,11 @@ artifacts:
   - name: outbox_50
     path: 50-NN主矛盾评估器/runtime/live/outbox.jsonl
     timestamp_field: null
-    ttl_seconds: 900         # 与 link 周期一致（15min）
-    severity: P1
+    # 事件驱动产物：仅「有 live 决策」才追加（run_live.py no_live_decisions 时不写），
+    # 市场无信号可自然空洞 >15min（2026-11-30 09:17–10:12 实测 1h 空洞触发 P1 误报）。
+    # 断链 P0 由 NnLiveChainNoRun（live_50 15min 未运行）+ JobFailed(live_50) 兜底，此处仅观察产物新鲜度。
+    ttl_seconds: 3600        # 1h 无新信号才提示（P2 观察级）
+    severity: P2
   - name: nn_feedback_consumption_40
     path: 40-周期神经网络系统/nn_feedback_consumption.json
     timestamp_field: null
