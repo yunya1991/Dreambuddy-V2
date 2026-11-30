@@ -349,6 +349,16 @@ export function emptyTaskBoard(
   };
 }
 
+/**
+ * 是否有真实执行事实（派工 KR / 子 Agent）。
+ *
+ * 验收门与交付门只对「执行型任务」生效：普通问答（L1 确定性直答、L2 纯回答）
+ * 没有可验收的产出，不能每轮都生成人工门，否则对话会被 409 永久阻塞。
+ */
+function hasExecutionFacts(snapshot: TaskBoardSnapshot): boolean {
+  return snapshot.krs.length > 0 || snapshot.agents.length > 0;
+}
+
 /** 各道门当前绑定的证据版本：证据变了，旧确认必须失效 */
 function gateEvidenceRefs(
   snapshot: TaskBoardSnapshot,
@@ -363,11 +373,13 @@ function gateEvidenceRefs(
   if (snapshot.objective && snapshot.krs.length > 0) {
     refs.dispatch = `okr:${snapshot.cursors["okr.updated:okr"] ?? 0}`;
   }
-  if (snapshot.acceptance.length > 0) {
+  // 验收/交付门只在执行型任务上生成：只读问答产生的 acceptance / summary
+  // 是轨迹投影，不是待人工确认的交付物。
+  if (hasExecutionFacts(snapshot) && snapshot.acceptance.length > 0) {
     const latest = Math.max(...snapshot.acceptance.map((item) => item.ts));
     refs.acceptance = `acceptance:${snapshot.acceptance.length}:${latest}`;
   }
-  if (snapshot.summary) {
+  if (hasExecutionFacts(snapshot) && snapshot.summary) {
     refs.summary = `summary:${snapshot.cursors["summary.ready:summary"] ?? 0}`;
   }
   return refs;

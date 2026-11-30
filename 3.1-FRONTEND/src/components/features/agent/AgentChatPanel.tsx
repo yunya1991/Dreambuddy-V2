@@ -36,11 +36,13 @@ import { TracePanel } from "./TracePanel";
 import type { TraceSpan } from "@/types/run-trace";
 import {
   TASK_EVENT_TYPES,
+  type GateKind,
   type TaskBoardEvent,
   type TaskBoardSnapshot,
 } from "@/types/task-board";
 import { projectTaskEvents } from "@/lib/task-board/project-events";
 import { applyEventsToStorage } from "@/lib/task-board/use-task-board";
+import { planGateApprovalRequests } from "@/lib/task-board/gate-block";
 
 /** 静态技能候选（无 skills API 时的降级清单，SPEC-B §3.9） */
 const STATIC_SUGGESTIONS: ChatInputSuggestion[] = [
@@ -182,7 +184,7 @@ function AgentChatPanelInner({
     taskId: string;
     gates: Array<{
       gate_id: string;
-      kind: string;
+      kind: GateKind;
       title: string;
       evidence_ref: string;
     }>;
@@ -243,7 +245,7 @@ function AgentChatPanelInner({
                   };
                   pending_gates?: Array<{
                     gate_id: string;
-                    kind: string;
+                    kind: GateKind;
                     title: string;
                     evidence_ref: string;
                   }>;
@@ -506,31 +508,39 @@ function AgentChatPanelInner({
     setConfirmBusy(true);
     setConfirmError(null);
     try {
-      const response = await fetch(
-        `/api/task/${encodeURIComponent(pendingConfirm.taskId)}/gate`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            gate_id: pendingConfirm.gates[0].gate_id,
-            gate_ids:
-              pendingConfirm.gates.length > 1
-                ? pendingConfirm.gates.map((gate) => gate.gate_id)
-                : undefined,
-            status,
-            comment: status === "rejected" ? confirmComment.trim() : undefined,
-          }),
-        },
-      );
-      const data = (await response.json().catch(() => null)) as
-        | { success?: boolean; error?: string; snapshot?: TaskBoardSnapshot }
-        | null;
-      if (!response.ok || !data?.success) {
-        setConfirmError(data?.error || `http_${response.status}`);
-        return;
+      // 服务端禁止批量批准高风险门：验收门逐道确认，低/中风险门合并提交。
+      // 驳回一次只作用于一道门（驳回会按策略回退下游）。
+      const requests =
+        status === "approved"
+          ? planGateApprovalRequests(pendingConfirm.gates)
+          : [[pendingConfirm.gates[0].gate_id]];
+      let latest: TaskBoardSnapshot | undefined;
+      for (const gateIds of requests) {
+        const response = await fetch(
+          `/api/task/${encodeURIComponent(pendingConfirm.taskId)}/gate`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              gate_id: gateIds[0],
+              gate_ids: gateIds.length > 1 ? gateIds : undefined,
+              status,
+              comment: status === "rejected" ? confirmComment.trim() : undefined,
+            }),
+          },
+        );
+        const data = (await response.json().catch(() => null)) as
+          | { success?: boolean; error?: string; snapshot?: TaskBoardSnapshot }
+          | null;
+        if (!response.ok || !data?.success) {
+          if (latest) onTaskBoardSnapshot?.(latest, pendingConfirm.taskId);
+          setConfirmError(data?.error || `http_${response.status}`);
+          return;
+        }
+        if (data.snapshot) latest = data.snapshot;
       }
-      if (data.snapshot) {
-        onTaskBoardSnapshot?.(data.snapshot, pendingConfirm.taskId);
+      if (latest) {
+        onTaskBoardSnapshot?.(latest, pendingConfirm.taskId);
       }
       setPendingConfirm(null);
       setConfirmRejecting(false);

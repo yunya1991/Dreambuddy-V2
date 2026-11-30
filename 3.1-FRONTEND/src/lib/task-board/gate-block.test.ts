@@ -1,5 +1,9 @@
 import { emptyTaskBoard, type GateKind, type TaskGate } from "@/types/task-board";
-import { blockingGates, buildGatePendingPayload } from "./gate-block";
+import {
+  blockingGates,
+  buildGatePendingPayload,
+  planGateApprovalRequests,
+} from "./gate-block";
 
 const ALL: GateKind[] = ["intent", "spec", "dispatch", "acceptance", "summary"];
 
@@ -44,5 +48,23 @@ describe("gate-block", () => {
     expect(payload.mode).toBe("human");
     expect(payload.pending_gates).toHaveLength(5);
     expect(payload.pending_gates[0].evidence_ref).toBe("intent:1");
+  });
+
+  it("高风险门单独成批，低/中风险门合并为一次请求", () => {
+    const requests = planGateApprovalRequests([
+      gate("summary", "waiting"),
+      gate("acceptance", "waiting"),
+      gate("dispatch", "waiting"),
+    ]);
+    expect(requests).toEqual([["summary", "dispatch"], ["acceptance"]]);
+  });
+
+  it("只有低/中风险门时保持单批", () => {
+    expect(
+      planGateApprovalRequests([
+        gate("intent", "waiting"),
+        gate("summary", "waiting"),
+      ]),
+    ).toEqual([["intent", "summary"]]);
   });
 });

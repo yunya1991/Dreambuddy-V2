@@ -7,11 +7,34 @@
 
 import type { TaskBoardSnapshot, TaskGate } from "@/types/task-board";
 import type { GateMode } from "./gate-policy";
+import { GATE_RISK } from "./gate-priority";
 
 export function blockingGates(snapshot: TaskBoardSnapshot): TaskGate[] {
   return snapshot.gates.filter(
     (gate) => gate.required && gate.status !== "approved",
   );
+}
+
+/**
+ * 把「一次确认多道门」拆成服务端允许的请求批次。
+ *
+ * 服务端禁止批量批准 high/critical 门（batch_high_risk_forbidden），
+ * 因此高风险门必须逐道单独确认，低/中风险门可合并为一次请求。
+ */
+export function planGateApprovalRequests(
+  gates: Array<Pick<TaskGate, "gate_id" | "kind">>,
+): string[][] {
+  const batchable: string[] = [];
+  const isolated: string[][] = [];
+  for (const gate of gates) {
+    const risk = GATE_RISK[gate.kind];
+    if (risk === "high" || risk === "critical") {
+      isolated.push([gate.gate_id]);
+    } else {
+      batchable.push(gate.gate_id);
+    }
+  }
+  return batchable.length > 0 ? [batchable, ...isolated] : isolated;
 }
 
 export interface GatePendingPayload {

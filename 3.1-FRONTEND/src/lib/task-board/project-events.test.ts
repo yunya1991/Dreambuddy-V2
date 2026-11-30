@@ -381,4 +381,55 @@ describe("projectTaskEvents（O0 span 降级投影）", () => {
     expect(snap.objective).toBeUndefined();
     expect(snap.krs).toHaveLength(0);
   });
+
+  it("只读直答（L1 无执行事实）不生成人工门，看板直接完成", () => {
+    const readOnlySpans: TraceSpan[] = [
+      {
+        span_id: "ro-s1",
+        trace_id: META.traceId,
+        stage: "S1",
+        label: "意图识别与 L1 试探",
+        status: "done",
+        started_at: 1,
+        seq: 0,
+      },
+      {
+        span_id: "ro-a1",
+        trace_id: META.traceId,
+        stage: "A1",
+        label: "L1 门禁复核",
+        role: "gate",
+        status: "done",
+        started_at: 2,
+        seq: 1,
+      },
+      {
+        span_id: "ro-l1",
+        trace_id: META.traceId,
+        stage: "L1",
+        label: "L1 确定性直答",
+        role: "l1",
+        status: "done",
+        started_at: 3,
+        seq: 2,
+      },
+      {
+        span_id: "ro-g1",
+        trace_id: META.traceId,
+        stage: "G1",
+        label: "输出简报",
+        role: "g",
+        status: "done",
+        started_at: 4,
+        seq: 3,
+        summary: "未调用大模型",
+      },
+    ];
+
+    const snap = projectFromSpans(META, readOnlySpans);
+    expect(snap.summary).toBeDefined();
+    // 没有 KR / 子 Agent → 没有可验收的交付物，不能产生人工门
+    expect(snap.gates).toHaveLength(0);
+    expect(snap.status).toBe("done");
+  });
 });
