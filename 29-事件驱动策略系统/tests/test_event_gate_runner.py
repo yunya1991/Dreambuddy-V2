@@ -221,3 +221,32 @@ def test_notifier_fires_only_on_transition_to_active(tmp_path):
     assert events[0]["state"] == "active"
     runner.update(_track([_target()]), now=NOW + timedelta(seconds=60))
     assert len(events) == 1
+
+
+def test_regime_multiplier_scales_target_strength(tmp_path):
+    def provider(_moment):
+        return {
+            "available": True,
+            "label": "risk_off",
+            "confirmed": True,
+            "strength_multiplier": 0.85,
+        }
+
+    state = _runner(tmp_path, regime_provider=provider).update(
+        _track([_target(strength=0.8)]), now=NOW
+    )
+    assert state["targets"][0]["strength"] == round(state["targets"][0]["strength"], 6)
+    assert state["targets"][0]["strength"] < 0.8
+    assert state["components"]["regime"]["label"] == "risk_off"
+
+
+def test_regime_provider_error_fails_open(tmp_path):
+    def provider(_moment):
+        raise RuntimeError("regime down")
+
+    state = _runner(tmp_path, regime_provider=provider).update(
+        _track([_target(strength=0.8)]), now=NOW
+    )
+    assert state["targets"][0]["strength"] > 0
+    assert state["components"]["regime"]["reason"] == "provider_error"
+    assert state["components"]["regime"]["strength_multiplier"] == 1.0

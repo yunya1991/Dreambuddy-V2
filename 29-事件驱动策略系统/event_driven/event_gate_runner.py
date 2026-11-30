@@ -76,12 +76,16 @@ class EventGateRunner:
         state_path: str | Path | None = None,
         *,
         audit_path: str | Path | None = None,
+        audit_retain_days: int = 180,
         on: float = DEFAULT_ON,
         off: float = DEFAULT_OFF,
         stale_after_s: float = DEFAULT_STALE_AFTER_S,
         half_life_h: float = DEFAULT_HALF_LIFE_H,
         mode: str = "shadow",
         notifier: Callable[[dict], None] | None = None,
+        regime_provider: Callable[[datetime], dict] | None = None,
+        tech_provider: Callable[[NewsTrack], dict] | None = None,
+        rhythm_provider: Callable[[NewsTrack], dict] | None = None,
     ) -> None:
         self.state_path = Path(state_path) if state_path else default_state_path()
         self.audit_path = (
@@ -93,7 +97,12 @@ class EventGateRunner:
         self.half_life_h = float(half_life_h)
         self.mode = str(mode)
         self.notifier = notifier
+        self.regime_provider = regime_provider
+        self.tech_provider = tech_provider
+        self.rhythm_provider = rhythm_provider
         self._seq = 0
+        self.audit_retain_days = max(1, int(audit_retain_days))
+        self._audit_rotated_day: str | None = None
         self._direction = DirectionStrength(on=self.on, off=self.off, half_life_h=self.half_life_h)
 
     # ---------------------------------------------------------- 读取
@@ -146,10 +155,29 @@ class EventGateRunner:
             now=moment,
         )
         state_name = evaluation.state
+        regime_context = self._regime_context(moment)
+        multiplier = float((regime_context or {}).get("strength_multiplier") or 1.0)
         targets = [
-            self._target_payload(fc, track.targets.get(fc.asset_class)) for fc in evaluation.classes
+            self._target_payload(fc, track.targets.get(fc.asset_class), multiplier)
+            for fc in evaluation.classes
         ]
         reason_parts.insert(0, evaluation.reason)
+
+        components = {
+            "macro": evaluation.macro,
+            "news": {
+                "window_h": 24,
+                "events": self._events_payload(track, targets),
+            },
+        }
+        if regime_context is not None:
+            components["regime"] = regime_context
+        timing = self._timing_vol(track)
+        if timing is not None:
+            components["timing_vol"] = timing
+        rhythm = self._rhythm(track)
+        if rhythm is not None:
+            components["vol_linkage"] = rhythm
 
         state = {
             "schema_version": SCHEMA_VERSION,
@@ -158,19 +186,21 @@ class EventGateRunner:
             "state": state_name,
             "thresholds": {"on": self.on, "off": self.off},
             "targets": targets,
-            "components": {
-                "macro": evaluation.macro,
-                "news": {
-                    "window_h": 24,
-                    "events": self._events_payload(track, targets),
-                },
-            },
+            "components": components,
             "reason": "; ".join(reason_parts),
             "audit_id": self._next_audit_id(moment),
             "degraded": degraded,
             "active_since": evaluation.active_since,
             "active_direction": evaluation.active_direction,
         }
+        if rhythm is not None:
+            state["execution_hint"] = {
+                "close_batch_max": int(rhythm.get("close_batch_max", 5)),
+                "size_mult": float(rhythm.get("size_mult", 1.0)),
+                "close_allowed": bool(rhythm.get("close_allowed", True)),
+                "vol_level": str(rhythm.get("vol_level") or "normal"),
+                "tighten_only": bool(rhythm.get("tighten_only", False)),
+            }
         self._persist(state, moment)
         self._maybe_notify(previous, state)
         return state
@@ -189,13 +219,73 @@ class EventGateRunner:
         except Exception:  # noqa: BLE001 — 通知失败不阻断状态落盘
             pass
 
-    def _target_payload(self, fused: FusedClass, target: NewsTarget | None) -> dict:
+    def _timing_vol(self, track: NewsTrack) -> dict | None:
+        """读取技术指标节奏建议；仅写入 components 供审计，不改 targets。
+
+        未注入 → None；provider 异常 → degraded advisory（FAIL-OPEN）。
+        """
+        if self.tech_provider is None:
+            return None
+        try:
+            raw = self.tech_provider(track)
+        except Exception:  # noqa: BLE001 — 技术指标不可用不得阻断门禁
+            return {
+                "available": False,
+                "degraded": True,
+                "reason": "tech_provider_error",
+                "per_class": {},
+            }
+        from .timing_vol_gate import build_timing_vol_gate  # noqa: PLC0415 — 延迟导入
+
+        directions = {bucket: target.direction for bucket, target in track.targets.items()}
+        return build_timing_vol_gate(raw, directions)
+
+    def _rhythm(self, track: NewsTrack) -> dict | None:
+        """读取 vol_state/linkage 并压成执行节奏；仅 advisory，不改 targets。
+
+        provider 可返回已构建的节奏 dict，或 ``{"vol_state":…, "linkage":…}``；
+        未注入 → None；异常 → FAIL-OPEN 默认节奏（5 / 1.0 / 允许平仓）。
+        """
+        if self.rhythm_provider is None:
+            return None
+        from .vol_linkage import build_rhythm  # noqa: PLC0415 — 延迟导入
+
+        try:
+            payload = self.rhythm_provider(track)
+        except Exception:  # noqa: BLE001 — 54 不可用不得阻断门禁
+            return build_rhythm(None, None)
+        if not isinstance(payload, dict):
+            return build_rhythm(None, None)
+        if "close_batch_max" in payload:
+            return dict(payload)
+        return build_rhythm(payload.get("vol_state"), payload.get("linkage"))
+
+    def _regime_context(self, moment: datetime) -> dict | None:
+        """读取 48/40 regime 上下文；未注入或异常 → None（FAIL-OPEN，乘数 1.0）。"""
+        if self.regime_provider is None:
+            return None
+        try:
+            context = self.regime_provider(moment)
+        except Exception:  # noqa: BLE001 — regime 不可用不得阻断门禁
+            return {
+                "available": False,
+                "degraded": True,
+                "label": "neutral",
+                "strength_multiplier": 1.0,
+                "reason": "provider_error",
+            }
+        return context if isinstance(context, dict) else None
+
+    def _target_payload(
+        self, fused: FusedClass, target: NewsTarget | None, multiplier: float = 1.0
+    ) -> dict:
         symbols = list(target.symbols) if target is not None else []
         event_ids = list(target.event_ids) if target is not None else []
+        strength = max(0.0, min(1.0, float(fused.strength) * float(multiplier or 1.0)))
         return {
             "asset_class": fused.asset_class,
             "direction": fused.direction,
-            "strength": fused.strength,
+            "strength": round(strength, 6),
             "pulse": {
                 "phase": fused.phase,
                 "half_life_h": self.half_life_h,
@@ -277,8 +367,22 @@ class EventGateRunner:
         os.replace(tmp_path, self.state_path)
 
         try:
+            self._rotate_audit(moment)
             self.audit_path.parent.mkdir(parents=True, exist_ok=True)
             with self.audit_path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(state, ensure_ascii=False) + "\n")
         except OSError:
             pass  # 审计失败不阻断门禁主流程（FAIL-OPEN）
+
+    def _rotate_audit(self, moment: datetime) -> None:
+        """每天最多执行一次按周归档；异常不阻断。"""
+        day = moment.date().isoformat()
+        if self._audit_rotated_day == day:
+            return
+        self._audit_rotated_day = day
+        from .audit_rotation import rotate_audit  # noqa: PLC0415 — 延迟导入
+
+        try:
+            rotate_audit(self.audit_path, now=moment, retain_days=self.audit_retain_days)
+        except Exception:  # noqa: BLE001 — 归档失败不得影响审计追加
+            pass

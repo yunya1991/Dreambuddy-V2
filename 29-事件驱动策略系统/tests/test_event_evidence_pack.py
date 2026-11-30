@@ -19,6 +19,7 @@ from event_driven.event_evidence_pack import (
     GROUP_CROSS_ASSET,
     GROUP_CYCLE_STATE,
     GROUP_EVENT_STUDY,
+    GROUP_VOL_LINKAGE,
     EvidencePack,
     build_evidence_pack,
     capability_min_n,
@@ -62,6 +63,7 @@ _SCALAR_KEY = {
     "D-A11": ("corr",),
     "D-A12": ("best_corr",),
     "D-G04": ("breadth",),
+    "D-G09": ("scale",),
 }
 
 
@@ -156,6 +158,7 @@ class TestBasicStructure:
             GROUP_CYCLE_STATE,
             "conditional_forward",
             GROUP_CROSS_ASSET,
+            GROUP_VOL_LINKAGE,
         }
 
     def test_each_class_traceable_to_evidence_ids(self):
@@ -321,6 +324,7 @@ class TestDegradedMarking:
             "D-A12",
             "D-E17",
             "D-G04",
+            "D-G09",
         ]
         envelopes = {c: make_envelope(c, 0.5, sample_n=5, status="partial") for c in all_caps}
         series = {"BTC": (_dates(320), _walk(320))}
@@ -394,6 +398,41 @@ class TestFailOpen:
         )
         assert pack.classes == []
         assert pack.pack_hash  # 仍可计算 hash
+
+
+# ── REVIEW P1-4：证据 manifest 指纹 ──────────────────────────────
+
+
+class TestManifestFingerprint:
+    def _pack(self):
+        series = {"BTC": (_dates(320), _walk(320))}
+        return build_evidence_pack(
+            "evt-1",
+            "monetary_policy",
+            "easing",
+            _targets(crypto_l1l2=2),
+            as_of=AS_OF,
+            now=NOW,
+            series_loader=_synthetic_loader(series),
+            capability_runner=_runner(),
+        )
+
+    def test_pack_carries_stable_manifest_hash(self):
+        first = self._pack()
+        second = self._pack()
+        assert first.manifest_hash
+        assert first.manifest_hash.startswith("sha256:")
+        assert first.manifest_hash == second.manifest_hash
+        assert first.to_dict()["manifest_hash"] == first.manifest_hash
+
+    def test_manifest_hash_changes_with_capability_spec(self, monkeypatch):
+        import event_driven.event_evidence_pack as ep
+
+        first = self._pack()
+        baseline = ep.capability_min_n
+        monkeypatch.setattr(ep, "capability_min_n", lambda cid: baseline(cid) + 1)
+        second = self._pack()
+        assert first.manifest_hash != second.manifest_hash
 
 
 # ── 验收：token 预算裁剪 ──────────────────────────────────────────
@@ -598,3 +637,9 @@ class TestRealRunnerSmoke:
         for cls in pack.classes:
             for ev in cls.evidence:
                 assert ev.as_of <= pack.as_of
+
+    def test_vol_linkage_d_g09_has_value(self, pack):
+        """D-G09 需价格入参；缺失接线会退化成 missing_inputs（P2-2 特征依赖）。"""
+        item = next(e for cls in pack.classes for e in cls.evidence if e.capability_id == "D-G09")
+        assert item.value is not None
+        assert item.sample_n >= item.min_n

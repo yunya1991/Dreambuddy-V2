@@ -1,6 +1,6 @@
 # SPEC — 29 事件驱动策略：二层门禁与新闻驱动（v0.1）
 
-> **状态**：Draft（评审中）— P0-0 / P0-1 / P0-2 / P0-3 / P0-4 / P0-5 / P0-6 / P0-7 / P0-8a **全部已落地**（见 §9 状态列）；P1-1 / P1-2 / P1-3 / P1-4 / P1-5 **已落地**，其余 P1 未开始
+> **状态**：Draft（评审中）— P0-0 / P0-1 / P0-2 / P0-3 / P0-4 / P0-5 / P0-6 / P0-7 / P0-8a **全部已落地**（见 §9 状态列）；P1-1 ~ P1-11 **全部已落地**（P1-7 完成 90 天实跑：LLM 未准入，仅审计；P1-8 静态矩阵 + regime 覆盖；P1-9 技术指标仅 advisory + 权重先验校准；P1-10 四态/四象限；P1-11 vol_state/linkage 驱动分批与限额）
 > **日期**：2026-11-30（P0-8a 落地更新 2026-12-01）
 > **范围**：29-事件驱动策略系统、42-神经网络交易协调层、50-NN主矛盾评估器、22-执行引擎中心、13-通用风控模块、39-金融语义蒸馏系统、15-监控告警系统
 > **关联**：[49-交易框架协议](../49-交易框架协议/SPEC.md)、`SPEC-事件驱动策略独立化-共享事件层与弹性约束.md`、`SPEC-Phase2-扩展事件类型与双轨制触发.md`
@@ -412,6 +412,18 @@ _event_veto_denied(sig) -> Optional[str]
 5. **政策底 ≠ 市场底**：历史政策底到市场底中位约 58 个交易日（28–134），门禁需有冷却期与 re-entry 规则，禁止把政策事件直接当"市场底"满仓。
 6. **波动/联动状态**：`vol_state`（IV/RV/VRP）与 `linkage`（条件相关/beta/breadth/dispersion）进入证据包；指数级事件按 beta 传导，不做无差别广播。
 
+**regime 条件矩阵（P1-8，2026-11-30 已落地）**
+
+`regime_matrix.py` 在静态矩阵之上叠加相位覆盖（`REGIME_OVERRIDES`，整桶替换 sign，后写覆盖先写）：
+
+| regime | 事件 | 覆盖 | 理由 |
+|---|---|---|---|
+| risk_off | monetary_policy / easing | us_index / us_stock / us_etf → −1 | 衰退式降息：盈利下修压过估值扩张；贵金属/利率债维持 +2 |
+| crisis | geopolitical_conflict / escalation | precious_metal → −1 | 流动性危机中去杠杆，黄金也被抛售；energy 维持 +2 |
+| crisis | monetary_policy / easing | crypto_l1l2 / crypto_l3l4 → −2 | 危机中的宽松难阻风险资产去杠杆，加密弹性最高 |
+
+`regime_context` 缺失 / `available=false` / `degraded=true` / 标签未知 → **完全回退静态矩阵**（FAIL-OPEN）。`EVENT_GATE_REGIME=1` 时 gate runner 与新闻聚合共用同一 provider；`class_directions` / `resolve_targets` / `NewsEventSource` 的 regime 参数均可选，默认行为不变。
+
 深化调研（2026-11-30，三份并行）：
 [事件驱动四维代理](./RESEARCH-事件驱动理论-可计算代理-v0.1.md) · [周期 regime 与三底](./RESEARCH-周期regime与三底leadlag-v0.1.md) · [波动联动与门禁节奏](./RESEARCH-波动联动与门禁节奏-v0.1.md) · 合流与决策清单见 [汇总](./RESEARCH-金融理论深化汇总-v0.1.md)。
 
@@ -484,6 +496,8 @@ news_dim     = 0.5 + (news_score - 0.5) × (1 - w_shock)
 > 注：为不破坏既有契约，新增 `evaluate_gate_view(kline_data, handoff_weight)`——内部调用 `evaluate()` 后仅替换 news 维并重算 composite；原 `evaluate()` 行为不变，23 的消费与既有测试不受影响。
 
 ### 5.3 融合与滞回状态机
+
+> **口径（REVIEW P2-1）**：本节只描述「宏观轨 + 新闻轨」的**预融合**；资产类别级的最终融合以 §5.6 三方（矩阵 / 统计 / LLM）为准。
 
 融合输入（**每个资产类别 c 独立计算**）：`S_news(c)` 取 §5.1 的脉冲强度 `S_c(t)`（随相位衰减），`S_macro(c)` 取 §5.2.1（其 news 维已被 `w_shock(c)` 调制，不构成重复计权）：
 
@@ -575,6 +589,37 @@ LLM 对最终值的影响限制在 S_stat ± 0.20 内
 融合结果再叠加 §5.1 的 `heat` 与 §5.2 的脉冲衰减，写入 `targets[]`。
 
 **准入**：近 90 天宏观事件回放三组对照——A=矩阵先验、B=矩阵+统计基线、C=B+LLM；C 相对 B 的 Brier 改善 ≥5% 且误平成本不升，LLM 才允许参与 live；否则仅保留解释与审计角色。
+
+**首次回放结论**（2025-08-18→2025-11-15，2203 样本）：B 相对 A 的 Brier 改善 25.9%，但历史无 LLM 输出使 C≡B（gain=0）→ `llm_live_allowed=False`，LLM 维持解释/审计角色；详见 §9 P1-7。
+
+**技术指标 timing/vol gate 与权重先验（P1-9）**
+
+技术指标**不产生方向票、不写入 targets**，只输出执行节奏 advisory：
+
+| 输出 | 规则 | 作用 |
+|---|---|---|
+| `vol_regime` / `size_mult` | ATR 分位 ≤0.30 low / ≥0.70 high(×0.7) / ≥0.90 extreme(×0.5) | 高波动收紧执行（不改 sign） |
+| `chase` | 事件方向与动量同向且 `momentum_z ≥ 2` 或 `|dist_to_ma| ≥ 3%` → `delay` | 追高抑制（仅提示） |
+| 缺失/异常 | `available=false / degraded=true` 或 normal/allow/1.0 | FAIL-OPEN |
+
+- 数据来源：54 证据（`zscore`/`drawdown`/`percentile_rank`）优先，本地 K 线纯函数兜底（ATR/RV/动量/距均线/回撤，无第三方依赖），都不可用则降级。
+- 接线：`EventGateRunner(tech_provider=...)`，结果只写 `components["timing_vol"]` 供审计；`EVENT_GATE_TIMING=1` 才注入默认 provider，实际分批/限额留给 P1-11。
+- 权重先验：`direction_fusion` 的 0.4/0.4/0.2 与 `stat_baseline` 的 0.5/0.3/0.2 均降为可覆盖先验。`weight_calibration` 按时间滚动拟合 → `w=(1−λ)ŵ+λ·w_prior`（λ=0.15）→ 边界裁剪 → 样本外 Brier 改善 ≥5% 才接受；样本 <200 原样返回先验。
+- 产物：`scripts/calibrate_weights.py` → `runtime/weight_prior.json`；`fuse(..., weights=...)` / `compute_stat_score(..., weights=...)` 默认行为不变。
+- 首次校准实跑（P1-7 的 2203 样本，holdout 441）：Brier **0.340008 → 0.306709**（gain **9.79%**）→ accepted；融合权重 `matrix 0.23 / stat 0.57 / llm 0.20`；stat 内部因无组件级样本保持先验（不造数据）。
+
+**vol_state / linkage 与门禁节奏（P1-11）**
+
+- 证据包新增 `vol_linkage` 组，注册 **D-G09**（波动率目标，value 取 `scale = target/realized`）；联动复用已有 `cross_asset` 组（D-A11 ρ、D-G04 breadth/dispersion）。
+- `vol_linkage.py` 输出节奏，不改方向：
+
+| 输入 | 规则 | 输出 |
+|---|---|---|
+| D-G09 `scale` | ≥1.25 low / ≥0.80 normal / ≥0.50 high / <0.50 extreme | `vol_level` |
+| `vol_level` | high → 单轮 3、size 0.7；extreme → 单轮 2、size 0.5 | `close_batch_max` / `size_mult` |
+| D-A11 `ρ` | \|ρ\| < 0.20 或缺失 | `close_allowed=false`、`tighten_only=true` |
+
+- 接线：`EventGateRunner(rhythm_provider=...)` 只写 `components["vol_linkage"]` 与顶层 `execution_hint`；22 `EventVetoCloseExecutor` 读取 hint，`tighten_only` 时整轮跳过平仓，`close_batch_max` 只收紧不放大 `max_batch`；任一环节缺失均 FAIL-OPEN。
 | `NEWS_WINDOW_H` | 24 | 新闻聚合窗口 |
 | `NEWS_MIN_IMPORTANCE` | 60 | 单条新闻门槛 |
 | `NEWS_MIN_CORROBORATION` | 0.815 | ≥2 源印证 |
@@ -589,13 +634,13 @@ LLM 对最终值的影响限制在 S_stat ± 0.20 内
 
 - **目标**：把"证据包 → 每类别方向/强度"学成参数化模型，推理期不依赖 LLM。
 - **路线**：M0 矩阵+统计基线（无 ML）→ **M1 LightGBM + 等渗校准（首发）** → M2 <2M 时序编码器 → M3 LLM 教师蒸馏；M4 小 LLM LoRA 仅在具备 GPU 时评估（当前云端 CPU-only，默认不做）。
-- **特征**：事件 one-hot（type/sub_type）、54 指标（z/分位/CAR 与 t 值/前瞻分位/周期相位/相关/宽度/动量/波动/回撤）、类别 one-hot、regime 标签。
+- **特征**：事件 one-hot（type/sub_type）、54 指标（z/分位/CAR 与 t 值/前瞻分位/周期相位/相关/宽度/动量/波动/回撤）、类别 one-hot、regime 标签。当前落地 20 维：12 基础（矩阵/统计/z/类别编码/vol20/mom20/ma_dist/dd60/xs_dispersion）+ 8 项 54 证据（`ev_zscore`/`ev_percentile`/`ev_drawdown`/`ev_cycle_power`/`ev_car`/`ev_cond_pct`/`ev_vol_scale`/`ev_usable_n`，见 `event_driven/evidence_features.py`）。证据序列先按日取最后收盘并截最近 420 根，严格 `as_of`，缺失取 0。
 - **标签**：4h/24h 前瞻收益符号（方向）、MFE/MAE 与是否触发 SL（风险）、"29 拦截/平仓 vs 不动作"的反事实损益（动作价值，用 23 回测跑两遍生成）。
 - **样本**：历史新闻回放 + 证据包（严格 `as_of`）+ K 线前瞻 → `ml_data/event_samples.jsonl`。当前实盘样本≈0，首发必须靠回放造样本。
 - **训练**：purged walk-forward + embargo ≥5 交易日；regime 分层；代价敏感加权；等渗/温度校准；按事件时间切分，禁止泄漏。
 - **服务**：29 进程内懒加载（复用 `14/lib/phase_d_gateway.py:194-254` 模式），推理 <10ms；模型缺失/损坏 → 回退统计基线；产物 `models/event_model_vN.*` + `model_manifest.json`（版本/特征/指标/数据窗口/git commit）。
 - **准入**：M1 相对 M0 的 Brier 改善 ≥5% 且误平成本不升，才可 shadow；shadow 30 天达标才 live；每周离线重训，人工审核后切换。
-- **样本门槛**：有标签事件 <500 → 不训练 M1，保持 M0；500–2000 → 限制特征数（≤15）并强正则；>2000 → 再评估 M2。
+- **样本门槛**：有标签事件 <500 → 不训练 M1，保持 M0；500–2000 → 强正则并按「≥33 事件/特征」控制特征数（1244 事件 → ≤37 维，当前 20 维满足）；>2000 → 再评估 M2。
 - 详细依据见 [RESEARCH-专属轻量模型与训练闭环-v0.1.md](./RESEARCH-专属轻量模型与训练闭环-v0.1.md)。
 
 ---
@@ -723,8 +768,8 @@ S1 回放结论必须人工评审后才可进 S2。
 | P0-6 | 11 域下单加固（§2.5 已核查，补断言） | ✅ 已落地（`11-易经推理系统/scripts/memory_l4/polling_trader.py` 启动守卫：实盘客户端未授权拒绝启动；`tests/test_p0_6_startup_guard.py` 5 例） | 默认模拟客户端；非 evolution 标签下单被拒 |
 | P0-7 | `event_evidence_pack.py`：调 54 层组装四组证据 | ✅ 已落地（`event_driven/event_evidence_pack.py`：可注入 loader/runner、`as_of` 钳制、degraded 标注、token 预算裁剪、落盘留痕） | 证据可回溯、`as_of` 无未来、样本不足标 degraded、token 上限 |
 | P0-8 | 传统金融对齐（美股优先，**P0-8a 已完成**）：`policy_support`/`policy_tightening` canonical + `actor/surprise/credibility/capacity` 标签（`event_tag.py`）+ 新闻单次计权校验；`us_index/us_stock/us_etf` 政策事件映射 + 回测 | ✅ 已落地（回测 `insufficient_sample`：policy 归档仅 2 条，见数据缺口注记） | 美股桶可映射；政策事件区分首次/重复；同一新闻只计一次；缺字段降级为收紧；`cn_equity` 移至 P1 |
-| P1-6 | `stat_baseline` + `event_llm_reasoner` + 三方融合 | ⏳ 待建 | schema/引用/数值三重校验；弃权；超时降级；冲突降级；LLM 影响限幅 |
-| P1-7 | 90 天宏观事件 A/B/C 回放 | ⏳ 待建 | Brier/命中率/误平成本；C 未达准入则 LLM 仅审计 |
+| P1-6 | `stat_baseline` + `event_llm_reasoner` + 三方融合 | ✅ 已落地（`stat_baseline.py` 固定公式；`event_llm_reasoner.py` 触发范围/三重校验/超时/50 次限额/缓存；`direction_fusion.py` 0.4/0.4/0.2 融合 + 冲突置零 + ±0.20 限幅 + 一致加成）。**LLM 当前仅审计角色**，待 P1-7 回放达标才允许参与 live | schema/引用/数值三重校验；弃权；超时降级；冲突降级；LLM 影响限幅（`tests/test_stat_baseline.py`、`test_event_llm_reasoner.py`、`test_direction_fusion.py` 共 27 项） |
+| P1-7 | 90 天宏观事件 A/B/C 回放 | ✅ 已落地。回放框架 `event_driven/abc_replay.py` + `scripts/replay_abc.py`；样本回填 `event_driven/abc_sample_builder.py` + `scripts/build_event_samples.py`（宏观过滤/去重、历史同类 CAR + 20d zscore、严格 as_of、无新 bar 即丢样本）。**实跑窗口 2025-08-18→2025-11-15（90 天）**：宏观事件 1256 条去重 → 374 条命中矩阵 → **2203 样本**（7 个有价桶，rates_credit/apac_index 本地缺价）。结果：A Brier **0.4056** → B **0.3005**（−25.9%），C=B（历史无 LLM 输出 `llm=None`）→ `brier_gain_c_vs_b=0` → **`llm_live_allowed=False`**。结论：统计基线有效，LLM 继续仅解释/审计，待真实 shadow 采集后再评。数据局限：24h 前瞻无新 bar 丢弃 1119（周末/节假日为主）；窗口为 1 年前 regime（本地缺 2025-11-16→2026-11-20 新闻）；`pct_forward` 无历史模型输出，按 degraded 计 | Brier/命中率/误平成本；C 未达准入则 LLM 仅审计（`tests/test_abc_replay.py` 7 项 + `tests/test_abc_sample_builder.py` 13 项）；样本缺失直接报错，不造合成数据 |
 
 ### P1 — 22 拦截 + 50 抑制 + 平仓执行
 
@@ -735,19 +780,21 @@ S1 回放结论必须人工评审后才可进 S2。
 | P1-3 | 平仓执行器（reduce-only 市价）+ 全量留痕 | ✅ 已落地（`29/event_driven/close_intent.py` 纯意图生成 + `22/event_veto_close.py` 执行器：撤销 SL/TP→网关提交→5min 幂等→失败重试 1 次→`event_gate_closes.jsonl` 留痕→飞书告警；CLI `--live/--loop`） | 单调仓、幂等、限流、失败重试与告警；每笔写 `event_gate_closes.jsonl`（`29/tests/test_close_intent.py`、`22/tests/test_event_veto_close.py`） |
 | P1-4 | 47 注册 `event29_gate`（open=false, close_only） | ✅ 已落地（`47/registry/execution_rights.json` 顶层 `event29_gate` 能力声明；22 判定仍只读 `symbols/classes/defaults`） | 执行权校验不误伤其他出口（`test_execution_rights_classes.py` 全绿） |
 | P1-5 | 15 监控 + 飞书 | ✅ 已落地（`15/config/monitoring.yaml` 三项产物心跳：state P1 / audit P2 / closes P2；29 激活通知在 `run.py gate` live 模式接线，平仓通知在 22 执行器内） | 心跳缺失 P1；veto 激活/平仓通知 |
-| P1-8 | 矩阵加 regime 维度（risk_on/off × easing/tightening） | ⏳ 待建（依赖 48 regime 可用，P1 前阻塞） | 同一事件在衰退/复苏相位方向相反；regime 缺失回退静态矩阵 |
-| P1-9 | 技术指标定位为 timing/vol gate；固定权重降为先验并滚动校准 | ⏳ 待建 | 技术指标不产生方向票；权重每月滚动、收缩 |
-| P1-10 | 复用 48 `metrics/regime.py` + 40 美林象限，29 侧只做确认/平滑与强度乘数 | ⏳ 待建 | 四态/四相位输出可追溯；数据缺失走降级链；不重复实现 |
-| P1-11 | `vol_state` + `linkage` 进入证据包并驱动门禁节奏 | ⏳ 待建（依赖 P0-7 证据包） | 高波动时分批/限额；β/ρ 不显著只收紧；方向不变 |
+| P1-6 | 统计基线 + LLM 受约束推理 + 三方融合 | ✅ 已落地（`stat_baseline.py` 三因子统计基线；`event_llm_reasoner.py` 三重校验 + 超时/限额/缓存降级；`direction_fusion.py` 矩阵/统计/LLM 融合，LLM 冲突超阈值即置零；LLM 默认只审计，未准入 live） | 超时/非法 JSON/引用不存在 → 回退统计基线且不中断（`tests/test_stat_baseline.py`、`test_event_llm_reasoner.py`、`test_direction_fusion.py`） |
+| P1-7 | 90 天样本回填 + A/B/C 回放准入 | ✅ 已落地（`abc_sample_builder.py` + `scripts/build_event_samples.py` 实跑 2203 样本；`abc_replay.py` + `scripts/replay_abc.py`：A Brier 0.4056 → B 0.3005（−25.9%），C≡B → `llm_live_allowed=False`，LLM 维持解释/审计） | 无时间泄漏、事件级切分、LLM 准入判定（`tests/test_abc_sample_builder.py` 13 项、`test_abc_replay.py`） |
+| P1-8 | 矩阵加 regime 维度（risk_on/off × easing/tightening） | ✅ 已落地（`event_driven/regime_matrix.py`：三条相位覆盖规则——risk_off×easing 权益 → −1、crisis×战争黄金 → −1、crisis×easing 加密 → −2；整桶替换 sign、后写覆盖先写；regime 缺失/降级/未知标签完全回退静态矩阵；`class_directions`/`resolve_targets` 可选 `regime_context`、`NewsEventSource` 可选 `regime_provider`，默认行为不变；`EVENT_GATE_REGIME=1` 时与 gate runner 共用 provider） | 同一事件跨 regime 方向相反；regime 缺失回退静态矩阵（`tests/test_regime_matrix.py` 15 项） |
+| P1-9 | 技术指标定位为 timing/vol gate；固定权重降为先验并滚动校准 | ✅ 已落地（`timing_vol_gate.py`：ATR 分位分级 + 追高抑制 + 执行倍数，仅 advisory，缺失 FAIL-OPEN；`EventGateRunner.tech_provider` 只写 `components["timing_vol"]`，`EVENT_GATE_TIMING=1` 才启用。`weight_calibration.py` + `scripts/calibrate_weights.py`：0.4/0.4/0.2 与 0.5/0.3/0.2 降为先验，滚动拟合 + λ=0.15 收缩 + 样本外 Brier ≥5% 接受门槛；实跑 2203 样本 Brier 0.3400→0.3067、accepted） | 技术指标不产生方向票；权重每月滚动、收缩（`tests/test_timing_vol_gate.py` 14 项 + `tests/test_weight_calibration.py` 13 项） |
+| P1-10 | 复用 48 `metrics/regime.py` + 40 美林象限，29 侧只做确认/平滑与强度乘数 | ✅ 已落地（`regime_context.py`：48 四态映射、确认 2 日/最短 3 日平滑、risk_off 0.85 / overheat 0.95 / stagflation 0.90 乘数、crisis 0.65 按 D15 默认关闭；40 象限默认读取 `40-周期神经网络系统/asset_rotation.json`（`REGIME_QUADRANT_PATH` 可覆盖）；`EventGateRunner.regime_provider` 可选接入，`EVENT_GATE_REGIME=1` 才启用，默认关闭） | 四态/四相位输出可追溯；数据缺失走降级链；不重复实现（`tests/test_regime_context.py` 10 项 + gate runner 2 项） |
+| P1-11 | `vol_state` + `linkage` 进入证据包并驱动门禁节奏 | ✅ 已落地（证据包新增 `vol_linkage` 组并注册 D-G09；`vol_linkage.py` 把 D-G09 scale / D-A11 ρ / D-G04 breadth 压成节奏：高波动单轮 3/2、size 0.7/0.5，β/ρ 不显著 → `close_allowed=False` 只收紧；`EventGateRunner.rhythm_provider` 写 `components["vol_linkage"]` 与顶层 `execution_hint`；22 `EventVetoCloseExecutor` 读取 hint，只收紧不放大单轮上限） | 高波动时分批/限额；β/ρ 不显著只收紧；方向不变（`tests/test_vol_linkage.py` 14 项 + 22 `test_event_veto_close.py` 新增 2 项） |
 
 ### P2 — 标定与增强
 
 - 用 `half_life_calibration` 回测标定新闻半衰期与阈值；
 - 新闻主题聚类与多源阈值调优；
 - 前端面板展示 veto 状态与最近否决/平仓记录。
-- **P2-1** 样本构造器：历史新闻回放 + 54 证据包 + 4h/24h 前瞻标签 → `event_samples.jsonl`；校验无时间泄漏、事件级切分。
-- **P2-2** M1 LightGBM + 校准 + manifest；对照 M0 基线，验证 Brier/命中/推理延迟/降级路径。
-- **P2-3** M2 小序列编码器 或 M3 LLM 教师蒸馏（按样本量与收益决定是否推进）。
+- **P2-1** 样本构造器：历史新闻回放 + 54 证据包 + 4h/24h 前瞻标签 → `event_samples.jsonl`；校验无时间泄漏、事件级切分。**（✅ 已落地：`abc_sample_builder.py` 新增 `forward_return_4h/24h` 双前瞻；365 天回填 7066 样本 / 1244 个有标签事件；4h 标签覆盖 2234 行（日线序列限制），24h 全覆盖）**
+- **P2-2** M1 LightGBM + 校准 + manifest；对照 M0 基线，验证 Brier/命中/推理延迟/降级路径。**（✅ 管线完成、❌ 未准入：特征扩至 20 维 = 12 基础（vol20/mom20/ma_dist/dd60/xs_dispersion 等）+ 8 项 54 证据（z/分位/回撤/周期能量/事件研究 CAR/条件分位/波动缩放/可用数）；365d 回填 7066 样本 / 1244 事件，证据覆盖 98%+（usable_n 均值 6.98）；24h：Brier M0 0.44285 → M1 0.278891，基准率 0.249724（edge −11.7%），命中 52.17%；4h：M1 0.262862 vs 基准 0.249643（edge −5.3%），命中 51.89%。证据特征把 24h 命中从 49.55% → 52.17%、edge 从 −18.2% → −11.7%，但仍未过 55% 命中门槛 → `shadow_allowed=False`、`live_allowed=False`，继续 M0）**
+- **P2-3** M2 小序列编码器 或 M3 LLM 教师蒸馏（按样本量与收益决定是否推进）。**（决策：维持不启动，P2-3 仍阻塞。20 维 M1 仍未过门槛（24h 命中 52.17%、edge −11.7%；4h 命中 51.89%、edge −5.3%）；M2 需 ≥5k 事件，M3 蒸馏须先有可验证的方向 edge）**
 
 ---
 
@@ -785,10 +832,9 @@ S1 回放结论必须人工评审后才可进 S2。
 | 单边行情中持续否决导致主网络"无单可开" | MAX_HOLD 6h 强制复评；方向翻转即退出；提供 kill-switch |
 | 平仓风暴 | 单轮 5 标的限流 + 幂等 + 冷却 |
 | 与 50 的第二层语义冲突 | 明确 veto 是"约束"非"方向票"，50 只抑制执行不改进攻方向 |
-
 | LLM 幻觉/引用错 | schema + 引用存在性 + 数值一致性三重校验；弃权；回退统计基线；影子期 A/B/C 对照 |
 | LLM 成本/时延 | 仅宏观高影响事件触发；每日上限 50；缓存；盘后批量；30s 超时降级 |
-| 统计证据时间泄漏 | `as_of` 硬校验；回放严格按事件时间切分；证据包 hash 留痕 |
+| 统计证据时间泄漏 | `as_of` 硬校验；回放严格按事件时间切分；证据包写入 `manifest_hash`（能力 min_n + manifest 版本，P1-4） |
 | 54 层依赖故障 | 证据降级标记；缺关键证据的类别不产生 target；不阻塞其他类别 |
 
 回滚：删除 22 的 veto 调用点即恢复原行为；29 侧保持 shadow 不影响任何链路。
@@ -803,14 +849,14 @@ S1 回放结论必须人工评审后才可进 S2。
 4. **矩阵版本治理**：矩阵作为风控参数，修改需走配置版本号 + 审计；是否接受"矩阵变更必须回放验证"作为硬门禁（建议是）。
 5. ~~**专属模型首发选型**~~（已确认）：直接上 M1（LightGBM）；回放窗口先 90 天验证再扩；允许 LLM 弱标签，人工抽检 10%。
 6. **推理粒度**：`MACRO` 事件按"每类别一次"还是"一次多类别"调用（后者省 token，但引用校验更复杂）。
-7. **统计基线权重**：`stat_score` 三项权重（CAR / 分位前瞻 / z 均值回归）需用 90 天回放标定，当前为经验初值。
-8. **regime 划分口径**：`risk_on/risk_off × easing/tightening` 用哪些指标（PMI、CPI、信用利差、流动性、VIX）与阈值？缺失时回退静态矩阵还是只收紧？**（已确认 D14：先四态复用 48，确认 2 日/最短 3 日；四相位后续）**
+7. **统计基线权重**：`stat_score` 三项权重（CAR / 分位前瞻 / z 均值回归）需用 90 天回放标定，当前为经验初值。**（P1-9 已落地：融合权重已 90 天校准并接受；stat 内部因缺组件级样本暂保持先验，待补 `stat_components`）**
+8. **regime 划分口径**：`risk_on/risk_off × easing/tightening` 用哪些指标（PMI、CPI、信用利差、流动性、VIX）与阈值？缺失时回退静态矩阵还是只收紧？**（已确认 D14：先四态复用 48，确认 2 日/最短 3 日；四相位后续；P1-8/P1-10 已落地，缺失回退静态矩阵）**
 9. **A 股桶设计**：`cn_equity` 是否再拆 `cn_tech`（科创50/创业板）与 `cn_broad`（沪深300/上证）？成员与 beta 如何维护？**（已调整 D13：美股为主，`cn_equity` 降 P1；拆分待 P1 时定）**
 10. **政策底冷却期**：是否把"中位 58 个交易日"作为默认冷却期/再入场观察窗？按交易日还是自然日？
 11. **危机阈值**：高波动+高相关时是否允许把平仓阈值从 0.75 降至 0.65？**（已确认 D15：暂不，保持 0.75）**
-12. **分批平仓**：是否允许"高波动 + 名义 >30%"时分批？**（已确认 D15：暂不，保持 D2 全平）**
+12. **分批平仓**：是否允许"高波动 + 名义 >30%"时分批？**（已确认 D15：暂不，保持 D2 全平；P1-11 仅收紧单轮上限与执行倍数，不做单标的分批）**
 13. **actor 打标归属**：39 为主、29 规则兜底，还是全部由 29 抽取？surprise 的 `quality` 如何标注？
-14. **单轮上限口径**：`min(30% 总敞口, 5% ADV)` 是否作为默认？ADV 窗口用 20 日还是 60 日？
+14. **单轮上限口径**：`min(30% 总敞口, 5% ADV)` 是否作为默认？ADV 窗口用 20 日还是 60 日？**（已落地 P1-6：单轮名义 ≤30% 总敞口 + 硬上限 10 标的；ADV 5% 维度仍未接入，待确认）**
 
 > 已确认项：平仓范围仅 50-NN（D6）；29 平仓优先级最高（D8）；11 护栏随 P0（P0-6）。
 

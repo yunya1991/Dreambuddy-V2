@@ -197,7 +197,7 @@ cost_bps = half_spread_bps + 1e4·k·√(Q/ADV)·σ_daily,  k=0.1（初值）
 | VIX 分档/slope/F&G | `48-涌现架构/metrics/regime.py` | vol regime |
 | 滚动相关 / 离散度 | 54 D-A11（`min_n=60`）/ D-G04（`n≥30`） | ρ̄、Δρ、CSD |
 | 日线/OHLC / 新闻 | 19 `mm_metrics`（24/28 资产 ≥250 期）/ `39/hot_news.json` | RV、β、ATR；事件源 |
-> 当前 29 未消费以上能力；`event_evidence_pack` 尚未落地，需在 P2 接线。历史纵深 1,094 日，DCC 可用但短样本结论只作参考。
+> 29 已消费以上能力：`event_evidence_pack`（P0-7）与 `vol_linkage`（P1-11）已接线 D-G09/D-A11/D-G04 驱动节奏。历史纵深 1,094 日，DCC 可用但短样本结论只作参考。
 ## 8. 待确认
 1. **阈值下调**：是否允许 `crisis + Δρ_FR>0.2` 时把平仓强度门槛从 0.75 降到 0.65？还是只调 `cap_round`/优先级，保持 0.75？
 2. **A 股桶**：是否新建 `cn_equity` 并接入 A 股指数、中证1000 MO / 科创50ETF 期权 IV、真实涨跌家数？数据源与维护责任方是谁？

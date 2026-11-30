@@ -65,7 +65,7 @@
 | 阶段 | 核心任务 | 依赖 | 状态 |
 |------|----------|------|------|
 | **P0**（Q1 交付） | P0-0~3 矩阵/新闻/回写/门禁 + **P0-7 证据包** + **P0-8a policy 行/四要素/单次计权** + P0-5 shadow 回放报告 | SPEC 事实源 / 48 域 regime 复用 | P0-8a ✅；P0-7/P0-5 ⏳ |
-| **P1** | P1-8 矩阵加 regime 维度（risk_on/off × easing/tightening）+ **P1-6 stat_baseline + LLM 三方融合** + P1-9 技术指标 timing gate + cn_equity 桶 | P0 全部落地；48 regime 可用；54-L1 证据包 | ⏳ |
+| **P1** | P1-1~P1-11 已落地：平仓执行、regime 矩阵、技术指标 advisory、权重校准、四态/四象限、vol/linkage 节奏；**cn_equity 拆分待定（D13 降级）** | P0 全部落地；48 regime 可用；54-L1 证据包 | ⏳（除 cn_equity 拆分外） |
 | **P2** | 专属 M1 LightGBM 模型 / 11 域监控加固 / kill-switch 演练 | P1 证据包 + 三方融合稳定 | ⏳ |
 
 **数据缺口**：policy_support/tightening 归档仅 2 条（newsflash 以财政/货币为主，关键词命中极少）—— P1 前需 39 域结构化打标（actor + 事件动作）或引入白宫/财政部公告日历，否则美股政策行无法回测验证（已在 [backtest_policy_events.json](./runtime/backtest_policy_events.json) 标记 `insufficient_sample`）。

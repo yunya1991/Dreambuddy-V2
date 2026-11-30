@@ -35,7 +35,20 @@
 | `event_asset_matrix` | 事件 canonical 归一 + sub_type 推断 + 11 桶 sign 矩阵 |
 | `news_event_source` | 39 新闻 → 类别方向/脉冲强度 + `news_sentiment_score` |
 | `news_writeback` | 情绪回写 23/29 `kline_data`（仅命中桶覆盖） |
-| `event_gate_runner` | VetoState 1.1、0.75/0.55 滞回、原子写、审计 |
+| `event_gate_runner` | VetoState 1.1、0.75/0.55 滞回、原子写、审计、激活通知 |
+| `veto_reader` | VetoState 只读消费（fresh/hold、mode=live、方向冲突，FAIL-OPEN） |
+| `close_intent` | 50-NN 逆向持仓 → reduce-only 平仓意图（排序/限量/幂等键） |
+| `stat_baseline` | 证据包 → 统计基线分数（CAR/t 值/前瞻分位/z 分位） |
+| `event_llm_reasoner` | 受约束 LLM：三重校验、超时/限额/缓存降级（仅审计；P1-7 回放 C≡B → `llm_live_allowed=False`） |
+| `direction_fusion` | 矩阵 × 基线 × LLM 三方融合（冲突降级、影响限幅） |
+| `abc_replay` | A/B/C 对照回放（Brier/命中率/误平成本 + LLM 准入） |
+| `abc_sample_builder` | 宏观事件 + 价格 → 回放样本（严格 as_of、历史 CAR/zscore、无 LLM 历史输出时 C≡B） |
+| `regime_context` | 48 四态 + 40 象限平滑与强度乘数（复用不重算） |
+| `regime_matrix` | P1-8 相位覆盖：risk_off/crisis 下整桶方向翻转，缺失回退静态矩阵 |
+| `timing_vol_gate` | P1-9 技术指标 → timing/vol advisory（不产方向票，缺失 FAIL-OPEN） |
+| `weight_calibration` | P1-9 权重先验：滚动拟合 + 收缩 + 样本外 Brier 接受门槛 |
+| `vol_linkage` | P1-11 vol_state/linkage → 单轮上限/执行倍数（β/ρ 不显著只收紧） |
+| `m1_model` | P2-1/P2-2 M1 管线：事件级切分 + LightGBM + 等渗校准 + 样本门槛（<500 事件不训练） |
 
 ### v1.0（遗留，开仓链路已废弃）
 
@@ -63,11 +76,26 @@
 │   ├── news_event_source.py       # v2.0 新闻聚合
 │   ├── news_writeback.py          # v2.0 情绪回写
 │   ├── event_gate_runner.py       # v2.0 VetoState 状态机
+│   ├── veto_reader.py             # v2.0 只读消费
+│   ├── close_intent.py            # v2.0 reduce-only 平仓意图
+│   ├── stat_baseline.py           # v2.0 统计基线
+│   ├── event_llm_reasoner.py      # v2.0 受约束 LLM（审计）
+│   ├── direction_fusion.py        # v2.0 三方融合
+│   ├── abc_replay.py              # v2.0 A/B/C 回放
+│   ├── abc_sample_builder.py      # v2.0 回放样本回填
+│   ├── regime_context.py          # v2.0 regime 平滑与强度乘数
+│   ├── regime_matrix.py           # v2.0 相位覆盖矩阵（缺失回退静态）
+│   ├── timing_vol_gate.py         # v2.0 技术指标 timing/vol advisory
+│   ├── weight_calibration.py      # v2.0 权重先验与滚动校准
+│   ├── vol_linkage.py             # v2.0 vol_state/linkage 节奏约束
+│   ├── m1_model.py                # P2 M1 LightGBM + 校准 + 样本门槛
 │   ├── conviction_scorer.py       # v1.0
 │   ├── event_dominance_controller.py
 │   └── event_case_library.py
 ├── scripts/calibrate_news_threshold.py  # 阈值标定
-├── tests/                     # 全量套件；v2.0 新增 92 条
+├── scripts/replay_abc.py               # P1-7 A/B/C 回放 CLI
+├── scripts/build_event_samples.py      # P1-7 样本回填 CLI
+├── tests/                     # 全量套件；v2.0 新增 171 条（P0 92 + P1 79）
 └── docs/                      # 五文档 + RESEARCH/CALIBRATION
 ```
 

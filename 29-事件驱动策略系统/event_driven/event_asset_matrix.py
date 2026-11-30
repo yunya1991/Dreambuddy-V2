@@ -754,8 +754,21 @@ def sign(event_type: str, sub_type: str | None, bucket: str) -> int:
     return int(cells.get(bucket, 0))
 
 
-def class_directions(event_type: str, sub_type: str | None) -> dict[str, int]:
-    """返回全部 11 个桶的方向；unclassified / sub_type 缺失时全 0。"""
+def class_directions(
+    event_type: str,
+    sub_type: str | None,
+    *,
+    regime_context: dict[str, Any] | None = None,
+) -> dict[str, int]:
+    """返回全部 11 个桶的方向；unclassified / sub_type 缺失时全 0。
+
+    ``regime_context`` 非空时委托 ``regime_matrix`` 做相位覆盖（P1-8）；
+    为空时保持静态矩阵（默认行为不变）。
+    """
+    if regime_context is not None:
+        from .regime_matrix import regime_class_directions  # 延迟导入避免环
+
+        return regime_class_directions(event_type, sub_type, regime_context)
     if is_tighten_only(event_type, sub_type):
         return dict.fromkeys(EXPOSURE_BUCKETS, 0)
     cells = EVENT_ASSET_MATRIX[str(event_type)][str(sub_type)]
@@ -899,12 +912,16 @@ def resolve_targets(
     sub_type: str | None,
     symbols: list[str] | tuple[str, ...] | None = None,
     scope: str | None = None,
+    *,
+    regime_context: dict[str, Any] | None = None,
 ) -> dict[str, int]:
     """把事件解析为作用目标。
 
     - 收紧集合（unclassified / sub_type 缺失）：返回 {}；
     - ``scope=macro`` 或 symbols 含 MACRO：返回 {bucket: direction}（仅非 0）；
     - 个股级事件 / ``scope=single``：返回 {symbol: direction}（仅非 0，不外溢）。
+
+    ``regime_context`` 非空时方向经 ``regime_matrix`` 按相位覆盖（P1-8）。
     """
     if is_tighten_only(event_type, sub_type):
         return {}
@@ -912,7 +929,8 @@ def resolve_targets(
     symbol_list = [str(s) for s in (symbols or []) if s]
 
     if str(scope or "") in {"macro", "broadcast"} or (scope is None and "MACRO" in symbol_list):
-        return {b: v for b, v in class_directions(event_type, sub_type).items() if v != 0}
+        directions = class_directions(event_type, sub_type, regime_context=regime_context)
+        return {b: v for b, v in directions.items() if v != 0}
 
     targets: dict[str, int] = {}
     for symbol in symbol_list:
@@ -921,7 +939,12 @@ def resolve_targets(
         bucket = bucket_of(symbol)
         if bucket is None:
             continue
-        direction = sign(event_type, sub_type, bucket)
+        if regime_context is not None:
+            from .regime_matrix import regime_sign  # 延迟导入避免环
+
+            direction = regime_sign(event_type, sub_type, bucket, regime_context)
+        else:
+            direction = sign(event_type, sub_type, bucket)
         if direction != 0:
             targets[symbol] = direction
     return targets

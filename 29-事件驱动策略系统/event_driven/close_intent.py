@@ -10,7 +10,8 @@ SPEC: docs/SPEC-29二层门禁与新闻驱动-v0.1.md §4.4 / §6.0-§6.2
       标的清单回退并标 ``source_inferred``）；
     * 只平「该资产类别方向逆向」的持仓，同向一律保留（D7）；
     * 排序：``强度 × 名义敞口`` 降序，加密按 L4→L1；
-    * 单轮限量 ``max_batch``（SPEC §6.0：默认 5）。
+    * 单轮限量：默认 ``max_batch``（SPEC §6.0：5）；可选按敞口比例动态限流
+      （REVIEW P1-6：单轮名义 ≤ ``max_notional_ratio`` × 总敞口，硬上限 ``hard_cap``）。
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ __all__ = ["enumerate_close_intents", "POS_SIDES"]
 
 POS_SIDES = ("long", "short")
 DEFAULT_MAX_BATCH = 5
+DEFAULT_HARD_CAP = 10
 DEFAULT_THRESHOLD = 0.75
 _CRYPTO_LAYER_ORDER = {"crypto_l3l4": 0, "crypto_l1l2": 1}
 
@@ -76,6 +78,8 @@ def enumerate_close_intents(
     *,
     now: datetime | None = None,
     max_batch: int = DEFAULT_MAX_BATCH,
+    max_notional_ratio: float | None = None,
+    hard_cap: int = DEFAULT_HARD_CAP,
     managed_domain: str = "50",
     managed_symbols: Iterable[str] | None = None,
 ) -> list[dict]:
@@ -100,10 +104,11 @@ def enumerate_close_intents(
     threshold = _as_float(view.get("threshold_on"), DEFAULT_THRESHOLD) or DEFAULT_THRESHOLD
     managed = {str(symbol) for symbol in (managed_symbols or [])}
     date_tag = moment.strftime("%Y%m%d")
+    position_rows = [row for row in positions or [] if isinstance(row, dict)]
     intents: list[dict] = []
     seen: set[str] = set()
 
-    for position in positions or []:
+    for position in position_rows:
         if not isinstance(position, dict):
             continue
         inst_id = str(position.get("inst_id") or position.get("symbol") or "")
@@ -170,11 +175,34 @@ def enumerate_close_intents(
                     -(strength * _notional(position)),
                     _CRYPTO_LAYER_ORDER.get(str(asset_class), 9),
                 ),
+                "_notional": _notional(position),
             }
         )
 
     intents.sort(key=lambda item: item["_sort_key"])
     for item in intents:
         item.pop("_sort_key", None)
-    limit = max(0, int(max_batch))
-    return intents[:limit]
+
+    count_limit = max(0, int(max_batch))
+    if max_notional_ratio is None:
+        for item in intents:
+            item.pop("_notional", None)
+        return intents[:count_limit]
+
+    # REVIEW P1-6：单轮名义 ≤ ratio × 总敞口，硬上限 hard_cap 标的
+    ratio = min(1.0, max(0.0, float(max_notional_ratio)))
+    total_exposure = sum(abs(_notional(position)) for position in position_rows)
+    budget = ratio * total_exposure
+    cap = min(count_limit, max(0, int(hard_cap)))
+
+    selected: list[dict] = []
+    used = 0.0
+    for item in intents:
+        if len(selected) >= cap:
+            break
+        notional = float(item.pop("_notional", 0.0))
+        if budget > 0 and selected and used + notional > budget:
+            break
+        selected.append(item)
+        used += notional
+    return selected

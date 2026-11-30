@@ -1,0 +1,448 @@
+"""m1_model — 专属轻量模型 M1（LightGBM + 等渗校准 + 准入闸门）。
+
+SPEC: docs/SPEC-29二层门禁与新闻驱动-v0.1.md §5.7 / §10 P2-1~P2-3
+
+硬口径：
+    * 有标签事件 <500 → **不训练 M1**，保持 M0（矩阵 + 统计基线）；
+    * 按事件时间切分（70/15/15）+ embargo ≥5 天，禁止泄漏；
+    * 相对 M0 Brier 改善 ≥5% **且** 赢过常数基准率 Brier、命中率 >52% 才允许
+      shadow（只赢 M0 可能只是校准到样本偏置，没有方向 edge）；shadow 30 天后才 live；
+    * 特征只取现有样本字段，缺特征不臆造（§5.7 的 54 指标待证据包回填后再扩）。
+
+产物：
+    ``models/event_model_v1.txt`` + ``models/model_manifest.json``（版本/特征/指标/
+    数据窗口/manifest_hash），供 29 进程内懒加载与回放校验。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Iterable, Mapping
+
+from .evidence_features import EVIDENCE_FEATURE_NAMES
+
+__all__ = [
+    "CATEGORICAL_FEATURES",
+    "EMBARGO_DAYS",
+    "FEATURE_NAMES",
+    "MIN_EVENTS",
+    "SHADOW_BRIER_GAIN",
+    "build_feature_rows",
+    "event_level_split",
+    "predict_proba",
+    "train_m1",
+    "validate_samples",
+]
+
+MIN_EVENTS = 500
+EMBARGO_DAYS = 5
+SHADOW_BRIER_GAIN = 0.05
+FEATURE_NAMES: tuple[str, ...] = (
+    "matrix_score",
+    "stat_score",
+    "stat_usable",
+    "zscore",
+    "event_type_code",
+    "asset_class_code",
+    "sub_type_code",
+    "vol20",
+    "mom20",
+    "ma_dist",
+    "dd60",
+    "xs_dispersion",
+) + EVIDENCE_FEATURE_NAMES
+HIT_RATE_MIN = 0.55
+CATEGORICAL_FEATURES: tuple[str, ...] = (
+    "event_type_code",
+    "asset_class_code",
+    "sub_type_code",
+)
+_REQUIRED_FIELDS = ("event_id", "asset_class", "matrix_score", "stat", "forward_return", "ts")
+_CATEGORICAL_SOURCES = ("event_type", "asset_class", "sub_type")
+
+
+def _to_float(value: Any, default: float = 0.0) -> float:
+    try:
+        if value is None or value == "":
+            return default
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_ts(value: Any) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def validate_samples(samples: Iterable[Mapping[str, Any]]) -> tuple[bool, str]:
+    """校验样本必备字段；不修改数据，不做任何补全。"""
+    rows = list(samples or [])
+    if not rows:
+        return False, "empty_samples"
+    for index, row in enumerate(rows):
+        if not isinstance(row, Mapping):
+            return False, f"invalid_row@{index}"
+        for field in _REQUIRED_FIELDS:
+            if field not in row or row.get(field) is None:
+                return False, f"missing_field:{field}@row{index}"
+        if not isinstance(row.get("stat"), Mapping):
+            return False, f"invalid_stat@row{index}"
+        if _parse_ts(row.get("ts")) is None:
+            return False, f"invalid_ts@row{index}"
+    return True, "ok"
+
+
+def _build_vocab(values: Iterable[Any]) -> dict[str, int]:
+    unique = sorted({str(value or "") for value in values})
+    return {value: index for index, value in enumerate(unique)}
+
+
+def _vocab_from(samples: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, int]]:
+    rows = list(samples or [])
+    return {
+        source: _build_vocab(row.get(source) for row in rows) for source in _CATEGORICAL_SOURCES
+    }
+
+
+def build_feature_rows(
+    samples: Iterable[Mapping[str, Any]],
+    vocab: Mapping[str, Mapping[str, int]] | None = None,
+) -> list[dict[str, float]]:
+    """样本 → 特征行（不读未来信息；分类变量仅做稳定编码）。"""
+    rows = [row for row in samples or [] if isinstance(row, Mapping)]
+    mapping = vocab or _vocab_from(rows)
+    features: list[dict[str, float]] = []
+    for row in rows:
+        stat = row.get("stat") if isinstance(row.get("stat"), Mapping) else {}
+        price = row.get("features") if isinstance(row.get("features"), Mapping) else {}
+        raw_evidence = row.get("evidence_features")
+        evidence = raw_evidence if isinstance(raw_evidence, Mapping) else {}
+        features.append(
+            {
+                "matrix_score": _to_float(row.get("matrix_score")),
+                "stat_score": _to_float(stat.get("score")),
+                "stat_usable": 1.0 if stat.get("usable") else 0.0,
+                "zscore": _to_float(stat.get("zscore")),
+                "event_type_code": float(
+                    mapping.get("event_type", {}).get(str(row.get("event_type") or ""), 0)
+                ),
+                "asset_class_code": float(
+                    mapping.get("asset_class", {}).get(str(row.get("asset_class") or ""), 0)
+                ),
+                "sub_type_code": float(
+                    mapping.get("sub_type", {}).get(str(row.get("sub_type") or ""), 0)
+                ),
+                "vol20": _to_float(price.get("vol20")),
+                "mom20": _to_float(price.get("mom20")),
+                "ma_dist": _to_float(price.get("ma_dist")),
+                "dd60": _to_float(price.get("dd60")),
+                "xs_dispersion": _to_float(price.get("xs_dispersion")),
+                **{name: _to_float(evidence.get(name)) for name in EVIDENCE_FEATURE_NAMES},
+            }
+        )
+    return features
+
+
+def _event_times(samples: Iterable[Mapping[str, Any]]) -> dict[str, datetime]:
+    times: dict[str, datetime] = {}
+    for row in samples or []:
+        if not isinstance(row, Mapping):
+            continue
+        event_id = str(row.get("event_id") or "")
+        moment = _parse_ts(row.get("ts"))
+        if not event_id or moment is None:
+            continue
+        current = times.get(event_id)
+        if current is None or moment < current:
+            times[event_id] = moment
+    return times
+
+
+def event_level_split(
+    samples: Iterable[Mapping[str, Any]],
+    *,
+    embargo_days: int = EMBARGO_DAYS,
+    train_ratio: float = 0.70,
+    valid_ratio: float = 0.15,
+) -> dict:
+    """按事件时间切分 70/15/15，并在边界剔除 embargo 窗口内的事件。"""
+    rows = [row for row in samples or [] if isinstance(row, Mapping)]
+    times = _event_times(rows)
+    ordered = sorted(times, key=lambda event_id: (times[event_id], event_id))
+    total = len(ordered)
+    gap = timedelta(days=max(0, int(embargo_days)))
+
+    train_end = int(total * train_ratio)
+    valid_end = train_end + int(total * valid_ratio)
+
+    train_ids = ordered[:train_end]
+    valid_start = train_end
+    if train_ids:
+        cutoff = times[train_ids[-1]] + gap
+        while valid_start < valid_end and times[ordered[valid_start]] < cutoff:
+            valid_start += 1
+    valid_ids = ordered[valid_start:valid_end]
+
+    test_start = valid_end
+    if valid_ids:
+        cutoff = times[valid_ids[-1]] + gap
+        while test_start < total and times[ordered[test_start]] < cutoff:
+            test_start += 1
+    test_ids = ordered[test_start:]
+
+    def _rows(ids: list[str]) -> list[dict]:
+        chosen = set(ids)
+        return [row for row in rows if str(row.get("event_id") or "") in chosen]
+
+    return {
+        "train": _rows(train_ids),
+        "valid": _rows(valid_ids),
+        "test": _rows(test_ids),
+        "train_last_ts": times[train_ids[-1]] if train_ids else None,
+        "valid_first_ts": times[valid_ids[0]] if valid_ids else None,
+        "valid_last_ts": times[valid_ids[-1]] if valid_ids else None,
+        "test_first_ts": times[test_ids[0]] if test_ids else None,
+    }
+
+
+LABEL_HORIZON = "24h"
+_LABEL_KEYS: dict[str, tuple[str, ...]] = {
+    "24h": ("forward_return_24h", "forward_return"),
+    "4h": ("forward_return_4h",),
+}
+
+
+def _forward(row: Mapping[str, Any], horizon: str = LABEL_HORIZON) -> float:
+    """按标签周期取前瞻收益；缺失回退旧字段（仅 24h）。"""
+    for key in _LABEL_KEYS.get(horizon, _LABEL_KEYS[LABEL_HORIZON]):
+        value = row.get(key)
+        if value is not None:
+            return _to_float(value)
+    return 0.0
+
+
+def _labels(rows: Iterable[Mapping[str, Any]], horizon: str = LABEL_HORIZON) -> list[int]:
+    return [1 if _forward(row, horizon) > 0 else 0 for row in rows]
+
+
+def _matrix(features: list[dict[str, float]]) -> list[list[float]]:
+    return [[row[name] for name in FEATURE_NAMES] for row in features]
+
+
+def _brier(probabilities: Iterable[float], labels: Iterable[int]) -> float:
+    pairs = list(zip(probabilities, labels, strict=False))
+    if not pairs:
+        return 0.0
+    return float(sum((probability - label) ** 2 for probability, label in pairs) / len(pairs))
+
+
+def _hash(payload: Mapping[str, Any]) -> str:
+    blob = json.dumps(dict(payload), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+
+
+def _write_manifest(model_dir: Path | None, manifest: Mapping[str, Any]) -> None:
+    if model_dir is None:
+        return
+    model_dir.mkdir(parents=True, exist_ok=True)
+    (model_dir / "model_manifest.json").write_text(
+        json.dumps(dict(manifest), ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def _gate_manifest(*, reason: str, n_events: int, n_samples: int, trained: bool = False) -> dict:
+    manifest = {
+        "version": 1,
+        "trained": trained,
+        "reason": reason,
+        "n_events": n_events,
+        "n_samples": n_samples,
+        "feature_names": list(FEATURE_NAMES),
+        "categorical_features": list(CATEGORICAL_FEATURES),
+        "gate": {
+            "min_events": MIN_EVENTS,
+            "embargo_days": EMBARGO_DAYS,
+            "shadow_brier_gain": SHADOW_BRIER_GAIN,
+            "shadow_allowed": False,
+            "live_allowed": False,
+        },
+    }
+    manifest["manifest_hash"] = _hash(dict(manifest))
+    return manifest
+
+
+def train_m1(
+    samples: Iterable[Mapping[str, Any]],
+    *,
+    model_dir: str | Path | None = None,
+    min_events: int = MIN_EVENTS,
+    embargo_days: int = EMBARGO_DAYS,
+    label_horizon: str = LABEL_HORIZON,
+) -> dict:
+    """训练入口；样本不足直接拒绝（不训练、不写模型）。"""
+    label_keys = _LABEL_KEYS.get(label_horizon, _LABEL_KEYS[LABEL_HORIZON])
+    rows = [
+        row
+        for row in samples or []
+        if isinstance(row, Mapping) and any(row.get(key) is not None for key in label_keys)
+    ]
+    valid, reason = validate_samples(rows)
+    if not valid:
+        manifest = _gate_manifest(reason=reason, n_events=0, n_samples=len(rows))
+        _write_manifest(Path(model_dir) if model_dir else None, manifest)
+        return {"trained": False, "reason": reason, "manifest": manifest}
+
+    times = _event_times(rows)
+    n_events = len(times)
+    if n_events < int(min_events):
+        reason = f"insufficient_events:{n_events}<{int(min_events)}"
+        manifest = _gate_manifest(reason=reason, n_events=n_events, n_samples=len(rows))
+        _write_manifest(Path(model_dir) if model_dir else None, manifest)
+        return {"trained": False, "reason": reason, "manifest": manifest}
+
+    split = event_level_split(rows, embargo_days=embargo_days)
+    if not split["train"] or not split["valid"] or not split["test"]:
+        reason = "insufficient_split_after_embargo"
+        manifest = _gate_manifest(reason=reason, n_events=n_events, n_samples=len(rows))
+        _write_manifest(Path(model_dir) if model_dir else None, manifest)
+        return {"trained": False, "reason": reason, "manifest": manifest}
+
+    try:
+        import lightgbm as lgb  # noqa: PLC0415 — 仅训练路径需要
+        import numpy as np  # noqa: PLC0415
+        from sklearn.isotonic import IsotonicRegression  # noqa: PLC0415
+    except ImportError:
+        reason = "lightgbm_or_sklearn_unavailable"
+        manifest = _gate_manifest(reason=reason, n_events=n_events, n_samples=len(rows))
+        _write_manifest(Path(model_dir) if model_dir else None, manifest)
+        return {"trained": False, "reason": reason, "manifest": manifest}
+
+    vocab = _vocab_from(rows)
+    x_train = np.asarray(_matrix(build_feature_rows(split["train"], vocab)), dtype=float)
+    x_valid = np.asarray(_matrix(build_feature_rows(split["valid"], vocab)), dtype=float)
+    x_test = np.asarray(_matrix(build_feature_rows(split["test"], vocab)), dtype=float)
+    y_train = np.asarray(_labels(split["train"], label_horizon), dtype=int)
+    y_valid = np.asarray(_labels(split["valid"], label_horizon), dtype=int)
+    y_test = np.asarray(_labels(split["test"], label_horizon), dtype=int)
+
+    categorical_index = [FEATURE_NAMES.index(name) for name in CATEGORICAL_FEATURES]
+    params = {
+        "objective": "binary",
+        "learning_rate": 0.1,
+        "num_leaves": 7,
+        "min_data_in_leaf": 10,
+        "feature_fraction": 0.9,
+        "verbose": -1,
+        "seed": 42,
+        "num_threads": 2,
+    }
+    booster = lgb.train(
+        params,
+        lgb.Dataset(x_train, label=y_train, categorical_feature=categorical_index),
+        num_boost_round=30,
+    )
+
+    raw_valid = list(booster.predict(x_valid))
+    raw_test = list(booster.predict(x_test))
+    calibrator = IsotonicRegression(out_of_bounds="clip")
+    calibrator.fit(raw_valid, y_valid)
+    calibrated = [float(max(0.0, min(1.0, value))) for value in calibrator.predict(raw_test)]
+
+    m0 = [(_to_float(row.get("matrix_score")) + 1.0) / 2.0 for row in split["test"]]
+    brier_m0 = _brier(m0, y_test)
+    brier_raw = _brier(raw_test, y_test)
+    brier_cal = _brier(calibrated, y_test)
+    improvement = float((brier_m0 - brier_cal) / brier_m0 if brier_m0 > 0 else 0.0)
+
+    # 传统金融口径：仅赢过 M0 不够，还必须赢过「常数基准率」且有方向命中率，
+    # 否则只是校准到样本偏置，没有可交易 edge。
+    base_rate = float(sum(int(label) for label in y_test) / len(y_test))
+    brier_base = base_rate * (1.0 - base_rate)
+    edge_vs_base = float((brier_base - brier_cal) / brier_base if brier_base > 0 else 0.0)
+    hit_rate = float(
+        sum(
+            1
+            for probability, label in zip(calibrated, y_test, strict=False)
+            if (probability >= 0.5) == (label == 1)
+        )
+        / len(y_test)
+    )
+    shadow_allowed = bool(
+        improvement >= SHADOW_BRIER_GAIN and brier_cal < brier_base and hit_rate > HIT_RATE_MIN
+    )
+
+    first_day = min(times.values()).date().isoformat()
+    last_day = max(times.values()).date().isoformat()
+    manifest = {
+        "version": 1,
+        "trained": True,
+        "reason": "ok",
+        "label_horizon": label_horizon,
+        "n_events": n_events,
+        "n_samples": len(rows),
+        "feature_names": list(FEATURE_NAMES),
+        "categorical_features": list(CATEGORICAL_FEATURES),
+        "data_window": {
+            "first_day": first_day,
+            "last_day": last_day,
+            "n_train": len(split["train"]),
+            "n_valid": len(split["valid"]),
+            "n_test": len(split["test"]),
+        },
+        "metrics": {
+            "brier_m0": round(brier_m0, 6),
+            "brier_m1_raw": round(brier_raw, 6),
+            "brier_m1_cal": round(brier_cal, 6),
+            "brier_base": round(brier_base, 6),
+            "improvement": round(improvement, 6),
+            "edge_vs_base": round(edge_vs_base, 6),
+            "hit_rate": round(hit_rate, 6),
+        },
+        "gate": {
+            "min_events": int(min_events),
+            "embargo_days": int(embargo_days),
+            "shadow_brier_gain": SHADOW_BRIER_GAIN,
+            "hit_rate_min": HIT_RATE_MIN,
+            "require_base_rate_edge": True,
+            "shadow_allowed": shadow_allowed,
+            "live_allowed": False,  # shadow 30 天后人工审核才可打开
+        },
+    }
+    manifest["manifest_hash"] = _hash(dict(manifest))
+
+    target_dir = Path(model_dir) if model_dir else None
+    if target_dir is not None:
+        target_dir.mkdir(parents=True, exist_ok=True)
+        booster.save_model(str(target_dir / "event_model_v1.txt"))
+    _write_manifest(target_dir, manifest)
+
+    return {
+        "trained": True,
+        "reason": "ok",
+        "manifest": manifest,
+        "booster": booster,
+        "calibrator": calibrator,
+        "vocab": vocab,
+    }
+
+
+def predict_proba(result: Mapping[str, Any], samples: Iterable[Mapping[str, Any]]) -> list[float]:
+    """用训练产物推理；模型缺失时返回中性 0.5（FAIL-OPEN）。"""
+    booster = result.get("booster")
+    calibrator = result.get("calibrator")
+    if booster is None or calibrator is None:
+        return [0.5 for _ in samples or []]
+    features = build_feature_rows(samples, result.get("vocab"))
+    raw = list(booster.predict(_matrix(features)))
+    return [float(max(0.0, min(1.0, value))) for value in calibrator.predict(raw)]

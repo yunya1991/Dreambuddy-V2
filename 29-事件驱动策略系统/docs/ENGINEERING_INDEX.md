@@ -3,7 +3,7 @@
 > **版本**：v2.0-draft | **更新日期**：2026-11-30
 > **模块定位**：主神经网络（42/50）的二层风控门禁 + 逆向平仓执行者（不再独立开仓）
 > **事实源**：`docs/SPEC-29二层门禁与新闻驱动-v0.1.md`
-> **状态**：SPEC v0.1 已评审；P0-0/P0-1/P0-3 与新闻回写已落地（92 条新增测试通过），P0-4 起待开工
+> **状态**：SPEC v0.1 已评审；P0 全部 + P1-1~P1-11 已落地（P1-7 90d 回放完成：LLM 未准入；P1-8 regime 覆盖；P1-9 技术指标仅 advisory + 权重先验校准；P1-11 vol/linkage 驱动分批与限额）
 
 ## 1. 模块概览
 
@@ -16,8 +16,27 @@
 | `event_driven/event_asset_matrix.py` | 39→canonical 归一、sub_type 推断、13 canonical × 11 桶 sign 矩阵、scope 路由 |
 | `event_driven/news_event_source.py` | 新闻按类别聚合方向/脉冲强度，输出 `NewsTrack` 与 `news_sentiment_score` |
 | `event_driven/news_writeback.py` | 情绪回写 `kline_data`（仅命中桶覆盖，FAIL-OPEN） |
-| `event_driven/event_gate_runner.py` | VetoState schema 1.1、0.75/0.55 滞回、原子写、审计 JSONL |
+| `event_driven/event_gate_runner.py` | VetoState schema 1.1、0.75/0.55 滞回、原子写、审计 JSONL、激活通知 |
+| `event_driven/veto_reader.py` | VetoState 只读消费（fresh/hold、mode=live、方向冲突，FAIL-OPEN） |
+| `event_driven/close_intent.py` | 50-NN 逆向持仓 → reduce-only 平仓意图（排序/限量/幂等键） |
+| `event_driven/stat_baseline.py` | 证据包 → 统计基线分数（CAR/t 值/前瞻分位/z 分位） |
+| `event_driven/event_llm_reasoner.py` | 受约束 LLM：触发范围、三重校验、超时/限额/缓存降级 |
+| `event_driven/direction_fusion.py` | 矩阵 × 统计基线 × LLM 三方融合（冲突降级、影响限幅） |
+| `event_driven/abc_replay.py` | A/B/C 对照回放（Brier/命中率/误平成本 + LLM 准入判定） |
+| `event_driven/abc_sample_builder.py` | P1-7 样本回填：宏观过滤/去重、历史同类 CAR + 20d zscore、严格 as_of、无新 bar 丢样本；可选 `evidence_provider` 挂接 54 证据特征 |
+| `event_driven/evidence_features.py` | P2-2 54 证据 → M1 特征：7 能力 8 列（z/分位/回撤/周期能量/事件研究 CAR/条件分位/波动缩放/可用数），as_of 严格截断，缺失 FAIL-OPEN |
+| `event_driven/regime_context.py` | 48 四态 + 40 象限的确认/平滑与强度乘数（复用不重算） |
+| `event_driven/regime_matrix.py` | P1-8 相位覆盖：risk_off/crisis 下的整桶方向翻转，缺失回退静态矩阵 |
+| `event_driven/timing_vol_gate.py` | P1-9 技术指标 → timing/vol advisory（ATR 分位/追高抑制/执行倍数），不产方向票 |
+| `event_driven/weight_calibration.py` | P1-9 权重先验：滚动拟合 + 收缩 + 样本外 Brier 接受门槛 |
+| `event_driven/vol_linkage.py` | P1-11 vol_state/linkage → 分批/限额节奏（β/ρ 不显著只收紧） |
+| `event_driven/audit_rotation.py` | REVIEW P2-2 审计按周归档、保留 180 天 |
+| `event_driven/m1_model.py` | P2-1/P2-2 M1 管线：事件级切分 + LightGBM + 等渗校准 + 样本门槛 + 基准率校验（20 维含 54 证据；24h 命中 52.17% / edge −11.7%，4h 命中 51.89% / edge −5.3% → 均未进 shadow） |
+| `scripts/train_m1.py` | P2-2 M1 训练 CLI（<500 事件拒绝训练） |
+| `scripts/calibrate_weights.py` | P1-9 权重校准 CLI（月度可挂 cron） |
 | `scripts/calibrate_news_threshold.py` | 新闻阈值网格回放与误触发/抖动统计 |
+| `scripts/replay_abc.py` | P1-7 回放 CLI（样本缺失即报错，不造数据） |
+| `scripts/build_event_samples.py` | P1-7 样本回填 CLI（18 归档 + 本地价格 → JSONL + coverage） |
 
 ## 2. 核心文件
 
@@ -83,8 +102,14 @@
 | `tests/test_news_event_source.py` | v2.0 新闻聚合：方向/强度/去噪/作用域/情绪回写 |
 | `tests/test_news_writeback.py` | v2.0 回写：命中桶覆盖、无 target 保留、缓存、FAIL-OPEN |
 | `tests/test_event_gate_runner.py` | v2.0 VetoState：schema/滞回/原子写/损坏与过期容错/审计 |
+| `tests/test_regime_matrix.py` | P1-8 regime 覆盖：跨 regime 反向/危机黄金/缺失回退/规则顺序/新闻集成 |
+| `tests/test_timing_vol_gate.py` | P1-9 timing/vol：分级/追高抑制/K线兜底/证据映射/runner 审计不改 targets |
+| `tests/test_weight_calibration.py` | P1-9 权重：先验/收缩/Brier/接受门槛/持久化/融合与基线覆盖 |
+| `tests/test_vol_linkage.py` | P1-11 节奏：波动分级/不显著只收紧/证据映射/runner execution_hint |
+| `tests/test_audit_rotation.py` | REVIEW P2-2 审计归档：周切分/超期丢弃/坏行保留/幂等 |
+| `tests/test_m1_model.py` | P2-1/P2-2 M1：样本门槛/特征/防泄漏切分/端到端/manifest |
 
-**测试结果**：v2.0 新增 92 条全部通过；全量套件仅 `test_pulse_elasticity_trend_follow` 为存量无关失败（2026-11-30）。
+**测试结果**：P1-8/P1-9/P1-11/REVIEW P1-4/P1-6/P2-2/P2-1/P2-2 新增 76 条全部通过（22 侧平仓新增 3 项亦通过）；全量套件仅 `test_pulse_elasticity_trend_follow` 为存量无关失败（2026-11-30）。
 
 ## 6. 依赖关系
 

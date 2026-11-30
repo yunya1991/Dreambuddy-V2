@@ -28,7 +28,7 @@ import os
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable, Mapping, Optional, Sequence
+from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
 
 # ── 常量 ──────────────────────────────────────────────────────────
 
@@ -36,17 +36,20 @@ GROUP_EVENT_STUDY = "event_study"
 GROUP_CYCLE_STATE = "cycle_state"
 GROUP_CONDITIONAL_FORWARD = "conditional_forward"
 GROUP_CROSS_ASSET = "cross_asset"
+GROUP_VOL_LINKAGE = "vol_linkage"
 
 GROUPS: tuple[str, ...] = (
     GROUP_EVENT_STUDY,
     GROUP_CYCLE_STATE,
     GROUP_CONDITIONAL_FORWARD,
     GROUP_CROSS_ASSET,
+    GROUP_VOL_LINKAGE,
 )
 
 # 裁剪优先级（数值越小越先被丢）：detail 永远先剥，然后按此顺序丢组内证据。
 GROUP_TRIM_PRIORITY: dict[str, int] = {
     GROUP_CROSS_ASSET: 1,
+    GROUP_VOL_LINKAGE: 2,
     GROUP_CONDITIONAL_FORWARD: 2,
     GROUP_CYCLE_STATE: 3,
     GROUP_EVENT_STUDY: 4,
@@ -109,6 +112,7 @@ __all__ = [
     "GROUP_CYCLE_STATE",
     "GROUP_CONDITIONAL_FORWARD",
     "GROUP_CROSS_ASSET",
+    "GROUP_VOL_LINKAGE",
     "BUCKET_REPRESENTATIVE",
     "EvidenceItem",
     "ClassEvidence",
@@ -120,6 +124,7 @@ __all__ = [
     "default_series_loader",
     "default_capability_runner",
     "capability_min_n",
+    "manifest_fingerprint",
 ]
 
 # ── 类型协议 ──────────────────────────────────────────────────────
@@ -198,11 +203,13 @@ class EvidencePack:
     token_estimate: int
     token_budget: int
     truncated: bool
+    manifest_hash: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "pack_id": self.pack_id,
             "pack_hash": self.pack_hash,
+            "manifest_hash": self.manifest_hash,
             "schema": "event_evidence_pack.1",
             "event_id": self.event_id,
             "event_type": self.event_type,
@@ -234,6 +241,7 @@ _VALUE_PATHS: dict[str, tuple[tuple[Any, ...], ...]] = {
     "D-A11": (("corr",), ("mean_r",)),
     "D-A12": (("best_corr",), ("best_p_adj",)),
     "D-G04": (("breadth",), ("dispersion",)),
+    "D-G09": (("scale",), ("realized_vol",)),
     "D-E17": (),  # 看板：取该桶代表标的的 ret_60
 }
 
@@ -243,6 +251,7 @@ DEFAULT_GROUP_CAPABILITIES: dict[str, tuple[str, ...]] = {
     GROUP_CYCLE_STATE: ("D-A05", "D-A04", "D-A07", "D-J05"),
     GROUP_CONDITIONAL_FORWARD: ("D-E02", "D-E01"),
     GROUP_CROSS_ASSET: ("D-A11", "D-A12", "D-E17", "D-G04"),
+    GROUP_VOL_LINKAGE: ("D-G09",),
 }
 
 # 需要两个序列（x=标的, y=基准）的能力。
@@ -262,6 +271,7 @@ _FALLBACK_MIN_N: dict[str, int] = {
     "D-E01": 250,
     "D-A11": 60,
     "D-A12": 120,
+    "D-G09": 60,
     "D-E17": 30,
     "D-G04": 30,
 }
@@ -296,6 +306,29 @@ def capability_min_n(capability_id: str) -> int:
         except Exception:  # noqa: BLE001
             pass
     return int(_FALLBACK_MIN_N.get(capability_id, 30))
+
+
+def manifest_fingerprint(capability_ids: Iterable[str]) -> str:
+    """证据可复现指纹（REVIEW P1-4）：能力 min_n + manifest 版本 → sha256。
+
+    只要任一能力的样本下限或版本变化，指纹即变化；manifest 不可用时退化为
+    「能力 ID + 兜底 min_n」，仍然稳定可追溯。
+    """
+    entries: dict[str, dict[str, Any]] = {}
+    for capability_id in sorted({str(cid) for cid in capability_ids if cid}):
+        entry: dict[str, Any] = {"min_n": capability_min_n(capability_id)}
+        try:
+            from l1agg.capabilities.manifest import get_capability  # noqa: WPS433
+
+            capability = get_capability(capability_id)
+            entry["version"] = str(
+                getattr(capability, "version", "") or getattr(capability, "spec_version", "") or ""
+            )
+        except Exception:  # noqa: BLE001
+            entry["version"] = ""
+        entries[capability_id] = entry
+    blob = json.dumps(entries, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
 
 
 # ── 默认 loader / runner ──────────────────────────────────────────
@@ -572,6 +605,9 @@ def _kwargs_for(
     if capability_id == "D-E01":
         # factor 用价格自身的滞后收益近似（无外部因子时降级为自条件）
         return {"factor": values, "prices": values, "k": 5}
+    if capability_id == "D-G09":
+        # 波动率目标：只需价格序列（scale = target_vol / realized_vol）
+        return {**base, "prices": values}
     if capability_id in {"D-E04", "D-G23"}:
         evs = list(events or [])
         if not evs:
@@ -776,6 +812,9 @@ def build_evidence_pack(
         token_estimate=0,
         token_budget=int(token_budget),
         truncated=False,
+        manifest_hash=manifest_fingerprint(
+            {ev.capability_id for cls in classes for ev in cls.evidence}
+        ),
     )
 
     # 5. token 预算裁剪

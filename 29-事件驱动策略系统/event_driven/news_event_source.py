@@ -27,17 +27,16 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from .event_asset_matrix import (
     EXPOSURE_BUCKETS,
     bucket_of,
     canonical_event_type,
-    class_directions,
     infer_sub_type,
     is_tighten_only,
-    sign,
 )
+from .regime_matrix import regime_class_directions, regime_sign
 
 __all__ = [
     "DIRECTION_EPS",
@@ -131,12 +130,14 @@ class NewsEventSource:
         min_importance: float = MIN_IMPORTANCE,
         min_corroboration: float = MIN_CORROBORATION,
         heat_ref: float = HEAT_REF,
+        regime_provider: Callable[[Any], dict] | None = None,
     ) -> None:
         self.hot_news_path = Path(hot_news_path) if hot_news_path else default_hot_news_path()
         self.window_h = float(window_h)
         self.min_importance = float(min_importance)
         self.min_corroboration = float(min_corroboration)
         self.heat_ref = float(heat_ref) if heat_ref > 0 else HEAT_REF
+        self.regime_provider = regime_provider
 
     # ---------------------------------------------------------- 对外入口
 
@@ -157,6 +158,7 @@ class NewsEventSource:
     def aggregate(self, items: Iterable[dict], *, now: datetime | None = None) -> NewsTrack:
         """对一组新闻条目做聚合（window/importance/corroboration 过滤在此生效）。"""
         moment = now or datetime.now(timezone.utc)
+        regime_context = self._regime_context(moment)
 
         weighted_sum: dict[str, float] = defaultdict(float)
         weight_total: dict[str, float] = defaultdict(float)
@@ -202,7 +204,8 @@ class NewsEventSource:
             is_broadcast = scope in {"macro", "broadcast"} or (not scope and "MACRO" in symbols)
 
             if is_broadcast:
-                for bucket, direction in class_directions(event_type, sub_type).items():
+                directions = regime_class_directions(event_type, sub_type, regime_context)
+                for bucket, direction in directions.items():
                     if direction == 0:
                         continue
                     weighted_sum[bucket] += weight * (direction / 2.0)
@@ -219,7 +222,7 @@ class NewsEventSource:
                 bucket = bucket_of(symbol)
                 if bucket is None:
                     continue
-                direction = sign(event_type, sub_type, bucket)
+                direction = regime_sign(event_type, sub_type, bucket, regime_context)
                 if direction == 0:
                     continue
                 symbol_sum[symbol] += weight * direction
@@ -257,6 +260,16 @@ class NewsEventSource:
         return _clamp(track.sentiment_score, 0.0, 1.0)
 
     # ---------------------------------------------------------- 内部
+
+    def _regime_context(self, moment: datetime) -> dict | None:
+        """读取 regime 上下文；未注入或异常 → None（FAIL-OPEN，回退静态矩阵）。"""
+        if self.regime_provider is None:
+            return None
+        try:
+            context = self.regime_provider(moment)
+        except Exception:  # noqa: BLE001 — regime 不可用不得阻断新闻聚合
+            return None
+        return context if isinstance(context, dict) else None
 
     def _passes_filters(self, item: dict, moment: datetime) -> bool:
         importance = item.get("importance")

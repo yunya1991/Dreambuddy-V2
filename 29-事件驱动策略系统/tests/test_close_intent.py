@@ -122,3 +122,36 @@ def test_duplicate_position_rows_are_deduplicated():
     row = _pos()
     intents = enumerate_close_intents(_view(), [row, dict(row)], now=NOW)
     assert len(intents) == 1
+
+
+# ── REVIEW P1-6：敞口比例限流 ─────────────────────────────────
+
+
+def _five_positions(qty: float = 1.0, avg_entry: float = 100.0) -> list[dict]:
+    symbols = ["BTC-USDT-SWAP", "ETH-USDT-SWAP", "SOL-USDT-SWAP", "BNB-USDT-SWAP", "XRP-USDT-SWAP"]
+    return [_pos(inst_id=symbol, qty=qty, avg_entry=avg_entry) for symbol in symbols]
+
+
+def test_notional_ratio_limits_cumulative():
+    intents = enumerate_close_intents(_view(), _five_positions(), now=NOW, max_notional_ratio=0.30)
+    # 总敞口 500，预算 150，单笔 100 → 只允许第一笔
+    assert len(intents) == 1
+
+
+def test_notional_ratio_allows_first_intent_even_if_over_budget():
+    intents = enumerate_close_intents(
+        _view(), _five_positions(qty=10.0), now=NOW, max_notional_ratio=0.30
+    )
+    assert len(intents) == 1  # 单笔 1000 > 预算 900，但至少平一笔
+
+
+def test_notional_ratio_none_keeps_max_batch():
+    intents = enumerate_close_intents(_view(), _five_positions(), now=NOW, max_batch=2)
+    assert len(intents) == 2
+
+
+def test_hard_cap_bounds_ratio_mode():
+    intents = enumerate_close_intents(
+        _view(), _five_positions(), now=NOW, max_notional_ratio=1.0, max_batch=20, hard_cap=3
+    )
+    assert len(intents) == 3

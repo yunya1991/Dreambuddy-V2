@@ -113,8 +113,25 @@ def cmd_gate(args) -> None:
         except Exception:  # noqa: BLE001 — 通知失败不影响门禁
             pass
 
-    runner = EventGateRunner(mode=mode, notifier=(_notify if mode == "live" else None))
-    source = NewsEventSource(hot_news_path=args.hot_news or None)
+    regime_provider = None
+    if str(os.environ.get("EVENT_GATE_REGIME", "0")).lower() in {"1", "on", "true", "yes"}:
+        from event_driven.regime_context import make_default_provider  # noqa: PLC0415
+
+        regime_provider = make_default_provider()
+
+    tech_provider = None
+    if str(os.environ.get("EVENT_GATE_TIMING", "0")).lower() in {"1", "on", "true", "yes"}:
+        from event_driven.timing_vol_gate import make_default_tech_provider  # noqa: PLC0415
+
+        tech_provider = make_default_tech_provider()
+
+    runner = EventGateRunner(
+        mode=mode,
+        notifier=(_notify if mode == "live" else None),
+        regime_provider=regime_provider,
+        tech_provider=tech_provider,
+    )
+    source = NewsEventSource(hot_news_path=args.hot_news or None, regime_provider=regime_provider)
     kill_file = BASE_DIR / "runtime" / "EVENT_GATE_KILL"
 
     def _tick() -> dict:
