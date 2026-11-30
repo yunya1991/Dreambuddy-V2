@@ -7,6 +7,8 @@
   3. 22 账本 position_ledger.db 是否 24h 内有写入（仅 exit23 active 时）
   4. execution_decisions.jsonl 是否 24h 内有写入（仅提示）
   5. 磁盘根分区使用率 <90%
+  6. 新闻链路：datacenter-scheduler 是否 active、hot_news.json 是否 1h 内刷新、
+     news_digest.json / events.jsonl 是否 26h 内有产出（2026-11-30 停摆事故补齐）
 异常经本机 receiver 发飞书；同一检查项 30min 内只发一次。
 """
 
@@ -17,6 +19,7 @@ import shutil
 import subprocess
 import time
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 REPO = Path("/home/luke/dreambuddy")
@@ -28,12 +31,43 @@ STATE = Path.home() / ".cache/dreambuddy-watchdog.json"
 RECEIVER = "http://127.0.0.1:9098/notify"
 COOLDOWN = 1800
 
+# 新闻链路（18 事件流 → 39 语义蒸馏 → 前端新闻 tab）
+NEWS_SCHEDULER_UNIT = "datacenter-scheduler"
+HOT_NEWS = REPO / "39-金融语义蒸馏系统/hot_news.json"
+NEWS_DIGEST = REPO / "39-金融语义蒸馏系统/news_digest.json"
+EVENTS_SRC = REPO / "18-数据获取中心/data_center/events/events.jsonl"
+HOT_NEWS_TTL = 3600  # 30min 生成节奏，超 1h 未刷新即异常
+NEWS_DIGEST_TTL = 93600  # 26h
+EVENTS_SRC_TTL = 93600  # 26h
+
 
 def _age(path: Path) -> float:
     try:
         return time.time() - path.stat().st_mtime
     except OSError:
         return 10**9
+
+
+def _parse_iso(value) -> float:
+    if not isinstance(value, str) or not value.strip():
+        return 0.0
+    try:
+        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return 0.0
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
+def _json_age(path: Path, field: str) -> float:
+    """按 JSON 内时间戳字段计算年龄；缺失/非法/文件不存在返回 10^9（视为陈旧）。"""
+    try:
+        stamp = json.loads(path.read_text(encoding="utf-8")).get(field)
+    except (OSError, ValueError):
+        return 10**9
+    ts = _parse_iso(stamp)
+    return 10**9 if not ts else max(0.0, time.time() - ts)
 
 
 def _active(unit: str) -> bool:
@@ -96,6 +130,45 @@ def check() -> list[dict]:
     if pct >= 90:
         problems.append(
             {"key": "disk", "level": "P2", "text": f"**磁盘告警**: 根分区使用率 {pct:.0f}%"}
+        )
+
+    # ---- 新闻链路（2026-11-30 scheduler TimeoutStartSec 自杀循环停摆 2 天事故）----
+    if not _active(NEWS_SCHEDULER_UNIT):
+        problems.append(
+            {
+                "key": "news_scheduler",
+                "level": "P1",
+                "text": f"**新闻链路停摆**: `{NEWS_SCHEDULER_UNIT}` 不是 active，hot_news 将停止刷新",
+            }
+        )
+
+    hot_age = _json_age(HOT_NEWS, "generated_at")
+    if hot_age > HOT_NEWS_TTL:
+        problems.append(
+            {
+                "key": "news_hot_stale",
+                "level": "P1",
+                "text": f"**新闻榜陈旧**: `hot_news.json` 已 {hot_age / 60:.0f}min 未刷新（阈值 60min）",
+            }
+        )
+
+    digest_age = _json_age(NEWS_DIGEST, "generated_at")
+    if digest_age > NEWS_DIGEST_TTL:
+        problems.append(
+            {
+                "key": "news_digest_stale",
+                "level": "P2",
+                "text": f"**新闻检索库陈旧**: `news_digest.json` 已 {digest_age / 3600:.0f}h 未刷新",
+            }
+        )
+
+    if _age(EVENTS_SRC) > EVENTS_SRC_TTL:
+        problems.append(
+            {
+                "key": "events_src_stale",
+                "level": "P2",
+                "text": "**新闻输入源陈旧**: `events.jsonl` 26h 无更新（本地采集中断？）",
+            }
         )
     return problems
 

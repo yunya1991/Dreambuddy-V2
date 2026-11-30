@@ -134,6 +134,30 @@ artifacts:
     timestamp_field: null
     ttl_seconds: 93600
     severity: P2
+  # ---- 新闻链路（18 事件流 → 39 语义蒸馏 → 前端新闻 tab）----
+  # 2026-11-28 scheduler TimeoutStartSec=90s 自杀循环导致 hot_news 冻结 2 天且无告警，本次补齐。
+  # hot_news.json 由 datacenter-scheduler 每 30min 重写（recency 衰减 + generated_at 滚动），
+  # 其 generated_at 新鲜度等价于「39 --source events 链路在跑」，是最可靠的断链信号。
+  - name: hot_news_39
+    path: 39-金融语义蒸馏系统/hot_news.json
+    timestamp_field: generated_at
+    ttl_seconds: 3600         # 30min 节奏留 2x；超 1h 未刷新即 P1
+    severity: P1
+  - name: news_digest_39
+    path: 39-金融语义蒸馏系统/news_digest.json
+    timestamp_field: generated_at
+    ttl_seconds: 93600        # 26h（随 hot_news 同轮产出）
+    severity: P2
+  - name: events_source_18
+    path: 18-数据获取中心/data_center/events/events.jsonl
+    timestamp_field: null      # 按 mtime：本地 sync_events_to_cloud 推云后刷新
+    ttl_seconds: 93600        # 26h：输入源断更（本地采集停摆）会让新闻榜逐渐空转
+    severity: P2
+
+# 关键常驻单元存活（systemctl is-active），由 exporter 导出 dreambuddy_unit_active
+units:
+  - name: datacenter-scheduler   # 18 采集 + 39 语义蒸馏的唯一调度进程
+    severity: P1
 
 # 任务调度新鲜度：由 push_job.sh 推送 dreambuddy_job_last_success_timestamp_seconds
 jobs:
@@ -265,6 +289,18 @@ execution:
 universe:
   enabled: false
   path: 23-四层闭环自进化交易架构/runtime/universe_snapshot.json
+
+# 推进工作量（cross.governance，2026-11-27）
+# 只读落盘产物：交付台账 / 债务索引 / wiki lint / 认知记忆
+workstream:
+  repair_ledger: 34-前端应用训练系统/l2_repair_ledger.jsonl
+  debt_index: DEBT_INDEX.md
+  wiki_lint_dir: 2-KNOWLEDGE/wiki/lint-reports
+  cognitive_db: 4-MEMORY/data/cognitive_memory.db
+
+# 45 评测判定快照（由 45/scripts/export_verdicts.py 生成）
+gates:
+  verdicts: 45-评测系统/runtime/verdicts.jsonl
 
 # 告警治理
 alerting:

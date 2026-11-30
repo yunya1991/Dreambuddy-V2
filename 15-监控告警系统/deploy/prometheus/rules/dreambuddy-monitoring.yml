@@ -591,3 +591,41 @@ groups:
         annotations:
           summary: "18 域 factor_prior 降级（A5），50 overlay 的 18 透传先验不可用"
           runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#14-主神经网络监控模块main-nn"
+
+  # 新闻链路（18 事件流 → 39 语义蒸馏 → 前端新闻 tab）
+  # 2026-11-28 事故：datacenter-scheduler TimeoutStartSec=90s 触发自杀循环，
+  # hot_news.json 冻结 2.3 天，前端新闻 tab 一直显示两天前的新闻且无任何告警。
+  - name: news_chain
+    rules:
+      - alert: NewsPipelineSchedulerDown
+        expr: dreambuddy_unit_active{unit="datacenter-scheduler"} == 0
+        for: 5m
+        labels:
+          severity: P1
+          channel: alert
+        annotations:
+          summary: "18 采集+39 语义蒸馏调度单元非 active，新闻链路已停止产出"
+          description: "hot_news.json 将停止刷新。检查 `systemctl status datacenter-scheduler` / journalctl；确认 TimeoutStartSec 未被重置为默认 90s。"
+          runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#15-新闻链路监控2026-11-30"
+
+      - alert: NewsHotStale
+        expr: dreambuddy_artifact_age_seconds{artifact="hot_news_39"} > 3600
+        for: 5m
+        labels:
+          severity: P1
+          channel: alert
+        annotations:
+          summary: "39 新闻影响力榜超过 1h 未刷新（age={{ $value }}s）"
+          description: "scheduler 可能活着但 39 --source events 链路失败（FinBERT 不可用 / emit 异常 / scheduler 自杀循环）。"
+          runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#15-新闻链路监控2026-11-30"
+
+      - alert: NewsHotEmpty
+        expr: dreambuddy_news_hot_top_count == 0
+        for: 30m
+        labels:
+          severity: P2
+          channel: alert
+        annotations:
+          summary: "39 新闻影响力榜 Top 为空持续 30min（前端新闻 tab 无内容）"
+          description: "语义事件流 24h 内无可评分事件，或 emit/打分链路异常；检查 semantic_events.jsonl 中 source=events.jsonl 的最新时间。"
+          runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#15-新闻链路监控2026-11-30"

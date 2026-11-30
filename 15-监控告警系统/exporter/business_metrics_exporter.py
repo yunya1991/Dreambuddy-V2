@@ -737,6 +737,48 @@ class Collector:
             out.append(_metric("artifact_ttl_seconds", ttl, **labels))
         return out
 
+    # ---------- 新闻链路（18 事件流 → 39 语义蒸馏 → 前端新闻 tab） ----------
+    def news_metrics(self) -> list[str]:
+        """39 hot_news.json 产出量。
+
+        新鲜度由 artifacts.hot_news_39 通用 ArtifactStale 覆盖；此处补它抓不到的
+        「有产物但空榜」（语义流无 24h 事件 / 打分链路异常）。
+        """
+        item = next(
+            (a for a in self.config.get("artifacts", []) if a.get("name") == "hot_news_39"),
+            {},
+        )
+        path = self.repo / str(item.get("path", "39-金融语义蒸馏系统/hot_news.json"))
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return [
+                _metric("news_hot_top_count", 0),
+                _metric("news_hot_high_impact", 0),
+                _metric("news_hot_total_events", 0),
+            ]
+        top = payload.get("top") if isinstance(payload.get("top"), list) else []
+        stats = payload.get("stats") if isinstance(payload.get("stats"), dict) else {}
+        return [
+            _metric("news_hot_top_count", len(top)),
+            _metric("news_hot_high_impact", int(stats.get("high_impact") or 0)),
+            _metric("news_hot_total_events", int(stats.get("total") or 0)),
+        ]
+
+    # ---------- 关键常驻单元存活 ----------
+    def unit_metrics(self) -> list[str]:
+        out: list[str] = []
+        for item in self.config.get("units", []) or []:
+            if not isinstance(item, dict) or not item.get("name"):
+                continue
+            labels = {"unit": str(item["name"])}
+            if item.get("severity"):
+                labels["severity"] = str(item["severity"])
+            out.append(
+                _metric("unit_active", 1 if self._active(str(item["name"])) else 0, **labels)
+            )
+        return out
+
     def cell_metrics(self) -> list[str]:
         out = []
         for cell in self.domains.get("cells", []):
@@ -1372,6 +1414,8 @@ class Collector:
             self.signal_calibration_metrics(),
             self.main_nn_metrics(),
             self.artifact_metrics(),
+            self.news_metrics(),
+            self.unit_metrics(),
             self.training_chain_metrics(),
             self.cell_metrics(),
         ):
