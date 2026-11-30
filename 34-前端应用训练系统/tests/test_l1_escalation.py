@@ -112,6 +112,41 @@ def test_gap_not_written_without_question(tmp_path):
     assert not gaps.exists()
 
 
+def test_event_listing_executor_gets_hooks(monkeypatch):
+    """新闻检索等直返执行器也要有追问挂载（否则第二波缺钩子）。"""
+    lrs._SUGGEST_REQ.update({"asked": [], "session_id": "t-hooks"})
+    monkeypatch.setitem(
+        lrs.EXECUTORS,
+        "event_listing",
+        lambda msg: {
+            "success": True,
+            "intent": "event_listing",
+            "handled": True,
+            "answer": "近 24 小时检索到 6 条相关新闻",
+            "data": {"items": []},
+        },
+    )
+    result = lrs._run_executor("event_listing", "比特币最近 24 小时新闻")
+    assert result.get("hooks") or result.get("suggestions")
+    assert "您还可以继续问" in result["answer"]
+
+
+def test_existing_hooks_not_duplicated(monkeypatch):
+    lrs._SUGGEST_REQ.update({"asked": [], "session_id": "t-hooks2"})
+    fake = {
+        "success": True,
+        "intent": "price_query",
+        "handled": True,
+        "answer": "答案",
+        "hooks": [{"label": "x"}],
+        "data": {"suggestions": [{"intent": "price_query"}]},
+    }
+    monkeypatch.setitem(lrs.EXECUTORS, "price_query", lambda msg: dict(fake))
+    result = lrs._run_executor("price_query", "比特币价格")
+    assert result["answer"] == "答案"
+    assert result["hooks"] == [{"label": "x"}]
+
+
 def test_suggestion_intents_are_executable():
     """AC4（静态面）：每条建议的 intent 都必须能命中 L1 执行器注册表。"""
     _module_root = os.path.abspath(os.path.join(_SCRIPTS, "..", "..", "54-L1架构能力聚合层"))

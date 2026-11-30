@@ -152,6 +152,34 @@ def _apply_suggest_ctx(intent: str, message: str) -> None:
         pass
 
 
+def _attach_executor_hooks(result, message: str):
+    """执行器未自带追问时补挂 hooks/suggestions（如新闻检索直返路径）。FAIL-OPEN。"""
+    try:
+        if not isinstance(result, dict):
+            return result
+        data = result.get("data")
+        has_suggestions = bool(result.get("suggestions")) or bool(
+            isinstance(data, dict) and data.get("suggestions")
+        )
+        if has_suggestions or result.get("hooks"):
+            return result
+        dq = _dq()
+        symbol = dq._resolve_symbol(message) or "BTC"
+        return dq._attach_hooks(result, symbol)
+    except Exception:  # noqa: BLE001 — 追问挂载失败绝不阻塞 L1 直答
+        return result
+
+
+def _run_executor(intent: str, message: str):
+    """统一执行：注入会话上下文 → 调执行器 → 补齐追问挂载。"""
+    _apply_suggest_ctx(intent, message)
+    try:
+        result = EXECUTORS[intent](message)
+    except Exception as e:  # noqa: BLE001 — 执行异常降级返回，不外抛
+        result = {"success": True, "degraded": True, "answer": f"执行异常: {e}", "data": None}
+    return _attach_executor_hooks(result, message)
+
+
 _catalog_module = None
 
 
@@ -1003,11 +1031,7 @@ def _route_deterministic(
     （阈值本身不变，仍由 route_confidence 单一事实源维护）。
     reason 由调用方指定：确定性注册表 / 产物可用性（EXECUTOR_AVAILABILITY_INTENTS）。
     """
-    _apply_suggest_ctx(intent, message)
-    try:
-        result = EXECUTORS[intent](message)
-    except Exception as e:
-        result = {"success": True, "degraded": True, "answer": f"执行异常: {e}", "data": None}
+    result = _run_executor(intent, message)
     settle_attempted = False
     try:
         settle_attempted = _settle(intent, message, result, trace_id=trace_id)
@@ -1136,11 +1160,7 @@ def _route_query_impl(
         return out
 
     # L1 零 token 直答：复用十意图执行器（执行异常不外抛）
-    _apply_suggest_ctx(intent, message)
-    try:
-        result = EXECUTORS[intent](message)
-    except Exception as e:
-        result = {"success": True, "degraded": True, "answer": f"执行异常: {e}", "data": None}
+    result = _run_executor(intent, message)
     out["handled"] = True
     out["answer"] = result.get("answer", "")
     out["data"] = result.get("data")
