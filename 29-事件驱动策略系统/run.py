@@ -83,6 +83,8 @@ def cmd_gate(args) -> None:
     SPEC §7.2 灰度：shadow 只算、只写状态、只审计，不拦不平；
     live 才开启 22 拦截与自动平仓（P1 接线后生效）。
     kill-switch：env ``29_EVENT_GATE_KILL=1`` 或 ``runtime/EVENT_GATE_KILL`` 文件存在 → 不评估。
+    M1 影子推理：``EVENT_GATE_M1=1`` 开启，只写 ``components.m1``；模型目录可用
+    ``EVENT_GATE_M1_DIR`` / ``EVENT_GATE_M1_HORIZON``（24h|4h）覆盖。
     """
     from event_driven.event_gate_runner import EventGateRunner
     from event_driven.news_event_source import NewsEventSource
@@ -125,11 +127,23 @@ def cmd_gate(args) -> None:
 
         tech_provider = make_default_tech_provider()
 
+    # M1 影子推理（P2-1）：默认关；EVENT_GATE_M1=1 才加载模型并写 components.m1。
+    # 只审计不改方向，模型缺失/未过门禁均 FAIL-OPEN。
+    m1_provider = None
+    if str(os.environ.get("EVENT_GATE_M1", "0")).lower() in {"1", "on", "true", "yes"}:
+        from event_driven.light_model import make_default_provider  # noqa: PLC0415
+
+        m1_provider = make_default_provider(
+            os.environ.get("EVENT_GATE_M1_DIR") or None,
+            horizon=str(os.environ.get("EVENT_GATE_M1_HORIZON") or "24h"),
+        )
+
     runner = EventGateRunner(
         mode=mode,
         notifier=(_notify if mode == "live" else None),
         regime_provider=regime_provider,
         tech_provider=tech_provider,
+        m1_provider=m1_provider,
     )
     source = NewsEventSource(hot_news_path=args.hot_news or None, regime_provider=regime_provider)
     kill_file = BASE_DIR / "runtime" / "EVENT_GATE_KILL"

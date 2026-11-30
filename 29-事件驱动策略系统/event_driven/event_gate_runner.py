@@ -113,6 +113,7 @@ class EventGateRunner:
         tech_provider: Callable[[NewsTrack], dict] | None = None,
         rhythm_provider: Callable[[NewsTrack], dict] | None = None,
         positioning_provider: Callable[[str], dict] | None = None,
+        m1_provider: Callable[[NewsTrack, datetime], dict] | None = None,
     ) -> None:
         self.state_path = Path(state_path) if state_path else default_state_path()
         self.audit_path = (
@@ -128,6 +129,7 @@ class EventGateRunner:
         self.tech_provider = tech_provider
         self.rhythm_provider = rhythm_provider
         self.positioning_provider = positioning_provider
+        self.m1_provider = m1_provider
         self._seq = 0
         self.audit_retain_days = max(1, int(audit_retain_days))
         self._audit_rotated_day: str | None = None
@@ -209,6 +211,9 @@ class EventGateRunner:
         rhythm = self._rhythm(track)
         if rhythm is not None:
             components["vol_linkage"] = rhythm
+        m1 = self._m1(track, moment)
+        if m1 is not None:
+            components["m1"] = m1
 
         state = {
             "schema_version": SCHEMA_VERSION,
@@ -403,6 +408,21 @@ class EventGateRunner:
         if "close_batch_max" in payload:
             return dict(payload)
         return build_rhythm(payload.get("vol_state"), payload.get("linkage"))
+
+    def _m1(self, track: NewsTrack, moment: datetime) -> dict | None:
+        """M1 影子概率：只写 ``components.m1`` 供审计，不改方向/强度。
+
+        未注入 → None；provider 异常/非法载荷 → FAIL-OPEN degraded，不阻断门禁。
+        """
+        if self.m1_provider is None:
+            return None
+        try:
+            payload = self.m1_provider(track, moment)
+        except Exception:  # noqa: BLE001 — 模型不可用不得阻断门禁
+            return {"available": False, "degraded": True, "reason": "m1_provider_error"}
+        if not isinstance(payload, dict):
+            return {"available": False, "degraded": True, "reason": "m1_invalid_payload"}
+        return payload
 
     def _positioning(self, targets: list[dict]) -> dict:
         """G-06：按target桶取拥挤度；只含 crowd/size/分批，不含方向。

@@ -16,6 +16,7 @@ SPEC: docs/SPEC-29二层门禁与新闻驱动-v0.1.md §5.7 / §10 P2-1~P2-3
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import json
 from datetime import datetime, timedelta, timezone
@@ -25,17 +26,27 @@ from typing import Any, Iterable, Mapping
 from .evidence_features import EVIDENCE_FEATURE_NAMES
 
 __all__ = [
+    "CALIBRATOR_FILE",
     "CATEGORICAL_FEATURES",
     "EMBARGO_DAYS",
     "FEATURE_NAMES",
     "MIN_EVENTS",
     "SHADOW_BRIER_GAIN",
+    "VOCAB_FILE",
+    "IsotonicCalibrator",
     "build_feature_rows",
     "event_level_split",
+    "load_m1",
+    "predict_matrix",
     "predict_proba",
     "train_m1",
     "validate_samples",
 ]
+
+# 训练产物契约：booster 文本 + manifest 之外，分类编码与校准器必须一并落盘，
+# 否则线上无法按训练口径还原特征与概率。
+VOCAB_FILE = "model_vocab.json"
+CALIBRATOR_FILE = "isotonic_calibrator.json"
 
 MIN_EVENTS = 500
 EMBARGO_DAYS = 5
@@ -261,6 +272,121 @@ def _write_manifest(model_dir: Path | None, manifest: Mapping[str, Any]) -> None
     )
 
 
+def _write_json(target: Path, payload: Any) -> None:
+    target.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _calibrator_payload(calibrator: Any) -> dict[str, Any]:
+    """等渗校准器参数（sklearn 阈值），供推理期无 sklearn 复现。"""
+    return {
+        "type": "isotonic",
+        "x_thresholds": [float(v) for v in getattr(calibrator, "X_thresholds_", ())],
+        "y_thresholds": [float(v) for v in getattr(calibrator, "y_thresholds_", ())],
+    }
+
+
+class IsotonicCalibrator:
+    """等渗校准的分段线性插值（推理期不依赖 sklearn/numpy）。"""
+
+    __slots__ = ("_x", "_y")
+
+    def __init__(self, x: Iterable[float], y: Iterable[float]) -> None:
+        self._x = [float(v) for v in x or ()]
+        self._y = [float(v) for v in y or ()]
+
+    def predict(self, values: Iterable[float]) -> list[float]:
+        return [self._interp(float(v)) for v in values or ()]
+
+    def _interp(self, value: float) -> float:
+        x, y = self._x, self._y
+        if not x or len(x) != len(y):
+            return value
+        if value <= x[0]:
+            return y[0]
+        if value >= x[-1]:
+            return y[-1]
+        right = bisect.bisect_right(x, value)
+        left = max(0, right - 1)
+        span = x[right] - x[left]
+        if span <= 0:
+            return y[right]
+        ratio = (value - x[left]) / span
+        return y[left] + ratio * (y[right] - y[left])
+
+
+def _clamp01(value: float) -> float:
+    return max(0.0, min(1.0, float(value)))
+
+
+def load_m1(model_dir: str | Path | None = None) -> dict | None:
+    """加载训练产物（booster + manifest + vocab + 校准器）。
+
+    产物缺失/损坏/LightGBM 不可用 → ``None``（调用方 FAIL-OPEN，回退 M0）。
+    缺 vocab 或校准器时仍可加载，由调用方按「未校准 raw 概率」处理。
+    """
+    target = Path(model_dir) if model_dir else Path(__file__).resolve().parents[1] / "models"
+    booster_path = target / "event_model_v1.txt"
+    manifest_path = target / "model_manifest.json"
+    if not booster_path.is_file() or not manifest_path.is_file():
+        return None
+    try:
+        import lightgbm as lgb  # noqa: PLC0415 — 仅推理路径需要
+    except ImportError:
+        return None
+    try:
+        booster = lgb.Booster(model_file=str(booster_path))
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 — 损坏产物一律回退
+        return None
+
+    vocab: dict[str, dict[str, int]] | None = None
+    vocab_path = target / VOCAB_FILE
+    if vocab_path.is_file():
+        try:
+            raw = json.loads(vocab_path.read_text(encoding="utf-8"))
+        except ValueError:
+            raw = None
+        if isinstance(raw, dict):
+            vocab = raw
+
+    calibrator: IsotonicCalibrator | None = None
+    calibrator_path = target / CALIBRATOR_FILE
+    if calibrator_path.is_file():
+        try:
+            payload = json.loads(calibrator_path.read_text(encoding="utf-8"))
+        except ValueError:
+            payload = None
+        if isinstance(payload, dict):
+            xs = payload.get("x_thresholds") or []
+            ys = payload.get("y_thresholds") or []
+            if xs and len(xs) == len(ys):
+                calibrator = IsotonicCalibrator(xs, ys)
+
+    return {
+        "model_dir": str(target),
+        "booster": booster,
+        "calibrator": calibrator,
+        "vocab": vocab,
+        "manifest": manifest if isinstance(manifest, dict) else {},
+    }
+
+
+def predict_matrix(result: Mapping[str, Any], rows: Iterable[Mapping[str, float]]) -> list[float]:
+    """对已构造的 20 维特征行推理（有校准器则校准，否则用 raw）。"""
+    features = list(rows or ())
+    booster = result.get("booster")
+    if booster is None:
+        return [0.5 for _ in features]
+    if not features:
+        return []
+    matrix = [[_to_float(row.get(name)) for name in FEATURE_NAMES] for row in features]
+    raw = [float(value) for value in booster.predict(matrix)]
+    calibrator = result.get("calibrator")
+    if calibrator is None:
+        return [_clamp01(value) for value in raw]
+    return [_clamp01(value) for value in calibrator.predict(raw)]
+
+
 def _gate_manifest(*, reason: str, n_events: int, n_samples: int, trained: bool = False) -> dict:
     manifest = {
         "version": 1,
@@ -425,6 +551,8 @@ def train_m1(
     if target_dir is not None:
         target_dir.mkdir(parents=True, exist_ok=True)
         booster.save_model(str(target_dir / "event_model_v1.txt"))
+        _write_json(target_dir / VOCAB_FILE, vocab)
+        _write_json(target_dir / CALIBRATOR_FILE, _calibrator_payload(calibrator))
     _write_manifest(target_dir, manifest)
 
     return {
@@ -439,10 +567,5 @@ def train_m1(
 
 def predict_proba(result: Mapping[str, Any], samples: Iterable[Mapping[str, Any]]) -> list[float]:
     """用训练产物推理；模型缺失时返回中性 0.5（FAIL-OPEN）。"""
-    booster = result.get("booster")
-    calibrator = result.get("calibrator")
-    if booster is None or calibrator is None:
-        return [0.5 for _ in samples or []]
     features = build_feature_rows(samples, result.get("vocab"))
-    raw = list(booster.predict(_matrix(features)))
-    return [float(max(0.0, min(1.0, value))) for value in calibrator.predict(raw)]
+    return predict_matrix(result, features)
