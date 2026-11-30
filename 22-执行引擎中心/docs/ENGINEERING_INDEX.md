@@ -53,6 +53,8 @@ TEE（Trading Execution Engine）是 Dreambuddy 的交易执行核心，负责�
 │   ├── shadow_compare.py        # 影子对比
 │   └── slip_compare_report.py   # 滑点对比报告
 ├── trade_execution_gateway.py   # 统一执行入口（13 风控 → 22 下单，fail-closed）
+├── event_veto.py                # 29 事件门禁只读消费（EVENT_VETO_ENFORCE 应急开关）
+├── event_veto_close.py          # 29 事件门禁平仓执行器（reduce-only + 留痕告警）
 ├── x1_paper_executor.py         # X1 纸面成交记录器（意图 → 13→16→22 → 18 价格源撮合）
 ├── x1_paper_config.json         # 纸面成交配置（venue=paper，持仓周期/滑点/手续费）
 ├── x1_live_executor.py          # NN 链 live 执行器（消费 50 runtime/live/outbox.jsonl → 复核 → 13 风控定容 → 持仓守卫 → 触发 22 executors/live_order_bridge.py）

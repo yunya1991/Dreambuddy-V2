@@ -17,6 +17,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any, Iterable, Mapping
 
 __all__ = [
@@ -35,6 +37,13 @@ DEFAULT_CLOSE_BATCH = 5
 BATCH_BY_VOL: dict[str, int] = {"low": 5, "normal": 5, "high": 3, "extreme": 2}
 SIZE_BY_VOL: dict[str, float] = {"low": 1.0, "normal": 1.0, "high": 0.7, "extreme": 0.5}
 LINKAGE_RHO_MIN = 0.20
+
+# G-05：单轮名义上限（RESEARCH §5.2）与危机降门槛
+CAP_ROUND_BY_VOL: dict[str, float] = {"low": 0.30, "normal": 0.30, "high": 0.255, "extreme": 0.15}
+DEFAULT_ON_EFF = 0.75
+CRISIS_ON_EFF = 0.65
+DELTA_RHO_TRIGGER = 0.20
+MAX_SYMBOLS_PER_ROUND = 5
 
 
 def _to_float(value: Any) -> float | None:
@@ -100,10 +109,12 @@ def build_linkage(
     beta: Any = None,
     breadth: Any = None,
     dispersion: Any = None,
+    delta_rho: Any = None,
 ) -> dict:
     """构造 linkage；β/ρ 不显著或缺失 → significant=False（只收紧）。"""
     rho_value = _to_float(rho)
     beta_value = _to_float(beta)
+    delta_rho_value = _to_float(delta_rho)
     breadth_value = _to_float(breadth)
     dispersion_value = _to_float(dispersion)
     available = any(
@@ -118,6 +129,7 @@ def build_linkage(
     return {
         "rho": rho_value,
         "beta": beta_value,
+        "delta_rho": delta_rho_value,
         "breadth": breadth_value,
         "dispersion": dispersion_value,
         "significant": significant,
@@ -125,6 +137,11 @@ def build_linkage(
         "degraded": rho_value is None,
         "reason": "; ".join(reasons),
     }
+
+
+def _stable_id(prefix: str, payload: Mapping[str, Any] | None) -> str:
+    raw = json.dumps(payload or {}, sort_keys=True, ensure_ascii=False, default=str)
+    return f"{prefix}-{hashlib.sha1(raw.encode('utf-8')).hexdigest()[:12]}"
 
 
 def build_rhythm(
@@ -159,6 +176,13 @@ def build_rhythm(
     elif not significant:
         reasons.append("linkage_insignificant:tighten_only")
 
+    # G-05：危机 + Δρ 飙升才把平仓门槛降到 0.65；其余保持 0.75
+    delta_rho = linkage.get("delta_rho") if linkage_available else None
+    delta_value = _to_float(delta_rho)
+    on_eff = DEFAULT_ON_EFF
+    if level == "extreme" and delta_value is not None and delta_value >= DELTA_RHO_TRIGGER:
+        on_eff = CRISIS_ON_EFF
+
     return {
         "available": vol_available or linkage_available,
         "degraded": degraded,
@@ -167,6 +191,14 @@ def build_rhythm(
         "size_mult": size_mult,
         "close_allowed": close_allowed,
         "tighten_only": not close_allowed,
+        "cap_round": CAP_ROUND_BY_VOL[level],
+        "on_eff": on_eff,
+        "max_symbols": MAX_SYMBOLS_PER_ROUND,
+        "staged": False,
+        "vol_state_id": _stable_id("vs", vol_state if vol_available else {}),
+        "linkage_id": _stable_id("lk", linkage if linkage_available else {}),
+        "beta": _to_float(linkage.get("beta")) if linkage_available else None,
+        "rho": _to_float(linkage.get("rho")) if linkage_available else None,
         "reason": "; ".join(reasons),
     }
 

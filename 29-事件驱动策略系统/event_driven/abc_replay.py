@@ -32,11 +32,23 @@ __all__ = [
     "evaluate_samples",
     "load_samples",
     "run_replay",
+    "variant_scores",
 ]
 
 DEFAULT_THRESHOLD = 0.55
 DEFAULT_MIN_N = 30
 MIN_LLM_GAIN = 0.05
+
+# G-09：分层（可计算代理 §6）；缺失因子=1.0，只调强度不改方向。
+FACTOR_FLOOR = 0.6
+POSITIONING_HIGH = 0.80
+POSITIONING_FACTOR = 0.6
+REGIME_FACTORS: dict[str, float] = {
+    "risk_off": 0.85,
+    "crisis": 0.65,
+    "overheat": 0.95,
+    "stagflation": 0.90,
+}
 
 
 def load_samples(path: str | Path) -> list[dict]:
@@ -102,27 +114,67 @@ def _llm_result(sample: Mapping[str, Any], asset_class: str) -> dict:
 def _variant_scores(
     samples: Iterable[Mapping[str, Any]],
 ) -> tuple[list[float], list[float], list[float]]:
-    a_scores: list[float] = []
-    b_scores: list[float] = []
-    c_scores: list[float] = []
-    for sample in samples:
+    """保留 A/B/C 三元组（向后兼容）。"""
+    scores = variant_scores(samples)
+    return scores["a"], scores["b"], scores["c"]
+
+
+def _clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
+
+
+def _unit_factor(value: Any) -> float:
+    """[0,1] 因子 → 强度乘数；缺失/非法 = 1.0（不臆造、不放大）。"""
+    if value is None or value == "":
+        return 1.0
+    try:
+        number = _clamp(float(value), 0.0, 1.0)
+    except (TypeError, ValueError):
+        return 1.0
+    return FACTOR_FLOOR + (1.0 - FACTOR_FLOOR) * number
+
+
+def _positioning_regime_factor(sample: Mapping[str, Any]) -> float:
+    factor = 1.0
+    crowd = sample.get("positioning")
+    if crowd is not None and crowd != "":
+        try:
+            if _clamp(float(crowd), 0.0, 1.0) > POSITIONING_HIGH:
+                factor *= POSITIONING_FACTOR
+        except (TypeError, ValueError):
+            pass
+    regime = str(sample.get("regime") or "").strip().lower()
+    factor *= REGIME_FACTORS.get(regime, 1.0)
+    return _clamp(factor, 0.4, 1.0)
+
+
+def variant_scores(samples: Iterable[Mapping[str, Any]]) -> dict[str, list[float]]:
+    """A–F 六组分数；D/E/F 在 B 上依次乘 credibility/capacity/positioning+regime。"""
+    rows = [sample for sample in samples if isinstance(sample, Mapping)]
+    out: dict[str, list[float]] = {key: [] for key in ("a", "b", "c", "d", "e", "f")}
+    for sample in rows:
         asset_class = str(sample.get("asset_class") or "unknown")
         matrix = _matrix_score(sample)
         stat = _stat_score(sample)
-        a_scores.append(fuse({asset_class: matrix}, {}, None)[asset_class]["score"])
-        b_scores.append(
-            fuse({asset_class: matrix}, {asset_class: stat}, None)[asset_class]["score"]
-        )
-        c_scores.append(
-            fuse(
-                {asset_class: matrix},
-                {asset_class: stat},
-                _llm_result(sample, asset_class),
-            )[
-                asset_class
-            ]["score"]
-        )
-    return a_scores, b_scores, c_scores
+        a = fuse({asset_class: matrix}, {}, None)[asset_class]["score"]
+        b = fuse({asset_class: matrix}, {asset_class: stat}, None)[asset_class]["score"]
+        c = fuse(
+            {asset_class: matrix},
+            {asset_class: stat},
+            _llm_result(sample, asset_class),
+        )[
+            asset_class
+        ]["score"]
+        d = _clamp(b * _unit_factor(sample.get("credibility")), -1.0, 1.0)
+        e = _clamp(d * _unit_factor(sample.get("capacity")), -1.0, 1.0)
+        f = _clamp(e * _positioning_regime_factor(sample), -1.0, 1.0)
+        out["a"].append(a)
+        out["b"].append(b)
+        out["c"].append(c)
+        out["d"].append(d)
+        out["e"].append(e)
+        out["f"].append(f)
+    return out
 
 
 def _metrics(scores: list[float], samples: list[Mapping[str, Any]], threshold: float) -> dict:
@@ -171,12 +223,25 @@ def evaluate_samples(
     min_n: int = DEFAULT_MIN_N,
     min_llm_gain: float = MIN_LLM_GAIN,
 ) -> dict:
-    """计算 A/B/C 指标与 LLM 准入结论。"""
+    """计算 A–F 指标与 LLM 准入结论（C 准入口径不变）。"""
     rows = [sample for sample in samples if isinstance(sample, Mapping)]
-    a_scores, b_scores, c_scores = _variant_scores(rows)
-    a = _metrics(a_scores, rows, threshold)
-    b = _metrics(b_scores, rows, threshold)
-    c = _metrics(c_scores, rows, threshold)
+    scores = variant_scores(rows)
+    a = _metrics(scores["a"], rows, threshold)
+    b = _metrics(scores["b"], rows, threshold)
+    c = _metrics(scores["c"], rows, threshold)
+    d = _metrics(scores["d"], rows, threshold)
+    e = _metrics(scores["e"], rows, threshold)
+    f = _metrics(scores["f"], rows, threshold)
+
+    # F 按 regime 分层（缺失标 unknown）
+    buckets: dict[str, list[int]] = {}
+    for index, sample in enumerate(rows):
+        label = str(sample.get("regime") or "unknown").strip().lower() or "unknown"
+        buckets.setdefault(label, []).append(index)
+    f_by_regime = {
+        label: _metrics([scores["f"][i] for i in indexes], [rows[i] for i in indexes], threshold)
+        for label, indexes in buckets.items()
+    }
 
     reasons: list[str] = []
     if len(rows) < int(min_n):
@@ -197,6 +262,10 @@ def evaluate_samples(
         "a": a,
         "b": b,
         "c": c,
+        "d": d,
+        "e": e,
+        "f": f,
+        "f_by_regime": f_by_regime,
         "brier_gain_c_vs_b": None if gain is None else round(gain, 6),
         "llm_live_allowed": len(reasons) == 0,
         "reasons": reasons,

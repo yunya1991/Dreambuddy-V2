@@ -86,3 +86,47 @@ def test_topic_of_keeps_legacy_single_label():
     t = load()
     assert t.topic_of("美联储降息") == "rates_policy"
     assert t.topic_of("无关文本") == "other"
+
+
+# ── G-02：actor 标签 ─────────────────────────────────────────────
+
+
+def test_actor_tag_is_normalized():
+    t = load()
+    assert t.classify_event("美联储宣布降息25个基点")["actor"] == "美联储"
+    assert t.classify_event("证监会发布减持新规")["actor"] == "中国证监会"
+    assert t.classify_event("白宫宣布新的产业政策")["actor"] == "白宫"
+    assert t.classify_event("国务院部署稳市场措施")["actor"] == "国务院"
+
+
+def test_actor_missing_returns_none():
+    t = load()
+    assert t.classify_event("这是一条普通消息")["actor"] is None
+
+
+# ── G-02：sanctions / financial_stability 叶子 ──────────────────
+
+
+def test_sanctions_leaf_is_geo_sanctions():
+    t = load()
+    r = t.classify_event("美国宣布制裁俄油出口")
+    assert r["event_type"].startswith("geo.sanctions")
+    assert r["event_class"] == "geopolitics"
+
+    r2 = t.classify_event("美国对华实施出口管制，新增实体清单")
+    assert r2["event_type"].startswith("geo.sanctions")
+
+
+def test_financial_stability_leaf_is_macro():
+    t = load()
+    r = t.classify_event("某银行挤兑引发流动性危机")
+    assert r["event_type"] == "macro.financial_stability.distress"
+    assert r["event_class"] == "macro"
+
+
+def test_legacy_row_without_tags_still_classifies():
+    """旧数据无 tags 时补打不得报错，且 actor 为 None。"""
+    t = load()
+    r = t.classify_event("某公司召开例行会议", legacy_type="product")
+    assert r["event_type"] == "corporate.operations.product"
+    assert r["actor"] is None

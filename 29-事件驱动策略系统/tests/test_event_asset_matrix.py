@@ -38,6 +38,7 @@ EXPECTED_BUCKETS = {
     "crypto_l1l2",
     "crypto_l3l4",
     "apac_index",
+    "cn_equity",
 }
 
 # 研究文档 §3 的 12 个 canonical 事件类型（+ unclassified 兜底）
@@ -81,7 +82,7 @@ def test_canonical_event_types_complete():
 def test_exposure_buckets_complete():
     m = _mod()
     assert set(m.EXPOSURE_BUCKETS) == EXPECTED_BUCKETS
-    assert len(m.EXPOSURE_BUCKETS) == len(set(m.EXPOSURE_BUCKETS)) == 11
+    assert len(m.EXPOSURE_BUCKETS) == len(set(m.EXPOSURE_BUCKETS)) == 12
 
 
 def test_matrix_rows_cover_all_buckets():
@@ -140,6 +141,20 @@ def test_canonical_event_type_mapping(raw, topic, title, expected):
 def test_canonical_event_type_unknown_falls_back():
     m = _mod()
     assert m.canonical_event_type("never_seen_type", topic=None, title=None) == "unclassified"
+
+
+def test_39_dotted_labels_route_to_canonical():
+    """G-02：39 新增点分叶子 → canonical，且 sub_type 可推断。"""
+    m = _mod()
+    assert m.canonical_event_type("geo.sanctions.new", title="美国宣布制裁俄油出口") == "sanctions"
+    assert (
+        m.canonical_event_type(
+            "macro.financial_stability.distress", title="某银行挤兑引发流动性危机"
+        )
+        == "financial_stability"
+    )
+    assert m.infer_sub_type("sanctions", "美国宣布制裁俄油出口") == "new"
+    assert m.infer_sub_type("financial_stability", "某银行挤兑引发流动性危机") == "distress"
 
 
 @pytest.mark.parametrize(
@@ -315,3 +330,31 @@ def test_bucket_of_normalizes_inst_id():
     m = _mod()
     assert m.bucket_of("BTC-USDT-SWAP") == "crypto_l1l2"
     assert m.bucket_of("not_a_symbol") is None
+
+
+# ================================================================
+# F. G-03：cn_equity 第 12 桶
+# ================================================================
+
+
+def test_cn_equity_policy_events_have_direction():
+    m = _mod()
+    assert m.sign("policy_support", "emergency", "cn_equity") == 2
+    assert m.sign("policy_support", "stimulus", "cn_equity") == 2
+    assert m.sign("policy_tightening", "liquidity", "cn_equity") == -2
+    assert m.sign("trade_policy", "escalation", "cn_equity") == -2
+
+
+def test_cn_equity_bucket_of_a_share_symbols():
+    m = _mod()
+    assert m.bucket_of("CSI300") == "cn_equity"
+    assert m.bucket_of("STAR50") == "cn_equity"
+    assert m.bucket_of("CHINEXT") == "cn_equity"
+    assert m.bucket_of("000300.SS") == "cn_equity"
+
+
+def test_old_eleven_buckets_unchanged_for_policy_support():
+    m = _mod()
+    dirs = m.class_directions("policy_support", "emergency")
+    assert set(dirs) == EXPECTED_BUCKETS
+    assert dirs["us_index"] == 2 and dirs["apac_index"] == 1 and dirs["cn_equity"] == 2

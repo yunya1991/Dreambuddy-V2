@@ -25,8 +25,19 @@ from p3_cross_asset_matrix import (  # noqa: E402
 # ── 配置完整性 ────────────────────────────────────────────────────
 
 
-def test_ten_asset_classes_registered():
-    assert len(ac.ASSET_CLASSES) == 10
+def test_eleven_asset_classes_registered():
+    """G-03：在 10 类基础上新增独立 cn_equity（A 股），共 11 类。"""
+    assert len(ac.ASSET_CLASSES) == 11
+
+
+def test_cn_equity_registered_without_fake_inst_id():
+    cfg = ac.ASSET_CLASSES["cn_equity"]
+    assert cfg["g1_anchor"] is False
+    assert {"CSI300", "STAR50", "CHINEXT"} <= set(cfg["members"])
+    for sym in ("CSI300", "STAR50", "CHINEXT", "000300.SS"):
+        assert ac.class_of(sym) == "cn_equity"
+    # A 股指数无 OKX 永续，不得伪造 instId
+    assert ac.inst_id("CSI300") is None
 
 
 def test_six_g1_anchors_confirmed():

@@ -36,6 +36,7 @@ from .event_asset_matrix import (
     infer_sub_type,
     is_tighten_only,
 )
+from .event_tag import EventTag, build_event_tag
 from .regime_matrix import regime_class_directions, regime_sign
 
 __all__ = [
@@ -51,6 +52,8 @@ __all__ = [
 
 DIRECTION_EPS = 0.15
 HEAT_REF = 3.0
+# G-04：政策事件类型（驱动政策底→市场底冷却钟）
+_POLICY_EVENT_TYPES = frozenset({"policy_support", "policy_tightening"})
 MIN_IMPORTANCE = 60.0
 MIN_CORROBORATION = 0.815
 DEFAULT_WINDOW_H = 24
@@ -60,7 +63,12 @@ _CORROBORATION_BY_SOURCE_COUNT = {1: 0.5, 2: 0.815}
 
 @dataclass(frozen=True)
 class NewsTarget:
-    """单个敞口桶的聚合结果（VetoState.targets 的初值）。"""
+    """单个敞口桶的聚合结果（VetoState.targets 的初值）。
+
+    除方向/强度外，携带事件四要素（G-01）：
+        actor / surprise / credibility / capacity / quality / tighten_only / tag_notes
+    旧调用方可不传这些字段（默认 None/False），行为与接线前一致。
+    """
 
     asset_class: str
     direction: str
@@ -69,6 +77,13 @@ class NewsTarget:
     heat: float
     symbols: tuple[str, ...] = ()
     event_ids: tuple[str, ...] = ()
+    actor: str | None = None
+    surprise: float | None = None
+    credibility: float | None = None
+    capacity: float | None = None
+    quality: float | None = None
+    tighten_only: bool = False
+    tag_notes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -82,6 +97,8 @@ class NewsTrack:
     degraded: bool = False
     degraded_reason: str = ""
     tighten_event_ids: tuple[str, ...] = ()
+    # G-04：本窗口内出现的政策事件 canonical 类型（policy_support/policy_tightening）
+    policy_event_types: tuple[str, ...] = ()
 
 
 def default_hot_news_path() -> Path:
@@ -104,6 +121,47 @@ def _parse_ts(value: Any) -> datetime | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed
+
+
+def _optional_float(value: Any, default: float | None = None) -> float | None:
+    """数值字段容错解析；缺失/非法回退 default（不臆造）。"""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return default
+
+
+def _accumulate_tag(
+    rollup_by_bucket: dict[str, dict], bucket: str, weight: float, tag: EventTag
+) -> None:
+    """按事件权重把四维累计到类别（供聚合；只调强度不改方向）。"""
+    rollup = rollup_by_bucket.get(bucket)
+    if rollup is None:
+        rollup = {
+            "weight": 0.0,
+            "credibility": 0.0,
+            "capacity": 0.0,
+            "quality": 0.0,
+            "surprise_sum": 0.0,
+            "surprise_weight": 0.0,
+            "actor": None,
+            "actor_weight": -1.0,
+            "tighten_only": False,
+            "notes": set(),
+        }
+        rollup_by_bucket[bucket] = rollup
+    rollup["weight"] += weight
+    rollup["credibility"] += weight * tag.credibility
+    rollup["capacity"] += weight * tag.capacity
+    rollup["quality"] += weight * tag.quality
+    if tag.surprise is not None:
+        rollup["surprise_sum"] += weight * tag.surprise
+        rollup["surprise_weight"] += weight
+    if weight > rollup["actor_weight"]:
+        rollup["actor_weight"] = weight
+        rollup["actor"] = tag.actor
+    if tag.tighten_only:
+        rollup["tighten_only"] = True
+    rollup["notes"].update(tag.notes)
 
 
 def _corroboration(item: dict) -> float:
@@ -164,11 +222,13 @@ class NewsEventSource:
         weight_total: dict[str, float] = defaultdict(float)
         bucket_symbols: dict[str, set[str]] = defaultdict(set)
         bucket_events: dict[str, set[str]] = defaultdict(set)
+        tag_rollup: dict[str, dict] = {}
 
         symbol_sum: dict[str, float] = defaultdict(float)
         symbol_weight: dict[str, float] = defaultdict(float)
         tighten_ids: list[str] = []
         seen_event_ids: set[str] = set()
+        policy_types: set[str] = set()
 
         for item in items:
             if not isinstance(item, dict):
@@ -189,6 +249,8 @@ class NewsEventSource:
                 title=item.get("title"),
             )
             sub_type = infer_sub_type(event_type, str(item.get("title") or ""))
+            if event_type in _POLICY_EVENT_TYPES:
+                policy_types.add(event_type)
 
             if is_tighten_only(event_type, sub_type):
                 if event_id:
@@ -198,6 +260,23 @@ class NewsEventSource:
             weight = (float(item.get("importance") or 0.0) / 100.0) * _corroboration(item)
             if weight <= 0:
                 continue
+
+            # 39 把 actor 写在 tags 内（G-02），29 兼容读取顶层或 tags
+            tags = item.get("tags") if isinstance(item.get("tags"), dict) else {}
+            actor = item.get("actor") or tags.get("actor")
+
+            tag = build_event_tag(
+                event_type,
+                sub_type,
+                actor=actor,
+                surprise=_optional_float(item.get("surprise")),
+                credibility=_optional_float(item.get("credibility")),
+                capacity=_optional_float(item.get("capacity")),
+                positioning=_optional_float(item.get("positioning")),
+                repeat_count_90d=int(item.get("repeat_count_90d") or 0),
+                institutional=_optional_float(item.get("institutional"), 0.6),
+                follow_through=_optional_float(item.get("follow_through"), 0.5),
+            )
 
             symbols = [str(s) for s in (item.get("symbols") or []) if s]
             scope = str(item.get("scope") or "").strip().lower()
@@ -213,6 +292,7 @@ class NewsEventSource:
                     bucket_symbols[bucket].update(s for s in symbols if s != "MACRO")
                     if event_id:
                         bucket_events[bucket].add(event_id)
+                    _accumulate_tag(tag_rollup, bucket, weight, tag)
                 continue
 
             # 个股级 / single / multi：逐 symbol 解析，不外溢到类别
@@ -233,8 +313,11 @@ class NewsEventSource:
                     bucket_symbols[bucket].add(symbol)
                     if event_id:
                         bucket_events[bucket].add(event_id)
+                    _accumulate_tag(tag_rollup, bucket, weight, tag)
 
-        targets = self._build_targets(weighted_sum, weight_total, bucket_symbols, bucket_events)
+        targets = self._build_targets(
+            weighted_sum, weight_total, bucket_symbols, bucket_events, tag_rollup
+        )
         symbol_hits = {
             symbol: int(round(symbol_sum[symbol] / symbol_weight[symbol]))
             for symbol in symbol_sum
@@ -249,6 +332,7 @@ class NewsEventSource:
             as_of=moment.isoformat(),
             degraded=False,
             tighten_event_ids=tuple(dict.fromkeys(tighten_ids)),
+            policy_event_types=tuple(sorted(policy_types)),
         )
 
     def sentiment_for_symbol(self, track: NewsTrack, symbol: str) -> float:
@@ -290,12 +374,35 @@ class NewsEventSource:
         weight_total: dict[str, float],
         bucket_symbols: dict[str, set[str]],
         bucket_events: dict[str, set[str]],
+        tag_rollup: dict[str, dict] | None = None,
     ) -> dict[str, NewsTarget]:
         targets: dict[str, NewsTarget] = {}
+        rollups = tag_rollup or {}
         for bucket in EXPOSURE_BUCKETS:
             total = weight_total.get(bucket, 0.0)
             if total <= 0:
                 continue
+            rollup = rollups.get(bucket) or {}
+            tag_weight = float(rollup.get("weight") or 0.0)
+            if tag_weight > 0:
+                credibility = round(float(rollup["credibility"]) / tag_weight, 6)
+                capacity = round(float(rollup["capacity"]) / tag_weight, 6)
+                quality = round(float(rollup["quality"]) / tag_weight, 6)
+                surprise_weight = float(rollup.get("surprise_weight") or 0.0)
+                surprise = (
+                    round(float(rollup["surprise_sum"]) / surprise_weight, 6)
+                    if surprise_weight > 0
+                    else None
+                )
+                actor = rollup.get("actor")
+                tighten_only = bool(rollup.get("tighten_only"))
+                tag_notes = tuple(sorted(rollup.get("notes") or ()))
+            else:
+                credibility = capacity = quality = surprise = None
+                actor = None
+                tighten_only = False
+                tag_notes = ()
+
             score = _clamp(weighted_sum[bucket] / total, -1.0, 1.0)
             heat = _clamp(total / self.heat_ref, 0.0, 1.0)
             strength = _clamp(abs(score) * heat, 0.0, 1.0)
@@ -313,6 +420,13 @@ class NewsEventSource:
                 heat=round(heat, 4),
                 symbols=tuple(sorted(bucket_symbols.get(bucket, set()))),
                 event_ids=tuple(sorted(bucket_events.get(bucket, set()))),
+                actor=actor,
+                surprise=surprise,
+                credibility=credibility,
+                capacity=capacity,
+                quality=quality,
+                tighten_only=tighten_only,
+                tag_notes=tag_notes,
             )
         return targets
 

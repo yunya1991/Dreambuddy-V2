@@ -168,6 +168,15 @@ ASSET_CLASSES: dict[str, dict] = {
             "DELL",
         ],
     },
+    "cn_equity": {
+        # G-03：A 股独立桶（沪深300/科创50/创业板）。OKX 无对应永续，
+        # session=cash_market 仅用于事件矩阵映射，不产生 inst_id。
+        "leader": "CSI300",
+        "inst_id": None,
+        "g1_anchor": False,
+        "session": "cash_market",
+        "members": ["CSI300", "STAR50", "CHINEXT", "000300.SS", "000688.SS", "399006.SZ"],
+    },
     "fx": {
         "leader": "DXY",
         "inst_id": None,
@@ -243,6 +252,6 @@ def inst_id(symbol: str) -> str | None:
     cls = SYMBOL_CLASS.get(sym)
     if cls is None:
         return None
-    if ASSET_CLASSES[cls].get("session") == "macro_series_only":
+    if ASSET_CLASSES[cls].get("session") in {"macro_series_only", "cash_market"}:
         return None
     return f"{sym}-USDT-SWAP"

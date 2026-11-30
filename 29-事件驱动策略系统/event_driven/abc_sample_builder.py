@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import bisect
+import calendar
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
@@ -47,7 +48,14 @@ __all__ = [
     "close_cost_for",
     "dedup_events",
     "build_samples",
+    "available_at",
+    "filter_available",
+    "last_available_point",
 ]
+
+# G-10：发布滞后（观测值 → 可知时点）。月份型数据 +1 月，日度同日。
+MONTHLY_LAG_SERIES: frozenset[str] = frozenset({"CPI", "INDPRO"})
+DEFAULT_RELEASE_LAG_DAYS = 0
 
 # 宏观事件口径（对齐 SAMPLE_SURVEY §4.3：monetary_policy / us_policy / geopolitics / us_data）
 MACRO_EVENT_TYPES: tuple[str, ...] = (
@@ -86,6 +94,61 @@ def parse_ts(value: Any) -> datetime | None:
 
 def _times(series: Sequence[tuple[datetime, float]]) -> list[datetime]:
     return [moment for moment, _ in series]
+
+
+def _shift_month(moment: datetime, months: int = 1) -> datetime:
+    """按自然月平移并钳制到月末（1/31 +1 月 → 2/28 或 2/29）。"""
+    index = moment.month - 1 + months
+    year = moment.year + index // 12
+    month = index % 12 + 1
+    day = min(moment.day, calendar.monthrange(year, month)[1])
+    return moment.replace(year=year, month=month, day=day)
+
+
+def available_at(
+    series_id: str,
+    observation_ts: datetime,
+    *,
+    overrides: Mapping[str, int] | None = None,
+) -> datetime:
+    """观测值 → 真正可知时点（point-in-time）。
+
+    CPI / INDPRO 为月度数据，发布滞后 1 个月；FEDFUNDS 当日可知；未知序列
+    默认 0 天，可用 ``overrides``（series_id → 天数）显式指定，不臆造日历。
+    """
+    key = str(series_id or "").strip().upper()
+    if overrides and key in overrides:
+        return observation_ts + timedelta(days=max(0, int(overrides[key])))
+    if key in MONTHLY_LAG_SERIES:
+        return _shift_month(observation_ts, 1)
+    return observation_ts + timedelta(days=DEFAULT_RELEASE_LAG_DAYS)
+
+
+def filter_available(
+    points: Sequence[tuple[datetime, float]],
+    t0: datetime,
+    series_id: str,
+    *,
+    overrides: Mapping[str, int] | None = None,
+) -> list[tuple[datetime, float]]:
+    """只保留 available_at ≤ t0 的观测（严格无未来数据）。"""
+    return [
+        (moment, value)
+        for moment, value in points
+        if available_at(series_id, moment, overrides=overrides) <= t0
+    ]
+
+
+def last_available_point(
+    points: Sequence[tuple[datetime, float]],
+    t0: datetime,
+    series_id: str,
+    *,
+    overrides: Mapping[str, int] | None = None,
+) -> tuple[datetime, float] | None:
+    """t0 时点可知的最后一个观测；无则 None。"""
+    kept = filter_available(points, t0, series_id, overrides=overrides)
+    return kept[-1] if kept else None
 
 
 def forward_return(

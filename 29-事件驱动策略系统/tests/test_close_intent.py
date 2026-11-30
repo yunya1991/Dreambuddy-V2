@@ -155,3 +155,36 @@ def test_hard_cap_bounds_ratio_mode():
         _view(), _five_positions(), now=NOW, max_notional_ratio=1.0, max_batch=20, hard_cap=3
     )
     assert len(intents) == 3
+
+
+# ================================================================
+# G-05：tranche + 执行留痕字段 + cap_round 限流
+# ================================================================
+
+
+def test_intent_carries_tranche_and_trace_fields():
+    hint = {
+        "cap_round": 0.255,
+        "vol_state_id": "vs-abc",
+        "linkage_id": "lk-def",
+        "beta": 1.2,
+        "rho": 0.44,
+    }
+    intents = enumerate_close_intents(_view(execution_hint=hint), [_pos()], now=NOW, tranche=2)
+    intent = intents[0]
+    assert intent["tranche"] == 2
+    payload = intent["payload"]
+    assert payload["cap_round"] == 0.255
+    assert payload["tranche"] == 2
+    assert payload["vol_state_id"] == "vs-abc"
+    assert payload["linkage_id"] == "lk-def"
+    assert payload["beta"] == 1.2
+    assert payload["rho"] == 0.44
+
+
+def test_cap_round_from_view_limits_round_notional():
+    """cap_round=15% → 总敞口 500 时预算 75，单轮只允许第一笔（防死锁）。"""
+    intents = enumerate_close_intents(
+        _view(execution_hint={"cap_round": 0.15}), _five_positions(), now=NOW
+    )
+    assert len(intents) == 1

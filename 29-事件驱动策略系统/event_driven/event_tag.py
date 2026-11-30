@@ -32,6 +32,7 @@ __all__ = [
     "build_event_tag",
     "compute_credibility",
     "strength_multiplier",
+    "strength_multiplier_from",
 ]
 
 CREDIBILITY_FLOOR = 0.4
@@ -161,6 +162,13 @@ def build_event_tag(
     )
 
 
+def strength_multiplier_from(credibility: float, capacity: float) -> float:
+    """由可信度/承接能力直接算强度乘数 ∈ [0.6, 1.4]（供聚合层复用）。"""
+    cred = _clamp(float(credibility), 0.0, 1.0)
+    cap = _clamp(float(capacity), 0.0, 1.0)
+    return round(_clamp(0.6 + 0.4 * cred + 0.4 * cap, 0.6, 1.4), 4)
+
+
 def strength_multiplier(tag: EventTag) -> float:
     """事件强度乘数 ∈ [0.6, 1.4]；只调强度，不改方向。"""
-    return round(_clamp(0.6 + 0.4 * tag.credibility + 0.4 * tag.capacity, 0.6, 1.4), 4)
+    return strength_multiplier_from(tag.credibility, tag.capacity)

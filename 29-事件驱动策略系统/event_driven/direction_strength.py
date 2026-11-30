@@ -25,6 +25,57 @@ DEFAULT_HALF_LIFE_H: float = 24.0
 MIN_HOLD_S: float = 30 * 60.0  # 30min 防抖
 MAX_HOLD_S: float = 6 * 3600.0  # 6h 强制复评
 
+# G-11：分事件半衰期与时间止损（可计算代理 §5）
+HALF_LIFE_BY_EVENT: dict[str, float] = {
+    "monetary_policy": 72.0,
+    "fiscal_policy": 72.0,
+    "policy_support": 72.0,
+    "policy_tightening": 72.0,
+    "trade_policy": 72.0,
+    "sanctions": 72.0,
+    "geopolitical_conflict": 24.0,
+    "macro_data": 24.0,
+    "financial_stability": 72.0,
+    "tech_upgrade": 48.0,
+    "earnings": 120.0,
+    "idiosyncratic_scandal": 120.0,
+    "regulatory": 72.0,
+}
+DEFAULT_TIME_STOP_H: float = 120.0
+TIME_STOP_H_BY_EVENT: dict[str, float] = {
+    "monetary_policy": 240.0,
+    "fiscal_policy": 240.0,
+    "policy_support": 240.0,
+    "policy_tightening": 120.0,
+    "geopolitical_conflict": 72.0,
+    "macro_data": 72.0,
+    "earnings": 480.0,
+    "idiosyncratic_scandal": 480.0,
+}
+
+
+def half_life_for(event_type: str | None, *, overrides: Mapping[str, float] | None = None) -> float:
+    """事件类型 → 半衰期（未知回退 24h；overrides 优先）。"""
+    key = str(event_type or "").strip().lower()
+    if overrides and key in overrides:
+        try:
+            return float(overrides[key])
+        except (TypeError, ValueError):
+            return DEFAULT_HALF_LIFE_H
+    return float(HALF_LIFE_BY_EVENT.get(key, DEFAULT_HALF_LIFE_H))
+
+
+def time_stop_for(event_type: str | None, *, overrides: Mapping[str, float] | None = None) -> float:
+    """事件类型 → 时间止损窗（小时）；未知回退 DEFAULT_TIME_STOP_H。"""
+    key = str(event_type or "").strip().lower()
+    if overrides and key in overrides:
+        try:
+            return float(overrides[key])
+        except (TypeError, ValueError):
+            return DEFAULT_TIME_STOP_H
+    return float(TIME_STOP_H_BY_EVENT.get(key, DEFAULT_TIME_STOP_H))
+
+
 _VALID_DIRS = ("long", "short")
 
 
@@ -161,6 +212,8 @@ class FusedClass:
     phase: str  # acute | decay | residual
     handoff_weight: float
     elapsed_h: float
+    half_life_h: float = DEFAULT_HALF_LIFE_H
+    time_stopped: bool = False
 
 
 @dataclass(frozen=True)
@@ -184,12 +237,18 @@ class DirectionStrength:
         half_life_h: float = DEFAULT_HALF_LIFE_H,
         min_hold_s: float = MIN_HOLD_S,
         max_hold_s: float = MAX_HOLD_S,
+        half_life_by_event: Optional[Mapping[str, float]] = None,
+        time_stop_by_event: Optional[Mapping[str, float]] = None,
+        time_stop_h: float = DEFAULT_TIME_STOP_H,
     ) -> None:
         self.on = float(on)
         self.off = float(off)
         self.half_life_h = float(half_life_h)
         self.min_hold_s = float(min_hold_s)
         self.max_hold_s = float(max_hold_s)
+        self.half_life_by_event = dict(half_life_by_event or {})
+        self.time_stop_by_event = dict(time_stop_by_event or {})
+        self.time_stop_h = float(time_stop_h)
 
     # -- 公共 API ----------------------------------------------------------
     def evaluate(
@@ -199,6 +258,7 @@ class DirectionStrength:
         macro_view: Optional[Mapping[str, TrackSignal]] = None,
         previous: Optional[Mapping[str, Any]] = None,
         now: datetime,
+        event_types: Optional[Mapping[str, str]] = None,
     ) -> GateEvaluation:
         prev = previous or {}
         prev_state = str(prev.get("state") or "inactive")
@@ -226,7 +286,23 @@ class DirectionStrength:
             elapsed_h = self._elapsed_hours(
                 asset_class, direction, prev_target_map, prev_updated, now, event_ids
             )
-            decayed = pulse_strength(raw_news, elapsed_h, self.half_life_h)
+            etype = ""
+            if isinstance(event_types, Mapping):
+                etype = str(event_types.get(asset_class) or "")
+            if not etype:
+                etype = str(getattr(target, "event_type", "") or "")
+            hl = (
+                half_life_for(etype, overrides=self.half_life_by_event)
+                if etype
+                else self.half_life_h
+            )
+            stop_h = (
+                time_stop_for(etype, overrides=self.time_stop_by_event)
+                if etype
+                else self.time_stop_h
+            )
+            time_stopped = stop_h > 0 and elapsed_h >= stop_h
+            decayed = 0.0 if time_stopped else pulse_strength(raw_news, elapsed_h, hl)
             news_sig = TrackSignal(available=True, direction=direction, strength=decayed)
             macro_sig = macro_view.get(asset_class, TrackSignal(available=False))
             fused = fuse(news_sig, macro_sig, on=self.on)
@@ -243,6 +319,8 @@ class DirectionStrength:
                     phase=self._phase(fused.strength),
                     handoff_weight=round(handoff_weight(fused.strength, self.off, self.on), 4),
                     elapsed_h=round(elapsed_h, 4),
+                    half_life_h=hl,
+                    time_stopped=time_stopped,
                 )
             )
 
@@ -412,8 +490,13 @@ __all__ = [
     "DEFAULT_ON",
     "DEFAULT_OFF",
     "DEFAULT_HALF_LIFE_H",
+    "DEFAULT_TIME_STOP_H",
+    "HALF_LIFE_BY_EVENT",
+    "TIME_STOP_H_BY_EVENT",
     "MIN_HOLD_S",
     "MAX_HOLD_S",
+    "half_life_for",
+    "time_stop_for",
     "TrackSignal",
     "FusedSignal",
     "FusedClass",

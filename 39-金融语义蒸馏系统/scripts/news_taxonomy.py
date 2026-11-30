@@ -94,6 +94,29 @@ TOPIC_LABELS["other"] = "其他"
 
 TOPIC_MAX = 3
 
+# ── 发布主体（actor）规则（顺序即优先级：越靠前越具体/权威）──
+# 只做零 token 关键词归一化，返回标准 actor 字符串；未命中返回 None。
+ACTOR_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("美联储", ("美联储", "FOMC", "鲍威尔", "联储主席")),
+    ("中国证监会", ("中国证监会", "证监会")),
+    ("美国SEC", ("美国证券交易委员会", "SEC")),
+    ("美国国务院", ("美国国务院", "美国国务卿")),
+    ("白宫", ("白宫", "美国总统")),
+    ("国务院", ("国务院", "国常会")),
+    ("国家发改委", ("发改委",)),
+    ("中国财政部", ("中国财政部",)),
+    ("美国财政部", ("美国财政部", "美财政部")),
+    ("金融监管总局", ("金融监管总局",)),
+    ("中国人民银行", ("中国人民银行", "中国央行")),
+    ("欧央行", ("欧央行", "欧洲央行")),
+    ("日本央行", ("日本央行",)),
+    ("英国央行", ("英国央行",)),
+    ("商务部", ("商务部",)),
+    ("工信部", ("工信部",)),
+    ("国家能源局", ("国家能源局", "能源局")),
+    ("港交所", ("港交所",)),
+)
+
 # ── 事件分类树叶子规则（顺序 = 同分优先级，具体 → 泛化）──────
 # (leaf, 中文关键词, 英文关键词)；英文按 ASCII 词边界匹配，大小写不敏感。
 LEAF_RULES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
@@ -192,6 +215,11 @@ LEAF_RULES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
         "macro.fiscal.stimulus",
         ("刺激计划", "财政刺激", "纾困方案", "减税", "加税", "税收政策", "税改"),
         ("stimulus", "relief package", "tax cut", "tax hike", "tax reform"),
+    ),
+    (
+        "macro.financial_stability.distress",
+        ("挤兑", "流动性危机", "系统性风险", "银行倒闭", "银行破产", "存款保险", "金融稳定"),
+        ("bank run", "liquidity crisis", "systemic risk", "bank failure", "financial stability"),
     ),
     (
         "macro.other.money_credit",
@@ -344,16 +372,16 @@ LEAF_RULES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ),
     ("regulatory.enforcement.investigation", ("调查", "立案", "稽查"), ("investigation", "probe")),
     (
-        "regulatory.enforcement.sanction",
-        ("制裁", "出口管制", "实体清单", "管制新规"),
-        ("sanctions", "export control", "entity list"),
-    ),
-    (
         "legal.dispute.litigation",
         ("诉讼", "起诉", "仲裁", "判决", "裁定", "裁决"),
         ("lawsuit", "litigation", "arbitration", "ruling", "verdict"),
     ),
     # D. 地缘政治
+    (
+        "geo.sanctions.new",
+        ("制裁", "出口管制", "实体清单", "管制新规", "禁运", "资产冻结"),
+        ("sanctions", "export control", "entity list"),
+    ),
     ("geo.conflict.ceasefire", ("停火", "和谈", "和平协议"), ("ceasefire", "truce", "peace talks")),
     (
         "geo.conflict.war",
@@ -688,8 +716,17 @@ def topic_of(text: str) -> str:
     return topics_of(text)[0]
 
 
+def actor_of(text: str) -> str | None:
+    """标题 → 标准化发布主体；未命中返回 None（下游据此 tighten_only）。"""
+    hay = str(text or "")
+    for actor, keywords in ACTOR_RULES:
+        if _hits(hay, keywords):
+            return actor
+    return None
+
+
 def classify_event(title: str, body: str = "", legacy_type: str | None = None) -> dict:
-    """标题/正文 → 多维标签（event_class / event_type / topics / legacy_type / confidence）。
+    """标题/正文 → 多维标签（event_class / event_type / topics / legacy_type / actor / confidence）。
 
     规则见 SPEC §4.3：标题命中权重 2、正文 1；同分取更靠前（更具体）的叶子；
     全部未命中时回落 legacy_type 映射，仍无则 other.other。
@@ -726,6 +763,7 @@ def classify_event(title: str, body: str = "", legacy_type: str | None = None) -
         "event_type": best_leaf,
         "legacy_type": mapped_legacy,
         "topics": topics_of(hay),
+        "actor": actor_of(title),
         "confidence": confidence,
     }
 

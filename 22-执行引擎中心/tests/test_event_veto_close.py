@@ -70,7 +70,9 @@ def _position(inst_id="BTC-USDT-SWAP", pos_side="short", qty=3.0, domain="50"):
     }
 
 
-def _state_file(tmp_path, *, mode="live", state="active", strength=0.82, age_s=10):
+def _state_file(
+    tmp_path, *, mode="live", state="active", strength=0.82, age_s=10, execution_hint=None
+):
     moment = datetime.fromtimestamp(NOW.timestamp() - age_s, tz=timezone.utc)
     payload = {
         "schema_version": "1.1",
@@ -89,6 +91,8 @@ def _state_file(tmp_path, *, mode="live", state="active", strength=0.82, age_s=1
         "audit_id": "EG-TEST-22",
         "degraded": False,
     }
+    if execution_hint is not None:
+        payload["execution_hint"] = execution_hint
     path = tmp_path / "event_veto_state.json"
     path.write_text(json.dumps(payload), encoding="utf-8")
     return path
@@ -101,11 +105,11 @@ def _recorder(sink):
     return _fn
 
 
-def _executor(tmp_path, gateway, ledger, alerts=None, **kwargs):
+def _executor(tmp_path, gateway, ledger, alerts=None, *, state_path=None, **kwargs):
     return EventVetoCloseExecutor(
         gateway,
         ledger,
-        state_path=_state_file(tmp_path),
+        state_path=state_path or _state_file(tmp_path),
         closes_path=tmp_path / "event_gate_closes.jsonl",
         audit_path=tmp_path / "event_gate_close_audit.jsonl",
         alert_fn=(_recorder(alerts) if alerts is not None else None),
@@ -144,6 +148,33 @@ def test_opposite_position_closed_and_recorded(tmp_path):
     assert record["decision_id"].startswith("29veto|BTC-USDT-SWAP|short|")
     assert record["latency_ms"] >= 0
     assert alerts and alerts[0][0] == "P2"
+
+
+def test_close_record_carries_vol_linkage_trace(tmp_path):
+    """G-05：平仓留痕必须带 vol_state_id/linkage_id/beta/rho/cap_round/tranche。"""
+    hint = {
+        "cap_round": 0.255,
+        "vol_state_id": "vs-abc",
+        "linkage_id": "lk-def",
+        "beta": 1.2,
+        "rho": 0.44,
+    }
+    state_path = _state_file(tmp_path, execution_hint=hint)
+    executor = _executor(
+        tmp_path, _Gateway(), _Ledger([_position()]), alerts=[], state_path=state_path
+    )
+
+    out = executor.run_once(now=NOW)
+    assert out["closed"] == 1
+    record = json.loads(
+        (tmp_path / "event_gate_closes.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )
+    assert record["cap_round"] == 0.255
+    assert record["tranche"] == 1
+    assert record["vol_state_id"] == "vs-abc"
+    assert record["linkage_id"] == "lk-def"
+    assert record["beta"] == 1.2
+    assert record["rho"] == 0.44
 
 
 def test_same_direction_position_kept(tmp_path):
@@ -207,6 +238,35 @@ def test_kill_switch_blocks_execution(tmp_path, monkeypatch):
     out = executor.run_once(now=NOW)
     assert out["skipped"] == "kill_switch"
     assert gateway.calls == []
+
+
+def test_execution_hint_reads_and_only_tightens_batch(tmp_path):
+    state_path = tmp_path / "event_veto_state.json"
+    state_path.write_text(
+        json.dumps({"execution_hint": {"close_batch_max": 2, "close_allowed": True}}),
+        encoding="utf-8",
+    )
+    executor = EventVetoCloseExecutor(_Gateway(), _Ledger(), state_path=state_path, max_batch=5)
+    hint = executor._execution_hint()
+    assert hint["close_batch_max"] == 2
+    assert executor._effective_max_batch(hint) == 2
+    # hint 不能放大上限
+    assert executor._effective_max_batch({"close_batch_max": 9}) == 5
+
+
+def test_execution_hint_missing_is_fail_open(tmp_path):
+    executor = EventVetoCloseExecutor(
+        _Gateway(), _Ledger(), state_path=tmp_path / "missing.json", max_batch=4
+    )
+    assert executor._execution_hint() == {}
+    assert executor._effective_max_batch({}) == 4
+
+
+def test_notional_ratio_defaults_enabled():
+    executor = EventVetoCloseExecutor(_Gateway(), _Ledger())
+    assert executor.notional_ratio == 0.30
+    assert executor.hard_cap == 10
+    assert executor.max_batch == 10
 
 
 def test_ledger_error_alerts_and_skips(tmp_path):

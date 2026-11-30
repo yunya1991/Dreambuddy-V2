@@ -112,6 +112,7 @@ def load_veto_state(
         "threshold_on": DEFAULT_THRESHOLD,
         "age_s": None,
         "reason": "",
+        "execution_hint": {},
     }
 
     try:
@@ -165,6 +166,11 @@ def load_veto_state(
             "threshold_on": threshold_on,
             "age_s": round(age_s, 3),
             "reason": str(payload.get("reason") or ""),
+            "execution_hint": (
+                payload.get("execution_hint")
+                if isinstance(payload.get("execution_hint"), dict)
+                else {}
+            ),
         }
     )
     view["enforce"] = bool(available and mode == "live" and state in _ENFORCE_STATES)

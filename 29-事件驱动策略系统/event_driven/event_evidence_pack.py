@@ -125,6 +125,7 @@ __all__ = [
     "default_capability_runner",
     "capability_min_n",
     "manifest_fingerprint",
+    "VOL_STATE_KEYS",
 ]
 
 # ── 类型协议 ──────────────────────────────────────────────────────
@@ -178,6 +179,8 @@ class ClassEvidence:
     evidence: list[EvidenceItem] = field(default_factory=list)
     sufficient: bool = False  # 可用（非 degraded）证据 ≥ min_evidence_per_class
     degraded_count: int = 0
+    # G-07：类级 vol_state 摘要（rv/iv/vrp/term_structure），非证据组
+    vol_state: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -187,6 +190,7 @@ class ClassEvidence:
             "evidence": [e.to_dict() for e in self.evidence],
             "sufficient": self.sufficient,
             "degraded_count": self.degraded_count,
+            "vol_state": self.vol_state,
         }
 
 
@@ -495,8 +499,84 @@ def _pack_hash(event_id: str, as_of: str, classes: list[ClassEvidence]) -> str:
         for ev in sorted(cls.evidence, key=lambda e: (e.capability_id, e.symbol)):
             v = "" if ev.value is None else f"{ev.value:.6f}"
             parts.append(f"{cls.asset_class}|{ev.capability_id}|{ev.symbol}|{v}|{ev.sample_n}")
+        # G-07：vol_state 摘要参与指纹（可复现）
+        if cls.vol_state:
+            parts.append(
+                f"{cls.asset_class}|vol_state|"
+                + json.dumps(cls.vol_state, sort_keys=True, ensure_ascii=False)
+            )
     raw = "\n".join(parts).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()[:16]
+
+
+# ── G-07：vol_state 摘要（RV/IV/VRP/期限结构）──────────────────────
+
+VOL_STATE_KEYS: tuple[str, ...] = ("rv", "iv", "vrp", "term_structure")
+VolLoader = Callable[[str, datetime], Optional[Mapping[str, Any]]]
+
+
+def _build_vol_state(
+    symbol: str,
+    series: tuple[list[str], list[float]] | None,
+    as_of: datetime,
+    *,
+    runner: Callable[[str, dict[str, Any]], dict[str, Any]],
+    iv_loader: Optional[VolLoader] = None,
+) -> dict[str, Any]:
+    """RV 走 54 D-A06；IV/期限结构由可选 iv_loader 提供；缺失标 degraded。
+
+    只做汇总，不阻塞证据包；任何异常按缺失处理（FAIL-OPEN）。
+    """
+    rv: Optional[float] = None
+    if series is not None:
+        dates, values = series
+        if len(values) >= 30:
+            kw = {
+                "symbol": symbol,
+                "dates": dates,
+                "values": values,
+                "window": min(len(values), 120),
+            }
+            envelope = runner("D-A06", kw)
+            if isinstance(envelope, Mapping):
+                rv = _to_float(_dig(_cap_block(envelope, "D-A06"), ("volatility",)))
+
+    iv = iv_front = iv_back = None
+    if iv_loader is not None:
+        try:
+            payload = iv_loader(symbol, as_of)
+        except Exception:  # noqa: BLE001 — IV 源不可用不得阻断证据包
+            payload = None
+        if isinstance(payload, Mapping):
+            iv = _to_float(payload.get("iv"))
+            iv_front = _to_float(payload.get("iv_front"))
+            iv_back = _to_float(payload.get("iv_back"))
+
+    vrp = round(iv - rv, 6) if iv is not None and rv is not None else None
+    term_structure = (
+        round(iv_front / iv_back - 1.0, 6)
+        if iv_front is not None and iv_back is not None and iv_back > 0
+        else None
+    )
+    fields: dict[str, Optional[float]] = {
+        "rv": rv,
+        "iv": iv,
+        "vrp": vrp,
+        "term_structure": term_structure,
+    }
+    missing = [key for key in VOL_STATE_KEYS if fields[key] is None]
+    reason = "vol_state"
+    if missing:
+        reason += "; missing:" + ",".join(missing)
+    return {
+        **fields,
+        "missing": missing,
+        "available": rv is not None or iv is not None,
+        "degraded": bool(missing),
+        "symbol": symbol,
+        "as_of": _iso(as_of),
+        "reason": reason,
+    }
 
 
 # ── 单能力执行 ────────────────────────────────────────────────────
@@ -672,6 +752,7 @@ def build_evidence_pack(
     token_budget: int = DEFAULT_TOKEN_BUDGET,
     min_evidence_per_class: int = DEFAULT_MIN_EVIDENCE_PER_CLASS,
     include_global_cross_asset: bool = True,
+    vol_loader: Optional[VolLoader] = None,
 ) -> EvidencePack:
     """构建单事件证据包。
 
@@ -792,6 +873,14 @@ def build_evidence_pack(
         cls.degraded_count = sum(1 for e in cls.evidence if e.degraded)
         usable = [e for e in cls.evidence if not e.degraded]
         cls.sufficient = len(usable) >= min_evidence_per_class
+        # G-07：类级波动状态摘要（不新增证据组，不影响 sufficient）
+        cls.vol_state = _build_vol_state(
+            symbol,
+            main_series,
+            as_of_dt,
+            runner=safe_run,
+            iv_loader=vol_loader,
+        )
         classes.append(cls)
 
     # 4. 最终 pack_hash（用证据内容）→ 回填 evidence_id

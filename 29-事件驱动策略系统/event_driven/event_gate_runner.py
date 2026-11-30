@@ -16,11 +16,13 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
 from .direction_strength import DirectionStrength, FusedClass
+from .event_tag import strength_multiplier_from
 from .news_event_source import NewsTarget, NewsTrack
 
 __all__ = ["EventGateRunner", "default_state_path"]
@@ -30,6 +32,11 @@ DEFAULT_ON = 0.75
 DEFAULT_OFF = 0.55
 DEFAULT_STALE_AFTER_S = 1800
 DEFAULT_HALF_LIFE_H = 24.0
+
+# G-04 政策底→市场底冷却（周期 RESEARCH §4.3；单位为交易日，简化日历不含节假日）
+POLICY_COOLDOWN_DAYS = 10
+POLICY_REENTRY_WATCH = (20, 60)
+SECOND_BOTTOM_REARM_DAYS = 60
 
 _CRYPTO_LAYERS = ["L4_meme", "L3_growth", "L2_major", "L1_anchor"]
 
@@ -45,6 +52,8 @@ _DEFAULT_SYMBOLS: dict[str, list[str]] = {
     "apac_index": ["JP225"],
     "rates_credit": ["TLT"],
     "fx": [],
+    # G-03：A 股桶已进矩阵，但指数 K 线数据缺口（G-14），暂不下发具体标的
+    "cn_equity": [],
 }
 
 
@@ -54,6 +63,23 @@ def default_state_path() -> Path:
 
 def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
+
+
+def _trading_days_between(start: Any, end: datetime) -> int:
+    """start → end 的交易日数（Mon-Fri，不含起始日、含结束日；简化日历）。"""
+    first = _parse_ts(start)
+    if first is None:
+        return 0
+    day = first.date()
+    last = end.date()
+    if last <= day:
+        return 0
+    count = 0
+    while day < last:
+        day += timedelta(days=1)
+        if day.weekday() < 5:
+            count += 1
+    return count
 
 
 def _parse_ts(value: Any) -> datetime | None:
@@ -86,6 +112,7 @@ class EventGateRunner:
         regime_provider: Callable[[datetime], dict] | None = None,
         tech_provider: Callable[[NewsTrack], dict] | None = None,
         rhythm_provider: Callable[[NewsTrack], dict] | None = None,
+        positioning_provider: Callable[[str], dict] | None = None,
     ) -> None:
         self.state_path = Path(state_path) if state_path else default_state_path()
         self.audit_path = (
@@ -100,6 +127,7 @@ class EventGateRunner:
         self.regime_provider = regime_provider
         self.tech_provider = tech_provider
         self.rhythm_provider = rhythm_provider
+        self.positioning_provider = positioning_provider
         self._seq = 0
         self.audit_retain_days = max(1, int(audit_retain_days))
         self._audit_rotated_day: str | None = None
@@ -148,8 +176,11 @@ class EventGateRunner:
                 return state
             return previous
 
+        scaled_targets = {
+            bucket: self._scale_by_tag(target) for bucket, target in track.targets.items()
+        }
         evaluation = self._direction.evaluate(
-            track.targets,
+            scaled_targets,
             macro_view=None,  # P1: 接入 macro_event_source.evaluate_gate_view()
             previous=previous,
             now=moment,
@@ -158,7 +189,7 @@ class EventGateRunner:
         regime_context = self._regime_context(moment)
         multiplier = float((regime_context or {}).get("strength_multiplier") or 1.0)
         targets = [
-            self._target_payload(fc, track.targets.get(fc.asset_class), multiplier)
+            self._target_payload(fc, scaled_targets.get(fc.asset_class), multiplier)
             for fc in evaluation.classes
         ]
         reason_parts.insert(0, evaluation.reason)
@@ -200,12 +231,125 @@ class EventGateRunner:
                 "close_allowed": bool(rhythm.get("close_allowed", True)),
                 "vol_level": str(rhythm.get("vol_level") or "normal"),
                 "tighten_only": bool(rhythm.get("tighten_only", False)),
+                "cap_round": float(rhythm.get("cap_round", 0.30)),
+                "on_eff": float(rhythm.get("on_eff", self.on)),
+                "max_symbols": int(rhythm.get("max_symbols", 5)),
+                "staged": bool(rhythm.get("staged", False)),
+                "vol_state_id": rhythm.get("vol_state_id"),
+                "linkage_id": rhythm.get("linkage_id"),
+                "beta": rhythm.get("beta"),
+                "rho": rhythm.get("rho"),
             }
+
+        # G-06：拥挤度只收紧 size / 分批，不改方向；未注入 provider 时行为不变
+        positioning = self._positioning(targets)
+        if positioning:
+            state["positioning"] = positioning
+            hint = state.get("execution_hint")
+            if isinstance(hint, dict):
+                mults = [
+                    float(item.get("size_mult", 1.0))
+                    for item in positioning.values()
+                    if isinstance(item, dict)
+                ]
+                if mults:
+                    hint["size_mult"] = round(float(hint.get("size_mult", 1.0)) * min(mults), 4)
+                    hint["positioning_size_mult"] = round(min(mults), 4)
+                crowds = [
+                    float(item.get("crowd"))
+                    for item in positioning.values()
+                    if isinstance(item, dict) and item.get("crowd") is not None
+                ]
+                if crowds:
+                    hint["crowd"] = round(max(crowds), 4)
+                if any(
+                    bool(item.get("staged"))
+                    for item in positioning.values()
+                    if isinstance(item, dict)
+                ):
+                    hint["staged"] = True
+
+        policy_clock = self._advance_policy_clock(previous, track, moment)
+        if policy_clock is not None:
+            state["policy_clock"] = policy_clock
+            # 政策冷却期内不因信号衰减解除门禁：保留上一轮 targets
+            if (
+                policy_clock.get("cooldown")
+                and str((previous or {}).get("state")) == "active"
+                and state["state"] != "active"
+            ):
+                state["state"] = "active"
+                state["targets"] = list(previous.get("targets") or [])
+                state["active_since"] = previous.get("active_since")
+                state["active_direction"] = previous.get("active_direction")
+                state["reason"] = "; ".join(
+                    part for part in (state.get("reason"), "policy_cooldown") if part
+                )
+
         self._persist(state, moment)
         self._maybe_notify(previous, state)
         return state
 
     # ---------------------------------------------------------- 内部
+
+    def _advance_policy_clock(
+        self, previous: dict | None, track: NewsTrack, moment: datetime
+    ) -> dict | None:
+        """推进政策冷却钟（G-04）；非政策事件 / 关闭开关 → None（FAIL-OPEN）。"""
+        if str(os.environ.get("EVENT_POLICY_CLOCK", "1")) == "0":
+            return None
+
+        prev = (previous or {}).get("policy_clock")
+        clock = dict(prev) if isinstance(prev, dict) else None
+        types = tuple(getattr(track, "policy_event_types", ()) or ())
+        kind = None
+        if "policy_tightening" in types:
+            kind = "policy_tightening"
+        elif "policy_support" in types:
+            kind = "policy_support"
+
+        if clock is not None:
+            days = _trading_days_between(clock.get("since"), moment)
+            if days >= SECOND_BOTTOM_REARM_DAYS or (kind and kind != clock.get("kind")):
+                # 超过 60 个交易日或政策方向切换 → 重新武装，等待新事件
+                clock = None
+
+        if kind:
+            if clock is None:
+                clock = {
+                    "kind": kind,
+                    "since": moment.isoformat(),
+                    "events": 1,
+                    "rearmed": bool(prev),
+                }
+            else:
+                clock["events"] = int(clock.get("events") or 0) + 1
+
+        if clock is None:
+            return None
+
+        days = _trading_days_between(clock.get("since"), moment)
+        clock["trading_days"] = days
+        clock["cooldown"] = days < POLICY_COOLDOWN_DAYS
+        clock["reentry_watch"] = POLICY_REENTRY_WATCH[0] <= days <= POLICY_REENTRY_WATCH[1]
+        clock.setdefault("rearmed", False)
+        return clock
+
+    @staticmethod
+    def _scale_by_tag(target: NewsTarget) -> NewsTarget:
+        """按事件四维可信度/承接能力缩放脉冲强度（只调强度，不改方向）。
+
+        无四维（credibility=None）→ 原样返回，保持旧行为；FAIL-OPEN。
+        """
+        if target.credibility is None:
+            return target
+        multiplier = strength_multiplier_from(
+            target.credibility, target.capacity if target.capacity is not None else 0.4
+        )
+        if multiplier == 1.0:
+            return target
+        scaled = _clamp(float(target.strength) * multiplier, 0.0, 1.0)
+        return replace(target, strength=round(scaled, 6))
 
     def _maybe_notify(self, previous: dict | None, state: dict) -> None:
         """inactive→active 时推飞书（SPEC §7.4）；通知失败不影响门禁。"""
@@ -260,6 +404,30 @@ class EventGateRunner:
             return dict(payload)
         return build_rhythm(payload.get("vol_state"), payload.get("linkage"))
 
+    def _positioning(self, targets: list[dict]) -> dict:
+        """G-06：按target桶取拥挤度；只含 crowd/size/分批，不含方向。
+
+        未注入 provider → {}（行为与接线前一致）；单桶异常/None → 跳过（FAIL-OPEN）。
+        """
+        if self.positioning_provider is None:
+            return {}
+        result: dict[str, dict] = {}
+        seen: set[str] = set()
+        for target in targets:
+            if not isinstance(target, dict):
+                continue
+            bucket = str(target.get("asset_class") or "")
+            if not bucket or bucket in seen:
+                continue
+            seen.add(bucket)
+            try:
+                payload = self.positioning_provider(bucket)
+            except Exception:  # noqa: BLE001 — 19 DAL 不可用不得阻断门禁
+                continue
+            if isinstance(payload, dict):
+                result[bucket] = payload
+        return result
+
     def _regime_context(self, moment: datetime) -> dict | None:
         """读取 48/40 regime 上下文；未注入或异常 → None（FAIL-OPEN，乘数 1.0）。"""
         if self.regime_provider is None:
@@ -282,10 +450,24 @@ class EventGateRunner:
         symbols = list(target.symbols) if target is not None else []
         event_ids = list(target.event_ids) if target is not None else []
         strength = max(0.0, min(1.0, float(fused.strength) * float(multiplier or 1.0)))
+        tighten_only = bool(target.tighten_only) if target is not None else False
+        event_tag = None
+        if target is not None and target.credibility is not None:
+            event_tag = {
+                "actor": target.actor,
+                "surprise": target.surprise,
+                "credibility": target.credibility,
+                "capacity": target.capacity,
+                "quality": target.quality,
+                "tighten_only": tighten_only,
+                "notes": list(target.tag_notes),
+            }
         return {
             "asset_class": fused.asset_class,
             "direction": fused.direction,
             "strength": round(strength, 6),
+            "tighten_only": tighten_only,
+            "event_tag": event_tag,
             "pulse": {
                 "phase": fused.phase,
                 "half_life_h": self.half_life_h,

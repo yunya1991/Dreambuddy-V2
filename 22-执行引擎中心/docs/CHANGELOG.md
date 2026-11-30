@@ -1,5 +1,21 @@
 # 执行引擎中心 — 变更记录
 
+## v1.10.2（2026-11-30）— 29 事件门禁接入（veto 消费 + reduce-only 平仓）
+
+### 新增
+- `event_veto.py`：统一只读消费 29 VetoState（fresh/hold、mode=live、方向冲突），`EVENT_VETO_ENFORCE=0` 应急关闭，`deny_reason` 带 `event_ids`。
+- `event_veto_close.py`：事件门禁平仓执行器——撤 SL/TP → 提交前复核持仓（`closed_by_sl` 跳过）→ 网关提交 → 5min 幂等 → 失败重试 1 次（3s）→ `event_gate_closes.jsonl` 全量留痕 + 飞书告警；`29_EVENT_GATE_KILL` / `runtime/EVENT_GATE_KILL` 应急开关；CLI `--live/--loop`。
+
+### 修改
+- `trade_execution_gateway.py`：`_submit_impl` 在执行权校验前插入 `_event_veto_denied`（仅 `source=50-nn` 且 `action=open`，命中 `EVENT_VETO_29`）；`_place_order` 在客户端支持时透传 `reduce_only`。
+- `x1_live_executor.py`：`_check` 增加真实 live 链路的 `EVENT_VETO_29` 兜底。
+
+### 测试
+- 新增 `tests/test_event_veto_gate.py`（10 项）、`tests/test_event_veto_close.py`（9 项）；关联套件通过。
+
+### 关联
+- `29-事件驱动策略系统/docs/SPEC-29二层门禁与新闻驱动-v0.1.md` §4.1 / §6
+
 ## v1.10.1（2026-11-23）— 账本 P0：并发底座 + effective 读口径
 
 ### 修改

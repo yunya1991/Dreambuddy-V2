@@ -125,6 +125,48 @@ def test_rhythm_from_evidence_maps_capabilities():
     assert rhythm["close_allowed"] is True
 
 
+def test_cap_round_monotone_and_floor():
+    """G-05：单轮名义上限 30% → 25.5% → 15%，随波动单调收紧。"""
+    m = _mod()
+    normal = m.build_rhythm(m.build_vol_state(scale=1.0), m.build_linkage(rho=0.0))
+    high = m.build_rhythm(m.build_vol_state(scale=0.6), m.build_linkage(rho=0.0))
+    crisis = m.build_rhythm(m.build_vol_state(scale=0.4), m.build_linkage(rho=0.0))
+    assert normal["cap_round"] == 0.30
+    assert high["cap_round"] == 0.255
+    assert crisis["cap_round"] == 0.15
+    assert normal["cap_round"] >= high["cap_round"] >= crisis["cap_round"]
+
+
+def test_on_eff_only_drops_on_crisis_with_delta_rho():
+    """G-05：只有 crisis + Δρ≥0.20 才把平仓门槛降到 0.65。"""
+    m = _mod()
+    calm = m.build_rhythm(m.build_vol_state(scale=0.4), m.build_linkage(rho=0.5, delta_rho=0.1))
+    crisis = m.build_rhythm(m.build_vol_state(scale=0.4), m.build_linkage(rho=0.6, delta_rho=0.25))
+    assert calm["on_eff"] == 0.75
+    assert crisis["on_eff"] == 0.65
+
+
+def test_rhythm_schema_has_trace_ids_and_beta_rho():
+    """G-05：节奏输出带 vol_state_id/linkage_id/beta/rho，供执行留痕。"""
+    m = _mod()
+    vol = m.build_vol_state(scale=0.6, realized_vol=0.3)
+    linkage = m.build_linkage(rho=0.5, beta=1.1, delta_rho=0.3)
+    first = m.build_rhythm(vol, linkage)
+    second = m.build_rhythm(vol, linkage)
+    assert first["vol_state_id"] and first["linkage_id"]
+    assert first["vol_state_id"] == second["vol_state_id"]
+    assert first["beta"] == 1.1
+    assert first["rho"] == 0.5
+    for key in ("cap_round", "on_eff", "max_symbols", "staged"):
+        assert key in first
+
+
+def test_rhythm_missing_inputs_cap_round_fail_open():
+    rhythm = _mod().build_rhythm(None, None)
+    assert rhythm["cap_round"] == 0.30
+    assert rhythm["on_eff"] == 0.75
+
+
 def test_evidence_pack_registers_dg09():
     from event_driven import event_evidence_pack as pack
 

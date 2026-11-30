@@ -82,13 +82,15 @@ def enumerate_close_intents(
     hard_cap: int = DEFAULT_HARD_CAP,
     managed_domain: str = "50",
     managed_symbols: Iterable[str] | None = None,
+    tranche: int = 1,
 ) -> list[dict]:
     """返回待提交的平仓决策列表（已过滤、已排序、已限量）。
 
     命中条件：
         1. ``view["enforce"]`` 为真（fresh/hold + mode=live + active/hold）；
         2. 持仓属于 50-NN 受管域；
-        3. 该类别存在 target 且方向与持仓相反、强度 ≥ 阈值。
+        3. 该类别存在 target 且方向与持仓相反、强度 ≥ 阈值；
+        4. target 未标记 ``tighten_only``（事件四维缺失/低可信度只收紧、不平仓）。
     """
     if not isinstance(view, dict) or not view.get("enforce"):
         return []
@@ -102,6 +104,11 @@ def enumerate_close_intents(
 
     moment = now or datetime.now(timezone.utc)
     threshold = _as_float(view.get("threshold_on"), DEFAULT_THRESHOLD) or DEFAULT_THRESHOLD
+    hint = view.get("execution_hint") if isinstance(view.get("execution_hint"), dict) else {}
+    if max_notional_ratio is None and hint.get("cap_round") is not None:
+        # G-05：未显式限流时，消费 gate 下发的单轮名义上限
+        max_notional_ratio = _as_float(hint.get("cap_round"), 0.0) or None
+    cap_round = hint.get("cap_round")
     managed = {str(symbol) for symbol in (managed_symbols or [])}
     date_tag = moment.strftime("%Y%m%d")
     position_rows = [row for row in positions or [] if isinstance(row, dict)]
@@ -131,6 +138,9 @@ def enumerate_close_intents(
         target = targets.get(str(asset_class or ""))
         if target is None:
             continue
+        # G-01：事件四维不足（缺 actor / 低可信度）→ 只收紧、不放行平仓
+        if bool(target.get("tighten_only")):
+            continue
         target_dir = str(target.get("direction") or "").lower()
         if target_dir not in POS_SIDES or target_dir == pos_side:
             continue
@@ -156,6 +166,7 @@ def enumerate_close_intents(
                 "action": "close",
                 "sz": qty,
                 "pos_side": pos_side,
+                "tranche": int(tranche),
                 "reason": f"event_veto_close: 29 方向 {target_dir} 强度 {strength:.2f}",
                 "payload": {
                     "veto_audit_id": str(view.get("audit_id") or ""),
@@ -165,6 +176,13 @@ def enumerate_close_intents(
                     "component": "news",
                     "asset_class": asset_class,
                     "source_inferred": source_inferred,
+                    # G-05：执行留痕字段（回放底座）
+                    "cap_round": cap_round,
+                    "tranche": int(tranche),
+                    "vol_state_id": hint.get("vol_state_id"),
+                    "linkage_id": hint.get("linkage_id"),
+                    "beta": hint.get("beta"),
+                    "rho": hint.get("rho"),
                     "position_before": {
                         "qty": qty,
                         "avg_entry": position.get("avg_entry"),

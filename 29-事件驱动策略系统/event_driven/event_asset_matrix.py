@@ -53,7 +53,7 @@ CANONICAL_EVENT_TYPES: frozenset[str] = frozenset(
     }
 )
 
-# 11 个敞口桶：40 域 10 大类别中 crypto 按弹性拆两层（L1/L2 与 L3/L4）
+# 12 个敞口桶：40 域新增 cn_equity（A 股）；crypto 按弹性拆两层（L1/L2 与 L3/L4）
 EXPOSURE_BUCKETS: tuple[str, ...] = (
     "us_index",
     "us_stock",
@@ -66,6 +66,7 @@ EXPOSURE_BUCKETS: tuple[str, ...] = (
     "crypto_l1l2",
     "crypto_l3l4",
     "apac_index",
+    "cn_equity",
 )
 
 _IDIOSYNCRATIC_EVENT_TYPES = frozenset({"earnings", "capital_action", "product_tech"})
@@ -102,6 +103,7 @@ _DOTTED_EVENT_TYPES: dict[str, str] = {
     "macro.growth": "macro_data",
     "macro.policy": "fiscal_policy",
     "macro.fiscal": "fiscal_policy",
+    "macro.financial_stability": "financial_stability",
     "geo.trade": "trade_policy",
     "geo.conflict": "geopolitical_conflict",
     "geo.politics": "geopolitical_conflict",
@@ -191,6 +193,7 @@ EVENT_ASSET_MATRIX: dict[str, dict[str, dict[str, int]]] = {
             crypto_l1l2=-2,
             crypto_l3l4=-2,
             apac_index=-1,
+            cn_equity=-1,
         ),
         "de_escalation": _row(
             us_index=1,
@@ -204,6 +207,7 @@ EVENT_ASSET_MATRIX: dict[str, dict[str, dict[str, int]]] = {
             crypto_l1l2=2,
             crypto_l3l4=2,
             apac_index=1,
+            cn_equity=1,
         ),
     },
     "trade_policy": {
@@ -219,6 +223,7 @@ EVENT_ASSET_MATRIX: dict[str, dict[str, dict[str, int]]] = {
             crypto_l1l2=-2,
             crypto_l3l4=-2,
             apac_index=-2,
+            cn_equity=-2,
         ),
         "relief": _row(
             us_index=2,
@@ -232,6 +237,7 @@ EVENT_ASSET_MATRIX: dict[str, dict[str, dict[str, int]]] = {
             crypto_l1l2=2,
             crypto_l3l4=2,
             apac_index=2,
+            cn_equity=2,
         ),
     },
     "sanctions": {
@@ -243,6 +249,7 @@ EVENT_ASSET_MATRIX: dict[str, dict[str, dict[str, int]]] = {
             industrial_metal=-1,
             crypto_l3l4=-1,
             apac_index=-1,
+            cn_equity=-1,
         ),
         "relief": _row(
             rates_credit=-1,
@@ -252,6 +259,7 @@ EVENT_ASSET_MATRIX: dict[str, dict[str, dict[str, int]]] = {
             industrial_metal=1,
             crypto_l3l4=1,
             apac_index=1,
+            cn_equity=1,
         ),
     },
     "monetary_policy": {
@@ -267,6 +275,7 @@ EVENT_ASSET_MATRIX: dict[str, dict[str, dict[str, int]]] = {
             crypto_l1l2=2,
             crypto_l3l4=2,
             apac_index=2,
+            cn_equity=2,
         ),
         "tightening": _row(
             us_index=-2,
@@ -279,6 +288,7 @@ EVENT_ASSET_MATRIX: dict[str, dict[str, dict[str, int]]] = {
             crypto_l1l2=-2,
             crypto_l3l4=-2,
             apac_index=-2,
+            cn_equity=-2,
         ),
         "hike_growth": _row(
             us_index=1,
@@ -290,6 +300,7 @@ EVENT_ASSET_MATRIX: dict[str, dict[str, dict[str, int]]] = {
             energy=1,
             industrial_metal=1,
             apac_index=1,
+            cn_equity=1,
         ),
     },
     "macro_data": {
@@ -400,6 +411,7 @@ EVENT_ASSET_MATRIX: dict[str, dict[str, dict[str, int]]] = {
             industrial_metal=-1,
             # crypto 方向不稳（2022 同跌 vs 2023 反向），按"方向不稳不下注"取 0（2026-11-30 审计）
             apac_index=-1,
+            cn_equity=-2,
         ),
         "rescue": _row(
             us_index=2,
@@ -412,6 +424,7 @@ EVENT_ASSET_MATRIX: dict[str, dict[str, dict[str, int]]] = {
             crypto_l1l2=2,
             crypto_l3l4=2,
             apac_index=2,
+            cn_equity=2,
         ),
     },
     "crypto_specific": {
@@ -444,6 +457,7 @@ EVENT_ASSET_MATRIX: dict[str, dict[str, dict[str, int]]] = {
             crypto_l1l2=2,
             crypto_l3l4=2,
             apac_index=1,
+            cn_equity=2,
         ),
         "stimulus": _row(
             us_index=1,
@@ -457,6 +471,7 @@ EVENT_ASSET_MATRIX: dict[str, dict[str, dict[str, int]]] = {
             crypto_l1l2=1,
             crypto_l3l4=1,
             apac_index=1,
+            cn_equity=2,
         ),
         "regulatory_relief": _row(
             us_index=1,
@@ -465,6 +480,7 @@ EVENT_ASSET_MATRIX: dict[str, dict[str, dict[str, int]]] = {
             crypto_l1l2=1,
             crypto_l3l4=2,
             apac_index=1,
+            cn_equity=2,
         ),
     },
     "policy_tightening": {
@@ -475,6 +491,7 @@ EVENT_ASSET_MATRIX: dict[str, dict[str, dict[str, int]]] = {
             crypto_l1l2=-2,
             crypto_l3l4=-2,
             apac_index=-1,
+            cn_equity=-2,
         ),
         "liquidity": _row(
             us_index=-2,
@@ -487,6 +504,7 @@ EVENT_ASSET_MATRIX: dict[str, dict[str, dict[str, int]]] = {
             crypto_l1l2=-2,
             crypto_l3l4=-2,
             apac_index=-2,
+            cn_equity=-2,
         ),
     },
     "unclassified": {
@@ -802,6 +820,7 @@ _BUCKET_BY_CLASS = {
     "energy": "energy",
     "industrial_metal": "industrial_metal",
     "apac_index": "apac_index",
+    "cn_equity": "cn_equity",
 }
 
 _FALLBACK_BUCKETS = {
@@ -834,6 +853,12 @@ _FALLBACK_BUCKETS = {
     "TLT": "rates_credit",
     "JP225": "apac_index",
     "KR200": "apac_index",
+    "CSI300": "cn_equity",
+    "STAR50": "cn_equity",
+    "CHINEXT": "cn_equity",
+    "000300.SS": "cn_equity",
+    "000688.SS": "cn_equity",
+    "399006.SZ": "cn_equity",
     "NVDA": "us_stock",
     "AMD": "us_stock",
     "AVGO": "us_stock",

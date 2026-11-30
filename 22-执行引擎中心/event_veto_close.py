@@ -94,7 +94,9 @@ class EventVetoCloseExecutor:
         closes_path: str | Path | None = None,
         audit_path: str | Path | None = None,
         alert_fn: Callable[[str, str, dict], None] | None = None,
-        max_batch: int = 5,
+        max_batch: int = 10,
+        notional_ratio: float | None = 0.30,
+        hard_cap: int = 10,
         ledger_domain: str = "50",
         idempotent_window_s: float = 300.0,
         retry_interval_s: float = 3.0,
@@ -107,6 +109,8 @@ class EventVetoCloseExecutor:
         self.audit_path = Path(audit_path) if audit_path else DEFAULT_AUDIT_PATH
         self.alert_fn = alert_fn if alert_fn is not None else _default_alert
         self.max_batch = max(0, int(max_batch))
+        self.notional_ratio = None if notional_ratio is None else float(notional_ratio)
+        self.hard_cap = max(0, int(hard_cap))
         self.ledger_domain = str(ledger_domain)
         self.idempotent_window_s = float(idempotent_window_s)
         self.retry_interval_s = float(retry_interval_s)
@@ -133,6 +137,16 @@ class EventVetoCloseExecutor:
                 "closed": 0,
             }
 
+        hint = self._execution_hint()
+        if hint and not bool(hint.get("close_allowed", True)):
+            return {
+                "ok": True,
+                "skipped": "tighten_only",
+                "reason": hint.get("reason") or "vol_linkage_insignificant",
+                "closed": 0,
+            }
+        max_batch = self._effective_max_batch(hint)
+
         try:
             positions = self.ledger.list_domain_positions(domain=self.ledger_domain)
         except Exception as exc:  # noqa: BLE001 — 账本不可用 → 本轮不平
@@ -144,7 +158,12 @@ class EventVetoCloseExecutor:
             return {"ok": True, "skipped": "intent_unavailable", "closed": 0}
 
         intents = module.enumerate_close_intents(
-            view, positions, now=moment, max_batch=self.max_batch
+            view,
+            positions,
+            now=moment,
+            max_batch=max_batch,
+            max_notional_ratio=self.notional_ratio,
+            hard_cap=self.hard_cap,
         )
         self._prime_recent(moment)
 
@@ -319,6 +338,13 @@ class EventVetoCloseExecutor:
             "event_id": (payload.get("event_ids") or [None])[0],
             "veto_strength": payload.get("veto_strength"),
             "component": payload.get("component"),
+            # G-05：vol/linkage 执行留痕（回放底座）
+            "cap_round": payload.get("cap_round"),
+            "tranche": payload.get("tranche", 1),
+            "vol_state_id": payload.get("vol_state_id"),
+            "linkage_id": payload.get("linkage_id"),
+            "beta": payload.get("beta"),
+            "rho": payload.get("rho"),
             "reason": intent.get("reason"),
             "audit_id": payload.get("veto_audit_id"),
             "decision_id": intent.get("decision_id"),
@@ -384,6 +410,25 @@ class EventVetoCloseExecutor:
         if os.getenv("29_EVENT_GATE_KILL") == "1":
             return True
         return KILL_FILE.exists()
+
+    def _execution_hint(self) -> dict:
+        """读取 29 写入的 execution_hint（P1-11 节奏约束）；缺失/损坏 → {}。"""
+        try:
+            payload = json.loads(self.state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        hint = payload.get("execution_hint") if isinstance(payload, dict) else None
+        return hint if isinstance(hint, dict) else {}
+
+    def _effective_max_batch(self, hint: dict) -> int:
+        """hint 只能收紧、不能放大单轮平仓上限。"""
+        limit = self.max_batch
+        raw = hint.get("close_batch_max") if isinstance(hint, dict) else None
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            return limit
+        return min(limit, value) if value >= 0 else limit
 
     def _load_view(self, moment: datetime) -> dict:
         try:

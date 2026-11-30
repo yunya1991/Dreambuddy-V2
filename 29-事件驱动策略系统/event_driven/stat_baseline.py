@@ -28,6 +28,7 @@ __all__ = [
     "CAP_CAR_T",
     "STAT_WEIGHTS",
     "build_stat_baselines",
+    "compute_market_model_car",
     "compute_stat_score",
 ]
 
@@ -124,6 +125,122 @@ def compute_stat_score(
         "degraded": degraded,
         "missing": missing,
     }
+
+
+MIN_EST = 30
+DEFAULT_EST_WINDOW = 100
+DEFAULT_GAP = 20
+
+
+def _log_returns(prices: Any) -> list[float]:
+    """价格序列 → 对数收益（长度 n-1）；非法价格跳过对应收益。"""
+    if not prices or len(prices) < 2:
+        return []
+    out: list[float] = []
+    for index in range(1, len(prices)):
+        prev = _to_float(prices[index - 1])
+        cur = _to_float(prices[index])
+        if prev is None or cur is None or prev <= 0 or cur <= 0:
+            continue
+        out.append(math.log(cur / prev))
+    return out
+
+
+def _mean(values: list[float]) -> float:
+    return sum(values) / len(values) if values else 0.0
+
+
+def compute_market_model_car(
+    stock_prices: Any,
+    market_prices: Any,
+    *,
+    event_index: int | None = None,
+    event_window: int = 1,
+    est_window: int = DEFAULT_EST_WINDOW,
+    gap: int = DEFAULT_GAP,
+) -> dict:
+    """市场模型 CAR：AR = R − α − β·R_m；β 缺失回退均值调整（RESEARCH §4）。
+
+    估计窗为 ``[event_index-gap-est_window, event_index-gap)`` 的收益，事件窗为
+    ``[event_index, event_index+event_window)``；只使用已给序列，天然无未来数据。
+    """
+    stock_returns = _log_returns(stock_prices)
+    market_returns = _log_returns(market_prices)
+    window = max(1, int(event_window))
+    result: dict[str, Any] = {
+        "car": None,
+        "method": "unavailable",
+        "alpha": None,
+        "beta": None,
+        "event_window": window,
+        "sample_n": 0,
+        "degraded": True,
+        "reason": "",
+    }
+    if not stock_returns:
+        result["reason"] = "empty_series"
+        return result
+
+    idx = len(stock_returns) - 1 if event_index is None else int(event_index)
+    if idx < 0 or idx + window - 1 >= len(stock_returns):
+        result["reason"] = "incomplete_event_window"
+        return result
+
+    est_end = max(0, idx - max(0, int(gap)))
+    est_start = max(0, est_end - max(1, int(est_window)))
+    est_stock = stock_returns[est_start:est_end]
+    result["sample_n"] = len(est_stock)
+    event_rets = stock_returns[idx : idx + window]
+
+    reason: list[str] = []
+    method = "unavailable"
+    alpha = beta = None
+    car: float | None = None
+
+    aligned_market = market_returns[: len(stock_returns)]
+    market_ok = bool(market_returns) and len(aligned_market) >= len(stock_returns)
+    if not market_ok:
+        reason.append("market_missing")
+
+    if market_ok and len(est_stock) >= MIN_EST:
+        est_market = aligned_market[est_start:est_end]
+        if len(est_market) == len(est_stock):
+            mean_s, mean_m = _mean(est_stock), _mean(est_market)
+            cov = sum(
+                (s - mean_s) * (m - mean_m) for s, m in zip(est_stock, est_market, strict=False)
+            )
+            var = sum((m - mean_m) ** 2 for m in est_market)
+            if var > 0:
+                beta = cov / var
+                alpha = mean_s - beta * mean_m
+                method = "market"
+                car = sum(
+                    s - alpha - beta * aligned_market[idx + offset]
+                    for offset, s in enumerate(event_rets)
+                )
+    if method == "unavailable":
+        if not market_ok:
+            pass  # market_missing 已记录
+        elif len(est_stock) < MIN_EST:
+            reason.append("insufficient_estimation")
+        if len(est_stock) >= 1:
+            method = "mean_adjusted"
+            mean_est = _mean(est_stock)
+            car = sum(ret - mean_est for ret in event_rets)
+        else:
+            reason.append("no_estimation_sample")
+
+    result.update(
+        {
+            "car": round(car, 8) if car is not None else None,
+            "method": method,
+            "alpha": round(alpha, 8) if alpha is not None else None,
+            "beta": round(beta, 8) if beta is not None else None,
+            "degraded": method != "market" or bool(reason),
+            "reason": "; ".join(reason) if reason else "",
+        }
+    )
+    return result
 
 
 def build_stat_baselines(
