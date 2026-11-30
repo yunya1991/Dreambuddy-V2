@@ -93,13 +93,20 @@ def _normalize(item: Dict[str, Any]) -> Dict[str, Any]:
     sentiment = _sentiment(item)
     title = item.get("title") or item.get("title_short") or ""
     published = item.get("published_at") or item.get("ts")
+    tags = item.get("tags") if isinstance(item.get("tags"), dict) else {}
     return {
         "event_id": item.get("event_id") or item.get("id") or _digest(published, title),
         "title": title,
         "title_short": item.get("title_short") or title,
         "topic": item.get("topic"),
+        "topics": item.get("topics") or ([item.get("topic")] if item.get("topic") else []),
         "event_type": item.get("event_type"),
+        "event_class": item.get("event_class") or tags.get("event_class"),
+        "legacy_type": item.get("legacy_type"),
+        "tags": tags,
         "symbols": item.get("symbols") or [],
+        "entities": item.get("entities") or [],
+        "scope": item.get("scope"),
         "sentiment": sentiment,
         "importance": item.get("importance"),
         "published_at": published,
@@ -160,6 +167,9 @@ def query(
     q: Optional[str] = None,
     min_importance: Optional[float] = None,
     sentiment: Optional[str] = None,
+    asset_class: Optional[str] = None,
+    event_class: Optional[str] = None,
+    symbol: Optional[str] = None,
 ) -> Dict[str, Any]:
     source = _load_source(window)
     items = [_normalize(item) for item in source["items"] if isinstance(item, dict)]
@@ -169,11 +179,27 @@ def query(
         items = [item for item in items if _in_window(item, cutoff)]
 
     topics = _topic_set(topic)
+    asset_classes = _topic_set(asset_class)
+    event_classes = _topic_set(event_class)
+    symbols_wanted = {s.strip().upper() for s in _topic_set(symbol)}
     wanted_sentiment = _wanted_sentiment(sentiment)
     keyword = (q or "").strip().lower()
     matched: List[Dict[str, Any]] = []
     for item in items:
-        if topics and item.get("topic") not in topics:
+        if topics and not (topics & set(item.get("topics") or [])):
+            continue
+        if asset_classes and not (
+            asset_classes & set(item.get("tags", {}).get("asset_class") or [])
+        ):
+            continue
+        if event_classes:
+            tags = item.get("tags") or {}
+            hit = (
+                item.get("event_class") in event_classes or tags.get("event_type") in event_classes
+            )
+            if not hit:
+                continue
+        if symbols_wanted and not (symbols_wanted & {s.upper() for s in item.get("symbols") or []}):
             continue
         if wanted_sentiment and item.get("sentiment", {}).get("label") != wanted_sentiment:
             continue
@@ -211,6 +237,8 @@ def query(
         "degraded_reason": source["degraded_reason"],
         "stats": source_payload.get("stats") or {},
         "coverage": source_payload.get("coverage") or {},
+        "coverage_tags": source_payload.get("coverage_tags") or {},
+        "tag_dist": source_payload.get("tag_dist") or {},
         "items": page,
     }
 
@@ -224,6 +252,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--q", default=None)
     parser.add_argument("--min-importance", type=float, default=None)
     parser.add_argument("--sentiment", default=None)
+    parser.add_argument(
+        "--asset-class",
+        default=None,
+        help="equity_us,equity_cn,equity_hk,crypto,commodity,fx,rates,index,macro",
+    )
+    parser.add_argument(
+        "--event-class",
+        default=None,
+        help="macro,corporate,regulatory_legal,geopolitics,crypto,tech,market",
+    )
+    parser.add_argument("--symbol", default=None, help="逗号分隔标的，如 NVDA,BTC")
     return parser
 
 
@@ -237,6 +276,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         q=args.q,
         min_importance=args.min_importance,
         sentiment=args.sentiment,
+        asset_class=args.asset_class,
+        event_class=args.event_class,
+        symbol=args.symbol,
     )
     print(json.dumps(payload, ensure_ascii=False))
     return 0

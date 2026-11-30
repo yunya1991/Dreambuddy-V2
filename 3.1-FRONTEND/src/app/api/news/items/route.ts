@@ -10,7 +10,7 @@
  * 数据：
  *   执行 scripts/news_items.py，只读 39-金融语义蒸馏系统/news_digest.json
  *   （缺失时回退 hot_news.json），支持 window/limit/offset/topic/q/
- *   min_importance/sentiment 过滤与分页。
+ *   min_importance/sentiment/asset_class/event_class/symbol 过滤与分页。
  *
  * 说明：令牌只存云端服务环境与本机 600 文件，不写入仓库、不回显。
  */
@@ -30,7 +30,18 @@ const MAX_BUFFER = 20 * 1024 * 1024;
 const TOKEN_HEADER = 'x-dreambuddy-local-token';
 const PYTHON_BIN =
   process.env.NEWS_PYTHON || process.env.COGNITIVE_PYTHON || process.env.PYTHON || 'python3';
-const ALLOWED_PARAMS = ['window', 'limit', 'offset', 'topic', 'q', 'min_importance', 'sentiment'];
+const ALLOWED_PARAMS = [
+  'window',
+  'limit',
+  'offset',
+  'topic',
+  'q',
+  'min_importance',
+  'sentiment',
+  'asset_class',
+  'event_class',
+  'symbol',
+];
 
 function tokenOk(value: string | null): boolean {
   const expected = (process.env.DREAMBUDDY_NEWS_LOCAL_TOKEN || '').trim();

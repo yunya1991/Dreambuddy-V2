@@ -40,7 +40,8 @@ def test_schema_and_coverage_cover_every_day():
     mod = _load_module()
     rows = [_row("美联储维持利率不变", "2026-11-15T02:00:00Z")]
     payload = mod.build_news_digest(rows, now=NOW, window_days=7)
-    assert payload["schema"] == "news_digest/v1"
+    assert payload["schema"] == "news_digest/v2"
+    assert payload["tags_version"] == "news_tags/v1"
     assert payload["window_days"] == 7
     assert len(payload["coverage"]) == 7
     assert payload["coverage"]["2026-11-15"] == 1
@@ -91,3 +92,38 @@ def test_write_is_idempotent_atomic(tmp_path):
     assert first["items"] == second["items"]
     assert not (tmp_path / "news_digest.json.tmp").exists()
     assert json.loads(out.read_text(encoding="utf-8"))["stats"]["items"] == 1
+
+
+def test_items_carry_tags_and_entities():
+    """SPEC-20261130：digest item 必须带多维标签与实体（旧行现场补打）。"""
+    mod = _load_module()
+    rows = [
+        _row("美联储宣布降息25个基点", "2026-11-15T02:00:00Z"),
+        _row("英伟达发布新一代AI芯片", "2026-11-15T03:00:00Z"),
+    ]
+    payload = mod.build_news_digest(rows, now=NOW, window_days=7)
+    by_title = {i["title"]: i for i in payload["items"]}
+
+    rate = by_title["美联储宣布降息25个基点"]
+    assert rate["event_type"] == "macro.monetary.rate_decision"
+    assert rate["event_class"] == "macro"
+    assert rate["scope"] == "macro"
+    assert rate["symbols"] == []
+
+    nvda = by_title["英伟达发布新一代AI芯片"]
+    assert "NVDA" in nvda["symbols"]
+    assert nvda["scope"] == "single"
+    assert nvda["entities"][0]["asset_class"] == "equity_us"
+
+    assert payload["tag_dist"]["event_class"]
+    assert payload["coverage_tags"]["entities_coverage"] == 0.5
+    assert payload["coverage_tags"]["other_ratio"] == 0.0
+
+
+def test_legacy_type_survives_when_no_keyword_hit():
+    mod = _load_module()
+    rows = [_row("某公司例行会议", "2026-11-15T02:00:00Z", etype="product")]
+    payload = mod.build_news_digest(rows, now=NOW, window_days=7)
+    item = payload["items"][0]
+    assert item["legacy_type"] == "product"
+    assert item["event_type"] == "corporate.operations.product"

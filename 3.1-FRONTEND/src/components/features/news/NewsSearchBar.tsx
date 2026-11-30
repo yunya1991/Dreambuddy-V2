@@ -8,6 +8,9 @@ interface NewsSearchItem {
   ts?: string;
   title?: string;
   topic?: string;
+  event_type?: string | null;
+  event_class?: string | null;
+  symbols?: string[];
   sentiment?: string | null;
   importance?: number | null;
   origin?: string | null;
@@ -71,6 +74,17 @@ function topicLabel(topic?: string): string {
   if (!topic) return '其他';
   return TOPIC_LABELS[topic] || topic;
 }
+
+const EVENT_CLASS_LABELS: Record<string, string> = {
+  macro: '宏观',
+  corporate: '公司',
+  regulatory_legal: '监管',
+  geopolitics: '地缘',
+  crypto: '加密',
+  tech: '科技',
+  market: '行情',
+  other: '其他',
+};
 
 function fmtImportance(n?: number | null): string {
   return typeof n === 'number' && Number.isFinite(n) ? n.toFixed(1) : '--';
@@ -345,6 +359,26 @@ export function NewsSearchBar() {
                       </a>
                     ) : (
                       <p className="text-xs text-slate-200 line-clamp-2">{item.title || '(无标题)'}</p>
+                    )}
+                    {((item.symbols?.length ?? 0) > 0 || item.event_class) && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        {(item.symbols ?? []).slice(0, 3).map((s) => (
+                          <span
+                            key={s}
+                            className="px-1 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[10px] leading-none"
+                          >
+                            {s}
+                          </span>
+                        ))}
+                        {(item.symbols?.length ?? 0) > 3 && (
+                          <span className="text-[10px] text-slate-500">+{(item.symbols?.length ?? 0) - 3}</span>
+                        )}
+                        {item.event_class && (
+                          <span className="px-1 py-0.5 rounded bg-slate-700/40 text-slate-400 text-[10px] leading-none">
+                            {EVENT_CLASS_LABELS[item.event_class] ?? item.event_class}
+                          </span>
+                        )}
+                      </div>
                     )}
                     <p className="text-[10px] text-slate-500">
                       <span

@@ -29,12 +29,26 @@ import json
 import math
 import os
 import re
+import sys
 import unicodedata
 from datetime import datetime, timedelta, timezone
 
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 _SYS_DIR = os.path.dirname(_THIS_DIR)
 _REPO = os.path.dirname(_SYS_DIR)
+
+# 同目录模块（news_taxonomy / entity_linker）在按文件路径加载时也需可导入
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+from entity_linker import get_default as _get_entity_linker  # noqa: E402
+from news_taxonomy import (  # noqa: E402
+    TOPIC_LABELS,
+    classify_event,
+    regions_of,
+    resolve_asset_classes,
+    topic_of,
+)
 
 TRADER_LOG = "/home/luke/logs/yijing/trader.log"
 OUT_PATH = os.path.join(_SYS_DIR, "semantic_events.jsonl")
@@ -110,67 +124,7 @@ HOT_NEWS_WINDOW_H = 24
 HOT_NEWS_CLUSTER_WINDOW_H = 48
 HOT_NEWS_TOP_N = 50
 
-# 主题簇：顺序即优先级，命中多个取最靠前（§4.1）
-TOPIC_RULES = [
-    (
-        "rates_policy",
-        "利率与央行",
-        [
-            "美联储",
-            "FOMC",
-            "降息",
-            "加息",
-            "利率",
-            "鲍威尔",
-            "点阵图",
-            "逆回购",
-            "欧央行",
-            "日本央行",
-            "LPR",
-        ],
-    ),
-    ("inflation", "通胀", ["CPI", "PCE", "通胀", "物价", "核心通胀"]),
-    ("labor", "就业", ["非农", "就业", "失业率", "ADP", "就业报告"]),
-    (
-        "growth",
-        "增长景气",
-        ["GDP", "PMI", "社融", "M2", "社零", "进出口", "工业增加值", "零售销售"],
-    ),
-    (
-        "crypto_reg",
-        "加密监管",
-        ["加密", "比特币", "以太坊", "稳定币", "ETF", "SEC", "币安", "Coinbase"],
-    ),
-    (
-        "geopolitics",
-        "地缘政治",
-        ["战争", "袭击", "制裁", "胡塞", "俄乌", "中东", "关税", "贸易战", "停火"],
-    ),
-    ("earnings", "财报业绩", ["财报", "业绩", "营收", "净利润", "EPS", "指引", "预警"]),
-    (
-        "capital_action",
-        "资本运作",
-        ["收购", "并购", "回购", "分红", "减持", "增持", "IPO", "私有化", "评级"],
-    ),
-    (
-        "tech_ai",
-        "科技与 AI",
-        ["AI", "芯片", "算力", "英伟达", "OpenAI", "大模型", "半导体", "量子"],
-    ),
-    ("commodities", "商品", ["黄金", "原油", "天然气", "铜", "OPEC", "白银", "油价", "金价"]),
-]
-TOPIC_LABELS = {t: label for t, label, _ in TOPIC_RULES}
-TOPIC_LABELS["other"] = "其他"
-
-
-def topic_of(text):
-    """标题 → 单标签主题簇；未命中返回 other。"""
-    low = str(text or "").lower()
-    for topic, _label, keywords in TOPIC_RULES:
-        for kw in keywords:
-            if kw.lower() in low:
-                return topic
-    return "other"
+# 主题簇常量与 topic_of / topics_of 已迁至 news_taxonomy（本模块 re-export 保持旧接口）
 
 
 def sentiment_label(score):
@@ -357,6 +311,7 @@ def build_hot_news(
     for row, dt in _collect_rows(rows, now, cluster_window_h):
         title = _row_title(row) or _row_event_type(row)
         norm = normalize_title(title)
+        row_symbols = {str(s) for s in (row.get("symbols") or []) if s}
         entries.append(
             {
                 "row": row,
@@ -365,7 +320,7 @@ def build_hot_news(
                 "title": title,
                 "norm": norm,
                 "grams": _ngrams(norm),
-                "symbols": {str(row.get("symbol") or "MACRO")},
+                "symbols": row_symbols or {str(row.get("symbol") or "MACRO")},
             }
         )
     entries.sort(key=lambda e: e["ts"])
@@ -447,8 +402,14 @@ def build_hot_news(
                 "title": rep["title"],
                 "title_short": title_short(rep["title"]),
                 "topic": topic,
+                "topics": row.get("topics") or [topic],
                 "event_type": rep["type"],
+                "event_class": (row.get("tags") or {}).get("event_class") or "",
+                "tags": row.get("tags") or {},
+                "entities": row.get("entities") or [],
                 "symbols": sorted(rep["symbols"]),
+                "scope": row.get("scope")
+                or ("macro" if sorted(rep["symbols"]) in ([], ["MACRO"]) else "single"),
                 "sentiment": _sentiment_block(row.get("sentiment")),
                 "importance": rep["importance"],
                 "parts": rep["parts"],
@@ -735,13 +696,29 @@ def _resolve_body(ev, bodies):
 
 
 def _event_to_line(ev, scorer=_score_text, bodies=None):
-    """canonical EventRecord → 39 语义事件行（新增 sentiment/event/trace_id + 榜单字段）。"""
+    """canonical EventRecord → 39 语义事件行（新增 sentiment/event/trace_id + 多维标签/实体）。"""
     etype = ev.get("type") or "macro_other"
     title = str(ev.get("title") or "").strip()
     body = _resolve_body(ev, bodies or {})
     text = f"{title}。{body}".strip("。 ") if title else ""
     sentiment = scorer(text, HALF_LIFE_H.get(etype, 24)) if text else None
-    symbols = [str(s) for s in (ev.get("symbols") or []) if s]
+
+    # 实体链接：先做文本标注，再用上游 symbols 兜底（MACRO 不是标的，禁止写入）
+    linker = _get_entity_linker()
+    entities = linker.link(title, body)
+    seen = {e["symbol"] for e in entities}
+    for raw in ev.get("symbols") or []:
+        sym = str(raw or "").strip()
+        if not sym or sym.upper() == "MACRO" or sym in seen:
+            continue
+        entities.append(linker.entity_of(sym))
+        seen.add(sym)
+    symbols = linker.symbols_of(entities)
+
+    tags = classify_event(title, body, etype)
+    tags["region"] = regions_of(f"{title}。{body}")
+    tags["asset_class"] = resolve_asset_classes(tags, entities)
+
     ts = ev.get("available_at") or ev.get("event_time") or ""
     origin = ev.get("source")
     imp, parts = importance(
@@ -751,6 +728,9 @@ def _event_to_line(ev, scorer=_score_text, bodies=None):
         "term": title[:80] or etype,
         "timestamp": ts,
         "symbol": symbols[0] if symbols else "MACRO",
+        "symbols": symbols,
+        "entities": entities,
+        "scope": linker.scope_of(entities),
         "values": [f"{sentiment['score']:.4f}"] if sentiment else [],
         "raw": title[:200],
         "source": "events.jsonl",
@@ -765,7 +745,9 @@ def _event_to_line(ev, scorer=_score_text, bodies=None):
         "origin": origin,
         "source_url": ev.get("source_url"),
         "body_ref": ev.get("body_ref"),
-        "topic": topic_of(title),
+        "topic": tags["topics"][0],
+        "topics": tags["topics"],
+        "tags": tags,
         "importance": imp,
         "importance_parts": parts,
         "cluster_id": ev.get("event_id"),

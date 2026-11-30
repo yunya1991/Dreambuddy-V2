@@ -5,7 +5,8 @@
 不能作为 `event_listing` 的检索源。本脚本产出全量 + 30 天的检索用摘要库。
 
 输入：semantic_events.jsonl 中 source=="events.jsonl" 且 event 非空的行
-逻辑：标题归一化去重（保留最早 + dup_count）→ 计算 importance → 输出 news_digest/v1
+逻辑：标题归一化去重（保留最早 + dup_count）→ 计算 importance → 多维标签/实体补打
+     → 输出 news_digest/v2（兼容 v1 字段并新增 tags/symbols/tag_dist/coverage_tags）
 输出：news_digest.json（覆盖写 + 临时文件原子 rename，可重复执行）
 
 用法：
@@ -28,6 +29,7 @@ _REPO = os.path.dirname(_SYS_DIR)
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
+from entity_linker import get_default as _get_entity_linker  # noqa: E402
 from gen_semantic_events import (  # noqa: E402
     _parse_ts,
     _row_event_type,
@@ -37,13 +39,14 @@ from gen_semantic_events import (  # noqa: E402
     normalize_title,
     topic_of,
 )
+from news_taxonomy import classify_event, regions_of, resolve_asset_classes  # noqa: E402
 
 SEMANTIC_PATH = os.environ.get("SEMANTIC_EVENTS_PATH") or os.path.join(
     _SYS_DIR, "semantic_events.jsonl"
 )
 DIGEST_PATH = os.environ.get("NEWS_DIGEST_PATH") or os.path.join(_SYS_DIR, "news_digest.json")
 
-SCHEMA = "news_digest/v1"
+SCHEMA = "news_digest/v2"
 DEFAULT_WINDOW_DAYS = 30
 MAX_WINDOW_DAYS = 30
 MAX_ITEMS = 8000
@@ -111,8 +114,12 @@ def build_news_digest(rows, now=None, window_days=DEFAULT_WINDOW_DAYS):
     items = []
     topic_dist = Counter()
     models = Counter()
+    tag_dist = {
+        k: Counter() for k in ("event_class", "event_type", "asset_class", "topics", "region")
+    }
     high_impact = 0
     unscored = 0
+    linker = _get_entity_linker()
     for members in groups.values():
         rep = min(members, key=lambda e: e["ts"])
         row = rep["row"]
@@ -136,13 +143,51 @@ def build_news_digest(rows, now=None, window_days=DEFAULT_WINDOW_DAYS):
         if score >= 70:
             high_impact += 1
         topic_dist[topic] += 1
+
+        # 多维标签：优先复用语义行已打好的 tags；旧行现场补打（零 token）
+        tags = row.get("tags")
+        entities = row.get("entities")
+        if not isinstance(tags, dict) or not tags.get("event_type"):
+            tags = classify_event(rep["title"], "", etype)
+            tags["region"] = regions_of(rep["title"])
+        if not isinstance(entities, list):
+            entities = linker.link(rep["title"])
+        if not tags.get("asset_class"):
+            tags["asset_class"] = resolve_asset_classes(tags, entities)
+
+        symbols = list(row.get("symbols") or [])
+        if not symbols and row.get("symbol") not in (None, "", "MACRO"):
+            symbols = [row["symbol"]]
+        if not symbols:
+            symbols = linker.symbols_of(entities)
+        scope = row.get("scope") or linker.scope_of(entities)
+
+        for key, value in (
+            ("event_class", tags.get("event_class")),
+            ("event_type", tags.get("event_type")),
+            ("region", (tags.get("region") or [None])[0]),
+        ):
+            if value:
+                tag_dist[key][value] += 1
+        for ac in tags.get("asset_class") or []:
+            tag_dist["asset_class"][ac] += 1
+        for tp in tags.get("topics") or []:
+            tag_dist["topics"][tp] += 1
+
         items.append(
             {
                 "id": _item_id(rep["title"], row.get("timestamp")),
                 "ts": row.get("timestamp"),
                 "title": rep["title"][:MAX_TITLE_LEN],
                 "topic": topic,
-                "event_type": etype,
+                "topics": tags.get("topics") or [topic],
+                "event_type": tags.get("event_type") or etype,
+                "event_class": tags.get("event_class"),
+                "legacy_type": tags.get("legacy_type") or etype,
+                "tags": tags,
+                "symbols": symbols,
+                "entities": entities,
+                "scope": scope,
                 "sentiment": block,
                 "importance": score,
                 "origin": row.get("origin"),
@@ -167,6 +212,8 @@ def build_news_digest(rows, now=None, window_days=DEFAULT_WINDOW_DAYS):
 
     payload = {
         "schema": SCHEMA,
+        "tags_version": "news_tags/v1",
+        "universe_version": linker.version,
         "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "window_days": window_days,
         "max_window_days": MAX_WINDOW_DAYS,
@@ -174,6 +221,7 @@ def build_news_digest(rows, now=None, window_days=DEFAULT_WINDOW_DAYS):
         "degraded": unscored > 0,
         "coverage": {},
         "topic_dist": dict(topic_dist.most_common()),
+        "tag_dist": {k: dict(v.most_common()) for k, v in tag_dist.items()},
         "stats": {
             "total": total_in_window,
             "dedup_saved": dedup_saved,
@@ -185,7 +233,42 @@ def build_news_digest(rows, now=None, window_days=DEFAULT_WINDOW_DAYS):
         "items": items,
     }
     payload["coverage"] = _coverage(items, now, window_days)
-    return _enforce_size(payload)
+    payload = _enforce_size(payload)
+    # 截断后重算分布，保证 tag_dist 与 items 一致
+    payload["tag_dist"] = _tag_dist(payload["items"])
+    payload["coverage_tags"] = _coverage_tags(payload["items"])
+    return payload
+
+
+def _tag_dist(items):
+    dist = {k: Counter() for k in ("event_class", "event_type", "asset_class", "topics", "region")}
+    for it in items:
+        tags = it.get("tags") or {}
+        if tags.get("event_class"):
+            dist["event_class"][tags["event_class"]] += 1
+        if tags.get("event_type"):
+            dist["event_type"][tags["event_type"]] += 1
+        for ac in tags.get("asset_class") or []:
+            dist["asset_class"][ac] += 1
+        for tp in tags.get("topics") or []:
+            dist["topics"][tp] += 1
+        region = (tags.get("region") or [None])[0]
+        if region:
+            dist["region"][region] += 1
+    return {k: dict(v.most_common()) for k, v in dist.items()}
+
+
+def _coverage_tags(items):
+    """标签质量指标（SPEC §5 验收口径）：实体覆盖 / other 占比 / 多标的率。"""
+    total = len(items) or 1
+    with_entities = sum(1 for it in items if it.get("symbols"))
+    other = sum(1 for it in items if it.get("event_class") == "other")
+    multi = sum(1 for it in items if len(it.get("symbols") or []) >= 2)
+    return {
+        "entities_coverage": round(with_entities / total, 4),
+        "other_ratio": round(other / total, 4),
+        "multi_entity_ratio": round(multi / total, 4),
+    }
 
 
 def _coverage(items, now, window_days):
@@ -239,7 +322,8 @@ def main():
         f"[OK] news_digest {payload['schema']} 窗口 {payload['window_days']}d "
         f"条目 {payload['stats']['items']} / 扫描 {payload['stats']['total']} "
         f"去重省 {payload['stats']['dedup_saved']} 高影响 {payload['stats']['high_impact']} "
-        f"实体 {size} B → {out}"
+        f"实体覆盖 {payload['coverage_tags']['entities_coverage']:.0%} "
+        f"other {payload['coverage_tags']['other_ratio']:.0%} 实体 {size} B → {out}"
     )
 
 

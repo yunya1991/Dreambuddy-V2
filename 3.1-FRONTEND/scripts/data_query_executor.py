@@ -1905,11 +1905,15 @@ def _news_normalize(payload, source):
         if not isinstance(it, dict):
             continue
         senti = it.get("sentiment") if isinstance(it.get("sentiment"), dict) else {}
+        tags = it.get("tags") if isinstance(it.get("tags"), dict) else {}
         out.append(
             {
                 "ts": it.get("published_at") if source == "hot_news" else it.get("ts"),
                 "title": str(it.get("title") or it.get("title_short") or ""),
                 "topic": it.get("topic") or "other",
+                "event_type": it.get("event_type"),
+                "event_class": it.get("event_class") or tags.get("event_class"),
+                "symbols": it.get("symbols") or [],
                 "sentiment": senti.get("label"),
                 "importance": it.get("importance"),
                 "origin": it.get("origin"),
