@@ -2,7 +2,7 @@
 
 职责：
     * 懒加载 ``models*/event_model_v1.txt`` + manifest + vocab + 等渗校准器；
-    * 把 NewsTrack 的目标桶转成与训练同口径的 20 维特征并给出 up 概率；
+    * 把 NewsTrack 的目标桶转成与训练同口径的 33 维特征并给出 up 概率；
     * 结果只写审计（``components.m1``）：**不修改** VetoState 的方向/强度；
     * 模型缺失 / 依赖异常 / 特征缺失一律 FAIL-OPEN（``available=False``）。
 
@@ -28,6 +28,8 @@ from typing import Any, Callable, Mapping
 
 from .abc_sample_builder import trailing_features
 from .m1_model import FEATURE_NAMES, load_m1, predict_matrix
+from .micro_features import MICRO_FEATURE_NAMES
+from .micro_features import NEUTRAL_VALUES as MICRO_NEUTRAL_VALUES
 
 __all__ = [
     "HORIZON_MODEL_DIRS",
@@ -40,7 +42,7 @@ BASE_DIR = Path(__file__).resolve().parents[1]
 HORIZON_MODEL_DIRS: dict[str, str] = {"24h": "models", "4h": "models_4h"}
 PRICE_CACHE_TTL_S = 900.0
 
-SNAPSHOT_SCHEMA = "m1_features.1"
+SNAPSHOT_SCHEMA = "m1_features.2"
 # 快照由 systemd timer 每 15min 刷新；30min TTL 容忍一次漏跑，过期即回退价格现算。
 SNAPSHOT_TTL_S = 1800.0
 SNAPSHOT_MAX_SKEW_S = 300.0
@@ -256,6 +258,9 @@ class M1ShadowModel:
             strength = _strength(target)
 
             row = dict.fromkeys(FEATURE_NAMES, 0.0)
+            # 微观特征缺失时用语义中性值（与训练侧缺省口径一致），避免 0 值偏置。
+            for name in MICRO_FEATURE_NAMES:
+                row[name] = float(MICRO_NEUTRAL_VALUES.get(name, 0.0))
             provided: set[str] = set()
             if direction == "long":
                 row["matrix_score"] = round(0.5 * strength, 6)

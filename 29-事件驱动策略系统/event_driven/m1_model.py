@@ -21,9 +21,11 @@ import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Sequence
 
 from .evidence_features import EVIDENCE_FEATURE_NAMES
+from .micro_features import MICRO_FEATURE_NAMES
+from .micro_features import NEUTRAL_VALUES as MICRO_NEUTRAL_VALUES
 
 __all__ = [
     "CALIBRATOR_FILE",
@@ -52,19 +54,23 @@ MIN_EVENTS = 500
 EMBARGO_DAYS = 5
 SHADOW_BRIER_GAIN = 0.05
 FEATURE_NAMES: tuple[str, ...] = (
-    "matrix_score",
-    "stat_score",
-    "stat_usable",
-    "zscore",
-    "event_type_code",
-    "asset_class_code",
-    "sub_type_code",
-    "vol20",
-    "mom20",
-    "ma_dist",
-    "dd60",
-    "xs_dispersion",
-) + EVIDENCE_FEATURE_NAMES
+    (
+        "matrix_score",
+        "stat_score",
+        "stat_usable",
+        "zscore",
+        "event_type_code",
+        "asset_class_code",
+        "sub_type_code",
+        "vol20",
+        "mom20",
+        "ma_dist",
+        "dd60",
+        "xs_dispersion",
+    )
+    + EVIDENCE_FEATURE_NAMES
+    + MICRO_FEATURE_NAMES
+)
 HIT_RATE_MIN = 0.55
 CATEGORICAL_FEATURES: tuple[str, ...] = (
     "event_type_code",
@@ -139,6 +145,8 @@ def build_feature_rows(
         price = row.get("features") if isinstance(row.get("features"), Mapping) else {}
         raw_evidence = row.get("evidence_features")
         evidence = raw_evidence if isinstance(raw_evidence, Mapping) else {}
+        raw_micro = row.get("micro_features")
+        micro = raw_micro if isinstance(raw_micro, Mapping) else {}
         features.append(
             {
                 "matrix_score": _to_float(row.get("matrix_score")),
@@ -160,6 +168,10 @@ def build_feature_rows(
                 "dd60": _to_float(price.get("dd60")),
                 "xs_dispersion": _to_float(price.get("xs_dispersion")),
                 **{name: _to_float(evidence.get(name)) for name in EVIDENCE_FEATURE_NAMES},
+                **{
+                    name: _to_float(micro.get(name, MICRO_NEUTRAL_VALUES.get(name, 0.0)))
+                    for name in MICRO_FEATURE_NAMES
+                },
             }
         )
     return features
@@ -256,6 +268,69 @@ def _brier(probabilities: Iterable[float], labels: Iterable[int]) -> float:
     if not pairs:
         return 0.0
     return float(sum((probability - label) ** 2 for probability, label in pairs) / len(pairs))
+
+
+def _balanced_weights(labels: Iterable[int]) -> tuple[list[float], dict[str, float]]:
+    """按类别频率做样本权重平衡（近似 ``class_weight='balanced'``）。
+
+    修正「恒涨偏置」：上涨样本占 55% 时，若不加权，模型倾向恒输出 up 也能拿到
+    55% 命中率；加权后两类对损失贡献相等，方向 edge 才可被识别。
+    """
+    values = [1 if int(label) else 0 for label in labels]
+    if not values:
+        return [], {"down": 1.0, "up": 1.0}
+    total = float(len(values))
+    up = float(sum(values))
+    down = total - up
+    weight_up = total / (2.0 * up) if up > 0 else 1.0
+    weight_down = total / (2.0 * down) if down > 0 else 1.0
+    weights = [weight_up if label == 1 else weight_down for label in values]
+    return weights, {"down": round(weight_down, 6), "up": round(weight_up, 6)}
+
+
+def _balanced_accuracy(
+    probabilities: Sequence[float], labels: Sequence[int], threshold: float
+) -> float:
+    tp = tn = fp = fn = 0
+    for probability, label in zip(probabilities, labels, strict=False):
+        predicted_up = probability >= threshold
+        if predicted_up and label == 1:
+            tp += 1
+        elif predicted_up and label == 0:
+            fp += 1
+        elif not predicted_up and label == 1:
+            fn += 1
+        else:
+            tn += 1
+    tpr = tp / (tp + fn) if (tp + fn) else 0.0
+    tnr = tn / (tn + fp) if (tn + fp) else 0.0
+    return 0.5 * (tpr + tnr)
+
+
+def _best_threshold(
+    probabilities: Sequence[float],
+    labels: Sequence[int],
+    *,
+    lo: float = 0.20,
+    hi: float = 0.80,
+    step: float = 0.01,
+) -> float:
+    """在验证集上按平衡准确率选阈值；并列取更接近 0.5 者（稳健）。"""
+    pairs = list(zip(probabilities, labels, strict=False))
+    if not pairs:
+        return 0.5
+    best = 0.5
+    best_score = -1.0
+    steps = int(round((hi - lo) / step))
+    for index in range(steps + 1):
+        threshold = lo + index * step
+        score = _balanced_accuracy(probabilities, labels, threshold)
+        if score > best_score + 1e-12 or (
+            abs(score - best_score) <= 1e-12 and abs(threshold - 0.5) < abs(best - 0.5)
+        ):
+            best_score = score
+            best = threshold
+    return round(best, 4)
 
 
 def _hash(payload: Mapping[str, Any]) -> str:
@@ -371,15 +446,27 @@ def load_m1(model_dir: str | Path | None = None) -> dict | None:
     }
 
 
+def _model_feature_names(result: Mapping[str, Any]) -> list[str]:
+    """按 manifest 声明的列顺序取特征，保证新旧模型与当前特征表对齐。"""
+    manifest = result.get("manifest") or {}
+    names = manifest.get("feature_names")
+    if isinstance(names, (list, tuple)) and names:
+        declared = [str(name) for name in names]
+        if all(name in FEATURE_NAMES for name in declared):
+            return declared
+    return list(FEATURE_NAMES)
+
+
 def predict_matrix(result: Mapping[str, Any], rows: Iterable[Mapping[str, float]]) -> list[float]:
-    """对已构造的 20 维特征行推理（有校准器则校准，否则用 raw）。"""
+    """对已构造的特征行推理（有校准器则校准，否则用 raw）。"""
     features = list(rows or ())
     booster = result.get("booster")
     if booster is None:
         return [0.5 for _ in features]
     if not features:
         return []
-    matrix = [[_to_float(row.get(name)) for name in FEATURE_NAMES] for row in features]
+    columns = _model_feature_names(result)
+    matrix = [[_to_float(row.get(name)) for name in columns] for row in features]
     raw = [float(value) for value in booster.predict(matrix)]
     calibrator = result.get("calibrator")
     if calibrator is None:
@@ -400,6 +487,7 @@ def _gate_manifest(*, reason: str, n_events: int, n_samples: int, trained: bool 
             "min_events": MIN_EVENTS,
             "embargo_days": EMBARGO_DAYS,
             "shadow_brier_gain": SHADOW_BRIER_GAIN,
+            "decision_threshold": 0.5,
             "shadow_allowed": False,
             "live_allowed": False,
         },
@@ -463,6 +551,7 @@ def train_m1(
     y_test = np.asarray(_labels(split["test"], label_horizon), dtype=int)
 
     categorical_index = [FEATURE_NAMES.index(name) for name in CATEGORICAL_FEATURES]
+    weights_train, class_weight = _balanced_weights(y_train)
     params = {
         "objective": "binary",
         "learning_rate": 0.1,
@@ -475,7 +564,12 @@ def train_m1(
     }
     booster = lgb.train(
         params,
-        lgb.Dataset(x_train, label=y_train, categorical_feature=categorical_index),
+        lgb.Dataset(
+            x_train,
+            label=y_train,
+            weight=np.asarray(weights_train, dtype=float),
+            categorical_feature=categorical_index,
+        ),
         num_boost_round=30,
     )
 
@@ -483,7 +577,10 @@ def train_m1(
     raw_test = list(booster.predict(x_test))
     calibrator = IsotonicRegression(out_of_bounds="clip")
     calibrator.fit(raw_valid, y_valid)
+    calibrated_valid = [float(max(0.0, min(1.0, value))) for value in calibrator.predict(raw_valid)]
     calibrated = [float(max(0.0, min(1.0, value))) for value in calibrator.predict(raw_test)]
+    # 阈值在验证集上按平衡准确率选取，避免「恒涨」在 0.5 阈值下虚高命中率。
+    decision_threshold = _best_threshold(calibrated_valid, y_valid)
 
     m0 = [(_to_float(row.get("matrix_score")) + 1.0) / 2.0 for row in split["test"]]
     brier_m0 = _brier(m0, y_test)
@@ -500,10 +597,11 @@ def train_m1(
         sum(
             1
             for probability, label in zip(calibrated, y_test, strict=False)
-            if (probability >= 0.5) == (label == 1)
+            if (probability >= decision_threshold) == (label == 1)
         )
         / len(y_test)
     )
+    balanced_acc_test = _balanced_accuracy(calibrated, y_test, decision_threshold)
     shadow_allowed = bool(
         improvement >= SHADOW_BRIER_GAIN and brier_cal < brier_base and hit_rate > HIT_RATE_MIN
     )
@@ -534,13 +632,24 @@ def train_m1(
             "improvement": round(improvement, 6),
             "edge_vs_base": round(edge_vs_base, 6),
             "hit_rate": round(hit_rate, 6),
+            "balanced_accuracy": round(balanced_acc_test, 6),
+            "decision_threshold": decision_threshold,
         },
+        "label_balance": {
+            "train_up_rate": round(sum(int(label) for label in y_train) / len(y_train), 6),
+            "valid_up_rate": round(sum(int(label) for label in y_valid) / len(y_valid), 6),
+            "test_up_rate": round(base_rate, 6),
+        },
+        "class_weight": class_weight,
+        "decision_threshold": decision_threshold,
+        "threshold_policy": "balanced_accuracy_on_valid",
         "gate": {
             "min_events": int(min_events),
             "embargo_days": int(embargo_days),
             "shadow_brier_gain": SHADOW_BRIER_GAIN,
             "hit_rate_min": HIT_RATE_MIN,
             "require_base_rate_edge": True,
+            "decision_threshold": decision_threshold,
             "shadow_allowed": shadow_allowed,
             "live_allowed": False,  # shadow 30 天后人工审核才可打开
         },

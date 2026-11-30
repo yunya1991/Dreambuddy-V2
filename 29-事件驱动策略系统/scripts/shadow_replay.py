@@ -184,6 +184,150 @@ def load_price_series() -> tuple[dict[str, list], list[str]]:
     return series, missing
 
 
+# 19 DAL 中可作 OHLCV 兜底的指标名（与 BUCKET_DB_SOURCES 的 close 指标并用）。
+_DB_OHLC_METRICS = ("open_1d", "high_1d", "low_1d", "close_1d", "volume_1d")
+_DB_VOLUME_METRICS = ("volume", "volume_usd")
+
+
+def _float_or_none(value) -> float | None:
+    try:
+        if value is None or value == "":
+            return None
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _load_kline_ohlcv(
+    symbol: str,
+) -> list[tuple[datetime, float, float, float, float, float | None]]:
+    """klines → 日线 OHLCV。
+
+    优先 ``_1D.csv``；只有 ``_1H.csv`` 时按 UTC 日聚合（open 首、high 最大、
+    low 最小、close 末、volume 求和），保证微观特征与日线趋势同粒度。
+    """
+    daily = KLINE_DIR / f"{symbol}_1D.csv"
+    if daily.exists():
+        bars: list[tuple[datetime, float, float, float, float, float | None]] = []
+        with daily.open(encoding="utf-8") as handle:
+            for row in csv.DictReader(handle):
+                moment = _parse_dt(row.get("timestamp"))
+                close = _float_or_none(row.get("close"))
+                if moment is None or close is None or close <= 0:
+                    continue
+                open_ = _float_or_none(row.get("open")) or close
+                high = _float_or_none(row.get("high")) or close
+                low = _float_or_none(row.get("low")) or close
+                bars.append((moment, open_, high, low, close, _float_or_none(row.get("volume"))))
+        if bars:
+            bars.sort(key=lambda bar: bar[0])
+            return bars
+        return []
+
+    hourly = KLINE_DIR / f"{symbol}_1H.csv"
+    if not hourly.exists():
+        return []
+    by_day: dict[object, list] = {}
+    order: list[object] = []
+    with hourly.open(encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            moment = _parse_dt(row.get("timestamp"))
+            close = _float_or_none(row.get("close"))
+            if moment is None or close is None or close <= 0:
+                continue
+            day = moment.date()
+            open_ = _float_or_none(row.get("open")) or close
+            high = _float_or_none(row.get("high")) or close
+            low = _float_or_none(row.get("low")) or close
+            volume = _float_or_none(row.get("volume"))
+            if day not in by_day:
+                order.append(day)
+                by_day[day] = [moment, open_, high, low, close, volume]
+            else:
+                item = by_day[day]
+                item[0] = moment
+                item[2] = max(item[2], high)
+                item[3] = min(item[3], low)
+                item[4] = close
+                if volume is not None:
+                    item[5] = volume if item[5] is None else item[5] + volume
+    return [tuple(by_day[day]) for day in order]  # type: ignore[misc]
+
+
+def _load_db_ohlcv(
+    sub_category: str,
+    close_metric: str,
+    volume_metric: str | None = None,
+) -> list[tuple[datetime, float, float, float, float, float | None]]:
+    """19 DAL mm_metrics → 日线 OHLCV（缺 high/low → 用 close 兜底）。"""
+    if not DB_PATH.exists():
+        return []
+    metric_names = {close_metric, *_DB_OHLC_METRICS, *_DB_VOLUME_METRICS}
+    if volume_metric:
+        metric_names.add(volume_metric)
+    placeholders = ",".join("?" for _ in metric_names)
+    try:
+        with sqlite3.connect(DB_PATH) as conn:
+            rows = conn.execute(
+                f"select timestamp, metric_name, metric_value from mm_metrics "
+                f"where sub_category=? and metric_name in ({placeholders}) "
+                f"and metric_value is not null order by timestamp",
+                (sub_category, *sorted(metric_names)),
+            ).fetchall()
+    except sqlite3.Error:
+        return []
+    grouped: dict[object, dict[str, float]] = {}
+    for stamp, name, value in rows:
+        moment = _parse_dt(stamp)
+        number = _float_or_none(value)
+        if moment is None or number is None:
+            continue
+        grouped.setdefault(moment, {})[str(name)] = number
+
+    bars: list[tuple[datetime, float, float, float, float, float | None]] = []
+    for moment in sorted(grouped):
+        values = grouped[moment]
+        close = values.get(close_metric)
+        if close is None or close <= 0:
+            continue
+        open_ = values.get("open_1d", close)
+        high = values.get("high_1d", close)
+        low = values.get("low_1d", close)
+        volume = values.get("volume_1d")
+        if volume is None and volume_metric:
+            volume = values.get(volume_metric)
+        if volume is None:
+            for key in _DB_VOLUME_METRICS:
+                if key in values:
+                    volume = values[key]
+                    break
+        bars.append((moment, open_, high, low, close, volume))
+    return bars
+
+
+def load_ohlcv_series() -> tuple[dict[str, list], list[str]]:
+    """返回 ({bucket: 日线 OHLCV bar 列表}, [缺价桶])，与 ``load_price_series`` 同源策略。
+
+    bar = ``(ts, open, high, low, close, volume)``，volume 允许 None（仅收盘价兜底）。
+    """
+    series: dict[str, list] = {}
+    missing: list[str] = []
+    for bucket, leader in BUCKET_LEADER.items():
+        if bucket in NO_PRICE_BUCKETS:
+            missing.append(bucket)
+            continue
+        candidates = [_load_kline_ohlcv(leader)]
+        if bucket in BUCKET_DB_SOURCES:
+            sub, metric = BUCKET_DB_SOURCES[bucket]
+            candidates.append(_load_db_ohlcv(sub, metric))
+        candidates = [candidate for candidate in candidates if candidate]
+        if not candidates:
+            missing.append(bucket)
+            continue
+        series[bucket] = max(candidates, key=lambda candidate: candidate[-1][0])
+    return series, missing
+
+
 def load_real_decisions(
     days_by_day: dict[str, object], *, path: Path = DECISIONS_PATH
 ) -> dict | None:

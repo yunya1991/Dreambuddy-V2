@@ -165,6 +165,7 @@ def _group_metrics(
     probs: Sequence[float],
     labels: Sequence[int],
     key: str,
+    threshold: float = 0.5,
 ) -> dict[str, dict[str, Any]]:
     buckets: dict[str, dict[str, list]] = {}
     for row, p, label in zip(rows, probs, labels, strict=False):
@@ -175,7 +176,7 @@ def _group_metrics(
     return {
         name: {
             "n": len(item["p"]),
-            "accuracy": round(_accuracy(item["p"], item["y"]), 4),
+            "accuracy": round(_accuracy(item["p"], item["y"], threshold), 4),
             "brier": round(_brier(item["p"], item["y"]), 6),
             "up_rate": round(_mean([float(y) for y in item["y"]]), 4),
         }
@@ -212,8 +213,8 @@ def evaluate_subset(
         "edge_vs_base": round((brier_base - brier) / brier_base, 4) if brier_base else None,
         "confusion": _confusion(probs, labels, threshold),
         "reliability": _reliability(probs, labels),
-        "per_bucket": _group_metrics(rows, probs, labels, "asset_class"),
-        "per_event_type": _group_metrics(rows, probs, labels, "event_type"),
+        "per_bucket": _group_metrics(rows, probs, labels, "asset_class", threshold),
+        "per_event_type": _group_metrics(rows, probs, labels, "event_type", threshold),
     }
 
 
@@ -277,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--horizon", default="24h", choices=["24h", "4h"])
     parser.add_argument("--samples", default=str(DEFAULT_SAMPLES))
     parser.add_argument("--model-dir", default=None)
-    parser.add_argument("--threshold", type=float, default=0.5)
+    parser.add_argument("--threshold", type=float, default=None, help="判定阈值（缺省取 manifest）")
     parser.add_argument("--out", default=None, help="可选：完整报告 JSON 输出路径")
     args = parser.parse_args(argv)
 
@@ -291,8 +292,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[ERROR] 模型不可加载：{model_dir}", file=sys.stderr)
         return 2
 
+    if args.threshold is not None:
+        threshold = args.threshold
+    else:
+        manifest = result.get("manifest") or {}
+        metrics = manifest.get("metrics") or {}
+        gate = manifest.get("gate") or {}
+        threshold = float(
+            metrics.get("decision_threshold") or gate.get("decision_threshold") or 0.5
+        )
+
     samples = load_samples(samples_path)
-    report = evaluate(samples, result, horizon=args.horizon, threshold=args.threshold)
+    report = evaluate(samples, result, horizon=args.horizon, threshold=threshold)
     report["samples"] = str(samples_path)
     report["model_dir"] = str(model_dir)
 

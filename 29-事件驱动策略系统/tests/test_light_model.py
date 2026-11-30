@@ -255,9 +255,12 @@ def test_snapshot_preferred_and_raises_coverage(tmp_path, monkeypatch):
     item = payload["probabilities"]["crypto_l1l2"]
     assert "ev_zscore" not in item["missing"]
     assert "vol20" not in item["missing"]
-    # 快照覆盖 18 维 + matrix_score（单桶无 xs_dispersion）→ 19/20
-    assert item["coverage"] == 0.95
-    assert payload["coverage"] == 0.95
+    # 快照覆盖除 xs_dispersion 外的全部特征 + matrix_score（单桶无 xs_dispersion）
+    from event_driven.m1_model import FEATURE_NAMES
+
+    expected = round((len(FEATURE_NAMES) - 1) / len(FEATURE_NAMES), 4)
+    assert item["coverage"] == expected
+    assert payload["coverage"] == expected
 
 
 def test_stale_snapshot_falls_back_to_price(tmp_path, monkeypatch):

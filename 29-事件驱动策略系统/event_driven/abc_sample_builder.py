@@ -299,6 +299,7 @@ def build_samples(
     horizons: Sequence[float] | None = None,
     zscore_window: int = ZSCORE_WINDOW,
     evidence_provider: Callable[..., Mapping[str, Mapping[str, float]]] | None = None,
+    micro_provider: Any = None,
 ) -> dict[str, Any]:
     """事件 + 价格 → 回放样本行与 coverage。
 
@@ -313,6 +314,10 @@ def build_samples(
     ``(event_type, sub_type, t0, targets, prior_event_dates) -> {bucket: {特征: 值}}``，
     由 ``evidence_features.EvidenceFeatureBuilder.provider`` 提供；失败 FAIL-OPEN
     （该事件特征留空，样本照常产出）。
+
+    ``micro_provider``（可选，默认关闭）：对象需提供
+    ``features(bucket, t0, prior_event_moments=[...]) -> {特征: 值}``，由
+    ``micro_features.MicroFeatureBuilder`` 提供；失败 FAIL-OPEN（该行 micro_features 为空）。
     """
     requested = tuple(dict.fromkeys(float(h) for h in (horizons or (4.0, forward_h))))
     if float(forward_h) not in requested:
@@ -342,6 +347,8 @@ def build_samples(
     dates_by_type: dict[str, list[str]] = {}
     evidence_events_ok = 0
     evidence_failed_events = 0
+    micro_rows_ok = 0
+    micro_rows_failed = 0
 
     for t0, event in parsed:
         event_type = canonical_event_type(
@@ -375,6 +382,12 @@ def build_samples(
                 evidence_map = {}
                 evidence_failed_events += 1
         dates_by_type.setdefault(event_type, []).append(t0.date().isoformat())
+        prior_moments: list[datetime] = []
+        for day in prior_event_dates:
+            try:
+                prior_moments.append(datetime.fromisoformat(str(day)).replace(tzinfo=timezone.utc))
+            except ValueError:
+                continue
 
         event_rows: list[dict[str, Any]] = []
         for bucket in sorted(targets):
@@ -430,6 +443,15 @@ def build_samples(
                 "title": title[:80],
                 "features": price_features,
             }
+            if micro_provider is not None:
+                try:
+                    row["micro_features"] = dict(
+                        micro_provider.features(bucket, t0, prior_event_moments=prior_moments) or {}
+                    )
+                    micro_rows_ok += 1
+                except Exception:  # noqa: BLE001 — 微观特征不可用不得阻塞样本产出
+                    row["micro_features"] = {}
+                    micro_rows_failed += 1
             if evidence_provider is not None:
                 row["evidence_features"] = dict(evidence_map.get(bucket) or {})
             samples.append(row)
@@ -464,6 +486,9 @@ def build_samples(
         "evidence_enabled": evidence_provider is not None,
         "evidence_events_ok": evidence_events_ok,
         "evidence_failed_events": evidence_failed_events,
+        "micro_enabled": micro_provider is not None,
+        "micro_rows_ok": micro_rows_ok,
+        "micro_rows_failed": micro_rows_failed,
         "note": "历史无 LLM 输出 → llm=None，C 退化为 B；回放应给出 llm_live_allowed=False。",
     }
     return {"samples": samples, "coverage": coverage}

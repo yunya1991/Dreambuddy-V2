@@ -67,6 +67,16 @@ def _load_price_series() -> tuple[dict, list[str]]:
     return load_price_series()
 
 
+def _load_ohlcv_series() -> tuple[dict, list[str]]:
+    """复用影子回放的日线 OHLCV 加载（微观特征用；只读）。"""
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from shadow_replay import load_ohlcv_series  # noqa: E402
+
+    return load_ohlcv_series()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="P1-7 宏观事件 A/B/C 回放样本回填")
     parser.add_argument("--archive", default=str(ARCHIVE_PATH), help="新闻历史归档 gz")
@@ -83,6 +93,11 @@ def main(argv: list[str] | None = None) -> int:
         "--with-evidence",
         action="store_true",
         help="接入 54 证据包（7 项能力）生成 evidence_features（默认关闭，较慢）",
+    )
+    parser.add_argument(
+        "--with-micro",
+        action="store_true",
+        help="接入微观特征（量能/日线趋势/资金费率/多空比/OI/regime/时间衰减）",
     )
     args = parser.parse_args(argv)
     horizons = tuple(float(part) for part in args.horizons.split(",") if part.strip())
@@ -111,6 +126,16 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     series_by_bucket, missing = _load_price_series()
+    micro_provider = None
+    if args.with_micro:
+        from event_driven.micro_features import (  # noqa: PLC0415
+            MicroFeatureBuilder,
+            load_aux_series,
+        )
+
+        ohlcv_by_bucket, _ = _load_ohlcv_series()
+        micro_provider = MicroFeatureBuilder(ohlcv_by_bucket, aux=load_aux_series())
+
     evidence_provider = None
     if args.with_evidence:
         from event_driven.evidence_features import EvidenceFeatureBuilder  # noqa: PLC0415
@@ -132,6 +157,7 @@ def main(argv: list[str] | None = None) -> int:
         forward_h=args.forward_h,
         horizons=horizons,
         evidence_provider=evidence_provider,
+        micro_provider=micro_provider,
     )
     samples = result["samples"]
     coverage = {
@@ -180,6 +206,11 @@ def main(argv: list[str] | None = None) -> int:
         f"evidence: enabled={coverage.get('evidence_enabled')} "
         f"ok={coverage.get('evidence_events_ok')} "
         f"failed={coverage.get('evidence_failed_events')}"
+    )
+    print(
+        f"micro: enabled={coverage.get('micro_enabled')} "
+        f"ok={coverage.get('micro_rows_ok')} "
+        f"failed={coverage.get('micro_rows_failed')}"
     )
     print(f"missing price buckets: {coverage['missing_price_buckets']}")
     print(f"written: {out}")

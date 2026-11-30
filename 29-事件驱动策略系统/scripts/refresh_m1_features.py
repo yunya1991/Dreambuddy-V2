@@ -2,7 +2,7 @@
 """refresh_m1_features — 低频预热 M1 在线特征快照（SPEC-29 §5.7 / §10 P2-2）。
 
 背景：gate 每 60s 跑一次，若在 tick 内现算 54 证据包会拖慢门禁。本脚本作为
-systemd timer（15~30min）低频任务，把「当前时点」的 20 维特征中 18 个可预热
+systemd timer（15~30min）低频任务，把「当前时点」的 33 维特征中 31 个可预热
 维度算好并原子写 ``runtime/m1_features.json``；gate 侧 ``light_model`` 只读快照，
 缺失/过期再回退价格现算。
 
@@ -50,6 +50,7 @@ from event_driven.event_asset_matrix import (  # noqa: E402
 )
 from event_driven.evidence_features import EVIDENCE_FEATURE_NAMES  # noqa: E402
 from event_driven.m1_model import FEATURE_NAMES  # noqa: E402
+from event_driven.micro_features import MICRO_FEATURE_NAMES  # noqa: E402
 from event_driven.stat_baseline import compute_stat_score  # noqa: E402
 
 __all__ = [
@@ -63,7 +64,7 @@ __all__ = [
     "write_snapshot",
 ]
 
-SNAPSHOT_SCHEMA = "m1_features.1"
+SNAPSHOT_SCHEMA = "m1_features.2"
 HORIZON_HOURS: dict[str, float] = {"24h": 24.0, "4h": 4.0}
 
 DIGEST_PATH = PROJECT_ROOT / "39-金融语义蒸馏系统" / "news_digest.json"
@@ -207,6 +208,7 @@ def _bucket_features(
     prior_moments: Sequence[datetime],
     vocab: Mapping[str, Mapping[str, int]],
     evidence_provider: EvidenceProvider,
+    micro_provider: Any = None,
 ) -> dict[str, Any]:
     """单桶 18 维快照特征 + provided/missing + 诊断。"""
     price = trailing_features(series, moment) or {}
@@ -278,6 +280,25 @@ def _bucket_features(
         if name == "ev_usable_n" or float(value) != 0.0:
             provided.add(name)
 
+    if micro_provider is not None:
+        try:
+            micro_values, micro_provided = micro_provider.features_with_provenance(
+                bucket, moment, prior_event_moments=prior_moments
+            )
+        except Exception:  # noqa: BLE001 — 微观特征不可用不得阻塞快照
+            micro_values, micro_provided = {}, set()
+        for name in MICRO_FEATURE_NAMES:
+            value = micro_values.get(name)
+            if value is None:
+                features[name] = 0.0
+                continue
+            features[name] = float(value)
+            if name in micro_provided or name == "mv_available_n":
+                provided.add(name)
+    else:
+        for name in MICRO_FEATURE_NAMES:
+            features[name] = 0.0
+
     usable_n = float(ev_features.get("ev_usable_n") or 0.0)
     return {
         "features": {name: round(float(value), 8) for name, value in features.items()},
@@ -305,6 +326,7 @@ def build_snapshot(
     now: datetime | None = None,
     vocab: Mapping[str, Mapping[str, int]] | None = None,
     evidence_provider: EvidenceProvider | None = None,
+    micro_provider: Any = None,
     price_missing: Iterable[str] = (),
     model_dir: Path | None = None,
 ) -> dict:
@@ -340,6 +362,7 @@ def build_snapshot(
             prior_moments=prior_moments,
             vocab=maps,
             evidence_provider=provider,
+            micro_provider=micro_provider,
         )
 
     total = len(SNAPSHOT_FEATURES) * len(buckets)
@@ -386,6 +409,15 @@ def _load_price_series() -> tuple[dict[str, list], list[str]]:
     return load_price_series()
 
 
+def _load_ohlcv_series() -> tuple[dict[str, list], list[str]]:
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from shadow_replay import load_ohlcv_series  # noqa: PLC0415
+
+    return load_ohlcv_series()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="29 M1 在线特征快照预热")
     parser.add_argument("--horizon", default="24h", choices=["24h", "4h"], help="标签周期")
@@ -398,6 +430,11 @@ def main(argv: list[str] | None = None) -> int:
         "--no-evidence",
         action="store_true",
         help="跳过 54 证据包（快速模式，ev_* 记 0 并计入 missing）",
+    )
+    parser.add_argument(
+        "--no-micro",
+        action="store_true",
+        help="跳过微观特征（快速模式，mv_* 记 0 并计入 missing）",
     )
     args = parser.parse_args(argv)
 
@@ -422,6 +459,20 @@ def main(argv: list[str] | None = None) -> int:
     events = load_events(Path(args.digest), Path(args.archive))
     vocab = load_vocab(model_dir)
 
+    micro_provider = None
+    if not args.no_micro:
+        from event_driven.micro_features import (  # noqa: PLC0415
+            MicroFeatureBuilder,
+            load_aux_series,
+        )
+
+        try:
+            ohlcv_by_bucket, _ = _load_ohlcv_series()
+        except Exception as exc:  # noqa: BLE001 — 取不到 OHLCV 仍写中性特征
+            print(f"[WARN] OHLCV 加载失败：{exc}", file=sys.stderr)
+            ohlcv_by_bucket = {}
+        micro_provider = MicroFeatureBuilder(ohlcv_by_bucket, aux=load_aux_series())
+
     snapshot = build_snapshot(
         series_by_bucket,
         events,
@@ -429,6 +480,7 @@ def main(argv: list[str] | None = None) -> int:
         now=moment,
         vocab=vocab,
         evidence_provider=None if not args.no_evidence else (lambda *a, **k: {}),
+        micro_provider=micro_provider,
         price_missing=price_missing,
         model_dir=model_dir,
     )
