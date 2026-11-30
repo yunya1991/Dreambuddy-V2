@@ -193,3 +193,162 @@ def test_shadow_model_missing_artifacts_fail_open(tmp_path):
     payload = model.predict({"crypto_l1l2": _target()})
     assert payload["available"] is False
     assert payload["reason"] == "model_unavailable"
+
+
+# ================================================================
+# C. 特征快照：优先读快照、过期回退、预热脚本产出
+# ================================================================
+
+
+def _fake_model_result() -> dict:
+    return {
+        "manifest": {"gate": {}},
+        "vocab": {"asset_class": {"crypto_l1l2": 1}},
+        "calibrator": object(),
+        "booster": object(),
+    }
+
+
+def _full_snapshot_features() -> dict:
+    from event_driven.light_model import DYNAMIC_FEATURES
+    from event_driven.m1_model import FEATURE_NAMES
+
+    return {name: 0.11 for name in FEATURE_NAMES if name not in DYNAMIC_FEATURES}
+
+
+def _write_snapshot(path: Path, *, as_of: datetime, horizon: str = "24h") -> None:
+    import json
+
+    from event_driven.light_model import SNAPSHOT_SCHEMA
+
+    features = _full_snapshot_features()
+    payload = {
+        "schema": SNAPSHOT_SCHEMA,
+        "as_of": as_of.isoformat(),
+        "horizon": horizon,
+        "buckets": {
+            "crypto_l1l2": {
+                "features": features,
+                "provided": sorted(features),
+            }
+        },
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def test_snapshot_preferred_and_raises_coverage(tmp_path, monkeypatch):
+    import event_driven.light_model as lm
+
+    _write_snapshot(tmp_path / "runtime" / "m1_features.json", as_of=NOW)
+
+    def boom_loader():
+        raise AssertionError("快照命中时不得读取价格序列")
+
+    model = lm.M1ShadowModel(tmp_path / "models", series_loader=boom_loader)
+    monkeypatch.setattr(lm.M1ShadowModel, "_model", lambda self: _fake_model_result())
+    monkeypatch.setattr(lm, "predict_matrix", lambda result, rows: [0.6 for _ in rows])
+
+    payload = model.predict({"crypto_l1l2": _target()}, now=NOW)
+    assert payload["snapshot"]["used"] is True
+    assert payload["snapshot"]["as_of"] == NOW.isoformat()
+    item = payload["probabilities"]["crypto_l1l2"]
+    assert "ev_zscore" not in item["missing"]
+    assert "vol20" not in item["missing"]
+    # 快照覆盖 18 维 + matrix_score（单桶无 xs_dispersion）→ 19/20
+    assert item["coverage"] == 0.95
+    assert payload["coverage"] == 0.95
+
+
+def test_stale_snapshot_falls_back_to_price(tmp_path, monkeypatch):
+    import event_driven.light_model as lm
+
+    stale = NOW - timedelta(hours=2)
+    _write_snapshot(tmp_path / "runtime" / "m1_features.json", as_of=stale)
+    prices = [(NOW - timedelta(days=39 - index), 100.0 + index) for index in range(40)]
+    model = lm.M1ShadowModel(
+        tmp_path / "models", series_loader=lambda: ({"crypto_l1l2": prices}, [])
+    )
+    monkeypatch.setattr(lm.M1ShadowModel, "_model", lambda self: _fake_model_result())
+    monkeypatch.setattr(lm, "predict_matrix", lambda result, rows: [0.4 for _ in rows])
+
+    payload = model.predict({"crypto_l1l2": _target()}, now=NOW)
+    assert payload["snapshot"]["used"] is False
+    item = payload["probabilities"]["crypto_l1l2"]
+    assert "ev_zscore" in item["missing"]
+    assert "vol20" not in item["missing"]  # 价格现算仍可用
+    assert item["coverage"] < 1.0
+
+
+def test_snapshot_horizon_mismatch_ignored(tmp_path, monkeypatch):
+    import event_driven.light_model as lm
+
+    _write_snapshot(tmp_path / "runtime" / "m1_features.json", as_of=NOW, horizon="4h")
+    model = lm.M1ShadowModel(tmp_path / "models", series_loader=lambda: ({}, []))
+    monkeypatch.setattr(lm.M1ShadowModel, "_model", lambda self: _fake_model_result())
+    monkeypatch.setattr(lm, "predict_matrix", lambda result, rows: [0.5 for _ in rows])
+    payload = model.predict({"crypto_l1l2": _target()}, now=NOW)
+    assert payload["snapshot"]["used"] is False
+
+
+def test_refresh_builds_and_writes_snapshot(tmp_path):
+    import json
+    import sys
+
+    scripts_dir = str(Path(__file__).resolve().parents[1] / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import refresh_m1_features as refresh
+
+    start = NOW - timedelta(days=80)
+    series = [(start + timedelta(days=index), 100.0 + (index % 7)) for index in range(80)]
+    events = [
+        {
+            "event_id": "E1",
+            "ts": (NOW - timedelta(days=20)).isoformat(),
+            "event_type": "monetary_policy",
+            "title": "Fed easing",
+        },
+        {
+            "event_id": "E2",
+            "ts": (NOW - timedelta(days=15)).isoformat(),
+            "event_type": "monetary_policy",
+            "title": "Fed easing",
+        },
+        {
+            "event_id": "E3",
+            "ts": (NOW - timedelta(days=10)).isoformat(),
+            "event_type": "monetary_policy",
+            "title": "Fed easing",
+        },
+    ]
+    vocab = {"event_type": {"monetary_policy": 2}, "asset_class": {"crypto_l1l2": 3}}
+
+    def provider(bucket, t0, event_type, prior_dates):
+        assert event_type == "monetary_policy"
+        assert len(prior_dates) == 3
+        return {"ev_zscore": 0.9, "ev_usable_n": 1.0}
+
+    snapshot = refresh.build_snapshot(
+        {"crypto_l1l2": series},
+        events,
+        horizon="24h",
+        now=NOW,
+        vocab=vocab,
+        evidence_provider=provider,
+    )
+    assert snapshot["schema"] == refresh.SNAPSHOT_SCHEMA
+    assert snapshot["event_context"]["event_type"] == "monetary_policy"
+    bucket = snapshot["buckets"]["crypto_l1l2"]
+    assert bucket["features"]["ev_zscore"] == 0.9
+    assert "ev_zscore" in bucket["provided"]
+    assert bucket["features"]["event_type_code"] == 2.0
+    assert bucket["features"]["asset_class_code"] == 3.0
+    assert bucket["stat"]["history_n"] == 3
+    assert "matrix_score" not in bucket["features"]
+    assert "xs_dispersion" not in bucket["features"]
+
+    out = refresh.write_snapshot(snapshot, tmp_path / "runtime" / "m1_features.json")
+    written = json.loads(Path(out).read_text(encoding="utf-8"))
+    assert written["buckets"]["crypto_l1l2"]["features"]["ev_zscore"] == 0.9
+    assert not Path(out + ".tmp").exists()

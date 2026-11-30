@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh 29 M1 feature snapshot every 15min
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=15min
+AccuracySec=30s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

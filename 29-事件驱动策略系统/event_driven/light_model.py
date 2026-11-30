@@ -8,17 +8,18 @@
 
 在线特征口径（对齐 ``abc_sample_builder.build_samples``）：
     * ``matrix_score``：long=+0.5 / short=-0.5（训练用 ``raw_sign/2``）；
-    * ``stat_*`` / ``zscore``：在线无历史同类 CAR 维护 → 记 0 并计入缺失；
-    * ``event_type_code`` / ``sub_type_code``：NewsTrack 无此字段 → 记 0；
-    * ``vol20`` / ``mom20`` / ``ma_dist`` / ``dd60``：价格序列尾部窗口；
     * ``xs_dispersion``：本次受影响桶 ``mom20`` 的总体标准差；
-    * ``ev_*``：54 证据包未在线注入 → 记 0 并计入缺失。
+    * 其余 18 维优先读低频预热的 ``runtime/m1_features.json`` 快照
+      （``scripts/refresh_m1_features.py`` 产出：stat/编码/价格/54 证据）；
+    * 快照缺失/过期/该桶未覆盖 → 回退价格现算：4 个价格特征 + asset_class_code，
+      其余维度记 0 并计入 missing（``stat_*`` / ``ev_*`` 不在 tick 内调 54）。
 
 缺失一律不臆造：``missing`` / ``coverage`` 明确写入审计，便于后续逐项补特征。
 """
 
 from __future__ import annotations
 
+import json
 import math
 import sys
 from datetime import datetime, timezone
@@ -28,13 +29,24 @@ from typing import Any, Callable, Mapping
 from .abc_sample_builder import trailing_features
 from .m1_model import FEATURE_NAMES, load_m1, predict_matrix
 
-__all__ = ["HORIZON_MODEL_DIRS", "M1ShadowModel", "make_default_provider"]
+__all__ = [
+    "HORIZON_MODEL_DIRS",
+    "M1ShadowModel",
+    "make_default_provider",
+    "SNAPSHOT_SCHEMA",
+]
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 HORIZON_MODEL_DIRS: dict[str, str] = {"24h": "models", "4h": "models_4h"}
 PRICE_CACHE_TTL_S = 900.0
 
+SNAPSHOT_SCHEMA = "m1_features.1"
+# 快照由 systemd timer 每 15min 刷新；30min TTL 容忍一次漏跑，过期即回退价格现算。
+SNAPSHOT_TTL_S = 1800.0
+SNAPSHOT_MAX_SKEW_S = 300.0
+
 PRICE_FEATURE_NAMES: tuple[str, ...] = ("vol20", "mom20", "ma_dist", "dd60")
+DYNAMIC_FEATURES: tuple[str, ...] = ("matrix_score", "xs_dispersion")
 
 SeriesLoader = Callable[[], tuple[dict[str, list], list[str]]]
 
@@ -72,6 +84,16 @@ def _population_std(values: list[float]) -> float:
     return math.sqrt(sum((value - mean) ** 2 for value in values) / len(values))
 
 
+def _parse_iso(value: Any) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
 class M1ShadowModel:
     """M1 模型懒加载 + 在线特征构造 + 概率输出（只读，不改门禁）。"""
 
@@ -81,6 +103,8 @@ class M1ShadowModel:
         *,
         horizon: str = "24h",
         series_loader: SeriesLoader | None = None,
+        snapshot_path: str | Path | None = None,
+        snapshot_ttl_s: float = SNAPSHOT_TTL_S,
     ) -> None:
         self.horizon = str(horizon)
         self.model_dir = (
@@ -89,11 +113,21 @@ class M1ShadowModel:
             else BASE_DIR / HORIZON_MODEL_DIRS.get(self.horizon, "models")
         )
         self._series_loader = series_loader or _default_series_loader
+        # 未显式指定时，快照与模型目录同级：<model_dir>/../runtime/m1_features*.json。
+        # 生产 model_dir=BASE_DIR/models 恰好命中 BASE_DIR/runtime；测试用 tmp 目录天然隔离。
+        if snapshot_path is None:
+            suffix = "" if self.horizon == "24h" else f"_{self.horizon}"
+            self.snapshot_path = self.model_dir.parent / "runtime" / f"m1_features{suffix}.json"
+        else:
+            self.snapshot_path = Path(snapshot_path)
+        self.snapshot_ttl_s = float(snapshot_ttl_s)
         self._result: dict | None = None
         self._load_failed = False
         self._series: dict[str, list] | None = None
         self._missing_buckets: list[str] = []
         self._series_at = 0.0
+        self._snapshot: dict | None = None
+        self._snapshot_mtime: float | None = None
 
     # ---------------------------------------------------------- 加载
 
@@ -108,6 +142,36 @@ class M1ShadowModel:
             return None
         self._result = result
         return result
+
+    def _snapshot_for(self, moment: datetime) -> dict | None:
+        """读取并校验快照：schema/horizon 匹配且未超 TTL，否则 None（回退现算）。"""
+        try:
+            mtime = self.snapshot_path.stat().st_mtime
+        except OSError:
+            return None
+        if self._snapshot is not None and self._snapshot_mtime == mtime:
+            payload = self._snapshot
+        else:
+            try:
+                payload = json.loads(self.snapshot_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return None
+            self._snapshot = payload if isinstance(payload, dict) else None
+            self._snapshot_mtime = mtime
+            payload = self._snapshot
+        if not isinstance(payload, dict):
+            return None
+        if str(payload.get("schema") or "") != SNAPSHOT_SCHEMA:
+            return None
+        if str(payload.get("horizon") or self.horizon) != self.horizon:
+            return None
+        as_of = _parse_iso(payload.get("as_of"))
+        if as_of is None:
+            return None
+        age = (moment - as_of).total_seconds()
+        if age < -SNAPSHOT_MAX_SKEW_S or age > self.snapshot_ttl_s:
+            return None
+        return {"payload": payload, "age_s": age}
 
     def _price_series(self, moment: datetime) -> dict[str, list]:
         stamp = moment.timestamp()
@@ -155,29 +219,41 @@ class M1ShadowModel:
         buckets = [str(bucket) for bucket in (targets or {})]
         if not buckets:
             payload["probabilities"] = {}
+            payload["snapshot"] = {
+                "used": False,
+                "path": str(self.snapshot_path),
+                "as_of": None,
+                "age_s": None,
+            }
             return payload
 
-        series = self._price_series(moment)
+        snapshot = self._snapshot_for(moment)
+        snap_payload = (snapshot or {}).get("payload") or {}
+        snap_buckets = snap_payload.get("buckets") or {}
+        snap_by_bucket = {
+            bucket: snap_buckets.get(bucket)
+            for bucket in buckets
+            if isinstance(snap_buckets.get(bucket), Mapping)
+            and isinstance(snap_buckets.get(bucket, {}).get("features"), Mapping)
+        }
+
+        vocab = result.get("vocab") or {}
+        # 只有快照未覆盖的桶才取价现算（快照命中时 tick 内零价格/54 IO）。
+        need_price = any(bucket not in snap_by_bucket for bucket in buckets)
+        series = self._price_series(moment) if need_price else {}
         price_by_bucket = {
             bucket: (trailing_features(series.get(bucket) or [], moment) or {})
             for bucket in buckets
+            if bucket not in snap_by_bucket
         }
-        moms = [
-            float(price["mom20"])
-            for price in price_by_bucket.values()
-            if price.get("mom20") is not None
-        ]
-        dispersion = _population_std(moms)
-        vocab = result.get("vocab") or {}
 
         rows: list[dict[str, float]] = []
-        provided_by_bucket: dict[str, int] = {}
-        missing_by_bucket: dict[str, list[str]] = {}
+        provided_sets: dict[str, set[str]] = {}
+        snapshot_used = False
         for bucket in buckets:
             target = targets[bucket]
             direction = _direction(target)
             strength = _strength(target)
-            price = price_by_bucket[bucket]
 
             row = dict.fromkeys(FEATURE_NAMES, 0.0)
             provided: set[str] = set()
@@ -187,43 +263,82 @@ class M1ShadowModel:
             elif direction == "short":
                 row["matrix_score"] = round(-0.5 * strength, 6)
                 provided.add("matrix_score")
-            for name in PRICE_FEATURE_NAMES:
-                if name in price:
-                    row[name] = float(price[name] or 0.0)
-                    provided.add(name)
-            if len(moms) >= 2:
-                row["xs_dispersion"] = round(dispersion, 6)
-                provided.add("xs_dispersion")
-            code = (vocab.get("asset_class") or {}).get(bucket)
-            if code is not None:
-                row["asset_class_code"] = float(code)
-                provided.add("asset_class_code")
+
+            snap = snap_by_bucket.get(bucket)
+            if snap is not None:
+                snapshot_used = True
+                features = snap.get("features") or {}
+                for name in FEATURE_NAMES:
+                    if name in DYNAMIC_FEATURES or name not in features:
+                        continue
+                    try:
+                        row[name] = float(features[name] or 0.0)
+                    except (TypeError, ValueError):
+                        continue
+                declared = snap.get("provided")
+                if isinstance(declared, (list, tuple)):
+                    provided.update(name for name in declared if name in FEATURE_NAMES)
+                else:
+                    provided.update(name for name in features if name in FEATURE_NAMES)
+            else:
+                price = price_by_bucket.get(bucket) or {}
+                for name in PRICE_FEATURE_NAMES:
+                    if name in price:
+                        row[name] = float(price[name] or 0.0)
+                        provided.add(name)
+                code = (vocab.get("asset_class") or {}).get(bucket)
+                if code is not None:
+                    row["asset_class_code"] = float(code)
+                    provided.add("asset_class_code")
 
             rows.append(row)
-            provided_by_bucket[bucket] = len(provided)
-            missing_by_bucket[bucket] = [name for name in FEATURE_NAMES if name not in provided]
+            provided_sets[bucket] = provided
+
+        # xs_dispersion 依赖当次受影响桶集合：用各桶 mom20（快照或价格现算）现算。
+        moms = [
+            float(rows[index]["mom20"])
+            for index, bucket in enumerate(buckets)
+            if "mom20" in provided_sets[bucket]
+        ]
+        if len(moms) >= 2:
+            dispersion = _population_std(moms)
+            for row in rows:
+                row["xs_dispersion"] = round(dispersion, 6)
+            for bucket in buckets:
+                provided_sets[bucket].add("xs_dispersion")
 
         scores = predict_matrix(result, rows)
-        probabilities = {
-            bucket: {
+        probabilities = {}
+        for bucket, score in zip(buckets, scores, strict=False):
+            provided = provided_sets[bucket]
+            probabilities[bucket] = {
                 "p_up": round(float(score), 6),
-                "coverage": round(provided_by_bucket[bucket] / len(FEATURE_NAMES), 4),
-                "missing": missing_by_bucket[bucket],
+                "coverage": round(len(provided) / len(FEATURE_NAMES), 4),
+                "missing": [name for name in FEATURE_NAMES if name not in provided],
             }
-            for bucket, score in zip(buckets, scores, strict=False)
-        }
         payload["probabilities"] = probabilities
         payload["coverage"] = round(
-            sum(provided_by_bucket.values()) / (len(FEATURE_NAMES) * len(buckets)), 4
+            sum(len(provided_sets[bucket]) for bucket in buckets)
+            / (len(FEATURE_NAMES) * len(buckets)),
+            4,
         )
+        payload["snapshot"] = {
+            "used": snapshot_used,
+            "path": str(self.snapshot_path),
+            "as_of": snap_payload.get("as_of") if snapshot else None,
+            "age_s": round(float((snapshot or {}).get("age_s") or 0.0), 1) if snapshot else None,
+        }
         return payload
 
 
 def make_default_provider(
-    model_dir: str | Path | None = None, *, horizon: str = "24h"
+    model_dir: str | Path | None = None,
+    *,
+    horizon: str = "24h",
+    snapshot_path: str | Path | None = None,
 ) -> Callable[[Any, datetime], dict]:
     """构造 EventGateRunner 的 ``m1_provider(track, moment)``。"""
-    model = M1ShadowModel(model_dir, horizon=horizon)
+    model = M1ShadowModel(model_dir, horizon=horizon, snapshot_path=snapshot_path)
 
     def provider(track: Any, moment: datetime) -> dict:
         targets = getattr(track, "targets", None) or {}

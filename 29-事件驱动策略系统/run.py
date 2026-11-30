@@ -128,14 +128,20 @@ def cmd_gate(args) -> None:
         tech_provider = make_default_tech_provider()
 
     # M1 影子推理（P2-1）：默认关；EVENT_GATE_M1=1 才加载模型并写 components.m1。
-    # 只审计不改方向，模型缺失/未过门禁均 FAIL-OPEN。
+    # 只审计不改方向，模型缺失/未过门禁均 FAIL-OPEN；特征优先读低频预热快照。
     m1_provider = None
     if str(os.environ.get("EVENT_GATE_M1", "0")).lower() in {"1", "on", "true", "yes"}:
         from event_driven.light_model import make_default_provider  # noqa: PLC0415
 
+        horizon = str(os.environ.get("EVENT_GATE_M1_HORIZON") or "24h")
+        snapshot = os.environ.get("EVENT_GATE_M1_SNAPSHOT")
+        if not snapshot:
+            suffix = "" if horizon == "24h" else f"_{horizon}"
+            snapshot = str(BASE_DIR / "runtime" / f"m1_features{suffix}.json")
         m1_provider = make_default_provider(
             os.environ.get("EVENT_GATE_M1_DIR") or None,
-            horizon=str(os.environ.get("EVENT_GATE_M1_HORIZON") or "24h"),
+            horizon=horizon,
+            snapshot_path=snapshot,
         )
 
     runner = EventGateRunner(

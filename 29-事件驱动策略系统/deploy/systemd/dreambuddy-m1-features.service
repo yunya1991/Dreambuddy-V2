@@ -1,0 +1,15 @@
+[Unit]
+Description=Dreambuddy 29 M1 online feature snapshot refresh (54 evidence + stat)
+After=network.target
+
+[Service]
+Type=oneshot
+User=luke
+Group=luke
+WorkingDirectory=/home/luke/dreambuddy
+# 低频预热：把 18 维特征写到 runtime/m1_features.json，供 gate（60s）只读快照。
+# 54 证据包/统计基线在本次任务内算完，绝不在 gate tick 内调用。
+# 快速模式（跳过 54，ev_* 记 0）：追加 --no-evidence。
+ExecStart=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/29-事件驱动策略系统/scripts/refresh_m1_features.py --horizon 24h
+TimeoutStartSec=900
+Nice=15
