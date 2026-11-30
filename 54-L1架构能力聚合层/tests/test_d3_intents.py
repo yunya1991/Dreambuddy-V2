@@ -92,6 +92,17 @@ def test_non_generic_intent_keeps_single_bucket():
     assert out[0]["count"] == 4
 
 
+def test_generic_gap_without_question_is_skipped():
+    rows = [
+        _gap("", "unsupported_query", "unknown", count=37),
+        _gap("帮我做个组合再平衡", "unsupported_query", "unknown", count=2),
+    ]
+    out = cluster_gaps(rows, min_count=2)
+    assert len(out) == 1
+    assert out[0]["keywords"] == "再平衡+组合"
+    assert out[0]["count"] == 2
+
+
 def test_write_candidates_and_run(tmp_path):
     gaps = tmp_path / "gaps.jsonl"
     cands = tmp_path / "intent_candidates.jsonl"

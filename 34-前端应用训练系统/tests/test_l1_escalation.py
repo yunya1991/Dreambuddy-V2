@@ -95,6 +95,23 @@ def test_gap_written_by_main(tmp_path):
     assert row["source"] == "l1_suggest"
 
 
+def test_gap_not_written_without_question(tmp_path):
+    """仅传 intent 的内部调用不写缺口（避免空问题污染 D3 聚类）。"""
+    gaps = tmp_path / "gaps.jsonl"
+    env = dict(os.environ, L1_SUGGEST_GAPS_PATH=str(gaps), L1_SUGGEST_GAP_ENABLED="1")
+    payload = json.dumps({"intent": "unknown"})
+    proc = subprocess.run(
+        [sys.executable, "l1_route_signal.py", payload],
+        cwd=_SCRIPTS,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert proc.returncode == 0
+    assert not gaps.exists()
+
+
 def test_suggestion_intents_are_executable():
     """AC4（静态面）：每条建议的 intent 都必须能命中 L1 执行器注册表。"""
     _module_root = os.path.abspath(os.path.join(_SCRIPTS, "..", "..", "54-L1架构能力聚合层"))

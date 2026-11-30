@@ -1231,7 +1231,7 @@ def main():
             req = json.loads(sys.stdin.read() or "{}")
     except Exception:
         req = {}
-    message = req.get("message", "") or ""
+    message = req.get("message") or req.get("query") or req.get("content") or req.get("text") or ""
     intent = req.get("intent", "") or ""
     trace_id = req.get("trace_id", "") or ""
     asked = req.get("asked")
@@ -1243,8 +1243,10 @@ def main():
         result = _unknown_result(trace_id)
         result["answer"] = f"路由异常: {e}"
     # SPEC-54e §4.8.4：升级缺口回流 48-涌现架构（FAIL-OPEN，不影响返回）
+    # 只有带问题文本的未命中才写缺口：无问题的内部调用（如只传 intent 的训练/评测）
+    # 不构成可行动证据，写入只会污染 D3 聚类。
     try:
-        if result.get("handled") is not True:
+        if result.get("handled") is not True and message.strip():
             _record_escalation_gap(result, message)
     except Exception:  # noqa: BLE001
         pass

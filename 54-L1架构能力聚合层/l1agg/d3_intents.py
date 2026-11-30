@@ -102,6 +102,10 @@ def cluster_gaps(
     for row in rows:
         if not isinstance(row, dict) or row.get("status") != "open":
             continue
+        question = str(row.get("question") or "").strip()
+        # 通用 intent 且无问题文本：无任何可行动信息，不进入候选（否则全部挤进 other 桶）
+        if not question and str(row.get("intent_guess") or "") in _GENERIC_INTENTS:
+            continue
         key = _cluster_key(row)
         bucket = buckets.setdefault(
             key,
@@ -115,7 +119,6 @@ def cluster_gaps(
             },
         )
         bucket["count"] += int(row.get("count") or 1)
-        question = str(row.get("question") or "").strip()
         if question and question not in bucket["sample_questions"]:
             if len(bucket["sample_questions"]) < max_samples:
                 bucket["sample_questions"].append(question)
