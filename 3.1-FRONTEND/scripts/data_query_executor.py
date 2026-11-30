@@ -173,6 +173,7 @@ def _registry_peer_in_message(message, exclude=""):
         return None
     try:
         from l1agg.leader_registry import BINDINGS as _BINDINGS  # noqa: PLC0415
+        from l1agg.leader_registry import COMMON_ALIASES as _COMMON_ALIASES  # noqa: PLC0415
     except Exception:  # noqa: BLE001 — 注册表不可用时不猜 peer
         return None
     best = None
@@ -182,6 +183,7 @@ def _registry_peer_in_message(message, exclude=""):
         names = [sym] + [
             t for t in str(getattr(binding, "label", "")).replace("/", " ").split() if len(t) >= 2
         ]
+        names += [a for a, s in _COMMON_ALIASES.items() if s == sym]
         pos = -1
         for name in names:
             if name.upper() == sym:

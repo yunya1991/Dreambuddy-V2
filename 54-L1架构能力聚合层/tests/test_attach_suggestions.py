@@ -121,6 +121,8 @@ def test_suggest_scorer_env_linear(monkeypatch):
         ("对比黄金和标普500的涨跌幅", "XAU", "US500"),
         ("黄金和原油走势对比", "XAU", "CL"),
         ("对比苹果和微软涨跌幅", "AAPL", "MSFT"),
+        # 口语简称：label 是完整名（纳斯达克综合），需靠 COMMON_ALIASES 命中
+        ("纳指和BTC谁强", "BTC", "US100"),
     ],
 )
 def test_registry_peer_in_message(message, exclude, expected):

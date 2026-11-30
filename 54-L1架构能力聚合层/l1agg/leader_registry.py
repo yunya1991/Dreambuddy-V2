@@ -373,6 +373,24 @@ def is_bound(symbol: str) -> bool:
     return str(symbol).strip().upper() in BINDINGS
 
 
+# 中文口语简称 → symbol：label 是完整名（如「纳斯达克综合」），问句里常用简称，
+# 仅用于问句实体解析（如「对比纳指和BTC涨跌幅」），不改变绑定本身。
+COMMON_ALIASES: Dict[str, str] = {
+    "纳指": "US100",
+    "纳斯达克": "US100",
+    "标普": "US500",
+    "标普500": "US500",
+    "道指": "DJIA",
+    "道琼斯": "DJIA",
+    "原油": "CL",
+    "WTI": "CL",
+    "布伦特": "BZ",
+    "美债": "TLT",
+    "白银": "XAG",
+    "美元指数": "DXY",
+}
+
+
 def unbound_reason(symbol: str) -> Optional[str]:
     return UNBOUND.get(str(symbol).strip().upper())
 
