@@ -1796,10 +1796,61 @@ promtool check rules 15-监控告警系统/deploy/prometheus/rules/dreambuddy-mo
 
 ---
 
+## 15. 新闻链路监控（v2.36，2026-11-30）
+
+### 15.1 定位与事故背景
+
+新闻链路负责「18 事件流 → 39 语义蒸馏 → `hot_news.json` → 前端新闻 tab」。2026-11-28 02:58 CST，`datacenter-scheduler.service` 因 systemd 默认 `TimeoutStartSec=90s` 不足以覆盖首轮 `collect_events + gen_semantic_events --source events`（FinBERT 逐条打分 200+ 事件需 5–10min），被反复 kill 后进入自杀循环；`hot_news.json` 冻结 2.3 天，前端持续显示两天前新闻，**全程零告警**。本节补齐该链路的监控判据。
+
+### 15.2 三层判据（分工明确、互不重复）
+
+| 层 | 载体 | 判据 | 抓什么 |
+|---|---|---|---|
+| 产物新鲜度 | `monitoring.yaml` artifacts → `dreambuddy_artifact_age_seconds` | `hot_news_39`（`generated_at`/1h/P1）、`news_digest_39`（`generated_at`/26h/P2）、`events_source_18`（mtime/26h/P2） | 链路是否在产出 |
+| 单元存活 | `monitoring.yaml` units → `dreambuddy_unit_active` | `datacenter-scheduler`（P1） | 调度进程是否活着（比新鲜度快 1h 发现） |
+| 产出规模 | 导出器 `news_metrics()` → `dreambuddy_news_hot_{top_count,high_impact,total_events}` | `NewsHotEmpty`（top_count==0 / 30m / P2） | 有产物但空榜（24h 无可评分事件 / 打分异常） |
+| 本机兜底 | `scripts/watchdog.py`（5min，飞书） | scheduler active + hot_news 1h + digest/events 26h | 云端 Prometheus 栈自身故障时的最后一道防线 |
+
+### 15.3 告警规则（`news_chain` 组）
+
+| 告警 | 表达式 | for | 级别 |
+|---|---|---|---|
+| `NewsPipelineSchedulerDown` | `dreambuddy_unit_active{unit="datacenter-scheduler"} == 0` | 5m | P1 |
+| `NewsHotStale` | `dreambuddy_artifact_age_seconds{artifact="hot_news_39"} > 3600` | 5m | P1 |
+| `NewsHotEmpty` | `dreambuddy_news_hot_top_count == 0` | 30m | P2 |
+
+### 15.4 配置与实现锚点
+
+| 项 | 位置 |
+|---|---|
+| 产物 TTL | `config/monitoring.yaml` → `artifacts`（`hot_news_39` / `news_digest_39` / `events_source_18`） |
+| 单元存活 | `config/monitoring.yaml` → `units` |
+| 指标导出 | `exporter/business_metrics_exporter.py` → `news_metrics()` / `unit_metrics()` |
+| 告警规则 | `deploy/prometheus/rules/dreambuddy-monitoring.yml` → `news_chain` 组 |
+| 本机兜底 | `scripts/watchdog.py` → `NEWS_SCHEDULER_UNIT` / `HOT_NEWS_TTL` 等常量 |
+| 单测 | `tests/test_news_chain_metrics.py` |
+
+### 15.5 运维口径（硬约束）
+
+- `datacenter-scheduler.service` **必须**配置 `TimeoutStartSec≥600s`（override 于 `/etc/systemd/system/datacenter-scheduler.service.d/timeout.conf`）；`systemctl show` 若回到 90s 即视为配置漂移，会重现自杀循环。
+- 云端中文新闻源出口常被拦（`cls.cn`/`wallstreetcn`/`tavily` Network unreachable），由本地 `18-数据获取中心/scripts/sync_events_to_cloud.py` 承担采集与推云；`events_source_18` 26h 未更新即提示该 failover 通道中断。
+- `hot_news.json` 的 `generated_at` 新鲜度是「39 `--source events` 链路在跑」的等价信号（每轮无条件重写），优于文件 mtime。
+
+### 15.6 反模式
+
+| # | 反模式 | 正确做法 |
+|---|---|---|
+| 1 | 用 `semantic_events.jsonl` 的 mtime 判新闻链路存活 | trader.log 流会持续刷新该文件；改用 `hot_news.json` 的 `generated_at` |
+| 2 | 只配 Prometheus 告警、不配 watchdog | 监控栈自身故障时无人知晓；保留本机 5min 兜底 |
+| 3 | 把周末新闻少误判为故障 | 用「空榜持续 30min」而非「条数下降」作判据 |
+
+---
+
 ## 变更记录
 
 | 版本 | 日期 | 变更内容 |
 |------|------|----------|
+| v2.36 | 2026-11-30 | 新增第 15 章「新闻链路监控」：修复 2026-11-28 `datacenter-scheduler` `TimeoutStartSec=90s` 自杀循环导致 `hot_news.json` 冻结 2.3 天且零告警的事故。补齐三层判据（artifacts 新鲜度 `hot_news_39/1h/P1` + units `datacenter-scheduler/P1` + `news_metrics` 空榜检测）、`news_chain` 告警组 3 条规则、watchdog 本机兜底、5 项单测；明确 scheduler timeout 硬约束与出口被拦时的本地 failover 口径 |
 | v2.35 | 2026-11-26 | 成交回溯全集补入 `x1_live_processed`（执行器台账，6542 条保留全部历史 `decision_id`），解决 outbox 仅存 500 行导致的存量成交不可回溯；实测当日 join 由 30.77% 收敛至 100% |
 | v2.34 | 2026-11-26 | P2 链路口径补强：`run_live` 在每标的 M6 生成 `trace_id` 并贯穿 M6→M13（此前 M6 无 id、M12 另生成 trace，M6∩M12=0）；`make_decision` 新增 `trace_id` 入参并在落盘前写入 payload；完整率分母改为「已出箱 M12 的 live 决策链」（WAIT/未出箱不再被误计为断链）；成交回溯 live 全集改为 `decisions.jsonl(live) ∪ outbox(live)` |
 | v2.33 | 2026-11-26 | P3 复盘脚本落地：`scripts/main_nn_daily_report.py` 按日聚合 6 项 SLO + 链路/执行证据，Prometheus `query_range` 统计 MainNN* firing 段数（fail-open），误报台账 `fp_ledger.json`（`--mark-fp/--list-fp`）；新增 `dreambuddy-main-nn-report.{service,timer}`（每日 08:10 Asia/Shanghai）与 4 项单测 |
@@ -1821,5 +1872,5 @@ promtool check rules 15-监控告警系统/deploy/prometheus/rules/dreambuddy-mo
 
 ---
 
-**文档版本**: v2.35
-**最后更新**: 2026-11-26
+**文档版本**: v2.36
+**最后更新**: 2026-11-30
