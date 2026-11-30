@@ -162,6 +162,41 @@ def _symbols_in_message(message):
     return out
 
 
+def _registry_peer_in_message(message, exclude=""):
+    """消息中最早出现的「非目标」资产（龙头/指数/商品/宏观绑定），用于成对比较。
+
+    币种别名表只覆盖加密资产，AAPL/标普500/原油 等需从 leader_registry 的
+    symbol + label 里解析，否则「对比 NVDA 和 AAPL」会退化成默认龙头。
+    """
+    text = str(message or "")
+    if not text:
+        return None
+    try:
+        from l1agg.leader_registry import BINDINGS as _BINDINGS  # noqa: PLC0415
+    except Exception:  # noqa: BLE001 — 注册表不可用时不猜 peer
+        return None
+    best = None
+    for sym, binding in _BINDINGS.items():
+        if sym == exclude:
+            continue
+        names = [sym] + [
+            t for t in str(getattr(binding, "label", "")).replace("/", " ").split() if len(t) >= 2
+        ]
+        pos = -1
+        for name in names:
+            if name.upper() == sym:
+                # 中文属于 \w，\b 在中英交界处不成立，改用显式字母/数字边界
+                m = re.search(rf"(?<![A-Za-z0-9]){re.escape(sym)}(?![A-Za-z0-9])", text.upper())
+                p = m.start() if m else -1
+            else:
+                p = text.find(name)
+            if p >= 0 and (pos < 0 or p < pos):
+                pos = p
+        if pos >= 0 and (best is None or pos < best[0]):
+            best = (pos, sym)
+    return best[1] if best else None
+
+
 # ---- SPEC-54e P0：会话级联想推荐上下文（入口注入，避免改 7 个执行器签名）----
 _SUGGEST_CTX = {
     "enabled": None,  # None=跟随环境变量 SUGGESTIONS_ENABLED
@@ -2484,7 +2519,7 @@ def exec_doc_search(message: str):
 def exec_leader_compare(message):
     """钩子 2：同赛道龙头对照（同期涨跌幅差 + 日变动相关）。"""
     syms = _symbols_in_message(message)
-    symbol = syms[0] if syms else _resolve_symbol(message)
+    symbol = syms[0] if syms else (_resolve_symbol(message) or _registry_peer_in_message(message))
     if not symbol:
         return {
             "success": True,
@@ -2492,7 +2527,7 @@ def exec_leader_compare(message):
             "answer": "请问要对比哪个资产与同赛道龙头？（如：以太坊和比特币）",
             "data": None,
         }
-    peer = syms[1] if len(syms) > 1 else None
+    peer = syms[1] if len(syms) > 1 else _registry_peer_in_message(message, symbol)
     try:
         out = _leader_gap(_DAL_DB_PATH, symbol, peer=peer)
     except (_RelationError, _AlignError, _PriceEchoError) as exc:

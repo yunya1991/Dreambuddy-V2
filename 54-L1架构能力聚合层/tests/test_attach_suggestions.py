@@ -113,5 +113,38 @@ def test_suggest_scorer_env_linear(monkeypatch):
             assert key in s
 
 
+# ---- 成对比较：peer 必须来自问句本身（币种别名表不含股票/指数/商品）----
+@pytest.mark.parametrize(
+    "message,exclude,expected",
+    [
+        ("对比NVDA和AAPL的涨跌幅", "NVDA", "AAPL"),
+        ("对比黄金和标普500的涨跌幅", "XAU", "US500"),
+        ("黄金和原油走势对比", "XAU", "CL"),
+        ("对比苹果和微软涨跌幅", "AAPL", "MSFT"),
+    ],
+)
+def test_registry_peer_in_message(message, exclude, expected):
+    assert dqe._registry_peer_in_message(message, exclude) == expected
+
+
+def test_leader_compare_uses_named_peer(monkeypatch):
+    captured = {}
+
+    def _fake_gap(db_path, symbol, peer=None):
+        captured["symbol"] = symbol
+        captured["peer"] = peer
+        return {"text": "ok"}
+
+    monkeypatch.setattr(dqe, "_leader_gap", _fake_gap)
+    monkeypatch.setattr(
+        dqe,
+        "_attach_hooks",
+        lambda result, symbol, **kw: result,
+    )
+    out = dqe.exec_leader_compare("对比黄金和标普500的涨跌幅")
+    assert captured == {"symbol": "XAU", "peer": "US500"}
+    assert out["answer"] == "ok"
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))

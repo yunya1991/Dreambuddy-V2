@@ -115,6 +115,8 @@ class TestDetectIntent:
             ("美股和加密的跨资产趋势对比", "asset_class_trend"),
             ("BTC和ETH涨跌幅对比", "leader_compare"),
             ("以太坊和比特币谁更强", "leader_compare"),
+            ("对比黄金和标普500的涨跌幅", "leader_compare"),
+            ("对比NVDA和AAPL的涨跌幅", "leader_compare"),
             ("这次FOMC事件分析", "event_analysis"),
             ("当前持仓风控和止损位", "risk_control"),
             ("查一下最新CPI", "metric_series"),
