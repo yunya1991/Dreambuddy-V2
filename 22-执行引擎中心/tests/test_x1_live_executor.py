@@ -233,6 +233,64 @@ def test_cooldown_expires_after_8h_and_records_entry(monkeypatch, tmp_path):
     assert state["last_entry"]["AVAX-USDT-SWAP"] >= before
 
 
+class _FakeCooldownLedger:
+    """最小账本桩：只实现平仓冷静期读取。"""
+
+    def __init__(self, close_ts: str | None):
+        self._close_ts = close_ts
+
+    def get_cooldown(self, inst_id):
+        if not self._close_ts:
+            return None
+        return {"inst_id": inst_id, "close_ts": self._close_ts, "exit_reason": "exchange_sltp"}
+
+
+def test_close_cooldown_remaining_uses_ledger(monkeypatch):
+    """平仓后不足窗口即返回剩余秒数；超过窗口返回 0。"""
+    from datetime import datetime, timedelta, timezone
+
+    monkeypatch.setattr(ex, "CLOSE_COOLDOWN_SEC", 1800)
+    closed_at = datetime.now(timezone.utc) - timedelta(minutes=10)
+    monkeypatch.setattr(
+        ex,
+        "_get_close_cooldown_ledger",
+        lambda: _FakeCooldownLedger(closed_at.isoformat().replace("+00:00", "Z")),
+    )
+    remain = ex._close_cooldown_remaining("AVAX-USDT-SWAP")
+    assert 1100 < remain <= 1200
+
+    stale = datetime.now(timezone.utc) - timedelta(minutes=40)
+    monkeypatch.setattr(
+        ex,
+        "_get_close_cooldown_ledger",
+        lambda: _FakeCooldownLedger(stale.isoformat().replace("+00:00", "Z")),
+    )
+    assert ex._close_cooldown_remaining("AVAX-USDT-SWAP") == 0.0
+
+
+def test_close_cooldown_blocks_reentry_after_close(monkeypatch, tmp_path):
+    """平仓冷静期内同标的重新开仓必须被拒，且不触发下单。"""
+    monkeypatch.setattr(ex, "_LEDGER", tmp_path / "fills.jsonl")
+    monkeypatch.setattr(ex, "_LEDGER_DIR", tmp_path)
+    monkeypatch.setattr(ex, "_STATE", tmp_path / "processed.json")
+    monkeypatch.setattr(ex, "precheck", lambda decision, **kw: _stub_pass_risk())
+    monkeypatch.setattr(ex, "_close_cooldown_remaining", lambda symbol: 1260.0)
+    (tmp_path / "processed.json").write_text(
+        json.dumps({"processed": {}, "last_entry": {}}), encoding="utf-8"
+    )
+    outbox = tmp_path / "outbox.jsonl"
+    outbox.write_text(json.dumps(_live_decision(), ensure_ascii=False) + "\n", encoding="utf-8")
+
+    result = ex.run(outbox, dry_run=False, limit=10)
+    assert result["executed"] == 0
+    assert result["skipped"] == 1
+    assert result["close_cooldown_rejected"][0]["symbol"] == "AVAX-USDT-SWAP"
+    assert result["close_cooldown_rejected"][0]["remaining_sec"] == 1260
+    assert not (tmp_path / "fills.jsonl").exists()
+    state = json.loads((tmp_path / "processed.json").read_text(encoding="utf-8"))
+    assert state["processed"]["50-nn|AVAX-USDT-SWAP|1"]["status"] == "close_cooldown"
+
+
 def test_check_uses_class_notional_cap():
     """指数类上限 300U；crypto 上限 300U（= 保证金下限 100U × 3x 杠杆）。"""
     assert ex._notional_cap("US500-USDT-SWAP") == 300

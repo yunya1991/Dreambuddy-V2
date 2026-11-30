@@ -74,6 +74,8 @@ MIN_MARGIN_USDT = float(_REGISTRY.get("min_margin_usdt") or 0)
 DEFAULT_SL_PCT = 1.5
 DEFAULT_TP_PCT = 3.0
 COOLDOWN_HOURS = float(os.environ.get("22_LIVE_COOLDOWN_HOURS", "8"))
+# 平仓冷静期：同标的距 22 账本最近一次全平不足该秒数则禁止再开（与 23 域同口径）
+CLOSE_COOLDOWN_SEC = float(os.environ.get("22_LIVE_CLOSE_COOLDOWN_SEC", "1800"))
 
 # SL/TP 间距按标的类别/标的配置（live_symbols.json sl_tp），避免固定 1.5% 被日内噪音扫损
 _SL_TP_CFG = _REGISTRY.get("sl_tp") or {}
@@ -279,6 +281,42 @@ def _cooldown_remaining(symbol: str, last_entry: dict[str, Any]) -> float:
     return max(remaining, 0.0)
 
 
+def _get_close_cooldown_ledger():
+    """懒加载 22 账本，仅用于读平仓冷静期（FAIL-OPEN：不可用时返回 None）。"""
+    if str(os.getenv("POSITION_LEDGER_ENABLED", "on")).lower() in ("0", "off", "false", "no"):
+        return None
+    try:
+        from position_ledger import PositionLedger
+
+        return PositionLedger()
+    except Exception as exc:  # noqa: BLE001 — 账本不可用不阻断交易
+        print(f"[x1] 22 账本不可用(平仓冷静期降级): {exc}", file=sys.stderr)
+        return None
+
+
+def _close_cooldown_remaining(symbol: str) -> float:
+    """返回该标的平仓冷静期剩余秒数（0 表示可开仓）。
+
+    数据源=22 PositionLedger.cooldowns（仅全平写入，与 23 域 LedgerGuards 同源），
+    避免「平仓→快速同向重开→再止损」的反复割肉循环。
+    """
+    sec = CLOSE_COOLDOWN_SEC
+    if sec <= 0:
+        return 0.0
+    ledger = _get_close_cooldown_ledger()
+    if ledger is None:
+        return 0.0
+    try:
+        row = ledger.get_cooldown(str(symbol))
+        if not row:
+            return 0.0
+        _close_ts = datetime.fromisoformat(str(row["close_ts"]).replace("Z", "+00:00")).timestamp()
+    except (KeyError, TypeError, ValueError) as exc:
+        print(f"[x1] 平仓冷静期查询失败(FAIL-OPEN): {exc}", file=sys.stderr)
+        return 0.0
+    return max(_close_ts + sec - time.time(), 0.0)
+
+
 def _position_guard(decision: dict[str, Any]) -> str | None:
     """真实下单前查 11 持仓：同标的已有仓位则跳过，避免每轮重复开仓。"""
     status = _bridge_call({"action": "status"}, timeout=30)
@@ -390,6 +428,27 @@ def run(outbox: Path, dry_run: bool, limit: int) -> dict[str, Any]:
                 "skip",
                 reason_category="wait_trigger_not_fired",
                 data={"reason": "cooldown", "remaining_sec": int(remain)},
+            )
+            continue
+
+        # 平仓冷静期：同标的距上次全平不足 CLOSE_COOLDOWN_SEC 则禁止再开
+        close_remain = _close_cooldown_remaining(symbol)
+        if close_remain > 0:
+            processed[decision_id] = {
+                "status": "close_cooldown",
+                "ts": _now(),
+                "remaining_sec": int(close_remain),
+            }
+            result["skipped"] += 1
+            result.setdefault("close_cooldown_rejected", []).append(
+                {"decision_id": decision_id, "symbol": symbol, "remaining_sec": int(close_remain)}
+            )
+            _emit(
+                "M13",
+                decision,
+                "skip",
+                reason_category="wait_trigger_not_fired",
+                data={"reason": "close_cooldown", "remaining_sec": int(close_remain)},
             )
             continue
 
