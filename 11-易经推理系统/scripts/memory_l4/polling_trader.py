@@ -686,6 +686,31 @@ class _RejectAllOkxClient:
         return getattr(object.__getattribute__(self, "_raw"), name)
 
 
+def _enforce_real_client_consent(okx_client, execution_authority: str) -> None:
+    """P0-6 / SPEC §7.6 启动守卫：实盘客户端必须显式授权，否则拒绝启动。
+
+    - 模拟客户端（OKXSimulatedClient）→ 放行；
+    - ``execution_authority == "all"`` → 放行（回滚通道，需人为显式设置）；
+    - 环境变量 ``EXECUTION_RIGHTS_ENFORCE=1`` → 放行（实盘灰度显式同意）；
+    - 其余情况（实盘客户端 + 仅 evolution_only）→ raise，阻止进程启动。
+
+    非 evolution 来源的逐单拒单由 ``_execution_authority_permits`` 负责（见
+    test_execution_authority_gate.py）；本守卫只防"实盘客户端被误启动"。
+    """
+    if isinstance(okx_client, OKXSimulatedClient):
+        return
+    authority = str(execution_authority or "").strip().lower()
+    if authority == "all":
+        return
+    if os.getenv("EXECUTION_RIGHTS_ENFORCE", "").strip() == "1":
+        return
+    raise RuntimeError(
+        "[P0-6] 检测到实盘 OKX 客户端启动，但未获得显式授权："
+        "需设置 EXECUTION_AUTHORITY=all 或 EXECUTION_RIGHTS_ENFORCE=1。"
+        "默认仅允许模拟客户端（OKXSimulatedClient）。"
+    )
+
+
 class PollingTrader:
     """易经推理轮询交易器（P2 完整版）"""
 
@@ -995,6 +1020,8 @@ class PollingTrader:
         self.bcrm_engine = BCRMEngine.from_config()  # PROP-20260810
         self.bagua_engine = BaguaEngine()
         self.okx_client = OKXSimulatedClient()
+        # P0-6 / SPEC §7.6：若未来注入实盘客户端，未显式授权则拒绝启动。
+        _enforce_real_client_consent(self.okx_client, self.execution_authority)
 
         # ── P0/T2: 所有下单经 13 风控闸门（TradeExecutionGateway）─────────
         # 用 RiskGatedOkxClient 代理包装 okx_client：place_order / place_stop_loss_take_profit
