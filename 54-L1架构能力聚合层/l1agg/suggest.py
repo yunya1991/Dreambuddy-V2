@@ -532,6 +532,32 @@ def build_suggestions(
     return rank_candidates(cands, current=current, asked=asked, limit=limit, scorer=scorer)
 
 
+def pair_correlation_candidate(symbol: str, peer: str) -> Dict[str, object]:
+    """成对滚动相关候选（对比结果的追问主位）。
+
+    涨跌幅只说明同期强弱，滚动相关才回答「联动是否稳定」，因此对比答案后
+    优先给出这一条；query 必须能被 `stat_query`（D-A11）直接执行。
+    """
+    sym = (symbol or "").upper()
+    other = (peer or "").upper()
+    if not sym or not other or other == sym:
+        return {}
+    short, peer_short = short_of(sym), short_of(other)
+    return {
+        "id": f"sug:stat_query:{sym}:pair_corr",
+        "kind": "next_question",
+        "intent": "stat_query",
+        "dimension": "pair_corr",
+        "entity": sym,
+        "label": f"看{short}与{peer_short}的滚动相关",
+        "query": f"{short}和{peer_short}的滚动相关",
+        "reason": "涨跌幅只说明同期强弱，滚动相关才刻画联动是否稳定",
+        "score": 1.0,
+        "availability": "ready",
+        "evidence_ref": "availability:pair_corr=ready",
+    }
+
+
 def escalation_candidate(
     *,
     reason: str,

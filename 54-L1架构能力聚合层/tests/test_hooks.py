@@ -123,6 +123,9 @@ def test_leader_gap_synthetic(tmp_path):
     assert out["sample_n"] >= 150
     assert out["symbol_pct"] > out["peer_pct"]
     assert out["gap_pp"] > 0
+    # 相关性是主位：文案先给相关强度，涨跌幅退为背景
+    assert out["corr_band"] in {"基本不相关", "弱相关", "中等相关", "强相关", "高度相关"}
+    assert out["text"].index("日变动相关") < out["text"].index("同期涨跌幅")
 
 
 def test_leader_gap_rejects_thin_overlap(tmp_path):

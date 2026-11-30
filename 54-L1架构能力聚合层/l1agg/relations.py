@@ -39,6 +39,22 @@ def _corr(xs: List[float], ys: List[float]) -> Tuple[Optional[float], Optional[f
     return r, corr_p(r, n), n
 
 
+def _corr_band(r: Optional[float]) -> str:
+    """相关系数 → 口语强度档（|r| 固定分档，避免叙事每次漂移）。"""
+    if r is None:
+        return "样本不足"
+    a = abs(r)
+    if a < 0.2:
+        return "基本不相关"
+    if a < 0.4:
+        return "弱相关"
+    if a < 0.6:
+        return "中等相关"
+    if a < 0.8:
+        return "强相关"
+    return "高度相关"
+
+
 def leader_gap(
     db_path: str,
     symbol: str,
@@ -78,10 +94,10 @@ def leader_gap(
 
     text = (
         f"{label_of(sym)} vs {label_of(other)}（{span}，{n} 个日变动）："
-        f"{short_of(sym)} {_fmt(a_pct)}，{short_of(other)} {_fmt(b_pct)}，"
-        f"强弱差 {_fmt(gap)}；日变动相关 r="
-        f"{'N/A' if r is None else f'{r:.3f}'}"
-        f"（{'p=N/A' if p is None else f'p={p:.2g}'}）。"
+        f"日变动相关 r={'N/A' if r is None else f'{r:.3f}'}"
+        f"（{'p=N/A' if p is None else f'p={p:.2g}'}，{_corr_band(r)}）；"
+        f"同期涨跌幅 {short_of(sym)} {_fmt(a_pct)}、{short_of(other)} {_fmt(b_pct)}，"
+        f"强弱差 {_fmt(gap)}。"
     )
     return {
         "capability": "leader_compare",
@@ -93,6 +109,7 @@ def leader_gap(
         "peer_pct": None if b_pct is None else round(b_pct, 4),
         "gap_pp": None if gap is None else round(gap, 4),
         "corr": None if r is None else round(r, 6),
+        "corr_band": _corr_band(r),
         "p_value": p,
         "align_method": align.ALIGN_METHOD,
         "timezone": align.TIMEZONE,

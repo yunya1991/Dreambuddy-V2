@@ -104,6 +104,7 @@ from l1agg.series_catalog import (  # noqa: E402
 )
 from l1agg.suggest import STOCK_SUBJECT as _STOCK_SUBJECT  # noqa: E402
 from l1agg.suggest import build_suggestions as _build_suggestions  # noqa: E402
+from l1agg.suggest import pair_correlation_candidate as _pair_corr_suggestion  # noqa: E402
 
 # SPEC v1.5: 实体别名表（SSoT，39-金融语义蒸馏系统接管维护）
 _ALIASES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "entity_aliases.json")
@@ -197,6 +198,53 @@ def _registry_peer_in_message(message, exclude=""):
         if pos >= 0 and (best is None or pos < best[0]):
             best = (pos, sym)
     return best[1] if best else None
+
+
+def _symbol_positions(message):
+    """按问句出现位置返回 [(pos, symbol), ...]（币种别名 + 龙头注册表合并）。
+
+    跨资产相关性/领先滞后必须按问句顺序决定 x/y（「谁领先谁」方向不能反），
+    `_symbols_in_message` 只认加密别名，标普500/NVDA 等会丢失。
+    匹配名只取「符号 + 完整 label + 常见简称」，不拆 label 词，避免「波动率/利差」
+    这类通用词被当成标的。
+    """
+    text = str(message or "")
+    if not text:
+        return []
+    found = {}
+    for sym, aliases in ENTITY_ALIASES.items():
+        best = -1
+        for alias in aliases:
+            if not alias or len(alias) < 2:
+                continue
+            pos = text.lower().find(alias.lower())
+            if pos >= 0 and (best < 0 or pos < best):
+                best = pos
+        if best >= 0:
+            found[sym] = best
+    try:
+        from l1agg.leader_registry import BINDINGS as _BINDINGS  # noqa: PLC0415
+        from l1agg.leader_registry import COMMON_ALIASES as _COMMON_ALIASES  # noqa: PLC0415
+    except Exception:  # noqa: BLE001 — 注册表不可用时只用币种别名
+        _BINDINGS, _COMMON_ALIASES = {}, {}
+    for sym, binding in _BINDINGS.items():
+        names = [sym, str(getattr(binding, "label", "") or "")]
+        names += [alias for alias, target in _COMMON_ALIASES.items() if target == sym]
+        pos = -1
+        for name in names:
+            if not name:
+                continue
+            if name.upper() == sym:
+                # 中文属于 \w，\b 在中英交界处不成立，改用显式字母/数字边界
+                m = re.search(rf"(?<![A-Za-z0-9]){re.escape(sym)}(?![A-Za-z0-9])", text.upper())
+                p = m.start() if m else -1
+            else:
+                p = text.find(name)
+            if p >= 0 and (pos < 0 or p < pos):
+                pos = p
+        if pos >= 0 and (sym not in found or pos < found[sym]):
+            found[sym] = pos
+    return sorted((pos, sym) for sym, pos in found.items())
 
 
 # ---- SPEC-54e P0：会话级联想推荐上下文（入口注入，避免改 7 个执行器签名）----
@@ -303,7 +351,7 @@ def _suggest_subject(message):
     return None
 
 
-def _attach_suggestions(result, symbol, subject=None):
+def _attach_suggestions(result, symbol, subject=None, peer=None):
     """生成确定性 suggestions 并挂到 result/data；无候选返回 None（交由回退路径）。"""
     derived = _derive_from_result(result)
     if subject:
@@ -358,6 +406,14 @@ def _attach_suggestions(result, symbol, subject=None):
         scorer=scorer,
         subject=subject,
     )
+    # 对比结果的追问主位：涨跌幅只是背景，滚动相关才说明联动是否稳定
+    pair_chip = {}
+    if _SUGGEST_CTX.get("intent") == "leader_compare" and peer:
+        pair_chip = _pair_corr_suggestion(symbol, peer)
+    if pair_chip:
+        suggestions = (
+            [pair_chip] + [s for s in (suggestions or []) if s.get("id") != pair_chip["id"]]
+        )[:3]
     if not suggestions:
         return None
     data = result.get("data")
@@ -368,11 +424,11 @@ def _attach_suggestions(result, symbol, subject=None):
     return suggestions
 
 
-def _attach_hooks(result, symbol, *, at_day=None, subject=None):
+def _attach_hooks(result, symbol, *, at_day=None, subject=None, peer=None):
     """答案尾部追问：优先确定性会话级 suggestions，失败/为空回退固定 4 钩子。FAIL-OPEN。"""
     if _suggestions_enabled():
         try:
-            if _attach_suggestions(result, symbol, subject):
+            if _attach_suggestions(result, symbol, subject, peer=peer):
                 return result
         except Exception:
             pass
@@ -1371,6 +1427,37 @@ def _stat_returns_with_dates(values, dates):
     return out_v, out_d
 
 
+def _stat_daily_map(symbol, days=730):
+    """成对统计取数：单一 UTC 日收盘口径的日频映射 {YYYY-MM-DD: close}。
+
+    非加密龙头（黄金/标普500/原油/个股）按 `leader_registry` 绑定序列读取——
+    `l1agg.candles` 只按 `{symbol}.close_usd` 取数，直接喂 US500/CL 会取不到；
+    加密与未绑定标的仍走 54 candles 日频快照（优先 snapshot，再退回 auto）。
+    取不到返回 {}，调用方显式降级（禁止空序列静默参与计算）。
+    """
+    try:
+        from l1agg.leader_registry import resolve as _resolve_binding
+    except Exception:  # noqa: BLE001 — 注册表不可用按加密路径处理
+        _resolve_binding = None
+    binding = _resolve_binding(symbol) if _resolve_binding else None
+    if binding is not None and str(getattr(binding, "asset_class", "")) != "crypto":
+        try:
+            return dict(_load_leader(_DAL_DB_PATH, symbol, days=days))
+        except (_AlignError, _PriceEchoError, TypeError, ValueError):
+            return {}
+    from l1agg.candles import CandleError  # noqa: PLC0415
+    from l1agg.candles import load as load_candles  # noqa: PLC0415
+
+    for policy in ("snapshot", "auto"):
+        try:
+            candles = load_candles(symbol, bar="1d", days=days, source_policy=policy)
+        except CandleError:
+            continue
+        if candles is not None and candles.sample_n:
+            return dict(zip(_stat_dates(candles.ts), candles.close, strict=False))
+    return {}
+
+
 def _stat_result(envelope):
     """能力层信封 → L1 执行器口径（answer 原样透出，数值不改写）。"""
     out = {
@@ -1646,7 +1733,14 @@ def exec_stat_query(message):
         return _stat_result(envelope)
 
     if capability_id in ("D-E05", "D-E11", "D-A11", "D-A12"):
-        peers = [s for s in _symbols_in_message(message) if s != symbol]
+        # 按问句出现顺序取标的：领先滞后/同向的方向由先后顺序决定（不能反），
+        # 且必须认得出标普500/NVDA/原油等非加密标的（币种别名表只覆盖加密）。
+        ordered = [sym for _pos, sym in _symbol_positions(message)]
+        if resolved_symbol and resolved_symbol not in ordered:
+            ordered.insert(0, resolved_symbol)
+        if ordered:
+            symbol = ordered[0]
+        peers = [s for s in ordered[1:] if s != symbol]
         if not peers:
             label = {
                 "D-E11": "跨资产同向",
@@ -1662,33 +1756,18 @@ def exec_stat_query(message):
                 "capability": capability_id,
             }
         peer = peers[0]
-        # 跨资产日收益必须同一「收盘锚点」：优先两侧都走日频快照（close_anchor=snapshot_last），
-        # 避免一侧真实日线（UTC 日末收盘）与一侧快照（日内时点）混算导致同期相关被低估；
-        # 某标的无快照时整体退回 auto，并在回答里标注锚点混用。
-        x_candles = y_candles = None
-        last_error = None
-        for policy in ("snapshot", "auto"):
-            try:
-                cx = load_candles(symbol, bar="1d", days=730, source_policy=policy)
-                cy = load_candles(peer, bar="1d", days=730, source_policy=policy)
-            except CandleError as e:
-                last_error = e
-                continue
-            if cx.sample_n and cy.sample_n:
-                x_candles, y_candles = cx, cy
-                break
-            last_error = last_error or "empty series"
-        if x_candles is None:
+        # 同一「UTC 日收盘」口径取数：非加密龙头按注册表绑定序列，加密走日频快照
+        x_map = _stat_daily_map(symbol)
+        y_map = _stat_daily_map(peer)
+        missing = symbol if not x_map else (peer if not y_map else "")
+        if missing:
             return {
                 "success": True,
                 "degraded": True,
-                "answer": f"{symbol}/{peer} K线数据不可用，暂无法计算相关性（{last_error}）",
+                "answer": f"{missing} 日频收盘序列不可用，暂无法计算相关性，不做推算。",
                 "data": None,
                 "capability": capability_id,
             }
-        # 按共同交易日（UTC 日期轴，日线 ts 已归一到 UTC 日首）对齐后取日收益
-        x_map = dict(zip(_stat_dates(x_candles.ts), x_candles.close, strict=False))
-        y_map = dict(zip(_stat_dates(y_candles.ts), y_candles.close, strict=False))
         common = sorted(set(x_map) & set(y_map))
         if len(common) < 2:
             return {
@@ -1703,27 +1782,16 @@ def exec_stat_query(message):
                 # ≥3 资产：共同交易日面板 → 日收益 → M05/M06/M07 相关矩阵
                 panel = {symbol: x_map, peer: y_map}
                 for extra in peers[1:]:
-                    extra_candles = None
-                    for policy in ("snapshot", "auto"):
-                        try:
-                            extra_candles = load_candles(
-                                extra, bar="1d", days=730, source_policy=policy
-                            )
-                        except CandleError:
-                            extra_candles = None
-                        if extra_candles is not None and extra_candles.sample_n:
-                            break
-                    if extra_candles is None or not extra_candles.sample_n:
+                    extra_map = _stat_daily_map(extra)
+                    if not extra_map:
                         return {
                             "success": True,
                             "degraded": True,
-                            "answer": f"{extra} K线数据不可用，多资产相关矩阵无法完整计算，不做推算。",
+                            "answer": f"{extra} 日频收盘序列不可用，多资产相关矩阵无法完整计算，不做推算。",
                             "data": None,
                             "capability": "D-E05",
                         }
-                    panel[extra] = dict(
-                        zip(_stat_dates(extra_candles.ts), extra_candles.close, strict=False)
-                    )
+                    panel[extra] = extra_map
                 common = sorted(set.intersection(*(set(m) for m in panel.values())))
                 if len(common) < 3:
                     return {
@@ -1781,10 +1849,7 @@ def exec_stat_query(message):
                 "data": None,
                 "capability": capability_id,
             }
-        result = _stat_result(envelope)
-        if x_candles.close_anchor != y_candles.close_anchor:
-            result["answer"] += "（两侧收盘锚点不同，相关值可能偏低）"
-        return result
+        return _stat_result(envelope)
 
     try:
         days = 1825 if capability_id == "D-B09" else 730
@@ -2542,6 +2607,7 @@ def exec_leader_compare(message):
     return _attach_hooks(
         {"success": True, "answer": out["text"], "data": out},
         symbol,
+        peer=out.get("peer"),
     )
 
 

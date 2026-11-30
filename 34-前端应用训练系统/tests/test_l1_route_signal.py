@@ -625,6 +625,34 @@ def test_pair_stat_dispatch_uses_aligned_returns(monkeypatch, message, capabilit
         assert (kwargs["x_name"], kwargs["y_name"]) == ("BTC", "ETH")
 
 
+@pytest.mark.parametrize(
+    "message,capability_id,x_name,y_name",
+    [
+        ("黄金和标普500的滚动相关", "D-A11", "XAU", "US500"),
+        ("标普500和黄金的领先滞后", "D-A12", "US500", "XAU"),
+    ],
+)
+def test_pair_stat_resolves_registry_symbols(monkeypatch, message, capability_id, x_name, y_name):
+    """非加密标的（标普500）按问句顺序解析；领先滞后方向不能反。"""
+    calls = _patch_stat_capabilities(monkeypatch)
+    monkeypatch.setattr(dqe, "_stat_daily_map", lambda _symbol, **_kwargs: _daily_map())
+
+    out = dqe.exec_stat_query(message)
+
+    assert out["capability"] == capability_id
+    _, kwargs = calls[0]
+    assert len(kwargs["x"]) == len(kwargs["y"]) == 89
+    if capability_id == "D-A11":
+        assert kwargs["name"] == f"{x_name}/{y_name}"
+    else:
+        assert (kwargs["x_name"], kwargs["y_name"]) == (x_name, y_name)
+
+
+def _daily_map(n=90, base=100.0):
+    ts = [1704067200 + i * 86400 for i in range(n)]
+    return dict(zip(dqe._stat_dates(ts), [base + i for i in range(n)], strict=False))
+
+
 def test_stat_dispatch_missing_data_and_peer_fail_open(monkeypatch):
     calls = _patch_stat_capabilities(monkeypatch)
     monkeypatch.setattr(dqe, "_load_stat_series", lambda *_args, **_kwargs: None)
