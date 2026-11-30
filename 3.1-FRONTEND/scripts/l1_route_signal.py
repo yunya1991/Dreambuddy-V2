@@ -269,7 +269,23 @@ R_DETERMINISTIC_REGISTRY = "deterministic_keyword_registry"
 # 与 DETERMINISTIC_INTENTS 的区别：这类意图不是单维数值输出，而是"检索 + 选条"；
 # 但检索的对象是新闻产物，不是认知记忆——拿认知召回当门槛会让检索永远空转
 # （云端实测：认知库无新闻问法 → recall_empty → 全部交 L2，前端表现为无响应）。
-EXECUTOR_AVAILABILITY_INTENTS = frozenset({"event_listing"})
+EXECUTOR_AVAILABILITY_INTENTS = frozenset(
+    {
+        "event_listing",
+        # 以下执行器同样读本地制品/DAL 且自带 degraded FAIL-OPEN：
+        # 云端认知库不可用时 evaluate_route 走静态兜底 → 一律交 L2，
+        # 前端表现为「基本面/数据研究/技术图表没有钩子」。这里按"确定性取数"直答。
+        "fundamental_valuation",
+        "data_query",
+        "data_insight",
+        "contradiction_insight",
+        "path_insight",
+        "asset_class_trend",
+        "event_analysis",
+        "risk_control",
+        "technical_analysis",
+    }
+)
 R_EXECUTOR_AVAILABILITY = "executor_artifact_available"
 R_ANALYSIS_REQUIRES_L2 = "analysis_requires_l2"
 
@@ -397,7 +413,8 @@ _FALLBACK_PATTERNS = [
     (
         "technical_analysis",
         re.compile(
-            r"技术面|技术指标|技术形态|卦象|置信度|K线|均线|MACD|RSI|布林|背离|支撑位|压力位"
+            r"技术面|技术指标|技术形态|技术图表|走势图|日线图|分时图|图表|卦象|置信度"
+            r"|K线|均线|MACD|RSI|布林|背离|支撑位|压力位"
         ),
     ),
     (

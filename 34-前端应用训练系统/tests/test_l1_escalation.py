@@ -147,6 +147,33 @@ def test_existing_hooks_not_duplicated(monkeypatch):
     assert result["hooks"] == [{"label": "x"}]
 
 
+def test_technical_chart_maps_to_technical_analysis():
+    for q in ("比特币日线技术图表", "ETH 走势图", "BTC 技术图表"):
+        assert lrs.detect_intent_regex(q) == "technical_analysis", q
+
+
+def test_data_intents_bypass_recall_gate_and_get_hooks():
+    """基本面/数据研究：云端无认知召回时也要 L1 直答并带追问。"""
+    for q, expect in (
+        ("比特币基本面估值", "fundamental_valuation"),
+        ("宏观数据研究", "data_query"),
+    ):
+        proc = subprocess.run(
+            [sys.executable, "l1_route_signal.py", json.dumps({"message": q})],
+            cwd=_SCRIPTS,
+            env=os.environ.copy(),
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        assert proc.returncode == 0, proc.stderr[-300:]
+        data = json.loads(proc.stdout)
+        assert data["intent"] == expect, (q, data.get("intent"))
+        assert data["handled"] is True, (q, data.get("route_signal"))
+        suggestions = (data.get("data") or {}).get("suggestions") or data.get("suggestions") or []
+        assert suggestions or "您还可以继续问" in data.get("answer", ""), q
+
+
 def test_suggestion_intents_are_executable():
     """AC4（静态面）：每条建议的 intent 都必须能命中 L1 执行器注册表。"""
     _module_root = os.path.abspath(os.path.join(_SCRIPTS, "..", "..", "54-L1架构能力聚合层"))
