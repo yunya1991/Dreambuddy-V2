@@ -2,6 +2,10 @@
 # -*- coding: utf-8 -*-
 """29 层 Publisher 适配器（42 层 registry.yaml 声明的接入点）。
 
+DEPRECATED（2026-12-01）：23 层已移除 29 影子状态写入，本适配器依赖的
+event_driven_state.json 不再产生；当前只会在文件缺失时 fail-open（unavailable）。
+未来恢复应改为直读 29 `runtime/event_veto_state.json`（VetoState schema）。
+
 职责（42 层 SPEC §2.3/§2.4 一期接入清单）：
 - 只读 29 层事件驱动策略影子模式状态 event_driven_state.json，不侵入 29 系统
 - 信号来源：23 层 kline_event_handler 调用 29 层 EventDrivenStrategy.evaluate()

@@ -1,6 +1,6 @@
 """P1-2 拆分组件: EventReceiver
 
-从 kline_event_handler.py 拆出的 K线事件接收 + L1 R向量 + AGI-A签名 + 事件驱动状态职责。
+从 kline_event_handler.py 拆出的 K线事件接收 + L1 R向量 + AGI-A签名 + entry23 心跳职责。
 
 来源: SPEC v0.3 §2.B — kline_event_handler 多职责缝合体拆分
 """
@@ -24,7 +24,7 @@ class EventReceiver:
 
     职责:
       1. receive_kline: L1 R向量计算 + AGI-A 路径签名
-      2. write_event_driven_state: 事件驱动策略影子模式状态写入
+      2. write_heartbeat: entry23 独立心跳（原子写 runtime/entry23_heartbeat.json）
     """
 
     def __init__(self, mode: str = "MVP", router: Any = None) -> None:
@@ -94,122 +94,28 @@ class EventReceiver:
             "agi_signature": agi_signature,
         }
 
-    def write_event_driven_state(
-        self,
-        kline_data: dict[str, Any],
-        result: dict[str, Any],
-    ) -> None:
-        """将 EventSignal 写入 23 自有 JSON 状态文件（跨进程通信 · 影子模式）.
+    def write_heartbeat(self, symbol: str) -> None:
+        """entry23 独立心跳（S1：与 29 事件影子状态解耦）.
 
-        状态文件落在 23 runtime，外部读取方通过 ``EVENT_DRIVEN_STATE_PATH`` 约定路径，
-        23 不再写入任何 11 域目录。
-        影子模式：仅评估 + 写状态文件，不影响 on_kline_close 主链路的 d* 决策。
-
-        FAIL-OPEN：写入失败不影响主链路。
+        每次 K 线收盘原子写 ``runtime/entry23_heartbeat.json``，供 15 监控
+        `entry23_heartbeat` 判定进程存活；可用 ``ENTRY23_HEARTBEAT_PATH`` 覆盖。
+        FAIL-OPEN：任何异常只告警，不影响主链路。
         """
-        # 2026-12-01：29 事件影子注入默认关闭（enable_event_driven_shadow）；
-        # 开关判定异常同样按「关闭」处理，宁可不注入也不误写状态。
         try:
-            from dreambuddy_evolution.agi_config import is_enabled
-
-            if not is_enabled("enable_event_driven_shadow"):
-                return
-        except Exception as _e:  # noqa: BLE001 — FAIL-OPEN 到关闭
-            logger.debug("[EventDriven] shadow switch lookup fail (default off): %s", _e)
-            return
-
-        try:
-            _override = os.getenv("EVENT_DRIVEN_STATE_PATH", "").strip()
-            if _override:
-                state_path = Path(_override)
+            override = os.getenv("ENTRY23_HEARTBEAT_PATH", "").strip()
+            if override:
+                path = Path(override)
             else:
-                state_path = (
-                    Path(__file__).resolve().parents[2] / "runtime" / "event_driven_state.json"
-                )
-            state_path.parent.mkdir(parents=True, exist_ok=True)
-
-            # 影子模式评估 EventSignal
-            strategy = self._router.get_event_driven_strategy()
-            signal_dict: dict = {}
-            if strategy is not None:
-                try:
-                    signal = strategy.evaluate(kline_data)
-                    signal_dict = signal.to_dict() if hasattr(signal, "to_dict") else {}
-                except Exception as e:
-                    logger.warning("[EventDriven] evaluate() crash (FAIL-OPEN): %s", e)
-                    signal_dict = {"signal": "neutral", "reason": f"evaluate_fail: {e}"}
-
-            # 提取 close price
-            closes = kline_data.get("close", [])
-            close_price = None
-            try:
-                if closes is None:
-                    close_price = None
-                elif hasattr(closes, "__len__") and len(closes) > 0:
-                    close_price = float(closes[-1])
-                else:
-                    close_price = float(closes) if closes else None
-            except (TypeError, ValueError):
-                close_price = None
-
-            # enable_event_dominance 开关
-            event_dominance: dict = {}
-            try:
-                from dreambuddy_evolution.agi_config import get_switch as _gs_ed
-
-                if _gs_ed("enable_event_dominance", False):
-                    from event_driven.event_dominance_controller import EventDominanceController
-
-                    _edc = EventDominanceController()
-                    _conviction = float(signal_dict.get("conviction", 0.5))
-                    _macro_dir = str(signal_dict.get("macro_direction", "neutral"))
-                    _data_quality = float(signal_dict.get("data_quality", 1.0))
-                    _in_fomc = bool(signal_dict.get("in_fomc_cycle", True))
-                    _dd = _edc.decide(
-                        conviction=_conviction,
-                        macro_direction=_macro_dir,
-                        data_quality=_data_quality,
-                        in_fomc_cycle=_in_fomc,
-                    )
-                    event_dominance = (
-                        _dd.to_dict()
-                        if hasattr(_dd, "to_dict")
-                        else {
-                            "filter_level": getattr(_dd, "filter_level", "none"),
-                            "active": getattr(_dd, "active", False),
-                        }
-                    )
-            except Exception as _e:
-                logger.debug("[EventDominance] FAIL-OPEN: %s", _e)
-
-            state = {
+                path = Path(__file__).resolve().parents[2] / "runtime" / "entry23_heartbeat.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            payload = {
                 "updated_at": datetime.now().isoformat(),
-                "symbol": str(kline_data.get("symbol", "UNKNOWN")),
-                "mode": "shadow",
-                "signal": signal_dict,
-                "event_dominance": event_dominance,
-                "main_chain": {
-                    "d_star": result.get("d_star"),
-                    "action": result.get("action"),
-                    "ri": result.get("ri"),
-                    "regime": result.get("regime"),
-                },
-                "kline": {
-                    "close": close_price,
-                    "timestamp": kline_data.get("timestamp"),
-                },
+                "symbol": str(symbol or "UNKNOWN"),
+                "mode": self.mode,
+                "pid": os.getpid(),
             }
-            # 原子写入：先写临时文件再 os.replace
-            tmp_path = state_path.with_suffix(".json.tmp")
-            tmp_path.write_text(
-                json.dumps(state, ensure_ascii=False, indent=2, default=str),
-                encoding="utf-8",
-            )
-            os.replace(tmp_path, state_path)
-            logger.debug(
-                "[EventDriven] state written: %s signal=%s",
-                state["symbol"],
-                signal_dict.get("signal", "n/a"),
-            )
+            tmp_path = path.with_suffix(path.suffix + ".tmp")
+            tmp_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp_path, path)
         except Exception as e:
-            logger.warning("[EventDriven] write_event_driven_state fail (FAIL-OPEN): %s", e)
+            logger.warning("[Heartbeat] write fail (FAIL-OPEN): %s", e)

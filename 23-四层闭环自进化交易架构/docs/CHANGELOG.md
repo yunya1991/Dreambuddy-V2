@@ -1,23 +1,25 @@
 # 23-四层闭环自进化交易架构 — 变更日志
 
-> **版本**: v1.24 | **更新日期**: 2026-11-25
+> **版本**: v1.26 | **更新日期**: 2026-12-01
 > **定位**: 模块级变更日志，对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
 
 ---
 
-## [v1.25] - 2026-12-01 (29 事件影子注入默认关闭)
+## [v1.26] - 2026-12-01 (29 事件影子注入彻底移除，心跳独立)
 
 ### 变更
 
-- **背景**：29 事件注入 23 仅允许模拟作用；为避免 23 主链路隐式依赖 29，新增 AGI 开关
-  `enable_event_driven_shadow`（[agi_config.py](../dreambuddy_evolution/agi_config.py)），**默认 False**。
-- **实现**：`EventReceiver.write_event_driven_state`（[event_receiver.py](../dreambuddy_evolution/engines/event_receiver.py)）
-  入口先判开关，关闭时不构造 `EventDrivenStrategy`、不写 `runtime/event_driven_state.json`；
-  开关判定异常 FAIL-OPEN 到「关闭」。
-- **恢复方式**：环境变量 `ENABLE_EVENT_DRIVEN_SHADOW=1`（需重启 entry23），无需改代码。
-- **边界**：50→22 实盘链的 29 veto 直读 29（`veto_reader.py`），不经过 23，不受影响；
-  23 的路径注入开关 `enable_event_driven_path` 本就默认关闭。
-- **测试**：新增 `tests/test_event_driven_shadow_switch.py` 5 例（默认关 / 显式开 / 显式关 / 判定异常）。
+- **背景**：29 事件注入 23 只允许模拟作用，属拆域残留；② 事件主导写入、③ 影子评估+写状态
+  两条通道与 `conviction_scorer` / `event_dominance_controller` 兼容层一并清理。
+- **删除**：`EventReceiver.write_event_driven_state`（构造 29 `EventDrivenStrategy`、写
+  `runtime/event_driven_state.json`）、handler 影子调用、`enable_event_driven_shadow` 开关、
+  两个 29 兼容转发层；`EventDrivenStrategy` 模块级导入保留（仅供默认关闭的 ① 路径注入使用）。
+- **新增**：`EventReceiver.write_heartbeat`（原子写 `runtime/entry23_heartbeat.json`），
+  handler 每根 K 线调用；15 监控 `entry23_heartbeat` 改指该文件（900s/P1），心跳不再依赖 29。
+- **保留**：`enable_event_dominance`（29 测试与 49 协议基线依赖该键）、`event_context` 注入
+  （`primary_contradiction_detector` / `result_aggregator` 仍在消费）。
+- **边界**：50→22 实盘链的 29 veto 直读 29（`veto_reader.py`），不经过 23，不受影响。
+- **测试**：新增 `tests/test_entry23_heartbeat.py` 3 例；删除 `test_event_driven_shadow_switch.py`。
 
 ---
 

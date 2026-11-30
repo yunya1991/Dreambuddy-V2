@@ -1,7 +1,7 @@
-﻿# SPEC-49 神经网络交易系统框架协议 v0.14.2
+﻿# SPEC-49 神经网络交易系统框架协议 v0.14.3
 
-- 状态：🟡 v0.14.2 双决策链架构评审稿（v0.13 评审完成 + 双链隔离 / 50-NN主矛盾评估器 / 48 统一数据训练接口 / 基因治理；**v0.14.2 按同行评审 M1-M9 修订：50 evidence→path 合成、对照隔离、R3 依赖、50 执行权、11 子池写入条件、40→48 迁移、约束字段、契约 v1.1、DEC-02 修订**；**第二轮复审通过（M2/M5，2026-11-07）+ ADR-0002 accepted**；实施受 R0 MVB 5/5 门禁约束；本文只定义架构、协议契约、提案与路线，不含实现代码）
-- 日期：2026-11-07
+- 状态：🟡 v0.14.3 双决策链架构评审稿（v0.13 评审完成 + 双链隔离 / 50-NN主矛盾评估器 / 48 统一数据训练接口 / 基因治理；**v0.14.2 按同行评审 M1-M9 修订：50 evidence→path 合成、对照隔离、R3 依赖、50 执行权、11 子池写入条件、40→48 迁移、约束字段、契约 v1.1、DEC-02 修订**；**第二轮复审通过（M2/M5，2026-11-07）+ ADR-0002 accepted**；**v0.14.3（2026-11-27）仅回填云端运行现状：§0.5 现状核验表、§0.6/§6.2/§12.6/§12.7 的 50 paper→live:50-bypass 口径修正，未改任何契约与协议**；实施受 R0 MVB 5/5 门禁约束；本文只定义架构、协议契约、提案与路线，不含实现代码）
+- 日期：2026-11-07（v0.14.3 更新于 2026-11-27）
 - 归属：49-交易框架协议（交易域总体框架与协议唯一事实源）
 - 上游输入：数据层（18 采集 / 19 DAL / 20 清洗 / 21 特征 / 38 数据库）、39 金融语义蒸馏、9 基本面分析
 - 宏观层：40 周期神经网络 → 43 战略承接推演层（宏观弹性约束生成）
@@ -72,6 +72,20 @@
 - 图中“所有子交易系统受宏观约束”是目标；现状只有 11 `war_state` 被 23 消费，40/43 宏观约束“注入但零消费”（§11）。
 - 任何“已落地/已接线”表述均应以 §10 代码核验结论为准；文档与代码冲突时以代码为准。
 
+**2026-11-27 云端现状核验（覆盖上面第 2 条「13→16→22 未接线」与源数口径；「40/43 宏观约束零消费」本次未核验，仍以 §11 为准）**：
+
+| 环节 | 实测事实 |
+|---|---|
+| 42 总线 | `nn-live-chain.timer` 每 5 分钟运行，`bus_state.json` 17 信号 / 0 拒绝；实际发布源 **12 个**（8 源 + `40-divergence` + `40-resonance` + `11-bcrm-tactical`），非文档早前的 8 源 |
+| 40 周期 NN | 日更 00:02–00:04 全量产出（`cycle_state` / `strategy_mapping` / `resonance_matrix` / `washout_verdicts` / `fund_flow`）；P5、P6 门禁均 `ALLOW_TRAINING` |
+| 43 战略承接 | `43-strategic-publish.timer` 每 30 分钟；19:18 产出 `strategic_extension_signal`，`shadow=true` |
+| 50 矛盾评估 | 每 5 分钟出决策；当日 3248 条（paper 2229 + `live:50-bypass` 1019）；22 账本 10 开 8 平、当前 6 仓 |
+| 执行层 | `13→16→22` 已按 22 `TradeExecutionGateway` 串起（23 与 50 均经网关）；47 `execution_rights` 73 标的：3 `live:23-gateway` + 70 `live:50-bypass` |
+| 23 自进化链 | `entry23` / `exit23` active，当日 1 平 4 减；作为对照链独立运行 |
+| 40 训练侧 | `shadow_status.json` 停更于 2026-11-13、`p6_gate_status.json` 停更于 2026-11-11，P6 E3 shadow 无定时器刷新 |
+
+> 结论：**双决策链已在云端并行运行**，而非“R0 进行中 / 50 本地-only”。`paper-only` 表述仅适用于 50 的 shadow 记录路径，生产执行路径已按 `live:50-bypass` 放行。
+
 ### 0.6 v0.14 双决策链架构（最新口径，覆盖历史单链表述）
 
 自 v0.14 起，交易域采用**两条并行决策链**：
@@ -85,6 +99,7 @@
 - 48 → 40：**主供体**（统一数据口径、训练、度量、相变判定）。
 
 **边界**：50 不 import 23 运行时模块/状态；23 不 import 50；两边不共享权重、样本、运行时文件。执行层按 `execution_rights` 单标的单出口；50 初期仅 paper。
+**2026-11-27 修正**：50 的 paper 表述仅指 shadow 记录路径；生产执行已按 47 `execution_rights` 对 70 标的启用 `live:50-bypass`（BTC/ETH/SOL 仍归 `live:23-gateway`），当日已产生实盘成交。详见 §0.5 现状核验表。
 
 ---
 
@@ -118,7 +133,7 @@
 | **42 协调层** | 协调层 | 插件总线/参数治理 | `registry.yaml`、`bus_state.json`、`params_active.json` |
 | 11-BCRM2.0 | 子交易系统 | 辩证 ML 技术分析 | 五域状态、BCRM2 inference、`position_factor` / `sl_tighten` |
 | 11-BDSM | 子交易系统 | 基本面/价值驱动 | `bdsm_snapshot_*.json`、`direction_constraint` / `cap_multiplier` |
-| 29 事件驱动 | 子交易系统 | 离散宏观事件脉冲 | `EventSignal`、`event_driven_state.json`（由 23 写） |
+| 29 事件驱动 | 子交易系统 | 离散宏观事件脉冲 | `EventSignal`、`VetoState`（`runtime/event_veto_state.json`；**23 代写影子状态已于 2026-12-01 退役**） |
 | **23 四层闭环自进化** | **决策层** | **矛盾裁决 + 最终决策** | FinalDecisionSignal v1、`23_signal_state.json`（目标） |
 | 执行层 paper MCP（历史名 `l0.trade-exec.mcp`） | **封装执行层** | paper 唯一出口 | 9 工具、paper 账本、执行样本 |
 | 11 交易执行器（okx_client） | **封装执行层** | live 唯一出口（旁路） | 实盘订单、成交（不经 MCP） |
@@ -924,7 +939,7 @@ L2 ──只读 tools/call──▶ agent.debate.mcp ──读──▶ 对抗�
 | 14 | 42 不是 MCP 壳；bus_state 当前 10 条全 bdsm；params 零消费者 | `mcp_capabilities.yaml` 无 42；`signal_bus.py`；`runtime/bus_state.json`；grep `params_active` |
 | 15 | 43 `shadow=True` 硬编码；档位 `light_defense`；不读 strategy_mapping | `signal_publisher.py:145-156,153,176`；`cycle_state_adapter.py:29-31` |
 | 16 | 硬编码路径：42=6 适配器、23=2、43=3、40=22 | 全树 grep `/home/luke/dreambuddy` |
-| 17 | 封装执行层 paper MCP 9 工具、paper-only、execution_rights 三态；16/22 未接线 | `server.py:1476-1488`；`execution_rights.json`；SPEC-L0 §4 |
+| 17 | 封装执行层 paper MCP 9 工具、paper-only、execution_rights 三态；**2026-11-27 复核：16/22 已接入 22 `TradeExecutionGateway`，23/50 均经网关落账** | `server.py:1476-1488`；`execution_rights.json`；`22-执行引擎中心/trade_execution_gateway`；SPEC-L0 §4 |
 | 18 | ~~L1 交易层 MCP 未实现~~ **已落地** | `mcp_shells/l1_trading/server.py` 存在；registry v1.2-mcp 已登记（10 工具） |
 
 ---
@@ -1574,15 +1589,15 @@ M6（训练/反馈/约束校准）
 
 | 差距 | 现状 | 阶段 |
 |---|---|---|
-| 50 未实现 | 仅 v0.14 设计；无目录/代码 | R0 |
+| 50 未实现 | **2026-11-27 已关闭**：50 代码 28 个模块落位、285 测试全绿、云端每 5 分钟出决策（当日 3248 条） | R0（已完成） |
 | 48 未具备数据/训练网关 | SPEC v0.5 为度量/实验域；无统一数据 schema/训练 API | R4 |
 | 43 约束字段不全 | 无资产数量/多空数量字段；`leverage_cap` 未发布进 strategic_extension；**“相关资产”分组未定义**（M7，需 `asset_groups`/`correlation_bucket`） | R1a |
 | 16 定容缺口 | `capital_allocator` 存在（`component.py:86`）但无 `long/short_count_cap`；R1b 是新建能力非参数化 | R1b |
 | 11 子池状态写入条件 | `polling_trader._write_subpool_state()` 仅在 `_write_shadow_signal()`（执行权拦截）内调用；11 live 执行权开启时 42 无源（M5） | R0 |
-| 42 8 源未在线 | P1 代码完成但运行态未达：仓库内 `bus_state.json` 为 2026-10-29 快照（10 条、单源 `bdsm`）；运行时实测 2026-11-07 仅 `40-cycle` 单源。**v0.14.1 起 R0 验收改为硬门槛**（见 §13.10 R0） | R0 |
-| 50 执行接线 | 13 已接线；16/22 未 import；OrderPort 自包含 | R3 |
-| 执行权分区 | `execution_rights` 未定义 50 paper/live 分区 | R1/R3 |
-| 40 训练通道 | 40 P5/P6 门禁锁定；48→40 训练建议接口未建；**40 现直读 39/9，切换 48 唯一接口的适配器/双读校验未建（M6）** | R4 |
+| 42 8 源未在线 | **2026-11-27 已关闭**：云端 `bus_state.json` 17 信号 / 0 拒绝，实际 12 源在线（8 基础源 + `40-divergence` + `40-resonance` + `11-bcrm-tactical`） | R0（已完成） |
+| 50 执行接线 | **2026-11-27 部分关闭**：50 决策经 22 `TradeExecutionGateway` 落账（账本 10 开 8 平）；13 风控在网关内调用，独立接线状态以 13/22 域文档为准 | R3（进行中） |
+| 执行权分区 | **2026-11-27 已关闭**：47 `execution_rights.json` v0.9 定义 73 标的 = 3 `live:23-gateway` + 70 `live:50-bypass`，默认 `paper` / `reject_mcp` | R1/R3（已完成） |
+| 40 训练通道 | **2026-11-27 部分关闭**：40 P5/P6 门禁均已 `ALLOW_TRAINING`；40 已产出 `nn_feedback_consumption.json`（48→40 建议消费）；P6 E3 shadow 停更（11-13 起）仍待修 | R4（进行中） |
 | 契约 source 枚举 | FinalDecisionSignal v1 为 `const:"23-evolution"`；50-nn 会被拒绝；**落地策略：新增 v1.1 文件（enum），v1 保持 frozen（M8）** | R0-02 |
 | 基因登记 | 无 registry | R0 |
 
@@ -1605,7 +1620,7 @@ M6（训练/反馈/约束校准）
 |---|---|---|
 | G-01 | DEC-02“23 唯一最终决策出口” vs 双决策链 | **DEC-31**：v0.14 过渡期双链并行；23 为对照；50 为 NN 链出口；收敛由数据裁决（ADR-0002） |
 | G-02 | 50 与 23 的代码/状态耦合 | **DEC-32**：50 不 import 23 运行时；23 仅设计参考；NN→23 基因注入单向 |
-| G-03 | 执行层双出口 | **DEC-36**：`execution_rights` 分区；50 paper-only 起步；同标的同时刻单出口 |
+| G-03 | 执行层双出口 | **DEC-36**：`execution_rights` 分区；50 paper-only 起步；同标的同时刻单出口。**2026-11-27 现状**：50 已对 70 标的启用 `live:50-bypass`（BTC/ETH/SOL 归 23-gateway），分区仍满足单出口 |
 | G-04 | 48 从度量域扩为数据/训练网关 | **DEC-33/DEC-42**：48 为 40 唯一对接口；扩域需 48 SPEC v0.6 评审 |
 | G-05 | 40 训练门禁 | **DEC-41**：沿用 DEC-29 P5/P6 门禁；训练建议制、可审计 |
 | G-06 | 契约冻结 | **DEC-35**：复用 FinalDecisionSignal 字段结构；新增 `final_decision_signal.v1.1.json`（`source` enum 含 `23-evolution`/`50-nn`），v1 保持 frozen；manifest 升 contract-freeze-v2 + ADR（**非 additive**） |
@@ -1620,7 +1635,7 @@ M6（训练/反馈/约束校准）
 | **DEC-33** | **48 为 40 的唯一对接口**；39 经 L0 MCP、9 纳入 48 统一口径；39/9 不直连 40 |
 | **DEC-34** | 基因注入方向：**NN → 23**（经原 42→23 shadow 端口）。**“23 零改动”精确边界**：23 运行时状态、权重、样本、生产行为零改动；允许的仅有 23 侧**可选模块/开关/配置**（默认关、经 23 评审采纳、shadow ≥2 周、可回滚）。任何改变 23 默认行为的注入都违反本决议 |
 | **DEC-35** | FinalDecisionSignal 字段结构复用；`source` **const→enum**（`23-evolution`/`50-nn`）为结构变更，manifest 升 contract-freeze-v2；ADR-0002 附受影响代码清单（v0.14.1 修正） |
-| **DEC-36** | `execution_rights` 分区：50 初期 paper-only；23 保持 live 现状；同一标的同时刻单出口；live 灰度需评审 |
+| **DEC-36** | `execution_rights` 分区：50 初期 paper-only；23 保持 live 现状；同一标的同时刻单出口；live 灰度需评审。**2026-11-27 现状修订**：50 已完成 70 标的 `live:50-bypass` 灰度并产生实盘成交，`paper` 仅指 shadow 记录路径 |
 | **DEC-37** | 40/43 弹性约束四项：资产偏置（数量）、多空数量偏置、仓位、杠杆；只作包络钳位，不进矛盾评分 |
 | **DEC-38** | 50 证据融合：角色分类 + 同源去重 + provenance + intent 分轨 + horizon 分层；29-event/23-contradiction 自环不入投票 |
 | **DEC-39** | 50 使用独立 W6/样本存储；provenance 隔离；NN→23 基因注入前不污染 23 的 W6 |
@@ -1650,7 +1665,7 @@ M6（训练/反馈/约束校准）
 | **R0-09** | **架构 SSoT 收录 50**：更新 `1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md` 与文档索引 | 1-ARCHITECTURE、0-系统文档管理 | 50 在 SSoT/索引可见；无断链 | — | 恢复旧索引 | ☑ |
 | **R1a-01** | 43 约束字段 + `strategic_extension_signal.json` 落盘 | 43 signal payload | runtime 文件存在；四项约束可查询 | — | 恢复旧 payload | ☑（2026-11-08 复核：43 signal_publisher 已按四档约束包络（attack/defend/light_defense/full_freeze）将 leverage_cap/asset_count_cap/long_count_cap/short_count_cap/net_bias 随 per_asset_class 发布进 strategic_extension payload；运行时文件三个资产类（crypto_usdt/us_stock/precious_metal）字段取值完整，当前 light_defense 档） |
 | **R1b-01** | 16 定容参数：`long_count_cap`/`short_count_cap`/`net_bias`/杠杆 | 16 capital_allocator | 约束可钳位；13 最终否决 | `ENABLE_16_CONSTRAINTS=0` | 置 0 | ☑（2026-11-08 核验：16 constraint_envelope 已含 leverage_cap/long_count_cap/short_count_cap/net_bias，R1b 钳位逻辑已落地） |
-| **R1c-01** | execution_rights 分区（50 paper / 23 live） | 47 registry | 单标的单出口 | — | 恢复旧 registry | ☑（2026-11-08 核验：47 execution_rights.json 已含 fifty_nn_domain 分区，50 paper-only、50_KILL_SWITCH、Mandate-for-live、单出口声明完整） |
+| **R1c-01** | execution_rights 分区（50 paper / 23 live） | 47 registry | 单标的单出口 | — | 恢复旧 registry | ☑（2026-11-08 核验：47 execution_rights.json 已含 fifty_nn_domain 分区，50 paper-only、50_KILL_SWITCH、Mandate-for-live、单出口声明完整；**2026-11-27 更新：70 标的已 `live:50-bypass`，3 标的 `live:23-gateway`**） |
 | **R2-01** | 50 融合：去重/provenance/intent/horizon/4 维/Dominance/W6 | `50/core/*` | A/B 报告**只解释相对 R0-04 基线的增量**；无双计 | `ENABLE_50_FUSION=0` | 置 0 | ☐ |
 | **R3-01** | 50 → 13→16→22 paper MCP 接线。**依赖 R-L0-02（16/22）**；未完成前先用 13 + 自包含 OKXPaperLedger，16/22 到位后替换 | `50/adapters/execution_writer.py`、执行层 | paper 全链路对账；依赖状态登记 | `ENABLE_50_EXECUTION=0` | 置 0 | ☑（2026-11-08 核验：50→13 fail-closed→16 PACA→22 tee_core 接线贯通，四适配器测试齐备，端到端 paper 冒烟通过，见 50 SPEC v0.3.0） |
 | **R1a-01** | 43 约束字段 + `strategic_extension_signal.json` 落盘 | 43 signal payload | runtime 文件存在；四项约束可查询 | — | 恢复旧 payload | ☐ |

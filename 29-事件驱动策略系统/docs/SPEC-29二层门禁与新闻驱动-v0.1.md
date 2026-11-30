@@ -84,7 +84,7 @@
 | `_score_news` 读 `news_sentiment_score` ∈ [0,1]，0.5 中性；无数据 FAIL-OPEN 0.5 | 同上 `:961-985` |
 | `news_sentiment_score` 全仓**没有任何生产者**，只有测试与 49 的 mock 基线注入 | `49-交易框架协议/scripts/m0_paper_baseline.py:52`、`29/tests/test_news_score.py` |
 | `EventDrivenTrader` 具备开仓/仓位/SL-TP/脉冲衰减离场 | `event_driven_strategy.py:1250-1412` |
-| 影子状态写 `23/runtime/event_driven_state.json`（原子写） | `23-.../engines/event_receiver.py:97-205` |
+| ~~影子状态写 `23/runtime/event_driven_state.json`~~ **已退役（2026-12-01）**：23 不再构造 29 策略或写影子状态；entry23 改独立心跳 `runtime/entry23_heartbeat.json` | 历史：`23-.../engines/event_receiver.py` |
 
 ### 2.2 主网络与下单链路
 

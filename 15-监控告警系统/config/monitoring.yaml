@@ -68,9 +68,10 @@ artifacts:
     timestamp_field: null
     ttl_seconds: 93600
     severity: P2
-  # entry23 活体心跳：entry_runner 每 300s 每币写一次（kline_event_handler → event_receiver）
+  # entry23 活体心跳：entry_runner 每根 K 线由 EventReceiver.write_heartbeat 原子写
+  # （2026-12-01 起独立于 29 影子状态文件；29 影子写入已退役）
   - name: entry23_heartbeat
-    path: 23-四层闭环自进化交易架构/runtime/event_driven_state.json
+    path: 23-四层闭环自进化交易架构/runtime/entry23_heartbeat.json
     timestamp_field: null
     ttl_seconds: 900         # 3 轮（900s）无心跳即 P1，替代原先用决策审计判存活
     severity: P1

@@ -23,7 +23,7 @@ description: Connect to and operate the DreamBuddy cloud host 43.160.201.117 ove
 | 前端目录 | `/home/luke/dreambuddy/3.1-FRONTEND`（`.next` 在此，**不在仓库根**） |
 | 前端服务 | `dreambuddy-frontend@3001.service` 与 `dreambuddy-frontend@3002.service`（模板 `dreambuddy-frontend@.service`，`ExecStart=/usr/bin/pnpm exec next start -p %i -H 127.0.0.1`）；Nginx upstream `dreambuddy_next` 同时在 3001/3002 间负载均衡；不存在 `dreambuddy-frontend.service` 这个普通单元 |
 | Python 解释器 | `/home/luke/venv-trading/bin/python` |
-| 23 域 | `dreambuddy-entry23.service` 以 `--dry-run`（模拟盘）运行；29 事件注入 23 **仅模拟**且 `enable_event_driven_shadow` 默认关（`ENABLE_EVENT_DRIVEN_SHADOW=1` 才恢复影子评估/状态写入）；**禁止 23→22 真实下单**；唯一实盘链为 `dreambuddy-nn-live-chain.timer`（50→22，29 veto 默认生效） |
+| 23 域 | `dreambuddy-entry23.service` 以 `--dry-run`（模拟盘）运行；29 事件注入 23 **已彻底移除**（不再构造 29 策略、不写影子状态），entry23 仅写独立心跳 `runtime/entry23_heartbeat.json`；**禁止 23→22 真实下单**；唯一实盘链为 `dreambuddy-nn-live-chain.timer`（50→22，29 veto 默认生效） |
 | 前端 systemd 环境 | 仅 `COGNITIVE_PYTHON=/home/luke/venv-trading/bin/python`；**未配** `DSH_API_BASE`、`NEXT_PUBLIC_BRIDGE_URL` |
 | 51 venue bridge | `okx-venue-bridge.service`，`127.0.0.1:8097`，token 在 `51-OKX CLI 系统/runtime/audit/bridge_token` |
 | 备份目录 | 前端构建 `/home/luke/deploy-backups/`；DAL 库 `/home/luke/dreambuddy/19-数据访问层/data/backups/`；运行时数据 `/home/luke/runtime-data-backup/daily/`；只读快照 `/home/luke/sync-snapshots/` |

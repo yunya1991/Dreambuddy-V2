@@ -1,6 +1,6 @@
 # 技术设计 — 15-监控告警系统
 
-> **版本**: v2.35 | **更新日期**: 2026-11-26
+> **版本**: v2.37 | **更新日期**: 2026-11-30
 > **定位**: 子系统技术架构设计，对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md) §3.2
 > **v2.2 说明**: 一期范围收敛为「23 推理信号链」；新增第 12 章：23 模块全景、信号契约差异、8 步生命周期、信号 SLO 与落地审计。40 神经网络顺延二期。
 > **v2.0 说明**: 新增第 10 章「云端全链路监控目标架构」。第 1–9 章保留为本地 v1.0 适配器实现（仅覆盖 5 个老系统），**不再作为云端监控的权威口径**；云端架构以第 10 章为准。调研证据与选型过程见 [RESEARCH-全链路监控体系调研-v0.2.md](./RESEARCH-全链路监控体系调研-v0.2.md)。
@@ -763,7 +763,7 @@ business-metrics-exporter（只读 JSON）──┘        │
 | 43 承接 | 30min | 90min | 连续 2 周期无产物 → P1 |
 | 50 影子 | 15min | 60min | 连续 2 周期无决策 → P1 |
 | 50 live + 22 | 5min | 15min | 连续 3 轮无运行 → P0 |
-| 23 entry 开仓巡检 | 5min | 15min | `event_driven_state.json` 心跳连续 3 轮缺失 → P1；决策沉默取 `chain_events-*.jsonl` 中 `pipeline.decision` 最新 ts（WAIT 也计），30min 无新决策 → P1；`execution_decisions.jsonl` 仅真实 submit 追加，48h TTL 只兜底长期零下单 → P2 |
+| 23 entry 开仓巡检 | 5min | 15min | `entry23_heartbeat.json` 心跳连续 3 轮缺失 → P1（2026-12-01 起独立心跳文件，不再依赖 29 影子状态）；决策沉默取 `chain_events-*.jsonl` 中 `pipeline.decision` 最新 ts（WAIT 也计），30min 无新决策 → P1；`execution_decisions.jsonl` 仅真实 submit 追加，48h TTL 只兜底长期零下单 → P2 |
 | 健康检查 | 5min | 15min | 心跳缺失 → P0 |
 | 48 指标 | 每日 06:10 | 26h | 缺更 → P2 |
 
@@ -1844,12 +1844,23 @@ promtool check rules 15-监控告警系统/deploy/prometheus/rules/dreambuddy-mo
 | 2 | 只配 Prometheus 告警、不配 watchdog | 监控栈自身故障时无人知晓；保留本机 5min 兜底 |
 | 3 | 把周末新闻少误判为故障 | 用「空榜持续 30min」而非「条数下降」作判据 |
 
+### 15.7 29 事件门禁监控（P1-5）
+
+| 项 | 判据/位置 |
+|---|---|
+| VetoState 心跳 | `event_veto_state`：`29-事件驱动策略系统/runtime/event_veto_state.json` 的 `updated_at`，TTL 300s，**P1**（门禁失效即尾部风险裸露） |
+| 门禁审计 | `event_gate_audit`：`runtime/event_gate_audit.jsonl` 行内 `updated_at`，TTL 1h，P2 |
+| 平仓留痕 | `event_gate_closes`：`runtime/event_gate_closes.jsonl` 的 `ts`，TTL 24h，P2（无平仓也应有心跳式空文件？否——无平仓不写文件，仅作“最近成交”参考） |
+| 激活通知 | 29 `run.py gate` live 模式：`inactive→active` 推飞书 P2（shadow 不推，避免噪音） |
+| 平仓通知 | 22 `event_veto_close.py`：成交 P2、失败 P1；`29_EVENT_GATE_KILL` / `runtime/EVENT_GATE_KILL` 可整轮停止 |
+
 ---
 
 ## 变更记录
 
 | 版本 | 日期 | 变更内容 |
 |------|------|----------|
+| v2.37 | 2026-11-30 | 新增 §15.7「29 事件门禁监控」：`monitoring.yaml` 增加 `event_veto_state`(300s/P1)、`event_gate_audit`(1h/P2)、`event_gate_closes`(24h/P2)；激活通知与平仓通知接线位置 |
 | v2.36 | 2026-11-30 | 新增第 15 章「新闻链路监控」：修复 2026-11-28 `datacenter-scheduler` `TimeoutStartSec=90s` 自杀循环导致 `hot_news.json` 冻结 2.3 天且零告警的事故。补齐三层判据（artifacts 新鲜度 `hot_news_39/1h/P1` + units `datacenter-scheduler/P1` + `news_metrics` 空榜检测）、`news_chain` 告警组 3 条规则、watchdog 本机兜底、5 项单测；明确 scheduler timeout 硬约束与出口被拦时的本地 failover 口径 |
 | v2.35 | 2026-11-26 | 成交回溯全集补入 `x1_live_processed`（执行器台账，6542 条保留全部历史 `decision_id`），解决 outbox 仅存 500 行导致的存量成交不可回溯；实测当日 join 由 30.77% 收敛至 100% |
 | v2.34 | 2026-11-26 | P2 链路口径补强：`run_live` 在每标的 M6 生成 `trace_id` 并贯穿 M6→M13（此前 M6 无 id、M12 另生成 trace，M6∩M12=0）；`make_decision` 新增 `trace_id` 入参并在落盘前写入 payload；完整率分母改为「已出箱 M12 的 live 决策链」（WAIT/未出箱不再被误计为断链）；成交回溯 live 全集改为 `decisions.jsonl(live) ∪ outbox(live)` |

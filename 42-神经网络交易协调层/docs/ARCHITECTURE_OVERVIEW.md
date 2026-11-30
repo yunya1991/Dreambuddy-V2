@@ -231,7 +231,7 @@ params_active.json 权重字段 → 主网络/分支消费
 | 11 适配器 | 适配器 | **已接入**：只读 polling_trader 战略层产出物 five_domain_state.json（日级缓存），按资产类别（crypto_usdt/precious_metal/us_stock）发布信号（source=11-bcrm） | 42层 |
 | 23 适配器 | 适配器 | **已接入**：只读 contradiction_samples.json 最新矛盾仲裁样本，发布信号（source=23-contradiction） | 42层 |
 | 43 适配器 | 适配器 | **已接入**：只读 43 层 strategic_extension 信号，发布信号（source=strategic_extension，shadow 不参与裁决权重） | 42层 |
-| 29 适配器 | 适配器 | **已接入**：只读 event_driven_state.json 事件驱动影子模式信号（由 23 层 kline_event_handler 调用 29 层 EventDrivenStrategy 评估写入），发布信号（source=29-event） | 42层 |
+| 29 适配器 | 适配器 | **已退役（2026-12-01）**：原只读 23 代写的 event_driven_state.json；23 影子写入已移除，适配器当前只会在文件缺失时 fail-open（unavailable）。未来如需恢复，应改为直读 29 `runtime/event_veto_state.json` 并适配 VetoState schema | 42层 |
 | bdsm 适配器 | 适配器 | **已接入**：只读 11 层 .workbuddy/bdsm/ 每日快照（bdsm_snapshot_YYYYMMDD.json，价值/估值约束型子交易系统），按币种发布信号（source=bdsm） | 42层 |
 | 子系统侧参数消费适配器 | 适配器 | 只读 params_active.json，范围校验，超范围拒绝回退默认 | 各子系统 |
 

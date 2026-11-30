@@ -153,8 +153,8 @@ class KlineEventHandler:
     # 委托方法 — EventReceiver
     # ==================================================================
 
-    def _write_event_driven_state(self, kline_data: dict, result: dict) -> None:
-        self._receiver.write_event_driven_state(kline_data, result)
+    def _write_heartbeat(self, symbol: str) -> None:
+        self._receiver.write_heartbeat(symbol)
 
     # ==================================================================
     # 委托方法 — ResultAggregator
@@ -943,12 +943,11 @@ class KlineEventHandler:
                 },
             )
 
-            # ===== 事件驱动策略 · 影子模式 =====
+            # ===== entry23 独立心跳（29 影子状态已退役）=====
             try:
-                _shadow_result = {"d_star": d_star, "action": action, "ri": ri, "regime": regime}
-                self._write_event_driven_state(kline_data, _shadow_result)
+                self._write_heartbeat(symbol)
             except Exception as _e:
-                logger.warning("[EventDriven] shadow integration crash (FAIL-OPEN): %s", _e)
+                logger.warning("[Heartbeat] integration crash (FAIL-OPEN): %s", _e)
 
             # ============ N8 决策节点事件（含主动 WAIT 归因） ============
             _wait_reason = ""

@@ -4,7 +4,7 @@ P1-2 RED: EventReceiver 组件契约测试
 
 拆分目标:
 - receive_kline(kline_data, rv, router=None)->dict (含 symbol / r_vector / agi_signature)
-- write_event_driven_state(kline_data, result)->None
+- write_heartbeat(symbol)->None
 """
 
 from __future__ import annotations  # noqa: I001
