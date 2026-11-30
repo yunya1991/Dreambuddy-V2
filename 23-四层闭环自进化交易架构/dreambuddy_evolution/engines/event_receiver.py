@@ -107,6 +107,17 @@ class EventReceiver:
 
         FAIL-OPEN：写入失败不影响主链路。
         """
+        # 2026-12-01：29 事件影子注入默认关闭（enable_event_driven_shadow）；
+        # 开关判定异常同样按「关闭」处理，宁可不注入也不误写状态。
+        try:
+            from dreambuddy_evolution.agi_config import is_enabled
+
+            if not is_enabled("enable_event_driven_shadow"):
+                return
+        except Exception as _e:  # noqa: BLE001 — FAIL-OPEN 到关闭
+            logger.debug("[EventDriven] shadow switch lookup fail (default off): %s", _e)
+            return
+
         try:
             _override = os.getenv("EVENT_DRIVEN_STATE_PATH", "").strip()
             if _override:

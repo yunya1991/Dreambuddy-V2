@@ -86,6 +86,9 @@ AGI_SWITCHES: Dict[str, bool] = {
     "enable_self_vote_shadow": False,  # B-08: 自票上限/独立证据 shadow 诊断
     "enable_self_vote_cap": False,  # B-08: 自票上限实际生效（默认关，shadow 通过后再开）
     "enable_event_dominance": True,  # 事件主导控制开关 (P1-2 双层门控第二层)
+    # 29 事件影子注入 23（构造 EventDrivenStrategy + 写 event_driven_state.json）
+    # 2026-12-01 用户确认：默认关闭；ENABLE_EVENT_DRIVEN_SHADOW=1 可临时恢复
+    "enable_event_driven_shadow": False,
     "enable_auto_weight_adjustment": True,  # 自进化权重自动调整 (基因创新闭环)
     # --- 交叉验证层 (矛盾Transformer §5.1) ---
     # 2026-10-07 激活: 5框架对比(F1夏普7.77)+消融实验(Q5贡献+0.22)验证通过

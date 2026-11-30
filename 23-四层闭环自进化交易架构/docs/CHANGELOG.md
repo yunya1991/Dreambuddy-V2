@@ -5,6 +5,22 @@
 
 ---
 
+## [v1.25] - 2026-12-01 (29 事件影子注入默认关闭)
+
+### 变更
+
+- **背景**：29 事件注入 23 仅允许模拟作用；为避免 23 主链路隐式依赖 29，新增 AGI 开关
+  `enable_event_driven_shadow`（[agi_config.py](../dreambuddy_evolution/agi_config.py)），**默认 False**。
+- **实现**：`EventReceiver.write_event_driven_state`（[event_receiver.py](../dreambuddy_evolution/engines/event_receiver.py)）
+  入口先判开关，关闭时不构造 `EventDrivenStrategy`、不写 `runtime/event_driven_state.json`；
+  开关判定异常 FAIL-OPEN 到「关闭」。
+- **恢复方式**：环境变量 `ENABLE_EVENT_DRIVEN_SHADOW=1`（需重启 entry23），无需改代码。
+- **边界**：50→22 实盘链的 29 veto 直读 29（`veto_reader.py`），不经过 23，不受影响；
+  23 的路径注入开关 `enable_event_driven_path` 本就默认关闭。
+- **测试**：新增 `tests/test_event_driven_shadow_switch.py` 5 例（默认关 / 显式开 / 显式关 / 判定异常）。
+
+---
+
 ## [v1.24] - 2026-11-25 (Granger 多重比较校正适当放宽：Bonferroni → per-dim)
 
 ### 变更
