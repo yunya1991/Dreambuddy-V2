@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import gzip
 import json
 import sqlite3
 import sys
@@ -39,6 +40,7 @@ from event_driven.shadow_replay import (  # noqa: E402
     DEFAULT_ON,
     SHADOW_MIN_CORROBORATION,
     SHADOW_MIN_IMPORTANCE,
+    adapt_archive_row,
     build_report,
     evaluate_gate_signals,
     group_items_by_day,
@@ -48,6 +50,7 @@ from event_driven.shadow_replay import (  # noqa: E402
 )
 
 DIGEST_PATH = PROJECT_ROOT / "39-金融语义蒸馏系统" / "news_digest.json"
+ARCHIVE_PATH = PROJECT_ROOT / "18-数据获取中心" / "backfill" / "newsflash_history.archive.jsonl.gz"
 KLINE_DIR = PROJECT_ROOT / "11-易经推理系统" / "scripts" / "data" / "klines"
 DB_PATH = PROJECT_ROOT / "19-数据访问层" / "data" / "dreambuddy_core.db"
 DECISIONS_PATH = PROJECT_ROOT / "50-NN主矛盾评估器" / "runtime" / "decisions.jsonl"
@@ -89,6 +92,24 @@ def load_news_items(path: Path) -> list[dict]:
     payload = json.loads(path.read_text(encoding="utf-8"))
     items = payload.get("items") if isinstance(payload, dict) else payload
     return [i for i in (items or []) if isinstance(i, dict)]
+
+
+def load_archive_items(path: Path) -> list[dict]:
+    """读取并适配 newsflash_history 归档（gz jsonl）；无方向映射的类型自动跳过。"""
+    items: list[dict] = []
+    with gzip.open(path, "rt", encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            adapted = adapt_archive_row(row)
+            if adapted is not None:
+                items.append(adapted)
+    return items
 
 
 def _load_kline(symbol: str) -> list[tuple[datetime, float]]:
@@ -209,18 +230,36 @@ def load_real_decisions(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="29 影子回放报告（P0-5）")
-    parser.add_argument("--days", type=int, default=30)
+    parser.add_argument(
+        "--days", type=int, default=None, help="回放窗口天数；缺省 30（叠加归档时缺省 1200）"
+    )
     parser.add_argument("--forward-h", type=float, default=24.0)
     parser.add_argument("--on", type=float, default=DEFAULT_ON)
     parser.add_argument("--off", type=float, default=DEFAULT_OFF)
     parser.add_argument("--min-importance", type=float, default=SHADOW_MIN_IMPORTANCE)
     parser.add_argument("--min-corroboration", type=float, default=SHADOW_MIN_CORROBORATION)
     parser.add_argument("--digest", default=str(DIGEST_PATH))
+    parser.add_argument(
+        "--archive",
+        nargs="?",
+        const=str(ARCHIVE_PATH),
+        default=None,
+        help="叠加历史快讯归档（默认 18/.../newsflash_history.archive.jsonl.gz）",
+    )
     parser.add_argument("--out-json", default=str(DEFAULT_OUT_JSON))
     parser.add_argument("--out-md", default=str(DEFAULT_OUT_MD))
     args = parser.parse_args()
 
+    window_days = args.days if args.days else (1200 if args.archive else 30)
+
     items = load_news_items(Path(args.digest))
+    if args.archive:
+        seen = {str(i.get("id")) for i in items if i.get("id")}
+        archive_items = load_archive_items(Path(args.archive))
+        merged = [i for i in archive_items if str(i.get("id")) not in seen]
+        items.extend(merged)
+        print(f"archive: {len(merged)} 条并入（总 {len(items)}）")
+
     all_days = group_items_by_day(items)
     if not all_days:
         raise SystemExit("无可用新闻条目（检查 news_digest.json）")
@@ -228,7 +267,7 @@ def main() -> None:
     # 以最新日为锚，截取近 N 天
     last_day = max(all_days)
     cutoff = (
-        datetime.fromisoformat(f"{last_day}T00:00:00+00:00") - timedelta(days=args.days - 1)
+        datetime.fromisoformat(f"{last_day}T00:00:00+00:00") - timedelta(days=window_days - 1)
     ).strftime("%Y-%m-%d")
     window = {d: v for d, v in all_days.items() if d >= cutoff}
 
@@ -250,12 +289,12 @@ def main() -> None:
     report = build_report(
         days=days,
         decisions=decisions,
-        requested_days=args.days,
+        requested_days=window_days,
         news_items=sum(len(v) for v in window.values()),
         price_buckets=list(price_series),
         missing_buckets=missing,
         config={
-            "requested_days": args.days,
+            "requested_days": window_days,
             "on": args.on,
             "off": args.off,
             "half_life_h": HALF_LIFE_H,
@@ -279,7 +318,7 @@ def main() -> None:
     sig = report["gate_signal"]["total"]
     print(
         f"window: {report['coverage']['first_day']} → {report['coverage']['last_day']} "
-        f"({report['coverage']['observed_days']}d / {args.days}d)"
+        f"({report['coverage']['observed_days']}d / {window_days}d)"
     )
     print(
         f"veto={dec['veto']['count']} close={dec['close']['count']} "

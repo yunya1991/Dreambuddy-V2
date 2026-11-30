@@ -13,6 +13,7 @@ from event_driven.shadow_replay import (
     Decision,
     _close_at,
     _forward_return,
+    adapt_archive_row,
     build_report,
     evaluate_gate_signals,
     group_items_by_day,
@@ -214,6 +215,42 @@ class TestGateSignalEval:
     def test_inactive_day_no_signals(self):
         days = [_gate(DAY1, "inactive", [("crypto_l1l2", "short", 0.9)])]
         assert evaluate_gate_signals(days, {"crypto_l1l2": _series([("2026-11-20", 1.0)])}) == []
+
+
+class TestArchiveAdapter:
+    def _row(self, **kw):
+        base = {
+            "id": 1,
+            "title": "美联储降息 25bp",
+            "published_ms": 1762999569000,
+            "is_important": True,
+            "od_event_type": "monetary_policy",
+        }
+        base.update(kw)
+        return base
+
+    def test_maps_monetary_policy_and_importance(self):
+        item = adapt_archive_row(self._row())
+        assert item is not None
+        assert item["event_type"] == "monetary_policy"
+        assert item["importance"] == 80.0
+        assert item["scope"] == "macro"
+        assert item["symbols"] == ["MACRO"]
+        assert item["ts"].startswith("2025-11-")
+
+    def test_maps_geopolitics_to_conflict(self):
+        item = adapt_archive_row(self._row(od_event_type="geopolitics"))
+        assert item["event_type"] == "geopolitical_conflict"
+
+    def test_unmapped_type_dropped(self):
+        assert adapt_archive_row(self._row(od_event_type="market_sentiment")) is None
+
+    def test_missing_timestamp_dropped(self):
+        assert adapt_archive_row(self._row(published_ms=None)) is None
+
+    def test_low_importance_flag(self):
+        item = adapt_archive_row(self._row(is_important=False))
+        assert item["importance"] == 40.0
 
 
 # ── 报告聚合 / 渲染 ───────────────────────────────────────────────

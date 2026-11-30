@@ -35,6 +35,8 @@ __all__ = [
     "SHADOW_MIN_IMPORTANCE",
     "SHADOW_MIN_CORROBORATION",
     "BUCKET_LEADER",
+    "ARCHIVE_EVENT_TYPE_MAP",
+    "adapt_archive_row",
     "DayGate",
     "Decision",
     "group_items_by_day",
@@ -77,6 +79,54 @@ ASSUMPTIONS: tuple[str, ...] = (
     "价格为桶代表标的；缺价的桶跳过不计分，不计入分母。",
     "本例持仓为模拟簿，非 50-NN 真实账本（本地真实决策仅 2 天，另列 real_decisions）。",
 )
+
+
+# 归档快讯 od_event_type → 29 canonical event_type（仅保留能产生方向映射的类型）
+# 其余（market_sentiment / token_milestone / project_ecosystem）在矩阵中无方向行，
+# 加载时即丢弃以控内存，不参与回放。
+ARCHIVE_EVENT_TYPE_MAP: dict[str, str] = {
+    "monetary_policy": "monetary_policy",
+    "geopolitics": "geopolitical_conflict",
+    "us_policy": "fiscal_policy",
+    "crypto_regulation": "regulation_enforcement",
+    "security_incident": "crypto_specific",
+    "us_data": "macro_data",
+}
+
+_ARCHIVE_IMPORTANCE_HIGH = 80.0
+_ARCHIVE_IMPORTANCE_LOW = 40.0
+
+
+def adapt_archive_row(row: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+    """把 ``newsflash_history.archive`` 一行适配为 news 条目；不可用返回 None。
+
+    归档无 importance 分值、无 scope/symbols/corroboration：仅用 ``is_important``
+    映射为 80/40，按宏观广播处理（scope=macro, symbols=[MACRO]），不伪造印证数。
+    """
+    ms = row.get("published_ms")
+    if not isinstance(ms, (int, float)):
+        return None
+    raw_type = str(row.get("od_event_type") or "")
+    event_type = ARCHIVE_EVENT_TYPE_MAP.get(raw_type)
+    if event_type is None:
+        return None  # 无方向映射的类型直接跳过
+    try:
+        moment = datetime.fromtimestamp(float(ms) / 1000.0, timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+    iso = moment.isoformat()
+    return {
+        "id": str(row.get("id") or f"archive-{int(ms)}"),
+        "ts": iso,
+        "published_at": iso,
+        "title": str(row.get("title") or ""),
+        "event_type": event_type,
+        "scope": "macro",
+        "symbols": ["MACRO"],
+        "importance": (
+            _ARCHIVE_IMPORTANCE_HIGH if row.get("is_important") else _ARCHIVE_IMPORTANCE_LOW
+        ),
+    }
 
 
 # ── 数据结构 ──────────────────────────────────────────────────────
@@ -503,15 +553,15 @@ def build_report(
                 f"存在 {opposed} 个桶日趋势与 gate 相反，但当时持仓簿已持有与 gate 同向仓位"
                 "（无反向仓位可拦/可平），故 veto/close=0；不代表 gate 无效。"
             )
-    if signal_total["evaluated"] < 10:
+    if signal_total["evaluated"] < 30:
         interpretation.append(
-            f"gate 信号仅 {signal_total['evaluated']} 条可评估"
-            "（价格覆盖不足或跨周末休市），样本偏薄，正确率不具统计意义。"
+            f"可评估样本 {signal_total['evaluated']} < 30，未达 SPEC §7.2 的 S1 样本门槛，"
+            "继续 shadow 采集，不进入 S2。"
         )
-    if len(days) < requested_days:
+    else:
         interpretation.append(
-            f"新闻仅覆盖 {len(days)}/{requested_days} 天，未达 SPEC 的 30 天门槛，"
-            "须在云端接入更长历史后复核，方可作为 S1→S2 依据。"
+            f"可评估样本 {signal_total['evaluated']} ≥ 30，达到 SPEC §7.2 的 S1 样本门槛；"
+            "结论仍须人工评审后才可进 S2。"
         )
 
     return {
@@ -648,8 +698,8 @@ def render_markdown(report: Mapping[str, Any]) -> str:
     if cov["observed_days"] < cov["requested_days"]:
         lines += [
             "",
-            f"> ⚠️ 本地新闻源仅覆盖 {cov['observed_days']} 天，未达 {cov['requested_days']} 天；"
-            "结论仅供影子评审，不构成 live 准入依据。",
+            f"> ⚠️ 覆盖 {cov['observed_days']}/{cov['requested_days']} 天（含新闻数据空档）；"
+            "S1 判定以「可评估样本数」为准（见解读）。",
         ]
 
     lines += ["", "## 假设", ""]
