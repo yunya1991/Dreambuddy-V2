@@ -1796,7 +1796,7 @@ promtool check rules 15-监控告警系统/deploy/prometheus/rules/dreambuddy-mo
 
 ---
 
-## 15. 新闻链路监控（v2.36，2026-11-30）
+## 15. 新闻链路监控（2026-11-30）
 
 ### 15.1 定位与事故背景
 
