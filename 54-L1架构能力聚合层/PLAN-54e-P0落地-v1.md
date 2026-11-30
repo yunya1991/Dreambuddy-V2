@@ -108,5 +108,6 @@
 | 项 | 状态 | 说明 |
 |---|---|---|
 | D3 意图聚类立项 | ✅ 已落地 | `l1agg/d3_intents.py`：读 `capability_gaps.jsonl` → 按 `(intent_guess, l1_reason)` 聚合 → 写 `48-涌现架构/registry/intent_candidates.jsonl`；`count>=3` 标 `ready_for_d3`；`L1_D3_INTENT_ENABLED` 可关。手动运行：`python3 -m l1agg.d3_intents` |
-| bandit 坑位重排 | ⏸ 待埋点 | 依赖 chip 曝光/点击日志，当前无事件采集，先不实现（避免先验不稳放大噪声） |
-| 真实 NDCG 标签 | ⏸ 待埋点 | 需 ≥50 轮「点击了哪条」的标签；评估脚本已具备 NDCG 与基线对比，待数据接入后计入门槛 |
+| bandit 坑位重排 | ⏸ 待数据 | 埋点已就绪（见下）；SPEC §3.4 门槛：≥1000 次曝光后再启用 |
+| 真实 NDCG 标签 | ⏸ 待数据 | 埋点已就绪；NDCG 标签=下一轮实际点击的 `(intent,entity)`，≥50 轮后计入门槛 |
+| chip 曝光/点击埋点 | ✅ 已落地 | `POST /api/data/suggest_feedback` → `54-L1架构能力聚合层/data/suggest_events.jsonl`（只追加、FAIL-OPEN、`SUGGEST_EVENTS_PATH` 可覆盖）；AgentChatPanel 曝光去重上报 + 点击上报 |

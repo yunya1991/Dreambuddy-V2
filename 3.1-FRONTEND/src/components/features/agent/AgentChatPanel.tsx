@@ -144,6 +144,32 @@ function collectSuggestions(message: UIMessage): L1SuggestionChip[] {
   return [];
 }
 
+/** SPEC-54e §3.7.1：chip 曝光/点击埋点（fire-and-forget，失败不影响交互） */
+function reportSuggestFeedback(payload: {
+  action: "click" | "impression";
+  sessionId: string;
+  intent?: string;
+  entity?: string;
+}) {
+  try {
+    if (!payload.intent) return;
+    void fetch("/api/data/suggest_feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      keepalive: true,
+      body: JSON.stringify({
+        action: payload.action,
+        session_id: payload.sessionId,
+        intent: payload.intent,
+        entity: payload.entity || "",
+        ts: Date.now(),
+      }),
+    });
+  } catch {
+    // 埋点失败静默：不影响推荐点击
+  }
+}
+
 export interface AgentChatPanelProps {
   sessionId: string;
   /** 会话标题（用于头部展示） */
@@ -433,6 +459,27 @@ function AgentChatPanelInner({
 
   // SPEC-54e：本会话已点击问过的 (intent, entity)，随请求带给服务端做联想去重
   const askedRef = useRef<Array<[string, string]>>([]);
+  // chip 曝光去重（同一条消息的同一条建议只上报一次）
+  const impressionSentRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    for (const message of messages) {
+      const chips = collectSuggestions(message);
+      chips.forEach((chip, index) => {
+        if (!chip.intent) return;
+        const key = `${message.id}:${chip.id || index}`;
+        if (impressionSentRef.current.has(key)) return;
+        impressionSentRef.current.add(key);
+        reportSuggestFeedback({
+          action: "impression",
+          sessionId,
+          intent: chip.intent,
+          entity: chip.entity,
+        });
+      });
+    }
+  }, [messages, sessionId]);
+
   const buildRequestOptions = () => ({
     body: {
       agent_enabled: agentEnabled,
@@ -450,6 +497,7 @@ function AgentChatPanelInner({
     const intent = String(chip.intent || "");
     const entity = String(chip.entity || "");
     if (intent && entity) {
+      reportSuggestFeedback({ action: "click", sessionId, intent, entity });
       const next = [
         ...askedRef.current,
         [intent, entity] as [string, string],
