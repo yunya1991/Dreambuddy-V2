@@ -87,6 +87,27 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+# 合约面值（ctVal）：盈亏 = 价差 × 张数 × ctVal。仅非 1 的标的入配置，缺省 1.0。
+_CT_VAL_CONFIG = Path(__file__).resolve().parent / "config" / "instrument_ct_val.json"
+_CT_VAL_CACHE: Optional[Dict[str, float]] = None
+
+
+def _ct_val(inst_id: Any) -> float:
+    """读取标的合约面值；配置缺失/损坏时 FAIL-OPEN 返回 1.0。"""
+    global _CT_VAL_CACHE
+    if _CT_VAL_CACHE is None:
+        try:
+            data = json.loads(_CT_VAL_CONFIG.read_text(encoding="utf-8"))
+            _CT_VAL_CACHE = {
+                str(k).upper(): float(v)
+                for k, v in (data.get("symbols") or {}).items()
+                if float(v) > 0
+            }
+        except (OSError, ValueError, TypeError):
+            _CT_VAL_CACHE = {}
+    return _CT_VAL_CACHE.get(str(inst_id or "").upper(), 1.0)
+
+
 def _parse_ts(value: Any) -> Optional[datetime]:
     if not value:
         return None
@@ -579,6 +600,7 @@ class PositionLedger:
         fee 按扣减数量比例摊到各批次，尾差计入最后一批（SPEC §5.1）。
         """
         _sign = 1.0 if pos_side == "long" else -1.0
+        _ct = _ct_val(inst_id)
         rows = conn.execute(
             "SELECT lot_id, remaining_qty, px FROM position_lots"
             " WHERE inst_id=? AND pos_side=? AND domain=? AND status='open' AND remaining_qty>?"
@@ -607,7 +629,7 @@ class PositionLedger:
             else:
                 fee_alloc = _fee * (take / take_total) if take_total > _EPS else 0.0
                 fee_left -= fee_alloc
-            pnl += (px - lot_px) * take * _sign - fee_alloc
+            pnl += (px - lot_px) * take * _sign * _ct - fee_alloc
             new_rem = max(0.0, avail - take)
             conn.execute(
                 "UPDATE position_lots SET remaining_qty=?, status=? WHERE lot_id=?",
@@ -649,6 +671,7 @@ class PositionLedger:
         _alloc = str(alloc_id or "")
         _efid = str(exchange_fill_id or "")
         _sign = 1.0 if _side == "long" else -1.0
+        _ct = _ct_val(_inst)
 
         if _action == "open":
             if _qty <= 0 or _px <= 0:
@@ -778,7 +801,7 @@ class PositionLedger:
             rest = _qty - consumed
             d_avg = float(drow["avg_entry"])
             if int(drow["entry_known"]) and d_avg > 0 and _px > 0:
-                lot_pnl = (lot_pnl or 0.0) + (_px - d_avg) * rest * _sign
+                lot_pnl = (lot_pnl or 0.0) + (_px - d_avg) * rest * _sign * _ct
 
         row = conn.execute(
             "SELECT qty, avg_entry, entry_known, realized_pnl FROM positions"
@@ -795,7 +818,7 @@ class PositionLedger:
         )
         l1_pnl: Optional[float] = None
         if known and entry > 0 and _px > 0:
-            l1_pnl = (_px - entry) * close_qty * _sign - _fee
+            l1_pnl = (_px - entry) * close_qty * _sign * _ct - _fee
         pnl = lot_pnl if lot_pnl is not None else l1_pnl
         remaining = max(0.0, before - close_qty)
         if row is None:

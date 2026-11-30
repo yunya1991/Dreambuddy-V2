@@ -480,3 +480,15 @@ def test_gateway_close_ghost_position_keeps_exit_reason(tmp_path, monkeypatch):
 
     assert out["ok"] is True
     assert gw.get_cooldown("ETH-USDT-SWAP")["exit_reason"] == "exchange_sltp"
+
+
+def test_pnl_applies_contract_value(tmp_path):
+    """BNB ctVal=0.01：盈亏=价差×张数×ctVal，不再被放大 100 倍。"""
+    led = _ledger(tmp_path)
+    led.record_open("BNB-USDT-SWAP", "short", 54, 553.91, source="50-nn")
+
+    out = led.apply_partial_close("BNB-USDT-SWAP", "short", 54, 558.48)
+
+    assert abs(out["realized_pnl"] - (-2.4678)) < 1e-6
+    cd = led.get_cooldown("BNB-USDT-SWAP")
+    assert abs(cd["realized_pnl"] - (-2.4678)) < 1e-6

@@ -1,0 +1,22 @@
+{
+  "schema": "instrument_ct_val/v1",
+  "source": "OKX SWAP instruments ctVal (snapshot 2026-11-30)",
+  "note": "仅登记 ctVal != 1 的标的；未登记标的按 1.0 处理。盈亏 = 价差 × 张数 × ctVal。",
+  "symbols": {
+    "AAVE-USDT-SWAP": 0.1,
+    "ADA-USDT-SWAP": 100,
+    "ARB-USDT-SWAP": 10,
+    "BNB-USDT-SWAP": 0.01,
+    "BZ-USDT-SWAP": 0.01,
+    "CL-USDT-SWAP": 0.1,
+    "DOGE-USDT-SWAP": 1000,
+    "HYPE-USDT-SWAP": 0.1,
+    "NEAR-USDT-SWAP": 10,
+    "PEPE-USDT-SWAP": 10000000,
+    "XAG-USDT-SWAP": 0.01,
+    "XAU-USDT-SWAP": 0.001,
+    "XPD-USDT-SWAP": 0.001,
+    "XPT-USDT-SWAP": 0.001,
+    "XRP-USDT-SWAP": 100
+  }
+}
