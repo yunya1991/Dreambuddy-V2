@@ -398,8 +398,7 @@ EVENT_ASSET_MATRIX: dict[str, dict[str, dict[str, int]]] = {
             precious_metal=2,
             energy=-1,
             industrial_metal=-1,
-            crypto_l1l2=1,
-            crypto_l3l4=1,
+            # crypto 方向不稳（2022 同跌 vs 2023 反向），按"方向不稳不下注"取 0（2026-11-30 审计）
             apac_index=-1,
         ),
         "rescue": _row(
@@ -500,7 +499,8 @@ EVENT_ASSET_MATRIX: dict[str, dict[str, dict[str, int]]] = {
 
 
 def _keyword_event_type(title: str, topic: str | None) -> str | None:
-    text = str(title or "").lower()
+    # 先剔除"调查显示/路透调查/景气调查"等问卷语境，避免把 survey 误判为监管调查
+    text = _strip_survey(str(title or "").lower())
     if text:
         for event_type, keywords in _KEYWORD_EVENT_TYPES:
             if any(kw in text for kw in keywords):
@@ -514,15 +514,32 @@ def canonical_event_type(raw: str, *, topic: str | None = None, title: str | Non
     """把 39/29 原始 event_type 归一化为 canonical；无法判定时返回 unclassified。"""
     key = str(raw or "").strip().lower()
     if key:
+        # 监管政策类 news 需按标题区分"放宽/收紧"，不能一律当监管执法
+        if key.startswith("regulatory.policy"):
+            if _is_liquidity_relief(title):
+                return "policy_support"
+            if _is_liquidity_tightening(title):
+                return "policy_tightening"
+
+        resolved: str | None = None
         if key in CANONICAL_EVENT_TYPES:
-            return key
-        if key in _LEGACY_EVENT_TYPES:
-            return _LEGACY_EVENT_TYPES[key]
-        parts = key.split(".")
-        for end in range(len(parts), 0, -1):
-            prefix = ".".join(parts[:end])
-            if prefix in _DOTTED_EVENT_TYPES:
-                return _DOTTED_EVENT_TYPES[prefix]
+            resolved = key
+        elif key in _LEGACY_EVENT_TYPES:
+            resolved = _LEGACY_EVENT_TYPES[key]
+        else:
+            parts = key.split(".")
+            for end in range(len(parts), 0, -1):
+                prefix = ".".join(parts[:end])
+                if prefix in _DOTTED_EVENT_TYPES:
+                    resolved = _DOTTED_EVENT_TYPES[prefix]
+                    break
+
+        if resolved:
+            # 39 会把问卷/调查类新闻误标为 regulatory.enforcement.investigation，
+            # 此处用标题语境纠偏为 unclassified（只收紧、不产方向），避免假信号
+            if resolved == "regulation_enforcement" and _is_survey_news(title):
+                return "unclassified"
+            return resolved
 
     keyword_hit = _keyword_event_type(str(title or ""), topic)
     return keyword_hit or "unclassified"
@@ -532,9 +549,64 @@ def _contains(text: str, words: tuple[str, ...]) -> bool:
     return any(word in text for word in words)
 
 
+# 问卷/调查类语境（"调查"在这些短语中不是监管调查，不能触发 regulation_enforcement）
+_SURVEY_PHRASES: tuple[str, ...] = (
+    "调查显示",
+    "调查结果",
+    "调查：",
+    "调查:",
+    "调查问卷",
+    "景气调查",
+    "景气展望调查",
+    "民意调查",
+    "调查负责人",
+    "路透调查",
+    "路透社调查",
+    "据调查",
+    "地质调查局",
+)
+
+# 杠杆/交易成本类政策词，用于识别"两融保证金/费率"这类宽松或收紧
+_LEVERAGE_TERMS: tuple[str, ...] = (
+    "保证金",
+    "两融",
+    "融资余额",
+    "融资",
+    "费率",
+    "印花税",
+    "过户费",
+    "杠杆率",
+)
+_POLICY_RELIEF_WORDS: tuple[str, ...] = ("下调", "降低", "降至", "放宽", "放松", "取消", "减免")
+_POLICY_TIGHTEN_WORDS: tuple[str, ...] = ("上调", "提高", "收紧", "加征", "恢复")
+
+
+def _strip_survey(text: str) -> str:
+    """移除问卷类短语，保留真实监管调查（如"美联储监察机构调查理事"）。"""
+    cleaned = text
+    for phrase in _SURVEY_PHRASES:
+        cleaned = cleaned.replace(phrase, "")
+    return cleaned
+
+
+def _is_survey_news(title: str | None) -> bool:
+    text = str(title or "").lower()
+    return any(phrase in text for phrase in _SURVEY_PHRASES)
+
+
+def _is_liquidity_relief(title: str | None) -> bool:
+    text = str(title or "").lower()
+    return _contains(text, _LEVERAGE_TERMS) and _contains(text, _POLICY_RELIEF_WORDS)
+
+
+def _is_liquidity_tightening(title: str | None) -> bool:
+    text = str(title or "").lower()
+    return _contains(text, _LEVERAGE_TERMS) and _contains(text, _POLICY_TIGHTEN_WORDS)
+
+
 def infer_sub_type(event_type: str, title: str) -> str | None:
     """按关键词推断 sub_type；未命中返回 None（调用方应进入"只收紧"模式）。"""
-    text = str(title or "").lower()
+    text = _strip_survey(str(title or "").lower())
     if not text:
         return None
 
@@ -543,6 +615,9 @@ def infer_sub_type(event_type: str, title: str) -> str | None:
             text, ("国家队", "汇金", "平准基金", "稳市", "稳市场", "救市资金", "入场买入")
         ):
             return "emergency"
+        # 两融保证金/交易费率下调 = 监管宽松型支持（如 100%→80% 放杠杆）
+        if _contains(text, _LEVERAGE_TERMS) and _contains(text, _POLICY_RELIEF_WORDS):
+            return "regulatory_relief"
         if _contains(text, ("减税", "补贴", "产业政策", "专项债", "基建", "刺激")):
             return "stimulus"
         if _contains(text, ("放宽", "放松监管", "牌照", "合规豁免")):

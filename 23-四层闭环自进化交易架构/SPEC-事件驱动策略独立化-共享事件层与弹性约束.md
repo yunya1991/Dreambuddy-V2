@@ -343,7 +343,7 @@ class EventDrivenTrader:
             return False
         # 脉冲衰减平仓
         days_since = self._days_since_event(signal)
-        tau = EVENT_HALF_LIFE.get(signal.event_type, 1.0)
+        tau = EVENT_IMPULSE_TAU.get(signal.event_type, 1.0)
         if days_since > 3 * tau:
             return True  # 脉冲完全衰减
         # 信号反转
@@ -408,13 +408,13 @@ def _score_news(self, data: dict, event_ctx: dict) -> float:
 **方案**：方案1（指数衰减 IRF）为主，方案3（SVAR）作为离线 τ 标定工具。
 
 ```python
-EVENT_HALF_LIFE = {"fomc": 3.0, "cpi": 2.0, "nfp": 1.5, "ppi": 1.0, "none": 0.0}
+EVENT_IMPULSE_TAU = {"fomc": 3.0, "cpi": 2.0, "nfp": 1.5, "ppi": 1.0, "none": 0.0}
 
 def compute_impulse(event_type: str, days_since: float, strength: float) -> float:
     """impulse(t) = strength × exp(-t / τ)
     t > 3τ → 趋于 0；FAIL-OPEN → 0.0
     """
-    tau = EVENT_HALF_LIFE.get(event_type, 1.0)
+    tau = EVENT_IMPULSE_TAU.get(event_type, 1.0)
     if tau <= 0 or days_since < 0:
         return 0.0
     return strength * math.exp(-days_since / tau)
@@ -569,7 +569,7 @@ except Exception as e:
 - `EventDrivenTrader` 类（约 100 行）
 - `_score_surprise` 新方法 + 修订 4 个评分方法（约 80 行）
 - `compute_impulse` + `apply_pulse_decay`（约 40 行）
-- `PHASE_THRESHOLDS` + `EVENT_HALF_LIFE` 常量
+- `PHASE_THRESHOLDS` + `EVENT_IMPULSE_TAU` 常量
 - SubSystemBridge 3 方法（shadow 写入基础设施）
 
 **REFACTOR 回归**：

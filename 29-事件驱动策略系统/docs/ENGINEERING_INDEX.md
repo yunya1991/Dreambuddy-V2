@@ -66,7 +66,7 @@
 | 常量 | 说明 |
 |------|------|
 | `PHASE_THRESHOLDS` | 阶段动态信号阈值（pre/event/repricing） |
-| `EVENT_HALF_LIFE` | 事件半衰期 τ（fomc=3.0, cpi=2.0, nfp=1.5, ppi=1.0 天） |
+| `EVENT_IMPULSE_TAU` | 事件脉冲 e-folding 时间常数 τ（fomc=3.0, cpi=2.0, nfp=1.5, ppi=1.0 天；t=τ 保留 36.8%） |
 | `PHASE_POSITION_MULT` | 阶段仓位乘数 |
 | `ELASTICITY_TREND_FOLLOW/MEAN_REVERT/NONE` | 弹性系数常量 |
 

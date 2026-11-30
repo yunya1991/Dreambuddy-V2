@@ -74,7 +74,7 @@
 | earnings(miss，指数级) | −1 | −2（权重股） | −1（SMH） | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | regulation_enforcement(restrictive) | −1 | −1 | −1 | 0 | 0 | 0 | 0 | 0 | −1 | −2 | 0 |
 | regulation_enforcement(legitimizing) | 0 | +1（COIN/MSTR） | +1 | 0 | 0 | 0/−1 | 0 | 0 | +2 | +1 | 0 |
-| financial_stability(distress) | −2 | −2 | −2（银行） | +2 | 0/−1 | +2 | −1 | −1 | +1（流动性预期） | +1 | −1 |
+| financial_stability(distress) | −2 | −2 | −2（银行） | +2 | 0/−1 | +2 | −1 | −1 | 0（方向不稳，不下注） | 0 | −1 |
 | crypto_specific(etf_approval) | 0 | +1（COIN/MSTR） | 0 | 0 | 0 | 0/−1 | 0 | 0 | +2 | +1 | 0 |
 | crypto_specific(breach/交易所) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | −2 | −2 | 0 |
 | crypto_specific(upgrade) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | +2（仅相关代币） | +2 | 0 |

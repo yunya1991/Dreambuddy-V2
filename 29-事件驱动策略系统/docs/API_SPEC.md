@@ -157,7 +157,7 @@ base 默认 250 USDT。
 impulse = strength × exp(-days_since / τ)
 ```
 
-τ 来自 `EVENT_HALF_LIFE`。FAIL-OPEN：τ≤0 或 days_since<0 返回 0.0。
+τ 来自 `EVENT_IMPULSE_TAU`（e-folding 时间常数，t=τ 保留 36.8%，非半衰期）。FAIL-OPEN：τ≤0 或 days_since<0 返回 0.0。
 
 ---
 

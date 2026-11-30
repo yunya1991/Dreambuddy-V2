@@ -286,12 +286,12 @@ VALID_EVENT_TYPES = (
 )
 ```
 
-### 5.2 EVENT_HALF_LIFE 扩展
+### 5.2 EVENT_IMPULSE_TAU 扩展
 
 ```python
-# ⚠️ v1.1 修订（M4）：新增 4 个半衰期均为经验假设 v0，待回测验证后校准
+# ⚠️ v1.1 修订（M4）：新增 4 个衰减时间常数均为经验假设 v0，待回测验证后校准
 # 参考：FOMC=3.0 / CPI=2.0 有 Smales 黄金 VAR-GARCH 论文支撑
-EVENT_HALF_LIFE = {
+EVENT_IMPULSE_TAU = {
     "fomc": 3.0,
     "cpi": 2.0,
     "nfp": 1.5,
@@ -618,7 +618,7 @@ else:
 
 ### 7.4 compute_impulse 兼容
 
-`compute_impulse(event_type, days_since, strength)` 已按 event_type 查 EVENT_HALF_LIFE，扩展后自动兼容新类型，无需改动。
+`compute_impulse(event_type, days_since, strength)` 已按 event_type 查 EVENT_IMPULSE_TAU，扩展后自动兼容新类型，无需改动。
 
 ---
 
@@ -679,7 +679,7 @@ else:
 | 3. RED | test_coinmarketcal_collector.py — 测 API 响应解析 + 事件类型映射 | 失败测试 |
 | 4. GREEN | coinmarketcal_collector.py — 实现 CoinMarketCalCollector | 通过测试 |
 | 5. WIRE | data_pipeline.assemble() 接入 GeneralEventWindowTracker 路由 | 集成 |
-| 6. EXTEND | event_driven_strategy.py 扩展 VALID_EVENT_TYPES + EVENT_HALF_LIFE + 触发逻辑 | 扩展 |
+| 6. EXTEND | event_driven_strategy.py 扩展 VALID_EVENT_TYPES + EVENT_IMPULSE_TAU + 触发逻辑 | 扩展 |
 | 7. VERIFY | curl /api/event-driven 验证 tech_upgrade event_context 注入 | 端到端 |
 
 ### P2: fed_speech

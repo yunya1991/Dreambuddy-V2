@@ -214,8 +214,9 @@ def test_financial_stability_distress():
     m = _mod()
     assert m.sign("financial_stability", "distress", "rates_credit") == 2
     assert m.sign("financial_stability", "distress", "us_index") == -2
-    # 流动性预期利好加密（2023-03 SVB 范式）
-    assert m.sign("financial_stability", "distress", "crypto_l1l2") == 1
+    # crypto 方向不稳（2022 同跌 vs 2023 反向），审计后取 0：不产方向、不下注
+    assert m.sign("financial_stability", "distress", "crypto_l1l2") == 0
+    assert m.sign("financial_stability", "distress", "crypto_l3l4") == 0
 
 
 def test_crypto_l4_elasticity_not_weaker_than_l1():

@@ -27,7 +27,7 @@ BASE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE_DIR))
 
 from event_driven.event_driven_strategy import (  # noqa: E402
-    EVENT_HALF_LIFE,
+    EVENT_IMPULSE_TAU,
     EventDrivenStrategy,
     EventDrivenTrader,
 )
@@ -165,7 +165,7 @@ def cmd_config(args) -> None:
     print(f"    lower_shadow  = {s.W_LOWER_SHADOW}")
     print(f"    cross_asset   = {s.W_CROSS_ASSET}")
     print(f"  信号阈值: LONG≥{s.LONG_THRESHOLD}, SHORT≤{s.SHORT_THRESHOLD}")
-    print(f"  事件半衰期: {EVENT_HALF_LIFE} 天")
+    print(f"  事件脉冲 e-folding τ: {EVENT_IMPULSE_TAU} 天")
     print(f"  CESI 触发阈值: ±{s.CESI_TRIGGER_THRESHOLD}σ")
     print(f"  宏观事件类型: {s.MACRO_EVENT_TYPES}")
     print(f"  非宏观事件类型: {s.NON_MACRO_EVENT_TYPES}")

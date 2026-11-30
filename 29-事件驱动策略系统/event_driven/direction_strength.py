@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping, Optional
@@ -54,6 +55,27 @@ def pulse_strength(s0: float, elapsed_h: float, half_life_h: float = DEFAULT_HAL
     if base <= 0.0 or elapsed_h <= 0.0 or half_life_h <= 0.0:
         return base
     return _clamp(base * (0.5 ** (float(elapsed_h) / float(half_life_h))), 0.0, 1.0)
+
+
+def strength_over_horizon(
+    s0: float,
+    elapsed_h: float,
+    horizon_h: float,
+    half_life_h: float = DEFAULT_HALF_LIFE_H,
+) -> float:
+    """持有期 [elapsed_h, elapsed_h + horizon_h] 内的平均脉冲强度。
+
+    P1-4 口径一致性：``AV_close`` 用持有期 h 内的收益分布，强度也须取同一 h 的均值，
+    不能拿瞬时值比阈值，否则阈值与价值不同期。h≤0 退化为 ``pulse_strength``。
+    """
+    base = _clamp(float(s0), 0.0, 1.0)
+    if base <= 0.0 or horizon_h <= 0.0 or half_life_h <= 0.0:
+        return pulse_strength(base, elapsed_h, half_life_h)
+    start = max(0.0, float(elapsed_h))
+    decay = math.log(2.0) / float(half_life_h)  # 0.5**(t/τ) = exp(-ln2·t/τ)
+    span = float(horizon_h)
+    avg = (math.exp(-decay * start) - math.exp(-decay * (start + span))) / (decay * span)
+    return _clamp(base * avg, 0.0, 1.0)
 
 
 def handoff_weight(s: float, off: float = DEFAULT_OFF, on: float = DEFAULT_ON) -> float:

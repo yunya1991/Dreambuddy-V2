@@ -150,7 +150,7 @@ R2 翻转：    sign_eff = -sign_static，仅白名单 + 样本门槛（n≥100 
 | 降息 easing | risk_off（衰退式） | **翻转** us_index +2→0/−1；债 +2、黄金 +2 保留 | 衰退式降息股跌债涨 |
 | 降息 easing | risk_on（预防式） | 基线 ×1.0 | 与静态一致 |
 | 关税 escalation | stagflation | industrial_metal −2 保留；energy 0→−1 | 滞胀型冲击 |
-| 金融稳定 distress | risk_on / `crisis` | 乘数 0.75 / crypto +1 乘数降 0.5 | 2022 同跌 vs 2023 反向，方向不稳 |
+| 金融稳定 distress | risk_on / `crisis` | 乘数 0.75 / crypto 方向取 0（不下注） | 2022 同跌 vs 2023 反向，方向不稳 |
 | 财政扩张 | tightening | rates_credit −2 保留；us_index +1→0 | 供给冲击压估值 |
 | 政策支持（A 股） | risk_off×easing | 需 `cn_equity` 桶 +1（**当前无桶，见 §8-决策 2**） | 2026-11-27 国常会 [S9] |
 ### 6.3 回退静态矩阵（硬规则）

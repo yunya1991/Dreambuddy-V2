@@ -399,7 +399,7 @@ _event_veto_denied(sig) -> Optional[str]
 | monetary_policy(tightening) | −2 | −1 | 0 | −2 | −2 | −2 |
 | macro_data(CPI 超预期) | −1 | −1 | 0 | −2 | −2 | −2 |
 | trade_policy(escalation) | −2 | +2 | 0/−1 | −2 | −2 | +1 |
-| financial_stability(distress) | −2 | +2 | −1 | +1 | +1 | +2 |
+| financial_stability(distress) | −2 | +2 | −1 | 0 | 0 | +2 |
 
 **传统金融对齐（2026-11-30 调研结论）**
 
@@ -515,7 +515,7 @@ active   --(S < 0.55 或 方向翻转 或 now-since > 6h)--> inactive
 | 参数 | 默认 | 说明 |
 |---|---|---|
 | `GATE_ON` / `GATE_OFF` | 0.75 / 0.55 | 滞回阈值 |
-| `PULSE_HALF_LIFE_H` | 24 | 新闻脉冲半衰期；宏观事件沿用 `EVENT_HALF_LIFE` |
+| `PULSE_HALF_LIFE_H` | 24 | 新闻脉冲半衰期；宏观事件沿用 `EVENT_IMPULSE_TAU`（e-folding，非半衰期） |
 | `HANDOFF_BAND` | 0.55–0.75 | 交接区间，`w_shock` 在此区间线性变化 |
 | `CLASS_EPS` | 0.15 | 类别方向死区（`|S_c|` 低于此值判 neutral） |
 | `SIGN_SCALE` | 2 | 矩阵符号归一化分母 |

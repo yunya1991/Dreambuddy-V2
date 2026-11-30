@@ -2164,7 +2164,8 @@ function render(data) {
 // 状态文件由 kline_event_handler._write_event_driven_state() 在 K 线收盘时写入
 // 影子模式：仅评估 + 写状态，不影响实盘交易，验证策略准确性
 let _edLoadFailCount = 0;
-const EVENT_HALF_LIFE_DAYS = { fomc: 3.0, cpi: 2.0, nfp: 1.5, ppi: 1.0, none: 0.0 };
+// τ 为 e-folding 时间常数（t=τ 保留 36.8%，非半衰期），与后端 EVENT_IMPULSE_TAU 对齐
+const EVENT_IMPULSE_TAU_DAYS = { fomc: 3.0, cpi: 2.0, nfp: 1.5, ppi: 1.0, none: 0.0 };
 
 function _edSet(id, text) {
   const el = document.getElementById(id);
@@ -2193,7 +2194,7 @@ function _edFormatNum(v, digits = 3) {
 }
 
 function _edComputeImpulse(eventType, daysSince, strength) {
-  const tau = EVENT_HALF_LIFE_DAYS[eventType] || 1.0;
+  const tau = EVENT_IMPULSE_TAU_DAYS[eventType] || 1.0;
   if (tau <= 0 || daysSince < 0) return 0.0;
   return strength * Math.exp(-daysSince / tau);
 }
@@ -2291,7 +2292,7 @@ function renderEventDriven(state) {
 
   // ===== 脉冲响应卡片 =====
   const eventType = sig.event_type || 'none';
-  const tau = EVENT_HALF_LIFE_DAYS[eventType] || 0;
+  const tau = EVENT_IMPULSE_TAU_DAYS[eventType] || 0;
   const daysSince = _edComputeDaysSince(sig.window_end);
   const impulse = (tau > 0 && daysSince !== null)
     ? _edComputeImpulse(eventType, daysSince, sig.strength || 0)

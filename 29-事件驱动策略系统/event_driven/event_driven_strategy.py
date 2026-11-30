@@ -104,7 +104,7 @@ VALID_EVENT_TYPES = (
 # Phase 3: 事件半衰期 τ（天）—— 单点脉冲算法
 # 数据来源: 事件研究法事件窗 [-10,+20] + Smales 黄金 VAR-GARCH
 # SPEC-Phase2 §5.2 (M4): 新增 4 个半衰期均为经验假设 v0，待 Phase 3 回测验证后校准
-EVENT_HALF_LIFE = {
+EVENT_IMPULSE_TAU = {
     "fomc": 3.0,  # FOMC 影响最持久（含纪要重定价）
     "cpi": 2.0,  # CPI 影响中等
     "nfp": 1.5,  # 非农影响较短
@@ -148,6 +148,9 @@ def compute_impulse(event_type: str, days_since: float, strength: float) -> floa
 
     impulse(t) = strength × exp(-t / τ)
 
+    τ 是 **e-folding 时间常数**（t=τ 时保留 36.8%，不是半衰期 50%）。
+    半衰期模型见 ``direction_strength.pulse_strength``（``0.5**(t/τ)``），两者口径不同、勿混用。
+
     Args:
         event_type: fomc/cpi/nfp/ppi/none
         days_since: 距事件落地天数（可为小数）
@@ -156,7 +159,7 @@ def compute_impulse(event_type: str, days_since: float, strength: float) -> floa
     Returns:
         脉冲强度 [0, strength]；t > 3τ 时趋于 0；FAIL-OPEN → 0.0
     """
-    tau = EVENT_HALF_LIFE.get(event_type, 1.0)
+    tau = EVENT_IMPULSE_TAU.get(event_type, 1.0)
     if tau <= 0 or days_since < 0:
         return 0.0
     return strength * math.exp(-days_since / tau)
@@ -1353,7 +1356,7 @@ class EventDrivenTrader:
             return False
         # 脉冲衰减平仓：days_since > 3τ
         days_since = self._days_since_event(signal)
-        tau = EVENT_HALF_LIFE.get(signal.event_type, 1.0)
+        tau = EVENT_IMPULSE_TAU.get(signal.event_type, 1.0)
         if tau > 0 and days_since > 3 * tau:
             return True
         # 信号反转
@@ -1370,7 +1373,7 @@ class EventDrivenTrader:
         if signal.event_type == "none" or not signal.window_end:
             return composite
         days_since = self._days_since_event(signal)
-        tau = EVENT_HALF_LIFE.get(signal.event_type, 1.0)
+        tau = EVENT_IMPULSE_TAU.get(signal.event_type, 1.0)
         pulse = compute_impulse(signal.event_type, days_since, signal.strength)
         if tau > 0 and days_since > 3 * tau:
             return composite
