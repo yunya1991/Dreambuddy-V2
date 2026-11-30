@@ -70,6 +70,11 @@ def test_cooldown_reads_22_ledger():
     assert LedgerGuards(_gw(), cooldown_sec=0).cooldown("NFLX-USDT-SWAP") == (False, "")
 
 
+def test_default_cooldown_is_8h():
+    """默认平仓冷静期与 50 域对齐为 8 小时。"""
+    assert LedgerGuards(_gw())._cooldown_sec == 8 * 3600
+
+
 def test_missing_gateway_is_fail_open():
     g = LedgerGuards(None)
     assert g.has_position("ANY") is False

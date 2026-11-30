@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any, Iterable
 
 DEFAULT_TAGS: tuple[str, ...] = (
@@ -22,6 +23,9 @@ DEFAULT_TAGS: tuple[str, ...] = (
     "strategy",
     "event_arbitrage",
 )
+
+# 平仓冷静期：与 50 域同口径 8 小时，可用 23_COOLDOWN_SEC 覆盖
+DEFAULT_COOLDOWN_SEC: float = float(os.getenv("23_COOLDOWN_SEC", str(8 * 3600)))
 
 
 def _owned(pos: dict[str, Any], tags: Iterable[str]) -> bool:
@@ -36,7 +40,7 @@ class LedgerGuards:
         self,
         gateway: Any,
         tags: Iterable[str] = DEFAULT_TAGS,
-        cooldown_sec: float = 1800,
+        cooldown_sec: float = DEFAULT_COOLDOWN_SEC,
     ):
         self._gateway = gateway
         self._tags = tuple(tags)
