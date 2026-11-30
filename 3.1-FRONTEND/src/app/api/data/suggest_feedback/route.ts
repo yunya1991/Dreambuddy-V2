@@ -11,6 +11,9 @@ interface FeedbackBody {
   session_id?: unknown;
   intent?: unknown;
   entity?: unknown;
+  message_id?: unknown;
+  rank?: unknown;
+  question?: unknown;
   ts?: unknown;
 }
 
@@ -18,6 +21,8 @@ const ACTIONS = new Set(['click', 'impression']);
 const MAX_INTENT = 64;
 const MAX_ENTITY = 32;
 const MAX_SESSION = 64;
+const MAX_MESSAGE_ID = 64;
+const MAX_QUESTION = 200;
 
 function eventsPath(): string {
   const override = process.env.SUGGEST_EVENTS_PATH;
@@ -42,6 +47,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const intent = str(body.intent, MAX_INTENT);
   const entity = str(body.entity, MAX_ENTITY);
   const sessionId = str(body.session_id, MAX_SESSION);
+  const messageId = str(body.message_id, MAX_MESSAGE_ID);
+  const question = str(body.question, MAX_QUESTION);
+  const rank =
+    typeof body.rank === 'number' && Number.isFinite(body.rank) && body.rank > 0
+      ? Math.floor(body.rank)
+      : 0;
   if (!ACTIONS.has(action)) {
     return NextResponse.json({ ok: false, error: 'invalid_action' }, { status: 400 });
   }
@@ -49,7 +60,16 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ ok: false, error: 'intent_required' }, { status: 400 });
   }
   const ts = typeof body.ts === 'number' && Number.isFinite(body.ts) ? body.ts : Date.now();
-  const row = { ts, session_id: sessionId, intent, entity, action };
+  const row = {
+    ts,
+    session_id: sessionId,
+    intent,
+    entity,
+    message_id: messageId,
+    rank,
+    question,
+    action,
+  };
 
   try {
     const target = eventsPath();

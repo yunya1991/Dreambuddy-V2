@@ -33,9 +33,17 @@ describe('/api/data/suggest_feedback', () => {
     delete process.env.SUGGEST_EVENTS_PATH;
   });
 
-  it('records a click event', async () => {
+  it('records a click event with slate fields', async () => {
     const res = await POST(
-      makeRequest({ action: 'click', intent: 'leader_compare', entity: 'BTC', session_id: 's1' }),
+      makeRequest({
+        action: 'click',
+        intent: 'leader_compare',
+        entity: 'BTC',
+        session_id: 's1',
+        message_id: 'msg-1',
+        rank: 2,
+        question: '以太坊趋势延续性强度',
+      }),
     );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, persisted: true });
@@ -46,8 +54,19 @@ describe('/api/data/suggest_feedback', () => {
       intent: 'leader_compare',
       entity: 'BTC',
       session_id: 's1',
+      message_id: 'msg-1',
+      rank: 2,
+      question: '以太坊趋势延续性强度',
     });
     expect(typeof row.ts).toBe('number');
+  });
+
+  it('defaults rank to 0 when missing or invalid', async () => {
+    await POST(makeRequest({ action: 'impression', intent: 'price_query', rank: 'x' }));
+    const row = JSON.parse((await fs.readFile(eventsPath, 'utf8')).trim());
+    expect(row.rank).toBe(0);
+    expect(row.message_id).toBe('');
+    expect(row.question).toBe('');
   });
 
   it('records an impression event', async () => {

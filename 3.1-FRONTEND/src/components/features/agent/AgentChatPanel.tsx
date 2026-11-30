@@ -17,6 +17,7 @@ import {
   createUIMessageStreamResponse,
 } from "ai";
 import type { UIMessage } from "ai";
+import { reportSuggestFeedback } from "@/lib/suggest-feedback";
 import { PartList } from "./PartRenderer";
 import {
   ChatInput,
@@ -144,30 +145,16 @@ function collectSuggestions(message: UIMessage): L1SuggestionChip[] {
   return [];
 }
 
-/** SPEC-54e §3.7.1：chip 曝光/点击埋点（fire-and-forget，失败不影响交互） */
-function reportSuggestFeedback(payload: {
-  action: "click" | "impression";
-  sessionId: string;
-  intent?: string;
-  entity?: string;
-}) {
-  try {
-    if (!payload.intent) return;
-    void fetch("/api/data/suggest_feedback", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      keepalive: true,
-      body: JSON.stringify({
-        action: payload.action,
-        session_id: payload.sessionId,
-        intent: payload.intent,
-        entity: payload.entity || "",
-        ts: Date.now(),
-      }),
-    });
-  } catch {
-    // 埋点失败静默：不影响推荐点击
+/** 取触发该 assistant 消息的最近一条 user 文本（用于埋点 query 分组） */
+function questionBefore(messages: UIMessage[], index: number): string {
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (message.role !== "user") continue;
+    for (const part of (message.parts ?? []) as Array<{ type?: string; text?: unknown }>) {
+      if (part?.type === "text" && typeof part.text === "string") return part.text.slice(0, 200);
+    }
   }
+  return "";
 }
 
 export interface AgentChatPanelProps {
@@ -463,8 +450,9 @@ function AgentChatPanelInner({
   const impressionSentRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    for (const message of messages) {
+    messages.forEach((message, msgIndex) => {
       const chips = collectSuggestions(message);
+      const question = questionBefore(messages, msgIndex);
       chips.forEach((chip, index) => {
         if (!chip.intent) return;
         const key = `${message.id}:${chip.id || index}`;
@@ -475,9 +463,12 @@ function AgentChatPanelInner({
           sessionId,
           intent: chip.intent,
           entity: chip.entity,
+          messageId: message.id,
+          rank: index + 1,
+          question,
         });
       });
-    }
+    });
   }, [messages, sessionId]);
 
   const buildRequestOptions = () => ({
@@ -490,14 +481,25 @@ function AgentChatPanelInner({
   });
 
   /** 点击联想 chip：按普通消息重发，并累计已问能力（P0 前端内存） */
-  const handlePickSuggestion = (chip: L1SuggestionChip) => {
+  const handlePickSuggestion = (
+    chip: L1SuggestionChip,
+    meta?: { messageId?: string; rank?: number; question?: string },
+  ) => {
     if (busy) return;
     const query = (chip.query || "").trim();
     if (!query) return;
     const intent = String(chip.intent || "");
     const entity = String(chip.entity || "");
     if (intent && entity) {
-      reportSuggestFeedback({ action: "click", sessionId, intent, entity });
+      reportSuggestFeedback({
+        action: "click",
+        sessionId,
+        intent,
+        entity,
+        messageId: meta?.messageId,
+        rank: meta?.rank,
+        question: meta?.question,
+      });
       const next = [
         ...askedRef.current,
         [intent, entity] as [string, string],
@@ -719,7 +721,7 @@ function AgentChatPanelInner({
           </div>
         )}
 
-        {messages.map((message) => {
+        {messages.map((message, msgIndex) => {
           const parts = uiMessageToParts(message as unknown as LooseUIMessage);
           return (
             <div
@@ -754,7 +756,13 @@ function AgentChatPanelInner({
                               type="button"
                               disabled={busy}
                               title={chip.reason || chip.query}
-                              onClick={() => handlePickSuggestion(chip)}
+                              onClick={() =>
+                                handlePickSuggestion(chip, {
+                                  messageId: message.id,
+                                  rank: index + 1,
+                                  question: questionBefore(messages, msgIndex),
+                                })
+                              }
                               className="rounded-full border border-indigo-500/40 bg-indigo-500/10 px-3 py-1 text-[11px] text-indigo-200 transition-colors hover:bg-indigo-500/20 disabled:opacity-40"
                             >
                               {chip.label || chip.query}

@@ -13,6 +13,7 @@ import {
 } from '@/lib/l1-intent-registry';
 import { newTraceId } from '@/lib/trace-id';
 import { l2RouteFromRouteSignal } from '@/lib/l2-route';
+import { reportSuggestFeedback } from '@/lib/suggest-feedback';
 
 // 9 个子组件
 import { MessageItem } from './MessageItem';
@@ -34,7 +35,13 @@ import { MonitorHooks, type MonitorHook } from './MonitorHooks';
 import { formatBrainstormMessage } from './brainstorm-format';
 
 /** L1 建议器返回的可点击问法（SPEC v1.4 §9.3） */
-type L1Suggestion = { intent: string; label: string; query: string; score?: number };
+type L1Suggestion = {
+  intent: string;
+  label: string;
+  query: string;
+  score?: number;
+  entity?: string;
+};
 
 /**
  * ChatPanel — 聊天主面板 (DREAM OS 核心交互入口)
@@ -67,6 +74,9 @@ export function ChatPanel() {
   const [brainstormBusy, setBrainstormBusy] = useState(false);
   // L2 交接时后端返回的建议问法；点击后按普通消息重发，从而重新走 L1 门控（S1 下必中）
   const [l1Suggestions, setL1Suggestions] = useState<L1Suggestion[]>([]);
+  // 建议批次号：每次收到一批新建议 +1，用于把曝光切分成 slate（NDCG 分组）
+  const [l1SuggestionBatch, setL1SuggestionBatch] = useState(0);
+  const l1ImpressionSentRef = useRef<Set<string>>(new Set());
 
   // 消息列表底部锚点
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -78,6 +88,29 @@ export function ChatPanel() {
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [currentMessages.length, streamingContent]);
+
+  // SPEC-54e §3.7.1：建议曝光上报（按批次 slate 去重，含坑位与触发问题）
+  useEffect(() => {
+    if (l1Suggestions.length === 0) return;
+    const sessionId = activeSessionId || 'anon';
+    const slateId = `${sessionId}:${l1SuggestionBatch}`;
+    const question = [...currentMessages].reverse().find((m) => m.role === 'user')?.content ?? '';
+    l1Suggestions.forEach((s, index) => {
+      if (!s.intent) return;
+      const key = `${slateId}:${s.intent}:${index}`;
+      if (l1ImpressionSentRef.current.has(key)) return;
+      l1ImpressionSentRef.current.add(key);
+      reportSuggestFeedback({
+        action: 'impression',
+        sessionId,
+        intent: s.intent,
+        entity: s.entity,
+        messageId: slateId,
+        rank: index + 1,
+        question: String(question).slice(0, 200),
+      });
+    });
+  }, [l1Suggestions, l1SuggestionBatch, activeSessionId, currentMessages]);
 
   // 如果没有活跃会话，自动创建一个
   useEffect(() => {
@@ -197,6 +230,7 @@ export function ChatPanel() {
           // L2 交接：展示后端建议问法（仅提示，不参与判决；点击重发即重新走 L1 门控）
           if (!(canL1 && d?.handled)) {
             setL1Suggestions(Array.isArray(d?.suggestions) ? (d.suggestions as L1Suggestion[]) : []);
+            setL1SuggestionBatch((batch) => batch + 1);
           }
           if (canL1 && d?.handled && d.answer) {
             // L1 命中: 直接显示结果（零 token 秒回），消息附带门控信号元数据
@@ -539,7 +573,23 @@ export function ChatPanel() {
                 <button
                   key={`${s.intent}-${i}`}
                   type="button"
-                  onClick={() => submitContent(s.query)}
+                  onClick={() => {
+                    if (s.intent) {
+                      reportSuggestFeedback({
+                        action: 'click',
+                        sessionId: activeSessionId || 'anon',
+                        intent: s.intent,
+                        entity: s.entity,
+                        messageId: `${activeSessionId || 'anon'}:${l1SuggestionBatch}`,
+                        rank: i + 1,
+                        question: String(
+                          [...currentMessages].reverse().find((m) => m.role === 'user')?.content ??
+                            '',
+                        ).slice(0, 200),
+                      });
+                    }
+                    submitContent(s.query);
+                  }}
                   className="px-2.5 py-1 text-xs rounded-md bg-slate-800/50 text-slate-300 border border-slate-700/30 hover:bg-slate-700/50 transition-colors"
                 >
                   {s.label}
