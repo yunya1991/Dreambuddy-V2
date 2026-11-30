@@ -29,20 +29,65 @@ DEFAULT_MIN_COUNT = 2
 DEFAULT_PROMOTE_AT = 3
 MAX_SAMPLES = 5
 
+# intent_guess 为通用值时，仅按 (intent, reason) 聚合会把无关问题混成一桶；
+# 用领域词表给出可解释的二级分桶（确定性、无需分词库）。
+_GENERIC_INTENTS = {"", "unsupported_query", "unknown", "intent_unknown"}
+_KEYWORD_LEXICON: tuple[str, ...] = (
+    "再平衡",
+    "组合",
+    "期权",
+    "波动率",
+    "回测",
+    "策略",
+    "分红",
+    "股息",
+    "财报",
+    "估值",
+    "新闻",
+    "事件",
+    "相关性",
+    "延续性",
+    "支撑",
+    "压力",
+    "资金",
+    "持仓",
+    "风险",
+    "调仓",
+    "网格",
+    "套利",
+    "做空",
+    "杠杆",
+    "止损",
+)
+_OTHER_BUCKET = "other"
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _candidate_id(intent_guess: str, l1_reason: str) -> str:
-    digest = hashlib.sha1(f"{intent_guess}|{l1_reason}".encode("utf-8")).hexdigest()[:8]
+def _candidate_id(intent_guess: str, l1_reason: str, signature: str = "") -> str:
+    raw = f"{intent_guess}|{l1_reason}|{signature}"
+    digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:8]
     return f"ic:{digest}"
 
 
-def _cluster_key(row: Dict[str, Any]) -> tuple[str, str]:
+def _keywords(question: str) -> List[str]:
+    """领域词表命中（确定性，按词表顺序去重，最多 3 个）。"""
+    hits: List[str] = []
+    for term in _KEYWORD_LEXICON:
+        if term in question and term not in hits:
+            hits.append(term)
+    return hits[:3]
+
+
+def _cluster_key(row: Dict[str, Any]) -> tuple[str, str, str]:
     intent = str(row.get("intent_guess") or "unsupported_query")
     reason = str(row.get("l1_reason") or "unknown")
-    return intent, reason
+    if intent in _GENERIC_INTENTS:
+        keywords = _keywords(str(row.get("question") or ""))
+        return intent, reason, "+".join(keywords) if keywords else _OTHER_BUCKET
+    return intent, reason, ""
 
 
 def cluster_gaps(
@@ -53,7 +98,7 @@ def cluster_gaps(
     max_samples: int = MAX_SAMPLES,
 ) -> List[Dict[str, Any]]:
     """把缺口单聚合成候选意图。纯函数、确定性（同输入同输出）。"""
-    buckets: Dict[tuple[str, str], Dict[str, Any]] = {}
+    buckets: Dict[tuple[str, str, str], Dict[str, Any]] = {}
     for row in rows:
         if not isinstance(row, dict) or row.get("status") != "open":
             continue
@@ -63,6 +108,7 @@ def cluster_gaps(
             {
                 "intent_guess": key[0],
                 "l1_reason": key[1],
+                "keywords": key[2],
                 "count": 0,
                 "sample_questions": [],
                 "gap_ids": [],
@@ -85,9 +131,10 @@ def cluster_gaps(
         bucket["gap_ids"] = sorted(bucket["gap_ids"])
         candidates.append(
             {
-                "candidate_id": _candidate_id(key[0], key[1]),
+                "candidate_id": _candidate_id(key[0], key[1], key[2]),
                 "intent_guess": key[0],
                 "l1_reason": key[1],
+                "keywords": key[2],
                 "count": bucket["count"],
                 "sample_questions": bucket["sample_questions"],
                 "gap_ids": bucket["gap_ids"],
@@ -95,7 +142,9 @@ def cluster_gaps(
                 "status": "ready_for_d3" if bucket["count"] >= promote_at else "proposed",
             }
         )
-    candidates.sort(key=lambda c: (-int(c["count"]), c["intent_guess"], c["l1_reason"]))
+    candidates.sort(
+        key=lambda c: (-int(c["count"]), c["intent_guess"], c["l1_reason"], c["keywords"])
+    )
     return candidates
 
 

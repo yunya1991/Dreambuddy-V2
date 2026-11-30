@@ -65,6 +65,33 @@ def test_cluster_ignores_non_open_and_is_deterministic():
     assert first[0]["count"] == 4  # closed 不计入
 
 
+def test_generic_intent_bucketed_by_keywords():
+    rows = [
+        _gap("帮我做个组合再平衡", "unsupported_query", "l1_no_executor", count=2),
+        _gap("组合怎么再平衡", "unsupported_query", "l1_no_executor", count=2),
+        _gap("期权波动率怎么看", "unsupported_query", "l1_no_executor", count=2),
+        _gap("随便问问", "unsupported_query", "l1_no_executor", count=2),
+    ]
+    out = cluster_gaps(rows, min_count=2)
+    by_kw = {row["keywords"]: row["count"] for row in out}
+    assert by_kw["再平衡+组合"] == 4
+    assert by_kw["期权+波动率"] == 2
+    assert by_kw["other"] == 2
+    ids = [row["candidate_id"] for row in out]
+    assert len(set(ids)) == len(ids)
+
+
+def test_non_generic_intent_keeps_single_bucket():
+    rows = [
+        _gap("A", "portfolio_rebalance", "l1_no_executor", count=3),
+        _gap("B", "portfolio_rebalance", "l1_no_executor", count=1),
+    ]
+    out = cluster_gaps(rows, min_count=2)
+    assert len(out) == 1
+    assert out[0]["keywords"] == ""
+    assert out[0]["count"] == 4
+
+
 def test_write_candidates_and_run(tmp_path):
     gaps = tmp_path / "gaps.jsonl"
     cands = tmp_path / "intent_candidates.jsonl"
