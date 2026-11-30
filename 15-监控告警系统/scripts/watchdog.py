@@ -115,13 +115,16 @@ def check() -> list[dict]:
             }
         )
 
+    # 决策审计仅在真实 submit 时追加（WAIT/去重拦截不写），不承担存活/沉默信号；
+    # 长期零下单兜底，与 monitoring.yaml execution_decisions_23 对齐 48h/P2。
+    # 决策链路健康度由 chain_events 的 pipeline.decision 心跳判定（decision_flow_23）。
     dec_age = _age(DECISIONS)
-    if dec_age > 86400:
+    if dec_age > 172800:
         problems.append(
             {
                 "key": "decisions_file",
                 "level": "P2",
-                "text": f"**审计文件陈旧**: `execution_decisions.jsonl` 已 {int(dec_age/3600)}h 无写入",
+                "text": f"**长期零下单**: `execution_decisions.jsonl` 已 {int(dec_age/3600)}h 无真实 submit（WAIT/去重拦截不写此文件；决策链路健康度看 decision_flow_23，异常应为 P1）",
             }
         )
 
