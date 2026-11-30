@@ -119,6 +119,29 @@ def _reason(current: Mapping[str, object], dimension: str, hop: int) -> str:
 
 
 _SUBJECT_DIMENSIONS = ("news", "event")
+# 美股主题：用已回填 3 年日线的龙头池做实体，而非退化为「只有新闻」
+STOCK_SUBJECT = "美股"
+DEFAULT_STOCK_POOL: Tuple[str, ...] = ("NVDA", "AAPL", "MSFT")
+_DIM_INTENT["ranking"] = "stock_ranking"
+
+
+def _ranking_candidate(subject: str, status: str) -> Dict[str, object]:
+    return {
+        "id": f"sug:stock_ranking:{subject}:ranking",
+        "kind": "next_question",
+        "intent": "stock_ranking",
+        "dimension": "ranking",
+        "entity": subject,
+        "label": f"{subject}龙头排名",
+        "query": f"{subject}龙头排名",
+        "reason": "先看当前龙头，再决定关注哪只标的",
+        "hop": 0,
+        "availability": status,
+        "availability_score": _AVAIL_SCORE.get(status, 0.0),
+        "novelty_base": 1.0,
+        "swap": False,
+        "evidence_ref": f"availability:ranking={status}",
+    }
 
 
 def _subject_label(dimension: str, subject: str) -> Tuple[str, str]:
@@ -157,13 +180,57 @@ def generate_candidates(
     # 避免「问美股却推荐比特币」；实体即主题名，去重靠 (intent, subject)。
     if subject:
         subj = str(subject).strip()
+        if not subj:
+            return out
+
+        def _push(dimension: str, entity: str, *, reason: str, peer_arg: str = "") -> None:
+            status = avail.get(dimension, "missing")
+            if status == "missing":
+                return
+            intent = _DIM_INTENT[dimension]
+            chip, query = _label(dimension, entity, peer=peer_arg)
+            out.append(
+                {
+                    "id": f"sug:{intent}:{entity.upper()}:{dimension}",
+                    "kind": "next_question",
+                    "intent": intent,
+                    "dimension": dimension,
+                    "entity": entity.upper(),
+                    "label": chip,
+                    "query": query,
+                    "reason": reason,
+                    "hop": 0,
+                    "availability": status,
+                    "availability_score": _AVAIL_SCORE.get(status, 0.0),
+                    "novelty_base": 1.0,
+                    "swap": False,
+                    "evidence_ref": f"availability:{dimension}={status}",
+                }
+            )
+
+        if subj == STOCK_SUBJECT:
+            leader_sym, runner_sym = DEFAULT_STOCK_POOL[0], DEFAULT_STOCK_POOL[1]
+            _push("news", leader_sym, reason=f"{leader_sym}是{STOCK_SUBJECT}龙头，先看消息面")
+            _push(
+                "compare",
+                leader_sym,
+                peer_arg=runner_sym,
+                reason="同赛道龙头与次龙头对比，判断相对强弱",
+            )
+            _push("persistence", leader_sym, reason="看龙头这段上涨是趋势还是噪声")
+            _push("event", subj, reason=f"与{subj}相关的关键宏观事件")
+            rank_status = avail.get("ranking", "missing")
+            if rank_status != "missing":
+                out.append(_ranking_candidate(subj, rank_status))
+            out.sort(key=lambda c: (_DIM_ORDER.get(str(c["dimension"]), 99),) + _sort_pair_key(c))
+            return out
+
         for dimension in _SUBJECT_DIMENSIONS:
             status = avail.get(dimension, "missing")
-            if status == "missing" or not subj:
+            if status == "missing":
                 continue
             intent = _DIM_INTENT[dimension]
             chip, query = _subject_label(dimension, subj)
-            reason = f"与{subj}直接相关的消息面" if dimension == "news" else f"{subj}的关键宏观事件"
             out.append(
                 {
                     "id": f"sug:{intent}:{subj}:{dimension}",
@@ -173,7 +240,11 @@ def generate_candidates(
                     "entity": subj,
                     "label": chip,
                     "query": query,
-                    "reason": reason,
+                    "reason": (
+                        f"与{subj}直接相关的消息面"
+                        if dimension == "news"
+                        else f"{subj}的关键宏观事件"
+                    ),
                     "hop": 0,
                     "availability": status,
                     "availability_score": _AVAIL_SCORE.get(status, 0.0),

@@ -216,6 +216,8 @@ _EXECUTOR_ATTRS = {
     "persistence_strength": "exec_persistence_strength",
     # SPEC-41-L1-新闻意图检索 §7：新闻检索走 news_digest/hot_news，不再推 L2
     "event_listing": "exec_news_search",
+    # SPEC-54e：美股龙头排名（数据来自 l1agg.stock_ranking，周度冻结）
+    "stock_ranking": "exec_stock_ranking",
 }
 
 
@@ -285,6 +287,8 @@ EXECUTOR_AVAILABILITY_INTENTS = frozenset(
         "event_analysis",
         "risk_control",
         "technical_analysis",
+        # 美股龙头排名：读 DAL mm_metrics，样本不足自带 static 兜底
+        "stock_ranking",
     }
 )
 R_EXECUTOR_AVAILABILITY = "executor_artifact_available"
@@ -352,6 +356,11 @@ _FALLBACK_PATTERNS = [
             r"|(文档|资料|SPEC|规范|手册|指南|知识库|wiki|白皮书).*(查|搜|找|有没有|在哪|放哪|路径|怎么写的|吗)"
             r"|全文检索"
         ),
+    ),
+    # 美股龙头排名：周度冻结的确定性排名，先于「美股」主题类兜底
+    (
+        "stock_ranking",
+        re.compile(r"美股龙头排名|龙头排名|美股排名|美股龙头"),
     ),
     # 巨鲸数据先于事件演变：问到「巨鲸+动向/最近/流入流出」是确定性数据检索，
     # 不是事件流跟踪（否则被 event_line_query 吞掉且 L1 无执行器 → 推给 L2）

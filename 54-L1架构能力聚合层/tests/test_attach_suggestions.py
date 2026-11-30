@@ -28,11 +28,11 @@ def _result():
 
 
 def test_subject_mode_returns_market_chips():
-    """美股等非加密主题：建议实体必须是主题，不得出现 BTC/ETH。"""
+    """美股等非加密主题：实体必须来自龙头池/主题，不得出现 BTC/ETH。"""
     dqe._SUGGEST_CTX.update({"intent": "event_listing", "asked": (), "session_id": "t-sub"})
     result = dqe._attach_suggestions(_result(), "", subject="美股")
     assert result
-    assert all(s["entity"] == "美股" for s in result)
+    assert all(s["entity"] in {"NVDA", "AAPL", "MSFT", "美股"} for s in result)
     assert all("BTC" not in s["label"] and "ETH" not in s["label"] for s in result)
 
 

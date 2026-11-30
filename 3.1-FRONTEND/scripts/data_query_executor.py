@@ -102,6 +102,7 @@ from l1agg.series_catalog import (  # noqa: E402
     resolve_metric,
     resolve_whale_metric,
 )
+from l1agg.suggest import STOCK_SUBJECT as _STOCK_SUBJECT  # noqa: E402
 from l1agg.suggest import build_suggestions as _build_suggestions  # noqa: E402
 
 # SPEC v1.5: 实体别名表（SSoT，39-金融语义蒸馏系统接管维护）
@@ -269,12 +270,25 @@ def _attach_suggestions(result, symbol, subject=None):
     """生成确定性 suggestions 并挂到 result/data；无候选返回 None（交由回退路径）。"""
     derived = _derive_from_result(result)
     if subject:
-        # 主题模式：只依赖新闻制品新鲜度；事件日历执行器自带取数/降级
+        # 主题模式：新闻看制品新鲜度；美股主题额外点亮龙头池相关维度
         facts = _availability_facts("", derived)
         availability = {
             "news": _evaluate_availability(facts, now_ts=int(time.time())).get("news", "missing"),
             "event": "ready",
         }
+        if str(subject) == _STOCK_SUBJECT:
+            try:
+                from l1agg.leader_registry import (
+                    resolve as _resolve_binding,  # noqa: PLC0415
+                )
+
+                stock_ready = _resolve_binding("NVDA") is not None
+            except Exception:
+                stock_ready = False
+            stock_status = "ready" if stock_ready else "missing"
+            availability.update(
+                {"compare": stock_status, "persistence": stock_status, "ranking": stock_status}
+            )
         current = {"intent": _SUGGEST_CTX.get("intent") or "", "entity": str(subject).upper()}
     else:
         availability = _evaluate_availability(
@@ -546,6 +560,42 @@ def _fetch_cpi_yoy(db_path: str = ""):
         }
     except Exception:
         return None
+
+
+def exec_stock_ranking(message: str):
+    """美股龙头排名（SPEC-54-L1 §2.5：20 日成交额 + 20 日动量，周度冻结）。"""
+    try:
+        from l1agg.stock_ranking import compute, default_loader  # noqa: PLC0415
+
+        data = compute(default_loader(_DAL_DB_PATH))
+        lines = []
+        for item in data.get("top") or []:
+            parts = [f"{item['rank']}. {item['symbol']}"]
+            mom = item.get("momentum_20d")
+            if mom is not None:
+                parts.append(f"20 日动量 {mom * 100:.2f}%")
+            amt = item.get("avg_amount_usd")
+            if amt:
+                parts.append(f"日均成交额 {amt / 1e8:.2f} 亿美元")
+            lines.append("，".join(parts))
+        source = "动态" if data.get("rank_source") == "dynamic" else "静态兜底"
+        answer = f"美股龙头排名（冻结周 {data.get('freeze_week')}，{source}）：\n" + "\n".join(
+            lines
+        )
+        return {
+            "success": True,
+            "intent": "stock_ranking",
+            "answer": answer,
+            "data": data,
+            "degraded": bool(data.get("rank_degraded")),
+        }
+    except Exception as e:  # noqa: BLE001 — 排名不可用不影响其他能力
+        return {
+            "success": True,
+            "degraded": True,
+            "answer": f"美股龙头排名暂不可用: {e}",
+            "data": None,
+        }
 
 
 def exec_metric_series(message: str):

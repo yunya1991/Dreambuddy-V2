@@ -47,7 +47,7 @@ def _canonical(items):
 
 
 def test_subject_mode_only_market_dims():
-    """非加密主题（美股）：只推该市场新闻/事件，不再出现 BTC/ETH。"""
+    """美股主题在仅有新闻/事件可用时：围绕龙头池，不出现 BTC/ETH。"""
     cands = generate_candidates(
         "",
         current={"intent": "event_listing", "entity": "美股"},
@@ -55,12 +55,29 @@ def test_subject_mode_only_market_dims():
         subject="美股",
     )
     assert {c["dimension"] for c in cands} == {"news", "event"}
-    assert all(c["entity"] == "美股" for c in cands)
+    assert {c["entity"] for c in cands} <= {"NVDA", "AAPL", "MSFT", "美股"}
+    assert all("BTC" not in c["label"] and "ETH" not in c["label"] for c in cands)
 
-    out = rank_candidates(cands, current={"intent": "event_listing", "entity": "美股"})
-    assert out
-    assert all(c["intent"] != "event_listing" for c in out)
-    assert "美股" in out[0]["label"]
+
+def test_stock_subject_full_pool_includes_compare_and_ranking():
+    avail = {
+        "news": "ready",
+        "event": "ready",
+        "compare": "ready",
+        "persistence": "ready",
+        "ranking": "ready",
+    }
+    cands = generate_candidates(
+        "",
+        current={"intent": "event_listing", "entity": "美股"},
+        availability=avail,
+        subject="美股",
+    )
+    dims = {c["dimension"] for c in cands}
+    assert {"compare", "persistence", "ranking"} <= dims
+    assert any("龙头排名" in c["label"] for c in cands)
+    out = rank_candidates(cands, current={"intent": "event_listing", "entity": "美股"}, limit=3)
+    assert len(out) == 3
     assert all("BTC" not in c["label"] and "ETH" not in c["label"] for c in out)
 
 

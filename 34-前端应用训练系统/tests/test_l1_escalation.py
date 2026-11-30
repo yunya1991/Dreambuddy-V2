@@ -147,6 +147,12 @@ def test_existing_hooks_not_duplicated(monkeypatch):
     assert result["hooks"] == [{"label": "x"}]
 
 
+def test_stock_ranking_intent_mapping():
+    for q in ("美股龙头排名", "龙头排名", "美股排名"):
+        assert lrs.detect_intent_regex(q) == "stock_ranking", q
+    assert "stock_ranking" in lrs.EXECUTORS
+
+
 def test_technical_chart_maps_to_technical_analysis():
     for q in ("比特币日线技术图表", "ETH 走势图", "BTC 技术图表"):
         assert lrs.detect_intent_regex(q) == "technical_analysis", q
