@@ -171,7 +171,24 @@ def test_data_intents_bypass_recall_gate_and_get_hooks():
         assert data["intent"] == expect, (q, data.get("intent"))
         assert data["handled"] is True, (q, data.get("route_signal"))
         suggestions = (data.get("data") or {}).get("suggestions") or data.get("suggestions") or []
-        assert suggestions or "您还可以继续问" in data.get("answer", ""), q
+        assert suggestions, (q, "缺少结构化 suggestions（只剩文本兜底）")
+
+
+def test_route_deterministic_propagates_result_suggestions(monkeypatch):
+    """执行器把 suggestions 挂 result 顶层时必须上抛（data 为 None 场景）。"""
+    monkeypatch.setitem(
+        lrs.EXECUTORS,
+        "data_query",
+        lambda msg: {
+            "success": True,
+            "answer": "A",
+            "data": None,
+            "suggestions": [{"intent": "price_query", "entity": "BTC"}],
+        },
+    )
+    out = lrs._route_deterministic("data_query", "宏观数据研究")
+    assert out["handled"] is True
+    assert out["suggestions"] == [{"intent": "price_query", "entity": "BTC"}]
 
 
 def test_suggestion_intents_are_executable():

@@ -1054,7 +1054,7 @@ def _route_deterministic(
         settle_attempted = _settle(intent, message, result, trace_id=trace_id)
     except Exception:
         pass
-    return {
+    out = {
         "success": True,
         "intent": intent,
         "handled": True,
@@ -1074,6 +1074,9 @@ def _route_deterministic(
         ).to_dict(),
         "settle_attempted": settle_attempted,
     }
+    if result.get("suggestions"):
+        out["suggestions"] = result["suggestions"]
+    return out
 
 
 def _route_query_impl(
@@ -1182,6 +1185,9 @@ def _route_query_impl(
     out["answer"] = result.get("answer", "")
     out["data"] = result.get("data")
     out["degraded"] = bool(signal.degraded or result.get("degraded"))
+    # 执行器把 suggestions 挂在 result 顶层（data 可能非 dict 或为 None），必须显式上抛
+    if result.get("suggestions"):
+        out["suggestions"] = result["suggestions"]
 
     # settle 沉淀（FAIL-OPEN，不阻塞返回）；trace_id 随案例落盘，供跨链关联
     settle_attempted = False
