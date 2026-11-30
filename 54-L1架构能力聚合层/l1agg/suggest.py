@@ -118,6 +118,18 @@ def _reason(current: Mapping[str, object], dimension: str, hop: int) -> str:
     return "与本轮实体直接相关，可作为下一步核对"
 
 
+_SUBJECT_DIMENSIONS = ("news", "event")
+
+
+def _subject_label(dimension: str, subject: str) -> Tuple[str, str]:
+    """市场主题（美股/港股/黄金等）的 chip 文案：只推该市场的新闻与事件。"""
+    if dimension == "news":
+        return (f"{subject}最近 24 小时新闻", f"{subject}最新新闻")
+    if dimension == "event":
+        return (f"{subject}相关经济事件", f"{subject}相关经济事件")
+    return (subject, subject)
+
+
 def generate_candidates(
     symbol: str,
     *,
@@ -126,6 +138,7 @@ def generate_candidates(
     availability: Optional[Mapping[str, str]] = None,
     peer: Optional[str] = None,
     leader: Optional[str] = None,
+    subject: Optional[str] = None,
 ) -> List[Dict[str, object]]:
     """候选生成：能力×实体邻接（hop≤2）+ 本轮结果派生。纯函数，无 I/O。
 
@@ -139,6 +152,37 @@ def generate_candidates(
 
     out: List[Dict[str, object]] = []
     seen = set()
+
+    # 非加密市场主题（美股/港股/黄金等）：只推该市场的新闻与事件，
+    # 避免「问美股却推荐比特币」；实体即主题名，去重靠 (intent, subject)。
+    if subject:
+        subj = str(subject).strip()
+        for dimension in _SUBJECT_DIMENSIONS:
+            status = avail.get(dimension, "missing")
+            if status == "missing" or not subj:
+                continue
+            intent = _DIM_INTENT[dimension]
+            chip, query = _subject_label(dimension, subj)
+            reason = f"与{subj}直接相关的消息面" if dimension == "news" else f"{subj}的关键宏观事件"
+            out.append(
+                {
+                    "id": f"sug:{intent}:{subj}:{dimension}",
+                    "kind": "next_question",
+                    "intent": intent,
+                    "dimension": dimension,
+                    "entity": subj,
+                    "label": chip,
+                    "query": query,
+                    "reason": reason,
+                    "hop": 0,
+                    "availability": status,
+                    "availability_score": _AVAIL_SCORE.get(status, 0.0),
+                    "novelty_base": 1.0,
+                    "swap": False,
+                    "evidence_ref": f"availability:{dimension}={status}",
+                }
+            )
+        return out
 
     def _add(
         dimension: str,
@@ -348,6 +392,7 @@ def build_suggestions(
     leader: Optional[str] = None,
     limit: int = DEFAULT_LIMIT,
     scorer: str = "rrf",
+    subject: Optional[str] = None,
 ) -> List[Dict[str, object]]:
     """编排壳：生成 + 排序。供执行器 / 路由调用。"""
     cands = generate_candidates(
@@ -357,6 +402,7 @@ def build_suggestions(
         availability=availability,
         peer=peer,
         leader=leader,
+        subject=subject,
     )
     return rank_candidates(cands, current=current, asked=asked, limit=limit, scorer=scorer)
 

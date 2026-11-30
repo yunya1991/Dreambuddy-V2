@@ -164,8 +164,9 @@ def _attach_executor_hooks(result, message: str):
         if has_suggestions or result.get("hooks"):
             return result
         dq = _dq()
-        symbol = dq._resolve_symbol(message) or "BTC"
-        return dq._attach_hooks(result, symbol)
+        symbol = dq._resolve_symbol(message) or ""
+        subject = None if symbol else dq._suggest_subject(message)
+        return dq._attach_hooks(result, symbol, subject=subject)
     except Exception:  # noqa: BLE001 — 追问挂载失败绝不阻塞 L1 直答
         return result
 

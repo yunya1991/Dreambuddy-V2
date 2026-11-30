@@ -242,13 +242,45 @@ def _format_suggestions_text(suggestions):
     return "\n\n您还可以继续问：\n" + "\n".join(lines)
 
 
-def _attach_suggestions(result, symbol):
+# 非加密市场主题：消息未命中币种时按主题联想（只推该市场新闻/事件）
+_SUBJECT_PATTERNS = (
+    ("美股", ("美股", "纳斯达克", "纳指", "标普", "道指", "道琼斯")),
+    ("港股", ("港股", "恒生")),
+    ("A股", ("A股", "沪深", "上证", "深证", "创业板")),
+    ("黄金", ("黄金", "金价", "XAU")),
+    ("原油", ("原油", "油价", "WTI", "布伦特")),
+    ("外汇", ("美元指数", "外汇", "汇率")),
+    ("宏观", ("宏观", "经济数据", "GDP", "CPI", "非农")),
+)
+
+
+def _suggest_subject(message):
+    """从问句提取非加密市场主题；返回规范名或 None。"""
+    text = str(message or "")
+    if not text:
+        return None
+    for subject, keywords in _SUBJECT_PATTERNS:
+        if any(k in text for k in keywords):
+            return subject
+    return None
+
+
+def _attach_suggestions(result, symbol, subject=None):
     """生成确定性 suggestions 并挂到 result/data；无候选返回 None（交由回退路径）。"""
     derived = _derive_from_result(result)
-    availability = _evaluate_availability(
-        _availability_facts(symbol, derived), now_ts=int(time.time())
-    )
-    current = {"intent": _SUGGEST_CTX.get("intent") or "", "entity": (symbol or "").upper()}
+    if subject:
+        # 主题模式：只依赖新闻制品新鲜度；事件日历执行器自带取数/降级
+        facts = _availability_facts("", derived)
+        availability = {
+            "news": _evaluate_availability(facts, now_ts=int(time.time())).get("news", "missing"),
+            "event": "ready",
+        }
+        current = {"intent": _SUGGEST_CTX.get("intent") or "", "entity": str(subject).upper()}
+    else:
+        availability = _evaluate_availability(
+            _availability_facts(symbol, derived), now_ts=int(time.time())
+        )
+        current = {"intent": _SUGGEST_CTX.get("intent") or "", "entity": (symbol or "").upper()}
     scorer = (os.environ.get("SUGGEST_SCORER", "rrf") or "rrf").strip().lower()
     if scorer not in ("rrf", "linear"):
         scorer = "rrf"
@@ -262,6 +294,7 @@ def _attach_suggestions(result, symbol):
         leader=leader_of(symbol),
         limit=3,
         scorer=scorer,
+        subject=subject,
     )
     if not suggestions:
         return None
@@ -277,7 +310,7 @@ def _attach_hooks(result, symbol, *, at_day=None, subject=None):
     """答案尾部追问：优先确定性会话级 suggestions，失败/为空回退固定 4 钩子。FAIL-OPEN。"""
     if _suggestions_enabled():
         try:
-            if _attach_suggestions(result, symbol):
+            if _attach_suggestions(result, symbol, subject):
                 return result
         except Exception:
             pass

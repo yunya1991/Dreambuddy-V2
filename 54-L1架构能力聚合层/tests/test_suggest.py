@@ -46,6 +46,34 @@ def _canonical(items):
     return json.dumps(items, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
+def test_subject_mode_only_market_dims():
+    """非加密主题（美股）：只推该市场新闻/事件，不再出现 BTC/ETH。"""
+    cands = generate_candidates(
+        "",
+        current={"intent": "event_listing", "entity": "美股"},
+        availability={"news": "ready", "event": "ready"},
+        subject="美股",
+    )
+    assert {c["dimension"] for c in cands} == {"news", "event"}
+    assert all(c["entity"] == "美股" for c in cands)
+
+    out = rank_candidates(cands, current={"intent": "event_listing", "entity": "美股"})
+    assert out
+    assert all(c["intent"] != "event_listing" for c in out)
+    assert "美股" in out[0]["label"]
+    assert all("BTC" not in c["label"] and "ETH" not in c["label"] for c in out)
+
+
+def test_subject_mode_respects_missing_news():
+    cands = generate_candidates(
+        "",
+        current={"intent": "event_listing", "entity": "美股"},
+        availability={"news": "missing", "event": "ready"},
+        subject="美股",
+    )
+    assert [c["dimension"] for c in cands] == ["event"]
+
+
 def test_generate_candidates_filters_missing_dimension():
     cands = _cands(availability=_availability(news="missing"))
     assert all(c["dimension"] != "news" for c in cands)
