@@ -287,8 +287,16 @@ def _attach_suggestions(result, symbol, subject=None):
                 stock_ready = False
             stock_status = "ready" if stock_ready else "missing"
             availability.update(
-                {"compare": stock_status, "persistence": stock_status, "ranking": stock_status}
+                {
+                    "compare": stock_status,
+                    "persistence": stock_status,
+                    "ranking": stock_status,
+                    "calendar": "ready",
+                    "macro": "ready",
+                }
             )
+        elif str(subject) == "宏观":
+            availability.update({"calendar": "ready", "macro": "ready"})
         current = {"intent": _SUGGEST_CTX.get("intent") or "", "entity": str(subject).upper()}
     else:
         availability = _evaluate_availability(

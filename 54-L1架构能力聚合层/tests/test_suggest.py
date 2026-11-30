@@ -50,12 +50,12 @@ def test_subject_mode_only_market_dims():
     """美股主题在仅有新闻/事件可用时：围绕龙头池，不出现 BTC/ETH。"""
     cands = generate_candidates(
         "",
-        current={"intent": "event_listing", "entity": "美股"},
+        current={"intent": "data_query", "entity": "美股"},
         availability={"news": "ready", "event": "ready"},
         subject="美股",
     )
-    assert {c["dimension"] for c in cands} == {"news", "event"}
-    assert {c["entity"] for c in cands} <= {"NVDA", "AAPL", "MSFT", "美股"}
+    assert {c["dimension"] for c in cands} == {"news"}
+    assert {c["entity"] for c in cands} <= {"NVDA", "AAPL", "MSFT"}
     assert all("BTC" not in c["label"] and "ETH" not in c["label"] for c in cands)
 
 
@@ -66,6 +66,8 @@ def test_stock_subject_full_pool_includes_compare_and_ranking():
         "compare": "ready",
         "persistence": "ready",
         "ranking": "ready",
+        "calendar": "ready",
+        "macro": "ready",
     }
     cands = generate_candidates(
         "",
@@ -74,21 +76,35 @@ def test_stock_subject_full_pool_includes_compare_and_ranking():
         subject="美股",
     )
     dims = {c["dimension"] for c in cands}
-    assert {"compare", "persistence", "ranking"} <= dims
-    assert any("龙头排名" in c["label"] for c in cands)
+    assert {"compare", "persistence", "ranking", "calendar", "macro"} <= dims
+    labels = " ".join(str(c["label"]) for c in cands)
+    assert "龙头排名" in labels
+    assert "经济日历" in labels
+    assert "CPI" in labels
     out = rank_candidates(cands, current={"intent": "event_listing", "entity": "美股"}, limit=3)
     assert len(out) == 3
     assert all("BTC" not in c["label"] and "ETH" not in c["label"] for c in out)
+
+
+def test_macro_subject_offers_calendar_and_cpi():
+    cands = generate_candidates(
+        "",
+        current={"intent": "data_query", "entity": "宏观"},
+        availability={"calendar": "ready", "macro": "ready"},
+        subject="宏观",
+    )
+    assert {c["dimension"] for c in cands} == {"calendar", "macro"}
+    assert all(c["intent"] in {"calendar_event", "metric_series"} for c in cands)
 
 
 def test_subject_mode_respects_missing_news():
     cands = generate_candidates(
         "",
         current={"intent": "event_listing", "entity": "美股"},
-        availability={"news": "missing", "event": "ready"},
+        availability={"news": "missing", "calendar": "ready"},
         subject="美股",
     )
-    assert [c["dimension"] for c in cands] == ["event"]
+    assert [c["dimension"] for c in cands] == ["calendar"]
 
 
 def test_generate_candidates_filters_missing_dimension():

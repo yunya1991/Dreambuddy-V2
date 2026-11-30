@@ -123,6 +123,9 @@ _SUBJECT_DIMENSIONS = ("news", "event")
 STOCK_SUBJECT = "美股"
 DEFAULT_STOCK_POOL: Tuple[str, ...] = ("NVDA", "AAPL", "MSFT")
 _DIM_INTENT["ranking"] = "stock_ranking"
+# 宏观维度：日历走 calendar_event，CPI 走 metric_series（均已验证可执行）
+_DIM_INTENT["calendar"] = "calendar_event"
+_DIM_INTENT["macro"] = "metric_series"
 
 
 def _ranking_candidate(subject: str, status: str) -> Dict[str, object]:
@@ -183,12 +186,22 @@ def generate_candidates(
         if not subj:
             return out
 
-        def _push(dimension: str, entity: str, *, reason: str, peer_arg: str = "") -> None:
+        def _push(
+            dimension: str,
+            entity: str,
+            *,
+            reason: str,
+            peer_arg: str = "",
+            label: str = "",
+            query: str = "",
+        ) -> None:
             status = avail.get(dimension, "missing")
             if status == "missing":
                 return
             intent = _DIM_INTENT[dimension]
-            chip, query = _label(dimension, entity, peer=peer_arg)
+            chip, auto_query = _label(dimension, entity, peer=peer_arg)
+            chip = label or chip
+            query = query or auto_query
             out.append(
                 {
                     "id": f"sug:{intent}:{entity.upper()}:{dimension}",
@@ -210,7 +223,9 @@ def generate_candidates(
 
         if subj == STOCK_SUBJECT:
             leader_sym, runner_sym = DEFAULT_STOCK_POOL[0], DEFAULT_STOCK_POOL[1]
-            _push("news", leader_sym, reason=f"{leader_sym}是{STOCK_SUBJECT}龙头，先看消息面")
+            # 刚问完新闻就不再推「龙头新闻」，把坑位让给日历/宏观/对比
+            if str(current.get("intent") or "") != "event_listing":
+                _push("news", leader_sym, reason=f"{leader_sym}是{STOCK_SUBJECT}龙头，先看消息面")
             _push(
                 "compare",
                 leader_sym,
@@ -218,11 +233,41 @@ def generate_candidates(
                 reason="同赛道龙头与次龙头对比，判断相对强弱",
             )
             _push("persistence", leader_sym, reason="看龙头这段上涨是趋势还是噪声")
-            _push("event", subj, reason=f"与{subj}相关的关键宏观事件")
+            _push(
+                "calendar",
+                subj,
+                reason="美股短期波动常由经济数据事件驱动，先看日历",
+                label="美国经济日历（本周）",
+                query="美国经济日历",
+            )
+            _push(
+                "macro",
+                subj,
+                reason="CPI 是美股利率预期的核心输入",
+                label="美国 CPI 最新值",
+                query="美国CPI最新值",
+            )
             rank_status = avail.get("ranking", "missing")
             if rank_status != "missing":
                 out.append(_ranking_candidate(subj, rank_status))
             out.sort(key=lambda c: (_DIM_ORDER.get(str(c["dimension"]), 99),) + _sort_pair_key(c))
+            return out
+
+        if subj == "宏观":
+            _push(
+                "calendar",
+                subj,
+                reason="先看本周经济数据事件",
+                label="美国经济日历（本周）",
+                query="美国经济日历",
+            )
+            _push(
+                "macro",
+                subj,
+                reason="CPI 反映通胀与利率预期",
+                label="美国 CPI 最新值",
+                query="美国CPI最新值",
+            )
             return out
 
         for dimension in _SUBJECT_DIMENSIONS:
