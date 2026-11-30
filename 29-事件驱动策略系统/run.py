@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -60,8 +61,10 @@ def _mock_kline(event_type: str = "fomc") -> dict[str, Any]:
 
 def cmd_signal(args) -> None:
     """评估一次事件驱动信号。"""
+    from event_driven.news_writeback import get_news_sentiment_writer
+
     strategy = EventDrivenStrategy()
-    kline = _mock_kline(args.event)
+    kline = get_news_sentiment_writer().apply(_mock_kline(args.event))
     signal = strategy.evaluate(kline)
 
     print("=" * 70)
@@ -74,8 +77,62 @@ def cmd_signal(args) -> None:
     print(json.dumps(d, ensure_ascii=False, indent=2))
 
 
+def cmd_gate(args) -> None:
+    """29 二层门禁：新闻聚合 → 滞回状态机 → 落盘 VetoState（影子/实盘）。
+
+    SPEC §7.2 灰度：shadow 只算、只写状态、只审计，不拦不平；
+    live 才开启 22 拦截与自动平仓（P1 接线后生效）。
+    kill-switch：env ``29_EVENT_GATE_KILL=1`` 或 ``runtime/EVENT_GATE_KILL`` 文件存在 → 不评估。
+    """
+    from event_driven.event_gate_runner import EventGateRunner
+    from event_driven.news_event_source import NewsEventSource
+
+    # 开关：env EVENT_GATE_MODE 优先于 --mode，便于云端用 drop-in 切 shadow→live（不改 unit）。
+    mode = os.environ.get("EVENT_GATE_MODE") or args.mode
+    if mode not in {"shadow", "live"}:
+        mode = "shadow"
+    runner = EventGateRunner(mode=mode)
+    source = NewsEventSource(hot_news_path=args.hot_news or None)
+    kill_file = BASE_DIR / "runtime" / "EVENT_GATE_KILL"
+
+    def _tick() -> dict:
+        killed = os.environ.get("29_EVENT_GATE_KILL") == "1" or kill_file.exists()
+        track = None if killed else source.load()
+        return runner.update(track)
+
+    def _summary(state: dict) -> None:
+        targets = state.get("targets") or []
+        print(
+            f"[{state.get('mode')}] state={state.get('state')} "
+            f"degraded={state.get('degraded')} targets={len(targets)} "
+            f"reason={state.get('reason')}"
+        )
+        for t in targets:
+            print(
+                f"  - {t['asset_class']:>14} {t['direction']:>5} " f"strength={t['strength']:.3f}"
+            )
+
+    if args.loop:
+        print(f"event gate loop: mode={args.mode} interval={args.interval}s (Ctrl+C 退出)")
+        try:
+            while True:
+                _summary(_tick())
+                time.sleep(args.interval)
+        except KeyboardInterrupt:
+            print("\nevent gate stopped")
+    else:
+        _summary(_tick())
+
+
 def cmd_trader(args) -> None:
-    """启动事件驱动独立交易器（mock K 线循环，每 5 秒一次）。"""
+    """启动事件驱动独立交易器（mock K 线循环，每 5 秒一次）。
+
+    ⚠️ DEPRECATED（v2.0 / P0-4）：29 已永久失去开仓权，本入口仅保留用于
+    v1 信号评估回归，不会产生任何开仓。生产门禁请用 ``run.py gate``。
+    """
+    print(
+        "⚠ DEPRECATED: run.py trader 已废弃（29 无开仓权），仅用于 v1 信号回归。生产请用 run.py gate"
+    )
     strategy = EventDrivenStrategy()
     trader = EventDrivenTrader(strategy, config={"base_position": 250.0})
 
@@ -135,8 +192,21 @@ def main() -> None:
     )
     p_signal.set_defaults(func=cmd_signal)
 
-    p_trader = sub.add_parser("trader", help="启动事件驱动独立交易器")
+    p_trader = sub.add_parser("trader", help="[已废弃] 启动事件驱动独立交易器（仅 v1 回归）")
     p_trader.set_defaults(func=cmd_trader)
+
+    p_gate = sub.add_parser("gate", help="运行 29 二层门禁（聚合新闻 → 落盘 VetoState）")
+    p_gate.add_argument(
+        "--mode",
+        choices=["shadow", "live"],
+        default="shadow",
+        help="运行模式：shadow 只算不拦不平（默认）；live 开启拦截/平仓（P1 接线后生效）",
+    )
+    p_gate.add_argument("--once", dest="loop", action="store_false", help="单次评估后退出（默认）")
+    p_gate.add_argument("--loop", action="store_true", help="循环运行（默认单次评估后退出）")
+    p_gate.add_argument("--interval", type=int, default=60, help="循环间隔秒（默认 60）")
+    p_gate.add_argument("--hot-news", default=None, help="覆盖 hot_news.json 路径")
+    p_gate.set_defaults(func=cmd_gate)
 
     p_config = sub.add_parser("config", help="查看策略配置")
     p_config.set_defaults(func=cmd_config)

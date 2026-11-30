@@ -1,0 +1,19 @@
+[Unit]
+Description=Dreambuddy 29 event veto gate (news shock -> VetoState)
+After=network.target
+
+[Service]
+Type=oneshot
+User=luke
+Group=luke
+WorkingDirectory=/home/luke/dreambuddy
+# 默认 shadow：只算、只写状态、只审计，不拦不平（SPEC §7.2 S0）。
+# 切实盘（需 P1 的 22 拦截/平仓接线完成后才允许）：
+#   systemctl edit dreambuddy-event-gate.service
+#   [Service]
+#   Environment=EVENT_GATE_MODE=live
+# 然后 systemctl daemon-reload 并由 timer 下次触发即生效。
+# 紧急关停：touch /home/luke/dreambuddy/29-事件驱动策略系统/runtime/EVENT_GATE_KILL
+ExecStart=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/29-事件驱动策略系统/run.py gate --once
+TimeoutStartSec=120
+Nice=10

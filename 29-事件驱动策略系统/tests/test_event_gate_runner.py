@@ -1,0 +1,171 @@
+"""test_event_gate_runner.py — P0-3 RED：VetoState 生成与滞回状态机
+
+SPEC: docs/SPEC-29二层门禁与新闻驱动-v0.1.md §4.1 / §5.2 / §6
+依赖: event_driven/news_event_source.py（已实现）
+
+被测模块（尚未实现）: event_driven/event_gate_runner.py
+
+契约:
+    EventGateRunner(state_path, *, audit_path=None, on=0.75, off=0.55,
+                    stale_after_s=1800, mode="shadow")
+    .update(track | None, *, now=None) -> dict    # 返回并原子落盘 VetoState
+    .load_state() -> dict | None                  # 半截/损坏 JSON 容错
+
+状态机（§5.2）:
+    max_strength ≥ on            → active
+    此前 active/hold 且 ≥ off    → hold（滞回）
+    其余                          → inactive（targets=[]）
+    direction=neutral 的 target 不得触发门禁
+    上次状态 updated_at 超过 stale_after_s 且本次无新 track → degraded + inactive
+"""
+
+from __future__ import annotations  # noqa: I001
+
+import json
+import re
+from datetime import datetime, timedelta, timezone
+
+NOW = datetime(2026, 11, 30, 5, 0, tzinfo=timezone.utc)
+
+
+def _mod():
+    import event_driven.event_gate_runner as m
+
+    return m
+
+
+def _target(bucket="crypto_l1l2", direction="short", strength=0.8, symbols=("BTC",)):
+    from event_driven.news_event_source import NewsTarget
+
+    return NewsTarget(
+        asset_class=bucket,
+        direction=direction,
+        strength=strength,
+        score=-strength,
+        heat=1.0,
+        symbols=tuple(symbols),
+        event_ids=("EV-1",),
+    )
+
+
+def _track(targets=None, as_of=None):
+    from event_driven.news_event_source import NewsTrack
+
+    return NewsTrack(
+        targets={t.asset_class: t for t in (targets or [])},
+        symbol_hits={},
+        sentiment_score=0.3,
+        as_of=(as_of or NOW).isoformat(),
+    )
+
+
+def _runner(tmp_path, **kwargs):
+    return _mod().EventGateRunner(tmp_path / "event_veto_state.json", **kwargs)
+
+
+# ================================================================
+# A. Schema 与状态机
+# ================================================================
+
+
+def test_active_when_strength_above_on(tmp_path):
+    state = _runner(tmp_path).update(_track([_target(strength=0.8)]), now=NOW)
+    assert state["schema_version"] == "1.1"
+    assert state["state"] == "active"
+    assert state["thresholds"] == {"on": 0.75, "off": 0.55}
+    assert state["updated_at"].startswith("2026-11-30")
+    assert len(state["targets"]) == 1
+    target = state["targets"][0]
+    assert target["asset_class"] == "crypto_l1l2"
+    assert target["direction"] == "short"
+    assert 0.0 <= target["strength"] <= 1.0
+    assert target["pulse"]["phase"] == "acute"
+    assert target["pulse"]["handoff_weight"] == 1.0
+    assert target["symbols"] == ["BTC"]
+    assert re.match(r"^EG-\d{8}-\d{6}-\d{4}$", state["audit_id"])
+    assert state["degraded"] is False
+
+
+def test_hold_hysteresis_between_off_and_on(tmp_path):
+    runner = _runner(tmp_path)
+    runner.update(_track([_target(strength=0.8)]), now=NOW)
+    state = runner.update(_track([_target(strength=0.6)]), now=NOW + timedelta(minutes=5))
+    assert state["state"] == "hold"
+    assert state["targets"][0]["pulse"]["phase"] == "decay"
+    assert 0.0 < state["targets"][0]["pulse"]["handoff_weight"] < 1.0
+
+
+def test_inactive_below_off(tmp_path):
+    runner = _runner(tmp_path)
+    runner.update(_track([_target(strength=0.8)]), now=NOW)
+    state = runner.update(_track([_target(strength=0.4)]), now=NOW + timedelta(minutes=5))
+    assert state["state"] == "inactive"
+    assert state["targets"] == []
+
+
+def test_neutral_target_does_not_trigger(tmp_path):
+    state = _runner(tmp_path).update(_track([_target(direction="neutral", strength=0.9)]), now=NOW)
+    assert state["state"] == "inactive"
+    assert state["targets"] == []
+
+
+def test_elapsed_hours_accumulate_for_same_direction(tmp_path):
+    runner = _runner(tmp_path)
+    runner.update(_track([_target(strength=0.8)]), now=NOW)
+    state = runner.update(_track([_target(strength=0.8)]), now=NOW + timedelta(hours=2))
+    assert state["targets"][0]["pulse"]["elapsed_h"] >= 2.0
+
+
+# ================================================================
+# B. 落盘健壮性
+# ================================================================
+
+
+def test_atomic_write_and_no_tmp_left(tmp_path):
+    path = tmp_path / "event_veto_state.json"
+    _mod().EventGateRunner(path).update(_track([_target()]), now=NOW)
+    assert path.exists()
+    assert not path.with_suffix(".json.tmp").exists()
+    json.loads(path.read_text(encoding="utf-8"))  # 必须是完整 JSON
+
+
+def test_corrupted_state_recovers(tmp_path):
+    path = tmp_path / "event_veto_state.json"
+    path.write_text('{"schema_version": "1.1", "targets": [', encoding="utf-8")
+    runner = _mod().EventGateRunner(path)
+    state = runner.update(_track([_target()]), now=NOW)
+    assert state["degraded"] is True
+    assert state["state"] == "active"
+    json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_stale_state_without_track_degrades(tmp_path):
+    path = tmp_path / "event_veto_state.json"
+    runner = _mod().EventGateRunner(path, stale_after_s=1800)
+    runner.update(_track([_target()]), now=NOW)
+    state = runner.update(None, now=NOW + timedelta(hours=2))
+    assert state["state"] == "inactive"
+    assert state["degraded"] is True
+    assert "stale" in state["reason"].lower()
+
+
+def test_audit_appended(tmp_path):
+    audit = tmp_path / "event_gate_audit.jsonl"
+    runner = _mod().EventGateRunner(tmp_path / "event_veto_state.json", audit_path=audit)
+    runner.update(_track([_target()]), now=NOW)
+    runner.update(_track([_target(strength=0.3)]), now=NOW + timedelta(minutes=1))
+    lines = [json.loads(line) for line in audit.read_text(encoding="utf-8").splitlines() if line]
+    assert len(lines) == 2
+    assert lines[0]["state"] == "active"
+    assert lines[1]["state"] == "inactive"
+    for record in lines:
+        assert "audit_id" in record
+        assert "updated_at" in record
+
+
+def test_components_news_present(tmp_path):
+    state = _runner(tmp_path).update(_track([_target()]), now=NOW)
+    news = state["components"]["news"]
+    assert news["window_h"] == 24
+    assert isinstance(news["events"], list)
+    assert "macro" in state["components"]

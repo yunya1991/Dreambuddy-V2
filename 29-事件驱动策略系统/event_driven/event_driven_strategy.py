@@ -1260,7 +1260,13 @@ class EventDrivenTrader:
 
     定位：与 BCRM2.0、BDSM 平级的独立子交易系统，初期独立运行优化，
     成熟后通过 SubSystemBridge 开放 EventSignal 接口。
+
+    ⚠️ v2.0（SPEC 二层门禁）：29 永久失去开仓权，本类保留仅用于信号评估与
+    回归测试，``ALLOW_OPEN`` 恒为 False，任何开仓路径均被封禁。
     """
+
+    # P0-4 / 硬边界 #1：29 永久失去开仓权。改为 True 前必须重审 SPEC。
+    ALLOW_OPEN: bool = False
 
     def __init__(self, strategy: "EventDrivenStrategy", config: Optional[dict] = None):
         self._strategy = strategy
@@ -1286,6 +1292,9 @@ class EventDrivenTrader:
 
     def _should_open(self, signal: EventSignal) -> bool:
         """开仓条件：信号非中性 + strength ≥ 阶段阈值 + 无持仓 + confidence≥0.5。"""
+        if not self.ALLOW_OPEN:
+            # P0-4 / 硬边界 #1：29 永久失去开仓权，判定层直接拒绝。
+            return False
         if signal.signal == "neutral":
             return False
         if self._position is not None:
@@ -1381,6 +1390,9 @@ class EventDrivenTrader:
 
     def _open_position(self, signal: EventSignal, kline_data: dict) -> None:
         """开仓（占位实现，实际接入执行层）。"""
+        if not self.ALLOW_OPEN:
+            # P0-4 纵深防御：绕过判定直接调用也不得落仓。
+            raise RuntimeError("29 已永久失去开仓权（EventDrivenTrader.ALLOW_OPEN=False）")
         size = self._compute_position_size(signal)
         sl, tp = self._compute_sl_tp(signal, kline_data)
         self._position = {

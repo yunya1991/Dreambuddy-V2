@@ -1,0 +1,852 @@
+"""event_asset_matrix — 事件类型 × 资产类别敞口桶矩阵（29 二层门禁）。
+
+SPEC: docs/SPEC-29二层门禁与新闻驱动-v0.1.md §5.0
+RESEARCH: docs/RESEARCH-事件类型与资产类别映射-v0.1.md §3-§8
+
+职责：
+    1. 把 39/29 的原始事件类型归一化为 canonical；
+    2. 用关键词推断 sub_type（缺失返回 None → 触发"只收紧"降级）；
+    3. 提供 ``sign(event_type, sub_type, bucket)`` 与 ``class_directions``；
+    4. 解析作用域：``scope=macro`` 广播，``scope=single`` 只作用命中 symbol；
+    5. ``bucket_of(symbol)`` 把 40 域标的映射到 11 个敞口桶。
+
+硬边界：矩阵只表达方向（-2..+2），不表达仓位/价格；不含任何开仓语义。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+__all__ = [
+    "CANONICAL_EVENT_TYPES",
+    "EXPOSURE_BUCKETS",
+    "EVENT_ASSET_MATRIX",
+    "canonical_event_type",
+    "infer_sub_type",
+    "sign",
+    "class_directions",
+    "is_tighten_only",
+    "is_idiosyncratic",
+    "resolve_targets",
+    "bucket_of",
+]
+
+# ── 常量 ──────────────────────────────────────────────────────────
+
+CANONICAL_EVENT_TYPES: frozenset[str] = frozenset(
+    {
+        "geopolitical_conflict",
+        "trade_policy",
+        "sanctions",
+        "monetary_policy",
+        "macro_data",
+        "fiscal_policy",
+        "earnings",
+        "regulation_enforcement",
+        "financial_stability",
+        "crypto_specific",
+        "capital_action",
+        "product_tech",
+        "policy_support",
+        "policy_tightening",
+        "unclassified",
+    }
+)
+
+# 11 个敞口桶：40 域 10 大类别中 crypto 按弹性拆两层（L1/L2 与 L3/L4）
+EXPOSURE_BUCKETS: tuple[str, ...] = (
+    "us_index",
+    "us_stock",
+    "us_etf",
+    "rates_credit",
+    "fx",
+    "precious_metal",
+    "energy",
+    "industrial_metal",
+    "crypto_l1l2",
+    "crypto_l3l4",
+    "apac_index",
+)
+
+_IDIOSYNCRATIC_EVENT_TYPES = frozenset({"earnings", "capital_action", "product_tech"})
+
+# 39/29 旧类型 → canonical
+_LEGACY_EVENT_TYPES: dict[str, str] = {
+    "rate_decision": "monetary_policy",
+    "fomc": "monetary_policy",
+    "fed_speech": "monetary_policy",
+    "cpi": "macro_data",
+    "nfp": "macro_data",
+    "ppi": "macro_data",
+    "earnings": "earnings",
+    "guidance": "earnings",
+    "regulatory": "regulation_enforcement",
+    "legal": "regulation_enforcement",
+    "sec_deadline": "regulation_enforcement",
+    "congressional_hearing": "regulation_enforcement",
+    "mna": "capital_action",
+    "buyback": "capital_action",
+    "dividend": "capital_action",
+    "product": "product_tech",
+    "tech_upgrade": "product_tech",
+    "policy_support": "policy_support",
+    "policy_tightening": "policy_tightening",
+}
+
+# 39 新标签的二级/三级前缀（如 macro.monetary.rate_decision）→ canonical
+_DOTTED_EVENT_TYPES: dict[str, str] = {
+    "macro.monetary": "monetary_policy",
+    "macro.rates": "monetary_policy",
+    "macro.inflation": "macro_data",
+    "macro.labor": "macro_data",
+    "macro.growth": "macro_data",
+    "macro.policy": "fiscal_policy",
+    "macro.fiscal": "fiscal_policy",
+    "geo.trade": "trade_policy",
+    "geo.conflict": "geopolitical_conflict",
+    "geo.politics": "geopolitical_conflict",
+    "geo.sanctions": "sanctions",
+    "corporate.earnings": "earnings",
+    "corporate.capital": "capital_action",
+    "corporate.analyst": "capital_action",
+    "corporate.operations": "product_tech",
+    "regulatory.policy": "regulation_enforcement",
+    "regulatory.enforcement": "regulation_enforcement",
+    "crypto.regulation": "crypto_specific",
+    "crypto.security": "crypto_specific",
+    "tech.semiconductor": "product_tech",
+    "tech.ai": "product_tech",
+    "policy.support": "policy_support",
+    "policy.stabilize": "policy_support",
+    "policy.relief": "policy_support",
+    "policy.tightening": "policy_tightening",
+    "policy.crackdown": "policy_tightening",
+}
+
+# 关键词兜底（顺序即优先级：政策 > 制裁 > 贸易 > 地缘 > 财政 > 金融稳定 > 加密 > 货币 > 数据 > 财报 > 监管 > 资本 > 产品）
+_KEYWORD_EVENT_TYPES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "policy_tightening",
+        ("监管收紧", "政策收紧", "去杠杆", "两融", "保证金比例", "专项整顿", "crackdown"),
+    ),
+    (
+        "policy_support",
+        (
+            "国常会",
+            "国务院常务会议",
+            "稳市场",
+            "稳市",
+            "国家队",
+            "平准基金",
+            "汇金",
+            "政策底",
+            "政策支持",
+            "维稳",
+            "policy support",
+            "plunge protection",
+        ),
+    ),
+    ("sanctions", ("制裁", "禁运", "swift", "资产冻结", "冻结资产")),
+    ("trade_policy", ("关税", "贸易战", "出口管制", "实体清单", "反倾销", "贸易协议")),
+    (
+        "geopolitical_conflict",
+        ("战争", "军事冲突", "空袭", "导弹", "入侵", "封锁", "停火", "袭击", "地缘"),
+    ),
+    ("fiscal_policy", ("财政刺激", "财政", "预算", "债务上限", "减税", "基建", "刺激法案")),
+    (
+        "financial_stability",
+        ("挤兑", "银行倒闭", "违约", "流动性危机", "救助", "救市", "暴雷", "系统性风险"),
+    ),
+    ("crypto_specific", ("加密货币", "比特币", "稳定币", "链上", "现货etf", "加密")),
+    (
+        "monetary_policy",
+        ("降息", "加息", "美联储", "央行", "利率决议", "点阵图", "缩表", "量化宽松"),
+    ),
+    ("macro_data", ("cpi", "ppi", "非农", "失业率", "gdp", "pmi", "通胀", "社融")),
+    ("earnings", ("财报", "业绩", "指引", "eps", "营收")),
+    ("regulation_enforcement", ("sec", "起诉", "调查", "罚款", "监管", "牌照", "判决")),
+    ("capital_action", ("收购", "并购", "回购", "分红", "减持", "评级")),
+    ("product_tech", ("发布", "新品", "芯片", "算力", "模型")),
+)
+
+
+def _row(**values: int) -> dict[str, int]:
+    """补齐全部 11 个桶，未显式给出的桶取 0。"""
+    return {bucket: int(values.get(bucket, 0)) for bucket in EXPOSURE_BUCKETS}
+
+
+# ── 矩阵（RESEARCH §4）────────────────────────────────────────────
+
+EVENT_ASSET_MATRIX: dict[str, dict[str, dict[str, int]]] = {
+    "geopolitical_conflict": {
+        "escalation": _row(
+            us_index=-1,
+            us_stock=-1,
+            us_etf=-1,
+            rates_credit=2,
+            fx=1,
+            precious_metal=2,
+            energy=2,
+            industrial_metal=-1,
+            crypto_l1l2=-2,
+            crypto_l3l4=-2,
+            apac_index=-1,
+        ),
+        "de_escalation": _row(
+            us_index=1,
+            us_stock=1,
+            us_etf=1,
+            rates_credit=-1,
+            fx=-1,
+            precious_metal=-1,
+            energy=-1,
+            industrial_metal=1,
+            crypto_l1l2=2,
+            crypto_l3l4=2,
+            apac_index=1,
+        ),
+    },
+    "trade_policy": {
+        "escalation": _row(
+            us_index=-2,
+            us_stock=-2,
+            us_etf=-1,
+            rates_credit=-1,
+            fx=1,
+            precious_metal=2,
+            energy=-1,
+            industrial_metal=-2,
+            crypto_l1l2=-2,
+            crypto_l3l4=-2,
+            apac_index=-2,
+        ),
+        "relief": _row(
+            us_index=2,
+            us_stock=2,
+            us_etf=1,
+            rates_credit=1,
+            fx=-1,
+            precious_metal=-1,
+            energy=1,
+            industrial_metal=2,
+            crypto_l1l2=2,
+            crypto_l3l4=2,
+            apac_index=2,
+        ),
+    },
+    "sanctions": {
+        "new": _row(
+            rates_credit=1,
+            fx=1,
+            precious_metal=1,
+            energy=2,
+            industrial_metal=-1,
+            crypto_l3l4=-1,
+            apac_index=-1,
+        ),
+        "relief": _row(
+            rates_credit=-1,
+            fx=-1,
+            precious_metal=-1,
+            energy=-2,
+            industrial_metal=1,
+            crypto_l3l4=1,
+            apac_index=1,
+        ),
+    },
+    "monetary_policy": {
+        "easing": _row(
+            us_index=2,
+            us_stock=2,
+            us_etf=2,
+            rates_credit=2,
+            fx=-1,
+            precious_metal=2,
+            energy=1,
+            industrial_metal=1,
+            crypto_l1l2=2,
+            crypto_l3l4=2,
+            apac_index=2,
+        ),
+        "tightening": _row(
+            us_index=-2,
+            us_stock=-2,
+            us_etf=-2,
+            rates_credit=-2,
+            fx=1,
+            precious_metal=-1,
+            industrial_metal=-1,
+            crypto_l1l2=-2,
+            crypto_l3l4=-2,
+            apac_index=-2,
+        ),
+        "hike_growth": _row(
+            us_index=1,
+            us_stock=1,
+            us_etf=1,
+            rates_credit=-1,
+            fx=1,
+            precious_metal=-1,
+            energy=1,
+            industrial_metal=1,
+            apac_index=1,
+        ),
+    },
+    "macro_data": {
+        "cpi_up": _row(
+            us_index=-1,
+            us_stock=-2,
+            us_etf=-1,
+            rates_credit=-2,
+            fx=1,
+            precious_metal=-1,
+            industrial_metal=-1,
+            crypto_l1l2=-2,
+            crypto_l3l4=-2,
+            apac_index=-1,
+        ),
+        "cpi_down": _row(
+            us_index=1,
+            us_stock=2,
+            us_etf=1,
+            rates_credit=2,
+            fx=-1,
+            precious_metal=1,
+            industrial_metal=1,
+            crypto_l1l2=2,
+            crypto_l3l4=2,
+            apac_index=1,
+        ),
+        "nfp_strong": _row(
+            us_index=-1,
+            us_stock=-1,
+            us_etf=-1,
+            rates_credit=-2,
+            fx=1,
+            precious_metal=-1,
+            energy=1,
+            crypto_l1l2=-1,
+            crypto_l3l4=-2,
+            apac_index=-1,
+        ),
+        "nfp_weak": _row(
+            us_index=1,
+            us_stock=1,
+            us_etf=1,
+            rates_credit=2,
+            fx=-1,
+            precious_metal=1,
+            energy=-1,
+            crypto_l1l2=1,
+            crypto_l3l4=2,
+            apac_index=1,
+        ),
+    },
+    "fiscal_policy": {
+        "expansion": _row(
+            us_index=1,
+            us_stock=1,
+            us_etf=1,
+            rates_credit=-2,
+            fx=-1,
+            precious_metal=1,
+            energy=1,
+            industrial_metal=1,
+            crypto_l1l2=1,
+            crypto_l3l4=1,
+        ),
+        "austerity": _row(
+            us_index=-1,
+            us_stock=-1,
+            us_etf=-1,
+            rates_credit=1,
+            fx=1,
+            precious_metal=-1,
+            energy=-1,
+            industrial_metal=-1,
+            crypto_l1l2=-1,
+            crypto_l3l4=-1,
+        ),
+        "debt_ceiling": _row(
+            us_index=-2,
+            us_stock=-2,
+            us_etf=-2,
+            rates_credit=-1,
+            precious_metal=2,
+            industrial_metal=-1,
+            crypto_l1l2=-1,
+            crypto_l3l4=-2,
+            apac_index=-1,
+        ),
+    },
+    "earnings": {
+        "beat": _row(us_stock=2, us_etf=1),
+        "miss": _row(us_index=-1, us_stock=-2, us_etf=-1),
+        "guidance_cut": _row(us_index=-1, us_stock=-2, us_etf=-1),
+    },
+    "regulation_enforcement": {
+        "restrictive": _row(us_index=-1, us_stock=-1, us_etf=-1, crypto_l1l2=-1, crypto_l3l4=-2),
+        "legitimizing": _row(us_stock=1, us_etf=1, precious_metal=-1, crypto_l1l2=2, crypto_l3l4=1),
+    },
+    "financial_stability": {
+        "distress": _row(
+            us_index=-2,
+            us_stock=-2,
+            us_etf=-2,
+            rates_credit=2,
+            fx=-1,
+            precious_metal=2,
+            energy=-1,
+            industrial_metal=-1,
+            crypto_l1l2=1,
+            crypto_l3l4=1,
+            apac_index=-1,
+        ),
+        "rescue": _row(
+            us_index=2,
+            us_stock=2,
+            us_etf=2,
+            rates_credit=-1,
+            precious_metal=-1,
+            energy=1,
+            industrial_metal=1,
+            crypto_l1l2=2,
+            crypto_l3l4=2,
+            apac_index=2,
+        ),
+    },
+    "crypto_specific": {
+        "etf_approval": _row(us_stock=1, precious_metal=-1, crypto_l1l2=2, crypto_l3l4=1),
+        "breach": _row(crypto_l1l2=-2, crypto_l3l4=-2),
+        "upgrade": _row(crypto_l1l2=2, crypto_l3l4=2),
+        "exchange_distress": _row(crypto_l1l2=-2, crypto_l3l4=-2),
+    },
+    "capital_action": {
+        "mna": _row(us_stock=1),
+        "buyback": _row(us_stock=1),
+        "dividend": _row(us_stock=1),
+        "rating_up": _row(us_stock=1),
+        "rating_down": _row(us_stock=-1),
+    },
+    "product_tech": {
+        "launch": _row(us_stock=1, us_etf=1),
+        "supply": _row(us_stock=1),
+    },
+    "policy_support": {
+        "emergency": _row(
+            us_index=2,
+            us_stock=2,
+            us_etf=2,
+            rates_credit=1,
+            fx=-1,
+            precious_metal=-1,
+            energy=1,
+            industrial_metal=1,
+            crypto_l1l2=2,
+            crypto_l3l4=2,
+            apac_index=1,
+        ),
+        "stimulus": _row(
+            us_index=1,
+            us_stock=1,
+            us_etf=1,
+            rates_credit=-1,
+            fx=-1,
+            precious_metal=1,
+            energy=1,
+            industrial_metal=2,
+            crypto_l1l2=1,
+            crypto_l3l4=1,
+            apac_index=1,
+        ),
+        "regulatory_relief": _row(
+            us_index=1,
+            us_stock=1,
+            us_etf=1,
+            crypto_l1l2=1,
+            crypto_l3l4=2,
+            apac_index=1,
+        ),
+    },
+    "policy_tightening": {
+        "regulatory": _row(
+            us_index=-1,
+            us_stock=-2,
+            us_etf=-1,
+            crypto_l1l2=-2,
+            crypto_l3l4=-2,
+            apac_index=-1,
+        ),
+        "liquidity": _row(
+            us_index=-2,
+            us_stock=-2,
+            us_etf=-2,
+            rates_credit=-1,
+            fx=1,
+            precious_metal=-1,
+            industrial_metal=-1,
+            crypto_l1l2=-2,
+            crypto_l3l4=-2,
+            apac_index=-2,
+        ),
+    },
+    "unclassified": {
+        "none": _row(),
+    },
+}
+
+
+# ── canonical 映射 ────────────────────────────────────────────────
+
+
+def _keyword_event_type(title: str, topic: str | None) -> str | None:
+    text = str(title or "").lower()
+    if text:
+        for event_type, keywords in _KEYWORD_EVENT_TYPES:
+            if any(kw in text for kw in keywords):
+                return event_type
+    if topic in {"geopolitics", "crypto_reg"}:
+        return "geopolitical_conflict" if topic == "geopolitics" else "crypto_specific"
+    return None
+
+
+def canonical_event_type(raw: str, *, topic: str | None = None, title: str | None = None) -> str:
+    """把 39/29 原始 event_type 归一化为 canonical；无法判定时返回 unclassified。"""
+    key = str(raw or "").strip().lower()
+    if key:
+        if key in CANONICAL_EVENT_TYPES:
+            return key
+        if key in _LEGACY_EVENT_TYPES:
+            return _LEGACY_EVENT_TYPES[key]
+        parts = key.split(".")
+        for end in range(len(parts), 0, -1):
+            prefix = ".".join(parts[:end])
+            if prefix in _DOTTED_EVENT_TYPES:
+                return _DOTTED_EVENT_TYPES[prefix]
+
+    keyword_hit = _keyword_event_type(str(title or ""), topic)
+    return keyword_hit or "unclassified"
+
+
+def _contains(text: str, words: tuple[str, ...]) -> bool:
+    return any(word in text for word in words)
+
+
+def infer_sub_type(event_type: str, title: str) -> str | None:
+    """按关键词推断 sub_type；未命中返回 None（调用方应进入"只收紧"模式）。"""
+    text = str(title or "").lower()
+    if not text:
+        return None
+
+    if event_type == "policy_support":
+        if _contains(
+            text, ("国家队", "汇金", "平准基金", "稳市", "稳市场", "救市资金", "入场买入")
+        ):
+            return "emergency"
+        if _contains(text, ("减税", "补贴", "产业政策", "专项债", "基建", "刺激")):
+            return "stimulus"
+        if _contains(text, ("放宽", "放松监管", "牌照", "合规豁免")):
+            return "regulatory_relief"
+        return None
+
+    if event_type == "policy_tightening":
+        if _contains(text, ("两融", "保证金", "去杠杆", "融资余额", "杠杆率")):
+            return "liquidity"
+        if _contains(text, ("收紧", "整顿", "打击", "处罚", "限制", "禁止")):
+            return "regulatory"
+        return None
+
+    if event_type == "geopolitical_conflict":
+        if _contains(text, ("停火", "和谈", "撤军", "缓和", "降级")):
+            return "de_escalation"
+        if _contains(text, ("战争", "袭击", "空袭", "升级", "入侵", "冲突")):
+            return "escalation"
+        return None
+
+    if event_type == "trade_policy":
+        if _contains(text, ("取消", "下调", "豁免", "达成协议", "缓和", "休战")):
+            return "relief"
+        if _contains(text, ("关税", "贸易战", "出口管制", "实体清单")):
+            return "escalation"
+        return None
+
+    if event_type == "sanctions":
+        if _contains(text, ("解除", "豁免", "取消制裁")):
+            return "relief"
+        if _contains(text, ("制裁", "冻结", "禁运", "列入")):
+            return "new"
+        return None
+
+    if event_type == "monetary_policy":
+        if _contains(text, ("降息", "宽松", "降准", "量化宽松", "qe")):
+            return "easing"
+        if _contains(text, ("加息",)):
+            if _contains(text, ("增长", "强劲", "经济过热")):
+                return "hike_growth"
+            return "tightening"
+        if _contains(text, ("紧缩", "缩表", "鹰派")):
+            return "tightening"
+        return None
+
+    if event_type == "macro_data":
+        if _contains(text, ("cpi", "通胀", "pce")):
+            if _contains(text, ("低于预期", "回落", "放缓", "下降")):
+                return "cpi_down"
+            return "cpi_up"
+        if "非农" in text:
+            if _contains(text, ("超预期", "强劲", "增加", "高于预期")):
+                return "nfp_strong"
+            return "nfp_weak"
+        return None
+
+    if event_type == "fiscal_policy":
+        if "债务上限" in text:
+            return "debt_ceiling"
+        if _contains(text, ("刺激", "减税", "基建", "扩张", "增加支出")):
+            return "expansion"
+        if _contains(text, ("紧缩", "削减", "紧缩财政")):
+            return "austerity"
+        return None
+
+    if event_type == "earnings":
+        if _contains(text, ("下调指引", "预警", "指引下调")):
+            return "guidance_cut"
+        if _contains(text, ("超预期", "好于预期", "高于预期")):
+            return "beat"
+        if _contains(text, ("不及预期", "低于预期", "暴雷")):
+            return "miss"
+        return None
+
+    if event_type == "regulation_enforcement":
+        if _contains(text, ("批准", "牌照", "合法", "通过法案", "合规")):
+            return "legitimizing"
+        if _contains(text, ("起诉", "调查", "罚款", "禁令", "处罚", "判决")):
+            return "restrictive"
+        return None
+
+    if event_type == "financial_stability":
+        if _contains(text, ("救助", "救市", "注资", "兜底")):
+            return "rescue"
+        if _contains(text, ("挤兑", "违约", "暴雷", "破产", "流动性危机")):
+            return "distress"
+        return None
+
+    if event_type == "crypto_specific":
+        if "etf" in text and _contains(text, ("批准", "通过")):
+            return "etf_approval"
+        if _contains(text, ("黑客", "被盗", "攻击", "漏洞")):
+            return "breach"
+        if _contains(text, ("破产", "挤兑", "暂停提现")):
+            return "exchange_distress"
+        if _contains(text, ("升级", "硬分叉")):
+            return "upgrade"
+        return None
+
+    if event_type == "capital_action":
+        if _contains(text, ("收购", "并购", "合并")):
+            return "mna"
+        if "回购" in text:
+            return "buyback"
+        if _contains(text, ("分红", "派息")):
+            return "dividend"
+        if "上调评级" in text:
+            return "rating_up"
+        if "下调评级" in text:
+            return "rating_down"
+        return None
+
+    if event_type == "product_tech":
+        if _contains(text, ("发布", "推出", "新品")):
+            return "launch"
+        if _contains(text, ("供应", "产能", "缺货")):
+            return "supply"
+        return None
+
+    return None
+
+
+# ── 方向查询 ──────────────────────────────────────────────────────
+
+
+def sign(event_type: str, sub_type: str | None, bucket: str) -> int:
+    """查矩阵方向，值域 {-2..+2}；未知输入返回 0（中性）。"""
+    rows = EVENT_ASSET_MATRIX.get(str(event_type or ""))
+    if not rows or sub_type is None:
+        return 0
+    cells = rows.get(str(sub_type))
+    if not cells:
+        return 0
+    return int(cells.get(bucket, 0))
+
+
+def class_directions(event_type: str, sub_type: str | None) -> dict[str, int]:
+    """返回全部 11 个桶的方向；unclassified / sub_type 缺失时全 0。"""
+    if is_tighten_only(event_type, sub_type):
+        return dict.fromkeys(EXPOSURE_BUCKETS, 0)
+    cells = EVENT_ASSET_MATRIX[str(event_type)][str(sub_type)]
+    return {bucket: int(cells.get(bucket, 0)) for bucket in EXPOSURE_BUCKETS}
+
+
+def is_tighten_only(event_type: str, sub_type: str | None) -> bool:
+    """只收紧、不平仓：unclassified、sub_type 缺失或未登记。"""
+    if str(event_type or "") == "unclassified":
+        return True
+    rows = EVENT_ASSET_MATRIX.get(str(event_type or ""))
+    if not rows or sub_type is None:
+        return True
+    return str(sub_type) not in rows
+
+
+def is_idiosyncratic(event_type: str) -> bool:
+    """个股级事件：只作用命中的 symbol，不外溢到资产类别。"""
+    return str(event_type or "") in _IDIOSYNCRATIC_EVENT_TYPES
+
+
+# ── 标的 → 敞口桶 ─────────────────────────────────────────────────
+
+_BUCKET_BY_CLASS = {
+    "us_index": "us_index",
+    "us_stock": "us_stock",
+    "us_etf": "us_etf",
+    "rates_credit": "rates_credit",
+    "fx": "fx",
+    "precious_metal": "precious_metal",
+    "energy": "energy",
+    "industrial_metal": "industrial_metal",
+    "apac_index": "apac_index",
+}
+
+_FALLBACK_BUCKETS = {
+    "BTC": "crypto_l1l2",
+    "ETH": "crypto_l1l2",
+    "SOL": "crypto_l1l2",
+    "DOGE": "crypto_l3l4",
+    "PEPE": "crypto_l3l4",
+    "WIF": "crypto_l3l4",
+    "XAU": "precious_metal",
+    "XAG": "precious_metal",
+    "XPT": "precious_metal",
+    "XPD": "precious_metal",
+    "XCU": "industrial_metal",
+    "CL": "energy",
+    "BZ": "energy",
+    "NG": "energy",
+    "USO": "energy",
+    "US500": "us_index",
+    "US100": "us_index",
+    "SPX": "us_index",
+    "SPY": "us_etf",
+    "QQQ": "us_etf",
+    "IWM": "us_etf",
+    "SMH": "us_etf",
+    "XLE": "us_etf",
+    "XLV": "us_etf",
+    "XBI": "us_etf",
+    "URNM": "us_etf",
+    "TLT": "rates_credit",
+    "JP225": "apac_index",
+    "KR200": "apac_index",
+    "NVDA": "us_stock",
+    "AMD": "us_stock",
+    "AVGO": "us_stock",
+    "TSM": "us_stock",
+    "ASML": "us_stock",
+    "MU": "us_stock",
+    "ARM": "us_stock",
+    "AAPL": "us_stock",
+    "MSFT": "us_stock",
+    "GOOGL": "us_stock",
+}
+
+_A40: Any = None
+
+_SUFFIXES = ("-USDT-SWAP", "/USDT:USDT", "/USDT", "-USDT", "-SWAP")
+
+
+def _normalize_symbol(symbol: str) -> str:
+    s = str(symbol or "")
+    for suffix in _SUFFIXES:
+        if s.endswith(suffix):
+            s = s[: -len(suffix)]
+    return s
+
+
+def _load_asset_classes_40() -> Any:
+    """懒加载 40 域资产分类；失败返回 False 并走本地兜底表。"""
+    global _A40
+    if _A40 is not None:
+        return _A40
+    try:
+        import importlib.util
+        from pathlib import Path
+
+        path = Path(__file__).resolve().parents[2] / "40-周期神经网络系统" / "asset_classes.py"
+        spec = importlib.util.spec_from_file_location("_db40_asset_classes", path)
+        if spec is None or spec.loader is None:
+            raise ImportError("asset_classes spec unavailable")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _A40 = module
+    except Exception:  # noqa: BLE001 — 40 域不可用时降级到本地表
+        _A40 = False
+    return _A40
+
+
+def bucket_of(symbol: str) -> str | None:
+    """标的 → 11 个敞口桶之一；未知标的返回 None。"""
+    norm = _normalize_symbol(symbol)
+    if not norm:
+        return None
+
+    module = _load_asset_classes_40()
+    if module:
+        try:
+            cls = module.class_of(norm)
+            if cls == "crypto":
+                layers = module.ASSET_CLASSES["crypto"]["layers"]
+                if norm in layers.get("L1_anchor", ()) or norm in layers.get("L2_major", ()):
+                    return "crypto_l1l2"
+                return "crypto_l3l4"
+            if cls in _BUCKET_BY_CLASS:
+                return _BUCKET_BY_CLASS[cls]
+            return None
+        except Exception:  # noqa: BLE001 — 分类异常时走兜底表
+            pass
+
+    return _FALLBACK_BUCKETS.get(norm)
+
+
+# ── 作用域解析 ────────────────────────────────────────────────────
+
+
+def resolve_targets(
+    event_type: str,
+    sub_type: str | None,
+    symbols: list[str] | tuple[str, ...] | None = None,
+    scope: str | None = None,
+) -> dict[str, int]:
+    """把事件解析为作用目标。
+
+    - 收紧集合（unclassified / sub_type 缺失）：返回 {}；
+    - ``scope=macro`` 或 symbols 含 MACRO：返回 {bucket: direction}（仅非 0）；
+    - 个股级事件 / ``scope=single``：返回 {symbol: direction}（仅非 0，不外溢）。
+    """
+    if is_tighten_only(event_type, sub_type):
+        return {}
+
+    symbol_list = [str(s) for s in (symbols or []) if s]
+
+    if str(scope or "") in {"macro", "broadcast"} or (scope is None and "MACRO" in symbol_list):
+        return {b: v for b, v in class_directions(event_type, sub_type).items() if v != 0}
+
+    targets: dict[str, int] = {}
+    for symbol in symbol_list:
+        if symbol == "MACRO":
+            continue
+        bucket = bucket_of(symbol)
+        if bucket is None:
+            continue
+        direction = sign(event_type, sub_type, bucket)
+        if direction != 0:
+            targets[symbol] = direction
+    return targets

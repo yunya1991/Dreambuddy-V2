@@ -1,6 +1,64 @@
 # 事件驱动策略系统 — API 规格
 
-> **版本**：v1.0 | **更新日期**：2026-10-04
+> **版本**：v2.0-draft | **更新日期**：2026-11-30
+> §0 为 v2.0 新增 API（已落地）；§1 起为 v1.0 遗留 API（`EventDrivenTrader` 开仓链路已废弃，仅只读）。
+
+## 0. v2.0 新增 API
+
+### 0.1 `event_driven.event_asset_matrix`
+
+| 函数/常量 | 签名 | 说明 |
+|---|---|---|
+| `canonical_event_type` | `(raw: str, *, topic: str \| None = None, title: str \| None = None) -> str` | 39/点分/关键词 → 13 canonical；未知返回 `unclassified` |
+| `infer_sub_type` | `(event_type: str, title: str) -> str \| None` | 关键词推断 sub_type；缺失返回 `None`（只收紧） |
+| `sign` | `(event_type: str, sub_type: str \| None, bucket: str) -> int` | 矩阵查表，∈ {-2,-1,0,1,2} |
+| `class_directions` | `(event_type: str, sub_type: str \| None) -> dict[str, int]` | 所有 `sign≠0` 的桶 |
+| `bucket_of` | `(symbol: str) -> str \| None` | 复用 40 域分类；未知返回 `None` |
+| `is_tighten_only` | `(event_type: str, sub_type: str \| None) -> bool` | unclassified/sub_type 缺失 → True |
+| `EXPOSURE_BUCKETS` | `tuple[str, ...]` | 11 桶（crypto 拆 L1L2/L3L4） |
+
+### 0.2 `event_driven.news_event_source`
+
+```python
+NewsEventSource(path=None, *, window_h=24, min_importance=60.0,
+                min_corroboration=0.815, heat_ref=3.0)
+    .load(now=None) -> NewsTrack
+    .aggregate(items, *, now=None) -> NewsTrack
+    .sentiment_for_symbol(track, symbol) -> float   # [0,1]，0.5 中性
+```
+
+`NewsTrack`：`targets: dict[bucket, NewsTarget]`、`symbol_hits: dict[symbol, int]`、`sentiment_score`、`as_of`、`degraded`、`degraded_reason`、`tighten_event_ids`。
+`NewsTarget`：`asset_class / direction(long|short|neutral) / strength / score / heat / symbols / event_ids`。
+文件缺失/解析失败 → `degraded=True`、`targets={}`、`sentiment_score=0.5`（FAIL-OPEN）。
+
+### 0.3 `event_driven.news_writeback`
+
+```python
+NewsSentimentWriter(path=None, *, ttl_s=300, min_strength=0.0, source=None)
+    .apply(kline_data: dict) -> dict
+    .score_for(symbol: str) -> float | None
+get_news_sentiment_writer() -> NewsSentimentWriter   # 进程内单例
+```
+
+仅当标的所属桶存在 `target` 时覆盖 `news_sentiment_score` / `sentiment` / `news_sentiment_source="29-news-shock"`；否则保留原值。异常返回原 `kline_data`。
+
+### 0.4 `event_driven.event_gate_runner`
+
+```python
+EventGateRunner(state_path=None, *, audit_path=None, on=0.75, off=0.55,
+                stale_after_s=1800, half_life_h=24, mode="shadow")
+    .update(track: NewsTrack | None, *, now=None) -> dict   # VetoState
+    .load_state() -> dict | None
+```
+
+VetoState schema 1.1：`schema_version / updated_at / mode / state(active|hold|inactive) / thresholds / targets[] / components{macro,news} / reason / audit_id / degraded`。
+原子写 `.tmp → os.replace`；审计追加 `event_gate_audit.jsonl`；损坏或过期 → `degraded=True` 并返回 `inactive`（FAIL-OPEN）。
+
+### 0.5 规划中（未实现）
+
+`event_evidence_pack`、`stat_baseline`、`event_llm_reasoner`、`light_model`、`model_trainer` 的接口在 SPEC §4/§5 定义，落地后补入本节。
+
+---
 
 ## 1. EventDrivenStrategy
 

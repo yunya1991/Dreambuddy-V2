@@ -1,0 +1,11 @@
+[Unit]
+Description=Run 29 event veto gate every 60s (SPEC §3.2)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=60s
+AccuracySec=10s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

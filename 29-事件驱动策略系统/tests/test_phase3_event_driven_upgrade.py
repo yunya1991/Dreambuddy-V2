@@ -34,20 +34,22 @@ def _make_signal(**overrides):
 
 class TestEventDrivenTrader:
     def test_trader_open_position_long(self):
-        """signal=long + strength≥事件阈值0.55 + confidence≥0.5 → _should_open=True"""
+        """[v2.0 P0-4] 29 永久失去开仓权：即使强 long 信号，_should_open 也为 False。"""
         from event_driven.event_driven_strategy import EventDrivenTrader
 
         trader = EventDrivenTrader(strategy=None, config={})
         sig = _make_signal(signal="long", strength=0.80, event_phase="event", confidence=0.90)
-        assert trader._should_open(sig) is True
+        assert trader.ALLOW_OPEN is False
+        assert trader._should_open(sig) is False
 
     def test_trader_open_position_short(self):
-        """signal=short + strength≥(1-0.40)=0.60 → _should_open=True"""
+        """[v2.0 P0-4] 29 永久失去开仓权：即使强 short 信号，_should_open 也为 False。"""
         from event_driven.event_driven_strategy import EventDrivenTrader
 
         trader = EventDrivenTrader(strategy=None, config={})
         sig = _make_signal(signal="short", strength=0.70, event_phase="event", confidence=0.90)
-        assert trader._should_open(sig) is True
+        assert trader.ALLOW_OPEN is False
+        assert trader._should_open(sig) is False
 
     def test_trader_no_open_neutral(self):
         """signal=neutral → _should_open=False"""
