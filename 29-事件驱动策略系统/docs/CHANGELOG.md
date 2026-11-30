@@ -1,6 +1,24 @@
 # 事件驱动策略系统 — 变更日志
 
-> **版本**：v2.0-draft | **更新日期**：2026-11-30
+> **版本**：v2.0.1 | **更新日期**：2026-12-01
+
+## [2.0.1] - 2026-12-01
+
+### 新增（M1 跨资产特征）
+- **跨资产证据特征（7 维）**：`evidence_features` 的 `EVIDENCE_CAPABILITIES[GROUP_CROSS_ASSET]`
+  由空改为 `D-A11/D-A12/D-G04/D-E17`，`EVIDENCE_FEATURE_NAMES` 追加
+  `ev_x_corr / ev_x_best_corr / ev_x_breadth / ev_x_ret60 / ev_x_matrix_corr /
+  ev_x_dir_score / ev_x_core_mom20`（仅追加，旧模型按 manifest 声明列兼容）。
+- **54 方法层聚合**：新增 `event_driven/cross_asset_aggregates.py`。54 能力层横截面
+  n≥30 门禁在本地 12 桶不可达，故按 X07/D-E17/D-E05/D-E15/D-E16 口径做桶级聚合，
+  严格 t0 截断、缺数 FAIL-OPEN 为 0，不伪造数据。
+- **离线消融**：新增 `scripts/eval_cross_asset_features.py`（基线 vs +跨资产、覆盖率、
+  Brier/命中率/edge/shadow_allowed，可 `--dump` 导出扩展样本、`--train-out` 真实训练）。
+  7066 样本结果：校准 Brier 0.3044→0.2753，improvement 0.3126→0.3783（相对 +20.9%），
+  命中率 45.8%→52.1%，edge 仍为负（−0.103）、`shadow_allowed=False` → 仅影子审计，
+  不改门禁方向。
+- **测试**：新增 `tests/test_cross_asset_features.py`（6 例）与
+  `tests/test_cross_asset_aggregates.py`（7 例）；`test_evidence_features` 特征列契约同步。
 
 ## [2.0.0-draft] - 2026-11-30
 

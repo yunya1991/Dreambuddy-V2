@@ -131,6 +131,14 @@ def test_feature_names_are_stable():
         "ev_cond_pct",
         "ev_vol_scale",
         "ev_usable_n",
+        # 2026-12-01：跨资产组接入，追加在末尾（禁止插入）
+        "ev_x_corr",
+        "ev_x_best_corr",
+        "ev_x_breadth",
+        "ev_x_ret60",
+        "ev_x_matrix_corr",
+        "ev_x_dir_score",
+        "ev_x_core_mom20",
     )
 
 

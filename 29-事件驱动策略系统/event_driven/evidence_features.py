@@ -20,6 +20,7 @@ import bisect
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
 
+from .cross_asset_aggregates import compute as compute_cross_aggregates
 from .event_evidence_pack import (
     BUCKET_REPRESENTATIVE,
     GROUP_CONDITIONAL_FORWARD,
@@ -49,6 +50,15 @@ EVIDENCE_FEATURE_NAMES: tuple[str, ...] = (
     "ev_cond_pct",  # D-E02 条件前瞻分位（0-100）
     "ev_vol_scale",  # D-G09 波动目标缩放（target/realized）
     "ev_usable_n",  # 本类可用证据条数（缺失度信号）
+    # 跨资产组（2026-12-01 接入；对应前端「关系网络/跨资产/核心资产走势」能力族）
+    "ev_x_corr",  # D-A11 桶代表与基准滚动相关
+    "ev_x_best_corr",  # D-A12 与全池最优领先标的的相关
+    "ev_x_breadth",  # D-G04 全池广度（方法层 X07 口径）
+    "ev_x_ret60",  # D-E17 桶代表 60 日收益
+    # 54 方法层聚合（2026-12-01 第二阶段；能力层 n≥30 门禁在本地不可达）
+    "ev_x_matrix_corr",  # D-E05 矩阵聚合：全桶 60 日收益两两相关均值
+    "ev_x_dir_score",  # D-E15 趋势语义：目标桶 60 日几何日漂移 ×100
+    "ev_x_core_mom20",  # D-E16 聚合曲线语义：全桶等权指数 20 日动量
 )
 
 # 能力 → 特征列（一一对应）。
@@ -60,14 +70,18 @@ _CAP_FEATURE: dict[str, str] = {
     "D-E04": "ev_car",
     "D-E02": "ev_cond_pct",
     "D-G09": "ev_vol_scale",
+    "D-A11": "ev_x_corr",
+    "D-A12": "ev_x_best_corr",
+    "D-G04": "ev_x_breadth",
+    "D-E17": "ev_x_ret60",
 }
 
-# 训练特征只取这 7 项能力（跨资产/看板类不进特征，留作解释用）。
+# 训练特征只取这些能力；跨资产组只取 4 个标量出口（原始矩阵/看板仍只作解释）。
 EVIDENCE_CAPABILITIES: dict[str, tuple[str, ...]] = {
     GROUP_EVENT_STUDY: ("D-E04",),
     GROUP_CYCLE_STATE: ("D-A05", "D-A04", "D-A07", "D-J05"),
     GROUP_CONDITIONAL_FORWARD: ("D-E02",),
-    GROUP_CROSS_ASSET: (),
+    GROUP_CROSS_ASSET: ("D-A11", "D-A12", "D-G04", "D-E17"),
     GROUP_VOL_LINKAGE: ("D-G09",),
 }
 
@@ -192,6 +206,7 @@ class EvidenceFeatureBuilder:
         *,
         event_type: str = "",
         prior_event_dates: Iterable[str] = (),
+        capabilities: Optional[Mapping[str, Sequence[str]]] = None,
     ) -> dict[str, float]:
         series = self._series.get(str(bucket))
         moment = _as_dt(t0)
@@ -203,7 +218,10 @@ class EvidenceFeatureBuilder:
             return _zeros()
 
         prior = tuple(str(day) for day in (prior_event_dates or ()))[-self._max_events :]
-        key = (str(bucket), index, str(event_type or ""), len(prior))
+        caps = capabilities or EVIDENCE_CAPABILITIES
+        global_cross = any(cap in ("D-E17", "D-G04") for group in caps.values() for cap in group)
+        caps_key = tuple((str(group), tuple(caps[group])) for group in sorted(caps))
+        key = (str(bucket), index, str(event_type or ""), len(prior), caps_key)
         cached = self._cache.get(key)
         if cached is not None:
             return dict(cached)
@@ -218,10 +236,18 @@ class EvidenceFeatureBuilder:
             series_loader=self._loader,
             capability_runner=self._runner,
             events=list(prior) or None,
-            capabilities=EVIDENCE_CAPABILITIES,
-            include_global_cross_asset=False,
+            capabilities=caps,
+            include_global_cross_asset=global_cross,
         )
         features = extract_features(pack, asset_class=str(bucket))
+        # 54 能力层横截面门禁（n≥30）在本地不可达；按方法层口径补桶级聚合
+        try:
+            aggregates, _reasons = compute_cross_aggregates(bucket, moment, self._series)
+            for name, value in aggregates.items():
+                if name in features:
+                    features[name] = float(value)
+        except Exception:  # noqa: BLE001 — 聚合失败保持原值（FAIL-OPEN）
+            pass
         self._cache[key] = features
         return dict(features)
 
