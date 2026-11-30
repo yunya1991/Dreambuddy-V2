@@ -396,20 +396,37 @@ def build_hot_news(
         rep = max(ranked, key=lambda m: (m["importance"], m["ts"].timestamp()))
         row = rep["row"]
         topic = row.get("topic") or topic_of(rep["title"])
+
+        # 旧语义行（改造前生成）没有 tags/entities：榜单侧现场补打，避免出现「榜单无标签」
+        linker = _get_entity_linker()
+        row_tags = row.get("tags")
+        if not isinstance(row_tags, dict) or not row_tags.get("event_type"):
+            row_tags = classify_event(rep["title"], "", rep["type"])
+            row_tags["region"] = regions_of(rep["title"])
+        row_entities = row.get("entities")
+        if not isinstance(row_entities, list):
+            row_entities = linker.link(rep["title"])
+        if not row_tags.get("asset_class"):
+            row_tags["asset_class"] = resolve_asset_classes(row_tags, row_entities)
+        row_symbols = [str(s) for s in (row.get("symbols") or []) if s]
+        if not row_symbols and row.get("symbol") not in (None, "", "MACRO"):
+            row_symbols = [str(row["symbol"])]
+        if not row_symbols:
+            row_symbols = linker.symbols_of(row_entities)
+
         items.append(
             {
                 "event_id": row.get("trace_id"),
                 "title": rep["title"],
                 "title_short": title_short(rep["title"]),
                 "topic": topic,
-                "topics": row.get("topics") or [topic],
-                "event_type": rep["type"],
-                "event_class": (row.get("tags") or {}).get("event_class") or "",
-                "tags": row.get("tags") or {},
-                "entities": row.get("entities") or [],
-                "symbols": sorted(rep["symbols"]),
-                "scope": row.get("scope")
-                or ("macro" if sorted(rep["symbols"]) in ([], ["MACRO"]) else "single"),
+                "topics": row.get("topics") or row_tags.get("topics") or [topic],
+                "event_type": row_tags.get("event_type") or rep["type"],
+                "event_class": row_tags.get("event_class") or "",
+                "tags": row_tags,
+                "entities": row_entities,
+                "symbols": sorted(row_symbols),
+                "scope": row.get("scope") or linker.scope_of(row_entities),
                 "sentiment": _sentiment_block(row.get("sentiment")),
                 "importance": rep["importance"],
                 "parts": rep["parts"],
