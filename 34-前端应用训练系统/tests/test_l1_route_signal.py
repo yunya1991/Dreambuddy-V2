@@ -653,6 +653,32 @@ def _daily_map(n=90, base=100.0):
     return dict(zip(dqe._stat_dates(ts), [base + i for i in range(n)], strict=False))
 
 
+def test_cross_asset_correlation_executor(monkeypatch):
+    """跨资产相关：目标 vs 龙头池现场扫描，答案给出「和谁最相关」。"""
+    series = {"XAU": _daily_map(), "US500": _daily_map(), "DXY": _daily_map()}
+    monkeypatch.setattr(dqe, "_stat_daily_map", lambda sym, **_kwargs: series.get(sym))
+    monkeypatch.setattr(dqe, "_cross_corr_universe", lambda: ("US500", "DXY"))
+
+    out = dqe.exec_cross_asset_correlation("黄金和什么最相关")
+
+    assert out["capability"] == "cross_asset_correlation"
+    assert out["data"]["target"] == "XAU"
+    assert out["data"]["scanned"] == 2
+    assert "正相关最强" in out["answer"]
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["黄金和什么最相关", "跨资产相关矩阵", "NVDA和谁最相关", "黄金相关性排名"],
+)
+def test_cross_asset_correlation_intent(message):
+    assert lrs.detect_intent(message) == "cross_asset_correlation"
+
+
+def test_indicator_correlation_stays_top_correlation():
+    assert lrs.detect_intent("与黄金相关性最高的指标") == "top_correlation"
+
+
 def test_stat_dispatch_missing_data_and_peer_fail_open(monkeypatch):
     calls = _patch_stat_capabilities(monkeypatch)
     monkeypatch.setattr(dqe, "_load_stat_series", lambda *_args, **_kwargs: None)

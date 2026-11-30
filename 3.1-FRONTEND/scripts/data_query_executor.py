@@ -2637,6 +2637,82 @@ def exec_top_correlation(message):
     )
 
 
+_CROSS_CORR_UNIVERSE = None
+
+
+def _cross_corr_universe():
+    """跨资产相关性的候选宇宙：龙头注册表默认池 + 扩展池（去重保序）。"""
+    global _CROSS_CORR_UNIVERSE
+    if _CROSS_CORR_UNIVERSE is None:
+        try:
+            from l1agg.leader_registry import default_pool, extended_pool  # noqa: PLC0415
+
+            seen, out = set(), []
+            for sym in list(default_pool()) + list(extended_pool()):
+                if sym not in seen:
+                    seen.add(sym)
+                    out.append(sym)
+            _CROSS_CORR_UNIVERSE = tuple(out)
+        except Exception:  # noqa: BLE001 — 注册表不可用时只扫目标自身（必然降级）
+            _CROSS_CORR_UNIVERSE = ()
+    return _CROSS_CORR_UNIVERSE
+
+
+def exec_cross_asset_correlation(message):
+    """跨资产相关性：目标资产 vs 龙头池，现场算相关矩阵（正/负/最不相关 Top-K）。
+
+    与 top_correlation 的分工：本执行器找「资产」，top_correlation 找「指标」。
+    """
+    try:
+        from l1agg.cross_correlation import CrossCorrelationError
+        from l1agg.cross_correlation import scan as scan_correlation
+    except Exception as e:  # noqa: BLE001  FAIL-OPEN：能力层不可用
+        return {
+            "success": True,
+            "degraded": True,
+            "answer": f"跨资产相关性能力不可用: {e}",
+            "data": None,
+        }
+
+    message = message or ""
+    ordered = [sym for _pos, sym in _symbol_positions(message)]
+    symbol = ordered[0] if ordered else (_resolve_symbol(message) or "")
+    if not symbol:
+        return {
+            "success": True,
+            "need_clarification": True,
+            "answer": "请问要扫描哪个资产与其他资产的相关性？（如：黄金、NVDA）",
+            "data": None,
+        }
+
+    universe = list(_cross_corr_universe())
+    if symbol not in universe:
+        universe.insert(0, symbol)
+    series = {}
+    for sym in universe:
+        daily = _stat_daily_map(sym)
+        if daily:
+            series[sym] = daily
+    try:
+        out = scan_correlation(symbol, series, top_k=3)
+    except CrossCorrelationError as exc:
+        return {
+            "success": True,
+            "degraded": True,
+            "answer": f"{symbol} 跨资产相关性不可用：{exc}",
+            "data": None,
+        }
+    return _attach_hooks(
+        {
+            "success": True,
+            "answer": out["text"],
+            "data": out,
+            "capability": "cross_asset_correlation",
+        },
+        symbol,
+    )
+
+
 def exec_persistence_strength(message):
     """钩子 4：历史周期下的趋势延续性强度（Hurst / VR / AR1 / 连涨连跌）。"""
     syms = _symbols_in_message(message)
@@ -2810,6 +2886,8 @@ def main():
             result = exec_leader_compare(message)
         elif intent == "top_correlation":
             result = exec_top_correlation(message)
+        elif intent == "cross_asset_correlation":
+            result = exec_cross_asset_correlation(message)
         elif intent == "persistence_strength":
             result = exec_persistence_strength(message)
         elif intent == "metric_series":

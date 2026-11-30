@@ -226,6 +226,7 @@ _EXECUTOR_ATTRS = {
     "calendar_event": "exec_calendar_event",
     "leader_compare": "exec_leader_compare",
     "top_correlation": "exec_top_correlation",
+    "cross_asset_correlation": "exec_cross_asset_correlation",
     "persistence_strength": "exec_persistence_strength",
     # SPEC-41-L1-新闻意图检索 §7：新闻检索走 news_digest/hot_news，不再推 L2
     "event_listing": "exec_news_search",
@@ -270,6 +271,7 @@ DETERMINISTIC_INTENTS = frozenset(
         "calendar_event",
         "leader_compare",
         "top_correlation",
+        "cross_asset_correlation",
         "persistence_strength",
         "technical_indicator",
         "stat_query",
@@ -452,6 +454,16 @@ _FALLBACK_PATTERNS = [
             r"^(?!(?=.*(轮动|跨资产|各类资产|各大类资产|大类资产|不同资产|美股|港股|A股|贵金属|加密)))"
             r"(?=.*(对比|对照|相比|比较|差距|谁更强|谁强|强弱))"
             r"(?=.*(涨跌|涨幅|跌幅|变化幅度|幅度|龙头|BTC|ETH|SOL|比特币|以太坊|索拉纳|黄金|原油|纳指|标普))"
+        ),
+    ),
+    # 跨资产相关性扫描（P1）：问「和谁相关」，不是「哪个指标相关」——
+    # 置于 top_correlation 之前，避免「最相关」被指标执行器截走；带「指标」时不拦。
+    (
+        "cross_asset_correlation",
+        re.compile(
+            r"跨资产相关|相关矩阵|相关.{0,4}矩阵|相关性排名|相关排名|相关性扫描"
+            r"|最不相关|联动最强|联动最弱"
+            r"|(?=.*(?:和|与|跟).{0,16}最相关)(?!.*指标)"
         ),
     ),
     (
