@@ -711,6 +711,13 @@ def test_pair_lead_lag_and_calendar_not_stolen():
     assert lrs.detect_intent("非农数据什么时候公布") == "calendar_event"
 
 
+def test_event_window_and_lead_lag_not_compound():
+    # 单一确定性能力，不能因子句拆分（前半句像日历/价格）被复合闸推给 L2
+    assert lrs.is_compound_query("非农后黄金和美元指数的相关性变了吗") is False
+    assert lrs.is_compound_query("黄金的领先滞后关系") is False
+    assert lrs.is_compound_query("CPI出了多少，非农呢") is True
+
+
 def test_cross_asset_correlation_executor(monkeypatch):
     """跨资产相关：目标 vs 龙头池现场扫描，答案给出「和谁最相关」。"""
     series = {"XAU": _daily_map(), "US500": _daily_map(), "DXY": _daily_map()}

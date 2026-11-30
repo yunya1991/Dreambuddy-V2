@@ -838,6 +838,10 @@ def is_compound_query(message: str) -> bool:
     if not message:
         return False
     msg = normalize_aliases(message)
+    # 事件窗口相关 / 领先滞后扫描是单一确定性能力（本身就要成对/多标的），
+    # 子句拆分会把前半句判成日历/价格意图，从而误判成复合问法
+    if detect_intent_regex(msg) in ("correlation_regime", "lead_lag_scan"):
+        return False
     compare = bool(_COMPOUND_COMPARE.search(msg))
     single_pair = bool(_SINGLE_PAIR.search(msg))
     parts = [p.strip() for p in _COMPOUND_SPLIT.split(msg) if len(p.strip()) >= 3]
