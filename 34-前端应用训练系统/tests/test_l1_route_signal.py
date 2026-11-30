@@ -653,6 +653,64 @@ def _daily_map(n=90, base=100.0):
     return dict(zip(dqe._stat_dates(ts), [base + i for i in range(n)], strict=False))
 
 
+def test_lead_lag_scan_executor(monkeypatch):
+    """领先滞后扫描：目标 vs 龙头池逐对取 CCF 峰值。"""
+    series = {
+        "XAU": _daily_map(160),
+        "US500": _daily_map(160, base=200.0),
+        "DXY": _daily_map(160, base=90.0),
+    }
+    monkeypatch.setattr(dqe, "_stat_daily_map", lambda sym, **_kwargs: series.get(sym))
+    monkeypatch.setattr(dqe, "_cross_corr_universe", lambda: ("US500", "DXY"))
+
+    out = dqe.exec_lead_lag_scan("黄金的领先滞后关系")
+
+    assert out["capability"] == "lead_lag_scan"
+    assert out["data"]["scanned"] == 2
+    assert "CCF" in out["answer"]
+
+
+def test_correlation_regime_executor(monkeypatch):
+    """事件窗口相关突变：事件前后各 20 日对比，事件来自 L0 已发生事件。"""
+    series = {"XAU": _daily_map(160), "DXY": _daily_map(160, base=90.0)}
+    monkeypatch.setattr(dqe, "_stat_daily_map", lambda sym, **_kwargs: series.get(sym))
+    monkeypatch.setattr(
+        dqe,
+        "_fetch_past_events",
+        lambda *_args, **_kwargs: [{"ts": 1704067200 + 80 * 86400, "title": "FOMC"}],
+    )
+
+    out = dqe.exec_correlation_regime("非农后黄金和美元指数的相关性变了吗")
+
+    assert out["capability"] == "correlation_regime"
+    assert out["data"]["target"] == "XAU"
+    assert out["data"]["peer"] == "DXY"
+    assert len(out["data"]["events"]) == 1
+    assert "前 20 日" in out["answer"]
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["黄金的领先滞后关系", "哪些资产领先黄金", "谁领先谁"],
+)
+def test_lead_lag_scan_intent(message):
+    assert lrs.detect_intent(message) == "lead_lag_scan"
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["非农后黄金和美元指数的相关性变了吗", "FOMC前后BTC和标普500的联动"],
+)
+def test_correlation_regime_intent(message):
+    assert lrs.detect_intent(message) == "correlation_regime"
+
+
+def test_pair_lead_lag_and_calendar_not_stolen():
+    # 单对「领先滞后」仍走下钻能力，日历问法不被事件窗口意图截走
+    assert lrs.detect_intent("BTC和ETH的领先滞后") == "stat_query"
+    assert lrs.detect_intent("非农数据什么时候公布") == "calendar_event"
+
+
 def test_cross_asset_correlation_executor(monkeypatch):
     """跨资产相关：目标 vs 龙头池现场扫描，答案给出「和谁最相关」。"""
     series = {"XAU": _daily_map(), "US500": _daily_map(), "DXY": _daily_map()}

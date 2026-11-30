@@ -227,6 +227,8 @@ _EXECUTOR_ATTRS = {
     "leader_compare": "exec_leader_compare",
     "top_correlation": "exec_top_correlation",
     "cross_asset_correlation": "exec_cross_asset_correlation",
+    "lead_lag_scan": "exec_lead_lag_scan",
+    "correlation_regime": "exec_correlation_regime",
     "persistence_strength": "exec_persistence_strength",
     # SPEC-41-L1-新闻意图检索 §7：新闻检索走 news_digest/hot_news，不再推 L2
     "event_listing": "exec_news_search",
@@ -272,6 +274,8 @@ DETERMINISTIC_INTENTS = frozenset(
         "leader_compare",
         "top_correlation",
         "cross_asset_correlation",
+        "lead_lag_scan",
+        "correlation_regime",
         "persistence_strength",
         "technical_indicator",
         "stat_query",
@@ -454,6 +458,23 @@ _FALLBACK_PATTERNS = [
             r"^(?!(?=.*(轮动|跨资产|各类资产|各大类资产|大类资产|不同资产|美股|港股|A股|贵金属|加密)))"
             r"(?=.*(对比|对照|相比|比较|差距|谁更强|谁强|强弱))"
             r"(?=.*(涨跌|涨幅|跌幅|变化幅度|幅度|龙头|BTC|ETH|SOL|比特币|以太坊|索拉纳|黄金|原油|纳指|标普))"
+        ),
+    ),
+    # P2 领先滞后扫描：问「谁领先谁/全池扫描」，与单对「领先滞后」区分
+    (
+        "lead_lag_scan",
+        re.compile(
+            r"领先滞后扫描|领先滞后关系|领先滞后排名|领先滞后分析"
+            r"|哪些资产.{0,8}(?:领先|滞后)|全市场.{0,8}(?:领先|滞后)"
+            r"|和谁.{0,8}(?:领先|滞后)|与谁.{0,8}(?:领先|滞后)|谁领先谁"
+        ),
+    ),
+    # P2 事件窗口相关突变：必须有「事件词 + 前后/之后 + 相关/联动」三要件
+    (
+        "correlation_regime",
+        re.compile(
+            r"(?=.*(?:非农|NFP|FOMC|议息|CPI|PPI|经济数据|事件))"
+            r".{0,20}?(?:前后|之后|以后|后|窗口).{0,12}(?:相关|联动)"
         ),
     ),
     # 跨资产相关性扫描（P1）：问「和谁相关」，不是「哪个指标相关」——

@@ -68,6 +68,7 @@ from l1agg.availability import evaluate as _evaluate_availability  # noqa: E402
 from l1agg.hooks import (  # noqa: E402
     build_hooks,
     format_hooks,
+    label_of,
     leader_of,
     peer_of,
 )
@@ -2713,6 +2714,146 @@ def exec_cross_asset_correlation(message):
     )
 
 
+def _lead_lag_series(symbol):
+    """目标 + 龙头池的统一日频序列（取不到的不进 panel，由能力层计入 skipped）。"""
+    universe = list(_cross_corr_universe())
+    if symbol not in universe:
+        universe.insert(0, symbol)
+    series = {}
+    for sym in universe:
+        daily = _stat_daily_map(sym)
+        if daily:
+            series[sym] = daily
+    return series
+
+
+def exec_lead_lag_scan(message):
+    """全宇宙领先滞后：目标资产 vs 龙头池，逐对取 |CCF| 峰值（谁领先谁）。"""
+    try:
+        from l1agg.cross_correlation import CrossCorrelationError, lead_lag_scan
+    except Exception as e:  # noqa: BLE001  FAIL-OPEN：能力层不可用
+        return {
+            "success": True,
+            "degraded": True,
+            "answer": f"领先滞后扫描能力不可用: {e}",
+            "data": None,
+        }
+
+    message = message or ""
+    ordered = [sym for _pos, sym in _symbol_positions(message)]
+    symbol = ordered[0] if ordered else (_resolve_symbol(message) or "")
+    if not symbol:
+        return {
+            "success": True,
+            "need_clarification": True,
+            "answer": "请问要扫描哪个资产与其他资产的领先滞后关系？（如：黄金、BTC）",
+            "data": None,
+        }
+    try:
+        out = lead_lag_scan(symbol, _lead_lag_series(symbol), top_k=5)
+    except CrossCorrelationError as exc:
+        return {
+            "success": True,
+            "degraded": True,
+            "answer": f"{symbol} 领先滞后扫描不可用：{exc}",
+            "data": None,
+        }
+    return _attach_hooks(
+        {
+            "success": True,
+            "answer": out["text"],
+            "data": out,
+            "capability": "lead_lag_scan",
+        },
+        symbol,
+    )
+
+
+def _fetch_past_events(kinds, *, limit=50, past_days=400):
+    """最近已发生的经济事件（mm_events，L0 datacenter.events）；不可用返回 []。"""
+    ctx = get_l0().fetch_context(
+        "datacenter.events",
+        {
+            "kinds": list(kinds or []),
+            "limit": limit,
+            "future_days": 0,
+            "past_days": past_days,
+        },
+    )
+    if ctx.get("degraded"):
+        return []
+    return list(ctx.get("data") or [])
+
+
+def exec_correlation_regime(message):
+    """事件窗口相关突变：事件前后各 20 个交易日的相关对比（Fisher z 检验）。"""
+    try:
+        from l1agg.cross_correlation import CrossCorrelationError, event_window_correlation
+    except Exception as e:  # noqa: BLE001  FAIL-OPEN：能力层不可用
+        return {
+            "success": True,
+            "degraded": True,
+            "answer": f"事件窗口相关性能力不可用: {e}",
+            "data": None,
+        }
+
+    message = message or ""
+    ordered = [sym for _pos, sym in _symbol_positions(message)]
+    if not ordered:
+        return {
+            "success": True,
+            "need_clarification": True,
+            "answer": "要看哪个资产对在事件前后的相关性？（如：黄金和美元指数在非农后）",
+            "data": None,
+        }
+    target = ordered[0]
+    peer = ordered[1] if len(ordered) > 1 else peer_of(target)
+    if peer == target:
+        peer = peer_of(target)
+    x_map = _stat_daily_map(target)
+    y_map = _stat_daily_map(peer)
+    missing = target if not x_map else (peer if not y_map else "")
+    if missing:
+        return {
+            "success": True,
+            "degraded": True,
+            "answer": f"{missing} 日频收盘序列不可用，暂无法做事件窗口对比，不做推算。",
+            "data": None,
+        }
+    kind = resolve_event_kind(message)
+    kinds = [kind["kind"]] if kind else []
+    events = _fetch_past_events(kinds)
+    if not events:
+        label = kind["label"] if kind else "经济事件"
+        return {
+            "success": True,
+            "degraded": True,
+            "answer": f"近 400 天没有可用的{label}数据，暂无法做事件窗口相关对比。",
+            "data": {"target": target, "peer": peer, "events": []},
+        }
+    try:
+        out = event_window_correlation(x_map, y_map, events, max_events=3)
+    except CrossCorrelationError as exc:
+        return {
+            "success": True,
+            "degraded": True,
+            "answer": f"{label_of(target)} vs {label_of(peer)} 事件窗口对比不可用：{exc}",
+            "data": None,
+        }
+    out["target"] = target
+    out["peer"] = peer
+    out["event_kind"] = kind["kind"] if kind else ""
+    return _attach_hooks(
+        {
+            "success": True,
+            "answer": f"{label_of(target)} vs {label_of(peer)} — {out['text']}",
+            "data": out,
+            "capability": "correlation_regime",
+        },
+        target,
+    )
+
+
 def exec_persistence_strength(message):
     """钩子 4：历史周期下的趋势延续性强度（Hurst / VR / AR1 / 连涨连跌）。"""
     syms = _symbols_in_message(message)
@@ -2888,6 +3029,10 @@ def main():
             result = exec_top_correlation(message)
         elif intent == "cross_asset_correlation":
             result = exec_cross_asset_correlation(message)
+        elif intent == "lead_lag_scan":
+            result = exec_lead_lag_scan(message)
+        elif intent == "correlation_regime":
+            result = exec_correlation_regime(message)
         elif intent == "persistence_strength":
             result = exec_persistence_strength(message)
         elif intent == "metric_series":
