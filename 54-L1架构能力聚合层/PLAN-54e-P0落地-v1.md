@@ -109,5 +109,5 @@
 |---|---|---|
 | D3 意图聚类立项 | ✅ 已落地 | `l1agg/d3_intents.py`：读 `capability_gaps.jsonl` → 按 `(intent_guess, l1_reason)` 聚合 → 写 `48-涌现架构/registry/intent_candidates.jsonl`；`count>=3` 标 `ready_for_d3`；`L1_D3_INTENT_ENABLED` 可关。手动运行：`python3 -m l1agg.d3_intents` |
 | bandit 坑位重排 | ⏸ 待数据 | 埋点已就绪（见下）；SPEC §3.4 门槛：≥1000 次曝光后再启用 |
-| 真实 NDCG 标签 | ⏸ 待数据 | 埋点已就绪；NDCG 标签=下一轮实际点击的 `(intent,entity)`，≥50 轮后计入门槛 |
-| chip 曝光/点击埋点 | ✅ 已落地 | `POST /api/data/suggest_feedback` → `54-L1架构能力聚合层/data/suggest_events.jsonl`（只追加、FAIL-OPEN、`SUGGEST_EVENTS_PATH` 可覆盖）；AgentChatPanel 曝光去重上报 + 点击上报 |
+| 真实 NDCG 标签 | ✅ 评估器就绪 | `tests/eval/suggest_feedback_eval.py`：按 `message_id` 切 slate、`rank` 位置折扣、二值相关性；输出 CTR / NDCG@K / 点击覆盖率 / 分组 CTR。当前真实数据 1 slate、0 click → `ndcg=null`（无正例），待流量 |
+| chip 曝光/点击埋点 | ✅ 已落地（含 slate 字段） | `POST /api/data/suggest_feedback` → `54-L1架构能力聚合层/data/suggest_events.jsonl`；事件含 `message_id/rank/question`；`AgentChatPanel` 与 `ChatPanel` 双入口上报；`SUGGEST_EVENTS_PATH` 可覆盖 |
