@@ -28,7 +28,7 @@ _LEDGER_DIR = REPO_ROOT / "22-执行引擎中心"
 if str(_LEDGER_DIR) not in sys.path:
     sys.path.insert(0, str(_LEDGER_DIR))
 
-from position_ledger import PositionLedger  # noqa: E402
+from position_ledger import PositionLedger, notional_usdt  # noqa: E402
 
 _EPS = 1e-9
 _KNOWN_DOMAINS = {"11", "22", "23", "50", "6", "legacy"}
@@ -64,7 +64,7 @@ def build_report(ledger: PositionLedger, since_hours: float = 24.0) -> Dict[str,
         slot = domains.setdefault(dom, {"positions": 0, "qty": 0.0, "notional": 0.0})
         slot["positions"] += 1
         slot["qty"] += float(d["qty"])
-        slot["notional"] += float(d["qty"]) * float(d.get("avg_entry") or 0.0)
+        slot["notional"] += notional_usdt(d["inst_id"], d["qty"], d.get("avg_entry") or 0.0)
 
     fills: List[Dict[str, Any]] = []
     for f in ledger.recent_fills(2000):

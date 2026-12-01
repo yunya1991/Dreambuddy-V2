@@ -28,7 +28,7 @@ _LEDGER_DIR = REPO_ROOT / "22-执行引擎中心"
 if str(_LEDGER_DIR) not in sys.path:
     sys.path.insert(0, str(_LEDGER_DIR))
 
-from position_ledger import PositionLedger  # noqa: E402
+from position_ledger import PositionLedger, notional_usdt  # noqa: E402
 
 _EPS = 1e-9
 
@@ -57,7 +57,7 @@ def build_report(ledger: PositionLedger, exchange: List[Dict[str, Any]]) -> Dict
         k = f"{d['inst_id']}:{d['pos_side']}"
         slot = l2.setdefault(k, {"qty": 0.0, "notional": 0.0, "domains": []})
         slot["qty"] += float(d["qty"])
-        slot["notional"] += float(d["qty"]) * float(d.get("avg_entry") or 0.0)
+        slot["notional"] += notional_usdt(d["inst_id"], d["qty"], d.get("avg_entry") or 0.0)
         slot["domains"].append({"domain": d["domain"], "qty": d["qty"]})
     lots: Dict[str, float] = {}
     for lot in ledger.list_lots(only_open=True):
