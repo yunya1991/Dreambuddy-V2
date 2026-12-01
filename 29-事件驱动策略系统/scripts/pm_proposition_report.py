@@ -226,6 +226,9 @@ def main(argv: list[str] | None = None) -> int:
         "--markets-cache", default="", help="市场清单缓存文件；重复运行直接复用，避免重复触网"
     )
     parser.add_argument("--refresh-markets", action="store_true", help="忽略缓存并重新抓取")
+    parser.add_argument(
+        "--harvest-only", action="store_true", help="只抓取市场并写缓存，不做新闻配对"
+    )
     parser.add_argument("--limit", type=int, default=0, help="最多扫描多少条新闻（0=全部）")
     parser.add_argument(
         "--out", default=str(BASE_DIR / "ml_data/experiments/pm_proposition_pairs.json")
@@ -240,24 +243,25 @@ def main(argv: list[str] | None = None) -> int:
     now = datetime.now(timezone.utc)
     news_props: list[dict] = []
     scanned = 0
-    for row in _iter_news(Path(args.news)):
-        scanned += 1
-        if args.limit and scanned > args.limit:
-            break
-        title = str(row.get("title") or "")
-        published = utc_from_ms(row.get("published_ms"))
-        for prop in extract_news_propositions(title, published=published):
-            news_props.append(
-                {
-                    "entity": prop.entity,
-                    "action": prop.action,
-                    "value": prop.value,
-                    "period": prop.period,
-                    "kind": prop.kind,
-                    "title": title,
-                    "published_ms": row.get("published_ms"),
-                }
-            )
+    if not args.harvest_only:
+        for row in _iter_news(Path(args.news)):
+            scanned += 1
+            if args.limit and scanned > args.limit:
+                break
+            title = str(row.get("title") or "")
+            published = utc_from_ms(row.get("published_ms"))
+            for prop in extract_news_propositions(title, published=published):
+                news_props.append(
+                    {
+                        "entity": prop.entity,
+                        "action": prop.action,
+                        "value": prop.value,
+                        "period": prop.period,
+                        "kind": prop.kind,
+                        "title": title,
+                        "published_ms": row.get("published_ms"),
+                    }
+                )
 
     if args.gamma_terms or args.gamma_closed:
         cache = Path(args.markets_cache) if args.markets_cache else None
@@ -266,6 +270,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[gamma] 复用市场缓存 {len(markets)} 个 → {cache}")
         else:
             markets = []
+            if cache and cache.exists():
+                markets = json.loads(cache.read_text(encoding="utf-8"))
+                print(f"[gamma] 在缓存 {len(markets)} 个基础上增量抓取")
             if args.gamma_terms:
                 terms = [term.strip() for term in args.gamma_terms.split(",") if term.strip()]
                 found = _gamma_markets(terms)
@@ -283,6 +290,9 @@ def main(argv: list[str] | None = None) -> int:
                 cache.parent.mkdir(parents=True, exist_ok=True)
                 cache.write_text(json.dumps(markets, ensure_ascii=False), encoding="utf-8")
                 print(f"[gamma] 市场缓存写入 → {cache}")
+            if args.harvest_only:
+                print(f"[n0] harvest-only markets={len(markets)}")
+                return 0
     elif args.markets_json:
         markets = json.loads(Path(args.markets_json).read_text(encoding="utf-8"))
     else:
