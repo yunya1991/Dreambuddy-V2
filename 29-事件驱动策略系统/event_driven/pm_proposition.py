@@ -68,12 +68,15 @@ def period_from_month(month: int, *, year: int, reference: datetime | None = Non
     """把「只有月份」的文本归一到 YYYY-MM。
 
     市场侧用 ``close_time`` 的年份；新闻侧用发布时间，月份早于发布月 6 个月以上
-    视为次年（例如 12 月发布「1月利率决议」通常指次年 1 月）。
+    视为次年（例如 12 月发布「1月利率决议」通常指次年 1 月），晚于发布月
+    6 个月以上视为上年（例如 1 月发布「12月非农」通常指上年 12 月）。
     """
     if reference is not None:
         year = reference.year
         if month < reference.month - 6:
             year += 1
+        elif month > reference.month + 6:
+            year -= 1
     return f"{year:04d}-{month:02d}"
 
 

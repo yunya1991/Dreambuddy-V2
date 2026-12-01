@@ -167,6 +167,18 @@ def test_nfp_print_outside_between_is_same_proposition():
     assert match_score(news, market) > 0.8
 
 
+def test_december_print_in_january_does_not_match_next_year_market():
+    news = extract_news_propositions(
+        "美国12月非农就业人数增加21.6万人，12月失业率为3.7%", published=_dt(2024, 1, 5)
+    )[0]
+    market = extract_market_proposition(
+        "Will US add between 200k and 250k jobs in December 2024?",
+        close_time=_dt(2024, 12, 31),
+    )[0]
+    assert news.period == "2023-12"
+    assert match_score(news, market) == 0.0
+
+
 def test_ecb_hold_is_not_fed_proposition():
     title = "消息人士：欧洲央行倾向于维持利率不变，12月成关键窗口"
     assert extract_news_propositions(title, published=_dt(2025, 9, 12)) == []
