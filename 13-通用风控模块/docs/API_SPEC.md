@@ -1436,7 +1436,7 @@ python3 -m pytest -q ../22-执行引擎中心/tests/test_exit_authority.py
 python3 -m pytest -q ../14-V15经典马丁策略/tests/test_v15_exit_shadow.py
 ```
 
-> 2026-12-01 TDD 复核：13 域 151 项、22 上述 17 项、14 上述 12 项通过。新增盈利方向单测与两个 22 真实引擎假 Gateway 集成回归；五维证据见 `acceptance_bundles/20261201_fix_13_exit_direction_p3/`。云端部署后仍需另做运行态验收。
+> 2026-12-01 TDD 复核：13 域 151 项、22 上述 17 项、14 上述 12 项通过。新增盈利方向单测与两个 22 真实引擎假 Gateway 集成回归；五维证据见 `acceptance_bundles/20261201_fix_13_exit_direction_p3/`。云端已于 2026-12-01 23:45 CST 部署 `2879055742` 并完成运行态验收：服务 active，重启后 2 轮摘要、盈利误最大亏损 CLOSE=0、错误=0。
 
 ---
 

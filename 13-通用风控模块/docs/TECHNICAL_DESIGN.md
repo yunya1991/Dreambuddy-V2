@@ -204,7 +204,8 @@
 - 全量回归：13 域 **151/151**、22 域 `test_exit_authority.py` **17/17**、14 域 `test_v15_exit_shadow.py` **12/12**，所有命令 exit=0。
 - 原症状复测：盈利场景审计为 `take_profit_barrier / REDUCE / closed=0`；P3 场景审计为 `trailing_stop / CLOSE(p3) / closed=1`。证据包见 [acceptance_report.md](../../acceptance_bundles/20261201_fix_13_exit_direction_p3/acceptance_report.md)。
 - 13 域全量测试使用 `python3 -m pytest -q --import-mode=importlib tests`；裸 `pytest -q` 在 13 根目录会因根包相对导入在 collection 阶段报错，不能把收集错误误报为业务测试失败。
-- 本次 live 影响复现使用伪持仓、假 Gateway 和 `/tmp` 状态/审计文件，未连接交易所、未提交真实订单。云端是否包含工作区修复须在部署后另行验收。
+- 本次 live 影响复现使用伪持仓、假 Gateway 和 `/tmp` 状态/审计文件，未连接交易所、未提交真实订单。
+- **云端部署验收（2026-12-01 23:45 CST）**：云端 HEAD `2879055742`，源码断言与 13 定向 18 项、22 集成 17 项通过；服务重启后 PID `2141710`，2 轮摘要/8 条决策，盈利误最大亏损 CLOSE=0、错误=0。最新一轮 4 仓全部 HOLD，真实持仓未触发 P3；P3 执行由云端假 Gateway 集成测试验证。
 
 
 
@@ -833,7 +834,7 @@ engine = RiskEngine({
 - ~~L1 价值-风险评估~~ ✅ v1.1 已实现
 - ~~机器学习风控~~ ✅ v1.1 已实现
 - ~~实时告警~~ ✅ v1.1 已实现
-- **P0 离场语义修复（本地完成）**：盈利方向与 P3-only 聚合均已修复，并通过真实引擎 + 22 消费者回归；云端部署验收待代码同步后执行
+- **P0 离场语义修复（已部署）**：盈利方向与 P3-only 聚合均已修复，并通过真实引擎 + 22 消费者回归及云端运行态验收
 - **回测动作闭环**：模拟 REDUCE、剩余仓位、一次性 TP 状态、触发价与费用/滑点后，重跑历史门禁
 - **实盘衰减监控**：落实 IC/Sharpe/胜率 EWMA 触发自动降级与告警（SPEC Task 11）
 - **多账户风控**：支持多账户、多交易所的统一风控

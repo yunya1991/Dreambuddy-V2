@@ -151,6 +151,7 @@ RiskEngine (engine.py)
 - `max_loss_stop` 盈利方向缺陷已在工作区修复，P3-only 聚合缺陷已由 `868b06e38b` 修复；两者均有 22 真实引擎假 Gateway 集成回归，详见 [TECHNICAL_DESIGN.md](./TECHNICAL_DESIGN.md)「修复状态与剩余限制」。
 - 22 执行 CLOSE/REDUCE，14 的 13 结果钩子仅执行 CLOSE；RAISE_TP 尚未形成统一实盘执行契约。
 - 本地验收：13 域 151/151、22 域 17/17、14 域 12/12；证据见 `acceptance_bundles/20261201_fix_13_exit_direction_p3/`。
+- 云端验收：`2879055742` 已于 2026-12-01 23:45 CST 部署并重启；2 轮摘要、盈利误最大亏损 CLOSE=0、错误=0，服务 active。
 
 ---
 
