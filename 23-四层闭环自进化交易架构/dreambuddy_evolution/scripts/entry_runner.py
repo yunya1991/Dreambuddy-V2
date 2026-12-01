@@ -388,12 +388,26 @@ def build_runtime(dry_run: bool, symbols: List[str], bar: str = "1H"):
         if t.strip()
     )
 
+    # 先创建 pipeline，获取 subsystem bridge 供 EntryLoop 方向状态闸门使用
+    pipeline = EvolutionPipeline()
+    _bridge = getattr(pipeline, "_bridge", None)
+
+    def _direction_state_fn(symbol: str, direction: str) -> str:
+        """战略层方向状态闸门：FREEZE/SHORT_ONLY/LONG_ONLY 拦截。"""
+        if _bridge is None:
+            return "NEUTRAL"
+        try:
+            return str(_bridge.get_direction_state() or "NEUTRAL")
+        except Exception:
+            return "NEUTRAL"
+
     loop = EvolutionEntryLoop(
         gateway=gateway,
         log_fn=_log_fn,
         authority_fn=_authority(dry_run, tags),
         has_position_fn=guards.has_position,
         cooldown_fn=guards.cooldown,
+        direction_state_fn=_direction_state_fn,
         subpool_fn=guards.subpool,
         track_mult_fn=lambda kd: adapter.get_ftc_track_multiplier(
             (kd or {}).get("top_ftc_track", "exploit")
@@ -407,7 +421,7 @@ def build_runtime(dry_run: bool, symbols: List[str], bar: str = "1H"):
         mode="Phase2",
         build_position_callback=None,
         project_root=str(_REPO),
-        pipeline=EvolutionPipeline(),
+        pipeline=pipeline,
     )
     runner = EntryRunner(adapter=adapter, handler=handler, loop=loop, symbols=symbols, bar=bar)
     return runner, gateway, adapter

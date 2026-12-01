@@ -782,11 +782,31 @@ class KlineEventHandler:
                         tier,
                     )
                 if aligned:
-                    action = d_star
-                    if self.mode == "Phase2":
-                        # 23 决策信号的价格锚点（供 SL/TP 定价，缺失时执行侧兜底）
-                        _signal_price, _signal_atr_pct = self._extract_price_atr_pct(kline_data)
-                        auto_execute = True
+                    # T10 降级检查：war_state=FREEZE/RESTRICT → 禁止开仓（与 evolution_pipeline 对齐）
+                    _war_blocked = False
+                    try:
+                        _bridge = self._get_subsystem_bridge()
+                        if _bridge is not None:
+                            _war_state = str(_bridge.get_war_state() or "ALLOW").upper()
+                            if _war_state in ("FREEZE", "RESTRICT"):
+                                logger.info(
+                                    "[T10] %s war_state=%s → 开仓动作 %s 降级为 WAIT",
+                                    symbol,
+                                    _war_state,
+                                    d_star,
+                                )
+                                _war_blocked = True
+                    except Exception as _e:
+                        logger.debug("[FO-T10] war_state check fail: %s", _e)
+                    if _war_blocked:
+                        action = "WAIT"
+                        auto_execute = False
+                    else:
+                        action = d_star
+                        if self.mode == "Phase2":
+                            # 23 决策信号的价格锚点（供 SL/TP 定价，缺失时执行侧兜底）
+                            _signal_price, _signal_atr_pct = self._extract_price_atr_pct(kline_data)
+                            auto_execute = True
                         self._store_pre_trade_snapshot(
                             symbol, action, d_star, ess_dir, ri, position_mult
                         )
