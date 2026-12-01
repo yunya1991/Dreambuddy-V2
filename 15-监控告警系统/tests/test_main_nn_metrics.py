@@ -122,3 +122,26 @@ def test_p2_join_and_attach_ratios(tmp_path: Path) -> None:
 
     assert "dreambuddy_main_nn_decision_fill_join_ratio 0.6667" in text
     assert "dreambuddy_main_nn_fill_sltp_attach_ratio 0.6667" in text
+
+
+def test_shadow_washout_coverage_metrics(tmp_path: Path) -> None:
+    shadow = tmp_path / "50-NN主矛盾评估器" / "runtime" / "shadow"
+    shadow.mkdir(parents=True)
+    (shadow / "contradiction_stats.json").write_text(
+        json.dumps({"washout_coverage": 0.32, "washout_insufficient_ohlcv": 19}),
+        encoding="utf-8",
+    )
+
+    text = "\n".join(Collector(tmp_path, _CFG, _DOMAINS).main_nn_metrics())
+
+    assert "dreambuddy_main_nn_shadow_washout_coverage 0.32" in text
+    assert "dreambuddy_main_nn_shadow_washout_insufficient_ohlcv 19" in text
+
+
+def test_shadow_washout_coverage_absent_when_no_file(tmp_path: Path) -> None:
+    # shadow 默认关闭（50_CONTRADICTION_SHADOW=0）：无产物时不得导出 coverage，
+    # 否则 <0.5 告警会在影子未开启时误报。
+    text = "\n".join(Collector(tmp_path, _CFG, _DOMAINS).main_nn_metrics())
+
+    assert "main_nn_shadow_washout_coverage" not in text
+    assert "main_nn_shadow_washout_insufficient_ohlcv" not in text

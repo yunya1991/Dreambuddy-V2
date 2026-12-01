@@ -1155,6 +1155,28 @@ class Collector:
                 _metric("main_nn_bus_reject_ratio", round(rej_n / denom, 4) if denom else 0.0)
             )
 
+        # M5b 矛盾影子统计（50 shadow，默认关闭）：无产物时不导出 coverage，
+        # 保证 <0.5 告警只在影子实际运行且覆盖率不足时触发（无数据不告警）。
+        shadow_stats = _read_json(
+            self.repo / "50-NN主矛盾评估器/runtime/shadow/contradiction_stats.json"
+        )
+        if shadow_stats:
+            try:
+                out.append(
+                    _metric(
+                        "main_nn_shadow_washout_coverage",
+                        round(float(shadow_stats.get("washout_coverage")), 4),
+                    )
+                )
+            except (TypeError, ValueError):
+                pass
+            out.append(
+                _metric(
+                    "main_nn_shadow_washout_insufficient_ohlcv",
+                    int(shadow_stats.get("washout_insufficient_ohlcv") or 0),
+                )
+            )
+
         # M11 决策（50 decisions.jsonl）
         dec_path = self.repo / str(ex.get("decisions", "50-NN主矛盾评估器/runtime/decisions.jsonl"))
         window = float(cfg.get("state_window_seconds", 86400))

@@ -557,6 +557,28 @@ groups:
           summary: "存在 mode=live 但 execution_rights/mandate_id 不符，单出口契约被破坏"
           runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#14-主神经网络监控模块main-nn"
 
+      - alert: MainNNBusEmpty
+        expr: dreambuddy_main_nn_bus_signal_count == 0
+        for: 30m
+        labels:
+          severity: P2
+          channel: alert
+        annotations:
+          summary: "42 总线 signal_count 持续 30min 为 0（上游证据源静默或归一化失效）"
+          runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#14-主神经网络监控模块main-nn"
+
+      # 50 矛盾影子默认关闭（50_CONTRADICTION_SHADOW=0），无产物时导出器不输出该指标，
+      # Prometheus 无数据不触发，影子未开启不会误报。
+      - alert: MainNNShadowWashoutCoverageLow
+        expr: dreambuddy_main_nn_shadow_washout_coverage < 0.5
+        for: 1h
+        labels:
+          severity: P2
+          channel: alert
+        annotations:
+          summary: "50 影子 washout 非 unknown 覆盖率 <50%（当前 {{ $value }}，40 verdicts 数据缺口，查 washout_insufficient_ohlcv）"
+          runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#14-主神经网络监控模块main-nn"
+
   - name: training_chain
     rules:
       # 观察期规则（B 类结果导向）：训练→推理链路（48→40→50）静默断链检测。
