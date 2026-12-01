@@ -149,3 +149,42 @@ def test_build_link_record_accepts_n1_enrichment_override():
     assert record.outcome_label == 1
     assert record.p_pre == Decimal("0.62")
     assert record.evaluation_bucket == "mid"
+
+
+def _primary(short_n=89, short_ic=0.1714, mid_n=3, mid_ic=None):
+    return {
+        "short": {"n": short_n, "ic": short_ic},
+        "mid": {"n": mid_n, "ic": mid_ic},
+        "long": {"n": 0, "ic": None},
+    }
+
+
+def test_n1_verdict_passes_with_single_usable_bucket():
+    from pm_n1_evaluate import n1_verdict
+
+    verdict, usable = n1_verdict(_primary(), min_n=30, ic_min=0.05)
+    assert verdict == "pass"
+    assert usable == ["short"]
+
+
+def test_n1_verdict_insufficient_when_no_bucket_reaches_min_n():
+    from pm_n1_evaluate import n1_verdict
+
+    verdict, usable = n1_verdict(_primary(short_n=20), min_n=30, ic_min=0.05)
+    assert verdict == "insufficient_sample"
+    assert usable == []
+
+
+def test_n1_verdict_fails_when_ic_below_threshold():
+    from pm_n1_evaluate import n1_verdict
+
+    verdict, _ = n1_verdict(_primary(short_ic=0.03), min_n=30, ic_min=0.05)
+    assert verdict == "fail"
+
+
+def test_n1_verdict_multi_bucket_still_uses_absolute_ic():
+    from pm_n1_evaluate import n1_verdict
+
+    verdict, usable = n1_verdict(_primary(mid_n=40, mid_ic=-0.2), min_n=30, ic_min=0.05)
+    assert verdict == "pass"
+    assert usable == ["short", "mid"]

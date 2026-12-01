@@ -8,8 +8,9 @@
 3. 生成标签：`outcome_label`（到期是否越阈/YES）、`expiry_return = label − p_pre`；
 4. 按 `hours_to_expiry` 分 3 层（默认 7d / 30d 边界）计算 Spearman IC。
 
-判据（SPEC §17.9 N1）：3 个到期分层中 ≥2 层 IC 同号且 ≥0.05；
-样本不足（某桶 < `--min-bucket-n`）时输出 `insufficient_sample`，不得视为通过。
+判据（SPEC §17.9 N1，2026-12-01 用户修订）：可用分层 ≥1、n≥30 且 |IC|≥0.05。
+月度宏观市场到期集中在 short 分层，3 层同号结构性不可达；无可用分层时输出
+`insufficient_sample`，不得视为通过。多层可用时仍披露符号一致性，仅作参考。
 
     python3 scripts/pm_n1_evaluate.py \
         --pairs ml_data/experiments/pm_proposition_pairs.json \
@@ -224,6 +225,20 @@ def _bucket_stats(rows: list[dict], signal: str, label: str, min_n: int) -> dict
     return stats
 
 
+def n1_verdict(primary: dict, *, min_n: int, ic_min: float) -> tuple[str, list[str]]:
+    """N1 判据（2026-12-01 修订）：可用分层 ≥1、n≥min_n 且 |IC|≥ic_min 即通过。"""
+    usable = [
+        bucket
+        for bucket in ("short", "mid", "long")
+        if primary[bucket]["n"] >= min_n and primary[bucket]["ic"] is not None
+    ]
+    if not usable:
+        return "insufficient_sample", usable
+    if any(abs(primary[bucket]["ic"]) >= ic_min for bucket in usable):
+        return "pass", usable
+    return "fail", usable
+
+
 def load_json(path: Path, default):
     if path.exists():
         return json.loads(path.read_text(encoding="utf-8"))
@@ -244,7 +259,7 @@ def main(argv: list[str] | None = None) -> int:
         "--price-cache", default=str(BASE_DIR / "ml_data/experiments/pm_n1_price_cache.json")
     )
     parser.add_argument("--bucket-edges", default="168,720", help="到期小时分桶边界，逗号分隔")
-    parser.add_argument("--min-bucket-n", type=int, default=10)
+    parser.add_argument("--min-bucket-n", type=int, default=30)
     parser.add_argument("--ic-min", type=float, default=0.05)
     parser.add_argument("--max-markets", type=int, default=0, help="最多评估多少市场（0=全部）")
     parser.add_argument("--refresh", action="store_true", help="忽略缓存重新抓取")
@@ -384,29 +399,22 @@ def main(argv: list[str] | None = None) -> int:
         else None
     )
 
-    usable_buckets = [
-        bucket
-        for bucket in ("short", "mid", "long")
-        if primary[bucket]["n"] >= args.min_bucket_n and primary[bucket]["ic"] is not None
-    ]
-    if not usable_buckets:
-        verdict = "insufficient_sample"
-    elif len(usable_buckets) < 2:
-        verdict = "insufficient_buckets"
-    elif max(len(same_sign), len(opposite)) >= 2:
-        verdict = "pass"
-    else:
-        verdict = "fail"
+    # 2026-12-01 用户确认的 N1 新判据：可用分层 ≥1、n≥30 且 |IC|≥0.05 即通过。
+    # 月度宏观市场到期集中在 short 分层，3 层同号在结构上不可达；
+    # 多层可用时仍披露符号一致性，但不再作为通过条件。
+    verdict, usable_buckets = n1_verdict(primary, min_n=args.min_bucket_n, ic_min=args.ic_min)
 
     report = {
         "as_of": now.isoformat(),
-        "spec": "SPEC-29 §17.9 N1：3 个到期分层中 ≥2 层 IC 同号且 ≥0.05",
+        "spec": "SPEC-29 §17.9 N1（2026-12-01 修订）：可用分层 ≥1、n≥30 且 |IC|≥0.05",
         "bucket_edges_hours": list(edges),
         "min_bucket_n": args.min_bucket_n,
         "ic_min": args.ic_min,
         "coverage": coverage,
         "bucket_stats": stats,
         "usable_buckets": usable_buckets,
+        "qualified_buckets": sorted(qualified),
+        "sign_consistency": {"positive": sorted(same_sign), "negative": sorted(opposite)},
         "verdict": verdict,
         "rows": rows,
         "pairs": pairs,
@@ -422,6 +430,7 @@ def main(argv: list[str] | None = None) -> int:
                 "coverage": coverage,
                 "bucket_stats": stats,
                 "usable_buckets": usable_buckets,
+                "qualified_buckets": sorted(qualified),
                 "verdict": verdict,
             },
             ensure_ascii=False,

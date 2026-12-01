@@ -417,7 +417,7 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 
 ## 8. 预测市场（现状与 v0.3 路径）
 
-- **状态**：v0.2 设计冻结；v0.3 **按 N0–N3 路径执行，N0 按新门禁通过**（总配对 111≥100、111/111 正确；v10 重跑 105 对；分桶 Fed/CPI/NFP=9/10/86，见 `SPEC-29预测市场时序预期差-v0.2.md` §17.9）。**N1 基础设施已落地**（`pm_proposition_link` + 到期分层评测），判据判定 `insufficient_buckets`，PM 仍 shadow。
+- **状态**：v0.2 设计冻结；v0.3 **按 N0–N3 路径执行，N0 按新门禁通过**（总配对 111≥100、111/111 正确；v10 重跑 105 对；分桶 Fed/CPI/NFP=9/10/86，见 `SPEC-29预测市场时序预期差-v0.2.md` §17.9）。**N1 按新判据通过**（可用分层 ≥1、n≥30 且 |IC|≥0.05；short 层 n=89、IC=+0.1714），允许 N2 设计；PM 仍 shadow。
 - **数据实测（2026-12-01 云端）**：`pm_markets=14`、`pm_outcomes=210`、`pm_candles=31,192(1h)+3,268(720m)`、`pm_market_links=9 active`、`pm_market_resolutions=0`。1h 覆盖 2026-09-02→12-01；12h 覆盖 2026-04-06→12-01（Polymarket 仅最近 90d 有 1h 精度）。
 - **与事件样本**：改用明文 `newsflash_history.jsonl` 重建 365d 样本（7296 行 / 1267 事件），PM 覆盖 `pm_p_mid` 49.1%、`pm_implied_move` 43.3%。
 - **PIT 冲突**：18 回填 `available_at=采集时刻` + 19 强制 `available_at<=as_of` ⇒ 历史 `as_of` 下 PM 永不可见；离线消融用 `research_mode`（`as_of=now` + `source_ts<=t0` 截断，输出 `pit_relaxed=true`），**禁止用于生产推理**。
@@ -430,7 +430,7 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 | 优先级 | 调整 | 接口改动 | 验收判据（测试通过才进下一步） |
 |---|---|---|---|
 | **N0** | 新闻事件与市场问题做**命题级配对**（实体 + 数值 + 时间），区分 CPI 核心/总项与期间，非农只取实际值 | `event_driven/pm_proposition.py` + `scripts/pm_proposition_report.py` | 配对准确率 ≥80%，每桶 ≥200 对 |
-| **N1** | 按市场自身 `hours_to_expiry` 评估「到期前是否越阈 / 到期收益」 | 19 `pm_proposition_link` 落库 + `scripts/pm_n1_evaluate.py` 到期分层评测 | 3 个到期分层中 ≥2 层 IC 同号且 ≥0.05 |
+| **N1** | 按市场自身 `hours_to_expiry` 评估「到期前是否越阈 / 到期收益」 | 19 `pm_proposition_link` 落库 + `scripts/pm_n1_evaluate.py` 到期分层评测 | **可用分层 ≥1、n≥30 且 \|IC\|≥0.05**（2026-12-01 用户修订，原为 3 层中 ≥2 层同号） |
 | **N2** | Polymarket/Kalshi 同题市场产出 `pm_cross_venue_disp` | 跨场同命题映射与分歧特征（N1 通过后接入） | 同命题覆盖 ≥50 场，disp 与后续波动 IC ≥0.05 |
 | **N3** | PM 只作为风险/仓位输入，不设 alpha 预期 | timing/vol gate 宽度调节（N2 通过后接入） | 组合回撤或止损滑点改善 ≥5% |
 
@@ -438,7 +438,7 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 >
 > **N0 验收结论（云端 `50328d868`，新门禁）**：197,020 行新闻抽取 373 条命题；按 gamma 宏观标签抓取 1,564 个已结算市场、253 条市场命题，最终配成 111 对；全量人工审计 111/111 正确，市场配对率 43.87%。2026-12-01 用户将门禁由「每桶 ≥200」下调为「总配对 ≥100」，故 **N0 通过**；分桶 Fed/CPI/NFP=1/10/100，Fed 因每次议息仅一个实际结果而天然受限，CPI 受新闻命题数限制，N1 必须分桶报告、不得单独据此下结论。下一步先落 `pm_proposition_link` 表，再按 `hours_to_expiry` 分桶评估；N1 未通过前 PM 仍 shadow，不接 M1、方向融合或 live。证据为 `ml_data/experiments/pm_proposition_pairs_n0_v8.json`。
 >
-> **N1 实跑结论（云端 `de52b4d32`，2026-12-01）**：`pm_proposition_link` 已在 19 DAL 落地（41 表），N0 v10 重跑配对 105 对（Fed 9 / CPI 10 / NFP 86，仍 ≥100）并幂等写入；N1 评测 105 对中 105 个市场可结算、98 个可取到事件前 `p_pre`、98/105 新闻实际值与结算一致（7 条不一致已剔除）。按固定 7d/30d 分桶：short 101 / mid 4 / long 0；short 层 `p_pre` vs 结算 YES 的 IC = **+0.1714**（n=89），mid 仅 3 条不可判定，long 无样本。结论 **insufficient_buckets**（3 层中仅 1 层可评估），按现行判据**不算通过**，PM 保持 shadow；根因是月度宏观市场到期天然集中在短分层，非样本量不足。判据调整或长分层数据扩展需用户决策，不得自行放宽。证据为 `ml_data/experiments/pm_proposition_pairs_n0_v10.json`、`pm_proposition_n1_v10.json`。
+> **N1 实跑结论（云端 `de52b4d32`，2026-12-01）**：`pm_proposition_link` 已在 19 DAL 落地（41 表），N0 v10 重跑配对 105 对（Fed 9 / CPI 10 / NFP 86，仍 ≥100）并幂等写入；N1 评测 105 对中 105 个市场可结算、98 个可取到事件前 `p_pre`、98/105 新闻实际值与结算一致（7 条不一致已剔除）。按固定 7d/30d 分桶：short 101 / mid 4 / long 0；short 层 `p_pre` vs 结算 YES 的 IC = **+0.1714**（n=89）。2026-12-01 用户将 N1 判据修订为「**可用分层 ≥1、n≥30 且 \|IC\|≥0.05**」（原 3 层同号因月度宏观市场到期集中于 short 而结构性不可达），short 层 n=89、IC=+0.1714 满足，**N1 通过**。边界：仅证明 PM 事件前概率对同命题结算有区分度，非方向 alpha（`pm_mom_24h` IC=−0.1065）；允许进入 N2 跨场同命题设计，PM 仍 shadow，不接 M1、方向融合或 live。证据为 `ml_data/experiments/pm_proposition_pairs_n0_v10.json`、`pm_proposition_n1_v10.json`。
 
 ---
 
