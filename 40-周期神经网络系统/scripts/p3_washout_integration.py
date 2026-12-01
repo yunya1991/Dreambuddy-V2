@@ -30,6 +30,10 @@ sys.path.insert(0, BCRM2)
 from bcrm2.washout_classifier import EnhancedWashoutClassifier  # noqa: E402
 from bcrm2.washout_detector import WashoutDetector  # noqa: E402
 from bcrm2.washout_features import WashoutFeatureExtractor  # noqa: E402
+from bcrm2.washout_weakness import (  # noqa: E402
+    evaluate_weakness,
+    is_weakness_branch_enabled,
+)
 
 # G10：价格唯一来源（18 统一价格源，禁止本脚本直连交易所）
 sys.path.insert(0, os.path.join(_DREAMBUDDY_ROOT, "18-数据获取中心"))
@@ -86,6 +90,26 @@ def asset_universe() -> list[dict]:
 DAY_MS = 86400000
 
 
+def apply_weakness_branch(verdict: dict, df, enabled: bool) -> dict:
+    """SPEC-M5 A1：weakness 影子分支（默认关闭，不改 live 方向）。
+
+    - enabled=False：原样返回，产出与现状字节等价。
+    - enabled=True 且判定 unknown：尝试下跌市 weakness；命中则替换 verdict。
+    - 其余情况补 source_branch=trigger_gate 便于统计与回滚。
+    """
+    if not enabled:
+        return verdict
+    out = dict(verdict)
+    if str(out.get("label", "")).lower() == "unknown":
+        weak = evaluate_weakness(df)
+        if weak is not None:
+            out = dict(weak)
+            out["source_branch"] = "weakness_branch"
+            return out
+    out["source_branch"] = "trigger_gate"
+    return out
+
+
 def fetch_ohlcv_all(ex, symbol, total=400, max_retries=3, base_delay=1.0):
     """日线 OHLCV（G10 统一价格源；`ex` 参数保留仅为签名兼容，不再直连交易所）。"""
     try:
@@ -123,6 +147,8 @@ def main():
         classifier=EnhancedWashoutClassifier(),
         feature_extractor=WashoutFeatureExtractor(),
     )
+    # SPEC-M5 A1：下跌市 weakness 影子分支（默认关闭）
+    weakness_enabled = is_weakness_branch_enabled()
 
     # BTC 收盘序列（供 btc_correlation_30d 特征）
     btc_df = fetch_ohlcv_all(ex, "BTC/USDT")
@@ -152,6 +178,7 @@ def main():
             }
             v = detector.run(sym, df, macro_data)
             d = v.to_dict()
+            d = apply_weakness_branch(d, df, weakness_enabled)
             d["asset_class"] = asset_class
             d["samples"] = len(df)
             verdicts[sym] = d

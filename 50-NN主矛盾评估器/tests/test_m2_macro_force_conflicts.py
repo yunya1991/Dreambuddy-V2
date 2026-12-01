@@ -399,3 +399,51 @@ class TestDeduplication:
         all_c = detect_all_conflicts(mf, micro)
         assert len(all_c) == 1
         assert all_c[0]["type"] == "macro_micro_conflict"
+
+
+# ══════════════════════════════════════════════════════════════════
+# M5-A2: washout 作为第二宏观维度 + weakness 符号
+# ══════════════════════════════════════════════════════════════════
+
+
+class TestWashoutDimension:
+    def test_washout_included_in_macro_components(self):
+        from core.contradiction import _macro_components
+
+        mf = _macro_force(washout=-0.6)
+        assert _macro_components(mf)["washout"] == -0.6
+
+    def test_washout_macro_micro_conflict(self):
+        mf = {"ETH": _macro_force(d1=0.0, d2=0.0, d4=0.0, washout=-0.6)}
+        micro = {"ETH": {"washout": 0.7}}
+        conflicts = detect_macro_micro_conflicts(mf, micro)
+        washout_c = [c for c in conflicts if c["dimension"] == "washout"]
+        assert len(washout_c) == 1
+        assert washout_c[0]["f_macro"] == -0.6
+        assert washout_c[0]["f_micro"] == 0.7
+
+    def test_washout_unknown_zero_no_conflict(self):
+        # unknown → washout=0 → 不构成维度，不参与矛盾
+        mf = {"ETH": _macro_force(d1=0.0, d2=0.0, d4=0.0, washout=0.0)}
+        micro = {"ETH": {"washout": -0.7}}
+        conflicts = detect_macro_micro_conflicts(mf, micro)
+        assert all(c["dimension"] != "washout" for c in conflicts)
+
+    def test_washout_same_sign_no_conflict(self):
+        mf = {"ETH": _macro_force(d1=0.0, d2=0.0, d4=0.0, washout=-0.6)}
+        micro = {"ETH": {"washout": -0.7}}
+        conflicts = detect_macro_micro_conflicts(mf, micro)
+        assert all(c["dimension"] != "washout" for c in conflicts)
+
+
+class TestWeaknessForceMapping:
+    def test_weakness_sets_negative_force(self):
+        wv = {"ETH/USDT": {"label": "weakness", "confidence": 0.7}}
+        forces = compute_macro_forces(_cycle_state(), _resonance(), _sector(), wv)
+        assert forces["ETH"].washout == -0.7
+
+    def test_unknown_keeps_zero_and_marks_degraded(self):
+        wv = {"ETH/USDT": {"label": "unknown", "confidence": 0.0}}
+        forces = compute_macro_forces(_cycle_state(), _resonance(), _sector(), wv)
+        assert forces["ETH"].washout == 0.0
+        assert "washout_unknown" in forces["ETH"].degraded

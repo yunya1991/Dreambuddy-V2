@@ -207,6 +207,9 @@ def compute_macro_forces(
 
     res_assets = (resonance_matrix or {}).get("assets") or {}
     washout = washout_verdicts or {}
+    # 40 产出物为 {generated_at, verdicts: {...}}；兼容直接传入 verdicts 映射
+    if isinstance(washout, dict) and isinstance(washout.get("verdicts"), dict):
+        washout = washout["verdicts"]
 
     result: dict[str, MacroForce] = {}
 
@@ -277,6 +280,9 @@ def compute_macro_forces(
                 if verdict in ("washout", "reversal", "shakeout", "accumulation"):
                     # 洗盘=尾部吸筹，反转意图与当前趋势反向
                     washout_force = _clamp(conf) if base < 0 else _clamp(-conf)
+                elif verdict == "weakness":
+                    # SPEC-M5 A2：真弱势 → 加速离场偏空，恒为负向力
+                    washout_force = _clamp(-conf)
                 elif verdict == "unknown":
                     degraded.append("washout_unknown")
 

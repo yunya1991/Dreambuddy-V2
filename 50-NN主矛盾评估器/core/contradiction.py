@@ -134,7 +134,8 @@ def _horizon_arbitration(micro_horizon_days: float) -> tuple[float, float]:
 
 
 def _macro_components(mf: MacroForce) -> dict[str, float]:
-    return {"D1": mf.d1_trend, "D2": mf.d2_fund, "D4": mf.d4_sentiment}
+    # SPEC-M5 A2：washout 作为第二宏观维度参与矛盾（unknown → 0，不参与）
+    return {"D1": mf.d1_trend, "D2": mf.d2_fund, "D4": mf.d4_sentiment, "washout": mf.washout}
 
 
 def detect_macro_micro_conflicts(
