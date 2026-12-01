@@ -417,7 +417,7 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 
 ## 8. 预测市场（现状与 v0.3 路径）
 
-- **状态**：v0.2 设计冻结；v0.3 **按 N0–N3 路径执行，N0 已实测但未通过**（111/111 正确，Fed/CPI/NFP 仅 1/10/100 对；见 `SPEC-29预测市场时序预期差-v0.2.md` §17.9）。
+- **状态**：v0.2 设计冻结；v0.3 **按 N0–N3 路径执行，N0 按新门禁通过**（总配对 111≥100、111/111 正确；分桶 Fed/CPI/NFP=1/10/100，见 `SPEC-29预测市场时序预期差-v0.2.md` §17.9）。
 - **数据实测（2026-12-01 云端）**：`pm_markets=14`、`pm_outcomes=210`、`pm_candles=31,192(1h)+3,268(720m)`、`pm_market_links=9 active`、`pm_market_resolutions=0`。1h 覆盖 2026-09-02→12-01；12h 覆盖 2026-04-06→12-01（Polymarket 仅最近 90d 有 1h 精度）。
 - **与事件样本**：改用明文 `newsflash_history.jsonl` 重建 365d 样本（7296 行 / 1267 事件），PM 覆盖 `pm_p_mid` 49.1%、`pm_implied_move` 43.3%。
 - **PIT 冲突**：18 回填 `available_at=采集时刻` + 19 强制 `available_at<=as_of` ⇒ 历史 `as_of` 下 PM 永不可见；离线消融用 `research_mode`（`as_of=now` + `source_ts<=t0` 截断，输出 `pit_relaxed=true`），**禁止用于生产推理**。
@@ -436,7 +436,7 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 
 > **路径变更原因（2026-12-01 实测）**：旧 P1 桶内 z-score 不通过（`pm_all` Δimp −0.0082、better 1/4）；旧 P0 前置的「幅度目标」检验也不成立，`pm_mom_1h` 对 |24h 收益| 的留出段 IC 为 +0.018/+0.055/−0.041/−0.039，符号翻转，此前全样本 0.251 属同期共动。故 P0–P3 作废，改为 N0–N3。
 >
-> **N0 验收结论（云端 `50328d868`）**：197,020 行新闻抽取 373 条命题；按 gamma 宏观标签抓取 1,564 个已结算市场、253 条市场命题，最终配成 111 对；全量人工审计 111/111 正确，市场配对率 43.87%。Fed/CPI/NFP 分别为 1/10/100 对，均低于 200，且可达市场命题上限只有 22/115/116，**样本量门禁在当前市场宇宙下结构性不可达**，故 **N0 不通过、不得进入 N1**。PM 维持 shadow，不接 M1、方向融合或 live；证据为 `ml_data/experiments/pm_proposition_pairs_n0_v8.json`。
+> **N0 验收结论（云端 `50328d868`，新门禁）**：197,020 行新闻抽取 373 条命题；按 gamma 宏观标签抓取 1,564 个已结算市场、253 条市场命题，最终配成 111 对；全量人工审计 111/111 正确，市场配对率 43.87%。2026-12-01 用户将门禁由「每桶 ≥200」下调为「总配对 ≥100」，故 **N0 通过**；分桶 Fed/CPI/NFP=1/10/100，Fed 因每次议息仅一个实际结果而天然受限，CPI 受新闻命题数限制，N1 必须分桶报告、不得单独据此下结论。下一步先落 `pm_proposition_link` 表，再按 `hours_to_expiry` 分桶评估；N1 未通过前 PM 仍 shadow，不接 M1、方向融合或 live。证据为 `ml_data/experiments/pm_proposition_pairs_n0_v8.json`。
 
 ---
 
