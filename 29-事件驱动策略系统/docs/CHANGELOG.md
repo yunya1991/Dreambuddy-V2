@@ -4,7 +4,12 @@
 
 ## [2.1.0] - 2026-12-01
 
-### 新增：赛道层事件禁开（SPEC-29 赛道层 v0.1，P0 本地落地）
+### 部署
+- 云端 `release/cloud` 已快进到 `128a0a136`（shadow）：定时器每分钟运行，VetoState 已输出 schema 1.2；
+  首轮实测 `semiconductor.foundry long 0.6517`（TSM，事件 2 条），`mode=shadow` 不拦单。
+- 阈值文件 `runtime/sector_thresholds.json` 尚未写入，`components.sector.degraded=true`（按设计回退先验 0.65/0.50）。
+
+### 新增：赛道层事件禁开（SPEC-29 赛道层 v0.1，P0 落地）
 - 新增 `event_driven/sector_map.py`：半导体链 5 赛道（ai_memory / foundry / equipment / analog_mcu / eda_ip）、
   事件→赛道识别（主体实体/产品/板块/供应链/领涨，≥2 维度）、赛道→core 标的映射、独立强度公式与阈值加载。
 - `news_event_source` 产出 `sector_targets` / `symbol_targets`（类别层逻辑不变）。
