@@ -1,7 +1,7 @@
 # 通用风控引擎 — 工程索引
 
-> **版本**: v1.0 | **更新日期**: 2026-07-25
-> **关联**: [TECHNICAL_DESIGN.md](./TECHNICAL_DESIGN.md) · [API_SPEC.md](./API_SPEC.md) v1.1.0 · [CHANGELOG.md](./CHANGELOG.md) v1.1.0
+> **版本**: v1.5.0 | **更新日期**: 2026-12-01 | **代码基线**: `78e03b6473`
+> **关联**: [TECHNICAL_DESIGN.md](./TECHNICAL_DESIGN.md) · [API_SPEC.md](./API_SPEC.md) · [CHANGELOG.md](./CHANGELOG.md)
 
 ## 1. 模块定位
 
@@ -137,15 +137,20 @@ RiskEngine (engine.py)
 - **标准库**: dataclasses, enum, typing, datetime
 - **无第三方依赖** — 纯 Python 实现，零外部依赖
 
-### 4.3 被依赖关系
+### 4.3 当前离场消费关系（2026-12-01 复核）
 
-```
-14-V15经典马丁策略 → 可接入（待接入)
-12-三屏趋势系统 → 可接入（待接入）
-11-易经推理系统 → 可接入（待接入）
-10-经典指标系统 → 可接入（待接入）
-experiments/ → 可接入（待接入）
-```
+| 调用方 | 13 域入口 | 当前消费方式 |
+|---|---|---|
+| 13 `scripts/exit_shadow_runner.py` | `ExitEngine.check()` | 只读 22 账本；影子状态与审计，绝不下单 |
+| 22 `exit_authority.py` | `RiskEngine.check_exit(exit_regime=...)` | CLOSE 全平、REDUCE 按 `reduce_frac` 部分平仓，均 reduce-only；REDUCE 按规则信号状态位去重；部署清单为 live 60s |
+| 14 V15 `check_take_profit` | 独立 `ExitEngine.check()` | 默认影子；显式 live 开关 + 无 kill 时仅 CLOSE 调 V15 既有全平 |
+| 23 现有离场循环 | 未收口到上述唯一入口 | 仍有独立 `EvolutionExitEngine`，不能据此宣称全仓物理收口已完成 |
+
+**安全与验证锚点：**
+- 22 默认代码开关关闭，但 systemd 清单显式 `EXIT_AUTHORITY_ENABLED=1`；kill 文件为 `22-执行引擎中心/runtime/EXIT_AUTHORITY_KILL`。
+- `max_loss_stop` 盈利方向缺陷已在工作区修复，P3-only 聚合缺陷已由 `868b06e38b` 修复；两者均有 22 真实引擎假 Gateway 集成回归，详见 [TECHNICAL_DESIGN.md](./TECHNICAL_DESIGN.md)「修复状态与剩余限制」。
+- 22 执行 CLOSE/REDUCE，14 的 13 结果钩子仅执行 CLOSE；RAISE_TP 尚未形成统一实盘执行契约。
+- 本地验收：13 域 151/151、22 域 17/17、14 域 12/12；证据见 `acceptance_bundles/20261201_fix_13_exit_direction_p3/`。
 
 ---
 

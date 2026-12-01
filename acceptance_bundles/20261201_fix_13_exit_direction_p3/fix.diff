@@ -1,0 +1,179 @@
+commit ab8503c555ae13ec3dfa5c6c8fbf011f0d6a184f
+subject fix(13): max_loss_stop 未配置阈值时价格口径死代码
+
+diff --git a/13-通用风控模块/rules/exit_rules.py b/13-通用风控模块/rules/exit_rules.py
+index 69691d2c49..7cbe876256 100644
+--- a/13-通用风控模块/rules/exit_rules.py
++++ b/13-通用风控模块/rules/exit_rules.py
+@@ -124,9 +124,12 @@ def max_loss_stop(
+     - ``max_loss_pct``（兼容旧配置）：按**价格变动比例**触发，与杠杆无关。
+       为避免旧实现 ``max_loss_pct * leverage`` 导致阈值随杠杆放大、高杠杆仓
+       永不触发的缺陷，此处不再乘杠杆。
++    - 两者均未配置：先按保证金兜底 0.5 检查；未触发则 fall-through 到价格口径
++      兜底 0.20（20% 价格变动），确保任意深度亏损都有 P0 安全网。
+     """
+     leverage = position.leverage or 1.0
+-    eff_loss = abs(position.pnl_eff)  # 保证金亏损比例 = |价格变动%| × 杠杆
++    # 仅亏损方向计入；盈利或持平仓位的保证金亏损为 0，不得被最大亏损规则拦截。
++    eff_loss = max(0.0, -position.pnl_eff)
+
+     margin_pct = config.get("max_loss_margin_pct")
+     if margin_pct is not None:
+@@ -144,30 +147,38 @@ def max_loss_stop(
+             )
+         return None
+
+-    # 兼容旧配置：价格口径，杠杆独立
++    # 显式配置了价格口径 → 跳过保证金兜底，直接用价格口径（杠杆独立）
+     max_loss_pct = config.get("max_loss_pct")
+-    if max_loss_pct is None:
+-        max_loss_pct = 0.5  # 未配置时按 50% 保证金亏损兜底（等价 10x 反向 5%）
+-        if eff_loss >= max_loss_pct:
++    price_loss = max(0.0, -position.unrealized_pnl_pct)
++    if max_loss_pct is not None:
++        if price_loss >= max_loss_pct:
+             return ExitResult(
+                 action=ExitAction.CLOSE,
+                 priority=ExitPriority.P0_L0_HARD,
+-                reason=f"最大亏损止损(保证金兜底): 保证金亏损 {eff_loss:.2%} >= {max_loss_pct:.2%}",
+-                details={
+-                    "mode": "margin_default",
+-                    "max_loss_margin_pct": max_loss_pct,
+-                    "eff_loss": eff_loss,
+-                },
++                reason=f"最大亏损止损(价格): 价格变动 {price_loss:.2%} >= {max_loss_pct:.2%}",
++                details={"mode": "price", "max_loss_pct": max_loss_pct, "price_loss": price_loss},
+             )
+         return None
+
+-    price_loss = abs(position.unrealized_pnl_pct)
+-    if price_loss >= max_loss_pct:
++    # 两者均未配置：先按保证金兜底 0.5 检查；未触发则 fall-through 到价格兜底 0.20
++    if eff_loss >= 0.5:
++        return ExitResult(
++            action=ExitAction.CLOSE,
++            priority=ExitPriority.P0_L0_HARD,
++            reason=f"最大亏损止损(保证金兜底): 保证金亏损 {eff_loss:.2%} >= 50.00%",
++            details={
++                "mode": "margin_default",
++                "max_loss_margin_pct": 0.5,
++                "eff_loss": eff_loss,
++            },
++        )
++
++    if price_loss >= 0.20:
+         return ExitResult(
+             action=ExitAction.CLOSE,
+             priority=ExitPriority.P0_L0_HARD,
+-            reason=f"最大亏损止损(价格): 价格变动 {price_loss:.2%} >= {max_loss_pct:.2%}",
+-            details={"mode": "price", "max_loss_pct": max_loss_pct, "price_loss": price_loss},
++            reason=f"最大亏损止损(价格兜底): 价格变动 {price_loss:.2%} >= 20.00%",
++            details={"mode": "price", "max_loss_pct": 0.20, "price_loss": price_loss},
+         )
+
+     return None
+diff --git a/13-通用风控模块/tests/test_exit_rules_semantics.py b/13-通用风控模块/tests/test_exit_rules_semantics.py
+index 0e5467d14e..6d7ac2e435 100644
+--- a/13-通用风控模块/tests/test_exit_rules_semantics.py
++++ b/13-通用风控模块/tests/test_exit_rules_semantics.py
+@@ -115,6 +115,46 @@ class TestMaxLossStop(unittest.TestCase):
+         pos.unrealized_pnl_pct = -0.20
+         self.assertIsNotNone(max_loss_stop(pos, None, None, {"max_loss_pct": 0.2}))
+
++    def test_margin_mode_profitable_or_flat_position_never_triggers(self):
++        for pnl_pct in (0.0, 0.06, 0.20):
++            with self.subTest(pnl_pct=pnl_pct):
++                pos = _pos(leverage=3.0, unrealized_pnl_pct=pnl_pct)
++                self.assertIsNone(max_loss_stop(pos, None, None, {"max_loss_margin_pct": 0.5}))
++
++    def test_legacy_price_mode_profitable_position_never_triggers(self):
++        pos = _pos(leverage=10.0, unrealized_pnl_pct=0.30)
++        self.assertIsNone(max_loss_stop(pos, None, None, {"max_loss_pct": 0.2}))
++
++    def test_unconfigured_falls_through_to_price_floor(self):
++        """P0 #4 回归：未配置 max_loss_margin_pct / max_loss_pct 时
++        不得让价格口径变成死代码。
++
++        场景：1x 杠杆，价格暴跌 30%/40%（<50% 保证金兜底），
++        期望：价格口径默认 20% 兜底触发 CLOSE。
++        """
++        # 1x 杠杆价格跌 30% = 保证金亏 30% < 50% 兜底阈值
++        # 当前实现 return None（死代码），修复后应触发价格口径兜底 20%
++        for pnl_pct in (-0.30, -0.40):
++            with self.subTest(pnl_pct=pnl_pct):
++                pos = _pos(leverage=1.0, unrealized_pnl_pct=pnl_pct)
++                res = max_loss_stop(pos, None, None, {})
++                self.assertIsNotNone(res, f"未配置阈值时，价格跌 {abs(pnl_pct):.0%} 必须触发 CLOSE")
++                self.assertEqual(res.action, ExitAction.CLOSE)
++                self.assertEqual(res.priority, ExitPriority.P0_L0_HARD)
++                self.assertEqual(res.details.get("mode"), "price")
++
++        # 价格跌 15% < 20% 价格兜底阈值 → 不触发
++        pos = _pos(leverage=1.0, unrealized_pnl_pct=-0.15)
++        self.assertIsNone(max_loss_stop(pos, None, None, {}))
++
++    def test_unconfigured_margin_default_still_works(self):
++        """保证金兜底仍生效：1x 价格跌 60% = 保证金亏 60% >= 50% 兜底"""
++        pos = _pos(leverage=1.0, unrealized_pnl_pct=-0.60)
++        res = max_loss_stop(pos, None, None, {})
++        self.assertIsNotNone(res)
++        self.assertEqual(res.action, ExitAction.CLOSE)
++        self.assertEqual(res.details.get("mode"), "margin_default")
++
+
+ class TestTakeProfitRR(unittest.TestCase):
+     """P2 止盈 RR：风险距离须与止损口径一致"""
+
+diff --git a/22-执行引擎中心/tests/test_exit_authority.py b/22-执行引擎中心/tests/test_exit_authority.py
+index 54bf3672d2..e6c2fb06e9 100644
+--- a/22-执行引擎中心/tests/test_exit_authority.py
++++ b/22-执行引擎中心/tests/test_exit_authority.py
+@@ -357,3 +357,48 @@ def test_real_13_exit_engine_loads():
+     )
+     result = engine.check_exit(position, exit_regime="trend")
+     assert ea._action_value(result) in ("hold", "close", "reduce", "raise_tp")
++
++
++def test_real_13_profit_does_not_emit_max_loss_close(tmp_path):
++    positions = _positions()
++    positions[0].update(mark_px=120.0, upl_ratio=0.20, lever="3")
++    authority, gateway, _engine, _okx = _authority(
++        tmp_path, positions=positions, engine=ea.build_exit_engine()
++    )
++
++    summary = authority.run_once()
++
++    assert summary["closed"] == 0
++    assert all(intent["action"] != "close" for intent in gateway.submitted)
++    decisions = [r for r in _audit_records(tmp_path) if r.get("event") == "decision"]
++    assert decisions[0]["action"] != "close"
++    assert "最大亏损" not in decisions[0]["reason"]
++
++
++def test_real_13_p3_trailing_close_reaches_gateway(tmp_path):
++    positions = _positions()
++    positions[0].update(mark_px=98.0, upl_ratio=-0.02, lever="1")
++    state = {
++        "positions": {
++            "BTC-USDT-SWAP|long": {
++                "entry_price": 100.0,
++                "mfe_pnl_pct": 0.10,
++                "trailing_armed": True,
++                "trailing_stop_price": 99.0,
++                "px_window": [100.0, 105.0, 110.0],
++            }
++        }
++    }
++    (tmp_path / "state.json").write_text(json.dumps(state), encoding="utf-8")
++    authority, gateway, _engine, _okx = _authority(
++        tmp_path, positions=positions, engine=ea.build_exit_engine()
++    )
++
++    summary = authority.run_once()
++
++    assert summary["closed"] == 1
++    assert len(gateway.submitted) == 1
++    assert gateway.submitted[0]["action"] == "close"
++    assert gateway.submitted[0]["payload"]["reduce_only"] is True
++    decisions = [r for r in _audit_records(tmp_path) if r.get("event") == "decision"]
++    assert decisions[0]["priority"] == "p3"

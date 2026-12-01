@@ -357,3 +357,48 @@ def test_real_13_exit_engine_loads():
     )
     result = engine.check_exit(position, exit_regime="trend")
     assert ea._action_value(result) in ("hold", "close", "reduce", "raise_tp")
+
+
+def test_real_13_profit_does_not_emit_max_loss_close(tmp_path):
+    positions = _positions()
+    positions[0].update(mark_px=120.0, upl_ratio=0.20, lever="3")
+    authority, gateway, _engine, _okx = _authority(
+        tmp_path, positions=positions, engine=ea.build_exit_engine()
+    )
+
+    summary = authority.run_once()
+
+    assert summary["closed"] == 0
+    assert all(intent["action"] != "close" for intent in gateway.submitted)
+    decisions = [r for r in _audit_records(tmp_path) if r.get("event") == "decision"]
+    assert decisions[0]["action"] != "close"
+    assert "最大亏损" not in decisions[0]["reason"]
+
+
+def test_real_13_p3_trailing_close_reaches_gateway(tmp_path):
+    positions = _positions()
+    positions[0].update(mark_px=98.0, upl_ratio=-0.02, lever="1")
+    state = {
+        "positions": {
+            "BTC-USDT-SWAP|long": {
+                "entry_price": 100.0,
+                "mfe_pnl_pct": 0.10,
+                "trailing_armed": True,
+                "trailing_stop_price": 99.0,
+                "px_window": [100.0, 105.0, 110.0],
+            }
+        }
+    }
+    (tmp_path / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    authority, gateway, _engine, _okx = _authority(
+        tmp_path, positions=positions, engine=ea.build_exit_engine()
+    )
+
+    summary = authority.run_once()
+
+    assert summary["closed"] == 1
+    assert len(gateway.submitted) == 1
+    assert gateway.submitted[0]["action"] == "close"
+    assert gateway.submitted[0]["payload"]["reduce_only"] is True
+    decisions = [r for r in _audit_records(tmp_path) if r.get("event") == "decision"]
+    assert decisions[0]["priority"] == "p3"

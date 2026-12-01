@@ -1,6 +1,6 @@
 # 通用风控引擎 — 技术设计文档
 
-> **版本**: v1.0 | **更新日期**: 2026-07-31
+> **版本**: v1.5.0 | **更新日期**: 2026-12-01 | **代码基线**: `78e03b6473`
 > **定位**: 13-通用风控模块 技术设计文档，定义三层风控体系、规则注册机制与数据流
 > **关联**: [ENGINEERING_INDEX.md](./ENGINEERING_INDEX.md) · [API_SPEC.md](./API_SPEC.md) · [CHANGELOG.md](./CHANGELOG.md)
 
@@ -15,7 +15,7 @@
 - **统一标准**：为所有交易模块提供一致的风控接口和规则
 - **可插拔扩展**：基于注册表的规则机制，支持动态增删风控规则
 - **分层架构**：事前-事中-事后三层风控，层层递进
-- **Fail-Closed**：缺失数据或异常时默认拒绝，安全第一
+- **分链降级**：事前门禁 Fail-Closed；离场评估逐规则 Fail-Open，22 实盘消费者异常时不下单并由既有 OCO 兜底；P0/P3 聚合与盈利方向回归见 §3.3「修复状态与剩余限制」
 - **SDK 集成**：Python 包形式，低侵入，渐进式迁移
 - **理由码体系**：完整的审计追踪，每个决策都有明确原因
 
@@ -23,7 +23,7 @@
 
 1. **单一职责**：每层、每个规则只做一件事
 2. **优先级驱动**：按优先级顺序执行，高优先级优先触发
-3. **短路执行**：遇到硬阻断立即返回，不执行后续规则
+3. **分链执行**：事前门禁遇到硬阻断短路；离场引擎当前逐规则执行并选择最高优先级结果，不采用首条短路
 4. **配置驱动**：所有阈值通过配置调整，无需修改代码
 5. **与知识库对齐**：理由码、门禁优先级与 `2-KNOWLEDGE/1-TRADING/风控体系.md` 完全一致
 
@@ -83,10 +83,10 @@
 | 模式 | 调用方 | 行为 |
 |---|---|---|
 | **阻断式（fail-closed）** | 神经网络系统（13→16→22→11 链路） | `passed=False` → 订单被 22 Gateway 拒绝，不下单 |
-| **只读影子（shadow_only）** | 23-四层闭环自进化系统 | `PreTradeGate.check()` 照常运行，判定结果仅写入审计日志，**不阻断**订单；23 域订单仍由 11 的 raw 通道直接成交 |
+| **只读影子（shadow_only）** | 需要观察但暂不消费的调用方 | 风控判定仅写审计，不由 13 域 SDK 直接下单 |
 
 > 两种模式共用同一套 `PreTradeGate` 规则与优先级，保证风控口径一致；
-> 区别仅在于调用方如何消费判定结果。23 域的影子审计可用于后续对照分析。
+> 区别仅在于调用方如何消费判定结果。是否阻断、是否执行以及订单路由均属于调用方/22 执行层职责。
 
 #### L2 - 仓位管理层 (PositionSizer)
 
@@ -142,40 +142,69 @@
 
 | 规则 | 语义要点 |
 |---|---|
-| `max_loss_stop` | 双口径：`max_loss_margin_pct`（保证金亏损比例，默认 0.5，**与杠杆无关地保护保证金**）优先；兼容旧 `max_loss_pct`（价格变动比例，杠杆独立）。**不再乘杠杆**，修复高杠杆仓永不触发的缺陷 |
-| `take_profit_barrier` | RR 模式的**风险距离与止损口径一致**：`stop_method="atr"`（默认，与 `stop_loss_barrier` 一致）时用 `entry×atr_pct×atr_stop_multiplier`，否则用 `stop_loss_pct`，再乘 `rr_ratio`。修复「ATR 止损但 RR 用固定百分比 → 真实盈亏比失真」 |
-| `trailing_stop` | **自维护**跟踪状态：内部更新 `position.mfe_pnl_pct` / `trailing_armed` / `trailing_stop_price`（旧实现只读不写 → 永不激活）。跟踪距离支持 `trailing_method="pct"`（峰值回撤）、`"atr"`（`entry×atr_pct×trailing_atr_multiplier`）或 `"chandelier"`（N 期滚动极值 ∓ k×ATR，趋势期让利润奔跑），止损价只朝有利方向收紧且激活后不越过保本价 |
+| `max_loss_stop` | 双口径：`max_loss_margin_pct`（保证金亏损比例，默认 0.5）优先；兼容旧 `max_loss_pct`（价格变动比例）。两种口径均使用 `max(0, -pnl)`，**盈利/持平仓位不会触发最大亏损 CLOSE**；真实亏损达到阈值仍触发 |
+| `take_profit_barrier` | RR 模式的风险距离与止损口径一致：`stop_method="atr"` 时用 `entry×atr_pct×atr_stop_multiplier`，否则用 `stop_loss_pct`，再乘 `rr_ratio`；22 已按 `reduce_frac` 执行 REDUCE 并使用信号状态位去重 |
+| `trailing_stop` | 规则级自维护 `position.mfe_pnl_pct` / `trailing_armed` / `trailing_stop_price`，支持 `pct` / `atr` / `chandelier`；聚合器已将 HOLD 视为最低优先，P3-only CLOSE 可返回并由 22 执行 |
 
 **regime 分支契约：** 配置可声明 `exit_regimes: {trend: {...}, chop: {...}}` 子树（与基础配置同构、按规则名深合并）。`check_exit(..., exit_regime=...)` 仅切换参数集，**不改变规则优先级与命中口径**——P0 损失类离场（`max_loss_stop`/`liquidation_buffer`）在任何 regime 下都必须正常触发；trend 只放宽时间类（`max_hold_time`/`time_barrier`）与切换 trailing 口径。54 域 L1（T13 Hurst + D-E15 ADX）→ 离散 `trend`/`chop`/`default` 的映射由 `core/regime_adapter` 完成，热路径走缓存、fail-open 降级 `default`。
 
-**离场 SSoT：** 13 域是全仓离场决策的唯一真相源。16 域 `technical_exit_adapter` / `a9_exit_decision` / `trailing_stop` 已弃用并迁移至 13 域；文件与 `run_trailing_stop_runner.sh` 路径保留不变（云端 systemd 共用）。
+### 当前接入与执行边界（2026-12-01 代码复核）
 
-**执行机制：**
-- 按优先级（P0→P3）顺序检查
-- 返回最高优先级的离场动作
-- P0 触发后立即返回（一票否决）
+**SSoT 口径：** 13 域 `ExitEngine` 是下列已接入链路的离场算法实现（22 经 `RiskEngine.check_exit` 进入，14 直接实例化 `ExitEngine`）；22 域仍是真实订单执行出口。**算法复用不等于全仓已完成物理收口**，23 域自有 `EvolutionExitEngine` 也未因本次 14/22 接入而自动消失。
 
-**回测验证与参数标定（2026-12-01）：**
-- 样本：从 22 域账本 709 条成交按 FIFO 重建 **85 笔**完整回合（50 域 76 / 23 域 9），按时间 70/30 切分样本内(57)/样本外(25)；OKX 历史 K 线（按持仓时长选 5m/15m/1H）bar-by-bar 驱动真实 `ExitEngine`
-- 参数网格 162 组（stop 2/3/4% × tp 4/6/8% × arm 2/3/5% × trail 1.5/2.5/4% × margin 0.3/0.5）
-- 结果：
-  - 样本内：实际 OCO avg **+0.77%**（sum +43.76%，worst -4.09%）；13 域默认 avg -0.38%；网格最优 avg **-0.27%**（stop4%/tp6%/arm2%/trail2.5%）
-  - 样本外：实际 OCO avg **-0.45%**（sum -11.37%，worst **-9.14%**）；13 域最优 avg **+0.18%**（sum +4.55%，worst **-4.67%**）
-  - 分域 50（n=48）最优：stop4% / tp6% / arm5% / trail4% / margin0.5 → avg -0.16%
-- **结论**：13 域离场在趋势期（样本内）会因分批止盈/移动止盈**截断赢家**，跑输 OCO；在震荡/回撤期（样本外）显著**降低尾部亏损**。当前**不具备替代 OCO 的条件**；23 域样本仅 9 笔，不足以独立标定。需前向影子数据继续验证。
+| 消费者 | 当前代码行为 | 执行边界 |
+|---|---|---|
+| `scripts/exit_shadow_runner.py` | 只读 22 账本，逐仓调用 `ExitEngine` | 只写影子状态与审计；绝不下单、不写账本 |
+| `22-执行引擎中心/exit_authority.py` | 读取 OKX 真实持仓，调用 13 `RiskEngine.check_exit(exit_regime=...)` | CLOSE 全平；REDUCE 按 `reduce_frac` 部分平仓；均为 reduce-only。REDUCE 按规则信号状态位去重；HOLD/RAISE_TP 不下单 |
+| 14 域 V15 `check_take_profit` | 先调用 13 评估并回写 `shadow_*` | 默认影子；显式开启 `V15_EXIT_LIVE_ENABLED` 且无 kill 文件时，仅 CLOSE 调 V15 既有全平；其他动作继续原 V15 逻辑 |
+| 23 域现有离场循环 | 仍有独立 `EvolutionExitEngine` | 不属于“全仓唯一算法已经实现”的证据 |
 
-**影子模式（`scripts/exit_shadow_runner.py`，2026-12-01 起）：**
-- 定位：只观察、绝不下单、只读账本（`sqlite mode=ro`），把"若不干预会怎样"写入 `runtime/shadow/shadow_decisions.jsonl`
-- 数据源：22 域 `positions(status=open)` + OKX 公共行情标记价（失败回退账本最新成交价）
-- 状态：跨轮持久化 `mfe_pnl_pct` / `trailing_armed` / `trailing_stop_price`（`runtime/shadow/state.json`）
-- 已知约束：50/23 域为波段持仓（实盘常见 12~17 天），`max_hold_time` 默认放宽到 30 天仅供观察，正式接入前必须按域标定
-- 实盘冒烟（2026-12-01，9 个 50 域持仓）：7 hold / 2 reduce（MSTR +8.32%、UNI 多 +6.72% 触发止盈减仓），符合预期
+**22 域部署形态：**
+- 代码默认 `EXIT_AUTHORITY_ENABLED=0`；但 `deploy/systemd/dreambuddy-exit-authority.service` 显式配置 `EXIT_AUTHORITY_ENABLED=1` 和 `--loop --live --interval 60`。
+- 因此当前状态不能再描述为“13 只有影子、无生产消费者”。SPEC Task 10 记录了云端上线；本次仅核对代码和部署清单，**未重新查询云端 active/healthy 状态**。
+- 回退手段：`EXIT_AUTHORITY_KILL=1` 或 `22-执行引擎中心/runtime/EXIT_AUTHORITY_KILL` 文件；每 tick 检查，命中后整轮不读持仓、不下单。
+- 其他边界：进程内 300 秒平仓幂等窗口、单轮最多 20 笔、跨 tick 持久化 `mfe/trailing/px_window`、平仓失败经 15 域告警。
+- 持仓、引擎或下单异常采用 FAIL-OPEN：留痕并跳过，不动仓，由既有 OCO 继续兜底。该口径仅适用于“13 主动离场不可用”，不代表 OCO 一定存在或一定可成交。
 
-**参数优化与门禁回测（2026-12-01）：**
-- `scripts/optimize_exit_params.py`：按 regime 搜索离场参数（trend 含 chandelier/止损/跟踪、chop 含跟踪），确定性采样 + checkpoint 续跑 + `--detach`；输出建议 JSON（`applied:false`），**不写 param_center 生效配置**。
-- `scripts/exit_gate_backtest.py`：walk-forward 分折，13 域 vs OCO 基线；**逐笔开仓前 200 根尾窗因果判定 regime**（仅 trend 交易计入趋势门禁），**不跨笔复利**回撤；输出 AC-7 门禁 JSON。
-- 当前结论（BTC/ETH/SOL）：`trend_avg_pnl_nonneg` 与 `not_worse_than_oco` 通过；`drawdown_ok`（DD 56.5%/38.9%/64.4%）与折稳定性（2/1/2）未达标。**用户决策**：以 OCO 止盈止损兜底接受，继续推进灰度；上线前必须具备一键回退（Task 10）。
-- **接入边界**：14 域 v15 已接 `_shadow_check_exit`（独立 ExitEngine，只记录 `shadow_*`，不驱动平仓），作为停止 16 域前的观察兜底。
+**当前聚合机制：**
+- 注册表按 priority 升序遍历规则，单条规则异常被捕获并跳过；P0 命中后立即短路返回。
+- HOLD 被视为最低优先，任何非 HOLD 结果都可替换初始 HOLD；后续结果仍须具有严格更高优先级才替换已选结果，同优先级保持先触发规则。
+- P3-only trailing CLOSE 已有 13 规则/聚合回归及 22 假 Gateway 集成回归。
+
+### 回测与参数标定：证据等级
+
+以下数字保留为**历史运行记录**，不是当前算法有效性的验收证据。历史运行时的盈利方向与 P3 聚合缺陷现已修复，但模拟器仍不执行 REDUCE；因此历史结果不能用于证明 Chandelier、分批止盈或实盘安全性，必须用修复后的引擎和补齐动作语义的模拟器重跑。
+
+- 历史样本：从 22 域账本 709 条成交按 FIFO 重建 85 笔完整回合（50 域 76 / 23 域 9），按时间 70/30 切分；OKX 历史 K 线 bar-by-bar 驱动 `ExitEngine`。
+- 历史记录：样本内实际 OCO avg +0.77%，13 域网格最优 avg −0.27%；样本外 OCO avg −0.45%，13 域最优 avg +0.18%。这些数字只反映当时输入、配置和简化模拟器，不应外推到当前 live 链路。
+- 历史 50 域子样本最优参数为 stop4% / tp6% / arm5% / trail4% / margin0.5；23 域仅 9 笔，不允许独立标定或跨品种统一套用。
+- 历史 walk-forward 记录中，`trend_avg_pnl_nonneg` 与 `not_worse_than_oco` 通过，但 DD 与折稳定性未达标；该结果同样需要修正模拟器后重跑。
+
+**工具能力仍然存在：**
+- `scripts/optimize_exit_params.py`：固定 seed 的确定性 trial 采样、checkpoint 原子续跑、`--detach`、`applied:false`，不会自动写 param_center；趋势搜索空间含 `stop_loss_pct/chandelier_N/k/trailing_arm_pct`。
+- `scripts/exit_gate_backtest.py`：4 折 walk-forward、逐笔 regime、同一 MA 入场过滤、非复利口径及 OCO 对照。
+- 上述工程能力通过测试，不等于收益指标可信；必须先修复下节缺陷并重跑。
+
+### 修复状态与剩余限制（2026-12-01 TDD 复核）
+
+| 状态 | 项目 | 当前事实与证据 |
+|---|---|---|
+| **已修复（工作区）** | `max_loss_stop` 曾用 `abs()` 导致盈利误触发 | 两种口径均改为 `max(0, -pnl)`；未配置阈值时先按保证金 50% 兜底，再落入价格 20% 兜底，避免深亏无 P0 安全网。22 假网关复测：价格盈利 20%、3x 时 `closed=0`，仅产生正常止盈 REDUCE |
+| **已修复（`868b06e38b`）** | P3-only 曾被初始 HOLD(P3) 吞掉 | HOLD 已视为最低优先，任何非 HOLD 可替换；`test_exit_priority_p3.py` 与新增 22 集成测试均验证 trailing CLOSE 到达假 Gateway |
+| **仍待修（验证）** | `optimize_exit_params.simulate_trades()` 只在结果为 CLOSE 时退出交易 | REDUCE 仍不改变模拟仓位或收益；历史 Chandelier/分批止盈结果必须在补齐模拟动作语义后重跑 |
+| **仍待修（验证）** | OCO 基线以收盘价判断阈值并按该收盘价离场 | 不是交易所触发价、high/low 路径、跳空或部分成交模型，不能称为真实 OCO 成交复刻 |
+| **当前功能边界** | 22 支持 CLOSE + REDUCE；14 的 13 结果钩子仅执行 CLOSE | 22 的 REDUCE 以 `rule_name` 信号状态位防止连续重复执行，信号消失后可再次触发；14 对非 CLOSE 继续原 V15 逻辑 |
+| **数据边界** | 13/22 跨 tick 状态的 `atr_pct` 缺省为 2%，自维护 `_px_window` 是 tick 价格窗口 | 这是当前自定义 Chandelier 口径，不应写成已从真实 N 根 K 线 high/low 与动态 ATR 完整计算 |
+| **待办** | 实盘衰减监控与自动降级仍为 SPEC Task 11 pending | 当前 kill switch 是人工/外部触发，不等于 IC/Sharpe/胜率衰减自动降级已经实现 |
+
+### 影子工具与本次验证证据
+
+- 影子 runner：只读 22 域 `positions(status=open)`，标记价来自 OKX 公共行情、失败回退账本最新成交价；状态与审计分别落 `runtime/shadow/state.json` 和 `shadow_decisions.jsonl`。
+- TDD RED：新增 13 单测 2 个失败、22 集成 1 个失败，均精确复现盈利误 CLOSE；最小修复后全部转绿。P3 使用当前 HEAD 已有修复测试，并补充 22 消费链集成验证。
+- 全量回归：13 域 **151/151**、22 域 `test_exit_authority.py` **17/17**、14 域 `test_v15_exit_shadow.py` **12/12**，所有命令 exit=0。
+- 原症状复测：盈利场景审计为 `take_profit_barrier / REDUCE / closed=0`；P3 场景审计为 `trailing_stop / CLOSE(p3) / closed=1`。证据包见 [acceptance_report.md](../../acceptance_bundles/20261201_fix_13_exit_direction_p3/acceptance_report.md)。
+- 13 域全量测试使用 `python3 -m pytest -q --import-mode=importlib tests`；裸 `pytest -q` 在 13 根目录会因根包相对导入在 collection 阶段报错，不能把收集错误误报为业务测试失败。
+- 本次 live 影响复现使用伪持仓、假 Gateway 和 `/tmp` 状态/审计文件，未连接交易所、未提交真实订单。云端是否包含工作区修复须在部署后另行验收。
 
 
 
@@ -804,7 +833,9 @@ engine = RiskEngine({
 - ~~L1 价值-风险评估~~ ✅ v1.1 已实现
 - ~~机器学习风控~~ ✅ v1.1 已实现
 - ~~实时告警~~ ✅ v1.1 已实现
+- **P0 离场语义修复（本地完成）**：盈利方向与 P3-only 聚合均已修复，并通过真实引擎 + 22 消费者回归；云端部署验收待代码同步后执行
+- **回测动作闭环**：模拟 REDUCE、剩余仓位、一次性 TP 状态、触发价与费用/滑点后，重跑历史门禁
+- **实盘衰减监控**：落实 IC/Sharpe/胜率 EWMA 触发自动降级与告警（SPEC Task 11）
 - **多账户风控**：支持多账户、多交易所的统一风控
 - **风控仪表盘**：可视化风控状态、规则触发统计
-- **回测集成**：在回测引擎中统一使用风控引擎
 - **ML 模型训练**：端到端的 p_tail/p_move 模型训练流水线

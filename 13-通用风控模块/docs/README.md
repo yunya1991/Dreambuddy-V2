@@ -1,16 +1,16 @@
 # 文档索引
 
-> **更新日期**：2026-10-01（补建 README，对齐 DOC_STANDARD L3 五文档标准）
+> **版本**: v1.5.0 | **更新日期**: 2026-12-01 | **代码基线**: `78e03b6473`
 
 ## 标准五件套（SSoT，对齐 DOC_STANDARD L3）
 
-| 文档 | 版本 | 说明 |
+| 文档 | 代码版本 | 说明 |
 |------|------|------|
 | [README.md](./README.md) | - | 文档索引（本文件） |
-| [ENGINEERING_INDEX.md](./ENGINEERING_INDEX.md) | v1.0 | 模块工程索引（238 行） |
-| [TECHNICAL_DESIGN.md](./TECHNICAL_DESIGN.md) | v1.0 | 模块技术设计（754 行） |
-| [API_SPEC.md](./API_SPEC.md) | v1.1.0 | 模块接口规格（1452 行） |
-| [CHANGELOG.md](./CHANGELOG.md) | v1.1.0 | 模块变更记录（241 行） |
+| [ENGINEERING_INDEX.md](./ENGINEERING_INDEX.md) | v1.5.0 | 模块工程索引与当前接入关系 |
+| [TECHNICAL_DESIGN.md](./TECHNICAL_DESIGN.md) | v1.5.0 | 模块技术设计、实盘边界与已知缺陷 |
+| [API_SPEC.md](./API_SPEC.md) | v1.5.0 | 模块接口规格与当前实现语义 |
+| [CHANGELOG.md](./CHANGELOG.md) | v1.5.0 | 模块变更与文档复核记录 |
 
 ## 模块定位
 

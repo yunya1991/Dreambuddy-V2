@@ -1,7 +1,7 @@
 # 接口规格文档 — 通用风控引擎
 
 > **定位：** 全部公开类与函数的签名、参数、返回值、调用示例
-> **版本：** v1.1.0 | **更新：** 2026-07-25
+> **版本**: v1.5.0 | **更新日期**: 2026-12-01 | **代码基线**: `78e03b6473`
 
 ---
 
@@ -257,7 +257,7 @@ def check_exit(
 ) -> ExitResult
 ```
 
-离场决策检查 — 对持仓进行离场决策，返回最高优先级的离场动作。
+离场决策检查 — 对持仓进行离场决策。目标契约是返回最高优先级动作；当前实现的已知偏差见下文及 TECHNICAL_DESIGN「当前代码缺陷与限制」。
 
 **参数：**
 
@@ -267,15 +267,16 @@ def check_exit(
 | market | MarketSnapshot | None | 市场快照 |
 | context | RiskContext | None | 风控上下文 |
 | extra | Dict[str, Any] | None | 额外参数（如 chandelier 的 `highs`/`lows` 滚动极值） |
-| exit_regime | str | None | 离场 regime（`"trend"`/`"chop"`/`None`）。传入时按 regime 深合并 `exit_regimes.<regime>` 覆盖层加载参数；None/未知 → 基础默认 |
+| exit_regime | str | None | 离场 regime（`"trend"`/`"chop"`/`None`）。传入时深合并本地 `exit_regimes.<regime>` 覆盖层；None/未知 → 基础默认 |
 
 **返回值：** `ExitResult`（见 [3.2.9](#329-exitresult)）
 
-**执行机制：**
-- 按优先级 P0 → P3 顺序检查
-- 返回最高优先级的离场动作
-- `exit_regime` 仅覆盖参数集，不改变规则优先级与命中口径（P0 损失类离场不受 regime 豁免影响）
-- P0 触发后立即返回（一票否决）
+**当前执行语义：**
+- 按注册表 priority 升序遍历规则，不以 P0 命中立即短路；单条规则异常被捕获并跳过。
+- 优先级为 P0 → P1 → P2 → P3；HOLD 被视为最低优先，任何非 HOLD 可替换初始 HOLD，后续结果仍须严格更高优先级才替换已选结果。P3-only CLOSE 已有聚合与 22 集成回归。
+- `max_loss_stop` 两种口径均使用 `max(0, -pnl)`：盈利/持平不触发，真实亏损达到阈值仍触发 CLOSE；两者均未配置时依次应用保证金 50% 与价格 20% 兜底。
+- `exit_regime` 仅覆盖参数集，不改变规则注册与目标优先级。
+- `resolve_regime_config()` 提供可注入 `param_provider` 的辅助函数，但 `check_exit()` 自身只合并本地配置，**不会自动读取 param_center**；需要外部 provider 时须由调用方显式解析后传入配置。
 
 ---
 
@@ -1304,9 +1305,16 @@ def position_rule(
 | `trailing_stop` | 35 | P3 | 跟踪止损 | `trailing_arm_pct=0.03`, `trailing_pct=0.02`, `trailing_method="pct"\|"atr"\|"chandelier"`（chandelier: `chandelier_N=22`, `chandelier_k=3.0`）, `trailing_atr_multiplier=2.5` |
 
 > P1「价值-风险评估」不在上述 EXIT 执行链内（A9 硬约束，仅建议层），详见 TECHNICAL_DESIGN L3 节。
-> `trailing_stop` 自维护 `position.mfe_pnl_pct` / `trailing_armed` / `trailing_stop_price` 状态；`chandelier` 口径自维护 `position.metadata["_px_window"]` 滚动窗口，或消费 `extra["highs"]/["lows"]`。
+>
+> `trailing_stop` 在规则级自维护 `position.mfe_pnl_pct` / `trailing_armed` / `trailing_stop_price`；`chandelier` 自维护 `position.metadata["_px_window"]`，或消费 `extra["highs"]/["lows"]`。P3-only CLOSE 已可经聚合器返回，并通过 22 假 Gateway 集成测试。
+>
 > **regime 参数覆盖**：配置可含 `exit_regimes: {trend: {...}, chop: {...}}` 子树（与基础配置同构、按规则名深合并）；`check_exit(..., exit_regime="trend")` 加载对应覆盖层且不污染基础配置；`exit_regime` 缺省/未知 → 基础默认。详见 `core/exit_engine.merge_regime_config`。
-> **13 域为离场 SSoT**：全仓离场决策统一走 `RiskEngine.check_exit`；16 域 `technical_exit_adapter` / `a9_exit_decision` / `trailing_stop` 已标记弃用，迁移至 13 域（文件与 `run_trailing_stop_runner.sh` 路径保留不变）。
+>
+> **当前消费契约**：22 `exit_authority` 执行 CLOSE 全平与 REDUCE 按 `reduce_frac` 部分平仓，均为 reduce-only；REDUCE 以 `rule_name` 信号状态位去重，RAISE_TP 不执行。14 V15 实盘钩子仅执行 CLOSE，非 CLOSE 返回 False 后继续原 V15 逻辑。13 影子 runner 对任何动作都只审计。
+>
+> **SSoT 范围**：13 是上述接入链路的算法实现，22 是真实订单执行出口；23 自有 `EvolutionExitEngine` 仍存在，所以“全仓唯一离场算法”是收口目标，不是当前已完成事实。
+>
+> **部署开关**：22 代码默认关闭，但 `dreambuddy-exit-authority.service` 清单显式配置 `EXIT_AUTHORITY_ENABLED=1` 与 `--live --interval 60`；kill 由 `EXIT_AUTHORITY_KILL=1` 或 `runtime/EXIT_AUTHORITY_KILL` 文件触发。本次未重新核验云端运行态。
 
 **规则处理函数签名：**
 
@@ -1372,8 +1380,10 @@ def exit_rule(
 
 ### 4.6 异常处理
 
-- 规则处理函数抛异常时，`RuleRegistry.execute_chain` 会捕获并记录 `{"rule_name": ..., "error": str(e)}`，`stop_on_fail=True` 时停止后续规则。
-- 默认遵循 **Fail-Closed 原则**：缺失数据或异常时默认拒绝。
+- **事前门禁**：规则经 `RuleRegistry.execute_chain` 执行，硬失败按门禁契约阻断；核心数据缺失遵循 Fail-Closed。
+- **离场引擎**：`ExitEngine.check()` 自行遍历注册表并逐条 `try/except`，异常只跳过当前规则并继续，**不调用 `execute_chain`，也不向 `ExitResult` 附带规则错误明细**。
+- **22 实盘消费者**：持仓、映射、引擎或下单异常按 FAIL-OPEN 留痕并跳过，不提交新平仓；既有 OCO 作为独立兜底。
+- 因此不能用“全模块默认 Fail-Closed”概括离场链；当前安全语义是“事前 Fail-Closed + 主动离场 Fail-Open + OCO 独立兜底”。
 
 ---
 
@@ -1391,7 +1401,7 @@ def exit_rule(
 
 ```python
 import risk_engine
-print(risk_engine.__version__)   # "1.1.0"
+print(risk_engine.__version__)   # "1.5.0"
 ```
 
 ### 5.3 兼容性承诺
@@ -1400,6 +1410,7 @@ print(risk_engine.__version__)   # "1.1.0"
 - 默认规则名称、优先级在 MINOR 版本内保持稳定。
 - 配置项新增不影响旧配置（缺失时使用默认值）。
 - 自定义规则处理函数签名保持稳定。
+- 本次修复的盈利方向与 P3 聚合缺陷不作为需要保留的兼容性契约；修复后行为以新增回归测试为准。
 
 ### 5.4 集成方升级路径
 
@@ -1407,18 +1418,25 @@ print(risk_engine.__version__)   # "1.1.0"
 |------|------|------|
 | Phase 1 (v1.0) | ✅ 已完成 | 三层架构 + 17 条默认规则 |
 | Phase 2 (v1.1.0) | ✅ 已完成 | L1 评估 + ML 集成 + 飞书告警 |
-| Phase 3 | ⏳ 待办 | 马丁/三屏/经典/易经系统对接 |
-| Phase 4 | ⏳ 待办 | ML 训练流水线 / 多账户统一风控 / 风控回测 / 可视化仪表盘 |
+| Phase 3 | ✅ 部分接入 | 14 V15 与 22 持仓管理已接离场；22 部署清单启用 live CLOSE |
+| Phase 4 | ⏳ 待办 | 盈亏方向/P3 聚合已完成本地修复；继续补回测 REDUCE 动作语义、全仓物理收口、云端部署验收与衰减监控自动降级 |
 
 ### 5.5 测试命令
 
 ```bash
-# 核心测试（24 个用例）
-python -m pytest tests/test_risk_engine.py -v
+# 13 域：逐文件执行 unittest 风格测试
+for f in tests/test_*.py; do python3 "$f" || exit 1; done
 
-# 增强测试（27 个用例：L1 / ML / 告警）
-python -m pytest tests/test_l1_ml_alert.py -v
+# 补跑两个 pytest 风格文件；importlib 模式避免根包相对导入收集错误
+python3 -m pytest -q --import-mode=importlib \
+  tests/test_gate_factory.py tests/test_risk_capital_import.py
+
+# 当前实盘消费者回归
+python3 -m pytest -q ../22-执行引擎中心/tests/test_exit_authority.py
+python3 -m pytest -q ../14-V15经典马丁策略/tests/test_v15_exit_shadow.py
 ```
+
+> 2026-12-01 TDD 复核：13 域 151 项、22 上述 17 项、14 上述 12 项通过。新增盈利方向单测与两个 22 真实引擎假 Gateway 集成回归；五维证据见 `acceptance_bundles/20261201_fix_13_exit_direction_p3/`。云端部署后仍需另做运行态验收。
 
 ---
 
@@ -1464,4 +1482,4 @@ python -m pytest tests/test_l1_ml_alert.py -v
 
 ---
 
-_最后更新：2026-07-25 | 来源：13-通用风控模块（risk-engine v1.1.0）_
+_最后更新：2026-12-01 | 来源：13-通用风控模块（risk-engine v1.5.0，代码基线 78e03b6473）_

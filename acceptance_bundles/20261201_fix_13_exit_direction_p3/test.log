@@ -1,0 +1,51 @@
+# TDD RED / GREEN / REGRESSION 证据
+
+[RED — 实现修改前]
+命令: python3 tests/test_exit_rules_semantics.py
+结果: Ran 13 tests; FAILED (failures=2)
+- test_margin_mode_profitable_or_flat_position_never_triggers: 盈利 20%/3x 被误判为保证金亏损 60%
+- test_legacy_price_mode_profitable_position_never_triggers: 盈利 30% 被旧价格口径误判为亏损
+exit=1（预期 RED，失败原因与目标缺陷一致）
+
+命令: python3 -m pytest -q tests/test_exit_authority.py（22 域）
+结果: 17 项中仅 test_real_13_profit_does_not_emit_max_loss_close 失败；实际 closed=1，预期 0
+新增 test_real_13_p3_trailing_close_reaches_gateway 已通过（P3 实现已由 868b06e38b 修复）
+exit=1（预期 RED）
+
+[GREEN — 最小修复后]
+命令: python3 tests/test_exit_rules_semantics.py
+结果: Ran 13 tests; OK
+exit=0
+
+命令: python3 tests/test_exit_priority_p3.py
+结果: Ran 3 tests; OK（P3 CLOSE、无规则 HOLD、regime TTL）
+exit=0
+
+命令: python3 tests/test_risk_engine.py
+结果: Ran 24 tests; OK
+exit=0
+
+命令: python3 -m pytest -q tests/test_exit_authority.py（22 域）
+结果: 17/17 GREEN，含盈利误平仓与 P3 假网关集成回归
+exit=0
+
+[PARALLEL SAFETY HARDENING]
+同函数并行增加未配置阈值时的保证金 50% → 价格 20% 双兜底及 2 项测试；已纳入最终全量回归。
+最终 python3 -m ruff check + black --check（3 个 Python 文件）: exit=0
+
+[FULL REGRESSION]
+命令: python3 -m pytest -q --import-mode=importlib tests（13 域）
+结果: 151/151 GREEN
+exit=0
+
+命令: python3 -m pytest -q tests/test_exit_authority.py（22 域）
+结果: 17/17 GREEN
+exit=0
+
+命令: python3 -m pytest -q tests/test_v15_exit_shadow.py（14 域）
+结果: 12/12 GREEN
+exit=0
+
+[DIFF / BOUNDARY]
+git diff --check（修复与测试 3 文件）: exit=0
+边界覆盖: 盈亏=0、盈利、真实亏损阈值、保证金/旧价格双口径、未配置阈值时保证金与价格双兜底、P3 触发、无规则 HOLD、默认关闭、kill switch。

@@ -1,0 +1,18 @@
+# 2026-12-01 原症状复测（真实 13 引擎 + 22 ExitAuthority + 伪持仓/假 Gateway）
+# 未连接交易所，未提交真实订单；状态与审计写入 /tmp/exit13_acceptance_20261201。
+
+observed=profit_case {'ok': True, 'positions': 1, 'decisions': 1, 'closed': 0, 'reduced': 1, 'failed': 0, 'errors': 0, 'live': True} order_actions=['reduce']
+observed=p3_case {'ok': True, 'positions': 1, 'decisions': 1, 'closed': 1, 'reduced': 0, 'failed': 0, 'errors': 0, 'live': True} order_actions=['close']
+exit=0
+
+# 可 grep 的审计日志证据
+[profit_audit.jsonl]
+{"event":"decision","action":"reduce","priority":"p2","reason":"止盈屏障触发: 价格 120.0 >= 止盈价 106.00","mark_px":120.0,"pnl_pct":0.2,"live":true,"executed":true,"rule_name":"take_profit_barrier","sz":1.0,"reason_code":"OK"}
+{"event":"summary","ok":true,"positions":1,"decisions":1,"closed":0,"reduced":1,"failed":0,"errors":0,"live":true}
+
+[p3_audit.jsonl]
+{"event":"decision","action":"close","priority":"p3","reason":"跟踪止损触发: 价格 98.0 <= 跟踪止损价 107.25","mark_px":98.0,"pnl_pct":-0.02,"live":true,"executed":true,"sz":2.0,"reason_code":"OK"}
+{"event":"summary","ok":true,"positions":1,"decisions":1,"closed":1,"reduced":0,"failed":0,"errors":0,"live":true}
+
+observed=profit_no_max_loss_close PASS
+observed=p3_trailing_close_reached_gateway PASS
