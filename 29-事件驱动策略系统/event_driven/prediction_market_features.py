@@ -301,22 +301,33 @@ def compute_features(
         24: _window(series, as_of, W2_HOURS),
         168: _window(series, as_of, W3_HOURS),
     }
+    spacing_h = _median_spacing_hours(times)
+
+    def _min_pts(hours: int, label: str) -> int:
+        """粗粒度序列（如 Polymarket 历史仅提供 12h）按预期点数的一半放宽门槛。
+
+        1h 数据保持原门槛不变，避免改变已验证口径。
+        """
+        if spacing_h <= 1.0:
+            return MIN_POINTS[label]
+        return max(3, int(hours / spacing_h * 0.5))
+
     for label, hours in (("6h", 6), ("24h", 24), ("7d", 168)):
         count = len(windows[hours])
         sample_n[label] = count
-        if count < MIN_POINTS[label]:
+        if count < _min_pts(hours, label):
             degraded.add(f"insufficient_{label}")
 
     ma = {}
     for hours, name in ((6, "pm_ma_6h"), (24, "pm_ma_24h"), (168, "pm_ma_7d")):
         values = [p for _ts, p in windows[hours]]
-        if len(values) >= MIN_POINTS[f"{hours}h" if hours != 168 else "7d"]:
+        if len(values) >= _min_pts(hours, f"{hours}h" if hours != 168 else "7d"):
             ma[hours] = _mean(values)
             features[name] = ma[hours]
     if 6 in ma and 24 in ma:
         features["pm_ma_cross"] = ma[6] - ma[24]
 
-    slope_24 = _ols_slope(windows[24], as_of) if len(windows[24]) >= MIN_POINTS["24h"] else None
+    slope_24 = _ols_slope(windows[24], as_of) if len(windows[24]) >= _min_pts(24, "24h") else None
     if slope_24 is not None:
         features["pm_slope_24h"] = slope_24
         diffs = _diffs([p for _ts, p in windows[24]])
@@ -341,9 +352,15 @@ def compute_features(
 
     vol_24 = (
         _stdev(_diffs([p for _ts, p in windows[24]]))
-        if len(windows[24]) >= MIN_POINTS["24h"]
+        if len(windows[24]) >= _min_pts(24, "24h")
         else None
     )
+    if vol_24 is None and len(windows[168]) >= _min_pts(168, "7d"):
+        # 12h 粒度下 24h 窗口只有 1–2 点，改用 7d 窗口估计并按平方根时间折算到 24h
+        stdev_7d = _stdev(_diffs([p for _ts, p in windows[168]]))
+        if stdev_7d is not None:
+            vol_24 = stdev_7d * math.sqrt(24.0 / max(spacing_h, 1.0))
+            degraded.add("vol_24h_from_7d")
     if vol_24 is not None:
         features["pm_vol_24h"] = vol_24
 
@@ -358,7 +375,7 @@ def compute_features(
         features["pm_consensus_shift_24h"] = mom24
         features["pm_consensus_velocity"] = mom24 / 24.0
 
-    slope_7 = _ols_slope(windows[168], as_of) if len(windows[168]) >= MIN_POINTS["7d"] else None
+    slope_7 = _ols_slope(windows[168], as_of) if len(windows[168]) >= _min_pts(168, "7d") else None
     if slope_24 is not None and slope_7 is not None and slope_24 != 0.0 and slope_7 != 0.0:
         features["pm_trend_flip"] = 1.0 if (slope_24 > 0) != (slope_7 > 0) else 0.0
 
@@ -479,6 +496,14 @@ def _ols_slope(points: Sequence[tuple[datetime, float]], as_of: datetime) -> flo
     if var <= EPS:
         return None
     return sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys, strict=False)) / var
+
+
+def _median_spacing_hours(times: Sequence[datetime]) -> float:
+    """相邻点间隔的中位数（小时）；单点/空序列按 1h 处理。"""
+    if len(times) < 2:
+        return 1.0
+    gaps = sorted((b - a).total_seconds() / 3600.0 for a, b in zip(times, times[1:], strict=False))
+    return gaps[len(gaps) // 2] or 1.0
 
 
 def _diffs(values: Sequence[float]) -> list[float]:

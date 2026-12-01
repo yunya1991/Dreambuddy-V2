@@ -53,6 +53,29 @@ def test_insufficient_windows_are_degraded_not_zero_filled():
     assert "pm_vol_24h" not in result.features
 
 
+def _spaced(hours_step: int, count: int, *, step: float = 0.002):
+    return [
+        PMSeriesPoint(AS_OF - timedelta(hours=hours_step * (count - 1 - index)), 0.3 + step * index)
+        for index in range(count)
+    ]
+
+
+def test_12h_spacing_relaxes_long_window_thresholds():
+    """Polymarket 历史仅 12h 粒度时，7d 窗口只有 14 点，必须放宽门槛才出特征。"""
+    result = compute_features(_spaced(12, 30), as_of=AS_OF)
+    assert result.features["pm_available_n"] == 30.0
+    assert "pm_ma_7d" in result.features
+    assert "pm_slope_24h" in result.features
+
+
+def test_vol_falls_back_to_7d_on_sparse_series():
+    """24h 窗口点不足时，用 7d 波动按平方根时间折算到 24h，并标 degraded。"""
+    result = compute_features(_spaced(48, 8), as_of=AS_OF)
+    assert "insufficient_24h" in result.degraded
+    assert "pm_vol_24h" in result.features
+    assert "vol_24h_from_7d" in result.degraded
+
+
 def test_trend_features_on_linear_ramp():
     result = compute_features(_ramp(168), as_of=AS_OF)
     features = result.features

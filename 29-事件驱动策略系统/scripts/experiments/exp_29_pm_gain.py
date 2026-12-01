@@ -235,30 +235,71 @@ def _redundancy(rows: list[dict], keys: Iterable[str]) -> dict[str, dict]:
     return out
 
 
+def _ranks(values: list[float]) -> list[float]:
+    order = sorted(range(len(values)), key=lambda i: values[i])
+    ranks = [0.0] * len(values)
+    i = 0
+    while i < len(order):
+        j = i
+        while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
+            j += 1
+        average = (i + j) / 2.0 + 1.0
+        for k in range(i, j + 1):
+            ranks[order[k]] = average
+        i = j + 1
+    return ranks
+
+
 def _implied_vs_realized(rows: list[dict]) -> dict:
-    implied: list[float] = []
-    realized: list[float] = []
+    """复核「隐含 vs 实现」口径。
+
+    ``pm_implied_move = κ·vol·√(τ/24)`` 是**概率单位**（概率变化的标准差），
+    而 ``forward_return_24h`` 是**收益单位**；直接相减/比大小是量纲错误，
+    这也是「实现>隐含 67.7%」与文献相反的根因，不是市场真的更波动。
+
+    这里按资产桶做一次过原点最小二乘 ``realized ≈ κ·implied`` 把概率折算成
+    收益单位，再给出可比的高估比例与秩相关。κ 只影响**度量口径**：树模型对
+    特征常数缩放不敏感，故该校正不改变任何模型指标。
+    """
+    pairs: list[tuple[str, float, float]] = []
     for row in rows:
         feature = (row.get("evidence_features") or {}).get("pm_implied_move")
         forward = row.get("forward_return_24h")
         if feature is None or forward is None:
             continue
-        implied.append(abs(float(feature)))
-        realized.append(abs(float(forward)))
-    if not implied:
+        pairs.append((str(row.get("asset_class") or ""), abs(float(feature)), abs(float(forward))))
+    if not pairs:
         return {
             "n": 0,
             "mean_implied": None,
             "mean_realized": None,
             "realized_gt_implied_share": None,
         }
+    kappa: dict[str, float] = {}
+    buckets = {bucket for bucket, _i, _r in pairs}
+    for bucket in buckets:
+        xs = [i for b, i, _r in pairs if b == bucket]
+        ys = [r for b, _i, r in pairs if b == bucket]
+        denom = sum(x * x for x in xs)
+        kappa[bucket] = (sum(x * y for x, y in zip(xs, ys, strict=False)) / denom) if denom else 1.0
+    implied = [i for _b, i, _r in pairs]
+    realized = [r for _b, _i, r in pairs]
+    fitted = [kappa[b] * i for b, i, _r in pairs]
+    rank_ic = base_exp._pearson(_ranks(implied), _ranks(realized))
     return {
-        "n": len(implied),
+        "n": len(pairs),
         "mean_implied": round(statistics.fmean(implied), 6),
         "mean_realized": round(statistics.fmean(realized), 6),
+        "kappa_by_bucket": {k: round(v, 4) for k, v in sorted(kappa.items())},
+        "mean_implied_return_units": round(statistics.fmean(fitted), 6),
         "realized_gt_implied_share": round(
             sum(1 for i, r in zip(implied, realized, strict=False) if r > i) / len(implied), 4
         ),
+        "realized_gt_implied_fitted_share": round(
+            sum(1 for i, r in zip(fitted, realized, strict=False) if r > i) / len(fitted), 4
+        ),
+        "rank_ic": round(rank_ic, 4) if rank_ic is not None else None,
+        "note": "κ 为概率→收益的最小二乘斜率（口径校正，非模型改动；树模型对常数缩放不变）",
     }
 
 
