@@ -6,12 +6,13 @@
       ``derivatives_spot`` OI + 清算，严格 ``as_of <= 事件时点``；
     * P0-2 议息预期差：``fedwatch`` cut/hold/hike 作为市场级代理。
 
-做法：
-    * 样本默认 ``ml_data/event_samples_365d_ev_micro.jsonl``；若行内没有
-      ``dal_features``，用 ``DalFeatureBuilder`` 按 ``ts`` 现场补算（只读 19-DAL）；
-    * 4 个扩张窗口（55%/70%/85%/100%）+ embargo 5 天；
-    * 每个窗口对比：40 维基线 vs 基线 + DAL 特征（临时并入 evidence 列）；
-    * 预注册门禁：DAL 行覆盖率 ≥30%，且 4 窗中 ≥3 窗 Brier 改善。
+**预注册门禁修订（2026-12-02 用户确认）**：
+    positioning 只对 ``crypto_l1l2`` 生效，用「全样本行覆盖率」会结构性不可达；
+    故覆盖率改为**适用桶内覆盖率**：
+        - positioning：分母 = ``crypto_l1l2`` 行，覆盖率 ≥30% 且 ≥3/4 窗改善；
+        - fedwatch：市场级，分母 = 全样本行，覆盖率 ≥30% 且 ≥3/4 窗改善；
+        - all：保留旧口径（全样本）仅作参考，不作为准入依据。
+    变体独立训练/评估，避免 fedwatch 与 positioning 相互混淆。
 
 用法：
     cd 29-事件驱动策略系统 && python3 scripts/experiments/exp_29_dal_feature_gain.py
@@ -28,7 +29,7 @@ import statistics
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 if str(BASE_DIR) not in sys.path:
@@ -36,8 +37,8 @@ if str(BASE_DIR) not in sys.path:
 
 import event_driven.m1_model as m1  # noqa: E402
 from event_driven.dal_features import (  # noqa: E402
-    DAL_FEATURE_NAMES,
     DAL_NEUTRAL_VALUES,
+    POSITIONING_BUCKETS,
     DalFeatureBuilder,
 )
 
@@ -47,6 +48,28 @@ DEFAULT_FRACTIONS = (0.55, 0.70, 0.85, 1.00)
 EMBARGO_DAYS = m1.EMBARGO_DAYS
 COVERAGE_GATE = 0.30
 BETTER_WINDOWS_GATE = 3
+
+POSITIONING_FEATURES: tuple[str, ...] = (
+    "dal_funding_z",
+    "dal_long_short_pct",
+    "dal_oi_change_7d",
+    "dal_liq_imbalance",
+)
+FEDWATCH_FEATURES: tuple[str, ...] = ("dal_fed_cut", "dal_fed_hold", "dal_fed_hike")
+ALL_FEATURES: tuple[str, ...] = POSITIONING_FEATURES + FEDWATCH_FEATURES + ("dal_available_n",)
+
+# 变体 → 注入 M1 的特征列（顺序固定）。
+VARIANTS: dict[str, tuple[str, ...]] = {
+    "positioning": POSITIONING_FEATURES,
+    "fedwatch": FEDWATCH_FEATURES,
+    "all": ALL_FEATURES,
+}
+# 覆盖率分母口径：positioning 仅适用桶，fedwatch 全样本，all 保留旧口径。
+COVERAGE_SCOPE: dict[str, str] = {
+    "positioning": "crypto_l1l2",
+    "fedwatch": "all",
+    "all": "all",
+}
 
 METRIC_KEYS = (
     "brier_m1_raw",
@@ -67,7 +90,7 @@ _ORIG_EVIDENCE = m1.EVIDENCE_FEATURE_NAMES
 _ORIG_FEATURE_NAMES = m1.FEATURE_NAMES
 
 
-def _patch_feature_names(extra: tuple[str, ...]) -> None:
+def _patch_feature_names(extra: Sequence[str]) -> None:
     evidence = _ORIG_EVIDENCE + tuple(extra)
     m1.EVIDENCE_FEATURE_NAMES = evidence
     m1.FEATURE_NAMES = tuple(_BASE_NAMES) + evidence + tuple(m1.MICRO_FEATURE_NAMES)
@@ -104,50 +127,78 @@ def load_rows(path: Path) -> list[dict]:
     return rows
 
 
-def enrich_dal(rows: list[dict], builder: DalFeatureBuilder) -> dict:
-    """补齐 ``dal_features`` 并统计覆盖率（不覆盖已有值）。"""
-    counts = dict.fromkeys(DAL_FEATURE_NAMES, 0)
-    rows_with_dal = 0
+def _is_applicable(row: Mapping[str, Any], scope: str) -> bool:
+    if scope == "all":
+        return True
+    return str(row.get("asset_class") or "") in POSITIONING_BUCKETS
+
+
+def _has_feature(row: Mapping[str, Any], name: str) -> bool:
+    provided = set(row.get("_dal_provided") or ())
+    if name in provided:
+        return True
+    values = row.get("dal_features") if isinstance(row.get("dal_features"), Mapping) else {}
+    neutral = DAL_NEUTRAL_VALUES[name]
+    return abs(float(values.get(name, neutral)) - neutral) > 1e-12
+
+
+def enrich_dal(rows: list[dict], builder: DalFeatureBuilder) -> None:
+    """现场重算 ``dal_features`` 并记录 provided 集合（确保口径一致）。"""
     for row in rows:
-        features = row.get("dal_features")
-        if not isinstance(features, Mapping):
-            moment = _parse_ts(row.get("ts"))
-            if moment is None:
-                features = {}
-            else:
-                values, provided = builder.features_with_provenance(
-                    str(row.get("asset_class") or ""), moment
-                )
-                features = values
-                row["_dal_provided"] = sorted(provided)
-            row["dal_features"] = dict(features)
-        values = row.get("dal_features") or {}
-        if float(values.get("dal_available_n") or 0.0) > 0:
-            rows_with_dal += 1
-        provided = set(row.get("_dal_provided") or ())
-        for name in DAL_FEATURE_NAMES:
-            if name == "dal_available_n":
-                continue
-            neutral = DAL_NEUTRAL_VALUES[name]
-            if name in provided or abs(float(values.get(name, neutral)) - neutral) > 1e-12:
-                counts[name] += 1
-    total = len(rows) or 1
+        moment = _parse_ts(row.get("ts"))
+        if moment is None:
+            row["dal_features"] = dict(DAL_NEUTRAL_VALUES)
+            row["_dal_provided"] = []
+            continue
+        values, provided = builder.features_with_provenance(
+            str(row.get("asset_class") or ""), moment
+        )
+        row["dal_features"] = dict(values)
+        row["_dal_provided"] = sorted(provided)
+
+
+def compute_coverage(rows: Sequence[Mapping[str, Any]]) -> dict:
+    """按“适用桶内覆盖率”统计每个特征族与单列覆盖率。"""
+    crypto_rows = [row for row in rows if str(row.get("asset_class") or "") in POSITIONING_BUCKETS]
+
+    def _group(names: Sequence[str], scope: str) -> dict:
+        denominator = crypto_rows if scope == "crypto_l1l2" else list(rows)
+        denominator_n = len(denominator) or 1
+        hits = sum(1 for row in denominator if any(_has_feature(row, name) for name in names))
+        ratio = hits / denominator_n
+        return {
+            "scope": scope,
+            "denominator_rows": len(denominator),
+            "rows_with_feature": hits,
+            "coverage_ratio": round(ratio, 4),
+            "coverage_gate": COVERAGE_GATE,
+            "coverage_gate_passed": ratio >= COVERAGE_GATE,
+        }
+
+    per_feature: dict[str, float] = {}
+    for name in ALL_FEATURES:
+        if name == "dal_available_n":
+            continue
+        scope = "crypto_l1l2" if name in POSITIONING_FEATURES else "all"
+        denominator = crypto_rows if scope == "crypto_l1l2" else list(rows)
+        denominator_n = len(denominator) or 1
+        hits = sum(1 for row in denominator if _has_feature(row, name))
+        per_feature[name] = round(hits / denominator_n, 4)
+
     return {
         "rows": len(rows),
-        "rows_with_dal": rows_with_dal,
-        "coverage_ratio": round(rows_with_dal / total, 4),
-        "feature_coverage_ratio": {name: round(count / total, 4) for name, count in counts.items()},
-        "coverage_gate": COVERAGE_GATE,
-        "coverage_gate_passed": rows_with_dal / total >= COVERAGE_GATE,
+        "crypto_rows": len(crypto_rows),
+        "groups": {name: _group(VARIANTS[name], COVERAGE_SCOPE[name]) for name in VARIANTS},
+        "per_feature": per_feature,
         "missing_policy": "缺失写中性值并计入 dal_available_n；不造数",
     }
 
 
-def _with_dal(row: Mapping[str, Any]) -> dict:
+def _with_features(row: Mapping[str, Any], names: Sequence[str]) -> dict:
     clone = copy.deepcopy(dict(row))
     evidence = dict(clone.get("evidence_features") or {})
     dal = clone.get("dal_features") if isinstance(clone.get("dal_features"), Mapping) else {}
-    for name in DAL_FEATURE_NAMES:
+    for name in names:
         evidence[name] = float(dal.get(name, DAL_NEUTRAL_VALUES[name]))
     clone["evidence_features"] = evidence
     return clone
@@ -179,79 +230,123 @@ def _event_cutoffs(rows: list[dict], fractions: tuple[float, ...]) -> list[tuple
     return cutoffs
 
 
+def _summarise_variant(windows: list[dict], name: str) -> dict:
+    better = sum(
+        1
+        for window in windows
+        if (window["variants"][name].get("improvement") or -1.0)
+        > (window["base"].get("improvement") or -1.0)
+    )
+    deltas = [
+        window["delta_improvement"][name]
+        for window in windows
+        if window.get("delta_improvement", {}).get(name) is not None
+    ]
+    return {
+        "better_windows": better,
+        "total_windows": len(windows),
+        "better_windows_gate": BETTER_WINDOWS_GATE,
+        "better_windows_passed": better >= BETTER_WINDOWS_GATE,
+        "mean_delta_improvement": round(statistics.fmean(deltas), 6) if deltas else None,
+        "mean_delta_brier_cal": None,
+    }
+
+
 def run(rows: list[dict], fractions: tuple[float, ...], label_horizon: str) -> dict:
     windows: list[dict] = []
-    delta_improvement: list[float] = []
-    delta_brier: list[float] = []
-    dal_rows_all = [_with_dal(row) for row in rows]
+    variant_rows = {
+        name: [_with_features(row, names) for row in rows] for name, names in VARIANTS.items()
+    }
 
     for index, (fraction, cutoff) in enumerate(_event_cutoffs(rows, fractions), start=1):
         window_rows = [row for row in rows if (_parse_ts(row.get("ts")) or cutoff) <= cutoff]
-        window_dal = [row for row in dal_rows_all if (_parse_ts(row.get("ts")) or cutoff) <= cutoff]
         base = _metrics(
             m1.train_m1(copy.deepcopy(window_rows), model_dir=None, label_horizon=label_horizon)
         )
-        _patch_feature_names(DAL_FEATURE_NAMES)
-        try:
-            plus = _metrics(m1.train_m1(window_dal, model_dir=None, label_horizon=label_horizon))
-        finally:
-            _restore_feature_names()
-
-        entry = {
+        entry: dict[str, Any] = {
             "window": index,
             "fraction": fraction,
             "cutoff_ts": cutoff.isoformat(),
             "rows": len(window_rows),
             "base": base,
-            "plus_dal": plus,
+            "variants": {},
+            "delta_improvement": {},
+            "delta_brier_cal": {},
         }
-        if isinstance(base.get("improvement"), (int, float)) and isinstance(
-            plus.get("improvement"), (int, float)
-        ):
-            delta_improvement.append(plus["improvement"] - base["improvement"])
-            entry["delta_improvement"] = round(delta_improvement[-1], 6)
-        if isinstance(base.get("brier_m1_cal"), (int, float)) and isinstance(
-            plus.get("brier_m1_cal"), (int, float)
-        ):
-            delta_brier.append(base["brier_m1_cal"] - plus["brier_m1_cal"])
-            entry["delta_brier_cal"] = round(delta_brier[-1], 6)
+        for name, names in VARIANTS.items():
+            window_dal = [
+                row for row in variant_rows[name] if (_parse_ts(row.get("ts")) or cutoff) <= cutoff
+            ]
+            _patch_feature_names(names)
+            try:
+                result = _metrics(
+                    m1.train_m1(window_dal, model_dir=None, label_horizon=label_horizon)
+                )
+            finally:
+                _restore_feature_names()
+            entry["variants"][name] = result
+            if isinstance(base.get("improvement"), (int, float)) and isinstance(
+                result.get("improvement"), (int, float)
+            ):
+                entry["delta_improvement"][name] = round(
+                    result["improvement"] - base["improvement"], 6
+                )
+            if isinstance(base.get("brier_m1_cal"), (int, float)) and isinstance(
+                result.get("brier_m1_cal"), (int, float)
+            ):
+                entry["delta_brier_cal"][name] = round(
+                    base["brier_m1_cal"] - result["brier_m1_cal"], 6
+                )
         windows.append(entry)
 
-    better = sum(
-        1
-        for window in windows
-        if (window["plus_dal"].get("improvement") or -1.0)
-        > (window["base"].get("improvement") or -1.0)
-    )
+    summaries = {name: _summarise_variant(windows, name) for name in VARIANTS}
+    for name, summary in summaries.items():
+        briers = [
+            window["delta_brier_cal"][name]
+            for window in windows
+            if window["delta_brier_cal"].get(name) is not None
+        ]
+        summary["mean_delta_brier_cal"] = round(statistics.fmean(briers), 6) if briers else None
+    return {"windows": windows, "summary": summaries}
+
+
+def _group_verdict(name: str, coverage: Mapping[str, Any], summary: Mapping[str, Any]) -> dict:
+    coverage_ok = bool(coverage["coverage_gate_passed"])
+    better_ok = bool(summary["better_windows_passed"])
     return {
-        "windows": windows,
-        "summary": {
-            "better_windows": better,
-            "total_windows": len(windows),
-            "better_windows_gate": BETTER_WINDOWS_GATE,
-            "better_windows_passed": better >= BETTER_WINDOWS_GATE,
-            "mean_delta_improvement": (
-                round(statistics.fmean(delta_improvement), 6) if delta_improvement else None
-            ),
-            "mean_delta_brier_cal": (
-                round(statistics.fmean(delta_brier), 6) if delta_brier else None
-            ),
-        },
+        "coverage_scope": coverage["scope"],
+        "coverage_ratio": coverage["coverage_ratio"],
+        "coverage_gate_passed": coverage_ok,
+        "better_windows": summary["better_windows"],
+        "total_windows": summary["total_windows"],
+        "better_windows_passed": better_ok,
+        "passed": coverage_ok and better_ok,
     }
 
 
 def build_verdict(coverage: dict, ablation: dict) -> dict:
-    passed = bool(coverage["coverage_gate_passed"] and ablation["summary"]["better_windows_passed"])
-    if not coverage["coverage_gate_passed"]:
-        verdict = "不进 M1：DAL 行覆盖率低于 30%（数据缺口，不得用占位补）"
-    elif not ablation["summary"]["better_windows_passed"]:
-        verdict = "不进 M1：4 窗中改善不足 3 窗，增量落在噪声带"
+    groups = {
+        name: _group_verdict(name, coverage["groups"][name], ablation["summary"][name])
+        for name in VARIANTS
+    }
+    eligible = groups["positioning"]["passed"] or groups["fedwatch"]["passed"]
+    passed_names = [name for name, item in groups.items() if item["passed"] and name != "all"]
+    if passed_names:
+        verdict = f"可进候选：{'/'.join(passed_names)} 过预注册门禁，需再做 veto 级经济验收"
+    elif not groups["positioning"]["coverage_gate_passed"]:
+        verdict = "不进 M1：positioning 适用桶内覆盖率 <30%（数据缺口，不得用占位补）"
+    elif not groups["positioning"]["better_windows_passed"]:
+        verdict = "不进 M1：positioning 4 窗改善不足 3 窗，增量落在噪声带"
     else:
-        verdict = "可进候选：覆盖率与 4 窗改善均过预注册门禁，需再走 veto 级经济验收"
+        verdict = "不进 M1：fedwatch 覆盖率或 4 窗改善未过门禁"
     return {
-        "passes_pre_registered_gate": passed,
+        "eligible_for_m1_candidate": eligible,
+        "groups": groups,
         "verdict": verdict,
-        "note": "29 仍为 shadow；本实验只回答问题『是否值得进入 M1 候选』，不改变生产开关。",
+        "note": (
+            "覆盖率口径已于 2026-12-02 显式修订：positioning 按 crypto_l1l2 适用桶计分母；"
+            "29 仍为 shadow，本实验不改变生产开关。"
+        ),
     }
 
 
@@ -278,7 +373,8 @@ def main(argv: list[str] | None = None) -> int:
 
     fractions = tuple(float(part) for part in args.fractions.split(",") if part.strip())
     builder = DalFeatureBuilder()
-    coverage = enrich_dal(rows, builder)
+    enrich_dal(rows, builder)
+    coverage = compute_coverage(rows)
     ablation = run(rows, fractions, args.label_horizon)
     verdict = build_verdict(coverage, ablation)
 
@@ -289,7 +385,17 @@ def main(argv: list[str] | None = None) -> int:
         "label_horizon": args.label_horizon,
         "fractions": list(fractions),
         "embargo_days": EMBARGO_DAYS,
-        "features": list(DAL_FEATURE_NAMES),
+        "features": {
+            "positioning": list(POSITIONING_FEATURES),
+            "fedwatch": list(FEDWATCH_FEATURES),
+            "all": list(ALL_FEATURES),
+        },
+        "gate_definition": {
+            "positioning": "crypto_l1l2 适用桶内覆盖率 ≥30% 且 ≥3/4 窗改善",
+            "fedwatch": "全样本覆盖率 ≥30% 且 ≥3/4 窗改善",
+            "all": "全样本覆盖率 ≥30%（旧口径，仅参考）",
+            "revised_at": "2026-12-02",
+        },
         "coverage": coverage,
         "ablation": ablation,
         "verdict": verdict,
@@ -298,17 +404,18 @@ def main(argv: list[str] | None = None) -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    summary = ablation["summary"]
-    print(
-        f"[dal] rows={coverage['rows']} with_dal={coverage['rows_with_dal']} "
-        f"coverage={coverage['coverage_ratio']:.2%} gate="
-        f"{'PASS' if coverage['coverage_gate_passed'] else 'FAIL'}({COVERAGE_GATE:.0%})"
-    )
-    print(f"  feature_coverage={coverage['feature_coverage_ratio']}")
-    print(
-        f"  better_windows={summary['better_windows']}/{summary['total_windows']} "
-        f"mean_delta_improvement={summary['mean_delta_improvement']}"
-    )
+    print(f"[dal] rows={coverage['rows']} crypto_rows={coverage['crypto_rows']}")
+    for name, item in coverage["groups"].items():
+        print(
+            f"  {name}: scope={item['scope']} coverage={item['coverage_ratio']:.2%} "
+            f"gate={'PASS' if item['coverage_gate_passed'] else 'FAIL'}"
+        )
+    print(f"  per_feature={coverage['per_feature']}")
+    for name, summary in ablation["summary"].items():
+        print(
+            f"  {name}: better_windows={summary['better_windows']}/{summary['total_windows']} "
+            f"mean_delta_improvement={summary['mean_delta_improvement']}"
+        )
     print(f"  verdict={verdict['verdict']} out={out_path}")
     return 0
 

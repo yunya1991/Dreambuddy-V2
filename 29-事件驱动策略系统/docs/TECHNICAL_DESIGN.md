@@ -455,22 +455,24 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 
 **接入优先级（预注册门禁）**：
 
-1. **P0 positioning**：接 `funding_rate_pct`/`long_short_ratio`/`derivatives_spot` OI+清算，as_of ≤ 事件时点；覆盖率 ≥30% 才入候选，4 窗 ≥3 窗 Brier 改善才进 M1。
-2. **P0 议息预期差**：`fedwatch.cut/hold/hike` 作为 `monetary_policy`（63% 样本）的市场预期差代理；当前仅约 33 天，需 18 回填 365d 后再消融。
+1. **P0 positioning**：接 `funding_rate_pct`/`long_short_ratio`/`derivatives_spot` OI+清算，as_of ≤ 事件时点。**覆盖率口径（2026-12-02 用户确认修订）**：positioning 只对 `crypto_l1l2` 生效，分母取该桶行；适用桶内覆盖率 ≥30% 且 4 窗 ≥3 窗 Brier 改善才进 M1 候选。全样本口径会因加密桶仅约 15% 而结构性不可达，故不再作为 positioning 门禁。
+2. **P0 议息预期差**：`fedwatch.cut/hold/hike` 作为 `monetary_policy`（63% 样本）的市场预期差代理；市场级特征，覆盖率仍按全样本 ≥30%，且 4 窗 ≥3 窗改善。当前历史仅约 33 天，需 18 回填 365d 后再消融。
 3. **P0 宏观 surprise**：先补历史 actual/forecast，覆盖 `macro_data` 事件 ≥50% 再做单因子消融（该类型仅 244 行/4.9%，增益上限有限）。
 4. **P1 跨资产/价格**：把 `ev_x_*` 与桶收益取数从本地 CSV/DB 切到 DAL `mm_metrics`；缺序列的桶只做降级，不造数。
 5. **P2 PM/预期差**：用云端 PM 拼当前 365d 样本，匹配事件 ≥300 或覆盖率 ≥20% 且 4 窗 ≥3 窗改善才进候选；N2 跨场继续关闭。
 6. **P2 情绪/链上**：作为辅助特征单列消融，不与方向特征混批入模。
 
-**纪律**：特征名 append-only；缺失写中性值并计 `available_n`；所有查询带 as_of/PIT 截断；先消融后入模；不因单月结果换模型族。
+**纪律**：特征名 append-only；缺失写中性值并计 `available_n`；所有查询带 as_of/PIT 截断；先消融后入模；不因单月结果换模型族；positioning 与 fedwatch **分变体独立消融**，不合并判定。
 
 **落地状态（2026-12-02，P0-1/P0-2 代码完成，仍未入 M1）**：
 
 - 新增 `event_driven/dal_features.py`：8 列（`dal_funding_z` / `dal_long_short_pct` / `dal_oi_change_7d` / `dal_liq_imbalance` / `dal_fed_cut|hold|hike` / `dal_available_n`）；统一走 `get_market_macro_repo(backend="sqlite_unified").query_metric_by_time()`，按 `ts<=t0` 严格截断；DAL 不可用/序列缺失一律中性值且不计入 `available_n`（FAIL-OPEN，不造数）。
 - 仓位特征只对 `crypto_l1l2`（BTC 聚合代理）生效，`crypto_l3l4` 不套用；fedwatch 为市场级，全桶可用但超过 7 天视为过期。
 - `abc_sample_builder.build_samples(..., dal_provider=...)` 在样本行写入 `dal_features`；`scripts/build_event_samples.py --with-dal` 开启，coverage 记录 `dal_rows_ok/failed`。
-- 新增 `scripts/experiments/exp_29_dal_feature_gain.py`：4 扩张窗 + embargo 5d，预注册门禁为「DAL 行覆盖率 ≥30% 且 ≥3/4 窗 Brier 改善」。
-- **本地快照实测**（仅最近约 24 天有 positioning/fedwatch）：5,011 行中 58 行有 DAL 特征，覆盖率 **1.16% → 门禁 FAIL**，未进 M1。需在云端全量库重跑该实验后再判定；`P0-3` 宏观 surprise 仍因 19 无 `actual/forecast` 阻塞。
+- 新增 `scripts/experiments/exp_29_dal_feature_gain.py`：4 扩张窗 + embargo 5d；`positioning` / `fedwatch` / `all` 三个变体独立训练；`positioning` 覆盖率分母为 `crypto_l1l2` 行，`fedwatch` 为全样本。
+- **云端旧口径实测（2026-12-02，全 DAL 合并变体）**：7,270 行 / `crypto_l1l2` 1,065 行（14.65%）；有 DAL 特征 1,353 行（全样本 18.61%）→ 旧门禁 FAIL；4 窗改善仅 1/4（W2 +0.0528，其余为负）。funding 在加密桶内 100% 覆盖，证明“全样本 30%”对只在加密桶生效的特征结构性不可达，故触发本次口径修订。
+- **本地快照（修订口径）**：5,011 行 / 加密 1,262 行；positioning 适用桶内覆盖率 4.04%，fedwatch 全样本 0.20% → 均 FAIL，符合本地仅有近 24 天数据的预期。
+- `P0-3` 宏观 surprise 仍因 19 无 `actual/forecast` 阻塞。
 
 ---
 

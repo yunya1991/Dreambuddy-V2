@@ -39,7 +39,7 @@
 | `scripts/train_m1.py` | P2-2 M1 训练 CLI（<500 事件拒绝训练） |
 | `scripts/retrain_m1_monthly.py` | P2-4 周度检查 + 增量重训：valid 选变体、挑战者对照、veto 经济准入、manifest 双门禁 |
 | `scripts/experiments/exp_29_model_zoo.py` | P2-5 模型族对照：dummy/m0/logreg/lightgbm/extratrees/xgboost，expanding walk-forward |
-| `scripts/experiments/exp_29_dal_feature_gain.py` | P0-1/P0-2 消融：4 扩张窗 + embargo，覆盖率 ≥30% 且 ≥3/4 窗改善才进候选 |
+| `scripts/experiments/exp_29_dal_feature_gain.py` | P0-1/P0-2 消融：4 扩张窗 + embargo，positioning 按 `crypto_l1l2` 适用桶、fedwatch 按全样本计覆盖率；两族独立判定 |
 | `scripts/calibrate_weights.py` | P1-9 权重校准 CLI（月度可挂 cron） |
 | `scripts/calibrate_news_threshold.py` | 新闻阈值网格回放与误触发/抖动统计 |
 | `scripts/replay_abc.py` | P1-7 回放 CLI（样本缺失即报错，不造数据） |
