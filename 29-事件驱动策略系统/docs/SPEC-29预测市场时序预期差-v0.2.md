@@ -513,10 +513,16 @@ F7: pm_implied_mean, pm_implied_std, pm_implied_skew, pm_q10, pm_q50, pm_q90
 
 19 查询服务验证：`search(topic='rates_credit')=5`、`crypto_l1l2=3`、`cn_equity=1`、`energy=0`，与 links 表一致（energy 无对应市场）。
 
-**Δ=0 根因**（不是特征未注入）
+**第一次 Δ=0 的根因**（已修复）
 
 - PM 特征确实进入矩阵：覆盖率 16.95%，`pm_*` 列有真实值（`pm_implied_move` 非空 1175 行）。
 - 但 `event_level_split` 按时间切 train/valid/test，**PM 只覆盖最近 ~90 天，全部落在 valid/test，train 段 PM 列恒为 0** → 树模型学到的东西与 base 完全一致 → 指标逐位相同。
-- 现有 PM 历史（90d）只支撑 **236 个事件 < `MIN_EVENTS=500`**，无法单独构成可训练的 90d 窗口。
-- 解法（下一步）：把 PM 回填拉到 **≥180–240d**（实测 `1339767` 的 token 历史可回溯到 2026-02），使 PM 覆盖事件数 ≥500 并进入 train 段，再重跑同一消融。
-- 另需复核：`implied_vs_realized` 显示实现波动 > 隐含（与「隐含移动平均高估实现」的文献结论相反），可能是 24h 前向收益 vs 到期隐含的口径不一致，按 §9 的 horizon 对齐后重算。
+- 90d PM 历史只支撑 236 个事件 < `MIN_EVENTS=500`，无法单独构成可训练窗口。
+
+**240d 覆盖后的正式消融结果**（2026-12-01，`--pm-research-asof`，365d 样本 7296 行）
+
+- 数据：Polymarket 仅最近 90d 有 1h 精度；更早区间改用 `interval=max` 的 12h 数据（`--fidelity-minutes 720`），`pm_candles` 新增 720m 3,268 行覆盖 **2026-04-06 → 2026-12-01**；研究模式先取 720m 再用 1h 覆盖重叠段。
+- 覆盖：`pm_rows=3582/7296 = 49.1%`（`pm_p_mid`），`pm_implied_move` 16.1%；`pit_relaxed=true`。
+- 逐窗（improvement / brier_m1_cal，括号为 Δ）：W1 0.3244/0.2497（±0）｜W2 0.4231/0.2523（**+0.0023/−0.0010**）｜W3 0.3381/0.2752（**−0.0333/+0.0139**）｜W4 0.3322/0.2570（**−0.0188/+0.0072**）。
+- 汇总：`pm_all` Δimp **−0.0124**、Δcal **−0.0050**，better=1/4；`pm_level` −0.0062、`pm_trend` −0.0120、`pm_consensus` −0.0104、`pm_divergence` 0（`pm_implied_move` 覆盖不足）。
+- 结论：PM 特征**未通过 4 窗口门槛**（仅中间窗口微弱正增益，后两窗显著负增益），按 §3 原则继续保持 shadow，不进 M1 / 方向融合 / live；下一轮优先补 `pm_implied_move` 覆盖（需 strike ladder 或到期对齐），并复核「实现波动 > 隐含」的口径（n=1175，67.7% 实现>隐含，与文献相反）。
