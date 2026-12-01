@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""W3：8 角色白名单与 G2 连接聚合校验。"""
+"""W3：Worker 角色白名单与 G2 连接聚合校验。"""
 
 import os
 import sys
@@ -15,9 +15,10 @@ from core.worker_roles import (  # noqa: E402
 )
 
 
-def test_registry_has_eight_readonly_roles():
+def test_registry_has_expected_readonly_roles():
     roles = load_worker_roles()
-    assert len(roles) == 8
+    # 47 registry 已扩展到 13 个只读角色（含 l2_orchestration 等 L1/L2 编排角色）
+    assert len(roles) == 13
     assert RolePolicy(roles).validate() == []
     for role, cfg in roles.items():
         assert 1 <= len(cfg["tools"]) <= MAX_TOOLS_PER_ROLE, role

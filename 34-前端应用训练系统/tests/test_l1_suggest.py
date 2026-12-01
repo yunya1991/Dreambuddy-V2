@@ -94,7 +94,8 @@ def test_route_query_l2_has_suggestions(monkeypatch, examples):
     assert out["suggestions"]
 
 
-def test_route_query_l1_has_no_suggestions(monkeypatch, examples):
+def test_route_query_l1_carries_executor_suggestions(monkeypatch, examples):
+    """SPEC-54e：L1 直答也由执行器产出 suggestions（不再只挂 L2）。"""
     monkeypatch.setenv("L1_ROUTING_STRATEGY", "S1")
     monkeypatch.setitem(
         lrs.EXECUTORS, "price_query", lambda m: {"success": True, "answer": "ok", "data": {}}
@@ -102,4 +103,4 @@ def test_route_query_l1_has_no_suggestions(monkeypatch, examples):
     monkeypatch.setattr(lrs, "settle_to_cognitive", lambda *a, **k: None, raising=False)
     out = lrs.route_query("BTC现在什么价格")
     assert out["handled"] is True
-    assert "suggestions" not in out
+    assert isinstance(out.get("suggestions"), list)

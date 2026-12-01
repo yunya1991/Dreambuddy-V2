@@ -131,7 +131,9 @@ def test_no_free_worker(tmp_path):
     _seed_live(store, "TK-X1", "X1", "w-res-1")
     out = run_pass(store, roster=_ROSTER, plan=_plan("R2"), flags=_FLAGS, shadow=False)
     assert out["assignments"] == []
-    assert out["unassigned"] == [{"external_ref": "R2", "reason": "no_free_worker"}]
+    assert out["unassigned"] == [
+        {"external_ref": "R2", "reason": "no_free_worker", "required_capabilities": []}
+    ]
 
 
 def test_unassigned_ticket_redispatched_next_pass(tmp_path):
@@ -139,7 +141,9 @@ def test_unassigned_ticket_redispatched_next_pass(tmp_path):
     store = _store(tmp_path)
     first = run_pass(store, roster={}, plan=_plan("R1"), flags=_FLAGS, shadow=False)
     assert first["assignments"] == []
-    assert first["unassigned"] == [{"external_ref": "R1", "reason": "no_free_worker"}]
+    assert first["unassigned"] == [
+        {"external_ref": "R1", "reason": "no_free_worker", "required_capabilities": []}
+    ]
     assert not recover_tickets(store)["TK-R1"].get("worker_id")
 
     second = run_pass(store, roster=_ROSTER, plan=_plan("R1"), flags=_FLAGS, shadow=False)

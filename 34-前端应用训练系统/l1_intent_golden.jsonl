@@ -175,8 +175,8 @@
 {"message": "贵金属和加密各类资产表现", "intent": "asset_class_trend", "variant": "formal"}
 {"message": "美股现在怎么样", "intent": "asset_class_trend", "variant": "colloquial"}
 {"message": "ETH和BTC哪个强", "intent": "asset_class_trend", "variant": "colloquial"}
-{"message": "纳指和BTC谁强", "intent": "asset_class_trend", "variant": "colloquial"}
-{"message": "黄金和原油表现对比", "intent": "asset_class_trend", "variant": "formal"}
+{"message": "纳指和BTC谁强", "intent": "leader_compare", "variant": "colloquial"}
+{"message": "黄金和原油表现对比", "intent": "leader_compare", "variant": "formal"}
 {"message": "各类资产最近趋势", "intent": "asset_class_trend", "variant": "formal"}
 {"message": "美股和A股对比一下", "intent": "asset_class_trend", "variant": "formal"}
 {"message": "加密货币和黄金走势对比", "intent": "asset_class_trend", "variant": "formal"}
@@ -372,7 +372,7 @@
 {"message": "SOL 星期几表现最好", "intent": "stat_query", "variant": "colloquial"}
 {"message": "BTC 日收益状态转移矩阵", "intent": "stat_query", "variant": "formal"}
 {"message": "ETH 和 BTC 同向吗", "intent": "stat_query", "variant": "colloquial"}
-{"message": "BTC 和 ETH 谁领先谁滞后", "intent": "stat_query", "variant": "formal"}
+{"message": "BTC 和 ETH 谁领先谁滞后", "intent": "lead_lag_scan", "variant": "formal"}
 {"message": "BTC 因子有效性 IC 是多少", "intent": "stat_query", "variant": "mixed"}
 {"message": "黄金价格日历效应明显吗", "intent": "stat_query", "variant": "formal"}
 {"message": "CPI 月频历史序列", "intent": "stat_query", "variant": "formal"}

@@ -49,7 +49,8 @@ def _no_semantic(monkeypatch):
 
 
 def _patch_executors(monkeypatch):
-    for intent in list(lrs.EXECUTORS):
+    # EXECUTORS 为懒加载字典：以 _EXECUTOR_ATTRS 为全量键，避免只覆盖已物化的条目
+    for intent in set(lrs._EXECUTOR_ATTRS):
         monkeypatch.setitem(
             lrs.EXECUTORS, intent, lambda m: {"success": True, "answer": "ok", "data": {}}
         )
@@ -95,10 +96,16 @@ class TestS0ParityWithRouteQuery:
     def test_s0_empty_recall_reason_preserved(self, monkeypatch):
         _patch_executors(monkeypatch)
         monkeypatch.setattr(lrs, "get_l0", lambda: FakeL0([]))
-        live = lrs.route_query("BTC什么价", intent="price_query")
+        # price_query 已是确定性注册表意图（跳过 recall），改用仍走认知门控的
+        # metric_series（注册表未命中）验证 recall_empty 原因透传。
+        live = lrs.route_query("这个冷门指标现在多少", intent="metric_series")
         got = pol.decide(
             "S0",
-            pol.Features(message="BTC什么价", regex_intent="price_query", recall_memories=()),
+            pol.Features(
+                message="这个冷门指标现在多少",
+                regex_intent="metric_series",
+                recall_memories=(),
+            ),
         )
         assert "recall_empty" in live["route_signal"]["reasons"]
         assert "recall_empty" in got.reasons

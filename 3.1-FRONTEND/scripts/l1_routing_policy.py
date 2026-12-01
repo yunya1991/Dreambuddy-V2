@@ -297,8 +297,11 @@ def decide(strategy: str, f: Features, params: Optional[Params] = None) -> Decis
     if channel == "semantic" and intent == "metric_series" and not f.series_ok:
         return _decision(strategy, L2_HANDOFF, intent, channel, [R_LOW_CONFIDENCE], f)
 
-    if channel == "semantic" and R_ARBITRATION_ADOPT not in reasons:
-        reasons = (R_SEMANTIC_MATCH,) + tuple(reasons)
+    if channel == "semantic":
+        # 语义来源：普通命中标记 semantic_match；认知裁决采纳的保留 arbitration_adopt。
+        # 必须先于确定性/产物旁路判定，否则裁决采纳的确定性意图会被改写原因。
+        if R_ARBITRATION_ADOPT not in reasons:
+            reasons = (R_SEMANTIC_MATCH,) + tuple(reasons)
     elif intent in DETERMINISTIC_INTENTS:
         reasons = (R_DETERMINISTIC_REGISTRY,)
     elif intent in EXECUTOR_AVAILABILITY_INTENTS:

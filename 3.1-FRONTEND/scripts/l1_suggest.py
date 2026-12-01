@@ -115,13 +115,15 @@ def _lexical_candidates(message: str, k: int = _K) -> list[tuple[str, float]]:
     云端 8099 推理与 l1-loop/训练守护进程争抢 CPU 时单条 embed 可达 3s，
     语义通道必然超时；此路径纯本地字符串计算（毫秒级），保证建议不缺席。
     """
-    from l1_route_signal import EXECUTORS  # noqa: PLC0415
+    from l1_route_signal import _EXECUTOR_ATTRS, EXECUTORS  # noqa: PLC0415
 
     q = _bigrams(message)
     if not q:
         return []
     scored: list[tuple[str, float]] = []
-    for intent in EXECUTORS:
+    # EXECUTORS 是懒加载字典，直接迭代只看到已物化的键；
+    # 兜底需覆盖注册表全量意图，故与 _EXECUTOR_ATTRS 取并集。
+    for intent in set(EXECUTORS) | set(_EXECUTOR_ATTRS):
         best = 0.0
         for example in _load_examples(intent):
             e = _bigrams(example)

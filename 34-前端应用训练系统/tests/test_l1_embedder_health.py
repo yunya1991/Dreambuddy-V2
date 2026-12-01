@@ -40,6 +40,14 @@ def _load_bridge():
     return mod
 
 
+# HF Hub 的网络抖动会让 SentenceTransformer 在模型已缓存的情况下仍抛
+# RemoteProtocolError，进而静默回退 bge-small/TF-IDF，制造与本机环境无关的假失败。
+# 测试固定离线模式：有本地缓存时确定性加载 bge-base；无缓存且无常驻服务时 skip。
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+
+_ZH_MODEL = "BAAI/bge-base-zh-v1.5"
+
 BRIDGE = _load_bridge()
 
 
@@ -65,8 +73,20 @@ def _service_ready(server=None):
         return False
 
 
+def _model_cached() -> bool:
+    """bge-base 是否已有本地缓存（离线模式下的加载前提）。"""
+    try:
+        from huggingface_hub import try_to_load_from_cache
+
+        return try_to_load_from_cache(_ZH_MODEL, "config.json") is not None
+    except Exception:  # noqa: BLE001 — 探测失败不擅自跳过契约断言
+        return True
+
+
 @pytest.fixture(scope="module")
 def vectors():
+    if not _service_ready() and not _model_cached():
+        pytest.skip(f"bge-base 无本地缓存且常驻服务未就绪，本机跳过 T6（{_ZH_MODEL}）")
     texts = [PARAPHRASE[0], PARAPHRASE[1], UNRELATED[1]]
     vecs = BRIDGE.embed_batch(texts, "zh")
     if not vecs:

@@ -72,10 +72,11 @@ class TestModuleImport:
         assert callable(lrs.route_query)
         assert callable(lrs.detect_intent)
         assert callable(lrs.extract_json)
+        # 执行器表为懒加载（_LazyExecutors）：_EXECUTOR_ATTRS 是意图→函数名的单一事实源，
+        # 访问 EXECUTORS[name] 时才从 data_query_executor 解析，因此不能断言 dict 长度。
         # 十意图执行器 + S1/S2 增量意图（确定性指标、注册表能力、统计关系等）
         # + event_listing（SPEC-41-L1-新闻意图检索 §7，注册 exec_news_search）
-        assert len(lrs.EXECUTORS) == 19
-        for name in (
+        expected = {
             "data_query",
             "data_insight",
             "contradiction_insight",
@@ -94,7 +95,9 @@ class TestModuleImport:
             "top_correlation",
             "persistence_strength",
             "stat_query",
-        ):
+        }
+        assert expected <= set(lrs._EXECUTOR_ATTRS)
+        for name in expected:
             assert callable(lrs.EXECUTORS[name])
 
 
@@ -140,27 +143,29 @@ class TestDetectIntent:
 
 class TestRouteQueryL1Direct:
     def test_high_confidence_recall_triggers_l1_direct(self, monkeypatch):
+        # price_query 已进入确定性注册表（跳过 recall），此处改用仍走认知门控的
+        # metric_series（注册表未命中的冷门指标）验证 L1_DIRECT 分支。
         fake_l0 = FakeL0(memories=[_mem(0.9), _mem(0.9), _mem(0.9)])
         monkeypatch.setattr(lrs, "get_l0", lambda: fake_l0)
 
         called = {}
 
-        def _fake_price(message):
+        def _fake_series(message):
             called["yes"] = message
             return {
                 "success": True,
-                "answer": "BTC 63000 USDT",
-                "data": {"symbol": "BTC", "last": "63000"},
+                "answer": "冷门指标 42",
+                "data": {"symbol": "MISC", "last": "42"},
             }
 
-        monkeypatch.setitem(lrs.EXECUTORS, "price_query", _fake_price)
+        monkeypatch.setitem(lrs.EXECUTORS, "metric_series", _fake_series)
 
-        out = lrs.route_query("BTC什么价", intent="price_query")
+        out = lrs.route_query("这个冷门指标现在多少", intent="metric_series")
 
         assert out["handled"] is True
-        assert "63000" in out["answer"]
-        assert out["data"]["symbol"] == "BTC"
-        assert called["yes"] == "BTC什么价"
+        assert "42" in out["answer"]
+        assert out["data"]["symbol"] == "MISC"
+        assert called["yes"] == "这个冷门指标现在多少"
         sig = out["route_signal"]
         assert sig["decision"] == "L1_DIRECT"
         assert sig["route_confidence"] >= 0.7
@@ -175,7 +180,7 @@ class TestRouteQueryL1Direct:
             "reasons",
         }
         # recall context 带意图先验
-        assert "price_query" in fake_l0.recalls[0]["context"]
+        assert "metric_series" in fake_l0.recalls[0]["context"]
 
     def test_frontend_intent_overrides_detection(self, monkeypatch):
         fake_l0 = FakeL0(memories=[_mem(0.95)] * 5)
@@ -227,12 +232,12 @@ class TestRouteQueryL2Handoff:
         def _boom(message):
             raise AssertionError("L2 交接不应执行 L1 执行器")
 
-        monkeypatch.setitem(lrs.EXECUTORS, "price_query", _boom)
-        out = lrs.route_query("BTC什么价", intent="price_query")
+        monkeypatch.setitem(lrs.EXECUTORS, "metric_series", _boom)
+        out = lrs.route_query("这个冷门指标现在多少", intent="metric_series")
 
         assert out["handled"] is False
         assert out["answer"] == ""
-        assert out["intent"] == "price_query"
+        assert out["intent"] == "metric_series"
         sig = out["route_signal"]
         assert sig["decision"] == "L2_HANDOFF"
         assert sig["route_confidence"] == 0.0
@@ -242,7 +247,7 @@ class TestRouteQueryL2Handoff:
     def test_cognitive_unavailable_fails_toward_l2(self, monkeypatch):
         fake_l0 = FakeL0(degraded=True)
         monkeypatch.setattr(lrs, "get_l0", lambda: fake_l0)
-        out = lrs.route_query("BTC什么价", intent="price_query")
+        out = lrs.route_query("这个冷门指标现在多少", intent="metric_series")
         assert out["handled"] is False
         sig = out["route_signal"]
         assert sig["decision"] == "L2_HANDOFF"
@@ -255,7 +260,7 @@ class TestRouteQueryL2Handoff:
                 raise RuntimeError("cognitive down")
 
         monkeypatch.setattr(lrs, "get_l0", lambda: BoomL0())
-        out = lrs.route_query("BTC什么价", intent="price_query")
+        out = lrs.route_query("这个冷门指标现在多少", intent="metric_series")
         assert out["handled"] is False
         assert out["route_signal"]["decision"] == "L2_HANDOFF"
 
@@ -384,6 +389,8 @@ class TestDeterministicRegistry:
 
     def test_unregistered_series_falls_through(self, monkeypatch):
         # 注册表未命中的查询仍走 recall 门控（记忆为空 → L2_HANDOFF）
+        # 关闭语义通道，避免 bge 模型把冷门指标猜成 price_query 影响确定性验证
+        monkeypatch.setattr(lrs, "_semantic_matcher", None)
         fake_l0 = FakeL0(memories=[])
         monkeypatch.setattr(lrs, "get_l0", lambda: fake_l0)
 
@@ -419,7 +426,11 @@ class TestMain:
             "degraded": True,
             "route_signal": {"route_confidence": 0.0, "decision": "L2_HANDOFF"},
         }
-        monkeypatch.setattr(lrs, "route_query", lambda message, intent="", trace_id="": payload)
+        monkeypatch.setattr(
+            lrs,
+            "route_query",
+            lambda message, intent="", trace_id="", asked=None, session_id="": payload,
+        )
         monkeypatch.setattr(
             sys,
             "argv",

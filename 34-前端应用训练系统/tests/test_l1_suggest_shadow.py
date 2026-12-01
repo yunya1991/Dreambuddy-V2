@@ -75,6 +75,8 @@ def test_route_query_contract_unchanged(log, monkeypatch):
     monkeypatch.setitem(
         lrs.EXECUTORS, "price_query", lambda m: {"success": True, "answer": "ok", "data": {}}
     )
+    # SPEC-54e 起执行器会挂 suggestions；本用例只校验影子记录不改契约，先把执行器联想隔离掉
+    monkeypatch.setattr(lrs, "_attach_executor_hooks", lambda result, *a, **k: result)
     monkeypatch.setattr(lrs, "settle_to_cognitive", lambda *a, **k: None, raising=False)
     out = lrs.route_query("BTC现在什么价格")
     assert "suggestions" not in out

@@ -56,6 +56,7 @@ class TestLoadRegistry:
             "executor",
             "l2_analysis",
             "l2_trading_analysis",
+            "l2_orchestration",
             "lobehub_frontend",
             "l1_observer",
             "l1_ops",
