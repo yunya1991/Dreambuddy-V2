@@ -268,7 +268,7 @@ def extract_market_proposition(
 
     # --- CPI：阶梯市场（"Core CPI MoM be 0.3%" / "or less"）或 above/below 阈值 ---
     if "cpi" in lowered:
-        core = "core cpi" in lowered
+        core = "core cpi" in lowered or "cpi core" in lowered
         unit = None
         if re.search(r"\bmom\b|month[- ]over[- ]month|monthly", lowered):
             unit = "mom"
@@ -298,6 +298,55 @@ def extract_market_proposition(
                 value = float(threshold.group(2))
                 kind = _cpi_kind(core=core, unit=unit, value=value)
                 out.append(Proposition("cpi", action, value, period, kind, text))
+            else:
+                # Kalshi KXCPI："Will CPI rise more than X% in October 2026?"（月率）。
+                # 仅在常规阶梯/阈值句式未命中时启用，避免重复命题。
+                rise = re.search(
+                    r"cpi[^0-9]{0,30}?rise\s+more\s+than\s*(-?\d+(?:\.\d+)?)\s*%", lowered
+                )
+                if rise:
+                    value = float(rise.group(1))
+                    out.append(
+                        Proposition(
+                            "cpi",
+                            "above",
+                            value,
+                            period,
+                            _cpi_kind(core=core, unit="mom", value=value),
+                            text,
+                        )
+                    )
+
+    # --- 失业率（Kalshi KXU3 / Poly "Unemployment Rate"）：above/below 阈值 ---
+    u3 = re.search(
+        r"unemployment rate[^%]{0,40}?(above|below|over|under|exceed|more than|less than)"
+        r"\s*(\d+(?:\.\d+)?)\s*%",
+        lowered,
+    )
+    if u3:
+        action = "above" if u3.group(1) in ("above", "over", "exceed", "more than") else "below"
+        out.append(Proposition("u3", action, float(u3.group(2)), period, "rate", text))
+    else:
+        # Poly 主流句式："Will the November unemployment rate be 4.3% or more?"
+        # / "Will US unemployment be 4.1% or lower in December 2024?"
+        # / "be less than or equal to 4.0%"。与 Kalshi above/below 阈值同义配对。
+        u3_be = re.search(
+            r"unemployment(?:\s+rate)?[^%]{0,40}?be\s*(?:less than or equal to\s*)?"
+            r"(\d+(?:\.\d+)?)\s*%(?:\s*or\s*(less|lower|more|higher))?",
+            lowered,
+        )
+        if u3_be:
+            suffix = u3_be.group(2)
+            if "less than or equal to" in lowered:
+                action = "below"
+            else:
+                action = {
+                    "less": "below",
+                    "lower": "below",
+                    "more": "above",
+                    "higher": "above",
+                }.get(suffix, "exact")
+            out.append(Proposition("u3", action, float(u3_be.group(1)), period, "rate", text))
 
     # --- 就业：区间（between Xk and Yk / Xk-Yk）与单边阈值（less than / at least / more than） ---
     jobs_range = re.search(

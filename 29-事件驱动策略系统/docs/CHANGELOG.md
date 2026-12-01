@@ -1,6 +1,15 @@
 # 事件驱动策略系统 — 变更日志
 
-> **版本**：v2.1.3 | **更新日期**：2026-12-01
+> **版本**：v2.1.4 | **更新日期**：2026-12-01
+
+## [2.1.4] - 2026-12-01
+
+### N2 跨场同命题实跑：覆盖不足，不通过（SPEC-29 v0.2 §17.9）
+- 新增 `scripts/pm_n2_cross_venue.py`：Poly/Kalshi 命题键严格全等，1h 价格对齐后按日产出 `pm_cross_venue_disp`，以后续 24h Poly 连续 1h 差分标准差为实现波动并计算 Spearman IC；默认门禁保持覆盖 ≥50 场且 IC ≥0.05。
+- 实测 Poly 419 条命题、Kalshi 442 市场/195 条命题，仅匹配 **2 场**（2026-09/10 核心 CPI MoM above 0.6%）；产出 **41 个日样本，IC=+0.7632**，但 `verdict=insufficient_coverage`，**N2 不通过**。IC 仅来自 2 场，不能替代覆盖门禁。
+- 覆盖缺口为结构性口径错位：U3 为 exact vs above、YoY 为核心 vs 总项、Fed 为变动 bps vs 利率上限水平；Kalshi 宏观系列 2026-09 才上线且无对应 NFP。未强行配对、未放宽门禁、未启动 N3。
+- 修复 Kalshi CPI Core/U3 抽取、`series_ticker` 回退、Poly 45d 历史超单请求上限（改 14d 分窗）及跨断档差分；N2 工具 9 条测试与 N0/N1 相关回归通过。证据：`ml_data/experiments/pm_n2_disp_local.json`。
+- PM 仍 shadow，不接 M1、方向融合或 live。
 
 ## [2.1.3] - 2026-12-01
 
