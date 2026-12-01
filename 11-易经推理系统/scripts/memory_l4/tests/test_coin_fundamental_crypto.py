@@ -148,6 +148,31 @@ class TestFetchProtocolTvl:
 
         assert out["tvl"] == 1234.0
 
+    def test_aggregates_versioned_slugs(self):
+        """新版 /protocols 无 uniswap 汇总项，需聚合 uniswap-v3/unswap-v4。"""
+        ts = (
+            '[{"slug": "uniswap-v3", "tvl": 1000}, '
+            '{"slug": "uniswap-v4", "tvl": 234}, '
+            '{"slug": "uniswap-aggregator", "tvl": 999999}]'
+        )
+
+        def _fake_fetch(db_path, source, category, sub, **kwargs):
+            return {"timeseries": ts}
+
+        with (
+            patch(
+                "force_vector.coin_fundamental_crypto.store_available",
+                return_value=True,
+            ),
+            patch(
+                "force_vector.coin_fundamental_crypto.fetch_latest_record",
+                side_effect=_fake_fetch,
+            ),
+        ):
+            out = _fetch_protocol_tvl("/nonexistent.db", "uniswap")
+
+        assert out["tvl"] == 1234.0
+
 
 # ---------------------------------------------------------------------------
 # BDSM 字段兼容：AAVE revenue_proxy_usd

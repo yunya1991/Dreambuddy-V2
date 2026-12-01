@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import sys
 from statistics import mean, stdev
 from typing import Dict, Optional
@@ -375,12 +376,27 @@ def _fetch_protocol_tvl(db_path: str, protocol: str) -> dict:
         ts = _safe_json(row["timeseries"])
         if not isinstance(ts, list):
             return {}
-        # 在 timeseries 中查找指定 protocol
+        # 在 timeseries 中查找指定 protocol。
+        # DeFiLlama 新版 /protocols 按版本拆分（uniswap-v3 / uniswap-v4），
+        # 无汇总 slug；无精确命中时聚合同主名版本 TVL。
+        target = (protocol or "").lower()
+        exact = None
+        versioned: list = []
         for p in ts:
-            if isinstance(p, dict) and (
-                p.get("slug") == protocol or p.get("name", "").lower() == protocol
-            ):
-                return {"tvl": float(p.get("tvl") or 0.0), "tvl_7d_ago": None}
+            if not isinstance(p, dict):
+                continue
+            slug = str(p.get("slug") or "").lower()
+            name = str(p.get("name") or "").lower()
+            if slug == target or name == target:
+                exact = p
+                break
+            if re.fullmatch(rf"{re.escape(target)}-v\d+", slug):
+                versioned.append(p)
+        if exact is not None:
+            return {"tvl": float(exact.get("tvl") or 0.0), "tvl_7d_ago": None}
+        if versioned:
+            total = sum(float(p.get("tvl") or 0.0) for p in versioned)
+            return {"tvl": total, "tvl_7d_ago": None}
         return {}
     except Exception:
         return {}
