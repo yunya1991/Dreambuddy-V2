@@ -521,7 +521,20 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 - G2 经济：确认组总净收益 ≥ 规则（全部事件都拦）；
 - G3 覆盖：确认组行数 / 可用行数 ≥ 20%。
 
-**状态**：`event_driven/technical_confirm.py` + `scripts/experiments/exp_29_technical_confirm.py` + 9 条单测已落地；云端全量结果待回填。当前仅覆盖 XAU/BTC/NVDA（小时线限制）。
+**状态**：`event_driven/technical_confirm.py` + `scripts/experiments/exp_29_technical_confirm.py` + 9 条单测已落地；当前仅覆盖 XAU/BTC/NVDA（小时线限制）。
+
+**云端结果（2026-12-02，3,104 行 / 1,263 事件）**
+
+| 组 | n | 命中率 | 总净收益 | avg_saved | avg_missed |
+|---|---|---|---|---|---|
+| 全部事件（规则） | 3,104 | 50.68% | **0.3669** | 0.00599 | 0.005915 |
+| 确认组 | 701（22.58%） | **53.35%** | 0.2520 | 0.007159 | 0.007417 |
+
+- 4 窗命中率提升 **4/4**；净收益优于规则 **3/4**（W4 因覆盖收缩而低于规则）；
+- 但确认组 **avg_saved < avg_missed**，单次期望为负，总收益为正仅来自 53.35% 的微弱命中优势；
+- 门禁：G1 PASS、G3 PASS、**G2 FAIL** → **总体不通过**。
+
+**结论**：作为“只拦确认事件”的过滤器不成立，不进入 M1，29 保持 shadow。若继续，只能把它作为低置信度场景的辅助条件**重新预注册**，不得在看到结果后放宽 G2 或改用单次收益口径。
 
 ---
 
