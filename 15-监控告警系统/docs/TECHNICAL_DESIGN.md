@@ -1033,7 +1033,7 @@ SLO 建议：信号 schema 一致率 ≥99%；信号→网关 p95 ≤2s；成交
 | N1 | 引擎调度 | `engines/kline_event_handler.py` `on_kline` → `_run_path_discovery` | K 线事件 | `action`、`d_star`、`ri`、`position_mult` | `trace_id`（N0 生成，推理段贯穿） | `chain_events` N1 + 日志 `[PathDiscovery]` | 异常被 FAIL-OPEN 吞掉，周期静默跳过 |
 | N2 | L1 阻力向量 | `core/resistance_vector.py` `calculate` | market_data + 上轮主矛盾 | `R_up/R_down/R_smooth/R_flow/R_reflexivity/quality_score` | `trace_id` | `chain_events` N2（五维+quality+fallback_flags） | NaN/全 0 → d* 恒 WAIT |
 | N3 | 高阶因子调制 | `EngineRouter.run_path_discovery` → `evolution_pipeline._apply_high_order_factors` | R 向量、子系统桥（22 BCRM/BDSM、43 战略层） | 调制后 R 向量；`n3_compare{before,after,dir_before,dir_after,direction_flip}` | `trace_id` | `chain_events` N3（`enabled` + 影子对比）；开关 `EVOLUTION_N3_HIGH_ORDER` 默认 off | 桥不可用 → 原样返回（N3=skip） |
-| N4 | 路径发现 | `_discover_paths` | R 向量、市场数据 | `paths[]`（source/direction/score）、`d_star_shadow`（`d_star_calibrated`/`costs`/`costs_calibrated`/`wait_mode`/`wait_margin`） | `trace_id` | `chain_events` N4（path_count/validated/d_star_adjusted/d_star_shadow） | 路径为空 → 统计验证失败 → WAIT |
+| N4 | 路径发现 | `_discover_paths` | R 向量、市场数据 | `paths[]`（source/direction/score）、`d_star_shadow`（`d_star_calibrated`/`costs`/`costs_calibrated`/`wait_mode`/`wait_margin`/`wait_mode_effective`/`R_smooth`/`smooth_threshold`） | `trace_id` | `chain_events` N4（path_count/validated/d_star_adjusted/d_star_shadow） | 路径为空 → 统计验证失败 → WAIT |
 | N5 | 主矛盾识别 | 路径发现内 `core/primary_contradiction_detector.py` | 维度特征 | `primary_contradiction{dimension,direction,strength}` | 无（旁路 `_last_primary_contradiction`） | `[Contradiction]` 日志；快照新增 | 识别为空 → payload 为 `unknown/{}` |
 | N6 | 矛盾 Transformer 交叉验证 | `core/cross_validation_gate.py` | G 管线/A 管线结果 | `cv{confidence_mult,shift_signal,divergence_count,degraded_mode,...}` | 无（旁路 `_last_cross_validation`） | 50 周期心跳 | 门禁静默 FAIL-OPEN，无法确认是否在跑 |
 | N7 | 统计验证 | `_select_optimal_path` | 路径得分、conf_mult | `statistical_validation{validated,best_score,score_gap,low_conviction}` | 无 | `[PathDiscovery]` | 阈值/乘数联动导致长期 validated=false |
@@ -1351,7 +1351,7 @@ SL/TP 补挂新鲜度不进 watchdog（无持仓时本就不写审计），由 P
 | N1 引擎调度 | `pipeline_runs_total{symbol,result}`、`pipeline_last_success_ts` | `ChainBroken` | `23/runtime/chain_events-<date>.jsonl`（`stage=N1`） |
 | N2 L1 阻力向量 | `r_vector_quality_score`、`r_vector_degenerate_ratio` | 观察（Grafana） | `stage=N2`；`[PathDiscovery]` 日志 |
 | N3 高阶因子 | `high_order_applied_ratio` | 观察 | `stage=N3` |
-| N4 路径发现 | `paths_discovered`、`paths_valid_ratio`、`dstar_calibrated_enabled`、`dstar_calibrated_wait_1h`、`dstar_calibrated_trade_1h`、`dstar_calibrated_flip_1h` | `ChainBroken`、`DstarCalibratedModeOff`(P2)、`DstarCalibratedAllWait`(P2) | `stage=N4`（`data.d_star_shadow`：`wait_mode` / `d_star_calibrated` / 两套 `costs`） |
+| N4 路径发现 | `paths_discovered`、`paths_valid_ratio`、`dstar_calibrated_enabled`、`dstar_calibrated_wait_1h`、`dstar_calibrated_trade_1h`、`dstar_calibrated_flip_1h`、`dstar_wait_mode_effective`、`dstar_auto_legacy_1h`、`dstar_auto_calibrated_1h`、`dstar_auto_switch_events_1h`、`dstar_smooth_threshold`、`r_smooth{symbol}` | `ChainBroken`、`DstarCalibratedModeOff`(P2)、`DstarCalibratedAllWait`(P2)、**`DstarAutoSwitchThrash`**(P2) | `stage=N4`（`data.d_star_shadow`：`wait_mode` / `wait_mode_effective` / `d_star_calibrated` / `costs` / `costs_calibrated` / `R_smooth` / `smooth_threshold`） |
 | N2 反射性 | `r_reflexivity`、`r_reflexivity_distinct_24h`、`r_refl_sentiment_score`、`r_refl_spread_bps`、`r_refl_liq_term` | `ReflexivityConstant`(P3) | `stage=N2`（`data.r_inputs`：`news_sentiment_score` / `bid_ask_spread_bps` / `refl_components`） |
 | N5 主矛盾 | `contradiction_present_ratio`、`contradiction_dimension` | `ContradictionMissing`(P1) | `stage=N5`；`[Contradiction]` |
 | N6 交叉验证 | `cv_present_ratio`、`cv_degraded{mode}` | `CrossValidationMissing`(P1)、`CrossValidationDegraded`(P2) | `stage=N6` |
@@ -1397,6 +1397,11 @@ SL/TP 补挂新鲜度不进 watchdog（无持仓时本就不写审计），由 P
 | `dstar_calibrated_enabled` | 1=calibrated 口径生效 | `DstarCalibratedModeOff`(P2, 30m) | 查 `systemctl show -p Environment dreambuddy-entry23 \| grep DSTAR`；drop-in 是否被覆盖 |
 | `dstar_wait_mode{mode}` | 当前口径（legacy/calibrated） | — | 与 enabled 交叉确认 |
 | `dstar_calibrated_wait_1h` / `_trade_1h` / `_flip_1h` | 近 1h 校准口径 WAIT/交易/与 legacy 分歧计数 | `DstarCalibratedAllWait`(P2, 6h) | 全 WAIT → 查 N4 `d_star_shadow.costs*` 与 margin；`flip` 持续 100% 说明 legacy 影子已完全失效 |
+| `dstar_wait_mode_effective{mode}` | F10 auto 模式**实际生效模式**（legacy/calibrated），与配置值 `wait_mode` 对比 | — | 配置=auto 但 effective 长期停在某一端 → 查 `dstar_smooth_threshold` 是否合理、R_smooth 是否被钉死 |
+| `dstar_auto_legacy_1h` / `_calibrated_1h` | 近 1h auto 模式选 legacy/calibrated 的次数 | — | 震荡期应 legacy 占多数（R_smooth≥0.50），趋势期应 calibrated 占多数；长期失衡 → 市场 regime 已变需调整 threshold |
+| `dstar_auto_switch_events_1h` | 近 1h auto 模式在同一 symbol 上 `effective_mode` 切换次数 | **`DstarAutoSwitchThrash`**(P2, 30min ≥3 次) | 频繁切换 → R_smooth 在 threshold 附近震荡（regime 剧烈）；可临时手动锁定 `EVOLUTION_DSTAR_WAIT_MODE=legacy` 绕过 |
+| `dstar_smooth_threshold` | 当前 auto 模式切换阈值（默认 0.50，env `EVOLUTION_DSTAR_SMOOTH_THRESHOLD` 覆盖） | — | 查 drop-in `10-dstar.conf` 是否与预期一致 |
+| `r_smooth{symbol}` | 每 symbol 当前 R_smooth 值（auto 切换依据） | — | 与 `dstar_wait_mode_effective` 联合判读：R_smooth≥threshold 应选 legacy；云端实测 CVX/NEAR R_smooth≈0.93/thr=0.5/eff=legacy ✅ |
 | `r_reflexivity` / `_distinct_24h` / `r_refl_sentiment_score` / `r_refl_spread_bps` / `r_refl_liq_term` | 近 24h 反射性 4:3:3 分项与去重值数（=1 表示恒定） | `ReflexivityConstant`(P3, 6h) | 恒定 → 查 N2 `data.r_inputs`：sentiment 是否钉死 1.0、spread 是否缺失（liq_term 恒 0.5）、corr_term 是否 0.5 |
 | `ri_neutral_1h` | ri 恰为 0.5 的 N9 条数 | — | 与 `ess_direction_empty_1h`、`reflection_eligible_1h` 联合判读 |
 | `ess_direction_empty_1h` | ESS 方向为空的 N9 条数 | `EssDirectionEmpty`(P2, 1h) | ESS top 组合是否又变成纯离场组合 |
