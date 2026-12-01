@@ -5,7 +5,7 @@
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -32,46 +32,59 @@ def bus_path(monkeypatch, tmp_path):
     return path
 
 
-# ── 29-event：event_type=none → 不发布 ──
-def test_event_none_not_published(monkeypatch, tmp_path, bus_path, capsys):
+# ── 29-event：VetoState 无 target → 不发布 ──
+def test_event_no_target_not_published(monkeypatch, tmp_path, bus_path, capsys):
     state = {
-        "symbol": "BTC",
+        "schema_version": "1.2",
         "updated_at": _now(),
-        "signal": {"signal": "neutral", "strength": 0.0, "event_type": "none"},
+        "mode": "shadow",
+        "state": "inactive",
+        "targets": [],
+        "symbol_targets": [],
+        "sector_targets": [],
     }
-    state_path = tmp_path / "event_driven_state.json"
+    state_path = tmp_path / "event_veto_state.json"
     state_path.write_text(json.dumps(state), encoding="utf-8")
     monkeypatch.setattr(event_driven_adapter, "_29_STATE_PATH", str(state_path))
 
     rc = event_driven_adapter.main()
     assert rc == 1
-    assert not os.path.exists(bus_path), "无事件不应写总线"
-    assert "无有效事件" in capsys.readouterr().out
+    assert not os.path.exists(bus_path), "无 target 不应写总线"
+    assert "无有效 target" in capsys.readouterr().out
 
 
-# ── 29-event：event_type 缺失 → 不发布 ──
-def test_event_missing_type_not_published(monkeypatch, tmp_path, bus_path):
+# ── 29-event：VetoState 陈旧（>4h）→ 不发布 ──
+def test_event_stale_not_published(monkeypatch, tmp_path, bus_path, capsys):
+    stale = (datetime.now(timezone.utc) - timedelta(hours=5)).isoformat()
     state = {
-        "symbol": "BTC",
-        "updated_at": _now(),
-        "signal": {"signal": "long", "strength": 0.7},
+        "updated_at": stale,
+        "mode": "live",
+        "state": "active",
+        "symbol_targets": [
+            {"symbol": "BTC", "direction": "long", "strength": 0.9},
+        ],
     }
-    state_path = tmp_path / "event_driven_state.json"
+    state_path = tmp_path / "event_veto_state.json"
     state_path.write_text(json.dumps(state), encoding="utf-8")
     monkeypatch.setattr(event_driven_adapter, "_29_STATE_PATH", str(state_path))
 
     assert event_driven_adapter.main() == 1
     assert not os.path.exists(bus_path)
+    assert "stale" in capsys.readouterr().out
 
 
-# ── 29-event：真实事件 → 正常发布 ──
-def test_event_present_published(monkeypatch, tmp_path, bus_path):
+# ── 29-event：有效 symbol_target → 正常发布 ──
+def test_event_target_published(monkeypatch, tmp_path, bus_path):
     state = {
-        "symbol": "BTC",
+        "schema_version": "1.2",
         "updated_at": _now(),
-        "signal": {"signal": "long", "strength": 0.7, "event_type": "FOMC"},
+        "mode": "shadow",
+        "state": "active",
+        "symbol_targets": [
+            {"symbol": "BTC", "direction": "long", "strength": 0.7, "event_ids": ["e1"]},
+        ],
     }
-    state_path = tmp_path / "event_driven_state.json"
+    state_path = tmp_path / "event_veto_state.json"
     state_path.write_text(json.dumps(state), encoding="utf-8")
     monkeypatch.setattr(event_driven_adapter, "_29_STATE_PATH", str(state_path))
 
@@ -79,7 +92,9 @@ def test_event_present_published(monkeypatch, tmp_path, bus_path):
     with open(bus_path, encoding="utf-8") as f:
         bus = json.load(f)
     assert bus["signal_count"] == 1
-    assert bus["signals"][0]["payload"]["event_type"] == "FOMC"
+    assert bus["signals"][0]["source"] == "29-event"
+    assert bus["signals"][0]["direction"] == "long"
+    assert bus["signals"][0]["payload"]["shadow"] is True
 
 
 # ── 40-cycle：无技术锚资产（assets 空）→ cycle 信号不发布（divergence 独立发布）──

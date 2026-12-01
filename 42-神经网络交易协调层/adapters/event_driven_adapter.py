@@ -1,54 +1,44 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""29 层 Publisher 适配器（42 层 registry.yaml 声明的接入点）。
+"""29 层 Publisher 适配器（42 层 registry.yaml 的 ``29-event`` 接入点）。
 
-DEPRECATED（2026-12-01）：23 层已移除 29 影子状态写入，本适配器依赖的
-event_driven_state.json 不再产生；当前只会在文件缺失时 fail-open（unavailable）。
-未来恢复应改为直读 29 `runtime/event_veto_state.json`（VetoState schema）。
+数据源（只读）：29 ``runtime/event_veto_state.json``（VetoState schema 1.1/1.2）。
 
-职责（42 层 SPEC §2.3/§2.4 一期接入清单）：
-- 只读 29 层事件驱动策略影子模式状态 event_driven_state.json，不侵入 29 系统
-- 信号来源：23 层 kline_event_handler 调用 29 层 EventDrivenStrategy.evaluate()
-  评估后写入（跨进程 JSON 通信，11 层 data_server 仅读取供前端展示）
-- 将事件驱动信号转换为统一 SignalSchema 信号发布到总线，source=29-event
-- direction = signal.signal（long/short/neutral）
-- confidence = signal.strength（事件冲击强度，区分度优于数据完整度 confidence）
-- risk_exposure_hint = signal.elasticity（弹性系数，取绝对值）
-- horizon=hours（事件驱动短周期信号）；expires_at 4h（事件窗口时效）
-- 新鲜度预检：状态超过 4h 不发布（与信号时效一致）
-- fail-open：状态文件缺失/损坏/无信号 → 返回 unavailable，不阻断总线
+转换规则：
+- 每个 ``symbol_targets`` 发一条信号；无 symbol_targets 时展开
+  ``sector_targets[].symbols``；再回退 ``targets[].symbols``；
+- ``direction`` = target.direction（long/short），``confidence`` = strength，
+  ``horizon`` = hours，``expires_at`` 优先取 target.expires_at（缺失 → now+4h）；
+- 同一 symbol 多方向冲突时保留强度更高者，payload 记录冲突；
+- ``mode`` / ``state`` 原样放入 payload 并标 ``shadow = (mode != "live")``，
+  消费方自行甄别；适配器不做拦截决策。
 
-用法：python3 event_driven_adapter.py（独立运行时打印发布结果）
+fail-open：文件缺失/损坏、``updated_at`` 超过 4h、无有效 target → ``unavailable``，
+不阻断总线。
+
+用法：``python3 event_driven_adapter.py [--state PATH]``
 """
 
+from __future__ import annotations
+
+import argparse
 import json
 import os
 import re
 import sys
 from datetime import datetime, timedelta, timezone
 
-# R-42-04/P1-03：DREAMBUDDY_ROOT 环境变量统一模块根路径；未设置时按 __file__ 推导（仓库内模块同级布局）
 _DREAMBUDDY_ROOT = os.environ.get("DREAMBUDDY_ROOT") or os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
-
-# 29 层影子模式状态文件路径（由 23 层 kline_event_handler 写入）
 _29_STATE_PATH = os.path.join(
-    os.path.join(_DREAMBUDDY_ROOT, "11-易经推理系统"),
-    "data",
-    "event_driven_state.json",
+    _DREAMBUDDY_ROOT, "29-事件驱动策略系统", "runtime", "event_veto_state.json"
 )
-
-# 42 层 SignalBus 模块路径
 _42_ROOT = os.path.join(_DREAMBUDDY_ROOT, "42-神经网络交易协调层")
 
-# 状态新鲜度上限（事件驱动信号时效 4h）
 _MAX_AGE_SECONDS = 4 * 3600
-
-_VALID_DIRECTIONS = ("long", "short", "neutral")
-
-# 无有效事件的事件类型取值（源头无信号不发布）
-_NO_EVENT_TYPES = ("", "none", "null", "no_event")
+_DEFAULT_TTL = timedelta(hours=4)
+_VALID_DIRECTIONS = ("long", "short")
 
 
 def _now() -> datetime:
@@ -60,145 +50,186 @@ def _parse_ts(value):
     if not value:
         return None
     try:
-        ts = datetime.fromisoformat(str(value))
-        if ts.tzinfo is None:
-            ts = ts.replace(tzinfo=timezone.utc)
-        return ts
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except (TypeError, ValueError):
         return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
 
 
-def load_state(path: str = None):
-    """只读加载 29 层事件驱动影子状态（fail-open）。返回 (state, note)。"""
-    path = path or _29_STATE_PATH
+def _as_float(value, default=0.0):
     try:
-        if not os.path.exists(path):
-            return None, "event_driven_state.json 不存在（fail-open）"
-        with open(path, encoding="utf-8") as f:
-            state = json.load(f)
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def load_state(path: str | None = None):
+    """只读加载 29 VetoState（fail-open）。返回 ``(state, note)``。"""
+    target = path or _29_STATE_PATH
+    try:
+        if not os.path.exists(target):
+            return None, "event_veto_state.json 不存在（fail-open）"
+        with open(target, encoding="utf-8") as handle:
+            state = json.load(handle)
         if not isinstance(state, dict):
-            return None, "event_driven_state 格式非法（fail-open）"
+            return None, "event_veto_state 格式非法（fail-open）"
+        if _parse_ts(state.get("updated_at")) is None:
+            return None, "event_veto_state 缺 updated_at（fail-open）"
         return state, None
     except Exception as exc:  # noqa: BLE001
         return None, "加载失败（fail-open）: {}".format(exc)
 
 
-def build_signal(state: dict) -> dict:
-    """将 29 层事件驱动影子状态转换为统一 SignalSchema 信号。"""
-    now = _now()
-    sig = state.get("signal") or {}
-    main_chain = state.get("main_chain") or {}
+def _target_rows(state: dict) -> list[dict]:
+    """按 symbol_targets → sector_targets → targets 的优先级展开候选。"""
+    rows: list[dict] = []
+    for target in state.get("symbol_targets") or []:
+        if not isinstance(target, dict):
+            continue
+        symbol = str(target.get("symbol") or "").strip()
+        if symbol:
+            rows.append({**target, "symbol": symbol, "layer": "symbol"})
+    if rows:
+        return rows
 
-    direction = str(sig.get("signal") or "neutral")
-    if direction not in _VALID_DIRECTIONS:
-        direction = "neutral"
+    for target in state.get("sector_targets") or []:
+        if not isinstance(target, dict):
+            continue
+        for symbol in target.get("symbols") or []:
+            symbol = str(symbol or "").strip()
+            if symbol:
+                rows.append({**target, "symbol": symbol, "layer": "sector"})
+    if rows:
+        return rows
 
-    confidence = max(0.0, min(1.0, float(sig.get("strength") or 0.0)))
-    elasticity = abs(max(-1.0, min(1.0, float(sig.get("elasticity") or 0.0))))
-
-    return {
-        # P1-01：确定性 signal_id（同 source+标的当日重跑幂等替换）
-        "signal_id": "sig_29-event_{}_{}".format(
-            re.sub(r"[^A-Za-z0-9]+", "_", str(state.get("symbol") or "MACRO")),
-            now.strftime("%Y%m%d"),
-        ),
-        "source": "29-event",
-        "ts": now.isoformat(),
-        "symbol": str(state.get("symbol") or "MACRO"),
-        "direction": direction,
-        "confidence": confidence,
-        "horizon": "hours",
-        "risk_exposure_hint": elasticity,
-        "expires_at": (now + timedelta(hours=4)).isoformat(),
-        "payload": {
-            "event_type": sig.get("event_type"),
-            "event_phase": sig.get("event_phase"),
-            "data_completeness": sig.get("confidence"),
-            "scores": sig.get("scores"),
-            "reason": sig.get("reason"),
-            "forward_guidance": sig.get("forward_guidance"),
-            "mode": sig.get("mode"),
-            "main_chain_d_star": main_chain.get("d_star"),
-            "main_chain_action": main_chain.get("action"),
-            "main_chain_regime": main_chain.get("regime"),
-            "state_mode": state.get("mode"),
-            "state_updated_at": state.get("updated_at"),
-        },
-    }
+    for target in state.get("targets") or []:
+        if not isinstance(target, dict):
+            continue
+        for symbol in target.get("symbols") or []:
+            symbol = str(symbol or "").strip()
+            if symbol:
+                rows.append({**target, "symbol": symbol, "layer": "class"})
+    return rows
 
 
-def main() -> int:
-    if _42_ROOT not in sys.path:
-        sys.path.insert(0, _42_ROOT)
-    from signal_bus import SignalBus  # noqa: E402
+def build_signals(state: dict, now: datetime | None = None) -> list[dict]:
+    """VetoState → SignalSchema 列表（同一 symbol 冲突保留强度更高者）。"""
+    moment = now or _now()
+    mode = str(state.get("mode") or "shadow")
+    shadow = mode != "live"
+    chosen: dict[str, dict] = {}
+    conflicts: dict[str, list[str]] = {}
 
-    state, note = load_state()
+    for row in _target_rows(state):
+        direction = str(row.get("direction") or "").lower()
+        if direction not in _VALID_DIRECTIONS:
+            continue
+        expires = _parse_ts(row.get("expires_at")) or (moment + _DEFAULT_TTL)
+        if expires <= moment:
+            continue
+        strength = max(0.0, min(1.0, _as_float(row.get("strength"))))
+        symbol = row["symbol"]
+        candidate = {
+            "signal_id": "sig_29-event_{}_{}".format(
+                re.sub(r"[^A-Za-z0-9]+", "_", symbol), moment.strftime("%Y%m%d")
+            ),
+            "source": "29-event",
+            "ts": moment.isoformat(),
+            "symbol": symbol,
+            "direction": direction,
+            "confidence": round(strength, 4),
+            "horizon": "hours",
+            "risk_exposure_hint": round(strength, 4),
+            "expires_at": expires.isoformat(),
+            "payload": {
+                "mode": mode,
+                "state": state.get("state"),
+                "shadow": shadow,
+                "layer": row.get("layer"),
+                "sector_id": row.get("sector_id"),
+                "asset_class": row.get("asset_class"),
+                "event_ids": row.get("event_ids") or [],
+                "evidence": row.get("evidence") or {},
+                "veto_audit_id": state.get("audit_id"),
+                "state_updated_at": state.get("updated_at"),
+            },
+        }
+        previous = chosen.get(symbol)
+        if previous and previous["direction"] != direction:
+            conflicts.setdefault(symbol, [previous["direction"]])
+            conflicts[symbol].append(direction)
+            if previous["confidence"] >= candidate["confidence"]:
+                continue
+        chosen[symbol] = candidate
+
+    for symbol, directions in conflicts.items():
+        if symbol in chosen:
+            chosen[symbol]["payload"]["direction_conflict"] = sorted(set(directions))
+    return sorted(chosen.values(), key=lambda item: item["confidence"], reverse=True)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="29 VetoState → 42 SignalBus 适配器")
+    parser.add_argument("--state", default=None, help="覆盖 VetoState 路径")
+    args = parser.parse_args([] if argv is None else argv)
+
+    state, note = load_state(args.state)
     if state is None:
         print(json.dumps({"status": "unavailable", "reason": note}, ensure_ascii=False))
         return 1
 
-    sig = state.get("signal") or {}
-    if sig.get("signal") not in _VALID_DIRECTIONS:
-        print(
-            json.dumps(
-                {"status": "unavailable", "reason": "无有效事件驱动信号（fail-open）"},
-                ensure_ascii=False,
-            )
-        )
-        return 1
-    # 源头无信号不发：event_type 为空/none 视为无事件（避免发布 neutral 0 置信噪音）
-    if str(sig.get("event_type") or "").strip().lower() in _NO_EVENT_TYPES:
+    updated = _parse_ts(state.get("updated_at"))
+    age = (_now() - updated).total_seconds() if updated else None
+    if age is not None and age > _MAX_AGE_SECONDS:
         print(
             json.dumps(
                 {
-                    "status": "unavailable",
-                    "reason": "无有效事件（event_type={}），不发布".format(sig.get("event_type")),
+                    "status": "stale",
+                    "reason": "VetoState 超过 4h，不发布",
+                    "age_seconds": round(age, 1),
                 },
                 ensure_ascii=False,
             )
         )
         return 1
 
-    # 新鲜度预检：状态超过 4h 不发布
-    updated = _parse_ts(state.get("updated_at"))
-    if updated is not None:
-        age = (_now() - updated).total_seconds()
-        if age > _MAX_AGE_SECONDS:
-            print(
-                json.dumps(
-                    {
-                        "status": "stale",
-                        "reason": "事件驱动状态超过 4h，不发布",
-                        "age_seconds": round(age, 1),
-                    },
-                    ensure_ascii=False,
-                )
+    signals = build_signals(state)
+    if not signals:
+        print(
+            json.dumps(
+                {
+                    "status": "unavailable",
+                    "reason": "VetoState 无有效 target（state={}）".format(state.get("state")),
+                },
+                ensure_ascii=False,
             )
-            return 1
+        )
+        return 1
 
-    signal = build_signal(state)
+    if _42_ROOT not in sys.path:
+        sys.path.insert(0, _42_ROOT)
+    from signal_bus import SignalBus  # noqa: E402
+
     bus = SignalBus()
-    result = bus.publish(signal)
+    results = [bus.publish(signal) for signal in signals]
     bus.flush()
     print(
         json.dumps(
             {
-                "publish_result": result.get("status"),
-                "reason": result.get("reason"),
-                "signal_id": signal.get("signal_id"),
-                "source": signal.get("source"),
-                "symbol": signal.get("symbol"),
-                "direction": signal.get("direction"),
-                "confidence": signal.get("confidence"),
-                "risk_exposure_hint": signal.get("risk_exposure_hint"),
+                "published": len(signals),
+                "accepted": sum(1 for item in results if item.get("status") == "accepted"),
+                "symbols": [signal["symbol"] for signal in signals],
+                "mode": state.get("mode"),
+                "state": state.get("state"),
                 "bus_signal_count": bus.snapshot()["signal_count"],
-                "bus_sources": bus.snapshot()["sources"],
             },
             ensure_ascii=False,
             indent=2,
         )
     )
-    return 0 if result.get("status") == "accepted" else 1
+    return 0
 
 
 if __name__ == "__main__":
