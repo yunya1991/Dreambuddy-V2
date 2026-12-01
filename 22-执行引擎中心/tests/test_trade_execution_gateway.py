@@ -679,7 +679,7 @@ def test_margin_precheck_fail_open_when_balance_unavailable(tmp_path, monkeypatc
 
 
 def test_contract_ts_missing_is_backfilled_at_gateway_boundary(tmp_path):
-    """契约 v1.2 要求 ts；Gateway 边界补齐校验视图，缺 ts 的 dict 不再产生 ts 违规。"""
+    """缺 ts 的 dict 在 Gateway 边界补齐校验视图，不再产生 ts 违规告警。"""
     fake_okx = _FakeOkx()
     gw = TradeExecutionGateway(okx_client=fake_okx, audit_path=tmp_path / "gateway.jsonl")
 

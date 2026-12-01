@@ -912,7 +912,8 @@ class TradeExecutionGateway:
             ExecutionResult: passed=13是否通过, executed=是否实际下单。
         """
         if isinstance(decision, dict):
-            # 契约 v1.2 要求 ts；Gateway 是系统边界，缺省时以当前 UTC 补齐「校验视图」，
+            # 契约 v1.2 要求 ts。Gateway 是系统边界：调用方（含旧路径/外部脚本）
+            # 漏 ts 时以当前 UTC 补齐「校验视图」，消除 ts 告警噪声；
             # 不改写调用方原始决策语义（下游仍按原 dict 执行）。
             _contract_view = decision
             if not decision.get("ts"):
