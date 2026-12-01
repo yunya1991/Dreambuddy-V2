@@ -805,6 +805,167 @@ def _get_risk_engine():
     return _RISK_ENGINE
 
 
+# ── 13 域离场引擎（影子模式：只观察，绝不驱动真实平仓）──
+# 2026-12-01 用户决策 A：v15 先接 13 域 check_exit（影子）再停 16 域。
+# 独立 ExitEngine 实例，不复用事前风控引擎配置，避免污染 pre_trade_check 语义。
+V15_EXIT_SHADOW_ENABLED = get_config_bool("V15_EXIT_SHADOW_ENABLED", True)
+# Task 10：13 域离场实盘开关（默认关）。需显式开启且**无** kill 文件才驱动真实平仓。
+V15_EXIT_LIVE_ENABLED = get_config_bool("V15_EXIT_LIVE_ENABLED", False)
+_V15_EXIT_KILL_FILE = BASE_DIR / "artifacts" / "V15_EXIT_LIVE_KILL"
+
+_EXIT_SHADOW_CONFIG = {
+    "max_loss_stop": {"max_loss_margin_pct": 0.5},
+    "max_hold_time": {"max_hold_sec": 30 * 86400},
+    "stop_loss_barrier": {"stop_method": "pct", "stop_loss_pct": 0.04},
+    "take_profit_barrier": {"tp_method": "pct", "take_profit_pct": 0.06, "tp_reduce_frac": 0.5},
+    "time_barrier": {"time_barrier_sec": 86400, "time_barrier_min_profit_pct": 0.01},
+    "trailing_stop": {"trailing_arm_pct": 0.02, "trailing_pct": 0.025},
+    "exit_regimes": {
+        "trend": {
+            "trailing_stop": {
+                "trailing_method": "chandelier",
+                "trailing_arm_pct": 0.01,
+                "chandelier_N": 22,
+                "chandelier_k": 3.0,
+            },
+            "max_hold_time": {"max_hold_sec": 365 * 86400},
+            "time_barrier": {"time_barrier_sec": 365 * 86400, "time_barrier_min_profit_pct": 0.01},
+        },
+        "chop": {
+            "trailing_stop": {"trailing_arm_pct": 0.02, "trailing_pct": 0.02},
+        },
+    },
+}
+
+_EXIT_SHADOW_ENGINE = None
+_EXIT_SHADOW_INIT_FAILED = False
+
+
+def _get_exit_shadow_engine():
+    """懒加载 13 域 ExitEngine（独立实例）；初始化失败后不再重试（fail-open）。"""
+    global _EXIT_SHADOW_ENGINE, _EXIT_SHADOW_INIT_FAILED
+    if _EXIT_SHADOW_ENGINE is not None or _EXIT_SHADOW_INIT_FAILED:
+        return _EXIT_SHADOW_ENGINE
+    try:
+        risk_module_path = BASE_DIR.parent / "13-通用风控模块"
+        if str(risk_module_path) not in sys.path:
+            sys.path.insert(0, str(risk_module_path))
+        from rules.exit_rules import register_default_exit_rules
+
+        from core.exit_engine import ExitEngine
+        from core.registry import RuleRegistry
+
+        registry = RuleRegistry()
+        register_default_exit_rules(registry, {})
+        _EXIT_SHADOW_ENGINE = ExitEngine(registry=registry, config=_EXIT_SHADOW_CONFIG)
+        _log("[离场-影子] 13 域 ExitEngine 初始化成功（只观察，不驱动平仓）")
+    except Exception as e:
+        _EXIT_SHADOW_INIT_FAILED = True
+        _log(f"[离场-影子] 初始化失败，降级跳过: {e}")
+    return _EXIT_SHADOW_ENGINE
+
+
+def _shadow_check_exit(coin, pos, current_price, state=None):
+    """13 域 check_exit 影子评估：只记录决策，**绝不**驱动真实平仓。
+
+    返回 ExitResult 或 None（引擎不可用 / 数据不足 / 异常 → fail-open None）。
+    影子状态写入 pos["shadow_*"]，供下一轮 Chandelier 滚动窗口与 armed 状态延续。
+    """
+    if not V15_EXIT_SHADOW_ENABLED:
+        return None
+    engine = _get_exit_shadow_engine()
+    if engine is None:
+        return None
+    try:
+        from core.context import Direction, MarketSnapshot, PositionState
+
+        entry = float(pos.get("entry_price") or 0)
+        if entry <= 0 or current_price <= 0:
+            return None
+
+        is_short = str(pos.get("direction", "LONG")).upper() == "SHORT"
+        sign = -1.0 if is_short else 1.0
+        pnl_pct = (current_price - entry) / entry * sign
+
+        age_sec = 0.0
+        open_time = pos.get("open_time")
+        if open_time:
+            try:
+                opened = datetime.fromisoformat(str(open_time).replace("Z", "+00:00"))
+                age_sec = max(0.0, (datetime.now(timezone.utc) - opened).total_seconds())
+            except Exception:
+                age_sec = 0.0
+
+        try:
+            from core.regime_adapter import resolve_exit_regime
+
+            regime = resolve_exit_regime(coin).exit_regime
+        except Exception:
+            regime = "default"
+
+        atr_pct = float(pos.get("atr_pct", 0.02) or 0.02)
+        position = PositionState(
+            coin=coin,
+            side=Direction.SHORT if is_short else Direction.LONG,
+            entry_price=entry,
+            current_price=current_price,
+            unrealized_pnl_pct=pnl_pct,
+            position_age_sec=age_sec,
+            atr_pct=atr_pct if atr_pct > 0 else 0.02,
+            leverage=float(pos.get("leverage", 1.0) or 1.0),
+            mfe_pnl_pct=float(pos.get("shadow_mfe_pnl_pct", 0.0) or 0.0),
+            trailing_armed=bool(pos.get("shadow_trailing_armed", False)),
+            trailing_stop_price=float(pos.get("shadow_trailing_stop", 0.0) or 0.0),
+            metadata={"_px_window": list(pos.get("shadow_px_window", []))},
+        )
+        market = MarketSnapshot(coin=coin, price=current_price, atr_pct=position.atr_pct)
+
+        res = engine.check(position, market, None, exit_regime=regime)
+
+        # 回写影子状态（仅 shadow_* 字段，不触碰真实持仓/下单字段）
+        pos["shadow_exit_regime"] = regime
+        pos["shadow_mfe_pnl_pct"] = position.mfe_pnl_pct
+        pos["shadow_trailing_armed"] = position.trailing_armed
+        pos["shadow_trailing_stop"] = position.trailing_stop_price
+        pos["shadow_px_window"] = list(position.metadata.get("_px_window", []))
+        pos["shadow_last_action"] = res.action.value
+        pos["shadow_last_reason"] = res.reason
+        _log(
+            f"[离场-影子][{coin}] {res.action.value} regime={regime} "
+            f"pnl={pnl_pct:.2%} reason={res.reason}"
+        )
+        return res
+    except Exception as e:
+        _log(f"[离场-影子][{coin}] 检查异常(降级跳过): {e}")
+        return None
+
+
+def _exit_live_enabled():
+    """实盘开关：需显式开启且 kill 文件不存在；异常一律视为关闭（fail-safe）。"""
+    if not V15_EXIT_LIVE_ENABLED:
+        return False
+    try:
+        return not _V15_EXIT_KILL_FILE.exists()
+    except Exception:
+        return False
+
+
+def _apply_live_exit(client, coin, pos, state, current_price, res):
+    """若实盘开关开启且 13 域决策为 CLOSE → 执行真实平仓一次；否则不动（返回 False）。
+
+    kill switch：删除/创建 ``artifacts/V15_EXIT_LIVE_KILL`` 即可即时阻断（每 tick 检查）。
+    """
+    if res is None or not _exit_live_enabled():
+        return False
+    if getattr(getattr(res, "action", None), "value", None) != "close":
+        return False
+    reason = getattr(res, "reason", "")
+    _log(f"[离场-实盘][{coin}] 13域 CLOSE 触发: {reason}")
+    return _execute_close_position(
+        client, coin, pos, state, reason=f"13域:{reason}", exit_price=current_price
+    )
+
+
 def _log(msg):
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     line = f"[{ts}] {msg}"
@@ -3051,6 +3212,11 @@ def check_take_profit(client, coin, pos, state):
             profit_pct = (entry_price - current_price) / entry_price
         else:
             profit_pct = (current_price - entry_price) / entry_price
+
+        # ── 13 域离场评估：默认影子只记录；仅当实盘开关开启且无 kill 文件才执行平仓 ──
+        _exit_res = _shadow_check_exit(coin, pos, current_price, state)
+        if _apply_live_exit(client, coin, pos, state, current_price, _exit_res):
+            return True
 
         # 使用 pos 中保存的 tp_pct（RAISE_TP 提高后的值），回退到动态计算值
         tp_pct = pos.get("take_profit_pct", params["take_profit_pct"])
