@@ -15,6 +15,8 @@
     cd 29-事件驱动策略系统
     python3 scripts/experiments/exp_29_pm_gain.py                 # 仅复现 base
     python3 scripts/experiments/exp_29_pm_gain.py --pm-db ./data/dreambuddy_core.db
+    # 离线研究（历史回填蜡烛 available_at≈今天，严格 PIT 取不到 → 放宽并标记）
+    python3 scripts/experiments/exp_29_pm_gain.py --pm-db ./data/dreambuddy_core.db --pm-research-asof
     python3 scripts/experiments/exp_29_pm_gain.py --pm-fixtures ml_data/pm_features.jsonl
 
 输出
@@ -29,7 +31,7 @@ import copy
 import json
 import statistics
 import sys
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -123,8 +125,17 @@ def _load_fixtures(path: Path) -> dict[str, dict]:
     return mapping
 
 
-def _load_from_dal(rows: list[dict], db_path: str, max_rows: int) -> dict[str, dict]:
-    """FAIL-OPEN：无 pm 数据 / DAL 不可用 → 返回空映射（覆盖率 0）。"""
+def _load_from_dal(
+    rows: list[dict], db_path: str, max_rows: int, *, research_asof: bool = False
+) -> dict[str, dict]:
+    """FAIL-OPEN：无 pm 数据 / DAL 不可用 → 返回空映射（覆盖率 0）。
+
+    ``research_asof=True`` 为离线研究模式（PIT 放宽）：19 ``load_outcome_history``
+    强制 ``available_at <= as_of``，而 18 历史回填按 SPEC §7.7 把 ``available_at``
+    记为采集时刻（≈今天），历史 as_of 永远看不到。研究模式下改用 as_of=now 拉取
+    全量，再在本地按 ``source_ts <= t0`` 截断，结果标记 ``pit_relaxed``，
+    禁止用于 live / 生产决策。
+    """
     import os
 
     os.environ["DAL_DB_PATH"] = db_path
@@ -138,6 +149,7 @@ def _load_from_dal(rows: list[dict], db_path: str, max_rows: int) -> dict[str, d
         return {}
     service = get_prediction_market_query_service()
     repo = get_prediction_market_repo()
+    now = datetime.now(timezone.utc)
     mapping: dict[str, dict] = {}
     for row in rows[:max_rows]:
         event_id = str(row.get("event_id") or "")
@@ -145,9 +157,10 @@ def _load_from_dal(rows: list[dict], db_path: str, max_rows: int) -> dict[str, d
         topic = str(row.get("asset_class") or "")
         if not event_id or t0 is None or event_id in mapping or not topic:
             continue
+        asof = now if research_asof else t0
         try:
             result = service.search(
-                MarketSearchQuery(topic=topic, active_only=False, limit=3, as_of=t0)
+                MarketSearchQuery(topic=topic, active_only=False, limit=3, as_of=asof)
             )
             if not result.items or not result.items[0].outcome_uid:
                 continue
@@ -156,7 +169,7 @@ def _load_from_dal(rows: list[dict], db_path: str, max_rows: int) -> dict[str, d
                     outcome_uid=result.items[0].outcome_uid,
                     start=t0 - timedelta(days=14),
                     end=t0,
-                    as_of=t0,
+                    as_of=asof,
                     interval="1h",
                 )
             )
@@ -165,7 +178,7 @@ def _load_from_dal(rows: list[dict], db_path: str, max_rows: int) -> dict[str, d
         points = [
             PMSeriesPoint(point.source_ts, float(point.close))
             for point in history
-            if point.close is not None and point.is_complete
+            if point.close is not None and point.is_complete and point.source_ts <= t0
         ]
         if not points:
             continue
@@ -354,6 +367,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pm-fixtures", default="")
     parser.add_argument("--pm-db", default="")
     parser.add_argument("--pm-max-rows", type=int, default=500)
+    parser.add_argument(
+        "--pm-research-asof",
+        action="store_true",
+        help="离线研究模式：as_of=now 拉全量后按 t0 截断（PIT 放宽，禁止用于 live）",
+    )
     parser.add_argument("--label-horizon", default="24h", choices=["4h", "24h"])
     parser.add_argument("--embargo-days", type=int, default=m1.EMBARGO_DAYS)
     parser.add_argument("--fractions", default=",".join(str(v) for v in base_exp.DEFAULT_FRACTIONS))
@@ -375,11 +393,16 @@ def main(argv: list[str] | None = None) -> int:
         if fixture_path.is_file():
             mapping = _load_fixtures(fixture_path)
     elif args.pm_db:
-        mapping = _load_from_dal(rows, args.pm_db, args.pm_max_rows)
+        mapping = _load_from_dal(
+            rows, args.pm_db, args.pm_max_rows, research_asof=args.pm_research_asof
+        )
     if not mapping:
         print("[exp] 预测市场特征覆盖 0（FAIL-OPEN）：仅复现 base，不造数", file=sys.stderr)
 
     report = run(rows, mapping, fractions, args.embargo_days, args.label_horizon)
+    if args.pm_db and args.pm_research_asof:
+        report["pit_relaxed"] = True
+        report["pit_note"] = "离线研究：as_of=now 拉取后按 source_ts<=t0 截断，禁止用于 live"
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")

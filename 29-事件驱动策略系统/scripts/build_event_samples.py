@@ -40,9 +40,15 @@ DEFAULT_DAYS = 90
 
 
 def load_archive_events(path: Path) -> list[dict]:
-    """读取归档并适配为宏观事件候选（不可用类型返回 None 已过滤）。"""
+    """读取事件源（``.gz`` 归档或明文 jsonl）并适配为宏观事件候选。
+
+    明文 ``newsflash_history.jsonl`` 覆盖到最近（持续追加），而轮转归档
+    ``newsflash_history.archive.jsonl.gz`` 止于轮转时点；研究窗口落在近期时应
+    直接用明文 jsonl，避免样本被人为截断在归档边界。
+    """
     items: list[dict] = []
-    with gzip.open(path, "rt", encoding="utf-8", errors="replace") as handle:
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt", encoding="utf-8", errors="replace") as handle:
         for line in handle:
             text = line.strip()
             if not text:
@@ -79,7 +85,7 @@ def _load_ohlcv_series() -> tuple[dict, list[str]]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="P1-7 宏观事件 A/B/C 回放样本回填")
-    parser.add_argument("--archive", default=str(ARCHIVE_PATH), help="新闻历史归档 gz")
+    parser.add_argument("--archive", default=str(ARCHIVE_PATH), help="新闻历史归档 gz 或明文 jsonl")
     parser.add_argument("--out", default=str(DEFAULT_OUT), help="样本 JSONL 输出路径")
     parser.add_argument("--days", type=int, default=DEFAULT_DAYS, help="回放窗口天数")
     parser.add_argument("--end", default=None, help="窗口结束日 ISO；缺省取归档最新时间")
@@ -179,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if not samples:
         print(
-            f"[ERROR] 未生成任何样本（窗口 {start.date()}→{end.date()}）；" f"详见 {summary_path}",
+            f"[ERROR] 未生成任何样本（窗口 {start.date()}→{end.date()}）；详见 {summary_path}",
             file=sys.stderr,
         )
         return 1
