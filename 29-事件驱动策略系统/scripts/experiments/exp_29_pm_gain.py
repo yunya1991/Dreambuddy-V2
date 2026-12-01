@@ -170,22 +170,27 @@ def _load_from_dal(
             )
             if not result.items or not result.items[0].outcome_uid:
                 continue
-            history = repo.load_outcome_history(
-                OutcomeHistoryQuery(
-                    outcome_uid=result.items[0].outcome_uid,
-                    start=t0 - timedelta(days=14),
-                    end=t0,
-                    as_of=asof,
-                    interval="1h",
-                )
-            )
+            outcome_uid = result.items[0].outcome_uid
+            window_start = t0 - timedelta(days=14)
+            by_ts: dict[object, float] = {}
+            # Polymarket 仅最近 90d 提供 1h，更早区间只有 720m（12h）粒度：
+            # 先取粗粒度，再用 1h 覆盖重叠段（同一 bucket 以 1h 为准）。
+            for interval in ("720m", "1h"):
+                for point in repo.load_outcome_history(
+                    OutcomeHistoryQuery(
+                        outcome_uid=outcome_uid,
+                        start=window_start,
+                        end=t0,
+                        as_of=asof,
+                        interval=interval,
+                    )
+                ):
+                    if point.close is None or not point.is_complete or point.source_ts > t0:
+                        continue
+                    by_ts[point.source_ts] = float(point.close)
         except Exception:
             continue
-        points = [
-            PMSeriesPoint(point.source_ts, float(point.close))
-            for point in history
-            if point.close is not None and point.is_complete and point.source_ts <= t0
-        ]
+        points = [PMSeriesPoint(ts, close) for ts, close in sorted(by_ts.items())]
         if not points:
             continue
         feature_result = compute_features(points, as_of=t0)
@@ -421,6 +426,9 @@ def main(argv: list[str] | None = None) -> int:
             continue
         imp = item["delta_improvement"]["mean"]
         cal = item["delta_brier_cal"]["mean"]
+        if imp is None or cal is None:
+            print(f"  {name:16s} Δimp=n/a Δcal=n/a（窗口/样本不足，见 JSON）")
+            continue
         print(
             f"  {name:16s} Δimp={imp:+.6f} Δcal={cal:+.6f} "
             f"better={item['better_windows']}/{len(report['windows'])}"

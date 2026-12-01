@@ -8,7 +8,8 @@
     重复执行不会产生重复行；
   - 只写 DAL 指定的库（`--db` → `DAL_DB_PATH`），默认不触碰生产库；
   - 只采集 `sources.yaml` 中配置的 watchlist；无 watchlist 则不触网；
-  - Polymarket 单请求最多跨 15 天，`--days > 14` 自动按 14 天分窗逐段回填。
+  - Polymarket 单请求最多跨 15 天，`--days > 14` 自动按 14 天分窗逐段回填；
+  - Polymarket 仅最近 90 天提供 1h 精度，更早区间需 `--fidelity-minutes 720`（12h）。
 
 用法：
   DAL_DB_PATH=./data/dreambuddy_core.db \
@@ -81,11 +82,12 @@ def _backfill_venue(
     market_ids: list[str],
     request_budget: int,
     end: datetime,
+    fidelity_minutes: int | None = None,
 ) -> int:
     config = _load_source_config(venue)
     config["market_ids"] = market_ids
     fidelity_key, param_key = FIDELITY_BY_VENUE[venue]
-    fidelity = int(config.get(fidelity_key, 60))
+    fidelity = int(fidelity_minutes or config.get(fidelity_key, 60))
     collector = _build_collector(venue, config)
     total = 0
     for start, window_end in _windows(days, end):
@@ -120,6 +122,12 @@ def main() -> None:
         help="逗号分隔的 market id；留空则沿用 sources.yaml 的 watchlist",
     )
     parser.add_argument("--request-budget", type=int, default=2000)
+    parser.add_argument(
+        "--fidelity-minutes",
+        type=int,
+        default=0,
+        help="覆盖 sources.yaml 的粒度（分钟）；Polymarket 仅最近 90d 提供 1h，更早需用 720（12h）",
+    )
     parser.add_argument("--db", default="", help="覆盖 DAL_DB_PATH（默认使用环境变量或 ./data）")
     args = parser.parse_args()
 
@@ -147,6 +155,7 @@ def main() -> None:
             market_ids=market_ids,
             request_budget=args.request_budget,
             end=end,
+            fidelity_minutes=args.fidelity_minutes or None,
         )
     print(f"done: total_candles={total}")
 
