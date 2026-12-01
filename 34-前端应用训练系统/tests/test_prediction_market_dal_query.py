@@ -75,8 +75,30 @@ def _patch_service(monkeypatch, service=None):
     service = service or _Service()
     import dreambuddy_dal
 
-    monkeypatch.setattr(dreambuddy_dal, "get_prediction_market_query_service", lambda: service)
+    monkeypatch.setattr(
+        dreambuddy_dal, "get_prediction_market_query_service", lambda **kwargs: service
+    )
     return service
+
+
+def test_bridge_pins_prediction_service_to_core_db(monkeypatch, tmp_path):
+    """云端前端进程无 19-DAL .env：必须显式指向主库，而不是默认 ./data。"""
+    import dreambuddy_dal
+
+    db = tmp_path / "core.db"
+    db.write_bytes(b"")
+    monkeypatch.setenv("DREAMBUDDY_CORE_DB", str(db))
+    captured = {}
+
+    def _capture(**kwargs):
+        captured.update(kwargs)
+        return _Service()
+
+    monkeypatch.setattr(dreambuddy_dal, "get_prediction_market_query_service", _capture)
+    result = bridge._handle_dal_query({"command": "prediction_market_hotlist"})
+
+    assert result["ok"] is True
+    assert captured["db_path"] == str(db)
 
 
 def test_four_commands_are_whitelisted_and_have_47_readonly_contracts():

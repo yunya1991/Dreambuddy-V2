@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Iterable, Sequence
 
 from dreambuddy_dal.models.prediction_market import (
@@ -21,6 +23,15 @@ from dreambuddy_dal.models.prediction_market import (
 from .suggest import PREDICTION_MARKET_ASSOCIATION_INTENTS, rank_candidates
 
 _UNQUALIFIED_QUOTE_FLAGS = frozenset({"stale_quote", "wide_spread", "one_sided_quote"})
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _default_db_path() -> str | None:
+    """宿主未注入 service 时显式指向 19 主库，避免默认 ./data 落到调用方目录。"""
+    if os.environ.get("DAL_DB_PATH"):
+        return None
+    candidate = _PROJECT_ROOT / "19-数据访问层" / "data" / "dreambuddy_core.db"
+    return str(candidate) if candidate.is_file() else None
 
 
 class PredictionMarketProvider:
@@ -33,7 +44,7 @@ class PredictionMarketProvider:
         if self._service is None:
             from dreambuddy_dal import get_prediction_market_query_service
 
-            self._service = get_prediction_market_query_service()
+            self._service = get_prediction_market_query_service(db_path=_default_db_path())
         return self._service
 
     def associate(

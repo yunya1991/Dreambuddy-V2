@@ -1144,7 +1144,8 @@ def _handle_prediction_market_query(args: Dict[str, Any], command: str) -> Dict[
         )
 
         as_of = _prediction_timestamp(args.get("as_of"), "as_of")
-        service = get_prediction_market_query_service()
+        # 前端进程无 19-DAL .env：显式指向主库，避免默认 ./data 落到前端目录
+        service = get_prediction_market_query_service(db_path=_resolve_core_db())
         if command == "prediction_market_hotlist":
             venues = args.get("venues") or ()
             if isinstance(venues, str):

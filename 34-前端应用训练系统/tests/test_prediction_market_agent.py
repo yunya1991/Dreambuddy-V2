@@ -192,6 +192,22 @@ def test_detail_and_history_executors_use_explicit_ids(query_service):
     assert history["data"]["points"][0]["mid"] == 0.62
 
 
+def test_agent_prediction_service_uses_dal_db_path(monkeypatch):
+    """Agent 执行器与面板共用 19 主库，不依赖前端进程默认 ./data。"""
+    import dreambuddy_dal
+
+    captured = {}
+
+    def _capture(**kwargs):
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(dreambuddy_dal, "get_prediction_market_query_service", _capture)
+    dqe._get_prediction_market_service()
+
+    assert captured["db_path"] == dqe._DAL_DB_PATH
+
+
 def test_history_executor_falls_back_to_real_hourly_candles_when_raw_is_empty(monkeypatch):
     class HistoryService(_QueryService):
         def __init__(self):

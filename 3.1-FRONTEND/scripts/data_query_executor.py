@@ -3391,7 +3391,8 @@ def exec_price_query(message):
 def _get_prediction_market_service():
     from dreambuddy_dal import get_prediction_market_query_service
 
-    return get_prediction_market_query_service()
+    # 前端进程不继承 19-DAL 的 DATA_DIR/DB_BACKEND；显式指向主库，避免默认 ./data
+    return get_prediction_market_query_service(db_path=_DAL_DB_PATH)
 
 
 def _prediction_payload(value):
