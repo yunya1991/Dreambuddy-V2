@@ -471,7 +471,7 @@ F7: pm_implied_mean, pm_implied_std, pm_implied_skew, pm_q10, pm_q50, pm_q90
 ### 17.4 消融执行结论
 
 - 现在**不在云端跑**消融：本地已实跑，`pm_rows_with_features=0`，6 组全部 skipped，base 精确复现（0.347294 / 0.257349 / 0.564649，diff=0），产物 `ml_data/experiments/exp_29_pm_gain.json`。
-- 云端暂不可跑：`release/cloud` 缺基线脚本 `exp_29_signal_gain.py`（本地未入库），且数据侧同上；`venv-trading` 已有 lightgbm 4.7.0，环境不是问题。
+- 云端已可跑（2026-12-01 完成）：补 `--pm-research-asof` 研究模式、补 19 目录 `sys.path`、把基线脚本 `exp_29_signal_gain.py` 纳入 git 并同步 `release/cloud`；结果见 §17.7（Δ=0 根因＝时间切分把 PM 覆盖段全放进 valid/test）。
 
 ### 17.5 P0 推进顺序（本 SPEC 的执行口径）
 
@@ -488,13 +488,35 @@ F7: pm_implied_mean, pm_implied_std, pm_implied_skew, pm_q10, pm_q50, pm_q90
 | 步骤 | 状态 | 落地内容 |
 |---|---|---|
 | 1 种子映射 | ✅ 代码完成 | `event_driven/pm_market_linker.py`（`rules:v1` 关键词规则，`active/candidate` 双档）+ `scripts/seed_pm_links.py`（经 19 Repository 写入，UTC 当日零点 `valid_from` 保证重跑幂等）+ 10 条测试；`sources.yaml` watchlist 追加 Fed 利率 6 个 + BTC 价格 3 个可映射市场（实测 24h 成交量 20万–180万美元） |
-| 2 ≥90d 回填 | ⏳ 待云端执行 | `python3 18-数据获取中心/scripts/backfill_prediction_market_history.py --venue polymarket --days 90 --request-budget 2000`；采集器已支持任意 `start/end` 分页（1h×90d≈2160 点，单页上限 10000），无需改代码；云端执行前先 `sqlite3 .backup` |
-| 3 结算采集 | ✅ 已实现 | 18 `_resolution_from_market`（Poly `closed` + 唯一 outcome 结算价=1；Kalshi `result`）→ `pm_market_resolutions`，缺结算不造数；等市场到期自然产生 |
-| 4 样本重建 | ⛔ 阻塞 | `newsflash_history.archive.jsonl.gz` 止于 2025-11-13，需先刷新 18 新闻归档，再重建与 PM 重叠的样本 |
-| 5 消融（云端） | ⛔ 阻塞 | 依赖 1–4 + `research_mode`；云端 `release/cloud` 与本地 `main` 已分叉（cloud ahead 34），代码同步需单独走一次合并，不能直接 ff |
+| 2 ≥90d 回填 | ✅ 云端完成 | 先 `sqlite3 .backup`（18.9GB → `19/data/backups/dreambuddy_core_pm_20261201T123340.db`），再分 7 个 14d 窗口回填 8 个新市场。**实测 Polymarket `prices-history` 单请求最多跨 15 天**（90d 一次请求 400），故 `backfill_prediction_market_history.py` 新增 `_windows()` 自动分窗（`MAX_WINDOW_DAYS=14`，3 条单测）；结果 `pm_candles` 3380 → **31,100**，覆盖 **2026-09-02T05:00Z → 2026-12-01T04:43Z** |
+| 3 结算采集 | ✅ 已实现 | 18 `_resolution_from_market`（Poly `closed` + 唯一 outcome 结算价=1；Kalshi `result`）→ `pm_market_resolutions`，缺结算不造数；等市场到期自然产生（当前仍 0，因 8 个新市场未到期） |
+| 4 样本重建 | ✅ 已解除 | 根因不是「新闻缺失」而是「只读轮转归档」：明文 `18/backfill/newsflash_history.jsonl` 实为 **197,020 行、2022-12-31 → 2026-11-27** 全量语料，归档 gz 才是被截断的子集。`build_event_samples.py` 已支持明文源；365d 样本 7296 行 / 1267 事件（`ml_data/event_samples_365d_pm.jsonl`），与 PM 区间重叠约 90 天 |
+| 5 消融（云端） | ✅ 已跑通（结论：样本期结构不匹配） | 补 `--pm-research-asof`（PIT 放宽，输出 `pit_relaxed=true`）；补 19 目录 `sys.path`（云端 venv 未安装 `dreambuddy_dal`，原先静默 FAIL-OPEN）；基线脚本 `exp_29_signal_gain.py` 纳入 git 并同步云端。结果：base 复现（improvement 0.3669 / brier_cal 0.2535），PM 特征覆盖 **1237/7296 = 16.95%**，`implied_vs_realized` n=1175（隐含均值 0.0039 vs 实现 0.0121，67.7% 实现>隐含，与文献「隐含偏高」相反，需复核口径），但 5 个 PM 组 Δimp/Δcal 均 **精确 0.000000** |
 
 > 环境事实：本地 19 快照仅 29 张表、**无 `pm_*` 表**，PM 相关验证只能在云端只读库或云端 `venv-trading` 执行；本地仅能跑单元测试。
 >
 > 已验证（本地临时库 `/tmp/pm_verify.db`）：采集 1 个 Fed 市场 → 种子映射写入 `rates_credit@0.9 active`；关键词已改为整词匹配（修掉 `defi` 命中 `defined` 的假阳性）。
 > 已知限制：19 暂无 link 过期 API，规则变更后旧 `rules:*` 行需人工置 `status=inactive`；首轮落地无存量，无影响。
 > 本地 `data-api.polymarket.com` SSL 被拦（2 次重试均 `UNEXPECTED_EOF`），90d 回填必须在云端执行。
+
+### 17.7 生产写库结果与 Δ=0 根因（2026-12-01 云端实测）
+
+**写库结果**（`19/data/dreambuddy_core.db`，写前备份 `dreambuddy_core_pm_20261201T123340.db` 18.9GB）
+
+| 对象 | 写前 | 写后 | 备注 |
+|---|---|---|---|
+| `pm_markets` | 6 | **14** | 新增 5 个 Fed 利率 + 3 个 BTC 价格市场 |
+| `pm_outcomes` | 68 | **210** | |
+| `pm_candles` | 3,380 | **31,100** | 2026-09-02T05:00Z → 2026-12-01T04:43Z（90d 分窗回填 27,720 条） |
+| `pm_market_links` | 0 | **9 active** | rates_credit 5、crypto_l1l2 3、cn_equity 1（习近平市场命中 china 关键词） |
+| `pm_market_resolutions` | 0 | 0 | 新市场均未到期 |
+
+19 查询服务验证：`search(topic='rates_credit')=5`、`crypto_l1l2=3`、`cn_equity=1`、`energy=0`，与 links 表一致（energy 无对应市场）。
+
+**Δ=0 根因**（不是特征未注入）
+
+- PM 特征确实进入矩阵：覆盖率 16.95%，`pm_*` 列有真实值（`pm_implied_move` 非空 1175 行）。
+- 但 `event_level_split` 按时间切 train/valid/test，**PM 只覆盖最近 ~90 天，全部落在 valid/test，train 段 PM 列恒为 0** → 树模型学到的东西与 base 完全一致 → 指标逐位相同。
+- 现有 PM 历史（90d）只支撑 **236 个事件 < `MIN_EVENTS=500`**，无法单独构成可训练的 90d 窗口。
+- 解法（下一步）：把 PM 回填拉到 **≥180–240d**（实测 `1339767` 的 token 历史可回溯到 2026-02），使 PM 覆盖事件数 ≥500 并进入 train 段，再重跑同一消融。
+- 另需复核：`implied_vs_realized` 显示实现波动 > 隐含（与「隐含移动平均高估实现」的文献结论相反），可能是 24h 前向收益 vs 到期隐含的口径不一致，按 §9 的 horizon 对齐后重算。

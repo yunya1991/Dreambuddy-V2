@@ -1,6 +1,34 @@
 # 事件驱动策略系统 — 变更日志
 
-> **版本**：v2.0.2 | **更新日期**：2026-12-01
+> **版本**：v2.0.3 | **更新日期**：2026-12-01
+
+## [2.0.3] - 2026-12-01
+
+### 云端生产写库（SPEC-29 v0.2 §17.7）
+- 写前 `sqlite3 .backup` → `19/data/backups/dreambuddy_core_pm_20261201T123340.db`（18.9GB）。
+- collect：`pm_markets 6→14`、`pm_outcomes 68→210`，新增 5 个 Fed 利率 + 3 个 BTC 价格市场。
+- 90d 回填：`pm_candles 3,380→31,100`，覆盖 `2026-09-02T05:00Z → 2026-12-01T04:43Z`。
+- 种子映射：`pm_market_links 0→9 active`（rates_credit 5 / crypto_l1l2 3 / cn_equity 1），
+  19 查询服务 `search(topic)` 命中数与之一致。
+- 采集定时器 `prediction-market-collect.timer` 写库期间暂停、完成后恢复。
+
+### 修复
+- `18/scripts/backfill_prediction_market_history.py`：**Polymarket `prices-history` 单请求最多跨 15 天**
+  （90d 一次请求 400），新增 `_windows()` 按 14 天分窗回填，`--days>14` 自动逐段拉取；
+  新增 `tests/test_prediction_backfill_windows.py`（3 条）。
+- `29/scripts/experiments/exp_29_pm_gain.py`：新增 `--pm-research-asof`（as_of=now 拉全量后按
+  `source_ts<=t0` 截断，输出 `pit_relaxed=true`，禁止用于 live）；补 `19-数据访问层` 到 `sys.path`
+  并显式打印 DAL 导入失败（原先静默 FAIL-OPEN 导致覆盖率恒 0）；指标打印兼容 `None`。
+- `29/scripts/build_event_samples.py`：支持明文 `newsflash_history.jsonl`（全量语料 197,020 行、
+  2022-12-31→2026-11-27），解除「只读轮转归档 gz 止于 2025-11-15」导致的样本与 PM 零重叠；
+  新增 `tests/test_build_event_samples_source.py`（2 条）。
+- `29/scripts/experiments/exp_29_signal_gain.py`：此前仅本地未跟踪，纳入 git 以恢复云端可复现性。
+
+### 结论（消融）
+- 365d 样本 7296 行 / 1267 事件，base 复现（improvement 0.3669 / brier_cal 0.2535）。
+- PM 特征覆盖 1237/7296=16.95%，但 5 个 PM 组 Δimp/Δcal **精确 0.000000**：
+  时间切分把 PM 覆盖段（仅最近 90d）全部放进 valid/test，train 段 PM 列恒 0。
+- 下一步：PM 回填拉到 ≥180–240d，使覆盖事件 ≥500 且进入 train，再重跑同一消融。
 
 ## [2.0.2] - 2026-12-01
 
