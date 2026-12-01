@@ -75,6 +75,11 @@ _BCRM_DIR_MAP: dict[str, str] = {
 }
 
 
+def is_strategic_macro_live() -> bool:
+    """43 宏观约束默认只影子观测；显式 live 才允许影响 23 实盘。"""
+    return os.getenv("EVOLUTION_43_MACRO_MODE", "shadow").strip().lower() == "live"
+
+
 class SubSystemBridge:
     """提取子交易系统信号（43/42 为事实源；无 trader 时用 23 自产因子兜底）"""
 

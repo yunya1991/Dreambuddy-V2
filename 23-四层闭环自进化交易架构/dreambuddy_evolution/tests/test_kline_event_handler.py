@@ -168,10 +168,18 @@ class TestKlineEventHandler:
         result = handler.on_kline_close(kline_data)
         assert result.get("auto_execute") is True or result.get("ri", 0) >= 0.55
 
-    def test_strategic_freeze_only_scales_position_without_blocking(self, monkeypatch):
-        """43 FREEZE 不直接拦截 23；position_band 仍通过 macro_mult 降权。"""
+    @pytest.mark.parametrize(
+        ("macro_mode", "expected_mult"),
+        [(None, 0.7), ("shadow", 0.7), ("live", 0.7 * 0.25)],
+    )
+    def test_strategic_macro_shadow_or_live(self, monkeypatch, macro_mode, expected_mult):
+        """43 默认/显式 shadow 只观测；live 才应用 position_band 降权。"""
         from dreambuddy_evolution.engines.kline_event_handler import KlineEventHandler
 
+        if macro_mode is None:
+            monkeypatch.delenv("EVOLUTION_43_MACRO_MODE", raising=False)
+        else:
+            monkeypatch.setenv("EVOLUTION_43_MACRO_MODE", macro_mode)
         handler = KlineEventHandler(mode="Phase2")
         handler._ripple = MagicMock()
         handler._ripple.detect_ripple_source.return_value = True
@@ -207,7 +215,7 @@ class TestKlineEventHandler:
         assert result["action"] == "long"
         assert result["auto_execute"] is True
         assert callbacks[0]["action"] == "long"
-        assert callbacks[0]["u_open"] == pytest.approx(0.7 * 0.25)
+        assert callbacks[0]["u_open"] == pytest.approx(expected_mult)
 
     def test_mvp_mode_no_auto_execute(self):
         """MVP 模式 → auto_execute=False（松耦合 Lark 人工中转）"""

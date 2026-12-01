@@ -26,6 +26,8 @@ from typing import Any
 
 import numpy as np
 
+from dreambuddy_evolution.adapters.subsystem_bridge import is_strategic_macro_live
+
 logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -669,14 +671,16 @@ class EvolutionPipeline:
                 f_bdsm_long = 1.0 - beta
                 f_bdsm_short = 1.0 + beta
 
-            # 3. 战略层 war_state 因子
+            # 3. 43 战略层 war_state 因子：shadow 记录原值，但不调制实盘阻力
             war_state = self._bridge.get_war_state()
-            f_strategic = {
+            f_strategic_shadow = {
                 "ALLOW": 1.0,
                 "COOLDOWN": 1.2,
                 "RESTRICT": 1.5,
                 "FREEZE": 2.0,
             }.get(war_state, 1.0)
+            _macro43_live = is_strategic_macro_live()
+            f_strategic = f_strategic_shadow if _macro43_live else 1.0
 
             # 4. 战略层 direction_state 约束（更强力）
             dir_state = self._bridge.get_direction_state()
@@ -709,7 +713,9 @@ class EvolutionPipeline:
                 "f_bdsm_long": round(f_bdsm_long, 4),
                 "f_bdsm_short": round(f_bdsm_short, 4),
                 "war_state": war_state,
+                "macro43_mode": "live" if _macro43_live else "shadow",
                 "f_strategic": f_strategic,
+                "f_strategic_shadow": f_strategic_shadow,
                 "dir_state": dir_state,
                 "R_up_raw": round(R_up, 6),
                 "R_up_mod": round(R_up_mod, 6),
@@ -887,7 +893,13 @@ class EvolutionPipeline:
                     self._bridge.get_bcrm_direction(),
                     self._bridge.get_bdsm_valuation(),
                 )
-                if war_state == "ALLOW" and dir_state in ("LONG_ONLY", "LONG_PREFER"):
+                if not is_strategic_macro_live():
+                    logger.info(
+                        "[43-shadow] strategic paths suppressed: war=%s dir=%s",
+                        war_state,
+                        dir_state,
+                    )
+                elif war_state == "ALLOW" and dir_state in ("LONG_ONLY", "LONG_PREFER"):
                     paths.append(
                         {
                             "path_id": "strategic_macro_long",

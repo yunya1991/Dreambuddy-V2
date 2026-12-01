@@ -10,6 +10,7 @@ WorkingDirectory=/home/luke/dreambuddy/23-四层闭环自进化交易架构
 Environment="HOME=/home/luke"
 Environment=PYTHONUNBUFFERED=1
 Environment=EVOLUTION_ENTRY23_ENABLED=on
+Environment=EVOLUTION_43_MACRO_MODE=shadow
 Environment=EVOLUTION_LOG_ROTATE=external
 Environment=EXECUTION_RIGHTS_ENFORCE=1
 # DSTAR_WAIT_MODE / DSTAR_WAIT_MARGIN / REFL_NORM / REFL_MIN 等**动态策略参数全部由 drop-in 覆盖**
