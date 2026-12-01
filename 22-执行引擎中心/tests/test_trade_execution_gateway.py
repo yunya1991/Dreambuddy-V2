@@ -676,3 +676,42 @@ def test_margin_precheck_fail_open_when_balance_unavailable(tmp_path, monkeypatc
 
     assert result.executed is True
     assert len(fake_okx.calls) == 1
+
+
+def test_contract_ts_missing_is_backfilled_at_gateway_boundary(tmp_path):
+    """契约 v1.2 要求 ts；Gateway 边界补齐校验视图，缺 ts 的 dict 不再产生 ts 违规。"""
+    fake_okx = _FakeOkx()
+    gw = TradeExecutionGateway(okx_client=fake_okx, audit_path=tmp_path / "gateway.jsonl")
+
+    with patch.object(gw, "_gate") as gate:
+        gate.check.return_value = _allow()
+        gw.submit(
+            {
+                "signal_id": "sig-ts-001",
+                "source": "23-evolution",
+                "symbol": "BTC-USDT-SWAP",
+                "direction": "long",
+                "confidence": 0.6,
+                "expires_at": "2099-01-01T00:00:00Z",
+                "decision_id": "dec-ts-001",
+                "action": "open",
+            }
+        )
+
+    violations = tmp_path / "contract_violations.jsonl"
+    if violations.exists():
+        assert "'ts' is a required property" not in violations.read_text(encoding="utf-8")
+
+
+def test_final_decision_signal_from_dict_carries_ts():
+    sig = FinalDecisionSignal.from_dict(
+        {
+            "signal_id": "s1",
+            "source": "23-evolution",
+            "symbol": "BTC-USDT-SWAP",
+            "direction": "long",
+            "ts": "2026-12-01T00:00:00Z",
+        }
+    )
+    assert sig.ts == "2026-12-01T00:00:00Z"
+    assert sig.to_dict()["ts"] == "2026-12-01T00:00:00Z"

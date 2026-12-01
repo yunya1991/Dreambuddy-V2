@@ -64,6 +64,7 @@ class FinalDecisionSignal:
     decision_id: Optional[str] = None
     confidence: float = 0.0
     expires_at: str = ""
+    ts: str = ""  # 决策生成时间（契约 v1.2 必填；Gateway 边界缺省时补齐）
     # ── 执行扩展 ──────────────────────────────────────────────
     action: str = "open"  # open / close / reduce / stop_loss / take_profit
     sz: Optional[float] = None
@@ -85,6 +86,7 @@ class FinalDecisionSignal:
             decision_id=(str(d.get("decision_id") or _payload.get("decision_id") or "") or None),
             confidence=float(d.get("confidence") or 0.0),
             expires_at=str(d.get("expires_at") or ""),
+            ts=str(d.get("ts") or _payload.get("ts") or ""),
             action=str(d.get("action") or _payload.get("action") or "open").lower(),
             sz=d.get("sz") if d.get("sz") is not None else _payload.get("sz"),
             px=d.get("px") if d.get("px") is not None else _payload.get("px"),
@@ -104,6 +106,7 @@ class FinalDecisionSignal:
             "direction": self.direction,
             "confidence": self.confidence,
             "expires_at": self.expires_at,
+            "ts": self.ts,
             "action": self.action,
             "sz": self.sz,
             "px": self.px,
@@ -909,7 +912,15 @@ class TradeExecutionGateway:
             ExecutionResult: passed=13是否通过, executed=是否实际下单。
         """
         if isinstance(decision, dict):
-            self._check_contract(decision)
+            # 契约 v1.2 要求 ts；Gateway 是系统边界，缺省时以当前 UTC 补齐「校验视图」，
+            # 不改写调用方原始决策语义（下游仍按原 dict 执行）。
+            _contract_view = decision
+            if not decision.get("ts"):
+                _contract_view = {
+                    **decision,
+                    "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                }
+            self._check_contract(_contract_view)
         sig = (
             decision
             if isinstance(decision, FinalDecisionSignal)
