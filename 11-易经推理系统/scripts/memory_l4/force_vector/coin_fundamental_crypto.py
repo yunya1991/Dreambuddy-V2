@@ -28,7 +28,7 @@ _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
-from force_vector._store_port import fetch_latest_record  # noqa: E402
+from force_vector._store_port import fetch_latest_record, store_available  # noqa: E402
 from force_vector.coin_fundamental_ranker import (  # noqa: E402
     get_coingecko_id,
     get_protocol_mapping,
@@ -289,7 +289,7 @@ def _safe_json(text) -> any:
 
 def _fetch_protocol_fees(db_path: str, protocol: str) -> dict:
     """从 SQLite 读取 DeFiLlama protocol fees 数据。"""
-    if not protocol or not os.path.exists(db_path):
+    if not protocol or not store_available(db_path):
         return {}
     try:
         row = fetch_latest_record(
@@ -314,7 +314,7 @@ def _fetch_protocol_fees(db_path: str, protocol: str) -> dict:
 
 def _fetch_coin_info(db_path: str, coin_id: str) -> dict:
     """从 SQLite 读取 CoinGecko coin info 数据。"""
-    if not coin_id or not os.path.exists(db_path):
+    if not coin_id or not store_available(db_path):
         return {}
     try:
         row = fetch_latest_record(
@@ -337,7 +337,7 @@ def _fetch_protocol_tvl(db_path: str, protocol: str) -> dict:
 
     查询最新和 7 天前的 all_protocols 记录，提取该 protocol 的 TVL。
     """
-    if not protocol or not os.path.exists(db_path):
+    if not protocol or not store_available(db_path):
         return {}
     try:
         # 最新一条 all_protocols 记录
@@ -371,7 +371,7 @@ def _fetch_bdsm_data(db_path: str, source: str) -> dict:
     查询最新一条 source=bdsm_xxx, category=bdsm 的记录。
     返回 {"metrics": {...}, "raw": {...}}，失败返回空 dict。
     """
-    if not source or not os.path.exists(db_path):
+    if not source or not store_available(db_path):
         return {}
     try:
         row = fetch_latest_record(
@@ -733,7 +733,7 @@ def _fetch_L1_chain_metrics(coin: str, db_path: str) -> dict:
     保证 BTC/ETH/SOL 在 DB 未灌入 L1 记录时也能拿到可工作的最小 4 信号集。
     """
     # 一级：SQLite DB 正式记录（权威）
-    if coin and db_path and os.path.exists(db_path):
+    if coin and db_path and store_available(db_path):
         coin_id = get_coingecko_id(coin)
         if coin_id:
             try:
@@ -852,7 +852,7 @@ def _L1_miner_proxy_fallback(coin: str, db_path: str) -> dict:
     market_cap_usd = 0.0
     try:
         coin_info = (
-            _fetch_coin_info(db_path, coin_id) if (coin_id and os.path.exists(db_path)) else {}
+            _fetch_coin_info(db_path, coin_id) if (coin_id and store_available(db_path)) else {}
         )
         market_cap_usd = float(coin_info.get("market_cap_usd", 0) or 0)
     except Exception:

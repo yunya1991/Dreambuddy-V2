@@ -28,7 +28,7 @@ from typing import Dict, List, Optional
 
 # C5 第一批：读路径经 _store_port 助手（文件粒度开关，默认 legacy 直连）
 try:
-    from force_vector._store_port import fetch_chart_timeseries_json
+    from force_vector._store_port import fetch_chart_timeseries_json, store_available
 except ImportError:  # 脚本直跑（同目录）
     from _store_port import fetch_chart_timeseries_json
 
@@ -134,7 +134,7 @@ def _fetch_leader_7d_momentum(coin: str, db_path: str) -> float:
                 pass  # fall-through 到优先级 2
 
         # 优先级 2：从 chart timeseries 取 price 序列
-        if not db_path or not os.path.exists(db_path):
+        if not db_path or not store_available(db_path):
             return 0.0
 
         ts_json = fetch_chart_timeseries_json(coin_id, db_path, switch="WATERLINE")

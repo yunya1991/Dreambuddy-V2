@@ -26,7 +26,7 @@ _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
-from force_vector._store_port import fetch_latest_record  # noqa: E402
+from force_vector._store_port import fetch_latest_record, store_available  # noqa: E402
 from force_vector.coin_fundamental_ranker import get_yfinance_symbol  # noqa: E402
 
 _REPO = os.path.normpath(os.path.join(_THIS_DIR, "..", "..", "..", ".."))
@@ -47,7 +47,7 @@ def _safe_json(text) -> any:
 
 
 def _fetch_stock_info(db_path: str, symbol: str) -> dict:
-    if not symbol or not os.path.exists(db_path):
+    if not symbol or not store_available(db_path):
         return {}
     try:
         row = fetch_latest_record(
@@ -64,7 +64,7 @@ def _fetch_stock_info(db_path: str, symbol: str) -> dict:
 
 
 def _fetch_stock_financials(db_path: str, symbol: str) -> dict:
-    if not symbol or not os.path.exists(db_path):
+    if not symbol or not store_available(db_path):
         return {}
     try:
         row = fetch_latest_record(

@@ -11,11 +11,18 @@
 
 RecordsStorePort 结构化实现 dreambuddy_l0.ports.store.StorePort 协议
 （read/write/query/health），面向 data_center.db records 表；本批只读使用（write 未开放）。
+
+读后端开关（与上面的文件粒度开关正交）：
+  FV_STORE_BACKEND=postgres → 全部助手改读数据中心 PostgreSQL（表结构同 SQLite records）；
+  默认（未设置/sqlite）→ 原 SQLite 直连，行为与返回零变化。
+  PG 连接参数复用 18-数据获取中心 的 DATA_CENTER_PG_HOST/PORT/USER/PASSWORD/DB。
+  FAIL-OPEN：PG 连接或查询异常 → 按无数据返回，绝不抛出。
 """
 
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -24,6 +31,73 @@ _TRUTHY = ("1", "true", "on")
 
 def _switch(name: str) -> bool:
     return os.environ.get("FV_STORE_PORT_" + name, "").strip().lower() in _TRUTHY
+
+
+def store_backend() -> str:
+    """当前读后端：postgres | sqlite（默认 sqlite）。"""
+    return os.environ.get("FV_STORE_BACKEND", "sqlite").strip().lower()
+
+
+def _pg_enabled() -> bool:
+    return store_backend() in ("postgres", "postgresql", "pg")
+
+
+def store_available(db_path: str) -> bool:
+    """数据源是否可用：PG 后端无需本地 sqlite 文件；sqlite 后端要求文件存在。"""
+    if _pg_enabled():
+        return True
+    return bool(db_path) and os.path.exists(db_path)
+
+
+_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_ORDER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\s+(ASC|DESC))?$", re.IGNORECASE)
+
+
+def _pg_query(
+    *,
+    filters: Optional[Dict[str, Any]] = None,
+    columns: str = "metrics, timeseries, raw",
+    order_by: str = "id DESC",
+    limit: int = 1,
+) -> List[Dict[str, Any]]:
+    """按 records 表通用条件查询数据中心 PostgreSQL（只读）。异常由调用方兜底。"""
+    cols = [c.strip() for c in columns.split(",") if c.strip()]
+    for col in cols:
+        if not _IDENT_RE.match(col):
+            raise ValueError("invalid column: " + col)
+    order = order_by.strip()
+    if not _ORDER_RE.match(order):
+        raise ValueError("invalid order_by: " + order)
+    where: List[str] = []
+    params: List[Any] = []
+    for col in sorted(filters or {}):
+        if not _IDENT_RE.match(col):
+            raise ValueError("invalid filter column: " + col)
+        where.append(col + " = %s")
+        params.append(filters[col])
+    sql = "SELECT " + ", ".join(cols) + " FROM records"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY " + order + " LIMIT %s"
+    params.append(int(limit))
+
+    import psycopg2  # 延迟导入：sqlite 后端不依赖该包
+
+    conn = psycopg2.connect(
+        host=os.environ.get("DATA_CENTER_PG_HOST", "127.0.0.1"),
+        port=int(os.environ.get("DATA_CENTER_PG_PORT", "5432")),
+        user=os.environ.get("DATA_CENTER_PG_USER", "dreambuddy"),
+        password=os.environ.get("DATA_CENTER_PG_PASSWORD", ""),
+        dbname=os.environ.get("DATA_CENTER_PG_DB", "data_center"),
+        connect_timeout=5,
+    )
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            names = [d[0] for d in cur.description]
+            return [dict(zip(names, row, strict=False)) for row in cur.fetchall()]
+    finally:
+        conn.close()
 
 
 class RecordsStorePort:
@@ -112,7 +186,23 @@ def fetch_chart_timeseries_json(coin_id: str, db_path: str, switch: str = "CHART
     供 coin_fundamental_valuation_query / follow_up_catalyst / sector_waterline 使用
     （各传自己的 switch 名，实现文件粒度开关）。
     开关打开 → 走 RecordsStorePort；默认 legacy 直连（原 SQL 原样保留）。
+    FV_STORE_BACKEND=postgres → 读数据中心 PG，FAIL-OPEN 返回 None。
     """
+    if _pg_enabled():
+        try:
+            rows = _pg_query(
+                filters={
+                    "source": "coingecko",
+                    "category": "coin",
+                    "sub_category": "chart_" + coin_id,
+                },
+                columns="timeseries",
+                order_by="timestamp DESC",
+                limit=1,
+            )
+            return (rows[0].get("timeseries") or None) if rows else None
+        except Exception:
+            return None  # FAIL-OPEN
     if _switch(switch):
         try:
             port = RecordsStorePort(db_path)
@@ -151,7 +241,22 @@ def fetch_newsflash_rows(db_path: str, switch: str = "NEWSFLASH") -> List[Tuple[
 
     供 coin_fundamental_event_timeline 使用。
     开关打开 → 走 RecordsStorePort；默认 legacy 直连（原 SQL 原样保留）。
+    FV_STORE_BACKEND=postgres → 读数据中心 PG，FAIL-OPEN 返回 []。
     """
+    if _pg_enabled():
+        try:
+            rows = _pg_query(
+                filters={"source": "odaily_newsflash", "category": "news"},
+                columns="metrics, events, raw",
+                order_by="id ASC",
+                limit=1000000,
+            )
+            return [
+                (row.get("metrics") or "", row.get("events") or "", row.get("raw") or "")
+                for row in rows
+            ]
+        except Exception:
+            return []  # FAIL-OPEN
     if _switch(switch):
         try:
             port = RecordsStorePort(db_path)
@@ -190,12 +295,28 @@ def fetch_latest_record(
     开关打开 → 走 RecordsStorePort；默认 legacy 直连（原 SQL 原样保留）。
     供 coin_fundamental_crypto / metal / stock / historical_data_loader 使用
     （各传自己的 switch 名，实现文件粒度开关）。
+    FV_STORE_BACKEND=postgres → 读数据中心 PG，FAIL-OPEN 返回 None。
     """
     filters = {"source": source}
     if category is not None:
         filters["category"] = category
     if sub_category is not None:
         filters["sub_category"] = sub_category
+    if _pg_enabled():
+        try:
+            rows = _pg_query(
+                filters=filters,
+                columns=columns,
+                order_by=order_by,
+                limit=1,
+            )
+            if not rows:
+                return None
+            row = rows[0]
+            cols = [c.strip() for c in columns.split(",") if c.strip()]
+            return {c: row.get(c) for c in cols if c in row}
+        except Exception:
+            return None  # FAIL-OPEN
     if _switch(switch):
         try:
             port = RecordsStorePort(db_path)
@@ -209,7 +330,8 @@ def fetch_latest_record(
             if not rows:
                 return None
             row = rows[0]
-            return {c: row.get(c) for c in columns.split(",") if c in row}
+            cols = [c.strip() for c in columns.split(",") if c.strip()]
+            return {c: row.get(c) for c in cols if c in row}
         except Exception:
             return None  # FAIL-OPEN：与 legacy 路径异常时调用方兜底语义一致
     where, params = ["source = ?"], [source]
@@ -248,7 +370,20 @@ def fetch_all_records(
     """按 source/category/sub_category 取全量记录序列（id ASC，C5 第二批通用助手）。
     供 FRED 历史序列 / historical_data_loader 拼接历史使用。
     开关打开 → 走 RecordsStorePort；默认 legacy 直连（原 SQL 原样保留）。
+    FV_STORE_BACKEND=postgres → 读数据中心 PG，FAIL-OPEN 返回 []。
     """
+    if _pg_enabled():
+        try:
+            rows = _pg_query(
+                filters={"source": source, "category": category, "sub_category": sub_category},
+                columns=columns,
+                order_by="id ASC",
+                limit=1000000,
+            )
+            cols = [c.strip() for c in columns.split(",") if c.strip()]
+            return [{c: row.get(c) for c in cols if c in row} for row in rows]
+        except Exception:
+            return []  # FAIL-OPEN
     if _switch(switch):
         try:
             port = RecordsStorePort(db_path)
@@ -258,10 +393,8 @@ def fetch_all_records(
                 limit=1000000,
                 order_by="id ASC",
             )
-            return [
-                {c: row.get(c) for c in columns.split(",") if c in row}
-                for row in (r.get("rows") or [])
-            ]
+            cols = [c.strip() for c in columns.split(",") if c.strip()]
+            return [{c: row.get(c) for c in cols if c in row} for row in (r.get("rows") or [])]
         except Exception:
             return []  # FAIL-OPEN
     conn = sqlite3.connect(db_path)
@@ -280,6 +413,8 @@ def fetch_all_records(
 
 __all__ = [
     "RecordsStorePort",
+    "store_available",
+    "store_backend",
     "fetch_chart_timeseries_json",
     "fetch_newsflash_rows",
     "fetch_latest_record",

@@ -27,7 +27,11 @@ _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
-from force_vector._store_port import fetch_all_records, fetch_latest_record  # noqa: E402
+from force_vector._store_port import (  # noqa: E402
+    fetch_all_records,
+    fetch_latest_record,
+    store_available,
+)
 from force_vector.coin_fundamental_ranker import classify_asset_class  # noqa: E402
 
 # data_center.db 默认路径：dreambuddy-v2/18-数据获取中心/data_center.db
@@ -62,7 +66,7 @@ def _fetch_fred_series(db_path: str, series_id: str) -> dict:
     Returns:
         {"value": 最新值, "timeseries": [{"date": str, "value": float}, ...]}
     """
-    if not series_id or not os.path.exists(db_path):
+    if not series_id or not store_available(db_path):
         return {}
     try:
         rows = fetch_all_records(
@@ -104,7 +108,7 @@ def _read_stored_price(db_path: str, symbol: str = "^VIX") -> float:
     注意：这里只读 18 已落库数据，不是 VIX 采集实现（唯一采集实现见
     `18-数据获取中心/data_center/collectors/chain/vix_collector.py`）。
     """
-    if not os.path.exists(db_path):
+    if not store_available(db_path):
         return 0.0
     try:
         row = fetch_latest_record(

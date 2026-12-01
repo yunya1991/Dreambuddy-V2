@@ -30,7 +30,7 @@ from typing import Dict, List, Optional
 
 # C5 第一批：读路径经 _store_port 助手（文件粒度开关，默认 legacy 直连）
 try:
-    from force_vector._store_port import fetch_chart_timeseries_json
+    from force_vector._store_port import fetch_chart_timeseries_json, store_available
 except ImportError:  # 脚本直跑（同目录）
     from _store_port import fetch_chart_timeseries_json
 
@@ -117,7 +117,7 @@ def _fetch_coin_7d_returns(sector: str, db_path: str) -> Dict[str, float]:
     for member in members:
         try:
             coin_id = get_coingecko_id(member)
-            if not coin_id or not db_path or not os.path.exists(db_path):
+            if not coin_id or not db_path or not store_available(db_path):
                 continue
 
             ts_json = fetch_chart_timeseries_json(coin_id, db_path, switch="CATALYST")

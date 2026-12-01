@@ -24,7 +24,7 @@ from typing import List, Optional
 
 # C5 第一批：读路径经 _store_port 助手（文件粒度开关，默认 legacy 直连）
 try:
-    from force_vector._store_port import fetch_chart_timeseries_json
+    from force_vector._store_port import fetch_chart_timeseries_json, store_available
 except ImportError:  # 脚本直跑（同目录）
     from _store_port import fetch_chart_timeseries_json
 
@@ -104,7 +104,7 @@ def _query_via_18db(coin: str, db_path: Optional[str] = None) -> float:
         if not db_path:
             db_path = DEFAULT_DB_PATH
 
-        if not os.path.exists(db_path):
+        if not store_available(db_path):
             return _NEUTRAL_PERCENTILE
 
         ts_json = fetch_chart_timeseries_json(coin_id, db_path, switch="VALUATION")

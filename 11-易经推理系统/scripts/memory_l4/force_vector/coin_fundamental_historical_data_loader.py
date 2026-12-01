@@ -33,7 +33,7 @@ _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
-from force_vector._store_port import fetch_latest_record  # noqa: E402
+from force_vector._store_port import fetch_latest_record, store_available  # noqa: E402
 
 # data_center.db 默认路径
 _REPO = os.path.normpath(os.path.join(_THIS_DIR, "..", "..", "..", ".."))
@@ -89,7 +89,7 @@ def query_historical_fees(coin: str, db_path: Optional[str] = None) -> List[Dict
 
         if not db_path:
             db_path = DEFAULT_DB_PATH
-        if not os.path.exists(db_path):
+        if not store_available(db_path):
             return []
 
         row = fetch_latest_record(
@@ -147,7 +147,7 @@ def query_historical_mcap(coin: str, db_path: Optional[str] = None) -> List[Dict
 
         if not db_path:
             db_path = DEFAULT_DB_PATH
-        if not os.path.exists(db_path):
+        if not store_available(db_path):
             return []
 
         row = fetch_latest_record(
@@ -210,7 +210,7 @@ def query_historical_price(symbol: str, db_path: Optional[str] = None) -> List[D
 
         if not db_path:
             db_path = DEFAULT_DB_PATH
-        if not os.path.exists(db_path):
+        if not store_available(db_path):
             return []
 
         row = fetch_latest_record(

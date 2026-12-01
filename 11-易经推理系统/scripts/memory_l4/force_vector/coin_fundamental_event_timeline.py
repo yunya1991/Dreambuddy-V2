@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional
 
 # C5 第一批：读路径经 _store_port 助手（文件粒度开关，默认 legacy 直连）
 try:
-    from force_vector._store_port import fetch_newsflash_rows
+    from force_vector._store_port import fetch_newsflash_rows, store_available
 except ImportError:  # 脚本直跑（同目录）
     from _store_port import fetch_newsflash_rows
 
@@ -212,7 +212,7 @@ def query_event_timeline(coin: str, db_path: Optional[str] = None) -> List[Dict[
 
         if not db_path:
             db_path = DEFAULT_DB_PATH
-        if not os.path.exists(db_path):
+        if not store_available(db_path):
             return []
 
         rows = fetch_newsflash_rows(db_path, switch="TIMELINE")
