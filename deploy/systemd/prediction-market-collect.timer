@@ -1,0 +1,12 @@
+[Unit]
+Description=Dreambuddy prediction market collector timer
+
+[Timer]
+# 开机 2min 后先跑一轮（冷启动），之后每 5min 周期执行。
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30s
+RandomizedDelaySec=0
+
+[Install]
+WantedBy=timers.target

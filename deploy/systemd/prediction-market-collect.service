@@ -1,0 +1,18 @@
+[Unit]
+Description=Dreambuddy prediction market collector (Polymarket & Kalshi)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=luke
+Group=luke
+WorkingDirectory=/home/luke/dreambuddy
+Environment="HOME=/home/luke"
+Environment="PYTHONPATH=/home/luke/dreambuddy/18-数据获取中心:/home/luke/dreambuddy/19-数据访问层"
+Environment="DAL_DB_PATH=/home/luke/dreambuddy/19-数据访问层/data/dreambuddy_core.db"
+# 默认两个 venue 都跑，可通过 drop-in Override= 覆盖
+ExecStart=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/deploy/scripts/collect_prediction_markets.py --batch-tag hourly
+# 采集侧有 DAL upsert 幂等 + Silver fail-open，5min 内必完；超过 2min 视为超时。
+TimeoutStartSec=120
+StandardOutput=append:/home/luke/logs/datacenter/prediction-market.log
+StandardError=append:/home/luke/logs/datacenter/prediction-market.err.log
