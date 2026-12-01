@@ -360,12 +360,30 @@ class DataCenter:
                         _dsh["silver_gate_passed"] = True
                     from data_cleaning.adapters import cleaned_df_to_records as _to_recs
 
+                    _orig_records = result
                     result = _to_recs(
                         _silver.df,
                         source=source,
                         category=category,
                         sub_category=result[0].sub_category if result else "",
                     )
+                    # Silver 重建对「非 OHLCV 且 chain/finance」的记录会丢 timeseries/raw
+                    # （如 defillama fees 的日序列、protocols 的 per-protocol 列表），
+                    # 按 sub_category 从采集原记录回补，避免下游读不到时序数据。
+                    if result and _orig_records:
+                        _orig_by_sub: dict = {}
+                        for _r in _orig_records:
+                            if getattr(_r, "timeseries", None):
+                                _orig_by_sub.setdefault(_r.sub_category, _r)
+                        if _orig_by_sub:
+                            for _r in result:
+                                _o = _orig_by_sub.get(_r.sub_category)
+                                if _o is None:
+                                    continue
+                                if not getattr(_r, "timeseries", None):
+                                    _r.timeseries = _o.timeseries
+                                if not getattr(_r, "raw", None) and getattr(_o, "raw", None):
+                                    _r.raw = _o.raw
                     # P1 打通：Silver → 19-DAL 写入（fail-open）
                     try:
                         from data_cleaning.dal_sink import DalSink

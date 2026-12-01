@@ -148,9 +148,9 @@ def test_default_tasks_config(tmp_path):
         quality=QualityChecker(),
         tasks=CollectionScheduler.default_tasks(),
     )
-    # 默认应有任务覆盖 macro/finance/chain/news/coin 五类（🆕 Phase A4 新增 coin）
+    # 默认应有任务覆盖 macro/finance/chain/news/coin（Phase A4）+ bdsm（Phase B 续）
     cats = {t.category for t in sched.tasks}
-    assert cats == {"macro", "finance", "chain", "news", "coin"}
+    assert cats == {"macro", "finance", "chain", "news", "coin", "bdsm"}
     # 链上频率最高（≤ 5min），宏观最低（≥ 1h）
     chain_task = next(t for t in sched.tasks if t.category == "chain")
     macro_task = next(t for t in sched.tasks if t.category == "macro")
