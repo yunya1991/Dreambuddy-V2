@@ -1,7 +1,7 @@
 # 19-数据访问层 · 数据库 Schema 设计文档
 
-> **版本**: v1.0 | **日期**: 2026-08-24
-> **权威等级**: L1（本子系统 Schema 最高），与 [TECHNICAL_DESIGN.md §2.4](./TECHNICAL_DESIGN.md#24-sqlite-单库-schema-分区策略1-库--7-域前缀--约-21-张表) 表分区完全对齐
+> **版本**: v1.1 | **日期**: 2026-12-01
+> **权威等级**: L1（本子系统 Schema 最高），与 [TECHNICAL_DESIGN.md §2.4](./TECHNICAL_DESIGN.md#24-sqlite-单库-schema-分区策略1-库--7-域前缀--约-21-张表) 表分区对齐（本域新增后实际 8 域 / 31 张，TECHNICAL_DESIGN 锚点文字待同步）
 > **Schema 版本**: `ma_schema_version.version = 1`（对应 Alembic 首版迁移 revision）
 > **适用文件**: `dreambuddy_core.db` — 单文件 WAL 模式统一库
 > **关联 ADR**: ADR-19-003（1 库前缀分区） / ADR-19-005（CREATE TABLE 即最终目标 Schema + _add_column_if_missing 补列）
@@ -66,7 +66,8 @@ for k, expected in required.items():
 | `rs_` | 风控域 | 2 | 低（事件触发） | < 50 MB |
 | `cv_` | 配置版本域 | 1 | 极低（发版） | < 20 MB |
 | `kg_` | 知识图谱域 | 4 | 中（知识线写入） | < 2 GB |
-| **合计** | 7 域 | **21** | — | **~ 4.3 GB**（远低于 SQLite 官方 280TB 理论上限） |
+| `pm_` | 预测市场域 | 10 | 中高（报价 5m / 蜡烛 1h / 目录 1d） | < 3 GB（蜡烛序列为增长主体） |
+| **合计** | 8 域 | **31** | — | **~ 7.3 GB**（远低于 SQLite 官方 280TB 理论上限） |
 
 ---
 
@@ -585,9 +586,44 @@ END;
 
 ---
 
-## 9. 索引总览 & 典型查询命中验证（性能基准）
+## 9. 预测市场域表（`pm_*`，共 10 张）
 
-### 9.1 索引清单（共 22 个，含 6 个 PRIMARY KEY）
+**DDL 权威源**（Single Source of Truth）：`implementations/sqlite_unified/schema_init.py` 的 `pm_*` 建表段 + Alembic 迁移 `migrations/versions/0002_prediction_market.py`。本节为结构摘要，字段定义以源文件为准（ADR-19-005：CREATE TABLE 即最终 Schema）。
+
+**写入口唯一**：`PredictionMarketRepository`（详见 [API_SPEC.md §3.7](./API_SPEC.md#37-predictionmarketrepository预测市场域)）；所有写入带 `batch_id`、全程幂等（`INSERT OR IGNORE` + 唯一键冲突保留首次 `available_at`）。
+
+### 9.1 表清单与主键/唯一键
+
+| 表 | 用途 | 主键（PRIMARY KEY） | 唯一键（UNIQUE） |
+|---|---|---|---|
+| `pm_markets` | 市场身份 | `(venue, source_market_id)`，WITHOUT ROWID | — |
+| `pm_market_versions` | 目录版本（规则/结算/结果集合修订，保留旧版本） | `(venue, source_market_id, version)` | `(venue, source_market_id, content_hash)` |
+| `pm_outcomes` | 市场结果集（Yes/No/多结果） | `(venue, source_market_id, source_outcome_id)`，WITHOUT ROWID | — |
+| `pm_outcome_quotes` | outcome 级 bid/ask/last 报价（热榜概率来源） | `(venue, source_market_id, source_outcome_id, quote_ts)`，WITHOUT ROWID | `(venue, source_market_id, source_outcome_id, dedupe_key, payload_hash)` |
+| `pm_market_links` | 市场→topic/symbol/entity/standard_event 映射（双时态 valid_from/valid_to） | `(venue, source_market_id, link_type, link_value, valid_from)`，WITHOUT ROWID | — |
+| `pm_market_snapshots` | 市场级快照（量/OI/流动性/可交易状态） | `(venue, source_market_id, snapshot_ts)`，WITHOUT ROWID | `(venue, source_market_id, dedupe_key, payload_hash)` |
+| `pm_market_resolutions` | 市场结算结果 | `(venue, source_market_id)`，WITHOUT ROWID | `(venue, source_market_id, content_hash)` |
+| `pm_trades` | 来源成交（P0 条件支持，无 source_trade_id 用 `auto:<uuid>`） | `id` (AUTOINCREMENT) | `(venue, dedupe_key, payload_hash)` |
+| `pm_candles` | 公开历史 OHLCV 序列（24h 变化、历史曲线） | `(venue, source_market_id, source_outcome_id, timeframe, bucket_start_ts)`，WITHOUT ROWID | `(venue, source_market_id, source_outcome_id, timeframe, dedupe_key, payload_hash)` |
+| `pm_ingestion_runs` | 采集运行审计（read/written/rejected 计数、错误码） | `id` (AUTOINCREMENT) | `batch_id` |
+
+### 9.2 域内不变量
+
+1. **严格 PIT**：每张事实表带 `source_ts`（来源事件时间）与 `available_at`（本系统可见时间）分离；回填数据 `available_at` 为回填时刻，不回溯可见，杜绝未来函数。
+2. **时间格式**：所有时间列 UTC RFC3339（`YYYY-MM-DDTHH:MM:SSZ` 或带偏移）；`*_ts` 数值列统一 epoch 秒（INTEGER）。
+3. **概率口径**：`last` / `best_bid` / `best_ask` 为市场隐含未校准值，`∈ [0,1]`；缺失时留 NULL，**禁止**填 0 / 0.5 / 跨结果平均。
+4. **幂等键**：除 `pm_ingestion_runs` 外，`(dedupe_key, payload_hash)` 唯一键保证重复采集不产生重复行，冲突时保留首次 `available_at`。
+5. **仅 `sqlite_unified` 实现**：`json_legacy` 不含本域；未显式指定 backend 时 DI 固定回落 `sqlite_unified`（不回落 legacy）。
+
+### 9.3 索引说明
+
+`pm_*` 全部依赖 PRIMARY KEY（WITHOUT ROWID）与 UNIQUE 约束覆盖查询，无额外独立 `CREATE INDEX`。热榜/搜索/详情/历史的典型查询均走主键前缀匹配（`venue` 在前），详见 `QueryService` 的 `EXPLAIN QUERY PLAN` 回归断言。
+
+---
+
+## 10. 索引总览 & 典型查询命中验证（性能基准）
+
+### 10.1 索引清单（共 22 个，含 6 个 PRIMARY KEY）
 
 | 表 | 索引名 | 索引列 | 场景 |
 |---|---|---|---|
@@ -612,7 +648,7 @@ END;
 | kg_triples | idx_kg_triples_valid | valid_from, valid_to | 时态切片查询 |
 | kg_entity_aliases | idx_kg_aliases_alias | alias | 别名反查实体 |
 
-### 9.2 典型查询 EXPLAIN QUERY PLAN 验证脚本（性能回归测试必跑）
+### 10.2 典型查询 EXPLAIN QUERY PLAN 验证脚本（性能回归测试必跑）
 
 ```python
 # tests/perf/test_query_plans.py
@@ -636,7 +672,7 @@ for name, sql, expected in ASSERTIONS:
 
 ---
 
-## 10. 迁移 helper 契约（_add_column_if_missing 等）
+## 11. 迁移 helper 契约（_add_column_if_missing 等）
 
 **经验落实（1040063 + 698940）**：`migration_helpers.py` 提供 4 个幂等原子操作，**所有 schema 补列/补约束必须经此 4 函数统一入口**（避免分散手写 ALTER 被追问"其他表呢"）：
 
@@ -651,4 +687,13 @@ for name, sql, expected in ASSERTIONS:
 
 ---
 
-> **文档版本冻结**：v1.0 Schema 经 Alembic 首版 revision 写入生产后，任何字段调整必须走 Alembic + 更新本 SCHEMA_DESIGN.md；禁止私下改表不改文档。
+### 11.1 变更记录
+
+| 版本 | 日期 | 变更 |
+|---|---|---|
+| v1.1 | 2026-12-01 | 新增 `pm_*` 预测市场域（10 表）：§1 分区总览 7→8 域 / 21→31 表；新增 §9 域表结构摘要 + 不变量；迁移经 `migrations/versions/0002_prediction_market.py` |
+| v1.0 | 2026-08-24 | 初版：7 域 21 表 + Alembic 首版迁移 |
+
+---
+
+> **文档版本冻结**：v1.0 Schema 经 Alembic 首版 revision 写入生产后，任何字段调整必须走 Alembic + 更新本 SCHEMA_DESIGN.md；禁止私下改表不改文档。当前 v1.1 新增 `pm_*` 域已由 `0002_prediction_market` 迁移落地生产。

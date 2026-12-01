@@ -1,7 +1,7 @@
 # 19-数据访问层 — 接口规格文档
 
-> **版本**: v1.0 | **更新日期**: 2026-09-30
-> **定位**: 子系统对外接口规格（6 大 Repository Protocol 契约），对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md) §3.3
+> **版本**: v1.1 | **更新日期**: 2026-12-01
+> **定位**: 子系统对外接口规格（7 大 Repository Protocol 契约 + 1 个预测市场查询服务），对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md) §3.3
 
 ---
 
@@ -11,9 +11,10 @@
 
 | 类型 | 数量 | 说明 |
 |------|------|------|
-| Python Protocol | 6 | 6 大 Repository 契约（ABC 抽象基类） |
-| Python 实现 | 2 | `sqlite_unified`（P1 主实现）+ `json_legacy`（P0 兼容） |
-| DI 容器 | 1 | `dreambuddy_dal.di` 自动注入 |
+| Python Protocol | 7 | 7 大 Repository 契约（ABC 抽象基类） |
+| 查询服务 | 1 | `PredictionMarketQueryService`（热榜/搜索/详情/历史，唯一业务读取入口） |
+| Python 实现 | 2 | `sqlite_unified`（P1 主实现）+ `json_legacy`（P0 兼容，不含预测市场域） |
+| DI 容器 / 工厂 | 1 | `dreambuddy_dal.di` 自动注入；`get_prediction_market_repo()` / `get_prediction_market_query_service()` 双工厂 |
 
 ### 1.2 接口列表
 
@@ -25,6 +26,7 @@
 | `RiskRepository` | 风控 | 4 | 风控状态（乐观锁）+ 案例记录 |
 | `MarketMacroRepository` | 宏观市场 | 14 | 6 张宏观表（恐惧贪婪/资金费率/持仓量/爆仓/多空比/Taker量）+ 通用指标 |
 | `KnowledgeGraphRepository` | 知识图谱 | 5 | 实体/别名/三元组 + FTS5 全文搜索 + 子图查询 |
+| `PredictionMarketRepository` | 预测市场 | 12 | `pm_*` 10 张表（目录版本/快照/报价/成交/蜡烛/映射/结算/采集运行）写入 + As-Of 原语读取；仅 `sqlite_unified` 实现 |
 
 ---
 
@@ -121,7 +123,48 @@
 
 **底层表**：`kg_entities` / `kg_entity_aliases` / `kg_triples` / `kg_entities_fts`（FTS5 虚拟表）。
 
-### 3.7 DI 容器
+### 3.7 PredictionMarketRepository（预测市场域）
+
+**模块**：`dreambuddy_dal.protocols.prediction_market_repo` · **仅 `sqlite_unified` 实现**（`json_legacy` 不含本域）
+
+**写入方法**（写入方 = 18-数据获取中心，所有写入必须带 `batch_id`，全程幂等）：
+
+| 方法 | 说明 |
+|------|------|
+| `write_catalog(records, *, batch_id)` | 目录版本：市场身份 + 规则/结算/结果集合修订，保留旧版本不覆盖 |
+| `append_market_snapshots(records, *, batch_id)` | 市场级快照：量/OI/流动性/可交易状态 |
+| `append_outcome_quotes(records, *, batch_id)` | outcome 级 bid/ask/last 报价（热榜概率来源） |
+| `append_trades(records, *, batch_id)` | 来源成交（P0 条件支持，无来源 ID 用内容键） |
+| `append_candles(records, *, batch_id)` | 公开历史价格序列（OHLCV），用于 24h 变化 |
+| `write_market_links(records, *, batch_id)` | 市场→topic/symbol/entity/standard_event 映射（带 valid_from/审核状态） |
+| `write_resolutions(records, *, batch_id)` | 市场结算结果 |
+| `upsert_ingestion_run(record)` | 采集运行审计（batch_id/读写拒计数/错误码） |
+
+**读取原语**（19 内部 As-Of 原语；下游业务应走 §3.8 QueryService，不直接调用）：
+
+| 方法 | 说明 |
+|------|------|
+| `load_market_view(query)` | 按 as_of 取市场目录 + 最新版本 + outcomes + 快照 + 报价视图 |
+| `load_resolutions(query)` | 结算结果 |
+| `load_outcome_quotes(query)` | As-Of 报价 |
+| `load_outcome_history(query)` | As-Of 历史序列 |
+
+**核心约束**：所有时间戳 UTC RFC3339；`available_at` 与 `source_ts` 分离实现严格 PIT（回填数据不回溯可见）；幂等键 `(dedupe_key, payload_hash)` 保留首次 `available_at`；禁止把缺失概率填 0/0.5 或跨结果平均。
+
+### 3.8 PredictionMarketQueryService（唯一业务读取入口）
+
+**模块**：`dreambuddy_dal.services.prediction_market_query` · 由 34/前端/Agent/54 共用，算法与质量口径单点保证
+
+| 方法 | 说明 |
+|------|------|
+| `hotlist(query) -> HotlistResult` | 统一热榜：`pm_heat_v1`（量0.40 / 24h变化0.30 / 报价质量0.20 / 新鲜度0.10），质量过滤 → venue+volume_unit 分位 → 排序分组 |
+| `search(query) -> MarketSearchResult` | 关键词/类别/主题/资产/实体匹配，返回匹配原因与主 outcome 摘要 |
+| `detail(market_uid, *, as_of=None) -> MarketView \| None` | 目录版本、全部 outcomes、最新报价、规则、映射、质量 |
+| `history(query) -> OutcomeHistoryResult` | 时间序列 + 每点 available/source 时间 + 完整性缺口 |
+
+**契约要点**：前端与 Agent 同查询必同结果；不满足准入的市场进 `excluded_summary`（不进 items 但可诊断）；`source_status` 区分单平台失败与全量；算法变更必须升版本（如 `pm_heat_v2`），不得同版本静默改权重/候选集/过滤条件。
+
+### 3.9 DI 容器
 
 **模块**：`dreambuddy_dal.di`
 
@@ -159,9 +202,10 @@ config_repo = container.resolve(ConfigRepository)
 
 | 版本 | 日期 | 变更内容 |
 |------|------|----------|
+| v1.1 | 2026-12-01 | 新增 `PredictionMarketRepository`（12 方法，`pm_*` 10 表）+ `PredictionMarketQueryService`（热榜/搜索/详情/历史）；Protocol 总数 6→7；`json_legacy` 不含本域，仅 `sqlite_unified` 实现 |
 | v1.0 | 2026-09-30 | 初始接口规格（6 Protocol + sqlite_unified 实现 + DI） |
 
 ---
 
-**文档版本**: v1.0
-**最后更新**: 2026-09-30
+**文档版本**: v1.1
+**最后更新**: 2026-12-01
