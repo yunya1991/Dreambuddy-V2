@@ -208,6 +208,26 @@ def test_cpi_title_with_mom_and_yoy_emits_both():
     assert {p.period for p in props} == {"2025-09"}
 
 
+def test_nfp_negative_value_keeps_sign():
+    props = extract_news_propositions(
+        "美国2月季调后非农就业人口 -9.2万人，预期5.9万", published=_dt(2025, 3, 7)
+    )
+    assert len(props) == 1
+    assert (props[0].value, props[0].period) == (-9.2, "2025-02")
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "某账户购入7.46万美元美联储9月将维持利率不变",
+        "沃什解释：美联储为何7月维持利率不变后在9月加息",
+        "Polymarket上预计美联储1月维持利率不变概率升至99%",
+    ],
+)
+def test_fed_bet_or_commentary_news_is_not_actual(title):
+    assert extract_news_propositions(title, published=_dt(2026, 9, 1)) == []
+
+
 def test_nfp_uses_actual_when_consensus_and_revision_present():
     props = extract_news_propositions(
         "美国9月季调后非农就业人口25.4万人，预期14万人，前值修正为15.9万人",

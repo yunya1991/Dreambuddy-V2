@@ -169,7 +169,11 @@ def extract_news_propositions(
         text,
     )
     hold = re.search(r"维持.{0,6}利率.{0,6}不变", text)
-    forecast = re.search(r"概率|预计|预期|预测|观察|押注|累计购入|赔率", text)
+    forecast = re.search(
+        r"概率|预计|预期|预测|观察|押注|累计购入|购入|赔率|解释|为何|前瞻|"
+        r"将(?:维持|降息|加息|利率)",
+        text,
+    )
     if (fed or hold) and re.search(r"联储|FOMC", text, re.I) and not forecast:
         period = _cn_period(text, published)
         if hold and not fed:
@@ -204,8 +208,8 @@ def extract_news_propositions(
             kind = _cpi_kind(core=bool(loose.group(1)), unit=None, value=value)
             out.append(Proposition("cpi", "print", value, cpi_period, kind, text))
 
-    # --- 非农：仅实际值；排除修正值、前值与前瞻/预期 ---
-    nfp = re.search(r"非农([^0-9]{0,16}?)(\d+(?:\.\d+)?)\s*万", text)
+    # --- 非农：仅实际值；排除修正值、前值与前瞻/预期；保留负增长 ---
+    nfp = re.search(r"非农([^0-9]{0,16}?)(-?\d+(?:\.\d+)?)\s*万", text)
     if nfp and not re.search(r"上修|下修|修正|修订|合计|前瞻|预期|预计|预测|前值|逾", nfp.group(1)):
         out.append(
             Proposition(
