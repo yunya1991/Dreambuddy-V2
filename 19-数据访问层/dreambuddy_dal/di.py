@@ -461,17 +461,19 @@ def _build_sqlite_kg() -> KnowledgeGraphRepository:
     return SqliteKnowledgeGraphRepository(dbp)
 
 
-def _build_sqlite_prediction_market() -> PredictionMarketRepository:
+def _build_sqlite_prediction_market(db_path: Optional[str] = None) -> PredictionMarketRepository:
     from dreambuddy_dal.implementations.sqlite_unified import SqlitePredictionMarketRepository
 
-    dbp = _sqlite_db_path()
+    dbp = db_path or _sqlite_db_path()
     _ensure_sqlite_schema_inited(dbp)
     return SqlitePredictionMarketRepository(dbp)
 
 
-def _build_prediction_market(backend: str) -> PredictionMarketRepository:
+def _build_prediction_market(
+    backend: str, db_path: Optional[str] = None
+) -> PredictionMarketRepository:
     if backend == BACKEND_SQLITE_UNIFIED:
-        return _build_sqlite_prediction_market()
+        return _build_sqlite_prediction_market(db_path)
     raise NotImplementedError("prediction_market 仅支持 sqlite_unified，禁止静默回落到 legacy")
 
 
@@ -586,19 +588,43 @@ def get_kg_repo(backend: Optional[str] = None) -> KnowledgeGraphRepository:
     return _get_instance(b, "kg", lambda: _build_kg(b))  # type: ignore[return-value]
 
 
-def get_prediction_market_repo(backend: Optional[str] = None) -> PredictionMarketRepository:
-    b = _resolve_backend(backend)
-    return _get_instance(b, "prediction_market", lambda: _build_prediction_market(b))  # type: ignore[return-value]
+def _resolve_prediction_market_backend(explicit: Optional[str]) -> str:
+    """预测市场后端解析：仅 sqlite_unified（无 legacy 实现，不受全局 DB_BACKEND 影响）。
+
+    DB_BACKEND 只用于在「有 legacy 实现」的域里切换读源；预测市场是新增域，
+    只有一个实现，默认走 sqlite_unified，避免云端默认 json_legacy 时整域不可用。
+    显式传入非 sqlite_unified 时仍由 _build_prediction_market 拒绝。
+    """
+    backend = (explicit or BACKEND_SQLITE_UNIFIED).strip()
+    if backend not in _VALID_BACKENDS:
+        raise ValueError(
+            f"无效的 prediction_market backend={backend!r}；合法值：{sorted(_VALID_BACKENDS)}"
+        )
+    return backend
 
 
-def get_prediction_market_query_service(backend: Optional[str] = None):
+def get_prediction_market_repo(
+    backend: Optional[str] = None, db_path: Optional[str] = None
+) -> PredictionMarketRepository:
+    """db_path 供宿主（如前端进程）显式指向主库；进程内应保持单一取值。"""
+    b = _resolve_prediction_market_backend(backend)
+    return _get_instance(
+        b, "prediction_market", lambda: _build_prediction_market(b, db_path)
+    )  # type: ignore[return-value]
+
+
+def get_prediction_market_query_service(
+    backend: Optional[str] = None, db_path: Optional[str] = None
+):
     from dreambuddy_dal.services.prediction_market_query import PredictionMarketQueryService
 
-    b = _resolve_backend(backend)
+    b = _resolve_prediction_market_backend(backend)
     return _get_instance(
         b,
         "prediction_market_query",
-        lambda: PredictionMarketQueryService(get_prediction_market_repo(backend=b)),
+        lambda: PredictionMarketQueryService(
+            get_prediction_market_repo(backend=b, db_path=db_path)
+        ),
     )
 
 

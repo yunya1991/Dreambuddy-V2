@@ -40,12 +40,44 @@ def test_public_prediction_market_exports_and_factories(monkeypatch, tmp_path):
         assert hasattr(dreambuddy_dal, name)
 
 
-def test_prediction_market_does_not_silently_fall_back_to_legacy(monkeypatch, tmp_path):
+def test_prediction_market_ignores_global_legacy_backend_and_stays_sqlite(monkeypatch, tmp_path):
+    """DB_BACKEND=json_legacy（云端默认）时，预测市场仍走 sqlite_unified，不回落 legacy。"""
+    import dreambuddy_dal.di as di
+    from dreambuddy_dal import get_prediction_market_repo
+    from dreambuddy_dal.implementations.sqlite_unified.prediction_market_impl import (
+        SqlitePredictionMarketRepository,
+    )
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DAL_DB_PATH", str(tmp_path / "pm.db"))
+    monkeypatch.setenv("DB_BACKEND", "json_legacy")
+    di._INSTANCES.clear()
+
+    repo = get_prediction_market_repo()
+    assert isinstance(repo, SqlitePredictionMarketRepository)
+
+
+def test_prediction_market_repo_accepts_explicit_db_path(monkeypatch, tmp_path):
+    """宿主（前端进程）无 DATA_DIR/DAL_DB_PATH 时必须能显式指定主库。"""
+    import dreambuddy_dal.di as di
+    from dreambuddy_dal import get_prediction_market_repo
+
+    db_path = tmp_path / "explicit.db"
+    monkeypatch.delenv("DAL_DB_PATH", raising=False)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "wrong"))
+    di._INSTANCES.clear()
+
+    repo = get_prediction_market_repo(db_path=str(db_path))
+
+    assert repo.db_path == str(db_path)
+    di._INSTANCES.clear()
+
+
+def test_prediction_market_rejects_explicit_non_sqlite_backend(monkeypatch, tmp_path):
     import pytest
 
     from dreambuddy_dal import get_prediction_market_repo
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("DB_BACKEND", "json_legacy")
     with pytest.raises(NotImplementedError, match="sqlite_unified"):
-        get_prediction_market_repo()
+        get_prediction_market_repo(backend="json_legacy")
