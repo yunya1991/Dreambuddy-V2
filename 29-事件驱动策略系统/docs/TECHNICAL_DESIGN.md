@@ -415,14 +415,26 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 
 ---
 
-## 8. 预测市场（现状）
+## 8. 预测市场（现状与 v0.3 路径）
 
-- **状态**：v0.2 **设计冻结**，P0 数据就绪进行中。
-- **数据实测**：`pm_markets=6 / pm_outcomes=68 / pm_candles=3380`，仅 2026-11-17→12-01；`pm_market_links=0`、`pm_market_resolutions=0`、`canonical_category` 全空。
-- **与事件样本**：7066 行样本（2024-11→2025-11）与 PM 数据零时间重叠，消融暂不可执行。
-- **PIT 冲突**：18 回填 `available_at=采集时刻` + 19 强制 `available_at<=as_of` ⇒ 历史 `as_of` 下 PM 永不可见；离线消融需 `research_mode`（评测专用，不得用于生产推理）。
-- **特征**：`pm_p_mid`/`pm_p_cal`/`pm_p_conviction`、斜率/动量/共识位移、`pm_news_divergence`/`pm_priced_in_ratio`/`pm_news_lead`/`pm_implied_move` 等。
-- **门禁关系**：**当前不接线**；校准层未通过前，PM 不进入 VetoState 方向/强度。
+- **状态**：v0.2 设计冻结；v0.3 **按 P0–P3 路径调整中**（实测与反思见 `SPEC-29预测市场时序预期差-v0.2.md` §17.7/§17.8）。
+- **数据实测（2026-12-01 云端）**：`pm_markets=14`、`pm_outcomes=210`、`pm_candles=31,192(1h)+3,268(720m)`、`pm_market_links=9 active`、`pm_market_resolutions=0`。1h 覆盖 2026-09-02→12-01；12h 覆盖 2026-04-06→12-01（Polymarket 仅最近 90d 有 1h 精度）。
+- **与事件样本**：改用明文 `newsflash_history.jsonl` 重建 365d 样本（7296 行 / 1267 事件），PM 覆盖 `pm_p_mid` 49.1%、`pm_implied_move` 43.3%。
+- **PIT 冲突**：18 回填 `available_at=采集时刻` + 19 强制 `available_at<=as_of` ⇒ 历史 `as_of` 下 PM 永不可见；离线消融用 `research_mode`（`as_of=now` + `source_ts<=t0` 截断，输出 `pit_relaxed=true`），**禁止用于生产推理**。
+- **特征**：F1 level / F2 trend / F3 consensus / F4 divergence / F5 consistency 五组（`PM_FEATURE_NAMES` append-only）；窗口门槛按实际中位间距自适应，12h 粒度下允许 7d 窗口出特征、24h 波动用 7d 折算。
+- **两轮实验结论**：`pm_all` Δimp −0.0124 → **−0.0036**，better 1/4 → **2/4**，仍未过门槛；`pm_divergence` 首次转正（+0.0008，2/4）；`pm_level/trend/consensus` 稳定为负。PM 与 base 最大 |r| ≤0.39（**不冗余**）；`rank_ic(|implied|,|realized_24h|)=0.099`；κ 跨桶差 10 倍。
+- **门禁关系**：**当前不接线**；P0/P1 验收通过前，PM 不进入 VetoState 方向/强度。
+
+### 8.1 v0.3 路径与验收判据
+
+| 优先级 | 调整 | 接口改动 | 验收判据（测试通过才进下一步） |
+|---|---|---|---|
+| **P0** | PM 从「事件特征」改为**独立时序信号**：23/54 侧按 `topic` 产出 `pm_state{regime, flip, implied_move, hours_to_expiry}`，29 只消费状态与门禁 | 新增 54 `l1agg/prediction_market.py` 输出状态；29 证据包 shadow 槽位读状态 | 以 `horizon=hours_to_expiry` 为目标，`|IC| ≥ 0.05` 且连续 3 个样本外窗口同号 |
+| **P1** | 事件模型只保留 `pm_divergence` + `pm_implied_move`，特征按资产桶内 z-score 标准化 | exp 增 `--pm-normalize bucket` / `--pm-groups` | `Δimp ≥ 0` 且 `better_windows ≥ 3/4` |
+| **P2** | 补真正 strike ladder（同到期多行权）→ 隐含分布，替换 `κ·vol·√(τ/24)` 代理 | 18 采集 + 29 `compute_ladder_features` 接线 | 隐含与实现偏差 `|mean| ≤ 0.5pp`，且偏离方向与文献一致（隐含略高估） |
+| **P3** | link 覆盖扩到有价格序列的桶（energy/precious_metal/us_index/us_etf） | `pm_market_linker` 规则 + watchlist | 每桶 ≥500 事件且 PM 覆盖 ≥50% |
+
+> P1 可直接在当前消融器上验证（同一 365d 样本、同一 4 窗口）；P0 需先定义状态契约再改 54/29；P2/P3 依赖采集侧扩展。未过验收前，PM 维持 shadow。
 
 ---
 

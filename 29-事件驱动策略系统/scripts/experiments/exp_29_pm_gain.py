@@ -303,6 +303,61 @@ def _implied_vs_realized(rows: list[dict]) -> dict:
     }
 
 
+def _normalize_by_bucket(rows: list[dict]) -> int:
+    """按资产桶对 PM 特征做 z-score（P1 验收项；全样本统计，研究口径）。"""
+    from event_driven.prediction_market_features import PM_FEATURE_NAMES
+
+    grouped: dict[tuple[str, str], list[float]] = {}
+    for row in rows:
+        evidence = row.get("evidence_features") or {}
+        bucket = str(row.get("asset_class") or "")
+        for name in PM_FEATURE_NAMES:
+            value = evidence.get(name)
+            if isinstance(value, (int, float)):
+                grouped.setdefault((bucket, name), []).append(float(value))
+    stats: dict[tuple[str, str], tuple[float, float]] = {}
+    for key, values in grouped.items():
+        if len(values) < 2:
+            continue
+        stdev = statistics.pstdev(values)
+        if stdev > 0:
+            stats[key] = (statistics.fmean(values), stdev)
+    changed = 0
+    for row in rows:
+        evidence = row.get("evidence_features")
+        if not evidence:
+            continue
+        bucket = str(row.get("asset_class") or "")
+        for name in list(evidence):
+            key = (bucket, name)
+            if key in stats and isinstance(evidence[name], (int, float)):
+                mean, stdev = stats[key]
+                evidence[name] = (float(evidence[name]) - mean) / stdev
+                changed += 1
+    return changed
+
+
+def _ic_eval(rows: list[dict]) -> dict:
+    """P0 前置诊断：PM 特征与 4h/24h 前向收益绝对值的 Spearman 相关。"""
+    from event_driven.prediction_market_features import PM_FEATURE_NAMES
+
+    out: dict[str, dict[str, float]] = {}
+    for horizon in ("forward_return_4h", "forward_return_24h"):
+        for name in PM_FEATURE_NAMES:
+            pairs: list[tuple[float, float]] = []
+            for row in rows:
+                value = (row.get("evidence_features") or {}).get(name)
+                forward = row.get(horizon)
+                if isinstance(value, (int, float)) and isinstance(forward, (int, float)):
+                    pairs.append((float(value), abs(float(forward))))
+            if len(pairs) < 50:
+                continue
+            ic = base_exp._pearson(_ranks([p[0] for p in pairs]), _ranks([p[1] for p in pairs]))
+            if ic is not None:
+                out.setdefault(horizon, {})[name] = round(ic, 4)
+    return out
+
+
 # ----------------------------------------------------------------------- ablation
 def run(
     rows: list[dict],
@@ -310,12 +365,18 @@ def run(
     fractions: list[float],
     embargo_days: int,
     label_horizon: str,
+    *,
+    normalize: str = "none",
+    allowed_groups: set[str] | None = None,
 ) -> dict:
     enriched, coverage = _attach(rows, mapping)
+    normalized_cells = _normalize_by_bucket(enriched) if normalize == "bucket" else 0
     covered_keys = set(coverage)
     groups = {
         name: tuple(key for key in keys if key in covered_keys) for name, keys in GROUPS.items()
     }
+    if allowed_groups:
+        groups = {name: keys for name, keys in groups.items() if name in allowed_groups}
     trainable = {name: keys for name, keys in groups.items() if keys}
     redundancy = _redundancy(enriched, GROUPS["pm_all"])
     cutoffs = base_exp._event_cutoffs(rows, fractions)
@@ -406,6 +467,9 @@ def run(
         "skipped_groups": [name for name in GROUPS if name not in trainable],
         "redundancy": redundancy,
         "implied_vs_realized": _implied_vs_realized(enriched),
+        "pm_normalize": normalize,
+        "pm_normalized_cells": normalized_cells,
+        "ic_eval": _ic_eval(enriched),
         "base_reproduction": base_repro,
         "windows": windows,
         "summary": summary,
@@ -425,6 +489,17 @@ def main(argv: list[str] | None = None) -> int:
         help="离线研究模式：as_of=now 拉全量后按 t0 截断（PIT 放宽，禁止用于 live）",
     )
     parser.add_argument("--label-horizon", default="24h", choices=["4h", "24h"])
+    parser.add_argument(
+        "--pm-normalize",
+        default="none",
+        choices=["none", "bucket"],
+        help="P1：按资产桶对 PM 特征做 z-score（研究口径，全样本统计）",
+    )
+    parser.add_argument(
+        "--pm-groups",
+        default="",
+        help="P1：只跑指定分组（逗号分隔，如 pm_divergence,pm_all）；留空跑全部",
+    )
     parser.add_argument("--embargo-days", type=int, default=m1.EMBARGO_DAYS)
     parser.add_argument("--fractions", default=",".join(str(v) for v in base_exp.DEFAULT_FRACTIONS))
     args = parser.parse_args(argv)
@@ -451,7 +526,16 @@ def main(argv: list[str] | None = None) -> int:
     if not mapping:
         print("[exp] 预测市场特征覆盖 0（FAIL-OPEN）：仅复现 base，不造数", file=sys.stderr)
 
-    report = run(rows, mapping, fractions, args.embargo_days, args.label_horizon)
+    allowed_groups = {name.strip() for name in str(args.pm_groups).split(",") if name.strip()}
+    report = run(
+        rows,
+        mapping,
+        fractions,
+        args.embargo_days,
+        args.label_horizon,
+        normalize=args.pm_normalize,
+        allowed_groups=allowed_groups or None,
+    )
     if args.pm_db and args.pm_research_asof:
         report["pit_relaxed"] = True
         report["pit_note"] = "离线研究：as_of=now 拉取后按 source_ts<=t0 截断，禁止用于 live"
