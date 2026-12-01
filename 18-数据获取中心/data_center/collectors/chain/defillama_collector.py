@@ -213,11 +213,12 @@ class DeFiLlamaCollector(BaseCollector):
     # 🆕 Phase A1：per-protocol 路由（CoinFundamentalRanker 数据源）
     # ------------------------------------------------------------------
     def _fetch_protocols(self) -> list[DataRecord]:
-        """GET /v2/protocols → per-protocol TVL 列表。
+        """GET /protocols → per-protocol TVL 列表。
 
         用于 CoinFundamentalRanker 的 TVL Growth Momentum + Revenue Quality 信号。
+        注意：DeFiLlama 已下线 `/v2/protocols`（301/404），改用 `/protocols`。
         """
-        data = self._get(f"{_BASE}/v2/protocols")
+        data = self._get(f"{_BASE}/protocols")
         protocols = []
         total_tvl = 0.0
         for p in data or []:
@@ -226,7 +227,8 @@ class DeFiLlamaCollector(BaseCollector):
                 tvl = float(p.get("tvl") or 0.0)
             except (TypeError, ValueError):
                 continue
-            slug = str(p.get("id") or name.lower().replace(" ", "-"))
+            # slug 优先用官方 slug（/protocols 才有），否则退回 id
+            slug = str(p.get("slug") or p.get("id") or name.lower().replace(" ", "-"))
             protocols.append(
                 {
                     "name": name,
@@ -253,7 +255,7 @@ class DeFiLlamaCollector(BaseCollector):
             },
             events=[],
             timeseries=protocols,
-            raw={"url": "/v2/protocols", "protocol_count": len(data or [])},
+            raw={"url": "/protocols", "protocol_count": len(data or [])},
         )
         validate_record(rec)
         return [rec]

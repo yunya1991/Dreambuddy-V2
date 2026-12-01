@@ -27,6 +27,7 @@ def _protocols_resp():
     return [
         {
             "id": "uniswap",
+            "slug": "uniswap",
             "name": "Uniswap",
             "symbol": "UNI",
             "tvl": 4_500_000_000.0,
@@ -37,6 +38,7 @@ def _protocols_resp():
         },
         {
             "id": "aave",
+            "slug": "aave",
             "name": "Aave",
             "symbol": "AAVE",
             "tvl": 12_000_000_000.0,
@@ -92,7 +94,11 @@ def test_protocols_route_returns_list(mocker):
     # timeseries 每协议一条
     assert len(r.timeseries) == 2
     assert r.timeseries[0]["name"] == "Uniswap"
+    assert r.timeseries[0]["slug"] == "uniswap"
     assert r.timeseries[0]["tvl"] == pytest.approx(4_500_000_000.0)
+    # 新端点：/protocols（/v2/protocols 已下线）
+    assert "/protocols" in m.get.call_args[0][0]
+    assert "/v2/protocols" not in m.get.call_args[0][0]
 
 
 def test_protocols_route_empty_api_returns_empty(mocker):
