@@ -22,6 +22,8 @@
 | D8 | 灰度 | 仍在 S0 shadow 跑满 30 天 + 准入门槛达标后，才允许人工评审进 S2；S3 不随本 SPEC |
 | D9 | 映射治理 | 赛道→标的映射与 50 注册表覆盖率 **≥95%**，缺失即 CI 失败 |
 | D10 | 时效 | 赛道冷却 2h；`expires_at = min(赛道半衰期, 24h)`；过期即失效 |
+| D11 | 赛道叙事事件 | 新增**叙事通道**：无主体但叙事主题明确时（ai_capex / mem_tight / mem_weak / node_ramp / export_control / equip_orders / analog_destock），必须命中赛道**产品词锚点**、credibility ≥0.5、单源需 ≥3 维证据；方向由叙事规则决定，不随新闻语气；**主体信号优先**，叙事只补赛道空位 |
+| D12 | M1 / 方向融合 | 本轮**不接**：叙事证据只在 `sector_targets.evidence.kind/narrative_ids` 暴露，作为后续 M1 消融候选；接入须另立门禁（30 天 shadow + 样本外 Brier 改善 ≥5% + 用户显式批准） |
 
 ---
 
@@ -98,6 +100,31 @@
 
 > 映射表以代码 `event_driven/sector_map.py` 为准；上表为可读视图。新增/调整必须过 CI 覆盖率检查。
 
+### 3.2 赛道叙事规则 v0.1（D11）
+
+叙事事件描述"赛道级故事线"而非单一公司事实，常见于无明确主体的产业新闻（如"AI 服务器需求带动 DRAM 涨价"）。
+
+| rule_id | 方向 | 触发词（示例） | 适用赛道 |
+|---|---|---|---|
+| `ai_capex` | long | 资本开支 / 资本支出 / CAPEX / 数据中心 / 算力 / AI服务器 / 云计算 / 军备竞赛 | ai_memory、foundry、equipment |
+| `mem_tight` | long | 涨价 / 供不应求 / 缺货 / 减产 / 合约价上涨 / 供应紧张 | ai_memory |
+| `mem_weak` | short | 降价 / 走跌 / 合约价下跌 / 去库存 / 库存调整 / 库存高企 / 砍单 / 需求疲软 | ai_memory |
+| `node_ramp` | long | 2nm / 3nm / 先进制程 / 量产 / 良率 / 先进封装 / CoWoS | foundry |
+| `export_control` | short | 出口管制 / 实体清单 / 禁令 / 限制出口 / 许可证 / 制裁 | equipment、eda_ip |
+| `equip_orders` | long | 设备订单 / 订单积压 / 订单回暖 | equipment |
+| `analog_destock` | short | 去库存 / 库存调整 / 需求疲软 / 砍单 | analog_mcu |
+
+生成门槛（全部满足）：
+
+1. 命中 ≥1 条叙事规则（同一赛道内多条规则方向必须一致，否则视为 `mixed` 不生成）；
+2. 命中该赛道**产品词**（`SECTOR_DEFS[sector].keywords`）作为锚点，禁止仅凭"半导体板块"外溢；
+3. `credibility ≥ 0.5`（比主体通道 0.4 更严）；
+4. 单源（`source_count<2`）时证据维度 ≥3（叙事 + 产品 + 板块/供应链/领涨），多源时 ≥2；
+5. 与标题涨跌方向冲突 → `mixed` 不生成。
+
+方向由叙事规则决定，**不采用新闻语气**：例如"内存涨价推高下游成本"对下游是利空语气，但对存储赛道是 `long`。
+
+
 ---
 
 ## 4. 设计
@@ -154,6 +181,15 @@ polarity = sign(sentiment.score - 0.5) 与标题涨跌词一致 → positive/neg
 - `macro/broadcast`：按既有类别逻辑，不生成赛道信号（避免宏观事件被包装成赛道）；
 - `single`：仅当命中赛道规则且满足 D5 时，生成赛道信号；否则维持"只写 `symbol_hits`"；
 - `multi`：逐 symbol 映射，同时生成赛道信号。
+
+**叙事通道（D11，新增）**：
+
+- 在主体通道之外，对**无主体命中本赛道**的新闻执行叙事识别；主体通道已命中该赛道时，叙事只作为附加证据（`dimensions += narrative`），不单独计权；
+- 叙事信号要求：命中 `NARRATIVE_RULES` + 赛道产品词锚点 + credibility ≥0.5；
+- 单源叙事（`source_count<2`）必须 ≥3 维证据；多源叙事 ≥2 维即可；
+- 叙事方向由规则决定，与新闻语气解耦；同赛道多条叙事规则方向相反 → `mixed` 不生成；
+- `macro/broadcast` 不作为叙事通道的排除条件（叙事本身常为产业级），但**必须**满足上述锚点与证据门槛；
+- 聚合时主体信号优先：同一赛道已有主体信号，叙事信号不参与方向投票，避免叙事噪声把主体信号判成冲突丢弃。
 
 **tighten_only 继承（安全，但不误伤市场异动）**：
 
@@ -336,6 +372,7 @@ sector_strength = raw · exp(-ln2 · age_h / half_life_h)
 | 赛道过宽 | v0.1 只 5 个半导体 sector；核心词表封闭 |
 | 重复计数 | 同 `event_id` 单次计权；同赛道 2h 冷却 |
 | 方向歧义 | `mixed` 不生成；双向前后矛盾 → conflict 放行 |
+| 叙事误映射 | 产品词锚点 + 单源 ≥3 维 + credibility ≥0.5 + 主体信号优先 |
 | 映射漂移 | CI 覆盖率 ≥95% |
 | 时差 | 韩/台股按最近收盘，不作实时证据 |
 
@@ -371,6 +408,23 @@ sector_strength = raw · exp(-ln2 · age_h / half_life_h)
 
 > 任一门槛不达标 → 不进入 S2'，继续 shadow 并修规则。
 
+### 7.3 M1 / 方向融合准入（D12）
+
+用户确认的门禁（2026-12-01），**未通过前不得进入 M1 特征集或方向票**：
+
+| 目标 | 门槛 | 评估口径 |
+|---|---|---|
+| M1 消融 | 样本外 Brier 相对改善 **≥5%**，且 4 个扩张窗中 **≥3 窗**不劣于基线 | 叙事特征仅由样本自身 `title` 推导（PIT 安全）；`train_m1` 24h 标签 + embargo |
+| direction_fusion | 叙事分数与 matrix / stat 的最大 **\|r\| < 0.30**，且增量 Brier > 0 | 历史样本 `llm` 为空，LLM 路不可用；fusion 为研究代理（0.5/0.5 + 叙事 0.15） |
+| 覆盖率前置 | 叙事覆盖 ≥5% 且覆盖样本 ≥100，否则 `insufficient_coverage` | 不训练、不造数 |
+
+**实跑结果（2026-12-01，`ml_data/event_samples_365d.jsonl` 7,066 条）**：
+
+- 叙事覆盖 **0/7,066 = 0.0%** → `m1=insufficient_coverage`、`fusion=insufficient_coverage`；
+- **不接 M1、不进方向融合**，保持 veto 证据用途；根因是 M1 样本全集以宏观/加密/ETF 事件为主，标题不含半导体产品锚点；
+- 证据：`ml_data/experiments/exp_29_sector_narrative_gain.json`；工具：`scripts/experiments/exp_29_sector_narrative_gain.py`（9 条单测）。
+- 后续若要评估，只能先积累半导体赛道样本或另立样本口径，不得放宽覆盖率门禁。
+
 ---
 
 ## 8. 验收（RED 先行）
@@ -390,6 +444,11 @@ sector_strength = raw · exp(-ln2 · age_h / half_life_h)
 | A11 | 赛道 long 与类别 short 冲突 | 赛道优先，审计 `shadowed_class` |
 | A12 | 两个相反赛道 target | 赛道层放行并告警；`components.sector.conflict=true`；顶层 state 与类别层不受影响 |
 | A13 | schema 1.1 旧状态文件 | 新读端正常降级，不报错 |
+| A14 | 无主体叙事（"AI服务器需求爆发…DRAM 供不应求"） | 生成 `ai_memory` long，`evidence.kind=["narrative"]`，不产生 `symbol_targets` |
+| A15 | 叙事词命中但无赛道产品锚点（"AI 资本开支上修"） | 不生成（缺产品锚点） |
+| A16 | 单源叙事仅 2 维证据 | 不生成；补板块词达 3 维后生成 |
+| A17 | 叙事方向冲突（"DRAM 供不应求但合约价走跌"） | 不生成（`mixed`） |
+| A18 | 主体 long 信号 + 反向叙事 short 信号 | 保留主体 long，叙事被丢弃（主体优先，不判赛道 conflict） |
 
 ---
 
@@ -436,8 +495,11 @@ sector_strength = raw · exp(-ln2 · age_h / half_life_h)
 - [x] `news_event_source` 产出赛道/标的 target
 - [x] `event_gate_runner` 写 schema 1.2 + `components.sector`
 - [x] `veto_reader` 三层判定 + 冲突/过期处理（`tests/test_sector_veto.py` 12 条）
+- [x] 赛道叙事通道（D11）：`NARRATIVE_RULES` + 主体优先 + `evidence.kind/narrative_ids`（`tests/test_sector_narrative.py` 10 条）
+- [x] 10 天语料回放（2026-11-21~12-01，13,505 条去重）：主体 21 条 target / 13 条过 0.65；叙事新增 2 条候选（equipment long，0.60/0.40），**0 条过阈值、0 条移除既有主体 target**
 - [x] 50/22 透传 `layer/reason_code`
 - [x] §8 全部 RED 用例转 GREEN（29 域全量回归通过）
+- [x] D12 门禁评估脚本 + 365d 实跑：`exp_29_sector_narrative_gain`，覆盖 0/7066 → `insufficient_coverage`，不接 M1/方向融合
 - [ ] shadow 30 天报表脚本（`sector_veto_report`，待接入）
 
 ### P1
@@ -448,7 +510,7 @@ sector_strength = raw · exp(-ln2 · age_h / half_life_h)
 
 ### P2
 - [ ] 赛道层扩展平仓（另立 SPEC）
-- [ ] 赛道特征进入 M1 消融
+- [ ] 赛道特征进入 M1 消融（D12：需 30 天 shadow + 样本外 Brier 改善 ≥5% + 用户显式批准）
 - [ ] 二级赛道（设备/材料细分）
 
 ---
@@ -473,6 +535,8 @@ sector_strength = raw · exp(-ln2 · age_h / half_life_h)
 3. 赛道层是否需要在 S2' 就给出"每日最多拦截 N 单"的硬上限（建议 N=5）？
 4. `peer_evidence`（韩股/台股）是否需要接入行情用于 `leader_move_norm`，还是先用新闻文本涨跌幅？
 5. 赛道层直读 `news_digest.json` 是否可接受（窗口 7 天、含 `entities`），还是坚持只用 `hot_news` top50？前者召回更高，后者口径更单一。
+6. 叙事词表是否需要扩到 39 `tags.topics` 之外的细分主题（当前 39 的 `tech_ai` 词表不含"存储/内存/DRAM"，叙事识别只能走 29 关键词）？建议列为 39 P1。
+7. 叙事通道单源门槛（≥3 维）是否过严？10 天回放仅 2 条候选；若放宽到 2 维，需同时评估误映射率后再定。
 
 ---
 

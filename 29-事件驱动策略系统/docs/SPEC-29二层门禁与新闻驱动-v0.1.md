@@ -725,7 +725,7 @@ S1 回放结论必须人工评审后才可进 S2。
   severity: P2
 ```
 
-事件通知：state 由 inactive→active、或发生平仓时，推飞书（P2），内容含方向/强度/成分/标的。
+事件通知：state 由 inactive→active、active 内首次升入平仓档（strength ≥ close）、或发生平仓时，推飞书；内容含触发原因、方向/强度、阈值、类别/赛道目标、**触发该方向的关键新闻（真实标题/重要度/方向，最多 3 条）**、M1 影子概率与 would_block/would_close、审计 ID。**影子模式默认也发**（标题含「影子预警·未执行」，明确未拦截/未平仓，仅供人工参考；`EVENT_GATE_SHADOW_NOTIFY=0` 可关）。
 
 ### 7.5 kill-switch
 
@@ -779,7 +779,7 @@ S1 回放结论必须人工评审后才可进 S2。
 | P1-2 | 50 读 veto 约束，反向 live 单不生成 | ✅ 已落地（`50/adapters/veto_constraint.py` + `run_live.py` 第一层抑制；`vetoed` 留档；shadow 模式不抑制） | veto 生效时不产 live 单；shadow 仍落账（`tests/test_run_live.py`） |
 | P1-3 | 平仓执行器（reduce-only 市价）+ 全量留痕 | ✅ 已落地（`29/event_driven/close_intent.py` 纯意图生成 + `22/event_veto_close.py` 执行器：撤销 SL/TP→网关提交→5min 幂等→失败重试 1 次→`event_gate_closes.jsonl` 留痕→飞书告警；CLI `--live/--loop`） | 单调仓、幂等、限流、失败重试与告警；每笔写 `event_gate_closes.jsonl`（`29/tests/test_close_intent.py`、`22/tests/test_event_veto_close.py`） |
 | P1-4 | 47 注册 `event29_gate`（open=false, close_only） | ✅ 已落地（`47/registry/execution_rights.json` 顶层 `event29_gate` 能力声明；22 判定仍只读 `symbols/classes/defaults`） | 执行权校验不误伤其他出口（`test_execution_rights_classes.py` 全绿） |
-| P1-5 | 15 监控 + 飞书 | ✅ 已落地（`15/config/monitoring.yaml` 三项产物心跳：state P1 / audit P2 / closes P2；29 激活通知在 `run.py gate` live 模式接线，平仓通知在 22 执行器内） | 心跳缺失 P1；veto 激活/平仓通知 |
+| P1-5 | 15 监控 + 飞书 | ✅ 已落地（`15/config/monitoring.yaml` 三项产物心跳：state P1 / audit P2 / closes P2；29 激活/平仓档升级通知在 `run.py gate` 接线（live 与 shadow 都发，shadow 标题标注「未执行」并附触发原因/M1 影子意图），平仓通知在 22 执行器内） | 心跳缺失 P1；veto 激活/平仓通知 |
 | P1-6 | 统计基线 + LLM 受约束推理 + 三方融合 | ✅ 已落地（`stat_baseline.py` 三因子统计基线；`event_llm_reasoner.py` 三重校验 + 超时/限额/缓存降级；`direction_fusion.py` 矩阵/统计/LLM 融合，LLM 冲突超阈值即置零；LLM 默认只审计，未准入 live） | 超时/非法 JSON/引用不存在 → 回退统计基线且不中断（`tests/test_stat_baseline.py`、`test_event_llm_reasoner.py`、`test_direction_fusion.py`） |
 | P1-7 | 90 天样本回填 + A/B/C 回放准入 | ✅ 已落地（`abc_sample_builder.py` + `scripts/build_event_samples.py` 实跑 2203 样本；`abc_replay.py` + `scripts/replay_abc.py`：A Brier 0.4056 → B 0.3005（−25.9%），C≡B → `llm_live_allowed=False`，LLM 维持解释/审计） | 无时间泄漏、事件级切分、LLM 准入判定（`tests/test_abc_sample_builder.py` 13 项、`test_abc_replay.py`） |
 | P1-8 | 矩阵加 regime 维度（risk_on/off × easing/tightening） | ✅ 已落地（`event_driven/regime_matrix.py`：三条相位覆盖规则——risk_off×easing 权益 → −1、crisis×战争黄金 → −1、crisis×easing 加密 → −2；整桶替换 sign、后写覆盖先写；regime 缺失/降级/未知标签完全回退静态矩阵；`class_directions`/`resolve_targets` 可选 `regime_context`、`NewsEventSource` 可选 `regime_provider`，默认行为不变；`EVENT_GATE_REGIME=1` 时与 gate runner 共用 provider） | 同一事件跨 regime 方向相反；regime 缺失回退静态矩阵（`tests/test_regime_matrix.py` 15 项） |
@@ -800,9 +800,10 @@ S1 回放结论必须人工评审后才可进 S2。
 - 用 `half_life_calibration` 回测标定新闻半衰期与阈值；
 - 新闻主题聚类与多源阈值调优；
 - 前端面板展示 veto 状态与最近否决/平仓记录。
-- **P2-1** 样本构造器：历史新闻回放 + 54 证据包 + 4h/24h 前瞻标签 → `event_samples.jsonl`；校验无时间泄漏、事件级切分。**（✅ 已落地：`abc_sample_builder.py` 新增 `forward_return_4h/24h` 双前瞻；365 天回填 7066 样本 / 1244 个有标签事件；4h 标签覆盖 2234 行（日线序列限制），24h 全覆盖）**
-- **P2-2** M1 LightGBM + 校准 + manifest；对照 M0 基线，验证 Brier/命中/推理延迟/降级路径。**（✅ 管线完成、❌ 未准入：特征扩至 20 维 = 12 基础（vol20/mom20/ma_dist/dd60/xs_dispersion 等）+ 8 项 54 证据（z/分位/回撤/周期能量/事件研究 CAR/条件分位/波动缩放/可用数）；365d 回填 7066 样本 / 1244 事件，证据覆盖 98%+（usable_n 均值 6.98）；24h：Brier M0 0.44285 → M1 0.278891，基准率 0.249724（edge −11.7%），命中 52.17%；4h：M1 0.262862 vs 基准 0.249643（edge −5.3%），命中 51.89%。证据特征把 24h 命中从 49.55% → 52.17%、edge 从 −18.2% → −11.7%，但仍未过 55% 命中门槛 → `shadow_allowed=False`、`live_allowed=False`，继续 M0）**
-- **P2-3** M2 小序列编码器 或 M3 LLM 教师蒸馏（按样本量与收益决定是否推进）。**（决策：维持不启动，P2-3 仍阻塞。20 维 M1 仍未过门槛（24h 命中 52.17%、edge −11.7%；4h 命中 51.89%、edge −5.3%）；M2 需 ≥5k 事件，M3 蒸馏须先有可验证的方向 edge）**
+- **P2-1** 样本构造器：历史新闻回放 + 54 证据包 + 4h/24h 前瞻标签 → `event_samples.jsonl`；校验无时间泄漏、事件级切分。**（✅ 已落地：`abc_sample_builder.py` 新增 `forward_return_4h/24h` 双前瞻；2026-12-01 刷新至 2025-12-02→2026-12-01：5,011 样本 / 1,263 个有标签事件；样本行新增 `importance` 供 veto 级对照使用，4h 标签覆盖 2,368 行（日线序列限制），24h 全覆盖）**
+- **P2-2** M1 LightGBM + 校准 + manifest；对照 M0 基线，验证 Brier/命中/推理延迟/降级路径。**（✅ 管线完成、❌ 未准入：2026-12-01 用刷新样本重训，预注册 baseline（去微观）/micro 两变体，选择只看 valid Brier；24h valid：micro 0.23442 / 命中 58.37% 优于 baseline 0.24383 / 47.60%；但 test baseline Brier 0.25629 vs 基准率 0.24630（edge −4.06%）、micro 0.25365（edge −2.99%）；4h test baseline 0.25424 vs 0.24551（edge −3.55%）、micro 0.25955。均因 `brier_cal ≥ brier_base` 未过门禁 → `shadow_allowed=False`、`live_allowed=False`，保持训练态）**
+- **P2-3** M2 小序列编码器 或 M3 LLM 教师蒸馏（按样本量与收益决定是否推进）。**（决策：维持不启动，P2-3 仍阻塞。刷新样本后 24h/4h 仍无正 edge；M2 需 ≥5k 事件，M3 蒸馏须先有可验证的方向 edge）**
+- **P2-4** veto 级对照与周度增量重训闭环。**（✅ 已落地：`event_driven/veto_shadow.py` + `scripts/experiments/exp_29_veto_gain.py`；影子 `components.m1.shadow_veto` 记录规则/模型各自 would_block/would_close。24h baseline 模型拦截 n=6/命中 66.7%（规则 n=322/55.0%），micro n=400/48.0% 净收益为负；规则 close_on=0.85 单事件样本 0 次触发（importance 上限 0.8）→ 平仓档待聚合口径标定。`scripts/retrain_m1_monthly.py` + systemd 每周一检查，新增 ≥100 有标签事件或距上次 ≥35 天才重建/重训；不达标只更新 manifest/权重，绝不自动 live）**
 
 ---
 

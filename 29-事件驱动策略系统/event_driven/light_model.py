@@ -30,6 +30,7 @@ from .abc_sample_builder import trailing_features
 from .m1_model import FEATURE_NAMES, load_m1, predict_matrix
 from .micro_features import MICRO_FEATURE_NAMES
 from .micro_features import NEUTRAL_VALUES as MICRO_NEUTRAL_VALUES
+from .veto_shadow import decide as decide_veto_shadow
 
 __all__ = [
     "HORIZON_MODEL_DIRS",
@@ -327,6 +328,16 @@ class M1ShadowModel:
             / (len(FEATURE_NAMES) * len(buckets)),
             4,
         )
+        # 影子 veto 意图：只记录规则/模型各自会拦/会平哪一侧，供事后对照，不改真实状态。
+        payload["shadow_veto"] = {
+            bucket: decide_veto_shadow(
+                bucket,
+                rule_direction=_direction(targets[bucket]),
+                rule_strength=_strength(targets[bucket]),
+                p_up=float(score),
+            )
+            for bucket, score in zip(buckets, scores, strict=False)
+        }
         payload["snapshot"] = {
             "used": snapshot_used,
             "path": str(self.snapshot_path),

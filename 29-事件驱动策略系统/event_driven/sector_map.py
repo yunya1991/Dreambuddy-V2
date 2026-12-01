@@ -26,7 +26,9 @@ from typing import Any, Iterable
 __all__ = [
     "DEFAULT_SECTOR_OFF",
     "DEFAULT_SECTOR_ON",
+    "NARRATIVE_RULES",
     "SECTOR_DEFS",
+    "NarrativeRule",
     "SectorSignal",
     "aggregate_sector_signals",
     "base_symbol",
@@ -72,7 +74,17 @@ SECTOR_DEFS: dict[str, SectorDef] = {
     "semiconductor.ai_memory": SectorDef(
         sector_id="semiconductor.ai_memory",
         name="AI存储",
-        keywords=("HBM", "DRAM", "NAND", "存储芯片", "内存芯片", "AI服务器内存", "存储颗粒"),
+        keywords=(
+            "HBM",
+            "DRAM",
+            "NAND",
+            "存储芯片",
+            "内存芯片",
+            "内存",
+            "闪存",
+            "AI服务器内存",
+            "存储颗粒",
+        ),
         board=("存储板块", "存储股", "内存板块", "半导体", "芯片股"),
         supply=("存储涨价", "缺货", "扩产", "断供", "供应紧张"),
         subjects={
@@ -189,6 +201,83 @@ SECTOR_DEFS: dict[str, SectorDef] = {
     ),
 }
 
+
+@dataclass(frozen=True)
+class NarrativeRule:
+    """赛道叙事规则（D11）：无主体新闻按叙事主题 + 赛道锚点定向。"""
+
+    rule_id: str
+    direction: str  # long / short
+    keywords: tuple[str, ...]
+    sectors: tuple[str, ...]
+    min_hits: int = 1
+
+
+NARRATIVE_RULES: tuple[NarrativeRule, ...] = (
+    NarrativeRule(
+        "ai_capex",
+        "long",
+        (
+            "资本开支",
+            "资本支出",
+            "CAPEX",
+            "数据中心",
+            "算力",
+            "AI服务器",
+            "云计算",
+            "军备竞赛",
+            "AI基础设施",
+        ),
+        ("semiconductor.ai_memory", "semiconductor.foundry", "semiconductor.equipment"),
+    ),
+    NarrativeRule(
+        "mem_tight",
+        "long",
+        ("涨价", "供不应求", "缺货", "减产", "合约价上涨", "供应紧张", "供应吃紧"),
+        ("semiconductor.ai_memory",),
+    ),
+    NarrativeRule(
+        "mem_weak",
+        "short",
+        (
+            "降价",
+            "走跌",
+            "合约价下跌",
+            "去库存",
+            "库存调整",
+            "库存高企",
+            "砍单",
+            "需求疲软",
+            "需求能见度低",
+        ),
+        ("semiconductor.ai_memory",),
+    ),
+    NarrativeRule(
+        "node_ramp",
+        "long",
+        ("2NM", "3NM", "先进制程", "量产", "良率", "先进封装", "COWOS"),
+        ("semiconductor.foundry",),
+    ),
+    NarrativeRule(
+        "export_control",
+        "short",
+        ("出口管制", "实体清单", "禁令", "限制出口", "许可证", "制裁"),
+        ("semiconductor.equipment", "semiconductor.eda_ip"),
+    ),
+    NarrativeRule(
+        "equip_orders",
+        "long",
+        ("设备订单", "订单积压", "订单回暖"),
+        ("semiconductor.equipment",),
+    ),
+    NarrativeRule(
+        "analog_destock",
+        "short",
+        ("去库存", "库存调整", "需求疲软", "砍单"),
+        ("semiconductor.analog_mcu",),
+    ),
+)
+
 _SECTOR_BY_CORE: dict[str, tuple[str, ...]] = {}
 
 
@@ -251,6 +340,8 @@ class SectorSignal:
     published_at: datetime | None
     core: tuple[str, ...]
     peers: tuple[str, ...]
+    kind: str = "subject"  # subject / narrative（D11）
+    narrative_ids: tuple[str, ...] = ()
 
 
 def _parse_ts(value: Any) -> datetime | None:
@@ -335,8 +426,23 @@ def _leader_move(title: str) -> float | None:
     return -value if match.group(1) == "跌" else value
 
 
+def _narrative_matches(title: str) -> list[tuple[NarrativeRule, tuple[str, ...]]]:
+    """标题命中的叙事规则（同规则需 ≥ ``min_hits`` 个关键词）。"""
+    matches: list[tuple[NarrativeRule, tuple[str, ...]]] = []
+    for rule in NARRATIVE_RULES:
+        hits = tuple(kw for kw in rule.keywords if _alias_hit(title, kw))
+        if len(hits) >= rule.min_hits:
+            matches.append((rule, hits))
+    return matches
+
+
 def classify(item: dict) -> list[SectorSignal]:
-    """单条新闻 → 赛道信号（可多赛道；无主体或方向矛盾 → 空）。"""
+    """单条新闻 → 赛道信号（主体通道 + 叙事通道；方向矛盾 → 空）。
+
+    主体通道（D5）：entities/标题命中赛道主体，≥2 维证据 + confidence≥0.6。
+    叙事通道（D11）：无主体时按叙事主题定向，但必须命中赛道产品词锚点；
+    单源叙事需 ≥3 维证据，方向由叙事规则决定而非新闻语气。
+    """
     if not isinstance(item, dict):
         return []
     title = str(item.get("title") or "")
@@ -352,6 +458,7 @@ def classify(item: dict) -> list[SectorSignal]:
         source_count = int(item.get("source_count") or 1)
     except (TypeError, ValueError):
         source_count = 1
+    source_count = max(1, source_count)
 
     credibility = 0.6
     try:
@@ -375,31 +482,96 @@ def classify(item: dict) -> list[SectorSignal]:
             polarity = "positive"
         elif label in {"利空", "negative", "bearish"}:
             polarity = "negative"
+
     move = _leader_move(title)
     if polarity and move is not None:
-        move_positive = move > 0
-        if (polarity == "positive") != move_positive:
+        if (polarity == "positive") != (move > 0):
             return []  # 极性矛盾 → mixed，不生成
-    if polarity is None:
+    if polarity is None and score is None and not label:
         return []
 
     subjects = _subject_hits(title, entities)
-    if not subjects:
-        return []  # D5：主体实体必须明确
+    narratives = _narrative_matches(title)
+    event_id = str(item.get("event_id") or item.get("id") or "")
+    published_at = _parse_ts(item.get("published_at") or item.get("ts"))
 
     signals: list[SectorSignal] = []
     for sector_id, definition in SECTOR_DEFS.items():
         sector_subjects = {s for s in subjects if s in definition.subjects.values()}
-        # D5：主体实体必须明确指向本赛道，禁止仅凭"半导体板块"外溢到其他赛道
-        if not sector_subjects:
-            continue
+        sector_narr = [(rule, hits) for rule, hits in narratives if sector_id in rule.sectors]
         keyword_hits = [kw for kw in definition.keywords if _alias_hit(upper_title, kw)]
         board_hits = [kw for kw in definition.board if _alias_hit(title, kw)]
         supply_hits = [kw for kw in definition.supply if _alias_hit(title, kw)]
 
-        dimensions = []
         if sector_subjects:
-            dimensions.append("subject")
+            # 主体通道：D5 口径不变
+            dimensions = ["subject"]
+            if keyword_hits:
+                dimensions.append("product")
+            if board_hits:
+                dimensions.append("board")
+            if supply_hits:
+                dimensions.append("supply")
+            if move is not None:
+                dimensions.append("leader")
+            if len(dimensions) < 2 or polarity is None:
+                continue
+
+            confidence = 0.0
+            if score is not None:
+                confidence += 0.6 * min(1.0, 2.0 * abs(score - 0.5))
+            else:
+                confidence += 0.3
+            confidence += 0.4 * _entity_confidence(entities)
+            if confidence < 0.6:
+                continue
+
+            direction = "long" if polarity == "positive" else "short"
+            narrative_ids: tuple[str, ...] = ()
+            if sector_narr:
+                narr_dirs = {rule.direction for rule, _ in sector_narr}
+                if len(narr_dirs) > 1 or next(iter(narr_dirs)) != direction:
+                    continue  # 主体与叙事方向冲突 → mixed
+                narrative_ids = tuple(rule.rule_id for rule, _ in sector_narr)
+                dimensions.append("narrative")
+
+            matched = tuple(sector_subjects) + tuple(keyword_hits) + tuple(board_hits)
+            signals.append(
+                SectorSignal(
+                    sector_id=sector_id,
+                    direction=direction,
+                    polarity=polarity,
+                    confidence=min(1.0, confidence),
+                    importance=importance,
+                    source_count=source_count,
+                    leader_move=move,
+                    matched=tuple(dict.fromkeys(matched))[:5],
+                    dimensions=tuple(dimensions),
+                    event_id=event_id,
+                    published_at=published_at,
+                    core=core_symbols(sector_id),
+                    peers=definition.peers,
+                    kind="subject",
+                    narrative_ids=narrative_ids,
+                )
+            )
+            continue
+
+        # 叙事通道（D11）：无主体，但叙事主题 + 赛道产品锚点明确
+        if not sector_narr or (score is None and not label):
+            continue
+        if credibility < 0.5:
+            continue  # 叙事通道比主体通道更严（0.5 vs 0.4）
+        narr_dirs = {rule.direction for rule, _ in sector_narr}
+        if len(narr_dirs) > 1:
+            continue  # 叙事自相矛盾 → 不生成
+        direction = next(iter(narr_dirs))
+        if not keyword_hits:
+            continue  # 必须有赛道产品锚点，禁止仅凭"半导体板块"外溢
+        if move is not None and ((direction == "long") != (move > 0)):
+            continue  # 叙事方向与领涨方向矛盾 → mixed
+
+        dimensions = ["narrative"]
         if keyword_hits:
             dimensions.append("product")
         if board_hits:
@@ -408,36 +580,33 @@ def classify(item: dict) -> list[SectorSignal]:
             dimensions.append("supply")
         if move is not None:
             dimensions.append("leader")
-
-        # D5：≥2 个独立证据维度（主体已满足其一）
         if len(dimensions) < 2:
             continue
+        if source_count < 2 and len(dimensions) < 3:
+            continue  # 单源叙事必须 ≥3 维证据
 
-        confidence = 0.0
-        if score is not None:
-            confidence += 0.6 * min(1.0, 2.0 * abs(score - 0.5))
-        else:
-            confidence += 0.3
-        confidence += 0.4 * _entity_confidence(entities)
-        if confidence < 0.6:
-            continue
-
-        matched = tuple(sector_subjects) + tuple(keyword_hits) + tuple(board_hits)
+        confidence = min(1.0, 0.6 + 0.15 * (len(dimensions) - 2) + 0.1 * (min(3, source_count) - 1))
+        narr_tokens: list[str] = []
+        for _rule, hits in sector_narr:
+            narr_tokens.extend(hits)
+        matched = tuple(dict.fromkeys(tuple(narr_tokens) + tuple(keyword_hits) + tuple(board_hits)))
         signals.append(
             SectorSignal(
                 sector_id=sector_id,
-                direction="long" if polarity == "positive" else "short",
-                polarity=polarity,
-                confidence=min(1.0, confidence),
+                direction=direction,
+                polarity="positive" if direction == "long" else "negative",
+                confidence=confidence,
                 importance=importance,
-                source_count=max(1, source_count),
+                source_count=source_count,
                 leader_move=move,
-                matched=tuple(dict.fromkeys(matched))[:5],
+                matched=matched[:5],
                 dimensions=tuple(dimensions),
-                event_id=str(item.get("event_id") or item.get("id") or ""),
-                published_at=_parse_ts(item.get("published_at") or item.get("ts")),
+                event_id=event_id,
+                published_at=published_at,
                 core=core_symbols(sector_id),
                 peers=definition.peers,
+                kind="narrative",
+                narrative_ids=tuple(rule.rule_id for rule, _ in sector_narr),
             )
         )
     return signals
@@ -507,6 +676,10 @@ def aggregate_sector_signals(
 
     sector_targets: list[dict] = []
     for sector_id, signals in grouped.items():
+        # 主体通道优先：赛道已有主体信号时，叙事信号只作补充，不参与方向投票
+        subject_signals = [s for s in signals if s.kind == "subject"]
+        if subject_signals:
+            signals = subject_signals
         directions = {s.direction for s in signals}
         if len(directions) > 1:
             continue  # 方向矛盾 → 不生成（冲突由 runner 审计）
@@ -572,6 +745,8 @@ def aggregate_sector_signals(
                     "dimensions": len(dimensions),
                     "breadth": len(core),
                     "leader_move": representative.leader_move,
+                    "kind": sorted({s.kind for s in signals}),
+                    "narrative_ids": sorted({nid for s in signals for nid in s.narrative_ids}),
                 },
                 "expires_at": expires_at.isoformat(),
             }
@@ -593,6 +768,8 @@ def aggregate_sector_signals(
                 "evidence": {
                     "matched": list(signal.matched)[:5],
                     "dimensions": len(signal.dimensions),
+                    "kind": signal.kind,
+                    "narrative_ids": list(signal.narrative_ids),
                 },
                 "expires_at": (
                     sector_target["expires_at"]

@@ -40,6 +40,7 @@ DEFAULT_STATE_PATH = Path(__file__).resolve().parents[1] / "runtime" / "event_ve
 DEFAULT_FRESH_S = 300.0  # STATE_TTL：消费方最大容忍陈旧
 DEFAULT_HOLD_S = 1800.0  # §7.3：超过 TTL 时维持最后 active 方向的保持窗
 DEFAULT_THRESHOLD = 0.75  # D4：0.75 进入
+DEFAULT_CLOSE_THRESHOLD = 0.85  # 分档：平逆向仓强度高于开仓拦截，先验待回放标定
 
 _VALID_DIRS = ("long", "short")
 _ENFORCE_STATES = ("active", "hold")
@@ -147,6 +148,7 @@ def load_veto_state(
         "sector_conflict": False,
         "audit_id": "",
         "threshold_on": DEFAULT_THRESHOLD,
+        "threshold_close": DEFAULT_CLOSE_THRESHOLD,
         "age_s": None,
         "reason": "",
         "execution_hint": {},
@@ -183,6 +185,16 @@ def load_veto_state(
             candidate = float(thresholds.get("on"))
             if 0.0 < candidate <= 1.0:
                 threshold_on = candidate
+        except (TypeError, ValueError):
+            pass
+
+    # 分档：close 为更高强度档；旧状态（1.1）无该字段时回退 threshold_on（保持旧行为）
+    threshold_close = threshold_on
+    if isinstance(thresholds, dict):
+        try:
+            candidate_close = float(thresholds.get("close"))
+            if 0.0 < candidate_close <= 1.0:
+                threshold_close = max(candidate_close, threshold_on)
         except (TypeError, ValueError):
             pass
 
@@ -227,6 +239,7 @@ def load_veto_state(
             "sector_conflict": bool(sector_component.get("conflict")),
             "audit_id": str(payload.get("audit_id") or ""),
             "threshold_on": threshold_on,
+            "threshold_close": threshold_close,
             "age_s": round(age_s, 3),
             "reason": str(payload.get("reason") or ""),
             "execution_hint": (

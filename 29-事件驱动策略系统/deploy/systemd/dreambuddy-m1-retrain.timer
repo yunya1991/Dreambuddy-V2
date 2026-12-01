@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly check 29 M1 (Monday 03:17 local; retrain only on incremental trigger)
+
+[Timer]
+OnCalendar=Mon 03:17:00
+AccuracySec=10min
+Persistent=true
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target

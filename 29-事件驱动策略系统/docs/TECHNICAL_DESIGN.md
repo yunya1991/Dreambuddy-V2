@@ -7,7 +7,7 @@
 > - 版本：v2.2 ｜ 日期：2026-12-01 ｜ 代码基线：`de52b4d32`
 
 > **一页结论**
-> 1. 29 已从"独立开仓子系统"改造成 **二层风控门禁 + 逆向持仓平仓执行者**，永久无开仓权。
+> 1. 29 是**独立事件驱动系统**：事件信号经 42 `29-event` 发布，自身不新开仓；强度分档执行"阻止反向开仓（≥0.75）→ 平逆向仓（≥0.85）"。
 > 2. 生产仍是 **S0 shadow**（云端实测 `mode=shadow`、`state=inactive`），只计算、只落盘、只审计，不拦单、不平仓。
 > 3. 新闻轨按当前生产阈值过滤后**经常为 0 targets**；单源事件的强度上限远低于 0.75 进入阈值，这是设计取舍而非 bug。
 > 4. 事件体系只有"事件类型 × 资产类别（12 桶）"，**缺少行业/赛道层**；半导体、AI 存储这类产业级利好会被压平进 `us_stock` 桶。
@@ -46,7 +46,7 @@
 
 - 当事件方向强度足够高时，**否决 50-NN 的反向开仓**；
 - 对 50-NN 的**反向持仓**发起 reduce-only 平仓；
-- **不抢方向、不代下单、不参与方向投票**。
+- **不抢方向、不代下单、不参与 50-NN 方向投票**；事件信号只经 42 总线 `29-event` 输出，供协调/观测消费。
 
 ### 1.2 三条硬边界（不可协商）
 
@@ -61,7 +61,7 @@
 | 39 金融语义蒸馏 | 提供 `hot_news.json` / `news_digest.json`、标签与情绪；29 只读 |
 | 54 能力聚合层 | 提供事件研究 CAR、分位、跨资产证据包；29 只读、严格 `as_of` |
 | 48 regime | 提供 `risk_on/neutral/off/crisis` 四态；29 复用不重算 |
-| 42 协调层 | v1 曾注册 `29-event` 信号；现 29 不再投方向票（适配器仅保留只读说明） |
+| 42 协调层 | `29-event` 适配器直读 `runtime/event_veto_state.json`（VetoState）发布 `event_driven` 信号；shadow 状态在 payload 标 `shadow=true`，由消费方甄别 |
 | 50-NN | **第一层消费方**：决策生成前查 veto（`adapters/veto_constraint.py`） |
 | 22 执行引擎 | **第二层兜底**：网关/执行器下单前查 veto（`event_veto.py`、`x1_live_executor.py`）；平仓由 `event_veto_close.py` 执行 |
 | 23 自进化 | 2026-12-01 起**已移除 29 影子注入**，entry23 独立心跳，互不影响 |
@@ -126,8 +126,8 @@
 3. `news_event_source` 聚合出类别 `targets` 与诊断用 `symbol_hits`；
 4. `event_tag` 计算 actor/surprise/credibility/capacity → `quality`、`tighten_only`；
 5. `direction_strength` 叠加脉冲衰减、半衰期、时间止损、政策冷却钟、regime 乘数；
-6. `event_gate_runner` 用 `0.75/0.55` 滞回生成 VetoState，原子落盘 + 审计；
-7. 50 决策前查 veto；22 下单前兜底；22 平仓执行器按 VetoState 生成 reduce-only 意图。
+6. `event_gate_runner` 用 `0.75/0.55` 滞回生成 VetoState（含 `thresholds.close=0.85`），原子落盘 + 审计；
+7. 42 `29-event` 读 VetoState 发布事件信号；50 决策前查 veto；22 下单前兜底；22 平仓执行器按 `close` 档生成 reduce-only 意图。
 
 ### 3.3 运行入口与开关
 
@@ -138,6 +138,7 @@
 | `python3 run.py trader` | **DEPRECATED**，29 无开仓权 |
 | `EVENT_GATE_MODE` | `shadow/live`，云端用 systemd drop-in 切换，不改 unit |
 | `EVENT_GATE_M1` / `EVENT_GATE_M1_HORIZON` | M1 影子推理开关与周期（24h/4h） |
+| `EVENT_GATE_SHADOW_NOTIFY=0` | 关闭影子模式飞书预警（默认开启） |
 | `EVENT_GATE_REGIME` / `EVENT_GATE_TIMING` | regime 覆盖 / 技术面 advisory |
 | `29_EVENT_GATE_KILL=1` 或 `runtime/EVENT_GATE_KILL` | kill-switch，直接不评估 |
 | `EVENT_POLICY_CLOCK=0` | 关闭政策冷却钟 |
@@ -236,9 +237,10 @@ strength(bucket) = |score| 经热度/印证平滑后映射到 [0, 1]
 
 ### 5.4 阈值语义
 
-- **开仓拦截**：`target.strength ≥ 0.75` 才拦反向开仓。
-- **平仓**：同样要求 `≥0.75`，且 `tighten_only` 的 target 不参与平仓。
+- **开仓拦截**：`target.strength ≥ 0.75`（`thresholds.on`）才拦反向开仓。
+- **平仓（分档）**：`target.strength ≥ 0.85`（`thresholds.close`，先验待回放标定）才平逆向仓；旧状态（1.1）无该字段时回退 `on` 档；`tighten_only` 的 target 不参与平仓。
 - **退出**：`<0.55` 解除门禁。
+- 配置：`EVENT_GATE_CLOSE_ON` 可覆盖 close 档；`close` 恒取 `max(close, on)` 防止倒挂。
 
 ---
 
@@ -289,6 +291,8 @@ strength(bucket) = |score| 经热度/印证平滑后映射到 [0, 1]
 4. **板块表述**：半导体、芯片股、存储板块、费城半导体指数 → `semiconductor.*`。
 5. 未命中 → 不生成赛道信号（**禁止猜测**）。
 
+**叙事通道（D11，2026-12-01 新增）**：主体未命中时，允许按 `NARRATIVE_RULES` 的叙事主题定向，但必须同时命中该赛道**产品词**（`SECTOR_DEFS.keywords`）作为锚点，`credibility ≥ 0.5`；单源需 ≥3 维证据（叙事 + 产品 + 板块/供应链/领涨），多源 ≥2 维；方向由叙事规则决定，不采用新闻语气；同赛道叙事方向冲突 → `mixed`。聚合阶段主体信号优先，叙事只补空位，避免反向叙事把主体信号判成冲突丢弃。证据写入 `sector_targets.evidence.kind / narrative_ids`。
+
 同时输出 `polarity ∈ {positive, negative, mixed}` 与 `confidence`；`mixed` 不生成禁开。
 
 ### 6.5 赛道 → 标的映射
@@ -322,6 +326,7 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 
 - **独立阈值**：`sector_on / sector_off` 单独标定，**禁止直接套用类别层的 0.75/0.55**。
 - **单源可用**：产业新闻天然单源，允许单源进入，但必须同时满足"主体明确 + 极性明确 + 至少 2 个证据维度（主体/产品/板块/领涨）"。
+- **叙事通道**：无主体时按 D11 生成，`confidence = min(1, 0.6 + 0.15·(维度数−2) + 0.1·(min(3,source_count)−1))`；该 confidence 只表示方向可信度，仍走同一 `sector_on/off` 阈值。
 - **初值建议**：`sector_on=0.65 / sector_off=0.50`，仅作回放起点；必须经 S1 回放校准后写回配置，不得凭经验上线。
 
 ### 6.7 判定优先级与作用域
@@ -381,6 +386,7 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 | 风险 | 治理 |
 |---|---|
 | 单源误报 | 四要素门槛：主体明确 + 极性明确 + ≥2 证据维度 + 重要度 ≥60 |
+| 叙事误映射 | 产品词锚点 + credibility ≥0.5 + 单源 ≥3 维 + 主体信号优先 |
 | 赛道过宽 | 只映射 core/secondary；`peer_evidence` 不可交易 |
 | 重复新闻 | 同 `event_id` 单次计权；同赛道 2h 冷却 |
 | 跨市场时差 | 韩股/台股收盘后新闻按"最近收盘"处理，禁止当作实时价格证据 |
@@ -409,8 +415,15 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 - **定位**：把"证据包 → 方向/强度"学成参数化模型，推理期不依赖 LLM；**当前只做影子审计，不改门禁方向**。
 - **特征**：12 项基础（矩阵/统计/z/类别编码/vol20/mom20/ma_dist/dd60/xs_dispersion）+ 8 项 54 证据（`ev_zscore`/`ev_percentile`/`ev_drawdown`/`ev_cycle_power`/`ev_car`/`ev_cond_pct`/`ev_vol_scale`/`ev_usable_n`）+ 7 维跨资产证据（`ev_x_corr`/`ev_x_best_corr`/`ev_x_breadth`/`ev_x_ret60`/`ev_x_matrix_corr`/`ev_x_dir_score`/`ev_x_core_mom20`）。旧模型按 manifest 声明列兼容。
 - **训练**：purged walk-forward + embargo ≥5 交易日；事件级切分；等渗校准；`<500` 有标签事件拒绝训练。
-- **准入**：相对 M0 的 Brier 改善 ≥5% 且误平成本不升 → 才可 shadow 30 天 → 才可 live。
-- **当前指标**：24h 命中 52.17% / edge −11.7%，4h 命中 51.89% / edge −5.3%；跨资产消融 Brier 0.3044→0.2753、命中 45.8%→52.1%，但 **edge 仍为负、`shadow_allowed=False`** → 保持影子。
+- **变体与选择（预注册）**：baseline = 去掉微观特征（缺字段按中性值），micro = 全量特征；**按 valid Brier 选择**（达标者优先，并列 baseline），**test 只用于一次性门禁**，避免周度反复看 test 造成选择泄漏；`live_allowed` 永远 false。
+- **准入**：相对 M0 的 Brier 改善 ≥5% **且**赢过常数基准率 Brier **且**命中率 >55% → 才 `shadow_allowed=true`，shadow 30 天后人工审核才可 live。
+- **当前指标（2026-12-01 刷新 365d：2025-12-02→2026-12-01，1,263 事件 / 5,011 样本）**：
+  - 24h baseline：Brier 0.25629 vs 基准率 0.24630（edge −4.06%），命中 56.32%；micro：Brier 0.25365（edge −2.99%），命中 48.45%；
+  - 4h baseline：Brier 0.25424 vs 基准 0.24551（edge −3.55%），命中 43.30%；micro：Brier 0.25955，命中 51.03%；
+  - 两周期均因 ``brier_cal ≥ brier_base`` 未过门禁 → `shadow_allowed=False`、`live_allowed=False`，保持训练态。
+- **veto 级对照（样本外 test，`scripts/experiments/exp_29_veto_gain.py`）**：24h baseline 模型拦截 n=6/命中 66.7%（规则 n=322/55.0%），micro 模型拦截 n=400/48.0% 且净收益为负；4h baseline 模型 0 次触发、micro 46.5%。规则平仓档（close_on=0.85）在单事件样本上 0 次触发——归档 importance 上限 0.8，说明 0.85 平仓档依赖多事件聚合或需下调，暂不能由离线样本标定。结论：**模型 veto 尚未在足够覆盖下优于规则**，继续影子记录（`components.m1.shadow_veto`）不接管。
+- **周度检查 + 增量触发**：`scripts/retrain_m1_monthly.py` + `deploy/systemd/dreambuddy-m1-retrain.{service,timer}` 每周一检查；仅当新增有标签事件 ≥100 或距上次训练 ≥35 天才增量拉快讯 → 重建 365d 样本 → 训练 baseline/micro；不满足则只做轻量快讯增量拉取后跳过。达标才 `shadow_allowed=true`；不达标仅刷新 manifest/权重，`live_allowed` 恒 false。
+- **影子预警（飞书）**：`event_driven/gate_alert.py` 把 VetoState 渲染为飞书卡片；inactive→active 与 active 内首次升入平仓档各发一次。影子模式默认发送，标题含「影子预警·未执行」，详情含触发原因、阈值、类别/赛道目标、**关键新闻（真实标题/重要度/方向，最多 3 条）**、M1 概率与 `shadow_veto`、审计 ID；`EVENT_GATE_SHADOW_NOTIFY=0` 可关。真实新闻元数据由 `NewsTrack.event_meta` 携带，经 `VetoState.components.news.events` 增量落盘（`title/event_type/sub_type/importance/published_at/source_count`），旧字段 `event_id/signs` 不变。
 - **与赛道层关系**：赛道特征（sector one-hot、赛道宽度、领涨幅度）作为**下一批候选特征**，须先过消融再入模。
 
 ---
@@ -514,7 +527,7 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 | 分事件半衰期 G-11 | ✅ 已落地 | `HALF_LIFE_BY_EVENT` |
 | 半衰期标定 G-12 | ✅ 已落地（样本不足时跳过） | `scripts/calibrate_half_life.py` |
 | 成本模型 G-13 | ✅ 已落地 | `cost_model.py` |
-| M1 轻量模型 | ⚠️ 影子，未准入 | edge 为负，`shadow_allowed=False` |
+| M1 轻量模型 | ⚠️ 影子，未准入 | 365d 刷新后 24h/4h edge 仍为负，`shadow_allowed=False`；月度自动重训不自动晋升 |
 | 预测市场 | ⚠️ 设计冻结，数据未就绪 | links/resolutions 为 0 |
 | **赛道层** | ❌ **未落地（本文设计）** | §6 |
 | 标的级 veto | ❌ 未落地 | `symbol_hits` 未进契约 |

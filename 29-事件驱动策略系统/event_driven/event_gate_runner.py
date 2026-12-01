@@ -33,6 +33,7 @@ __all__ = ["EventGateRunner", "default_state_path"]
 SCHEMA_VERSION = "1.2"
 DEFAULT_ON = 0.75
 DEFAULT_OFF = 0.55
+DEFAULT_CLOSE_ON = 0.85  # 分档：更高强度才平逆向仓（先验，待回放标定）
 DEFAULT_STALE_AFTER_S = 1800
 DEFAULT_HALF_LIFE_H = 24.0
 
@@ -108,6 +109,7 @@ class EventGateRunner:
         audit_retain_days: int = 180,
         on: float = DEFAULT_ON,
         off: float = DEFAULT_OFF,
+        close_on: float = DEFAULT_CLOSE_ON,
         stale_after_s: float = DEFAULT_STALE_AFTER_S,
         half_life_h: float = DEFAULT_HALF_LIFE_H,
         mode: str = "shadow",
@@ -128,6 +130,7 @@ class EventGateRunner:
         )
         self.on = float(on)
         self.off = float(off)
+        self.close_on = float(close_on)
         self.stale_after_s = float(stale_after_s)
         self.half_life_h = float(half_life_h)
         self.mode = str(mode)
@@ -244,7 +247,7 @@ class EventGateRunner:
             "updated_at": moment.isoformat(),
             "mode": self.mode,
             "state": state_name,
-            "thresholds": {"on": self.on, "off": self.off},
+            "thresholds": {"on": self.on, "off": self.off, "close": self.close_on},
             "targets": targets,
             "symbol_targets": symbol_targets,
             "sector_targets": sector_targets,
@@ -383,12 +386,30 @@ class EventGateRunner:
         return replace(target, strength=round(scaled, 6))
 
     def _maybe_notify(self, previous: dict | None, state: dict) -> None:
-        """inactive→active 时推飞书（SPEC §7.4）；通知失败不影响门禁。"""
+        """inactive→active 或首次升入平仓档时推飞书（SPEC §7.4）；失败不影响门禁。"""
         if self.notifier is None:
             return
-        prev_state = str((previous or {}).get("state") or "inactive")
-        if prev_state == "active" or state.get("state") != "active":
+        if state.get("state") != "active":
             return
+        close_on = self.close_on
+        if isinstance(state.get("thresholds"), dict):
+            try:
+                close_on = float(state["thresholds"].get("close", self.close_on))
+            except (TypeError, ValueError):
+                close_on = self.close_on
+
+        def _close_hit(payload: dict | None) -> bool:
+            for key in ("targets", "sector_targets"):
+                for item in (payload or {}).get(key) or []:
+                    if isinstance(item, dict) and float(item.get("strength") or 0.0) >= close_on:
+                        return True
+            return False
+
+        prev_state = str((previous or {}).get("state") or "inactive")
+        if prev_state == "active":
+            # 已在 active：只有首次跨入平仓档才补发一次风险升级预警
+            if not (_close_hit(state) and not _close_hit(previous)):
+                return
         try:
             self.notifier(state)
         except Exception:  # noqa: BLE001 — 通知失败不阻断状态落盘
@@ -552,7 +573,7 @@ class EventGateRunner:
             "updated_at": moment.isoformat(),
             "mode": self.mode,
             "state": "inactive",
-            "thresholds": {"on": self.on, "off": self.off},
+            "thresholds": {"on": self.on, "off": self.off, "close": self.close_on},
             "targets": [],
             "components": {
                 "macro": {
@@ -578,9 +599,23 @@ class EventGateRunner:
                 signs_by_event.setdefault(event_id, {})[target["asset_class"]] = (
                     2 if target["direction"] == "long" else -2
                 )
-        return [
-            {"event_id": event_id, "signs": signs} for event_id, signs in signs_by_event.items()
-        ]
+        rows: list[dict] = []
+        for event_id, signs in signs_by_event.items():
+            row = {"event_id": event_id, "signs": signs}
+            meta = track.event_meta.get(event_id) if isinstance(track.event_meta, dict) else None
+            if isinstance(meta, dict):
+                for key in (
+                    "title",
+                    "event_type",
+                    "sub_type",
+                    "importance",
+                    "published_at",
+                    "source_count",
+                ):
+                    if meta.get(key) is not None:
+                        row[key] = meta[key]
+            rows.append(row)
+        return rows
 
     def _next_audit_id(self, moment: datetime) -> str:
         self._seq += 1

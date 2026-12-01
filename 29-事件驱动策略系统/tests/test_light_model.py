@@ -263,6 +263,27 @@ def test_snapshot_preferred_and_raises_coverage(tmp_path, monkeypatch):
     assert payload["coverage"] == expected
 
 
+def test_shadow_veto_records_rule_and_model_intents(tmp_path, monkeypatch):
+    """影子阶段必须记录「规则/模型各自会拦哪一边」，供事后 veto 级对照。"""
+    import event_driven.light_model as lm
+
+    _write_snapshot(tmp_path / "runtime" / "m1_features.json", as_of=NOW)
+    model = lm.M1ShadowModel(tmp_path / "models", series_loader=lambda: ({}, []))
+    monkeypatch.setattr(lm.M1ShadowModel, "_model", lambda self: _fake_model_result())
+    monkeypatch.setattr(lm, "predict_matrix", lambda result, rows: [0.60 for _ in rows])
+
+    payload = model.predict({"crypto_l1l2": _target(direction="long", strength=0.80)}, now=NOW)
+    shadow = payload["shadow_veto"]["crypto_l1l2"]
+    # 规则：强度 0.80 ≥ on(0.75) → 拦空；但 < close_on(0.85) → 不平
+    assert shadow["rule"]["block_short"] is True
+    assert shadow["rule"]["block_long"] is False
+    assert shadow["rule"]["close_short"] is False
+    # 模型：p=0.60 ≥ 0.55 → 看多、拦空；< 0.65 → 不平
+    assert shadow["model"]["direction"] == "long"
+    assert shadow["model"]["block_short"] is True
+    assert shadow["model"]["close_short"] is False
+
+
 def test_stale_snapshot_falls_back_to_price(tmp_path, monkeypatch):
     import event_driven.light_model as lm
 

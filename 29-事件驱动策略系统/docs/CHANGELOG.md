@@ -1,6 +1,42 @@
 # 事件驱动策略系统 — 变更日志
 
-> **版本**：v2.1.4 | **更新日期**：2026-12-01
+> **版本**：v2.1.8 | **更新日期**：2026-12-01
+
+## [2.1.8] - 2026-12-01
+
+### M1 训练闭环：样本刷新 + 变体固化 + veto 级对照 + 周度增量重训
+- **样本刷新**：增量拉取快讯（2025-11-18→2026-12-01，55,999 条）重建 365d 样本，窗口 2025-12-02→2026-12-01，**5,011 样本 / 1,263 个有标签事件**；样本行新增 `importance`（只增不改），供 veto 级规则强度对照。缺失价格桶 `us_etf/apac_index/rates_credit`。
+- **变体重训（预注册）**：`scripts/retrain_m1_monthly.py` 训练 baseline（去微观）/micro 两变体；**选择只看 valid Brier**（达标者优先、并列 baseline），test 只用于一次性门禁，`live_allowed` 恒 false。24h valid：micro 0.23442（命中 58.37%）优于 baseline 0.24383（47.60%）；test：baseline Brier 0.25629 vs 基准率 0.24630（edge −4.06%），micro 0.25365（edge −2.99%）——valid 的局部优势未迁移到 test。4h test：baseline 0.25424 vs 0.24551（edge −3.55%），micro 0.25955；**均未过门禁 → `shadow_allowed=False`，保持训练态**。
+- **veto 级对照**：新增 `event_driven/veto_shadow.py`（纯函数：规则/模型 would_block/would_close + 拦截胜率/误拦率/误平成本）与 `scripts/experiments/exp_29_veto_gain.py`。24h baseline 模型拦截 n=6/命中 66.7%（规则 n=322/55.0%），micro n=400/48.0% 且净收益为负；4h baseline 模型 0 次触发、micro 46.5%。规则 `close_on=0.85` 在单事件样本 0 次触发（归档 importance 上限 0.8）→ 平仓档需聚合口径或下调，暂不据此改阈值。
+- **影子记录**：`light_model.predict` 新增 `shadow_veto`（每桶规则/模型 block/close 意图），只写审计，不改 VetoState 方向/强度。
+- **飞书影子预警**：新增 `event_driven/gate_alert.py`；影子模式 `inactive→active` 及 active 内首次升入平仓档时发飞书，标题含「影子预警·未执行」，详情含触发原因、阈值、类别/赛道目标、**关键新闻（真实标题/重要度/方向，最多 3 条）**、M1 概率与 `would_block/would_close`、审计 ID；`EVENT_GATE_SHADOW_NOTIFY=0` 可关。
+- **真实新闻随状态落盘**：`NewsTrack.event_meta` 携带 `title/event_type/sub_type/importance/published_at/source_count`，经 `VetoState.components.news.events` 增量写入（旧 `event_id/signs` 不变）；2026-11-18 真实回放卡片已验证展示 9 条新闻中的前 3 条标题。
+- **周度检查 + 增量重训**：新增 `deploy/systemd/dreambuddy-m1-retrain.{service,timer}`（每周一检查；新增有标签事件 ≥100 或距上次训练 ≥35 天才重建样本并训练 24h/4h；不满足只做轻量快讯增量拉取后跳过；样本 >45 天拒绝重训；不自动晋升）。状态落 `runtime/m1_retrain_state.json`（按 horizon 记录 trained_at/last_event_ts/n_events）。
+- 测试：`tests/test_veto_shadow.py` 4 条、`tests/test_gate_alert.py` 3 条、`tests/test_retrain_m1_monthly.py`（valid 选择/增量触发/样本统计）、`test_light_model.py` 新增影子 veto 断言、`test_m1_model.py` 校验 `metrics_valid`、`test_event_gate_runner.py` 新增平仓档升级只发一次与真实新闻元数据落盘；`test_abc_sample_builder.py`/`test_abc_replay.py` 回归通过。
+
+## [2.1.7] - 2026-12-01
+
+### 恢复 42 接线 + 平仓分档阈值
+- **42 `29-event` 适配器恢复**：数据源从已停产的 `11/data/event_driven_state.json` 改为 29 `runtime/event_veto_state.json`（VetoState 1.1/1.2）；按 `symbol_targets → sector_targets.symbols → targets.symbols` 展开，direction/strength/expires_at 直接映射，同 symbol 冲突保留高强度者并记 `direction_conflict`；shadow 状态在 payload 标 `shadow=true`，缺失/损坏/stale(>4h)/无 target → fail-open `unavailable`。
+- **平仓分档**：VetoState `thresholds` 新增 `close`（默认 0.85，先验待回放标定）；`close_intent` 仅在 `strength ≥ max(close, on)` 时平逆向仓，旧状态（1.1，无 `close`）回退 `on` 档保持兼容；`EVENT_GATE_CLOSE_ON` 可覆盖。
+- 单测：新增 `tests/test_close_threshold_and_adapter.py`（10 条，含分档边界、旧状态兼容、42 展开/冲突/过期/fail-open）。
+- 文档口径修正：README / TECHNICAL_DESIGN §1.1/§3.2/§5.4 明确"29 仍是独立事件驱动系统，信号→42；中高强度阻止开仓、更高强度平逆向仓；自身不新开仓"。
+
+## [2.1.6] - 2026-12-01
+
+### D12 门禁评估：叙事特征不接 M1 / 方向融合（覆盖不足）
+- 新增 `scripts/experiments/exp_29_sector_narrative_gain.py`：复用 `exp_29_signal_gain` 的 4 扩张窗 + embargo + 特征注入，叙事特征只由样本自身 `title` 推导（PIT 安全）；预注册门禁为 M1 样本外 Brier 相对改善 ≥5% 且 ≥3/4 窗不劣于基线、fusion 与 matrix/stat 最大 |r|<0.30 且增量 Brier>0、覆盖率 <5% 或覆盖样本 <100 时 `insufficient_coverage`。
+- 365d 样本实跑（`ml_data/event_samples_365d.jsonl`，7,066 条）：叙事覆盖 **0/7,066 = 0.0%** → `m1=insufficient_coverage`、`fusion=insufficient_coverage`，`enter_m1=false`、`enter_direction_fusion=false`。根因：M1 样本全集以宏观/加密/ETF 事件为主，标题不含半导体产品锚点。
+- 结论：叙事证据只作 veto 用途，**不接 M1、不进 direction_fusion 方向票**；后续须先积累半导体赛道样本或另立样本口径，不得放宽覆盖率门禁。证据：`ml_data/experiments/exp_29_sector_narrative_gain.json`；工具单测 9 条。
+
+## [2.1.5] - 2026-12-01
+
+### 赛道叙事事件扩展 + 10 天回放验证（SPEC-29 赛道层 D11）
+- `event_driven/sector_map.py` 新增叙事通道：`NarrativeRule` / `NARRATIVE_RULES`（ai_capex、mem_tight、mem_weak、node_ramp、export_control、equip_orders、analog_destock），无主体新闻在命中赛道产品词锚点后按规则定向；方向由叙事规则决定，不随新闻语气。
+- 门槛：credibility ≥0.5；单源叙事需 ≥3 维证据（叙事 + 产品 + 板块/供应链/领涨），多源 ≥2 维；同赛道叙事方向冲突 → `mixed`；聚合时**主体信号优先**，叙事只补空位，避免反向叙事把主体 target 判成赛道 conflict 丢弃。
+- 契约：`sector_targets.evidence` 新增 `kind`（subject/narrative）与 `narrative_ids`，`symbol_targets.evidence` 同步标注；schema 1.2 字段只增不改。
+- 验证：新增 `tests/test_sector_narrative.py` 10 条（含 A14–A18）；29 域全量 880 条通过。10 天语料回放（2026-11-21~12-01，13,505 条去重）：主体 21 条 target / 13 条过 0.65；叙事新增 2 条候选（equipment long，0.60/0.40），0 条过阈值、0 条移除既有主体 target；当前 hot_news 50 条 source_count 全为 1，叙事候选为 0。
+- 边界：仍为 shadow，不开拦截；**不接 M1、不接 direction_fusion、不改方向评分**。接入须另立门禁（30 天 shadow + 样本外 Brier 改善 ≥5% + 用户显式批准），见 SPEC D12。
 
 ## [2.1.4] - 2026-12-01
 

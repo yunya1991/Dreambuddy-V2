@@ -44,7 +44,7 @@ def normalize_flash(item: Any) -> dict:
             return {}
         title = str(item.get("title") or "")
         desc = str(item.get("description") or "")
-        return {
+        record = {
             "id": oid,
             "title": title,
             "description": desc,
@@ -52,6 +52,16 @@ def normalize_flash(item: Any) -> dict:
             "is_important": bool(item.get("isImportant", False)),
             "od_event_type": _classify_event_type(title, desc),
         }
+        # 透传结构化字段（原始 API 有时才带）：存在才保留，缺失不补，保持既有 6 字段契约。
+        if item.get("source_count") is not None:
+            record["source_count"] = item.get("source_count")
+        elif item.get("sourceCount") is not None:
+            record["source_count"] = item.get("sourceCount")
+        if item.get("scope") is not None:
+            record["scope"] = item.get("scope")
+        if item.get("symbols") is not None:
+            record["symbols"] = item.get("symbols")
+        return record
     except Exception as e:  # noqa: BLE003  FAIL-OPEN
         logger.warning("[FAIL-OPEN] normalize_flash 异常 %s: %s", type(e).__name__, str(e)[:120])
         return {}

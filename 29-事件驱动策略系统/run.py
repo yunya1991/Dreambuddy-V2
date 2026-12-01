@@ -82,11 +82,12 @@ def cmd_gate(args) -> None:
 
     SPEC §7.2 灰度：shadow 只算、只写状态、只审计，不拦不平；
     live 才开启 22 拦截与自动平仓（P1 接线后生效）。
+    shadow 激活默认也推飞书预警（明确「未执行」），``EVENT_GATE_SHADOW_NOTIFY=0`` 可关。
     kill-switch：env ``29_EVENT_GATE_KILL=1`` 或 ``runtime/EVENT_GATE_KILL`` 文件存在 → 不评估。
     M1 影子推理：``EVENT_GATE_M1=1`` 开启，只写 ``components.m1``；模型目录可用
     ``EVENT_GATE_M1_DIR`` / ``EVENT_GATE_M1_HORIZON``（24h|4h）覆盖。
     """
-    from event_driven.event_gate_runner import EventGateRunner
+    from event_driven.event_gate_runner import DEFAULT_CLOSE_ON, EventGateRunner
     from event_driven.news_event_source import NewsEventSource
     from event_driven.sector_map import load_thresholds
 
@@ -94,25 +95,24 @@ def cmd_gate(args) -> None:
     mode = os.environ.get("EVENT_GATE_MODE") or args.mode
     if mode not in {"shadow", "live"}:
         mode = "shadow"
+    shadow_notify = str(os.environ.get("EVENT_GATE_SHADOW_NOTIFY", "1")).lower() not in {
+        "0",
+        "false",
+        "off",
+        "no",
+    }
 
     def _notify(state: dict) -> None:
-        """激活通知（SPEC §7.4 P2）：仅 live 接线，shadow 不推以免噪音。"""
+        """激活通知（SPEC §7.4）：影子模式也发，明确“未执行”，便于人工参考。
+
+        影子开关：``EVENT_GATE_SHADOW_NOTIFY=0`` 可关；默认开。
+        """
         try:
             sys.path.insert(0, str(BASE_DIR.parent / "15-监控告警系统"))
             import feishu_alert  # noqa: PLC0415
+            from event_driven.gate_alert import build_gate_alert  # noqa: PLC0415
 
-            targets = state.get("targets") or []
-            summary = ", ".join(
-                f"{t.get('asset_class')}:{t.get('direction')}@{float(t.get('strength') or 0):.2f}"
-                for t in targets
-            )
-            feishu_alert.send_alert(
-                "trading",
-                "P2",
-                f"29 事件门禁激活: {summary or '-'}",
-                details={"audit_id": state.get("audit_id"), "reason": state.get("reason")},
-                system="event-gate",
-            )
+            feishu_alert.send_alert(**build_gate_alert(state))
         except Exception:  # noqa: BLE001 — 通知失败不影响门禁
             pass
 
@@ -152,10 +152,15 @@ def cmd_gate(args) -> None:
         "no",
     }
     sector_on, sector_off, _ = load_thresholds(os.environ.get("EVENT_SECTOR_THRESHOLDS"))
+    try:
+        close_on = float(os.environ.get("EVENT_GATE_CLOSE_ON") or DEFAULT_CLOSE_ON)
+    except ValueError:
+        close_on = DEFAULT_CLOSE_ON
 
     runner = EventGateRunner(
         mode=mode,
-        notifier=(_notify if mode == "live" else None),
+        close_on=close_on,
+        notifier=(_notify if (mode == "live" or shadow_notify) else None),
         regime_provider=regime_provider,
         tech_provider=tech_provider,
         m1_provider=m1_provider,

@@ -247,6 +247,7 @@ def dedup_events(
                 "ts": moment.isoformat(),
                 "event_type": event_type,
                 "title": title,
+                "importance": item.get("importance"),
             }
         )
     events.sort(key=lambda e: (e["ts"], e["event_id"]))
@@ -441,6 +442,7 @@ def build_samples(
                 "event_type": event_type,
                 "sub_type": sub_type,
                 "title": title[:80],
+                "importance": event.get("importance"),
                 "features": price_features,
             }
             if micro_provider is not None:

@@ -141,6 +141,9 @@ assert result["trained"] is True, result["reason"]
 manifest = result["manifest"]
 assert manifest["n_events"] == 600
 assert manifest["metrics"]["brier_m1_cal"] >= 0
+# 变体选择只看 valid；test 仅用于一次性门禁
+assert manifest["metrics_valid"]["brier_m1_cal"] >= 0
+assert manifest["metrics_valid"]["brier_base"] >= 0
 assert manifest["manifest_hash"].startswith("sha256:")
 assert manifest["gate"]["live_allowed"] is False
 assert manifest["gate"]["hit_rate_min"] == 0.55

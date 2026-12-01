@@ -103,6 +103,9 @@ class NewsTrack:
     # 赛道层（SPEC-29 赛道层事件禁开 §4）：候选目标，阈值由 runner 决定
     sector_targets: tuple[dict, ...] = ()
     symbol_targets: tuple[dict, ...] = ()
+    # 真实新闻元数据：event_id → {title/event_type/sub_type/importance/published_at/source_count}
+    # 只供状态审计与飞书预警展示，不参与方向/强度计算。
+    event_meta: dict[str, dict] = field(default_factory=dict)
 
 
 def default_hot_news_path() -> Path:
@@ -233,6 +236,7 @@ class NewsEventSource:
 
         symbol_sum: dict[str, float] = defaultdict(float)
         symbol_weight: dict[str, float] = defaultdict(float)
+        meta_by_id: dict[str, dict] = {}
         tighten_ids: list[str] = []
         seen_event_ids: set[str] = set()
         policy_types: set[str] = set()
@@ -267,6 +271,15 @@ class NewsEventSource:
             weight = (float(item.get("importance") or 0.0) / 100.0) * _corroboration(item)
             if weight <= 0:
                 continue
+            if event_id:
+                meta_by_id[event_id] = {
+                    "title": str(item.get("title") or ""),
+                    "event_type": event_type,
+                    "sub_type": sub_type,
+                    "importance": round(float(item.get("importance") or 0.0), 1),
+                    "published_at": item.get("published_at"),
+                    "source_count": int(item.get("source_count") or 1),
+                }
 
             # 39 把 actor 写在 tags 内（G-02），29 兼容读取顶层或 tags
             tags = item.get("tags") if isinstance(item.get("tags"), dict) else {}
@@ -331,6 +344,8 @@ class NewsEventSource:
             if symbol_weight[symbol] > 0
         }
         symbol_hits = {k: v for k, v in symbol_hits.items() if v != 0}
+        used_ids = set().union(*bucket_events.values()) if bucket_events else set()
+        event_meta = {eid: meta_by_id[eid] for eid in used_ids if eid in meta_by_id}
 
         return NewsTrack(
             targets=targets,
@@ -342,6 +357,7 @@ class NewsEventSource:
             policy_event_types=tuple(sorted(policy_types)),
             sector_targets=tuple(sector_payload.get("sector_targets") or ()),
             symbol_targets=tuple(sector_payload.get("symbol_targets") or ()),
+            event_meta=event_meta,
         )
 
     def sentiment_for_symbol(self, track: NewsTrack, symbol: str) -> float:

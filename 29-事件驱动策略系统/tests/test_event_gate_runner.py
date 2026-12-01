@@ -72,7 +72,7 @@ def test_active_when_strength_above_on(tmp_path):
     state = _runner(tmp_path).update(_track([_target(strength=0.8)]), now=NOW)
     assert state["schema_version"] == "1.2"
     assert state["state"] == "active"
-    assert state["thresholds"] == {"on": 0.75, "off": 0.55}
+    assert state["thresholds"] == {"on": 0.75, "off": 0.55, "close": 0.85}
     assert state["updated_at"].startswith("2026-11-30")
     assert len(state["targets"]) == 1
     target = state["targets"][0]
@@ -213,6 +213,41 @@ def test_components_news_present(tmp_path):
     assert "macro" in state["components"]
 
 
+def test_components_news_carries_real_headline_metadata(tmp_path):
+    from event_driven.news_event_source import NewsEventSource
+
+    source = NewsEventSource(min_importance=50, min_corroboration=0.5, window_h=48)
+    track = source.aggregate(
+        [
+            {
+                "id": "N-HEADLINE-1",
+                "title": "美国11月CPI同比超预期上行，通胀担忧升温",
+                "event_type": "macro_data",
+                "scope": "macro",
+                "symbols": ["MACRO"],
+                "importance": 100.0,
+                "source_count": 3,
+                "published_at": NOW.isoformat(),
+                "actor": "fed",
+                "surprise": 0.9,
+                "credibility": 0.9,
+                "capacity": 0.8,
+                "institutional": 0.9,
+                "follow_through": 0.8,
+            }
+        ],
+        now=NOW,
+    )
+    assert track.targets
+    state = _runner(tmp_path, on=0.05, off=0.05).update(track, now=NOW)
+    events = state["components"]["news"]["events"]
+    assert events
+    assert events[0]["title"].startswith("美国11月CPI")
+    assert events[0]["event_type"] == "macro_data"
+    assert events[0]["importance"] == 100.0
+    assert events[0]["published_at"] == NOW.isoformat()
+
+
 def test_notifier_fires_only_on_transition_to_active(tmp_path):
     events = []
     runner = _runner(tmp_path, notifier=events.append)
@@ -221,6 +256,19 @@ def test_notifier_fires_only_on_transition_to_active(tmp_path):
     assert events[0]["state"] == "active"
     runner.update(_track([_target()]), now=NOW + timedelta(seconds=60))
     assert len(events) == 1
+
+
+def test_notifier_fires_once_when_escalating_into_close_tier(tmp_path):
+    """已在 active 时，首次跨入 close_on（0.85）补发一次风险升级预警，不重复。"""
+    events = []
+    runner = _runner(tmp_path, notifier=events.append)
+    runner.update(_track([_target(strength=0.80)]), now=NOW)
+    assert len(events) == 1
+    runner.update(_track([_target(strength=0.88)]), now=NOW + timedelta(seconds=60))
+    assert len(events) == 2
+    assert events[1]["targets"][0]["strength"] >= 0.85
+    runner.update(_track([_target(strength=0.88)]), now=NOW + timedelta(seconds=120))
+    assert len(events) == 2
 
 
 def test_regime_multiplier_scales_target_strength(tmp_path):

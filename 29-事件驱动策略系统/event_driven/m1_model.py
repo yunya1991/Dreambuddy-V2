@@ -588,6 +588,22 @@ def train_m1(
     brier_cal = _brier(calibrated, y_test)
     improvement = float((brier_m0 - brier_cal) / brier_m0 if brier_m0 > 0 else 0.0)
 
+    # 变体选择只在 valid 上做，test 仅用于一次性门禁，避免反复月度选择污染留出集。
+    m0_valid = [(_to_float(row.get("matrix_score")) + 1.0) / 2.0 for row in split["valid"]]
+    brier_valid_m0 = _brier(m0_valid, y_valid)
+    brier_valid_raw = _brier(raw_valid, y_valid)
+    brier_valid_cal = _brier(calibrated_valid, y_valid)
+    base_rate_valid = float(sum(int(label) for label in y_valid) / len(y_valid))
+    brier_valid_base = base_rate_valid * (1.0 - base_rate_valid)
+    hit_rate_valid = float(
+        sum(
+            1
+            for probability, label in zip(calibrated_valid, y_valid, strict=False)
+            if (probability >= decision_threshold) == (label == 1)
+        )
+        / len(y_valid)
+    )
+
     # 传统金融口径：仅赢过 M0 不够，还必须赢过「常数基准率」且有方向命中率，
     # 否则只是校准到样本偏置，没有可交易 edge。
     base_rate = float(sum(int(label) for label in y_test) / len(y_test))
@@ -633,6 +649,14 @@ def train_m1(
             "edge_vs_base": round(edge_vs_base, 6),
             "hit_rate": round(hit_rate, 6),
             "balanced_accuracy": round(balanced_acc_test, 6),
+            "decision_threshold": decision_threshold,
+        },
+        "metrics_valid": {
+            "brier_m0": round(brier_valid_m0, 6),
+            "brier_m1_raw": round(brier_valid_raw, 6),
+            "brier_m1_cal": round(brier_valid_cal, 6),
+            "brier_base": round(brier_valid_base, 6),
+            "hit_rate": round(hit_rate_valid, 6),
             "decision_threshold": decision_threshold,
         },
         "label_balance": {

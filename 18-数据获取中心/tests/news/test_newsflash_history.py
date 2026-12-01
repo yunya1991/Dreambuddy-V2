@@ -52,6 +52,29 @@ def test_normalize_description_html_preserved():
     assert out["description"] == "<p>SEC 批准 ETF</p>"
 
 
+def test_normalize_preserves_structured_fields_when_present():
+    """原始 API 若带 source_count/scope/symbols，归档不得丢弃。"""
+    item = _item(3, BASE_MS, "BTC 突破 10 万美元")
+    item.update({"source_count": 3, "scope": "crypto", "symbols": ["BTC", "ETH"]})
+    out = normalize_flash(item)
+    assert out["source_count"] == 3
+    assert out["scope"] == "crypto"
+    assert out["symbols"] == ["BTC", "ETH"]
+
+
+def test_normalize_omits_structured_fields_when_absent():
+    """缺失时不得凭空补字段（保持既有 6 字段契约）。"""
+    out = normalize_flash(_item(4, BASE_MS, "美联储宣布降息25bp"))
+    assert set(out) == {
+        "id",
+        "title",
+        "description",
+        "published_ms",
+        "is_important",
+        "od_event_type",
+    }
+
+
 # ── iter_pages ──────────────────────────────────────────────
 def _fetcher(pages):
     """pages: dict page→items；缺页=空页。"""

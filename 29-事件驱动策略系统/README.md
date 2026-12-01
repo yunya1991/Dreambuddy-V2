@@ -1,21 +1,21 @@
 # 29-事件驱动策略系统
 
-> **定位**：主神经网络（42/50）的**二层风控门禁 + 逆向持仓平仓执行者**；不再独立开仓
-> **版本**：v2.0-draft | **创建日期**：2026-10-04 | **改造日期**：2026-11-30
+> **定位**：独立事件驱动交易系统；信号经 42 总线 `29-event` 对外发布，自身不新开仓；强度分档：中高强度**阻止反向开仓**，更高强度**平逆向仓**（仅 50-NN 受管持仓）
+> **版本**：v2.0-draft | **创建日期**：2026-10-04 | **改造日期**：2026-12-01
 > **状态**：🚧 v2.0 改造中，唯一事实源见 `docs/SPEC-29二层门禁与新闻驱动-v0.1.md`
 
 ## v2.0 改造摘要（2026-11-30）
 
 | 维度 | v1.0 | v2.0 |
 |---|---|---|
-| 角色 | 独立子交易系统（可开仓） | 二层门禁 + 逆向平仓执行者（**禁止开仓**） |
+| 角色 | 独立子交易系统（可开仓） | 独立事件驱动系统（信号→42；自身不新开仓）+ 分档门禁 |
 | 触发 | 宏观日历事件 | 宏观事件 + `news_shock`（39 新闻热度/情绪） |
 | 定向 | 单一方向 | `event_type × asset_class` 矩阵，按类别分别判定 |
 | 决策 | 6 维 composite | 矩阵先验 + 54 统计证据 + 受约束 LLM 建议，最终由 M1 轻量模型执行 |
-| 输出 | 开仓/仓位/SL-TP | `VetoState(targets)` + reduce-only 平仓意图 |
-| 执行 | `EventDrivenTrader` | 22 网关拦截开仓 / 平仓放行 |
+| 输出 | 开仓/仓位/SL-TP | `EventSignal`（→42）+ `VetoState(targets)` + reduce-only 平仓意图 |
+| 执行 | `EventDrivenTrader` | 42 发布信号；50/22 拦截开仓；22 平逆向仓（强度 ≥ close 档） |
 
-> v1.0 的 `EventDrivenTrader` 开仓链路在 v2.0 中**废弃**（仅保留只读评估）；平仓范围仅 50-NN 受管持仓，23 域不受影响。
+> v1.0 `EventDrivenTrader` 的开仓能力在 v2.0 中**关闭**（`ALLOW_OPEN=False`），但事件信号仍持续产出并经 42 `29-event` 发布；平仓范围仅 50-NN 受管持仓，23 域不受影响。
 
 ## 概述
 
@@ -35,9 +35,9 @@
 | `event_asset_matrix` | 事件 canonical 归一 + sub_type 推断 + 11 桶 sign 矩阵 |
 | `news_event_source` | 39 新闻 → 类别方向/脉冲强度 + `news_sentiment_score` |
 | `news_writeback` | 情绪回写 23/29 `kline_data`（仅命中桶覆盖） |
-| `event_gate_runner` | VetoState 1.1、0.75/0.55 滞回、原子写、审计、激活通知 |
+| `event_gate_runner` | VetoState 1.2、0.75/0.55 滞回、`close=0.85` 分档、原子写、审计、激活通知 |
 | `veto_reader` | VetoState 只读消费（fresh/hold、mode=live、方向冲突，FAIL-OPEN） |
-| `close_intent` | 50-NN 逆向持仓 → reduce-only 平仓意图（排序/限量/幂等键） |
+| `close_intent` | 50-NN 逆向持仓 → reduce-only 平仓意图（强度 ≥ `close` 档；排序/限量/幂等键） |
 | `stat_baseline` | 证据包 → 统计基线分数（CAR/t 值/前瞻分位/z 分位） |
 | `event_llm_reasoner` | 受约束 LLM：三重校验、超时/限额/缓存降级（仅审计；P1-7 回放 C≡B → `llm_live_allowed=False`） |
 | `direction_fusion` | 矩阵 × 基线 × LLM 三方融合（冲突降级、影响限幅） |

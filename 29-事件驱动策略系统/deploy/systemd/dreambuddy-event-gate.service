@@ -8,6 +8,9 @@ User=luke
 Group=luke
 WorkingDirectory=/home/luke/dreambuddy
 # 默认 shadow：只算、只写状态、只审计，不拦不平（SPEC §7.2 S0）。
+# 影子激活/首次升入平仓档也会推飞书预警（标题含「未执行」）；如需静默：
+#   [Service]
+#   Environment=EVENT_GATE_SHADOW_NOTIFY=0
 # 切实盘（需 P1 的 22 拦截/平仓接线完成后才允许）：
 #   systemctl edit dreambuddy-event-gate.service
 #   [Service]

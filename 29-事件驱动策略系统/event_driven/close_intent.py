@@ -21,12 +21,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
-__all__ = ["enumerate_close_intents", "POS_SIDES"]
+__all__ = ["DEFAULT_CLOSE_ON", "DEFAULT_THRESHOLD", "POS_SIDES", "enumerate_close_intents"]
 
 POS_SIDES = ("long", "short")
 DEFAULT_MAX_BATCH = 5
 DEFAULT_HARD_CAP = 10
-DEFAULT_THRESHOLD = 0.75
+DEFAULT_THRESHOLD = 0.75  # 开仓拦截档
+DEFAULT_CLOSE_ON = 0.85  # 平逆向仓档（更高强度，先验待回放标定）
 _CRYPTO_LAYER_ORDER = {"crypto_l3l4": 0, "crypto_l1l2": 1}
 
 _bucket_fn: Any = None
@@ -89,7 +90,7 @@ def enumerate_close_intents(
     命中条件：
         1. ``view["enforce"]`` 为真（fresh/hold + mode=live + active/hold）；
         2. 持仓属于 50-NN 受管域；
-        3. 该类别存在 target 且方向与持仓相反、强度 ≥ 阈值；
+        3. 该类别存在 target 且方向与持仓相反、强度 ≥ ``threshold_close``（更高档）；
         4. target 未标记 ``tighten_only``（事件四维缺失/低可信度只收紧、不平仓）。
     """
     if not isinstance(view, dict) or not view.get("enforce"):
@@ -103,7 +104,10 @@ def enumerate_close_intents(
         return []
 
     moment = now or datetime.now(timezone.utc)
-    threshold = _as_float(view.get("threshold_on"), DEFAULT_THRESHOLD) or DEFAULT_THRESHOLD
+    block_threshold = _as_float(view.get("threshold_on"), DEFAULT_THRESHOLD) or DEFAULT_THRESHOLD
+    close_threshold = _as_float(view.get("threshold_close"), block_threshold) or block_threshold
+    # 分档：平仓强度必须不低于开仓拦截档（旧状态无 threshold_close 时回退 block 档）
+    threshold = max(close_threshold, block_threshold)
     hint = view.get("execution_hint") if isinstance(view.get("execution_hint"), dict) else {}
     if max_notional_ratio is None and hint.get("cap_round") is not None:
         # G-05：未显式限流时，消费 gate 下发的单轮名义上限
