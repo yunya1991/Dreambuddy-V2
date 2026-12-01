@@ -139,13 +139,19 @@ def _load_from_dal(
     import os
 
     os.environ["DAL_DB_PATH"] = db_path
+    dal_root = base_exp.BASE_DIR.parent / "19-数据访问层"
+    if dal_root.is_dir() and str(dal_root) not in sys.path:
+        sys.path.insert(0, str(dal_root))
     try:
         from dreambuddy_dal import get_prediction_market_query_service, get_prediction_market_repo
         from dreambuddy_dal.models.prediction_market import (
             MarketSearchQuery,
             OutcomeHistoryQuery,
         )
-    except Exception:
+    except Exception as exc:
+        print(
+            f"[exp] DAL 不可用（FAIL-OPEN，覆盖率 0）：{type(exc).__name__}: {exc}", file=sys.stderr
+        )
         return {}
     service = get_prediction_market_query_service()
     repo = get_prediction_market_repo()
