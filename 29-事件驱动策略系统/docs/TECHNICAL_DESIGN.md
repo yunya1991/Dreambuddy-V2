@@ -1,117 +1,557 @@
-# 事件驱动策略系统 — 技术设计
+# 事件驱动策略系统 — 技术设计（v2.1 统一技术文档）
 
-> **v2.0 提示（2026-11-30）**：本文 §3–§9 描述 v1.0（独立开仓子系统，5 维评分）。v2.0 已改为"二层门禁 + 逆向平仓执行者"，并新增新闻驱动、资产类别矩阵、54 统计证据、受约束 LLM 与 M1 轻量模型；**以 `docs/SPEC-29二层门禁与新闻驱动-v0.1.md` 为唯一事实源**。`EventDrivenTrader` 开仓链路废弃，仅保留只读评估。
+> **文档治理**
+> - 本文档是 29 域**唯一最新统一技术文档**，同时覆盖 v1 只读能力与 v2 门禁全链路。
+> - `SPEC-29二层门禁与新闻驱动-v0.1.md`、`SPEC-29预测市场时序预期差-v0.2.md`、`RESEARCH-*`、`CALIBRATION-*`、`REVIEW-*` 为**设计决策与实验记录**，不再是实现依据；与本文冲突时，以本文 + 代码为准。
+> - `ENGINEERING_INDEX.md` 为模块索引；如与本文冲突，以本文为准。
+> - 版本：v2.1 ｜ 日期：2026-12-01 ｜ 代码基线：`871f2f7061`
 
-> **版本**：v1.0 | **更新日期**：2026-10-04
-> **关联 SPEC**：SPEC-事件驱动策略独立化-共享事件层与弹性约束.md v1.2
+> **一页结论**
+> 1. 29 已从"独立开仓子系统"改造成 **二层风控门禁 + 逆向持仓平仓执行者**，永久无开仓权。
+> 2. 生产仍是 **S0 shadow**（云端实测 `mode=shadow`、`state=inactive`），只计算、只落盘、只审计，不拦单、不平仓。
+> 3. 新闻轨按当前生产阈值过滤后**经常为 0 targets**；单源事件的强度上限远低于 0.75 进入阈值，这是设计取舍而非 bug。
+> 4. 事件体系只有"事件类型 × 资产类别（12 桶）"，**缺少行业/赛道层**；半导体、AI 存储这类产业级利好会被压平进 `us_stock` 桶。
+> 5. 本文新增 **赛道层（sector layer）设计**（§6，尚未落地），用"事件 → 赛道 → 标的"补齐 MU 类漏拦，不改变既有类别层与平仓纪律。
 
-## 1. 设计定位
+---
 
-事件驱动策略 = **离散单点事件的冲击响应**（脉冲，小时-天尺度），与趋势策略（连续价格序列方向性判断，天-周尺度）形成互补。
+## 0. 本次改版缘起（2026-12-01）
 
-**初期定位**：独立子交易系统（与 BCRM2.0、BDSM 平级），独立运行、归因清晰。
-**成熟后定位**：开放接口，EventSignal 可被其他子系统消费。
+**事故回放（北京时间）**
 
-## 2. 核心逻辑：买预期，卖事实
+| 时间 | 事件 |
+|---|---|
+| 11-30 17:05 | 新闻：美股半导体盘前走高、SK 海力士涨超 6%，39 已识别 `MU`，情绪利好、分值 0.998 |
+| 11-30 18:32:00 | 50-NN 生成 MU `short` live 决策（confidence 0.304） |
+| 11-30 18:32:01 | 29 审计：`mode=shadow / state=inactive / targets=[] / events=[]` |
+| 11-30 18:32:08 | 50-NN 开空 MU（0.44 @ 677.2） |
 
-| 阶段 | 市场行为 | 策略偏向 |
-|------|---------|---------|
-| 预期积累 | 提前消化利空，价格先跌 | 空头 |
-| 事件落地 | 利空出尽，资金反手 | 多头 |
-| 重定价 | relief rally 验证 | 多头验证 |
+**复盘结论（五个独立失效点，缺一即漏拦）**
 
-**关键驱动**：实际利率 = 名义利率 - 通胀预期
-- 通胀涨幅 > 加息速度 → 实际利率下行 → 金价上涨
+1. **无执行权**：S0 shadow 下 50/22 的 `enforce=false`，即使有 target 也不会拦。
+2. **单源过滤清零**：`corroboration=0.5 < 0.815`，50 条热榜生产过滤后通过 0 条。
+3. **产业事件被降级**：`market.movers` 落到 `unclassified`、韩国稳定基金错归监管类，均为 `tighten_only`（只收紧、不出方向）。
+4. **无标的/赛道契约**：`symbol_hits` 只做诊断，未进入 VetoState；`single` scope 事件不产生 `targets`。
+5. **类别强度够不到阈值**：单源新闻按现行公式 strength 约 0.1–0.2 量级，达不到 `off=0.55`。
 
-## 3. 5 维评分体系
+同期 29 域已有一批重要更新（G-01~G-13、M1 跨资产特征、预测市场 v0.2 设计冻结、23 域解耦），本文一并纳入现状描述。
 
-| 维度 | 权重 | 说明 |
-|------|------|------|
-| ① surprise_score | 25% | `(actual-expected)/σ` 标准化惊喜度 |
-| ② priced_in_score | 20% | 定价充分度（ratio=预期涨跌/历史平均反应） |
-| ③ real_rate_score | 20% | 实际利率方向（水平60% + 变化率40%） |
-| ④ resilience_score | 15% | 价格在利空下的抗跌性（通用化） |
-| ⑤ cross_asset_score | 20% | 跨资产同步验证（tanh 标准化） |
+---
 
-## 4. 单点脉冲算法
+## 1. 定位与硬边界
 
+### 1.1 定位
+
+29 = **离散单点事件冲击的快速方向判断**，用于在主网络（42/50）之外补尾部风险缺口：
+
+- 当事件方向强度足够高时，**否决 50-NN 的反向开仓**；
+- 对 50-NN 的**反向持仓**发起 reduce-only 平仓；
+- **不抢方向、不代下单、不参与方向投票**。
+
+### 1.2 三条硬边界（不可协商）
+
+1. **29 永久失去开仓权**（`EventDrivenTrader.ALLOW_OPEN=False`，`run.py trader` deprecated）。
+2. 29 只输出 **方向 + 方向强度 + 作用域**，不输出仓位、不输出价格。
+3. 门禁与平仓**只作用于 50-NN**；11 域模拟盘、23 域均不在范围。
+
+### 1.3 域边界
+
+| 域 | 关系 |
+|---|---|
+| 39 金融语义蒸馏 | 提供 `hot_news.json` / `news_digest.json`、标签与情绪；29 只读 |
+| 54 能力聚合层 | 提供事件研究 CAR、分位、跨资产证据包；29 只读、严格 `as_of` |
+| 48 regime | 提供 `risk_on/neutral/off/crisis` 四态；29 复用不重算 |
+| 42 协调层 | v1 曾注册 `29-event` 信号；现 29 不再投方向票（适配器仅保留只读说明） |
+| 50-NN | **第一层消费方**：决策生成前查 veto（`adapters/veto_constraint.py`） |
+| 22 执行引擎 | **第二层兜底**：网关/执行器下单前查 veto（`event_veto.py`、`x1_live_executor.py`）；平仓由 `event_veto_close.py` 执行 |
+| 23 自进化 | 2026-12-01 起**已移除 29 影子注入**，entry23 独立心跳，互不影响 |
+| 13 通用风控 | 门禁插在 22 网关，**不进 13 规则库** |
+| 15 监控告警 | 监控 VetoState 新鲜度（300s）与审计（1h） |
+
+---
+
+## 2. 当前生产形态（事实优先）
+
+**云端实测（2026-12-01 04:25Z）**
+
+| 项 | 值 |
+|---|---|
+| systemd 环境 | `EVENT_GATE_M1=1`、`EVENT_GATE_M1_HORIZON=24h` |
+| VetoState `mode` | `shadow` |
+| VetoState `state` | `inactive` |
+| `reason` | `news_shock: max_strength 0.0 < off` |
+| `targets` | `[]` |
+| M1 | 影子推理，只写 `components.m1`，不改方向/强度 |
+
+**结论**：代码链路已就绪，但**生产门禁尚未启用**；当前阶段只能靠审计回答"如果 live 会拦什么"。
+
+### 2.1 灰度阶段
+
+| 阶段 | mode | 行为 | 当前 |
+|---|---|---|---|
+| S0 | shadow | 只算、只写状态、只审计 | **生产中** |
+| S1 | shadow + 回放 | 近 30 天新闻 + 持仓回放，统计会拦/会平/事后对错 | 部分完成（90d 回放做了 Brier/误平成本） |
+| S2 | live（仅否决） | 开启 22 拦截，关闭自动平仓 | 未开始 |
+| S3 | live（否决 + 平仓） | 全量 | 未开始 |
+
+> **准入纪律**：S1 回放结论必须人工评审通过才可进 S2；S2 稳定运行后人工评审才可进 S3。**不得跳过 S2 直接开平仓。**
+
+---
+
+## 3. 总体架构
+
+### 3.1 分层
+
+```text
+输入层    39 新闻/标签   54 证据包    48 regime    40 资产表    18/19 预测市场
+             │              │            │            │             │
+事件理解层  event_asset_matrix（归一/矩阵）  event_tag（四维）  regime_matrix（四态覆盖）
+             │
+聚合层     news_event_source ──► NewsTrack(targets, symbol_hits, tighten_event_ids,
+             │                              policy_event_types, sentiment_score)
+强度层     direction_strength（脉冲/半衰期/滞回/交接）
+           stat_baseline（CAR/分位/z）→ direction_fusion（矩阵×统计×LLM）
+           light_model / m1_model（影子，不改方向）
+             │
+输出层     event_gate_runner ──► runtime/event_veto_state.json（VetoState）
+             │                   runtime/event_gate_audit.jsonl
+消费层     50 veto_constraint（第一层）  22 event_veto / x1_live_executor（第二层）
+           22 event_veto_close（平仓）    15 监控告警
 ```
-impulse(t) = strength × exp(-t / τ)
+
+### 3.2 控制流
+
+1. 39 产出新闻 → 29 按 `NEWS_WINDOW_H=24` 取窗；
+2. `event_asset_matrix` 归一事件类型、推断 sub_type、按 scope 选路由；
+3. `news_event_source` 聚合出类别 `targets` 与诊断用 `symbol_hits`；
+4. `event_tag` 计算 actor/surprise/credibility/capacity → `quality`、`tighten_only`；
+5. `direction_strength` 叠加脉冲衰减、半衰期、时间止损、政策冷却钟、regime 乘数；
+6. `event_gate_runner` 用 `0.75/0.55` 滞回生成 VetoState，原子落盘 + 审计；
+7. 50 决策前查 veto；22 下单前兜底；22 平仓执行器按 VetoState 生成 reduce-only 意图。
+
+### 3.3 运行入口与开关
+
+| 入口/开关 | 说明 |
+|---|---|
+| `python3 run.py gate [--mode shadow|live] [--loop]` | 生产门禁唯一入口 |
+| `python3 run.py signal` | v1 信号评估（只读回归） |
+| `python3 run.py trader` | **DEPRECATED**，29 无开仓权 |
+| `EVENT_GATE_MODE` | `shadow/live`，云端用 systemd drop-in 切换，不改 unit |
+| `EVENT_GATE_M1` / `EVENT_GATE_M1_HORIZON` | M1 影子推理开关与周期（24h/4h） |
+| `EVENT_GATE_REGIME` / `EVENT_GATE_TIMING` | regime 覆盖 / 技术面 advisory |
+| `29_EVENT_GATE_KILL=1` 或 `runtime/EVENT_GATE_KILL` | kill-switch，直接不评估 |
+| `EVENT_POLICY_CLOCK=0` | 关闭政策冷却钟 |
+| `EVENT_VETO_ENFORCE=0` | 22 侧应急关闭门禁（运维开关） |
+
+---
+
+## 4. 事件分类与映射（现状）
+
+### 4.1 事件类型
+
+代码基线共 **15 个 canonical 类型**（`event_asset_matrix.py:36-54`）：
+
+`geopolitical_conflict`、`trade_policy`、`sanctions`、`monetary_policy`、`macro_data`、`fiscal_policy`、`earnings`、`regulation_enforcement`、`financial_stability`、`crypto_specific`、`capital_action`、`product_tech`、`policy_support`、`policy_tightening`、`unclassified`。
+
+> 旧文档写"13 canonical"，实际已扩至 15；以代码为准。
+
+### 4.2 资产类别（12 桶）
+
+`EXPOSURE_BUCKETS`（`event_asset_matrix.py:57-70`）：
+`us_index`、`us_stock`、`us_etf`、`rates_credit`、`fx`、`precious_metal`、`energy`、`industrial_metal`、`crypto_l1l2`、`crypto_l3l4`、`apac_index`、`cn_equity`。
+
+### 4.3 路由规则
+
+| scope | 处理 | 结果 |
+|---|---|---|
+| `macro` / `broadcast` | `regime_class_directions` 按事件类型广播到全部类别 | 产生多类别 `targets` |
+| `single` | 逐 symbol 解析，**只写 `symbol_hits`** | **不产生 `targets`，天然无法门禁** |
+| `multi` | 逐 symbol 解析，同时半权重外溢到所属桶 | 产生桶级 `targets` + `symbol_hits` |
+
+> 这是 §6 的直接动因：单标的产业新闻在当前体系里"看得见（symbol_hits）但用不上（无 target）"。
+
+### 4.4 四维标签（G-01）
+
+`event_tag.build_event_tag` 输出：
+
+| 维度 | 含义 | 缺失处理 |
+|---|---|---|
+| `actor` | 发布主体权威度 A | 缺失 → A=0.4 且 `tighten_only=True` |
+| `surprise` | 预期差 | 缺失只降 `quality`，不臆造 |
+| `credibility` | 可信度 C = A × 重复性 × 制度化 × 落实 | `<0.4` → 视为喊话，`tighten_only=True` |
+| `capacity` | 承接能力 Cap | 缺失回落 0.4，只降 `quality` |
+
+`tighten_only` 语义：**证据不足，只允许收紧，不允许放行平仓**；它是一个安全标记，不是方向信号。
+
+### 4.5 regime 覆盖与政策冷却
+
+- **P1-8**：`regime_matrix` 在 `risk_off/crisis` 下整桶方向翻转；缺失回退静态矩阵。
+- **G-04**：日级政策冷却钟。政策事件后 10 个交易日内信号衰减仍保持 `active`；60 个交易日后重新武装；60 天内重复政策事件不重置起点；方向切换即重开。
+
+### 4.6 已知表达缺口
+
+1. **无行业/赛道层**：半导体、AI 存储、光模块等只有 `product_tech` + `us_stock`，没有中间层。
+2. **`single` scope 不出 target**：单标的新闻无法触发门禁。
+3. **`symbol_hits` 未进契约**：仅供测试与诊断，VetoState/50/22 都不读。
+4. **`unclassified` 恒为 `tighten_only`**：市场异动类新闻（`market.movers`）系统性失效。
+
+---
+
+## 5. 新闻轨强度计算（现状）
+
+### 5.1 过滤门槛（生产默认）
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `NEWS_WINDOW_H` | 24 | 聚合窗口 |
+| `NEWS_MIN_IMPORTANCE` | 60 | 单条新闻门槛 |
+| `NEWS_MIN_CORROBORATION` | 0.815 | 要求 ≥2 源印证 |
+| `NEWS_DIR_EPS` | 0.15 | 方向判定死区 |
+| `HEAT_REF` | 3.0 | 热度归一参考 |
+| `STATE_TTL` | 300s | 消费方最大容忍陈旧 |
+| `COOLDOWN` | 2h | 同事件平仓冷却 |
+
+### 5.2 聚合与强度
+
+```text
+score(bucket)    = weighted_sum / weight_total          # [-1, 1]
+heat(bucket)     = weight_total / HEAT_REF
+strength(bucket) = |score| 经热度/印证平滑后映射到 [0, 1]
 ```
 
-- τ 按事件类型：FOMC=3.0天, CPI=2.0天, NFP=1.5天, PPI=1.0天
-- t > 3τ → 脉冲趋于 0
-- 弹性修正：顺势（elasticity>0）同向增强，逆势（elasticity<0）反向
+- **单次计权**：同一 `event_id` 只计一次，避免重复放大。
+- **单源上限**：单源、重要度 60–70 的新闻，其 `strength` 上限只有 0.1–0.2 量级（本地用 11-30 原文复算验证），**达不到 `off=0.55`**。
+- 该取舍是刻意的：宁可漏拦，不可误平；代价是"重大产业利好被静默"。
 
-## 5. 阶段动态阈值
+### 5.3 滞回与时间维度
 
-| 阶段 | long 阈值 | short 阈值 |
-|------|----------|-----------|
-| pre_event | 0.70 | 0.30 |
-| expectation_jump | 0.65 | 0.32 |
-| event | 0.55 | 0.40 |
-| repricing | 0.60 | 0.35 |
+| 机制 | 规则 |
+|---|---|
+| 滞回 | `max_strength ≥ on(0.75)` 进入 `active`；`< off(0.55)` 退出 |
+| 脉冲 | `strength × exp(-t/τ)`，同类别出现新 `event_id` 时重置 `elapsed_h` |
+| 半衰期（G-11） | `monetary 72h / geopolitical 24h / fiscal 72h / earnings 120h …`，未知 24h |
+| 时间止损（G-11） | 默认 120h，超时直接退出（独立于 strength） |
+| 交接（D5） | 强度跌破阈值后，影响交给宏观轨 `news` 维，参与趋势级计算 |
+| 新闻轨 vs 宏观轨 | `w_shock` 线性交接，不重复计权 |
 
-## 6. EventDrivenTrader 独立子交易系统
+### 5.4 阈值语义
 
-### 6.1 核心职责
+- **开仓拦截**：`target.strength ≥ 0.75` 才拦反向开仓。
+- **平仓**：同样要求 `≥0.75`，且 `tighten_only` 的 target 不参与平仓。
+- **退出**：`<0.55` 解除门禁。
 
-| 环节 | 逻辑 |
-|------|------|
-| 开仓 | signal != neutral + strength ≥ 阶段阈值 + 无持仓 |
-| 仓位 | base × strength × phase_mult × elasticity_mult |
-| SL/TP | ATR 自适应（SL=4-6×ATR, TP=3×SL）+ 事件窗口约束 |
-| 离场 | 脉冲衰减（t>3τ）/ 事件窗口结束 / SL / TP / 信号反转 |
+---
 
-### 6.2 FAIL-OPEN 策略
+## 6. 赛道层设计（v2.1 新增，未落地）
 
-| 异常场景 | 处理 |
-|----------|------|
-| EventDrivenStrategy.evaluate() 抛异常 | 返回 neutral，不影响主链路 |
-| 数据缺失 | 各评分维度返回 0.5 中性 |
-| ATR=0 | SL/TP 硬编码下限 4%/12% |
-| 仓位上限 | ≤250 USDT 名义（与 BDSM 单币预算一致） |
+> 本节是**设计**，不是现状。落地顺序见 §12。
 
-## 7. ConvictionScorer 6 因子置信度
+### 6.1 要解决的问题
 
-| 因子 | 权重 | 说明 |
-|------|------|------|
-| primary_contradiction | 25% | 主要矛盾清晰度 |
-| cross_asset | 20% | 跨资产验证一致性 |
-| technical | 15% | 技术面信号强度 |
-| capital_flow | 15% | 资金流方向 |
-| data_quality | 10% | 数据完整度 |
-| fundamental_verification | 15% | 基本面验证 |
+2026-11-30 的 MU 事件暴露的不是"某个标的判错"，而是**事件表达层级缺失**：
 
-**过滤档位**：
-- ≥ 0.85 → hard（覆盖其他子系统）
-- 0.70-0.85 → soft（加权增强 ±0.10）
-- < 0.70 → none（不过滤）
+- 新闻说的是"半导体/存储板块上涨、SK 海力士领涨"；
+- 系统只有 `us_stock` 一个大桶，把所有美股压成一个方向；
+- 产业利好要么被平均掉，要么因为单源、single scope、unclassified 而消失；
+- 最终 50 的技术面做空信号无人制衡。
 
-## 8. EventDominanceController 安全机制
+### 6.2 设计原则
 
-- 双层门控：`enable_contradiction_driven_layer` + `enable_event_dominance`
-- 连续 3 笔亏损自动降档（hard→soft→pass_through）
-- 1 小时置信度漂移 >0.15 立即降档
-- 降档单调（只能向下，不自动恢复；`reset_downgrade()` 人工重置）
-- FAIL-OPEN：异常返回 False（安全默认）
+1. **产业事件是一级信号**：赛道级利好/利空与宏观事件同级，不再只当个股附属。
+2. **方向性**：利好禁空、利空禁多；不是禁止该赛道所有方向。
+3. **不外溢**：只作用于赛道内已映射标的，禁止"半导体利好 → 全科技禁空"。
+4. **只拦反向开仓**：默认不扩展自动平仓（平仓仍走 S3 纪律，见 §10）。
+5. **不改方向票**：赛道层只回答"能不能开"，不参与 50 的方向评分。
+6. **可解释**：每条赛道 target 必须携带证据（新闻 id、命中的赛道关键词、映射标的、领涨标的）。
 
-## 9. 弹性约束关系
+### 6.3 赛道本体（taxonomy v0.1）
 
-事件冲击方向 × 趋势方向 = 4 种弹性组合：
+| sector_id | 中文 | 核心子类 | 说明 |
+|---|---|---|---|
+| `semiconductor.ai_memory` | AI 存储 | HBM / DRAM / NAND / 存储模组 | 本轮 MU 所属 |
+| `semiconductor.foundry` | 晶圆代工 | 先进制程 / 成熟制程 | — |
+| `semiconductor.equipment` | 半导体设备 | 光刻 / 刻蚀 / 量测 | 受出口管制影响大 |
+| `semiconductor.analog_mcu` | 模拟与 MCU | 电源 / 射频 / MCU | 周期属性强 |
+| `semiconductor.eda_ip` | EDA / IP | 设计工具 / 指令集 | — |
+| `software.ai_infra` | AI 基础设施 | 算力云 / 推理服务 | 与半导体区分，避免混为一谈 |
+| `energy.oil_gas` | 油气 | 上游 / 油服 | 复用 `energy` 桶 |
+| `biotech` | 生物科技 | 创新药 / CXO | 复用 `us_etf: XBI` |
 
-| 事件方向 | 趋势方向 | 弹性 | 策略含义 |
-|---------|---------|------|---------|
-| 利多 | 上升 | +1.0 | 顺势强化，趋势跟随加仓 |
-| 利多 | 下降 | -0.7 | 逆势反弹，做空机会 |
-| 利空 | 上升 | -0.7 | 逆势回调，做多机会 |
-| 利空 | 下降 | +1.0 | 顺势强化 |
+> v0.1 只落地**半导体链**（MU 事件直接相关），其余赛道先建 ID 不建映射，防止一开始摊大饼。
 
-## 10. 与其他子系统边界
+### 6.4 事件 → 赛道识别
 
-| 子系统 | 关系 |
-|--------|------|
-| 23-自进化 | 初期独立；成熟后 SubSystemBridge.get_event_signal() 消费 |
-| 11-BCRM2.0 | 初期独立；Phase 4 作为反向风险闸门 |
-| 11-战略层 | 不修改 enable_five_domain（保持 False） |
-| 14-V15 | 完全独立，本系统不涉及 |
+按优先级取证据，命中即停：
+
+1. **39 显式标签**：新闻 `tags.sector` / `tags.industry`（若 39 已产出，直接消费）。
+2. **主体映射**：标题/正文出现赛道核心公司（如 SK 海力士、三星电子、美光、西部数据）→ 对应赛道。
+3. **产品/技术关键词**：HBM、DRAM、NAND、存储涨价、扩产、缺货、AI 服务器 → `semiconductor.ai_memory`。
+4. **板块表述**：半导体、芯片股、存储板块、费城半导体指数 → `semiconductor.*`。
+5. 未命中 → 不生成赛道信号（**禁止猜测**）。
+
+同时输出 `polarity ∈ {positive, negative, mixed}` 与 `confidence`；`mixed` 不生成禁开。
+
+### 6.5 赛道 → 标的映射
+
+| sector_id | core（核心敞口） | secondary（次要） | peer_evidence（仅证据，不可交易） |
+|---|---|---|---|
+| `semiconductor.ai_memory` | `MU` | `WDC`、`STX`、`SNDK`（若在 50 注册表） | `SKHY`（SK 海力士）、`005930.KS`（三星） |
+| `semiconductor.foundry` | `TSM` | `INTC`、`GFS` | `TSMC.TW` |
+| `semiconductor.equipment` | `AMAT`、`LRCX`、`KLAC` | `ASML` | `ASML.AS` |
+| `semiconductor.analog_mcu` | `TXN`、`ADI`、`NXPI` | `ON`、`STM` | — |
+| `semiconductor.eda_ip` | `CDNS`、`SNPS` | `ARM` | — |
+
+约束：
+
+- 映射表**必须与 50 注册表对齐**；不在注册表的名称只能作 `peer_evidence`，不得产生开仓/平仓动作。
+- 非美股（韩股、台股）只作**领先证据**，解决"新闻主体不可交易"的问题（本次 SK 海力士即此类）。
+- `secondary` 的禁开强度按 `core` 打折（建议 ×0.85，待标定）。
+
+### 6.6 赛道强度模型（建议）
+
+```text
+sector_raw = w1·importance_norm
+           + w2·polarity_confidence
+           + w3·corroboration
+           + w4·leader_move_norm        # 领涨标的涨幅/跌幅分位
+           + w5·breadth_norm            # 赛道内被提及标的数
+           - w6·staleness_penalty       # 距发布时间衰减
+
+sector_strength = clamp(decay(t) · sector_raw, 0, 1)
+```
+
+- **独立阈值**：`sector_on / sector_off` 单独标定，**禁止直接套用类别层的 0.75/0.55**。
+- **单源可用**：产业新闻天然单源，允许单源进入，但必须同时满足"主体明确 + 极性明确 + 至少 2 个证据维度（主体/产品/板块/领涨）"。
+- **初值建议**：`sector_on=0.65 / sector_off=0.50`，仅作回放起点；必须经 S1 回放校准后写回配置，不得凭经验上线。
+
+### 6.7 判定优先级与作用域
+
+```text
+标的直接命中（symbol veto）  >  赛道命中（sector veto）  >  资产类别命中（class veto）
+```
+
+- 三者为"或"关系：任一命中且方向相反即拦截，`reason_code` 记录命中层级。
+- 只作用于 `sig.source == "50-nn"` 且 `action ∈ OPEN_ACTIONS`。
+- 平仓/减仓路径不调用赛道 veto；赛道层**不新增平仓来源**。
+- `reason_code` 约定：`EVENT_SYMBOL_VETO_29`（个股）、`EVENT_SECTOR_VETO_29`（赛道）、沿用 `EVENT_VETO_29`（类别）。
+
+### 6.8 契约扩展（VetoState schema 1.2，拟）
+
+在 schema 1.1 基础上**只增不改**：
+
+```json
+{
+  "schema_version": "1.2",
+  "sector_targets": [
+    {
+      "sector_id": "semiconductor.ai_memory",
+      "direction": "long",
+      "strength": 0.71,
+      "polarity": "positive",
+      "symbols": ["MU", "WDC"],
+      "peer_evidence": ["SKHY"],
+      "event_ids": ["d74ef63edbafdc7f"],
+      "evidence": {"matched": ["SKHY", "HBM", "存储板块"], "breadth": 3, "leader_move": 0.062},
+      "thresholds": {"on": 0.65, "off": 0.50},
+      "expires_at": "2026-12-01T09:05:12+00:00"
+    }
+  ]
+}
+```
+
+- 旧的 `targets`（类别层）保持不变；新消费方读不到 `sector_targets` 时自动降级为旧行为（FAIL-OPEN）。
+- `expires_at` 由赛道半衰期计算，消费方必须校验。
+- 每条 target 必带 `evidence`，审计可追溯。
+
+### 6.9 消费方改动点（落地清单）
+
+| 文件 | 改动 |
+|---|---|
+| `29/event_driven/sector_map.py`（新增） | 赛道本体、事件→赛道、赛道→标的、强度与阈值 |
+| `29/event_driven/news_event_source.py` | 产出 `sector_targets`；`single` scope 不再直接丢弃 |
+| `29/event_driven/event_gate_runner.py` | 合并类别/赛道 target，写 schema 1.2 |
+| `29/event_driven/veto_reader.py` | 新增 `check_sector_veto`，`evaluate_symbol_veto` 合并三层判定 |
+| `50/adapters/veto_constraint.py` | 透传 match 层级与 reason_code（接口不变） |
+| `22/event_veto.py`、`x1_live_executor.py` | 透传 reason_code；`EVENT_VETO_ENFORCE=0` 仍可整体关闭 |
+| `22/event_veto_close.py` | **不改**（赛道层不新增平仓） |
+| `15` 监控 | VetoState 增加 `sector_targets` 计数与过期告警 |
+
+### 6.10 噪声与失效治理
+
+| 风险 | 治理 |
+|---|---|
+| 单源误报 | 四要素门槛：主体明确 + 极性明确 + ≥2 证据维度 + 重要度 ≥60 |
+| 赛道过宽 | 只映射 core/secondary；`peer_evidence` 不可交易 |
+| 重复新闻 | 同 `event_id` 单次计权；同赛道 2h 冷却 |
+| 跨市场时差 | 韩股/台股收盘后新闻按"最近收盘"处理，禁止当作实时价格证据 |
+| 新闻过期 | `expires_at` + 半衰期双重校验，过期即失效 |
+| 映射漂移 | 映射表随 50 注册表变动需过 CI（覆盖率测试） |
+| 误拦成本 | 审计记录 `would_block`，回放统计误拦率与机会成本 |
+
+### 6.11 验收标准（RED 先行）
+
+| # | 用例 | 期望 |
+|---|---|---|
+| 1 | 11-30 17:05 原文（含 MU） | MU 空单被拦，`EVENT_SYMBOL_VETO_29` |
+| 2 | 仅提 SK 海力士、不提 MU | MU 空单被拦，`EVENT_SECTOR_VETO_29` |
+| 3 | 只有 MU 多单 | 不拦（同向放行） |
+| 4 | 无半导体新闻 | 不拦（无 target） |
+| 5 | 新闻超 24h / 超半衰期 | 不拦（过期） |
+| 6 | 来源为 23 或非 50-nn | 不拦（作用域外） |
+| 7 | 平仓/减仓单 | 不拦（路径外） |
+| 8 | 映射标的与 50 注册表覆盖率 | ≥95%，缺失即 CI 失败 |
+| 9 | 阴影回放 30 天 | 误拦率、机会成本、拦截胜率有报表 |
+
+---
+
+## 7. M1 轻量模型（现状）
+
+- **定位**：把"证据包 → 方向/强度"学成参数化模型，推理期不依赖 LLM；**当前只做影子审计，不改门禁方向**。
+- **特征**：12 项基础（矩阵/统计/z/类别编码/vol20/mom20/ma_dist/dd60/xs_dispersion）+ 8 项 54 证据（`ev_zscore`/`ev_percentile`/`ev_drawdown`/`ev_cycle_power`/`ev_car`/`ev_cond_pct`/`ev_vol_scale`/`ev_usable_n`）+ 7 维跨资产证据（`ev_x_corr`/`ev_x_best_corr`/`ev_x_breadth`/`ev_x_ret60`/`ev_x_matrix_corr`/`ev_x_dir_score`/`ev_x_core_mom20`）。旧模型按 manifest 声明列兼容。
+- **训练**：purged walk-forward + embargo ≥5 交易日；事件级切分；等渗校准；`<500` 有标签事件拒绝训练。
+- **准入**：相对 M0 的 Brier 改善 ≥5% 且误平成本不升 → 才可 shadow 30 天 → 才可 live。
+- **当前指标**：24h 命中 52.17% / edge −11.7%，4h 命中 51.89% / edge −5.3%；跨资产消融 Brier 0.3044→0.2753、命中 45.8%→52.1%，但 **edge 仍为负、`shadow_allowed=False`** → 保持影子。
+- **与赛道层关系**：赛道特征（sector one-hot、赛道宽度、领涨幅度）作为**下一批候选特征**，须先过消融再入模。
+
+---
+
+## 8. 预测市场（现状）
+
+- **状态**：v0.2 **设计冻结**，P0 数据就绪进行中。
+- **数据实测**：`pm_markets=6 / pm_outcomes=68 / pm_candles=3380`，仅 2026-11-17→12-01；`pm_market_links=0`、`pm_market_resolutions=0`、`canonical_category` 全空。
+- **与事件样本**：7066 行样本（2024-11→2025-11）与 PM 数据零时间重叠，消融暂不可执行。
+- **PIT 冲突**：18 回填 `available_at=采集时刻` + 19 强制 `available_at<=as_of` ⇒ 历史 `as_of` 下 PM 永不可见；离线消融需 `research_mode`（评测专用，不得用于生产推理）。
+- **特征**：`pm_p_mid`/`pm_p_cal`/`pm_p_conviction`、斜率/动量/共识位移、`pm_news_divergence`/`pm_priced_in_ratio`/`pm_news_lead`/`pm_implied_move` 等。
+- **门禁关系**：**当前不接线**；校准层未通过前，PM 不进入 VetoState 方向/强度。
+
+---
+
+## 9. 契约与下游接线
+
+### 9.1 VetoState（`runtime/event_veto_state.json`，schema 1.1 现状）
+
+关键字段：`schema_version`、`updated_at`、`mode`、`state ∈ {inactive,active,hold,conflict}`、`thresholds{on,off}`、`targets[]`（`asset_class/direction/strength/pulse/layers/symbols/event_ids/event_tag/tighten_only`）、`components{macro,news,m1,timing_vol,vol_linkage,positioning}`、`execution_hint`、`reason`、`audit_id`、`degraded`。
+
+约束：
+
+- 原子写（`.tmp` + `os.replace`）；读写双方容错半截 JSON；
+- 缺失/超过 300s/解析失败 → 消费方视为 `inactive + degraded`；
+- `direction=neutral` 不得触发门禁；
+- `tighten_only` 的 target 不参与平仓。
+
+### 9.2 第一层：50-NN
+
+`50-NN主矛盾评估器/adapters/veto_constraint.py`：`match(symbol, direction)` → 命中则不产 live 单（保留 shadow/观察），`run_live.py` 记 `skipped: EVENT_VETO_29`。加载/执行异常一律放行。
+
+### 9.3 第二层：22 网关
+
+`22/event_veto.py` → `veto_reader.evaluate_symbol_veto`；网关顺序：`shadow → event veto → execution_rights → 13 风控 → 下单`。命中 `reason_code=EVENT_VETO_29`，`executed=false` 并审计。`EVENT_VETO_ENFORCE=0` 可整体关闭；平仓路径不调用。
+
+### 9.4 平仓执行器
+
+`22/event_veto_close.py`：枚举 50-NN 受管持仓 → 仅平"类别方向相反且 strength ≥0.75" → reduce-only 市价 → 单轮 ≤5、60s 一轮 → 失败重试 1 次并告警 → 写 `runtime/event_gate_closes.jsonl`（预留 1h/4h/24h 事后价格回填）。
+
+优先级：**29 事件平仓(100) > 硬止损(80) > 止盈(50)**；提交前撤同标的同向 SL/TP，提交后复查持仓避免重复平。
+
+### 9.5 监控
+
+| 对象 | TTL | 级别 |
+|---|---|---|
+| `event_veto_state.json` | 300s | P1 |
+| `event_gate_audit.jsonl` | 3600s | P2 |
+| 平仓异常/失败 | 即时 | P1 |
+
+---
+
+## 10. 灰度、失效与治理
+
+- **FAIL-OPEN + 30min 保持**：状态缺失/过期/解析失败时，若过去 30 分钟内曾 `active`，维持最后方向与 targets 30 分钟；否则直接放行。标记 `degraded=true` 并告警。
+- **异常降级**：`mode=live` 且连续 3 轮评估异常 → 自动降 shadow 并告警（防"假门禁"）。
+- **kill-switch**：`29_EVENT_GATE_KILL=1` 或存在 `runtime/EVENT_GATE_KILL` → 不评估。
+- **审计轮转**：按周归档，保留 180 天。
+- **成本模型（G-13）**：`cost_bps = half_spread + k·σ·√(Q/ADV)·(1+crowd)`，`k=0.10`；缺数据回退桶下限并标 degraded。
+- **限额与节奏（G-05/P1-11）**：`vol_level` 决定单轮平仓数与 size 倍数；`tighten_only`/低相关时整轮跳过；只收紧不放大。
+
+---
+
+## 11. 现状矩阵
+
+| 能力 | 状态 | 证据/说明 |
+|---|---|---|
+| 无开仓权 | ✅ 已落地 | `ALLOW_OPEN=False`、`run.py trader` deprecated |
+| VetoState + 滞回 + 审计 | ✅ 已落地 | `event_gate_runner.py`，生产 shadow |
+| 22 拦截接线 | ✅ 已接线 | `event_veto.py`、`trade_execution_gateway.py` |
+| 自动平仓 | ✅ 代码就绪 / ❌ 未启用 | `event_veto_close.py`，等 S3 |
+| 新闻轨 | ✅ 已落地 / ⚠️ 生产常 0 target | 单源过滤 + unclassified |
+| 四维标签 G-01 | ✅ 已落地 | `event_tag.py` |
+| 39 标签补全 G-02 | ✅ 已落地 | `39/scripts/news_taxonomy.py` |
+| cn_equity 第 12 桶 G-03 | ✅ 已落地 | `EXPOSURE_BUCKETS` |
+| 政策冷却 G-04 | ✅ 已落地 | `policy_clock` |
+| 限额/留痕 G-05 | ✅ 已落地 | `vol_linkage` + 22 留痕 |
+| 拥挤度 G-06 | ✅ 已落地 | `event_positioning.py` |
+| vol_state G-07 | ✅ 已落地（IV 缺源） | `event_evidence_pack` |
+| 市场模型 CAR G-08 | ✅ 已落地 | `stat_baseline.compute_market_model_car` |
+| 分层回放 G-09 | ✅ 已落地 | `abc_replay.variant_scores` D/E/F |
+| 发布滞后 G-10 | ✅ 已落地 | `available_at` |
+| 分事件半衰期 G-11 | ✅ 已落地 | `HALF_LIFE_BY_EVENT` |
+| 半衰期标定 G-12 | ✅ 已落地（样本不足时跳过） | `scripts/calibrate_half_life.py` |
+| 成本模型 G-13 | ✅ 已落地 | `cost_model.py` |
+| M1 轻量模型 | ⚠️ 影子，未准入 | edge 为负，`shadow_allowed=False` |
+| 预测市场 | ⚠️ 设计冻结，数据未就绪 | links/resolutions 为 0 |
+| **赛道层** | ❌ **未落地（本文设计）** | §6 |
+| 标的级 veto | ❌ 未落地 | `symbol_hits` 未进契约 |
+
+---
+
+## 12. 路线图与待办
+
+### P0（赛道层最小闭环，建议下一迭代）
+1. 新增 `sector_map.py`：赛道本体 + 事件→赛道 + 赛道→标的（先只做半导体链）。
+2. `news_event_source` 产出 `sector_targets`；`single` scope 不再丢弃。
+3. `veto_reader` 合并三层判定；VetoState 升 schema 1.2（只增不改）。
+4. 回归用例 §6.11 全绿；50 注册表覆盖率 CI。
+5. **仍在 shadow 下跑 30 天**，输出"会拦多少 / 误拦多少 / 事后对错"。
+
+### P1
+6. 赛道阈值标定（回放网格搜索，替换先验 0.65/0.50）。
+7. 赛道半衰期按子行业细化。
+8. 审计报表接入 15 看板。
+
+### P2（需单独评审，不随 P0 上线）
+9. 赛道层是否扩展平仓（默认否）。
+10. 赛道特征进入 M1 消融。
+11. PM 数据就绪后接入校准层。
+
+---
+
+## 附录 A：v1 保留能力（只读，不参与开仓）
+
+v1.0 的 5 维评分、脉冲算法、`EventDrivenTrader`、`ConvictionScorer`、`EventDominanceController`、`EventCaseLibrary` 代码仍在，仅用于回归与只读评估：
+
+- 5 维：surprise 25% / priced_in 20% / real_rate 20% / resilience 15% / cross_asset 20%；
+- 脉冲：`strength × exp(-t/τ)`，FOMC=3.0d、CPI=2.0d、NFP=1.5d、PPI=1.0d；
+- 阶段阈值与弹性约束保留原实现。
+
+**任何 v1 输出都不得产生 `action=open`。**
+
+## 附录 B：关键文件
+
+| 文件 | 职责 |
+|---|---|
+| `run.py` | 统一入口（gate/signal/config/test） |
+| `event_driven/event_asset_matrix.py` | 事件归一、15 类型 × 12 桶矩阵、scope 路由 |
+| `event_driven/news_event_source.py` | 新闻聚合 → NewsTrack |
+| `event_driven/event_tag.py` | 四维标签与 `tighten_only` |
+| `event_driven/direction_strength.py` | 脉冲/半衰期/滞回/交接 |
+| `event_driven/stat_baseline.py` | 统计基线（CAR/分位/z） |
+| `event_driven/direction_fusion.py` | 矩阵 × 统计 × LLM 融合 |
+| `event_driven/event_gate_runner.py` | VetoState 生成与落盘 |
+| `event_driven/veto_reader.py` | 只读消费与冲突判定 |
+| `event_driven/close_intent.py` | 平仓意图（排序/限量/幂等） |
+| `event_driven/light_model.py` / `m1_model.py` | M1 影子推理与训练 |
+| `event_driven/prediction_market_features.py` | PM 特征 |
+| `event_driven/regime_matrix.py` / `regime_context.py` | regime 覆盖与乘数 |
+| `event_driven/vol_linkage.py` / `cost_model.py` | 节奏、限额、成本 |
+| `22/event_veto.py` | 22 网关 veto |
+| `22/event_veto_close.py` | 平仓执行器 |
+| `50-NN主矛盾评估器/adapters/veto_constraint.py` | 50 第一层 veto |

@@ -60,8 +60,23 @@ prediction:
     history_window_hours: 336
     history_fidelity_minutes: 60
     # 首批 watchlist（2026-12-01 实测可触网入库）。后续按需扩展。
+    # 2026-12-01 追加：可映射到 29 资产桶的高流动性市场（Fed 利率 6 个 + BTC 价格 4 个），
+    # 由 scripts/discover_prediction_markets.py 实测选出；政治/NFL 市场无法映射 29 资产桶，仅保留热榜用途。
     watchlist:
-      market_ids: ["559651", "559652", "559653", "559654", "559658"]
+      market_ids:
+        - "559651"
+        - "559652"
+        - "559653"
+        - "559654"
+        - "559658"
+        - "3215005"  # Fed rate 决策：降 50+bps（rates_credit）
+        - "3215006"  # Fed rate 决策：降 25bps（rates_credit）
+        - "3215007"  # Fed rate 决策：不变（rates_credit）
+        - "3215008"  # Fed rate 决策：升 25bps（rates_credit）
+        - "3215009"  # Fed rate 决策：升 50+bps（rates_credit）
+        - "1339767"  # BTC 跌到 50k（crypto_l1l2）
+        - "6507392"  # BTC 跌到 55k（crypto_l1l2）
+        - "7288834"  # BTC 到 62.5k（crypto_l1l2）
       event_ids: []
       topics: [crypto, rates_policy, inflation, labor, geopolitics]
   kalshi:

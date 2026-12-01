@@ -1,7 +1,13 @@
 # SPEC — 预测市场数据平台：统一采集、热榜、Agent 联想与事件证据（v0.1）
 
-> **状态**：Draft，待评审；本文不代表功能已实现
+> **状态**：P0 已实现并上线（2026-12-01 云端生产验证通过）；P1/P2 待落地；本文为已实现功能的规格冻结 + 待办清单
 > **日期**：2026-12-01
+> **实施进度**：
+> - ✅ P0：18 双 venue 采集 + 19 契约/存储/PIT/热榜 + 29 shadow 隔离 + 34 四命令 + 47 注册表 + 54 候选联想 + Agent L1 四意图 + 前端 Tab/API/Panel，云端 `pm_markets=6 / pm_candles=3380`，热榜 API 返回 5 条
+> - ✅ 文档对齐（G1/G3）：19 API_SPEC.md v1.1 + SCHEMA_DESIGN.md v1.1 已补预测市场域；本 SPEC 头部已刷新
+> - ⏳ 剩余：P1 跨 venue 关联；Kalshi `series_ticker` 历史回填；PARTIAL（quote 60s 独立调度、raw 校验和）按验收口径决策
+> - 🔎 2026-12-01 就绪审计（详见 29 SPEC v0.2 §17）：`pm_market_links=0`、`pm_market_resolutions=0`、`canonical_category` 全空、蜡烛仅 14d
+> - ✅ G2 种子映射已实现（29 侧）：`29/event_driven/pm_market_linker.py` + `29/scripts/seed_pm_links.py`（`rules:v1`，映射目标为 29 资产桶，18 保持通用采集）；watchlist 已追加 Fed/BTC 可映射市场；云端写库与 90d 回填待执行
 > **范围**：18-数据获取中心、19-数据访问层、29-事件驱动策略系统、54-L1架构能力聚合层、47-MCP管理系统、34-前端应用训练系统、3.1-FRONTEND
 > **数据源**：Polymarket、Kalshi
 > **关联**：[19 接口规格](../../19-数据访问层/docs/API_SPEC.md)、[19 存储设计](../../19-数据访问层/docs/SCHEMA_DESIGN.md)、[29 二层门禁与新闻驱动 SPEC](../../29-事件驱动策略系统/docs/SPEC-29二层门禁与新闻驱动-v0.1.md)

@@ -1,6 +1,6 @@
 # SPEC — 29 事件驱动策略：预测市场时序特征与预期差信号（v0.2）
 
-> **状态**：Draft（v0.2 在 v0.1 基础上对标传统金融市场做法修订，待评审，未实现）
+> **状态**：v0.2 设计冻结；P0 数据就绪进行中（§17 实测：PM 与事件样本零重叠，消融暂不可执行）
 > **日期**：2026-12-01
 > **相对 v0.1 的变化**：新增 §1.4 传统做法对标、§5.0 概率校准层、§5.7 隐含分布（ladder）、§9 多 horizon 与「隐含 vs 实现」评测、§15 合理性评价；修订 H1/H2 主目标与 surprise 标准化口径
 > **范围**：29-事件驱动策略系统、18-数据获取中心、19-数据访问层、54-L1架构能力聚合层、39-金融语义蒸馏系统
@@ -436,3 +436,65 @@ F7: pm_implied_mean, pm_implied_std, pm_implied_skew, pm_q10, pm_q50, pm_q90
 - Option-implied probability densities (BoE) — https://www.bankofengland.co.uk/-/media/boe/files/quarterly-bulletin/1996/probability-distributions-of-future-asset-prices-implied-by-option-prices.pdf
 - Event study methodology（AR/CAR、估计窗） — https://www.bwl.uni-mannheim.de/media/Lehrstuehle/bwl/Maug/Teaching/Bachelor/Bachelor_thesis/Event_Studies_2025.pdf
 - Giving Content to Investor Sentiment (Tetlock 2007) — https://www.uts.edu.au/globalassets/sites/default/files/adg_cons2015_tetlock-journal-of-finance-2007.pdf
+
+---
+
+## 17. 数据就绪实测与执行结论（2026-12-01）
+
+### 17.1 云端实测（`43.160.201.117`，`19/data/dreambuddy_core.db` 只读）
+
+| 对象 | 实测值 | 结论 |
+|---|---|---|
+| `pm_markets` / `pm_outcomes` | 6 / 68 | 仅配置 watchlist 的 6 个市场，主体为美国政治与一条 NFL 串关 |
+| `pm_candles` | 3380 行，10 个 outcome，**2026-11-17T03:00Z → 2026-12-01T03:07Z** | 仅 14d，够 W3 不足 W4 |
+| `pm_outcome_quotes` | 68 行，仅 2026-12-01 02:42–04:02 | 无历史报价，只有 1 个时点 |
+| `pm_market_links` | **0** | F0 映射门禁不过，`load_market_view(topic)` 恒空 |
+| `pm_market_resolutions` | **0** | F0.5 校准不可拟合 |
+| `pm_market_versions.canonical_category` | 34 行全空 | 按 `canonical_category` 检索也取不到 |
+| 事件样本 `event_samples_365d_ev_micro_xasset.jsonl` | 7066 行，**2024-11-17 → 2025-11-13**；7 桶（precious_metal/crypto_l1l2/us_etf/us_index/us_stock/fx/energy） | 与 PM 数据**零时间重叠** |
+| `18/backfill/newsflash_history.archive.jsonl.gz` | 止于 2025-11-13 | 样本无法重建到 PM 区间 |
+| 采集任务 | `prediction-market-collect.timer` 每 5 分钟，`history_window_hours=336` | 采集链路正常，瓶颈在覆盖面与历史 |
+
+### 17.2 三道硬阻塞（按门禁）
+
+1. **映射缺失（G-PM-1）**：`pm_market_links=0`。且现有 watchlist 市场（习近平、民主党提名、NFL）无法映射到 29 的任何交易资产桶，映射前必须先换 watchlist。
+2. **结算缺失（G-PM-0）**：`pm_market_resolutions=0`，F0.5 无法拟合；采集侧 `_resolution_from_market` 已实现，等市场到期才会产生记录。
+3. **样本时效**：新闻归档止于 2025-11-13，事件样本重建不到 PM 区间；PM 只有 14d，即便重建也只有 14d 重叠，远低于 4 窗 + embargo 所需量级。
+
+### 17.3 PIT 冲突（v0.2 新发现，必须先拍板）
+
+- 18 SPEC §7.7 规定回填数据 `available_at=本次 received_at`；
+- 19 `load_outcome_history` 强制 `available_at <= as_of`；
+- 因此历史事件（as_of 在过去）看不到今天回填的 PM 蜡烛，**即使时间重叠覆盖率仍为 0**。
+- 结论：离线消融必须显式引入 `research_mode`——只按 `bucket_start/source_ts <= t0` 截断，输出标 `pit_relaxed=true`，**禁止进入生产/影子门禁**。该开关属于评测工具，不改 DAL 契约。
+
+### 17.4 消融执行结论
+
+- 现在**不在云端跑**消融：本地已实跑，`pm_rows_with_features=0`，6 组全部 skipped，base 精确复现（0.347294 / 0.257349 / 0.564649，diff=0），产物 `ml_data/experiments/exp_29_pm_gain.json`。
+- 云端暂不可跑：`release/cloud` 缺基线脚本 `exp_29_signal_gain.py`（本地未入库），且数据侧同上；`venv-trading` 已有 lightgbm 4.7.0，环境不是问题。
+
+### 17.5 P0 推进顺序（本 SPEC 的执行口径）
+
+1. **种子映射**：新增 29 侧确定性规则映射器（market 文本 → `topic`=29 资产桶），只写 `method=rules:*`；强规则 `confidence=0.9`、弱规则 `0.75` 落 `candidate`、不产出 `active`。同步把 watchlist 换成可映射市场。
+2. **回填**：一次性 ≥90d（Poly `prices-history` 支持任意 `start/end`；1h×90d≈2160 点），在线仍按 24h 滚动。
+3. **结算**：沿用已实现采集；F0.5 冷启动允许 inline 结算（仅训练/校准标签侧）。
+4. **样本**：先刷新新闻归档到当前，再重建与 PM 重叠的事件样本；重叠不足 90d 前不做 4 窗消融。
+5. **消融**：加 `research_mode` 后，在云端 `venv-trading` 跑 `exp_29_pm_gain.py`，按 G-PM-0/1/2/3/4/5/6 逐条报结论。
+
+> 硬约束：上述 1–5 全部完成前，PM 特征保持 shadow，不得进入 M1 / 方向融合 / live；不得用覆盖率替代增益结论。
+
+### 17.6 落地记录（2026-12-01）
+
+| 步骤 | 状态 | 落地内容 |
+|---|---|---|
+| 1 种子映射 | ✅ 代码完成 | `event_driven/pm_market_linker.py`（`rules:v1` 关键词规则，`active/candidate` 双档）+ `scripts/seed_pm_links.py`（经 19 Repository 写入，UTC 当日零点 `valid_from` 保证重跑幂等）+ 10 条测试；`sources.yaml` watchlist 追加 Fed 利率 6 个 + BTC 价格 3 个可映射市场（实测 24h 成交量 20万–180万美元） |
+| 2 ≥90d 回填 | ⏳ 待云端执行 | `python3 18-数据获取中心/scripts/backfill_prediction_market_history.py --venue polymarket --days 90 --request-budget 2000`；采集器已支持任意 `start/end` 分页（1h×90d≈2160 点，单页上限 10000），无需改代码；云端执行前先 `sqlite3 .backup` |
+| 3 结算采集 | ✅ 已实现 | 18 `_resolution_from_market`（Poly `closed` + 唯一 outcome 结算价=1；Kalshi `result`）→ `pm_market_resolutions`，缺结算不造数；等市场到期自然产生 |
+| 4 样本重建 | ⛔ 阻塞 | `newsflash_history.archive.jsonl.gz` 止于 2025-11-13，需先刷新 18 新闻归档，再重建与 PM 重叠的样本 |
+| 5 消融（云端） | ⛔ 阻塞 | 依赖 1–4 + `research_mode`；云端 `release/cloud` 与本地 `main` 已分叉（cloud ahead 34），代码同步需单独走一次合并，不能直接 ff |
+
+> 环境事实：本地 19 快照仅 29 张表、**无 `pm_*` 表**，PM 相关验证只能在云端只读库或云端 `venv-trading` 执行；本地仅能跑单元测试。
+>
+> 已验证（本地临时库 `/tmp/pm_verify.db`）：采集 1 个 Fed 市场 → 种子映射写入 `rates_credit@0.9 active`；关键词已改为整词匹配（修掉 `defi` 命中 `defined` 的假阳性）。
+> 已知限制：19 暂无 link 过期 API，规则变更后旧 `rules:*` 行需人工置 `status=inactive`；首轮落地无存量，无影响。
+> 本地 `data-api.polymarket.com` SSL 被拦（2 次重试均 `UNEXPECTED_EOF`），90d 回填必须在云端执行。

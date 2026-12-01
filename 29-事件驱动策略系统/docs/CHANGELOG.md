@@ -1,6 +1,32 @@
 # 事件驱动策略系统 — 变更日志
 
-> **版本**：v2.0.1 | **更新日期**：2026-12-01
+> **版本**：v2.0.2 | **更新日期**：2026-12-01
+
+## [2.0.2] - 2026-12-01
+
+### 数据就绪审计（SPEC-29 v0.2 §17）
+- 云端实测：`pm_markets=6 / pm_outcomes=68 / pm_candles=3380`（仅 2026-11-17→2026-12-01，10 outcome）、
+  `pm_outcome_quotes=68`（1.3h）、`pm_market_links=0`、`pm_market_resolutions=0`、`canonical_category` 全空。
+- 事件样本 7066 行（2024-11-17→2025-11-13，7 个资产桶）与 PM 数据**零时间重叠**；
+  `18/backfill/newsflash_history.archive.jsonl.gz` 止于 2025-11-13，样本无法重建到 PM 区间。
+- 本地实跑 `exp_29_pm_gain.py`：`pm_rows_with_features=0`，6 组 skipped，base 精确复现
+  （improvement 0.347294 / Brier 0.257349 / hit 0.564649，diff=0）→ 仅复现，不构成消融结论。
+- 新发现 PIT 冲突：18 SPEC §7.7 回填 `available_at=采集时刻` + 19 `load_outcome_history`
+  强制 `available_at<=as_of` ⇒ 历史 as_of 下 PM 数据永不可见；离线消融需 `research_mode`（评测专用）。
+
+### 新增（代码）
+- `event_driven/pm_market_linker.py`：PM → 29 资产桶确定性种子映射（`rules:v1` 关键词规则，
+  `confidence>=0.8→active`、`0.6~0.8→candidate`、最多 2 个目标，桶取值强制属于 `EXPOSURE_BUCKETS`）。
+- `scripts/seed_pm_links.py`：读 19 `load_market_view` → 生成 `pm_market_links` → 经 Repository 写入，
+  `valid_from` 取 UTC 当日零点保证重跑幂等，`available_at` 取运行时刻（不回填过去）。
+- `18/config/sources.yaml`：watchlist 追加 Fed 利率（3215005–3215009）与 BTC 价格（1339767/6507392/7288834）
+  共 9 个可映射高流动性市场；政治/NFL 市场保留热榜用途。
+- 测试：`tests/test_pm_market_linker.py`（10）+ `tests/test_seed_pm_links_cli.py`（2），全部通过。
+- 关键词改为整词匹配，修复 `defi` 命中 `defined` 导致 Fed 市场误挂 `crypto_l3l4` 的假阳性；
+  本地临时库验证：Fed 市场 → `rates_credit@0.9 active`。
+
+### 变更（文档）
+- `SPEC-29预测市场时序预期差-v0.2.md` 状态更新为「设计冻结 / P0 数据就绪进行中」，新增 §17（实测、阻塞、PIT 冲突、推进顺序、落地记录）。
 
 ## [2.0.1] - 2026-12-01
 
