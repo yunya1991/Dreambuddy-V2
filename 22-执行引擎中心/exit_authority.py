@@ -1,0 +1,611 @@
+"""22 执行层 — 13 域离场权威（实盘持仓离场决策与执行）。
+
+SPEC: ``.trae/specs/13域离场统一收口与实盘接入/tasks.md`` Task 10
+（目标已从 50 域/V15 收口为 **22 域持仓管理**）。
+
+职责边界：
+- 13 域 ``RiskEngine.check_exit`` 是离场决策 SSoT（含 regime 参数集）；
+- 22 域是持仓与真实下单唯一出口：本模块每 tick 读取交易所真实持仓 →
+  逐笔调 13 域决策 → **仅** ``ExitAction.CLOSE`` 驱动 reduce-only 平仓；
+- 与 OCO（SL/TP 条件单）并行：开关关闭时本模块零动作，行为与接入前一致，
+  由 OCO 兜底。
+
+安全约束：
+- ``22_EXIT_AUTHORITY_ENABLED`` 默认关闭（未显式开启绝不读持仓/下单）；
+- kill switch：``22_EXIT_AUTHORITY_KILL=1`` 或 ``runtime/EXIT_AUTHORITY_KILL``
+  文件存在 → 每 tick 检查并整轮阻断；
+- FAIL-OPEN：持仓/引擎/下单任何异常只留痕，不抛给调用方（OCO 仍在）；
+- 幂等：同持仓平仓后在 ``idempotent_window_s`` 内不重复提交；
+- 跨 tick 持有 ``mfe / trailing_armed / trailing_stop / px_window`` 状态，
+  否则 Chandelier 跟踪止损每 tick 重置、永不激活（对齐 13 域 shadow runner）。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Dict, Optional
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+_RISK_DIR = REPO_ROOT / "13-通用风控模块"
+
+KILL_FILE = Path(__file__).resolve().parent / "runtime" / "EXIT_AUTHORITY_KILL"
+DEFAULT_STATE_PATH = Path(__file__).resolve().parent / "runtime" / "exit_authority_state.json"
+DEFAULT_AUDIT_PATH = Path(__file__).resolve().parent / "audit" / "exit_authority.jsonl"
+SOURCE_TAG = "13-exit-authority"
+
+_ENABLED_VALUES = ("1", "true", "on", "yes")
+
+# 与 13 域影子 runner 同一份离场参数集（单一来源，避免两处配置漂移）
+DEFAULT_EXIT_CONFIG: Dict[str, Any] = {
+    "max_loss_stop": {"max_loss_margin_pct": 0.5},
+    "max_hold_time": {"max_hold_sec": 30 * 86400},
+    "stop_loss_barrier": {"stop_method": "pct", "stop_loss_pct": 0.04},
+    "take_profit_barrier": {
+        "tp_method": "pct",
+        "take_profit_pct": 0.06,
+        "tp_reduce_frac": 0.5,
+    },
+    "time_barrier": {"time_barrier_sec": 86400, "time_barrier_min_profit_pct": 0.01},
+    "trailing_stop": {"trailing_arm_pct": 0.02, "trailing_pct": 0.025},
+    "exit_regimes": {
+        "trend": {
+            "trailing_stop": {
+                "trailing_method": "chandelier",
+                "trailing_arm_pct": 0.01,
+                "chandelier_N": 22,
+                "chandelier_k": 3.0,
+            },
+            "max_hold_time": {"max_hold_sec": 365 * 86400},
+            "time_barrier": {"time_barrier_sec": 365 * 86400, "time_barrier_min_profit_pct": 0.01},
+        },
+        "chop": {
+            "trailing_stop": {"trailing_arm_pct": 0.02, "trailing_pct": 0.02},
+        },
+    },
+}
+
+_13_MODULES: Optional[Dict[str, Any]] = None
+_LOAD_ERROR = ""
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+# ---------------------------------------------------------------- 13 加载
+
+
+def _load_13_exit() -> Optional[Dict[str, Any]]:
+    """按需加载 13 域离场组件（包名隔离，与 risk_bridge 同构）。
+
+    11/12/13/16/50 都存在顶层 ``core`` 包：加载 13 前临时把 13 目录置顶并摘除
+    ``core.*`` 缓存，加载后恢复，避免跨域包冲突。失败返回 None（调用方跳过本轮）。
+    """
+    global _13_MODULES, _LOAD_ERROR
+    if _13_MODULES is not None:
+        return _13_MODULES or None
+
+    saved_path = list(sys.path)
+    _13_str = str(_RISK_DIR)
+    sys.path[:] = [p for p in sys.path if p != _13_str]
+    sys.path.insert(0, _13_str)
+
+    saved = {k: v for k, v in sys.modules.items() if k == "core" or k.startswith("core.")}
+    for key in list(saved):
+        del sys.modules[key]
+    try:
+        from core.context import (  # noqa: E402
+            Direction,
+            ExitAction,
+            MarketSnapshot,
+            PositionState,
+            RiskContext,
+        )
+        from core.engine import RiskEngine  # noqa: E402
+        from core.regime_adapter import resolve_exit_regime  # noqa: E402
+
+        _13_MODULES = {
+            "Direction": Direction,
+            "ExitAction": ExitAction,
+            "MarketSnapshot": MarketSnapshot,
+            "PositionState": PositionState,
+            "RiskContext": RiskContext,
+            "RiskEngine": RiskEngine,
+            "resolve_exit_regime": resolve_exit_regime,
+        }
+        return _13_MODULES
+    except Exception as exc:  # noqa: BLE001
+        _LOAD_ERROR = f"{type(exc).__name__}: {exc}"
+        _13_MODULES = {}
+        return None
+    finally:
+        for key in [k for k in sys.modules if k == "core" or k.startswith("core.")]:
+            del sys.modules[key]
+        sys.modules.update(saved)
+        sys.path[:] = saved_path
+
+
+def build_exit_engine(config: Optional[Dict[str, Any]] = None) -> Any:
+    """构造带默认离场规则的 13 域 RiskEngine；加载失败返回 None（fail-open）。"""
+    modules = _load_13_exit()
+    if not modules:
+        return None
+    try:
+        engine = modules["RiskEngine"]({"exit": config or DEFAULT_EXIT_CONFIG})
+        engine.register_default_rules()
+        return engine
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _action_value(result: Any) -> str:
+    action = getattr(result, "action", None)
+    value = getattr(action, "value", action)
+    return str(value or "hold").lower()
+
+
+def _engine_check(engine: Any, position: Any, regime: str) -> Any:
+    """兼容 ``RiskEngine.check_exit`` 与 ``ExitEngine.check``（注入替身亦然）。"""
+    fn = getattr(engine, "check_exit", None) or getattr(engine, "check", None)
+    if fn is None:
+        raise AttributeError("engine 缺少 check_exit/check 方法")
+    return fn(position, exit_regime=regime)
+
+
+def _priority_value(result: Any) -> str:
+    priority = getattr(result, "priority", None)
+    value = getattr(priority, "value", priority)
+    return str(value or "")
+
+
+# ---------------------------------------------------------------- 状态/审计
+
+
+def _load_state(path: Path) -> Dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("positions"), dict):
+            return data
+    except (OSError, ValueError):
+        pass
+    return {"positions": {}}
+
+
+def _save_state(path: Path, state: Dict[str, Any]) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(path)
+    except OSError:
+        pass  # 状态落盘失败不阻断离场（FAIL-OPEN）
+
+
+def _default_alert(level: str, message: str, details: dict | None = None) -> None:
+    """平仓失败推 15 飞书；凭证缺失/导入失败静默（不阻断主流程）。"""
+    try:
+        _15 = REPO_ROOT / "15-监控告警系统"
+        if str(_15) not in sys.path:
+            sys.path.insert(0, str(_15))
+        import feishu_alert  # noqa: PLC0415
+
+        feishu_alert.send_alert("trading", level, message, details=details or {}, system=SOURCE_TAG)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+class ExitAuthority:
+    """把 13 域 ``check_exit`` 决策落到 22 域真实持仓平仓。
+
+    Args:
+        gateway: 22 ``TradeExecutionGateway``（真实下单唯一出口）。
+        okx_client: 需暴露 ``get_positions()``；None 时必须注入 position_source。
+        engine: 可注入的 13 离场引擎（测试/复用）；None 时按 config 构造。
+        position_source: 可选持仓来源 callable，返回 get_positions 同构 dict。
+        enabled: None 时读 ``22_EXIT_AUTHORITY_ENABLED``；显式 bool 覆盖（测试用）。
+        live: False 时只决策与留痕、不提交订单（dry-run）。
+    """
+
+    def __init__(
+        self,
+        gateway: Any,
+        okx_client: Any = None,
+        *,
+        engine: Any = None,
+        config: Optional[Dict[str, Any]] = None,
+        state_path: str | Path | None = None,
+        audit_path: str | Path | None = None,
+        kill_file: str | Path | None = None,
+        position_source: Optional[Callable[[], Any]] = None,
+        enabled: Optional[bool] = None,
+        live: bool = True,
+        idempotent_window_s: float = 300.0,
+        max_batch: int = 20,
+        alert_fn: Optional[Callable[[str, str, dict], None]] = None,
+    ) -> None:
+        self.gateway = gateway
+        self.okx_client = okx_client
+        self.engine = engine
+        self.config = config or DEFAULT_EXIT_CONFIG
+        self.state_path = Path(state_path) if state_path else DEFAULT_STATE_PATH
+        self.audit_path = Path(audit_path) if audit_path else DEFAULT_AUDIT_PATH
+        self.kill_file = Path(kill_file) if kill_file else KILL_FILE
+        self.position_source = position_source
+        self._enabled_override = enabled
+        self.live = bool(live)
+        self.idempotent_window_s = float(idempotent_window_s)
+        self.max_batch = max(0, int(max_batch))
+        self.alert_fn = alert_fn if alert_fn is not None else _default_alert
+        self._recent: Dict[str, float] = {}
+
+    # ---------------------------------------------------------- 开关
+
+    def _enabled(self) -> bool:
+        if self._enabled_override is not None:
+            return bool(self._enabled_override)
+        return str(os.getenv("22_EXIT_AUTHORITY_ENABLED", "0")).strip().lower() in _ENABLED_VALUES
+
+    def _killed(self) -> bool:
+        if str(os.getenv("22_EXIT_AUTHORITY_KILL", "0")).strip() == "1":
+            return True
+        try:
+            return self.kill_file.exists()
+        except OSError:
+            return False
+
+    # ---------------------------------------------------------- 主入口
+
+    def run_once(self, now: Optional[datetime] = None) -> Dict[str, Any]:
+        moment = now or datetime.now(timezone.utc)
+        now_ts = moment.timestamp()
+
+        if not self._enabled():
+            return {"ok": True, "skipped": "disabled", "closed": 0}
+        if self._killed():
+            return {"ok": True, "skipped": "kill_switch", "closed": 0}
+
+        engine = self.engine or build_exit_engine(self.config)
+        if engine is None:
+            self._write_audit({"event": "engine_unavailable", "error": _LOAD_ERROR})
+            return {"ok": False, "skipped": "engine_unavailable", "closed": 0}
+
+        modules = _load_13_exit()
+        if not modules:
+            self._write_audit({"event": "engine_unavailable", "error": _LOAD_ERROR})
+            return {"ok": False, "skipped": "engine_unavailable", "closed": 0}
+
+        positions = self._fetch_positions()
+        if positions is None:
+            self._write_audit({"event": "position_unavailable"})
+            return {"ok": False, "skipped": "position_unavailable", "closed": 0}
+
+        state = _load_state(self.state_path)
+        closed = failed = errors = 0
+        decisions = 0
+
+        for row in positions:
+            inst_id = str(row.get("inst_id") or row.get("instId") or "")
+            pos_side = str(row.get("pos_side") or row.get("posSide") or "").lower()
+            qty = abs(float(row.get("pos") or 0))
+            if pos_side not in ("long", "short"):
+                pos_side = "long" if float(row.get("pos") or 0) > 0 else "short"
+            if not inst_id or qty <= 0:
+                continue
+            key = f"{inst_id}|{pos_side}"
+            st = state["positions"].get(key) or {}
+
+            try:
+                position = self._build_position(row, st, inst_id, pos_side, now_ts, modules)
+            except Exception as exc:  # noqa: BLE001 — 单仓映射失败不影响其它持仓
+                errors += 1
+                self._write_audit(
+                    {
+                        "event": "decision_error",
+                        "inst_id": inst_id,
+                        "pos_side": pos_side,
+                        "error": f"build_position:{exc}",
+                    }
+                )
+                continue
+            if position is None:
+                continue
+
+            regime = "default"
+            try:
+                regime = modules["resolve_exit_regime"](inst_id).exit_regime
+            except Exception:  # noqa: BLE001 — regime 不可用 → default
+                regime = "default"
+
+            try:
+                result = _engine_check(engine, position, regime)
+            except Exception as exc:  # noqa: BLE001 — 引擎异常 fail-open，不下单
+                errors += 1
+                self._write_audit(
+                    {
+                        "event": "decision_error",
+                        "inst_id": inst_id,
+                        "pos_side": pos_side,
+                        "error": str(exc),
+                    }
+                )
+                continue
+
+            decisions += 1
+            state["positions"][key] = {
+                "entry_price": position.entry_price,
+                "mfe_pnl_pct": position.mfe_pnl_pct,
+                "trailing_armed": position.trailing_armed,
+                "trailing_stop_price": position.trailing_stop_price,
+                "px_window": list(position.metadata.get("_px_window", [])),
+                "exit_regime": regime,
+                "last_px": position.current_price,
+                "last_pnl_pct": position.unrealized_pnl_pct,
+                "updated_at": moment.isoformat(),
+            }
+
+            action = _action_value(result)
+            record = {
+                "event": "decision",
+                "inst_id": inst_id,
+                "pos_side": pos_side,
+                "action": action,
+                "priority": _priority_value(result),
+                "reason": str(getattr(result, "reason", "") or ""),
+                "exit_regime": regime,
+                "mark_px": position.current_price,
+                "pnl_pct": round(position.unrealized_pnl_pct, 6),
+                "live": self.live,
+                "executed": False,
+            }
+
+            if action != "close":
+                self._write_audit(record)
+                continue
+
+            last = self._recent.get(key)
+            if last is not None and (now_ts - last) < self.idempotent_window_s:
+                record["skipped"] = "idempotent"
+                self._write_audit(record)
+                continue
+            if closed >= self.max_batch:
+                record["skipped"] = "max_batch"
+                self._write_audit(record)
+                continue
+            if not self.live:
+                record["skipped"] = "dry_run"
+                self._write_audit(record)
+                continue
+
+            outcome = self._submit(row, position, result, regime, moment)
+            record.update(
+                executed=bool(outcome["executed"]),
+                reason_code=outcome.get("reason_code", ""),
+                submit_reason=outcome.get("reason", ""),
+            )
+            self._write_audit(record)
+            if outcome["executed"]:
+                closed += 1
+                self._recent[key] = now_ts
+            else:
+                failed += 1
+                self._alert(
+                    "P1",
+                    f"13 离场平仓失败: {inst_id} {pos_side}",
+                    {
+                        "inst_id": inst_id,
+                        "pos_side": pos_side,
+                        "reason": outcome.get("reason"),
+                        "reason_code": outcome.get("reason_code"),
+                    },
+                )
+
+        _save_state(self.state_path, state)
+        summary = {
+            "ok": True,
+            "ts": moment.isoformat(),
+            "positions": len(positions),
+            "decisions": decisions,
+            "closed": closed,
+            "failed": failed,
+            "errors": errors,
+            "live": self.live,
+        }
+        self._write_audit({"kind": "summary", "event": "summary", **summary})
+        return summary
+
+    # ---------------------------------------------------------- 内部
+
+    def _fetch_positions(self) -> Optional[list[Dict[str, Any]]]:
+        try:
+            if self.position_source is not None:
+                resp = self.position_source()
+            elif self.okx_client is not None:
+                resp = self.okx_client.get_positions()
+            else:
+                return None
+        except Exception:  # noqa: BLE001 — 持仓不可用 → 本轮跳过（OCO 兜底）
+            return None
+        if not isinstance(resp, dict):
+            return None
+        if not resp.get("ok", True):
+            return None
+        rows = resp.get("positions")
+        if rows is None:
+            rows = resp.get("data") or []
+        return [row for row in rows if isinstance(row, dict)]
+
+    def _build_position(
+        self,
+        row: Dict[str, Any],
+        st: Dict[str, Any],
+        inst_id: str,
+        pos_side: str,
+        now_ts: float,
+        modules: Dict[str, Any],
+    ) -> Any:
+        entry = float(row.get("avg_px") or row.get("avgPx") or 0) or float(
+            st.get("entry_price") or 0
+        )
+        mark = float(row.get("mark_px") or row.get("markPx") or 0) or entry
+        if entry <= 0 or mark <= 0:
+            return None
+        sign = 1 if pos_side == "long" else -1
+        # 价格口径收益率（不含杠杆）；13 pnl_eff = 价格变动% × leverage
+        pnl_pct = (mark - entry) / entry * sign
+        try:
+            leverage = float(row.get("lever") or row.get("leverRate") or 1) or 1.0
+        except (TypeError, ValueError):
+            leverage = 1.0
+        try:
+            ctime_ms = float(row.get("cTime") or row.get("cTimeMs") or 0)
+        except (TypeError, ValueError):
+            ctime_ms = 0.0
+        age = max(0.0, now_ts - ctime_ms / 1000.0) if ctime_ms > 0 else 0.0
+
+        Direction = modules["Direction"]
+        return modules["PositionState"](
+            coin=inst_id,
+            side=Direction.LONG if sign == 1 else Direction.SHORT,
+            entry_price=entry,
+            current_price=mark,
+            position_size=abs(float(row.get("pos") or 0)),
+            position_age_sec=age,
+            unrealized_pnl_pct=pnl_pct,
+            leverage=leverage,
+            atr_pct=float(st.get("atr_pct", 0.02)),
+            mfe_pnl_pct=float(st.get("mfe_pnl_pct", 0.0)),
+            trailing_armed=bool(st.get("trailing_armed", False)),
+            trailing_stop_price=float(st.get("trailing_stop_price", 0.0)),
+            liq_price=float(row.get("liq_px") or row.get("liqPx") or 0),
+            metadata={"_px_window": list(st.get("px_window", []))},
+        )
+
+    def _submit(
+        self,
+        row: Dict[str, Any],
+        position: Any,
+        result: Any,
+        regime: str,
+        moment: datetime,
+    ) -> Dict[str, Any]:
+        inst_id = str(row.get("inst_id") or row.get("instId") or "")
+        pos_side = str(row.get("pos_side") or row.get("posSide") or "").lower()
+        qty = abs(float(row.get("pos") or 0))
+        intent = {
+            "signal_id": f"{SOURCE_TAG}|{inst_id}|{moment.strftime('%Y%m%dT%H%M%S')}",
+            "decision_id": f"13exit|{inst_id}|{pos_side}|{int(moment.timestamp())}",
+            "source": SOURCE_TAG,
+            "symbol": inst_id,
+            "direction": pos_side,
+            "confidence": 1.0,
+            "action": "close",
+            "sz": qty,
+            "pos_side": pos_side,
+            "ts": moment.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "reason": f"13离场:{_priority_value(result)}:{getattr(result, 'reason', '')}",
+            "payload": {
+                "reduce_only": True,
+                "exit_regime": regime,
+                "priority": _priority_value(result),
+                "exit_reason": str(getattr(result, "reason", "") or ""),
+                "position_before": {
+                    "qty": qty,
+                    "avg_entry": position.entry_price,
+                    "mark_px": position.current_price,
+                },
+            },
+        }
+        try:
+            outcome = self.gateway.submit(intent)
+        except Exception as exc:  # noqa: BLE001 — 提交异常按失败处理，OCO 兜底
+            return {"executed": False, "reason": f"submit_exc:{exc}", "reason_code": "SUBMIT_EXC"}
+        return {
+            "executed": bool(getattr(outcome, "executed", False)),
+            "reason": str(getattr(outcome, "reason", "") or ""),
+            "reason_code": str(getattr(outcome, "reason_code", "") or ""),
+        }
+
+    def _write_audit(self, record: Dict[str, Any]) -> None:
+        try:
+            self.audit_path.parent.mkdir(parents=True, exist_ok=True)
+            payload = {"ts": _now_iso(), "source": SOURCE_TAG, **record}
+            with self.audit_path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        except OSError:
+            pass  # 留痕失败不阻断主流程（FAIL-OPEN）
+
+    def _alert(self, level: str, message: str, details: Dict[str, Any]) -> None:
+        if self.alert_fn is None:
+            return
+        try:
+            self.alert_fn(level, message, details)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+# ---------------------------------------------------------------- CLI
+
+
+def _build_runtime() -> tuple[Any, Any]:
+    """构造真实执行栈（凭证必需）；凭证缺失直接抛错，避免"假平仓"。"""
+    from credentials import load_okx_config  # noqa: PLC0415
+    from executors.okx_client import OKXSimulatedClient  # noqa: PLC0415
+    from position_ledger import PositionLedger  # noqa: PLC0415
+    from trade_execution_gateway import TradeExecutionGateway  # noqa: PLC0415
+
+    cfg = load_okx_config()
+    if not cfg or not cfg.get("api_key"):
+        raise RuntimeError("缺少 OKX 凭证（22 credentials.load_okx_config 为空）")
+    raw = OKXSimulatedClient(cfg)
+    ledger = PositionLedger()
+    gateway = TradeExecutionGateway(okx_client=raw, ledger=ledger)
+    return gateway, raw
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse  # noqa: PLC0415
+
+    parser = argparse.ArgumentParser(description="13 域离场权威（22 域持仓管理）")
+    parser.add_argument("--once", action="store_true", help="执行一轮后退出")
+    parser.add_argument("--loop", action="store_true", help="按 interval 循环执行")
+    parser.add_argument("--interval", type=int, default=60, help="循环间隔秒（默认 60）")
+    parser.add_argument("--live", action="store_true", help="真正提交平仓；默认只决策留痕")
+    parser.add_argument("--config", help="离场配置 JSON 路径（默认内置基线）")
+    args = parser.parse_args(argv)
+
+    config = DEFAULT_EXIT_CONFIG
+    if args.config:
+        config = json.loads(Path(args.config).read_text(encoding="utf-8"))
+
+    if args.live:
+        gateway, okx = _build_runtime()
+        authority = ExitAuthority(gateway, okx, config=config, live=True)
+    else:
+        # 演练：只读持仓并打印决策，不触碰网关
+        from credentials import load_okx_config  # noqa: PLC0415
+        from executors.okx_client import OKXSimulatedClient  # noqa: PLC0415
+
+        cfg = load_okx_config()
+        okx = OKXSimulatedClient(cfg) if cfg else None
+        authority = ExitAuthority(None, okx, config=config, live=False)
+
+    def _tick() -> Dict[str, Any]:
+        summary = authority.run_once()
+        print(json.dumps(summary, ensure_ascii=False))
+        return summary
+
+    if args.loop:
+        while True:
+            _tick()
+            time.sleep(max(1, args.interval))
+    _tick()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
