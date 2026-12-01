@@ -108,6 +108,19 @@ def _ct_val(inst_id: Any) -> float:
     return _CT_VAL_CACHE.get(str(inst_id or "").upper(), 1.0)
 
 
+def ct_val(inst_id: Any) -> float:
+    """合约面值对外只读入口（供网关/消费方做名义归一）。"""
+    return _ct_val(inst_id)
+
+
+def notional_usdt(inst_id: Any, qty: float, avg_entry: float) -> float:
+    """张数 × 均价 × 合约面值 = 真实名义（U），避免 ctVal≠1 标的虚高。"""
+    try:
+        return abs(float(qty or 0.0) * float(avg_entry or 0.0) * _ct_val(inst_id))
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _parse_ts(value: Any) -> Optional[datetime]:
     if not value:
         return None
@@ -1390,14 +1403,13 @@ class PositionLedger:
         return limits
 
     def domain_notional(self, domain: str) -> float:
-        """域内当前持仓名义（qty × avg_entry），用于限额判定。"""
+        """域内当前持仓名义（张数 × 均价 × ctVal），用于限额判定。"""
         with self._lock, self._connect() as conn:
-            row = conn.execute(
-                "SELECT COALESCE(SUM(qty * avg_entry),0) AS n FROM domain_positions"
-                " WHERE domain=? AND qty>?",
+            rows = conn.execute(
+                "SELECT inst_id, qty, avg_entry FROM domain_positions" " WHERE domain=? AND qty>?",
                 (str(domain), _EPS),
-            ).fetchone()
-        return abs(float(row["n"])) if row else 0.0
+            ).fetchall()
+        return sum(notional_usdt(r["inst_id"], r["qty"], r["avg_entry"]) for r in rows)
 
     def set_setting(self, key: str, value: str) -> None:
         with self._tx() as conn:
@@ -1450,12 +1462,14 @@ class PositionLedger:
                 ).fetchone()
                 _held = float(held_row["n"]) if held_row else 0.0
                 if include_domain_positions:
-                    pos_row = conn.execute(
-                        "SELECT COALESCE(SUM(qty * avg_entry),0) AS n FROM domain_positions"
+                    pos_rows = conn.execute(
+                        "SELECT inst_id, qty, avg_entry FROM domain_positions"
                         " WHERE domain=? AND qty>?",
                         (_dom, _EPS),
-                    ).fetchone()
-                    _held += abs(float(pos_row["n"])) if pos_row else 0.0
+                    ).fetchall()
+                    _held += sum(
+                        notional_usdt(r["inst_id"], r["qty"], r["avg_entry"]) for r in pos_rows
+                    )
                 if _held + _notional > float(limit_notional) + _EPS:
                     return {"ok": False, "reason": "limit_exceeded", "held": _held}
             conn.execute(
@@ -1608,7 +1622,8 @@ class PositionLedger:
             rows = conn.execute(
                 "SELECT * FROM positions WHERE qty > ? ORDER BY updated_at DESC", (_EPS,)
             ).fetchall()
-        return [dict(r) for r in rows]
+        # ct_val：让消费方用 qty × avg_entry × ct_val 得到真实名义
+        return [dict(r, ct_val=_ct_val(r["inst_id"])) for r in rows]
 
     def known_inst_ids(self) -> List[str]:
         """账本中出现过的全部标的（含已平仓），用于判定是否为已知标的。
@@ -1784,7 +1799,7 @@ class PositionLedger:
             rows = conn.execute(
                 "SELECT * FROM v_effective_positions ORDER BY updated_at DESC"
             ).fetchall()
-        return [dict(r) for r in rows]
+        return [dict(r, ct_val=_ct_val(r["inst_id"])) for r in rows]
 
     def probe_position_count(self, domain: str = "23") -> int:
         """统计指定域当前存活 probe 批次覆盖的标的数据（探索仓配额用）。"""

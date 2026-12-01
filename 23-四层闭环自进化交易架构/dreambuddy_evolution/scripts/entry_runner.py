@@ -151,7 +151,8 @@ class DataCenterMarketClient:
             _px = float(_r.get("avg_entry") or 0.0)
             if _qty <= 0:
                 continue
-            _notional = _qty * _px
+            # 22 账本 qty 为张数：乘合约面值 ct_val 才得到真实名义
+            _notional = _qty * _px * float(_r.get("ct_val") or 1.0)
             if str(_r.get("pos_side") or "long").lower() == "short":
                 _short += _notional
             else:

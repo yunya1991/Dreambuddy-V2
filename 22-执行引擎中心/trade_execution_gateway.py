@@ -980,7 +980,10 @@ class TradeExecutionGateway:
         if notional <= 0 and sz is not None:
             _px = float(sig.px or payload.get("price") or 0.0)
             if _px > 0:
-                notional = abs(float(sz)) * _px
+                from position_ledger import ct_val  # 局部导入，保持 FAIL-OPEN
+
+                # 张数 × 价 × 合约面值，ctVal≠1 标的不得虚高保证金
+                notional = abs(float(sz)) * _px * ct_val(sig.symbol)
         if notional <= 0:
             return None
         try:
@@ -1434,7 +1437,9 @@ class TradeExecutionGateway:
             return abs(notional)
         _px = float(px or sig.px or payload.get("price") or 0.0)
         if _px > 0 and sz is not None:
-            return abs(float(sz)) * _px
+            from position_ledger import ct_val  # 局部导入，保持 FAIL-OPEN
+
+            return abs(float(sz)) * _px * ct_val(sig.symbol)
         return 0.0
 
     def _reserve_domain_quota(
