@@ -20,6 +20,7 @@ import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_LOG_CANDIDATES = [
@@ -45,7 +46,7 @@ class Stage:
 
 STAGES = [
     Stage("signal", "信号产出", [r"\[P2-S4b\].*(evolution_auto|BUILD|建仓)"]),
-    Stage("feature", "特征/因子", [r"\[P2-S4b\]\[ATTR\].*bcrm=.*u_open="]),
+    Stage("feature", "特征/因子", [r"\[P2-S4b\]\[ATTR\].*u_open="]),
     Stage("direction", "方向", [r"\[P2-S4b\]\[ATTR\].*signal_dir=(LONG|SHORT)"]),
     Stage("risk", "风控", [r"\[CONSTRAINT\]|\[P2-S4b\].*(拦截|拒绝|REJECT)"]),
     Stage("sizing", "定容", [r"\[P2-S4b\]\[ATTR\].*notional="]),
@@ -66,30 +67,33 @@ def _pick_log(explicit: str | None) -> Path | None:
     return None
 
 
-def _read_lines(path: Path, since_hours: float) -> list[str]:
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=since_hours)
+DEFAULT_TZ = ZoneInfo("Asia/Shanghai")
+_ISO_RE = re.compile(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}:?\d{2})?")
+
+
+def _read_lines(path: Path, since_hours: float, tz: ZoneInfo = DEFAULT_TZ) -> list[str]:
+    cutoff = datetime.now(tz) - timedelta(hours=since_hours)
     lines: list[str] = []
     with open(path, "r", encoding="utf-8", errors="ignore") as f:
         for line in f:
-            ts = _parse_ts(line)
+            ts = _parse_ts(line, tz)
             if ts is not None and ts < cutoff:
                 continue
             lines.append(line.rstrip("\n"))
     return lines
 
 
-_TS_RE = re.compile(r"(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})")
-
-
-def _parse_ts(line: str) -> datetime | None:
-    m = _TS_RE.search(line)
+def _parse_ts(text: str, tz: ZoneInfo = DEFAULT_TZ) -> datetime | None:
+    """解析首个时间戳：带显式偏移（Z/+08:00）按其偏移，无偏移按日志本地时区。"""
+    m = _ISO_RE.search(text)
     if not m:
         return None
+    date_s, time_s, frac, off = m.groups()
     try:
-        dt = datetime.fromisoformat(m.group(1).replace("T", " "))
-        return dt.replace(tzinfo=timezone.utc)
+        dt = datetime.fromisoformat(f"{date_s}T{time_s}{frac or ''}{off or ''}")
     except ValueError:
         return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=tz)
 
 
 def _scan_stages(lines: list[str], symbol: str | None) -> None:
@@ -105,10 +109,12 @@ def _scan_stages(lines: list[str], symbol: str | None) -> None:
                     break
 
 
-def _read_audit(path: Path, since_hours: float, symbol: str | None) -> list[dict]:
+def _read_audit(
+    path: Path, since_hours: float, symbol: str | None, tz: ZoneInfo = DEFAULT_TZ
+) -> list[dict]:
     if not path.exists():
         return []
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=since_hours)
+    cutoff = datetime.now(tz) - timedelta(hours=since_hours)
     out: list[dict] = []
     with open(path, "r", encoding="utf-8", errors="ignore") as f:
         for line in f:
@@ -120,7 +126,7 @@ def _read_audit(path: Path, since_hours: float, symbol: str | None) -> list[dict
                 continue
             if symbol and symbol.upper() not in str(rec.get("symbol", "")).upper():
                 continue
-            ts = _parse_ts(str(rec.get("ts", "")))
+            ts = _parse_ts(str(rec.get("ts", "")), tz)
             if ts is not None and ts < cutoff:
                 continue
             out.append(rec)
@@ -203,14 +209,16 @@ def main() -> int:
     ap.add_argument("--out", default=None, help="报告输出路径")
     ap.add_argument("--since-hours", type=float, default=24.0)
     ap.add_argument("--symbol", default=None, help="仅检查指定标的，如 BTC")
+    ap.add_argument("--tz", default="Asia/Shanghai", help="无时区偏移日志的本地时区")
     args = ap.parse_args()
 
+    tz = ZoneInfo(args.tz)
     log_path = _pick_log(args.log)
     audit_path = Path(args.audit)
-    lines = _read_lines(log_path, args.since_hours) if log_path else []
+    lines = _read_lines(log_path, args.since_hours, tz) if log_path else []
     _scan_stages(lines, args.symbol)
     # 下单证据以网关审计为准，日志侧补一条 order 段
-    audit = _read_audit(audit_path, args.since_hours, args.symbol)
+    audit = _read_audit(audit_path, args.since_hours, args.symbol, tz)
     order = Stage("order", "22 下单", [])
     order.matches = [json.dumps(r, ensure_ascii=False) for r in audit if r.get("executed")]
     stages = STAGES[:5] + [order] + STAGES[5:]

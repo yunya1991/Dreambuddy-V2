@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sqlite3
 import statistics
 import subprocess
@@ -165,6 +166,8 @@ class Collector:
         self.config = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
         self.domains = yaml.safe_load(domains_path.read_text(encoding="utf-8")) or {}
         self.signals = self.config.get("signals", {})
+        self.workstream = self.config.get("workstream", {})
+        self.gates = self.config.get("gates", {})
 
     # ---------- 23 信号 ----------
     def signal_metrics(self) -> list[str]:
@@ -742,7 +745,7 @@ class Collector:
         """39 hot_news.json 产出量。
 
         新鲜度由 artifacts.hot_news_39 通用 ArtifactStale 覆盖；此处补它抓不到的
-        「有产物但空榜」（语义流无 24h 事件 / 打分链路异常）。
+        「有产物但空榜」（语义流无 24h 事件 / 打分链路异常）与规模骤降。
         """
         item = next(
             (a for a in self.config.get("artifacts", []) if a.get("name") == "hot_news_39"),
@@ -788,6 +791,110 @@ class Collector:
                     "cell_health", score, cell=str(cell.get("id")), chain=str(cell.get("chain"))
                 )
             )
+        return out
+
+    # ---------- 推进工作量（交付 / 漂移 / 知识回灌） ----------
+    def workstream_metrics(self) -> list[str]:
+        """只读落盘产物，不跑子进程、不写业务文件。
+
+        交付：L2 RepairLedger（56 IF-5）状态分布与结算率
+        漂移：DEBT_INDEX 更新滞后天数
+        知识回灌：最新 wiki lint 报告 + 认知记忆质量分布
+        """
+        ws = self.workstream
+        labels = {"chain": "cross", "layer": "L1", "cell": "cross.governance"}
+        out: list[str] = []
+
+        ledger = self.repo / ws.get("repair_ledger", "34-前端应用训练系统/l2_repair_ledger.jsonl")
+        out.append(
+            _metric(
+                "workstream_ledger_present",
+                1.0 if ledger.exists() else 0.0,
+                kind="repair",
+                **labels,
+            )
+        )
+        states: dict[str, int] = {}
+        for rec in _tail_jsonl(ledger, 5000):
+            state = str(rec.get("state") or "unknown")
+            states[state] = states.get(state, 0) + 1
+        for state in sorted(states):
+            out.append(
+                _metric(
+                    "workstream_ledger_state_total",
+                    states[state],
+                    kind="repair",
+                    state=state,
+                    **labels,
+                )
+            )
+        settled, abandoned = states.get("settled", 0), states.get("abandoned", 0)
+        denom = settled + abandoned
+        out.append(
+            _metric(
+                "workstream_repair_settle_ratio",
+                round(settled / denom, 4) if denom else 0,
+                kind="repair",
+                **labels,
+            )
+        )
+
+        debt = self.repo / ws.get("debt_index", "DEBT_INDEX.md")
+        lag_days = 0.0
+        if debt.exists():
+            try:
+                head = debt.read_text(encoding="utf-8", errors="ignore")[:4096]
+            except OSError:
+                head = ""
+            match = re.search(r"更新日期\*{0,2}\s*[:：]\s*(\d{4}-\d{2}-\d{2})", head)
+            if match:
+                stamp = _iso_to_ts(match.group(1))
+                if stamp:
+                    lag_days = max(0.0, (_now() - stamp) / 86400)
+        out.append(
+            _metric("workstream_debt_index_lag_days", round(lag_days, 1), kind="debt", **labels)
+        )
+
+        lint_dir = self.repo / ws.get("wiki_lint_dir", "2-KNOWLEDGE/wiki/lint-reports")
+        reports = sorted(lint_dir.glob("*.json")) if lint_dir.exists() else []
+        report = _read_json(reports[-1]) if reports else {}
+        out.append(_metric("workstream_wiki_report_present", 1.0 if reports else 0.0, **labels))
+        for name, key in (
+            ("workstream_wiki_pages_total", "total_pages"),
+            ("workstream_wiki_health_score", "health_score"),
+            ("workstream_wiki_orphan_total", "orphan_count"),
+            ("workstream_wiki_stale_total", "stale_count"),
+            ("workstream_wiki_broken_link_total", "broken_link_count"),
+        ):
+            out.append(_metric(name, float(report.get(key, 0) or 0), **labels))
+
+        db = self.repo / ws.get("cognitive_db", "4-MEMORY/data/cognitive_memory.db")
+        out.append(
+            _metric("workstream_cognitive_db_present", 1.0 if db.exists() else 0.0, **labels)
+        )
+        if db.exists():
+            try:
+                conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2)
+                try:
+                    total = conn.execute("select count(*) from memories").fetchone()[0]
+                    quality = conn.execute(
+                        "select quality_level, count(*) from memories group by 1"
+                    ).fetchall()
+                finally:
+                    conn.close()
+            except sqlite3.Error:
+                out.append(_metric("workstream_cognitive_db_error", 1, **labels))
+            else:
+                out.append(_metric("workstream_cognitive_memory_total", float(total), **labels))
+                for level, count in quality:
+                    out.append(
+                        _metric(
+                            "workstream_cognitive_quality_total",
+                            float(count),
+                            quality=str(level or "unknown"),
+                            **labels,
+                        )
+                    )
         return out
 
     # ---------- 信号口径校准（F1–F4，2026-11-18） ----------
@@ -1395,6 +1502,40 @@ class Collector:
                     1 if isinstance(degraded, list) and degraded else (1 if degraded else 0),
                 )
             )
+
+        # 7) 48 涌现指标流新鲜度（末条 ts 与 E5 规模曲线；缺失/解析失败统一记 -1）
+        emergence = repo / "48-涌现架构/metrics/emergence_metrics.jsonl"
+        tail = _tail_jsonl(emergence, limit=1)
+        age = -1.0
+        if tail:
+            ts = _iso_to_ts(str(tail[-1].get("ts") or ""))
+            if ts:
+                age = round(max(0.0, _now() - ts), 1)
+        out.append(_metric("emergence_metrics_age_seconds", age))
+        e5 = tail[-1].get("e5_capability_scale_curve") if tail else None
+        e5 = e5 if isinstance(e5, dict) else {}
+        out.append(_metric("emergence_trajectories_total", float(e5.get("trajectories") or 0)))
+        out.append(_metric("emergence_cases_total", float(e5.get("cases") or 0)))
+        out.append(_metric("emergence_trades_total", float(e5.get("trades") or 0)))
+
+        # 8) 45 评测判定快照（45/scripts/export_verdicts.py 产出）
+        verdicts = repo / self.gates.get("verdicts", "45-评测系统/runtime/verdicts.jsonl")
+        rows = _tail_jsonl(verdicts, limit=5000)
+        out.append(_metric("gate_verdict_present", 1.0 if verdicts.exists() else 0.0))
+        counts: dict[str, int] = {}
+        latest_decided = 0.0
+        for rec in rows:
+            verdict = str(rec.get("verdict") or "pending")
+            counts[verdict] = counts.get(verdict, 0) + 1
+            latest_decided = max(latest_decided, _iso_to_ts(str(rec.get("decided_at") or "")))
+        for verdict in sorted(counts):
+            out.append(_metric("gate_verdict_total", float(counts[verdict]), verdict=verdict))
+        out.append(
+            _metric(
+                "gate_verdict_age_seconds",
+                round(max(0.0, _now() - latest_decided), 1) if latest_decided else -1.0,
+            )
+        )
         return out
 
     def collect(self) -> str:
@@ -1418,6 +1559,7 @@ class Collector:
             self.unit_metrics(),
             self.training_chain_metrics(),
             self.cell_metrics(),
+            self.workstream_metrics(),
         ):
             lines.extend(group)
         return "\n".join(lines) + "\n"

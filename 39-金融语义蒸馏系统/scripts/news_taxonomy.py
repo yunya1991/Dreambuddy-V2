@@ -725,11 +725,85 @@ def actor_of(text: str) -> str | None:
     return None
 
 
+# ── 预期差（surprise）与承接力（capacity）规则（news_tags/v2）──
+# 只做确定性文本解析：无明确依据返回 None，不臆造数值。
+_SURPRISE_NUM = r"[+-]?\d+(?:\.\d+)?"
+_SURPRISE_EXPECT_FIRST = re.compile(
+    r"预期[^0-9+\-]{0,6}("
+    + _SURPRISE_NUM
+    + r")\s*%?[^。；;]{0,14}?(?:实际|公布|录得|值为)[^0-9+\-]{0,4}("
+    + _SURPRISE_NUM
+    + r")\s*%?"
+)
+_SURPRISE_ACTUAL_FIRST = re.compile(
+    r"(?:实际|公布|录得|值为)[^0-9+\-]{0,4}("
+    + _SURPRISE_NUM
+    + r")\s*%?[^。；;]{0,14}?预期[^0-9+\-]{0,6}("
+    + _SURPRISE_NUM
+    + r")\s*%?"
+)
+_SURPRISE_OVER = ("超预期", "高于预期", "超出预期", "好于预期", "强于预期", "大超预期")
+_SURPRISE_UNDER = ("不及预期", "低于预期", "逊于预期", "弱于预期", "差于预期", "远不及预期")
+
+# 顺序即优先级：落地/生效最强，计划次之，讨论最弱。
+_CAPACITY_RULES: tuple[tuple[float, tuple[str, ...]], ...] = (
+    (
+        0.9,
+        (
+            "落地",
+            "生效",
+            "签署",
+            "实施",
+            "正式",
+            "已批准",
+            "批准",
+            "通过",
+            "决议",
+            "成交",
+            "已发布",
+        ),
+    ),
+    (0.6, ("计划", "拟", "预计", "有望", "准备", "即将", "将")),
+    (0.3, ("讨论", "提议", "建议", "研究", "考虑", "酝酿", "征求意见")),
+)
+
+
+def surprise_of(text: str) -> float | None:
+    """预期差：优先解析「预期 X … 实际 Y」数值差，否则超/不及预期关键词 ±1，无则 None。"""
+    hay = str(text or "")
+    if not hay:
+        return None
+    match = _SURPRISE_EXPECT_FIRST.search(hay)
+    if match:
+        diff = float(match.group(2)) - float(match.group(1))
+        return max(-3.0, min(3.0, round(diff, 6)))
+    match = _SURPRISE_ACTUAL_FIRST.search(hay)
+    if match:
+        diff = float(match.group(1)) - float(match.group(2))
+        return max(-3.0, min(3.0, round(diff, 6)))
+    if any(keyword in hay for keyword in _SURPRISE_OVER):
+        return 1.0
+    if any(keyword in hay for keyword in _SURPRISE_UNDER):
+        return -1.0
+    return None
+
+
+def capacity_of(text: str) -> float | None:
+    """承接力：落地/生效=0.9、计划/将=0.6、讨论/提议=0.3，无明确线索返回 None。"""
+    hay = str(text or "")
+    for value, keywords in _CAPACITY_RULES:
+        if any(keyword in hay for keyword in keywords):
+            return value
+    return None
+
+
 def classify_event(title: str, body: str = "", legacy_type: str | None = None) -> dict:
-    """标题/正文 → 多维标签（event_class / event_type / topics / legacy_type / actor / confidence）。
+    """标题/正文 → 多维标签（event_class / event_type / topics / legacy_type / actor /
+    surprise / capacity / confidence）。
 
     规则见 SPEC §4.3：标题命中权重 2、正文 1；同分取更靠前（更具体）的叶子；
     全部未命中时回落 legacy_type 映射，仍无则 other.other。
+    surprise / capacity 为 v2 新增：只做确定性文本解析，缺失返回 None（不臆造）。
     """
     title = str(title or "")
     body = str(body or "")
@@ -758,12 +832,14 @@ def classify_event(title: str, body: str = "", legacy_type: str | None = None) -
         confidence = round(min(0.95, 0.5 + 0.15 * best_score), 3)
 
     return {
-        "version": "news_tags/v1",
+        "version": "news_tags/v2",
         "event_class": event_class,
         "event_type": best_leaf,
         "legacy_type": mapped_legacy,
         "topics": topics_of(hay),
         "actor": actor_of(title),
+        "surprise": surprise_of(hay),
+        "capacity": capacity_of(hay),
         "confidence": confidence,
     }
 

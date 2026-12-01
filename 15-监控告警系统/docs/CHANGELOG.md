@@ -8,6 +8,7 @@
 
 | 版本 | 日期 | 变更内容 | 影响范围 |
 |------|------|----------|----------|
+| v2.37 | 2026-11-30 | 新增 29 事件门禁监控：`monitoring.yaml` 增加 `event_veto_state`(300s/P1 心跳缺失)、`event_gate_audit`(1h/P2)、`event_gate_closes`(24h/P2) 三项产物；29 `run.py gate` live 模式接线激活通知（P2），22 平仓执行器接线成交/失败通知（P2/P1） | 配置+代码+文档 |
 | v2.36 | 2026-11-30 | 新增新闻链路监控（修复 11-28 `datacenter-scheduler` `TimeoutStartSec=90s` 自杀循环致 `hot_news.json` 冻结 2.3 天、全程零告警）：`monitoring.yaml` 新增 `hot_news_39`(1h/P1)、`news_digest_39`(26h/P2)、`events_source_18`(26h/P2) 三个产物与 `units.datacenter-scheduler`(P1)；导出器新增 `news_metrics()`（top_count/high_impact/total_events）与 `unit_metrics()`（`dreambuddy_unit_active`）；新增 `news_chain` 告警组 `NewsPipelineSchedulerDown`/`NewsHotStale`/`NewsHotEmpty`；watchdog 增加本机兜底（scheduler active + hot_news 1h + digest/events 26h）；新增 5 项单测 | 代码+配置+规则+测试+文档 |
 | v2.35 | 2026-11-26 | 成交回溯全集补入 `22-执行引擎中心/runtime/x1_live_processed.json`（执行器台账，保留全部历史 `decision_id` 与 symbol/direction/notional 等下单属性），覆盖 outbox 500 行滚动淘汰后的存量成交；导出器与日报告同步口径，云端实测当日 join 由 30.77%（4/13）收敛至 100%；新增 1 项单测 | 代码+测试+文档 |
 | v2.34 | 2026-11-26 | P2 链路口径补强（收敛两项 SLO）：① `run_live` 每标的 M6 生成 `trace_id` 并贯穿 M6→M13（此前 M6 无 id、M12 另生成 trace，实测 M6∩M12=0 导致完整率恒 0）；② `make_decision` 新增 `trace_id` 入参并在落盘前写入 `payload.trace_id`，M11 skip 分支补 `decision_id`；③ 完整率分母改为「已出箱 M12 的 live 决策链」，WAIT/未出箱不再被误计为断链；④ 成交回溯 live 全集改为 `decisions.jsonl(live) ∪ outbox(live)`；导出器与日报告同步口径，新增 2 项单测 | 代码+测试+文档 |

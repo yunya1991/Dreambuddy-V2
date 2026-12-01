@@ -228,6 +228,20 @@ class DataPipelineAdapter:
         except Exception as e:
             logger.warning("[FO] SentimentBridge crash: %s", e)
 
+        # 3b. 29 news_shock 回写：该标的所属资产桶有事件 target 时覆盖，
+        # 无 target / 29 不可用则保留上面 SentimentBridge 的原值（FAIL-OPEN）。
+        try:
+            _root29 = os.path.abspath(
+                os.path.join(os.path.dirname(__file__), "..", "..", "..", "29-事件驱动策略系统")
+            )
+            if _root29 not in sys.path:
+                sys.path.insert(0, _root29)
+            from event_driven.news_writeback import get_news_sentiment_writer
+
+            get_news_sentiment_writer().apply(kline_data)
+        except Exception as e:
+            logger.debug("[FO] 29 news writeback fail: %s", e)
+
         # 4. ESS top direction
         if self._ess is not None:
             try:

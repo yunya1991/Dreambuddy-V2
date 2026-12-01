@@ -327,15 +327,19 @@ class TestPulseElasticity:
         from event_driven.event_driven_strategy import EventDrivenTrader
 
         trader = EventDrivenTrader(strategy=None, config={})
+        from datetime import datetime, timedelta
+
         from event_driven.event_driven_strategy import EventSignal
 
+        # window_end 必须相对当前时间：apply_pulse_decay 在 days_since > 3τ 时
+        # 直接返回原值，硬编码历史日期会让用例随时间推移必然失败。
         sig = EventSignal(
             signal="long",
             strength=0.8,
             elasticity=1.0,
             event_type="fomc",
             event_phase="event",
-            window_end="2026-10-01T00:00:00",
+            window_end=(datetime.now() - timedelta(hours=1)).isoformat(),
         )
         composite = 0.5
         adjusted = trader.apply_pulse_decay(composite, sig)

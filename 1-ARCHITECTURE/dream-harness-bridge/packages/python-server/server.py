@@ -1775,6 +1775,14 @@ def handle_request(raw_line: str, protocol_server) -> Optional[dict[str, Any]]:
         elif method == "stats_capability":
             # TASKS-20261116 T1-2: L1 统计能力出口（list / run）
             result = _handle_stats_capability(params)
+        elif method == "wiki_ingest":
+            result = _handle_wiki_ingest(params)
+        elif method == "wiki_ingest_batch":
+            result = _handle_wiki_ingest_batch(params)
+        elif method == "wiki_query":
+            result = _handle_wiki_query(params)
+        elif method == "wiki_lint":
+            result = _handle_wiki_lint(params)
         elif method in _P0_METHOD_NAMES:
             # D3: Super-agent P0 —— 进程内调用,省去独立 bridge 子进程
             p0 = _load_p0_handlers()
@@ -1828,6 +1836,155 @@ _L1_AGG_ROOT = os.path.normpath(
         "54-L1架构能力聚合层",
     )
 )
+
+
+# === Wiki 编译层（cordis-plugin-knowledge-wiki 的 IPC 后端）===
+_WIKI_COMPILER_ROOT = os.path.normpath(
+    os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "..",
+        "..",
+        "..",
+        "..",
+        "2-KNOWLEDGE",
+        "9-RAG-INFRA",
+    )
+)
+_WIKI_COMPILER: Any = None
+
+
+def _wiki_compiler() -> Any:
+    """惰性加载 WikiCompiler 单例（按文件路径加载，避免 9-RAG-INFRA 包名以数字开头）。"""
+    global _WIKI_COMPILER
+    if _WIKI_COMPILER is None:
+        import importlib.util
+
+        # wiki_compiler 内部按裸包名 import rag_engine / knowledge_graph / vector_store
+        if _WIKI_COMPILER_ROOT not in sys.path:
+            sys.path.insert(0, _WIKI_COMPILER_ROOT)
+        path = os.path.join(_WIKI_COMPILER_ROOT, "evolution", "wiki_compiler.py")
+        spec = importlib.util.spec_from_file_location("dreambuddy_wiki_compiler", path)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"无法加载 wiki_compiler: {path}")
+        module = importlib.util.module_from_spec(spec)
+        # dataclass 需要模块已注册到 sys.modules（spec 加载不会自动注册）
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        _WIKI_COMPILER = module.get_compiler()
+    return _WIKI_COMPILER
+
+
+def _wiki_result_dict(result: Any) -> dict[str, Any]:
+    """CompileResult → 插件契约 dict（字段名与 cordis-plugin-knowledge-wiki 对齐）。"""
+    return {
+        "status": result.status,
+        "source_identifier": result.source_identifier,
+        "source_page": result.source_page,
+        "entity_count": len(result.entity_pages),
+        "concept_count": len(result.concept_pages),
+        "pages": list(result.pages),
+        "entity_pages": list(result.entity_pages),
+        "concept_pages": list(result.concept_pages),
+        "synthesis_page": result.synthesis_page,
+        "related_pages": list(result.related_pages),
+        "core_conclusion": result.core_conclusion,
+        "duration_ms": round(float(result.duration_ms), 1),
+        "token_estimate": result.token_estimate,
+        "error": result.error,
+    }
+
+
+def _handle_wiki_ingest(params: dict[str, Any]) -> dict[str, Any]:
+    """素材编译为 Wiki 页面（FAIL-OPEN：编译器不可用 → degraded）。"""
+    source = str(params.get("source") or params.get("content") or "").strip()
+    if not source:
+        return {"ok": False, "degraded": True, "reason": "empty_source"}
+    try:
+        result = _wiki_compiler().ingest(
+            source,
+            source_type=str(params.get("source_type") or "auto"),
+            two_pass=bool(params.get("two_pass", False)),
+        )
+        return _wiki_result_dict(result)
+    except Exception as e:
+        return {
+            "ok": False,
+            "degraded": True,
+            "reason": "wiki_compiler_unavailable",
+            "error": f"{type(e).__name__}: {e}",
+        }
+
+
+def _handle_wiki_ingest_batch(params: dict[str, Any]) -> dict[str, Any]:
+    """批量编译（单个失败不影响其他）。"""
+    sources = params.get("sources") or []
+    if not isinstance(sources, list) or not sources:
+        return {"ok": False, "degraded": True, "reason": "empty_sources"}
+    try:
+        results = _wiki_compiler().ingest_batch(
+            [str(s) for s in sources],
+            source_type=str(params.get("source_type") or "auto"),
+            two_pass=bool(params.get("two_pass", False)),
+        )
+        items = [_wiki_result_dict(r) for r in results]
+        success = sum(1 for r in results if r.status == "ok")
+        return {
+            "status": "ok" if success == len(results) else "partial",
+            "total": len(items),
+            "success": success,
+            "failed": len(items) - success,
+            "results": items,
+        }
+    except Exception as e:
+        return {
+            "ok": False,
+            "degraded": True,
+            "reason": "wiki_compiler_unavailable",
+            "error": f"{type(e).__name__}: {e}",
+        }
+
+
+def _handle_wiki_query(params: dict[str, Any]) -> dict[str, Any]:
+    """Wiki 检索 + 高价值结果回写 syntheses。"""
+    question = str(params.get("question") or params.get("query") or "").strip()
+    if not question:
+        return {"ok": False, "degraded": True, "reason": "empty_question"}
+    try:
+        res = _wiki_compiler().query(
+            question,
+            top_k=int(params.get("top_k") or 5),
+            enable_write_back=bool(params.get("enable_write_back", True)),
+        )
+        return {
+            "status": "ok",
+            "total": len(res.get("results", [])),
+            "results": res.get("results", []),
+            "memory_mappings": res.get("memory_mappings", []),
+            "record_done": res.get("record_done", False),
+            "write_back_performed": res.get("write_back_performed", False),
+            "synthesis_page": res.get("synthesis_page", ""),
+            "value_score": res.get("value_score", 0.0),
+        }
+    except Exception as e:
+        return {
+            "ok": False,
+            "degraded": True,
+            "reason": "wiki_compiler_unavailable",
+            "error": f"{type(e).__name__}: {e}",
+        }
+
+
+def _handle_wiki_lint(params: dict[str, Any]) -> dict[str, Any]:
+    """Wiki 质量巡检（孤立 / 过时 / 断链）。"""
+    try:
+        return _wiki_compiler().lint(str(params.get("check_type") or "all"))
+    except Exception as e:
+        return {
+            "ok": False,
+            "degraded": True,
+            "reason": "wiki_compiler_unavailable",
+            "error": f"{type(e).__name__}: {e}",
+        }
 
 
 def _l1_stats_api():

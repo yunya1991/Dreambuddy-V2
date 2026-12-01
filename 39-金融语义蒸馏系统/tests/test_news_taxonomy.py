@@ -130,3 +130,42 @@ def test_legacy_row_without_tags_still_classifies():
     r = t.classify_event("某公司召开例行会议", legacy_type="product")
     assert r["event_type"] == "corporate.operations.product"
     assert r["actor"] is None
+
+
+# ── G-05：surprise / capacity 结构化打标（news_tags/v2）──────────
+
+
+def test_version_bumped_to_v2():
+    t = load()
+    assert t.classify_event("美联储宣布降息25个基点")["version"] == "news_tags/v2"
+
+
+def test_surprise_numeric_diff_parsed():
+    """预期 X / 实际 Y → 差值（actual - expected，clamp ±3）。"""
+    t = load()
+    r = t.classify_event("美国10月CPI预期2.8%，实际2.5%")
+    assert r["surprise"] is not None
+    assert abs(r["surprise"] - (-0.3)) < 1e-6
+
+
+def test_surprise_keyword_fallback():
+    t = load()
+    assert t.classify_event("美国10月CPI同比上涨3.2%，高于预期的3.0%")["surprise"] == 1.0
+    assert t.classify_event("非农就业不及预期，市场回落")["surprise"] == -1.0
+
+
+def test_surprise_missing_is_none():
+    t = load()
+    assert t.classify_event("这是一条普通消息")["surprise"] is None
+
+
+def test_capacity_landed_planned_discussed():
+    t = load()
+    assert t.classify_event("国务院决定降准0.5个百分点，政策正式落地")["capacity"] == 0.9
+    assert t.classify_event("发改委计划推出新一轮刺激措施")["capacity"] == 0.6
+    assert t.classify_event("官员讨论是否调整关税")["capacity"] == 0.3
+
+
+def test_capacity_missing_is_none():
+    t = load()
+    assert t.classify_event("这是一条普通消息")["capacity"] is None

@@ -14,7 +14,9 @@ from event_driven.shadow_replay import (
     _close_at,
     _forward_return,
     adapt_archive_row,
+    adapt_archive_rows,
     build_report,
+    derive_source_counts,
     evaluate_gate_signals,
     group_items_by_day,
     render_markdown,
@@ -251,6 +253,80 @@ class TestArchiveAdapter:
     def test_low_importance_flag(self):
         item = adapt_archive_row(self._row(is_important=False))
         assert item["importance"] == 40.0
+
+
+class TestArchiveStructuredEnrich:
+    """v2：opt-in 结构化打标（39）与 source_count 派生；默认行为必须不变。"""
+
+    def _row(self, **kw):
+        base = {
+            "id": 1,
+            "title": "美联储降息 25bp",
+            "published_ms": 1762999569000,
+            "is_important": True,
+            "od_event_type": "monetary_policy",
+        }
+        base.update(kw)
+        return base
+
+    def test_default_row_has_no_structured_keys(self):
+        item = adapt_archive_row(self._row())
+        for key in ("source_count", "actor", "surprise", "capacity", "structured_tags"):
+            assert key not in item
+
+    def test_structured_tagging_fills_actor_surprise_capacity(self):
+        from event_driven.shadow_replay import _load_news_taxonomy
+
+        taxonomy = _load_news_taxonomy()
+        assert taxonomy is not None, "39 news_taxonomy 应可加载"
+        item = adapt_archive_row(self._row(title="美联储降息25bp，政策正式落地"), taxonomy=taxonomy)
+        assert item["actor"] == "美联储"
+        assert item["capacity"] == 0.9
+        assert item["surprise"] is None
+
+        item2 = adapt_archive_row(self._row(title="美国CPI高于预期的3.0%"), taxonomy=taxonomy)
+        assert item2["surprise"] == 1.0
+
+    def test_derive_source_counts_clusters_near_duplicates(self):
+        rows = [
+            self._row(id=1, title="美联储宣布降息25个基点", published_ms=1000),
+            self._row(id=2, title="美联储宣布降息25个基点", published_ms=2 * 60 * 1000),
+            self._row(id=3, title="美联储宣布降息25个基点！", published_ms=5 * 60 * 1000),
+            # 时间远超窗口 → 单独成簇
+            self._row(id=4, title="美联储宣布降息25个基点", published_ms=60 * 60 * 1000),
+        ]
+        counts = derive_source_counts(rows)
+        assert counts[:3] == [3, 3, 3]
+        assert counts[3] == 1
+
+    def test_derive_source_counts_requires_same_event_type(self):
+        rows = [
+            self._row(id=1, od_event_type="monetary_policy", published_ms=1000),
+            self._row(id=2, od_event_type="us_policy", published_ms=2000),
+        ]
+        assert derive_source_counts(rows) == [1, 1]
+
+    def test_adapt_archive_rows_derives_source_count(self):
+        rows = [
+            self._row(id=1, title="美联储宣布降息25个基点", published_ms=1000),
+            self._row(id=2, title="美联储宣布降息25个基点", published_ms=2 * 60 * 1000),
+        ]
+        items = adapt_archive_rows(rows, derive_sources=True)
+        assert [item["source_count"] for item in items] == [2, 2]
+
+    def test_adapt_archive_rows_default_matches_single_row(self):
+        rows = [self._row(id=1), self._row(id=2, od_event_type="market_sentiment")]
+        items = adapt_archive_rows(rows)
+        assert len(items) == 1
+        assert "source_count" not in items[0]
+
+    def test_adapt_archive_rows_preserves_existing_source_count(self):
+        rows = [
+            self._row(id=1, source_count=7, published_ms=1000),
+            self._row(id=2, source_count=7, published_ms=2000),
+        ]
+        items = adapt_archive_rows(rows, derive_sources=True)
+        assert [item["source_count"] for item in items] == [7, 7]
 
 
 # ── 报告聚合 / 渲染 ───────────────────────────────────────────────

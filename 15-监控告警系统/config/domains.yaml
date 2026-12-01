@@ -3,7 +3,7 @@
 # 作用：每个监控格(cell)的唯一登记处；新增覆盖只改本文件 + 对应探针，不改告警代码。
 # 状态机：draft → active → paused → retired；成熟度：M0 未接入 / M1 存活 / M2 新鲜度 / M3 契约 / M4 业务SLO / M5 模型与进化
 version: 1
-updated_at: "2026-11-26"
+updated_at: "2026-11-27"
 
 conventions:
   cell_id: "<layer>.<chain>"          # 例：L1.trade
@@ -102,7 +102,7 @@ cells:
     criticality: P1
     maturity: M1
     modules: [34, 54]
-    probes: [backtest_job_freshness, metric_report_freshness, eval_regression]
+    probes: [backtest_job_freshness, metric_report_freshness, eval_regression, gate_verdict]
     dashboards: [db-train-L1]
     runbook: "23-四层闭环自进化交易架构/docs/"
 
@@ -159,15 +159,21 @@ cells:
     runbook: "3.1-FRONTEND/README.md"
 
   - id: cross.governance
-    name: 横切治理（文档/认知/治理/MCP）
+    name: 横切治理（文档/认知/治理/MCP/推进工作量）
     chain: cross
     layer: L1
     phase: 5
     owner: platform-governance
     criticality: P2
-    maturity: M0
+    maturity: M1
     modules: [0, 2, 4, 5, 47]
-    probes: [doc_index_health, cognitive_service, mcp_registry]
+    probes:
+      - doc_index_health        # 文档索引健康
+      - cognitive_service       # 认知服务可用性/记忆质量分布
+      - mcp_registry            # MCP 注册表一致性
+      - workstream_delivery     # RepairLedger 状态分布 / 结算率
+      - workstream_drift        # DEBT_INDEX 更新滞后天数
+      - workstream_knowledge    # wiki lint health / orphan / 断链
     dashboards: [db-cross]
     runbook: "0-系统文档管理/INDEX.md"
 

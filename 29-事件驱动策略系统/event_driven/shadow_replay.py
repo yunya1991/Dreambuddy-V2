@@ -21,8 +21,11 @@
 from __future__ import annotations
 
 import bisect
+import importlib.util
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from difflib import SequenceMatcher
+from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
 
 from .direction_strength import DEFAULT_HALF_LIFE_H, DEFAULT_OFF, DEFAULT_ON, DirectionStrength
@@ -37,6 +40,8 @@ __all__ = [
     "BUCKET_LEADER",
     "ARCHIVE_EVENT_TYPE_MAP",
     "adapt_archive_row",
+    "adapt_archive_rows",
+    "derive_source_counts",
     "DayGate",
     "Decision",
     "group_items_by_day",
@@ -97,11 +102,19 @@ _ARCHIVE_IMPORTANCE_HIGH = 80.0
 _ARCHIVE_IMPORTANCE_LOW = 40.0
 
 
-def adapt_archive_row(row: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+def adapt_archive_row(
+    row: Mapping[str, Any], *, taxonomy: Any | None = None
+) -> Optional[dict[str, Any]]:
     """把 ``newsflash_history.archive`` 一行适配为 news 条目；不可用返回 None。
 
-    归档无 importance 分值、无 scope/symbols/corroboration：仅用 ``is_important``
-    映射为 80/40，按宏观广播处理（scope=macro, symbols=[MACRO]），不伪造印证数。
+    默认（``taxonomy=None``）行为与 v1 完全一致：归档无 importance 分值、无
+    scope/symbols/corroboration 时用 ``is_important`` 映射 80/40，按宏观广播处理。
+
+    v2 opt-in：
+      * 若行内已带 ``source_count`` / ``scope`` / ``symbols``（新版 18 回填产物），
+        原样保留，不用默认值覆盖；
+      * 传入 ``taxonomy``（39 ``news_taxonomy`` 模块）时，用 ``classify_event`` 补
+        ``actor`` / ``surprise`` / ``capacity``（缺失为 None，不臆造）。
     """
     ms = row.get("published_ms")
     if not isinstance(ms, (int, float)):
@@ -115,7 +128,7 @@ def adapt_archive_row(row: Mapping[str, Any]) -> Optional[dict[str, Any]]:
     except (OverflowError, OSError, ValueError):
         return None
     iso = moment.isoformat()
-    return {
+    item: dict[str, Any] = {
         "id": str(row.get("id") or f"archive-{int(ms)}"),
         "ts": iso,
         "published_at": iso,
@@ -127,6 +140,116 @@ def adapt_archive_row(row: Mapping[str, Any]) -> Optional[dict[str, Any]]:
             _ARCHIVE_IMPORTANCE_HIGH if row.get("is_important") else _ARCHIVE_IMPORTANCE_LOW
         ),
     }
+    for key in ("source_count", "scope", "symbols"):
+        if row.get(key) is not None:
+            item[key] = row[key]
+    if taxonomy is not None:
+        tags = taxonomy.classify_event(
+            item["title"], str(row.get("description") or ""), legacy_type=raw_type
+        )
+        item["actor"] = tags.get("actor")
+        item["surprise"] = tags.get("surprise")
+        item["capacity"] = tags.get("capacity")
+        item["structured_tags"] = {
+            "version": tags.get("version"),
+            "event_class": tags.get("event_class"),
+            "event_type": tags.get("event_type"),
+            "legacy_type": tags.get("legacy_type"),
+            "topics": tags.get("topics"),
+            "confidence": tags.get("confidence"),
+        }
+    return item
+
+
+_NEWS_TAXONOMY_CACHE: dict[str, Any] = {"loaded": False, "module": None}
+
+
+def _load_news_taxonomy() -> Any | None:
+    """懒加载 39 ``news_taxonomy``（跨域只读，供结构化打标）；失败返回 None（FAIL-OPEN）。"""
+    if _NEWS_TAXONOMY_CACHE["loaded"]:
+        return _NEWS_TAXONOMY_CACHE["module"]
+    _NEWS_TAXONOMY_CACHE["loaded"] = True
+    try:
+        path = (
+            Path(__file__).resolve().parents[2]
+            / "39-金融语义蒸馏系统"
+            / "scripts"
+            / "news_taxonomy.py"
+        )
+        if not path.is_file():
+            return None
+        spec = importlib.util.spec_from_file_location("news_taxonomy_39", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _NEWS_TAXONOMY_CACHE["module"] = module
+    except Exception:  # noqa: BLE001 — 结构化打标失败不得影响主链路
+        _NEWS_TAXONOMY_CACHE["module"] = None
+    return _NEWS_TAXONOMY_CACHE["module"]
+
+
+def derive_source_counts(
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    window_min: float = 10.0,
+    similarity: float = 0.6,
+    min_title_len: int = 8,
+) -> list[int]:
+    """按「同 od_event_type + ±window_min + 标题相似度」聚簇，派生每条新闻 source_count。
+
+    纯计算，不修改输入；返回与 ``rows`` 等长的 list[int]（缺时间戳/短标题记 1）。
+    这是归档无来源数时的确定性代理，不伪造外部印证。
+    """
+    window_ms = int(window_min * 60 * 1000)
+    counts = [1] * len(rows)
+    groups: dict[str, list[tuple[int, str, int]]] = {}
+    for index, row in enumerate(rows):
+        ms = row.get("published_ms")
+        title = str(row.get("title") or "")
+        if not isinstance(ms, (int, float)) or len(title) < min_title_len:
+            continue
+        key = str(row.get("od_event_type") or "")
+        groups.setdefault(key, []).append((int(ms), title, index))
+    for group in groups.values():
+        group.sort()
+        total = len(group)
+        for pos in range(total):
+            ms_i, title_i, index_i = group[pos]
+            count = 1
+            left = pos - 1
+            while left >= 0 and ms_i - group[left][0] <= window_ms:
+                if SequenceMatcher(None, title_i, group[left][1]).ratio() >= similarity:
+                    count += 1
+                left -= 1
+            right = pos + 1
+            while right < total and group[right][0] - ms_i <= window_ms:
+                if SequenceMatcher(None, title_i, group[right][1]).ratio() >= similarity:
+                    count += 1
+                right += 1
+            counts[index_i] = count
+    return counts
+
+
+def adapt_archive_rows(
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    structured: bool = False,
+    derive_sources: bool = False,
+) -> list[dict[str, Any]]:
+    """批量适配归档行（opt-in 结构化打标 / source_count 派生）。
+
+    默认（两开关均 False）等价于对每个可适配行调用 ``adapt_archive_row(row)``。
+    """
+    counts = derive_source_counts(rows) if derive_sources else None
+    taxonomy = _load_news_taxonomy() if structured else None
+    items: list[dict[str, Any]] = []
+    for index, row in enumerate(rows):
+        item = adapt_archive_row(row, taxonomy=taxonomy)
+        if item is None:
+            continue
+        if counts is not None and row.get("source_count") is None:
+            item["source_count"] = counts[index]
+        items.append(item)
+    return items
 
 
 # ── 数据结构 ──────────────────────────────────────────────────────
