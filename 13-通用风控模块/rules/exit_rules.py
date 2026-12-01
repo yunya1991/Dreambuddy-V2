@@ -124,9 +124,12 @@ def max_loss_stop(
     - ``max_loss_pct``（兼容旧配置）：按**价格变动比例**触发，与杠杆无关。
       为避免旧实现 ``max_loss_pct * leverage`` 导致阈值随杠杆放大、高杠杆仓
       永不触发的缺陷，此处不再乘杠杆。
+    - 两者均未配置：先按保证金兜底 0.5 检查；未触发则 fall-through 到价格口径
+      兜底 0.20（20% 价格变动），确保任意深度亏损都有 P0 安全网。
     """
     leverage = position.leverage or 1.0
-    eff_loss = abs(position.pnl_eff)  # 保证金亏损比例 = |价格变动%| × 杠杆
+    # 仅亏损方向计入；盈利或持平仓位的保证金亏损为 0，不得被最大亏损规则拦截。
+    eff_loss = max(0.0, -position.pnl_eff)
 
     margin_pct = config.get("max_loss_margin_pct")
     if margin_pct is not None:
@@ -144,30 +147,38 @@ def max_loss_stop(
             )
         return None
 
-    # 兼容旧配置：价格口径，杠杆独立
+    # 显式配置了价格口径 → 跳过保证金兜底，直接用价格口径（杠杆独立）
     max_loss_pct = config.get("max_loss_pct")
-    if max_loss_pct is None:
-        max_loss_pct = 0.5  # 未配置时按 50% 保证金亏损兜底（等价 10x 反向 5%）
-        if eff_loss >= max_loss_pct:
+    price_loss = max(0.0, -position.unrealized_pnl_pct)
+    if max_loss_pct is not None:
+        if price_loss >= max_loss_pct:
             return ExitResult(
                 action=ExitAction.CLOSE,
                 priority=ExitPriority.P0_L0_HARD,
-                reason=f"最大亏损止损(保证金兜底): 保证金亏损 {eff_loss:.2%} >= {max_loss_pct:.2%}",
-                details={
-                    "mode": "margin_default",
-                    "max_loss_margin_pct": max_loss_pct,
-                    "eff_loss": eff_loss,
-                },
+                reason=f"最大亏损止损(价格): 价格变动 {price_loss:.2%} >= {max_loss_pct:.2%}",
+                details={"mode": "price", "max_loss_pct": max_loss_pct, "price_loss": price_loss},
             )
         return None
 
-    price_loss = abs(position.unrealized_pnl_pct)
-    if price_loss >= max_loss_pct:
+    # 两者均未配置：先按保证金兜底 0.5 检查；未触发则 fall-through 到价格兜底 0.20
+    if eff_loss >= 0.5:
         return ExitResult(
             action=ExitAction.CLOSE,
             priority=ExitPriority.P0_L0_HARD,
-            reason=f"最大亏损止损(价格): 价格变动 {price_loss:.2%} >= {max_loss_pct:.2%}",
-            details={"mode": "price", "max_loss_pct": max_loss_pct, "price_loss": price_loss},
+            reason=f"最大亏损止损(保证金兜底): 保证金亏损 {eff_loss:.2%} >= 50.00%",
+            details={
+                "mode": "margin_default",
+                "max_loss_margin_pct": 0.5,
+                "eff_loss": eff_loss,
+            },
+        )
+
+    if price_loss >= 0.20:
+        return ExitResult(
+            action=ExitAction.CLOSE,
+            priority=ExitPriority.P0_L0_HARD,
+            reason=f"最大亏损止损(价格兜底): 价格变动 {price_loss:.2%} >= 20.00%",
+            details={"mode": "price", "max_loss_pct": 0.20, "price_loss": price_loss},
         )
 
     return None

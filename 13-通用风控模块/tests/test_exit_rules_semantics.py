@@ -115,6 +115,46 @@ class TestMaxLossStop(unittest.TestCase):
         pos.unrealized_pnl_pct = -0.20
         self.assertIsNotNone(max_loss_stop(pos, None, None, {"max_loss_pct": 0.2}))
 
+    def test_margin_mode_profitable_or_flat_position_never_triggers(self):
+        for pnl_pct in (0.0, 0.06, 0.20):
+            with self.subTest(pnl_pct=pnl_pct):
+                pos = _pos(leverage=3.0, unrealized_pnl_pct=pnl_pct)
+                self.assertIsNone(max_loss_stop(pos, None, None, {"max_loss_margin_pct": 0.5}))
+
+    def test_legacy_price_mode_profitable_position_never_triggers(self):
+        pos = _pos(leverage=10.0, unrealized_pnl_pct=0.30)
+        self.assertIsNone(max_loss_stop(pos, None, None, {"max_loss_pct": 0.2}))
+
+    def test_unconfigured_falls_through_to_price_floor(self):
+        """P0 #4 回归：未配置 max_loss_margin_pct / max_loss_pct 时
+        不得让价格口径变成死代码。
+
+        场景：1x 杠杆，价格暴跌 30%/40%（<50% 保证金兜底），
+        期望：价格口径默认 20% 兜底触发 CLOSE。
+        """
+        # 1x 杠杆价格跌 30% = 保证金亏 30% < 50% 兜底阈值
+        # 当前实现 return None（死代码），修复后应触发价格口径兜底 20%
+        for pnl_pct in (-0.30, -0.40):
+            with self.subTest(pnl_pct=pnl_pct):
+                pos = _pos(leverage=1.0, unrealized_pnl_pct=pnl_pct)
+                res = max_loss_stop(pos, None, None, {})
+                self.assertIsNotNone(res, f"未配置阈值时，价格跌 {abs(pnl_pct):.0%} 必须触发 CLOSE")
+                self.assertEqual(res.action, ExitAction.CLOSE)
+                self.assertEqual(res.priority, ExitPriority.P0_L0_HARD)
+                self.assertEqual(res.details.get("mode"), "price")
+
+        # 价格跌 15% < 20% 价格兜底阈值 → 不触发
+        pos = _pos(leverage=1.0, unrealized_pnl_pct=-0.15)
+        self.assertIsNone(max_loss_stop(pos, None, None, {}))
+
+    def test_unconfigured_margin_default_still_works(self):
+        """保证金兜底仍生效：1x 价格跌 60% = 保证金亏 60% >= 50% 兜底"""
+        pos = _pos(leverage=1.0, unrealized_pnl_pct=-0.60)
+        res = max_loss_stop(pos, None, None, {})
+        self.assertIsNotNone(res)
+        self.assertEqual(res.action, ExitAction.CLOSE)
+        self.assertEqual(res.details.get("mode"), "margin_default")
+
 
 class TestTakeProfitRR(unittest.TestCase):
     """P2 止盈 RR：风险距离须与止损口径一致"""
