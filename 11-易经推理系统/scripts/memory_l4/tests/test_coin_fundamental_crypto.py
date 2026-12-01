@@ -19,6 +19,7 @@ if str(_L4_DIR) not in sys.path:
 
 from force_vector.coin_fundamental_crypto import (  # noqa: E402
     SECTOR_MAP,
+    _compute_bdsm_signals,
     _fetch_bdsm_data,
     _fetch_protocol_fees,
     _fetch_protocol_tvl,
@@ -146,6 +147,36 @@ class TestFetchProtocolTvl:
             out = _fetch_protocol_tvl("/nonexistent.db", "uniswap")
 
         assert out["tvl"] == 1234.0
+
+
+# ---------------------------------------------------------------------------
+# BDSM 字段兼容：AAVE revenue_proxy_usd
+# ---------------------------------------------------------------------------
+
+
+class TestBdsmRevenueProxy:
+    """AAVE 采集器输出 revenue_proxy_usd，应等价用于 E5/E6 的收入口径。"""
+
+    def test_revenue_proxy_drives_e6(self):
+        metrics = {"revenue_proxy_usd": 100_000_000, "market_cap_usd": 1_000_000_000}
+        info = {"source_type": "asset_yield", "source_age_days": 720}
+        _e5, e6, _e7 = _compute_bdsm_signals("AAVE", metrics, {}, info)
+        assert e6 > 0.5  # 10% 年化收益率 → tanh(1) ≈ 0.76
+
+    def test_compute_all_injects_coin_info_mcap(self):
+        """BDSM metrics 无市值时用 coin_info 市值兜底，E6 不再恒 0。"""
+        with (
+            patch(
+                "force_vector.coin_fundamental_crypto._fetch_bdsm_data",
+                return_value={"metrics": {"revenue_proxy_usd": 100_000_000}, "raw": {}},
+            ),
+            patch(
+                "force_vector.coin_fundamental_crypto._fetch_coin_info",
+                return_value={"market_cap_usd": 1_000_000_000},
+            ),
+        ):
+            out = compute_all("AAVE", "/nonexistent.db")
+        assert out["value_capture_delta"] > 0.5
 
 
 # ---------------------------------------------------------------------------

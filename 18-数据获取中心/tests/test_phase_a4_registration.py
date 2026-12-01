@@ -52,7 +52,7 @@ def test_scheduler_includes_coingecko_tasks():
     tasks = CollectionScheduler.default_tasks()
     names = [t.name for t in tasks]
     # 核心币种
-    expected_coins = ("bitcoin", "ethereum", "uniswap", "chainlink")
+    expected_coins = ("bitcoin", "ethereum", "uniswap", "chainlink", "arbitrum", "aave")
     for coin_id in expected_coins:
         task_name = f"coingecko_info_{coin_id}"
         assert task_name in names, f"缺少任务: {task_name}"

@@ -590,7 +590,8 @@ class CollectionScheduler:
             )
         )
         #    CoinGecko coin_info：核心币种 market_cap / supply（MC/Fees Mean Reversion 信号）
-        for coin_id in ("bitcoin", "ethereum", "uniswap", "chainlink"):
+        #    arbitrum/aave：补 BDSM 池的 L2 与 Lending 市值（E2/E6 输入）
+        for coin_id in ("bitcoin", "ethereum", "uniswap", "chainlink", "arbitrum", "aave"):
             tasks.append(
                 CollectionTask(
                     name=f"coingecko_info_{coin_id}",

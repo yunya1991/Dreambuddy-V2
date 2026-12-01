@@ -495,6 +495,7 @@ def _compute_bdsm_signals(
         if float(
             metrics.get("annualized_revenue_usd", 0)
             or metrics.get("annualized_protocol_revenue_usd", 0)
+            or metrics.get("revenue_proxy_usd", 0)
             or 0
         )
         > 0
@@ -514,6 +515,7 @@ def _compute_bdsm_signals(
     rev = float(
         metrics.get("annualized_revenue_usd", 0)
         or metrics.get("annualized_protocol_revenue_usd", 0)
+        or metrics.get("revenue_proxy_usd", 0)
         or 0
     )
     mcap = float(metrics.get("market_cap_usd", 0) or metrics.get("pump_fdv_usd", 0) or 0)
@@ -1174,6 +1176,11 @@ def compute_all(coin: str, db_path: str = DEFAULT_DB_PATH) -> Dict[str, float]:
             bdsm_metrics = bdsm_data.get("metrics", {})
             bdsm_raw = bdsm_data.get("raw", {})
             if bdsm_metrics:
+                # E6 需要市值；BDSM 源（如 AAVE）未提供时用 CoinGecko coin_info 兜底
+                if not bdsm_metrics.get("market_cap_usd"):
+                    _mcap = float(coin_data.get("market_cap_usd", 0) or 0)
+                    if _mcap > 0:
+                        bdsm_metrics["market_cap_usd"] = _mcap
                 e5, e6, e7 = _compute_bdsm_signals(coin, bdsm_metrics, bdsm_raw, bdsm_info)
                 result["supply_shrinkage_intensity"] = e5
                 result["value_capture_delta"] = e6
