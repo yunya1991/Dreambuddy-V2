@@ -179,6 +179,41 @@ class WashoutDetector:
         self.feature_extractor = feature_extractor  # W4 阶段注入特征提取器
         self._logger = logging.getLogger(__name__)
 
+    def _gate_not_met_verdict(self, df: pd.DataFrame) -> WashoutVerdict:
+        """触发门未过：保留 unknown 语义，但把失败条件写进 reason/快照便于运维定位。"""
+        reason = "trigger_gate_not_met"
+        snapshot: Dict[str, float] = {}
+        diagnose = getattr(self.trigger_gate, "diagnose", None)
+        if callable(diagnose):
+            try:
+                diag = diagnose(df) or {}
+                fails = diag.get("fail_reasons") or []
+                if fails:
+                    reason = "trigger_gate_not_met:" + ",".join(str(x) for x in fails)
+                for key in (
+                    "runup",
+                    "drawdown",
+                    "ma200",
+                    "end_price",
+                    "peak",
+                    "start_price",
+                ):
+                    value = diag.get(key)
+                    if isinstance(value, (int, float)) and value == value:
+                        snapshot[key] = float(value)
+                if diag.get("above_ma200") is not None:
+                    snapshot["above_ma200"] = 1.0 if diag.get("above_ma200") else 0.0
+            except Exception:  # noqa: BLE001
+                pass
+        return WashoutVerdict(
+            label=WashoutLabel.UNKNOWN,
+            confidence=0.0,
+            trigger_activated=False,
+            feature_snapshot=snapshot,
+            reason=reason,
+            timestamp="",
+        )
+
     def run(self, coin: str, df: pd.DataFrame, macro_data: Dict) -> WashoutVerdict:
         """主入口。
 
@@ -200,7 +235,7 @@ class WashoutDetector:
 
             activated = self.trigger_gate.should_activate(df)
             if not activated:
-                return WashoutVerdict.unknown()
+                return self._gate_not_met_verdict(df)
 
             # W4 阶段: classifier 注入后走 KNN/Bayesian 路径
             if self.classifier is not None:

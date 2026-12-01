@@ -35,7 +35,16 @@ from bcrm2.washout_features import WashoutFeatureExtractor  # noqa: E402
 sys.path.insert(0, os.path.join(_DREAMBUDDY_ROOT, "18-数据获取中心"))
 from data_center.market import price_source  # noqa: E402
 
-# 传导链资产（与 sector_transmission.json 对齐）
+# 资产池单一事实源：40/asset_classes.ASSET_CLASSES（覆盖 crypto/贵金属/能源/
+# 美股指数/ETF/美股个股/亚太指数/利率等，均为 OKX USDT 永续）
+sys.path.insert(0, os.path.join(_DREAMBUDDY_ROOT, "40-周期神经网络系统"))
+from asset_classes import ASSET_CLASSES, SYMBOL_CLASS  # noqa: E402
+
+# 无 OKX 永续、暂不纳入日线洗盘的类别：
+#   cn_equity → A 股需 akshare/cash session；fx → 仅宏观序列（DXY）
+_SKIP_CLASSES = {"cn_equity", "fx"}
+
+# 兼容旧引用：默认加密货币池（实际执行以 asset_universe() 为准）
 ASSETS = [
     "BTC/USDT",
     "ETH/USDT",
@@ -47,6 +56,32 @@ ASSETS = [
     "PEPE/USDT",
     "WIF/USDT",
 ]
+
+
+def asset_universe() -> list[dict]:
+    """从 40/asset_classes 构建洗盘资产池（所有有 OKX 永续的类别）。
+
+    Returns:
+        [{"sym": "XAU/USDT", "asset_class": "precious_metal"}, ...]，按类别顺序去重。
+    """
+    seen: set[str] = set()
+    universe: list[dict] = []
+    for cls, cfg in ASSET_CLASSES.items():
+        if cls in _SKIP_CLASSES or not cfg.get("inst_id"):
+            continue
+        for member in cfg.get("members") or []:
+            base = str(member)
+            if base in seen:
+                continue
+            seen.add(base)
+            universe.append(
+                {
+                    "sym": f"{base}/USDT",
+                    "asset_class": SYMBOL_CLASS.get(base, cls),
+                }
+            )
+    return universe
+
 
 DAY_MS = 86400000
 
@@ -94,12 +129,17 @@ def main():
     btc_close_series = btc_df["close"].tolist() if btc_df is not None else None
 
     verdicts = {}
-    for sym in ASSETS:
+    universe = asset_universe()
+    print(f"[universe] {len(universe)} 个标的 / {len({u['asset_class'] for u in universe})} 类资产")
+    for item in universe:
+        sym = item["sym"]
+        asset_class = item["asset_class"]
         swap = f"{sym}:USDT"  # USDT 本位永续合约
         try:
             df = fetch_ohlcv_all(ex, sym)
             if df is None or len(df) < 200:
                 verdicts[sym] = {
+                    "asset_class": asset_class,
                     "error": "insufficient_ohlcv",
                     "samples": 0 if df is None else len(df),
                 }
@@ -112,6 +152,7 @@ def main():
             }
             v = detector.run(sym, df, macro_data)
             d = v.to_dict()
+            d["asset_class"] = asset_class
             d["samples"] = len(df)
             verdicts[sym] = d
             print(
@@ -119,14 +160,19 @@ def main():
                 f"trigger={d['trigger_activated']} reason={d['reason']}"
             )
         except Exception as e:
-            verdicts[sym] = {"error": str(e)[:120]}
+            verdicts[sym] = {"asset_class": asset_class, "error": str(e)[:120]}
             print(f"{sym:<12} ERROR {e}")
 
     out = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "module": "11-易经推理系统/bcrm2/WashoutDetector（复用不复制）",
         "trigger_gate": "30d涨幅>=15% + 距高点回撤>=5% + MA200之上",
-        "data_source": "OKX 现货 OHLCV（分页 400 根）+ USDT 本位永续合约 funding/OI；CVD 无数据走中性默认",
+        "data_source": "OKX USDT 永续日线 OHLCV（分页 400 根）+ funding/OI；CVD 无数据走中性默认",
+        "universe_source": "40-周期神经网络系统/asset_classes.py::ASSET_CLASSES",
+        "asset_classes": sorted(
+            {v.get("asset_class") for v in verdicts.values() if v.get("asset_class")}
+        ),
+        "n_assets": len(universe),
         "verdicts": verdicts,
         "note": "unknown 含未触发触发门与信号不足场景（非故障）；washout=洗盘持有，weakness=真弱势",
     }
