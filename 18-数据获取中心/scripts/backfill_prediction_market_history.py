@@ -7,7 +7,8 @@
   - 幂等：candles 走 `INSERT OR IGNORE`（dedupe_key 由 outcome+bucket_start+interval 决定），
     重复执行不会产生重复行；
   - 只写 DAL 指定的库（`--db` → `DAL_DB_PATH`），默认不触碰生产库；
-  - 只采集 `sources.yaml` 中配置的 watchlist；无 watchlist 则不触网。
+  - 只采集 `sources.yaml` 中配置的 watchlist；无 watchlist 则不触网；
+  - Polymarket 单请求最多跨 15 天，`--days > 14` 自动按 14 天分窗逐段回填。
 
 用法：
   DAL_DB_PATH=./data/dreambuddy_core.db \
@@ -53,6 +54,26 @@ def _build_collector(venue: str, config: dict):
     raise ValueError(f"不支持的 venue: {venue}")
 
 
+# Polymarket data-api 硬限制：单次 ``start``→``end`` 最多跨 15 天
+# （90d 一次请求实测 400: "'start' to 'end' must span at most 15 days"）。
+# 因此任何 >14 天的回填都必须分窗；candles 走 INSERT OR IGNORE，分窗重复执行安全。
+MAX_WINDOW_DAYS = 14
+
+
+def _windows(days: int, end: datetime) -> list[tuple[datetime, datetime]]:
+    """把 [end-days, end] 切成 ≤MAX_WINDOW_DAYS 的连续窗口，按时间正序返回。"""
+    windows: list[tuple[datetime, datetime]] = []
+    cursor = end
+    remaining = days
+    while remaining > 0:
+        span = min(MAX_WINDOW_DAYS, remaining)
+        start = cursor - timedelta(days=span)
+        windows.append((start, cursor))
+        cursor = start
+        remaining -= span
+    return list(reversed(windows))
+
+
 def _backfill_venue(
     venue: str,
     *,
@@ -65,23 +86,28 @@ def _backfill_venue(
     config["market_ids"] = market_ids
     fidelity_key, param_key = FIDELITY_BY_VENUE[venue]
     fidelity = int(config.get(fidelity_key, 60))
-    start = end - timedelta(days=days)
-    params = {
-        "job": "history",
-        "market_ids": market_ids,
-        "start": start.isoformat(),
-        "end": end.isoformat(),
-        "request_budget": request_budget,
-        param_key: fidelity,
-        "batch_id": f"{venue}:backfill14d:{end.date().isoformat()}",
-    }
     collector = _build_collector(venue, config)
-    records = collector.fetch(params)
-    print(
-        f"[{venue}] window={start.isoformat()}~{end.isoformat()} "
-        f"fidelity={fidelity}m markets={len(market_ids)} candles={len(records)}"
-    )
-    return len(records)
+    total = 0
+    for start, window_end in _windows(days, end):
+        params = {
+            "job": "history",
+            "market_ids": market_ids,
+            "start": start.isoformat(),
+            "end": window_end.isoformat(),
+            "request_budget": request_budget,
+            param_key: fidelity,
+            "batch_id": (
+                f"{venue}:backfill{days}d:"
+                f"{start.date().isoformat()}_{window_end.date().isoformat()}"
+            ),
+        }
+        records = collector.fetch(params)
+        total += len(records)
+        print(
+            f"[{venue}] window={start.isoformat()}~{window_end.isoformat()} "
+            f"fidelity={fidelity}m markets={len(market_ids)} candles={len(records)}"
+        )
+    return total
 
 
 def main() -> None:
