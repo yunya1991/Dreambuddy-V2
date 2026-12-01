@@ -53,6 +53,10 @@ _DIR_MAP = {
     "SHORT_PREFER": "short",
     "NEUTRAL": "neutral",
     "FREEZE": "neutral",
+    # BDSM 中间档：禁做多/禁做空但不强制反向。总线 direction 统一 neutral，
+    # 真实约束保留在 payload.direction_constraint，由下游自行拦截。
+    "LONG_BLOCKED": "neutral",
+    "SHORT_BLOCKED": "neutral",
 }
 
 
