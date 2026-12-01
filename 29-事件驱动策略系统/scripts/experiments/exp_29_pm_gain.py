@@ -337,6 +337,43 @@ def _normalize_by_bucket(rows: list[dict]) -> int:
     return changed
 
 
+_AMPLITUDE_SIGNALS = ("pm_mom_1h", "pm_trend_flip", "pm_implied_move", "pm_ma_6h")
+
+
+def _amplitude_eval(rows: list[dict], fractions: list[float]) -> dict:
+    """H1 检验：PM 信号对 |24h 前向收益|（**幅度**）的样本外秩相关。
+
+    方向型消融（brier/improvement）考核的是涨跌方向，而 SPEC 的 H1 是
+    「预期差 → 波动放大」，目标应为幅度。这里按同一时间切分，在每个扩张窗口
+    取后 30% 作为留出段，计算 Spearman IC（不做任何拟合）。
+    """
+    parsed = [(row, _parse_ts(row.get("ts"))) for row in rows]
+    parsed = [(row, ts) for row, ts in parsed if ts is not None]
+    parsed.sort(key=lambda item: item[1])
+    ordered = [row for row, _ts in parsed]
+    cutoffs = base_exp._event_cutoffs(ordered, fractions)
+    out: dict[str, dict] = {}
+    for index, (_fraction, cutoff) in enumerate(cutoffs):
+        window = [row for row, ts in parsed if ts <= cutoff]
+        if len(window) < 50:
+            continue
+        holdout = window[int(len(window) * 0.7) :]
+        entry: dict = {"rows": len(window), "holdout": len(holdout)}
+        for name in _AMPLITUDE_SIGNALS:
+            pairs: list[tuple[float, float]] = []
+            for row in holdout:
+                value = (row.get("evidence_features") or {}).get(name)
+                forward = row.get("forward_return_24h")
+                if isinstance(value, (int, float)) and isinstance(forward, (int, float)):
+                    pairs.append((float(value), abs(float(forward))))
+            if len(pairs) < 50:
+                continue
+            ic = base_exp._pearson(_ranks([p[0] for p in pairs]), _ranks([p[1] for p in pairs]))
+            entry[name] = round(ic, 4) if ic is not None else None
+        out[f"w{index + 1}"] = entry
+    return out
+
+
 def _ic_eval(rows: list[dict]) -> dict:
     """P0 前置诊断：PM 特征与 4h/24h 前向收益绝对值的 Spearman 相关。"""
     from event_driven.prediction_market_features import PM_FEATURE_NAMES
@@ -470,6 +507,7 @@ def run(
         "pm_normalize": normalize,
         "pm_normalized_cells": normalized_cells,
         "ic_eval": _ic_eval(enriched),
+        "amplitude_eval": _amplitude_eval(enriched, fractions),
         "base_reproduction": base_repro,
         "windows": windows,
         "summary": summary,
@@ -558,6 +596,10 @@ def main(argv: list[str] | None = None) -> int:
             f"  {name:16s} Δimp={imp:+.6f} Δcal={cal:+.6f} "
             f"better={item['better_windows']}/{len(report['windows'])}"
         )
+    for window_name, entry in (report.get("amplitude_eval") or {}).items():
+        parts = [f"{key}={value:+.3f}" for key, value in entry.items() if isinstance(value, float)]
+        if parts:
+            print(f"  [amplitude {window_name}] " + " ".join(parts))
     if not report["trained_groups"]:
         print("  [skip] 所有 PM 分组覆盖为 0，未训练")
     return 0

@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import statistics
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "experiments" / "exp_29_pm_gain.py"
@@ -67,3 +68,23 @@ def test_ic_eval_skips_small_samples():
     rows = _rows("fx", [1.0, 2.0, 3.0], [0.1, 0.2, 0.3])
 
     assert mod._ic_eval(rows) == {}
+
+
+def test_amplitude_eval_flags_monotone_amplitude():
+    """H1：PM 动量与 |24h 前向收益| 同向时，留出段 IC 应接近 1。"""
+    mod = _load_module()
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    rows = [
+        {
+            "event_id": f"e{index}",
+            "ts": (start + timedelta(hours=index)).isoformat(),
+            "asset_class": "crypto_l1l2",
+            "evidence_features": {"pm_mom_1h": float(index)},
+            "forward_return_24h": 0.0001 * index,
+        }
+        for index in range(200)
+    ]
+
+    result = mod._amplitude_eval(rows, [1.0])
+
+    assert result["w1"]["pm_mom_1h"] == 1.0
