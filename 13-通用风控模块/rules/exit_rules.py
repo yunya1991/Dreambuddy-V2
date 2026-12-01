@@ -41,6 +41,12 @@ def register_default_exit_rules(registry: RuleRegistry, config: Optional[Dict[st
     Args:
         registry: 规则注册表
         config: 全局配置
+
+    Note:
+        P1（价值-风险评估，L1/L2）**不在此注册进 EXIT 规则链**。依据硬约束
+        （A9：AI 建议面禁止进入统一执行链），P1 只作为建议层
+        （REDUCE / RAISE_TP 提示）由上层读取，不得自动驱动平仓。
+        如需评估 P1，请显式调用 ``RiskEngine.l1_assessor``，不要依赖 ``check_exit``。
     """
     exit_config = (config or {}).get("exit", {})  # noqa: F841
 
@@ -110,18 +116,58 @@ def max_loss_stop(
 ) -> Optional[ExitResult]:
     """最大亏损止损规则 (P0)
 
-    亏损达到最大阈值时立即平仓。
-    """
-    max_loss_pct = config.get("max_loss_pct", 0.10)
-    leverage = position.leverage or 1.0
-    eff_loss = abs(position.pnl_eff)
+    亏损达到最大阈值时立即平仓。支持两种口径，优先级：保证金口径 > 价格口径。
 
-    if eff_loss >= max_loss_pct * leverage:
+    - ``max_loss_margin_pct``（推荐，默认 0.5）：按**保证金亏损比例**触发。
+      ``pnl_eff = 价格变动% × 杠杆`` 即保证金亏损比例，因此 10x 仓价格反向 5%
+      即亏 50% 保证金 → 触发。该口径与杠杆无关地保护保证金安全。
+    - ``max_loss_pct``（兼容旧配置）：按**价格变动比例**触发，与杠杆无关。
+      为避免旧实现 ``max_loss_pct * leverage`` 导致阈值随杠杆放大、高杠杆仓
+      永不触发的缺陷，此处不再乘杠杆。
+    """
+    leverage = position.leverage or 1.0
+    eff_loss = abs(position.pnl_eff)  # 保证金亏损比例 = |价格变动%| × 杠杆
+
+    margin_pct = config.get("max_loss_margin_pct")
+    if margin_pct is not None:
+        if eff_loss >= margin_pct:
+            return ExitResult(
+                action=ExitAction.CLOSE,
+                priority=ExitPriority.P0_L0_HARD,
+                reason=f"最大亏损止损(保证金): 保证金亏损 {eff_loss:.2%} >= {margin_pct:.2%}",
+                details={
+                    "mode": "margin",
+                    "max_loss_margin_pct": margin_pct,
+                    "eff_loss": eff_loss,
+                    "leverage": leverage,
+                },
+            )
+        return None
+
+    # 兼容旧配置：价格口径，杠杆独立
+    max_loss_pct = config.get("max_loss_pct")
+    if max_loss_pct is None:
+        max_loss_pct = 0.5  # 未配置时按 50% 保证金亏损兜底（等价 10x 反向 5%）
+        if eff_loss >= max_loss_pct:
+            return ExitResult(
+                action=ExitAction.CLOSE,
+                priority=ExitPriority.P0_L0_HARD,
+                reason=f"最大亏损止损(保证金兜底): 保证金亏损 {eff_loss:.2%} >= {max_loss_pct:.2%}",
+                details={
+                    "mode": "margin_default",
+                    "max_loss_margin_pct": max_loss_pct,
+                    "eff_loss": eff_loss,
+                },
+            )
+        return None
+
+    price_loss = abs(position.unrealized_pnl_pct)
+    if price_loss >= max_loss_pct:
         return ExitResult(
             action=ExitAction.CLOSE,
             priority=ExitPriority.P0_L0_HARD,
-            reason=f"最大亏损止损: 有效亏损 {eff_loss:.2%} >= {max_loss_pct * leverage:.2%}",
-            details={"max_loss_pct": max_loss_pct, "eff_loss": eff_loss},
+            reason=f"最大亏损止损(价格): 价格变动 {price_loss:.2%} >= {max_loss_pct:.2%}",
+            details={"mode": "price", "max_loss_pct": max_loss_pct, "price_loss": price_loss},
         )
 
     return None
@@ -254,8 +300,16 @@ def take_profit_barrier(
     if method == "pct":
         tp_distance = entry_price * tp_pct
     else:
-        stop_pct = config.get("stop_loss_pct", 0.03)
-        tp_distance = entry_price * stop_pct * rr_ratio
+        # RR 模式：风险距离必须与止损屏障口径一致，否则 rr_ratio 失真。
+        # 默认与 stop_loss_barrier 一致（atr），可用 stop_method="pct" 显式切换。
+        stop_method = config.get("stop_method", "atr")
+        if stop_method == "atr":
+            atr_multiplier = config.get("atr_stop_multiplier", 2.0)
+            risk_distance = entry_price * position.atr_pct * atr_multiplier
+        else:
+            stop_pct = config.get("stop_loss_pct", 0.03)
+            risk_distance = entry_price * stop_pct
+        tp_distance = risk_distance * rr_ratio
 
     if position.is_long:
         tp_price = entry_price + tp_distance
@@ -281,6 +335,29 @@ def take_profit_barrier(
     return None
 
 
+def _chandelier_window(position: PositionState, extra: Optional[Dict[str, Any]], n: int) -> tuple:
+    """返回 (highs, lows) 滚动极值窗口。
+
+    口径（单一来源，对齐经验 100030491）：
+      1) 优先调用方通过 ``extra["highs"]`` / ``extra["lows"]`` 提供（最近值在末尾）；
+         显式传入 ``None`` 或缺省时走自维护。
+      2) 否则在 ``position.metadata["_px_window"]`` 自维护收盘价窗口：每 tick 追加
+         ``current_price`` 并截断到最近 ``n`` 个，highs/lows 共用该窗口。
+
+    调用方提供空列表（数据不足）时返回空窗口，由上层 fail-open 返回 None。
+    """
+    extra = extra or {}
+    highs = extra.get("highs")
+    lows = extra.get("lows")
+    if highs is not None or lows is not None:
+        return list(highs or []), list(lows or [])
+    win = position.metadata.setdefault("_px_window", [])
+    win.append(position.current_price)
+    if len(win) > n:
+        del win[: len(win) - n]
+    return win, win
+
+
 def trailing_stop(
     position: PositionState,
     market: Optional[MarketSnapshot],
@@ -290,48 +367,109 @@ def trailing_stop(
 ) -> Optional[ExitResult]:
     """跟踪止损规则 (P3)
 
-    盈利达到一定幅度后启动跟踪止损，保护利润。
+    盈利达到 arm 阈值后启动跟踪止损，锁定已实现浮盈。
+
+    该规则**自维护**跟踪状态（写入 ``position.mfe_pnl_pct`` /
+    ``position.trailing_armed`` / ``position.trailing_stop_price``），
+    不再依赖外部维护——旧实现只读不写，导致规则永久无法激活。
+
+    跟踪距离支持三种口径：
+        - ``trailing_method="pct"``（默认）：峰值价格回撤 ``trailing_pct``
+        - ``trailing_method="atr"``：入场 ATR% × ``trailing_atr_multiplier``
+        - ``trailing_method="chandelier"``：N 期滚动极值 −/+ k×ATR（见
+          ``_chandelier_window``），多只上移、空只下移，且激活后追踪价不越过
+          保本价（保本 guard），趋势期避免被正常回撤洗出。
     """
     arm_pct = config.get("trailing_arm_pct", 0.03)
-    trail_pct = config.get("trailing_pct", 0.02)  # noqa: F841
+    trail_pct = config.get("trailing_pct", 0.02)
+    trailing_method = config.get("trailing_method", "pct")
+    trailing_atr_multiplier = config.get("trailing_atr_multiplier", 2.5)
+    chandelier_N = max(1, int(config.get("chandelier_N", 22)))
+    chandelier_k = float(config.get("chandelier_k", 3.0))
 
+    entry_price = position.entry_price
     current_price = position.current_price
-    mfe_pnl_pct = position.mfe_pnl_pct
+    if entry_price <= 0 or current_price <= 0:
+        return None
 
-    if position.is_long:
-        if mfe_pnl_pct >= arm_pct and not position.trailing_armed:
-            return ExitResult(
-                action=ExitAction.HOLD,
-                priority=ExitPriority.P3_BEHAVIORAL,
-                reason="跟踪止损已激活",
-                details={"trailing_armed": True, "arm_pct": arm_pct},
-            )
+    # 1) 更新 MFE（最大有利变动，价格为口径，未加杠杆）
+    cur_move = (current_price - entry_price) / entry_price
+    if not position.is_long:
+        cur_move = -cur_move
+    mfe = max(position.mfe_pnl_pct, cur_move)
+    position.mfe_pnl_pct = mfe
 
-        if position.trailing_armed and position.trailing_stop_price > 0:
-            if current_price <= position.trailing_stop_price:
-                return ExitResult(
-                    action=ExitAction.CLOSE,
-                    priority=ExitPriority.P3_BEHAVIORAL,
-                    reason=f"跟踪止损触发: 价格 {current_price} <= 跟踪止损价 {position.trailing_stop_price:.2f}",
-                    details={"trailing_stop_price": position.trailing_stop_price},
-                )
+    # 2) 未达 arm 阈值 → 不激活
+    if not position.trailing_armed and mfe < arm_pct:
+        return None
+
+    # 3) 计算峰值/滚动极值与跟踪距离
+    if trailing_method == "chandelier":
+        highs, lows = _chandelier_window(position, extra, chandelier_N)
+        window = highs if position.is_long else lows
+        if not window:
+            return None  # 数据不足 → fail-open HOLD，不抛错
+        extreme = max(window[-chandelier_N:]) if position.is_long else min(window[-chandelier_N:])
+        peak_price = extreme
+        atr_price = current_price * position.atr_pct
+        trail_distance = chandelier_k * atr_price
     else:
-        if mfe_pnl_pct >= arm_pct and not position.trailing_armed:
-            return ExitResult(
-                action=ExitAction.HOLD,
-                priority=ExitPriority.P3_BEHAVIORAL,
-                reason="跟踪止损已激活",
-                details={"trailing_armed": True, "arm_pct": arm_pct},
-            )
+        if position.is_long:
+            peak_price = entry_price * (1 + mfe)
+        else:
+            peak_price = entry_price * (1 - mfe)
 
-        if position.trailing_armed and position.trailing_stop_price > 0:
-            if current_price >= position.trailing_stop_price:
-                return ExitResult(
-                    action=ExitAction.CLOSE,
-                    priority=ExitPriority.P3_BEHAVIORAL,
-                    reason=f"跟踪止损触发: 价格 {current_price} >= 跟踪止损价 {position.trailing_stop_price:.2f}",
-                    details={"trailing_stop_price": position.trailing_stop_price},
-                )
+        if trailing_method == "atr":
+            trail_distance = entry_price * position.atr_pct * trailing_atr_multiplier
+        else:
+            trail_distance = peak_price * trail_pct
+
+    if trail_distance <= 0:
+        return None
+
+    # 4) 激活并收紧跟踪止损价（只朝有利方向移动）
+    position.trailing_armed = True
+    if position.is_long:
+        candidate = peak_price - trail_distance
+        if trailing_method == "chandelier":
+            # 保本 guard：追踪价 ≥ entry，且只上移
+            new_stop = max(candidate, position.trailing_stop_price, entry_price)
+            position.trailing_stop_price = new_stop
+        else:
+            if candidate > position.trailing_stop_price:
+                position.trailing_stop_price = candidate
+        if position.trailing_stop_price > 0 and current_price <= position.trailing_stop_price:
+            return ExitResult(
+                action=ExitAction.CLOSE,
+                priority=ExitPriority.P3_BEHAVIORAL,
+                reason=f"跟踪止损触发: 价格 {current_price} <= 跟踪止损价 {position.trailing_stop_price:.2f}",
+                details={
+                    "trailing_stop_price": position.trailing_stop_price,
+                    "peak_price": peak_price,
+                    "mfe_pnl_pct": mfe,
+                },
+            )
+    else:
+        candidate = peak_price + trail_distance
+        if trailing_method == "chandelier":
+            # 保本 guard：追踪价 ≤ entry，且只下移
+            prev = position.trailing_stop_price
+            new_stop = candidate if prev == 0 else min(candidate, prev)
+            position.trailing_stop_price = min(new_stop, entry_price)
+        else:
+            if position.trailing_stop_price == 0 or candidate < position.trailing_stop_price:
+                position.trailing_stop_price = candidate
+        if position.trailing_stop_price > 0 and current_price >= position.trailing_stop_price:
+            return ExitResult(
+                action=ExitAction.CLOSE,
+                priority=ExitPriority.P3_BEHAVIORAL,
+                reason=f"跟踪止损触发: 价格 {current_price} >= 跟踪止损价 {position.trailing_stop_price:.2f}",
+                details={
+                    "trailing_stop_price": position.trailing_stop_price,
+                    "peak_price": peak_price,
+                    "mfe_pnl_pct": mfe,
+                },
+            )
 
     return None
 

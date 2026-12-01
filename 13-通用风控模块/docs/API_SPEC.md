@@ -73,7 +73,7 @@ from risk_engine import RiskEngine
 | `register_default_rules()` | - | 注册 17 条默认规则（门禁7 + 仓位3 + 离场7） |
 | `pre_trade_check(signal, context, extra)` | `RiskCheckResult` | 事前风控检查 |
 | `calculate_position(signal, context, modifier, extra)` | `PositionSizeResult` | 仓位计算 |
-| `check_exit(position, market, context, extra)` | `ExitResult` | 离场决策 |
+| `check_exit(position, market, context, extra, exit_regime)` | `ExitResult` | 离场决策（按 regime 加载参数集） |
 | `full_pre_trade(signal, context, extra)` | `dict` | 完整事前流程（门禁 + 仓位） |
 | `assess_value_risk(position, features, l1_mode)` | `L1AssessmentResult` | L1 价值-风险评估 |
 | `load_ml_model(name, meta_path)` | `bool` | 加载 ML 模型 |
@@ -150,8 +150,15 @@ engine = RiskEngine({
     },
     "position": {"risk_per_trade_pct": 0.02, "max_position_pct": 0.25},
     "exit": {
-        "max_loss_stop": {"max_loss_pct": 0.10},
+        "max_loss_stop": {"max_loss_margin_pct": 0.5},
         "stop_loss_barrier": {"stop_method": "pct", "stop_loss_pct": 0.03},
+        "trailing_stop": {"trailing_method": "chandelier", "chandelier_N": 22, "chandelier_k": 3.0},
+        # regime 覆盖层（与基础配置同构，按规则名深合并；不污染基础配置）
+        "exit_regimes": {
+            "trend": {"max_hold_time": {"max_hold_sec": 31536000},
+                      "time_barrier": {"time_barrier_sec": 31536000}},
+            "chop": {"trailing_stop": {"trailing_method": "pct", "trailing_pct": 0.02}},
+        },
     },
     "l1": {"l2_close_threshold": 0.75, "l2_reduce_threshold": 0.55},
     "alert": {"mode": "webhook", "webhook_url": "https://open.feishu.cn/..."},
@@ -246,6 +253,7 @@ def check_exit(
     market: Optional[MarketSnapshot] = None,
     context: Optional[RiskContext] = None,
     extra: Optional[Dict[str, Any]] = None,
+    exit_regime: Optional[str] = None,
 ) -> ExitResult
 ```
 
@@ -258,13 +266,15 @@ def check_exit(
 | position | PositionState | - | 持仓状态 |
 | market | MarketSnapshot | None | 市场快照 |
 | context | RiskContext | None | 风控上下文 |
-| extra | Dict[str, Any] | None | 额外参数 |
+| extra | Dict[str, Any] | None | 额外参数（如 chandelier 的 `highs`/`lows` 滚动极值） |
+| exit_regime | str | None | 离场 regime（`"trend"`/`"chop"`/`None`）。传入时按 regime 深合并 `exit_regimes.<regime>` 覆盖层加载参数；None/未知 → 基础默认 |
 
 **返回值：** `ExitResult`（见 [3.2.9](#329-exitresult)）
 
 **执行机制：**
 - 按优先级 P0 → P3 顺序检查
 - 返回最高优先级的离场动作
+- `exit_regime` 仅覆盖参数集，不改变规则优先级与命中口径（P0 损失类离场不受 regime 豁免影响）
 - P0 触发后立即返回（一票否决）
 
 ---
@@ -1285,13 +1295,18 @@ def position_rule(
 
 | 规则名称 | 优先级 | 层级 | 说明 | 默认配置 |
 |------|:---:|:---:|------|------|
-| `max_loss_stop` | 5 | P0 | 最大亏损止损 | `max_loss_pct=0.10` |
+| `max_loss_stop` | 5 | P0 | 最大亏损止损 | `max_loss_margin_pct=0.5`（保证金口径，推荐）/ 兼容 `max_loss_pct`（价格口径） |
 | `liquidation_buffer` | 8 | P0 | 强平安全缓冲 | `liquidation_buffer_pct=0.05` |
 | `max_hold_time` | 10 | P0 | 最大持仓时间 | `max_hold_sec=604800`（7 天） |
 | `stop_loss_barrier` | 20 | P2 | 止损屏障 | `stop_method="atr"`, `atr_stop_multiplier=2.0`, `stop_loss_pct=0.03` |
-| `take_profit_barrier` | 25 | P2 | 止盈屏障 | `tp_method="rr"`, `rr_ratio=2.0`, `tp_reduce_frac=0.5` |
+| `take_profit_barrier` | 25 | P2 | 止盈屏障 | `tp_method="rr"`, `rr_ratio=2.0`, `tp_reduce_frac=0.5`；RR 风险距离随 `stop_method` 对齐 |
 | `time_barrier` | 30 | P2 | 时间屏障 | `time_barrier_sec=86400`, `time_barrier_min_profit_pct=0.01` |
-| `trailing_stop` | 35 | P3 | 跟踪止损 | `trailing_arm_pct=0.03`, `trailing_pct=0.02` |
+| `trailing_stop` | 35 | P3 | 跟踪止损 | `trailing_arm_pct=0.03`, `trailing_pct=0.02`, `trailing_method="pct"\|"atr"\|"chandelier"`（chandelier: `chandelier_N=22`, `chandelier_k=3.0`）, `trailing_atr_multiplier=2.5` |
+
+> P1「价值-风险评估」不在上述 EXIT 执行链内（A9 硬约束，仅建议层），详见 TECHNICAL_DESIGN L3 节。
+> `trailing_stop` 自维护 `position.mfe_pnl_pct` / `trailing_armed` / `trailing_stop_price` 状态；`chandelier` 口径自维护 `position.metadata["_px_window"]` 滚动窗口，或消费 `extra["highs"]/["lows"]`。
+> **regime 参数覆盖**：配置可含 `exit_regimes: {trend: {...}, chop: {...}}` 子树（与基础配置同构、按规则名深合并）；`check_exit(..., exit_regime="trend")` 加载对应覆盖层且不污染基础配置；`exit_regime` 缺省/未知 → 基础默认。详见 `core/exit_engine.merge_regime_config`。
+> **13 域为离场 SSoT**：全仓离场决策统一走 `RiskEngine.check_exit`；16 域 `technical_exit_adapter` / `a9_exit_decision` / `trailing_stop` 已标记弃用，迁移至 13 域（文件与 `run_trailing_stop_runner.sh` 路径保留不变）。
 
 **规则处理函数签名：**
 
@@ -1367,7 +1382,7 @@ def exit_rule(
 ### 5.1 版本策略
 
 - 采用 **语义化版本号**：`MAJOR.MINOR.PATCH`（如 `1.1.0`）。
-- 当前版本通过 `risk_engine.__version__` 暴露：`"1.1.0"`。
+- 当前版本通过 `risk_engine.__version__` 暴露：`"1.5.0"`。
 - 向后兼容的规则新增/配置项新增 → MINOR 升级。
 - 不兼容的接口变更（签名调整、删除公开类） → MAJOR 升级。
 - 文档/测试/缺陷修复 → PATCH 升级。

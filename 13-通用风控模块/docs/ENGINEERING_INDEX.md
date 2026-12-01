@@ -44,12 +44,16 @@
 │   ├── gate_rules.py       # 7 条门禁规则
 │   ├── position_rules.py   # 3 条仓位规则
 │   └── exit_rules.py       # 7 条离场规则
+├── scripts/                 # 运维/观察脚本
+│   └── exit_shadow_runner.py  # 离场影子模式（只观察不下单）
 ├── docs/                    # 技术文档
 │   ├── TECHNICAL_DESIGN.md  # 技术设计文档
 │   ├── ENGINEERING_INDEX.md # 工程索引（本文件）
 │   └── API_SPEC.md        # API 规格
 ├── tests/                   # 单元测试
 │   ├── test_risk_engine.py # 24 个测试用例（核心引擎）
+│   ├── test_exit_rules_semantics.py # 11 个测试用例（离场规则语义回归）
+│   ├── test_exit_shadow_runner.py   # 3 个测试用例（影子模式）
 │   └── test_l1_ml_alert.py # 27 个测试用例（L1/ML/告警）
 ├── README.md
 └── __init__.py
@@ -81,12 +85,32 @@
 | position_rules.py | 3 | 仓位规则 |
 | exit_rules.py | 7 | 离场规则 |
 
+### 3.2.1 脚本层 (scripts/)
+
+| 文件 | 用途 | 安全边界 |
+|---|---|---|
+| exit_shadow_runner.py | 离场影子模式：读取 22 域持仓 → 13 域 ExitEngine 决策 → 写审计 | 只读账本、绝不下单、不写生产状态 |
+| refresh_regime_cache.py | 离线刷新 54 域 L1（T13 Hurst + D-E15 ADX）→ `artifacts/regime_cache.json`（原子写、单 symbol fail-open） | 只写缓存文件、不触碰生产表/生效配置 |
+| optimize_exit_params.py | 按 regime 搜索离场参数（chandelier / 止损 / 跟踪），trial 级 checkpoint 续跑 + `--detach`；输出建议 JSON（`applied:false`） | 只读 K 线、只写 artifacts；**绝不写 param_center 生效配置** |
+| exit_gate_backtest.py | walk-forward 门禁回测（13 域 vs OCO，逐笔 regime 感知 + 不跨笔复利），输出 AC-7 门禁 JSON | 只读 K 线、只写 artifacts；绝不下单 |
+
 ### 3.3 测试层 (tests/)
 
 | 文件 | 测试类 | 测试数 |
 |---|---|---|
 | test_risk_engine.py | TestRiskContext, TestRuleRegistry, TestRiskEngine, TestPositionState | 24 |
 | test_l1_ml_alert.py | TestL1Assessor, TestMLModel, TestAlertNotifier, TestEngineIntegration | 27 |
+| test_regime_adapter.py | 映射 / 缓存 / fail-open | 14 |
+| test_exit_regime_config.py | merge / engine regime / RiskEngine 转发 / fail-open | 10 |
+| test_chandelier_trailing.py | 多空滚动极值 / 单调性 / 保本 guard / fail-open | 7 |
+| test_regime_time_exemption.py | 趋势豁免 / chop 收紧 / P0 不受影响 | 5 |
+| test_exit_rules_semantics.py | 既有离场语义回归 | 11 |
+| test_exit_shadow_runner.py | 影子 runner 决策/持久化 | 3 |
+| test_gate_factory.py | 门禁工厂 | 10 |
+| test_risk_capital_import.py | 资金导入 | 4 |
+| test_refresh_regime_cache.py | 缓存构建 / 原子写 / fail-open | 4 |
+| test_optimize_exit_params.py | 搜索空间 / 采样确定性 / 评估 / 续跑 / 无 param_center 副作用 | 14 |
+| test_exit_gate_backtest.py | 分折 / OCO / 稳定性 / regime 感知门禁 / fail-closed | 11 |
 
 ---
 
@@ -134,7 +158,7 @@ experiments/ → 可接入（待接入）
 | register_default_rules() | 注册所有默认规则 | - |
 | pre_trade_check(signal, context) | 事前风控检查 | RiskCheckResult |
 | calculate_position(signal, context, modifier) | 仓位计算 | PositionSizeResult |
-| check_exit(position, market, context) | 离场决策 | ExitResult |
+| check_exit(position, market, context, extra, exit_regime) | 离场决策（按 regime 加载参数集） | ExitResult |
 | full_pre_trade(signal, context) | 完整事前流程（门禁+仓位） | dict |
 | assess_value_risk(position, features, l1_mode) | L1价值-风险评估 | L1AssessmentResult |
 | load_ml_model(name, meta_path) | 加载ML模型 | bool |
@@ -179,9 +203,9 @@ experiments/ → 可接入（待接入）
         "default_stop_pct": 0.03,
     },
     "exit": {
-        "max_loss_stop": {"max_loss_pct": 0.10},
+        "max_loss_stop": {"max_loss_margin_pct": 0.5},
         "stop_loss_barrier": {"stop_method": "pct", "stop_loss_pct": 0.03},
-        "take_profit_barrier": {"tp_method": "rr", "rr_ratio": 2.0},
+        "take_profit_barrier": {"tp_method": "rr", "rr_ratio": 2.0, "stop_method": "pct"},
         "trailing_stop": {"trailing_arm_pct": 0.03, "trailing_pct": 0.02},
     }
 }
@@ -197,6 +221,7 @@ experiments/ → 可接入（待接入）
 | TestRuleRegistry | 4 | 注册获取、优先级排序、启用禁用、装饰器注册 |
 | TestRiskEngine | 14 | 初始化、门禁通过/熔断/降级/连续亏损、仓位计算/调整、离场持有/止损/止盈/最大亏损、完整流程、规则列表、状态查询 |
 | TestPositionState | 2 | 有效盈亏、多空判断 |
+| TestExitRulesSemantics | 11 | trailing 长短/ATR 自维护激活与触发、max_loss 保证金/价格双口径、RR 与止损口径一致、P1 不入执行链 |
 | TestL1Assessor | 10 | hold_risk基础/高回撤、MRD方向性/调整、ML调整、L2动作持有/平仓、滞回状态、风险预算、Regime偏移 |
 | TestMLModel | 6 | 不存在文件加载、空模型预测、空Committee、注册表、注册表预测、metaJSON加载 |
 | TestAlertNotifier | 7 | 事件创建、卡片构建、文本构建、告警发送、级别过滤、便捷方法、限频 |

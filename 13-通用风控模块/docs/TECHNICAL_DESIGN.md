@@ -133,10 +133,51 @@
 | P2 | 三重屏障 | time_barrier | 时间屏障 |
 | P3 | 行为约束 | trailing_stop | 跟踪止损 |
 
+> **P1 定位（重要）**：P1「价值-风险评估」（`core/l1_assessor.py`）**不在 `ExitEngine.check()`
+> 执行链内**，依据硬约束 A9（AI 建议面禁止进入统一执行链），它只作为建议层
+> （`hold_risk`/`hold_value` → REDUCE/RAISE_TP 提示），由上层读取后决策，不得自动驱动平仓。
+> 因此 `register_default_exit_rules` 只注册上表 7 条规则。
+
+**关键规则语义：**
+
+| 规则 | 语义要点 |
+|---|---|
+| `max_loss_stop` | 双口径：`max_loss_margin_pct`（保证金亏损比例，默认 0.5，**与杠杆无关地保护保证金**）优先；兼容旧 `max_loss_pct`（价格变动比例，杠杆独立）。**不再乘杠杆**，修复高杠杆仓永不触发的缺陷 |
+| `take_profit_barrier` | RR 模式的**风险距离与止损口径一致**：`stop_method="atr"`（默认，与 `stop_loss_barrier` 一致）时用 `entry×atr_pct×atr_stop_multiplier`，否则用 `stop_loss_pct`，再乘 `rr_ratio`。修复「ATR 止损但 RR 用固定百分比 → 真实盈亏比失真」 |
+| `trailing_stop` | **自维护**跟踪状态：内部更新 `position.mfe_pnl_pct` / `trailing_armed` / `trailing_stop_price`（旧实现只读不写 → 永不激活）。跟踪距离支持 `trailing_method="pct"`（峰值回撤）、`"atr"`（`entry×atr_pct×trailing_atr_multiplier`）或 `"chandelier"`（N 期滚动极值 ∓ k×ATR，趋势期让利润奔跑），止损价只朝有利方向收紧且激活后不越过保本价 |
+
+**regime 分支契约：** 配置可声明 `exit_regimes: {trend: {...}, chop: {...}}` 子树（与基础配置同构、按规则名深合并）。`check_exit(..., exit_regime=...)` 仅切换参数集，**不改变规则优先级与命中口径**——P0 损失类离场（`max_loss_stop`/`liquidation_buffer`）在任何 regime 下都必须正常触发；trend 只放宽时间类（`max_hold_time`/`time_barrier`）与切换 trailing 口径。54 域 L1（T13 Hurst + D-E15 ADX）→ 离散 `trend`/`chop`/`default` 的映射由 `core/regime_adapter` 完成，热路径走缓存、fail-open 降级 `default`。
+
+**离场 SSoT：** 13 域是全仓离场决策的唯一真相源。16 域 `technical_exit_adapter` / `a9_exit_decision` / `trailing_stop` 已弃用并迁移至 13 域；文件与 `run_trailing_stop_runner.sh` 路径保留不变（云端 systemd 共用）。
+
 **执行机制：**
 - 按优先级（P0→P3）顺序检查
 - 返回最高优先级的离场动作
 - P0 触发后立即返回（一票否决）
+
+**回测验证与参数标定（2026-12-01）：**
+- 样本：从 22 域账本 709 条成交按 FIFO 重建 **85 笔**完整回合（50 域 76 / 23 域 9），按时间 70/30 切分样本内(57)/样本外(25)；OKX 历史 K 线（按持仓时长选 5m/15m/1H）bar-by-bar 驱动真实 `ExitEngine`
+- 参数网格 162 组（stop 2/3/4% × tp 4/6/8% × arm 2/3/5% × trail 1.5/2.5/4% × margin 0.3/0.5）
+- 结果：
+  - 样本内：实际 OCO avg **+0.77%**（sum +43.76%，worst -4.09%）；13 域默认 avg -0.38%；网格最优 avg **-0.27%**（stop4%/tp6%/arm2%/trail2.5%）
+  - 样本外：实际 OCO avg **-0.45%**（sum -11.37%，worst **-9.14%**）；13 域最优 avg **+0.18%**（sum +4.55%，worst **-4.67%**）
+  - 分域 50（n=48）最优：stop4% / tp6% / arm5% / trail4% / margin0.5 → avg -0.16%
+- **结论**：13 域离场在趋势期（样本内）会因分批止盈/移动止盈**截断赢家**，跑输 OCO；在震荡/回撤期（样本外）显著**降低尾部亏损**。当前**不具备替代 OCO 的条件**；23 域样本仅 9 笔，不足以独立标定。需前向影子数据继续验证。
+
+**影子模式（`scripts/exit_shadow_runner.py`，2026-12-01 起）：**
+- 定位：只观察、绝不下单、只读账本（`sqlite mode=ro`），把"若不干预会怎样"写入 `runtime/shadow/shadow_decisions.jsonl`
+- 数据源：22 域 `positions(status=open)` + OKX 公共行情标记价（失败回退账本最新成交价）
+- 状态：跨轮持久化 `mfe_pnl_pct` / `trailing_armed` / `trailing_stop_price`（`runtime/shadow/state.json`）
+- 已知约束：50/23 域为波段持仓（实盘常见 12~17 天），`max_hold_time` 默认放宽到 30 天仅供观察，正式接入前必须按域标定
+- 实盘冒烟（2026-12-01，9 个 50 域持仓）：7 hold / 2 reduce（MSTR +8.32%、UNI 多 +6.72% 触发止盈减仓），符合预期
+
+**参数优化与门禁回测（2026-12-01）：**
+- `scripts/optimize_exit_params.py`：按 regime 搜索离场参数（trend 含 chandelier/止损/跟踪、chop 含跟踪），确定性采样 + checkpoint 续跑 + `--detach`；输出建议 JSON（`applied:false`），**不写 param_center 生效配置**。
+- `scripts/exit_gate_backtest.py`：walk-forward 分折，13 域 vs OCO 基线；**逐笔开仓前 200 根尾窗因果判定 regime**（仅 trend 交易计入趋势门禁），**不跨笔复利**回撤；输出 AC-7 门禁 JSON。
+- 当前结论（BTC/ETH/SOL）：`trend_avg_pnl_nonneg` 与 `not_worse_than_oco` 通过；`drawdown_ok`（DD 56.5%/38.9%/64.4%）与折稳定性（2/1/2）未达标。**用户决策**：以 OCO 止盈止损兜底接受，继续推进灰度；上线前必须具备一键回退（Task 10）。
+- **接入边界**：14 域 v15 已接 `_shadow_check_exit`（独立 ExitEngine，只记录 `shadow_*`，不驱动平仓），作为停止 16 域前的观察兜底。
+
+
 
 ---
 
@@ -213,7 +254,7 @@ pre_trade_check(signal, context, extra=None) -> RiskCheckResult
 calculate_position(signal, context, position_modifier=1.0, extra=None) -> PositionSizeResult
 
 # 离场决策
-check_exit(position, market=None, context=None, extra=None) -> ExitResult
+check_exit(position, market=None, context=None, extra=None, exit_regime=None) -> ExitResult
 
 # 完整事前流程（门禁+仓位）
 full_pre_trade(signal, context, extra=None) -> dict
@@ -346,7 +387,8 @@ results = registry.execute_chain(RuleCategory.GATE, signal=signal, context=conte
 最大亏损止损 — 亏损达到最大阈值立即平仓。
 
 **配置项：**
-- `max_loss_pct` (default: 0.10)：最大亏损百分比
+- `max_loss_margin_pct` (default: 0.5)：最大亏损占**保证金**比例（与杠杆无关，推荐口径）
+- `max_loss_pct` (default: 0.10)：兼容旧口径，最大亏损占**价格**比例（杠杆独立，不再乘杠杆）
 
 #### liquidation_buffer (P0)
 强平安全缓冲 — 接近强平价时提前平仓。
@@ -389,7 +431,11 @@ results = registry.execute_chain(RuleCategory.GATE, signal=signal, context=conte
 
 **配置项：**
 - `trailing_arm_pct` (default: 0.03)：激活阈值百分比
-- `trailing_pct` (default: 0.02)：跟踪回撤百分比
+- `trailing_pct` (default: 0.02)：跟踪回撤百分比（`trailing_method="pct"`）
+- `trailing_method` (default: "pct")：跟踪口径 `"pct"` / `"atr"` / `"chandelier"`
+- `trailing_atr_multiplier` (default: 2.5)：ATR 口径倍数（`trailing_method="atr"`）
+- `chandelier_N` (default: 22)：Chandelier 滚动窗口周期数
+- `chandelier_k` (default: 3.0)：Chandelier ATR 倍数；追踪价 = 滚动最高/最低 ∓ k×ATR
 
 ---
 
@@ -413,7 +459,7 @@ engine = RiskEngine({
         "default_stop_pct": 0.03,
     },
     "exit": {
-        "max_loss_stop": {"max_loss_pct": 0.10},
+        "max_loss_stop": {"max_loss_margin_pct": 0.5},
         "stop_loss_barrier": {"stop_method": "pct", "stop_loss_pct": 0.03},
         "take_profit_barrier": {"tp_method": "rr", "rr_ratio": 2.0},
     },

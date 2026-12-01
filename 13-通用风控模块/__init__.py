@@ -52,7 +52,7 @@ from .core.l1_assessor import ExitFeatureSet, L1Mode, L1ValueRiskAssessor, L2Hys
 from .core.ml_model import CommitteeModel, MLModelRegistry, MLRiskModel, ModelPrediction
 from .core.registry import RuleRegistry
 
-__version__ = "1.1.0"
+__version__ = "1.5.0"
 __all__ = [
     "RiskEngine",
     "RiskContext",

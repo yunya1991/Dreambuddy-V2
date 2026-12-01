@@ -2,7 +2,123 @@
 
 > **定位**：记录每次变更的原因、内容、影响范围、验证方式与回滚策略
 > **格式**：[版本] - 日期 → 变更类型（新增/修改/修复/删除）
-> **当前版本**：v1.2.0 | **更新日期**：2026-11-14
+> **当前版本**：v1.5.0 | **更新日期**：2026-12-01
+
+---
+
+## [v1.5.0] - 2026-12-01
+
+### 离场参数优化 + 门禁回测 + v15 影子接入
+
+#### 新增
+
+- **离场参数优化管线**（`scripts/optimize_exit_params.py`）：按 regime 搜索参数——trend 搜 `chandelier_N[10,30]` / `chandelier_k[1.5,4.0]` / `trailing_arm_pct[1%,5%]` / `stop_loss_pct[4%,12%]`，chop 搜 `trailing_pct[1%,3%]` / `trailing_arm_pct[1%,4%]`；`seed×1_000_003+trial` 确定性采样；复用 `ExitEngine` 逐 bar 模拟；trial 级 checkpoint 原子增量写盘 + 按 `symbol/regime/seed/口径` 校验续跑；`--detach` 脱会话。**输出建议 JSON 且 `applied:false`，绝不写 param_center 生效配置**。
+- **门禁回测**（`scripts/exit_gate_backtest.py`）：walk-forward 分折，13 域 vs OCO 基线（1.5% SL / 3% TP）；**逐笔开仓前 200 根尾窗因果判定 regime**（trend 用 trend 参数、否则 chop）；**不跨笔复利**回撤口径；输出 AC-7 门禁 JSON（`trend_avg_pnl_nonneg` / `drawdown_ok` / `not_worse_than_oco` / `fold_stability_ok`）。
+- **regime 缓存离线刷新**（`scripts/refresh_regime_cache.py`）：54 域 L1（T13 Hurst + D-E15 ADX）→ `artifacts/regime_cache.json`，原子写、单 symbol fail-open。
+- **v15 影子接入**（14 域 `core/v15_trader.py`）：`_shadow_check_exit` 使用**独立** ExitEngine（含 trend/chop 覆盖层）在 `check_take_profit` 内只读评估，写 `shadow_*` 观察字段；**绝不触发真实平仓/减仓**，异常 fail-open。
+
+#### 验证
+
+- 13 域 `tests/` 全部 **13 个文件**退出码 0；`test_optimize_exit_params`(14) + `test_exit_gate_backtest`(11) + `test_refresh_regime_cache`(4) 全绿。
+- 门禁复测（BTC/ETH/SOL，trend+chop 最优参数）：`trend_avg_pnl_nonneg` 与 `not_worse_than_oco` 三标的**全部通过**（trend avg +2.23%/+3.73%/+1.75%）。
+
+#### 已知限制与决策
+
+- 门禁 `drawdown_ok`（DD 56.5%/38.9%/64.4% > 35%）与折稳定性（2/1/2 < 3）**未达标**。
+- **用户决策（2026-12-01）**：因 OCO 止盈止损兜底，接受当前 DD/稳定性结果，继续推进灰度；上线必须具备一键回退（Task 10）。
+
+---
+
+## [v1.4.0] - 2026-12-01
+
+### 离场统一收口：regime 分支 + Chandelier + 趋势豁免 + 16 域弃用
+
+#### 新增
+
+- **regime 离场参数加载**（AC-2/3）：`core/exit_engine` 新增 `merge_regime_config` / `resolve_regime_config`，`RiskEngine.check_exit` 增加 `exit_regime` 入参，按 `exit_regimes.<regime>` 深合并覆盖层加载参数、不污染基础配置；缺省/未知 fail-open 回退默认。配套 `tests/test_exit_regime_config.py` 10 项。
+- **54 域 L1 → 离散 regime 适配器**（AC-1）：`core/regime_adapter` 将 T13 Hurst + D-E15 ADX 映射为 `trend`/`chop`/`default`，热路径走 `artifacts/regime_cache.json` 缓存（TTL 1h）、fail-open 降级 `default`，模块级不 import 54 域。配套 `tests/test_regime_adapter.py` 14 项。
+- **Chandelier 滚动极值追踪止损**（AC-4）：`trailing_stop` 新增 `trailing_method="chandelier"`，追踪价 = N 期滚动最高/最低 ∓ k×ATR，保持单调性 + 保本 guard；窗口优先 `extra["highs"]/["lows"]`，否则自维护 `position.metadata["_px_window"]`，数据不足 fail-open。影子 runner 持久化窗口并按 symbol 透传 `exit_regime`。配套 `tests/test_chandelier_trailing.py` 7 项。
+- **趋势期豁免时间类离场**（AC-5）：trend 覆盖层放宽 `max_hold_time` / `time_barrier` 到 365 天，chop/default 保持收紧；纯配置驱动不硬编码，P0 损失类离场不受影响。配套 `tests/test_regime_time_exemption.py` 5 项。
+
+#### 弃用
+
+- 16 域 `technical_exit_adapter` / `a9_exit_decision` / `trailing_stop` 标记弃用，离场决策统一收口 13 域（SSoT）；文件与 `run_trailing_stop_runner.sh` 路径保留不变（云端 systemd 共用）。
+
+#### 修复
+
+- 文档一致性：修正 `max_loss` 默认值漂移（配置示例由 `max_loss_pct: 0.10` 更正为 `max_loss_margin_pct: 0.5`，与代码口径一致）；补全 `check_exit` 的 `exit_regime` 签名与 regime 分支契约文档。
+
+#### 验证
+
+- 13 域 `tests/` 全部 10 个文件退出码 0；新增 36 项 + 既有回归无退化（`pct`/`atr` 旧 trailing 分支逐字节保留）。
+
+## [v1.3.0] - 2026-12-01
+
+### 离场参数标定（扩样 + 样本外）与影子模式观察
+
+#### 新增
+
+- **新增**: `scripts/exit_shadow_runner.py` — 离场影子模式（只观察、绝不下单）
+  - 只读 22 域 `position_ledger.db`（`mode=ro`），标记价取 OKX 公共行情、失败回退账本最新成交价
+  - 跨轮持久化 `mfe_pnl_pct` / `trailing_armed` / `trailing_stop_price` 至 `runtime/shadow/state.json`
+  - 决策写 `runtime/shadow/shadow_decisions.jsonl`（`shadow=true, executed=false`）
+- **新增**: `tests/test_exit_shadow_runner.py` — 3 项（只读零写入 / 审计输出 / 状态持久化）
+
+#### 标定结论（85 笔真实回合，70/30 切分）
+
+- 样本内（趋势期）：实际 OCO avg `+0.77%`，13 域最优 `-0.27%` → 13 域截断赢家，跑输
+- 样本外（震荡期）：实际 OCO avg `-0.45%` / worst `-9.14%`，13 域最优 `+0.18%` / worst `-4.67%` → 显著降低尾部亏损
+- **决策：不替换 OCO**（趋势期劣势明确）；以影子模式前向取证
+- 23 域仅 9 笔，样本不足，暂不独立标定
+
+#### 已知约束
+
+- 50/23 域为波段持仓（实盘 12~17 天），`max_hold_time` 影子配置放宽至 30 天，正式接入前需按域标定
+- 影子 runner 尚未部署云端（本地验证完成，待明确授权）
+
+#### 验证
+
+- `tests/test_exit_shadow_runner.py` 3 项全绿；`test_exit_rules_semantics.py` 11 项、`test_risk_engine.py` 24 项全绿
+- 云端账本副本真实冒烟：9 个 50 域持仓 → 7 hold / 2 reduce，符合预期
+
+---
+
+## [v1.2.1] - 2026-12-01
+
+### 离场逻辑三维排查与修复（理论 · 语义 · 回测）
+
+#### 修复
+
+- **修复**: `rules/exit_rules.py::trailing_stop` — 自维护跟踪状态
+  - 旧实现只读 `position.mfe_pnl_pct` / `trailing_armed` / `trailing_stop_price`、从不更新，`trail_pct` 标 `noqa: F841` 未使用 → 规则永久无法激活
+  - 现内部更新 MFE、激活标志与跟踪止损价（只朝有利方向收紧），支持 `trailing_method="pct"|"atr"`
+- **修复**: `rules/exit_rules.py::max_loss_stop` — 杠杆语义倒置
+  - 旧实现阈值 `max_loss_pct × leverage` 与 `eff_loss=|pnl_pct|×leverage` 相消，等价于价格反向 10%，10x 仓亏 50% 保证金不触发、接近强平才触发
+  - 改为保证金口径 `max_loss_margin_pct`（默认 0.5）优先；兼容 `max_loss_pct` 价格口径且**不再乘杠杆**
+- **修复**: `rules/exit_rules.py::take_profit_barrier` — RR 口径不一致
+  - 旧实现 `tp = entry×stop_loss_pct×rr_ratio`，与 `stop_method="atr"` 的真实止损距离不符，高波动标的真实盈亏比被压到 <1
+  - 改为按 `stop_method` 计算风险距离后再乘 `rr_ratio`
+- **澄清**: `core/exit_engine.py` 与 `register_default_exit_rules` 文档 — 明确 P1 为建议层、不在 `check()` 链内（A9 硬约束），消除「P1 是主体」的误导
+
+#### 新增
+
+- **新增**: `tests/test_exit_rules_semantics.py` — 10 项语义回归用例（trailing 长短双向/ATR、max_loss 双口径、RR 一致性、P1 不入链）
+
+#### 验证
+
+- `tests/test_exit_rules_semantics.py` 10 项全绿；`tests/test_risk_engine.py` 24 项全绿
+- 回测：15 笔真实回合（50/23 域）OKX 5m K 线 bar-by-bar 驱动真实 ExitEngine
+  - 13 域（修复后）avg `-0.18%` / 胜率 `27%` / 累计 `-2.69%` / 最差 `-3.45%`
+  - 22 域实际 OCO avg `-0.33%` / 胜率 `20%` / 累计 `-5.01%` / 最差 `-4.28%`
+
+#### 影响面
+
+- 仅 `13-通用风控模块` 内部规则实现与文档；22/16/11/14 零改动
+- 13 域 `ExitEngine` 当前无生产消费者（仅 14 域实例化且只调用事前门禁），本次修复不改变任何实盘行为
+
+#### 回滚
+
+- `git revert` 对应提交即可；无数据结构/表结构变更，无迁移
 
 ---
 

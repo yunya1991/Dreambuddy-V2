@@ -175,6 +175,7 @@ class RiskEngine:
         market: Optional[MarketSnapshot] = None,
         context: Optional[RiskContext] = None,
         extra: Optional[Dict[str, Any]] = None,
+        exit_regime: Optional[str] = None,
     ) -> ExitResult:
         """离场决策检查
 
@@ -185,6 +186,8 @@ class RiskEngine:
             market: 市场快照
             context: 风控上下文
             extra: 额外参数
+            exit_regime: 离场 regime（"trend" / "chop" / None）。透传给
+                ``ExitEngine.check``，按 regime 加载对应参数集；None 用基础默认。
 
         Returns:
             ExitResult 离场决策结果
@@ -192,7 +195,7 @@ class RiskEngine:
         if not self._default_rules_registered:
             self.register_default_rules()
 
-        return self.exit_engine.check(position, market, context, extra)
+        return self.exit_engine.check(position, market, context, extra, exit_regime=exit_regime)
 
     def full_pre_trade(
         self,
