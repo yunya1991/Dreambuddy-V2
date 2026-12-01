@@ -117,6 +117,8 @@ def _audit_records(tmp_path):
 
 
 def test_disabled_by_default_never_reads_or_trades(tmp_path, monkeypatch):
+    monkeypatch.delenv("EXIT_AUTHORITY_ENABLED", raising=False)
+    monkeypatch.delenv("EXIT_AUTHORITY_KILL", raising=False)
     monkeypatch.delenv("22_EXIT_AUTHORITY_ENABLED", raising=False)
     monkeypatch.delenv("22_EXIT_AUTHORITY_KILL", raising=False)
     authority, gateway, engine, okx = _authority(tmp_path, action="close", enabled=None)
@@ -127,6 +129,17 @@ def test_disabled_by_default_never_reads_or_trades(tmp_path, monkeypatch):
     assert gateway.submitted == []
     assert okx.calls == 0, "关闭时不得读取持仓"
     assert engine.calls == []
+
+
+def test_enabled_env_switch_runs(tmp_path, monkeypatch):
+    monkeypatch.setenv("EXIT_AUTHORITY_ENABLED", "1")
+    authority, gateway, engine, _okx = _authority(tmp_path, action="hold", enabled=None)
+
+    summary = authority.run_once()
+
+    assert "disabled" not in str(summary.get("skipped"))
+    assert len(engine.calls) == 1
+    assert gateway.submitted == []
 
 
 # ── 2. HOLD 不动作 ───────────────────────────────────────────────────

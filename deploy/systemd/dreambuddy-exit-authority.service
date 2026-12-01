@@ -9,7 +9,7 @@ User=luke
 Group=luke
 WorkingDirectory=/home/luke/dreambuddy/22-执行引擎中心
 Environment="HOME=/home/luke"
-Environment="22_EXIT_AUTHORITY_ENABLED=1"
+Environment="EXIT_AUTHORITY_ENABLED=1"
 Environment="PYTHONUNBUFFERED=1"
 ExecStart=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/22-执行引擎中心/exit_authority.py --loop --live --interval 60
 # 13 引擎在个别 tick 异常不应杀进程（模块本身 fail-open）；进程退出则自动拉起

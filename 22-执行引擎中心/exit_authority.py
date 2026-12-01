@@ -11,9 +11,10 @@ SPEC: ``.trae/specs/13域离场统一收口与实盘接入/tasks.md`` Task 10
   由 OCO 兜底。
 
 安全约束：
-- ``22_EXIT_AUTHORITY_ENABLED`` 默认关闭（未显式开启绝不读持仓/下单）；
-- kill switch：``22_EXIT_AUTHORITY_KILL=1`` 或 ``runtime/EXIT_AUTHORITY_KILL``
-  文件存在 → 每 tick 检查并整轮阻断；
+- ``EXIT_AUTHORITY_ENABLED`` 默认关闭（未显式开启绝不读持仓/下单）；
+  systemd 不接受数字开头的变量名，故同时兼容历史名 ``22_EXIT_AUTHORITY_ENABLED``；
+- kill switch：``EXIT_AUTHORITY_KILL=1``（兼容 ``22_EXIT_AUTHORITY_KILL``）或
+  ``runtime/EXIT_AUTHORITY_KILL`` 文件存在 → 每 tick 检查并整轮阻断；
 - FAIL-OPEN：持仓/引擎/下单任何异常只留痕，不抛给调用方（OCO 仍在）；
 - 幂等：同持仓平仓后在 ``idempotent_window_s`` 内不重复提交；
 - 跨 tick 持有 ``mfe / trailing_armed / trailing_stop / px_window`` 状态，
@@ -39,6 +40,11 @@ DEFAULT_AUDIT_PATH = Path(__file__).resolve().parent / "audit" / "exit_authority
 SOURCE_TAG = "13-exit-authority"
 
 _ENABLED_VALUES = ("1", "true", "on", "yes")
+# systemd 拒绝数字开头的环境变量名；新名合法，旧名保留供 shell 兼容
+_ENABLED_ENV = "EXIT_AUTHORITY_ENABLED"
+_LEGACY_ENABLED_ENV = "22_EXIT_AUTHORITY_ENABLED"
+_KILL_ENV = "EXIT_AUTHORITY_KILL"
+_LEGACY_KILL_ENV = "22_EXIT_AUTHORITY_KILL"
 
 # 与 13 域影子 runner 同一份离场参数集（单一来源，避免两处配置漂移）
 DEFAULT_EXIT_CONFIG: Dict[str, Any] = {
@@ -207,7 +213,7 @@ class ExitAuthority:
         okx_client: 需暴露 ``get_positions()``；None 时必须注入 position_source。
         engine: 可注入的 13 离场引擎（测试/复用）；None 时按 config 构造。
         position_source: 可选持仓来源 callable，返回 get_positions 同构 dict。
-        enabled: None 时读 ``22_EXIT_AUTHORITY_ENABLED``；显式 bool 覆盖（测试用）。
+        enabled: None 时读 ``EXIT_AUTHORITY_ENABLED``；显式 bool 覆盖（测试用）。
         live: False 时只决策与留痕、不提交订单（dry-run）。
     """
 
@@ -248,10 +254,13 @@ class ExitAuthority:
     def _enabled(self) -> bool:
         if self._enabled_override is not None:
             return bool(self._enabled_override)
-        return str(os.getenv("22_EXIT_AUTHORITY_ENABLED", "0")).strip().lower() in _ENABLED_VALUES
+        for name in (_ENABLED_ENV, _LEGACY_ENABLED_ENV):
+            if str(os.getenv(name, "0")).strip().lower() in _ENABLED_VALUES:
+                return True
+        return False
 
     def _killed(self) -> bool:
-        if str(os.getenv("22_EXIT_AUTHORITY_KILL", "0")).strip() == "1":
+        if any(str(os.getenv(name, "0")).strip() == "1" for name in (_KILL_ENV, _LEGACY_KILL_ENV)):
             return True
         try:
             return self.kill_file.exists()
