@@ -24,10 +24,13 @@ from typing import Any, Callable
 from .direction_strength import DirectionStrength, FusedClass
 from .event_tag import strength_multiplier_from
 from .news_event_source import NewsTarget, NewsTrack
+from .sector_map import (
+    load_thresholds,
+)
 
 __all__ = ["EventGateRunner", "default_state_path"]
 
-SCHEMA_VERSION = "1.1"
+SCHEMA_VERSION = "1.2"
 DEFAULT_ON = 0.75
 DEFAULT_OFF = 0.55
 DEFAULT_STALE_AFTER_S = 1800
@@ -114,6 +117,10 @@ class EventGateRunner:
         rhythm_provider: Callable[[NewsTrack], dict] | None = None,
         positioning_provider: Callable[[str], dict] | None = None,
         m1_provider: Callable[[NewsTrack, datetime], dict] | None = None,
+        sector_enabled: bool = True,
+        sector_on: float | None = None,
+        sector_off: float | None = None,
+        sector_thresholds_path: str | Path | None = None,
     ) -> None:
         self.state_path = Path(state_path) if state_path else default_state_path()
         self.audit_path = (
@@ -130,6 +137,11 @@ class EventGateRunner:
         self.rhythm_provider = rhythm_provider
         self.positioning_provider = positioning_provider
         self.m1_provider = m1_provider
+        self.sector_enabled = bool(sector_enabled)
+        default_on, default_off, thresholds_degraded = load_thresholds(sector_thresholds_path)
+        self.sector_on = float(sector_on if sector_on is not None else default_on)
+        self.sector_off = float(sector_off if sector_off is not None else default_off)
+        self.sector_thresholds_degraded = thresholds_degraded
         self._seq = 0
         self.audit_retain_days = max(1, int(audit_retain_days))
         self._audit_rotated_day: str | None = None
@@ -196,6 +208,17 @@ class EventGateRunner:
         ]
         reason_parts.insert(0, evaluation.reason)
 
+        sector_targets, symbol_targets, sector_component = self._sector_payload(
+            track, previous, moment
+        )
+        # 赛道层独立生效：类别层 inactive 但有赛道目标时，顶层状态置 active 以允许拦截
+        if (sector_targets or symbol_targets) and state_name == "inactive":
+            state_name = "active"
+            if sector_component.get("conflict"):
+                state_name = "inactive"
+            else:
+                reason_parts.insert(0, "sector: active")
+
         components = {
             "macro": evaluation.macro,
             "news": {
@@ -214,6 +237,7 @@ class EventGateRunner:
         m1 = self._m1(track, moment)
         if m1 is not None:
             components["m1"] = m1
+        components["sector"] = sector_component
 
         state = {
             "schema_version": SCHEMA_VERSION,
@@ -222,6 +246,8 @@ class EventGateRunner:
             "state": state_name,
             "thresholds": {"on": self.on, "off": self.off},
             "targets": targets,
+            "symbol_targets": symbol_targets,
+            "sector_targets": sector_targets,
             "components": components,
             "reason": "; ".join(reason_parts),
             "audit_id": self._next_audit_id(moment),
@@ -559,6 +585,71 @@ class EventGateRunner:
     def _next_audit_id(self, moment: datetime) -> str:
         self._seq += 1
         return f"EG-{moment.strftime('%Y%m%d-%H%M%S')}-{self._seq % 10000:04d}"
+
+    # ---------------------------------------------------------- 赛道层
+
+    def _sector_payload(
+        self,
+        track: NewsTrack,
+        previous: dict | None,
+        moment: datetime,
+    ) -> tuple[list[dict], list[dict], dict]:
+        """合并赛道候选与上一轮（滞回），返回 (sector_targets, symbol_targets, component)。"""
+        component = {
+            "available": self.sector_enabled,
+            "conflict": False,
+            "degraded": self.sector_thresholds_degraded,
+            "thresholds": {"on": self.sector_on, "off": self.sector_off},
+            "as_of": moment.isoformat(),
+        }
+        if not self.sector_enabled:
+            return [], [], component
+
+        previous_targets = [
+            item
+            for item in ((previous or {}).get("sector_targets") or [])
+            if isinstance(item, dict)
+        ]
+        candidates = [
+            item for item in (getattr(track, "sector_targets", ()) or ()) if isinstance(item, dict)
+        ]
+        active: list[dict] = []
+        for item in candidates:
+            if not self._target_fresh(item, moment):
+                continue
+            if float(item.get("strength") or 0.0) >= self.sector_on:
+                active.append(item)
+        active_ids = {str(item.get("sector_id")) for item in active}
+        for item in previous_targets:
+            if str(item.get("sector_id")) in active_ids:
+                continue
+            if not self._target_fresh(item, moment):
+                continue
+            if float(item.get("strength") or 0.0) >= self.sector_off:
+                active.append(item)
+
+        # 同一标的命中相反方向 → 赛道层冲突，本轮整层放行（不影响类别层）
+        directions: dict[str, set[str]] = {}
+        for item in active:
+            for symbol in item.get("symbols") or []:
+                directions.setdefault(str(symbol), set()).add(str(item.get("direction")))
+        if any(len(value) > 1 for value in directions.values()):
+            component["conflict"] = True
+            component["reason"] = "sector_conflict"
+            return [], [], component
+
+        symbols: list[dict] = []
+        for item in getattr(track, "symbol_targets", ()) or ():
+            if not isinstance(item, dict) or not self._target_fresh(item, moment):
+                continue
+            if float(item.get("strength") or 0.0) >= self.sector_on:
+                symbols.append(item)
+        return active, symbols, component
+
+    @staticmethod
+    def _target_fresh(item: dict, moment: datetime) -> bool:
+        expires = _parse_ts(item.get("expires_at"))
+        return expires is None or expires > moment
 
     def _persist(self, state: dict, moment: datetime) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)

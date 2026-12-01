@@ -1,6 +1,20 @@
 # 事件驱动策略系统 — 变更日志
 
-> **版本**：v2.0.3 | **更新日期**：2026-12-01
+> **版本**：v2.1.0 | **更新日期**：2026-12-01
+
+## [2.1.0] - 2026-12-01
+
+### 新增：赛道层事件禁开（SPEC-29 赛道层 v0.1，P0 本地落地）
+- 新增 `event_driven/sector_map.py`：半导体链 5 赛道（ai_memory / foundry / equipment / analog_mcu / eda_ip）、
+  事件→赛道识别（主体实体/产品/板块/供应链/领涨，≥2 维度）、赛道→core 标的映射、独立强度公式与阈值加载。
+- `news_event_source` 产出 `sector_targets` / `symbol_targets`（类别层逻辑不变）。
+- `event_gate_runner` 写 schema **1.2**，新增 `components.sector`（冲突/降级/阈值）；赛道层可独立把状态置 active。
+- `veto_reader` 新增 `check_sector_veto`：symbol > sector > class 三层判定、过期过滤、冲突放行。
+- 50 `run_live` / 22 `event_veto` 透传 `layer`、`reason_code`（`EVENT_SYMBOL_VETO_29` / `EVENT_SECTOR_VETO_29`）。
+- 开关：`EVENT_SECTOR_VETO=0` 可单独关闭赛道层；`EVENT_SECTOR_THRESHOLDS` 指向标定文件。
+- 新增测试 `tests/test_sector_map.py`（10）、`tests/test_sector_veto.py`（12）；29 域全量回归通过。
+- 11-30 MU 原文端到端复验：`semiconductor.ai_memory` long 0.6745 → MU 空单 `EVENT_SECTOR_VETO_29` 拦截，多单放行。
+- 生产仍为 S0 shadow，代码未部署云端；30 天报表脚本与 S1' 准入评审待办。
 
 ## [2.0.3] - 2026-12-01
 

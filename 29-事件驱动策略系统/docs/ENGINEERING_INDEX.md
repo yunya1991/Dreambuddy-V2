@@ -1,8 +1,8 @@
 # 事件驱动策略系统 — 工程索引
 
-> **版本**：v2.0-draft | **更新日期**：2026-11-30
+> **版本**：v2.1 | **更新日期**：2026-12-01
 > **模块定位**：主神经网络（42/50）的二层风控门禁 + 逆向平仓执行者（不再独立开仓）
-> **事实源**：`docs/SPEC-29二层门禁与新闻驱动-v0.1.md`
+> **事实源**：`docs/TECHNICAL_DESIGN.md`（唯一统一技术文档）；SPEC/RESEARCH 仅作设计决策与实验记录
 > **状态**：SPEC v0.1 已评审；P0 全部 + P1-1~P1-11 已落地（P1-7 90d 回放完成：LLM 未准入；P1-8 regime 覆盖；P1-9 技术指标仅 advisory + 权重先验校准；P1-11 vol/linkage 驱动分批与限额）
 
 ## 1. 模块概览
@@ -13,8 +13,9 @@
 
 | 文件 | 职责 |
 |------|------|
-| `event_driven/event_asset_matrix.py` | 39→canonical 归一、sub_type 推断、13 canonical × 11 桶 sign 矩阵、scope 路由 |
-| `event_driven/news_event_source.py` | 新闻按类别聚合方向/脉冲强度，输出 `NewsTrack` 与 `news_sentiment_score` |
+| `event_driven/event_asset_matrix.py` | 39→canonical 归一、sub_type 推断、15 canonical × 12 桶 sign 矩阵、scope 路由 |
+| `event_driven/news_event_source.py` | 新闻按类别聚合方向/脉冲强度，输出 `NewsTrack`（含 `sector_targets`/`symbol_targets`）与 `news_sentiment_score` |
+| `event_driven/sector_map.py` | 赛道层：半导体链 5 赛道、事件→赛道识别、赛道→core 映射、独立强度/阈值（SPEC-29 赛道层） |
 | `event_driven/news_writeback.py` | 情绪回写 `kline_data`（仅命中桶覆盖，FAIL-OPEN） |
 | `event_driven/event_gate_runner.py` | VetoState schema 1.1、0.75/0.55 滞回、原子写、审计 JSONL、激活通知 |
 | `event_driven/veto_reader.py` | VetoState 只读消费（fresh/hold、mode=live、方向冲突，FAIL-OPEN） |
@@ -100,6 +101,8 @@
 | `tests/test_event_dominance_controller.py` | EventDominanceController |
 | `tests/test_event_asset_matrix.py` | v2.0 矩阵：canonical/sub_type/11 桶/MACRO 广播/个股不外溢 |
 | `tests/test_news_event_source.py` | v2.0 新闻聚合：方向/强度/去噪/作用域/情绪回写 |
+| `tests/test_sector_map.py` | 赛道层：11-30 原文、仅 peer、无主体、credibility、极性、过期、注册表裁剪、阈值 |
+| `tests/test_sector_veto.py` | 赛道层门禁：三层判定、阈值边界、冲突放行、shadow、过期、schema 兼容、runner 落盘 |
 | `tests/test_news_writeback.py` | v2.0 回写：命中桶覆盖、无 target 保留、缓存、FAIL-OPEN |
 | `tests/test_event_gate_runner.py` | v2.0 VetoState：schema/滞回/原子写/损坏与过期容错/审计 |
 | `tests/test_regime_matrix.py` | P1-8 regime 覆盖：跨 regime 反向/危机黄金/缺失回退/规则顺序/新闻集成 |

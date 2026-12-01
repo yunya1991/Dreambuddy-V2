@@ -83,8 +83,10 @@ def deny_reason(symbol: str, direction: str, *, path: str | Path | None = None) 
         return ""
     event_ids = ",".join(str(e) for e in (match.get("event_ids") or [])) or "-"
     degraded = " degraded" if match.get("degraded") else ""
+    layer = match.get("layer") or "class"
+    sector = f" sector_id={match.get('sector_id')}" if match.get("sector_id") else ""
     return (
-        f"event_veto_29 asset_class={match.get('asset_class')} "
+        f"event_veto_29 layer={layer}{sector} asset_class={match.get('asset_class')} "
         f"veto_direction={match.get('direction')} order_direction={direction} "
         f"strength={match.get('strength')} audit_id={match.get('audit_id') or '-'} "
         f"event_ids={event_ids}{degraded}"

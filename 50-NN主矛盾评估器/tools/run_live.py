@@ -351,13 +351,21 @@ def run(
         veto = match_veto(inst_id, str(decision.get("direction") or ""))
         if veto:
             decision["vetoed"] = True
-            result["skipped"].append({"symbol": inst_id, "reason": "EVENT_VETO_29"})
+            result["skipped"].append(
+                {
+                    "symbol": inst_id,
+                    "reason": veto.get("reason_code") or "EVENT_VETO_29",
+                    "layer": veto.get("layer") or "class",
+                }
+            )
             result["vetoed"].append(
                 {
                     "symbol": inst_id,
                     "direction": decision.get("direction"),
                     "veto_direction": veto.get("direction"),
                     "asset_class": veto.get("asset_class"),
+                    "sector_id": veto.get("sector_id"),
+                    "layer": veto.get("layer"),
                     "strength": veto.get("strength"),
                     "audit_id": veto.get("audit_id"),
                 }

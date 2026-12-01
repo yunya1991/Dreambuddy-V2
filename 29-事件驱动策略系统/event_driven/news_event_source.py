@@ -38,6 +38,7 @@ from .event_asset_matrix import (
 )
 from .event_tag import EventTag, build_event_tag
 from .regime_matrix import regime_class_directions, regime_sign
+from .sector_map import aggregate_sector_signals
 
 __all__ = [
     "DIRECTION_EPS",
@@ -99,6 +100,9 @@ class NewsTrack:
     tighten_event_ids: tuple[str, ...] = ()
     # G-04：本窗口内出现的政策事件 canonical 类型（policy_support/policy_tightening）
     policy_event_types: tuple[str, ...] = ()
+    # 赛道层（SPEC-29 赛道层事件禁开 §4）：候选目标，阈值由 runner 决定
+    sector_targets: tuple[dict, ...] = ()
+    symbol_targets: tuple[dict, ...] = ()
 
 
 def default_hot_news_path() -> Path:
@@ -218,6 +222,9 @@ class NewsEventSource:
         moment = now or datetime.now(timezone.utc)
         regime_context = self._regime_context(moment)
 
+        items_list = [item for item in items if isinstance(item, dict)]
+        sector_payload = aggregate_sector_signals(items_list, now=moment)
+
         weighted_sum: dict[str, float] = defaultdict(float)
         weight_total: dict[str, float] = defaultdict(float)
         bucket_symbols: dict[str, set[str]] = defaultdict(set)
@@ -230,7 +237,7 @@ class NewsEventSource:
         seen_event_ids: set[str] = set()
         policy_types: set[str] = set()
 
-        for item in items:
+        for item in items_list:
             if not isinstance(item, dict):
                 continue
             if not self._passes_filters(item, moment):
@@ -333,6 +340,8 @@ class NewsEventSource:
             degraded=False,
             tighten_event_ids=tuple(dict.fromkeys(tighten_ids)),
             policy_event_types=tuple(sorted(policy_types)),
+            sector_targets=tuple(sector_payload.get("sector_targets") or ()),
+            symbol_targets=tuple(sector_payload.get("symbol_targets") or ()),
         )
 
     def sentiment_for_symbol(self, track: NewsTrack, symbol: str) -> float:

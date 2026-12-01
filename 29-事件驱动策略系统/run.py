@@ -88,6 +88,7 @@ def cmd_gate(args) -> None:
     """
     from event_driven.event_gate_runner import EventGateRunner
     from event_driven.news_event_source import NewsEventSource
+    from event_driven.sector_map import load_thresholds
 
     # 开关：env EVENT_GATE_MODE 优先于 --mode，便于云端用 drop-in 切 shadow→live（不改 unit）。
     mode = os.environ.get("EVENT_GATE_MODE") or args.mode
@@ -144,12 +145,23 @@ def cmd_gate(args) -> None:
             snapshot_path=snapshot,
         )
 
+    sector_enabled = str(os.environ.get("EVENT_SECTOR_VETO", "1")).lower() not in {
+        "0",
+        "false",
+        "off",
+        "no",
+    }
+    sector_on, sector_off, _ = load_thresholds(os.environ.get("EVENT_SECTOR_THRESHOLDS"))
+
     runner = EventGateRunner(
         mode=mode,
         notifier=(_notify if mode == "live" else None),
         regime_provider=regime_provider,
         tech_provider=tech_provider,
         m1_provider=m1_provider,
+        sector_enabled=sector_enabled,
+        sector_on=sector_on,
+        sector_off=sector_off,
     )
     source = NewsEventSource(hot_news_path=args.hot_news or None, regime_provider=regime_provider)
     kill_file = BASE_DIR / "runtime" / "EVENT_GATE_KILL"

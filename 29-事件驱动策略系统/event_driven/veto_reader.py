@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -27,8 +28,10 @@ __all__ = [
     "DEFAULT_FRESH_S",
     "DEFAULT_HOLD_S",
     "DEFAULT_THRESHOLD",
+    "DEFAULT_SECTOR_THRESHOLD_ON",
     "load_veto_state",
     "check_veto",
+    "check_sector_veto",
     "evaluate_symbol_veto",
     "bucket_of",
 ]
@@ -40,8 +43,10 @@ DEFAULT_THRESHOLD = 0.75  # D4：0.75 进入
 
 _VALID_DIRS = ("long", "short")
 _ENFORCE_STATES = ("active", "hold")
+DEFAULT_SECTOR_THRESHOLD_ON = 0.65
 
 _bucket_fn: Any = None
+_sector_mod: Any = None
 
 
 def _parse_ts(value: Any) -> datetime | None:
@@ -82,6 +87,34 @@ def bucket_of(symbol: str) -> str | None:
         return None
 
 
+def _sector() -> Any:
+    """懒加载 sector_map.py（与 bucket_of 同样的文件路径方式，避免包依赖）。"""
+    global _sector_mod
+    if _sector_mod is not None:
+        return _sector_mod or None
+    try:
+        path = Path(__file__).resolve().with_name("sector_map.py")
+        spec = importlib.util.spec_from_file_location("_event_sector_map_veto", path)
+        if spec is None or spec.loader is None:
+            raise ImportError("sector_map spec unavailable")
+        module = importlib.util.module_from_spec(spec)
+        # dataclass 需要模块在 sys.modules 中可解析（standalone 加载时必须注册）
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        _sector_mod = module
+    except Exception:  # noqa: BLE001 — 赛道映射不可用 → 无赛道门禁
+        _sector_mod = False
+    return _sector_mod or None
+
+
+def _target_not_expired(target: Any, moment: datetime) -> bool:
+    """消费端校验 expires_at；缺失视为不过期（向后兼容）。"""
+    if not isinstance(target, dict):
+        return False
+    expires = _parse_ts(target.get("expires_at"))
+    return expires is None or expires > moment
+
+
 def load_veto_state(
     path: str | Path | None = None,
     *,
@@ -108,6 +141,10 @@ def load_veto_state(
         "mode": "",
         "state": "inactive",
         "targets": [],
+        "symbol_targets": [],
+        "sector_targets": [],
+        "sector_threshold_on": DEFAULT_SECTOR_THRESHOLD_ON,
+        "sector_conflict": False,
         "audit_id": "",
         "threshold_on": DEFAULT_THRESHOLD,
         "age_s": None,
@@ -154,6 +191,28 @@ def load_veto_state(
     holding = (not fresh) and age_s <= hold_s and state in _ENFORCE_STATES
     available = fresh or holding
 
+    sector_targets = (
+        payload.get("sector_targets") if isinstance(payload.get("sector_targets"), list) else []
+    )
+    symbol_targets = (
+        payload.get("symbol_targets") if isinstance(payload.get("symbol_targets"), list) else []
+    )
+    sector_targets = [t for t in sector_targets if _target_not_expired(t, moment)]
+    symbol_targets = [t for t in symbol_targets if _target_not_expired(t, moment)]
+    components = payload.get("components") if isinstance(payload.get("components"), dict) else {}
+    sector_component = (
+        components.get("sector") if isinstance(components.get("sector"), dict) else {}
+    )
+    sector_threshold_on = DEFAULT_SECTOR_THRESHOLD_ON
+    sector_thresholds = sector_component.get("thresholds")
+    if isinstance(sector_thresholds, dict):
+        try:
+            candidate = float(sector_thresholds.get("on"))
+            if 0.0 < candidate <= 1.0:
+                sector_threshold_on = candidate
+        except (TypeError, ValueError):
+            pass
+
     view.update(
         {
             "available": available,
@@ -162,6 +221,10 @@ def load_veto_state(
             "mode": mode,
             "state": state,
             "targets": targets,
+            "symbol_targets": symbol_targets,
+            "sector_targets": sector_targets,
+            "sector_threshold_on": sector_threshold_on,
+            "sector_conflict": bool(sector_component.get("conflict")),
             "audit_id": str(payload.get("audit_id") or ""),
             "threshold_on": threshold_on,
             "age_s": round(age_s, 3),
@@ -226,6 +289,105 @@ def check_veto(
     return None
 
 
+def check_sector_veto(
+    view: dict,
+    symbol: str,
+    direction: str,
+    *,
+    threshold: float | None = None,
+) -> dict | None:
+    """赛道/标的层冲突判定（SPEC-29 赛道层 §4.6）。
+
+    命中顺序：symbol_targets > sector_targets；赛道层冲突时整层放行。
+    """
+    if not isinstance(view, dict) or not view.get("enforce"):
+        return None
+    if view.get("sector_conflict"):
+        return None
+    order_dir = str(direction or "").lower()
+    if order_dir not in _VALID_DIRS:
+        return None
+    module = _sector()
+    if module is None:
+        return None
+    try:
+        base = module.base_symbol(symbol)
+        limit = (
+            float(threshold)
+            if threshold is not None
+            else float(view.get("sector_threshold_on") or DEFAULT_SECTOR_THRESHOLD_ON)
+        )
+    except Exception:  # noqa: BLE001
+        return None
+
+    for target in view.get("symbol_targets") or []:
+        if not isinstance(target, dict):
+            continue
+        if module.base_symbol(str(target.get("symbol") or "")) != base:
+            continue
+        target_dir = str(target.get("direction") or "").lower()
+        if target_dir not in _VALID_DIRS or target_dir == order_dir:
+            continue
+        try:
+            strength = float(target.get("strength") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if strength < limit:
+            continue
+        return {
+            "layer": "symbol",
+            "reason_code": "EVENT_SYMBOL_VETO_29",
+            "symbol": base,
+            "asset_class": bucket_of(symbol),
+            "direction": target_dir,
+            "strength": round(strength, 4),
+            "event_ids": list(target.get("event_ids") or []),
+            "audit_id": view.get("audit_id") or "",
+            "state": view.get("state"),
+            "degraded": bool(view.get("degraded")),
+            "age_s": view.get("age_s"),
+        }
+
+    try:
+        owned = set(module.sectors_of(symbol))
+    except Exception:  # noqa: BLE001
+        owned = set()
+    for target in view.get("sector_targets") or []:
+        if not isinstance(target, dict):
+            continue
+        if str(target.get("sector_id")) not in owned:
+            continue
+        target_dir = str(target.get("direction") or "").lower()
+        if target_dir not in _VALID_DIRS or target_dir == order_dir:
+            continue
+        thresholds = target.get("thresholds") if isinstance(target.get("thresholds"), dict) else {}
+        try:
+            target_limit = float(thresholds.get("on", limit))
+        except (TypeError, ValueError):
+            target_limit = limit
+        try:
+            strength = float(target.get("strength") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if strength < target_limit:
+            continue
+        return {
+            "layer": "sector",
+            "reason_code": "EVENT_SECTOR_VETO_29",
+            "sector_id": str(target.get("sector_id")),
+            "symbol": base,
+            "asset_class": bucket_of(symbol),
+            "direction": target_dir,
+            "strength": round(strength, 4),
+            "event_ids": list(target.get("event_ids") or []),
+            "audit_id": view.get("audit_id") or "",
+            "state": view.get("state"),
+            "degraded": bool(view.get("degraded")),
+            "age_s": view.get("age_s"),
+        }
+    return None
+
+
 def evaluate_symbol_veto(
     symbol: str,
     direction: str,
@@ -242,7 +404,11 @@ def evaluate_symbol_veto(
     """
     asset_class = bucket_of(symbol)
     view = load_veto_state(path, now=now, fresh_s=fresh_s, hold_s=hold_s)
-    match = check_veto(view, asset_class, direction, threshold=threshold)
+    match = check_sector_veto(view, symbol, direction, threshold=threshold)
+    if match is None:
+        class_match = check_veto(view, asset_class, direction, threshold=threshold)
+        if class_match is not None:
+            match = {**class_match, "layer": "class", "reason_code": "EVENT_VETO_29"}
     return {
         "vetoed": match is not None,
         "asset_class": asset_class,
