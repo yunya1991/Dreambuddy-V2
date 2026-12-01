@@ -553,7 +553,7 @@ class ExitAuthority:
 
 def _build_runtime() -> tuple[Any, Any]:
     """构造真实执行栈（凭证必需）；凭证缺失直接抛错，避免"假平仓"。"""
-    from credentials import load_okx_config  # noqa: PLC0415
+    from executors.credentials import load_okx_config  # noqa: PLC0415
     from executors.okx_client import OKXSimulatedClient  # noqa: PLC0415
     from position_ledger import PositionLedger  # noqa: PLC0415
     from trade_execution_gateway import TradeExecutionGateway  # noqa: PLC0415
@@ -587,7 +587,7 @@ def main(argv: list[str] | None = None) -> int:
         authority = ExitAuthority(gateway, okx, config=config, live=True)
     else:
         # 演练：只读持仓并打印决策，不触碰网关
-        from credentials import load_okx_config  # noqa: PLC0415
+        from executors.credentials import load_okx_config  # noqa: PLC0415
         from executors.okx_client import OKXSimulatedClient  # noqa: PLC0415
 
         cfg = load_okx_config()
