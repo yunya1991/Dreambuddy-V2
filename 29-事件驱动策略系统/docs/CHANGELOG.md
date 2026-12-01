@@ -21,6 +21,15 @@
 - 11-30 MU 原文端到端复验：`semiconductor.ai_memory` long 0.6745 → MU 空单 `EVENT_SECTOR_VETO_29` 拦截，多单放行。
 - 生产仍为 S0 shadow，代码未部署云端；30 天报表脚本与 S1' 准入评审待办。
 
+## [2.0.4] - 2026-12-01
+
+### N0 命题级配对验收（SPEC-29 v0.2 §17.9）
+- 新增 `event_driven/pm_proposition.py` 与 `scripts/pm_proposition_report.py`：新闻/市场文本归一为实体、动作、数值、期间、类型并确定性配对；覆盖 Fed、CPI（核心/总项、月率/年率）、非农阈值与区间阶梯。
+- 修复 ECB 误判 Fed、非农修正/前瞻/前值误作实际值；同命题判定与 YES/NO 解耦，避免系统性排除 NO 样本；修复 1 月发布的上年 12 月实际值跨年归错。
+- 本地与云端 `release/cloud 97a223868` 均为 **25 条测试通过**；本地 black/ruff 通过。
+- 云端全量 197,020 行新闻：958 新闻命题、173 市场命题、28 对；全量人工审计 **28/28=100%**，市场配对率 **16.18%**、新闻配对率 **0.84%**。非农 25 对中 YES=4 / NO=21。
+- **N0 不通过**：Fed/CPI/NFP 配对数为 **3/0/25**，每桶均 <200，CPI 无样本可验；不进入 N1，PM 继续 shadow，不接 M1、方向融合或 live。证据：`ml_data/experiments/pm_proposition_pairs_n0_v4.json`。
+
 ## [2.0.3] - 2026-12-01
 
 ### 云端生产写库（SPEC-29 v0.2 §17.7）

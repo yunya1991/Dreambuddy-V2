@@ -417,24 +417,26 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 
 ## 8. 预测市场（现状与 v0.3 路径）
 
-- **状态**：v0.2 设计冻结；v0.3 **按 P0–P3 路径调整中**（实测与反思见 `SPEC-29预测市场时序预期差-v0.2.md` §17.7/§17.8）。
+- **状态**：v0.2 设计冻结；v0.3 **按 N0–N3 路径执行，N0 已实测但未通过**（28/28 正确，Fed/CPI/NFP 仅 3/0/25 对；见 `SPEC-29预测市场时序预期差-v0.2.md` §17.9）。
 - **数据实测（2026-12-01 云端）**：`pm_markets=14`、`pm_outcomes=210`、`pm_candles=31,192(1h)+3,268(720m)`、`pm_market_links=9 active`、`pm_market_resolutions=0`。1h 覆盖 2026-09-02→12-01；12h 覆盖 2026-04-06→12-01（Polymarket 仅最近 90d 有 1h 精度）。
 - **与事件样本**：改用明文 `newsflash_history.jsonl` 重建 365d 样本（7296 行 / 1267 事件），PM 覆盖 `pm_p_mid` 49.1%、`pm_implied_move` 43.3%。
 - **PIT 冲突**：18 回填 `available_at=采集时刻` + 19 强制 `available_at<=as_of` ⇒ 历史 `as_of` 下 PM 永不可见；离线消融用 `research_mode`（`as_of=now` + `source_ts<=t0` 截断，输出 `pit_relaxed=true`），**禁止用于生产推理**。
 - **特征**：F1 level / F2 trend / F3 consensus / F4 divergence / F5 consistency 五组（`PM_FEATURE_NAMES` append-only）；窗口门槛按实际中位间距自适应，12h 粒度下允许 7d 窗口出特征、24h 波动用 7d 折算。
 - **两轮实验结论**：`pm_all` Δimp −0.0124 → **−0.0036**，better 1/4 → **2/4**，仍未过门槛；`pm_divergence` 首次转正（+0.0008，2/4）；`pm_level/trend/consensus` 稳定为负。PM 与 base 最大 |r| ≤0.39（**不冗余**）；`rank_ic(|implied|,|realized_24h|)=0.099`；κ 跨桶差 10 倍。
-- **门禁关系**：**当前不接线**；P0/P1 验收通过前，PM 不进入 VetoState 方向/强度。
+- **门禁关系**：**当前不接线**；N0 验收通过前，PM 不进入 VetoState 方向/强度，也不进入 M1。
 
 ### 8.1 v0.3 路径与验收判据
 
 | 优先级 | 调整 | 接口改动 | 验收判据（测试通过才进下一步） |
 |---|---|---|---|
-| **P0** | PM 从「事件特征」改为**独立时序信号**：23/54 侧按 `topic` 产出 `pm_state{regime, flip, implied_move, hours_to_expiry}`，29 只消费状态与门禁 | 新增 54 `l1agg/prediction_market.py` 输出状态；29 证据包 shadow 槽位读状态 | 以 `horizon=hours_to_expiry` 为目标，`|IC| ≥ 0.05` 且连续 3 个样本外窗口同号 |
-| **P1** | 事件模型只保留 `pm_divergence` + `pm_implied_move`，特征按资产桶内 z-score 标准化 | exp 增 `--pm-normalize bucket` / `--pm-groups` | `Δimp ≥ 0` 且 `better_windows ≥ 3/4` |
-| **P2** | 补真正 strike ladder（同到期多行权）→ 隐含分布，替换 `κ·vol·√(τ/24)` 代理 | 18 采集 + 29 `compute_ladder_features` 接线 | 隐含与实现偏差 `|mean| ≤ 0.5pp`，且偏离方向与文献一致（隐含略高估） |
-| **P3** | link 覆盖扩到有价格序列的桶（energy/precious_metal/us_index/us_etf） | `pm_market_linker` 规则 + watchlist | 每桶 ≥500 事件且 PM 覆盖 ≥50% |
+| **N0** | 新闻事件与市场问题做**命题级配对**（实体 + 数值 + 时间），区分 CPI 核心/总项与期间，非农只取实际值 | `event_driven/pm_proposition.py` + `scripts/pm_proposition_report.py` | 配对准确率 ≥80%，每桶 ≥200 对 |
+| **N1** | 按市场自身 `hours_to_expiry` 评估「到期前是否越阈 / 到期收益」 | 到期分层评测与标签改造（N0 通过后再设计） | 3 个到期分层中 ≥2 层 IC 同号且 ≥0.05 |
+| **N2** | Polymarket/Kalshi 同题市场产出 `pm_cross_venue_disp` | 跨场同命题映射与分歧特征（N1 通过后接入） | 同命题覆盖 ≥50 场，disp 与后续波动 IC ≥0.05 |
+| **N3** | PM 只作为风险/仓位输入，不设 alpha 预期 | timing/vol gate 宽度调节（N2 通过后接入） | 组合回撤或止损滑点改善 ≥5% |
 
-> **状态（2026-12-01 实测）**：P1 已测 → **不通过**（桶内 z-score 后 `pm_all` Δimp −0.0082、better 1/4，比归一前更差）。P0 前置的「幅度目标」检验同样不成立：`pm_mom_1h` 对 |24h 收益| 的留出段 IC 为 +0.018/+0.055/−0.041/−0.039，**符号翻转**，此前全样本 0.251 属同期共动。故 P0–P3 作废，改为 SPEC §17.9 的 N0–N3（命题级配对 → 市场自身 horizon → 跨场同命题 → 降级为风险输入）。N0 落地前 PM 维持 shadow。
+> **路径变更原因（2026-12-01 实测）**：旧 P1 桶内 z-score 不通过（`pm_all` Δimp −0.0082、better 1/4）；旧 P0 前置的「幅度目标」检验也不成立，`pm_mom_1h` 对 |24h 收益| 的留出段 IC 为 +0.018/+0.055/−0.041/−0.039，符号翻转，此前全样本 0.251 属同期共动。故 P0–P3 作废，改为 N0–N3。
+>
+> **N0 验收结论（云端 `97a223868`）**：197,020 行新闻抽取 958 条命题，173 条市场命题最终配成 28 对；全量人工审计 28/28 正确，市场配对率 16.18%。Fed/CPI/NFP 分别为 3/0/25 对，均远低于 200，CPI 准确率无样本可验，故 **N0 不通过、不得进入 N1**。PM 维持 shadow，不接 M1、方向融合或 live；证据为 `ml_data/experiments/pm_proposition_pairs_n0_v4.json`。
 
 ---
 
