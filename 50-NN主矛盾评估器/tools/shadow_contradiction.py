@@ -194,6 +194,13 @@ def build_stats(
 
     decisions = len(forces)
     washout_coverage, cov_by_class = _washout_coverage(washout)
+    # 数据缺口（P0-3 选项1）：washout verdicts 中无 label 的 error 条目
+    # （如 insufficient_ohlcv）被 _washout_coverage 剔除出 evaluated，不计入
+    # unknown 占比 → 单列可观测，避免"coverage 达标"掩盖标的覆盖缺口。
+    _wv = washout.get("verdicts") if isinstance(washout.get("verdicts"), dict) else {}
+    washout_insufficient_ohlcv = sum(
+        1 for _v in _wv.values() if isinstance(_v, dict) and "label" not in _v and _v.get("error")
+    )
 
     by_asset_class: dict[str, dict[str, Any]] = {}
     for cls, syms in per_class_syms.items():
@@ -214,6 +221,7 @@ def build_stats(
         "conflict_rate": round(len(conflicted) / decisions, 4) if decisions else 0.0,
         "conflicts": len(conflicts),
         "washout_coverage": round(washout_coverage, 4),
+        "washout_insufficient_ohlcv": washout_insufficient_ohlcv,
         "by_asset_class": by_asset_class,
         "degraded": sorted(degraded),
     }

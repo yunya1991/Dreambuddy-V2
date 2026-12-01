@@ -106,6 +106,7 @@ def test_stats_fields_complete(tmp_path, artifacts_dir, bus_state, monkeypatch):
         "dimension_count_hist",
         "conflict_rate",
         "washout_coverage",
+        "washout_insufficient_ohlcv",
         "by_asset_class",
         "degraded",
     ):
@@ -136,3 +137,22 @@ def test_fail_open_writes_degraded(tmp_path, artifacts_dir, bus_state, monkeypat
     assert out.exists()
     stats = json.loads(out.read_text(encoding="utf-8"))
     assert "shadow_contradiction_error" in stats["degraded"]
+
+
+def test_washout_insufficient_ohlcv_gap(tmp_path, artifacts_dir, bus_state, monkeypatch):
+    """insufficient_ohlcv 标的被 coverage 剔除 → 单列为覆盖率缺口指标，且不改 coverage 口径。"""
+    monkeypatch.setenv(sc.ENV_FLAG, "1")
+    wf = artifacts_dir / "washout_verdicts.json"
+    payload = json.loads(wf.read_text(encoding="utf-8"))
+    payload["verdicts"]["ASML/USDT"] = {"asset_class": "us_stock", "error": "insufficient_ohlcv"}
+    wf.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    out = tmp_path / "contradiction_stats.json"
+    result = sc.run(artifacts_dir, bus_state, out)
+    assert result["status"] == "ok"
+    stats = json.loads(out.read_text(encoding="utf-8"))
+
+    # 数据缺口可观测：1 个标的被 coverage 剔除
+    assert stats["washout_insufficient_ohlcv"] == 1
+    # coverage 口径不变：仍只统计有 label 的 BTC(unknown)+ETH(weakness) → 0.5
+    assert stats["washout_coverage"] == 0.5

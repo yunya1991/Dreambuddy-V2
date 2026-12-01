@@ -30,8 +30,10 @@ WP-R0  信号活性        [40/43 侧，无代码依赖，运维+配置为主]
 | R0-1 | 恢复 40 日更流水线调度：确认运行方式（launchd plist / 云端 cron），登记 `p1→p2→p3→p4` 链；失败后告警接 15 | 40 调度配置（现 cron 无记录）；15 告警规则 | 手动连跑 2 天，检查 4 份产出物 `generated_at` | cycle_state/asset_rotation/sector_transmission/fund_flow 的 generated_at ≤ 24h，连续 2 天 |
 | R0-2 | 打开 43 `CYCLE_STATE_BRIDGE=1`（polling_trader daemon 环境），验证五维非默认 | daemon 启动环境；43 `cycle_state_adapter.py` | 重启后查 `five_domain_state.json` | 天/地/将三维 ≠ 50，且与 cycle_state 最新数据一致 |
 | R0-3 | 43 shadow 解除条件预注册并落文档：连续 7 天五维非默认 + P3 一致性 ≥95% → shadow=false | `43-战略承接推演层/scripts/polling_cycle.py`（解除逻辑）+ 本 PLAN 附录 | 条件达成前 shadow 保持 true 且审计正常 | 解除条件写入代码+文档；解除时审计事件 |
-| R0-4 | washout 模块激活：定位 trigger 永不触发原因（p3_washout 或数据源），修复至非 unknown_fallback | 40 `scripts/p3_*washout*` | `washout_verdicts.json` 出现非 unknown 标的 | 至少 3 标的有真实 verdict（含 benign），unknown 占比 <50% |
+| R0-4 | washout 模块激活：定位 trigger 永不触发原因（p3_washout 或数据源），修复至非 unknown_fallback | 40 `scripts/p3_*washout*` | `washout_verdicts.json` 出现非 unknown 标的 | 至少 3 标的有真实 verdict（含 benign），unknown 占比 <50%（口径见表下注） |
 | R0-5 | 43 `element_comparison` 分歧外发：42 适配器 payload 携带分歧字段 | `42-神经网络交易协调层/adapters/strategic_extension_adapter.py` | run_bus 后 bus_state 含 element_comparison | 字段存在于 43 信号 payload |
+
+> **R0-4 unknown 占比口径（2026-12-01 明确，P0-3 选项1）**：unknown 占比统一采用 50 层 `_washout_coverage` 口径 = `unknown 数 / 有 label 标的数`（coverage = 1 − 该值），**剔除无 label 的 error 条目**。数据不足标的（`insufficient_ohlcv`，<200 根日线）不计入 unknown 占比，单列为 `washout_insufficient_ohlcv` 覆盖率缺口指标（写入 `contradiction_stats.json`），避免"coverage 达标"掩盖标的覆盖缺口。2026-12-01 实测：unknown=48.1%（26/54，<50% 达标），真实 verdict=28 个 weakness（≥3 ✅），另 19 标的 insufficient_ohlcv（26% 覆盖缺口）。注意：48.1% 贴近红线，需持续监控（接入 15 告警，见 P1-2）；非 crypto 低波动资产（energy/industrial_metal/us_etf）触发门几乎不触发属正常设计，非故障。
 
 **R0 期间红线（G1）**：50 侧 macro_force 权重保持 0；任何基于当前链路的权重/回测结论作废。
 
