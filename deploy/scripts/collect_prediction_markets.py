@@ -25,6 +25,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "18-数据获取中心") not in sys.path:
     sys.path.insert(0, str(ROOT / "18-数据获取中心"))
@@ -34,6 +36,19 @@ if str(ROOT / "19-数据访问层") not in sys.path:
 from data_center.core.dispatcher import DataCenter
 
 VENUES = ("polymarket", "kalshi")
+CONFIG_PATH = ROOT / "18-数据获取中心" / "config" / "sources.yaml"
+
+
+def _load_market_ids(venue: str, extra_ids: list[str]) -> list[str]:
+    """从 sources.yaml 读 prediction.{venue}.watchlist.market_ids，追加 extra_ids。"""
+    if not CONFIG_PATH.is_file():
+        return extra_ids
+    payload = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8")) or {}
+    venue_cfg = dict((payload.get("prediction") or {}).get(venue) or {})
+    configured = list((venue_cfg.get("watchlist") or {}).get("market_ids") or [])
+    # 去重保持顺序
+    merged = list(dict.fromkeys(configured + extra_ids))
+    return merged
 
 
 def main() -> None:
@@ -66,6 +81,7 @@ def main() -> None:
         print(f"[FATAL] venues={args.venues} 无效", file=sys.stderr)
         sys.exit(2)
 
+    extra_ids = [s.strip() for s in args.extra_market_ids.split(",") if s.strip()]
     dc = DataCenter()
     now = datetime.now(timezone.utc)
     print(
@@ -76,11 +92,19 @@ def main() -> None:
     for venue in targets:
         t0 = time.perf_counter()
         batch_id = f"pm:{venue}:{args.batch_tag}:{now.strftime('%Y%m%dT%H%M%SZ')}"
+        market_ids = _load_market_ids(venue, extra_ids)
+        if not market_ids:
+            print(
+                f"[{now.isoformat()}] {venue} SKIP  no watchlist.market_ids configured",
+                file=sys.stderr,
+            )
+            continue
         try:
             results = dc.fetch(
                 "prediction",
                 source=venue,
                 batch_id=batch_id,
+                market_ids=market_ids,
             )
         except Exception as exc:  # noqa: BLE001 — 采集侧异常不应打断其他 venue
             dt = time.perf_counter() - t0
