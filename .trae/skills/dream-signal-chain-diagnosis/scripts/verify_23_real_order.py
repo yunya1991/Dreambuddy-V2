@@ -144,6 +144,8 @@ def _decision(
             "action": action,
             "domain": domain,
             "tag": f"evo{domain}",
+            "position_tier": "probe",
+            "position_mult": 1.0,
             "notional_usdt": notional,
             "tier": "probe",
             "leverage": leverage,
