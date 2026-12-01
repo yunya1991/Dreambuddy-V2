@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 import uuid
 from dataclasses import dataclass
@@ -42,6 +43,28 @@ class NormalizedMarket:
     snapshot: MarketSnapshotRecord
     quotes: tuple[OutcomeQuoteRecord, ...]
     resolution: MarketResolutionRecord | None = None
+
+
+def runtime_watchlist_path() -> Path:
+    """运行时 watchlist（由发现脚本写入，不纳入版本控制）；可用 env 覆盖。"""
+    override = os.environ.get("PREDICTION_WATCHLIST_PATH")
+    if override:
+        return Path(override)
+    return Path(__file__).resolve().parents[3] / "runtime" / "prediction_watchlist.json"
+
+
+def load_runtime_watchlist(venue: str) -> list[str]:
+    path = runtime_watchlist_path()
+    if not path.is_file():
+        return []
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    items = payload.get(venue) if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        return []
+    return [str(item).strip() for item in items if str(item).strip()]
 
 
 def required_text(value: Any, field: str) -> str:
@@ -225,8 +248,9 @@ class BasePredictionMarketCollector(BaseCollector):
             configured = self.config.get("watchlist", {}).get("market_ids", [])
         if not isinstance(configured, (list, tuple)):
             raise ValueError("market_ids 必须是数组")
+        merged = list(configured) + load_runtime_watchlist(self.source)
         limit = int(params.get("limit") or self.config.get("max_active_markets", 50))
-        return list(dict.fromkeys(required_text(item, "market_id") for item in configured))[:limit]
+        return list(dict.fromkeys(required_text(item, "market_id") for item in merged))[:limit]
 
     def _request(self, market_ids: list[str], params: dict):
         raise NotImplementedError

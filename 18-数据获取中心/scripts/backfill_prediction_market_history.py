@@ -110,10 +110,10 @@ def main() -> None:
         market_ids = (
             [item.strip() for item in args.market_ids.split(",") if item.strip()]
             if args.market_ids
-            else list(config.get("watchlist", {}).get("market_ids", []))
+            else _build_collector(venue, config)._watchlist({})
         )
         if not market_ids:
-            print(f"[{venue}] 无 watchlist，跳过（不触网）")
+            print(f"[{venue}] 无 watchlist（配置与运行时均为空），跳过（不触网）")
             continue
         total += _backfill_venue(
             venue,

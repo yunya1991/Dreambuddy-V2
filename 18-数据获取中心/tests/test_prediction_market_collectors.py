@@ -1,6 +1,7 @@
 # ruff: noqa: E402  (sys.path 必须先于 data_center/dreambuddy_dal 导入)
 from __future__ import annotations
 
+import json
 import sys
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -528,3 +529,13 @@ def test_kalshi_settled_market_emits_resolution(tmp_path):
 
 def _resolution_query():
     return ResolutionQuery(as_of=RECEIVED, venues=("polymarket", "kalshi"))
+
+
+def test_watchlist_merges_runtime_file(tmp_path, monkeypatch):
+    runtime = tmp_path / "watchlist.json"
+    runtime.write_text(json.dumps({"polymarket": ["runtime-1", "runtime-1"]}), encoding="utf-8")
+    monkeypatch.setenv("PREDICTION_WATCHLIST_PATH", str(runtime))
+    collector = PolymarketCollector({"watchlist": {"market_ids": ["cfg-1"]}})
+
+    assert collector._watchlist({}) == ["cfg-1", "runtime-1"]
+    assert collector._watchlist({"market_ids": ["explicit-1"]}) == ["explicit-1", "runtime-1"]
