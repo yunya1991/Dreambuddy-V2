@@ -56,18 +56,27 @@ POSITIONING_FEATURES: tuple[str, ...] = (
     "dal_liq_imbalance",
 )
 FEDWATCH_FEATURES: tuple[str, ...] = ("dal_fed_cut", "dal_fed_hold", "dal_fed_hike")
-ALL_FEATURES: tuple[str, ...] = POSITIONING_FEATURES + FEDWATCH_FEATURES + ("dal_available_n",)
+MACRO_FEATURES: tuple[str, ...] = (
+    "dal_cpi_surprise",
+    "dal_nfp_surprise",
+    "dal_ppi_surprise",
+)
+ALL_FEATURES: tuple[str, ...] = (
+    POSITIONING_FEATURES + FEDWATCH_FEATURES + MACRO_FEATURES + ("dal_available_n",)
+)
 
 # 变体 → 注入 M1 的特征列（顺序固定）。
 VARIANTS: dict[str, tuple[str, ...]] = {
     "positioning": POSITIONING_FEATURES,
     "fedwatch": FEDWATCH_FEATURES,
+    "macro": MACRO_FEATURES,
     "all": ALL_FEATURES,
 }
-# 覆盖率分母口径：positioning 仅适用桶，fedwatch 全样本，all 保留旧口径。
+# 覆盖率分母口径：positioning 仅适用桶，其余为市场级/全样本。
 COVERAGE_SCOPE: dict[str, str] = {
     "positioning": "crypto_l1l2",
     "fedwatch": "all",
+    "macro": "all",
     "all": "all",
 }
 

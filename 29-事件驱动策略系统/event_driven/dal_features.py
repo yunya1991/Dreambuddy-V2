@@ -14,6 +14,9 @@
     dal_fed_cut         议息降息概率 [0,1]（全桶，市场级）
     dal_fed_hold        议息持平概率 [0,1]（全桶）
     dal_fed_hike        议息加息概率 [0,1]（全桶）
+    dal_cpi_surprise    CPI y/y 预期差（surprise/|forecast|，全桶，45 天有效）
+    dal_nfp_surprise    非农预期差（surprise/|forecast|，全桶，45 天有效）
+    dal_ppi_surprise    PPI m/m 预期差（surprise/|forecast|，全桶，45 天有效）
     dal_available_n     本行实际算出的 dal 特征条数（缺失度信号）
 
 硬约束：
@@ -51,6 +54,9 @@ DAL_FEATURE_NAMES: tuple[str, ...] = (
     "dal_fed_cut",
     "dal_fed_hold",
     "dal_fed_hike",
+    "dal_cpi_surprise",
+    "dal_nfp_surprise",
+    "dal_ppi_surprise",
     "dal_available_n",
 )
 
@@ -63,6 +69,9 @@ DAL_NEUTRAL_VALUES: dict[str, float] = {
     "dal_fed_cut": 0.0,
     "dal_fed_hold": 0.0,
     "dal_fed_hike": 0.0,
+    "dal_cpi_surprise": 0.0,
+    "dal_nfp_surprise": 0.0,
+    "dal_ppi_surprise": 0.0,
     "dal_available_n": 0.0,
 }
 
@@ -90,6 +99,9 @@ SERIES_CANDIDATES: dict[str, tuple[tuple[str, str], ...]] = {
     "fed_cut": (("fedwatch", "cut_prob"),),
     "fed_hold": (("fedwatch", "hold_prob"),),
     "fed_hike": (("fedwatch", "hike_prob"),),
+    "macro_cpi": (("us_macro_calendar", "us_cpi_yy_surprise_pct"),),
+    "macro_nfp": (("us_macro_calendar", "us_nfp_surprise_pct"),),
+    "macro_ppi": (("us_macro_calendar", "us_ppi_mm_surprise_pct"),),
 }
 
 QUERY_START = datetime(2015, 1, 1, tzinfo=timezone.utc)
@@ -101,6 +113,8 @@ OI_LOOKBACK_DAYS = 7
 OI_MAX_AGE_DAYS = 3.0
 FED_MAX_AGE_DAYS = 7.0
 LIQ_MAX_AGE_DAYS = 3.0
+MACRO_MAX_AGE_DAYS = 45.0
+MACRO_CLAMP = 10.0
 
 _DAL_ROOT = Path(__file__).resolve().parents[2] / "19-数据访问层"
 
@@ -317,6 +331,13 @@ class DalFeatureBuilder:
             if latest is not None:
                 column = f"dal_{name}"
                 values[column] = _clamp(float(latest[1]), 0.0, 1.0)
+                provided.add(column)
+
+        for name in ("macro_cpi", "macro_nfp", "macro_ppi"):
+            latest = self._latest_with_age(name, moment, MACRO_MAX_AGE_DAYS)
+            if latest is not None:
+                column = f"dal_{name.replace('macro_', '')}_surprise"
+                values[column] = _clamp(float(latest[1]), -MACRO_CLAMP, MACRO_CLAMP)
                 provided.add(column)
 
         values["dal_available_n"] = float(len(provided))

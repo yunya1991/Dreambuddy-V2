@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""回填美国 CPI/NFP/PPI 的 actual/forecast/surprise（365d）。
+
+数据源：ForexFactory 周历（经 r.jina.ai 只读代理，规避 Cloudflare）。
+纪律：
+    * 只保留 actual 与 forecast **同时存在**的记录；缺 forecast 直接跳过，绝不用 previous 冒充；
+    * surprise = actual - forecast（display 单位）；另存 surprise_pct（forecast≠0）；
+    * available_at = 发布日 15:00 UTC（覆盖美国上午发布，保守 PIT）；不用于同日盘中前视；
+    * 幂等写入 19 `mm_metrics`：source=forexfactory / sub_category=us_macro_calendar /
+      metric_name=us_<indicator>_<field>；写前自动备份 DB；
+    * 网络失败按周跳过并计数，不生成合成数据。
+
+用法（云端）：
+    sudo -n -u luke python3 18-数据获取中心/backfill/backfill_macro_surprise.py \
+        --start 2025-12-02 --end 2026-12-02 \
+        --jsonl 18-数据获取中心/backfill/macro_surprise_history.jsonl \
+        --db 19-数据访问层/data/dreambuddy_core.db \
+        --backup-dir 19-数据访问层/data/backups
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sqlite3
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+PROXY = "https://r.jina.ai/https://www.forexfactory.com/calendar?week={week}"
+UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/125.0 Safari/537.36"
+
+INDICATORS: dict[str, str] = {
+    "cpi_mm": "CPI m/m",
+    "cpi_yy": "CPI y/y",
+    "core_cpi_mm": "Core CPI m/m",
+    "core_cpi_yy": "Core CPI y/y",
+    "ppi_mm": "PPI m/m",
+    "ppi_yy": "PPI y/y",
+    "core_ppi_mm": "Core PPI m/m",
+    "core_ppi_yy": "Core PPI y/y",
+    "nfp": "Non-Farm Employment Change",
+}
+TITLES = {value: key for key, value in INDICATORS.items()}
+
+_DAY_RE = re.compile(r"^(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+)?([A-Z][a-z]{2})\s+(\d{1,2})$")
+_IMG_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_MONTHS = {
+    name: index
+    for index, name in enumerate(
+        ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"),
+        1,
+    )
+}
+AVAILABLE_HOUR_UTC = 15
+
+
+def _clean(cell: str) -> str:
+    return _IMG_RE.sub("", cell or "").strip()
+
+
+def _parse_value(cell: str) -> tuple[float | None, str | None]:
+    text = _clean(cell)
+    if not text or text in {"-", "—"}:
+        return None, None
+    unit = None
+    if text.endswith("K"):
+        unit, text = "K", text[:-1]
+    elif text.endswith("M"):
+        unit, text = "M", text[:-1]
+    elif text.endswith("%"):
+        unit, text = "%", text[:-1]
+    text = text.replace(",", "").strip()
+    if not text:
+        return None, unit
+    try:
+        return float(text), unit
+    except ValueError:
+        return None, unit
+
+
+def _week_starts(start: date, end: date) -> list[date]:
+    cursor = start - timedelta(days=start.weekday())
+    weeks: list[date] = []
+    while cursor <= end:
+        weeks.append(cursor)
+        cursor += timedelta(days=7)
+    return weeks
+
+
+def _week_param(moment: date) -> str:
+    return f"{moment.strftime('%b').lower()}{moment.day}.{moment.year}"
+
+
+def _release_year(month: int, day: int, week_start: date) -> int:
+    candidates = []
+    for year in (week_start.year - 1, week_start.year, week_start.year + 1):
+        try:
+            delta = abs((date(year, month, day) - week_start).days)
+        except ValueError:
+            continue
+        candidates.append((delta, year))
+    return min(candidates)[1] if candidates else week_start.year
+
+
+def _fetch(url: str, retries: int = 3, timeout: int = 90) -> str:
+    last_error: Exception | None = None
+    for attempt in range(retries):
+        try:
+            request = urllib.request.Request(
+                url, headers={"User-Agent": UA, "Accept": "text/plain"}
+            )
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return response.read().decode("utf-8", errors="replace")
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            last_error = error
+            time.sleep(5 * (attempt + 1))
+    raise RuntimeError(f"fetch failed: {url}: {last_error}")
+
+
+def parse_week(text: str, week_start: date) -> dict[tuple[str, str], dict]:
+    rows: dict[tuple[str, str], dict] = {}
+    current: date | None = None
+    for line in text.splitlines():
+        if not line.startswith("|"):
+            continue
+        parts = [part.strip() for part in line.strip().strip("|").split("|")]
+        if not parts:
+            continue
+        day_match = _DAY_RE.match(parts[0])
+        if day_match and day_match.group(1) in _MONTHS:
+            month = _MONTHS[day_match.group(1)]
+            day = int(day_match.group(2))
+            current = date(_release_year(month, day, week_start), month, day)
+            continue
+        if "USD" not in parts or current is None:
+            continue
+        currency = parts.index("USD")
+        if len(parts) <= currency + 2:
+            continue
+        title = _clean(parts[currency + 2])
+        indicator = TITLES.get(title)
+        if indicator is None:
+            continue
+        tail = parts[:-1] if parts[-1] and "chart" in parts[-1] else parts
+        if len(tail) < 3:
+            continue
+        actual, unit_a = _parse_value(tail[-3])
+        forecast, unit_f = _parse_value(tail[-2])
+        previous, _ = _parse_value(tail[-1])
+        if actual is None or forecast is None:
+            continue
+        unit = unit_a or unit_f or "%"
+        surprise = actual - forecast
+        rows[(indicator, current.isoformat())] = {
+            "indicator": indicator,
+            "title": title,
+            "release_date": current.isoformat(),
+            "actual": actual,
+            "forecast": forecast,
+            "previous": previous,
+            "surprise": round(surprise, 6),
+            "surprise_pct": round(surprise / abs(forecast), 6) if forecast else None,
+            "unit": unit,
+            "source": "forexfactory",
+            "source_url": PROXY.format(week=_week_param(week_start)),
+        }
+    return rows
+
+
+def _timestamp(release_date: str) -> int:
+    moment = datetime.fromisoformat(release_date).replace(
+        hour=AVAILABLE_HOUR_UTC, tzinfo=timezone.utc
+    )
+    return int(moment.timestamp())
+
+
+def build_rows(start: date, end: date, *, sleep_s: float, dry_run: bool) -> tuple[list[dict], int]:
+    rows: dict[tuple[str, str], dict] = {}
+    failures = 0
+    weeks = _week_starts(start, end)
+    for index, week_start in enumerate(weeks, 1):
+        url = PROXY.format(week=_week_param(week_start))
+        try:
+            text = _fetch(url)
+            parsed = parse_week(text, week_start)
+            rows.update(parsed)
+            print(
+                f"[{index}/{len(weeks)}] {week_start} rows={len(parsed)} total={len(rows)}",
+                file=sys.stderr,
+                flush=True,
+            )
+        except Exception as error:  # noqa: BLE001
+            failures += 1
+            print(f"[WARN] {week_start}: {error}", file=sys.stderr, flush=True)
+        if not dry_run:
+            time.sleep(max(0.0, sleep_s))
+    out = sorted(rows.values(), key=lambda item: (item["release_date"], item["indicator"]))
+    for item in out:
+        item["available_at"] = (
+            datetime.fromisoformat(item["release_date"])
+            .replace(hour=AVAILABLE_HOUR_UTC, tzinfo=timezone.utc)
+            .isoformat()
+        )
+        item["fetched_at"] = datetime.now(timezone.utc).isoformat()
+        item["timestamp"] = _timestamp(item["release_date"])
+    return out, failures
+
+
+def _backup(db_path: Path, backup_dir: Path) -> Path:
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    target = backup_dir / f"{db_path.name}.{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.bak"
+    source = sqlite3.connect(str(db_path))
+    destination = sqlite3.connect(str(target))
+    try:
+        source.backup(destination)
+    finally:
+        destination.close()
+        source.close()
+    return target
+
+
+def write_db(db_path: Path, rows: list[dict]) -> int:
+    connection = sqlite3.connect(str(db_path))
+    written = 0
+    try:
+        with connection:
+            for row in rows:
+                for field in ("actual", "forecast", "surprise", "surprise_pct", "previous"):
+                    value = row.get(field)
+                    if value is None:
+                        continue
+                    connection.execute(
+                        "INSERT OR REPLACE INTO mm_metrics"
+                        "(source, sub_category, metric_name, metric_value, timestamp) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        (
+                            "forexfactory",
+                            "us_macro_calendar",
+                            f"us_{row['indicator']}_{field}",
+                            float(value),
+                            int(row["timestamp"]),
+                        ),
+                    )
+                    written += 1
+    finally:
+        connection.close()
+    return written
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="回填美国宏观 actual/forecast/surprise")
+    parser.add_argument("--start", default="2025-12-02")
+    parser.add_argument("--end", default="2026-12-02")
+    parser.add_argument("--jsonl", default="18-数据获取中心/backfill/macro_surprise_history.jsonl")
+    parser.add_argument("--db", default="19-数据访问层/data/dreambuddy_core.db")
+    parser.add_argument("--backup-dir", default="19-数据访问层/data/backups")
+    parser.add_argument("--sleep", type=float, default=2.0)
+    parser.add_argument("--dry-run", action="store_true", help="只抓取并写 JSONL，不写 DB")
+    args = parser.parse_args(argv)
+
+    start = date.fromisoformat(args.start)
+    end = date.fromisoformat(args.end)
+    rows, failures = build_rows(start, end, sleep_s=args.sleep, dry_run=args.dry_run)
+    jsonl = Path(args.jsonl)
+    jsonl.parent.mkdir(parents=True, exist_ok=True)
+    with jsonl.open("w", encoding="utf-8") as handle:
+        for row in rows:
+            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+    by_indicator: dict[str, int] = {}
+    for row in rows:
+        by_indicator[row["indicator"]] = by_indicator.get(row["indicator"], 0) + 1
+    print(f"rows={len(rows)} weeks_failed={failures} jsonl={jsonl}")
+    print(f"by_indicator={by_indicator}")
+    if rows:
+        print(f"range={rows[0]['release_date']}..{rows[-1]['release_date']}")
+
+    if not args.dry_run and rows:
+        db_path = Path(args.db)
+        if not db_path.is_file():
+            print(f"[ERROR] DB 不存在：{db_path}", file=sys.stderr)
+            return 2
+        backup = _backup(db_path, Path(args.backup_dir))
+        written = write_db(db_path, rows)
+        print(f"backup={backup} mm_metrics_rows_written={written}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

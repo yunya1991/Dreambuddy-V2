@@ -223,3 +223,29 @@ def test_build_samples_fail_open_when_provider_raises():
 def test_feature_names_are_append_only_ordered():
     assert DAL_FEATURE_NAMES[-1] == "dal_available_n"
     assert set(DAL_NEUTRAL_VALUES) == set(DAL_FEATURE_NAMES)
+
+
+def test_macro_surprise_latest_as_of_and_clamped():
+    start = datetime(2025, 1, 1, tzinfo=_UTC)
+    repo = FakeRepo(
+        {
+            ("us_macro_calendar", "us_cpi_yy_surprise_pct"): [(start, 0.25)],
+            ("us_macro_calendar", "us_nfp_surprise_pct"): [(start, 50.0)],
+            ("us_macro_calendar", "us_ppi_mm_surprise_pct"): [(start, -0.4)],
+        }
+    )
+    t0 = start + timedelta(days=3)
+    values, provided = _builder(repo).features_with_provenance("us_index", t0)
+    assert values["dal_cpi_surprise"] == pytest.approx(0.25)
+    assert values["dal_nfp_surprise"] == pytest.approx(10.0)  # clamp ±10
+    assert values["dal_ppi_surprise"] == pytest.approx(-0.4)
+    assert {"dal_cpi_surprise", "dal_nfp_surprise", "dal_ppi_surprise"} <= provided
+
+
+def test_macro_surprise_stale_not_counted():
+    start = datetime(2025, 1, 1, tzinfo=_UTC)
+    repo = FakeRepo({("us_macro_calendar", "us_cpi_yy_surprise_pct"): [(start, 0.25)]})
+    t0 = start + timedelta(days=46)
+    values, provided = _builder(repo).features_with_provenance("us_index", t0)
+    assert values["dal_cpi_surprise"] == 0.0
+    assert "dal_cpi_surprise" not in provided
