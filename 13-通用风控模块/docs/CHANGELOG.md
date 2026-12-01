@@ -6,6 +6,27 @@
 
 ---
 
+## [离场自动训练闭环] - 2026-12-02
+
+> **变更类型**: 新增离线训练/回放/快照生命周期 + 22 只读 provider 接线 + TDD 验收
+> **范围**: 本地工作区与合成/临时目录验证；未 commit、未部署、未写生产账本、未提交真实订单。
+
+### 新增
+
+- `core/exit_replay.py`：只读账本 FIFO 回合重建，保留入场 lot 策略归属、时点 regime、多空 CLOSE/REDUCE、双边费用与规则 latch；censored 回合不进入门禁。OCO 基线使用 high/low 触发价，同 bar 双触发保守先止损。
+- `core/exit_optimization.py`：13 域内部 `bayes_opt` 搜索，固定 seed、trial checkpoint/resume、code/data/space 隔离；严格 4 折扩张窗 walk-forward 与现役/OCO/Calmar/DD 数值门禁，不接受历史豁免。
+- `core/exit_snapshots.py`：内容寻址不可变快照、P0 哈希校验、独立原子状态指针、24h+10 独立闭合回合自动晋升、60 秒只读 provider、EWMA 衰减回滚与 kill 优先。
+- `scripts/exit_training_pipeline.py`：串联只读账本、历史 regime、真实引擎回放、贝叶斯训练、WF 与 shadow；22 `ExitAuthority` 从唯一开放 lot 解析策略并消费 active 快照，热路径不训练、不依赖 11 域。
+
+### 修复与验证
+
+- 修复趋势搜索的 `take_profit_pct` 未同步选择 `tp_method="pct"`，导致参数实际仍按 RR 口径执行的问题；先取得 RED（`KeyError: tp_method`），最小修复后 synthetic E2E 转绿。
+- 合成闭环：70 样本、4 折 OOS、候选 56 个闭合评估，净收益 9.79%，优于现役 0.799% 与 OCO 2.797%；自动晋升后按衰减样本精确回滚 `previous_good`。
+- 13 域完整 `tests/` exit=0；22 域 `test_exit_authority.py` 20/20 exit=0。22 全量仍有 4 个既有无关失败（11 导出别名、ledger janitor、缺失 smart-order-splitting SPEC、Gateway tee 限价），本次未修改这些模块。
+- 五维证据包：`acceptance_bundles/20261202_exit_auto_training_loop/`。
+
+---
+
 ## [TDD 修复复核] - 2026-12-01
 
 > **变更类型**: 缺陷修复 + 集成回归 + 五维验收

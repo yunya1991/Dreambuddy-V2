@@ -8,6 +8,7 @@
 """
 
 import copy
+import inspect
 import sys
 import unittest
 from pathlib import Path
@@ -131,6 +132,43 @@ class TestResolveRegimeConfigFailOpen(unittest.TestCase):
     def test_no_provider_uses_local(self):
         merged = resolve_regime_config("BTC", "trend", _BASE_CONFIG)
         self.assertEqual(merged["stop_loss_barrier"]["atr_stop_multiplier"], 5.0)
+
+
+class TestSnapshotProviderIntegration(unittest.TestCase):
+    def test_exit_engine_uses_position_scoped_snapshot_provider(self):
+        self.assertIn("param_provider", inspect.signature(ExitEngine).parameters)
+
+        class Provider:
+            def __init__(self):
+                self.calls = []
+
+            def for_position(self, position, regime):
+                self.calls.append((position.coin, position.side.value, regime))
+                return {"stop_loss_barrier": {"stop_method": "atr", "atr_stop_multiplier": 9.0}}
+
+        provider = Provider()
+        registry = RuleRegistry()
+        register_default_exit_rules(registry)
+        engine = ExitEngine(registry, copy.deepcopy(_BASE_CONFIG), param_provider=provider)
+        position = _long(100, 85)
+        position.metadata["strategy_id"] = "50-nn"
+        # trend 本地 5xATR 的 stop=90 会 CLOSE；active 快照 9xATR 的 stop=82 应 HOLD。
+        result = engine.check(position, exit_regime="trend")
+        self.assertEqual(result.action, ExitAction.HOLD)
+        self.assertEqual(provider.calls, [("BTC", "long", "trend")])
+
+    def test_risk_engine_accepts_snapshot_provider_without_legacy_provider_regression(self):
+        self.assertIn("param_provider", inspect.signature(ExitEngine).parameters)
+
+        class Provider:
+            def for_position(self, _position, _regime):
+                return {"stop_loss_barrier": {"stop_method": "atr", "atr_stop_multiplier": 9.0}}
+
+        engine = RiskEngine(
+            {"exit": copy.deepcopy(_BASE_CONFIG), "exit_param_provider": Provider()}
+        )
+        result = engine.check_exit(_long(100, 85), exit_regime="trend")
+        self.assertEqual(result.action, ExitAction.HOLD)
 
 
 if __name__ == "__main__":

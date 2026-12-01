@@ -122,9 +122,11 @@ class ExitEngine:
         self,
         registry: Optional[RuleRegistry] = None,
         config: Optional[Dict[str, Any]] = None,
+        param_provider: Optional[Any] = None,
     ):
         self.registry = registry if registry is not None else RuleRegistry()
         self.config = config or {}
+        self.param_provider = param_provider
 
     def check(
         self,
@@ -150,7 +152,18 @@ class ExitEngine:
             ExitResult 离场决策结果
         """
         extra = extra or {}
-        effective_config = merge_regime_config(self.config, exit_regime)
+        if self.param_provider is not None and hasattr(self.param_provider, "for_position"):
+            effective_config = merge_regime_config(self.config, exit_regime)
+            try:
+                override = self.param_provider.for_position(position, exit_regime)
+                if isinstance(override, dict):
+                    effective_config = _deep_merge(effective_config, override)
+            except Exception:
+                pass
+        else:
+            effective_config = resolve_regime_config(
+                position.coin, exit_regime, self.config, param_provider=self.param_provider
+            )
         best_result = ExitResult(action=ExitAction.HOLD, reason="")
 
         priority_order = [  # noqa: F841

@@ -1,0 +1,2839 @@
+diff --git a/13-通用风控模块/core/engine.py b/13-通用风控模块/core/engine.py
+index 3a00257ff0..47595b3ce7 100644
+--- a/13-通用风控模块/core/engine.py
++++ b/13-通用风控模块/core/engine.py
+@@ -99,6 +99,7 @@ class RiskEngine:
+         self.exit_engine = ExitEngine(
+             registry=self.registry,
+             config=self.config.get("exit", {}),
++            param_provider=self.config.get("exit_param_provider"),
+         )
+ 
+         self.l1_assessor = L1ValueRiskAssessor(self.config.get("l1", {}))
+diff --git a/13-通用风控模块/core/exit_engine.py b/13-通用风控模块/core/exit_engine.py
+index 70e3713352..b0bed2e362 100644
+--- a/13-通用风控模块/core/exit_engine.py
++++ b/13-通用风控模块/core/exit_engine.py
+@@ -122,9 +122,11 @@ class ExitEngine:
+         self,
+         registry: Optional[RuleRegistry] = None,
+         config: Optional[Dict[str, Any]] = None,
++        param_provider: Optional[Any] = None,
+     ):
+         self.registry = registry if registry is not None else RuleRegistry()
+         self.config = config or {}
++        self.param_provider = param_provider
+ 
+     def check(
+         self,
+@@ -150,7 +152,18 @@ class ExitEngine:
+             ExitResult 离场决策结果
+         """
+         extra = extra or {}
+-        effective_config = merge_regime_config(self.config, exit_regime)
++        if self.param_provider is not None and hasattr(self.param_provider, "for_position"):
++            effective_config = merge_regime_config(self.config, exit_regime)
++            try:
++                override = self.param_provider.for_position(position, exit_regime)
++                if isinstance(override, dict):
++                    effective_config = _deep_merge(effective_config, override)
++            except Exception:
++                pass
++        else:
++            effective_config = resolve_regime_config(
++                position.coin, exit_regime, self.config, param_provider=self.param_provider
++            )
+         best_result = ExitResult(action=ExitAction.HOLD, reason="")
+ 
+         priority_order = [  # noqa: F841
+diff --git a/13-通用风控模块/docs/API_SPEC.md b/13-通用风控模块/docs/API_SPEC.md
+index d453a63767..eb04369f3f 100644
+--- a/13-通用风控模块/docs/API_SPEC.md
++++ b/13-通用风控模块/docs/API_SPEC.md
+@@ -277,6 +277,8 @@ def check_exit(
+ - `max_loss_stop` 两种口径均使用 `max(0, -pnl)`：盈利/持平不触发，真实亏损达到阈值仍触发 CLOSE；两者均未配置时依次应用保证金 50% 与价格 20% 兜底。
+ - `exit_regime` 仅覆盖参数集，不改变规则注册与目标优先级。
+ - `resolve_regime_config()` 提供可注入 `param_provider` 的辅助函数，但 `check_exit()` 自身只合并本地配置，**不会自动读取 param_center**；需要外部 provider 时须由调用方显式解析后传入配置。
++- 生产快照 provider 经 `RiskEngine(config={"exit_param_provider": provider})` 注入；`SnapshotParamProvider.for_position(position, exit_regime)` 只按 `strategy_id|symbol|side|exit_regime` 精确上下文读取 active 快照，60 秒 TTL，未知/归属不明上下文返回 `{}` 并回安全基线。快照由 `SnapshotStore` 管理：`put_candidate → start_shadow → maybe_promote → review_active`，影子达到 24h 与 10 个独立闭合回合后自动晋升，衰减时回滚 `previous_good` 或安全基线。
++- 离线训练入口为 `scripts/exit_training_pipeline.py` 的 `train/promote/review` 子命令；训练只读账本与历史 K 线，不进入 `check_exit` 热路径，不提交订单。详见 TECHNICAL_DESIGN「真实离场优化训练闭环」。
+ 
+ ---
+ 
+diff --git a/13-通用风控模块/docs/CHANGELOG.md b/13-通用风控模块/docs/CHANGELOG.md
+index eac9519150..98b47fdf94 100644
+--- a/13-通用风控模块/docs/CHANGELOG.md
++++ b/13-通用风控模块/docs/CHANGELOG.md
+@@ -6,6 +6,27 @@
+ 
+ ---
+ 
++## [离场自动训练闭环] - 2026-12-02
++
++> **变更类型**: 新增离线训练/回放/快照生命周期 + 22 只读 provider 接线 + TDD 验收
++> **范围**: 本地工作区与合成/临时目录验证；未 commit、未部署、未写生产账本、未提交真实订单。
++
++### 新增
++
++- `core/exit_replay.py`：只读账本 FIFO 回合重建，保留入场 lot 策略归属、时点 regime、多空 CLOSE/REDUCE、双边费用与规则 latch；censored 回合不进入门禁。OCO 基线使用 high/low 触发价，同 bar 双触发保守先止损。
++- `core/exit_optimization.py`：13 域内部 `bayes_opt` 搜索，固定 seed、trial checkpoint/resume、code/data/space 隔离；严格 4 折扩张窗 walk-forward 与现役/OCO/Calmar/DD 数值门禁，不接受历史豁免。
++- `core/exit_snapshots.py`：内容寻址不可变快照、P0 哈希校验、独立原子状态指针、24h+10 独立闭合回合自动晋升、60 秒只读 provider、EWMA 衰减回滚与 kill 优先。
++- `scripts/exit_training_pipeline.py`：串联只读账本、历史 regime、真实引擎回放、贝叶斯训练、WF 与 shadow；22 `ExitAuthority` 从唯一开放 lot 解析策略并消费 active 快照，热路径不训练、不依赖 11 域。
++
++### 修复与验证
++
++- 修复趋势搜索的 `take_profit_pct` 未同步选择 `tp_method="pct"`，导致参数实际仍按 RR 口径执行的问题；先取得 RED（`KeyError: tp_method`），最小修复后 synthetic E2E 转绿。
++- 合成闭环：70 样本、4 折 OOS、候选 56 个闭合评估，净收益 9.79%，优于现役 0.799% 与 OCO 2.797%；自动晋升后按衰减样本精确回滚 `previous_good`。
++- 13 域完整 `tests/` exit=0；22 域 `test_exit_authority.py` 20/20 exit=0。22 全量仍有 4 个既有无关失败（11 导出别名、ledger janitor、缺失 smart-order-splitting SPEC、Gateway tee 限价），本次未修改这些模块。
++- 五维证据包：`acceptance_bundles/20261202_exit_auto_training_loop/`。
++
++---
++
+ ## [TDD 修复复核] - 2026-12-01
+ 
+ > **变更类型**: 缺陷修复 + 集成回归 + 五维验收
+diff --git a/13-通用风控模块/docs/TECHNICAL_DESIGN.md b/13-通用风控模块/docs/TECHNICAL_DESIGN.md
+index 58617018c0..f08ac60ccb 100644
+--- a/13-通用风控模块/docs/TECHNICAL_DESIGN.md
++++ b/13-通用风控模块/docs/TECHNICAL_DESIGN.md
+@@ -180,10 +180,30 @@
+ - 历史 50 域子样本最优参数为 stop4% / tp6% / arm5% / trail4% / margin0.5；23 域仅 9 笔，不允许独立标定或跨品种统一套用。
+ - 历史 walk-forward 记录中，`trend_avg_pnl_nonneg` 与 `not_worse_than_oco` 通过，但 DD 与折稳定性未达标；该结果同样需要修正模拟器后重跑。
+ 
+-**工具能力仍然存在：**
+-- `scripts/optimize_exit_params.py`：固定 seed 的确定性 trial 采样、checkpoint 原子续跑、`--detach`、`applied:false`，不会自动写 param_center；趋势搜索空间含 `stop_loss_pct/chandelier_N/k/trailing_arm_pct`。
+-- `scripts/exit_gate_backtest.py`：4 折 walk-forward、逐笔 regime、同一 MA 入场过滤、非复利口径及 OCO 对照。
+-- 上述工程能力通过测试，不等于收益指标可信；必须先修复下节缺陷并重跑。
++**旧工具的证据边界：** `optimize_exit_params.py` 的 `random.Random` 采样与 `applied:false` 结果仅是历史随机搜索实验，不得称为贝叶斯闭环或生产晋升证据；`exit_gate_backtest.py` 的 MA 入场模拟也不得替代真实账本回合。历史人工确认/DD/稳定性豁免仅约束旧实验，不能绕过下述新门禁。
++
++### 真实离场优化训练闭环（2026-12-02 本地实现与合成验收）
++
++**数据与上下文**
++- 优化单位是 `strategy_id/source × symbol × side × exit_regime`。从 22 域 `position_lots` 与 `fills` 按入场 lot 关联真实闭合回合；平仓 fill 的 `source=13-exit-authority` 是执行来源，不能替代策略来源。无法唯一归属时标为 `unknown`，回安全基线且禁止晋升。
++- 54 域 regime 必须按回合时点读取；未闭合/censored 回合可展示但不得进入样本数或晋升指标。训练数据只读，本地禁止写生产 DB。
++
++**训练与门禁**
++- 13 域内部使用 `bayes_opt.BayesianOptimization` 搜索 P2/P3 参数，复用算法口径但不建立生产 `22 → 11` 依赖。固定 seed、trial 级原子 checkpoint 可续跑。
++- 回放必须完整处理 CLOSE 与 REDUCE、剩余数量、一次信号 latch、多空方向、双边费用和触发价；只在 CLOSE 时结算的旧模拟器不能用于闭环。
++- 精确上下文至少 50 个闭合样本；4 折 walk-forward 要求 OOS 净收益 >0、不劣现役/OCO，Calmar 相对现役提升 ≥10%（现役 Calmar ≤0 时收益与回撤双改善），至少 3/4 折不劣现役且最大回撤不劣现役。任何失败均不进入生产。
++
++**不可变快照与自动生命周期**
++- 快照字段：`snapshot_id/previous_id/context/code_sha/dataset_hash/params/p0_safety_hash/metrics/status`。P0 规则、阈值与优先级冻结，训练只改 P2/P3；`p0_safety_hash` 不一致或 JSON 损坏时拒绝候选且保留现役。
++- 状态流：`candidate → walk_forward_passed → shadow → active`；影子至少 24h 且至少 10 个独立闭合回合后自动原子晋升，无人工卡点。晋升时保存 `previous_id`，坏快照不得替换现役。
++- 22 域 `build_exit_engine` 通过 13 域快照 provider 每 60 秒只读 active 配置并注入 `resolve_regime_config`；热路径不训练、不 import 11 域。未知上下文、读取失败均回安全基线。
++- 按闭合回合的净收益/胜率/Calmar EWMA 检测衰减：优先回滚 `previous_good`，无可用前版则回安全基线并告警。kill switch 优先于所有自动状态迁移。
++
++**本地实现与验证（2026-12-02）**
++- 实现模块：`core/exit_replay.py`（账本/REDUCE/OCO 回放）、`core/exit_optimization.py`（贝叶斯/WF）、`core/exit_snapshots.py`（不可变快照/生命周期/provider）、`scripts/exit_training_pipeline.py`（离线编排）；22 `exit_authority.py` 注入精确上下文 provider。
++- 合成端到端：70 个闭合样本、严格 4 折 OOS；候选 56 个 OOS 闭合评估，平均净收益 9.79%，现役 0.799%、OCO 2.797%；所有门禁为 true，随后自动晋升并在衰减样本下精确回滚旧快照。审计事件为 `shadow_started → promoted → shadow_started → promoted → rolled_back`。
++- 13 域完整测试 exit=0，22 域 `test_exit_authority.py` 20/20 exit=0；22 全量仍有 4 个既有无关失败，详见验收包。此处只证明本地代码和合成链路，不证明真实云端样本门禁或部署状态。
++- 五维证据：`acceptance_bundles/20261202_exit_auto_training_loop/`。
+ 
+ ### 修复状态与剩余限制（2026-12-01 TDD 复核）
+ 
+@@ -191,11 +211,11 @@
+ |---|---|---|
+ | **已修复（工作区）** | `max_loss_stop` 曾用 `abs()` 导致盈利误触发 | 两种口径均改为 `max(0, -pnl)`；未配置阈值时先按保证金 50% 兜底，再落入价格 20% 兜底，避免深亏无 P0 安全网。22 假网关复测：价格盈利 20%、3x 时 `closed=0`，仅产生正常止盈 REDUCE |
+ | **已修复（`868b06e38b`）** | P3-only 曾被初始 HOLD(P3) 吞掉 | HOLD 已视为最低优先，任何非 HOLD 可替换；`test_exit_priority_p3.py` 与新增 22 集成测试均验证 trailing CLOSE 到达假 Gateway |
+-| **仍待修（验证）** | `optimize_exit_params.simulate_trades()` 只在结果为 CLOSE 时退出交易 | REDUCE 仍不改变模拟仓位或收益；历史 Chandelier/分批止盈结果必须在补齐模拟动作语义后重跑 |
++| **legacy，禁止晋升** | `optimize_exit_params.simulate_trades()` 只在结果为 CLOSE 时退出交易 | 旧模拟器的 REDUCE 不改变仓位或收益，结果不可用于晋升；新闭环已由 `core/exit_replay.py` 独立实现 REDUCE/费用/latch，不复用该旧模拟器 |
+ | **仍待修（验证）** | OCO 基线以收盘价判断阈值并按该收盘价离场 | 不是交易所触发价、high/low 路径、跳空或部分成交模型，不能称为真实 OCO 成交复刻 |
+ | **当前功能边界** | 22 支持 CLOSE + REDUCE；14 的 13 结果钩子仅执行 CLOSE | 22 的 REDUCE 以 `rule_name` 信号状态位防止连续重复执行，信号消失后可再次触发；14 对非 CLOSE 继续原 V15 逻辑 |
+ | **数据边界** | 13/22 跨 tick 状态的 `atr_pct` 缺省为 2%，自维护 `_px_window` 是 tick 价格窗口 | 这是当前自定义 Chandelier 口径，不应写成已从真实 N 根 K 线 high/low 与动态 ATR 完整计算 |
+-| **待办** | 实盘衰减监控与自动降级仍为 SPEC Task 11 pending | 当前 kill switch 是人工/外部触发，不等于 IC/Sharpe/胜率衰减自动降级已经实现 |
++| **本地已实现，未部署** | 实盘衰减监控与自动降级 | `core/exit_snapshots.py` 已按闭合回合 EWMA 自动回滚 `previous_good`/安全基线；仅通过合成与临时目录验收，生产闭环仍待云端部署和真实影子样本 |
+ 
+ ### 影子工具与本次验证证据
+ 
+@@ -835,8 +855,8 @@ engine = RiskEngine({
+ - ~~机器学习风控~~ ✅ v1.1 已实现
+ - ~~实时告警~~ ✅ v1.1 已实现
+ - **P0 离场语义修复（已部署）**：盈利方向与 P3-only 聚合均已修复，并通过真实引擎 + 22 消费者回归及云端运行态验收
+-- **回测动作闭环**：模拟 REDUCE、剩余仓位、一次性 TP 状态、触发价与费用/滑点后，重跑历史门禁
+-- **实盘衰减监控**：落实 IC/Sharpe/胜率 EWMA 触发自动降级与告警（SPEC Task 11）
++- **真实优化闭环（本地已实现，生产部署待办）**：真实账本多空 REDUCE 回放 → 13 内贝叶斯训练 → 4 折 walk-forward → ≥24h/≥10 闭合回合影子验证 → 自动晋升不可变生产快照；当前仅有合成验收，未部署
++- **实盘衰减回滚（本地已实现，生产部署待办）**：按闭合回合净收益/胜率/Calmar EWMA 自动回滚 `previous_good`，无则回安全基线；kill switch 最高优先（SPEC Task 11/16）
+ - **多账户风控**：支持多账户、多交易所的统一风控
+ - **风控仪表盘**：可视化风控状态、规则触发统计
+ - **ML 模型训练**：端到端的 p_tail/p_move 模型训练流水线
+diff --git a/13-通用风控模块/tests/test_exit_regime_config.py b/13-通用风控模块/tests/test_exit_regime_config.py
+index 4f5193513e..c144200b66 100644
+--- a/13-通用风控模块/tests/test_exit_regime_config.py
++++ b/13-通用风控模块/tests/test_exit_regime_config.py
+@@ -8,6 +8,7 @@
+ """
+ 
+ import copy
++import inspect
+ import sys
+ import unittest
+ from pathlib import Path
+@@ -133,5 +134,42 @@ class TestResolveRegimeConfigFailOpen(unittest.TestCase):
+         self.assertEqual(merged["stop_loss_barrier"]["atr_stop_multiplier"], 5.0)
+ 
+ 
++class TestSnapshotProviderIntegration(unittest.TestCase):
++    def test_exit_engine_uses_position_scoped_snapshot_provider(self):
++        self.assertIn("param_provider", inspect.signature(ExitEngine).parameters)
++
++        class Provider:
++            def __init__(self):
++                self.calls = []
++
++            def for_position(self, position, regime):
++                self.calls.append((position.coin, position.side.value, regime))
++                return {"stop_loss_barrier": {"stop_method": "atr", "atr_stop_multiplier": 9.0}}
++
++        provider = Provider()
++        registry = RuleRegistry()
++        register_default_exit_rules(registry)
++        engine = ExitEngine(registry, copy.deepcopy(_BASE_CONFIG), param_provider=provider)
++        position = _long(100, 85)
++        position.metadata["strategy_id"] = "50-nn"
++        # trend 本地 5xATR 的 stop=90 会 CLOSE；active 快照 9xATR 的 stop=82 应 HOLD。
++        result = engine.check(position, exit_regime="trend")
++        self.assertEqual(result.action, ExitAction.HOLD)
++        self.assertEqual(provider.calls, [("BTC", "long", "trend")])
++
++    def test_risk_engine_accepts_snapshot_provider_without_legacy_provider_regression(self):
++        self.assertIn("param_provider", inspect.signature(ExitEngine).parameters)
++
++        class Provider:
++            def for_position(self, _position, _regime):
++                return {"stop_loss_barrier": {"stop_method": "atr", "atr_stop_multiplier": 9.0}}
++
++        engine = RiskEngine(
++            {"exit": copy.deepcopy(_BASE_CONFIG), "exit_param_provider": Provider()}
++        )
++        result = engine.check_exit(_long(100, 85), exit_regime="trend")
++        self.assertEqual(result.action, ExitAction.HOLD)
++
++
+ if __name__ == "__main__":
+     unittest.main(verbosity=2)
+diff --git a/22-执行引擎中心/exit_authority.py b/22-执行引擎中心/exit_authority.py
+index bfd22c4619..b98069d5d6 100644
+--- a/22-执行引擎中心/exit_authority.py
++++ b/22-执行引擎中心/exit_authority.py
+@@ -26,6 +26,7 @@ from __future__ import annotations
+ 
+ import json
+ import os
++import sqlite3
+ import sys
+ import time
+ from datetime import datetime, timezone
+@@ -38,6 +39,7 @@ _RISK_DIR = REPO_ROOT / "13-通用风控模块"
+ KILL_FILE = Path(__file__).resolve().parent / "runtime" / "EXIT_AUTHORITY_KILL"
+ DEFAULT_STATE_PATH = Path(__file__).resolve().parent / "runtime" / "exit_authority_state.json"
+ DEFAULT_AUDIT_PATH = Path(__file__).resolve().parent / "audit" / "exit_authority.jsonl"
++DEFAULT_LEDGER_DB = Path(__file__).resolve().parent / "runtime" / "position_ledger.db"
+ SOURCE_TAG = "13-exit-authority"
+ 
+ _ENABLED_VALUES = ("1", "true", "on", "yes")
+@@ -89,6 +91,33 @@ def _base_symbol(inst_id: str) -> str:
+     return str(inst_id or "").strip().upper().replace("/", "-").split("-")[0]
+ 
+ 
++def resolve_position_strategy(
++    inst_id: str,
++    pos_side: str,
++    *,
++    db_path: Optional[Path] = None,
++) -> str:
++    """只读 open lots；只有唯一、可信的入场策略来源才返回，否则 unknown。"""
++    path = Path(db_path or DEFAULT_LEDGER_DB)
++    try:
++        conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
++        try:
++            rows = conn.execute(
++                "SELECT DISTINCT source_detail FROM position_lots"
++                " WHERE inst_id=? AND pos_side=? AND status='open' AND remaining_qty>0",
++                (inst_id, pos_side),
++            ).fetchall()
++        finally:
++            conn.close()
++    except (OSError, sqlite3.Error):
++        return "unknown"
++    sources = {str(row[0] or "").strip() for row in rows}
++    sources.discard("")
++    if sources.intersection({"migration", "unknown", SOURCE_TAG}):
++        return "unknown"
++    return next(iter(sources)) if len(sources) == 1 else "unknown"
++
++
+ # ---------------------------------------------------------------- 13 加载
+ 
+ 
+@@ -119,6 +148,7 @@ def _load_13_exit() -> Optional[Dict[str, Any]]:
+             RiskContext,
+         )
+         from core.engine import RiskEngine  # noqa: E402
++        from core.exit_snapshots import SnapshotParamProvider, SnapshotStore  # noqa: E402
+         from core.regime_adapter import resolve_exit_regime  # noqa: E402
+ 
+         _13_MODULES = {
+@@ -128,6 +158,8 @@ def _load_13_exit() -> Optional[Dict[str, Any]]:
+             "PositionState": PositionState,
+             "RiskContext": RiskContext,
+             "RiskEngine": RiskEngine,
++            "SnapshotParamProvider": SnapshotParamProvider,
++            "SnapshotStore": SnapshotStore,
+             "resolve_exit_regime": resolve_exit_regime,
+         }
+         return _13_MODULES
+@@ -142,13 +174,20 @@ def _load_13_exit() -> Optional[Dict[str, Any]]:
+         sys.path[:] = saved_path
+ 
+ 
+-def build_exit_engine(config: Optional[Dict[str, Any]] = None) -> Any:
+-    """构造带默认离场规则的 13 域 RiskEngine；加载失败返回 None（fail-open）。"""
++def build_exit_engine(
++    config: Optional[Dict[str, Any]] = None,
++    param_provider: Optional[Any] = None,
++) -> Any:
++    """构造 13 RiskEngine；默认注入 60 秒只读快照 provider，失败回安全基线。"""
+     modules = _load_13_exit()
+     if not modules:
+         return None
+     try:
+-        engine = modules["RiskEngine"]({"exit": config or DEFAULT_EXIT_CONFIG})
++        base = config or DEFAULT_EXIT_CONFIG
++        if param_provider is None:
++            store = modules["SnapshotStore"](_RISK_DIR / "artifacts" / "exit_snapshots", base)
++            param_provider = modules["SnapshotParamProvider"](store, ttl_sec=60.0)
++        engine = modules["RiskEngine"]({"exit": base, "exit_param_provider": param_provider})
+         engine.register_default_rules()
+         return engine
+     except Exception:  # noqa: BLE001
+@@ -239,6 +278,7 @@ class ExitAuthority:
+         idempotent_window_s: float = 300.0,
+         max_batch: int = 20,
+         alert_fn: Optional[Callable[[str, str, dict], None]] = None,
++        strategy_resolver: Optional[Callable[[str, str], str]] = None,
+     ) -> None:
+         self.gateway = gateway
+         self.okx_client = okx_client
+@@ -253,6 +293,7 @@ class ExitAuthority:
+         self.idempotent_window_s = float(idempotent_window_s)
+         self.max_batch = max(0, int(max_batch))
+         self.alert_fn = alert_fn if alert_fn is not None else _default_alert
++        self.strategy_resolver = strategy_resolver or resolve_position_strategy
+         # CLOSE 用时间窗幂等；REDUCE 用「信号状态位」幂等（见 run_once）
+         self._recent_close: Dict[str, float] = {}
+ 
+@@ -330,6 +371,11 @@ class ExitAuthority:
+                 continue
+             if position is None:
+                 continue
++            try:
++                strategy_id = str(self.strategy_resolver(inst_id, pos_side) or "unknown")
++            except Exception:  # noqa: BLE001 — 归属失败回安全基线，不阻断 P0/OCO
++                strategy_id = "unknown"
++            position.metadata["strategy_id"] = strategy_id
+ 
+             regime = self._resolve_regime(modules, inst_id)
+ 
+@@ -358,6 +404,7 @@ class ExitAuthority:
+                 "trailing_stop_price": position.trailing_stop_price,
+                 "px_window": list(position.metadata.get("_px_window", [])),
+                 "exit_regime": regime,
++                "strategy_id": strategy_id,
+                 "last_px": position.current_price,
+                 "last_pnl_pct": position.unrealized_pnl_pct,
+                 "reduce_latched": latches,
+@@ -373,6 +420,7 @@ class ExitAuthority:
+                 "priority": _priority_value(result),
+                 "reason": str(getattr(result, "reason", "") or ""),
+                 "exit_regime": regime,
++                "strategy_id": strategy_id,
+                 "mark_px": position.current_price,
+                 "pnl_pct": round(position.unrealized_pnl_pct, 6),
+                 "live": self.live,
+diff --git a/22-执行引擎中心/tests/test_exit_authority.py b/22-执行引擎中心/tests/test_exit_authority.py
+index e6c2fb06e9..da6d03dc9a 100644
+--- a/22-执行引擎中心/tests/test_exit_authority.py
++++ b/22-执行引擎中心/tests/test_exit_authority.py
+@@ -15,7 +15,9 @@ SPEC: .trae/specs/13域离场统一收口与实盘接入/ tasks.md Task 10（目
+ 
+ from __future__ import annotations
+ 
++import inspect
+ import json
++import sqlite3
+ import sys
+ import time
+ from pathlib import Path
+@@ -336,12 +338,88 @@ def test_entry_change_resets_tracking_state(tmp_path):
+     assert saved["positions"]["BTC-USDT-SWAP|long"]["reduce_latched"] == []
+ 
+ 
++def test_open_lot_strategy_is_unique_and_read_only(tmp_path):
++    db_path = tmp_path / "ledger.db"
++    conn = sqlite3.connect(db_path)
++    conn.execute(
++        "CREATE TABLE position_lots (inst_id TEXT, pos_side TEXT, source_detail TEXT, "
++        "remaining_qty REAL, status TEXT)"
++    )
++    conn.executemany(
++        "INSERT INTO position_lots VALUES (?, ?, ?, ?, ?)",
++        [
++            ("BTC-USDT-SWAP", "long", "50-nn", 1.0, "open"),
++            ("BTC-USDT-SWAP", "long", "50-nn", 0.5, "open"),
++            ("BTC-USDT-SWAP", "long", "23-evolution", 1.0, "closed"),
++        ],
++    )
++    conn.commit()
++    conn.close()
++    assert hasattr(ea, "resolve_position_strategy"), "缺少 open lot 只读策略归属"
++    assert ea.resolve_position_strategy("BTC-USDT-SWAP", "long", db_path=db_path) == "50-nn"
++    conn = sqlite3.connect(db_path)
++    conn.execute(
++        "INSERT INTO position_lots VALUES ('BTC-USDT-SWAP', 'long', '23-evolution', 1, 'open')"
++    )
++    conn.commit()
++    conn.close()
++    assert ea.resolve_position_strategy("BTC-USDT-SWAP", "long", db_path=db_path) == "unknown"
++
++
++def test_authority_attaches_resolved_strategy_to_position(tmp_path):
++    assert "strategy_resolver" in inspect.signature(ea.ExitAuthority).parameters
++    engine = _FakeEngine("hold")
++    authority = ea.ExitAuthority(
++        _FakeGateway(),
++        _FakeOkx(_positions()),
++        engine=engine,
++        state_path=tmp_path / "state.json",
++        audit_path=tmp_path / "audit.jsonl",
++        kill_file=tmp_path / "KILL",
++        enabled=True,
++        live=False,
++        strategy_resolver=lambda _inst, _side: "50-nn",
++    )
++    authority.run_once()
++    assert engine.calls[0]["position"].metadata["strategy_id"] == "50-nn"
++
++
++def test_build_engine_accepts_position_scoped_snapshot_provider():
++    assert "param_provider" in inspect.signature(ea.build_exit_engine).parameters
++
++    class Provider:
++        def __init__(self):
++            self.calls = 0
++
++        def for_position(self, _position, _regime):
++            self.calls += 1
++            return {"stop_loss_barrier": {"stop_method": "pct", "stop_loss_pct": 0.30}}
++
++    provider = Provider()
++    engine = ea.build_exit_engine(param_provider=provider)
++    assert engine.exit_engine.param_provider is provider
++    modules = ea._load_13_exit()
++    position = modules["PositionState"](
++        coin="BTC-USDT-SWAP",
++        side=modules["Direction"].LONG,
++        entry_price=100.0,
++        current_price=85.0,
++        unrealized_pnl_pct=-0.15,
++        leverage=1.0,
++        metadata={"strategy_id": "50-nn"},
++    )
++    result = engine.check_exit(position, exit_regime="trend")
++    assert result.action == modules["ExitAction"].HOLD
++    assert provider.calls == 1
++
++
+ # ── 8. 13 域真实引擎集成冒烟 ─────────────────────────────────────────
+ 
+ 
+ def test_real_13_exit_engine_loads():
+     engine = ea.build_exit_engine()
+     assert engine is not None, "13 域离场引擎应可加载"
++    assert engine.exit_engine.param_provider.__class__.__name__ == "SnapshotParamProvider"
+ 
+     modules = ea._load_13_exit()
+     assert modules is not None
+diff --git a/13-通用风控模块/core/exit_optimization.py b/13-通用风控模块/core/exit_optimization.py
+new file mode 100644
+index 0000000000..fd2a52cdd3
+--- /dev/null
++++ b/13-通用风控模块/core/exit_optimization.py
+@@ -0,0 +1,290 @@
++"""13 域内部贝叶斯搜索与无泄露 walk-forward 门禁。
++
++不依赖 11 域；优化器只操作调用方注入的纯评估函数，不下单、不写生产配置。
++"""
++
++from __future__ import annotations
++
++import dataclasses
++import hashlib
++import json
++import math
++import os
++from pathlib import Path
++from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
++
++from .exit_replay import closed_rounds
++
++SearchSpace = Dict[str, Tuple[float, float, str]]
++
++
++def dataset_fingerprint(rounds: Sequence[Any]) -> str:
++    rows = [dataclasses.asdict(item) if dataclasses.is_dataclass(item) else item for item in rounds]
++    payload = json.dumps(rows, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
++    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
++
++
++def _atomic_json(path: Path, data: Dict[str, Any]) -> None:
++    path.parent.mkdir(parents=True, exist_ok=True)
++    tmp = path.with_suffix(path.suffix + ".tmp")
++    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
++    os.replace(tmp, path)
++
++
++def _load_checkpoint(path: Optional[Path]) -> Dict[str, Any]:
++    if path is None:
++        return {}
++    try:
++        data = json.loads(Path(path).read_text(encoding="utf-8"))
++        return data if isinstance(data, dict) else {}
++    except (OSError, ValueError, TypeError, json.JSONDecodeError):
++        return {}
++
++
++def _default_optimizer_factory(pbounds: Dict[str, Tuple[float, float]], seed: int) -> Any:
++    from bayes_opt import BayesianOptimization
++
++    return BayesianOptimization(f=None, pbounds=pbounds, random_state=int(seed), verbose=0)
++
++
++def _normalized(raw: Dict[str, float], space: SearchSpace) -> Dict[str, Any]:
++    result: Dict[str, Any] = {}
++    for name, (low, high, kind) in space.items():
++        value = min(max(float(raw[name]), float(low)), float(high))
++        result[name] = int(round(value)) if kind == "int" else float(value)
++    return result
++
++
++def bayesian_search(
++    space: SearchSpace,
++    evaluate: Callable[[Dict[str, Any]], float],
++    *,
++    n_trials: int,
++    seed: int,
++    code_sha: str,
++    dataset_hash: str,
++    checkpoint_path: Optional[Path] = None,
++    optimizer_factory: Optional[Callable[[Dict[str, Tuple[float, float]], int], Any]] = None,
++) -> Dict[str, Any]:
++    """逐次 suggest/register 的贝叶斯搜索；同代码/数据/seed 可从 checkpoint 续跑。"""
++    path = Path(checkpoint_path) if checkpoint_path is not None else None
++    pbounds = {name: (float(low), float(high)) for name, (low, high, _kind) in space.items()}
++    factory = optimizer_factory or _default_optimizer_factory
++    optimizer = factory(pbounds, int(seed))
++    checkpoint = _load_checkpoint(path)
++    compatible = (
++        checkpoint.get("optimizer") == "bayes_opt.BayesianOptimization"
++        and int(checkpoint.get("seed", -1)) == int(seed)
++        and checkpoint.get("code_sha") == code_sha
++        and checkpoint.get("dataset_hash") == dataset_hash
++        and checkpoint.get("space") == json.loads(json.dumps(space))
++    )
++    done: Dict[int, Dict[str, Any]] = {}
++    if compatible:
++        done = {
++            int(row["i"]): row
++            for row in checkpoint.get("trials", [])
++            if isinstance(row, dict) and "i" in row and int(row["i"]) < int(n_trials)
++        }
++
++    for index in range(int(n_trials)):
++        raw = {key: float(value) for key, value in optimizer.suggest().items()}
++        if index in done:
++            # 仍消费同一次 suggest，保证续跑与不中断运行的随机状态/后验序列一致。
++            optimizer.register(params=raw, target=float(done[index]["target"]))
++            continue
++        params = _normalized(raw, space)
++        target = float(evaluate(params))
++        if not math.isfinite(target):
++            target = -1e12
++        optimizer.register(params=raw, target=target)
++        done[index] = {
++            "i": index,
++            "params": params,
++            "raw_params": raw,
++            "target": target,
++        }
++        if path is not None:
++            _atomic_json(
++                path,
++                {
++                    "optimizer": "bayes_opt.BayesianOptimization",
++                    "seed": int(seed),
++                    "code_sha": code_sha,
++                    "dataset_hash": dataset_hash,
++                    "space": space,
++                    "trials": [done[i] for i in sorted(done)],
++                },
++            )
++
++    history = [done[i] for i in sorted(done)]
++    best = max(history, key=lambda row: float(row["target"])) if history else None
++    return {
++        "optimizer": "bayes_opt.BayesianOptimization",
++        "seed": int(seed),
++        "code_sha": code_sha,
++        "dataset_hash": dataset_hash,
++        "n_trials": len(history),
++        "history": history,
++        "best_params": dict(best["params"]) if best else {},
++        "best_target": float(best["target"]) if best else 0.0,
++        "checkpoint": str(path) if path is not None else None,
++    }
++
++
++def _empty_gates(sample_count: int = 0) -> Dict[str, bool]:
++    return {
++        "sample_count": False,
++        "net_positive": False,
++        "not_worse_active": False,
++        "not_worse_oco": False,
++        "calmar_improved": False,
++        "folds_not_worse": False,
++        "drawdown_not_worse": False,
++    }
++
++
++def promotion_gates(
++    candidate: Dict[str, float],
++    active: Dict[str, float],
++    oco: Dict[str, float],
++    fold_results: Sequence[Tuple[bool, bool]],
++    sample_count: int,
++    min_samples: int = 50,
++) -> Dict[str, bool]:
++    """数值门禁；不接受 waiver/历史人工豁免参数。"""
++    c_net, a_net, o_net = (
++        float(candidate.get("net_return", 0.0)),
++        float(active.get("net_return", 0.0)),
++        float(oco.get("net_return", 0.0)),
++    )
++    c_calmar, a_calmar = float(candidate.get("calmar", 0.0)), float(active.get("calmar", 0.0))
++    c_dd, a_dd = float(candidate.get("max_dd", 0.0)), float(active.get("max_dd", 0.0))
++    if a_calmar > 0:
++        calmar_ok = c_calmar >= a_calmar * 1.10
++    else:
++        calmar_ok = c_net > a_net and c_dd < a_dd
++    required_folds = int(math.ceil(len(fold_results) * 0.75)) if fold_results else 1
++    return {
++        "sample_count": int(sample_count) >= int(min_samples),
++        "net_positive": c_net > 0.0,
++        "not_worse_active": c_net >= a_net,
++        "not_worse_oco": c_net >= o_net,
++        "calmar_improved": bool(calmar_ok),
++        "folds_not_worse": bool(fold_results)
++        and sum(1 for net_ok, _dd_ok in fold_results if net_ok) >= required_folds,
++        "drawdown_not_worse": c_dd <= a_dd,
++    }
++
++
++def _aggregate(rows: Sequence[Dict[str, float]]) -> Dict[str, float]:
++    total = sum(int(row.get("n", 0)) for row in rows)
++    if not rows or total <= 0:
++        return {"net_return": 0.0, "calmar": 0.0, "max_dd": 0.0, "n": total}
++    return {
++        "net_return": sum(float(row.get("net_return", 0.0)) * int(row.get("n", 0)) for row in rows)
++        / total,
++        "calmar": sum(float(row.get("calmar", 0.0)) * int(row.get("n", 0)) for row in rows) / total,
++        "max_dd": max(float(row.get("max_dd", 0.0)) for row in rows),
++        "n": total,
++    }
++
++
++def _failed_report(rounds: Sequence[Any], error: str) -> Dict[str, Any]:
++    count = len(closed_rounds(rounds))
++    gate = _empty_gates(count)
++    return {
++        "pass": False,
++        "error": error,
++        "sample_count": count,
++        "folds": 0,
++        "gate": gate,
++        "history": [],
++        "dataset_hash": dataset_fingerprint(closed_rounds(rounds)),
++    }
++
++
++def run_walk_forward(
++    rounds: Sequence[Any],
++    select_params: Callable[[Sequence[Any], int], Dict[str, Any]],
++    evaluate_candidate: Callable[[Dict[str, Any], Sequence[Any]], Dict[str, float]],
++    evaluate_active: Callable[[Sequence[Any]], Dict[str, float]],
++    evaluate_oco: Callable[[Sequence[Any]], Dict[str, float]],
++    *,
++    folds: int = 4,
++    min_samples: int = 50,
++) -> Dict[str, Any]:
++    """扩张训练窗 + folds 个独立 OOS 段；首段只训练，绝不当 OOS 回填。"""
++    ordered = sorted(closed_rounds(rounds), key=lambda item: (item.closed_at or "", item.round_id))
++    if not ordered:
++        return _failed_report(rounds, "no_closed_rounds")
++    keys = {item.context_key for item in ordered}
++    if any(item.strategy_id == "unknown" for item in ordered):
++        return _failed_report(rounds, "unknown_context")
++    if len(keys) != 1:
++        return _failed_report(rounds, "mixed_context")
++    folds = int(folds)
++    if folds != 4:
++        raise ValueError("production gate requires exactly 4 OOS folds")
++    if len(ordered) < folds + 1:
++        return _failed_report(rounds, "insufficient_folds")
++
++    bounds = [round(i * len(ordered) / (folds + 1)) for i in range(folds + 2)]
++    history: List[Dict[str, Any]] = []
++    candidate_rows: List[Dict[str, float]] = []
++    active_rows: List[Dict[str, float]] = []
++    oco_rows: List[Dict[str, float]] = []
++    fold_results: List[Tuple[bool, bool]] = []
++    for fold in range(folds):
++        train_end, oos_end = bounds[fold + 1], bounds[fold + 2]
++        train, oos = ordered[:train_end], ordered[train_end:oos_end]
++        if not train or not oos:
++            continue
++        params = select_params(train, fold)
++        candidate = dict(evaluate_candidate(params, oos))
++        active = dict(evaluate_active(oos))
++        oco = dict(evaluate_oco(oos))
++        candidate.setdefault("n", len(oos))
++        active.setdefault("n", len(oos))
++        oco.setdefault("n", len(oos))
++        candidate_rows.append(candidate)
++        active_rows.append(active)
++        oco_rows.append(oco)
++        fold_results.append(
++            (
++                float(candidate.get("net_return", 0.0)) >= float(active.get("net_return", 0.0)),
++                float(candidate.get("max_dd", 0.0)) <= float(active.get("max_dd", 0.0)),
++            )
++        )
++        history.append(
++            {
++                "fold": fold,
++                "train_round_ids": [item.round_id for item in train],
++                "oos_round_ids": [item.round_id for item in oos],
++                "train_closed_at": [item.closed_at for item in train],
++                "oos_closed_at": [item.closed_at for item in oos],
++                "params": params,
++                "candidate": candidate,
++                "active": active,
++                "oco": oco,
++            }
++        )
++
++    candidate_all = _aggregate(candidate_rows)
++    active_all = _aggregate(active_rows)
++    oco_all = _aggregate(oco_rows)
++    gate = promotion_gates(
++        candidate_all, active_all, oco_all, fold_results, len(ordered), min_samples=min_samples
++    )
++    return {
++        "pass": all(gate.values()) and len(history) == folds,
++        "sample_count": len(ordered),
++        "folds": len(history),
++        "context_key": next(iter(keys)),
++        "candidate": candidate_all,
++        "active": active_all,
++        "oco": oco_all,
++        "gate": gate,
++        "history": history,
++        "dataset_hash": dataset_fingerprint(ordered),
++    }
+diff --git a/13-通用风控模块/core/exit_replay.py b/13-通用风控模块/core/exit_replay.py
+new file mode 100644
+index 0000000000..b184857365
+--- /dev/null
++++ b/13-通用风控模块/core/exit_replay.py
+@@ -0,0 +1,300 @@
++"""真实账本回合重建与离场动作回放。
++
++本模块只处理只读账本记录和注入的行情/决策，不连接交易所、不写账本。
++"""
++
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
++
++from .context import Direction, PositionState
++
++_EPS = 1e-9
++_UNKNOWN_SOURCES = {"", "unknown", "migration"}
++
++
++@dataclass
++class LedgerRound:
++    """一个入场 lot 的完整生命周期；censored=True 时不得进入晋升指标。"""
++
++    round_id: str
++    strategy_id: str
++    symbol: str
++    side: str
++    exit_regime: str
++    entry_price: float
++    quantity: float
++    opened_at: str
++    closed_at: Optional[str] = None
++    entry_decision_id: str = ""
++    actual_net_pnl: float = 0.0
++    actual_net_return: Optional[float] = None
++    censored: bool = False
++
++    @property
++    def context_key(self) -> str:
++        return f"{self.strategy_id}|{self.symbol}|{self.side}|{self.exit_regime}"
++
++
++@dataclass
++class ReplayResult:
++    round_id: str
++    censored: bool
++    net_pnl: float
++    net_return: Optional[float]
++    fees: float
++    executed_quantities: List[float] = field(default_factory=list)
++
++
++def closed_rounds(rounds: Iterable[LedgerRound]) -> List[LedgerRound]:
++    """只返回闭合回合；unknown 来源是否可训练/晋升由门禁另行拒绝。"""
++    return [item for item in rounds if not item.censored]
++
++
++def _group_key(row: Dict[str, Any]) -> Tuple[str, str, str]:
++    return (
++        str(row.get("inst_id") or ""),
++        str(row.get("pos_side") or "long").lower(),
++        str(row.get("domain") or ""),
++    )
++
++
++def reconstruct_rounds(
++    lots: Sequence[Dict[str, Any]],
++    fills: Sequence[Dict[str, Any]],
++    *,
++    regime_at: Optional[Callable[[str, str], str]] = None,
++    include_censored: bool = False,
++    fee_rate: float = 0.001,
++) -> List[LedgerRound]:
++    """按 22 域 FIFO 口径把 close/reduce fills 分摊回入场 lots。
++
++    策略来源只取 ``position_lots.source_detail``；平仓 fill 的 source 不参与归属。
++    没有 open fill 可核对时，入场费按 fee_rate 计算；存在匹配 open fill 时优先使用真实费。
++    """
++    grouped_lots: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = {}
++    for raw in lots:
++        grouped_lots.setdefault(_group_key(raw), []).append(dict(raw))
++    grouped_fills: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = {}
++    for raw in fills:
++        grouped_fills.setdefault(_group_key(raw), []).append(dict(raw))
++
++    output: List[LedgerRound] = []
++    for key, group in grouped_lots.items():
++        states: List[Dict[str, Any]] = []
++        for lot in sorted(group, key=lambda row: int(row.get("lot_id") or 0)):
++            qty = float(lot.get("qty") or 0.0)
++            px = float(lot.get("px") or 0.0)
++            source = str(lot.get("source_detail") or "").strip()
++            if source.lower() in _UNKNOWN_SOURCES:
++                source = "unknown"
++            states.append(
++                {
++                    "lot": lot,
++                    "remaining": qty,
++                    "gross": 0.0,
++                    "exit_fee": 0.0,
++                    "entry_fee": abs(px * qty) * fee_rate,
++                    "closed_at": None,
++                    "source": source,
++                }
++            )
++
++        events = sorted(grouped_fills.get(key, []), key=lambda row: int(row.get("id") or 0))
++        # open fill 与 lot 按同域 FIFO 顺序对应；只提取真实入场费，不改变归属来源。
++        open_events = [e for e in events if str(e.get("action") or "").lower() == "open"]
++        for state, event in zip(states, open_events, strict=False):
++            state["entry_fee"] = float(event.get("fee") or 0.0)
++
++        for event in events:
++            action = str(event.get("action") or "").lower()
++            if action not in {"close", "reduce"}:
++                continue
++            left = float(event.get("qty") or 0.0)
++            if left <= _EPS:
++                continue
++            px = float(event.get("px") or 0.0)
++            event_fee = float(event.get("fee") or 0.0)
++            planned = [state for state in states if float(state["remaining"]) > _EPS]
++            total_take = sum(min(left, float(s["remaining"])) for s in planned)
++            # 各批次依次消耗；费用按实际成交量占比分摊，避免跨 lot 重复计fee。
++            for state in planned:
++                if left <= _EPS:
++                    break
++                take = min(left, float(state["remaining"]))
++                if take <= _EPS:
++                    continue
++                lot = state["lot"]
++                entry = float(lot.get("px") or 0.0)
++                sign = 1.0 if key[1] == "long" else -1.0
++                state["gross"] += (px - entry) * take * sign
++                share = take / total_take if total_take > _EPS else 0.0
++                state["exit_fee"] += event_fee * share
++                state["remaining"] = float(state["remaining"]) - take
++                state["closed_at"] = str(event.get("ts") or "") or None
++                left -= take
++                if state["remaining"] <= _EPS:
++                    state["remaining"] = 0.0
++
++        for state in states:
++            lot = state["lot"]
++            qty = float(lot.get("qty") or 0.0)
++            entry = float(lot.get("px") or 0.0)
++            symbol = str(lot.get("inst_id") or "")
++            opened_at = str(lot.get("opened_at") or "")
++            regime = "default"
++            if regime_at is not None:
++                try:
++                    regime = str(regime_at(symbol, opened_at) or "default")
++                except Exception:
++                    regime = "default"
++            is_censored = float(state["remaining"]) > _EPS
++            if is_censored and not include_censored:
++                continue
++            net = float(state["gross"]) - float(state["entry_fee"]) - float(state["exit_fee"])
++            output.append(
++                LedgerRound(
++                    round_id=str(lot.get("lot_id") or ""),
++                    strategy_id=str(state["source"]),
++                    symbol=symbol,
++                    side=key[1],
++                    exit_regime=regime,
++                    entry_price=entry,
++                    quantity=qty,
++                    opened_at=opened_at,
++                    closed_at=None if is_censored else state["closed_at"],
++                    entry_decision_id=str(lot.get("decision_id") or ""),
++                    actual_net_pnl=net,
++                    actual_net_return=None if is_censored or entry * qty <= 0 else net / (entry * qty),
++                    censored=is_censored,
++                )
++            )
++    return sorted(output, key=lambda item: (item.opened_at, item.round_id))
++
++
++def _action_value(result: Any) -> str:
++    action = getattr(result, "action", result)
++    return str(getattr(action, "value", action) or "hold").lower()
++
++
++def replay_oco_round(
++    item: LedgerRound,
++    bars: Sequence[Dict[str, Any]],
++    *,
++    sl_pct: float = 0.015,
++    tp_pct: float = 0.03,
++    fee_rate: float = 0.001,
++) -> ReplayResult:
++    """OCO high/low 触发价回放；同 bar 双触发时保守地先算止损。"""
++    entry = float(item.entry_price)
++    qty = float(item.quantity)
++    entry_notional = abs(entry * qty)
++    entry_fee = entry_notional * fee_rate
++    is_long = item.side == "long"
++    stop = entry * (1.0 - sl_pct if is_long else 1.0 + sl_pct)
++    take = entry * (1.0 + tp_pct if is_long else 1.0 - tp_pct)
++    exit_price: Optional[float] = None
++    for bar in bars:
++        close = float(bar.get("close") or entry)
++        high = float(bar.get("high") or close)
++        low = float(bar.get("low") or close)
++        stop_hit = low <= stop if is_long else high >= stop
++        take_hit = high >= take if is_long else low <= take
++        if stop_hit:
++            exit_price = stop
++            break
++        if take_hit:
++            exit_price = take
++            break
++    if exit_price is None:
++        return ReplayResult(item.round_id, True, -entry_fee, None, entry_fee, [])
++    sign = 1.0 if is_long else -1.0
++    gross = sign * (exit_price - entry) * qty
++    exit_fee = abs(exit_price * qty) * fee_rate
++    net = gross - entry_fee - exit_fee
++    return ReplayResult(
++        item.round_id,
++        False,
++        net,
++        net / entry_notional if entry_notional > 0 else None,
++        entry_fee + exit_fee,
++        [qty],
++    )
++
++
++def replay_round(
++    item: LedgerRound,
++    bars: Sequence[Dict[str, Any]],
++    decide: Callable[[PositionState, Dict[str, Any]], Any],
++    *,
++    fee_rate: float = 0.001,
++    bar_sec: float = 3600.0,
++) -> ReplayResult:
++    """回放 CLOSE/REDUCE，含多空方向、双边费用和按规则名的一次信号 latch。"""
++    remaining = float(item.quantity)
++    entry_notional = abs(float(item.entry_price) * remaining)
++    entry_fee = entry_notional * fee_rate
++    gross = 0.0
++    exit_fees = 0.0
++    executed: List[float] = []
++    latched_rules: set[str] = set()
++    direction = Direction.LONG if item.side == "long" else Direction.SHORT
++    sign = 1.0 if direction == Direction.LONG else -1.0
++    position = PositionState(
++        coin=item.symbol,
++        side=direction,
++        entry_price=float(item.entry_price),
++        current_price=float(item.entry_price),
++        position_size=remaining,
++        leverage=1.0,
++        metadata={},
++    )
++
++    for index, bar in enumerate(bars):
++        if remaining <= _EPS:
++            break
++        try:
++            price = float(bar.get("close") or 0.0)
++        except (TypeError, ValueError):
++            continue
++        if price <= 0:
++            continue
++        position.current_price = price
++        position.position_size = remaining
++        position.position_age_sec = index * bar_sec
++        position.unrealized_pnl_pct = sign * (price - item.entry_price) / item.entry_price
++        result = decide(position, bar)
++        action = _action_value(result)
++        details = getattr(result, "details", {}) or {}
++        rule = str(details.get("rule_name") or action)
++        if action != "reduce":
++            latched_rules.clear()
++        if action == "reduce":
++            frac = float(getattr(result, "reduce_frac", 0.0) or 0.0)
++            if rule in latched_rules or not 0.0 < frac < 1.0:
++                continue
++            latched_rules.add(rule)
++            qty = remaining * frac
++        elif action == "close":
++            qty = remaining
++        else:
++            continue
++        qty = min(remaining, qty)
++        if qty <= _EPS:
++            continue
++        gross += sign * (price - item.entry_price) * qty
++        exit_fees += abs(price * qty) * fee_rate
++        executed.append(qty)
++        remaining = max(0.0, remaining - qty)
++
++    censored = remaining > _EPS
++    net = gross - entry_fee - exit_fees
++    return ReplayResult(
++        round_id=item.round_id,
++        censored=censored,
++        net_pnl=net,
++        net_return=None if censored or entry_notional <= 0 else net / entry_notional,
++        fees=entry_fee + exit_fees,
++        executed_quantities=executed,
++    )
+diff --git a/13-通用风控模块/core/exit_snapshots.py b/13-通用风控模块/core/exit_snapshots.py
+new file mode 100644
+index 0000000000..ef97231d43
+--- /dev/null
++++ b/13-通用风控模块/core/exit_snapshots.py
+@@ -0,0 +1,382 @@
++"""不可变离场参数快照与自动生命周期。
++
++快照文件写入后不修改；shadow/active/previous_good 由独立原子状态指针管理。
++provider 只做短时只读缓存，任何损坏或未知上下文都回安全基线。
++"""
++
++from __future__ import annotations
++
++import copy
++import hashlib
++import json
++import math
++import os
++import time
++from datetime import datetime, timezone
++from pathlib import Path
++from typing import Any, Callable, Dict, List, Optional, Sequence
++
++P0_RULES = ("max_loss_stop", "liquidation_buffer", "max_hold_time")
++P0_PRIORITIES = {"max_loss_stop": 5, "liquidation_buffer": 8, "max_hold_time": 10}
++OPTIMIZABLE_RULES = frozenset(
++    {"stop_loss_barrier", "take_profit_barrier", "time_barrier", "trailing_stop", "exit_regimes"}
++)
++REQUIRED_FIELDS = frozenset(
++    {
++        "snapshot_id",
++        "previous_id",
++        "context",
++        "code_sha",
++        "dataset_hash",
++        "params",
++        "p0_safety_hash",
++        "metrics",
++        "status",
++    }
++)
++
++
++def _canonical(data: Any) -> str:
++    return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
++
++
++def _sha256(data: Any) -> str:
++    return hashlib.sha256(_canonical(data).encode("utf-8")).hexdigest()
++
++
++def _atomic_json(path: Path, data: Dict[str, Any]) -> None:
++    path.parent.mkdir(parents=True, exist_ok=True)
++    tmp = path.with_suffix(path.suffix + ".tmp")
++    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
++    os.replace(tmp, path)
++
++
++def _merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
++    result = copy.deepcopy(base)
++    for key, value in override.items():
++        if isinstance(value, dict) and isinstance(result.get(key), dict):
++            result[key] = _merge(result[key], value)
++        else:
++            result[key] = copy.deepcopy(value)
++    return result
++
++
++def context_key(context: Dict[str, str]) -> str:
++    return "|".join(
++        str(context.get(name) or "unknown")
++        for name in ("strategy_id", "symbol", "side", "exit_regime")
++    )
++
++
++def p0_safety_hash(config: Dict[str, Any]) -> str:
++    return _sha256(
++        {"rules": {name: config.get(name, {}) for name in P0_RULES}, "priorities": P0_PRIORITIES}
++    )
++
++
++def build_snapshot(
++    context: Dict[str, str],
++    overrides: Dict[str, Any],
++    base_config: Dict[str, Any],
++    metrics: Dict[str, Any],
++    *,
++    code_sha: str,
++    dataset_hash: str,
++    previous_id: Optional[str] = None,
++) -> Dict[str, Any]:
++    """构造 candidate； overrides 只能触碰 P2/P3，P0 修改立即拒绝。"""
++    forbidden = set(overrides) - OPTIMIZABLE_RULES
++    if forbidden:
++        label = "P0" if forbidden.intersection(P0_RULES) else "unsupported"
++        raise ValueError(f"{label} parameters are frozen: {sorted(forbidden)}")
++    if not code_sha or not dataset_hash:
++        raise ValueError("code_sha and dataset_hash are required")
++    normalized_context = {
++        name: str(context.get(name) or "unknown")
++        for name in ("strategy_id", "symbol", "side", "exit_regime")
++    }
++    params = _merge(base_config, overrides)
++    snapshot: Dict[str, Any] = {
++        "snapshot_id": "",
++        "previous_id": previous_id,
++        "context": normalized_context,
++        "code_sha": str(code_sha),
++        "dataset_hash": str(dataset_hash),
++        "params": params,
++        "p0_safety_hash": p0_safety_hash(params),
++        "metrics": copy.deepcopy(metrics),
++        "status": "candidate",
++    }
++    snapshot["snapshot_id"] = "exit_" + _sha256(snapshot)[:24]
++    return snapshot
++
++
++def _as_datetime(value: Any) -> datetime:
++    if isinstance(value, datetime):
++        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
++    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
++
++
++def _ewma(values: Sequence[float], alpha: float = 0.3) -> float:
++    if not values:
++        return 0.0
++    current = float(values[0])
++    for value in values[1:]:
++        current = alpha * float(value) + (1.0 - alpha) * current
++    return current
++
++
++def performance_metrics(samples: Sequence[Any]) -> Dict[str, float]:
++    returns = [float(s.get("net_return", 0.0) if isinstance(s, dict) else s) for s in samples]
++    wins = [1.0 if value > 0 else 0.0 for value in returns]
++    equity, peak, max_dd = 0.0, 0.0, 0.0
++    for value in returns:
++        equity += value
++        peak = max(peak, equity)
++        if peak > 0:
++            max_dd = max(max_dd, (peak - equity) / peak)
++    calmar = equity / max_dd if max_dd > 1e-12 else (equity if equity > 0 else 0.0)
++    return {
++        "net_return": _ewma(returns),
++        "win_rate": _ewma(wins),
++        "calmar": float(calmar),
++    }
++
++
++def detect_decay(
++    samples: Sequence[Any],
++    reference: Dict[str, float],
++    *,
++    min_samples: int = 10,
++) -> bool:
++    """真实闭合回合 EWMA 衰减：净收益/胜率/Calmar 任一显著退化即触发。"""
++    if len(samples) < min_samples:
++        return False
++    current = performance_metrics(samples)
++    ref_net = float(reference.get("net_return", 0.0))
++    ref_win = float(reference.get("win_rate", 0.0))
++    ref_calmar = float(reference.get("calmar", 0.0))
++    net_floor = ref_net - max(abs(ref_net) * 0.10, 0.001)
++    if current["net_return"] < net_floor:
++        return True
++    if current["win_rate"] < ref_win - 0.10:
++        return True
++    return ref_calmar > 0 and current["calmar"] < ref_calmar * 0.90
++
++
++class SnapshotStore:
++    """快照与生命周期状态存储；所有状态迁移均可审计、可重复调用。"""
++
++    def __init__(
++        self,
++        root: Path,
++        base_config: Dict[str, Any],
++        *,
++        alert_sink: Optional[Callable[[Dict[str, Any]], None]] = None,
++    ):
++        self.root = Path(root)
++        self.base_config = copy.deepcopy(base_config)
++        self.expected_p0_hash = p0_safety_hash(self.base_config)
++        self.alert_sink = alert_sink
++
++    def _path(self, snapshot_id: str) -> Path:
++        return self.root / "snapshots" / f"{snapshot_id}.json"
++
++    @property
++    def _state_path(self) -> Path:
++        return self.root / "state.json"
++
++    def _validate(self, data: Any) -> Dict[str, Any]:
++        if not isinstance(data, dict) or not REQUIRED_FIELDS.issubset(data):
++            raise ValueError("invalid_snapshot_fields")
++        if not isinstance(data.get("params"), dict) or not isinstance(data.get("context"), dict):
++            raise ValueError("invalid_snapshot_payload")
++        if data["p0_safety_hash"] != self.expected_p0_hash:
++            raise ValueError("P0_safety_hash_mismatch")
++        if p0_safety_hash(data["params"]) != data["p0_safety_hash"]:
++            raise ValueError("P0_snapshot_tampered")
++        expected_id = "exit_" + _sha256({**data, "snapshot_id": ""})[:24]
++        if data["snapshot_id"] != expected_id:
++            raise ValueError("snapshot_id_mismatch")
++        return data
++
++    def _read_snapshot(self, snapshot_id: str) -> Optional[Dict[str, Any]]:
++        try:
++            return self._validate(json.loads(self._path(snapshot_id).read_text(encoding="utf-8")))
++        except (OSError, ValueError, TypeError, json.JSONDecodeError):
++            return None
++
++    def _state(self) -> Dict[str, Any]:
++        try:
++            state = json.loads(self._state_path.read_text(encoding="utf-8"))
++            if isinstance(state.get("active"), dict) and isinstance(state.get("shadow"), dict):
++                return state
++        except (OSError, ValueError, TypeError, json.JSONDecodeError):
++            pass
++        return {"active": {}, "shadow": {}}
++
++    def _write_state(self, state: Dict[str, Any]) -> None:
++        _atomic_json(self._state_path, state)
++
++    def _audit(self, event: str, key: str, **details: Any) -> None:
++        self.root.mkdir(parents=True, exist_ok=True)
++        record = {
++            "ts": datetime.now(timezone.utc).isoformat(),
++            "event": event,
++            "context_key": key,
++            **details,
++        }
++        with (self.root / "audit.jsonl").open("a", encoding="utf-8") as handle:
++            handle.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
++
++    def _alert(self, event: str, key: str, snapshot_id: str) -> None:
++        if self.alert_sink is not None:
++            self.alert_sink({"event": event, "context_key": key, "snapshot_id": snapshot_id})
++
++    def put_candidate(self, snapshot: Dict[str, Any]) -> str:
++        data = self._validate(copy.deepcopy(snapshot))
++        if data.get("status") != "candidate":
++            raise ValueError("only_candidate_can_be_persisted")
++        path = self._path(data["snapshot_id"])
++        if path.exists():
++            if json.loads(path.read_text(encoding="utf-8")) != data:
++                raise ValueError("immutable_snapshot_collision")
++            return data["snapshot_id"]
++        _atomic_json(path, data)
++        return data["snapshot_id"]
++
++    def start_shadow(self, snapshot_id: str, now: Any) -> None:
++        snapshot = self._read_snapshot(snapshot_id)
++        if snapshot is None or not snapshot["metrics"].get("walk_forward", {}).get("passed", False):
++            raise ValueError("walk_forward_gate_not_passed")
++        key = context_key(snapshot["context"])
++        state = self._state()
++        state["shadow"][key] = {
++            "snapshot_id": snapshot_id,
++            "started_at": _as_datetime(now).isoformat(),
++        }
++        self._write_state(state)
++        self._audit("shadow_started", key, snapshot_id=snapshot_id)
++
++    def maybe_promote(
++        self,
++        key: str,
++        closed_round_ids: Sequence[str],
++        now: Any,
++        *,
++        kill: bool = False,
++        min_hours: float = 24.0,
++        min_rounds: int = 10,
++    ) -> bool:
++        if kill:
++            return False
++        state = self._state()
++        shadow = state["shadow"].get(key)
++        if not shadow:
++            return False
++        elapsed = (_as_datetime(now) - _as_datetime(shadow["started_at"])).total_seconds()
++        distinct = {str(item) for item in closed_round_ids if str(item)}
++        if elapsed < min_hours * 3600 or len(distinct) < min_rounds:
++            return False
++        snapshot = self._read_snapshot(str(shadow["snapshot_id"]))
++        if snapshot is None or context_key(snapshot["context"]) != key:
++            return False
++        current = state["active"].get(key) or {}
++        previous = current.get("snapshot_id") or snapshot.get("previous_id")
++        if previous and self._read_snapshot(str(previous)) is None:
++            previous = None
++        state["active"][key] = {"snapshot_id": snapshot["snapshot_id"], "previous_good": previous}
++        del state["shadow"][key]
++        self._write_state(state)
++        self._audit("promoted", key, snapshot_id=snapshot["snapshot_id"], previous_id=previous)
++        return True
++
++    def active(self, key: str) -> Optional[Dict[str, Any]]:
++        pointer = self._state()["active"].get(key)
++        if not pointer:
++            return None
++        snapshot = self._read_snapshot(str(pointer.get("snapshot_id") or ""))
++        if snapshot is None:
++            return None
++        result = copy.deepcopy(snapshot)
++        result["status"] = "active"
++        result["previous_id"] = pointer.get("previous_good")
++        return result
++
++    def review_active(self, key: str, samples: Sequence[Any], *, kill: bool = False) -> str:
++        if kill:
++            return "kill"
++        active = self.active(key)
++        if active is None:
++            return "no_active"
++        metrics = active.get("metrics", {})
++        reference = metrics.get("shadow") or metrics.get("oos") or {}
++        if not detect_decay(samples, reference):
++            return "ok"
++        state = self._state()
++        pointer = state["active"].get(key) or {}
++        previous_id = pointer.get("previous_good")
++        previous = self._read_snapshot(str(previous_id)) if previous_id else None
++        if previous is not None:
++            state["active"][key] = {
++                "snapshot_id": previous["snapshot_id"],
++                "previous_good": previous.get("previous_id"),
++            }
++            self._write_state(state)
++            self._audit("rolled_back", key, snapshot_id=active["snapshot_id"], restored=previous_id)
++            self._alert("decay_rollback", key, active["snapshot_id"])
++            return "rolled_back"
++        state["active"].pop(key, None)
++        self._write_state(state)
++        self._audit("safe_baseline", key, snapshot_id=active["snapshot_id"])
++        self._alert("decay_safe_baseline", key, active["snapshot_id"])
++        return "safe_baseline"
++
++
++class SnapshotParamProvider:
++    """22 热路径 provider：60s TTL，坏快照不覆盖最后良品，未知上下文回基线。"""
++
++    def __init__(
++        self,
++        store: SnapshotStore,
++        *,
++        ttl_sec: float = 60.0,
++        clock: Optional[Callable[[], float]] = None,
++    ):
++        self.store = store
++        self.ttl_sec = float(ttl_sec)
++        self.clock = clock or time.monotonic
++        self._cache: Dict[str, Dict[str, Any]] = {}
++
++    def get_params(self, strategy_id: str, symbol: str, side: str, regime: str) -> Dict[str, Any]:
++        if not strategy_id or strategy_id == "unknown":
++            return {}
++        key = context_key(
++            {"strategy_id": strategy_id, "symbol": symbol, "side": side, "exit_regime": regime}
++        )
++        now = float(self.clock())
++        cached = self._cache.get(key)
++        if cached is not None and now - float(cached["read_at"]) < self.ttl_sec:
++            return copy.deepcopy(cached["params"])
++        active = self.store.active(key)
++        if active is not None:
++            params = copy.deepcopy(active["params"])
++            self._cache[key] = {"read_at": now, "params": params}
++            return copy.deepcopy(params)
++        if cached is not None:
++            return copy.deepcopy(cached["params"])
++        return {}
++
++    def for_position(self, position: Any, regime: Optional[str]) -> Dict[str, Any]:
++        metadata = getattr(position, "metadata", {}) or {}
++        side = getattr(getattr(position, "side", ""), "value", getattr(position, "side", ""))
++        return self.get_params(
++            str(metadata.get("strategy_id") or metadata.get("source") or "unknown"),
++            str(getattr(position, "coin", "")),
++            str(side or "unknown"),
++            str(regime or "default"),
++        )
++
++    def __call__(self, symbol: str, regime: str) -> Dict[str, Any]:
++        # 旧 (symbol, regime) 契约缺少精确策略与方向，不能使用可能错配的 active 参数。
++        return {}
+diff --git a/13-通用风控模块/scripts/exit_training_pipeline.py b/13-通用风控模块/scripts/exit_training_pipeline.py
+new file mode 100644
+index 0000000000..547ae1dd9a
+--- /dev/null
++++ b/13-通用风控模块/scripts/exit_training_pipeline.py
+@@ -0,0 +1,466 @@
++#!/usr/bin/env python3
++"""真实离场优化闭环：train → walk-forward → shadow → promote/review。
++
++train 只读 22 账本与历史 K 线；promote/review 只操作 13 域快照目录。
++本脚本没有交易所/Gateway 依赖，不能提交订单。11 域仅可作为离线 K 线 CSV loader，
++不会进入 22 生产 provider。
++"""
++
++from __future__ import annotations
++
++import argparse
++import copy
++import hashlib
++import json
++import sqlite3
++import sys
++from datetime import datetime, timezone
++from pathlib import Path
++from typing import Any, Callable, Dict, List, Optional, Sequence
++
++BASE_DIR = Path(__file__).resolve().parent.parent
++if str(BASE_DIR) not in sys.path:
++    sys.path.insert(0, str(BASE_DIR))
++
++from core.context import Direction  # noqa: E402
++from core.exit_engine import ExitEngine  # noqa: E402
++from core.exit_optimization import (  # noqa: E402
++    bayesian_search,
++    dataset_fingerprint,
++    run_walk_forward,
++)
++from core.exit_replay import (  # noqa: E402
++    LedgerRound,
++    closed_rounds,
++    reconstruct_rounds,
++    replay_oco_round,
++    replay_round,
++)
++from core.exit_snapshots import (  # noqa: E402
++    SnapshotStore,
++    build_snapshot,
++    context_key,
++)
++from core.registry import RuleRegistry  # noqa: E402
++from rules.exit_rules import register_default_exit_rules  # noqa: E402
++
++SEARCH_SPACES = {
++    "trend": {
++        "chandelier_N": (10, 30, "int"),
++        "chandelier_k": (1.5, 4.0, "float"),
++        "trailing_arm_pct": (0.01, 0.05, "float"),
++        "stop_loss_pct": (0.04, 0.12, "float"),
++        "take_profit_pct": (0.06, 0.30, "float"),
++    },
++    "chop": {
++        "trailing_pct": (0.01, 0.03, "float"),
++        "trailing_arm_pct": (0.01, 0.04, "float"),
++    },
++    "default": {
++        "trailing_pct": (0.01, 0.03, "float"),
++        "trailing_arm_pct": (0.01, 0.04, "float"),
++    },
++}
++
++
++def _dt(value: Any) -> datetime:
++    parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
++    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
++
++
++def _atomic_json(path: Path, data: Dict[str, Any]) -> None:
++    import os
++
++    path.parent.mkdir(parents=True, exist_ok=True)
++    tmp = path.with_suffix(path.suffix + ".tmp")
++    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
++    os.replace(tmp, path)
++
++
++class HistoricalRegimeResolver:
++    """54 域历史 regime 的 as-of 视图；严禁读取入场时点之后的记录。"""
++
++    def __init__(self, history: Dict[str, Any]):
++        self.history: Dict[str, List[tuple[datetime, str]]] = {}
++        for symbol, rows in (history or {}).items():
++            if not isinstance(rows, list):
++                continue
++            parsed = []
++            for row in rows:
++                try:
++                    regime = str(row.get("exit_regime") or "default")
++                    if regime not in {"trend", "chop", "default"}:
++                        continue
++                    parsed.append((_dt(row["ts"]), regime))
++                except (KeyError, TypeError, ValueError):
++                    continue
++            self.history[str(symbol)] = sorted(parsed, key=lambda item: item[0])
++
++    def get(self, symbol: str, at: str) -> str:
++        rows = self.history.get(symbol)
++        if rows is None:
++            base = str(symbol).upper().replace("/", "-").split("-")[0]
++            rows = self.history.get(base, [])
++        moment = _dt(at)
++        eligible = [regime for ts, regime in rows if ts <= moment]
++        return eligible[-1] if eligible else "default"
++
++
++def load_ledger_rounds(
++    db_path: Path,
++    regime_resolver: HistoricalRegimeResolver,
++    *,
++    include_censored: bool = False,
++) -> List[LedgerRound]:
++    """以 SQLite mode=ro + query_only 读取 lots/fills，不创建/修改生产表。"""
++    path = Path(db_path)
++    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
++    try:
++        conn.execute("PRAGMA query_only=ON")
++        conn.row_factory = sqlite3.Row
++        lots = [dict(row) for row in conn.execute("SELECT * FROM position_lots ORDER BY lot_id")]
++        fills = [dict(row) for row in conn.execute("SELECT * FROM fills ORDER BY id")]
++    finally:
++        conn.close()
++    return reconstruct_rounds(
++        lots,
++        fills,
++        regime_at=regime_resolver.get,
++        include_censored=include_censored,
++    )
++
++
++def _column(data: Any, name: str) -> List[Any]:
++    try:
++        col = data[name]
++    except Exception:
++        return []
++    return list(getattr(col, "values", col))
++
++
++def bars_for_round(item: LedgerRound, market: Any) -> List[Dict[str, Any]]:
++    """只截取 [opened_at, closed_at]；缺 timestamp 时拒绝猜测，避免未来数据。"""
++    timestamps = _column(market, "timestamp")
++    if not timestamps or item.closed_at is None:
++        return []
++    closes, highs, lows = (_column(market, name) for name in ("close", "high", "low"))
++    opened, closed = _dt(item.opened_at), _dt(item.closed_at)
++    bars = []
++    for index, raw_ts in enumerate(timestamps):
++        try:
++            ts = _dt(raw_ts)
++            close = float(closes[index])
++        except (IndexError, TypeError, ValueError):
++            continue
++        if not opened <= ts <= closed:
++            continue
++        bars.append(
++            {
++                "timestamp": str(raw_ts),
++                "close": close,
++                "high": float(highs[index]) if index < len(highs) else close,
++                "low": float(lows[index]) if index < len(lows) else close,
++            }
++        )
++    return bars
++
++
++def _merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
++    result = copy.deepcopy(base)
++    for key, value in override.items():
++        if isinstance(value, dict) and isinstance(result.get(key), dict):
++            result[key] = _merge(result[key], value)
++        else:
++            result[key] = copy.deepcopy(value)
++    return result
++
++
++def params_to_overrides(regime: str, params: Dict[str, Any]) -> Dict[str, Any]:
++    trailing = {
++        key: params[key]
++        for key in ("trailing_method", "trailing_pct", "trailing_arm_pct", "chandelier_N", "chandelier_k")
++        if key in params
++    }
++    if "chandelier_N" in trailing or "chandelier_k" in trailing:
++        trailing["trailing_method"] = "chandelier"
++    elif regime in {"chop", "default"}:
++        trailing["trailing_method"] = "pct"
++    overrides: Dict[str, Any] = {"trailing_stop": trailing}
++    if "stop_loss_pct" in params:
++        overrides["stop_loss_barrier"] = {
++            "stop_method": "pct",
++            "stop_loss_pct": float(params["stop_loss_pct"]),
++        }
++    for key in ("take_profit_pct", "tp_reduce_frac", "rr_ratio"):
++        if key in params:
++            overrides.setdefault("take_profit_barrier", {})[key] = params[key]
++    if "take_profit_pct" in params:
++        overrides["take_profit_barrier"]["tp_method"] = "pct"
++    for key in ("time_barrier_sec", "time_barrier_min_profit_pct"):
++        if key in params:
++            overrides.setdefault("time_barrier", {})[key] = params[key]
++    return overrides
++
++
++def summarize_results(results: Sequence[Any]) -> Dict[str, float]:
++    closed = [item for item in results if not item.censored and item.net_return is not None]
++    returns = [float(item.net_return) for item in closed]
++    n = len(returns)
++    if not n:
++        return {"net_return": 0.0, "calmar": 0.0, "max_dd": 0.0, "win_rate": 0.0, "n": 0}
++    equity, peak, max_dd = 0.0, 0.0, 0.0
++    for value in returns:
++        equity += value
++        peak = max(peak, equity)
++        if peak > 0:
++            max_dd = max(max_dd, (peak - equity) / peak)
++    calmar = equity / max_dd if max_dd > 1e-12 else (equity if equity > 0 else 0.0)
++    return {
++        "net_return": sum(returns) / n,
++        "calmar": float(calmar),
++        "max_dd": float(max_dd),
++        "win_rate": sum(1 for value in returns if value > 0) / n,
++        "n": n,
++    }
++
++
++def evaluate_config(
++    config: Dict[str, Any],
++    rounds: Sequence[LedgerRound],
++    bars_by_round: Dict[str, Sequence[Dict[str, Any]]],
++    *,
++    fee_rate: float,
++) -> Dict[str, float]:
++    registry = RuleRegistry()
++    register_default_exit_rules(registry, {})
++    engine = ExitEngine(registry=registry, config=config)
++
++    def replay(item: LedgerRound) -> Any:
++        def decide(position: Any, bar: Dict[str, Any]) -> Any:
++            position.atr_pct = float(bar.get("atr_pct") or position.atr_pct or 0.02)
++            return engine.check(position)
++
++        return replay_round(item, bars_by_round.get(item.round_id, []), decide, fee_rate=fee_rate)
++
++    return summarize_results([replay(item) for item in rounds])
++
++
++def run_pipeline(
++    rounds: Sequence[LedgerRound],
++    bars_by_round: Dict[str, Sequence[Dict[str, Any]]],
++    base_config: Dict[str, Any],
++    store: SnapshotStore,
++    *,
++    code_sha: str,
++    now: Any,
++    n_trials: int = 30,
++    seed: int = 42,
++    fee_rate: float = 0.001,
++    walk_forward_runner: Optional[Callable[..., Dict[str, Any]]] = None,
++    search_fn: Callable[..., Dict[str, Any]] = bayesian_search,
++) -> Dict[str, Any]:
++    """真实训练入口；WF 失败零写入，成功仅启动 shadow，由 promote 自动晋升。"""
++    usable = [item for item in closed_rounds(rounds) if bars_by_round.get(item.round_id)]
++    if not usable:
++        return {"status": "rejected", "error": "no_aligned_closed_rounds", "pass": False}
++    regime = usable[0].exit_regime
++    space = copy.deepcopy(SEARCH_SPACES.get(regime, SEARCH_SPACES["default"]))
++    key = usable[0].context_key
++    checkpoint_tag = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
++
++    def config_for(params: Dict[str, Any]) -> Dict[str, Any]:
++        return _merge(base_config, params_to_overrides(regime, params))
++
++    def fit(train: Sequence[LedgerRound], fold: int, dataset_hash: Optional[str] = None) -> Dict[str, Any]:
++        fingerprint = dataset_hash or dataset_fingerprint(train)
++
++        def objective(params: Dict[str, Any]) -> float:
++            return float(
++                evaluate_config(config_for(params), train, bars_by_round, fee_rate=fee_rate)["calmar"]
++            )
++
++        result = search_fn(
++            space,
++            objective,
++            n_trials=n_trials,
++            seed=int(seed) + int(fold),
++            code_sha=code_sha,
++            dataset_hash=fingerprint,
++            checkpoint_path=store.root / "checkpoints" / f"{checkpoint_tag}_{fold}.json",
++        )
++        return dict(result["best_params"])
++
++    runner = walk_forward_runner or run_walk_forward
++    active_snapshot = store.active(key)
++    active_config = active_snapshot["params"] if active_snapshot is not None else base_config
++
++    def evaluate_active(oos: Sequence[LedgerRound]) -> Dict[str, float]:
++        return evaluate_config(active_config, oos, bars_by_round, fee_rate=fee_rate)
++
++    def evaluate_oco(oos: Sequence[LedgerRound]) -> Dict[str, float]:
++        return summarize_results(
++            [replay_oco_round(item, bars_by_round[item.round_id], fee_rate=fee_rate) for item in oos]
++        )
++
++    report = runner(
++        usable,
++        fit,
++        lambda params, oos: evaluate_config(config_for(params), oos, bars_by_round, fee_rate=fee_rate),
++        evaluate_active,
++        evaluate_oco,
++        folds=4,
++        min_samples=50,
++    )
++    if not report.get("pass", False):
++        return {"status": "rejected", "pass": False, "walk_forward": report}
++
++    final_params = fit(usable, 99, dataset_hash=str(report["dataset_hash"]))
++    context = {
++        "strategy_id": usable[0].strategy_id,
++        "symbol": usable[0].symbol,
++        "side": usable[0].side,
++        "exit_regime": usable[0].exit_regime,
++    }
++    candidate = build_snapshot(
++        context,
++        params_to_overrides(regime, final_params),
++        base_config,
++        {
++            "walk_forward": {
++                "passed": True,
++                "gate": report.get("gate", {}),
++                "folds": report.get("folds", 0),
++                "history": report.get("history", []),
++            },
++            "oos": report.get("candidate", {}),
++            "active": report.get("active", {}),
++            "oco": report.get("oco", {}),
++        },
++        code_sha=code_sha,
++        dataset_hash=str(report["dataset_hash"]),
++        previous_id=active_snapshot["snapshot_id"] if active_snapshot is not None else None,
++    )
++    store.put_candidate(candidate)
++    store.start_shadow(candidate["snapshot_id"], now)
++    return {
++        "status": "shadow",
++        "pass": True,
++        "snapshot_id": candidate["snapshot_id"],
++        "previous_id": candidate["previous_id"],
++        "walk_forward": report,
++        "final_params": final_params,
++    }
++
++
++def _default_klines_loader(symbol: str, timeframe: str) -> Any:
++    """离线 CSV loader；只在 train CLI 调用，不出现在 22 生产热路径。"""
++    scripts = BASE_DIR.parent / "11-易经推理系统" / "scripts"
++    if str(scripts) not in sys.path:
++        sys.path.insert(0, str(scripts))
++    from memory_l4.bcrm2.sltp_bayesian_optimizer import load_klines
++
++    return load_klines(symbol, timeframe)
++
++
++def _load_bars(
++    rounds: Sequence[LedgerRound], timeframe: str, loader: Callable[[str, str], Any]
++) -> Dict[str, List[Dict[str, Any]]]:
++    markets: Dict[str, Any] = {}
++    output: Dict[str, List[Dict[str, Any]]] = {}
++    for item in rounds:
++        if item.symbol not in markets:
++            base = item.symbol.upper().replace("/", "-").split("-")[0]
++            markets[item.symbol] = loader(base, timeframe)
++        output[item.round_id] = bars_for_round(item, markets[item.symbol])
++    return output
++
++
++def _base_and_store(args: argparse.Namespace) -> SnapshotStore:
++    base = json.loads(Path(args.base_config).read_text(encoding="utf-8"))
++    return SnapshotStore(
++        Path(args.store_root),
++        base,
++        alert_sink=lambda event: print(json.dumps(event, ensure_ascii=False), file=sys.stderr),
++    )
++
++
++def main(argv: Optional[List[str]] = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    sub = parser.add_subparsers(dest="command", required=True)
++
++    train = sub.add_parser("train", help="真实账本训练 + 4折WF + 启动shadow")
++    train.add_argument("--ledger-db", required=True)
++    train.add_argument("--regime-history", required=True)
++    train.add_argument("--base-config", required=True)
++    train.add_argument("--store-root", required=True)
++    train.add_argument("--strategy-id", required=True)
++    train.add_argument("--symbol", required=True)
++    train.add_argument("--side", required=True, choices=["long", "short"])
++    train.add_argument("--regime", required=True, choices=["trend", "chop", "default"])
++    train.add_argument("--code-sha", required=True)
++    train.add_argument("--timeframe", default="1H")
++    train.add_argument("--trials", type=int, default=30)
++    train.add_argument("--seed", type=int, default=42)
++    train.add_argument("--fee-rate", type=float, default=0.001)
++
++    promote = sub.add_parser("promote", help="影子达到24h/10独立闭合回合后自动晋升")
++    for command in (promote,):
++        command.add_argument("--base-config", required=True)
++        command.add_argument("--store-root", required=True)
++        command.add_argument("--context-key", required=True)
++    promote.add_argument("--round-ids-json", required=True)
++    promote.add_argument("--now", default="")
++    promote.add_argument("--kill", action="store_true")
++
++    review = sub.add_parser("review", help="按闭合回合EWMA自动衰减回滚")
++    review.add_argument("--base-config", required=True)
++    review.add_argument("--store-root", required=True)
++    review.add_argument("--context-key", required=True)
++    review.add_argument("--samples-json", required=True)
++    review.add_argument("--kill", action="store_true")
++
++    args = parser.parse_args(argv)
++    if args.command == "train":
++        store = _base_and_store(args)
++        history = json.loads(Path(args.regime_history).read_text(encoding="utf-8"))
++        rounds = load_ledger_rounds(Path(args.ledger_db), HistoricalRegimeResolver(history))
++        selected = [
++            item
++            for item in rounds
++            if item.strategy_id == args.strategy_id
++            and item.symbol == args.symbol
++            and item.side == args.side
++            and item.exit_regime == args.regime
++        ]
++        bars = _load_bars(selected, args.timeframe, _default_klines_loader)
++        result = run_pipeline(
++            selected,
++            bars,
++            store.base_config,
++            store,
++            code_sha=args.code_sha,
++            now=datetime.now(timezone.utc),
++            n_trials=args.trials,
++            seed=args.seed,
++            fee_rate=args.fee_rate,
++        )
++        _atomic_json(store.root / "last_training.json", result)
++        print(json.dumps({"status": result["status"], "snapshot_id": result.get("snapshot_id")}))
++        return 0 if result["status"] == "shadow" else 2
++
++    store = _base_and_store(args)
++    if args.command == "promote":
++        ids = json.loads(Path(args.round_ids_json).read_text(encoding="utf-8"))
++        now = _dt(args.now) if args.now else datetime.now(timezone.utc)
++        promoted = store.maybe_promote(args.context_key, ids, now, kill=args.kill)
++        print(json.dumps({"promoted": promoted, "context_key": args.context_key}))
++        return 0 if promoted else 1
++
++    samples = json.loads(Path(args.samples_json).read_text(encoding="utf-8"))
++    status = store.review_active(args.context_key, samples, kill=args.kill)
++    print(json.dumps({"status": status, "context_key": args.context_key}))
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/13-通用风控模块/tests/test_exit_optimization.py b/13-通用风控模块/tests/test_exit_optimization.py
+new file mode 100644
+index 0000000000..0f26a067c5
+--- /dev/null
++++ b/13-通用风控模块/tests/test_exit_optimization.py
+@@ -0,0 +1,220 @@
++#!/usr/bin/env python3
++"""13 域内部贝叶斯优化与无泄露 walk-forward（SPEC Task 13/14）。"""
++
++import importlib
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++BASE_DIR = Path(__file__).resolve().parent.parent
++sys.path.insert(0, str(BASE_DIR))
++
++
++def _module():
++    try:
++        return importlib.import_module("core.exit_optimization")
++    except ModuleNotFoundError:
++        return None
++
++
++def _round(mod, index, *, censored=False, strategy="50-nn"):
++    return mod.LedgerRound(
++        round_id=f"r{index}",
++        strategy_id=strategy,
++        symbol="BTC-USDT-SWAP",
++        side="long",
++        exit_regime="trend",
++        entry_price=100.0,
++        quantity=1.0,
++        opened_at=f"2026-01-01T{index:02d}:00:00Z" if index < 24 else f"2026-01-02T{index - 24:02d}:00:00Z",
++        closed_at=None if censored else f"2026-02-{index // 24 + 1:02d}T{index % 24:02d}:00:00Z",
++        censored=censored,
++    )
++
++
++class OptimizationTestCase(unittest.TestCase):
++    def setUp(self):
++        self.mod = importlib.import_module("core.exit_replay")
++        self.opt = _module()
++        self.assertIsNotNone(self.opt, "缺少 core.exit_optimization：贝叶斯/WF 闭环尚未实现")
++
++
++class TestBayesianSearch(OptimizationTestCase):
++    def test_real_bayes_optimizer_is_used_and_seed_is_reproducible(self):
++        calls = []
++
++        def factory(pbounds, seed):
++            from bayes_opt import BayesianOptimization
++
++            calls.append((pbounds, seed))
++            return BayesianOptimization(f=None, pbounds=pbounds, random_state=seed, verbose=0)
++
++        def run(seed):
++            return self.opt.bayesian_search(
++                {"x": (-2.0, 2.0, "float")},
++                lambda p: -(p["x"] - 0.3) ** 2,
++                n_trials=6,
++                seed=seed,
++                code_sha="code",
++                dataset_hash="data",
++                optimizer_factory=factory,
++            )
++
++        first = run(7)
++        second = run(7)
++        self.assertEqual(first["history"], second["history"])
++        self.assertEqual(first["best_params"], second["best_params"])
++        self.assertEqual(first["optimizer"], "bayes_opt.BayesianOptimization")
++        self.assertEqual(len(calls), 2)
++        self.assertTrue(all(seed == 7 for _pb, seed in calls))
++
++    def test_int_params_checkpoint_resume_and_hash_isolation(self):
++        with tempfile.TemporaryDirectory() as td:
++            path = Path(td) / "checkpoint.json"
++            evaluations = []
++
++            def evaluate(params):
++                evaluations.append(params.copy())
++                return float(params["n"])
++
++            first = self.opt.bayesian_search(
++                {"n": (10, 30, "int")},
++                evaluate,
++                n_trials=3,
++                seed=4,
++                checkpoint_path=path,
++                code_sha="code-a",
++                dataset_hash="data-a",
++            )
++            self.assertTrue(all(isinstance(p["n"], int) for p in evaluations))
++            self.assertEqual(first["n_trials"], 3)
++            evaluations.clear()
++            resumed = self.opt.bayesian_search(
++                {"n": (10, 30, "int")},
++                evaluate,
++                n_trials=5,
++                seed=4,
++                checkpoint_path=path,
++                code_sha="code-a",
++                dataset_hash="data-a",
++            )
++            self.assertEqual(len(evaluations), 2)
++            self.assertEqual(resumed["n_trials"], 5)
++            evaluations.clear()
++            changed = self.opt.bayesian_search(
++                {"n": (10, 30, "int")},
++                evaluate,
++                n_trials=2,
++                seed=4,
++                checkpoint_path=path,
++                code_sha="code-b",
++                dataset_hash="data-a",
++            )
++            self.assertEqual(len(evaluations), 2, "代码变化不得复用旧 checkpoint")
++            self.assertEqual(changed["code_sha"], "code-b")
++
++
++class TestWalkForward(OptimizationTestCase):
++    def _run(self, count=70, candidate_metrics=None, active_metrics=None, oco_metrics=None):
++        rounds = [_round(self.mod, i) for i in range(count)]
++        training = []
++        candidate_metrics = candidate_metrics or {"net_return": 0.02, "calmar": 2.0, "max_dd": 0.1}
++        active_metrics = active_metrics or {"net_return": 0.01, "calmar": 1.0, "max_dd": 0.2}
++        oco_metrics = oco_metrics or {"net_return": 0.005, "calmar": 0.5, "max_dd": 0.2}
++
++        def select(train, fold):
++            training.append(([r.round_id for r in train], fold))
++            return {"strength": 1.0 + fold}
++
++        def evaluate(_params, oos):
++            return dict(candidate_metrics, n=len(oos))
++
++        report = self.opt.run_walk_forward(
++            rounds,
++            select,
++            evaluate,
++            lambda oos: dict(active_metrics, n=len(oos)),
++            lambda oos: dict(oco_metrics, n=len(oos)),
++            folds=4,
++            min_samples=50,
++        )
++        return report, training
++
++    def test_expanding_training_never_reads_oos_and_all_gates_pass(self):
++        report, training = self._run()
++        self.assertTrue(report["pass"], report)
++        self.assertEqual(report["sample_count"], 70)
++        self.assertEqual(report["folds"], 4)
++        self.assertEqual([len(ids) for ids, _fold in training], [14, 28, 42, 56])
++        for fold in report["history"]:
++            self.assertLess(max(fold["train_closed_at"]), min(fold["oos_closed_at"]))
++            self.assertEqual(fold["candidate"]["n"], 14)
++        self.assertTrue(all(report["gate"].values()))
++
++    def test_sample_shortage_and_unknown_context_fail_closed(self):
++        report, _ = self._run(count=40)
++        self.assertFalse(report["pass"])
++        self.assertFalse(report["gate"]["sample_count"])
++        rounds = [_round(self.mod, i, strategy="unknown") for i in range(70)]
++        report = self.opt.run_walk_forward(
++            rounds,
++            lambda train, fold: {},
++            lambda _p, oos: {"net_return": 1, "calmar": 2, "max_dd": 0},
++            lambda oos: {"net_return": 0, "calmar": 0, "max_dd": 1},
++            lambda oos: {"net_return": 0, "calmar": 0, "max_dd": 1},
++        )
++        self.assertFalse(report["pass"])
++        self.assertEqual(report["error"], "unknown_context")
++
++    def test_censored_rounds_do_not_count_toward_50(self):
++        rounds = [_round(self.mod, i, censored=i >= 45) for i in range(70)]
++        report = self.opt.run_walk_forward(
++            rounds,
++            lambda train, fold: {},
++            lambda _p, oos: {"net_return": 1, "calmar": 2, "max_dd": 0},
++            lambda oos: {"net_return": 0, "calmar": 0, "max_dd": 1},
++            lambda oos: {"net_return": 0, "calmar": 0, "max_dd": 1},
++        )
++        self.assertEqual(report["sample_count"], 45)
++        self.assertFalse(report["gate"]["sample_count"])
++        self.assertFalse(report["pass"])
++
++    def test_calmar_threshold_and_nonpositive_active_special_case(self):
++        gate = self.opt.promotion_gates(
++            {"net_return": 0.02, "calmar": 1.09, "max_dd": 0.1},
++            {"net_return": 0.01, "calmar": 1.0, "max_dd": 0.2},
++            {"net_return": 0.0, "calmar": 0.0, "max_dd": 0.2},
++            [(True, True), (True, True), (True, True), (True, True)],
++            sample_count=50,
++        )
++        self.assertFalse(gate["calmar_improved"])
++        special = self.opt.promotion_gates(
++            {"net_return": 0.02, "calmar": 1.0, "max_dd": 0.3},
++            {"net_return": 0.01, "calmar": 0.0, "max_dd": 0.2},
++            {"net_return": 0.0, "calmar": 0.0, "max_dd": 0.2},
++            [(True, True)] * 4,
++            sample_count=50,
++        )
++        self.assertFalse(special["calmar_improved"], "现役≤0 时必须收益与回撤双改善")
++        special = self.opt.promotion_gates(
++            {"net_return": 0.02, "calmar": 1.0, "max_dd": 0.1},
++            {"net_return": 0.01, "calmar": 0.0, "max_dd": 0.2},
++            {"net_return": 0.0, "calmar": 0.0, "max_dd": 0.2},
++            [(True, True)] * 4,
++            sample_count=50,
++        )
++        self.assertTrue(special["calmar_improved"])
++
++    def test_at_least_three_of_four_folds_must_not_be_worse(self):
++        args = (
++            {"net_return": 0.02, "calmar": 2.0, "max_dd": 0.1},
++            {"net_return": 0.01, "calmar": 1.0, "max_dd": 0.2},
++            {"net_return": 0.0, "calmar": 0.0, "max_dd": 0.2},
++        )
++        self.assertFalse(self.opt.promotion_gates(*args, [(True, True), (True, True), (False, True), (False, True)], 50)["folds_not_worse"])
++        self.assertTrue(self.opt.promotion_gates(*args, [(True, True), (True, True), (True, True), (False, True)], 50)["folds_not_worse"])
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)
+diff --git a/13-通用风控模块/tests/test_exit_replay.py b/13-通用风控模块/tests/test_exit_replay.py
+new file mode 100644
+index 0000000000..35ac6835d1
+--- /dev/null
++++ b/13-通用风控模块/tests/test_exit_replay.py
+@@ -0,0 +1,194 @@
++#!/usr/bin/env python3
++"""真实账本闭合回合与多空 REDUCE 回放（SPEC Task 12）。"""
++
++import importlib
++import sys
++import unittest
++from pathlib import Path
++from types import SimpleNamespace
++
++BASE_DIR = Path(__file__).resolve().parent.parent
++sys.path.insert(0, str(BASE_DIR))
++
++
++def _module():
++    try:
++        return importlib.import_module("core.exit_replay")
++    except ModuleNotFoundError:
++        return None
++
++
++def _lot(lot_id=1, side="long", qty=2.0, px=100.0, source="50-nn", status="closed"):
++    return {
++        "lot_id": lot_id,
++        "inst_id": "BTC-USDT-SWAP",
++        "pos_side": side,
++        "domain": "50",
++        "qty": qty,
++        "remaining_qty": 0.0 if status == "closed" else qty,
++        "px": px,
++        "opened_at": "2026-01-01T00:00:00Z",
++        "source_detail": source,
++        "decision_id": f"entry-{lot_id}",
++        "status": status,
++    }
++
++
++def _fill(fill_id, action, qty, px, *, side="long", source="13-exit-authority", fee=0.0):
++    return {
++        "id": fill_id,
++        "ts": f"2026-01-01T0{fill_id}:00:00Z",
++        "inst_id": "BTC-USDT-SWAP",
++        "pos_side": side,
++        "domain": "50",
++        "action": action,
++        "qty": qty,
++        "px": px,
++        "fee": fee,
++        "source": source,
++        "decision_id": f"exit-{fill_id}",
++    }
++
++
++class TestLedgerRounds(unittest.TestCase):
++    def setUp(self):
++        self.mod = _module()
++        self.assertIsNotNone(self.mod, "缺少 core.exit_replay：真实账本回合重建尚未实现")
++
++    def test_strategy_comes_from_entry_lot_not_exit_fill(self):
++        rounds = self.mod.reconstruct_rounds(
++            [_lot()],
++            [_fill(1, "reduce", 1.0, 110.0, fee=0.11), _fill(2, "close", 1.0, 120.0, fee=0.12)],
++            regime_at=lambda _symbol, _ts: "trend",
++        )
++        self.assertEqual(len(rounds), 1)
++        item = rounds[0]
++        self.assertEqual(item.strategy_id, "50-nn")
++        self.assertEqual(item.exit_regime, "trend")
++        self.assertEqual(item.context_key, "50-nn|BTC-USDT-SWAP|long|trend")
++        self.assertFalse(item.censored)
++        self.assertAlmostEqual(item.actual_net_pnl, 29.57)
++
++    def test_unknown_source_and_censored_round_are_explicit(self):
++        rounds = self.mod.reconstruct_rounds(
++            [_lot(lot_id=1, source="", status="closed"), _lot(lot_id=2, status="open")],
++            [_fill(1, "close", 2.0, 101.0)],
++            include_censored=True,
++        )
++        self.assertEqual(len(rounds), 2)
++        self.assertEqual(rounds[0].strategy_id, "unknown")
++        self.assertFalse(rounds[0].censored)
++        self.assertTrue(rounds[1].censored)
++        self.assertEqual(len(self.mod.closed_rounds(rounds)), 1)
++        self.assertTrue(all(not item.censored for item in self.mod.closed_rounds(rounds)))
++
++
++class TestReduceReplay(unittest.TestCase):
++    def setUp(self):
++        self.mod = _module()
++        self.assertIsNotNone(self.mod, "缺少 core.exit_replay：REDUCE 回放尚未实现")
++        self.round = self.mod.LedgerRound(
++            round_id="r1",
++            strategy_id="50-nn",
++            symbol="BTC-USDT-SWAP",
++            side="long",
++            exit_regime="trend",
++            entry_price=100.0,
++            quantity=2.0,
++            opened_at="2026-01-01T00:00:00Z",
++        )
++
++    @staticmethod
++    def _decision(action, frac=0.0, rule="take_profit_barrier"):
++        return SimpleNamespace(
++            action=SimpleNamespace(value=action),
++            reduce_frac=frac,
++            details={"rule_name": rule},
++        )
++
++    def test_long_reduce_latch_close_and_fees(self):
++        bars = [{"close": 110.0}, {"close": 111.0}, {"close": 120.0}]
++        decisions = iter(
++            [
++                self._decision("reduce", 0.5),
++                self._decision("reduce", 0.5),  # 同一信号持续成立，不得重复减仓
++                self._decision("close"),
++            ]
++        )
++        result = self.mod.replay_round(
++            self.round, bars, lambda _position, _bar: next(decisions), fee_rate=0.001
++        )
++        self.assertFalse(result.censored)
++        self.assertEqual(result.executed_quantities, [1.0, 1.0])
++        self.assertAlmostEqual(result.fees, 0.43)
++        self.assertAlmostEqual(result.net_pnl, 29.57)
++        self.assertAlmostEqual(result.net_return, 29.57 / 200.0)
++
++    def test_short_reduce_and_close_have_correct_sign_and_fees(self):
++        short = self.mod.LedgerRound(
++            round_id="s1",
++            strategy_id="50-nn",
++            symbol="BTC-USDT-SWAP",
++            side="short",
++            exit_regime="chop",
++            entry_price=100.0,
++            quantity=2.0,
++            opened_at="2026-01-01T00:00:00Z",
++        )
++        bars = [{"close": 90.0}, {"close": 80.0}]
++        decisions = iter([self._decision("reduce", 0.5), self._decision("close")])
++        result = self.mod.replay_round(
++            short, bars, lambda _position, _bar: next(decisions), fee_rate=0.001
++        )
++        self.assertEqual(result.executed_quantities, [1.0, 1.0])
++        self.assertAlmostEqual(result.fees, 0.37)
++        self.assertAlmostEqual(result.net_pnl, 29.63)
++        self.assertAlmostEqual(result.net_return, 29.63 / 200.0)
++
++    def test_unclosed_replay_is_censored_not_a_profit_sample(self):
++        result = self.mod.replay_round(
++            self.round,
++            [{"close": 130.0}],
++            lambda _position, _bar: self._decision("hold"),
++            fee_rate=0.001,
++        )
++        self.assertTrue(result.censored)
++        self.assertIsNone(result.net_return)
++
++
++class TestOcoReplay(unittest.TestCase):
++    def setUp(self):
++        self.mod = _module()
++        self.assertIsNotNone(self.mod)
++
++    def _round(self, side):
++        return self.mod.LedgerRound(
++            round_id=side,
++            strategy_id="50-nn",
++            symbol="BTC-USDT-SWAP",
++            side=side,
++            exit_regime="trend",
++            entry_price=100.0,
++            quantity=2.0,
++            opened_at="2026-01-01T00:00:00Z",
++        )
++
++    def test_long_oco_uses_trigger_price_and_stop_first_when_both_hit(self):
++        take = self.mod.replay_oco_round(
++            self._round("long"), [{"high": 103.5, "low": 99.0, "close": 102.0}]
++        )
++        self.assertAlmostEqual(take.net_pnl, 6.0 - 0.2 - 0.206)
++        both = self.mod.replay_oco_round(
++            self._round("long"), [{"high": 104.0, "low": 98.0, "close": 101.0}]
++        )
++        self.assertAlmostEqual(both.net_pnl, -3.0 - 0.2 - 0.197)
++
++    def test_short_oco_mirrors_long(self):
++        result = self.mod.replay_oco_round(
++            self._round("short"), [{"high": 99.0, "low": 96.5, "close": 98.0}]
++        )
++        self.assertAlmostEqual(result.net_pnl, 6.0 - 0.2 - 0.194)
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)
+diff --git a/13-通用风控模块/tests/test_exit_snapshots.py b/13-通用风控模块/tests/test_exit_snapshots.py
+new file mode 100644
+index 0000000000..e2c3ec84dc
+--- /dev/null
++++ b/13-通用风控模块/tests/test_exit_snapshots.py
+@@ -0,0 +1,206 @@
++#!/usr/bin/env python3
++"""不可变离场快照、自动生命周期与生产 provider（SPEC Task 14/15/11）。"""
++
++import importlib
++import json
++import sys
++import tempfile
++import unittest
++from datetime import datetime, timedelta, timezone
++from pathlib import Path
++from types import SimpleNamespace
++
++BASE_DIR = Path(__file__).resolve().parent.parent
++sys.path.insert(0, str(BASE_DIR))
++
++
++def _module():
++    try:
++        return importlib.import_module("core.exit_snapshots")
++    except ModuleNotFoundError:
++        return None
++
++
++BASE = {
++    "max_loss_stop": {"max_loss_margin_pct": 0.5},
++    "liquidation_buffer": {"liq_buffer_pct": 0.02},
++    "max_hold_time": {"max_hold_sec": 30 * 86400},
++    "stop_loss_barrier": {"stop_method": "pct", "stop_loss_pct": 0.04},
++    "take_profit_barrier": {"take_profit_pct": 0.06, "tp_reduce_frac": 0.5},
++    "time_barrier": {"time_barrier_sec": 86400},
++    "trailing_stop": {"trailing_method": "pct", "trailing_pct": 0.025},
++}
++CONTEXT = {
++    "strategy_id": "50-nn",
++    "symbol": "BTC-USDT-SWAP",
++    "side": "long",
++    "exit_regime": "trend",
++}
++T0 = datetime(2026, 1, 2, tzinfo=timezone.utc)
++
++
++class SnapshotTestCase(unittest.TestCase):
++    def setUp(self):
++        self.mod = _module()
++        self.assertIsNotNone(self.mod, "缺少 core.exit_snapshots：快照生命周期尚未实现")
++        self.tmp = tempfile.TemporaryDirectory()
++        self.root = Path(self.tmp.name)
++        self.alerts = []
++        self.store = self.mod.SnapshotStore(self.root, BASE, alert_sink=self.alerts.append)
++
++    def tearDown(self):
++        self.tmp.cleanup()
++
++    def _candidate(self, trailing=0.03, previous_id=None, code="sha-1", dataset="data-1"):
++        return self.mod.build_snapshot(
++            CONTEXT,
++            {"trailing_stop": {"trailing_pct": trailing}},
++            BASE,
++            {
++                "walk_forward": {"passed": True},
++                "oos": {"net_return": 0.02, "win_rate": 0.8, "calmar": 1.5},
++            },
++            code_sha=code,
++            dataset_hash=dataset,
++            previous_id=previous_id,
++        )
++
++    def _promote(self, candidate, started=T0):
++        key = self.mod.context_key(CONTEXT)
++        self.store.put_candidate(candidate)
++        self.store.start_shadow(candidate["snapshot_id"], started)
++        promoted = self.store.maybe_promote(
++            key,
++            [f"round-{i}" for i in range(10)],
++            started + timedelta(hours=24),
++        )
++        self.assertTrue(promoted)
++        return key
++
++
++class TestSnapshotSafety(SnapshotTestCase):
++    def test_snapshot_is_content_addressed_and_p0_is_frozen(self):
++        candidate = self._candidate()
++        for field in (
++            "snapshot_id",
++            "previous_id",
++            "context",
++            "code_sha",
++            "dataset_hash",
++            "params",
++            "p0_safety_hash",
++            "metrics",
++            "status",
++        ):
++            self.assertIn(field, candidate)
++        self.assertEqual(candidate["status"], "candidate")
++        self.assertEqual(candidate["params"]["trailing_stop"]["trailing_pct"], 0.03)
++        self.assertEqual(candidate["params"]["max_loss_stop"], BASE["max_loss_stop"])
++        with self.assertRaisesRegex(ValueError, "P0"):
++            self.mod.build_snapshot(
++                CONTEXT,
++                {"max_loss_stop": {"max_loss_margin_pct": 0.9}},
++                BASE,
++                {"walk_forward": {"passed": True}},
++                code_sha="sha-1",
++                dataset_hash="data-1",
++            )
++
++    def test_tampered_active_file_never_replaces_last_good(self):
++        candidate = self._candidate()
++        key = self._promote(candidate)
++        clock = [0.0]
++        provider = self.mod.SnapshotParamProvider(self.store, ttl_sec=60, clock=lambda: clock[0])
++        good = provider.get_params("50-nn", "BTC-USDT-SWAP", "long", "trend")
++        path = self.root / "snapshots" / f"{candidate['snapshot_id']}.json"
++        data = json.loads(path.read_text(encoding="utf-8"))
++        data["params"]["max_loss_stop"]["max_loss_margin_pct"] = 0.99
++        path.write_text(json.dumps(data), encoding="utf-8")
++        clock[0] = 61.0
++        after = provider.get_params("50-nn", "BTC-USDT-SWAP", "long", "trend")
++        self.assertEqual(after, good)
++        self.assertEqual(self.store.active(key), None)
++        self.assertEqual(provider.get_params("unknown", "BTC-USDT-SWAP", "long", "trend"), {})
++
++
++class TestAutomaticLifecycle(SnapshotTestCase):
++    def test_shadow_requires_24h_and_10_distinct_closed_rounds(self):
++        candidate = self._candidate()
++        key = self.mod.context_key(CONTEXT)
++        self.store.put_candidate(candidate)
++        self.store.start_shadow(candidate["snapshot_id"], T0)
++        path = self.root / "snapshots" / f"{candidate['snapshot_id']}.json"
++        before = path.read_bytes()
++        self.assertFalse(
++            self.store.maybe_promote(key, [f"r{i}" for i in range(10)], T0 + timedelta(hours=23))
++        )
++        self.assertFalse(
++            self.store.maybe_promote(key, ["r"] * 10, T0 + timedelta(hours=24))
++        )
++        self.assertTrue(
++            self.store.maybe_promote(key, [f"r{i}" for i in range(10)], T0 + timedelta(hours=24))
++        )
++        self.assertFalse(
++            self.store.maybe_promote(key, [f"r{i}" for i in range(10)], T0 + timedelta(hours=25))
++        )
++        self.assertEqual(self.store.active(key)["snapshot_id"], candidate["snapshot_id"])
++        self.assertEqual(self.store.active(key)["status"], "active")
++        self.assertEqual(path.read_bytes(), before, "晋升不得改写不可变快照文件")
++
++    def test_kill_blocks_automatic_promotion(self):
++        candidate = self._candidate()
++        key = self.mod.context_key(CONTEXT)
++        self.store.put_candidate(candidate)
++        self.store.start_shadow(candidate["snapshot_id"], T0)
++        self.assertFalse(
++            self.store.maybe_promote(
++                key, [f"r{i}" for i in range(10)], T0 + timedelta(days=2), kill=True
++            )
++        )
++        self.assertIsNone(self.store.active(key))
++
++    def test_decay_rolls_back_previous_good_then_safe_baseline(self):
++        first = self._candidate(trailing=0.03)
++        key = self._promote(first)
++        second = self._candidate(
++            trailing=0.04, previous_id=first["snapshot_id"], code="sha-2", dataset="data-2"
++        )
++        self.store.put_candidate(second)
++        self.store.start_shadow(second["snapshot_id"], T0 + timedelta(days=1))
++        self.assertTrue(
++            self.store.maybe_promote(
++                key, [f"next-{i}" for i in range(10)], T0 + timedelta(days=2)
++            )
++        )
++        self.assertEqual(self.store.active(key)["previous_id"], first["snapshot_id"])
++        decayed = [{"net_return": -0.01} for _ in range(10)]
++        self.assertEqual(self.store.review_active(key, decayed), "rolled_back")
++        self.assertEqual(self.store.active(key)["snapshot_id"], first["snapshot_id"])
++        self.assertTrue(self.alerts)
++        self.assertEqual(self.store.review_active(key, decayed), "safe_baseline")
++        self.assertIsNone(self.store.active(key))
++
++    def test_provider_caches_for_60_seconds_and_forwards_position_context(self):
++        first = self._candidate()
++        key = self._promote(first)
++        clock = [0.0]
++        provider = self.mod.SnapshotParamProvider(self.store, ttl_sec=60, clock=lambda: clock[0])
++        position = SimpleNamespace(
++            coin="BTC-USDT-SWAP",
++            side=SimpleNamespace(value="long"),
++            metadata={"strategy_id": "50-nn"},
++        )
++        self.assertEqual(provider.for_position(position, "trend")["trailing_stop"]["trailing_pct"], 0.03)
++        second = self._candidate(
++            trailing=0.04, previous_id=first["snapshot_id"], code="sha-2", dataset="data-2"
++        )
++        self.store.put_candidate(second)
++        self.store.start_shadow(second["snapshot_id"], T0 + timedelta(days=1))
++        self.store.maybe_promote(key, [f"n{i}" for i in range(10)], T0 + timedelta(days=2))
++        self.assertEqual(provider.for_position(position, "trend")["trailing_stop"]["trailing_pct"], 0.03)
++        clock[0] = 60.0
++        self.assertEqual(provider.for_position(position, "trend")["trailing_stop"]["trailing_pct"], 0.04)
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)
+diff --git a/13-通用风控模块/tests/test_exit_training_pipeline.py b/13-通用风控模块/tests/test_exit_training_pipeline.py
+new file mode 100644
+index 0000000000..7e5938e278
+--- /dev/null
++++ b/13-通用风控模块/tests/test_exit_training_pipeline.py
+@@ -0,0 +1,279 @@
++#!/usr/bin/env python3
++"""可执行真实离场训练闭环（SPEC Task 12-16）。"""
++
++import importlib
++import json
++import sqlite3
++import sys
++import tempfile
++import unittest
++from datetime import datetime, timedelta, timezone
++from pathlib import Path
++
++BASE_DIR = Path(__file__).resolve().parent.parent
++sys.path.insert(0, str(BASE_DIR))
++sys.path.insert(0, str(BASE_DIR / "scripts"))
++
++from core.exit_snapshots import SnapshotStore, context_key  # noqa: E402
++
++
++def _pipeline():
++    try:
++        return importlib.import_module("exit_training_pipeline")
++    except ModuleNotFoundError:
++        return None
++
++
++BASE = {
++    "max_loss_stop": {"max_loss_margin_pct": 0.5},
++    "liquidation_buffer": {"liq_buffer_pct": 0.02},
++    "max_hold_time": {"max_hold_sec": 30 * 86400},
++    "stop_loss_barrier": {"stop_method": "pct", "stop_loss_pct": 0.04},
++    "take_profit_barrier": {"take_profit_pct": 0.06, "tp_reduce_frac": 0.5},
++    "time_barrier": {"time_barrier_sec": 86400},
++    "trailing_stop": {"trailing_method": "pct", "trailing_pct": 0.025},
++}
++NOW = datetime(2026, 2, 1, tzinfo=timezone.utc)
++
++
++class PipelineTestCase(unittest.TestCase):
++    def setUp(self):
++        self.mod = _pipeline()
++        self.assertIsNotNone(self.mod, "缺少 scripts/exit_training_pipeline.py：训练入口尚未实现")
++        self.replay = importlib.import_module("core.exit_replay")
++        self.rounds = [
++            self.replay.LedgerRound(
++                round_id=f"r{i}",
++                strategy_id="50-nn",
++                symbol="BTC-USDT-SWAP",
++                side="long",
++                exit_regime="trend",
++                entry_price=100.0,
++                quantity=1.0,
++                opened_at=f"2026-01-{i // 24 + 1:02d}T{i % 24:02d}:00:00Z",
++                closed_at=f"2026-01-{i // 24 + 1:02d}T{i % 24:02d}:30:00Z",
++            )
++            for i in range(70)
++        ]
++        self.bars = {item.round_id: [{"close": 101.0, "high": 102.0, "low": 99.0}] for item in self.rounds}
++        self.tmp = tempfile.TemporaryDirectory()
++        self.store = SnapshotStore(Path(self.tmp.name) / "snapshots", BASE)
++
++    def tearDown(self):
++        self.tmp.cleanup()
++
++    def _wf_report(self, passed):
++        return {
++            "pass": passed,
++            "sample_count": 70,
++            "folds": 4 if passed else 0,
++            "dataset_hash": "dataset-real",
++            "candidate": {"net_return": 0.02, "win_rate": 0.8, "calmar": 1.5, "max_dd": 0.1},
++            "active": {"net_return": 0.01, "win_rate": 0.7, "calmar": 1.0, "max_dd": 0.2},
++            "oco": {"net_return": 0.005, "win_rate": 0.6, "calmar": 0.5, "max_dd": 0.2},
++            "gate": {"sample_count": True} if passed else {"sample_count": False},
++            "history": [],
++        }
++
++    def test_failed_gate_writes_no_candidate_and_never_promotes(self):
++        called = []
++
++        def search(*_args, **_kwargs):
++            called.append(True)
++            raise AssertionError("WF 失败后不得做最终训练")
++
++        result = self.mod.run_pipeline(
++            self.rounds,
++            self.bars,
++            BASE,
++            self.store,
++            code_sha="code-real",
++            now=NOW,
++            walk_forward_runner=lambda *args, **kwargs: self._wf_report(False),
++            search_fn=search,
++        )
++        self.assertEqual(result["status"], "rejected")
++        self.assertFalse(called)
++        self.assertIsNone(self.store.active(context_key(self.rounds[0].__dict__)))
++        self.assertFalse((self.store.root / "state.json").exists())
++
++    def test_passed_gate_fits_all_data_and_enters_shadow_only(self):
++        observed = {}
++
++        def search(space, evaluate, **kwargs):
++            observed["space"] = space
++            observed["dataset_hash"] = kwargs["dataset_hash"]
++            observed["code_sha"] = kwargs["code_sha"]
++            return {"best_params": {"chandelier_N": 22, "chandelier_k": 3.0, "trailing_arm_pct": 0.02}}
++
++        result = self.mod.run_pipeline(
++            self.rounds,
++            self.bars,
++            BASE,
++            self.store,
++            code_sha="code-real",
++            now=NOW,
++            walk_forward_runner=lambda *args, **kwargs: self._wf_report(True),
++            search_fn=search,
++        )
++        key = self.mod.context_key(self.rounds[0].__dict__)
++        self.assertEqual(result["status"], "shadow")
++        self.assertIsNone(self.store.active(key), "训练通过不能直接成为 active")
++        state = json.loads((self.store.root / "state.json").read_text(encoding="utf-8"))
++        shadow_id = state["shadow"][key]["snapshot_id"]
++        snapshot = json.loads((self.store.root / "snapshots" / f"{shadow_id}.json").read_text())
++        self.assertEqual(snapshot["dataset_hash"], "dataset-real")
++        self.assertEqual(snapshot["code_sha"], "code-real")
++        self.assertEqual(snapshot["params"]["max_loss_stop"], BASE["max_loss_stop"])
++        self.assertEqual(snapshot["params"]["trailing_stop"]["chandelier_N"], 22)
++        self.assertEqual(observed["dataset_hash"], "dataset-real")
++
++    def test_pct_take_profit_search_param_selects_pct_method(self):
++        overrides = self.mod.params_to_overrides("trend", {"take_profit_pct": 0.30})
++        self.assertEqual(overrides["take_profit_barrier"]["tp_method"], "pct")
++        self.assertEqual(overrides["take_profit_barrier"]["take_profit_pct"], 0.30)
++
++    def test_historical_regime_is_asof_and_never_uses_future(self):
++        resolver = self.mod.HistoricalRegimeResolver(
++            {
++                "BTC-USDT-SWAP": [
++                    {"ts": "2026-01-02T00:00:00Z", "exit_regime": "trend"},
++                    {"ts": "2026-01-03T00:00:00Z", "exit_regime": "chop"},
++                ]
++            }
++        )
++        self.assertEqual(resolver.get("BTC-USDT-SWAP", "2026-01-01T23:59:00Z"), "default")
++        self.assertEqual(resolver.get("BTC-USDT-SWAP", "2026-01-02T12:00:00Z"), "trend")
++        self.assertEqual(resolver.get("BTC-USDT-SWAP", "2026-01-03T00:00:00Z"), "chop")
++
++    def test_ledger_loader_is_read_only_and_preserves_entry_source(self):
++        db = Path(self.tmp.name) / "ledger.db"
++        conn = sqlite3.connect(db)
++        conn.executescript(
++            "CREATE TABLE position_lots (lot_id INTEGER, inst_id TEXT, pos_side TEXT, domain TEXT,"
++            " qty REAL, remaining_qty REAL, px REAL, opened_at TEXT, source_detail TEXT,"
++            " decision_id TEXT, status TEXT);"
++            "CREATE TABLE fills (id INTEGER, ts TEXT, inst_id TEXT, pos_side TEXT, action TEXT,"
++            " qty REAL, px REAL, fee REAL, source TEXT, decision_id TEXT, domain TEXT);"
++        )
++        conn.execute(
++            "INSERT INTO position_lots VALUES (1,'BTC-USDT-SWAP','long','50',1,0,100,"
++            "'2026-01-01T00:00:00Z','50-nn','d1','closed')"
++        )
++        conn.execute(
++            "INSERT INTO fills VALUES (1,'2026-01-01T01:00:00Z','BTC-USDT-SWAP','long','close',"
++            "1,101,0.1,'13-exit-authority','x','50')"
++        )
++        conn.commit()
++        conn.close()
++        before = db.read_bytes()
++        rounds = self.mod.load_ledger_rounds(db, self.mod.HistoricalRegimeResolver({}))
++        conn = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)
++        self.assertEqual(conn.execute("PRAGMA query_only").fetchone()[0], 0)
++        conn.close()
++        self.assertEqual(db.read_bytes(), before)
++        self.assertEqual(rounds[0].strategy_id, "50-nn")
++
++    def test_synthetic_end_to_end_wf_promote_and_decay_rollback(self):
++        key = context_key(self.rounds[0].__dict__)
++        old = self.mod.build_snapshot(
++            self.rounds[0].__dict__,
++            {"trailing_stop": {"trailing_method": "pct", "trailing_pct": 0.01, "trailing_arm_pct": 0.01}},
++            BASE,
++            {
++                "walk_forward": {"passed": True},
++                "oos": {"net_return": 0.03, "win_rate": 1.0, "calmar": 1.0},
++            },
++            code_sha="old-code",
++            dataset_hash="old-data",
++        )
++        self.store.put_candidate(old)
++        self.store.start_shadow(old["snapshot_id"], NOW - timedelta(days=2))
++        self.assertTrue(
++            self.store.maybe_promote(key, [f"old-{i}" for i in range(10)], NOW - timedelta(days=1))
++        )
++        bars = {
++            item.round_id: [
++                {"close": 106.0, "high": 106.0, "low": 105.0},
++                {"close": 101.0, "high": 102.0, "low": 100.5},
++                {"close": 120.0, "high": 121.0, "low": 119.0},
++                {"close": 110.0, "high": 111.0, "low": 109.0},
++            ]
++            for item in self.rounds
++        }
++
++        def search(_space, _evaluate, **_kwargs):
++            return {
++                "best_params": {
++                    "chandelier_N": 10,
++                    "chandelier_k": 4.0,
++                    "trailing_arm_pct": 0.01,
++                    "stop_loss_pct": 0.12,
++                    "take_profit_pct": 0.30,
++                }
++            }
++
++        result = self.mod.run_pipeline(
++            self.rounds,
++            bars,
++            BASE,
++            self.store,
++            code_sha="new-code",
++            now=NOW,
++            search_fn=search,
++        )
++        self.assertEqual(result["status"], "shadow", result)
++        self.assertEqual(result["previous_id"], old["snapshot_id"])
++        self.assertTrue(
++            self.store.maybe_promote(
++                key, [f"new-{i}" for i in range(10)], NOW + timedelta(hours=24)
++            )
++        )
++        self.assertEqual(self.store.active(key)["snapshot_id"], result["snapshot_id"])
++        self.assertEqual(
++            self.store.review_active(key, [{"net_return": -0.02} for _ in range(10)]),
++            "rolled_back",
++        )
++        self.assertEqual(self.store.active(key)["snapshot_id"], old["snapshot_id"])
++
++    def test_cli_promote_uses_real_clock_and_distinct_round_ids(self):
++        candidate = self.mod.build_snapshot(
++            {
++                "strategy_id": "50-nn",
++                "symbol": "BTC-USDT-SWAP",
++                "side": "long",
++                "exit_regime": "trend",
++            },
++            {"trailing_stop": {"trailing_pct": 0.03}},
++            BASE,
++            {"walk_forward": {"passed": True}, "oos": {"net_return": 0.02}},
++            code_sha="code",
++            dataset_hash="data",
++        )
++        self.store.put_candidate(candidate)
++        self.store.start_shadow(candidate["snapshot_id"], NOW)
++        config = Path(self.tmp.name) / "base.json"
++        config.write_text(json.dumps(BASE), encoding="utf-8")
++        ids = Path(self.tmp.name) / "ids.json"
++        ids.write_text(json.dumps([f"r{i}" for i in range(10)]), encoding="utf-8")
++        rc = self.mod.main(
++            [
++                "promote",
++                "--base-config",
++                str(config),
++                "--store-root",
++                str(self.store.root),
++                "--context-key",
++                context_key(candidate["context"]),
++                "--round-ids-json",
++                str(ids),
++                "--now",
++                (NOW + timedelta(hours=24)).isoformat(),
++            ]
++        )
++        self.assertEqual(rc, 0)
++        self.assertEqual(self.store.active(context_key(candidate["context"]))["snapshot_id"], candidate["snapshot_id"])
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)

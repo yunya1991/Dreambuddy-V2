@@ -15,7 +15,9 @@ SPEC: .trae/specs/13域离场统一收口与实盘接入/ tasks.md Task 10（目
 
 from __future__ import annotations
 
+import inspect
 import json
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -336,12 +338,88 @@ def test_entry_change_resets_tracking_state(tmp_path):
     assert saved["positions"]["BTC-USDT-SWAP|long"]["reduce_latched"] == []
 
 
+def test_open_lot_strategy_is_unique_and_read_only(tmp_path):
+    db_path = tmp_path / "ledger.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "CREATE TABLE position_lots (inst_id TEXT, pos_side TEXT, source_detail TEXT, "
+        "remaining_qty REAL, status TEXT)"
+    )
+    conn.executemany(
+        "INSERT INTO position_lots VALUES (?, ?, ?, ?, ?)",
+        [
+            ("BTC-USDT-SWAP", "long", "50-nn", 1.0, "open"),
+            ("BTC-USDT-SWAP", "long", "50-nn", 0.5, "open"),
+            ("BTC-USDT-SWAP", "long", "23-evolution", 1.0, "closed"),
+        ],
+    )
+    conn.commit()
+    conn.close()
+    assert hasattr(ea, "resolve_position_strategy"), "缺少 open lot 只读策略归属"
+    assert ea.resolve_position_strategy("BTC-USDT-SWAP", "long", db_path=db_path) == "50-nn"
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "INSERT INTO position_lots VALUES ('BTC-USDT-SWAP', 'long', '23-evolution', 1, 'open')"
+    )
+    conn.commit()
+    conn.close()
+    assert ea.resolve_position_strategy("BTC-USDT-SWAP", "long", db_path=db_path) == "unknown"
+
+
+def test_authority_attaches_resolved_strategy_to_position(tmp_path):
+    assert "strategy_resolver" in inspect.signature(ea.ExitAuthority).parameters
+    engine = _FakeEngine("hold")
+    authority = ea.ExitAuthority(
+        _FakeGateway(),
+        _FakeOkx(_positions()),
+        engine=engine,
+        state_path=tmp_path / "state.json",
+        audit_path=tmp_path / "audit.jsonl",
+        kill_file=tmp_path / "KILL",
+        enabled=True,
+        live=False,
+        strategy_resolver=lambda _inst, _side: "50-nn",
+    )
+    authority.run_once()
+    assert engine.calls[0]["position"].metadata["strategy_id"] == "50-nn"
+
+
+def test_build_engine_accepts_position_scoped_snapshot_provider():
+    assert "param_provider" in inspect.signature(ea.build_exit_engine).parameters
+
+    class Provider:
+        def __init__(self):
+            self.calls = 0
+
+        def for_position(self, _position, _regime):
+            self.calls += 1
+            return {"stop_loss_barrier": {"stop_method": "pct", "stop_loss_pct": 0.30}}
+
+    provider = Provider()
+    engine = ea.build_exit_engine(param_provider=provider)
+    assert engine.exit_engine.param_provider is provider
+    modules = ea._load_13_exit()
+    position = modules["PositionState"](
+        coin="BTC-USDT-SWAP",
+        side=modules["Direction"].LONG,
+        entry_price=100.0,
+        current_price=85.0,
+        unrealized_pnl_pct=-0.15,
+        leverage=1.0,
+        metadata={"strategy_id": "50-nn"},
+    )
+    result = engine.check_exit(position, exit_regime="trend")
+    assert result.action == modules["ExitAction"].HOLD
+    assert provider.calls == 1
+
+
 # ── 8. 13 域真实引擎集成冒烟 ─────────────────────────────────────────
 
 
 def test_real_13_exit_engine_loads():
     engine = ea.build_exit_engine()
     assert engine is not None, "13 域离场引擎应可加载"
+    assert engine.exit_engine.param_provider.__class__.__name__ == "SnapshotParamProvider"
 
     modules = ea._load_13_exit()
     assert modules is not None

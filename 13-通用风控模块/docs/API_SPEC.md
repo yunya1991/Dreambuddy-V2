@@ -277,6 +277,8 @@ def check_exit(
 - `max_loss_stop` 两种口径均使用 `max(0, -pnl)`：盈利/持平不触发，真实亏损达到阈值仍触发 CLOSE；两者均未配置时依次应用保证金 50% 与价格 20% 兜底。
 - `exit_regime` 仅覆盖参数集，不改变规则注册与目标优先级。
 - `resolve_regime_config()` 提供可注入 `param_provider` 的辅助函数，但 `check_exit()` 自身只合并本地配置，**不会自动读取 param_center**；需要外部 provider 时须由调用方显式解析后传入配置。
+- 生产快照 provider 经 `RiskEngine(config={"exit_param_provider": provider})` 注入；`SnapshotParamProvider.for_position(position, exit_regime)` 只按 `strategy_id|symbol|side|exit_regime` 精确上下文读取 active 快照，60 秒 TTL，未知/归属不明上下文返回 `{}` 并回安全基线。快照由 `SnapshotStore` 管理：`put_candidate → start_shadow → maybe_promote → review_active`，影子达到 24h 与 10 个独立闭合回合后自动晋升，衰减时回滚 `previous_good` 或安全基线。
+- 离线训练入口为 `scripts/exit_training_pipeline.py` 的 `train/promote/review` 子命令；训练只读账本与历史 K 线，不进入 `check_exit` 热路径，不提交订单。详见 TECHNICAL_DESIGN「真实离场优化训练闭环」。
 
 ---
 

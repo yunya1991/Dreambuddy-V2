@@ -99,6 +99,7 @@ class RiskEngine:
         self.exit_engine = ExitEngine(
             registry=self.registry,
             config=self.config.get("exit", {}),
+            param_provider=self.config.get("exit_param_provider"),
         )
 
         self.l1_assessor = L1ValueRiskAssessor(self.config.get("l1", {}))

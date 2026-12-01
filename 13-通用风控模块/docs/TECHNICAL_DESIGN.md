@@ -180,10 +180,30 @@
 - 历史 50 域子样本最优参数为 stop4% / tp6% / arm5% / trail4% / margin0.5；23 域仅 9 笔，不允许独立标定或跨品种统一套用。
 - 历史 walk-forward 记录中，`trend_avg_pnl_nonneg` 与 `not_worse_than_oco` 通过，但 DD 与折稳定性未达标；该结果同样需要修正模拟器后重跑。
 
-**工具能力仍然存在：**
-- `scripts/optimize_exit_params.py`：固定 seed 的确定性 trial 采样、checkpoint 原子续跑、`--detach`、`applied:false`，不会自动写 param_center；趋势搜索空间含 `stop_loss_pct/chandelier_N/k/trailing_arm_pct`。
-- `scripts/exit_gate_backtest.py`：4 折 walk-forward、逐笔 regime、同一 MA 入场过滤、非复利口径及 OCO 对照。
-- 上述工程能力通过测试，不等于收益指标可信；必须先修复下节缺陷并重跑。
+**旧工具的证据边界：** `optimize_exit_params.py` 的 `random.Random` 采样与 `applied:false` 结果仅是历史随机搜索实验，不得称为贝叶斯闭环或生产晋升证据；`exit_gate_backtest.py` 的 MA 入场模拟也不得替代真实账本回合。历史人工确认/DD/稳定性豁免仅约束旧实验，不能绕过下述新门禁。
+
+### 真实离场优化训练闭环（2026-12-02 本地实现与合成验收）
+
+**数据与上下文**
+- 优化单位是 `strategy_id/source × symbol × side × exit_regime`。从 22 域 `position_lots` 与 `fills` 按入场 lot 关联真实闭合回合；平仓 fill 的 `source=13-exit-authority` 是执行来源，不能替代策略来源。无法唯一归属时标为 `unknown`，回安全基线且禁止晋升。
+- 54 域 regime 必须按回合时点读取；未闭合/censored 回合可展示但不得进入样本数或晋升指标。训练数据只读，本地禁止写生产 DB。
+
+**训练与门禁**
+- 13 域内部使用 `bayes_opt.BayesianOptimization` 搜索 P2/P3 参数，复用算法口径但不建立生产 `22 → 11` 依赖。固定 seed、trial 级原子 checkpoint 可续跑。
+- 回放必须完整处理 CLOSE 与 REDUCE、剩余数量、一次信号 latch、多空方向、双边费用和触发价；只在 CLOSE 时结算的旧模拟器不能用于闭环。
+- 精确上下文至少 50 个闭合样本；4 折 walk-forward 要求 OOS 净收益 >0、不劣现役/OCO，Calmar 相对现役提升 ≥10%（现役 Calmar ≤0 时收益与回撤双改善），至少 3/4 折不劣现役且最大回撤不劣现役。任何失败均不进入生产。
+
+**不可变快照与自动生命周期**
+- 快照字段：`snapshot_id/previous_id/context/code_sha/dataset_hash/params/p0_safety_hash/metrics/status`。P0 规则、阈值与优先级冻结，训练只改 P2/P3；`p0_safety_hash` 不一致或 JSON 损坏时拒绝候选且保留现役。
+- 状态流：`candidate → walk_forward_passed → shadow → active`；影子至少 24h 且至少 10 个独立闭合回合后自动原子晋升，无人工卡点。晋升时保存 `previous_id`，坏快照不得替换现役。
+- 22 域 `build_exit_engine` 通过 13 域快照 provider 每 60 秒只读 active 配置并注入 `resolve_regime_config`；热路径不训练、不 import 11 域。未知上下文、读取失败均回安全基线。
+- 按闭合回合的净收益/胜率/Calmar EWMA 检测衰减：优先回滚 `previous_good`，无可用前版则回安全基线并告警。kill switch 优先于所有自动状态迁移。
+
+**本地实现与验证（2026-12-02）**
+- 实现模块：`core/exit_replay.py`（账本/REDUCE/OCO 回放）、`core/exit_optimization.py`（贝叶斯/WF）、`core/exit_snapshots.py`（不可变快照/生命周期/provider）、`scripts/exit_training_pipeline.py`（离线编排）；22 `exit_authority.py` 注入精确上下文 provider。
+- 合成端到端：70 个闭合样本、严格 4 折 OOS；候选 56 个 OOS 闭合评估，平均净收益 9.79%，现役 0.799%、OCO 2.797%；所有门禁为 true，随后自动晋升并在衰减样本下精确回滚旧快照。审计事件为 `shadow_started → promoted → shadow_started → promoted → rolled_back`。
+- 13 域完整测试 exit=0，22 域 `test_exit_authority.py` 20/20 exit=0；22 全量仍有 4 个既有无关失败，详见验收包。此处只证明本地代码和合成链路，不证明真实云端样本门禁或部署状态。
+- 五维证据：`acceptance_bundles/20261202_exit_auto_training_loop/`。
 
 ### 修复状态与剩余限制（2026-12-01 TDD 复核）
 
@@ -191,11 +211,11 @@
 |---|---|---|
 | **已修复（工作区）** | `max_loss_stop` 曾用 `abs()` 导致盈利误触发 | 两种口径均改为 `max(0, -pnl)`；未配置阈值时先按保证金 50% 兜底，再落入价格 20% 兜底，避免深亏无 P0 安全网。22 假网关复测：价格盈利 20%、3x 时 `closed=0`，仅产生正常止盈 REDUCE |
 | **已修复（`868b06e38b`）** | P3-only 曾被初始 HOLD(P3) 吞掉 | HOLD 已视为最低优先，任何非 HOLD 可替换；`test_exit_priority_p3.py` 与新增 22 集成测试均验证 trailing CLOSE 到达假 Gateway |
-| **仍待修（验证）** | `optimize_exit_params.simulate_trades()` 只在结果为 CLOSE 时退出交易 | REDUCE 仍不改变模拟仓位或收益；历史 Chandelier/分批止盈结果必须在补齐模拟动作语义后重跑 |
+| **legacy，禁止晋升** | `optimize_exit_params.simulate_trades()` 只在结果为 CLOSE 时退出交易 | 旧模拟器的 REDUCE 不改变仓位或收益，结果不可用于晋升；新闭环已由 `core/exit_replay.py` 独立实现 REDUCE/费用/latch，不复用该旧模拟器 |
 | **仍待修（验证）** | OCO 基线以收盘价判断阈值并按该收盘价离场 | 不是交易所触发价、high/low 路径、跳空或部分成交模型，不能称为真实 OCO 成交复刻 |
 | **当前功能边界** | 22 支持 CLOSE + REDUCE；14 的 13 结果钩子仅执行 CLOSE | 22 的 REDUCE 以 `rule_name` 信号状态位防止连续重复执行，信号消失后可再次触发；14 对非 CLOSE 继续原 V15 逻辑 |
 | **数据边界** | 13/22 跨 tick 状态的 `atr_pct` 缺省为 2%，自维护 `_px_window` 是 tick 价格窗口 | 这是当前自定义 Chandelier 口径，不应写成已从真实 N 根 K 线 high/low 与动态 ATR 完整计算 |
-| **待办** | 实盘衰减监控与自动降级仍为 SPEC Task 11 pending | 当前 kill switch 是人工/外部触发，不等于 IC/Sharpe/胜率衰减自动降级已经实现 |
+| **本地已实现，未部署** | 实盘衰减监控与自动降级 | `core/exit_snapshots.py` 已按闭合回合 EWMA 自动回滚 `previous_good`/安全基线；仅通过合成与临时目录验收，生产闭环仍待云端部署和真实影子样本 |
 
 ### 影子工具与本次验证证据
 
@@ -835,8 +855,8 @@ engine = RiskEngine({
 - ~~机器学习风控~~ ✅ v1.1 已实现
 - ~~实时告警~~ ✅ v1.1 已实现
 - **P0 离场语义修复（已部署）**：盈利方向与 P3-only 聚合均已修复，并通过真实引擎 + 22 消费者回归及云端运行态验收
-- **回测动作闭环**：模拟 REDUCE、剩余仓位、一次性 TP 状态、触发价与费用/滑点后，重跑历史门禁
-- **实盘衰减监控**：落实 IC/Sharpe/胜率 EWMA 触发自动降级与告警（SPEC Task 11）
+- **真实优化闭环（本地已实现，生产部署待办）**：真实账本多空 REDUCE 回放 → 13 内贝叶斯训练 → 4 折 walk-forward → ≥24h/≥10 闭合回合影子验证 → 自动晋升不可变生产快照；当前仅有合成验收，未部署
+- **实盘衰减回滚（本地已实现，生产部署待办）**：按闭合回合净收益/胜率/Calmar EWMA 自动回滚 `previous_good`，无则回安全基线；kill switch 最高优先（SPEC Task 11/16）
 - **多账户风控**：支持多账户、多交易所的统一风控
 - **风控仪表盘**：可视化风控状态、规则触发统计
 - **ML 模型训练**：端到端的 p_tail/p_move 模型训练流水线

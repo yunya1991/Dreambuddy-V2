@@ -1,0 +1,22 @@
+# 2026-12-02 离场自动训练闭环：原症状复测与运行日志
+# 范围：13 域真实 ExitEngine + 合成账本回合 + 临时快照目录；无交易所/Gateway 连接，无生产 DB 写入。
+
+[修复前逐 bar 证据：take_profit_pct=0.30 实际仍走 rr]
+take_profit_config={'take_profit_pct': 0.3, 'tp_reduce_frac': 0.5}
+bar=2 price=120.0 action=reduce rule=take_profit_barrier trailing_stop=110.4
+bar=3 price=110.0 action=reduce rule=take_profit_barrier trailing_stop=111.2
+observed=censored true executed_quantities=[0.5] net_return=None
+
+[修复后：与 synthetic E2E 相同输入的完整生命周期]
+observed=shadow {"active": {"calmar": 0.11185999999999997, "max_dd": 0.0, "n": 56, "net_return": 0.00799}, "candidate": {"calmar": 1.3706000000000003, "max_dd": 0.0, "n": 56, "net_return": 0.09790000000000001}, "folds": 4, "gate": {"calmar_improved": true, "drawdown_not_worse": true, "folds_not_worse": true, "net_positive": true, "not_worse_active": true, "not_worse_oco": true, "sample_count": true}, "oco": {"calmar": 0.39158, "max_dd": 0.0, "n": 56, "net_return": 0.02797}, "sample_count": 70, "status": "shadow"}
+observed=promoted promoted=True snapshot_match=True
+observed=rolled_back status=rolled_back previous_good_match=True
+audit_events=["shadow_started", "promoted", "shadow_started", "promoted", "rolled_back"]
+observed=candidate_censored_rejected FIXED
+observed=automatic_previous_good_rollback PASS
+exit=0
+
+[SPEC → 代码 → 运行 → 输出追溯]
+FR-6/AC-6 → core/exit_replay.py + core/exit_optimization.py + scripts/exit_training_pipeline.py → 70 样本、贝叶斯/WF 管线执行 → sample_count=70, folds=4, candidate.n=56。
+FR-7/AC-7 → promotion_gates/run_walk_forward → 候选对现役/OCO 数值比较 → gate 七项均 true；candidate.net_return=0.0979, active=0.00799, oco=0.02797。
+FR-8/AC-8/AC-9 → core/exit_snapshots.py + 22 exit_authority.py → shadow/promote/review → audit_events 含两次 promoted 与最终 rolled_back，previous_good_match=True。

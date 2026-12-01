@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import sys
 import time
 from datetime import datetime, timezone
@@ -38,6 +39,7 @@ _RISK_DIR = REPO_ROOT / "13-通用风控模块"
 KILL_FILE = Path(__file__).resolve().parent / "runtime" / "EXIT_AUTHORITY_KILL"
 DEFAULT_STATE_PATH = Path(__file__).resolve().parent / "runtime" / "exit_authority_state.json"
 DEFAULT_AUDIT_PATH = Path(__file__).resolve().parent / "audit" / "exit_authority.jsonl"
+DEFAULT_LEDGER_DB = Path(__file__).resolve().parent / "runtime" / "position_ledger.db"
 SOURCE_TAG = "13-exit-authority"
 
 _ENABLED_VALUES = ("1", "true", "on", "yes")
@@ -89,6 +91,33 @@ def _base_symbol(inst_id: str) -> str:
     return str(inst_id or "").strip().upper().replace("/", "-").split("-")[0]
 
 
+def resolve_position_strategy(
+    inst_id: str,
+    pos_side: str,
+    *,
+    db_path: Optional[Path] = None,
+) -> str:
+    """只读 open lots；只有唯一、可信的入场策略来源才返回，否则 unknown。"""
+    path = Path(db_path or DEFAULT_LEDGER_DB)
+    try:
+        conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            rows = conn.execute(
+                "SELECT DISTINCT source_detail FROM position_lots"
+                " WHERE inst_id=? AND pos_side=? AND status='open' AND remaining_qty>0",
+                (inst_id, pos_side),
+            ).fetchall()
+        finally:
+            conn.close()
+    except (OSError, sqlite3.Error):
+        return "unknown"
+    sources = {str(row[0] or "").strip() for row in rows}
+    sources.discard("")
+    if sources.intersection({"migration", "unknown", SOURCE_TAG}):
+        return "unknown"
+    return next(iter(sources)) if len(sources) == 1 else "unknown"
+
+
 # ---------------------------------------------------------------- 13 加载
 
 
@@ -119,6 +148,7 @@ def _load_13_exit() -> Optional[Dict[str, Any]]:
             RiskContext,
         )
         from core.engine import RiskEngine  # noqa: E402
+        from core.exit_snapshots import SnapshotParamProvider, SnapshotStore  # noqa: E402
         from core.regime_adapter import resolve_exit_regime  # noqa: E402
 
         _13_MODULES = {
@@ -128,6 +158,8 @@ def _load_13_exit() -> Optional[Dict[str, Any]]:
             "PositionState": PositionState,
             "RiskContext": RiskContext,
             "RiskEngine": RiskEngine,
+            "SnapshotParamProvider": SnapshotParamProvider,
+            "SnapshotStore": SnapshotStore,
             "resolve_exit_regime": resolve_exit_regime,
         }
         return _13_MODULES
@@ -142,13 +174,20 @@ def _load_13_exit() -> Optional[Dict[str, Any]]:
         sys.path[:] = saved_path
 
 
-def build_exit_engine(config: Optional[Dict[str, Any]] = None) -> Any:
-    """构造带默认离场规则的 13 域 RiskEngine；加载失败返回 None（fail-open）。"""
+def build_exit_engine(
+    config: Optional[Dict[str, Any]] = None,
+    param_provider: Optional[Any] = None,
+) -> Any:
+    """构造 13 RiskEngine；默认注入 60 秒只读快照 provider，失败回安全基线。"""
     modules = _load_13_exit()
     if not modules:
         return None
     try:
-        engine = modules["RiskEngine"]({"exit": config or DEFAULT_EXIT_CONFIG})
+        base = config or DEFAULT_EXIT_CONFIG
+        if param_provider is None:
+            store = modules["SnapshotStore"](_RISK_DIR / "artifacts" / "exit_snapshots", base)
+            param_provider = modules["SnapshotParamProvider"](store, ttl_sec=60.0)
+        engine = modules["RiskEngine"]({"exit": base, "exit_param_provider": param_provider})
         engine.register_default_rules()
         return engine
     except Exception:  # noqa: BLE001
@@ -239,6 +278,7 @@ class ExitAuthority:
         idempotent_window_s: float = 300.0,
         max_batch: int = 20,
         alert_fn: Optional[Callable[[str, str, dict], None]] = None,
+        strategy_resolver: Optional[Callable[[str, str], str]] = None,
     ) -> None:
         self.gateway = gateway
         self.okx_client = okx_client
@@ -253,6 +293,7 @@ class ExitAuthority:
         self.idempotent_window_s = float(idempotent_window_s)
         self.max_batch = max(0, int(max_batch))
         self.alert_fn = alert_fn if alert_fn is not None else _default_alert
+        self.strategy_resolver = strategy_resolver or resolve_position_strategy
         # CLOSE 用时间窗幂等；REDUCE 用「信号状态位」幂等（见 run_once）
         self._recent_close: Dict[str, float] = {}
 
@@ -330,6 +371,11 @@ class ExitAuthority:
                 continue
             if position is None:
                 continue
+            try:
+                strategy_id = str(self.strategy_resolver(inst_id, pos_side) or "unknown")
+            except Exception:  # noqa: BLE001 — 归属失败回安全基线，不阻断 P0/OCO
+                strategy_id = "unknown"
+            position.metadata["strategy_id"] = strategy_id
 
             regime = self._resolve_regime(modules, inst_id)
 
@@ -358,6 +404,7 @@ class ExitAuthority:
                 "trailing_stop_price": position.trailing_stop_price,
                 "px_window": list(position.metadata.get("_px_window", [])),
                 "exit_regime": regime,
+                "strategy_id": strategy_id,
                 "last_px": position.current_price,
                 "last_pnl_pct": position.unrealized_pnl_pct,
                 "reduce_latched": latches,
@@ -373,6 +420,7 @@ class ExitAuthority:
                 "priority": _priority_value(result),
                 "reason": str(getattr(result, "reason", "") or ""),
                 "exit_regime": regime,
+                "strategy_id": strategy_id,
                 "mark_px": position.current_price,
                 "pnl_pct": round(position.unrealized_pnl_pct, 6),
                 "live": self.live,

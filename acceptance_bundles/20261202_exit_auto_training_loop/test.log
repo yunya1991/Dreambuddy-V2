@@ -1,0 +1,55 @@
+# TDD RED / GREEN / REGRESSION / BOUNDARY 证据
+
+[RED — 修复 params_to_overrides 前]
+命令: python3 -m pytest -q --import-mode=importlib tests/test_exit_training_pipeline.py -k pct_take_profit_search_param_selects_pct_method
+结果: test_pct_take_profit_search_param_selects_pct_method FAILED
+断言: overrides["take_profit_barrier"]["tp_method"]
+失败: KeyError: 'tp_method'
+exit=1（预期 RED，证明 take_profit_pct 搜索参数未选择 pct 口径）
+
+[GREEN — 最小修复后]
+命令: python3 -m pytest -q --import-mode=importlib tests/test_exit_training_pipeline.py -k 'pct_take_profit_search_param_selects_pct_method or synthetic_end_to_end'
+输出: .. [100%]
+exit=0
+
+[PIPELINE]
+命令: python3 -m pytest -q --import-mode=importlib tests/test_exit_training_pipeline.py
+输出: ....... [100%]（7 项）
+exit=0
+
+[BOUNDARY / TARGETED]
+命令: python3 -m pytest -q --import-mode=importlib tests/test_exit_replay.py tests/test_exit_optimization.py tests/test_exit_snapshots.py tests/test_exit_training_pipeline.py tests/test_exit_regime_config.py
+输出: 39 个通过标记 [100%]
+exit=0
+
+[FULL 13 REGRESSION]
+命令: python3 -m pytest -q --import-mode=importlib tests
+输出: 180 个通过标记 [100%]
+exit=0
+
+[22 EXIT REGRESSION]
+命令: python3 -m pytest -q --import-mode=importlib tests/test_exit_authority.py
+输出: .................... [100%]（20/20）
+exit=0
+
+[22 FULL REGRESSION — 既有无关失败，不作为 GREEN 证据]
+命令: python3 -m pytest -q --import-mode=importlib tests
+exit=1
+FAILED tests/test_domain_clients_moved.py::test_11_exports_are_same_objects_as_22 — polling_trader 缺 _DomainTaggedOkxClient
+FAILED tests/test_ledger_janitor.py::test_j2_stale_position_not_counted_as_effective — stale ETH 仍进入 effective positions
+FAILED tests/test_task11_scripts_rubrics.py::TestTR114DocsConsistencyRubric::test_score_spec_tasks_matches_tests_dir — execution-engine-smart-order-splitting/tasks.md 不存在
+FAILED tests/test_trade_execution_gateway.py::test_t13_tee_receives_limit_price_and_ord_type — tee.calls 为空
+判定: 四项与 tasks.md Task 10 登记的既有失败一致；本次未修改对应模块，22 离场定向套件 20/20 无新增失败。
+
+[IMPACT / STATIC]
+命令: git diff --check -- 13-通用风控模块 22-执行引擎中心/exit_authority.py 22-执行引擎中心/tests/test_exit_authority.py
+exit=0
+命令: python3 -m py_compile core/exit_replay.py core/exit_optimization.py core/exit_snapshots.py scripts/exit_training_pipeline.py
+exit=0
+
+[边界覆盖]
+1. 样本不足、censored、unknown/mixed context、非 4 折均 fail-closed。
+2. 23h、重复 round id、kill 均不晋升；24h+10 独立 id 才晋升且重复调用幂等。
+3. P0 修改、快照篡改、坏快照、未知上下文、旧 (symbol,regime) 查询均拒绝或回安全基线。
+4. 多/空 REDUCE、同规则 latch、双边费用、censored、OCO 同 bar 双触发保守止损均有断言。
+5. checkpoint 同 code/data/seed 可续跑，code hash 变化不复用旧 trial。
