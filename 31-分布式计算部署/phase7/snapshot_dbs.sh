@@ -20,7 +20,7 @@ mkdir -p "${OUT_DIR}"
 # 任何退出路径（含 systemd 的 SIGTERM）都清掉本轮临时产物，避免残留吃盘
 cleanup_tmp() {
     local f
-    for f in "${OUT_DIR}"/*.tmp "${OUT_DIR}"/*.tmp-shm "${OUT_DIR}"/*.tmp-wal; do
+    for f in "${OUT_DIR}"/*.tmp "${OUT_DIR}"/*.tmp-shm "${OUT_DIR}"/*.tmp-wal "${OUT_DIR}"/*.new; do
         [ -e "${f}" ] || continue
         if ! fuser -s "${f}" 2>/dev/null; then
             rm -f -- "${f}"
@@ -33,7 +33,7 @@ rc=0
 
 # ── 1) 核心库：硬链接最新一份 dal-backup 静止副本 ──────────────
 CORE_DST="${OUT_DIR}/dreambuddy_core.db"
-latest_backup="$(ls -1t "${BACKUP_DIR}"/dreambuddy_core_*.db 2>/dev/null | head -1)"
+latest_backup="$(ls -1t "${BACKUP_DIR}"/dreambuddy_core[-_]*.db 2>/dev/null | head -1)"
 if [ -z "${latest_backup}" ]; then
     echo "[SKIP] 无可用 dal-backup 副本: ${BACKUP_DIR}/dreambuddy_core_*.db（保留旧快照）"
     rc=1

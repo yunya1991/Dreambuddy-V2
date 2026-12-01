@@ -27,7 +27,7 @@ fi
 CORE_DIR=/home/luke/dreambuddy/19-数据访问层/data/backups
 if [ -d "$CORE_DIR" ]; then
     cd "$CORE_DIR" || exit 1
-    ls -1t dreambuddy_core_*.db 2>/dev/null | tail -n +$((KEEP_CORE_DUMPS + 1)) | while read -r f; do
+    ls -1t dreambuddy_core[-_]*.db 2>/dev/null | tail -n +$((KEEP_CORE_DUMPS + 1)) | while read -r f; do
         echo "  rm core/$f"
         rm -f -- "$f" "$f.sha256"
     done
