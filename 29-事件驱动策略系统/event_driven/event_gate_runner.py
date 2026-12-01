@@ -27,6 +27,7 @@ from .news_event_source import NewsTarget, NewsTrack
 from .sector_map import (
     load_thresholds,
 )
+from .technical_confirm import confirm_event
 
 __all__ = ["EventGateRunner", "default_state_path"]
 
@@ -206,7 +207,7 @@ class EventGateRunner:
         regime_context = self._regime_context(moment)
         multiplier = float((regime_context or {}).get("strength_multiplier") or 1.0)
         targets = [
-            self._target_payload(fc, scaled_targets.get(fc.asset_class), multiplier)
+            self._target_payload(fc, scaled_targets.get(fc.asset_class), multiplier, track)
             for fc in evaluation.classes
         ]
         reason_parts.insert(0, evaluation.reason)
@@ -512,7 +513,11 @@ class EventGateRunner:
         return context if isinstance(context, dict) else None
 
     def _target_payload(
-        self, fused: FusedClass, target: NewsTarget | None, multiplier: float = 1.0
+        self,
+        fused: FusedClass,
+        target: NewsTarget | None,
+        multiplier: float = 1.0,
+        track: NewsTrack | None = None,
     ) -> dict:
         symbols = list(target.symbols) if target is not None else []
         event_ids = list(target.event_ids) if target is not None else []
@@ -535,6 +540,7 @@ class EventGateRunner:
             "strength": round(strength, 6),
             "tighten_only": tighten_only,
             "event_tag": event_tag,
+            "tech_confirm": self._tech_confirm(track, target, fused),
             "pulse": {
                 "phase": fused.phase,
                 "half_life_h": self.half_life_h,
@@ -544,6 +550,45 @@ class EventGateRunner:
             "layers": list(_CRYPTO_LAYERS) if fused.asset_class.startswith("crypto_") else [],
             "symbols": symbols or list(_DEFAULT_SYMBOLS.get(fused.asset_class, [])),
             "event_ids": event_ids,
+        }
+
+    @staticmethod
+    def _tech_confirm(
+        track: NewsTrack | None, target: NewsTarget | None, fused: FusedClass
+    ) -> dict:
+        """低置信度辅助标签：事件后 MA20+量能确认，仅审计，不改方向/强度/执行。"""
+        unavailable = {"available": False, "confirmed": None, "reason": "no_target"}
+        if track is None or target is None:
+            return unavailable
+        if fused.direction not in ("long", "short"):
+            return {"available": False, "confirmed": None, "reason": "no_direction"}
+        meta = getattr(track, "event_meta", None) or {}
+        stamps: list[datetime] = []
+        for event_id in target.event_ids:
+            item = meta.get(event_id)
+            if not isinstance(item, dict):
+                continue
+            moment = _parse_ts(item.get("published_at"))
+            if moment is not None:
+                stamps.append(moment)
+        if not stamps:
+            return {"available": False, "confirmed": None, "reason": "no_event_time"}
+        direction = 1 if fused.direction == "long" else -1
+        result = confirm_event(fused.asset_class, max(stamps), direction)
+        if not result.get("available"):
+            return {
+                "available": False,
+                "confirmed": None,
+                "reason": str(result.get("reason") or "unavailable"),
+            }
+        vol_ratio = result.get("vol_ratio")
+        return {
+            "available": True,
+            "confirmed": bool(result.get("confirmed")),
+            "reason": "ok",
+            "vol_ratio": round(float(vol_ratio), 4) if vol_ratio is not None else None,
+            "above_ma": result.get("above_ma"),
+            "entry_ts": result.get("entry_ts"),
         }
 
     @staticmethod

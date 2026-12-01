@@ -1,6 +1,14 @@
 # 事件驱动策略系统 — 变更日志
 
-> **版本**：v2.1.19 | **更新日期**：2026-12-02
+> **版本**：v2.1.20 | **更新日期**：2026-12-02
+
+## [2.1.20] - 2026-12-02
+
+### VetoState 增加 tech_confirm 审计标签（shadow，不改执行）
+- 每个 target 新增 `tech_confirm: {available, confirmed, reason, vol_ratio, above_ma, entry_ts}`。
+- 仅写状态/审计；不参与方向、强度、门槛、拦截或平仓。
+- 无事件时间/无小时线/无映射桶 → `available=false`、`confirmed=null`（FAIL-OPEN）。
+- 新增 `tests/test_tech_confirm_tag.py`；gate runner 原有测试全通过。
 
 ## [2.1.19] - 2026-12-02
 

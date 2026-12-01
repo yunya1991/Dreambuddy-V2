@@ -17,7 +17,7 @@
 | `event_driven/news_event_source.py` | 新闻按类别聚合方向/脉冲强度，输出 `NewsTrack`（含 `sector_targets`/`symbol_targets`）与 `news_sentiment_score` |
 | `event_driven/sector_map.py` | 赛道层：半导体链 5 赛道、事件→赛道识别、赛道→core 映射、独立强度/阈值（SPEC-29 赛道层） |
 | `event_driven/news_writeback.py` | 情绪回写 `kline_data`（仅命中桶覆盖，FAIL-OPEN） |
-| `event_driven/event_gate_runner.py` | VetoState schema 1.1、0.75/0.55 滞回、原子写、审计 JSONL、激活通知 |
+| `event_driven/event_gate_runner.py` | VetoState schema 1.1、0.75/0.55 滞回、原子写、审计 JSONL、激活通知；target 含 `tech_confirm` 审计标签（shadow，不改执行） |
 | `event_driven/veto_reader.py` | VetoState 只读消费（fresh/hold、mode=live、方向冲突，FAIL-OPEN） |
 | `event_driven/close_intent.py` | 50-NN 逆向持仓 → reduce-only 平仓意图（排序/限量/幂等键） |
 | `event_driven/stat_baseline.py` | 证据包 → 统计基线分数（CAR/t 值/前瞻分位/z 分位） |
@@ -122,6 +122,7 @@
 | `tests/test_sector_veto.py` | 赛道层门禁：三层判定、阈值边界、冲突放行、shadow、过期、schema 兼容、runner 落盘 |
 | `tests/test_news_writeback.py` | v2.0 回写：命中桶覆盖、无 target 保留、缓存、FAIL-OPEN |
 | `tests/test_event_gate_runner.py` | v2.0 VetoState：schema/滞回/原子写/损坏与过期容错/审计 |
+| `tests/test_tech_confirm_tag.py` | `tech_confirm` 审计字段：仅写标签、不改方向/强度；无可信数据时 confirmed=null |
 | `tests/test_regime_matrix.py` | P1-8 regime 覆盖：跨 regime 反向/危机黄金/缺失回退/规则顺序/新闻集成 |
 | `tests/test_timing_vol_gate.py` | P1-9 timing/vol：分级/追高抑制/K线兜底/证据映射/runner 审计不改 targets |
 | `tests/test_weight_calibration.py` | P1-9 权重：先验/收缩/Brier/接受门槛/持久化/融合与基线覆盖 |

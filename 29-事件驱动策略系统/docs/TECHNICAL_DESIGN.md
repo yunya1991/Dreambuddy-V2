@@ -568,6 +568,13 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 
 **结论**：技术确认在低置信度场景有**强精度价值**（80.6%），但**不能用作“跳过未确认拦截”的过滤器**。可行的辅助角色是：保留全部低置信度拦截，把确认结果作为**置信度标签/平仓优先级/人工复核**的输入；若要进入执行层，必须重新预注册平仓经济口径，不能复用本轮 net 门禁。
 
+**落地（shadow 审计字段）**：VetoState 的每个 target 新增 `tech_confirm`：
+`{available, confirmed, reason, vol_ratio, above_ma, entry_ts}`。
+- 仅写状态与审计，**不参与方向、强度、门槛、拦截或平仓**；
+- 无事件时间/无小时线/无映射桶 → `available=false`、`confirmed=null`（FAIL-OPEN）；
+- 事件时间取该 target 关联事件 `published_at` 的最新值，方向取 target 方向；
+- 测试见 `tests/test_tech_confirm_tag.py`。
+
 ---
 
 ---
