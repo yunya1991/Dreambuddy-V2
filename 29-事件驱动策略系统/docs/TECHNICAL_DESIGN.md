@@ -434,7 +434,7 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 | **P2** | 补真正 strike ladder（同到期多行权）→ 隐含分布，替换 `κ·vol·√(τ/24)` 代理 | 18 采集 + 29 `compute_ladder_features` 接线 | 隐含与实现偏差 `|mean| ≤ 0.5pp`，且偏离方向与文献一致（隐含略高估） |
 | **P3** | link 覆盖扩到有价格序列的桶（energy/precious_metal/us_index/us_etf） | `pm_market_linker` 规则 + watchlist | 每桶 ≥500 事件且 PM 覆盖 ≥50% |
 
-> P1 可直接在当前消融器上验证（同一 365d 样本、同一 4 窗口）；P0 需先定义状态契约再改 54/29；P2/P3 依赖采集侧扩展。未过验收前，PM 维持 shadow。
+> **状态（2026-12-01 实测）**：P1 已测 → **不通过**（桶内 z-score 后 `pm_all` Δimp −0.0082、better 1/4，比归一前更差）。P0 前置的「幅度目标」检验同样不成立：`pm_mom_1h` 对 |24h 收益| 的留出段 IC 为 +0.018/+0.055/−0.041/−0.039，**符号翻转**，此前全样本 0.251 属同期共动。故 P0–P3 作废，改为 SPEC §17.9 的 N0–N3（命题级配对 → 市场自身 horizon → 跨场同命题 → 降级为风险输入）。N0 落地前 PM 维持 shadow。
 
 ---
 
