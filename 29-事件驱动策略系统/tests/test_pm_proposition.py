@@ -208,6 +208,14 @@ def test_cpi_title_with_mom_and_yoy_emits_both():
     assert {p.period for p in props} == {"2025-09"}
 
 
+def test_grouped_market_title_supplies_strike():
+    props = extract_market_proposition(
+        "Fed decision in January 2025? 25 bps cut", close_time=_dt(2025, 1, 29)
+    )
+    assert len(props) == 1
+    assert (props[0].action, props[0].value, props[0].period) == ("cut", 25.0, "2025-01")
+
+
 def test_nfp_negative_value_keeps_sign():
     props = extract_news_propositions(
         "美国2月季调后非农就业人口 -9.2万人，预期5.9万", published=_dt(2025, 3, 7)

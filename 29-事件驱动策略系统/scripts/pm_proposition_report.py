@@ -98,6 +98,7 @@ def _event_markets(event: dict, event_title: str | None = None) -> list[dict]:
             {
                 "market_uid": f"polymarket:{market.get('id')}",
                 "question": market.get("question"),
+                "group_item_title": market.get("groupItemTitle"),
                 "event_title": event_title or event.get("title"),
                 "close_time": market.get("endDate"),
             }
@@ -180,6 +181,7 @@ def _gamma_closed_markets(
                         {
                             "market_uid": f"polymarket:{market.get('id')}",
                             "question": market.get("question"),
+                            "group_item_title": market.get("groupItemTitle"),
                             "event_title": (
                                 events[0].get("title") if events else market.get("groupItemTitle")
                             ),
@@ -192,16 +194,20 @@ def _gamma_closed_markets(
 
 
 def _dedupe_markets(markets: list[dict]) -> list[dict]:
-    seen: set[str] = set()
-    out: list[dict] = []
+    """按 market_uid 去重；后到的非空字段覆盖旧值，便于增量补齐 groupItemTitle。"""
+    merged: dict[str, dict] = {}
     for market in markets:
         uid = str(market.get("market_uid") or "")
-        if uid and uid in seen:
+        if not uid:
             continue
-        if uid:
-            seen.add(uid)
-        out.append(market)
-    return out
+        existing = merged.get(uid)
+        if existing is None:
+            merged[uid] = dict(market)
+            continue
+        for key, value in market.items():
+            if value not in (None, ""):
+                existing[key] = value
+    return list(merged.values())
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -313,12 +319,15 @@ def main(argv: list[str] | None = None) -> int:
         close_dt = None
         if close:
             close_dt = datetime.fromisoformat(str(close).replace("Z", "+00:00"))
-        text = " ".join(str(market.get(key) or "") for key in ("question", "event_title"))
+        text = " ".join(
+            str(market.get(key) or "") for key in ("question", "event_title", "group_item_title")
+        )
         for prop in extract_market_proposition(text, close_time=close_dt):
             market_props.append(
                 {
                     "market_uid": market.get("market_uid"),
                     "question": market.get("question"),
+                    "group_item_title": market.get("group_item_title"),
                     "event_title": market.get("event_title"),
                     "entity": prop.entity,
                     "action": prop.action,
