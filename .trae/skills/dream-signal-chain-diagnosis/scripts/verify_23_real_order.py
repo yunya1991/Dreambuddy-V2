@@ -31,7 +31,6 @@ import json
 import sys
 import tempfile
 import time
-from datetime import datetime, timedelta
 from pathlib import Path
 
 
@@ -47,7 +46,8 @@ def _repo_root() -> Path:
 
 def _bootstrap_path(root: Path) -> None:
     engine = root / "22-执行引擎中心"
-    for p in (str(engine), str(engine / "executors")):
+    evo = root / "23-四层闭环自进化交易架构"
+    for p in (str(engine), str(engine / "executors"), str(evo)):
         if p not in sys.path:
             sys.path.insert(0, p)
 
@@ -121,38 +121,52 @@ def _decision(
     mode: str,
     reason: str,
 ) -> dict:
-    now = datetime.now().astimezone()
-    did = f"dec-{domain}-verify-{action}-{int(time.time() * 1000)}"
-    return {
-        "signal_id": f"{domain}-evolution|{did}",
-        "decision_id": did,
-        "source": f"{domain}-evolution",
-        "symbol": inst,
-        "direction": direction,
-        "confidence": 0.65 if action == "open" else 1.0,
-        "ts": now.isoformat(),
-        "horizon": "minutes",
-        "risk_exposure_hint": 0.0,
-        "expires_at": (now + timedelta(minutes=5)).isoformat(),
-        "mode": mode,
-        "action": action,
-        "pos_side": direction,
-        "sz": qty,
-        "reason": reason,
-        "payload": {
-            "decision_id": did,
-            "action": action,
-            "domain": domain,
-            "tag": f"evo{domain}",
-            "position_tier": "probe",
-            "position_mult": 1.0,
-            "notional_usdt": notional,
-            "tier": "probe",
-            "leverage": leverage,
-            "sz": qty,
-            "reduce_ratio": 1.0,
-        },
-    }
+    from dreambuddy_evolution.execution.decision_signal import (
+        build_entry_decision,
+        build_exit_decision,
+    )
+
+    if action == "open":
+        dec = build_entry_decision(
+            symbol=inst,
+            direction=direction,
+            confidence=0.65,
+            notional_usdt=notional,
+            tier="probe",
+            reason=reason,
+            source_tag=f"evo{domain}",
+            d_star=direction,
+            ri=0.65,
+            l4_v=0.0,
+            regime="unknown",
+        )
+    else:
+        dec = build_exit_decision(
+            symbol=inst,
+            direction=direction,
+            sz=qty,
+            notional_usdt=notional,
+            reduce_ratio=1.0,
+            reason=reason,
+            d_star=direction,
+            regime="unknown",
+            mode=mode,
+        )
+    dec["sz"] = qty
+    dec["source"] = f"{domain}-evolution"
+    dec["mode"] = mode
+    payload = dec.get("payload")
+    if isinstance(payload, dict):
+        payload["sz"] = qty
+        payload["leverage"] = leverage
+        payload["notional_usdt"] = notional
+        payload["position_tier"] = "probe"
+        payload["position_mult"] = 1.0
+        payload["d_star"] = direction
+        payload["ri"] = 0.65
+        payload["l4_v"] = 0.0
+        payload["regime"] = "unknown"
+    return dec
 
 
 def _result_dict(res) -> dict:
