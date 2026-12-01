@@ -19,6 +19,7 @@ if str(_L4_DIR) not in sys.path:
 
 from force_vector.coin_fundamental_crypto import (  # noqa: E402
     SECTOR_MAP,
+    _fetch_bdsm_data,
     compute_all,
     compute_e8_cross_sector_valuation,
     compute_mc_fees_mean_reversion,
@@ -28,6 +29,63 @@ from force_vector.coin_fundamental_crypto import (  # noqa: E402
     compute_tvl_growth_momentum,
     compute_value_capture_delta,
 )
+
+# ---------------------------------------------------------------------------
+# _fetch_bdsm_data：bdsm_ 前缀回退裸名
+# ---------------------------------------------------------------------------
+
+
+class TestFetchBdsmData:
+    """11 查 bdsm_xxx 未命中时回退裸名（兼容历史回填 source）。"""
+
+    def test_fallback_to_bare_source(self):
+        calls = []
+
+        def _fake_fetch(db_path, source, category, sub, **kwargs):
+            calls.append(source)
+            if source == "bdsm_uniswap":
+                return None
+            if source == "uniswap":
+                return {"metrics": '{"annualized_revenue_usd": 123}', "raw": "{}"}
+            return None
+
+        with (
+            patch(
+                "force_vector.coin_fundamental_crypto.store_available",
+                return_value=True,
+            ),
+            patch(
+                "force_vector.coin_fundamental_crypto.fetch_latest_record",
+                side_effect=_fake_fetch,
+            ),
+        ):
+            out = _fetch_bdsm_data("/nonexistent.db", "bdsm_uniswap")
+
+        assert calls == ["bdsm_uniswap", "uniswap"]
+        assert out["metrics"]["annualized_revenue_usd"] == 123
+
+    def test_prefers_prefixed_source(self):
+        calls = []
+
+        def _fake_fetch(db_path, source, category, sub, **kwargs):
+            calls.append(source)
+            return {"metrics": '{"x": 1}', "raw": "{}"}
+
+        with (
+            patch(
+                "force_vector.coin_fundamental_crypto.store_available",
+                return_value=True,
+            ),
+            patch(
+                "force_vector.coin_fundamental_crypto.fetch_latest_record",
+                side_effect=_fake_fetch,
+            ),
+        ):
+            out = _fetch_bdsm_data("/nonexistent.db", "bdsm_uniswap")
+
+        assert calls == ["bdsm_uniswap"]  # 命中前缀后不再回退
+        assert out["metrics"]["x"] == 1
+
 
 # ---------------------------------------------------------------------------
 # revenue_stability

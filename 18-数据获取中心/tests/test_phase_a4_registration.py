@@ -94,3 +94,42 @@ def test_scheduler_new_tasks_count():
     names = [t.name for t in tasks]
     for n in new_names:
         assert n in names, f"缺少任务: {n}"
+
+
+# ---------------------------------------------------------------------------
+# Phase B 续：BDSM + per-protocol fees 注册
+# ---------------------------------------------------------------------------
+
+
+def test_dispatcher_registers_bdsm_collectors():
+    """BDSM 6 个原生采集器应注册在 ("bdsm", "<裸名>")。"""
+    dc = DataCenter()
+    collectors = set(dc.list_collectors())
+    for src in ("uniswap", "pump", "hype", "aave", "circle", "solana"):
+        assert ("bdsm", src) in collectors, f"缺少采集器: bdsm/{src}"
+
+
+def test_scheduler_includes_bdsm_tasks():
+    """default_tasks 包含 6 个 BDSM 任务：source 用裸名，category=bdsm，24h。"""
+    tasks = CollectionScheduler.default_tasks()
+    for src in ("uniswap", "pump", "hype", "aave", "circle", "solana"):
+        name = f"bdsm_{src}"
+        task = next((t for t in tasks if t.name == name), None)
+        assert task is not None, f"缺少任务: {name}"
+        assert task.category == "bdsm"
+        assert task.source == src
+        assert task.params == {}
+        assert task.interval_sec == 86400
+
+
+def test_scheduler_includes_defillama_protocol_fees_tasks():
+    """default_tasks 包含 per-protocol fees 任务（24h）。"""
+    tasks = CollectionScheduler.default_tasks()
+    for proto in ("uniswap", "aave", "pump", "hyperliquid", "arbitrum"):
+        name = f"defillama_fees_{proto}"
+        task = next((t for t in tasks if t.name == name), None)
+        assert task is not None, f"缺少任务: {name}"
+        assert task.category == "chain"
+        assert task.source == "defillama"
+        assert task.params == {"route": "protocol_fees", "protocol": proto}
+        assert task.interval_sec == 86400

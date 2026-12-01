@@ -382,6 +382,17 @@ def _fetch_bdsm_data(db_path: str, source: str) -> dict:
             switch="CRYPTO",
             columns="metrics, raw",
         )
+        if row is None and source.startswith("bdsm_"):
+            # 兼容历史回填：部分库内 source 落成裸名（uniswap/aave/...），
+            # 官方 collector 落的是 bdsm_ 前缀，两种命名都能读到同一条语义数据。
+            row = fetch_latest_record(
+                db_path,
+                source[len("bdsm_") :],
+                "bdsm",
+                None,
+                switch="CRYPTO",
+                columns="metrics, raw",
+            )
         if row is None:
             return {}
         return {"metrics": _safe_json(row["metrics"]), "raw": _safe_json(row["raw"])}

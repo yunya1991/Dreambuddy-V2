@@ -1042,6 +1042,33 @@ class CollectionScheduler:
                 interval_sec=1800,  # 30min
             )
         )
+        # ── Phase B 续：DeFiLlama per-protocol fees（24h）──
+        #    11 基本面 E1(revenue_stability) 需 ≥3 个 fees_usd 日点、
+        #    E4(revenue_quality) 需 fees_30d；collector 从 /summary/fees/{slug}
+        #    的 totalDataChart 取完整日序列，落 sub_category=fees_{slug}。
+        for _proto in ("uniswap", "aave", "pump", "hyperliquid", "arbitrum"):
+            tasks.append(
+                CollectionTask(
+                    name=f"defillama_fees_{_proto}",
+                    category="chain",
+                    source="defillama",
+                    params={"route": "protocol_fees", "protocol": _proto},
+                    interval_sec=86400,  # 24h
+                )
+            )
+        # ── Phase B 续：BDSM 原生采集器（24h，E5/E6/E7 数据源）──
+        #    注册表键是 ("bdsm", "<裸名>")，collector 落库 source=bdsm_<裸名>，
+        #    与 11 _BDSM_SOURCE_MAP 的 bdsm_uniswap/bdsm_pump/... 对齐。
+        for _src in ("uniswap", "pump", "hype", "aave", "circle", "solana"):
+            tasks.append(
+                CollectionTask(
+                    name=f"bdsm_{_src}",
+                    category="bdsm",
+                    source=_src,
+                    params={},
+                    interval_sec=86400,  # 24h
+                )
+            )
         # 环境级禁用：DC_DISABLED_SOURCES="theblockbeats_dataview,xxx" 时剔除对应任务。
         # 云端（腾讯云机房 IP 被 theblockbeats CDN 封，TCP 超时）用它关掉不可达源，消除噪音日志。
         disabled = {
