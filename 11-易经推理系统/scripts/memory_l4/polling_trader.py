@@ -231,6 +231,82 @@ def apply_hex_conflict_multiplier_and_floor(
             return 0.65, False
 
 
+# ─────────────────────────────────────────────────────────────
+# P0 event_boost 数据源桥接：PG 优先 / sqlite 回退 / FAIL-OPEN
+#
+# 背景：18 的 datacenter-scheduler 实际写入 Docker PG `data_center.records`
+# （odaily_newsflash 数千条、新鲜），但本函数原硬编码读 sqlite
+# `18-数据获取中心/data_center.db`（空壳，仅 1 条 bgeometrics、0 条 odaily）
+# → 桥接错位导致 event_boost 恒 0，event_arbitrage 子池永不触发。
+# 修复：无 override 时优先读 PG；PG 未配置/空/异常 → 回退 sqlite；最终 FAIL-OPEN 0.0。
+# PG records 表相关列均为 text，psycopg2 返回字符串 → 与 sqlite 行同形，下游解析零改动。
+# ─────────────────────────────────────────────────────────────
+_EVENT_BOOST_PG_ENV_PATHS: Tuple[str, ...] = (
+    "/home/luke/.dreambuddy-pg.env",
+    os.path.expanduser("~/.dreambuddy-pg.env"),
+)
+
+
+def _event_boost_pg_dsn() -> Optional[str]:
+    """解析 event_boost 读库 PG DSN；无配置返回 None（→ 回退 sqlite）。
+
+    优先级：env EVENT_BOOST_PG_DSN > env DATA_CENTER_PG_PASSWORD > 密码文件。
+    默认启用（无需 flag）：sqlite 是空壳，PG 才是 source of truth。
+    """
+    dsn = os.environ.get("EVENT_BOOST_PG_DSN", "").strip()
+    if dsn:
+        return dsn
+    pwd = os.environ.get("DATA_CENTER_PG_PASSWORD", "").strip()
+    if not pwd:
+        for path in _EVENT_BOOST_PG_ENV_PATHS:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    for line in f:
+                        s = line.strip()
+                        if s.startswith("export "):
+                            s = s[len("export ") :].strip()
+                        if s.startswith("DATA_CENTER_PG_PASSWORD="):
+                            val = s.split("=", 1)[1].strip()
+                            if len(val) >= 2 and val[0] in "\"'" and val[-1] == val[0]:
+                                val = val[1:-1]
+                            if val:
+                                pwd = val
+                            break
+            except OSError:
+                continue
+            if pwd:
+                break
+    if not pwd:
+        return None
+    user = os.environ.get("DATA_CENTER_PG_USER", "dreambuddy")
+    host = os.environ.get("DATA_CENTER_PG_HOST", "127.0.0.1")
+    port = os.environ.get("DATA_CENTER_PG_PORT", "5432")
+    db = os.environ.get("DATA_CENTER_PG_DB", "data_center")
+    return f"postgresql://{user}:{pwd}@{host}:{port}/{db}"
+
+
+def _event_boost_pg_fetch(dsn: str, connect=None) -> list:
+    """从 PG records 表取最近 400 条 odaily_newsflash（metrics,events,raw,timestamp）。
+
+    connect 可注入（测试用 fake，避免依赖 psycopg2）；默认 psycopg2.connect。
+    异常向上抛，由调用方捕获后 FAIL-OPEN 回退 sqlite。
+    """
+    if connect is None:
+        import psycopg2
+
+        connect = psycopg2.connect
+    conn = connect(dsn)
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT metrics, events, raw, timestamp FROM records "
+            "WHERE source='odaily_newsflash' ORDER BY id DESC LIMIT 400"
+        )
+        return cur.fetchall()
+    finally:
+        conn.close()
+
+
 # P0-DC-桥：_polling_get_coin_event_positive_strength(coin)
 # 直接从 18-数据获取中心/data_center.db records表 读最近72h odaily_newsflash
 # → 转为 dict-like → 调用 DC compute_coin_event_positive_strength
@@ -255,45 +331,67 @@ def _polling_get_coin_event_positive_strength(coin: str) -> Tuple[float, Dict[st
         # ── 🆕 P1 C1④ G3-A 护栏：TDD 隔离 override（测试时 monkeypatch 模块级变量读 tmp mock DB）
         #    生产：_PROJECT_ROOT 拼接真实路径；TDD：hasattr → 读 override，不污染 prod DB
         _mod_self = _sys.modules[__name__]
-        if hasattr(_mod_self, "_P1_C14_TEST_DB_OVERRIDE"):
-            _db = _pl.Path(str(_mod_self._P1_C14_TEST_DB_OVERRIDE))
-        else:
-            _db = _PROJECT_ROOT / "18-数据获取中心" / "data_center.db"
-        if not _db.exists():
-            return 0.0, {"reason": "db_missing"}
-        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        _has_override = hasattr(_mod_self, "_P1_C14_TEST_DB_OVERRIDE")
+
         # G3-A 护栏：120s 未来冷却（防时钟漂移/第三方返回未来时间戳）+ 168h=一周内信息截止
+        # 与原始实现同序：取数前固化 now_ms，避免取数耗时扩大边界判定窗口
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         cool_cut_ms = now_ms - 120_000  # 120s 前及更早才允许
         max_age_ms = now_ms - 168 * 3_600_000  # 一周内（SPEC §1 精确对齐）
-        conn = _sq3.connect(str(_db))
-        cur = conn.cursor()
-        try:
-            # 从 records 表 取 source='odaily_newsflash'（contract写死）
-            # schema: source/category/sub_category/timestamp(ISO)/metrics(JSON)/events(JSON)/timeseries(JSON)/raw(JSON)
-            cur.execute(
-                "SELECT metrics, events, raw, timestamp FROM records "
-                " WHERE source='odaily_newsflash' ORDER BY rowid DESC LIMIT 400"
-            )
-            rows = cur.fetchall()
-        except Exception:
-            # schema老版本/列名不同：尝试 records表
-            rows = []
+
+        rows = None
+        # ── 🆕 P0 event_boost 桥接：无 override 时 PG 优先（默认启用）
+        #    PG 行形状与 sqlite 完全一致（metrics/events/raw/timestamp 均 text），下游解析零改动
+        if not _has_override:
             try:
+                _dsn = _event_boost_pg_dsn()
+            except Exception:  # noqa: BLE001
+                _dsn = None
+            if _dsn:
+                try:
+                    _pg_rows = _event_boost_pg_fetch(_dsn)
+                    if _pg_rows:
+                        rows = list(_pg_rows)
+                except Exception:  # noqa: BLE001  FAIL-OPEN：PG 异常 → 回退 sqlite
+                    rows = None
+
+        # ── sqlite 回退：override 强制 / PG 未配置 / PG 空 / PG 异常
+        if rows is None:
+            if _has_override:
+                _db = _pl.Path(str(_mod_self._P1_C14_TEST_DB_OVERRIDE))
+            else:
+                _db = _PROJECT_ROOT / "18-数据获取中心" / "data_center.db"
+            if not _db.exists():
+                return 0.0, {"reason": "db_missing"}
+            conn = _sq3.connect(str(_db))
+            cur = conn.cursor()
+            try:
+                # 从 records 表 取 source='odaily_newsflash'（contract写死）
+                # schema: source/category/sub_category/timestamp(ISO)/metrics(JSON)/events(JSON)/timeseries(JSON)/raw(JSON)
                 cur.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'record%' LIMIT 5"
+                    "SELECT metrics, events, raw, timestamp FROM records "
+                    " WHERE source='odaily_newsflash' ORDER BY rowid DESC LIMIT 400"
                 )
-                tbls = cur.fetchall()
-                for (t,) in tbls:
-                    try:
-                        cur.execute(
-                            f"SELECT metrics,events,raw,timestamp FROM {t} WHERE source='odaily_newsflash' ORDER BY rowid DESC LIMIT 400"
-                        )
-                        rows.extend(cur.fetchall())
-                    except Exception:
-                        pass
+                rows = cur.fetchall()
             except Exception:
+                # schema老版本/列名不同：尝试 records表
                 rows = []
-        conn.close()
+                try:
+                    cur.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'record%' LIMIT 5"
+                    )
+                    tbls = cur.fetchall()
+                    for (t,) in tbls:
+                        try:
+                            cur.execute(
+                                f"SELECT metrics,events,raw,timestamp FROM {t} WHERE source='odaily_newsflash' ORDER BY rowid DESC LIMIT 400"
+                            )
+                            rows.extend(cur.fetchall())
+                        except Exception:
+                            pass
+                except Exception:
+                    rows = []
+            conn.close()
 
         def _parse_json_maybe(s):
             if s is None:
