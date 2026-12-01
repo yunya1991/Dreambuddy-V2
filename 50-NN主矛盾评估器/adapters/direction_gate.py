@@ -31,7 +31,15 @@ DEFAULT_LEDGER_PATH = REPO_ROOT / "22-执行引擎中心" / "runtime" / "positio
 # 42 总线里 43 信号的 source（新旧命名都要认）
 _BUS_SOURCES = ("43-strategic", "strategic_extension")
 
+# 资产类别别名：22 注册表用 `crypto`，43 包络用 `crypto_usdt`，必须归一否则 fail-open
+_CLASS_ALIASES = {"crypto": "crypto_usdt"}
+
 _CAP_FIELDS = ("short_count_cap", "long_count_cap", "asset_count_cap")
+
+
+def _canonical_class(asset_class: object) -> str:
+    name = str(asset_class or "")
+    return _CLASS_ALIASES.get(name, name)
 
 
 def _as_number(value: object) -> float | None:
@@ -103,11 +111,20 @@ def load_envelope(
 ) -> dict[str, Any] | None:
     """读取 43 约束包络；文件损坏/缺失时回退 42 总线；均不可用返回 None。"""
     signal = Path(signal_path) if signal_path else DEFAULT_SIGNAL_PATH
-    envelope = _read_signal_file(signal, asset_class)
-    if envelope is not None:
-        return envelope
     bus = Path(bus_path) if bus_path else DEFAULT_BUS_PATH
-    return _read_bus_envelope(bus, asset_class)
+    candidates = [asset_class]
+    canonical = _canonical_class(asset_class)
+    if canonical != asset_class:
+        candidates.insert(0, canonical)
+    for name in candidates:
+        envelope = _read_signal_file(signal, name)
+        if envelope is not None:
+            return envelope
+    for name in candidates:
+        envelope = _read_bus_envelope(bus, name)
+        if envelope is not None:
+            return envelope
+    return None
 
 
 def load_open_positions(
@@ -147,8 +164,9 @@ def evaluate(
     Returns:
         {"allowed": bool, "reason": str, "degraded": str, "stats": {...}}
     """
+    target_class = _canonical_class(asset_class)
     stats: dict[str, Any] = {
-        "asset_class": asset_class,
+        "asset_class": target_class,
         "direction": direction,
         "short_cap": None,
         "long_cap": None,
@@ -175,11 +193,11 @@ def evaluate(
         }
     )
 
-    class_of = inst_to_class or {}
+    class_of = {str(k).upper(): _canonical_class(v) for k, v in (inst_to_class or {}).items()}
     class_positions = [
         p
         for p in positions
-        if class_of.get(str(p.get("inst_id") or "").upper(), asset_class) == asset_class
+        if class_of.get(str(p.get("inst_id") or "").upper(), target_class) == target_class
     ]
     symbols = {str(p["inst_id"]).upper() for p in class_positions}
     shorts = {str(p["inst_id"]).upper() for p in class_positions if p.get("pos_side") == "short"}

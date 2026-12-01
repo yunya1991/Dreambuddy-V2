@@ -204,3 +204,51 @@ def test_load_envelope_bus_fallback(tmp_path):
     env = load_envelope("crypto_usdt", signal_path=tmp_path / "none.json", bus_path=bus)
     assert env["short_count_cap"] == 1
     assert env["direction"] == "long"
+
+
+def test_class_alias_crypto_reads_crypto_usdt_envelope(tmp_path):
+    """22 注册表用 crypto，43 包络用 crypto_usdt，读取需归一。"""
+    p = tmp_path / "strategic_extension_signal.json"
+    p.write_text(
+        json.dumps(
+            {
+                "payload": {
+                    "per_asset_class": {
+                        "crypto_usdt": {
+                            "direction": "long",
+                            "short_count_cap": 1,
+                            "long_count_cap": 2,
+                            "asset_count_cap": 3,
+                            "net_bias": -0.2,
+                        }
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    env = load_envelope("crypto", signal_path=p, bus_path=tmp_path / "none.json")
+    assert env is not None
+    assert env["short_count_cap"] == 1
+
+
+def test_evaluate_groups_crypto_alias_together(tmp_path):
+    """crypto 与 crypto_usdt 归一到同一资产类计数，避免拆组漏计。"""
+    db = _ledger(
+        tmp_path,
+        [(CRYPTO[0], "short", "50-nn"), (CRYPTO[1], "short", "50-nn")],
+    )
+    positions = load_open_positions(db)
+    # 现有两仓在注册表里是 crypto，评估时传入 crypto，包络是 crypto_usdt
+    out = evaluate(
+        "NEW-USDT-SWAP",
+        "crypto",
+        "short",
+        _env(direction=None, short=1),
+        positions,
+        inst_to_class=_cls(CRYPTO[:2], cls="crypto"),
+    )
+    assert out["allowed"] is False
+    assert out["reason"] == "short_count_cap"
+    assert out["stats"]["class_shorts"] == 2
+    assert out["stats"]["asset_class"] == "crypto_usdt"
