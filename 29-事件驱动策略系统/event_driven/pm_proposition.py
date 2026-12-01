@@ -92,17 +92,61 @@ def _cn_period(text: str, published: datetime | None) -> str:
     return ""
 
 
+def _may_is_month(text: str, start: int) -> bool:
+    """区分月份 ``May`` 与情态动词 ``may``：前者常跟年份/会议，或前接 ``in``。"""
+    before = text[max(0, start - 6) : start].rstrip()
+    after = text[start + 3 : start + 20]
+    return before.endswith("in") or bool(
+        re.match(r"\s*(20\d{2}|\d{1,2}|meeting|fomc|decision)", after)
+    )
+
+
+def _year_near(text: str, position: int, max_distance: int = 30) -> int | None:
+    """取离月份提及最近的年份；过远（跨句）则不采用，交给 reference 推断。"""
+    best: tuple[int, int] | None = None
+    for match in re.finditer(r"\b(20\d{2})\b", text):
+        distance = abs(match.start() - position)
+        if best is None or distance < best[0]:
+            best = (distance, int(match.group(1)))
+    if best is not None and best[0] <= max_distance:
+        return best[1]
+    return None
+
+
 def _en_period(text: str, reference: datetime | None) -> str:
+    """按文本出现顺序取第一个月份；完整月份名优先于三字母缩写。"""
     lowered = text.lower()
-    for name, month in {**_MONTHS_EN, **_MONTHS_ABBR}.items():
-        if re.search(rf"\b{name}\b", lowered):
-            year_match = re.search(rf"\b{name}\s+(20\d{{2}})\b", lowered) or re.search(
-                r"\b(20\d{2})\b", lowered
-            )
-            if year_match:
-                return f"{int(year_match.group(1)):04d}-{month:02d}"
-            return period_from_month(month, year=0, reference=reference)
+    candidates: list[tuple[int, int, str]] = []
+    for name, month in _MONTHS_EN.items():
+        for match in re.finditer(rf"\b{name}\b", lowered):
+            candidates.append((match.start(), month, name))
+    if not candidates:
+        for abbr, month in _MONTHS_ABBR.items():
+            for match in re.finditer(rf"\b{abbr}\b", lowered):
+                candidates.append((match.start(), month, abbr))
+    candidates.sort()
+    for start, month, token in candidates:
+        if token == "may" and not _may_is_month(lowered, start):
+            continue
+        year = _year_near(lowered, start)
+        if year is not None:
+            return f"{year:04d}-{month:02d}"
+        return period_from_month(month, year=0, reference=reference)
     return ""
+
+
+def _cpi_kind(*, core: bool, unit: str | None, value: float) -> str:
+    """CPI 类型：显式单位优先；无单位时按月率/年率的数值量级推断。
+
+    美国 CPI 月率极少超过 1%，而年率通常在 2%–9%，故 ``|value| >= 1`` 视为年率。
+    市场侧 "Will CPI be above 3.0%?" 未写 YoY，按惯例也是年率。
+    """
+    prefix = "core_" if core else ""
+    if unit in ("月率", "环比", "mom", "month-over-month", "monthly"):
+        return prefix + "mom"
+    if unit in ("年率", "同比", "yoy", "year-over-year", "annual", "12-month"):
+        return prefix + "yoy"
+    return prefix + ("yoy" if abs(value) >= 1.0 else "mom")
 
 
 def _number(text: str) -> float | None:
@@ -133,26 +177,31 @@ def extract_news_propositions(
             action = "cut" if fed.group(1).startswith("降息") else "hike"
             out.append(Proposition("fed_rate", action, float(fed.group(2)), period, "bps", text))
 
-    # --- CPI：月率/年率 + 数值%（区分核心 CPI，避免与市场 Core CPI 错配） ---
-    cpi = re.search(
+    # --- CPI：一条标题常同时含月率与年率（甚至核心与总项），需全部抽取 ---
+    cpi_pattern = re.compile(
         r"(核心)?\s*CPI[^0-9]{0,12}?(月率|年率|同比|环比)[^0-9\-]{0,6}(-?\d+(?:\.\d+)?)\s*%",
-        text,
         re.I,
     )
-    if cpi:
-        kind = ("core_" if cpi.group(1) else "") + (
-            "mom" if cpi.group(2) in ("月率", "环比") else "yoy"
+    cpi_period = _cn_period(text, published)
+    seen: set[tuple[str, float]] = set()
+    for match in cpi_pattern.finditer(text):
+        value = float(match.group(3))
+        kind = _cpi_kind(core=bool(match.group(1)), unit=match.group(2), value=value)
+        key = (kind, round(value, 4))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(Proposition("cpi", "print", value, cpi_period, kind, text))
+    if not seen and "概率" not in text:
+        loose = re.search(
+            r"(?:美国|季调)[^。；]{0,20}?(核心)?\s*CPI[^0-9]{0,8}?(-?\d+(?:\.\d+)?)\s*%",
+            text,
+            re.I,
         )
-        out.append(
-            Proposition(
-                "cpi",
-                "print",
-                float(cpi.group(3)),
-                _cn_period(text, published),
-                kind,
-                text,
-            )
-        )
+        if loose:
+            value = float(loose.group(2))
+            kind = _cpi_kind(core=bool(loose.group(1)), unit=None, value=value)
+            out.append(Proposition("cpi", "print", value, cpi_period, kind, text))
 
     # --- 非农：仅实际值；排除修正值、前值与前瞻/预期 ---
     nfp = re.search(r"非农([^0-9]{0,16}?)(\d+(?:\.\d+)?)\s*万", text)
@@ -193,9 +242,12 @@ def extract_market_proposition(
 
     # --- CPI：阶梯市场（"Core CPI MoM be 0.3%" / "or less"）或 above/below 阈值 ---
     if "cpi" in lowered:
-        kind = ("core_" if "core cpi" in lowered else "") + (
-            "yoy" if re.search(r"\byoy\b|year[- ]over[- ]year|annual", lowered) else "mom"
-        )
+        core = "core cpi" in lowered
+        unit = None
+        if re.search(r"\bmom\b|month[- ]over[- ]month|monthly", lowered):
+            unit = "mom"
+        elif re.search(r"\byoy\b|year[- ]over[- ]year|annual|12[- ]month", lowered):
+            unit = "yoy"
         ladder = re.search(
             r"cpi[^0-9]{0,30}?be\s*(-?\d+(?:\.\d+)?)\s*%(?:\s*or\s*(lower|higher|less|more))?",
             lowered,
@@ -208,16 +260,18 @@ def extract_market_proposition(
                 "higher": "above",
                 "more": "above",
             }.get(suffix, "exact")
-            out.append(Proposition("cpi", action, float(ladder.group(1)), period, kind, text))
+            value = float(ladder.group(1))
+            kind = _cpi_kind(core=core, unit=unit, value=value)
+            out.append(Proposition("cpi", action, value, period, kind, text))
         else:
             threshold = re.search(
                 r"cpi[^0-9]{0,40}?(above|below|over|under|exceed)\s*(\d+(?:\.\d+)?)\s*%", lowered
             )
             if threshold:
                 action = "above" if threshold.group(1) in ("above", "over", "exceed") else "below"
-                out.append(
-                    Proposition("cpi", action, float(threshold.group(2)), period, kind, text)
-                )
+                value = float(threshold.group(2))
+                kind = _cpi_kind(core=core, unit=unit, value=value)
+                out.append(Proposition("cpi", action, value, period, kind, text))
 
     # --- 就业：区间（between Xk and Yk / Xk-Yk）与单边阈值（less than / at least / more than） ---
     jobs_range = re.search(

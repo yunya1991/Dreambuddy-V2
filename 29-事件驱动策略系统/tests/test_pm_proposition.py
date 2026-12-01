@@ -71,10 +71,11 @@ def test_cpi_print_vs_above_threshold_consistent():
 
 
 def test_cpi_print_below_threshold_is_same_proposition():
-    news = extract_news_propositions("美国8月CPI月率0.4%", published=_dt(2025, 9, 12))[0]
+    news = extract_news_propositions("美国8月CPI年率2.4%", published=_dt(2025, 9, 12))[0]
     market = extract_market_proposition(
         "Will CPI be above 3.0% in August?", close_time=_dt(2025, 9, 12)
     )[0]
+    assert (news.kind, market.kind) == ("yoy", "yoy")
     assert match_score(news, market) > 0.8
 
 
@@ -165,6 +166,57 @@ def test_nfp_print_outside_between_is_same_proposition():
         "US jobs added in July: Between 50k and 100k", close_time=_dt(2026, 8, 7)
     )[0]
     assert match_score(news, market) > 0.8
+
+
+def test_cpi_headline_without_unit_defaults_to_annual_rate():
+    news = extract_news_propositions("美国8月CPI 2.9%，预期2.8%", published=_dt(2025, 9, 12))[0]
+    assert (news.kind, news.value, news.period) == ("yoy", 2.9, "2025-08")
+    market = extract_market_proposition(
+        "Will CPI be above 3.0% in August?", close_time=_dt(2025, 9, 12)
+    )[0]
+    assert match_score(news, market) > 0.8
+
+
+def test_cpi_monthly_headline_does_not_match_annual_market():
+    news = extract_news_propositions("美国8月CPI月率0.2%", published=_dt(2025, 9, 12))[0]
+    market = extract_market_proposition(
+        "Will CPI be above 3.0% in August?", close_time=_dt(2025, 9, 12)
+    )[0]
+    assert (news.kind, market.kind) == ("mom", "yoy")
+    assert match_score(news, market) < 0.5
+
+
+def test_may_as_modal_verb_does_not_set_period():
+    props = extract_market_proposition(
+        "Will CPI be above 3.0% in December 2026? It may be close.",
+        close_time=_dt(2026, 11, 20),
+    )
+    assert props[0].period == "2026-12"
+
+
+def test_multi_month_text_uses_first_mentioned_month():
+    props = extract_market_proposition(
+        "Will CPI be above 3.0% in December vs January?", close_time=_dt(2026, 11, 20)
+    )
+    assert props[0].period == "2026-12"
+
+
+def test_cpi_title_with_mom_and_yoy_emits_both():
+    props = extract_news_propositions(
+        "美国9月季调后核心CPI月率0.2%，美国9月未季调核心CPI年率3%",
+        published=_dt(2025, 10, 15),
+    )
+    assert {(p.kind, p.value) for p in props} == {("core_mom", 0.2), ("core_yoy", 3.0)}
+    assert {p.period for p in props} == {"2025-09"}
+
+
+def test_nfp_uses_actual_when_consensus_and_revision_present():
+    props = extract_news_propositions(
+        "美国9月季调后非农就业人口25.4万人，预期14万人，前值修正为15.9万人",
+        published=_dt(2024, 10, 4),
+    )
+    assert len(props) == 1
+    assert (props[0].value, props[0].period) == (25.4, "2024-09")
 
 
 def test_december_print_in_january_does_not_match_next_year_market():

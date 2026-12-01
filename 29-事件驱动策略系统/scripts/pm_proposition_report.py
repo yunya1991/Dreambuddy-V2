@@ -15,9 +15,10 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import re
 import sys
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parents[1]
@@ -58,51 +59,136 @@ def _load_markets(as_of: datetime):
     return list(repo.load_market_view(MarketViewQuery(as_of=as_of)).items)
 
 
-def _gamma_markets(terms: list[str], per_type: int = 8) -> list[dict]:
-    """从 Polymarket gamma 公共接口取同命题市场（事件→市场两级）。"""
+GAMMA_API = "https://gamma-api.polymarket.com"
+# 只保留宏观命题相关标题，避免把体育/政治市场带进配对
+ECON_EVENT_TITLE = re.compile(
+    r"cpi|inflation|fed\b|fomc|interest rate|rate (cut|hike|decision)|"
+    r"jobs|payroll|nonfarm|unemploy",
+    re.I,
+)
+
+
+def _gamma_get(url: str, tries: int = 3, timeout: int = 25):
     import time
-    import urllib.parse
     import urllib.request
 
-    def get(url: str, tries: int = 3):
-        for attempt in range(tries):
-            try:
-                req = urllib.request.Request(url, headers={"User-Agent": "dreambuddy-n0/1.0"})
-                with urllib.request.urlopen(req, timeout=25) as resp:
-                    return json.load(resp)
-            except Exception:
-                if attempt == tries - 1:
-                    raise
-                time.sleep(1.5)
+    for attempt in range(tries):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "dreambuddy-n0/1.0"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.load(resp)
+        except Exception:
+            if attempt == tries - 1:
+                raise
+            time.sleep(1.5 + attempt)
+
+
+def _event_markets(event: dict, event_title: str | None = None) -> list[dict]:
+    """优先用事件自带 markets；为空时再拉详情，统一成报告所需结构。"""
+    market_items = event.get("markets") or []
+    if not market_items and event.get("id"):
+        detail = _gamma_get(f"{GAMMA_API}/events/{event['id']}")
+        market_items = detail.get("markets") or []
+        event_title = detail.get("title") or event_title
+    out: list[dict] = []
+    for market in market_items or []:
+        if not market.get("id"):
+            continue
+        out.append(
+            {
+                "market_uid": f"polymarket:{market.get('id')}",
+                "question": market.get("question"),
+                "event_title": event_title or event.get("title"),
+                "close_time": market.get("endDate"),
+            }
+        )
+    return out
+
+
+def _gamma_markets(terms: list[str], per_type: int = 20) -> list[dict]:
+    """gamma 搜索（以当前开放市场为主）。"""
+    import urllib.parse
 
     out: list[dict] = []
     for term in terms:
         try:
-            data = get(
-                "https://gamma-api.polymarket.com/public-search?"
-                f"q={urllib.parse.quote(term)}&limit_per_type={per_type}"
+            data = _gamma_get(
+                f"{GAMMA_API}/public-search?q={urllib.parse.quote(term)}"
+                f"&limit_per_type={per_type}"
             )
         except Exception as exc:
             print(f"[gamma] 搜索失败 {term}: {exc}", file=sys.stderr)
             continue
         for event in (data.get("events") or [])[:per_type]:
-            event_id = event.get("id")
-            if not event_id:
-                continue
             try:
-                detail = get(f"https://gamma-api.polymarket.com/events/{event_id}")
+                out.extend(_event_markets(event))
             except Exception as exc:
-                print(f"[gamma] 事件 {event_id} 拉取失败: {exc}", file=sys.stderr)
-                continue
-            for market in detail.get("markets") or []:
+                print(f"[gamma] 事件 {event.get('id')} 拉取失败: {exc}", file=sys.stderr)
+    return out
+
+
+def _month_windows(start: str, end: str):
+    year, month = (int(part) for part in start.split("-"))
+    end_year, end_month = (int(part) for part in end.split("-"))
+    while (year, month) <= (end_year, end_month):
+        first = date(year, month, 1)
+        last = date(year + (month == 12), month % 12 + 1, 1) - timedelta(days=1)
+        yield first.isoformat(), last.isoformat()
+        month += 1
+        if month == 13:
+            year, month = year + 1, 1
+
+
+def _gamma_closed_markets(*, start: str, end: str, page_size: int = 500, max_pages: int = 2):
+    """按月窗口分页拉已结算市场，覆盖新闻历史区间，避免深分页扫全站。"""
+    out: list[dict] = []
+    for first, last in _month_windows(start, end):
+        for page in range(max_pages):
+            url = (
+                f"{GAMMA_API}/markets?closed=true&limit={page_size}&offset={page * page_size}"
+                f"&end_date_min={first}T00:00:00Z&end_date_max={last}T23:59:59Z"
+                "&order=endDate&ascending=true"
+            )
+            try:
+                data = _gamma_get(url)
+            except Exception as exc:
+                print(f"[gamma] 已结算市场 {first} 第 {page} 页失败: {exc}", file=sys.stderr)
+                break
+            items = data if isinstance(data, list) else data.get("data") or []
+            if not items:
+                break
+            for market in items:
+                text = " ".join(
+                    str(market.get(key) or "") for key in ("question", "groupItemTitle", "slug")
+                )
+                if not market.get("id") or not ECON_EVENT_TITLE.search(text):
+                    continue
+                events = market.get("events") or []
                 out.append(
                     {
                         "market_uid": f"polymarket:{market.get('id')}",
                         "question": market.get("question"),
-                        "event_title": detail.get("title"),
+                        "event_title": (
+                            events[0].get("title") if events else market.get("groupItemTitle")
+                        ),
                         "close_time": market.get("endDate"),
                     }
                 )
+            if len(items) < page_size:
+                break
+    return out
+
+
+def _dedupe_markets(markets: list[dict]) -> list[dict]:
+    seen: set[str] = set()
+    out: list[dict] = []
+    for market in markets:
+        uid = str(market.get("market_uid") or "")
+        if uid and uid in seen:
+            continue
+        if uid:
+            seen.add(uid)
+        out.append(market)
     return out
 
 
@@ -114,8 +200,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--gamma-terms",
         default="",
-        help="可选：逗号分隔的 gamma 搜索词（如 'Fed decision,Core CPI,jobs added'），直接触网取市场",
+        help="可选，逗号分隔的 gamma 搜索词（如 'Fed decision,Core CPI,jobs added'），直接触网取市场",
     )
+    parser.add_argument(
+        "--gamma-closed", action="store_true", help="按月窗口拉取已结算历史事件，覆盖新闻历史区间"
+    )
+    parser.add_argument("--gamma-start", default="2022-01", help="已结算事件起始月 YYYY-MM")
+    parser.add_argument("--gamma-end", default="", help="已结算事件结束月 YYYY-MM（默认当前月）")
+    parser.add_argument(
+        "--markets-cache", default="", help="市场清单缓存文件；重复运行直接复用，避免重复触网"
+    )
+    parser.add_argument("--refresh-markets", action="store_true", help="忽略缓存并重新抓取")
     parser.add_argument("--limit", type=int, default=0, help="最多扫描多少条新闻（0=全部）")
     parser.add_argument(
         "--out", default=str(BASE_DIR / "ml_data/experiments/pm_proposition_pairs.json")
@@ -149,10 +244,29 @@ def main(argv: list[str] | None = None) -> int:
                 }
             )
 
-    if args.gamma_terms:
-        terms = [term.strip() for term in args.gamma_terms.split(",") if term.strip()]
-        markets = _gamma_markets(terms)
-        print(f"[gamma] 拉到市场 {len(markets)} 个（搜索词 {len(terms)} 个）")
+    if args.gamma_terms or args.gamma_closed:
+        cache = Path(args.markets_cache) if args.markets_cache else None
+        if cache and cache.exists() and not args.refresh_markets:
+            markets = json.loads(cache.read_text(encoding="utf-8"))
+            print(f"[gamma] 复用市场缓存 {len(markets)} 个 → {cache}")
+        else:
+            markets = []
+            if args.gamma_terms:
+                terms = [term.strip() for term in args.gamma_terms.split(",") if term.strip()]
+                found = _gamma_markets(terms)
+                markets.extend(found)
+                print(f"[gamma] 搜索市场 {len(found)} 个（检索词 {len(terms)} 个）")
+            if args.gamma_closed:
+                gamma_end = args.gamma_end or now.strftime("%Y-%m")
+                closed = _gamma_closed_markets(start=args.gamma_start, end=gamma_end)
+                markets.extend(closed)
+                print(f"[gamma] 已结算市场 {len(closed)} 个（{args.gamma_start}→{gamma_end}）")
+            markets = _dedupe_markets(markets)
+            print(f"[gamma] 去重后市场 {len(markets)} 个")
+            if cache:
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                cache.write_text(json.dumps(markets, ensure_ascii=False), encoding="utf-8")
+                print(f"[gamma] 市场缓存写入 → {cache}")
     elif args.markets_json:
         markets = json.loads(Path(args.markets_json).read_text(encoding="utf-8"))
     else:
@@ -190,6 +304,24 @@ def main(argv: list[str] | None = None) -> int:
                 }
             )
 
+    unique_props: list[dict] = []
+    seen_props: set[tuple] = set()
+    for item in market_props:
+        key = (
+            item["market_uid"],
+            item["entity"],
+            item["action"],
+            item["value"],
+            item["value_hi"],
+            item["period"],
+            item["kind"],
+        )
+        if key in seen_props:
+            continue
+        seen_props.add(key)
+        unique_props.append(item)
+    market_props = unique_props
+
     pairs: list[dict] = []
     matched_markets: set[int] = set()
     matched_news: set[int] = set()
@@ -218,13 +350,21 @@ def main(argv: list[str] | None = None) -> int:
                 }
             )
 
+    market_entity = Counter(p["entity"] for p in market_props)
+    pair_entity = Counter(p["market"]["entity"] for p in pairs)
     report = {
         "as_of": now.isoformat(),
         "news_rows_scanned": scanned,
+        "markets_total": len(markets),
         "news_propositions": len(news_props),
         "news_by_entity": dict(Counter(p["entity"] for p in news_props)),
         "market_propositions": len(market_props),
-        "market_by_entity": dict(Counter(p["entity"] for p in market_props)),
+        "market_by_entity": dict(market_entity),
+        "pairs_by_entity": dict(pair_entity),
+        "market_pairing_rate_by_entity": {
+            entity: round(pair_entity[entity] / count, 4) for entity, count in market_entity.items()
+        },
+        "news_with_match_by_entity": dict(Counter(p["news"]["entity"] for p in pairs)),
         "markets_with_match": len(matched_markets),
         "news_with_match": len(matched_news),
         "market_pairing_rate": (
