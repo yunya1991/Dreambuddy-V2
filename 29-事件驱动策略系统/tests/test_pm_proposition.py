@@ -17,7 +17,7 @@ def _dt(y, m, d=1):
 
 
 def test_news_fed_cut_with_month():
-    props = extract_news_propositions("美联储9月降息50个基点概率为6.6%", published=_dt(2025, 8, 20))
+    props = extract_news_propositions("美联储9月降息50个基点", published=_dt(2025, 8, 20))
     assert len(props) == 1
     p = props[0]
     assert (p.entity, p.action, p.value, p.period) == ("fed_rate", "cut", 50.0, "2025-09")
@@ -49,9 +49,7 @@ def test_fed_different_period_scores_zero():
 
 
 def test_fed_hold_news_matches_unchanged_market():
-    news = extract_news_propositions(
-        "美联储12月维持利率不变的概率为91.7%", published=_dt(2026, 11, 1)
-    )[0]
+    news = extract_news_propositions("美联储12月维持利率不变", published=_dt(2026, 11, 1))[0]
     market = extract_market_proposition(
         "Fed decision in December: No change", close_time=_dt(2026, 12, 9)
     )[0]
@@ -243,6 +241,30 @@ def test_fed_cut_basis_points_verb_first():
         75.0,
         "2024-09",
     )
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "No change in ECB interest rates after March 2025 meeting?",
+        "Will the Bank of Japan make no change to interest rates in March 2025?",
+        'Fed Derivative: "25bps cut" Below 80% by December 5?',
+        "Will the January 2026 FOMC decision result in a 25bp cut with <2 dissents?",
+    ],
+)
+def test_non_fed_or_meta_market_is_not_fed_proposition(question):
+    assert extract_market_proposition(question, close_time=_dt(2025, 3, 20)) == []
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "美联储1月维持利率不变的概率为99.5%",
+        "摩根大通不再预计美联储将在2026年降息，此前预期1月份降息25个基点",
+    ],
+)
+def test_fed_probability_or_forecast_news_is_not_actual(title):
+    assert extract_news_propositions(title, published=_dt(2026, 1, 10)) == []
 
 
 def test_ecb_hold_is_not_fed_proposition():

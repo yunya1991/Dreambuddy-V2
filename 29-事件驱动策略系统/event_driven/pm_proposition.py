@@ -163,13 +163,14 @@ def extract_news_propositions(
         return []
     out: list[Proposition] = []
 
-    # --- Fed 利率：降息/加息/维持不变 + 基点 ---
+    # --- Fed 利率：仅实际决议；排除「概率/预计/观察」等预期类表述 ---
     fed = re.search(
         r"(降息|加息|维持利率不变|维持.{0,4}利率.{0,4}不变)(?:为)?\s*(\d+(?:\.\d+)?)\s*(?:个基点|基点|bp|bps)",
         text,
     )
     hold = re.search(r"维持.{0,6}利率.{0,6}不变", text)
-    if (fed or hold) and re.search(r"联储|FOMC", text, re.I):
+    forecast = re.search(r"概率|预计|预期|预测|观察|押注|累计购入|赔率", text)
+    if (fed or hold) and re.search(r"联储|FOMC", text, re.I) and not forecast:
         period = _cn_period(text, published)
         if hold and not fed:
             out.append(Proposition("fed_rate", "hold", 0.0, period, "bps", text))
@@ -247,11 +248,18 @@ def extract_market_proposition(
     elif match_b:
         fed_value = float(match_b.group(2))
         fed_action = "cut" if match_b.group(1).startswith(("cut", "lower")) else "hike"
-    if fed_value is not None and ("fed" in lowered or "rate" in lowered or "fomc" in lowered):
+    non_fed = re.search(
+        r"ecb|european central bank|bank of england|\bboe\b|bank of japan|\bboj\b|"
+        r"bank of canada|\bboc\b|bank of israel|bank of mexico|bank of colombia|"
+        r"reserve bank of australia|\brba\b|bank of korea|\brbi\b|swiss national bank|\bsnb\b|"
+        r"people'?s bank",
+        lowered,
+    )
+    fed_context = bool(re.search(r"\bfed\b|fomc|federal reserve", lowered)) and not non_fed
+    meta_market = bool(re.search(r"derivative|dissents?|\bflips?\b|favored", lowered))
+    if fed_value is not None and fed_context and not meta_market:
         out.append(Proposition("fed_rate", fed_action, fed_value, period, "bps", text))
-    elif re.search(r"\b(no change|unchanged|hold)\b", lowered) and (
-        "fed" in lowered or "interest rate" in lowered
-    ):
+    elif re.search(r"\b(no change|unchanged|hold)\b", lowered) and fed_context and not meta_market:
         out.append(Proposition("fed_rate", "hold", 0.0, period, "bps", text))
 
     # --- CPI：阶梯市场（"Core CPI MoM be 0.3%" / "or less"）或 above/below 阈值 ---
