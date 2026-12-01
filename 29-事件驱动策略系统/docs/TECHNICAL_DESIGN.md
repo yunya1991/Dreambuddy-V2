@@ -497,6 +497,8 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 
 **总判断**：校准/目标改造最多把模型拉回基准线，不能创造信息；瓶颈是特征分辨率。两条路线均不进 M1，29 保持 shadow。
 
+**P0-1 positioning 4H 复核（2026-12-02）**：覆盖率 100%（1,065/1,065 crypto）、4 窗改善 **3/4**（mean Δimprovement +0.0094）→ 过预注册门禁。但 veto 级经济对照（4H test）显示：positioning 变体 model block 净收益 **0.354**、命中 58.9%（n=90）；规则 net **0.741**、命中 49.6%（n=411）；当前模型 block net **−0.539**。positioning 把模型自身 veto 从负转正，但仍显著输给规则，**不进入 M1**。拦截样本骤降至 90，说明模型过于保守，需另行验证 margin 调整，不能直接放宽。
+
 ---
 
 ## 8. 预测市场（现状与 v0.3 路径）
