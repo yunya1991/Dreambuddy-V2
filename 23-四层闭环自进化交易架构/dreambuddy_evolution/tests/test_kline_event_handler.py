@@ -168,6 +168,47 @@ class TestKlineEventHandler:
         result = handler.on_kline_close(kline_data)
         assert result.get("auto_execute") is True or result.get("ri", 0) >= 0.55
 
+    def test_strategic_freeze_only_scales_position_without_blocking(self, monkeypatch):
+        """43 FREEZE 不直接拦截 23；position_band 仍通过 macro_mult 降权。"""
+        from dreambuddy_evolution.engines.kline_event_handler import KlineEventHandler
+
+        handler = KlineEventHandler(mode="Phase2")
+        handler._ripple = MagicMock()
+        handler._ripple.detect_ripple_source.return_value = True
+        handler._ripple.compute_ri.return_value = 0.65
+        handler._ripple.get_ri_action.return_value = {
+            "cbr_boost": 0.20,
+            "ess_temp_mult": 1.05,
+            "trigger_a2": False,
+        }
+        handler._compute_d_star = lambda _rv: {"d_star": "long"}
+        bridge = MagicMock()
+        bridge.get_war_state.return_value = "FREEZE"
+        bridge.get_macro_mult.return_value = 0.25
+        monkeypatch.setattr(handler, "_get_subsystem_bridge", lambda: bridge)
+        monkeypatch.setattr(handler, "_store_pre_trade_snapshot", MagicMock())
+        callbacks = []
+        handler.set_build_position_callback(lambda **kwargs: callbacks.append(kwargs))
+
+        result = handler.on_kline_close(
+            {
+                "symbol": "BTC-USDT-SWAP",
+                "close": [100.0] * 20,
+                "high": [105.0] * 20,
+                "low": [95.0] * 20,
+                "volume": [1000.0] * 20,
+                "ess_top_direction": "long",
+                "vol_5": 3000.0,
+                "vol_20": 1000.0,
+                "liq_index_change": 0.35,
+            }
+        )
+
+        assert result["action"] == "long"
+        assert result["auto_execute"] is True
+        assert callbacks[0]["action"] == "long"
+        assert callbacks[0]["u_open"] == pytest.approx(0.7 * 0.25)
+
     def test_mvp_mode_no_auto_execute(self):
         """MVP 模式 → auto_execute=False（松耦合 Lark 人工中转）"""
         from dreambuddy_evolution.engines.kline_event_handler import KlineEventHandler

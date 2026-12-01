@@ -782,66 +782,37 @@ class KlineEventHandler:
                         tier,
                     )
                 if aligned:
-                    # T10 降级检查：war_state=FREEZE/RESTRICT → 禁止开仓（与 evolution_pipeline 对齐）
-                    _war_blocked = False
+                    # 43 仅通过仓位带/配比影响决策，不直接拦截 23 开仓
+                    action = d_star
+                    if self.mode == "Phase2":
+                        # 23 决策信号的价格锚点（供 SL/TP 定价，缺失时执行侧兜底）
+                        _signal_price, _signal_atr_pct = self._extract_price_atr_pct(kline_data)
+                        auto_execute = True
+                    self._store_pre_trade_snapshot(
+                        symbol, action, d_star, ess_dir, ri, position_mult
+                    )
+                    _l4_v_pre = 0.0
                     try:
-                        _bridge = self._get_subsystem_bridge()
-                        if _bridge is not None:
-                            _war_state = str(_bridge.get_war_state() or "ALLOW").upper()
-                            logger.info(
-                                "[T10-check] %s war_state=%s d_star=%s",
-                                symbol,
-                                _war_state,
-                                d_star,
-                            )
-                            if _war_state in ("FREEZE", "RESTRICT"):
-                                logger.info(
-                                    "[T10] %s war_state=%s → 开仓动作 %s 降级为 WAIT",
-                                    symbol,
-                                    _war_state,
-                                    d_star,
-                                )
-                                _war_blocked = True
-                        else:
-                            logger.warning(
-                                "[T10] %s subsystem_bridge is None, skip war_state check", symbol
-                            )
-                    except Exception as _e:
-                        logger.warning("[FO-T10] war_state check fail: %s", _e)
-                    if _war_blocked:
-                        action = "WAIT"
-                        auto_execute = False
-                    else:
-                        action = d_star
-                        if self.mode == "Phase2":
-                            # 23 决策信号的价格锚点（供 SL/TP 定价，缺失时执行侧兜底）
-                            _signal_price, _signal_atr_pct = self._extract_price_atr_pct(kline_data)
-                            auto_execute = True
-                        self._store_pre_trade_snapshot(
-                            symbol, action, d_star, ess_dir, ri, position_mult
-                        )
-                        _l4_v_pre = 0.0
-                        try:
-                            _p = self._get_evolution_pipeline()
-                            if _p is not None:
-                                _l4_v_pre = float(_p.bellman.get_v(symbol))
-                        except Exception as _e:  # noqa: BLE001
-                            logger.debug("[FO] l4_v pre-read fail: %s", _e)
-                        self._trigger_build_position(
-                            symbol,
-                            action,
-                            d_star,
-                            ri,
-                            position_mult,
-                            tier,
-                            source_tag=_macro_source_tag,
-                            price=_signal_price,
-                            atr_pct=_signal_atr_pct,
-                            regime=regime,
-                            l4_v=_l4_v_pre,
-                            path_info=path_info,
-                            trace_id=_trace_id,
-                        )
+                        _p = self._get_evolution_pipeline()
+                        if _p is not None:
+                            _l4_v_pre = float(_p.bellman.get_v(symbol))
+                    except Exception as _e:  # noqa: BLE001
+                        logger.debug("[FO] l4_v pre-read fail: %s", _e)
+                    self._trigger_build_position(
+                        symbol,
+                        action,
+                        d_star,
+                        ri,
+                        position_mult,
+                        tier,
+                        source_tag=_macro_source_tag,
+                        price=_signal_price,
+                        atr_pct=_signal_atr_pct,
+                        regime=regime,
+                        l4_v=_l4_v_pre,
+                        path_info=path_info,
+                        trace_id=_trace_id,
+                    )
                     if self.mode == "MVP" and ri >= 0.75:
                         pass
 

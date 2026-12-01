@@ -2016,22 +2016,6 @@ class EvolutionPipeline:
         if stat_val.get("low_conviction") and action in ("long", "short"):
             action = f"light_{d_star}"
 
-        # P0/T10: 降级模式（war_state=FREEZE/RESTRICT 或 13 风控不可用）→ 只允许平仓/减仓，禁止开仓
-        # 开仓类动作（long/short/light_long/light_short）一律降级为 WAIT；
-        # 平仓/减仓动作由调用方经 TradeExecutionGateway 处理（13 fail-closed 允许 close）。
-        try:
-            war_state = self._bridge.get_war_state()
-        except Exception:
-            war_state = "UNKNOWN"
-        _open_actions = {"long", "short", "light_long", "light_short"}
-        if war_state in ("FREEZE", "RESTRICT") and action in _open_actions:
-            logger.info(
-                "[T10 degrade] war_state=%s → 开仓动作 %s 降级为 WAIT（仅允许平仓/减仓）",
-                war_state,
-                action,
-            )
-            action = "WAIT"
-
         # ============ L2: 基因库 top_combo（保留兼容） ============
         library = self._load_library()
         top_combos = sgs.top_combinations_by_ess(library, min_sample=0)
