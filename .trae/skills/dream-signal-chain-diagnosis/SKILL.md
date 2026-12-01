@@ -68,6 +68,42 @@ ri = max(ripple_ri, reflection_ri)
 - 提交 → 云端 `pull --ff-only` → 重启 → 观察一轮事件复核
 - 复核字段：修复项对应的 N 节点 data（如 `ess_top_direction`、`vol_ratio`、`ri`、`tier`）
 
+## 真实下单受控验证（链路端到端）
+
+> 适用：信号层恒定值已排查/修复后，需证明「执行链路真能下单」，而非只跑 shadow。
+> 脚本：`scripts/verify_23_real_order.py`（默认 dry-run，必须 `--live` 才真实下单）
+
+```bash
+# 1) dry-run：只验 13 风控 + 决策通路，不产生任何订单
+python3 .trae/skills/dream-signal-chain-diagnosis/scripts/verify_23_real_order.py --inst BTC-USDT-SWAP
+
+# 2) 云端真实小额闭环（开 → 持 N 秒 → 平），名义额受上限保护
+ssh -o ControlMaster=no -o ControlPath=none dreambuddy-remote \
+  'sudo -n -u luke -H /home/luke/venv-trading/bin/python \
+   /home/luke/dreambuddy/.trae/skills/dream-signal-chain-diagnosis/scripts/verify_23_real_order.py \
+   --live --inst BTC-USDT-SWAP --notional-usdt 50'
+```
+
+安全边界（脚本内置，默认安全）：
+
+- 默认 `shadow_only`，不产生真实订单；仅 `--live` 才真实下单
+- 名义额 > `--max-notional-usdt`（默认 200U）→ 直接拒绝（exit 2）
+- 同标的已有持仓 → 拒绝（exit 2），避免叠加/方向冲突
+- `try/finally` 兜底平仓；结束复查 flat，残留则 exit 4
+- dry-run 审计写临时文件，不污染生产 `gateway.jsonl`；`--live` 正常写生产审计
+
+验收标准（退出码 0 且满足）：
+
+- 生产 `gateway.jsonl` 出现该 `decision_id` 的 `executed=true, reason_code=PASS`
+- 输出 `final_held=0`
+- 开/平两条 `ordId` 可在交易所查到
+
+注意事项：
+
+- 本脚本只验证「链路能不能下单」，不得用来「制造」交易信号替代策略
+- 未加 `--live` 却宣称「已真实下单」属于误报
+- 云端 SSH 必须带 `-o ControlMaster=no -o ControlPath=none`（复用 socket 失效会表现为“Connection closed”）
+
 ## 反模式
 
 - 看到恒定值直接改公式（先找赋值点与回落分支）
