@@ -70,12 +70,12 @@ def test_cpi_print_vs_above_threshold_consistent():
     assert match_score(news, market) > 0.8
 
 
-def test_cpi_print_below_threshold_rejected():
+def test_cpi_print_below_threshold_is_same_proposition():
     news = extract_news_propositions("美国8月CPI月率0.4%", published=_dt(2025, 9, 12))[0]
     market = extract_market_proposition(
         "Will CPI be above 3.0% in August?", close_time=_dt(2025, 9, 12)
     )[0]
-    assert match_score(news, market) < 0.3
+    assert match_score(news, market) > 0.8
 
 
 def test_nfp_print_vs_market_threshold():
@@ -107,12 +107,12 @@ def test_core_cpi_exact_does_not_match_headline():
     assert match_score(news, market) < 0.3
 
 
-def test_cpi_exact_different_value_rejected():
+def test_cpi_exact_different_value_is_same_proposition():
     news = extract_news_propositions("美国10月核心CPI月率0.4%", published=_dt(2026, 11, 13))[0]
     market = extract_market_proposition(
         "Will October 2026 Core CPI MoM be 0.3%?", close_time=_dt(2026, 11, 13)
     )[0]
-    assert match_score(news, market) < 0.3
+    assert match_score(news, market) > 0.8
 
 
 @pytest.mark.parametrize(
@@ -157,14 +157,31 @@ def test_nfp_print_inside_between_matches():
     assert match_score(news, market) > 0.8
 
 
-def test_nfp_print_outside_between_rejected():
+def test_nfp_print_outside_between_is_same_proposition():
     news = extract_news_propositions("美国7月非农就业人口录得17.5万人", published=_dt(2026, 8, 7))[
         0
     ]
     market = extract_market_proposition(
         "US jobs added in July: Between 50k and 100k", close_time=_dt(2026, 8, 7)
     )[0]
-    assert match_score(news, market) < 0.3
+    assert match_score(news, market) > 0.8
+
+
+def test_ecb_hold_is_not_fed_proposition():
+    title = "消息人士：欧洲央行倾向于维持利率不变，12月成关键窗口"
+    assert extract_news_propositions(title, published=_dt(2025, 9, 12)) == []
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "美国11月和12月非农就业人数合计下修1.7万人",
+        "非农前瞻：逾20万的就业增速也难以阻挡美联储12月降息",
+        "机构预期今晚美国9月季调后非农就业人口数据汇总：前值+14.2万",
+    ],
+)
+def test_nfp_revision_or_forecast_is_not_actual_print(title):
+    assert extract_news_propositions(title, published=_dt(2026, 11, 13)) == []
 
 
 def test_irrelevant_text_returns_empty():

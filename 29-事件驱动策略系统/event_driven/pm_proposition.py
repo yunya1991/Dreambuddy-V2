@@ -122,7 +122,7 @@ def extract_news_propositions(
         text,
     )
     hold = re.search(r"维持.{0,6}利率.{0,6}不变", text)
-    if fed or hold:
+    if (fed or hold) and re.search(r"联储|FOMC", text, re.I):
         period = _cn_period(text, published)
         if hold and not fed:
             out.append(Proposition("fed_rate", "hold", 0.0, period, "bps", text))
@@ -151,14 +151,14 @@ def extract_news_propositions(
             )
         )
 
-    # --- 非农：录得 X 万人 ---
-    nfp = re.search(r"非农[^0-9]{0,16}?(\d+(?:\.\d+)?)\s*万", text)
-    if nfp:
+    # --- 非农：仅实际值；排除修正值、前值与前瞻/预期 ---
+    nfp = re.search(r"非农([^0-9]{0,16}?)(\d+(?:\.\d+)?)\s*万", text)
+    if nfp and not re.search(r"上修|下修|修正|修订|合计|前瞻|预期|预计|预测|前值|逾", nfp.group(1)):
         out.append(
             Proposition(
                 "nfp",
                 "print",
-                float(nfp.group(1)),
+                float(nfp.group(2)),
                 _cn_period(text, published),
                 "wan",
                 text,
@@ -269,25 +269,16 @@ def match_score(news: Proposition, market: Proposition) -> float:
         if abs(news.value - market.value) < 1e-9:
             return score
         return score * 0.4  # 同方向不同数值，不是同一命题
-    # print（实际值）与阶梯命题可通过数值比较构成预期差
+    # print（实际值）与阶梯命题可配对；实际值使市场解析为 YES 或 NO 不影响同命题判定。
+    # 若只保留数值一致的对，会系统性丢掉 NO 样本，后续预期差将产生选择偏差。
     pair = {news.action, market.action}
     if "print" in pair and pair & {"above", "below", "exact", "between"}:
         condition = market if market.action != "print" else news
-        actual = news.value if news.action == "print" else market.value
-        if condition.action == "exact":
-            tolerance = 0.05 if condition.entity == "cpi" else 1e-9
-            consistent = abs(actual - condition.value) <= tolerance + 1e-9
-        elif condition.action == "between":
-            consistent = (
-                condition.value_hi is not None and condition.value <= actual <= condition.value_hi
-            )
-        else:
-            consistent = (
-                actual >= condition.value
-                if condition.action == "above"
-                else actual <= condition.value
-            )
-        return score * (0.95 if consistent else 0.2)
+        if condition.action == "between" and (
+            condition.value_hi is None or condition.value > condition.value_hi
+        ):
+            return 0.0
+        return score * 0.95
     return 0.0
 
 
