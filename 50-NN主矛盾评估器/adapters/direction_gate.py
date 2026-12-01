@@ -9,7 +9,9 @@
 - `short_count_cap` / `long_count_cap`：同类资产某方向已开标的数 ≥ 上限时，禁止再开该方向；
 - `asset_count_cap`：同类资产已开标的数 ≥ 上限时，禁止再开新标的；
 - `net_bias`：逆向敞口占比上限 = max(0, -net_bias)（逆向为 short）或 max(0, net_bias)
-  （逆向为 long），超过则拦截逆向新增；
+  （逆向为 long）。该占比是「收敛目标」而非首单禁令：先允许建立首个逆向仓（数量仍
+  受 `*_count_cap` 约束），之后靠加同向仓把占比压回上限内；仅当已存在逆向仓且占比
+  仍超限时才拦截逆向新增；
 - 只统计 `source` 归属本域的持仓（默认 50-nn），不接管其他域账本；
 - 43 文件或账本不可用 → fail-open（放行）并标记 degraded，避免误伤实盘。
 """
@@ -232,7 +234,11 @@ def evaluate(
         if side == disfavored and target not in disfavored_set:
             prospective_disfavored.add(target)
         total = len(prospective_symbols)
-        if side == disfavored and total > 0:
+        # net_bias 是收敛目标而非首单禁令：当前无逆向仓时放行第 1 个逆向仓
+        # （数量由 *_count_cap 兜底），之后再靠加同向仓把占比压回上限内；
+        # 仅当已存在逆向仓且占比仍超限时，才拦截逆向新增。
+        has_disfavored = len(disfavored_set) >= 1
+        if side == disfavored and total > 0 and has_disfavored:
             frac = len(prospective_disfavored) / total
             stats["disfavored_frac"] = round(frac, 4)
             stats["allowed_frac"] = round(allowed_frac, 4)

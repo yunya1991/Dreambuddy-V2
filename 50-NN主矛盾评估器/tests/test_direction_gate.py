@@ -114,6 +114,62 @@ def test_net_bias_allows_favored_long(tmp_path):
     assert out["allowed"] is True
 
 
+def test_net_bias_allows_first_disfavored_short(tmp_path):
+    """空仓且 43 方向=long / net_bias=-0.2：应允许先开第 1 个逆向空单。
+
+    占比（1/1=100%）是收敛目标而非首单禁令，数量由 short_count_cap 兜底；
+    后续靠加多头把空头占比压回 20%。
+    """
+    db = _ledger(tmp_path, [])
+    positions = load_open_positions(db)
+    out = evaluate(
+        "XAG-USDT-SWAP",
+        "crypto_usdt",
+        "short",
+        _env(direction="long", short=1, asset=3, bias=-0.2),
+        positions,
+        inst_to_class={},
+    )
+    assert out["allowed"] is True
+    assert out["reason"] == "within_limits"
+
+
+def test_net_bias_blocks_second_disfavored_short(tmp_path):
+    """已有 1 个空单后，再加空使占比超 20% 应被 net_bias 拦截，须先加多头收敛。"""
+    db = _ledger(tmp_path, [(CRYPTO[0], "short", "50-nn")])
+    positions = load_open_positions(db)
+    out = evaluate(
+        "NEW-USDT-SWAP",
+        "crypto_usdt",
+        "short",
+        _env(direction="long", short=5, asset=10, bias=-0.2),
+        positions,
+        inst_to_class=_cls([CRYPTO[0]]),
+    )
+    assert out["allowed"] is False
+    assert out["reason"] == "net_bias"
+
+
+def test_net_bias_allows_short_after_long_convergence(tmp_path):
+    """1 空 + 9 多 = 10 标的（空占比 10%）；再加 1 空 → 2/11≈18% ≤ 20%，应放行。"""
+    rows = [(CRYPTO[0], "short", "50-nn")] + [
+        (f"L{i}-USDT-SWAP", "long", "50-nn") for i in range(9)
+    ]
+    db = _ledger(tmp_path, rows)
+    positions = load_open_positions(db)
+    inst_to_class = dict.fromkeys([CRYPTO[0]] + [f"L{i}-USDT-SWAP" for i in range(9)])
+    out = evaluate(
+        "NEW-USDT-SWAP",
+        "crypto_usdt",
+        "short",
+        _env(direction="long", short=2, long=20, asset=20, bias=-0.2),
+        positions,
+        inst_to_class=inst_to_class,
+    )
+    assert out["allowed"] is True
+    assert out["reason"] == "within_limits"
+
+
 def test_fail_open_without_envelope(tmp_path):
     db = _ledger(tmp_path, [(CRYPTO[0], "short", "50-nn")])
     positions = load_open_positions(db)
