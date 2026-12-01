@@ -25,7 +25,7 @@
 | `event_driven/direction_fusion.py` | 矩阵 × 统计基线 × LLM 三方融合（冲突降级、影响限幅） |
 | `event_driven/abc_replay.py` | A/B/C 对照回放（Brier/命中率/误平成本 + LLM 准入判定） |
 | `event_driven/abc_sample_builder.py` | P1-7 样本回填：宏观过滤/去重、历史同类 CAR + 20d zscore、严格 as_of、无新 bar 丢样本；可选 `evidence_provider`/`micro_provider`/`dal_provider` 挂接证据、微观与 19-DAL 特征 |
-| `event_driven/dal_features.py` | P0-1/P0-2 19-DAL 点位特征：funding z / 多空比分位 / OI 7d / 爆仓不平衡 / fedwatch 三概率 + `dal_available_n`；严格 as_of，缺失 FAIL-OPEN，暂未入 M1 |
+| `event_driven/dal_features.py` | P0 19-DAL 点位特征：funding z / 多空比分位 / OI 7d / 爆仓不平衡 / fedwatch 三概率 / cpi-nfp-ppi surprise + `dal_available_n`；严格 as_of，缺失 FAIL-OPEN，暂未入 M1 |
 | `event_driven/technical_confirm.py` | 事件后技术确认（研究口径）：事件后首根 1H bar 入场，MA20 + 量能 1.5× 确认；仅覆盖 XAU/BTC/NVDA，FAIL-OPEN |
 | `event_driven/evidence_features.py` | P2-2 54 证据 → M1 特征：7 能力 8 列（z/分位/回撤/周期能量/事件研究 CAR/条件分位/波动缩放/可用数），as_of 严格截断，缺失 FAIL-OPEN |
 | `event_driven/regime_context.py` | 48 四态 + 40 象限的确认/平滑与强度乘数（复用不重算） |
@@ -40,7 +40,8 @@
 | `scripts/train_m1.py` | P2-2 M1 训练 CLI（<500 事件拒绝训练） |
 | `scripts/retrain_m1_monthly.py` | P2-4 周度检查 + 增量重训：valid 选变体、挑战者对照、veto 经济准入、manifest 双门禁 |
 | `scripts/experiments/exp_29_model_zoo.py` | P2-5 模型族对照：dummy/m0/logreg/lightgbm/extratrees/xgboost，expanding walk-forward |
-| `scripts/experiments/exp_29_dal_feature_gain.py` | P0-1/P0-2 消融：4 扩张窗 + embargo，positioning 按 `crypto_l1l2` 适用桶、fedwatch 按全样本计覆盖率；两族独立判定 |
+| `scripts/experiments/exp_29_dal_feature_gain.py` | P0 消融：4 扩张窗 + embargo，positioning 按 `crypto_l1l2` 适用桶、fedwatch/macro 按全样本计覆盖率；各族独立判定 |
+| `scripts/experiments/exp_29_macro_veto.py` | 宏观 surprise 4H veto 经济验收：规则 vs baseline M1 vs M1+macro；block/close 净收益对照 |
 | `scripts/experiments/exp_29_technical_confirm.py` | 技术确认过滤预注册实验：MA20 + 量能 1.5×，仅确认时 veto；门禁 G1 命中率 ≥3/4 窗、G2 总净收益 ≥ 规则、G3 覆盖 ≥20% |
 | `scripts/calibrate_weights.py` | P1-9 权重校准 CLI（月度可挂 cron） |
 | `scripts/calibrate_news_threshold.py` | 新闻阈值网格回放与误触发/抖动统计 |

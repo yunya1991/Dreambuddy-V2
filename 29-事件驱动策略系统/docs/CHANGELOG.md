@@ -1,6 +1,16 @@
 # 事件驱动策略系统 — 变更日志
 
-> **版本**：v2.1.20 | **更新日期**：2026-12-02
+> **版本**：v2.1.21 | **更新日期**：2026-12-02
+
+## [2.1.21] - 2026-12-02
+
+### 宏观 actual/forecast/surprise 回填完成，4H 门禁未过
+- 18 新增 `backfill_macro_surprise.py`：ForexFactory 周历回填 80 次发布/399 行到 `mm_metrics`，`available_at=发布日 15:00 UTC`，写前备份，幂等。
+- 29 `dal_features` 新增 `dal_cpi/nfp/ppi_surprise` 3 列；云端覆盖率 **96.42%**（CPI 95.5%/NFP 96.4%/PPI 86.4%）。
+- 4H 消融：改善 **2/4** 窗、均值 +0.0029 → 未过 ≥3/4 门禁，不进 M1；test 命中 45.7% < baseline 54.6%。
+- 4H veto：macro block 0.0486 + close 0.2928 ≈ 0.34，仍低于规则 0.7407；不替代规则。
+- 新闻入库时延（n=11,735）：中位 698.5s、p90 1,624.8s、p99 5,689s；1H 入场天然滞后，15m 不可行。
+- 新增 `exp_29_macro_veto.py`、`news_latency_report.py`；文档 §7.1/§7.6 已回写。
 
 ## [2.1.20] - 2026-12-02
 

@@ -442,13 +442,13 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 | 持仓/杠杆 | `mm_metrics`：`funding_rate_pct` 4,284、`long_short_ratio` 7,558、`derivatives_spot` 15,707（OI/清算/量） | 可用 | 已接 `dal_features`（未入 M1，待云端全量消融） | P0 |
 | ETF/稳定币 | `etf_flow` 14,643（`total_flow` 1,040）、`stablecoins_top_10` 9,438 | 可用 | 未接 | P1 |
 | 跨市场 | `DGS10` 16,724、`NASDAQCOM` 14,583、`DCOILWTICO` 10,065、`VIXCLS` 9,838、`DTWEXBGS` 5,243 | 长历史 | `ev_x_*` 由本地价派生 | P1 |
-| 宏观日历 | `mm_events` 548（**仅日程**，无 actual/forecast）；`fedwatch` cut/hold/hike 605（约 33 天） | 日程可用，预期差未入库 | `event_surprise` 全 0 占位；fedwatch 已接 `dal_features` | P0（见缺口） |
+| 宏观日历 | `mm_events` 548（仅日程）；`fedwatch` cut/hold/hike 605（约 33 天）；**`us_macro_calendar` 80 次发布/399 行**（2025-12-16→2026-11-13，actual/forecast/surprise） | 预期差已回填 | `dal_cpi/nfp/ppi_surprise` 已接样本；fedwatch 已接 | P0 已完成数据侧 |
 | 预测市场 | `pm_markets` 14 / `pm_outcomes` 2,962 / `pm_candles` 34,460 / `pm_market_links` 9 active | 可用但覆盖窄 | 未接 | P2 |
 | 情绪/链上 | `crypto_fear_greed` 7,128、`btc_basics` 10,366 | 可用 | 未接 | P2 |
 
 **数据缺口（不得用占位冒充）**：
 
-- `cpi/nfp/ppi` 的 `actual/forecast/surprise` 在 19 为 **0 行（云端亦为 0）**；`mm_events` 只有发布日期。→ `event_surprise` 保持 0，直到 18 回填历史 actual/forecast 并落 `mm_metrics`。
+- ~~`cpi/nfp/ppi` 的 `actual/forecast/surprise` 在 19 为 0 行~~ → **2026-12-02 已回填**：80 次发布 / 399 个 `mm_metrics` 行，指标 `us_{cpi_yy,nfp,ppi_mm,core_*}_{actual,forecast,surprise,surprise_pct,previous}`；来源 ForexFactory 周历（只保留 actual+forecast 同时存在，缺 forecast 不入库）；`available_at=发布日 15:00 UTC`（保守 PIT）。`event_surprise` 仍保持 0 占位，29 侧改用新列，不回填旧列。
 - `mm_funding_rate/mm_open_interest/mm_long_short_ratio` 专用表为空，真实数据在 `mm_metrics` 通用表（18 走 `upsert_metric`）；29 读 `query_metric_by_time`，不读空专用表。
 - 本次盘点未在 `mm_metrics` 发现 `SPY/TLT/JP225` 价格序列；`us_etf/rates_credit/apac_index` 缺失属采集缺口，不得用 0 冒充。
 - 本地快照 `dreambuddy_core.db` 仅 3 表（含 `mm_metrics`），无 `kline_data`/`pm_*`；本地只作代码验证，覆盖率以云端为准。
@@ -457,7 +457,7 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 
 1. **P0 positioning**：接 `funding_rate_pct`/`long_short_ratio`/`derivatives_spot` OI+清算，as_of ≤ 事件时点。**覆盖率口径（2026-12-02 用户确认修订）**：positioning 只对 `crypto_l1l2` 生效，分母取该桶行；适用桶内覆盖率 ≥30% 且 4 窗 ≥3 窗 Brier 改善才进 M1 候选。全样本口径会因加密桶仅约 15% 而结构性不可达，故不再作为 positioning 门禁。
 2. **P0 议息预期差**：`fedwatch.cut/hold/hike` 作为 `monetary_policy`（63% 样本）的市场预期差代理；市场级特征，覆盖率仍按全样本 ≥30%，且 4 窗 ≥3 窗改善。当前历史仅约 33 天，需 18 回填 365d 后再消融。
-3. **P0 宏观 surprise**：先补历史 actual/forecast，覆盖 `macro_data` 事件 ≥50% 再做单因子消融（该类型仅 244 行/4.9%，增益上限有限）。
+3. **P0 宏观 surprise（数据已回填，门禁未过）**：`us_macro_calendar` 覆盖 96.42%（cpi 95.5%/nfp 96.4%/ppi 86.4%）；4 窗改善仅 **2/4**、均值 +0.0029 → 不进 M1；4H veto 模型 block+close 净收益约 0.34，仍低于规则 0.74（详见 §7.6）。
 4. **P1 跨资产/价格**：把 `ev_x_*` 与桶收益取数从本地 CSV/DB 切到 DAL `mm_metrics`；缺序列的桶只做降级，不造数。
 5. **P2 PM/预期差**：用云端 PM 拼当前 365d 样本，匹配事件 ≥300 或覆盖率 ≥20% 且 4 窗 ≥3 窗改善才进候选；N2 跨场继续关闭。
 6. **P2 情绪/链上**：作为辅助特征单列消融，不与方向特征混批入模。
@@ -466,13 +466,13 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 
 **落地状态（2026-12-02，P0-1/P0-2 代码完成，仍未入 M1）**：
 
-- 新增 `event_driven/dal_features.py`：8 列（`dal_funding_z` / `dal_long_short_pct` / `dal_oi_change_7d` / `dal_liq_imbalance` / `dal_fed_cut|hold|hike` / `dal_available_n`）；统一走 `get_market_macro_repo(backend="sqlite_unified").query_metric_by_time()`，按 `ts<=t0` 严格截断；DAL 不可用/序列缺失一律中性值且不计入 `available_n`（FAIL-OPEN，不造数）。
+- 新增 `event_driven/dal_features.py`：11 列（`dal_funding_z` / `dal_long_short_pct` / `dal_oi_change_7d` / `dal_liq_imbalance` / `dal_fed_cut|hold|hike` / `dal_cpi|nfp|ppi_surprise` / `dal_available_n`）；统一走 `get_market_macro_repo(backend="sqlite_unified").query_metric_by_time()`，按 `ts<=t0` 严格截断；DAL 不可用/序列缺失一律中性值且不计入 `available_n`（FAIL-OPEN，不造数）。
 - 仓位特征只对 `crypto_l1l2`（BTC 聚合代理）生效，`crypto_l3l4` 不套用；fedwatch 为市场级，全桶可用但超过 7 天视为过期。
 - `abc_sample_builder.build_samples(..., dal_provider=...)` 在样本行写入 `dal_features`；`scripts/build_event_samples.py --with-dal` 开启，coverage 记录 `dal_rows_ok/failed`。
 - 新增 `scripts/experiments/exp_29_dal_feature_gain.py`：4 扩张窗 + embargo 5d；`positioning` / `fedwatch` / `all` 三个变体独立训练；`positioning` 覆盖率分母为 `crypto_l1l2` 行，`fedwatch` 为全样本。
 - **云端旧口径实测（2026-12-02，全 DAL 合并变体）**：7,270 行 / `crypto_l1l2` 1,065 行（14.65%）；有 DAL 特征 1,353 行（全样本 18.61%）→ 旧门禁 FAIL；4 窗改善仅 1/4（W2 +0.0528，其余为负）。funding 在加密桶内 100% 覆盖，证明“全样本 30%”对只在加密桶生效的特征结构性不可达，故触发本次口径修订。
 - **本地快照（修订口径）**：5,011 行 / 加密 1,262 行；positioning 适用桶内覆盖率 4.04%，fedwatch 全样本 0.20% → 均 FAIL，符合本地仅有近 24 天数据的预期。
-- `P0-3` 宏观 surprise 仍因 19 无 `actual/forecast` 阻塞。
+- **P0-3 宏观 surprise（2026-12-02）**：18 新增 `backfill_macro_surprise.py`，已回填 80 次发布/399 行到 `mm_metrics`，写前自动备份；29 新增 3 列并接入样本。云端实测覆盖 **96.42%**，但 4 窗改善 **2/4**（均值 +0.0029）→ 未进 M1；veto 经济验收也未超规则。详见 §7.6。
 
 ### 7.2 1H / 基准率漂移 / 相对标签实验（2026-12-02）
 
@@ -575,7 +575,37 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 - 事件时间取该 target 关联事件 `published_at` 的最新值，方向取 target 方向；
 - 测试见 `tests/test_tech_confirm_tag.py`。
 
----
+### 7.6 宏观预期差回填与 4H 验收（2026-12-02）
+
+**回填（18 → 19）**
+- 新增 `18-数据获取中心/backfill/backfill_macro_surprise.py`：ForexFactory 周历（经只读代理）→ 美国 CPI/NFP/PPI；
+- 只保留 `actual` 与 `forecast` **同时存在**的记录，缺 forecast 不入库，不用 previous 冒充；
+- 80 次发布 / 399 个 `mm_metrics` 行，2025-12-16→2026-11-13；`available_at=发布日 15:00 UTC`（保守 PIT）；
+- 写前自动备份（`19-数据访问层/data/backups/`），`INSERT OR REPLACE` 幂等。
+
+**特征覆盖（云端 7,270 行）**
+- `macro` 变体全样本覆盖 **96.42%**：CPI 95.5%、NFP 96.4%、PPI 86.4%。
+
+**4H 消融（4 扩张窗）**
+- `macro` 改善 **2/4** 窗、均值 **+0.0029** → 未过“≥3/4 窗”门禁，**不进 M1**；
+- 校准 Brier 略好（0.2504 vs baseline 0.2547），但 test 命中率降到 **45.7%**（baseline 54.6%）。
+
+**4H veto 经济验收（test 564 行）**
+
+| 策略 | block n / 命中 / 净 | close n / 命中 / 净 |
+|---|---|---|
+| 规则 | 411 / 49.6% / **0.7407** | 0 |
+| baseline M1 | 438 / 43.2% / −0.5393 | 73 / 45.2% / 0.2221 |
+| M1+macro | 377 / 48.8% / **0.0486** | 75 / 62.7% / **0.2928** |
+
+macro 把模型 block 从负转正、close 提升，但 block+close 合计约 0.34，仍远低于规则 0.74 → **不进入 M1**。
+
+**新闻入库时延（18 `bodies.jsonl`，n=11,735）**
+- 全体：中位 **698.5s（11.6min）**、p90 **1,624.8s（27.1min）**、p99 **5,689s（95min）**；≤60s 仅 5.2%，≤300s 25.3%；
+- 分源中位：jin10 484s、sina 637s、odaily 966s、wallstreetcn 678s、cls 607s；
+- **含义**：1H 入场天然滞后 5–27 分钟；15m 在当前时延下不可行。后续若做短周期，必须把时延作为成本/特征，而不是假设“新闻即时可见”。
+
+**结论**：数据侧缺口已补齐（actual/forecast/surprise 可查），但宏观预期差在 4H 上没有带来可交易增益；29 继续保持 shadow，不把 macro 特征并入 `FEATURE_NAMES`。
 
 ---
 
