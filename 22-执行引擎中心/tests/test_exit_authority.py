@@ -53,9 +53,10 @@ class _FakeGateway:
 
 
 class _FakeEngine:
-    def __init__(self, action="hold", reduce_frac=0.0):
+    def __init__(self, action="hold", reduce_frac=0.0, rule_name="take_profit_barrier"):
         self.action = action
         self.reduce_frac = reduce_frac
+        self.rule_name = rule_name
         self.calls = []
 
     def check(self, position, market=None, context=None, extra=None, exit_regime=None):
@@ -65,6 +66,7 @@ class _FakeEngine:
             priority="p0_l0" if self.action == "close" else "p3",
             reason="test-decision",
             reduce_frac=self.reduce_frac,
+            details={"rule_name": self.rule_name} if self.action == "reduce" else {},
         )
 
 
@@ -195,7 +197,7 @@ def test_reduce_executes_partial_sz(tmp_path):
     assert intent["payload"]["reduce_frac"] == 0.5
 
 
-def test_reduce_idempotent_window(tmp_path):
+def test_reduce_once_per_signal_state(tmp_path):
     authority, gateway, _engine, _okx = _authority(tmp_path, action="reduce", reduce_frac=0.5)
 
     first = authority.run_once()
@@ -204,6 +206,22 @@ def test_reduce_idempotent_window(tmp_path):
     assert first["reduced"] == 1
     assert second["reduced"] == 0
     assert len(gateway.submitted) == 1
+    records = _audit_records(tmp_path)
+    assert any(rec.get("skipped") == "signal_latched" for rec in records)
+
+
+def test_reduce_relatches_after_signal_clears(tmp_path):
+    authority, gateway, engine, _okx = _authority(tmp_path, action="reduce", reduce_frac=0.5)
+    assert authority.run_once()["reduced"] == 1
+
+    engine.action = "hold"
+    assert authority.run_once()["reduced"] == 0
+
+    engine.action = "reduce"
+    summary = authority.run_once()
+
+    assert summary["reduced"] == 1
+    assert len(gateway.submitted) == 2
 
 
 def test_reduce_then_close_not_blocked(tmp_path):
@@ -299,6 +317,7 @@ def test_entry_change_resets_tracking_state(tmp_path):
                 "trailing_armed": True,
                 "trailing_stop_price": 120.0,
                 "px_window": [90.0, 130.0],
+                "reduce_latched": ["reduce:take_profit_barrier"],
             }
         }
     }
@@ -313,6 +332,8 @@ def test_entry_change_resets_tracking_state(tmp_path):
     assert position.trailing_armed is False
     assert position.trailing_stop_price == 0.0
     assert position.metadata.get("_px_window") == []
+    saved = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))
+    assert saved["positions"]["BTC-USDT-SWAP|long"]["reduce_latched"] == []
 
 
 # ── 8. 13 域真实引擎集成冒烟 ─────────────────────────────────────────

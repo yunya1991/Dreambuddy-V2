@@ -56,6 +56,8 @@ class TestP3NotSwallowedByHold(unittest.TestCase):
 
         self.assertEqual(result.action, ExitAction.CLOSE)
         self.assertEqual(result.priority, ExitPriority.P3_BEHAVIORAL)
+        # 上层据此做「信号状态位」去重
+        self.assertEqual(result.details.get("rule_name"), "trailing_stop")
 
     def test_hold_still_returned_when_no_rule_fires(self):
         position = PositionState(

@@ -237,7 +237,6 @@ class ExitAuthority:
         enabled: Optional[bool] = None,
         live: bool = True,
         idempotent_window_s: float = 300.0,
-        reduce_window_s: float = 900.0,
         max_batch: int = 20,
         alert_fn: Optional[Callable[[str, str, dict], None]] = None,
     ) -> None:
@@ -252,12 +251,10 @@ class ExitAuthority:
         self._enabled_override = enabled
         self.live = bool(live)
         self.idempotent_window_s = float(idempotent_window_s)
-        self.reduce_window_s = float(reduce_window_s)
         self.max_batch = max(0, int(max_batch))
         self.alert_fn = alert_fn if alert_fn is not None else _default_alert
-        # CLOSE 与 REDUCE 分开幂等：减仓后若触发止损，不能被减仓窗口挡住
+        # CLOSE 用时间窗幂等；REDUCE 用「信号状态位」幂等（见 run_once）
         self._recent_close: Dict[str, float] = {}
-        self._recent_reduce: Dict[str, float] = {}
 
     # ---------------------------------------------------------- 开关
 
@@ -351,6 +348,9 @@ class ExitAuthority:
                 continue
 
             decisions += 1
+            # 减仓「信号状态位」：同一规则信号连续成立期间只执行一次，
+            # 信号消失（本 tick 无 reduce）即解除，可再次触发。
+            latches = [str(x) for x in (st.get("reduce_latched") or [])]
             state["positions"][key] = {
                 "entry_price": position.entry_price,
                 "mfe_pnl_pct": position.mfe_pnl_pct,
@@ -360,6 +360,7 @@ class ExitAuthority:
                 "exit_regime": regime,
                 "last_px": position.current_price,
                 "last_pnl_pct": position.unrealized_pnl_pct,
+                "reduce_latched": latches,
                 "updated_at": moment.isoformat(),
             }
 
@@ -378,30 +379,41 @@ class ExitAuthority:
                 "executed": False,
             }
 
+            signal_id = ""
+            if action == "reduce":
+                details = getattr(result, "details", None) or {}
+                rule_name = str(details.get("rule_name") or _priority_value(result))
+                signal_id = f"reduce:{rule_name}"
+                record["rule_name"] = rule_name
+            else:
+                # 非减仓信号 → 状态位解除（下一轮可重新触发）
+                latches = []
+                state["positions"][key]["reduce_latched"] = []
+
             if action not in ("close", "reduce"):
                 self._write_audit(record)
                 continue
 
             if action == "reduce":
+                if signal_id in latches:
+                    record["skipped"] = "signal_latched"
+                    self._write_audit(record)
+                    continue
                 frac = float(getattr(result, "reduce_frac", 0.0) or 0.0)
                 if not 0.0 < frac < 1.0:
                     record["skipped"] = "invalid_reduce_frac"
                     self._write_audit(record)
                     continue
                 exec_sz = qty * frac
-                window = self.reduce_window_s
-                recent = self._recent_reduce
             else:
                 frac = 0.0
                 exec_sz = qty
-                window = self.idempotent_window_s
-                recent = self._recent_close
+                last = self._recent_close.get(key)
+                if last is not None and (now_ts - last) < self.idempotent_window_s:
+                    record["skipped"] = "idempotent"
+                    self._write_audit(record)
+                    continue
 
-            last = recent.get(key)
-            if last is not None and (now_ts - last) < window:
-                record["skipped"] = "idempotent"
-                self._write_audit(record)
-                continue
             if (closed + reduced) >= self.max_batch:
                 record["skipped"] = "max_batch"
                 self._write_audit(record)
@@ -420,11 +432,13 @@ class ExitAuthority:
             )
             self._write_audit(record)
             if outcome["executed"]:
-                recent[key] = now_ts
                 if action == "close":
                     closed += 1
+                    self._recent_close[key] = now_ts
                 else:
                     reduced += 1
+                    latches = latches + [signal_id]
+                    state["positions"][key]["reduce_latched"] = latches
             else:
                 failed += 1
                 self._alert(

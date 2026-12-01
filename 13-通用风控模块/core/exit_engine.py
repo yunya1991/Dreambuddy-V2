@@ -181,6 +181,10 @@ class ExitEngine:
                 if not result or result.action == ExitAction.HOLD:
                     continue
 
+                # 标记触发规则名：上层据此做「按信号状态位」去重（同一信号只执行一次）
+                if isinstance(getattr(result, "details", None), dict):
+                    result.details.setdefault("rule_name", rule_info.name)
+
                 # best_result 初值为 HOLD，其 priority 默认也是 P3；若只比较优先级，
                 # P3 规则（trailing_stop）的 CLOSE 会被 HOLD 吞掉而永不生效。
                 # 因此 HOLD 视为最低优先，任何非 HOLD 结果都应被采纳。
