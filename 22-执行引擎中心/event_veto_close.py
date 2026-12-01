@@ -68,6 +68,15 @@ def _default_alert(level: str, message: str, details: dict | None = None) -> Non
         pass
 
 
+def _float_or_none(value: Any) -> float | None:
+    try:
+        if value in (None, ""):
+            return None
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _tail_lines(path: Path, max_bytes: int = 262_144) -> list[str]:
     """读取 JSONL 尾部若干行（用于进程重启后的幂等恢复）。"""
     try:
@@ -93,6 +102,7 @@ class EventVetoCloseExecutor:
         state_path: str | Path | None = None,
         closes_path: str | Path | None = None,
         audit_path: str | Path | None = None,
+        registry_path: str | Path | None = None,
         alert_fn: Callable[[str, str, dict], None] | None = None,
         max_batch: int = 10,
         notional_ratio: float | None = 0.30,
@@ -107,6 +117,12 @@ class EventVetoCloseExecutor:
         self.state_path = Path(state_path) if state_path else DEFAULT_STATE_PATH
         self.closes_path = Path(closes_path) if closes_path else DEFAULT_CLOSES_PATH
         self.audit_path = Path(audit_path) if audit_path else DEFAULT_AUDIT_PATH
+        # 成功平仓注册表：同一持仓/同一决策只平一次，避免账本未及时更新时每 5min 重复下单+刷告警
+        self.registry_path = (
+            Path(registry_path)
+            if registry_path
+            else self.audit_path.parent / "event_gate_close_registry.json"
+        )
         self.alert_fn = alert_fn if alert_fn is not None else _default_alert
         self.max_batch = max(0, int(max_batch))
         self.notional_ratio = None if notional_ratio is None else float(notional_ratio)
@@ -116,6 +132,7 @@ class EventVetoCloseExecutor:
         self.retry_interval_s = float(retry_interval_s)
         self.sleep_fn = sleep_fn
         self._recent: dict[str, datetime] = {}
+        self._closed_registry: dict[str, dict] | None = None
         self._primed = False
 
     # ---------------------------------------------------------- 主入口
@@ -176,6 +193,9 @@ class EventVetoCloseExecutor:
             if last is not None and (moment - last).total_seconds() < self.idempotent_window_s:
                 results.append({"decision_id": decision_id, "skipped": "idempotent"})
                 continue
+            if self._already_closed(intent):
+                results.append({"decision_id": decision_id, "skipped": "already_closed"})
+                continue
             self._recent[decision_id] = moment
 
             if not self._still_open(intent):
@@ -196,6 +216,7 @@ class EventVetoCloseExecutor:
             if outcome["executed"]:
                 closed += 1
                 record = self._write_close(intent, outcome, moment)
+                self._record_closed(intent, record)
                 self._alert(
                     "P2",
                     f"29 事件门禁平仓成交: {intent['symbol']} {intent['pos_side']}",
@@ -254,6 +275,80 @@ class EventVetoCloseExecutor:
         }
 
     # ---------------------------------------------------------- 提交
+
+    def _load_closed_registry(self) -> dict[str, dict]:
+        """成功平仓注册表（容错读取；损坏 → 空表，不阻断平仓）。"""
+        if self._closed_registry is not None:
+            return self._closed_registry
+        try:
+            payload = json.loads(self.registry_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            payload = {}
+        entries = payload.get("closed") if isinstance(payload, dict) else {}
+        self._closed_registry = entries if isinstance(entries, dict) else {}
+        return self._closed_registry
+
+    def _already_closed(self, intent: dict) -> bool:
+        """同一决策/同一持仓已成功平过 → 跳过，避免账本未刷新时每 5min 重复下单+刷告警。
+
+        仓位数量变大或开仓价变化 → 视为新仓，允许再次平仓。
+        """
+        decision_id = str(intent.get("decision_id") or "")
+        entry = self._load_closed_registry().get(decision_id)
+        if not isinstance(entry, dict):
+            return False
+        qty_now = _float_or_none(intent.get("sz"))
+        qty_then = _float_or_none(entry.get("qty"))
+        if qty_now is not None and qty_then is not None and qty_now > qty_then + 1e-9:
+            return False
+        before = intent.get("payload") if isinstance(intent.get("payload"), dict) else {}
+        position = (
+            before.get("position_before") if isinstance(before.get("position_before"), dict) else {}
+        )
+        px_now = _float_or_none(position.get("avg_entry"))
+        px_then = _float_or_none(entry.get("entry_px"))
+        if px_now is not None and px_then is not None and abs(px_now - px_then) > 1e-9:
+            return False
+        return True
+
+    def _record_closed(self, intent: dict, record: dict) -> None:
+        registry = self._load_closed_registry()
+        decision_id = str(intent.get("decision_id") or "")
+        if not decision_id:
+            return
+        payload = intent.get("payload") if isinstance(intent.get("payload"), dict) else {}
+        registry[decision_id] = {
+            "symbol": intent.get("symbol"),
+            "pos_side": intent.get("pos_side"),
+            "qty": record.get("qty"),
+            "entry_px": record.get("entry_px"),
+            "close_px": record.get("close_px"),
+            "event_ids": payload.get("event_ids") or [],
+            "audit_id": record.get("audit_id"),
+            "closed_at": record.get("ts"),
+        }
+        if len(registry) > 5000:
+            newest = sorted(
+                registry.items(),
+                key=lambda item: str((item[1] or {}).get("closed_at") or ""),
+                reverse=True,
+            )[:5000]
+            registry.clear()
+            registry.update(dict(newest))
+        self._save_closed_registry()
+
+    def _save_closed_registry(self) -> None:
+        payload = {
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "closed": self._closed_registry or {},
+        }
+        try:
+            self.registry_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.registry_path.with_name(self.registry_path.name + ".tmp")
+            tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(self.registry_path)
+        except OSError:
+            pass
 
     def _still_open(self, intent: dict) -> bool:
         """提交前复核持仓是否仍存在（避免 SL/TP 已平后重复下单）。"""

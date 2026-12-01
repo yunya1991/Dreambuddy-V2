@@ -1,5 +1,12 @@
 # 执行引擎中心 — 变更记录
 
+## v1.10.3（2026-12-01）— 平仓告警去重与测试隔离
+
+### 修复
+- **测试误发飞书**：`tests/test_event_veto_close.py` 的 `_executor` 在 `alerts=None` 时把 `alert_fn` 传成 `None`，触发执行器默认飞书通道，跑测试会真实发送 `EG-TEST-22` 平仓卡片。现统一注入记录器，测试不再触达飞书。
+- **同一持仓重复平仓/刷告警**：`event_veto_close.py` 新增成功平仓注册表 `runtime/event_gate_close_registry.json`；同一 `decision_id` 且仓位数量、开仓价未变化时永久跳过（不再仅依赖 5min 内存窗口），仓位变大或开仓价变化视为新仓允许再平。
+- 新增测试：`test_does_not_reclose_same_position_after_window`、`test_recloses_when_position_size_or_entry_changes`；原 `test_recloses_after_window` 按新语义替换。
+
 ## v1.10.2（2026-11-30）— 29 事件门禁接入（veto 消费 + reduce-only 平仓）
 
 ### 新增

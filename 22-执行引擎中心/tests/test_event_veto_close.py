@@ -112,7 +112,7 @@ def _executor(tmp_path, gateway, ledger, alerts=None, *, state_path=None, **kwar
         state_path=state_path or _state_file(tmp_path),
         closes_path=tmp_path / "event_gate_closes.jsonl",
         audit_path=tmp_path / "event_gate_close_audit.jsonl",
-        alert_fn=(_recorder(alerts) if alerts is not None else None),
+        alert_fn=_recorder(alerts if alerts is not None else []),
         sleep_fn=lambda _s: None,
         **kwargs,
     )
@@ -207,10 +207,23 @@ def test_idempotent_within_five_minutes(tmp_path):
     assert second["results"][0]["skipped"] == "idempotent"
 
 
-def test_recloses_after_window(tmp_path):
+def test_does_not_reclose_same_position_after_window(tmp_path):
+    """账本未刷新时，同一决策/同一持仓只平一次，不再每 5min 重复下单+刷告警。"""
     gateway = _Gateway()
     executor = _executor(tmp_path, gateway, _Ledger([_position()]))
     executor.run_once(now=NOW)
+    out = executor.run_once(now=NOW.replace(minute=10))
+    assert out["closed"] == 0
+    assert len(gateway.calls) == 1
+    assert out["results"][0]["skipped"] == "already_closed"
+
+
+def test_recloses_when_position_size_or_entry_changes(tmp_path):
+    """仓位变大或开仓价变化 → 视为新仓，允许再次平仓。"""
+    gateway = _Gateway()
+    executor = _executor(tmp_path, gateway, _Ledger([_position()]))
+    executor.run_once(now=NOW)
+    executor.ledger = _Ledger([_position(qty=5.0)])
     out = executor.run_once(now=NOW.replace(minute=10))
     assert out["closed"] == 1
     assert len(gateway.calls) == 2
