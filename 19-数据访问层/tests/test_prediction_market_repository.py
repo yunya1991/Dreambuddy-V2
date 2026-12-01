@@ -15,6 +15,7 @@ from dreambuddy_dal.models.prediction_market import (
     MarketViewQuery,
     OutcomeQuoteRecord,
     OutcomeRecord,
+    PropositionLinkRecord,
     QuoteQuery,
     ResolutionQuery,
 )
@@ -366,3 +367,64 @@ def test_latest_resolution_by_resolved_at_wins(repo):
     after = repo.load_resolutions(ResolutionQuery(as_of=revised_at))
     assert before[0].resolved_outcome_id == "yes-token"
     assert after[0].resolved_outcome_id == "no-token"
+
+
+def _proposition_link(**overrides) -> PropositionLinkRecord:
+    payload = {
+        "venue": "polymarket",
+        "source_market_id": "market-1",
+        "entity": "cpi",
+        "news_action": "print",
+        "news_value": Decimal("3.0"),
+        "market_action": "above",
+        "market_value": Decimal("3.0"),
+        "match_score": Decimal("0.95"),
+        "received_at": T0,
+        "available_at": T0,
+        "news_period": "2026-09",
+        "market_period": "2026-09",
+        "kind": "yoy",
+        "news_title": "美国9月CPI年率3.0%",
+        "news_published_at": T0,
+        "event_time": T0,
+        "market_question": "Will CPI be above 3.0% in September?",
+        "close_time": T0 + timedelta(days=30),
+        "hours_to_expiry": 720.0,
+        "dedupe_key": "proposition-link-1",
+        "payload_hash": "proposition-link-hash-1",
+    }
+    payload.update(overrides)
+    return PropositionLinkRecord(**payload)
+
+
+def test_proposition_link_upsert_is_idempotent_and_updates_enrichment(repo):
+    first = repo.upsert_proposition_links([_proposition_link()], batch_id="batch-n0")
+    assert first.written_count == 1
+
+    replay = repo.upsert_proposition_links([_proposition_link()], batch_id="batch-n0-replay")
+    assert replay.written_count == 1  # INSERT OR REPLACE 覆盖同一 link_id
+
+    rows = repo.load_proposition_links()
+    assert len(rows) == 1
+    assert rows[0]["outcome_label"] is None
+    assert rows[0]["link_id"].startswith("pml:")
+
+    enriched = repo.upsert_proposition_links(
+        [
+            _proposition_link(
+                outcome_label=1,
+                news_rule_label=1,
+                p_pre=Decimal("0.62"),
+                expiry_return=Decimal("0.38"),
+                evaluation_bucket="short",
+                resolution_outcome="yes",
+            )
+        ],
+        batch_id="batch-n1",
+    )
+    assert enriched.written_count == 1
+    rows = repo.load_proposition_links(entity="cpi")
+    assert len(rows) == 1
+    assert rows[0]["outcome_label"] == 1
+    assert rows[0]["p_pre"] == "0.62"
+    assert rows[0]["evaluation_bucket"] == "short"

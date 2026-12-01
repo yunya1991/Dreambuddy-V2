@@ -581,6 +581,44 @@ CREATE TABLE IF NOT EXISTS pm_market_resolutions (
     PRIMARY KEY (dedupe_key, payload_hash)
 ) WITHOUT ROWID
 """,
+    """
+CREATE TABLE IF NOT EXISTS pm_proposition_link (
+    link_id TEXT PRIMARY KEY,
+    market_uid TEXT NOT NULL,
+    venue TEXT NOT NULL,
+    entity TEXT NOT NULL,
+    news_title TEXT NOT NULL DEFAULT '',
+    news_action TEXT NOT NULL,
+    news_value TEXT NOT NULL,
+    news_period TEXT NOT NULL DEFAULT '',
+    news_published_at TEXT,
+    event_time TEXT,
+    market_question TEXT NOT NULL DEFAULT '',
+    event_title TEXT NOT NULL DEFAULT '',
+    group_item_title TEXT NOT NULL DEFAULT '',
+    market_action TEXT NOT NULL,
+    market_value TEXT NOT NULL,
+    market_value_hi TEXT,
+    market_period TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT '',
+    match_score REAL NOT NULL,
+    close_time TEXT,
+    hours_to_expiry REAL,
+    resolution_outcome TEXT,
+    outcome_label INTEGER,
+    news_rule_label INTEGER,
+    p_pre TEXT,
+    pm_mom_24h TEXT,
+    expiry_return TEXT,
+    evaluation_bucket TEXT,
+    evidence_json TEXT NOT NULL DEFAULT '{}',
+    dedupe_key TEXT NOT NULL,
+    payload_hash TEXT NOT NULL,
+    batch_id TEXT NOT NULL,
+    schema_version TEXT NOT NULL DEFAULT 'pm_v1',
+    ingested_at TEXT NOT NULL
+) WITHOUT ROWID
+""",
 ]
 
 
@@ -616,6 +654,9 @@ _CREATE_INDEXES_SQL: list[str] = [
     "CREATE INDEX IF NOT EXISTS idx_pm_runs_venue ON pm_ingestion_runs(venue, started_at DESC)",
     "CREATE INDEX IF NOT EXISTS idx_pm_resolutions_asof ON pm_market_resolutions(market_uid, available_at)",
     "CREATE INDEX IF NOT EXISTS idx_pm_resolutions_resolved ON pm_market_resolutions(resolved_at, resolution_status)",
+    "CREATE INDEX IF NOT EXISTS idx_pm_prop_link_market ON pm_proposition_link(market_uid)",
+    "CREATE INDEX IF NOT EXISTS idx_pm_prop_link_entity ON pm_proposition_link(entity, event_time)",
+    "CREATE INDEX IF NOT EXISTS idx_pm_prop_link_bucket ON pm_proposition_link(evaluation_bucket)",
 ]
 
 

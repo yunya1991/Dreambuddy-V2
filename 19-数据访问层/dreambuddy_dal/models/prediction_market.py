@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, fields
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -347,6 +348,96 @@ class MarketLinkRecord:
     @property
     def market_uid(self) -> str:
         return f"{self.venue}:{self.source_market_id}"
+
+
+@dataclass(frozen=True)
+class PropositionLinkRecord:
+    """命题级配对（N0）与到期评测（N1）记录。
+
+    ``link_id`` 由「市场 + 双侧命题 + 新闻发布时间」自然键确定性生成，
+    重复运行命中同一 ID，配合 ``INSERT OR REPLACE`` 实现幂等写入。
+    """
+
+    venue: str
+    source_market_id: str
+    entity: str
+    news_action: str
+    news_value: Decimal
+    market_action: str
+    market_value: Decimal
+    match_score: Decimal
+    received_at: datetime
+    available_at: datetime
+    dedupe_key: str
+    payload_hash: str
+    news_period: str = ""
+    market_period: str = ""
+    kind: str = ""
+    news_title: str = ""
+    news_published_at: datetime | None = None
+    event_time: datetime | None = None
+    market_question: str = ""
+    event_title: str = ""
+    group_item_title: str = ""
+    market_value_hi: Decimal | None = None
+    close_time: datetime | None = None
+    hours_to_expiry: float | None = None
+    resolution_outcome: str | None = None
+    outcome_label: int | None = None
+    news_rule_label: int | None = None
+    p_pre: Decimal | None = None
+    pm_mom_24h: Decimal | None = None
+    expiry_return: Decimal | None = None
+    evaluation_bucket: str | None = None
+    evidence_json: str = "{}"
+    schema_version: str = PM_SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        _venue(self.venue)
+        _identity(self.source_market_id, "source_market_id")
+        _identity(self.entity, "entity")
+        _identity(self.news_action, "news_action")
+        _identity(self.market_action, "market_action")
+        _identity(self.dedupe_key, "dedupe_key")
+        _identity(self.payload_hash, "payload_hash")
+        score = decimal_value(self.match_score, field="match_score")
+        if not Decimal("0") <= score <= Decimal("1"):
+            raise ValueError("match_score 必须位于 [0, 1]")
+        _price(decimal_value(self.p_pre, field="p_pre"), "p_pre")
+        if self.outcome_label not in (None, 0, 1):
+            raise ValueError("outcome_label 必须为 0/1/None")
+        if self.news_rule_label not in (None, 0, 1):
+            raise ValueError("news_rule_label 必须为 0/1/None")
+        for field_name in (
+            "news_published_at",
+            "event_time",
+            "close_time",
+            "received_at",
+            "available_at",
+        ):
+            ensure_utc(getattr(self, field_name), field=field_name)
+        if self.schema_version != PM_SCHEMA_VERSION:
+            raise ValueError(f"schema_version 必须为 {PM_SCHEMA_VERSION}")
+
+    @property
+    def market_uid(self) -> str:
+        return f"{self.venue}:{self.source_market_id}"
+
+    @property
+    def link_id(self) -> str:
+        key = "|".join(
+            (
+                self.market_uid,
+                self.entity,
+                self.news_action,
+                str(self.news_value),
+                self.news_period,
+                self.kind,
+                iso_ts(self.news_published_at) or "",
+                self.news_title,
+            )
+        )
+        return "pml:" + hashlib.sha1(key.encode("utf-8")).hexdigest()
 
 
 RESOLUTION_STATUSES = ("resolved", "void", "invalid")

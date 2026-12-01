@@ -19,6 +19,7 @@ from dreambuddy_dal.models.prediction_market import (
     OutcomeQuoteRecord,
     PredictionCandleRecord,
     PredictionTradeRecord,
+    PropositionLinkRecord,
     QuoteQuery,
     ResolutionQuery,
     WriteResult,
@@ -54,6 +55,14 @@ class PredictionMarketRepository(Protocol):
     def write_resolutions(
         self, records: list[MarketResolutionRecord], *, batch_id: str
     ) -> WriteResult: ...
+
+    def upsert_proposition_links(
+        self, records: list[PropositionLinkRecord], *, batch_id: str
+    ) -> WriteResult: ...
+
+    def load_proposition_links(
+        self, *, entity: str | None = None, limit: int = 0
+    ) -> list[dict]: ...
 
     def load_market_view(self, query: MarketViewQuery) -> MarketViewBatch: ...
 

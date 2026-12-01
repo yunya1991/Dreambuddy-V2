@@ -14,11 +14,13 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import json
 import re
 import sys
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parents[1]
@@ -210,6 +212,92 @@ def _dedupe_markets(markets: list[dict]) -> list[dict]:
     return list(merged.values())
 
 
+def _decimal_or_none(value) -> Decimal | None:
+    return None if value is None else Decimal(str(value))
+
+
+def _parse_close_time(value) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def build_link_record(pair: dict, *, now: datetime | None = None, **override):
+    """把一条 N0 配对明细转成 `PropositionLinkRecord`（N1 字段可经 override 注入）。"""
+    from dreambuddy_dal.models.prediction_market import PropositionLinkRecord
+
+    market, news = pair["market"], pair["news"]
+    venue, _, source_market_id = str(market["market_uid"]).partition(":")
+    event_time = utc_from_ms(news.get("published_ms"))
+    close_dt = _parse_close_time(market.get("close_time"))
+    hours = None
+    if close_dt is not None and event_time is not None:
+        hours = round((close_dt - event_time).total_seconds() / 3600.0, 3)
+    received = now or datetime.now(timezone.utc)
+    known_at = max((item for item in (event_time, close_dt) if item is not None), default=received)
+    natural = "|".join(
+        [
+            str(market["market_uid"]),
+            news["entity"],
+            news["action"],
+            str(news["value"]),
+            news.get("period") or "",
+            market.get("kind") or news.get("kind") or "",
+            str(news.get("published_ms") or ""),
+            str(news.get("title") or ""),
+        ]
+    )
+    digest = hashlib.sha256(natural.encode("utf-8")).hexdigest()
+    fields = {
+        "venue": venue,
+        "source_market_id": source_market_id,
+        "entity": news["entity"],
+        "news_action": news["action"],
+        "news_value": Decimal(str(news["value"])),
+        "market_action": market["action"],
+        "market_value": Decimal(str(market["value"])),
+        "match_score": Decimal(str(pair["score"])),
+        "received_at": received,
+        "available_at": known_at,
+        "news_period": news.get("period") or "",
+        "market_period": market.get("period") or "",
+        "kind": market.get("kind") or news.get("kind") or "",
+        "news_title": str(news.get("title") or ""),
+        "news_published_at": event_time,
+        "event_time": event_time,
+        "market_question": str(market.get("question") or ""),
+        "event_title": str(market.get("event_title") or ""),
+        "group_item_title": str(market.get("group_item_title") or ""),
+        "market_value_hi": _decimal_or_none(market.get("value_hi")),
+        "close_time": close_dt,
+        "hours_to_expiry": hours,
+        "dedupe_key": f"pm-prop:{market['market_uid']}:{digest[:16]}",
+        "payload_hash": digest,
+        "evidence_json": json.dumps(
+            {"score": pair["score"], "news": news, "market": market},
+            ensure_ascii=False,
+            default=str,
+        ),
+    }
+    for key, value in override.items():
+        if key in fields or key in PropositionLinkRecord.__dataclass_fields__:
+            fields[key] = value
+    return PropositionLinkRecord(**fields)
+
+
+def write_links(pairs: list[dict], *, batch_id: str) -> int:
+    """幂等写入 `pm_proposition_link`；返回写入行数。"""
+    from dreambuddy_dal import get_prediction_market_repo
+
+    repo = get_prediction_market_repo()
+    records = [build_link_record(pair) for pair in pairs]
+    result = repo.upsert_proposition_links(records, batch_id=batch_id)
+    return result.written_count
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="N0 命题级配对率报告")
     parser.add_argument("--news", required=True)
@@ -239,6 +327,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--out", default=str(BASE_DIR / "ml_data/experiments/pm_proposition_pairs.json")
     )
+    parser.add_argument(
+        "--write-links",
+        action="store_true",
+        help="把配对结果幂等写入 19 DAL 的 pm_proposition_link 表（需同时指定 --db）",
+    )
+    parser.add_argument("--link-batch-id", default="", help="写入批次号；默认按时间生成")
     args = parser.parse_args(argv)
 
     if args.db:
@@ -329,6 +423,7 @@ def main(argv: list[str] | None = None) -> int:
                     "question": market.get("question"),
                     "group_item_title": market.get("group_item_title"),
                     "event_title": market.get("event_title"),
+                    "close_time": market.get("close_time"),
                     "entity": prop.entity,
                     "action": prop.action,
                     "value": prop.value,
@@ -415,6 +510,13 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps({k: v for k, v in report.items() if k != "pairs"}, ensure_ascii=False, indent=2)
     )
     print(f"[n0] pairs={len(pairs)} → {out}")
+    if args.write_links:
+        if not args.db:
+            print("[n0] --write-links 需要 --db 指向 19 DAL 数据库", file=sys.stderr)
+            return 2
+        batch_id = args.link_batch_id or f"n0-{now:%Y%m%dT%H%M%S}"
+        written = write_links(pairs, batch_id=batch_id)
+        print(f"[n0] pm_proposition_link written={written} batch={batch_id}")
     return 0
 
 

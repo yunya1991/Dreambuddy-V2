@@ -27,6 +27,7 @@ from dreambuddy_dal.models.prediction_market import (
     OutcomeView,
     PredictionCandleRecord,
     PredictionTradeRecord,
+    PropositionLinkRecord,
     QuoteQuery,
     ResolutionQuery,
     WriteResult,
@@ -382,6 +383,83 @@ class SqlitePredictionMarketRepository:
             len(records),
             batch_id,
         )
+
+    def upsert_proposition_links(
+        self, records: list[PropositionLinkRecord], *, batch_id: str
+    ) -> WriteResult:
+        """命题级配对幂等写入（N0/N1）：同一自然键重复运行覆盖旧行。"""
+        ingested_at = iso_ts(_now())
+        payload = [
+            (
+                r.link_id,
+                r.market_uid,
+                r.venue,
+                r.entity,
+                r.news_title,
+                r.news_action,
+                _d(r.news_value),
+                r.news_period,
+                iso_ts(r.news_published_at),
+                iso_ts(r.event_time),
+                r.market_question,
+                r.event_title,
+                r.group_item_title,
+                r.market_action,
+                _d(r.market_value),
+                _d(r.market_value_hi),
+                r.market_period,
+                r.kind,
+                float(r.match_score),
+                iso_ts(r.close_time),
+                r.hours_to_expiry,
+                r.resolution_outcome,
+                r.outcome_label,
+                r.news_rule_label,
+                _d(r.p_pre),
+                _d(r.pm_mom_24h),
+                _d(r.expiry_return),
+                r.evaluation_bucket,
+                r.evidence_json,
+                r.dedupe_key,
+                r.payload_hash,
+                batch_id,
+                r.schema_version,
+                ingested_at,
+            )
+            for r in records
+        ]
+        return self._insert_many(
+            """
+            INSERT OR REPLACE INTO pm_proposition_link (
+                link_id, market_uid, venue, entity, news_title, news_action, news_value,
+                news_period, news_published_at, event_time, market_question, event_title,
+                group_item_title, market_action, market_value, market_value_hi, market_period,
+                kind, match_score, close_time, hours_to_expiry, resolution_outcome,
+                outcome_label, news_rule_label, p_pre, pm_mom_24h, expiry_return,
+                evaluation_bucket, evidence_json, dedupe_key, payload_hash, batch_id,
+                schema_version, ingested_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            payload,
+            len(records),
+            batch_id,
+        )
+
+    def load_proposition_links(self, *, entity: str | None = None, limit: int = 0) -> list[dict]:
+        clauses: list[str] = []
+        params: list[object] = []
+        if entity:
+            clauses.append("entity = ?")
+            params.append(entity)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = f"SELECT * FROM pm_proposition_link {where} ORDER BY event_time DESC, link_id"
+        if limit:
+            sql += " LIMIT ?"
+            params.append(limit)
+        with self.connection() as conn:
+            cursor = conn.execute(sql, params)
+            columns = [item[0] for item in cursor.description or ()]
+            return [dict(zip(columns, row, strict=True)) for row in cursor.fetchall()]
 
     def write_resolutions(
         self, records: list[MarketResolutionRecord], *, batch_id: str
