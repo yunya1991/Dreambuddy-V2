@@ -301,6 +301,17 @@ def _fetch_protocol_fees(db_path: str, protocol: str) -> dict:
             columns="metrics, timeseries",
         )
         if row is None:
+            # 生产调度经 Silver 重建后 category 会被任务路由值（chain）覆盖，
+            # 兼容读取两条落库路径的同一条语义数据。
+            row = fetch_latest_record(
+                db_path,
+                "defillama",
+                "chain",
+                f"fees_{protocol}",
+                switch="CRYPTO",
+                columns="metrics, timeseries",
+            )
+        if row is None:
             return {}
         metrics = _safe_json(row["metrics"])
         ts = _safe_json(row["timeseries"])
@@ -349,6 +360,16 @@ def _fetch_protocol_tvl(db_path: str, protocol: str) -> dict:
             switch="CRYPTO",
             columns="timeseries",
         )
+        if row is None:
+            # 同 _fetch_protocol_fees：兼容 Silver 重建后 category=chain 的落库
+            row = fetch_latest_record(
+                db_path,
+                "defillama",
+                "chain",
+                "all_protocols",
+                switch="CRYPTO",
+                columns="timeseries",
+            )
         if row is None:
             return {}
         ts = _safe_json(row["timeseries"])

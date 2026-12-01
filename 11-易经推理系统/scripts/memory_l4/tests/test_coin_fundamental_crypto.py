@@ -20,6 +20,8 @@ if str(_L4_DIR) not in sys.path:
 from force_vector.coin_fundamental_crypto import (  # noqa: E402
     SECTOR_MAP,
     _fetch_bdsm_data,
+    _fetch_protocol_fees,
+    _fetch_protocol_tvl,
     compute_all,
     compute_e8_cross_sector_valuation,
     compute_mc_fees_mean_reversion,
@@ -85,6 +87,65 @@ class TestFetchBdsmData:
 
         assert calls == ["bdsm_uniswap"]  # 命中前缀后不再回退
         assert out["metrics"]["x"] == 1
+
+
+# ---------------------------------------------------------------------------
+# defillama 读路径：category=protocol → chain 兼容
+# ---------------------------------------------------------------------------
+
+
+class TestFetchProtocolFees:
+    """短周期数据库里 fees 记录落在 category=chain（Silver 重建），需要兼容。"""
+
+    def test_fallback_to_chain_category(self):
+        calls = []
+
+        def _fake_fetch(db_path, source, category, sub, **kwargs):
+            calls.append((source, category, sub))
+            if category == "protocol":
+                return None
+            return {"metrics": '{"fees_30d": 99}', "timeseries": "[]"}
+
+        with (
+            patch(
+                "force_vector.coin_fundamental_crypto.store_available",
+                return_value=True,
+            ),
+            patch(
+                "force_vector.coin_fundamental_crypto.fetch_latest_record",
+                side_effect=_fake_fetch,
+            ),
+        ):
+            out = _fetch_protocol_fees("/nonexistent.db", "uniswap")
+
+        assert calls[-1] == ("defillama", "chain", "fees_uniswap")
+        assert out["fees_30d"] == 99
+
+
+class TestFetchProtocolTvl:
+    """all_protocols 记录同理由 protocol 回退 chain。"""
+
+    def test_fallback_to_chain_category(self):
+        ts = '[{"slug": "uniswap", "tvl": 1234}]'
+
+        def _fake_fetch(db_path, source, category, sub, **kwargs):
+            if category == "protocol":
+                return None
+            return {"timeseries": ts}
+
+        with (
+            patch(
+                "force_vector.coin_fundamental_crypto.store_available",
+                return_value=True,
+            ),
+            patch(
+                "force_vector.coin_fundamental_crypto.fetch_latest_record",
+                side_effect=_fake_fetch,
+            ),
+        ):
+            out = _fetch_protocol_tvl("/nonexistent.db", "uniswap")
+
+        assert out["tvl"] == 1234.0
 
 
 # ---------------------------------------------------------------------------
