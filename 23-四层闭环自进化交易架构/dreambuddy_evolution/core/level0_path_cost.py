@@ -213,4 +213,7 @@ def compute_d_star(
         "wait_margin": round(float(margin), 4),
         "R_reflexivity_pct": None if refl_pct is None else round(refl_pct, 4),
         "wait_scale": round(float(wait_scale), 4),
+        # F10 auto 模式可观测（用于监控 auto 切换）
+        "R_smooth": round(float(R_smooth), 4),
+        "smooth_threshold": round(float(_smooth_threshold()), 4),
     }

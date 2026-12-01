@@ -450,12 +450,18 @@ class KlineEventHandler:
             _dstar_shadow = {
                 "d_star_calibrated": d_star_result.get("d_star_calibrated"),
                 "wait_mode": d_star_result.get("wait_mode"),
+                "wait_mode_effective": d_star_result.get(
+                    "wait_mode_effective"
+                ),  # F10: auto 实际生效模式
                 "wait_margin": d_star_result.get("wait_margin"),
                 "costs": d_star_result.get("costs"),
                 "costs_calibrated": d_star_result.get("costs_calibrated"),
                 # F4.1 量纲归一化可观测（未启用时为 None / 1.0）
                 "R_reflexivity_pct": d_star_result.get("R_reflexivity_pct"),
                 "wait_scale": d_star_result.get("wait_scale"),
+                # F10 auto 切换依据（监控用）
+                "R_smooth": d_star_result.get("R_smooth"),
+                "smooth_threshold": d_star_result.get("smooth_threshold"),
             }
             # ============ 3b. 路径发现层 ============
             path_info: dict[str, Any] = {

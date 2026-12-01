@@ -909,6 +909,12 @@ class Collector:
 
         mode = ""
         cal_wait = cal_trade = flip = 0
+        # F10 auto 模式可观测（2026-12-02 新增）
+        mode_effective = ""
+        auto_legacy = auto_cal = switch_events = 0
+        _prev_eff: dict[str, str] = {}  # symbol → 上一条 effective_mode，用于检测切换
+        latest_r_smooth: dict[str, float] = {}
+        latest_threshold: float | None = None
         ri_neutral = ess_empty = refl_ok = 0
         refl_max = 0.0
         latest_ri: dict[str, float] = {}
@@ -957,12 +963,33 @@ class Collector:
                 shadow = data.get("d_star_shadow")
                 if isinstance(shadow, dict) and shadow:
                     mode = str(shadow.get("wait_mode") or mode)
+                    mode_effective = str(shadow.get("wait_mode_effective") or mode_effective)
                     if str(shadow.get("d_star_calibrated")) == "WAIT":
                         cal_wait += 1
                     else:
                         cal_trade += 1
                     if str(shadow.get("d_star_calibrated")) != str(data.get("d_star_original")):
                         flip += 1
+                    # F10 auto 切换计数
+                    if mode == "auto" or shadow.get("wait_mode_effective"):
+                        eff = str(shadow.get("wait_mode_effective") or "")
+                        if eff == "legacy":
+                            auto_legacy += 1
+                        elif eff == "calibrated":
+                            auto_cal += 1
+                        # 切换检测：同一 symbol 的 effective_mode 变化 → 一次切换
+                        if eff and sym in _prev_eff and _prev_eff[sym] != eff:
+                            switch_events += 1
+                        if eff:
+                            _prev_eff[sym] = eff
+                    # R_smooth + threshold
+                    try:
+                        if shadow.get("R_smooth") is not None:
+                            latest_r_smooth[sym] = float(shadow["R_smooth"])
+                        if shadow.get("smooth_threshold") is not None:
+                            latest_threshold = float(shadow["smooth_threshold"])
+                    except (TypeError, ValueError):
+                        pass
             elif stage == "N9":
                 try:
                     if data.get("ri") is not None:
@@ -1017,6 +1044,17 @@ class Collector:
             _metric("reflection_eligible_1h", refl_ok),
             _metric("reflection_ri_max", round(refl_max, 4)),
         ]
+        # F10 auto 模式可观测（2026-12-02 新增）
+        if mode_effective:
+            out.append(_metric("dstar_wait_mode_effective", 1, mode=mode_effective))
+        if mode == "auto":
+            out.append(_metric("dstar_auto_legacy_1h", auto_legacy))
+            out.append(_metric("dstar_auto_calibrated_1h", auto_cal))
+            out.append(_metric("dstar_auto_switch_events_1h", switch_events))
+        if latest_threshold is not None:
+            out.append(_metric("dstar_smooth_threshold", round(latest_threshold, 4)))
+        for sym, v in sorted(latest_r_smooth.items()):
+            out.append(_metric("r_smooth", round(v, 4), symbol=sym))
         for sym, v in sorted(latest_ri.items()):
             out.append(_metric("ri_value", round(v, 4), symbol=sym))
         for sym, v in sorted(latest_thr.items()):
