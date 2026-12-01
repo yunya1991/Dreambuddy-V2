@@ -13,9 +13,13 @@ F4 wait 口径校准（默认 legacy，行为不变）:
   legacy     : wait = R_smooth × R_reflexivity（两维乘积，量纲系统性低于单维）
   calibrated : wait = R_smooth × R_reflexivity（同 legacy 量纲），且要求
                min(R_up, R_down) ≤ wait × (1 − margin) 才交易，否则 WAIT（中性区）
-  开关: EVOLUTION_DSTAR_WAIT_MODE=legacy|calibrated（默认 legacy）
+  auto       : 根据 R_smooth 自适应选模式
+               R_smooth ≥ SMOOTH_THRESHOLD（默认 0.50）→ legacy（震荡期高 tradeable）
+               R_smooth <  SMOOTH_THRESHOLD           → calibrated（趋势期需确认）
+  开关: EVOLUTION_DSTAR_WAIT_MODE=legacy|calibrated|auto（默认 legacy）
         EVOLUTION_DSTAR_WAIT_MARGIN=0.30（默认 0.30）
         EVOLUTION_DSTAR_WAIT_FLOOR=0.0 （默认 0，calibrated wait 最低托底）
+        EVOLUTION_DSTAR_SMOOTH_THRESHOLD=0.50（默认 0.50，auto 模式切换阈值）
   依据: scripts/backtest_ri_gate.py + 云端真实 K 线 walk-forward（见
         docs/FIXLIST-ri-tier-dstar-20261118.md F4）
 
@@ -41,11 +45,13 @@ _WAIT_SCALE_ENV = "EVOLUTION_DSTAR_WAIT_SCALE"
 _DEFAULT_WAIT_SCALE = 2.0
 _WAIT_FLOOR_ENV = "EVOLUTION_DSTAR_WAIT_FLOOR"
 _DEFAULT_WAIT_FLOOR = 0.0
+_SMOOTH_THRESHOLD_ENV = "EVOLUTION_DSTAR_SMOOTH_THRESHOLD"
+_DEFAULT_SMOOTH_THRESHOLD = 0.50  # auto 模式切换阈值：R_smooth ≥ 此值用 legacy（震荡期）
 
 
 def _wait_mode() -> str:
     mode = str(os.getenv(_WAIT_MODE_ENV, "legacy")).strip().lower()
-    return mode if mode in ("legacy", "calibrated") else "legacy"
+    return mode if mode in ("legacy", "calibrated", "auto") else "legacy"
 
 
 def _wait_margin() -> float:
@@ -70,16 +76,21 @@ def _wait_scale() -> float:
 
 
 def _wait_floor() -> float:
-    """calibrated wait 最低托底（默认 0.0，即不托底）。
-
-    F9: 震荡期 R_smooth 高 → (1-R_smooth) 低 → calibrated wait 被压过低
-    → FLOOR 托底让 wait 回到与 dir_cost 同量级。默认 0.0 保持旧行为不变。
-    """
+    """calibrated wait 最低托底（默认 0.0，即不托底）。"""
     try:
         v = float(os.getenv(_WAIT_FLOOR_ENV, _DEFAULT_WAIT_FLOOR))
     except (TypeError, ValueError):
         return _DEFAULT_WAIT_FLOOR
     return max(0.0, min(0.99, v))
+
+
+def _smooth_threshold() -> float:
+    """auto 模式切换阈值：R_smooth ≥ 此值 → legacy（震荡期）；< 此值 → calibrated（趋势期）。"""
+    try:
+        v = float(os.getenv(_SMOOTH_THRESHOLD_ENV, _DEFAULT_SMOOTH_THRESHOLD))
+    except (TypeError, ValueError):
+        return _DEFAULT_SMOOTH_THRESHOLD
+    return max(0.10, min(0.90, v))
 
 
 def compute_g_diag(r_vector: dict[str, Any]) -> np.ndarray:
@@ -122,10 +133,10 @@ def compute_d_star(
            d_star_calibrated, costs_calibrated, wait_mode, wait_margin}
     confidence = 1 - (min_cost / sum_costs) 越大越自信.
     """
-    mode = (
+    raw_mode = (
         _wait_mode()
         if wait_mode is None
-        else (wait_mode if wait_mode in ("legacy", "calibrated") else "legacy")
+        else (wait_mode if wait_mode in ("legacy", "calibrated", "auto") else "legacy")
     )
     margin = _wait_margin() if wait_margin is None else float(wait_margin)
 
@@ -143,6 +154,14 @@ def compute_d_star(
     R_down = max(0.01, R_down) if not math.isnan(R_down) else 0.50
     R_smooth = max(0.01, R_smooth) if not math.isnan(R_smooth) else 0.50
     R_refl = max(0.01, R_refl) if not math.isnan(R_refl) else 0.50
+
+    # auto 模式：根据 R_smooth 自适应选 effective_mode
+    #   R_smooth ≥ SMOOTH_THRESHOLD → legacy（震荡期，wait=R_smooth*R_refl 与 dir_cost 同量级，63.4% tradeable）
+    #   R_smooth <  SMOOTH_THRESHOLD → calibrated（趋势期，margin gate 提供确认门槛）
+    if raw_mode == "auto":
+        effective_mode = "legacy" if R_smooth >= _smooth_threshold() else "calibrated"
+    else:
+        effective_mode = raw_mode
 
     costs = {
         "long": R_up,  # §1.5.5 多开代价 = g_up
@@ -174,9 +193,9 @@ def compute_d_star(
         "wait": wait_cal_val,
     }
 
-    d_star = _pick(costs_cal if mode == "calibrated" else costs, mode, margin)
+    d_star = _pick(costs_cal if effective_mode == "calibrated" else costs, effective_mode, margin)
     d_star_cal = _pick(costs_cal, "calibrated", margin)
-    costs_pick = costs_cal if mode == "calibrated" else costs
+    costs_pick = costs_cal if effective_mode == "calibrated" else costs
     best_key = "wait" if d_star == "WAIT" else d_star.lower()
 
     total = sum(costs_pick.values())
@@ -185,11 +204,12 @@ def compute_d_star(
 
     return {
         "d_star": d_star,
-        "costs": costs if mode == "legacy" else costs_cal,
+        "costs": costs if effective_mode == "legacy" else costs_cal,
         "confidence": round(confidence, 4),
         "d_star_calibrated": d_star_cal,
         "costs_calibrated": costs_cal,
-        "wait_mode": mode,
+        "wait_mode": raw_mode,
+        "wait_mode_effective": effective_mode,
         "wait_margin": round(float(margin), 4),
         "R_reflexivity_pct": None if refl_pct is None else round(refl_pct, 4),
         "wait_scale": round(float(wait_scale), 4),

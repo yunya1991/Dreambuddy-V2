@@ -161,3 +161,58 @@ def test_floor_not_applied_to_legacy():
     r = compute_d_star(CHOPPY, wait_mode="legacy")
     # legacy wait = R_smooth * R_refl = 0.92 * 0.54 = 0.4968
     assert r["costs"]["wait"] == pytest.approx(0.92 * 0.54)
+
+
+# ============================================================
+# F10: auto 模式 — 根据 R_smooth 自适应选 legacy/calibrated
+# ============================================================
+
+TREND_RV = {"R_up": 0.31, "R_down": 0.62, "R_smooth": 0.10, "R_flow": 0.5, "R_reflexivity": 0.65}
+CHOPPY_RV = {"R_up": 0.52, "R_down": 0.47, "R_smooth": 0.92, "R_flow": 0.0, "R_reflexivity": 0.54}
+
+
+def test_auto_mode_choppy_uses_legacy():
+    """震荡期 R_smooth=0.92 ≥ threshold(0.50) → effective=legacy
+    legacy: wait=0.499, dir=0.47 → dir 是 min → tradeable"""
+    r = compute_d_star(CHOPPY_RV, wait_mode="auto", wait_margin=0.10)
+    assert r["wait_mode"] == "auto"
+    assert r["wait_mode_effective"] == "legacy"
+    assert r["costs"]["wait"] == pytest.approx(0.92 * 0.54)  # legacy 公式
+
+
+def test_auto_mode_trend_uses_calibrated():
+    """趋势期 R_smooth=0.10 < threshold(0.50) → effective=calibrated"""
+    r = compute_d_star(TREND_RV, wait_mode="auto", wait_margin=0.30)
+    assert r["wait_mode"] == "auto"
+    assert r["wait_mode_effective"] == "calibrated"
+    assert r["costs"]["wait"] == pytest.approx(0.10 * 0.65)  # calibrated 公式 (同 F9 修复后)
+
+
+def test_auto_mode_threshold_via_env(monkeypatch):
+    """SMOOTH_THRESHOLD env 可以覆盖切换阈值（clamp 上限 0.90）"""
+    monkeypatch.setenv("EVOLUTION_DSTAR_SMOOTH_THRESHOLD", "0.90")
+    # 用 R_smooth=0.85 < 0.90 → 走 calibrated
+    rv = {"R_up": 0.48, "R_down": 0.49, "R_smooth": 0.85, "R_flow": 0.3, "R_reflexivity": 0.50}
+    r = compute_d_star(rv, wait_mode="auto", wait_margin=0.01)
+    assert r["wait_mode_effective"] == "calibrated"
+
+
+def test_auto_mode_default_threshold():
+    """默认 threshold=0.50：R_smooth=0.50 是临界，≥ 走 legacy"""
+    rv = {"R_up": 0.45, "R_down": 0.55, "R_smooth": 0.50, "R_flow": 0.5, "R_reflexivity": 0.50}
+    r = compute_d_star(rv, wait_mode="auto")
+    assert r["wait_mode_effective"] == "legacy"
+
+
+def test_auto_mode_below_threshold():
+    """R_smooth=0.49 < 0.50 → calibrated"""
+    rv = {"R_up": 0.45, "R_down": 0.55, "R_smooth": 0.49, "R_flow": 0.5, "R_reflexivity": 0.50}
+    r = compute_d_star(rv, wait_mode="auto")
+    assert r["wait_mode_effective"] == "calibrated"
+
+
+def test_auto_mode_fallback_invalid():
+    """wait_mode 传非法值 → fallback legacy"""
+    r = compute_d_star(CHOPPY_RV, wait_mode="unknown")
+    assert r["wait_mode"] == "legacy"
+    assert r["wait_mode_effective"] == "legacy"
