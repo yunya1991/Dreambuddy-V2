@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily 13-domain exit training (real ledger replay → candidate → shadow)
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+RandomizedDelaySec=300
+Persistent=true
+Unit=dreambuddy-exit-loop@train.service
+
+[Install]
+WantedBy=timers.target

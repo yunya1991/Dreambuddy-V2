@@ -2,6 +2,14 @@
 # -*- coding: utf-8 -*-
 """11 层 Publisher 适配器（42 层 registry.yaml 声明的接入点）。
 
+.. deprecated:: 2026-12-01 (P0-2 选项A)
+    本适配器已退役，不再在 registry.yaml / run_bus.DEFAULT_WHITELIST 中注册调度。
+    原因：只读源 11 战略层日级缓存 five_domain_state.json 自 2026-11-18 起冻结
+    （写入器随 11 战略层解耦下线），适配器持续 fail-open，总线已无 11-bcrm 源。
+    战略信号现由 43-strategic（strategic_extension）承载。
+    保留本文件仅作 legacy 追溯；手动运行仍会因 stale/missing 走 fail-open。
+    CANONICAL_SOURCES 与 50 侧映射表仍保留 11-bcrm（休眠向后兼容）。
+
 职责（42 层 SPEC §2.3/§2.4 一期接入清单）：
 - 只读 11 层 BCRM2.0 战略层结构化产出物 five_domain_state.json
   （polling_trader 日级缓存，runtime/five_domain_state.json），不侵入 11 系统

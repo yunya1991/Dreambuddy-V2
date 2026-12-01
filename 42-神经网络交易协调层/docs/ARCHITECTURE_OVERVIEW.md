@@ -1,6 +1,6 @@
 # 42-神经网络交易协调层 — 架构总览与数据流转图
 
-> 版本：v1.4（对齐 SPEC v1.1.1 + P1/P2 实施现状 + 29-event 信号源修正 + 11-bcrm/bdsm 接入）
+> 版本：v1.5（对齐 SPEC v1.1.1 + P1/P2 实施现状 + 29-event 信号源修正 + 11-bcrm/bdsm 接入；2026-12-01 11-bcrm 退役）
 > 日期：2026-10-29
 > 用途：**完工后验证对齐基线**——开发完成后逐项核对本文档的架构组件、数据流转、文件清单与验收标准
 > 上游规格：[../SPEC.md](../SPEC.md)（v1.1.1，含第十八章勘误）
@@ -228,7 +228,7 @@ params_active.json 权重字段 → 主网络/分支消费
 | StateStore 各状态域文件 | 状态 | **暂缓**（P1 记录：总线状态落盘已覆盖最小状态视图需求，七域待后续阶段补齐） | 42层 |
 | StateStore 每日快照 | 恢复 | **暂缓**（随 StateStore 七域一并落地） | 42层 |
 | 40 适配器 | 适配器 | **已接入**：只读 cycle_state.json，发布信号（source=40-cycle） | 42层 |
-| 11 适配器 | 适配器 | **已接入**：只读 polling_trader 战略层产出物 five_domain_state.json（日级缓存），按资产类别（crypto_usdt/precious_metal/us_stock）发布信号（source=11-bcrm） | 42层 |
+| 11 适配器 | 适配器 | **已退役（2026-12-01）**：原只读 polling_trader 战略层日级缓存 five_domain_state.json（自 2026-11-18 冻结，写入器随 11 战略层解耦下线），适配器持续 fail-open，总线已无 11-bcrm；战略信号现由 43-strategic（strategic_extension）承载。bcrm_state_adapter.py 保留仅作 legacy 追溯，registry/run_bus 已移除 | 42层 |
 | 23 适配器 | 适配器 | **已接入**：只读 contradiction_samples.json 最新矛盾仲裁样本，发布信号（source=23-contradiction） | 42层 |
 | 43 适配器 | 适配器 | **已接入**：只读 43 层 strategic_extension 信号，发布信号（source=strategic_extension，shadow 不参与裁决权重） | 42层 |
 | 29 适配器 | 适配器 | **已退役（2026-12-01）**：原只读 23 代写的 event_driven_state.json；23 影子写入已移除，适配器当前只会在文件缺失时 fail-open（unavailable）。未来如需恢复，应改为直读 29 `runtime/event_veto_state.json` 并适配 VetoState schema | 42层 |
@@ -311,3 +311,4 @@ params_active.json 权重字段 → 主网络/分支消费
 | v1.2 | 2026-10-29 | 29-event 信号源语义修正：经排查确认 event_driven_state.json 承载的是 29 层事件驱动策略影子模式信号（23 层 kline_event_handler 调用 29 层 EventDrivenStrategy 评估写入，11 层 data_server 仅读取供前端展示），并非 11 层 BCRM 信号；适配器清单修正——29-event 已接入（event_driven_adapter.py，验证 accepted），11 层 BCRM 真实信号源待定位后单独接入；registry.yaml/SPEC.md 同步修正 |
 | v1.3 | 2026-10-29 | 11-bcrm 接入：定位 BCRM2.0 运行主体 polling_trader（PID 1139）战略层结构化产出物 five_domain_state.json（direction_state/direction_bias/five_scores/aggregate_position_cap_pct 按资产类别）；适配器 bcrm_state_adapter.py 按资产类别发布信号（direction 映射 PREFER/ONLY 枚举，confidence=clip(0.3+|bias|/100)，risk_exposure_hint=真实仓位上限），3 条信号验证全部 accepted；registry.yaml 现声明 5 个子系统（43/40/23/29/11），全部 enabled=true |
 | v1.4 | 2026-10-29 | bdsm 接入：BDSM 子交易系统（价值/估值约束型，与 BCRM2.0/29-事件驱动平级）经检查确认未接入后按即插即拔模式接入；信号源为 11 层 .workbuddy/bdsm/ 每日快照（direction_constraint/confidence/cap_multiplier 按币种）；适配器 bdsm_state_adapter.py 按币种发布信号（direction 映射约束枚举，confidence 取币种值，risk_exposure_hint=cap_multiplier），10 币种信号验证全部 accepted；registry.yaml 现声明 6 个子系统（43/40/23/29/11/bdsm），全部 enabled=true |
+| v1.5 | 2026-12-01 | 11-bcrm 退役（P0-2 选项A）：11 战略层日级缓存 five_domain_state.json 自 2026-11-18 冻结（写入器随 11 战略层解耦下线），bcrm_state_adapter 持续 fail-open、总线已无 11-bcrm；战略信号改由 43-strategic（strategic_extension）承载。registry.yaml 移除 11-bcrm 注册、run_bus 白名单移除，适配器保留仅作 legacy 追溯；运行时行为零变化 |

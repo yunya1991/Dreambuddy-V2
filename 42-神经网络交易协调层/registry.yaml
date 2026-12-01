@@ -42,12 +42,11 @@ subsystems:
     horizon: hours
     enabled: true
 
-  - name: 11-bcrm
-    publisher: adapters/bcrm_state_adapter.py
-    publish: [bcrm_strategy_state]
-    subscribe: [elastic_params]
-    horizon: days
-    enabled: true
+  # 2026-12-01 退役（P0-2 选项A）：11-bcrm 原读 11 战略层日级缓存
+  # five_domain_state.json，该缓存自 2026-11-18 起冻结（写入器随 11 战略层
+  # 解耦下线），适配器持续 fail-open，总线已无此源。战略信号现由 43-strategic
+  # （strategic_extension）承载。bcrm_state_adapter.py 保留仅作 legacy 追溯，
+  # 不再注册/调度；CANONICAL_SOURCES 与 50 侧映射表仍保留 11-bcrm（休眠向后兼容）。
 
   # R0-07：每币 BCRM2 技术层源（50 层 SPEC D3 数据源；无源时 D3=neutral，不得用 11-bcrm 冒充）
   - name: 11-bcrm-tactical

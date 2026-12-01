@@ -1,0 +1,11 @@
+[Unit]
+Description=Promote 13-domain exit snapshots after 24h shadow + 10 distinct closed rounds
+
+[Timer]
+OnCalendar=*:0/30
+RandomizedDelaySec=30
+Persistent=true
+Unit=dreambuddy-exit-loop@promote.service
+
+[Install]
+WantedBy=timers.target

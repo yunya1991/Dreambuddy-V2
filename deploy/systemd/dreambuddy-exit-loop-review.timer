@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly 13-domain exit snapshot decay review (EWMA → auto rollback)
+
+[Timer]
+OnCalendar=*:05:00
+RandomizedDelaySec=30
+Persistent=true
+Unit=dreambuddy-exit-loop@review.service
+
+[Install]
+WantedBy=timers.target

@@ -6,8 +6,9 @@
 - 40-cycle（cycle_state.json，宏观周期约束）
 - 29-event（29 事件驱动状态）
 
-其余 6 个源（43/23/11-bcrm/11-bdsm/11-washout/11-event-arbitrage）
+其余 5 个源（43/23/11-bdsm/11-washout/11-event-arbitrage）
 当前因源快照缺失或 stale 走 fail-open，待上游数据恢复后再逐步加入白名单。
+（11-bcrm 已于 2026-12-01 退役：five_domain_state.json 冻结，战略信号由 43-strategic 承载）
 
 行为：
 - 强制开启 SIGNAL_BUS_PERSIST=1 + SIGNAL_BUS_METRICS=1（可观测、可累积）
@@ -42,7 +43,6 @@ DEFAULT_WHITELIST = (
     "29-event",
     "43-strategic",
     "23-contradiction",
-    "11-bcrm",
     "11-bdsm",
     "11-bcrm-tactical",
     "11-washout",

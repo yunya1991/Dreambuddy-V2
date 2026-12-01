@@ -11,13 +11,13 @@
 ## 2. 当前落地状态（2026-11-10 实测，main `1867585a`）
 
 - P1-01～P1-07 已完成：SignalBus 持久化/去重/TTL、registry horizon、`DREAMBUDDY_ROOT`、11 子池状态文件、canonical source、ParamGovernor、可观测性、`run_bus`。
-- registry 10 源（`registry.yaml` 实测）：
+- registry 9 源（`registry.yaml` 实测；`11-bcrm` 已于 2026-12-01 退役，下表保留标注）：
   - `43-strategic-extension`（days）
   - `40-cycle`（days）
   - `40-divergence`（days）
   - `23-contradiction`（hours，23 输出镜像）
   - `29-event`（hours，由 23 写入）
-  - `11-bcrm`（days，资产类）
+  - `11-bcrm`（days，资产类；**已退役 2026-12-01**，战略信号由 `43-strategic` 承载）
   - `11-bcrm-tactical`（hours，D3 每币技术源，已实现）
   - `11-bdsm`（days，每币）
   - `11-washout`（hours，11 子池状态文件）
@@ -28,7 +28,7 @@
 
 | source | 50 中的角色 | 说明 |
 |---|---|---|
-| `11-bcrm` | 宏观先验 | 资产类粒度，不投每币方向票 |
+| `11-bcrm` | 宏观先验（**已退役 2026-12-01**） | 资产类粒度，不投每币方向票；总线已无此源，50 侧映射保留为休眠向后兼容 |
 | `11-bdsm` | 外部证据 | 每币一票；与内部 bridge 同源去重 |
 | `11-washout` | reversal 轨 | 不投方向；影响趋势路径 continuation/风险 |
 | `11-event-arbitrage` | event_shock 轨 | 事件窗口；与 29-event 冲突以可执行为准 |

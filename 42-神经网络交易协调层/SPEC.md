@@ -74,7 +74,7 @@
 ```json
 {
   "signal_id": "sig_20261028_000001",
-  "source": "40-cycle | 11-bcrm | 23-evolution | 29-event | ...",
+  "source": "40-cycle | 11-bcrm-tactical | 23-evolution | 29-event | ...",
   "ts": "2026-10-28T00:00:00+00:00",
   "symbol": "BTC/USDT",
   "direction": "long | short | neutral",
@@ -249,6 +249,8 @@
 **修正记录（2026-10-29）**：event_driven_state.json 信号源语义修正——经排查确认该文件承载的是 29 层事件驱动策略影子模式信号（由 23 层 kline_event_handler 调用 29 层 EventDrivenStrategy.evaluate() 写入，11 层 data_server 仅读取供前端展示），并非 11 层 BCRM 信号。原 bcrm_state_adapter.py（source=11-bcrm）语义标注错误，已重命名为 event_driven_adapter.py（source=29-event）并重新验证 accepted（signal_id=sig_20261029_5ddac3c1，symbol=DASH，direction=long，confidence=0.652）。registry.yaml 同步修正（11-bcrm → 29-event）。11 层 BCRM 真实信号源已定位并接入：polling_trader（PID 1139，BCRM2.0 运行主体）战略层结构化产出物 scripts/memory_l4/runtime/five_domain_state.json（日级缓存，direction_state/direction_bias/five_scores/aggregate_position_cap_pct 按资产类别）。适配器 adapters/bcrm_state_adapter.py（source=11-bcrm）按资产类别（crypto_usdt/precious_metal/us_stock）各发布一条信号：direction 映射 LONG_PREFER/LONG_ONLY→long、SHORT_PREFER/SHORT_ONLY→short、NEUTRAL/FREEZE→neutral；confidence=clip(0.3+|direction_bias|/100, 0.3, 1.0)；risk_exposure_hint=aggregate_position_cap_pct（真实仓位上限）；horizon=days，expires 24h，48h 新鲜度预检。端到端验证 3 条信号全部 accepted（crypto_usdt=neutral 0.3804 / precious_metal=short 0.5014 / us_stock=short 0.5059）。registry.yaml 现声明 5 个子系统（43-strategic-extension/40-cycle/23-contradiction/29-event/11-bcrm），全部 enabled=true。
 
 **修正记录（2026-12-01）**：29-event 数据源改为 29 `runtime/event_veto_state.json`（VetoState schema 1.1/1.2）。原 `11/data/event_driven_state.json` 自 2026-12-01 起不再产生，适配器曾于当日标 DEPRECATED（fail-open unavailable）；现恢复为按 `symbol_targets → sector_targets.symbols → targets.symbols` 展开，`direction=target.direction`、`confidence=strength`、`expires_at` 取 target（缺失 → 4h），shadow 状态在 payload 标 `shadow=true`；同 symbol 方向冲突保留高强度者并记 `direction_conflict`。29 域同步新增分档阈值：`thresholds.on=0.75`（阻止反向开仓）/ `thresholds.close=0.85`（平逆向仓，先验待回放标定）。
+
+**11-bcrm 退役记录（2026-12-01，P0-2 选项A）**：11 战略层日级缓存 `five_domain_state.json` 的写入器（polling_trader `_run_once_five_domain_daily_update`）已随 2026-11-18 11 战略层解耦下线，该文件自此冻结（`_meta.updated_date=2026-11-18`）。`bcrm_state_adapter.py` 因 48h 新鲜度预检持续 fail-open，总线 `present_sources` 已无 `11-bcrm`。战略信号现由 `43-strategic`（`strategic_extension`）承载（43 战略层新鲜，总线实测在列）。处置：从 `registry.yaml` 移除 11-bcrm 注册、从 `run_bus.DEFAULT_WHITELIST` 移除（停止空跑与 degraded_event 噪声）；`bcrm_state_adapter.py` 保留仅作 legacy 追溯；`CANONICAL_SOURCES` 与 50 侧 `mappings.py` 映射表仍保留 `11-bcrm`（休眠向后兼容，不重分配权重以免影响 50 决策语义）。运行时行为零变化（源本就缺席）。
 
 **BDSM 接入记录（2026-10-29）**：BDSM 子交易系统（与 BCRM2.0、29-事件驱动平级的独立子交易系统，价值/估值约束型）经检查确认未接入后，按即插即拔模式接入（§2.3）。信号源：11 层 .workbuddy/bdsm/ 每日快照bdsm_snapshot_YYYYMMDD.json（日级更新，按币种给出 direction_constraint/confidence/score/rank/phase/cap_multiplier）。适配器 adapters/bdsm_state_adapter.py（source=bdsm）按币种各发布一条信号：direction 映射LONG_ONLY/LONG_PREFER→long、SHORT_ONLY/SHORT_PREFER→short、NEUTRAL/FREEZE→neutral；confidence 取币种 confidence（数据不足 0.0 的信号由总线 F2 置信度过滤自然降级）；risk_exposure_hint=cap_multiplier（真实仓位乘数）；horizon=days，expires 24h，48h 新鲜度预检。端到端验证 10 币种信号全部 accepted（ZEC=short 0.5、ETH/BTC=neutral 0.75 等）。registry.yaml 现声明 6 个子系统（43-strategic-extension/40-cycle/23-contradiction/29-event/11-bcrm/bdsm），全部 enabled=true。
 
@@ -612,6 +614,6 @@ subsystems:
 
 - 自 SPEC-49 v0.14 起，42 作为 NN 闭环链的 **input-only 总线**，下游由 `50-NN主矛盾评估器` 消费；42 不做策略决策/下单。
 - P1-01～P1-07 已完成：8 源、signal_id 合并/TTL、`DREAMBUDDY_ROOT`、11 子池状态文件、canonical source、ParamGovernor、可观测性、`run_bus`。
-- 8 源：`11-bcrm` / `11-bdsm` / `11-washout` / `11-event-arbitrage` / `29-event` / `40-cycle` / `43-strategic-extension` / `23-contradiction`。
-- **2026-11-27 源清单更新（12 源）**：在上述 8 源基础上新增 `40-divergence`（`asset_rotation.divergence` → 宏观背离）、`40-resonance`（`resonance_matrix` → 宏观力传导，M1）、`11-bcrm-tactical`（战术级 BCRM，初 8 源之外）。`registry.yaml` 已登记 10 条静态源，`40-resonance` / `40-divergence` 由 `adapters/cycle_state_adapter.py` 随 40 适配器动态发布，云端 `bus_state.json` 实测两者均在内。
+- 原 8 源中 `11-bcrm` **已于 2026-12-01 退役**（战略层日级缓存 `five_domain_state.json` 冻结，战略信号由 `43-strategic`/`strategic_extension` 承载）；现役 7 源：`11-bdsm` / `11-washout` / `11-event-arbitrage` / `29-event` / `40-cycle` / `43-strategic-extension` / `23-contradiction`。
+- **2026-11-27 源清单更新（12 源）**：在上述 8 源基础上新增 `40-divergence`（`asset_rotation.divergence` → 宏观背离）、`40-resonance`（`resonance_matrix` → 宏观力传导，M1）、`11-bcrm-tactical`（战术级 BCRM，初 8 源之外）。`registry.yaml` 已登记 9 条静态源（2026-12-01：`11-bcrm` 退役），`40-resonance` / `40-divergence` 由 `adapters/cycle_state_adapter.py` 随 40 适配器动态发布，云端 `bus_state.json` 实测两者均在内。
 - 集成细节见 `docs/INTEGRATION-50-v0.1.md`（草案，待评审）；本节不修改 v1.2 冻结正文。

@@ -21,7 +21,6 @@ def test_default_whitelist():
         "29-event",
         "43-strategic",
         "23-contradiction",
-        "11-bcrm",
         "11-bdsm",
         "11-bcrm-tactical",
         "11-washout",
@@ -39,7 +38,6 @@ def test_select_subsystems_default():
         "29-event",
         "43-strategic",
         "23-contradiction",
-        "11-bcrm",
         "11-bdsm",
         "11-bcrm-tactical",
         "11-washout",
@@ -49,8 +47,8 @@ def test_select_subsystems_default():
 
 
 def test_select_subsystems_custom_whitelist():
-    subs = run_bus.select_subsystems(whitelist=("11-bcrm",))
-    assert [s["name"] for s in subs] == ["11-bcrm"]
+    subs = run_bus.select_subsystems(whitelist=("11-bdsm",))
+    assert [s["name"] for s in subs] == ["11-bdsm"]
 
 
 def test_select_subsystems_unknown_name_ignored():
@@ -73,7 +71,6 @@ def test_run_only_whitelisted():
         "29-event",
         "43-strategic",
         "23-contradiction",
-        "11-bcrm",
         "11-bdsm",
         "11-bcrm-tactical",
         "11-washout",
@@ -98,7 +95,6 @@ def test_run_failopen_on_adapter_error():
         "29-event",
         "43-strategic",
         "23-contradiction",
-        "11-bcrm",
         "11-bdsm",
         "11-bcrm-tactical",
         "11-washout",

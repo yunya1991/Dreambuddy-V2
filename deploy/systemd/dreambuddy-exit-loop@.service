@@ -1,0 +1,19 @@
+[Unit]
+Description=Dreambuddy 13-domain exit closed-loop orchestrator (%i)
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=luke
+Group=luke
+WorkingDirectory=/home/luke/dreambuddy/13-通用风控模块
+Environment="HOME=/home/luke"
+Environment="PYTHONUNBUFFERED=1"
+# 只读 22 账本；只写 13 域 artifacts/exit_snapshots 快照状态；不下单。
+# --ensure-base 每次从 22 exit_authority.DEFAULT_EXIT_CONFIG 刷新 base config，保证 SSoT 对齐。
+ExecStart=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/13-通用风控模块/scripts/exit_loop_feeder.py %i --ensure-base
+# train 逐 context 跑 bayes + 4 折 WF，标的数量有限，1 小时足够；promote/review 秒级。
+TimeoutStartSec=3600
+StandardOutput=append:/home/luke/logs/datacenter/exit-loop-%i.log
+StandardError=append:/home/luke/logs/datacenter/exit-loop-%i.err.log
