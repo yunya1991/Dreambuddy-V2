@@ -31,6 +31,8 @@ _DEFAULT_CONFIG: dict[str, Any] = {
     "min_notional_probe": 500.0,
     "max_notional": 2000.0,
     "leverage": 5,
+    # 探索币种（Quantum 档小币）单币保证金上限，避免小币名义过大放大风险
+    "explore_margin_cap": 300.0,
     "subpool_max": 5,
     "probe_max": 2,
     "max_direction_ratio": 0.70,
@@ -449,6 +451,18 @@ class EvolutionEntryLoop:
                 "DEBUG",
             )
             _notional = _max_notional
+
+        # 探索币种（Quantum 档小币，如 CVX）保证金上限：名义 ≤ cap × 杠杆
+        _explore_cap = float(self._cfg.get("explore_margin_cap") or 0.0)
+        if _explore_cap > 0 and str(_kline.get("scale_class") or "") == "Quantum":
+            _cap_notional = _explore_cap * _leverage
+            if _notional > _cap_notional:
+                self._log(
+                    f"[P2-S4b] {_sym} 探索币保证金钳位: {_notional:.1f}U → {_cap_notional:.1f}U "
+                    f"(保证金上限 {_explore_cap:.0f}U × {_leverage}x)",
+                    "INFO",
+                )
+                _notional = _cap_notional
 
         _price = float((ctx.get("signal") or {}).get("px") or 0.0)
         if _price <= 0:
