@@ -1,0 +1,206 @@
+"""方向敞口闸门测试：43 包络计数上限 + net_bias + fail-open。"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+
+from adapters.direction_gate import evaluate, load_envelope, load_open_positions
+
+
+def _env(direction=None, short=1, long=2, asset=3, bias=-0.2):
+    return {
+        "direction": direction,
+        "short_count_cap": short,
+        "long_count_cap": long,
+        "asset_count_cap": asset,
+        "net_bias": bias,
+        "tier": "light_defense",
+    }
+
+
+def _ledger(tmp_path, rows):
+    """rows: (inst_id, pos_side, source)"""
+    path = tmp_path / "position_ledger.db"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE positions (inst_id TEXT, pos_side TEXT, source TEXT, status TEXT)")
+    conn.executemany("INSERT INTO positions VALUES (?, ?, ?, 'open')", rows)
+    conn.commit()
+    conn.close()
+    return str(path)
+
+
+def _cls(inst_ids, cls="crypto_usdt"):
+    return dict.fromkeys(inst_ids, cls)
+
+
+CRYPTO = ["BNB-USDT-SWAP", "UNI-USDT-SWAP", "COIN-USDT-SWAP", "LINK-USDT-SWAP", "HYPE-USDT-SWAP"]
+
+
+def test_short_count_cap_blocks_new_short(tmp_path):
+    """已开空数达到 short_count_cap 时，新空单被拦截。"""
+    db = _ledger(tmp_path, [(s, "short", "50-nn") for s in CRYPTO])
+    positions = load_open_positions(db)
+    out = evaluate(
+        "XAG-USDT-SWAP",
+        "crypto_usdt",
+        "short",
+        _env(direction=None, short=1),
+        positions,
+        inst_to_class=_cls(CRYPTO),
+    )
+    assert out["allowed"] is False
+    assert out["reason"] == "short_count_cap"
+    assert out["stats"]["class_shorts"] == 5
+
+
+def test_short_count_cap_allows_when_under(tmp_path):
+    db = _ledger(tmp_path, [])
+    positions = load_open_positions(db)
+    out = evaluate(
+        "XAG-USDT-SWAP",
+        "crypto_usdt",
+        "short",
+        _env(direction=None, short=1),
+        positions,
+        inst_to_class={},
+    )
+    assert out["allowed"] is True
+    assert out["reason"] == "within_limits"
+
+
+def test_asset_count_cap_blocks_new_symbol(tmp_path):
+    db = _ledger(tmp_path, [(s, "short", "50-nn") for s in CRYPTO[:3]])
+    positions = load_open_positions(db)
+    out = evaluate(
+        "NEW-USDT-SWAP",
+        "crypto_usdt",
+        "short",
+        _env(direction=None, short=10, asset=3),
+        positions,
+        inst_to_class=_cls(CRYPTO[:3]),
+    )
+    assert out["allowed"] is False
+    assert out["reason"] == "asset_count_cap"
+
+
+def test_net_bias_blocks_disfavored_short(tmp_path):
+    """43 方向为 long、net_bias=-0.2：逆向（空）敞口占比超 20% 即拦截。"""
+    db = _ledger(tmp_path, [(s, "short", "50-nn") for s in CRYPTO[:2]])
+    positions = load_open_positions(db)
+    out = evaluate(
+        "NEW-USDT-SWAP",
+        "crypto_usdt",
+        "short",
+        _env(direction="long", short=10, asset=10),
+        positions,
+        inst_to_class=_cls(CRYPTO[:2]),
+    )
+    assert out["allowed"] is False
+    assert out["reason"] == "net_bias"
+
+
+def test_net_bias_allows_favored_long(tmp_path):
+    db = _ledger(tmp_path, [(s, "short", "50-nn") for s in CRYPTO[:5]])
+    positions = load_open_positions(db)
+    out = evaluate(
+        "NEW-USDT-SWAP",
+        "crypto_usdt",
+        "long",
+        _env(direction="long", short=1, long=10, asset=10),
+        positions,
+        inst_to_class=_cls(CRYPTO[:5]),
+    )
+    assert out["allowed"] is True
+
+
+def test_fail_open_without_envelope(tmp_path):
+    db = _ledger(tmp_path, [(CRYPTO[0], "short", "50-nn")])
+    positions = load_open_positions(db)
+    out = evaluate("X", "crypto_usdt", "short", None, positions)
+    assert out["allowed"] is True
+    assert out["degraded"] == "envelope_missing"
+
+
+def test_fail_open_without_ledger():
+    out = evaluate("X", "crypto_usdt", "short", _env(), None)
+    assert out["allowed"] is True
+    assert out["degraded"] == "ledger_unavailable"
+
+
+def test_other_domain_positions_excluded(tmp_path):
+    """只统计 source=50-nn 的本域持仓，其他域空单不占本域额度。"""
+    db = _ledger(tmp_path, [(CRYPTO[0], "short", "23-evolution")])
+    positions = load_open_positions(db)
+    out = evaluate(
+        "XAG-USDT-SWAP",
+        "crypto_usdt",
+        "short",
+        _env(direction=None, short=1),
+        positions,
+        inst_to_class=_cls(CRYPTO),
+    )
+    assert out["allowed"] is True
+    assert out["stats"]["class_shorts"] == 0
+
+
+def test_load_envelope_from_signal_file(tmp_path):
+    p = tmp_path / "strategic_extension_signal.json"
+    p.write_text(
+        json.dumps(
+            {
+                "payload": {
+                    "per_asset_class": {
+                        "crypto_usdt": {
+                            "direction": "long",
+                            "short_count_cap": 1,
+                            "long_count_cap": 2,
+                            "asset_count_cap": 3,
+                            "net_bias": -0.2,
+                            "tier": "light_defense",
+                        }
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    env = load_envelope("crypto_usdt", signal_path=p, bus_path=tmp_path / "none.json")
+    assert env == {
+        "short_count_cap": 1,
+        "long_count_cap": 2,
+        "asset_count_cap": 3,
+        "net_bias": -0.2,
+        "direction": "long",
+        "tier": "light_defense",
+    }
+
+
+def test_load_envelope_bus_fallback(tmp_path):
+    bus = tmp_path / "bus_state.json"
+    bus.write_text(
+        json.dumps(
+            {
+                "signals": [
+                    {
+                        "source": "strategic_extension",
+                        "payload": {
+                            "per_asset_class": {
+                                "crypto_usdt": {
+                                    "direction": "long",
+                                    "short_count_cap": 1,
+                                    "long_count_cap": 2,
+                                    "asset_count_cap": 3,
+                                    "net_bias": -0.2,
+                                }
+                            }
+                        },
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    env = load_envelope("crypto_usdt", signal_path=tmp_path / "none.json", bus_path=bus)
+    assert env["short_count_cap"] == 1
+    assert env["direction"] == "long"

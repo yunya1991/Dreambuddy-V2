@@ -416,3 +416,72 @@ def test_no_veto_still_emits_live_decision(monkeypatch, tmp_path):
     assert result["status"] == "ok"
     assert len(result["decisions"]) == 1
     assert result["vetoed"] == []
+
+
+def test_direction_gate_blocks_over_cap_short(monkeypatch, tmp_path):
+    """43 只允许 1 个空，已有 5 个空时再出空单必须被闸门拦下、不落 outbox。"""
+    _stub_live_inputs(monkeypatch, tmp_path, direction="short")
+    monkeypatch.setattr(run_live, "match_veto", lambda symbol, direction: None)
+    monkeypatch.setattr(
+        run_live,
+        "load_open_positions",
+        lambda *_a, **_k: [
+            {"inst_id": f"{s}-USDT-SWAP", "pos_side": "short"}
+            for s in ("BNB", "UNI", "COIN", "LINK", "HYPE")
+        ],
+    )
+    monkeypatch.setattr(
+        run_live,
+        "load_envelope",
+        lambda *_a, **_k: {
+            "direction": "long",
+            "short_count_cap": 1,
+            "long_count_cap": 2,
+            "asset_count_cap": 3,
+            "net_bias": -0.2,
+            "tier": "light_defense",
+        },
+    )
+
+    result = run_live.run(tmp_path / "bus.json", tmp_path / "out", ("ARB-USDT-SWAP",), "m-1")
+    assert result["status"] == "skipped"
+    assert result["decisions"] == []
+    assert any(s["reason"].startswith("direction_gate:") for s in result["skipped"])
+    assert not (tmp_path / "out" / "outbox.jsonl").exists()
+
+
+def test_direction_gate_allows_and_records_audit(monkeypatch, tmp_path):
+    """未超限时放行，并把闸门审计写入 decision.payload。"""
+    _stub_live_inputs(monkeypatch, tmp_path, direction="long")
+    monkeypatch.setattr(
+        run_live,
+        "make_decision",
+        lambda evidences, **kwargs: {
+            "signal_id": "50-nn|ARB",
+            "symbol": kwargs["symbol"],
+            "direction": "long",
+            "payload": {},
+            "execution": {"outcome": "live:50-bypass", "allowed": True},
+        },
+    )
+    monkeypatch.setattr(run_live, "match_veto", lambda symbol, direction: None)
+    monkeypatch.setattr(run_live, "load_open_positions", lambda *_a, **_k: [])
+    monkeypatch.setattr(
+        run_live,
+        "load_envelope",
+        lambda *_a, **_k: {
+            "direction": "long",
+            "short_count_cap": 1,
+            "long_count_cap": 2,
+            "asset_count_cap": 3,
+            "net_bias": -0.2,
+            "tier": "light_defense",
+        },
+    )
+
+    result = run_live.run(tmp_path / "bus.json", tmp_path / "out", ("ARB-USDT-SWAP",), "m-1")
+    assert result["status"] == "ok"
+    assert len(result["decisions"]) == 1
+    gate = result["decisions"][0]["payload"]["direction_gate"]
+    assert gate["allowed"] is True
+    assert gate["reason"] == "within_limits"

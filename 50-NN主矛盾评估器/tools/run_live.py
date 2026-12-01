@@ -37,6 +37,8 @@ for _p in (str(_50_ROOT), str(_42_ROOT)):
 
 from adapters.bus_reader import load_evidences  # noqa: E402
 from adapters.constraint_loader import load_constraints  # noqa: E402
+from adapters.direction_gate import evaluate as evaluate_direction_gate  # noqa: E402
+from adapters.direction_gate import load_envelope, load_open_positions  # noqa: E402
 from adapters.execution_writer import (  # noqa: E402
     is_kill_switch_on,
     load_rights,
@@ -88,6 +90,10 @@ def _load_registry() -> dict[str, dict[str, str]]:
 
 
 _REGISTRY = _load_registry()
+# inst_id → asset_class，供方向敞口闸门按资产类统计本域持仓
+_INST_TO_CLASS = {
+    entry["inst_id"]: entry["asset_class"] for entry in _REGISTRY.values() if entry.get("inst_id")
+}
 
 # 42 总线符号 → OKX 合约 instId
 _SYMBOL_MAP = {
@@ -289,6 +295,9 @@ def run(
 
     rights = load_rights()
     constraints = load_constraints()
+    # 方向敞口闸门：每轮只读一次 22 账本，43 包络按资产类缓存
+    open_positions = load_open_positions()
+    envelope_cache: dict[str, dict[str, Any] | None] = {}
 
     for inst_id, group in sorted(grouped.items()):
         if inst_id not in allow:
@@ -310,10 +319,11 @@ def run(
             runtime=_RUNTIME,
             ts=now,
         )
+        asset_class = _asset_class_of(inst_id)
         decision = make_decision(
             group,
             symbol=inst_id,
-            asset_class=_asset_class_of(inst_id),
+            asset_class=asset_class,
             constraints=constraints,
             rights=rights,
             mandate=mandate,
@@ -324,7 +334,7 @@ def run(
             mode="live",
         )
         # 龙头共振传导：只调 confidence，不改 direction；矩阵不可用时原样返回
-        propagate_resonance(decision, fresh, _asset_class_of(inst_id))
+        propagate_resonance(decision, fresh, asset_class)
         outcome = (decision.get("execution") or {}).get("outcome")
         if outcome != "live:50-bypass" or decision.get("direction") not in ("long", "short"):
             result["skipped"].append(
@@ -384,11 +394,47 @@ def run(
                 ts=now,
             )
             continue
+        # 方向敞口闸门（止血）：读 43 包络 short/long/asset 计数上限 + net_bias，
+        # 结合 22 账本本域持仓，拦截超限方向；只拦新增，不翻转、不平仓。
+        if asset_class not in envelope_cache:
+            envelope_cache[asset_class] = load_envelope(asset_class)
+        gate = evaluate_direction_gate(
+            inst_id,
+            asset_class,
+            str(decision.get("direction") or ""),
+            envelope_cache[asset_class],
+            open_positions,
+            inst_to_class=_INST_TO_CLASS,
+        )
+        if not gate["allowed"]:
+            result["skipped"].append(
+                {
+                    "symbol": inst_id,
+                    "reason": f"direction_gate:{gate['reason']}",
+                    "direction": decision.get("direction"),
+                }
+            )
+            emit_stage(
+                "M11",
+                "run_live.direction_gate",
+                inst_id,
+                "skip",
+                trace_id=trace,
+                decision_id=did,
+                mode="live",
+                reason_category="wait_constraint_freeze",
+                data={"reason": gate["reason"], **gate["stats"]},
+                runtime=_RUNTIME,
+                ts=now,
+            )
+            continue
+        if isinstance(decision.get("payload"), dict):
+            decision["payload"]["direction_gate"] = gate
         decision["decision_id"] = did
         decision["mandate_id"] = mandate
         # SL/TP：50 按自身波动率（4H ATR%）声明，22 执行器优先级最高覆盖固定间距；
         # 取数失败时退回类别下限，保证决策始终携带合法 sl_pct/tp_pct
-        sltp = resolve_sl_tp_pct(_asset_class_of(inst_id), atr_pct_for(inst_id))
+        sltp = resolve_sl_tp_pct(asset_class, atr_pct_for(inst_id))
         decision["sl_pct"] = sltp["sl_pct"]
         decision["tp_pct"] = sltp["tp_pct"]
         if isinstance(decision.get("payload"), dict):
