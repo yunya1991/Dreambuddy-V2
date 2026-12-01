@@ -1,6 +1,14 @@
 # 事件驱动策略系统 — 变更日志
 
-> **版本**：v2.1.15 | **更新日期**：2026-12-02
+> **版本**：v2.1.16 | **更新日期**：2026-12-02
+
+## [2.1.16] - 2026-12-02
+
+### 新增技术确认过滤器（预注册，研究口径）
+- `event_driven/technical_confirm.py`：事件后首根 1H bar 入场，`MA20 + 量能 1.5×` 确认；仅覆盖 XAU/BTC/NVDA，无数据 FAIL-OPEN。
+- `scripts/experiments/exp_29_technical_confirm.py`：4 窗 + 门禁 G1 命中率 ≥3/4 窗、G2 总净收益 ≥ 规则、G3 覆盖 ≥20%。
+- `tests/test_technical_confirm.py`：9 条单测（入场时点、MA/量能、PIT、FAIL-OPEN、门禁）。
+- 文档新增 §7.3 预注册口径与门禁；云端结果待回填。
 
 ## [2.1.15] - 2026-12-02
 
