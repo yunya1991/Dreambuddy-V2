@@ -26,6 +26,16 @@ def _now():
     return datetime.now(timezone.utc)
 
 
+def _parse_iso(value):
+    try:
+        dt = datetime.fromisoformat(str(value or ""))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+    except Exception:
+        return None
+
+
 def load_state(path):
     """只读加载子池状态文件（fail-open）。返回 (state, note)。"""
     try:
@@ -52,6 +62,29 @@ def is_fresh(state, max_age_hours):
     if age_hours > max_age_hours:
         return False, age_hours
     return True, age_hours
+
+
+def prune_stale_signals(state, max_age_hours):
+    """按每条信号的 ts 剪除超龄币。
+
+    文件级 updated_at 只代表最近一次写入；任一币刷新都会让整个文件变“新鲜”，
+    若不按币 ts 过滤，会把很久以前的历史候选当作新信号反复发布。
+    ts 缺失/非法按过期处理（与 F1 口径一致）。
+    """
+    now = _now()
+    fresh = {}
+    for coin, rec in (state.get("signals") or {}).items():
+        if not isinstance(rec, dict):
+            continue
+        ts = _parse_iso(rec.get("ts"))
+        if ts is None:
+            continue
+        if (now - ts).total_seconds() / 3600.0 > max_age_hours:
+            continue
+        fresh[coin] = rec
+    pruned = dict(state)
+    pruned["signals"] = fresh
+    return pruned
 
 
 def build_signals(state, source, horizon, ttl_hours):
@@ -127,11 +160,19 @@ def run(source, state_path, horizon, ttl_hours, max_age_hours, bus_state_path=No
         )
         return 1
 
-    signals = build_signals(state, source=source, horizon=horizon, ttl_hours=ttl_hours)
+    signals = build_signals(
+        prune_stale_signals(state, max_age_hours),
+        source=source,
+        horizon=horizon,
+        ttl_hours=ttl_hours,
+    )
     if not signals:
         print(
             json.dumps(
-                {"status": "unavailable", "reason": "无可发布信号（fail-open）"},
+                {
+                    "status": "unavailable",
+                    "reason": "无可发布信号（所有币超过 {}h TTL，fail-open）".format(max_age_hours),
+                },
                 ensure_ascii=False,
             )
         )

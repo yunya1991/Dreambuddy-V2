@@ -5971,13 +5971,18 @@ class PollingTrader:
             except Exception:
                 pass
 
-    def _write_subpool_state(self, source_tag: str, inference: dict) -> None:
+    def _write_subpool_state(
+        self, source_tag: str, inference: dict, publish_bus: bool = True
+    ) -> None:
         """P1-04/DEC-08：子池候选信号状态文件落盘（FAIL-OPEN）。
 
         42 协调层只读适配器消费本文件（无跨进程内存耦合）。
         路径: scripts/memory_l4/runtime/subpool_state/<source_tag>_state.json
         结构: {source_tag, updated_at, signals: {coin: {direction, confidence,
               price, ts, reason}}}，按 coin upsert，原子写。
+
+        publish_bus：是否同时直连发布到 42 总线。影子模式（全局 shadow_mode）只
+        落盘状态文件、不直连发布，避免产生与 42 registry 适配器不同名的重复 source。
         """
         try:
             tag = str(source_tag or "").strip()
@@ -6016,7 +6021,8 @@ class PollingTrader:
 
             # P1/T8 Phase-1 (shadow)：子池信号同步发布到 42 SignalBus，供 23 仲裁消费。
             # 子池仍直接执行（shadow）；Phase-2 待 23 仲裁一致性 ≥90% 后切为信号-only。
-            self._publish_subpool_to_42_bus(tag, coin, inference, _conf, now_iso)
+            if publish_bus:
+                self._publish_subpool_to_42_bus(tag, coin, inference, _conf, now_iso)
         except Exception as _sse:
             try:
                 self._log(
@@ -14500,6 +14506,16 @@ class PollingTrader:
                 f"reason={inference.get('reason', '')[:60]} | 仅记录不真实下单",
                 "WARN",
             )
+            # P1-5 数据侧修复：影子模式仍落盘子池候选状态文件（42 只读适配器消费），
+            # 但不下单、也不直连发布 42 总线（避免与 registry 适配器产生重复 source）。
+            # 若不在此落盘，全局 shadow_mode 会在 authority 闸门之前 return，
+            # washout_entry / event_arbitrage 等 signal-only 子池将永远没有状态文件。
+            try:
+                _shadow_tag = self._resolve_execution_tag(inference)
+            except Exception:
+                _shadow_tag = "unknown"
+            if _shadow_tag not in ("", "unknown", "evolution"):
+                self._write_subpool_state(_shadow_tag, inference, publish_bus=False)
             return
         # ★ 执行权限闸门（2026-11-05 收口决策）：仅 evolution 允许真实下单
         #   BCRM2.0 / BDSM / event_arbitrage / washout_entry / strategy → 影子模式（只记录不执行）

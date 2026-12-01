@@ -27,6 +27,7 @@ from _subpool_state_common import (  # noqa: E402
     build_signals,
     is_fresh,
     load_state,
+    prune_stale_signals,
     run,
 )
 
@@ -219,3 +220,57 @@ def test_registry_has_new_subsystems():
         assert subs[name]["horizon"] == "hours"
         pub = os.path.join(_42_ROOT, subs[name]["publisher"])
         assert os.path.exists(pub), "publisher 文件不存在: {}".format(pub)
+
+
+# ── 12. 逐币 TTL：文件更新但单币 ts 超龄 → 该币不发布 ──
+def test_prune_stale_signals_filters_old_coins():
+    now = datetime.now(timezone.utc)
+    state = {
+        "source_tag": "washout_entry",
+        "updated_at": now.isoformat(),
+        "signals": {
+            "FRESH": {"direction": "UP", "confidence": 0.9, "ts": now.isoformat()},
+            "OLD": {
+                "direction": "UP",
+                "confidence": 0.9,
+                "ts": (now - timedelta(hours=5)).isoformat(),
+            },
+            "NOTS": {"direction": "UP", "confidence": 0.9},
+        },
+    }
+    pruned = prune_stale_signals(state, max_age_hours=4)
+    assert set(pruned["signals"]) == {"FRESH"}
+
+
+def test_run_per_coin_ttl_publishes_only_fresh(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("ENABLE_11_STATE_ADAPTER", "1")
+    monkeypatch.setenv("SIGNAL_BUS_PERSIST", "1")
+    now = datetime.now(timezone.utc)
+    p = tmp_path / "s_state.json"
+    _write_state(
+        p,
+        updated_at=now.isoformat(),
+        signals={
+            "FRESH": {"direction": "UP", "confidence": 0.9, "price": 1.0, "ts": now.isoformat()},
+            "OLD": {
+                "direction": "UP",
+                "confidence": 0.9,
+                "price": 2.0,
+                "ts": (now - timedelta(hours=5)).isoformat(),
+            },
+        },
+    )
+    bus_path = tmp_path / "bus_state.json"
+    rc = run(
+        source="11-event-arbitrage",
+        state_path=str(p),
+        horizon="hours",
+        ttl_hours=4,
+        max_age_hours=4,
+        bus_state_path=str(bus_path),
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0, out
+    assert out["published"] == 1
+    bus = json.loads(bus_path.read_text(encoding="utf-8"))
+    assert [s["symbol"] for s in bus["signals"]] == ["FRESH"]

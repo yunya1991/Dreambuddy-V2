@@ -121,6 +121,9 @@ def _make_bare_trader(shadow_mode: bool):
     # 资金调控（下游需要用到 _apply_capital_control_to_position）：原样透传
     t._apply_capital_control_to_position = MagicMock(side_effect=lambda coin, pos, eq: (pos, "ok"))
 
+    # P1-5：影子模式会落盘子池状态文件；测试改为 spy，避免写真实 runtime 目录
+    t._write_subpool_state = MagicMock()
+
     return t
 
 
@@ -243,3 +246,39 @@ class TestShadowGateBlockedOpen:
             t.risk_manager.calc_position_size.call_count >= 1
         ), "shadow=False 闸门不生效，应走到 calc_position_size"
         assert t.okx_client.get_balance.call_count >= 1
+
+
+class TestShadowModeSubpoolState:
+    """P1-5：影子模式仍落盘子池状态（42 只读源），但不下单、不直连发布总线。"""
+
+    def test_shadow_washout_writes_state_without_bus(self):
+        t = _make_bare_trader(shadow_mode=True)
+        inf = _make_inference("UP")
+        inf["source_tag"] = "washout_entry"
+
+        t._open_position(inf)
+
+        assert t._write_subpool_state.call_count == 1
+        args, kwargs = t._write_subpool_state.call_args
+        assert args[0] == "washout_entry"
+        assert kwargs.get("publish_bus") is False
+        assert t.okx_client.market_open_long.call_count == 0
+
+    def test_shadow_event_arbitrage_writes_state(self):
+        t = _make_bare_trader(shadow_mode=True)
+        inf = _make_inference("UP")
+        inf["source_tag"] = "event_arbitrage"
+
+        t._open_position(inf)
+
+        assert t._write_subpool_state.call_count == 1
+        assert t._write_subpool_state.call_args[0][0] == "event_arbitrage"
+
+    def test_shadow_evolution_skips_subpool_state(self):
+        t = _make_bare_trader(shadow_mode=True)
+        inf = _make_inference("UP")
+        inf["source_tag"] = "evolution"
+
+        t._open_position(inf)
+
+        assert t._write_subpool_state.call_count == 0
