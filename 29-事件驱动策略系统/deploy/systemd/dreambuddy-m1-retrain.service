@@ -10,7 +10,7 @@ WorkingDirectory=/home/luke/dreambuddy
 # 每周一检查一次：新增有标签事件 ≥100 或距上次训练 ≥35 天才真正重建样本+重训；
 # 否则只做一次轻量快讯增量拉取后跳过（不重建样本、不覆盖模型）。
 # 是否 shadow_allowed 由 m1_model 门禁决定；live_allowed 永远 false（30 天 shadow 后人工审核）。
-ExecStart=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/29-事件驱动策略系统/scripts/retrain_m1_monthly.py --horizon 24h --out models --refresh-news --min-new-events 100 --max-interval-days 35 --report runtime/m1_retrain_24h.json
-ExecStart=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/29-事件驱动策略系统/scripts/retrain_m1_monthly.py --horizon 4h --out models_4h --refresh-news --min-new-events 100 --max-interval-days 35 --report runtime/m1_retrain_4h.json
+ExecStart=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/29-事件驱动策略系统/scripts/retrain_m1_monthly.py --horizon 24h --out /home/luke/dreambuddy/29-事件驱动策略系统/models --refresh-news --min-new-events 100 --max-interval-days 35 --report /home/luke/dreambuddy/29-事件驱动策略系统/runtime/m1_retrain_24h.json
+ExecStart=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/29-事件驱动策略系统/scripts/retrain_m1_monthly.py --horizon 4h --out /home/luke/dreambuddy/29-事件驱动策略系统/models_4h --refresh-news --min-new-events 100 --max-interval-days 35 --report /home/luke/dreambuddy/29-事件驱动策略系统/runtime/m1_retrain_4h.json
 TimeoutStartSec=7200
 Nice=15
