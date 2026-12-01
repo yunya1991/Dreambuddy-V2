@@ -1,6 +1,17 @@
 # 事件驱动策略系统 — 变更日志
 
-> **版本**：v2.1.1 | **更新日期**：2026-12-01
+> **版本**：v2.1.2 | **更新日期**：2026-12-01
+
+## [2.1.2] - 2026-12-01
+
+### N1 基础设施：pm_proposition_link 落库 + 到期分层评测（SPEC-29 v0.2 §17.9）
+- 19 DAL 新增 `pm_proposition_link` 表（41 表）与 `upsert_proposition_links` / `load_proposition_links`：`link_id` 由「市场 + 双侧命题 + 新闻发布时间」确定性生成，`INSERT OR REPLACE` 幂等；表结构含 N0 配对字段与 N1 评测字段（`hours_to_expiry/outcome_label/news_rule_label/p_pre/pm_mom_24h/expiry_return/evaluation_bucket`）。
+- 29 新增 `scripts/pm_n1_evaluate.py`：取 gamma 结算结果与 clob 事件前价格历史，生成「到期是否越阈 / 到期收益」标签，按 `hours_to_expiry` 固定 7d/30d 分 3 层计算 Spearman IC；用新闻实际值交叉校验结算结果，不一致配对剔除并保留审计。
+- `scripts/pm_proposition_report.py` 增加 `--write-links`（幂等落库）并保留市场 `close_time`，供 N1 计算到期时长。
+- 云端实跑（`de52b4d32`）：N0 v10 重跑 **105 对**（Fed 9 / CPI 10 / NFP 86，≥100 门禁不变）；N1 覆盖 105 市场全部可结算、98/105 有 `p_pre`、98/105 标签一致。分桶 short 101 / mid 4 / long 0，short 层 `p_pre` vs 结算 YES **IC=+0.1714（n=89）**；判定 **insufficient_buckets**（仅 1/3 层可评估），按现行 N1 判据**不算通过**，PM 保持 shadow。
+- 根因：月度宏观市场到期天然集中在短分层；长分层需年度/季度阶梯市场与新的可证伪口径。判据调整或数据扩展待用户决策，未自行放宽。
+- 写库前置：复用当日 12:34 全量备份 `dreambuddy_core_pm_20261201T123340.db`（新备份因磁盘 99% 中止，未写入生产表）；写入 105 行（batch `n0-cloud-v10` + `n1-cloud-v10`）。
+- 测试：19 仓储/schema 24 条、29 N1 工具 7 条及全量回归通过。
 
 ## [2.1.1] - 2026-12-01
 
