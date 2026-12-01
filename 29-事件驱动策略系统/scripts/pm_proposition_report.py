@@ -183,6 +183,7 @@ def main(argv: list[str] | None = None) -> int:
                     "entity": prop.entity,
                     "action": prop.action,
                     "value": prop.value,
+                    "value_hi": prop.value_hi,
                     "period": prop.period,
                     "kind": prop.kind,
                     "prop": prop,

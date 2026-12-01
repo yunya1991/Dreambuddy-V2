@@ -56,8 +56,9 @@ class Proposition:
     action: str
     value: float
     period: str = ""
-    kind: str = ""  # cpi: mom/yoy；fed: 固定 bps；nfp: 固定万人
+    kind: str = ""  # cpi: [core_]mom/[core_]yoy；fed: bps；nfp: wan
     raw: str = field(default="", compare=False)
+    value_hi: float | None = field(default=None, compare=False)  # between 区间上沿
 
     def key(self) -> tuple:
         return (self.entity, self.action, round(self.value, 4), self.period, self.kind)
@@ -129,17 +130,21 @@ def extract_news_propositions(
             action = "cut" if fed.group(1).startswith("降息") else "hike"
             out.append(Proposition("fed_rate", action, float(fed.group(2)), period, "bps", text))
 
-    # --- CPI：月率/年率 + 数值% ---
+    # --- CPI：月率/年率 + 数值%（区分核心 CPI，避免与市场 Core CPI 错配） ---
     cpi = re.search(
-        r"CPI[^0-9]{0,12}?(月率|年率|同比|环比)[^0-9\-]{0,6}(-?\d+(?:\.\d+)?)\s*%", text, re.I
+        r"(核心)?\s*CPI[^0-9]{0,12}?(月率|年率|同比|环比)[^0-9\-]{0,6}(-?\d+(?:\.\d+)?)\s*%",
+        text,
+        re.I,
     )
     if cpi:
-        kind = "mom" if cpi.group(1) in ("月率", "环比") else "yoy"
+        kind = ("core_" if cpi.group(1) else "") + (
+            "mom" if cpi.group(2) in ("月率", "环比") else "yoy"
+        )
         out.append(
             Proposition(
                 "cpi",
                 "print",
-                float(cpi.group(2)),
+                float(cpi.group(3)),
                 _cn_period(text, published),
                 kind,
                 text,
@@ -183,25 +188,69 @@ def extract_market_proposition(
     ):
         out.append(Proposition("fed_rate", "hold", 0.0, period, "bps", text))
 
-    # --- CPI：above/below X%（year-over-year / monthly） ---
-    cpi = re.search(
-        r"cpi[^0-9]{0,40}?(above|below|over|under|exceed)\s*(\d+(?:\.\d+)?)\s*%", lowered
-    )
-    if cpi:
-        action = "above" if cpi.group(1) in ("above", "over", "exceed") else "below"
-        kind = "yoy" if re.search(r"year[- ]over[- ]year|yoy|annual", lowered) else "mom"
-        out.append(Proposition("cpi", action, float(cpi.group(2)), period, kind, text))
+    # --- CPI：阶梯市场（"Core CPI MoM be 0.3%" / "or less"）或 above/below 阈值 ---
+    if "cpi" in lowered:
+        kind = ("core_" if "core cpi" in lowered else "") + (
+            "yoy" if re.search(r"\byoy\b|year[- ]over[- ]year|annual", lowered) else "mom"
+        )
+        ladder = re.search(
+            r"cpi[^0-9]{0,30}?be\s*(-?\d+(?:\.\d+)?)\s*%(?:\s*or\s*(lower|higher|less|more))?",
+            lowered,
+        )
+        if ladder:
+            suffix = ladder.group(2)
+            action = {
+                "lower": "below",
+                "less": "below",
+                "higher": "above",
+                "more": "above",
+            }.get(suffix, "exact")
+            out.append(Proposition("cpi", action, float(ladder.group(1)), period, kind, text))
+        else:
+            threshold = re.search(
+                r"cpi[^0-9]{0,40}?(above|below|over|under|exceed)\s*(\d+(?:\.\d+)?)\s*%", lowered
+            )
+            if threshold:
+                action = "above" if threshold.group(1) in ("above", "over", "exceed") else "below"
+                out.append(
+                    Proposition("cpi", action, float(threshold.group(2)), period, kind, text)
+                )
 
-    # --- 非农：above X（k / thousand） ---
-    nfp = re.search(
-        r"(nonfarm|payroll)[^0-9]{0,40}?(above|below|over|under)\s*(\d+(?:\.\d+)?)\s*(k|thousand)?",
+    # --- 就业：区间（between Xk and Yk / Xk-Yk）与单边阈值（less than / at least / more than） ---
+    jobs_range = re.search(
+        r"(?:add|gain)[^0-9]{0,20}?between\s*(\d+(?:\.\d+)?)k\s*and\s*(\d+(?:\.\d+)?)k", lowered
+    ) or re.search(r"(?:add|gain)[^0-9]{0,20}?(\d+(?:\.\d+)?)k\s*[-–]\s*(\d+(?:\.\d+)?)k", lowered)
+    jobs_one = re.search(
+        r"(?:add|gain)[^0-9]{0,30}?(less than|more than|at least|above|below|over|under)\s*(\d+(?:\.\d+)?)k",
         lowered,
     )
-    if nfp:
-        value = float(nfp.group(3))
-        unit = nfp.group(4)
-        action = "above" if nfp.group(2) in ("above", "over") else "below"
-        out.append(Proposition("nfp", action, value / 10.0 if unit else value, period, "wan", text))
+    if jobs_range:
+        out.append(
+            Proposition(
+                "nfp",
+                "between",
+                float(jobs_range.group(1)) / 10.0,
+                period,
+                "wan",
+                text,
+                float(jobs_range.group(2)) / 10.0,
+            )
+        )
+    elif jobs_one:
+        action = "below" if jobs_one.group(1) in ("less than", "below", "under") else "above"
+        out.append(Proposition("nfp", action, float(jobs_one.group(2)) / 10.0, period, "wan", text))
+    else:
+        nfp = re.search(
+            r"(nonfarm|payroll)[^0-9]{0,40}?(above|below|over|under)\s*(\d+(?:\.\d+)?)\s*(k|thousand)?",
+            lowered,
+        )
+        if nfp:
+            value = float(nfp.group(3))
+            unit = nfp.group(4)
+            action = "above" if nfp.group(2) in ("above", "over") else "below"
+            out.append(
+                Proposition("nfp", action, value / 10.0 if unit else value, period, "wan", text)
+            )
     return out
 
 
@@ -220,13 +269,24 @@ def match_score(news: Proposition, market: Proposition) -> float:
         if abs(news.value - market.value) < 1e-9:
             return score
         return score * 0.4  # 同方向不同数值，不是同一命题
-    # print（实际值）与 above/below（阈值）可通过数值比较构成预期差
+    # print（实际值）与阶梯命题可通过数值比较构成预期差
     pair = {news.action, market.action}
-    if "print" in pair and pair & {"above", "below"}:
-        threshold = market.value if market.action != "print" else news.value
+    if "print" in pair and pair & {"above", "below", "exact", "between"}:
+        condition = market if market.action != "print" else news
         actual = news.value if news.action == "print" else market.value
-        direction = "above" if market.action == "print" else market.action
-        consistent = (actual >= threshold) if direction == "above" else (actual <= threshold)
+        if condition.action == "exact":
+            tolerance = 0.05 if condition.entity == "cpi" else 1e-9
+            consistent = abs(actual - condition.value) <= tolerance + 1e-9
+        elif condition.action == "between":
+            consistent = (
+                condition.value_hi is not None and condition.value <= actual <= condition.value_hi
+            )
+        else:
+            consistent = (
+                actual >= condition.value
+                if condition.action == "above"
+                else actual <= condition.value
+            )
         return score * (0.95 if consistent else 0.2)
     return 0.0
 

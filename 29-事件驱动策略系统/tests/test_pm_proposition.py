@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import pytest
 from event_driven.pm_proposition import (
     extract_market_proposition,
     extract_news_propositions,
@@ -87,6 +88,83 @@ def test_nfp_print_vs_market_threshold():
     )[0]
     assert market.value == 7.0
     assert match_score(news, market) > 0.8
+
+
+def test_core_cpi_exact_print_match():
+    news = extract_news_propositions("美国10月核心CPI月率0.3%", published=_dt(2026, 11, 13))[0]
+    market = extract_market_proposition(
+        "Will October 2026 Core CPI MoM be 0.3%?", close_time=_dt(2026, 11, 13)
+    )[0]
+    assert (news.kind, market.kind, market.action) == ("core_mom", "core_mom", "exact")
+    assert match_score(news, market) > 0.8
+
+
+def test_core_cpi_exact_does_not_match_headline():
+    news = extract_news_propositions("美国10月CPI月率0.3%", published=_dt(2026, 11, 13))[0]
+    market = extract_market_proposition(
+        "Will October 2026 Core CPI MoM be 0.3%?", close_time=_dt(2026, 11, 13)
+    )[0]
+    assert match_score(news, market) < 0.3
+
+
+def test_cpi_exact_different_value_rejected():
+    news = extract_news_propositions("美国10月核心CPI月率0.4%", published=_dt(2026, 11, 13))[0]
+    market = extract_market_proposition(
+        "Will October 2026 Core CPI MoM be 0.3%?", close_time=_dt(2026, 11, 13)
+    )[0]
+    assert match_score(news, market) < 0.3
+
+
+@pytest.mark.parametrize(
+    ("question", "action", "kind"),
+    [
+        ("Will Core CPI MoM be 0.0% or less in July?", "below", "core_mom"),
+        ("Will Core CPI YoY be 3.0% or higher in July?", "above", "core_yoy"),
+    ],
+)
+def test_core_cpi_ladder_formats(question, action, kind):
+    props = extract_market_proposition(question, close_time=_dt(2026, 7, 31))
+    assert len(props) == 1
+    assert (props[0].action, props[0].kind, props[0].period) == (action, kind, "2026-07")
+
+
+@pytest.mark.parametrize(
+    ("question", "action", "value", "value_hi"),
+    [
+        ("US jobs added in July: Less than 25k", "below", 2.5, None),
+        ("US jobs added in July: At least 150k", "above", 15.0, None),
+        ("US jobs added in July: Between 25k and 50k", "between", 2.5, 5.0),
+        ("US jobs added in July: 200k-250k", "between", 20.0, 25.0),
+    ],
+)
+def test_jobs_ladder_formats(question, action, value, value_hi):
+    props = extract_market_proposition(question, close_time=_dt(2026, 7, 31))
+    assert len(props) == 1
+    prop = props[0]
+    assert (prop.action, prop.value, prop.value_hi, prop.period) == (
+        action,
+        value,
+        value_hi,
+        "2026-07",
+    )
+
+
+def test_nfp_print_inside_between_matches():
+    news = extract_news_propositions("美国7月非农就业人口录得7.5万人", published=_dt(2026, 8, 7))[0]
+    market = extract_market_proposition(
+        "US jobs added in July: Between 50k and 100k", close_time=_dt(2026, 8, 7)
+    )[0]
+    assert match_score(news, market) > 0.8
+
+
+def test_nfp_print_outside_between_rejected():
+    news = extract_news_propositions("美国7月非农就业人口录得17.5万人", published=_dt(2026, 8, 7))[
+        0
+    ]
+    market = extract_market_proposition(
+        "US jobs added in July: Between 50k and 100k", close_time=_dt(2026, 8, 7)
+    )[0]
+    assert match_score(news, market) < 0.3
 
 
 def test_irrelevant_text_returns_empty():
