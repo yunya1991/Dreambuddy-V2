@@ -25,7 +25,11 @@ DAY = 24 * HOUR
 NEWS_READY_MAX = 24 * HOUR
 NEWS_STALE_MAX = 36 * HOUR
 
-# 输出固定包含 8 个维度（顺序与 suggest.py 维度定义一致）
+# 深度文章（实体级）：30d 内 ready、30–90d stale、其余 missing
+DEEP_ARTICLE_READY_MAX = 30 * DAY
+DEEP_ARTICLE_STALE_MAX = 90 * DAY
+
+# 输出固定包含 10 个维度（顺序与 suggest.py 维度定义一致）
 DIMENSIONS = (
     "price",
     "compare",
@@ -35,6 +39,7 @@ DIMENSIONS = (
     "fundamental",
     "event",
     "series",
+    "deep_article",
     "prediction_market",
 )
 
@@ -93,6 +98,24 @@ def _observed(state: Mapping[str, Any], now_ts: float, stale_days: int) -> str:
     return "ready"
 
 
+def _deep_article(state: Mapping[str, Any], now_ts: float) -> str:
+    """实体级深度文章可用性：30d 内 ready、30–90d stale、其余 missing。
+
+    只认注入事实 `has_recent_article`，不按文件 mtime 或 sector 外推；
+    `degraded=True`（主库缺失/解析失败）一律 missing，避免「推荐了答不出」。
+    """
+    if state.get("degraded"):
+        return "missing"
+    if state.get("has_recent_article"):
+        return "ready"
+    newest = _as_float(state.get("newest_ts"))
+    if newest is None:
+        return "missing"
+    if now_ts - newest <= DEEP_ARTICLE_STALE_MAX:
+        return "stale"
+    return "missing"
+
+
 def _wilson_conf_ok(state: Mapping[str, Any]) -> bool:
     """AC17：低样本 ready 降级为 stale。
 
@@ -135,6 +158,8 @@ def evaluate(
                 out[dim] = _resolved(state)
             elif dim in {"fundamental", "event"}:
                 out[dim] = _observed(state, now, stale_days)
+            elif dim == "deep_article":
+                out[dim] = _deep_article(state, now)
             elif dim == "prediction_market":
                 if not state.get("non_empty"):
                     out[dim] = "missing"

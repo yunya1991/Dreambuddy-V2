@@ -58,6 +58,13 @@ _DAL_ROOT = os.path.abspath(
 if _DAL_ROOT not in sys.path:
     sys.path.insert(0, _DAL_ROOT)
 
+# SPEC-54e v0.4：深度文章只读展示，主库在 18-数据获取中心（events/bodies）
+_DATA_CENTER_ROOT = os.path.abspath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "18-数据获取中心")
+)
+if _DATA_CENTER_ROOT not in sys.path:
+    sys.path.insert(0, _DATA_CENTER_ROOT)
+
 # SPEC-54e P0：联想推荐门控所需的轻量元数据路径（只 stat/exists，不预跑重查询）
 _PROJECT_ROOT = os.path.abspath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
@@ -328,6 +335,14 @@ def _availability_facts(symbol, derived):
         facts["news"] = {"mtime_ts": int(st.st_mtime), "non_empty": st.st_size > 64}
     except Exception:
         facts["news"] = {"mtime_ts": 0, "non_empty": False}
+    try:
+        facts["deep_article"] = _deep_article_facts(symbol=symbol)
+    except Exception:
+        facts["deep_article"] = {
+            "has_recent_article": False,
+            "newest_ts": None,
+            "degraded": True,
+        }
     # fundamental / event：P0 默认不查 DAL（SPEC §4.4 允许不生成候选，FAIL-OPEN 为少推荐）
     return facts
 
@@ -412,9 +427,14 @@ def _attach_suggestions(result, symbol, subject=None, peer=None):
     if subject:
         # 主题模式：新闻看制品新鲜度；美股主题额外点亮龙头池相关维度
         facts = _availability_facts("", derived)
+        deep_status = _evaluate_availability(
+            {"deep_article": _deep_article_facts(subject=subject)},
+            now_ts=int(time.time()),
+        ).get("deep_article", "missing")
         availability = {
             "news": _evaluate_availability(facts, now_ts=int(time.time())).get("news", "missing"),
             "event": "ready",
+            "deep_article": deep_status,
         }
         if str(subject) in (_STOCK_SUBJECT, "宏观"):
             try:
@@ -2441,6 +2461,333 @@ def exec_news_search(message):
     }
 
 
+# ── 深度文章展示（SPEC-54e v0.4）：只读参考，不训练/不写库/不作推理或交易证据 ──
+_DEEP_EVENTS_PATH = os.environ.get("DEEP_ARTICLES_EVENTS_PATH") or os.path.join(
+    _DATA_CENTER_ROOT, "data_center", "events", "events.jsonl"
+)
+_DEEP_BODIES_PATH = os.environ.get("DEEP_ARTICLES_BODIES_PATH") or os.path.join(
+    _DATA_CENTER_ROOT, "data_center", "events", "bodies.jsonl"
+)
+_DEEP_INDEX_CACHE = {"key": None, "rows": []}
+_DEEP_WINDOW_HISTORY = ("历史", "上月", "更早", "之前", "90天", "90 天")
+_DEEP_RELEVANT_SUBJECTS = {
+    "美股": ("美股", "纳斯达克", "纳指", "标普", "道指", "道琼斯"),
+    "港股": ("港股", "恒生"),
+    "A股": ("A股", "沪深", "上证", "深证", "创业板"),
+    "黄金": ("黄金", "金价", "XAU"),
+    "原油": ("原油", "油价", "WTI", "布伦特"),
+    "外汇": ("美元指数", "外汇", "汇率"),
+    "宏观": ("宏观", "经济数据", "GDP", "CPI", "非农", "美联储", "利率"),
+}
+
+
+def _deep_enabled():
+    raw = (os.environ.get("DEEP_ARTICLE_ENABLED", "1") or "1").strip().lower()
+    return raw not in ("0", "false", "off", "no")
+
+
+def _deep_window_days(message):
+    msg = str(message or "")
+    if any(w in msg for w in _DEEP_WINDOW_HISTORY):
+        return 90
+    try:
+        return int(os.environ.get("DEEP_ARTICLE_WINDOW_DAYS", "30") or 30)
+    except ValueError:
+        return 30
+
+
+def _deep_cache_key():
+    try:
+        e = os.stat(_DEEP_EVENTS_PATH)
+        b = os.stat(_DEEP_BODIES_PATH)
+        return (e.st_mtime_ns, e.st_size, b.st_mtime_ns, b.st_size)
+    except Exception:
+        return None
+
+
+def _deep_index():
+    """构建深度文章索引（约 270 行），按 (events,bodies) 的 (mtime,size) 缓存。"""
+    key = _deep_cache_key()
+    if key is None:
+        return []
+    if _DEEP_INDEX_CACHE.get("key") == key:
+        return _DEEP_INDEX_CACHE["rows"]
+    rows = []
+    try:
+        from data_center.events.body_store import load_bodies  # noqa: PLC0415
+
+        bodies = load_bodies(_DEEP_BODIES_PATH)
+        with open(_DEEP_EVENTS_PATH, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                body = bodies.get(str(ev.get("body_ref") or "").split("#")[-1]) or {}
+                text = str(body.get("content_text") or "")
+                length = int(body.get("content_len") or len(text))
+                is_article = ev.get("subtype") == "article"
+                if not is_article and length < 800:
+                    continue
+                rows.append(
+                    {
+                        "body_id": str(body.get("id") or ""),
+                        "title": str(ev.get("title") or body.get("title") or ""),
+                        "source": str(ev.get("source") or body.get("source") or ""),
+                        "event_time": str(ev.get("event_time") or ""),
+                        "source_url": str(ev.get("source_url") or body.get("url") or ""),
+                        "symbols": [str(s).upper() for s in (ev.get("symbols") or [])],
+                        "content_text": text,
+                        "content_len": length,
+                        "is_article": is_article,
+                    }
+                )
+    except Exception:
+        rows = []
+    _DEEP_INDEX_CACHE["key"] = key
+    _DEEP_INDEX_CACHE["rows"] = rows
+    return rows
+
+
+def _deep_entity_terms(symbol=None, subject=None):
+    terms = set()
+    sym = (symbol or "").upper()
+    if sym:
+        terms.add(sym)
+        for alias in ENTITY_ALIASES.get(sym, []):
+            if alias and len(alias) >= 2:
+                terms.add(str(alias))
+        try:
+            terms.add(label_of(sym))
+        except Exception:
+            pass
+    subj = str(subject or "").strip()
+    if subj:
+        terms.add(subj)
+        for kw in _DEEP_RELEVANT_SUBJECTS.get(subj, ()):
+            terms.add(kw)
+    return {t for t in terms if t}
+
+
+def _deep_match(row, terms):
+    if not terms:
+        return False
+    if any(s in terms for s in row.get("symbols") or []):
+        return True
+    text = str(row.get("title") or "").lower()
+    return any(t.lower() in text for t in terms)
+
+
+def _deep_ts(value):
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return None
+
+
+def _deep_article_facts(symbol=None, subject=None):
+    """实体级可用性事实：只读深度文章索引，不解析全量事件。"""
+    if not _deep_enabled():
+        return {"has_recent_article": False, "newest_ts": None, "degraded": True}
+    rows = _deep_index()
+    if not rows:
+        return {"has_recent_article": False, "newest_ts": None, "degraded": True}
+    terms = _deep_entity_terms(symbol=symbol, subject=subject)
+    if not terms:
+        return {"has_recent_article": False, "newest_ts": None, "degraded": False}
+    now = time.time()
+    ready_cut = 30 * 86400
+    newest = None
+    for row in rows:
+        if not _deep_match(row, terms):
+            continue
+        ts = _deep_ts(row.get("event_time"))
+        if ts is None:
+            continue
+        if newest is None or ts > newest:
+            newest = ts
+        if now - ts <= ready_cut:
+            return {"has_recent_article": True, "newest_ts": int(ts), "degraded": False}
+    return {
+        "has_recent_article": False,
+        "newest_ts": int(newest) if newest else None,
+        "degraded": False,
+    }
+
+
+def _deep_claim_view(row):
+    """F3 展示标签（只读，不写库）：失败返回空 dict。"""
+    text = str(row.get("content_text") or "").strip()
+    if not text:
+        return {}
+    try:
+        from data_center.processing.factor_extractor import (  # noqa: PLC0415
+            extract_dominance_claim,
+        )
+
+        claim = extract_dominance_claim(
+            text,
+            doc_id=str(row.get("body_id") or ""),
+            published_at=str(row.get("event_time") or ""),
+        )
+    except Exception:
+        return {}
+    factor = claim.get("dominant_factor")
+    if not factor:
+        return {}
+    direction = claim.get("direction") or "neutral"
+    horizon = claim.get("horizon") or "days"
+    conf = claim.get("confidence_in_text") or 0.0
+    return {
+        "text": (
+            f"作者主张（仅展示，非本项目观点）：主导因素 {factor}，方向 {direction}，"
+            f"周期 {horizon}，文中置信 {conf}"
+        ),
+        "source": "emergence_f3",
+        "claim": {
+            "dominant_factor": factor,
+            "direction": direction,
+            "horizon": horizon,
+            "confidence_in_text": conf,
+        },
+    }
+
+
+def exec_deep_article_search(message):
+    """深度文章展示检索：多篇观点、只读参考、零 LLM、零写库。"""
+    if not _deep_enabled():
+        return {
+            "success": True,
+            "intent": "deep_article_search",
+            "handled": True,
+            "degraded": True,
+            "answer": "深度文章展示已关闭（DEEP_ARTICLE_ENABLED=false）",
+            "data": {"items": [], "core_views": []},
+        }
+    symbol = _resolve_symbol(message) or ""
+    subject = None if symbol else _suggest_subject(message)
+    if not symbol and not subject:
+        return {
+            "success": True,
+            "intent": "deep_article_search",
+            "handled": True,
+            "degraded": True,
+            "answer": "请说明想看的资产或主题（如 BTC / 美股 / 宏观）",
+            "data": {"items": [], "core_views": []},
+        }
+    rows = _deep_index()
+    if not rows:
+        return {
+            "success": True,
+            "intent": "deep_article_search",
+            "handled": True,
+            "degraded": True,
+            "answer": "深度文章主库暂不可用（events/bodies 缺失）",
+            "data": {"items": [], "core_views": [], "scanned": 0, "deep_scanned": 0},
+        }
+    terms = _deep_entity_terms(symbol=symbol, subject=subject)
+    window_days = _deep_window_days(message)
+    cut = time.time() - window_days * 86400
+    hits = []
+    for row in rows:
+        if not _deep_match(row, terms):
+            continue
+        ts = _deep_ts(row.get("event_time"))
+        if ts is None or ts < cut:
+            continue
+        hits.append(row)
+
+    def _title_hit(row):
+        text = str(row.get("title") or "").lower()
+        return 0 if any(t.lower() in text for t in terms) else 1
+
+    hits.sort(
+        key=lambda r: (
+            _title_hit(r),
+            0 if r.get("is_article") else 1,
+            -int(r.get("content_len") or 0),
+            -(_deep_ts(r.get("event_time")) or 0.0),
+        )
+    )
+    seen = set()
+    uniq = []
+    for row in hits:
+        k = row.get("body_id") or row.get("source_url") or row.get("title")
+        if not k or k in seen:
+            continue
+        seen.add(k)
+        uniq.append(row)
+    top = uniq[:5]
+    label_on = (os.environ.get("DEEP_ARTICLE_F3_LABEL", "1") or "1").strip().lower() not in (
+        "0",
+        "false",
+        "off",
+        "no",
+    )
+    core_views = []
+    for row in top:
+        core_views.append(
+            {
+                "body_id": row.get("body_id"),
+                "title": row.get("title"),
+                "source": row.get("source"),
+                "event_time": row.get("event_time"),
+                "url": row.get("source_url"),
+                "excerpt": (row.get("content_text") or "").strip()[:120],
+                "view": _deep_claim_view(row) if label_on else {},
+            }
+        )
+    entity = symbol or subject or ""
+    if not top:
+        return {
+            "success": True,
+            "intent": "deep_article_search",
+            "handled": True,
+            "degraded": False,
+            "answer": f"近 {window_days} 天未检索到「{entity}」相关深度文章（共扫描 {len(rows)} 篇）",
+            "data": {
+                "entity": entity,
+                "window_days": window_days,
+                "scanned": len(rows),
+                "deep_scanned": len(rows),
+                "matched": 0,
+                "items": [],
+                "core_views": [],
+            },
+        }
+    lines = []
+    for i, cv in enumerate(core_views, 1):
+        ts = (cv.get("event_time") or "")[:16].replace("T", " ")
+        lines.append(f"{i}. [{ts}] {cv['title']}（{cv['source']}）")
+        if cv.get("excerpt"):
+            lines.append(f"   {cv['excerpt']}")
+        if cv.get("view", {}).get("text"):
+            lines.append(f"   {cv['view']['text']}")
+    answer = (
+        f"「{entity}」近 {window_days} 天相关深度文章 {len(top)} 篇（共扫描 {len(rows)} 篇）。"
+        "以下为原文观点展示，仅供参考，不构成本项目结论或交易建议：\n" + "\n".join(lines)
+    )
+    return {
+        "success": True,
+        "intent": "deep_article_search",
+        "handled": True,
+        "degraded": False,
+        "answer": answer,
+        "data": {
+            "entity": entity,
+            "window_days": window_days,
+            "scanned": len(rows),
+            "deep_scanned": len(rows),
+            "matched": len(top),
+            "items": core_views,
+            "core_views": core_views,
+        },
+    }
+
+
 def exec_event_listing(message):
     """【legacy】旧版事件罗列（newsflash od_event_type 口径）：保留可调用，不参与主链路。"""
     etype = _match_event_type(message)
@@ -3378,6 +3725,8 @@ def main():
             result = exec_whale_flow(message)
         elif intent == "calendar_event":
             result = exec_calendar_event(message)
+        elif intent == "deep_article_search":
+            result = exec_deep_article_search(message)
         elif intent == "event_listing":
             result = exec_event_listing(message)
         elif intent == "event_line_query":

@@ -1,9 +1,9 @@
 # SPEC-54e L1 对话式联想推荐（追问去重 + 下一跳 + L2 升级）
 
-- 版本：v0.3（2026-11-30，逐项目评估 + 源码级逆向解析 + 继承清单 + 验证方案）
-- 状态：评估/逆向完成，待评审；评审通过后进入 P0 落地
-- 关联：SPEC-54（能力聚合层 / §14 MERS / §15 Discovery）、SPEC-54d（卡片动态推荐）、SPEC-41-L1 新闻意图检索、`48-涌现架构`（ASIL D2/D3 闭环）
-- 涉及模块：`54-L1架构能力聚合层`、`3.1-FRONTEND`、`39-金融语义蒸馏系统`（只读制品）
+- 版本：v0.4（2026-12-01，v0.3 + 深度文章联想维度 + 核心观点两档；用户已确认方案 C）
+- 状态：v0.1–v0.4 已评审（§十一）；P0.5 已落地，待验收
+- 关联：SPEC-54（能力聚合层 / §14 MERS / §15 Discovery）、SPEC-54d（卡片动态推荐）、SPEC-41-L1 新闻意图检索、`48-涌现架构`（ASIL D2/D3 闭环 + D1 深度文章三层解构）、`18-数据获取中心`（深度文章事件与正文主库）
+- 涉及模块：`54-L1架构能力聚合层`、`3.1-FRONTEND`、`39-金融语义蒸馏系统`（只读制品）、`18-数据获取中心`（只读事件/正文）、`48-涌现架构`（只 import F3）
 
 ## §0 Executive Summary
 
@@ -20,6 +20,11 @@
    形成「联想推荐 → 能力缺口 → D2/D3 涌现新能力 → 下次 L1 可直答」的闭环。
 7. **v0.3 追加：对 16 个成熟项目/范式做逐项评估与源码级逆向解析**，产出继承清单
    （继承 3 / 部分继承 9 / 延后 1 / 拒绝 3），并规定「继承必须过消融 + 黄金集」的验证门槛（§3.4–§3.8）。
+8. **v0.4 追加：新增「深度文章」联想维度（`deep_article`）**，复用同一套 RRF+MMR 与 chip 链路；
+   新增确定性 L1 执行器 `exec_deep_article_search`（联想 chip 与直接提问共用同一执行器）。
+   **定位（2026-12-01 用户裁决）**：文章内容只做**信息展示与参考**，默认给**多篇不同观点**提供思考维度；
+   **不用于训练、不写入任何库、不作为推理/交易证据**。分工是「文章提供多种路径，涌现架构提供最优路径」。
+   单篇结构化主张（F3）仅作展示标签、可关闭；自然语言摘要仅在用户点击后走 L2（详见 §4.9）。
 
 ### 0.1 关键决策（ADR）
 
@@ -38,6 +43,12 @@
 | ADR-11 | 维度稀有度用 **IDF** 降权，热门维度（price）不再霸榜 | 与 ES MLT 的 `min_doc_freq/max_doc_freq` 同一动机：抑制「到处都是」的词/维度 |
 | ADR-12 | 图邻接用 **α^hop 衰减（α=0.7，hop≤2）**，不做随机游走/PPR | 无点击图可游走；hitting-time/PPR 的前提（query-click 二部图）在本系统不存在 |
 | ADR-13 | 拒绝 ANN（faiss/milvus）与 DPP，P0 用穷举 + MMR | 候选 ≤24、查询量级 10³，Faiss 官方指引明确「少量查询用 Flat 精确检索」；DPP 在 K=3 时收益不抵实现与解释成本 |
+| ADR-14 | `deep_article` 作为第 10 个联想维度（现有 8 基础维 + prediction_market = 9），复用 RRF+MMR，不新建排序器 | 候选规模仍 ≤24，避免双实现漂移；新维度自动参与维度 IDF |
+| ADR-15 | 深度文章事实源唯一为 `18/.../data_center/events/{events,bodies}.jsonl` | 单一事实源；**禁止**读 `backfill/` 目录，避免训练侧语料与运行时口径分叉 |
+| ADR-16 | 深度判定 `subtype=="article"` 优先、`content_len>=800` 兜底，不引入 LLM 分类 | 采集器已显式标注 `subtype`（wallstreetcn `/articles`）；规则可复现、零 token |
+| ADR-17 | 核心观点定位为**展示性参考**：默认给多篇文章的不同观点；F3 单篇主张仅作展示标签（可关闭），自然语言摘要必须用户点击触发 L2 | 主链路零模型调用、可审计；展示内容不构成推理证据，成本/隐私由用户显式承担 |
+| ADR-18 | v0.4 按**实体命中**生成 `deep_article` 候选，不按 sector 外推；BTC/ETH 可由 `symbols` 命中 | 与 ADR-5「不推荐不可执行项」一致：实体无深度文章时不生成候选 |
+| ADR-19 | 深度文章为**只读展示层**：不用于训练、不写入任何库（含认知库/案例库）、不作为推理或交易信号输入 | 2026-12-01 用户裁决；与 D1「文章不入推理链路」不冲突——展示不是推理；文章提供多路径，涌现架构提供最优路径 |
 
 ### 0.2 不做什么
 
@@ -78,6 +89,8 @@
 | MERS 关系注册表 | `54/data/relationship_registry.db`（§14.5） | `target/metric/method/rank_ic/n/status/eval_at/data_version` |
 | 新闻 24h | `39/hot_news.json` | `generated_at / window_h / top[] / clusters[]` |
 | 新闻 30d | `39/news_digest.json` | `generated_at / window_days / items[].symbols|topics|event_type|importance|sentiment` |
+| 深度文章 | `18-数据获取中心/data_center/events/events.jsonl` + `bodies.jsonl` | `subtype=article`（wallstreetcn 深度）、`content_len`、`title/source/source_url/event_time`、`body_ref→content_text` |
+| 核心观点（涌现） | `18/.../processing/factor_extractor.py` F3 | `dominant_factor / dominant_dimension / direction / horizon / confidence_in_text / supporting_factors / opposing_factors / evidence_spans`（结构化，非自然语言） |
 | 卡片推荐 | `artifacts/cards/recommendation.json`（SPEC-54d） | `rule_id / wilson5 / wilson20 / n` |
 | L1 执行器 | `data_query_executor.py` + `l1_route_signal.py` | 19 个可执行意图（含 `event_listing` 新闻检索） |
 
@@ -409,16 +422,19 @@ suggest 引擎（纯函数，无 I/O）
 | fundamental | `fundamental_valuation` | 当前资产 |
 | event | `calendar_event` / `event_analysis` | 当前资产 + 事件类型 |
 | series | `metric_series` | 相关性 top1 指标 |
+| deep_article | `deep_article_search` | 当前资产 / 市场主题（v0.4 仅传统金融） |
 
 生成规则（确定性白名单）：
 
-1. 基础边：同资产 → 8 个维度各一条（若可用）；
+1. 基础边：同资产 → 10 个维度各一条（若可用）；
 2. 结果派生边：
    - `top_correlation` → top1 指标 → `metric_series`（该指标近 30 日）
    - `persistence_strength` → 该资产 → `news` + `calendar_event`
    - `price_query` → 该资产 → `persistence_strength` / `leader_compare`
    - `event_listing` → 命中主题 → `event_analysis` / `fundamental_valuation`
-3. 禁止边：跨资产无关联的维度（除非用户显式对比）。
+3. 深度文章边：同资产近 30d 存在 `subtype=="article"` 或 `content_len>=800` 且标题/实体命中 → 生成 1 条（hop=0）；
+   `persistence_strength / price_query / event_listing` 之后作为派生下一跳（hop=1）；
+4. 禁止边：跨资产无关联的维度（除非用户显式对比）。
 
 ### 4.3 会话状态与去重（P0）
 
@@ -444,11 +460,14 @@ suggest 引擎（纯函数，无 I/O）
 |---|---|---|
 | news（24h） | `hot_news.generated_at` ≤ 24h 且 `top` 非空 | 不生成候选 |
 | news（30d） | `news_digest.generated_at` ≤ 36h 且 `items` 非空 | 不生成候选 |
+| deep_article | 注入事实：近 30d 存在 `subtype=="article"` 或 `content_len>=800`，且标题/`symbols` 命中当前资产或主题 → ready；仅有 30–90d 旧文 → stale；无命中 → missing | 不生成候选（**实体级判定**，不按 sector 外推；BTC/ETH 可由 `symbols` 命中） |
 | correlation | MERS 注册表存在 `status ∈ {stable, candidate}` 且 `eval_at` ≤ 7d | 降级到静态能力（不推荐） |
 | persistence / compare / price | 资产在 `leader_registry` 且覆盖天数满足 `min_n` | 不生成候选 |
 | fundamental / event | DAL 最新观测在阈值内（默认 7d / 事件窗口内） | 不生成候选 |
 
 > **本地事实**：`54-L1架构能力聚合层/data/relationship_registry.db` 在本地工作区**不存在**（仅云端有）。本地开发/单测一律走注入的 `availability` 桩；运行时缺失即 `correlation=unavailable`（FAIL-OPEN 为少推荐，不报错）。
+>
+> **本地事实（v0.4）**：深度文章主库 `18-数据获取中心/data_center/events/{events,bodies}.jsonl` 在本地存在且持续更新（2026-12-01 实测 12,603 事件 / 12,668 正文），但 `sector` 全为 `macro`；odaily/英文 crypto 深度仅在 `backfill/` 目录、未入 events，故 v0.4 只对传统金融主题生成 `deep_article` 候选。
 
 实现约束：门控只读**轻量元数据**（文件 `generated_at`、注册表一行、manifest `min_n`），
 禁止为候选预跑重查询；任何异常按 `unavailable` 处理，FAIL-OPEN 为「少推荐」而非报错。
@@ -477,17 +496,17 @@ Stage 4 配额：维度数 <2 时用第 4 名不同维度替换末位
 {
   "suggestions": [
     {
-      "id": "sug:event_listing:ETH:news24h",
+      "id": "sug:deep_article_search:NVDA:deep_article",
       "kind": "next_question",
-      "intent": "event_listing",
-      "dimension": "news",
-      "entity": "ETH",
-      "label": "看看以太坊最近 24 小时的重要新闻",
-      "query": "以太坊最新新闻",
-      "reason": "延续性偏强，需消息面交叉验证",
+      "intent": "deep_article_search",
+      "dimension": "deep_article",
+      "entity": "NVDA",
+      "label": "英伟达相关深度文章",
+      "query": "英伟达深度文章",
+      "reason": "看完价格，需要长文逻辑交叉验证",
       "score": 0.83,
       "availability": "ready",
-      "evidence_ref": "hot_news.json@2026-11-30T11:29:19Z"
+      "evidence_ref": "events.jsonl#body_id=2046af0a01332504"
     }
   ]
 }
@@ -495,13 +514,19 @@ Stage 4 配额：维度数 <2 时用第 4 名不同维度替换末位
 
 - `query` 必须能被现有执行器消费（沿用 hooks 的可执行短语约束）；
 - `reason` 使用固定模板，不调用 LLM；
-- `evidence_ref` 指向制品/注册表，便于审计与复盘。
+- `evidence_ref` 指向制品/注册表，便于审计与复盘；
+- `core_view` **不属于**联想候选契约：单篇/多篇观点在执行器结果 `data.core_views` 中返回（§4.9.3），
+  避免候选生成期伪造对正文的依赖。
 
 ### 4.7 接口改动
 
 | 位置 | 改动 |
 |---|---|
-| `l1agg/suggest.py`（新增） | 两个纯函数：`generate_candidates(...)` + `rank_candidates(..., limit=3, lam=0.7)`；另导出 `build_suggestions()` 编排壳 |
+| `l1agg/suggest.py`（新增） | 两个纯函数：`generate_candidates(...)` + `rank_candidates(..., limit=3, lam=0.7)`；另导出 `build_suggestions()` 编排壳；**v0.4** 新增 `deep_article` 维度与 `_label/_reason` 分支 |
+| `data_query_executor.py` `exec_deep_article_search`（新增，v0.4） | 在 `sys.path` 显式加入 `18-数据获取中心` 根路径；确定性检索 `events/bodies`：实体/主题 + 30d 窗口 + `subtype=="article"` 优先 + 长文兜底；返回多篇 `data.core_views`（标题/来源/时间/URL/首段摘要 + 可选 F3 展示标签）；按 `(mtime,size)` 缓存；零 LLM、零写库 |
+| `l1_route_signal.py`（v0.4） | `_EXECUTOR_ATTRS["deep_article_search"]="exec_deep_article_search"`；新增意图正则（深度/深度文章/研报/长文/解读）；加入 `EXECUTOR_AVAILABILITY_INTENTS` |
+| `src/lib/l1-intent-registry.ts`（v0.4） | 新增 `deep_article_search` 的 `fallbackPattern`，保证前端 L1 门控可命中 |
+| `l1agg/availability.py`（v0.4） | `DIMENSIONS` 增 `deep_article`；新增 `_deep_article(state, now, 30d)` 分支，读注入事实 `{has_recent_article, newest_ts, degraded}`：30d 内=ready、30–90d=stale、其余=missing；**不复用** `_observed`（其只读 mtime 且超期返回 missing） |
 | `data_query_executor.py` | `_attach_hooks()` 改为 `_attach_suggestions()`：保留文本兜底，新增结构化字段；透传 `current` / `asked` |
 | `l1_route_signal.py` | 透传 `asked / session_id` 到执行器上下文；`_unknown_result` 增加 `escalation` 候选（当前 `handled=false` 直接返回，无结构化出口） |
 | `src/app/api/agent/chat/route.ts` `tryL1Direct()` | **必须改**：现仅传 `message/intent/trace_id`（`route.ts:81` 附近），需加 `asked[]`、`session_id`；L1 非直答时不再 `return null` 丢弃（L206-221），改为把 `data.suggestions`/escalation 透传给调用方 |
@@ -591,11 +616,89 @@ Stage 4 配额：维度数 <2 时用第 4 名不同维度替换末位
 
 ---
 
+## §4.9 深度文章联想与观点展示（v0.4，展示性只读）
+
+### 4.9.0 定位与边界（2026-12-01 用户裁决）
+
+- 文章内容只做**信息展示与参考**：默认给**多篇不同观点**，帮助用户看到不同思考维度；
+- **不用于训练、不写入任何库（含认知库/案例库/回测库）、不作为推理或交易信号输入**；
+- 分工：**文章提供多种路径，涌现架构（48）提供最优路径**；
+- 与 D1「文章不进入推理链路」不冲突：本功能是**展示层读取**，不是推理输入。
+
+### 4.9.1 数据事实与边界（实测 2026-12-01）
+
+| 事实 | 值 | 影响 |
+|---|---|---|
+| 主库 | `events.jsonl` 约 1.26 万条；`bodies.jsonl` 约 1.27 万条（实时增长，数字统一写“约”） | 运行时唯一事实源 |
+| 深度标记 | `subtype=="article"`（wallstreetcn 深度，约 160 行）；`content_len>=800` 兜底（合计约 270 条候选） | 判定无需 LLM |
+| 去重后 | `article` 唯一标题约 110 个，存在重复行 | 输出按 `body_id`/URL 去重 |
+| 资产覆盖 | `symbols` 含 BTC/ETH 的 article 约 7 篇；NVDA 约 57 篇；AAPL/MSFT 主要靠标题命中（少） | **实体级门控**，不按 sector 外推 |
+| 观点标签 | F3 `extract_dominance_claim()` 结构化输出 | 仅展示，零 token |
+
+### 4.9.2 候选与检索口径
+
+- 候选单元：`(deep_article_search, entity, deep_article)`；
+- 可用性：实体级近 30d 命中 → ready；30–90d → stale；无 → missing（§4.4）；
+- 检索（`exec_deep_article_search`）：
+  1. 实体/主题归一（复用 `_resolve_symbol` + `ENTITY_ALIASES` + 主题词）；
+  2. 时间窗与门控**一致**：默认 30d；问句含「历史/上月」→ 90d；「最近/最新」仍 30d，只影响排序不缩小窗口；
+  3. 命中：标题或 `symbols` 含实体/主题别名；
+  4. 排序：`subtype=="article"` 优先 → `content_len` 降序 → `event_time` 降序；
+  5. 去重后上限 5 条；0 命中输出扫描量/深度量，**禁止编造**；
+  6. `degraded`：主库缺失或近 30d 实体无深度文章时置 true 并说明。
+- 答案形态：多篇列表（标题 + 来源 + 时间 + 原文链接 + 首段摘要 ≤120 字），**不做 LLM 摘要**。
+
+### 4.9.3 观点展示（多篇不同视角，展示性）
+
+执行器结果 `data.core_views` 返回数组，每篇一条：
+
+```json
+{
+  "body_id": "2046af0a01332504",
+  "title": "阻止美联储加息的最快方式：美股“以死相逼”",
+  "source": "wallstreetcn",
+  "event_time": "2026-11-22T03:52:52Z",
+  "url": "https://wallstreetcn.com/articles/...",
+  "excerpt": "首段摘要（≤120 字）",
+  "view": {
+    "text": "作者主张（仅展示，非本项目观点）：主导因素 macro.rate，方向偏空，周期 days，文中置信 0.8",
+    "source": "emergence_f3",
+    "claim": {"dominant_factor": "macro.rate", "direction": "bearish", "horizon": "days", "confidence_in_text": 0.8}
+  }
+}
+```
+
+- `view` 为**展示标签**：由 F3 `extract_dominance_claim(content_text, doc_id, published_at)` 生成，固定前缀「作者主张（仅展示，非本项目观点）」；
+- 多篇观点**并列呈现**，不合成单一结论、不排序出“最优文章”；最优路径由 48 涌现架构负责；
+- `DEEP_ARTICLE_F3_LABEL=false` 可关闭 `view`，只保留文章列表；
+- 无因素 → 省略 `view`，**禁止**拼造观点。
+
+### 4.9.4 与涌现架构的关系（只读展示，不复制、不越界）
+
+- 48 的 F1/F2/F3 是训练侧（SPEC-D1：文章不进入推理链路）；本功能**只在展示层调用 F3 规则函数**生成标签，不读训练产物、不把标签当证据；
+- **禁止**把 `factor_prior.json` 的聚合结论当作某篇文章的观点（聚合 ≠ 单篇主张）；
+- 不因本功能回写认知库、不产生交易信号、不写入案例库/回测库。
+
+### 4.9.5 FAIL-OPEN、开关与性能
+
+| 开关 | 默认 | 作用 |
+|---|---|---|
+| `DEEP_ARTICLE_ENABLED` | `true` | 关闭后不生成 `deep_article` 候选与执行器 |
+| `DEEP_ARTICLE_WINDOW_DAYS` | `30` | 检索/门控窗口 |
+| `DEEP_ARTICLE_F3_LABEL` | `true` | 是否展示 F3 单篇主张标签 |
+| `CORE_VIEW_LLM_ENABLED` | `false` | 打开后才允许 L2 摘要（P1，不在 P0.5） |
+
+- 性能：events/bodies 按 `(mtime,size)` 缓存解析结果；仅对命中 Top5 解析正文，禁止每次全量重读；p95 预算 ≤300ms（首读冷启动除外）；
+- 任何异常：候选不生成、执行器返回 `degraded=true` 的空列表、`core_views` 省略；**不影响**原答案与其他联想。
+
+---
+
 ## §五、实施计划
 
 | 阶段 | 内容 | 验收出口 |
 |---|---|---|
 | P0（1 迭代） | `suggest.py`：`generate_candidates`（邻接+派生+可用性）+ `rank_candidates`（RRF+MMR+配额）+ `build_suggestions` 编排壳；执行器替换 `_attach_hooks`；**route.ts 透传 asked 并在 Agent 关闭/未命中分支产出 escalation**；黄金会话夹具 + 评估脚本 + 单测/契约测试 | G1/G3/G4 通过；§3.7.2 硬门禁全绿；现有 L1 答案无回归 |
+| P0.5（v0.4，1 迭代） | `exec_deep_article_search` + `deep_article` 维度 + **实体级**可用性门控 + 路由/前端意图注册 + 多篇 `core_views` 展示 + F3 展示标签（可关）+ 缓存 + 单测/契约测试；L2 摘要不在本阶段 | 深度文章 chip 可点击并命中 L1；多篇观点并列展示、不合成结论；无实体命中不推荐；不写任何库；现有答案无回归 |
 | P1（1 迭代） | 结果派生下一跳（相关性 top1 → 指标序列；延续性 → 新闻/事件）；前端 AgentChatPanel chip（含 escalation）；`/api/agent/chat` 透传 asked；**escalation 写入 48-涌现架构 gap 流（聚合）** | G2/G5 通过；新闻缺失时自动不推荐；gap 可被 D2 读取 |
 | P2（按需） | Thompson Sampling 仅对 3 个坑位重排；曝光/点击埋点；**高频 escalation 聚类进 D3 意图涌现，验证后登记新能力** | 累计 ≥1000 曝光且离线 NDCG 有提升才上线；新意图通过门禁 |
 
@@ -624,6 +727,15 @@ Stage 4 配额：维度数 <2 时用第 4 名不同维度替换末位
 | AC17 | `avail_conf` 必须调用 `l1agg.mers.wilson_lower_bound`，且**只用于 `avail_conf<0.5` 的 stale 降级判定**（不得乘进名次分）；`suggest.py` 内不得重复实现 Wilson 公式（AST/import 断言） |
 | AC18 | 黄金集评估脚本输出 Executability@3 / DupRate / NDCG@3 / DimDiv@3 / Determinism；NDCG 使用 L1 真实下一轮标签（<50 轮时仅报告不计门槛），且必须优于「固定 4 钩子」基线；前三项达 §3.7.2 门槛 |
 | AC19 | 纯函数 1000 次调用 p95 ≤15ms（不含执行器 I/O） |
+| AC20 | `deep_article` 候选与执行器只读 `18/.../data_center/events/{events,bodies}.jsonl`；AST/import 断言**不引用** `backfill/`；写接口 mock 断言**零写**（认知库/案例库/回测库） |
+| AC21 | 实体级近 30d 无 `subtype=="article"` 且无 `content_len>=800` 命中时，不出现 `deep_article` 候选；30–90d 旧文只出 `stale` |
+| AC22 | `deep_article_search` 命中实体返回 `handled=true` 且 `degraded=false`；0 命中返回 `handled=true` + 扫描量/深度量，**不编造**；可用性 ready 时执行器必须 ≥1 命中（窗口一致） |
+| AC23 | `data.core_views` 为多篇数组（1–5 篇）；`view.source=="emergence_f3"` 时必须与同输入 `extract_dominance_claim` 一致；`DEEP_ARTICLE_F3_LABEL=false` 时无 `view` |
+| AC24 | 主链路零模型调用（mock 断言）；本功能不写入认知库/案例库/回测库（写接口 mock 断言零调用）；`l2_summary` 仅 P1 点击产生 |
+| AC25 | BTC/ETH 若 `symbols` 命中 article 则可生成候选，否则 missing；**不得**再出现“crypto 恒 missing”表述 |
+| AC26 | 多篇观点**并列展示**，不合成单一结论、不输出“最优文章”；`core_views` 顺序按 §4.9.2 排序键稳定可复现 |
+| AC27 | events/bodies 解析按 `(mtime,size)` 缓存；同一请求不重复全量读；p95 ≤300ms（冷启动除外） |
+| AC28 | 展示内容统一带「作者主张（仅展示，非本项目观点）」前缀；输出不含训练/写入/交易字段 |
 
 ---
 
@@ -636,6 +748,7 @@ Stage 4 配额：维度数 <2 时用第 4 名不同维度替换末位
 5. **消融**：§3.7.3 A0–A8 一键脚本，输出 Markdown 表（CI 不跑，发布前跑）；
 6. **前端**：chip 渲染与点击（testing-library）；
 7. **回归**：L1 直答答案文本与 `route_signal` 不变。
+8. **深度文章（v0.4）**：`exec_deep_article_search` 单测（实体命中 / 时间窗 / `subtype` 优先 / 长文兜底 / 0 命中 / 主库缺失 FAIL-OPEN）+ `core_view` F3 复现性 + 路由命中 + 前端 chip 点击。
 
 ---
 
@@ -656,6 +769,12 @@ Stage 4 配额：维度数 <2 时用第 4 名不同维度替换末位
 | IDF 在候选过少时失真 | 退化安全（单条/等频时 `idf_norm≡1`）；AC16 固化 |
 | 黄金集标签主观、被后续改动污染 | 标签由白名单规则生成 + 一次性人工确认 + 冻结；只增不改，变更升版本号 |
 | 双打分器（rrf/linear）长期并存 | 只保留一个迭代；A5 结论出来后删除 `linear` 分支（写入 P1 待办） |
+| 深度文章被误判为快讯（或反之） | `subtype=="article"` 优先，`content_len>=800` 仅兜底；门控只读事件元数据 |
+| 展示观点被误用为推理/训练/交易输入 | 固定前缀「仅展示，非本项目观点」；不写任何库（mock 断言零写）；不产生交易信号；涌现架构仍是唯一最优路径输出口 |
+| 多篇观点被误读为“已合成结论” | 并列展示、不合成、不排名“最优文章”；提示“观点仅供参考” |
+| L2 摘要成本/时延 | `CORE_VIEW_LLM_ENABLED` 默认关闭；P1 才做；仅点击触发；按 `body_id` 缓存 |
+| 实体无深度文章导致「联想很窄」 | 实体级门控，无命中不推荐；odaily→events 合并列为 P1 前置项 |
+| 长文正文读取拖慢 L1 | events/bodies 按 `(mtime,size)` 缓存；仅解析命中 Top5 正文首段；p95 ≤300ms（冷启动除外） |
 
 回滚：`SUGGESTIONS_ENABLED=false` 退回 4 钩子文本（保留 `current` 排除，避免立刻看到重复问题）；
 `ESCALATION_ENABLED=false` 独立关闭 L2 升级推荐与 gap 写入，不影响普通联想。
@@ -674,6 +793,10 @@ Stage 4 配额：维度数 <2 时用第 4 名不同维度替换末位
 8. 主打分器最终选 RRF 还是线性？（建议 RRF；以 §3.7.3 A5 消融结果为准，NDCG 差距 <2% 时选 RRF）
 9. 黄金集 `expected_next` 由谁一次性确认？（建议产品/用户本人评审时确认，之后冻结）
 10. `linear` 分支保留多久？（建议 1 个迭代后删除，避免双实现漂移）
+11. **（v0.4 已决）** 深度文章覆盖：先传统金融（events 主库），crypto 待 odaily 入 events 后扩展。
+12. **（v0.4 已决）** 核心观点形态：方案 C（默认 F3 结构化主张 + 点击触发 L2 摘要）。
+13. **（v0.4 已决）** 落点：扩展本 SPEC 至 v0.4，不新开 SPEC。
+14. **（v0.4 已决）** 入口：联想 chip 与直接提问共用 `exec_deep_article_search`。
 
 ---
 
@@ -695,6 +818,31 @@ Stage 4 配额：维度数 <2 时用第 4 名不同维度替换末位
 | 10 | Airbnb/LinkedIn 为未取原文的次级证据却判「继承」 | 降级为「部分继承（仅结构）」并标注证据强度 | §3.4 #3 |
 
 遗留（不阻塞 P0）：`rrf/linear` 双打分器只保留一个迭代（§九-10）；DDD/DPP 触发条件见 §3.4 #8。
+
+---
+
+## §十一、v0.4 评审纪要与修复对照（2026-12-01）
+
+> 独立评审（子代理只读核对代码+数据）结论：不可直接落地；4 个 P0。用户裁决 P0-1 后按下表修复。
+
+| # | 级别 | 评审发现 | 修复 | 落点 |
+|---|---|---|---|---|
+| 1 | P0 | 运行时用 F3 单篇主张作答案，越过 D1「文章不进入推理链路」 | **用户裁决**：深度文章为只读展示层，多篇不同观点，不训练/不写库/不作推理或交易证据；涌现架构提供最优路径 | ADR-19、§4.9.0、§4.9.4 |
+| 2 | P0 | `_observed` 只读 mtime、超期返回 missing，无实体命中；会 ready 但 0 命中 | 新增 `_deep_article(state, now, 30d)` 分支，读注入事实 `{has_recent_article,newest_ts,degraded}` | §4.7、§4.4、§4.9.2 |
+| 3 | P0 | “crypto 恒 missing”事实错误（BTC/ETH 可由 `symbols` 命中） | 改为实体级判定；删除 sector 外推 | §4.9.1、ADR-18、AC25 |
+| 4 | P0 | `data_query_executor` 的 `sys.path` 不含 18，直接 import F3 会失败 | 执行器显式加入 `18-数据获取中心` 根路径，并懒加载 F3 | §4.7 |
+| 5 | P1 | 维度计数错：现有 9（含 prediction_market），deep_article 是第 10 | 改为“第 10 个/10 个维度” | ADR-14、§4.2 |
+| 6 | P1 | `core_view` 放在 next_question 候选契约，候选期无正文 | 移出候选，改为执行器结果 `data.core_views`（多篇） | §4.6、§4.9.3 |
+| 7 | P1 | 每次全量读 10MB 正文与 p95 冲突；云端主库未验证 | 按 `(mtime,size)` 缓存、仅解析 Top5 正文；缺失 FAIL-OPEN；p95 ≤300ms | §4.9.5、AC27、§八 |
+| 8 | P1 | 门控 30d 与查询“最新→7d”不一致 | 统一 30d；“历史/上月”才 90d；“最近”只影响排序 | §4.9.2、AC22 |
+| 9 | P1 | article 重复行多、多为宏观综述，单篇观点弱相关 | 按 `body_id`/URL 去重；实体级双命中；默认多篇并列 | §4.9.1、§4.9.3、AC26 |
+| 10 | P1 | AAPL/MSFT 不在 symbols，与 `DEFAULT_STOCK_POOL` 口径不一致 | 门控与执行器统一“标题或 symbols 命中” | §4.9.2 |
+| 11 | P2 | 计数漂移（12,603/12,668 → 12,614/12,679） | 文档统一写“约”，避免精确数 | §4.9.1 |
+| 12 | P2 | `evidence_ref` 示例 `body_id=…` 与 `bodies.jsonl#id` 不一致 | 改为 `bodies.jsonl#<id>` | §4.6 |
+| 13 | P2 | 缺开关关闭、缓存幂等、云端缺失等 AC | 新增 AC26–AC28 | §六 |
+| 14 | P2 | “sector 全 macro ⇒ crypto 缺失”属错误外推 | 删除该外推，改实体级 | §4.9.1 |
+
+遗留（不阻塞 P0.5）：L2 摘要（`CORE_VIEW_LLM_ENABLED`）留 P1；odaily→events 合并留 P1。
 
 ---
 
@@ -737,3 +885,10 @@ Stage 4 配额：维度数 <2 时用第 4 名不同维度替换末位
 - L1 未命中原因码：`3.1-FRONTEND/scripts/l1_route_signal.py:L842-L1000`（`l1_no_executor / analysis_requires_l2 / compound_query / recall_empty`）
 - Agent 关闭与未配置提示：`src/app/api/agent/chat/route.ts:L915-L961`
 - 缺口闭环入口：`48-涌现架构/asil/emergence_loop.py:L469-L507`（D2 `_load_open_gaps`）、`L1-L6`（D3 意图涌现 + D2 架构涌现）
+- 深度文章主库：`18-数据获取中心/data_center/events/events.jsonl`、`bodies.jsonl`（`subtype=="article"` 判深度；`body_ref` 解析正文）
+- 深度文章采集：`18-数据获取中心/data_center/collectors/tradefin/wallstreetcn_collector.py`（`/articles` 深度 + `/articles/{id}?extract=1` 正文）
+- 涌现 F3：`18-数据获取中心/data_center/processing/factor_extractor.py:L380-L463`（`extract_dominance_claim`）
+- 联想维度表：`54-L1架构能力聚合层/l1agg/suggest.py:L37-L51`
+- 可用性维度：`54-L1架构能力聚合层/l1agg/availability.py:L28-L39`、`L112-L148`
+- 执行器注册：`3.1-FRONTEND/scripts/l1_route_signal.py:L223-L253`、`L311-L322`
+- 前端意图注册：`3.1-FRONTEND/src/lib/l1-intent-registry.ts:L186-L191`

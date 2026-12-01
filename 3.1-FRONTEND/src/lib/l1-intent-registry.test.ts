@@ -82,6 +82,15 @@ describe("l1-intent-registry v2 静态门控（零回归）", () => {
     expect(fallbackIntent("议息会议结果怎么看")).not.toBe("calendar_event");
   });
 
+  it("深度文章展示意图（SPEC-54e v0.4，只读参考）", () => {
+    for (const message of ["美股深度文章", "英伟达深度研报", "BTC深度解读"]) {
+      expect(fallbackIntent(message)).toBe("deep_article_search");
+      expect(canHandleL1("deep_article_search", message)).toBe(true);
+    }
+    // 不抢「深度分析」类策略问句
+    expect(fallbackIntent("深度分析一下BTC")).not.toBe("deep_article_search");
+  });
+
   it("预测市场只读取数先于事件/价格/分析意图", () => {
     const cases: Array<[string, string]> = [
       ["预测市场热榜前 10", "prediction_market_hotlist"],

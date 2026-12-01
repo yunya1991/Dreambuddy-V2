@@ -248,6 +248,8 @@ _EXECUTOR_ATTRS = {
     "persistence_strength": "exec_persistence_strength",
     # SPEC-41-L1-新闻意图检索 §7：新闻检索走 news_digest/hot_news，不再推 L2
     "event_listing": "exec_news_search",
+    # SPEC-54e v0.4：深度文章展示（只读参考，不训练/不写库）
+    "deep_article_search": "exec_deep_article_search",
     # SPEC-54e：美股龙头排名（数据来自 l1agg.stock_ranking，周度冻结）
     "stock_ranking": "exec_stock_ranking",
 }
@@ -311,6 +313,8 @@ R_DETERMINISTIC_REGISTRY = "deterministic_keyword_registry"
 EXECUTOR_AVAILABILITY_INTENTS = frozenset(
     {
         "event_listing",
+        # 深度文章只读展示：本地 events/bodies，自带 degraded FAIL-OPEN
+        "deep_article_search",
         # 以下执行器同样读本地制品/DAL 且自带 degraded FAIL-OPEN：
         # 云端认知库不可用时 evaluate_route 走静态兜底 → 一律交 L2，
         # 前端表现为「基本面/数据研究/技术图表没有钩子」。这里按"确定性取数"直答。
@@ -456,6 +460,11 @@ _FALLBACK_PATTERNS = [
     # 新闻罗列（listing）先于主题/数值类意图：问"新闻/消息/热点"是取条目，
     # 不是数值查询（否则「通胀主题的新闻」被 data_query 吃掉）。
     # 演化语义由更早的 event_line_query 优先承接（见 SPEC §4.4 划界规则）。
+    # 深度文章展示（SPEC-54e v0.4）：只读参考，先于事件罗列/分析
+    (
+        "deep_article_search",
+        re.compile(r"深度文章|深度研报|长文|研报解读|深度解读|相关文章"),
+    ),
     (
         "event_listing",
         re.compile(

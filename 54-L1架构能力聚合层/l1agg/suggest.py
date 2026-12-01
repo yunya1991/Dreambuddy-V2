@@ -44,6 +44,7 @@ _DIMENSIONS: Tuple[Tuple[str, str], ...] = (
     ("fundamental", "fundamental_valuation"),
     ("event", "calendar_event"),
     ("series", "metric_series"),
+    ("deep_article", "deep_article_search"),
 )
 _DIM_INTENT = dict(_DIMENSIONS)
 _DIM_INTENT["prediction_market"] = "prediction_market_search"
@@ -66,6 +67,7 @@ _INTENT_DIM = {
     "calendar_event": "event",
     "event_analysis": "event",
     "metric_series": "series",
+    "deep_article_search": "deep_article",
     "prediction_market_hotlist": "prediction_market",
     "prediction_market_search": "prediction_market",
     "prediction_market_detail": "prediction_market",
@@ -111,6 +113,8 @@ def _label(dimension: str, symbol: str, *, metric: str = "", peer: str = "") -> 
         return (f"{short}相关经济事件", f"{short}相关经济事件")
     if dimension == "series":
         return (f"{metric}近 30 日走势", f"{metric}近30日走势")
+    if dimension == "deep_article":
+        return (f"{short}相关深度文章", f"{short}深度文章")
     if dimension == "prediction_market":
         return (f"{short}相关预测市场", f"{symbol.upper()} 相关预测市场")
     return (short, short)
@@ -125,12 +129,14 @@ def _reason(current: Mapping[str, object], dimension: str, hop: int) -> str:
         return "趋势延续性偏强，需要消息面交叉验证"
     if hop >= 1 and intent == "price_query" and dimension == "persistence":
         return "看完价格，需要判断这段涨跌是趋势还是噪声"
+    if dimension == "deep_article":
+        return "看多篇长文的不同观点，与涌现结论交叉参考（仅展示）"
     if intent and dimension == _INTENT_DIM.get(intent):
         return "同维度延伸，补充上一轮结论的边界"
     return "与本轮实体直接相关，可作为下一步核对"
 
 
-_SUBJECT_DIMENSIONS = ("news", "event")
+_SUBJECT_DIMENSIONS = ("news", "event", "deep_article")
 # 美股主题：用已回填 3 年日线的龙头池做实体，而非退化为「只有新闻」
 STOCK_SUBJECT = "美股"
 DEFAULT_STOCK_POOL: Tuple[str, ...] = ("NVDA", "AAPL", "MSFT")
@@ -165,6 +171,8 @@ def _subject_label(dimension: str, subject: str) -> Tuple[str, str]:
         return (f"{subject}最近 24 小时新闻", f"{subject}最新新闻")
     if dimension == "event":
         return (f"{subject}相关经济事件", f"{subject}相关经济事件")
+    if dimension == "deep_article":
+        return (f"{subject}相关深度文章", f"{subject}深度文章")
     return (subject, subject)
 
 
@@ -239,6 +247,13 @@ def generate_candidates(
             if str(current.get("intent") or "") != "event_listing":
                 _push("news", leader_sym, reason=f"{leader_sym}是{STOCK_SUBJECT}龙头，先看消息面")
             _push(
+                "deep_article",
+                subj,
+                reason="多篇长文提供不同思路（仅展示，不构成结论）",
+                label="美股相关深度文章",
+                query="美股深度文章",
+            )
+            _push(
                 "compare",
                 leader_sym,
                 peer_arg=runner_sym,
@@ -287,6 +302,13 @@ def generate_candidates(
                 reason="宏观数据最终作用于美股，看消息面如何定价",
                 label="美股最近 24 小时新闻",
                 query="美股最新新闻",
+            )
+            _push(
+                "deep_article",
+                subj,
+                reason="多篇长文提供不同思路（仅展示，不构成结论）",
+                label="宏观相关深度文章",
+                query="宏观深度文章",
             )
             out.sort(key=lambda c: (_DIM_ORDER.get(str(c["dimension"]), 99),) + _sort_pair_key(c))
             return out
@@ -383,6 +405,12 @@ def generate_candidates(
         _add("persistence", sym, hop=1)
     if str(current.get("intent") or "") == "event_listing":
         _add("fundamental", sym, hop=1)
+    if str(current.get("intent") or "") in {
+        "persistence_strength",
+        "price_query",
+        "event_listing",
+    }:
+        _add("deep_article", sym, hop=1)
 
     out.sort(key=lambda c: (_DIM_ORDER.get(str(c["dimension"]), 99),) + _sort_pair_key(c))
     return out
