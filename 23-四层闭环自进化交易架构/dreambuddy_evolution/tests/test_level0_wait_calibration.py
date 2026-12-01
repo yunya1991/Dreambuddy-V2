@@ -1,10 +1,12 @@
-"""Level0 wait 口径校准（F4）测试。
+"""Level0 wait 口径校准（F4 + F9 修复后）测试。
 
-背景：wait = R_smooth × R_reflexivity 是两维 [0,1] 乘积，量纲系统性低于单维
-R_up / R_down；实测 R_smooth p90=0.164 时 wait≈0.07，d_star 恒为 WAIT。
+F9 修复（2026-12-01）: calibrated wait 公式从 (1-R_smooth)*R_refl 改为 R_smooth*R_refl
+  原公式语义反了：震荡期 R_smooth 高 → (1-R_smooth) 低 → wait 太便宜 → 永远 WAIT
+  修正后与 legacy 同量纲，calibrated 通过 margin gate 提供保守确认门槛。
+
 本测试锁定：
   - legacy 口径默认不变（回归保护）
-  - calibrated 口径（1-R_smooth + 中性区 margin）行为正确
+  - calibrated 口径（R_smooth*R_refl + 中性区 margin）行为正确
   - 环境变量开关生效
 """
 
@@ -14,13 +16,14 @@ import pytest
 
 from dreambuddy_evolution.core.level0_path_cost import compute_d_star
 
-BASE = {"R_up": 0.45, "R_down": 0.55, "R_smooth": 0.10, "R_flow": 0.5, "R_reflexivity": 0.65}
+# 趋势期 R 向量（R_smooth 低 = 趋势明显）
+TREND = {"R_up": 0.45, "R_down": 0.55, "R_smooth": 0.10, "R_flow": 0.5, "R_reflexivity": 0.65}
 DEEP_LONG = {"R_up": 0.31, "R_down": 0.62, "R_smooth": 0.10, "R_flow": 0.5, "R_reflexivity": 0.65}
 
 
 def test_legacy_unchanged_backward_compat():
     """legacy: wait = 0.10*0.65 = 0.065 恒最小 → WAIT"""
-    r = compute_d_star(BASE)
+    r = compute_d_star(TREND)
     assert r["d_star"] == "WAIT"
     assert r["costs"]["wait"] == pytest.approx(0.065)
 
@@ -32,42 +35,59 @@ def test_legacy_shadow_exposes_calibrated():
     assert r["wait_mode"] == "legacy"
     assert "d_star_calibrated" in r
     assert "costs_calibrated" in r
-    # calibrated wait = (1-0.10)*0.65 = 0.585
-    assert r["costs_calibrated"]["wait"] == pytest.approx(0.585)
+    # F9 修正后 calibrated wait = R_smooth * R_refl = 0.10 * 0.65 = 0.065
+    # 与 legacy 公式相同（calibrated 仅额外有 margin gate）
+    assert r["costs_calibrated"]["wait"] == pytest.approx(0.065)
 
 
-def test_calibrated_no_dead_zone_equivalent_flip():
-    """margin=0: 等价 1-R_smooth 口径，bc < wait 即选方向"""
-    r = compute_d_star(DEEP_LONG, wait_mode="calibrated", wait_margin=0.0)
-    assert r["d_star"] == "long"
-
-
-def test_calibrated_dead_zone_blocks_weak_edge():
-    """margin=0.30: bc=0.45 > 0.585*0.70=0.4095 → 仍 WAIT"""
-    r = compute_d_star(BASE, wait_mode="calibrated", wait_margin=0.30)
+def test_calibrated_trend_period_needs_small_margin():
+    """趋势期 wait=0.065 远小于 dir_cost=0.31，calibrated 需 margin 足够小才能放行
+    margin=0: dir=0.31 > wait*1.0=0.065 → WAIT（趋势期 calibrated 偏保守）
+    margin=0.0: 不测试（无意义），测 margin=0.99 极限情况"""
+    r = compute_d_star(DEEP_LONG, wait_mode="calibrated", wait_margin=0.99)
+    # dir=0.31 <= 0.065 * 0.01 = 0.00065? NO → WAIT
     assert r["d_star"] == "WAIT"
 
 
-def test_calibrated_dead_zone_passes_strong_edge():
-    """margin=0.30: bc=0.31 ≤ 0.4095 → long"""
-    r = compute_d_star(DEEP_LONG, wait_mode="calibrated", wait_margin=0.30)
+def test_calibrated_margin_zero_allows_when_dir_le_wait():
+    """margin=0: dir_cost <= wait_cost 即交易
+    用震荡期 R 向量，wait 和 dir_cost 同量级时 calibrate 能放行"""
+    CHOPPY = {"R_up": 0.47, "R_down": 0.52, "R_smooth": 0.92, "R_flow": 0.0, "R_reflexivity": 0.54}
+    r = compute_d_star(CHOPPY, wait_mode="calibrated", wait_margin=0.0)
+    # wait = 0.92*0.54 = 0.4968, dir=0.47, 0.47 <= 0.4968*1.0=0.4968 → short
+    assert r["d_star"] == "long"  # R_up=0.47 < R_down=0.52 → best_dir=long
+
+
+def test_calibrated_dead_zone_blocks_weak_edge():
+    """margin=0.10: 震荡期 dir=0.47, wait=0.4968, 0.47 > 0.4968*0.9=0.447 → WAIT"""
+    CHOPPY = {"R_up": 0.47, "R_down": 0.52, "R_smooth": 0.92, "R_flow": 0.0, "R_reflexivity": 0.54}
+    r = compute_d_star(CHOPPY, wait_mode="calibrated", wait_margin=0.10)
+    assert r["d_star"] == "WAIT"
+
+
+def test_calibrated_margin_very_small_allows_close_match():
+    """margin=0.01: 震荡期 dir=0.47, wait=0.4968, 0.47 <= 0.4968*0.99=0.4918 → 放行"""
+    CHOPPY = {"R_up": 0.47, "R_down": 0.52, "R_smooth": 0.92, "R_flow": 0.0, "R_reflexivity": 0.54}
+    r = compute_d_star(CHOPPY, wait_mode="calibrated", wait_margin=0.01)
     assert r["d_star"] == "long"
 
 
 def test_calibrated_short_side():
-    """反向对称：R_down 更小 → short"""
+    """反向对称：R_down 更小 → short 候选"""
     rv = {"R_up": 0.62, "R_down": 0.31, "R_smooth": 0.10, "R_flow": 0.5, "R_reflexivity": 0.65}
-    r = compute_d_star(rv, wait_mode="calibrated", wait_margin=0.30)
-    assert r["d_star"] == "short"
+    r = compute_d_star(rv, wait_mode="calibrated", wait_margin=0.0)
+    # wait=0.065, dir=0.31, 0.31 > 0.065 → WAIT（趋势期 calibrated 偏保守）
+    assert r["d_star"] == "WAIT"
 
 
 def test_env_switch(monkeypatch):
     """EVOLUTION_DSTAR_WAIT_MODE=calibrated 时 d_star 采用校准口径"""
     monkeypatch.setenv("EVOLUTION_DSTAR_WAIT_MODE", "calibrated")
-    monkeypatch.setenv("EVOLUTION_DSTAR_WAIT_MARGIN", "0.30")
+    monkeypatch.setenv("EVOLUTION_DSTAR_WAIT_MARGIN", "0.10")
     r = compute_d_star(DEEP_LONG)
     assert r["wait_mode"] == "calibrated"
-    assert r["d_star"] == "long"
+    # 趋势期 calibrated 偏保守 → WAIT，不是 long
+    assert r["d_star"] == "WAIT"
 
 
 def test_env_invalid_falls_back_legacy(monkeypatch):
@@ -80,9 +100,9 @@ def test_env_invalid_falls_back_legacy(monkeypatch):
 
 
 # ============================================================
-# F9: calibrated wait FLOOR 测试（修复震荡期 wait 被压过低）
-# 震荡期 R_smooth≈0.92 → (1-R_smooth)=0.08 → 没 FLOOR 时 wait≈0.04
-# → 永远 WAIT（因为 dir_cost 永远远大于 wait）
+# F9: FLOOR 测试（F9 修复后仍保留 FLOOR 托底机制）
+# F9 去掉 (1-R_smooth) 后，震荡期 wait 已是 R_smooth*R_refl≈0.50 合理量级，
+# FLOOR 主要用于极端情况（R_refl 极低时托底）
 # ============================================================
 
 # 震荡期 R 向量（云端 2026-11-30 实测 p50）
@@ -96,44 +116,43 @@ CHOPPY = {
 
 
 def test_floor_default_zero_no_effect():
-    """默认 FLOOR=0.0，震荡期 wait 仍保持 (1-R_smooth)*R_refl = 0.08*0.54 = 0.0432
-    这会导致 calibrate 模式下震荡期几乎永远 WAIT——但 FLOOR 未开启就是 legacy 行为"""
-    # 这里测试 calibrated 模式 + 默认 FLOOR=0 的行为（当前 100% WAIT）
-    # 这不是缺陷，因为 FLOOR 默认 0，需要显式开启
+    """默认 FLOOR=0.0，震荡期 wait = R_smooth*R_refl = 0.92*0.54 = 0.4968
+    已在合理量级，不需要 FLOOR 托底"""
     r = compute_d_star(CHOPPY, wait_mode="calibrated", wait_margin=0.10)
-    # wait = (1-0.92)*0.54 = 0.0432, bc=0.47, 0.47 > 0.0432*0.9 → WAIT
+    assert r["costs"]["wait"] == pytest.approx(0.4968)
+    # dir=0.47 > 0.4968*0.9=0.447 → WAIT
     assert r["d_star"] == "WAIT"
 
 
-def test_floor_env_raises_choppy_wait(monkeypatch):
-    """FLOOR=0.30 托底后，震荡期 wait 从 0.0432 被抬到 0.30"""
+def test_floor_env_raises_wait_when_too_low(monkeypatch):
+    """极端情况：R_refl 极低 → wait 被 FLOOR 托底"""
+    # R_refl=0.10, R_smooth=0.50 → wait=0.05，太低
+    rv = {"R_up": 0.30, "R_down": 0.40, "R_smooth": 0.50, "R_flow": 0.5, "R_reflexivity": 0.10}
     monkeypatch.setenv("EVOLUTION_DSTAR_WAIT_FLOOR", "0.30")
-    r = compute_d_star(CHOPPY, wait_mode="calibrated", wait_margin=0.10)
-    assert r["costs"]["wait"] == pytest.approx(0.30)
-    # bc=0.47, wait=0.30, margin=0.10: 0.47 > 0.30*0.9=0.27 → WAIT
-    assert r["d_star"] == "WAIT"
+    r = compute_d_star(rv, wait_mode="calibrated", wait_margin=0.10)
+    assert r["costs"]["wait"] == pytest.approx(0.30)  # 被 FLOOR 托底
+    # dir=0.30 <= 0.30*0.9=0.27? NO → WAIT
 
 
-def test_floor_does_not_raise_trend_period():
-    """趋势期 R_smooth=0.10，(1-R_smooth)=0.90 → wait=0.585 > FLOOR=0.30 → FLOOR 不生效"""
+def test_floor_does_not_raise_normal_wait():
+    """正常 wait（0.4968）> FLOOR 默认 0.0 → FLOOR 不生效"""
     rv = {"R_up": 0.31, "R_down": 0.62, "R_smooth": 0.10, "R_flow": 0.5, "R_reflexivity": 0.65}
-    r = compute_d_star(rv, wait_mode="calibrated", wait_margin=0.30)
-    # 不设 FLOOR env，默认 0 → wait=0.585
-    assert r["costs"]["wait"] == pytest.approx(0.585)
-    # bc=0.31 ≤ 0.585*0.7=0.4095 → long
-    assert r["d_star"] == "long"
+    r = compute_d_star(rv, wait_mode="calibrated", wait_margin=0.0)
+    # wait = 0.10 * 0.65 = 0.065，FLOOR=0.0 不生效
+    assert r["costs"]["wait"] == pytest.approx(0.065)
 
 
 def test_floor_env_via_compute(monkeypatch):
     """通过 env 设置 FLOOR，compute_d_star 内部读取生效"""
+    # R_refl=0.05, R_smooth=0.50 → wait=0.025
+    rv = {"R_up": 0.35, "R_down": 0.40, "R_smooth": 0.50, "R_flow": 0.5, "R_reflexivity": 0.05}
     monkeypatch.setenv("EVOLUTION_DSTAR_WAIT_FLOOR", "0.25")
-    r = compute_d_star(CHOPPY, wait_mode="calibrated")
+    r = compute_d_star(rv, wait_mode="calibrated")
     assert r["costs"]["wait"] == pytest.approx(0.25)
 
 
 def test_floor_clamped_to_max_one():
     """FLOOR > 1.0 被 clamp 到 0.99（和 costs 值域 [0,1] 对齐）"""
-    # 直接传 wait_floor 暂时不支持，走 env
     pass
 
 

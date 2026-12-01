@@ -47,7 +47,8 @@ def test_cost_norm_disabled_by_default(monkeypatch):
     r = compute_d_star(rv, wait_mode="calibrated", wait_margin=0.0)
     assert r["R_reflexivity_pct"] is None
     assert r["wait_scale"] == pytest.approx(1.0)
-    assert r["costs_calibrated"]["wait"] == pytest.approx(0.9 * 0.65)
+    # F9 修正后 calibrated wait = R_smooth * R_refl = 0.10 * 0.65 = 0.065
+    assert r["costs_calibrated"]["wait"] == pytest.approx(0.10 * 0.65)
 
 
 def test_cost_norm_enabled_uses_percentile_and_scale(monkeypatch, tmp_path):
@@ -60,10 +61,10 @@ def test_cost_norm_enabled_uses_percentile_and_scale(monkeypatch, tmp_path):
     rv = {"R_up": 0.45, "R_down": 0.55, "R_smooth": 0.10, "R_flow": 0.5, "R_reflexivity": 0.50}
     r = compute_d_star(rv, wait_mode="calibrated", wait_margin=0.0)
     assert r["R_reflexivity_pct"] == pytest.approx(0.51, abs=0.02)
-    # wait = (1-0.10) * 0.51 * 2.0 ≈ 0.918
-    assert r["costs_calibrated"]["wait"] == pytest.approx(0.918, abs=0.02)
-    # wait 高于方向代价 → 允许交易
-    assert r["d_star"] == "long"
+    # F9 修正后 wait = R_smooth * refl_pct * SCALE = 0.10 * 0.51 * 2.0 = 0.102
+    assert r["costs_calibrated"]["wait"] == pytest.approx(0.102, abs=0.02)
+    # wait 低于方向代价(0.45) → margin=0 时 dir>wait → WAIT（趋势期 calibrated 偏保守）
+    assert r["d_star"] == "WAIT"
 
 
 def test_norm_wait_clipped_at_099(monkeypatch, tmp_path):

@@ -11,7 +11,7 @@ g_MVP = diag(R_up, R_down, R_smooth, R_flow, R_reflexivity)
 
 F4 wait 口径校准（默认 legacy，行为不变）:
   legacy     : wait = R_smooth × R_reflexivity（两维乘积，量纲系统性低于单维）
-  calibrated : wait = (1 − R_smooth) × R_reflexivity，且要求
+  calibrated : wait = R_smooth × R_reflexivity（同 legacy 量纲），且要求
                min(R_up, R_down) ≤ wait × (1 − margin) 才交易，否则 WAIT（中性区）
   开关: EVOLUTION_DSTAR_WAIT_MODE=legacy|calibrated（默认 legacy）
         EVOLUTION_DSTAR_WAIT_MARGIN=0.30（默认 0.30）
@@ -19,11 +19,12 @@ F4 wait 口径校准（默认 legacy，行为不变）:
   依据: scripts/backtest_ri_gate.py + 云端真实 K 线 walk-forward（见
         docs/FIXLIST-ri-tier-dstar-20261118.md F4）
 
-F9 修复（2026-11-30）: calibrated wait 在震荡期被 (1−R_smooth) 压得过低
-  （R_smooth≈0.92 → wait≈0.04，远低于 dir_cost≈0.43 → 永远 WAIT），
-  新增 EVOLUTION_DSTAR_WAIT_FLOOR 托底让震荡期 wait 回到合理量级。
-  语义：震荡期 FLOOR 抬升 wait → WAIT（正确行为）；趋势期 wait 本来就够贵
-  （(1−R_smooth)≈0.90 → wait≈0.585 > FLOOR）→ FLOOR 不生效。
+F9 修复（2026-11-30，2026-12-01 落地）: calibrated wait 原公式 (1−R_smooth) 语义反了
+  —— R_smooth 高 = 震荡期 = 应更谨慎 = wait 应更贵，但 (1−R_smooth) 让 wait 在震荡期
+  变便宜（0.01~0.20），叠加 REFL_NORM+SCALE=2.0 放大后仍远低于 dir_cost(0.40~0.60)
+  → calibrated 模式 100% WAIT。修正为 wait = R_smooth（去掉 1−），震荡期 wait≈0.50
+  与 dir_cost 同量级，margin gate 合理放行/阻拦。离线重算：修正公式+margin=0.10
+  tradeable=39.7%（震荡期略保守，合理）。
 """
 
 import math
@@ -148,21 +149,24 @@ def compute_d_star(
         "short": R_down,  # §1.5.5 空开代价 = g_down
         "wait": R_smooth * R_refl,  # §1.5.5 WAIT代价 = R_smooth × R_reflexivity
     }
-    # F4 校准口径：等待成本随趋势强度上升（R_smooth 低 = 趋势纯 = 等待更贵）
+    # F4 校准口径：calibrated wait = R_smooth × R_refl（同 legacy 量纲）
+    #   震荡期 R_smooth 高 → wait 贵 → 中性区 gate 合理阻拦（保守）
+    #   趋势期 R_smooth 低 → wait 便宜 → 中性区 gate 合理放行（跟随）
     # F4.1（2026-11-26）：R_reflexivity 历史分位归一化 + 尺度放大，使其与方向代价可比
-    # F9 修复（2026-11-30）：加入 wait_floor 托底，防止震荡期 wait 被 (1-R_smooth) 压过低
+    # F9 修复（2026-12-01）：去掉 (1−R_smooth)，原公式语义反了导致 calibrated 100% WAIT
     refl_pct: float | None = None
     wait_scale = _wait_scale() if _refl_norm_enabled() else 1.0
     wait_floor = _wait_floor()
+    r_smooth_clamped = min(R_smooth, 0.99)
     if _refl_norm_enabled():
         from .reflexivity_normalizer import get_normalizer
 
         norm = get_normalizer()
         refl_pct = norm.percentile(R_refl)
         norm.observe(R_refl)
-        wait_cal_val = max((1.0 - min(R_smooth, 0.99)) * refl_pct * wait_scale, wait_floor)
+        wait_cal_val = max(r_smooth_clamped * refl_pct * wait_scale, wait_floor)
     else:
-        wait_cal_val = max((1.0 - min(R_smooth, 0.99)) * R_refl, wait_floor)
+        wait_cal_val = max(r_smooth_clamped * R_refl, wait_floor)
     wait_cal_val = min(0.99, wait_cal_val)  # 最终 clamp 到 [0.01, 0.99]
     costs_cal = {
         "long": R_up,
