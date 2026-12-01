@@ -139,43 +139,55 @@ def _month_windows(start: str, end: str):
             year, month = year + 1, 1
 
 
-def _gamma_closed_markets(*, start: str, end: str, page_size: int = 500, max_pages: int = 2):
-    """按月窗口分页拉已结算市场，覆盖新闻历史区间，避免深分页扫全站。"""
+MACRO_TAGS = ("100328", "102000")  # gamma: economy + macro-indicators
+
+
+def _gamma_closed_markets(
+    *,
+    start: str,
+    end: str,
+    tags: tuple[str, ...] = MACRO_TAGS,
+    page_size: int = 100,
+    max_pages: int = 3,
+):
+    """按宏观标签 + 月份窗口分页拉已结算市场，覆盖新闻历史区间。"""
     out: list[dict] = []
-    for first, last in _month_windows(start, end):
-        for page in range(max_pages):
-            url = (
-                f"{GAMMA_API}/markets?closed=true&limit={page_size}&offset={page * page_size}"
-                f"&end_date_min={first}T00:00:00Z&end_date_max={last}T23:59:59Z"
-                "&order=endDate&ascending=true"
-            )
-            try:
-                data = _gamma_get(url)
-            except Exception as exc:
-                print(f"[gamma] 已结算市场 {first} 第 {page} 页失败: {exc}", file=sys.stderr)
-                break
-            items = data if isinstance(data, list) else data.get("data") or []
-            if not items:
-                break
-            for market in items:
-                text = " ".join(
-                    str(market.get(key) or "") for key in ("question", "groupItemTitle", "slug")
+    for tag in tags:
+        for first, last in _month_windows(start, end):
+            for page in range(max_pages):
+                url = (
+                    f"{GAMMA_API}/markets?closed=true&tag_id={tag}"
+                    f"&limit={page_size}&offset={page * page_size}"
+                    f"&end_date_min={first}T00:00:00Z&end_date_max={last}T23:59:59Z"
+                    "&order=endDate&ascending=true"
                 )
-                if not market.get("id") or not ECON_EVENT_TITLE.search(text):
-                    continue
-                events = market.get("events") or []
-                out.append(
-                    {
-                        "market_uid": f"polymarket:{market.get('id')}",
-                        "question": market.get("question"),
-                        "event_title": (
-                            events[0].get("title") if events else market.get("groupItemTitle")
-                        ),
-                        "close_time": market.get("endDate"),
-                    }
-                )
-            if len(items) < page_size:
-                break
+                try:
+                    data = _gamma_get(url)
+                except Exception as exc:
+                    print(f"[gamma] 标签 {tag} {first} 第 {page} 页失败: {exc}", file=sys.stderr)
+                    break
+                items = data if isinstance(data, list) else data.get("data") or []
+                if not items:
+                    break
+                for market in items:
+                    text = " ".join(
+                        str(market.get(key) or "") for key in ("question", "groupItemTitle", "slug")
+                    )
+                    if not market.get("id") or not ECON_EVENT_TITLE.search(text):
+                        continue
+                    events = market.get("events") or []
+                    out.append(
+                        {
+                            "market_uid": f"polymarket:{market.get('id')}",
+                            "question": market.get("question"),
+                            "event_title": (
+                                events[0].get("title") if events else market.get("groupItemTitle")
+                            ),
+                            "close_time": market.get("endDate"),
+                        }
+                    )
+                if len(items) < page_size:
+                    break
     return out
 
 
@@ -207,6 +219,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--gamma-start", default="2022-01", help="已结算事件起始月 YYYY-MM")
     parser.add_argument("--gamma-end", default="", help="已结算事件结束月 YYYY-MM（默认当前月）")
+    parser.add_argument(
+        "--gamma-tags", default=",".join(MACRO_TAGS), help="gamma 宏观标签 id，逗号分隔"
+    )
     parser.add_argument(
         "--markets-cache", default="", help="市场清单缓存文件；重复运行直接复用，避免重复触网"
     )
@@ -258,7 +273,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"[gamma] 搜索市场 {len(found)} 个（检索词 {len(terms)} 个）")
             if args.gamma_closed:
                 gamma_end = args.gamma_end or now.strftime("%Y-%m")
-                closed = _gamma_closed_markets(start=args.gamma_start, end=gamma_end)
+                tags = tuple(term.strip() for term in args.gamma_tags.split(",") if term.strip())
+                closed = _gamma_closed_markets(start=args.gamma_start, end=gamma_end, tags=tags)
                 markets.extend(closed)
                 print(f"[gamma] 已结算市场 {len(closed)} 个（{args.gamma_start}→{gamma_end}）")
             markets = _dedupe_markets(markets)

@@ -231,6 +231,20 @@ def test_december_print_in_january_does_not_match_next_year_market():
     assert match_score(news, market) == 0.0
 
 
+def test_fed_cut_basis_points_verb_first():
+    props = extract_market_proposition(
+        "Fed cuts rates by 75 basis points in September meeting?", close_time=_dt(2024, 9, 18)
+    )
+    assert len(props) == 1
+    prop = props[0]
+    assert (prop.entity, prop.action, prop.value, prop.period) == (
+        "fed_rate",
+        "cut",
+        75.0,
+        "2024-09",
+    )
+
+
 def test_ecb_hold_is_not_fed_proposition():
     title = "消息人士：欧洲央行倾向于维持利率不变，12月成关键窗口"
     assert extract_news_propositions(title, published=_dt(2025, 9, 12)) == []

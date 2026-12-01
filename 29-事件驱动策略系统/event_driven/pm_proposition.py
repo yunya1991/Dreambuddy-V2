@@ -230,11 +230,25 @@ def extract_market_proposition(
     out: list[Proposition] = []
     period = _en_period(text, close_time)
 
-    # --- Fed：50+ bps decrease / 25 bps cut / no change ---
-    fed = re.search(r"(\d+(?:\.\d+)?)\s*\+?\s*bps?\s+(decrease|increase|cut|hike)", lowered)
-    if fed and ("fed" in lowered or "rate" in lowered or "fomc" in lowered):
-        action = "cut" if fed.group(2) in ("decrease", "cut") else "hike"
-        out.append(Proposition("fed_rate", action, float(fed.group(1)), period, "bps", text))
+    # --- Fed：50+ bps decrease / 25 bps cut / cuts rates by 75 basis points / no change ---
+    fed_value: float | None = None
+    fed_action = ""
+    match_a = re.search(
+        r"(\d+(?:\.\d+)?)\s*\+?\s*(?:bps?|basis points?)\s+(decrease|increase|cut|hike)", lowered
+    )
+    match_b = re.search(
+        r"\b(cuts?|hikes?|raise[sd]?|lower(?:s|ed)?)\s+(?:the\s+)?(?:interest\s+)?rates?"
+        r"[^0-9]{0,12}?(\d+(?:\.\d+)?)\s*(?:bps?|basis points?)",
+        lowered,
+    )
+    if match_a:
+        fed_value = float(match_a.group(1))
+        fed_action = "cut" if match_a.group(2) in ("decrease", "cut") else "hike"
+    elif match_b:
+        fed_value = float(match_b.group(2))
+        fed_action = "cut" if match_b.group(1).startswith(("cut", "lower")) else "hike"
+    if fed_value is not None and ("fed" in lowered or "rate" in lowered or "fomc" in lowered):
+        out.append(Proposition("fed_rate", fed_action, fed_value, period, "bps", text))
     elif re.search(r"\b(no change|unchanged|hold)\b", lowered) and (
         "fed" in lowered or "interest rate" in lowered
     ):
