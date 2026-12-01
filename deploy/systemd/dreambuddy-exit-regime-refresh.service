@@ -1,0 +1,17 @@
+[Unit]
+Description=Dreambuddy 13-domain exit regime cache refresh (from live positions)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=luke
+Group=luke
+WorkingDirectory=/home/luke/dreambuddy/22-执行引擎中心
+Environment="HOME=/home/luke"
+Environment="PYTHONUNBUFFERED=1"
+ExecStart=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/22-执行引擎中心/scripts/refresh_regime_cache_from_positions.py
+# 逐标的取 K 线 + Hurst/ADX，标的数量有限（持仓+基准），15 分钟足够
+TimeoutStartSec=900
+StandardOutput=append:/home/luke/logs/datacenter/exit-regime-refresh.log
+StandardError=append:/home/luke/logs/datacenter/exit-regime-refresh.err.log

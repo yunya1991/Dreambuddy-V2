@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily refresh of 13-domain exit regime cache
+
+[Timer]
+OnCalendar=*-*-* 02:15:00
+RandomizedDelaySec=600
+Persistent=true
+Unit=dreambuddy-exit-regime-refresh.service
+
+[Install]
+WantedBy=timers.target

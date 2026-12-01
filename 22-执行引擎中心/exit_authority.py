@@ -83,6 +83,11 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _base_symbol(inst_id: str) -> str:
+    """``DOT-USDT-SWAP`` → ``DOT``（regime 缓存按基础币种为键）。"""
+    return str(inst_id or "").strip().upper().replace("/", "-").split("-")[0]
+
+
 # ---------------------------------------------------------------- 13 加载
 
 
@@ -324,11 +329,7 @@ class ExitAuthority:
             if position is None:
                 continue
 
-            regime = "default"
-            try:
-                regime = modules["resolve_exit_regime"](inst_id).exit_regime
-            except Exception:  # noqa: BLE001 — regime 不可用 → default
-                regime = "default"
+            regime = self._resolve_regime(modules, inst_id)
 
             try:
                 result = _engine_check(engine, position, regime)
@@ -428,6 +429,26 @@ class ExitAuthority:
         return summary
 
     # ---------------------------------------------------------- 内部
+
+    def _resolve_regime(self, modules: Dict[str, Any], inst_id: str) -> str:
+        """解析离场 regime：先按完整 inst_id，未命中再按基础币种（缓存键为 BTC/ETH）。
+
+        ``resolve_exit_regime`` 未命中时返回 ``source="default"``；据此区分「miss」
+        与「确实 default」，永不抛错。
+        """
+        resolve = modules.get("resolve_exit_regime")
+        if not resolve:
+            return "default"
+        base = _base_symbol(inst_id)
+        keys = (inst_id, base) if base and base != inst_id else (inst_id,)
+        for key in keys:
+            try:
+                sig = resolve(key)
+            except Exception:  # noqa: BLE001
+                continue
+            if str(getattr(sig, "source", "default")) != "default":
+                return str(getattr(sig, "exit_regime", "default"))
+        return "default"
 
     def _fetch_positions(self) -> Optional[list[Dict[str, Any]]]:
         try:
