@@ -788,6 +788,12 @@ class KlineEventHandler:
                         _bridge = self._get_subsystem_bridge()
                         if _bridge is not None:
                             _war_state = str(_bridge.get_war_state() or "ALLOW").upper()
+                            logger.info(
+                                "[T10-check] %s war_state=%s d_star=%s",
+                                symbol,
+                                _war_state,
+                                d_star,
+                            )
                             if _war_state in ("FREEZE", "RESTRICT"):
                                 logger.info(
                                     "[T10] %s war_state=%s → 开仓动作 %s 降级为 WAIT",
@@ -796,8 +802,12 @@ class KlineEventHandler:
                                     d_star,
                                 )
                                 _war_blocked = True
+                        else:
+                            logger.warning(
+                                "[T10] %s subsystem_bridge is None, skip war_state check", symbol
+                            )
                     except Exception as _e:
-                        logger.debug("[FO-T10] war_state check fail: %s", _e)
+                        logger.warning("[FO-T10] war_state check fail: %s", _e)
                     if _war_blocked:
                         action = "WAIT"
                         auto_execute = False
