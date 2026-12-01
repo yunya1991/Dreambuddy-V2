@@ -551,6 +551,113 @@ class TestDeterminism:
             e.evidence_id for e in p2.classes[0].evidence
         ]
 
+    def test_prediction_market_shadow_is_isolated_from_original_pack(self):
+        series = {"BTC": (_dates(320), _walk(320))}
+        kw = {
+            "as_of": AS_OF,
+            "now": NOW,
+            "series_loader": _synthetic_loader(series),
+            "capability_runner": _runner(),
+        }
+        original = build_evidence_pack(
+            "evt-shadow", "monetary_policy", "easing", _targets(crypto_l1l2=2), **kw
+        )
+        item = {
+            "evidence_id": "shadow-polymarket:1:yes",
+            "capability_id": "prediction_market",
+            "method_id": "pm_shadow_v1",
+            "market_uid": "polymarket:1",
+            "outcome_uid": "polymarket:1:yes",
+            "value": 0.62,
+            "shadow_only": True,
+            "eligible_for_stat": False,
+        }
+        with_shadow = build_evidence_pack(
+            "evt-shadow",
+            "monetary_policy",
+            "easing",
+            _targets(crypto_l1l2=2),
+            shadow_prediction_market=[item],
+            **kw,
+        )
+
+        assert with_shadow.pack_hash == original.pack_hash
+        assert [cls.to_dict() for cls in with_shadow.classes] == [
+            cls.to_dict() for cls in original.classes
+        ]
+        assert with_shadow.token_estimate == original.token_estimate
+        assert with_shadow.token_budget == original.token_budget
+        assert with_shadow.truncated == original.truncated
+        assert "shadow_prediction_market" not in original.to_dict()
+        shadow = with_shadow.to_dict()["shadow_prediction_market"]
+        assert shadow["schema"] == "prediction_market_shadow.1"
+        assert shadow["items"] == [item]
+        assert len(shadow["shadow_hash"]) == 64
+        changed = build_evidence_pack(
+            "evt-shadow",
+            "monetary_policy",
+            "easing",
+            _targets(crypto_l1l2=2),
+            shadow_prediction_market=[dict(item, value=0.63)],
+            **kw,
+        )
+        assert changed.pack_hash == original.pack_hash
+        assert changed.shadow_prediction_market["shadow_hash"] != shadow["shadow_hash"]
+
+    def test_prediction_market_provider_is_delivered_after_original_pack(self):
+        series = {"BTC": (_dates(320), _walk(320))}
+        kw = {
+            "as_of": AS_OF,
+            "now": NOW,
+            "series_loader": _synthetic_loader(series),
+            "capability_runner": _runner(),
+        }
+        original = build_evidence_pack(
+            "evt-provider", "monetary_policy", "easing", _targets(crypto_l1l2=2), **kw
+        )
+        item = {
+            "evidence_id": "shadow-provider",
+            "capability_id": "prediction_market",
+            "method_id": "pm_shadow_v1",
+            "market_uid": "polymarket:fed",
+            "outcome_uid": "polymarket:fed:yes",
+            "value": 0.62,
+            "shadow_only": True,
+            "eligible_for_stat": False,
+        }
+
+        class Provider:
+            def __init__(self):
+                self.calls = []
+
+            def shadow(self, **context):
+                self.calls.append(context)
+                return [item]
+
+        provider = Provider()
+        with_shadow = build_evidence_pack(
+            "evt-provider",
+            "monetary_policy",
+            "easing",
+            _targets(crypto_l1l2=2),
+            prediction_market_provider=provider,
+            prediction_market_context={"standard_event": "FOMC", "topic": "rates_policy"},
+            **kw,
+        )
+
+        assert with_shadow.pack_hash == original.pack_hash
+        assert with_shadow.token_estimate == original.token_estimate
+        assert with_shadow.shadow_prediction_market["items"] == [item]
+        assert provider.calls == [
+            {
+                "intent": "event_analysis",
+                "as_of": AS_OF,
+                "symbol": "BTC",
+                "topic": "rates_policy",
+                "standard_event": "FOMC",
+            }
+        ]
+
     def test_min_n_matches_manifest(self):
         # 本地 54 可导入 → 读 manifest；否则兜底表也应一致
         assert capability_min_n("D-A05") == 30
@@ -581,6 +688,50 @@ class TestSavePack:
         assert raw["schema"] == "event_evidence_pack.1"
         assert raw["pack_hash"] == pack.pack_hash
         assert raw["classes"][0]["asset_class"] == "crypto_l1l2"
+
+    def test_shadow_versions_do_not_overwrite_each_other(self, tmp_path):
+        series = {"BTC": (_dates(320), _walk(320))}
+        kw = {
+            "as_of": AS_OF,
+            "now": NOW,
+            "series_loader": _synthetic_loader(series),
+            "capability_runner": _runner(),
+        }
+        base = {
+            "evidence_id": "shadow-versioned",
+            "capability_id": "prediction_market",
+            "method_id": "pm_shadow_v1",
+            "market_uid": "polymarket:fed",
+            "outcome_uid": "polymarket:fed:yes",
+            "shadow_only": True,
+            "eligible_for_stat": False,
+        }
+        first = build_evidence_pack(
+            "evt-versioned",
+            "monetary_policy",
+            "easing",
+            _targets(crypto_l1l2=2),
+            shadow_prediction_market=[dict(base, value=0.62)],
+            **kw,
+        )
+        second = build_evidence_pack(
+            "evt-versioned",
+            "monetary_policy",
+            "easing",
+            _targets(crypto_l1l2=2),
+            shadow_prediction_market=[dict(base, value=0.63)],
+            **kw,
+        )
+
+        first_path = save_pack(first, tmp_path)
+        second_path = save_pack(second, tmp_path)
+
+        assert first.pack_id == second.pack_id
+        assert first_path != second_path
+        assert first.shadow_prediction_market["shadow_hash"][:8] in first_path
+        assert second.shadow_prediction_market["shadow_hash"][:8] in second_path
+        with open(first_path, encoding="utf-8") as fh:
+            assert json.load(fh)["shadow_prediction_market"]["items"][0]["value"] == 0.62
 
 
 # ── 真实 54 调用冒烟（合成数据，不依赖 L0/DB）─────────────────────

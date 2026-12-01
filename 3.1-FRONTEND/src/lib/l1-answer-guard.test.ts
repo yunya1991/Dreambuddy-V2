@@ -74,6 +74,22 @@ describe('G1 规则门', () => {
     expect(extractEntities('茅台今天怎么样')).toContain('600519.SH');
     expect(extractEntities('比特币和以太坊')).toEqual(expect.arrayContaining(['BTC', 'ETH']));
   });
+
+  it('预测市场事实答案不被通用分析门禁拦截', async () => {
+    const input: GateInput = {
+      message: 'Polymarket 上 BTC 相关市场怎么定价',
+      intent: 'prediction_market_search',
+      answer: 'polymarket｜Will BTC go up?｜Yes｜未校准隐含概率 62.00%｜报价时间 刚刚｜质量 正常',
+      data: { items: [{ implied_probability: 0.62 }] },
+      routeSignal: { decision: 'L1_DIRECT' },
+    };
+    const judge = jest.fn();
+    const result = await reviewL1Answer(input, { allowJudge: true, judge });
+
+    expect(result.verdict).toBe('pass');
+    expect(judge).not.toHaveBeenCalled();
+    expect(input.data).toEqual({ items: [{ implied_probability: 0.62 }] });
+  });
 });
 
 describe('G3 LLM 轻审', () => {

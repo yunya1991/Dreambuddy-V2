@@ -122,6 +122,28 @@ def test_subject_mode_respects_missing_news():
     assert [c["dimension"] for c in cands] == ["calendar"]
 
 
+def test_prediction_market_candidate_requires_event_context():
+    event = generate_candidates(
+        "BTC",
+        current={"intent": "event_listing", "entity": "BTC"},
+        availability={"prediction_market": "ready"},
+    )
+    assert len(event) == 1
+    assert event[0]["intent"] == "prediction_market_search"
+    assert event[0]["dimension"] == "prediction_market"
+    assert event[0]["query"] == "BTC 相关预测市场"
+
+    for intent in ("price_query", "technical_indicator", "risk_control"):
+        assert (
+            generate_candidates(
+                "BTC",
+                current={"intent": intent, "entity": "BTC"},
+                availability={"prediction_market": "ready"},
+            )
+            == []
+        )
+
+
 def test_generate_candidates_filters_missing_dimension():
     cands = _cands(availability=_availability(news="missing"))
     assert all(c["dimension"] != "news" for c in cands)

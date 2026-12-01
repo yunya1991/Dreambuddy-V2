@@ -146,6 +146,7 @@ function textUiResponse(
   spans?: TraceSpan[],
   taskEvents?: TaskBoardEvent[],
   suggestions?: unknown[],
+  relatedPredictionMarkets?: unknown[],
 ) {
   const stream = createUIMessageStream({
     execute: ({ writer }) => {
@@ -169,6 +170,13 @@ function textUiResponse(
           data: { suggestions },
         });
       }
+      if (relatedPredictionMarkets && relatedPredictionMarkets.length > 0) {
+        writer.write({
+          type: "data-prediction-markets",
+          id: `prediction-markets-${randomUUID()}`,
+          data: { related_prediction_markets: relatedPredictionMarkets },
+        });
+      }
       const id = randomUUID();
       writer.write({ type: "text-start", id });
       writer.write({ type: "text-delta", id, delta: text });
@@ -185,6 +193,7 @@ interface L1Attempt {
   data: unknown;
   routeSignal: GateInput["routeSignal"];
   suggestions: unknown[];
+  relatedPredictionMarkets: unknown[];
 }
 
 /**
@@ -218,6 +227,7 @@ async function tryL1Direct(
         intent?: string;
         data?: unknown;
         suggestions?: unknown;
+        related_prediction_markets?: unknown;
         route_signal?: GateInput["routeSignal"];
       };
     };
@@ -225,11 +235,19 @@ async function tryL1Direct(
     if (json?.ok !== true || !data) return null;
     const decision = String(data?.route_signal?.decision ?? "").toUpperCase();
     const answer = typeof data?.answer === "string" ? data.answer.trim() : "";
-    const payload = (data?.data ?? {}) as { suggestions?: unknown };
+    const payload = (data?.data ?? {}) as {
+      suggestions?: unknown;
+      related_prediction_markets?: unknown;
+    };
     const directSuggestions = Array.isArray(payload.suggestions) ? payload.suggestions : [];
     const handoffSuggestions = Array.isArray(data?.suggestions) ? data.suggestions : [];
     const suggestions =
       directSuggestions.length > 0 ? directSuggestions : handoffSuggestions;
+    const relatedPredictionMarkets = Array.isArray(payload.related_prediction_markets)
+      ? payload.related_prediction_markets
+      : Array.isArray(data.related_prediction_markets)
+        ? data.related_prediction_markets
+        : [];
     const handled = data?.handled === true && decision === "L1_DIRECT" && !!answer;
     return {
       handled,
@@ -238,6 +256,7 @@ async function tryL1Direct(
       data: data?.data,
       routeSignal: data?.route_signal,
       suggestions,
+      relatedPredictionMarkets,
     };
   } catch (e) {
     console.warn(
@@ -942,6 +961,7 @@ export async function POST(request: NextRequest) {
           trace.history,
           preTaskEvents,
           l1.suggestions,
+          l1.relatedPredictionMarkets,
         );
       }
       if (!agentEnabled) {

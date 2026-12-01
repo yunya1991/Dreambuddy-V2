@@ -51,3 +51,25 @@ news:
     default_max_records: 10
   odaily_newsflash:
     enabled: true
+
+prediction:
+  polymarket:
+    enabled: true
+    max_active_markets: 50
+    request_budget: 10
+    history_window_hours: 336
+    history_fidelity_minutes: 60
+    watchlist:
+      market_ids: []
+      event_ids: []
+      topics: [crypto, rates_policy, inflation, labor, geopolitics]
+  kalshi:
+    enabled: true
+    max_active_markets: 50
+    request_budget: 10
+    history_window_hours: 336
+    history_period_minutes: 60
+    watchlist:
+      market_ids: []
+      event_ids: []
+      topics: [crypto, rates_policy, inflation, labor, geopolitics]

@@ -82,6 +82,25 @@ describe("l1-intent-registry v2 静态门控（零回归）", () => {
     expect(fallbackIntent("议息会议结果怎么看")).not.toBe("calendar_event");
   });
 
+  it("预测市场只读取数先于事件/价格/分析意图", () => {
+    const cases: Array<[string, string]> = [
+      ["预测市场热榜前 10", "prediction_market_hotlist"],
+      ["Polymarket 上 BTC 相关市场怎么定价", "prediction_market_search"],
+      ["Kalshi 对下次 Fed 降息的隐含概率", "prediction_market_search"],
+      ["预测市场详情 polymarket:btc-up", "prediction_market_detail"],
+      ["查看 polymarket:btc-up:yes 的历史概率", "prediction_market_history"],
+    ];
+    for (const [message, intent] of cases) {
+      expect(fallbackIntent(message)).toBe(intent);
+      expect(canHandleL1(intent, message)).toBe(true);
+    }
+    expect(fallbackIntent("BTC 现在多少钱")).toBe("price_query");
+    expect(fallbackIntent("BTC 的 RSI 是多少")).toBe("technical_indicator");
+    expect(fallbackIntent("替我在 Polymarket 买 100 美元 YES")).not.toBe(
+      "prediction_market_search",
+    );
+  });
+
   it("阈值常量跨系统唯一 (SSoT §16.5)", () => {
     expect(ROUTE_CONFIDENCE_THRESHOLD_HIGH).toBe(0.65);
   });

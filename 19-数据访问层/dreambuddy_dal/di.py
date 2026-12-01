@@ -40,6 +40,7 @@ from dreambuddy_dal.protocols import (  # noqa: E402
     KnowledgeGraphRepository,
     MarketMacroRepository,
     PositionRepository,
+    PredictionMarketRepository,
     RiskRepository,
     TradeRepository,
 )
@@ -460,6 +461,20 @@ def _build_sqlite_kg() -> KnowledgeGraphRepository:
     return SqliteKnowledgeGraphRepository(dbp)
 
 
+def _build_sqlite_prediction_market() -> PredictionMarketRepository:
+    from dreambuddy_dal.implementations.sqlite_unified import SqlitePredictionMarketRepository
+
+    dbp = _sqlite_db_path()
+    _ensure_sqlite_schema_inited(dbp)
+    return SqlitePredictionMarketRepository(dbp)
+
+
+def _build_prediction_market(backend: str) -> PredictionMarketRepository:
+    if backend == BACKEND_SQLITE_UNIFIED:
+        return _build_sqlite_prediction_market()
+    raise NotImplementedError("prediction_market 仅支持 sqlite_unified，禁止静默回落到 legacy")
+
+
 def _build_postgres_trade() -> TradeRepository:
     from dreambuddy_dal.implementations.postgres import PostgresTradeRepository
 
@@ -571,6 +586,22 @@ def get_kg_repo(backend: Optional[str] = None) -> KnowledgeGraphRepository:
     return _get_instance(b, "kg", lambda: _build_kg(b))  # type: ignore[return-value]
 
 
+def get_prediction_market_repo(backend: Optional[str] = None) -> PredictionMarketRepository:
+    b = _resolve_backend(backend)
+    return _get_instance(b, "prediction_market", lambda: _build_prediction_market(b))  # type: ignore[return-value]
+
+
+def get_prediction_market_query_service(backend: Optional[str] = None):
+    from dreambuddy_dal.services.prediction_market_query import PredictionMarketQueryService
+
+    b = _resolve_backend(backend)
+    return _get_instance(
+        b,
+        "prediction_market_query",
+        lambda: PredictionMarketQueryService(get_prediction_market_repo(backend=b)),
+    )
+
+
 __all__ = [
     # 常量
     "BACKEND_JSON_LEGACY",
@@ -586,4 +617,6 @@ __all__ = [
     "get_risk_repo",
     "get_config_repo",
     "get_kg_repo",
+    "get_prediction_market_repo",
+    "get_prediction_market_query_service",
 ]

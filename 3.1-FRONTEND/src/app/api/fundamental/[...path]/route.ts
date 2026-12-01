@@ -2,6 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import path from 'path';
+import {
+  predictionMarketError,
+  predictionMarketHttpStatus,
+  queryPredictionMarket,
+  type PredictionMarketOperation,
+} from '@/lib/prediction-market';
 
 const execFileAsync = promisify(execFile);
 
@@ -35,8 +41,26 @@ function clampDays(raw: string | null): number {
   return Math.min(Math.max(Math.trunc(n), 1), 1825);
 }
 
-async function handleFundamental(segments: string[], daysParam?: string | null): Promise<NextResponse> {
+async function handleFundamental(
+  segments: string[],
+  daysParam?: string | null,
+  searchParams: URLSearchParams = new URLSearchParams(),
+): Promise<NextResponse> {
   const subPath = segments.join('/');
+
+  if (
+    segments.length === 2 &&
+    segments[0] === 'prediction-market' &&
+    ['hotlist', 'search', 'detail', 'history'].includes(segments[1])
+  ) {
+    let result;
+    try {
+      result = await queryPredictionMarket(segments[1] as PredictionMarketOperation, searchParams);
+    } catch (error) {
+      result = predictionMarketError(error);
+    }
+    return NextResponse.json(result, { status: predictionMarketHttpStatus(result) });
+  }
 
   if (subPath === 'snapshot') {
     try {
@@ -128,7 +152,7 @@ export async function GET(
   { params }: { params: Promise<{ path: string[] }> },
 ) {
   const { path } = await params;
-  return handleFundamental(path, request.nextUrl.searchParams.get('days'));
+  return handleFundamental(path, request.nextUrl.searchParams.get('days'), request.nextUrl.searchParams);
 }
 
 export async function POST(
@@ -136,5 +160,5 @@ export async function POST(
   { params }: { params: Promise<{ path: string[] }> },
 ) {
   const { path } = await params;
-  return handleFundamental(path, request.nextUrl.searchParams.get('days'));
+  return handleFundamental(path, request.nextUrl.searchParams.get('days'), request.nextUrl.searchParams);
 }

@@ -123,7 +123,16 @@ IN_PROCESS_HANDLERS: Dict[str, Dict[str, Any]] = {
     "data.dal_query": {
         "module": None,
         "handler": "_handle_dal_query",
-        "tools": ["chain", "market", "macro", "metric"],
+        "tools": [
+            "chain",
+            "market",
+            "macro",
+            "metric",
+            "prediction_market_hotlist",
+            "prediction_market_search",
+            "prediction_market_detail",
+            "prediction_market_history",
+        ],
     },
     # Shell runtime stats (壳健康度/调用量, 前端监控用)
     "shell.stats": {
@@ -1032,6 +1041,181 @@ _NARRATIVE_METRICS = [
 ]
 
 
+_PREDICTION_MARKET_COMMANDS = frozenset(
+    {
+        "prediction_market_hotlist",
+        "prediction_market_search",
+        "prediction_market_detail",
+        "prediction_market_history",
+    }
+)
+
+
+def _prediction_timestamp(value: Any, field: str, *, required: bool = False):
+    from datetime import datetime, timezone
+
+    if value in (None, ""):
+        if required:
+            raise ValueError(f"{field} 不能为空")
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"{field} 必须是 RFC 3339 时间")
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError(f"{field} 必须带时区")
+    return parsed.astimezone(timezone.utc)
+
+
+def _prediction_bool(value: Any, default: bool) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.lower() in {"true", "false"}:
+        return value.lower() == "true"
+    raise ValueError("布尔参数必须为 true/false")
+
+
+def _prediction_error(command: str, code: str, reason: str) -> Dict[str, Any]:
+    return {
+        "ok": False,
+        "data": None,
+        "error_code": code,
+        "meta": {
+            "query_id": str(uuid.uuid4()),
+            "as_of": None,
+            "degraded": True,
+            "stale": False,
+            "last_success_at": None,
+            "source_status": [],
+            "score_version": "pm_heat_v1" if command == "prediction_market_hotlist" else None,
+            "schema_version": "pm_v1",
+            "reason": reason,
+        },
+    }
+
+
+def _prediction_success(result: Any, *, command: str, as_of: Any = None) -> Dict[str, Any]:
+    from datetime import datetime, timezone
+
+    data = result.to_dict() if hasattr(result, "to_dict") else result
+    if not isinstance(data, dict):
+        raise TypeError("预测市场查询结果必须是对象")
+    source_status = data.get("source_status") or []
+    stale = bool(data.get("stale", False))
+    degraded = bool(
+        data.get("degraded", False)
+        or stale
+        or any(item.get("status") not in {"ok", "no_data"} for item in source_status)
+    )
+    result_as_of = data.get("as_of")
+    if result_as_of is None and as_of is not None:
+        result_as_of = as_of.isoformat().replace("+00:00", "Z")
+    if result_as_of is None:
+        result_as_of = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    return {
+        "ok": True,
+        "data": data,
+        "error_code": None,
+        "meta": {
+            "query_id": data.get("query_id") or str(uuid.uuid4()),
+            "as_of": result_as_of,
+            "degraded": degraded,
+            "stale": stale,
+            "last_success_at": data.get("last_success_at"),
+            "source_status": source_status,
+            "score_version": data.get("score_version"),
+            "schema_version": data.get("schema_version", "pm_v1"),
+        },
+    }
+
+
+def _handle_prediction_market_query(args: Dict[str, Any], command: str) -> Dict[str, Any]:
+    """只负责 JSON 参数到 19 QueryService DTO 的转换，不包含 SQL 或排序逻辑。"""
+    try:
+        dal_root = os.path.join(_resolve_repo_root(), "19-数据访问层")
+        if dal_root not in sys.path:
+            sys.path.insert(0, dal_root)
+        from dreambuddy_dal import get_prediction_market_query_service
+        from dreambuddy_dal.models.prediction_market import (
+            HotlistQuery,
+            MarketSearchQuery,
+            OutcomeHistoryQuery,
+        )
+
+        as_of = _prediction_timestamp(args.get("as_of"), "as_of")
+        service = get_prediction_market_query_service()
+        if command == "prediction_market_hotlist":
+            venues = args.get("venues") or ()
+            if isinstance(venues, str):
+                venues = tuple(item for item in venues.split(",") if item)
+            result = service.hotlist(
+                HotlistQuery(
+                    venues=tuple(venues),
+                    category=args.get("category"),
+                    topic=args.get("topic"),
+                    symbol=args.get("symbol"),
+                    query=args.get("query"),
+                    close_after=_prediction_timestamp(args.get("close_after"), "close_after"),
+                    close_before=_prediction_timestamp(args.get("close_before"), "close_before"),
+                    sort=args.get("sort") or "heat",
+                    order=args.get("order"),
+                    limit=int(args.get("limit", 20)),
+                    group_by_market=_prediction_bool(args.get("group_by_market"), True),
+                    as_of=as_of,
+                    score_version=args.get("score_version") or "pm_heat_v1",
+                )
+            )
+        elif command == "prediction_market_search":
+            venues = args.get("venues") or ()
+            if isinstance(venues, str):
+                venues = tuple(item for item in venues.split(",") if item)
+            result = service.search(
+                MarketSearchQuery(
+                    q=args.get("q") or args.get("query"),
+                    venues=tuple(venues),
+                    category=args.get("category"),
+                    topic=args.get("topic"),
+                    symbol=args.get("symbol"),
+                    entity=args.get("entity"),
+                    standard_event=args.get("standard_event"),
+                    active_only=_prediction_bool(args.get("active_only"), True),
+                    limit=int(args.get("limit", 20)),
+                    as_of=as_of,
+                )
+            )
+        elif command == "prediction_market_detail":
+            market_uid = str(args.get("market_uid") or "").strip()
+            if not market_uid:
+                raise ValueError("market_uid 不能为空")
+            result = service.detail(market_uid, as_of=as_of)
+            if result is None:
+                return _prediction_error(command, "not_found", "market_not_found")
+        else:
+            outcome_uid = str(args.get("outcome_uid") or "").strip()
+            if not outcome_uid:
+                raise ValueError("outcome_uid 不能为空")
+            start = _prediction_timestamp(args.get("start"), "start", required=True)
+            end = _prediction_timestamp(args.get("end"), "end", required=True)
+            result = service.history(
+                OutcomeHistoryQuery(
+                    outcome_uid=outcome_uid,
+                    start=start,
+                    end=end,
+                    as_of=as_of or end,
+                    interval=args.get("interval") or "raw",
+                    strict_history=_prediction_bool(args.get("strict_history"), False),
+                )
+            )
+        return _prediction_success(result, command=command, as_of=as_of)
+    except (ValueError, TypeError) as exc:
+        return _prediction_error(command, "invalid_argument", str(exc))
+    except (ImportError, NotImplementedError) as exc:
+        return _prediction_error(command, "source_unavailable", f"{type(exc).__name__}: {exc}")
+    except Exception as exc:
+        return _prediction_error(command, "internal_unavailable", f"{type(exc).__name__}: {exc}")
+
+
 def _handle_dal_query(args: Dict[str, Any]) -> Dict[str, Any]:
     """内联 handler: SQLite mm_metrics 查询 (chain/market/macro 指标)。
 
@@ -1041,6 +1225,8 @@ def _handle_dal_query(args: Dict[str, Any]) -> Dict[str, Any]:
     from datetime import datetime, timezone
 
     command = args.get("command", "chain")
+    if command in _PREDICTION_MARKET_COMMANDS:
+        return _handle_prediction_market_query(args, command)
     db_path = _resolve_core_db()
     if not os.path.isfile(db_path):
         return {
@@ -1665,6 +1851,12 @@ def call_handler(handler_name: str, args: Optional[Dict[str, Any]] = None) -> Di
 
     # shell_id 即 tool 名 (InProcessShell 只有一个 handler per shell)
     envelope = call_tool(role=role, tool=shell_id, args=args)
+    if (
+        handler_name == "dal_query"
+        and isinstance(args, dict)
+        and args.get("command") in _PREDICTION_MARKET_COMMANDS
+    ):
+        return envelope
 
     # 提取 data/output 字段 (handler 原始返回结构)
     if envelope.get("ok"):

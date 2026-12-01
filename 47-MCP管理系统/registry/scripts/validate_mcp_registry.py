@@ -26,7 +26,7 @@
 用法：
   python3 47-MCP管理系统/registry/scripts/validate_mcp_registry.py
   python3 scripts/validate_mcp_registry.py --quiet (CI 模式)
-  python3 scripts/validate_mcp_registry.py --registry PATH (非默认路径)
+  python3 scripts/validate_mcp_registry.py --registry PATH (非默认路径；独立注册表跳过 V8 能力包交叉引用)
 """
 
 from __future__ import annotations
@@ -450,7 +450,11 @@ def validate(registry_path: Path, quiet: bool = False) -> int:
                 )
 
     # v1.3 V8: 能力包 MCP 投影交叉引用（SPEC 三大业务闭环链 §8.1.1）
-    if isinstance(data, dict):
+    # 仅对全局注册表生效：capability_packages.mcp_projection 覆盖各层壳，
+    # 独立/局部注册表（如 inprocess_capabilities.yaml）只承载子集壳，
+    # 不能因外部能力包投影了本注册表范围之外的壳而判失败。
+    is_global_registry = registry_path.resolve() == REGISTRY_DEFAULT.resolve()
+    if isinstance(data, dict) and is_global_registry:
         _validate_capability_packages(data, violations)
 
     # 输出
@@ -464,9 +468,10 @@ def validate(registry_path: Path, quiet: bool = False) -> int:
         return 1 if errs else 0
 
     if not quiet:
+        scope = "" if is_global_registry else "（独立注册表：跳过 V8 能力包交叉引用）"
         print(
             f"✅ 注册表 OK — {len(shells)} 存量壳 + {len(planned)} 规划壳 / "
-            f"{total_active_tools} active 工具 / 上限 {max_total_tools}"
+            f"{total_active_tools} active 工具 / 上限 {max_total_tools}{scope}"
         )
     return 0
 

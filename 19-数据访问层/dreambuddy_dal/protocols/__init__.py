@@ -6,6 +6,7 @@ from dreambuddy_dal.protocols.kg_repo import KnowledgeGraphRepository
 from dreambuddy_dal.protocols.knowledge_repo import KnowledgeRepository
 from dreambuddy_dal.protocols.market_macro_repo import MarketMacroRepository
 from dreambuddy_dal.protocols.position_repo import PositionRepository
+from dreambuddy_dal.protocols.prediction_market_repo import PredictionMarketRepository
 from dreambuddy_dal.protocols.risk_repo import RiskRepository
 from dreambuddy_dal.protocols.skill_repo import SkillRepository
 from dreambuddy_dal.protocols.trade_repo import TradeRepository
@@ -20,4 +21,5 @@ __all__ = [
     "CognitiveRepository",
     "SkillRepository",
     "KnowledgeRepository",
+    "PredictionMarketRepository",
 ]

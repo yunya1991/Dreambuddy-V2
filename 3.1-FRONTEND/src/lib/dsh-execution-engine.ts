@@ -47,7 +47,10 @@ export interface SkillResult {
 interface IpcResult {
   ok: boolean;
   output?: any;
+  data?: any;
   error?: string;
+  error_code?: string | null;
+  meta?: Record<string, any>;
   degraded?: boolean;
 }
 

@@ -157,13 +157,16 @@ def _attach_executor_hooks(result, message: str, intent: str = ""):
     try:
         if not isinstance(result, dict):
             return result
+        if intent in PREDICTION_MARKET_INTENTS:
+            return result
+        dq = _dq()
+        result = dq._attach_prediction_market_association(result, message, intent)
         data = result.get("data")
         has_suggestions = bool(result.get("suggestions")) or bool(
             isinstance(data, dict) and data.get("suggestions")
         )
         if has_suggestions or result.get("hooks"):
             return result
-        dq = _dq()
         symbol = dq._resolve_symbol(message) or ""
         subject = None if symbol else dq._suggest_subject(message)
         # 宏观绑定（CPI/GDP 等）不指向具体资产，按「宏观」主题联想，避免推出黄金/币种
@@ -208,7 +211,20 @@ def _catalog():
 
 
 # 意图 → data_query_executor 里的执行器函数名（与 main 分发一一对应）
+PREDICTION_MARKET_INTENTS = frozenset(
+    {
+        "prediction_market_hotlist",
+        "prediction_market_search",
+        "prediction_market_detail",
+        "prediction_market_history",
+    }
+)
+
 _EXECUTOR_ATTRS = {
+    "prediction_market_hotlist": "exec_prediction_market_hotlist",
+    "prediction_market_search": "exec_prediction_market_search",
+    "prediction_market_detail": "exec_prediction_market_detail",
+    "prediction_market_history": "exec_prediction_market_history",
     "data_query": "exec_data_query",
     "data_insight": "exec_data_insight",
     "contradiction_insight": "exec_contradiction_insight",
@@ -269,6 +285,7 @@ EXECUTORS = _LazyExecutors()
 # 这样「巨鲸动向」「下一次议息会议」不会因 recall 空/密度不足被推给 L2。
 DETERMINISTIC_INTENTS = frozenset(
     {
+        *PREDICTION_MARKET_INTENTS,
         "whale_flow",
         "calendar_event",
         "leader_compare",
@@ -327,6 +344,13 @@ def _is_analysis_query(message: str) -> bool:
     return bool(message) and bool(_ANALYSIS_QUERY_PATTERN.search(message))
 
 
+_PREDICTION_TRADE_PATTERN = re.compile(
+    r"(?=.*(?:预测市场|polymarket|kalshi))(?=.*(?:替我|帮我|代我|为我))"
+    r"(?=.*(?:买|卖|下单|建仓|平仓))",
+    re.IGNORECASE,
+)
+
+
 # 查询类判定：命中其一即「要数值/序列」，交给 metric_series 做索引输出
 _SERIES_QUERY_CUE = re.compile(
     r"多少|几|查询|查一下|查下|查查|帮我查|看看|看一下|是多少|现在|当前|最新|今天|本周"
@@ -367,6 +391,36 @@ def _is_deterministic_series(message: str) -> bool:
 # =========================================================
 
 _FALLBACK_PATTERNS = [
+    (
+        "prediction_market_hotlist",
+        re.compile(
+            r"(?=.*(?:预测市场|polymarket|kalshi))(?=.*(?:热榜|热门|排行|排名|前\s*\d+))",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "prediction_market_history",
+        re.compile(
+            r"(?=.*(?:polymarket|kalshi):[^\s，。；]+)(?=.*(?:历史|走势|历史概率|历史序列|history))",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "prediction_market_detail",
+        re.compile(
+            r"预测市场\s*(?:详情|规则|细则)|(?:polymarket|kalshi):[^\s，。；]+.*(?:详情|规则|细则)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "prediction_market_search",
+        re.compile(
+            r"^(?!.*(?:替我|帮我|代我|为我).*(?:买|卖|下单|交易|建仓|平仓))"
+            r"(?=.*(?:预测市场|polymarket|kalshi))"
+            r"(?=.*(?:相关市场|相关预测市场|隐含概率|市场概率|怎么定价|定价|概率|预测市场搜索))",
+            re.IGNORECASE,
+        ),
+    ),
     # 文档检索优先：出现文档类名词时，"风控/估值"只是检索主题而非意图本身
     (
         "doc_search",
@@ -1101,6 +1155,29 @@ def _settle(intent: str, message: str, result: dict, trace_id: str = "") -> bool
         return False
 
 
+def _prediction_market_trade_refusal(trace_id: str = "") -> dict:
+    return {
+        "success": True,
+        "intent": "prediction_market_trade_refuse",
+        "handled": True,
+        "answer": "不支持预测市场交易、下单或钱包操作；仅提供公开市场的只读事实查询。",
+        "data": None,
+        "degraded": False,
+        "trace_id": trace_id,
+        "route_signal": RouteConfidenceResult(
+            route_confidence=1.0,
+            decision=L1_DIRECT,
+            match_score=1.0,
+            case_density=0,
+            prediction_error=None,
+            fast_path=False,
+            degraded=False,
+            reasons=["prediction_market_readonly"],
+        ).to_dict(),
+        "settle_attempted": False,
+    }
+
+
 def _route_deterministic(
     intent: str, message: str, trace_id: str = "", reason: str = R_DETERMINISTIC_REGISTRY
 ) -> dict:
@@ -1156,6 +1233,8 @@ def _route_query_impl(
     _SUGGEST_REQ["asked"] = tuple(asked or ())[:50]
     _SUGGEST_REQ["session_id"] = str(session_id or "")
     _SUGGEST_REQ["message"] = message or ""
+    if _PREDICTION_TRADE_PATTERN.search(message or ""):
+        return _prediction_market_trade_refusal(trace_id)
     strategy = _routing_strategy()
     intent = (intent or "").strip()
     if intent not in EXECUTORS:
@@ -1164,7 +1243,11 @@ def _route_query_impl(
 
     # D-12 分析闸门：分析/预测类问法必须交 L2（L1 只做确定性数据直答）。
     # 放在所有直答分发之前，避免「分析 BTC 走势」被 price_query 用一条行情快照糊弄。
-    if intent in EXECUTORS and _is_analysis_query(message):
+    if (
+        intent in EXECUTORS
+        and intent not in PREDICTION_MARKET_INTENTS
+        and _is_analysis_query(message)
+    ):
         return _unknown_result(trace_id, intent, R_ANALYSIS_REQUIRES_L2, degraded=False)
 
     # ===== S1 契约门控（E1 选定；默认 S0 不进入此分支）=====

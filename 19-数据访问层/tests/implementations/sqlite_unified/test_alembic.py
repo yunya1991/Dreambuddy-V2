@@ -20,6 +20,13 @@ def test_alembic_revision_file_exists():
     assert rev_path.exists(), f"revision file not found: {rev_path}"
 
 
+def test_prediction_market_incremental_revision_exists():
+    """已有 v1 数据库必须经独立 revision 获得 pm_* 表，而非只改初始迁移。"""
+    base = Path(__file__).resolve().parents[3]
+    rev_path = base / "dreambuddy_dal" / "migrations" / "versions" / "0002_prediction_market.py"
+    assert rev_path.exists(), "缺少已有数据库的预测市场增量迁移"
+
+
 def test_alembic_config_exists():
     """alembic.ini 存在且 script_location 正确。"""
     base = Path(__file__).resolve().parents[3]

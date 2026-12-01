@@ -20,6 +20,20 @@ def stable_id(rec: DataRecord) -> str:
             or (rec.events[0].get("url") if rec.events else "")
         )
         return url or rec.sub_category
+    if rec.category == "prediction":
+        metrics = rec.metrics
+        return "|".join(
+            str(metrics.get(key, ""))
+            for key in (
+                "venue",
+                "record_type",
+                "market_id",
+                "outcome_id",
+                "source_ts",
+                "trade_id",
+                "sequence",
+            )
+        )
     if rec.category == "chain":
         tx = rec.metrics.get("tx_hash")
         if tx:

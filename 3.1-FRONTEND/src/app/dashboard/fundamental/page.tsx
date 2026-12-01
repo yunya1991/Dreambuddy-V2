@@ -11,6 +11,7 @@ import { OverviewPanel } from '@/components/features/fundamental/OverviewPanel';
 import { IntermarketPanel } from '@/components/features/fundamental/IntermarketPanel';
 import { BreadthPanel } from '@/components/features/fundamental/BreadthPanel';
 import { Web3Panel } from '@/components/features/fundamental/Web3Panel';
+import { PredictionMarketPanel } from '@/components/features/fundamental/PredictionMarketPanel';
 
 const tabModules: Record<string, string> = {
   flow: 'flow',
@@ -25,6 +26,7 @@ const tabs = [
   { id: 'overview', label: '总览' },
   { id: 'onchain', label: '链上数据' },
   { id: 'macro', label: '宏观指标' },
+  { id: 'prediction-market', label: '预测市场' },
   { id: 'sentiment', label: '市场情绪' },
   { id: 'flow', label: '资金流向' },
   { id: 'web3', label: '聪明钱与持仓监控' },
@@ -56,6 +58,7 @@ export default function FundamentalPage() {
         {activeTab === 'overview' && <OverviewPanel />}
         {activeTab === 'onchain' && <OnchainPanel />}
         {activeTab === 'macro' && <MacroPanel />}
+        {activeTab === 'prediction-market' && <PredictionMarketPanel />}
         {activeTab === 'sentiment' && <SentimentPanel />}
         {activeTab === 'flow' && <FlowPanel />}
         {activeTab === 'web3' && <Web3Panel />}

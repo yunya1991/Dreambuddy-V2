@@ -1,0 +1,74 @@
+schema_version: 1.2-mcp
+registry_version: '0.1'
+single_source_of_truth: true
+shells:
+- shell_id: l0.dal-query.inprocess
+  capability_id: l0.data.prediction_market
+  transport: in-process
+  shell_path: 34-前端应用训练系统/core/dsh_frontend_bridge.py
+  shell_cmd: python3 {path} handler dal_query
+  envelope_version: '0.1'
+  status: available
+  tools:
+  - name: prediction_market_hotlist
+    port: search
+    domain: data
+    read_write: read
+    requires_mandate: false
+    input_fields: [venues, category, topic, symbol, query, close_after, close_before, sort, order, limit, group_by_market, as_of, score_version]
+    result: HotlistResult
+    timeout_ms: 10000
+    error_codes: [invalid_argument, not_found, source_unavailable, stale_data, schema_mismatch, internal_unavailable]
+    annotations: {readOnlyHint: true, destructiveHint: false}
+  - name: prediction_market_search
+    port: search
+    domain: data
+    read_write: read
+    requires_mandate: false
+    input_fields: [q, venues, category, topic, symbol, entity, standard_event, active_only, limit, as_of]
+    result: MarketSearchResult
+    timeout_ms: 10000
+    error_codes: [invalid_argument, not_found, source_unavailable, stale_data, schema_mismatch, internal_unavailable]
+    annotations: {readOnlyHint: true, destructiveHint: false}
+  - name: prediction_market_detail
+    port: store
+    domain: data
+    read_write: read
+    requires_mandate: false
+    input_fields: [market_uid, as_of]
+    result: MarketDetail
+    timeout_ms: 10000
+    error_codes: [invalid_argument, not_found, source_unavailable, stale_data, schema_mismatch, internal_unavailable]
+    annotations: {readOnlyHint: true, destructiveHint: false}
+  - name: prediction_market_history
+    port: analysis
+    domain: data
+    read_write: read
+    requires_mandate: false
+    input_fields: [outcome_uid, start, end, as_of, interval, strict_history]
+    result: OutcomeHistoryResult
+    timeout_ms: 10000
+    error_codes: [invalid_argument, not_found, source_unavailable, stale_data, schema_mismatch, internal_unavailable]
+    annotations: {readOnlyHint: true, destructiveHint: false}
+  layer: L0
+  capability_domain: data
+  exposure: in-process-only
+  source_modules: [19-数据访问层, 34-前端应用训练系统]
+  plugin_ready: false
+  llm_dependency: none
+worker_roles: {}
+enums:
+  transport: [in-process]
+  port: [search, store, analysis]
+  domain: [data]
+  read_write: [read]
+  status: [available]
+  envelope_version: ['0.1']
+  layer: [L0]
+  exposure: [in-process-only]
+  capability_domain:
+    L0: [data]
+  llm_dependency: [none]
+  max_tools_per_shell: 15
+  max_tools_per_role: 10
+  layer_quota: {L0: 4, L1: 0, L2: 0, total: 4}

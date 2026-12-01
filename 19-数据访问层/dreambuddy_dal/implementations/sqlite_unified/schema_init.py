@@ -367,6 +367,220 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kg_terms_fts USING fts5(
     tokenize = 'unicode61'
 )
 """,
+    # ---- pm_* 预测市场域：目录修订、outcome 报价与严格 PIT ----
+    """
+CREATE TABLE IF NOT EXISTS pm_markets (
+    market_uid TEXT PRIMARY KEY,
+    event_uid TEXT NOT NULL,
+    venue TEXT NOT NULL CHECK (venue IN ('polymarket', 'kalshi')),
+    source_market_id TEXT NOT NULL,
+    latest_version_id TEXT,
+    source_url TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (venue, source_market_id)
+)
+""",
+    """
+CREATE TABLE IF NOT EXISTS pm_market_versions (
+    market_version_id TEXT PRIMARY KEY,
+    market_uid TEXT NOT NULL,
+    event_uid TEXT NOT NULL,
+    venue TEXT NOT NULL,
+    event_title TEXT NOT NULL,
+    question TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    source_category TEXT,
+    canonical_category TEXT,
+    close_time TEXT,
+    rules_text TEXT,
+    resolution_source TEXT,
+    rules_hash TEXT NOT NULL DEFAULT '',
+    source_url TEXT,
+    source_updated_at TEXT,
+    source_published_at TEXT,
+    received_at TEXT NOT NULL,
+    available_at TEXT NOT NULL,
+    ingested_at TEXT NOT NULL,
+    dedupe_key TEXT NOT NULL,
+    payload_hash TEXT NOT NULL,
+    batch_id TEXT NOT NULL,
+    source_protocol_version TEXT NOT NULL DEFAULT '',
+    schema_version TEXT NOT NULL DEFAULT 'pm_v1',
+    UNIQUE (dedupe_key, payload_hash)
+)
+""",
+    """
+CREATE TABLE IF NOT EXISTS pm_outcomes (
+    outcome_uid TEXT NOT NULL,
+    market_version_id TEXT NOT NULL,
+    market_uid TEXT NOT NULL,
+    source_outcome_id TEXT NOT NULL,
+    label TEXT NOT NULL,
+    ordinal INTEGER NOT NULL DEFAULT 0,
+    outcome_type TEXT NOT NULL DEFAULT 'binary',
+    PRIMARY KEY (outcome_uid, market_version_id)
+) WITHOUT ROWID
+""",
+    """
+CREATE TABLE IF NOT EXISTS pm_market_snapshots (
+    market_uid TEXT NOT NULL,
+    venue TEXT NOT NULL,
+    status TEXT NOT NULL,
+    is_tradeable INTEGER NOT NULL CHECK (is_tradeable IN (0,1)),
+    volume_24h TEXT,
+    volume_total TEXT,
+    open_interest TEXT,
+    liquidity TEXT,
+    volume_unit TEXT,
+    notional_usd TEXT,
+    source_ts TEXT,
+    received_at TEXT NOT NULL,
+    available_at TEXT NOT NULL,
+    ingested_at TEXT NOT NULL,
+    quality_flags TEXT NOT NULL DEFAULT '[]',
+    missing_fields TEXT NOT NULL DEFAULT '[]',
+    dedupe_key TEXT NOT NULL,
+    payload_hash TEXT NOT NULL,
+    batch_id TEXT NOT NULL,
+    source_protocol_version TEXT NOT NULL DEFAULT '',
+    schema_version TEXT NOT NULL DEFAULT 'pm_v1',
+    PRIMARY KEY (dedupe_key, payload_hash)
+) WITHOUT ROWID
+""",
+    """
+CREATE TABLE IF NOT EXISTS pm_outcome_quotes (
+    outcome_uid TEXT NOT NULL,
+    market_uid TEXT NOT NULL,
+    venue TEXT NOT NULL,
+    bid TEXT,
+    ask TEXT,
+    last TEXT,
+    source_ts TEXT,
+    received_at TEXT NOT NULL,
+    available_at TEXT NOT NULL,
+    ingested_at TEXT NOT NULL,
+    quality_flags TEXT NOT NULL DEFAULT '[]',
+    missing_fields TEXT NOT NULL DEFAULT '[]',
+    derivation_method TEXT,
+    dedupe_key TEXT NOT NULL,
+    payload_hash TEXT NOT NULL,
+    batch_id TEXT NOT NULL,
+    source_protocol_version TEXT NOT NULL DEFAULT '',
+    schema_version TEXT NOT NULL DEFAULT 'pm_v1',
+    PRIMARY KEY (dedupe_key, payload_hash)
+) WITHOUT ROWID
+""",
+    """
+CREATE TABLE IF NOT EXISTS pm_trades (
+    trade_uid TEXT NOT NULL,
+    outcome_uid TEXT NOT NULL,
+    market_uid TEXT NOT NULL,
+    venue TEXT NOT NULL,
+    source_trade_id TEXT,
+    price TEXT NOT NULL,
+    size TEXT NOT NULL,
+    side TEXT,
+    source_ts TEXT NOT NULL,
+    sequence TEXT,
+    received_at TEXT NOT NULL,
+    available_at TEXT NOT NULL,
+    ingested_at TEXT NOT NULL,
+    dedupe_key TEXT NOT NULL,
+    payload_hash TEXT NOT NULL,
+    batch_id TEXT NOT NULL,
+    schema_version TEXT NOT NULL DEFAULT 'pm_v1',
+    PRIMARY KEY (dedupe_key, payload_hash)
+) WITHOUT ROWID
+""",
+    """
+CREATE TABLE IF NOT EXISTS pm_candles (
+    outcome_uid TEXT NOT NULL,
+    market_uid TEXT NOT NULL,
+    venue TEXT NOT NULL,
+    interval TEXT NOT NULL,
+    bucket_start TEXT NOT NULL,
+    bucket_end TEXT NOT NULL,
+    open TEXT,
+    high TEXT,
+    low TEXT,
+    close TEXT,
+    volume TEXT,
+    is_complete INTEGER NOT NULL CHECK (is_complete IN (0,1)),
+    source_revision TEXT NOT NULL,
+    received_at TEXT NOT NULL,
+    available_at TEXT NOT NULL,
+    ingested_at TEXT NOT NULL,
+    dedupe_key TEXT NOT NULL,
+    payload_hash TEXT NOT NULL,
+    batch_id TEXT NOT NULL,
+    schema_version TEXT NOT NULL DEFAULT 'pm_v1',
+    PRIMARY KEY (dedupe_key, payload_hash)
+) WITHOUT ROWID
+""",
+    """
+CREATE TABLE IF NOT EXISTS pm_market_links (
+    market_uid TEXT NOT NULL,
+    venue TEXT NOT NULL,
+    target_type TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    relation TEXT NOT NULL,
+    confidence TEXT NOT NULL,
+    method TEXT NOT NULL,
+    status TEXT NOT NULL,
+    valid_from TEXT NOT NULL,
+    valid_to TEXT,
+    received_at TEXT NOT NULL,
+    available_at TEXT NOT NULL,
+    ingested_at TEXT NOT NULL,
+    dedupe_key TEXT NOT NULL,
+    payload_hash TEXT NOT NULL,
+    batch_id TEXT NOT NULL,
+    schema_version TEXT NOT NULL DEFAULT 'pm_v1',
+    PRIMARY KEY (dedupe_key, payload_hash)
+) WITHOUT ROWID
+""",
+    """
+CREATE TABLE IF NOT EXISTS pm_ingestion_runs (
+    batch_id TEXT PRIMARY KEY,
+    venue TEXT NOT NULL,
+    job TEXT NOT NULL,
+    cursor TEXT,
+    window_start TEXT,
+    window_end TEXT,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    status TEXT NOT NULL,
+    read_count INTEGER NOT NULL DEFAULT 0,
+    written_count INTEGER NOT NULL DEFAULT 0,
+    rejected_count INTEGER NOT NULL DEFAULT 0,
+    error_code TEXT
+)
+""",
+    """
+CREATE TABLE IF NOT EXISTS pm_market_resolutions (
+    market_uid TEXT NOT NULL,
+    venue TEXT NOT NULL,
+    source_market_id TEXT NOT NULL,
+    resolved_outcome_id TEXT,
+    resolved_outcome_uid TEXT,
+    resolved_outcome_label TEXT,
+    resolution_status TEXT NOT NULL DEFAULT 'resolved',
+    resolved_at TEXT NOT NULL,
+    source_ts TEXT,
+    received_at TEXT NOT NULL,
+    available_at TEXT NOT NULL,
+    ingested_at TEXT NOT NULL,
+    resolution_source TEXT,
+    quality_flags TEXT NOT NULL DEFAULT '[]',
+    missing_fields TEXT NOT NULL DEFAULT '[]',
+    dedupe_key TEXT NOT NULL,
+    payload_hash TEXT NOT NULL,
+    batch_id TEXT NOT NULL,
+    source_protocol_version TEXT NOT NULL DEFAULT '',
+    schema_version TEXT NOT NULL DEFAULT 'pm_v1',
+    PRIMARY KEY (dedupe_key, payload_hash)
+) WITHOUT ROWID
+""",
 ]
 
 
@@ -394,6 +608,14 @@ _CREATE_INDEXES_SQL: list[str] = [
     "CREATE INDEX IF NOT EXISTS idx_kg_triples_pred_obj ON kg_triples(predicate, object)",
     "CREATE INDEX IF NOT EXISTS idx_kg_triples_valid ON kg_triples(valid_from, COALESCE(valid_to, '9999-12-31'))",
     "CREATE INDEX IF NOT EXISTS idx_kg_aliases_alias ON kg_entity_aliases(alias)",
+    "CREATE INDEX IF NOT EXISTS idx_pm_versions_asof ON pm_market_versions(market_uid, available_at, source_updated_at)",
+    "CREATE INDEX IF NOT EXISTS idx_pm_snapshots_asof ON pm_market_snapshots(market_uid, available_at, source_ts)",
+    "CREATE INDEX IF NOT EXISTS idx_pm_quotes_asof ON pm_outcome_quotes(outcome_uid, available_at, source_ts)",
+    "CREATE INDEX IF NOT EXISTS idx_pm_candles_history ON pm_candles(outcome_uid, interval, bucket_start, available_at)",
+    "CREATE INDEX IF NOT EXISTS idx_pm_links_target ON pm_market_links(target_type, target_id, status, available_at)",
+    "CREATE INDEX IF NOT EXISTS idx_pm_runs_venue ON pm_ingestion_runs(venue, started_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_pm_resolutions_asof ON pm_market_resolutions(market_uid, available_at)",
+    "CREATE INDEX IF NOT EXISTS idx_pm_resolutions_resolved ON pm_market_resolutions(resolved_at, resolution_status)",
 ]
 
 

@@ -46,7 +46,13 @@ _DIMENSIONS: Tuple[Tuple[str, str], ...] = (
     ("series", "metric_series"),
 )
 _DIM_INTENT = dict(_DIMENSIONS)
+_DIM_INTENT["prediction_market"] = "prediction_market_search"
 _DIM_ORDER = {d: i for i, (d, _) in enumerate(_DIMENSIONS)}
+_DIM_ORDER["prediction_market"] = len(_DIM_ORDER)
+
+PREDICTION_MARKET_ASSOCIATION_INTENTS = frozenset(
+    {"event_listing", "event_analysis", "calendar_event"}
+)
 
 _AVAIL_SCORE = {"ready": 1.0, "stale": 0.3, "missing": 0.0}
 
@@ -60,6 +66,10 @@ _INTENT_DIM = {
     "calendar_event": "event",
     "event_analysis": "event",
     "metric_series": "series",
+    "prediction_market_hotlist": "prediction_market",
+    "prediction_market_search": "prediction_market",
+    "prediction_market_detail": "prediction_market",
+    "prediction_market_history": "prediction_market",
 }
 
 
@@ -101,6 +111,8 @@ def _label(dimension: str, symbol: str, *, metric: str = "", peer: str = "") -> 
         return (f"{short}相关经济事件", f"{short}相关经济事件")
     if dimension == "series":
         return (f"{metric}近 30 日走势", f"{metric}近30日走势")
+    if dimension == "prediction_market":
+        return (f"{short}相关预测市场", f"{symbol.upper()} 相关预测市场")
     return (short, short)
 
 
@@ -351,6 +363,8 @@ def generate_candidates(
     # 1) 基础边：当前实体 × 8 维度（由可用性门控过滤）
     for dimension, _intent in _DIMENSIONS:
         _add(dimension, sym, hop=0)
+    if str(current.get("intent") or "") in PREDICTION_MARKET_ASSOCIATION_INTENTS:
+        _add("prediction_market", sym, hop=0)
 
     # 2) 实体换位边：同一维度换实体一次（换资产联想，排除与基础边重复的 compare）
     cur_dim = _INTENT_DIM.get(str(current.get("intent") or ""))

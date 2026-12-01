@@ -51,6 +51,8 @@ export interface ApiEnvelope<T = unknown> {
   success: boolean;
   data?: T;
   error?: ApiError;
+  error_code?: string | null;
+  meta?: Record<string, any>;
   trace_id?: string;
   version?: string;
 }
@@ -196,7 +198,13 @@ async function requestEnvelope<T = unknown>(
 
     // 形态 ②: 旧 ok 信封（agent/plan degraded、market/yahoo）
     if (body && typeof body === 'object' && 'ok' in body && !('success' in body)) {
-      const okEnvelope = body as { ok: boolean; data?: T; error?: unknown };
+      const okEnvelope = body as {
+        ok: boolean;
+        data?: T;
+        error?: unknown;
+        error_code?: string | null;
+        meta?: Record<string, any>;
+      };
       if (!okEnvelope.ok) {
         const msg = typeof okEnvelope.error === 'string' ? okEnvelope.error : '请求失败';
         throw new ApiException({ code: ERROR_CODE.INTERNAL, message: msg, traceId });
@@ -204,7 +212,14 @@ async function requestEnvelope<T = unknown>(
       // ok:true → data 可能在 data 字段或整个 body（部分路由 ok:true 后直接 data 在 body 顶层）
       const data = okEnvelope.data !== undefined ? okEnvelope.data : (body as unknown as T);
       warnOnce(url, '服务端返回 ok 信封（非 success），已自动兼容');
-      return { success: true, data: data as T, trace_id: traceId, version };
+      return {
+        success: true,
+        data: data as T,
+        ...(okEnvelope.error_code !== undefined ? { error_code: okEnvelope.error_code } : {}),
+        ...(okEnvelope.meta !== undefined ? { meta: okEnvelope.meta } : {}),
+        trace_id: traceId,
+        version,
+      };
     }
 
     // 形态 ③: 裸 JSON —— 自动包装

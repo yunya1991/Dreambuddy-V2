@@ -35,6 +35,7 @@ DIMENSIONS = (
     "fundamental",
     "event",
     "series",
+    "prediction_market",
 )
 
 _CORRELATION_OK_STATUS = {"stable", "candidate"}
@@ -134,6 +135,11 @@ def evaluate(
                 out[dim] = _resolved(state)
             elif dim in {"fundamental", "event"}:
                 out[dim] = _observed(state, now, stale_days)
+            elif dim == "prediction_market":
+                if not state.get("non_empty"):
+                    out[dim] = "missing"
+                else:
+                    out[dim] = "stale" if state.get("degraded") else "ready"
             # AC17：Wilson 低样本只做 stale 降级，不参与名次分
             if out[dim] == "ready" and not _wilson_conf_ok(state):
                 out[dim] = "stale"

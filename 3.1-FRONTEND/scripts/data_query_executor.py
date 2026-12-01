@@ -17,6 +17,7 @@ import os
 import re
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 
 # 接入 34 系统 L0（core/l0_foundation.py，与本脚本同处项目根下两级）
 _TRAINING_SYS_DIR = os.path.join(
@@ -51,6 +52,11 @@ _L1AGG_ROOT = os.path.join(
 )
 if _L1AGG_ROOT not in sys.path:
     sys.path.insert(0, _L1AGG_ROOT)
+_DAL_ROOT = os.path.abspath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "19-数据访问层")
+)
+if _DAL_ROOT not in sys.path:
+    sys.path.insert(0, _DAL_ROOT)
 
 # SPEC-54e P0：联想推荐门控所需的轻量元数据路径（只 stat/exists，不预跑重查询）
 _PROJECT_ROOT = os.path.abspath(
@@ -255,6 +261,7 @@ _SUGGEST_CTX = {
     "session_id": "",
     "intent": "",
     "message": "",
+    "prediction_market_fact": None,
 }
 
 
@@ -274,6 +281,7 @@ def configure_suggestions(*, asked=None, session_id="", intent="", message="", e
     _SUGGEST_CTX["session_id"] = str(session_id or "")
     _SUGGEST_CTX["intent"] = str(intent or "")
     _SUGGEST_CTX["message"] = str(message or "")
+    _SUGGEST_CTX["prediction_market_fact"] = None
     if enabled is not None:
         _SUGGEST_CTX["enabled"] = bool(enabled)
 
@@ -352,6 +360,52 @@ def _suggest_subject(message):
     return None
 
 
+def _get_prediction_market_provider():
+    from l1agg.prediction_market import PredictionMarketProvider
+
+    return PredictionMarketProvider()
+
+
+def _attach_prediction_market_association(result, message, intent):
+    """热点/事件回答后附加 19 相关市场；任何异常都保持原回答不变。"""
+    from l1agg.suggest import PREDICTION_MARKET_ASSOCIATION_INTENTS
+
+    if intent not in PREDICTION_MARKET_ASSOCIATION_INTENTS or not isinstance(result, dict):
+        return result
+    data = result.get("data") if isinstance(result.get("data"), dict) else {}
+    symbol = str(data.get("symbol") or _resolve_symbol(message) or "")
+    topic = data.get("topic")
+    entity = data.get("entity")
+    standard_event = data.get("standard_event") or _prediction_standard_event(message)
+    if not any((symbol, topic, entity, standard_event)):
+        return result
+    try:
+        items = _get_prediction_market_provider().associate(
+            intent=intent,
+            symbol=symbol,
+            topic=topic,
+            entity=entity,
+            standard_event=standard_event,
+            asked=_SUGGEST_CTX.get("asked") or (),
+            as_of=datetime.now(timezone.utc),
+        )
+    except Exception:
+        return result
+    _SUGGEST_CTX["prediction_market_fact"] = {
+        "non_empty": bool(items),
+        "degraded": any(item.get("availability") != "ready" for item in items),
+    }
+    if not items:
+        return result
+    result["related_prediction_markets"] = items
+    if isinstance(result.get("data"), dict):
+        result["data"]["related_prediction_markets"] = items
+    result["answer"] = (result.get("answer") or "") + _format_prediction_market_items(
+        items, title="相关预测市场"
+    )
+    return result
+
+
 def _attach_suggestions(result, symbol, subject=None, peer=None):
     """生成确定性 suggestions 并挂到 result/data；无候选返回 None（交由回退路径）。"""
     derived = _derive_from_result(result)
@@ -392,6 +446,11 @@ def _attach_suggestions(result, symbol, subject=None, peer=None):
             _availability_facts(symbol, derived), now_ts=int(time.time())
         )
         current = {"intent": _SUGGEST_CTX.get("intent") or "", "entity": (symbol or "").upper()}
+    prediction_fact = _SUGGEST_CTX.get("prediction_market_fact")
+    if isinstance(prediction_fact, dict):
+        availability["prediction_market"] = _evaluate_availability(
+            {"prediction_market": prediction_fact}, now_ts=int(time.time())
+        ).get("prediction_market", "missing")
     scorer = (os.environ.get("SUGGEST_SCORER", "rrf") or "rrf").strip().lower()
     if scorer not in ("rrf", "linear"):
         scorer = "rrf"
@@ -2982,6 +3041,274 @@ def exec_price_query(message):
     return fallback
 
 
+def _get_prediction_market_service():
+    from dreambuddy_dal import get_prediction_market_query_service
+
+    return get_prediction_market_query_service()
+
+
+def _prediction_payload(value):
+    if value is None:
+        return None
+    return value.to_dict() if hasattr(value, "to_dict") else dict(value)
+
+
+def _prediction_error(exc):
+    return {
+        "success": True,
+        "degraded": True,
+        "answer": f"预测市场查询暂不可用（{type(exc).__name__}），未生成替代数值。",
+        "data": None,
+    }
+
+
+def _prediction_standard_event(message):
+    text = str(message or "")
+    if re.search(r"FOMC|Fed|美联储|议息|降息|加息", text, re.IGNORECASE):
+        return "FOMC"
+    if re.search(r"\bCPI\b|消费者物价|通胀数据", text, re.IGNORECASE):
+        return "CPI"
+    if re.search(r"\bNFP\b|非农", text, re.IGNORECASE):
+        return "NFP"
+    return None
+
+
+def _prediction_venues(message):
+    text = str(message or "").lower()
+    venues = []
+    if "polymarket" in text:
+        venues.append("polymarket")
+    if "kalshi" in text:
+        venues.append("kalshi")
+    return tuple(venues)
+
+
+def _prediction_id(message):
+    match = re.search(r"(?:polymarket|kalshi):[^\s，。；]+", str(message or ""), re.IGNORECASE)
+    return match.group(0).rstrip(".!?;") if match else None
+
+
+def _format_prediction_market_items(items, *, title="预测市场"):
+    lines = []
+    for item in items:
+        probability = item.get("implied_probability")
+        probability_text = (
+            "缺失"
+            if probability is None or isinstance(probability, bool)
+            else f"{float(probability) * 100:.2f}%"
+        )
+        change = item.get("probability_change_24h")
+        change_text = ""
+        if change is not None and not isinstance(change, bool):
+            change_text = f"｜24h变化 {float(change) * 100:+.2f} 个百分点"
+        flags = item.get("quality_flags") or ()
+        quality = "正常" if not flags else ",".join(str(flag) for flag in flags)
+        bid, ask = item.get("bid"), item.get("ask")
+        quote_text = "缺失" if bid is None or ask is None else f"{bid}/{ask}"
+        lines.append(
+            "｜".join(
+                (
+                    str(item.get("venue") or "unknown"),
+                    str(item.get("market_question") or item.get("question") or "未命名市场"),
+                    str(item.get("outcome_label") or "—"),
+                    f"未校准隐含概率 {probability_text}",
+                    f"bid/ask {quote_text}{change_text}",
+                    f"报价时间 {item.get('quote_ts') or '缺失'}",
+                    f"质量 {quality}",
+                    str(item.get("source_url") or "原市场链接缺失"),
+                )
+            )
+        )
+    heading = f"\n\n{title}（仅为市场定价事实，不代表真实概率或交易建议）："
+    if not lines:
+        return heading + "\n未查询到符合当前条件的市场，未补造概率。"
+    return heading + "\n" + "\n".join(lines)
+
+
+def exec_prediction_market_hotlist(message):
+    try:
+        from dreambuddy_dal.models.prediction_market import HotlistQuery
+
+        match = re.search(r"(?:前\s*|top\s*)(\d{1,3})", str(message or ""), re.IGNORECASE)
+        limit = max(1, min(100, int(match.group(1)))) if match else 20
+        result = _get_prediction_market_service().hotlist(
+            HotlistQuery(
+                venues=_prediction_venues(message),
+                limit=limit,
+                as_of=datetime.now(timezone.utc),
+            )
+        )
+        data = _prediction_payload(result)
+        return {
+            "success": True,
+            "answer": _format_prediction_market_items(
+                data.get("items") or (), title="预测市场热榜"
+            ),
+            "data": data,
+        }
+    except Exception as exc:
+        return _prediction_error(exc)
+
+
+def exec_prediction_market_search(message):
+    try:
+        from dreambuddy_dal.models.prediction_market import MarketSearchQuery
+
+        symbol = next(
+            (
+                candidate
+                for candidate in _symbols_in_message(message)
+                if candidate in {"BTC", "ETH", "SOL", "XRP", "DOGE", "XAU"}
+            ),
+            None,
+        )
+        standard_event = _prediction_standard_event(message)
+        result = _get_prediction_market_service().search(
+            MarketSearchQuery(
+                q=None if symbol or standard_event else str(message or ""),
+                venues=_prediction_venues(message),
+                symbol=symbol,
+                standard_event=standard_event,
+                active_only=True,
+                limit=20,
+                as_of=datetime.now(timezone.utc),
+            )
+        )
+        data = _prediction_payload(result)
+        return {
+            "success": True,
+            "answer": _format_prediction_market_items(data.get("items") or ()),
+            "data": data,
+        }
+    except Exception as exc:
+        return _prediction_error(exc)
+
+
+def exec_prediction_market_detail(message):
+    market_uid = _prediction_id(message)
+    if not market_uid:
+        return {
+            "success": True,
+            "degraded": True,
+            "answer": "请提供可解析的 market_uid（如 polymarket:btc-up）后查询市场详情。",
+            "data": None,
+        }
+    try:
+        result = _get_prediction_market_service().detail(
+            market_uid, as_of=datetime.now(timezone.utc)
+        )
+        data = _prediction_payload(result)
+        if not data:
+            return {
+                "success": True,
+                "degraded": True,
+                "answer": f"未找到预测市场 {market_uid}，未生成替代详情。",
+                "data": None,
+            }
+        answer = (
+            f"预测市场详情：{data.get('venue')}｜{data.get('question')}\n"
+            f"规则：{data.get('rules_text') or '缺失'}\n"
+            f"原市场链接：{data.get('source_url') or '缺失'}"
+        )
+        quoted_items = []
+        for outcome in data.get("outcomes") or ():
+            quote = outcome.get("quote") or {}
+            if quote.get("mid") is None:
+                continue
+            quoted_items.append(
+                {
+                    "venue": data.get("venue"),
+                    "market_question": data.get("question"),
+                    "outcome_label": outcome.get("label"),
+                    "implied_probability": quote.get("mid"),
+                    "bid": quote.get("bid"),
+                    "ask": quote.get("ask"),
+                    "quote_ts": quote.get("source_ts") or quote.get("received_at"),
+                    "quality_flags": quote.get("quality_flags") or (),
+                    "source_url": data.get("source_url"),
+                }
+            )
+        if quoted_items:
+            answer += _format_prediction_market_items(quoted_items, title="市场报价")
+        return {"success": True, "answer": answer, "data": data}
+    except Exception as exc:
+        return _prediction_error(exc)
+
+
+def exec_prediction_market_history(message):
+    identifier = _prediction_id(message)
+    if not identifier:
+        return {
+            "success": True,
+            "degraded": True,
+            "answer": "请提供可解析的 market_uid 或 outcome_uid 后查询历史概率。",
+            "data": None,
+        }
+    try:
+        from dreambuddy_dal.models.prediction_market import OutcomeHistoryQuery
+
+        service = _get_prediction_market_service()
+        outcome_uid = identifier
+        if identifier.count(":") < 2:
+            detail = _prediction_payload(
+                service.detail(identifier, as_of=datetime.now(timezone.utc))
+            )
+            outcomes = (detail or {}).get("outcomes") or ()
+            if not outcomes:
+                return {
+                    "success": True,
+                    "degraded": True,
+                    "answer": f"市场 {identifier} 没有可查询的 outcome。",
+                    "data": None,
+                }
+            outcome_uid = outcomes[0]["outcome_uid"]
+        end = datetime.now(timezone.utc)
+        window = re.search(r"近\s*(\d{1,3})\s*(小时|天|日|周)", str(message or ""))
+        amount = int(window.group(1)) if window else 24
+        unit = window.group(2) if window else "小时"
+        delta = (
+            timedelta(weeks=amount)
+            if unit == "周"
+            else timedelta(days=amount) if unit in {"天", "日"} else timedelta(hours=amount)
+        )
+        interval = (
+            "1h" if re.search(r"\b1h\b|小时线|1小时", str(message or ""), re.IGNORECASE) else "raw"
+        )
+        query = OutcomeHistoryQuery(
+            outcome_uid=outcome_uid,
+            start=end - delta,
+            end=end,
+            as_of=end,
+            interval=interval,
+        )
+        result = service.history(query)
+        data = _prediction_payload(result)
+        if interval == "raw" and not data.get("points"):
+            data = _prediction_payload(
+                service.history(
+                    OutcomeHistoryQuery(
+                        outcome_uid=outcome_uid,
+                        start=end - delta,
+                        end=end,
+                        as_of=end,
+                        interval="1h",
+                    )
+                )
+            )
+            data["requested_interval"] = "raw"
+            data["fallback_interval"] = "1h"
+        lines = []
+        for point in (data.get("points") or ())[-10:]:
+            value = point.get("mid") if point.get("mid") is not None else point.get("close")
+            value_text = "缺失" if value is None else f"{float(value) * 100:.2f}%"
+            lines.append(f"{point.get('source_ts')}｜未校准隐含概率 {value_text}")
+        answer = f"预测市场历史：{outcome_uid}｜interval={data.get('interval')}｜共 {len(data.get('points') or ())} 点"
+        answer += "\n" + "\n".join(lines) if lines else "\n该窗口无可用历史点，未插值或补造概率。"
+        return {"success": True, "answer": answer, "data": data}
+    except Exception as exc:
+        return _prediction_error(exc)
+
+
 def main():
     # 优先从命令行参数读取（execFile 不支持 stdin input），其次 stdin
     try:
@@ -3001,7 +3328,15 @@ def main():
         message=message,
     )
     try:
-        if intent == "data_query":
+        if intent == "prediction_market_hotlist":
+            result = exec_prediction_market_hotlist(message)
+        elif intent == "prediction_market_search":
+            result = exec_prediction_market_search(message)
+        elif intent == "prediction_market_detail":
+            result = exec_prediction_market_detail(message)
+        elif intent == "prediction_market_history":
+            result = exec_prediction_market_history(message)
+        elif intent == "data_query":
             result = exec_data_query(message)
         elif intent == "data_insight":
             result = exec_data_insight(message)

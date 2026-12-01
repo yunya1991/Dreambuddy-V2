@@ -4,6 +4,7 @@ from .config_impl import SqliteConfigRepository
 from .kg_impl import SqliteKnowledgeGraphRepository
 from .market_macro_impl import SqliteMarketMacroRepository
 from .position_impl import SqlitePositionRepository
+from .prediction_market_impl import SqlitePredictionMarketRepository
 from .risk_impl import SqliteRiskRepository
 from .schema_init import (
     _add_column_if_missing,
@@ -36,5 +37,6 @@ __all__ = [
     "SqliteMarketMacroRepository",
     "SqliteConfigRepository",
     "SqliteKnowledgeGraphRepository",
+    "SqlitePredictionMarketRepository",
     "get_default_sqlite_db_path",
 ]

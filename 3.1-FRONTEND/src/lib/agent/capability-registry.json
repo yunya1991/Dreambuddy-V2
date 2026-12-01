@@ -24,6 +24,58 @@
       "enabled": true
     },
     {
+      "id": "prediction_market.hotlist",
+      "name": "预测市场热榜（只读）",
+      "layer": "L1",
+      "module": "54/19",
+      "entry": { "kind": "l1_query", "intent_hint": "prediction_market_hotlist" },
+      "when": "用户查询 Polymarket/Kalshi 预测市场热榜、热门或排名时。只展示 19 返回的市场事实。",
+      "params": { "question": "自然语言取数问题，可含平台与前 N 条" },
+      "latency_ms": 20000,
+      "readonly": true,
+      "l2_allowed": true,
+      "enabled": true
+    },
+    {
+      "id": "prediction_market.search",
+      "name": "预测市场搜索（只读）",
+      "layer": "L1",
+      "module": "54/19",
+      "entry": { "kind": "l1_query", "intent_hint": "prediction_market_search" },
+      "when": "用户查询某资产、主题或标准事件的相关预测市场及未校准隐含概率时。",
+      "params": { "question": "自然语言取数问题，可含平台、资产或事件" },
+      "latency_ms": 20000,
+      "readonly": true,
+      "l2_allowed": true,
+      "enabled": true
+    },
+    {
+      "id": "prediction_market.detail",
+      "name": "预测市场详情（只读）",
+      "layer": "L1",
+      "module": "54/19",
+      "entry": { "kind": "l1_query", "intent_hint": "prediction_market_detail" },
+      "when": "用户提供 market_uid 查询市场规则、报价与来源时。",
+      "params": { "question": "包含 market_uid 的自然语言取数问题" },
+      "latency_ms": 20000,
+      "readonly": true,
+      "l2_allowed": true,
+      "enabled": true
+    },
+    {
+      "id": "prediction_market.history",
+      "name": "预测市场历史（只读）",
+      "layer": "L1",
+      "module": "54/19",
+      "entry": { "kind": "l1_query", "intent_hint": "prediction_market_history" },
+      "when": "用户提供 market_uid/outcome_uid 查询历史概率或序列时。",
+      "params": { "question": "包含 market_uid 或 outcome_uid 的自然语言取数问题" },
+      "latency_ms": 20000,
+      "readonly": true,
+      "l2_allowed": true,
+      "enabled": true
+    },
+    {
       "id": "market.series",
       "name": "L1 指标序列/统计数值",
       "layer": "L1",

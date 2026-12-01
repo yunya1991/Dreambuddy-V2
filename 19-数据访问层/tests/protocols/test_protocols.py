@@ -40,7 +40,7 @@ class TestProtocolExistenceAndAbc:
     def test_protocol_package_reexports_all(self):
         from dreambuddy_dal.protocols import __all__
 
-        assert len(__all__) == 9
+        assert len(__all__) == 10
         for name in [
             "TradeRepository",
             "PositionRepository",
@@ -51,6 +51,7 @@ class TestProtocolExistenceAndAbc:
             "CognitiveRepository",
             "SkillRepository",
             "KnowledgeRepository",
+            "PredictionMarketRepository",
         ]:
             assert name in __all__
 

@@ -17,6 +17,25 @@ def test_all_missing_when_facts_empty():
     assert set(out.values()) == {"missing"}
 
 
+def test_prediction_market_availability_uses_injected_quality_facts():
+    assert (
+        evaluate({"prediction_market": {"non_empty": True, "degraded": False}}, now_ts=NOW)[
+            "prediction_market"
+        ]
+        == "ready"
+    )
+    assert (
+        evaluate({"prediction_market": {"non_empty": True, "degraded": True}}, now_ts=NOW)[
+            "prediction_market"
+        ]
+        == "stale"
+    )
+    assert (
+        evaluate({"prediction_market": {"non_empty": False}}, now_ts=NOW)["prediction_market"]
+        == "missing"
+    )
+
+
 def test_news_fresh_ready():
     out = evaluate({"news": {"mtime_ts": NOW - HOUR, "non_empty": True}}, now_ts=NOW)
     assert out["news"] == "ready"

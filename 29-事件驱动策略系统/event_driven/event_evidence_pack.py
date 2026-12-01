@@ -208,9 +208,10 @@ class EvidencePack:
     token_budget: int
     truncated: bool
     manifest_hash: Optional[str] = None
+    shadow_prediction_market: Optional[dict[str, Any]] = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "pack_id": self.pack_id,
             "pack_hash": self.pack_hash,
             "manifest_hash": self.manifest_hash,
@@ -225,6 +226,9 @@ class EvidencePack:
             "token_budget": self.token_budget,
             "truncated": self.truncated,
         }
+        if self.shadow_prediction_market is not None:
+            payload["shadow_prediction_market"] = self.shadow_prediction_market
+        return payload
 
 
 # ── 能力规格：组 + value 提取路径（按优先级）─────────────────────
@@ -509,6 +513,25 @@ def _pack_hash(event_id: str, as_of: str, classes: list[ClassEvidence]) -> str:
     return hashlib.sha256(raw).hexdigest()[:16]
 
 
+def _prediction_market_shadow(
+    items: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    normalized = json.loads(
+        json.dumps(list(items), ensure_ascii=False, sort_keys=True, default=str)
+    )
+    for item in normalized:
+        if not isinstance(item, dict) or item.get("shadow_only") is not True:
+            raise ValueError("prediction market shadow item 必须 shadow_only=true")
+        if item.get("eligible_for_stat") is not False:
+            raise ValueError("prediction market shadow item 必须 eligible_for_stat=false")
+    canonical = json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return {
+        "schema": "prediction_market_shadow.1",
+        "items": normalized,
+        "shadow_hash": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+    }
+
+
 # ── G-07：vol_state 摘要（RV/IV/VRP/期限结构）──────────────────────
 
 VOL_STATE_KEYS: tuple[str, ...] = ("rv", "iv", "vrp", "term_structure")
@@ -753,6 +776,9 @@ def build_evidence_pack(
     min_evidence_per_class: int = DEFAULT_MIN_EVIDENCE_PER_CLASS,
     include_global_cross_asset: bool = True,
     vol_loader: Optional[VolLoader] = None,
+    shadow_prediction_market: Optional[Sequence[Mapping[str, Any]]] = None,
+    prediction_market_provider: Optional[Any] = None,
+    prediction_market_context: Optional[Mapping[str, Any]] = None,
 ) -> EvidencePack:
     """构建单事件证据包。
 
@@ -909,6 +935,24 @@ def build_evidence_pack(
     # 5. token 预算裁剪
     _enforce_token_budget(pack)
     pack.token_estimate = _estimate_tokens(pack.to_dict())
+    if shadow_prediction_market is None and prediction_market_provider is not None:
+        try:
+            context = dict(prediction_market_context or {})
+            symbols = sorted({symbol for _asset_class, _direction, symbol in resolved})
+            query = {
+                "intent": "event_analysis",
+                "as_of": as_of_dt,
+                "symbol": str(context.get("symbol") or (symbols[0] if symbols else "")),
+            }
+            for key in ("topic", "entity", "standard_event"):
+                if context.get(key):
+                    query[key] = str(context[key])
+            shadow_prediction_market = prediction_market_provider.shadow(**query) or None
+        except Exception:  # noqa: BLE001 — shadow 失败不影响原证据包
+            shadow_prediction_market = None
+    if shadow_prediction_market is not None:
+        # P0 独立留痕：不参与原 hash、token 预算、统计、LLM 或方向融合。
+        pack.shadow_prediction_market = _prediction_market_shadow(shadow_prediction_market)
     return pack
 
 
@@ -955,7 +999,9 @@ def save_pack(pack: EvidencePack, runtime_dir: str | os.PathLike[str]) -> str:
     base = os.path.join(str(runtime_dir), "event_evidence")
     os.makedirs(base, exist_ok=True)
     as_of_date = pack.as_of[:10]
-    fname = f"{pack.event_id}_{as_of_date}_{pack.pack_hash[:8]}.json"
+    shadow = pack.shadow_prediction_market or {}
+    shadow_suffix = f"_{shadow['shadow_hash'][:8]}" if shadow.get("shadow_hash") else ""
+    fname = f"{pack.event_id}_{as_of_date}_{pack.pack_hash[:8]}{shadow_suffix}.json"
     path = os.path.join(base, fname)
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(pack.to_dict(), fh, ensure_ascii=False, indent=2)

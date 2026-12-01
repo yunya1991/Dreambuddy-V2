@@ -26,6 +26,26 @@ export interface L1IntentDef {
 
 export const L1_INTENT_REGISTRY: L1IntentDef[] = [
   {
+    intent: "prediction_market_hotlist",
+    fallbackPattern:
+      /(?=.*(?:预测市场|polymarket|kalshi))(?=.*(?:热榜|热门|排行|排名|前\s*\d+))/i,
+  },
+  {
+    intent: "prediction_market_history",
+    fallbackPattern:
+      /(?=.*(?:polymarket|kalshi):[^\s，。；]+)(?=.*(?:历史|走势|历史概率|历史序列|history))/i,
+  },
+  {
+    intent: "prediction_market_detail",
+    fallbackPattern:
+      /预测市场\s*(?:详情|规则|细则)|(?:polymarket|kalshi):[^\s，。；]+.*(?:详情|规则|细则)/i,
+  },
+  {
+    intent: "prediction_market_search",
+    fallbackPattern:
+      /^(?!.*(?:替我|帮我|代我|为我).*(?:买|卖|下单|交易|建仓|平仓))(?=.*(?:预测市场|polymarket|kalshi))(?=.*(?:相关市场|相关预测市场|隐含概率|市场概率|怎么定价|定价|概率|预测市场搜索))/i,
+  },
+  {
     intent: "data_query",
     // 查询特征: "查询动词/时间限定" 与 "数据实体" 必须共现
     // （避免 现在/当前/多少 这类泛词把 path/fundamental 等意图吞成 data_query）

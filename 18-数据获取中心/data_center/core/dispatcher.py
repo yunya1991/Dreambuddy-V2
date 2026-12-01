@@ -126,6 +126,8 @@ def _register_defaults(reg: Registry) -> None:
     from data_center.collectors.news.rsshub_collector import RsshubCollector
     from data_center.collectors.news.tavily_collector import TavilyCollector
     from data_center.collectors.news.theblockbeats_dataview import TheBlockBeatsDataviewCollector
+    from data_center.collectors.prediction.kalshi_collector import KalshiCollector
+    from data_center.collectors.prediction.polymarket_collector import PolymarketCollector
 
     reg.register("macro", "fred", FredCollector)
     reg.register("macro", "cme", FedEventCollector)
@@ -193,6 +195,8 @@ def _register_defaults(reg: Registry) -> None:
     # 横截面聚合：仅此一条记录会进 19-DAL mm_metrics 作为因子（逐币记录不进）
     reg.register("chain", "binance_web3_agg", BinanceWeb3MarketAggregator)
     reg.register("chain", "binance_web3_token", BinanceWeb3TokenCollector)
+    reg.register("prediction", "polymarket", PolymarketCollector)
+    reg.register("prediction", "kalshi", KalshiCollector)
 
 
 class DataCenter:
@@ -326,7 +330,7 @@ class DataCenter:
         _allow_bronze_fallback = os.environ.get(
             "SILVER_ALLOW_BRONZE_FALLBACK", "false"
         ).lower() in {"1", "true", "on", "yes"}
-        if _en_silver and result:
+        if _en_silver and result and category != "prediction":
             if _dsh is not None:
                 _dsh["silver_attempted"] = True
             _fail_open = os.environ.get("SILVER_FAIL_OPEN", "true").lower() not in {

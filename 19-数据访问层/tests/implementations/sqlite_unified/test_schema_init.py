@@ -15,7 +15,7 @@ from dreambuddy_dal.connection import get_sqlite_connection
 
 # --- T1: 21 张表 + 前缀分区正确（ADR-19-003） ---
 # 对齐 SCHEMA_DESIGN.md §2.1~§8.4：实际 21 张（kg_* 4 张含 FTS5 虚拟表 kg_terms_fts）
-EXPECTED_21_TABLES = {
+EXPECTED_30_TABLES = {
     # ma_* 元数据 3 张
     "ma_schema_version",
     "ma_migration_audit",
@@ -44,8 +44,18 @@ EXPECTED_21_TABLES = {
     "kg_entity_aliases",
     "kg_triples",
     "kg_terms_fts",
+    # pm_* 预测市场 9 张
+    "pm_markets",
+    "pm_market_versions",
+    "pm_outcomes",
+    "pm_market_snapshots",
+    "pm_outcome_quotes",
+    "pm_trades",
+    "pm_candles",
+    "pm_market_links",
+    "pm_ingestion_runs",
 }
-assert len(EXPECTED_21_TABLES) == 21, f"设计应为 21 表，当前 {len(EXPECTED_21_TABLES)}"
+assert len(EXPECTED_30_TABLES) == 30, f"设计应为 30 表，当前 {len(EXPECTED_30_TABLES)}"
 
 
 # --- T2: 5 核心表关键列类型校验（抽样核心列，覆盖 PK/类型约束） ---
@@ -179,18 +189,18 @@ def _get_column_info(conn: sqlite3.Connection, table: str) -> dict[str, tuple[st
 # ============================================================
 # T1: 21 张表存在且前缀分区正确
 # ============================================================
-def test_init_creates_exactly_21_tables_with_correct_prefixes(fresh_sqlite: Path):
-    """SCHEMA_DESIGN §2~§8：21 张 CREATE TABLE IF NOT EXISTS 必须齐。"""
+def test_init_creates_exactly_30_tables_with_correct_prefixes(fresh_sqlite: Path):
+    """原 21 张业务表 + 9 张预测市场表必须齐。"""
     from dreambuddy_dal.implementations.sqlite_unified.schema_init import init_db_schema
 
     with get_sqlite_connection(str(fresh_sqlite)) as conn:
         init_db_schema(conn)
         tables = _get_tables(conn)
 
-    assert tables == EXPECTED_21_TABLES, (
+    assert tables == EXPECTED_30_TABLES, (
         f"表集合不匹配!\n"
-        f"  缺失: {EXPECTED_21_TABLES - tables}\n"
-        f"  多余: {tables - EXPECTED_21_TABLES}"
+        f"  缺失: {EXPECTED_30_TABLES - tables}\n"
+        f"  多余: {tables - EXPECTED_30_TABLES}"
     )
 
 
