@@ -105,6 +105,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="接入微观特征（量能/日线趋势/资金费率/多空比/OI/regime/时间衰减）",
     )
+    parser.add_argument(
+        "--with-dal",
+        action="store_true",
+        help="接入 19-DAL 点位特征（positioning + fedwatch 预期差；只读、as_of 截断）",
+    )
     args = parser.parse_args(argv)
     horizons = tuple(float(part) for part in args.horizons.split(",") if part.strip())
 
@@ -142,6 +147,12 @@ def main(argv: list[str] | None = None) -> int:
         ohlcv_by_bucket, _ = _load_ohlcv_series()
         micro_provider = MicroFeatureBuilder(ohlcv_by_bucket, aux=load_aux_series())
 
+    dal_provider = None
+    if args.with_dal:
+        from event_driven.dal_features import build_default_builder  # noqa: PLC0415
+
+        dal_provider = build_default_builder()
+
     evidence_provider = None
     if args.with_evidence:
         from event_driven.evidence_features import EvidenceFeatureBuilder  # noqa: PLC0415
@@ -164,6 +175,7 @@ def main(argv: list[str] | None = None) -> int:
         horizons=horizons,
         evidence_provider=evidence_provider,
         micro_provider=micro_provider,
+        dal_provider=dal_provider,
     )
     samples = result["samples"]
     coverage = {
@@ -217,6 +229,11 @@ def main(argv: list[str] | None = None) -> int:
         f"micro: enabled={coverage.get('micro_enabled')} "
         f"ok={coverage.get('micro_rows_ok')} "
         f"failed={coverage.get('micro_rows_failed')}"
+    )
+    print(
+        f"dal: enabled={coverage.get('dal_enabled')} "
+        f"ok={coverage.get('dal_rows_ok')} "
+        f"failed={coverage.get('dal_rows_failed')}"
     )
     print(f"missing price buckets: {coverage['missing_price_buckets']}")
     print(f"written: {out}")

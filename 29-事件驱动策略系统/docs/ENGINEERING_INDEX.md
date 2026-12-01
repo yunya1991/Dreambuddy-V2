@@ -24,7 +24,8 @@
 | `event_driven/event_llm_reasoner.py` | 受约束 LLM：触发范围、三重校验、超时/限额/缓存降级 |
 | `event_driven/direction_fusion.py` | 矩阵 × 统计基线 × LLM 三方融合（冲突降级、影响限幅） |
 | `event_driven/abc_replay.py` | A/B/C 对照回放（Brier/命中率/误平成本 + LLM 准入判定） |
-| `event_driven/abc_sample_builder.py` | P1-7 样本回填：宏观过滤/去重、历史同类 CAR + 20d zscore、严格 as_of、无新 bar 丢样本；可选 `evidence_provider` 挂接 54 证据特征 |
+| `event_driven/abc_sample_builder.py` | P1-7 样本回填：宏观过滤/去重、历史同类 CAR + 20d zscore、严格 as_of、无新 bar 丢样本；可选 `evidence_provider`/`micro_provider`/`dal_provider` 挂接证据、微观与 19-DAL 特征 |
+| `event_driven/dal_features.py` | P0-1/P0-2 19-DAL 点位特征：funding z / 多空比分位 / OI 7d / 爆仓不平衡 / fedwatch 三概率 + `dal_available_n`；严格 as_of，缺失 FAIL-OPEN，暂未入 M1 |
 | `event_driven/evidence_features.py` | P2-2 54 证据 → M1 特征：7 能力 8 列（z/分位/回撤/周期能量/事件研究 CAR/条件分位/波动缩放/可用数），as_of 严格截断，缺失 FAIL-OPEN |
 | `event_driven/regime_context.py` | 48 四态 + 40 象限的确认/平滑与强度乘数（复用不重算） |
 | `event_driven/regime_matrix.py` | P1-8 相位覆盖：risk_off/crisis 下的整桶方向翻转，缺失回退静态矩阵 |
@@ -32,12 +33,26 @@
 | `event_driven/weight_calibration.py` | P1-9 权重先验：滚动拟合 + 收缩 + 样本外 Brier 接受门槛 |
 | `event_driven/vol_linkage.py` | P1-11 vol_state/linkage → 分批/限额节奏（β/ρ 不显著只收紧） |
 | `event_driven/audit_rotation.py` | REVIEW P2-2 审计按周归档、保留 180 天 |
-| `event_driven/m1_model.py` | P2-1/P2-2 M1 管线：事件级切分 + LightGBM + 等渗校准 + 样本门槛 + 基准率校验（20 维含 54 证据；24h 命中 52.17% / edge −11.7%，4h 命中 51.89% / edge −5.3% → 均未进 shadow） |
+| `event_driven/m1_model.py` | P2-1/P2-2 M1 管线：事件级切分 + LightGBM + 等渗校准 + 样本门槛 + 基准率校验（30 维含事件强度/54 证据/跨资产；2026-12-02 `shadow_allowed=false`，保持训练态） |
+| `event_driven/m1_challenger.py` | P2-5 固定挑战者 logreg_l1：只在 valid 与 LightGBM baseline 比较，test 仅记录一次，不落盘 |
+| `event_driven/veto_shadow.py` | P2-4 veto 级对照：规则/模型 would_block/would_close + 拦截胜率/误拦率/净收益 |
 | `scripts/train_m1.py` | P2-2 M1 训练 CLI（<500 事件拒绝训练） |
+| `scripts/retrain_m1_monthly.py` | P2-4 周度检查 + 增量重训：valid 选变体、挑战者对照、veto 经济准入、manifest 双门禁 |
+| `scripts/experiments/exp_29_model_zoo.py` | P2-5 模型族对照：dummy/m0/logreg/lightgbm/extratrees/xgboost，expanding walk-forward |
+| `scripts/experiments/exp_29_dal_feature_gain.py` | P0-1/P0-2 消融：4 扩张窗 + embargo，覆盖率 ≥30% 且 ≥3/4 窗改善才进候选 |
 | `scripts/calibrate_weights.py` | P1-9 权重校准 CLI（月度可挂 cron） |
 | `scripts/calibrate_news_threshold.py` | 新闻阈值网格回放与误触发/抖动统计 |
 | `scripts/replay_abc.py` | P1-7 回放 CLI（样本缺失即报错，不造数据） |
 | `scripts/build_event_samples.py` | P1-7 样本回填 CLI（18 归档 + 本地价格 → JSONL + coverage） |
+
+### 1.2 数据接入（19-DAL，规划见 TECHNICAL_DESIGN §7.1）
+
+| 入口 | 用途 |
+|------|------|
+| `dreambuddy_dal.get_market_macro_repo()` | 宏观/仓位/跨市场/情绪：读 `mm_metrics`（`query_metric_by_time` / `query_latest_metric`）；29 侧统一入口 `event_driven/dal_features.py`（显式 `backend="sqlite_unified"`） |
+| `dreambuddy_dal.get_prediction_market_repo()` / `get_prediction_market_query_service()` | 预测市场：`pm_markets/outcomes/candles/links` 只读查询 |
+| `9-基本面分析/dal_snapshot_provider.py` | 字段映射参考（etf_flow/stablecoins/positioning/macro/intermarket/onchain/sentiment），29 复用不重造 |
+| 现状债务 | 价格序列仍读 `kline_data`/CSV；`cpi/nfp/ppi` actual/forecast/surprise 在 19 为 0 行，需 18 回填 |
 
 ## 2. 核心文件
 
@@ -111,6 +126,8 @@
 | `tests/test_vol_linkage.py` | P1-11 节奏：波动分级/不显著只收紧/证据映射/runner execution_hint |
 | `tests/test_audit_rotation.py` | REVIEW P2-2 审计归档：周切分/超期丢弃/坏行保留/幂等 |
 | `tests/test_m1_model.py` | P2-1/P2-2 M1：样本门槛/特征/防泄漏切分/端到端/manifest |
+| `tests/test_m1_challenger.py` | P2-5 挑战者：样本门槛/valid+test 指标/事件特征映射 |
+| `tests/test_retrain_veto_gate.py` | P2-4 veto 准入门禁：低于规则拒绝/经济达标放行/覆盖不足与平仓失败 |
 
 **测试结果**：P1-8/P1-9/P1-11/REVIEW P1-4/P1-6/P2-2/P2-1/P2-2 新增 76 条全部通过（22 侧平仓新增 3 项亦通过）；全量套件仅 `test_pulse_elasticity_trend_follow` 为存量无关失败（2026-11-30）。
 

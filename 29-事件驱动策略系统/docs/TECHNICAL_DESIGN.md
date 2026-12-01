@@ -4,7 +4,7 @@
 > - 本文档是 29 域**唯一最新统一技术文档**，同时覆盖 v1 只读能力与 v2 门禁全链路。
 > - `SPEC-29二层门禁与新闻驱动-v0.1.md`、`SPEC-29预测市场时序预期差-v0.2.md`、`RESEARCH-*`、`CALIBRATION-*`、`REVIEW-*` 为**设计决策与实验记录**，不再是实现依据；与本文冲突时，以本文 + 代码为准。
 > - `ENGINEERING_INDEX.md` 为模块索引；如与本文冲突，以本文为准。
-> - 版本：v2.2 ｜ 日期：2026-12-01 ｜ 代码基线：`de52b4d32`
+> - 版本：v2.3 ｜ 日期：2026-12-02 ｜ 代码基线：`de52b4d32`
 
 > **一页结论**
 > 1. 29 是**独立事件驱动系统**：事件信号经 42 `29-event` 发布，自身不新开仓；强度分档执行"阻止反向开仓（≥0.75）→ 平逆向仓（≥0.85）"。
@@ -413,18 +413,64 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 ## 7. M1 轻量模型（现状）
 
 - **定位**：把"证据包 → 方向/强度"学成参数化模型，推理期不依赖 LLM；**当前只做影子审计，不改门禁方向**。
-- **特征**：12 项基础（矩阵/统计/z/类别编码/vol20/mom20/ma_dist/dd60/xs_dispersion）+ 8 项 54 证据（`ev_zscore`/`ev_percentile`/`ev_drawdown`/`ev_cycle_power`/`ev_car`/`ev_cond_pct`/`ev_vol_scale`/`ev_usable_n`）+ 7 维跨资产证据（`ev_x_corr`/`ev_x_best_corr`/`ev_x_breadth`/`ev_x_ret60`/`ev_x_matrix_corr`/`ev_x_dir_score`/`ev_x_core_mom20`）。旧模型按 manifest 声明列兼容。
+- **特征**：30 维 = 12 项基础（矩阵/统计/z/类别编码/vol20/mom20/ma_dist/dd60/xs_dispersion）+ 3 项事件强度（`event_importance`=归档 importance/100、`event_is_important`、`event_surprise`）+ 8 项 54 证据（`ev_zscore`/`ev_percentile`/`ev_drawdown`/`ev_cycle_power`/`ev_car`/`ev_cond_pct`/`ev_vol_scale`/`ev_usable_n`）+ 7 维跨资产证据（`ev_x_corr`/`ev_x_best_corr`/`ev_x_breadth`/`ev_x_ret60`/`ev_x_matrix_corr`/`ev_x_dir_score`/`ev_x_core_mom20`）。`surprise` 暂无 actual/expected 数据源，按中性 0 占位；旧模型按 manifest 声明列兼容。
 - **训练**：purged walk-forward + embargo ≥5 交易日；事件级切分；等渗校准；`<500` 有标签事件拒绝训练。
 - **变体与选择（预注册）**：baseline = 去掉微观特征（缺字段按中性值），micro = 全量特征；**按 valid Brier 选择**（达标者优先，并列 baseline），**test 只用于一次性门禁**，避免周度反复看 test 造成选择泄漏；`live_allowed` 永远 false。
-- **准入**：相对 M0 的 Brier 改善 ≥5% **且**赢过常数基准率 Brier **且**命中率 >55% → 才 `shadow_allowed=true`，shadow 30 天后人工审核才可 live。
-- **当前指标（2026-12-01 刷新 365d：2025-12-02→2026-12-01，1,263 事件 / 5,011 样本）**：
-  - 24h baseline：Brier 0.25629 vs 基准率 0.24630（edge −4.06%），命中 56.32%；micro：Brier 0.25365（edge −2.99%），命中 48.45%；
-  - 4h baseline：Brier 0.25424 vs 基准 0.24551（edge −3.55%），命中 43.30%；micro：Brier 0.25955，命中 51.03%；
-  - 两周期均因 ``brier_cal ≥ brier_base`` 未过门禁 → `shadow_allowed=False`、`live_allowed=False`，保持训练态。
-- **veto 级对照（样本外 test，`scripts/experiments/exp_29_veto_gain.py`）**：24h baseline 模型拦截 n=6/命中 66.7%（规则 n=322/55.0%），micro 模型拦截 n=400/48.0% 且净收益为负；4h baseline 模型 0 次触发、micro 46.5%。规则平仓档（close_on=0.85）在单事件样本上 0 次触发——归档 importance 上限 0.8，说明 0.85 平仓档依赖多事件聚合或需下调，暂不能由离线样本标定。结论：**模型 veto 尚未在足够覆盖下优于规则**，继续影子记录（`components.m1.shadow_veto`）不接管。
+- **固定挑战者（预注册）**：`logreg_l1`（StandardScaler + L1 LogisticRegression，C=0.2，class_weight=balanced，等渗校准）只与 LightGBM baseline 在 **valid Brier** 比较并写入重训报告；test 指标仅记录一次，不参与选型/晋升。模型族对照（`scripts/experiments/exp_29_model_zoo.py`，expanding walk-forward）显示 24h XGBoost 略优、4h ExtraTrees 略优，但所有模型（含 LightGBM）均未跑赢常数基准率 → 保留 LightGBM 作为预注册基线，不因单月波动换族。
+- **准入（双门禁）**：Brier 门禁（相对 M0 改善 ≥5% **且**赢过常数基准率 **且**命中率 >55%）**与** veto 经济门禁同时通过才 `shadow_allowed=true`。veto 门禁（模型拦截档）：`n≥30`、命中率 ≥55% 且高于规则、误拦率 ≤45%、扣除成本后净收益 >0；平仓档样本 `n≥10` 时才参与，同样要求命中率 ≥55%、误拦率 ≤45%、净收益 >0。shadow 30 天后人工审核才可 live。
+- **当前指标（2026-12-02 本地非 dry-run 重训，365d 样本 1,263 事件）**：
+  - 24h valid：baseline Brier 0.244605（命中 49.81%）、micro 0.240604（命中 52.40%）→ 按 valid 选 micro；
+  - 24h test：baseline 0.252929、micro 0.253781；`brier_gate=false`；
+  - 挑战者 `logreg_l1` valid 0.247703 vs LightGBM baseline 0.244605 → `valid_winner=lightgbm`；test 0.253426 仅记录一次；
+  - 两周期均 `shadow_allowed=False`、`live_allowed=False`，保持训练态。
+- **veto 级对照（重训报告内联 `veto` 字段，样本外 test）**：24h 模型拦截 `n=113` / 命中 53.10% / 误拦 46.90% / 净收益 0.1283；规则 `n=322` / 54.97% / 45.03% / 0.5944 → 未同时满足「命中 ≥55%、命中高于规则、误拦 ≤45%」；平仓档 `n=23` / 65.22% / 34.78% / 0.0888 三项通过。综合 `veto_gate.passed=false` → **模型 veto 仍未在足够覆盖下优于规则**，继续影子记录（`components.m1.shadow_veto`）不接管。
 - **周度检查 + 增量触发**：`scripts/retrain_m1_monthly.py` + `deploy/systemd/dreambuddy-m1-retrain.{service,timer}` 每周一检查；仅当新增有标签事件 ≥100 或距上次训练 ≥35 天才增量拉快讯 → 重建 365d 样本 → 训练 baseline/micro；不满足则只做轻量快讯增量拉取后跳过。达标才 `shadow_allowed=true`；不达标仅刷新 manifest/权重，`live_allowed` 恒 false。
 - **影子预警（飞书）**：`event_driven/gate_alert.py` 把 VetoState 渲染为飞书卡片；inactive→active 与 active 内首次升入平仓档各发一次。影子模式默认发送，标题含「影子预警·未执行」，详情含触发原因、阈值、类别/赛道目标、**关键新闻（真实标题/重要度/方向，最多 3 条）**、M1 概率与 `shadow_veto`、审计 ID；`EVENT_GATE_SHADOW_NOTIFY=0` 可关。真实新闻元数据由 `NewsTrack.event_meta` 携带，经 `VetoState.components.news.events` 增量落盘（`title/event_type/sub_type/importance/published_at/source_count`），旧字段 `event_id/signs` 不变。
 - **与赛道层关系**：赛道特征（sector one-hot、赛道宽度、领涨幅度）作为**下一批候选特征**，须先过消融再入模。
+
+### 7.1 数据接入规划（19-DAL 为主，2026-12-02 评估）
+
+**边界**：18 采集 → 19 存储/查询 → 29 只读消费。29 的训练/回填特征统一走 `dreambuddy_dal`：宏观/仓位/跨市场用 `get_market_macro_repo()`，预测市场用 `get_prediction_market_repo()` / `get_prediction_market_query_service()`；禁止在 29 内新增直连生产库或直读 18 原始归档的特征路径。价格序列因 19 暂无 kline/price 协议，过渡期保留 `kline_data`/CSV 只读适配，列为技术债。
+
+**复用**：9-基本面分析 `dal_snapshot_provider.py` 已验证同一路径可读 `mm_metrics`，其字段映射（etf_flow/stablecoins/positioning/macro/intermarket/onchain/sentiment）可直接复用，29 不重复造采集。
+
+**盘点（2026-12-02，云端生产库实测）**：
+
+| 数据域 | 19-DAL 载体 | 云端实测 | 29 现状 | 规划 |
+|---|---|---|---|---|
+| 加密 OHLCV | `mm_metrics` 的 `{SYM}/USDT` | BTC 24,797（2017-08 起）、ETH 16,885、15+ 币种 | 读本地 `kline_data`/CSV | P1 切 DAL |
+| 持仓/杠杆 | `mm_metrics`：`funding_rate_pct` 4,284、`long_short_ratio` 7,558、`derivatives_spot` 15,707（OI/清算/量） | 可用 | 已接 `dal_features`（未入 M1，待云端全量消融） | P0 |
+| ETF/稳定币 | `etf_flow` 14,643（`total_flow` 1,040）、`stablecoins_top_10` 9,438 | 可用 | 未接 | P1 |
+| 跨市场 | `DGS10` 16,724、`NASDAQCOM` 14,583、`DCOILWTICO` 10,065、`VIXCLS` 9,838、`DTWEXBGS` 5,243 | 长历史 | `ev_x_*` 由本地价派生 | P1 |
+| 宏观日历 | `mm_events` 548（**仅日程**，无 actual/forecast）；`fedwatch` cut/hold/hike 605（约 33 天） | 日程可用，预期差未入库 | `event_surprise` 全 0 占位；fedwatch 已接 `dal_features` | P0（见缺口） |
+| 预测市场 | `pm_markets` 14 / `pm_outcomes` 2,962 / `pm_candles` 34,460 / `pm_market_links` 9 active | 可用但覆盖窄 | 未接 | P2 |
+| 情绪/链上 | `crypto_fear_greed` 7,128、`btc_basics` 10,366 | 可用 | 未接 | P2 |
+
+**数据缺口（不得用占位冒充）**：
+
+- `cpi/nfp/ppi` 的 `actual/forecast/surprise` 在 19 为 **0 行（云端亦为 0）**；`mm_events` 只有发布日期。→ `event_surprise` 保持 0，直到 18 回填历史 actual/forecast 并落 `mm_metrics`。
+- `mm_funding_rate/mm_open_interest/mm_long_short_ratio` 专用表为空，真实数据在 `mm_metrics` 通用表（18 走 `upsert_metric`）；29 读 `query_metric_by_time`，不读空专用表。
+- 本次盘点未在 `mm_metrics` 发现 `SPY/TLT/JP225` 价格序列；`us_etf/rates_credit/apac_index` 缺失属采集缺口，不得用 0 冒充。
+- 本地快照 `dreambuddy_core.db` 仅 3 表（含 `mm_metrics`），无 `kline_data`/`pm_*`；本地只作代码验证，覆盖率以云端为准。
+
+**接入优先级（预注册门禁）**：
+
+1. **P0 positioning**：接 `funding_rate_pct`/`long_short_ratio`/`derivatives_spot` OI+清算，as_of ≤ 事件时点；覆盖率 ≥30% 才入候选，4 窗 ≥3 窗 Brier 改善才进 M1。
+2. **P0 议息预期差**：`fedwatch.cut/hold/hike` 作为 `monetary_policy`（63% 样本）的市场预期差代理；当前仅约 33 天，需 18 回填 365d 后再消融。
+3. **P0 宏观 surprise**：先补历史 actual/forecast，覆盖 `macro_data` 事件 ≥50% 再做单因子消融（该类型仅 244 行/4.9%，增益上限有限）。
+4. **P1 跨资产/价格**：把 `ev_x_*` 与桶收益取数从本地 CSV/DB 切到 DAL `mm_metrics`；缺序列的桶只做降级，不造数。
+5. **P2 PM/预期差**：用云端 PM 拼当前 365d 样本，匹配事件 ≥300 或覆盖率 ≥20% 且 4 窗 ≥3 窗改善才进候选；N2 跨场继续关闭。
+6. **P2 情绪/链上**：作为辅助特征单列消融，不与方向特征混批入模。
+
+**纪律**：特征名 append-only；缺失写中性值并计 `available_n`；所有查询带 as_of/PIT 截断；先消融后入模；不因单月结果换模型族。
+
+**落地状态（2026-12-02，P0-1/P0-2 代码完成，仍未入 M1）**：
+
+- 新增 `event_driven/dal_features.py`：8 列（`dal_funding_z` / `dal_long_short_pct` / `dal_oi_change_7d` / `dal_liq_imbalance` / `dal_fed_cut|hold|hike` / `dal_available_n`）；统一走 `get_market_macro_repo(backend="sqlite_unified").query_metric_by_time()`，按 `ts<=t0` 严格截断；DAL 不可用/序列缺失一律中性值且不计入 `available_n`（FAIL-OPEN，不造数）。
+- 仓位特征只对 `crypto_l1l2`（BTC 聚合代理）生效，`crypto_l3l4` 不套用；fedwatch 为市场级，全桶可用但超过 7 天视为过期。
+- `abc_sample_builder.build_samples(..., dal_provider=...)` 在样本行写入 `dal_features`；`scripts/build_event_samples.py --with-dal` 开启，coverage 记录 `dal_rows_ok/failed`。
+- 新增 `scripts/experiments/exp_29_dal_feature_gain.py`：4 扩张窗 + embargo 5d，预注册门禁为「DAL 行覆盖率 ≥30% 且 ≥3/4 窗 Brier 改善」。
+- **本地快照实测**（仅最近约 24 天有 positioning/fedwatch）：5,011 行中 58 行有 DAL 特征，覆盖率 **1.16% → 门禁 FAIL**，未进 M1。需在云端全量库重跑该实验后再判定；`P0-3` 宏观 surprise 仍因 19 无 `actual/forecast` 阻塞。
 
 ---
 

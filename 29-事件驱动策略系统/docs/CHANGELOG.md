@@ -1,6 +1,33 @@
 # 事件驱动策略系统 — 变更日志
 
-> **版本**：v2.1.8 | **更新日期**：2026-12-01
+> **版本**：v2.1.11 | **更新日期**：2026-12-02
+
+## [2.1.11] - 2026-12-02
+
+### P0-1/P0-2：19-DAL 点位特征接入（positioning + fedwatch，仍未入 M1）
+- **新增 `event_driven/dal_features.py`**：8 列 append-only 特征（`dal_funding_z` / `dal_long_short_pct` / `dal_oi_change_7d` / `dal_liq_imbalance` / `dal_fed_cut|hold|hike` / `dal_available_n`）。统一经 `get_market_macro_repo(backend="sqlite_unified").query_metric_by_time()` 读取，按 `ts<=t0` 二分截断（严格 PIT）；DAL 不可用、序列为空或查询异常一律语义中性值且不计入 `available_n`（FAIL-OPEN，不造数）。候选指标名按固定顺序兜底（主源空才换源），派生量均为 z/分位/变化率，单位无关。
+- **样本富化**：`abc_sample_builder.build_samples(..., dal_provider=...)` 在每行写入 `dal_features`，coverage 新增 `dal_enabled/dal_rows_ok/dal_rows_failed`；`scripts/build_event_samples.py --with-dal` 开启。
+- **消融脚本**：新增 `scripts/experiments/exp_29_dal_feature_gain.py`（4 扩张窗 55/70/85/100% + embargo 5d，baseline vs +DAL），预注册门禁「覆盖率 ≥30% 且 ≥3/4 窗改善」；结果写 `ml_data/experiments/dal_feature_gain.json`。
+- **本地实测（诚实口径）**：本地快照仅最近约 24 天有 positioning/fedwatch，5,011 行中 58 行可得 DAL 特征，覆盖率 **1.16% → 门禁 FAIL，未进 M1**；需在云端全量库重跑后再判定。`P0-3` 宏观 surprise 仍因 19 无 `actual/forecast` 阻塞。
+- **测试**：新增 `tests/test_dal_features.py` 12 条（as_of 截断、z/分位/OI/爆仓口径、缺失中性、FAIL-OPEN、候选兜底、非加密桶 fedwatch、样本落行与 coverage）；29 域全量 pytest 通过。
+
+## [2.1.10] - 2026-12-02
+
+### 数据接入评估：29 训练特征统一以 19-DAL 为主
+- **评估结论**：基本面数据并非都已在 19-DAL 落地。云端实测可用：加密 OHLCV（BTC 24,797 / ETH 16,885 / 15+ 币种）、positioning（funding 4,284 / long_short 7,558 / derivatives_spot 15,707）、ETF 流（14,643）、跨市场长序列（DGS10/NASDAQCOM/DCOILWTICO/VIXCLS/DTWEXBGS）、PM（14 市场 / 2,962 outcomes / 34,460 蜡烛 / 9 active links）。
+- **明确缺口**：`cpi/nfp/ppi` 的 `actual/forecast/surprise` 在 19 为 **0 行（云端亦为 0）**，`mm_events` 仅日程；`mm_funding_rate/mm_open_interest/mm_long_short_ratio` 专用表为空（真实值在 `mm_metrics`）；未见 `SPY/TLT/JP225` 价格序列；本地快照无 `kline_data`/`pm_*`。
+- **规划回写**：TECHNICAL_DESIGN 新增 §7.1“数据接入规划（19-DAL 为主）”，明确 18→19→29 边界、数据矩阵、缺口与 P0/P1/P2 接入顺序（positioning + fedwatch → surprise 回填 → 跨资产切 DAL → PM 覆盖达标后消融）。复用 9-基本面分析 `dal_snapshot_provider.py` 的 `mm_metrics` 字段映射，29 不重复造采集。
+- **纪律**：特征名 append-only；缺失写中性值并计 `available_n`；所有查询 as_of/PIT 截断；先消融后入模；不因单月结果换模型族。
+
+## [2.1.9] - 2026-12-02
+
+### M1 预注册挑战者 + 事件特征 + veto 经济准入门禁
+- **固定挑战者**：新增 `event_driven/m1_challenger.py`（`logreg_l1`：StandardScaler + L1 LogisticRegression C=0.2、class_weight=balanced、等渗校准、valid 选阈值），只训练/评估、不落盘。`retrain_m1_monthly.py` 报告新增 `challenger` 段：只在 **valid Brier** 与 LightGBM baseline 比较，test 指标仅记录一次，不参与选型/晋升。
+- **模型族对照**：新增 `scripts/experiments/exp_29_model_zoo.py`（dummy/m0/logreg_l2/logreg_l1/lightgbm/extratrees/xgboost，4 折 expanding walk-forward + 5 天 embargo + 训练期基准率）。结论：所有模型均未跑赢常数基准率；24h XGBoost 略优、4h ExtraTrees 略优，不足以换族 → **LightGBM 保留为预注册基线**。
+- **事件特征**：`FEATURE_NAMES` 新增 `event_importance`（importance/100）、`event_is_important`、`event_surprise`；原始快讯暂无 actual/expected，`surprise` 以中性 0 占位。positioning/regime/跨资产/事件窗口已由既有 `mv_*`/`ev_x_*`/`mv_event_decay` 覆盖。
+- **veto 经济准入**：`retrain_m1_monthly._veto_gate` 把 `veto_shadow.compare` 的拦截胜率/误拦率/净收益写成硬门禁：模型拦截 `n≥30`、命中 ≥55% 且高于规则、误拦 ≤45%、`net_after_cost>0`；平仓档 `n≥10` 才参与。manifest `gate` 增 `brier_gate`/`veto_gate`，`shadow_allowed = brier_gate and veto_gate.passed`，`live_allowed` 恒 false，并重算 `manifest_hash`。
+- **本地非 dry-run 验证**（2026-12-02）：selected=micro；valid baseline 0.244605 / micro 0.240604；test baseline 0.252929 / micro 0.253781；挑战者 valid 0.247703 输给 LightGBM；veto 模型拦截 n=113 / 命中 53.10% / 误拦 46.90% / 净收益 0.1283（规则 54.97%）→ `veto_gate.passed=false`、`shadow_allowed=false`。
+- 测试：新增 `tests/test_m1_challenger.py` 3 条（样本门槛/valid+test 指标/事件特征映射）与 `tests/test_retrain_veto_gate.py` 3 条（低于规则拒绝/经济达标放行/覆盖不足与平仓失败）；29 域全量测试通过。
 
 ## [2.1.8] - 2026-12-01
 

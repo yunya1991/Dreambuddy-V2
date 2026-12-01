@@ -301,6 +301,7 @@ def build_samples(
     zscore_window: int = ZSCORE_WINDOW,
     evidence_provider: Callable[..., Mapping[str, Mapping[str, float]]] | None = None,
     micro_provider: Any = None,
+    dal_provider: Any = None,
 ) -> dict[str, Any]:
     """事件 + 价格 → 回放样本行与 coverage。
 
@@ -319,6 +320,10 @@ def build_samples(
     ``micro_provider``（可选，默认关闭）：对象需提供
     ``features(bucket, t0, prior_event_moments=[...]) -> {特征: 值}``，由
     ``micro_features.MicroFeatureBuilder`` 提供；失败 FAIL-OPEN（该行 micro_features 为空）。
+
+    ``dal_provider``（可选，默认关闭）：对象需提供
+    ``features(bucket, t0) -> {特征: 值}``，由 ``dal_features.DalFeatureBuilder``
+    提供；失败 FAIL-OPEN（该行 dal_features 为空）。特征暂不并入 M1，先过消融。
     """
     requested = tuple(dict.fromkeys(float(h) for h in (horizons or (4.0, forward_h))))
     if float(forward_h) not in requested:
@@ -350,6 +355,8 @@ def build_samples(
     evidence_failed_events = 0
     micro_rows_ok = 0
     micro_rows_failed = 0
+    dal_rows_ok = 0
+    dal_rows_failed = 0
 
     for t0, event in parsed:
         event_type = canonical_event_type(
@@ -456,6 +463,13 @@ def build_samples(
                     micro_rows_failed += 1
             if evidence_provider is not None:
                 row["evidence_features"] = dict(evidence_map.get(bucket) or {})
+            if dal_provider is not None:
+                try:
+                    row["dal_features"] = dict(dal_provider.features(bucket, t0) or {})
+                    dal_rows_ok += 1
+                except Exception:  # noqa: BLE001 — DAL 特征不可用不得阻塞样本产出
+                    row["dal_features"] = {}
+                    dal_rows_failed += 1
             samples.append(row)
             per_event_type[event_type] = per_event_type.get(event_type, 0) + 1
             per_bucket[bucket] = per_bucket.get(bucket, 0) + 1
@@ -491,6 +505,9 @@ def build_samples(
         "micro_enabled": micro_provider is not None,
         "micro_rows_ok": micro_rows_ok,
         "micro_rows_failed": micro_rows_failed,
+        "dal_enabled": dal_provider is not None,
+        "dal_rows_ok": dal_rows_ok,
+        "dal_rows_failed": dal_rows_failed,
         "note": "历史无 LLM 输出 → llm=None，C 退化为 B；回放应给出 llm_live_allowed=False。",
     }
     return {"samples": samples, "coverage": coverage}
