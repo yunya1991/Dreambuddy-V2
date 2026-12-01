@@ -181,7 +181,12 @@ class ExitEngine:
                 if not result or result.action == ExitAction.HOLD:
                     continue
 
-                if self._is_higher_priority(result.priority, best_result.priority):
+                # best_result 初值为 HOLD，其 priority 默认也是 P3；若只比较优先级，
+                # P3 规则（trailing_stop）的 CLOSE 会被 HOLD 吞掉而永不生效。
+                # 因此 HOLD 视为最低优先，任何非 HOLD 结果都应被采纳。
+                if best_result.action == ExitAction.HOLD or self._is_higher_priority(
+                    result.priority, best_result.priority
+                ):
                     best_result = result
 
                 if result.priority == ExitPriority.P0_L0_HARD:

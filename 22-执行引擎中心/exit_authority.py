@@ -6,7 +6,8 @@ SPEC: ``.trae/specs/13域离场统一收口与实盘接入/tasks.md`` Task 10
 职责边界：
 - 13 域 ``RiskEngine.check_exit`` 是离场决策 SSoT（含 regime 参数集）；
 - 22 域是持仓与真实下单唯一出口：本模块每 tick 读取交易所真实持仓 →
-  逐笔调 13 域决策 → **仅** ``ExitAction.CLOSE`` 驱动 reduce-only 平仓；
+  逐笔调 13 域决策 → ``CLOSE`` 全平、``REDUCE`` 按 ``reduce_frac`` 部分平仓
+  （两者均 reduce-only）；
 - 与 OCO（SL/TP 条件单）并行：开关关闭时本模块零动作，行为与接入前一致，
   由 OCO 兜底。
 
@@ -236,6 +237,7 @@ class ExitAuthority:
         enabled: Optional[bool] = None,
         live: bool = True,
         idempotent_window_s: float = 300.0,
+        reduce_window_s: float = 900.0,
         max_batch: int = 20,
         alert_fn: Optional[Callable[[str, str, dict], None]] = None,
     ) -> None:
@@ -250,9 +252,12 @@ class ExitAuthority:
         self._enabled_override = enabled
         self.live = bool(live)
         self.idempotent_window_s = float(idempotent_window_s)
+        self.reduce_window_s = float(reduce_window_s)
         self.max_batch = max(0, int(max_batch))
         self.alert_fn = alert_fn if alert_fn is not None else _default_alert
-        self._recent: Dict[str, float] = {}
+        # CLOSE 与 REDUCE 分开幂等：减仓后若触发止损，不能被减仓窗口挡住
+        self._recent_close: Dict[str, float] = {}
+        self._recent_reduce: Dict[str, float] = {}
 
     # ---------------------------------------------------------- 开关
 
@@ -299,7 +304,7 @@ class ExitAuthority:
             return {"ok": False, "skipped": "position_unavailable", "closed": 0}
 
         state = _load_state(self.state_path)
-        closed = failed = errors = 0
+        closed = reduced = failed = errors = 0
         decisions = 0
 
         for row in positions:
@@ -373,16 +378,31 @@ class ExitAuthority:
                 "executed": False,
             }
 
-            if action != "close":
+            if action not in ("close", "reduce"):
                 self._write_audit(record)
                 continue
 
-            last = self._recent.get(key)
-            if last is not None and (now_ts - last) < self.idempotent_window_s:
+            if action == "reduce":
+                frac = float(getattr(result, "reduce_frac", 0.0) or 0.0)
+                if not 0.0 < frac < 1.0:
+                    record["skipped"] = "invalid_reduce_frac"
+                    self._write_audit(record)
+                    continue
+                exec_sz = qty * frac
+                window = self.reduce_window_s
+                recent = self._recent_reduce
+            else:
+                frac = 0.0
+                exec_sz = qty
+                window = self.idempotent_window_s
+                recent = self._recent_close
+
+            last = recent.get(key)
+            if last is not None and (now_ts - last) < window:
                 record["skipped"] = "idempotent"
                 self._write_audit(record)
                 continue
-            if closed >= self.max_batch:
+            if (closed + reduced) >= self.max_batch:
                 record["skipped"] = "max_batch"
                 self._write_audit(record)
                 continue
@@ -391,24 +411,29 @@ class ExitAuthority:
                 self._write_audit(record)
                 continue
 
-            outcome = self._submit(row, position, result, regime, moment)
+            outcome = self._submit(row, position, result, regime, moment, action, exec_sz, frac)
             record.update(
                 executed=bool(outcome["executed"]),
+                sz=exec_sz,
                 reason_code=outcome.get("reason_code", ""),
                 submit_reason=outcome.get("reason", ""),
             )
             self._write_audit(record)
             if outcome["executed"]:
-                closed += 1
-                self._recent[key] = now_ts
+                recent[key] = now_ts
+                if action == "close":
+                    closed += 1
+                else:
+                    reduced += 1
             else:
                 failed += 1
                 self._alert(
                     "P1",
-                    f"13 离场平仓失败: {inst_id} {pos_side}",
+                    f"13 离场执行失败: {inst_id} {pos_side} {action}",
                     {
                         "inst_id": inst_id,
                         "pos_side": pos_side,
+                        "action": action,
                         "reason": outcome.get("reason"),
                         "reason_code": outcome.get("reason_code"),
                     },
@@ -421,6 +446,7 @@ class ExitAuthority:
             "positions": len(positions),
             "decisions": decisions,
             "closed": closed,
+            "reduced": reduced,
             "failed": failed,
             "errors": errors,
             "live": self.live,
@@ -484,6 +510,11 @@ class ExitAuthority:
         mark = float(row.get("mark_px") or row.get("markPx") or 0) or entry
         if entry <= 0 or mark <= 0:
             return None
+        # 同 symbol 平后重开（均价变化）→ 旧 mfe/trailing/window 全部作废，
+        # 否则会带着上一笔的峰值/跟踪价立刻触发离场。
+        st_entry = float(st.get("entry_price") or 0)
+        if st_entry > 0 and abs(entry - st_entry) / st_entry > 0.001:
+            st = {}
         sign = 1 if pos_side == "long" else -1
         # 价格口径收益率（不含杠杆）；13 pnl_eff = 价格变动% × leverage
         pnl_pct = (mark - entry) / entry * sign
@@ -522,10 +553,26 @@ class ExitAuthority:
         result: Any,
         regime: str,
         moment: datetime,
+        action: str,
+        exec_sz: float,
+        reduce_frac: float,
     ) -> Dict[str, Any]:
         inst_id = str(row.get("inst_id") or row.get("instId") or "")
         pos_side = str(row.get("pos_side") or row.get("posSide") or "").lower()
         qty = abs(float(row.get("pos") or 0))
+        payload = {
+            "reduce_only": True,
+            "exit_regime": regime,
+            "priority": _priority_value(result),
+            "exit_reason": str(getattr(result, "reason", "") or ""),
+            "position_before": {
+                "qty": qty,
+                "avg_entry": position.entry_price,
+                "mark_px": position.current_price,
+            },
+        }
+        if action == "reduce":
+            payload["reduce_frac"] = reduce_frac
         intent = {
             "signal_id": f"{SOURCE_TAG}|{inst_id}|{moment.strftime('%Y%m%dT%H%M%S')}",
             "decision_id": f"13exit|{inst_id}|{pos_side}|{int(moment.timestamp())}",
@@ -533,22 +580,12 @@ class ExitAuthority:
             "symbol": inst_id,
             "direction": pos_side,
             "confidence": 1.0,
-            "action": "close",
-            "sz": qty,
+            "action": action,
+            "sz": exec_sz,
             "pos_side": pos_side,
             "ts": moment.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "reason": f"13离场:{_priority_value(result)}:{getattr(result, 'reason', '')}",
-            "payload": {
-                "reduce_only": True,
-                "exit_regime": regime,
-                "priority": _priority_value(result),
-                "exit_reason": str(getattr(result, "reason", "") or ""),
-                "position_before": {
-                    "qty": qty,
-                    "avg_entry": position.entry_price,
-                    "mark_px": position.current_price,
-                },
-            },
+            "payload": payload,
         }
         try:
             outcome = self.gateway.submit(intent)

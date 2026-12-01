@@ -53,8 +53,9 @@ class _FakeGateway:
 
 
 class _FakeEngine:
-    def __init__(self, action="hold"):
+    def __init__(self, action="hold", reduce_frac=0.0):
         self.action = action
+        self.reduce_frac = reduce_frac
         self.calls = []
 
     def check(self, position, market=None, context=None, extra=None, exit_regime=None):
@@ -63,7 +64,7 @@ class _FakeEngine:
             action=self.action,
             priority="p0_l0" if self.action == "close" else "p3",
             reason="test-decision",
-            reduce_frac=0.0,
+            reduce_frac=self.reduce_frac,
         )
 
 
@@ -89,10 +90,12 @@ def _positions():
     ]
 
 
-def _authority(tmp_path, *, action="hold", enabled=True, positions=None, engine=None):
+def _authority(
+    tmp_path, *, action="hold", enabled=True, positions=None, engine=None, reduce_frac=0.0
+):
     okx = _FakeOkx(_positions() if positions is None else positions)
     gateway = _FakeGateway()
-    fake_engine = engine if engine is not None else _FakeEngine(action)
+    fake_engine = engine if engine is not None else _FakeEngine(action, reduce_frac)
     authority = ea.ExitAuthority(
         gateway,
         okx,
@@ -175,6 +178,58 @@ def test_close_executes_once_with_reduce_only_intent(tmp_path):
     assert engine.calls[0]["exit_regime"] in ("trend", "chop", "default")
 
 
+# ── 3b. REDUCE 部分平仓 ──────────────────────────────────────────────
+
+
+def test_reduce_executes_partial_sz(tmp_path):
+    authority, gateway, _engine, _okx = _authority(tmp_path, action="reduce", reduce_frac=0.5)
+
+    summary = authority.run_once()
+
+    assert summary["reduced"] == 1
+    assert summary["closed"] == 0
+    intent = gateway.submitted[0]
+    assert intent["action"] == "reduce"
+    assert float(intent["sz"]) == 1.0  # 2.0 * 0.5
+    assert intent["payload"]["reduce_only"] is True
+    assert intent["payload"]["reduce_frac"] == 0.5
+
+
+def test_reduce_idempotent_window(tmp_path):
+    authority, gateway, _engine, _okx = _authority(tmp_path, action="reduce", reduce_frac=0.5)
+
+    first = authority.run_once()
+    second = authority.run_once()
+
+    assert first["reduced"] == 1
+    assert second["reduced"] == 0
+    assert len(gateway.submitted) == 1
+
+
+def test_reduce_then_close_not_blocked(tmp_path):
+    authority, gateway, engine, _okx = _authority(tmp_path, action="reduce", reduce_frac=0.5)
+    assert authority.run_once()["reduced"] == 1
+
+    engine.action = "close"
+    summary = authority.run_once()
+
+    assert summary["closed"] == 1
+    assert len(gateway.submitted) == 2
+    assert gateway.submitted[-1]["action"] == "close"
+    assert float(gateway.submitted[-1]["sz"]) == 2.0
+
+
+def test_invalid_reduce_frac_skipped(tmp_path):
+    authority, gateway, _engine, _okx = _authority(tmp_path, action="reduce", reduce_frac=0.0)
+
+    summary = authority.run_once()
+
+    assert summary["reduced"] == 0
+    assert gateway.submitted == []
+    records = _audit_records(tmp_path)
+    assert any(rec.get("skipped") == "invalid_reduce_frac" for rec in records)
+
+
 # ── 4. kill 文件阻断 ─────────────────────────────────────────────────
 
 
@@ -233,6 +288,31 @@ def test_trailing_state_persisted_across_ticks(tmp_path):
     assert row["last_px"] == 110.0
     assert "mfe_pnl_pct" in row
     assert "px_window" in row
+
+
+def test_entry_change_resets_tracking_state(tmp_path):
+    stale = {
+        "positions": {
+            "BTC-USDT-SWAP|long": {
+                "entry_price": 90.0,
+                "mfe_pnl_pct": 0.5,
+                "trailing_armed": True,
+                "trailing_stop_price": 120.0,
+                "px_window": [90.0, 130.0],
+            }
+        }
+    }
+    (tmp_path / "state.json").write_text(json.dumps(stale), encoding="utf-8")
+    authority, _gateway, engine, _okx = _authority(tmp_path, action="hold")
+
+    authority.run_once()
+
+    position = engine.calls[0]["position"]
+    assert position.entry_price == 100.0
+    assert position.mfe_pnl_pct == 0.0
+    assert position.trailing_armed is False
+    assert position.trailing_stop_price == 0.0
+    assert position.metadata.get("_px_window") == []
 
 
 # ── 8. 13 域真实引擎集成冒烟 ─────────────────────────────────────────

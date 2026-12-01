@@ -158,7 +158,9 @@ class CachedRegimeProvider:
     未命中 / 过期 / 坏 JSON / 读异常 → 返回 default，永不抛错。
     """
 
-    def __init__(self, cache_path: Path, ttl_sec: int = 3600) -> None:
+    # 缓存由每日定时脚本刷新，TTL 必须覆盖刷新周期（24h），否则每天只有刷新后
+    # 1 小时内能命中 trend/chop，其余时间全部降级 default（2026-12-01 修正）。
+    def __init__(self, cache_path: Path, ttl_sec: int = 86400) -> None:
         self.cache_path = Path(cache_path)
         self.ttl_sec = ttl_sec
 
