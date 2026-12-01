@@ -1,0 +1,405 @@
+#!/usr/bin/env python3
+"""P2 消融：预测市场时序特征组对 40 维 M1 基线是否带来增益（SPEC-29 v0.2 §9/§12）。
+
+做法
+    * 样本：与 ``exp_29_signal_gain.py`` 同一份 40 维基线；
+    * 预测市场特征来源（按优先级）：
+        1. ``--pm-fixtures``：JSONL，每行 ``{"event_id", "features", "sample_n", "degraded"}``；
+        2. ``--pm-db``：走 19 DAL，按 ``asset_class`` 作 topic 联想，t0 前 14d 1h 蜡烛重算；
+      两者都没有 → 覆盖率 0，**不训练、不造数**，只报 base 复现；
+    * 复用 base 脚本的 4 扩张窗 / embargo / ``_patch_feature_names``；
+    * 分组消融：pm_level / pm_trend / pm_consensus / pm_divergence / pm_implied_dist / pm_all；
+    * 额外报告：每个特征覆盖率、与现有 40 维最大 |Pearson r|、「隐含移动 vs 实现移动」偏误。
+
+用法
+    cd 29-事件驱动策略系统
+    python3 scripts/experiments/exp_29_pm_gain.py                 # 仅复现 base
+    python3 scripts/experiments/exp_29_pm_gain.py --pm-db ./data/dreambuddy_core.db
+    python3 scripts/experiments/exp_29_pm_gain.py --pm-fixtures ml_data/pm_features.jsonl
+
+输出
+    ``ml_data/experiments/exp_29_pm_gain.json``（不写模型、不联网）。
+"""
+
+from __future__ import annotations
+
+# ruff: noqa: E402 — 先补齐 sys.path
+import argparse
+import copy
+import json
+import statistics
+import sys
+from datetime import timedelta
+from pathlib import Path
+from typing import Any, Iterable
+
+BASE_DIR = Path(__file__).resolve().parents[2]
+SCRIPTS_DIR = BASE_DIR / "scripts"
+for path in (str(BASE_DIR), str(SCRIPTS_DIR)):
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+import event_driven.m1_model as m1  # noqa: E402
+import exp_29_signal_gain as base_exp  # noqa: E402
+from eval_cross_asset_features import load_rows  # noqa: E402
+from event_driven.m1_model import _parse_ts, train_m1  # noqa: E402
+from event_driven.prediction_market_features import (  # noqa: E402
+    PMSeriesPoint,
+    compute_features,
+)
+
+DEFAULT_OUT = BASE_DIR / "ml_data" / "experiments" / "exp_29_pm_gain.json"
+
+# 40 维基线复现目标（SPEC §12）。
+BASE_TARGETS = {
+    "improvement": 0.347294,
+    "brier_m1_cal": 0.257349,
+    "hit_rate": 0.564649,
+}
+
+GROUPS: dict[str, tuple[str, ...]] = {
+    "pm_level": (
+        "pm_p_mid",
+        "pm_p_cal",
+        "pm_p_conviction",
+        "pm_p_extreme",
+        "pm_spread",
+    ),
+    "pm_trend": (
+        "pm_ma_6h",
+        "pm_ma_24h",
+        "pm_ma_7d",
+        "pm_ma_cross",
+        "pm_slope_24h",
+        "pm_slope_z",
+        "pm_mom_1h",
+        "pm_mom_6h",
+        "pm_mom_24h",
+        "pm_mom_7d",
+        "pm_accel",
+        "pm_vol_24h",
+        "pm_z_7d",
+    ),
+    "pm_consensus": (
+        "pm_consensus_shift_24h",
+        "pm_consensus_velocity",
+        "pm_trend_flip",
+        "pm_cross_market_disp",
+    ),
+    "pm_divergence": (
+        "pm_news_divergence",
+        "pm_news_align",
+        "pm_priced_in_ratio",
+        "pm_news_lead",
+        "pm_implied_move",
+        "pm_expected_reaction",
+    ),
+    "pm_implied_dist": (
+        "pm_implied_mean",
+        "pm_implied_p10",
+        "pm_implied_p50",
+        "pm_implied_p90",
+        "pm_implied_skew",
+        "pm_ladder_buckets",
+    ),
+}
+GROUPS["pm_all"] = tuple(sorted({key for keys in GROUPS.values() for key in keys}))
+
+
+# --------------------------------------------------------------------- features
+def _load_fixtures(path: Path) -> dict[str, dict]:
+    mapping: dict[str, dict] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        event_id = str(item.get("event_id") or "")
+        features = item.get("features")
+        if event_id and isinstance(features, dict):
+            mapping[event_id] = {key: float(value) for key, value in features.items()}
+    return mapping
+
+
+def _load_from_dal(rows: list[dict], db_path: str, max_rows: int) -> dict[str, dict]:
+    """FAIL-OPEN：无 pm 数据 / DAL 不可用 → 返回空映射（覆盖率 0）。"""
+    import os
+
+    os.environ["DAL_DB_PATH"] = db_path
+    try:
+        from dreambuddy_dal import get_prediction_market_query_service, get_prediction_market_repo
+        from dreambuddy_dal.models.prediction_market import (
+            MarketSearchQuery,
+            OutcomeHistoryQuery,
+        )
+    except Exception:
+        return {}
+    service = get_prediction_market_query_service()
+    repo = get_prediction_market_repo()
+    mapping: dict[str, dict] = {}
+    for row in rows[:max_rows]:
+        event_id = str(row.get("event_id") or "")
+        t0 = _parse_ts(row.get("ts"))
+        topic = str(row.get("asset_class") or "")
+        if not event_id or t0 is None or event_id in mapping or not topic:
+            continue
+        try:
+            result = service.search(
+                MarketSearchQuery(topic=topic, active_only=False, limit=3, as_of=t0)
+            )
+            if not result.items or not result.items[0].outcome_uid:
+                continue
+            history = repo.load_outcome_history(
+                OutcomeHistoryQuery(
+                    outcome_uid=result.items[0].outcome_uid,
+                    start=t0 - timedelta(days=14),
+                    end=t0,
+                    as_of=t0,
+                    interval="1h",
+                )
+            )
+        except Exception:
+            continue
+        points = [
+            PMSeriesPoint(point.source_ts, float(point.close))
+            for point in history
+            if point.close is not None and point.is_complete
+        ]
+        if not points:
+            continue
+        feature_result = compute_features(points, as_of=t0)
+        if feature_result.features:
+            mapping[event_id] = feature_result.features
+    return mapping
+
+
+def _attach(rows: list[dict], mapping: dict[str, dict]) -> tuple[list[dict], dict[str, int]]:
+    coverage: dict[str, int] = {}
+    enriched: list[dict] = []
+    for row in rows:
+        item = copy.deepcopy(row)
+        features = mapping.get(str(item.get("event_id") or ""))
+        if features:
+            evidence = dict(item.get("evidence_features") or {})
+            evidence.update(features)
+            item["evidence_features"] = evidence
+            for key in features:
+                coverage[key] = coverage.get(key, 0) + 1
+        enriched.append(item)
+    total = len(enriched) or 1
+    return enriched, {key: round(count / total, 4) for key, count in sorted(coverage.items())}
+
+
+def _redundancy(rows: list[dict], keys: Iterable[str]) -> dict[str, dict]:
+    base_exp._patch_feature_names(())
+    existing = m1.build_feature_rows(rows)
+    base_exp._restore_feature_names()
+    out: dict[str, dict] = {}
+    for key in keys:
+        values = [base_exp._to_float((row.get("evidence_features") or {}).get(key)) for row in rows]
+        if not any(abs(value) > 1e-12 for value in values):
+            continue
+        best_name, best_r = None, 0.0
+        for name in base_exp.ORIG_FEATURE_NAMES:
+            column = [base_exp._to_float(row.get(name)) for row in existing]
+            r = base_exp._pearson(values, column)
+            if abs(r) > abs(best_r):
+                best_name, best_r = name, r
+        out[key] = {"max_abs_r": round(best_r, 4), "closest": best_name}
+    return out
+
+
+def _implied_vs_realized(rows: list[dict]) -> dict:
+    implied: list[float] = []
+    realized: list[float] = []
+    for row in rows:
+        feature = (row.get("evidence_features") or {}).get("pm_implied_move")
+        forward = row.get("forward_return_24h")
+        if feature is None or forward is None:
+            continue
+        implied.append(abs(float(feature)))
+        realized.append(abs(float(forward)))
+    if not implied:
+        return {
+            "n": 0,
+            "mean_implied": None,
+            "mean_realized": None,
+            "realized_gt_implied_share": None,
+        }
+    return {
+        "n": len(implied),
+        "mean_implied": round(statistics.fmean(implied), 6),
+        "mean_realized": round(statistics.fmean(realized), 6),
+        "realized_gt_implied_share": round(
+            sum(1 for i, r in zip(implied, realized, strict=False) if r > i) / len(implied), 4
+        ),
+    }
+
+
+# ----------------------------------------------------------------------- ablation
+def run(
+    rows: list[dict],
+    mapping: dict[str, dict],
+    fractions: list[float],
+    embargo_days: int,
+    label_horizon: str,
+) -> dict:
+    enriched, coverage = _attach(rows, mapping)
+    covered_keys = set(coverage)
+    groups = {
+        name: tuple(key for key in keys if key in covered_keys) for name, keys in GROUPS.items()
+    }
+    trainable = {name: keys for name, keys in groups.items() if keys}
+    redundancy = _redundancy(enriched, GROUPS["pm_all"])
+    cutoffs = base_exp._event_cutoffs(rows, fractions)
+
+    windows: list[dict] = []
+    series: dict[str, dict[str, list]] = {"base": {k: [] for k in base_exp.METRIC_KEYS}}
+    for name in trainable:
+        series[name] = {k: [] for k in base_exp.METRIC_KEYS}
+    deltas: dict[str, dict[str, list[float]]] = {
+        name: {"delta_improvement": [], "delta_brier_cal": []} for name in trainable
+    }
+
+    for index, (fraction, cutoff) in enumerate(cutoffs, start=1):
+        window_rows = [row for row in enriched if (_parse_ts(row.get("ts")) or cutoff) <= cutoff]
+        entry: dict[str, Any] = {
+            "window": index,
+            "fraction": fraction,
+            "cutoff_ts": cutoff.isoformat(),
+            "rows": len(window_rows),
+            "groups": {},
+        }
+        for name, extra in (("base", ()), *trainable.items()):
+            base_exp._patch_feature_names(extra)
+            try:
+                result = train_m1(
+                    copy.deepcopy(window_rows),
+                    model_dir=None,
+                    embargo_days=embargo_days,
+                    label_horizon=label_horizon,
+                )
+            finally:
+                base_exp._restore_feature_names()
+            metrics = base_exp._metrics(result)
+            entry["groups"][name] = metrics
+            for key in base_exp.METRIC_KEYS:
+                series[name][key].append(metrics.get(key))
+            if name != "base":
+                base_imp = entry["groups"]["base"].get("improvement")
+                base_cal = entry["groups"]["base"].get("brier_m1_cal")
+                if isinstance(base_imp, (int, float)) and isinstance(
+                    metrics.get("improvement"), (int, float)
+                ):
+                    deltas[name]["delta_improvement"].append(metrics["improvement"] - base_imp)
+                if isinstance(base_cal, (int, float)) and isinstance(
+                    metrics.get("brier_m1_cal"), (int, float)
+                ):
+                    deltas[name]["delta_brier_cal"].append(base_cal - metrics["brier_m1_cal"])
+        windows.append(entry)
+
+    summary: dict[str, Any] = {
+        "base": {key: base_exp._summary(series["base"][key]) for key in base_exp.METRIC_KEYS}
+    }
+    for name in trainable:
+        summary[name] = {key: base_exp._summary(series[name][key]) for key in base_exp.METRIC_KEYS}
+        summary[name]["delta_improvement"] = base_exp._summary(deltas[name]["delta_improvement"])
+        summary[name]["delta_brier_cal"] = base_exp._summary(deltas[name]["delta_brier_cal"])
+        summary[name]["better_windows"] = sum(
+            1
+            for window in windows
+            if (window["groups"][name].get("improvement") or -1.0)
+            > (window["groups"]["base"].get("improvement") or -1.0)
+        )
+
+    base_repro = {
+        key: {
+            "target": target,
+            "observed": summary["base"][key]["mean"],
+            "abs_diff": (
+                None
+                if summary["base"][key]["mean"] is None
+                else round(abs(summary["base"][key]["mean"] - target), 6)
+            ),
+        }
+        for key, target in BASE_TARGETS.items()
+    }
+
+    return {
+        "dataset": "xasset",
+        "label_horizon": label_horizon,
+        "embargo_days": embargo_days,
+        "base_feature_count": len(base_exp.ORIG_FEATURE_NAMES),
+        "fractions": fractions,
+        "pm_rows_with_features": sum(
+            1 for row in enriched if mapping.get(str(row.get("event_id")))
+        ),
+        "coverage": coverage,
+        "trained_groups": {name: list(keys) for name, keys in trainable.items()},
+        "skipped_groups": [name for name in GROUPS if name not in trainable],
+        "redundancy": redundancy,
+        "implied_vs_realized": _implied_vs_realized(enriched),
+        "base_reproduction": base_repro,
+        "windows": windows,
+        "summary": summary,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="预测市场时序特征分组消融（P2）")
+    parser.add_argument("--samples", default=str(base_exp.DEFAULT_SAMPLES))
+    parser.add_argument("--out", default=str(DEFAULT_OUT))
+    parser.add_argument("--pm-fixtures", default="")
+    parser.add_argument("--pm-db", default="")
+    parser.add_argument("--pm-max-rows", type=int, default=500)
+    parser.add_argument("--label-horizon", default="24h", choices=["4h", "24h"])
+    parser.add_argument("--embargo-days", type=int, default=m1.EMBARGO_DAYS)
+    parser.add_argument("--fractions", default=",".join(str(v) for v in base_exp.DEFAULT_FRACTIONS))
+    args = parser.parse_args(argv)
+
+    path = Path(args.samples)
+    if not path.is_file():
+        print(f"[exp] 样本缺失：{path}", file=sys.stderr)
+        return 2
+    rows = load_rows(path)
+    if not rows:
+        print(f"[exp] 样本为空：{path}", file=sys.stderr)
+        return 2
+    fractions = [float(value) for value in str(args.fractions).split(",") if value.strip()]
+
+    mapping: dict[str, dict] = {}
+    if args.pm_fixtures:
+        fixture_path = Path(args.pm_fixtures)
+        if fixture_path.is_file():
+            mapping = _load_fixtures(fixture_path)
+    elif args.pm_db:
+        mapping = _load_from_dal(rows, args.pm_db, args.pm_max_rows)
+    if not mapping:
+        print("[exp] 预测市场特征覆盖 0（FAIL-OPEN）：仅复现 base，不造数", file=sys.stderr)
+
+    report = run(rows, mapping, fractions, args.embargo_days, args.label_horizon)
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    print(f"[exp] rows={len(rows)} pm_rows={report['pm_rows_with_features']} → {out}")
+    for key, item in report["base_reproduction"].items():
+        print(f"  base {key}: observed={item['observed']} target={item['target']}")
+    for name, item in report["summary"].items():
+        if name == "base":
+            continue
+        imp = item["delta_improvement"]["mean"]
+        cal = item["delta_brier_cal"]["mean"]
+        print(
+            f"  {name:16s} Δimp={imp:+.6f} Δcal={cal:+.6f} "
+            f"better={item['better_windows']}/{len(report['windows'])}"
+        )
+    if not report["trained_groups"]:
+        print("  [skip] 所有 PM 分组覆盖为 0，未训练")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
