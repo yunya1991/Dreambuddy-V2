@@ -59,8 +59,9 @@ prediction:
     request_budget: 10
     history_window_hours: 336
     history_fidelity_minutes: 60
+    # 首批 watchlist（2026-12-01 实测可触网入库）。后续按需扩展。
     watchlist:
-      market_ids: []
+      market_ids: ["559651", "559652", "559653", "559654", "559658"]
       event_ids: []
       topics: [crypto, rates_policy, inflation, labor, geopolitics]
   kalshi:
@@ -69,7 +70,9 @@ prediction:
     request_budget: 10
     history_window_hours: 336
     history_period_minutes: 60
+    # 首批 watchlist（2026-12-01 实测可触网入库）。后续按需扩展。
     watchlist:
-      market_ids: []
+      market_ids:
+        - "KXMVECROSSCATEGORY-S2026BVE4L7PFJYNHPF23-DOGB4KKND"
       event_ids: []
       topics: [crypto, rates_policy, inflation, labor, geopolitics]
