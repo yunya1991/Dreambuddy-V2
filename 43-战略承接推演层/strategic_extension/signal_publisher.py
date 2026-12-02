@@ -395,32 +395,6 @@ def _constraint_ref(constraint: Optional[Dict[str, Any]]) -> str:
     return "macro_constraint.v1@{}".format(gen) if gen else "macro_constraint.v1@unavailable"
 
 
-def _clip_to_envelope(
-    direction: str,
-    confidence: float,
-    asset_class: str,
-    constraint: Optional[Dict[str, Any]],
-) -> "tuple[float, Optional[Dict[str, Any]]]":
-    """按 40 包络 direction_bias_range 截断净偏置；越界返回 constraint_clip 审计。"""
-    rng = ((constraint or {}).get("direction_bias_range") or {}).get(asset_class)
-    if not (isinstance(rng, (list, tuple)) and len(rng) == 2):
-        return confidence, None
-    try:
-        lo, hi = float(rng[0]), float(rng[1])
-    except (TypeError, ValueError):
-        return confidence, None
-    net = confidence if direction == "long" else (-confidence if direction == "short" else 0.0)
-    clipped = min(max(net, lo), hi)
-    if abs(clipped - net) < 1e-9:
-        return confidence, None
-    return round(abs(clipped), 4), {
-        "before": round(net, 4),
-        "after": round(clipped, 4),
-        "range": [lo, hi],
-        "cap": "direction_bias_range",
-    }
-
-
 def build_per_token_signal(
     data: Dict[str, Any],
     system_state: Optional[Dict[str, Any]] = None,
@@ -475,7 +449,9 @@ def build_per_token_signal(
     total = int(round(sum(scores.get(d, 50) * w for d, w in _DOMAIN_WEIGHTS.items())))
     direction = _direction_of(total, scores.get("dao", 50))
     confidence = round(_confidence_of(total) * (1 - default_ratio), 4)
-    confidence, constraint_clip = _clip_to_envelope(direction, confidence, asset_class, constraint)
+    # direction_bias 消费点已统一收在 13 执行 envelope（硬约束 VM-1796204891652），
+    # 43 不再裁剪逐币方向幅度；constraint_clip 恒为 None，保留字段兼容下游审计。
+    constraint_clip = None
 
     inputs_used = []
     if constraint:

@@ -72,6 +72,7 @@ def _write_40(
     per_symbol_pct: float = 0.10,
     gross_exposure_pct: float = 0.50,
     leverage_cap: float = 2,
+    direction_bias_range: dict | None = None,
     generated_at: datetime | None = None,
     expires_at: datetime | None = None,
     stale: bool = False,
@@ -91,6 +92,7 @@ def _write_40(
             "leverage_cap": leverage_cap,
             "concentration_cap": 0.40,
         },
+        "direction_bias_range": dict(direction_bias_range or {}),
         "stale": stale,
         "degraded": list(degraded or []),
     }
@@ -340,3 +342,96 @@ def test_audit_fields_complete(tmp_path, monkeypatch):
     assert audit["stale"] is False
     assert isinstance(audit["degraded"], list)
     assert abs(final_pct - 0.08) < 1e-9
+
+
+# ── 6. direction_bias_range（方案 A：单笔方向幅度 clamp，消费点 13）──
+
+
+def _bias_reader(tmp_path, monkeypatch, direction_bias_range, *, enforce=True):
+    macro = _write_40(
+        tmp_path / "macro.json",
+        per_symbol_pct=0.10,
+        leverage_cap=2,
+        direction_bias_range=direction_bias_range,
+    )
+    _env_off(monkeypatch, macro, enforce=enforce)
+    sig = _write_43(tmp_path / "sig.json", shadow=True)
+    return ConstraintEnvelopeReader(signal_path=sig, cache_ttl=0)
+
+
+def test_direction_bias_long_clamped_to_hi(tmp_path, monkeypatch):
+    """long +0.7 超出 hi=0.4 → 截到 0.4（只收紧不放大）。"""
+    reader = _bias_reader(tmp_path, monkeypatch, {"crypto_usdt": [-0.2, 0.4]}, enforce=True)
+    clipped, audit = reader.apply_direction_bias("long", 0.7, "crypto_usdt")
+    assert abs(clipped - 0.4) < 1e-9
+    assert audit["bias_source"] == "40-macro-constraint"
+    assert audit["bias_before"] == 0.7
+    assert audit["bias_after"] == 0.4
+    assert audit["range"] == [-0.2, 0.4]
+    assert audit["asset_class"] == "crypto_usdt"
+    assert audit["enforced"] is True
+
+
+def test_direction_bias_short_clamped_to_lo(tmp_path, monkeypatch):
+    """short -0.5 低于 lo=-0.3 → net 截到 -0.3，返回 abs=0.3。"""
+    reader = _bias_reader(tmp_path, monkeypatch, {"crypto_usdt": [-0.3, 0.2]}, enforce=True)
+    clipped, audit = reader.apply_direction_bias("short", 0.5, "crypto_usdt")
+    assert abs(clipped - 0.3) < 1e-9
+    assert audit["bias_after"] == 0.3
+
+
+def test_direction_bias_in_range_unchanged(tmp_path, monkeypatch):
+    """范围内不动（long +0.3 ∈ [-0.2,0.4]），但仍记录审计。"""
+    reader = _bias_reader(tmp_path, monkeypatch, {"crypto_usdt": [-0.2, 0.4]}, enforce=True)
+    clipped, audit = reader.apply_direction_bias("long", 0.3, "crypto_usdt")
+    assert abs(clipped - 0.3) < 1e-9
+    assert audit["bias_after"] == 0.3
+
+
+def test_direction_bias_no_range_for_class_is_noop(tmp_path, monkeypatch):
+    """资产类无 range（40 未配置）→ 不约束，返回原值。"""
+    reader = _bias_reader(tmp_path, monkeypatch, {"crypto_usdt": [-0.2, 0.4]}, enforce=True)
+    clipped, audit = reader.apply_direction_bias("long", 0.9, "us_stock")
+    assert clipped == 0.9
+    assert audit["bias_source"] is None
+
+
+def test_direction_bias_enforce_off_record_only(tmp_path, monkeypatch):
+    """ENFORCE=false：只记录 would_be，不真压（实盘 shadow 语义）。"""
+    reader = _bias_reader(tmp_path, monkeypatch, {"crypto_usdt": [-0.2, 0.4]}, enforce=False)
+    clipped, audit = reader.apply_direction_bias("long", 0.7, "crypto_usdt")
+    assert clipped == 0.7  # 不生效
+    assert audit["enforced"] is False
+    assert audit.get("would_be_after") == 0.4
+
+
+def test_direction_bias_40_missing_is_noop(tmp_path, monkeypatch):
+    """40 缺失/未启用 → 无约束，返回原值。"""
+    monkeypatch.delenv("MACRO_CONSTRAINT_ENABLED", raising=False)
+    monkeypatch.delenv("MACRO_CONSTRAINT_ENFORCE", raising=False)
+    sig = _write_43(tmp_path / "sig.json", shadow=True)
+    reader = ConstraintEnvelopeReader(signal_path=sig, cache_ttl=0)
+    clipped, audit = reader.apply_direction_bias("long", 0.7, "crypto_usdt")
+    assert clipped == 0.7
+    assert audit["bias_source"] is None
+
+
+def test_direction_bias_failsafe_tightens_range(tmp_path, monkeypatch):
+    """40 缺失后 last-good 衰减：range 向 0 收紧（hi 降、lo 升）。"""
+    macro = _write_40(
+        tmp_path / "macro.json",
+        per_symbol_pct=0.10,
+        leverage_cap=2,
+        direction_bias_range={"crypto_usdt": [-0.2, 0.4]},
+        generated_at=_now() - timedelta(days=2),
+    )
+    _env_off(monkeypatch, macro, enforce=True, failsafe=True)
+    sig = _write_43(tmp_path / "sig.json", shadow=True)
+    reader = ConstraintEnvelopeReader(signal_path=sig, cache_ttl=0)
+    reader.get_macro_constraint()  # 建立 last-good
+    macro.unlink()
+    clipped, audit = reader.apply_direction_bias("long", 0.7, "crypto_usdt")
+    # 衰减后 hi < 0.4（向 0 收缩），故裁剪后严格小于 0.4
+    assert clipped < 0.4 - 1e-9
+    assert audit["stale"] is True
+    assert any("failsafe" in d for d in audit["degraded"])

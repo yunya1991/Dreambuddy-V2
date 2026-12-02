@@ -342,7 +342,11 @@ def test_index_class_applies_floor_and_registry_scope(monkeypatch, tmp_path):
 
     result = ex.run(outbox, dry_run=False, limit=10)
     assert result["executed"] == 1
-    assert seen_kwargs == {"notional_cap": 300.0, "notional_floor": 150.0}
+    assert seen_kwargs == {
+        "notional_cap": 300.0,
+        "notional_floor": 150.0,
+        "asset_class": "us_index",
+    }
     assert captured["notional_usdt"] == 300.0
     assert captured["margin_usdt"] == 100.0
     assert captured["position_scope"] == "registry"

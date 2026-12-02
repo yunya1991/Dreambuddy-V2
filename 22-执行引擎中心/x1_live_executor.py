@@ -464,6 +464,7 @@ def run(outbox: Path, dry_run: bool, limit: int) -> dict[str, Any]:
             decision,
             notional_cap=_notional_cap(symbol),
             notional_floor=_notional_floor(symbol),
+            asset_class=_SYMBOL_CLASS.get(symbol.upper()),
         )
         if not risk.get("passed"):
             code = str(risk.get("reason_code") or "RISK_BLOCKED")

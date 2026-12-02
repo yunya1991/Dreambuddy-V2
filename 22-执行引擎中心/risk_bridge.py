@@ -30,6 +30,10 @@ MAX_LEVERAGE = 3
 MIN_NOTIONAL_USDT = 100.0  # OKX 实盘最低名义金额（硬约束 VM-1796197782058）
 DEFAULT_EQUITY = float(os.environ.get("22_RISK_EQUITY_DEFAULT", "10000"))
 
+# 22 注册表 asset_class → 40 宏观约束 asset_class 命名归一化（仅列不一致项；
+# 同名类如 us_stock/precious_metal 原样透传，40 未配 range 自然 noop）。
+_ASSET_CLASS_TO_40: dict[str, str] = {"crypto": "crypto_usdt"}
+
 _13_MODULES: tuple[Any, ...] | None = None
 _LOAD_ERROR = ""
 
@@ -147,6 +151,7 @@ def precheck(
     gate: Any | None = None,
     notional_cap: float | None = None,
     notional_floor: float | None = None,
+    asset_class: str | None = None,
 ) -> dict[str, Any]:
     """50 决策 → 13 风控判定 + 定容。返回 {passed, reason_code, notional_usdt, leverage, ...}。
 
@@ -246,6 +251,33 @@ def precheck(
     elif envelope is None:
         macro_audit = {"cap_source": None, "degraded": ["envelope_load_failed"]}
 
+    # 方案 A：direction_bias 单笔方向幅度 clamp（消费点 13，FAIL-OPEN）。
+    # 方向超偏时按 clipped/confidence 比例缩放 notional（只收紧不放大），审计透传。
+    bias_audit: dict[str, Any] = {}
+    asset_class_40 = _ASSET_CLASS_TO_40.get(asset_class, asset_class) if asset_class else None
+    if envelope is not None and asset_class_40:
+        try:
+            conf = float(decision.get("confidence") or 0.0)
+            clipped, bias_audit = envelope.apply_direction_bias(direction, conf, asset_class_40)
+            if (
+                bias_audit.get("enforced")
+                and conf > 0
+                and clipped < conf - 1e-9
+                and isinstance(notional, (int, float))
+                and notional > 0
+            ):
+                factor = clipped / conf
+                bias_audit["notional_before"] = round(float(notional), 6)
+                notional = float(notional) * factor
+                bias_audit["notional_after"] = round(notional, 6)
+                cur_pct = result.get("position_pct")
+                if isinstance(cur_pct, (int, float)) and cur_pct > 0:
+                    result["position_pct"] = round(float(cur_pct) * factor, 6)
+        except Exception:  # noqa: BLE001 — 方向偏置失败不阻断（FAIL-OPEN）
+            bias_audit = {"bias_source": None, "degraded": ["apply_bias_failed"]}
+    elif asset_class is None:
+        bias_audit = {"bias_source": None, "degraded": ["asset_class_missing"]}
+    macro_audit["direction_bias"] = bias_audit
     result["macro_constraint"] = macro_audit
 
     if notional is None or notional <= 0:

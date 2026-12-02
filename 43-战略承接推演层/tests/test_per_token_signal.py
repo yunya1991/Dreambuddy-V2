@@ -128,7 +128,8 @@ def test_no_macro_inputs_skips():
     assert skipped["skipped_reason"] == "no_macro_inputs"
 
 
-def test_constraint_clip_records_before_after():
+def test_direction_bias_not_clipped_in_43():
+    """direction_bias 消费点统一在 13 执行 envelope：43 不再裁剪逐币方向幅度。"""
     constraint = {
         "schema": "macro_constraint.v1",
         "generated_at": "2026-12-02T00:00:00+00:00",
@@ -141,12 +142,10 @@ def test_constraint_clip_records_before_after():
         constraint=constraint,
         now=_NOW,
     )
-    clip = sig["payload"]["constraint_clip"]
-    assert clip is not None
-    assert clip["before"] == 0.7
-    assert clip["after"] == 0.1
-    assert clip["range"] == [-0.1, 0.1]
-    assert sig["confidence"] == 0.1
+    # 43 退出消费：confidence 保持原始 0.7（range [-0.1,0.1] 本应截到 0.1）
+    assert sig["confidence"] == 0.7
+    assert sig["payload"]["constraint_clip"] is None
+    # constraint_ref / inputs_used 仍记录（仅引用版本，不消费方向约束）
     assert "macro_constraint" in sig["payload"]["inputs_used"]
     assert sig["constraint_ref"] == "macro_constraint.v1@2026-12-02T00:00:00+00:00"
 

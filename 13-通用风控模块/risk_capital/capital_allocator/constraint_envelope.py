@@ -201,6 +201,71 @@ class ConstraintEnvelopeReader:
         audit["cap_after"] = new_pct
         return new_pct, audit
 
+    def apply_direction_bias(
+        self, direction: str, confidence: float, asset_class: str
+    ) -> tuple[float, Dict[str, Any]]:
+        """方案 A：单笔方向幅度 clamp（消费点 13）。只收紧不放大。
+
+        口径与 43 signal_publisher._clip_to_envelope 一致：
+          net = +confidence(long) / -confidence(short)，clamp 到 [lo, hi]，返回 abs(clamped)。
+        ENFORCE=true 才真压；false 只记 would_be_after 审计（实盘 shadow 语义）。
+        40 缺失 / 该资产类未配 range → 不约束，返回原值（FAIL-OPEN）。
+        """
+        conf_before = float(confidence)
+        audit: Dict[str, Any] = {
+            "bias_source": None,
+            "bias_before": conf_before,
+            "bias_after": conf_before,
+            "range": None,
+            "asset_class": asset_class,
+            "constraint_ref": None,
+            "stale": None,
+            "degraded": [],
+            "enforced": False,
+        }
+        env = self.get_envelope()
+        if env is None:
+            return conf_before, audit
+        macro = env.get("macro")
+        if not isinstance(macro, dict):
+            return conf_before, audit
+
+        ranges = macro.get("direction_bias_range") or {}
+        rng = ranges.get(asset_class) if isinstance(ranges, dict) else None
+        # 40 可用但该类未配 range → 不约束，仍记录来源便于审计
+        if not (isinstance(rng, tuple) and len(rng) == 2):
+            audit.update(
+                constraint_ref=macro.get("constraint_ref"),
+                stale=macro.get("stale"),
+                degraded=_as_degraded(macro.get("degraded")),
+            )
+            return conf_before, audit
+
+        lo, hi = float(rng[0]), float(rng[1])
+        if direction == "long":
+            net = conf_before
+        elif direction == "short":
+            net = -conf_before
+        else:
+            net = 0.0
+        clamped = min(max(net, lo), hi)
+        clipped_conf = round(abs(clamped), 6)
+        enforce = _env_flag("MACRO_CONSTRAINT_ENFORCE", False)
+        audit.update(
+            bias_source="40-macro-constraint",
+            range=[lo, hi],
+            constraint_ref=macro.get("constraint_ref"),
+            stale=macro.get("stale"),
+            degraded=_as_degraded(macro.get("degraded")),
+            enforced=enforce,
+        )
+        if enforce:
+            audit["bias_after"] = clipped_conf
+            return clipped_conf, audit
+        # shadow：只记录 would_be，不真压
+        audit["would_be_after"] = clipped_conf
+        return conf_before, audit
+
     # ------------------------------------------------------------------
     # 内部：组合 40 / 43
     # ------------------------------------------------------------------
@@ -301,12 +366,22 @@ class ConstraintEnvelopeReader:
             for key, value in (caps.get("per_class_pct") or {}).items()
             if _finite(value) is not None
         }
+        # direction_bias_range：顶层 {asset_class: [lo, hi]}，归一化为 {class: (lo, hi)}
+        direction_bias: Dict[str, tuple] = {}
+        raw_db = data.get("direction_bias_range") or {}
+        if isinstance(raw_db, dict):
+            for cls, rng in raw_db.items():
+                if isinstance(rng, (list, tuple)) and len(rng) == 2:
+                    lo, hi = _finite(rng[0]), _finite(rng[1])
+                    if lo is not None and hi is not None and lo <= hi:
+                        direction_bias[str(cls)] = (lo, hi)
         return {
             "cap_pct": per_symbol,
             "gross_exposure_pct": _finite(caps.get("gross_exposure_pct")),
             "leverage_cap": _finite(caps.get("leverage_cap")),
             "concentration_cap": _finite(caps.get("concentration_cap")),
             "per_class_pct": per_class,
+            "direction_bias_range": direction_bias,
             "constraint_ref": (
                 "{}@{}".format(_MACRO_SCHEMA, generated_at) if generated_at else None
             ),
@@ -338,6 +413,12 @@ class ConstraintEnvelopeReader:
         hold["per_class_pct"] = {
             key: value * factor for key, value in (last.get("per_class_pct") or {}).items()
         }
+        # direction_bias 向 0 收缩（factor<1：hi 降、lo 升，区间收窄）
+        if last.get("direction_bias_range"):
+            hold["direction_bias_range"] = {
+                cls: (lo * factor, hi * factor)
+                for cls, (lo, hi) in last["direction_bias_range"].items()
+            }
         hold["stale"] = True
         hold["degraded"] = list(last.get("degraded") or []) + [f"failsafe_hold_decay_{days}d"]
         return hold
