@@ -30,16 +30,22 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _write_40(path: Path, direction_bias_range: dict) -> Path:
+def _write_40(
+    path: Path,
+    direction_bias_range: dict,
+    *,
+    per_symbol_pct: float = 0.10,
+    leverage_cap: float = 2,
+) -> Path:
     now = _now()
     data = {
         "schema": "macro_constraint.v1",
         "generated_at": _iso(now - timedelta(hours=1)),
         "expires_at": _iso(now + timedelta(hours=23)),
         "caps": {
-            "per_symbol_pct": 0.10,
+            "per_symbol_pct": per_symbol_pct,
             "gross_exposure_pct": 0.50,
-            "leverage_cap": 2,
+            "leverage_cap": leverage_cap,
             "concentration_cap": 0.40,
             "per_class_pct": {"crypto_usdt": 0.35},
         },
@@ -51,8 +57,21 @@ def _write_40(path: Path, direction_bias_range: dict) -> Path:
     return path
 
 
-def _setup(monkeypatch, tmp_path, direction_bias_range: dict, *, enforce: bool):
-    macro = _write_40(tmp_path / "macro.json", direction_bias_range)
+def _setup(
+    monkeypatch,
+    tmp_path,
+    direction_bias_range: dict,
+    *,
+    enforce: bool,
+    per_symbol_pct: float = 0.10,
+    leverage_cap: float = 2,
+):
+    macro = _write_40(
+        tmp_path / "macro.json",
+        direction_bias_range,
+        per_symbol_pct=per_symbol_pct,
+        leverage_cap=leverage_cap,
+    )
     monkeypatch.setenv("MACRO_CONSTRAINT_ENABLED", "1")
     monkeypatch.setenv("MACRO_CONSTRAINT_PATH", str(macro))
     if enforce:
@@ -118,3 +137,80 @@ def test_direction_bias_unmapped_class_passes_through(monkeypatch, tmp_path):
     )
     bias = out["macro_constraint"]["direction_bias"]
     assert bias["bias_source"] is None  # 40 未配 us_stock range
+
+
+# ── 40 仓位钳位（apply_position_cap）同步作用到 notional ──
+
+
+def test_macro_position_cap_scales_notional_when_enforced(monkeypatch, tmp_path):
+    """ENFORCE=true：per_symbol/leverage 钳位把 pct 0.1 压到 0.04，
+    notional 必须同比例缩到 400（cap 放宽到 5000 避免掩盖）。"""
+    _setup(
+        monkeypatch,
+        tmp_path,
+        {},
+        enforce=True,
+        per_symbol_pct=0.06,
+        leverage_cap=2,  # 映射 0.1*2/5=0.04
+    )
+    out = risk_bridge.precheck(
+        {"symbol": "BTC-USDT-SWAP", "direction": "long", "confidence": 0.90},
+        equity_override=10000.0,
+        notional_cap=5000.0,
+        notional_floor=100.0,
+        asset_class="crypto",
+    )
+    assert abs(out["position_pct"] - 0.04) < 1e-9
+    assert abs(out["notional_usdt"] - 400.0) < 0.5  # 1000 * 0.4
+    cap = out["macro_constraint"]
+    assert cap["cap_source"] == "40-macro-constraint"
+    assert abs(cap["notional_before"] - 1000.0) < 0.5
+    assert abs(cap["notional_after"] - 400.0) < 0.5
+
+
+def test_macro_position_cap_shadow_does_not_scale_notional(monkeypatch, tmp_path):
+    """ENFORCE=false（shadow）：pct/notional 均不收紧。"""
+    _setup(
+        monkeypatch,
+        tmp_path,
+        {},
+        enforce=False,
+        per_symbol_pct=0.06,
+        leverage_cap=2,
+    )
+    out = risk_bridge.precheck(
+        {"symbol": "BTC-USDT-SWAP", "direction": "long", "confidence": 0.90},
+        equity_override=10000.0,
+        notional_cap=5000.0,
+        notional_floor=100.0,
+        asset_class="crypto",
+    )
+    assert abs(out["position_pct"] - 0.10) < 1e-9
+    assert abs(out["notional_usdt"] - 1000.0) < 0.5
+
+
+def test_position_cap_and_direction_bias_compound(monkeypatch, tmp_path):
+    """两重约束串联：pct 0.1→0.04（cap）→×0.2222（bias）→notional 1000→88.89，
+    低于类别下限 100 → 由 class_floor 抬回最低单量 100 后放行。"""
+    _setup(
+        monkeypatch,
+        tmp_path,
+        {"crypto_usdt": [-0.3, 0.2]},
+        enforce=True,
+        per_symbol_pct=0.06,
+        leverage_cap=2,
+    )
+    out = risk_bridge.precheck(
+        {"symbol": "BTC-USDT-SWAP", "direction": "long", "confidence": 0.90},
+        equity_override=10000.0,
+        notional_cap=5000.0,
+        notional_floor=100.0,
+        asset_class="crypto",
+    )
+    # 1000 * 0.4 = 400（cap）；400 * (0.2/0.9) = 88.89（bias）< floor 100 → 抬回 100
+    assert out["passed"] is True
+    assert out["notional_policy"] == "class_floor"
+    assert abs(out["notional_usdt"] - 100.0) < 0.5
+    # cap 段 1000→400；bias 段 400→88.89（floor 抬回是后续独立动作）
+    assert abs(out["macro_constraint"]["notional_after"] - 400.0) < 0.5
+    assert abs(out["macro_constraint"]["direction_bias"]["notional_after"] - 88.888889) < 0.01

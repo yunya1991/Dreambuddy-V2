@@ -246,6 +246,17 @@ def precheck(
                 float(position_pct), float(position_pct)
             )
             result["position_pct"] = clamped_pct
+            # 同步按钳位比例缩放 notional（只收紧）：否则 40 仓位约束只改审计 pct，
+            # 实际下单金额仍是旧值（x1 读 notional_usdt），约束对执行无效。
+            if (
+                clamped_pct < float(position_pct) - 1e-9
+                and isinstance(notional, (int, float))
+                and notional > 0
+            ):
+                cap_factor = clamped_pct / float(position_pct)
+                macro_audit["notional_before"] = round(float(notional), 6)
+                notional = float(notional) * cap_factor
+                macro_audit["notional_after"] = round(notional, 6)
         except Exception:  # noqa: BLE001 — 钳位失败不阻断（FAIL-OPEN）
             macro_audit = {"cap_source": None, "degraded": ["apply_cap_failed"]}
     elif envelope is None:
