@@ -90,6 +90,37 @@ def test_backfill_maps_50_decision_and_is_idempotent(tmp_path):
     assert r2["appended"] == 0
 
 
+def test_backfill_reads_target_once(tmp_path, monkeypatch):
+    """回归守卫：回填必须 O(n) —— 目标事件文件每次回填只读一次。
+
+    旧实现逐条调用 record_event（每条重读整个目标文件），56k 决策 × 46k 事件
+    会退化成 O(n²)，这也是网关长期没挂 cron 的根因。
+    """
+    dec = tmp_path / "decisions.jsonl"
+    dec.write_text(
+        "\n".join(
+            json.dumps({**_decision(), "signal_id": f"50-nn|D{i}"}, ensure_ascii=False)
+            for i in range(5)
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "training_events.jsonl"
+    calls = {"n": 0}
+    orig = te._load
+
+    def counting(path):
+        calls["n"] += 1
+        return orig(path)
+
+    monkeypatch.setattr(te, "_load", counting)
+    r1 = te.backfill_from_decisions(dec, out_path=out)
+    r2 = te.backfill_from_decisions(dec, out_path=out)
+    assert r1["appended"] == 5 and r1["duplicates"] == 0
+    assert r2["appended"] == 0 and r2["duplicates"] == 5
+    assert calls["n"] == 2, f"每次回填应只读 1 次目标文件，实际 {calls['n']} 次"
+
+
 def test_gateway_aggregates_and_roundtrips(tmp_path):
     events = [
         te.normalize_event(

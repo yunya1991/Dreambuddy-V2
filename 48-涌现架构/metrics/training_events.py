@@ -182,40 +182,65 @@ def backfill_from_decisions(
     decisions_path: Path,
     out_path: Optional[Path] = None,
     limit: Optional[int] = None,
+    batch_size: int = 1000,
 ) -> Dict[str, Any]:
-    """把 decisions.jsonl 回填为 TrainingEvent；二次执行幂等追加 0 条。"""
+    """把 decisions.jsonl 回填为 TrainingEvent；二次执行幂等追加 0 条。
+
+    O(n) 约束：目标事件文件的 event_id 只加载一次，流式读 decisions 并批量追加，
+    避免旧实现「逐条 record_event 重读整个目标文件」在 5 万+ 决策上退化为 O(n²)。
+    """
     decisions_path = Path(decisions_path)
     target = Path(out_path) if out_path else DEFAULT_DIR / "train_50_decisions.jsonl"
     stats = {"scanned": 0, "appended": 0, "duplicates": 0, "invalid": 0, "error": 0}
     if not decisions_path.exists():
         return stats
-    try:
-        lines = decisions_path.read_text(encoding="utf-8").splitlines()
-    except Exception as exc:  # noqa: BLE001 — FAIL-OPEN
-        logger.warning("读取 decisions 失败（降级）: %s", exc)
-        return stats
-    for line in lines:
-        if limit is not None and stats["scanned"] >= limit:
-            break
-        line = line.strip()
-        if not line:
-            continue
-        stats["scanned"] += 1
+    existing = {e.get("event_id") for e in _load(target)}
+    buffer: List[Dict[str, Any]] = []
+
+    def _flush() -> None:
+        nonlocal buffer
+        if not buffer:
+            return
         try:
-            decision = json.loads(line)
-            if not isinstance(decision, dict) or not (
-                decision.get("signal_id") or decision.get("decision_id")
-            ):
-                stats["invalid"] += 1
-                continue
-        except json.JSONDecodeError:
-            stats["invalid"] += 1
-            continue
-        res = record_event(from_decision(decision, source_path=str(decisions_path)), path=target)
-        if res["status"] == "recorded":
-            stats["appended"] += 1
-        elif res["status"] == "duplicate":
-            stats["duplicates"] += 1
-        else:
-            stats["error"] += 1
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("a", encoding="utf-8") as fh:
+                for ev in buffer:
+                    fh.write(json.dumps(ev, ensure_ascii=False) + "\n")
+        except Exception as exc:  # noqa: BLE001 — FAIL-OPEN
+            logger.warning("写 training_event 失败（降级）: %s", exc)
+            stats["appended"] -= len(buffer)
+            stats["error"] += len(buffer)
+        buffer = []
+
+    try:
+        with decisions_path.open(encoding="utf-8") as fh:
+            for line in fh:
+                if limit is not None and stats["scanned"] >= limit:
+                    break
+                line = line.strip()
+                if not line:
+                    continue
+                stats["scanned"] += 1
+                try:
+                    decision = json.loads(line)
+                    if not isinstance(decision, dict) or not (
+                        decision.get("signal_id") or decision.get("decision_id")
+                    ):
+                        stats["invalid"] += 1
+                        continue
+                except json.JSONDecodeError:
+                    stats["invalid"] += 1
+                    continue
+                ev = from_decision(decision, source_path=str(decisions_path))
+                if ev["event_id"] in existing:
+                    stats["duplicates"] += 1
+                    continue
+                existing.add(ev["event_id"])
+                buffer.append(ev)
+                stats["appended"] += 1
+                if len(buffer) >= batch_size:
+                    _flush()
+    except OSError as exc:  # noqa: BLE001 — FAIL-OPEN
+        logger.warning("读取 decisions 失败（降级）: %s", exc)
+    _flush()
     return stats
