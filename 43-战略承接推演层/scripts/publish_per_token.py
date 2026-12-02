@@ -28,11 +28,14 @@ def main() -> int:
         or len(result.get("signals") or [])
         or 0
     )
+    # publish_per_token 的 summary 里 skipped 是数量（int），兼容旧版列表返回
+    skipped_raw = result.get("skipped")
+    skipped_count = skipped_raw if isinstance(skipped_raw, int) else len(skipped_raw or [])
     print(
         json.dumps(
             {
                 "published": published,
-                "skipped": len(result.get("skipped") or []),
+                "skipped": skipped_count,
                 "by_reason": result.get("by_reason") or {},
                 "output": result.get("output_path"),
             },
