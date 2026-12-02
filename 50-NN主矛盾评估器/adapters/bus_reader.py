@@ -50,6 +50,10 @@ def gate_event_signal(signal: dict[str, Any], *, now: datetime | None = None) ->
         "consistency": payload.get("type_polarity_consistency"),
         "tier": payload.get("tier"),
         "technical_weight": payload.get("technical_weight"),
+        # P1（SPEC-20261202 §P1）：29 门禁强度字段，仅审计透传，不改 50 权重。
+        "veto_strength": None,
+        "veto_active": bool(payload.get("veto_active", False)),
+        "gate_mode": str(payload.get("gate_mode") or ""),
         "shadow": bool(payload.get("shadow", True)),
         "decision_role": "audit",
         "affects_decision": False,
@@ -96,6 +100,18 @@ def gate_event_signal(signal: dict[str, Any], *, now: datetime | None = None) ->
             gate["reason"] = "invalid_technical_weight"
             return gate
         gate["technical_weight"] = round(technical_weight, 6)
+
+    veto_strength = payload.get("veto_strength")
+    if veto_strength is not None:
+        try:
+            veto_strength = float(veto_strength)
+        except (TypeError, ValueError):
+            gate["reason"] = "invalid_veto_strength"
+            return gate
+        if not 0.0 <= veto_strength <= 1.0:
+            gate["reason"] = "invalid_veto_strength"
+            return gate
+        gate["veto_strength"] = round(veto_strength, 6)
 
     type_direction = payload.get("type_direction")
     if isinstance(type_direction, (int, float)) and type_direction and bias:
@@ -199,9 +215,9 @@ def load_source_health(
     - 空 bus：metrics.alert.empty_bus 优先，缺失时退化为 signal_count==0
     """
     from core.mappings import (  # 延迟导入，避免 adapters ← core 的模块级环
-        EXTERNAL_SOURCES,
         MACRO_FORCE_SOURCES,
-        SELF_MIRROR_SOURCES,
+        effective_external_sources,
+        effective_self_mirror_sources,
         normalize_source,
         role_of,
     )
@@ -213,7 +229,9 @@ def load_source_health(
     signals = state.get("signals") or []
     raw_sources = sorted({s.get("source") for s in signals if s.get("source")})
     present = sorted({normalize_source(s) for s in raw_sources})
-    expected = set(EXTERNAL_SOURCES) | set(MACRO_FORCE_SOURCES) | set(SELF_MIRROR_SOURCES)
+    expected = (
+        effective_external_sources() | set(MACRO_FORCE_SOURCES) | effective_self_mirror_sources()
+    )
 
     generated = state.get("generated_at")
     generated_dt = _parse_ts(generated)

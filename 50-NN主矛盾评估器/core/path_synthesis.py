@@ -15,15 +15,14 @@ from typing import Any, Iterable
 from core.mappings import (
     DEFAULT_DIMENSION,
     DEFAULT_TTL_HOURS,
-    DEFAULT_WEIGHT,
     SOURCE_DIM_MAP,
     SOURCE_FAMILY_SHARE,
     SOURCE_SINGLE_CAP,
-    SOURCE_TARGET_WEIGHT_MAP,
     SOURCE_TF_MAP,
     SOURCE_TTL_HOURS,
-    SOURCE_WEIGHT_MAP,
     VALID_DIMENSIONS,
+    effective_source_weight,
+    effective_target_weights,
     family_of,
     intent_of,
     normalize_horizon,
@@ -225,7 +224,7 @@ def allocate_source_shares(
         family_share = float(SOURCE_FAMILY_SHARE.get(family, 0.0))
         # 分母用家族“目标权重”合计（含未启用的 40-*），空出的份额不补满。
         family_targets = {
-            s: float(t) for s, t in SOURCE_TARGET_WEIGHT_MAP.items() if family_of(s) == family
+            s: float(t) for s, t in effective_target_weights().items() if family_of(s) == family
         }
         for s in members:
             family_targets.setdefault(s, max(float(raw_weights.get(s, 0.0) or 0.0), 0.0))
@@ -404,7 +403,7 @@ def synthesize_paths(
                 "evidence_id": evidence.get("evidence_id"),
                 "provenance": evidence.get("provenance", "42-bus"),
                 "granularity": evidence.get("granularity"),
-                "weight": SOURCE_WEIGHT_MAP.get(source, DEFAULT_WEIGHT),
+                "weight": effective_source_weight(source),
                 "degraded": sorted(set(degraded)),
             },
         )
@@ -455,14 +454,12 @@ def synthesize_paths(
         per_source[path.source] = per_source.get(path.source, 0) + 1
         conf_sum[path.source] = conf_sum.get(path.source, 0.0) + max(path.confidence, 0.0)
 
-    raw_weights = {
-        source: float(SOURCE_WEIGHT_MAP.get(source, DEFAULT_WEIGHT)) for source in per_source
-    }
+    raw_weights = {source: effective_source_weight(source) for source in per_source}
     source_shares = allocate_source_shares(per_source.keys(), raw_weights)
 
     normalized: list[Path] = []
     for path in result:
-        raw_weight = float(SOURCE_WEIGHT_MAP.get(path.source, DEFAULT_WEIGHT))
+        raw_weight = effective_source_weight(path.source)
         source_share = source_shares.get(path.source, 0.0)
         basis = max(conf_sum.get(path.source, 0.0), 1e-9)
         effective = _clamp(source_share * path.confidence / basis)

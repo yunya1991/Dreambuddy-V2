@@ -54,6 +54,36 @@ DEFAULT_WHITELIST = (
 BUS_HISTORY_CAP = 500
 _BUS_HISTORY_PATH = os.path.join(_42_ROOT, "runtime", "bus_history.jsonl")
 
+# SPEC-20261202 §P2+P3：事件源原子切换开关（与 50 共用同一文件，禁止双写）。
+_EVENT_SOURCE_SWITCH_PATH = os.path.join(
+    os.path.dirname(_42_ROOT), "29-事件驱动策略系统", "runtime", "event_source_switch.json"
+)
+_LEGACY_EVENT_SOURCE = "11-event-arbitrage"
+
+
+def event_source_mode() -> str:
+    """legacy（现状）/ event29（29 接管）：env 优先，其次共享开关文件。"""
+    env = str(os.environ.get("EVENT_SOURCE_MODE") or "").strip().lower()
+    if env in ("legacy", "event29"):
+        return env
+    try:
+        with open(_EVENT_SOURCE_SWITCH_PATH, encoding="utf-8") as handle:
+            data = json.load(handle)
+        mode = str((data or {}).get("mode") or "").strip().lower()
+        if mode in ("legacy", "event29"):
+            return mode
+    except Exception:  # noqa: BLE001 — 开关缺失/损坏 → legacy（回滚路径）
+        pass
+    return "legacy"
+
+
+def apply_source_mode(whitelist) -> tuple:
+    """event29 模式下停发 11EA：不执行其适配器（不动 registry.yaml，保持可回滚）。"""
+    sources = tuple(whitelist)
+    if event_source_mode() == "event29":
+        return tuple(name for name in sources if name != _LEGACY_EVENT_SOURCE)
+    return sources
+
 
 def _append_bus_history(snapshot: dict, cap: int = BUS_HISTORY_CAP) -> None:
     """将一次 bus snapshot 追加到 bus_history.jsonl（滚动上限 cap，原子写）。
@@ -133,6 +163,7 @@ def run(
     os.environ.setdefault("SIGNAL_BUS_PERSIST", "1")
     os.environ.setdefault("SIGNAL_BUS_METRICS", "1")
 
+    whitelist = apply_source_mode(whitelist)
     subs = select_subsystems(registry_path, whitelist)
     runner = runner or _default_runner
     executed, errors = [], []
@@ -196,6 +227,7 @@ def main() -> int:
     args = parser.parse_args()
 
     whitelist = tuple(s.strip() for s in args.sources.split(",") if s.strip())
+    whitelist = apply_source_mode(whitelist)
     if args.dry_run:
         subs = select_subsystems(whitelist=whitelist)
         print(

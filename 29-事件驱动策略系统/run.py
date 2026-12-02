@@ -88,6 +88,7 @@ def cmd_gate(args) -> None:
     ``EVENT_GATE_M1_DIR`` / ``EVENT_GATE_M1_HORIZON``（24h|4h）覆盖。
     """
     from event_driven.event_gate_runner import DEFAULT_CLOSE_ON, EventGateRunner
+    from event_driven.event_signal_publisher import publish_event_signal_state
     from event_driven.news_event_source import NewsEventSource
     from event_driven.sector_map import load_thresholds
 
@@ -174,7 +175,14 @@ def cmd_gate(args) -> None:
     def _tick() -> dict:
         killed = os.environ.get("29_EVENT_GATE_KILL") == "1" or kill_file.exists()
         track = None if killed else source.load()
-        return runner.update(track)
+        state = runner.update(track)
+        # P1（SPEC-20261202 §P1）：每轮把 VetoState 投影成 event_signal.v1，供 42 优先消费。
+        # FAIL-OPEN：发布失败不影响门禁主流程。
+        try:
+            publish_event_signal_state(state)
+        except Exception:  # noqa: BLE001
+            pass
+        return state
 
     def _summary(state: dict) -> None:
         targets = state.get("targets") or []

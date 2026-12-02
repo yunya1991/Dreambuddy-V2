@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import os
+from pathlib import Path
+
 VALID_DIMENSIONS = {"D1", "D2", "D3", "D4", "C6", "C7", "C8", "NEWS"}
 VALID_HORIZONS = {"minutes", "hours", "days", "weeks"}
 VALID_INTENTS = {"trend", "reversal", "event_shock"}
@@ -169,6 +173,79 @@ SOURCE_FAMILY = {
 SOURCE_FAMILY_SHARE = {"40-family": 0.35, "11-family": 0.65}
 SOURCE_SINGLE_CAP = 0.20
 
+# ══════════════════════════════════════════════════════════════════
+# 事件源切换开关（SPEC-20261202 §P2+P3 原子切换）
+# legacy：11-event-arbitrage 投票、29-event 为 self_mirror（现状）
+# event29：29-event 接管 0.15 目标权重（外部票），11EA 停发/失效
+# 唯一真源：29/runtime/event_source_switch.json（由 auto_switch 原子写入）
+# ══════════════════════════════════════════════════════════════════
+_SWITCH_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "29-事件驱动策略系统"
+    / "runtime"
+    / "event_source_switch.json"
+)
+_VALID_MODES = ("legacy", "event29")
+_MODE_CACHE: dict[str, object] = {"mtime": None, "mode": "legacy"}
+_EVENT29_WEIGHT_OVERRIDES = {"29-event": 0.15, "11-event-arbitrage": 0.0}
+
+
+def event_source_mode() -> str:
+    """解析当前事件源模式：env ``EVENT_SOURCE_MODE`` 优先，其次共享开关文件。"""
+    env = str(os.environ.get("EVENT_SOURCE_MODE") or "").strip().lower()
+    if env in _VALID_MODES:
+        return env
+    try:
+        stat = _SWITCH_PATH.stat()
+    except OSError:
+        return "legacy"
+    if _MODE_CACHE["mtime"] != stat.st_mtime_ns:
+        mode = "legacy"
+        try:
+            data = json.loads(_SWITCH_PATH.read_text(encoding="utf-8"))
+            candidate = str((data or {}).get("mode") or "").strip().lower()
+            if candidate in _VALID_MODES:
+                mode = candidate
+        except (OSError, ValueError):
+            mode = "legacy"
+        _MODE_CACHE["mtime"] = stat.st_mtime_ns
+        _MODE_CACHE["mode"] = mode
+    return str(_MODE_CACHE["mode"])
+
+
+def event29_enabled() -> bool:
+    return event_source_mode() == "event29"
+
+
+def effective_source_weight(source: object) -> float:
+    name = normalize_source(source)
+    if event29_enabled() and name in _EVENT29_WEIGHT_OVERRIDES:
+        return float(_EVENT29_WEIGHT_OVERRIDES[name])
+    return float(SOURCE_WEIGHT_MAP.get(name, DEFAULT_WEIGHT))
+
+
+def effective_target_weights() -> dict[str, float]:
+    weights = dict(SOURCE_TARGET_WEIGHT_MAP)
+    if event29_enabled():
+        weights["11-event-arbitrage"] = 0.0
+        weights["29-event"] = float(_EVENT29_WEIGHT_OVERRIDES["29-event"])
+    return weights
+
+
+def effective_external_sources() -> set[str]:
+    sources = set(EXTERNAL_SOURCES)
+    if event29_enabled():
+        sources.discard("11-event-arbitrage")
+        sources.add("29-event")
+    return sources
+
+
+def effective_self_mirror_sources() -> set[str]:
+    sources = set(SELF_MIRROR_SOURCES)
+    if event29_enabled():
+        sources.discard("29-event")
+    return sources
+
 
 def normalize_source(source: object) -> str:
     value = str(source or "").strip().lower()
@@ -177,6 +254,11 @@ def normalize_source(source: object) -> str:
 
 def role_of(source: object) -> str:
     name = normalize_source(source)
+    if event29_enabled():
+        if name == "29-event":
+            return "external"
+        if name == "11-event-arbitrage":
+            return "unknown"
     explicit = SOURCE_ROLE.get(name)
     if explicit:
         return explicit
@@ -186,15 +268,21 @@ def role_of(source: object) -> str:
         return "macro_factor"
     if name in CONSTRAINT_SOURCES:
         return "constraint"
-    if name in SELF_MIRROR_SOURCES:
+    if name in effective_self_mirror_sources():
         return "self_mirror"
-    if name in EXTERNAL_SOURCES:
+    if name in effective_external_sources():
         return "external"
     return "unknown"
 
 
 def family_of(source: object) -> str:
-    return SOURCE_FAMILY.get(normalize_source(source), "unknown")
+    name = normalize_source(source)
+    if event29_enabled():
+        if name == "29-event":
+            return "11-family"
+        if name == "11-event-arbitrage":
+            return "unknown"
+    return SOURCE_FAMILY.get(name, "unknown")
 
 
 def intent_of(source: object, hint: object) -> str:
