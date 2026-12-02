@@ -520,9 +520,20 @@ class _MoEDriftNet(nn.Module if _TORCH_AVAILABLE else object):
         B = y.size(0)
         device = y.device
         # 各 expert drift (P1: 透传 exogenous; P1+: 透传 exogenous_factors)
+        # Phase 5: head_multipliers 必须透传到每个 expert 的 cross_attn，
+        # 否则 gate 分歧系数在 MoE 层被整层丢弃，A_dim 退化为 head 数先验。
         expert_drifts = []
         for expert in self.experts:
-            d = expert(t, y, log_sig, None, transition, exogenous, exogenous_factors)
+            d = expert(
+                t,
+                y,
+                log_sig,
+                None,
+                transition,
+                exogenous,
+                exogenous_factors,
+                head_multipliers=head_multipliers,
+            )
             expert_drifts.append(d)
         expert_drifts = torch.cat(expert_drifts, dim=-1)  # (B, n_experts)
         # 权重 (P2.3: router 接收 transition)
