@@ -19,6 +19,7 @@ from dotenv import load_dotenv
 from data_center.core.contract import DataRecord
 from data_center.core.errors import SourceUnavailableError
 from data_center.core.registry import Registry, default_registry
+from data_center.monitoring.quality import CALENDAR_SUB_CATEGORIES
 
 # 自动注入 20-数据清洗中心路径，使 data_cleaning 可被 import（Silver 清洗链依赖）
 # dispatcher.py 位于 18-数据获取中心/data_center/core/，向上 3 层到 dreambuddy-v2/，再加 20-数据清洗中心/
@@ -330,7 +331,11 @@ class DataCenter:
         _allow_bronze_fallback = os.environ.get(
             "SILVER_ALLOW_BRONZE_FALLBACK", "false"
         ).lower() in {"1", "true", "on", "yes"}
-        if _en_silver and result and category != "prediction":
+        # 日历类数据（fomc_calendar 等）：多行独立事件、无数值 value 列，
+        # Silver DF 转换会把整批压成 1 行 NaN（线上实测 53→1），必须绕过清洗链，
+        # 原始 records 直接落库；质量告警仍由 scheduler 侧 QualityChecker 承担。
+        _is_calendar = bool(result) and result[0].sub_category in CALENDAR_SUB_CATEGORIES
+        if _en_silver and result and category != "prediction" and not _is_calendar:
             if _dsh is not None:
                 _dsh["silver_attempted"] = True
             _fail_open = os.environ.get("SILVER_FAIL_OPEN", "true").lower() not in {
