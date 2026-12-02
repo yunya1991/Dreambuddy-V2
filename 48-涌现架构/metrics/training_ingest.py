@@ -1,12 +1,13 @@
 """training_ingest.py — 48 域训练入口（G1：文章/因子样本写入 48）。
 
-职责（SPEC-EMERGENCE-FULL-CHAIN v1.0 §6 G1）：
+职责（SPEC-EMERGENCE-FULL-CHAIN v1.0 §6 G1 / SPEC-NN-FEEDBACK-GATEWAY v0.1 C2）：
   1. 读取 18 域因子样本（p3a dominance_agreement / p3b news_agreement）；
-  2. 转换为 48 域训练样本（TrainingSample），append-only 写入
+  2. 读取 50 决策事件流（`events/training_events/*.jsonl`，由 nn_feedback_gateway 回填）；
+  3. 转换为 48 域训练样本（TrainingSample），append-only 写入
      `48-涌现架构/events/training_samples/*.jsonl`；
-  3. `sample_id` 幂等（sha256 of source+doc_id+gate），重复导入不产生新行。
+  4. `sample_id` 幂等（sha256 of source+doc_id+gate / nn50 用 decision_id），重复导入不产生新行。
 
-纪律：FAIL-OPEN（IO/解析异常降级跳过，不中断主链）；只读 18 域，不回写。
+纪律：FAIL-OPEN（IO/解析异常降级跳过，不中断主链）；只读 18/50，不回写。
 """
 
 from __future__ import annotations
@@ -22,12 +23,15 @@ logger = logging.getLogger(__name__)
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_OUT_DIR = _REPO_ROOT / "48-涌现架构" / "events" / "training_samples"
+DEFAULT_EVENTS_DIR = _REPO_ROOT / "48-涌现架构" / "events" / "training_events"
 SOURCES = {
     "p3a": _REPO_ROOT / "18-数据获取中心" / "backfill" / "p3a" / "dominance_agreement.jsonl",
     "p3b": _REPO_ROOT / "18-数据获取中心" / "backfill" / "p3b" / "news_agreement.jsonl",
+    # C2：50 决策样本回流（nn_feedback_gateway 写入的 TrainingEvent 目录）
+    "nn50": DEFAULT_EVENTS_DIR,
 }
 SCHEMA_VERSION = "training_sample.v0.1"
-INGEST_VERSION = "training_ingest.v0.1"
+INGEST_VERSION = "training_ingest.v0.2"
 
 
 def _now_iso() -> str:
@@ -35,14 +39,28 @@ def _now_iso() -> str:
 
 
 def _sample_id(source: str, row: Dict[str, Any]) -> str:
-    seed = "|".join(
-        [source, str(row.get("doc_id", "")), str(row.get("as_of", "")), str(row.get("gate", ""))]
-    )
+    if source == "nn50":
+        seed = "|".join([source, str(row.get("decision_id", ""))])
+    else:
+        seed = "|".join(
+            [
+                source,
+                str(row.get("doc_id", "")),
+                str(row.get("as_of", "")),
+                str(row.get("gate", "")),
+            ]
+        )
     return "TS-" + hashlib.sha256(seed.encode()).hexdigest()[:16]
 
 
+def _as_dict(value: Any) -> Dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def normalize_sample(source: str, row: Dict[str, Any]) -> Dict[str, Any]:
-    """18 域因子样本行 → 48 域 TrainingSample。"""
+    """18 域因子样本 / 50 决策事件 → 48 域 TrainingSample。"""
+    if source == "nn50":
+        return _normalize_nn_event(row)
     return {
         "schema_version": SCHEMA_VERSION,
         "sample_id": _sample_id(source, row),
@@ -69,8 +87,46 @@ def normalize_sample(source: str, row: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _normalize_nn_event(event: Dict[str, Any]) -> Dict[str, Any]:
+    """TrainingEvent（50 决策）→ TrainingSample；只映射已有字段，不推断。"""
+    signals = _as_dict(event.get("signals"))
+    decision = _as_dict(event.get("decision"))
+    evidence = _as_dict(event.get("evidence"))
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "sample_id": _sample_id("nn50", event),
+        "ingested_at": _now_iso(),
+        "source": event.get("source") or "50-nn",
+        "doc_id": event.get("decision_id"),
+        "as_of": event.get("ts"),
+        "title": None,
+        "dominant_factor": decision.get("primary_contradiction"),
+        "dominant_dimension": signals.get("dimension_hint"),
+        "direction": signals.get("direction") or decision.get("action"),
+        "horizon": signals.get("horizon"),
+        "urgency": None,
+        "impact": None,
+        "gate": decision.get("tier"),
+        "weight": signals.get("confidence"),
+        "agreement": evidence.get("agreement"),
+        "measured": {
+            "top": None,
+            "direction": decision.get("action"),
+            "z": None,
+            "strength": signals.get("confidence"),
+        },
+    }
+
+
 def load_source_rows(path: Path) -> List[Dict[str, Any]]:
-    rows: List[Dict[str, Any]] = []
+    """读单个 JSONL 或目录下全部 *.jsonl；缺失/坏行 FAIL-OPEN。"""
+    path = Path(path)
+    if path.is_dir():
+        rows: List[Dict[str, Any]] = []
+        for f in sorted(path.glob("*.jsonl")):
+            rows.extend(load_source_rows(f))
+        return rows
+    rows = []
     if not path.exists():
         logger.warning("样本源缺失（跳过）: %s", path)
         return rows
@@ -124,6 +180,9 @@ def ingest(
         try:
             with out_path.open("a", encoding="utf-8") as f:
                 for row in rows:
+                    # nn50 事件缺 decision_id 无法幂等去重，跳过（FAIL-OPEN）
+                    if name == "nn50" and not row.get("decision_id"):
+                        continue
                     sample = normalize_sample(name, row)
                     if sample["sample_id"] in existing:
                         continue

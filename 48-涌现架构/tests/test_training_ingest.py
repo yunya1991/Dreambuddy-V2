@@ -121,5 +121,78 @@ class TestIngest(unittest.TestCase):
             self.assertEqual(st["per_source"]["p3a"]["n_rows"], 0)
 
 
+def _nn_event(decision_id: str, symbol: str = "BTC-USDT-SWAP") -> dict:
+    return {
+        "schema_version": "training_event.v0.1",
+        "event_id": f"TE-{decision_id}",
+        "decision_id": decision_id,
+        "source": "50-nn",
+        "symbol": symbol,
+        "ts": "2026-12-01T18:45:00Z",
+        "signals": {
+            "source": "50-nn",
+            "direction": "short",
+            "confidence": 0.28,
+            "horizon": "hours",
+            "intent": None,
+            "dimension_hint": "D3",
+        },
+        "evidence": {"provenance": None, "agreement": 0.5, "conflict_flags": []},
+        "decision": {"action": "short", "tier": "live", "position_mult": 0.5},
+        "execution": {},
+        "pnl": {},
+    }
+
+
+class TestNn50Source(unittest.TestCase):
+    """C2：training_ingest 消费 50 决策事件流（training_events/ 目录）。"""
+
+    def test_load_source_rows_reads_directory(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / "a.jsonl").write_text(json.dumps({"decision_id": "d1"}) + "\n", encoding="utf-8")
+            (d / "b.jsonl").write_text(json.dumps({"decision_id": "d2"}) + "\n", encoding="utf-8")
+            rows = ti.load_source_rows(d)
+            self.assertEqual([r["decision_id"] for r in rows], ["d1", "d2"])
+
+    def test_normalize_nn_event_mapping(self):
+        s = ti.normalize_sample("nn50", _nn_event("D1"))
+        self.assertEqual(s["source"], "50-nn")
+        self.assertEqual(s["doc_id"], "D1")
+        self.assertEqual(s["as_of"], "2026-12-01T18:45:00Z")
+        self.assertEqual(s["direction"], "short")
+        self.assertEqual(s["horizon"], "hours")
+        self.assertEqual(s["dominant_dimension"], "D3")
+        self.assertEqual(s["weight"], 0.28)
+        self.assertEqual(s["gate"], "live")
+        self.assertTrue(s["sample_id"].startswith("TS-"))
+
+    def test_nn50_sample_id_idempotent_by_decision_id(self):
+        self.assertEqual(
+            ti.normalize_sample("nn50", _nn_event("D1"))["sample_id"],
+            ti.normalize_sample("nn50", _nn_event("D1"))["sample_id"],
+        )
+        self.assertNotEqual(
+            ti.normalize_sample("nn50", _nn_event("D1"))["sample_id"],
+            ti.normalize_sample("nn50", _nn_event("D2"))["sample_id"],
+        )
+
+    def test_ingest_nn50_directory_idempotent(self):
+        with tempfile.TemporaryDirectory() as td:
+            events = Path(td) / "events"
+            events.mkdir()
+            (events / "train_50_decisions.jsonl").write_text(
+                "\n".join(json.dumps(_nn_event(x)) for x in ("D1", "D2")) + "\n",
+                encoding="utf-8",
+            )
+            out = Path(td) / "out"
+            st1 = ti.ingest(sources={"nn50": events}, out_dir=out)
+            self.assertEqual(st1["per_source"]["nn50"]["appended"], 2)
+            st2 = ti.ingest(sources={"nn50": events}, out_dir=out)
+            self.assertEqual(st2["per_source"]["nn50"]["appended"], 0)
+            self.assertEqual(st2["per_source"]["nn50"]["total_in_file"], 2)
+            self.assertTrue((out / "nn50_samples.jsonl").exists())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
