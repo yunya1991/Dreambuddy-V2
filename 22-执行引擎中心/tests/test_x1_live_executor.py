@@ -387,7 +387,7 @@ def test_risk_bridge_class_floor_contract():
 
     base = precheck(
         {"symbol": "BTC-USDT-SWAP", "direction": "long", "confidence": 0.9},
-        equity_override=730.0,
+        equity_override=5000.0,
     )
     assert base["notional_usdt"] <= 100
     assert base["notional_policy"] == "allocator"
@@ -410,7 +410,7 @@ def test_risk_bridge_real_gate_contract():
     assert approved["source"] == "13-pre-trade-gate"
     assert isinstance(approved["passed"], bool)
     if approved["passed"]:
-        assert 10.0 <= approved["notional_usdt"] <= 100.0
+        assert 100.0 <= approved["notional_usdt"] <= 100.0
         assert approved["leverage"] == 3
 
 

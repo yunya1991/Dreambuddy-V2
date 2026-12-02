@@ -97,6 +97,7 @@ def test_verdict_positioning_passes_with_applicable_coverage():
         {
             "positioning": _group("crypto_l1l2", 0.75),
             "fedwatch": _group("all", 0.05),
+            "macro": _group("all", 0.95),
             "all": _group("all", 0.18),
         }
     )
@@ -104,6 +105,7 @@ def test_verdict_positioning_passes_with_applicable_coverage():
         "summary": {
             "positioning": _summary(3),
             "fedwatch": _summary(1),
+            "macro": _summary(2),
             "all": _summary(1),
         }
     }
@@ -120,6 +122,7 @@ def test_verdict_rejects_when_better_windows_insufficient():
         {
             "positioning": _group("crypto_l1l2", 0.75),
             "fedwatch": _group("all", 0.05),
+            "macro": _group("all", 0.95),
             "all": _group("all", 0.18),
         }
     )
@@ -127,6 +130,7 @@ def test_verdict_rejects_when_better_windows_insufficient():
         "summary": {
             "positioning": _summary(2),
             "fedwatch": _summary(1),
+            "macro": _summary(2),
             "all": _summary(1),
         }
     }
@@ -141,6 +145,7 @@ def test_verdict_rejects_when_positioning_coverage_insufficient():
         {
             "positioning": _group("crypto_l1l2", 0.10),
             "fedwatch": _group("all", 0.05),
+            "macro": _group("all", 0.95),
             "all": _group("all", 0.10),
         }
     )
@@ -148,6 +153,7 @@ def test_verdict_rejects_when_positioning_coverage_insufficient():
         "summary": {
             "positioning": _summary(4),
             "fedwatch": _summary(1),
+            "macro": _summary(2),
             "all": _summary(1),
         }
     }

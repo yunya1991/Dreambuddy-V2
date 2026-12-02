@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "enabled": true,
+  "gates": {
+    "event_opening_veto": {
+      "enabled": true,
+      "mode": "enforce",
+      "sources": ["50-nn"],
+      "actions": ["open"]
+    },
+    "event_closing_guard": {
+      "enabled": true,
+      "mode": "observe",
+      "sources": ["50-nn"],
+      "actions": ["close", "reduce", "reduce_only", "stop_loss", "take_profit"]
+    }
+  }
+}

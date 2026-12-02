@@ -168,3 +168,35 @@ def test_labeled_event_stats_counts_unique_events_with_label():
     n_events, latest = mod.labeled_event_stats(rows, horizon="24h")
     assert n_events == 2
     assert latest.isoformat() == "2026-11-03T00:00:00+00:00"
+
+
+def test_valid_brier_gate_passes_on_strong_valid_metrics():
+    """路径 A：valid 集方向正确即通过 G2（过滤后 valid 命中 67.5%）。"""
+    mod = _mod()
+    gate = mod._valid_brier_gate(
+        {
+            "brier_m0": 0.40024,
+            "brier_m1_cal": 0.197953,
+            "brier_base": 0.24514,
+            "hit_rate": 0.675481,
+        }
+    )
+    assert gate["passed"] is True
+    assert gate["checks"]["brier_cal_lt_base"] is True
+    assert gate["checks"]["hit_rate_gt_min"] is True
+    assert gate["checks"]["improvement_ge_min"] is True
+
+
+def test_valid_brier_gate_rejects_when_valid_hit_below_min():
+    """未过滤基线 valid 命中 52.4% < 55% → 不通过。"""
+    mod = _mod()
+    gate = mod._valid_brier_gate(
+        {
+            "brier_m0": 0.40024,
+            "brier_m1_cal": 0.240604,
+            "brier_base": 0.24514,
+            "hit_rate": 0.523995,
+        }
+    )
+    assert gate["passed"] is False
+    assert gate["checks"]["hit_rate_gt_min"] is False

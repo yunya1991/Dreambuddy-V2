@@ -76,11 +76,8 @@ def evaluate(symbol: str, direction: str, *, path: str | Path | None = None) -> 
     return verdict.get("match")
 
 
-def deny_reason(symbol: str, direction: str, *, path: str | Path | None = None) -> str:
-    """命中返回原因字符串（含类别/反向/强度/事件 id），否则空串。"""
-    match = evaluate(symbol, direction, path=path)
-    if not match:
-        return ""
+def format_match(match: dict, direction: str) -> str:
+    """把命中明细格式化为可审计的 reason 字符串。"""
     event_ids = ",".join(str(e) for e in (match.get("event_ids") or [])) or "-"
     degraded = " degraded" if match.get("degraded") else ""
     layer = match.get("layer") or "class"
@@ -91,3 +88,39 @@ def deny_reason(symbol: str, direction: str, *, path: str | Path | None = None) 
         f"strength={match.get('strength')} audit_id={match.get('audit_id') or '-'} "
         f"event_ids={event_ids}{degraded}"
     )
+
+
+def deny_reason(symbol: str, direction: str, *, path: str | Path | None = None) -> str:
+    """命中返回原因字符串（含类别/反向/强度/事件 id），否则空串。"""
+    match = evaluate(symbol, direction, path=path)
+    if not match:
+        return ""
+    return format_match(match, direction)
+
+
+def observe(symbol: str, direction: str, *, path: str | Path | None = None) -> dict | None:
+    """影子观察：不要求 ``mode=live``，只要 VetoState 可用就返回门禁明细。
+
+    供 22 平仓门（observe-only）与 15 监控使用：既能看到 live 门禁，也能在
+    shadow 模式收集"29 本来会怎么判"的样本；不可用/损坏 → None（不阻断）。
+    """
+    reader = _load_reader()
+    if reader is None:
+        return None
+    try:
+        view = reader.load_veto_state(path or DEFAULT_STATE_PATH)
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(view, dict) or not view.get("available"):
+        return None
+    probe = {**view, "enforce": True}  # 只读计算，不改变真实 enforce 语义
+    try:
+        match = reader.check_sector_veto(probe, symbol, direction)
+        if match is None:
+            asset_class = reader.bucket_of(symbol)
+            class_match = reader.check_veto(probe, asset_class, direction)
+            if class_match is not None:
+                match = {**class_match, "layer": "class", "reason_code": "EVENT_VETO_29"}
+    except Exception:  # noqa: BLE001
+        return None
+    return match

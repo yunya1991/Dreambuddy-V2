@@ -32,11 +32,18 @@ def _signal(**overrides):
     return base
 
 
-def test_valid_event_signal_is_admitted_but_audit_only():
+def test_valid_event_signal_is_admitted_as_opening_veto():
     gate = gate_event_signal(_signal(), now=_NOW)
     assert gate["admitted"] is True
     assert gate["reason"] == "ok"
     assert gate["direction_bias"] == 0.42
+    assert gate["decision_role"] == "opening_veto"
+    assert gate["affects_decision"] is True
+
+
+def test_zero_bias_signal_does_not_affect_decision():
+    gate = gate_event_signal(_signal(payload={"direction_bias": 0}), now=_NOW)
+    assert gate["admitted"] is True
     assert gate["decision_role"] == "audit"
     assert gate["affects_decision"] is False
 
@@ -109,4 +116,5 @@ def test_load_evidences_applies_gate(tmp_path):
     evidences = load_evidences(path, now=_NOW)
     assert evidences[0]["event_signal"]["admitted"] is True
     assert evidences[1]["event_signal"]["reason"] == "expired"
-    assert all(item["affects_decision"] is False for item in evidences)
+    assert evidences[0]["affects_decision"] is True
+    assert evidences[1]["affects_decision"] is False

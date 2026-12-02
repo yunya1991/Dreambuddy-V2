@@ -63,7 +63,7 @@ def _parse_ts(value: Any) -> datetime | None:
 
 
 def bucket_of(symbol: str) -> str | None:
-    """标的 → 11 敞口桶；复用 40 域分类（event_asset_matrix.bucket_of）。
+    """标的 → 29 的 12 个敞口桶；复用上游标的分类（event_asset_matrix.bucket_of）。
 
     以文件路径加载同目录模块，避免触发 event_driven 包 __init__ 的重依赖；
     失败返回 None（调用方按无门禁放行）。

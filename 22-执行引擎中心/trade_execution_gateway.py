@@ -528,6 +528,7 @@ class TradeExecutionGateway:
         tee_engine: Any = None,
         shadow_only: bool = False,
         ledger: Any = None,
+        order_gate_registry: Any = None,
     ) -> None:
         self._okx = okx_client if okx_client is not None else _PaperOkxClient()
         self._risk_context = risk_context
@@ -538,6 +539,7 @@ class TradeExecutionGateway:
         self._shadow_only = bool(shadow_only)
         self._ledger = ledger  # 22 PositionLedger（可选，缺省懒加载）
         self._ledger_ready = ledger is not None
+        self._order_gate_registry = order_gate_registry  # 统一下单前门控（可选注入）
 
         # decision_id 幂等缓存（进程内，双保险）：同一决策重复提交直接返回首次结果
         self._decision_cache: dict[str, tuple[float, ExecutionResult]] = {}
@@ -624,6 +626,47 @@ class TradeExecutionGateway:
         if reason:
             logger.warning("[Gateway] 事件门禁拒绝: %s", reason)
         return reason
+
+    def _get_order_gate_registry(self) -> Any:
+        """懒加载统一下单前门控注册表；加载失败 → None（FAIL-OPEN）。"""
+        if self._order_gate_registry is not None:
+            return self._order_gate_registry or None
+        try:
+            if str(REPO_ROOT / "22-执行引擎中心") not in sys.path:
+                sys.path.insert(0, str(REPO_ROOT / "22-执行引擎中心"))
+            from order_gate_registry import OrderGateRegistry  # noqa: PLC0415
+
+            self._order_gate_registry = OrderGateRegistry()
+        except Exception as exc:  # noqa: BLE001 — 门控不可用不阻断主网络
+            logger.warning("[Gateway] 门控注册表加载失败(FAIL-OPEN): %s", exc)
+            self._order_gate_registry = False
+        return self._order_gate_registry or None
+
+    def _order_gate_denied(self, sig: FinalDecisionSignal) -> tuple[str, str]:
+        """统一下单前门控（插件化、配置驱动）：返回 (reason, reason_code)。
+
+        * 开仓门 enforce：命中即拒；
+        * 平仓门 observe：只落审计，不影响执行；
+        * 任何异常 → 放行（FAIL-OPEN）。
+        """
+        registry = self._get_order_gate_registry()
+        if registry is None:
+            return "", ""
+        try:
+            from order_gate_registry import OrderIntent  # noqa: PLC0415
+
+            outcome = registry.evaluate(OrderIntent.from_signal(sig))
+        except Exception as exc:  # noqa: BLE001 — 门控消费异常不阻断主网络
+            logger.warning("[Gateway] 订单门控执行异常(FAIL-OPEN): %s", exc)
+            return "", ""
+        if outcome.allowed:
+            return "", ""
+        code = outcome.reason_code or "ORDER_GATE_DENIED"
+        if outcome.denied_by == "event_opening_veto":
+            code = "EVENT_VETO_29"
+        reason = outcome.reason or f"order_gate_denied gate={outcome.denied_by}"
+        logger.warning("[Gateway] 订单门控拒绝: %s", reason)
+        return reason, code
 
     def _execution_rights_denied(self, sig: FinalDecisionSignal) -> str:
         """标的级单出口校验（49 §2.7 / 47 execution_rights）。
@@ -1512,14 +1555,14 @@ class TradeExecutionGateway:
         if self._shadow_only:
             return self._submit_shadow(sig)
 
-        # 29 事件门禁（第二层防御纵深）：仅拦 50-nn 反向开仓，平仓放行
-        _veto_deny = self._event_veto_denied(sig)
-        if _veto_deny:
+        # 统一下单前门控（插件化）：开仓门 enforce 可否决；平仓门 observe 只审计
+        _gate_deny, _gate_code = self._order_gate_denied(sig)
+        if _gate_deny:
             result = ExecutionResult(
                 passed=False,
                 executed=False,
-                reason=_veto_deny,
-                reason_code="EVENT_VETO_29",
+                reason=_gate_deny,
+                reason_code=_gate_code,
             )
             self._audit(sig, result)
             return result

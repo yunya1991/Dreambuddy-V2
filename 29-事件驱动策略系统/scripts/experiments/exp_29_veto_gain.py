@@ -33,6 +33,7 @@ BASE_DIR = Path(__file__).resolve().parents[2]
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
+from event_driven.event_scope_tier import classify_event  # noqa: E402
 from event_driven.m1_model import (  # noqa: E402
     EMBARGO_DAYS,
     event_level_split,
@@ -89,11 +90,32 @@ def _forward(row: Mapping[str, Any], horizon: str) -> float | None:
     return None
 
 
+def rule_strength(row: Mapping[str, Any], mode: str) -> float:
+    """规则强度代理。
+
+    ``importance``      = 归档 importance/100（旧口径，默认）；
+    ``scope_weight``    = 事件作用域层级权重（§7.7 六层）；
+    ``scope_x_importance`` = 两者相乘（影响半径 × 重要度）。
+    """
+    importance = _to_float(row.get("importance")) / 100.0
+    if mode == "importance":
+        return importance
+    scope = classify_event(
+        str(row.get("event_type") or ""),
+        row.get("sub_type"),
+        title=str(row.get("title") or "") or None,
+    )
+    if mode == "scope_weight":
+        return scope.weight
+    return scope.weight * importance
+
+
 def build_records(
     test_rows: list[dict],
     probabilities: list[float],
     *,
     horizon: str,
+    strength_mode: str = "importance",
 ) -> list[dict]:
     """把 test 行转成 veto_shadow.compare 需要的记录（只做字段映射）。"""
     records: list[dict] = []
@@ -110,7 +132,7 @@ def build_records(
             {
                 "asset_class": str(row.get("asset_class") or ""),
                 "rule_direction": direction,
-                "rule_strength": _to_float(row.get("importance")) / 100.0,
+                "rule_strength": rule_strength(row, strength_mode),
                 "p_up": float(probability),
                 "forward_return": forward,
                 "close_cost": _to_float(row.get("close_cost")),
@@ -119,7 +141,13 @@ def build_records(
     return records
 
 
-def _variant(rows: list[dict], *, horizon: str, embargo_days: int) -> dict[str, Any]:
+def _variant(
+    rows: list[dict],
+    *,
+    horizon: str,
+    embargo_days: int,
+    strength_mode: str,
+) -> dict[str, Any]:
     split = event_level_split(rows, embargo_days=embargo_days)
     result = train_m1(
         rows,
@@ -137,7 +165,9 @@ def _variant(rows: list[dict], *, horizon: str, embargo_days: int) -> dict[str, 
     if not result.get("trained"):
         return out
     probabilities = predict_proba(result, split["test"])
-    records = build_records(split["test"], probabilities, horizon=horizon)
+    records = build_records(
+        split["test"], probabilities, horizon=horizon, strength_mode=strength_mode
+    )
     out["records"] = len(records)
     out["veto"] = compare(records)
     return out
@@ -149,6 +179,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", default=str(DEFAULT_OUT))
     parser.add_argument("--horizon", default="24h", choices=["4h", "24h"])
     parser.add_argument("--embargo-days", type=int, default=EMBARGO_DAYS)
+    parser.add_argument(
+        "--rule-strength",
+        default="importance",
+        choices=["importance", "scope_weight", "scope_x_importance"],
+        help="规则强度口径：归档重要度 / 事件作用域权重 / 两者相乘",
+    )
     args = parser.parse_args(argv)
 
     path = Path(args.samples)
@@ -164,13 +200,20 @@ def main(argv: list[str] | None = None) -> int:
         "samples": str(path),
         "horizon": args.horizon,
         "embargo_days": args.embargo_days,
+        "rule_strength_mode": args.rule_strength,
         "variants": {
             "baseline": _variant(
                 strip_micro_features(rows),
                 horizon=args.horizon,
                 embargo_days=args.embargo_days,
+                strength_mode=args.rule_strength,
             ),
-            "micro": _variant(rows, horizon=args.horizon, embargo_days=args.embargo_days),
+            "micro": _variant(
+                rows,
+                horizon=args.horizon,
+                embargo_days=args.embargo_days,
+                strength_mode=args.rule_strength,
+            ),
         },
     }
     out = Path(args.out)

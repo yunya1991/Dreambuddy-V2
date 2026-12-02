@@ -1605,6 +1605,64 @@ class Collector:
         )
         return out
 
+    def order_gate_metrics(self) -> list[str]:
+        """22 统一下单前门控健康（开仓门 / 平仓门）。
+
+        “正常” = 配置启用 + 插件无异常；开仓门的依赖新鲜度仍由
+        ``artifacts.event_veto_state``（300s/P1）兜底。
+        平仓门 observe 的 ``would_deny`` 单独计数，供后续评估是否转实盘。
+        """
+        repo = self.repo
+        cfg = _read_json(repo / "22-执行引擎中心/config/order_gates.json")
+        gates_cfg = cfg.get("gates") if isinstance(cfg.get("gates"), dict) else {}
+        names = ("event_opening_veto", "event_closing_guard")
+        stats = {
+            n: {"eval": 0, "denied": 0, "would_deny": 0, "errors": 0, "last": 0.0} for n in names
+        }
+        rows = _tail_jsonl(repo / "22-执行引擎中心/runtime/order_gate_audit.jsonl", limit=5000)
+        for rec in rows:
+            ts = _iso_to_ts(str(rec.get("ts") or ""))
+            denied_by = str(rec.get("denied_by") or "")
+            for verdict in rec.get("verdicts") or []:
+                if not isinstance(verdict, dict):
+                    continue
+                name = str(verdict.get("gate") or "")
+                if name not in stats:
+                    continue
+                item = stats[name]
+                item["eval"] += 1
+                item["last"] = max(item["last"], ts)
+                decision = str(verdict.get("decision") or "")
+                if decision == "deny" or denied_by == name:
+                    item["denied"] += 1
+                evidence = (
+                    verdict.get("evidence") if isinstance(verdict.get("evidence"), dict) else {}
+                )
+                if evidence.get("would_deny") or evidence.get("would_close"):
+                    item["would_deny"] += 1
+                if decision == "error" or verdict.get("degraded"):
+                    item["errors"] += 1
+
+        out: list[str] = []
+        for name in names:
+            spec = gates_cfg.get(name) if isinstance(gates_cfg.get(name), dict) else {}
+            enabled = bool(cfg.get("enabled")) and bool(spec.get("enabled"))
+            item = stats[name]
+            age = round(max(0.0, _now() - item["last"]), 1) if item["last"] else -1.0
+            health = 1.0 if enabled and item["errors"] == 0 else 0.0
+            out.extend(
+                [
+                    _metric("order_gate_enabled", 1.0 if enabled else 0.0, gate=name),
+                    _metric("order_gate_evaluations_total", float(item["eval"]), gate=name),
+                    _metric("order_gate_denied_total", float(item["denied"]), gate=name),
+                    _metric("order_gate_would_deny_total", float(item["would_deny"]), gate=name),
+                    _metric("order_gate_errors_total", float(item["errors"]), gate=name),
+                    _metric("order_gate_last_eval_age_seconds", age, gate=name),
+                    _metric("order_gate_health", health, gate=name),
+                ]
+            )
+        return out
+
     def collect(self) -> str:
         lines = [
             "# HELP dreambuddy_monitor_heartbeat_timestamp_seconds exporter heartbeat",
@@ -1622,6 +1680,7 @@ class Collector:
             self.signal_calibration_metrics(),
             self.main_nn_metrics(),
             self.artifact_metrics(),
+            self.order_gate_metrics(),
             self.news_metrics(),
             self.unit_metrics(),
             self.training_chain_metrics(),

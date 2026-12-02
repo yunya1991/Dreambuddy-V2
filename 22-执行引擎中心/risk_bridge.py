@@ -27,7 +27,7 @@ _RISK_CAPITAL_DIR = _RISK_DIR / "risk_capital"
 
 MAX_NOTIONAL_USDT = 100.0
 MAX_LEVERAGE = 3
-MIN_NOTIONAL_USDT = 10.0
+MIN_NOTIONAL_USDT = 100.0  # OKX 实盘最低名义金额（硬约束 VM-1796197782058）
 DEFAULT_EQUITY = float(os.environ.get("22_RISK_EQUITY_DEFAULT", "10000"))
 
 _13_MODULES: tuple[Any, ...] | None = None

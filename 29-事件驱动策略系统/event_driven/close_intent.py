@@ -34,7 +34,7 @@ _bucket_fn: Any = None
 
 
 def _bucket_of(symbol: str) -> str | None:
-    """标的 → 敞口桶；复用 40 域分类（event_asset_matrix.bucket_of）。
+    """标的 → 29 敞口桶；复用上游标的分类（event_asset_matrix.bucket_of）。
 
     以文件路径加载，避免在 22 侧独立加载本模块时触发包内重依赖。
     """

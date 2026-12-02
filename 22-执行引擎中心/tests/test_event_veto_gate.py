@@ -131,6 +131,26 @@ def _live_decision(**overrides):
     return base
 
 
+def test_gateway_order_gate_uses_registry(tmp_path, monkeypatch):
+    """网关统一下单前门控：默认配置下 50-nn 反向开仓被 event_opening_veto 拒绝。"""
+    from order_gate_registry import OrderGateRegistry
+
+    monkeypatch.setattr(event_veto, "DEFAULT_STATE_PATH", _state_file(tmp_path))
+    registry = OrderGateRegistry(
+        audit_path=tmp_path / "order_gate_audit.jsonl",
+        state_dir=tmp_path / "order_gate_state",
+    )
+    gw = TradeExecutionGateway(
+        okx_client=_Okx(),
+        audit_path=tmp_path / "gw.jsonl",
+        order_gate_registry=registry,
+    )
+    reason, code = gw._order_gate_denied(_sig(direction="long"))
+    assert reason.startswith("event_veto_29")
+    assert code == "EVENT_VETO_29"
+    assert gw._order_gate_denied(_sig(direction="short")) == ("", "")
+
+
 def test_x1_check_blocks_opposite_live_open():
     reason = ex._check(_live_decision())
     assert reason is not None and reason.startswith("EVENT_VETO_29:")

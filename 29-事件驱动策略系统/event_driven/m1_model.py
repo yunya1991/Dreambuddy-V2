@@ -67,6 +67,9 @@ FEATURE_NAMES: tuple[str, ...] = (
         "ma_dist",
         "dd60",
         "xs_dispersion",
+        "event_importance",
+        "event_is_important",
+        "event_surprise",
     )
     + EVIDENCE_FEATURE_NAMES
     + MICRO_FEATURE_NAMES
@@ -167,6 +170,11 @@ def build_feature_rows(
                 "ma_dist": _to_float(price.get("ma_dist")),
                 "dd60": _to_float(price.get("dd60")),
                 "xs_dispersion": _to_float(price.get("xs_dispersion")),
+                # 事件强度/意外度：importance 已有真实值；surprise/is_important
+                # 目前样本多为空，先以中性 0 占位，等宏观 actual/expected 数据源接入。
+                "event_importance": _to_float(row.get("importance")) / 100.0,
+                "event_is_important": 1.0 if row.get("is_important") else 0.0,
+                "event_surprise": _to_float(row.get("surprise")),
                 **{name: _to_float(evidence.get(name)) for name in EVIDENCE_FEATURE_NAMES},
                 **{
                     name: _to_float(micro.get(name, MICRO_NEUTRAL_VALUES.get(name, 0.0)))
@@ -503,8 +511,14 @@ def train_m1(
     min_events: int = MIN_EVENTS,
     embargo_days: int = EMBARGO_DAYS,
     label_horizon: str = LABEL_HORIZON,
+    sample_weight_key: str | None = None,
 ) -> dict:
-    """训练入口；样本不足直接拒绝（不训练、不写模型）。"""
+    """训练入口；样本不足直接拒绝（不训练、不写模型）。
+
+    ``sample_weight_key``（默认 None，不改变现有行为）：按样本行的该字段值
+    （0..1）对平衡后的训练权重再缩放，用于事件作用域权重的**消融实验**；
+    缺字段/非法值按 1.0 处理，不臆造、不丢弃样本。
+    """
     label_keys = _LABEL_KEYS.get(label_horizon, _LABEL_KEYS[LABEL_HORIZON])
     rows = [
         row
@@ -552,6 +566,25 @@ def train_m1(
 
     categorical_index = [FEATURE_NAMES.index(name) for name in CATEGORICAL_FEATURES]
     weights_train, class_weight = _balanced_weights(y_train)
+    weight_meta: dict[str, Any] | None = None
+    if sample_weight_key:
+        adjusted: list[float] = []
+        zero_count = 0
+        for row, base_weight in zip(split["train"], weights_train, strict=False):
+            raw = row.get(sample_weight_key)
+            try:
+                factor = 1.0 if raw is None else max(0.0, min(1.0, float(raw)))
+            except (TypeError, ValueError):
+                factor = 1.0
+            if factor <= 0.0:
+                zero_count += 1
+            adjusted.append(float(base_weight) * factor)
+        weights_train = adjusted
+        weight_meta = {
+            "key": sample_weight_key,
+            "n_zero_weight": zero_count,
+            "missing_or_invalid_policy": "factor=1.0",
+        }
     params = {
         "objective": "binary",
         "learning_rate": 0.1,
@@ -678,6 +711,8 @@ def train_m1(
             "live_allowed": False,  # shadow 30 天后人工审核才可打开
         },
     }
+    if weight_meta is not None:
+        manifest["sample_weighting"] = weight_meta
     manifest["manifest_hash"] = _hash(dict(manifest))
 
     target_dir = Path(model_dir) if model_dir else None

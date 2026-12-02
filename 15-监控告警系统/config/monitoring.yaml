@@ -182,6 +182,15 @@ artifacts:
     ttl_seconds: 86400
     severity: P2
     missing_ok: true
+  # ---- 22 统一下单前门控（开仓门 enforce / 平仓门 observe）----
+  # 台账只在有订单时写入；无单是正常态，故 missing_ok=true，
+  # 真正的"门控是否正常"由 exporter 的 order_gate_health 指标 + 告警规则判定。
+  - name: order_gate_audit
+    path: 22-执行引擎中心/runtime/order_gate_audit.jsonl
+    timestamp_field: ts
+    ttl_seconds: 604800
+    severity: P2
+    missing_ok: true
 
 # 关键常驻单元存活（systemctl is-active），由 exporter 导出 dreambuddy_unit_active
 units:

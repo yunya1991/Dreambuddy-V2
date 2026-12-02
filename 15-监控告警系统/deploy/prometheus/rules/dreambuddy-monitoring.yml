@@ -100,6 +100,36 @@ groups:
         annotations:
           summary: "产物 {{ $labels.artifact }} 不存在"
 
+  # 22 统一下单前门控：开仓门（enforce，有否决权）/ 平仓门（observe，影子）
+  - name: order-gate
+    rules:
+      - alert: OrderGateOpeningAbnormal
+        expr: dreambuddy_order_gate_health{gate="event_opening_veto"} == 0
+        for: 5m
+        labels:
+          severity: P1
+          channel: alert
+        annotations:
+          summary: "29 开仓门控异常（插件异常/配置缺失，门控已 FAIL-OPEN）"
+
+      - alert: OrderGateOpeningDisabled
+        expr: dreambuddy_order_gate_enabled{gate="event_opening_veto"} == 0
+        for: 10m
+        labels:
+          severity: P1
+          channel: alert
+        annotations:
+          summary: "29 开仓门控被关闭（order_gates.json enabled=false 或文件缺失）"
+
+      - alert: OrderGateClosingAbnormal
+        expr: dreambuddy_order_gate_health{gate="event_closing_guard"} == 0
+        for: 10m
+        labels:
+          severity: P2
+          channel: alert
+        annotations:
+          summary: "29 平仓门控（影子）异常（插件异常/配置缺失）"
+
   - name: link
     rules:
       - alert: BusSourceMissing

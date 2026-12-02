@@ -149,6 +149,13 @@ assert manifest["gate"]["live_allowed"] is False
 assert manifest["gate"]["hit_rate_min"] == 0.55
 scores = predict_proba(result, rows[:60])
 assert len(scores) == 60 and all(0.0 <= value <= 1.0 for value in scores)
+# 可选样本权重（默认 None 不改变行为；显式开启时记录 key 与零权重数）
+rows[0]["event_scope_weight"] = 0.0
+result_weighted = train_m1(rows, model_dir=None, sample_weight_key="event_scope_weight")
+assert result_weighted["trained"] is True, result_weighted["reason"]
+weighting = result_weighted["manifest"]["sample_weighting"]
+assert weighting["key"] == "event_scope_weight"
+assert weighting["n_zero_weight"] == 1
 print("M1_OK")
 """
     completed = subprocess.run(

@@ -35,7 +35,10 @@ def gate_event_signal(signal: dict[str, Any], *, now: datetime | None = None) ->
         * ``tier`` ∈ 0..5，consistency ∈ 已知集合；
         * 若 ``type_direction`` 与 ``direction_bias`` 异号 → 拒绝（29 不得自动反向）；
         * ``direction`` 必须与 ``direction_bias`` 同号（neutral 允许 0）。
-    29-event 在 50 只作审计/一致性，``affects_decision`` 恒 False。
+
+    准入后 ``decision_role=opening_veto`` 且 ``affects_decision=True``（零强度除外）：
+    29 事件信号对开仓具有否决权，真正的执行阻断由 22 统一下单前门控
+    （``order_gate_registry`` / ``event_opening_veto``）落地；50 侧保留证据链。
     """
     payload = signal.get("payload") if isinstance(signal.get("payload"), dict) else {}
     moment = now or datetime.now(timezone.utc)
@@ -112,6 +115,11 @@ def gate_event_signal(signal: dict[str, Any], *, now: datetime | None = None) ->
         return gate
 
     gate["admitted"] = True
+    # 用户 2026-12-02 确认：29 不再只是 veto 建议，可直接否决开仓（22 门控执行）。
+    # 零方向强度（bias=0）不影响决策，仍按 audit 处理。
+    if abs(bias) > 0:
+        gate["decision_role"] = "opening_veto"
+        gate["affects_decision"] = True
     return gate
 
 
