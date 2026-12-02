@@ -1,6 +1,213 @@
 # 事件驱动策略系统 — 变更日志
 
-> **版本**：v2.1.21 | **更新日期**：2026-12-02
+> **版本**：v2.1.42 | **更新日期**：2026-12-02
+
+## [2.1.42] - 2026-12-02
+
+### tier4 确认阈值单独校准
+- 网格搜索 96 组 + 2026 五季度 walk-forward：单纯收紧阈值不稳定，`min_confirmations=2` 旧窗口 +3.9pp、2026 窗口 -6.4pp，不采用。
+- 采用宏观专属确认对：`required_indicators=("rate_sensitive_move","volume_spike")`，阈值 `vol≥1.10 / momentum≥0.002 / dispersion≥0.006`；修复 `vol_expansion` 默认值误判。
+- 2026：tier4 入选 798/3,543（22.5%），命中 50.75%/+0.129% vs 被拒 49.18%/-0.015%；旧窗口 55.11%/+0.066% vs 54.31%/+0.077%。
+- 2026 四季度中 3 个季度入选组不劣于被拒组；2025Q4 仅 29 条，反向。
+- `POLICY_VERSION` 变更，需重跑 G2/G3；29 仍 shadow。
+
+## [2.1.41] - 2026-12-02
+
+### 归属修正 + 来源字段补齐 + tier4 细分
+- 修正归属：`suggested_position_multiplier` 由 29 生成（≥0.6→1.0、0.4-0.6→0.25、<0.4→0），42/50 只决定是否采纳。
+- `dedup_events` 从标题派生 actor（白宫/美联储/证监会/财政部/央行/OPEC 等），默认 `source_count=1`，显式多源短语置 2，credibility 仅由 actor 计算。
+- 2026 窗口：actor 覆盖 0%→61.9%；tier5 入选 27→386（1.95%→27.8%）；tier5 入选均值 +0.129% vs 被拒 +0.039%；整体入选命中 49.61% vs 被拒 51.38%，tier4 仍需校准。
+- tier4 内部细分权重：央行 0.95、CPI/NFP 0.93、一般宏观 0.88、金融稳定 0.90、财政/大宗/主权 0.85、市场结构 0.80、选举 0.75；新增 `EventScope.profile`。
+- 极性复评：单位敞口收益 0.000369→0.000415（+12.5%）；aligned 0.001124、opposed 0.000611、neutral≈0。
+- 新增测试：actor/source_count 派生、tier4 权重、position multiplier；29 全量测试与 lint 通过。
+
+## [2.1.40] - 2026-12-02
+
+### 技术确认改为软权重（quality_weight）
+- `technical_confirm.confirm_event` 新增 `quality_weight`（0..1）及 `impact_score/direction_score/timing_score/entry_return/entry_lag_h`；二值 `confirmed` 保留审计，不再作为 live 硬 veto。
+- `event_signal.payload.technical_weight` 透传；50 `gate_event_signal` 校验 0..1 并暴露 `technical_weight`。
+- 实验新增加权指标与 `by_weight` 分桶：`weight≥0.6` 组旧窗口命中 66.1%/均值 +0.578%，2026 窗口 58.8%/+0.367%；`0.2-0.6` 组两窗口均为负。
+- 建议：`weight<0.6` 不参与或大幅降权，`≥0.6` 才正常仓位；待 50 权重门禁评审后启用。
+- 新增/更新测试：29 +6，50 +1；ruff/black 通过。
+
+## [2.1.39] - 2026-12-02
+
+### 2026 窗口分层稳健性复评（结果反转）
+- 事件分类：入选率 69.23%；入选命中 49.48% / +0.0158%，被拒 51.26% / +0.0844% → 被拒组更好；主因 `missing_source_credibility` 误杀 1,361 条 tier5。
+- 技术确认：全部命中 49.92% / 净 -0.3219；确认组 45.23% / -0.3398（-4.69pp），仅 1/4 窗提升，G1/G2 不通过。
+- 与旧窗口（分类 54.35% vs 44.99%；技术确认 +2.67pp、4/4 窗）结论相反 → 两层均不具跨窗口稳健性。
+- 动作：补齐 `actor/credibility/source_count`、重校准 tier4/tier5 与技术确认阈值前，29 保持 shadow、50 保持审计轨。
+
+## [2.1.38] - 2026-12-02
+
+### 情绪回填完成 + 2026 窗口官方复评
+- 全量情绪回填完成：55,999 条归档标题，产出 `ml_data/newsflash_refresh_365d.sentiment.jsonl`。
+- 重建 2026 窗口样本：`event_samples_365d_ev_micro_xasset_2026.jsonl` 5,161 行 / 1,304 事件，`event_polarity` 覆盖 100%。
+- 修复评估口径：bias=0（无有效信号）时回退 baseline 方向，不再按中性计为 miss。
+- 复评结果：方向命中 50.03%→50.03%（Δ=0，29 不反向）；单位敞口收益 0.000369→0.000435（+17.9%）。
+- 分组：aligned 单位收益 0.001155（3.1x）、opposed 0.000616、neutral 0.000017；`|bias|≥0.5` 命中 50.64%、单位 0.000896。
+- 结论：极性层提供**仓位权重价值**、不提供方向翻转价值；继续 shadow + 审计轨，待 42/50 权重门禁评审。
+- 旧 xasset 窗口（2024-11→2025-11）单位收益为负，效果随市场阶段变化，需滚动复评。
+
+## [2.1.37] - 2026-12-02
+
+### 落地后 interim 评估（极性层 vs 基准）
+- 样本：xasset 7,066 行 / 1,244 唯一事件，离线 FinBERT 回填情绪后计算 `event_polarity`。
+- 覆盖率 100%；一致性 aligned 17.7% / opposed 22.5% / neutral 59.7%。
+- 方向命中 53.89% → 53.74%（-0.16pp）；单位敞口收益 0.000444 → 0.000394（-11.3%）。
+- opposed 组基准 PnL 仍为正（0.000536），收缩后 0.000073，说明该样本文本极性未识别坏交易。
+- 误翻转率 0、矛盾解决率 100%（构造约束）。
+- 结论：当前极性层未跑赢基准，保持 29 shadow + 50 审计轨；待 2026 新窗口样本重建后复评，并校准情绪模型/阈值。
+- `timing_ok` 因旧样本无 `entry_ts` 暂未评估，新样本重建后补评。
+
+## [2.1.36] - 2026-12-02
+
+### 三缺口补齐：timing_ok / by_bucket / 50 门禁
+- `technical_confirm.timing_ok` 实现：入场滞后 ≤2h 且事件方向前 3h 未走 ≥3%，否则拒绝时效；`confirmed` 旧语义不变。新增 `MAX_ENTRY_LAG_H/EXHAUSTION_LOOKBACK_H/EXHAUSTION_MOVE`。
+- `event_consistency.aggregate_polarity_by_bucket`：按 confidence 加权汇总桶级极性，写入 `build_samples` coverage `polarity_by_bucket`。
+- 50 `adapters/bus_reader.gate_event_signal`：校验 `event_signal.v1` schema/过期/bias 范围/tier/consistency/方向一致/不自动反向；29-event 在 50 固定 `decision_role=audit`、`affects_decision=False`；`load_evidences` 支持注入 `now`。
+- 测试：29 +6（timing 4 + 聚合 2）、50 +7；全量 29/42/50 相关测试通过，ruff/black 通过。
+- 文档同步：SPEC §2.7、TECHNICAL_DESIGN §7.7.1、API_SPEC、ENGINEERING_INDEX、PLAN P4。
+
+## [2.1.35] - 2026-12-02
+
+### 文档落地检查与同步
+- SPEC v0.4 §2.7 状态由“规划”改为“代码 P0-P3 已落地；数据侧回填中”；补 `timing_ok` 恒 True、`by_bucket` 未实现说明。
+- SPEC 39→29 契约按实际字段校正为 `record_id/timestamp/event_type/tickers_hit/policy_sentiment/verify_status/price_move_4h/weight`。
+- API_SPEC 升 v2.2：canonical 13→20；新增 `event_prefilter` / `event_consistency` / `event_signal` / `newsflash_weights` 接口。
+- TECHNICAL_DESIGN：`technical_confirm` 三层字段标注实现状态；赛道层状态由“未落地”改为“P0 本地落地/shadow”；§7.7.1 实现状态补数据侧与未实现项。
+- README 13→20 canonical；ENGINEERING_INDEX 升 v2.2，补 5 个模块、2 个脚本、4 个测试文件。
+- PLAN 状态改为“P0-P3 代码已落地；P1 数据侧回填中”。
+
+## [2.1.34] - 2026-12-02
+
+### P3 落地：29 event_signal + 42 适配 + 增强评估
+- 新增 `event_driven/event_signal.py`：`event_signal.v1` 标准化方向信号，含 `direction_bias` 及分量、两个 consistency、`valid_until`、`half_life_h`、`policy_version`；冲突只收缩、不反向；事件类型为空/`unclassified` 不发布。
+- 事件族半衰期：地缘/贸易/选举 72h、宏观 24h、财报/资本/产品 120h、监管 336h、默认 24h；`write_event_signal_state` 原子写 `runtime/event_signal_state.json`。
+- `42/adapters/event_driven_adapter.py`：优先消费 `event_signal_state.json`（注入 `mode/shadow`、校验方向与过期），缺失/陈旧/空回退 `event_veto_state.json`；新增 `--signal-state`，旧链路不变。
+- 新增 `scripts/experiments/exp_29_direction_bias_gain.py`：baseline=`sign(matrix_score)` vs adjusted=`sign(direction_bias)`，输出命中率、增量收益、误翻转率、矛盾解决率，按 tier/consistency/event_type 分组。
+- 测试：29 `test_event_signal.py` 8 条；42 `test_event_signal_adapter.py` 6 条；全量 29 测试与 42 相关测试通过，ruff/black 通过。
+- 当前 365d xasset 样本尚未重建，`event_polarity` 覆盖为 0，评估显示方向增强暂无增量（命中 0.5389→0.5374、误翻转 0）；需 P1 样本重建后复评。
+- 29 仍 shadow，无生产开关变更。
+
+## [2.1.33] - 2026-12-02
+
+### P2 落地：事件类型扩至 20 类 + macro_data 拆分
+- `event_asset_matrix.CANONICAL_EVENT_TYPES` 新增 `commodity_supply`、`sovereign_credit`、`election_politics`、`market_structure`、`fund_flow`（15→20）。
+- 新增旧标签/点分标签归一化：`opec`/`eia`、`sovereign`/`credit_rating`、`election`、`index_rebalance`、`etf_flow`、`commodity.supply`、`macro.sovereign`、`market.structure`、`flow.etf` 等。
+- `macro_data` 保留 `cpi_*`/`nfp_*`，新增 `growth_*` 与 `activity_*` 子类及 12 桶方向行。
+- 5 个新类型补矩阵行：`commodity_supply`/`sovereign_credit`/`election_politics`/`market_structure`/`fund_flow`，每行覆盖 12 桶。
+- `event_scope_tier` 新增映射：商品供给全局/局部、主权信用一般/系统性、全国/地方选举、市场结构/全市场中断、资金流 tier2。
+- 测试：矩阵 canonical 完整性、新类型映射/子类推断/方向、作用域分层；全量 `pytest tests` 通过，ruff/black 通过。
+- 29 仍 shadow，无生产开关变更。
+
+## [2.1.32] - 2026-12-02
+
+### P1 落地：极性写入样本/prefilter + 39 数据契约
+- `abc_sample_builder`：新增 `_polarity_fields`，从 `sentiment` / `od_policy_sentiment_0_1` / `score` 构造 `event_polarity`，并写入 `type_polarity_consistency`、`polarity_market_consistency`、`market_direction`（`entry_ts` 起算，中性带 0.005）。
+- `shadow_replay.adapt_archive_row`：透传 `record_id`，优先读取 `sentiment` mapping，否则由 `od_policy_sentiment_0_1` 构造标准情绪字典。
+- 新增 `event_driven/newsflash_weights.py`：`load_newsflash_weights` / `attach_newsflash_weights`，按 `record_id` 附加 `newsflash_weight`/`verify_status`/`newsflash_policy_sentiment`，缺失 FAIL-OPEN。
+- `scripts/build_event_samples.py`：新增 `--with-newsflash-weights`、`--newsflash-weights`。
+- `event_prefilter`：`PrefilterDecision` 增加极性字段；新增 `attach_polarity(...)`；`prefilter_row` 自动读取样本行 `event_polarity` 与已算好的 `type_polarity_consistency`。
+- 测试：新增 `test_newsflash_weights.py`（3 条）、`test_event_prefilter.py` 极性附加（5 条）、`test_abc_sample_builder.py` 极性字段（2 条）；6 个相关测试文件共 115 条全绿；ruff/black 通过。
+- 29 仍 shadow，无生产开关变更。
+
+## [2.1.31] - 2026-12-02
+
+### P0 落地：事件极性/一致性核心模块
+- 新增 `event_driven/event_consistency.py`：`EventPolarity`（0..1）、`normalize_score`、`type_polarity_consistency`、`polarity_market_consistency`、`consistency_action`（29 执行 / 42-50 增强分开）、`compute_direction_bias`（冲突只收缩、不反向）。
+- `technical_confirm.confirm_event` 新增 `market_direction`/`impact_confirmed`/`direction_confirmed`/`timing_ok`；`confirmed` 保持旧语义。
+- 新增 `tests/test_event_consistency.py` 8 条 + `test_technical_confirm.py` 3 条；20 条相关测试全绿。
+- 新增 `docs/PLAN-29事件极性一致性与42-50增强落地-v0.1.md`；P1-P3 待执行。
+- 29 仍 shadow，无生产开关变更。
+
+## [2.1.30] - 2026-12-02
+
+### 评审 P0/P1/P2 修复 + 42/50 下游契约
+- P0-1：`TECHNICAL_DESIGN §7.7.1` 增加“实现状态”，明确 5 个新类型/极性/一致性/42-50 契约为 v0.5 规划，未落地不得按已实现使用。
+- P0-2：`consistency_action` 按消费方拆开：29 执行（`allow_new_veto`/`skip_new_veto`/`no_new_position`）与 42/50 增强（`direction_bias`）；tier4/5 冲突不得简单放行。
+- P0-3：定义 39→29 接口契约（JSONL/DB、UTC、`entry_ts`、按桶情绪），明确不得直接 import 39 脚本；39 的发布前 bar/本地时区/全局情绪不得带入 29。
+- P1：一致性拆 `type_polarity_consistency` 与 `polarity_market_consistency`；`event_polarity.score` 统一 0..1；要求 `confirm_event` 输出 `market_direction`/`impact_confirmed`/`direction_confirmed`/`timing_ok`；补 `persistence`/`impact_beta` 定义；新增 `fund_flow` 为第 5 个新 canonical；补新类型消歧表。
+- 42/50：29 通过 42 信号总线输出标准化 `event_signal`（`direction_bias` + 分量 + `valid_until`），50 仅作外部证据，冲突不自动反向；评估在 42/50 回测做。
+- P2：清理 29 活跃文档/代码中的“11 桶”残留；`event_evidence_pack` 补 `cn_equity` 代表标的与基准。
+
+## [2.1.29] - 2026-12-02
+
+### 传统金融校验：事件类型、范围、权重 + 事件内在极性与一致性
+- `TECHNICAL_DESIGN §7.7.1` 新增传统金融分类校验：保留 15 类，新增 `commodity_supply`/`sovereign_credit`/`election_politics`/`market_structure`；其余用 `event_family`/`event_subtype`；`macro_data` 拆通胀/就业/增长/活动。
+- 影响范围改以 29 的 12 个敞口桶为分析单位；当前样本覆盖 8/12，未覆盖 `apac_index`/`cn_equity`/`rates_credit`/`us_etf`；40 仅作为 `bucket_of` 的上游分类依赖。
+- 权重明确为序数先验：`impact ≈ scope_prior × surprise × credibility × persistence`，用异常收益/成交量按类型×桶校准。
+- 新增事件内在极性 `event_polarity` 与 `consistency_state` 五态；一致性作为样本权重/门禁 moderator，不做 hard filter、不作为预测特征。
+- `SPEC v0.4 §2.7` 同步事件极性与一致性校验规划。
+- 清理 29 内“40 域”措辞：改为“上游标的分类/29 的 12 个敞口桶”（`event_asset_matrix`、`close_intent`、`veto_reader`、`API_SPEC`）。
+
+## [2.1.28] - 2026-12-02
+
+### 技术文档补门禁语义：事件价值过滤 vs 影响/方向/时效确认
+- `TECHNICAL_DESIGN §7.7` 新增四层门禁定义、真值表、主要风险与 2×2 消融方案。
+- 明确：技术确认 ≠ 方向确认；量能=影响、MA=方向验证、时间=时效；方向由事件矩阵给出，技术确认只验证不发现。
+- `SPEC v0.4 §2.4` 补语义边界：`event_prefilter`=事件价值过滤；`technical_confirm`=影响+方向+时效确认，G2 前拆项。
+- 预处理策略表注明“所需确认数”指影响/方向确认项数，不是事件价值过滤。
+
+## [2.1.27] - 2026-12-02
+
+### tier5 市场情绪汇总入 SPEC + 来源样本重建 + G0/G1 审计
+- SPEC v0.4：新增 §2.6 tier5 市场情绪汇总（独立因子，非事件方向、非入训筛选器）；被来源门拒绝的 tier5 以 credibility 权重进入情绪分。
+- 样本构建：`--structured --derive-sources` 重建带来源字段样本；新增 `entry_ts` 与 `forward_return_confirm_*`（从 entry 起算，G1/G2 专用），旧 `forward_return_*` 保留兼容。
+- G0/G1：`structured_v2` 样本 G1 通过（1,854/1,854：entry>t0、entry_ts 一致、confirm 标签一致）；G0 生成 200 条标注表，unknown=0%、sentiment=2.5%，人工 precision/kappa 待回填。
+- 来源门：`source_count >= 2` 可在缺失 credibility 时按 0.4 下限通过，避免多源佐证失效。
+- 首次 G1 在旧样本上发现 1,855/1,856 标签起点为 t0 前一根 bar → 已改为 entry 起算标签并重建。
+
+## [2.1.26] - 2026-12-02
+
+### 按评审 P0/P1 修复：两阶段过滤、来源门、veto 语义、可复现对照
+- P0-1/P0-4：明确 `event_prefilter` 只做事前过滤；事件后确认继续用 `technical_confirm.confirm_event`，`decision_ts = entry_ts`，SPEC 时间轴已重写。
+- P0-2：tier5 来源门落地（actor 权威度/多源/high cred），缺失 → `missing_source_credibility`，不足 → `low_credibility`/`insufficient_source`。
+- P0-3：决策新增 `veto_action` 与 `preserve_existing_veto=True`；拒绝只跳过新增 veto，不清除已有 veto。
+- P1-1：预处理脚本新增 rejected pool 输出（含 prefilter 审计）。
+- P1-2：新增 event 级、固定 seed 的随机过滤对照组输出，供 G2 使用。
+- P1-4：新增 `POLICY_VERSION`（policies+indicators+来源门 hash）并写入每条决策。
+- P1-6：历史样本透传 `actor/credibility/source_count`；缺失 fail-closed。
+- 同步 SPEC v0.3、评审修复回执；测试覆盖来源门/veto 语义/来源字段透传。
+
+## [2.1.25] - 2026-12-02
+
+### SPEC v0.2 评审：4 个 P0 阻断项，修订后复审
+- 新增 `docs/REVIEW-SPEC-29事件预处理与验证分层-v0.2.md`。
+- P0：确认时点矛盾（事前过滤 vs 事件后确认）、tier5 来源门未实现、veto 语义可能移除保护、decision_ts 与执行链时序未对齐。
+- 结论：当前版本不通过；P0 修订 + 时间轴/时序图 + 对应测试后提交 v0.3 复审。
+- SPEC v0.2 已补两条硬约束：线上过滤前必须完成过滤后重训；policy_version 变更必须重跑 G2/G3。
+
+## [2.1.24] - 2026-12-02
+
+### 新增 SPEC：事件预处理与分层验证（训练/线上同过滤）
+- 新增 `docs/SPEC-29事件预处理与验证分层-v0.2.md`：统一 `event_prefilter` + `policy_version`，训练与线上共用。
+- 硬约束：线上过滤前必须完成过滤后重训；`policy_version` 变更必须重跑 G2/G3，禁止只改阈值不重评。
+- 明确线上也过滤无价值/低置信事件，作为分布漂移的主对策；保留 unfiltered shadow 与 rejected pool 反事实。
+- 硬门禁：G1 时间契约一票否决（确认窗 ≤ 决策时点 ≤ 入场 ≤ 标签窗）；G2 必须与随机过滤对照；G3 线上 shadow ≥30 天。
+- tier5 增加来源可信度门，避免高权重谣言直接入选；tier/weight 仍不作为 M1 特征。
+- TECHNICAL_DESIGN §7.7 已加 SPEC 指针。
+
+## [2.1.23] - 2026-12-02
+
+### 事件分类改为预处理筛选器（不是特征）：权重越高验证越少、越敏感
+- 新增 `event_driven/event_prefilter.py`：tier→所需确认数 `{5:0, 4:1, 3:1, 2:2, 1:3, 0:不入选}`，阈值随 tier 降低而收紧（量比 0.80→1.50、动量 0→0.015）。
+- 配套指标按事件族：地缘/系统性（避险位移/跨资产离散度）、宏观（利率敏感位移）、赛道（宽度/领涨）、资金流（持仓/资金费率）、个股（缺口/趋势）、情绪（无）。
+- FAIL-CLOSED：无技术数据时 tier≥4 直接入选、tier≤3 不入选；情绪档始终不入选。
+- 新增 `scripts/preprocess_event_samples.py`：输出筛选后 JSONL 与分层/拒绝原因报告。本地 5,011 行 → 入选 4,784（95.47%）；tier5/4 100%，tier2 9.09%，tier0 0%。
+- 明确不作为 M1 特征：此前 tier/weight 特征消融均未过“平均改善 >0”，保留为负向结果；29 仍 shadow。
+- 新增 `tests/test_event_prefilter.py`；TECHNICAL_DESIGN §7.7 已按新口径重写。
+
+## [2.1.22] - 2026-12-02
+
+### 事件作用域分层与权重：消融未过门禁，veto 规则候选
+- 新增 `event_driven/event_scope_tier.py`：六层（0 情绪 / 1 个股 / 2 资金流 / 3 赛道 / 4 宏观全局 / 5 地缘系统性），权重 0/0.25/0.45/0.65/0.85/1.00。
+- 消歧：韩国救市按“是否跨资产系统性”判 3 或 5；分析师谈话优先于资金流关键词；央行讲话不因“表示”降级；紧急货币政策升 5。
+- 新增 4 个 append-only 特征（未入生产 `FEATURE_NAMES`）：`event_scope_tier` / `event_scope_weight` / `event_scope_sentiment_only` / `event_scope_effective_strength`。
+- 4H 消融（5,011 行）：tier_only 3/4 窗但平均 Δimprovement −0.0236；features 2/4（−0.0172）；sample_weight 2/4（−0.0258）→ 均因平均改善 ≤0 不进 M1。
+- veto（4H test 419 行）：scope 权重 rule block n=190 / 命中 54.21% / net 0.3979 / close 净 0.2324；旧 importance 口径 n=144 / 54.86% / 0.2544 / 0 → scope 提升覆盖与净收益，命中略降。
+- 新增 `scripts/experiments/exp_29_event_scope_weight.py`、`tests/test_event_scope_tier.py`；`train_m1` 增加可选 `sample_weight_key`（默认 None，不改变现有行为）；`exp_29_veto_gain.py` 增加 `--rule-strength` 口径。
+- 样本作用域仍受 `MACRO_EVENT_TYPES` 限制（仅 4 个宏观类型），后四层样本 <1%，需扩大样本作用域后再验证。
 
 ## [2.1.21] - 2026-12-02
 

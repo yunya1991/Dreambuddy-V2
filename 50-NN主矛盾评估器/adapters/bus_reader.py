@@ -11,10 +11,113 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_BUS_PATH = REPO_ROOT / "42-神经网络交易协调层" / "runtime" / "bus_state.json"
 DEFAULT_METRICS_PATH = REPO_ROOT / "42-神经网络交易协调层" / "runtime" / "metrics.json"
 
+EVENT_SIGNAL_SOURCES = frozenset({"29-event"})
+EVENT_SIGNAL_SCHEMA = "event_signal.v1"
+EVENT_CONSISTENCIES = frozenset(
+    {
+        "aligned",
+        "opposed",
+        "type_neutral",
+        "polarity_neutral",
+        "market_unconfirmed",
+        "unknown",
+    }
+)
 
-def to_evidence(signal: dict[str, Any]) -> dict[str, Any]:
+
+def gate_event_signal(signal: dict[str, Any], *, now: datetime | None = None) -> dict[str, Any]:
+    """29 ``event_signal`` 准入校验（只读、审计轨、绝不反向）。
+
+    规则：
+        * schema 必须为 ``event_signal.v1``；
+        * ``expires_at`` 必须存在且未过期；
+        * ``direction_bias`` 必须为 [-1,1] 内数值；
+        * ``tier`` ∈ 0..5，consistency ∈ 已知集合；
+        * 若 ``type_direction`` 与 ``direction_bias`` 异号 → 拒绝（29 不得自动反向）；
+        * ``direction`` 必须与 ``direction_bias`` 同号（neutral 允许 0）。
+    29-event 在 50 只作审计/一致性，``affects_decision`` 恒 False。
+    """
     payload = signal.get("payload") if isinstance(signal.get("payload"), dict) else {}
-    return {
+    moment = now or datetime.now(timezone.utc)
+    gate: dict[str, Any] = {
+        "admitted": False,
+        "reason": "ok",
+        "schema_version": payload.get("schema_version"),
+        "direction_bias": None,
+        "consistency": payload.get("type_polarity_consistency"),
+        "tier": payload.get("tier"),
+        "technical_weight": payload.get("technical_weight"),
+        "shadow": bool(payload.get("shadow", True)),
+        "decision_role": "audit",
+        "affects_decision": False,
+    }
+
+    if payload.get("schema_version") != EVENT_SIGNAL_SCHEMA:
+        gate["reason"] = "schema_mismatch"
+        return gate
+
+    expires = _parse_ts(signal.get("expires_at"))
+    if expires is None:
+        gate["reason"] = "missing_expires_at"
+        return gate
+    if expires <= moment:
+        gate["reason"] = "expired"
+        return gate
+
+    try:
+        bias = float(payload.get("direction_bias"))
+    except (TypeError, ValueError):
+        gate["reason"] = "missing_bias"
+        return gate
+    if not -1.0 <= bias <= 1.0:
+        gate["reason"] = "bias_out_of_range"
+        return gate
+    gate["direction_bias"] = round(bias, 6)
+
+    tier = payload.get("tier")
+    if not isinstance(tier, int) or not 0 <= tier <= 5:
+        gate["reason"] = "invalid_tier"
+        return gate
+    if gate["consistency"] not in EVENT_CONSISTENCIES:
+        gate["reason"] = "invalid_consistency"
+        return gate
+
+    technical_weight = payload.get("technical_weight")
+    if technical_weight is not None:
+        try:
+            technical_weight = float(technical_weight)
+        except (TypeError, ValueError):
+            gate["reason"] = "invalid_technical_weight"
+            return gate
+        if not 0.0 <= technical_weight <= 1.0:
+            gate["reason"] = "invalid_technical_weight"
+            return gate
+        gate["technical_weight"] = round(technical_weight, 6)
+
+    type_direction = payload.get("type_direction")
+    if isinstance(type_direction, (int, float)) and type_direction and bias:
+        if (type_direction > 0) != (bias > 0):
+            gate["reason"] = "would_reverse"
+            return gate
+
+    direction = str(signal.get("direction") or "").lower()
+    if direction not in {"long", "short", "neutral"}:
+        gate["reason"] = "invalid_direction"
+        return gate
+    if bias > 0 and direction == "short":
+        gate["reason"] = "direction_mismatch"
+        return gate
+    if bias < 0 and direction == "long":
+        gate["reason"] = "direction_mismatch"
+        return gate
+
+    gate["admitted"] = True
+    return gate
+
+
+def to_evidence(signal: dict[str, Any], *, now: datetime | None = None) -> dict[str, Any]:
+    payload = signal.get("payload") if isinstance(signal.get("payload"), dict) else {}
+    evidence = {
         "evidence_id": signal.get("signal_id"),
         "source": signal.get("source"),
         "symbol": signal.get("symbol"),
@@ -30,6 +133,14 @@ def to_evidence(signal: dict[str, Any]) -> dict[str, Any]:
         "provenance": "42-bus",
         "payload": payload,
     }
+    if str(signal.get("source") or "") in EVENT_SIGNAL_SOURCES:
+        gate = gate_event_signal(signal, now=now)
+        evidence["event_signal"] = gate
+        evidence["event_direction_bias"] = gate.get("direction_bias")
+        evidence["event_consistency"] = gate.get("consistency")
+        evidence["decision_role"] = gate["decision_role"]
+        evidence["affects_decision"] = gate["affects_decision"]
+    return evidence
 
 
 def load_bus_state(path: str | Path | None = None) -> dict[str, Any]:
@@ -39,9 +150,11 @@ def load_bus_state(path: str | Path | None = None) -> dict[str, Any]:
     return json.loads(target.read_text(encoding="utf-8"))
 
 
-def load_evidences(path: str | Path | None = None) -> list[dict[str, Any]]:
+def load_evidences(
+    path: str | Path | None = None, *, now: datetime | None = None
+) -> list[dict[str, Any]]:
     state = load_bus_state(path)
-    return [to_evidence(sig) for sig in state.get("signals", [])]
+    return [to_evidence(sig, now=now) for sig in state.get("signals", [])]
 
 
 def _load_metrics(path: str | Path | None = None) -> dict[str, Any]:

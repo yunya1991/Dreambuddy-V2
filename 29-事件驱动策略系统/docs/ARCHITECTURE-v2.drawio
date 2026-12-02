@@ -56,7 +56,7 @@
         </mxCell>
 
         <!-- ② 矩阵 / 标签 -->
-        <mxCell id="a5" value="event_asset_matrix ✅&#10;15 canonical × 11 桶&#10;含 policy_support / policy_tightening&#10;（P0-8a 美股优先，cn_equity→P1）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="e29">
+        <mxCell id="a5" value="event_asset_matrix ✅&#10;20 canonical × 12 桶&#10;含 policy_support / policy_tightening&#10;v2.1 新增 5 类（商品/主权/选举/市场结构/资金流）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="e29">
           <mxGeometry x="20" y="135" width="280" height="70" as="geometry"/>
         </mxCell>
         <mxCell id="atag" value="event_tag ✅&#10;actor / credibility / capacity / surprise&#10;缺字段→只收紧；quality 降档" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="e29">

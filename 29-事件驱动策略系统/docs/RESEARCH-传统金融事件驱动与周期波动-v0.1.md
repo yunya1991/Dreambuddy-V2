@@ -134,7 +134,7 @@ Forbes & Rigobon 的核心结论：危机期相关性上升，很大一部分是
 
 | 层 | 我们的设计 | 传统做法 | 评价 |
 |---|---|---|---|
-| J1 事件→资产 | 12 类 × 11 桶静态 sign | 事件 × regime × actor，按 beta 传导 | ◐ 骨架对，缺 regime/actor/capacity |
+| J1 事件→资产 | 12 类 × 12 桶静态 sign | 事件 × regime × actor，按 beta 传导 | ◐ 骨架对，缺 regime/actor/capacity |
 | J2 统计证据 | 54-L1 CAR/分位/条件收益 | 事件研究 + PIT + 多重检验 | ✅ 方向正确，补 PIT 与检验校正 |
 | J3 技术指标 | 23 R 向量、10 指标、40 周期 | 技术分析多做时机/确认/波动状态 | ⚠ 角色未定义；固定 0.4/0.4/0.2 未校准 |
 | J4 门禁 | 29 VetoState、只拦开仓 | pre-trade risk + kill switch | ✅ 合规定位对，缺 override/分级/冷却期 |

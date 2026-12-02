@@ -1,6 +1,6 @@
 # 事件驱动策略系统 — 工程索引
 
-> **版本**：v2.1 | **更新日期**：2026-12-01
+> **版本**：v2.2 | **更新日期**：2026-12-02
 > **模块定位**：主神经网络（42/50）的二层风控门禁 + 逆向平仓执行者（不再独立开仓）
 > **事实源**：`docs/TECHNICAL_DESIGN.md`（唯一统一技术文档）；SPEC/RESEARCH 仅作设计决策与实验记录
 > **状态**：SPEC v0.1 已评审；P0 全部 + P1-1~P1-11 已落地（P1-7 90d 回放完成：LLM 未准入；P1-8 regime 覆盖；P1-9 技术指标仅 advisory + 权重先验校准；P1-11 vol/linkage 驱动分批与限额）
@@ -13,7 +13,11 @@
 
 | 文件 | 职责 |
 |------|------|
-| `event_driven/event_asset_matrix.py` | 39→canonical 归一、sub_type 推断、15 canonical × 12 桶 sign 矩阵、scope 路由 |
+| `event_driven/event_asset_matrix.py` | 39→canonical 归一、sub_type 推断、20 canonical × 12 桶 sign 矩阵、scope 路由 |
+| `event_driven/event_prefilter.py` | 事前过滤：tier 策略/来源门/veto 语义、`attach_polarity`、`prefilter_row` 读取样本极性 |
+| `event_driven/event_consistency.py` | 事件极性 `event_polarity`、`type_polarity_consistency`/`polarity_market_consistency`、`direction_bias`、动作语义 |
+| `event_driven/event_signal.py` | `event_signal.v1`（29→42→50）：方向/分量/有效期/半衰期，原子写 `runtime/event_signal_state.json` |
+| `event_driven/newsflash_weights.py` | 39 `newsflash_weights.jsonl` 只读适配：按 `record_id` 附加权重/核验/政策情绪，FAIL-OPEN |
 | `event_driven/news_event_source.py` | 新闻按类别聚合方向/脉冲强度，输出 `NewsTrack`（含 `sector_targets`/`symbol_targets`）与 `news_sentiment_score` |
 | `event_driven/sector_map.py` | 赛道层：半导体链 5 赛道、事件→赛道识别、赛道→core 映射、独立强度/阈值（SPEC-29 赛道层） |
 | `event_driven/news_writeback.py` | 情绪回写 `kline_data`（仅命中桶覆盖，FAIL-OPEN） |
@@ -26,7 +30,7 @@
 | `event_driven/abc_replay.py` | A/B/C 对照回放（Brier/命中率/误平成本 + LLM 准入判定） |
 | `event_driven/abc_sample_builder.py` | P1-7 样本回填：宏观过滤/去重、历史同类 CAR + 20d zscore、严格 as_of、无新 bar 丢样本；可选 `evidence_provider`/`micro_provider`/`dal_provider` 挂接证据、微观与 19-DAL 特征 |
 | `event_driven/dal_features.py` | P0 19-DAL 点位特征：funding z / 多空比分位 / OI 7d / 爆仓不平衡 / fedwatch 三概率 / cpi-nfp-ppi surprise + `dal_available_n`；严格 as_of，缺失 FAIL-OPEN，暂未入 M1 |
-| `event_driven/technical_confirm.py` | 事件后技术确认（研究口径）：事件后首根 1H bar 入场，MA20 + 量能 1.5× 确认；仅覆盖 XAU/BTC/NVDA，FAIL-OPEN |
+| `event_driven/technical_confirm.py` | 事件后技术确认：`impact_confirmed` / `direction_confirmed` / `timing_ok` / `market_direction` 全部落地（时效=滞后≤2h 且前 3h 未衰竭）；研究口径仅覆盖 XAU/BTC/NVDA，FAIL-OPEN |
 | `event_driven/evidence_features.py` | P2-2 54 证据 → M1 特征：7 能力 8 列（z/分位/回撤/周期能量/事件研究 CAR/条件分位/波动缩放/可用数），as_of 严格截断，缺失 FAIL-OPEN |
 | `event_driven/regime_context.py` | 48 四态 + 40 象限的确认/平滑与强度乘数（复用不重算） |
 | `event_driven/regime_matrix.py` | P1-8 相位覆盖：risk_off/crisis 下的整桶方向翻转，缺失回退静态矩阵 |
@@ -46,7 +50,9 @@
 | `scripts/calibrate_weights.py` | P1-9 权重校准 CLI（月度可挂 cron） |
 | `scripts/calibrate_news_threshold.py` | 新闻阈值网格回放与误触发/抖动统计 |
 | `scripts/replay_abc.py` | P1-7 回放 CLI（样本缺失即报错，不造数据） |
-| `scripts/build_event_samples.py` | P1-7 样本回填 CLI（18 归档 + 本地价格 → JSONL + coverage） |
+| `scripts/build_event_samples.py` | P1-7 样本回填 CLI（18 归档 + 本地价格 → JSONL + coverage；支持 `--sentiment-backfill` / `--with-newsflash-weights`） |
+| `scripts/backfill_archive_sentiment.py` | 离线情绪回填：9 域 FinBERT 批量打分归档标题，去重/分块/断点续跑，产出 `*.sentiment.jsonl` |
+| `scripts/experiments/exp_29_direction_bias_gain.py` | P3 方向增强评估：baseline vs `direction_bias` 的命中率/增量收益/误翻转率/矛盾解决率 |
 
 ### 1.2 数据接入（19-DAL，规划见 TECHNICAL_DESIGN §7.1）
 
@@ -117,7 +123,11 @@
 | `tests/test_phase3_event_driven_upgrade.py` | Phase 3 升级（脉冲/阈值/5维修订） |
 | `tests/test_event_case_library.py` | EventCaseLibrary |
 | `tests/test_event_dominance_controller.py` | EventDominanceController |
-| `tests/test_event_asset_matrix.py` | v2.0 矩阵：canonical/sub_type/11 桶/MACRO 广播/个股不外溢 |
+| `tests/test_event_asset_matrix.py` | v2.0 矩阵：canonical/sub_type/12 桶/MACRO 广播/个股不外溢；v2.1 新增 5 类与 macro 子类 |
+| `tests/test_event_prefilter.py` | 事前过滤：tier 单调性/来源门/入选/veto 语义/极性附加 |
+| `tests/test_event_consistency.py` | 极性归一/两个一致性/动作语义/`direction_bias` 不反向 |
+| `tests/test_event_signal.py` | `event_signal.v1`：字段/跳过规则/收缩不翻转/半衰期/批量去重/原子写 |
+| `tests/test_newsflash_weights.py` | 39 权重：加载/关联/缺失 FAIL-OPEN |
 | `tests/test_news_event_source.py` | v2.0 新闻聚合：方向/强度/去噪/作用域/情绪回写 |
 | `tests/test_sector_map.py` | 赛道层：11-30 原文、仅 peer、无主体、credibility、极性、过期、注册表裁剪、阈值 |
 | `tests/test_sector_veto.py` | 赛道层门禁：三层判定、阈值边界、冲突放行、shadow、过期、schema 兼容、runner 落盘 |

@@ -150,11 +150,11 @@
 
 ### 4.1 事件类型
 
-代码基线共 **15 个 canonical 类型**（`event_asset_matrix.py:36-54`）：
+代码基线共 **20 个 canonical 类型**（`event_asset_matrix.py:36-60`）：
 
-`geopolitical_conflict`、`trade_policy`、`sanctions`、`monetary_policy`、`macro_data`、`fiscal_policy`、`earnings`、`regulation_enforcement`、`financial_stability`、`crypto_specific`、`capital_action`、`product_tech`、`policy_support`、`policy_tightening`、`unclassified`。
+`geopolitical_conflict`、`trade_policy`、`sanctions`、`monetary_policy`、`macro_data`、`fiscal_policy`、`earnings`、`regulation_enforcement`、`financial_stability`、`crypto_specific`、`capital_action`、`product_tech`、`policy_support`、`policy_tightening`、`commodity_supply`、`sovereign_credit`、`election_politics`、`market_structure`、`fund_flow`、`unclassified`。
 
-> 旧文档写"13 canonical"，实际已扩至 15；以代码为准。
+> 旧文档写"13 canonical"，后扩至 15；v0.5（P2）再新增 5 类，共 20；以代码为准。
 
 ### 4.2 资产类别（12 桶）
 
@@ -607,6 +607,257 @@ macro 把模型 block 从负转正、close 提升，但 block+close 合计约 0.
 
 **结论**：数据侧缺口已补齐（actual/forecast/surprise 可查），但宏观预期差在 4H 上没有带来可交易增益；29 继续保持 shadow，不把 macro 特征并入 `FEATURE_NAMES`。
 
+### 7.7 事件作用域分层与预处理（2026-12-02，口径修订：预处理而非特征）
+
+> **正式契约**：[SPEC-29事件预处理与验证分层-v0.4.md](./SPEC-29事件预处理与验证分层-v0.4.md)。训练与线上共用同一 `event_prefilter` 与 `policy_version`；线上同样过滤无价值/低置信事件，以保持训练-线上条件分布一致（SPEC §4.4）。
+
+**定位修正（用户 2026-12-02 确认）**：事件分类与强度划分的目的是**过滤无用信息**，作为数据预处理筛选有价值事件入训；**不作为 M1 特征**。影响范围/权重越大 → 所需技术验证越少、验证越敏感；权重越低 → 验证越多、阈值越严。
+
+**门禁语义（2026-12-02 调研确认，重要）**：本系统的“过滤”不是一件事，必须拆成四层，否则会把“没影响”“方向错”“来不及”混为一个 `rejected`。
+
+| 层 | 回答的问题 | 主要输入 | 时点 | 代码位置 |
+|---|---|---|---|---|
+| **事件价值过滤** | 这个事件值不值得处理？ | 类型、影响范围、权重、来源可信度、情绪档 | 事前 `t0` 前 | `event_prefilter` |
+| **影响确认** | 市场是否真的被这个事件影响了？ | 量能、波动、参与度、跨资产联动 | 事件后确认窗 | `technical_confirm.impact_confirmed` |
+| **方向确认** | 影响往哪个方向？ | MA、收益符号、趋势一致性 | 事件后确认窗 | `technical_confirm.direction_confirmed` |
+| **时效确认** | 这个反应还值不值得跟？ | 入场滞后、事件前 3h 是否已衰竭 | 事件后 | `technical_confirm.timing_ok`（滞后 ≤2h 且前 3h 未走 ≥3%） |
+
+**关键修正**：
+
+1. **技术确认 ≠ 方向确认**：量能是“影响/参与度”，不是方向；MA 是“方向验证”，不是“方向发现”；时间是“时效/衰竭”，不是方向。
+2. **方向来自事件矩阵，不由技术确认发现**：`confirm_event` 的 `direction` 是输入；若事件方向为 0/歧义，技术确认无法替你产生方向。
+3. **“时间”有三种含义**：确认窗长度、信息时效、反应衰竭；应分别记录，不能只写一个“时间”。
+4. **“价值影响过滤”有歧义**：固定术语为“事件价值过滤”（事前筛选）与“影响确认”（事后确认市场反应）。
+
+**门禁真值表**：
+
+| 事件价值 | 市场影响 | 方向 | 动作 |
+|---|---|---|---|
+| 拒绝 | — | — | 不新增 veto，保留已有 veto |
+| 入选 | 未确认 | — | 不新增 veto，记 `impact_not_confirmed` |
+| 入选 | 确认 | 未确认/歧义 | 不新增 veto，记 `direction_ambiguous` |
+| 入选 | 确认 | 确认 | 允许新增 veto / 进入方向决策 |
+| 入选 | 确认 | 确认但时效过期 | 不新增 veto，记 `timing_expired` |
+
+**为什么合理**：
+
+- 职责分离：事件价值是事前、低成本、可批量；技术确认是事后、依赖行情、成本高；
+- 避免循环论证：事件方向来自矩阵，技术确认只验证“市场是否顺着这个方向走”；
+- 审计清晰：拒绝原因可区分 `event_value_reject` / `impact_not_confirmed` / `direction_not_confirmed` / `timing_expired`；
+- 与 veto 语义一致：事件无价值 → 不新增 veto；有价值但市场没反应 → 也不贸然新增 veto。
+
+**技术确认软权重（2026-12-02 落地）**：
+
+`confirm_event` 除二值字段外，输出 `quality_weight ∈ [0,1]`：
+
+```text
+impact_score    = clamp((vol_ratio - 1.0) / 1.0, 0, 1)
+direction_score = clamp(|entry_return| / 0.01, 0, 1)
+timing_score    = 1.0 if timing_ok else 0.25
+quality_weight  = 0.45*impact + 0.45*direction + 0.10*timing
+                  ×0.3 (方向未确认) ×0.5 (4h 反向) ×0.7 (影响未确认)
+```
+
+- **不再用 `confirmed` 做二值硬拦截**；29 侧据此生成 `suggested_position_multiplier`（≥0.6→1.0、0.4-0.6→0.25、<0.4→0）并随 `event_signal.payload.technical_weight` 一起发布；42/50 决定是否采纳，不是 50 定义规则。
+- 2026-12-02 双窗口分桶回测：`weight≥0.6` 组旧窗口命中 66.1%/均值 +0.578%，2026 窗口 58.8%/+0.367%；`0.2-0.6` 组两窗口均为负。建议 `weight<0.6` 不参与或大幅降权，`≥0.6` 才正常仓位。
+- 二值 `confirmed` 仍保留供审计，但不再作为 live veto 条件。
+
+**主要风险**：
+
+- **重复计权**：事件权重与量能都在代理“影响”，需在消融中区分，避免双重过滤；
+- **循环性**：方向来自矩阵、确认来自价格，必须保证确认只用 `t0` 后数据，且标签从 `entry_ts` 起算；
+- **影响/方向混淆**：高量横盘会被误判为方向确认，必须分项输出；
+- **时效口径**：确认窗越长 alpha 越少，需同时报告“确认后剩余收益”；
+- **veto 语义**：方向未确认时不能简单“放行”，应按真值表保守处理。
+
+**验证方案（2×2 消融，不能只看组合门禁）**：
+
+| 组 | 事件价值过滤 | 影响/方向确认 |
+|---|---|---|
+| A | 关 | 关 |
+| B | 开 | 关 |
+| C | 关 | 开 |
+| D | 开 | 开 |
+
+在同一 unfiltered test 上比较 Brier、命中率、覆盖率、veto 净收益，并按 tier 分层；重点检查：价值过滤是否误杀“低权重但高影响”事件、影响确认是否只是过滤低波动样本、方向确认在“影响确认通过”子样本上是否仍有增量、时效确认是否把 alpha 等没。
+
+**与现有代码的映射**：`event_prefilter` 当前承担“事件价值过滤”，定位正确；`technical_confirm.confirm_event` 当前把 MA、量能、时间合成一个 `confirmed`，方向是输入。后续应拆成 `impact_confirmed` / `direction_confirmed` / `timing_ok`，并保留 `confirmed = impact && direction && timing` 作为兼容汇总；这是 G2 前应完成的接口改动。
+
+#### 7.7.1 传统金融校验：事件类型、影响范围与影响权重（2026-12-02）
+
+**分类完整性**（传统金融事件研究口径：公司级约 78%、国家/政策级约 17%、宏观公告级为主）：
+
+| 传统大类 | 典型事件 | 29 现有覆盖 | 结论 |
+|---|---|---|---|
+| 宏观公告 | CPI/PPI、就业、GDP/PMI、政策利率 | `macro_data`、`monetary_policy` | 覆盖，但 `macro_data` 需拆 `inflation/labor/growth/activity` |
+| 货币沟通 | 决议、纪要、点阵图、新闻发布会、官员讲话 | `monetary_policy` | 补 `communication` 子类；发布会影响常大于声明 |
+| 财政/主权 | 预算、债务上限、评级、违约、选举 | `fiscal_policy`、`financial_stability` | 缺 `sovereign_credit`、`election_politics` |
+| 地缘/贸易 | 冲突、制裁、关税、出口管制 | `geopolitical_conflict`、`trade_policy`、`sanctions` | 覆盖较好 |
+| 行业监管 | 监管收紧/支持、反垄断、牌照、判决 | `regulation_enforcement`、`policy_*` | 反垄断补 `sub_type` |
+| 公司事件 | 财报、指引、并购、回购、分红、增发、破产 | `earnings`、`capital_action`、`product_tech` | 补 `distress_bankruptcy`、`management_change`、`equity_offering` 子类 |
+| 商品供给 | OPEC、EIA 库存、供应中断 | 无独立类型 | **新增 `commodity_supply`** |
+| 资金流/市场结构 | ETF 申赎、指数再平衡、期权到期、逼空、停牌 | 仅 tier2「微观资金流」 | **新增 `market_structure`、`fund_flow`** |
+| 尾部/灾害 | 网络攻击、疫情、自然灾害 | `unclassified`/地缘 | 补 `disaster` 子类 |
+
+**定稿口径**：
+
+> **实现状态**：20 类（旧 15 + 新 5）、6 tier、12 桶、`event_prefilter`、`event_consistency`、`technical_confirm` 三层字段（含 `timing_ok`）、`macro_data` 拆分、`event_polarity` 接入 prefilter/样本与 `polarity_by_bucket` 汇总、29 `event_signal.v1`、42 适配器、50 `gate_event_signal` 审计门禁均已落地（P0-P3 + 三缺口补齐）；离线增强评估脚本已产出。**数据侧**：现有 365d 样本 `event_polarity` 仍为 0%，情绪回填/样本重建进行中。50 线上接线按“审计轨、不反向、`affects_decision=False`”执行；正式投票/门禁权重仍待评审。
+
+- 保留原 15 个 canonical 类型，新增 5 个：`commodity_supply`、`sovereign_credit`、`election_politics`、`market_structure`、`fund_flow`；
+- 其余用 `event_family` + `event_subtype` 表达，避免类型碎片化；
+- `macro_data` 必须拆 `inflation/labor/growth/activity`，否则 CPI 与非农的方向和资产映射会混在一起；
+- `antitrust`、`communication`、`distress_bankruptcy`、`management_change`、`equity_offering`、`supply_chain` 作为子类，不新增 canonical。
+
+**新类型消歧（避免与现有类型重复计权）**：
+
+| 新类型 | 作为主类型 | 降为 channel/子类 |
+|---|---|---|
+| `commodity_supply` | OPEC/EIA/库存/物理供应中断，且非战争/制裁直接导致 | 战争/制裁导致的供应中断：主类型仍为 `geopolitical_conflict`/`sanctions`，加 `channel=commodity_supply` |
+| `sovereign_credit` | 评级、违约、主权利差跳升 | 财政预算/债务上限公告：主类型 `fiscal_policy`，加 `channel=sovereign_credit` |
+| `election_politics` | 选举、政府组阁、领导人更替 | 军事冲突：`geopolitical_conflict`；政策结果：`policy_support`/`policy_tightening` |
+| `market_structure` | 指数再平衡、期权到期、停牌/熔断、交易规则变更 | 监管处罚/调查：`regulation_enforcement`；ETF 资金流：`fund_flow` 子类 |
+| `fund_flow` | ETF/基金申赎、巨鲸/持仓变化（tier2） | 公司回购/增发：`capital_action`；仅价格波动：不构成事件 |
+
+**影响范围（29 的 12 个敞口桶）**：
+
+- 29 的分析单位是 `EXPOSURE_BUCKETS` 的 12 个桶；40 仅是 `bucket_of` 的上游标的分类来源，不作为覆盖评价对象；
+- 当前样本覆盖 **8/12 桶**：`crypto_l1l2`、`crypto_l3l4`、`fx`、`us_index`、`us_stock`、`energy`、`industrial_metal`、`precious_metal`；
+- 未覆盖：`apac_index`、`cn_equity`、`rates_credit`、`us_etf`，不能宣称“对全资产够用”；
+- 暂不拆桶，先加 `channel` 标签：`credit`（主权/信用利差）、`stablecoin_supply`（USDT 供应）、`em_equity`、`agri`；
+- 只有上游确实有信用/农产品标的时，再评估拆 `rates_credit` / 新增 `agriculture`。
+
+**影响权重**：
+
+- 当前 tier 权重 `{0:0.00, 1:0.25, 2:0.45, 3:0.65, 4:0.85, 5:1.00}` 是**序数先验**，不是校准后的影响概率；tier=4 已按 canonical 细分（见 §7.7.1）：央行 0.95、CPI/NFP 0.93、一般宏观 0.88、财政/大宗/主权 0.85、市场结构 0.80、选举 0.75；
+- 影响应按 `impact ≈ scope_prior × surprise × credibility × persistence` 估计；
+- `persistence` 用事件族半衰期：地缘/贸易 72h、宏观 24h、财报 5d、监管 2w，默认 24h；缺失写默认值并标 `persistence_default`；
+- `impact_beta` 用“类型 × 桶”的异常收益/成交量回归系数，365d 滚动校准；未校准时只作先验，不宣称概率；
+- 权重只用于确认阈值和样本权重，不直接当概率，也不作为唯一步进表。
+- **tier4 单独校准（2026-12-02）**：阈值收紧为 `vol_ratio_min=1.10`、`momentum_min=0.002`、`dispersion_min=0.006`，并新增 `required_indicators=("rate_sensitive_move","volume_spike")`——必须同时看到利率敏感资产移动与成交量放大，避免任一通用指标放行；同时修复 `vol_expansion` 把默认 `vol_regime=0.5` 当确认的问题。
+  - 2026 窗口：tier4 入选 798/3,543（22.5%），入选命中 50.75%/均值 +0.129%，被拒 49.18%/-0.015%；
+  - 旧窗口：入选 1,606/6,636（24.2%），命中 55.11%/+0.066%，被拒 54.31%/+0.077%；
+  - 2026 四个季度中 3 个季度入选组命中不低于被拒组；2025Q4 样本仅 29 条，反向。
+- **来源字段补齐（2026-12-02）**：归档原始行无 `actor/credibility/source_count`，`dedup_events` 从标题派生 actor（白宫/美联储/证监会/财政部/央行/OPEC 等），默认 `source_count=1`，仅在“多家媒体/综合报道/联合声明”等显式多源短语时置 2；`credibility` 仅由 actor 计算，不臆造。2026 窗口 actor 覆盖 0%→61.9%，tier5 入选 27→386（1.95%→27.8%），tier5 入选组均值 +0.129% vs 被拒 +0.039%。
+
+**事件内在极性 + 一致性校验**：
+
+三层必须分开，不能压成一个标签：
+
+| 层 | 含义 | 来源 | 用途 |
+|---|---|---|---|
+| `event_type_direction` | 事件类型的结构性方向 | `event_asset_matrix` | 方向提案 |
+| `event_polarity` | 新闻文本的利好/利空 | `sentiment.score/label`、`od_policy_sentiment_0_1` | 方向先验、样本权重 |
+| `market_direction` | 市场实际确认的方向 | `technical_confirm` | 一致性校验 |
+
+`event_polarity` 建议块：
+
+```text
+event_polarity: {
+  score: 0..1,                 # canonical：0.5 中性；target.score(-1..1) 先转 (s+1)/2
+  label: bullish|bearish|neutral,
+  confidence: 0..1,
+  by_bucket: {crypto_l1l2: {score,label,confidence}, us_index: {...}},  # 由 aggregate_polarity_by_bucket 汇总到 coverage.polarity_by_bucket
+  source: model|rule|human|mixed,
+  as_of: ts
+}
+```
+
+- `news_event_source.target.score` 是 -1..1，进 `event_polarity` 前统一转 0..1；
+- 中文标签映射：`利好/利多 → bullish`，`利空 → bearish`，其余 `neutral`；
+- 缺失桶写 `unknown`，**不回退全局情绪**，避免把美元利好误用到黄金/加密。
+
+一致性拆两个字段，不要用一个 `conflict` 混指：
+
+- `type_polarity_consistency`：`event_type_direction` vs `event_polarity`，取值 `aligned/opposed/type_neutral/polarity_neutral/unknown`；
+- `polarity_market_consistency`：`event_polarity` vs `market_direction`，取值同上。
+
+`market_direction` 需由 `confirm_event` 显式输出（当前只有输入 `direction` 和 `confirmed`，没有独立方向）；建议同时输出 `impact_confirmed` / `direction_confirmed` / `timing_ok` / `market_direction`。
+
+**动作语义（按消费方分开，禁止复用 `veto_action`）**：
+
+| 状态 | 29 执行（持仓保护） | 42/50 增强（方向信号） | 训练 |
+|---|---|---|---|
+| `consistent` | `allow_new_veto` | `direction_bias` 取全量，confidence 上调 | 升权（×1.2） |
+| `conflict` | tier4/5：`allow_new_veto` 或 `no_new_position`；tier1-3：`skip_new_veto` + 降权 | `direction_bias` 向 0 收缩，**不自动反向**，交 50 矛盾评估 | 降权（×0.5），保留样本 |
+| `event_neutral` | `skip_new_veto` | 仅 `type_direction` 的弱 bias，低 confidence | 中性 |
+| `market_unconfirmed` | `skip_new_veto` / `no_new_position` | 无 bias | 降权 |
+| `ambiguous` | `skip_new_veto` | 无 bias，只传 provenance | 降权 |
+
+动作词表：`allow_new_veto` = 允许新增保护（拦截）；`skip_new_veto` = 不新增保护（放行）；`no_new_position` = 不开新仓但保留已有风控。
+
+**42/50 下游契约（29 不直接 import 42/50）**：
+
+- 29 通过 42 现有信号总线/契约输出标准化 `event_signal`，42 再交给 50 矛盾评估；
+- 建议字段：`signal_id`、`event_ids`、`bucket`、`event_type`、`event_family`、`tier`、`type_direction`、`polarity_direction`、`market_direction`、`direction_bias`、`confidence`、`type_polarity_consistency`、`polarity_market_consistency`、`as_of`、`valid_until`、`half_life_h`、`policy_version`、`source`；
+- `direction_bias` 由 `type_direction × scope_weight × polarity_confidence × consistency_multiplier × decay` 组成，但必须同时暴露各分量，供 50 复核；
+- 50 只把 29 信号当**外部证据/审计轨**，不是硬门禁、不作独立票：`50/adapters/bus_reader.gate_event_signal` 校验 schema/过期/bias 范围/tier/consistency/不反向，输出 `decision_role="audit"`、`affects_decision=False`；冲突时 50 可降低权重、等待确认或反向，但 29 不自动反向；
+- 事件信号必须带 `valid_until`/`half_life_h`，过期即失效，避免旧事件长期污染方向；
+- 评估在 42/50 的回测里做：方向调整命中率、增量收益、矛盾解决率、误翻转率；不要用 29 的 veto 指标代替。
+
+**39 → 29 接口（避免直接 import 脚本）**：
+
+- 29 读取 39 产出的 `newsflash_weights.jsonl` 或等价 DB 表，不 import `gen_newsflash_weights.py`；
+- 契约字段（按 39 实际产物）：`record_id`、`timestamp`、`event_type`、`tickers_hit`、`policy_sentiment`、`verify_status`、`price_move_4h`、`weight`；29 适配器按 `record_id` 关联并附加 `newsflash_weight` / `newsflash_policy_sentiment`；
+- 39 当前 `price_after` 的 `p0` 取发布时刻及之前最后一根 bar，存在前视；29 必须用 `entry_ts`（发布后第一根 bar）重算一致性，或先修 39 的 `price_after`；
+- 时区统一 UTC；39 的 `datetime.fromtimestamp` 本地时区需改为 UTC。
+
+纪律：
+
+- 一致性是 **moderator，不是 hard filter**；不能删掉 “sell the news” 反向样本；
+- 不能用一致性作为预测特征（它使用 `entry_ts` 之后的数据），只能做门禁/样本权重；
+- 必须按桶计算，不能用一个全局“利好”覆盖所有资产；
+- 低置信度/多源分歧 → `ambiguous`，不强行给方向。
+
+**已有能力与复用边界**：
+
+- 39 [`gen_newsflash_weights.py`](../39-金融语义蒸馏系统/scripts/gen_newsflash_weights.py)：`od_policy_sentiment_0_1` vs 4h 价格 → `verified/falsified/neutral/unverified`，可参考其状态机；但其 `p0` 取发布前最后一根 bar、时区为本地、情绪为全局，**不得直接复用**，按上面的 39→29 契约重算；
+- 29 [`sector_map.py`](./../event_driven/sector_map.py)：`sentiment.score/label` 与标题领涨/领跌矛盾 → mixed 不生成；这是**标题内一致性**，不是市场确认；
+- 29 [`news_event_source.py`](./../event_driven/news_event_source.py)：按桶输出 `score` 与 `news_sentiment_score`，是 `event_polarity.by_bucket` 的主要来源。
+
+**验证**：在 G2 的 2×2 消融（事件价值过滤 × 影响/方向确认）上再加 `consistency` 维度（一致/冲突），比较 Brier、命中率、覆盖率、veto 净收益；重点检查冲突样本是否被误杀、一致样本是否真有增量、`event_polarity` 是否只是重复 `event_type_direction`。42/50 增强另开评估：方向调整命中率、增量收益、矛盾解决率、误翻转率，不用 29 的 veto 指标代替。
+
+
+
+**分层与权重**：`event_driven/event_scope_tier.py` 六层（0 情绪 / 1 个股 / 2 资金流 / 3 赛道 / 4 宏观全局 / 5 地缘系统性），权重 `{0:0.00, 1:0.25, 2:0.45, 3:0.65, 4:0.85, 5:1.00}`；tier=4 内部再按 canonical 细分 `{monetary_policy:0.95, macro_data:0.88(+0.05 CPI/NFP), financial_stability:0.90, fiscal_policy:0.85, commodity_supply:0.85, sovereign_credit:0.85, market_structure:0.80, election_politics:0.75}`，并在 `EventScope.profile` 记录细分类型。研究依据与矩阵见 [RESEARCH-事件作用域分层与权重-v0.1.md](./RESEARCH-事件作用域分层与权重-v0.1.md)。
+
+**消歧**：
+- “韩国救市”按“是否跨资产系统性”判定：单一市场稳定 → tier=3；全球银行挤兑/主权债务/流动性危机 → tier=5。
+- 资金流关键词（ETF 申赎、巨鲸、持仓变化）→ tier=2；但“分析师：ETF 净流入预示上涨”属于谈话 → tier=0。
+- 央行/宏观数据不因“表示/预计”降级；紧急/非常规货币政策 → tier=5。
+
+**预处理策略（`event_driven/event_prefilter.py`）**：
+
+> 下表“所需确认数”指**影响/方向确认项数**；事件价值过滤（tier/来源门/情绪档）已在前一步完成，两者不可混为一谈。
+
+| tier | 所需确认数 | 敏感度 | 量比阈值 | 动量阈值 | 确认窗口 |
+|---|---|---|---|---|---|
+| 5 地缘/系统性 | 0（直接入选） | high | 0.80 | 0.000 | 4h |
+| 4 宏观全局 | 1 | high | 0.90 | 0.000 | 4h |
+| 3 宏观局部 | 1 | medium | 1.10 | 0.003 | 6h |
+| 2 微观资金流 | 2 | medium | 1.25 | 0.008 | 8h |
+| 1 个别公司 | 3 | low | 1.50 | 0.015 | 12h |
+| 0 评价预测 | 不入选 | none | — | — | — |
+
+**配套指标（按事件族）**：
+- 地缘/系统性：波动扩张、量能放大、避险位移、跨资产离散度；
+- 宏观全局：波动扩张、量能放大、利率敏感位移、跨资产离散度；
+- 宏观局部（赛道）：赛道宽度、领涨幅度、量能放大；
+- 资金流：量能放大、持仓变化、资金费率极端、价格动量；
+- 个别公司：价格缺口/偏离、量能放大、趋势一致；
+- 评价预测：无指标，直接排除。
+
+**FAIL-CLOSED 规则**：无技术数据时，tier≥4 按“验证更少”直接入选；tier≤3 因无法完成验证而不入选；情绪档始终不入选，只保留为情绪评分素材。所有阈值为先验，需回测校准。
+
+**本地预处理实测（365d 结构化样本 5,007 行，v0.3 来源门后）**：入选 **3,419（68.28%）**，拒绝 1,588。分层：tier5 1,388（1.95%）、tier4 3,389（100%）、tier3 1（100%）、tier2 22（9.09%）、tier0 207（0%）。拒绝原因：`missing_source_credibility` 1,361、情绪档 207、确认不足 20。**tier5 仍多数被拒是 fail-closed 的预期结果**：结构化样本只覆盖部分 actor/source_count；需继续补来源字段。当前样本仍由 `MACRO_EVENT_TYPES` 过滤，只有 4 个宏观类型，过滤率偏低。
+
+**G0/G1 审计（2026-12-02，structured_v2）**：`scripts/audit_prefilter_g0_g1.py` 生成 200 条 G0 标注表（tier4=145/tier5=50/tier0=5，unknown=0%，sentiment=2.5%，title 一致率 97%），人工 precision/kappa 待回填。G1 检查 1,854 行小时级样本：`entry_ts > t0`、`entry_ts` 一致、`forward_return_confirm_4h` 一致均为 1,854/1,854，**G1 通过**；3,149 行因非小时桶无 confirm 标签按 unavailable 处理。旧样本 1,855/1,856 标签从 `t0` 前一根 bar 起算的问题已修复：新增 `entry_ts` 与 `forward_return_confirm_*`，旧 `forward_return_*` 仅保留兼容。
+
+**与特征消融的关系（负向结果保留）**：同一套 tier/weight 曾作为 M1 特征做 4H 消融：tier_only 3/4 窗但平均 Δimprovement −0.0236，features 2/4（−0.0172），sample_weight 2/4（−0.0258），均未过“平均改善 >0”门禁。原因是 tier/weight 是 `event_type`/`sub_type` 的确定性函数，树模型已有类别编码，单加特征无新分辨率。**因此不进入 `FEATURE_NAMES`，只作为预处理筛选器。**
+
+**veto 规则强度对照（4H test 419 行）**：scope 权重作规则强度时 block n=190 / 命中 54.21% / net 0.3979 / close 净 0.2324；旧 importance 口径 n=144 / 54.86% / 0.2544 / 0。scope 提升覆盖与净收益，命中略降 0.65pct；模型 veto 仍远弱于规则，暂不改生产门禁，29 保持 shadow。
+
+**产物**：`scripts/preprocess_event_samples.py` 输出筛选后 JSONL 与分层/拒绝原因报告；不训练、不写库、不改开关。
+
 ---
 
 ## 8. 预测市场（现状与 v0.3 路径）
@@ -710,7 +961,7 @@ macro 把模型 block 从负转正、close 提升，但 block+close 合计约 0.
 | 成本模型 G-13 | ✅ 已落地 | `cost_model.py` |
 | M1 轻量模型 | ⚠️ 影子，未准入 | 365d 刷新后 24h/4h edge 仍为负，`shadow_allowed=False`；月度自动重训不自动晋升 |
 | 预测市场 | ⚠️ 设计冻结，数据未就绪 | links/resolutions 为 0 |
-| **赛道层** | ❌ **未落地（本文设计）** | §6 |
+| **赛道层** | ✅ **P0 本地落地 / 生产 shadow（§6）** | `sector_map.py` |
 | 标的级 veto | ❌ 未落地 | `symbol_hits` 未进契约 |
 
 ---
@@ -751,7 +1002,10 @@ v1.0 的 5 维评分、脉冲算法、`EventDrivenTrader`、`ConvictionScorer`�
 | 文件 | 职责 |
 |---|---|
 | `run.py` | 统一入口（gate/signal/config/test） |
-| `event_driven/event_asset_matrix.py` | 事件归一、15 类型 × 12 桶矩阵、scope 路由 |
+| `event_driven/event_asset_matrix.py` | 事件归一、20 类型 × 12 桶矩阵、scope 路由 |
+| `event_driven/event_prefilter.py` | 事前过滤、来源门、veto 语义、极性附加 |
+| `event_driven/event_consistency.py` | 事件极性、两个一致性、`direction_bias` |
+| `event_driven/event_signal.py` | `event_signal.v1`（29→42→50）与原子落盘 |
 | `event_driven/news_event_source.py` | 新闻聚合 → NewsTrack |
 | `event_driven/event_tag.py` | 四维标签与 `tighten_only` |
 | `event_driven/direction_strength.py` | 脉冲/半衰期/滞回/交接 |

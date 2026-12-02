@@ -22,7 +22,7 @@
 
 | 组件 | 职责 | 状态 |
 |------|------|------|
-| `event_asset_matrix` | 事件 canonical 归一 + sub_type 推断 + 11 桶 sign 矩阵 | ✅ P0-0 |
+| `event_asset_matrix` | 事件 canonical 归一 + sub_type 推断 + 12 桶 sign 矩阵 | ✅ P0-0 |
 | `news_event_source` | 39 新闻 → 类别方向/脉冲强度 + `news_sentiment_score` | ✅ P0-1 |
 | `news_writeback` | 新闻情绪回写 23/29 的 `kline_data`（单次计权） | ✅ 已接 23 |
 | `event_gate_runner` | VetoState 滞回状态机 + 原子写 + 审计 | ✅ P0-3 |
@@ -34,7 +34,7 @@
 
 | 文档 | 主题 |
 |------|------|
-| [RESEARCH-事件类型与资产类别映射-v0.1.md](./RESEARCH-事件类型与资产类别映射-v0.1.md) | 13 canonical × 11 桶矩阵、scope 路由、个股不外溢 |
+| [RESEARCH-事件类型与资产类别映射-v0.1.md](./RESEARCH-事件类型与资产类别映射-v0.1.md) | 20 canonical × 12 桶矩阵、scope 路由、个股不外溢（旧版为 13） |
 | [RESEARCH-传统金融事件驱动与周期波动-v0.1.md](./RESEARCH-传统金融事件驱动与周期波动-v0.1.md) | 事件驱动逻辑、政策底/市场底、周期相位、波动联动、架构评估 |
 | [RESEARCH-事件驱动理论-可计算代理-v0.1.md](./RESEARCH-事件驱动理论-可计算代理-v0.1.md) | surprise/credibility/capacity/positioning 代理、CAR、持有期 |
 | [RESEARCH-周期regime与三底leadlag-v0.1.md](./RESEARCH-周期regime与三底leadlag-v0.1.md) | regime 四态/四相位、三底 lead-lag、矩阵调制 |
@@ -52,12 +52,12 @@
 
 | 议题 | 主文档 | 关键章节 | 已落地代码 | 优先级落地 |
 |------|--------|----------|------------|------------|
-| **传统金融事件驱动逻辑**（Catalyst×错误定价×强制流、事件研究 CAR、PEAD 漂移、悲观先压制后反转） | [传统金融事件驱动与周期波动-v0.1.md](./RESEARCH-传统金融事件驱动与周期波动-v0.1.md) | §1 AIMA 五分类 / §2 三种救市范式 / §4 架构评估 | `event_asset_matrix` 15 canonical × 11 桶矩阵、`news_writeback` 脉冲衰减 | P0-8a 已完成 policy 行 + 四要素标签；P1-8 矩阵加 regime 维度；P1-6 stat_baseline + LLM 三方融合 |
+| **传统金融事件驱动逻辑**（Catalyst×错误定价×强制流、事件研究 CAR、PEAD 漂移、悲观先压制后反转） | [传统金融事件驱动与周期波动-v0.1.md](./RESEARCH-传统金融事件驱动与周期波动-v0.1.md) | §1 AIMA 五分类 / §2 三种救市范式 / §4 架构评估 | `event_asset_matrix` 20 canonical × 12 桶矩阵（v2.1 新增 5 类）、`news_writeback` 脉冲衰减 | P0-8a 已完成 policy 行 + 四要素标签；P1-8 矩阵加 regime 维度；P1-6 stat_baseline + LLM 三方融合 |
 | **事件驱动理论：可计算代理**（surprise/credibility/capacity/positioning 代理、CAR 窗口、持有期衰减） | [事件驱动理论-可计算代理-v0.1.md](./RESEARCH-事件驱动理论-可计算代理-v0.1.md) | §1-§4 四要素代理 / §5-§7 事件研究 CAR / §8 数据缺口 | `event_tag.py`（actor_authority / compute_credibility / strength_multiplier / tighten_only 降级）、`news_event_source` 按 `event_id` 单次计权 | P0-8a 已完成四要素标签 + 单次计权校验；**数据缺口**：policy_support/tightening 归档关键词命中仅 2 条，需 39 域结构化打标补充（P1 前） |
 | **周期 regime 与三底 lead-lag**（risk_on/off/crisis × 政策轴四态、政策底→市场底滞后、三底 lead-lag） | [周期regime与三底leadlag-v0.1.md](./RESEARCH-周期regime与三底leadlag-v0.1.md) | §1 四态四相位 / §2 三底 lead-lag / §3 矩阵调制 | —（仅静态矩阵） | **核心缺口**：SPEC D14 先四态（复用 48 risk_on/neutral/off/crisis × 政策轴）→ P1-8 矩阵加 regime 维度；四相位后续 |
 | **波动联动与门禁节奏**（条件相关、beta 传导、IV/RV/VRP、breadth、平仓 D2/D4 节奏） | [波动联动与门禁节奏-v0.1.md](./RESEARCH-波动联动与门禁节奏-v0.1.md) | §1-§3 联动 / §4-§5 门禁节奏 / §6 验证 | `event_gate_runner` 0.75/0.55 滞回、D2 全平 + D4 延迟执行（危机 0.65 暂不启用） | SPEC D15 已确认保持纪律；P1-9 技术指标定位为 timing/vol gate、固定权重滚动校准 |
 | **合流汇总 + 数据缺口 + 路线** | [金融理论深化汇总-v0.1.md](./RESEARCH-金融理论深化汇总-v0.1.md) | §1-§3 三份调研合流 / §4 P0/P1/P2 路线 / §5 决策清单 | —（指引文档） | 路线来源；已据此执行 P0-8a 美股优先、cn_equity 降 P1 |
-| **事件类型 × 资产类别映射**（15 canonical × 11 桶、scope 路由、个股不外溢） | [事件类型与资产类别映射-v0.1.md](./RESEARCH-事件类型与资产类别映射-v0.1.md) | §3 canonical / §4 矩阵 / §8 路由 | `event_asset_matrix` 主模块 + 92 条测试 | P0-8a 已扩 policy_support/tightening 两行；cn_equity 桶保留至 P1 |
+| **事件类型 × 资产类别映射**（20 canonical × 12 桶、scope 路由、个股不外溢；v2.1 扩 5 类） | [事件类型与资产类别映射-v0.1.md](./RESEARCH-事件类型与资产类别映射-v0.1.md) | §3 canonical / §4 矩阵 / §8 路由 | `event_asset_matrix` 主模块 + 92 条测试 | P0-8a 已扩 policy_support/tightening 两行；cn_equity 桶保留至 P1；v2.1 新增 commodity/sovereign/election/market_structure/fund_flow |
 | **统计镜像与大模型融合**（CAR 证据包、LLM 约束推理、三方融合） | [统计镜像与大模型推理方案-v0.1.md](./RESEARCH-统计镜像与大模型推理方案-v0.1.md) | §1-§4 证据包 / §5-§6 LLM / §7 融合 | — | P0-7 `event_evidence_pack.py` 组装四组证据；P1-6 `stat_baseline` + `event_llm_reasoner` |
 
 ### 优先级路线（对齐 SPEC §9）

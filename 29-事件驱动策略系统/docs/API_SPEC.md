@@ -1,6 +1,6 @@
 # 事件驱动策略系统 — API 规格
 
-> **版本**：v2.0-draft | **更新日期**：2026-11-30
+> **版本**：v2.3 | **更新日期**：2026-12-02
 > §0 为 v2.0 新增 API（已落地）；§1 起为 v1.0 遗留 API（`EventDrivenTrader` 开仓链路已废弃，仅只读）。
 
 ## 0. v2.0 新增 API
@@ -9,13 +9,13 @@
 
 | 函数/常量 | 签名 | 说明 |
 |---|---|---|
-| `canonical_event_type` | `(raw: str, *, topic: str \| None = None, title: str \| None = None) -> str` | 39/点分/关键词 → 13 canonical；未知返回 `unclassified` |
+| `canonical_event_type` | `(raw: str, *, topic: str \| None = None, title: str \| None = None) -> str` | 39/点分/关键词 → 20 canonical；未知返回 `unclassified` |
 | `infer_sub_type` | `(event_type: str, title: str) -> str \| None` | 关键词推断 sub_type；缺失返回 `None`（只收紧） |
 | `sign` | `(event_type: str, sub_type: str \| None, bucket: str) -> int` | 矩阵查表，∈ {-2,-1,0,1,2} |
 | `class_directions` | `(event_type: str, sub_type: str \| None) -> dict[str, int]` | 所有 `sign≠0` 的桶 |
-| `bucket_of` | `(symbol: str) -> str \| None` | 复用 40 域分类；未知返回 `None` |
+| `bucket_of` | `(symbol: str) -> str \| None` | 复用上游标的分类；未知返回 `None` |
 | `is_tighten_only` | `(event_type: str, sub_type: str \| None) -> bool` | unclassified/sub_type 缺失 → True |
-| `EXPOSURE_BUCKETS` | `tuple[str, ...]` | 11 桶（crypto 拆 L1L2/L3L4） |
+| `EXPOSURE_BUCKETS` | `tuple[str, ...]` | 12 桶（crypto 拆 L1L2/L3L4，新增 cn_equity） |
 
 ### 0.2 `event_driven.news_event_source`
 
@@ -57,6 +57,53 @@ VetoState schema 1.1：`schema_version / updated_at / mode / state(active|hold|i
 ### 0.5 规划中（未实现）
 
 `event_evidence_pack`、`stat_baseline`、`event_llm_reasoner`、`light_model`、`model_trainer` 的接口在 SPEC §4/§5 定义，落地后补入本节。
+
+### 0.6 `event_driven.event_prefilter`（v2.1 已落地）
+
+```python
+build_snapshot(row) -> TechSnapshot
+prefilter_event(event_type, sub_type, *, title=None, snapshot=None, actor=None,
+                credibility=None, source_count=0) -> PrefilterDecision
+prefilter_row(row) -> PrefilterDecision
+attach_polarity(decision, polarity, type_direction=None, *, consistency=None) -> PrefilterDecision
+```
+
+`PrefilterDecision` 含 `admitted / tier / family / required_confirmations / confirmed / veto_action / preserve_existing_veto / policy_version / reason`，以及 P1 新增的 `polarity_score / polarity_label / polarity_confidence / type_polarity_consistency`。`prefilter_row` 自动读取样本行 `event_polarity` 已算好的 consistency。
+
+### 0.7 `event_driven.event_consistency`（v2.1 已落地）
+
+```python
+build_event_polarity(score, *, confidence=0.5, source="news_archive", as_of=None,
+                     scale="auto") -> EventPolarity
+aggregate_polarity_by_bucket(rows, *, bucket_field="asset_class",
+                             polarity_field="event_polarity") -> dict[str, dict]
+type_polarity_consistency(type_direction, polarity) -> str
+polarity_market_consistency(polarity, market_direction) -> str
+consistency_action(tier, state, *, consumer="execution") -> str
+compute_direction_bias(type_direction, polarity, *, scope_weight, state=None,
+                       decay=1.0, confidence=None) -> DirectionBias
+```
+
+`aggregate_polarity_by_bucket` 按 confidence 加权输出 `{bucket: {score,label,confidence,source,as_of,n}}`，写入样本 coverage 的 `polarity_by_bucket`；不改变单行极性。`normalize_score` 支持 `zero_to_one / minus_one_to_one / auto`；`consistency_action` 的 `consumer="execution"` 返回 veto 动作，`consumer="enhancement"` 返回 `full/shrink/type_only/none`。
+
+### 0.8 `event_driven.event_signal`（v2.1/P3 已落地）
+
+```python
+build_event_signal(row, *, now=None) -> dict | None
+build_event_signals(rows, *, now=None) -> list[dict]
+write_event_signal_state(signals, path=None, *, mode="shadow", as_of=None) -> Path
+```
+
+输出 `event_signal.v1`：`signal_id / source / ts / symbol / bucket / direction / confidence / expires_at / payload`；`payload` 含 `direction_bias` 及分量、两个 consistency、`valid_until`、`half_life_h`、`policy_version`。事件类型为空/`none`/`unclassified` 不发布。42 适配器优先消费 `runtime/event_signal_state.json`。
+
+### 0.9 `event_driven.newsflash_weights`（P1 已落地）
+
+```python
+load_newsflash_weights(path=None) -> dict[str, dict]
+attach_newsflash_weights(events, weights) -> int
+```
+
+按 39 `record_id` 关联，附加 `newsflash_weight` / `verify_status` / `newsflash_policy_sentiment`；文件缺失或损坏 FAIL-OPEN。39 产物字段：`record_id/timestamp/event_type/tickers_hit/policy_sentiment/verify_status/price_move_4h/weight`。
 
 ---
 

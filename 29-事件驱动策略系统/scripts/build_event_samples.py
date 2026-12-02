@@ -32,21 +32,26 @@ from event_driven.abc_sample_builder import (  # noqa: E402
     dedup_events,
     parse_ts,
 )
-from event_driven.shadow_replay import adapt_archive_row  # noqa: E402
+from event_driven.shadow_replay import adapt_archive_rows  # noqa: E402
 
 ARCHIVE_PATH = PROJECT_ROOT / "18-数据获取中心" / "backfill" / "newsflash_history.archive.jsonl.gz"
 DEFAULT_OUT = BASE_DIR / "ml_data" / "event_samples_90d.jsonl"
 DEFAULT_DAYS = 90
 
 
-def load_archive_events(path: Path) -> list[dict]:
+def load_archive_events(
+    path: Path, *, structured: bool = False, derive_sources: bool = False
+) -> list[dict]:
     """读取事件源（``.gz`` 归档或明文 jsonl）并适配为宏观事件候选。
 
     明文 ``newsflash_history.jsonl`` 覆盖到最近（持续追加），而轮转归档
     ``newsflash_history.archive.jsonl.gz`` 止于轮转时点；研究窗口落在近期时应
     直接用明文 jsonl，避免样本被人为截断在归档边界。
+
+    ``structured`` / ``derive_sources`` 透传给 ``adapt_archive_rows``，用于补
+    ``actor`` 与 ``source_count``（tier5 来源门所需）；默认关闭以保持旧口径。
     """
-    items: list[dict] = []
+    rows: list[dict] = []
     opener = gzip.open if path.suffix == ".gz" else open
     with opener(path, "rt", encoding="utf-8", errors="replace") as handle:
         for line in handle:
@@ -57,10 +62,29 @@ def load_archive_events(path: Path) -> list[dict]:
                 row = json.loads(text)
             except ValueError:
                 continue
-            adapted = adapt_archive_row(row)
-            if adapted is not None:
-                items.append(adapted)
-    return items
+            if isinstance(row, dict):
+                rows.append(row)
+    return adapt_archive_rows(rows, structured=structured, derive_sources=derive_sources)
+
+
+def load_sentiment_backfill(path: Path) -> dict[str, dict]:
+    """读取离线情绪回填（``{id, sentiment}`` 行），返回 id→sentiment。"""
+    mapping: dict[str, dict] = {}
+    if not path.is_file():
+        return mapping
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if (
+                isinstance(row, dict)
+                and row.get("id") is not None
+                and isinstance(row.get("sentiment"), dict)
+            ):
+                mapping[str(row["id"])] = row["sentiment"]
+    return mapping
 
 
 def _load_price_series() -> tuple[dict, list[str]]:
@@ -110,6 +134,31 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="接入 19-DAL 点位特征（positioning + fedwatch 预期差；只读、as_of 截断）",
     )
+    parser.add_argument(
+        "--structured",
+        action="store_true",
+        help="用 39 结构化打标补 actor/surprise/capacity（tier5 来源门所需）",
+    )
+    parser.add_argument(
+        "--derive-sources",
+        action="store_true",
+        help="从归档派生 source_count（tier5 来源门所需）",
+    )
+    parser.add_argument(
+        "--with-newsflash-weights",
+        action="store_true",
+        help="附加 39 newsflash_weights（按 record_id 匹配，只读）",
+    )
+    parser.add_argument(
+        "--newsflash-weights",
+        default=None,
+        help="39 newsflash_weights.jsonl 路径；缺省用 39 目录默认文件",
+    )
+    parser.add_argument(
+        "--sentiment-backfill",
+        default=None,
+        help="离线情绪回填 jsonl（{id, sentiment}）；用于写入 event_polarity",
+    )
     args = parser.parse_args(argv)
     horizons = tuple(float(part) for part in args.horizons.split(",") if part.strip())
 
@@ -118,10 +167,35 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[ERROR] 归档不存在：{archive}", file=sys.stderr)
         return 2
 
-    items = load_archive_events(archive)
+    items = load_archive_events(
+        archive, structured=args.structured, derive_sources=args.derive_sources
+    )
     if not items:
         print(f"[ERROR] 归档中无可用宏观事件：{archive}", file=sys.stderr)
         return 2
+
+    if args.sentiment_backfill:
+        sentiments = load_sentiment_backfill(Path(args.sentiment_backfill))
+        attached = 0
+        for item in items:
+            payload = sentiments.get(str(item.get("id")))
+            if payload is not None:
+                item["sentiment"] = payload
+                attached += 1
+        print(
+            f"[sentiment] 回填附加 {attached}/{len(items)} 条（来源 {args.sentiment_backfill}）",
+            file=sys.stderr,
+        )
+
+    if args.with_newsflash_weights:
+        from event_driven.newsflash_weights import (  # noqa: PLC0415
+            attach_newsflash_weights,
+            load_newsflash_weights,
+        )
+
+        weights = load_newsflash_weights(args.newsflash_weights)
+        attached = attach_newsflash_weights(items, weights)
+        print(f"[newsflash] 权重附加 {attached}/{len(items)} 条", file=sys.stderr)
 
     times = [t for t in (parse_ts(item.get("ts")) for item in items) if t is not None]
     end = parse_ts(args.end) if args.end else max(times)

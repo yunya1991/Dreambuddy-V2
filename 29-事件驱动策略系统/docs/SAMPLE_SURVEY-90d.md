@@ -1,6 +1,7 @@
 # SAMPLE SURVEY — 90 天宏观事件样本量摸底（v0.1）
 
 > 日期：2026-11-30　用途：为 `SPEC-29二层门禁与新闻驱动-v0.1.md` §5.7 / REVIEW P1-5 提供样本量依据
+> 口径说明：本调查统计时按 11 桶（不含 `cn_equity`）；当前矩阵为 12 桶，`cn_equity` 未计入本调查样本，不影响桶内结论。
 > 问题：近 90 天宏观事件（geopolitical / monetary / trade / sanctions / fiscal / financial_stability）是否足够训练首发 M1（LightGBM，门槛 ≥500 样本）？
 
 ---

@@ -28,6 +28,10 @@ __all__ = [
     "MA_WINDOW",
     "VOLUME_MULT",
     "HORIZON_H",
+    "MAX_ENTRY_LAG_H",
+    "EXHAUSTION_LOOKBACK_H",
+    "EXHAUSTION_MOVE",
+    "MARKET_DIRECTION_BAND",
     "confirm_event",
     "hourly_series",
 ]
@@ -43,6 +47,18 @@ CONFIRM_BUCKETS: dict[str, str] = {
 MA_WINDOW = 20
 VOLUME_MULT = 1.5
 HORIZON_H = 4.0
+MARKET_DIRECTION_BAND = 0.005
+# 时效确认：入场滞后 ≤2h，且事件方向上的前 3h 已走完 ≥3% 视为“追高/衰竭”。
+MAX_ENTRY_LAG_H = 2.0
+EXHAUSTION_LOOKBACK_H = 3
+EXHAUSTION_MOVE = 0.03
+# 软权重：技术确认不直接 veto，而是输出 0..1 质量权重供 42/50 调整仓位。
+IMPACT_VOL_FLOOR = 1.0
+IMPACT_VOL_FULL = 2.0
+DIRECTION_FULL_MOVE = 0.01
+QUALITY_IMPACT_WEIGHT = 0.45
+QUALITY_DIRECTION_WEIGHT = 0.45
+QUALITY_TIMING_WEIGHT = 0.10
 
 Series = tuple[list[datetime], list[float], list[float]]
 
@@ -81,6 +97,10 @@ def hourly_series(bucket: str, series: Series | None = None) -> Series:
     return _load_klines(symbol) if symbol else ([], [], [])
 
 
+def _clamp(value: float, low: float = 0.0, high: float = 1.0) -> float:
+    return max(low, min(high, float(value)))
+
+
 def _empty(reason: str) -> dict:
     return {
         "available": False,
@@ -92,6 +112,16 @@ def _empty(reason: str) -> dict:
         "ma20": None,
         "vol_ratio": None,
         "above_ma": None,
+        "market_direction": 0,
+        "impact_confirmed": False,
+        "direction_confirmed": False,
+        "timing_ok": False,
+        "entry_lag_h": None,
+        "entry_return": None,
+        "impact_score": 0.0,
+        "direction_score": 0.0,
+        "timing_score": 0.0,
+        "quality_weight": 0.0,
     }
 
 
@@ -126,17 +156,62 @@ def confirm_event(
     avg_volume = statistics.fmean(volumes[entry - MA_WINDOW : entry])
     vol_ratio = volumes[entry] / avg_volume if avg_volume > 0 else 0.0
     above = closes[entry] > base
-    confirmed = (direction > 0 and above and vol_ratio >= VOLUME_MULT) or (
-        direction < 0 and not above and vol_ratio >= VOLUME_MULT
+    impact_confirmed = bool(vol_ratio >= VOLUME_MULT)
+    direction_confirmed = bool((direction > 0 and above) or (direction < 0 and not above))
+    confirmed = bool(impact_confirmed and direction_confirmed)
+    forward_return = closes[exit_index] / closes[entry] - 1.0
+    if forward_return > MARKET_DIRECTION_BAND:
+        market_direction = 1
+    elif forward_return < -MARKET_DIRECTION_BAND:
+        market_direction = -1
+    else:
+        market_direction = 0
+
+    entry_lag_h = (times[entry] - t0).total_seconds() / 3600.0
+    pre_end = max(0, entry - 1)
+    pre_start = max(0, pre_end - EXHAUSTION_LOOKBACK_H)
+    pre_move = closes[pre_end] / closes[pre_start] - 1.0 if closes[pre_start] > 0 else 0.0
+    exhausted = bool(
+        (direction > 0 and pre_move >= EXHAUSTION_MOVE)
+        or (direction < 0 and pre_move <= -EXHAUSTION_MOVE)
     )
+    timing_ok = bool(entry_lag_h <= MAX_ENTRY_LAG_H and not exhausted)
+    entry_return = closes[entry] / closes[entry - 1] - 1.0 if closes[entry - 1] > 0 else 0.0
+    impact_score = _clamp(
+        (vol_ratio - IMPACT_VOL_FLOOR) / (IMPACT_VOL_FULL - IMPACT_VOL_FLOOR), 0.0, 1.0
+    )
+    direction_score = _clamp(abs(entry_return) / DIRECTION_FULL_MOVE, 0.0, 1.0)
+    timing_score = 1.0 if timing_ok else 0.25
+    quality_weight = (
+        QUALITY_IMPACT_WEIGHT * impact_score
+        + QUALITY_DIRECTION_WEIGHT * direction_score
+        + QUALITY_TIMING_WEIGHT * timing_score
+    )
+    if not direction_confirmed:
+        quality_weight *= 0.3
+    elif market_direction == -direction:
+        quality_weight *= 0.5
+    if not impact_confirmed:
+        quality_weight *= 0.7
+    quality_weight = _clamp(quality_weight, 0.0, 1.0)
     return {
         "available": True,
-        "confirmed": bool(confirmed),
+        "confirmed": confirmed,
         "reason": "ok",
         "entry_ts": times[entry].isoformat(),
         "exit_ts": times[exit_index].isoformat(),
-        "forward_return": closes[exit_index] / closes[entry] - 1.0,
+        "forward_return": forward_return,
         "ma20": base,
         "vol_ratio": vol_ratio,
         "above_ma": above,
+        "market_direction": market_direction,
+        "impact_confirmed": impact_confirmed,
+        "direction_confirmed": direction_confirmed,
+        "timing_ok": timing_ok,
+        "entry_lag_h": entry_lag_h,
+        "entry_return": entry_return,
+        "impact_score": impact_score,
+        "direction_score": direction_score,
+        "timing_score": timing_score,
+        "quality_weight": quality_weight,
     }

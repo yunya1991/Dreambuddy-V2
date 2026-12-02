@@ -141,3 +141,110 @@ def test_gate_rejects_when_confirmed_net_below_rule():
     report = module.run(records, (0.25, 0.50, 0.75, 1.00))
     assert report["gate"]["hit_gate_passed"] is False  # 命中率相同，不算提升
     assert report["gate"]["passed"] is False
+
+
+def test_confirm_outputs_separate_impact_and_direction_flags():
+    times, closes, volumes = _series()
+    t0 = times[49] + timedelta(minutes=30)
+    closes[50] = 105.0
+    closes[53] = 110.0
+    volumes[50] = 20.0
+    result = confirm_event("crypto_l1l2", t0, 1, series=(times, closes, volumes))
+    assert result["impact_confirmed"] is True
+    assert result["direction_confirmed"] is True
+    assert result["market_direction"] == 1
+    assert result["timing_ok"] is True
+    assert result["confirmed"] is True
+
+
+def test_confirm_outputs_market_direction_negative_on_adverse_move():
+    times, closes, volumes = _series()
+    t0 = times[49] + timedelta(minutes=30)
+    closes[50] = 105.0
+    closes[53] = 95.0
+    volumes[50] = 20.0
+    result = confirm_event("crypto_l1l2", t0, 1, series=(times, closes, volumes))
+    assert result["direction_confirmed"] is True
+    assert result["market_direction"] == -1
+
+
+def test_confirm_unavailable_resets_new_flags():
+    result = confirm_event("us_index", datetime(2026, 6, 1, tzinfo=_UTC), 1)
+    assert result["market_direction"] == 0
+    assert result["impact_confirmed"] is False
+    assert result["direction_confirmed"] is False
+    assert result["timing_ok"] is False
+
+
+def test_timing_rejects_late_entry_across_data_gap():
+    times, closes, volumes = _series()
+    # 制造 5 小时数据缺口：事件发生后下一根 bar 来得太晚（滞后 4.5h）。
+    shifted = [
+        time if index < 50 else time + timedelta(hours=4) for index, time in enumerate(times)
+    ]
+    t0 = shifted[49] + timedelta(minutes=30)
+    closes[50] = 105.0
+    volumes[50] = 20.0
+    result = confirm_event("crypto_l1l2", t0, 1, horizon_h=6, series=(shifted, closes, volumes))
+    assert result["available"] is True
+    assert result["timing_ok"] is False
+    # 时效只作为独立字段，不改变既有 confirmed 语义。
+    assert result["confirmed"] is True
+
+
+def test_timing_rejects_exhausted_pre_move():
+    times, closes, volumes = _series()
+    t0 = times[49] + timedelta(minutes=30)
+    closes[46] = 100.0
+    closes[49] = 104.0  # 事件前 3h 已走 4% → 追高
+    closes[50] = 104.0
+    volumes[50] = 20.0
+    result = confirm_event("crypto_l1l2", t0, 1, series=(times, closes, volumes))
+    assert result["impact_confirmed"] is True
+    assert result["timing_ok"] is False
+
+
+def test_timing_ok_when_entry_prompt_and_not_exhausted():
+    times, closes, volumes = _series()
+    t0 = times[49] + timedelta(minutes=30)
+    closes[50] = 101.0
+    volumes[50] = 20.0
+    result = confirm_event("crypto_l1l2", t0, 1, series=(times, closes, volumes))
+    assert result["timing_ok"] is True
+
+
+def test_quality_weight_bounded_and_rewards_confirmation():
+    times, closes, volumes = _series()
+    t0 = times[49] + timedelta(minutes=30)
+    closes[50] = 101.0
+    closes[51] = closes[52] = closes[53] = 101.0
+    volumes[50] = 20.0
+    result = confirm_event("crypto_l1l2", t0, 1, series=(times, closes, volumes))
+    assert 0.0 <= result["quality_weight"] <= 1.0
+    assert result["quality_weight"] > 0.8
+    assert result["impact_score"] == 1.0
+    assert result["direction_score"] == 1.0
+
+
+def test_quality_weight_penalizes_wrong_direction():
+    times, closes, volumes = _series()
+    t0 = times[49] + timedelta(minutes=30)
+    closes[50] = 99.0
+    closes[51] = closes[52] = closes[53] = 99.0
+    volumes[50] = 20.0
+    result = confirm_event("crypto_l1l2", t0, 1, series=(times, closes, volumes))
+    assert result["direction_confirmed"] is False
+    assert result["quality_weight"] <= 0.35
+
+
+def test_quality_weight_penalizes_bad_timing():
+    times, closes, volumes = _series()
+    t0 = times[49] + timedelta(minutes=30)
+    closes[46] = 100.0
+    closes[49] = 104.0
+    closes[50] = 104.0
+    closes[51] = closes[52] = closes[53] = 104.0
+    volumes[50] = 20.0
+    result = confirm_event("crypto_l1l2", t0, 1, series=(times, closes, volumes))
+    assert result["timing_ok"] is False
+    assert result["quality_weight"] < 0.8

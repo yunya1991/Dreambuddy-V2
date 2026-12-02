@@ -1,5 +1,7 @@
 # SPEC — 29 事件驱动策略：二层门禁与新闻驱动（v0.1）
 
+> **历史版本提示（2026-12-02）**：本文为 v0.1 历史版本，其中“15 canonical”已过时；现行 canonical 为 **20 类**，以 [SPEC v0.4](./SPEC-29事件预处理与验证分层-v0.4.md) 与代码 `event_asset_matrix.CANONICAL_EVENT_TYPES` 为准。
+
 > **状态**：Draft（评审中）— P0-0 / P0-1 / P0-2 / P0-3 / P0-4 / P0-5 / P0-6 / P0-7 / P0-8a **全部已落地**（见 §9 状态列）；P1-1 ~ P1-11 **全部已落地**（P1-7 完成 90 天实跑：LLM 未准入，仅审计；P1-8 静态矩阵 + regime 覆盖；P1-9 技术指标仅 advisory + 权重先验校准；P1-10 四态/四象限；P1-11 vol_state/linkage 驱动分批与限额）
 > **日期**：2026-11-30（P0-8a 落地更新 2026-12-01）
 > **范围**：29-事件驱动策略系统、42-神经网络交易协调层、50-NN主矛盾评估器、22-执行引擎中心、13-通用风控模块、39-金融语义蒸馏系统、15-监控告警系统
@@ -216,7 +218,7 @@ flowchart TB
 |---|---|---|
 | `event_driven/news_event_source.py` | 新增 ✅ | 读 39 新闻产物，按 symbol/资产类聚合出 `direction` 与**脉冲**强度；按 `event_id` 单次计权（同新闻只计一次，矩阵先验为准）；情绪回写见 `news_writeback` |
 | `event_driven/news_writeback.py` | 新增 ✅ | 把 `sentiment_for_symbol` 写入消费方 `kline_data["news_sentiment_score"]`，补齐宏观轨长期空转的 news 维；无 target / 异常 FAIL-OPEN 保留原值 |
-| `event_driven/event_asset_matrix.py` | 新增 ✅ | 维护 `event_type × asset_class` 敏感度矩阵与 `sub_type` 关键词表；15 canonical × 11 桶（P0-8a 新增 `policy_support`/`policy_tightening`，美股优先，`cn_equity` 降 P1）；把新闻事件映射为"每类别带符号强度" |
+| `event_driven/event_asset_matrix.py` | 新增 ✅ | 维护 `event_type × asset_class` 敏感度矩阵与 `sub_type` 关键词表；15 canonical × 12 桶（P0-8a 新增 `policy_support`/`policy_tightening`，美股优先，`cn_equity` 降 P1）；把新闻事件映射为"每类别带符号强度" |
 | `event_driven/event_tag.py` | 新增 ✅（P0-8a） | 事件四要素标签：`actor` 权威度 / `surprise` 预期差 / `credibility` 可信度 / `capacity` 承接能力（带 `quality`）；缺 actor 或 credibility<0.4 → `tighten_only`（只收紧、不平仓）；输出 `strength_multiplier` |
 | `event_driven/event_evidence_pack.py` | 新增 | 调 54 层能力，组装"事件研究 / 周期状态 / 条件前瞻 / 跨资产"四组证据，产出带 evidence_id 的结构化包 |
 | `event_driven/stat_baseline.py` | 新增 | 纯统计规则基线（CAR 显著性 + 分位前瞻 + z），作为 LLM 的对照与降级兜底 |
@@ -385,7 +387,7 @@ _event_veto_denied(sig) -> Optional[str]
 
 1. **归一化事件类型**：39 的 `event_type/topic` → canonical（映射见 RESEARCH §3）；39 缺失的类型（fiscal_policy / sanctions / financial_stability）用关键词补。
 2. **推断 sub_type / polarity**：关键词表判定（如 加息+增长强 → `hike_growth`；战争+已发生 → `escalation`）；缺失则 `unclassified`。
-3. **查矩阵**：`sign(event_type, sub_type, bucket) ∈ {-2..+2}`；矩阵为 **15 canonical × 11 敞口桶**（P0-8a 新增 `policy_support` / `policy_tightening`；10 大类别中 crypto 拆 `crypto_l1l2` / `crypto_l3l4`），完整版见 [RESEARCH §4](./RESEARCH-事件类型与资产类别映射-v0.1.md)，代码中以常量 `EVENT_ASSET_MATRIX` 维护。
+3. **查矩阵**：`sign(event_type, sub_type, bucket) ∈ {-2..+2}`；矩阵为 **15 canonical × 12 敞口桶**（P0-8a 新增 `policy_support` / `policy_tightening`；10 大类别中 crypto 拆 `crypto_l1l2` / `crypto_l3l4`），完整版见 [RESEARCH §4](./RESEARCH-事件类型与资产类别映射-v0.1.md)，代码中以常量 `EVENT_ASSET_MATRIX` 维护。
 4. **个股级事件**（earnings / capital_action / product_tech）只作用于 `symbols` 命中的标的，不进入类别级强度。
 5. **作用域判定（`scope` 优先）**：`scope=macro`（或 `symbols` 含 `MACRO`）→ 按矩阵广播到所有 `sign≠0` 的桶；`scope=single` → 只作用命中 symbol；`scope=multi` → 逐 symbol 解析类别。新管线 `hot_news` 已无 `MACRO` 占位（0/50），`scope=macro` 占 27/50，是广播主路径；`MACRO` 仅用于兼容旧归档。
 6. **降级**：`unclassified`、单源、未证实、sub_type 缺失 → 只进入"收紧集合"，不产生 `targets`。
@@ -634,12 +636,13 @@ LLM 对最终值的影响限制在 S_stat ± 0.20 内
 
 - **目标**：把"证据包 → 每类别方向/强度"学成参数化模型，推理期不依赖 LLM。
 - **路线**：M0 矩阵+统计基线（无 ML）→ **M1 LightGBM + 等渗校准（首发）** → M2 <2M 时序编码器 → M3 LLM 教师蒸馏；M4 小 LLM LoRA 仅在具备 GPU 时评估（当前云端 CPU-only，默认不做）。
-- **特征**：事件 one-hot（type/sub_type）、54 指标（z/分位/CAR 与 t 值/前瞻分位/周期相位/相关/宽度/动量/波动/回撤）、类别 one-hot、regime 标签。当前落地 20 维：12 基础（矩阵/统计/z/类别编码/vol20/mom20/ma_dist/dd60/xs_dispersion）+ 8 项 54 证据（`ev_zscore`/`ev_percentile`/`ev_drawdown`/`ev_cycle_power`/`ev_car`/`ev_cond_pct`/`ev_vol_scale`/`ev_usable_n`，见 `event_driven/evidence_features.py`）。证据序列先按日取最后收盘并截最近 420 根，严格 `as_of`，缺失取 0。
+- **特征**：事件 one-hot（type/sub_type）、54 指标（z/分位/CAR 与 t 值/前瞻分位/周期相位/相关/宽度/动量/波动/回撤）、类别 one-hot、regime 标签。当前落地 30 维：12 基础（矩阵/统计/z/类别编码/vol20/mom20/ma_dist/dd60/xs_dispersion）+ 3 事件强度（`event_importance`/`event_is_important`/`event_surprise`，surprise 暂无 actual/expected 源按 0 占位）+ 8 项 54 证据（`ev_zscore`/`ev_percentile`/`ev_drawdown`/`ev_cycle_power`/`ev_car`/`ev_cond_pct`/`ev_vol_scale`/`ev_usable_n`，见 `event_driven/evidence_features.py`）+ 7 维跨资产证据。证据序列先按日取最后收盘并截最近 420 根，严格 `as_of`，缺失取 0。
 - **标签**：4h/24h 前瞻收益符号（方向）、MFE/MAE 与是否触发 SL（风险）、"29 拦截/平仓 vs 不动作"的反事实损益（动作价值，用 23 回测跑两遍生成）。
 - **样本**：历史新闻回放 + 证据包（严格 `as_of`）+ K 线前瞻 → `ml_data/event_samples.jsonl`。当前实盘样本≈0，首发必须靠回放造样本。
 - **训练**：purged walk-forward + embargo ≥5 交易日；regime 分层；代价敏感加权；等渗/温度校准；按事件时间切分，禁止泄漏。
 - **服务**：29 进程内懒加载（复用 `14/lib/phase_d_gateway.py:194-254` 模式），推理 <10ms；模型缺失/损坏 → 回退统计基线；产物 `models/event_model_vN.*` + `model_manifest.json`（版本/特征/指标/数据窗口/git commit）。
-- **准入**：M1 相对 M0 的 Brier 改善 ≥5% 且误平成本不升，才可 shadow；shadow 30 天达标才 live；每周离线重训，人工审核后切换。
+- **准入（双门禁）**：M1 相对 M0 的 Brier 改善 ≥5% + 赢过常数基准率 + 命中率 >55%（Brier 门禁）**与** veto 经济门禁（模型拦截 n≥30、命中 ≥55% 且高于规则、误拦 ≤45%、扣成本净收益 >0；平仓档 n≥10 才参与）同时通过才可 shadow；shadow 30 天达标才 live；每周离线重训，人工审核后切换。
+- **预注册挑战者**：`logreg_l1` 固定挑战者只与 LightGBM baseline 在 valid Brier 比较并写入重训报告，test 只记录一次、不参与选型；模型族对照未发现可稳定跑赢常数基准率的替代族，LightGBM 保留为基线。
 - **样本门槛**：有标签事件 <500 → 不训练 M1，保持 M0；500–2000 → 强正则并按「≥33 事件/特征」控制特征数（1244 事件 → ≤37 维，当前 20 维满足）；>2000 → 再评估 M2。
 - 详细依据见 [RESEARCH-专属轻量模型与训练闭环-v0.1.md](./RESEARCH-专属轻量模型与训练闭环-v0.1.md)。
 
@@ -803,7 +806,9 @@ S1 回放结论必须人工评审后才可进 S2。
 - **P2-1** 样本构造器：历史新闻回放 + 54 证据包 + 4h/24h 前瞻标签 → `event_samples.jsonl`；校验无时间泄漏、事件级切分。**（✅ 已落地：`abc_sample_builder.py` 新增 `forward_return_4h/24h` 双前瞻；2026-12-01 刷新至 2025-12-02→2026-12-01：5,011 样本 / 1,263 个有标签事件；样本行新增 `importance` 供 veto 级对照使用，4h 标签覆盖 2,368 行（日线序列限制），24h 全覆盖）**
 - **P2-2** M1 LightGBM + 校准 + manifest；对照 M0 基线，验证 Brier/命中/推理延迟/降级路径。**（✅ 管线完成、❌ 未准入：2026-12-01 用刷新样本重训，预注册 baseline（去微观）/micro 两变体，选择只看 valid Brier；24h valid：micro 0.23442 / 命中 58.37% 优于 baseline 0.24383 / 47.60%；但 test baseline Brier 0.25629 vs 基准率 0.24630（edge −4.06%）、micro 0.25365（edge −2.99%）；4h test baseline 0.25424 vs 0.24551（edge −3.55%）、micro 0.25955。均因 `brier_cal ≥ brier_base` 未过门禁 → `shadow_allowed=False`、`live_allowed=False`，保持训练态）**
 - **P2-3** M2 小序列编码器 或 M3 LLM 教师蒸馏（按样本量与收益决定是否推进）。**（决策：维持不启动，P2-3 仍阻塞。刷新样本后 24h/4h 仍无正 edge；M2 需 ≥5k 事件，M3 蒸馏须先有可验证的方向 edge）**
-- **P2-4** veto 级对照与周度增量重训闭环。**（✅ 已落地：`event_driven/veto_shadow.py` + `scripts/experiments/exp_29_veto_gain.py`；影子 `components.m1.shadow_veto` 记录规则/模型各自 would_block/would_close。24h baseline 模型拦截 n=6/命中 66.7%（规则 n=322/55.0%），micro n=400/48.0% 净收益为负；规则 close_on=0.85 单事件样本 0 次触发（importance 上限 0.8）→ 平仓档待聚合口径标定。`scripts/retrain_m1_monthly.py` + systemd 每周一检查，新增 ≥100 有标签事件或距上次 ≥35 天才重建/重训；不达标只更新 manifest/权重，绝不自动 live）**
+- **P2-4** veto 级对照与周度增量重训闭环。**（✅ 已落地：`event_driven/veto_shadow.py` + `scripts/experiments/exp_29_veto_gain.py`；影子 `components.m1.shadow_veto` 记录规则/模型各自 would_block/would_close。**2026-12-02 起 veto 指标内联进重训报告并作为硬准入**：`_veto_gate` 要求模型拦截 n≥30、命中 ≥55% 且高于规则、误拦 ≤45%、扣成本净收益 >0（平仓档 n≥10 才参与），`shadow_allowed = brier_gate and veto_gate.passed`。当期 24h 模型 n=113/命中 53.10%/误拦 46.90%（规则 54.97%）→ 未通过；规则 close_on=0.85 单事件样本覆盖不足（importance 上限 0.8）→ 平仓档待聚合口径标定。`scripts/retrain_m1_monthly.py` + systemd 每周一检查，新增 ≥100 有标签事件或距上次 ≥35 天才重建/重训；不达标只更新 manifest/权重，绝不自动 live）**
+- **P2-5** 固定挑战者对照。**（✅ 已落地：`event_driven/m1_challenger.py` 的 `logreg_l1` 只在 valid 与 LightGBM baseline 比较，test 仅记录一次；`exp_29_model_zoo.py` 模型族对照确认无稳定替代族，LightGBM 保持预注册基线）**
+- **P2-6** 基本面数据统一走 19-DAL。**（规划：29 只读消费，18 采集→19 存储；宏观/仓位/跨市场用 `get_market_macro_repo()` 读 `mm_metrics`，PM 用 `get_prediction_market_repo()`。云端实测：funding 4,284 / long_short 7,558 / derivatives_spot 15,707 / etf_flow 14,643 / 加密 OHLCV 15+ 币种 / PM 14 市场·34,460 蜡烛·9 active links 可用；**cpi/nfp/ppi actual/forecast/surprise 云端仍为 0 行**，需 18 回填。接入顺序：P0 positioning + fedwatch 预期差 → P0 宏观 surprise 回填 → P1 跨资产/价格切 DAL → P2 PM 覆盖达标后消融；每步先过覆盖率与 4 窗门禁，详见 TECHNICAL_DESIGN §7.1）**
 
 ---
 

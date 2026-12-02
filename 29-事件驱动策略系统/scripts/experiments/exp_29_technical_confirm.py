@@ -102,6 +102,10 @@ def build_records(rows: Sequence[Mapping[str, Any]], horizon_h: float = HORIZON_
                 "forward_return": forward,
                 "correct": (forward > 0) == (direction > 0),
                 "confirmed": bool(result.get("confirmed")),
+                "impact_confirmed": bool(result.get("impact_confirmed")),
+                "direction_confirmed": bool(result.get("direction_confirmed")),
+                "timing_ok": bool(result.get("timing_ok")),
+                "quality_weight": float(result.get("quality_weight") or 0.0),
                 "vol_ratio": result.get("vol_ratio"),
                 "above_ma": result.get("above_ma"),
             }
@@ -116,13 +120,34 @@ def summarize(records: Sequence[Mapping[str, Any]]) -> dict:
     hits = sum(1 for row in records if row["correct"])
     saved = [abs(float(row["forward_return"])) for row in records if row["correct"]]
     missed = [abs(float(row["forward_return"])) for row in records if not row["correct"]]
+    weights = [float(row.get("quality_weight") or 0.0) for row in records]
+    signed = [int(row.get("direction") or 1) * float(row["forward_return"]) for row in records]
+    weight_sum = sum(weights)
     return {
         "n": n,
         "hit_rate": round(hits / n, 4),
         "net": round(sum(saved) - sum(missed), 4),
         "avg_saved": round(statistics.fmean(saved), 6) if saved else 0.0,
         "avg_missed": round(statistics.fmean(missed), 6) if missed else 0.0,
+        "quality_weight_mean": round(weight_sum / n, 4),
+        "baseline_pnl_mean": round(statistics.fmean(signed), 6),
+        "weighted_pnl_mean": round(sum(w * s for w, s in zip(weights, signed, strict=True)) / n, 6),
+        "weighted_pnl_unit": (
+            round(sum(w * s for w, s in zip(weights, signed, strict=True)) / weight_sum, 6)
+            if weight_sum
+            else 0.0
+        ),
     }
+
+
+def weight_bucket_summary(records: Sequence[Mapping[str, Any]]) -> dict[str, dict]:
+    """按质量权重分桶，检验软权重是否有单调区分度。"""
+    bounds = ((0.0, 0.2), (0.2, 0.4), (0.4, 0.6), (0.6, 1.01))
+    output: dict[str, dict] = {}
+    for low, high in bounds:
+        part = [row for row in records if low <= float(row.get("quality_weight") or 0.0) < high]
+        output[f"{low:.1f}-{min(high, 1.0):.1f}"] = summarize(part)
+    return output
 
 
 def _cutoffs(
@@ -185,6 +210,7 @@ def run(records: Sequence[Mapping[str, Any]], fractions: Sequence[float]) -> dic
         verdict = "不通过：确认覆盖率不足 20%"
     return {
         "overall": {"all": overall_all, "confirmed": overall_conf},
+        "by_weight": weight_bucket_summary(records),
         "windows": windows,
         "gate": gate,
         "verdict": verdict,

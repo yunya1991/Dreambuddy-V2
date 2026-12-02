@@ -59,7 +59,7 @@ DEFAULT_TOKEN_BUDGET = 2500  # SPEC §5.5：单包 ≤2500 token
 DEFAULT_MIN_EVIDENCE_PER_CLASS = 2  # 验收 #13：任一 target 可回溯到 ≥2 条 evidence_id
 DEFAULT_LOOKBACK_DAYS = 400  # 覆盖 max(min_n)=250 + 事件窗/估计窗缓冲
 
-# 11 桶 → 代表标的（54 层按 symbol 取数）；可被 bucket_symbols 覆盖。
+# 12 桶 → 代表标的（54 层按 symbol 取数）；可被 bucket_symbols 覆盖。
 BUCKET_REPRESENTATIVE: dict[str, str] = {
     "us_index": "SPX",
     "us_stock": "NVDA",
@@ -72,6 +72,7 @@ BUCKET_REPRESENTATIVE: dict[str, str] = {
     "crypto_l1l2": "BTC",
     "crypto_l3l4": "ETH",
     "apac_index": "JP225",
+    "cn_equity": "CSI300",
 }
 
 # 跨资产相关的基准（D-A11 / D-A12 滚动相关 / 领先滞后）。
@@ -88,6 +89,7 @@ BUCKET_BENCHMARK: dict[str, str] = {
     "rates_credit": "US500",
     "fx": "DXY",
     "apac_index": "US500",
+    "cn_equity": "US500",
 }
 DEFAULT_BENCHMARK = "US500"
 

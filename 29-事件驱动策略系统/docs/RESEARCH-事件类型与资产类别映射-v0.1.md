@@ -57,7 +57,7 @@
 
 图例：`+2/+1` 强/弱利多，`−2/−1` 强/弱利空，`0` 低相关；美债列为**长端价格**（+=收益率下行）。表中的方向对应"典型子类型"（地缘=升级、货币政策=宽松/紧缩镜像、CPI=超预期）。时滞与持续性见 §5。
 
-> 代码口径：矩阵以 **11 个敞口桶**维护（10 大类别中 crypto 拆 `crypto_l1l2` / `crypto_l3l4`），桶名与 `event_asset_matrix.EXPOSURE_BUCKETS` 一致；每行必须覆盖全部 11 桶。
+> 代码口径：矩阵以 **12 个敞口桶**维护（10 大类别中 crypto 拆 `crypto_l1l2` / `crypto_l3l4`，并含 `cn_equity`），桶名与 `event_asset_matrix.EXPOSURE_BUCKETS` 一致；每行必须覆盖全部 12 桶。
 
 | 事件（典型子类型） | us_index | us_stock | us_etf | rates_credit | fx(DXY) | precious_metal | energy | industrial_metal | crypto L1/L2 | crypto L3/L4 | apac_index |
 |---|---|---|---|---|---|---|---|---|---|---|---|

@@ -33,6 +33,13 @@ from .event_asset_matrix import (
     infer_sub_type,
     resolve_targets,
 )
+from .event_consistency import (
+    aggregate_polarity_by_bucket,
+    build_event_polarity,
+    polarity_market_consistency,
+    type_polarity_consistency,
+)
+from .event_tag import compute_credibility
 from .stat_baseline import compute_stat_score
 
 __all__ = [
@@ -43,6 +50,7 @@ __all__ = [
     "DEFAULT_CLOSE_COST_BPS",
     "parse_ts",
     "forward_return",
+    "entry_forward_return",
     "trailing_zscore",
     "history_stats",
     "close_cost_for",
@@ -71,6 +79,60 @@ ZSCORE_WINDOW = 20
 # 单次平仓费用（bps）：加密含交易所手续费+滑点，传统资产取券商费+滑点
 CLOSE_COST_BPS: dict[str, float] = {"crypto_l1l2": 10.0, "crypto_l3l4": 15.0}
 DEFAULT_CLOSE_COST_BPS = 5.0
+POLARITY_MARKET_BAND = 0.005
+
+
+def _polarity_fields(
+    event: Mapping[str, Any],
+    raw_sign: int,
+    entry_return: float | None,
+    t0: datetime,
+) -> dict[str, Any]:
+    """把新闻情绪写成事件极性/一致性字段（append-only，缺失即 unknown）。"""
+    raw = event.get("sentiment")
+    if isinstance(raw, Mapping):
+        score = raw.get("score")
+        confidence = raw.get("confidence", 0.5)
+        scale = str(raw.get("scale") or "auto")
+        source = str(raw.get("source") or "news_archive")
+    elif event.get("od_policy_sentiment_0_1") is not None:
+        score = event.get("od_policy_sentiment_0_1")
+        confidence = event.get("sentiment_confidence", 0.5)
+        scale = "zero_to_one"
+        source = "news_archive"
+    else:
+        score = event.get("score")
+        confidence = event.get("sentiment_confidence", 0.5)
+        scale = "minus_one_to_one" if score is not None else "auto"
+        source = "news_archive"
+
+    polarity = build_event_polarity(
+        score,
+        confidence=confidence,
+        source=source,
+        as_of=t0.isoformat(),
+        scale=scale,
+    )
+    if entry_return is None:
+        market_direction = 0
+    elif entry_return > POLARITY_MARKET_BAND:
+        market_direction = 1
+    elif entry_return < -POLARITY_MARKET_BAND:
+        market_direction = -1
+    else:
+        market_direction = 0
+    return {
+        "event_polarity": {
+            "score": polarity.score,
+            "label": polarity.label,
+            "confidence": polarity.confidence,
+            "source": polarity.source,
+            "as_of": polarity.as_of,
+        },
+        "type_polarity_consistency": type_polarity_consistency(raw_sign, polarity),
+        "polarity_market_consistency": polarity_market_consistency(polarity, market_direction),
+        "market_direction": market_direction,
+    }
 
 
 # ── 基础工具 ──────────────────────────────────────────────────────
@@ -175,6 +237,31 @@ def forward_return(
     return float(series[j1][1]) / start - 1.0
 
 
+def entry_forward_return(
+    series: Sequence[tuple[datetime, float]],
+    t0: datetime,
+    forward_h: float = DEFAULT_FORWARD_H,
+) -> tuple[float | None, str | None]:
+    """事件后第一根 bar 入场 → t0+forward_h 的收益与 entry_ts。
+
+    与 ``forward_return`` 的区别：起点严格取 ``t0`` 之后的第一根 bar，而不是
+    ``t0`` 前最后一根 bar。用于 G1 时间契约（decision_ts = entry_ts）。
+    """
+    if not series:
+        return None, None
+    times = _times(series)
+    entry = bisect.bisect_right(times, t0)
+    if entry >= len(times):
+        return None, None
+    exit_index = bisect.bisect_right(times, t0 + timedelta(hours=float(forward_h))) - 1
+    if exit_index <= entry:
+        return None, None
+    start = float(series[entry][1])
+    if start <= 0:
+        return None, None
+    return float(series[exit_index][1]) / start - 1.0, times[entry].isoformat()
+
+
 def trailing_zscore(
     series: Sequence[tuple[datetime, float]],
     t0: datetime,
@@ -213,6 +300,62 @@ def close_cost_for(bucket: str) -> float:
 # ── 事件清洗 ──────────────────────────────────────────────────────
 
 
+_ACTOR_PATTERNS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("国务院", "政治局", "国常会"), "国务院"),
+    (("白宫",), "白宫"),
+    (("特朗普", "拜登", "总统"), "总统"),
+    (("美联储",), "美联储"),
+    (("证监会",), "证监会"),
+    (("财政部",), "财政部"),
+    (("中国人民银行", "中国央行"), "中国人民银行"),
+    (("央行",), "央行"),
+    (("商务部",), "商务部"),
+    (("工信部",), "工信部"),
+    (("发改委",), "发改委"),
+    (("海关",), "海关"),
+    (("欧佩克", "opec"), "OPEC"),
+    (("欧盟",), "欧盟"),
+    (("日本央行",), "日本央行"),
+    (("国会", "参议院", "众议院"), "国会"),
+    (("交易所",), "交易所"),
+    (("sec",), "SEC"),
+)
+_MULTI_SOURCE_KEYWORDS: tuple[str, ...] = (
+    "多家媒体",
+    "多家外媒",
+    "综合报道",
+    "多方消息",
+    "联合声明",
+    "联名",
+    "援引",
+)
+
+
+def _derive_actor(title: str) -> str | None:
+    text = str(title or "").lower()
+    for keywords, actor in _ACTOR_PATTERNS:
+        if any(keyword.lower() in text for keyword in keywords):
+            return actor
+    return None
+
+
+def _derive_source_count(title: str) -> int:
+    text = str(title or "").lower()
+    return 2 if any(keyword.lower() in text for keyword in _MULTI_SOURCE_KEYWORDS) else 1
+
+
+def _enrich_source_fields(event: dict, title: str) -> None:
+    """从标题派生 actor/source_count/credibility；缺失不臆造（credibility 仅由 actor 推）。"""
+    if not event.get("actor"):
+        actor = _derive_actor(title)
+        if actor:
+            event["actor"] = actor
+    if event.get("source_count") is None:
+        event["source_count"] = _derive_source_count(title)
+    if event.get("credibility") is None and event.get("actor"):
+        event["credibility"] = compute_credibility(str(event["actor"]))
+
+
 def dedup_events(
     items: Iterable[Mapping[str, Any]],
     *,
@@ -239,17 +382,21 @@ def dedup_events(
         if key in seen:
             continue
         seen.add(key)
-        events.append(
-            {
-                "event_id": str(
-                    item.get("event_id") or item.get("id") or f"{event_type}-{moment.isoformat()}"
-                ),
-                "ts": moment.isoformat(),
-                "event_type": event_type,
-                "title": title,
-                "importance": item.get("importance"),
-            }
-        )
+        event = {
+            "event_id": str(
+                item.get("event_id") or item.get("id") or f"{event_type}-{moment.isoformat()}"
+            ),
+            "ts": moment.isoformat(),
+            "event_type": event_type,
+            "title": title,
+            "importance": item.get("importance"),
+        }
+        # 来源门/极性所需字段：存在才透传，缺失不臆造（tier5 由 prefilter fail-closed）。
+        for field in ("actor", "credibility", "source_count", "sentiment", "record_id"):
+            if item.get(field) is not None:
+                event[field] = item[field]
+        _enrich_source_fields(event, title)
+        events.append(event)
     events.sort(key=lambda e: (e["ts"], e["event_id"]))
     return events
 
@@ -348,6 +495,7 @@ def build_samples(
     per_bucket: dict[str, int] = {}
     dropped_no_series = 0
     dropped_no_forward = 0
+    dropped_no_entry_label = 0
     skipped_no_target = 0
     events_targeted = 0
     dates_by_type: dict[str, list[str]] = {}
@@ -408,7 +556,15 @@ def build_samples(
             if fwd is None:
                 dropped_no_forward += 1
                 continue
+            entry_fwd, entry_ts = entry_forward_return(series, t0, forward_h)
+            # 无 entry 后收益时保留样本（旧标签仍可用），但 confirm 字段写 None；
+            # G1/G2 只对非 None 行判定，缺失不臆造。
+            if entry_fwd is None:
+                dropped_no_entry_label += 1
             multi = {_tag(hours): forward_return(series, t0, hours) for hours in requested}
+            entry_multi = {
+                _tag(hours): entry_forward_return(series, t0, hours)[0] for hours in requested
+            }
             price_features = trailing_features(series, t0)
 
             key = (event_type, bucket)
@@ -433,16 +589,27 @@ def build_samples(
             if zscore is not None:
                 stat["zscore"] = round(zscore, 6)
 
+            polarity_fields = _polarity_fields(event, raw_sign, entry_fwd, t0)
             row: dict[str, Any] = {
                 "event_id": str(event.get("event_id") or f"{event_type}-{t0.isoformat()}"),
                 "asset_class": bucket,
                 "matrix_score": round(raw_sign / 2.0, 6),
+                **polarity_fields,
                 "stat": stat,
                 "llm": None,
                 "forward_return": round(fwd, 8),
                 **{
                     f"forward_return_{tag}": (round(value, 8) if value is not None else None)
                     for tag, value in multi.items()
+                },
+                # G1 口径：从 entry_ts（t0 后第一根 bar）起算；旧 forward_return_* 保留兼容。
+                "forward_return_confirm": (round(entry_fwd, 8) if entry_fwd is not None else None),
+                "entry_ts": entry_ts,
+                **{
+                    f"forward_return_confirm_{tag}": (
+                        round(value, 8) if value is not None else None
+                    )
+                    for tag, value in entry_multi.items()
                 },
                 "close_cost": close_cost_for(bucket),
                 "ts": t0.isoformat(),
@@ -452,6 +619,10 @@ def build_samples(
                 "importance": event.get("importance"),
                 "features": price_features,
             }
+            # 来源门字段透传（仅存在时写入，保持旧样本形状兼容）。
+            for field in ("actor", "credibility", "source_count"):
+                if event.get(field) is not None:
+                    row[field] = event[field]
             if micro_provider is not None:
                 try:
                     row["micro_features"] = dict(
@@ -491,8 +662,10 @@ def build_samples(
         "skipped_no_target": skipped_no_target,
         "dropped_no_series": dropped_no_series,
         "dropped_no_forward": dropped_no_forward,
+        "dropped_no_entry_label": dropped_no_entry_label,
         "per_event_type": per_event_type,
         "per_bucket": per_bucket,
+        "polarity_by_bucket": aggregate_polarity_by_bucket(samples),
         "first_day": samples[0]["ts"][:10] if samples else None,
         "last_day": samples[-1]["ts"][:10] if samples else None,
         "buckets_available": sorted(

@@ -143,6 +143,22 @@ def adapt_archive_row(
     for key in ("source_count", "scope", "symbols"):
         if row.get(key) is not None:
             item[key] = row[key]
+    item["record_id"] = item["id"]
+    sentiment = row.get("sentiment")
+    if isinstance(sentiment, Mapping):
+        item["sentiment"] = dict(sentiment)
+    else:
+        metrics = row.get("metrics") if isinstance(row.get("metrics"), Mapping) else {}
+        value = row.get("od_policy_sentiment_0_1")
+        if value is None:
+            value = metrics.get("od_policy_sentiment_0_1")
+        if value is not None:
+            item["sentiment"] = {
+                "score": value,
+                "confidence": 0.5,
+                "scale": "zero_to_one",
+                "source": "news_archive",
+            }
     if taxonomy is not None:
         tags = taxonomy.classify_event(
             item["title"], str(row.get("description") or ""), legacy_type=raw_type

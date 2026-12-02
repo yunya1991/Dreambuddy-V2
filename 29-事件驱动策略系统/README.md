@@ -32,7 +32,7 @@
 
 | 模块 | 职责 |
 |------|------|
-| `event_asset_matrix` | 事件 canonical 归一 + sub_type 推断 + 11 桶 sign 矩阵 |
+| `event_asset_matrix` | 事件 canonical 归一 + sub_type 推断 + 12 桶 sign 矩阵 |
 | `news_event_source` | 39 新闻 → 类别方向/脉冲强度 + `news_sentiment_score` |
 | `news_writeback` | 情绪回写 23/29 `kline_data`（仅命中桶覆盖） |
 | `event_gate_runner` | VetoState 1.2、0.75/0.55 滞回、`close=0.85` 分档、原子写、审计、激活通知 |
@@ -72,7 +72,7 @@
 ├── event_driven/
 │   ├── __init__.py
 │   ├── event_driven_strategy.py   # v1.0 EventDrivenStrategy（只读）+ 遗留 Trader
-│   ├── event_asset_matrix.py      # v2.0 事件→11 桶矩阵
+│   ├── event_asset_matrix.py      # v2.0 事件→12 桶矩阵
 │   ├── news_event_source.py       # v2.0 新闻聚合
 │   ├── news_writeback.py          # v2.0 情绪回写
 │   ├── event_gate_runner.py       # v2.0 VetoState 状态机

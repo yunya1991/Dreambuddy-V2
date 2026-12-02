@@ -21,6 +21,7 @@ from event_driven.abc_sample_builder import (
     build_samples,
     close_cost_for,
     dedup_events,
+    entry_forward_return,
     forward_return,
     history_stats,
     trailing_zscore,
@@ -97,6 +98,101 @@ def test_dedup_accepts_ms_timestamp_and_drops_bad_rows():
     assert events[0]["event_type"] == "monetary_policy"
 
 
+def test_dedup_derives_actor_and_credibility_from_title():
+    events = dedup_events(
+        [
+            {
+                "ts": "2025-09-01T10:00:00+00:00",
+                "event_type": "geopolitical_conflict",
+                "title": "白宫宣布中东冲突全面升级",
+            }
+        ]
+    )
+    assert events[0]["actor"] == "白宫"
+    assert events[0]["credibility"] >= 0.4
+    assert events[0]["source_count"] == 1
+
+
+def test_dedup_detects_multi_source_phrase():
+    events = dedup_events(
+        [
+            {
+                "ts": "2025-09-01T10:00:00+00:00",
+                "event_type": "geopolitical_conflict",
+                "title": "多家媒体综合报道：中东冲突升级",
+            }
+        ]
+    )
+    assert events[0]["source_count"] == 2
+    assert events[0].get("actor") is None
+
+
+def test_dedup_defaults_single_source_without_actor():
+    events = dedup_events(
+        [
+            {
+                "ts": "2025-09-01T10:00:00+00:00",
+                "event_type": "monetary_policy",
+                "title": "美联储降息25个基点",
+            }
+        ]
+    )
+    assert events[0]["actor"] == "美联储"
+    assert events[0]["source_count"] == 1
+
+
+def test_source_fields_propagate_to_samples():
+    """来源门字段（actor/credibility/source_count）必须透传到样本行。"""
+    start = datetime(2025, 9, 1, tzinfo=_UTC)
+    series = [(start + timedelta(hours=i), 100.0 + i) for i in range(72)]
+    items = [
+        {
+            "ts": (start + timedelta(hours=2)).isoformat(),
+            "event_type": "geopolitical_conflict",
+            "title": "中东爆发全面战争",
+            "actor": "白宫",
+            "credibility": 0.95,
+            "source_count": 3,
+        }
+    ]
+    events = dedup_events(items)
+    assert events[0]["actor"] == "白宫"
+    assert events[0]["source_count"] == 3
+    result = build_samples(events, {"crypto_l1l2": series}, forward_h=24, horizons=(4, 24))
+    row = result["samples"][0]
+    assert row["actor"] == "白宫"
+    assert row["credibility"] == 0.95
+    assert row["source_count"] == 3
+
+
+def test_dedup_propagates_sentiment_to_polarity():
+    """归档情绪经 dedup → build_samples 后必须写入 event_polarity。"""
+    start = datetime(2025, 9, 1, tzinfo=_UTC)
+    series = [(start + timedelta(hours=i), 100.0 + i) for i in range(72)]
+    items = [
+        {
+            "id": "news-1",
+            "ts": (start + timedelta(hours=2)).isoformat(),
+            "event_type": "monetary_policy",
+            "title": "美联储降息落地",
+            "sentiment": {
+                "score": 0.8,
+                "confidence": 0.7,
+                "scale": "minus_one_to_one",
+                "source": "finbert_backfill",
+            },
+        }
+    ]
+    events = dedup_events(items)
+    assert events[0]["sentiment"]["score"] == 0.8
+    result = build_samples(events, {"crypto_l1l2": series}, forward_h=24, horizons=(4, 24))
+    row = result["samples"][0]
+    assert row["event_polarity"]["score"] == pytest.approx(0.9)
+    assert row["event_polarity"]["label"] == "bullish"
+    assert row["event_polarity"]["source"] == "finbert_backfill"
+    assert row["type_polarity_consistency"] == "aligned"
+
+
 # ── 2. 前瞻收益 ───────────────────────────────────────────────────
 
 
@@ -114,6 +210,37 @@ def test_forward_return_none_when_no_new_bar_or_before_series():
     assert forward_return(series, datetime(2025, 9, 3, 0, tzinfo=_UTC), 24.0) is None
     assert forward_return(series, datetime(2025, 8, 31, tzinfo=_UTC), 24.0) is None
     assert forward_return([], datetime(2025, 9, 1, tzinfo=_UTC), 24.0) is None
+
+
+def test_entry_forward_return_excludes_pre_event_bar():
+    """G1：entry 必须严格取 t0 之后第一根 bar，不能用 t0 前最后一根。"""
+    start = datetime(2025, 9, 1, tzinfo=_UTC)
+    times = [start + timedelta(hours=i) for i in range(6)]
+    closes = [100.0, 110.0, 121.0, 121.0, 121.0, 121.0]
+    t0 = start + timedelta(minutes=30)
+    legacy = forward_return(list(zip(times, closes, strict=True)), t0, 2.0)
+    entry, entry_ts = entry_forward_return(list(zip(times, closes, strict=True)), t0, 2.0)
+    assert legacy == pytest.approx(0.21)
+    assert entry == pytest.approx(0.1)
+    assert entry_ts == times[1].isoformat()
+
+
+def test_build_samples_emits_entry_labels():
+    """样本必须携带 entry_ts 与 forward_return_confirm_*，供 G1/G2 使用。"""
+    start = datetime(2025, 9, 1, tzinfo=_UTC)
+    series = [(start + timedelta(hours=i), 100.0 + i) for i in range(72)]
+    events = [
+        {
+            "ts": (start + timedelta(minutes=30)).isoformat(),
+            "event_type": "monetary_policy",
+            "title": "美联储宣布降息25个基点",
+        }
+    ]
+    result = build_samples(events, {"crypto_l1l2": series}, forward_h=24, horizons=(4, 24))
+    row = result["samples"][0]
+    assert row["entry_ts"] == series[1][0].isoformat()
+    assert row["forward_return_confirm"] == pytest.approx(row["forward_return_confirm_24h"])
+    assert row["forward_return_confirm_4h"] is not None
 
 
 # ── 3. zscore 无未来数据 ──────────────────────────────────────────
@@ -143,6 +270,52 @@ def test_history_stats_requires_two_points():
     mean, t_value = history_stats([0.01, 0.02])
     assert mean == pytest.approx(0.015)
     assert t_value > 0
+
+
+# ── 5. 事件极性/一致性写入样本 ────────────────────────────────────
+
+
+def test_sample_writes_event_polarity_and_consistency():
+    start = datetime(2025, 9, 1, tzinfo=_UTC)
+    series = [(start + timedelta(hours=i), 100.0 + i) for i in range(72)]
+    events = [
+        {
+            "ts": (start + timedelta(hours=2)).isoformat(),
+            "event_type": "monetary_policy",
+            "title": "美联储降息落地",
+            "sentiment": {
+                "score": 0.9,
+                "confidence": 0.8,
+                "scale": "zero_to_one",
+                "source": "unit-test",
+            },
+        }
+    ]
+    result = build_samples(events, {"crypto_l1l2": series}, forward_h=24, horizons=(4, 24))
+    row = result["samples"][0]
+    assert row["event_polarity"]["label"] == "bullish"
+    assert row["event_polarity"]["confidence"] == 0.8
+    assert row["type_polarity_consistency"] == "aligned"
+    assert row["polarity_market_consistency"] == "aligned"
+    assert row["market_direction"] == 1
+
+
+def test_sample_without_sentiment_writes_unknown():
+    start = datetime(2025, 9, 1, tzinfo=_UTC)
+    series = [(start + timedelta(hours=i), 100.0 + i) for i in range(72)]
+    events = [
+        {
+            "ts": (start + timedelta(hours=2)).isoformat(),
+            "event_type": "monetary_policy",
+            "title": "美联储降息落地",
+        }
+    ]
+    result = build_samples(events, {"crypto_l1l2": series}, forward_h=24, horizons=(4, 24))
+    row = result["samples"][0]
+    assert row["event_polarity"]["label"] == "unknown"
+    assert row["event_polarity"]["confidence"] == 0.0
+    assert row["type_polarity_consistency"] == "unknown"
+    assert row["polarity_market_consistency"] == "unknown"
 
 
 def test_build_samples_stat_excludes_own_outcome():

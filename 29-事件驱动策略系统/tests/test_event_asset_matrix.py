@@ -7,7 +7,7 @@ RESEARCH: docs/RESEARCH-事件类型与资产类别映射-v0.1.md §3-§8
 
 约定契约:
     CANONICAL_EVENT_TYPES : frozenset[str]        12 个 canonical + unclassified
-    EXPOSURE_BUCKETS      : tuple[str, ...]       11 个敞口桶（10 类中 crypto 拆 L1/L2 与 L3/L4）
+    EXPOSURE_BUCKETS      : tuple[str, ...]       12 个敞口桶（crypto 拆 L1/L2 与 L3/L4，含 cn_equity）
     EVENT_ASSET_MATRIX    : dict[event_type, dict[sub_type, dict[bucket, int]]]
     canonical_event_type(raw, *, topic=None, title=None) -> str
     infer_sub_type(event_type, title) -> str | None
@@ -25,7 +25,7 @@ from __future__ import annotations  # noqa: I001
 
 import pytest
 
-# 研究文档 §4 的 11 个敞口桶（crypto 按弹性拆两层）
+# 研究文档 §4 的 12 个敞口桶（crypto 按弹性拆两层，含 cn_equity）
 EXPECTED_BUCKETS = {
     "us_index",
     "us_stock",
@@ -58,6 +58,12 @@ EXPECTED_CANONICAL = {
     "product_tech",
     "policy_support",
     "policy_tightening",
+    # v0.5 新增传统金融分类
+    "commodity_supply",
+    "sovereign_credit",
+    "election_politics",
+    "market_structure",
+    "fund_flow",
     "unclassified",
 }
 
@@ -86,7 +92,7 @@ def test_exposure_buckets_complete():
 
 
 def test_matrix_rows_cover_all_buckets():
-    """每个 (event_type, sub_type) 行必须覆盖全部 11 个敞口桶。"""
+    """每个 (event_type, sub_type) 行必须覆盖全部 12 个敞口桶。"""
     m = _mod()
     assert set(m.EVENT_ASSET_MATRIX.keys()) == EXPECTED_CANONICAL
     for et, rows in m.EVENT_ASSET_MATRIX.items():
@@ -143,6 +149,24 @@ def test_canonical_event_type_unknown_falls_back():
     assert m.canonical_event_type("never_seen_type", topic=None, title=None) == "unclassified"
 
 
+@pytest.mark.parametrize(
+    "raw,title,expected",
+    [
+        ("", "OPEC 宣布减产 100 万桶/日", "commodity_supply"),
+        ("", "EIA 原油库存超预期增加", "commodity_supply"),
+        ("", "穆迪下调美国主权评级", "sovereign_credit"),
+        ("", "法国国民议会选举进入第二轮", "election_politics"),
+        ("", "标普指数季度再平衡生效", "market_structure"),
+        ("", "美国比特币现货ETF净流入创纪录", "fund_flow"),
+        ("commodity.supply", "OPEC+ 延长减产", "commodity_supply"),
+        ("market.rebalance", "指数再平衡", "market_structure"),
+    ],
+)
+def test_canonical_event_type_v05_new_types(raw, title, expected):
+    m = _mod()
+    assert m.canonical_event_type(raw, title=title) == expected
+
+
 def test_39_dotted_labels_route_to_canonical():
     """G-02：39 新增点分叶子 → canonical，且 sub_type 可推断。"""
     m = _mod()
@@ -181,6 +205,43 @@ def test_infer_sub_type_keywords(event_type, title, expected):
 def test_infer_sub_type_returns_none_when_unknown():
     m = _mod()
     assert m.infer_sub_type("macro_data", "今日天气晴朗") is None
+
+
+@pytest.mark.parametrize(
+    "event_type,title,expected",
+    [
+        ("macro_data", "美国二季度GDP大幅低于预期", "growth_weak"),
+        ("macro_data", "美国二季度GDP超预期增长", "growth_strong"),
+        ("macro_data", "美国8月PMI回落至荣枯线下方", "activity_weak"),
+        ("macro_data", "美国8月PMI超预期回升", "activity_strong"),
+        ("commodity_supply", "OPEC+ 宣布减产", "supply_cut"),
+        ("commodity_supply", "EIA 库存超预期增加", "supply_increase"),
+        ("sovereign_credit", "穆迪下调某国主权评级", "downgrade"),
+        ("sovereign_credit", "标普上调某国主权评级", "upgrade"),
+        ("election_politics", "反对党赢得大选", "resolution"),
+        ("election_politics", "组阁谈判陷入僵局", "uncertainty"),
+        ("market_structure", "交易所触发熔断暂停交易", "disruption"),
+        ("market_structure", "标普指数季度再平衡", "rebalance"),
+        ("fund_flow", "比特币现货ETF净流入5亿美元", "inflow"),
+        ("fund_flow", "比特币现货ETF净流出创纪录", "outflow"),
+    ],
+)
+def test_infer_sub_type_v05_new_types(event_type, title, expected):
+    m = _mod()
+    assert m.infer_sub_type(event_type, title) == expected
+
+
+def test_new_types_are_not_tighten_only():
+    m = _mod()
+    for event_type, sub_type in (
+        ("commodity_supply", "supply_cut"),
+        ("sovereign_credit", "downgrade"),
+        ("election_politics", "uncertainty"),
+        ("market_structure", "disruption"),
+        ("fund_flow", "inflow"),
+    ):
+        assert m.is_tighten_only(event_type, sub_type) is False
+        assert m.sign(event_type, sub_type, "us_index") != 0
 
 
 # ================================================================
