@@ -73,6 +73,111 @@ def test_semantic_snapshot_from_decisions(tmp_path: Path) -> None:
     assert "dreambuddy_main_nn_evidence_sources_ok 2" in text
 
 
+def test_per_token_bus_family_and_macro_metrics(tmp_path: Path) -> None:
+    """43 逐币发布、总线分源、50 家族权重/碰撞、40 宏观约束的核心监控点。"""
+    now = datetime.now(timezone.utc).isoformat()
+    rt43 = tmp_path / "43-战略承接推演层" / "runtime"
+    rt43.mkdir(parents=True)
+    per_token = [
+        {"symbol": "BTC/USDT", "payload": {"default_ratio": 0.08}},
+        {"symbol": "ETH/USDT", "payload": {"default_ratio": 0.12}},
+    ]
+    (rt43 / "strategic_extension_signals.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in per_token) + "\n", encoding="utf-8"
+    )
+
+    rt42 = tmp_path / "42-神经网络交易协调层" / "runtime"
+    rt42.mkdir(parents=True)
+    bus = {
+        "generated_at": now,
+        "sources": ["strategic_extension", "bdsm", "11-bcrm-tactical"],
+        "signal_count": 4,
+        "rejected_count": 0,
+        "signals": [
+            {"source": "strategic_extension"},
+            {"source": "strategic_extension"},
+            {"source": "bdsm"},
+            {"source": "11-bcrm-tactical"},
+        ],
+    }
+    (rt42 / "bus_state.json").write_text(json.dumps(bus), encoding="utf-8")
+
+    rt50 = tmp_path / "50-NN主矛盾评估器" / "runtime"
+    rt50.mkdir(parents=True)
+    decisions = [
+        {
+            "ts": now,
+            "symbol": "BTC-USDT-SWAP",
+            "mode": "shadow",
+            "confidence": 0.6,
+            "payload": {
+                "path_count": 2,
+                "paths": [
+                    {
+                        "source": "43-strategic",
+                        "direction": "long",
+                        "confidence": 0.8,
+                        "dimension": "D1",
+                        "weight": 0.10,
+                    },
+                    {
+                        "source": "11-bdsm",
+                        "direction": "long",
+                        "confidence": 0.8,
+                        "dimension": "C6",
+                        "weight": 0.15,
+                    },
+                ],
+                "coordination_events": [{"type": "collision", "conflict": True}],
+            },
+        },
+        {
+            "ts": now,
+            "symbol": "ETH-USDT-SWAP",
+            "mode": "shadow",
+            "confidence": 0.5,
+            "payload": {
+                "path_count": 1,
+                "paths": [
+                    {
+                        "source": "11-bcrm-tactical",
+                        "direction": "short",
+                        "confidence": 0.8,
+                        "dimension": "D3",
+                        "weight": 0.20,
+                    }
+                ],
+                "coordination_events": [],
+            },
+        },
+    ]
+    (rt50 / "decisions.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in decisions) + "\n", encoding="utf-8"
+    )
+
+    rt40 = tmp_path / "40-周期神经网络系统"
+    rt40.mkdir(parents=True)
+    (rt40 / "macro_constraint.json").write_text(
+        json.dumps({"generated_at": now, "gross_cap": 1.0}), encoding="utf-8"
+    )
+
+    text = "\n".join(Collector(tmp_path, _CFG, _DOMAINS).main_nn_metrics())
+
+    assert "dreambuddy_main_nn_strategic_per_token_present 1" in text
+    assert "dreambuddy_main_nn_strategic_per_token_symbols 2" in text
+    assert "dreambuddy_main_nn_strategic_publish_rate 0.0833" in text
+    assert "dreambuddy_main_nn_strategic_max_default_ratio 0.12" in text
+    assert "dreambuddy_main_nn_strategic_default_ratio_ok 1" in text
+    assert 'dreambuddy_main_nn_bus_source_signal_count{source="43-strategic"} 2' in text
+    assert 'dreambuddy_main_nn_bus_source_signal_count{source="11-bdsm"} 1' in text
+    assert 'dreambuddy_main_nn_bus_source_signal_count{source="11-bcrm-tactical"} 1' in text
+    assert "dreambuddy_main_nn_decision_43_coverage_ratio 0.5" in text
+    assert "dreambuddy_main_nn_decision_collision_count 1" in text
+    assert 'dreambuddy_main_nn_decision_source_weight{source="43-strategic"} 0.1' in text
+    assert "dreambuddy_main_nn_macro_constraint_present 1" in text
+    assert "dreambuddy_main_nn_macro_constraint_stale 0" in text
+
+
 def test_p2_join_and_attach_ratios(tmp_path: Path) -> None:
     runtime = tmp_path / "50-NN主矛盾评估器" / "runtime"
     runtime.mkdir(parents=True)

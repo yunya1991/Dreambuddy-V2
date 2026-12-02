@@ -1503,14 +1503,14 @@ SL/TP 补挂新鲜度不进 watchdog（无持仓时本就不写审计），由 P
 | M1 | 宏观/资金数据就绪 | `40/scripts/p1_real_cycle.py`、`p3_fund_flow.py`、`p3_smart_money.py` | FRED、ccxt、yfinance | 周期原始序列、资金流分量 | `(source, as_of)` | 数据源断供 → `stale=true` 静默降级 |
 | M2 | 周期与板块判定 | `40/scripts/p1_ma200_anchor.py`、`p2_asset_rotation.py`、`p2_divergence.py`、`p3_sector_transmission.py` | 宏观序列 + 价格 | `cycle_state.json`、`asset_rotation.json`、`sector_transmission.json` | `(symbol, as_of)` | 置信度掉档、背离不计数、`data_coverage=partial` |
 | M3 | 战略承接 | `43/strategic_extension/cycle_state_adapter.py`、`five_domain_feature_computer.py`、`sentiment_channel.py` | 40 产出、18 F&G | 五维分数、`merrill_phase`、`regime` | `(asset_class, as_of)` | `CYCLE_STATE_BRIDGE=0` 或超 7d → 全维 fallback 中性 50 |
-| M4 | 四档决策与发布 | `43/strategic_extension/signal_publisher.py` | 五维总分、war_state | `runtime/strategic_extension_signal.json` | `signal_id` | 信号过期未刷新、`shadow` 恒 true、`war_state` 恒 FREEZE |
-| M5 | 总线归一化 | `42/signal_bus.py`、`42/adapters/*.py` | 各子系统产物 | `runtime/bus_state.json` | `signal_id` | F4 全丢弃、单源缺失、别名双写 |
+| M4 | 四档决策与发布 | `43/strategic_extension/signal_publisher.py`、`43/scripts/publish_per_token.py`、`per_token_pipeline.py` | 五维总分、war_state、逐币证据 | `runtime/strategic_extension_signal.json`、`runtime/strategic_extension_signals.jsonl` | `signal_id` | 信号过期未刷新、`shadow` 恒 true、逐币 JSONL 缺失/覆盖率低、`default_ratio` 超 0.40 |
+| M5 | 总线归一化 | `42/signal_bus.py`、`42/adapters/*.py` | 各子系统产物 | `runtime/bus_state.json` | `signal_id` | F4 全丢弃、单源缺失、别名双写、43/BCRM2.0/BDSM 分源数量为 0 |
 | M6 | 证据就绪 | `50/adapters/bus_reader.py`、`prior_reader.py`、`constraint_loader.py` | 总线快照、40 先验、40/43 约束 | evidence 列表、约束包络 | `trace_id`（**起点**） | 可用源 <6、TTL 过期、先验陈旧 |
 | M7 | 触发/防抖 | `50/core/trigger_flap.py` | evidence、时间窗 | 是否进入裁决 | `trace_id` | 长期不触发且无计数 |
 | M8 | 路径合成 | `50/core/path_synthesis.py`、`factor_priors_overlay` | evidence | `paths[]` | `trace_id` | path=0、confidence=0 |
 | M9 | 四维裁决 | `50/core/w4.py:adjudicate`（`dimension_forces/macro_force/resonance_sensor` 为 WP-R1 预留，**未接入主链、权重 0**） | paths、reconciliation | `w4{force,urgency,consistency,impact,total,direction,conflict_flag}` | 决策 payload | 全 neutral/NaN、`conflict_flag` 恒 false |
 | M10 | 支配与主矛盾 | `50/core/dominance.py:resolve_dominance` + `w4.conflict_flag`（`contradiction.py` 为 WP-R1 预留） | paths | `overall_leader`、`overall_fallback_argmax`、`conflict_flag` | 决策 payload | leader 为空、长期 `fallback_argmax` |
-| M11 | 约束钳位与决策 | `50/core/constraints.py`、`core/decision.py`、`shadow_decision.py` | paths、约束 | `FinalDecisionSignal` → `runtime/decisions.jsonl` | `decision_id`（**chain_id 起点**） | 约束缺字段 → 过度放开；mode 错标 |
+| M11 | 约束钳位与决策 | `50/core/constraints.py`、`core/decision.py`、`shadow_decision.py` | paths（含家族权重）、约束 | `FinalDecisionSignal` → `runtime/decisions.jsonl`（path 记录 weight/source_share/family） | `decision_id`（**chain_id 起点**） | 约束缺字段 → 过度放开；mode 错标；43 权重为 0/决策覆盖率低；碰撞事件缺失 |
 | M12 | live 过滤与出箱 | `50/tools/run_live.py` | shadow 决策 | `runtime/live/outbox.jsonl`、`latest.json` | `decision_id` | 过期证据静默丢、只产 `MULTI` 级 |
 | M13 | 执行复核 | `22/x1_live_executor.py`、`22/risk_bridge.py` | outbox 决策 | execute / skip（含归因） | `decision_id` | skip 无归因、`size_zero`、幂等误吞 |
 | M14 | 下单与回报归因 | `22/executors/live_order_bridge.py`、`position_ledger.py`、`sltp_reconcile.py`、`50/tools/live_attribution.py` | 执行决策 | `22/audit/x1_live_fills.jsonl`、`position_ledger.db`、归因行 | `order_id`/`fill_id` | 成交不回带 `decision_id`、SL/TP 缺失、join 失败 |
@@ -1600,8 +1600,19 @@ trace_id（M6 生成，贯穿 M6→M11）
 | `dreambuddy_main_nn_strategic_total{asset_class}` | 43 信号 | 五维总分是否恒 51 |
 | `dreambuddy_main_nn_strategic_war_state{asset_class,state}` | 43 信号 | FREEZE 是否长期不解冻 |
 | `dreambuddy_main_nn_strategic_shadow` | 43 信号 | 影子门禁是否长期 true |
+| `dreambuddy_main_nn_strategic_per_token_present` | `43/runtime/strategic_extension_signals.jsonl` | 逐币 JSONL 是否存在 |
+| `dreambuddy_main_nn_strategic_per_token_symbols` | 同上 | 逐币发布标的数 |
+| `dreambuddy_main_nn_strategic_publish_rate` | 逐币标的数 / 池大小(24) | 可发布率（应 ≥0.80） |
+| `dreambuddy_main_nn_strategic_max_default_ratio` | 逐币 payload `default_ratio` 最大值 | 默认值占比（应 ≤0.40） |
+| `dreambuddy_main_nn_strategic_default_ratio_ok` | 同上 | 1=未超阈值 |
+| `dreambuddy_main_nn_bus_source_signal_count{source}` | `42/runtime/bus_state.json` signals | 43/BCRM2.0/BDSM/40 分源信号数 |
 | `dreambuddy_main_nn_bus_sources_ok` | `42/runtime/bus_state.json` | 可用源数（应 ≥6） |
 | `dreambuddy_main_nn_bus_reject_ratio` | 同上 | 过滤器拒绝率 |
+| `dreambuddy_main_nn_macro_constraint_present` | `40/macro_constraint.json` | 40 宏观约束产物是否存在 |
+| `dreambuddy_main_nn_macro_constraint_age_seconds` / `_stale` | 同上 | 产物新鲜度 |
+| `dreambuddy_main_nn_decision_43_coverage_ratio` | decisions payload paths | 含 43 path 的决策占比（应 ≥0.80） |
+| `dreambuddy_main_nn_decision_collision_count` | decisions `coordination_events` | 碰撞事件数（同币跨家族） |
+| `dreambuddy_main_nn_decision_source_weight{source}` | decisions path `weight` | 43/BCRM2.0/BDSM 实际权重（43 应为 0.10） |
 | `dreambuddy_main_nn_evidence_sources_ok` | decisions payload 的 paths 去重 `source`（聚合取 max） | 参与裁决的源数 |
 | `dreambuddy_main_nn_path_count` | decisions payload `path_count`（聚合取 max） | 路径是否为 0 |
 | `dreambuddy_main_nn_dimension_neutral_ratio` | decisions payload paths `confidence<0.1` 占比 | 是否大面积 neutral |
@@ -1706,14 +1717,14 @@ trace_id（M6 生成，贯穿 M6→M11）
 | M1 | `main_nn_cycle_stale`、数据源错误计数 | `ArtifactStale` | `40/cycle_state.json` 的 `data_coverage/stale` |
 | M2 | `cycle_confidence`、`artifact_age{cycle_state}` | `ArtifactStale` | `40/cycle_state.json`、`sector_transmission.json` |
 | M3 | `strategic_total`、`constraint_degraded` | `MainNNStrategicFallbackDominant`(P1) | `43/runtime/strategic_extension_signal.json` 的 `semantic_view` |
-| M4 | `strategic_war_state`、`strategic_shadow` | `Publish43Stale`、`MainNNStrategicFallbackDominant` | `43/runtime/shadow_gate_state.json`；`journalctl -u dreambuddy-43-strategic-publish` |
-| M5 | `bus_sources_ok`、`bus_reject_ratio` | `BusStale`、`BusSourceMissing`、`BusCriticalSourceMissing` | `42/runtime/bus_state.json` |
+| M4 | `strategic_war_state`、`strategic_shadow`、`strategic_per_token_*`、`strategic_publish_rate` | `Publish43Stale`、`MainNNStrategicFallbackDominant`、`MainNNStrategicPerTokenMissing`、`MainNNStrategicPublishRateLow`、`MainNNStrategicDefaultRatioHigh` | `43/runtime/shadow_gate_state.json`、`strategic_extension_signals.jsonl`；`journalctl -u dreambuddy-43-strategic-publish` |
+| M5 | `bus_sources_ok`、`bus_reject_ratio`、`bus_source_signal_count` | `BusStale`、`BusSourceMissing`、`BusCriticalSourceMissing`、`MainNNBusStrategicSourceMissing` | `42/runtime/bus_state.json` |
 | M6 | `evidence_sources_ok` | `DegradedEventFlood`、观察（Grafana） | `50/runtime/bus_state.json`；`stage=M6` 事件 |
 | M7 | `main_nn_chain_stage_total{stage="M7"}` | `DecisionSilence` | `stage=M7` 事件（`skip` 原因） |
 | M8 | `path_count` | 观察（Grafana） | `stage=M8` 的 `data.path_count` |
 | M9 | `dimension_neutral_ratio` | 观察（Grafana） | `stage=M9` |
 | M10 | `contradiction_present` | `ContradictionMissing` | `stage=M10` |
-| M11 | `decision_confidence`、`decision_mode`、`constraint_degraded` | `ConfidenceDegenerate`、`MainNNConstraintDegraded`(P2)、`MainNNExecutionRightsMismatch`(P0) | `50/runtime/decisions.jsonl`；`stage=M11` |
+| M11 | `decision_confidence`、`decision_mode`、`constraint_degraded`、`decision_43_coverage_ratio`、`decision_source_weight`、`decision_collision_count` | `ConfidenceDegenerate`、`MainNNConstraintDegraded`(P2)、`MainNNExecutionRightsMismatch`(P0)、`MainNNDecision43CoverageLow`、`MainNNDecisionFamilyWeightCollapsed` | `50/runtime/decisions.jsonl`；`stage=M11` |
 | M12 | `artifact_age{outbox}`、outbox 状态 | `NnLiveChainNoRun`、`OutboxStuck` | `50/runtime/live/outbox.jsonl`、`latest.json` |
 | M13 | `x1_skip_total{reason}` | `RiskGateEmpty`、`ForbiddenSymbolOrder` | `22/runtime/x1_live_processed.json`；`journalctl -u dreambuddy-nn-live-chain` |
 | M14 | `sltp_coverage`、`decision_fill_join_ratio` | `SltpReconcileFailed`(scope=50-nn)、`DecisionFillJoinLow` | `22/audit/x1_live_fills.jsonl`、`sltp_reconcile.jsonl`、`position_ledger.db` |

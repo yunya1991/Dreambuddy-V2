@@ -133,22 +133,40 @@ groups:
   - name: link
     rules:
       - alert: BusSourceMissing
-        expr: dreambuddy_bus_active_sources < 6
+        expr: dreambuddy_bus_active_sources < dreambuddy_bus_min_sources
         for: 10m
         labels:
           severity: P1
           channel: alert
         annotations:
-          summary: "42 总线活跃 source 少于 6（当前 {{ $value }}）"
+          summary: "42 总线活跃 source {{ $value }} 少于期望（legacy=6 / event29=5）"
 
       - alert: BusCriticalSourceMissing
-        expr: dreambuddy_bus_source_present{source=~"40-cycle|43-strategic|11-bcrm-tactical"} == 0
+        expr: dreambuddy_bus_critical_source_missing > 0
         for: 10m
         labels:
           severity: P1
           channel: alert
         annotations:
-          summary: "42 关键 source {{ $labels.source }} 缺失"
+          summary: "42 关键 source {{ $labels.source }} 缺失（event29 模式含 29-event）"
+
+      - alert: EventSignalStateStale
+        expr: dreambuddy_event_source_status_age_seconds > 1800
+        for: 5m
+        labels:
+          severity: P2
+          channel: alert
+        annotations:
+          summary: "事件源自动切换状态超过 30min 未刷新"
+
+      - alert: EventSourceWouldRollback
+        expr: dreambuddy_event_source_would_rollback == 1
+        for: 15m
+        labels:
+          severity: P1
+          channel: alert
+        annotations:
+          summary: "29 事件源已切换但 P0/P1 指标回落，需人工确认是否回滚"
 
       - alert: BusMetricsMismatch
         expr: dreambuddy_bus_metrics_mismatch > 0
@@ -567,6 +585,66 @@ groups:
           channel: alert
         annotations:
           summary: "43 五维总分恒 51 且 bridge 开、40 产物新鲜、shadow 未解除（承接失效退化）"
+          runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#14-主神经网络监控模块main-nn"
+
+      - alert: MainNNStrategicPerTokenMissing
+        expr: dreambuddy_main_nn_strategic_per_token_present == 0
+        for: 30m
+        labels:
+          severity: P2
+          channel: alert
+        annotations:
+          summary: "43 逐币 JSONL 缺失，42 将回退旧单文件（逐币宏观因子未注入）"
+          runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#14-主神经网络监控模块main-nn"
+
+      - alert: MainNNStrategicPublishRateLow
+        expr: dreambuddy_main_nn_strategic_publish_rate < 0.8
+        for: 1h
+        labels:
+          severity: P2
+          channel: alert
+        annotations:
+          summary: "43 逐币可发布率 <80%（当前 {{ $value }}），共享池覆盖不足"
+          runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#14-主神经网络监控模块main-nn"
+
+      - alert: MainNNStrategicDefaultRatioHigh
+        expr: dreambuddy_main_nn_strategic_default_ratio_ok == 0
+        for: 1h
+        labels:
+          severity: P2
+          channel: alert
+        annotations:
+          summary: "43 逐币默认值占比超过 0.40 阈值（证据缺失导致 fail-open 过多）"
+          runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#14-主神经网络监控模块main-nn"
+
+      - alert: MainNNBusStrategicSourceMissing
+        expr: dreambuddy_main_nn_bus_source_signal_count{source=~"43-strategic|11-bcrm-tactical|11-bdsm"} == 0
+        for: 30m
+        labels:
+          severity: P2
+          channel: alert
+        annotations:
+          summary: "总线中 {{ $labels.source }} 连续 30min 无信号（43/BCRM2.0/BDSM 接线中断）"
+          runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#14-主神经网络监控模块main-nn"
+
+      - alert: MainNNDecision43CoverageLow
+        expr: dreambuddy_main_nn_decision_43_coverage_ratio < 0.8
+        for: 1h
+        labels:
+          severity: P2
+          channel: alert
+        annotations:
+          summary: "含 43 path 的决策占比 <80%（当前 {{ $value }}），宏观维度未参与多数裁决"
+          runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#14-主神经网络监控模块main-nn"
+
+      - alert: MainNNDecisionFamilyWeightCollapsed
+        expr: max(dreambuddy_main_nn_decision_source_weight{source="43-strategic"}) == 0
+        for: 1h
+        labels:
+          severity: P2
+          channel: alert
+        annotations:
+          summary: "50 决策中 43 path 权重为 0（家族分配未生效或权重被回滚）"
           runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#14-主神经网络监控模块main-nn"
 
       - alert: MainNNConstraintDegraded

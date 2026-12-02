@@ -48,6 +48,18 @@ artifacts:
     timestamp_field: generated_at
     ttl_seconds: 5400         # 90min
     severity: P1
+  # P1 逐币宏观因子（42 优先消费 JSONL）；按日更，26h 未刷新即 P2
+  - name: strategic_extension_signals
+    path: 43-战略承接推演层/runtime/strategic_extension_signals.jsonl
+    timestamp_field: null
+    ttl_seconds: 93600
+    severity: P2
+  # 40 全局宏观约束（50 constraint_loader 输入）；日更，26h 未刷新即 P1
+  - name: macro_constraint
+    path: 40-周期神经网络系统/macro_constraint.json
+    timestamp_field: generated_at
+    ttl_seconds: 93600
+    severity: P1
   - name: bus_state
     path: 42-神经网络交易协调层/runtime/bus_state.json
     timestamp_field: generated_at
@@ -191,6 +203,33 @@ artifacts:
     ttl_seconds: 604800
     severity: P2
     missing_ok: true
+  # ---- 29→42 事件信号标准化（P1）----
+  # event_signal_state 由 29 gate 循环每轮重写；缺失/陈旧会让 42 静默回退 VetoState。
+  - name: event_signal_state
+    path: 29-事件驱动策略系统/runtime/event_signal_state.json
+    timestamp_field: updated_at
+    ttl_seconds: 300
+    severity: P2
+  # ---- 事件源自动切换（P0/P1 达标后原子切）----
+  # 开关文件缺失 = legacy 正常态，故 missing_ok。
+  - name: event_source_switch
+    path: 29-事件驱动策略系统/runtime/event_source_switch.json
+    timestamp_field: switched_at
+    ttl_seconds: 604800
+    severity: P2
+    missing_ok: true
+  - name: event_source_compare
+    path: 50-NN主矛盾评估器/runtime/event_source_compare.jsonl
+    timestamp_field: ts
+    ttl_seconds: 3600
+    severity: P2
+    missing_ok: true
+  - name: event_source_switch_status
+    path: 50-NN主矛盾评估器/runtime/event_source_switch_status.json
+    timestamp_field: ts
+    ttl_seconds: 1800
+    severity: P2
+    missing_ok: true
 
 # 关键常驻单元存活（systemctl is-active），由 exporter 导出 dreambuddy_unit_active
 units:
@@ -230,6 +269,10 @@ jobs:
   - name: metrics_48
     expected_interval_seconds: 86400
     ttl_seconds: 93600
+    severity: P2
+  - name: event_source_autoswitch
+    expected_interval_seconds: 900
+    ttl_seconds: 1800
     severity: P2
 
 # 链路阈值
@@ -301,6 +344,11 @@ signals:
     evidence_min_sources: 6
     decision_silence_minutes: 1440
     strategic_total_flat_minutes: 120
+    # 43 逐币发布核心点（与 43 audit_coverage 冻结阈值一致，禁止放宽）
+    strategic_pool_size: 24
+    strategic_max_default_ratio: 0.4
+    strategic_min_publish_rate: 0.8
+    strategic_min_43_coverage: 0.8
     cycle_stale_seconds: 93600
     state_window_seconds: 86400
     outbox_stale_seconds: 900

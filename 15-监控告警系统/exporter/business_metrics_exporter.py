@@ -64,6 +64,13 @@ def _read_json(path: Path) -> dict:
         return {}
 
 
+def _read_event_source_mode(repo: Path) -> str:
+    """读取事件源共享开关：legacy（默认）/ event29。"""
+    data = _read_json(repo / "29-事件驱动策略系统/runtime/event_source_switch.json")
+    mode = str((data or {}).get("mode") or "").strip().lower()
+    return mode if mode in ("legacy", "event29") else "legacy"
+
+
 def _tail_jsonl(path: Path, limit: int = 500) -> list[dict]:
     if not path.exists():
         return []
@@ -1148,6 +1155,40 @@ class Collector:
                 )
             )
 
+        # M4b 43 逐币发布（JSONL 是 42 实际消费源，优先于旧单文件）
+        per_path = self.repo / "43-战略承接推演层/runtime/strategic_extension_signals.jsonl"
+        per_rows = _tail_jsonl(per_path, limit=2000) if per_path.exists() else []
+        out.append(_metric("main_nn_strategic_per_token_present", 1 if per_rows else 0))
+        if per_rows:
+            symbols: set[str] = set()
+            default_ratios: list[float] = []
+            for rec in per_rows:
+                sym = str(rec.get("symbol") or "").split("/")[0].upper()
+                if sym:
+                    symbols.add(sym)
+                payload = rec.get("payload") if isinstance(rec.get("payload"), dict) else {}
+                try:
+                    default_ratios.append(float(payload.get("default_ratio")))
+                except (TypeError, ValueError):
+                    continue
+            pool = int(cfg.get("strategic_pool_size") or 24)
+            max_default = max(default_ratios) if default_ratios else 0.0
+            max_allowed = float(cfg.get("strategic_max_default_ratio", 0.4))
+            out.append(_metric("main_nn_strategic_per_token_symbols", len(symbols)))
+            out.append(
+                _metric(
+                    "main_nn_strategic_publish_rate",
+                    round(len(symbols) / pool, 4) if pool else 0.0,
+                )
+            )
+            out.append(_metric("main_nn_strategic_max_default_ratio", round(max_default, 4)))
+            out.append(
+                _metric(
+                    "main_nn_strategic_default_ratio_ok",
+                    1 if max_default <= max_allowed else 0,
+                )
+            )
+
         # M5 总线归一化（42）
         bus = _read_json(self.repo / "42-神经网络交易协调层/runtime/bus_state.json")
         out.append(_metric("main_nn_bus_present", 1 if bus else 0))
@@ -1160,6 +1201,40 @@ class Collector:
             out.append(_metric("main_nn_bus_signal_count", sig_n))
             out.append(
                 _metric("main_nn_bus_reject_ratio", round(rej_n / denom, 4) if denom else 0.0)
+            )
+            # 分源数量：43/BCRM2.0/BDSM 是否真的进入总线（旧别名归一）
+            source_counts: dict[str, int] = {}
+            for signal in bus.get("signals") or []:
+                if not isinstance(signal, dict) or not signal.get("source"):
+                    continue
+                src = str(signal["source"])
+                if src in ("43-strategic", "strategic_extension"):
+                    src = "43-strategic"
+                elif src == "bdsm":
+                    src = "11-bdsm"
+                source_counts[src] = source_counts.get(src, 0) + 1
+            for src in ("43-strategic", "11-bcrm-tactical", "11-bdsm", "40-cycle"):
+                out.append(
+                    _metric(
+                        "main_nn_bus_source_signal_count",
+                        source_counts.get(src, 0),
+                        source=src,
+                    )
+                )
+            out.extend(self._bus_link_metrics(bus, sources, sig_n))
+
+        # M6 输入：40 宏观约束产物（50 constraint_loader 的只读输入）
+        macro = _read_json(self.repo / "40-周期神经网络系统/macro_constraint.json")
+        out.append(_metric("main_nn_macro_constraint_present", 1 if macro else 0))
+        if macro:
+            ts = _iso_to_ts(str(macro.get("generated_at") or ""))
+            age = max(0.0, _now() - ts) if ts else 0.0
+            out.append(_metric("main_nn_macro_constraint_age_seconds", round(age, 1)))
+            out.append(
+                _metric(
+                    "main_nn_macro_constraint_stale",
+                    1 if age > float(cfg.get("cycle_stale_seconds", 93600)) else 0,
+                )
             )
 
         # M5b 矛盾影子统计（50 shadow，默认关闭）：无产物时不导出 coverage，
@@ -1223,6 +1298,8 @@ class Collector:
             path_counts: list[int] = []
             neutral = total_paths = conflicted = fallback = locked = frozen = 0
             source_sets: list[set[str]] = []
+            with_43 = collision_events = 0
+            max_weights: dict[str, float] = {}
             for rec in latest.values():
                 payload = rec.get("payload") if isinstance(rec.get("payload"), dict) else {}
                 w4 = payload.get("w4") if isinstance(payload.get("w4"), dict) else {}
@@ -1248,9 +1325,21 @@ class Collector:
                             neutral += 1
                     except (TypeError, ValueError):
                         neutral += 1
-                    if p.get("source"):
-                        srcs.add(str(p["source"]))
+                    src = str(p.get("source") or "")
+                    if src:
+                        srcs.add(src)
+                    try:
+                        weight = float(p.get("weight"))
+                    except (TypeError, ValueError):
+                        continue
+                    if src:
+                        max_weights[src] = max(max_weights.get(src, 0.0), weight)
                 source_sets.append(srcs)
+                if srcs & {"43-strategic", "strategic_extension"}:
+                    with_43 += 1
+                for event in payload.get("coordination_events") or []:
+                    if isinstance(event, dict) and event.get("type") == "collision":
+                        collision_events += 1
             out.append(_metric("main_nn_path_count", max(path_counts or [0])))
             out.append(_metric("main_nn_contradiction_present", 1 if conflicted else 0))
             out.append(
@@ -1270,6 +1359,21 @@ class Collector:
                     max((len(s) for s in source_sets), default=0),
                 )
             )
+            out.append(
+                _metric(
+                    "main_nn_decision_43_coverage_ratio",
+                    round(with_43 / len(latest), 4),
+                )
+            )
+            out.append(_metric("main_nn_decision_collision_count", collision_events))
+            for src in ("43-strategic", "11-bcrm-tactical", "11-bdsm"):
+                out.append(
+                    _metric(
+                        "main_nn_decision_source_weight",
+                        round(max_weights.get(src, 0.0), 4),
+                        source=src,
+                    )
+                )
 
         # M12 live 出箱（50 outbox.jsonl）
         ob_path = self.repo / str(ex.get("outbox", "50-NN主矛盾评估器/runtime/live/outbox.jsonl"))
@@ -1605,6 +1709,112 @@ class Collector:
         )
         return out
 
+    def _bus_link_metrics(self, bus: dict, sources: list, sig_n: int) -> list[str]:
+        """补全 link 告警所需的 ``dreambuddy_bus_*`` 指标（规则引用的真名）。"""
+        out: list[str] = []
+        mode = _read_event_source_mode(self.repo)
+        link = self.config.get("link") if isinstance(self.config.get("link"), dict) else {}
+        base_min = int(link.get("bus_min_active_sources") or 6)
+        min_sources = max(1, base_min - (1 if mode == "event29" else 0))
+
+        present: set[str] = set()
+        for item in sources:
+            name = item.get("name") if isinstance(item, dict) else item
+            if name:
+                present.add(str(name))
+        for signal in bus.get("signals") or []:
+            if isinstance(signal, dict) and signal.get("source"):
+                present.add(str(signal["source"]))
+
+        critical = list(
+            link.get("bus_critical_sources") or ["40-cycle", "43-strategic", "11-bcrm-tactical"]
+        )
+        if mode == "event29" and "29-event" not in critical:
+            critical.append("29-event")
+
+        out.append(_metric("bus_active_sources", float(len(present))))
+        out.append(_metric("bus_min_sources", float(min_sources)))
+        for name in sorted(set(critical) | present):
+            out.append(_metric("bus_source_present", 1.0 if name in present else 0.0, source=name))
+        for name in critical:
+            out.append(
+                _metric(
+                    "bus_critical_source_missing",
+                    1.0 if name not in present else 0.0,
+                    source=name,
+                )
+            )
+        metrics = _read_json(self.repo / "42-神经网络交易协调层/runtime/metrics.json")
+        if metrics:
+            mismatch = 0.0 if int(metrics.get("signal_count") or 0) == int(sig_n) else 1.0
+            out.append(_metric("bus_metrics_mismatch", mismatch))
+        return out
+
+    def event_source_metrics(self) -> list[str]:
+        """29→42 事件信号标准化与事件源自动切换的可观测指标。"""
+        out: list[str] = []
+        switch = _read_json(self.repo / "29-事件驱动策略系统/runtime/event_source_switch.json")
+        mode = str(switch.get("mode") or "legacy").strip().lower() if switch else "legacy"
+        if mode not in ("legacy", "event29"):
+            mode = "legacy"
+        out.append(_metric("event_source_switch_present", 1.0 if switch else 0.0))
+        for candidate in ("legacy", "event29"):
+            out.append(
+                _metric(
+                    "event_source_switch_mode",
+                    1.0 if mode == candidate else 0.0,
+                    mode=candidate,
+                )
+            )
+
+        status = _read_json(self.repo / "50-NN主矛盾评估器/runtime/event_source_switch_status.json")
+        out.append(_metric("event_source_status_present", 1.0 if status else 0.0))
+        if status:
+            ts = _iso_to_ts(str(status.get("ts") or ""))
+            out.append(
+                _metric(
+                    "event_source_status_age_seconds",
+                    round(max(0.0, _now() - ts), 1) if ts else -1.0,
+                )
+            )
+            out.append(_metric("event_source_eligible", 1.0 if status.get("eligible") else 0.0))
+            out.append(
+                _metric("event_source_would_rollback", 1.0 if status.get("would_rollback") else 0.0)
+            )
+            for key, name in (
+                ("coverage", "event_source_coverage"),
+                ("presence", "event_source_presence"),
+                ("direction", "event_source_direction"),
+            ):
+                value = status.get(key)
+                if isinstance(value, (int, float)):
+                    out.append(_metric(name, float(value)))
+            p1 = status.get("p1") if isinstance(status.get("p1"), dict) else {}
+            if isinstance(p1.get("admission_rate"), (int, float)):
+                out.append(_metric("event_source_admission_rate", float(p1["admission_rate"])))
+            out.append(_metric("event_source_samples_total", float(p1.get("samples") or 0)))
+            out.append(
+                _metric("event_source_would_reverse_total", float(p1.get("would_reverse") or 0))
+            )
+            out.append(
+                _metric(
+                    "event_source_direction_mismatch_total",
+                    float(p1.get("direction_mismatch") or 0),
+                )
+            )
+
+        compare = self.repo / "50-NN主矛盾评估器/runtime/event_source_compare.jsonl"
+        rows = _tail_jsonl(compare, limit=1)
+        if rows:
+            ts = _iso_to_ts(str(rows[-1].get("ts") or ""))
+            out.append(
+                _metric(
+                    "event_source_compare_age_seconds",
+                    round(max(0.0, _now() - ts), 1) if ts else -1.0,
+                )
+            )
+        return out
+
     def order_gate_metrics(self) -> list[str]:
         """22 统一下单前门控健康（开仓门 / 平仓门）。
 
@@ -1681,6 +1891,7 @@ class Collector:
             self.main_nn_metrics(),
             self.artifact_metrics(),
             self.order_gate_metrics(),
+            self.event_source_metrics(),
             self.news_metrics(),
             self.unit_metrics(),
             self.training_chain_metrics(),
