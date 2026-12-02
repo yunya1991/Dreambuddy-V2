@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily historical exit regime backfill (runs before daily 03:00 exit training)
+
+[Timer]
+OnCalendar=*-*-* 02:45:00
+RandomizedDelaySec=120
+Persistent=true
+Unit=dreambuddy-exit-regime-backfill.service
+
+[Install]
+WantedBy=timers.target

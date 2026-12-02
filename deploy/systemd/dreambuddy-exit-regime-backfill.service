@@ -1,0 +1,18 @@
+[Unit]
+Description=Dreambuddy 13-domain historical exit regime backfill (as-of per round opened_at)
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=luke
+Group=luke
+WorkingDirectory=/home/luke/dreambuddy/13-通用风控模块
+Environment="HOME=/home/luke"
+Environment="PYTHONUNBUFFERED=1"
+# 只读 22 账本；只写 13 域 artifacts/exit_regime_history.json；as-of 无未来函数，幂等全量重写。
+ExecStart=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/13-通用风控模块/scripts/backfill_exit_regime_history.py
+# 逐标的日线重采样 + as-of Hurst/ADX，标的数量有限，15 分钟足够。
+TimeoutStartSec=900
+StandardOutput=append:/home/luke/logs/datacenter/exit-regime-backfill.log
+StandardError=append:/home/luke/logs/datacenter/exit-regime-backfill.err.log
