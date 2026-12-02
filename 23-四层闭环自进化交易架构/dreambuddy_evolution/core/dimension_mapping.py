@@ -27,7 +27,14 @@ DEFAULT_C_DIMENSIONS = ("C1", "C2", "C3", "C4", "C6", "C7", "C8", "news")
 
 
 def c_dim_to_three(c_dim: Any) -> str | None:
-    """C 维度 → technical/fundamental/macro；未知输入返回 None（FAIL-OPEN）。"""
+    """C 维度 → technical/fundamental/macro；未知输入返回 None（FAIL-OPEN）。
+
+    兼容上游直接给 3 维标签的情况（如 primary_contradiction.dimension
+    有时已是 'fundamental'），原样直通；否则按 C 子维度映射。
+    """
     if not isinstance(c_dim, str):
         return None
-    return C_DIM_TO_3.get(c_dim.strip())
+    key = c_dim.strip()
+    if key in THREE_DIMS:
+        return key
+    return C_DIM_TO_3.get(key)
