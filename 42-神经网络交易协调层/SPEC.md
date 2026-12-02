@@ -617,3 +617,4 @@ subsystems:
 - 原 8 源中 `11-bcrm` **已于 2026-12-01 退役**（战略层日级缓存 `five_domain_state.json` 冻结，战略信号由 `43-strategic`/`strategic_extension` 承载）；现役 7 源：`11-bdsm` / `11-washout` / `11-event-arbitrage` / `29-event` / `40-cycle` / `43-strategic-extension` / `23-contradiction`。
 - **2026-11-27 源清单更新（12 源）**：在上述 8 源基础上新增 `40-divergence`（`asset_rotation.divergence` → 宏观背离）、`40-resonance`（`resonance_matrix` → 宏观力传导，M1）、`11-bcrm-tactical`（战术级 BCRM，初 8 源之外）。`registry.yaml` 已登记 9 条静态源（2026-12-01：`11-bcrm` 退役），`40-resonance` / `40-divergence` 由 `adapters/cycle_state_adapter.py` 随 40 适配器动态发布，云端 `bus_state.json` 实测两者均在内。
 - 集成细节见 `docs/INTEGRATION-50-v0.1.md`（草案，待评审）；本节不修改 v1.2 冻结正文。
+- **2026-12-02 逐币接线实测**：43 逐币 23 条已入总线（`strategic_extension`），BCRM2.0 `11-bcrm-tactical` 5 条、BDSM `bdsm` 10 条；50 消费后 BTC 形成 43/BCRM2.0/BDSM 三源并存，`collision conflict=true`。43 逐币发布已接入 40 日更，云端 23/24 发布、`max default_ratio=0.08`。

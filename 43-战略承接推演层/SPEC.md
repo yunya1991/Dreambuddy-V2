@@ -428,6 +428,14 @@ grep -rn "memory_l4\|five_domain_sqlite_reader\|skill_engine\|llm_bridge" strate
 
 与 11 洗盘事件的关系：洗盘命中时覆盖为 `ranging/trend_down`（事件态优先），否则用 43 独立判定。复跑后 24 币全部有 regime，`max default_ratio=0.16→0.12`。
 
+### 17.9 云端逐币发布与 42/50 接线（2026-12-02 实测）
+
+- 新增 `scripts/publish_per_token.py`：调用 `publish_per_token_with_evidence()` 生成逐币 JSONL，供 42 消费；退出码 `published>0` 为 0。
+- 40 日更 `40-周期神经网络系统/scripts/run_daily_pipeline.sh` 末尾调用该 CLI（fail-open：43 失败不回滚 40，42 回退旧单文件）。
+- 云端实测：24 币 `published=23/24`（SKHYNIX stale）、可发布率 `0.9583`、`max default_ratio=0.08`，门禁 PASS；42 总线 `strategic_extension` **23 条**（此前仅 1 条旧单文件）。
+- 50 实测：BTC path `43-strategic D1 w=0.10`，与 `11-bcrm-tactical D3 w=0.20`、`11-bdsm C6 w=0.1575` 并存，`collision conflict=true`；40-* 仍为 G1 `w=0`。
+- 边界：43 不计算 50 权重、不放宽阈值；总线沿用旧别名 `strategic_extension`，由 50 归一到 `43-strategic`。
+
 ---
 
 ## 十四 · 变更记录
@@ -449,5 +457,6 @@ grep -rn "memory_l4\|five_domain_sqlite_reader\|skill_engine\|llm_bridge" strate
 | v1.3 | 2026-11-18 | 独立化收尾：11 域战略层删除后，43 清理 4 处残留（five_domain_sqlite_reader 依赖→18 层 data_center.db 本地推导；删除 a3_strategy_adapter.py；删除 Force Vector 影子计算与开关；删除 strategy_algo_layer 路径 B 死代码）；§一架构改自建情绪通道、§五重写为独立化收尾、§六/§七改自洽验收、§八决策#2 关闭、新增§十六实际运行状态；验证 74 passed + 独立导入 OK | 2026-11-18 独立化审计；11 域战略层删除（working tree） |
 | v1.3.1 | 2026-11-18 | 云端部署验证修复：`sentiment_channel._discover_pg_password` 增加 `18-数据获取中心/.env`（DATABASE_URL）候选来源，修复云端 `fe_sendauth: no password supplied` 导致的情绪通道 fail-open；部署后信号发布成功、信号 ts 刷新、情绪通道恢复 | 云端 43 发布服务实测；18 层 `start_scheduler.sh` 环境导出口径 |
 | v1.4 | 2026-12-02 | 新增 §十七 P1 逐币宏观因子：逐币 JSONL 发布/跳过记录、42 多币发布与单文件回退、覆盖率审计脚本、独立证据装配 E0–E4 与黄金向量硬门禁；`STRATEGIC_PER_TOKEN_ENABLED` 默认关闭；真实覆盖率门禁观测 0/24（未放宽阈值）。测试 112 passed | PLAN/SPEC-宏观约束层 v0.5；用户 2026-12-02 决策 |
+| v1.5 | 2026-12-02 | 补 §17.6–17.9：E0–E4 完成、54 点阵图、regime 独立实现、云端逐币发布 CLI 与 40 日更接入；云端 23/24 发布、42 总线 23 条、50 权重 43=0.10 与 11 双源并存；测试 167+ 全绿 | 云端实测；用户 2026-12-02 接线要求 |
 
 > v1.0 冻结决策不变；v1.1 为实施记录与架构增补，不改变v1.0任何冻结决策。后续调整继续走版本变更流程（新版本号+变更记录+评审）。

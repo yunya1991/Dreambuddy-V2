@@ -402,3 +402,29 @@ risk_exposure_hint, ts, expires_at, provenance, payload
 - v0.2.1（2026-11-08）：新增 §6.1 NN→23 优质基因注入通道落地机制（candidates/ 落盘投放 + 23 三级审核门禁自主裁决 + promotion/rollback 条件）；R0-04 冻结快照机制落地（fixtures/control_snapshots/，上限 20 组）；R0-07 每币 BCRM2 持久化 + 42 层 11-bcrm-tactical 适配器注册。
 - v0.2.0（2026-11-07）：按同行评审 M1-M9 修订——新增 §4.1a evidence→path 合成（23 算法输入形态修正）；D3 数据源明确为 R0 新增 `11-bcrm-tactical`；新增 §3.1 执行权/Mandate/kill-switch/限额/审计；§2.1 补 11 子池状态写入条件；§4.10 补 asset_groups/asset_count_cap/long-short_count_cap/net_bias/leverage_cap 定义；§5.1 W6 样本 schema/冷启动；§5.2 状态恢复/fail-open/fail-closed。
 - v0.3.0（2026-11-08）：R3 执行接线落地——50 决策 -> 13 PreTradeGate（fail-closed，neutral 跳过）-> 16 PACA（建议制不拦截）-> 22 tee_core（shadow 模式 + no-op paper client，回执透传），三适配器均零侵入 sys.path 注入 + 各 4-5 测试全绿；端到端 paper 冒烟贯通（13 门禁通过/16 建议 shadow/22 审计 OK_WRITTEN）。R4 训练网关落地——W6 独立实现确认（R2-04 已覆盖 §5.1）；50 训练门禁（建议制裁决不改权重、40 P5/P6 不放宽、冷启动拒绝权重建议、审计 append-only）；48 反馈样本写入适配器（48 未就绪降级本地缓冲 + sample_id 幂等 + replay 回放钩子）；训练链路 shadow 冒烟贯通。已知问题修复：50/13/16 三层共用顶层 core 包名导致 sys.modules 缓存冲突，适配器加载函数已加 core.* 模块缓存隔离（加载前摘除、加载后恢复）。
+- v0.4.1（2026-12-02）：新增 §13 多源家族权重——40/43 与 11 家族份额 0.35/0.65、单源上限 0.20、家族目标权重分母（40 空份额不补满）、碰撞符号归并、决策日志补记 `weight/source_share/family`；43 初始权重 0.10 由用户显式放行（P2-5 未过，可回滚为 0）。云端实测 BTC 三源并存、collision=true。
+
+## §13 多源家族权重与碰撞（2026-12-02）
+
+### 13.1 角色与家族
+
+| 源 | 角色 | 家族 | 目标权重 |
+|---|---|---|---|
+| `43-strategic` | `macro_factor` | `40-family` | 0.10 |
+| `40-cycle/divergence/resonance` | `constraint` | `40-family` | 0.15/0.05/0.05（G1 未启用，实际 0） |
+| `11-bcrm-tactical`（BCRM2.0） | `tactical` | `11-family` | 0.35 |
+| `11-bdsm`（BDSM） | `constraint` | `11-family` | 0.20 |
+| `11-bcrm/washout/event-arbitrage` | 各自 | `11-family` | 0.15/0.15/0.15 |
+
+家族份额：`40-family=0.35`、`11-family=0.65`；家族内按目标权重分母分配，未启用源的空份额不补满；单源上限 `0.20`，超限部分仅在家族内已启用源间按比例再分配。
+
+### 13.2 实测（云端 2026-12-02 06:17 批次）
+
+- 5/5 决策含 43 path，5/5 触发 collision。
+- BTC：`11-bcrm-tactical D3 w=0.20` + `11-bdsm C6 w=0.1575` + `43-strategic D1 w=0.10`，`conflict=true`；40-* `w=0`。
+- 43 初始权重 0.10 是用户显式风险决策（P2-5 增量门禁未通过），回滚=将 `SOURCE_WEIGHT_MAP["43-strategic"]` 改回 `0.0`。
+
+### 13.3 碰撞与审计
+
+- 碰撞分组键统一归并 `BTC/BTC-USDT-SWAP/BTC/USDT → BTC`，避免 43 与 11 因符号格式不同而漏判。
+- 决策 payload 的每条 path 记录 `symbol/weight/source_share/family`，生产可直接审计权重是否生效。

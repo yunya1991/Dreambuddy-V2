@@ -118,3 +118,16 @@ P0 口径：40 只记录不生效；13 不再读取 `shadow=true` 的 43 包络�
 结论：42→50→22 主链与 50→48 样本回流已通；C2 持续消费于 2026-12-02 接线完成（gateway 每小时 + ingest 每日消费 nn50）。
 
 **40_daily 挂起事件复盘（2026-12-02）**：12-01 那轮日更并非失败，而是卡在 `refresh_48_feedback.py` 9h49m（78.6% CPU）——该步复用 `backfill_from_decisions`，旧实现逐条重读目标事件文件（O(n²)），随 decisions.jsonl 增至 122MB/56k 行后单次耗时从 8h 涨到 >16h 直至跑不完。修复：`bf08e27687` 改 O(n) 流式回填后，该步 7.7s、`consume_48_feedback` 2.0s；补齐两步后 `nn_feedback_consumption.json` 已刷新（dual_read consistent=true, n_events=56172），已补推 `push_job.sh 40_daily success`，40 侧 stale 告警清除。
+
+## 11. 43/BDSM 逐币接线审计（2026-12-02，main `c3fe63f024`）
+
+| 源 | registry | 云端总线实测（06:15 批次） | 备注 |
+|---|---|---|---|
+| 43 逐币 | `43-strategic` | `strategic_extension` **23 条** | 读 `strategic_extension_signals.jsonl` 优先；此前云端无 JSONL，仅有 1 条旧单文件 |
+| BCRM2.0 | `11-bcrm-tactical` | **5 条** | 战术级 D3，逐币覆盖非全池 |
+| BDSM | `11-bdsm` | `bdsm` **10 条** | 旧别名，50 归一到 `11-bdsm` |
+
+- 43 逐币发布已接入 40 日更（`43/scripts/publish_per_token.py`，fail-open）；云端实测 23/24、`max default_ratio=0.08`。
+- 总线仍输出旧别名 `strategic_extension` / `bdsm`；`CANONICAL_SOURCES` 与 50 别名表已覆盖，功能等价，严格 canonical 需启用 `SOURCE_ALIAS_MODE=1`。
+- 43 用 `BTC/USDT`、11 用 `BTC-USDT-SWAP`/`BTC`；50 碰撞分组已归并，实测 BTC 三源 `collision conflict=true`。
+- 50 决策日志已补记 `symbol/weight/source_share/family`，可直接审计权重是否生效。
