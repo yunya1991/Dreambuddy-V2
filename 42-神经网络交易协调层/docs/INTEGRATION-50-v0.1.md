@@ -94,4 +94,6 @@
 | washout 覆盖率监控 | PASS | 15 指标 `main_nn_shadow_washout_coverage=0.5185`、`washout_insufficient_ohlcv=19`；告警 `MainNNShadowWashoutCoverageLow`(<0.5) 已加载未触发 |
 | D3 on-demand shim | **OBSOLETE** | 42 `task_dispatcher.py` 有实现但生产无 dispatch_tasks.jsonl；11 退役后 on-demand 前提失效，需按新架构重定义或关闭 |
 
-结论：42→50→22 主链与 50→48 样本回流已通；C2 持续消费于 2026-12-02 接线完成（gateway 每小时 + ingest 每日消费 nn50）。观测遗留：40 侧 `nn_feedback_consumption.json` 仍停在 2026-12-01 09:00（40_daily 已 24.8h 未成功），其 26h TTL 告警属 40 链自身问题，非 C2 缺口。
+结论：42→50→22 主链与 50→48 样本回流已通；C2 持续消费于 2026-12-02 接线完成（gateway 每小时 + ingest 每日消费 nn50）。
+
+**40_daily 挂起事件复盘（2026-12-02）**：12-01 那轮日更并非失败，而是卡在 `refresh_48_feedback.py` 9h49m（78.6% CPU）——该步复用 `backfill_from_decisions`，旧实现逐条重读目标事件文件（O(n²)），随 decisions.jsonl 增至 122MB/56k 行后单次耗时从 8h 涨到 >16h 直至跑不完。修复：`bf08e27687` 改 O(n) 流式回填后，该步 7.7s、`consume_48_feedback` 2.0s；补齐两步后 `nn_feedback_consumption.json` 已刷新（dual_read consistent=true, n_events=56172），已补推 `push_job.sh 40_daily success`，40 侧 stale 告警清除。
