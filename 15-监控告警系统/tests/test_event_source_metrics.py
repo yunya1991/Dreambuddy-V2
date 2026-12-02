@@ -53,7 +53,11 @@ def _collector(tmp_path: Path, *, mode: str = "event29") -> Collector:
     bus = {
         "signal_count": 2,
         "rejected_count": 0,
-        "sources": [{"name": "40-cycle"}, {"name": "11-bcrm-tactical"}],
+        "sources": [
+            {"name": "40-cycle"},
+            {"name": "11-bcrm-tactical"},
+            {"name": "strategic_extension"},
+        ],
         "signals": [{"source": "29-event"}, {"source": "11-bcrm-tactical"}],
     }
     (bus_dir / "bus_state.json").write_text(json.dumps(bus), encoding="utf-8")
@@ -97,11 +101,12 @@ def test_bus_link_metrics_event29_mode_aware(tmp_path: Path) -> None:
     text = "\n".join(collector._bus_link_metrics(bus, bus["sources"], int(bus["signal_count"])))
     # event29：最少源 6-1=5；29-event 纳入关键源并可观测
     assert "dreambuddy_bus_min_sources 5.0" in text
-    assert "dreambuddy_bus_active_sources 3.0" in text
+    assert "dreambuddy_bus_active_sources 4.0" in text
     assert 'dreambuddy_bus_source_present{source="29-event"} 1.0' in text
     assert 'dreambuddy_bus_critical_source_missing{source="40-cycle"} 0.0' in text
-    # 43-strategic 缺失 → 关键源缺失告警指标为 1
-    assert 'dreambuddy_bus_critical_source_missing{source="43-strategic"} 1.0' in text
+    # 旧别名 strategic_extension 归一为 43-strategic → 不误报关键源缺失
+    assert 'dreambuddy_bus_source_present{source="43-strategic"} 1.0' in text
+    assert 'dreambuddy_bus_critical_source_missing{source="43-strategic"} 0.0' in text
     assert "dreambuddy_bus_metrics_mismatch 0.0" in text
 
 

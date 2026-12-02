@@ -64,6 +64,26 @@ def _read_json(path: Path) -> dict:
         return {}
 
 
+# 42 双写过渡期总线仍可能用旧别名发布，告警判定前先归一到规范源名。
+_BUS_SOURCE_ALIASES = {
+    "strategic_extension": "43-strategic",
+    "43-strategic-extension": "43-strategic",
+    "bcrm": "11-bcrm",
+    "bdsm": "11-bdsm",
+    "washout": "11-washout",
+    "event-arbitrage": "11-event-arbitrage",
+    "event_arbitrage": "11-event-arbitrage",
+    "bcrm-tactical": "11-bcrm-tactical",
+    "bcrm_tactical": "11-bcrm-tactical",
+    "contradiction": "23-contradiction",
+}
+
+
+def _canonical_source(name: object) -> str:
+    value = str(name or "").strip()
+    return _BUS_SOURCE_ALIASES.get(value, value)
+
+
 def _read_event_source_mode(repo: Path) -> str:
     """读取事件源共享开关：legacy（默认）/ event29。"""
     data = _read_json(repo / "29-事件驱动策略系统/runtime/event_source_switch.json")
@@ -1721,10 +1741,10 @@ class Collector:
         for item in sources:
             name = item.get("name") if isinstance(item, dict) else item
             if name:
-                present.add(str(name))
+                present.add(_canonical_source(name))
         for signal in bus.get("signals") or []:
             if isinstance(signal, dict) and signal.get("source"):
-                present.add(str(signal["source"]))
+                present.add(_canonical_source(signal["source"]))
 
         critical = list(
             link.get("bus_critical_sources") or ["40-cycle", "43-strategic", "11-bcrm-tactical"]
