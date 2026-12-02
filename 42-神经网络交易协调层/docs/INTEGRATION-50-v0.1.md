@@ -88,8 +88,10 @@
 | 42 `run_bus` 调度 | PASS | `bus_state.json` generated_at=2026-12-01T18:45Z，signal_count=42 |
 | 50 影子/live 链 | PASS | cron：run_shadow 每 15min、shadow_contradiction 每 15min（`50_CONTRADICTION_SHADOW=1`）、nn-live-chain timer 每 5min |
 | 50 → 48 决策样本回流 | PASS（存量） | `48/events/training_events/train_50_decisions.jsonl` 46069 条；最新样本 ts=2026-11-28（同批证据 decision_id 幂等去重，非断链） |
-| 48 反馈网关产物 | STALE | `48/events/nn_feedback/40_feedback.json` generated_at=2026-11-13，网关无持续调度；48 训练主链（training_ingest 每日 05:00）消费 18 p3a/p3b，未消费 50 事件流 |
+| 48 反馈网关产物 | PASS | 2026-12-02 起 gateway 每小时 cron（:20）刷新 `nn_feedback/40_feedback.json`；实测 7.1s / 回填 56k 决策、46k→56k 事件幂等 |
+| 50 → 48 训练样本（C2 持续消费） | PASS | `training_ingest` 每日 05:00 消费 `training_events/`，产出 `training_samples/nn50_samples.jsonl`（33k 样本，二次运行 append 0） |
+| 产物新鲜度告警 | PASS | 15 `nn_feedback` TTL 收紧至 2h、新增 `nn50_samples`（26h），实测 age 3.8s / 93s 均未触发 |
 | washout 覆盖率监控 | PASS | 15 指标 `main_nn_shadow_washout_coverage=0.5185`、`washout_insufficient_ohlcv=19`；告警 `MainNNShadowWashoutCoverageLow`(<0.5) 已加载未触发 |
 | D3 on-demand shim | **OBSOLETE** | 42 `task_dispatcher.py` 有实现但生产无 dispatch_tasks.jsonl；11 退役后 on-demand 前提失效，需按新架构重定义或关闭 |
 
-结论：42→50→22 主链与 50→48 样本回流已通；剩余缺口为 48 反馈网关持续调度与 48 训练主链接入 50 事件流（C2 持续消费段未闭环）。
+结论：42→50→22 主链与 50→48 样本回流已通；C2 持续消费于 2026-12-02 接线完成（gateway 每小时 + ingest 每日消费 nn50）。观测遗留：40 侧 `nn_feedback_consumption.json` 仍停在 2026-12-01 09:00（40_daily 已 24.8h 未成功），其 26h TTL 告警属 40 链自身问题，非 C2 缺口。

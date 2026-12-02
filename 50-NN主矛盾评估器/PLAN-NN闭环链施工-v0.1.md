@@ -99,7 +99,7 @@ WP-R0  信号活性        [40/43 侧，无代码依赖，运维+配置为主]
 | # | 任务 | 验证 |
 |---|---|---|
 | C1 | 13 接入契约（消费 execution_rights/mandate/kill_switch，fail-closed）→ 解除 G3 | 契约评审 + kill-switch 演练 |
-| C2 | 48 反馈网关实现（按 SPEC-NN-FEEDBACK-GATEWAY v0.1） | 决策样本回流 48，W6 样本计数增长（2026-12-02 取证：回流 ✅ `48/events/training_events/train_50_decisions.jsonl` 46069 条、网关产物 `nn_feedback/40_feedback.json` 存在；**持续消费未闭环**：网关产物停 2026-11-13 无调度、48 训练主链 training_ingest 消费 18 p3a/p3b 未接 50 事件流；50 样本最新 ts=2026-11-28 系 decision_id 幂等去重非断链） |
+| C2 | 48 反馈网关实现（按 SPEC-NN-FEEDBACK-GATEWAY v0.1） | 决策样本回流 48，W6 样本计数增长（2026-12-02 **已接线**：gateway 每小时 cron 刷新 `nn_feedback/40_feedback.json`（回填 56k 决策/56k 事件，7.1s，幂等）；`training_ingest` 每日 05:00 消费 `training_events/` 产出 `training_samples/nn50_samples.jsonl` 33k 样本，二次运行 append 0；`backfill_from_decisions` 已由逐条重读改 O(n) 流式；15 侧 nn_feedback TTL 2h + nn50_samples 26h 保鲜告警） |
 | C3 | W6/R 校准闭环（48 训练门禁；PIT ≥200 决策后启用，G4） | 权重变更走门禁审计 |
 | C4 | 23/50 对照实验启动（同输入，L9/L10 已通） | 对照报告首版 |
 
