@@ -9,6 +9,8 @@
 #   → factor_contradiction_priors → refresh_48_feedback（G13 网关刷新）
 #   → consume_48_feedback（48→40 消费 + 双读校验）
 # 任一步失败：告警接 15 并中止（下游会读到陈旧输入，宁停勿错）。
+# 单步硬超时 STEP_TIMEOUT（默认 3600s）：防某步静默卡死吃掉整个日更窗口
+# （2026-12-01 refresh_48_feedback 因 O(n²) 回填卡 9h49m 的事故）。
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,6 +20,8 @@ export DREAMBUDDY_ROOT="${DREAMBUDDY_ROOT:-$(dirname "$MODULE_DIR")}"
 export ENABLE_40_VIA_48="${ENABLE_40_VIA_48:-1}"
 
 PYTHON_BIN="${PYTHON_BIN:-python3}"
+STEP_TIMEOUT="${STEP_TIMEOUT:-3600}"
+STEP_KILL_AFTER="${STEP_KILL_AFTER:-60}"
 LOG_DIR="$MODULE_DIR/logs"
 mkdir -p "$LOG_DIR"
 LOG_FILE="$LOG_DIR/daily_pipeline_$(date -u +%Y%m%d).log"
@@ -63,11 +67,17 @@ PYEOF
 echo "=== 40 daily pipeline start $(date -u +%FT%TZ) ===" | tee -a "$LOG_FILE"
 for step in "${STEPS[@]}"; do
   echo "--- $step $(date -u +%FT%TZ) ---" >>"$LOG_FILE"
-  "$PYTHON_BIN" "$SCRIPT_DIR/$step" >>"$LOG_FILE" 2>&1
+  timeout --signal=TERM --kill-after="$STEP_KILL_AFTER" "$STEP_TIMEOUT" \
+    "$PYTHON_BIN" "$SCRIPT_DIR/$step" >>"$LOG_FILE" 2>&1
   rc=$?
   if [ $rc -ne 0 ]; then
-    echo "!!! FAILED: $step (exit=$rc), abort pipeline $(date -u +%FT%TZ)" | tee -a "$LOG_FILE"
-    alert_failure "$step" "$rc"
+    if [ $rc -eq 124 ] || [ $rc -eq 137 ]; then
+      echo "!!! TIMEOUT: $step (>${STEP_TIMEOUT}s), abort pipeline $(date -u +%FT%TZ)" | tee -a "$LOG_FILE"
+      alert_failure "$step" "timeout(${STEP_TIMEOUT}s)"
+    else
+      echo "!!! FAILED: $step (exit=$rc), abort pipeline $(date -u +%FT%TZ)" | tee -a "$LOG_FILE"
+      alert_failure "$step" "$rc"
+    fi
     exit $rc
   fi
   echo "ok: $step" >>"$LOG_FILE"
