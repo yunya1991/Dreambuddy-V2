@@ -18,6 +18,7 @@ def test_default_whitelist():
     assert run_bus.DEFAULT_WHITELIST == (
         "40-cycle",
         "40-divergence",
+        "40-macro-constraint",
         "29-event",
         "43-strategic",
         "23-contradiction",
@@ -35,6 +36,7 @@ def test_select_subsystems_default():
     assert names == [
         "40-cycle",
         "40-divergence",
+        "40-macro-constraint",
         "29-event",
         "43-strategic",
         "23-contradiction",
@@ -68,6 +70,7 @@ def test_run_only_whitelisted():
     expected = [
         "40-cycle",
         "40-divergence",
+        "40-macro-constraint",
         "29-event",
         "43-strategic",
         "23-contradiction",
@@ -92,6 +95,7 @@ def test_run_failopen_on_adapter_error():
     assert result["status"] == "degraded"
     assert result["executed"] == [
         "40-divergence",
+        "40-macro-constraint",
         "29-event",
         "43-strategic",
         "23-contradiction",

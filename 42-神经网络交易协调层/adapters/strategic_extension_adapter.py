@@ -28,6 +28,14 @@ _43_SIGNAL_PATH = os.path.join(
     "runtime",
     "strategic_extension_signal.json",
 )
+# P1-5：逐币信号 JSONL（优先读取；不存在时回退旧单文件）
+_43_SIGNALS_JSONL_PATH = os.path.join(
+    os.path.join(_DREAMBUDDY_ROOT, "43-战略承接推演层"),
+    "runtime",
+    "strategic_extension_signals.jsonl",
+)
+# 逐币信号可接受的 source（canonical 43-strategic / 旧别名 strategic_extension）
+_VALID_43_SOURCES = {"43-strategic", "strategic_extension"}
 
 # 42 层 SignalBus 模块路径
 _42_ROOT = os.path.join(_DREAMBUDDY_ROOT, "42-神经网络交易协调层")
@@ -51,8 +59,9 @@ def _with_source(signal: dict, source: str) -> dict:
     return out
 
 
-def load_43_signal(path: str = _43_SIGNAL_PATH) -> dict:
+def load_43_signal(path: str = None) -> dict:
     """只读加载 43 层信号（fail-open 返回 {available: False}）。"""
+    path = path or _43_SIGNAL_PATH
     try:
         if not os.path.exists(path):
             return {"available": False, "note": "43 信号文件不存在（fail-open）"}
@@ -63,6 +72,33 @@ def load_43_signal(path: str = _43_SIGNAL_PATH) -> dict:
         return sig
     except Exception as exc:  # noqa: BLE001
         return {"available": False, "note": "加载失败（fail-open）: {}".format(exc)}
+
+
+def load_43_signals(path: str = None) -> list:
+    """只读加载 43 逐币 JSONL（fail-open：缺失/坏行/非 43 source 跳过）。"""
+    path = path or _43_SIGNALS_JSONL_PATH
+    if not os.path.exists(path):
+        return []
+    signals = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    sig = json.loads(line)
+                except ValueError:
+                    continue
+                if (
+                    isinstance(sig, dict)
+                    and sig.get("source") in _VALID_43_SOURCES
+                    and sig.get("symbol")
+                ):
+                    signals.append(sig)
+    except Exception:  # noqa: BLE001
+        return []
+    return signals
 
 
 def publish_to_bus(bus, signal: dict) -> dict:
@@ -86,11 +122,60 @@ def publish_to_bus(bus, signal: dict) -> dict:
     return out
 
 
+def publish_signals_to_bus(bus, signals: list) -> dict:
+    """逐币发布到总线（P1-5）：每条各自走 source 别名策略，返回聚合结果。"""
+    results = []
+    published_count = 0
+    for signal in signals:
+        result = publish_to_bus(bus, signal)
+        for item in result.get("published") or []:
+            if item.get("status") == "accepted":
+                published_count += 1
+        results.append(
+            {
+                "symbol": signal.get("symbol"),
+                "status": result.get("status"),
+                "reason": result.get("reason"),
+            }
+        )
+    statuses = {r["status"] for r in results}
+    if not results:
+        overall = "unavailable"
+    elif "accepted" in statuses:
+        overall = "accepted"
+    else:
+        overall = "rejected"
+    return {"status": overall, "published_count": published_count, "signals": results}
+
+
 def main() -> int:
     # 导入 42 层 SignalBus
     if _42_ROOT not in sys.path:
         sys.path.insert(0, _42_ROOT)
     from signal_bus import SignalBus  # noqa: E402
+
+    # P1-5：优先读逐币 JSONL（多 symbol）；无内容时回退旧单文件（兼容/回滚）
+    signals = load_43_signals()
+    if signals:
+        bus = SignalBus()
+        result = publish_signals_to_bus(bus, signals)
+        state = bus.flush()
+        print(
+            json.dumps(
+                {
+                    "mode": "jsonl",
+                    "publish_result": result.get("status"),
+                    "published_count": result["published_count"],
+                    "signals": len(signals),
+                    "symbols": [s.get("symbol") for s in signals],
+                    "bus_signal_count": state["signal_count"],
+                    "bus_sources": state["sources"],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0 if result["published_count"] > 0 else 1
 
     signal = load_43_signal()
     if not signal.get("source"):
@@ -105,6 +190,7 @@ def main() -> int:
     print(
         json.dumps(
             {
+                "mode": "single",
                 "publish_result": result.get("status"),
                 "reason": result.get("reason"),
                 "bus_signal_count": state["signal_count"],

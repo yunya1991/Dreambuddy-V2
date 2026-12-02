@@ -3,6 +3,8 @@
 > 版本：v1.3（独立化收尾版）
 > 日期：2026-11-18
 > 状态：v1.0 冻结决策不变；v1.3 按 11 域战略层删除后的实际运行状态重构文档并完成代码独立化收尾
+> 运行现状（2026-11-27 云端核验）：`dreambuddy-43-strategic-publish.timer` 每 30 分钟运行；19:18 产出 `runtime/strategic_extension_signal.json`，`shadow=true`，由 42 以 `strategic_extension` 源发布；`tests/` 74 项全绿
+> 运行现状（2026-12-02 本地）：逐币 shadow 发布链路（§十七）已完成 E0–E4 证据装配、54 点阵图适配（§17.7）与 regime 独立实现（§17.8），`tests/` 167 项全绿；真实全池 `published=23/24`、`rate=0.9583`、`max default_ratio=0.12`，门禁 PASS；剩余 3 项真实缺口见 §17.6
 > 定位：40主神经网络的大周期承接推演层
 > 来源：11-易经推理系统战略层综合调研报告-20261026 + 42协调层SPEC v1.1.3 流转4演进 + 20261028 架构调研 + 2026-11-18 独立化审计（11 域战略层删除、4 处残留清理、74 tests）
 
@@ -23,7 +25,7 @@
 | 40-周期神经网络 | 周期理论源头：大周期判定（美林时钟象限/MA200锚点/板块传导/资金流/洗盘），产出 cycle_state 等 |
 | **43-本层** | 承接推演：消费40产出物，五维合成+四档决策+战略指令+战略四要素，输出 strategic_extension |
 | 11-易经推理 | 仅保留自身 BCRM2.0 分支信号与 A0-A9 决策链；战略层已在 11 域删除，与 43 无代码/运行时依赖 |
-| 23-自进化 | 矛盾归一化裁决：strategic_extension（理论预期）与分支实际信号冲突时统一裁决 |
+| 23-自进化 | **对照链，不参与本层裁决**（2026-11-27 口径）：本层 `strategic_extension` 经 42 总线交由 50 做 NN 链矛盾裁决；23 独立运行、仅作对照实验 |
 | 42-协调层 | 信号传递与参数下发：本层信号经42层SignalBus流转，source 标注 strategic_extension |
 | 13-通用风控 | 风控门禁不变，本层任何输出不得放宽或绕过 |
 
@@ -361,6 +363,73 @@ grep -rn "memory_l4\|five_domain_sqlite_reader\|skill_engine\|llm_bridge" strate
 
 ---
 
+## 十七 · P1 逐币宏观因子（2026-12-02）
+
+### 17.1 逐币发布产物
+
+| 产物 | 说明 |
+|---|---|
+| `runtime/strategic_extension_signals.jsonl` | 逐币一条，`source=43-strategic`，`role=macro_factor`、`family=40-family`、`parent=40`、`shadow=true`；payload 含 `five_scores/inputs_used/default_ratio/defaulted_submetrics/constraint_clip` |
+| `runtime/strategic_extension_signals_skipped.jsonl` | 未发布币的 `skipped_reason` 与输入快照（不伪装中性） |
+| `runtime/strategic_extension_signal.json` | 旧单币信号保留兼容，作为 JSONL 缺失时的回退 |
+
+准入：上游无 `skipped_reason`、MA200/washout 至少一项有效、`default_ratio ≤ 0.40`；`confidence_final = confidence_raw × (1 - default_ratio)`；40 包络越界截断并写 `constraint_clip`。
+
+### 17.2 42 多币发布
+
+`42/adapters/strategic_extension_adapter.py` 优先读 JSONL（`load_43_signals`），逐个 symbol 走既有 source 别名策略；JSONL 为空/缺失时回退旧单文件，fail-open 不阻断总线。
+
+### 17.3 覆盖率门禁与审计
+
+`scripts/audit_coverage.py` 统计 `publish_rate`、`skipped_reason` 分布、`default_ratio` 分布；阈值冻结为可发布率 ≥0.80、`default_ratio ≤ 0.40`。
+
+2026-12-02 真实运行观测：`published=0/24`，`by_reason={stale_klines:23, default_ratio_exceeded:1}`（BTC `default_ratio=0.88`）。根因是逐币输入目前仅覆盖 MA200/washout，25 子指标中约 22 项 fail-open；**未放宽阈值**。
+
+### 17.4 独立证据装配（E0–E4，用户 2026-12-02 确认）
+
+为补齐将/法维并避免直接绑定 40 中间产物，43 采用"独立证据层"：
+
+1. **直连原始源**：允许 43 只读直连 18 DB/价格源与 11 BCRM2 模块，不消费 40 的 `cycle_state/fund_flow/washout_verdicts` 中间 JSON。
+2. **将/法按资产类级采集**：系统级状态采集一次，显式复制到该池逐币；证据真实存在，不逐币伪造。
+3. **黄金向量硬门禁**：43 移植 40 的算法函数必须通过固定输入/输出向量比对；不一致阻塞合并。未来专属调参必须显式升 `params_version` 并更新向量，禁止未声明漂移。该门禁不约束逐币最终信号、将/法维（40 无参考）与数据新鲜度差异。
+
+阶段：E0 字段契约与证据骨架 → E1 道/天/地独立采集 → E2 将维（11/13/22/23）→ E3 法维（49/11/13/23）→ E4 覆盖率复跑与调参接口。
+
+### 17.5 开关
+
+- `STRATEGIC_PER_TOKEN_ENABLED=1` 才启用逐币发布（默认关闭，对齐 SPEC §7）；`=0` 回滚到旧单信号。
+- `STRATEGIC_DEFAULT_RATIO_MAX` 固定 0.40，不提供放宽入口。
+
+### 17.6 实施进度与实测（E0–E4，2026-12-02）
+
+已落地文件：
+
+| 阶段 | 文件 | 职责 |
+|---|---|---|
+| E0 | `strategic_extension/evidence_provider.py`、`config/macro_evidence_sources.json` | 25 子指标契约、provenance/freshness/defaulted 计量；缺失/过期/样本不足不注入 |
+| E0 | `strategic_extension/golden_vectors.py`、`tests/golden/vectors_40.json` | 黄金向量加载/哈希校验/比对，不一致阻塞 |
+| E1 | `strategic_extension/macro_algorithms.py` | 移植 40 的 `classify_change`/`run_state_machine`/`pct_rank`/`yoy`/`latest_common_month`/`clock_quadrant` |
+| E1 | `strategic_extension/macro_collector.py` | 18 价格源（MA200 保留本地）、19 DAL 宏观、11 BCRM2 洗盘 |
+| E2 | `strategic_extension/system_collector.py` | 11 绩效（20 样本门槛）、13 风控、22 运行模式；按资产类一次采集 |
+| E3 | `strategic_extension/strategy_collector.py` | 23 组合库登记、23 回测摘要、23 复盘/退役（49/11 登记产物缺失） |
+| E4 | `strategic_extension/per_token_pipeline.py`、`signal_publisher.py` | 类级证据逐币显式复制、接入 JSONL 发布 |
+
+实测（阈值未放宽）：`published=23/24`、`rate=0.9583`、`max default_ratio=0.12`（regime 补齐后 0.16→0.12）、门禁 PASS；跳过 1 币为 `stale_klines`。剩余默认项为 3 项：`factor_coverage_pct`、`win_rate`、`strategy_match_pct`。**用户 2026-12-02 确认不补**——43 域核心是对代币进行宏观维度推理，这 3 项不作为验收项，不为凑覆盖追加上游产物；保持默认并由 `default_ratio` 如实计量。
+
+### 17.7 54 点阵图适配（P1+，2026-12-02 用户确认）
+
+`strategic_extension/matrix_view.py` 把逐币 JSONL 投影为 54 `matrix` 图契约（`spec_version=1.0`）：行=资产，列=道/天/地/将/法，`values` 只放 0-1 归一分数；缺失写 `None + unavailable`，不补 0；单元格附原始分、状态与 `defaulted`（按证据契约 submetric→domain 映射）。产物 `runtime/strategic_extension_matrix.json`。
+
+边界：不改 54 任何契约、不写信号、不参与发布门禁；`source_capability=43-strategic`，不声称 D-E19。真实产物 23 行×5 列，`quality=good`。
+
+### 17.8 regime 独立实现（P1+，2026-12-02 用户确认）
+
+`strategic_extension/regime_classifier.py`：借鉴 23 的 ADX14 + 20/60 日波动率比口径，**43 单独实现，不 import/不调用 23/54/11**；不足 20 根返回 None，异常 fail-open `ranging`。映射口径：`TREND + 20日收益符号 → trend_up/trend_down`，`RANGE/CRISIS → ranging`。黄金向量 `tests/golden/vectors_23_regime.json` 为手写期望值，不依赖 23 代码生成。
+
+与 11 洗盘事件的关系：洗盘命中时覆盖为 `ranging/trend_down`（事件态优先），否则用 43 独立判定。复跑后 24 币全部有 regime，`max default_ratio=0.16→0.12`。
+
+---
+
 ## 十四 · 变更记录
 
 | 版本 | 日期 | 变更内容 | 依据 |
@@ -379,5 +448,6 @@ grep -rn "memory_l4\|five_domain_sqlite_reader\|skill_engine\|llm_bridge" strate
 | v1.2.3 | 2026-10-29 | 发布机制变更：信号发布从手动触发改为 crontab 定时高频发布（luke 用户，每小时 18/48 分，python -m 模块方式），四要素历史（strategic_elements_history.jsonl）随发布持续追加，与分支神经网络子系统持续对齐积累训练样本；验证 cron 自动发布生效（四要素历史自动追加）；同日修复 39 层语义事件停更（trader.log 10-25 轮转导致状态错位，重置状态追回 4873 条，crontab 每小时 3/33 分 --live 增量恢复） | P5/P6 数据积累健康度检查；分支子系统对齐需求 |
 | v1.3 | 2026-11-18 | 独立化收尾：11 域战略层删除后，43 清理 4 处残留（five_domain_sqlite_reader 依赖→18 层 data_center.db 本地推导；删除 a3_strategy_adapter.py；删除 Force Vector 影子计算与开关；删除 strategy_algo_layer 路径 B 死代码）；§一架构改自建情绪通道、§五重写为独立化收尾、§六/§七改自洽验收、§八决策#2 关闭、新增§十六实际运行状态；验证 74 passed + 独立导入 OK | 2026-11-18 独立化审计；11 域战略层删除（working tree） |
 | v1.3.1 | 2026-11-18 | 云端部署验证修复：`sentiment_channel._discover_pg_password` 增加 `18-数据获取中心/.env`（DATABASE_URL）候选来源，修复云端 `fe_sendauth: no password supplied` 导致的情绪通道 fail-open；部署后信号发布成功、信号 ts 刷新、情绪通道恢复 | 云端 43 发布服务实测；18 层 `start_scheduler.sh` 环境导出口径 |
+| v1.4 | 2026-12-02 | 新增 §十七 P1 逐币宏观因子：逐币 JSONL 发布/跳过记录、42 多币发布与单文件回退、覆盖率审计脚本、独立证据装配 E0–E4 与黄金向量硬门禁；`STRATEGIC_PER_TOKEN_ENABLED` 默认关闭；真实覆盖率门禁观测 0/24（未放宽阈值）。测试 112 passed | PLAN/SPEC-宏观约束层 v0.5；用户 2026-12-02 决策 |
 
 > v1.0 冻结决策不变；v1.1 为实施记录与架构增补，不改变v1.0任何冻结决策。后续调整继续走版本变更流程（新版本号+变更记录+评审）。

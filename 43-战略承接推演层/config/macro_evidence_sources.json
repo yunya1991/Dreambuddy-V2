@@ -1,0 +1,283 @@
+{
+  "params_version": "e0-2026-12-02",
+  "default_ratio_max": 0.40,
+  "description": "43 逐币宏观因子 25 子指标证据契约（E0）。scope=symbol 逐币采集；scope=class 按资产类采集一次并显式复制到逐币；缺失一律 default，不猜测、不注入 50。",
+  "submetrics": [
+    {
+      "id": "stablecoin_mcap_bln",
+      "domain": "dao",
+      "keys": ["stablecoin_mcap_bln"],
+      "scope": "class",
+      "source": "18-数据获取中心/data_center.db",
+      "field": "stablecoin_mcap_usd",
+      "ttl_seconds": 86400,
+      "min_samples": 1,
+      "missing": "default"
+    },
+    {
+      "id": "policy_sentiment_score",
+      "domain": "dao",
+      "keys": ["policy_sentiment_score"],
+      "scope": "class",
+      "source": "18-数据获取中心/data_center.db",
+      "field": "news_sentiment_score",
+      "ttl_seconds": 86400,
+      "min_samples": 1,
+      "missing": "default"
+    },
+    {
+      "id": "stablecoin_change_rate",
+      "domain": "dao",
+      "keys": ["stablecoin_change_rate"],
+      "scope": "class",
+      "source": "18-数据获取中心/data_center.db",
+      "field": "stablecoin_change_rate",
+      "ttl_seconds": 86400,
+      "min_samples": 2,
+      "missing": "default"
+    },
+    {
+      "id": "cycle4y_t_rel",
+      "domain": "dao",
+      "keys": ["cycle4y_t_rel"],
+      "scope": "class",
+      "source": "18-数据获取中心/price_source",
+      "field": "cycle4y_t_rel",
+      "ttl_seconds": 86400,
+      "min_samples": 200,
+      "missing": "default"
+    },
+    {
+      "id": "ma200_distance_percentile",
+      "domain": "dao",
+      "keys": ["ma200_distance_percentile"],
+      "scope": "symbol",
+      "source": "43-战略承接推演层/per_token_data",
+      "field": "ma200_distance_percentile",
+      "ttl_seconds": 259200,
+      "min_samples": 200,
+      "missing": "default"
+    },
+    {
+      "id": "calendar_seasonality",
+      "domain": "tian",
+      "keys": ["calendar_seasonality"],
+      "scope": "global",
+      "source": "system_clock",
+      "field": "month/day/weekday",
+      "ttl_seconds": 0,
+      "min_samples": 0,
+      "missing": "never",
+      "always_available": true
+    },
+    {
+      "id": "merrill_phase",
+      "domain": "tian",
+      "keys": ["merrill_phase"],
+      "scope": "class",
+      "source": "18-数据获取中心/data_center.db",
+      "field": "merrill_phase",
+      "ttl_seconds": 604800,
+      "min_samples": 1,
+      "missing": "default"
+    },
+    {
+      "id": "atr_percentile",
+      "domain": "tian",
+      "keys": ["atr_percentile"],
+      "scope": "symbol",
+      "source": "18-数据获取中心/price_source",
+      "field": "atr_percentile",
+      "ttl_seconds": 259200,
+      "min_samples": 200,
+      "missing": "default"
+    },
+    {
+      "id": "liquidity_score",
+      "domain": "tian",
+      "keys": ["liquidity_score"],
+      "scope": "class",
+      "source": "18-数据获取中心/data_center.db",
+      "field": "liquidity_score",
+      "ttl_seconds": 604800,
+      "min_samples": 1,
+      "missing": "default"
+    },
+    {
+      "id": "fedfunds_rate",
+      "domain": "tian",
+      "keys": ["fedfunds_rate"],
+      "scope": "class",
+      "source": "18-数据获取中心/data_center.db",
+      "field": "fedfunds_rate",
+      "ttl_seconds": 604800,
+      "min_samples": 1,
+      "missing": "default"
+    },
+    {
+      "id": "regime",
+      "domain": "di",
+      "keys": ["regime"],
+      "scope": "symbol",
+      "source": "43-战略承接推演层/strategic_extension/regime_classifier.py",
+      "field": "adx14/vol20_60+ret20",
+      "ttl_seconds": 604800,
+      "min_samples": 200,
+      "missing": "default"
+    },
+    {
+      "id": "spring_force_score",
+      "domain": "di",
+      "keys": ["spring_force_score"],
+      "scope": "symbol",
+      "source": "18-数据获取中心/price_source",
+      "field": "spring_force_score",
+      "ttl_seconds": 259200,
+      "min_samples": 200,
+      "missing": "default"
+    },
+    {
+      "id": "price_amplitude",
+      "domain": "di",
+      "keys": ["price_amplitude", "atr"],
+      "scope": "symbol",
+      "source": "18-数据获取中心/price_source",
+      "field": "price_amplitude",
+      "ttl_seconds": 259200,
+      "min_samples": 200,
+      "missing": "default"
+    },
+    {
+      "id": "ftd_signal",
+      "domain": "di",
+      "keys": ["ftd_signal"],
+      "scope": "symbol",
+      "source": "18-数据获取中心/price_source",
+      "field": "ftd_signal",
+      "ttl_seconds": 259200,
+      "min_samples": 200,
+      "missing": "default"
+    },
+    {
+      "id": "ma200_distance_percentile",
+      "domain": "di",
+      "keys": ["ma200_distance_percentile"],
+      "scope": "symbol",
+      "source": "43-战略承接推演层/per_token_data",
+      "field": "ma200_distance_percentile",
+      "ttl_seconds": 259200,
+      "min_samples": 200,
+      "missing": "default"
+    },
+    {
+      "id": "factor_coverage_pct",
+      "domain": "jiang",
+      "keys": ["factor_coverage_pct"],
+      "scope": "class",
+      "source": "11-易经推理系统/config/token_registry.json",
+      "field": "factor_coverage_pct",
+      "ttl_seconds": 2592000,
+      "min_samples": 1,
+      "missing": "default"
+    },
+    {
+      "id": "win_rate",
+      "domain": "jiang",
+      "keys": ["win_rate", "profit_factor"],
+      "scope": "class",
+      "source": "11-易经推理系统/runtime/daily_summary.json",
+      "field": "win_rate/profit_factor",
+      "ttl_seconds": 86400,
+      "min_samples": 20,
+      "missing": "default"
+    },
+    {
+      "id": "position_pct",
+      "domain": "jiang",
+      "keys": ["position_pct"],
+      "scope": "class",
+      "source": "13-通用风控模块/config/risk_trading.json",
+      "field": "position_pct",
+      "ttl_seconds": 2592000,
+      "min_samples": 1,
+      "missing": "default"
+    },
+    {
+      "id": "auto_execute",
+      "domain": "jiang",
+      "keys": ["auto_execute"],
+      "scope": "class",
+      "source": "22-执行引擎中心/runtime",
+      "field": "auto_execute",
+      "ttl_seconds": 2592000,
+      "min_samples": 1,
+      "missing": "default"
+    },
+    {
+      "id": "has_stop_loss",
+      "domain": "jiang",
+      "keys": ["has_stop_loss"],
+      "scope": "class",
+      "source": "13-通用风控模块/config/exit.json",
+      "field": "stop_loss_barrier",
+      "ttl_seconds": 2592000,
+      "min_samples": 1,
+      "missing": "default"
+    },
+    {
+      "id": "implemented_strategies",
+      "domain": "fa",
+      "keys": ["implemented_strategies"],
+      "scope": "class",
+      "source": "23-四层闭环自进化交易架构/dreambuddy_evolution/gene_data/strategy_combinations/library.json",
+      "field": "meta.strategy_type/combo_id",
+      "ttl_seconds": 2592000,
+      "min_samples": 1,
+      "missing": "default"
+    },
+    {
+      "id": "strategy_match_pct",
+      "domain": "fa",
+      "keys": ["strategy_match_pct"],
+      "scope": "class",
+      "source": "11-易经推理系统/runtime/daily_summary.json",
+      "field": "strategy_match_pct",
+      "ttl_seconds": 86400,
+      "min_samples": 20,
+      "missing": "default"
+    },
+    {
+      "id": "risk_rules",
+      "domain": "fa",
+      "keys": ["risk_rules"],
+      "scope": "class",
+      "source": "13-通用风控模块/config/risk_trading.json",
+      "field": "risk_rules",
+      "ttl_seconds": 2592000,
+      "min_samples": 1,
+      "missing": "default"
+    },
+    {
+      "id": "backtest_metrics",
+      "domain": "fa",
+      "keys": ["backtest_metrics"],
+      "scope": "class",
+      "source": "23-四层闭环自进化交易架构/dreambuddy_evolution/gene_data/soft_vote_backtest_report.json",
+      "field": "baseline.win_rate/max_drawdown",
+      "ttl_seconds": 7776000,
+      "min_samples": 30,
+      "missing": "default"
+    },
+    {
+      "id": "has_review_cycle",
+      "domain": "fa",
+      "keys": ["has_review_cycle", "has_strategy_retirement"],
+      "scope": "class",
+      "source": "23-四层闭环自进化交易架构/dreambuddy_evolution/gene_data",
+      "field": "evolution_snapshots/tier.retired",
+      "ttl_seconds": 604800,
+      "min_samples": 1,
+      "missing": "default"
+    }
+  ]
+}

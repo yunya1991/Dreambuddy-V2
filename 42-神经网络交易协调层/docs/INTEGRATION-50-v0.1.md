@@ -33,9 +33,21 @@
 | `11-washout` | reversal 轨 | 不投方向；影响趋势路径 continuation/风险 |
 | `11-event-arbitrage` | event_shock 轨 | 事件窗口；与 29-event 冲突以可执行为准 |
 | `29-event` | 自环/审计 | 23 写入，不作独立票 |
-| `40-cycle` | 约束 | 只进包络 |
-| `43-strategic` | 约束 | 只进包络 |
+| `40-macro-constraint` | 约束（唯一宏观权威） | 只进包络；不产方向 path；`role=constraint`、`family=40-family` |
+| `40-cycle` | 约束派生/观测源 | **不再作为方向票来源**；仅作为 40 约束派生输入与观测 |
+| `43-strategic` | 宏观因子（shadow） | `role=macro_factor`、`horizon=days`；shadow 解除前不参与裁决权重 |
 | `23-contradiction` | 自环/审计 | 23 输出镜像，禁止入裁决 |
+
+### 3.1 P0 开关与口径（2026-12-02）
+
+| 开关 | 默认 | 作用 |
+|---|---|---|
+| `MACRO_CONSTRAINT_ENABLED` | false | 40 是否生成/发布约束；关闭时 42 不发布 `40-macro-constraint` |
+| `MACRO_CONSTRAINT_ENFORCE` | false | 13 是否真正应用 40 caps（false=只记录） |
+| `MACRO_CONSTRAINT_PATH` | `40-周期神经网络系统/macro_constraint.json` | 约束文件路径 |
+| `MACRO_CONSTRAINT_FAILSAFE` | true | 约束失效时保持上次确认并收紧 |
+
+P0 口径：40 只记录不生效；13 不再读取 `shadow=true` 的 43 包络（止血）；`40-cycle` 退出方向票角色。
 
 ## 4. 42 的边界（不变）
 

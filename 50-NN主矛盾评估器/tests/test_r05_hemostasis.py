@@ -10,6 +10,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from core.mappings import (
     DEFAULT_DIMENSION,
+    SOURCE_FAMILY_SHARE,
+    SOURCE_SINGLE_CAP,
     SOURCE_WEIGHT_MAP,
     VALID_DIMENSIONS,
     normalize_source,
@@ -49,8 +51,8 @@ def test_f1_legacy_names_normalize_to_canonical():
     assert normalize_source("strategic") == "43-strategic"
 
 
-def test_f1_canonical_role_is_macro_force():
-    assert role_of("43-strategic") == "macro_force"
+def test_f1_canonical_role_is_macro_factor():
+    assert role_of("43-strategic") == "macro_factor"
 
 
 def test_f1_legacy_source_no_longer_steals_vote():
@@ -60,7 +62,7 @@ def test_f1_legacy_source_no_longer_steals_vote():
     assert len(paths) == 1
     p = paths[0]
     assert p.source == "43-strategic"
-    assert p.metadata["weight"] == 0.0
+    assert p.metadata["weight"] == pytest.approx(0.10)
 
 
 def test_f1_dual_write_counts_single_vote():
@@ -73,7 +75,7 @@ def test_f1_dual_write_counts_single_vote():
         now=NOW,
     )
     assert len(paths) == 1
-    assert paths[0].metadata["weight"] == 0.0
+    assert paths[0].metadata["weight"] == pytest.approx(0.10)
 
 
 # ── F2：默认维度合法 + 权重按 source 归一 ────────────────────────
@@ -85,7 +87,7 @@ def test_f2_default_dimension_is_valid():
 
 
 def test_f2_weight_normalized_by_source():
-    """26 条 bcrm-tactical path 总权重 = 0.35（source 权重），而非 26×0.35=9.10。"""
+    """P2-2：单源受单源上限 0.20；26 条 path 按置信度归一，总权重=0.20 而非 26×0.35。"""
     evidences = [
         evidence(
             source="11-bcrm-tactical",
@@ -97,12 +99,13 @@ def test_f2_weight_normalized_by_source():
     paths = synthesize_paths(evidences, now=NOW)
     assert len(paths) == 26
     total = sum(p.metadata["weight"] for p in paths)
-    assert total == pytest.approx(SOURCE_WEIGHT_MAP["11-bcrm-tactical"])
-    expected_each = SOURCE_WEIGHT_MAP["11-bcrm-tactical"] / 26
+    assert total == pytest.approx(SOURCE_SINGLE_CAP)
+    expected_each = SOURCE_SINGLE_CAP / 26
     for p in paths:
         assert p.metadata["weight"] == pytest.approx(expected_each)
         assert p.metadata["weight_raw"] == SOURCE_WEIGHT_MAP["11-bcrm-tactical"]
         assert p.metadata["source_path_count"] == 26
+        assert p.metadata["family"] == "11-family"
 
 
 def test_f2_external_weight_sum_conserved():
@@ -121,7 +124,7 @@ def test_f2_external_weight_sum_conserved():
             )
     paths = synthesize_paths(evidences, now=NOW)
     total = sum(p.metadata["weight"] for p in paths)
-    assert total == pytest.approx(1.0)
+    assert total == pytest.approx(SOURCE_FAMILY_SHARE["11-family"])
 
 
 # ── F3：源数据年龄校验 ──────────────────────────────────────────

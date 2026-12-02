@@ -28,6 +28,7 @@ _VALID_HORIZONS = ("hours", "days", "weeks")
 CANONICAL_SOURCES = (
     "40-cycle",
     "40-divergence",
+    "40-macro-constraint",
     "43-strategic",
     "23-contradiction",
     "29-event",

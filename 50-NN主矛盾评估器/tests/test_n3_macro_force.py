@@ -44,13 +44,13 @@ def evidence(**overrides):
 
 def test_macro_force_sources_registered():
     assert "40-cycle" in MACRO_FORCE_SOURCES
-    assert "43-strategic" in MACRO_FORCE_SOURCES
+    assert role_of("43-strategic") == "macro_factor"
     assert "40-divergence" in MACRO_FORCE_SOURCES
 
 
 def test_role_of_macro_force():
     assert role_of("40-cycle") == "macro_force"
-    assert role_of("43-strategic") == "macro_force"
+    assert role_of("43-strategic") == "macro_factor"
     assert role_of("40-divergence") == "macro_force"
 
 
@@ -62,9 +62,9 @@ def test_macro_force_weights_registered_but_zero_g1_redline():
     assert "40-cycle" in SOURCE_WEIGHT_MAP
     assert "43-strategic" in SOURCE_WEIGHT_MAP
     assert "40-divergence" in SOURCE_WEIGHT_MAP
-    # G1 红线：当前权重 0，不参与裁决
+    # G1 红线：40-* 仍为 0；43 按用户 2026-12-02 指令放行初始权重 0.10
     assert SOURCE_WEIGHT_MAP["40-cycle"] == 0.0
-    assert SOURCE_WEIGHT_MAP["43-strategic"] == 0.0
+    assert SOURCE_WEIGHT_MAP["43-strategic"] == 0.10
     assert SOURCE_WEIGHT_MAP["40-divergence"] == 0.0
 
 
@@ -81,14 +81,14 @@ def test_macro_force_dimension_is_d1_horizon_days():
 
 
 def test_macro_force_source_generates_path_with_zero_weight():
-    """macro_force 源产 path（D1/days），但权重为 0（G1 红线）。"""
+    """40-* macro_force 源产 path（D1/days），G1 红线权重仍为 0。"""
     paths = synthesize_paths([evidence(source="40-cycle")], now=NOW)
     assert len(paths) == 1
     p = paths[0]
     assert p.source == "40-cycle"
     assert p.dimension == "D1"
     assert p.horizon == "days"
-    # G1 红线：权重为 0
+    # G1 红线：40-* 权重为 0
     assert p.metadata["weight"] == 0.0
     assert p.metadata["weight_raw"] == 0.0
 

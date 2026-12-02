@@ -1,0 +1,81 @@
+{
+  "version": "1.0.0",
+  "frozen_at": "2026-12-02",
+  "note": "P0-1 冻结的确定性参数表；代码不得硬编码这些数值。只收紧不放松。",
+  "ttl_hours": 30,
+  "max_daily_change_pct": 0.10,
+  "stale_tighten_ratio_per_day": 0.10,
+  "hysteresis_periods": 2,
+  "weakness_ratio_threshold": 0.5,
+  "state_severity_order": ["risk_on", "neutral", "defensive", "risk_off"],
+  "risk_on_regimes": ["bull_trend", "healthy_bull_expansion", "bull_consolidation"],
+  "bear_regimes": ["bear_trend", "bear_or_transition", "late_cycle_warning"],
+  "confidence_score": {
+    "high": 0.85,
+    "medium": 0.60,
+    "low": 0.35
+  },
+  "coverage_factor": {
+    "full": 1.0,
+    "partial": 0.7
+  },
+  "stale_confidence_factor": 0.5,
+  "states": {
+    "risk_on": {
+      "gross_exposure_pct": 0.65,
+      "per_class_pct": {
+        "crypto_usdt": 0.45,
+        "us_stock": 0.25,
+        "precious_metal": 0.15
+      },
+      "per_symbol_pct": 0.10,
+      "leverage_cap": 3.0,
+      "concentration_cap": 0.40,
+      "direction_bias_range": {
+        "crypto_usdt": [-0.2, 0.4]
+      }
+    },
+    "neutral": {
+      "gross_exposure_pct": 0.50,
+      "per_class_pct": {
+        "crypto_usdt": 0.35,
+        "us_stock": 0.20,
+        "precious_metal": 0.12
+      },
+      "per_symbol_pct": 0.08,
+      "leverage_cap": 2.5,
+      "concentration_cap": 0.35,
+      "direction_bias_range": {
+        "crypto_usdt": [-0.2, 0.3]
+      }
+    },
+    "defensive": {
+      "gross_exposure_pct": 0.35,
+      "per_class_pct": {
+        "crypto_usdt": 0.20,
+        "us_stock": 0.12,
+        "precious_metal": 0.10
+      },
+      "per_symbol_pct": 0.06,
+      "leverage_cap": 2.0,
+      "concentration_cap": 0.30,
+      "direction_bias_range": {
+        "crypto_usdt": [-0.3, 0.2]
+      }
+    },
+    "risk_off": {
+      "gross_exposure_pct": 0.25,
+      "per_class_pct": {
+        "crypto_usdt": 0.12,
+        "us_stock": 0.08,
+        "precious_metal": 0.10
+      },
+      "per_symbol_pct": 0.04,
+      "leverage_cap": 2.0,
+      "concentration_cap": 0.25,
+      "direction_bias_range": {
+        "crypto_usdt": [-0.4, 0.1]
+      }
+    }
+  }
+}

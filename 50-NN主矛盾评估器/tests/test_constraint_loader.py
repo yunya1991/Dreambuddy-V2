@@ -27,7 +27,7 @@ def test_load_40_constraints(tmp_path):
     )
     assert c["position_band"] == [30, 60]
     assert c["freeze"] is True
-    assert c["degraded"] == ["strategic_extension_missing"]
+    assert {"strategic_extension_missing", "macro_constraint_missing"} <= set(c["degraded"])
 
 
 def test_missing_40_fails_open(tmp_path):

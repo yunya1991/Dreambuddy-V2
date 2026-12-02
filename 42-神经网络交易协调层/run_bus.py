@@ -40,6 +40,7 @@ if _ADAPTERS_DIR not in sys.path:
 DEFAULT_WHITELIST = (
     "40-cycle",
     "40-divergence",
+    "40-macro-constraint",
     "29-event",
     "43-strategic",
     "23-contradiction",

@@ -27,6 +27,16 @@ subsystems:
     horizon: days
     enabled: true
 
+  # P0-3（SPEC v0.4 §3.4）：40 全局宏观约束发布，role=constraint，不产方向 path
+  - name: 40-macro-constraint
+    publisher: adapters/macro_constraint_adapter.py
+    publish: [macro_constraint]
+    subscribe: []
+    horizon: days
+    role: constraint
+    family: 40-family
+    enabled: true
+
   # P1-06：23 声明订阅弹性参数（分发 stub 消费可观测）
   - name: 23-contradiction
     publisher: adapters/contradiction_state_adapter.py

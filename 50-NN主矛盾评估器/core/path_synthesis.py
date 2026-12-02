@@ -17,10 +17,14 @@ from core.mappings import (
     DEFAULT_TTL_HOURS,
     DEFAULT_WEIGHT,
     SOURCE_DIM_MAP,
+    SOURCE_FAMILY_SHARE,
+    SOURCE_SINGLE_CAP,
+    SOURCE_TARGET_WEIGHT_MAP,
     SOURCE_TF_MAP,
     SOURCE_TTL_HOURS,
     SOURCE_WEIGHT_MAP,
     VALID_DIMENSIONS,
+    family_of,
     intent_of,
     normalize_horizon,
     normalize_source,
@@ -205,6 +209,121 @@ def _aggregate_subpools(subpools: list, fallback_direction: str) -> tuple[float,
     return confidence, direction
 
 
+def allocate_source_shares(
+    sources: Iterable[str], raw_weights: dict[str, float]
+) -> dict[str, float]:
+    """P2-2（SPEC §4.4）：家族份额 → 家族内按原始权重分配 → 单源上限 → 同家族再分配。
+
+    家族无有效原始权重时份额不补满（40-family G1 前为 0 即此情形）。
+    """
+    families: dict[str, list[str]] = {}
+    for source in sources:
+        families.setdefault(family_of(source), []).append(source)
+
+    shares: dict[str, float] = {}
+    for family, members in families.items():
+        family_share = float(SOURCE_FAMILY_SHARE.get(family, 0.0))
+        # 分母用家族“目标权重”合计（含未启用的 40-*），空出的份额不补满。
+        family_targets = {
+            s: float(t) for s, t in SOURCE_TARGET_WEIGHT_MAP.items() if family_of(s) == family
+        }
+        for s in members:
+            family_targets.setdefault(s, max(float(raw_weights.get(s, 0.0) or 0.0), 0.0))
+        total = sum(family_targets.values())
+        active = [s for s in members if float(raw_weights.get(s, 0.0) or 0.0) > 0]
+        if family_share <= 0 or total <= 0 or not active:
+            for s in members:
+                shares[s] = 0.0
+            continue
+
+        alloc = {s: family_share * family_targets.get(s, 0.0) / total for s in active}
+        for s in members:
+            alloc.setdefault(s, 0.0)
+        excess = 0.0
+        for s in alloc:
+            if alloc[s] > SOURCE_SINGLE_CAP:
+                excess += alloc[s] - SOURCE_SINGLE_CAP
+                alloc[s] = SOURCE_SINGLE_CAP
+
+        # 单源截断的溢出只在同一家族内按未截断份额再分配；无对象则不补满。
+        for _ in range(4):
+            if excess <= 1e-12:
+                break
+            eligible = [
+                s
+                for s in members
+                if alloc[s] < SOURCE_SINGLE_CAP - 1e-12
+                and float(raw_weights.get(s, 0.0) or 0.0) > 0
+                and family_targets.get(s, 0.0) > 0
+            ]
+            if not eligible:
+                break
+            base = sum(alloc[s] for s in eligible)
+            given = 0.0
+            for s in eligible:
+                portion = excess * (alloc[s] / base if base > 0 else 1.0 / len(eligible))
+                add = min(portion, SOURCE_SINGLE_CAP - alloc[s])
+                alloc[s] += add
+                given += add
+            excess -= given
+        shares.update(alloc)
+    return shares
+
+
+def detect_collisions(paths: Iterable[Path]) -> list[dict[str, Any]]:
+    """P2-3：同币跨家族 path 碰撞/单源事件（不合并、不去重）。"""
+    groups: dict[str, list[Path]] = {}
+    for path in paths:
+        if path.symbol:
+            groups.setdefault(path.symbol, []).append(path)
+
+    events: list[dict[str, Any]] = []
+    for symbol in sorted(groups):
+        items = groups[symbol]
+        macro = [
+            p
+            for p in items
+            if family_of(p.source) == "40-family"
+            and role_of(p.source) in ("macro_factor", "macro_force")
+        ]
+        external = [p for p in items if family_of(p.source) == "11-family"]
+        if macro and external:
+            macro_dirs = {p.direction for p in macro if p.direction in ("long", "short")}
+            ext_dirs = {p.direction for p in external if p.direction in ("long", "short")}
+            conflict = bool(
+                ("long" in macro_dirs and "short" in ext_dirs)
+                or ("short" in macro_dirs and "long" in ext_dirs)
+            )
+            events.append(
+                {
+                    "type": "collision",
+                    "symbol": symbol,
+                    "sources": sorted({p.source for p in macro + external}),
+                    "macro_sources": sorted({p.source for p in macro}),
+                    "external_sources": sorted({p.source for p in external}),
+                    "macro_directions": sorted(macro_dirs),
+                    "external_directions": sorted(ext_dirs),
+                    "conflict": conflict,
+                    "path_ids": sorted(p.path_id for p in macro + external),
+                }
+            )
+        elif macro or external:
+            side_paths = macro or external
+            events.append(
+                {
+                    "type": "single_source",
+                    "symbol": symbol,
+                    "side": "macro" if macro else "external",
+                    "sources": sorted({p.source for p in side_paths}),
+                    "directions": sorted(
+                        {p.direction for p in side_paths if p.direction in ("long", "short")}
+                    ),
+                    "path_ids": sorted(p.path_id for p in side_paths),
+                }
+            )
+    return events
+
+
 def synthesize_paths(
     evidences: Iterable[dict[str, Any]],
     now: datetime | None = None,
@@ -317,18 +436,32 @@ def synthesize_paths(
             )
         )
 
-    # F2（SPEC-M1 M3）：权重按 source 归一——path 有效权重 = source_weight / 该源当批 path 数，
-    # 消除"币数放大"（如 26 条 bcrm-tactical path 总权重 9.10 压垮裁决），单 path 权重截断 [0,1]。
+    # P2-2（SPEC §4.4）：先按家族份额分配 source_share，再按该源置信度归一，
+    # 不再按 path 数均分（避免 43 逐币信号被币数摊薄）。
     per_source: dict[str, int] = {}
+    conf_sum: dict[str, float] = {}
     for path in result:
         per_source[path.source] = per_source.get(path.source, 0) + 1
+        conf_sum[path.source] = conf_sum.get(path.source, 0.0) + max(path.confidence, 0.0)
+
+    raw_weights = {
+        source: float(SOURCE_WEIGHT_MAP.get(source, DEFAULT_WEIGHT)) for source in per_source
+    }
+    source_shares = allocate_source_shares(per_source.keys(), raw_weights)
+
     normalized: list[Path] = []
     for path in result:
-        raw_weight = float(path.metadata.get("weight") or 0.0)
-        effective = _clamp(raw_weight / max(per_source[path.source], 1))
+        raw_weight = float(SOURCE_WEIGHT_MAP.get(path.source, DEFAULT_WEIGHT))
+        source_share = source_shares.get(path.source, 0.0)
+        basis = max(conf_sum.get(path.source, 0.0), 1e-9)
+        effective = _clamp(source_share * path.confidence / basis)
         metadata = dict(path.metadata)
         metadata["weight_raw"] = raw_weight
         metadata["weight"] = effective
+        metadata["source_share"] = round(source_share, 8)
+        metadata["family"] = family_of(path.source)
+        metadata["family_share"] = SOURCE_FAMILY_SHARE.get(metadata["family"], 0.0)
+        metadata["weight_basis"] = "family_share*confidence"
         metadata["source_path_count"] = per_source[path.source]
         normalized.append(
             Path(

@@ -17,6 +17,7 @@ DEFAULT_STRATEGY_PATH = REPO_ROOT / "40-周期神经网络系统" / "strategy_ma
 DEFAULT_STRATEGIC_PATH = (
     REPO_ROOT / "43-战略承接推演层" / "runtime" / "strategic_extension_signal.json"
 )
+DEFAULT_MACRO_CONSTRAINT_PATH = REPO_ROOT / "40-周期神经网络系统" / "macro_constraint.json"
 
 DEFAULT_BAND = [0, 100]
 
@@ -66,13 +67,32 @@ def _strip_directional_fields(per_asset_class: dict) -> tuple[dict, list[str]]:
     return cleaned, stripped
 
 
+def _load_macro_constraint(path: str | Path | None, degraded: list[str]) -> dict[str, Any]:
+    data = _load_json(path, DEFAULT_MACRO_CONSTRAINT_PATH)
+    if not data:
+        degraded.append("macro_constraint_missing")
+        return {"available": False}
+    caps = data.get("caps") if isinstance(data.get("caps"), dict) else {}
+    return {
+        "available": True,
+        "state": data.get("state"),
+        "generated_at": data.get("generated_at"),
+        "expires_at": data.get("expires_at"),
+        "gross_exposure_pct": caps.get("gross_exposure_pct"),
+        "per_class_pct": caps.get("per_class_pct") or {},
+        "per_symbol_pct": caps.get("per_symbol_pct"),
+    }
+
+
 def load_constraints(
     strategy_mapping_path: str | Path | None = None,
     strategic_extension_path: str | Path | None = None,
+    macro_constraint_path: str | Path | None = None,
 ) -> dict[str, Any]:
     degraded: list[str] = []
     strategy = _load_json(strategy_mapping_path, DEFAULT_STRATEGY_PATH)
     strategic = _load_json(strategic_extension_path, DEFAULT_STRATEGIC_PATH)
+    macro_constraint = _load_macro_constraint(macro_constraint_path, degraded)
 
     if not strategy:
         degraded.append("strategy_mapping_missing")
@@ -129,6 +149,7 @@ def load_constraints(
         "long_count_cap": tier_constraints.get("long_count_cap"),
         "short_count_cap": tier_constraints.get("short_count_cap"),
         "net_bias": None,  # F5：方向字段强制置空，不进约束通道
+        "macro_constraint": macro_constraint,
         "degraded": degraded,
         "direction_leak_check": {
             "stripped_fields": stripped,
@@ -142,4 +163,14 @@ def clamp_position(constraints: dict[str, Any], raw: float, asset_class: str) ->
     if not isinstance(band, (list, tuple)) or len(band) != 2:
         band = constraints.get("position_band", DEFAULT_BAND)
     low, high = float(band[0]), float(band[1])
+    # P2-4：40 宏观约束只收紧（per_class 优先；gross 作为全局上限）。caps 为 0-1 比例。
+    caps = constraints.get("macro_constraint") or {}
+    per_class = caps.get("per_class_pct") or {}
+    class_cap = per_class.get(asset_class)
+    if class_cap is not None:
+        high = min(high, float(class_cap) * 100.0)
+    gross_cap = caps.get("gross_exposure_pct")
+    if gross_cap is not None:
+        high = min(high, float(gross_cap) * 100.0)
+    low = min(low, high)
     return max(low, min(high, float(raw)))

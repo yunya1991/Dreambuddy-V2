@@ -54,8 +54,8 @@ def test_self_mirror_does_not_generate_paths():
     assert paths == []
 
 
-def test_macro_force_generates_paths_with_zero_weight():
-    """N3：macro_force 源产 D1 path，但权重 0（G1 红线）。"""
+def test_macro_force_generates_paths_with_family_weight():
+    """N3：40-* 权重 0（G1）；43 按用户指令放行 0.10，均产 D1 path。"""
     paths = synthesize_paths(
         [
             evidence(source="40-cycle"),
@@ -64,9 +64,11 @@ def test_macro_force_generates_paths_with_zero_weight():
         now=NOW,
     )
     assert len(paths) == 2
+    by_source = {p.source: p for p in paths}
     for p in paths:
         assert p.dimension == "D1"
-        assert p.metadata["weight"] == 0.0
+    assert by_source["40-cycle"].metadata["weight"] == 0.0
+    assert by_source["43-strategic"].metadata["weight"] == pytest.approx(0.10)
 
 
 def test_expired_or_zero_confidence_dropped():

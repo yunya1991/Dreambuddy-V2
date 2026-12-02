@@ -8,11 +8,13 @@ VALID_INTENTS = {"trend", "reversal", "event_shock"}
 
 # N3（SPEC-M1 M4）：角色四分。
 # macro_force 源产 D1/days 维度的 path，参与宏观力量裁决；
-# constraint 源不产 path（仅用于未来的硬约束）；
+# macro_factor 为 43 逐币宏观因子（P2 独立角色，产 D1/days path）；
+# constraint 源不产 path（40 全局约束，仅裁决后收紧）；
 # self_mirror 源不产 path（自环反馈，不重复投票）；
 # external 源产微观路径。
-MACRO_FORCE_SOURCES = {"40-cycle", "43-strategic", "40-divergence", "40-resonance"}
-CONSTRAINT_SOURCES: set[str] = set()
+MACRO_FORCE_SOURCES = {"40-cycle", "40-divergence", "40-resonance"}
+MACRO_FACTOR_SOURCES = {"43-strategic"}
+CONSTRAINT_SOURCES = {"40-macro-constraint"}
 SELF_MIRROR_SOURCES = {"29-event", "23-contradiction"}
 EXTERNAL_SOURCES = {
     "11-bcrm",
@@ -33,10 +35,27 @@ SOURCE_WEIGHT_MAP = {
     # N3（SPEC-M1 M4）：macro_force 权重表已注册，R0 未完成前保持 0（G1 红线）。
     # 解禁后目标值：40-cycle=0.15 / 43-strategic=0.10 / 40-divergence=0.05 / 40-resonance=0.05，micro 等比缩放。
     "40-cycle": 0.0,
-    "43-strategic": 0.0,
+    # 2026-12-02 用户显式放行：43 初始权重 0.10（P2-5 增量门禁未过，属显式风险决策；
+    # 回滚方式：把该值改回 0.0 即恢复 43 不投票）。
+    "43-strategic": 0.10,
     "40-divergence": 0.0,
     "40-resonance": 0.0,
+    "40-macro-constraint": 0.0,
     "23-contradiction": 0.0,
+}
+
+# P2-2：家族内目标权重（用于计算分母，保证 40-family 空出的份额不被单一源吃满）。
+# 40-family 目标合计 0.35；11-family 目标合计 1.0（再由家族份额 0.65 缩放）。
+SOURCE_TARGET_WEIGHT_MAP = {
+    "43-strategic": 0.10,
+    "40-cycle": 0.15,
+    "40-divergence": 0.05,
+    "40-resonance": 0.05,
+    "11-bcrm": 0.15,
+    "11-bdsm": 0.20,
+    "11-washout": 0.15,
+    "11-event-arbitrage": 0.15,
+    "11-bcrm-tactical": 0.35,
 }
 
 SOURCE_DIM_MAP = {
@@ -50,6 +69,7 @@ SOURCE_DIM_MAP = {
     "43-strategic": "D1",
     "40-divergence": "D1",
     "40-resonance": "D1",
+    "40-macro-constraint": "D1",
     "23-contradiction": "C7",
 }
 
@@ -64,6 +84,7 @@ SOURCE_TF_MAP = {
     "43-strategic": "days",
     "40-divergence": "days",
     "40-resonance": "days",
+    "40-macro-constraint": "days",
     "23-contradiction": "hours",
 }
 
@@ -83,6 +104,9 @@ SOURCE_ALIASES = {
     "bcrm_tactical": "11-bcrm-tactical",
     "cycle": "40-cycle",
     "strategic": "43-strategic",
+    "40-macro-constraint": "40-macro-constraint",
+    "macro-constraint": "40-macro-constraint",
+    "macro_constraint": "40-macro-constraint",
     # F1（SPEC-M1 M1）：42 双写过渡期的旧名容错，双写结束后旧名进审计告警
     "strategic_extension": "43-strategic",
     "43-strategic-extension": "43-strategic",
@@ -112,6 +136,40 @@ SOURCE_TTL_HOURS = {
 DEFAULT_TTL_HOURS = 24.0
 
 
+# P2-1（SPEC §4.4）：显式角色/家族注册。
+SOURCE_ROLE = {
+    "40-macro-constraint": "constraint",
+    "43-strategic": "macro_factor",
+    "40-cycle": "macro_force",
+    "40-divergence": "macro_force",
+    "40-resonance": "macro_force",
+    "11-bcrm": "external",
+    "11-bdsm": "external",
+    "11-washout": "external",
+    "11-event-arbitrage": "external",
+    "11-bcrm-tactical": "external",
+    "29-event": "self_mirror",
+    "23-contradiction": "self_mirror",
+}
+
+SOURCE_FAMILY = {
+    "40-macro-constraint": "40-family",
+    "43-strategic": "40-family",
+    "40-cycle": "40-family",
+    "40-divergence": "40-family",
+    "40-resonance": "40-family",
+    "11-bcrm": "11-family",
+    "11-bdsm": "11-family",
+    "11-washout": "11-family",
+    "11-event-arbitrage": "11-family",
+    "11-bcrm-tactical": "11-family",
+}
+
+# 冻结份额（PREREG/SPEC §4.4，禁止为凑信号放宽）
+SOURCE_FAMILY_SHARE = {"40-family": 0.35, "11-family": 0.65}
+SOURCE_SINGLE_CAP = 0.20
+
+
 def normalize_source(source: object) -> str:
     value = str(source or "").strip().lower()
     return SOURCE_ALIASES.get(value, value)
@@ -119,8 +177,13 @@ def normalize_source(source: object) -> str:
 
 def role_of(source: object) -> str:
     name = normalize_source(source)
+    explicit = SOURCE_ROLE.get(name)
+    if explicit:
+        return explicit
     if name in MACRO_FORCE_SOURCES:
         return "macro_force"
+    if name in MACRO_FACTOR_SOURCES:
+        return "macro_factor"
     if name in CONSTRAINT_SOURCES:
         return "constraint"
     if name in SELF_MIRROR_SOURCES:
@@ -128,6 +191,10 @@ def role_of(source: object) -> str:
     if name in EXTERNAL_SOURCES:
         return "external"
     return "unknown"
+
+
+def family_of(source: object) -> str:
+    return SOURCE_FAMILY.get(normalize_source(source), "unknown")
 
 
 def intent_of(source: object, hint: object) -> str:

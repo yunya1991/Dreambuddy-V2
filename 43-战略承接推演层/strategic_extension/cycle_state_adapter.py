@@ -92,8 +92,8 @@ def load_washout_verdicts(path: str = _WASHOUT_PATH) -> Dict[str, Any]:
 def load_encoder_outputs() -> Dict[str, Any]:
     """预留：40 系统 P6 编码器产出物接口。
 
-    当前 X1 门槛未满足（x1_ready=false，REJECT_TRAINING），编码器无可消费产出，
-    恒返回空 dict（不伪造模型输出）。X1 就绪后在此接入真实产出物路径。
+    实际状态：X1 门槛已满足（x1_ready=true），但 P6 E3 尚未跑通，
+    编码器无可消费产出，恒返回空 dict（不伪造模型输出）。P6 E3 跑通后在此接入真实产出物路径。
     """
     return {}
 

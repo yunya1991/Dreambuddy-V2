@@ -283,6 +283,97 @@ class FiveDomainFeatureComputer:
             return {cls: dict(DEFAULT_NEUTRAL_SCORES) for cls in ASSET_CLASSES}
 
     # ==================================================================
+    # P1-3：逐币五维计算（禁止 coin_data=None；显式计量 fail-open 默认值）
+    # ==================================================================
+
+    # 25 个五维子指标的证据键（天维“日历季节性”恒由系统时间计算，不计默认）
+    # 每项支持多键任一命中；分母固定 25（SPEC §6.4）。
+    _SUBMETRIC_EVIDENCE = {
+        "dao": (
+            ("stablecoin_mcap_bln",),
+            ("policy_sentiment_score",),
+            ("stablecoin_change_rate",),
+            ("cycle4y_t_rel",),
+            ("ma200_distance_percentile",),
+        ),
+        "tian": (
+            ("merrill_phase",),
+            ("atr_percentile",),
+            ("liquidity_score",),
+            ("fedfunds_rate",),
+        ),
+        "di": (
+            ("regime",),
+            ("spring_force_score",),
+            ("price_amplitude", "atr"),
+            ("ftd_signal",),
+            ("ma200_distance_percentile",),
+        ),
+        "jiang": (
+            ("factor_coverage_pct",),
+            ("win_rate", "profit_factor"),
+            ("position_pct",),
+            ("auto_execute",),
+            ("has_stop_loss",),
+        ),
+        "fa": (
+            ("implemented_strategies",),
+            ("strategy_match_pct",),
+            ("risk_rules",),
+            ("backtest_metrics",),
+            ("has_review_cycle", "has_strategy_retirement"),
+        ),
+    }
+    _SUBMETRIC_DENOMINATOR = 25
+
+    def compute_for_symbol(
+        self,
+        coin_data: Optional[Dict[str, Any]],
+        asset_class: str,
+        system_state: Optional[Dict[str, Any]] = None,
+        symbol: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """逐币五维计算（P1-3）。
+
+        - `coin_data` 必须为该币的 per-symbol 数据（禁止 None / 非 dict）。
+        - `default_ratio` = fail-open 子指标数 / 25；`fa_unavailable` 表示法维 5 项全默认。
+        """
+        if asset_class not in ASSET_CLASSES:
+            raise ValueError(f"unknown asset_class: {asset_class!r}")
+        if not isinstance(coin_data, dict):
+            raise ValueError("coin_data is required for per-symbol computation (not None)")
+
+        scores = {
+            "dao": self._compute_dao(coin_data, system_state, asset_class),
+            "tian": self._compute_tian(coin_data, system_state, asset_class),
+            "di": self._compute_di(coin_data, system_state, asset_class),
+            "jiang": self._compute_jiang(system_state, asset_class, coin_data),
+            "fa": self._compute_fa(system_state, asset_class),
+        }
+
+        evidence = dict(coin_data)
+        if isinstance(system_state, dict):
+            evidence.update({k: v for k, v in system_state.items() if k not in evidence})
+
+        defaulted = []
+        for entries in self._SUBMETRIC_EVIDENCE.values():
+            for keys in entries:
+                present = any(k in evidence and evidence.get(k) is not None for k in keys)
+                if not present:
+                    defaulted.append(keys[0])
+
+        fa_keys = {k for entry in self._SUBMETRIC_EVIDENCE["fa"] for k in entry}
+        fa_unavailable = all(not (k in evidence and evidence.get(k) is not None) for k in fa_keys)
+        return {
+            "symbol": symbol,
+            "asset_class": asset_class,
+            "scores": scores,
+            "default_ratio": round(len(defaulted) / self._SUBMETRIC_DENOMINATOR, 4),
+            "defaulted_submetrics": defaulted,
+            "fa_unavailable": fa_unavailable,
+        }
+
+    # ==================================================================
     # 道 — 方向一致性（§三 L82-110）
     # ==================================================================
 

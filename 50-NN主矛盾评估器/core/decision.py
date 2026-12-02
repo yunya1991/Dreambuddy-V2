@@ -16,7 +16,7 @@ from adapters.factor_priors_provider import maybe_apply_factor_priors_overlay
 
 from core.dominance import resolve_dominance
 from core.mappings import profile_for_trigger
-from core.path_synthesis import Path, synthesize_paths
+from core.path_synthesis import Path, detect_collisions, synthesize_paths
 from core.trigger_flap import check_trigger_flap
 from core.w4 import adjudicate
 
@@ -214,6 +214,7 @@ def make_decision(
             "constraint_freeze": constraints.get("freeze", False),
             "constraint_degraded": constraints.get("degraded", []),
             "path_count": len(paths),
+            "coordination_events": detect_collisions(paths),
             "factor_priors_overlay": factor_priors_audit,
             "proposed_trigger": proposed_trigger,
             "trigger_flap": {

@@ -6,6 +6,7 @@
 #   → p3_stovall_breadth → p3_resonance_matrix → p3_cross_asset_matrix
 #   → p3_washout_integration
 #   → p3_meme_platform_monitor → p4_strategy_mapping
+#   → p4b_macro_constraint（全局宏观约束包络 macro_constraint.v1）
 #   → factor_contradiction_priors → refresh_48_feedback（G13 网关刷新）
 #   → consume_48_feedback（48→40 消费 + 双读校验）
 # 任一步失败：告警接 15 并中止（下游会读到陈旧输入，宁停勿错）。
@@ -41,6 +42,7 @@ STEPS=(
   p3_washout_integration.py
   p3_meme_platform_monitor.py
   p4_strategy_mapping.py
+  p4b_macro_constraint.py
   factor_contradiction_priors.py
   refresh_48_feedback.py
   consume_48_feedback.py
