@@ -1,14 +1,21 @@
-# R1b: 约束包络读取器（43 层 strategic_extension 信号 -> 四档约束钳位）。
+# R1b: 约束包络读取器（40 宏观约束 / 43 strategic_extension 信号 -> 四档约束钳位）。
 #
-# 设计约束（对齐 component.py 设计约束）：
+# 设计约束（SPEC v0.4 §3.6 / §3.8 / §4.5；PLAN P0-5）：
 #   * 建议制：约束只钳位 position_pct 建议，不拦截开仓
-#   * 降级回退：文件缺失/损坏/字段缺失 -> 返回 None（不钳位，保持现有行为）
-#   * 缓存复用：信号文件读取缓存（默认 600s），避免高频读盘
+#   * 单一权威：40 为唯一宏观约束权威；43 仅在 40 不可用且自身 shadow=false 时 fallback
+#   * 43 shadow=true 必须忽略（P0 止血：修复 13 被 shadow 信号钳位的实权泄漏）
+#   * 只收紧：cap_effective = min(既有上限, 40 caps, 43 fallback)，任何路径不得放大
+#   * fail-safe：40 失效时保持上次确认并收紧，不得回退为“无约束”
+#   * 降级回退：文件缺失/损坏且从未有过约束 -> 返回 None（不新增约束，沿用 13 既有硬红线）
+#   * 缓存复用：43 包络读取缓存（默认 600s）
 from __future__ import annotations
 
 import json
+import math
+import os
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -18,6 +25,7 @@ _PROJECT_DIR = _ALLOC_DIR.parent.parent.parent  # dreambuddy-v2
 DEFAULT_SIGNAL_PATH = (
     _PROJECT_DIR / "43-战略承接推演层" / "runtime" / "strategic_extension_signal.json"
 )
+DEFAULT_MACRO_PATH = _PROJECT_DIR / "40-周期神经网络系统" / "macro_constraint.json"
 
 # N6（SPEC-M1 M11）：SSoT 总线版本戳校验。
 # 16 约束包络的 SSoT 为 42 信号总线（source=43-strategic）；文件为本地镜像。
@@ -38,9 +46,52 @@ _CONSTRAINT_FIELDS = (
 # 杠杆基准档：attack 档 leverage_cap=5 -> 不额外钳位
 _LEVERAGE_BASE = 5.0
 
+_MACRO_SCHEMA = "macro_constraint.v1"
+_STALE_TIGHTEN_RATIO_PER_DAY = 0.10
+
+
+def _env_flag(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return str(raw).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _parse_ts(value: Any) -> Optional[datetime]:
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def _as_degraded(value: Any) -> list:
+    """统一 degraded 形态：list 原样，True -> version_mismatch，其他 -> []。"""
+    if isinstance(value, list):
+        return list(value)
+    if value is True:
+        return ["version_mismatch"]
+    return []
+
+
+def _finite(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(number) or math.isinf(number):
+        return None
+    return number
+
 
 class ConstraintEnvelopeReader:
-    # 读取 43 层信号主类（crypto_usdt）的四档约束包络。
+    # 读取 40 宏观约束与 43 层信号主类（crypto_usdt）的四档约束包络。
     # 降级语义：任何异常/缺失 -> get_envelope() 返回 None，调用方保持现有行为。
     # N6：额外与总线做版本戳校验，不一致时取保守值 + degraded=True。
 
@@ -49,49 +100,281 @@ class ConstraintEnvelopeReader:
         signal_path: Optional[Path] = None,
         cache_ttl: int = 600,
         bus_path: Optional[Path] = None,
+        macro_path: Optional[Path] = None,
     ) -> None:
         self._signal_path = Path(signal_path) if signal_path else DEFAULT_SIGNAL_PATH
         self._bus_path = Path(bus_path) if bus_path else DEFAULT_BUS_PATH
+        self._macro_path = Path(macro_path) if macro_path else None
         self._cache_ttl = int(cache_ttl)
         self._lock = threading.Lock()
         self._cached: Optional[Dict[str, Any]] = None
         self._cached_ts: float = 0.0
+        # fail-safe：最近一次确认有效的 40 约束（用于文件缺失时保持 + 收紧）
+        self._last_good_macro: Optional[Dict[str, Any]] = None
+
+    # ------------------------------------------------------------------
+    # 公开 API
+    # ------------------------------------------------------------------
 
     def get_envelope(self) -> Optional[Dict[str, Any]]:
-        # 返回当前约束包络（tier + 5 字段）；降级时返回 None。
+        # 返回当前约束包络；降级时返回 None。
+        # 优先级：40 宏观约束 > 43 fallback（43 shadow=true 直接跳过）。
         with self._lock:
             now_ts = time.time()
             if self._cached is not None and (now_ts - self._cached_ts) < self._cache_ttl:
                 return self._cached
-            envelope = self._read_signal()
+            envelope = self._build_envelope()
             if envelope is not None:
                 self._cached = envelope
                 self._cached_ts = now_ts
             return envelope
 
+    def get_macro_constraint(self) -> Optional[Dict[str, Any]]:
+        # 只读 40 宏观约束（归一化后）。缺失/损坏且无 last-good -> None。
+        return self._read_40_constraint()
+
     def leverage_pct_cap(self, max_pct: float) -> Optional[float]:
         # 杠杆钳位映射：pct_cap = max_pct * leverage_cap / 5（attack=5 -> 不额外限）。
-        # 降级（无包络/字段非法）返回 None，调用方不钳位。
+        # 40 生效时用 40 杠杆；否则用 43 fallback 杠杆。降级返回 None。
         env = self.get_envelope()
         if env is None:
             return None
-        leverage_cap = env.get("leverage_cap")
-        if isinstance(leverage_cap, bool) or not isinstance(leverage_cap, (int, float)):
+        macro = env.get("macro")
+        if _env_flag("MACRO_CONSTRAINT_ENFORCE", False) and isinstance(macro, dict):
+            leverage_cap = _finite(macro.get("leverage_cap"))
+        else:
+            leverage_cap = _finite(env.get("leverage_cap"))
+        if leverage_cap is None or leverage_cap <= 0:
             return None
-        if float(leverage_cap) <= 0:
+        return max_pct * leverage_cap / _LEVERAGE_BASE
+
+    def apply_position_cap(self, final_pct: float, max_pct: float) -> tuple[float, Dict[str, Any]]:
+        """只收紧：返回 (约束后 pct, 审计字段)。
+
+        优先级 40 > 43；ENFORCE=false 时 40 只记录不生效，43 保持既有 fallback 行为。
+        """
+        cap_before = float(final_pct)
+        new_pct = cap_before
+        audit: Dict[str, Any] = {
+            "cap_source": None,
+            "cap_before": cap_before,
+            "cap_after": cap_before,
+            "constraint_ref": None,
+            "stale": None,
+            "degraded": [],
+        }
+        env = self.get_envelope()
+        if env is None:
+            return new_pct, audit
+
+        macro = env.get("macro")
+        enforce = _env_flag("MACRO_CONSTRAINT_ENFORCE", False)
+        if enforce and isinstance(macro, dict):
+            cap40 = _finite(macro.get("cap_pct"))
+            if cap40 is not None and cap40 > 0:
+                new_pct = min(new_pct, cap40)
+            lev40 = _finite(macro.get("leverage_cap"))
+            if lev40 is not None and lev40 > 0:
+                new_pct = min(new_pct, max_pct * lev40 / _LEVERAGE_BASE)
+            audit.update(
+                cap_source="40-macro-constraint",
+                constraint_ref=macro.get("constraint_ref"),
+                stale=macro.get("stale"),
+                degraded=_as_degraded(macro.get("degraded")),
+            )
+        else:
+            lev43 = _finite(env.get("leverage_cap"))
+            if lev43 is not None and lev43 > 0:
+                new_pct = min(new_pct, max_pct * lev43 / _LEVERAGE_BASE)
+            audit.update(
+                cap_source="43-fallback",
+                constraint_ref=env.get("constraint_ref"),
+                stale=bool(env.get("stale")) if isinstance(macro, dict) else False,
+                degraded=_as_degraded(env.get("degraded")),
+            )
+            if isinstance(macro, dict):
+                # 40 可用但 ENFORCE 关闭：只记录，不参与钳位
+                audit["cap_source"] = "40-macro-constraint"
+                audit["macro_available"] = True
+                audit["macro_enforced"] = False
+
+        audit["cap_after"] = new_pct
+        return new_pct, audit
+
+    # ------------------------------------------------------------------
+    # 内部：组合 40 / 43
+    # ------------------------------------------------------------------
+
+    def _build_envelope(self) -> Optional[Dict[str, Any]]:
+        env43 = self._read_signal()  # 43 shadow/role 已校验
+        macro = self._read_40_constraint()
+        if env43 is None and macro is None:
             return None
-        return max_pct * float(leverage_cap) / _LEVERAGE_BASE
+
+        merged: Dict[str, Any] = dict(env43) if env43 else {}
+        if macro is not None:
+            merged["cap_source"] = "40-macro-constraint"
+            merged["constraint_ref"] = macro.get("constraint_ref")
+            merged["stale"] = macro.get("stale")
+            merged["degraded"] = list(macro.get("degraded") or [])
+            merged["macro"] = macro
+            merged["per_symbol_pct"] = macro.get("cap_pct")
+            merged["gross_exposure_pct"] = macro.get("gross_exposure_pct")
+            merged["macro_leverage_cap"] = macro.get("leverage_cap")
+            merged["version_mismatch"] = False
+            if env43 is not None:
+                ref43 = env43.get("constraint_ref")
+                ref40 = macro.get("constraint_ref")
+                if ref43 and ref40 and ref43 != ref40:
+                    merged["version_mismatch"] = True
+                    merged["degraded"] = list(merged["degraded"]) + ["version_mismatch"]
+                    # §4.5：版本不一致时 caps 取 min（保守）
+                    lev43 = _finite(env43.get("leverage_cap"))
+                    lev40 = _finite(macro.get("leverage_cap"))
+                    if lev43 is not None and lev40 is not None:
+                        merged["leverage_cap"] = min(lev43, lev40)
+        else:
+            merged["cap_source"] = "43-fallback"
+            merged["stale"] = False
+            # 保留 43 文件/总线版本戳校验产生的 degraded（bool 形态兼容）
+            merged["degraded"] = merged.get("degraded")
+            merged["version_mismatch"] = bool(merged.get("version_mismatch", False))
+        return merged
+
+    # ------------------------------------------------------------------
+    # 内部：40 宏观约束
+    # ------------------------------------------------------------------
+
+    def _resolve_macro_path(self) -> Path:
+        if self._macro_path is not None:
+            return self._macro_path
+        env_path = os.environ.get("MACRO_CONSTRAINT_PATH")
+        return Path(env_path) if env_path else DEFAULT_MACRO_PATH
+
+    def _read_40_constraint(self) -> Optional[Dict[str, Any]]:
+        # 主开关默认关闭：关闭时 13 不引入任何 40 约束（回落 43 既有包络语义）。
+        if not _env_flag("MACRO_CONSTRAINT_ENABLED", False):
+            return None
+        path = self._resolve_macro_path()
+        try:
+            if not path.exists():
+                return self._macro_failsafe()
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return self._macro_failsafe()
+
+        macro = self._normalize_40(data)
+        if macro is None:
+            return self._macro_failsafe()
+
+        if macro["stale"]:
+            # 40 已在生成侧按 TTL 衰减收紧；消费方保持其 caps，不再二次衰减。
+            if not _env_flag("MACRO_CONSTRAINT_FAILSAFE", True):
+                return None
+            return macro
+
+        self._last_good_macro = dict(macro)
+        return macro
+
+    @staticmethod
+    def _normalize_40(data: Any) -> Optional[Dict[str, Any]]:
+        if not isinstance(data, dict) or data.get("schema") != _MACRO_SCHEMA:
+            return None
+        caps = data.get("caps")
+        if not isinstance(caps, dict):
+            return None
+        per_symbol = _finite(caps.get("per_symbol_pct"))
+        if per_symbol is None or per_symbol <= 0:
+            return None
+
+        generated_at = data.get("generated_at")
+        expires_at = data.get("expires_at")
+        expires_dt = _parse_ts(expires_at)
+        expired = expires_dt is None or expires_dt <= datetime.now(timezone.utc)
+
+        degraded = list(data.get("degraded") or [])
+        if expired:
+            degraded.append("expired")
+
+        per_class = {
+            key: _finite(value)
+            for key, value in (caps.get("per_class_pct") or {}).items()
+            if _finite(value) is not None
+        }
+        return {
+            "cap_pct": per_symbol,
+            "gross_exposure_pct": _finite(caps.get("gross_exposure_pct")),
+            "leverage_cap": _finite(caps.get("leverage_cap")),
+            "concentration_cap": _finite(caps.get("concentration_cap")),
+            "per_class_pct": per_class,
+            "constraint_ref": (
+                "{}@{}".format(_MACRO_SCHEMA, generated_at) if generated_at else None
+            ),
+            "generated_at": generated_at,
+            "expires_at": expires_at,
+            "source": "40-macro-constraint",
+            "stale": bool(data.get("stale")) or expired,
+            "degraded": degraded,
+        }
+
+    def _macro_failsafe(self) -> Optional[Dict[str, Any]]:
+        """40 缺失/损坏：保持上次确认并收紧；从未有过约束 -> None。"""
+        if not _env_flag("MACRO_CONSTRAINT_FAILSAFE", True):
+            return None
+        last = self._last_good_macro
+        if not last:
+            return None
+
+        days = self._days_since(last.get("generated_at"))
+        factor = (1.0 - _STALE_TIGHTEN_RATIO_PER_DAY) ** days
+        hold = dict(last)
+        hold["cap_pct"] = last["cap_pct"] * factor
+        if last.get("gross_exposure_pct") is not None:
+            hold["gross_exposure_pct"] = last["gross_exposure_pct"] * factor
+        if last.get("concentration_cap") is not None:
+            hold["concentration_cap"] = last["concentration_cap"] * factor
+        if last.get("leverage_cap") is not None:
+            hold["leverage_cap"] = max(1.0, last["leverage_cap"] * factor)
+        hold["per_class_pct"] = {
+            key: value * factor for key, value in (last.get("per_class_pct") or {}).items()
+        }
+        hold["stale"] = True
+        hold["degraded"] = list(last.get("degraded") or []) + [f"failsafe_hold_decay_{days}d"]
+        return hold
+
+    @staticmethod
+    def _days_since(timestamp: Any) -> int:
+        ts = _parse_ts(timestamp)
+        if ts is None:
+            return 1
+        hours = (datetime.now(timezone.utc) - ts).total_seconds() / 3600.0
+        if hours <= 0:
+            return 1
+        return max(1, math.ceil(hours / 24.0))
+
+    # ------------------------------------------------------------------
+    # 内部：43 信号
+    # ------------------------------------------------------------------
 
     def _read_signal(self) -> Optional[Dict[str, Any]]:
         # 读取 43 层信号文件，提取 crypto_usdt 主类约束包络。
+        # P0 止血：shadow=true 或 role=constraint 的信号不得作为约束来源。
         # N6：读取后与总线做版本戳校验，不一致时取保守值 + degraded=True。
         try:
             if not self._signal_path.exists():
                 return None
             data = json.loads(self._signal_path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                return None
+            if data.get("shadow") is True:
+                return None
+            if data.get("role") == "constraint":
+                return None
+
             file_envelope, file_ts = self._extract_envelope(data)
             if file_envelope is None:
                 return None
+            file_envelope["constraint_ref"] = self._signal_constraint_ref(data)
 
             # ── N6：总线版本戳校验 ──
             # 仅当文件与总线都有版本戳时才比对；文件无 ts → 直接用文件（旧格式/无版本信息）
@@ -109,6 +392,16 @@ class ConstraintEnvelopeReader:
             return self._conservative_merge(file_envelope, bus_envelope)
         except (OSError, ValueError, AttributeError, TypeError):
             return None
+
+    @staticmethod
+    def _signal_constraint_ref(data: Any) -> Optional[str]:
+        if not isinstance(data, dict):
+            return None
+        payload = data.get("payload") or {}
+        ref = data.get("constraint_ref") or (
+            payload.get("constraint_ref") if isinstance(payload, dict) else None
+        )
+        return ref if isinstance(ref, str) else None
 
     @staticmethod
     def _extract_envelope(data: Any) -> tuple[Optional[Dict[str, Any]], Optional[str]]:
@@ -140,8 +433,14 @@ class ConstraintEnvelopeReader:
             for sig in signals:
                 if not isinstance(sig, dict) or sig.get("source") != _BUS_SOURCE:
                     continue
+                # P0 止血：shadow 信号不得成为约束来源
+                if sig.get("shadow") is True:
+                    continue
+                if sig.get("role") == "constraint":
+                    continue
                 envelope, ts = self._extract_envelope(sig)
                 if envelope is not None:
+                    envelope["constraint_ref"] = self._signal_constraint_ref(sig)
                     return envelope, ts
             return None, None
         except (OSError, ValueError, AttributeError, TypeError):
@@ -170,6 +469,7 @@ class ConstraintEnvelopeReader:
                     merged[field] = fv
                 else:
                     merged[field] = min(float(fv), float(bv))
+        merged["constraint_ref"] = file_env.get("constraint_ref") or bus_env.get("constraint_ref")
         merged["degraded"] = True
         merged["version_mismatch"] = True
         return merged
