@@ -60,13 +60,14 @@
 
 - 原 8 源中没有每币技术源（`11-bcrm` 是资产类）。
 - `11-bcrm-tactical` 已实现并注册（hours，11 `_last_bcrm2_result` 每币快照 + 42 只读适配器）；云端实测已产出 26 条信号。
+- **2026-12-02 更新（P0-2）**：11 交易循环退役，`11-bcrm-tactical` 已从 42 总线源退役（registry/run_bus/适配器移除，commit `4baf601369`），本节仅作历史记录。
 
 ## 8. 待办（R0）
 
-1. ~~打开 `ENABLE_11_STATE_ADAPTER=1`~~（云端 crontab 已开启）；待验证 washout/event-arbitrage 信号 TTL 与去重，并确认 11 子池 authority 配置。
-2. ~~`run_bus` 调度上线~~（云端每 15 分钟）；待补资源基线与空 bus 告警验证。
-3. 验证 10 源共存与源计数指标；补齐 `29-event` / `11-washout` / `11-event-arbitrage` 无信号原因。
-4. 为 50 提供只读快照（bus_state + 源健康度），不新增写接口。
+1. ~~打开 `ENABLE_11_STATE_ADAPTER=1`~~（云端 crontab 已开启）；~~待验证 washout/event-arbitrage 信号 TTL 与去重，并确认 11 子池 authority 配置~~（2026-12-02：随 11 退役不再适用）。
+2. ~~`run_bus` 调度上线~~（云端每 15 分钟）；~~待补资源基线与空 bus 告警验证~~（2026-12-02：资源基线已重跑 `50/runtime/resource_baseline/resource_baseline_20261202.json`；空 bus 告警 `MainNNBusEmpty` 已上线 15 Prometheus rules，commit `9560dbf5be`）。
+3. 验证 10 源共存与源计数指标；补齐 `29-event` / `11-washout` / `11-event-arbitrage` 无信号原因（2026-12-02：11 两源随退役关闭，剩余源缺口以 15 `BusSourceMissing`/`main_nn_bus_sources_ok` 监控为准）。
+4. ~~为 50 提供只读快照（bus_state + 源健康度），不新增写接口~~（已完成，commit `3d7987524b`：子池信号落盘 + `prune_stale_signals` + `load_source_health` 只读快照）。
 
 ## 9. 云端实测状态（2026-11-10）
 
@@ -79,3 +80,16 @@
 | 50 消费 | **NOT DEPLOYED** | 云端 `50/runtime/` 仅空目录；生产代码无 import 50；无 systemd/cron |
 
 结论：42/43 自身在跑，但上游 40 断流且 50 未接入，端到端 NN 闭环**未畅通**。
+
+## 10. 云端复测（2026-12-02，main `18e9e226b5`）
+
+| 链路 | 状态 | 证据 |
+|---|---|---|
+| 42 `run_bus` 调度 | PASS | `bus_state.json` generated_at=2026-12-01T18:45Z，signal_count=42 |
+| 50 影子/live 链 | PASS | cron：run_shadow 每 15min、shadow_contradiction 每 15min（`50_CONTRADICTION_SHADOW=1`）、nn-live-chain timer 每 5min |
+| 50 → 48 决策样本回流 | PASS（存量） | `48/events/training_events/train_50_decisions.jsonl` 46069 条；最新样本 ts=2026-11-28（同批证据 decision_id 幂等去重，非断链） |
+| 48 反馈网关产物 | STALE | `48/events/nn_feedback/40_feedback.json` generated_at=2026-11-13，网关无持续调度；48 训练主链（training_ingest 每日 05:00）消费 18 p3a/p3b，未消费 50 事件流 |
+| washout 覆盖率监控 | PASS | 15 指标 `main_nn_shadow_washout_coverage=0.5185`、`washout_insufficient_ohlcv=19`；告警 `MainNNShadowWashoutCoverageLow`(<0.5) 已加载未触发 |
+| D3 on-demand shim | **OBSOLETE** | 42 `task_dispatcher.py` 有实现但生产无 dispatch_tasks.jsonl；11 退役后 on-demand 前提失效，需按新架构重定义或关闭 |
+
+结论：42→50→22 主链与 50→48 样本回流已通；剩余缺口为 48 反馈网关持续调度与 48 训练主链接入 50 事件流（C2 持续消费段未闭环）。

@@ -4,6 +4,8 @@
 > 日期：2026-11-09
 > 状态：待批准；关联 SPEC-M1 v0.2（含 R0/M10-M12/G1-G4）、SPEC-M2 v0.1、SPEC-M3 v0.1、REVIEW-20261109
 > 原则：**先复活、再止血、后接通、最后反射弧**；硬门禁 G1-G4 不可跳阶段。
+>
+> **进度快照（2026-12-02，main `18e9e226b5`）**：R0-4 washout 激活达标（unknown 48.1%<50%，commit `f6be41fcab`）；R0-5 分歧外发经诊断无需改动（43 `payload.strategic_elements.divergences` 已外发，50 不消费该键）；42 空 bus 与 washout 覆盖率告警接入 15（commit `9560dbf5be`）；R0-04 differential 基线与 R0-05 资源基线已重跑（`runtime/differential/baseline_20261202T012007Z.json`、`runtime/resource_baseline/resource_baseline_20261202.json`，CPU 负载/核升至 2.12、磁盘 60%，R4 训练须错峰限核）；11-bcrm-tactical 总线源退役（P0-2，commit `4baf601369`），D3/N5 等依赖 11 常驻循环的条目需重定义。
 
 ---
 
@@ -37,7 +39,7 @@ WP-R0  信号活性        [40/43 侧，无代码依赖，运维+配置为主]
 
 **R0 期间红线（G1）**：50 侧 macro_force 权重保持 0；任何基于当前链路的权重/回测结论作废。
 
-## WP-R0.5 止血（1 天，纯 42/50 小改动）
+> **R0 状态（2026-12-02 确证项）**：R0-1 ✅ 40 日更调度在跑且 15 有 `Daily40PipelineFailedOrLate` 告警覆盖；R0-2 ✅ 43 bridge 已开（15 指标 `main_nn_strategic_bridge` 在线）；R0-4 ✅ / R0-5 ✅ 见上注；R0-3 shadow 解除预注册未核。R0.5（F1-F5）与 R1（N1-N6）逐项验收记录待补，本快照不作打勾。
 
 | # | 任务 | 改动位置 | 验证 |
 |---|---|---|---|
@@ -80,7 +82,7 @@ WP-R0  信号活性        [40/43 侧，无代码依赖，运维+配置为主]
 |---|---|---|---|
 | D1 | 42 `task_dispatcher.py`（schema/持久化/去重/优先级/P2 保底 60%） | 新建 + 测试 | 10 并发 fixture 无重复任务；P2 时间片统计 |
 | D2 | 龙头监控门（\|F_macro\|≥0.4 → P0） | 42 或 40 侧（契约冻结于 S0） | 龙头信号 fixture → P0 任务生成+P2 让渡日志 |
-| D3 | 11 单标的 on-demand shim（bcrm-tactical 先行） | 11 polling_trader 暴露入口 | 任务到 → 60s 内该标的技术信号上总线 |
+| D3 | 11 单标的 on-demand shim（bcrm-tactical 先行） | 11 polling_trader 暴露入口 | 任务到 → 60s 内该标的技术信号上总线（2026-12-02 取证：42 `task_dispatcher.py` 实现存在但生产无 dispatch_tasks.jsonl；11 循环已退役，本条前提失效，**待重定义或关闭**） |
 | D4 | 50 trigger/weight_profile 消费（三档） | 50 `mappings.py`/`decision.py` | macro_led 决策 payload.profile=0.50/0.50 |
 
 ## WP-S2 逆向反射弧（3-4 天，依赖 S1）
@@ -97,7 +99,7 @@ WP-R0  信号活性        [40/43 侧，无代码依赖，运维+配置为主]
 | # | 任务 | 验证 |
 |---|---|---|
 | C1 | 13 接入契约（消费 execution_rights/mandate/kill_switch，fail-closed）→ 解除 G3 | 契约评审 + kill-switch 演练 |
-| C2 | 48 反馈网关实现（按 SPEC-NN-FEEDBACK-GATEWAY v0.1） | 决策样本回流 48，W6 样本计数增长 |
+| C2 | 48 反馈网关实现（按 SPEC-NN-FEEDBACK-GATEWAY v0.1） | 决策样本回流 48，W6 样本计数增长（2026-12-02 取证：回流 ✅ `48/events/training_events/train_50_decisions.jsonl` 46069 条、网关产物 `nn_feedback/40_feedback.json` 存在；**持续消费未闭环**：网关产物停 2026-11-13 无调度、48 训练主链 training_ingest 消费 18 p3a/p3b 未接 50 事件流；50 样本最新 ts=2026-11-28 系 decision_id 幂等去重非断链） |
 | C3 | W6/R 校准闭环（48 训练门禁；PIT ≥200 决策后启用，G4） | 权重变更走门禁审计 |
 | C4 | 23/50 对照实验启动（同输入，L9/L10 已通） | 对照报告首版 |
 
