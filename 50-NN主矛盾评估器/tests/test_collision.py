@@ -32,7 +32,7 @@ def test_conflict_keeps_both_paths_and_emits_collision():
     assert len(events) == 1
     event = events[0]
     assert event["type"] == "collision"
-    assert event["symbol"] == "BTC-USDT-SWAP"
+    assert event["symbol"] == "BTC"
     assert event["conflict"] is True
     assert {"43-strategic", "11-bcrm-tactical"} <= set(event["sources"])
     assert len(event["path_ids"]) == 2
@@ -43,6 +43,21 @@ def test_same_direction_is_collision_without_conflict():
     event = detect_collisions(paths)[0]
     assert event["type"] == "collision"
     assert event["conflict"] is False
+
+
+def test_mixed_symbol_formats_still_collide():
+    """43 用 BTC/USDT、11 用 BTC，归并后必须识别为同币碰撞。"""
+    paths = synthesize_paths(
+        [
+            _ev("43-strategic", "long", symbol="BTC/USDT"),
+            _ev("11-bcrm-tactical", "short", symbol="BTC"),
+        ],
+        now=NOW,
+    )
+    event = detect_collisions(paths)[0]
+    assert event["type"] == "collision"
+    assert event["symbol"] == "BTC"
+    assert event["conflict"] is True
 
 
 def test_single_side_emits_single_source():

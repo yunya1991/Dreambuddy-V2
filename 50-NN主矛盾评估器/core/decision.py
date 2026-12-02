@@ -226,11 +226,15 @@ def make_decision(
                 {
                     "path_id": p.path_id,
                     "source": p.source,
+                    "symbol": p.symbol,
                     "direction": p.direction,
                     "confidence": round(p.confidence, 6),
                     "dimension": p.dimension,
                     "horizon": p.horizon,
                     "intent": p.intent,
+                    "weight": p.metadata.get("weight"),
+                    "source_share": p.metadata.get("source_share"),
+                    "family": p.metadata.get("family"),
                 }
                 for p in paths
             ],

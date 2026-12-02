@@ -84,4 +84,19 @@ for step in "${STEPS[@]}"; do
   fi
   echo "ok: $step" >>"$LOG_FILE"
 done
+
+# 43 逐币宏观因子发布（依赖 40 产物；fail-open：43 失败不回滚 40，只告警记录）
+PUBLISH_43="$DREAMBUDDY_ROOT/43-战略承接推演层/scripts/publish_per_token.py"
+if [ -f "$PUBLISH_43" ]; then
+  echo "--- publish_43_per_token $(date -u +%FT%TZ) ---" >>"$LOG_FILE"
+  timeout --signal=TERM --kill-after="$STEP_KILL_AFTER" "$STEP_TIMEOUT" \
+    "$PYTHON_BIN" "$PUBLISH_43" >>"$LOG_FILE" 2>&1
+  rc43=$?
+  if [ $rc43 -ne 0 ]; then
+    echo "!!! WARN: 43 per-token publish failed (exit=$rc43), 42 将回退旧单文件" | tee -a "$LOG_FILE"
+  else
+    echo "ok: publish_43_per_token" >>"$LOG_FILE"
+  fi
+fi
+
 echo "=== 40 daily pipeline done $(date -u +%FT%TZ) ===" | tee -a "$LOG_FILE"

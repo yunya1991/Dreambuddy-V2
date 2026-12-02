@@ -270,12 +270,23 @@ def allocate_source_shares(
     return shares
 
 
+def collision_symbol(symbol: object) -> str:
+    """统一碰撞分组键：BTC/USDT、BTC-USDT-SWAP、BTC 均归并为 BTC。"""
+    value = str(symbol or "").strip().upper()
+    for suffix in ("-USDT-SWAP", "/USDT", "USDT"):
+        if value.endswith(suffix):
+            value = value[: -len(suffix)]
+            break
+    return value.strip("-/")
+
+
 def detect_collisions(paths: Iterable[Path]) -> list[dict[str, Any]]:
     """P2-3：同币跨家族 path 碰撞/单源事件（不合并、不去重）。"""
     groups: dict[str, list[Path]] = {}
     for path in paths:
-        if path.symbol:
-            groups.setdefault(path.symbol, []).append(path)
+        key = collision_symbol(path.symbol)
+        if key:
+            groups.setdefault(key, []).append(path)
 
     events: list[dict[str, Any]] = []
     for symbol in sorted(groups):
