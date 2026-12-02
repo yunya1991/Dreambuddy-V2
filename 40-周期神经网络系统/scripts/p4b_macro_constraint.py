@@ -290,6 +290,7 @@ def build_constraint(inputs=None, params=None, prev=None, now=None):
             "btc_ma200_above": (anchor.get("BTC/USDT") or {}).get("above"),
         },
         "caps": caps,
+        "per_class_allocation": state_cfg.get("per_class_allocation", {}),
         "direction_bias_range": state_cfg.get("direction_bias_range", {}),
         "confidence": round(conf_score, 4),
         "stale": stale,

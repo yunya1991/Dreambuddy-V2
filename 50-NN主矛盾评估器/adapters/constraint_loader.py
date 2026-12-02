@@ -80,6 +80,7 @@ def _load_macro_constraint(path: str | Path | None, degraded: list[str]) -> dict
         "expires_at": data.get("expires_at"),
         "gross_exposure_pct": caps.get("gross_exposure_pct"),
         "per_class_pct": caps.get("per_class_pct") or {},
+        "per_class_allocation": data.get("per_class_allocation") or {},
         "per_symbol_pct": caps.get("per_symbol_pct"),
     }
 

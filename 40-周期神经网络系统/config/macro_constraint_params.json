@@ -28,6 +28,11 @@
         "us_stock": 0.25,
         "precious_metal": 0.15
       },
+      "per_class_allocation": {
+        "crypto_usdt": 0.55,
+        "us_stock": 0.30,
+        "precious_metal": 0.15
+      },
       "per_symbol_pct": 0.10,
       "leverage_cap": 3.0,
       "concentration_cap": 0.40,
@@ -41,6 +46,11 @@
         "crypto_usdt": 0.35,
         "us_stock": 0.20,
         "precious_metal": 0.12
+      },
+      "per_class_allocation": {
+        "crypto_usdt": 0.50,
+        "us_stock": 0.30,
+        "precious_metal": 0.20
       },
       "per_symbol_pct": 0.08,
       "leverage_cap": 2.5,
@@ -56,6 +66,11 @@
         "us_stock": 0.12,
         "precious_metal": 0.10
       },
+      "per_class_allocation": {
+        "crypto_usdt": 0.40,
+        "us_stock": 0.30,
+        "precious_metal": 0.30
+      },
       "per_symbol_pct": 0.06,
       "leverage_cap": 2.0,
       "concentration_cap": 0.30,
@@ -69,6 +84,11 @@
         "crypto_usdt": 0.12,
         "us_stock": 0.08,
         "precious_metal": 0.10
+      },
+      "per_class_allocation": {
+        "crypto_usdt": 0.30,
+        "us_stock": 0.30,
+        "precious_metal": 0.40
       },
       "per_symbol_pct": 0.04,
       "leverage_cap": 2.0,

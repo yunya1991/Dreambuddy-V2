@@ -95,6 +95,7 @@ def test_build_schema_valid():
         "source_version",
         "regime",
         "caps",
+        "per_class_allocation",
         "direction_bias_range",
         "confidence",
         "stale",
@@ -104,6 +105,8 @@ def test_build_schema_valid():
         "hysteresis",
     ):
         assert key in r
+    alloc = r["per_class_allocation"]
+    assert isinstance(alloc, dict) and len(alloc) > 0
     caps = r["caps"]
     for key in (
         "gross_exposure_pct",

@@ -195,9 +195,30 @@ def precheck(
 
     sizing = _sizing(CapitalAllocatorComponent(), str(decision.get("symbol") or ""), equity)
     notional = sizing.get("position_usdt")
-    result["position_pct"] = sizing.get("final_position_pct")
+    position_pct = sizing.get("final_position_pct")
     result["allocator_mode"] = sizing.get("allocator_mode")
     result["sizing_fallback"] = bool(sizing.get("allocator_fallback"))
+
+    # R1b：40 宏观约束后置钳位（FAIL-OPEN）。收口在 13 constraint_envelope，
+    # 22 不复写约束逻辑——调 apply_position_cap 拿审计结果直接透传。
+    macro_audit: dict[str, Any] = {}
+    try:
+        from risk_capital.capital_allocator.constraint_envelope import (
+            ConstraintEnvelopeReader,  # noqa: E402
+        )
+
+        envelope = ConstraintEnvelopeReader()
+        if isinstance(position_pct, (int, float)) and position_pct > 0:
+            # max_pct 用同一值：apply_position_cap 只收紧不放大，基准取 max 不会漏掉任何钳位
+            clamped_pct, macro_audit = envelope.apply_position_cap(
+                float(position_pct), float(position_pct)
+            )
+            result["position_pct"] = clamped_pct
+    except Exception:  # noqa: BLE001 — 钳位失败不阻断（FAIL-OPEN）
+        macro_audit = {"cap_source": None, "degraded": ["envelope_load_failed"]}
+
+    result["macro_constraint"] = macro_audit
+
     if notional is None or notional <= 0:
         notional = MAX_NOTIONAL_USDT
         result["sizing_fallback"] = True
