@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import hashlib
 import re
+import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Mapping
 
 from .event_asset_matrix import bucket_of
@@ -36,6 +38,19 @@ _LAYER_TIER = {"symbol": 1, "sector": 3, "class": 3}
 _LAYER_PRIORITY = {"symbol": 3, "sector": 2, "class": 1}
 _DEFAULT_TTL = timedelta(hours=4)
 _SKIP_EVENT_TYPES = frozenset({"", "none", "unclassified"})
+_42_ROOT = Path(__file__).resolve().parents[2] / "42-神经网络交易协调层"
+
+
+def _record_degraded(reason: str, detail: str = "") -> None:
+    """发布失败写入 42 统一降级审计（与 50 的 degraded 流一致）。"""
+    try:
+        if str(_42_ROOT) not in sys.path:
+            sys.path.insert(0, str(_42_ROOT))
+        from degraded_events import record_degraded_event
+
+        record_degraded_event("29", "29-event", reason, detail)
+    except Exception:  # noqa: BLE001 — 审计失败不影响主流程
+        pass
 
 
 def _now() -> datetime:
@@ -266,8 +281,12 @@ def publish_event_signal_state(
 ) -> Any:
     """把 VetoState 投影并原子写 ``event_signal_state.json``（返回写入路径）。"""
     moment = now or _now()
-    signals = build_signals_from_veto_state(state, now=moment)
-    effective_mode = mode or (
-        str(state.get("mode") or "shadow") if isinstance(state, Mapping) else "shadow"
-    )
-    return write_event_signal_state(signals, path, mode=effective_mode, as_of=moment)
+    try:
+        signals = build_signals_from_veto_state(state, now=moment)
+        effective_mode = mode or (
+            str(state.get("mode") or "shadow") if isinstance(state, Mapping) else "shadow"
+        )
+        return write_event_signal_state(signals, path, mode=effective_mode, as_of=moment)
+    except Exception as exc:  # noqa: BLE001 — 记录后上抛，由调用方 FAIL-OPEN
+        _record_degraded("publish_failed", str(exc)[:300])
+        raise

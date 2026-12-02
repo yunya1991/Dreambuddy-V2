@@ -28,3 +28,14 @@ cd "$WORKDIR" || { echo "[$(date -Iseconds)] error: missing $WORKDIR" >>"$LOG"; 
   switch_rc=$?
   echo "[$(date -Iseconds)] done compare_rc=$compare_rc switch_rc=$switch_rc"
 } >>"$LOG" 2>&1
+
+# 推送任务新鲜度给 15 Pushgateway（监控 jobs.event_source_autoswitch）。
+PUSH_JOB="$REPO/15-监控告警系统/scripts/push_job.sh"
+if [ -x "$PUSH_JOB" ]; then
+  if [ "${compare_rc:-1}" -eq 0 ] && [ "${switch_rc:-1}" -eq 0 ]; then
+    job_status=success
+  else
+    job_status=failed
+  fi
+  "$PUSH_JOB" event_source_autoswitch "$job_status" >>"$LOG" 2>&1 || true
+fi

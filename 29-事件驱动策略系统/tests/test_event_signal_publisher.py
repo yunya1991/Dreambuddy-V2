@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from event_driven.event_signal_publisher import (
     build_signals_from_veto_state,
     publish_event_signal_state,
@@ -178,3 +179,18 @@ class TestPublish:
         data = json.loads(path.read_text(encoding="utf-8"))
         assert data["signals"] == []
         assert data["updated_at"] == _NOW.isoformat()
+
+    def test_publish_failure_records_degraded(self, monkeypatch, tmp_path):
+        import event_driven.event_signal_publisher as publisher
+
+        def _boom(*args, **kwargs):
+            raise RuntimeError("disk full")
+
+        monkeypatch.setattr(publisher, "write_event_signal_state", _boom)
+        calls: list[str] = []
+        monkeypatch.setattr(
+            publisher, "_record_degraded", lambda reason, detail="": calls.append(reason)
+        )
+        with pytest.raises(RuntimeError):
+            publisher.publish_event_signal_state(_state(), tmp_path / "x.json", now=_NOW)
+        assert calls == ["publish_failed"]

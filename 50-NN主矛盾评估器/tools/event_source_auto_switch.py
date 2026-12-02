@@ -39,6 +39,7 @@ _50_ROOT = Path(__file__).resolve().parents[1]
 SWITCH_PATH = _REPO_ROOT / "29-事件驱动策略系统" / "runtime" / "event_source_switch.json"
 DEFAULT_COMPARE_PATH = _50_ROOT / "runtime" / "event_source_compare.jsonl"
 DEFAULT_AUDIT_PATH = _50_ROOT / "runtime" / "event_source_switch_audit.jsonl"
+DEFAULT_STATUS_PATH = _50_ROOT / "runtime" / "event_source_switch_status.json"
 
 VALID_MODES = ("legacy", "event29")
 DISABLED_VALUES = ("1", "true", "on", "yes")
@@ -243,6 +244,23 @@ def write_switch(
     return payload
 
 
+def write_status(
+    result: Mapping[str, Any],
+    *,
+    status_path: str | Path | None = None,
+    now: datetime | None = None,
+) -> dict:
+    """原子写最近一次判定状态，供 15 exporter 导出指标（不写审计）。"""
+    moment = now or _now()
+    target = Path(status_path) if status_path else DEFAULT_STATUS_PATH
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {**dict(result), "ts": moment.isoformat()}
+    tmp = target.with_suffix(target.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, target)
+    return payload
+
+
 def decide(
     records: list[dict],
     *,
@@ -270,6 +288,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--compare-path", default=str(DEFAULT_COMPARE_PATH))
     parser.add_argument("--switch-path", default=str(SWITCH_PATH))
     parser.add_argument("--audit-path", default=str(DEFAULT_AUDIT_PATH))
+    parser.add_argument("--status-path", default=str(DEFAULT_STATUS_PATH))
     parser.add_argument("--now", default=None, help="ISO 时间（可复现判定）")
     parser.add_argument("--dry-run", action="store_true", help="只判定不写")
     parser.add_argument("--rollback", action="store_true", help="强制回滚到 legacy")
@@ -300,6 +319,16 @@ def main(argv: list[str] | None = None) -> int:
             audit_path=args.audit_path,
             now=moment,
         )
+        write_status(
+            {
+                "action": "rolled_back",
+                "eligible": False,
+                "would_rollback": False,
+                "current_mode": "legacy",
+            },
+            status_path=args.status_path,
+            now=moment,
+        )
         print(
             json.dumps({"action": "rolled_back", "switch": payload}, ensure_ascii=False, indent=2)
         )
@@ -323,6 +352,7 @@ def main(argv: list[str] | None = None) -> int:
             now=moment,
         )
         result["switch"] = payload
+    write_status(result, status_path=args.status_path, now=moment)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 

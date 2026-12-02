@@ -51,6 +51,18 @@ _DEFAULT_TTL = timedelta(hours=4)
 _VALID_DIRECTIONS = ("long", "short")
 
 
+def _record_degraded(reason: str, detail: str = "") -> None:
+    """P1：event_signal 降级（陈旧/非法/空）写入 42 统一降级审计。"""
+    try:
+        if _42_ROOT not in sys.path:
+            sys.path.insert(0, _42_ROOT)
+        from degraded_events import record_degraded_event
+
+        record_degraded_event("42", "29-event", reason, detail)
+    except Exception:  # noqa: BLE001 — 审计失败不影响主流程
+        pass
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -263,8 +275,16 @@ def main(argv: list[str] | None = None) -> int:
                 origin = "event_signal"
                 mode = signal_state.get("mode")
                 state_name = signal_state.get("state")
+            else:
+                _record_degraded("event_signal_empty", signal_note)
         else:
+            _record_degraded(
+                "event_signal_stale",
+                f"age={age:.0f}s" if age is not None else "missing updated_at",
+            )
             signal_note = "event_signal_state 超过 4h，回退 VetoState"
+    elif signal_note and ("格式非法" in signal_note or "缺 updated_at" in signal_note):
+        _record_degraded("event_signal_invalid", signal_note)
 
     state = None
     note = signal_note
@@ -282,6 +302,7 @@ def main(argv: list[str] | None = None) -> int:
         updated = _parse_ts(state.get("updated_at"))
         age = (_now() - updated).total_seconds() if updated else None
         if age is not None and age > _MAX_AGE_SECONDS:
+            _record_degraded("veto_state_stale", f"age={age:.0f}s")
             print(
                 json.dumps(
                     {

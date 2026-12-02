@@ -95,6 +95,7 @@ def test_main_switches_and_writes_audit(tmp_path):
     compare = tmp_path / "compare.jsonl"
     switch = tmp_path / "switch.json"
     audit = tmp_path / "audit.jsonl"
+    status = tmp_path / "status.json"
     _write_records(compare, _records())
 
     rc = auto_switch.main(
@@ -105,6 +106,8 @@ def test_main_switches_and_writes_audit(tmp_path):
             str(switch),
             "--audit-path",
             str(audit),
+            "--status-path",
+            str(status),
             "--now",
             _NOW.isoformat(),
         ]
@@ -114,11 +117,16 @@ def test_main_switches_and_writes_audit(tmp_path):
     assert payload["mode"] == "event29"
     assert payload["reason"] == "p0_p1_thresholds_met"
     assert audit.exists()
+    status_payload = json.loads(status.read_text(encoding="utf-8"))
+    assert status_payload["eligible"] is True
+    assert status_payload["action"] == "switch"
+    assert status_payload["current_mode"] == "legacy"
 
 
 def test_main_dry_run_does_not_write(tmp_path):
     compare = tmp_path / "compare.jsonl"
     switch = tmp_path / "switch.json"
+    status = tmp_path / "status.json"
     _write_records(compare, _records())
     rc = auto_switch.main(
         [
@@ -128,6 +136,8 @@ def test_main_dry_run_does_not_write(tmp_path):
             str(switch),
             "--audit-path",
             str(tmp_path / "audit.jsonl"),
+            "--status-path",
+            str(status),
             "--now",
             _NOW.isoformat(),
             "--dry-run",
@@ -135,10 +145,12 @@ def test_main_dry_run_does_not_write(tmp_path):
     )
     assert rc == 0
     assert not switch.exists()
+    assert not status.exists()
 
 
 def test_main_rollback_writes_legacy(tmp_path):
     switch = tmp_path / "switch.json"
+    status = tmp_path / "status.json"
     switch.write_text(json.dumps({"mode": "event29"}), encoding="utf-8")
     rc = auto_switch.main(
         [
@@ -148,8 +160,11 @@ def test_main_rollback_writes_legacy(tmp_path):
             str(switch),
             "--audit-path",
             str(tmp_path / "audit.jsonl"),
+            "--status-path",
+            str(status),
             "--rollback",
         ]
     )
     assert rc == 0
     assert json.loads(switch.read_text(encoding="utf-8"))["mode"] == "legacy"
+    assert json.loads(status.read_text(encoding="utf-8"))["action"] == "rolled_back"
