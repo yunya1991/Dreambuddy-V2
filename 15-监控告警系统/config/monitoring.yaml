@@ -61,7 +61,14 @@ artifacts:
   - name: nn_feedback
     path: 48-涌现架构/events/nn_feedback/40_feedback.json
     timestamp_field: generated_at
-    ttl_seconds: 93600
+    # 2026-12-02 起 gateway 每小时 cron 生成（:20）；2h 未刷新即 P2（原 26h 曾掩盖 11-13 起停更）
+    ttl_seconds: 7200
+    severity: P2
+  # C2 持续消费：50 决策事件 → 48 训练样本（training_ingest 每日 05:00）
+  - name: nn50_samples
+    path: 48-涌现架构/events/training_samples/nn50_samples.jsonl
+    timestamp_field: null
+    ttl_seconds: 93600        # 26h（日更）
     severity: P2
   - name: emergence_metrics
     path: 48-涌现架构/metrics/emergence_metrics.jsonl
