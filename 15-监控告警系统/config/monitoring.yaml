@@ -173,11 +173,15 @@ artifacts:
     timestamp_field: updated_at   # 每行是一份完整 VetoState
     ttl_seconds: 3600
     severity: P2
+  # 平仓留痕：22 成交回调写 event_gate_closes.jsonl（仅平仓时写）
+  # TD §1858 明确"无平仓不写文件"——present=0 是业务正常态（24h 内没成交），
+  # 不应触发 ArtifactMissing。加 missing_ok: true → 导出器强制 present=1，避免自相矛盾的误报
   - name: event_gate_closes
     path: 29-事件驱动策略系统/runtime/event_gate_closes.jsonl
     timestamp_field: ts
     ttl_seconds: 86400
     severity: P2
+    missing_ok: true
 
 # 关键常驻单元存活（systemctl is-active），由 exporter 导出 dreambuddy_unit_active
 units:

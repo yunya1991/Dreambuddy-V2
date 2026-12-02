@@ -300,13 +300,15 @@ groups:
 
       # ---- 信号口径校准（F1–F4，2026-11-18）----
       - alert: DstarCalibratedModeOff
-        expr: dreambuddy_dstar_calibrated_enabled == 0
+        # 只在强制 calibrated 模式下且 enabled=0 才告警；auto 模式下 calibrated_enabled=0 是设计内行为
+        # （R_smooth < 0.50 时切 legacy 分支，calibrated 不启用）
+        expr: dreambuddy_dstar_calibrated_enabled == 0 and dreambuddy_dstar_wait_mode{mode="calibrated"} == 1
         for: 30m
         labels:
           severity: P2
           channel: alert
         annotations:
-          summary: "23 d_star 未运行校准口径（EVOLUTION_DSTAR_WAIT_MODE≠calibrated），检查 entry23 drop-in 环境变量"
+          summary: "23 d_star 强制 calibrated 模式但未生效（enabled=0），检查 entry23 drop-in 环境变量"
 
       - alert: DstarCalibratedAllWait
         expr: dreambuddy_dstar_calibrated_trade_1h == 0 and dreambuddy_dstar_calibrated_wait_1h > 0

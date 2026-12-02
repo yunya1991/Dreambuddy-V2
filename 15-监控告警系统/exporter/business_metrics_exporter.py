@@ -721,9 +721,16 @@ class Collector:
                 continue
             path = self.repo / item["path"]
             if not path.exists():
-                out.append(_metric("artifact_present", 0, **labels))
-                out.append(_metric("artifact_age_seconds", 0, **labels))
-                out.append(_metric("artifact_ttl_seconds", ttl, **labels))
+                # missing_ok=true：业务允许产物不存在（如 event_gate_closes，仅平仓时写；
+                # 24h 无平仓→present=0 是正常态）→ 强制 present=1 避免 ArtifactMissing 误报
+                if item.get("missing_ok"):
+                    out.append(_metric("artifact_present", 1, **labels))
+                    out.append(_metric("artifact_age_seconds", 0, **labels))
+                    out.append(_metric("artifact_ttl_seconds", ttl, **labels))
+                else:
+                    out.append(_metric("artifact_present", 0, **labels))
+                    out.append(_metric("artifact_age_seconds", 0, **labels))
+                    out.append(_metric("artifact_ttl_seconds", ttl, **labels))
                 continue
             field = item.get("timestamp_field")
             age = _now() - path.stat().st_mtime
