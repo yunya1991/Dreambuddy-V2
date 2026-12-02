@@ -89,19 +89,16 @@ def write_cache(path: Path, data: Dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
-def _l1_capability_fetcher(symbol: str, *, days: int = 365) -> Dict[str, Any]:
-    """从 54 域取 symbol 的 {T13: {hurst}, D-E15: {adx}} 能力块（离线 lazy import）。
+def _caps_from_ohlc(
+    close: List[float], highs: Optional[List[float]], lows: Optional[List[float]], symbol: str
+) -> Dict[str, Any]:
+    """由日线 OHLC 序列计算 {T13: {hurst}, D-E15: {adx}} 能力块。
 
-    任一步失败都不影响另一项；两项都缺 → 返回空 dict（映射为 default）。
+    统计口径 SSoT 仍在 54 域（hurst_rs / run_capability）；本函数只做投影，
+    live 刷新与历史回填共用，保证两边 regime 标签口径一致。任一项失败不影响另一项。
     """
-    from l1agg.candles import load as load_candles  # noqa: F401
     from l1agg.capabilities.stats import run_capability
     from l1agg.persistence.metrics import hurst_rs
-
-    cs = load_candles(symbol, days=int(days))
-    close: List[float] = [float(x) for x in cs.close if x is not None]
-    highs = [float(x) for x in cs.high] if cs.has_ohlc and cs.high else None
-    lows = [float(x) for x in cs.low] if cs.has_ohlc and cs.low else None
 
     caps: Dict[str, Any] = {}
 
@@ -125,6 +122,75 @@ def _l1_capability_fetcher(symbol: str, *, days: int = 365) -> Dict[str, Any]:
         pass
 
     return caps
+
+
+def _klines_daily_arrays(symbol: str) -> tuple[List[int], List[float], List[float], List[float]]:
+    """回退数据源：11 域 ``load_klines`` 1H K 线 → 日线重采样。
+
+    用于 L0 ``market.candles`` 对该标的无数据（如账本里的 50-nn 策略标的）时补齐
+    覆盖。返回 (ts_epoch, close, high, low)，均为日线、时间升序。
+    """
+    import pandas as pd
+
+    scripts = BASE_DIR.parent / "11-易经推理系统" / "scripts"
+    if str(scripts) not in sys.path:
+        sys.path.insert(0, str(scripts))
+    from memory_l4.bcrm2.sltp_bayesian_optimizer import load_klines
+
+    base = str(symbol).upper().replace("/", "-").split("-")[0]
+    df = load_klines(base, "1H")
+    if df is None or len(df) == 0:
+        return [], [], [], []
+    df = df.copy()
+    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+    daily = (
+        df.set_index("timestamp")
+        .resample("1D")
+        .agg({"open": "first", "high": "max", "low": "min", "close": "last"})
+        .dropna()
+    )
+    ts = [int(idx.timestamp()) for idx in daily.index]
+    close = [float(x) for x in daily["close"]]
+    high = [float(x) for x in daily["high"]]
+    low = [float(x) for x in daily["low"]]
+    return ts, close, high, low
+
+
+def _daily_arrays(
+    symbol: str, *, days: int = 365
+) -> tuple[List[int], List[float], List[float], List[float]]:
+    """日线 OHLC：L0 优先（有 OHLC 且 ≥30 根），否则回退 load_klines 日线重采样。
+
+    live 刷新与历史回填都走这里，确保同一标的两边用同一数据源、同一口径。
+    完全无数据时返回四个空列表（上层降级 default，fail-open）。
+    """
+    from l1agg.candles import load as load_candles
+
+    try:
+        cs = load_candles(symbol, days=int(days))
+        if cs.ts and len(cs.close) >= 30 and cs.has_ohlc:
+            ts = [int(t) for t in cs.ts]
+            close = [float(x) for x in cs.close]
+            high = [float(x) for x in cs.high]
+            low = [float(x) for x in cs.low]
+            return ts, close, high, low
+    except Exception:
+        pass
+    try:
+        return _klines_daily_arrays(symbol)
+    except Exception:
+        return [], [], [], []
+
+
+def _l1_capability_fetcher(symbol: str, *, days: int = 365) -> Dict[str, Any]:
+    """从 54 域取 symbol 的 {T13: {hurst}, D-E15: {adx}} 能力块（离线 lazy import）。
+
+    L0 有数据走 L0，无数据回退 load_klines；两项都缺 → 返回空 dict（映射为 default）。
+    """
+    _ts, close, highs, lows = _daily_arrays(symbol, days=days)
+    if len(close) < 30:
+        return {}
+    return _caps_from_ohlc(close, highs, lows, symbol)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
