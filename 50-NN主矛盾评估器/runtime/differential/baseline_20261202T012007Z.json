@@ -1,0 +1,154 @@
+{
+  "_meta": {
+    "generated_at": "2026-12-02T01:20:07.664823+00:00",
+    "purpose": "R0-04 differential harness 分歧率基线（R2 A/B 只解释相对此基线增量）",
+    "control_snapshots": 15,
+    "treatment_source": "42 bus_state.json (2026-12-01T18:45Z, signals=42) -> 50 path_synthesis",
+    "alignment": "symbol-level（同 symbol 取 confidence 最高 path）",
+    "fields": [
+      "direction",
+      "dimension",
+      "horizon",
+      "confidence"
+    ],
+    "regenerated": "P1-3 重跑（上一基线 2026-11-08）"
+  },
+  "mean_divergence_rate": 1.425133,
+  "snapshots": [
+    {
+      "snapshot": "control_baseline-001.json",
+      "control_symbols": 192,
+      "treatment_symbols": 27,
+      "shared_symbols": 24,
+      "direction_agreement": 0.375,
+      "field_diff_count": 43,
+      "divergence_rate": 1.097436
+    },
+    {
+      "snapshot": "control_hist-20261108T1430.json",
+      "control_symbols": 51,
+      "treatment_symbols": 27,
+      "shared_symbols": 24,
+      "direction_agreement": 0.166667,
+      "field_diff_count": 46,
+      "divergence_rate": 1.407407
+    },
+    {
+      "snapshot": "control_hist-20261108T1500.json",
+      "control_symbols": 55,
+      "treatment_symbols": 27,
+      "shared_symbols": 24,
+      "direction_agreement": 0.125,
+      "field_diff_count": 47,
+      "divergence_rate": 1.396552
+    },
+    {
+      "snapshot": "control_hist-20261108T1530.json",
+      "control_symbols": 53,
+      "treatment_symbols": 27,
+      "shared_symbols": 24,
+      "direction_agreement": 0.125,
+      "field_diff_count": 47,
+      "divergence_rate": 1.410714
+    },
+    {
+      "snapshot": "control_hist-20261108T1600.json",
+      "control_symbols": 51,
+      "treatment_symbols": 27,
+      "shared_symbols": 24,
+      "direction_agreement": 0.166667,
+      "field_diff_count": 46,
+      "divergence_rate": 1.407407
+    },
+    {
+      "snapshot": "control_hist-20261108T1630.json",
+      "control_symbols": 52,
+      "treatment_symbols": 27,
+      "shared_symbols": 25,
+      "direction_agreement": 0.16,
+      "field_diff_count": 50,
+      "divergence_rate": 1.462963
+    },
+    {
+      "snapshot": "control_hist-20261108T1700.json",
+      "control_symbols": 52,
+      "treatment_symbols": 27,
+      "shared_symbols": 25,
+      "direction_agreement": 0.16,
+      "field_diff_count": 50,
+      "divergence_rate": 1.462963
+    },
+    {
+      "snapshot": "control_hist-20261108T1730.json",
+      "control_symbols": 51,
+      "treatment_symbols": 27,
+      "shared_symbols": 25,
+      "direction_agreement": 0.16,
+      "field_diff_count": 50,
+      "divergence_rate": 1.471698
+    },
+    {
+      "snapshot": "control_hist-20261108T1800.json",
+      "control_symbols": 51,
+      "treatment_symbols": 27,
+      "shared_symbols": 25,
+      "direction_agreement": 0.2,
+      "field_diff_count": 49,
+      "divergence_rate": 1.45283
+    },
+    {
+      "snapshot": "control_hist-20261108T1830.json",
+      "control_symbols": 52,
+      "treatment_symbols": 27,
+      "shared_symbols": 25,
+      "direction_agreement": 0.2,
+      "field_diff_count": 49,
+      "divergence_rate": 1.444444
+    },
+    {
+      "snapshot": "control_hist-20261108T1900.json",
+      "control_symbols": 54,
+      "treatment_symbols": 27,
+      "shared_symbols": 25,
+      "direction_agreement": 0.12,
+      "field_diff_count": 51,
+      "divergence_rate": 1.464286
+    },
+    {
+      "snapshot": "control_hist-20261108T1930.json",
+      "control_symbols": 51,
+      "treatment_symbols": 27,
+      "shared_symbols": 25,
+      "direction_agreement": 0.16,
+      "field_diff_count": 50,
+      "divergence_rate": 1.471698
+    },
+    {
+      "snapshot": "control_hist-20261108T2000.json",
+      "control_symbols": 51,
+      "treatment_symbols": 27,
+      "shared_symbols": 25,
+      "direction_agreement": 0.12,
+      "field_diff_count": 51,
+      "divergence_rate": 1.490566
+    },
+    {
+      "snapshot": "control_hist-20261108T2030.json",
+      "control_symbols": 53,
+      "treatment_symbols": 27,
+      "shared_symbols": 25,
+      "direction_agreement": 0.16,
+      "field_diff_count": 50,
+      "divergence_rate": 1.454545
+    },
+    {
+      "snapshot": "control_hist-20261108T2100.json",
+      "control_symbols": 52,
+      "treatment_symbols": 27,
+      "shared_symbols": 25,
+      "direction_agreement": 0.12,
+      "field_diff_count": 51,
+      "divergence_rate": 1.481481
+    }
+  ]
+}

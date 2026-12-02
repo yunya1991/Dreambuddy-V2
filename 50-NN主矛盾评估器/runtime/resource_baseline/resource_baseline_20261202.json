@@ -1,0 +1,80 @@
+{
+  "_meta": {
+    "generated_at": "2026-12-02T01:21:43.106131+00:00",
+    "purpose": "R0-05 资源基线重跑（P1-3；上一基线 2026-11-08）",
+    "host": "lighthouse lhins-dy3kb79r (ap-singapore)",
+    "uptime_days": 46
+  },
+  "cpu": {
+    "cores": 4,
+    "load_average": {
+      "1m": 8.46435546875,
+      "5m": 7.17919921875,
+      "15m": 7.55078125
+    },
+    "note": "负载/核 = 2.12"
+  },
+  "memory": {
+    "total_gib": 15.2,
+    "available_gib": 9.8,
+    "swap_total_gib": 7.9,
+    "swap_used_gib": 2.9,
+    "top_consumers": [
+      {
+        "proc": "python",
+        "mem_pct": 9.9,
+        "rss_mib": 1547
+      },
+      {
+        "proc": "python",
+        "mem_pct": 8.0,
+        "rss_mib": 1263
+      },
+      {
+        "proc": "python",
+        "mem_pct": 3.8,
+        "rss_mib": 603
+      },
+      {
+        "proc": "next-server (v1",
+        "mem_pct": 3.0,
+        "rss_mib": 470
+      },
+      {
+        "proc": "python",
+        "mem_pct": 2.4,
+        "rss_mib": 379
+      }
+    ]
+  },
+  "disk": {
+    "filesystem": "/dev/vda2",
+    "total_gib": 178,
+    "used_gib": 101,
+    "avail_gib": 70,
+    "use_pct": 60
+  },
+  "dual_chain_increment_budget": {
+    "50_shadow_paper": {
+      "est_cpu_cores": 0.3,
+      "est_mem_gib": 0.5,
+      "verdict": "内存可承载（available 9.8G），但 CPU 已超载，shadow 调度需避开高峰"
+    },
+    "50_full_chain_r2_r3": {
+      "est_cpu_cores": 0.5,
+      "est_mem_gib": 1.0,
+      "verdict": "内存可承载；CPU 负载/核 2.12 较 11-08（1.03）翻倍，并行前须先定位新增负载来源"
+    },
+    "r4_training_gateway": {
+      "est_cpu_cores": 1.5,
+      "est_mem_gib": 3.0,
+      "verdict": "不可直接承载：必须夜间错峰 + 限核（cpuset），且先复核 CPU 瓶颈"
+    },
+    "risk": [
+      "CPU 负载/核 = 2.12（11-08 为 1.03），持续超载，双链并行与训练前必须定位并压降常驻负载",
+      "磁盘使用率 33% → 60%（24 天 +27pp，约 45G），按此增速约 3 个月写满，需排查 runtime 日志/快照增长并加轮转",
+      "Swap 已用 1.7G → 2.9G，内存压力上升趋势，R4 训练前复核"
+    ]
+  },
+  "conclusion": "内存余量（9.8G）仍满足 50 shadow 与双链并行；CPU（负载/核 2.12）与磁盘增速（+27pp/24天）为新增瓶颈项，R2-R3 并行需先压降 CPU，R4 训练必须错峰限核。MVB 资源基线复核：有条件通过（CPU/磁盘约束升级）"
+}
