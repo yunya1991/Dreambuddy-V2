@@ -25,6 +25,13 @@ def test_factor_coverage_uses_48_month_baseline():
     assert out["factor_coverage_pct"] == 0.9375
 
 
+def test_ma200_anchor_below_ma_scores_below_half():
+    cs = _cs(45)
+    cs["technical_anchor"] = {"assets": {"BTC/USDT": {"above": False, "distance_pct": -10.0}}}
+    out = build_bridge_inputs(cs, "crypto_usdt")
+    assert out["ma200_distance_percentile"] == 0.4
+
+
 def test_factor_coverage_full_history_capped():
     out = build_bridge_inputs(_cs(869), "crypto_usdt")
     assert out["factor_coverage_pct"] == 1.0

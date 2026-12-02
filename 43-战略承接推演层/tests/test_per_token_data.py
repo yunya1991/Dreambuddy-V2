@@ -73,6 +73,17 @@ def test_prefers_40_technical_anchor(tmp_path):
     assert result["coin_data"]["ma200_distance_percentile"] == 0.6
 
 
+def test_local_ma200_below_ma_scores_below_half(tmp_path):
+    """本地 K 线跌破 MA200：分位必须低于 0.5（旧公式会错误地给到 0.5 以上）。"""
+    now = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    closes = [1000] + [100] * 238 + [70]
+    _write_hourly_csv(tmp_path / "klines" / "AAA_1H.csv", closes, now - timedelta(days=239))
+    result = _builder(tmp_path, now=now).build("AAA", asset_class="crypto_usdt")
+    ma = result["inputs"]["ma200"]
+    assert ma["above"] is False
+    assert result["coin_data"]["ma200_distance_percentile"] < 0.5
+
+
 def test_insufficient_history_skipped(tmp_path):
     now = datetime(2026, 12, 2, tzinfo=timezone.utc)
     _write_hourly_csv(
@@ -121,8 +132,8 @@ def test_technical_anchor_accepts_base_symbol_for_non_crypto(tmp_path):
     ma = result["inputs"]["ma200"]
     assert ma["source"] == "40-technical-anchor"
     assert ma["available"] is True
-    # 现有口径：above=False 时 0.5 - pct（pct=-0.1 → 0.6）；符号问题另行评估，不在本次改动范围
-    assert result["coin_data"]["ma200_distance_percentile"] == 0.6
+    # dist_pct 带符号（-10%）：0.5 + (-0.1) = 0.4，跌破 MA200 分位必须下行
+    assert result["coin_data"]["ma200_distance_percentile"] == 0.4
 
 
 def test_washout_regime_mapping(tmp_path):

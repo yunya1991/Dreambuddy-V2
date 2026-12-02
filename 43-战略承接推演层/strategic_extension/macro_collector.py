@@ -114,9 +114,9 @@ def derive_price_evidence(bars: List[Dict[str, Any]]) -> Dict[str, Any]:
     ma200 = sum(window) / _MIN_BARS
     if ma200 <= 0:
         return {}
-    above = last >= ma200
     pct = (last - ma200) / ma200
-    ma200_pctile = min(1.0, 0.5 + pct) if above else max(0.0, 0.5 - pct)
+    # pct 自带符号：高于 MA200 上行、低于 MA200 下行，统一用 0.5+pct 后截断
+    ma200_pctile = min(1.0, max(0.0, 0.5 + pct))
 
     atr_series = _atr_pct_series(bars)
     atr_latest = atr_series[-1] if atr_series else None

@@ -153,10 +153,8 @@ def build_bridge_inputs(
             dist_pct = btc.get("distance_pct")
             if isinstance(above, bool) and isinstance(dist_pct, (int, float)):
                 pct = float(dist_pct) / 100.0
-                if above:
-                    out["ma200_distance_percentile"] = min(1.0, 0.5 + pct)
-                else:
-                    out["ma200_distance_percentile"] = max(0.0, 0.5 - pct)
+                # dist_pct 为带符号距离：跌破 MA200 时为负，分位必须同步下行
+                out["ma200_distance_percentile"] = min(1.0, max(0.0, 0.5 + pct))
 
         # ── 地维：板块传导 regime → 后置层 5 态 ──
         sector = cs.get("sector_transmission") or {}

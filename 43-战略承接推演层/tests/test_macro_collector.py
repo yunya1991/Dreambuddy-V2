@@ -10,7 +10,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from strategic_extension.evidence_provider import EvidenceProvider  # noqa: E402
-from strategic_extension.macro_collector import MacroEvidenceCollector  # noqa: E402
+from strategic_extension.macro_collector import (  # noqa: E402
+    MacroEvidenceCollector,
+    derive_price_evidence,
+)
 
 _NOW = datetime(2026, 12, 2, 8, 0, tzinfo=timezone.utc)
 
@@ -89,6 +92,13 @@ def test_price_derived_evidence_is_real():
     assert 0.0 <= coin["atr_percentile"] <= 1.0
     assert 0.0 <= coin["cycle4y_t_rel"] <= 1.0
     assert coin["regime"] == "ranging"
+
+
+def test_price_below_ma200_scores_below_half():
+    """18 日线跌破 MA200 时分位必须低于 0.5（旧公式会反向给高分）。"""
+    bars = _bars(n=200, start=300.0, step=-1.0)
+    ev = derive_price_evidence(bars)
+    assert ev["ma200_distance_percentile"] < 0.5
 
 
 def test_class_macro_payloads_are_declared_sources():

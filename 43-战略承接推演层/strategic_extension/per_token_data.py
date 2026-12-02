@@ -198,7 +198,8 @@ class PerTokenDataBuilder:
             dist_pct = asset.get("distance_pct")
             if isinstance(above, bool) and isinstance(dist_pct, (int, float)):
                 pct = float(dist_pct) / 100.0
-                percentile = min(1.0, 0.5 + pct) if above else max(0.0, 0.5 - pct)
+                # dist_pct 为带符号距离：跌破 MA200 时为负，分位必须同步下行
+                percentile = min(1.0, max(0.0, 0.5 + pct))
                 result["coin_data"]["ma200_distance_percentile"] = round(percentile, 4)
                 result["inputs"]["ma200"] = {
                     "available": True,
@@ -229,7 +230,8 @@ class PerTokenDataBuilder:
             return
         above = last >= ma200
         pct = (last - ma200) / ma200
-        percentile = min(1.0, 0.5 + pct) if above else max(0.0, 0.5 - pct)
+        # pct 自带符号：高于 MA200 上行、低于 MA200 下行，统一用 0.5+pct 后截断
+        percentile = min(1.0, max(0.0, 0.5 + pct))
         result["coin_data"]["ma200_distance_percentile"] = round(percentile, 4)
         result["inputs"]["ma200"] = {
             "available": True,

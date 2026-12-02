@@ -168,7 +168,7 @@
 | 40产出物 | 字段路径 | 43输入字段 | 目标维度 | 映射规则 |
 |---|---|---|---|---|
 | cycle_state.json | real_cycle.state | merrill_phase | 天 | hiking→STAGFLATION / cutting→RECOVERY / plateau→OVERHEAT |
-| cycle_state.json | technical_anchor.assets[BTC/USDT] | ma200_distance_percentile | 地 | above=true: 0.5+dist/100（上限1.0）；false: 0.5-dist/100（下限0.0）；仅crypto_usdt类 |
+| cycle_state.json | technical_anchor.assets[BTC/USDT] | ma200_distance_percentile | 地 | clamp(0.5 + dist/100, 0, 1)；dist 带符号（跌破 MA200 为负 → 分位下行）；仅crypto_usdt类 |
 | cycle_state.json | sector_transmission.regime | regime | 地 | bull_trend→trend_up / bear_trend→trend_down / 整固→ranging 等 |
 | cycle_state.json | data_coverage.records + real_cycle.confidence | factor_coverage_pct | 将 | min(records/800,1.0)×置信度（high=1.0/medium=0.7/low=0.4） |
 | fund_flow.json | smart_money.stablecoin_supply.usdt | stablecoin_mcap_bln / stablecoin_change_rate | 道 | circulating_usd/1e9；change_30d_pct/100 |
