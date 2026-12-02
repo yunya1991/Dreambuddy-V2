@@ -31,8 +31,8 @@
 | `11-bcrm` | 宏观先验（**已退役 2026-12-01**） | 资产类粒度，不投每币方向票；总线已无此源，50 侧映射保留为休眠向后兼容 |
 | `11-bdsm` | 外部证据 | 每币一票；与内部 bridge 同源去重 |
 | `11-washout` | reversal 轨 | 不投方向；影响趋势路径 continuation/风险 |
-| `11-event-arbitrage` | event_shock 轨 | 事件窗口；与 29-event 冲突以可执行为准 |
-| `29-event` | 自环/审计 | 23 写入，不作独立票 |
+| `11-event-arbitrage` | event_shock 轨（**legacy**；event29 模式停发） | 事件窗口；退役门禁见 `SPEC-20261202-事件源收口` |
+| `29-event` | 自环/审计（**legacy**）；event29 模式升为外部事件票 | 默认自环；开关切到 event29 后 1:1 接管 11EA 目标权重 |
 | `40-macro-constraint` | 约束（唯一宏观权威） | 只进包络；不产方向 path；`role=constraint`、`family=40-family` |
 | `40-cycle` | 约束派生/观测源 | **不再作为方向票来源**；仅作为 40 约束派生输入与观测 |
 | `43-strategic` | 宏观因子（shadow） | `role=macro_factor`、`horizon=days`；shadow 解除前不参与裁决权重 |
@@ -48,6 +48,14 @@
 | `MACRO_CONSTRAINT_FAILSAFE` | true | 约束失效时保持上次确认并收紧 |
 
 P0 口径：40 只记录不生效；13 不再读取 `shadow=true` 的 43 包络（止血）；`40-cycle` 退出方向票角色。
+
+### 3.2 事件源自动切换（2026-12-02）
+
+- 唯一开关：`29-事件驱动策略系统/runtime/event_source_switch.json`（`legacy` / `event29`，原子写）。
+- 42 侧：`run_bus.apply_source_mode()` 读同一开关；`event29` 下仅把 `11-event-arbitrage` 从白名单剔除，**不改** `registry.yaml`，`ENABLE_11_STATE_ADAPTER=1` 保持不变（washout 仍需要）。
+- 自动判定：`50/tools/event_source_auto_switch.py` 在 20 个交易日滚动窗口内 P0/P1 全达标后写 `event29`；cron 已装（`5,20,35,50 * * * *`），端点默认仍 `legacy`。
+- 回滚：`event_source_auto_switch.py --rollback` 或移除 cron；42 下一轮即恢复 11EA 发布。
+- 详见 `1-ARCHITECTURE/v2/SPEC-20261202-事件源收口-11事件套利退役与29接管-v0.2.md` §7.5/§10。
 
 ## 4. 42 的边界（不变）
 
@@ -105,6 +113,7 @@ P0 口径：40 只记录不生效；13 不再读取 `shadow=true` 的 43 包络�
 | 产物新鲜度告警 | PASS | 15 `nn_feedback` TTL 收紧至 2h、新增 `nn50_samples`（26h），实测 age 3.8s / 93s 均未触发 |
 | washout 覆盖率监控 | PASS | 15 指标 `main_nn_shadow_washout_coverage=0.5185`、`washout_insufficient_ohlcv=19`；告警 `MainNNShadowWashoutCoverageLow`(<0.5) 已加载未触发 |
 | D3 on-demand shim | **OBSOLETE** | 42 `task_dispatcher.py` 有实现但生产无 dispatch_tasks.jsonl；11 退役后 on-demand 前提失效，需按新架构重定义或关闭 |
+| 事件源自动切换 cron | PASS（待达标） | `deploy/ops/install_event_source_autoswitch_cron.sh` 已装；首跑 `compare_rc=0 switch_rc=0`，`action=no_op`，`mode=legacy`，开关文件未生成 |
 
 结论：42→50→22 主链与 50→48 样本回流已通；C2 持续消费于 2026-12-02 接线完成（gateway 每小时 + ingest 每日消费 nn50）。
 
