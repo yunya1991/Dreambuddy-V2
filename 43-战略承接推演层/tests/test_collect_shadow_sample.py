@@ -34,7 +34,8 @@ def test_daily_snapshot_is_idempotent_and_compact(tmp_path):
         encoding="utf-8",
     )
     out = tmp_path / "samples"
-    first = collect(signals_path=signals, out_dir=out, date="2026-12-02")
+    no_bus = tmp_path / "no_bus.jsonl"
+    first = collect(signals_path=signals, bus_history_path=no_bus, out_dir=out, date="2026-12-02")
     assert first == out / "2026-12-02.json"
     doc = json.loads(first.read_text(encoding="utf-8"))
     assert doc["signal_count"] == 2
@@ -44,7 +45,7 @@ def test_daily_snapshot_is_idempotent_and_compact(tmp_path):
 
     # 同日重跑：覆盖而非追加
     signals.write_text(json.dumps(_signal("BTC", "short")), encoding="utf-8")
-    second = collect(signals_path=signals, out_dir=out, date="2026-12-02")
+    second = collect(signals_path=signals, bus_history_path=no_bus, out_dir=out, date="2026-12-02")
     assert second == first
     doc2 = json.loads(second.read_text(encoding="utf-8"))
     assert doc2["signal_count"] == 1
