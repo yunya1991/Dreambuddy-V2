@@ -18,6 +18,11 @@ from data_center.core.contract import DataRecord, validate_record
 from data_center.core.errors import ContractError
 from data_center.storage.cache import dedupe_key as _canonical_dedupe_key
 
+# 日历/日程类 sub_category：rec.timestamp 是事件日期（含历史与未来日程），
+# 不是采集时间，「最老记录距当前 ≤ 阈值」的 freshness 判定对其不适用。
+# fomc_calendar 含 2021 年起全部会议，若不豁免会每天整批被 Silver 门禁拦截。
+CALENDAR_SUB_CATEGORIES = frozenset({"fomc_calendar"})
+
 # ---------------------------------------------------------------------------
 # Washout 硬门禁（W3b-1 §9.3 测试 6-7）
 # ---------------------------------------------------------------------------
@@ -205,6 +210,9 @@ class QualityChecker:
         now = datetime.now(timezone.utc)
         oldest: Optional[datetime] = None
         for rec in records:
+            # 日历类记录 timestamp 是事件日期而非采集时间，跳过 freshness
+            if rec.sub_category in CALENDAR_SUB_CATEGORIES:
+                continue
             try:
                 if isinstance(rec.timestamp, datetime):
                     ts = rec.timestamp

@@ -156,3 +156,29 @@ def test_is_available_default_true():
     """FedEventCollector 不需要 API Key，默认可用。"""
     c = FedEventCollector()
     assert c.is_available() is True
+
+
+def test_fomc_calendar_records_have_unique_dedupe_keys(mocker):
+    """RED: FIXLIST-cross-validation-mult-degraded-20261202 #2 —
+    fomc_calendar 每条会议记录的 dedupe_key 必须唯一。
+    macro stable_id = sub_category:metrics['date']，而此前 metrics 只放
+    timestamp 未放 date，导致 53 条会议 stable_id 全为 'fomc_calendar:'，
+    同 key 被 Silver 门禁误判 DUPLICATE_DETECTED 整批拦截。
+    """
+    from datetime import datetime, timezone
+
+    from data_center.storage.cache import dedupe_key
+
+    mocker.patch(f"{FED_EVENT_MOD}._fetch_fomc_calendar").return_value = [
+        datetime(2026, 12, 9, 19, 0, tzinfo=timezone.utc),
+        datetime(2027, 1, 27, 19, 0, tzinfo=timezone.utc),
+    ]
+
+    c = FedEventCollector()
+    recs = c.fetch({"type": "fomc_calendar"})
+
+    assert len(recs) == 2
+    keys = [dedupe_key(r) for r in recs]
+    assert len(set(keys)) == 2, f"dedupe_key 重复，stable_id 未包含会议日期: {keys}"
+    assert recs[0].metrics["date"] == "2026-12-09"
+    assert recs[1].metrics["date"] == "2027-01-27"

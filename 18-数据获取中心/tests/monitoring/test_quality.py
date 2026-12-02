@@ -160,3 +160,39 @@ def test_check_all_returns_list_of_quality_issues():
     if issues:
         for i in issues:
             assert isinstance(i, QualityIssue)
+
+
+# ---------------------------------------------------------------------------
+# 日历类 sub_category freshness 豁免
+# FIXLIST-cross-validation-mult-degraded-20261202 #2：
+# fomc_calendar 的 rec.timestamp 是会议决议日（含 2021 年起历史会议），
+# 不是采集时间；freshness 按「最老记录距当前 ≤2 天」判定对日历数据不适用，
+# 导致每天整批 53 条被 Silver 门禁拦截、19-DAL 永远 0 行。
+# ---------------------------------------------------------------------------
+def test_calendar_subcategory_exempt_from_freshness():
+    """日历类记录 timestamp 为历史事件日期 → 不报 TIMESTAMP_FRESHNESS。"""
+    from data_center.monitoring.quality import QualityChecker, QualityIssueCode
+
+    old = (datetime.now(timezone.utc) - timedelta(days=2133)).isoformat()
+    rec = _new_record(
+        source="cme",
+        sub_category="fomc_calendar",
+        metrics={"timestamp": 123.0, "date": "2021-01-27"},
+        ts=old,
+    )
+    issues = QualityChecker().check_all([rec], source="cme", category="macro")
+    codes = [i.code for i in issues]
+    assert (
+        QualityIssueCode.TIMESTAMP_FRESHNESS not in codes
+    ), f"日历类数据被 freshness 误伤: {codes}"
+
+
+def test_non_calendar_old_record_still_flagged():
+    """非日历类老记录仍报 TIMESTAMP_FRESHNESS（门禁效力不回退）。"""
+    from data_center.monitoring.quality import QualityChecker, QualityIssueCode
+
+    old = (datetime.now(timezone.utc) - timedelta(days=10)).isoformat()
+    rec = _new_record(sub_category="FEDFUNDS", ts=old)
+    issues = QualityChecker().check_all([rec], source="fred", category="macro")
+    codes = [i.code for i in issues]
+    assert QualityIssueCode.TIMESTAMP_FRESHNESS in codes

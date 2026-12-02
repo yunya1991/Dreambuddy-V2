@@ -487,6 +487,10 @@ class FedEventCollector(BaseCollector):
                 timestamp=dt.astimezone().isoformat(),
                 metrics={
                     "timestamp": ts,
+                    # macro stable_id = sub_category:metrics['date']（storage/cache.py），
+                    # 缺 date 会让所有会议共享同一 dedupe_key 被质量门禁误判重复。
+                    "date": date_str,
+                    "meeting_date": date_str,
                 },
                 events=[],
                 timeseries=[],
