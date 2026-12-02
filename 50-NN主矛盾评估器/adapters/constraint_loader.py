@@ -8,11 +8,25 @@ net_bias 等方向偏置。发现方向字段时剥离并审计 degraded=directi
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+# 与 13/23 域一致的真值集合：MACRO_CONSTRAINT_ENFORCE 是唯一 live/shadow 总开关，
+# 默认（未设置/假值）= shadow，40 caps 只记录 would_be、不落实盘定容。
+_TRUE = {"1", "true", "yes", "on", "live"}
+
+
+def _env_flag(name: str, default: bool = False) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return str(raw).strip().lower() in _TRUE
+
+
 DEFAULT_STRATEGY_PATH = REPO_ROOT / "40-周期神经网络系统" / "strategy_mapping.json"
 DEFAULT_STRATEGIC_PATH = (
     REPO_ROOT / "43-战略承接推演层" / "runtime" / "strategic_extension_signal.json"
@@ -69,12 +83,14 @@ def _strip_directional_fields(per_asset_class: dict) -> tuple[dict, list[str]]:
 
 def _load_macro_constraint(path: str | Path | None, degraded: list[str]) -> dict[str, Any]:
     data = _load_json(path, DEFAULT_MACRO_CONSTRAINT_PATH)
+    enforced = _env_flag("MACRO_CONSTRAINT_ENFORCE", False)
     if not data:
         degraded.append("macro_constraint_missing")
-        return {"available": False}
+        return {"available": False, "enforced": enforced}
     caps = data.get("caps") if isinstance(data.get("caps"), dict) else {}
     return {
         "available": True,
+        "enforced": enforced,
         "state": data.get("state"),
         "generated_at": data.get("generated_at"),
         "expires_at": data.get("expires_at"),
@@ -163,14 +179,38 @@ def clamp_position(constraints: dict[str, Any], raw: float, asset_class: str) ->
     if not isinstance(band, (list, tuple)) or len(band) != 2:
         band = constraints.get("position_band", DEFAULT_BAND)
     low, high = float(band[0]), float(band[1])
+
     # P2-4：40 宏观约束只收紧（per_class 优先；gross 作为全局上限）。caps 为 0-1 比例。
     caps = constraints.get("macro_constraint") or {}
     per_class = caps.get("per_class_pct") or {}
+    gross_cap = caps.get("gross_exposure_pct")
+    enforced = bool(caps.get("enforced", False))
+
+    # would_be：若 40 caps 生效会收紧到的上限（用于反事实对照审计）
+    would_be_high = high
     class_cap = per_class.get(asset_class)
     if class_cap is not None:
-        high = min(high, float(class_cap) * 100.0)
-    gross_cap = caps.get("gross_exposure_pct")
+        would_be_high = min(would_be_high, float(class_cap) * 100.0)
     if gross_cap is not None:
-        high = min(high, float(gross_cap) * 100.0)
-    low = min(low, high)
-    return max(low, min(high, float(raw)))
+        would_be_high = min(would_be_high, float(gross_cap) * 100.0)
+
+    # shadow 守卫：ENFORCE=false（默认）时 40 caps 不落实盘，只记录 would_be
+    effective_high = would_be_high if enforced else high
+    low = min(low, effective_high)
+    result = max(low, min(effective_high, float(raw)))
+
+    # 审计（仅当 40 caps 可用时记录；供决策 payload 透传与反事实复盘）
+    if per_class or gross_cap is not None:
+        would_be = max(min(low, would_be_high), min(would_be_high, float(raw)))
+        audit = caps.setdefault("clamp_audit", {})
+        audit[asset_class] = {
+            "enforced": enforced,
+            "cap_source": "40-macro-constraint" if enforced else "40-macro-constraint-shadow",
+            "cap_before": float(raw),
+            "cap_after": result if enforced else float(raw),
+            "cap_after_would_be": would_be,
+            "band_high": high,
+            "class_cap_pct": class_cap,
+            "gross_cap_pct": gross_cap,
+        }
+    return result

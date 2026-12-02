@@ -178,6 +178,13 @@ def make_decision(
         confidence if direction == "long" else -confidence if direction == "short" else 0.0
     )
     position_pct = clamp_position(constraints, raw_position, asset_class)
+    # 快照 40 宏观约束钳位审计（在 overlay 归因可能覆写 clamp_audit 之前），供 payload 透传
+    _macro_caps = constraints.get("macro_constraint") or {}
+    macro_constraint_audit = {
+        "available": _macro_caps.get("available", False),
+        "enforced": bool(_macro_caps.get("enforced", False)),
+        "clamp": (_macro_caps.get("clamp_audit") or {}).get(asset_class),
+    }
     # M4-4：overlay 归因（反事实基线，仅开关启用时计算；纯函数无副作用）
     if factor_priors_audit.get("enabled"):
         factor_priors_audit["attribution"] = _build_overlay_attribution(
@@ -213,6 +220,7 @@ def make_decision(
             },
             "constraint_freeze": constraints.get("freeze", False),
             "constraint_degraded": constraints.get("degraded", []),
+            "macro_constraint": macro_constraint_audit,
             "path_count": len(paths),
             "coordination_events": detect_collisions(paths),
             "factor_priors_overlay": factor_priors_audit,
