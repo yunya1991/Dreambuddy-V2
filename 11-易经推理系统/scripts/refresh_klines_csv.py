@@ -94,10 +94,16 @@ def symbols_from_ledger(db: Path) -> List[str]:
 
 
 def _pages_for_gap(last_epoch: Optional[float], timeframe: str, cap: int) -> int:
-    """按本地末根到现在的缺口估算翻页数；无本地文件时取较小默认。"""
+    """按本地末根到现在的缺口估算翻页数。
+
+    无本地文件（新建/被删）时按 ``cap`` 上限拉取，以便重建较长历史；
+    有本地文件时只补缺口（+1 页余量），避免无谓翻页。
+    """
     bar_ms = _BAR_MS.get(timeframe)
-    if last_epoch is None or not bar_ms:
-        return min(cap, 5)
+    if not bar_ms:
+        return cap
+    if last_epoch is None:
+        return cap
     gap_ms = max(0.0, time.time() * 1000.0 - last_epoch * 1000.0)
     return max(1, min(cap, int(gap_ms // (bar_ms * _PAGE)) + 1))
 
