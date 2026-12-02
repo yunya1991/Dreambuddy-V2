@@ -33,6 +33,9 @@ for _p in (
         sys.path.insert(0, str(_p))
 
 from dreambuddy_evolution.adapters.data_pipeline import DataPipelineAdapter  # noqa: E402
+from dreambuddy_evolution.adapters.macro_constraint_adapter import (  # noqa: E402
+    load_macro_constraint,
+)
 from dreambuddy_evolution.engines.kline_event_handler import KlineEventHandler  # noqa: E402
 from dreambuddy_evolution.evolution_pipeline import EvolutionPipeline  # noqa: E402
 from dreambuddy_evolution.execution.chain_events import emit_stage, new_trace_id  # noqa: E402
@@ -404,6 +407,7 @@ def build_runtime(dry_run: bool, symbols: List[str], bar: str = "1H"):
         equity_fn=lambda: _equity(raw),
         min_sz_fn=lambda inst_id: _min_sz(raw, inst_id),
         price_fn=lambda inst_id: float(market.get_ticker(inst_id).get("last") or 0.0),
+        macro_constraint_fn=load_macro_constraint,
     )
 
     handler = KlineEventHandler(

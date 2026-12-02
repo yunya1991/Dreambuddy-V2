@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from dreambuddy_evolution.adapters.macro_constraint_adapter import is_macro_constraint_live
+
 logger = logging.getLogger(__name__)
 
 # 42 神经网络交易协调层 bus_state.json 路径（多源信号汇聚总线）
@@ -23,6 +25,10 @@ _42_BUS_STATE_PATH = _REPO_ROOT / "42-神经网络交易协调层" / "runtime" /
 
 # 40 周期神经网络系统 strategy_mapping.json（体制 + 组合级仓位带）
 _40_STRATEGY_MAPPING_PATH = _REPO_ROOT / "40-周期神经网络系统" / "strategy_mapping.json"
+
+# 40 全局宏观约束包络（macro_constraint.v1，唯一宏观约束权威）
+_40_MACRO_CONSTRAINT_PATH = _REPO_ROOT / "40-周期神经网络系统" / "macro_constraint.json"
+_MACRO_SCHEMA = "macro_constraint.v1"
 
 # 宏观弹性约束新鲜度上限（小时）；超时 → stale（只降一档，不转全禁）
 _MACRO_CONSTRAINT_FRESH_HOURS = float(os.getenv("MACRO_CONSTRAINT_FRESH_HOURS", "48"))
@@ -76,7 +82,7 @@ _BCRM_DIR_MAP: dict[str, str] = {
 
 
 def is_strategic_macro_live() -> bool:
-    """43 宏观约束默认只影子观测；显式 live 才允许影响 23 实盘。"""
+    """43 战略层信号默认只影子观测；显式 live 才允许影响 23 实盘。"""
     return os.getenv("EVOLUTION_43_MACRO_MODE", "shadow").strip().lower() == "live"
 
 
@@ -145,7 +151,12 @@ class SubSystemBridge:
         return {}
 
     def get_position_band_upper_pct(self, cls: str = "crypto_usdt") -> float:
-        """43 position_band 上限（0.0~1.0）。"0-20%"→0.20, "0%"→0.0, "80-100%"→1.0。FAIL-OPEN→1.0。"""
+        """43 position_band 上限（0.0~1.0）。"0-20%"→0.20, "0%"→0.0, "80-100%"→1.0。FAIL-OPEN→1.0。
+
+        43 处于 shadow/constraint 角色时不得作为约束来源 → 1.0（SPEC v0.4 §3.8）。
+        """
+        if self._is_43_constraint_shadow():
+            return 1.0
         try:
             ext = self.get_strategic_extension(cls)
             band = str(ext.get("position_band", "") or "")
@@ -162,10 +173,17 @@ class SubSystemBridge:
             return 1.0
 
     def get_macro_mult(self, cls: str = "crypto_usdt") -> float:
-        """宏观仓位乘数 = 43 position_band 上限（0.0~1.0）。
+        """宏观仓位乘数（0.0~1.0）。
+
+        优先级：40 macro_constraint.per_class_pct（唯一权威）→ 43 position_band（仅非 shadow）
+        → 1.0（FAIL-OPEN，不收紧）。
         乘数链：position_mult = base × regime_mult × macro_mult（13 position_modifier 最终钳位）。
-        FAIL-OPEN → 1.0（不收紧）。
         """
+        cap40 = self._load_40_macro_caps().get("per_class", {}).get(cls)
+        if cap40 is not None:
+            return max(0.0, min(1.0, float(cap40)))
+        if self._is_43_constraint_shadow():
+            return 1.0
         return self.get_position_band_upper_pct(cls)
 
     # ---------------------------------------------------- 宏观弹性约束（40+43 合并）
@@ -178,6 +196,37 @@ class SubSystemBridge:
         except Exception as e:
             logger.debug("[FO] load 40 strategy_mapping fail: %s", e)
         return {}
+
+    def _load_40_macro_caps(self) -> dict:
+        """读 40 macro_constraint.json（macro_constraint.v1）的 caps。FAIL-OPEN → {}。"""
+        try:
+            if _40_MACRO_CONSTRAINT_PATH.exists():
+                with open(_40_MACRO_CONSTRAINT_PATH, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict) and data.get("schema") == _MACRO_SCHEMA:
+                    caps = data.get("caps") or {}
+                    per_class: dict[str, float] = {}
+                    for key, value in (caps.get("per_class_pct") or {}).items():
+                        try:
+                            per_class[str(key)] = float(value)
+                        except (TypeError, ValueError):
+                            continue
+                    if per_class:
+                        return {
+                            "per_class": per_class,
+                            "generated_at": data.get("generated_at"),
+                            "stale": bool(data.get("stale")),
+                        }
+        except Exception as e:
+            logger.debug("[FO] load 40 macro_constraint fail: %s", e)
+        return {}
+
+    def _is_43_constraint_shadow(self) -> bool:
+        """43 信号 shadow=true / role=constraint 时不得作为约束来源；无信号等同不可用。"""
+        sig = self._load_43_signal()
+        if not isinstance(sig, dict) or not sig:
+            return True
+        return bool(sig.get("shadow")) or str(sig.get("role") or "") == "constraint"
 
     def _load_43_signal(self) -> dict:
         """42 bus → 43 直读文件，返回完整 signal（含 ts/expires_at/payload）。FAIL-OPEN → {}。"""
@@ -248,8 +297,12 @@ class SubSystemBridge:
         elif stale43:
             degraded.append("43_stale")
 
-        # band 回退：40 缺失 → 43 "0-20%" 上限
-        if band_upper is None and pac.get("position_band"):
+        # band 回退：40 macro_constraint（唯一权威）> 40 strategy_mapping > 43（仅非 shadow）
+        caps40 = self._load_40_macro_caps()
+        cap40 = caps40.get("per_class", {}).get(cls)
+        if cap40 is not None:
+            band_upper = float(cap40) * 100.0
+        elif band_upper is None and pac.get("position_band"):
             band_upper = self.get_position_band_upper_pct(cls) * 100.0
 
         if band_upper is None and not sig43 and not m40:
@@ -258,7 +311,7 @@ class SubSystemBridge:
         hint = hint43 if isinstance(hint43, (int, float)) else 0.5
         return {
             "source": "merged" if (m40 and sig43) else ("40-cycle" if m40 else "43-strategic"),
-            "mode": "shadow",
+            "mode": "live" if is_macro_constraint_live() else "shadow",
             "cls": cls,
             "ts": m40.get("generated_at") or (sig43 or {}).get("ts"),
             "expires_at": (sig43 or {}).get("expires_at"),
@@ -412,12 +465,17 @@ class SubSystemBridge:
 
     # ---------------------------------------------------------- position_cap
     def get_position_cap(self, cls: str = "crypto_usdt") -> float:
-        """获取战略层仓位上限。
+        """获取宏观仓位上限。
 
-        优先级：43 position_band 上限 → 11 五域 aggregate_position_cap_pct → 1.0（FAIL-OPEN）。
+        优先级：40 macro_constraint per_class → 43 position_band（仅非 shadow）
+        → 11 五域 aggregate_position_cap_pct → 1.0（FAIL-OPEN）。
         """
         try:
-            # 1) 43 position_band 上限
+            # 1) 40 宏观约束（唯一权威）
+            cap40 = self._load_40_macro_caps().get("per_class", {}).get(cls)
+            if cap40 is not None:
+                return max(0.0, min(1.0, float(cap40)))
+            # 2) 43 position_band（shadow 时返回 1.0，不收紧）
             cap_43 = self.get_position_band_upper_pct(cls)
             if cap_43 < 1.0:
                 return cap_43

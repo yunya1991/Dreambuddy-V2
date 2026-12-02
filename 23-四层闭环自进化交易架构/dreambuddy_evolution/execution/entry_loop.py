@@ -434,16 +434,19 @@ class EvolutionEntryLoop:
         _coin_cls = str(self._call(self.asset_class_fn, "crypto_usdt", "asset_class_fn", (_sym,)))
         _cap_mode = 1.0
         if _env_on("EVOLUTION_MACRO_CAP_MODE", "off"):
-            _caps = (
+            _mc_caps = (
                 self._call(self.macro_constraint_fn, {}, "macro_constraint_fn", (_coin_cls,)) or {}
-            ).get("aggregate_position_cap_pct", {}) or {}
-            _cap_mode = float(_caps.get(_coin_cls, 1.0) or 1.0)
-            if _cap_mode < 1.0:
-                self._log(
-                    f"[P2-S4b] {_sym} 战略层 cap_mode 压缩: cap={_cap_mode:.2f} "
-                    f"(cls={_coin_cls}) → {_notional:.1f}U×{_cap_mode:.2f}",
-                    "WARN",
-                )
+            )
+            # 49 §3.1：mode=shadow 只观测，不得进入实盘定容
+            if str(_mc_caps.get("mode") or "").lower() != "shadow":
+                _caps = _mc_caps.get("aggregate_position_cap_pct", {}) or {}
+                _cap_mode = float(_caps.get(_coin_cls, 1.0) or 1.0)
+                if _cap_mode < 1.0:
+                    self._log(
+                        f"[P2-S4b] {_sym} 战略层 cap_mode 压缩: cap={_cap_mode:.2f} "
+                        f"(cls={_coin_cls}) → {_notional:.1f}U×{_cap_mode:.2f}",
+                        "WARN",
+                    )
         _notional *= _cap_mode
 
         _max_notional = float(self._cfg["max_notional"])

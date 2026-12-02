@@ -42,7 +42,7 @@ def _write_cycle_state(tmp_path: Path, hours_ago: float) -> Path:
 
 def test_cycle_state_available_when_fresh(tmp_path):
     p = _write_cycle_state(tmp_path, 1.0)
-    out = _load()(str(p))
+    out = _load()(path=str(p))
     assert out["available"] is True
     assert out["stale"] is False
     assert out["real_cycle_state"] == "expansion"
@@ -52,13 +52,13 @@ def test_cycle_state_available_when_fresh(tmp_path):
 
 def test_cycle_state_stale_after_72h(tmp_path):
     p = _write_cycle_state(tmp_path, 80.0)
-    out = _load()(str(p))
+    out = _load()(path=str(p))
     assert out["available"] is False
     assert out["stale"] is True
 
 
 def test_cycle_state_missing_fail_open(tmp_path):
-    out = _load()(str(tmp_path / "nope.json"))
+    out = _load()(path=str(tmp_path / "nope.json"))
     assert out["available"] is False
 
 

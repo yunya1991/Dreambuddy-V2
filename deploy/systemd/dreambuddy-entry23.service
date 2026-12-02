@@ -11,6 +11,10 @@ Environment="HOME=/home/luke"
 Environment=PYTHONUNBUFFERED=1
 Environment=EVOLUTION_ENTRY23_ENABLED=on
 Environment=EVOLUTION_43_MACRO_MODE=shadow
+# 40 全局宏观约束：唯一宏观约束权威；默认 shadow（只记录/只收紧不生效），
+# 显式 MACRO_CONSTRAINT_ENFORCE=true 才允许影响实盘定容。
+Environment=MACRO_CONSTRAINT_ENABLED=true
+Environment=MACRO_CONSTRAINT_ENFORCE=false
 Environment=EVOLUTION_LOG_ROTATE=external
 Environment=EXECUTION_RIGHTS_ENFORCE=1
 # DSTAR_WAIT_MODE / DSTAR_WAIT_MARGIN / REFL_NORM / REFL_MIN 等**动态策略参数全部由 drop-in 覆盖**

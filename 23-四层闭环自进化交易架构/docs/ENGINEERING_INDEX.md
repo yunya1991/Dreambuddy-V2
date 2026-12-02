@@ -13,7 +13,7 @@
 | 模块名称 | 四层闭环自进化交易架构 |
 | 核心职责 | 观察→推断→实验→反思→回馈四层闭环自进化交易策略 |
 | 主入口 | `dreambuddy_evolution/evolution_pipeline.py` (EvolutionPipeline)、`dreambuddy_evolution/engines/kline_event_handler.py` (KlineEventHandler) |
-| 依赖关系 | 上游：18 数据获取中心（`data_center.compat.market_compat.fetch_candles`）、OKX 行情、SentimentEngine、43 战略层（war_state/five_scores/position_cap）；执行：22 `TradeExecutionGateway`/`PositionLedger`；反馈：22 成交结果 → 23 `TradeSettlementBridge`。已与 11 域解耦（不 import、不写 11 路径） |
+| 依赖关系 | 上游：18 数据获取中心（`data_center.compat.market_compat.fetch_candles`）、OKX 行情、SentimentEngine、40 周期神经网络（`macro_constraint.v1` 宏观约束唯一权威，默认 shadow）、43 战略层（war_state/five_scores 信号，默认 shadow，不作约束来源）；执行：22 `TradeExecutionGateway`/`PositionLedger`；反馈：22 成交结果 → 23 `TradeSettlementBridge`。已与 11 域解耦（不 import、不写 11 路径） |
 | 文档状态 | ✅完整（SPEC 4 份 + 文档四件套 + 案例库） |
 
 ---

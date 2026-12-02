@@ -173,13 +173,13 @@ class TestKlineEventHandler:
         [(None, 0.7), ("shadow", 0.7), ("live", 0.7 * 0.25)],
     )
     def test_strategic_macro_shadow_or_live(self, monkeypatch, macro_mode, expected_mult):
-        """43 默认/显式 shadow 只观测；live 才应用 position_band 降权。"""
+        """40 宏观约束默认/显式 shadow 只观测；live 才应用仓位带上限。"""
         from dreambuddy_evolution.engines.kline_event_handler import KlineEventHandler
 
         if macro_mode is None:
-            monkeypatch.delenv("EVOLUTION_43_MACRO_MODE", raising=False)
+            monkeypatch.delenv("MACRO_CONSTRAINT_ENFORCE", raising=False)
         else:
-            monkeypatch.setenv("EVOLUTION_43_MACRO_MODE", macro_mode)
+            monkeypatch.setenv("MACRO_CONSTRAINT_ENFORCE", macro_mode)
         handler = KlineEventHandler(mode="Phase2")
         handler._ripple = MagicMock()
         handler._ripple.detect_ripple_source.return_value = True

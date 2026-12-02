@@ -20,7 +20,7 @@ from typing import Any
 
 import numpy as np
 
-from dreambuddy_evolution.adapters.subsystem_bridge import is_strategic_macro_live
+from dreambuddy_evolution.adapters.macro_constraint_adapter import is_macro_constraint_live
 from dreambuddy_evolution.execution.chain_events import emit_stage, new_trace_id
 
 logger = logging.getLogger(__name__)
@@ -676,7 +676,7 @@ class KlineEventHandler:
 
             position_mult = base_position_mult * _regime_position_mult
 
-            # ============ T7: 43 宏观仓位带（默认 shadow，只观测不降权） ============
+            # ============ T7: 40 宏观仓位带（默认 shadow，只观测不降权） ============
             # live 乘数链：position_mult = base × regime_mult × macro_mult
             # 13 position_modifier 在执行层最终钳位（不可放宽）
             try:
@@ -684,11 +684,11 @@ class KlineEventHandler:
                 if _bridge is not None:
                     _macro_mult = float(_bridge.get_macro_mult())
                     if 0.0 <= _macro_mult <= 1.0:
-                        if is_strategic_macro_live():
+                        if is_macro_constraint_live():
                             position_mult = position_mult * _macro_mult
                         else:
                             logger.info(
-                                "[43-shadow] %s macro_mult=%.2f position_mult=%.4f would_be=%.4f",
+                                "[macro-shadow] %s macro_mult=%.2f position_mult=%.4f would_be=%.4f",
                                 symbol,
                                 _macro_mult,
                                 position_mult,
@@ -765,12 +765,12 @@ class KlineEventHandler:
                             tier = "standard"
                             base_position_mult = 0.7
                         position_mult = base_position_mult * _regime_position_mult
-                        # T7: live 时在 tier 重映射后重新应用 43 macro_mult
+                        # T7: live 时在 tier 重映射后重新应用 40 macro_mult
                         try:
                             _bridge = self._get_subsystem_bridge()
                             if _bridge is not None:
                                 _mm = float(_bridge.get_macro_mult())
-                                if 0.0 <= _mm <= 1.0 and is_strategic_macro_live():
+                                if 0.0 <= _mm <= 1.0 and is_macro_constraint_live():
                                     position_mult = position_mult * _mm
                         except Exception:
                             pass
