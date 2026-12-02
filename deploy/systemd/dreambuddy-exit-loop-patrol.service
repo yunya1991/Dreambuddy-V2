@@ -1,0 +1,17 @@
+[Unit]
+Description=Dreambuddy 13-domain exit-loop daily patrol (train→promote→live consumption/execution)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=luke
+Group=luke
+WorkingDirectory=/home/luke/dreambuddy/15-监控告警系统
+Environment="HOME=/home/luke"
+Environment="PYTHONUNBUFFERED=1"
+# 只读 13 快照 / 22 审计与账本；仅在出现新里程碑时发飞书告警 + 每日一条进度汇总。
+ExecStart=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/15-监控告警系统/scripts/exit_loop_daily_patrol.py
+TimeoutStartSec=300
+StandardOutput=append:/home/luke/logs/datacenter/exit-loop-patrol.log
+StandardError=append:/home/luke/logs/datacenter/exit-loop-patrol.err.log
