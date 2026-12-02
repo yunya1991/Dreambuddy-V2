@@ -96,6 +96,35 @@ def test_stale_klines_skipped(tmp_path):
     assert result["skipped_reason"] == "stale_klines"
 
 
+def test_stale_but_insufficient_history_labels_insufficient(tmp_path):
+    """新上市合约：本地 K 线既过期又不足 200 根，应标 insufficient_history 而非 stale_klines。"""
+    now = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    _write_hourly_csv(
+        tmp_path / "klines" / "AAA_1H.csv", list(range(1, 51)), now - timedelta(days=80)
+    )
+    result = _builder(tmp_path, now=now).build("AAA", asset_class="crypto_usdt")
+    assert result["inputs"]["kline"]["stale"] is True
+    assert result["skipped_reason"] == "insufficient_history"
+
+
+def test_technical_anchor_accepts_base_symbol_for_non_crypto(tmp_path):
+    """40 对非加密标的写基础符号键（AAA），43 也要能匹配。"""
+    now = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    _write_json(
+        tmp_path / "cycle_state.json",
+        {
+            "generated_at": (now - timedelta(hours=2)).isoformat(),
+            "technical_anchor": {"assets": {"AAA": {"above": False, "distance_pct": -10.0}}},
+        },
+    )
+    result = _builder(tmp_path, now=now).build("AAA", asset_class="us_stock")
+    ma = result["inputs"]["ma200"]
+    assert ma["source"] == "40-technical-anchor"
+    assert ma["available"] is True
+    # 现有口径：above=False 时 0.5 - pct（pct=-0.1 → 0.6）；符号问题另行评估，不在本次改动范围
+    assert result["coin_data"]["ma200_distance_percentile"] == 0.6
+
+
 def test_washout_regime_mapping(tmp_path):
     now = datetime(2026, 12, 2, tzinfo=timezone.utc)
     _write_json(

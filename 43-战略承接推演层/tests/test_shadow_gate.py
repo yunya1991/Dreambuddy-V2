@@ -3,7 +3,7 @@
 
 预注册解除条件（两条件同时满足，fail-open 保持 shadow=True）：
 1) 连续 7 天五维非默认（桥开启 + crypto_usdt 天/地/将/法任一 ≠50）
-2) P3 迁移一致性 ≥95% 且报告 ≤30 天
+2) P3 迁移一致性 ≥95%（现场复算黄金向量，无时效依赖）
 """
 
 from __future__ import annotations
@@ -26,7 +26,6 @@ def gate(tmp_path, monkeypatch):
     monkeypatch.setattr(sp, "_RUNTIME_DIR", str(tmp_path))
     monkeypatch.setattr(sp, "_GATE_STATE_PATH", str(tmp_path / "state.json"))
     monkeypatch.setattr(sp, "_GATE_AUDIT_PATH", str(tmp_path / "audit.jsonl"))
-    monkeypatch.setattr(sp, "_P3_REPORT_PATH", str(tmp_path / "p3.json"))
     return sp
 
 
@@ -50,36 +49,33 @@ def test_same_day_publish_not_double_counted(gate):
     assert audit["consecutive_days"] == 1
 
 
+def test_same_day_non_qualifying_does_not_erase_qualifying(gate):
+    """同一发布周期两个入口：先达标、后默认输入，不得把当日计数清零。"""
+    gate._shadow_gate_decision(NOW, {"tian": 60}, True)
+    _, audit = gate._shadow_gate_decision(NOW, {}, True)
+    assert audit["qualifying_today"] is False
+    assert audit["consecutive_days"] == 1
+
+
 def test_gap_day_resets_consecutive(gate):
     gate._shadow_gate_decision(NOW, {"tian": 60}, True)
     _, audit = gate._shadow_gate_decision(NOW + timedelta(days=3), {"tian": 60}, True)
     assert audit["consecutive_days"] == 1
 
 
-def test_seven_days_without_p3_report_stays_shadow(gate):
+def test_golden_vectors_pass_by_default():
+    report = sp._evaluate_p3_consistency()
+    assert report["source"] == "golden-vectors"
+    assert report["consistency_rate"] == 1.0
+    assert report["passed"] is True
+
+
+def test_release_when_seven_days_and_golden_ok(gate):
     for d in range(7):
         gate._shadow_gate_decision(NOW + timedelta(days=d), {"tian": 60}, True)
     shadow, audit = gate._shadow_gate_decision(NOW + timedelta(days=7), {"tian": 60}, True)
     assert audit["consecutive_days"] == 8
-    assert shadow is True  # 无 P3 报告不解除
-
-
-def test_low_p3_rate_stays_shadow(gate):
-    for d in range(8):
-        gate._shadow_gate_decision(NOW + timedelta(days=d), {"tian": 60}, True)
-    with open(gate._P3_REPORT_PATH, "w", encoding="utf-8") as f:
-        json.dump({"consistency_rate": 0.85, "generated_at": NOW.isoformat()}, f)
-    shadow, audit = gate._shadow_gate_decision(NOW + timedelta(days=8), {"tian": 60}, True)
-    assert shadow is True
-    assert audit["p3_ok"] is False
-
-
-def test_release_when_both_conditions_met(gate):
-    for d in range(7):
-        gate._shadow_gate_decision(NOW + timedelta(days=d), {"tian": 60}, True)
-    with open(gate._P3_REPORT_PATH, "w", encoding="utf-8") as f:
-        json.dump({"consistency_rate": 0.97, "generated_at": NOW.isoformat()}, f)
-    shadow, audit = gate._shadow_gate_decision(NOW + timedelta(days=7), {"tian": 60}, True)
+    assert audit["p3_ok"] is True
     assert shadow is False
     assert audit["released"] is True
     # 解除事件已写审计
@@ -88,12 +84,24 @@ def test_release_when_both_conditions_met(gate):
     assert any(x.get("released") for x in lines)
 
 
-def test_stale_p3_report_stays_shadow(gate):
+def test_low_p3_rate_stays_shadow(gate, monkeypatch):
+    monkeypatch.setattr(
+        gate,
+        "_evaluate_p3_consistency",
+        lambda: {"consistency_rate": 0.85, "matches": 17, "total": 20, "source": "golden-vectors"},
+    )
     for d in range(8):
         gate._shadow_gate_decision(NOW + timedelta(days=d), {"tian": 60}, True)
-    old = (NOW - timedelta(days=31)).isoformat()
-    with open(gate._P3_REPORT_PATH, "w", encoding="utf-8") as f:
-        json.dump({"consistency_rate": 0.97, "generated_at": old}, f)
     shadow, audit = gate._shadow_gate_decision(NOW + timedelta(days=8), {"tian": 60}, True)
+    assert shadow is True
+    assert audit["p3_ok"] is False
+
+
+def test_p3_exception_stays_shadow(gate, monkeypatch):
+    def _boom():
+        raise ValueError("golden vectors tampered")
+
+    monkeypatch.setattr(gate, "_evaluate_p3_consistency", _boom)
+    shadow, audit = gate._shadow_gate_decision(NOW, {"tian": 60}, True)
     assert shadow is True
     assert audit["p3_ok"] is False

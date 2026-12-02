@@ -13,11 +13,21 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from strategic_extension import signal_publisher  # noqa: E402
 
 _NOW = datetime(2026, 12, 2, 8, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_shadow_gate(tmp_path, monkeypatch):
+    """逐币发布现在会调用统一 shadow 门禁，测试禁止写真实 runtime。"""
+    monkeypatch.setattr(signal_publisher, "_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(signal_publisher, "_GATE_STATE_PATH", str(tmp_path / "state.json"))
+    monkeypatch.setattr(signal_publisher, "_GATE_AUDIT_PATH", str(tmp_path / "audit.jsonl"))
 
 
 class _StubPerTokenComputer:
@@ -197,6 +207,34 @@ def test_publish_per_token_one_line_per_publishable_symbol(tmp_path):
     assert summary["skipped"] == 1
     assert [s["symbol"] for s in lines] == ["ETH/USDT", "BTC/USDT"]
     assert all(s["shadow"] is True for s in lines)
+
+
+def test_publish_per_token_follows_unified_gate(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        signal_publisher,
+        "_shadow_gate_decision",
+        lambda *a, **k: (
+            False,
+            {
+                "qualifying_today": True,
+                "consecutive_days": 7,
+                "p3_rate": 1.0,
+                "p3_ok": True,
+                "p3_source": "golden-vectors",
+            },
+        ),
+    )
+    out = tmp_path / "signals.jsonl"
+    signal_publisher.publish_per_token(
+        datas=[_data("ETH"), _data("BTC")],
+        output_path=str(out),
+        skipped_output_path=str(tmp_path / "skipped.jsonl"),
+        computer=_StubPerTokenComputer(default_ratio=0.0),
+        now=_NOW,
+    )
+    lines = [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines() if x]
+    assert lines and all(s["shadow"] is False for s in lines)
+    assert all(s["payload"]["shadow_gate"]["p3_ok"] is True for s in lines)
 
 
 def test_publish_gate_fields(tmp_path):

@@ -134,10 +134,10 @@ WP-R0  信号活性        [40/43 侧，无代码依赖，运维+配置为主]
 - 落地：`43-战略承接推演层/strategic_extension/signal_publisher.py` `_shadow_gate_decision()`；状态 `43/runtime/shadow_gate_state.json`，逐次审计 `runtime/shadow_gate_audit.jsonl`。
 - 解除条件（两条件**同时**满足才解除，fail-open 保持 shadow=true）：
   1. **连续 7 天五维非默认**：`CYCLE_STATE_BRIDGE` 开启 且 crypto_usdt 天/地/将/法四维任一 ≠50（50 为 fail-open 默认值，≠50 证明 40→43 承接真实生效；同日重复发布不累加，断日清零重计）。
-  2. **P3 迁移一致性 ≥95%**：`43/runtime/p3_shadow_compare_report.json` 的 `consistency_rate ≥0.95` 且测量时间 ≤30 天（报告由 `43/docs/p3_shadow_compare.py` 在**桥关闭态**产出，验证 43 与 11 原位置迁移等价）。
-- 解除瞬间写 `released=true` 审计事件；信号 payload 携带 `shadow_gate` 字段（qualifying_today/consecutive_days/p3_rate/p3_ok）供 42/50 观测。
-- 测试：`43/tests/test_shadow_gate.py` 8 场景（桥关不达标/默认分不达标/同日不累加/断日清零/无 P3 不解除/P3 低分不解除/双条件达成解除/P3 过期不解除）。
-- ⚠️ 操作约束：P3 报告必须在**开桥前**生成并存档（桥开启后 p3_shadow_compare.py 会拒绝运行）。本次施工顺序：先在桥关闭态跑 P3 比对存档 → 再开桥（R0-2）→ 连续 7 天计数自动推进。
+  2. **P3 迁移一致性 ≥95%（2026-12-02 修订）**：现场复算 `43/tests/golden/` 黄金向量一致率 ≥0.95（`strategic_extension/p3_gate.py`），无 30 天时效依赖。原方案读取 `runtime/p3_shadow_compare_report.json` 已废弃——11 原实现已删除，脚本只能 `[ARCHIVED]` 退出，报告既无产出者又已过期，会永久锁死 shadow。
+- 解除瞬间写 `released=true` 审计事件；信号 payload 携带 `shadow_gate` 字段（qualifying_today/consecutive_days/p3_rate/p3_ok/p3_source）供 42/50 观测；逐币 JSONL 与单信号共用同一门禁结果。
+- 测试：`43/tests/test_shadow_gate.py` 覆盖桥关不达标/默认分不达标/同日不累加/同日默认输入不清零/断日清零/黄金向量默认通过/低分不解除/异常不解除/双条件达成解除。
+- 仍建议在开桥前跑一次 `43/docs/p3_shadow_compare.py` 留历史存档（缺 11 模块时会优雅退出）；但影子解除已不再依赖该报告。
 
 ### F1-F3 止血落地点
 - F1：42 `adapters/strategic_extension_adapter.py` 双写过渡（`SOURCE_ALIAS_MODE=1` 同发 `43-strategic`+`strategic_extension`，默认仅旧名=回滚路径，对齐 bdsm P1-05）；`registry.yaml` name→`43-strategic`；50 `SOURCE_ALIASES` 增补两旧名→canonical。

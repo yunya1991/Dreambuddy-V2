@@ -126,11 +126,15 @@ def _risk_exposure_hint(tier: str) -> float:
 _RUNTIME_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime")
 _GATE_STATE_PATH = os.path.join(_RUNTIME_DIR, "shadow_gate_state.json")
 _GATE_AUDIT_PATH = os.path.join(_RUNTIME_DIR, "shadow_gate_audit.jsonl")
-# P3 迁移一致性报告（docs/p3_shadow_compare.py 产出，需桥关闭状态下测量）
-_P3_REPORT_PATH = os.path.join(_RUNTIME_DIR, "p3_shadow_compare_report.json")
 _GATE_REQUIRED_DAYS = 7  # 连续 7 天五维非默认
 _GATE_P3_MIN_RATE = 0.95  # P3 一致性 ≥95%
-_GATE_P3_MAX_AGE_DAYS = 30  # P3 报告有效期
+
+
+def _evaluate_p3_consistency() -> Dict[str, Any]:
+    """P3 一致性：现场复算黄金向量（11 原实现已删除，不再依赖历史报告文件）。"""
+    from strategic_extension.p3_gate import evaluate_golden
+
+    return evaluate_golden(min_rate=_GATE_P3_MIN_RATE)
 
 
 def _shadow_gate_decision(
@@ -140,10 +144,10 @@ def _shadow_gate_decision(
 
     1) 连续 7 天五维非默认：CYCLE_STATE_BRIDGE 开启且 crypto_usdt 的
        天/地/将/法四维任一 ≠ 50（50 为 fail-open 默认值，≠50 证明 40→43 承接生效）
-    2) P3 迁移一致性 ≥95%：p3_shadow_compare_report.json consistency_rate ≥ 0.95
-       且测量时间在 30 天内（桥关闭态测得，证明 43 与 11 原位置等价）
+    2) P3 迁移一致性 ≥95%：现场复算 `tests/golden/` 黄金向量一致率 ≥ 0.95
+       （11 原实现已删除，改用可重复的向量比对，不再依赖外部报告文件）
 
-    fail-open：任何异常/文件缺失 → shadow 保持 True。解除瞬间写 released 审计事件。
+    fail-open：任何异常/向量漂移 → shadow 保持 True。解除瞬间写 released 审计事件。
     """
     audit: Dict[str, Any] = {
         "ts": now.isoformat(),
@@ -179,6 +183,11 @@ def _shadow_gate_decision(
             else:
                 days = 1
             state = {"consecutive_days": days, "last_qualifying_date": today}
+        elif state.get("last_qualifying_date") == today:
+            # 同一发布周期内可能先由单信号、再由逐币入口调用门禁；
+            # 当日已达标时，后续默认输入的调用不得把计数清零。
+            days = int(state.get("consecutive_days") or 0)
+            state = {"consecutive_days": days, "last_qualifying_date": today}
         else:
             state = {"consecutive_days": 0, "last_qualifying_date": None}
             days = 0
@@ -187,21 +196,14 @@ def _shadow_gate_decision(
         with open(_GATE_STATE_PATH, "w", encoding="utf-8") as f:
             json.dump(state, f, ensure_ascii=False, indent=2)
 
-        # 条件 2：P3 迁移一致性
-        if os.path.exists(_P3_REPORT_PATH):
-            with open(_P3_REPORT_PATH, encoding="utf-8") as f:
-                report = json.load(f)
-            rate = float(report.get("consistency_rate") or 0.0)
-            generated = str(report.get("generated_at") or "")
-            audit["p3_rate"] = rate
-            try:
-                measured = datetime.fromisoformat(generated.replace("Z", "+00:00"))
-                age_ok = (now - measured.astimezone(timezone.utc)) <= timedelta(
-                    days=_GATE_P3_MAX_AGE_DAYS
-                )
-            except Exception:  # noqa: BLE001
-                age_ok = False
-            audit["p3_ok"] = bool(rate >= _GATE_P3_MIN_RATE and age_ok)
+        # 条件 2：P3 迁移一致性（现场复算黄金向量，可重复、无时效依赖）
+        report = _evaluate_p3_consistency()
+        rate = float(report.get("consistency_rate") or 0.0)
+        audit["p3_rate"] = rate
+        audit["p3_source"] = report.get("source") or "golden-vectors"
+        audit["p3_matches"] = report.get("matches")
+        audit["p3_total"] = report.get("total")
+        audit["p3_ok"] = bool(rate >= _GATE_P3_MIN_RATE)
 
         released = bool(days >= _GATE_REQUIRED_DAYS and audit["p3_ok"])
         audit["shadow"] = not released
@@ -354,6 +356,7 @@ def build_signal(
                     "consecutive_days": gate_audit.get("consecutive_days"),
                     "p3_rate": gate_audit.get("p3_rate"),
                     "p3_ok": gate_audit.get("p3_ok"),
+                    "p3_source": gate_audit.get("p3_source"),
                 },
                 "disclaimer": "战略建议非交易信号；13 系统风控门禁兜底",
             },
@@ -395,17 +398,40 @@ def _constraint_ref(constraint: Optional[Dict[str, Any]]) -> str:
     return "macro_constraint.v1@{}".format(gen) if gen else "macro_constraint.v1@unavailable"
 
 
+def _constraint_status(path: Optional[str] = None) -> str:
+    """40 宏观约束可观测状态：ok / missing / invalid_json / schema_mismatch / caps_missing。
+
+    仅用于诊断（本地缺失属预期；云端可用它区分“未产出”和“产出但不合格”）。
+    """
+    p = path or os.environ.get("MACRO_CONSTRAINT_PATH") or _MACRO_CONSTRAINT_PATH
+    if not os.path.exists(p):
+        return "missing"
+    try:
+        with open(p, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:  # noqa: BLE001
+        return "invalid_json"
+    if not isinstance(data, dict) or data.get("schema") != "macro_constraint.v1":
+        return "schema_mismatch"
+    if not isinstance(data.get("caps"), dict):
+        return "caps_missing"
+    return "ok"
+
+
 def build_per_token_signal(
     data: Dict[str, Any],
     system_state: Optional[Dict[str, Any]] = None,
     constraint: Optional[Dict[str, Any]] = None,
     computer: Optional[Any] = None,
     now: Optional[datetime] = None,
+    shadow: bool = True,
 ) -> "tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]":
     """逐币信号构建：返回 (signal, skipped_record)，两者恰一为 None。
 
     准入（SPEC §6.2）：上游数据无 skipped_reason；MA200/washout 至少一项有效；
     default_ratio ≤ STRATEGIC_DEFAULT_RATIO_MAX。不满足只写 skipped_reason，不发信号。
+
+    `shadow` 由发布层统一门禁结果传入；直接调用默认保持 shadow=True（安全默认）。
     """
     now = now or datetime.now(timezone.utc)
     symbol = str(data.get("symbol") or "").strip().upper()
@@ -479,7 +505,7 @@ def build_per_token_signal(
         "horizon": "days",
         "risk_exposure_hint": confidence,
         "expires_at": (now + timedelta(hours=24)).isoformat(),
-        "shadow": True,
+        "shadow": bool(shadow),
         "payload": {
             "asset_class": asset_class,
             "five_scores": scores,
@@ -543,6 +569,31 @@ def publish_per_token(
         elif skip is not None:
             skipped.append(skip)
 
+    # 统一 shadow 门禁：逐币信号与 BTC 单信号共用同一状态机/审计（同日不重复计数）
+    shadow = True
+    gate_audit: Dict[str, Any] = {}
+    if signals:
+        bridge_on = bool(getattr(comp, "enable_cycle_state_bridge", False))
+        crypto_scores = next(
+            (
+                (s.get("payload") or {}).get("five_scores") or {}
+                for s in signals
+                if (s.get("payload") or {}).get("asset_class") == "crypto_usdt"
+            ),
+            {},
+        )
+        shadow, gate_audit = _shadow_gate_decision(now, crypto_scores, bridge_on)
+        gate_payload = {
+            "qualifying_today": gate_audit.get("qualifying_today"),
+            "consecutive_days": gate_audit.get("consecutive_days"),
+            "p3_rate": gate_audit.get("p3_rate"),
+            "p3_ok": gate_audit.get("p3_ok"),
+            "p3_source": gate_audit.get("p3_source"),
+        }
+        for signal in signals:
+            signal["shadow"] = shadow
+            signal.setdefault("payload", {})["shadow_gate"] = gate_payload
+
     out_path = output_path or _PER_TOKEN_OUTPUT_PATH
     skip_path = skipped_output_path or _PER_TOKEN_SKIPPED_PATH
     written = _write_jsonl(out_path, signals)
@@ -558,6 +609,8 @@ def publish_per_token(
     summary = {
         "ts": now.isoformat(),
         "constraint_ref": _constraint_ref(constraint),
+        "constraint_status": _constraint_status(),
+        "shadow": shadow,
         "total": len(datas),
         "published": len(signals),
         "skipped": len(skipped),

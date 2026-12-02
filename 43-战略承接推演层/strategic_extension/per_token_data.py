@@ -177,8 +177,13 @@ class PerTokenDataBuilder:
         self._apply_washout(result, pair, now)
 
         if result["skipped_reason"] is None and not result["inputs"]["ma200"]["available"]:
+            kline = result["inputs"]["kline"]
+            # 先判样本不足：即使本地 K 线已过期，若历史长度本就不足 200 根，
+            # 刷新也补不出 MA200，标 stale_klines 会误导排查（如新上市合约）。
             result["skipped_reason"] = (
-                "stale_klines" if result["inputs"]["kline"]["stale"] else "insufficient_history"
+                "stale_klines"
+                if kline["stale"] and kline["bars"] >= self.min_bars
+                else "insufficient_history"
             )
         return result
 
@@ -186,7 +191,9 @@ class PerTokenDataBuilder:
         # 1) 40 technical_anchor（按 pair 精确匹配）
         cs = _load_json(self.cycle_state_path)
         if cs and _is_fresh(cs, now):
-            asset = ((cs.get("technical_anchor") or {}).get("assets") or {}).get(pair) or {}
+            assets = (cs.get("technical_anchor") or {}).get("assets") or {}
+            # 40 对加密写 "X/USDT"，对非加密写基础符号 "X"；两种键都要兼容
+            asset = assets.get(pair) or assets.get(sym) or {}
             above = asset.get("above")
             dist_pct = asset.get("distance_pct")
             if isinstance(above, bool) and isinstance(dist_pct, (int, float)):
