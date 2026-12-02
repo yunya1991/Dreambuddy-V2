@@ -296,6 +296,8 @@ class ExitAuthority:
         self.strategy_resolver = strategy_resolver or resolve_position_strategy
         # CLOSE 用时间窗幂等；REDUCE 用「信号状态位」幂等（见 run_once）
         self._recent_close: Dict[str, float] = {}
+        # 与引擎共享的 60s 快照 provider（惰性构造；用于 params_source 观测）
+        self._provider: Any = None
 
     # ---------------------------------------------------------- 开关
 
@@ -317,6 +319,15 @@ class ExitAuthority:
 
     # ---------------------------------------------------------- 主入口
 
+    def _ensure_provider(self, modules: Dict[str, Any]) -> Any:
+        """惰性构造与引擎共享的 60s 快照 provider（供 params_source 观测）。"""
+        if self._provider is None:
+            self._provider = modules["SnapshotParamProvider"](
+                modules["SnapshotStore"](_RISK_DIR / "artifacts" / "exit_snapshots", self.config),
+                ttl_sec=60.0,
+            )
+        return self._provider
+
     def run_once(self, now: Optional[datetime] = None) -> Dict[str, Any]:
         moment = now or datetime.now(timezone.utc)
         now_ts = moment.timestamp()
@@ -326,13 +337,15 @@ class ExitAuthority:
         if self._killed():
             return {"ok": True, "skipped": "kill_switch", "closed": 0}
 
-        engine = self.engine or build_exit_engine(self.config)
-        if engine is None:
+        modules = _load_13_exit()
+        if not modules:
             self._write_audit({"event": "engine_unavailable", "error": _LOAD_ERROR})
             return {"ok": False, "skipped": "engine_unavailable", "closed": 0}
 
-        modules = _load_13_exit()
-        if not modules:
+        engine = self.engine
+        if engine is None:
+            engine = build_exit_engine(self.config, self._ensure_provider(modules))
+        if engine is None:
             self._write_audit({"event": "engine_unavailable", "error": _LOAD_ERROR})
             return {"ok": False, "skipped": "engine_unavailable", "closed": 0}
 
@@ -377,7 +390,13 @@ class ExitAuthority:
                 strategy_id = "unknown"
             position.metadata["strategy_id"] = strategy_id
 
-            regime = self._resolve_regime(modules, inst_id)
+            # regime 以「开仓后首次解析到的非 default 值」冻结，避免持仓期间键漂移；
+            # 训练按 opened_at 的 regime 打标签，live 冻结后与之语义一致。
+            stored_regime = str(st.get("exit_regime") or "")
+            if stored_regime and stored_regime != "default":
+                regime = stored_regime
+            else:
+                regime = self._resolve_regime(modules, inst_id)
 
             try:
                 result = _engine_check(engine, position, regime)
@@ -412,6 +431,14 @@ class ExitAuthority:
             }
 
             action = _action_value(result)
+            params_source = "unknown"
+            if self._provider is not None:
+                try:
+                    params_source = (
+                        "snapshot" if self._provider.for_position(position, regime) else "baseline"
+                    )
+                except Exception:  # noqa: BLE001 — 观测失败不影响决策
+                    params_source = "unknown"
             record = {
                 "event": "decision",
                 "inst_id": inst_id,
@@ -421,6 +448,7 @@ class ExitAuthority:
                 "reason": str(getattr(result, "reason", "") or ""),
                 "exit_regime": regime,
                 "strategy_id": strategy_id,
+                "params_source": params_source,
                 "mark_px": position.current_price,
                 "pnl_pct": round(position.unrealized_pnl_pct, 6),
                 "live": self.live,
