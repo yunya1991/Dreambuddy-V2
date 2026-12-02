@@ -74,6 +74,37 @@ def _load_13() -> tuple[Any, ...] | None:
         sys.path[:] = saved_path
 
 
+_ENVELOPE_READER: Any | None = None
+_ENVELOPE_LOAD_ERROR = ""
+
+
+def _load_envelope_reader() -> Any | None:
+    """加载 13 constraint_envelope.ConstraintEnvelopeReader（FAIL-OPEN）。
+
+    独立于 _load_13：sys.path 上下文自行管理，加载失败不影响主风控链。
+    constraint_envelope 仅依赖 stdlib，无 core.* 冲突。
+    """
+    global _ENVELOPE_READER
+    if _ENVELOPE_READER is not None:
+        return _ENVELOPE_READER
+    saved_path = list(sys.path)
+    if str(_RISK_CAPITAL_DIR) not in sys.path:
+        sys.path.insert(0, str(_RISK_CAPITAL_DIR))
+    try:
+        from capital_allocator.constraint_envelope import (  # noqa: E402
+            ConstraintEnvelopeReader,
+        )
+
+        _ENVELOPE_READER = ConstraintEnvelopeReader()
+        return _ENVELOPE_READER
+    except Exception as exc:  # noqa: BLE001
+        global _ENVELOPE_LOAD_ERROR
+        _ENVELOPE_LOAD_ERROR = f"{type(exc).__name__}: {exc}"
+        return None
+    finally:
+        sys.path[:] = saved_path
+
+
 def _base_symbol(symbol: str) -> str:
     return str(symbol or "").strip().upper().replace("/", "-").split("-")[0]
 
@@ -202,19 +233,17 @@ def precheck(
     # R1b：40 宏观约束后置钳位（FAIL-OPEN）。收口在 13 constraint_envelope，
     # 22 不复写约束逻辑——调 apply_position_cap 拿审计结果直接透传。
     macro_audit: dict[str, Any] = {}
-    try:
-        from risk_capital.capital_allocator.constraint_envelope import (
-            ConstraintEnvelopeReader,  # noqa: E402
-        )
-
-        envelope = ConstraintEnvelopeReader()
-        if isinstance(position_pct, (int, float)) and position_pct > 0:
+    envelope = _load_envelope_reader()
+    if envelope is not None and isinstance(position_pct, (int, float)) and position_pct > 0:
+        try:
             # max_pct 用同一值：apply_position_cap 只收紧不放大，基准取 max 不会漏掉任何钳位
             clamped_pct, macro_audit = envelope.apply_position_cap(
                 float(position_pct), float(position_pct)
             )
             result["position_pct"] = clamped_pct
-    except Exception:  # noqa: BLE001 — 钳位失败不阻断（FAIL-OPEN）
+        except Exception:  # noqa: BLE001 — 钳位失败不阻断（FAIL-OPEN）
+            macro_audit = {"cap_source": None, "degraded": ["apply_cap_failed"]}
+    elif envelope is None:
         macro_audit = {"cap_source": None, "degraded": ["envelope_load_failed"]}
 
     result["macro_constraint"] = macro_audit
