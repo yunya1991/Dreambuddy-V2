@@ -523,6 +523,9 @@ class _MoEDriftNet(nn.Module if _TORCH_AVAILABLE else object):
         # Phase 5: head_multipliers 必须透传到每个 expert 的 cross_attn，
         # 否则 gate 分歧系数在 MoE 层被整层丢弃，A_dim 退化为 head 数先验。
         expert_drifts = []
+        # #4 Phase A: 收集各 expert attention 权重供 shadow 三策略对照
+        # （仅观测，不改变生产 _LAST_ATTN_WEIGHTS = last expert 语义）
+        moe_expert_attn = []
         for expert in self.experts:
             d = expert(
                 t,
@@ -535,11 +538,25 @@ class _MoEDriftNet(nn.Module if _TORCH_AVAILABLE else object):
                 head_multipliers=head_multipliers,
             )
             expert_drifts.append(d)
+            moe_expert_attn.append(
+                getattr(getattr(expert, "cross_attn", None), "last_attn_weights", None)
+            )
         expert_drifts = torch.cat(expert_drifts, dim=-1)  # (B, n_experts)
         # 权重 (P2.3: router 接收 transition)
         weights = self._compute_weights(regime, transition).to(device)
         if weights.size(0) == 1 and B > 1:
             weights = weights.expand(B, -1)
+        # #4 Phase A: 记录 MoE 权重到 shadow 缓存（FAIL-OPEN，不影响主路径）
+        try:
+            from dreambuddy_evolution.core.attention_shadow import (
+                record_last_moe_expert_weights,
+                record_last_moe_router_weights,
+            )
+
+            record_last_moe_expert_weights(moe_expert_attn)
+            record_last_moe_router_weights(weights)
+        except Exception:  # noqa: BLE001 — 影子层 FAIL-OPEN
+            logger.debug("[MoE-shadow] record moe weights failed")
         # 加权求和
         drift = (expert_drifts * weights).sum(dim=-1, keepdim=True)  # (B, 1)
         return torch.tanh(drift) * self.clip

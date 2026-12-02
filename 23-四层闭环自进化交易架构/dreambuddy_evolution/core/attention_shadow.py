@@ -12,11 +12,13 @@
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any, Iterable, Optional
 
 from dreambuddy_evolution.core.dimension_mapping import (
     C_DIM_TO_3,
     DEFAULT_C_DIMENSIONS,
+    FACTOR_INDEX_TO_3,
     THREE_DIMS,
     c_dim_to_three,
 )
@@ -42,6 +44,36 @@ def get_last_attn_weights() -> Any:
 def clear_last_attn_weights() -> None:
     global _LAST_ATTN_WEIGHTS
     _LAST_ATTN_WEIGHTS = None
+
+
+# #4 Phase A: MoE 各 expert 权重 + router 权重缓存（单进程）
+# 仅用于 shadow 对照，不改变生产 _LAST_ATTN_WEIGHTS（=last expert）语义。
+_LAST_MOE_EXPERT_WEIGHTS: Optional[list] = None
+_LAST_MOE_ROUTER_WEIGHTS: Any = None
+
+
+def record_last_moe_expert_weights(weights_list: Optional[list]) -> None:
+    global _LAST_MOE_EXPERT_WEIGHTS
+    _LAST_MOE_EXPERT_WEIGHTS = weights_list
+
+
+def record_last_moe_router_weights(weights: Any) -> None:
+    global _LAST_MOE_ROUTER_WEIGHTS
+    _LAST_MOE_ROUTER_WEIGHTS = weights
+
+
+def get_last_moe_expert_weights() -> Optional[list]:
+    return _LAST_MOE_EXPERT_WEIGHTS
+
+
+def get_last_moe_router_weights() -> Any:
+    return _LAST_MOE_ROUTER_WEIGHTS
+
+
+def clear_last_moe_weights() -> None:
+    global _LAST_MOE_EXPERT_WEIGHTS, _LAST_MOE_ROUTER_WEIGHTS
+    _LAST_MOE_EXPERT_WEIGHTS = None
+    _LAST_MOE_ROUTER_WEIGHTS = None
 
 
 def _as_nested_list(weights: Any) -> Any:
@@ -90,6 +122,32 @@ def _head_strengths(weights: Any) -> list[float]:
     return [sum(float(value) for value in head) for head in data]
 
 
+def _head_factor_matrix(weights: Any) -> Optional[list[list[float]]]:
+    """把 (B,H,1,N)/(B,H,N)/(H,N) 规整为 batch0 的 (H, N) 矩阵.
+
+    与 `_head_strengths` 同口径取 batch0，但保留因子维（不归并），供因子级聚合使用。
+    无法解析（如 None / 空 / (H,) 标量）时返回 None。
+    """
+    data = _as_nested_list(weights)
+    if not isinstance(data, (list, tuple)) or not data:
+        return None
+    first = data[0]
+    if not isinstance(first, (list, tuple)) or not first:
+        return None
+    # 有 batch 维 (B,H,...)：first[0] 是 list → 取 batch0；否则 data 本身是 (H,...)
+    heads = data[0] if isinstance(first[0], (list, tuple)) else data
+    rows: list[list[float]] = []
+    for head in heads:
+        if not isinstance(head, (list, tuple)) or not head:
+            return None
+        # head 可能是 (1,N) 即 [[vals]] 或 (N,) 即 [vals]
+        row = head[0] if isinstance(head[0], (list, tuple)) else head
+        if not isinstance(row, (list, tuple)):
+            return None
+        rows.append([float(v) for v in row])
+    return rows or None
+
+
 def aggregate_attention(
     weights: Any,
     dimensions: Optional[Iterable[str]] = None,
@@ -134,6 +192,181 @@ def aggregate_attention(
         }
 
 
+FACTOR_LEVEL_METHOD = "attention-factor-level-shadow-v1"
+
+
+def aggregate_attention_factor_level(
+    weights: Any,
+    factor_dims: Optional[Iterable[str]] = None,
+) -> dict:
+    """因子级聚合：跨 head 求和得每因子总注意力质量，按因子 3 维归属归一化.
+
+    与 `aggregate_attention`（head-sum）的区别：head-sum 对每 head 沿因子维求和，
+    共识期（mult 均匀）每 head strength 恒 1.0 → 退化为 head 数先验，丢失「head 内
+    因子分布」信息；因子级保留该分布，共识期仍能反映真实注意力焦点。
+    FAIL-OPEN 返回 available=False，不抛异常。
+    """
+    try:
+        if factor_dims is None:
+            factor_dims = FACTOR_INDEX_TO_3
+        if factor_dims is None:
+            raise ValueError("factor_dims 不可用（torch/bridge 导入失败）")
+        factor_dims = list(factor_dims)
+        matrix = _head_factor_matrix(weights)
+        if matrix is None:
+            raise ValueError("无法解析 weights 为 (H,N) 矩阵")
+        n_factors = len(matrix[0])
+        if n_factors != len(factor_dims):
+            raise ValueError(f"n_factors={n_factors} 与 factor_dims 长度 {len(factor_dims)} 不匹配")
+        per_factor = [0.0] * n_factors
+        for row in matrix:
+            if len(row) != n_factors:
+                raise ValueError("head 行长度不一致")
+            for j, value in enumerate(row):
+                per_factor[j] += max(0.0, float(value))
+        dim_strengths = dict.fromkeys(THREE_DIMS, 0.0)
+        for mass, dim in zip(per_factor, factor_dims, strict=True):
+            if dim in dim_strengths:
+                dim_strengths[dim] += mass
+        total = sum(dim_strengths.values())
+        if total > 0:
+            dim_strengths = {key: value / total for key, value in dim_strengths.items()}
+        else:
+            dim_strengths = {key: 1.0 / len(THREE_DIMS) for key in THREE_DIMS}
+        a_dim = max(dim_strengths, key=dim_strengths.get)
+        entropy = -sum(p * math.log(p) for p in dim_strengths.values() if p > 0)
+        return {
+            "available": True,
+            "A_dim": a_dim,
+            "dim_strengths": dim_strengths,
+            "entropy": round(entropy, 6),
+            "n_factors": n_factors,
+            "method": FACTOR_LEVEL_METHOD,
+        }
+    except Exception as exc:  # noqa: BLE001 — shadow 层 FAIL-OPEN
+        return {
+            "available": False,
+            "A_dim": None,
+            "dim_strengths": dict.fromkeys(THREE_DIMS, 0.0),
+            "entropy": None,
+            "error": f"{type(exc).__name__}: {exc}",
+            "method": FACTOR_LEVEL_METHOD,
+        }
+
+
+MOE_POLICY_METHOD = "moe-policy-compare-shadow-v1"
+MOE_NEAR_DET_THRESHOLD = 0.8
+
+
+def _weighted_sum(arrays: list, weights: list) -> Any:
+    """递归对同形 nested list 加权求和；scalar 层 sum(a_i * w_i)."""
+    if not arrays:
+        return None
+    first = arrays[0]
+    if isinstance(first, (list, tuple)):
+        return [_weighted_sum([a[i] for a in arrays], weights) for i in range(len(first))]
+    return sum(float(a) * w for a, w in zip(arrays, weights, strict=True))
+
+
+def _router_batch0(weights: Any) -> Optional[list[float]]:
+    """(B,E) 或 (E,) → batch0 的 list[float]；失败返回 None."""
+    data = _as_nested_list(weights)
+    if not isinstance(data, (list, tuple)) or not data:
+        return None
+    row = data[0] if isinstance(data[0], (list, tuple)) else data
+    try:
+        return [float(x) for x in row]
+    except (TypeError, ValueError):
+        return None
+
+
+def _router_stats(router: list[float]) -> dict:
+    if not router:
+        return {
+            "n_experts": 0,
+            "weights": [],
+            "max_w": None,
+            "top1_idx": None,
+            "top1_gap": None,
+            "entropy": None,
+            "near_deterministic": None,
+        }
+    n = len(router)
+    order = sorted(range(n), key=lambda i: router[i], reverse=True)
+    top1 = order[0]
+    second = order[1] if n > 1 else top1
+    total = sum(router) or 1.0
+    probs = [w / total for w in router]
+    entropy = -sum(p * math.log(p) for p in probs if p > 0)
+    return {
+        "n_experts": n,
+        "weights": [round(w, 6) for w in router],
+        "max_w": round(router[top1], 6),
+        "top1_idx": top1,
+        "top1_gap": round(router[top1] - router[second], 6),
+        "entropy": round(entropy, 6),
+        "near_deterministic": router[top1] >= MOE_NEAR_DET_THRESHOLD,
+    }
+
+
+def _policy_agg(weights: Any) -> dict:
+    agg = aggregate_attention(weights)
+    return {
+        "available": bool(agg.get("available")),
+        "A_dim": agg.get("A_dim"),
+        "dim_strengths": agg.get("dim_strengths", {}),
+    }
+
+
+def aggregate_moe_policy_compare(
+    expert_weights: Optional[list],
+    router_weights: Any,
+    identifier_3: Optional[str] = None,
+) -> dict:
+    """同一份 MoE 权重下算三策略 A_dim，供离线对照选策略（不改变生产）.
+
+    策略：
+      - last_expert: 取最后一个 expert（当前生产/buggy 行为）
+      - weighted_avg: 按 router 权重对各 expert 权重加权求和后聚合
+      - router_top1: 取 router 权重最高的 expert
+    """
+    try:
+        experts = expert_weights or []
+        if not experts:
+            raise ValueError("no moe expert weights")
+        router = _router_batch0(router_weights)
+        if router is None or len(router) != len(experts):
+            # router 缺失/长度不符 → 退化均匀权重，保证三策略仍可算
+            router = [1.0 / len(experts)] * len(experts)
+        nested = [_as_nested_list(w) for w in experts]
+        if any(x is None for x in nested):
+            raise ValueError("expert weights 解析失败")
+        last = _policy_agg(nested[-1])
+        avg = _policy_agg(_weighted_sum(nested, router))
+        top1_idx = int(max(range(len(router)), key=lambda i: router[i]))
+        top1 = _policy_agg(nested[top1_idx])
+        top1["expert_idx"] = top1_idx
+        policies = {"last_expert": last, "weighted_avg": avg, "router_top1": top1}
+        if identifier_3:
+            for pol in policies.values():
+                a = pol.get("A_dim")
+                pol["agreement_with_identifier"] = (a == identifier_3) if a else None
+        return {
+            "available": True,
+            "policies": policies,
+            "router": _router_stats(router),
+            "method": MOE_POLICY_METHOD,
+        }
+    except Exception as exc:  # noqa: BLE001 — shadow 层 FAIL-OPEN
+        return {
+            "available": False,
+            "policies": {},
+            "router": {},
+            "error": f"{type(exc).__name__}: {exc}",
+            "method": MOE_POLICY_METHOD,
+        }
+
+
 def compute_a_dim_shadow(
     primary_contradiction: Any,
     *,
@@ -148,6 +381,30 @@ def compute_a_dim_shadow(
     agg = aggregate_attention(weights, dimensions=dimensions)
     a_dim_attention = agg.get("A_dim")
     both_available = bool(a_dim_identifier and a_dim_attention)
+    # #3 shadow 侧车：因子级聚合（不改变生产 a_dim_attention）
+    fl = aggregate_attention_factor_level(weights)
+    fl_a_dim = fl.get("A_dim")
+    fl_available = bool(fl.get("available"))
+    factor_level = {
+        "available": fl_available,
+        "A_dim": fl_a_dim,
+        "dim_strengths": fl.get("dim_strengths", {}),
+        "entropy": fl.get("entropy"),
+        "agreement_with_identifier": (
+            (a_dim_identifier == fl_a_dim) if (a_dim_identifier and fl_a_dim) else None
+        ),
+        "agreement_with_headsum": (
+            (a_dim_attention == fl_a_dim) if (a_dim_attention and fl_a_dim) else None
+        ),
+        "method": fl.get("method"),
+        "reason": fl.get("error"),
+    }
+    # #4 Phase A shadow 侧车：MoE 三策略对照（不改变生产 _a_dim 来源）
+    moe_policy_compare = aggregate_moe_policy_compare(
+        get_last_moe_expert_weights(),
+        get_last_moe_router_weights(),
+        a_dim_identifier,
+    )
     return {
         "method": METHOD_VERSION,
         "shadow_only": True,
@@ -158,5 +415,7 @@ def compute_a_dim_shadow(
         "agreement": (a_dim_identifier == a_dim_attention) if both_available else None,
         "a_strength_attention": agg.get("A_strength", 0.0),
         "dim_strengths": agg.get("dim_strengths", {}),
+        "factor_level": factor_level,
+        "moe_policy_compare": moe_policy_compare,
         "reason": agg.get("error"),
     }
