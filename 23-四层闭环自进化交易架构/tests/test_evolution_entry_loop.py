@@ -67,13 +67,13 @@ def test_open_dispatches_entry_decision_and_hook(tmp_path):
     out = _run(loop)
 
     assert out["status"] == "opened"
-    assert out["notional_usdt"] == pytest.approx(1000.0)  # 2000 × 1.0 × 0.5
+    assert out["notional_usdt"] == pytest.approx(750.0)  # 2000 × 1.0 × 0.5=1000 → 上限 750
     sig = gw.calls[0]
     assert sig["source"] == "23-evolution"
     assert sig["symbol"] == "BTC-USDT-SWAP"
     assert sig["action"] == "open"
     assert sig["direction"] == "long"
-    assert sig["payload"]["notional_usdt"] == pytest.approx(1000.0)
+    assert sig["payload"]["notional_usdt"] == pytest.approx(750.0)
     assert sig["payload"]["tier"] == "standard"
     assert sig["sl_px"] < 100.0 < sig["tp_px"]
     assert len(opened) == 1
@@ -199,7 +199,7 @@ def test_short_ban_exemption_applies_position_mult(tmp_path):
 def test_track_multiplier_and_clamp(tmp_path):
     loop = _loop(tmp_path, track_mult_fn=lambda k: 2.0)
     out = _run(loop, u_open=0.8)
-    assert out["notional_usdt"] == pytest.approx(2000.0)  # 3200 → 钳位 2000
+    assert out["notional_usdt"] == pytest.approx(750.0)  # 3200 → 钳位 750（150U 保证金 @5x）
 
 
 def test_track_multiplier_zero_blocks(tmp_path):
@@ -210,30 +210,42 @@ def test_track_multiplier_zero_blocks(tmp_path):
 
 def test_standard_floor_rejected(tmp_path):
     loop = _loop(tmp_path)
-    out = _run(loop, u_open=0.2)  # 400U < 500U（100U 保证金 @5x）
+    out = _run(loop, u_open=0.19)  # 380U < 400U（80U 保证金 @5x）
     assert out["gate"] == "floor_rejected"
 
-    out = _run(loop, u_open=0.25)  # 500U = 地板，放行
+    out = _run(loop, u_open=0.2)  # 400U = 地板，放行
     assert out["status"] == "opened"
 
 
-def test_probe_floor_never_below_config(tmp_path):
-    # 交易所地板 minSz=0.1 × px=100 × 1.2 = 12U < 配置 500U → 用 500U
+def test_margin_range_80_to_150(tmp_path):
+    """常规单保证金严格落在 80-150U：名义 400-750U（5x）。"""
     loop = _loop(tmp_path)
-    out = _run(loop, tier="probe", u_open=0.2)  # 400U < 500U
+    out = _run(loop, u_open=0.2)  # 400U = 80U 保证金
+    assert out["status"] == "opened"
+    assert out["notional_usdt"] == pytest.approx(400.0)
+
+    out = _run(loop, u_open=1.0)  # 2000U → 上限 750U = 150U 保证金
+    assert out["status"] == "opened"
+    assert out["notional_usdt"] == pytest.approx(750.0)
+
+
+def test_probe_floor_never_below_config(tmp_path):
+    # 交易所地板 minSz=0.1 × px=100 × 1.2 = 12U < 配置 400U → 用 400U
+    loop = _loop(tmp_path)
+    out = _run(loop, tier="probe", u_open=0.19)  # 380U < 400U
     assert out["gate"] == "floor_rejected"
 
-    out = _run(loop, tier="probe", u_open=0.25)  # 500U ≥ 500U
+    out = _run(loop, tier="probe", u_open=0.2)  # 400U ≥ 400U
     assert out["status"] == "opened"
 
 
 def test_probe_exchange_floor_above_config(tmp_path):
-    # 交易所地板 minSz=10 × px=100 × 1.2 = 1200U > 配置 500U → 用 1200U
-    loop = _loop(tmp_path, min_sz_fn=lambda inst: 10.0)
-    out = _run(loop, tier="probe", u_open=0.5)  # 1000U < 1200U
+    # 交易所地板 minSz=5 × px=100 × 1.2 = 600U > 配置 50U → 用 600U
+    loop = _loop(tmp_path, min_sz_fn=lambda inst: 5.0)
+    out = _run(loop, tier="probe", u_open=0.25)  # 500U < 600U
     assert out["gate"] == "floor_rejected"
 
-    out = _run(loop, tier="probe", u_open=0.65)  # 1300U ≥ 1200U
+    out = _run(loop, tier="probe", u_open=0.35)  # 700U ≥ 600U 且 ≤ 750U 上限
     assert out["status"] == "opened"
 
 
@@ -272,4 +284,4 @@ def test_cap_mode_off_does_not_compress(tmp_path):
         macro_constraint_fn=lambda cls: {"aggregate_position_cap_pct": {"crypto_usdt": 0.2}},
     )
     out = _run(loop)
-    assert out["notional_usdt"] == pytest.approx(1000.0)
+    assert out["notional_usdt"] == pytest.approx(750.0)  # 1000U → 仍受 750U 上限约束

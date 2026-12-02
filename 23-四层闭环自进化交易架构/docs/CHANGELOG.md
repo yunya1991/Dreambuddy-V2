@@ -1,7 +1,24 @@
 # 23-四层闭环自进化交易架构 — 变更日志
 
-> **版本**: v1.26 | **更新日期**: 2026-12-01
+> **版本**: v1.27 | **更新日期**: 2026-12-02
 > **定位**: 模块级变更日志，对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
+
+---
+
+## [v1.27] - 2026-12-02 (23 下单保证金收敛到 80-150U)
+
+### 变更
+
+- **背景**：entry23 实盘单笔名义 640-2000U（5x 下保证金 128-400U），超出小额验证阶段可接受风险。
+- **定容口径**：`entry_loop._DEFAULT_CONFIG` 调整——`max_notional` 2000→**750U**（150U 保证金 × 5x，
+  区间上界）；`min_notional` / `min_notional_probe` 500→**400U**（80U 保证金 × 5x，**严格下限**）。
+  `budget_per_coin=2000` 与乘子链（轨道 × u_open × 分层倍数 × cap）不变。
+- **效果**：常规信号（u_open ≥ 0.2）名义 400-750U、保证金严格 80-150U；低于 400U 名义的信号
+  `floor_rejected`。本地 10U 级测试单可显式传 `config={"min_notional": 50}` 覆盖。交易所 minSz
+  地板高于 750U 的标的同样 `floor_rejected`（与上限一致）。
+- **信号不受影响**：本次仅改执行侧定容上限/地板，`EvolutionPipeline` 信号生成路径未改动。
+- **测试**：更新 `tests/test_evolution_entry_loop.py`、`dreambuddy_evolution/tests/test_entry_loop_explore_cap.py`，
+  新增 `test_margin_range_80_to_150` 边界用例。
 
 ---
 

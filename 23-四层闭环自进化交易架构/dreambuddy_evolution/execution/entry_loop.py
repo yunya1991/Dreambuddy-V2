@@ -26,10 +26,12 @@ from .decision_signal import (
 
 _DEFAULT_CONFIG: dict[str, Any] = {
     "budget_per_coin": 2000.0,
-    # 名义地板 500U = 100U 保证金 × 5x；probe 同受 500U 地板约束
-    "min_notional": 500.0,
-    "min_notional_probe": 500.0,
-    "max_notional": 2000.0,
+    # 名义地板 400U = 80U 保证金 × 5x：单笔保证金严格不低于 80U
+    # （本地 10U 级测试可显式传 config 覆盖 min_notional）
+    "min_notional": 400.0,
+    "min_notional_probe": 400.0,
+    # 名义上限 750U = 150U 保证金 × 5x：单笔下单保证金控制在 80-150U 区间上界
+    "max_notional": 750.0,
     "leverage": 5,
     # 探索币种（Quantum 档小币）单币保证金上限，避免小币名义过大放大风险
     "explore_margin_cap": 300.0,

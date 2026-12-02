@@ -41,11 +41,11 @@ def _ctx(symbol: str, scale_class: str) -> dict:
 
 
 def test_quantum_coin_margin_capped_at_300u():
-    """CVX 这类 Quantum 小币：名义钳到 300U × 5x = 1500U。"""
+    """CVX 这类 Quantum 小币：探索上限 1500U 先被 max_notional=750U 收紧。"""
     report = _loop()._size(_ctx("CVX", "Quantum"))
 
     assert report["status"] == "sized"
-    assert report["notional_usdt"] == 1500.0
+    assert report["notional_usdt"] == 750.0
 
 
 def test_classical_coin_not_capped():
@@ -53,10 +53,11 @@ def test_classical_coin_not_capped():
     report = _loop()._size(_ctx("BTC", "Classical"))
 
     assert report["status"] == "sized"
-    assert report["notional_usdt"] == 2000.0
+    assert report["notional_usdt"] == 750.0
 
 
 def test_explore_cap_configurable():
-    report = _loop(explore_margin_cap=200.0)._size(_ctx("CVX", "Quantum"))
+    # 抬高 max_notional 以隔离探索币保证金上限逻辑：200U × 5x = 1000U
+    report = _loop(explore_margin_cap=200.0, max_notional=2000.0)._size(_ctx("CVX", "Quantum"))
 
     assert report["notional_usdt"] == 1000.0
