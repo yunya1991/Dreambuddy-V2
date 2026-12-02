@@ -1,0 +1,20 @@
+[Unit]
+Description=Dreambuddy 11-domain incremental 1H kline CSV refresh (from OKX, ledger symbols)
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=luke
+Group=luke
+WorkingDirectory=/home/luke/dreambuddy/11-易经推理系统
+Environment="HOME=/home/luke"
+Environment="PYTHONUNBUFFERED=1"
+# 增量补最新 1H bar 到 data/klines/*_1H.csv（供 load_klines / 离场训练）。
+# 默认只刷新 .gitignore 忽略的标的；git 跟踪文件（BTC/ETH/SOL/DOGE/XRP/UNI）跳过。
+# 只读账本；原子写入；单标的失败 fail-open。不下单。
+ExecStart=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/11-易经推理系统/scripts/refresh_klines_csv.py
+# 逐标的翻页拉取 + 写盘，标的数量有限，10 分钟足够。
+TimeoutStartSec=600
+StandardOutput=append:/home/luke/logs/datacenter/klines-refresh.log
+StandardError=append:/home/luke/logs/datacenter/klines-refresh.err.log

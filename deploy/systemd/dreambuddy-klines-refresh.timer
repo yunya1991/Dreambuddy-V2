@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly 11-domain 1H kline CSV refresh (after bar close)
+
+[Timer]
+OnCalendar=*:10:00
+RandomizedDelaySec=60
+Persistent=true
+Unit=dreambuddy-klines-refresh.service
+
+[Install]
+WantedBy=timers.target
