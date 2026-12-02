@@ -65,6 +65,14 @@
 
 L978 读 → L1490 写（跨 cycle 持久化在 `self._last_head_multipliers`）→ forecast → `_current_head_multipliers` → `f(t,y)` → `drift_net.forward` 均正确。唯一断点是 MoE expert 调用（根因 3）。
 
+### §2.1 补充（2026-12-03 落地期取证）：#2 的真实根因是「三重拦截」，不是「采集器缺失」
+
+1. **第一重 · DUPLICATE_DETECTED**：`storage/cache.py` macro stable_id = `sub_category:metrics['date']`，而 fomc_calendar 的 metrics 只放 `timestamp` 未放 `date` → 53 条会议 stable_id 全为 `fomc_calendar:`，同 dedupe_key（线上 key=`61345465224a...`，本地红测精确复现同 key）。
+2. **第二重 · TIMESTAMP_FRESHNESS**：collector 故意把 `rec.timestamp` 设为决议日（供 dal_sink 按决议日 upsert），2021 年历史会议必然超过 48h 阈值；日历数据的 timestamp 是事件日期而非采集时间，freshness 语义不适用。20 域 Silver QualityGate 复用 18 `QualityChecker`，改一处即作用于真正拦截点。
+3. **第三重 · Silver DF 压扁**：过了 Gate 后 `DataCleaningPipeline.clean` 把 53 行压成 1 行全 NaN（timestamp=1970），`cleaned_df_to_records` 重建出 `{'asset': ''}` 废记录（即 PG 里那条 1969 脏数据的来源）。Silver DF 模型面向数值型/OHLCV 指标，无法承载多行独立事件的日历数据 → dispatcher 对 `CALENDAR_SUB_CATEGORIES` 绕过 Silver 链，原始 records 直接落 PG，backfill（通用数值映射）→ sqlite。
+
+落地期日志证据（修复前每天重复）：`[Silver硬门禁] QualityGate未通过, 拦截Bronze数据: source=cme category=macro issues=[('DUPLICATE_DETECTED', '同批次发现 53 条重复...'), ('TIMESTAMP_FRESHNESS', '最老记录距当前 2133 days...')]`。
+
 ---
 
 ## 3. 复现证据（云端，2026-12-02）
@@ -118,11 +126,11 @@ head_adjustment_to_array len=8: [1.06 0.96 1.06 1. 1.06 0.96 1. 0.96]
 
 | # | 问题 | 根因 | 修复动作 | 验收标准 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | A_dim `dim_strengths` 恒为 head 数先验，gate 分歧 mult 全被丢弃 | `_MoEDriftNet.forward` L525 调用 expert 未透传 `head_multipliers`（第 8 参默认 None） | L525 expert 调用追加 `head_multipliers=head_multipliers`；补单测断言 MoE forward 后 expert 权重随 mult 变化 | 分歧期 chain_events 中 `dim_strengths` 出现 `!=(0.375,0.375,0.25)` 的记录；`head_adjustment` 非空时 `a_strength_attention` 随 mult 波动 | [ ] |
-| 2 | `cycle_phase` 恒 neutral | 19-DAL 缺 FOMC 日历/CPI/NFP/FOMC 决策数据（mm_metrics 行数 0） | 恢复 18 域 FOMC 日历采集写入 19-DAL；或在 `ExogenousDataBridge` 加 FAIL-OPEN 兜底（无数据时用静态近期 FOMC 日历） | 端到端探测 `cycle_phase ∈ {pre_fomc, ...}` 非恒 neutral；`ImpactMultiplier` 缩放不再恒 1.0 | [ ] |
-| 3 | `aggregate_attention` 共识期退化为 head 数先验，A_dim 不反映真实注意力焦点 | 按 head 求和 softmax（每行和恒 1），无 mult 时 strength 恒等于 head 数 | 评估改用因子级聚合（如 per-dim 取跨 head 最大权重、或对因子权重而非 head 求和）；先加 shadow 字段对比，不擅自改生产 | 共识期 `A_dim` 仍有判别力（随真实注意力分布变化），而非恒 technical | [!] blocked · 待评估 |
-| 4 | MoE 下全局 `_LAST_ATTN_WEIGHTS` 被最后一个 expert 覆盖 | 3 个 expert 循环都调 `record_last_attn_weights`，后者覆盖前者，shadow 只看到 expert 2 | 聚合各 expert 权重（加权平均）或固定取 router top-1 expert；至少记录 `which_expert` 便于诊断 | shadow 权重代表 MoE 实际路由结果，而非固定最后一个 expert | [-] 次要 · 待 #1 后评估 |
-| 5 | `a_dim_identifier` 偶为 None | `compute_a_dim_shadow` 把已是 3 维标签的 `c_dimension`（如 'fundamental'）传给只认 C1/C2 子维度的 `c_dim_to_three` | 统一维度口径：identifier 输出统一为 3 维标签后再对比，或 shadow 层兼容两种输入 | `a_dim_identifier` 不再因口径不一致返回 None | [-] 次要 |
+| 1 | A_dim `dim_strengths` 恒为 head 数先验，gate 分歧 mult 全被丢弃 | `_MoEDriftNet.forward` L525 调用 expert 未透传 `head_multipliers`（第 8 参默认 None） | L525 expert 调用追加 `head_multipliers=head_multipliers`；补单测断言 MoE forward 后 expert 权重随 mult 变化 | 分歧期 chain_events 中 `dim_strengths` 出现 `!=(0.375,0.375,0.25)` 的记录；`head_adjustment` 非空时 `a_strength_attention` 随 mult 波动 | [x] `1a1232ba4c` |
+| 2 | `cycle_phase` 恒 neutral | 采集器存在且每天执行，但 53 条 FOMC 会议被三重拦截（详见 §2.1 补充）：①metrics 缺 date → macro stable_id 退化为常量，53 条同 dedupe_key 误判 DUPLICATE；②rec.timestamp=决议日（含 2021 历史），freshness 阈值 2 天误判；③过了 Gate 后 Silver DF 转换把 53 行压成 1 行 NaN，重建出 `{'asset':''}` 废记录 | 三环修复：collector 补 `metrics.date/meeting_date`；`QualityChecker` 对 `CALENDAR_SUB_CATEGORIES` 豁免 freshness（20 域 QualityGate 复用同一 Checker，拦截点同步生效）；dispatcher 对日历类绕过 Silver 清洗链直接落库。backfill 通用数值映射天然匹配契约，无需改 | PG records 53 条 → backfill → sqlite mm_metrics 53 条；端到端 `next_fomc=2026-12-09`、`cycle_phase=expectation_jump`、`in_fomc_cycle=True` | [x] `9094753162` + `0d734dbb21` |
+| 3 | `aggregate_attention` 共识期退化为 head 数先验，A_dim 不反映真实注意力焦点 | 按 head 求和 softmax（每行和恒 1），无 mult 时 strength 恒等于 head 数 | 评估改用因子级聚合（如 per-dim 取跨 head 最大权重、或对因子权重而非 head 求和）；先加 shadow 字段对比，不擅自改生产 | 共识期 `A_dim` 仍有判别力（随真实注意力分布变化），而非恒 technical | [!] blocked · 待用户拍板 |
+| 4 | MoE 下全局 `_LAST_ATTN_WEIGHTS` 被最后一个 expert 覆盖 | 3 个 expert 循环都调 `record_last_attn_weights`，后者覆盖前者，shadow 只看到 expert 2 | 聚合各 expert 权重（加权平均）或固定取 router top-1 expert；至少记录 `which_expert` 便于诊断 | shadow 权重代表 MoE 实际路由结果，而非固定最后一个 expert | [-] 待用户拍板聚合策略 |
+| 5 | `a_dim_identifier` 偶为 None | `compute_a_dim_shadow` 把已是 3 维标签的 `c_dimension`（如 'fundamental'）传给只认 C1/C2 子维度的 `c_dim_to_three` | `c_dim_to_three` 对 `THREE_DIMS` 成员原样直通，其余仍按 C 子维度映射 | `a_dim_identifier` 不再因口径不一致返回 None | [x] `4f7a5f8e2f` |
 
 > 状态图例：`[ ]` 待办 / `[~]` 进行中 / `[x]` 完成 / `[-]` 暂缓 / `[!]` 阻塞待裁决
 
@@ -159,11 +167,22 @@ def test_moe_drift_forwards_head_multipliers_to_experts():
 | 2026-12-02 | 云端模型属性探测 | 确认 MoE + n_heads=8 + 长度匹配，排除长度错配假说 |
 | 2026-12-02 | 云端对照实验 + monkeypatch 修复验证 | 实锤根因 3，验证一行修复有效 |
 | 2026-12-02 | 落 FIXLIST | 本文档 |
+| 2026-12-03 | #1 落地：RED（per-head sums 全 1.0）→ 修复 → GREEN 3/3 → 回归 152 通过（1 失败 stash 验证为预存）→ `1a1232ba4c` → 云端 pull + 重启 entry23 | 云端真实 MoE 路径验证 PASS：per-head sums=`[1.06,0.96,...]`，dim_strengths=`(0.357,0.395,0.248)`；服务 active 无错误日志 |
+| 2026-12-03 | #2 落地期取证 | 发现真实根因是三重拦截（见 §2.1），采集器本身正常（手动 `_fetch_fomc_calendar()` 抓到 53 个会议日） |
+| 2026-12-03 | #2 修复①②：`9094753162`（collector metrics.date + QualityChecker 日历 freshness 豁免） | 红测复现线上同 dedupe key；23 测试全绿；18 回归 722 通过（2 失败均预存） |
+| 2026-12-03 | #2 修复③：`0d734dbb21`（dispatcher 日历绕过 Silver） | 红测「53→1 压扁」复现 + 非日历仍走 Silver 对照；回归 724 通过 |
+| 2026-12-03 | #2 云端端到端验证 | `dc.fetch` 返回完整 53 条 → PostgresSink 写 53 行 → backfill → sqlite mm_metrics 53 行 → 23 bridge `next_fomc=2026-12-09 / cycle_phase=expectation_jump / in_fomc_cycle=True` ✅ |
+| 2026-12-03 | #5 落地：`4f7a5f8e2f`（c_dim_to_three 3 维标签直通） | 红测 `None=='fundamental'` → GREEN 4/4 |
 
 ---
 
 ## 7. 下一步（待用户确认）
 
-1. 是否按 #1 落地修复（一行 + 红测）？本地跑通 → commit → push → 云端 `pull --ff-only` → 重启 entry23 → 观察一轮分歧事件复核 `dim_strengths` 变化。
-2. #2 cycle_phase 数据修复是走「恢复 18 域采集」还是「bridge 层静态兜底」？需确认 18 域采集器现状。
-3. #3 aggregate_attention 改因子级聚合是否纳入本期？建议先 shadow 对比一轮再定。
+1. ~~是否按 #1 落地修复~~ 已完成。#3/#4 待拍板：
+   - #3 `aggregate_attention` 是否改因子级聚合（先 shadow 对比一轮再切）？
+   - #4 MoE shadow 权重取「各 expert 加权平均」还是「router top-1」？
+2. **线上观察项**（无需操作，复核口径）：
+   - 下一次 CV 分歧事件（`head_adjustment` 非空）时，`dim_strengths` 应偏离 `(0.375,0.375,0.25)`，`a_dim_attention` 应随 mult 变化。
+   - datacenter-scheduler 每 24h 自动采集 fomc_calendar（日志不应再出现 `source=cme` 的 Silver 拦截）；`datacenter-backfill.timer` 每小时自动把 PG 增量搬到 sqlite，无需人工干预。
+   - PG 里那条 1969 脏记录（`sub_category=fomc_calendar, metrics={"asset":""}`）为修复前 Silver 废产物，backfill 对其跳过（无数值字段），无害保留；如需整洁可另行清理。
+3. 其余 7 个恒零外生因子（cpi/ppi/nfp_surprise、cut_prob、fomc_rate_change、dxy、spx）的数据链路补全属另一独立工作项，不在本 FIXLIST 范围。
