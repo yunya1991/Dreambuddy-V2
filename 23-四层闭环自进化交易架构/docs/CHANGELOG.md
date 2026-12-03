@@ -20,6 +20,8 @@
   19GB 热库跳过全量扫描，避免长读事务阻塞 WAL。
 - **长价格显式接入**：训练、OOS 与 replay 共用 `EVO_BTC_CLOSES_PATH`；可指向
   `btc_closes_1h_long.json`，默认仍读旧 253 天文件，不覆盖既有数据产物。
+  新增 `EVO_BTC_CLOSES_END_TS` 显式锚定价格末端时间；长历史训练/OOS 必须同时设置，
+  避免全库中的未来指标时间戳将价格轴整体平移。新增时间锚点回归测试。
   证据：[RESEARCH-20261204-news-backfill.md](./RESEARCH-20261204-news-backfill.md)。
 - **C7 dominance 复核（无长历史）**：唯一可用源仅 190 点/27 天，全市场总市值与 BTC 市值均无长序列，
   不可派生；保持短源、只作推理侧信息，本轮候选训练排除，不伪造历史。

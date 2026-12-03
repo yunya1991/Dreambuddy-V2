@@ -88,3 +88,19 @@ def test_closes_path_supports_long_history_env(monkeypatch):
     assert _closes_path().name == "btc_closes_1h.json"
     monkeypatch.setenv("EVO_BTC_CLOSES_PATH", "/tmp/btc_closes_1h_long.json")
     assert str(_closes_path()) == "/tmp/btc_closes_1h_long.json"
+
+
+def test_long_history_timestamps_use_explicit_price_end(monkeypatch):
+    from datetime import datetime, timezone
+
+    from dreambuddy_evolution.scripts import replay_shadow_backtest
+
+    monkeypatch.setattr(replay_shadow_backtest, "_db_max_timestamp", lambda: 1890000000)
+    monkeypatch.setenv("EVO_BTC_CLOSES_END_TS", "2026-12-03T16:00:00+00:00")
+
+    timestamps = replay_shadow_backtest._build_timestamps(2)
+
+    assert timestamps == [
+        datetime(2026, 12, 3, 15, tzinfo=timezone.utc),
+        datetime(2026, 12, 3, 16, tzinfo=timezone.utc),
+    ]

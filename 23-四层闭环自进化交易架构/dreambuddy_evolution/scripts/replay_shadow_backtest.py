@@ -266,8 +266,19 @@ def _db_max_timestamp() -> int | None:
 
 
 def _build_timestamps(n: int) -> list[datetime]:
-    max_ts = _db_max_timestamp()
-    end = datetime.fromtimestamp(max_ts, tz=timezone.utc) if max_ts else datetime.now(timezone.utc)
+    end_override = os.environ.get("EVO_BTC_CLOSES_END_TS")
+    if end_override:
+        end = datetime.fromisoformat(end_override.replace("Z", "+00:00"))
+        end = (
+            end.replace(tzinfo=timezone.utc) if end.tzinfo is None else end.astimezone(timezone.utc)
+        )
+    else:
+        max_ts = _db_max_timestamp()
+        end = (
+            datetime.fromtimestamp(max_ts, tz=timezone.utc)
+            if max_ts
+            else datetime.now(timezone.utc)
+        )
     return [end - timedelta(hours=n - 1 - i) for i in range(n)]
 
 

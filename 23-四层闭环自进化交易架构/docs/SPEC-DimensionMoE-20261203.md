@@ -263,7 +263,7 @@ drift = d_shared(x, all_factors)
 | C0 | 文档与清单同步 | SPEC/FIXLIST/CHANGELOG/TECHNICAL_DESIGN/INDEX 口径一致 | `[x]` |
 | C1 | 本域测试、精确 commit、push、云端 `--ff-only` pull | 云端 HEAD 与 GitHub 一致；不带入无关工作区改动 | `[x]` `5f5e75deda`，本地 67 项 + 云端 news 4 项通过 |
 | C2 | news 生产回填 | 写前 `.backup` + 备份 `quick_check`；热库跳过全量 integrity（避免长读事务）；按 id 去重、发布小时桶、幂等写入；仅写 2026-10-01 前；写后抽样重算一致 | `[~]` 写入模式 + 4 项测试通过，待云端执行 |
-| C3 | 扩展价格历史与训练面板 | 连续性/去重通过；C6 能跨周期评估，news 训练段覆盖 ≥90 天 | `[ ]` |
+| C3 | 扩展价格历史与训练面板 | 连续性/去重通过；C6 能跨周期评估，news 训练段覆盖 ≥90 天 | `[~]` 云端 40,246 根连续 1h（2022-05-01→2026-12-03）已就绪；训练/OOS 必须同时设置 `EVO_BTC_CLOSES_END_TS=2026-12-03T16:00:00+00:00`，防止全库未来指标时间戳平移价格轴；待 news 回填后复核面板 |
 | C4 | 云端训练独立候选 | 输出新 ckpt，不覆盖 prod；dims=`C1,C2,C3,C6,news`；C7 dominance 不参与 | `[ ]` |
 | C5 | OOS 门禁与逐维消融 | 同窗口比较 online/prod、benchmark、candidate；Sharpe/MDD/换手全面优于基线且在线不退化 | `[ ]` |
 | C6 | 持续训练与滚动复验 | 周期任务只写新候选并复验；未过门禁保留 prod，过门禁才允许显式 promote | `[ ]` |
