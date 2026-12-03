@@ -1358,19 +1358,23 @@ class EvolutionPipeline:
                 try:
                     from dreambuddy_evolution.core.attention_shadow import (
                         compute_a_dim_shadow,
+                        resolve_production_a_dim,
                     )
                     from dreambuddy_evolution.core.dimension_mapping import c_dim_to_three
 
                     _a_dim_identifier_3 = c_dim_to_three(_a_dim_c)
                     _attention_shadow = compute_a_dim_shadow(primary_contradiction)
-                    if _gs_cv("enable_attention_a_dim", False) and _attention_shadow.get(
-                        "available"
-                    ):
-                        _a_dim = _attention_shadow.get("a_dim_attention")
-                    elif _gs_cv("enable_a_dim_c_to_3", False):
-                        _a_dim = _a_dim_identifier_3
-                    else:
-                        _a_dim = _a_dim_c  # legacy：保持现有生产行为
+                    # #3: 优先 factor_level（有判别力），可经 enable_a_dim_factor_level 回滚 head-sum
+                    _a_dim, _a_dim_source = resolve_production_a_dim(
+                        _attention_shadow,
+                        identifier_3=(
+                            _a_dim_identifier_3 if _gs_cv("enable_a_dim_c_to_3", False) else None
+                        ),
+                        legacy=_a_dim_c,
+                        attention_enabled=_gs_cv("enable_attention_a_dim", False),
+                        factor_level_enabled=_gs_cv("enable_a_dim_factor_level", True),
+                    )
+                    logger.debug("[FO][a_dim] source=%s a_dim=%s", _a_dim_source, _a_dim)
                 except Exception as _att_e:  # noqa: BLE001 — 影子层 FAIL-OPEN
                     _attention_shadow = None
                     _a_dim = _a_dim_c

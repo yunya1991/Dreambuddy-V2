@@ -427,3 +427,41 @@ def compute_a_dim_shadow(
         "moe_policy_compare": moe_policy_compare,
         "reason": agg.get("error"),
     }
+
+
+def resolve_production_a_dim(
+    attention_shadow: Any,
+    *,
+    identifier_3: Optional[str] = None,
+    legacy: Optional[str] = None,
+    attention_enabled: bool = True,
+    factor_level_enabled: bool = True,
+) -> tuple[Optional[str], str]:
+    """从 attention_shadow 选择生产 `_a_dim`（#3 切换）。
+
+    优先级（高→低）：
+      1. attention_factor_level —— 因子级聚合 A_dim（有判别力，#3 目标）
+      2. attention_head_sum     —— head-sum A_dim（共识期退化，仅回退用）
+      3. identifier_c_to_3      —— 主矛盾维度直接映射 3 维（enable_a_dim_c_to_3）
+      4. legacy                 —— 保持旧行为
+
+    Args:
+        attention_shadow: compute_a_dim_shadow 的返回值（或 None）
+        identifier_3: 已映射的 3 维标签（仅当 enable_a_dim_c_to_3 开启时由调用方传入）
+        legacy: 旧行为 A_dim
+        attention_enabled: enable_attention_a_dim 开关
+        factor_level_enabled: enable_a_dim_factor_level 开关（默认 True）
+
+    Returns:
+        (a_dim, source) —— source 取值见上，供日志/观测。
+    """
+    sh = attention_shadow if isinstance(attention_shadow, dict) else {}
+    if attention_enabled and sh.get("available"):
+        fl = sh.get("factor_level") or {}
+        if factor_level_enabled and fl.get("available") and fl.get("A_dim"):
+            return fl["A_dim"], "attention_factor_level"
+        if sh.get("a_dim_attention"):
+            return sh["a_dim_attention"], "attention_head_sum"
+    if identifier_3:
+        return identifier_3, "identifier_c_to_3"
+    return legacy, "legacy"
