@@ -357,7 +357,14 @@ class NewsEventSource:
 
             symbols = [str(s) for s in (item.get("symbols") or []) if s]
             scope = str(item.get("scope") or "").strip().lower()
-            is_broadcast = scope in {"macro", "broadcast"} or (not scope and "MACRO" in symbols)
+            # 系统性密码学风险是全市场级冲击：不论 scope / 符号如何，都按 broadcast
+            # 应用矩阵整行（crypto_l1l2/l3l4 + 避险）。否则实体链接把符号锚到个股后
+            # regime_sign 返回 0，crypto 桶方向丢失 —— 2026-12-03 漏报根因之一。
+            is_broadcast = (
+                scope in {"macro", "broadcast"}
+                or (not scope and "MACRO" in symbols)
+                or (event_type == "crypto_specific" and sub_type == "cryptographic_risk_systemic")
+            )
 
             if is_broadcast:
                 directions = regime_class_directions(event_type, sub_type, regime_context)

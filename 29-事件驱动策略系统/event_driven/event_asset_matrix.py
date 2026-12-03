@@ -262,9 +262,27 @@ _CRYPTOGRAPHY_TERMS: tuple[str, ...] = (
     "密码技术",
     "加密技术",
     "cryptographic",
+    # 英文（B1 英文 RSS 源 coindesk/decrypt/theblock/bitcoinmag 覆盖）：
+    # 名词 cryptography 不包含形容词 cryptographic，须显式列出
+    "cryptography",
+    "post-quantum",
+    "postquantum",
+    "quantum-safe",
+    "quantum-resistant",
+    "encryption standard",
 )
 # 组合术语：单独「量子」不算，必须同时出现密码/加密/安全语境
 _CRYPTOGRAPHY_CONTEXT_TERMS: tuple[str, ...] = ("密码", "加密", "安全")
+# 英文「quantum + 密码/加密/安全」语境（与中文「量子」分支对称）
+_CRYPTOGRAPHY_EN_CONTEXT_TERMS: tuple[str, ...] = (
+    "crypt",
+    "encrypt",
+    "security",
+    "safe",
+    "ecc",
+    "rsa",
+    "pqc",
+)
 # 升级标记：官方/多机构背书 → 系统性叙事
 _CRYPTOGRAPHY_ESCALATION_TERMS: tuple[str, ...] = (
     "联合声明",
@@ -281,17 +299,37 @@ _CRYPTOGRAPHY_ESCALATION_TERMS: tuple[str, ...] = (
     "国安",
     "财政部",
     "欧盟委员会",
+    # 英文官方/多机构背书（仅在已判定为密码学风险的标题内触发，不会误伤普通新闻）
+    "nsa",
+    "joint statement",
+    "federal",
+    "security agency",
+    "urged",
+    "white house",
+    "treasury",
+    "eu commission",
+    "central bank",
+    "tech giants",
+    "technology giants",
+    "consortium",
 )
 
 
 def is_cryptography_risk(title: str | None) -> bool:
-    """标题是否指向密码学/量子安全风险（强术语，或「量子 + 密码/加密/安全」）。"""
+    """标题是否指向密码学/量子安全风险。
+
+    强术语（中英）直接命中；或「量子 + 密码/加密/安全语境」（中文 quantum / 英文 quantum 对称）。
+    """
     text = str(title or "").lower()
     if not text:
         return False
     if any(term in text for term in _CRYPTOGRAPHY_TERMS):
         return True
-    return "量子" in text and any(term in text for term in _CRYPTOGRAPHY_CONTEXT_TERMS)
+    if "量子" in text and any(term in text for term in _CRYPTOGRAPHY_CONTEXT_TERMS):
+        return True
+    if "quantum" in text and any(term in text for term in _CRYPTOGRAPHY_EN_CONTEXT_TERMS):
+        return True
+    return False
 
 
 def cryptography_risk_severity(title: str | None) -> str:
