@@ -110,3 +110,34 @@ turnover 精确吻合、MAE/Sharpe 仅因数据快照（btc_closes 11-22 / DB ma
 - 脚本：`dreambuddy_evolution/scripts/overlay_backtest_c6.py`（`ruff check` 通过）
 - 机读结果：`/tmp/overlay_backtest_c6/report.json`
 - 未修改模型 ckpt、未 promote、未重启服务、未写生产库、未 commit。
+
+---
+
+## 8. 云端长历史复验（2026-12-04）
+
+**结论仍为 NO-GO。** 云端使用 40,246 根连续 1h 收盘价（2022-05-01 19:00 →
+2026-12-03 16:00 UTC），显式设置 `EVO_BTC_CLOSES_PATH` 与
+`EVO_BTC_CLOSES_END_TS`，避免未来指标时间戳平移价格轴。生产 ckpt 全程只读。
+
+复现命令：
+
+```bash
+EVO_BTC_CLOSES_PATH=.../btc_closes_1h_long.json \
+EVO_BTC_CLOSES_END_TS=2026-12-03T16:00:00+00:00 \
+PYTHONPATH=. python3 -m dreambuddy_evolution.scripts.overlay_backtest_c6 \
+  --step 168 --max-origins 72 --routing soft \
+  --out /tmp/overlay_backtest_c6_long_weekly/report.json
+```
+
+- 首次 `step=12/max-origins=60` 仅覆盖 OOS 起点后的 30 天，60/60 原点 `cos<0`，
+  不足以代表完整 OOS，因此改为每 168 小时抽样一次。
+- 周抽样 72 个原点覆盖完整 OOS 时段，但 `cos∈[-0.9999,-0.3750]`，仍 **72/72 全为负**；
+  总长 4.6 年的数据不等于 4.6 年 OOS，当前训练/OOS 切分仍未形成完整相位对照。
+- baseline：Sharpe **0.8116**、MDD **-5.840%**、换手 **0.1408**、累计收益 **+8.274%**。
+- scale w=0.1/0.2/0.3：Sharpe 分别降至 **0.7792/0.7404/0.6934**，累计收益分别减少
+  **0.964/1.928/2.890pp**；MDD 改善 0.349/0.699/1.049pp、换手下降，仍属去风险而非 alpha。
+- 过滤门未产生正增益：`gate_flat_tau0.0/0.5` 全清仓，`gate_halve_tau0.0/0.5`
+  Sharpe 不变但累计收益减少 4.077pp；`tau=-0.5` 的两种门均显著变差。
+
+因此不启用生产组合层 overlay，也不以调阈值方式绕过结论。机读结果保留在云端
+`/tmp/overlay_backtest_c6_long_weekly/report.json`。

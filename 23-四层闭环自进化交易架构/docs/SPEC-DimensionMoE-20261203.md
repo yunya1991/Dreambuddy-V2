@@ -252,7 +252,7 @@ drift = d_shared(x, all_factors)
 
 | Agent | 验证结论 | 落地决策 |
 | --- | --- | --- |
-| C6 组合层 overlay | **NO-GO（当前窗口不可验证）**：252 天 OOS 的 cos∈[-0.796,-0.713]，无相位符号变化；缩放近似恒定降杠杆，过滤门退化 | 不在生产启用；接入 ≥4 年跨周期序列后重跑 overlay。证据：[RESULT](./RESULT-20261204-C6-overlay.md) |
+| C6 组合层 overlay | **NO-GO**：252 天短窗无相位符号变化；云端 4.6 年价格、完整 OOS 周抽样 72 点仍全为 `cos<0`，scale w=0.1/0.2/0.3 均降低 Sharpe 与累计收益，仅减少回撤/换手 | 不在生产启用；当前训练/OOS 切分仍无完整相位对照，不以调阈值绕过。证据：[RESULT](./RESULT-20261204-C6-overlay.md) §8 |
 | news 历史回填 | **FEASIBLE**：odaily 归档 196,997 个唯一 id，2022-12-31→2026-11-27；原训练窗 90/90 天、15,790 条 | 回填 `social_volume/news_count_24h` 的 2026-10-01 前空档；不回填 `total_news_records`。证据：[RESEARCH](./RESEARCH-20261204-news-backfill.md) |
 | C7 dominance | **无长历史且不可派生**：panewslab 仅 190 点/27 天；BTC/全市场市值也无长序列 | 保持短源、仅推理侧可用；本轮 dims 排除 C7，不伪造历史。证据：[RESEARCH](./RESEARCH-20261204-c7-dominance.md) |
 
