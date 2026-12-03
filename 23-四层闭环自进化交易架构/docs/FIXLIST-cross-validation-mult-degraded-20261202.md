@@ -274,3 +274,9 @@ def test_moe_drift_forwards_head_multipliers_to_experts():
 - `core/model_governance.py`：`maybe_run_monthly_check_async()`（28 天时间门控 + 后台线程 + FAIL-OPEN，状态存 `data/model_governance_state.json`）；`gate_candidate()`（同步门禁，异常时保守不通过）。
 - 接线：`entry_runner.py` 主循环每轮调用月度自检（不阻塞巡检）；`train_neural_sde.py` 训练产出先存候选 ckpt，`gate_candidate` 通过才复制为 `neural_sde_v1.pt`，不通过则保留旧主 ckpt。
 - 单测：`test_promotion_gate.py`、`test_model_governance.py`。
+
+**路线②③ 重训实现（2026-12-03）**：
+- 路线② 门控监督损失：`_MoEDriftNet._compute_weights` 缓存 `_last_router_logits`；`NeuralSDETrainer(gating_loss_weight=...)` 在 `return_mse` 上加 `weight * CE(router_logits, regime_label)`，soft 训练让所有 expert 得梯度 → 鼓励按 regime 特化、防塌缩。
+- 路线③ 增强输入：`--use-transition`（n_transition=n_regimes，router 叠加转移矩阵行 Q[regime]，train() 自动估计 Q）。
+- `train_neural_sde.py` 新增 `--gating-loss-weight` / `--use-transition` / `--promote`；训练产出候选 ckpt，自动跑上线门禁（候选 vs 基准 soft vs 在线），仅 `--promote` 且门禁通过才写主 ckpt。
+- 单测：`test_gating_routing.py`。重训候选与门禁对赌结果见下方执行记录。

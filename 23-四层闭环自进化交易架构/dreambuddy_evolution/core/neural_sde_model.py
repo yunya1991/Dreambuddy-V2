@@ -478,6 +478,8 @@ class _MoEDriftNet(nn.Module if _TORCH_AVAILABLE else object):
         router_input = torch.cat([regime_t, transition_t], dim=-1)
         try:
             logits = self.router(router_input)  # (B, n_experts)
+            # 路线②：缓存 router logits 供训练器加门控监督损失（CE→regime 标签）
+            self._last_router_logits = logits
         except Exception:  # noqa: BLE001
             return torch.ones(B, self.n_experts, device=device) / self.n_experts
 
@@ -1548,6 +1550,7 @@ class NeuralSDETrainer:
         weight_decay: float = 0.0,
         patience: Optional[int] = None,
         val_split: float = 0.0,
+        gating_loss_weight: float = 0.0,
     ):
         """初始化训练器.
 
@@ -1567,6 +1570,8 @@ class NeuralSDETrainer:
         self.weight_decay = float(weight_decay)
         self.patience = patience
         self.val_split = float(val_split)
+        # 路线②：路由监督损失权重（CE router→regime，鼓励专家按 regime 特化、防塌缩）
+        self.gating_loss_weight = float(gating_loss_weight)
         # P0.2: 训练集上的 regime 转移矩阵 Q, use_transition=True 时在 train() 中估计
         self._transition_matrix: Optional[np.ndarray] = None
 
@@ -1932,6 +1937,22 @@ class NeuralSDETrainer:
 
             # TDD-012: 根据 loss_type 选择 loss 函数
             batch_loss = self._compute_loss(path, targets)
+
+            # 路线②：路由监督损失（CE router→regime），令专家按 regime 特化、防塌缩
+            if self.gating_loss_weight > 0 and getattr(self.model, "use_moe", False):
+                logits = getattr(self.model.drift_net, "_last_router_logits", None)
+                if logits is not None and logits.size(0) == bs:
+                    n_reg = max(1, int(getattr(self.model, "n_regimes", 3)))
+                    reg_target = torch.tensor(
+                        np.clip(regime_arr, 0, n_reg - 1),
+                        device=self.model.device,
+                        dtype=torch.long,
+                    )
+                    batch_loss = (
+                        batch_loss
+                        + self.gating_loss_weight
+                        * torch.nn.functional.cross_entropy(logits, reg_target)
+                    )
 
             batch_loss.backward()
             self._optimizer.step()

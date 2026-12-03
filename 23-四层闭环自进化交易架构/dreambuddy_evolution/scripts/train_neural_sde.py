@@ -122,7 +122,20 @@ def main():
         "--moe-routing",
         choices=["soft", "hard"],
         default="hard",
-        help="MoE 路由模式 (P2 最优: hard)",
+        help="MoE 路由模式 (P2 最优: hard；路线②重训建议 soft 让所有 expert 得梯度)",
+    )
+    # 路线②③：门控监督损失 + transition 增强输入
+    parser.add_argument(
+        "--gating-loss-weight",
+        type=float,
+        default=0.0,
+        help="路线②：路由监督 CE 损失权重（>0 鼓励专家按 regime 特化、防塌缩）",
+    )
+    parser.add_argument(
+        "--use-transition",
+        action="store_true",
+        default=False,
+        help="路线③：router 输入叠加 regime 转移矩阵行 Q[regime]（n_transition=n_regimes）",
     )
     parser.add_argument(
         "--loss-type",
@@ -142,6 +155,12 @@ def main():
     )
     parser.add_argument("--patience", type=int, default=10, help="early stopping patience")
     parser.add_argument("--val-split", type=float, default=0.1, help="验证集比例")
+    parser.add_argument(
+        "--promote",
+        action="store_true",
+        default=False,
+        help="上线门禁通过时才将候选复制为主 ckpt（默认只评估门禁，不写主 ckpt）",
+    )
     # P1+ Cross-Attention 外生因子
     parser.add_argument(
         "--use-cross-attention",
@@ -197,6 +216,7 @@ def main():
         use_moe=args.use_moe,
         moe_routing=args.moe_routing,
         dropout=args.dropout,
+        use_transition=args.use_transition,
     )
     if args.use_cross_attention:
         model_kwargs.update(
@@ -224,6 +244,7 @@ def main():
         weight_decay=args.weight_decay,
         patience=args.patience,
         val_split=args.val_split,
+        gating_loss_weight=args.gating_loss_weight,
     )
 
     # 训练
@@ -301,6 +322,8 @@ def main():
             "n_regimes": args.n_regimes,
             "use_moe": args.use_moe,
             "moe_routing": args.moe_routing,
+            "gating_loss_weight": args.gating_loss_weight,
+            "use_transition": args.use_transition,
             "loss_type": args.loss_type,
             "dropout": args.dropout,
             "weight_decay": args.weight_decay,
@@ -317,6 +340,14 @@ def main():
     report_path.write_text(json.dumps(full_report, indent=2), encoding="utf-8")
     logger.info("训练报告 → %s", report_path)
 
+    if not args.promote:
+        logger.info(
+            "候选已评估（门禁 promote=%s）。未执行 promote（需 --promote）。候选=%s",
+            gate.get("promote"),
+            candidate_path,
+        )
+        return 0
+
     if not gate.get("promote"):
         logger.warning(
             "⛔ 上线门禁未通过，保留现有主 ckpt；候选仅存档 %s。reasons=%s",
@@ -325,7 +356,7 @@ def main():
         )
         return 0
 
-    # 门禁通过 → promote 候选为主 ckpt
+    # 门禁通过且显式 --promote → 候选为主 ckpt
     import shutil
 
     shutil.copy2(candidate_path, main_ckpt)
