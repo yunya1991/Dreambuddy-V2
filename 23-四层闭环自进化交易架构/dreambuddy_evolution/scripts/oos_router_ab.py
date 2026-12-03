@@ -114,6 +114,7 @@ def _prepare_context(args) -> dict:
 
 
 def _eval_arm(ckpt: str, routing: str, ctx: dict, args) -> dict:
+    from dreambuddy_evolution.core.btc_regime_detector import BTCRegimeDetector
     from dreambuddy_evolution.core.neural_sde_model import NeuralSDEModel
 
     model = NeuralSDEModel(device="cpu")
@@ -134,17 +135,25 @@ def _eval_arm(ckpt: str, routing: str, ctx: dict, args) -> dict:
     closes = ctx["closes"]
     regimes = ctx["regimes"]
     horizon = ctx["horizon"]
+    # 路线③：use_transition=True 的模型必须传 transition=Q[regime]（prefix 防前视），
+    # 否则训练/推理分布不一致会误判候选。
+    use_transition = bool(getattr(model, "use_transition", False))
+    detector = BTCRegimeDetector() if use_transition else None
     records: list[dict] = []
     for ts in ctx["origins"]:
         history = closes[ts - SEQ_LEN + 1 : ts + 1]
         cur_regime = int(regimes[ts])
+        transition = None
+        if use_transition and detector is not None:
+            q_prefix = detector.estimate_transition_matrix(regimes[: ts + 1])
+            transition = q_prefix[cur_regime]
         try:
             paths = model.forecast(
                 history,
                 horizon,
                 int(args.n_paths),
                 regime=cur_regime,
-                transition=None,
+                transition=transition,
                 exogenous_factors=factors[ts],
             )
         except Exception as e:  # noqa: BLE001

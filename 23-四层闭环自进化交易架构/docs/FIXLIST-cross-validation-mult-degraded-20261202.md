@@ -280,3 +280,18 @@ def test_moe_drift_forwards_head_multipliers_to_experts():
 - 路线③ 增强输入：`--use-transition`（n_transition=n_regimes，router 叠加转移矩阵行 Q[regime]，train() 自动估计 Q）。
 - `train_neural_sde.py` 新增 `--gating-loss-weight` / `--use-transition` / `--promote`；训练产出候选 ckpt，自动跑上线门禁（候选 vs 基准 soft vs 在线），仅 `--promote` 且门禁通过才写主 ckpt。
 - 单测：`test_gating_routing.py`。重训候选与门禁对赌结果见下方执行记录。
+
+**路线②③ 重训对赌结果（2026-12-03，生产 ckpt 未被改动）**：
+- 候选：`train_neural_sde --moe-routing soft --gating-loss-weight 0.1 --use-transition --epochs 40`，cross-attention dim64/heads8 对齐生产，真实 6072 点 + 36 因子。
+- 门禁对赌（60 origins）：
+
+| arm | MAE | Sharpe | 最大回撤 | 换手 |
+| --- | --- | --- | --- | --- |
+| 基准 soft | 222.6 | 2.197 | -1.57% | 0.102 |
+| 在线 soft | 222.4 | 2.197 | -1.57% | 0.102 |
+| 候选②③ | 3117.5 | -0.392 | -3.78% | 0.0 |
+
+- **结论：候选被门禁判 promote=False，生产 ckpt 未被覆盖**。候选训练自评 NeuralSDE MAE 3487 亦劣于 GARCH 1775，说明 `train_neural_sde` 从头重训达不到生产 ckpt 质量（生产为 cloud incremental 流程产出）。实证：①上线门禁有效拦截退化候选；②等权/生产模型难以被简单重训打败。
+- 修复：`oos_router_ab._eval_arm` 对 `use_transition=True` 模型补传 `transition=Q[regime]`（prefix 防前视），排除"推理缺 transition 误判候选"——修复后候选仍差，确认为模型本身质量。
+- 下一步（若要真提升）：先复现生产 ckpt 的训练配方（incremental/online_trainer + 数据规模），在其上做门控损失**增量微调**，而非从头重训。
+- **已知限制**：月度自检当前 online 与 benchmark 同用生产 ckpt，恒测不出"权重退化"；要真正月度退化检测需 ①冻结独立基准 ckpt ②评测数据每月滚动更新到最新。上线门禁（候选 vs 基准+在线）已真实有效。
