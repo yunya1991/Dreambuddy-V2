@@ -1,6 +1,6 @@
 # 23-四层闭环自进化交易架构 — 工程索引
 
-> **版本**: v1.7 | **更新日期**: 2026-11-18
+> **版本**: v1.8 | **更新日期**: 2026-12-04
 > **定位**: 模块级工程索引（L2），对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
 
 ---
@@ -27,6 +27,12 @@
 │   ├── TECHNICAL_DESIGN.md             # 技术设计
 │   ├── API_SPEC.md                     # 接口规格
 │   ├── CHANGELOG.md                    # 变更日志
+│   ├── SPEC-DimensionMoE-20261203.md   # 分维度专家重构方案（含 §8 施工清单）
+│   ├── RESEARCH-20261203-C6C7news-data-dimension.md # C6/C7/news 数据诊断
+│   ├── RESULT-20261204-C6-overlay.md # C6 组合层 overlay 回测（NO-GO）
+│   ├── RESEARCH-20261204-news-backfill.md # news 历史回填可行性与幂等方案
+│   ├── RESEARCH-20261204-c7-dominance.md # C7 dominance 长历史源核查
+│   ├── FIXLIST-cross-validation-mult-degraded-20261202.md # 交叉验证降级问题清单
 │   └── entry_bcrm_soft_weight_design.md # BCRM软权重设计
 ├── dreambuddy_evolution/
 │   ├── engines/                        # 引擎层（核心逻辑）
@@ -398,10 +404,15 @@ cd 23-四层闭环自进化交易架构 && python -m pytest dreambuddy_evolution
 | FTC设计SPEC | [SPEC-金融思维链层FTC设计.md](../SPEC-金融思维链层FTC设计.md) |
 | AGI升级蓝图 | [SPEC-AGI升级蓝图.md](../SPEC-AGI升级蓝图.md) |
 | 趋势跟踪+网格SPEC | [SPEC-趋势跟踪正金字塔与网格策略落地.md](../SPEC-趋势跟踪正金字塔与网格策略落地.md) |
+| Dimension-MoE SPEC | [SPEC-DimensionMoE-20261203.md](./SPEC-DimensionMoE-20261203.md) |
+| C6/C7/news 数据诊断 | [RESEARCH-20261203-C6C7news-data-dimension.md](./RESEARCH-20261203-C6C7news-data-dimension.md) |
+| C6 overlay 回测 | [RESULT-20261204-C6-overlay.md](./RESULT-20261204-C6-overlay.md) |
+| news 历史回填 | [RESEARCH-20261204-news-backfill.md](./RESEARCH-20261204-news-backfill.md) |
+| C7 dominance 数据核查 | [RESEARCH-20261204-c7-dominance.md](./RESEARCH-20261204-c7-dominance.md) |
 | 架构总览 | [四层闭环进化架构-最小阻力路径总览.md](../../2-KNOWLEDGE/1-TRADING/四层闭环进化架构-最小阻力路径总览.md) |
 | 项目文档索引 | [0-系统文档管理/INDEX.md](../../0-系统文档管理/INDEX.md) |
 
 ---
 
-**文档版本**: v1.5
-**最后更新**: 2026-10-07
+**文档版本**: v1.8
+**最后更新**: 2026-12-04

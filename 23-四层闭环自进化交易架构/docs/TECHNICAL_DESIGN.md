@@ -1,6 +1,6 @@
 # 策略知识→基因库三层准入技术设计
 
-> **版本**: v1.14 | **创建日期**: 2026-09-10 | **最后更新**: 2026-11-17
+> **版本**: v1.15 | **创建日期**: 2026-09-10 | **最后更新**: 2026-12-03
 > **定位**: L2 级子系统技术设计，对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md) §3.2
 > **关联**: [KNOWLEDGE_STORAGE_BOUNDARY_MAP.md](../../0-系统文档管理/2-文档地图/KNOWLEDGE_STORAGE_BOUNDARY_MAP.md) · [EVOLUTION_BOUNDARY_MAP.md](../../0-系统文档管理/2-文档地图/EVOLUTION_BOUNDARY_MAP.md) · SPEC-交易知识构建双通道方案.md（未入库）
 > **硬约束**: 策略知识不进 CS 评分公式；不改变 BCRM2/力向量决策条件；FAIL-OPEN 铁律
@@ -670,6 +670,29 @@ versions = mgr.list_versions()          # 查看所有版本
 mgr.rollback(versions[0]["version_id"]) # 回滚到上一版（自动先快照当前）
 ```
 
+## 14. 维度数据生命周期（Dimension Data Lifecycle，v1.15 新增）
+
+> 背景：C6/C7/news 三个外生维度长期「训练无效果」，根因在数据链路而非模型结构。本节固化维度从采集到门禁的口径。
+
+**链路**：18 采集 → 19-DAL 落库（按 `source`）→ 因子面板导出（维度源白名单）→ 归一化（PIT / 滚动分位 / z-score）→ 训练窗切分（维度起点对齐）→ 模型消费 → OOS 评估门禁。
+
+| 环节 | 关键口径 | 反模式（禁止） |
+|:---|:---|:---|
+| 采集/落库 | 同 metric 保留 `source`，查数按 source 白名单/优先级 | `query_metric_by_time` 不按 source → LSR/ETF 多源混排 |
+| 面板导出 | 按「维度源白名单」导出全部指标，而非仅 36 因子清单 | 只导清单 → 漏 bgeometrics/deribit/mempool/defillama 等 |
+| 归一化 | 慢变量用长窗口分位；跨市场用收益率变化；PIT 用发布时点 | 训练段常量列整列置 0 后仍当有效因子 |
+| 训练窗 | 维度从自身首个有效点做 walk-forward（`dim_train_start`） | 统一前 70% → 新维度全被推入 OOS |
+| 评估 | horizon 匹配维度语义（估值 5–20d、广度 1–5d、新闻 6–48h） | 用单一 20h 评估慢变量、忽略重叠样本 |
+| 门禁 | 维度 IC 的 bootstrap CI 不含 0 且跨区间同号；消融 ΔSharpe>0 | 训练段无样本时靠加大正则「制造」效果 |
+
+**现状**（2026-12-04）：C6 `halving_cos` 在 2017+ 日线上通过 FDR，但 253 天模型/组合层验证均无可用增益；overlay 须 ≥4 年跨周期 OOS 后重验。news 可由 odaily 归档回填，原训练窗覆盖 90/90 天；C7 dominance 仅 27 天且无法由现有数据派生，本轮训练排除，C7 仅保留长历史 `stablecoin_total`。详见
+[SPEC-DimensionMoE-20261203.md](./SPEC-DimensionMoE-20261203.md) §8.4、
+[news 回填研究](./RESEARCH-20261204-news-backfill.md)、
+[C6 overlay 结果](./RESULT-20261204-C6-overlay.md) 与
+[C7 dominance 研究](./RESEARCH-20261204-c7-dominance.md)。
+
+**云端候选训练隔离**：候选 ckpt 必须写入独立路径，禁止覆盖 `neural_sde_v1.pt`；news 回填只写 2026-10-01 前的 `social_volume/news_count_24h` 空档，使用发布时刻小时桶、id 去重与幂等写入，写前备份生产库。OOS 门禁须同时比较 online/prod、冻结 benchmark、candidate 并做逐维消融；候选只有在 Sharpe、MDD、换手全面优于基线且在线不退化时才允许 promote。周期重训只生成新候选并滚动复验，不自动上线。
+
 ---
 
 ## 变更记录
@@ -682,3 +705,5 @@ mgr.rollback(versions[0]["version_id"]) # 回滚到上一版（自动先快照�
 | v1.3 | 2026-09-11 | 更新：P2 CBR 扩展（pattern+case_type）、P3 AGI 模块懒初始化接入 pipeline（CausalEngine/SignatureEngine/PathIntegralEngine/UncertaintyQuantifier/MetaCognitionGate）、692 测试全绿、技术债务全部清零 |
 | v1.5 | 2026-09-11 | 新增：§12 L3 路径计算层 HJB/变分法最优路径求解器、HC-AGI-15/16/17 硬约束、哲学差距分析、715 测试全绿 |
 | v1.13 | 2026-10-07 | 新增：§13 基因创新治理（GeneVersionManager 版本快照/回滚 + GeneAuditGate 三级审核门禁 + FTCEvolutionBridge 接入质变事件）、6 治理测试全绿 |
+| v1.15 | 2026-12-03 | 新增：§14 维度数据生命周期（采集→DAL→导出→归一化→训练窗→门禁口径）；登记 SPEC-DimensionMoE 与 RESEARCH-20261203 |
+| v1.16 | 2026-12-04 | 更新：§14 三 Agent 数据结论与云端候选训练隔离；news 可回填、C6 待跨周期复验、C7 dominance 排除训练 |

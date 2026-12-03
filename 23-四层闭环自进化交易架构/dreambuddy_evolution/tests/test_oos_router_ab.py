@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from dreambuddy_evolution.scripts.oos_router_ab import _arm_metrics, _max_drawdown
+from dreambuddy_evolution.scripts.oos_router_ab import (
+    _arm_metrics,
+    _max_drawdown,
+    _specialist_correlations,
+)
 
 
 def test_max_drawdown_basic():
@@ -46,3 +50,32 @@ def test_arm_metrics_turnover_and_sharpe_sign():
 
 def test_arm_metrics_empty():
     assert _arm_metrics([]) == {"n": 0}
+
+
+def test_specialist_correlations_reports_pairwise_matrix_and_gate():
+    records = [
+        {"specialist_drifts": [0.0, 3.0]},
+        {"specialist_drifts": [1.0, 2.0]},
+        {"specialist_drifts": [2.0, 1.0]},
+        {"specialist_drifts": [3.0, 0.0]},
+    ]
+    result = _specialist_correlations(records, ["C1", "C2"])
+    assert result["available"] is True
+    assert result["max_abs_offdiag"] == 1.0
+    assert result["pass"] is False
+    assert result["matrix"][0][1] == -1.0
+
+
+def test_specialist_correlations_rejects_constant_outputs():
+    records = [{"specialist_drifts": [1.0, 2.0]} for _ in range(4)]
+    result = _specialist_correlations(records, ["C1", "C2"])
+    assert result["available"] is False
+    assert result["pass"] is False
+
+
+def test_ablation_passes_on_sharpe_or_mae_improvement():
+    from dreambuddy_evolution.scripts.oos_router_ab import _ablation_improved
+
+    assert _ablation_improved(2.0, 1.5, 100.0, 101.0) is True
+    assert _ablation_improved(2.0, 2.0, 100.0, 101.0) is True
+    assert _ablation_improved(2.0, 2.0, 100.0, 99.0) is False

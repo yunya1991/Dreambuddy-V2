@@ -59,7 +59,9 @@ def monthly_check_due(now: Optional[float] = None, state: Optional[dict] = None)
     return (now - last) >= MONTH_SECONDS
 
 
-def _build_args(online_ckpt, candidate_ckpt, max_origins, out) -> argparse.Namespace:
+def _build_args(
+    online_ckpt, candidate_ckpt, max_origins, out, ablate: bool = False
+) -> argparse.Namespace:
     return argparse.Namespace(
         arms="hard,soft",
         ckpt=None,
@@ -70,6 +72,7 @@ def _build_args(online_ckpt, candidate_ckpt, max_origins, out) -> argparse.Names
         n_paths=200,
         test_frac=0.3,
         max_origins=max_origins,
+        ablate=ablate,
         out=out,
     )
 
@@ -133,6 +136,7 @@ def gate_candidate(
     candidate_ckpt: str,
     online_ckpt: Optional[str] = None,
     max_origins: int = 60,
+    ablate: bool = False,
 ) -> dict:
     """上线门禁：候选必须同时优于基准与在线。FAIL-OPEN 默认**不**通过（保守）."""
     try:
@@ -140,7 +144,7 @@ def gate_candidate(
 
         online = online_ckpt or DEFAULT_ONLINE_CKPT
         out = str(_DATA_DIR / "promotion_gate_report.json")
-        args = _build_args(online, candidate_ckpt, max_origins, out)
+        args = _build_args(online, candidate_ckpt, max_origins, out, ablate=ablate)
         report = oos_router_ab.run(args)
         promotion = report.get("promotion", {})
         logger.info(

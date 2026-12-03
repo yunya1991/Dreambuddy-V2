@@ -565,7 +565,7 @@ _C8_FACTOR_METRICS_LEGACY: list[tuple[str, str, str, str]] = [
 CROSS_ATTENTION_FACTOR_METRICS_P0: list[tuple[str, str, str, str]] = [
     # --- C1 资金面 / flow 模块 (7) ---
     ("etf_flow", "total_flow", "etf_total_flow", "C1"),
-    ("funding_rate", "funding_rate_pct", "funding_rate", "C1"),
+    ("okx_derivatives", "funding_rate_pct", "funding_rate", "C1"),
     ("long_short_ratio", "long_short_ratio", "long_short_ratio", "C1"),
     ("derivatives_spot", "fut_open_interest_usd", "open_interest", "C1"),
     ("exchanges_whales", "ex_summary_inflowUsd24h", "exchange_inflow_24h", "C1"),
@@ -597,8 +597,15 @@ CROSS_ATTENTION_FACTOR_METRICS_P0: list[tuple[str, str, str, str]] = [
     ("cycle_signals", "bottom_puell-multiple_value", "puell_multiple", "C6"),
     ("cycle_signals", "bottom_reserve-risk_value", "reserve_risk", "C6"),
     # --- C7 广度 / breadth 模块 (3) ---
+    # BTC 主导率：云端无 ≥1 年长历史源，也无法由 BTC 市值/全市场总市值派生
+    # （BTC 市值 blockchain_info 2026-09-28 起、全市场总市值 panewslab 2026-11-05 起，
+    #  coingecko 只有单币 chart_* 且 2026-08-16 起）。当前唯一源 panewslab 仅
+    # 190 点 / 27 天（2026-11-05 起），训练段内为 0，只能用于推理侧，暂不改绑；
+    # 盘点见 docs/RESEARCH-20261204-c7-dominance.md。
     ("overview_market", "btc_dominance_pct", "btc_dominance", "C7"),
-    ("stablecoins_top_10", "total_circulating_usd_bln", "stablecoin_total", "C7"),
+    # 稳定币总量：改绑 defillama_stablecoins（stablecoin_supply，2023-08 起长历史），
+    # 而非短历史 stablecoins_top_10（2026-09-28 起，训练段无样本）。
+    ("stablecoin_supply", "total_circulating_usd_bln", "stablecoin_total", "C7"),
     ("overview_market", "global_change24_pct", "global_change_24h", "C7"),
     # --- C8 跨市场 / intermarket 模块 (3) —— P0 真实口径 ---
     ("DGS10", "value", "us10y", "C8"),
@@ -820,6 +827,139 @@ def _days_to_next_event(meetings: list, timestamps: list) -> np.ndarray:
     return col
 
 
+def normalize_cross_attention_factors(
+    factors: np.ndarray, fit_rows: Optional[np.ndarray] = None
+) -> np.ndarray:
+    """训练与推理共用的 z-score；常量列保持 0（缺失不可被放大）.
+
+    P1.1: ``fit_rows`` 指定只用训练段拟合均值/方差，避免测试段信息泄漏；
+    在拟合段内为常量的列（本地多数维度因子只有最近 24 天历史）整列置 0，
+    否则测试段的原始量级会被当成极端 z-score 注入模型。
+    """
+    values = np.asarray(factors, dtype=np.float64)
+    fit = values if fit_rows is None else values[np.asarray(fit_rows)]
+    mean = fit.mean(axis=0)
+    std = fit.std(axis=0)
+    constant = std < 1e-8
+    std = np.where(constant, 1.0, std)
+    normalized = (values - mean) / std
+    normalized[:, constant] = 0.0
+    return normalized
+
+
+def cross_attention_dimension_availability(
+    raw_factors: np.ndarray,
+    dimension_factors: dict[str, list[int]],
+    fit_rows: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """按原始（未归一化）因子计算 (N, n_dims) 的逐行可用性掩码.
+
+    P1.1: 可用性必须在 z-score 之前判定。缺失因子在本地以 0 填充，归一化后
+    会变成常数偏移；若在归一化后判断，掩码恒为 1，专家会把"无数据"当观测值。
+
+    - 维度内至少有一列在拟合段内非常量，否则整维不可用；
+    - 逐行可用 = 该维任一可用列在原始值上非零。
+    """
+    raw = np.asarray(raw_factors, dtype=np.float64)
+    dims = list(dimension_factors)
+    availability = np.zeros((raw.shape[0], len(dims)), dtype=np.float64)
+    if raw.ndim != 2 or raw.size == 0:
+        return availability
+    fit = raw if fit_rows is None else raw[np.asarray(fit_rows)]
+    for k, dim in enumerate(dims):
+        indices = [i for i in dimension_factors[dim] if i < raw.shape[1]]
+        if not indices:
+            continue
+        usable = [i for i in indices if np.nanstd(fit[:, i]) > 1e-12]
+        if not usable:
+            continue
+        block = np.nan_to_num(raw[:, usable])
+        availability[:, k] = (np.abs(block) > 1e-12).any(axis=1).astype(np.float64)
+    return availability
+
+
+# ----------------------------------------------------------------------
+# P0-4 多源治理：同一 (sub_category, metric_name) 存在多个 source 混排时，
+# 用白名单/优先级裁剪，避免把不同交易所/口径串成一条"假"序列。
+# 未登记的指标保持原行为（全部行按时间排序，通常即单源）。
+# ----------------------------------------------------------------------
+FACTOR_SOURCE_POLICY: dict[tuple[str, str], dict[str, object]] = {
+    # ETF 总流：farside 提供 2024→2026-11-13 历史，etf_flow 提供其后增量；
+    # 拼接后按时间戳去重（同 ts 以高优先级源为准）。
+    ("etf_flow", "total_flow"): {
+        "mode": "concat_dedupe",
+        "sources": ["farside", "etf_flow"],
+    },
+    # 多空比：不同交易所口径不可混排，固定单一主源（Binance 优先，OKX 兜底）。
+    ("long_short_ratio", "long_short_ratio"): {
+        "mode": "single",
+        "sources": ["long_short_ratio", "binance_futures", "okx"],
+    },
+    # 社媒量：social_volume 为主口径，news_aggregator 仅零星记录忽略。
+    ("social_volume", "news_count_24h"): {
+        "mode": "single",
+        "sources": ["social_volume", "news_aggregator"],
+    },
+}
+
+
+def select_source_series(
+    rows: list[tuple],
+    sub_category: str,
+    metric_name: str,
+) -> list[tuple]:
+    """把 DAL 多源行按治理策略裁剪/拼接为单一有序 ``(ts, value)`` 序列。
+
+    Args:
+        rows: DAL ``query_metric_by_time`` 原样返回的
+              ``[(source, metric_name, value, timestamp(datetime)), ...]``。
+        sub_category: 指标 sub_category（与 rows 对应）。
+        metric_name: 指标 metric_name。
+
+    Returns:
+        按时间升序的 ``[(timestamp, value), ...]``。未配置策略时等价原实现。
+    """
+    raw = [(r[3], float(r[2])) for r in rows if r[2] is not None]
+    policy = FACTOR_SOURCE_POLICY.get((sub_category, metric_name))
+    if not policy:
+        raw.sort(key=lambda x: x[0])
+        return raw
+
+    order = list(policy["sources"])  # 前 = 高优先级
+    mode = str(policy["mode"])
+    by_source: dict[str, list[tuple]] = {src: [] for src in order}
+    for r in rows:
+        src = r[0]
+        if r[2] is None or src not in by_source:
+            continue
+        by_source[src].append((r[3], float(r[2])))
+
+    if mode == "single":
+        for src in order:
+            if by_source[src]:
+                return sorted(by_source[src], key=lambda x: x[0])
+        return []
+
+    if mode == "concat_dedupe":
+        merged: dict[object, float] = {}
+        # 低优先级先写，高优先级覆盖 → 同一 ts 以白名单靠前者为准。
+        for src in reversed(order):
+            for ts, val in by_source[src]:
+                merged[ts] = val
+        return sorted(merged.items(), key=lambda x: x[0])
+
+    raw.sort(key=lambda x: x[0])
+    return raw
+
+
+# 价格派生「占位列」替换：C6 reserve_risk 依赖 cycle_signals（云端 2026-11-05 起，
+# 训练段恒 0）。改由价格本身派生——减半周期余弦（2017+ 全历史，已过 bootstrap+FDR），
+# 保持 36 列宽度与列序不变（列名仍为 reserve_risk，仅数据来源改为价格派生）。
+PRICE_DERIVED_OVERRIDES: dict[str, str] = {
+    "reserve_risk": "halving_cos",
+}
+
+
 def build_exogenous_factors_for_cross_attention(
     timestamps: list,
     bridge: Optional["ExogenousDataBridge"] = None,
@@ -883,10 +1023,22 @@ def build_exogenous_factors_for_cross_attention(
             if FACTOR_TRANSFORMS.get(name) != "days_to_fomc"
         ]
 
+    # 价格派生占位替换：预置列数据（不在此追加名字，保持列序不变）
+    # 开关 EVO_PRICE_OVERRIDE=0 可关闭（用于 A/B 对照，验证信号 vs 微调流程影响）。
+    if os.environ.get("EVO_PRICE_OVERRIDE", "1") != "0" and any(
+        name in PRICE_DERIVED_OVERRIDES for _, _, name in metric_list
+    ):
+        from dreambuddy_evolution.core.cycle_price_features import halving_phase
+
+        _price_hp = halving_phase(list(timestamps))
+        for _sub, _metric, _name in metric_list:
+            if _name in PRICE_DERIVED_OVERRIDES:
+                factor_data[_name] = np.asarray(_price_hp["cos"], dtype=np.float64)
+
     if repo is None:
         # DAL 不可用 → 全 0 (FAIL-OPEN)
         for _, _, name in metric_list:
-            factor_data[name] = np.zeros(n, dtype=np.float64)
+            factor_data.setdefault(name, np.zeros(n, dtype=np.float64))
             factor_names_result.append(name)
         if not factor_names_result:
             return np.zeros((n, 0), dtype=np.float64), []
@@ -902,10 +1054,12 @@ def build_exogenous_factors_for_cross_attention(
     t_max = max(timestamps)
 
     for sub, metric, name in metric_list:
+        if name in factor_data:  # 价格派生预置列（顺序不变）
+            factor_names_result.append(name)
+            continue
         try:
             rows = repo.query_metric_by_time(sub, metric, t_min, t_max)
-            ts_vals = [(r[3], float(r[2])) for r in rows if r[2] is not None]
-            ts_vals.sort(key=lambda x: x[0])
+            ts_vals = select_source_series(rows, sub, metric)
         except Exception:
             ts_vals = []
 

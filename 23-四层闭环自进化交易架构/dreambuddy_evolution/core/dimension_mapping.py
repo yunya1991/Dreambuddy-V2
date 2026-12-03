@@ -101,3 +101,43 @@ def dim_factor_indices() -> Optional[dict[str, list[int]]]:
         if dim in out:
             out[dim].append(index)
     return out
+
+
+def dim_start_aligned_train_end(
+    presence,
+    train_frac: float,
+    min_train_samples: int,
+    min_oos_samples: int,
+) -> int:
+    """按维度首个有效点对齐训练段终点（P0-2 walk-forward）。
+
+    背景：统一 ``int(N * train_frac)`` 会把起点较晚的维度（如 C6/C7/news 在
+    训练段之后才开始采集）整体推入 OOS，导致它们从未获得梯度。此函数把训练段
+    终点右移到「最晚维度起点 + min_train_samples」，同时保证至少留
+    ``min_oos_samples`` 给 OOS 禁训区。
+
+    Args:
+        presence: (N, K) 0/1 逐行维度可用性矩阵
+                  （可由 ``cross_attention_dimension_availability(raw, dims, None)`` 得到）。
+        train_frac: 全局基线训练比例（未对齐时 ``int(N*train_frac)``）。
+        min_train_samples: 每个维度在训练段内需保证的最少样本数。
+        min_oos_samples: 必须保留给 OOS 的最少样本数（防止对齐吃光 OOS）。
+
+    Returns:
+        train_end（``1 ≤ train_end ≤ N - min_oos_samples``）。
+    """
+    import numpy as np
+
+    arr = np.asarray(presence)
+    if arr.ndim != 2 or arr.shape[0] <= 0:
+        return 0
+    n = int(arr.shape[0])
+    aligned = max(1, int(n * float(train_frac)))
+    for k in range(arr.shape[1]):
+        nz = np.flatnonzero(arr[:, k] > 0)
+        if nz.size == 0:
+            continue
+        aligned = max(aligned, int(nz[0]) + int(min_train_samples))
+    cap = n - int(min_oos_samples) if min_oos_samples > 0 else n
+    cap = max(1, cap)
+    return max(1, min(aligned, cap))

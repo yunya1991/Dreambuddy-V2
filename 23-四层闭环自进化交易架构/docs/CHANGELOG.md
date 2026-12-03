@@ -1,7 +1,95 @@
 # 23-四层闭环自进化交易架构 — 变更日志
 
-> **版本**: v1.27 | **更新日期**: 2026-12-02
+> **版本**: v1.29 | **更新日期**: 2026-12-04
 > **定位**: 模块级变更日志，对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
+
+---
+
+## [v1.29] - 2026-12-04 (三维验证收口 + 云端候选训练落地方案)
+
+### 变更
+
+- **C6 overlay 复核（NO-GO）**：当前 252 天 OOS 的 `halving_cos∈[-0.796,-0.713]`，无相位符号变化；
+  缩放仅近似恒定降杠杆，过滤门退化。须接入 ≥4 年跨周期数据后重验，不在生产组合层启用。
+  证据：[RESULT-20261204-C6-overlay.md](./RESULT-20261204-C6-overlay.md)。
+- **news 回填复核（FEASIBLE）**：odaily 归档含 196,997 个唯一 id，覆盖 2022-12-31→2026-11-27；
+  原训练窗 90/90 天、15,790 条。方案仅回填 2026-10-01 前的 `social_volume/news_count_24h`，
+  按发布小时桶与 id 去重，幂等写入，写前备份；不回填口径不可复现的 `total_news_records`。
+  `news_backfill_dryrun.py` 新增显式 `--write`、时间边界拒绝、完整性检查与写后 20 点抽样校验；
+  4 项 PIT/边界/幂等测试通过，默认 dry-run 保持只读。
+  证据：[RESEARCH-20261204-news-backfill.md](./RESEARCH-20261204-news-backfill.md)。
+- **C7 dominance 复核（无长历史）**：唯一可用源仅 190 点/27 天，全市场总市值与 BTC 市值均无长序列，
+  不可派生；保持短源、只作推理侧信息，本轮候选训练排除，不伪造历史。
+  证据：[RESEARCH-20261204-c7-dominance.md](./RESEARCH-20261204-c7-dominance.md)。
+- **云端落地边界**：代码必须经本地→GitHub→云端同步；候选 ckpt 独立输出，首轮 dims 为
+  `C1,C2,C3,C6,news`。OOS 同时对比 online/prod、冻结 benchmark、candidate 并做逐维消融；
+  Sharpe/MDD/换手未全面优于基线或在线退化均禁止 promote。周期重训只产出候选并滚动复验，不自动上线。
+- **文档**：SPEC §8.4 新增三 Agent 结论与云端施工清单；FIXLIST §15、TECHNICAL_DESIGN §14、
+  ENGINEERING_INDEX 同步更新。
+
+---
+
+## [v1.28] - 2026-12-03 (Dimension-MoE P1 落实现状 + C6/C7/news 数据诊断)
+
+### 变更
+
+- **P1 实现（本地，未晋级）**：`NeuralSDEModel` 新增 `_DimensionMoEDriftNet`（shared + 按维残差专家、
+  zero-init、availability mask、balance/diversity/sparsity 辅助损失）；`online_trainer` 接入辅助损失；
+  `finetune_gating.py` 增 `--dimension-moe/--dims/--ablate/--residual-l2-weight` 等参数；
+  `oos_router_ab.py` 增 shared-only / shared+equal / shared+learned 对赌 arms 与逐维消融。
+- **P1 门禁结论**：60 origins × 200 paths × H20 对赌，learned Sharpe 1.5708 < prod 2.0396、
+  MAE 235.46 > 224.57，专家最大相关 0.99999，逐维消融 ΔSharpe 全 0 → `promote=False`，
+  保留 soft 等权，P2 不启动。
+- **数据诊断**：C6/C7/news 并非无 alpha，而是训练段（截止约 2026-09-18）内无样本；新增
+  `docs/RESEARCH-20261203-C6C7news-data-dimension.md` 与 `scripts/audit_factor_coverage.py`（只读覆盖审计）。
+- **P0 数据层（P0-1/P0-2/P0-4）**：新增 `scripts/export_factor_panel.py`（白名单整源导出、只读源库、幂等）；
+  `core/dimension_mapping.py` 增 `dim_start_aligned_train_end`（`finetune_gating.py --dim-start-align`，
+  维度起点对齐训练窗）；`core/exogenous_data_bridge.py` 增 `select_source_series`（ETF farside+etf_flow
+  拼接去重、LSR 单源、社媒单源）。均带单测（`test_export_factor_panel.py` / `test_dim_start_align.py` /
+  `test_factor_source_governance.py`）。
+- **P0 数据层（P0-3）**：新增 `scripts/build_long_history_price.py`（OHLC CSV → 收盘价 JSON，去重 +
+  连续/断档报告，输出新文件不覆盖 253d）；11 域 BTC_1H.csv 实跑 40,244 根 2022-05→2026-12 无断档；
+  单测 `test_build_long_history_price.py`。
+- **云端 P0 复核（只读）**：生产价格仅 6,072 根（253d），训练段截止≈2026-09-18；C6/C7/news 云端数据起点
+  09-28~11-05 全部晚于训练段，确认数据历史瓶颈在天端复现；P1 暂缓，先 P2-1 回填 / 长价格扩窗。
+- **C7 稳定币改绑长历史**：`stablecoin_total` 由 `stablecoins_top_10`（09-28 起）改绑
+  `stablecoin_supply/total_circulating_usd_bln`（云端 2023-08→2026-11，1,200 行），列宽不变；
+  新增绑定断言测试。
+- **P1-2 C6 价格派生特征（纯函数）**：新增 `core/cycle_price_features.py`（Mayer multiple / ATH drawdown /
+  减半相位 sin·cos / 已实现波动分位，均 PIT 安全、FAIL-OPEN）；**不改 36 列宽度**；单测
+  `test_cycle_price_features.py`（6 项，含前缀不变性验证无 look-ahead）。
+- **P1-2 IC 评估**：BTC 日线 2022-05→2026-12（1,678 根，非重叠采样）。`halving_cos` 在 h5/10/20
+  跨前后半同号，IC 0.137/0.140/0.163（h5 t=2.52、hit 0.57）；`mayer_multiple` 弱负同号；
+  `ath_drawdown`/波动分位/相位不稳定。结论：halving_cos 进入候选，其余暂缓。
+- **P2-2 FDR 复核**：block bootstrap(1000×, block=10) + BH-FDR（21 检验族）：`halving_cos` h5
+  CI[0.013,0.225]、名义 p=0.026，但 **FDR q=0.546 未通过**；h10/h20 CI 含 0；其余全不显著。
+  结论：halving_cos 仅名义显著，暂不接入训练。
+- **2017+ 重验（翻转结论）**：云端 `BTC_1D.csv`（binance，2017-08→2026-11，3,377 日线）重跑 bootstrap+FDR：
+  `halving_cos` h5 q=0.042（IC 0.125）、h20 q=0.042（IC 0.222）**通过 FDR**，h10 q=0.084 边缘；
+  波动分位/相位仍不显著。结论：halving_cos 为稳健候选，可进入 C6 面板；先前 1,678 样本失败系功效不足。
+- **C6 接入 halving_cos**：`build_exogenous_factors_for_cross_attention` 增 `PRICE_DERIVED_OVERRIDES`，
+  用价格派生减半周期余弦覆盖 C6 `reserve_risk` 占位列（原训练段恒 0），**列宽/列序不变**；
+  新增单测。未重训/未 promote/未部署，待模型 OOS 门禁。
+- **C6 OOS 门禁（本地，60 origins）**：新 C6 列重训候选 `shared+learned` Sharpe **0.8427 < prod 2.5978**，
+  MAE 250.17 > 228.89，`promote=False`；专家最大相关降至 **0.767**，C6 消融 ΔSharpe **+0.070**（正向但不足）。
+  保留 soft 等权、未部署。踩坑：零覆盖维度（C7/news）使 diversity 损失 NaN，重训须 `--dims` 仅含可用维 + 关 diversity。
+- **soft+C6 微调对照（决定性）**：soft 微调候选 MAE 392/330（15ep/2ep）vs prod 244；**关 C6 覆盖的对照同样退化**
+  （MAE 349，各 arm Sharpe/turnover 完全相同）→ 破坏来自**非 MoE 微调流程**（疑似目标/归一化与 eval 不一致），非 C6。
+  C6 增益"未被证明而非被证伪"。新增待办：排查该微调路径退化根因。prod 未动、未部署。
+- **微调退化根因定位**：`--lr 0` 对照候选≈prod（MAE 243.8 vs 244.2，Sharpe/换手相同）→ 保存/加载与评测忠实，
+  退化来自权重更新；C6 开/关候选指标完全一致→输出与因子无关、近常量。机制：`fine_tune` 每步 randn 随机
+  Euler rollout（20 步、步间不 detach）的 MSE 把确定性 drift 压向 0，eval 退化为 flat。修复方向：teacher-forcing/
+  确定性 rollout+detach，或冻结 drift 仅训因子 + 强化 EWC。
+- **修复 A 落地**：`online_trainer` 训练/Fisher/验证 rollout 改为确定性 Euler + 步间 detach，新增 2 条断言测试（39 项回归 + ruff 通过）。
+  修复后同流程 A/B（2ep,lr5e-6）：C6 开候选 MAE 286.8/Sharpe -0.147，C6 关 303.2/-0.288，prod 244/1.74 →
+  修复改善候选（330→287、349→303）且 **C6 同流程正贡献（MAE −16.3、Sharpe +0.14）**，但绝对仍 < prod、微调净负，promote=False。
+- **不劣化护栏**：非 MoE 也启用 val_split=0.15 best-state 还原（4ep,lr5e-6）：C6 开 MAE 227.2/Sharpe 0.410、C6 关 241.1/0.700，prod 244/1.74。
+  护栏消除 MAE 退化（候选 MAE≤prod），但 **Sharpe 仍远低**→MSE 微调侵蚀交易边际（MAE≠Sharpe）。gate 仍 promote=False；下一步改 utility_loss 或 C6 组合层 overlay。
+- **效用微调 A/B**（utility-loss-weight=0.3）：C6 开 Sharp​e 0.689、C6 关 0.373（prod 1.74），仍远低；零样本 prod±C6 列近无差异。
+  总结论：halving_cos 有统计 IC 但**当前架构无可利用模型级增益**，只能作组合层 overlay。prod 未动、未部署。
+- **文档**：SPEC-DimensionMoE 增 §1.4（训练窗/导出范围/多源/PIT）与 §8 施工清单（P0-1..P2-3 状态）；
+  FIXLIST §15 状态同步；TECHNICAL_DESIGN 增 §14 维度数据生命周期。
+- **未晋级/未部署**：本次只落本地实现与门禁证据，未替换生产 ckpt、未重启服务、未部署云端。
 
 ---
 

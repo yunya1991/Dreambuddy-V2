@@ -110,6 +110,68 @@ def test_fine_tune_changes_weights():
     assert changed, "fine_tune 后权重应该变化"
 
 
+def test_fine_tune_rollout_deterministic_no_randn(monkeypatch):
+    """修复 A：训练 rollout 必须确定性（不再每步 torch.randn_like）。"""
+    try:
+        import torch
+    except ImportError:
+        pytest.skip("torch not available")
+
+    from dreambuddy_evolution.core.neural_sde_model import NeuralSDEModel
+    from dreambuddy_evolution.core.online_trainer import NeuralSDEOnlineTrainer
+
+    model = NeuralSDEModel(device="cpu", n_regimes=3)
+    model._activated = True
+    model._sample_count = 5000
+    trainer = NeuralSDEOnlineTrainer(base_model=model, fine_tune_lr=1e-5)
+    np.random.seed(42)
+    closes = np.cumsum(np.random.randn(1500)) + 50000.0
+    regimes = np.zeros(1500, dtype=int)
+
+    calls = {"n": 0}
+    orig = torch.randn_like
+
+    def _spy(*a, **k):
+        calls["n"] += 1
+        return orig(*a, **k)
+
+    monkeypatch.setattr(torch, "randn_like", _spy)
+    trainer.fine_tune(closes, regime_labels=regimes, epochs=1)
+    assert calls["n"] == 0, f"训练 rollout 应为确定性，却调用 randn_like {calls['n']} 次"
+
+
+def test_fine_tune_rollout_detaches_between_steps():
+    """修复 A：rollout 步间应 detach，避免多步梯度累积爆炸。"""
+    try:
+        import torch  # noqa: F401
+    except ImportError:
+        pytest.skip("torch not available")
+
+    from dreambuddy_evolution.core.neural_sde_model import NeuralSDEModel
+    from dreambuddy_evolution.core.online_trainer import NeuralSDEOnlineTrainer
+
+    model = NeuralSDEModel(device="cpu", n_regimes=3)
+    model._activated = True
+    model._sample_count = 5000
+    trainer = NeuralSDEOnlineTrainer(base_model=model, fine_tune_lr=1e-5)
+    np.random.seed(42)
+    closes = np.cumsum(np.random.randn(1500)) + 50000.0
+    regimes = np.zeros(1500, dtype=int)
+
+    seen: list[bool] = []
+    orig_f = model.f
+
+    def _rec(t, y):
+        seen.append(bool(y.requires_grad))
+        return orig_f(t, y)
+
+    model.f = _rec
+    trainer.fine_tune(closes, regime_labels=regimes, epochs=1)
+    assert seen, "rollout 未调用 model.f"
+    assert seen[0] is False
+    assert all(v is False for v in seen), "rollout 步间应 detach，但后续步输入仍带梯度"
+
+
 def test_rolling_window_truncates_old_data():
     """P0.1-T2.1: rolling_window 截断过旧数据."""
     try:

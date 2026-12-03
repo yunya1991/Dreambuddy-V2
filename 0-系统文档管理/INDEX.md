@@ -163,10 +163,15 @@
 
 | 文档 | 路径 | 版本 |
 |------|------|------|
-| 技术设计 | [23-四层闭环自进化交易架构/docs/TECHNICAL_DESIGN.md](../23-四层闭环自进化交易架构/docs/TECHNICAL_DESIGN.md) | v1.13 |
+| 技术设计 | [23-四层闭环自进化交易架构/docs/TECHNICAL_DESIGN.md](../23-四层闭环自进化交易架构/docs/TECHNICAL_DESIGN.md) | v1.16 |
 | 接口规格 | [23-四层闭环自进化交易架构/docs/API_SPEC.md](../23-四层闭环自进化交易架构/docs/API_SPEC.md) | v1.1 |
-| 变更日志 | [23-四层闭环自进化交易架构/docs/CHANGELOG.md](../23-四层闭环自进化交易架构/docs/CHANGELOG.md) | v1.16 |
+| 变更日志 | [23-四层闭环自进化交易架构/docs/CHANGELOG.md](../23-四层闭环自进化交易架构/docs/CHANGELOG.md) | v1.29 |
 | SPEC | `2-KNOWLEDGE/_analysis/SPEC-交易知识构建双通道方案.md`（目录被 gitignore，本地草稿） | v1.0（已完成） |
+| SPEC（Dimension-MoE） | [23-四层闭环自进化交易架构/docs/SPEC-DimensionMoE-20261203.md](../23-四层闭环自进化交易架构/docs/SPEC-DimensionMoE-20261203.md) | 2026-12-04（含云端候选训练清单） |
+| C6/C7/news 数据诊断 | [23-四层闭环自进化交易架构/docs/RESEARCH-20261203-C6C7news-data-dimension.md](../23-四层闭环自进化交易架构/docs/RESEARCH-20261203-C6C7news-data-dimension.md) | 2026-12-03 |
+| C6 overlay 回测 | [23-四层闭环自进化交易架构/docs/RESULT-20261204-C6-overlay.md](../23-四层闭环自进化交易架构/docs/RESULT-20261204-C6-overlay.md) | 2026-12-04（NO-GO） |
+| news 历史回填 | [23-四层闭环自进化交易架构/docs/RESEARCH-20261204-news-backfill.md](../23-四层闭环自进化交易架构/docs/RESEARCH-20261204-news-backfill.md) | 2026-12-04（FEASIBLE） |
+| C7 dominance 数据核查 | [23-四层闭环自进化交易架构/docs/RESEARCH-20261204-c7-dominance.md](../23-四层闭环自进化交易架构/docs/RESEARCH-20261204-c7-dominance.md) | 2026-12-04（无长历史） |
 | SPEC（做空疏通） | [23-四层闭环自进化交易架构/docs/SPEC-自进化系统做空能力疏通探讨.md](../23-四层闭环自进化交易架构/docs/SPEC-自进化系统做空能力疏通探讨.md) | v0.2（执行层集成完成 2026-10-09） |
 | REA设计增强任务 | [23-四层闭环自进化交易架构/docs/REA设计增强任务清单.md](../23-四层闭环自进化交易架构/docs/REA设计增强任务清单.md) | v1.0（T2.1-T2.3完成 2026-10-10） |
 | SPEC（金融逆向推导） | [23-四层闭环自进化交易架构/docs/SPEC-金融逆向推导子系统.md](../23-四层闭环自进化交易架构/docs/SPEC-金融逆向推导子系统.md) | v0.1（P0 ReverseDeriver完成 2026-10-10） |
@@ -338,7 +343,7 @@
 | 人机协作 | [8-FEISHU/README.md](../8-FEISHU/README.md) · [6-TRADING/scripts/feishu_notify.py](../6-TRADING/scripts/feishu_notify.py) |
 | RAG检索 | [2-KNOWLEDGE/9-RAG-INFRA/INDEX.md](../2-KNOWLEDGE/9-RAG-INFRA/INDEX.md) v2.0 |
 | 交易知识 | [2-KNOWLEDGE/1-TRADING/经典模式/](../2-KNOWLEDGE/1-TRADING/经典模式/) · [2-KNOWLEDGE/1-TRADING/硬约束总表.md](../2-KNOWLEDGE/1-TRADING/硬约束总表.md) |
-| 自进化 | [23-四层闭环自进化交易架构/docs/TECHNICAL_DESIGN.md](../23-四层闭环自进化交易架构/docs/TECHNICAL_DESIGN.md) v1.13 · [23-四层闭环自进化交易架构/docs/CHANGELOG.md](../23-四层闭环自进化交易架构/docs/CHANGELOG.md) v1.16 |
+| 自进化 | [23-四层闭环自进化交易架构/docs/TECHNICAL_DESIGN.md](../23-四层闭环自进化交易架构/docs/TECHNICAL_DESIGN.md) v1.16 · [23-四层闭环自进化交易架构/docs/CHANGELOG.md](../23-四层闭环自进化交易架构/docs/CHANGELOG.md) v1.29 |
 | 双决策链 | [49-交易框架协议/SPEC.md](../49-交易框架协议/SPEC.md) v0.14.3 · [50-NN主矛盾评估器/SPEC.md](../50-NN主矛盾评估器/SPEC.md) v0.2.1 · [ADR-0002](../49-交易框架协议/docs/adr/ADR-0002-dual-decision-chain.md) |
 | 辩论系统 | `.trae/documents/debate-engine-v2-spec.md` v2.0 · `.trae/documents/debate-adjudication-training-spec.md` v1.2 · **jev集成SPEC v1.1**（以上均为本地草稿，`.trae/` 不入库） |
 | Jev 决策模型 | `.trae/documents/debate-jev-integration-spec.md`（本地草稿） v1.1 · `1-ARCHITECTURE/dream-harness-bridge/packages/python-server/{debate_quality_gate,adjudication_validator,jev_score_supplement,jev_preference_judge}.py` |

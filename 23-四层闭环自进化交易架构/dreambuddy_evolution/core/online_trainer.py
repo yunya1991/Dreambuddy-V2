@@ -13,7 +13,6 @@ EWC (Elastic Weight Consolidation):
 from __future__ import annotations
 
 import logging
-import math
 from datetime import datetime
 from typing import Any, Optional
 
@@ -22,6 +21,69 @@ import numpy as np
 from .neural_sde_model import NeuralSDEModel, NeuralSDETrainer
 
 logger = logging.getLogger(__name__)
+
+
+def trading_utility_loss(
+    path: Any,
+    targets: Any,
+    s0: Any,
+    temperature: float = 2.0,
+    turnover_weight: float = 0.1,
+    drawdown_weight: float = 0.05,
+    eps: float = 1e-6,
+):
+    """可微交易效用损失（返回负效用，越小越好）.
+
+    把路径 MSE 目标替换为「软仓位 × 实现收益 - 换手惩罚 - 回撤惩罚」：
+
+      r_pred_t = path_t - s0          (归一化价格差, 与真实收益成正比)
+      pos_t    = tanh(temperature * r_pred_t / scale)
+      utility  = mean(pos_t * Δr_real_t)
+                 - turnover_weight * mean(|pos_t - pos_{t-1}|)
+                 - drawdown_weight * mean(max_drawdown(cum_pnl))
+
+    path/targets 均为模型内部归一化价格（同一仿射变换），差值保留真实收益
+    的符号与相对幅度，可直接用于仓位决策；targets/s0 会被 detach。
+
+    Args:
+        path: (B, H) 预测价格路径（需要梯度）
+        targets: (B, H) 实现价格（无梯度）
+        s0: (B, 1) 路径起点价格
+        temperature: 仓位映射斜率
+        turnover_weight: 换手惩罚权重
+        drawdown_weight: 回撤惩罚权重
+        eps: 数值下限
+
+    Returns:
+        scalar tensor（负效用；零仓位/零收益时为 0）
+    """
+    import torch
+
+    path = torch.as_tensor(path)
+    targets = torch.as_tensor(targets, dtype=path.dtype).detach()
+    s0 = torch.as_tensor(s0, dtype=path.dtype).detach()
+    if path.size(1) < 2:
+        return path.sum() * 0.0
+
+    r_pred = path - s0
+    r_real = targets - s0
+    scale = r_pred.detach().abs().mean().clamp_min(eps)
+    positions = torch.tanh(float(temperature) * r_pred / scale)
+
+    step_positions = positions[:, 1:]
+    step_real = torch.diff(r_real, dim=1)
+    pnl = step_positions * step_real
+
+    turnover = (positions[:, 1:] - positions[:, :-1]).abs().mean()
+    cumulative_pnl = torch.cumsum(pnl, dim=1)
+    running_max = torch.cummax(cumulative_pnl, dim=1).values
+    drawdown = (running_max - cumulative_pnl).clamp_min(0.0)
+    drawdown_penalty = drawdown.max(dim=1).values.mean()
+
+    utility = (
+        pnl.mean() - float(turnover_weight) * turnover - float(drawdown_weight) * drawdown_penalty
+    )
+    return -utility
 
 
 class NeuralSDEOnlineTrainer:
@@ -45,6 +107,17 @@ class NeuralSDEOnlineTrainer:
         ewc_lambda: float = 1000.0,
         retrain_interval_days: int = 90,
         gating_loss_weight: float = 0.0,
+        balance_loss_weight: float = 0.0,
+        diversity_loss_weight: float = 0.0,
+        sparsity_loss_weight: float = 0.0,
+        residual_l2_weight: float = 0.0,
+        concentration_loss_weight: float = 0.0,
+        val_split: float = 0.0,
+        patience: int = 0,
+        utility_loss_weight: float = 0.0,
+        utility_temperature: float = 2.0,
+        utility_turnover_weight: float = 0.1,
+        utility_drawdown_weight: float = 0.05,
     ):
         self.model = base_model
         self.fine_tune_lr = float(fine_tune_lr)
@@ -53,6 +126,20 @@ class NeuralSDEOnlineTrainer:
         self.retrain_interval_days = int(retrain_interval_days)
         # 路线②：增量微调时的门控监督损失权重（CE router→regime，默认 0 向后兼容）
         self.gating_loss_weight = float(gating_loss_weight)
+        self.balance_loss_weight = float(balance_loss_weight)
+        self.diversity_loss_weight = float(diversity_loss_weight)
+        self.sparsity_loss_weight = float(sparsity_loss_weight)
+        # P1.1: 残差幅度约束与验证集早停（防止残差专家拟合单条已实现路径）
+        self.residual_l2_weight = float(residual_l2_weight)
+        self.concentration_loss_weight = float(concentration_loss_weight)
+        self.val_split = float(val_split)
+        self.patience = int(patience)
+        # P2: 交易效用微调（软仓位 × 实现收益 - 换手 - 回撤，默认 0 = 纯 MSE）
+        self.utility_loss_weight = float(utility_loss_weight)
+        self.utility_temperature = float(utility_temperature)
+        self.utility_turnover_weight = float(utility_turnover_weight)
+        self.utility_drawdown_weight = float(utility_drawdown_weight)
+        self._last_dimension_moe_losses: dict[str, float] = {}
 
         # EWC 状态: Fisher 信息和最优参数 (full retrain 后更新)
         self._fisher: dict[str, Any] = {}
@@ -137,9 +224,11 @@ class NeuralSDEOnlineTrainer:
 
             path = torch.zeros(1, horizon)
             for t_step in range(horizon):
+                # 修复 A：Fisher 估计同样确定性 + 步间 detach（避免多步梯度污染）
                 drift = model.f(float(t_step), y)
-                y = y + drift
-                path[:, t_step] = y.squeeze(-1)
+                pred = y + drift
+                path[:, t_step] = pred.squeeze(-1)
+                y = pred.detach()
 
             model._current_log_sig = None
             model._current_regime = None
@@ -212,6 +301,55 @@ class NeuralSDEOnlineTrainer:
         logger.warning("[NeuralSDE-Online] FAIL-OPEN: 回退到上次 full retrain 权重")
 
     # ------------------------------------------------------------------
+    # P1 Dimension-MoE 辅助损失
+    # ------------------------------------------------------------------
+    def _fine_tune_parameters(self):
+        if getattr(self.model, "use_dimension_moe", False):
+            return list(self.model.drift_net.specialists.parameters()) + list(
+                self.model.drift_net.gate.parameters()
+            )
+        return list(self.model.drift_net.parameters()) + list(self.model.diffusion_net.parameters())
+
+    def _dimension_moe_regularization(self):
+        drift_net = self.model.drift_net
+        zero = next(drift_net.parameters()).new_tensor(0.0)
+        total_weight = (
+            self.balance_loss_weight
+            + self.diversity_loss_weight
+            + self.sparsity_loss_weight
+            + self.residual_l2_weight
+            + self.concentration_loss_weight
+        )
+        if total_weight <= 0 or not hasattr(drift_net, "auxiliary_losses"):
+            return zero
+        if (
+            getattr(drift_net, "_last_dimension_weights", None) is None
+            or getattr(drift_net, "_last_specialist_drifts", None) is None
+        ):
+            return zero
+        losses = drift_net.auxiliary_losses()
+        self._last_dimension_moe_losses = {
+            name: float(value.detach()) for name, value in losses.items()
+        }
+        residual = losses.get("residual_l2")
+        if residual is not None:
+            self._last_dimension_moe_losses["residual_l2"] = float(residual.detach())
+        concentration = losses.get("concentration")
+        if concentration is not None:
+            self._last_dimension_moe_losses["concentration"] = float(concentration.detach())
+        return (
+            self.balance_loss_weight * losses["balance"]
+            + self.diversity_loss_weight * losses["diversity"]
+            + self.sparsity_loss_weight * losses["sparse"]
+            + (self.residual_l2_weight * residual if residual is not None else zero)
+            + (
+                self.concentration_loss_weight * concentration
+                if concentration is not None
+                else zero
+            )
+        )
+
+    # ------------------------------------------------------------------
     # 在线 fine-tune
     # ------------------------------------------------------------------
     def fine_tune(
@@ -242,6 +380,8 @@ class NeuralSDEOnlineTrainer:
 
         # 路线②：router 微调用 soft（让所有 expert 得梯度，学 regime 判别、防塌缩）
         if routing and getattr(self.model, "drift_net", None) is not None:
+            if getattr(self.model, "use_dimension_moe", False):
+                self.model.drift_net.shared_net.routing = "soft"
             self.model.drift_net.routing = routing
             self.model.moe_routing = routing
 
@@ -278,17 +418,29 @@ class NeuralSDEOnlineTrainer:
             return {"status": "insufficient_samples", "n_windows": len(windows)}
 
         # EWC fine-tune 循环
+        trainable = self._fine_tune_parameters()
         optimizer = torch.optim.Adam(
-            list(self.model.drift_net.parameters()) + list(self.model.diffusion_net.parameters()),
+            trainable,
             lr=self.fine_tune_lr,
         )
 
+        # P1.1: 时间留出验证集（prepare_data 结果按时间排序，取尾部）
+        val_windows = []
+        if self.val_split > 0 and len(windows) >= 20:
+            n_val = max(1, int(len(windows) * self.val_split))
+            val_windows = windows[-n_val:]
+            windows = windows[:-n_val]
+
         np.random.shuffle(windows)
         total_loss = 0.0
+        total_utility = 0.0
         n_batches = 0
         bs = trainer.batch_size
         dt = 1.0
-        sqrt_dt = math.sqrt(dt)
+
+        best_val = float("inf")
+        best_state = None
+        stale_epochs = 0
 
         for epoch in range(epochs):  # noqa: B007
             for i in range(0, len(windows), bs):
@@ -314,7 +466,8 @@ class NeuralSDEOnlineTrainer:
                     regime_arr = np.array([reg for _, _, _, reg in batch], dtype=np.int64)
                     factor_arr = None
 
-                y = torch.tensor(s0_arr)
+                s0_t = torch.tensor(s0_arr)
+                y = s0_t
                 targets = torch.tensor(tgt_arr)
                 log_sig_t = torch.tensor(log_sig_arr)
 
@@ -342,11 +495,13 @@ class NeuralSDEOnlineTrainer:
 
                 path = torch.zeros(batch_size, trainer.horizon)
                 for t_step in range(trainer.horizon):
+                    # 修复 A：确定性 Euler（z=0）+ 步间 detach。
+                    # 原随机 rollout（每步 randn、步间不 detach）会让噪声主导梯度，
+                    # 把确定性 drift 压向 0，导致 eval 退化为"预测不动"。
                     drift = self.model.f(float(t_step), y)
-                    diff = self.model.g(float(t_step), y)
-                    z = torch.randn_like(y)
-                    y = y + drift * dt + diff * sqrt_dt * z
-                    path[:, t_step] = y.squeeze(-1)
+                    pred = y + drift * dt
+                    path[:, t_step] = pred.squeeze(-1)
+                    y = pred.detach()
 
                 self.model._current_log_sig = None
                 self.model._current_regime = None
@@ -367,21 +522,137 @@ class NeuralSDEOnlineTrainer:
                             logits, reg_target
                         )
 
+                if getattr(self.model, "use_dimension_moe", False):
+                    loss = loss + self._dimension_moe_regularization()
+
+                if self.utility_loss_weight > 0:
+                    utility_loss = trading_utility_loss(
+                        path,
+                        targets,
+                        s0_t,
+                        temperature=self.utility_temperature,
+                        turnover_weight=self.utility_turnover_weight,
+                        drawdown_weight=self.utility_drawdown_weight,
+                    )
+                    loss = loss + self.utility_loss_weight * utility_loss
+                    total_utility += float(utility_loss.item())
+
                 optimizer.zero_grad()
                 loss.backward()
+                torch.nn.utils.clip_grad_norm_(trainable, 1.0)
                 optimizer.step()
 
                 total_loss += float(loss.item())
                 n_batches += 1
 
+            if val_windows:
+                val_loss = self._evaluate_windows(val_windows, trainer)
+                if val_loss < best_val - 1e-9:
+                    best_val = val_loss
+                    best_state = [p.detach().clone() for p in trainable]
+                    stale_epochs = 0
+                else:
+                    stale_epochs += 1
+                    if self.patience > 0 and stale_epochs >= self.patience:
+                        logger.info("[P1.1] 验证集连续 %d 轮未改善，早停", stale_epochs)
+                        break
+
+        if best_state is not None:
+            with torch.no_grad():
+                for param, saved in zip(trainable, best_state, strict=True):
+                    param.copy_(saved)
+
         avg_loss = total_loss / max(n_batches, 1)
+        residual_mean_abs = None
+        specialist_drifts = getattr(self.model.drift_net, "_last_specialist_drifts", None)
+        if specialist_drifts is not None:
+            residual_mean_abs = float(specialist_drifts.detach().abs().mean())
         return {
             "status": "ok",
             "n_windows": len(windows),
             "final_loss": avg_loss,
             "epochs": epochs,
             "ewc_lambda": self.ewc_lambda,
+            "dimension_moe_losses": self._last_dimension_moe_losses,
+            "dimension_residual_mean_abs": residual_mean_abs,
+            "validation_loss": best_val if best_state is not None else None,
+            "utility_loss": (
+                total_utility / max(n_batches, 1) if self.utility_loss_weight > 0 else None
+            ),
         }
+
+    def _evaluate_windows(self, windows: list[tuple], trainer) -> float:
+        """P1.1: 固定噪声种子下的验证集 MSE，用于早停选择."""
+        torch = self._torch
+        if not windows:
+            return float("inf")
+        bs = trainer.batch_size
+        dt = 1.0
+        total = 0.0
+        count = 0
+        torch_state = torch.get_rng_state()
+        np_state = np.random.get_state()
+        torch.manual_seed(1234)
+        np.random.seed(1234)
+        with torch.no_grad():
+            for i in range(0, len(windows), bs):
+                batch = windows[i : i + bs]
+                batch_size = len(batch)
+                n_fields = len(batch[0])
+                has_factors = n_fields >= 5
+                if has_factors:
+                    s0_arr = np.array([[inp[-1]] for inp, _, _, _, _ in batch], dtype=np.float32)
+                    tgt_arr = np.array([tgt for _, tgt, _, _, _ in batch], dtype=np.float32)
+                    log_sig_arr = np.array([ls for _, _, ls, _, _ in batch], dtype=np.float32)
+                    regime_arr = np.array([reg for _, _, _, reg, _ in batch], dtype=np.int64)
+                    factor_arr = np.array([f for _, _, _, _, f in batch], dtype=np.float32)
+                else:
+                    s0_arr = np.array([[inp[-1]] for inp, _, _, _ in batch], dtype=np.float32)
+                    tgt_arr = np.array([tgt for _, tgt, _, _ in batch], dtype=np.float32)
+                    log_sig_arr = np.array([ls for _, _, ls, _ in batch], dtype=np.float32)
+                    regime_arr = np.array([reg for _, _, _, reg in batch], dtype=np.int64)
+                    factor_arr = None
+
+                y = torch.tensor(s0_arr)
+                targets = torch.tensor(tgt_arr)
+                log_sig_t = torch.tensor(log_sig_arr)
+                n_regimes = getattr(self.model, "n_regimes", 3)
+                if n_regimes > 0:
+                    regime_clamped = np.clip(regime_arr, 0, n_regimes - 1)
+                    regime_onehot = torch.zeros(batch_size, n_regimes)
+                    regime_onehot.scatter_(1, torch.tensor(regime_clamped).unsqueeze(1), 1.0)
+                else:
+                    regime_onehot = None
+                factor_t = None
+                if factor_arr is not None and factor_arr.size > 0:
+                    factor_t = torch.tensor(factor_arr, dtype=torch.float32)
+                    if factor_t.dim() == 1:
+                        factor_t = factor_t.view(batch_size, -1)
+                    if factor_t.dim() == 2:
+                        factor_t = factor_t.unsqueeze(-1)
+
+                self.model._current_log_sig = log_sig_t
+                self.model._current_regime = regime_onehot
+                self.model._current_transition = None
+                self.model._current_exogenous_factors = factor_t
+                path = torch.zeros(batch_size, trainer.horizon)
+                for t_step in range(trainer.horizon):
+                    # 修复 A：确定性 Euler（z=0）+ 步间 detach。
+                    # 原随机 rollout（每步 randn、步间不 detach）会让噪声主导梯度，
+                    # 把确定性 drift 压向 0，导致 eval 退化为"预测不动"。
+                    drift = self.model.f(float(t_step), y)
+                    pred = y + drift * dt
+                    path[:, t_step] = pred.squeeze(-1)
+                    y = pred.detach()
+                self.model._current_log_sig = None
+                self.model._current_regime = None
+                self.model._current_transition = None
+                self.model._current_exogenous_factors = None
+                total += float(torch.nn.functional.mse_loss(path, targets)) * batch_size
+                count += batch_size
+        torch.set_rng_state(torch_state)
+        np.random.set_state(np_state)
+        return total / max(count, 1)
 
     # ------------------------------------------------------------------
     # Full retrain (每季度)
