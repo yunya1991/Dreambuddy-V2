@@ -124,6 +124,202 @@ HOT_NEWS_WINDOW_H = 24
 HOT_NEWS_CLUSTER_WINDOW_H = 48
 HOT_NEWS_TOP_N = 50
 
+# ── B2/B3：crypto 识别 / 排序加成 / 跨源聚类（SPEC §10 P1 提升为本轮）──
+# 顶层 crypto topic（news_taxonomy）
+CRYPTO_TOPICS = {"crypto_reg"}
+CRYPTO_SYMBOLS = {"BTC", "ETH", "SOL", "XRP", "ADA", "DOGE", "CRYPTO"}
+# 强密码学术语（与 29 event_asset_matrix 对齐；命中即 crypto 侧 + 额外加成）
+CRYPTO_STRONG_TERMS = (
+    "密码学",
+    "格密码",
+    "后量子",
+    "抗量子",
+    "pqc",
+    "ml-kem",
+    "ml-dsa",
+    "加密算法",
+    "密码技术",
+    "加密技术",
+    "cryptographic",
+    "cryptography",
+    "量子密码",
+)
+# 泛 crypto 术语（识别 crypto 条目 / 聚类归并）
+CRYPTO_GENERIC_TERMS = (
+    "比特币",
+    "以太坊",
+    "加密货币",
+    "加密资产",
+    "数字资产",
+    "稳定币",
+    "币安",
+    "coinbase",
+    "交易所",
+    "链上",
+    "crypto",
+    "bitcoin",
+    "ethereum",
+    "solana",
+    "ripple",
+    "xrp",
+    "btc",
+    "eth",
+    "usdt",
+    "usdc",
+)
+# 币种别名归一化（聚类时扩展，提升跨源 / 跨语言标题重叠）
+_COIN_ALIASES = {
+    "比特币": "btc",
+    "bitcoin": "btc",
+    "btc": "btc",
+    "xbt": "btc",
+    "以太坊": "eth",
+    "ethereum": "eth",
+    "eth": "eth",
+    "ether": "eth",
+    "solana": "sol",
+    "sol": "sol",
+    "ripple": "xrp",
+    "xrp": "xrp",
+    "cardano": "ada",
+    "ada": "ada",
+    "dogecoin": "doge",
+    "doge": "doge",
+}
+# B2 加成与 B3 聚类阈值 / 保留位（env 可覆盖，便于云端回放标定）
+CRYPTO_IMPORTANCE_BOOST = float(os.environ.get("EVENT_NEWS_CRYPTO_BOOST", "28"))
+CRYPTOGRAPHIC_IMPORTANCE_BOOST = float(os.environ.get("EVENT_NEWS_CRYPTOGRAPHIC_BOOST", "12"))
+CRYPTO_MERGE_JACCARD = float(os.environ.get("EVENT_NEWS_CRYPTO_MERGE_JACCARD", "0.15"))
+CRYPTO_MERGE_TOKEN_JACCARD = float(os.environ.get("EVENT_NEWS_CRYPTO_MERGE_TOKEN_JACCARD", "0.20"))
+CRYPTO_TOP_RESERVED = int(os.environ.get("EVENT_NEWS_CRYPTO_RESERVED", "5"))
+
+
+def _title_hits(text, terms):
+    hay = str(text or "").lower()
+    return any(t.lower() in hay for t in terms)
+
+
+def _is_cryptographic_title(title):
+    return _title_hits(title, CRYPTO_STRONG_TERMS)
+
+
+def _is_crypto_title(title):
+    return _title_hits(title, CRYPTO_STRONG_TERMS + CRYPTO_GENERIC_TERMS)
+
+
+def _crypto_primary(title, symbols):
+    """crypto 主标的 canonical（BTC/ETH/…/CRYPTO）；非 crypto 返回 None。"""
+    for s in symbols or []:
+        up = str(s).strip().upper()
+        if up in CRYPTO_SYMBOLS and up != "CRYPTO":
+            return up
+    hay = str(title or "").lower()
+    for alias, canon in _COIN_ALIASES.items():
+        if alias in hay:
+            return canon.upper()
+    return "CRYPTO" if _is_crypto_title(title) else None
+
+
+def _entry_is_crypto(title, topic, symbols):
+    if topic in CRYPTO_TOPICS:
+        return True
+    syms = {str(s).strip().upper() for s in (symbols or [])}
+    if syms & CRYPTO_SYMBOLS:
+        return True
+    return _is_crypto_title(title)
+
+
+def _expand_coin_aliases(norm_text):
+    """归一化标题中的币种别名 → canonical token，提升跨源重叠。"""
+    s = str(norm_text or "")
+    for alias, canon in _COIN_ALIASES.items():
+        s = s.replace(alias, canon)
+    return s
+
+
+# B3：跨概念 / 跨语言 token 归一化（英文用 token-set Jaccard，char-gram 对英文措辞不敏感）
+_CRYPTO_TERM_ALIASES = {"cryptography": "crypto", "密码学": "加密", "量子": "quantum"}
+_CRYPTO_STOPWORDS = {
+    "the",
+    "on",
+    "and",
+    "of",
+    "in",
+    "for",
+    "to",
+    "a",
+    "is",
+    "at",
+    "with",
+    "amid",
+    "amidst",
+    "by",
+    "from",
+    "as",
+    "its",
+    "it",
+    "be",
+    "are",
+    "was",
+    "were",
+    "an",
+    "this",
+    "that",
+    "will",
+    "has",
+    "have",
+    "had",
+    "not",
+    "no",
+    "but",
+    "or",
+    "after",
+    "before",
+    "over",
+    "into",
+    "than",
+    "的",
+    "了",
+    "在",
+    "与",
+    "及",
+    "或",
+    "后",
+    "前",
+    "中",
+    "上",
+    "下",
+    "为",
+    "是",
+    "被",
+    "将",
+    "已",
+    "曾",
+    "可",
+    "能",
+    "会",
+    "要",
+    "把",
+    "对",
+    "从",
+    "到",
+    "向",
+    "按",
+    "于",
+    "等",
+    "则",
+}
+
+
+def _crypto_token_set(title):
+    """标题 → 去停用词 + 别名归一后的 token 集合（用于英文跨措辞同事件判重）。"""
+    text = _expand_coin_aliases(str(title or "").lower())
+    for k, v in _CRYPTO_TERM_ALIASES.items():
+        text = text.replace(k, v)
+    toks = re.split(r"[\s\W_]+", text)
+    return {t for t in toks if len(t) >= 2 and t not in _CRYPTO_STOPWORDS}
+
+
 # 主题簇常量与 topic_of / topics_of 已迁至 news_taxonomy（本模块 re-export 保持旧接口）
 
 
@@ -188,12 +384,28 @@ def importance_parts(
 
 
 def importance(
-    published_at=None, etype="macro_other", sentiment=None, origin=None, source_count=1, now=None
+    published_at=None,
+    etype="macro_other",
+    sentiment=None,
+    origin=None,
+    source_count=1,
+    now=None,
+    topic=None,
+    title=None,
 ):
-    """importance = 100 × Σ(权重 × 分项)。"""
+    """importance = 100 × Σ(权重 × 分项)；B2 对 crypto / 密码学事件加 boost。"""
     parts = importance_parts(published_at, etype, sentiment, origin, source_count, now)
     total = sum(IMPORTANCE_WEIGHTS[k] * parts[k] for k in IMPORTANCE_WEIGHTS)
-    return round(100.0 * total, 1), parts
+    score = 100.0 * total
+    boost = 0.0
+    if topic in CRYPTO_TOPICS or _is_crypto_title(title):
+        boost += CRYPTO_IMPORTANCE_BOOST
+    if _is_cryptographic_title(title):
+        boost += CRYPTOGRAPHIC_IMPORTANCE_BOOST
+    if boost:
+        parts["crypto_boost"] = round(boost, 1)
+        score = min(99.0, score + boost)
+    return round(score, 1), parts
 
 
 # ── 去重：boilerplate 归一化 + 4-gram Jaccard / difflib ratio ──
@@ -311,7 +523,9 @@ def build_hot_news(
     for row, dt in _collect_rows(rows, now, cluster_window_h):
         title = _row_title(row) or _row_event_type(row)
         norm = normalize_title(title)
-        row_symbols = {str(s) for s in (row.get("symbols") or []) if s}
+        entry_syms_list = [str(s) for s in (row.get("symbols") or []) if s] or [
+            str(row.get("symbol") or "MACRO")
+        ]
         entries.append(
             {
                 "row": row,
@@ -320,23 +534,47 @@ def build_hot_news(
                 "title": title,
                 "norm": norm,
                 "grams": _ngrams(norm),
-                "symbols": row_symbols or {str(row.get("symbol") or "MACRO")},
+                # B3：币种别名扩展后的 grams（跨源 / 跨语言同事件提升重叠）
+                "grams_expanded": _ngrams(_expand_coin_aliases(norm)),
+                "symbols": set(entry_syms_list),
+                # B2/B3：crypto 识别与主标的分桶
+                "is_crypto": _entry_is_crypto(title, row.get("topic"), entry_syms_list),
+                "crypto_primary": _crypto_primary(title, entry_syms_list),
+                "crypto_tokens": _crypto_token_set(title),
             }
         )
     entries.sort(key=lambda e: e["ts"])
 
-    # 贪心聚类：同 type + symbols 有交集 + 文本相似
+    # 贪心聚类：
+    #   · 非 crypto：同 type + symbols 交集 + 文本相似（原逻辑，不变）
+    #   · crypto（B3）：同主标的 + （char-gram 扩展 Jaccard ≥ 阈值 或 token-set Jaccard ≥ 阈值），
+    #     放宽跨源 / 跨措辞同事件合并，使 source_count ≥ 2 → corroboration ≥ 0.815
     clusters = []
     for entry in entries:
         target = None
         for cluster in clusters:
-            if cluster["type"] != entry["type"]:
-                continue
-            if not (cluster["symbols"] & entry["symbols"]):
-                continue
-            if _similar(cluster["grams"], cluster["norm"], entry["grams"], entry["norm"]):
-                target = cluster
-                break
+            if entry["is_crypto"] and cluster["is_crypto"]:
+                if cluster["crypto_primary"] != entry["crypto_primary"]:
+                    continue
+                char_ok = (
+                    _jaccard(cluster["grams_expanded"], entry["grams_expanded"])
+                    >= CRYPTO_MERGE_JACCARD
+                )
+                token_ok = (
+                    _jaccard(cluster["crypto_tokens"], entry["crypto_tokens"])
+                    >= CRYPTO_MERGE_TOKEN_JACCARD
+                )
+                if char_ok or token_ok:
+                    target = cluster
+                    break
+            else:
+                if cluster["type"] != entry["type"]:
+                    continue
+                if not (cluster["symbols"] & entry["symbols"]):
+                    continue
+                if _similar(cluster["grams"], cluster["norm"], entry["grams"], entry["norm"]):
+                    target = cluster
+                    break
         if target is None:
             clusters.append(
                 {
@@ -344,6 +582,10 @@ def build_hot_news(
                     "symbols": set(entry["symbols"]),
                     "norm": entry["norm"],
                     "grams": entry["grams"],
+                    "is_crypto": entry["is_crypto"],
+                    "crypto_primary": entry["crypto_primary"],
+                    "grams_expanded": entry["grams_expanded"],
+                    "crypto_tokens": entry["crypto_tokens"],
                     "members": [entry],
                 }
             )
@@ -372,6 +614,8 @@ def build_hot_news(
                 origin=row.get("origin"),
                 source_count=source_count,
                 now=now,
+                topic=row.get("topic"),
+                title=member["title"],
             )
             if member["ts"] >= window_cutoff:
                 in_window.append(member)
@@ -443,12 +687,33 @@ def build_hot_news(
             }
         )
 
+    # B2：标记 crypto 条目并应用 top 保留位，避免高分宏观把 crypto 事件挤出热榜
+    for idx, it in enumerate(items):
+        it["_idx"] = idx
+        it["_is_crypto"] = _entry_is_crypto(it["title"], it.get("topic"), it.get("symbols"))
     items.sort(key=lambda x: (-x["importance"], -x["_ts"]))
-    top = []
-    for rank, item in enumerate(items[:top_n], start=1):
+    crypto_items = [it for it in items if it["_is_crypto"]]
+    want_reserved = min(CRYPTO_TOP_RESERVED, len(crypto_items))
+    top = list(items[:top_n])
+    if want_reserved:
+        in_top_count = sum(1 for it in top if it["_is_crypto"])
+        need = want_reserved - in_top_count
+        if need > 0:
+            in_top_idx = {it["_idx"] for it in top}
+            candidates = [it for it in crypto_items if it["_idx"] not in in_top_idx][:need]
+            non_crypto = sorted(
+                [it for it in top if not it["_is_crypto"]], key=lambda x: x["importance"]
+            )
+            for c in candidates:
+                if non_crypto:
+                    top.remove(non_crypto.pop(0))
+                    top.append(c)
+            top.sort(key=lambda x: (-x["importance"], -x["_ts"]))
+    for rank, item in enumerate(top, start=1):
         item.pop("_ts", None)
+        item.pop("_idx", None)
+        item.pop("_is_crypto", None)
         item["rank"] = rank
-        top.append(item)
 
     clusters_out = [
         {
@@ -739,7 +1004,13 @@ def _event_to_line(ev, scorer=_score_text, bodies=None):
     ts = ev.get("available_at") or ev.get("event_time") or ""
     origin = ev.get("source")
     imp, parts = importance(
-        published_at=ts, etype=etype, sentiment=sentiment, origin=origin, source_count=1
+        published_at=ts,
+        etype=etype,
+        sentiment=sentiment,
+        origin=origin,
+        source_count=1,
+        topic=(tags.get("topics") or [None])[0],
+        title=title,
     )
     return {
         "term": title[:80] or etype,

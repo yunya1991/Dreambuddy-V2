@@ -228,6 +228,9 @@ class EventGateRunner:
             "news": {
                 "window_h": 24,
                 "events": self._events_payload(track, targets),
+                "degraded": bool(track.degraded),
+                "degraded_reason": str(track.degraded_reason or ""),
+                "ingest_stats": dict(track.ingest_stats or {}),
             },
         }
         if regime_context is not None:

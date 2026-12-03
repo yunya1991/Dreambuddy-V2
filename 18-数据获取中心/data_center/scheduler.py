@@ -216,6 +216,34 @@ class CollectionScheduler:
                     ev.returncode,
                     (ev.stderr or ev.stdout).strip()[-200:],
                 )
+                # B1：crypto 新闻源补采（odaily/cointelegraph/crypto_rss）→ 同一 events.jsonl。
+                # env 门控 DC_ENABLE_CRYPTO_NEWS（默认 1）；DC_CRYPTO_NEWS_SOURCES 可覆盖子集。
+                # 单源 fail-open，本轮失败不影响 39 语义生成。
+                if os.environ.get("DC_ENABLE_CRYPTO_NEWS", "1") == "1":
+                    crypto_cmd = [
+                        sys.executable,
+                        "-m",
+                        "data_center.cli.collect_events",
+                        "--source",
+                        "crypto",
+                        "--days",
+                        "1",
+                    ]
+                    crypto_srcs = os.environ.get("DC_CRYPTO_NEWS_SOURCES", "").strip()
+                    if crypto_srcs:
+                        crypto_cmd += ["--sources", crypto_srcs]
+                    cv = subprocess.run(
+                        crypto_cmd,
+                        cwd=str(root),
+                        capture_output=True,
+                        text=True,
+                        timeout=600,
+                    )
+                    log.info(
+                        "crypto events collect rc=%s %s",
+                        cv.returncode,
+                        (cv.stderr or cv.stdout).strip()[-200:],
+                    )
                 if gen_script.is_file():
                     gen = subprocess.run(
                         [sys.executable, str(gen_script), "--source", "events"],

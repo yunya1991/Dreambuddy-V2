@@ -126,6 +126,7 @@ def build_news_digest(rows, now=None, window_days=DEFAULT_WINDOW_DAYS):
         origins = {str(m["row"].get("origin") or "unknown") for m in members}
         sentiment = row.get("sentiment")
         etype = _row_event_type(row)
+        topic = row.get("topic") or topic_of(rep["title"])
         score, parts = importance(
             published_at=row.get("timestamp"),
             etype=etype,
@@ -133,8 +134,9 @@ def build_news_digest(rows, now=None, window_days=DEFAULT_WINDOW_DAYS):
             origin=row.get("origin"),
             source_count=len(origins),
             now=now,
+            topic=topic,
+            title=rep["title"],
         )
-        topic = row.get("topic") or topic_of(rep["title"])
         block = _sentiment_block(sentiment)
         if block is None:
             unscored += 1

@@ -36,6 +36,7 @@ HALF_LIFE_BY_EVENT: dict[str, float] = {
     "geopolitical_conflict": 24.0,
     "macro_data": 24.0,
     "financial_stability": 72.0,
+    "crypto_specific": 12.0,
     "tech_upgrade": 48.0,
     "earnings": 120.0,
     "idiosyncratic_scandal": 120.0,

@@ -23,6 +23,8 @@ __all__ = [
     "EVENT_ASSET_MATRIX",
     "canonical_event_type",
     "infer_sub_type",
+    "is_cryptography_risk",
+    "cryptography_risk_severity",
     "sign",
     "class_directions",
     "is_tighten_only",
@@ -244,6 +246,60 @@ _KEYWORD_EVENT_TYPES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("capital_action", ("收购", "并购", "回购", "分红", "减持", "评级")),
     ("product_tech", ("发布", "新品", "芯片", "算力", "模型")),
 )
+
+
+# ── 密码学安全（2026-12-03 案例，SPEC-29密码学安全事件与摄取健康-v0.1 §3）──
+# 强术语：命中即视为密码学安全候选
+_CRYPTOGRAPHY_TERMS: tuple[str, ...] = (
+    "密码学",
+    "格密码",
+    "后量子",
+    "抗量子",
+    "pqc",
+    "ml-kem",
+    "ml-dsa",
+    "加密算法",
+    "密码技术",
+    "加密技术",
+    "cryptographic",
+)
+# 组合术语：单独「量子」不算，必须同时出现密码/加密/安全语境
+_CRYPTOGRAPHY_CONTEXT_TERMS: tuple[str, ...] = ("密码", "加密", "安全")
+# 升级标记：官方/多机构背书 → 系统性叙事
+_CRYPTOGRAPHY_ESCALATION_TERMS: tuple[str, ...] = (
+    "联合声明",
+    "政府",
+    "白宫",
+    "官方",
+    "监管机构",
+    "多国",
+    "八家",
+    "科技巨头",
+    "紧急声明",
+    "bsi",
+    "nist",
+    "国安",
+    "财政部",
+    "欧盟委员会",
+)
+
+
+def is_cryptography_risk(title: str | None) -> bool:
+    """标题是否指向密码学/量子安全风险（强术语，或「量子 + 密码/加密/安全」）。"""
+    text = str(title or "").lower()
+    if not text:
+        return False
+    if any(term in text for term in _CRYPTOGRAPHY_TERMS):
+        return True
+    return "量子" in text and any(term in text for term in _CRYPTOGRAPHY_CONTEXT_TERMS)
+
+
+def cryptography_risk_severity(title: str | None) -> str:
+    """密码学事件的标题级基线：有官方/多机构标记 → systemic，否则 narrative。"""
+    text = str(title or "").lower()
+    if any(term in text for term in _CRYPTOGRAPHY_ESCALATION_TERMS):
+        return "systemic"
+    return "narrative"
 
 
 def _row(**values: int) -> dict[str, int]:
@@ -555,6 +611,13 @@ EVENT_ASSET_MATRIX: dict[str, dict[str, dict[str, int]]] = {
         "breach": _row(crypto_l1l2=-2, crypto_l3l4=-2),
         "upgrade": _row(crypto_l1l2=2, crypto_l3l4=2),
         "exchange_distress": _row(crypto_l1l2=-2, crypto_l3l4=-2),
+        # 密码学安全：叙事档（单源/学术）只冲击加密；系统档（官方+多机构）加避险先验
+        "cryptographic_risk": _row(crypto_l1l2=-1, crypto_l3l4=-2),
+        "cryptographic_risk_systemic": _row(
+            crypto_l1l2=-2,
+            crypto_l3l4=-2,
+            precious_metal=1,
+        ),
     },
     "capital_action": {
         "mna": _row(us_stock=1),
@@ -788,6 +851,9 @@ def _keyword_event_type(title: str, topic: str | None) -> str | None:
 
 def canonical_event_type(raw: str, *, topic: str | None = None, title: str | None = None) -> str:
     """把 39/29 原始 event_type 归一化为 canonical；无法判定时返回 unclassified。"""
+    # 密码学安全优先于上游原始类型：39 常把它标成 other.other / corporate.operations.product
+    if is_cryptography_risk(title):
+        return "crypto_specific"
     key = str(raw or "").strip().lower()
     if key:
         # 监管政策类 news 需按标题区分"放宽/收紧"，不能一律当监管执法
@@ -991,6 +1057,9 @@ def infer_sub_type(event_type: str, title: str) -> str | None:
         return None
 
     if event_type == "crypto_specific":
+        if is_cryptography_risk(title):
+            baseline = cryptography_risk_severity(title)
+            return "cryptographic_risk_systemic" if baseline == "systemic" else "cryptographic_risk"
         if "etf" in text and _contains(text, ("批准", "通过")):
             return "etf_approval"
         if _contains(text, ("黑客", "被盗", "攻击", "漏洞")):

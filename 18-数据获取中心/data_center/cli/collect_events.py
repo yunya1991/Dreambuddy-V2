@@ -20,6 +20,8 @@ from datetime import datetime, timezone
 
 from data_center.collectors.tradefin import (
     cls_telegraph_collector,
+    cointelegraph_cn_adapter,
+    crypto_rss_adapter,
     fed_calendar_collector,
     jin10_collector,
     macro_calendar_collector,
@@ -41,6 +43,8 @@ COLLECTORS = {
     "cls": cls_telegraph_collector,
     "jin10": jin10_collector,
     "odaily_newsflash": odaily_newsflash_adapter,
+    "cointelegraph_cn": cointelegraph_cn_adapter,
+    "crypto_rss": crypto_rss_adapter,
 }
 
 # 主采：金十（快讯）+ 华尔街见闻（深度）；后备：新浪、财联社。四源都保留，可按需切换。
@@ -48,12 +52,19 @@ CN_PRIMARY_SOURCES = ("jin10", "wallstreetcn")
 CN_BACKUP_SOURCES = ("sina_finance", "cls")
 CN_SOURCES = CN_PRIMARY_SOURCES + CN_BACKUP_SOURCES
 
+# B1：crypto 新闻源（写入同一 events.jsonl，供 39 语义链路消费）。
+# 均免 key、单源 fail-open；env DC_CRYPTO_NEWS_SOURCES 可在调度层覆盖子集。
+CRYPTO_SOURCES = ("odaily_newsflash", "cointelegraph_cn", "crypto_rss")
+
+# --sources / --fallback-sources 允许的名字（CN 源 + crypto 源）
+_ALLOWED_SOURCE_NAMES = CN_SOURCES + CRYPTO_SOURCES
+
 
 def _parse_source_list(raw: str, field: str) -> list[str]:
     names = [item.strip() for item in str(raw or "").split(",") if item.strip()]
-    unknown = [name for name in names if name not in CN_SOURCES]
+    unknown = [name for name in names if name not in _ALLOWED_SOURCE_NAMES]
     if unknown:
-        raise SystemExit(f"[FAIL] {field} 含非 CN 源：{','.join(unknown)}")
+        raise SystemExit(f"[FAIL] {field} 含未注册源：{','.join(unknown)}")
     return names
 
 
@@ -62,19 +73,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--days", type=int, default=30, help="回填窗口（天）")
     parser.add_argument(
         "--source",
-        choices=["all", "cn", *COLLECTORS],
+        choices=["all", "cn", "crypto", *COLLECTORS],
         default="all",
-        help="采集源（cn = 四个中文财经源）",
+        help="采集源（cn = 四个中文财经源；crypto = odaily/cointelegraph/crypto_rss）",
     )
     parser.add_argument(
         "--sources",
         default="",
-        help="逗号分隔的主采源（仅 CN 源），如 jin10,wallstreetcn；优先于 --source",
+        help="逗号分隔的主采源（CN/crypto 源），如 jin10,odaily_newsflash；优先于 --source",
     )
     parser.add_argument(
         "--fallback-sources",
         default="",
-        help="主采无结果时的后备源（仅 CN 源），如 sina_finance,cls",
+        help="主采无结果时的后备源（CN/crypto 源），如 sina_finance,cls",
     )
     parser.add_argument("--output", default=str(EVENTS_PATH), help="events.jsonl 路径")
     parser.add_argument("--bodies-output", default=str(BODIES_PATH), help="bodies.jsonl 路径")
@@ -91,6 +102,8 @@ def main(argv: list[str] | None = None) -> int:
         primary_names = _parse_source_list(args.sources, "--sources")
     elif args.source == "cn":
         primary_names = list(CN_SOURCES)
+    elif args.source == "crypto":
+        primary_names = list(CRYPTO_SOURCES)
     elif args.source == "all":
         primary_names = list(COLLECTORS)
     else:

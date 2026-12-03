@@ -23,6 +23,7 @@ SPEC: docs/SPEC-29二层门禁与新闻驱动-v0.1.md §5.1 / §5.2
 from __future__ import annotations
 
 import json
+import os
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -33,7 +34,9 @@ from .event_asset_matrix import (
     EXPOSURE_BUCKETS,
     bucket_of,
     canonical_event_type,
+    cryptography_risk_severity,
     infer_sub_type,
+    is_cryptography_risk,
     is_tighten_only,
 )
 from .event_tag import EventTag, build_event_tag
@@ -43,16 +46,33 @@ from .sector_map import aggregate_sector_signals
 __all__ = [
     "DIRECTION_EPS",
     "HEAT_REF",
+    "HEAT_REF_BY_BUCKET",
     "MIN_CORROBORATION",
     "MIN_IMPORTANCE",
     "NewsEventSource",
     "NewsTarget",
     "NewsTrack",
     "default_hot_news_path",
+    "news_ingest_health",
 ]
 
 DIRECTION_EPS = 0.15
 HEAT_REF = 3.0
+# crypto 事件弹性高、半衰期短：热力基准独立，单条系统档事件可进 0.75 拦截档
+HEAT_REF_BY_BUCKET: dict[str, float] = {"crypto_l1l2": 1.2, "crypto_l3l4": 1.2}
+_CRYPTO_RISK_SUBTYPES = frozenset({"cryptographic_risk", "cryptographic_risk_systemic"})
+_OFFICIAL_ACTOR_TERMS: tuple[str, ...] = (
+    "政府",
+    "白宫",
+    "nist",
+    "bsi",
+    "sec",
+    "美联储",
+    "财政部",
+    "欧洲央行",
+    "欧盟",
+    "监管",
+)
 # G-04：政策事件类型（驱动政策底→市场底冷却钟）
 _POLICY_EVENT_TYPES = frozenset({"policy_support", "policy_tightening"})
 MIN_IMPORTANCE = 60.0
@@ -106,6 +126,8 @@ class NewsTrack:
     # 真实新闻元数据：event_id → {title/event_type/sub_type/importance/published_at/source_count}
     # 只供状态审计与飞书预警展示，不参与方向/强度计算。
     event_meta: dict[str, dict] = field(default_factory=dict)
+    # 摄取健康：considered/passed/filtered_ratio/filter_reasons（只审计，不改方向）
+    ingest_stats: dict = field(default_factory=dict)
 
 
 def default_hot_news_path() -> Path:
@@ -171,6 +193,13 @@ def _accumulate_tag(
     rollup["notes"].update(tag.notes)
 
 
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.environ[name])
+    except (KeyError, TypeError, ValueError):
+        return default
+
+
 def _corroboration(item: dict) -> float:
     parts = item.get("parts") or {}
     value = parts.get("corroboration")
@@ -181,6 +210,9 @@ def _corroboration(item: dict) -> float:
         if source_count >= 3:
             return 1.0
         return _CORROBORATION_BY_SOURCE_COUNT.get(source_count, 0.5)
+    dup_count = item.get("dup_count")
+    if isinstance(dup_count, int) and dup_count > 0:
+        return 1.0 if dup_count >= 2 else 0.815
     return 0.5
 
 
@@ -196,12 +228,18 @@ class NewsEventSource:
         min_corroboration: float = MIN_CORROBORATION,
         heat_ref: float = HEAT_REF,
         regime_provider: Callable[[Any], dict] | None = None,
+        heat_ref_by_bucket: dict[str, float] | None = None,
     ) -> None:
         self.hot_news_path = Path(hot_news_path) if hot_news_path else default_hot_news_path()
         self.window_h = float(window_h)
         self.min_importance = float(min_importance)
-        self.min_corroboration = float(min_corroboration)
+        self.min_corroboration = _env_float(
+            "EVENT_NEWS_MIN_CORROBORATION", float(min_corroboration)
+        )
         self.heat_ref = float(heat_ref) if heat_ref > 0 else HEAT_REF
+        self.heat_ref_by_bucket = (
+            dict(heat_ref_by_bucket) if heat_ref_by_bucket is not None else dict(HEAT_REF_BY_BUCKET)
+        )
         self.regime_provider = regime_provider
 
     # ---------------------------------------------------------- 对外入口
@@ -230,6 +268,7 @@ class NewsEventSource:
 
         weighted_sum: dict[str, float] = defaultdict(float)
         weight_total: dict[str, float] = defaultdict(float)
+        crypto_weight: dict[str, float] = defaultdict(float)
         bucket_symbols: dict[str, set[str]] = defaultdict(set)
         bucket_events: dict[str, set[str]] = defaultdict(set)
         tag_rollup: dict[str, dict] = {}
@@ -240,12 +279,18 @@ class NewsEventSource:
         tighten_ids: list[str] = []
         seen_event_ids: set[str] = set()
         policy_types: set[str] = set()
+        considered = 0
+        passed = 0
+        filter_reasons: dict[str, int] = defaultdict(int)
 
         for item in items_list:
             if not isinstance(item, dict):
                 continue
+            considered += 1
             if not self._passes_filters(item, moment):
+                filter_reasons[self._filter_reason(item, moment)] += 1
                 continue
+            passed += 1
 
             event_id = str(item.get("event_id") or item.get("id") or "")
             # 同一新闻只计权一次（矩阵先验为准；避免重复抓取/多源转载重复计权）
@@ -263,12 +308,24 @@ class NewsEventSource:
             if event_type in _POLICY_EVENT_TYPES:
                 policy_types.add(event_type)
 
+            if event_type == "crypto_specific" and sub_type in _CRYPTO_RISK_SUBTYPES:
+                sub_type = self._escalate_cryptography_risk(sub_type, item)
+                if sub_type == "cryptographic_risk":
+                    # 单源/学术叙事只收紧，不进方向分母、不平仓
+                    if event_id:
+                        tighten_ids.append(event_id)
+                    continue
+
             if is_tighten_only(event_type, sub_type):
                 if event_id:
                     tighten_ids.append(event_id)
                 continue
 
-            weight = (float(item.get("importance") or 0.0) / 100.0) * _corroboration(item)
+            if sub_type == "cryptographic_risk_systemic":
+                # 官方/多机构联合声明本身即多源共识：按 importance 计权，不再乘单源折扣
+                weight = float(item.get("importance") or 0.0) / 100.0
+            else:
+                weight = (float(item.get("importance") or 0.0) / 100.0) * _corroboration(item)
             if weight <= 0:
                 continue
             if event_id:
@@ -309,6 +366,8 @@ class NewsEventSource:
                         continue
                     weighted_sum[bucket] += weight * (direction / 2.0)
                     weight_total[bucket] += weight
+                    if event_type == "crypto_specific":
+                        crypto_weight[bucket] += weight
                     bucket_symbols[bucket].update(s for s in symbols if s != "MACRO")
                     if event_id:
                         bucket_events[bucket].add(event_id)
@@ -330,13 +389,20 @@ class NewsEventSource:
                 if scope == "multi":
                     weighted_sum[bucket] += weight * (direction / 2.0)
                     weight_total[bucket] += weight
+                    if event_type == "crypto_specific":
+                        crypto_weight[bucket] += weight
                     bucket_symbols[bucket].add(symbol)
                     if event_id:
                         bucket_events[bucket].add(event_id)
                     _accumulate_tag(tag_rollup, bucket, weight, tag)
 
         targets = self._build_targets(
-            weighted_sum, weight_total, bucket_symbols, bucket_events, tag_rollup
+            weighted_sum,
+            weight_total,
+            bucket_symbols,
+            bucket_events,
+            tag_rollup,
+            crypto_weight,
         )
         symbol_hits = {
             symbol: int(round(symbol_sum[symbol] / symbol_weight[symbol]))
@@ -347,17 +413,35 @@ class NewsEventSource:
         used_ids = set().union(*bucket_events.values()) if bucket_events else set()
         event_meta = {eid: meta_by_id[eid] for eid in used_ids if eid in meta_by_id}
 
+        all_filtered = considered > 0 and passed == 0
+        degraded_reason = ""
+        if all_filtered:
+            top_reason = (
+                max(filter_reasons, key=lambda k: filter_reasons[k])
+                if filter_reasons
+                else "unknown"
+            )
+            degraded_reason = f"news_all_filtered:{top_reason}"
+        ingest_stats = {
+            "considered": considered,
+            "passed": passed,
+            "filtered_ratio": round((considered - passed) / considered, 4) if considered else 0.0,
+            "filter_reasons": dict(filter_reasons),
+        }
+
         return NewsTrack(
             targets=targets,
             symbol_hits=symbol_hits,
             sentiment_score=self._global_sentiment(targets),
             as_of=moment.isoformat(),
-            degraded=False,
+            degraded=all_filtered,
+            degraded_reason=degraded_reason,
             tighten_event_ids=tuple(dict.fromkeys(tighten_ids)),
             policy_event_types=tuple(sorted(policy_types)),
             sector_targets=tuple(sector_payload.get("sector_targets") or ()),
             symbol_targets=tuple(sector_payload.get("symbol_targets") or ()),
             event_meta=event_meta,
+            ingest_stats=ingest_stats,
         )
 
     def sentiment_for_symbol(self, track: NewsTrack, symbol: str) -> float:
@@ -384,7 +468,7 @@ class NewsEventSource:
         importance = item.get("importance")
         if not isinstance(importance, (int, float)) or importance < self.min_importance:
             return False
-        if _corroboration(item) < self.min_corroboration:
+        if _corroboration(item) < self.min_corroboration and not self._cryptography_override(item):
             return False
         published = _parse_ts(item.get("published_at"))
         if published is not None:
@@ -393,6 +477,49 @@ class NewsEventSource:
                 return False
         return True
 
+    def _cryptography_override(self, item: dict) -> bool:
+        """密码学安全事件豁免单源 corroboration 门槛。
+
+        叙事档只进 tighten 审计、不产方向；系统档仍需 importance/官方 actor 升级。
+        上游 39 去重后 source_count 普遍=1，若不豁免，该类事件会被静默丢弃。
+        """
+        title = str(item.get("title") or "")
+        if not is_cryptography_risk(title):
+            return False
+        importance = item.get("importance")
+        return isinstance(importance, (int, float)) and float(importance) >= self.min_importance
+
+    def _filter_reason(self, item: dict, moment: datetime) -> str:
+        importance = item.get("importance")
+        if not isinstance(importance, (int, float)) or importance < self.min_importance:
+            return "low_importance"
+        if _corroboration(item) < self.min_corroboration and not self._cryptography_override(item):
+            return "low_corroboration"
+        published = _parse_ts(item.get("published_at"))
+        if published is not None:
+            age_h = (moment - published).total_seconds() / 3600.0
+            if age_h > self.window_h:
+                return "out_of_window"
+        return "unknown"
+
+    def _escalate_cryptography_risk(self, sub_type: str, item: dict) -> str:
+        """官方 actor + 重要性/多源 → 系统档；否则一律降级为叙事档（SPEC §4）。
+
+        标题基线只作候选：即使标题含「政府/联合声明」，未达确认条件也降级为
+        只收紧，避免单篇声明就平仓。
+        """
+        if sub_type not in _CRYPTO_RISK_SUBTYPES:
+            return sub_type
+        title = str(item.get("title") or "")
+        tags = item.get("tags") if isinstance(item.get("tags"), dict) else {}
+        actor = str(item.get("actor") or tags.get("actor") or "").lower()
+        official = cryptography_risk_severity(title) == "systemic" or any(
+            term in actor for term in _OFFICIAL_ACTOR_TERMS
+        )
+        importance = float(item.get("importance") or 0.0)
+        confirmed = _corroboration(item) >= self.min_corroboration or importance >= 85.0
+        return "cryptographic_risk_systemic" if official and confirmed else "cryptographic_risk"
+
     def _build_targets(
         self,
         weighted_sum: dict[str, float],
@@ -400,6 +527,7 @@ class NewsEventSource:
         bucket_symbols: dict[str, set[str]],
         bucket_events: dict[str, set[str]],
         tag_rollup: dict[str, dict] | None = None,
+        crypto_weight: dict[str, float] | None = None,
     ) -> dict[str, NewsTarget]:
         targets: dict[str, NewsTarget] = {}
         rollups = tag_rollup or {}
@@ -429,7 +557,15 @@ class NewsEventSource:
                 tag_notes = ()
 
             score = _clamp(weighted_sum[bucket] / total, -1.0, 1.0)
-            heat = _clamp(total / self.heat_ref, 0.0, 1.0)
+            bucket_heat_ref = self.heat_ref
+            crypto_share = (
+                float((crypto_weight or {}).get(bucket, 0.0)) / total if total > 0 else 0.0
+            )
+            if crypto_share >= 0.5:
+                bucket_heat_ref = float(self.heat_ref_by_bucket.get(bucket, self.heat_ref))
+            if bucket_heat_ref <= 0:
+                bucket_heat_ref = self.heat_ref
+            heat = _clamp(total / bucket_heat_ref, 0.0, 1.0)
             strength = _clamp(abs(score) * heat, 0.0, 1.0)
             if score > DIRECTION_EPS:
                 direction = "long"
@@ -464,6 +600,53 @@ class NewsEventSource:
             return 0.5
         blended = sum(((t.score + 1.0) / 2.0) * t.heat for t in targets.values())
         return round(_clamp(blended / total_heat, 0.0, 1.0), 4)
+
+
+def news_ingest_health(
+    payload: Any,
+    *,
+    now: datetime | None = None,
+    source: NewsEventSource | None = None,
+) -> dict:
+    """热榜摄取健康快照（只读，供 15 域监控）：过滤比例与 crypto 覆盖。"""
+    moment = now or datetime.now(timezone.utc)
+    items = _items_of(payload)
+    src = source or NewsEventSource()
+    passed = 0
+    crypto_n = 0
+    importance_values: list[float] = []
+    corroboration_values: list[float] = []
+    for item in items:
+        corroboration_values.append(_corroboration(item))
+        importance = item.get("importance")
+        if isinstance(importance, (int, float)):
+            importance_values.append(float(importance))
+        if src._passes_filters(item, moment):
+            passed += 1
+        if (
+            canonical_event_type(
+                str(item.get("event_type") or ""),
+                topic=item.get("topic"),
+                title=item.get("title"),
+            )
+            == "crypto_specific"
+        ):
+            crypto_n += 1
+    top_n = len(items)
+    return {
+        "top_n": top_n,
+        "importance_mean": (
+            round(sum(importance_values) / len(importance_values), 2) if importance_values else 0.0
+        ),
+        "corroboration_mean": (
+            round(sum(corroboration_values) / len(corroboration_values), 4)
+            if corroboration_values
+            else 0.0
+        ),
+        "filtered_ratio": round(1.0 - passed / top_n, 4) if top_n else 0.0,
+        "crypto_top_n": crypto_n,
+        "crypto_top_ratio": round(crypto_n / top_n, 4) if top_n else 0.0,
+    }
 
 
 def _items_of(payload: Any) -> list[dict]:
