@@ -293,5 +293,11 @@ def test_moe_drift_forwards_head_multipliers_to_experts():
 
 - **结论：候选被门禁判 promote=False，生产 ckpt 未被覆盖**。候选训练自评 NeuralSDE MAE 3487 亦劣于 GARCH 1775，说明 `train_neural_sde` 从头重训达不到生产 ckpt 质量（生产为 cloud incremental 流程产出）。实证：①上线门禁有效拦截退化候选；②等权/生产模型难以被简单重训打败。
 - 修复：`oos_router_ab._eval_arm` 对 `use_transition=True` 模型补传 `transition=Q[regime]`（prefix 防前视），排除"推理缺 transition 误判候选"——修复后候选仍差，确认为模型本身质量。
-- 下一步（若要真提升）：先复现生产 ckpt 的训练配方（incremental/online_trainer + 数据规模），在其上做门控损失**增量微调**，而非从头重训。
-- **已知限制**：月度自检当前 online 与 benchmark 同用生产 ckpt，恒测不出"权重退化"；要真正月度退化检测需 ①冻结独立基准 ckpt ②评测数据每月滚动更新到最新。上线门禁（候选 vs 基准+在线）已真实有效。
+- 下一步（用户拍板 2026-12-03）：以生产模型为基线，用 incremental 配方做门控损失**增量微调**，而非从头重训。
+
+**路线② 增量微调（生产配方复用，2026-12-03）**：
+- 生产配方 = `core/online_trainer.py::NeuralSDEOnlineTrainer.fine_tune`：低 lr=1e-5 + 少 epochs + **EWC 防遗忘**（Fisher+最优参数）+ rolling window。从头重训失败正因此——增量微调才不破坏生产能力。
+- 改动：`NeuralSDEOnlineTrainer` 加 `gating_loss_weight`（默认 0 兼容），`fine_tune(..., routing="soft")` 在 `task_loss+ewc_loss` 上加 `weight*CE(router_logits, regime)`，让 router 在保护旧权重下学 regime 判别。
+- 新脚本 `scripts/finetune_gating.py`：load 生产 ckpt → 低 lr+EWC+门控 CE 微调 → 候选 ckpt → 自动过上线门禁（候选 vs 冻结基准 soft vs 在线），`--promote` 且通过才写主 ckpt。
+- **冻结基准**：`data/neural_sde_v1_benchmark.pt` = 当前生产 ckpt 副本（与生产 ckpt 同为运行期产物，**不入库**，云端部署时 `cp` 冻结）。评测台 `BENCHMARK_CKPT`/`--gate-benchmark` 默认用之；月度自检 online=生产、benchmark=冻结基准，未来 promote 后二者分化即可测退化。
+- **滚动数据（月度自检必要前提，待云端接线）**：本地快照无干净 BTC closes 表（19-DB 仅 3 表），月度评测数据需滚动到最新——须接云端 live kline 存储刷新 `btc_closes_1h.json` 后再跑。当前月度自检在静态窗口上对比；数据滚动为云端接线点。上线门禁（候选 vs 基准+在线）已真实有效。

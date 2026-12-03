@@ -47,6 +47,8 @@ from dreambuddy_evolution.scripts.replay_shadow_backtest import (  # noqa: E402
 )
 
 DEFAULT_CKPT = str(_DOMAIN / "dreambuddy_evolution" / "data" / "neural_sde_v1.pt")
+# 冻结的独立基准 ckpt（月度退化检测用；不随 promote 变化）
+BENCHMARK_CKPT = str(_DOMAIN / "dreambuddy_evolution" / "data" / "neural_sde_v1_benchmark.pt")
 
 
 def _max_drawdown(equity: np.ndarray) -> float:
@@ -179,8 +181,11 @@ def run(args) -> dict:
 
     results: dict[str, dict] = {}
     if gate_mode:
-        # 基准 = 生产 ckpt soft 等权；online = 在线；candidate = 候选
-        jobs = [("benchmark", DEFAULT_CKPT, "soft")]
+        # 基准 = 冻结基准 ckpt（存在则用之，否则回退生产）soft 等权；online = 在线；candidate = 候选
+        bench_ckpt = getattr(args, "gate_benchmark", None) or (
+            BENCHMARK_CKPT if Path(BENCHMARK_CKPT).exists() else DEFAULT_CKPT
+        )
+        jobs = [("benchmark", bench_ckpt, "soft")]
         if args.gate_online:
             jobs.append(("online", args.gate_online, "soft"))
         if args.gate_candidate:
@@ -243,6 +248,9 @@ def main():
     p.add_argument("--ckpt", default=None, help="模型 ckpt 路径（默认生产 neural_sde_v1.pt）")
     p.add_argument("--gate-online", default=None, help="在线模型 ckpt（门禁/月度对比）")
     p.add_argument("--gate-candidate", default=None, help="候选模型 ckpt（上线门禁）")
+    p.add_argument(
+        "--gate-benchmark", default=None, help="冻结基准 ckpt（默认 neural_sde_v1_benchmark.pt）"
+    )
     p.add_argument("--step", type=int, default=12)
     p.add_argument("--horizon", type=int, default=20)
     p.add_argument("--n-paths", type=int, default=200)

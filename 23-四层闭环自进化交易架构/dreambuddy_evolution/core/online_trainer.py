@@ -44,12 +44,15 @@ class NeuralSDEOnlineTrainer:
         rolling_window: int = 24 * 365 * 2,
         ewc_lambda: float = 1000.0,
         retrain_interval_days: int = 90,
+        gating_loss_weight: float = 0.0,
     ):
         self.model = base_model
         self.fine_tune_lr = float(fine_tune_lr)
         self.rolling_window = int(rolling_window)
         self.ewc_lambda = float(ewc_lambda)
         self.retrain_interval_days = int(retrain_interval_days)
+        # 路线②：增量微调时的门控监督损失权重（CE router→regime，默认 0 向后兼容）
+        self.gating_loss_weight = float(gating_loss_weight)
 
         # EWC 状态: Fisher 信息和最优参数 (full retrain 后更新)
         self._fisher: dict[str, Any] = {}
@@ -217,6 +220,7 @@ class NeuralSDEOnlineTrainer:
         regime_labels: Optional[np.ndarray] = None,
         epochs: int = 10,
         exogenous_factors: Optional[np.ndarray] = None,
+        routing: Optional[str] = None,
     ) -> dict[str, Any]:
         """增量 fine-tune 现有权重 (低 lr, 少 epochs + EWC 防遗忘).
 
@@ -235,6 +239,11 @@ class NeuralSDEOnlineTrainer:
 
         torch = self._torch
         closes = self._apply_rolling_window(new_closes)
+
+        # 路线②：router 微调用 soft（让所有 expert 得梯度，学 regime 判别、防塌缩）
+        if routing and getattr(self.model, "drift_net", None) is not None:
+            self.model.drift_net.routing = routing
+            self.model.moe_routing = routing
 
         if len(closes) < 100:
             return {"status": "skipped", "reason": "insufficient data"}
@@ -348,6 +357,15 @@ class NeuralSDEOnlineTrainer:
                 task_loss = torch.nn.functional.mse_loss(path, targets)
                 ewc_loss = self._ewc_loss(self._fisher, self._optimal_params)
                 loss = task_loss + ewc_loss
+
+                # 路线②：门控监督损失（CE router→regime），鼓励专家按 regime 特化
+                if self.gating_loss_weight > 0 and getattr(self.model, "use_moe", False):
+                    logits = getattr(self.model.drift_net, "_last_router_logits", None)
+                    if logits is not None and logits.size(0) == batch_size and n_regimes > 0:
+                        reg_target = torch.tensor(regime_clamped, dtype=torch.long)
+                        loss = loss + self.gating_loss_weight * torch.nn.functional.cross_entropy(
+                            logits, reg_target
+                        )
 
                 optimizer.zero_grad()
                 loss.backward()
