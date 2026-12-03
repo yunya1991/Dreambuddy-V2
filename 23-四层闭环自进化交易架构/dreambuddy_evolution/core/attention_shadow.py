@@ -311,10 +311,18 @@ def _router_stats(router: list[float]) -> dict:
 
 def _policy_agg(weights: Any) -> dict:
     agg = aggregate_attention(weights)
+    fl = aggregate_attention_factor_level(weights)
     return {
         "available": bool(agg.get("available")),
+        # head-sum 聚合：共识期退化为 head 数先验（technical/fundamental 并列），仅留作对照
         "A_dim": agg.get("A_dim"),
         "dim_strengths": agg.get("dim_strengths", {}),
+        # 因子级聚合：依赖注意力内容，是 #4 三策略对比的有效口径
+        "factor_level": {
+            "available": bool(fl.get("available")),
+            "A_dim": fl.get("A_dim"),
+            "dim_strengths": fl.get("dim_strengths", {}),
+        },
     }
 
 

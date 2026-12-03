@@ -177,17 +177,21 @@ def test_moe_drift_forwards_head_multipliers_to_experts():
 | 2026-12-03 | #4 Phase A 对照验证落地：`6ac4471875`（MoE 多 expert/router 缓存 + aggregate_moe_policy_compare + _MoEDriftNet instrument） | 红测「top1≠last_expert 证明对照有意义 + router 分布统计」→ GREEN 8/8（含真实 MoE forward 集成）；`_LAST_ATTN_WEIGHTS` 生产语义不变 |
 | 2026-12-03 | 云端部署 + 运行时复核 | 云端 HEAD 对齐 `6ac447187`，entry23 重启 active 0 错误；首周期后 chain_events 出现 `factor_level`/`moe_policy_compare` 各 10 条且内容真实（非空/非 error） |
 | 2026-12-03 | 早期信号（10 条小样本） | factor_level 与 identifier 一致 10/10、head-sum 与 identifier 一致 0/10（生产 head-sum 在共识期卡死先验 `(0.375,0.375,0.25)` A_dim 恒 technical）；router 全均匀（共识期），#4 三策略未分化，待分歧期样本 |
+| 2026-12-03 | 数据回填回放落地：`scripts/replay_shadow_backtest.py` + `tests/test_replay_shadow_backtest.py`（summarize_samples 4 测试）+ `_policy_agg` 增 factor_level 口径 | 生产 ckpt 只读回放 500 窗口（19s），逐窗 forecast 收割 shadow |
+| 2026-12-03 | 回放结论 #3 | head-sum 实证退化：`technical=0.375 ≡ fundamental=0.375`（并列），A_dim 仅在二者间浮点抖动（technical 269/fundamental 231），macro(0.25) 从不胜出，跨样本 strength std=**0.0**；factor_level 呈真实结构 technical≈0.278 / fundamental≈0.473 / macro≈0.249，跨样本 std=0.0142。**factor_level 严格优于 head-sum** |
+| 2026-12-03 | 回放结论 #4 | `moe_routing=hard` → router one-hot → `weighted_avg ≡ router_top1`（factor_level L1=**0.000000**）；即「加权平均 vs top1」在 hard routing 下**等价**，应选语义正确的 router_top1。`last_expert` 固定取 expert[N-1]，与真实路由无关，属结构性错误。（回放 transition=None，router 恒选 expert1，expert 级错配率 100% 属回放局限，非生产事实） |
 
 ---
 
 ## 7. 下一步（待用户确认）
 
-1. ~~是否按 #1 落地修复~~ 已完成。~~#3/#4 待拍板~~ 已按「先 shadow 对比一轮再切 / 综合评估再选」落地观测字段（commit `6ac4471875`），**生产裁决路径未动**。当前收集中，达到门槛后再拍板切换：
-   - **#3 切换门槛**：收集覆盖「分歧期 + 共识期」的样本后，若 `factor_level` 与 identifier 一致率显著高于 head-sum、且共识期 `factor_level.dim_strengths` std 显著 > 0（head-sum ≈ 0），则把 pipeline `_a_dim` 来源从 head-sum 切到 factor_level。早期 10 条信号极强（factor_level 一致 10/10 vs head-sum 0/10），但样本太小，需扩量确认。
-   - **#4 选策略门槛**：收集 ≥200 条 cv（含非均匀 router 的分歧期样本），离线对比三策略（last_expert / weighted_avg / router_top1）的：与 identifier 一致率、dim_strengths 离散度、相邻轮 flip-flop 率、router 近确定性比例（top1>0.8 占比高则 top1 与加权平均差异小、可简化）。当前 10 条 router 全均匀，三策略未分化，无法比。Phase B 回测仅在 Phase A 指标不收敛时升级。
+1. ~~是否按 #1 落地修复~~ 已完成。~~#3/#4 待拍板~~ 已通过**数据回填回放**补齐证据（500 窗口，commit 见执行记录），**生产裁决路径未动**。回放结论与建议：
+   - **#3 建议切换**：head-sum 已实证退化（`technical=fundamental=0.375` 并列、A_dim 浮点抖动、macro 从不胜出、跨样本 std=0），无判别力；factor_level 呈真实结构（fundamental≈0.473 主导，跨样本 std=0.0142）。建议把 pipeline `_a_dim` 来源从 head-sum 切到 `factor_level`。切换为小改（pipeline L1366 附近按 `attention_shadow.factor_level` 取值），待用户确认后 RED→GREEN。
+   - **#4 建议改用 router_top1**：`moe_routing=hard` 下 router one-hot，`weighted_avg ≡ router_top1`（等价，无需二选一），故「last_expert vs 加权平均 vs top1」实际归结为「last_expert vs router_top1」。`last_expert` 固定取 expert[N-1] 与真实路由无关，属结构性错误；应改为 `router_top1`（== weighted_avg）。改动点在 `aggregate_moe_policy_compare` 的默认/生产读取路径。
+   - **回放局限（非生产事实）**：回放 `transition=None`（无 regime 转移矩阵 Q），router 输入缺 transition 分量，故「恒选 expert1 / 100% 错配」不作生产结论；结构性结论（hard routing 等价、last_expert 语义错误）不受影响。
 2. **线上观察项**（无需操作，复核口径）：
    - `attention_shadow.factor_level` 与 `attention_shadow.moe_policy_compare` 应持续出现于 chain_events 的 `data.cross_validation` 下；若 `available=false` 突增需排查。
-   - 下一次 CV 分歧事件（`head_adjustment` 非空 / router 非均匀）时，`moe_policy_compare.policies.router_top1.A_dim` 应可能异于 `last_expert.A_dim`——这是 #4 决策的关键观测窗口。
+   - 回放脚本可随时复跑（只读、不改生产）：`python3 -m dreambuddy_evolution.scripts.replay_shadow_backtest --step 12 --n-paths 10`；输出 `samples.jsonl + report.json`。
    - datacenter-scheduler 每 24h 自动采集 fomc_calendar（日志不应再出现 `source=cme` 的 Silver 拦截）；`datacenter-backfill.timer` 每小时自动把 PG 增量搬到 sqlite，无需人工干预。
    - PG 里那条 1969 脏记录（`sub_category=fomc_calendar, metrics={"asset":""}`）为修复前 Silver 废产物，backfill 对其跳过（无数值字段），无害保留；如需整洁可另行清理。
 3. 其余 7 个恒零外生因子（cpi/ppi/nfp_surprise、cut_prob、fomc_rate_change、dxy、spx）的数据链路补全属另一独立工作项，不在本 FIXLIST 范围。
