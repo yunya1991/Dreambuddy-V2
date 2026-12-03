@@ -58,11 +58,15 @@
 
 ### 3.1 强术语（命中即候选）
 
-`密码学`、`格密码`、`后量子`、`抗量子`、`pqc`、`ml-kem`、`ml-dsa`、`加密算法`、`密码技术`、`加密技术`、`cryptographic`
+中文：`密码学`、`格密码`、`后量子`、`抗量子`、`pqc`、`ml-kem`、`ml-dsa`、`加密算法`、`密码技术`、`加密技术`
+英文（B1 英文 RSS 源覆盖，Fix A）：`cryptographic`、`cryptography`、`post-quantum`、`postquantum`、`quantum-safe`、`quantum-resistant`、`encryption standard`
+
+> 注意：名词 `cryptography` 不包含形容词 `cryptographic`，二者须分别列出——12-03 英文标题 "Post-Quantum Cryptography" 此前因缺名词项被判 `unclassified`，B1 英文源采集进来后 29 完全看不见。
 
 ### 3.2 组合术语（防误伤）
 
-`量子` 单独不触发（避免「量子计算概念股大涨」误判）；仅当同时出现 `密码` / `加密` / `安全` 之一才视为候选。
+- 中文：`量子` 单独不触发（避免「量子计算概念股大涨」误判）；仅当同时出现 `密码` / `加密` / `安全` 之一才视为候选。
+- 英文（Fix A，与中文对称）：`quantum` 单独不触发；仅当同时出现 `crypt` / `encrypt` / `security` / `safe` / `ecc` / `rsa` / `pqc` 之一才视为候选。
 
 ### 3.3 排除项
 
@@ -82,7 +86,7 @@
 - 含升级标记 → `cryptographic_risk_systemic`
 - 否则 → `cryptographic_risk`
 
-升级标记：`联合声明`、`政府`、`白宫`、`官方`、`监管机构`、`多国`、`八家`、`科技巨头`、`紧急声明`、`bsi`、`nist`、`国安`、`财政部`、`欧盟委员会`。
+升级标记：中文 `联合声明`、`政府`、`白宫`、`官方`、`监管机构`、`多国`、`八家`、`科技巨头`、`紧急声明`、`bsi`、`nist`、`国安`、`财政部`、`欧盟委员会`；英文（Fix A，仅在已判定为密码学风险的标题内触发，不会误伤普通新闻）`nsa`、`joint statement`、`federal`、`security agency`、`urged`、`white house`、`treasury`、`eu commission`、`central bank`、`tech giants`、`technology giants`、`consortium`。
 
 `news_event_source` 再做二次升级（任一）：
 
@@ -157,12 +161,40 @@
 8. **B3**：同 crypto 主标的、跨 origin 措辞相近的事件合并为一簇，`source_count≥2` → `corroboration≥0.815`；distinct 事件不合并。
 9. **B1**：`collect_events --source crypto` 可出数，新源写入 `events.jsonl`（`source`/`origin` 区分正确），单源异常 fail-open 不崩。
 10. **E2E**：真实 12-03 语义数据 + B1 多 origin 镜像 → `build_hot_news` → `NewsEventSource().aggregate()` 产生 `crypto_l1l2`/`crypto_l3l4` short 且 `strength≥0.75`、`degraded=False`（回归用例 `tests/test_e2e_crypto_chain_1203.py`）。
+11. **Fix A**：英文标题 "NSA Urges Immediate Switch to Post-Quantum Cryptography" → `canonical_event_type` 归 `crypto_specific`、`infer_sub_type` 归 `cryptographic_risk_systemic`；英文 "Quantum computing stock IonQ surges" 无密码语境时不得误归（`tests/test_cryptography_risk.py`）。
+12. **Fix B**：systemic 密码学事件在 `scope=multi/single` 且符号锚定个股（非 MACRO、非 crypto 桶）时，`aggregate` 仍须产 `crypto_l1l2`/`crypto_l3l4` short（`tests/test_cryptography_risk.py::test_systemic_crypto_with_multi_scope_produces_short`）。
 
 ---
 
 ## 10. 后续（P1）
 
 1. ~~39 热榜对 `crypto_reg/tech_ai` 安全类事件设保留位；cluster 级多源合并回填 corroboration。~~ → **已实现（阶段三 B2/B3）**。
-2. B1 多 origin 真实数据云端验证：commit 后经 GitHub 同步到 `43.160.201.117`，重启 scheduler，确认 `odaily_newsflash` / `cointelegraph_cn` / crypto RSS 真实流入 `events.jsonl` → `semantic_events.jsonl` → `hot_news.json`，B3 在真实多 origin 上产生 `source_count≥2`。
+2. ~~B1 多 origin 真实数据云端验证：commit 后经 GitHub 同步到 `43.160.201.117`，重启 scheduler，确认 `odaily_newsflash` / `cointelegraph_cn` / crypto RSS 真实流入 `events.jsonl` → `semantic_events.jsonl` → `hot_news.json`，B3 在真实多 origin 上产生 `source_count≥2`。~~ → **已完成**；验证中发现 29 侧两个新瓶颈（Fix A / Fix B，见 §11），已修复并在真实数据上复测产出 crypto short 1.0。
 3. 12-03 案例做事件研究 CAR，标定 `cryptographic_risk` 半衰期与阈值。
 4. 15 域告警阈值接线；shadow→live 前置：news 非空率 > 0。
+
+---
+
+## 11. 阶段三云端全链路验证：29 侧两个瓶颈与修复（Fix A / Fix B）
+
+> 2026-12-03 当日，B1/B2/B3 上线后，用云端**真实** `semantic_events.jsonl`（含 21:12 新一轮 gen 产出的 coindesk/decrypt/theblock/bitcoinmag 行）跑 `build_hot_news → NewsEventSource().aggregate()`，发现 29 在真实数据上 `targets` 为空（`degraded=False`，12 条进 tighten-only）。定位到两个此前被合成测试掩盖的瓶颈。
+
+### 11.1 瓶颈 A：英文密码学事件不可见（`is_cryptography_risk` 缺英文）
+
+- **现象**：B1 英文源的 "NSA Urges Immediate Switch to Post-Quantum Cryptography"（正是 12-03 漏报类型）被判 `canonical_event_type = unclassified`，完全不进 crypto 方向分母。
+- **根因**：`_CRYPTOGRAPHY_TERMS` 英文只有 `"cryptographic"`（形容词），匹配不到 `"cryptography"`（名词）；`"量子"` 是中文，英文 `"quantum"` 无对称语境分支；升级词也缺 `nsa` / `joint statement` 等英文官方词。
+- **修复**（`event_asset_matrix.py`）：扩展英文强术语（`cryptography`/`post-quantum`/`quantum-safe` 等）、英文官方升级词，并补 `quantum + 英文密码语境` 分支。升级词仅在已判定为密码学风险的标题内触发，不会误伤普通新闻。
+- **真实数据效果**：修复后该英文标题归 `crypto_specific + cryptographic_risk_systemic`；top50 中 crypto 条目 48/50。
+
+### 11.2 瓶颈 B：systemic 事件非 broadcast 时 crypto 桶方向丢失
+
+- **现象**：2 条成功升级为 `cryptographic_risk_systemic` 的中文事件（「马斯克…联合声明」「Anthropic/OpenAI 巨头联合声明」）`scope=multi`，符号锚定 AAPL/MSFT 等个股 → 走 single-symbol 路径，`regime_sign` 对 `us_stock` 桶返回 0 → 矩阵里 `crypto_l1l2/l3l4 = -2` 的方向**根本没被应用**。
+- **根因**：矩阵整行方向只在 `is_broadcast` 路径经 `regime_class_directions` 生效；而 `is_broadcast` 只认 `scope∈{macro,broadcast}` 或空 scope 含 `MACRO` 符号。现有测试默认 `scope="macro"`，掩盖了此分支——E2E 靠合成行 `symbol="MACRO"` 侥幸通过，真实数据不成立。
+- **修复**（`news_event_source.py`）：`crypto_specific + cryptographic_risk_systemic` 是全市场级冲击，**强制走 broadcast 路径**应用矩阵整行，不受 scope / 符号锚定影响。
+- **真实数据效果**（修复后，12-03 真实 semantic_events）：`crypto_l1l2 short 1.0`、`crypto_l3l4 short 1.0`、`precious_metal long 0.5`，`degraded=False`。
+
+### 11.3 验证与回归
+
+- 29 全量测试绿；新增永久回归：英文 NSA 标题分类 systemic（Fix A）、systemic + multi-scope 产 short（Fix B）。
+- 部署：经 `本地 → GitHub → 云端` 三段式同步（commit `a57198959`），云端 ff-only pull 后 HEAD 对齐；重启 `dreambuddy-entry23` / `dreambuddy-l1-loop` 加载新代码。
+- `cointelegraph_cn` 长期 0 条：HTTP 410 + Scrapling adaptive parse 缺 playwright 浏览器，fail-open 不崩，可接受降级；英文 RSS 四源已充分覆盖该语义。
