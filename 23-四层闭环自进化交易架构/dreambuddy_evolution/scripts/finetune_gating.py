@@ -33,6 +33,7 @@ for _p in (str(_REPO), str(_DOMAIN)):
 
 from dreambuddy_evolution.scripts.replay_shadow_backtest import (  # noqa: E402
     _build_timestamps,
+    _closes_path,
     _load_closes,
 )
 
@@ -136,7 +137,8 @@ def main():
         f"dimension_moe={model.use_dimension_moe} routing={model.moe_routing}"
     )
 
-    closes_full = _load_closes(_DOMAIN / "data" / "btc_closes_1h.json")
+    closes_full = _load_closes(_closes_path())
+    print(f"[finetune] closes_path={_closes_path()}")
     n_full = len(closes_full)
     timestamps = _build_timestamps(n_full)
     raw_factors, _ = build_exogenous_factors_for_cross_attention(

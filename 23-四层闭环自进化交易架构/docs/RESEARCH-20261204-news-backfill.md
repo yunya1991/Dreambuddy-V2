@@ -122,7 +122,8 @@ verdict                  FEASIBLE: 90/90 天有新闻，15790 条可回填
    避免与现网「采集时刻作 timestamp」的行重叠；重叠段直接跳过，不做 DELETE。
 5. **写入**：`INSERT OR REPLACE INTO mm_metrics(source, sub_category, metric_name, metric_value, timestamp)`
    —— PK `(source, sub_category, metric_name, timestamp)`，同一 id 同一小时桶重复执行结果不变（幂等）。
-   建议 5,000 行/事务 + 单连接 executemany；写入前后各跑一次 `PRAGMA integrity_check`。
+   采用 5,000 行/事务 + 单连接 executemany；完整性检查只对备份副本执行，19GB 热库跳过全量
+   `integrity_check`，避免长读事务阻塞 WAL；写入后执行 20 点抽样重算校验。
 6. **只读校验**：
    - `SELECT COUNT(*), MIN(timestamp), MAX(timestamp) FROM mm_metrics WHERE source='social_volume' AND metric_name='news_count_24h'`；
    - 抽样 20 个小时桶，用归档重算 24h 条数与库值比对，必须完全一致；

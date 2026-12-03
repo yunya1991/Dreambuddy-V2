@@ -79,6 +79,7 @@ def test_write_is_idempotent_and_preserves_live_rows(tmp_path):
     ).fetchall()
     con.close()
     assert first["rows"] == second["rows"] == len(rows)
+    assert first["integrity_check"] == "skipped_hot_db"
     assert first["verified_samples"] == second["verified_samples"] > 0
     assert len(stored) == len(rows) + 1
     assert dict(stored)[live_ts] == 999.0

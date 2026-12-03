@@ -79,3 +79,12 @@ def test_ablation_passes_on_sharpe_or_mae_improvement():
     assert _ablation_improved(2.0, 1.5, 100.0, 101.0) is True
     assert _ablation_improved(2.0, 2.0, 100.0, 101.0) is True
     assert _ablation_improved(2.0, 2.0, 100.0, 99.0) is False
+
+
+def test_closes_path_supports_long_history_env(monkeypatch):
+    from dreambuddy_evolution.scripts.replay_shadow_backtest import _closes_path
+
+    monkeypatch.delenv("EVO_BTC_CLOSES_PATH", raising=False)
+    assert _closes_path().name == "btc_closes_1h.json"
+    monkeypatch.setenv("EVO_BTC_CLOSES_PATH", "/tmp/btc_closes_1h_long.json")
+    assert str(_closes_path()) == "/tmp/btc_closes_1h_long.json"

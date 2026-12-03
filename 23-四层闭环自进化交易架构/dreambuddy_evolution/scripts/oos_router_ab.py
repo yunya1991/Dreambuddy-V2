@@ -47,6 +47,7 @@ from dreambuddy_evolution.scripts.replay_shadow_backtest import (  # noqa: E402
     SEQ_LEN,
     _align_factor_dim,
     _build_timestamps,
+    _closes_path,
     _load_closes,
 )
 
@@ -108,7 +109,8 @@ def _prepare_context(args) -> dict:
         cross_attention_dimension_availability,
     )
 
-    closes = _load_closes(_DOMAIN / "data" / "btc_closes_1h.json")
+    closes = _load_closes(_closes_path())
+    print(f"[ab] closes_path={_closes_path()}")
     n = len(closes)
     horizon = int(args.horizon)
     timestamps = _build_timestamps(n)

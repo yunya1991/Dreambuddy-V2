@@ -15,8 +15,11 @@
 - **news 回填复核（FEASIBLE）**：odaily 归档含 196,997 个唯一 id，覆盖 2022-12-31→2026-11-27；
   原训练窗 90/90 天、15,790 条。方案仅回填 2026-10-01 前的 `social_volume/news_count_24h`，
   按发布小时桶与 id 去重，幂等写入，写前备份；不回填口径不可复现的 `total_news_records`。
-  `news_backfill_dryrun.py` 新增显式 `--write`、时间边界拒绝、完整性检查与写后 20 点抽样校验；
-  4 项 PIT/边界/幂等测试通过，默认 dry-run 保持只读。
+  `news_backfill_dryrun.py` 新增显式 `--write`、时间边界拒绝与写后 20 点抽样校验；
+  4 项 PIT/边界/幂等测试通过，默认 dry-run 保持只读。完整性检查只在备份副本执行，
+  19GB 热库跳过全量扫描，避免长读事务阻塞 WAL。
+- **长价格显式接入**：训练、OOS 与 replay 共用 `EVO_BTC_CLOSES_PATH`；可指向
+  `btc_closes_1h_long.json`，默认仍读旧 253 天文件，不覆盖既有数据产物。
   证据：[RESEARCH-20261204-news-backfill.md](./RESEARCH-20261204-news-backfill.md)。
 - **C7 dominance 复核（无长历史）**：唯一可用源仅 190 点/27 天，全市场总市值与 BTC 市值均无长序列，
   不可派生；保持短源、只作推理侧信息，本轮候选训练排除，不伪造历史。

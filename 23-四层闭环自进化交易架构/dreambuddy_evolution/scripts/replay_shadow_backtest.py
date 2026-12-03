@@ -240,6 +240,11 @@ def summarize_samples(samples: list[dict]) -> dict:
 # ----------------------------------------------------------------------------
 
 
+def _closes_path() -> Path:
+    """训练/评测价格入口；环境变量只切换数据文件，不覆盖旧 253d 产物。"""
+    return Path(os.environ.get("EVO_BTC_CLOSES_PATH", str(_DOMAIN / "data" / "btc_closes_1h.json")))
+
+
 def _load_closes(path: Path) -> np.ndarray:
     with open(path) as f:
         return np.asarray(json.load(f), dtype=np.float64).ravel()
@@ -283,7 +288,7 @@ def run(args) -> dict:
     from dreambuddy_evolution.core.btc_regime_detector import BTCRegimeDetector
     from dreambuddy_evolution.core.neural_sde_model import NeuralSDEModel
 
-    closes = _load_closes(_DOMAIN / "data" / "btc_closes_1h.json")
+    closes = _load_closes(_closes_path())
     n = len(closes)
     print(f"[replay] closes={n}")
 

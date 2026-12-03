@@ -155,7 +155,7 @@ def write_news_count_rows(
     write_before_s: int,
     batch_size: int = 5000,
 ) -> dict[str, Any]:
-    """幂等写入并做完整性与抽样校验；拒绝只读 URI 和越界时间戳。"""
+    """幂等写入并抽样校验；热库不做全量 integrity_check，避免长读事务。"""
     if any(row[4] >= write_before_s for row in rows):
         raise ValueError("存在 timestamp >= write_before_s 的回填行")
     if "mode=ro" in db_uri:
@@ -163,13 +163,15 @@ def write_news_count_rows(
     if not db_uri.startswith("file:") and not Path(db_uri).exists():
         raise FileNotFoundError(f"数据库不存在: {db_uri}")
     if not rows:
-        return {"rows": 0, "batches": 0, "integrity_check": "ok", "verified_samples": 0}
+        return {
+            "rows": 0,
+            "batches": 0,
+            "integrity_check": "skipped_hot_db",
+            "verified_samples": 0,
+        }
 
     con = sqlite3.connect(db_uri, uri=db_uri.startswith("file:"), timeout=60)
     try:
-        integrity = con.execute("PRAGMA integrity_check").fetchone()
-        if not integrity or integrity[0] != "ok":
-            raise RuntimeError(f"写前 integrity_check 失败: {integrity}")
         sql = (
             "INSERT OR REPLACE INTO mm_metrics "
             "(source, sub_category, metric_name, metric_value, timestamp) "
@@ -180,9 +182,6 @@ def write_news_count_rows(
             with con:
                 con.executemany(sql, rows[offset : offset + batch_size])
             batches += 1
-        integrity = con.execute("PRAGMA integrity_check").fetchone()
-        if not integrity or integrity[0] != "ok":
-            raise RuntimeError(f"写后 integrity_check 失败: {integrity}")
 
         if len(rows) <= 20:
             samples = rows
@@ -200,7 +199,7 @@ def write_news_count_rows(
         return {
             "rows": len(rows),
             "batches": batches,
-            "integrity_check": "ok",
+            "integrity_check": "skipped_hot_db",
             "verified_samples": len(samples),
         }
     finally:
