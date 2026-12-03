@@ -416,6 +416,8 @@ class Collector:
         if not db.exists():
             return [
                 _metric("ledger_positions", 0),
+                _metric("ledger_effective_positions", 0),
+                _metric("ledger_stale_excluded", 0),
                 _metric("ledger_last_write_age_seconds", 86400),
                 _metric("ledger_reconcile_updated_1h", 0),
                 _metric("ledger_ghost_closed_24h", 0),
@@ -443,6 +445,18 @@ class Collector:
                     return 0.0
 
             positions = cur.execute("SELECT COUNT(*) FROM positions WHERE qty > 1e-9").fetchone()[0]
+            # 有效持仓口径（list_effective_positions 修复的观测面）：
+            # 心跳过期回退也必须 status='open'，stale 仓位不得占用有效额度。
+            # ledger_stale_excluded > 0 是「stale 被正确排除」的正向证据。
+            try:
+                effective = int(
+                    cur.execute(
+                        "SELECT COUNT(*) FROM positions WHERE qty > 1e-9 AND status='open'"
+                    ).fetchone()[0]
+                )
+            except sqlite3.Error:
+                effective = int(positions)  # 旧库无 status 列：等价于修复前口径
+            stale_excluded = max(0, int(positions) - effective)
             last = cur.execute("SELECT MAX(ts) FROM fills").fetchone()[0]
             updated = cur.execute(
                 "SELECT COUNT(*) FROM fills WHERE action='reconcile_update' AND ts >= ?",
@@ -497,6 +511,8 @@ class Collector:
         feed_state = {"ok": 0, "degraded": 1, "stale": 2}.get(_feed, 1)
         return [
             _metric("ledger_positions", positions),
+            _metric("ledger_effective_positions", effective),
+            _metric("ledger_stale_excluded", stale_excluded),
             _metric("ledger_last_write_age_seconds", round(age, 1)),
             _metric("ledger_reconcile_updated_1h", updated),
             _metric("ledger_ghost_closed_24h", ghost),
@@ -650,6 +666,114 @@ class Collector:
         ]
         for src, n in sorted(counts.items()):
             out.append(_metric("contract_violations_1h", n, source=src))
+        return out
+
+    # ---------- 22 离场权威（ExitAuthority）----------
+    # 只读旁路：扫描 22 audit/exit_authority.jsonl + runtime/exit_authority_state.json，
+    # 覆盖本轮修复的静默失效模式（观测永不改变交易判定）：
+    #   1) 真实 ATR 注入「看似启用实则一直 0.02」→ atr_source 分布 + fallback 归因；
+    #   2) 手续费归一化后费用 join 缺失（net_pnl_after_fee 为 None）→ 无法复盘费用；
+    #   3) 保本 guard 失效（trailing_stop 越过入场价）→ 从 state 直接探针；
+    #   4) 平仓/减仓执行失败 → 风险未释放，P0。
+    def exit_authority_metrics(self) -> list[str]:
+        audit = self.repo / "22-执行引擎中心/audit/exit_authority.jsonl"
+        state_path = self.repo / "22-执行引擎中心/runtime/exit_authority_state.json"
+        now = _now()
+        cutoff_1h = now - 3600
+
+        decisions_1h = 0
+        close_failed_1h = 0
+        close_total_1h = 0
+        close_fee_missing_1h = 0
+        atr_source: dict[str, int] = {}
+        atr_fallback: dict[str, int] = {}
+        latest_summary: dict = {}
+        latest_summary_ts = 0.0
+
+        for rec in _tail_jsonl(audit, limit=5000):
+            ts = _iso_to_ts(str(rec.get("ts") or ""))
+            event = str(rec.get("event") or "")
+            if event == "summary":
+                if ts and ts >= latest_summary_ts:
+                    latest_summary_ts = ts
+                    latest_summary = rec
+                continue
+            if not ts or ts < cutoff_1h:
+                continue
+            if event == "atr_fallback":
+                reason = str(rec.get("reason") or "unknown")
+                atr_fallback[reason] = atr_fallback.get(reason, 0) + 1
+                continue
+            if event != "decision":
+                continue
+            decisions_1h += 1
+            src = str(rec.get("atr_source") or "unknown")
+            atr_source[src] = atr_source.get(src, 0) + 1
+            action = str(rec.get("action") or "")
+            executed = bool(rec.get("executed"))
+            if action in ("close", "reduce") and not executed:
+                close_failed_1h += 1
+            if action == "close" and executed:
+                close_total_1h += 1
+                if rec.get("net_pnl_after_fee") is None:
+                    close_fee_missing_1h += 1
+
+        out: list[str] = []
+        heartbeat_age = (now - latest_summary_ts) if latest_summary_ts else 86400.0
+        out.append(_metric("exit_authority_heartbeat_age_seconds", round(heartbeat_age, 1)))
+        out.append(
+            _metric(
+                "exit_authority_real_atr_enabled",
+                1 if latest_summary.get("real_atr_enabled") else 0,
+            )
+        )
+        out.append(_metric("exit_authority_live", 1 if latest_summary.get("live") else 0))
+        out.append(_metric("exit_authority_decisions_1h", decisions_1h))
+        out.append(_metric("exit_authority_close_failed_1h", close_failed_1h))
+        out.append(_metric("exit_close_total_1h", close_total_1h))
+        out.append(_metric("exit_close_fee_missing_1h", close_fee_missing_1h))
+        for src, n in sorted(atr_source.items()):
+            out.append(_metric("exit_atr_source_1h", n, source=src))
+        # 样本守卫：无决策时不输出比率，避免「无信号 → ratio=0 → 误报」
+        if decisions_1h:
+            real = atr_source.get("okx_1h_atr14_sma", 0)
+            out.append(_metric("exit_atr_real_ratio_1h", round(real / decisions_1h, 4)))
+        for reason, n in sorted(atr_fallback.items()):
+            out.append(_metric("exit_atr_fallback_1h", n, reason=reason))
+
+        # 当前态：state 直接探针（保本 guard / 最新 ATR / trailing 激活数）
+        state = _read_json(state_path) or {}
+        positions = state.get("positions") if isinstance(state.get("positions"), dict) else {}
+        armed = 0
+        breakeven_violation = 0
+        for key, st in positions.items():
+            if not isinstance(st, dict):
+                continue
+            inst_id, _, pos_side = str(key).partition("|")
+            entry = float(st.get("entry_price") or 0.0)
+            stop = float(st.get("trailing_stop_price") or 0.0)
+            is_armed = bool(st.get("trailing_armed"))
+            if is_armed:
+                armed += 1
+            atr_pct = st.get("atr_pct")
+            if atr_pct is not None:
+                out.append(
+                    _metric(
+                        "exit_atr_pct_latest",
+                        float(atr_pct),
+                        inst_id=inst_id,
+                        source=str(st.get("atr_source") or "unknown"),
+                    )
+                )
+            # 保本 guard：激活后跟踪止损价不得越过入场价（多头 < entry / 空头 > entry）
+            if is_armed and entry > 0 and stop > 0:
+                if pos_side == "long" and stop < entry * (1 - 1e-9):
+                    breakeven_violation += 1
+                elif pos_side == "short" and stop > entry * (1 + 1e-9):
+                    breakeven_violation += 1
+        out.append(_metric("exit_positions_state", len(positions)))
+        out.append(_metric("exit_positions_trailing_armed", armed))
+        out.append(_metric("exit_breakeven_violation", breakeven_violation))
         return out
 
     # ---------- 矛盾 / 交叉验证语义 ----------
@@ -1907,6 +2031,7 @@ class Collector:
             self.universe_metrics(),
             self.execution_metrics(),
             self.chain_metrics(),
+            self.exit_authority_metrics(),
             self.signal_calibration_metrics(),
             self.main_nn_metrics(),
             self.artifact_metrics(),

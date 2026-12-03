@@ -338,25 +338,35 @@ class ExitAuthority:
           - 内存缓存 TTL = 10min，避免每 tick 都请求 OKX public endpoint；
           - state 持久化让进程重启后 ATR 仍新鲜；
           - 任何异常（网络/解析/数据不足）→ 直接回退，不阻断离场主流程。
+
+        观测（FAIL-OPEN，只读旁路）：回退时写一条 ``atr_fallback`` 审计事件并做
+        **负缓存**——降级结果同样缓存 TTL，避免 OKX 故障期间每 tick 重试并刷审计，
+        同时让 exporter 能按 ``reason`` 归因「看似启用实则一直 0.02」的静默降级。
         """
-        # 1) 内存缓存命中
+        # 1) 内存缓存命中（含负缓存：降级值同样缓存，TTL 内不重试）
         cached = self._atr_cache.get(inst_id)
         if cached is not None and (now_ts - cached[1]) < _REAL_ATR_CACHE_TTL:
             return cached[0]
+
+        def _fallback(reason: str) -> float:
+            self._atr_cache[inst_id] = (_FALLBACK_ATR_PCT, now_ts)
+            self._write_audit({"event": "atr_fallback", "inst_id": inst_id, "reason": reason})
+            return _FALLBACK_ATR_PCT
+
         # 2) 没有 okx_client → 回退
         if self.okx_client is None:
-            return _FALLBACK_ATR_PCT
+            return _fallback("no_client")
         try:
             resp = self.okx_client.get_kline(
                 inst_id=inst_id, bar=_REAL_ATR_KLINE_BAR, limit=_REAL_ATR_KLINE_LIMIT
             )
-        except Exception:  # noqa: BLE001 — 网络/超时 fail-open
-            return _FALLBACK_ATR_PCT
+        except Exception as exc:  # noqa: BLE001 — 网络/超时 fail-open
+            return _fallback(f"http_error:{type(exc).__name__}")
         if not resp or not resp.get("ok"):
-            return _FALLBACK_ATR_PCT
+            return _fallback("kline_not_ok")
         candles = resp.get("candles") or []
         if len(candles) < 15:  # ATR14 SMA 至少需要 15 根
-            return _FALLBACK_ATR_PCT
+            return _fallback("insufficient_candles")
         # OKX candles 返回顺序：新的在前 → 反转让旧的在前便于逐笔累积
         candles = list(reversed(candles))
         # True Range = max(H-L, |H-prev_C|, |L-prev_C|)
@@ -373,11 +383,11 @@ class ExitAuthority:
         atr14 = sum(trs[-14:]) / 14.0
         latest_close = candles[-1]["c"]
         if latest_close <= 0 or atr14 <= 0:
-            return _FALLBACK_ATR_PCT
+            return _fallback("degenerate_kline")
         atr_pct = atr14 / latest_close
         # 合理性边界：ATR 占比 > 20% 视为异常（极端行情，回退 0.02 保守值）
         if atr_pct > 0.20:
-            return _FALLBACK_ATR_PCT
+            return _fallback("out_of_bounds")
         # 写入内存缓存
         self._atr_cache[inst_id] = (atr_pct, now_ts)
         return atr_pct
@@ -648,6 +658,8 @@ class ExitAuthority:
             "failed": failed,
             "errors": errors,
             "live": self.live,
+            # 观测：真实 ATR 开关状态（供 exporter 判定「开关 on 但持续降级」）
+            "real_atr_enabled": self._use_real_atr(),
         }
         self._write_audit({"kind": "summary", "event": "summary", **summary})
         return summary

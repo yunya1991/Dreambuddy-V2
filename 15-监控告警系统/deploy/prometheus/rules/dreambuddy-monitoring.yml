@@ -507,6 +507,52 @@ groups:
           summary: "有持仓但 SL/TP 补挂巡检超过 10min 未运行"
           runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#138-11-交易循环退役后的监控对齐v210-2026-11-18"
 
+  # 22 离场权威（ExitAuthority）—— 本轮修复的监控面
+  # 观察期（上线起 2 周）全部 alert_only：先验证误报率再升级路由；
+  # 语义类规则均带样本守卫（decisions/close_total），避免「无信号 → 误报」。
+  # 进程存活由 unit_metrics 的 systemd active 覆盖，此处不重复心跳告警。
+  - name: exit_authority
+    rules:
+      - alert: ExitAuthorityCloseFailed
+        expr: dreambuddy_exit_authority_close_failed_1h > 0
+        for: 10m
+        labels:
+          severity: P0
+          channel: alert
+        annotations:
+          summary: "22 离场平仓/减仓执行失败，风险持续暴露；查 22-执行引擎中心/audit/exit_authority.jsonl 的 decision(executed=false) 与 reason_code"
+          runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#138-11-交易循环退役后的监控对齐v210-2026-11-18"
+
+      - alert: ExitBreakevenViolation
+        expr: dreambuddy_exit_breakeven_violation > 0
+        for: 10m
+        labels:
+          severity: P1
+          channel: alert
+        annotations:
+          summary: "保本 guard 失效：已激活跟踪止损价越过入场价（多头低于/空头高于），可能亏损离场；查 22 runtime/exit_authority_state.json 的 trailing_stop_price vs entry_price"
+          runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#138-11-交易循环退役后的监控对齐v210-2026-11-18"
+
+      - alert: ExitAtrDegraded
+        expr: dreambuddy_exit_authority_real_atr_enabled == 1 and dreambuddy_exit_authority_decisions_1h >= 10 and dreambuddy_exit_atr_real_ratio_1h < 0.2
+        for: 30m
+        labels:
+          severity: P2
+          channel: alert
+        annotations:
+          summary: "真实 ATR 开关已启用但 1h 内 >80% 决策回退默认 0.02（看似启用实则未生效）；按 dreambuddy_exit_atr_fallback_1h{reason} 归因（no_client/http_error/insufficient_candles/out_of_bounds）"
+          runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#138-11-交易循环退役后的监控对齐v210-2026-11-18"
+
+      - alert: ExitCloseFeeJoinMissing
+        expr: dreambuddy_exit_close_total_1h >= 3 and (dreambuddy_exit_close_fee_missing_1h / dreambuddy_exit_close_total_1h) > 0.5
+        for: 30m
+        labels:
+          severity: P2
+          channel: alert
+        annotations:
+          summary: "平仓审计费用 join 缺失率 >50%（net_pnl_after_fee 为 None），费用后净盈亏无法复盘；查 recent_fills 与 decision_id 匹配及 exchange_fill_id 透传"
+          runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#138-11-交易循环退役后的监控对齐v210-2026-11-18"
+
   - name: trading
     rules:
       - alert: ReconcileBreak
