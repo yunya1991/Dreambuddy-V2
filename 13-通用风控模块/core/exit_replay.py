@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .context import Direction, PositionState
@@ -45,6 +45,12 @@ class ReplayResult:
     net_return: Optional[float]
     fees: float
     executed_quantities: List[float] = field(default_factory=list)
+    exit_prices: List[float] = field(default_factory=list)
+    mfe_pct: float = 0.0
+    mae_pct: float = 0.0
+    trend_capture: Optional[float] = None
+    liquidated_at_horizon: bool = False
+    audit: Dict[str, Any] = field(default_factory=dict)
 
 
 def closed_rounds(rounds: Iterable[LedgerRound]) -> List[LedgerRound]:
@@ -105,7 +111,7 @@ def reconstruct_rounds(
         # open fill 与 lot 按同域 FIFO 顺序对应；只提取真实入场费，不改变归属来源。
         open_events = [e for e in events if str(e.get("action") or "").lower() == "open"]
         for state, event in zip(states, open_events, strict=False):
-            state["entry_fee"] = float(event.get("fee") or 0.0)
+            state["entry_fee"] = abs(float(event.get("fee") or 0.0))
 
         for event in events:
             action = str(event.get("action") or "").lower()
@@ -115,7 +121,7 @@ def reconstruct_rounds(
             if left <= _EPS:
                 continue
             px = float(event.get("px") or 0.0)
-            event_fee = float(event.get("fee") or 0.0)
+            event_fee = abs(float(event.get("fee") or 0.0))
             planned = [state for state in states if float(state["remaining"]) > _EPS]
             total_take = sum(min(left, float(s["remaining"])) for s in planned)
             # 各批次依次消耗；费用按实际成交量占比分摊，避免跨 lot 重复计fee。
@@ -232,22 +238,30 @@ def replay_round(
     *,
     fee_rate: float = 0.001,
     bar_sec: float = 3600.0,
+    liquidate_at_end: bool = False,
 ) -> ReplayResult:
-    """回放 CLOSE/REDUCE，含多空方向、双边费用和按规则名的一次信号 latch。"""
+    """回放 CLOSE/REDUCE，含费用、MFE/MAE 与可选期末市价结算。"""
     remaining = float(item.quantity)
-    entry_notional = abs(float(item.entry_price) * remaining)
+    entry = float(item.entry_price)
+    entry_notional = abs(entry * remaining)
     entry_fee = entry_notional * fee_rate
     gross = 0.0
     exit_fees = 0.0
     executed: List[float] = []
+    exit_prices: List[float] = []
     latched_rules: set[str] = set()
     direction = Direction.LONG if item.side == "long" else Direction.SHORT
     sign = 1.0 if direction == Direction.LONG else -1.0
+    mfe_pct = 0.0
+    mae_pct = 0.0
+    best_price: Optional[float] = None
+    last_price: Optional[float] = None
+    liquidated_at_horizon = False
     position = PositionState(
         coin=item.symbol,
         side=direction,
-        entry_price=float(item.entry_price),
-        current_price=float(item.entry_price),
+        entry_price=entry,
+        current_price=entry,
         position_size=remaining,
         leverage=1.0,
         metadata={},
@@ -258,14 +272,30 @@ def replay_round(
             break
         try:
             price = float(bar.get("close") or 0.0)
+            high = float(bar.get("high") or price)
+            low = float(bar.get("low") or price)
         except (TypeError, ValueError):
             continue
         if price <= 0:
             continue
+        last_price = price
+        favorable_price = low if direction == Direction.SHORT else high
+        adverse_price = high if direction == Direction.SHORT else low
+        best_price = (
+            favorable_price
+            if best_price is None
+            else (
+                min(best_price, favorable_price)
+                if direction == Direction.SHORT
+                else max(best_price, favorable_price)
+            )
+        )
+        mfe_pct = max(mfe_pct, sign * (favorable_price - entry) / entry)
+        mae_pct = max(mae_pct, -sign * (adverse_price - entry) / entry)
         position.current_price = price
         position.position_size = remaining
         position.position_age_sec = index * bar_sec
-        position.unrealized_pnl_pct = sign * (price - item.entry_price) / item.entry_price
+        position.unrealized_pnl_pct = sign * (price - entry) / entry
         result = decide(position, bar)
         action = _action_value(result)
         details = getattr(result, "details", {}) or {}
@@ -285,13 +315,34 @@ def replay_round(
         qty = min(remaining, qty)
         if qty <= _EPS:
             continue
-        gross += sign * (price - item.entry_price) * qty
+        gross += sign * (price - entry) * qty
         exit_fees += abs(price * qty) * fee_rate
         executed.append(qty)
+        exit_prices.append(price)
         remaining = max(0.0, remaining - qty)
+
+    if liquidate_at_end and remaining > _EPS and last_price is not None:
+        qty = remaining
+        gross += sign * (last_price - entry) * qty
+        exit_fees += abs(last_price * qty) * fee_rate
+        executed.append(qty)
+        exit_prices.append(last_price)
+        remaining = 0.0
+        liquidated_at_horizon = True
 
     censored = remaining > _EPS
     net = gross - entry_fee - exit_fees
+    trend_capture: Optional[float] = None
+    if executed and best_price is not None:
+        weighted_exit = sum(px * qty for px, qty in zip(exit_prices, executed, strict=False)) / sum(
+            executed
+        )
+        best_move = sign * (best_price - entry)
+        trend_capture = (
+            min(1.0, max(0.0, sign * (weighted_exit - entry) / best_move))
+            if best_move > _EPS
+            else 0.0
+        )
     return ReplayResult(
         round_id=item.round_id,
         censored=censored,
@@ -299,4 +350,80 @@ def replay_round(
         net_return=None if censored or entry_notional <= 0 else net / entry_notional,
         fees=entry_fee + exit_fees,
         executed_quantities=executed,
+        exit_prices=exit_prices,
+        mfe_pct=mfe_pct,
+        mae_pct=mae_pct,
+        trend_capture=trend_capture,
+        liquidated_at_horizon=liquidated_at_horizon,
     )
+
+
+def replay_exit_variant(
+    item: LedgerRound,
+    bars: Sequence[Dict[str, Any]],
+    base_config: Dict[str, Any],
+    *,
+    variant: str,
+    fee_rate: float = 0.001,
+    bar_sec: float = 60.0,
+) -> ReplayResult:
+    """三组影子：线上 baseline、真实 ATR 无强制保本、首次 P3 减仓 50%。"""
+    if variant not in {"baseline", "real_atr", "first_reduce"}:
+        raise ValueError(f"unknown exit variant: {variant}")
+
+    import copy
+
+    from rules.exit_rules import register_default_exit_rules
+
+    from .context import ExitAction, ExitPriority
+    from .exit_engine import ExitEngine
+    from .registry import RuleRegistry
+
+    config = copy.deepcopy(base_config)
+    if variant == "real_atr":
+        regime = config.setdefault("exit_regimes", {}).setdefault(item.exit_regime, {})
+        regime.setdefault("trailing_stop", {})["chandelier_breakeven_guard"] = False
+    registry = RuleRegistry()
+    register_default_exit_rules(registry, {})
+    engine = ExitEngine(registry=registry, config=config)
+    first_p3_used = False
+    atr_source = "default_constant_2pct"
+    window_period = "60s_service_tick"
+
+    def decide(position: PositionState, bar: Dict[str, Any]) -> Any:
+        nonlocal first_p3_used, atr_source, window_period
+        extra: Dict[str, Any] = {}
+        if variant == "real_atr":
+            position.atr_pct = float(bar.get("atr_pct") or position.atr_pct or 0.02)
+            atr_source = str(bar.get("atr_source") or atr_source)
+            window_period = str(bar.get("window_period") or window_period)
+            if "highs" in bar or "lows" in bar:
+                extra = {"highs": list(bar.get("highs") or []), "lows": list(bar.get("lows") or [])}
+        result = engine.check(position, extra=extra, exit_regime=item.exit_regime)
+        if (
+            variant == "first_reduce"
+            and not first_p3_used
+            and result is not None
+            and result.action == ExitAction.CLOSE
+            and result.priority == ExitPriority.P3_BEHAVIORAL
+        ):
+            first_p3_used = True
+            return replace(result, action=ExitAction.REDUCE, reduce_frac=0.5)
+        return result
+
+    result = replay_round(
+        item,
+        bars,
+        decide,
+        fee_rate=fee_rate,
+        bar_sec=bar_sec,
+        liquidate_at_end=True,
+    )
+    result.audit = {
+        "variant": variant,
+        "atr_source": atr_source,
+        "window_period": window_period,
+        "fee_rate": fee_rate,
+        "bar_sec": bar_sec,
+    }
+    return result

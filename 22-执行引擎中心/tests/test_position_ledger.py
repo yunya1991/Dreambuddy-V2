@@ -155,6 +155,46 @@ def test_gateway_records_partial_close_automatically(tmp_path):
     assert last["decision_id"] == "dec-test-1"
 
 
+def test_negative_exchange_fee_is_normalized_to_cost(tmp_path):
+    led = _ledger(tmp_path)
+    led.record_open("ETH-USDT-SWAP", "long", 100, 100.0, source="50-nn")
+
+    out = led.apply_partial_close("ETH-USDT-SWAP", "long", 100, 110.0, source="50-nn", fee=-0.5)
+
+    assert out["realized_pnl"] == 999.5
+    assert led.recent_fills(1)[0]["fee"] == 0.5
+
+
+def test_reconcile_close_reuses_exchange_fill_id_without_duplicate_fee(tmp_path):
+    led = _ledger(tmp_path)
+    led.record_open("ETH-USDT-SWAP", "long", 100, 100.0, source="50-nn")
+    led.record_fill(
+        "ETH-USDT-SWAP",
+        "long",
+        "reduce",
+        60,
+        110.0,
+        source="50-nn",
+        exchange_fill_id="close-trade-1",
+        fee=-0.5,
+    )
+
+    led.reconcile(
+        [],
+        fill_lookup=lambda _inst, _side: {
+            "trade_id": "close-trade-1",
+            "fill_px": 110.0,
+            "fill_sz": 60.0,
+            "fee": -0.5,
+        },
+    )
+
+    closes = [row for row in led.recent_fills(10) if row["action"] in ("close", "reduce")]
+    assert len(closes) == 1
+    assert sum(row["fee"] for row in closes) == 0.5
+    assert sum(row["realized_pnl"] for row in closes) == 599.5
+
+
 class _OkxWithPositions:
     def get_positions(self, inst_id=None):
         return {

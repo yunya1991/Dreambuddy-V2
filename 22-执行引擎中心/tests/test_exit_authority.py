@@ -43,9 +43,21 @@ class _FakeOkx:
 class _FakeGateway:
     def __init__(self):
         self.submitted = []
+        self.fills = []
+        self._ledger = self
+
+    def recent_fills(self, _limit=20):
+        return list(self.fills)
 
     def submit(self, decision):
         self.submitted.append(decision)
+        self.fills.append(
+            {
+                "decision_id": decision["decision_id"],
+                "realized_pnl": -0.025947,
+                "fee": 0.149947,
+            }
+        )
         return SimpleNamespace(
             executed=True,
             reason="",
@@ -180,6 +192,9 @@ def test_close_executes_once_with_reduce_only_intent(tmp_path):
     assert float(intent["sz"]) == 2.0
     assert intent["payload"]["reduce_only"] is True
     assert engine.calls[0]["exit_regime"] in ("trend", "chop", "default")
+    decision = [r for r in _audit_records(tmp_path) if r.get("event") == "decision"][0]
+    assert decision["net_pnl_after_fee"] == -0.025947
+    assert decision["fee_total"] == 0.149947
 
 
 # ── 3b. REDUCE 部分平仓 ──────────────────────────────────────────────
@@ -460,6 +475,7 @@ def test_real_13_p3_trailing_close_reaches_gateway(tmp_path):
         "positions": {
             "BTC-USDT-SWAP|long": {
                 "entry_price": 100.0,
+                "exit_regime": "trend",
                 "mfe_pnl_pct": 0.10,
                 "trailing_armed": True,
                 "trailing_stop_price": 99.0,
@@ -480,3 +496,12 @@ def test_real_13_p3_trailing_close_reaches_gateway(tmp_path):
     assert gateway.submitted[0]["payload"]["reduce_only"] is True
     decisions = [r for r in _audit_records(tmp_path) if r.get("event") == "decision"]
     assert decisions[0]["priority"] == "p3"
+    decision = decisions[0]
+    assert decision["mfe_pnl_pct"] == 0.10
+    assert abs(decision["trailing_stop_price"] - 104.12) < 1e-9
+    assert abs(decision["candidate_stop_price"] - 104.12) < 1e-9
+    assert decision["atr_pct"] == 0.02
+    assert decision["atr_source"] == "default_constant_2pct"
+    assert decision["window_period"] == "60s_service_tick"
+    assert decision["window_samples"] == 4
+    assert decision["net_pnl_after_fee"] == -0.025947

@@ -195,6 +195,10 @@ def run_once(
                 "trailing_armed": pos.trailing_armed,
                 "trailing_stop_price": pos.trailing_stop_price,
                 "px_window": pos.metadata.get("_px_window", []),
+                "atr_pct": pos.atr_pct,
+                "atr_source": st.get("atr_source")
+                or ("state" if "atr_pct" in st else "default_constant_2pct"),
+                "window_period": st.get("window_period") or "60s_service_tick",
                 "exit_regime": regime,
                 "last_px": p["mark_px"],
                 "last_pnl_pct": pnl_pct,
@@ -216,6 +220,17 @@ def run_once(
                 "priority": res.priority.value,
                 "reason": res.reason,
                 "reduce_frac": res.reduce_frac,
+                "mfe_pnl_pct": pos.mfe_pnl_pct,
+                "trailing_armed": pos.trailing_armed,
+                "trailing_stop_price": pos.trailing_stop_price,
+                "candidate_stop_price": (res.details or {}).get("candidate_stop_price"),
+                "atr_pct": pos.atr_pct,
+                "atr_source": st.get("atr_source")
+                or ("state" if "atr_pct" in st else "default_constant_2pct"),
+                "window_period": st.get("window_period") or "60s_service_tick",
+                "window_samples": len(pos.metadata.get("_px_window", [])),
+                "net_pnl_after_fee": None,
+                "fee_total": None,
                 "shadow": True,
                 "executed": False,
             }

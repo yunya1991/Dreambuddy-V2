@@ -678,7 +678,8 @@ class PositionLedger:
         _side = str(pos_side or "").lower()
         _qty = float(qty or 0)
         _px = float(px or 0)
-        _fee = float(fee or 0.0)
+        # OKX 手续费为负数；账本统一存正数成本，盈亏中只减一次。
+        _fee = abs(float(fee or 0.0))
         _action = str(action or "").lower()
         _decision_id = str(decision_id or "")
         _alloc = str(alloc_id or "")
@@ -1042,6 +1043,7 @@ class PositionLedger:
         fee: float = 0.0,
         ts: Optional[str] = None,
         exit_reason: str = "",
+        exchange_fill_id: str = "",
     ) -> Dict[str, Any]:
         """部分/全部平仓（兼容旧 API）：扣减数量并累计已实现盈亏。
 
@@ -1058,6 +1060,7 @@ class PositionLedger:
             decision_id=decision_id,
             fee=fee,
             exit_reason=exit_reason,
+            exchange_fill_id=exchange_fill_id,
             ts=ts,
         )
         if not out.get("ok"):
@@ -1246,6 +1249,7 @@ class PositionLedger:
                 fee=float(_fill.get("fee") or 0.0),
                 ts=_exit_ts,
                 exit_reason="exchange_sltp" if _has_fill else "ghost_stale",
+                exchange_fill_id=str(_fill.get("trade_id") or _fill.get("exchange_fill_id") or ""),
             )
             closed.append(f"{row['inst_id']}:{row['pos_side']}")
         # 自愈：修复历史 qty/status 不一致的幽灵行（幂等，每轮对账都跑）

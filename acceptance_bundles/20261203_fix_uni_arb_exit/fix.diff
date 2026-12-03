@@ -1,0 +1,702 @@
+diff --git a/13-通用风控模块/core/exit_replay.py b/13-通用风控模块/core/exit_replay.py
+index b5dbcbddaf..add0dfb8b6 100644
+--- a/13-通用风控模块/core/exit_replay.py
++++ b/13-通用风控模块/core/exit_replay.py
+@@ -5,7 +5,7 @@
+ 
+ from __future__ import annotations
+ 
+-from dataclasses import dataclass, field
++from dataclasses import dataclass, field, replace
+ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+ 
+ from .context import Direction, PositionState
+@@ -45,6 +45,12 @@ class ReplayResult:
+     net_return: Optional[float]
+     fees: float
+     executed_quantities: List[float] = field(default_factory=list)
++    exit_prices: List[float] = field(default_factory=list)
++    mfe_pct: float = 0.0
++    mae_pct: float = 0.0
++    trend_capture: Optional[float] = None
++    liquidated_at_horizon: bool = False
++    audit: Dict[str, Any] = field(default_factory=dict)
+ 
+ 
+ def closed_rounds(rounds: Iterable[LedgerRound]) -> List[LedgerRound]:
+@@ -105,7 +111,7 @@ def reconstruct_rounds(
+         # open fill 与 lot 按同域 FIFO 顺序对应；只提取真实入场费，不改变归属来源。
+         open_events = [e for e in events if str(e.get("action") or "").lower() == "open"]
+         for state, event in zip(states, open_events, strict=False):
+-            state["entry_fee"] = float(event.get("fee") or 0.0)
++            state["entry_fee"] = abs(float(event.get("fee") or 0.0))
+ 
+         for event in events:
+             action = str(event.get("action") or "").lower()
+@@ -115,7 +121,7 @@ def reconstruct_rounds(
+             if left <= _EPS:
+                 continue
+             px = float(event.get("px") or 0.0)
+-            event_fee = float(event.get("fee") or 0.0)
++            event_fee = abs(float(event.get("fee") or 0.0))
+             planned = [state for state in states if float(state["remaining"]) > _EPS]
+             total_take = sum(min(left, float(s["remaining"])) for s in planned)
+             # 各批次依次消耗；费用按实际成交量占比分摊，避免跨 lot 重复计fee。
+@@ -232,22 +238,30 @@ def replay_round(
+     *,
+     fee_rate: float = 0.001,
+     bar_sec: float = 3600.0,
++    liquidate_at_end: bool = False,
+ ) -> ReplayResult:
+-    """回放 CLOSE/REDUCE，含多空方向、双边费用和按规则名的一次信号 latch。"""
++    """回放 CLOSE/REDUCE，含费用、MFE/MAE 与可选期末市价结算。"""
+     remaining = float(item.quantity)
+-    entry_notional = abs(float(item.entry_price) * remaining)
++    entry = float(item.entry_price)
++    entry_notional = abs(entry * remaining)
+     entry_fee = entry_notional * fee_rate
+     gross = 0.0
+     exit_fees = 0.0
+     executed: List[float] = []
++    exit_prices: List[float] = []
+     latched_rules: set[str] = set()
+     direction = Direction.LONG if item.side == "long" else Direction.SHORT
+     sign = 1.0 if direction == Direction.LONG else -1.0
++    mfe_pct = 0.0
++    mae_pct = 0.0
++    best_price: Optional[float] = None
++    last_price: Optional[float] = None
++    liquidated_at_horizon = False
+     position = PositionState(
+         coin=item.symbol,
+         side=direction,
+-        entry_price=float(item.entry_price),
+-        current_price=float(item.entry_price),
++        entry_price=entry,
++        current_price=entry,
+         position_size=remaining,
+         leverage=1.0,
+         metadata={},
+@@ -258,14 +272,26 @@ def replay_round(
+             break
+         try:
+             price = float(bar.get("close") or 0.0)
++            high = float(bar.get("high") or price)
++            low = float(bar.get("low") or price)
+         except (TypeError, ValueError):
+             continue
+         if price <= 0:
+             continue
++        last_price = price
++        favorable_price = low if direction == Direction.SHORT else high
++        adverse_price = high if direction == Direction.SHORT else low
++        best_price = (
++            favorable_price
++            if best_price is None
++            else (min(best_price, favorable_price) if direction == Direction.SHORT else max(best_price, favorable_price))
++        )
++        mfe_pct = max(mfe_pct, sign * (favorable_price - entry) / entry)
++        mae_pct = max(mae_pct, -sign * (adverse_price - entry) / entry)
+         position.current_price = price
+         position.position_size = remaining
+         position.position_age_sec = index * bar_sec
+-        position.unrealized_pnl_pct = sign * (price - item.entry_price) / item.entry_price
++        position.unrealized_pnl_pct = sign * (price - entry) / entry
+         result = decide(position, bar)
+         action = _action_value(result)
+         details = getattr(result, "details", {}) or {}
+@@ -285,13 +311,32 @@ def replay_round(
+         qty = min(remaining, qty)
+         if qty <= _EPS:
+             continue
+-        gross += sign * (price - item.entry_price) * qty
++        gross += sign * (price - entry) * qty
+         exit_fees += abs(price * qty) * fee_rate
+         executed.append(qty)
++        exit_prices.append(price)
+         remaining = max(0.0, remaining - qty)
+ 
++    if liquidate_at_end and remaining > _EPS and last_price is not None:
++        qty = remaining
++        gross += sign * (last_price - entry) * qty
++        exit_fees += abs(last_price * qty) * fee_rate
++        executed.append(qty)
++        exit_prices.append(last_price)
++        remaining = 0.0
++        liquidated_at_horizon = True
++
+     censored = remaining > _EPS
+     net = gross - entry_fee - exit_fees
++    trend_capture: Optional[float] = None
++    if executed and best_price is not None:
++        weighted_exit = sum(px * qty for px, qty in zip(exit_prices, executed, strict=False)) / sum(executed)
++        best_move = sign * (best_price - entry)
++        trend_capture = (
++            min(1.0, max(0.0, sign * (weighted_exit - entry) / best_move))
++            if best_move > _EPS
++            else 0.0
++        )
+     return ReplayResult(
+         round_id=item.round_id,
+         censored=censored,
+@@ -299,4 +344,79 @@ def replay_round(
+         net_return=None if censored or entry_notional <= 0 else net / entry_notional,
+         fees=entry_fee + exit_fees,
+         executed_quantities=executed,
++        exit_prices=exit_prices,
++        mfe_pct=mfe_pct,
++        mae_pct=mae_pct,
++        trend_capture=trend_capture,
++        liquidated_at_horizon=liquidated_at_horizon,
++    )
++
++
++def replay_exit_variant(
++    item: LedgerRound,
++    bars: Sequence[Dict[str, Any]],
++    base_config: Dict[str, Any],
++    *,
++    variant: str,
++    fee_rate: float = 0.001,
++    bar_sec: float = 60.0,
++) -> ReplayResult:
++    """三组影子：线上 baseline、真实 ATR 无强制保本、首次 P3 减仓 50%。"""
++    if variant not in {"baseline", "real_atr", "first_reduce"}:
++        raise ValueError(f"unknown exit variant: {variant}")
++
++    import copy
++
++    from .context import ExitAction, ExitPriority
++    from .exit_engine import ExitEngine
++    from .registry import RuleRegistry
++    from rules.exit_rules import register_default_exit_rules
++
++    config = copy.deepcopy(base_config)
++    if variant == "real_atr":
++        regime = config.setdefault("exit_regimes", {}).setdefault(item.exit_regime, {})
++        regime.setdefault("trailing_stop", {})["chandelier_breakeven_guard"] = False
++    registry = RuleRegistry()
++    register_default_exit_rules(registry, {})
++    engine = ExitEngine(registry=registry, config=config)
++    first_p3_used = False
++    atr_source = "default_constant_2pct"
++    window_period = "60s_service_tick"
++
++    def decide(position: PositionState, bar: Dict[str, Any]) -> Any:
++        nonlocal first_p3_used, atr_source, window_period
++        extra: Dict[str, Any] = {}
++        if variant == "real_atr":
++            position.atr_pct = float(bar.get("atr_pct") or position.atr_pct or 0.02)
++            atr_source = str(bar.get("atr_source") or atr_source)
++            window_period = str(bar.get("window_period") or window_period)
++            if "highs" in bar or "lows" in bar:
++                extra = {"highs": list(bar.get("highs") or []), "lows": list(bar.get("lows") or [])}
++        result = engine.check(position, extra=extra, exit_regime=item.exit_regime)
++        if (
++            variant == "first_reduce"
++            and not first_p3_used
++            and result is not None
++            and result.action == ExitAction.CLOSE
++            and result.priority == ExitPriority.P3_BEHAVIORAL
++        ):
++            first_p3_used = True
++            return replace(result, action=ExitAction.REDUCE, reduce_frac=0.5)
++        return result
++
++    result = replay_round(
++        item,
++        bars,
++        decide,
++        fee_rate=fee_rate,
++        bar_sec=bar_sec,
++        liquidate_at_end=True,
+     )
++    result.audit = {
++        "variant": variant,
++        "atr_source": atr_source,
++        "window_period": window_period,
++        "fee_rate": fee_rate,
++        "bar_sec": bar_sec,
++    }
++    return result
+diff --git a/13-通用风控模块/rules/exit_rules.py b/13-通用风控模块/rules/exit_rules.py
+index 7cbe876256..571e4c6f01 100644
+--- a/13-通用风控模块/rules/exit_rules.py
++++ b/13-通用风控模块/rules/exit_rules.py
+@@ -440,12 +440,14 @@ def trailing_stop(
+ 
+     # 4) 激活并收紧跟踪止损价（只朝有利方向移动）
+     position.trailing_armed = True
++    breakeven_guard = bool(config.get("chandelier_breakeven_guard", True))
++    window_samples = len(window) if trailing_method == "chandelier" else 0
+     if position.is_long:
+         candidate = peak_price - trail_distance
+         if trailing_method == "chandelier":
+-            # 保本 guard：追踪价 ≥ entry，且只上移
+-            new_stop = max(candidate, position.trailing_stop_price, entry_price)
+-            position.trailing_stop_price = new_stop
++            new_stop = max(candidate, position.trailing_stop_price)
++            # 默认保留线上保本行为；仅影子组可显式关闭以评估真实 Chandelier。
++            position.trailing_stop_price = max(new_stop, entry_price) if breakeven_guard else new_stop
+         else:
+             if candidate > position.trailing_stop_price:
+                 position.trailing_stop_price = candidate
+@@ -455,18 +457,21 @@ def trailing_stop(
+                 priority=ExitPriority.P3_BEHAVIORAL,
+                 reason=f"跟踪止损触发: 价格 {current_price} <= 跟踪止损价 {position.trailing_stop_price:.2f}",
+                 details={
++                    "rule_name": "trailing_stop",
+                     "trailing_stop_price": position.trailing_stop_price,
++                    "candidate_stop_price": candidate,
+                     "peak_price": peak_price,
+                     "mfe_pnl_pct": mfe,
++                    "atr_pct": position.atr_pct,
++                    "window_samples": window_samples,
+                 },
+             )
+     else:
+         candidate = peak_price + trail_distance
+         if trailing_method == "chandelier":
+-            # 保本 guard：追踪价 ≤ entry，且只下移
+             prev = position.trailing_stop_price
+             new_stop = candidate if prev == 0 else min(candidate, prev)
+-            position.trailing_stop_price = min(new_stop, entry_price)
++            position.trailing_stop_price = min(new_stop, entry_price) if breakeven_guard else new_stop
+         else:
+             if position.trailing_stop_price == 0 or candidate < position.trailing_stop_price:
+                 position.trailing_stop_price = candidate
+@@ -476,9 +481,13 @@ def trailing_stop(
+                 priority=ExitPriority.P3_BEHAVIORAL,
+                 reason=f"跟踪止损触发: 价格 {current_price} >= 跟踪止损价 {position.trailing_stop_price:.2f}",
+                 details={
++                    "rule_name": "trailing_stop",
+                     "trailing_stop_price": position.trailing_stop_price,
++                    "candidate_stop_price": candidate,
+                     "peak_price": peak_price,
+                     "mfe_pnl_pct": mfe,
++                    "atr_pct": position.atr_pct,
++                    "window_samples": window_samples,
+                 },
+             )
+ 
+diff --git a/13-通用风控模块/scripts/exit_shadow_runner.py b/13-通用风控模块/scripts/exit_shadow_runner.py
+index 6ef2571c9a..6c36d93a91 100644
+--- a/13-通用风控模块/scripts/exit_shadow_runner.py
++++ b/13-通用风控模块/scripts/exit_shadow_runner.py
+@@ -195,6 +195,9 @@ def run_once(
+                 "trailing_armed": pos.trailing_armed,
+                 "trailing_stop_price": pos.trailing_stop_price,
+                 "px_window": pos.metadata.get("_px_window", []),
++                "atr_pct": pos.atr_pct,
++                "atr_source": st.get("atr_source") or ("state" if "atr_pct" in st else "default_constant_2pct"),
++                "window_period": st.get("window_period") or "60s_service_tick",
+                 "exit_regime": regime,
+                 "last_px": p["mark_px"],
+                 "last_pnl_pct": pnl_pct,
+@@ -216,6 +219,16 @@ def run_once(
+                 "priority": res.priority.value,
+                 "reason": res.reason,
+                 "reduce_frac": res.reduce_frac,
++                "mfe_pnl_pct": pos.mfe_pnl_pct,
++                "trailing_armed": pos.trailing_armed,
++                "trailing_stop_price": pos.trailing_stop_price,
++                "candidate_stop_price": (res.details or {}).get("candidate_stop_price"),
++                "atr_pct": pos.atr_pct,
++                "atr_source": st.get("atr_source") or ("state" if "atr_pct" in st else "default_constant_2pct"),
++                "window_period": st.get("window_period") or "60s_service_tick",
++                "window_samples": len(pos.metadata.get("_px_window", [])),
++                "net_pnl_after_fee": None,
++                "fee_total": None,
+                 "shadow": True,
+                 "executed": False,
+             }
+diff --git a/13-通用风控模块/tests/test_chandelier_trailing.py b/13-通用风控模块/tests/test_chandelier_trailing.py
+index b15347ac50..a01e4b7214 100644
+--- a/13-通用风控模块/tests/test_chandelier_trailing.py
++++ b/13-通用风控模块/tests/test_chandelier_trailing.py
+@@ -125,6 +125,30 @@ class TestChandelierBreakevenGuard(unittest.TestCase):
+         self.assertFalse(pos.trailing_armed)
+         self.assertEqual(pos.trailing_stop_price, 0.0)
+ 
++    def test_breakeven_guard_can_be_disabled_for_true_chandelier_shadow(self):
++        cfg = {
++            "trailing_method": "chandelier",
++            "trailing_arm_pct": 0.01,
++            "chandelier_N": 3,
++            "chandelier_k": 3.0,
++            "chandelier_breakeven_guard": False,
++        }
++        pos = _pos(atr_pct=0.02)
++        pos.current_price = 101.0
++        r = trailing_stop(pos, None, None, cfg, extra={"highs": [101.0], "lows": [100.0]})
++        self.assertIsNone(r)
++        self.assertLess(pos.trailing_stop_price, pos.entry_price)
++
++        pos.current_price = 100.0
++        r = trailing_stop(pos, None, None, cfg, extra={"highs": [101.0, 100.0], "lows": [100.0, 99.0]})
++        self.assertIsNone(r, "关闭保本 guard 后，回到成本价不应直接平仓")
++        self.assertLess(pos.trailing_stop_price, pos.entry_price)
++
++        pos.current_price = 94.0
++        r = trailing_stop(pos, None, None, cfg, extra={"highs": [101.0, 100.0, 94.0], "lows": [100.0, 99.0, 94.0]})
++        self.assertIsNotNone(r)
++        self.assertIn("candidate_stop_price", r.details)
++
+     def test_stop_floored_at_breakeven_no_loss_trigger(self):
+         # k 极大 → candidate 远低于 entry → 保本 floor 把 stop 钉在 entry，
+         # 价格在 entry 之上不会被止损（不亏损离场）
+diff --git a/13-通用风控模块/tests/test_exit_replay.py b/13-通用风控模块/tests/test_exit_replay.py
+index 35ac6835d1..71bdd4f091 100644
+--- a/13-通用风控模块/tests/test_exit_replay.py
++++ b/13-通用风控模块/tests/test_exit_replay.py
+@@ -82,6 +82,17 @@ class TestLedgerRounds(unittest.TestCase):
+         self.assertEqual(len(self.mod.closed_rounds(rounds)), 1)
+         self.assertTrue(all(not item.censored for item in self.mod.closed_rounds(rounds)))
+ 
++    def test_negative_exchange_fees_remain_costs(self):
++        rounds = self.mod.reconstruct_rounds(
++            [_lot(qty=1.0)],
++            [
++                _fill(1, "open", 1.0, 100.0, fee=-0.10),
++                _fill(2, "close", 1.0, 110.0, fee=-0.11),
++            ],
++        )
++        self.assertEqual(len(rounds), 1)
++        self.assertAlmostEqual(rounds[0].actual_net_pnl, 9.79)
++
+ 
+ class TestReduceReplay(unittest.TestCase):
+     def setUp(self):
+@@ -156,6 +167,70 @@ class TestReduceReplay(unittest.TestCase):
+         self.assertIsNone(result.net_return)
+ 
+ 
++class TestExitVariantReplay(unittest.TestCase):
++    def setUp(self):
++        self.mod = _module()
++        self.round = self.mod.LedgerRound(
++            round_id="variant-1",
++            strategy_id="50-nn",
++            symbol="BTC-USDT-SWAP",
++            side="long",
++            exit_regime="trend",
++            entry_price=100.0,
++            quantity=1.0,
++            opened_at="2026-01-01T00:00:00Z",
++        )
++
++    @staticmethod
++    def _config():
++        return {
++            "max_loss_stop": {"max_loss_margin_pct": 0.5},
++            "max_hold_time": {"max_hold_sec": 999999},
++            "stop_loss_barrier": {"stop_method": "pct", "stop_loss_pct": 0.5},
++            "take_profit_barrier": {"tp_method": "pct", "take_profit_pct": 0.5},
++            "time_barrier": {"time_barrier_sec": 999999},
++            "exit_regimes": {
++                "trend": {
++                    "trailing_stop": {
++                        "trailing_method": "chandelier",
++                        "trailing_arm_pct": 0.01,
++                        "chandelier_N": 3,
++                        "chandelier_k": 3.0,
++                    }
++                }
++            },
++        }
++
++    def test_three_variants_report_fee_adjusted_return_capture_and_mae(self):
++        replay = getattr(self.mod, "replay_exit_variant", None)
++        self.assertTrue(callable(replay), "缺少三组离场影子 replay_exit_variant")
++        bars = [
++            {"close": 100.0, "high": 100.0, "low": 100.0},
++            {"close": 101.0, "high": 101.0, "low": 100.0, "atr_pct": 0.02, "atr_source": "test_1h_atr14", "window_period": "1h", "highs": [100.0, 101.0], "lows": [100.0, 100.0]},
++            {"close": 100.0, "high": 101.0, "low": 99.0, "atr_pct": 0.02, "atr_source": "test_1h_atr14", "window_period": "1h", "highs": [100.0, 101.0, 100.0], "lows": [100.0, 100.0, 99.0]},
++            {"close": 110.0, "high": 110.0, "low": 100.0, "atr_pct": 0.02, "atr_source": "test_1h_atr14", "window_period": "1h", "highs": [101.0, 100.0, 110.0], "lows": [100.0, 99.0, 100.0]},
++        ]
++
++        results = {
++            name: replay(self.round, bars, self._config(), variant=name, fee_rate=0.001, bar_sec=60.0)
++            for name in ("baseline", "real_atr", "first_reduce")
++        }
++
++        self.assertAlmostEqual(results["baseline"].net_pnl, -0.20)
++        self.assertEqual(results["baseline"].exit_prices, [100.0])
++        self.assertAlmostEqual(results["baseline"].mae_pct, 0.01)
++        self.assertEqual(results["baseline"].audit["atr_source"], "default_constant_2pct")
++        self.assertAlmostEqual(results["real_atr"].net_pnl, 9.79)
++        self.assertEqual(results["real_atr"].exit_prices, [110.0])
++        self.assertEqual(results["real_atr"].trend_capture, 1.0)
++        self.assertEqual(results["real_atr"].audit["atr_source"], "test_1h_atr14")
++        self.assertEqual(results["real_atr"].audit["window_period"], "1h")
++        self.assertEqual(results["first_reduce"].executed_quantities, [0.5, 0.5])
++        self.assertEqual(results["first_reduce"].exit_prices, [100.0, 110.0])
++        self.assertAlmostEqual(results["first_reduce"].net_pnl, 4.795)
++        self.assertEqual(results["first_reduce"].trend_capture, 0.5)
++
++
+ class TestOcoReplay(unittest.TestCase):
+     def setUp(self):
+         self.mod = _module()
+diff --git a/13-通用风控模块/tests/test_exit_shadow_runner.py b/13-通用风控模块/tests/test_exit_shadow_runner.py
+index 8eb3fde3c5..29b41b8469 100644
+--- a/13-通用风控模块/tests/test_exit_shadow_runner.py
++++ b/13-通用风控模块/tests/test_exit_shadow_runner.py
+@@ -58,6 +58,13 @@ class TestShadowRunner(unittest.TestCase):
+         self.assertTrue(rec["shadow"])
+         self.assertFalse(rec["executed"])
+         self.assertAlmostEqual(rec["pnl_pct"], 0.06, places=4)
++        self.assertAlmostEqual(rec["mfe_pnl_pct"], 0.06, places=4)
++        self.assertAlmostEqual(rec["trailing_stop_price"], 103.35, places=4)
++        self.assertEqual(rec["atr_pct"], 0.02)
++        self.assertEqual(rec["atr_source"], "default_constant_2pct")
++        self.assertEqual(rec["window_period"], "60s_service_tick")
++        self.assertIn("net_pnl_after_fee", rec)
++        self.assertIsNone(rec["net_pnl_after_fee"])
+         # 账本必须零写入
+         self.assertEqual(before, _sha(self.db))
+         self.assertEqual(len(self.audit.read_text().strip().splitlines()), 1)
+diff --git a/22-执行引擎中心/exit_authority.py b/22-执行引擎中心/exit_authority.py
+index 7f0f1ce9e8..b1f1a3e64a 100644
+--- a/22-执行引擎中心/exit_authority.py
++++ b/22-执行引擎中心/exit_authority.py
+@@ -422,6 +422,9 @@ class ExitAuthority:
+                 "trailing_armed": position.trailing_armed,
+                 "trailing_stop_price": position.trailing_stop_price,
+                 "px_window": list(position.metadata.get("_px_window", [])),
++                "atr_pct": position.atr_pct,
++                "atr_source": position.metadata.get("atr_source", "default_constant_2pct"),
++                "window_period": position.metadata.get("window_period", "60s_service_tick"),
+                 "exit_regime": regime,
+                 "strategy_id": strategy_id,
+                 "last_px": position.current_price,
+@@ -439,6 +442,8 @@ class ExitAuthority:
+                     )
+                 except Exception:  # noqa: BLE001 — 观测失败不影响决策
+                     params_source = "unknown"
++            details = getattr(result, "details", None) or {}
++            px_window = list(position.metadata.get("_px_window", []))
+             record = {
+                 "event": "decision",
+                 "inst_id": inst_id,
+@@ -451,6 +456,19 @@ class ExitAuthority:
+                 "params_source": params_source,
+                 "mark_px": position.current_price,
+                 "pnl_pct": round(position.unrealized_pnl_pct, 6),
++                "mfe_pnl_pct": details.get("mfe_pnl_pct", position.mfe_pnl_pct),
++                "trailing_armed": position.trailing_armed,
++                "trailing_stop_price": details.get(
++                    "trailing_stop_price", position.trailing_stop_price
++                ),
++                "candidate_stop_price": details.get("candidate_stop_price"),
++                "peak_price": details.get("peak_price"),
++                "atr_pct": position.atr_pct,
++                "atr_source": position.metadata.get("atr_source", "default_constant_2pct"),
++                "window_period": position.metadata.get("window_period", "60s_service_tick"),
++                "window_samples": details.get("window_samples", len(px_window)),
++                "net_pnl_after_fee": None,
++                "fee_total": None,
+                 "live": self.live,
+                 "executed": False,
+             }
+@@ -503,9 +521,31 @@ class ExitAuthority:
+             record.update(
+                 executed=bool(outcome["executed"]),
+                 sz=exec_sz,
++                decision_id=outcome.get("decision_id", ""),
+                 reason_code=outcome.get("reason_code", ""),
+                 submit_reason=outcome.get("reason", ""),
+             )
++            if outcome["executed"] and outcome.get("decision_id"):
++                try:
++                    ledger = getattr(self.gateway, "_ledger", None)
++                    fills = ledger.recent_fills(20) if ledger is not None else []
++                    matched = [
++                        fill
++                        for fill in fills
++                        if str(fill.get("decision_id") or "") == outcome["decision_id"]
++                    ]
++                    pnl_values = [
++                        float(fill["realized_pnl"])
++                        for fill in matched
++                        if fill.get("realized_pnl") is not None
++                    ]
++                    if pnl_values:
++                        # realized_pnl 已扣费；fee_total 单列，禁止再次扣减。
++                        record["net_pnl_after_fee"] = sum(pnl_values)
++                    if matched:
++                        record["fee_total"] = sum(abs(float(fill.get("fee") or 0.0)) for fill in matched)
++                except Exception:  # noqa: BLE001 — 审计增强不得影响真实平仓
++                    pass
+             self._write_audit(record)
+             if outcome["executed"]:
+                 if action == "close":
+@@ -633,7 +673,11 @@ class ExitAuthority:
+             trailing_armed=bool(st.get("trailing_armed", False)),
+             trailing_stop_price=float(st.get("trailing_stop_price", 0.0)),
+             liq_price=float(row.get("liq_px") or row.get("liqPx") or 0),
+-            metadata={"_px_window": list(st.get("px_window", []))},
++            metadata={
++                "_px_window": list(st.get("px_window", [])),
++                "atr_source": str(st.get("atr_source") or "default_constant_2pct"),
++                "window_period": str(st.get("window_period") or "60s_service_tick"),
++            },
+         )
+ 
+     def _submit(
+@@ -685,6 +729,7 @@ class ExitAuthority:
+             "executed": bool(getattr(outcome, "executed", False)),
+             "reason": str(getattr(outcome, "reason", "") or ""),
+             "reason_code": str(getattr(outcome, "reason_code", "") or ""),
++            "decision_id": intent["decision_id"],
+         }
+ 
+     def _write_audit(self, record: Dict[str, Any]) -> None:
+diff --git a/22-执行引擎中心/position_ledger.py b/22-执行引擎中心/position_ledger.py
+index dfbaa01c68..24376fae4d 100644
+--- a/22-执行引擎中心/position_ledger.py
++++ b/22-执行引擎中心/position_ledger.py
+@@ -678,7 +678,8 @@ class PositionLedger:
+         _side = str(pos_side or "").lower()
+         _qty = float(qty or 0)
+         _px = float(px or 0)
+-        _fee = float(fee or 0.0)
++        # OKX 手续费为负数；账本统一存正数成本，盈亏中只减一次。
++        _fee = abs(float(fee or 0.0))
+         _action = str(action or "").lower()
+         _decision_id = str(decision_id or "")
+         _alloc = str(alloc_id or "")
+@@ -1042,6 +1043,7 @@ class PositionLedger:
+         fee: float = 0.0,
+         ts: Optional[str] = None,
+         exit_reason: str = "",
++        exchange_fill_id: str = "",
+     ) -> Dict[str, Any]:
+         """部分/全部平仓（兼容旧 API）：扣减数量并累计已实现盈亏。
+ 
+@@ -1058,6 +1060,7 @@ class PositionLedger:
+             decision_id=decision_id,
+             fee=fee,
+             exit_reason=exit_reason,
++            exchange_fill_id=exchange_fill_id,
+             ts=ts,
+         )
+         if not out.get("ok"):
+@@ -1246,6 +1249,7 @@ class PositionLedger:
+                 fee=float(_fill.get("fee") or 0.0),
+                 ts=_exit_ts,
+                 exit_reason="exchange_sltp" if _has_fill else "ghost_stale",
++                exchange_fill_id=str(_fill.get("trade_id") or _fill.get("exchange_fill_id") or ""),
+             )
+             closed.append(f"{row['inst_id']}:{row['pos_side']}")
+         # 自愈：修复历史 qty/status 不一致的幽灵行（幂等，每轮对账都跑）
+diff --git a/22-执行引擎中心/tests/test_exit_authority.py b/22-执行引擎中心/tests/test_exit_authority.py
+index da6d03dc9a..0cada38b2a 100644
+--- a/22-执行引擎中心/tests/test_exit_authority.py
++++ b/22-执行引擎中心/tests/test_exit_authority.py
+@@ -43,9 +43,21 @@ class _FakeOkx:
+ class _FakeGateway:
+     def __init__(self):
+         self.submitted = []
++        self.fills = []
++        self._ledger = self
++
++    def recent_fills(self, _limit=20):
++        return list(self.fills)
+ 
+     def submit(self, decision):
+         self.submitted.append(decision)
++        self.fills.append(
++            {
++                "decision_id": decision["decision_id"],
++                "realized_pnl": -0.025947,
++                "fee": 0.149947,
++            }
++        )
+         return SimpleNamespace(
+             executed=True,
+             reason="",
+@@ -180,6 +192,9 @@ def test_close_executes_once_with_reduce_only_intent(tmp_path):
+     assert float(intent["sz"]) == 2.0
+     assert intent["payload"]["reduce_only"] is True
+     assert engine.calls[0]["exit_regime"] in ("trend", "chop", "default")
++    decision = [r for r in _audit_records(tmp_path) if r.get("event") == "decision"][0]
++    assert decision["net_pnl_after_fee"] == -0.025947
++    assert decision["fee_total"] == 0.149947
+ 
+ 
+ # ── 3b. REDUCE 部分平仓 ──────────────────────────────────────────────
+@@ -460,6 +475,7 @@ def test_real_13_p3_trailing_close_reaches_gateway(tmp_path):
+         "positions": {
+             "BTC-USDT-SWAP|long": {
+                 "entry_price": 100.0,
++                "exit_regime": "trend",
+                 "mfe_pnl_pct": 0.10,
+                 "trailing_armed": True,
+                 "trailing_stop_price": 99.0,
+@@ -480,3 +496,12 @@ def test_real_13_p3_trailing_close_reaches_gateway(tmp_path):
+     assert gateway.submitted[0]["payload"]["reduce_only"] is True
+     decisions = [r for r in _audit_records(tmp_path) if r.get("event") == "decision"]
+     assert decisions[0]["priority"] == "p3"
++    decision = decisions[0]
++    assert decision["mfe_pnl_pct"] == 0.10
++    assert abs(decision["trailing_stop_price"] - 104.12) < 1e-9
++    assert abs(decision["candidate_stop_price"] - 104.12) < 1e-9
++    assert decision["atr_pct"] == 0.02
++    assert decision["atr_source"] == "default_constant_2pct"
++    assert decision["window_period"] == "60s_service_tick"
++    assert decision["window_samples"] == 4
++    assert decision["net_pnl_after_fee"] == -0.025947
+diff --git a/22-执行引擎中心/tests/test_position_ledger.py b/22-执行引擎中心/tests/test_position_ledger.py
+index cd0703fe09..60fa9bb25d 100644
+--- a/22-执行引擎中心/tests/test_position_ledger.py
++++ b/22-执行引擎中心/tests/test_position_ledger.py
+@@ -155,6 +155,48 @@ def test_gateway_records_partial_close_automatically(tmp_path):
+     assert last["decision_id"] == "dec-test-1"
+ 
+ 
++def test_negative_exchange_fee_is_normalized_to_cost(tmp_path):
++    led = _ledger(tmp_path)
++    led.record_open("ETH-USDT-SWAP", "long", 100, 100.0, source="50-nn")
++
++    out = led.apply_partial_close(
++        "ETH-USDT-SWAP", "long", 100, 110.0, source="50-nn", fee=-0.5
++    )
++
++    assert out["realized_pnl"] == 999.5
++    assert led.recent_fills(1)[0]["fee"] == 0.5
++
++
++def test_reconcile_close_reuses_exchange_fill_id_without_duplicate_fee(tmp_path):
++    led = _ledger(tmp_path)
++    led.record_open("ETH-USDT-SWAP", "long", 100, 100.0, source="50-nn")
++    led.record_fill(
++        "ETH-USDT-SWAP",
++        "long",
++        "reduce",
++        60,
++        110.0,
++        source="50-nn",
++        exchange_fill_id="close-trade-1",
++        fee=-0.5,
++    )
++
++    led.reconcile(
++        [],
++        fill_lookup=lambda _inst, _side: {
++            "trade_id": "close-trade-1",
++            "fill_px": 110.0,
++            "fill_sz": 60.0,
++            "fee": -0.5,
++        },
++    )
++
++    closes = [row for row in led.recent_fills(10) if row["action"] in ("close", "reduce")]
++    assert len(closes) == 1
++    assert sum(row["fee"] for row in closes) == 0.5
++    assert sum(row["realized_pnl"] for row in closes) == 599.5
++
++
+ class _OkxWithPositions:
+     def get_positions(self, inst_id=None):
+         return {

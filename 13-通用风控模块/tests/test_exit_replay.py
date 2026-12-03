@@ -82,6 +82,17 @@ class TestLedgerRounds(unittest.TestCase):
         self.assertEqual(len(self.mod.closed_rounds(rounds)), 1)
         self.assertTrue(all(not item.censored for item in self.mod.closed_rounds(rounds)))
 
+    def test_negative_exchange_fees_remain_costs(self):
+        rounds = self.mod.reconstruct_rounds(
+            [_lot(qty=1.0)],
+            [
+                _fill(1, "open", 1.0, 100.0, fee=-0.10),
+                _fill(2, "close", 1.0, 110.0, fee=-0.11),
+            ],
+        )
+        self.assertEqual(len(rounds), 1)
+        self.assertAlmostEqual(rounds[0].actual_net_pnl, 9.79)
+
 
 class TestReduceReplay(unittest.TestCase):
     def setUp(self):
@@ -154,6 +165,99 @@ class TestReduceReplay(unittest.TestCase):
         )
         self.assertTrue(result.censored)
         self.assertIsNone(result.net_return)
+
+
+class TestExitVariantReplay(unittest.TestCase):
+    def setUp(self):
+        self.mod = _module()
+        self.round = self.mod.LedgerRound(
+            round_id="variant-1",
+            strategy_id="50-nn",
+            symbol="BTC-USDT-SWAP",
+            side="long",
+            exit_regime="trend",
+            entry_price=100.0,
+            quantity=1.0,
+            opened_at="2026-01-01T00:00:00Z",
+        )
+
+    @staticmethod
+    def _config():
+        return {
+            "max_loss_stop": {"max_loss_margin_pct": 0.5},
+            "max_hold_time": {"max_hold_sec": 999999},
+            "stop_loss_barrier": {"stop_method": "pct", "stop_loss_pct": 0.5},
+            "take_profit_barrier": {"tp_method": "pct", "take_profit_pct": 0.5},
+            "time_barrier": {"time_barrier_sec": 999999},
+            "exit_regimes": {
+                "trend": {
+                    "trailing_stop": {
+                        "trailing_method": "chandelier",
+                        "trailing_arm_pct": 0.01,
+                        "chandelier_N": 3,
+                        "chandelier_k": 3.0,
+                    }
+                }
+            },
+        }
+
+    def test_three_variants_report_fee_adjusted_return_capture_and_mae(self):
+        replay = getattr(self.mod, "replay_exit_variant", None)
+        self.assertTrue(callable(replay), "缺少三组离场影子 replay_exit_variant")
+        bars = [
+            {"close": 100.0, "high": 100.0, "low": 100.0},
+            {
+                "close": 101.0,
+                "high": 101.0,
+                "low": 100.0,
+                "atr_pct": 0.02,
+                "atr_source": "test_1h_atr14",
+                "window_period": "1h",
+                "highs": [100.0, 101.0],
+                "lows": [100.0, 100.0],
+            },
+            {
+                "close": 100.0,
+                "high": 101.0,
+                "low": 99.0,
+                "atr_pct": 0.02,
+                "atr_source": "test_1h_atr14",
+                "window_period": "1h",
+                "highs": [100.0, 101.0, 100.0],
+                "lows": [100.0, 100.0, 99.0],
+            },
+            {
+                "close": 110.0,
+                "high": 110.0,
+                "low": 100.0,
+                "atr_pct": 0.02,
+                "atr_source": "test_1h_atr14",
+                "window_period": "1h",
+                "highs": [101.0, 100.0, 110.0],
+                "lows": [100.0, 99.0, 100.0],
+            },
+        ]
+
+        results = {
+            name: replay(
+                self.round, bars, self._config(), variant=name, fee_rate=0.001, bar_sec=60.0
+            )
+            for name in ("baseline", "real_atr", "first_reduce")
+        }
+
+        self.assertAlmostEqual(results["baseline"].net_pnl, -0.20)
+        self.assertEqual(results["baseline"].exit_prices, [100.0])
+        self.assertAlmostEqual(results["baseline"].mae_pct, 0.01)
+        self.assertEqual(results["baseline"].audit["atr_source"], "default_constant_2pct")
+        self.assertAlmostEqual(results["real_atr"].net_pnl, 9.79)
+        self.assertEqual(results["real_atr"].exit_prices, [110.0])
+        self.assertEqual(results["real_atr"].trend_capture, 1.0)
+        self.assertEqual(results["real_atr"].audit["atr_source"], "test_1h_atr14")
+        self.assertEqual(results["real_atr"].audit["window_period"], "1h")
+        self.assertEqual(results["first_reduce"].executed_quantities, [0.5, 0.5])
+        self.assertEqual(results["first_reduce"].exit_prices, [100.0, 110.0])
+        self.assertAlmostEqual(results["first_reduce"].net_pnl, 4.795)
+        self.assertEqual(results["first_reduce"].trend_capture, 0.5)
 
 
 class TestOcoReplay(unittest.TestCase):

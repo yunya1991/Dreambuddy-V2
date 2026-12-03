@@ -58,6 +58,13 @@ class TestShadowRunner(unittest.TestCase):
         self.assertTrue(rec["shadow"])
         self.assertFalse(rec["executed"])
         self.assertAlmostEqual(rec["pnl_pct"], 0.06, places=4)
+        self.assertAlmostEqual(rec["mfe_pnl_pct"], 0.06, places=4)
+        self.assertAlmostEqual(rec["trailing_stop_price"], 103.35, places=4)
+        self.assertEqual(rec["atr_pct"], 0.02)
+        self.assertEqual(rec["atr_source"], "default_constant_2pct")
+        self.assertEqual(rec["window_period"], "60s_service_tick")
+        self.assertIn("net_pnl_after_fee", rec)
+        self.assertIsNone(rec["net_pnl_after_fee"])
         # 账本必须零写入
         self.assertEqual(before, _sha(self.db))
         self.assertEqual(len(self.audit.read_text().strip().splitlines()), 1)

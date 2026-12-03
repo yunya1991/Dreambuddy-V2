@@ -440,12 +440,16 @@ def trailing_stop(
 
     # 4) 激活并收紧跟踪止损价（只朝有利方向移动）
     position.trailing_armed = True
+    breakeven_guard = bool(config.get("chandelier_breakeven_guard", True))
+    window_samples = len(window) if trailing_method == "chandelier" else 0
     if position.is_long:
         candidate = peak_price - trail_distance
         if trailing_method == "chandelier":
-            # 保本 guard：追踪价 ≥ entry，且只上移
-            new_stop = max(candidate, position.trailing_stop_price, entry_price)
-            position.trailing_stop_price = new_stop
+            new_stop = max(candidate, position.trailing_stop_price)
+            # 默认保留线上保本行为；仅影子组可显式关闭以评估真实 Chandelier。
+            position.trailing_stop_price = (
+                max(new_stop, entry_price) if breakeven_guard else new_stop
+            )
         else:
             if candidate > position.trailing_stop_price:
                 position.trailing_stop_price = candidate
@@ -455,18 +459,23 @@ def trailing_stop(
                 priority=ExitPriority.P3_BEHAVIORAL,
                 reason=f"跟踪止损触发: 价格 {current_price} <= 跟踪止损价 {position.trailing_stop_price:.2f}",
                 details={
+                    "rule_name": "trailing_stop",
                     "trailing_stop_price": position.trailing_stop_price,
+                    "candidate_stop_price": candidate,
                     "peak_price": peak_price,
                     "mfe_pnl_pct": mfe,
+                    "atr_pct": position.atr_pct,
+                    "window_samples": window_samples,
                 },
             )
     else:
         candidate = peak_price + trail_distance
         if trailing_method == "chandelier":
-            # 保本 guard：追踪价 ≤ entry，且只下移
             prev = position.trailing_stop_price
             new_stop = candidate if prev == 0 else min(candidate, prev)
-            position.trailing_stop_price = min(new_stop, entry_price)
+            position.trailing_stop_price = (
+                min(new_stop, entry_price) if breakeven_guard else new_stop
+            )
         else:
             if position.trailing_stop_price == 0 or candidate < position.trailing_stop_price:
                 position.trailing_stop_price = candidate
@@ -476,9 +485,13 @@ def trailing_stop(
                 priority=ExitPriority.P3_BEHAVIORAL,
                 reason=f"跟踪止损触发: 价格 {current_price} >= 跟踪止损价 {position.trailing_stop_price:.2f}",
                 details={
+                    "rule_name": "trailing_stop",
                     "trailing_stop_price": position.trailing_stop_price,
+                    "candidate_stop_price": candidate,
                     "peak_price": peak_price,
                     "mfe_pnl_pct": mfe,
+                    "atr_pct": position.atr_pct,
+                    "window_samples": window_samples,
                 },
             )
 

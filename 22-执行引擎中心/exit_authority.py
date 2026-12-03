@@ -422,6 +422,9 @@ class ExitAuthority:
                 "trailing_armed": position.trailing_armed,
                 "trailing_stop_price": position.trailing_stop_price,
                 "px_window": list(position.metadata.get("_px_window", [])),
+                "atr_pct": position.atr_pct,
+                "atr_source": position.metadata.get("atr_source", "default_constant_2pct"),
+                "window_period": position.metadata.get("window_period", "60s_service_tick"),
                 "exit_regime": regime,
                 "strategy_id": strategy_id,
                 "last_px": position.current_price,
@@ -439,6 +442,8 @@ class ExitAuthority:
                     )
                 except Exception:  # noqa: BLE001 — 观测失败不影响决策
                     params_source = "unknown"
+            details = getattr(result, "details", None) or {}
+            px_window = list(position.metadata.get("_px_window", []))
             record = {
                 "event": "decision",
                 "inst_id": inst_id,
@@ -451,6 +456,19 @@ class ExitAuthority:
                 "params_source": params_source,
                 "mark_px": position.current_price,
                 "pnl_pct": round(position.unrealized_pnl_pct, 6),
+                "mfe_pnl_pct": details.get("mfe_pnl_pct", position.mfe_pnl_pct),
+                "trailing_armed": position.trailing_armed,
+                "trailing_stop_price": details.get(
+                    "trailing_stop_price", position.trailing_stop_price
+                ),
+                "candidate_stop_price": details.get("candidate_stop_price"),
+                "peak_price": details.get("peak_price"),
+                "atr_pct": position.atr_pct,
+                "atr_source": position.metadata.get("atr_source", "default_constant_2pct"),
+                "window_period": position.metadata.get("window_period", "60s_service_tick"),
+                "window_samples": details.get("window_samples", len(px_window)),
+                "net_pnl_after_fee": None,
+                "fee_total": None,
                 "live": self.live,
                 "executed": False,
             }
@@ -503,9 +521,33 @@ class ExitAuthority:
             record.update(
                 executed=bool(outcome["executed"]),
                 sz=exec_sz,
+                decision_id=outcome.get("decision_id", ""),
                 reason_code=outcome.get("reason_code", ""),
                 submit_reason=outcome.get("reason", ""),
             )
+            if outcome["executed"] and outcome.get("decision_id"):
+                try:
+                    ledger = getattr(self.gateway, "_ledger", None)
+                    fills = ledger.recent_fills(20) if ledger is not None else []
+                    matched = [
+                        fill
+                        for fill in fills
+                        if str(fill.get("decision_id") or "") == outcome["decision_id"]
+                    ]
+                    pnl_values = [
+                        float(fill["realized_pnl"])
+                        for fill in matched
+                        if fill.get("realized_pnl") is not None
+                    ]
+                    if pnl_values:
+                        # realized_pnl 已扣费；fee_total 单列，禁止再次扣减。
+                        record["net_pnl_after_fee"] = sum(pnl_values)
+                    if matched:
+                        record["fee_total"] = sum(
+                            abs(float(fill.get("fee") or 0.0)) for fill in matched
+                        )
+                except Exception:  # noqa: BLE001 — 审计增强不得影响真实平仓
+                    pass
             self._write_audit(record)
             if outcome["executed"]:
                 if action == "close":
@@ -633,7 +675,11 @@ class ExitAuthority:
             trailing_armed=bool(st.get("trailing_armed", False)),
             trailing_stop_price=float(st.get("trailing_stop_price", 0.0)),
             liq_price=float(row.get("liq_px") or row.get("liqPx") or 0),
-            metadata={"_px_window": list(st.get("px_window", []))},
+            metadata={
+                "_px_window": list(st.get("px_window", [])),
+                "atr_source": str(st.get("atr_source") or "default_constant_2pct"),
+                "window_period": str(st.get("window_period") or "60s_service_tick"),
+            },
         )
 
     def _submit(
@@ -685,6 +731,7 @@ class ExitAuthority:
             "executed": bool(getattr(outcome, "executed", False)),
             "reason": str(getattr(outcome, "reason", "") or ""),
             "reason_code": str(getattr(outcome, "reason_code", "") or ""),
+            "decision_id": intent["decision_id"],
         }
 
     def _write_audit(self, record: Dict[str, Any]) -> None:

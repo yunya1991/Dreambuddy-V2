@@ -125,6 +125,34 @@ class TestChandelierBreakevenGuard(unittest.TestCase):
         self.assertFalse(pos.trailing_armed)
         self.assertEqual(pos.trailing_stop_price, 0.0)
 
+    def test_breakeven_guard_can_be_disabled_for_true_chandelier_shadow(self):
+        cfg = {
+            "trailing_method": "chandelier",
+            "trailing_arm_pct": 0.01,
+            "chandelier_N": 3,
+            "chandelier_k": 3.0,
+            "chandelier_breakeven_guard": False,
+        }
+        pos = _pos(atr_pct=0.02)
+        pos.current_price = 101.0
+        r = trailing_stop(pos, None, None, cfg, extra={"highs": [101.0], "lows": [100.0]})
+        self.assertIsNone(r)
+        self.assertLess(pos.trailing_stop_price, pos.entry_price)
+
+        pos.current_price = 100.0
+        r = trailing_stop(
+            pos, None, None, cfg, extra={"highs": [101.0, 100.0], "lows": [100.0, 99.0]}
+        )
+        self.assertIsNone(r, "关闭保本 guard 后，回到成本价不应直接平仓")
+        self.assertLess(pos.trailing_stop_price, pos.entry_price)
+
+        pos.current_price = 94.0
+        r = trailing_stop(
+            pos, None, None, cfg, extra={"highs": [101.0, 100.0, 94.0], "lows": [100.0, 99.0, 94.0]}
+        )
+        self.assertIsNotNone(r)
+        self.assertIn("candidate_stop_price", r.details)
+
     def test_stop_floored_at_breakeven_no_loss_trigger(self):
         # k 极大 → candidate 远低于 entry → 保本 floor 把 stop 钉在 entry，
         # 价格在 entry 之上不会被止损（不亏损离场）
