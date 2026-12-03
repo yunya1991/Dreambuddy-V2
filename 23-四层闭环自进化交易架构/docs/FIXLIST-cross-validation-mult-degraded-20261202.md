@@ -248,3 +248,9 @@ def test_moe_drift_forwards_head_multipliers_to_experts():
 - 开关 `enable_moe_soft_routing`（`agi_config.py` 默认 True）；回滚 `ENABLE_MOE_SOFT_ROUTING=0`。
 - 单测 `test_sde_solver.py::TestMoeSoftRoutingOverride`（启用覆盖/禁用保持/无 MoE no-op）；生产 ckpt 实测 覆盖前 hard → 覆盖后 soft。
 - 仅推理层生效，ckpt 与训练口径不变；后续如走路线②③再重训。
+
+**观测能力 1+3（2026-12-03，路线②③前置，不重训、不改生产预测）**：
+- **能力1 `BTCRegimeDetector.detect_proba(closes, kind)`**：导出 HMM soft regime 概率（`smoothed` 含未来信息用于离线/训练；`filtered` 无前视用于实盘），列按 bull/chop/bear 重排，与 `detect()` 共用拟合；FAIL-OPEN 用硬标签 one-hot。真实 BTC 1h（6072点）实测：argmax 与 `detect()` 100% 一致、行和=1、分布 bull1573/chop3159/bear1340。
+- **能力3 `attention_shadow.aggregate_router_utilization(router_rows)`**：聚合多轮 router 权重 → `mean_weight / top1_usage_rate / dead_experts / near_deterministic_rate / max_w_mean / entropy_mean`，把"恒选同一 expert"量化成可告警指标（本次塌缩本可当场抓到）；已接线到回放 `report.moe.router_utilization`。
+- 传统金融口径：HMM 软概率 + 转移矩阵即 Hamilton 式概率门控，是路线③ 的地基；filtered 概率避免标签前视。
+- 单测：`test_btc_regime_detector.py::TestDetectProba`、`test_attention_shadow.py::TestRouterUtilization`。

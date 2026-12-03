@@ -147,7 +147,18 @@ class BTCRegimeDetector:
         return self._fallback_threshold(obs)
 
     def _fit_hmm(self, obs: np.ndarray) -> np.ndarray | None:
-        """Markov-Regression k=3 拟合 + 标签排序."""
+        """Markov-Regression k=3 拟合 + 标签排序（返回硬标签）."""
+        res = self._fit_hmm_proba(obs, kind="smoothed")
+        return res[1] if res is not None else None
+
+    def _fit_hmm_proba(
+        self, obs: np.ndarray, kind: str = "smoothed"
+    ) -> tuple[np.ndarray, np.ndarray] | None:
+        """HMM 拟合，返回 (概率矩阵, 硬标签)，列/标签均已重排为 0=bull/1=chop/2=bear.
+
+        kind="smoothed" → 平滑概率（用到未来信息，离线分析/训练标签用）；
+        kind="filtered" → 滤波概率（仅用截至 t 的信息，实盘/防前视用）。
+        """
         if not _HAS_HMM:
             return None
 
@@ -159,10 +170,14 @@ class BTCRegimeDetector:
         model = MarkovRegression(obs_2d, k_regimes=self.n_regimes, trend="c")
         result = model.fit(maxiter=200, disp=False)
 
-        probs = result.smoothed_marginal_probabilities  # (n, k)
-        if probs is None:
+        if kind == "filtered":
+            raw_probs = result.filtered_marginal_probabilities
+        else:
+            raw_probs = result.smoothed_marginal_probabilities
+        if raw_probs is None:
             return None
-        raw_labels = probs.argmax(axis=1)
+        raw_probs = np.asarray(raw_probs, dtype=float)  # (n, k)
+        raw_labels = raw_probs.argmax(axis=1)
 
         # 标签重排: 使 0=bull (drawdown 接近 0), 2=bear (drawdown 最负)
         # 即: 按 regime 内 drawdown 均值降序排, 最大值→0(bull), 最小值→2(bear)
@@ -179,7 +194,67 @@ class BTCRegimeDetector:
         for new_label, old_label in enumerate(order):
             remap[old_label] = new_label
         self._regime_order = order.tolist()
-        return remap[raw_labels]
+        labels = remap[raw_labels]
+        # 列重排: out[:, new] = raw_probs[:, old]
+        inv = np.empty(n_regimes, dtype=int)
+        inv[remap] = np.arange(n_regimes)
+        probs = raw_probs[:, inv]
+        return probs, labels
+
+    def detect_proba(self, closes: np.ndarray, kind: str = "smoothed") -> np.ndarray:
+        """返回与 closes 等长的 regime 概率矩阵 (n, n_regimes)，列按 0=bull/1=chop/2=bear 重排.
+
+        与 `detect()` 共用同一 HMM 拟合与标签排序；`detect()` 只返回 argmax 硬标签，
+        本方法额外保留下游门控需要的软概率（如 route ③ router 输入）。
+
+        Args:
+            closes: BTC close 价格序列 (1d array)
+            kind: "smoothed"（平滑概率，含未来信息，离线/训练用；默认）/
+                  "filtered"（滤波概率，仅用截至 t 的信息，实盘/防前视用）
+
+        Returns:
+            np.ndarray (n, n_regimes) float, 每行和为 1。
+            短数据 / 全 NaN / HMM 失败 → 用硬标签 one-hot 兜底（FAIL-OPEN）。
+        """
+        closes = np.asarray(closes, dtype=float)
+        n = closes.size
+        k = self.n_regimes
+        if n == 0:
+            return np.zeros((0, k), dtype=float)
+
+        fallback_labels = None
+        obs = None
+        if n < self.min_samples:
+            logger.debug(
+                "BTCRegimeDetector.detect_proba: n=%d < min_samples=%d, one-hot 兜底",
+                n,
+                self.min_samples,
+            )
+            fallback_labels = np.zeros(n, dtype=int)
+        else:
+            obs = np.array(closes, copy=True)
+            if np.isnan(obs).any():
+                valid_mask = ~np.isnan(obs)
+                if not valid_mask.any():
+                    obs = None
+                    fallback_labels = np.zeros(n, dtype=int)
+                else:
+                    obs = np.where(np.isnan(obs), float(np.nanmean(obs)), obs)
+
+        if obs is not None:
+            obs_dd = self._compute_drawdown(obs)
+            try:
+                res = self._fit_hmm_proba(obs_dd, kind=kind)
+                if res is not None:
+                    self._fitted = True
+                    return res[0]
+            except Exception as e:  # noqa: BLE001
+                logger.debug("BTCRegimeDetector.detect_proba HMM 失败: %s", e)
+            fallback_labels = self._fallback_threshold(obs_dd)
+
+        probs = np.zeros((n, k), dtype=float)
+        probs[np.arange(n), np.clip(fallback_labels, 0, k - 1)] = 1.0
+        return probs
 
     def _fallback_threshold(self, obs: np.ndarray) -> np.ndarray:
         """drawdown 阈值法兜底 (HMM 不可用 / 不收敛时).

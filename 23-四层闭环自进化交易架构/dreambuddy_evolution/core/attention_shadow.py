@@ -309,6 +309,73 @@ def _router_stats(router: list[float]) -> dict:
     }
 
 
+def aggregate_router_utilization(
+    router_rows: Optional[Iterable],
+    *,
+    dead_threshold: float = 0.01,
+) -> dict:
+    """聚合多轮 router 权重 → 专家利用率遥测（防 MoE 塌缩）.
+
+    MoE 塌缩的典型症状：所有样本 argmax 恒为同一 expert、其余 expert 平均权重≈0。
+    本函数把它量化成可告警的指标（可与 chain_events 历史 router 权重/回放样本共用）。
+
+    Args:
+        router_rows: 每轮 router 权重（(E,) 或 (B,E)；batch 维取 batch0）
+        dead_threshold: 平均权重低于该值判定为死专家
+
+    Returns:
+        dict: n_samples / n_experts / mean_weight / top1_usage_rate / dead_experts /
+              near_deterministic_rate / max_w_mean / entropy_mean
+    """
+    rows: list[list[float]] = []
+    for row in router_rows or []:
+        parsed = _router_batch0(row)
+        if parsed:
+            rows.append(parsed)
+    if not rows:
+        return {
+            "n_samples": 0,
+            "n_experts": 0,
+            "mean_weight": [],
+            "top1_usage_rate": [],
+            "dead_experts": [],
+            "near_deterministic_rate": 0.0,
+            "max_w_mean": 0.0,
+            "entropy_mean": 0.0,
+        }
+    n_experts = len(rows[0])
+    rows = [r for r in rows if len(r) == n_experts]
+    n = len(rows)
+    totals = [0.0] * n_experts
+    top1_counts = [0] * n_experts
+    max_ws: list[float] = []
+    entropies: list[float] = []
+    near = 0
+    for row in rows:
+        total = sum(row) or 1.0
+        probs = [w / total for w in row]
+        for j, p in enumerate(probs):
+            totals[j] += p
+        top1 = max(range(n_experts), key=lambda i: probs[i])
+        top1_counts[top1] += 1
+        max_w = max(probs)
+        max_ws.append(max_w)
+        if max_w >= MOE_NEAR_DET_THRESHOLD:
+            near += 1
+        entropies.append(-sum(p * math.log(p) for p in probs if p > 0))
+    mean_weight = [round(t / n, 6) for t in totals]
+    return {
+        "n_samples": n,
+        "n_experts": n_experts,
+        "mean_weight": mean_weight,
+        "top1_usage_rate": [round(c / n, 6) for c in top1_counts],
+        "dead_experts": [i for i in range(n_experts) if mean_weight[i] < dead_threshold],
+        "near_deterministic_rate": round(near / n, 6),
+        "max_w_mean": round(sum(max_ws) / n, 6),
+        "entropy_mean": round(sum(entropies) / n, 6),
+    }
+
+
 def _policy_agg(weights: Any) -> dict:
     agg = aggregate_attention(weights)
     fl = aggregate_attention_factor_level(weights)

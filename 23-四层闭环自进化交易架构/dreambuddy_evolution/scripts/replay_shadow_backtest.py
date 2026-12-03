@@ -75,6 +75,14 @@ def _block_stats(rows: list[dict], adim_key: str) -> dict:
     }
 
 
+def _router_utilization(moe_avail: list[dict]) -> dict:
+    """从 moe_policy_compare 样本聚合 router 专家利用率（遥测，防塌缩）."""
+    from dreambuddy_evolution.core.attention_shadow import aggregate_router_utilization
+
+    rows = [((m.get("router") or {}).get("weights")) for m in moe_avail]
+    return aggregate_router_utilization([r for r in rows if r])
+
+
 def summarize_samples(samples: list[dict]) -> dict:
     """聚合 shadow 样本 -> #3/#4 决策报告.
 
@@ -194,6 +202,8 @@ def summarize_samples(samples: list[dict]) -> dict:
             else 0.0
         ),
         "policy_factorlevel_adim_unique": policy_fl_adim_unique,
+        # 专家利用率遥测（防塌缩）：per-expert 平均权重 / top1 使用率 / 死专家
+        "router_utilization": _router_utilization(moe_avail),
     }
 
     return {

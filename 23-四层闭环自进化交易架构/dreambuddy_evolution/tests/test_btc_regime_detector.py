@@ -264,3 +264,35 @@ def test_persist_regime_labels(tmp_path):
 
     loaded = BTCRegimeDetector.load_labels(str(save_path))
     np.testing.assert_array_equal(loaded, regimes, "load_labels 应等于原 regime labels")
+
+
+class TestDetectProba:
+    """能力1：导出 HMM soft regime 概率（供 router 门控/防前视使用）."""
+
+    def test_shape_and_rows_sum_to_one(self):
+        from dreambuddy_evolution.core.btc_regime_detector import BTCRegimeDetector
+
+        np.random.seed(42)
+        closes = 100.0 * np.exp(np.cumsum(np.random.randn(500) * 0.01))
+        detector = BTCRegimeDetector()
+        probs = detector.detect_proba(closes, kind="smoothed")
+        assert probs.shape == (500, 3)
+        np.testing.assert_allclose(probs.sum(axis=1), 1.0, atol=1e-6)
+
+    def test_filtered_kind_valid(self):
+        from dreambuddy_evolution.core.btc_regime_detector import BTCRegimeDetector
+
+        np.random.seed(7)
+        closes = 100.0 * np.exp(np.cumsum(np.random.randn(400) * 0.012))
+        probs = BTCRegimeDetector().detect_proba(closes, kind="filtered")
+        assert probs.shape == (400, 3)
+        np.testing.assert_allclose(probs.sum(axis=1), 1.0, atol=1e-6)
+
+    def test_short_data_fail_open_one_hot_bull(self):
+        from dreambuddy_evolution.core.btc_regime_detector import BTCRegimeDetector
+
+        # n < min_samples(200) → detect() 返回全 0(bull)，detect_proba 应为 bull one-hot
+        probs = BTCRegimeDetector().detect_proba(np.linspace(100, 110, 50))
+        assert probs.shape == (50, 3)
+        assert np.all(probs[:, 0] == 1.0)
+        assert np.all(probs[:, 1:] == 0.0)
