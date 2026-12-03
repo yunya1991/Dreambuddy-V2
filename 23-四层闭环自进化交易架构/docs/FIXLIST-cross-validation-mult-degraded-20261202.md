@@ -227,7 +227,7 @@ def test_moe_drift_forwards_head_multipliers_to_experts():
 2. 重训 router：加 load-balancing/aux 路由损失 + 更长训练，使其真正按 regime 特化。
 3. 增强 router 输入：当前仅 3 维 one-hot（transition 未启用）→ 可引入 regime 概率/波动率/transition 等特征。
 
-**状态**：诊断 + soft 评估已完成，生产 routing 未改。生产 ckpt `use_transition=False`、`routing=hard` 已确认。
+**状态**：诊断 + soft 评估已完成；**用户拍板路线①（推理层切 soft）并已落地**。生产 ckpt 文件 `use_transition=False`、`routing=hard` 保持不变（推理层覆盖，不重训、不改 ckpt）。
 
 **Phase B 评估结果（soft vs hard，只读回放，推理层 `--routing` 覆盖，不改 ckpt）**：
 
@@ -242,3 +242,9 @@ def test_moe_drift_forwards_head_multipliers_to_experts():
 1. **推理层切 soft**（最小改动、无需重训，立即 +7~9% MAE）：加载 ckpt 后覆盖 `drift_net.routing="soft"`（配开关可回滚）。
 2. **重训 router**：加 load-balancing/aux 路由损失 + 更长训练，令其按 regime 真正特化（成本高，上限更高）。
 3. **增强 router 输入**：引入 regime 概率/波动率/transition，需随重训生效。
+
+**落地实现（2026-12-03，路线①）**：
+- `SDESolver._apply_moe_soft_routing_override()`：`load()` 后把 `drift_net.routing` 覆盖为 `"soft"`（ckpt 训练态 `hard` 经 `load()` 重建会保留 hard，故必须在加载后覆盖）。
+- 开关 `enable_moe_soft_routing`（`agi_config.py` 默认 True）；回滚 `ENABLE_MOE_SOFT_ROUTING=0`。
+- 单测 `test_sde_solver.py::TestMoeSoftRoutingOverride`（启用覆盖/禁用保持/无 MoE no-op）；生产 ckpt 实测 覆盖前 hard → 覆盖后 soft。
+- 仅推理层生效，ckpt 与训练口径不变；后续如走路线②③再重训。

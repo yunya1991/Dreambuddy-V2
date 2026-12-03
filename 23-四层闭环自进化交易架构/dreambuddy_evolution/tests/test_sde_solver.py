@@ -84,3 +84,46 @@ class TestBackendStatus:
         assert "neural_sde" in status
         assert "timesfm" in status
         assert isinstance(status["timesfm"], bool)
+
+
+class TestMoeSoftRoutingOverride:
+    """router 塌缩修复：推理层把 ckpt 的 hard routing 覆盖为 soft，且可开关回滚."""
+
+    class _DriftNet:
+        def __init__(self, routing: str):
+            self.routing = routing
+
+    class _FakeModel:
+        def __init__(self, routing: str | None):
+            # routing=None → 模拟无 MoE 的普通模型（drift_net 为 None）
+            self.drift_net = (
+                None if routing is None else TestMoeSoftRoutingOverride._DriftNet(routing)
+            )
+
+    def test_overrides_hard_to_soft_when_enabled(self):
+        from dreambuddy_evolution.agi_config import set_switch
+        from dreambuddy_evolution.engines.sde_solver import SDESolver
+
+        set_switch("enable_moe_soft_routing", True)
+        model = self._FakeModel("hard")
+        SDESolver()._apply_moe_soft_routing_override(model)
+        assert model.drift_net.routing == "soft"
+
+    def test_keeps_hard_when_switch_disabled(self):
+        from dreambuddy_evolution.agi_config import set_switch
+        from dreambuddy_evolution.engines.sde_solver import SDESolver
+
+        set_switch("enable_moe_soft_routing", False)
+        model = self._FakeModel("hard")
+        SDESolver()._apply_moe_soft_routing_override(model)
+        assert model.drift_net.routing == "hard"
+
+    def test_noop_without_drift_net_routing(self):
+        from dreambuddy_evolution.agi_config import reset_switches, set_switch
+        from dreambuddy_evolution.engines.sde_solver import SDESolver
+
+        set_switch("enable_moe_soft_routing", True)
+        model = self._FakeModel(None)
+        # 不应抛异常
+        SDESolver()._apply_moe_soft_routing_override(model)
+        reset_switches()

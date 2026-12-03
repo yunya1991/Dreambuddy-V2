@@ -10,6 +10,7 @@ agi_config — AGI 升级模块统一开关配置（HC-AGI-07）
   enable_signature_engine      签名方法引擎
   enable_path_integral         路径积分最小阻力路径
   enable_neural_sde            Neural SDE 动态建模
+  enable_moe_soft_routing      Neural SDE MoE 推理层 soft routing（默认 True，可回滚 hard）
   enable_timesfm_forecast      TimesFM 时序预测
   enable_deep_reasoning        深度学习推理引擎
   enable_causal_engine         因果推断引擎
@@ -43,6 +44,9 @@ AGI_SWITCHES: Dict[str, bool] = {
     "enable_signature_engine": True,  # 签名方法引擎
     "enable_path_integral": True,  # 路径积分最小阻力路径
     "enable_neural_sde": True,  # Neural SDE 动态建模
+    # MoE router 塌缩修复：ckpt 训练态为 hard，near-uniform router 被 argmax 恒选 expert1；
+    # 推理层覆盖为 soft 让三 expert 真正混合（回放 MAE 改善 7~9%）。回滚：ENABLE_MOE_SOFT_ROUTING=0
+    "enable_moe_soft_routing": True,
     "enable_timesfm_forecast": True,  # TimesFM 时序预测
     "enable_deep_reasoning": True,  # 深度学习推理引擎
     "enable_causal_engine": True,  # 因果推断引擎

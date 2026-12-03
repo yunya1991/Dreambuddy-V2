@@ -101,6 +101,7 @@ class SDESolver:
             self._neural_sde_model = model
             self._neural_sde_loaded = loaded
             if loaded:
+                self._apply_moe_soft_routing_override(model)
                 logger.info("[NeuralSDE] 模型权重加载成功: %s", self._sde_model_path)
             else:
                 logger.debug("[NeuralSDE] 权重未找到，SDE 降级到 GARCH/GBM")
@@ -109,6 +110,30 @@ class SDESolver:
             logger.warning("[FO-AGI-03] NeuralSDEModel 初始化失败: %s", e)
             self._neural_sde_model = False
             return None
+
+    def _apply_moe_soft_routing_override(self, model) -> None:
+        """推理层把 MoE routing 覆盖为 soft（router 塌缩修复，可通过开关回滚）.
+
+        ckpt 训练态为 hard（moe_routing="hard"），load() 会按 ckpt 重建 drift_net，
+        导致 near-uniform router 被 argmax 恒选 expert1（MoE 实为单专家）。soft 让
+        近乎均匀的 router 权重真正混合三 expert（回放 MAE 改善约 7~9%）。
+        回滚：ENABLE_MOE_SOFT_ROUTING=0 / set_switch("enable_moe_soft_routing", False)。
+        FAIL-OPEN：任何异常只记 debug，不阻断推理。
+        """
+        try:
+            from dreambuddy_evolution.agi_config import is_enabled
+
+            if not is_enabled("enable_moe_soft_routing"):
+                return
+            drift_net = getattr(model, "drift_net", None)
+            if drift_net is None or not hasattr(drift_net, "routing"):
+                return
+            prev = drift_net.routing
+            drift_net.routing = "soft"
+            if prev != "soft":
+                logger.info("[NeuralSDE] MoE routing 推理层覆盖: %s → soft", prev)
+        except Exception as e:  # noqa: BLE001 — 覆盖失败不阻断推理
+            logger.debug("[NeuralSDE] MoE soft routing 覆盖跳过: %s", e)
 
     def _log_fail_open(self, module: str, exc: Exception) -> None:
         """HC-AGI-03: 记录 6 层堆栈 + 5分钟3次告警."""
