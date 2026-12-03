@@ -301,3 +301,11 @@ def test_moe_drift_forwards_head_multipliers_to_experts():
 - 新脚本 `scripts/finetune_gating.py`：load 生产 ckpt → 低 lr+EWC+门控 CE 微调 → 候选 ckpt → 自动过上线门禁（候选 vs 冻结基准 soft vs 在线），`--promote` 且通过才写主 ckpt。
 - **冻结基准**：`data/neural_sde_v1_benchmark.pt` = 当前生产 ckpt 副本（与生产 ckpt 同为运行期产物，**不入库**，云端部署时 `cp` 冻结）。评测台 `BENCHMARK_CKPT`/`--gate-benchmark` 默认用之；月度自检 online=生产、benchmark=冻结基准，未来 promote 后二者分化即可测退化。
 - **滚动数据（月度自检必要前提，待云端接线）**：本地快照无干净 BTC closes 表（19-DB 仅 3 表），月度评测数据需滚动到最新——须接云端 live kline 存储刷新 `btc_closes_1h.json` 后再跑。当前月度自检在静态窗口上对比；数据滚动为云端接线点。上线门禁（候选 vs 基准+在线）已真实有效。
+
+**★ 最终结论（2026-12-03，路线②③ 两次实验证伪，终止）**：
+- 门控增量微调（生产 ckpt + EWC + 门控CE，60 origins）：候选 MAE 303 / Sharpe -0.13 / 回撤 -3.40%，门禁 promote=False。
+- 对比：从头重训 MAE 3117；增量微调 303（配方复用正确，远好于从头）；但**均远逊于 soft 等权 223 / Sharpe 2.20**。
+- **根因**：本 MoE 专家无真正 regime 专长，等权 1/N 集成已是局部最优；门控监督强迫 router 按 regime 特化 → 损失集成多样性 → 损害预测。正对应传统金融"无差异化 alpha 时分散优于集中"。
+- **决策**：router 塌缩的正解 = 已上线的 soft 等权（非 bug，是该 MoE 的真实最优形态）。路线②③（让 router regime 特化）为错误方向，**终止**，不再调参。
+- 门禁两次成功拦截退化候选（从头 3117、增量 303），治理设施价值实证。
+- 保留设施：上线门禁 + OOS 评测台 + 月度自检（待云端滚动数据接线），作为未来一切模型变更的把关与体检。
