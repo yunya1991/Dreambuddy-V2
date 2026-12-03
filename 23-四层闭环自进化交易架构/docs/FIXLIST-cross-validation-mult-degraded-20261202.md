@@ -309,3 +309,11 @@ def test_moe_drift_forwards_head_multipliers_to_experts():
 - **决策**：router 塌缩的正解 = 已上线的 soft 等权（非 bug，是该 MoE 的真实最优形态）。路线②③（让 router regime 特化）为错误方向，**终止**，不再调参。
 - 门禁两次成功拦截退化候选（从头 3117、增量 303），治理设施价值实证。
 - 保留设施：上线门禁 + OOS 评测台 + 月度自检（待云端滚动数据接线），作为未来一切模型变更的把关与体检。
+
+**云端部署与运行时验证（2026-12-03 17:29–17:37 CST）**：
+- 云端 HEAD：`8688b3686` → `e9e2b1aa5`（含开关注册）。流程：stash 运行期漂移 → `merge --ff-only` → stash pop，无冲突。
+- 冻结基准：`data/neural_sde_v1_benchmark.pt`（= 生产 ckpt 副本，346511B，与生产同 mtime）。
+- `dreambuddy-entry23.service` 重启成功（User=luke，active since 17:32:46，pid 161265，journal 0 error）。
+- 开关运行时复核：`enable_attention_a_dim=True`、`enable_a_dim_factor_level=True`、`enable_moe_soft_routing=True`。
+- **月度自检自动触发实证**：服务首轮巡检（约 5 分钟）结束后，钩子自动拉起后台回测，17:37 产出 `data/model_governance_state.json` + `data/monthly_regression_report.json`；本次 `regressed=false`（online 与冻结基准同源，符合预期）。
+- 仍待补：评测数据滚动到最新（接云端 live kline，如 `11-易经推理系统/scripts/data/klines/BTC_1H.csv` 或 19-DAL 行情表），否则月度退化检测对"市场漂移"不敏感。
