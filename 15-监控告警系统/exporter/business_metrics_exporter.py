@@ -736,7 +736,9 @@ class Collector:
             out.append(_metric("exit_atr_source_1h", n, source=src))
         # 样本守卫：无决策时不输出比率，避免「无信号 → ratio=0 → 误报」
         if decisions_1h:
-            real = atr_source.get("okx_1h_atr14_sma", 0)
+            # 真实 ATR 来源按前缀识别（周期可配 1H/4H/1D），禁止写死某一档，
+            # 否则切换周期后真实占比恒为 0，会触发 ExitAtrDegraded 误报。
+            real = sum(n for src, n in atr_source.items() if src.startswith("okx_"))
             out.append(_metric("exit_atr_real_ratio_1h", round(real / decisions_1h, 4)))
         for reason, n in sorted(atr_fallback.items()):
             out.append(_metric("exit_atr_fallback_1h", n, reason=reason))

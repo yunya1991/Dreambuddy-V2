@@ -35,6 +35,7 @@ class _FakeOkx:
         self._positions = positions
         self.calls = 0
         self.kline_calls = 0
+        self.last_bar = ""
         # 默认返回 30 根 1h K 线，ATR ≈ 1.0%（在 0.02 的基准之上）
         # 构造：收盘价从 100 缓慢上行，每根 H-L=1.0，TR 均值 ≈ 1.0
         self._fake_candles = self._make_candles(base=100.0, drift=0.0, hl_range=1.0, n=30)
@@ -60,6 +61,7 @@ class _FakeOkx:
 
     def get_kline(self, inst_id=None, bar="1H", limit=100):
         self.kline_calls += 1
+        self.last_bar = bar
         return {"ok": True, "inst_id": inst_id, "bar": bar, "candles": self._fake_candles}
 
 
@@ -565,7 +567,7 @@ def test_real_atr_disabled_by_default_keeps_constant_2pct(tmp_path):
 
 
 def test_real_atr_enabled_fetches_klines_and_injects(tmp_path, monkeypatch):
-    """开关 on + 有 client → 拉 klines 算 ATR，atr_source=okx_1h_atr14_sma。"""
+    """开关 on + 有 client → 拉 klines 算 ATR，atr_source=okx_4h_atr14_sma。"""
     monkeypatch.setenv("EXIT_AUTHORITY_USE_REAL_ATR", "1")
     fake_okx = _FakeOkx(_atr_positions())
     engine = _FakeEngine(action="hold")
@@ -575,15 +577,46 @@ def test_real_atr_enabled_fetches_klines_and_injects(tmp_path, monkeypatch):
 
     auth.run_once()
     assert fake_okx.kline_calls == 1
+    assert fake_okx.last_bar == "4H"  # 默认周期为 4H（1H 单位波动偏低）
     pos = engine.calls[0]["position"]
     assert pos.atr_pct > 0  # 计算值 > 0
     assert pos.atr_pct < 0.20  # 合理性边界内
-    assert pos.metadata.get("atr_source") == "okx_1h_atr14_sma"
+    assert pos.metadata.get("atr_source") == "okx_4h_atr14_sma"
     # state 持久化了新鲜度
     st = json.loads((tmp_path / "s.json").read_text())
     key = "ARB-USDT-SWAP|long"
     assert st["positions"][key]["atr_updated_at"] is not None
-    assert st["positions"][key]["atr_source"] == "okx_1h_atr14_sma"
+    assert st["positions"][key]["atr_source"] == "okx_4h_atr14_sma"
+
+
+def test_real_atr_bar_env_override(tmp_path, monkeypatch):
+    """ATR 周期可配：EXIT_AUTHORITY_ATR_BAR=1D 时按日线拉取并标注来源。"""
+    monkeypatch.setenv("EXIT_AUTHORITY_USE_REAL_ATR", "1")
+    monkeypatch.setenv("EXIT_AUTHORITY_ATR_BAR", "1D")
+    fake_okx = _FakeOkx(_atr_positions())
+    engine = _FakeEngine(action="hold")
+    auth = ea.ExitAuthority(None, fake_okx, engine=engine, state_path=tmp_path / "s.json")
+    auth._enabled_override = True
+    auth.position_source = lambda: fake_okx.get_positions()
+
+    auth.run_once()
+    assert fake_okx.last_bar == "1D"
+    pos = engine.calls[0]["position"]
+    assert pos.metadata.get("atr_source") == "okx_1d_atr14_sma"
+
+
+def test_real_atr_bar_invalid_falls_back_to_default(tmp_path, monkeypatch):
+    """非法周期值 → 回退默认 4H，不把 OKX 打挂、不让来源标签失真。"""
+    monkeypatch.setenv("EXIT_AUTHORITY_USE_REAL_ATR", "1")
+    monkeypatch.setenv("EXIT_AUTHORITY_ATR_BAR", "37H")
+    fake_okx = _FakeOkx(_atr_positions())
+    engine = _FakeEngine(action="hold")
+    auth = ea.ExitAuthority(None, fake_okx, engine=engine, state_path=tmp_path / "s.json")
+    auth._enabled_override = True
+    auth.position_source = lambda: fake_okx.get_positions()
+
+    auth.run_once()
+    assert fake_okx.last_bar == "4H"
 
 
 def test_real_atr_caches_state_does_not_refetch_while_fresh(tmp_path, monkeypatch):

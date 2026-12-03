@@ -50,9 +50,14 @@ _KILL_ENV = "EXIT_AUTHORITY_KILL"
 _LEGACY_KILL_ENV = "22_EXIT_AUTHORITY_KILL"
 # 真实 ATR 注入开关（默认关闭，显式 opt-in 才启用，保持线上 baseline）
 _REAL_ATR_ENV = "EXIT_AUTHORITY_USE_REAL_ATR"
+# ATR 取样周期可配：1H 的单位波动偏低（实测 0.4%~1.4%，远低于默认 2%），
+# 4H 更贴近日内持仓的实际波动尺度；极端低波动标的可退到 1D。
+# 非法值回退默认档，避免一个手误把 OKX 拉挂或让 ATR 失真。
+_REAL_ATR_BAR_ENV = "EXIT_AUTHORITY_ATR_BAR"
+_REAL_ATR_BAR_DEFAULT = "4H"
+_REAL_ATR_BAR_ALLOWED = ("1H", "2H", "4H", "6H", "12H", "1D")
 _REAL_ATR_CACHE_TTL = 600.0  # 10 分钟；ATR 不需要每 tick 重算
-_REAL_ATR_KLINE_BAR = "1H"
-_REAL_ATR_KLINE_LIMIT = 30  # 足够算 ATR14 SMA（ATR14 用 15 根，留余量）
+_REAL_ATR_KLINE_LIMIT = 30  # 足够算 ATR14（14 个 TR 需 15 根，留余量）
 _FALLBACK_ATR_PCT = 0.02
 
 
@@ -331,8 +336,17 @@ class ExitAuthority:
         """真实 ATR 注入开关（显式 opt-in 才启用，FAIL-OPEN 默认 False）。"""
         return str(os.getenv(_REAL_ATR_ENV, "0")).strip().lower() in _ENABLED_VALUES
 
+    def _atr_bar(self) -> str:
+        """ATR 取样周期：env 覆盖，非法值回退默认档（FAIL-OPEN）。"""
+        raw = str(os.getenv(_REAL_ATR_BAR_ENV, _REAL_ATR_BAR_DEFAULT)).strip().upper()
+        return raw if raw in _REAL_ATR_BAR_ALLOWED else _REAL_ATR_BAR_DEFAULT
+
+    def _atr_source_label(self) -> str:
+        """来源标签随周期变化：okx_4h_atr14_sma / okx_1d_atr14_sma。"""
+        return f"okx_{self._atr_bar().lower()}_atr14_sma"
+
     def _compute_atr_pct(self, inst_id: str, now_ts: float) -> float:
-        """拉 OKX 1h K 线算 ATR14 SMA / 最新收盘价，FAIL-OPEN 回退 _FALLBACK_ATR_PCT。
+        """拉 OKX K 线（周期可配 1H/4H/1D）算 ATR14 SMA / 最新收盘价，FAIL-OPEN 回退 _FALLBACK_ATR_PCT。
 
         缓存（内存 + state）双保险：
           - 内存缓存 TTL = 10min，避免每 tick 都请求 OKX public endpoint；
@@ -350,7 +364,14 @@ class ExitAuthority:
 
         def _fallback(reason: str) -> float:
             self._atr_cache[inst_id] = (_FALLBACK_ATR_PCT, now_ts)
-            self._write_audit({"event": "atr_fallback", "inst_id": inst_id, "reason": reason})
+            self._write_audit(
+                {
+                    "event": "atr_fallback",
+                    "inst_id": inst_id,
+                    "bar": self._atr_bar(),
+                    "reason": reason,
+                }
+            )
             return _FALLBACK_ATR_PCT
 
         # 2) 没有 okx_client → 回退
@@ -358,7 +379,7 @@ class ExitAuthority:
             return _fallback("no_client")
         try:
             resp = self.okx_client.get_kline(
-                inst_id=inst_id, bar=_REAL_ATR_KLINE_BAR, limit=_REAL_ATR_KLINE_LIMIT
+                inst_id=inst_id, bar=self._atr_bar(), limit=_REAL_ATR_KLINE_LIMIT
             )
         except Exception as exc:  # noqa: BLE001 — 网络/超时 fail-open
             return _fallback(f"http_error:{type(exc).__name__}")
@@ -751,7 +772,7 @@ class ExitAuthority:
                 and (now_ts - st_atr_updated) < _REAL_ATR_CACHE_TTL
             ):
                 atr_pct = float(st_atr)
-                atr_source = str(st.get("atr_source") or "okx_1h_atr14_sma")
+                atr_source = str(st.get("atr_source") or self._atr_source_label())
                 atr_updated_at = st_atr_updated
             else:
                 # state / 内存缓存都过期 → 清内存缓存强制重拉
@@ -760,7 +781,9 @@ class ExitAuthority:
                 atr_updated_at = now_ts
                 # FAIL-OPEN 回退时，source 也改回默认（语义一致）
                 atr_source = (
-                    "default_constant_2pct" if atr_pct == _FALLBACK_ATR_PCT else "okx_1h_atr14_sma"
+                    "default_constant_2pct"
+                    if atr_pct == _FALLBACK_ATR_PCT
+                    else self._atr_source_label()
                 )
         else:
             atr_pct = float(st.get("atr_pct", _FALLBACK_ATR_PCT))

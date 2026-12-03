@@ -57,7 +57,7 @@ def test_exit_authority_metrics_end_to_end(tmp_path: Path) -> None:
             "event": "decision",
             "action": "close",
             "executed": True,
-            "atr_source": "okx_1h_atr14_sma",
+            "atr_source": "okx_4h_atr14_sma",
             "net_pnl_after_fee": -0.5,
         },
         {
@@ -87,7 +87,7 @@ def test_exit_authority_metrics_end_to_end(tmp_path: Path) -> None:
                 "trailing_armed": True,
                 "trailing_stop_price": 104.0,
                 "atr_pct": 0.013,
-                "atr_source": "okx_1h_atr14_sma",
+                "atr_source": "okx_4h_atr14_sma",
             },
             # 多头止损价低于入场价 → 保本违规
             "UNI-USDT-SWAP|long": {
@@ -117,14 +117,14 @@ def test_exit_authority_metrics_end_to_end(tmp_path: Path) -> None:
     assert "dreambuddy_exit_authority_close_failed_1h 1" in out
     assert "dreambuddy_exit_close_total_1h 2" in out
     assert "dreambuddy_exit_close_fee_missing_1h 1" in out
-    assert 'dreambuddy_exit_atr_source_1h{source="okx_1h_atr14_sma"} 1' in out
+    assert 'dreambuddy_exit_atr_source_1h{source="okx_4h_atr14_sma"} 1' in out
     assert 'dreambuddy_exit_atr_source_1h{source="default_constant_2pct"} 2' in out
     assert "dreambuddy_exit_atr_real_ratio_1h 0.3333" in out
     assert 'dreambuddy_exit_atr_fallback_1h{reason="http_error:Timeout"} 1' in out
     assert 'dreambuddy_exit_atr_fallback_1h{reason="insufficient_candles"} 1' in out
     assert "dreambuddy_exit_breakeven_violation 2" in out
     assert "dreambuddy_exit_positions_trailing_armed 3" in out
-    assert 'inst_id="ARB-USDT-SWAP",source="okx_1h_atr14_sma"} 0.013' in out
+    assert 'inst_id="ARB-USDT-SWAP",source="okx_4h_atr14_sma"} 0.013' in out
 
 
 def test_empty_inputs_fail_open_and_no_ratio_without_samples(tmp_path: Path) -> None:
