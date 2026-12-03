@@ -100,6 +100,7 @@ AGI_SWITCHES: Dict[str, bool] = {
     "enable_dominance_shadow": False,  # B-02: 成对支配 shadow（不改变 argmax 生产选择）
     "enable_attention_a_dim": True,  # B-03: CV gate 使用 attention A_dim（2026-11-14 开启：多维矛盾Transformer 现在力 真实参与交叉识别）
     "enable_a_dim_c_to_3": True,  # B-03: attention 不可用时降级：将 identifier C 维度映射到 3 维后再入 gate（与 G_dim 同空间）
+    "enable_a_dim_factor_level": True,  # #3: 生产 A_dim 用因子级聚合（有判别力）；置 0 回滚 head-sum（共识期零信息）
     "enable_granger_pipeline": True,  # Granger 因果链 (从价格序列派生3维度因子)
     "enable_attention_aggregator": True,  # Attention 聚合 (A_dim从primary_contradiction获取)
     "enable_head_multipliers_adjustment": True,  # head_multipliers 调整 (跨轮传递到NeuralSDE.forecast)
