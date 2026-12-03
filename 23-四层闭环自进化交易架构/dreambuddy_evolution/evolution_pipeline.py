@@ -1144,7 +1144,9 @@ class EvolutionPipeline:
                     if _dfe is None:
                         _dfe = DimensionForceEvaluator()
                         self._dimension_force_evaluator = _dfe
-                    self._last_dimension_forces = _dfe.evaluate()
+                    # P0: D3 由路径发现的技术面结果派生，不再恒 neutral
+                    _d3 = _dfe.derive_d3_from_paths(paths)
+                    self._last_dimension_forces = _dfe.evaluate(d3=_d3)
                     logger.info("%s", _dfe.format_log(self._last_dimension_forces))
                     # P1 双源交叉校验（本地基本面模块 sentiment vs 主源 z-score）
                     # 影子期输出两源对比，观察收敛性；FAIL-OPEN 不影响主流程
@@ -1355,6 +1357,7 @@ class EvolutionPipeline:
                 )
                 _a_strength = float(primary_contradiction.get("strength", 0.0))
                 _attention_shadow = None
+                _a_dim8 = None
                 try:
                     from dreambuddy_evolution.core.attention_shadow import (
                         compute_a_dim_shadow,
@@ -1375,6 +1378,8 @@ class EvolutionPipeline:
                         factor_level_enabled=_gs_cv("enable_a_dim_factor_level", True),
                     )
                     logger.debug("[FO][a_dim] source=%s a_dim=%s", _a_dim_source, _a_dim)
+                    # P0: 8 维影子通道（不改变 3 维生产 a_dim）
+                    _a_dim8 = (_attention_shadow.get("dim8") or {}).get("A_dim8")
                 except Exception as _att_e:  # noqa: BLE001 — 影子层 FAIL-OPEN
                     _attention_shadow = None
                     _a_dim = _a_dim_c
@@ -1466,6 +1471,7 @@ class EvolutionPipeline:
                     A_dim=_a_dim,
                     A_strength=_a_strength,
                     structural_break=_sb,
+                    A_dim8=_a_dim8,
                 )
                 # 供给诊断：G 侧状态（区分正常降级与数据/统计不足）
                 cv_result["g_dim_status"] = _g_status

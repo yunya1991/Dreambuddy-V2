@@ -527,11 +527,42 @@ class ExogenousDataBridge:
 # P1+ Cross-Attention 因子桥接
 # ----------------------------------------------------------------------
 
+# 已废弃的指标 key（2026-12-03 云端 19-DAL 实测 0 行/陈旧）。
+# 显式记录而非静默当 0：P0 改用真实采集口径（见下方 _C4/_C8 P0 定义）。
+LEGACY_DEAD_FACTOR_KEYS: dict[str, str] = {
+    "cpi.surprise": "mm_metrics 0 行；真实口径 CPIAUCSL/value（P0 改为水平 z-score）",
+    "ppi.surprise": "mm_metrics 0 行；真实口径 PPIACO/value（P0 改为水平 z-score）",
+    "nfp.surprise": "mm_metrics 0 行；无 consensus 不硬造 surprise",
+    "fomc_decision.rate_change": "mm_metrics 0 行；政策预期改用 fedwatch{hike,hold}_prob + fomc_calendar",
+    "DX-Y.NYB.close": "mm_metrics 0 行；真实口径 DTWEXBGS/value（FRED 广义美元指数）",
+    "^VIX.value": "仅 1 行且 41 天陈旧；真实口径 VIXCLS/value（FRED 当日）",
+    "SPY.value": "mm_metrics 0 行；股指动量改由 SP500/NASDAQCOM 派生",
+}
+
+# P0 重建口径（36 列宽度必须与生产 ckpt q_proj / factor_head_mask 保持一致）：
+#   C4 宏观日历：CPIAUCSL/PPIACO 水平 z-score + fedwatch{hike,hold} + FEDFUNDS + 距下次 FOMC 天数
+#                （cut_prob 近 30 天恒 0 属真实预期，改用 hike/hold 二元表达，不单看 cut）
+#   C8 跨市场：DGS10（美债）/ DTWEXBGS（美元）/ VIXCLS（波动）三条独立宏观风险通道
+# 因子变换：zscore_level / days_to_fomc 在拉取阶段派生，见 FACTOR_TRANSFORMS。
+_C4_FACTOR_METRICS_LEGACY: list[tuple[str, str, str, str]] = [
+    ("cpi", "surprise", "cpi_surprise", "C4"),
+    ("ppi", "surprise", "ppi_surprise", "C4"),
+    ("nfp", "surprise", "nfp_surprise", "C4"),
+    ("fedwatch", "cut_prob", "cut_prob", "C4"),
+    ("FEDFUNDS", "value", "fed_funds", "C4"),
+    ("fomc_decision", "rate_change", "fomc_rate_change", "C4"),
+]
+_C8_FACTOR_METRICS_LEGACY: list[tuple[str, str, str, str]] = [
+    ("DX-Y.NYB", "close", "dxy", "C8"),
+    ("^VIX", "value", "vix", "C8"),
+    ("SPY", "value", "spx", "C8"),
+]
+
 # 候选因子清单 (sub_category, metric_name, factor_name, dimension)
 # 来自 19-DAL mm_metrics 中 ≥50 数据点的宏观/链上/衍生品指标
 # 按 C1-C8 矛盾维度分组，覆盖全部 10 个基本面模块
 # 共 36 个因子；dimension 字段用于 build_factor_head_mask 构建维度对齐 mask
-CROSS_ATTENTION_FACTOR_METRICS: list[tuple[str, str, str, str]] = [
+CROSS_ATTENTION_FACTOR_METRICS_P0: list[tuple[str, str, str, str]] = [
     # --- C1 资金面 / flow 模块 (7) ---
     ("etf_flow", "total_flow", "etf_total_flow", "C1"),
     ("funding_rate", "funding_rate_pct", "funding_rate", "C1"),
@@ -553,13 +584,13 @@ CROSS_ATTENTION_FACTOR_METRICS: list[tuple[str, str, str, str]] = [
     ("utxo_age_distribution", "profit_supply_pct", "profit_supply_pct", "C3"),
     ("btc_basics", "hashrate", "hashrate", "C3"),
     ("utxo_age_distribution", "short_term_holder_supply_pct", "sth_supply_pct", "C3"),
-    # --- C4 宏观面 / macro+calendar 模块 (6) ---
-    ("cpi", "surprise", "cpi_surprise", "C4"),
-    ("ppi", "surprise", "ppi_surprise", "C4"),
-    ("nfp", "surprise", "nfp_surprise", "C4"),
-    ("fedwatch", "cut_prob", "cut_prob", "C4"),
+    # --- C4 宏观面 / macro+calendar 模块 (6) —— P0 真实口径 ---
+    ("CPIAUCSL", "value", "cpi_z_momentum", "C4"),
+    ("PPIACO", "value", "ppi_z_momentum", "C4"),
+    ("fedwatch", "hike_prob", "fed_hike_prob", "C4"),
+    ("fedwatch", "hold_prob", "fed_hold_prob", "C4"),
     ("FEDFUNDS", "value", "fed_funds", "C4"),
-    ("fomc_decision", "rate_change", "fomc_rate_change", "C4"),
+    ("fomc_calendar", "timestamp", "days_to_fomc", "C4"),
     # --- C6 估值 / valuation 模块 (4) ---
     ("cycle_signals", "bottom_mvrv_value", "mvrv", "C6"),
     ("cycle_signals", "bottom_nupl_value", "nupl", "C6"),
@@ -569,14 +600,56 @@ CROSS_ATTENTION_FACTOR_METRICS: list[tuple[str, str, str, str]] = [
     ("overview_market", "btc_dominance_pct", "btc_dominance", "C7"),
     ("stablecoins_top_10", "total_circulating_usd_bln", "stablecoin_total", "C7"),
     ("overview_market", "global_change24_pct", "global_change_24h", "C7"),
-    # --- C8 跨市场 / intermarket 模块 (3) ---
-    ("DX-Y.NYB", "close", "dxy", "C8"),
-    ("^VIX", "value", "vix", "C8"),
-    ("SPY", "value", "spx", "C8"),
+    # --- C8 跨市场 / intermarket 模块 (3) —— P0 真实口径 ---
+    ("DGS10", "value", "us10y", "C8"),
+    ("DTWEXBGS", "value", "dxy_broad", "C8"),
+    ("VIXCLS", "value", "vix", "C8"),
     # --- news 模块 (2) ---
     ("social_volume", "news_count_24h", "news_count_24h", "news"),
     ("social_volume", "total_news_records", "total_news_records", "news"),
 ]
+
+# 因子派生变换（拉取阶段执行，避免把原始水平值/日历时间戳直接当特征）：
+#   zscore_level  —— 对水平序列做扩张窗 z-score（PIT 安全，无未来信息）
+#   days_to_fomc  —— 由 fomc_calendar 会议时间派生「距下一次 FOMC 的天数」
+FACTOR_TRANSFORMS: dict[str, str] = {
+    "cpi_z_momentum": "zscore_level",
+    "ppi_z_momentum": "zscore_level",
+    "days_to_fomc": "days_to_fomc",
+}
+
+
+def factor_rebind_p0_enabled() -> bool:
+    """EVO_FACTOR_REBIND_P0=1/true/yes 时启用 P0 真实口径（C4/C8）。
+
+    默认关闭：新口径会改变 C4/C8 的输入分布，按 SPEC §3 必须先经 OOS 评测台
+    验证再进生产决策；评测/训练脚本会显式打开该开关。
+    """
+    return os.environ.get("EVO_FACTOR_REBIND_P0", "").strip().lower() in ("1", "true", "yes")
+
+
+def _apply_legacy_c4c8(metrics: list[tuple[str, str, str, str]]) -> list[tuple[str, str, str, str]]:
+    """把 P0 清单中的 C4/C8 槽位换回旧口径（回滚用，列宽/维度顺序不变）."""
+    out: list[tuple[str, str, str, str]] = []
+    i4 = i8 = 0
+    for entry in metrics:
+        dim = entry[3] if len(entry) >= 4 else None
+        if dim == "C4":
+            out.append(_C4_FACTOR_METRICS_LEGACY[i4])
+            i4 += 1
+        elif dim == "C8":
+            out.append(_C8_FACTOR_METRICS_LEGACY[i8])
+            i8 += 1
+        else:
+            out.append(entry)
+    return out
+
+
+CROSS_ATTENTION_FACTOR_METRICS: list[tuple[str, str, str, str]] = (
+    CROSS_ATTENTION_FACTOR_METRICS_P0
+    if factor_rebind_p0_enabled()
+    else _apply_legacy_c4c8(CROSS_ATTENTION_FACTOR_METRICS_P0)
+)
 
 # ----------------------------------------------------------------------
 # Web3 链上小币横截面因子（默认关闭）
@@ -716,6 +789,37 @@ def get_factor_dimensions() -> list[str]:
     return dims
 
 
+def _zscore_level_series(ts_vals: list[tuple]) -> list[tuple]:
+    """对水平序列做扩张窗 z-score（每个点只用自身及之前的历史，PIT 安全）."""
+    out: list[tuple] = []
+    running: list[float] = []
+    for ts, value in ts_vals:
+        running.append(value)
+        n = len(running)
+        mu = sum(running) / n
+        var = sum((x - mu) ** 2 for x in running) / n
+        sd = math.sqrt(var)
+        z = (value - mu) / sd if sd > 0 else 0.0
+        out.append((ts, z))
+    return out
+
+
+def _days_to_next_event(meetings: list, timestamps: list) -> np.ndarray:
+    """对每个时间戳计算距下一次事件（FOMC）的天数；无后续事件记 0."""
+    epochs = sorted(float(m.timestamp()) for m in meetings if hasattr(m, "timestamp"))
+    col = np.zeros(len(timestamps), dtype=np.float64)
+    for i, t in enumerate(timestamps):
+        try:
+            now = float(t.timestamp()) if hasattr(t, "timestamp") else float(t)
+        except (TypeError, ValueError):
+            continue
+        for event_epoch in epochs:
+            if event_epoch > now:
+                col[i] = (event_epoch - now) / 86400.0
+                break
+    return col
+
+
 def build_exogenous_factors_for_cross_attention(
     timestamps: list,
     bridge: Optional["ExogenousDataBridge"] = None,
@@ -763,10 +867,31 @@ def build_exogenous_factors_for_cross_attention(
     factor_data: dict[str, np.ndarray] = {}
     factor_names_result: list[str] = []
 
+    # 日历类因子（距下次 FOMC 天数）不依赖 mm_metrics 时间窗，直接取会议日历
+    if any(FACTOR_TRANSFORMS.get(name) == "days_to_fomc" for _, _, name in metric_list):
+        try:
+            _meetings = bridge.get_fomc_calendar()
+        except Exception:
+            _meetings = []
+        for _sub, _metric, name in metric_list:
+            if FACTOR_TRANSFORMS.get(name) == "days_to_fomc":
+                factor_data[name] = _days_to_next_event(_meetings, timestamps)
+                factor_names_result.append(name)
+        metric_list = [
+            (sub, metric, name)
+            for sub, metric, name in metric_list
+            if FACTOR_TRANSFORMS.get(name) != "days_to_fomc"
+        ]
+
     if repo is None:
         # DAL 不可用 → 全 0 (FAIL-OPEN)
-        names = [name for _, _, name in metric_list]
-        return np.zeros((n, len(names)), dtype=np.float64), names
+        for _, _, name in metric_list:
+            factor_data[name] = np.zeros(n, dtype=np.float64)
+            factor_names_result.append(name)
+        if not factor_names_result:
+            return np.zeros((n, 0), dtype=np.float64), []
+        names = list(factor_names_result)
+        return np.column_stack([factor_data[name] for name in names]), names
 
     from datetime import datetime as _dt
     from datetime import timezone as _tz
@@ -789,6 +914,10 @@ def build_exogenous_factors_for_cross_attention(
             factor_data[name] = np.zeros(n, dtype=np.float64)
             factor_names_result.append(name)
             continue
+
+        # 拉取阶段派生变换（z-score 等）：避免把非平稳水平值直接当特征
+        if FACTOR_TRANSFORMS.get(name) == "zscore_level":
+            ts_vals = _zscore_level_series(ts_vals)
 
         # 前向填充对齐
         col = np.zeros(n, dtype=np.float64)

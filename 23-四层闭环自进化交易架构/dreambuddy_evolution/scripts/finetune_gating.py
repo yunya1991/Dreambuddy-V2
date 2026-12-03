@@ -13,10 +13,14 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
 import numpy as np
+
+# P0 口径：增量微调必须使用真实 C4/C8 因子绑定（生产默认关闭，门禁通过后再开）
+os.environ.setdefault("EVO_FACTOR_REBIND_P0", "1")
 
 _DOMAIN = Path(__file__).resolve().parents[2]
 _REPO = _DOMAIN.parent

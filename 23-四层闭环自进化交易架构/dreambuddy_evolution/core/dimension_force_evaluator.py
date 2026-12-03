@@ -177,6 +177,59 @@ class DimensionForceEvaluator:
         return {"direction": "neutral", "strength": 0.0, "raw_z": 0.0, "degraded": reason}
 
     # ------------------------------------------------------------------
+    # D3 技术面：从路径发现结果派生（P0 修复恒 neutral）
+    # ------------------------------------------------------------------
+    @classmethod
+    def derive_d3_from_paths(cls, paths: Any) -> dict[str, Any]:
+        """用技术面路径（bcrm / 含 technical 的 path_id）派生 D3 力量.
+
+        技术维度本就不在本评估器内计算，此前 evaluate() 未传 d3 导致恒 neutral。
+        这里以路径方向 × 置信度做净多空强度，作为技术维度的可用代理。
+        无技术路径时保持 neutral 并标注降级原因（FAIL-OPEN）。
+        """
+        longs = 0.0
+        shorts = 0.0
+        n_paths = 0
+        for path in paths or []:
+            if not isinstance(path, dict):
+                continue
+            source = str(path.get("source") or "")
+            path_id = str(path.get("path_id") or "")
+            if source != "bcrm" and "technical" not in path_id:
+                continue
+            try:
+                conf = float(path.get("confidence") or 0.0)
+            except (TypeError, ValueError):
+                continue
+            direction = path.get("direction")
+            if direction == "long":
+                longs += conf
+                n_paths += 1
+            elif direction == "short":
+                shorts += conf
+                n_paths += 1
+        total = longs + shorts
+        if total <= 0:
+            return cls._neutral("d3-no-technical-path")
+        if longs > shorts:
+            direction = "long"
+        elif shorts > longs:
+            direction = "short"
+        else:
+            direction = "neutral"
+        return {
+            "direction": direction,
+            "strength": round(abs(longs - shorts) / total, 4),
+            "raw_z": round(longs - shorts, 4),
+            "degraded": None,
+            "components": {
+                "long_conf": round(longs, 4),
+                "short_conf": round(shorts, 4),
+                "n_paths": n_paths,
+            },
+        }
+
+    # ------------------------------------------------------------------
     # B-06: OI / 清算读取（19-DAL 新表）
     # ------------------------------------------------------------------
     def _query_open_interest(self, symbol: str) -> dict[str, Any] | None:

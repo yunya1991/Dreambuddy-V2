@@ -122,7 +122,13 @@ class CrossValidationGate:
     # ── 维度 → head 索引映射 ──────────────────────────────────────
 
     def dim_to_heads(self, dim: str) -> list[int]:
-        """返回 3 维度对应的所有 head 索引列表."""
+        """返回维度对应的 head 索引列表.
+
+        P0: 支持 8 子维度（C1..C8/news）直出 —— 若 dim 本身是维度名则精确命中；
+        否则按 3 维兼容视图（technical/fundamental/macro）映射。
+        """
+        if dim in self._dimensions:
+            return [i for i, c in enumerate(self._dimensions) if c == dim]
         return [i for i, c in enumerate(self._dimensions) if C_DIM_TO_3.get(c) == dim]
 
     def head_adjustment_to_array(
@@ -183,6 +189,7 @@ class CrossValidationGate:
         A_dim: Optional[str],
         A_strength: Optional[float],
         structural_break: Optional[dict] = None,
+        A_dim8: Optional[str] = None,
     ) -> dict:
         """执行 §5.1 五步交叉验证.
 
@@ -192,6 +199,7 @@ class CrossValidationGate:
             A_dim: Attention 现在主矛盾维度 ∈ {technical, fundamental, macro, None}
             A_strength: Attention 强度 [0,1]（当前未使用，预留）
             structural_break: StructuralBreakDetector.detect_all() 输出
+            A_dim8: P0 8 子维度影子通道（C1..C8/news），仅记录不参与裁决
 
         Returns:
             {
@@ -204,6 +212,7 @@ class CrossValidationGate:
                 "granger_reestimate_trigger": bool,
                 "degraded_mode": Optional[str],
                 "structural_break_score": Optional[float],
+                "a_dim8_shadow": Optional[str],
             }
         """
         if structural_break is None:
@@ -213,15 +222,15 @@ class CrossValidationGate:
 
         # Q4: 三级降级模式 + SPRT 一致性监测
         if G_dim is None and A_dim is None:
-            return self._neutral_result(degraded_mode="both_none")
+            return self._with_dim8(self._neutral_result(degraded_mode="both_none"), A_dim8)
         if G_dim is None:
             if self._enable_degraded_mode:
-                return self._degraded_with_sprt("attention_only", A_dim)
-            return self._neutral_result()
+                return self._with_dim8(self._degraded_with_sprt("attention_only", A_dim), A_dim8)
+            return self._with_dim8(self._neutral_result(), A_dim8)
         if A_dim is None:
             if self._enable_degraded_mode:
-                return self._degraded_with_sprt("granger_only", G_dim)
-            return self._neutral_result()
+                return self._with_dim8(self._degraded_with_sprt("granger_only", G_dim), A_dim8)
+            return self._with_dim8(self._neutral_result(), A_dim8)
 
         # 双链路可用：更新 baseline + 重置 SPRT
         if G_dim == A_dim:
@@ -280,7 +289,14 @@ class CrossValidationGate:
             "granger_reestimate_trigger": granger_reestimate_trigger,
             "degraded_mode": None,
             "structural_break_score": break_score if quality_change else None,
+            "a_dim8_shadow": A_dim8,
         }
+
+    @staticmethod
+    def _with_dim8(result: dict, a_dim8: Optional[str]) -> dict:
+        """附加 8 维影子通道（仅记录，不改变 3 维裁决）."""
+        result["a_dim8_shadow"] = a_dim8
+        return result
 
     # ── Q2: mean reversion ────────────────────────────────────────
 

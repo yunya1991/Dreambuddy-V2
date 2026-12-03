@@ -1,6 +1,8 @@
-"""矛盾维度映射（torch-free）.
+"""矛盾维度映射 SSoT（torch-free）.
 
-C 子维度（C1-C8/news）→ 3 维度（technical/fundamental/macro）。
+P0（SPEC-DimensionMoE-20261203 §3）: 8 个子维度是分类学单一事实源，
+3 维（technical/fundamental/macro）仅作为兼容视图，由 DIM_SPEC 派生。
+
 独立成模块，避免 `attention_aggregator` 的 torch 依赖影响 CV gate / shadow。
 """
 
@@ -8,22 +10,35 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-# 按 CROSS_ATTENTION_FACTOR_METRICS 中首次出现顺序：C1, C2, C3, C4, C6, C7, C8, news
-C_DIM_TO_3: dict[str, str] = {
-    "C1": "fundamental",
-    "C2": "technical",
-    "C3": "fundamental",
-    "C4": "macro",
-    "C6": "fundamental",
-    "C7": "technical",
-    "C8": "macro",
-    "news": "technical",
+# 八维分类学 SSoT：顺序即 CROSS_ATTENTION_FACTOR_METRICS 首次出现顺序。
+#   semantic: 维度语义（供日志/文档/专家分域使用）
+#   three:    兼容用的 3 维视图（历史代码仍消费 technical/fundamental/macro）
+#   active:   是否作为专家/因子通道启用（P0 全部为 True；置 False 表示显式停用而非静默当 0）
+DIM_SPEC: dict[str, dict[str, Any]] = {
+    "C1": {"semantic": "资金面/衍生品", "three": "fundamental", "active": True},
+    "C2": {"semantic": "情绪/叙事", "three": "technical", "active": True},
+    "C3": {"semantic": "链上/网络", "three": "fundamental", "active": True},
+    "C4": {"semantic": "宏观日历", "three": "macro", "active": True},
+    "C6": {"semantic": "估值/周期", "three": "fundamental", "active": True},
+    "C7": {"semantic": "广度/流动性", "three": "technical", "active": True},
+    "C8": {"semantic": "跨市场", "three": "macro", "active": True},
+    "news": {"semantic": "信息面", "three": "technical", "active": True},
 }
+
+EIGHT_DIMS: tuple[str, ...] = tuple(DIM_SPEC)
+
+# 兼容视图：C 子维度 → 3 维（由 DIM_SPEC 派生，禁止另行维护）
+C_DIM_TO_3: dict[str, str] = {k: v["three"] for k, v in DIM_SPEC.items()}
 
 THREE_DIMS = ("technical", "fundamental", "macro")
 
 # 与 CROSS_ATTENTION_FACTOR_METRICS 的首次出现顺序保持一致；torch 不可用时作为降级列表。
-DEFAULT_C_DIMENSIONS = ("C1", "C2", "C3", "C4", "C6", "C7", "C8", "news")
+DEFAULT_C_DIMENSIONS = EIGHT_DIMS
+
+
+def active_dims() -> tuple[str, ...]:
+    """返回启用的维度（P0 全部启用）。"""
+    return tuple(dim for dim, spec in DIM_SPEC.items() if spec.get("active", True))
 
 
 def c_dim_to_three(c_dim: Any) -> str | None:
@@ -40,26 +55,49 @@ def c_dim_to_three(c_dim: Any) -> str | None:
     return C_DIM_TO_3.get(key)
 
 
-def _build_factor_index_to_3() -> Optional[list[Optional[str]]]:
-    """从 CROSS_ATTENTION_FACTOR_METRICS 派生 factor_index → 3 维映射.
-
-    与外生因子张量的列序一致（build_exogenous_factors_for_cross_attention 按
-    CROSS_ATTENTION_FACTOR_METRICS 顺序构建），故 factor_index j 对应清单第 j 项。
-    torch-free：exogenous_data_bridge 导入失败（如 torch 未安装）时返回 None，
-    调用方据此 FAIL-OPEN，不影响 head-sum 主路径。
-    """
+def _load_factor_metrics() -> Optional[list[tuple]]:
+    """延迟导入因子清单（依赖 torch），失败返回 None（torch-free 降级）。"""
     try:
         from dreambuddy_evolution.core.exogenous_data_bridge import (
             CROSS_ATTENTION_FACTOR_METRICS,
         )
     except Exception:
         return None
-    out: list[Optional[str]] = []
-    for entry in CROSS_ATTENTION_FACTOR_METRICS:
-        dim = entry[3] if isinstance(entry, (list, tuple)) and len(entry) >= 4 else None
-        out.append(C_DIM_TO_3.get(dim))
+    return CROSS_ATTENTION_FACTOR_METRICS
+
+
+def _factor_dim(entry: Any) -> Optional[str]:
+    return entry[3] if isinstance(entry, (list, tuple)) and len(entry) >= 4 else None
+
+
+def _build_factor_index_map(mapper) -> Optional[list[Optional[str]]]:
+    """从 CROSS_ATTENTION_FACTOR_METRICS 派生 factor_index → 维度映射.
+
+    与外生因子张量的列序一致（build_exogenous_factors_for_cross_attention 按
+    CROSS_ATTENTION_FACTOR_METRICS 顺序构建），故 factor_index j 对应清单第 j 项。
+    torch-free：exogenous_data_bridge 导入失败（如 torch 未安装）时返回 None，
+    调用方据此 FAIL-OPEN，不影响 head-sum 主路径。
+    """
+    metrics = _load_factor_metrics()
+    if metrics is None:
+        return None
+    return [mapper(entry) for entry in metrics]
+
+
+# factor_index → C 子维度（8 维直出）
+FACTOR_INDEX_TO_C: Optional[list[Optional[str]]] = _build_factor_index_map(_factor_dim)
+# factor_index → {technical, fundamental, macro}（3 维兼容视图）
+FACTOR_INDEX_TO_3: Optional[list[Optional[str]]] = _build_factor_index_map(
+    lambda entry: C_DIM_TO_3.get(_factor_dim(entry))
+)
+
+
+def dim_factor_indices() -> Optional[dict[str, list[int]]]:
+    """8 维 × factor_indices（从因子清单派生；清单不可用时返回 None）."""
+    if FACTOR_INDEX_TO_C is None:
+        return None
+    out: dict[str, list[int]] = {dim: [] for dim in EIGHT_DIMS}
+    for index, dim in enumerate(FACTOR_INDEX_TO_C):
+        if dim in out:
+            out[dim].append(index)
     return out
-
-
-# factor_index → {technical, fundamental, macro}；None 表示 torch/bridge 不可用
-FACTOR_INDEX_TO_3: Optional[list[Optional[str]]] = _build_factor_index_to_3()

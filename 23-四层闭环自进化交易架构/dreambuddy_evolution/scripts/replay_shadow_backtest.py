@@ -19,11 +19,15 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
+
+# P0 口径：评测必须使用真实 C4/C8 因子绑定（生产默认关闭，门禁通过后再开）
+os.environ.setdefault("EVO_FACTOR_REBIND_P0", "1")
 
 # 直接 python 运行时的路径兜底（pytest 下 cwd 已含 domain，无需）
 _DOMAIN = Path(__file__).resolve().parents[2]  # 23-四层闭环自进化交易架构
@@ -47,11 +51,12 @@ def _unique_count(values: list) -> int:
     return len({v for v in values if v is not None})
 
 
-def _block_stats(rows: list[dict], adim_key: str) -> dict:
+def _block_stats(
+    rows: list[dict], adim_key: str, dims=("technical", "fundamental", "macro")
+) -> dict:
     """对一组 shadow 子块统计：可用率 / A_dim 唯一数 / 各维跨样本 std."""
     avail = [r for r in rows if r.get("available")]
     n = len(rows)
-    dims = ("technical", "fundamental", "macro")
     per_dim: dict[str, list[float]] = {d: [] for d in dims}
     for r in avail:
         ds = r.get("dim_strengths") or {}
@@ -114,6 +119,20 @@ def summarize_samples(samples: list[dict]) -> dict:
 
     head_sum = _block_stats(head_rows, "A_dim")
     factor_level = _block_stats(fl_rows, "A_dim")
+    # P0: 8 维直出（C1..C8/news），检验子维度是否有判别力
+    dim8_rows = []
+    for s in samples:
+        d8 = s.get("dim8") or {}
+        dim8_rows.append(
+            {
+                "available": d8.get("available"),
+                "A_dim8": d8.get("A_dim8"),
+                "dim_strengths": d8.get("dim_strengths") or {},
+            }
+        )
+    from dreambuddy_evolution.core.dimension_mapping import EIGHT_DIMS
+
+    dim8 = _block_stats(dim8_rows, "A_dim8", dims=EIGHT_DIMS)
 
     # #3 factor_level vs head_sum
     both = [(s.get("a_dim_attention"), (s.get("factor_level") or {}).get("A_dim")) for s in samples]
@@ -210,6 +229,7 @@ def summarize_samples(samples: list[dict]) -> dict:
         "n_samples": n,
         "head_sum": head_sum,
         "factor_level": factor_level,
+        "dim8": dim8,
         "factor_level_vs_headsum": fl_vs_hs,
         "moe": moe,
     }

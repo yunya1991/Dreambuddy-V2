@@ -18,7 +18,9 @@ from typing import Any, Iterable, Optional
 from dreambuddy_evolution.core.dimension_mapping import (
     C_DIM_TO_3,
     DEFAULT_C_DIMENSIONS,
+    EIGHT_DIMS,
     FACTOR_INDEX_TO_3,
+    FACTOR_INDEX_TO_C,
     THREE_DIMS,
     c_dim_to_three,
 )
@@ -254,6 +256,77 @@ def aggregate_attention_factor_level(
         }
 
 
+FACTOR_LEVEL_8DIM_METHOD = "attention-factor-level-8dim-shadow-v1"
+
+
+def aggregate_attention_factor_level_8dim(
+    weights: Any,
+    factor_dims: Optional[Iterable[str]] = None,
+) -> dict:
+    """8 维直出：跨 head 求每因子注意力质量，按 C 子维度（C1..C8/news）聚合.
+
+    与 3 维 factor-level 聚合同源（保留 head 内因子分布），但不压成
+    technical/fundamental/macro —— 避免 C4/C8→macro、C2/C7→technical 的语义哈希，
+    使「信息在哪一子维度」可判别。FAIL-OPEN 返回 available=False。
+    """
+    try:
+        if factor_dims is None:
+            factor_dims = FACTOR_INDEX_TO_C
+        if factor_dims is None:
+            raise ValueError("factor_dims 不可用（torch/bridge 导入失败）")
+        factor_dims = list(factor_dims)
+        matrix = _head_factor_matrix(weights)
+        if matrix is None:
+            raise ValueError("无法解析 weights 为 (H,N) 矩阵")
+        n_factors = len(matrix[0])
+        if n_factors != len(factor_dims):
+            raise ValueError(f"n_factors={n_factors} 与 factor_dims 长度 {len(factor_dims)} 不匹配")
+        per_factor = [0.0] * n_factors
+        for row in matrix:
+            if len(row) != n_factors:
+                raise ValueError("head 行长度不一致")
+            for j, value in enumerate(row):
+                per_factor[j] += max(0.0, float(value))
+        # 按维度求「平均每因子注意力强度」，消除各维因子数不同（C1=7 vs news=2）
+        # 带来的结构性偏置：否则均匀注意力下 argmax 恒为因子最多的维度。
+        dim_counts = dict.fromkeys(EIGHT_DIMS, 0)
+        dim_mass = dict.fromkeys(EIGHT_DIMS, 0.0)
+        for mass, dim in zip(per_factor, factor_dims, strict=True):
+            if dim in dim_mass:
+                dim_mass[dim] += mass
+                dim_counts[dim] += 1
+        intensity = {
+            dim: (dim_mass[dim] / dim_counts[dim] if dim_counts[dim] else 0.0) for dim in EIGHT_DIMS
+        }
+        total = sum(intensity.values())
+        if total > 0:
+            dim_strengths = {key: value / total for key, value in intensity.items()}
+        else:
+            dim_strengths = {key: 1.0 / len(EIGHT_DIMS) for key in EIGHT_DIMS}
+        a_dim8 = max(dim_strengths, key=dim_strengths.get)
+        entropy = -sum(p * math.log(p) for p in dim_strengths.values() if p > 0)
+        return {
+            "available": True,
+            "A_dim8": a_dim8,
+            "A_strength8": round(dim_strengths[a_dim8], 6),
+            "dim_strengths": dim_strengths,
+            "dim_factor_counts": dim_counts,
+            "entropy": round(entropy, 6),
+            "n_factors": n_factors,
+            "method": FACTOR_LEVEL_8DIM_METHOD,
+        }
+    except Exception as exc:  # noqa: BLE001 — shadow 层 FAIL-OPEN
+        return {
+            "available": False,
+            "A_dim8": None,
+            "A_strength8": 0.0,
+            "dim_strengths": dict.fromkeys(EIGHT_DIMS, 0.0),
+            "entropy": None,
+            "error": f"{type(exc).__name__}: {exc}",
+            "method": FACTOR_LEVEL_8DIM_METHOD,
+        }
+
+
 MOE_POLICY_METHOD = "moe-policy-compare-shadow-v1"
 MOE_NEAR_DET_THRESHOLD = 0.8
 
@@ -460,6 +533,17 @@ def compute_a_dim_shadow(
     fl = aggregate_attention_factor_level(weights)
     fl_a_dim = fl.get("A_dim")
     fl_available = bool(fl.get("available"))
+    # P0: 8 维直出（不压 3 维），只作观测/门禁 8 维通道输入
+    fl8 = aggregate_attention_factor_level_8dim(weights)
+    dim8 = {
+        "available": bool(fl8.get("available")),
+        "A_dim8": fl8.get("A_dim8"),
+        "A_strength8": fl8.get("A_strength8", 0.0),
+        "dim_strengths": fl8.get("dim_strengths", {}),
+        "entropy": fl8.get("entropy"),
+        "method": fl8.get("method"),
+        "reason": fl8.get("error"),
+    }
     factor_level = {
         "available": fl_available,
         "A_dim": fl_a_dim,
@@ -491,6 +575,7 @@ def compute_a_dim_shadow(
         "a_strength_attention": agg.get("A_strength", 0.0),
         "dim_strengths": agg.get("dim_strengths", {}),
         "factor_level": factor_level,
+        "dim8": dim8,
         "moe_policy_compare": moe_policy_compare,
         "reason": agg.get("error"),
     }

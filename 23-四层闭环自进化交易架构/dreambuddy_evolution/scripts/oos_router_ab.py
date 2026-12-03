@@ -28,10 +28,14 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
 import numpy as np
+
+# P0 口径：OOS 对赌必须使用真实 C4/C8 因子绑定（生产默认关闭）
+os.environ.setdefault("EVO_FACTOR_REBIND_P0", "1")
 
 _DOMAIN = Path(__file__).resolve().parents[2]
 _REPO = _DOMAIN.parent
