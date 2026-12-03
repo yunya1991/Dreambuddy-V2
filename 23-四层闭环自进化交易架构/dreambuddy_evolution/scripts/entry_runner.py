@@ -494,6 +494,13 @@ def main(argv: Optional[List[str]] = None) -> int:
             runner.run_once()
         except Exception as exc:  # noqa: BLE001 — 单轮失败不影响下一轮
             logger.exception("巡检异常(FAIL-OPEN): %s", exc)
+        # 月度模型退化自检（后台线程，FAIL-OPEN，不阻塞巡检；每月约28天一次）
+        try:
+            from dreambuddy_evolution.core import model_governance
+
+            model_governance.maybe_run_monthly_check_async()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("月度模型自检跳过: %s", exc)
         if args.once:
             break
         _sleep_with_heartbeat(args.interval)

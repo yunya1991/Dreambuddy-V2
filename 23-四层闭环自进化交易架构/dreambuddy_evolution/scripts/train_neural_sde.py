@@ -278,13 +278,17 @@ def main():
         mae_report["improvement"],
     )
 
-    # 保存模型（带版本号）
+    # 保存模型到候选路径（上线门禁通过前不覆盖主 ckpt）
     output = Path(args.output)
-    model.save(str(output))
-    logger.info("模型保存 → %s", output)
+    main_ckpt = Path(DEFAULT_OUTPUT_PATH)
+    candidate_path = output
+    if output.resolve() == main_ckpt.resolve():
+        candidate_path = output.with_name(output.stem + "_candidate.pt")
+    model.save(str(candidate_path))
+    logger.info("候选模型保存 → %s", candidate_path)
 
     # 保存训练报告
-    report_path = output.with_suffix(".training_report.json")
+    report_path = candidate_path.with_suffix(".training_report.json")
     full_report = {
         **report,
         "mae_comparison": mae_report,
@@ -305,13 +309,28 @@ def main():
             "val_split": args.val_split,
         },
     }
+    # --- 上线门禁：候选须同时优于【基准 soft 等权】与【在线 当前主 ckpt】 ---
+    from dreambuddy_evolution.core import model_governance  # noqa: E402
+
+    gate = model_governance.gate_candidate(str(candidate_path), online_ckpt=str(main_ckpt))
+    full_report["promotion"] = gate
     report_path.write_text(json.dumps(full_report, indent=2), encoding="utf-8")
     logger.info("训练报告 → %s", report_path)
 
-    # --- 模型版本管理：对比已有版本，保留最优 ---
-    main_path = select_best_version(output)
-    if main_path:
-        logger.info("🏆 最优版本已设为 neural_sde_v1.pt（reason() 将加载此版本）")
+    if not gate.get("promote"):
+        logger.warning(
+            "⛔ 上线门禁未通过，保留现有主 ckpt；候选仅存档 %s。reasons=%s",
+            candidate_path,
+            gate.get("reasons"),
+        )
+        return 0
+
+    # 门禁通过 → promote 候选为主 ckpt
+    import shutil
+
+    shutil.copy2(candidate_path, main_ckpt)
+    shutil.copy2(report_path, main_ckpt.with_suffix(".training_report.json"))
+    logger.info("🏆 上线门禁通过，候选已 promote → %s", main_ckpt)
 
     return 0
 

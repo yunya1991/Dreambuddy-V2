@@ -267,3 +267,10 @@ def test_moe_drift_forwards_head_multipliers_to_experts():
 
 - 结论：soft（等权 1/N 集成）在 **MAE↓4.7%、夏普↑、换手↓** 上全面优于 hard；为后续"重训门控是否值得"提供了必须打败的基准。
 - 单测：`test_oos_router_ab.py`（指标函数）。
+
+**评测台治理设施（2026-12-03，用户硬约束：系统内代码自动触发，非外部调度）**：
+- **规则**：①评测台为固定设施，每月自动将在线模型与基准(soft 等权)对比，退化则标记 needs_retrain；②新模型上线必须同时优于基准与在线模型（夏普/回撤为主），否则不 promote。
+- `core/promotion_gate.py`：`assess_candidate(candidate, online, benchmark)` 上线门禁；`detect_regression(online, benchmark)` 月度退化检测。纯函数 torch-free。
+- `core/model_governance.py`：`maybe_run_monthly_check_async()`（28 天时间门控 + 后台线程 + FAIL-OPEN，状态存 `data/model_governance_state.json`）；`gate_candidate()`（同步门禁，异常时保守不通过）。
+- 接线：`entry_runner.py` 主循环每轮调用月度自检（不阻塞巡检）；`train_neural_sde.py` 训练产出先存候选 ckpt，`gate_candidate` 通过才复制为 `neural_sde_v1.pt`，不通过则保留旧主 ckpt。
+- 单测：`test_promotion_gate.py`、`test_model_governance.py`。
