@@ -288,23 +288,39 @@ def run(args) -> dict:
     nonzero = float(np.count_nonzero(factors)) / max(1, factors.size)
     print(f"[replay] factors normalized, nonzero_ratio={nonzero:.3f}")
 
-    regimes = BTCRegimeDetector().detect(closes)
+    detector = BTCRegimeDetector()
+    regimes = detector.detect(closes)
     print(
         f"[replay] regime dist: {np.bincount(np.asarray(regimes, dtype=int), minlength=3).tolist()}"
     )
+    trans_mode = getattr(args, "transition", "none")
+    print(
+        f"[replay] model.use_transition={model.use_transition} "
+        f"n_transition={model.n_transition} transition_mode={trans_mode}"
+    )
+    q_full = detector.estimate_transition_matrix(regimes) if trans_mode == "full" else None
 
     samples: list[dict] = []
     total = 0
     horizon = int(args.horizon)
     for ts in range(SEQ_LEN - 1, n - horizon, int(args.step)):
         history = closes[ts - SEQ_LEN + 1 : ts + 1]
+        cur_regime = int(regimes[ts])
+        # transition vector Q[current_regime]：prefix=仅用 ts 及以前（无前视），full=全量
+        transition = None
+        if trans_mode == "full" and q_full is not None:
+            transition = q_full[cur_regime]
+        elif trans_mode == "prefix":
+            q_prefix = detector.estimate_transition_matrix(regimes[: ts + 1])
+            transition = q_prefix[cur_regime]
         try:
             # 注意：Cross-Attention 的 N = 因子数(36)，exogenous_factors 传【当前时点】因子向量 (36,)
             model.forecast(
                 history,
                 horizon,
                 int(args.n_paths),
-                regime=int(regimes[ts]),
+                regime=cur_regime,
+                transition=transition,
                 exogenous_factors=factors[ts],
             )
         except Exception as e:  # noqa: BLE001
@@ -327,6 +343,9 @@ def run(args) -> dict:
         "factor_dim": factor_dim,
         "cross_attention": bool(model.use_cross_attention),
         "moe_routing": getattr(model, "moe_routing", None),
+        "use_transition": bool(model.use_transition),
+        "n_transition": int(model.n_transition),
+        "transition_mode": trans_mode,
         "factor_nonzero_ratio": round(nonzero, 4),
         "step": int(args.step),
         "horizon": horizon,
@@ -350,6 +369,12 @@ def main(argv=None) -> int:
     ap.add_argument("--horizon", default=10, help="预测步数")
     ap.add_argument("--n-paths", default=20, dest="n_paths", help="SDE 路径数")
     ap.add_argument("--max-windows", default=0, dest="max_windows", help="最多窗口数(0=全部)")
+    ap.add_argument(
+        "--transition",
+        choices=["none", "prefix", "full"],
+        default="none",
+        help="transition vector 注入方式：none/prefix(无前视)/full",
+    )
     ap.add_argument("--out", default="/tmp/replay_shadow_backtest", help="输出目录")
     args = ap.parse_args(argv)
     report = run(args)

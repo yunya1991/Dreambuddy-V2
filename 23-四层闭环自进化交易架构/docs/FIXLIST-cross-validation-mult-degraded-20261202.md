@@ -179,7 +179,10 @@ def test_moe_drift_forwards_head_multipliers_to_experts():
 | 2026-12-03 | 早期信号（10 条小样本） | factor_level 与 identifier 一致 10/10、head-sum 与 identifier 一致 0/10（生产 head-sum 在共识期卡死先验 `(0.375,0.375,0.25)` A_dim 恒 technical）；router 全均匀（共识期），#4 三策略未分化，待分歧期样本 |
 | 2026-12-03 | 数据回填回放落地：`scripts/replay_shadow_backtest.py` + `tests/test_replay_shadow_backtest.py`（summarize_samples 4 测试）+ `_policy_agg` 增 factor_level 口径 | 生产 ckpt 只读回放 500 窗口（19s），逐窗 forecast 收割 shadow |
 | 2026-12-03 | 回放结论 #3 | head-sum 实证退化：`technical=0.375 ≡ fundamental=0.375`（并列），A_dim 仅在二者间浮点抖动（technical 269/fundamental 231），macro(0.25) 从不胜出，跨样本 strength std=**0.0**；factor_level 呈真实结构 technical≈0.278 / fundamental≈0.473 / macro≈0.249，跨样本 std=0.0142。**factor_level 严格优于 head-sum** |
-| 2026-12-03 | 回放结论 #4 | `moe_routing=hard` → router one-hot → `weighted_avg ≡ router_top1`（factor_level L1=**0.000000**）；即「加权平均 vs top1」在 hard routing 下**等价**，应选语义正确的 router_top1。`last_expert` 固定取 expert[N-1]，与真实路由无关，属结构性错误。（回放 transition=None，router 恒选 expert1，expert 级错配率 100% 属回放局限，非生产事实） |
+| 2026-12-03 | 回放结论 #4 | `moe_routing=hard` → router one-hot → `weighted_avg ≡ router_top1`（factor_level L1=**0.000000**）；「加权平均 vs top1」在 hard routing 下**等价**，应选语义正确的 router_top1。`last_expert` 固定取 expert[N-1]，与真实路由无关，属结构性错误 |
+| 2026-12-03 | 二次确认 A（补 transition） | 生产 ckpt `use_transition=False, n_transition=0` → transition 本非模型输入。实验 `--transition none/prefix/full` 三档结果**完全一致**（head/fl std、adim、moe 全等），证明 transition 对 router 是 no-op；回放不加 transition 才是**忠实于生产** |
+| 2026-12-03 | 二次确认 B（扩窗口 500→1000→2000） | 结论稳定：head_sum `std_max` 三档均 **0.0**、A_dim technical/fundamental ≈ 50/50（963/1037 @2000，纯并列抖动）；factor_level 恒 fundamental 100%、std 0.0142→0.0148。**#3 结论在 2000 窗口下不变** |
+| 2026-12-03 | 新发现（router 塌缩） | 2000/2000 窗口 `top1_idx=1`（regime 覆盖 bull/chop/bear 仍恒选 expert1）→ 生产 router 未随 regime 分化，MoE 实为单专家(expert1)，expert0/2 从不路由。属独立问题（不在本 FIXLIST 修复范围），#4 的 `last_expert`(expert2) 恒为非路由专家 |
 
 ---
 
@@ -187,8 +190,9 @@ def test_moe_drift_forwards_head_multipliers_to_experts():
 
 1. ~~是否按 #1 落地修复~~ 已完成。~~#3/#4 待拍板~~ 已通过**数据回填回放**补齐证据（500 窗口，commit 见执行记录），**生产裁决路径未动**。回放结论与建议：
    - **#3 建议切换**：head-sum 已实证退化（`technical=fundamental=0.375` 并列、A_dim 浮点抖动、macro 从不胜出、跨样本 std=0），无判别力；factor_level 呈真实结构（fundamental≈0.473 主导，跨样本 std=0.0142）。建议把 pipeline `_a_dim` 来源从 head-sum 切到 `factor_level`。切换为小改（pipeline L1366 附近按 `attention_shadow.factor_level` 取值），待用户确认后 RED→GREEN。
-   - **#4 建议改用 router_top1**：`moe_routing=hard` 下 router one-hot，`weighted_avg ≡ router_top1`（等价，无需二选一），故「last_expert vs 加权平均 vs top1」实际归结为「last_expert vs router_top1」。`last_expert` 固定取 expert[N-1] 与真实路由无关，属结构性错误；应改为 `router_top1`（== weighted_avg）。改动点在 `aggregate_moe_policy_compare` 的默认/生产读取路径。
-   - **回放局限（非生产事实）**：回放 `transition=None`（无 regime 转移矩阵 Q），router 输入缺 transition 分量，故「恒选 expert1 / 100% 错配」不作生产结论；结构性结论（hard routing 等价、last_expert 语义错误）不受影响。
+   - **#4 建议改用 router_top1**：`moe_routing=hard` 下 router one-hot，`weighted_avg ≡ router_top1`（等价，无需二选一），故「last_expert vs 加权平均 vs top1」实际归结为「last_expert vs router_top1」。`last_expert` 固定取 expert[N-1] 与真实路由无关，属结构性错误；应改为 `router_top1`（== weighted_avg）。
+   - **二次确认结论**：①`use_transition=False` 已证 transition 为 no-op（三档 A/B 完全一致），回放忠实；②扩到 2000 窗口 #3/#4 结论不变；③**新发现 router 塌缩**（2000/2000 恒选 expert1，不随 regime 分化）——独立问题，建议单独立项，#4 修复不受其影响（改 router_top1 后读到的仍是唯一被路由的 expert1，语义正确）。
+   - **#4 当前实际影响（如实）**：三 expert 的 factor_level A_dim 均=fundamental，故切 router_top1 不改变 A_dim 标签；但强度向量在约 2–5% 窗口存在实质分歧（L1>0.05 占 4.6%，>0.2 占 0.8%，max 0.31），这些窗口下 last_expert 读到的是错误专家的强度。属**潜在正确性问题**（当前影响小，专家分歧时会放大）。
 2. **线上观察项**（无需操作，复核口径）：
    - `attention_shadow.factor_level` 与 `attention_shadow.moe_policy_compare` 应持续出现于 chain_events 的 `data.cross_validation` 下；若 `available=false` 突增需排查。
    - 回放脚本可随时复跑（只读、不改生产）：`python3 -m dreambuddy_evolution.scripts.replay_shadow_backtest --step 12 --n-paths 10`；输出 `samples.jsonl + report.json`。
