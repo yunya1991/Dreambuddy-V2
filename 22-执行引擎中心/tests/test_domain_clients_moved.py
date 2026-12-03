@@ -158,8 +158,12 @@ def test_shadow_gateway_failure_does_not_block_order():
 # ── 3. 11 侧别名等价 ─────────────────────────────────────────────────
 
 
-def test_11_exports_are_same_objects_as_22():
-    """11 保留同名符号，且必须是 22 的同一对象（is 而非 ==）。"""
+def test_11_no_longer_exports_23_domain_clients():
+    """11 与 23 已解耦（refactor b4a5995a15）：11 不再持有 23 域路由/标签客户端。
+
+    23 域下单通道统一收敛到 22 `executors.domain_clients`，11 仅保留自身子池
+    执行链；因此 11 侧同名符号应已移除，避免出现两套可分叉的实现。
+    """
     code = (
         "import sys\n"
         "from pathlib import Path\n"
@@ -168,14 +172,12 @@ def test_11_exports_are_same_objects_as_22():
         "from executors import domain_clients as dc\n"
         "sys.path.insert(0, str(repo / '11-易经推理系统'))\n"
         "from scripts.memory_l4 import polling_trader as pt\n"
-        "assert pt._DomainTaggedOkxClient is dc.DomainTaggedOkxClient\n"
-        "assert pt._DomainRoutedOkxClient is dc.DomainRoutedOkxClient\n"
-        "assert pt._tag_reason is dc.tag_reason\n"
-        "assert pt._shadow_decision is dc.shadow_decision\n"
-        "assert pt.EVOLUTION_DOMAIN_TAG == dc.EVOLUTION_DOMAIN_TAG\n"
-        "assert pt.EVOLUTION_OKX_TAG == dc.EVOLUTION_OKX_TAG\n"
-        "assert pt.NN_OKX_TAG == dc.NN_OKX_TAG\n"
-        "print('ALIAS_OK')\n"
+        "names = ('_DomainTaggedOkxClient', '_DomainRoutedOkxClient',"
+        " '_tag_reason', '_shadow_decision')\n"
+        "present = [n for n in names if hasattr(pt, n)]\n"
+        "assert not present, present\n"
+        "assert dc.EVOLUTION_OKX_TAG == 'evo23'\n"
+        "print('DECOUPLED_OK')\n"
     )
     proc = subprocess.run(
         [sys.executable, "-c", code],
@@ -185,7 +187,7 @@ def test_11_exports_are_same_objects_as_22():
         timeout=300,
     )
     assert proc.returncode == 0, proc.stderr
-    assert "ALIAS_OK" in proc.stdout
+    assert "DECOUPLED_OK" in proc.stdout
 
 
 if __name__ == "__main__":

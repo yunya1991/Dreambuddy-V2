@@ -261,6 +261,10 @@ class TestTR114DocsConsistencyRubric:
         docs_consistency = _load_docs_consistency()
         spec_path = REPO / ".trae" / "specs" / "execution-engine-smart-order-splitting" / "tasks.md"
         tests_dir = REPO / "22-执行引擎中心" / "tests"
+        if not spec_path.is_file():
+            # .trae/* 被 .gitignore 排除，SPEC 计划文档是本地规划产物；
+            # 干净检出/云端没有该文件时不应把 rubric 判成代码缺陷。
+            pytest.skip(f"SPEC tasks.md 不存在（本地规划产物未随仓库分发）：{spec_path}")
         result = docs_consistency.score_report_spec_vs_tests(
             tasks_md_path=str(spec_path),
             tests_dir=str(tests_dir),

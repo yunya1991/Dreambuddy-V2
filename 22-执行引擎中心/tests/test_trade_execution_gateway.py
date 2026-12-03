@@ -398,10 +398,17 @@ def test_t13_shadow_tee_records_but_still_places_raw_order():
     assert result.order_result["order_id"] == "fake-1"
 
 
-def test_t13_tee_receives_limit_price_and_ord_type():
+def test_t13_tee_receives_limit_price_and_ord_type(tmp_path):
+    # 注入隔离账本：否则会读取本机 runtime 真实持仓并触发域限额拒单（测试污染）。
+    from position_ledger import PositionLedger
+
     fake_okx = _FakeOkx()
     tee = _FakeTee({"ok": True, "order_id": "tee-1"})
-    gw = TradeExecutionGateway(okx_client=fake_okx, tee_engine=tee)
+    gw = TradeExecutionGateway(
+        okx_client=fake_okx,
+        tee_engine=tee,
+        ledger=PositionLedger(tmp_path / "gateway_tee.db"),
+    )
 
     with patch.object(gw, "_gate") as gate:
         gate.check.return_value = _allow()

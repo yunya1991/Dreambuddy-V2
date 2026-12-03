@@ -1793,12 +1793,19 @@ class PositionLedger:
     ) -> List[Dict[str, Any]]:
         """容量/闸门唯一读口径。
 
-        心跳缺失或过期时回退 raw `positions(qty>0)`，避免对账停摆后
-        effective 视图变空而放开限额（SPEC §3.2 feed 陈旧保护）。
+        心跳缺失或过期时回退 raw `positions(qty>0 AND status='open')`，避免对账
+        停摆后 effective 视图变空而放开限额（SPEC §3.2 feed 陈旧保护）；已被
+        janitor 标记 `stale` 的仓位按“交易所未确认”处理，不再占用有效额度。
         """
         _age = self.heartbeat_age_seconds()
         if _age is None or _age > float(max_heartbeat_age_seconds):
-            return self.list_positions()
+            with self._lock, self._connect() as conn:
+                rows = conn.execute(
+                    "SELECT * FROM positions WHERE qty > ? AND status='open'"
+                    " ORDER BY updated_at DESC",
+                    (_EPS,),
+                ).fetchall()
+            return [dict(r, ct_val=_ct_val(r["inst_id"])) for r in rows]
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM v_effective_positions ORDER BY updated_at DESC"
