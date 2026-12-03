@@ -48,6 +48,13 @@ _ENABLED_ENV = "EXIT_AUTHORITY_ENABLED"
 _LEGACY_ENABLED_ENV = "22_EXIT_AUTHORITY_ENABLED"
 _KILL_ENV = "EXIT_AUTHORITY_KILL"
 _LEGACY_KILL_ENV = "22_EXIT_AUTHORITY_KILL"
+# 真实 ATR 注入开关（默认关闭，显式 opt-in 才启用，保持线上 baseline）
+_REAL_ATR_ENV = "EXIT_AUTHORITY_USE_REAL_ATR"
+_REAL_ATR_CACHE_TTL = 600.0  # 10 分钟；ATR 不需要每 tick 重算
+_REAL_ATR_KLINE_BAR = "1H"
+_REAL_ATR_KLINE_LIMIT = 30  # 足够算 ATR14 SMA（ATR14 用 15 根，留余量）
+_FALLBACK_ATR_PCT = 0.02
+
 
 # 与 13 域影子 runner 同一份离场参数集（单一来源，避免两处配置漂移）
 DEFAULT_EXIT_CONFIG: Dict[str, Any] = {
@@ -298,6 +305,9 @@ class ExitAuthority:
         self._recent_close: Dict[str, float] = {}
         # 与引擎共享的 60s 快照 provider（惰性构造；用于 params_source 观测）
         self._provider: Any = None
+        # 真实 ATR 内存缓存：{inst_id: (atr_pct, updated_ts)}
+        # TTL = 10min，避免每 tick 都拉 OKX klines（FAIL-OPEN 回退 0.02）
+        self._atr_cache: Dict[str, tuple[float, float]] = {}
 
     # ---------------------------------------------------------- 开关
 
@@ -316,6 +326,61 @@ class ExitAuthority:
             return self.kill_file.exists()
         except OSError:
             return False
+
+    def _use_real_atr(self) -> bool:
+        """真实 ATR 注入开关（显式 opt-in 才启用，FAIL-OPEN 默认 False）。"""
+        return str(os.getenv(_REAL_ATR_ENV, "0")).strip().lower() in _ENABLED_VALUES
+
+    def _compute_atr_pct(self, inst_id: str, now_ts: float) -> float:
+        """拉 OKX 1h K 线算 ATR14 SMA / 最新收盘价，FAIL-OPEN 回退 _FALLBACK_ATR_PCT。
+
+        缓存（内存 + state）双保险：
+          - 内存缓存 TTL = 10min，避免每 tick 都请求 OKX public endpoint；
+          - state 持久化让进程重启后 ATR 仍新鲜；
+          - 任何异常（网络/解析/数据不足）→ 直接回退，不阻断离场主流程。
+        """
+        # 1) 内存缓存命中
+        cached = self._atr_cache.get(inst_id)
+        if cached is not None and (now_ts - cached[1]) < _REAL_ATR_CACHE_TTL:
+            return cached[0]
+        # 2) 没有 okx_client → 回退
+        if self.okx_client is None:
+            return _FALLBACK_ATR_PCT
+        try:
+            resp = self.okx_client.get_kline(
+                inst_id=inst_id, bar=_REAL_ATR_KLINE_BAR, limit=_REAL_ATR_KLINE_LIMIT
+            )
+        except Exception:  # noqa: BLE001 — 网络/超时 fail-open
+            return _FALLBACK_ATR_PCT
+        if not resp or not resp.get("ok"):
+            return _FALLBACK_ATR_PCT
+        candles = resp.get("candles") or []
+        if len(candles) < 15:  # ATR14 SMA 至少需要 15 根
+            return _FALLBACK_ATR_PCT
+        # OKX candles 返回顺序：新的在前 → 反转让旧的在前便于逐笔累积
+        candles = list(reversed(candles))
+        # True Range = max(H-L, |H-prev_C|, |L-prev_C|)
+        trs: list[float] = []
+        prev_c: float | None = None
+        for c in candles:
+            high, low, cl = c["h"], c["l"], c["c"]
+            if prev_c is None:
+                trs.append(high - low)
+            else:
+                trs.append(max(high - low, abs(high - prev_c), abs(low - prev_c)))
+            prev_c = cl
+        # ATR14 SMA = 最近 14 个 TR 的均值
+        atr14 = sum(trs[-14:]) / 14.0
+        latest_close = candles[-1]["c"]
+        if latest_close <= 0 or atr14 <= 0:
+            return _FALLBACK_ATR_PCT
+        atr_pct = atr14 / latest_close
+        # 合理性边界：ATR 占比 > 20% 视为异常（极端行情，回退 0.02 保守值）
+        if atr_pct > 0.20:
+            return _FALLBACK_ATR_PCT
+        # 写入内存缓存
+        self._atr_cache[inst_id] = (atr_pct, now_ts)
+        return atr_pct
 
     # ---------------------------------------------------------- 主入口
 
@@ -424,6 +489,7 @@ class ExitAuthority:
                 "px_window": list(position.metadata.get("_px_window", [])),
                 "atr_pct": position.atr_pct,
                 "atr_source": position.metadata.get("atr_source", "default_constant_2pct"),
+                "atr_updated_at": position.metadata.get("_atr_updated_at"),
                 "window_period": position.metadata.get("window_period", "60s_service_tick"),
                 "exit_regime": regime,
                 "strategy_id": strategy_id,
@@ -660,6 +726,33 @@ class ExitAuthority:
             ctime_ms = 0.0
         age = max(0.0, now_ts - ctime_ms / 1000.0) if ctime_ms > 0 else 0.0
 
+        # 真实 ATR 注入（开关 on 才启用，FAIL-OPEN 回退常量 0.02）
+        atr_source = "default_constant_2pct"
+        atr_updated_at: Optional[float] = None
+        if self._use_real_atr():
+            # state 里有新鲜 ATR（10min 内）→ 直接复用，省一次 HTTP
+            st_atr_updated = float(st.get("atr_updated_at") or 0)
+            st_atr = st.get("atr_pct")
+            if (
+                st_atr is not None
+                and st_atr_updated > 0
+                and (now_ts - st_atr_updated) < _REAL_ATR_CACHE_TTL
+            ):
+                atr_pct = float(st_atr)
+                atr_source = str(st.get("atr_source") or "okx_1h_atr14_sma")
+                atr_updated_at = st_atr_updated
+            else:
+                # state / 内存缓存都过期 → 清内存缓存强制重拉
+                self._atr_cache.pop(inst_id, None)
+                atr_pct = self._compute_atr_pct(inst_id, now_ts)
+                atr_updated_at = now_ts
+                # FAIL-OPEN 回退时，source 也改回默认（语义一致）
+                atr_source = (
+                    "default_constant_2pct" if atr_pct == _FALLBACK_ATR_PCT else "okx_1h_atr14_sma"
+                )
+        else:
+            atr_pct = float(st.get("atr_pct", _FALLBACK_ATR_PCT))
+
         Direction = modules["Direction"]
         return modules["PositionState"](
             coin=inst_id,
@@ -670,15 +763,18 @@ class ExitAuthority:
             position_age_sec=age,
             unrealized_pnl_pct=pnl_pct,
             leverage=leverage,
-            atr_pct=float(st.get("atr_pct", 0.02)),
+            atr_pct=atr_pct,
             mfe_pnl_pct=float(st.get("mfe_pnl_pct", 0.0)),
             trailing_armed=bool(st.get("trailing_armed", False)),
             trailing_stop_price=float(st.get("trailing_stop_price", 0.0)),
             liq_price=float(row.get("liq_px") or row.get("liqPx") or 0),
             metadata={
                 "_px_window": list(st.get("px_window", [])),
-                "atr_source": str(st.get("atr_source") or "default_constant_2pct"),
+                "atr_source": atr_source,
                 "window_period": str(st.get("window_period") or "60s_service_tick"),
+                # 新鲜度时间戳（_build_position 返回值无 state 直接写回，
+                # 持久化在 run_once 的 state["positions"][key] 里）
+                "_atr_updated_at": atr_updated_at,
             },
         )
 

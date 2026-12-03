@@ -34,10 +34,33 @@ class _FakeOkx:
     def __init__(self, positions):
         self._positions = positions
         self.calls = 0
+        self.kline_calls = 0
+        # 默认返回 30 根 1h K 线，ATR ≈ 1.0%（在 0.02 的基准之上）
+        # 构造：收盘价从 100 缓慢上行，每根 H-L=1.0，TR 均值 ≈ 1.0
+        self._fake_candles = self._make_candles(base=100.0, drift=0.0, hl_range=1.0, n=30)
+
+    @staticmethod
+    def _make_candles(base=100.0, drift=0.0, hl_range=1.0, n=30):
+        candles = []
+        close = base
+        for i in range(n):
+            prev_c = close
+            close = base + drift * i
+            high = close + hl_range / 2
+            low = close - hl_range / 2
+            candles.append(
+                {"ts": i * 3600, "o": prev_c, "h": high, "l": low, "c": close, "vol": 1000}
+            )
+        # OKX candles 返回顺序：新的在前 → reverse 回来
+        return list(reversed(candles))
 
     def get_positions(self, inst_id=None):
         self.calls += 1
         return {"ok": True, "positions": self._positions}
+
+    def get_kline(self, inst_id=None, bar="1H", limit=100):
+        self.kline_calls += 1
+        return {"ok": True, "inst_id": inst_id, "bar": bar, "candles": self._fake_candles}
 
 
 class _FakeGateway:
@@ -505,3 +528,129 @@ def test_real_13_p3_trailing_close_reaches_gateway(tmp_path):
     assert decision["window_period"] == "60s_service_tick"
     assert decision["window_samples"] == 4
     assert decision["net_pnl_after_fee"] == -0.025947
+
+
+# ── 真实 ATR 注入专项 ────────────────────────────────────────────────
+
+
+def _atr_positions(inst_id="ARB-USDT-SWAP", side="long", entry=100.0, mark=101.0):
+    return [
+        {
+            "inst_id": inst_id,
+            "pos_side": side,
+            "pos": "1",
+            "avg_px": str(entry),
+            "mark_px": str(mark),
+            "lever": "1",
+            "cTime": str(int(time.time() * 1000) - 3600_000),
+            "liq_px": "0",
+        }
+    ]
+
+
+def test_real_atr_disabled_by_default_keeps_constant_2pct(tmp_path):
+    """开关默认 off，atr_pct 保持 0.02，okx_client 绝不被调用。"""
+    fake_okx = _FakeOkx(_atr_positions())
+    engine = _FakeEngine(action="hold")
+    auth = ea.ExitAuthority(None, fake_okx, engine=engine, state_path=tmp_path / "s.json")
+    auth._enabled_override = True
+    # 强制让 _fetch_positions 返回（默认 live=False 时走 _enabled_override 已 bypass）
+    auth.position_source = lambda: fake_okx.get_positions()
+
+    auth.run_once()
+    assert fake_okx.kline_calls == 0  # 不碰 klines
+    pos = engine.calls[0]["position"]
+    assert pos.atr_pct == 0.02
+    assert pos.metadata.get("atr_source") == "default_constant_2pct"
+
+
+def test_real_atr_enabled_fetches_klines_and_injects(tmp_path, monkeypatch):
+    """开关 on + 有 client → 拉 klines 算 ATR，atr_source=okx_1h_atr14_sma。"""
+    monkeypatch.setenv("EXIT_AUTHORITY_USE_REAL_ATR", "1")
+    fake_okx = _FakeOkx(_atr_positions())
+    engine = _FakeEngine(action="hold")
+    auth = ea.ExitAuthority(None, fake_okx, engine=engine, state_path=tmp_path / "s.json")
+    auth._enabled_override = True
+    auth.position_source = lambda: fake_okx.get_positions()
+
+    auth.run_once()
+    assert fake_okx.kline_calls == 1
+    pos = engine.calls[0]["position"]
+    assert pos.atr_pct > 0  # 计算值 > 0
+    assert pos.atr_pct < 0.20  # 合理性边界内
+    assert pos.metadata.get("atr_source") == "okx_1h_atr14_sma"
+    # state 持久化了新鲜度
+    st = json.loads((tmp_path / "s.json").read_text())
+    key = "ARB-USDT-SWAP|long"
+    assert st["positions"][key]["atr_updated_at"] is not None
+    assert st["positions"][key]["atr_source"] == "okx_1h_atr14_sma"
+
+
+def test_real_atr_caches_state_does_not_refetch_while_fresh(tmp_path, monkeypatch):
+    """state 里 ATR 新鲜（<10min）→ 第二次 tick 不再调 OKX。"""
+    monkeypatch.setenv("EXIT_AUTHORITY_USE_REAL_ATR", "1")
+    fake_okx = _FakeOkx(_atr_positions())
+    engine = _FakeEngine(action="hold")
+    auth = ea.ExitAuthority(None, fake_okx, engine=engine, state_path=tmp_path / "s.json")
+    auth._enabled_override = True
+    auth.position_source = lambda: fake_okx.get_positions()
+
+    auth.run_once()
+    first_kline = fake_okx.kline_calls
+    auth.run_once()
+    # 第二次 tick 不应再调（state 里新鲜）
+    assert fake_okx.kline_calls == first_kline
+
+
+def test_real_atr_no_client_falls_back_to_constant(tmp_path, monkeypatch):
+    """开关 on + okx_client=None → 回退 0.02，不抛错。"""
+    monkeypatch.setenv("EXIT_AUTHORITY_USE_REAL_ATR", "1")
+    engine = _FakeEngine(action="hold")
+    auth = ea.ExitAuthority(None, None, engine=engine, state_path=tmp_path / "s.json")
+    auth._enabled_override = True
+    fake_okx = _FakeOkx(_atr_positions())
+    auth.position_source = lambda: fake_okx.get_positions()
+
+    auth.run_once()
+    pos = engine.calls[0]["position"]
+    assert pos.atr_pct == 0.02
+    assert pos.metadata.get("atr_source") == "default_constant_2pct"
+
+
+def test_real_atr_bad_kline_falls_back(tmp_path, monkeypatch):
+    """开关 on + klines 返回不足 15 根 → 回退 0.02，不抛错。"""
+    monkeypatch.setenv("EXIT_AUTHORITY_USE_REAL_ATR", "1")
+    fake_okx = _FakeOkx(_atr_positions())
+    fake_okx._fake_candles = fake_okx._fake_candles[:5]  # 只剩 5 根，不够 ATR14
+    engine = _FakeEngine(action="hold")
+    auth = ea.ExitAuthority(None, fake_okx, engine=engine, state_path=tmp_path / "s.json")
+    auth._enabled_override = True
+    auth.position_source = lambda: fake_okx.get_positions()
+
+    auth.run_once()
+    pos = engine.calls[0]["position"]
+    assert pos.atr_pct == 0.02
+
+
+def test_real_atr_state_stale_refetches(tmp_path, monkeypatch):
+    """开关 on + state 里 ATR 过期（TTL 外）→ 重拉 OKX。"""
+    monkeypatch.setenv("EXIT_AUTHORITY_USE_REAL_ATR", "1")
+    fake_okx = _FakeOkx(_atr_positions())
+    engine = _FakeEngine(action="hold")
+    auth = ea.ExitAuthority(None, fake_okx, engine=engine, state_path=tmp_path / "s.json")
+    auth._enabled_override = True
+    auth.position_source = lambda: fake_okx.get_positions()
+
+    # 第一次：拉 klines
+    auth.run_once()
+    assert fake_okx.kline_calls == 1
+
+    # 手动把 state 里的 atr_updated_at 推到 1h 前（过期）
+    st = json.loads((tmp_path / "s.json").read_text())
+    key = "ARB-USDT-SWAP|long"
+    st["positions"][key]["atr_updated_at"] = time.time() - 3600  # 过期
+    (tmp_path / "s.json").write_text(json.dumps(st))
+
+    # 第二次：TTL 过期 → 重拉
+    auth.run_once()
+    assert fake_okx.kline_calls == 2
