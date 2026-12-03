@@ -227,4 +227,18 @@ def test_moe_drift_forwards_head_multipliers_to_experts():
 2. 重训 router：加 load-balancing/aux 路由损失 + 更长训练，使其真正按 regime 特化。
 3. 增强 router 输入：当前仅 3 维 one-hot（transition 未启用）→ 可引入 regime 概率/波动率/transition 等特征。
 
-**状态**：仅诊断，未改代码。生产 ckpt `use_transition=False`、`routing=hard` 已确认。待用户决定是否立项修复及采用上述哪条路线。
+**状态**：诊断 + soft 评估已完成，生产 routing 未改。生产 ckpt `use_transition=False`、`routing=hard` 已确认。
+
+**Phase B 评估结果（soft vs hard，只读回放，推理层 `--routing` 覆盖，不改 ckpt）**：
+
+| 采样 | hard MAE(mean/median) | soft MAE(mean/median) | 改善 | router max_w(soft) |
+| --- | --- | --- | --- | --- |
+| step12 (500 窗) | 324.18 / 224.96 | 294.36 / 206.64 | ↓9.2% / ↓8.1% | 0.334（≈三等分） |
+| step6 (1000 窗) | 333.52 / 236.41 | 310.28 / 218.79 | ↓7.0% / ↓7.4% | 0.334 |
+
+**结论**：near-uniform 的 router 用 **soft 混合三专家，预测 MAE 稳定改善约 7–9%**；hard argmax(expert1) 的单点选择在伤害预测。soft 让"MoE"名副其实。
+
+**待用户拍板（三种路线）**：
+1. **推理层切 soft**（最小改动、无需重训，立即 +7~9% MAE）：加载 ckpt 后覆盖 `drift_net.routing="soft"`（配开关可回滚）。
+2. **重训 router**：加 load-balancing/aux 路由损失 + 更长训练，令其按 regime 真正特化（成本高，上限更高）。
+3. **增强 router 输入**：引入 regime 概率/波动率/transition，需随重训生效。

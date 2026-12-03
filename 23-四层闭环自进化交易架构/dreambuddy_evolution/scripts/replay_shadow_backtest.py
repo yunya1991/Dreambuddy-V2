@@ -300,6 +300,14 @@ def run(args) -> dict:
     )
     q_full = detector.estimate_transition_matrix(regimes) if trans_mode == "full" else None
 
+    # router 塌缩 Phase B：可在推理层覆盖 routing（keep/hard/soft），不改 ckpt
+    routing_mode = getattr(args, "routing", "keep")
+    if routing_mode in ("hard", "soft"):
+        model.drift_net.routing = routing_mode
+        model.moe_routing = routing_mode
+        print(f"[replay] routing override -> {routing_mode}")
+    print(f"[replay] active routing = {model.drift_net.routing}")
+
     samples: list[dict] = []
     total = 0
     horizon = int(args.horizon)
@@ -315,7 +323,7 @@ def run(args) -> dict:
             transition = q_prefix[cur_regime]
         try:
             # 注意：Cross-Attention 的 N = 因子数(36)，exogenous_factors 传【当前时点】因子向量 (36,)
-            model.forecast(
+            paths = model.forecast(
                 history,
                 horizon,
                 int(args.n_paths),
@@ -326,9 +334,18 @@ def run(args) -> dict:
         except Exception as e:  # noqa: BLE001
             print(f"[replay] forecast fail @{ts}: {e}")
             continue
+        if paths is None:
+            continue
+        # forecast MAE vs 实际未来价格（soft vs hard 的“效果”指标）
+        mae = None
+        actual = closes[ts + 1 : ts + 1 + horizon]
+        if len(actual) == horizon and getattr(paths, "shape", (0, 0))[1] >= horizon + 1:
+            pred = np.mean(paths[:, 1:], axis=0)
+            mae = float(np.mean(np.abs(pred - actual)))
         shadow = compute_a_dim_shadow({"dimension": None})
         shadow["consensus"] = True  # head_multipliers=None
         shadow["i"] = ts
+        shadow["mae"] = mae
         samples.append(shadow)
         total += 1
         if args.max_windows and total >= int(args.max_windows):
@@ -337,6 +354,12 @@ def run(args) -> dict:
             print(f"[replay] windows={total} ...")
 
     report = summarize_samples(samples)
+    maes = [s.get("mae") for s in samples if s.get("mae") is not None]
+    report["forecast_mae"] = {
+        "mean": round(float(np.mean(maes)), 4) if maes else None,
+        "median": round(float(np.median(maes)), 4) if maes else None,
+        "n": len(maes),
+    }
     report["meta"] = {
         "ckpt": str(ckpt),
         "n_closes": n,
@@ -374,6 +397,12 @@ def main(argv=None) -> int:
         choices=["none", "prefix", "full"],
         default="none",
         help="transition vector 注入方式：none/prefix(无前视)/full",
+    )
+    ap.add_argument(
+        "--routing",
+        choices=["keep", "hard", "soft"],
+        default="keep",
+        help="推理层覆盖 MoE routing（keep=用ckpt配置；hard/soft 用于 router 塌缩评估）",
     )
     ap.add_argument("--out", default="/tmp/replay_shadow_backtest", help="输出目录")
     args = ap.parse_args(argv)
