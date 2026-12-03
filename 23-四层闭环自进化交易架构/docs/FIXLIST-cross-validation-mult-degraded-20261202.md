@@ -254,3 +254,16 @@ def test_moe_drift_forwards_head_multipliers_to_experts():
 - **能力3 `attention_shadow.aggregate_router_utilization(router_rows)`**：聚合多轮 router 权重 → `mean_weight / top1_usage_rate / dead_experts / near_deterministic_rate / max_w_mean / entropy_mean`，把"恒选同一 expert"量化成可告警指标（本次塌缩本可当场抓到）；已接线到回放 `report.moe.router_utilization`。
 - 传统金融口径：HMM 软概率 + 转移矩阵即 Hamilton 式概率门控，是路线③ 的地基；filtered 概率避免标签前视。
 - 单测：`test_btc_regime_detector.py::TestDetectProba`、`test_attention_shadow.py::TestRouterUtilization`。
+
+**OOS 对赌评测台（2026-12-03，`scripts/oos_router_ab.py`）**：
+- 用法：`python3 -m dreambuddy_evolution.scripts.oos_router_ab --arms hard,soft`（可 `--ckpt` 换模型、后续扩展重训 arm）。在最后 30% 测试段 walk-forward，指标含 MAE + 方向策略 **夏普/最大回撤/换手/胜率/累计收益**。
+- 口径：arm 间共享同一数据/参数，用于相对比较（因子 z-score 与 HMM 参数全样本估计，对各 arm 一致）。
+- 基线（生产 ckpt，测试段 150 origins，n_paths=200，horizon=20，step=12）：
+
+| arm | MAE mean | Sharpe/step | 累计收益 | 最大回撤 | 换手 | 胜率 |
+| --- | --- | --- | --- | --- | --- | --- |
+| hard | 535.10 | 2.043 | 33.70% | -4.13% | 0.268 | 56.7% |
+| soft | 510.02 | 2.084 | 34.49% | -4.13% | 0.215 | 57.3% |
+
+- 结论：soft（等权 1/N 集成）在 **MAE↓4.7%、夏普↑、换手↓** 上全面优于 hard；为后续"重训门控是否值得"提供了必须打败的基准。
+- 单测：`test_oos_router_ab.py`（指标函数）。
