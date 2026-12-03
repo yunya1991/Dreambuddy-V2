@@ -199,3 +199,32 @@ def test_moe_drift_forwards_head_multipliers_to_experts():
    - datacenter-scheduler 每 24h 自动采集 fomc_calendar（日志不应再出现 `source=cme` 的 Silver 拦截）；`datacenter-backfill.timer` 每小时自动把 PG 增量搬到 sqlite，无需人工干预。
    - PG 里那条 1969 脏记录（`sub_category=fomc_calendar, metrics={"asset":""}`）为修复前 Silver 废产物，backfill 对其跳过（无数值字段），无害保留；如需整洁可另行清理。
 3. 其余 7 个恒零外生因子（cpi/ppi/nfp_surprise、cut_prob、fomc_rate_change、dxy、spx）的数据链路补全属另一独立工作项，不在本 FIXLIST 范围。
+
+---
+
+## 8. 独立立项：MoE router 塌缩（回放二次确认发现，2026-12-03）
+
+**症状**：回放 2000 窗口，`router_top1` 恒为 expert1（regime 覆盖 bull/chop/bear 仍不变）；MoE 实为单专家，expert0/expert2 从不被路由。
+
+**根因证据（从生产 ckpt 提取 router 实测）**：
+- router 结构：`Linear(3,64) → Tanh → Linear(64,3)`（n_transition=0，输入仅 regime one-hot 3 维）。
+- 各 regime logits 几乎相同且组内三值并列：
+  - regime0 `[-0.2622, -0.2616, -0.2631]`
+  - regime1 `[0.0093, 0.0110, 0.0086]`
+  - regime2 `[0.0634, 0.0642, 0.0608]`
+- softmax ≈ `[0.333, 0.333, 0.333]` → **router 未特化（近乎均匀）**。
+- 真实 forward 路由权重三 regime 均 `[0,1,0]`（hard argmax）。
+- **机理**：`routing="hard"` 对近乎并列的 logits 取 argmax，把 expert1 那 ~0.0008 的恒定微弱优势放大为 one-hot → 恒选 expert1。hard 路由**掩盖**了 router 平坦的事实。
+
+**结论**：MoE 当前**不名副其实**——router 未学到 regime 分化，hard argmax 在平 logits 上做确定性但任意的 tie-break。
+
+**影响**：
+- #4 的 `router_top1` 与 `last_expert` 的差异被此塌缩"压平"（expert 间 A_dim 一致、仅约 2–5% 窗口强度分歧）。**router 未修好前，#4 切换的实际收益有限**。
+- 反向：若改 soft routing，近乎均匀的 router 会≈三等分混合三 expert——这才是模型当前真实意图，比 hard 单点更稳。
+
+**候选方案（择一或组合，需评估后定）**：
+1. `routing="soft"`：让平 router 产出的≈均匀权重真正混合专家（最小改动，先看效果）。
+2. 重训 router：加 load-balancing/aux 路由损失 + 更长训练，使其真正按 regime 特化。
+3. 增强 router 输入：当前仅 3 维 one-hot（transition 未启用）→ 可引入 regime 概率/波动率/transition 等特征。
+
+**状态**：仅诊断，未改代码。生产 ckpt `use_transition=False`、`routing=hard` 已确认。待用户决定是否立项修复及采用上述哪条路线。
