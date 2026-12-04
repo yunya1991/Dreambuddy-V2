@@ -32,6 +32,10 @@ PROB_EDGE_THRESHOLD = 0.10  # 概率 7d 变化进入"预期差"的最小幅度
 REAL_RATE_CONFIRM_BP = 10.0  # DFII10 5 日变化同向确认阈值（bp）
 IN_LINE_Z = 0.5  # |z| 低于此 = 基本符合预期，不可操作
 RELEASE_HOLD_MINUTES = 20.0  # actual 缺失时 release 只封锁这段时间，之后 FAIL-OPEN
+# B 阶段（scenario_lab）标定：
+PCE_STRENGTH_DISCOUNT = 0.85  # PCE 已被 CPI/PPI 部分定价，同 |z| 强度必须低于 CPI
+# 不作独立方向源（SPEC §5.2）：ADP 与 NFP 口径背离、JOLTS 看离职率分项、ISM 总指数不能单独映射
+REFERENCE_ONLY_EVENTS = frozenset({"adp", "jolts", "ism"})
 
 # M5：只对这些桶做开仓拦截；观察桶只产方向供审计，不拦
 RISK_BUCKETS = ("crypto_l1l2", "crypto_l3l4", "us_index", "us_etf", "us_stock")
@@ -143,6 +147,11 @@ def evaluate_macro(ctx: Mapping[str, Any]) -> MacroView:
         trace.append("jev_abstain → open_block=both")
         return _neutral("jev_abstain", ctx, trace)
 
+    if phase == "press_conf":
+        # FOMC 14:00→14:30 发布会：第一波方向常被逆转，保持低置信，不定向不放行
+        trace.append("press_conf → 发布会窗口保持低置信（B 阶段 fomc.hawk_then_dove_presser）")
+        return _neutral("press_conf_low_confidence", ctx, trace, confidence=0.3)
+
     expected = _f(ctx.get("expected"))
     actual = _f(ctx.get("actual"))
     surprise_z = _f(ctx.get("surprise_z"))
@@ -243,6 +252,21 @@ def _post_event(ctx, trace, event_type, phase, regime, surprise_z) -> MacroView:
         trace.append("in_line_print → open_block=both（符合预期不是可操作信号）")
         return _neutral("in_line_print", ctx, trace, confidence=0.4)
 
+    if event_type in REFERENCE_ONLY_EVENTS:
+        # ADP/JOLTS/ISM 总指数不作独立方向源：只留痕，不定向也不封锁
+        trace.append(f"{event_type}=reference_only → 不作独立方向源（SPEC §5.2）")
+        return MacroView(
+            direction="neutral",
+            strength=0.0,
+            confidence=0.4,
+            open_block="none",
+            reason="reference_only",
+            event_type=event_type,
+            phase=phase,
+            regime=regime,
+            chain_trace=tuple(trace),
+        )
+
     if event_type in GROWTH_EVENTS and regime == "growth_dominant":
         # 增长主导期：数据强 = 盈利支撑（利多），数据弱 = 衰退（利空）
         direction = "long" if surprise_z > 0 else "short"
@@ -253,6 +277,10 @@ def _post_event(ctx, trace, event_type, phase, regime, surprise_z) -> MacroView:
         trace.append("policy_dominant/inflation → 利率预期定向")
 
     strength = min(1.0, 0.5 + 0.25 * abs(surprise_z))
+    if event_type == "pce":
+        # PCE 公布前大部分信息已被 CPI/PPI 定价：同 |z| 强度必须低于 CPI
+        strength *= PCE_STRENGTH_DISCOUNT
+        trace.append(f"pce_priced_in_discount ×{PCE_STRENGTH_DISCOUNT}")
     trace.append(f"direction={direction} strength={strength:.2f}")
     return MacroView(
         direction=direction,

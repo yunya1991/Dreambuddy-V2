@@ -240,6 +240,21 @@
 - 云端 drop-in：`event-gate.d/macro-open-block-live.conf`、`dreambuddy-event-veto-close.service.d/10-shadow.conf`。
 - 测试：29 新增 5 项（`test_macro_arming.py`）+ 22 新增 3 项（影子模式），全量回归通过。
 
+**P0 actual 缺口闭合（2026-12-04）**：
+- `rate_expectation_chain`：actual 缺失时 release 只封 20 分钟（`RELEASE_HOLD_MINUTES`），repricing 一律 FAIL-OPEN；有 actual 无 σ → 降级不封锁。
+- `macro_calendar_source`：`MacroRelease.actual` + SELECT 三级回退；`macro_event_source` 注入 `minutes_since_release`，H8 事前强制剥离 actual/surprise_z。
+- `macro_dal_context`：公布后消费 actual（日历行优先，缺则按同 UTC 日期回查 mm_metrics），σ=同指标最近 12 次 surprise 样本标准差（<3 次不标准化），`surprise_z=(actual-expected)/σ`。
+- 19 `sync_events_to_dal`：mm_events 新增 actual/surprise 列；窗口重建前快照保留 consensus（修复发布后 expected 被抹）；consensus 改按 as_of ±7 天最近匹配。
+- 18 `backfill_macro_surprise`：`--recent-days` 每日增量 + JSONL 合并不截断；**ForexFactory 经 jina 被 Cloudflare 403**，新增 FRED `fredgraph.csv` 免 Key 兜底（PAYEMS 差分=NFP 月增、CPIAUCSL/PPIFIS=y/y；只接受上月参考期；FRED 不得伪装浏览器 UA，CDN 会挂起）；整库备份 `_prune_backups(keep=2)` 防磁盘写满。
+- 云端实测（2026-12-04 NFP）：expected=92.0/actual=-6.0/surprise=-98.0 → `phase=repricing direction=long z=-1.09 open_block=none`，与当日鸽派行情（XAG +2.97%/BTC +0.81%）一致；每日 15:10 UTC `dreambuddy-macro-actual-refresh.timer` 已 enable。
+
+**M-B0 第一批（2026-12-04，仿真台落地）**：
+- 新增 `scenario_lab/`：`scenarios.py`（附录 B 17 类 × 4 = **68 场景**，每个含金融语义 rationale）+ `runner.py`（黄金断言 + §5.3 六条全局不变量）+ `tests/test_scenario_lab.py`（CI 参数化 + 覆盖率 + MacroEventSource 集成契约）。
+- 口径：`full`=链已支持语义，golden 硬断言；`gap`=需新数据字段/新通道，只强制不变量并登记 known_gaps（未达标不伪装达标）。当前 **39 full 全绿 / 29 gap 不变量全过**，29 全量回归通过。
+- 仿真台抓出并已修复 3 处真实规则缺陷：①FOMC `press_conf` 原会定向放行 → 改为保持低置信 `open_block=both`；②PCE 强度与 CPI 相同 → 新增 `PCE_STRENGTH_DISCOUNT=0.85`；③ADP/JOLTS/ISM 总指数会独立定向 → 新增 `REFERENCE_ONLY_EVENTS`（只留痕、不定向不封锁）。
+- **M-B0 剩余（known_gaps）**：PPI→PCE 组合修正、NFP 前值修正、初请 4 周均值、ADP/NFP 背离仲裁、JOLTS 离职率、ISM 分项与服务业权重、零售控制组/名义实际拆分、GDP 分项与估计轮次、纪要措辞量化、发言人角色加权、QRA/拍卖/TGA/RRP 流动性通道、海外央行映射、多事件主导/降级仲裁。
+- M-B1（历史回放标定）依赖 M-A2 留痕格式，未启动。
+
 ## 8. 风险与反模式
 - ✗ 为验证而让 29 新开仓；✗ 用全局开关做平仓测试（必须 position_id 白名单）；
 - ✗ 用注入场景的结果冒充真实事件胜率；✗ 事前特征混入 actual；
