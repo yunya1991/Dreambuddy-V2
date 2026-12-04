@@ -24,7 +24,7 @@ class SPRTMonitor:
 
     def __init__(
         self,
-        p0: float = 0.75,
+        p0: float = 0.65,
         p1: float = 0.50,
         alpha: float = 0.05,
         beta: float = 0.10,

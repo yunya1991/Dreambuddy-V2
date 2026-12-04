@@ -17,7 +17,9 @@
 
 from __future__ import annotations
 
+import json
 import time
+from pathlib import Path
 from typing import Optional
 
 import numpy as np
@@ -67,6 +69,9 @@ class CrossValidationGate:
         enable_head_multipliers_mean_reversion: bool = False,
         enable_structural_break_weighting: bool = True,
         dimensions: Optional[list[str]] = None,
+        state_path: str | None = None,
+        sprt_p0: float = 0.65,
+        sprt_p1: float = 0.50,
     ) -> None:
         if dimensions is None:
             # enable_attention_aggregator 开关控制：关闭时降级为固定3维度映射
@@ -112,12 +117,51 @@ class CrossValidationGate:
 
         # Q4 降级模式
         self._enable_degraded_mode = enable_degraded_mode
-        # Q4a: SPRT 单链路一致性监测
-        self._sprt = SPRTMonitor(p0=0.75, p1=0.50, alpha=0.05, beta=0.10)
+        # Q4a: SPRT 单链路一致性监测（P1 校准：0.65/0.50）
+        self._sprt = SPRTMonitor(p0=sprt_p0, p1=sprt_p1, alpha=0.05, beta=0.10)
         self._baseline_dim: Optional[str] = None  # 最近一次双链路一致时的主矛盾维度
+
+        # P1: baseline / Q2 head_multipliers 跨重启持久化
+        self._state_path = Path(state_path) if state_path else None
+        self._load_state()
 
         # 状态
         self._divergence_count: int = 0
+
+    # ── 状态持久化（FAIL-OPEN） ──────────────────────────────────
+
+    def _load_state(self) -> None:
+        """加载 baseline 与 head_multipliers 状态."""
+        if self._state_path is None or not self._state_path.exists():
+            return
+        try:
+            data = json.loads(self._state_path.read_text(encoding="utf-8"))
+            baseline = data.get("baseline_dim")
+            if isinstance(baseline, str) and baseline:
+                self._baseline_dim = baseline
+            heads = data.get("head_multipliers") or {}
+            self._head_multipliers = {int(k): float(v) for k, v in heads.items()}
+        except Exception:
+            pass  # FAIL-OPEN: 状态损坏不阻断
+
+    def _persist_state(self) -> None:
+        """持久化 baseline 与 head_multipliers（FAIL-OPEN）."""
+        if self._state_path is None:
+            return
+        try:
+            self._state_path.parent.mkdir(parents=True, exist_ok=True)
+            data = {
+                "baseline_dim": self._baseline_dim,
+                "head_multipliers": {
+                    str(k): round(v, 6) for k, v in self._head_multipliers.items()
+                },
+                "updated_at": time.time(),
+            }
+            self._state_path.write_text(
+                json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        except Exception:
+            pass  # FAIL-OPEN
 
     # ── 维度 → head 索引映射 ──────────────────────────────────────
 
@@ -246,7 +290,9 @@ class CrossValidationGate:
 
         # 双链路可用：更新 baseline + 重置 SPRT
         if G_dim == A_dim:
-            self._baseline_dim = G_dim
+            if self._baseline_dim != G_dim:
+                self._baseline_dim = G_dim
+                self._persist_state()
             self._sprt.reset()
 
         # Step 3: 交叉比对
@@ -290,6 +336,19 @@ class CrossValidationGate:
             for h in self.dim_to_heads(G_dim):
                 val = 1.0 - self._head_decay_rate * progress
                 head_adjustment[h] = max(self._head_floor, min(self._head_ceiling, val))
+
+        # Q2: 写入跨轮状态并持久化（原先 _head_multipliers 从未写入 → 死代码）
+        if head_adjustment:
+            for h, val in head_adjustment.items():
+                prev = self._head_multipliers.get(h, 1.0)
+                self._head_multipliers[h] = max(
+                    self._head_floor, min(self._head_ceiling, prev * val)
+                )
+            head_adjustment = {h: self._head_multipliers[h] for h in head_adjustment}
+        elif self._head_multipliers:
+            # 一致轮（已做 mean reversion）也把当前状态传给下游
+            head_adjustment = dict(self._head_multipliers)
+        self._persist_state()
 
         return {
             "confidence_mult": confidence_mult,

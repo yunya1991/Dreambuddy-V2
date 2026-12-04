@@ -1471,12 +1471,18 @@ class EvolutionPipeline:
                 # 永不达成、质变判定与 head_multipliers 累积失效。
                 _gate = getattr(self, "_cross_validation_gate", None)
                 if _gate is None:
+                    from pathlib import Path
+
                     _gate = CrossValidationGate(
                         persistence_threshold=getattr(self, "_cv_persistence_threshold", 5),
                         structural_break_threshold=getattr(
                             self, "_cv_structural_break_threshold", 1.0
                         ),
                         enable_head_multipliers_mean_reversion=True,
+                        # P1: baseline / Q2 head 状态跨重启持久化
+                        state_path=str(
+                            Path(__file__).resolve().parent / "gene_data" / "cv_gate_state.json"
+                        ),
                     )
                     self._cross_validation_gate = _gate
                 cv_result = _gate.compare(

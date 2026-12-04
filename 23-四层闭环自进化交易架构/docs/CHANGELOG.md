@@ -1,7 +1,27 @@
 # 23-四层闭环自进化交易架构 — 变更日志
 
-> **版本**: v1.39 | **更新日期**: 2026-12-04
+> **版本**: v1.40 | **更新日期**: 2026-12-05
 > **定位**: 模块级变更日志，对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
+
+---
+
+## [v1.40] - 2026-12-05 (P1：SPRT 校准 + Q2 状态持久化)
+
+### 修复
+
+- **SPRT 校准**：默认参数从 `p0=0.75 / p1=0.50` 调整为 `p0=0.65 / p1=0.50`
+  （按实测一致率与 MC 结论），降低真实一致率 0.60 时误切中性的概率。
+- **baseline 持久化**：`CrossValidationGate` 新增 `state_path`，baseline 写入
+  `gene_data/cv_gate_state.json`，进程重启后可恢复。
+- **Q2 死代码修复**：`_head_multipliers` 现在会在分歧轮真实写入、clamp 后
+  持久化；一致轮的 mean reversion 作用于真实状态，不再是无状态空转。
+
+### 测试
+
+- 新增 `tests/test_p1_sprt_q2.py`（SPRT 默认值 / baseline 持久化 /
+  head 状态持久化与 mean reversion）。
+- `test_sprt_monitor.py`、`test_cross_validation_gate.py`、
+  `test_head_multipliers_convergence.py`、`test_evolution_pipeline.py` 回归通过。
 
 ---
 
