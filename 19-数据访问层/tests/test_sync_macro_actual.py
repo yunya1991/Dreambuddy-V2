@@ -9,7 +9,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 _SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -103,6 +103,84 @@ def test_sync_derives_surprise_from_expected_when_missing(tmp_path):
         )
     finally:
         conn.close()
+
+
+def test_sync_preserves_expected_when_jsonl_lacks_consensus(tmp_path, monkeypatch):
+    """发布后重跑 sync：JSONL 无 consensus 时不得抹掉窗口内已有 expected。"""
+    monkeypatch.setattr(sync, "CONSENSUS_PATH", tmp_path / "absent.json")
+    event_time = _today_noon_utc()
+    events = tmp_path / "events.jsonl"
+    db = tmp_path / "core.db"
+    _write_events(events, event_time, expected=92.0)
+    sync.sync(events_path=events, dst_db=db)
+
+    _write_events(events, event_time, expected=None)
+    sync.sync(events_path=events, dst_db=db)
+
+    conn = sqlite3.connect(db)
+    try:
+        expected, previous = conn.execute(
+            "SELECT expected, previous FROM mm_events WHERE event_id='nfp.today'"
+        ).fetchone()
+    finally:
+        conn.close()
+    assert expected == 92.0
+    assert previous == 165.0
+
+
+def test_consensus_matches_as_of_nearest_event(tmp_path, monkeypatch):
+    """consensus 按 as_of 最近匹配：发布当日行也能拿到预期，且不写到远期事件。"""
+    event_time = _today_noon_utc()
+    later = event_time + timedelta(days=35)
+    events = tmp_path / "events.jsonl"
+    rows = []
+    for event_id, moment in (("nfp.today", event_time), ("nfp.later", later)):
+        rows.append(
+            {
+                "event_id": event_id,
+                "type": "nfp",
+                "subtype": "employment_situation",
+                "symbols": ["US500"],
+                "event_time": moment.isoformat(),
+                "available_at": moment.isoformat(),
+                "source": "macro_calendar",
+                "title": "Employment Situation",
+                "confidence": 1.0,
+                "quality": "A",
+                "expected": None,
+                "previous": None,
+            }
+        )
+    events.write_text(
+        "\n".join(json.dumps(row, ensure_ascii=False) for row in rows) + "\n", encoding="utf-8"
+    )
+    consensus = tmp_path / "consensus.json"
+    consensus.write_text(
+        json.dumps(
+            {
+                "as_of": (event_time - timedelta(hours=6)).isoformat(),
+                "events": {"nfp": {"expected": 92.0, "previous": 165.0}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sync, "CONSENSUS_PATH", consensus)
+    db = tmp_path / "core.db"
+
+    sync.sync(events_path=events, dst_db=db)
+
+    conn = sqlite3.connect(db)
+    try:
+        today_expected = conn.execute(
+            "SELECT expected FROM mm_events WHERE event_id='nfp.today'"
+        ).fetchone()[0]
+        later_expected = conn.execute(
+            "SELECT expected FROM mm_events WHERE event_id='nfp.later'"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    assert today_expected == 92.0
+    assert later_expected is None
 
 
 def test_sync_without_metrics_table_keeps_actual_null(tmp_path):

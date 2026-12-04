@@ -60,6 +60,8 @@ _ACTUAL_INDICATORS = {
     "cpi": ("cpi_yy", "cpi_mm"),
     "ppi": ("ppi_yy", "ppi_mm"),
 }
+# consensus 只匹配 as_of 附近（±7 天）的同类型事件，避免把旧共识写到远期行
+_CONSENSUS_MATCH_DAYS = 7
 _INDEX = "CREATE INDEX IF NOT EXISTS idx_mm_events_time ON mm_events(event_time)"
 
 
@@ -144,6 +146,8 @@ def _apply_consensus_to_dal(conn: sqlite3.Connection, now: float) -> int:
     events = payload.get("events") or {}
     if not isinstance(events, dict) or not events:
         return 0
+    # 共识文件描述的是「as_of 时刻的那次发布」：按时间最近匹配，允许匹配已发布当日行
+    as_of = _to_unix(payload.get("as_of") or "") or int(now)
 
     updated = 0
     for canonical, entry in events.items():
@@ -153,17 +157,15 @@ def _apply_consensus_to_dal(conn: sqlite3.Connection, now: float) -> int:
         previous = entry.get("previous")
         if not isinstance(expected, (int, float)) and not isinstance(previous, (int, float)):
             continue
-        # 匹配该类型最近一次未来事件：event_type == canonical 优先，回退 subtype == canonical
         row = conn.execute(
             """
             SELECT event_id, event_time FROM mm_events
-            WHERE event_time >= ?
-              AND (event_type = ? OR subtype = ?)
-            ORDER BY event_time ASC LIMIT 1
+            WHERE (event_type = ? OR subtype = ?)
+            ORDER BY ABS(event_time - ?) ASC LIMIT 1
             """,
-            (int(now), canonical, canonical),
+            (canonical, canonical, as_of),
         ).fetchone()
-        if row is None:
+        if row is None or abs(row[1] - as_of) > _CONSENSUS_MATCH_DAYS * 86400:
             continue
         event_id = row[0]
         sets: list[str] = []
@@ -181,6 +183,18 @@ def _apply_consensus_to_dal(conn: sqlite3.Connection, now: float) -> int:
     if updated:
         conn.commit()
     return updated
+
+
+def _snapshot_consensus(conn: sqlite3.Connection, lo: int, hi: int) -> dict[str, tuple]:
+    """窗口内已有的 expected/previous 快照；旧库无列时返回空。"""
+    try:
+        rows = conn.execute(
+            "SELECT event_id, expected, previous FROM mm_events WHERE event_time BETWEEN ? AND ?",
+            (lo, hi),
+        ).fetchall()
+    except sqlite3.Error:
+        return {}
+    return {row[0]: (row[1], row[2]) for row in rows}
 
 
 def _apply_actual_to_dal(conn: sqlite3.Connection, lo: int, hi: int) -> int:
@@ -267,6 +281,8 @@ def sync(
     try:
         conn.execute(_DDL)
         conn.execute(_INDEX)
+        # 窗口重建前快照已有 consensus：发布后窗口行 expected 不得被 JSONL 覆盖丢失
+        preserved = _snapshot_consensus(conn, lo, hi)
         # 只重建窗口内日历行：窗口外的历史行由 backfill_events_history.py 维护，
         # 全表 DELETE 会把 2015 起的回填历史一并清空。
         conn.execute("DELETE FROM mm_events WHERE event_time BETWEEN ? AND ?", (lo, hi))
@@ -284,6 +300,14 @@ def sync(
             """,
             rows,
         )
+        for event_id, (expected, previous) in preserved.items():
+            if expected is None and previous is None:
+                continue
+            conn.execute(
+                "UPDATE mm_events SET expected=COALESCE(expected, ?), "
+                "previous=COALESCE(previous, ?) WHERE event_id=?",
+                (expected, previous, event_id),
+            )
         conn.commit()
         consensus_updated = _apply_consensus_to_dal(conn, now)
         actual_updated = _apply_actual_to_dal(conn, lo, hi)
