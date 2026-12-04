@@ -21,6 +21,7 @@ def _base(**over):
         "previous": 3.0,
         "actual": None,
         "surprise_z": None,
+        "minutes_since_release": None,
         "prob_change_7d": 0.18,  # 加息预期升温
         "dfii10_delta_5d_bp": 12.0,
         "regime": "policy_dominant",
@@ -120,6 +121,49 @@ class TestPostEvent:
             _base(phase="repricing", actual=3.4, surprise_z=2.0, regime="growth_dominant")
         )
         assert cpi_growth.direction == "short"
+
+
+class TestActualMissing:
+    """actual 缺口纪律：release 只封 20 分钟，repricing 一律放行（FAIL-OPEN）。
+
+    2026-12-04 用户口径：actual 缺失不得让 open_block=both 蔓延到 72h。
+    """
+
+    def test_release_without_actual_blocks_within_hold_window(self):
+        view = evaluate_macro(
+            _base(phase="release", actual=None, surprise_z=None, minutes_since_release=5)
+        )
+        assert view.direction == "neutral"
+        assert view.open_block == "both"
+        assert "no_actual" in view.reason
+
+    def test_release_without_actual_after_hold_window_is_fail_open(self):
+        view = evaluate_macro(
+            _base(phase="release", actual=None, surprise_z=None, minutes_since_release=25)
+        )
+        assert view.open_block == "none"
+        assert view.direction == "neutral"
+        assert view.tighten_only is True
+        assert view.reason == "actual_missing_degraded"
+
+    def test_repricing_without_actual_is_fail_open(self):
+        view = evaluate_macro(
+            _base(phase="repricing", actual=None, surprise_z=None, minutes_since_release=300)
+        )
+        assert view.open_block == "none"
+        assert view.direction == "neutral"
+        assert view.tighten_only is True
+        assert view.reason == "actual_missing_degraded"
+
+    def test_actual_without_sigma_is_fail_open_not_block(self):
+        # 有 actual 但历史不足算不出 σ：证据不完整，只降级不封锁
+        view = evaluate_macro(
+            _base(phase="repricing", actual=3.4, surprise_z=None, minutes_since_release=300)
+        )
+        assert view.open_block == "none"
+        assert view.direction == "neutral"
+        assert view.tighten_only is True
+        assert view.reason == "surprise_uncomputable"
 
 
 class TestContract:

@@ -9,20 +9,23 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from event_driven.macro_calendar_source import MacroCalendarSource
+from event_driven.macro_calendar_source import MacroCalendarSource, MacroRelease
 from event_driven.macro_dal_context import MacroDalContext
 from event_driven.macro_event_source import MacroEventSource
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
 
 
-def _mk_db(path, rows):
+def _mk_db(path, rows, source="cme"):
     conn = sqlite3.connect(path)
     conn.execute("""CREATE TABLE mm_metrics (
             source TEXT, sub_category TEXT, metric_name TEXT,
             metric_value REAL, timestamp INTEGER,
             PRIMARY KEY (source, sub_category, metric_name, timestamp))""")
-    conn.executemany("INSERT OR REPLACE INTO mm_metrics VALUES ('cme',?,?,?,?)", rows)
+    conn.executemany(
+        "INSERT OR REPLACE INTO mm_metrics VALUES (?,?,?,?,?)",
+        [(source, *row) for row in rows],
+    )
     conn.commit()
     conn.close()
 
@@ -94,6 +97,70 @@ class TestRealRate:
         assert out["dfii10_stale"] is True
         assert "dfii10_delta_5d_bp" not in out
         assert out.get("degraded") is not True  # FRED 陈旧不单独降级整轨
+
+
+class TestPostEventActual:
+    """事后重定价：actual 只在公布后消费（H8），surprise_z 由历史 surprise σ 标准化。"""
+
+    _SURPRISES = (10, -10, 20, -20, 30, -30, 40, -40, 50, -50, 0, 0)
+
+    def _release(self, **over):
+        base = {
+            "event_id": "nfp.today",
+            "event_type": "nfp",
+            "subtype": "employment_situation",
+            "release_at": NOW - timedelta(minutes=30),
+            "title": "Non-Farm Employment Change",
+            "expected": 92.0,
+            "previous": 165.0,
+        }
+        base.update(over)
+        return MacroRelease(**base)
+
+    def _surprise_rows(self):
+        rows = []
+        for index, value in enumerate(self._SURPRISES, 1):
+            ts = int((NOW - timedelta(days=30 * index)).timestamp())
+            rows.append(("us_macro_calendar", "us_nfp_surprise", float(value), ts))
+        return rows
+
+    def test_post_release_computes_surprise_z_from_history(self, tmp_path):
+        db = tmp_path / "m.db"
+        _mk_db(db, self._surprise_rows(), source="forexfactory")
+        out = _ctx(db)(self._release(actual=200.0), "repricing")
+        assert out["actual"] == 200.0
+        # σ = stdev(±10,±20,±30,±40,±50,0,0) ≈ 31.62；z=(200-92)/σ ≈ 3.42
+        assert out["surprise_z"] == pytest.approx(108.0 / 31.6228, abs=0.02)
+
+    def test_actual_falls_back_to_metrics_on_release_date(self, tmp_path):
+        db = tmp_path / "m.db"
+        rows = self._surprise_rows()
+        rows.append(
+            (
+                "us_macro_calendar",
+                "us_nfp_actual",
+                200.0,
+                int(self._release().release_at.timestamp()) + 5400,
+            )
+        )
+        _mk_db(db, rows, source="forexfactory")
+        out = _ctx(db)(self._release(), "release")
+        assert out["actual"] == 200.0
+        assert "surprise_z" in out
+
+    def test_pre_phase_never_consumes_actual(self, tmp_path):
+        db = tmp_path / "m.db"
+        _mk_db(db, self._surprise_rows(), source="forexfactory")
+        out = _ctx(db)(self._release(actual=200.0), "pre_event")
+        assert "actual" not in out
+        assert "surprise_z" not in out
+
+    def test_short_history_keeps_actual_without_z(self, tmp_path):
+        db = tmp_path / "m.db"
+        _mk_db(db, self._surprise_rows()[:2], source="forexfactory")
+        out = _ctx(db)(self._release(actual=200.0), "repricing")
+        assert out["actual"] == 200.0
+        assert "surprise_z" not in out
 
 
 class TestEndToEnd:

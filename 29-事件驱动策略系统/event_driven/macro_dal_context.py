@@ -20,6 +20,7 @@ M-A1：把「政策利率预期」这一中介变量接入 ``MacroEventSource``�
 from __future__ import annotations
 
 import sqlite3
+import statistics
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
@@ -27,6 +28,15 @@ from typing import Callable
 from .macro_calendar_source import default_dal_db_path
 
 __all__ = ["MacroDalContext"]
+
+# 宏观事件类型 → mm_metrics 指标前缀（ForexFactory 回填口径，按市场头条优先）
+_EVENT_INDICATORS: dict[str, tuple[str, ...]] = {
+    "nfp": ("nfp",),
+    "cpi": ("cpi_yy", "cpi_mm"),
+    "ppi": ("ppi_yy", "ppi_mm"),
+}
+_SIGMA_WINDOW = 12  # 最近 12 次发布
+_MIN_SIGMA_SAMPLES = 3  # 少于 3 次不算 σ（不足以标准化）
 
 
 class MacroDalContext:
@@ -84,6 +94,14 @@ class MacroDalContext:
         now = self.now_fn()
         now_ts = now.timestamp()
         out: dict = {"context_as_of": now.isoformat()}
+        # 事后重定价：actual 只在公布后消费（H8），σ 用历史 surprise 标准化
+        if release is not None and str(phase) in (
+            "release",
+            "press_conf",
+            "repricing",
+            "post_event",
+        ):
+            self._add_post_event(release, out)
         since = now - timedelta(days=max(self.prob_baseline_days, self.rate_baseline_days) + 45)
 
         hikes = self._series("fedwatch", "hike_prob", since)
@@ -122,6 +140,78 @@ class MacroDalContext:
         if t10yie and (now_ts - t10yie[-1][0]) / 3600.0 <= self.fred_max_age_h:
             out["t10yie"] = t10yie[-1][1]
         return out
+
+    # ---------------------------------------------------------- 事后 actual
+    def _add_post_event(self, release, out: dict) -> None:
+        """公布后：actual 优先取日历行，缺失再按「同 UTC 日期 + 指标」回查 mm_metrics。"""
+        indicators = _EVENT_INDICATORS.get(str(getattr(release, "event_type", "") or "").lower())
+        release_at = getattr(release, "release_at", None)
+        if not indicators or release_at is None:
+            return
+        actual = getattr(release, "actual", None)
+        if actual is None:
+            for indicator in indicators:
+                value = self._metric_on_date(f"us_{indicator}_actual", release_at.timestamp())
+                if value is not None:
+                    actual = value
+                    break
+        if actual is None:
+            return
+        out["actual"] = float(actual)
+        expected = getattr(release, "expected", None)
+        if expected is None:
+            return
+        sigma = self._surprise_sigma(indicators, release_at.timestamp())
+        if sigma is None:
+            return  # 历史不足：保留 actual 但不给 z（推理链转降级，FAIL-OPEN）
+        out["surprise_sigma"] = round(sigma, 4)
+        out["surprise_z"] = round((float(actual) - float(expected)) / sigma, 3)
+
+    def _metric_on_date(self, metric_name: str, day_ts: float) -> float | None:
+        if not self.db_path.is_file():
+            return None
+        try:
+            conn = sqlite3.connect(f"file:{self.db_path.as_posix()}?mode=ro", uri=True)
+            try:
+                row = conn.execute(
+                    "SELECT metric_value FROM mm_metrics "
+                    "WHERE source='forexfactory' AND metric_name=? "
+                    "AND date(timestamp,'unixepoch')=date(?,'unixepoch') "
+                    "ORDER BY timestamp DESC LIMIT 1",
+                    (metric_name, int(day_ts)),
+                ).fetchone()
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            return None
+        return float(row[0]) if row and row[0] is not None else None
+
+    def _surprise_sigma(self, indicators: tuple[str, ...], release_ts: float) -> float | None:
+        """同指标最近 12 次历史 surprise 的样本标准差（排除本次发布当日）。"""
+        if not self.db_path.is_file():
+            return None
+        for indicator in indicators:
+            try:
+                conn = sqlite3.connect(f"file:{self.db_path.as_posix()}?mode=ro", uri=True)
+                try:
+                    rows = conn.execute(
+                        "SELECT metric_value FROM mm_metrics "
+                        "WHERE source='forexfactory' AND metric_name=? "
+                        "AND date(timestamp,'unixepoch')<date(?,'unixepoch') "
+                        "ORDER BY timestamp DESC LIMIT ?",
+                        (f"us_{indicator}_surprise", int(release_ts), _SIGMA_WINDOW),
+                    ).fetchall()
+                finally:
+                    conn.close()
+            except sqlite3.Error:
+                continue
+            values = [float(value) for (value,) in rows if value is not None]
+            if len(values) < _MIN_SIGMA_SAMPLES:
+                continue
+            sigma = statistics.stdev(values)
+            if sigma > 0:
+                return sigma
+        return None
 
     @staticmethod
     def _norm(value: float) -> float:

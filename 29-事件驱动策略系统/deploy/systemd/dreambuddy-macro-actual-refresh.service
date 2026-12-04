@@ -1,0 +1,14 @@
+[Unit]
+Description=Dreambuddy macro actual refresh (ForexFactory 增量 -> mm_metrics -> mm_events)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=luke
+Group=luke
+WorkingDirectory=/home/luke/dreambuddy
+# 每日增量：只抓最近 7 天（覆盖本周周历页），写前自动备份 DB；随后同步到 mm_events。
+# 幂等：backfill 用 INSERT OR REPLACE，sync 用 event_id 主键 + 窗口重建。
+ExecStart=/bin/bash -c '/home/luke/venv-trading/bin/python "/home/luke/dreambuddy/18-数据获取中心/backfill/backfill_macro_surprise.py" --recent-days 7 --jsonl "/home/luke/dreambuddy/18-数据获取中心/backfill/macro_surprise_history.jsonl" --db "/home/luke/dreambuddy/19-数据访问层/data/dreambuddy_core.db" --backup-dir "/home/luke/dreambuddy/19-数据访问层/data/backups" && /home/luke/venv-trading/bin/python "/home/luke/dreambuddy/19-数据访问层/scripts/sync_events_to_dal.py"'
+TimeoutStartSec=600
+Nice=10

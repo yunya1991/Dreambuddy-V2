@@ -31,6 +31,7 @@ CONF_FLOOR = 0.55  # M4：低于此置信度 → 双向禁开（先验，待标�
 PROB_EDGE_THRESHOLD = 0.10  # 概率 7d 变化进入"预期差"的最小幅度
 REAL_RATE_CONFIRM_BP = 10.0  # DFII10 5 日变化同向确认阈值（bp）
 IN_LINE_Z = 0.5  # |z| 低于此 = 基本符合预期，不可操作
+RELEASE_HOLD_MINUTES = 20.0  # actual 缺失时 release 只封锁这段时间，之后 FAIL-OPEN
 
 # M5：只对这些桶做开仓拦截；观察桶只产方向供审计，不拦
 RISK_BUCKETS = ("crypto_l1l2", "crypto_l3l4", "us_index", "us_etf", "us_stock")
@@ -96,6 +97,24 @@ def _neutral(view_reason: str, ctx: Mapping[str, Any], trace: list[str], **kw) -
     )
 
 
+def _degraded(view_reason: str, ctx: Mapping[str, Any], trace: list[str]) -> MacroView:
+    """数据不完整（actual/σ 缺失）→ 只降级不拦不平（FAIL-OPEN）。"""
+    trace.append(f"{view_reason} → tighten_only (FAIL-OPEN)")
+    return MacroView(
+        available=False,
+        direction="neutral",
+        strength=0.0,
+        confidence=0.0,
+        open_block="none",
+        tighten_only=True,
+        reason=view_reason,
+        event_type=str(ctx.get("event_type") or ""),
+        phase=str(ctx.get("phase") or ""),
+        regime=str(ctx.get("regime") or "policy_dominant"),
+        chain_trace=tuple(trace),
+    )
+
+
 def evaluate_macro(ctx: Mapping[str, Any]) -> MacroView:
     """输入宏观上下文，输出方向/强度/置信度/开仓封锁。全程不抛异常。"""
     trace: list[str] = []
@@ -127,10 +146,23 @@ def evaluate_macro(ctx: Mapping[str, Any]) -> MacroView:
     expected = _f(ctx.get("expected"))
     actual = _f(ctx.get("actual"))
     surprise_z = _f(ctx.get("surprise_z"))
-    is_post = surprise_z is not None or actual is not None
 
-    if is_post:
+    # 事后：有 actual/z 才走重定价；actual 已知但 σ 缺失 → 证据不完整，FAIL-OPEN
+    if actual is not None or surprise_z is not None:
+        if surprise_z is None:
+            return _degraded("surprise_uncomputable", ctx, trace)
         return _post_event(ctx, trace, event_type, phase, regime, surprise_z)
+
+    # 无 actual：release 只封 20 分钟，repricing 一律放行（2026-12-04 用户口径）
+    if phase == "repricing":
+        return _degraded("actual_missing_degraded", ctx, trace)
+    if phase == "release":
+        minutes = _f(ctx.get("minutes_since_release"))
+        if minutes is None or minutes <= RELEASE_HOLD_MINUTES:
+            trace.append("release_without_actual → open_block=both（先封 20 分钟等 actual）")
+            return _neutral("no_actual_in_release", ctx, trace, confidence=0.3)
+        return _degraded("actual_missing_degraded", ctx, trace)
+
     return _pre_event(ctx, trace, event_type, phase, regime, expected)
 
 

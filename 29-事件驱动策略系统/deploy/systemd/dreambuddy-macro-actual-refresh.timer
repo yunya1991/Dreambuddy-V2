@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily macro actual refresh at 15:10 UTC (after US morning releases)
+
+[Timer]
+OnCalendar=*-*-* 15:10:00 UTC
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

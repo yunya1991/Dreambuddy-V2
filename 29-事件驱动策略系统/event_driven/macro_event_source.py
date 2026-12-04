@@ -79,13 +79,19 @@ class MacroEventSource:
                 reason="no_active_macro_event",
                 phase="none",
             )
+        minutes = round((moment - release.release_at).total_seconds() / 60.0, 2)
         ctx: dict[str, Any] = {
             "event_type": release.event_type,
             "phase": phase,
             "expected": release.expected,
             "previous": release.previous,
+            "minutes_since_release": minutes,
             "regime": self.regime,
         }
+        # H8：actual 只在公布后消费；事前阶段即使日历行已有值也不得进入推理
+        pre_phases = ("none", "pre_event", "hard_veto")
+        if phase not in pre_phases and release.actual is not None:
+            ctx["actual"] = release.actual
         if self.context_provider is not None:
             try:
                 ctx.update(dict(self.context_provider(release, phase) or {}))
@@ -94,6 +100,9 @@ class MacroEventSource:
         else:
             # 无利率预期数据源：不构成方向证据（保持低置信），但不标 degraded
             ctx.setdefault("prob_change_7d", 0.0)
+        if phase in pre_phases:
+            ctx.pop("actual", None)
+            ctx.pop("surprise_z", None)
         view = evaluate_macro(ctx)
         return MacroView(**{**view.__dict__, "phase": phase, "event_type": release.event_type})
 

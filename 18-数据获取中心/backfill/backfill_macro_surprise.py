@@ -179,6 +179,40 @@ def _timestamp(release_date: str) -> int:
     return int(moment.timestamp())
 
 
+def _resolve_window(
+    start: str | None, end: str | None, recent_days: int | None, today: date
+) -> tuple[date, date]:
+    """--recent-days 优先（每日增量）；否则用显式 --start/--end。"""
+    if recent_days is not None:
+        return today - timedelta(days=max(1, int(recent_days))), today
+    return date.fromisoformat(str(start)), date.fromisoformat(str(end))
+
+
+def _merge_jsonl(path: Path, rows: list[dict]) -> int:
+    """增量抓取不得截断历史 JSONL：按 (indicator, release_date) 合并后整体重写。"""
+    existing: dict[tuple[str, str], dict] = {}
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            existing[(str(row.get("indicator") or ""), str(row.get("release_date") or ""))] = row
+    for row in rows:
+        existing[(str(row["indicator"]), str(row["release_date"]))] = row
+    merged = sorted(
+        existing.values(),
+        key=lambda item: (str(item.get("release_date") or ""), str(item.get("indicator") or "")),
+    )
+    with path.open("w", encoding="utf-8") as handle:
+        for row in merged:
+            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return len(merged)
+
+
 def build_rows(start: date, end: date, *, sleep_s: float, dry_run: bool) -> tuple[list[dict], int]:
     rows: dict[tuple[str, str], dict] = {}
     failures = 0
@@ -256,6 +290,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="回填美国宏观 actual/forecast/surprise")
     parser.add_argument("--start", default="2025-12-02")
     parser.add_argument("--end", default="2026-12-02")
+    parser.add_argument(
+        "--recent-days",
+        type=int,
+        default=None,
+        help="只抓最近 N 天（每日增量；覆盖 --start/--end）",
+    )
     parser.add_argument("--jsonl", default="18-数据获取中心/backfill/macro_surprise_history.jsonl")
     parser.add_argument("--db", default="19-数据访问层/data/dreambuddy_core.db")
     parser.add_argument("--backup-dir", default="19-数据访问层/data/backups")
@@ -263,19 +303,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="只抓取并写 JSONL，不写 DB")
     args = parser.parse_args(argv)
 
-    start = date.fromisoformat(args.start)
-    end = date.fromisoformat(args.end)
+    today = datetime.now(timezone.utc).date()
+    start, end = _resolve_window(args.start, args.end, args.recent_days, today)
     rows, failures = build_rows(start, end, sleep_s=args.sleep, dry_run=args.dry_run)
     jsonl = Path(args.jsonl)
     jsonl.parent.mkdir(parents=True, exist_ok=True)
-    with jsonl.open("w", encoding="utf-8") as handle:
-        for row in rows:
-            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+    jsonl_total = _merge_jsonl(jsonl, rows)
 
     by_indicator: dict[str, int] = {}
     for row in rows:
         by_indicator[row["indicator"]] = by_indicator.get(row["indicator"], 0) + 1
-    print(f"rows={len(rows)} weeks_failed={failures} jsonl={jsonl}")
+    print(f"rows={len(rows)} weeks_failed={failures} jsonl={jsonl} jsonl_total={jsonl_total}")
     print(f"by_indicator={by_indicator}")
     if rows:
         print(f"range={rows[0]['release_date']}..{rows[-1]['release_date']}")

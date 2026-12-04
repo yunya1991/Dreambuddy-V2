@@ -52,6 +52,14 @@ CREATE TABLE IF NOT EXISTS mm_events (
 # consensus 通路（29 宏观预期门禁 M-A1）：日程行的市场预期/前值，允许为空。
 # 纪律：拿不到可记录的市场预期时保持 NULL，禁止用 previous 冒充 expected。
 _CONSENSUS_COLUMNS = ("expected", "previous")
+# actual 通路（29 事后重定价）：公布值与意外幅度，由 mm_metrics(ForexFactory) 回写。
+_ACTUAL_COLUMNS = ("actual", "surprise")
+# 宏观事件类型 → ForexFactory 指标前缀（市场头条优先）
+_ACTUAL_INDICATORS = {
+    "nfp": ("nfp",),
+    "cpi": ("cpi_yy", "cpi_mm"),
+    "ppi": ("ppi_yy", "ppi_mm"),
+}
 _INDEX = "CREATE INDEX IF NOT EXISTS idx_mm_events_time ON mm_events(event_time)"
 
 
@@ -175,6 +183,66 @@ def _apply_consensus_to_dal(conn: sqlite3.Connection, now: float) -> int:
     return updated
 
 
+def _apply_actual_to_dal(conn: sqlite3.Connection, lo: int, hi: int) -> int:
+    """把 mm_metrics(ForexFactory) 的 actual/surprise 回写到同 UTC 日期的日历行。
+
+    只按「事件类型 → 指标前缀 + 同 UTC 日期」匹配；缺数据保持 NULL，禁止编造。
+    """
+    try:
+        table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mm_metrics'"
+        ).fetchone()
+    except sqlite3.Error:
+        return 0
+    if table is None:
+        return 0
+    rows = conn.execute(
+        "SELECT event_id, event_time, event_type, subtype, expected "
+        "FROM mm_events WHERE event_time BETWEEN ? AND ?",
+        (lo, hi),
+    ).fetchall()
+    updated = 0
+    for event_id, event_time, event_type, subtype, expected in rows:
+        indicators = _ACTUAL_INDICATORS.get(
+            str(event_type or "").lower()
+        ) or _ACTUAL_INDICATORS.get(str(subtype or "").lower())
+        if not indicators:
+            continue
+        actual = surprise = None
+        for indicator in indicators:
+            hit = conn.execute(
+                "SELECT metric_value FROM mm_metrics "
+                "WHERE source='forexfactory' AND metric_name=? "
+                "AND date(timestamp,'unixepoch')=date(?,'unixepoch') "
+                "ORDER BY timestamp DESC LIMIT 1",
+                (f"us_{indicator}_actual", event_time),
+            ).fetchone()
+            if hit is None or hit[0] is None:
+                continue
+            actual = float(hit[0])
+            extra = conn.execute(
+                "SELECT metric_value FROM mm_metrics "
+                "WHERE source='forexfactory' AND metric_name=? "
+                "AND date(timestamp,'unixepoch')=date(?,'unixepoch') "
+                "ORDER BY timestamp DESC LIMIT 1",
+                (f"us_{indicator}_surprise", event_time),
+            ).fetchone()
+            surprise = float(extra[0]) if extra and extra[0] is not None else None
+            break
+        if actual is None:
+            continue
+        if surprise is None and isinstance(expected, (int, float)):
+            surprise = round(actual - float(expected), 6)
+        conn.execute(
+            "UPDATE mm_events SET actual=?, surprise=? WHERE event_id=?",
+            (actual, surprise, event_id),
+        )
+        updated += 1
+    if updated:
+        conn.commit()
+    return updated
+
+
 def sync(
     events_path: str | Path | list[str | Path] = (EVENTS_PATH, SCHEDULE_PATH),
     dst_db: str | Path = DST_DB,
@@ -202,7 +270,7 @@ def sync(
         # 只重建窗口内日历行：窗口外的历史行由 backfill_events_history.py 维护，
         # 全表 DELETE 会把 2015 起的回填历史一并清空。
         conn.execute("DELETE FROM mm_events WHERE event_time BETWEEN ? AND ?", (lo, hi))
-        for column in _CONSENSUS_COLUMNS:
+        for column in (*_CONSENSUS_COLUMNS, *_ACTUAL_COLUMNS):
             try:
                 conn.execute(f"ALTER TABLE mm_events ADD COLUMN {column} REAL")
             except Exception:  # noqa: BLE001 — 列已存在（幂等）
@@ -218,6 +286,7 @@ def sync(
         )
         conn.commit()
         consensus_updated = _apply_consensus_to_dal(conn, now)
+        actual_updated = _apply_actual_to_dal(conn, lo, hi)
         total = conn.execute("SELECT COUNT(*) FROM mm_events").fetchone()[0]
         upcoming = conn.execute(
             "SELECT COUNT(*) FROM mm_events WHERE event_time >= ?", (int(now),)
@@ -228,6 +297,7 @@ def sync(
         "ok": True,
         "synced_rows": len(rows),
         "consensus_updated": consensus_updated,
+        "actual_updated": actual_updated,
         "db_row_count": total,
         "upcoming": upcoming,
         "dst_db": str(dst_db),

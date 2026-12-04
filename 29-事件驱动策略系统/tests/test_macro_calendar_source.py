@@ -48,6 +48,71 @@ class TestCanonicalType:
         assert canonical_release_type("crypto_specific", "", "") is None
 
 
+class TestActualRead:
+    """事后重定价需要 actual：mm_events 新增 actual 列后读取侧必须透出。"""
+
+    def _mk_db_with_actual(self, path: Path, rows: list[tuple]) -> None:
+        conn = sqlite3.connect(path)
+        conn.execute("""CREATE TABLE mm_events (
+                event_id TEXT PRIMARY KEY, event_time INTEGER NOT NULL,
+                event_type TEXT, subtype TEXT, source TEXT, title TEXT,
+                symbols TEXT, confidence REAL, quality TEXT,
+                expected REAL, previous REAL, actual REAL)""")
+        conn.executemany("INSERT OR REPLACE INTO mm_events VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        conn.commit()
+        conn.close()
+
+    def test_released_event_exposes_actual(self, tmp_path):
+        db = tmp_path / "core.db"
+        released = NOW - timedelta(minutes=30)
+        self._mk_db_with_actual(
+            db,
+            [
+                (
+                    "nfp.today",
+                    _epoch(released),
+                    "nfp",
+                    "employment_situation",
+                    "macro_calendar",
+                    "Employment Situation",
+                    "[]",
+                    1.0,
+                    "A",
+                    92.0,
+                    165.0,
+                    200.0,
+                )
+            ],
+        )
+        src = MacroCalendarSource(db_path=db)
+        latest = src.latest_release("nfp", NOW)
+        assert latest is not None
+        assert latest.actual == 200.0
+        assert latest.expected == 92.0
+
+    def test_old_schema_without_actual_is_none(self, tmp_path):
+        db = tmp_path / "core.db"
+        _mk_db(
+            db,
+            [
+                (
+                    "cpi.old",
+                    _epoch(NOW - timedelta(days=1)),
+                    "cpi",
+                    "cpi",
+                    "macro_calendar",
+                    "CPI",
+                    "[]",
+                    1.0,
+                    "A",
+                )
+            ],
+        )
+        src = MacroCalendarSource(db_path=db)
+        latest = src.latest_release("cpi", NOW)
+        assert latest is not None and latest.actual is None
+
+
 class TestUpcoming:
     def test_reads_future_schedule_from_dal(self, tmp_path):
         db = tmp_path / "core.db"

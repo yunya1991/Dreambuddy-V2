@@ -104,6 +104,7 @@ class MacroRelease:
     source: str = ""
     expected: float | None = None  # consensus；缺失即 None，禁止用 previous 冒充
     previous: float | None = None
+    actual: float | None = None  # 公布值；仅发布后由 19 sync 回写（H8：事前不得消费）
 
     def hours_to(self, now: datetime) -> float | None:
         return hours_to_release(self.release_at, now)
@@ -157,13 +158,20 @@ class MacroCalendarSource:
                     "SELECT event_id, event_time, event_type, subtype, source, title{extra} "
                     "FROM mm_events WHERE event_time BETWEEN ? AND ? ORDER BY event_time"
                 )
-                try:
-                    cursor = conn.execute(base_sql.format(extra=", expected, previous"), (lo, hi))
-                    rows = list(cursor.fetchall())
-                except sqlite3.Error:
-                    # 旧库无 consensus 列：回退（expected/previous 视为缺失，不伪造）
-                    cursor = conn.execute(base_sql.format(extra=""), (lo, hi))
-                    rows = [tuple(row) + (None, None) for row in cursor.fetchall()]
+                # 逐级回退：新库(actual) → 旧库(expected/previous) → 更旧库(无列)
+                rows = []
+                fallbacks = (
+                    (", expected, previous, actual", 0),
+                    (", expected, previous", 1),
+                    ("", 3),
+                )
+                for extra, padding in fallbacks:
+                    try:
+                        cursor = conn.execute(base_sql.format(extra=extra), (lo, hi))
+                        rows = [tuple(row) + (None,) * padding for row in cursor.fetchall()]
+                        break
+                    except sqlite3.Error:
+                        continue
                 return [
                     {
                         "event_id": row[0],
@@ -174,6 +182,7 @@ class MacroCalendarSource:
                         "title": row[5],
                         "expected": row[6],
                         "previous": row[7],
+                        "actual": row[8],
                     }
                     for row in rows
                 ]
@@ -214,6 +223,7 @@ class MacroCalendarSource:
                     source=str(row.get("source") or ""),
                     expected=_as_float(row.get("expected")),
                     previous=_as_float(row.get("previous")),
+                    actual=_as_float(row.get("actual")),
                 )
             )
         result.sort(key=lambda item: item.release_at)
