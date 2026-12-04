@@ -255,6 +255,14 @@
 - **M-B0 剩余（known_gaps）**：PPI→PCE 组合修正、NFP 前值修正、初请 4 周均值、ADP/NFP 背离仲裁、JOLTS 离职率、ISM 分项与服务业权重、零售控制组/名义实际拆分、GDP 分项与估计轮次、纪要措辞量化、发言人角色加权、QRA/拍卖/TGA/RRP 流动性通道、海外央行映射、多事件主导/降级仲裁。
 - M-B1（历史回放标定）依赖 M-A2 留痕格式，未启动。
 
+**M-B0 第二批（2026-12-04，事件叠加仲裁）**：
+- 新增 `event_driven/macro_arbitration.py`：`select_dominant`（事件优先级 FOMC>CPI>PCE>NFP>PPI → 阶段紧迫度 → 时间最近），主导事件独占方向输出，次事件降级并留痕（`chain_trace: demoted=...`），禁止强度简单相加。
+- `MacroEventSource` 改用仲裁选择主导事件（原"未来优先"逻辑废弃），`_select` 返回主导+降级列表；`active_release` 签名保持兼容。
+- overlap 3 场景（cpi_fomc_adjacent / cpi_nfp_same_day / triple）由 gap 转 **full**：单事件语义在 scenario_lab 硬断言，叠加仲裁由 `test_macro_arbitration.py` 7 项集成测试覆盖。
+- 进度：**42 full 全绿 / 26 gap 不变量全过**；29 全量回归通过。
+- 剩余 26 个 gap 全部依赖新外部数据字段（PPI→PCE 组合、NFP 前值修正、初请 4 周均值、ADP/NFP 背离、JOLTS 离职率、ISM 分项与权重、零售控制组/名义实际、GDP 分项与轮次、纪要措辞、发言人角色、QRA/拍卖/TGA/RRP、海外央行映射），需逐项补 18 采集器后方可转 full。
+- 仲裁已知局限：跨阶段极端组合（如 NFP release 进行中 vs 2h 后 FOMC）的主从权重待 M-B1 回放标定。
+
 ## 8. 风险与反模式
 - ✗ 为验证而让 29 新开仓；✗ 用全局开关做平仓测试（必须 position_id 白名单）；
 - ✗ 用注入场景的结果冒充真实事件胜率；✗ 事前特征混入 actual；

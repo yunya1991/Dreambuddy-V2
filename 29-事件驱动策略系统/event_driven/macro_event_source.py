@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
 from .direction_strength import TrackSignal
+from .macro_arbitration import select_dominant
 from .macro_calendar_source import MacroCalendarSource, MacroRelease
 from .macro_window_tracker import MacroWindowTracker
 from .rate_expectation_chain import RISK_BUCKETS, MacroView, evaluate_macro
@@ -46,31 +47,29 @@ class MacroEventSource:
         self.buckets = tuple(buckets)
 
     # ---------------------------------------------------------- 事件选择
-    def active_release(self, now: datetime) -> tuple[MacroRelease | None, str]:
-        """优先取仍在窗口内的事件：先未来最近的，其次刚过去仍在 repricing 的。"""
+    def _select(self, now: datetime) -> tuple[MacroRelease | None, str, list[MacroRelease]]:
+        """窗口内候选 → 主导事件 + 降级事件（多事件叠加仲裁，禁止强度相加）。"""
         try:
             releases = self.calendar.releases(now)
         except Exception:  # noqa: BLE001 — 日程异常按无事件处理
-            return None, "none"
+            return None, "none", []
         candidates: list[tuple[MacroRelease, str]] = []
         for item in releases:
             phase = self.tracker.phase(item.event_type, item.release_at, now)
             if phase in ("none", "post_event"):
                 continue
             candidates.append((item, phase))
-        if not candidates:
-            return None, "none"
-        upcoming = [c for c in candidates if c[0].release_at > now]
-        if upcoming:
-            upcoming.sort(key=lambda c: c[0].release_at)
-            return upcoming[0]
-        candidates.sort(key=lambda c: c[0].release_at, reverse=True)
-        return candidates[0]
+        return select_dominant(candidates, now)
+
+    def active_release(self, now: datetime) -> tuple[MacroRelease | None, str]:
+        """主导事件（多事件叠加时其余降级，见 macro_arbitration）。"""
+        release, phase, _ = self._select(now)
+        return release, phase
 
     # ---------------------------------------------------------- 主入口
     def evaluate(self, now: datetime | None = None) -> MacroView:
         moment = now or _utcnow()
-        release, phase = self.active_release(moment)
+        release, phase, demoted = self._select(moment)
         if release is None:
             return MacroView(
                 available=False,
@@ -104,7 +103,18 @@ class MacroEventSource:
             ctx.pop("actual", None)
             ctx.pop("surprise_z", None)
         view = evaluate_macro(ctx)
-        return MacroView(**{**view.__dict__, "phase": phase, "event_type": release.event_type})
+        trace = view.chain_trace
+        if demoted:
+            # 次事件降级留痕：主导事件独占方向输出，禁止强度相加
+            trace = trace + (f"demoted={','.join(r.event_type for r in demoted)}",)
+        return MacroView(
+            **{
+                **view.__dict__,
+                "phase": phase,
+                "event_type": release.event_type,
+                "chain_trace": trace,
+            }
+        )
 
     def evaluate_gate_view(self, now: datetime | None = None) -> dict[str, Any]:
         """给 event_gate_runner 的契约：macro_view + component + open_block。"""
