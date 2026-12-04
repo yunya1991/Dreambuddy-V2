@@ -31,6 +31,7 @@ __all__ = [
     "DEFAULT_SECTOR_THRESHOLD_ON",
     "load_veto_state",
     "check_veto",
+    "check_open_block",
     "check_sector_veto",
     "evaluate_symbol_veto",
     "bucket_of",
@@ -151,6 +152,7 @@ def load_veto_state(
         "threshold_close": DEFAULT_CLOSE_THRESHOLD,
         "age_s": None,
         "reason": "",
+        "open_block": {"mode": "none"},
         "execution_hint": {},
     }
 
@@ -242,6 +244,11 @@ def load_veto_state(
             "threshold_close": threshold_close,
             "age_s": round(age_s, 3),
             "reason": str(payload.get("reason") or ""),
+            "open_block": (
+                payload.get("open_block")
+                if isinstance(payload.get("open_block"), dict)
+                else {"mode": "none"}
+            ),
             "execution_hint": (
                 payload.get("execution_hint")
                 if isinstance(payload.get("execution_hint"), dict)
@@ -283,16 +290,20 @@ def check_veto(
         target_dir = str(target.get("direction") or "").lower()
         if target_dir not in _VALID_DIRS or target_dir == order_dir:
             continue
+        # 宏观事前 hard_veto：窗口内不以 0.75 为门槛，直接拦"与预测方向相反"的开仓
+        target_limit = 0.0 if bool(target.get("hard_veto")) else limit
         try:
             strength = float(target.get("strength") or 0.0)
         except (TypeError, ValueError):
             continue
-        if strength < limit:
+        if strength < target_limit:
             continue
         return {
             "asset_class": str(asset_class),
             "direction": target_dir,
             "strength": round(strength, 4),
+            "hard_veto": bool(target.get("hard_veto")),
+            "chain_trace": list(target.get("chain_trace") or []),
             "event_ids": list(target.get("event_ids") or []),
             "audit_id": view.get("audit_id") or "",
             "state": view.get("state"),
@@ -401,6 +412,44 @@ def check_sector_veto(
     return None
 
 
+def check_open_block(
+    view: dict,
+    symbol: str,
+    direction: str,
+    *,
+    asset_class: str | None = None,
+) -> dict | None:
+    """低置信双向禁开（宏观轨 M4）：命中即拦，**永不触发平仓**。
+
+    命中条件：enforce 生效 + ``open_block.mode == "both"`` + 标的桶在封锁范围内
+    （``buckets`` 为空表示不限制桶）。direction 为 long/short 均被拦。
+    """
+    if not isinstance(view, dict) or not view.get("enforce"):
+        return None
+    block = view.get("open_block") or {}
+    if str(block.get("mode") or "none") != "both":
+        return None
+    order_dir = str(direction or "").lower()
+    if order_dir not in _VALID_DIRS:
+        return None
+    bucket = asset_class or bucket_of(symbol)
+    buckets = [str(b) for b in (block.get("buckets") or [])]
+    if buckets and bucket not in buckets:
+        return None
+    return {
+        "layer": "open_block",
+        "reason_code": "EVENT_MACRO_BLOCK_BOTH_29",
+        "symbol": str(symbol or ""),
+        "asset_class": bucket,
+        "order_direction": order_dir,
+        "reason": str(block.get("reason") or "low_confidence"),
+        "confidence": block.get("confidence"),
+        "audit_id": view.get("audit_id") or "",
+        "state": view.get("state"),
+        "close_allowed": False,  # 硬约束：低置信只禁开，不平仓
+    }
+
+
 def evaluate_symbol_veto(
     symbol: str,
     direction: str,
@@ -417,7 +466,9 @@ def evaluate_symbol_veto(
     """
     asset_class = bucket_of(symbol)
     view = load_veto_state(path, now=now, fresh_s=fresh_s, hold_s=hold_s)
-    match = check_sector_veto(view, symbol, direction, threshold=threshold)
+    match = check_open_block(view, symbol, direction, asset_class=asset_class)
+    if match is None:
+        match = check_sector_veto(view, symbol, direction, threshold=threshold)
     if match is None:
         class_match = check_veto(view, asset_class, direction, threshold=threshold)
         if class_match is not None:

@@ -146,6 +146,41 @@ def cmd_gate(args) -> None:
             snapshot_path=snapshot,
         )
 
+    # 宏观日历轨（SPEC-29宏观日历预期门禁 v0.2）：默认关；EVENT_GATE_MACRO=1 启用。
+    # 读 19 DAL mm_events（前端「经济日历」同源日程）→ 事前窗口 → 方向预测 + 置信度。
+    # 利率预期数据（FedWatch prob_change_7d / DFII10）未接入前保持低置信：
+    # 只 open_block 双向禁开、不定向、绝不平仓（A7 数据补齐后再定向）。
+    macro_provider = None
+    if str(os.environ.get("EVENT_GATE_MACRO", "0")).lower() in {"1", "on", "true", "yes"}:
+        from event_driven.macro_dal_context import MacroDalContext
+        from event_driven.macro_event_source import MacroEventSource
+
+        macro_source = MacroEventSource(
+            regime=str(os.environ.get("EVENT_MACRO_REGIME") or "policy_dominant"),
+            context_provider=MacroDalContext(),  # FedWatch Δprob + DFII10（只读 DAL）
+        )
+        raw_macro_provider = macro_source.evaluate_gate_view
+        # live 武装开关：未设 EVENT_GATE_MACRO_LIVE=1 时宏观轨只审计，不拦不平。
+        # 原因：A7 利率预期/consensus 数据未补齐前会持续低置信，直接 live 会常态化双向禁开。
+        if mode == "live" and str(os.environ.get("EVENT_GATE_MACRO_LIVE", "0")).lower() not in {
+            "1",
+            "on",
+            "true",
+            "yes",
+        }:
+
+            def macro_provider(moment):  # type: ignore[no-redef]
+                payload = dict(raw_macro_provider(moment))
+                component = dict(payload.get("component") or {})
+                component["audit_only"] = True
+                payload["component"] = component
+                payload["view"] = {}
+                payload["open_block"] = {"mode": "none", "reason": "macro_live_not_armed"}
+                return payload
+
+        else:
+            macro_provider = raw_macro_provider
+
     sector_enabled = str(os.environ.get("EVENT_SECTOR_VETO", "1")).lower() not in {
         "0",
         "false",
@@ -165,6 +200,7 @@ def cmd_gate(args) -> None:
         regime_provider=regime_provider,
         tech_provider=tech_provider,
         m1_provider=m1_provider,
+        macro_provider=macro_provider,
         sector_enabled=sector_enabled,
         sector_on=sector_on,
         sector_off=sector_off,

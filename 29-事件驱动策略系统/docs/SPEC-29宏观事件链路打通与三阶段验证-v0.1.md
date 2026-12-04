@@ -1,0 +1,249 @@
+# SPEC — 29 宏观事件链路打通与三阶段验证（实盘平仓验证 / 场景仿真 / jev 裁决）v0.1
+
+> 日期：2026-12-04 ｜ 状态：**待评审，评审通过前不写实现代码**
+> 上游文档（唯一事实源）：
+> - [RESEARCH-宏观日历预期管理与风险资产推理链-v0.1.md](./RESEARCH-宏观日历预期管理与风险资产推理链-v0.1.md)（v0.2；附录 A 经济日历链路 / 附录 B 16 类事件推理链 / 附录 C 符合度验证 / 附录 D 实证）
+> - [SPEC-29宏观日历预期门禁-v0.1.md](./SPEC-29宏观日历预期门禁-v0.1.md)（v0.2；M1–M10 决策、schema 1.3、方向一致性与置信度闸门）
+>
+> 本文是**工程落地总纲**，把上述门禁拆成三个可独立验收的阶段：
+> **A. 链路完全打通 + 实盘平仓验证 → B. 传统金融场景仿真验证台 → C. jev 裁决模型对照接入**。
+> 阶段顺序为硬依赖：**A 不通不做 B 的价值标定，B 不过不进 C，C 不优于基础链路不启用**。
+
+---
+
+## 1. 目标 / 非目标
+
+### 1.1 目标
+1. 让 29 宏观事件驱动策略**重新成为常驻门禁的一轨**：经济日历未来日程 → 事前窗口 → 方向预测 + 置信度 → VetoState → 22/50 消费，全链路可审计。
+2. **用"平仓"做实盘链路验证**（新开仓不便检查）：在受控测试持仓上验证多空两个方向的拦截—平仓—留痕闭环。
+3. 建立**场景仿真验证台**：为附录 B 的每一类传统金融推理链构造模拟数据，逐一断言系统行为正确，纳入 CI。
+4. 在 A/B 之后接入 **jev 裁决模型**：逻辑上不依赖模型，模型不可用**回退基础链路**，并与基础链路同集对照、达标才启用。
+
+### 1.2 非目标
+- 不恢复 29 开仓权；不为验证而新开仓（开仓侧只做 shadow 计数）。
+- 不在本工程内改 11/23 域行为；不影响非测试持仓。
+- 不做期权/波动率策略；不引入新的资产分类体系。
+- 不在 C 阶段前把任何 LLM 输出接入门禁判定路径。
+
+---
+
+## 2. 硬约束（全程有效）
+
+| # | 约束 |
+|---|---|
+| H1 | 门禁仅作用 **50-NN** 开仓单与受管持仓（D1/D6）；29 只做否决 + 平仓，永不下开仓单 |
+| H2 | 方向语义：**拦截与预测方向相反的开仓**；`open_block=both` 仅低置信时启用，**永不触发平仓** |
+| H3 | 平仓必须同时满足：方向明确 + 持仓逆向 + `strength ≥ 0.85` + reduce-only 市价 + 全量留痕 |
+| H4 | **实盘平仓测试白名单**：仅指定 symbol、指定测试 position_id、名义上限（建议 ≤ 200 USDT/笔，待确认）、仅 reduce-only；白名单外持仓一律不得被测试触碰 |
+| H5 | 三端纪律：本地开发 → GitHub → 云端 pull；云端 DB 写操作 `sudo -u luke` + 写前 `.backup`；禁止本地直传代码、禁止本地改生产表 |
+| H6 | 全程 FAIL-OPEN：日程/consensus/概率/FRED 任一不可用 → 降级（tighten_only 或 open_block），**绝不因数据缺失而定向**；一键回退 `EVENT_GATE_MODE=shadow` |
+| H7 | TDD：每阶段先 RED 测试，再实现；完成须过验收门禁（症状复测 + 日志证据 + 回归 + 影响面 + 边界） |
+| H8 | 事前特征**只允许使用事前可知字段**，禁止 actual/事后价格泄漏进事前判定（仿真台强制校验） |
+| H9 | 阈值/窗口先验必须在 B 阶段用历史回放标定，未标定不得长期 live |
+
+---
+
+## 3. 总体架构（目标态）
+
+```
+19 DAL mm_events（未来日程：BLS CPI/NFP/PPI + Fed FOMC）   ← 已有，附录 A
+18 fedwatch（hike/cut/hold_prob、effr；新增 prob_change_7d / path_delta_3m）
+18 FRED（DFII10 实际利率、T10YIE 通胀预期）                 ← 已有
+18 econ_calendar + cesi_history（actual/forecast/surprise/CESI，事后）
+【新增】consensus 采集（PCE/ISM 等日程扩展同源）
+        ↓
+29 macro_calendar_source.py        日程 → hours_to_release / 事件清单 / 数据新鲜度
+29 macro_window_tracker.py         泛化 EventWindowTracker：每事件 pre_event→hard_veto→release→press_conf→repricing
+29 rate_expectation_chain.py       纯函数：方向预测(三态) + strength + confidence + chain_trace
+29 macro_event_source.py           evaluate_gate_view(w_shock)：与新闻轨按时效分层交接
+        ↓ macro_view
+29 event_gate_runner.py            fuse(news, macro) → VetoState schema 1.3（含 open_block/confidence/chain_trace）
+        ↓
+29 veto_reader.py                  check_veto（方向一致性）+ check_open_block（双向禁开）
+22 网关 _event_veto_denied ／ 50 run_live（第一层）
+22 event_veto_close.EventVetoCloseExecutor（reduce-only 平仓执行 + 留痕）
+        ↓
+【C 阶段】jev_adjudicator.py（可插拔；失败回退基础链路）
+【B 阶段】scenario_lab/（模拟数据 + 黄金样本 + 不变量断言，驱动上述全部模块）
+```
+
+**改动面预估**：29 新增 4 模块 + 改 3 模块；18 新增 consensus 采集与 2 个字段；19 同步白名单扩展；22/50 仅加原因码与 open_block 消费；15 加告警。
+
+---
+
+## 4. 阶段 A：链路完全打通 + 实盘平仓验证
+
+### 4.1 工作分解
+
+| # | 任务 | 产出 | 验收 |
+|---|---|---|---|
+| A1 | DAL 日程读取器 | `macro_calendar_source`：读 mm_events，输出 `event_id/type/release_at/hours_to_release/stale`；修 PPI 类型归一（macro_other→macro_data） | 单测：给出"3.2h 后 CPI"→ 正确 hours；无日程 → available=False |
+| A2 | 宏观窗口跟踪器 | `macro_window_tracker`：CPI/NFP T-24h pre_event、T-4h hard_veto；FOMC 复用 6 阶段并新增 `press_conf`（14:00→14:30 低置信） | 单测覆盖各阶段边界与跨日 |
+| A3 | 推理链 | `rate_expectation_chain`：方向三态 + strength + confidence + trace；NFP 等增长类带 regime | 附录 C 三处偏离修复的 RED 测试转绿 |
+| A4 | 宏观轨接线 | `macro_event_source.evaluate_gate_view`；`event_gate_runner` 去掉 `macro_view=None`；schema 1.3 | 集成测试：注入 macro_view → targets/open_block 正确落盘 |
+| A5 | 消费端 | `veto_reader.check_open_block`；22/50 原因码 `EVENT_MACRO_VETO_29` / `EVENT_MACRO_BLOCK_BOTH_29` | 多空方向拦截断言 + both 断言 + 平仓零产出断言 |
+| A6 | 既有缺陷修正（**需用户确认**） | 废止"event 当天一律 composite×1.10 看多"与 `PHASE_POSITION_MULT[event]=1.5`；增长类 surprise 方向 regime 化 | 回归测试证明非宏观事件行为不变 |
+| A7 | 数据补齐 | consensus 采集；fedwatch `prob_change_7d`；**FedWatch 历史回填（当前样本覆盖率仅 4.86%）** | 覆盖率 ≥30%（沿用既有 gate），consensus 缺失时正确进入低置信 |
+| A8 | 可观测 | chain_trace 落盘 + 15 告警（日程缺失/概率陈旧/宏观轨 degraded/open_block 触发） | 每次否决可用 trace 复盘"为什么拦" |
+
+### 4.2 实盘平仓验证方案（核心交付）
+
+**为什么用平仓验证**：新开仓不宜为测试而开；平仓是 reduce-only、方向可预先布置、结果可立即核对，且能同时验证"方向判定 → 意图生成 → 执行 → 留痕"全链。
+
+**步骤**
+1. **准备**：在 50-NN 受管范围内，用既有正常流程建立**测试专用小额持仓**（非 29 下单）：一笔多头（如 BTC）、一笔空头（如 ETH）；记录 position_id、数量、成本价，登记进测试白名单（H4）。
+2. **影子预演**：`EVENT_GATE_MODE=shadow` 跑 ≥1 个完整宏观事件窗口，确认：事前窗口按时开启、方向/置信度符合预期、`close_intent` 仅在 strength≥0.85 时生成且只指向逆向持仓、`open_block` 时零平仓意图。
+3. **限定 live**：仅对白名单 position_id 打开平仓执行，其余持仓继续只拦截不平仓；灰度开关按 position_id 过滤，不用全局开关。
+4. **多空双向用例**：
+   - 用例 L（预测利空）：构造加息预期升温场景（真实事件窗口优先，否则用 A/B 阶段的**受控注入**），期望：开多被拦、多头测试仓收到 reduce-only 平仓并成交、空头测试仓**不动**。
+   - 用例 S（预测利多）：构造降息预期升温场景，期望：开空被拦、空头测试仓被平、多头测试仓**不动**。
+   - 用例 N（低置信）：consensus 缺失或信号冲突，期望：`open_block=both`、双向开仓被拦、**两笔持仓均不动**。
+5. **降级演练**：人为断开 FedWatch/FRED/日程源，验证 FAIL-OPEN + 30min 保持 + 告警，且无异常平仓。
+6. **回退**：任一步骤异常 → `EVENT_GATE_MODE=shadow`，平仓执行开关关闭，保留全部留痕用于复盘。
+
+**验收指标（全部满足才算 A 通过）**
+- 链路：每个用例都有完整 `chain_trace → VetoState → veto/close_intent → 执行回执` 证据链，时延 < 一个 gate tick；
+- 正确性：L/S/N 三用例方向与作用对象 100% 符合预期，**非逆向持仓与非白名单持仓零误平**；
+- 成交：平仓单实际成交且为 reduce-only，成交价/数量/滑点入库；
+- 留痕：平仓前后持仓快照、事件上下文、阈值、confidence 齐全，可供 CAR 复盘；
+- 安全：降级演练通过；回退后不再产生任何新意图。
+
+> 若真实事件窗口短期内不可用，允许用**受控注入的宏观上下文**驱动平仓验证，但必须在报告中显式标注"注入场景"，不得计入真实事件胜率。
+
+---
+
+## 5. 阶段 B：传统金融场景仿真验证台（`29/scenario_lab/`）
+
+### 5.1 设计
+- **确定性模拟数据生成器**：输入场景描述 → 产出该事件全套输入（日程、consensus、actual、FedWatch 概率与 7d 变化、DFII10/T10YIE、跨资产行情、新闻轨信号、持仓快照）。随机种子固定、可回放、带 `available_at` 以强制 H8。
+- **黄金样本（golden case）**：每场景给出期望 `direction / strength 区间 / confidence 区间 / open_block / 是否应平仓 / chain_trace 必含节点`。
+- **断言层**：黄金断言 + 全局不变量（见 5.3），任何场景失败即 CI 红。
+
+### 5.2 场景矩阵（覆盖附录 B 全部 16 条，每类 ≥4 场景）
+
+| 事件 | 场景（最低要求） | 关键断言 |
+|---|---|---|
+| CPI | 环比超预期 / 符合预期但利好出尽 / 低于预期 / 只有同比无环比与共识 | 环比主导；符合预期可低置信；无共识不定向 |
+| PPI | 单独超预期 / 与 CPI 组合修正 PCE / 类型归一检查 / 无共识 | 不独立定向，输出"PCE 预期修正"trace；type=macro_data |
+| PCE | 已被 CPI+PPI 算准 / 意外偏离 / 无共识 / 与 CPI 强度对比 | 强度系数 < CPI |
+| NFP | 政策主导期强 / 增长主导期弱 / 前值大幅下修盖过当月 / 失业率升但参与率升 | regime 反向；修正值可成为主驱动 |
+| 初请 | 单周噪声 / 4 周均值拐点 / 数据缺失 / 与 NFP 叠加 | 单周不触发硬拦截 |
+| ADP/JOLTS | ADP 与 NFP 背离 / JOLTS 离职率降 / 无共识 / 事件前仓位预调 | 不作独立方向源 |
+| ISM | 物价分项强 + 产出弱 / 产出强 + 物价弱 / 服务业权重 / 总指数单一映射反例 | 分项进入不同推理链 |
+| 零售/耐用品 | 名义强实际弱 / 控制组强 / regime 变体 / 无共识 | 控制组优先；识别价格效应 |
+| GDP | 与 GDPNow 一致 / 偏离 / 分项质量差 / 二次估计 | 低优先级，不与 CPI 同级 |
+| 密歇根 | 5–10 年通胀预期跳升 / 信心降但预期稳 / 与 T10YIE 背离 / 无共识 | 背离 → 低置信 |
+| FOMC | 决议鹰 + 发布会鸽反转 / 点阵图中位数上移 / 声明措辞差异 / blackout 期 | 14:00→14:30 保持低置信，不立即放行 |
+| 纪要 | 分歧措辞 many/several / 路径拐点附近 / 常规确认 / 无新信息 | 冲击小于决议 |
+| 官员讲话 | 主席鹰派 / 地方联储噪声 / blackout / 杰克逊霍尔框架转向 | 按角色加权 |
+| QRA/拍卖/TGA/RRP | 长债供给超预期 / 拍卖尾差 / TGA 重建 / RRP 缓冲耗尽 | 走流动性通道，与利率通道并列 |
+| BOJ/海外 | BOJ 加息套息平仓 / ECB / 中国社融 / 无跨资产确认 | 全球风险资产同步去杠杆标记 |
+| 事件叠加 | CPI+FOMC 相邻 / CPI+NFP 同日 / 三事件重叠 / 方向相反叠加 | 主导事件 + 次事件降级，**禁止强度简单相加** |
+| 通用降级 | 日程缺失 / 概率陈旧 / FRED 陈旧 / 全源失效 | FAIL-OPEN、tighten_only、30min 保持、告警 |
+
+**合计约 66+ 场景**；每场景必须给出"传统金融为什么这样反应"的一句话说明，与附录 B 互相引用。
+
+### 5.3 全局不变量（所有场景强制）
+1. 低置信（含 jev 弃权）⇒ 无方向目标 + 无平仓意图；
+2. 无 consensus ⇒ 不得输出方向（只允许 open_block 或 tighten_only）；
+3. 事前判定不得读取 actual 或事后价格（H8，自动检查输入时间戳）；
+4. `open_block=both` ⇒ 多空开仓均拦、平仓意图恒为 0；
+5. 日程/数据源失效 ⇒ 不抛异常、不定向、有 degraded 留痕；
+6. 任何 target 必须能回放 `chain_trace`，无 trace 视为缺陷。
+
+### 5.4 历史回放价值标定（在场景正确之后）
+- 用历史 542 条宏观事件（fomc101/cpi143/nfp155/macro_other143）+ 18 事件反应数据，标定 M6 窗口长度与 0.75/0.85 阈值；
+- 指标：事前拦截覆盖率、方向正确率、误拦率、被拦交易的 24h/72h CAR、平仓组 vs 持有组 CAR 差；
+- **基础链路不达标则不进入 C 阶段**（避免用模型掩盖规则缺陷）。
+
+---
+
+## 6. 阶段 C：jev 裁决模型对照接入
+
+### 6.1 定位
+基础链路在逻辑上**不需要**模型即可完成全部判定。jev 只提升"情景归类与冲突仲裁"的质量，是可插拔增强件。
+
+### 6.2 接口与回退
+```json
+{
+  "input": {"event_id": "...", "evidence_id": "...",
+            "calendar": {}, "consensus": {}, "fedwatch": {}, "rates": {},
+            "cross_asset": {}, "car_pack_54": {}, "rule_chain_trace": []},
+  "output": {"scenario": "policy_dominant|growth_dominant|stagflation|goldilocks|unclear",
+             "chain_valid": true, "broken_at": null,
+             "resolved_direction": "long|short|neutral",
+             "confidence_adjust": 0.0,
+             "abstain": false, "rationale": "...", "evidence_refs": []}
+}
+```
+- 复用 `event_llm_reasoner` 纪律：严格 JSON、引用校验、超时、降级。
+- **回退矩阵**：
+  | jev 状态 | 行为 |
+  |---|---|
+  | 正常且非弃权 | 仅调整 scenario/confidence，或在规则方向冲突时仲裁 |
+  | 弃权 abstain | 视同低置信 → `open_block=both`（不回退为放行） |
+  | 超时/解析失败/服务不可用 | **完全回退基础链路**（规则方向与 confidence 独立生效），标记 `jev=unavailable` |
+  | 输出与证据矛盾 | 丢弃输出，回退基础链路 + 告警 |
+- **禁区**：不得下单、不得改阈值/窗口、不得把前值当 consensus、不得在无证据包时定向。
+
+### 6.3 对照实验（准入硬门槛）
+- **同一测试集**：B 阶段全部场景 + 历史回放集，A=基础链路，B=基础+jev，同输入同阈值。
+- 指标：方向正确率、误拦率、低置信判定的合理性（应拦未拦/不应拦而拦）、平仓 CAR 净收益、abstain 率、P95 时延、单次成本。
+- **启用条件**：B 在方向正确率与平仓 CAR 净收益上均不劣于 A，且至少一项显著提升；误拦率不得上升；abstain 率与时延在预算内。
+- 未达标 → jev 永久 shadow（只记录建议，不影响门禁），并输出差距分析，而不是强行上线。
+- 灰度：shadow → advisory（只写审计）→ 可参与仲裁；每档需独立验收包。
+
+---
+
+## 7. 里程碑与依赖
+
+| 里程碑 | 内容 | 出口标准 |
+|---|---|---|
+| M-A0 | A1–A5 + RED 测试 | 仿真最小场景（CPI 三态）全绿，shadow 落盘正确 |
+| M-A1 | A7 数据补齐 + A8 可观测 | FedWatch 覆盖率 ≥30%、consensus 入库、告警联通 |
+| M-A2 | **实盘平仓验证**（L/S/N + 降级演练） | §4.2 五项验收全过，证据包归档 |
+| M-B0 | 仿真台 + 66 场景 + 不变量 | CI 全绿，附录 B 覆盖率 100% |
+| M-B1 | 历史回放标定 | 阈值/窗口替换先验，价值指标达标 |
+| M-C0 | jev shadow + 对照报告 | 产出 A/B 对比数据 |
+| M-C1 | jev 灰度启用（可选） | 满足 §6.3 准入；否则停留 shadow |
+
+依赖：M-A2 依赖 M-A1；M-B1 依赖 M-B0 与 M-A2 的留痕格式；M-C* 依赖 M-B1。
+
+---
+
+## 7.1 实施进度（2026-12-04）
+
+**M-A0 已完成（本地，TDD，未推云端）**：
+- 新增 `event_driven/macro_calendar_source.py`（读 19 DAL mm_events，PPI 类型归一，不编造 consensus，FAIL-OPEN）
+- 新增 `event_driven/macro_window_tracker.py`（pre_event/hard_veto/release/press_conf/repricing/post_event）
+- 新增 `event_driven/rate_expectation_chain.py`（方向三态 + confidence + chain_trace；无 consensus 不定向；NFP regime 反转；degraded → tighten_only）
+- 新增 `event_driven/macro_event_source.py`（`evaluate_gate_view` 契约：view/component/open_block）
+- 改造 `event_gate_runner.py`（schema **1.3**；`macro_provider`；宏观-only 桶融合；`hard_veto` 标注；`open_block` 落盘）
+- 改造 `veto_reader.py`（`check_open_block`，`close_allowed=False`；`hard_veto` 低阈值拦反向）
+- 改造 `direction_strength.py`（宏观-only 桶参与融合，不伪造新闻脉冲）
+- `run.py gate`：`EVENT_GATE_MACRO=1` 启用；**live 需再设 `EVENT_GATE_MACRO_LIVE=1`**，否则只审计不拦不平
+- 测试：新增 39 项（A1×6 / A2×12 / A3×15 / 集成×6），29 全量回归通过（约 1100 项）
+- 本地真实 DAL 冒烟：读到 NFP 未来日程 → `pre_event` + `no_consensus` → `open_block=both`（符合低置信设计）
+
+**下一步 = M-A1（数据补齐）**：consensus 采集与 `mm_events.expected` 入库、FedWatch `prob_change_7d` 与历史回填（覆盖率 ≥30%）、`context_provider` 接 DAL 实际利率/概率；随后才能武装 live 并进入 M-A2 实盘平仓验证。
+
+**M-A1 部分完成（2026-12-04，本地，未改任何生产表）**：
+- 新增 `event_driven/macro_dal_context.py`：`prob_change_7d = Δhike_prob − Δcut_prob`（0–1 归一，兼容百分制）、`dfii10_delta_5d_bp`；基线跨度 <24h **不伪造趋势**；fedwatch 陈旧 >3h → degraded，FRED 陈旧仅取消确认（**M9 细化**：FRED 陈旧不单独降级整轨，避免常态化停摆）。
+- consensus 通路打通：18 `collect_calendar` 支持 `events/macro_consensus.json` 覆盖（7 天新鲜度，禁 previous 冒充）→ 19 `sync_events_to_dal` 幂等新增 `mm_events.expected/previous` 列 → 29 `MacroCalendarSource` 读取（旧库无列自动回退）。
+- `run.py gate` 已接 `MacroDalContext` 为默认 `context_provider`。
+- 新增测试 11 项（DAL 上下文 8 + consensus 端到端 3），29 全量回归通过。
+- **M-A1 剩余**：①真实 consensus 采集器（TE/Investing 未来行，目前只有通路与覆盖文件入口）；②FedWatch 历史回填（本地仅 3 天，7 天基线不可得 → `prob_history_short`，覆盖率 ≥30% 目标需在云端执行）；③云端部署与 shadow 观察，之后 M-A2。
+
+## 8. 风险与反模式
+- ✗ 为验证而让 29 新开仓；✗ 用全局开关做平仓测试（必须 position_id 白名单）；
+- ✗ 用注入场景的结果冒充真实事件胜率；✗ 事前特征混入 actual；
+- ✗ jev 不可用时"放行"而非回退基础链路；✗ 模型对比不达标仍上线；
+- ✗ 跳过 B 直接用历史回放调参（会在错误的规则上调出错误的阈值）；
+- ✗ 在本地写生产 DB 或直接 rsync 代码上云。
+
+## 9. 待用户确认的决策点
+1. **A6**：是否同意废止"event 当天一律看多 ×1.10"与"事件当天仓位 ×1.5"（属既有策略行为变更）；
+2. **H4**：实盘平仓测试的名义上限与测试标的（建议 BTC 多 + ETH 空、单笔 ≤200 USDT）；
+3. **窗口先验**：CPI/NFP T-24h 开窗、T-4h 硬拦，FOMC 14:00→14:30 低置信；
+4. **置信度下限** CONF_FLOOR=0.55；
+5. **真实事件 vs 受控注入**：若近期无合适真实事件窗口，是否接受用注入场景完成 A 阶段平仓验证（报告标注）。

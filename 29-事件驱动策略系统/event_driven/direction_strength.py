@@ -276,35 +276,48 @@ class DirectionStrength:
         macro_view = macro_view or {}
 
         # 1) 逐类别融合 + 衰减（all_fused 不过滤 off；qualifying 才是触发候选）
+        # 宏观轨可独有桶（新闻轨无信号）：此时新闻轨 unavailable，不伪造新闻脉冲
         all_fused: list[FusedClass] = []
         conflict_detected = False
-        for asset_class, target in (news_targets or {}).items():
-            direction = str(getattr(target, "direction", "neutral") or "neutral")
-            if direction not in _VALID_DIRS:
-                continue
-            raw_news = _clamp(float(getattr(target, "strength", 0.0) or 0.0), 0.0, 1.0)
-            event_ids = tuple(getattr(target, "event_ids", ()) or ())
-            elapsed_h = self._elapsed_hours(
-                asset_class, direction, prev_target_map, prev_updated, now, event_ids
-            )
-            etype = ""
-            if isinstance(event_types, Mapping):
-                etype = str(event_types.get(asset_class) or "")
-            if not etype:
-                etype = str(getattr(target, "event_type", "") or "")
-            hl = (
-                half_life_for(etype, overrides=self.half_life_by_event)
-                if etype
-                else self.half_life_h
-            )
-            stop_h = (
-                time_stop_for(etype, overrides=self.time_stop_by_event)
-                if etype
-                else self.time_stop_h
-            )
-            time_stopped = stop_h > 0 and elapsed_h >= stop_h
-            decayed = 0.0 if time_stopped else pulse_strength(raw_news, elapsed_h, hl)
-            news_sig = TrackSignal(available=True, direction=direction, strength=decayed)
+        news_map = dict(news_targets or {})
+        ordered_classes = list(news_map.keys()) + [
+            key for key in macro_view.keys() if key not in news_map
+        ]
+        for asset_class in ordered_classes:
+            target = news_map.get(asset_class)
+            elapsed_h = 0.0
+            hl = self.half_life_h
+            time_stopped = False
+            raw_news = 0.0
+            if target is not None:
+                direction = str(getattr(target, "direction", "neutral") or "neutral")
+                if direction not in _VALID_DIRS:
+                    continue
+                raw_news = _clamp(float(getattr(target, "strength", 0.0) or 0.0), 0.0, 1.0)
+                event_ids = tuple(getattr(target, "event_ids", ()) or ())
+                elapsed_h = self._elapsed_hours(
+                    asset_class, direction, prev_target_map, prev_updated, now, event_ids
+                )
+                etype = ""
+                if isinstance(event_types, Mapping):
+                    etype = str(event_types.get(asset_class) or "")
+                if not etype:
+                    etype = str(getattr(target, "event_type", "") or "")
+                hl = (
+                    half_life_for(etype, overrides=self.half_life_by_event)
+                    if etype
+                    else self.half_life_h
+                )
+                stop_h = (
+                    time_stop_for(etype, overrides=self.time_stop_by_event)
+                    if etype
+                    else self.time_stop_h
+                )
+                time_stopped = stop_h > 0 and elapsed_h >= stop_h
+                decayed = 0.0 if time_stopped else pulse_strength(raw_news, elapsed_h, hl)
+                news_sig = TrackSignal(available=True, direction=direction, strength=decayed)
+            else:
+                news_sig = TrackSignal(available=False)
             macro_sig = macro_view.get(asset_class, TrackSignal(available=False))
             fused = fuse(news_sig, macro_sig, on=self.on)
             if fused.conflict:

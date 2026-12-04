@@ -31,7 +31,7 @@ from .technical_confirm import confirm_event
 
 __all__ = ["EventGateRunner", "default_state_path"]
 
-SCHEMA_VERSION = "1.2"
+SCHEMA_VERSION = "1.3"
 DEFAULT_ON = 0.75
 DEFAULT_OFF = 0.55
 DEFAULT_CLOSE_ON = 0.85  # 分档：更高强度才平逆向仓（先验，待回放标定）
@@ -120,6 +120,7 @@ class EventGateRunner:
         rhythm_provider: Callable[[NewsTrack], dict] | None = None,
         positioning_provider: Callable[[str], dict] | None = None,
         m1_provider: Callable[[NewsTrack, datetime], dict] | None = None,
+        macro_provider: Callable[[datetime], dict] | None = None,
         sector_enabled: bool = True,
         sector_on: float | None = None,
         sector_off: float | None = None,
@@ -141,6 +142,7 @@ class EventGateRunner:
         self.rhythm_provider = rhythm_provider
         self.positioning_provider = positioning_provider
         self.m1_provider = m1_provider
+        self.macro_provider = macro_provider
         self.sector_enabled = bool(sector_enabled)
         default_on, default_off, thresholds_degraded = load_thresholds(sector_thresholds_path)
         self.sector_on = float(sector_on if sector_on is not None else default_on)
@@ -197,9 +199,10 @@ class EventGateRunner:
         scaled_targets = {
             bucket: self._scale_by_tag(target) for bucket, target in track.targets.items()
         }
+        macro_payload = self._macro(moment)
         evaluation = self._direction.evaluate(
             scaled_targets,
-            macro_view=None,  # P1: 接入 macro_event_source.evaluate_gate_view()
+            macro_view=macro_payload.get("view") or {},  # 宏观日历轨（A4 接线）
             previous=previous,
             now=moment,
         )
@@ -211,6 +214,27 @@ class EventGateRunner:
             for fc in evaluation.classes
         ]
         reason_parts.insert(0, evaluation.reason)
+
+        # 宏观轨标注：事前窗口内同向 target 挂 hard_veto（消费端低阈值拦反向开仓）
+        macro_component = macro_payload.get("component") or {}
+        if macro_component:
+            macro_phase = str(macro_component.get("phase") or "")
+            macro_dir = str(macro_component.get("direction") or "")
+            for item in targets:
+                if (
+                    macro_phase in ("pre_event", "hard_veto")
+                    and macro_dir
+                    and str(item.get("direction") or "") == macro_dir
+                ):
+                    item["hard_veto"] = True
+                    item["macro_confidence"] = macro_component.get("confidence")
+                    item["chain_trace"] = list(macro_component.get("chain_trace") or [])
+
+        open_block = macro_payload.get("open_block") or {"mode": "none"}
+        if open_block.get("mode") == "both":
+            # 低置信双向禁开：只禁开、不产生方向目标、不平仓（H2）
+            state_name = "active"
+            reason_parts.insert(0, f"macro_open_block: {open_block.get('reason')}")
 
         sector_targets, symbol_targets, sector_component = self._sector_payload(
             track, previous, moment
@@ -224,7 +248,7 @@ class EventGateRunner:
                 reason_parts.insert(0, "sector: active")
 
         components = {
-            "macro": evaluation.macro,
+            "macro": macro_component or evaluation.macro,
             "news": {
                 "window_h": 24,
                 "events": self._events_payload(track, targets),
@@ -255,6 +279,7 @@ class EventGateRunner:
             "targets": targets,
             "symbol_targets": symbol_targets,
             "sector_targets": sector_targets,
+            "open_block": open_block,
             "components": components,
             "reason": "; ".join(reason_parts),
             "audit_id": self._next_audit_id(moment),
@@ -418,6 +443,24 @@ class EventGateRunner:
             self.notifier(state)
         except Exception:  # noqa: BLE001 — 通知失败不阻断状态落盘
             pass
+
+    def _macro(self, moment: datetime) -> dict:
+        """宏观日历轨（macro_event_source.evaluate_gate_view）；未注入/异常 → 空轨 FAIL-OPEN。"""
+        if self.macro_provider is None:
+            return {}
+        try:
+            payload = self.macro_provider(moment)
+        except Exception:  # noqa: BLE001 — 宏观轨故障不得阻断新闻轨
+            return {
+                "view": {},
+                "component": {
+                    "available": False,
+                    "degraded": True,
+                    "reason": "macro_provider_error",
+                },
+                "open_block": {"mode": "none"},
+            }
+        return payload if isinstance(payload, dict) else {}
 
     def _timing_vol(self, track: NewsTrack) -> dict | None:
         """读取技术指标节奏建议；仅写入 components 供审计，不改 targets。
@@ -621,6 +664,7 @@ class EventGateRunner:
             "updated_at": moment.isoformat(),
             "mode": self.mode,
             "state": "inactive",
+            "open_block": {"mode": "none"},
             "thresholds": {"on": self.on, "off": self.off, "close": self.close_on},
             "targets": [],
             "components": {
@@ -643,7 +687,10 @@ class EventGateRunner:
     def _events_payload(track: NewsTrack, targets: list[dict]) -> list[dict]:
         signs_by_event: dict[str, dict[str, int]] = {}
         for target in targets:
-            for event_id in track.targets[target["asset_class"]].event_ids:
+            news_target = track.targets.get(target["asset_class"])
+            if news_target is None:
+                continue  # 宏观轨独有桶：无新闻事件可留痕
+            for event_id in news_target.event_ids:
                 signs_by_event.setdefault(event_id, {})[target["asset_class"]] = (
                     2 if target["direction"] == "long" else -2
                 )

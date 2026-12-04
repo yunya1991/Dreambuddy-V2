@@ -1,0 +1,133 @@
+"""RED: rate_expectation_chain — 数据→政策预期→实际利率→风险资产方向 + 置信度闸门。
+
+SPEC: docs/SPEC-29宏观日历预期门禁-v0.1.md §5（v0.2）
+不变量：无 consensus 不定向；低置信 open_block=both 且绝不产生方向目标；degraded 不拦不平。
+"""
+
+from __future__ import annotations
+
+from event_driven.rate_expectation_chain import (
+    CONF_FLOOR,
+    RISK_BUCKETS,
+    evaluate_macro,
+)
+
+
+def _base(**over):
+    ctx = {
+        "event_type": "cpi",
+        "phase": "hard_veto",
+        "expected": 3.1,  # consensus
+        "previous": 3.0,
+        "actual": None,
+        "surprise_z": None,
+        "prob_change_7d": 0.18,  # 加息预期升温
+        "dfii10_delta_5d_bp": 12.0,
+        "regime": "policy_dominant",
+        "cross_asset": {},
+        "jev_abstain": False,
+        "degraded": False,
+    }
+    ctx.update(over)
+    return ctx
+
+
+class TestPreEventDirection:
+    def test_hike_expectation_rising_gives_short(self):
+        view = evaluate_macro(_base())
+        assert view.direction == "short"
+        assert view.strength >= 0.75
+        assert view.open_block == "none"
+        assert view.confidence >= CONF_FLOOR
+        assert view.chain_trace  # 无 trace 视为缺陷
+
+    def test_cut_expectation_rising_gives_long_blocks_shorts(self):
+        view = evaluate_macro(_base(prob_change_7d=-0.15, dfii10_delta_5d_bp=-12.0))
+        assert view.direction == "long"
+        assert view.open_block == "none"
+
+    def test_no_expectation_edge_is_unclear_and_blocks_both(self):
+        view = evaluate_macro(_base(prob_change_7d=0.02, dfii10_delta_5d_bp=1.0))
+        assert view.direction == "neutral"
+        assert view.open_block == "both"
+        assert view.strength == 0.0
+
+    def test_real_rate_confirmation_raises_strength_to_close_tier(self):
+        weak = evaluate_macro(_base(dfii10_delta_5d_bp=0.0))
+        strong = evaluate_macro(_base(dfii10_delta_5d_bp=15.0))
+        assert strong.strength > weak.strength
+        assert strong.strength >= 0.85
+
+
+class TestConfidenceGate:
+    def test_missing_consensus_never_produces_direction(self):
+        view = evaluate_macro(_base(expected=None))
+        assert view.direction == "neutral"
+        assert view.open_block == "both"
+        assert "no_consensus" in view.reason
+
+    def test_signal_conflict_blocks_both(self):
+        view = evaluate_macro(_base(cross_asset={"usd": "down", "ust2y": "down"}))  # 与加息升温矛盾
+        assert view.direction == "neutral"
+        assert view.open_block == "both"
+        assert "signal_conflict" in view.reason
+
+    def test_jev_abstain_blocks_both(self):
+        view = evaluate_macro(_base(jev_abstain=True))
+        assert view.open_block == "both"
+        assert view.direction == "neutral"
+
+    def test_degraded_is_tighten_only_not_block(self):
+        view = evaluate_macro(_base(degraded=True))
+        assert view.open_block == "none"
+        assert view.direction == "neutral"
+        assert view.tighten_only is True
+        assert view.available is False
+
+
+class TestPostEvent:
+    def test_hot_cpi_is_short(self):
+        view = evaluate_macro(_base(phase="repricing", actual=3.4, surprise_z=2.0))
+        assert view.direction == "short"
+        assert view.strength >= 0.75
+
+    def test_cool_cpi_is_long(self):
+        view = evaluate_macro(_base(phase="repricing", actual=2.9, surprise_z=-2.0))
+        assert view.direction == "long"
+
+    def test_in_line_print_blocks_both(self):
+        view = evaluate_macro(_base(phase="repricing", actual=3.1, surprise_z=0.2))
+        assert view.direction == "neutral"
+        assert view.open_block == "both"
+
+    def test_nfp_regime_flip(self):
+        policy = evaluate_macro(
+            _base(event_type="nfp", phase="repricing", actual=250.0, surprise_z=2.0)
+        )
+        growth = evaluate_macro(
+            _base(
+                event_type="nfp",
+                phase="repricing",
+                actual=250.0,
+                surprise_z=2.0,
+                regime="growth_dominant",
+            )
+        )
+        assert policy.direction == "short"
+        assert growth.direction == "long"
+        # 通胀类不受 regime 影响
+        cpi_growth = evaluate_macro(
+            _base(phase="repricing", actual=3.4, surprise_z=2.0, regime="growth_dominant")
+        )
+        assert cpi_growth.direction == "short"
+
+
+class TestContract:
+    def test_risk_buckets_scope(self):
+        assert "crypto_l1l2" in RISK_BUCKETS and "us_stock" in RISK_BUCKETS
+        assert "rates_credit" not in RISK_BUCKETS  # 只产方向不拦（M5）
+
+    def test_trace_records_inputs(self):
+        view = evaluate_macro(_base())
+        joined = " ".join(view.chain_trace)
+        assert "prob_change_7d" in joined

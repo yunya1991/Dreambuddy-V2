@@ -48,6 +48,9 @@ CREATE TABLE IF NOT EXISTS mm_events (
     quality TEXT
 )
 """
+# consensus 通路（29 宏观预期门禁 M-A1）：日程行的市场预期/前值，允许为空。
+# 纪律：拿不到可记录的市场预期时保持 NULL，禁止用 previous 冒充 expected。
+_CONSENSUS_COLUMNS = ("expected", "previous")
 _INDEX = "CREATE INDEX IF NOT EXISTS idx_mm_events_time ON mm_events(event_time)"
 
 
@@ -102,6 +105,16 @@ def _iter_calendar_events(events_paths: list[Path], now: float) -> list[tuple]:
                         else None
                     ),
                     ev.get("quality") or "",
+                    (
+                        float(ev["expected"])
+                        if isinstance(ev.get("expected"), (int, float))
+                        else None
+                    ),
+                    (
+                        float(ev["previous"])
+                        if isinstance(ev.get("previous"), (int, float))
+                        else None
+                    ),
                 )
     return list(rows.values())
 
@@ -133,11 +146,17 @@ def sync(
         # 只重建窗口内日历行：窗口外的历史行由 backfill_events_history.py 维护，
         # 全表 DELETE 会把 2015 起的回填历史一并清空。
         conn.execute("DELETE FROM mm_events WHERE event_time BETWEEN ? AND ?", (lo, hi))
+        for column in _CONSENSUS_COLUMNS:
+            try:
+                conn.execute(f"ALTER TABLE mm_events ADD COLUMN {column} REAL")
+            except Exception:  # noqa: BLE001 — 列已存在（幂等）
+                pass
         conn.executemany(
             """
             INSERT OR REPLACE INTO mm_events
-                (event_id, event_time, event_type, subtype, source, title, symbols, confidence, quality)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (event_id, event_time, event_type, subtype, source, title, symbols, confidence, quality,
+                 expected, previous)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             rows,
         )

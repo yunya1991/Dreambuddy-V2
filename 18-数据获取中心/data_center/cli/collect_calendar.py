@@ -23,6 +23,49 @@ from data_center.events.store import append_events, load_events
 
 SCHEDULE_PATH = Path(__file__).resolve().parents[1] / "events" / "calendar_schedule.jsonl"
 
+# consensus 覆盖文件（可选）：{"as_of": ISO时间, "events": {canonical_type: {"expected":..,"previous":..}}}
+# 由独立 consensus 采集器（或人工确认后的裁决模型建议）维护；缺失时日程行保持无预期值。
+# 纪律：禁止用 previous 冒充 expected；as_of 超过 7 天视为陈旧，不用于定向。
+CONSENSUS_PATH = Path(__file__).resolve().parents[1] / "events" / "macro_consensus.json"
+CONSENSUS_MAX_AGE_DAYS = 7.0
+_TYPE_BY_SUBTYPE = {"cpi": "cpi", "employment_situation": "nfp", "ppi": "ppi"}
+
+
+def _load_consensus() -> dict:
+    try:
+        raw = json.loads(CONSENSUS_PATH.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 — 文件缺失/损坏 = 无预期数据，FAIL-OPEN
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    as_of = raw.get("as_of") or ""
+    if as_of:
+        try:
+            stamp = datetime.fromisoformat(str(as_of).replace("Z", "+00:00"))
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            age = datetime.now(timezone.utc) - stamp
+            if age.total_seconds() > CONSENSUS_MAX_AGE_DAYS * 86400:
+                return {}
+        except ValueError:
+            return {}
+    items = raw.get("events") if isinstance(raw.get("events"), dict) else raw
+    return {str(k): v for k, v in items.items() if isinstance(v, dict)}
+
+
+def _apply_consensus(row: dict, consensus: dict) -> dict:
+    key = str(row.get("type") or "")
+    if key not in consensus:
+        key = _TYPE_BY_SUBTYPE.get(str(row.get("subtype") or ""), key)
+    entry = consensus.get(key)
+    if not entry:
+        return row
+    for field in ("expected", "previous"):
+        value = entry.get(field)
+        if isinstance(value, (int, float)):
+            row[field] = float(value)
+    return row
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="经济日历未来日程采集")
@@ -45,6 +88,10 @@ def main(argv: list[str] | None = None) -> int:
             fetched[name] = []
 
     merged = [row for rows in fetched.values() for row in rows]
+    consensus = _load_consensus()
+    if consensus:
+        merged = [_apply_consensus(dict(row), consensus) for row in merged]
+    print(f"  consensus_types={sorted(consensus)}")
     if args.dry_run:
         added = skipped = 0
     else:

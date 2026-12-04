@@ -156,7 +156,7 @@ def test_runner_writes_sector_targets(tmp_path):
     runner = EventGateRunner(tmp_path / "state.json", mode="shadow")
     track = NewsTrack(sector_targets=(_sector_target(),))
     state = runner.update(track, now=NOW)
-    assert state["schema_version"] == "1.2"
+    assert state["schema_version"] == "1.3"
     assert len(state["sector_targets"]) == 1
     assert state["components"]["sector"]["available"] is True
     assert state["components"]["sector"]["conflict"] is False
