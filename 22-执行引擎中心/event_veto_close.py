@@ -134,6 +134,9 @@ class EventVetoCloseExecutor:
         self.sleep_fn = sleep_fn
         # H4：None=读 env（env 未设→不过滤=生产；env 设空串→零平仓）；非 None=显式覆盖
         self._allowed_keys_override = allowed_keys
+        # M-A2 受控注入缓存：env EVENT_VETO_CLOSE_INJECT_VIEW 未设→None（走真实 VetoState）
+        self._injected_resolved = False
+        self._injected_cache: dict | None = None
         self._recent: dict[str, datetime] = {}
         self._closed_registry: dict[str, dict] | None = None
         self._primed = False
@@ -149,6 +152,9 @@ class EventVetoCloseExecutor:
             return {"ok": True, "skipped": "veto_disabled", "closed": 0}
 
         view = self._load_view(moment)
+        injected = self._load_injected_view()
+        if injected is not None:
+            view = injected
         if not view.get("enforce"):
             return {
                 "ok": True,
@@ -526,8 +532,39 @@ class EventVetoCloseExecutor:
             return None
         return {part.strip() for part in raw.split(",") if part.strip()}
 
+    def _load_injected_view(self) -> dict | None:
+        """M-A2 受控注入（SPEC §4.2 末注）。
+
+        env ``EVENT_VETO_CLOSE_INJECT_VIEW`` 指向一个 JSON 文件时，返回该 dict 作为
+        平仓 view，**完全替代**真实 VetoState（含 execution_hint），用于驱动 L/S/N 用例
+        而不污染生产判定路径（29 gate timer 仍每 60s 写真实 VetoState）。
+        未设置 / 文件缺失 / 损坏 / 非 dict → None → 走真实 VetoState，生产零影响。
+        """
+        if self._injected_resolved:
+            return self._injected_cache
+        self._injected_resolved = True
+        path = os.getenv("EVENT_VETO_CLOSE_INJECT_VIEW")
+        result: dict | None = None
+        if path:
+            try:
+                data = json.loads(Path(path).read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    result = data
+            except (OSError, ValueError):
+                result = None
+        self._injected_cache = result
+        return result
+
     def _execution_hint(self) -> dict:
-        """读取 29 写入的 execution_hint（P1-11 节奏约束）；缺失/损坏 → {}。"""
+        """读取 execution_hint（P1-11 节奏约束）；缺失/损坏 → {}。
+
+        注入优先：env EVENT_VETO_CLOSE_INJECT_VIEW 生效时，完全采用注入 view 的
+        execution_hint（缺失 → {}，不回退真实文件，保持「注入完全替代真实态」语义）。
+        """
+        injected = self._load_injected_view()
+        if injected is not None:
+            hint = injected.get("execution_hint")
+            return hint if isinstance(hint, dict) else {}
         try:
             payload = json.loads(self.state_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):

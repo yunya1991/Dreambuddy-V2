@@ -364,3 +364,136 @@ def test_allowed_keys_constructor_override_takes_precedence(tmp_path, monkeypatc
     out = executor.run_once(now=NOW)
     assert out["closed"] == 0
     assert gateway.calls == []
+
+
+# ================================================================
+# M-A2 受控注入：env EVENT_VETO_CLOSE_INJECT_VIEW 指向 JSON 时替代真实 VetoState
+# （不污染生产判定路径，驱动 L/S/N 用例）
+# ================================================================
+
+
+def _weak_state_file(tmp_path: Path) -> Path:
+    """真实 VetoState 占位：enforce=false、无 targets，本身不会触发任何平仓。"""
+    path = tmp_path / "weak_veto_state.json"
+    path.write_text(
+        json.dumps(
+            {
+                "enforce": False,
+                "targets": {},
+                "components": {},
+                "execution_hint": {"close_allowed": True},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_injected_view_overrides_weak_real_state_and_closes(tmp_path, monkeypatch):
+    """注入 enforce=true+long target 覆盖弱真实态 → 逆向空仓被平（L 用例）。"""
+    inject = tmp_path / "inject_L.json"
+    inject.write_text(
+        json.dumps(
+            {
+                "enforce": True,
+                # 与生产 VetoState schema 对齐：targets 是 list[dict]，每项带 asset_class
+                "targets": [
+                    {
+                        "asset_class": "crypto_l1l2",
+                        "direction": "long",
+                        "strength": 0.9,
+                        "event_ids": ["INJ-L-01"],
+                    }
+                ],
+                "threshold_close": 0.85,
+                "execution_hint": {"close_allowed": True},
+                "reason": "injected_L",
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("EVENT_VETO_CLOSE_INJECT_VIEW", str(inject))
+    gateway = _Gateway()
+    executor = _executor(
+        tmp_path,
+        gateway,
+        _Ledger([_position(inst_id="BTC-USDT-SWAP", pos_side="short")]),
+        state_path=_weak_state_file(tmp_path),
+        notional_ratio=None,
+        allowed_keys={"BTC-USDT-SWAP:short"},
+    )
+    out = executor.run_once(now=NOW)
+    assert out["closed"] == 1
+    assert gateway.calls[0]["symbol"] == "BTC-USDT-SWAP"
+
+
+def test_injected_view_enforce_false_blocks_close(tmp_path, monkeypatch):
+    """注入 enforce=false 覆盖强真实态 → 不平仓（降级/N 用例）。"""
+    inject = tmp_path / "inject_block.json"
+    inject.write_text(
+        json.dumps({"enforce": False, "reason": "injected_degraded"}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("EVENT_VETO_CLOSE_INJECT_VIEW", str(inject))
+    gateway = _Gateway()
+    executor = _executor(
+        tmp_path, gateway, _Ledger([_position()]), allowed_keys={"BTC-USDT-SWAP:short"}
+    )
+    out = executor.run_once(now=NOW)
+    assert out["closed"] == 0
+    assert out.get("skipped") == "not_enforcing"
+
+
+def test_injection_env_unset_uses_real_veto_state(tmp_path, monkeypatch):
+    """env 未设置 → 走真实 VetoState（生产零影响），强真实态照常平仓。"""
+    monkeypatch.delenv("EVENT_VETO_CLOSE_INJECT_VIEW", raising=False)
+    gateway = _Gateway()
+    executor = _executor(
+        tmp_path, gateway, _Ledger([_position()]), allowed_keys={"BTC-USDT-SWAP:short"}
+    )
+    out = executor.run_once(now=NOW)
+    assert out["closed"] == 1
+
+
+def test_injected_execution_hint_close_allowed_false_blocks_close(tmp_path, monkeypatch):
+    """注入 execution_hint.close_allowed=False（收紧）→ 即使强信号也不平仓。
+
+    验证 _execution_hint 优先读注入 view，而非真实 VetoState 文件：
+    真实弱文件 close_allowed=True，若 _execution_hint 不读注入会错误放行平仓。
+    """
+    inject = tmp_path / "inject_hint_block.json"
+    inject.write_text(
+        json.dumps(
+            {
+                "enforce": True,
+                "targets": [
+                    {
+                        "asset_class": "crypto_l1l2",
+                        "direction": "long",
+                        "strength": 0.9,
+                        "event_ids": ["INJ-H-01"],
+                    }
+                ],
+                "threshold_close": 0.85,
+                "execution_hint": {"close_allowed": False, "reason": "vol_linkage_insignificant"},
+                "reason": "injected_hint_block",
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("EVENT_VETO_CLOSE_INJECT_VIEW", str(inject))
+    gateway = _Gateway()
+    executor = _executor(
+        tmp_path,
+        gateway,
+        _Ledger([_position(inst_id="BTC-USDT-SWAP", pos_side="short")]),
+        state_path=_weak_state_file(tmp_path),  # 真实文件 close_allowed=True（对照）
+        notional_ratio=None,
+        allowed_keys={"BTC-USDT-SWAP:short"},
+    )
+    out = executor.run_once(now=NOW)
+    assert out["closed"] == 0
+    assert out.get("skipped") == "tighten_only"
