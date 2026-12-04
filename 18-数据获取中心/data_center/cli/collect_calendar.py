@@ -53,20 +53,6 @@ def _load_consensus() -> dict:
     return {str(k): v for k, v in items.items() if isinstance(v, dict)}
 
 
-def _apply_consensus(row: dict, consensus: dict) -> dict:
-    key = str(row.get("type") or "")
-    if key not in consensus:
-        key = _TYPE_BY_SUBTYPE.get(str(row.get("subtype") or ""), key)
-    entry = consensus.get(key)
-    if not entry:
-        return row
-    for field in ("expected", "previous"):
-        value = entry.get(field)
-        if isinstance(value, (int, float)):
-            row[field] = float(value)
-    return row
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="经济日历未来日程采集")
     parser.add_argument("--days", type=int, default=30, help="回看窗口（天）")
@@ -90,7 +76,9 @@ def main(argv: list[str] | None = None) -> int:
     merged = [row for rows in fetched.values() for row in rows]
     consensus = _load_consensus()
     if consensus:
-        merged = [_apply_consensus(dict(row), consensus) for row in merged]
+        from data_center.cli.collect_consensus import apply_consensus_to_next
+
+        merged = apply_consensus_to_next(merged, consensus, now, _TYPE_BY_SUBTYPE)
     print(f"  consensus_types={sorted(consensus)}")
     if args.dry_run:
         added = skipped = 0

@@ -232,7 +232,7 @@
 - consensus 通路打通：18 `collect_calendar` 支持 `events/macro_consensus.json` 覆盖（7 天新鲜度，禁 previous 冒充）→ 19 `sync_events_to_dal` 幂等新增 `mm_events.expected/previous` 列 → 29 `MacroCalendarSource` 读取（旧库无列自动回退）。
 - `run.py gate` 已接 `MacroDalContext` 为默认 `context_provider`。
 - 新增测试 11 项（DAL 上下文 8 + consensus 端到端 3），29 全量回归通过。
-- **M-A1 剩余**：①真实 consensus 采集器（TE/Investing 未来行，目前只有通路与覆盖文件入口）；②FedWatch 历史回填（本地仅 3 天，7 天基线不可得 → `prob_history_short`，覆盖率 ≥30% 目标需在云端执行）；③云端部署与 shadow 观察，之后 M-A2。
+- **M-A1 剩余**：①~~真实 consensus 采集器~~ **已完成**（18 `collect_consensus.py`：ForexFactory 周日历 Forecast/Previous，TE 兜底；只标"该类型最近一次未来事件"；实测解析 NFP 预期 92K/前值 165K，TE 网页 202 反爬与 guest API 停用已留证）；②FedWatch 历史回填：脚本 18 `backfill_fedwatch_to_dal.py` 已交付（幂等、默认 dry-run、写前微秒级 .backup），**须在云端执行**（本地无 18 records 库）；③云端部署 + shadow 观察，之后 M-A2。
 
 ## 8. 风险与反模式
 - ✗ 为验证而让 29 新开仓；✗ 用全局开关做平仓测试（必须 position_id 白名单）；
