@@ -196,9 +196,12 @@ def _enrich(row: dict) -> dict:
 
 
 def _fetch_fred(series_id: str, timeout: int = 30) -> list[tuple[date, float]]:
-    """fredgraph.csv 免 Key 端点 → [(月份首日, 值)]；网络失败抛异常由调用方跳过。"""
-    request = urllib.request.Request(FRED_CSV.format(series=series_id), headers={"User-Agent": UA})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    """fredgraph.csv 免 Key 端点 → [(月份首日, 值)]；网络失败抛异常由调用方跳过。
+
+    注意：不要带浏览器 UA——FRED CDN 会对伪装浏览器 UA 的请求挂起（读超时），
+    默认 urllib UA 反而稳定。
+    """
+    with urllib.request.urlopen(FRED_CSV.format(series=series_id), timeout=timeout) as response:
         text = response.read().decode("utf-8", errors="replace")
     points: list[tuple[date, float]] = []
     for line in text.splitlines()[1:]:
