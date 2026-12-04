@@ -38,6 +38,11 @@ PCE_STRENGTH_DISCOUNT = 0.85  # PCE 已被 CPI/PPI 部分定价，同 |z| 强度
 REFERENCE_ONLY_EVENTS = frozenset({"adp", "jolts", "ism"})
 # 流动性通道事件（SPEC §5.2：与利率通道并列，读 TGA/RRP/联储表余额驱动）
 LIQUIDITY_EVENTS = frozenset({"tga", "rrp", "qra", "auction"})
+# 字段驱动型事件：真实官方日历无 consensus/actual（BOJ/ECB 决议、Treasury 拍卖），
+# 仅在**事后阶段**（release/repricing）由注入字段直接驱动方向——
+# 利率变化/拍卖尾差不依赖 surprise_z，不得被 no_consensus / in_line_print 拦截；
+# 事前阶段禁止消费利率变化（加息尚未发生），仍走原 _pre_event 流程。
+FIELD_DRIVEN_POST_EVENTS = frozenset({"boj", "ecb", "auction"})
 
 # M5：只对这些桶做开仓拦截；观察桶只产方向供审计，不拦
 RISK_BUCKETS = ("crypto_l1l2", "crypto_l3l4", "us_index", "us_etf", "us_stock")
@@ -165,6 +170,13 @@ def evaluate_macro(ctx: Mapping[str, Any]) -> MacroView:
     expected = _f(ctx.get("expected"))
     actual = _f(ctx.get("actual"))
     surprise_z = _f(ctx.get("surprise_z"))
+
+    # 字段驱动前置通道：真实日历行无 actual/surprise_z 时，BOJ/ECB/拍卖仍可在事后定向；
+    # 未命中（字段缺失/利率未变）→ None，回退原分发流程（FAIL-OPEN，行为不变）。
+    if phase in ("release", "repricing") and event_type in FIELD_DRIVEN_POST_EVENTS:
+        view = _field_driven_view(ctx, trace, event_type, phase, regime, surprise_z)
+        if view is not None:
+            return view
 
     # 事后：有 actual/z 才走重定价；actual 已知但 σ 缺失 → 证据不完整，FAIL-OPEN
     if actual is not None or surprise_z is not None:
@@ -323,6 +335,54 @@ def _liquidity_view(ctx, trace, event_type, phase, regime) -> MacroView | None:
 
 
 # ---------------------------------------------------------------- 事后
+def _field_driven_view(ctx, trace, event_type, phase, regime, surprise_z) -> MacroView | None:
+    """字段驱动前置通道（仅 release/repricing 调用）：未命中返回 None 且不污染 trace。
+
+    - auction：委托既有 ``_liquidity_view``（尾差/投标倍数/TGA/RRP/WALCL 贡献）；
+    - boj/ecb：政策利率较前值上调 → 套息平仓/外溢 short；surprise_z 缺失按 0 计强度。
+    """
+    if event_type == "auction":
+        return _liquidity_view(ctx, trace, event_type, phase, regime)
+    sz = abs(surprise_z) if surprise_z is not None else 0.0
+    if event_type == "boj":
+        rate = _f(ctx.get("boj_policy_rate"))
+        rate_prev = _f(ctx.get("boj_policy_rate_prev"))
+        if rate is not None and rate_prev is not None and rate - rate_prev > CENTRAL_BANK_HIKE:
+            strength = round(min(0.75, 0.4 + 0.15 * sz), 4)
+            trace.append(f"boj_carry_unwind hike {rate_prev:.2f}→{rate:.2f} → short")
+            return MacroView(
+                direction="short",
+                strength=strength,
+                confidence=0.6,
+                open_block="none",
+                reason="boj_carry_unwind",
+                event_type=event_type,
+                phase=phase,
+                regime=regime,
+                chain_trace=tuple(trace),
+            )
+        return None
+    if event_type == "ecb":
+        rate = _f(ctx.get("ecb_deposit_rate"))
+        rate_prev = _f(ctx.get("ecb_deposit_rate_prev"))
+        if rate is not None and rate_prev is not None and rate - rate_prev > CENTRAL_BANK_HIKE:
+            strength = round(min(0.6, 0.35 + 0.12 * sz), 4)
+            trace.append(f"ecb_spillover hike {rate_prev:.2f}→{rate:.2f} → short")
+            return MacroView(
+                direction="short",
+                strength=strength,
+                confidence=0.58,
+                open_block="none",
+                reason="ecb_policy_spillover",
+                event_type=event_type,
+                phase=phase,
+                regime=regime,
+                chain_trace=tuple(trace),
+            )
+        return None
+    return None
+
+
 def _post_event(ctx, trace, event_type, phase, regime, surprise_z) -> MacroView:
     if surprise_z is None:
         trace.append("actual_without_consensus → 无法计算 surprise，不定向")
@@ -472,45 +532,8 @@ def _post_event(ctx, trace, event_type, phase, regime, surprise_z) -> MacroView:
                 chain_trace=tuple(trace),
             )
 
-    # 海外央行：BOJ 加息 → 套息平仓；ECB 加息 → 间接外溢（B 方案 batch-2）
-    if event_type == "boj":
-        rate = _f(ctx.get("boj_policy_rate"))
-        rate_prev = _f(ctx.get("boj_policy_rate_prev"))
-        if rate is not None and rate_prev is not None and rate - rate_prev > CENTRAL_BANK_HIKE:
-            direction = "short"
-            strength = round(min(0.75, 0.4 + 0.15 * abs(surprise_z)), 4)
-            confidence = 0.6
-            trace.append(f"boj_carry_unwind hike {rate_prev:.2f}→{rate:.2f} → {direction}")
-            return MacroView(
-                direction=direction,
-                strength=strength,
-                confidence=confidence,
-                open_block="none",
-                reason="boj_carry_unwind",
-                event_type=event_type,
-                phase=phase,
-                regime=regime,
-                chain_trace=tuple(trace),
-            )
-    if event_type == "ecb":
-        rate = _f(ctx.get("ecb_deposit_rate"))
-        rate_prev = _f(ctx.get("ecb_deposit_rate_prev"))
-        if rate is not None and rate_prev is not None and rate - rate_prev > CENTRAL_BANK_HIKE:
-            direction = "short"
-            strength = round(min(0.6, 0.35 + 0.12 * abs(surprise_z)), 4)
-            confidence = 0.58
-            trace.append(f"ecb_spillover hike {rate_prev:.2f}→{rate:.2f} → {direction}")
-            return MacroView(
-                direction=direction,
-                strength=strength,
-                confidence=confidence,
-                open_block="none",
-                reason="ecb_policy_spillover",
-                event_type=event_type,
-                phase=phase,
-                regime=regime,
-                chain_trace=tuple(trace),
-            )
+    # 海外央行 BOJ/ECB：已上移至 evaluate_macro 的事后字段驱动前置通道
+    # （真实日历无 actual/surprise_z 时也可达；有 surprise_z 的旧路径输出一致）。
 
     if event_type in GROWTH_EVENTS and regime == "growth_dominant":
         # 增长主导期：数据强 = 盈利支撑（利多），数据弱 = 衰退（利空）

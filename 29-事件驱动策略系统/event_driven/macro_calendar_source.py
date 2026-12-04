@@ -38,6 +38,10 @@ _TYPE_ALIASES = {
     "ism": "ism",
     "retail": "retail_sales",
     "claims": "jobless_claims",
+    # 官方日历/派生日历新事件（无 consensus 体系，事后由注入字段驱动）
+    "boj": "boj",
+    "ecb": "ecb",
+    "auction": "auction",
 }
 _SUBTYPE_ALIASES = {
     "cpi": "cpi",
