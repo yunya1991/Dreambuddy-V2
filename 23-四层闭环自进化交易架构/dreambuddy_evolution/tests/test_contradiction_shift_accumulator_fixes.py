@@ -115,7 +115,7 @@ class TestQualityChangeLogPersistence:
             "market_form_shift": None,
             "any_structural_break": True,
         }
-        result = acc.detect_shift(structural_break)
+        result = acc.detect_shift(structural_break, degraded_mode="both_none")
 
         assert result is not None
         assert log_path.exists(), "质变事件应写入 quality_change_log.jsonl"
@@ -126,6 +126,9 @@ class TestQualityChangeLogPersistence:
         assert "timestamp" in record
         assert "consecutive_count" in record
         assert record["consecutive_count"] == result["consecutive_count"]
+        assert record["degraded_mode"] == "both_none"
+        assert record["primary_dim_degraded"] == "technical"
+        assert record["primary_dim_confirmed"] == "fundamental"
         assert "shifted_from" in record
         assert "shifted_to" in record
         assert "structural_break_type" in record

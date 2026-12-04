@@ -87,7 +87,11 @@ class ContradictionShiftAccumulator:
         if len(self._history) > max_history:
             self._history = self._history[-max_history:]
 
-    def detect_shift(self, structural_break: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    def detect_shift(
+        self,
+        structural_break: dict[str, Any] | None = None,
+        degraded_mode: str | None = None,
+    ) -> dict[str, Any] | None:
         """
         检测主要矛盾是否发生转移（修正算法）.
 
@@ -202,6 +206,9 @@ class ContradictionShiftAccumulator:
                 record = {
                     "timestamp": time.time(),
                     "consecutive_count": consecutive_count,
+                    "degraded_mode": degraded_mode,
+                    "primary_dim_degraded": init_dim,
+                    "primary_dim_confirmed": result["shifted_to"]["dimension"],
                     "shifted_from": result["shifted_from"],
                     "shifted_to": result["shifted_to"],
                     "structural_break_type": break_type,

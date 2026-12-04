@@ -146,6 +146,7 @@ class EvolutionPipeline:
         self._reflexivity_monitor = None
         self._last_structural_break: dict | None = None
         self._last_shift_result: dict | None = None
+        self._last_cv_degraded_mode: str | None = None
         self._last_elastic_result: dict | None = None
 
         # 高阶基因因子桥接器（BCRM2.0/BDSM/战略层 → 阻力调制）
@@ -507,11 +508,19 @@ class EvolutionPipeline:
             return None
         if self._shift_accumulator is None:
             try:
+                from pathlib import Path
+
                 from dreambuddy_evolution.core.contradiction_shift_accumulator import (
                     ContradictionShiftAccumulator,
                 )
 
-                self._shift_accumulator = ContradictionShiftAccumulator()
+                # P0: 接通质变事件落盘（默认 gene_data/quality_change_log.jsonl）
+                _log_path = (
+                    Path(__file__).resolve().parent / "gene_data" / "quality_change_log.jsonl"
+                )
+                self._shift_accumulator = ContradictionShiftAccumulator(
+                    quality_change_log_path=str(_log_path)
+                )
             except Exception as e:
                 logger.debug("[FO-Phase2] ShiftAccumulator init fail: %s", e)
                 self._shift_accumulator = False
@@ -1335,7 +1344,10 @@ class EvolutionPipeline:
                         )
                 if _flat:
                     _acc.record(_flat)
-                    self._last_shift_result = _acc.detect_shift(self._last_structural_break)
+                    self._last_shift_result = _acc.detect_shift(
+                        self._last_structural_break,
+                        degraded_mode=getattr(self, "_last_cv_degraded_mode", None),
+                    )
         except Exception as _e:  # noqa: BLE001
             logger.debug("[FO-Phase2][ShiftAcc] fail: %s", _e)
 
@@ -1478,6 +1490,8 @@ class EvolutionPipeline:
                 # 供给诊断：G 侧状态（区分正常降级与数据/统计不足）
                 cv_result["g_dim_status"] = _g_status
                 cv_result["g_min_p"] = _g_min_p
+                # 供下一轮质变日志记录降级状态（P0 审计字段）
+                self._last_cv_degraded_mode = cv_result.get("degraded_mode")
 
                 # B-03: A_dim 双链路 shadow 诊断（不改变 gate 结果）
                 if _attention_shadow is not None:
@@ -1890,6 +1904,38 @@ class EvolutionPipeline:
             logger.warning("[FO] action direction resolve fail: %s", e)
             return "neutral"
 
+    @staticmethod
+    def _apply_dstar_alignment(
+        d_star: str,
+        ess_dir: str,
+        optimal_dir: str,
+        allow_path_override: bool,
+    ) -> tuple[str, str]:
+        """D1 定案：默认恢复蓝图口径（d* vs ESS 第一策略），路径覆盖仅开关开启时生效。
+
+        Returns:
+            (d_star_out, action)
+        """
+        _d = str(d_star or "").lower()
+        _e = str(ess_dir or "").lower()
+        _o = str(optimal_dir or "").lower()
+
+        if allow_path_override:
+            if _o in ("long", "short") and _d == _o:
+                return _d, _d
+            if _d == "wait" and _o in ("long", "short"):
+                return _o, f"light_{_o}"
+            if _d in ("long", "short") and _o in ("long", "short") and _o != _d:
+                return _d, f"light_{_d}"
+            return (_d if _d in ("long", "short") else "WAIT"), "WAIT"
+
+        # 默认：d* 有方向时，必须与 ESS 第一策略一致；不一致 → WAIT
+        if _d in ("long", "short") and _e in ("long", "short") and _d != _e:
+            return _d, "WAIT"
+        if _d in ("long", "short"):
+            return _d, _d
+        return "WAIT", "WAIT"
+
     def _enrich_microstructure_data(self, symbol: str, market_data: dict) -> None:
         """W1: 从 19-DAL 注入微观阻力数据到 market_data.
 
@@ -2045,41 +2091,36 @@ class EvolutionPipeline:
 
         # ============ 依据最优路径计算 argmin 最小阻力 ============
         d_star_result = compute_d_star(r_out)
-        if optimal_path is not None:
-            # 用最优路径方向作为 d* 的先验
-            d_star = d_star_result["d_star"]
-            optimal_dir = optimal_path["direction"]
 
-            # 对齐检查：d* 与最优路径方向是否一致
-            if d_star in ("long", "short") and optimal_dir == d_star:
-                aligned = True
-            elif d_star == "WAIT" and optimal_dir in ("long", "short"):
-                # R 向量 WAIT 但路径发现有力 → 轻仓
-                aligned = False
-                d_star = optimal_dir  # 采用路径发现方向
-            elif d_star in ("long", "short") and optimal_dir != d_star and optimal_dir != "neutral":
-                # 方向冲突 → 降仓
-                aligned = False
-            else:
-                aligned = False
-        else:
-            # 无最优路径通过统计验证 → WAIT
-            d_star = "WAIT"
-            aligned = False
+        # D1: 对齐对象改为 ESS 第一策略方向；路径覆盖默认关闭
+        ess_dir = ""
+        try:
+            from dreambuddy_evolution.core import strategy_gene as _sgs_d1
 
-        # ============ 决策输出 ============
-        if aligned and d_star == "long":
-            action = "long"
-        elif aligned and d_star == "short":
-            action = "short"
-        elif d_star in ("long", "short") and not aligned:
-            action = f"light_{d_star}"  # 轻仓
-        else:
-            action = "WAIT"
+            _lib_d1 = self._load_library()
+            _tops_d1 = _sgs_d1.top_combinations_by_ess(_lib_d1, min_sample=0)
+            if _tops_d1:
+                ess_dir = self._resolve_action_direction(_tops_d1[0].get("action_ids", []))
+        except Exception as _e:
+            logger.debug("[FO] D1 ess_dir load fail: %s", _e)
+
+        _allow_path_override = False
+        try:
+            from dreambuddy_evolution.agi_config import get_switch as _gs_d1
+
+            _allow_path_override = bool(_gs_d1("enable_dstar_path_override", False))
+        except Exception:
+            _allow_path_override = False
+
+        optimal_dir = optimal_path["direction"] if optimal_path is not None else ""
+        d_star, action = self._apply_dstar_alignment(
+            d_star_result["d_star"], ess_dir, optimal_dir, _allow_path_override
+        )
 
         # 统计验证低确信度 → 降仓
         if stat_val.get("low_conviction") and action in ("long", "short"):
             action = f"light_{d_star}"
+        aligned = action in ("long", "short") and action == d_star
 
         # ============ L2: 基因库 top_combo（保留兼容） ============
         library = self._load_library()

@@ -1,7 +1,29 @@
 # 23-四层闭环自进化交易架构 — 变更日志
 
-> **版本**: v1.38 | **更新日期**: 2026-12-04
+> **版本**: v1.39 | **更新日期**: 2026-12-04
 > **定位**: 模块级变更日志，对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
+
+---
+
+## [v1.39] - 2026-12-04 (P0：质变日志接通 + D1 ESS 对齐落地)
+
+### 修复
+
+- **质变日志接通**：pipeline 构造 `ContradictionShiftAccumulator` 时传入
+  `gene_data/quality_change_log.jsonl`；落盘记录补 `degraded_mode`、
+  `primary_dim_degraded`、`primary_dim_confirmed`。
+- **D1 定案落地**：
+  - 新增开关 `enable_dstar_path_override`，**默认关闭**。
+  - 生产 `EngineRouter` 路径方向覆盖受开关控制，默认不再覆盖 Level0 `d*`。
+  - 回放 `run_symbol` 恢复“`d*` vs ESS 第一策略”对齐；不一致 → WAIT；
+    无最优路径不再强制 WAIT。
+  - 路径覆盖仅在开关开启时保留旧行为（WAIT→轻仓、方向冲突→轻仓）。
+
+### 测试
+
+- 新增 `tests/test_d1_dstar_alignment.py`（默认对齐/开关覆盖/日志接线）。
+- `test_evolution_pipeline.py`、`test_cross_validation_gate.py`、
+  `test_contradiction_shift_accumulator_fixes.py` 回归通过。
 
 ---
 

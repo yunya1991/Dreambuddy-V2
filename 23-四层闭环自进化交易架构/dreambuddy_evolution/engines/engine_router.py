@@ -249,6 +249,16 @@ class EngineRouter:
     # ------------------------------------------------------------------
     # 路径发现层
     # ------------------------------------------------------------------
+    @staticmethod
+    def _dstar_path_override_enabled() -> bool:
+        """D1: 路径方向覆盖 Level0 d* 的开关，默认关闭（恢复 ESS 对齐口径）."""
+        try:
+            from dreambuddy_evolution.agi_config import get_switch
+
+            return bool(get_switch("enable_dstar_path_override", False))
+        except Exception:
+            return False
+
     def run_path_discovery(
         self,
         symbol: str,
@@ -418,7 +428,12 @@ class EngineRouter:
                             path_info["hjb_policy"] = _hjb
 
                         opt_dir = optimal.get("direction", "")
-                        if opt_dir in ("long", "short") and optimal.get("validated", False):
+                        # D1 定案：路径覆盖默认关闭，恢复 Level0/ESS 对齐口径
+                        if (
+                            self._dstar_path_override_enabled()
+                            and opt_dir in ("long", "short")
+                            and optimal.get("validated", False)
+                        ):
                             path_info["d_star_adjusted"] = opt_dir
                             if optimal.get("low_conviction", False):
                                 ri = ri * 0.7
