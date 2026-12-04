@@ -133,6 +133,43 @@ class NewsItemsTest(unittest.TestCase):
         self.assertEqual(result["total"], 0)
         self.assertEqual(result["items"], [])
 
+    def test_default_query_is_chinese_and_language_can_be_explicit(self):
+        payload = _digest_payload()
+        payload["items"].append(
+            {
+                "id": "en",
+                "ts": _iso(1),
+                "title": "Bitcoin drops amid market selloff",
+                "topic": "crypto_reg",
+                "sentiment": {"label": "利空", "score": -0.6},
+                "importance": 95,
+                "origin": "coindesk",
+                "lang": "en",
+            }
+        )
+        payload["items"].append(
+            {
+                "id": "old-en",
+                "ts": _iso(1),
+                "title": "Ethereum fees spike amid market selloff",
+                "topic": "crypto_reg",
+                "sentiment": {"label": "利空", "score": -0.4},
+                "importance": 94,
+                "origin": "theblock",
+            }
+        )
+        self.digest.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+        default = news_items.query("24h")
+        self.assertEqual(default["total"], 1)
+        self.assertEqual([item["event_id"] for item in default["items"]], ["a"])
+
+        english = news_items.query("24h", lang="en")
+        self.assertEqual({item["event_id"] for item in english["items"]}, {"en", "old-en"})
+
+        all_items = news_items.query("24h", lang="all")
+        self.assertEqual({item["event_id"] for item in all_items["items"]}, {"a", "en", "old-en"})
+
 
 if __name__ == "__main__":
     unittest.main()

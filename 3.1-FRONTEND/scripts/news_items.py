@@ -19,6 +19,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -89,6 +90,17 @@ def _sentiment(item: Dict[str, Any]) -> Dict[str, Any]:
     return {"label": None, "score": None}
 
 
+def _detect_lang(title: str, explicit: Any = None) -> str:
+    normalized = str(explicit or "").strip().lower()
+    if normalized in {"zh", "en"}:
+        return normalized
+    if re.search(r"[\u4e00-\u9fff]", title):
+        return "zh"
+    if re.search(r"[A-Za-z]", title):
+        return "en"
+    return "unknown"
+
+
 def _normalize(item: Dict[str, Any]) -> Dict[str, Any]:
     sentiment = _sentiment(item)
     title = item.get("title") or item.get("title_short") or ""
@@ -98,6 +110,7 @@ def _normalize(item: Dict[str, Any]) -> Dict[str, Any]:
         "event_id": item.get("event_id") or item.get("id") or _digest(published, title),
         "title": title,
         "title_short": item.get("title_short") or title,
+        "lang": _detect_lang(title, item.get("lang")),
         "topic": item.get("topic"),
         "topics": item.get("topics") or ([item.get("topic")] if item.get("topic") else []),
         "event_type": item.get("event_type"),
@@ -170,6 +183,7 @@ def query(
     asset_class: Optional[str] = None,
     event_class: Optional[str] = None,
     symbol: Optional[str] = None,
+    lang: str = "zh",
 ) -> Dict[str, Any]:
     source = _load_source(window)
     items = [_normalize(item) for item in source["items"] if isinstance(item, dict)]
@@ -177,6 +191,8 @@ def query(
     # hot_news 本身已是 24h 榜；digest 需要按窗口切片
     if source["source"] == "news_digest":
         items = [item for item in items if _in_window(item, cutoff)]
+    if lang != "all":
+        items = [item for item in items if item.get("lang") == lang]
 
     topics = _topic_set(topic)
     asset_classes = _topic_set(asset_class)
@@ -227,6 +243,7 @@ def query(
         "source_generated_at": source_payload.get("generated_at"),
         "window": window,
         "window_hours": WINDOW_HOURS.get(window, 24),
+        "lang": lang,
         "total": len(items),
         "matched": len(matched),
         "offset": page_offset,
@@ -263,6 +280,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="macro,corporate,regulatory_legal,geopolitics,crypto,tech,market",
     )
     parser.add_argument("--symbol", default=None, help="逗号分隔标的，如 NVDA,BTC")
+    parser.add_argument("--lang", choices=["zh", "en", "all"], default="zh")
     return parser
 
 
@@ -279,6 +297,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         asset_class=args.asset_class,
         event_class=args.event_class,
         symbol=args.symbol,
+        lang=args.lang,
     )
     print(json.dumps(payload, ensure_ascii=False))
     return 0

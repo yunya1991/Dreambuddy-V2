@@ -107,6 +107,7 @@ def normalize_event(rec: dict) -> dict:
         "source": str(rec["source"]),
         "source_url": rec.get("source_url"),
         "title": str(rec["title"]),
+        "lang": rec.get("lang"),
         "body_ref": rec.get("body_ref"),
         "surprise": rec.get("surprise"),
         "surprise_unit": unit,

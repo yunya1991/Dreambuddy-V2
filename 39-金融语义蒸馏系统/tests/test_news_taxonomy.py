@@ -88,6 +88,32 @@ def test_topic_of_keeps_legacy_single_label():
     assert t.topic_of("无关文本") == "other"
 
 
+def test_generic_etf_and_sec_are_not_crypto_topics():
+    t = load()
+    for title in (
+        "ETF午评：酒ETF领涨2.23%，化工ETF领跌4.77%",
+        "美国SEC发布上市公司信息披露指引",
+    ):
+        assert "crypto_reg" not in t.classify_event(title)["topics"]
+
+
+def test_cryptography_and_generic_hack_are_not_crypto_events():
+    t = load()
+    cyber = t.classify_event("美国加密技术升级呼声推动网络安全股大涨")
+    assert "crypto_reg" not in cyber["topics"]
+    assert cyber["event_class"] != "crypto"
+
+    hack = t.classify_event("某科技公司遭黑客攻击，客户数据泄露")
+    assert hack["event_class"] == "tech"
+    assert hack["event_type"] == "tech.cyber.breach"
+
+
+def test_crypto_etf_still_recognizes_crypto_topic():
+    t = load()
+    r = t.classify_event("比特币现货ETF正式获批上市")
+    assert "crypto_reg" in r["topics"]
+
+
 # ── G-02：actor 标签 ─────────────────────────────────────────────
 
 

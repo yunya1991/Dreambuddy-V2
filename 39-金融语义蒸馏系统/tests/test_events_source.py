@@ -116,6 +116,33 @@ def test_timestamp_falls_back_to_event_time(tmp_path):
     assert read_jsonl(out)[0]["timestamp"] == EVENT["event_time"]
 
 
+def test_event_language_is_propagated_or_detected(tmp_path):
+    mod = load_module()
+    events = tmp_path / "events.jsonl"
+    out = tmp_path / "semantic.jsonl"
+    explicit = {
+        **EVENT,
+        "event_id": "en-explicit",
+        "title": "Bitcoin drops amid market selloff",
+        "body": "Risk assets retreat.",
+        "lang": "en",
+    }
+    detected = {
+        **EVENT,
+        "event_id": "en-detected",
+        "title": "Ethereum fees spike amid market selloff",
+        "body": "Network activity increases.",
+    }
+    chinese = {**EVENT, "event_id": "zh", "title": "Bitcoin 哈希 ribbon 显示矿工承压"}
+    write_jsonl(events, [explicit, detected, chinese])
+
+    mod.emit_from_events(events, out, scorer=lambda text, hl: None)
+    lines = {line["trace_id"]: line for line in read_jsonl(out)}
+    assert lines["en-explicit"]["lang"] == "en"
+    assert lines["en-detected"]["lang"] == "en"
+    assert lines["zh"]["lang"] == "zh"
+
+
 def test_model_name_is_normalized_to_four_values():
     mod = load_module()
     assert mod._normalize_model("yiyanghkust/finbert-tone-chinese") == "finbert-tone-chinese"

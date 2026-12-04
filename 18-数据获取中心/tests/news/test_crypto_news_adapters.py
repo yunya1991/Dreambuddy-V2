@@ -155,7 +155,9 @@ def test_crypto_rss_adapter_maps_entries_and_preserves_origin(monkeypatch):
     sources = sorted(e["source"] for e in result.events)
     assert sources == ["coindesk", "theblock"]  # distinct origins
     for ev in result.events:
-        store.normalize_event(ev)  # 契约通过
+        normalized = store.normalize_event(ev)  # 契约通过
+        assert ev["lang"] == "en"
+        assert normalized["lang"] == "en"
     btc_ev = next(e for e in result.events if "Bitcoin" in e["title"])
     assert "BTC" in btc_ev["symbols"]
 

@@ -41,6 +41,36 @@ def event_class_of(leaf: str) -> str:
 
 
 # ── 主题簇（沿用 SPEC-20261113 §4.1 的 10 个 topic，改为多标签）──
+# 金融加密上下文必须明确；「ETF / SEC / 加密技术」不能单独证明与加密资产相关。
+CRYPTO_CONTEXT_TERMS = (
+    "比特币",
+    "以太坊",
+    "狗狗币",
+    "瑞波币",
+    "加密货币",
+    "加密资产",
+    "加密市场",
+    "加密监管",
+    "数字资产",
+    "虚拟资产",
+    "稳定币",
+    "币安",
+    "Coinbase",
+    "链上",
+    "代币",
+    "空投",
+    "主网",
+    "bitcoin",
+    "ethereum",
+    "dogecoin",
+    "crypto",
+    "btc",
+    "eth",
+    "solana",
+    "xrp",
+    "usdt",
+    "usdc",
+)
 TOPIC_RULES = (
     (
         "rates_policy",
@@ -66,11 +96,7 @@ TOPIC_RULES = (
         "增长景气",
         ["GDP", "PMI", "社融", "M2", "社零", "进出口", "工业增加值", "零售销售", "ISM"],
     ),
-    (
-        "crypto_reg",
-        "加密监管",
-        ["加密", "比特币", "以太坊", "稳定币", "ETF", "SEC", "币安", "Coinbase"],
-    ),
+    ("crypto_reg", "加密监管", list(CRYPTO_CONTEXT_TERMS)),
     (
         "geopolitics",
         "地缘政治",
@@ -704,6 +730,10 @@ def _hits(text: str, keywords: tuple[str, ...]) -> int:
     return n
 
 
+def _has_crypto_context(text: str) -> bool:
+    return _hits(text, CRYPTO_CONTEXT_TERMS) > 0
+
+
 def topics_of(text: str) -> list[str]:
     """标题/正文 → 多标签主题（最多 TOPIC_MAX 个，保持规则顺序）。"""
     hay = str(text or "")
@@ -813,6 +843,8 @@ def classify_event(title: str, body: str = "", legacy_type: str | None = None) -
     best_score = 0
     for leaf, cn_kws, en_kws in LEAF_RULES:
         if leaf == "other.other":
+            continue
+        if leaf.startswith("crypto.") and not _has_crypto_context(hay):
             continue
         score = 2 * _hits(title, cn_kws + en_kws) + _hits(body, cn_kws + en_kws)
         if score > best_score:  # 严格大于 → 同分保留更靠前的叶子

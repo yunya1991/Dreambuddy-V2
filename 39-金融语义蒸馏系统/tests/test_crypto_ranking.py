@@ -82,7 +82,7 @@ def test_importance_crypto_boost_applied():
     assert parts_base.get("crypto_boost", 0) == 0
 
 
-def test_importance_cryptographic_extra_boost():
+def test_importance_cryptographic_security_boost_preserved():
     mod = load_module()
     crypto_only, _ = mod.importance(
         published_at="2026-12-03T11:00:00Z",
@@ -176,7 +176,7 @@ def test_crypto_cross_source_merges_relaxed():
             topic="crypto_reg",
         ),
     ]
-    payload = mod.build_hot_news(rows, now=NOW)
+    payload = mod.build_hot_news(rows, now=NOW, lang="all")
     assert payload["stats"]["clusters"] == 1
     assert payload["top"][0]["source_count"] == 2
 
@@ -226,7 +226,7 @@ def test_crypto_merge_corroboration_above_threshold():
             topic="crypto_reg",
         ),
     ]
-    payload = mod.build_hot_news(rows, now=NOW)
+    payload = mod.build_hot_news(rows, now=NOW, lang="all")
     item = payload["top"][0]
     corr = mod.corroboration_from_source_count(item["source_count"])
     assert corr >= 0.815

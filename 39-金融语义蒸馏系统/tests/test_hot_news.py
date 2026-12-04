@@ -185,6 +185,56 @@ def test_trader_log_rows_are_excluded():
     assert payload["top"] == []
 
 
+def test_hot_news_defaults_to_chinese_and_can_explicitly_include_english():
+    mod = load_module()
+    rows = [
+        row("zh", "比特币现货ETF获批上市", symbols=["BTC"], topic="crypto_reg"),
+        row(
+            "en",
+            "Bitcoin spot ETF approved",
+            origin="coindesk",
+            symbols=["BTC"],
+            topic="crypto_reg",
+            lang="en",
+        ),
+    ]
+    default_payload = mod.build_hot_news(rows, now=NOW)
+    assert [item["event_id"] for item in default_payload["top"]] == ["zh"]
+    assert default_payload["top"][0]["lang"] == "zh"
+
+    all_payload = mod.build_hot_news(rows, now=NOW, lang="all")
+    assert {item["event_id"] for item in all_payload["top"]} == {"zh", "en"}
+
+
+def test_old_english_line_without_lang_is_detected_and_hidden_by_default():
+    mod = load_module()
+    rows = [row("old-en", "Bitcoin drops amid market selloff", origin="coindesk")]
+    assert mod.build_hot_news(rows, now=NOW)["top"] == []
+    assert len(mod.build_hot_news(rows, now=NOW, lang="all")["top"]) == 1
+
+
+def test_rebuild_corrects_stale_crypto_topic_and_tags():
+    mod = load_module()
+    stale = row(
+        "stale-etf",
+        "ETF午评：酒ETF领涨2.23%，化工ETF领跌4.77%",
+        topic="crypto_reg",
+        topics=["crypto_reg"],
+        tags={
+            "event_class": "market",
+            "event_type": "market.movers.index",
+            "topics": ["crypto_reg"],
+            "asset_class": ["index"],
+        },
+    )
+    payload = mod.build_hot_news([stale], now=NOW)
+    item = payload["top"][0]
+    assert item["topic"] != "crypto_reg"
+    assert "crypto_reg" not in item["topics"]
+    assert "crypto_reg" not in item["tags"]["topics"]
+    assert item["tags"]["asset_class"] == ["index"]
+
+
 def test_old_line_without_ranking_fields_is_recomputed():
     mod = load_module()
     legacy = row("t-old", "美联储逆回购接纳 1 个对手方 2.5 亿美元", origin=None)

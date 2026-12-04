@@ -36,8 +36,9 @@ from gen_semantic_events import (  # noqa: E402
     _row_title,
     _sentiment_block,
     importance,
+    language_of,
+    news_metadata_of,
     normalize_title,
-    topic_of,
 )
 from news_taxonomy import classify_event, regions_of, resolve_asset_classes  # noqa: E402
 
@@ -126,7 +127,7 @@ def build_news_digest(rows, now=None, window_days=DEFAULT_WINDOW_DAYS):
         origins = {str(m["row"].get("origin") or "unknown") for m in members}
         sentiment = row.get("sentiment")
         etype = _row_event_type(row)
-        topic = row.get("topic") or topic_of(rep["title"])
+        topic, tags = news_metadata_of(row, rep["title"])
         score, parts = importance(
             published_at=row.get("timestamp"),
             etype=etype,
@@ -147,7 +148,6 @@ def build_news_digest(rows, now=None, window_days=DEFAULT_WINDOW_DAYS):
         topic_dist[topic] += 1
 
         # 多维标签：优先复用语义行已打好的 tags；旧行现场补打（零 token）
-        tags = row.get("tags")
         entities = row.get("entities")
         if not isinstance(tags, dict) or not tags.get("event_type"):
             tags = classify_event(rep["title"], "", etype)
@@ -181,6 +181,7 @@ def build_news_digest(rows, now=None, window_days=DEFAULT_WINDOW_DAYS):
                 "id": _item_id(rep["title"], row.get("timestamp")),
                 "ts": row.get("timestamp"),
                 "title": rep["title"][:MAX_TITLE_LEN],
+                "lang": language_of(rep["title"], row.get("lang")),
                 "topic": topic,
                 "topics": tags.get("topics") or [topic],
                 "event_type": tags.get("event_type") or etype,

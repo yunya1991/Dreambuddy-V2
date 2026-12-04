@@ -127,3 +127,34 @@ def test_legacy_type_survives_when_no_keyword_hit():
     item = payload["items"][0]
     assert item["legacy_type"] == "product"
     assert item["event_type"] == "corporate.operations.product"
+
+
+def test_rebuild_corrects_stale_crypto_topic_without_touching_asset_class():
+    mod = _load_module()
+    stale = _row("ETF午评：酒ETF领涨，化工ETF领跌", "2026-11-15T02:00:00Z", topic="crypto_reg")
+    stale["topics"] = ["crypto_reg"]
+    stale["tags"] = {
+        "event_class": "market",
+        "event_type": "market.movers.index",
+        "topics": ["crypto_reg"],
+        "asset_class": ["index"],
+    }
+    payload = mod.build_news_digest([stale], now=NOW, window_days=7)
+    item = payload["items"][0]
+    assert item["topic"] != "crypto_reg"
+    assert "crypto_reg" not in item["topics"]
+    assert "crypto_reg" not in item["tags"]["topics"]
+    assert item["tags"]["asset_class"] == ["index"]
+
+
+def test_digest_retains_english_and_marks_language_for_old_and_new_rows():
+    mod = _load_module()
+    explicit = {**_row("Bitcoin spot ETF approved", "2026-11-15T02:00:00Z"), "lang": "en"}
+    detected = _row("Ethereum fees spike amid market selloff", "2026-11-15T03:00:00Z")
+    chinese = _row("美联储维持利率不变", "2026-11-15T04:00:00Z")
+    payload = mod.build_news_digest([explicit, detected, chinese], now=NOW, window_days=7)
+    by_title = {item["title"]: item for item in payload["items"]}
+    assert len(by_title) == 3
+    assert by_title["Bitcoin spot ETF approved"]["lang"] == "en"
+    assert by_title["Ethereum fees spike amid market selloff"]["lang"] == "en"
+    assert by_title["美联储维持利率不变"]["lang"] == "zh"

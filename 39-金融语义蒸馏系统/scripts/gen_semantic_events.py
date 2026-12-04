@@ -128,7 +128,7 @@ HOT_NEWS_TOP_N = 50
 # 顶层 crypto topic（news_taxonomy）
 CRYPTO_TOPICS = {"crypto_reg"}
 CRYPTO_SYMBOLS = {"BTC", "ETH", "SOL", "XRP", "ADA", "DOGE", "CRYPTO"}
-# 强密码学术语（与 29 event_asset_matrix 对齐；命中即 crypto 侧 + 额外加成）
+# 密码学术语仅供 29 安全风险链路排序/聚类使用，新闻主题标签由 taxonomy 独立判定。
 CRYPTO_STRONG_TERMS = (
     "密码学",
     "格密码",
@@ -393,7 +393,7 @@ def importance(
     topic=None,
     title=None,
 ):
-    """importance = 100 × Σ(权重 × 分项)；B2 对 crypto / 密码学事件加 boost。"""
+    """importance = 100 × Σ(权重 × 分项)；密码学加成仅供 29 安全风险链路。"""
     parts = importance_parts(published_at, etype, sentiment, origin, source_count, now)
     total = sum(IMPORTANCE_WEIGHTS[k] * parts[k] for k in IMPORTANCE_WEIGHTS)
     score = 100.0 * total
@@ -486,12 +486,49 @@ def _sentiment_block(sentiment):
     }
 
 
+def language_of(title, explicit=None):
+    """优先使用上游语言；旧数据按标题检测，含中文即视为中文，避免英文专名误伤。"""
+    normalized = str(explicit or "").strip().lower()
+    if normalized in {"zh", "en"}:
+        return normalized
+    text = str(title or "")
+    if re.search(r"[\u4e00-\u9fff]", text):
+        return "zh"
+    if re.search(r"[A-Za-z]", text):
+        return "en"
+    return "unknown"
+
+
 def _row_title(row):
     return str(row.get("raw") or row.get("term") or "").strip()
 
 
 def _row_event_type(row):
     return (row.get("event") or {}).get("type") or "macro_other"
+
+
+def news_metadata_of(row, title):
+    """旧产物重建时仅纠正已不再满足规则的 crypto 标签，其他分类保持稳定。"""
+    tags = row.get("tags") if isinstance(row.get("tags"), dict) else None
+    topic = row.get("topic")
+    symbols = {str(s).upper() for s in (row.get("symbols") or [])}
+    if row.get("symbol"):
+        symbols.add(str(row["symbol"]).upper())
+    if symbols & CRYPTO_SYMBOLS:
+        return topic or topic_of(title), tags
+    topics = row.get("topics") or (tags or {}).get("topics") or []
+    event_class = row.get("event_class") or (tags or {}).get("event_class")
+    if topic != "crypto_reg" and "crypto_reg" not in topics and event_class != "crypto":
+        return topic or topic_of(title), tags
+
+    fresh = classify_event(title, "", _row_event_type(row))
+    if "crypto_reg" in fresh["topics"] or fresh["event_class"] == "crypto":
+        return topic or fresh["topics"][0], tags
+    fresh["region"] = regions_of(title)
+    old_asset_classes = (tags or {}).get("asset_class")
+    if old_asset_classes and "crypto" not in old_asset_classes:
+        fresh["asset_class"] = old_asset_classes
+    return fresh["topics"][0], fresh
 
 
 def _collect_rows(rows, now, hours):
@@ -516,12 +553,17 @@ def build_hot_news(
     window_h=HOT_NEWS_WINDOW_H,
     cluster_window_h=HOT_NEWS_CLUSTER_WINDOW_H,
     top_n=HOT_NEWS_TOP_N,
+    lang="zh",
 ):
-    """语义事件行 → 热点新闻影响力榜产物（dict）。纯函数，便于测试。"""
+    """语义事件行 → 热点新闻影响力榜产物；默认中文，原始语义行保持不删。"""
     now = now or datetime.now(timezone.utc)
     entries = []
     for row, dt in _collect_rows(rows, now, cluster_window_h):
         title = _row_title(row) or _row_event_type(row)
+        item_lang = language_of(title, row.get("lang"))
+        if lang != "all" and item_lang != lang:
+            continue
+        display_topic, display_tags = news_metadata_of(row, title)
         norm = normalize_title(title)
         entry_syms_list = [str(s) for s in (row.get("symbols") or []) if s] or [
             str(row.get("symbol") or "MACRO")
@@ -532,13 +574,15 @@ def build_hot_news(
                 "ts": dt,
                 "type": _row_event_type(row),
                 "title": title,
+                "display_topic": display_topic,
+                "display_tags": display_tags,
                 "norm": norm,
                 "grams": _ngrams(norm),
                 # B3：币种别名扩展后的 grams（跨源 / 跨语言同事件提升重叠）
                 "grams_expanded": _ngrams(_expand_coin_aliases(norm)),
                 "symbols": set(entry_syms_list),
                 # B2/B3：crypto 识别与主标的分桶
-                "is_crypto": _entry_is_crypto(title, row.get("topic"), entry_syms_list),
+                "is_crypto": _entry_is_crypto(title, display_topic, entry_syms_list),
                 "crypto_primary": _crypto_primary(title, entry_syms_list),
                 "crypto_tokens": _crypto_token_set(title),
             }
@@ -614,14 +658,14 @@ def build_hot_news(
                 origin=row.get("origin"),
                 source_count=source_count,
                 now=now,
-                topic=row.get("topic"),
+                topic=member["display_topic"],
                 title=member["title"],
             )
             if member["ts"] >= window_cutoff:
                 in_window.append(member)
                 total += 1
                 type_dist[member["type"]] = type_dist.get(member["type"], 0) + 1
-                topic = row.get("topic") or topic_of(member["title"])
+                topic = member["display_topic"]
                 topic_dist[topic] = topic_dist.get(topic, 0) + 1
                 if _sentiment_block(sentiment) is not None:
                     scored += 1
@@ -639,11 +683,11 @@ def build_hot_news(
             continue
         rep = max(ranked, key=lambda m: (m["importance"], m["ts"].timestamp()))
         row = rep["row"]
-        topic = row.get("topic") or topic_of(rep["title"])
+        topic = rep["display_topic"]
 
         # 旧语义行（改造前生成）没有 tags/entities：榜单侧现场补打，避免出现「榜单无标签」
         linker = _get_entity_linker()
-        row_tags = row.get("tags")
+        row_tags = rep["display_tags"]
         if not isinstance(row_tags, dict) or not row_tags.get("event_type"):
             row_tags = classify_event(rep["title"], "", rep["type"])
             row_tags["region"] = regions_of(rep["title"])
@@ -663,8 +707,9 @@ def build_hot_news(
                 "event_id": row.get("trace_id"),
                 "title": rep["title"],
                 "title_short": title_short(rep["title"]),
+                "lang": language_of(rep["title"], row.get("lang")),
                 "topic": topic,
-                "topics": row.get("topics") or row_tags.get("topics") or [topic],
+                "topics": row_tags.get("topics") or row.get("topics") or [topic],
                 "event_type": row_tags.get("event_type") or rep["type"],
                 "event_class": row_tags.get("event_class") or "",
                 "tags": row_tags,
@@ -734,6 +779,7 @@ def build_hot_news(
     return {
         "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "window_h": window_h,
+        "lang": lang,
         "model": {"name": model_name, "normalized": True},
         "stats": {
             "total": total,
@@ -1022,6 +1068,7 @@ def _event_to_line(ev, scorer=_score_text, bodies=None):
         "values": [f"{sentiment['score']:.4f}"] if sentiment else [],
         "raw": title[:200],
         "source": "events.jsonl",
+        "lang": language_of(title, ev.get("lang")),
         "sentiment": sentiment,
         "event": {
             "type": etype,

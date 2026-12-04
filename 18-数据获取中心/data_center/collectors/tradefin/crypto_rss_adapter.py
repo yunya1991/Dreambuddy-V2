@@ -157,6 +157,7 @@ def fetch(days: int = 30, now: datetime | None = None) -> CollectResult:
                     "source": origin,
                     "source_url": link or None,
                     "title": title[:200],
+                    "lang": "en",
                     "body_ref": body_ref(body_id),
                     "confidence": 0.5,
                     "quality": "B",
