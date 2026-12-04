@@ -398,6 +398,17 @@ class CollectionScheduler:
                     interval_sec=3600,
                 )
             )
+        # ── B 阶段 gap 数据（SPEC-29 §5.2）：初请/TGA/JOLTS 离职率与职位空缺，1h ──
+        for s in ("ICSA", "WTREGEN", "JTSQUR", "JTSJOL"):
+            tasks.append(
+                CollectionTask(
+                    name=f"fred_{s.lower()}",
+                    category="macro",
+                    source="fred",
+                    params={"series": s},
+                    interval_sec=3600,
+                )
+            )
         # ── P2/C8：FRED 传统金融 7 系列（1h，yfinance 限流时的稳定备用源）──
         #    VIXCLS 恐慌指数 / DGS10 美债10Y / DTWEXBGS 美元指数 /
         #    SP500 标普 / NASDAQCOM 纳指 / DCOILWTICO WTI原油 / IR14260 黄金

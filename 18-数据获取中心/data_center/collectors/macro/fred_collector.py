@@ -37,6 +37,11 @@ class FredCollector(BaseCollector):
         "PPIACO",
         "INDPRO",  # 五维需求新增
         "PAYEMS",  # NFP 非农就业
+        # B 阶段 gap 数据（SPEC-29 §5.2）：初请 4 周均值、TGA、JOLTS 离职率/职位空缺
+        "ICSA",  # 初请失业金人数（周频，4 周均值由序列派生）
+        "WTREGEN",  # Treasury General Account（TGA 余额，流动性通道）
+        "JTSQUR",  # JOLTS 离职率（领先信号）
+        "JTSJOL",  # JOLTS 职位空缺
     )
 
     def __init__(self, config: dict | None = None):
