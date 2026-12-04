@@ -1,0 +1,18 @@
+[Unit]
+Description=Official release calendar (Census retail / BEA GDP / BOJ MPM / ECB GC) -> mm_events
+After=local-fs.target network-online.target
+
+[Service]
+Type=oneshot
+User=luke
+Group=luke
+WorkingDirectory=/home/luke/dreambuddy/18-数据获取中心
+Environment="HOME=/home/luke"
+Environment="PYTHONPATH=/home/luke/dreambuddy/18-数据获取中心"
+# 四源官方日程抓取（FAIL-OPEN 单源隔离）→ official_release_calendar.jsonl（event_id 幂等去重）
+ExecStart=/home/luke/venv-trading/bin/python -m data_center.collectors.tradefin.official_release_calendar
+# 入 mm_events（source=official_calendar，sync 窗口 DELETE 豁免；INSERT OR REPLACE 幂等）
+ExecStartPost=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/19-数据访问层/scripts/backfill_events_history.py --history /home/luke/dreambuddy/18-数据获取中心/data_center/events/official_release_calendar.jsonl --dst /home/luke/dreambuddy/19-数据访问层/data/dreambuddy_core.db
+TimeoutStartSec=300
+StandardOutput=append:/home/luke/logs/datacenter/official-calendar.log
+StandardError=append:/home/luke/logs/datacenter/official-calendar.err.log

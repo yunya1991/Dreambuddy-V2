@@ -1,0 +1,10 @@
+[Unit]
+Description=Official release calendar weekly refresh (Census/BEA/BOJ/ECB)
+
+[Timer]
+# 每周一 04:20 UTC：官方发布新年/新季日程后滚动刷新；错过补跑。
+OnCalendar=Mon *-*-* 04:20:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
