@@ -136,6 +136,7 @@ def test_auxiliary_losses_are_finite_nonnegative_and_differentiable():
         "sparse",
         "residual_l2",
         "concentration",
+        "entropy",
     }
     assert all(torch.isfinite(v) and v.item() >= 0 for v in losses.values())
     assert losses["diversity"].item() == pytest.approx(1.0, abs=1e-4)
@@ -222,6 +223,7 @@ def test_online_trainer_combines_dimension_auxiliary_losses():
         "sparse",
         "residual_l2",
         "concentration",
+        "entropy",
     }
     trainer.residual_l2_weight = 0.4
     loss_with_penalty = trainer._dimension_moe_regularization()

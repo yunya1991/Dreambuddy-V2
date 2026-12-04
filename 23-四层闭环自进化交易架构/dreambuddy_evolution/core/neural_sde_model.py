@@ -567,7 +567,11 @@ class _MoEDriftNet(nn.Module if _TORCH_AVAILABLE else object):
 def dimension_moe_auxiliary_losses(
     weights: "torch.Tensor", expert_drifts: "torch.Tensor"
 ) -> dict[str, "torch.Tensor"]:
-    """P1 辅助损失：负载均衡、专家输出去相关、门控稀疏."""
+    """P1 辅助损失：负载均衡、专家输出去相关、门控稀疏 + 门控熵.
+
+    entropy（香农熵，越大越均匀）用于反向抑制 winner-take-all：单靠 balance
+    （batch 均值）与 concentration（逐样本）在强信号维度上仍会塌缩到 ~0.97。
+    """
     n_experts = weights.size(-1)
     mean_weights = weights.mean(dim=0)
     balance = (mean_weights * mean_weights).sum() * n_experts
@@ -587,12 +591,15 @@ def dimension_moe_auxiliary_losses(
     residual_l2 = expert_drifts.pow(2).mean()
     # 逐样本集中度（均匀=1/K）；仅约束 batch 均值不足以阻止门控在 OOS 塌缩到单一维度
     concentration = weights.pow(2).sum(dim=-1).mean()
+    # 逐样本香农熵（均匀=logK，塌缩→0）；训练器以负号加入损失
+    entropy = -(weights.clamp_min(1e-12).log() * weights).sum(dim=-1).mean()
     return {
         "balance": balance,
         "diversity": diversity,
         "sparse": sparse,
         "residual_l2": residual_l2,
         "concentration": concentration,
+        "entropy": entropy,
     }
 
 

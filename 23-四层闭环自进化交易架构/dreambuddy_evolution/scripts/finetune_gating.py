@@ -66,6 +66,12 @@ def main():
         default=None,
         help="门控逐样本集中度惩罚（P1 默认 0.3，其余 0）",
     )
+    p.add_argument(
+        "--entropy-loss-weight",
+        type=float,
+        default=None,
+        help="门控熵加成（最大化熵、抑制 winner-take-all；P1 默认 0.1，其余 0）",
+    )
     p.add_argument("--val-split", type=float, default=0.15, help="训练段尾部留出的验证比例")
     p.add_argument("--patience", type=int, default=4, help="验证集早停耐心轮数（0=关闭）")
     p.add_argument(
@@ -103,6 +109,8 @@ def main():
         args.residual_l2_weight = 50.0 if args.dimension_moe else 0.0
     if args.concentration_loss_weight is None:
         args.concentration_loss_weight = 0.3 if args.dimension_moe else 0.0
+    if args.entropy_loss_weight is None:
+        args.entropy_loss_weight = 0.1 if args.dimension_moe else 0.0
 
     from dreambuddy_evolution.core.btc_regime_detector import BTCRegimeDetector
     from dreambuddy_evolution.core.exogenous_data_bridge import (
@@ -146,6 +154,7 @@ def main():
     )
     raw_factors = np.asarray(raw_factors, dtype=np.float64)
     regimes_full = BTCRegimeDetector().detect(closes_full)
+    availability_prior = None
 
     if args.dimension_moe:
         # P1.1: 只用训练段拟合归一化，并把训练限制在 OOS 禁训区之前；
@@ -179,6 +188,8 @@ def main():
         closes = closes_full[:train_end]
         regimes = regimes_full[:train_end]
         factors_train = factors[:train_end]
+        # P1.1: 训练期把原始可用性掩码传给 drift_net（z-score 前统计，按维平均）
+        availability_prior = availability[:train_end].mean(axis=0)
     else:
         factors = normalize_cross_attention_factors(raw_factors)
         closes, regimes = closes_full, regimes_full
@@ -195,6 +206,7 @@ def main():
         sparsity_loss_weight=args.sparsity_loss_weight,
         residual_l2_weight=args.residual_l2_weight,
         concentration_loss_weight=args.concentration_loss_weight,
+        entropy_loss_weight=args.entropy_loss_weight,
         # 不劣化护栏：非 MoE 微调同样启用验证集 best-state 还原/早停。
         # 原实现仅 MoE 启用（else 0），非 MoE 总保留最后一轮，可能退化。
         val_split=args.val_split,
@@ -210,6 +222,7 @@ def main():
         epochs=args.epochs,
         exogenous_factors=factors_train,
         routing=routing,
+        dimension_availability=availability_prior,
     )
     print(f"[finetune] report={report}")
     if report.get("status") != "ok":

@@ -112,6 +112,7 @@ class NeuralSDEOnlineTrainer:
         sparsity_loss_weight: float = 0.0,
         residual_l2_weight: float = 0.0,
         concentration_loss_weight: float = 0.0,
+        entropy_loss_weight: float = 0.0,
         val_split: float = 0.0,
         patience: int = 0,
         utility_loss_weight: float = 0.0,
@@ -132,6 +133,8 @@ class NeuralSDEOnlineTrainer:
         # P1.1: 残差幅度约束与验证集早停（防止残差专家拟合单条已实现路径）
         self.residual_l2_weight = float(residual_l2_weight)
         self.concentration_loss_weight = float(concentration_loss_weight)
+        # P1 反塌缩：门控熵加成（越大越均匀，负号入损失）
+        self.entropy_loss_weight = float(entropy_loss_weight)
         self.val_split = float(val_split)
         self.patience = int(patience)
         # P2: 交易效用微调（软仓位 × 实现收益 - 换手 - 回撤，默认 0 = 纯 MSE）
@@ -319,6 +322,7 @@ class NeuralSDEOnlineTrainer:
             + self.sparsity_loss_weight
             + self.residual_l2_weight
             + self.concentration_loss_weight
+            + getattr(self, "entropy_loss_weight", 0.0)
         )
         if total_weight <= 0 or not hasattr(drift_net, "auxiliary_losses"):
             return zero
@@ -337,6 +341,7 @@ class NeuralSDEOnlineTrainer:
         concentration = losses.get("concentration")
         if concentration is not None:
             self._last_dimension_moe_losses["concentration"] = float(concentration.detach())
+        entropy = losses.get("entropy")
         return (
             self.balance_loss_weight * losses["balance"]
             + self.diversity_loss_weight * losses["diversity"]
@@ -347,6 +352,8 @@ class NeuralSDEOnlineTrainer:
                 if concentration is not None
                 else zero
             )
+            # 熵是"越大越好" → 以负号加入损失，抑制 winner-take-all 塌缩
+            - (getattr(self, "entropy_loss_weight", 0.0) * entropy if entropy is not None else zero)
         )
 
     # ------------------------------------------------------------------
@@ -359,6 +366,7 @@ class NeuralSDEOnlineTrainer:
         epochs: int = 10,
         exogenous_factors: Optional[np.ndarray] = None,
         routing: Optional[str] = None,
+        dimension_availability: Optional[np.ndarray] = None,
     ) -> dict[str, Any]:
         """增量 fine-tune 现有权重 (低 lr, 少 epochs + EWC 防遗忘).
 
@@ -368,6 +376,8 @@ class NeuralSDEOnlineTrainer:
             epochs: fine-tune 轮数 (默认 10, 远少于 full retrain)
             exogenous_factors: 可选 (N, n_factors) 外生因子时序 (P1+ Cross-Attention),
                                None → zero context (FAIL-OPEN)
+            dimension_availability: 可选 (n_dims,) 原始可用性掩码（z-score 之前统计）。
+                               None → 由归一化因子推断（旧行为，会把缺失当观测）
 
         Returns:
             report dict (status, n_windows, final_loss)
@@ -492,6 +502,17 @@ class NeuralSDEOnlineTrainer:
                 self.model._current_regime = regime_onehot
                 self.model._current_transition = None
                 self.model._current_exogenous_factors = factor_t
+                # P1.1: 原始可用性掩码（z-score 之前），None → 旧行为（由因子推断）
+                if dimension_availability is not None:
+                    av = np.asarray(dimension_availability, dtype=np.float32).ravel()
+                    self.model._current_dimension_availability = (
+                        torch.tensor(av, dtype=torch.float32)
+                        .unsqueeze(0)
+                        .expand(batch_size, -1)
+                        .contiguous()
+                        if av.size
+                        else None
+                    )
 
                 path = torch.zeros(batch_size, trainer.horizon)
                 for t_step in range(trainer.horizon):
@@ -507,6 +528,7 @@ class NeuralSDEOnlineTrainer:
                 self.model._current_regime = None
                 self.model._current_transition = None
                 self.model._current_exogenous_factors = None
+                self.model._current_dimension_availability = None
 
                 # task loss + EWC loss
                 task_loss = torch.nn.functional.mse_loss(path, targets)
@@ -546,7 +568,7 @@ class NeuralSDEOnlineTrainer:
                 n_batches += 1
 
             if val_windows:
-                val_loss = self._evaluate_windows(val_windows, trainer)
+                val_loss = self._evaluate_windows(val_windows, trainer, dimension_availability)
                 if val_loss < best_val - 1e-9:
                     best_val = val_loss
                     best_state = [p.detach().clone() for p in trainable]
@@ -581,7 +603,9 @@ class NeuralSDEOnlineTrainer:
             ),
         }
 
-    def _evaluate_windows(self, windows: list[tuple], trainer) -> float:
+    def _evaluate_windows(
+        self, windows: list[tuple], trainer, dimension_availability: Optional[np.ndarray] = None
+    ) -> float:
         """P1.1: 固定噪声种子下的验证集 MSE，用于早停选择."""
         torch = self._torch
         if not windows:
@@ -635,6 +659,17 @@ class NeuralSDEOnlineTrainer:
                 self.model._current_regime = regime_onehot
                 self.model._current_transition = None
                 self.model._current_exogenous_factors = factor_t
+                # P1.1: 原始可用性掩码（z-score 之前），None → 旧行为（由因子推断）
+                if dimension_availability is not None:
+                    av = np.asarray(dimension_availability, dtype=np.float32).ravel()
+                    self.model._current_dimension_availability = (
+                        torch.tensor(av, dtype=torch.float32)
+                        .unsqueeze(0)
+                        .expand(batch_size, -1)
+                        .contiguous()
+                        if av.size
+                        else None
+                    )
                 path = torch.zeros(batch_size, trainer.horizon)
                 for t_step in range(trainer.horizon):
                     # 修复 A：确定性 Euler（z=0）+ 步间 detach。
@@ -648,6 +683,7 @@ class NeuralSDEOnlineTrainer:
                 self.model._current_regime = None
                 self.model._current_transition = None
                 self.model._current_exogenous_factors = None
+                self.model._current_dimension_availability = None
                 total += float(torch.nn.functional.mse_loss(path, targets)) * batch_size
                 count += batch_size
         torch.set_rng_state(torch_state)
