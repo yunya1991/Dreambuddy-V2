@@ -111,6 +111,7 @@ class EventVetoCloseExecutor:
         idempotent_window_s: float = 300.0,
         retry_interval_s: float = 3.0,
         sleep_fn: Callable[[float], None] = time.sleep,
+        allowed_keys: set[str] | None = None,
     ) -> None:
         self.gateway = gateway
         self.ledger = ledger
@@ -131,6 +132,8 @@ class EventVetoCloseExecutor:
         self.idempotent_window_s = float(idempotent_window_s)
         self.retry_interval_s = float(retry_interval_s)
         self.sleep_fn = sleep_fn
+        # H4：None=读 env（env 未设→不过滤=生产；env 设空串→零平仓）；非 None=显式覆盖
+        self._allowed_keys_override = allowed_keys
         self._recent: dict[str, datetime] = {}
         self._closed_registry: dict[str, dict] | None = None
         self._primed = False
@@ -181,6 +184,7 @@ class EventVetoCloseExecutor:
             max_batch=max_batch,
             max_notional_ratio=self.notional_ratio,
             hard_cap=self.hard_cap,
+            allowed_keys=self._resolve_allowed_keys(),
         )
         self._prime_recent(moment)
 
@@ -506,6 +510,22 @@ class EventVetoCloseExecutor:
             return True
         return KILL_FILE.exists()
 
+    def _resolve_allowed_keys(self) -> set[str] | None:
+        """H4 白名单解析（SPEC §4.2）。
+
+        优先级：构造器显式覆盖 > env。
+        - 覆盖非 None → 用覆盖值（测试/注入优先）；
+        - env ``EVENT_VETO_CLOSE_WHITELIST`` 未设置 → None（生产：不过滤，全量 50-NN 逆向仓）；
+        - env 设置（含空串）→ 逗号分隔 ``inst_id:pos_side`` 解析为集合；
+          空串 → 空集合 → 零平仓（灰度武装前的安全默认）。
+        """
+        if self._allowed_keys_override is not None:
+            return set(self._allowed_keys_override)
+        raw = os.getenv("EVENT_VETO_CLOSE_WHITELIST")
+        if raw is None:
+            return None
+        return {part.strip() for part in raw.split(",") if part.strip()}
+
     def _execution_hint(self) -> dict:
         """读取 29 写入的 execution_hint（P1-11 节奏约束）；缺失/损坏 → {}。"""
         try:
@@ -575,10 +595,17 @@ def main(argv: list[str] | None = None) -> int:
         # 演练：只读状态与持仓，打印会平哪些仓，不触碰网关
         from position_ledger import PositionLedger  # noqa: PLC0415
 
-        view = EventVetoCloseExecutor(None, None)._load_view(datetime.now(timezone.utc))
+        probe = EventVetoCloseExecutor(None, None)
+        view = probe._load_view(datetime.now(timezone.utc))
         module = _load_close_intent()
         positions = PositionLedger().list_domain_positions(domain="50")
-        intents = module.enumerate_close_intents(view, positions) if module else []
+        intents = (
+            module.enumerate_close_intents(
+                view, positions, allowed_keys=probe._resolve_allowed_keys()
+            )
+            if module
+            else []
+        )
         print(
             json.dumps(
                 {"enforce": view.get("enforce"), "intents": intents}, ensure_ascii=False, indent=2

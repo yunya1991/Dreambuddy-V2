@@ -188,3 +188,47 @@ def test_cap_round_from_view_limits_round_notional():
         _view(execution_hint={"cap_round": 0.15}), _five_positions(), now=NOW
     )
     assert len(intents) == 1
+
+
+# ================================================================
+# H4：实盘平仓测试 position 白名单（SPEC §4.2 / 硬约束 H4）
+# 白名单键 = f"{inst_id}:{pos_side}"；None=不过滤（生产），空集=零平仓（安全默认）
+# ================================================================
+
+
+def test_allowed_keys_none_keeps_current_behavior():
+    """allowed_keys=None（默认）= 生产模式，不按白名单过滤，逆向仓照常命中。"""
+    intents = enumerate_close_intents(_view(), [_pos()], now=NOW, allowed_keys=None)
+    assert len(intents) == 1
+
+
+def test_allowed_keys_empty_set_blocks_every_position():
+    """白名单显式空集 → 零平仓意图（灰度/测试武装前的安全默认）。"""
+    positions = [_pos(inst_id="BTC-USDT-SWAP"), _pos(inst_id="ETH-USDT-SWAP")]
+    assert enumerate_close_intents(_view(), positions, now=NOW, allowed_keys=set()) == []
+
+
+def test_allowed_keys_keeps_only_whitelisted_positions():
+    """只放行白名单键命中的逆向持仓；非白名单逆向仓一律保留（不被平）。"""
+    whitelist = {"BTC-USDT-SWAP:short", "ETH-USDT-SWAP:short"}
+    positions = [
+        _pos(inst_id="BTC-USDT-SWAP", pos_side="short"),  # 命中
+        _pos(inst_id="ETH-USDT-SWAP", pos_side="short"),  # 命中
+        _pos(inst_id="SOL-USDT-SWAP", pos_side="short"),  # 逆向但不在白名单 → 保留
+    ]
+    intents = enumerate_close_intents(_view(), positions, now=NOW, allowed_keys=whitelist)
+    assert {item["symbol"] for item in intents} == {"BTC-USDT-SWAP", "ETH-USDT-SWAP"}
+    # SOL 逆向仓未被平
+    assert all(item["symbol"] != "SOL-USDT-SWAP" for item in intents)
+
+
+def test_allowed_keys_matches_inst_id_and_pos_side_jointly():
+    """同标的反向边不命中：白名单 BTC:short 不放行 BTC:long。"""
+    whitelist = {"BTC-USDT-SWAP:short"}
+    positions = [
+        _pos(inst_id="BTC-USDT-SWAP", pos_side="short"),  # 命中
+        _pos(inst_id="BTC-USDT-SWAP", pos_side="long"),  # 同向（target=long）本就保留
+    ]
+    intents = enumerate_close_intents(_view(), positions, now=NOW, allowed_keys=whitelist)
+    assert len(intents) == 1
+    assert intents[0]["pos_side"] == "short"

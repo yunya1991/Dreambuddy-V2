@@ -84,6 +84,7 @@ def enumerate_close_intents(
     managed_domain: str = "50",
     managed_symbols: Iterable[str] | None = None,
     tranche: int = 1,
+    allowed_keys: Iterable[str] | None = None,
 ) -> list[dict]:
     """返回待提交的平仓决策列表（已过滤、已排序、已限量）。
 
@@ -114,6 +115,8 @@ def enumerate_close_intents(
         max_notional_ratio = _as_float(hint.get("cap_round"), 0.0) or None
     cap_round = hint.get("cap_round")
     managed = {str(symbol) for symbol in (managed_symbols or [])}
+    # H4 白名单：None=不过滤（生产全量 50-NN）；set（含空集）= 只放行键 f"{inst_id}:{pos_side}"
+    whitelist = set(allowed_keys) if allowed_keys is not None else None
     date_tag = moment.strftime("%Y%m%d")
     position_rows = [row for row in positions or [] if isinstance(row, dict)]
     intents: list[dict] = []
@@ -126,6 +129,8 @@ def enumerate_close_intents(
         pos_side = str(position.get("pos_side") or position.get("direction") or "").lower()
         qty = _as_float(position.get("qty"))
         if not inst_id or pos_side not in POS_SIDES or qty <= 0:
+            continue
+        if whitelist is not None and f"{inst_id}:{pos_side}" not in whitelist:
             continue
 
         domain = str(position.get("domain") or "").strip()

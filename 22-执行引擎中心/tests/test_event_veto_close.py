@@ -311,3 +311,56 @@ def test_position_gone_before_submit_skips(tmp_path):
     assert out["results"][0]["skipped"] == "closed_by_sl"
     audit = (tmp_path / "event_gate_close_audit.jsonl").read_text(encoding="utf-8")
     assert "closed_by_sl" in audit
+
+
+# ================================================================
+# H4：实盘平仓测试 position 白名单（SPEC §4.2 / 硬约束 H4）
+# ================================================================
+
+
+def test_whitelist_env_allows_only_listed_positions(tmp_path, monkeypatch):
+    """EVENT_VETO_CLOSE_WHITELIST 命中的逆向仓才被平；非白名单逆向仓保留。
+
+    notional_ratio=None 关闭敞口限流，隔离白名单是唯一过滤器：
+    无白名单时两笔都该平（closed=2），有白名单只平 BTC（closed=1）。
+    """
+    monkeypatch.setenv("EVENT_VETO_CLOSE_WHITELIST", "BTC-USDT-SWAP:short")
+    positions = [
+        _position(inst_id="BTC-USDT-SWAP", pos_side="short"),  # 白名单内
+        _position(inst_id="ETH-USDT-SWAP", pos_side="short"),  # 逆向但不在白名单
+    ]
+    gateway = _Gateway()
+    executor = _executor(tmp_path, gateway, _Ledger(positions), notional_ratio=None)
+    out = executor.run_once(now=NOW)
+    assert out["closed"] == 1
+    assert len(gateway.calls) == 1
+    assert gateway.calls[0]["symbol"] == "BTC-USDT-SWAP"
+
+
+def test_whitelist_env_empty_value_blocks_all_positions(tmp_path, monkeypatch):
+    """env 设为空串 → 零平仓（灰度武装前安全默认）。"""
+    monkeypatch.setenv("EVENT_VETO_CLOSE_WHITELIST", "")
+    gateway = _Gateway()
+    executor = _executor(tmp_path, gateway, _Ledger([_position()]))
+    out = executor.run_once(now=NOW)
+    assert out["closed"] == 0
+    assert gateway.calls == []
+
+
+def test_whitelist_env_unset_filters_nothing(tmp_path, monkeypatch):
+    """env 未设置 → 生产模式，不按白名单过滤（行为不变）。"""
+    monkeypatch.delenv("EVENT_VETO_CLOSE_WHITELIST", raising=False)
+    gateway = _Gateway()
+    executor = _executor(tmp_path, gateway, _Ledger([_position()]))
+    out = executor.run_once(now=NOW)
+    assert out["closed"] == 1
+
+
+def test_allowed_keys_constructor_override_takes_precedence(tmp_path, monkeypatch):
+    """构造器显式 allowed_keys 覆盖 env（测试注入优先）。"""
+    monkeypatch.setenv("EVENT_VETO_CLOSE_WHITELIST", "BTC-USDT-SWAP:short")
+    gateway = _Gateway()
+    executor = _executor(tmp_path, gateway, _Ledger([_position()]), allowed_keys=set())
+    out = executor.run_once(now=NOW)
+    assert out["closed"] == 0
+    assert gateway.calls == []
