@@ -53,6 +53,15 @@ GENE_DATA_ROOT = _HERE / "dreambuddy_evolution" / "gene_data"
 DEFAULT_SYMBOLS = SNAPSHOT_ANCHORS
 DEFAULT_EXEC_TAGS = ("23-evolution", "evolution", "event_arbitrage")
 
+# D-2: 巡检统计 — light_* 是轻仓开仓，应计入 opened 而非 waited
+_OPENED_ACTIONS = {"long", "short", "light_long", "light_short"}
+
+
+def _action_is_opened(action: str) -> bool:
+    """判断决策动作是否产生开仓信号（含 light 轻仓），用于巡检统计分类."""
+    return str(action or "").strip().lower() in _OPENED_ACTIONS
+
+
 _STOP = False
 
 
@@ -313,7 +322,7 @@ class EntryRunner:
                 continue
 
             _action = str((result or {}).get("action") or "WAIT")
-            if _action in ("long", "short"):
+            if _action_is_opened(_action):
                 _opened += 1
             else:
                 _waited += 1

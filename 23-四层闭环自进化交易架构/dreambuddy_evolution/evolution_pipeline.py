@@ -991,10 +991,23 @@ class EvolutionPipeline:
                         forecast = dr_result.get("forecast", [])
                         min_res = float(dr_result.get("min_resistance", 0.5))
                         current_price = float(np.asarray(price_path[-1]).item())
+                        _mr_path = dr_result.get("min_resistance_path")
+                        # B1: shadow 记录 forecast 与最小阻力方向分歧（开关 off 也落盘）
+                        # _log_dr_direction_shadow 内部已 FAIL-OPEN，无需再包 try
+                        self._log_dr_direction_shadow(
+                            current_price=current_price,
+                            forecast_dir=EvolutionPipeline._direction_from_forecast(
+                                current_price, forecast
+                            ),
+                            path_dir=EvolutionPipeline._direction_from_resistance_path(
+                                current_price, _mr_path
+                            ),
+                            market_data=market_data,
+                        )
                         dr_dir = EvolutionPipeline._resolve_dr_direction(
                             current_price,
                             forecast,
-                            dr_result.get("min_resistance_path"),
+                            _mr_path,
                         )
                         if isinstance(forecast, (list, np.ndarray)) and len(forecast) > 0:
                             end_price = float(np.asarray(forecast[-1]).item())
@@ -1949,6 +1962,70 @@ class EvolutionPipeline:
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
         except Exception:
             pass
+
+    def _log_dr_direction_shadow(
+        self,
+        current_price: float,
+        forecast_dir: str,
+        path_dir: str,
+        market_data: dict | None,
+        ledger_path: str | Path | None = None,
+    ) -> None:
+        """B1: 记录 forecast 方向与最小阻力路径方向的分歧（FAIL-OPEN）。
+
+        开关 enable_dr_direction_from_hjb 关闭时也要落盘——否则最小阻力方向被
+        静默丢弃，永远无法累积切开关的命中率证据，D7 裁决②无法落地。
+        """
+        try:
+            import time
+
+            from dreambuddy_evolution.agi_config import get_switch
+
+            switch_on = bool(get_switch("enable_dr_direction_from_hjb", False))
+            path_directional = path_dir in ("long", "short")
+            forecast_directional = forecast_dir in ("long", "short")
+            agreed = path_directional and forecast_directional and path_dir == forecast_dir
+            path = (
+                Path(ledger_path)
+                if ledger_path
+                else Path(__file__).resolve().parent / "gene_data" / "dr_direction_shadow.jsonl"
+            )
+            path.parent.mkdir(parents=True, exist_ok=True)
+            record = {
+                "ts": time.time(),
+                "symbol": str((market_data or {}).get("symbol", "")),
+                "current_price": float(current_price),
+                "forecast_dir": forecast_dir,
+                "path_dir": path_dir,
+                "switch_enabled": switch_on,
+                "path_directional": path_directional,
+                "forecast_directional": forecast_directional,
+                "agreed": agreed,
+                "divergent": (
+                    path_directional and forecast_directional and path_dir != forecast_dir
+                ),
+            }
+            with path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except Exception as e:
+            logger.debug("[FO] dr direction shadow fail: %s", e)
+
+    @staticmethod
+    def _direction_from_forecast(current_price: float, forecast: Any) -> str:
+        """B1: 从 forecast 末端相对当前价推导方向（阈值 1%，与 _resolve_dr_direction 一致）."""
+        try:
+            if isinstance(forecast, (list, np.ndarray)) and len(forecast) > 0:
+                end_price = float(np.asarray(forecast[-1]).item())
+                if current_price <= 0 or not np.isfinite(end_price):
+                    return "neutral"
+                move = (end_price - float(current_price)) / float(current_price)
+                if move > 0.01:
+                    return "long"
+                if move < -0.01:
+                    return "short"
+        except Exception as e:
+            logger.debug("[FO] direction from forecast fail: %s", e)
+        return "neutral"
 
     @staticmethod
     def _direction_from_resistance_path(current_price: float, path: Any) -> str:

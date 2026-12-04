@@ -44,7 +44,8 @@ _DEFAULT_CONFIG: dict[str, Any] = {
     "tp_floor_pct": 0.12,
 }
 
-_LONG_ALIASES = {"long", "buy", "up", "open_long"}
+_LONG_ALIASES = {"long", "buy", "up", "open_long", "light_long"}
+_SHORT_ALIASES = {"short", "sell", "down", "open_short", "light_short"}
 _SHORT_ONLY = "SHORT_ONLY"
 _LONG_ONLY = "LONG_ONLY"
 _FREEZE = "FREEZE"
@@ -164,7 +165,13 @@ class EvolutionEntryLoop:
 
     @staticmethod
     def _direction(action: str) -> str:
-        return "long" if str(action or "").strip().lower() in _LONG_ALIASES else "short"
+        # D-2: light_long/light_short 必须归到正确方向，否则方向配额闸门判错边
+        _a = str(action or "").strip().lower()
+        if _a in _LONG_ALIASES:
+            return "long"
+        if _a in _SHORT_ALIASES:
+            return "short"
+        return "short"
 
     @staticmethod
     def _kline_last_price(kline: dict[str, Any] | None) -> float:

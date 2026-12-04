@@ -1,7 +1,32 @@
 # 23-四层闭环自进化交易架构 — 变更日志
 
-> **版本**: v1.42 | **更新日期**: 2026-12-05
+> **版本**: v1.43 | **更新日期**: 2026-12-05
 > **定位**: 模块级变更日志，对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
+
+---
+
+## [v1.43] - 2026-12-05 (文档过期表述同步 + D7 shadow 证据 + light_* 契约修复)
+
+### 变更
+
+- **文档同步**：`ARCH-20261204` 升 v0.8，修正 §15.5/§16 与已落地事实不符的过期表述
+  （§16 开头"本轮不改生产代码"、C1/C3/C5 修复前状态、§16.4 标题、文件头状态等）；
+  新增"遗留未完成项"表，显式记录 B1/B7/D-2/D-3/D-4。
+- **B1 D7 shadow 证据链**：`evolution_pipeline` 新增 `_direction_from_forecast` 与
+  `_log_dr_direction_shadow`；dr 分支在调用 `_resolve_dr_direction` 前落盘
+  `gene_data/dr_direction_shadow.jsonl`，记录 forecast_dir / path_dir / 开关状态 /
+  是否分歧。**开关默认 off 时也记录**，解决最小阻力方向被静默丢弃、无法累积切开关
+  命中率证据的问题（FAIL-OPEN，不阻塞决策）。
+- **D-2 light_* 契约 bug**：
+  - `entry_loop._direction` 的 `_LONG_ALIASES` 补 `light_long`，新增 `_SHORT_ALIASES`
+    显式判断 —— 修复 `light_long` 被错判为 `short` 的方向错误。
+  - `entry_runner` 新增 `_action_is_opened`，巡检统计把 `light_long`/`light_short`
+    计入 opened，不再误计入 waited。
+
+### 测试
+
+- 新增 `test_d7_shadow_logging.py`（4 项）、`test_light_action_contract.py`（2 项）。
+- `test_d7_direction_authority.py` / `test_entry_runner.py` 等回归通过。
 
 ---
 
