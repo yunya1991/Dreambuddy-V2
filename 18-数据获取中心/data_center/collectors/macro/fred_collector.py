@@ -42,6 +42,9 @@ class FredCollector(BaseCollector):
         "WTREGEN",  # Treasury General Account（TGA 余额，流动性通道）
         "JTSQUR",  # JOLTS 离职率（领先信号）
         "JTSJOL",  # JOLTS 职位空缺
+        # B 阶段劳动力市场分项（SPEC-29 §5.2 nfp.unemployment_participation）
+        "UNRATE",  # 失业率
+        "CIVPART",  # 劳动参与率
     )
 
     def __init__(self, config: dict | None = None):

@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from event_driven.macro_calendar_source import MacroCalendarSource
 from event_driven.macro_event_source import MacroEventSource
+from event_driven.rate_expectation_chain import evaluate_macro
 from scenario_lab import CATEGORIES, SCENARIOS, coverage, run_all, run_scenario
 
 FULL = [s for s in SCENARIOS if s.support == "full"]
@@ -111,3 +112,109 @@ class TestGateContract:
         assert payload["open_block"]["mode"] == "none"
         assert payload["component"]["direction"] == "long"
         assert "crypto_l1l2" in payload["view"]
+
+
+# ---------------------------------------------------------------------------
+# 新通道语义锁定（B 阶段 batch：初请 4w 拐点 / JOLTS 离职率留痕 / 流动性通道 / NFP 供给改善）
+# 所有新字段均为可选，缺失时必须回退到原 surprise_z 逻辑（零回归）。
+# ---------------------------------------------------------------------------
+def _post_ctx(event_type: str, **kw):
+    ctx = {
+        "event_type": event_type,
+        "phase": "repricing",
+        "regime": "policy_dominant",
+        "expected": 3.1,
+        "previous": 3.0,
+        "prob_change_7d": 0.3,
+        "dfii10_delta_5d_bp": 2.0,
+        "cross_asset": {"gold_z": 0.3, "dxy_z": 0.2},
+    }
+    ctx.update(kw)
+    return ctx
+
+
+class TestNewChannelSemantics:
+    def test_claims_four_week_avg_turn_sign(self):
+        up = evaluate_macro(
+            _post_ctx(
+                "jobless_claims",
+                actual=240,
+                surprise_z=1.2,
+                claims_4w_avg=240.0,
+                claims_4w_avg_prev=210.0,
+            )
+        )
+        assert up.direction == "long"  # 初请升 = 劳动力走弱 = 宽松 = 利多
+        assert up.reason == "claims_4w_turn"
+        down = evaluate_macro(
+            _post_ctx(
+                "jobless_claims",
+                actual=180,
+                surprise_z=-1.2,
+                claims_4w_avg=180.0,
+                claims_4w_avg_prev=210.0,
+            )
+        )
+        assert down.direction == "short"
+        assert down.reason == "claims_4w_turn"
+
+    def test_claims_without_four_week_field_falls_back(self):
+        """缺 4w 字段时回退原逻辑：单周强信号仍按 surprise_z 定向（claims.strong_policy 不变）。"""
+        v = evaluate_macro(_post_ctx("jobless_claims", actual=260, surprise_z=-1.6))
+        assert v.direction == "long"
+        assert v.reason == "post_event_surprise"
+
+    def test_liquidity_channel_tga_rrp_walcl(self):
+        tga_up = evaluate_macro(
+            _post_ctx("tga", actual=800, surprise_z=1.0, tga_balance=800, tga_balance_prev=600)
+        )
+        assert tga_up.direction == "short"  # TGA 重建抽准备金 = 利空
+        assert tga_up.reason == "liquidity_channel"
+        rrp_down = evaluate_macro(
+            _post_ctx("rrp", actual=0, surprise_z=-1.0, rrp_balance=0, rrp_balance_prev=300)
+        )
+        assert rrp_down.direction == "long"  # RRP 耗尽释放 = 利多
+        assert rrp_down.reason == "liquidity_channel"
+        walcl_up = evaluate_macro(
+            _post_ctx("qra", actual=100, surprise_z=0.0, walcl=9000, walcl_prev=8000)
+        )
+        assert walcl_up.direction == "long"  # 扩表 = 利多
+
+    def test_liquidity_event_without_balance_fields_falls_back(self):
+        """流动性事件缺余额字段时回退默认 surprise_z（qra/auction gap 行为不变）。"""
+        v = evaluate_macro(_post_ctx("qra", actual=120, surprise_z=1.5))
+        assert v.direction == "short"
+        assert v.reason == "post_event_surprise"  # 未走 liquidity_channel
+
+    def test_nfp_labor_supply_improvement(self):
+        v = evaluate_macro(
+            _post_ctx(
+                "nfp",
+                actual=100,
+                surprise_z=-0.8,
+                unemployment_rate=4.2,
+                unemployment_rate_prev=4.0,
+                participation_rate=62.0,
+                participation_rate_prev=61.8,
+            )
+        )
+        assert v.direction == "long"
+        assert v.reason == "labor_supply_easing"
+        assert any("labor_supply_improvement" in t for t in v.chain_trace)
+
+    def test_nfp_without_participation_field_falls_back(self):
+        """缺参与率字段时不触发供给改善分支，回退默认逻辑（nfp.strong_policy 不变）。"""
+        v = evaluate_macro(
+            _post_ctx(
+                "nfp", actual=330, surprise_z=1.8, unemployment_rate=4.2, unemployment_rate_prev=4.0
+            )
+        )
+        assert v.reason == "post_event_surprise"
+
+    def test_jolts_quit_rate_traced_but_reference_only(self):
+        v = evaluate_macro(
+            _post_ctx("jolts", actual=9000, surprise_z=-1.2, quit_rate=2.0, quit_rate_prev=2.3)
+        )
+        assert v.direction == "neutral"
+        assert v.reason == "reference_only"
+        assert any("quit_rate" in t for t in v.chain_trace)

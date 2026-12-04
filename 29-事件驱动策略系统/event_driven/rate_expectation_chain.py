@@ -36,6 +36,8 @@ RELEASE_HOLD_MINUTES = 20.0  # actual 缺失时 release 只封锁这段时间，
 PCE_STRENGTH_DISCOUNT = 0.85  # PCE 已被 CPI/PPI 部分定价，同 |z| 强度必须低于 CPI
 # 不作独立方向源（SPEC §5.2）：ADP 与 NFP 口径背离、JOLTS 看离职率分项、ISM 总指数不能单独映射
 REFERENCE_ONLY_EVENTS = frozenset({"adp", "jolts", "ism"})
+# 流动性通道事件（SPEC §5.2：与利率通道并列，读 TGA/RRP/联储表余额驱动）
+LIQUIDITY_EVENTS = frozenset({"tga", "rrp", "qra", "auction"})
 
 # M5：只对这些桶做开仓拦截；观察桶只产方向供审计，不拦
 RISK_BUCKETS = ("crypto_l1l2", "crypto_l3l4", "us_index", "us_etf", "us_stock")
@@ -241,6 +243,59 @@ def _pre_event(ctx, trace, event_type, phase, regime, expected) -> MacroView:
     )
 
 
+# ---------------------------------------------------------------- 流动性通道
+def _liquidity_view(ctx, trace, event_type, phase, regime) -> MacroView | None:
+    """TGA/RRP/联储表余额 → 准备金流动性 → 风险资产方向（SPEC §5.2，与利率通道并列）。
+
+    对风险资产的口径：TGA 升 = 抽准备金 = 利空；RRP 降 = 释放流动性 = 利多；
+    WALCL 升 = 扩表/QT 放缓 = 利多。任一余额对缺失则该项不计；全缺返回 None，
+    回退到默认 surprise_z 逻辑（向后兼容，旧场景行为不变）。
+    """
+    contribs: list[float] = []
+    parts: list[str] = []
+
+    tga = _f(ctx.get("tga_balance"))
+    tga_prev = _f(ctx.get("tga_balance_prev"))
+    if tga is not None and tga_prev is not None and tga_prev > 0:
+        c = -(tga - tga_prev) / tga_prev  # 升 = 抽走 = 负
+        contribs.append(c)
+        parts.append(f"tgaΔ={c:+.3f}")
+
+    rrp = _f(ctx.get("rrp_balance"))
+    rrp_prev = _f(ctx.get("rrp_balance_prev"))
+    if rrp is not None and rrp_prev is not None and rrp_prev > 0:
+        c = -(rrp - rrp_prev) / rrp_prev  # 降 = 释放 = 正
+        contribs.append(c)
+        parts.append(f"rrpΔ={c:+.3f}")
+
+    walcl = _f(ctx.get("walcl"))
+    walcl_prev = _f(ctx.get("walcl_prev"))
+    if walcl is not None and walcl_prev is not None and walcl_prev > 0:
+        c = 0.7 * (walcl - walcl_prev) / walcl_prev  # 扩表 = 正（慢变量权重 0.7）
+        contribs.append(c)
+        parts.append(f"walclΔ={c:+.3f}")
+
+    if not contribs:
+        return None
+    score = sum(contribs)
+    direction = "long" if score > 0 else ("short" if score < 0 else "neutral")
+    strength = (
+        0.0 if direction == "neutral" else min(0.85, 0.45 + 0.35 * min(1.0, abs(score) * 8.0))
+    )
+    trace.append(f"liquidity_channel: {' '.join(parts)} → score={score:+.3f} {direction}")
+    return MacroView(
+        direction=direction,
+        strength=round(strength, 4),
+        confidence=0.6,
+        open_block="none",
+        reason="liquidity_channel",
+        event_type=event_type,
+        phase=phase,
+        regime=regime,
+        chain_trace=tuple(trace),
+    )
+
+
 # ---------------------------------------------------------------- 事后
 def _post_event(ctx, trace, event_type, phase, regime, surprise_z) -> MacroView:
     if surprise_z is None:
@@ -248,12 +303,21 @@ def _post_event(ctx, trace, event_type, phase, regime, surprise_z) -> MacroView:
         return _neutral("no_consensus", ctx, trace, confidence=0.3)
     trace.append(f"actual_surprise_z={surprise_z:+.2f}")
 
+    # 流动性通道：余额数据优先于 surprise_z 驱动（SPEC §5.2，与利率通道并列）
+    if event_type in LIQUIDITY_EVENTS:
+        liq = _liquidity_view(ctx, trace, event_type, phase, regime)
+        if liq is not None:
+            return liq
+
     if abs(surprise_z) < IN_LINE_Z:
         trace.append("in_line_print → open_block=both（符合预期不是可操作信号）")
         return _neutral("in_line_print", ctx, trace, confidence=0.4)
 
     if event_type in REFERENCE_ONLY_EVENTS:
         # ADP/JOLTS/ISM 总指数不作独立方向源：只留痕，不定向也不封锁
+        qr = _f(ctx.get("quit_rate"))
+        if qr is not None:
+            trace.append(f"quit_rate={qr:.2f} consumed（领先指标，reference_only 不独立定向）")
         trace.append(f"{event_type}=reference_only → 不作独立方向源（SPEC §5.2）")
         return MacroView(
             direction="neutral",
@@ -266,6 +330,49 @@ def _post_event(ctx, trace, event_type, phase, regime, surprise_z) -> MacroView:
             regime=regime,
             chain_trace=tuple(trace),
         )
+
+    # 初请 4 周均值拐点：单周噪声不构成趋势信号，4 周均值转向才驱动（SPEC §5.2）
+    if event_type == "jobless_claims":
+        avg = _f(ctx.get("claims_4w_avg"))
+        prev = _f(ctx.get("claims_4w_avg_prev"))
+        if avg is not None and prev is not None and avg != prev:
+            direction = "long" if avg > prev else "short"  # 初请升 = 劳动力走弱 = 宽松 = 利多
+            strength = min(0.8, 0.45 + 0.25 * min(1.0, abs(avg - prev) / max(prev, 1.0)))
+            trace.append(f"claims_4w_turn avg={avg:.0f} prev={prev:.0f} → {direction}")
+            return MacroView(
+                direction=direction,
+                strength=round(strength, 4),
+                confidence=0.6,
+                open_block="none",
+                reason="claims_4w_turn",
+                event_type=event_type,
+                phase=phase,
+                regime=regime,
+                chain_trace=tuple(trace),
+            )
+
+    # NFP：失业率与参与率同升 = 劳动力供给改善（非需求走弱），降权并留痕（SPEC §5.2）
+    if event_type == "nfp":
+        ur = _f(ctx.get("unemployment_rate"))
+        ur_prev = _f(ctx.get("unemployment_rate_prev"))
+        pr = _f(ctx.get("participation_rate"))
+        pr_prev = _f(ctx.get("participation_rate_prev"))
+        if all(v is not None for v in (ur, ur_prev, pr, pr_prev)) and ur > ur_prev and pr > pr_prev:
+            trace.append("labor_supply_improvement（ur & pr 同升 = 供给改善，非需求走弱）")
+            direction = "short" if surprise_z > 0 else "long"
+            strength = min(0.7, 0.4 + 0.15 * abs(surprise_z))
+            trace.append(f"direction={direction} strength={strength:.2f}")
+            return MacroView(
+                direction=direction,
+                strength=round(strength, 4),
+                confidence=0.6,
+                open_block="none",
+                reason="labor_supply_easing",
+                event_type=event_type,
+                phase=phase,
+                regime=regime,
+                chain_trace=tuple(trace),
+            )
 
     if event_type in GROWTH_EVENTS and regime == "growth_dominant":
         # 增长主导期：数据强 = 盈利支撑（利多），数据弱 = 衰退（利空）

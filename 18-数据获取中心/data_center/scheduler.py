@@ -399,7 +399,7 @@ class CollectionScheduler:
                 )
             )
         # ── B 阶段 gap 数据（SPEC-29 §5.2）：初请/TGA/JOLTS 离职率与职位空缺，1h ──
-        for s in ("ICSA", "WTREGEN", "JTSQUR", "JTSJOL"):
+        for s in ("ICSA", "WTREGEN", "JTSQUR", "JTSJOL", "UNRATE", "CIVPART"):
             tasks.append(
                 CollectionTask(
                     name=f"fred_{s.lower()}",

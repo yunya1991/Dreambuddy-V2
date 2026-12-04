@@ -94,6 +94,8 @@ class MacroDalContext:
         now = self.now_fn()
         now_ts = now.timestamp()
         out: dict = {"context_as_of": now.isoformat()}
+        # B 阶段语义字段（fail-open：缺数据则不注入，推理链回退原 surprise_z 逻辑）
+        self._inject_semantic(release, out, now)
         # 事后重定价：actual 只在公布后消费（H8），σ 用历史 surprise 标准化
         if release is not None and str(phase) in (
             "release",
@@ -140,6 +142,64 @@ class MacroDalContext:
         if t10yie and (now_ts - t10yie[-1][0]) / 3600.0 <= self.fred_max_age_h:
             out["t10yie"] = t10yie[-1][1]
         return out
+
+    # ---------------------------------------------------------- B 阶段语义字段
+    def _inject_semantic(self, release, out: dict, now: datetime) -> None:
+        """按 event_type 从 mm_metrics 注入语义字段（fail-open：缺数据不注入）。
+
+        对应推理链可选分支：初请 4w 拐点 / JOLTS 离职率 / 流动性通道 / NFP 供给改善。
+        字段缺失时推理链自动回退原 surprise_z 逻辑，零回归。
+        """
+        et = str(getattr(release, "event_type", "") or "").lower() if release else ""
+        if not et:
+            return
+        since = now - timedelta(days=400)
+        if et == "jobless_claims":
+            avg, prev_avg = self._rolling_mean("ICSA", 4, since)
+            if avg is not None:
+                out["claims_4w_avg"] = round(avg, 1)
+            if prev_avg is not None:
+                out["claims_4w_avg_prev"] = round(prev_avg, 1)
+        elif et == "jolts":
+            self._inject_pair(out, "JTSQUR", since, "quit_rate", "quit_rate_prev")
+        elif et == "tga":
+            self._inject_pair(out, "WTREGEN", since, "tga_balance", "tga_balance_prev")
+        elif et == "rrp":
+            self._inject_pair(out, "RRPONTSYD", since, "rrp_balance", "rrp_balance_prev")
+        elif et in ("qra", "auction"):
+            self._inject_pair(out, "WALCL", since, "walcl", "walcl_prev")
+            self._inject_pair(out, "WTREGEN", since, "tga_balance", "tga_balance_prev")
+            self._inject_pair(out, "RRPONTSYD", since, "rrp_balance", "rrp_balance_prev")
+        elif et == "nfp":
+            self._inject_pair(out, "UNRATE", since, "unemployment_rate", "unemployment_rate_prev")
+            self._inject_pair(
+                out, "CIVPART", since, "participation_rate", "participation_rate_prev"
+            )
+
+    def _inject_pair(
+        self, out: dict, sub_category: str, since: datetime, key_latest: str, key_prev: str
+    ) -> None:
+        latest, prev = self._last_two(sub_category, "value", since)
+        if latest is not None:
+            out[key_latest] = latest
+        if prev is not None:
+            out[key_prev] = prev
+
+    def _last_two(self, sub_category: str, metric_name: str, since: datetime):
+        pts = self._series(sub_category, metric_name, since)
+        if len(pts) < 2:
+            return None, None
+        return pts[-1][1], pts[-2][1]
+
+    def _rolling_mean(self, sub_category: str, window: int, since: datetime):
+        pts = self._series(sub_category, "value", since)
+        if len(pts) < window:
+            return None, None
+        avg = sum(p[1] for p in pts[-window:]) / window
+        prev_avg = None
+        if len(pts) >= 2 * window:
+            prev_avg = sum(p[1] for p in pts[-2 * window : -window]) / window
+        return avg, prev_avg
 
     # ---------------------------------------------------------- 事后 actual
     def _add_post_event(self, release, out: dict) -> None:

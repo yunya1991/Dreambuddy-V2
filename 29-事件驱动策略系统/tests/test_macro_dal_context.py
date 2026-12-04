@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 from event_driven.macro_calendar_source import MacroCalendarSource, MacroRelease
@@ -194,3 +195,79 @@ class TestEndToEnd:
         assert payload["component"]["strength"] >= 0.85  # 概率 + 实际利率双确认
         assert payload["open_block"]["mode"] == "none"
         assert "crypto_l1l2" in payload["view"]
+
+
+class TestSemanticInjection:
+    """B 阶段语义字段：按 event_type 从 mm_metrics 注入，缺数据 fail-open。"""
+
+    @staticmethod
+    def _rows(sub_category: str, values: list[float]):
+        """values 从旧到新，每周一条（宏观数据足够稀疏，落在 400 天窗口内）。"""
+        rows = []
+        n = len(values)
+        for i, v in enumerate(values):
+            ts = int((NOW - timedelta(days=7 * (n - 1 - i))).timestamp())
+            rows.append((sub_category, "value", float(v), ts))
+        return rows
+
+    def test_nfp_injects_unemployment_and_participation(self, tmp_path):
+        db = tmp_path / "m.db"
+        _mk_db(
+            db,
+            self._rows("UNRATE", [4.0, 4.2]) + self._rows("CIVPART", [61.8, 62.0]),
+            source="fred",
+        )
+        out = _ctx(db)(SimpleNamespace(event_type="nfp"), "pre_event")
+        assert out["unemployment_rate"] == 4.2
+        assert out["unemployment_rate_prev"] == 4.0
+        assert out["participation_rate"] == 62.0
+        assert out["participation_rate_prev"] == 61.8
+
+    def test_jobless_claims_injects_four_week_mean(self, tmp_path):
+        db = tmp_path / "m.db"
+        # 前 4 周=200，后 4 周=240 → avg=240，prev_avg=200
+        _mk_db(db, self._rows("ICSA", [200, 200, 200, 200, 240, 240, 240, 240]), source="fred")
+        out = _ctx(db)(SimpleNamespace(event_type="jobless_claims"), "pre_event")
+        assert out["claims_4w_avg"] == 240.0
+        assert out["claims_4w_avg_prev"] == 200.0
+
+    def test_jolts_injects_quit_rate_pair(self, tmp_path):
+        db = tmp_path / "m.db"
+        _mk_db(db, self._rows("JTSQUR", [2.3, 2.0]), source="fred")
+        out = _ctx(db)(SimpleNamespace(event_type="jolts"), "pre_event")
+        assert out["quit_rate"] == 2.0
+        assert out["quit_rate_prev"] == 2.3
+
+    def test_tga_injects_balance_pair(self, tmp_path):
+        db = tmp_path / "m.db"
+        _mk_db(db, self._rows("WTREGEN", [600, 800]), source="fred")
+        out = _ctx(db)(SimpleNamespace(event_type="tga"), "pre_event")
+        assert out["tga_balance"] == 800
+        assert out["tga_balance_prev"] == 600
+
+    def test_rrp_injects_balance_pair(self, tmp_path):
+        db = tmp_path / "m.db"
+        _mk_db(db, self._rows("RRPONTSYD", [300, 0]), source="fred")
+        out = _ctx(db)(SimpleNamespace(event_type="rrp"), "pre_event")
+        assert out["rrp_balance"] == 0
+        assert out["rrp_balance_prev"] == 300
+
+    def test_fail_open_when_series_missing(self, tmp_path):
+        db = tmp_path / "m.db"
+        _mk_db(db, [], source="fred")
+        out = _ctx(db)(SimpleNamespace(event_type="nfp"), "pre_event")
+        assert "unemployment_rate" not in out
+        assert "participation_rate" not in out
+
+    def test_irrelevant_event_type_not_injected(self, tmp_path):
+        db = tmp_path / "m.db"
+        _mk_db(db, self._rows("UNRATE", [4.0, 4.2]) + self._rows("ICSA", [200, 240]), source="fred")
+        out = _ctx(db)(SimpleNamespace(event_type="cpi"), "pre_event")
+        for key in (
+            "unemployment_rate",
+            "claims_4w_avg",
+            "quit_rate",
+            "tga_balance",
+            "rrp_balance",
+        ):
+            assert key not in out

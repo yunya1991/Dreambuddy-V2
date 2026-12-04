@@ -18,7 +18,8 @@ def _make_series():
 
 
 def test_series_registered_matches_flow_collector_plus_five_domain():
-    # 原有 4 序列 + 易经五维 6 个 + PAYEMS + B 阶段 gap 数据 4 个（ICSA 初请/WTREGEN TGA/JTSQUR 离职率/JTSJOL 职位空缺）
+    # 原有 4 序列 + 易经五维 6 个 + PAYEMS + B 阶段 gap 数据 4 个（ICSA/WTREGEN/JTSQUR/JTSJOL）
+    # + 劳动力市场分项 2 个（UNRATE 失业率 / CIVPART 参与率，支撑 nfp.unemployment_participation）
     assert set(FredCollector.SERIES) == {
         "FEDFUNDS",
         "RRPONTSYD",
@@ -35,6 +36,8 @@ def test_series_registered_matches_flow_collector_plus_five_domain():
         "WTREGEN",
         "JTSQUR",
         "JTSJOL",
+        "UNRATE",
+        "CIVPART",
     }
 
 
