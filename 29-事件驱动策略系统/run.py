@@ -160,26 +160,22 @@ def cmd_gate(args) -> None:
             context_provider=MacroDalContext(),  # FedWatch Δprob + DFII10（只读 DAL）
         )
         raw_macro_provider = macro_source.evaluate_gate_view
-        # live 武装开关：未设 EVENT_GATE_MACRO_LIVE=1 时宏观轨只审计，不拦不平。
-        # 原因：A7 利率预期/consensus 数据未补齐前会持续低置信，直接 live 会常态化双向禁开。
-        if mode == "live" and str(os.environ.get("EVENT_GATE_MACRO_LIVE", "0")).lower() not in {
-            "1",
-            "on",
-            "true",
-            "yes",
-        }:
+        # 武装档位（仅 live 生效）：
+        #   EVENT_GATE_MACRO_LIVE=1            → 方向 + open_block 全生效（保留旧语义）
+        #   EVENT_GATE_MACRO_OPEN_BLOCK_LIVE=1 → 仅 open_block 真实拦截，方向只审计（先拒绝开仓）
+        #   都未设（默认）                      → 只审计，不拦不平
+        # 原因：A7 数据未补齐前会持续低置信，直接全量 live 会常态化双向禁开。
+        from event_driven.macro_arming import resolve_macro_provider  # noqa: PLC0415
 
-            def macro_provider(moment):  # type: ignore[no-redef]
-                payload = dict(raw_macro_provider(moment))
-                component = dict(payload.get("component") or {})
-                component["audit_only"] = True
-                payload["component"] = component
-                payload["view"] = {}
-                payload["open_block"] = {"mode": "none", "reason": "macro_live_not_armed"}
-                return payload
+        def _env_on(name: str) -> bool:
+            return str(os.environ.get(name, "0")).lower() in {"1", "on", "true", "yes"}
 
-        else:
-            macro_provider = raw_macro_provider
+        macro_provider = resolve_macro_provider(
+            raw_macro_provider,
+            mode=mode,
+            macro_live=_env_on("EVENT_GATE_MACRO_LIVE"),
+            open_block_live=_env_on("EVENT_GATE_MACRO_OPEN_BLOCK_LIVE"),
+        )
 
     sector_enabled = str(os.environ.get("EVENT_SECTOR_VETO", "1")).lower() not in {
         "0",

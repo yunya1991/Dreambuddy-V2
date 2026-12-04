@@ -366,6 +366,78 @@ def test_allowed_keys_constructor_override_takes_precedence(tmp_path, monkeypatc
     assert gateway.calls == []
 
 
+# ---------------------------------------------------------------- 影子模式（P2：平仓仍影子验证）
+
+
+def _shadow_executor(tmp_path, gateway, ledger, **kwargs):
+    """带 shadow 路径的执行器：影子记录写独立 jsonl，不触碰正式 closes。"""
+    return EventVetoCloseExecutor(
+        gateway,
+        ledger,
+        state_path=_state_file(tmp_path),
+        closes_path=tmp_path / "event_gate_closes.jsonl",
+        audit_path=tmp_path / "event_gate_close_audit.jsonl",
+        shadow_path=tmp_path / "event_gate_close_shadow.jsonl",
+        alert_fn=_recorder([]),
+        sleep_fn=lambda _s: None,
+        **kwargs,
+    )
+
+
+def test_shadow_mode_records_would_close_without_submitting(tmp_path, monkeypatch):
+    """EVENT_VETO_CLOSE_SHADOW=1：枚举 would-close 写影子日志，绝不提交订单。"""
+    monkeypatch.setenv("EVENT_VETO_CLOSE_SHADOW", "1")
+    monkeypatch.delenv("EVENT_VETO_CLOSE_INJECT_VIEW", raising=False)
+    monkeypatch.delenv("EVENT_VETO_CLOSE_WHITELIST", raising=False)
+    gateway = _Gateway()
+    executor = _shadow_executor(tmp_path, gateway, _Ledger([_position()]))
+
+    out = executor.run_once(now=NOW)
+
+    assert out["shadow"] is True
+    assert out["would_close"] == 1
+    assert gateway.calls == []
+    shadow_lines = (
+        (tmp_path / "event_gate_close_shadow.jsonl").read_text(encoding="utf-8").splitlines()
+    )
+    assert len(shadow_lines) == 1
+    record = json.loads(shadow_lines[0])
+    assert record["symbol"] == "BTC-USDT-SWAP"
+    assert record["pos_side"] == "short"
+    assert record["qty"] == 3.0
+    assert record["shadow"] is True
+    # 影子模式不写正式平仓留痕
+    assert not (tmp_path / "event_gate_closes.jsonl").exists()
+
+
+def test_shadow_mode_ignores_whitelist(tmp_path, monkeypatch):
+    """影子模式只观察：即使白名单空串（生产零平仓），仍记录 would-close。"""
+    monkeypatch.setenv("EVENT_VETO_CLOSE_SHADOW", "1")
+    monkeypatch.setenv("EVENT_VETO_CLOSE_WHITELIST", "")
+    gateway = _Gateway()
+    executor = _shadow_executor(tmp_path, gateway, _Ledger([_position()]))
+
+    out = executor.run_once(now=NOW)
+
+    assert out["shadow"] is True
+    assert out["would_close"] == 1
+    assert gateway.calls == []
+
+
+def test_shadow_disabled_by_default(tmp_path, monkeypatch):
+    """未设 shadow env → 行为不变：白名单空串零平仓，且不产生影子文件。"""
+    monkeypatch.delenv("EVENT_VETO_CLOSE_SHADOW", raising=False)
+    monkeypatch.setenv("EVENT_VETO_CLOSE_WHITELIST", "")
+    gateway = _Gateway()
+    executor = _shadow_executor(tmp_path, gateway, _Ledger([_position()]))
+
+    out = executor.run_once(now=NOW)
+
+    assert out["closed"] == 0
+    assert gateway.calls == []
+    assert not (tmp_path / "event_gate_close_shadow.jsonl").exists()
+
+
 # ================================================================
 # M-A2 受控注入：env EVENT_VETO_CLOSE_INJECT_VIEW 指向 JSON 时替代真实 VetoState
 # （不污染生产判定路径，驱动 L/S/N 用例）

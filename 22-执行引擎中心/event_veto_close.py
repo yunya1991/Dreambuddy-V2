@@ -29,6 +29,7 @@ _29_DIR = REPO_ROOT / "29-事件驱动策略系统"
 DEFAULT_STATE_PATH = _29_DIR / "runtime" / "event_veto_state.json"
 DEFAULT_CLOSES_PATH = _29_DIR / "runtime" / "event_gate_closes.jsonl"
 DEFAULT_AUDIT_PATH = _29_DIR / "runtime" / "event_gate_close_audit.jsonl"
+DEFAULT_SHADOW_PATH = _29_DIR / "runtime" / "event_gate_close_shadow.jsonl"
 KILL_FILE = _29_DIR / "runtime" / "EVENT_GATE_KILL"
 
 DISABLED_ENV_VALUES = ("0", "off", "false", "no")
@@ -102,6 +103,7 @@ class EventVetoCloseExecutor:
         state_path: str | Path | None = None,
         closes_path: str | Path | None = None,
         audit_path: str | Path | None = None,
+        shadow_path: str | Path | None = None,
         registry_path: str | Path | None = None,
         alert_fn: Callable[[str, str, dict], None] | None = None,
         max_batch: int = 10,
@@ -112,12 +114,14 @@ class EventVetoCloseExecutor:
         retry_interval_s: float = 3.0,
         sleep_fn: Callable[[float], None] = time.sleep,
         allowed_keys: set[str] | None = None,
+        shadow: bool | None = None,
     ) -> None:
         self.gateway = gateway
         self.ledger = ledger
         self.state_path = Path(state_path) if state_path else DEFAULT_STATE_PATH
         self.closes_path = Path(closes_path) if closes_path else DEFAULT_CLOSES_PATH
         self.audit_path = Path(audit_path) if audit_path else DEFAULT_AUDIT_PATH
+        self.shadow_path = Path(shadow_path) if shadow_path else DEFAULT_SHADOW_PATH
         # 成功平仓注册表：同一持仓/同一决策只平一次，避免账本未及时更新时每 5min 重复下单+刷告警
         self.registry_path = (
             Path(registry_path)
@@ -134,6 +138,8 @@ class EventVetoCloseExecutor:
         self.sleep_fn = sleep_fn
         # H4：None=读 env（env 未设→不过滤=生产；env 设空串→零平仓）；非 None=显式覆盖
         self._allowed_keys_override = allowed_keys
+        # P2 影子模式：只枚举 would-close 写日志，绝不提交（None=读 env）
+        self._shadow_override = shadow
         # M-A2 受控注入缓存：env EVENT_VETO_CLOSE_INJECT_VIEW 未设→None（走真实 VetoState）
         self._injected_resolved = False
         self._injected_cache: dict | None = None
@@ -182,6 +188,25 @@ class EventVetoCloseExecutor:
         module = _load_close_intent()
         if module is None:
             return {"ok": True, "skipped": "intent_unavailable", "closed": 0}
+
+        if self._shadow_enabled():
+            # 影子：忽略白名单，枚举"本会平哪些仓"，写独立日志后返回，绝不提交
+            shadow_intents = module.enumerate_close_intents(
+                view,
+                positions,
+                now=moment,
+                max_batch=max_batch,
+                max_notional_ratio=self.notional_ratio,
+                hard_cap=self.hard_cap,
+                allowed_keys=None,
+            )
+            records = [self._write_shadow(intent, view, moment) for intent in shadow_intents]
+            return {
+                "ok": True,
+                "shadow": True,
+                "would_close": len(records),
+                "intents": records,
+            }
 
         intents = module.enumerate_close_intents(
             view,
@@ -429,6 +454,27 @@ class EventVetoCloseExecutor:
 
     # ---------------------------------------------------------- 落盘
 
+    def _write_shadow(self, intent: dict, view: dict, moment: datetime) -> dict:
+        """影子留痕：记录"本会平"的仓，不提交、不落正式 closes。"""
+        payload = intent.get("payload") or {}
+        before = payload.get("position_before") or {}
+        record = {
+            "ts": moment.isoformat(),
+            "shadow": True,
+            "symbol": intent.get("symbol"),
+            "pos_side": intent.get("pos_side"),
+            "qty": intent.get("sz"),
+            "entry_px": before.get("avg_entry"),
+            "asset_class": payload.get("asset_class"),
+            "event_id": (payload.get("event_ids") or [None])[0],
+            "veto_strength": payload.get("veto_strength"),
+            "decision_id": intent.get("decision_id"),
+            "reason": intent.get("reason"),
+            "audit_id": payload.get("veto_audit_id") or view.get("audit_id"),
+        }
+        self._append_jsonl(self.shadow_path, record)
+        return record
+
     def _write_close(self, intent: dict, outcome: dict, moment: datetime) -> dict:
         payload = intent.get("payload") or {}
         before = payload.get("position_before") or {}
@@ -532,6 +578,12 @@ class EventVetoCloseExecutor:
             return None
         return {part.strip() for part in raw.split(",") if part.strip()}
 
+    def _shadow_enabled(self) -> bool:
+        """P2 影子模式：构造器覆盖优先，其次 env ``EVENT_VETO_CLOSE_SHADOW``。"""
+        if self._shadow_override is not None:
+            return bool(self._shadow_override)
+        return str(os.getenv("EVENT_VETO_CLOSE_SHADOW", "0")).lower() not in DISABLED_ENV_VALUES
+
     def _load_injected_view(self) -> dict | None:
         """M-A2 受控注入（SPEC §4.2 末注）。
 
@@ -626,7 +678,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--loop", action="store_true", help="按 interval 循环执行")
     parser.add_argument("--interval", type=int, default=60, help="循环间隔秒（默认 60）")
     parser.add_argument("--live", action="store_true", help="真正提交订单；默认只打印待平意图")
+    parser.add_argument(
+        "--shadow",
+        action="store_true",
+        help="影子：枚举 would-close 写日志，绝不提交（优先于 --live）",
+    )
     args = parser.parse_args(argv)
+
+    if args.shadow:
+        from position_ledger import PositionLedger  # noqa: PLC0415
+
+        executor = EventVetoCloseExecutor(None, PositionLedger(), shadow=True)
+        print(json.dumps(executor.run_once(), ensure_ascii=False))
+        return 0
 
     if not args.live:
         # 演练：只读状态与持仓，打印会平哪些仓，不触碰网关

@@ -234,6 +234,12 @@
 - 新增测试 11 项（DAL 上下文 8 + consensus 端到端 3），29 全量回归通过。
 - **M-A1 剩余**：①~~真实 consensus 采集器~~ **已完成**（18 `collect_consensus.py`：ForexFactory 周日历 Forecast/Previous，TE 兜底；只标"该类型最近一次未来事件"；实测解析 NFP 预期 92K/前值 165K，TE 网页 202 反爬与 guest API 停用已留证）；②FedWatch 历史回填：脚本 18 `backfill_fedwatch_to_dal.py` 已交付（幂等、默认 dry-run、写前微秒级 .backup），**须在云端执行**（本地无 18 records 库）；③云端部署 + shadow 观察，之后 M-A2。
 
+**P2 灰度（2026-12-04，分档武装：先拒绝开仓）**：
+- 新增 `event_driven/macro_arming.py`：宏观轨三档武装（`audit` / `open-block-only` / `full live`）；`run.py gate` 接 `EVENT_GATE_MACRO_OPEN_BLOCK_LIVE=1` —— **open_block 生产拦截开仓，方向 `view` 置空不驱动平仓**，`EVENT_GATE_MACRO_LIVE=1` 全量档语义不变。
+- 22 `event_veto_close.py` 新增 `EVENT_VETO_CLOSE_SHADOW=1`（`--shadow`）：只枚举 would-close 写 `event_gate_close_shadow.jsonl`，**绝不提交订单**；白名单保持空串=零平仓作双重保险。影子模式忽略白名单仅用于观察。
+- 云端 drop-in：`event-gate.d/macro-open-block-live.conf`、`dreambuddy-event-veto-close.service.d/10-shadow.conf`。
+- 测试：29 新增 5 项（`test_macro_arming.py`）+ 22 新增 3 项（影子模式），全量回归通过。
+
 ## 8. 风险与反模式
 - ✗ 为验证而让 29 新开仓；✗ 用全局开关做平仓测试（必须 position_id 白名单）；
 - ✗ 用注入场景的结果冒充真实事件胜率；✗ 事前特征混入 actual；
