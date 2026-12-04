@@ -1,0 +1,20 @@
+[Unit]
+Description=Dreambuddy 29/22 event veto close executor (reduce-only closes per VetoState)
+After=network.target dreambuddy-event-gate.service
+
+[Service]
+Type=oneshot
+User=luke
+Group=luke
+WorkingDirectory=/home/luke/dreambuddy
+# H4 安全默认：白名单空串 → 零平仓（22 EventVetoCloseExecutor._resolve_allowed_keys
+# 把空串解析为空集，enumerate_close_intents 不产任何意图，见 SPEC-29 §4.2 / 硬约束 H4）。
+# 武装灰度测试：用 drop-in 覆盖为测试持仓键（逗号分隔 inst_id:pos_side），例如
+#   /etc/systemd/system/dreambuddy-event-veto-close.service.d/10-whitelist.conf
+#   [Service]
+#   Environment=EVENT_VETO_CLOSE_WHITELIST=BTC-USDT-SWAP:long,ETH-USDT-SWAP:short
+# 回退：删除/清空该 drop-in 即恢复零平仓。
+Environment=EVENT_VETO_CLOSE_WHITELIST=
+ExecStart=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/22-执行引擎中心/event_veto_close.py --live --once
+TimeoutStartSec=120
+Nice=10
