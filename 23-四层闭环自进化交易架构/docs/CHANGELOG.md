@@ -1,7 +1,34 @@
 # 23-四层闭环自进化交易架构 — 变更日志
 
-> **版本**: v1.45 | **更新日期**: 2026-12-05
+> **版本**: v1.46 | **更新日期**: 2026-12-05
 > **定位**: 模块级变更日志，对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
+
+---
+
+## [v1.46] - 2026-12-05 (情绪指标补齐：news_digest FinBERT fallback + 生产情绪链路澄清)
+
+### 核查发现（云端实证）
+- **生产情绪真实链路**：`data_pipeline.assemble` → `SentimentBridge` 设初值 →
+  **29 域 `news_writeback.apply` 覆盖**（39 域 `hot_news.json`，`finbert-tone-chinese`
+  真模型，top50）。有 29 域 target 的 symbol：`news_sentiment_score` 已是 FinBERT 中文分
+  （与前端新闻 tab 同源）；无 target 的 symbol：回退 SentimentBridge（原 9 域规则三档）。
+- 39 域 `news_digest.json`：`finbert-tone-chinese`，score∈[-1,1] 连续（mean 0.042），
+  `degraded=false, unscored=0`，`gen_news_digest.py` 定时生成。
+- 流动性 spread：`OKXMarketAdapter._fetch_ticker` 实时算 `(ask-bid)/mid*10000`，无需补。
+- 云端 SentimentEngine 实测 `eng_ready=False`（FinBERT 未加载 → 规则回退）。
+
+### 变更
+- `SentimentBridge` 新增 news_digest 数据源：**无 29 域 target 的 symbol** 的 fallback
+  从规则三档升级为 news_digest FinBERT 连续分（score[-1,1]→[0,1]，24h 全市场聚合）。
+- 默认禁用（不改既有默认行为），`NEWS_DIGEST_PATH` env 或显式 `news_digest_path` 开启，
+  缺失/异常回退规则（FAIL-OPEN）。
+- 新增 `test_sentiment_bridge_news_digest.py`(7) 全绿。
+- 云端 entry23/exit23 已加 `NEWS_DIGEST_PATH` drop-in 并重启，`systemctl show` 验证生效；
+  云端带 env 实测返回真实 FinBERT 聚合分 0.456（非规则 0.5）。
+
+### 预存失败（非本次引入，已 stash 验证）
+- `test_data_pipeline::test_sentiment_field`：29 域 news_writeback 读实时 hot_news 覆盖
+  sentiment（实测 0.8334），测试假设无 target 保留 0.5；改动前即失败，与本次无关。
 
 ---
 
