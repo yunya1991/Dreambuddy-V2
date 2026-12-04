@@ -84,6 +84,10 @@ def main(argv: list[str] | None = None) -> int:
         added = skipped = 0
     else:
         added, skipped = append_events(merged, path=args.output)
+        # apply_consensus_to_next 只修改 merged 里的行；若该行 event_id 已在 events.jsonl
+        # 中存在（append 跳过），需要手动覆写 expected/previous 以确保下游 sync 能读到。
+        if consensus:
+            _backfill_consensus_fields(merged, args.output)
 
     records = load_events(args.output) if not args.dry_run else merged
     upcoming = sum(
@@ -95,6 +99,53 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  appended={added} skipped(dup)={skipped} total={len(records)} upcoming={upcoming}")
     print(f"  by_type={json.dumps(_by_type(records), ensure_ascii=False)}")
     return 0
+
+
+def _backfill_consensus_fields(merged: list[dict], path: str) -> None:
+    """覆写 events.jsonl 里已存在行的 expected/previous 字段。
+
+    append_events 是幂等追加（event_id 去重），已存在行不会被更新。
+    apply_consensus_to_next 修改的是 merged 里的行，但这些行可能因
+    event_id 重复被 append 跳过。本函数全量 load → 用 merged 里带
+    consensus 的行覆盖 → 全量覆写 events.jsonl，确保下游 sync 能读到。
+    """
+    from pathlib import Path
+
+    target = Path(path)
+    if not target.is_file():
+        return 0
+    enriched = {
+        r["event_id"]: r
+        for r in merged
+        if r.get("event_id") and (r.get("expected") is not None or r.get("previous") is not None)
+    }
+    if not enriched:
+        return 0
+
+    lines: list[str] = []
+    updated = 0
+    with open(target, "r", encoding="utf-8") as f:
+        for line in f:
+            raw = line.strip()
+            if not raw:
+                continue
+            try:
+                row = json.loads(raw)
+            except json.JSONDecodeError:
+                lines.append(line)
+                continue
+            eid = row.get("event_id")
+            if eid in enriched:
+                src = enriched[eid]
+                if "expected" in src:
+                    row["expected"] = src["expected"]
+                if "previous" in src:
+                    row["previous"] = src["previous"]
+                updated += 1
+            lines.append(json.dumps(row, ensure_ascii=False) + "\n")
+    with open(target, "w", encoding="utf-8") as f:
+        f.writelines(lines)
+    print(f"  consensus_backfill: updated={updated} lines in {target.name}")
 
 
 def _by_type(records: list[dict]) -> dict[str, int]:
