@@ -28,6 +28,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EVENTS_PATH = REPO_ROOT / "18-数据获取中心" / "data_center" / "events" / "events.jsonl"
 SCHEDULE_PATH = REPO_ROOT / "18-数据获取中心" / "data_center" / "events" / "calendar_schedule.jsonl"
+CONSENSUS_PATH = REPO_ROOT / "18-数据获取中心" / "data_center" / "events" / "macro_consensus.json"
 DST_DB = REPO_ROOT / "19-数据访问层" / "data" / "dreambuddy_core.db"
 
 CALENDAR_SOURCES = {"fed_calendar", "macro_calendar"}
@@ -119,6 +120,61 @@ def _iter_calendar_events(events_paths: list[Path], now: float) -> list[tuple]:
     return list(rows.values())
 
 
+def _apply_consensus_to_dal(conn: sqlite3.Connection, now: float) -> int:
+    """把 macro_consensus.json 的 expected/previous 写入最近一次未来 mm_events 行。
+
+    解耦自 collect_calendar 的 in-memory 匹配：consensus 文件是独立数据源，
+    sync 每次都用它幂等校准 mm_events，避免日程行 type/subtype 对齐差异导致
+    expected 丢失。只标该类型最近一次未来事件，历史/远期行不动。
+    """
+    if not CONSENSUS_PATH.is_file():
+        return 0
+    try:
+        payload = json.loads(CONSENSUS_PATH.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return 0
+    events = payload.get("events") or {}
+    if not isinstance(events, dict) or not events:
+        return 0
+
+    updated = 0
+    for canonical, entry in events.items():
+        if not isinstance(entry, dict):
+            continue
+        expected = entry.get("expected")
+        previous = entry.get("previous")
+        if not isinstance(expected, (int, float)) and not isinstance(previous, (int, float)):
+            continue
+        # 匹配该类型最近一次未来事件：event_type == canonical 优先，回退 subtype == canonical
+        row = conn.execute(
+            """
+            SELECT event_id, event_time FROM mm_events
+            WHERE event_time >= ?
+              AND (event_type = ? OR subtype = ?)
+            ORDER BY event_time ASC LIMIT 1
+            """,
+            (int(now), canonical, canonical),
+        ).fetchone()
+        if row is None:
+            continue
+        event_id = row[0]
+        sets: list[str] = []
+        params: list = []
+        if isinstance(expected, (int, float)):
+            sets.append("expected = ?")
+            params.append(float(expected))
+        if isinstance(previous, (int, float)):
+            sets.append("previous = ?")
+            params.append(float(previous))
+        if sets:
+            params.append(event_id)
+            conn.execute(f"UPDATE mm_events SET {', '.join(sets)} WHERE event_id = ?", params)
+            updated += 1
+    if updated:
+        conn.commit()
+    return updated
+
+
 def sync(
     events_path: str | Path | list[str | Path] = (EVENTS_PATH, SCHEDULE_PATH),
     dst_db: str | Path = DST_DB,
@@ -161,6 +217,7 @@ def sync(
             rows,
         )
         conn.commit()
+        consensus_updated = _apply_consensus_to_dal(conn, now)
         total = conn.execute("SELECT COUNT(*) FROM mm_events").fetchone()[0]
         upcoming = conn.execute(
             "SELECT COUNT(*) FROM mm_events WHERE event_time >= ?", (int(now),)
@@ -170,6 +227,7 @@ def sync(
     return {
         "ok": True,
         "synced_rows": len(rows),
+        "consensus_updated": consensus_updated,
         "db_row_count": total,
         "upcoming": upcoming,
         "dst_db": str(dst_db),
