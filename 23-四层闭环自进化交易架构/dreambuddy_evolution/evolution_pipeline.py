@@ -1005,7 +1005,7 @@ class EvolutionPipeline:
                                     "source": "deep_reasoning",
                                     "direction": dr_dir,
                                     "expected_return": abs(expected_move),
-                                    "confidence": max(0.0, min(1.0, 1.0 - min_res)),
+                                    "confidence": self._confidence_from_resistance(min_res),
                                     "resistance": max(0.01, min(1.0, min_res)),
                                     "metadata": {
                                         "forecast_end": end_price,
@@ -1909,6 +1909,18 @@ class EvolutionPipeline:
         except Exception as e:
             logger.warning("[FO] action direction resolve fail: %s", e)
             return "neutral"
+
+    @staticmethod
+    def _confidence_from_resistance(min_res: float) -> float:
+        """D6 定案：默认 exp(-res) 去饱和；开关关闭时回滚 1-res."""
+        try:
+            from dreambuddy_evolution.agi_config import get_switch
+
+            if get_switch("enable_confidence_exp_calibration", True):
+                return float(np.clip(np.exp(-float(min_res)), 0.0, 1.0))
+        except Exception:
+            pass
+        return float(np.clip(1.0 - float(min_res), 0.0, 1.0))
 
     @staticmethod
     def _apply_dstar_alignment(

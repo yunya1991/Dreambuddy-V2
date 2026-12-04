@@ -1,7 +1,29 @@
 # 23-四层闭环自进化交易架构 — 变更日志
 
-> **版本**: v1.40 | **更新日期**: 2026-12-05
+> **版本**: v1.41 | **更新日期**: 2026-12-05
 > **定位**: 模块级变更日志，对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
+
+---
+
+## [v1.41] - 2026-12-05 (D5/D6/D2 离线验证；D6 切 exp 置信度)
+
+### 新增
+
+- `scripts/d5_d6_d2_offline_validation.py`：12 折真实行情离线实验。
+- `data/d5_d6_d2_offline_validation.json`：原始指标。
+- `docs/RESULT-20261205-D5D6D2离线验证.md`：结论与复现命令。
+
+### 变更
+
+- **D6**：生产 deep_reasoning 路径置信度由 `1-res` 切为 `exp(-res)`，
+  开关 `enable_confidence_exp_calibration=True`（置 0 回滚）。
+  离线 Brier 0.3801→0.2515，LogLoss 1.2733→0.6963。
+- **D5 / D2 不切**：离线证据不支持，维持 raw 矛盾裁决与
+  `R_smooth×R_refl` wait 代价。
+
+### 测试
+
+- 新增 `tests/test_d6_confidence_calibration.py`；pipeline 55 项回归通过。
 
 ---
 
