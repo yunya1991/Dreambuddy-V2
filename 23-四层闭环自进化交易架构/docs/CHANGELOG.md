@@ -1,7 +1,28 @@
 # 23-四层闭环自进化交易架构 — 变更日志
 
-> **版本**: v1.43 | **更新日期**: 2026-12-05
+> **版本**: v1.44 | **更新日期**: 2026-12-05
 > **定位**: 模块级变更日志，对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
+
+---
+
+## [v1.44] - 2026-12-05 (遗留项核对落地：云端 env 已核 + D-3/D-4 决策)
+
+### 变更（纯文档/核对，未改生产代码与云端 env）
+
+- **B7 云端 env 已核**：`systemctl show` + drop-in 全文确认 entry23 实际生效
+  `DSTAR_WAIT_MODE=auto / MARGIN=0.15 / SMOOTH_THRESHOLD=0.50 / WAIT_SCALE=2.0 /
+  REFL_MIN_REL_IQR=0.02`；**`EVOLUTION_DSTAR_REFL_NORM=1`、`ENABLE_RV_REFLEXIVITY_V2=1`
+  均已开启**；N3/PATH_RETURN_MODE/Dominance 未设（走默认）。
+  ⚠️ 发现偏差：REFL_NORM=1 / REFLEXIVITY_V2=1 与 D2/D8 裁决及离线验证的
+  "v2 off / REFL_NORM 未开"前提冲突，已在 ARCH §6 显著标注，**待用户裁决**
+  （真实配置重测 D2/D8，或回拨云端这两项为 off）。本次未改动任何云端 env。
+- **B1**：云端 `dr_direction_shadow.jsonl` 已累积 **79 条**（部署后即开始记录），
+  确认 D7 shadow 证据链生效；≥2 周后再评估切 `enable_dr_direction_from_hjb`。
+- **D-3 决策**：`ESSAdaptiveUpdater`（`core/ess_ema.py`）仅测试引用，生产用
+  `clamp(old+delta)`。决策：**保持 clamp 现状**，EMA 接入属生产行为变更须先回测，不默认启用。
+- **D-4 决策**：`TightCouplingOrchestrator` 生产零引用（纯测试夹具）。决策：
+  **保持测试夹具定位，不接入生产、不强行统一**阈值/仓位差异。
+- 文档 ARCH-20261204 升 **v0.9**，§6/§9.1/§9.2/遗留项表全部同步为已核/已决。
 
 ---
 
