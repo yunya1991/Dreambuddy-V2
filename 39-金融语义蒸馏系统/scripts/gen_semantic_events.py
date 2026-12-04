@@ -511,11 +511,6 @@ def news_metadata_of(row, title):
     """旧产物重建时仅纠正已不再满足规则的 crypto 标签，其他分类保持稳定。"""
     tags = row.get("tags") if isinstance(row.get("tags"), dict) else None
     topic = row.get("topic")
-    symbols = {str(s).upper() for s in (row.get("symbols") or [])}
-    if row.get("symbol"):
-        symbols.add(str(row["symbol"]).upper())
-    if symbols & CRYPTO_SYMBOLS:
-        return topic or topic_of(title), tags
     topics = row.get("topics") or (tags or {}).get("topics") or []
     event_class = row.get("event_class") or (tags or {}).get("event_class")
     if topic != "crypto_reg" and "crypto_reg" not in topics and event_class != "crypto":

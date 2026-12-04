@@ -235,6 +235,27 @@ def test_rebuild_corrects_stale_crypto_topic_and_tags():
     assert item["tags"]["asset_class"] == ["index"]
 
 
+def test_source_crypto_symbols_do_not_protect_stale_non_crypto_topic():
+    mod = load_module()
+    stale = row(
+        "stale-sec",
+        "SEC拒绝置评Cloudflare CEO相关言论是否涉及市场操纵的问询",
+        topic="crypto_reg",
+        symbols=["BTC", "ETH"],
+        tags={
+            "event_class": "regulatory_legal",
+            "event_type": "regulatory.legal.investigation",
+            "topics": ["crypto_reg"],
+            "asset_class": ["crypto"],
+        },
+    )
+    payload = mod.build_hot_news([stale], now=NOW)
+    item = payload["top"][0]
+    assert item["topic"] != "crypto_reg"
+    assert "crypto_reg" not in item["topics"]
+    assert "crypto" not in item["tags"]["asset_class"]
+
+
 def test_old_line_without_ranking_fields_is_recomputed():
     mod = load_module()
     legacy = row("t-old", "美联储逆回购接纳 1 个对手方 2.5 亿美元", origin=None)
