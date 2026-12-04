@@ -263,6 +263,12 @@
 - 剩余 26 个 gap 全部依赖新外部数据字段（PPI→PCE 组合、NFP 前值修正、初请 4 周均值、ADP/NFP 背离、JOLTS 离职率、ISM 分项与权重、零售控制组/名义实际、GDP 分项与轮次、纪要措辞、发言人角色、QRA/拍卖/TGA/RRP、海外央行映射），需逐项补 18 采集器后方可转 full。
 - 仲裁已知局限：跨阶段极端组合（如 NFP release 进行中 vs 2h 后 FOMC）的主从权重待 M-B1 回放标定。
 
+**M-B0 第三批（2026-12-05，gap 数据云端调研与落地）**：
+- 云端调研（43.160.201.117 `mm_metrics`）：FRED 已挂 22 系列，含 RRPONTSYD(RRP)、WALCL(Fed 资产负债表)、PAYEMS、CPIAUCSL、PPIACO、FEDFUNDS、DFII10、T10YIE、DGS10、T10Y2Y、VIXCLS、SP500、INDPRO、M2、油价、美元、高收益利差。FF 有 CPI/PPI/NFP 的 actual/forecast/previous/surprise。mm_events 仅 nfp/cpi/fomc/macro_other(ppi) 四类。
+- **本批落地（纯配置扩展，无需新采集器）**：`fred_collector.SERIES` + `scheduler.default_tasks` 增挂 4 系列并云端回填完成——**ICSA 初请 3126 行(1967–)**、**WTREGEN TGA 1251 行(2002–)**、**JTSQUR 离职率 311 行(2000–)**、**JTSJOL 职位空缺 311 行(2000–)**；datacenter-scheduler 已重启生效。为「初请 4 周均值 / JOLTS 离职率 / TGA 流动性」场景转 full 供数。
+- **仍需新源的 gap（本轮未推进）**：NFP 前值修正（FRED 无 vintage，需 BLS API 或 ALFRED key）、ISM 分项（FRED 已下架，需 ISM 官网/TE）、零售控制组（Census）、ADP/NFP 背离（ADP 无公开 API）、GDP 分项轮次（BEA）、QRA/拍卖（Treasury 文本）、发言人角色/纪要措辞（NLP）、海外央行映射（FRED 可加 ECB/BOJ 系列）。
+- 注意口径：FF 兜底用 PPIFIS(Final Demand)，云端采集器挂的是 PPIACO(All Commodities)，两者并存不冲突。
+
 ## 8. 风险与反模式
 - ✗ 为验证而让 29 新开仓；✗ 用全局开关做平仓测试（必须 position_id 白名单）；
 - ✗ 用注入场景的结果冒充真实事件胜率；✗ 事前特征混入 actual；
