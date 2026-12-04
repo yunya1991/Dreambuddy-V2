@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from datetime import date
 from pathlib import Path
 
@@ -74,6 +75,20 @@ def test_fred_fallback_skips_when_not_updated_to_previous_month(monkeypatch):
     # 最新月份仍是 2026-10（未公布 11 月）→ 不得用旧月份冒充本次发布
     _patch_fred(monkeypatch, mod, latest_month=(2026, 10))
     assert mod.build_fred_rows(date(2026, 12, 4)) == []
+
+
+def test_prune_backups_keeps_newest(tmp_path):
+    mod = _load()
+    for index, stamp in enumerate((1_700_000_000, 1_700_000_100, 1_700_000_200), 1):
+        path = tmp_path / f"dreambuddy_core.db.2026010{index}T000000Z.bak"
+        path.write_text("x", encoding="utf-8")
+        os.utime(path, (stamp, stamp))
+    assert mod._prune_backups(tmp_path, keep=2) == 1
+    remaining = sorted(path.name for path in tmp_path.glob("*.bak"))
+    assert remaining == [
+        "dreambuddy_core.db.20260102T000000Z.bak",
+        "dreambuddy_core.db.20260103T000000Z.bak",
+    ]
 
 
 def test_merge_jsonl_preserves_history(tmp_path):

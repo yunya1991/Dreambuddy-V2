@@ -340,6 +340,25 @@ def _backup(db_path: Path, backup_dir: Path) -> Path:
     return target
 
 
+def _prune_backups(backup_dir: Path, keep: int = 2) -> int:
+    """整库备份单份可达数十 GB：只保留最新 keep 份，防止每日增量把磁盘写满。"""
+    if not backup_dir.is_dir():
+        return 0
+    files = sorted(
+        backup_dir.glob("dreambuddy_core.db.*.bak"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    removed = 0
+    for stale in files[max(1, keep) :]:
+        try:
+            stale.unlink()
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
 def write_db(db_path: Path, rows: list[dict]) -> int:
     connection = sqlite3.connect(str(db_path))
     written = 0
@@ -411,7 +430,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         backup = _backup(db_path, Path(args.backup_dir))
         written = write_db(db_path, rows)
-        print(f"backup={backup} mm_metrics_rows_written={written}")
+        pruned = _prune_backups(Path(args.backup_dir))
+        print(f"backup={backup} pruned={pruned} mm_metrics_rows_written={written}")
     return 0
 
 
