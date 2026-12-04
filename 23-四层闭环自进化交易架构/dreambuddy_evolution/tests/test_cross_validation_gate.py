@@ -122,6 +122,29 @@ def test_structural_break_score():
     assert gate._structural_break_score({}) == 0.0
 
 
+def test_structural_break_score_uses_detected_flag_not_dict_truthiness():
+    """P0/Q5: 真实 detect_all 输出是 {"detected": bool}，不能按 dict 真值计分."""
+    from dreambuddy_evolution.core.cross_validation_gate import CrossValidationGate
+
+    gate = CrossValidationGate()
+    payload = {
+        "volatility_regime_shift": {"detected": False},
+        "correlation_break": None,
+        "market_form_shift": {"detected": False},
+        "any_structural_break": False,
+    }
+    assert gate._structural_break_score(payload) == 0.0
+
+    payload["market_form_shift"] = {"detected": True}
+    assert gate._structural_break_score(payload) == 1.0
+
+    # 非加权模式同样必须读 .detected
+    gate_plain = CrossValidationGate(enable_structural_break_weighting=False)
+    assert gate_plain._structural_break_score(payload) == 1.0
+    payload["market_form_shift"] = {"detected": False}
+    assert gate_plain._structural_break_score(payload) == 0.0
+
+
 def test_sprt_switches_to_neutral_on_low_consistency():
     """单链路持续与 baseline 不一致 → SPRT accept_h1 → 中性且标记 no_reliable_link。"""
     from dreambuddy_evolution.core.cross_validation_gate import CrossValidationGate

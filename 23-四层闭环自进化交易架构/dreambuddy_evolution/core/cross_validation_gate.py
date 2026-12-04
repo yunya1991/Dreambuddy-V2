@@ -149,22 +149,34 @@ class CrossValidationGate:
 
     # ── Q5: 结构性断裂加权得分 ────────────────────────────────────
 
+    @staticmethod
+    def _break_detected(detail: object) -> bool:
+        """结构断裂条目归一：兼容 bool / {"detected": bool} / None.
+
+        真实 detect_all 输出是 {"detected": bool} 字典；若直接按 dict 真值判断，
+        detected=False 的空字典仍为真值，会把得分虚高到 1.4/2.0。
+        """
+        if isinstance(detail, dict):
+            return bool(detail.get("detected", False))
+        return bool(detail)
+
     def _structural_break_score(self, structural_break: dict) -> float:
         """计算结构性断裂得分.
 
         Q5 启用时：类型加权共识（Hurst=1.0 / Welch=0.6 / vol=0.4）
         Q5 关闭时：简单 OR（任一断裂 → 1.0）
+        条目一律按 `.detected` 归一，未知结构视为未断裂。
         """
         if not self._enable_structural_break_weighting:
             # 无加权：任一断裂类型为 True 即视为断裂
             for key in STRUCTURAL_BREAK_WEIGHTS:
-                if structural_break.get(key, False):
+                if self._break_detected(structural_break.get(key)):
                     return 1.0
             return 0.0
 
         score = 0.0
         for key, weight in STRUCTURAL_BREAK_WEIGHTS.items():
-            if structural_break.get(key, False):
+            if self._break_detected(structural_break.get(key)):
                 score += weight
         return score
 
