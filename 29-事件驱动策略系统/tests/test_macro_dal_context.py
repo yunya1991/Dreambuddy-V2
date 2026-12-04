@@ -271,3 +271,133 @@ class TestSemanticInjection:
             "rrp_balance",
         ):
             assert key not in out
+
+
+class TestBatch2SemanticInjection:
+    """B 方案 batch-2：retail / gdp / boj / ecb / auction 语义字段注入（fail-open）。"""
+
+    @staticmethod
+    def _rows(sub_category: str, values: list[float], metric_name: str = "value"):
+        rows = []
+        n = len(values)
+        for i, v in enumerate(values):
+            ts = int((NOW - timedelta(days=7 * (n - 1 - i))).timestamp())
+            rows.append((sub_category, metric_name, float(v), ts))
+        return rows
+
+    def test_retail_injects_headline_control_and_real_mom(self, tmp_path):
+        db = tmp_path / "m.db"
+        _mk_db(
+            db,
+            self._rows("RSAFS", [100, 100.5])
+            + self._rows("RSXFS", [100, 100.8])
+            + self._rows("CPIAUCSL", [100, 100.2]),
+            source="fred",
+        )
+        out = _ctx(db)(SimpleNamespace(event_type="retail_sales"), "pre_event")
+        assert out["retail_headline"] == 100.5
+        assert out["retail_headline_mom"] == pytest.approx(0.5)
+        assert out["retail_control_group"] == 100.8
+        assert out["retail_control_group_mom"] == pytest.approx(0.8)
+        # 实际环比 = 控制组环比 − CPI 环比 = 0.8 − 0.2
+        assert out["retail_real_mom"] == pytest.approx(0.6)
+
+    def test_retail_real_mom_absent_without_cpi(self, tmp_path):
+        db = tmp_path / "m.db"
+        _mk_db(db, self._rows("RSXFS", [100, 100.8]), source="fred")
+        out = _ctx(db)(SimpleNamespace(event_type="retail_sales"), "pre_event")
+        assert out["retail_control_group_mom"] == pytest.approx(0.8)
+        assert "retail_real_mom" not in out
+
+    def test_gdp_injects_growth_and_consumption_annualized(self, tmp_path):
+        db = tmp_path / "m.db"
+        # GDPC1 100→100.93 ≈ 年化 +3.8%；PCEC 100→100.1 ≈ 年化 +0.4%
+        _mk_db(
+            db,
+            self._rows("GDPC1", [100, 100.93]) + self._rows("PCEC", [100, 100.1]),
+            source="fred",
+        )
+        out = _ctx(db)(SimpleNamespace(event_type="gdp"), "pre_event")
+        assert out["gdp_growth_pct"] == pytest.approx(3.8, abs=0.05)
+        assert out["gdp_consumption_pct"] == pytest.approx(0.4, abs=0.02)
+        # release 无 release_at → 不派生轮次（fail-open）
+        assert "gdp_estimate_round" not in out
+
+    def test_gdp_estimate_round_advance(self, tmp_path):
+        db = tmp_path / "m.db"
+        _mk_db(db, self._rows("GDPC1", [100, 100.93]), source="fred")
+        # 2026 Q1 结束于 3-31，4-30 发布 = 30 天 → advance
+        rel = SimpleNamespace(
+            event_type="gdp", release_at=datetime(2026, 4, 30, tzinfo=timezone.utc)
+        )
+        assert _ctx(db)(rel, "pre_event")["gdp_estimate_round"] == "advance"
+
+    def test_gdp_estimate_round_second_and_third(self, tmp_path):
+        db = tmp_path / "m.db"
+        _mk_db(db, self._rows("GDPC1", [100, 100.93]), source="fred")
+        rel2 = SimpleNamespace(
+            event_type="gdp", release_at=datetime(2026, 5, 30, tzinfo=timezone.utc)
+        )
+        assert _ctx(db)(rel2, "pre_event")["gdp_estimate_round"] == "second"
+        rel3 = SimpleNamespace(
+            event_type="gdp", release_at=datetime(2026, 6, 30, tzinfo=timezone.utc)
+        )
+        assert _ctx(db)(rel3, "pre_event")["gdp_estimate_round"] == "third"
+
+    def test_boj_injects_policy_rate_pair(self, tmp_path):
+        db = tmp_path / "m.db"
+        _mk_db(db, self._rows("IRSTCI01JPM156N", [0.1, 0.5]), source="fred")
+        out = _ctx(db)(SimpleNamespace(event_type="boj"), "pre_event")
+        assert out["boj_policy_rate"] == 0.5
+        assert out["boj_policy_rate_prev"] == 0.1
+
+    def test_ecb_injects_deposit_rate_pair(self, tmp_path):
+        db = tmp_path / "m.db"
+        _mk_db(db, self._rows("ECBDFR", [4.25, 4.5]), source="fred")
+        out = _ctx(db)(SimpleNamespace(event_type="ecb"), "pre_event")
+        assert out["ecb_deposit_rate"] == 4.5
+        assert out["ecb_deposit_rate_prev"] == 4.25
+
+    def test_auction_injects_tail_and_bid_to_cover(self, tmp_path):
+        db = tmp_path / "m.db"
+        _mk_db(
+            db,
+            self._rows("treasury_auction", [0.5, 2.5], metric_name="tail_bp")
+            + self._rows("treasury_auction", [2.2], metric_name="bid_to_cover"),
+            source="treasury",
+        )
+        out = _ctx(db)(SimpleNamespace(event_type="auction"), "pre_event")
+        assert out["auction_tail_bp"] == 2.5
+        assert out["auction_tail_bp_prev"] == 0.5
+        assert out["auction_bid_to_cover"] == 2.2
+
+    def test_fail_open_when_series_missing(self, tmp_path):
+        db = tmp_path / "m.db"
+        _mk_db(db, [], source="fred")
+        prefixes = ("retail_", "gdp_", "boj_", "ecb_", "auction_")
+        for et in ("retail_sales", "gdp", "boj", "ecb", "auction"):
+            out = _ctx(db)(SimpleNamespace(event_type=et), "pre_event")
+            assert not any(k.startswith(prefixes) for k in out), et
+
+    def test_irrelevant_event_type_not_injected(self, tmp_path):
+        db = tmp_path / "m.db"
+        _mk_db(
+            db,
+            self._rows("RSAFS", [100, 100.5])
+            + self._rows("GDPC1", [100, 100.93])
+            + self._rows("ECBDFR", [4.25, 4.5])
+            + self._rows("IRSTCI01JPM156N", [0.1, 0.5])
+            + self._rows("treasury_auction", [0.5, 2.5], metric_name="tail_bp"),
+            source="fred",
+        )
+        out = _ctx(db)(SimpleNamespace(event_type="cpi"), "pre_event")
+        for key in (
+            "retail_headline",
+            "retail_real_mom",
+            "gdp_growth_pct",
+            "gdp_estimate_round",
+            "boj_policy_rate",
+            "ecb_deposit_rate",
+            "auction_tail_bp",
+        ):
+            assert key not in out

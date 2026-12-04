@@ -409,6 +409,40 @@ class CollectionScheduler:
                     interval_sec=3600,
                 )
             )
+        # ── B 方案 batch-2 扩源（SPEC-29 §7.1）：零售控制组/名义实际、GDP 分项、
+        #    海外央行（ECB/BOJ）。月/季/低频，1h 与现有 fred 任务对齐，回填脚本拉全量历史 ──
+        for s in (
+            "RSAFS",
+            "RSXFS",
+            "GDPC1",
+            "PCEC",
+            "GPDI",
+            "GCE",
+            "NETEXP",
+            "GDPNOW",
+            "ECBDFR",
+            "ECBMLFR",
+            "IRSTCI01JPM156N",
+        ):
+            tasks.append(
+                CollectionTask(
+                    name=f"fred_{s.lower()}",
+                    category="macro",
+                    source="fred",
+                    params={"series": s},
+                    interval_sec=3600,
+                )
+            )
+        # ── B 方案 batch-2：Treasury 拍卖尾差/投标倍数（TA_WS 免 Key），24h ──
+        tasks.append(
+            CollectionTask(
+                name="treasury_auction",
+                category="macro",
+                source="treasury_auction",
+                params={},
+                interval_sec=86400,
+            )
+        )
         # ── P2/C8：FRED 传统金融 7 系列（1h，yfinance 限流时的稳定备用源）──
         #    VIXCLS 恐慌指数 / DGS10 美债10Y / DTWEXBGS 美元指数 /
         #    SP500 标普 / NASDAQCOM 纳指 / DCOILWTICO WTI原油 / IR14260 黄金

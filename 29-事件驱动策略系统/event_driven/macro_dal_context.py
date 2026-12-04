@@ -166,30 +166,141 @@ class MacroDalContext:
             self._inject_pair(out, "WTREGEN", since, "tga_balance", "tga_balance_prev")
         elif et == "rrp":
             self._inject_pair(out, "RRPONTSYD", since, "rrp_balance", "rrp_balance_prev")
+        elif et == "retail_sales":
+            self._inject_retail(out, since)
+        elif et == "gdp":
+            self._inject_gdp(out, since, release)
+        elif et == "boj":
+            self._inject_pair(
+                out, "IRSTCI01JPM156N", since, "boj_policy_rate", "boj_policy_rate_prev"
+            )
+        elif et == "ecb":
+            self._inject_pair(out, "ECBDFR", since, "ecb_deposit_rate", "ecb_deposit_rate_prev")
         elif et in ("qra", "auction"):
             self._inject_pair(out, "WALCL", since, "walcl", "walcl_prev")
             self._inject_pair(out, "WTREGEN", since, "tga_balance", "tga_balance_prev")
             self._inject_pair(out, "RRPONTSYD", since, "rrp_balance", "rrp_balance_prev")
+            # 拍卖尾差 / 投标倍数（Treasury TA_WS，source=treasury）
+            self._inject_pair(
+                out,
+                "treasury_auction",
+                since,
+                "auction_tail_bp",
+                "auction_tail_bp_prev",
+                metric_name="tail_bp",
+            )
+            self._inject_latest(
+                out, "treasury_auction", since, "auction_bid_to_cover", metric_name="bid_to_cover"
+            )
         elif et == "nfp":
             self._inject_pair(out, "UNRATE", since, "unemployment_rate", "unemployment_rate_prev")
             self._inject_pair(
                 out, "CIVPART", since, "participation_rate", "participation_rate_prev"
             )
 
+    # ----- batch-2 语义注入：零售 / GDP -----
+    def _inject_retail(self, out: dict, since: datetime) -> None:
+        """RSAFS 总量 + RSXFS 控制组环比；实际环比 = 控制组环比 − CPI 环比（缺 CPI 不注入）。"""
+        rsafs_l, rsafs_p = self._last_two("RSAFS", "value", since)
+        if rsafs_l is not None:
+            out["retail_headline"] = rsafs_l
+        headline_mom = self._mom_pct(rsafs_l, rsafs_p)
+        if headline_mom is not None:
+            out["retail_headline_mom"] = headline_mom
+        rsxfs_l, rsxfs_p = self._last_two("RSXFS", "value", since)
+        cg_mom = self._mom_pct(rsxfs_l, rsxfs_p)
+        if cg_mom is not None:
+            out["retail_control_group_mom"] = cg_mom
+            if rsxfs_l is not None:
+                out["retail_control_group"] = rsxfs_l
+            cpi_l, cpi_p = self._last_two("CPIAUCSL", "value", since)
+            cpi_mom = self._mom_pct(cpi_l, cpi_p)
+            if cpi_mom is not None:
+                out["retail_real_mom"] = round(cg_mom - cpi_mom, 4)
+
+    def _inject_gdp(self, out: dict, since: datetime, release) -> None:
+        """GDPC1/PCEC 年化环比；轮次由 release_at 距参考季末天数派生（无 release_at 则不注入）。"""
+        gdp_l, gdp_p = self._last_two("GDPC1", "value", since)
+        gdp_g = self._qoq_annualized(gdp_l, gdp_p)
+        if gdp_g is not None:
+            out["gdp_growth_pct"] = gdp_g
+        cons_l, cons_p = self._last_two("PCEC", "value", since)
+        cons_g = self._qoq_annualized(cons_l, cons_p)
+        if cons_g is not None:
+            out["gdp_consumption_pct"] = cons_g
+        rnd = self._gdp_estimate_round(release)
+        if rnd:
+            out["gdp_estimate_round"] = rnd
+
+    @staticmethod
+    def _gdp_estimate_round(release) -> str | None:
+        release_at = getattr(release, "release_at", None)
+        if release_at is None:
+            return None
+        year, month = release_at.year, release_at.month
+        q = (month - 1) // 3  # 0 → 上年 Q4；1→Q1 … 3→Q3
+        if q == 0:
+            ref_year, ref_q = year - 1, 4
+        else:
+            ref_year, ref_q = year, q
+        end_month = ref_q * 3  # 3 / 6 / 9 / 12
+        last_day = 31 if end_month in (3, 12) else 30
+        tz = getattr(release_at, "tzinfo", None)
+        q_end = datetime(ref_year, end_month, last_day, tzinfo=tz)
+        days = (release_at - q_end).total_seconds() / 86400.0
+        if days <= 40:
+            return "advance"
+        if days <= 70:
+            return "second"
+        return "third"
+
+    # ----- 底层注入 helper（fail-open：缺数据不注入） -----
     def _inject_pair(
-        self, out: dict, sub_category: str, since: datetime, key_latest: str, key_prev: str
+        self,
+        out: dict,
+        sub_category: str,
+        since: datetime,
+        key_latest: str,
+        key_prev: str,
+        *,
+        metric_name: str = "value",
     ) -> None:
-        latest, prev = self._last_two(sub_category, "value", since)
+        latest, prev = self._last_two(sub_category, metric_name, since)
         if latest is not None:
             out[key_latest] = latest
         if prev is not None:
             out[key_prev] = prev
+
+    def _inject_latest(
+        self, out: dict, sub_category: str, since: datetime, key: str, *, metric_name: str = "value"
+    ) -> None:
+        latest = self._latest(sub_category, metric_name, since)
+        if latest is not None:
+            out[key] = latest
+
+    @staticmethod
+    def _mom_pct(latest, prev) -> float | None:
+        """环比百分比 = (latest − prev) / prev × 100；prev 缺失或 ≤0 返回 None。"""
+        if latest is None or prev is None or prev == 0:
+            return None
+        return round((latest - prev) / prev * 100.0, 4)
+
+    @staticmethod
+    def _qoq_annualized(latest, prev) -> float | None:
+        """年化环比 = ((latest / prev)^4 − 1) × 100；prev 缺失或 ≤0 返回 None。"""
+        if latest is None or prev is None or prev <= 0:
+            return None
+        return round(((latest / prev) ** 4 - 1.0) * 100.0, 4)
 
     def _last_two(self, sub_category: str, metric_name: str, since: datetime):
         pts = self._series(sub_category, metric_name, since)
         if len(pts) < 2:
             return None, None
         return pts[-1][1], pts[-2][1]
+
+    def _latest(self, sub_category: str, metric_name: str, since: datetime):
+        pts = self._series(sub_category, metric_name, since)
+        return pts[-1][1] if pts else None
 
     def _rolling_mean(self, sub_category: str, window: int, since: datetime):
         pts = self._series(sub_category, "value", since)

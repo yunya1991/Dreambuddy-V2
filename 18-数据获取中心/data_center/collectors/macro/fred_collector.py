@@ -45,6 +45,19 @@ class FredCollector(BaseCollector):
         # B 阶段劳动力市场分项（SPEC-29 §5.2 nfp.unemployment_participation）
         "UNRATE",  # 失业率
         "CIVPART",  # 劳动参与率
+        # B 方案 batch-2 扩源（SPEC-29 §7.1 仍需新源，FRED fredgraph.csv 免 Key 全可达）：
+        # 零售控制组/名义实际拆分、GDP 分项与估计轮次、海外央行映射
+        "RSAFS",  # 零售总量（名义）
+        "RSXFS",  # 零售除餐饮（控制组代理）
+        "GDPC1",  # 实际 GDP（年化环比由注入层派生）
+        "PCEC",  # 个人消费支出（GDP 消费分项）
+        "GPDI",  # 私人国内投资（GDP 投资分项）
+        "GCE",  # 政府消费与投资（GDP 政府分项）
+        "NETEXP",  # 净出口（GDP 净出口分项）
+        "GDPNOW",  # 亚特兰大联储 GDPNow 即时预测
+        "ECBDFR",  # ECB 存款便利利率
+        "ECBMLFR",  # ECB 主要再融资利率
+        "IRSTCI01JPM156N",  # 日本央行政策目标利率
     )
 
     def __init__(self, config: dict | None = None):

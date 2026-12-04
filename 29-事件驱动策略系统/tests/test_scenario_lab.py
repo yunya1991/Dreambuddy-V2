@@ -218,3 +218,125 @@ class TestNewChannelSemantics:
         assert v.direction == "neutral"
         assert v.reason == "reference_only"
         assert any("quit_rate" in t for t in v.chain_trace)
+
+
+# ---------------------------------------------------------------------------
+# B 方案 batch-2 语义锁定：零售控制组/价格效应 · GDP 质量与轮次 ·
+# 拍卖尾差流动性通道 · 海外央行（BOJ 套息平仓 / ECB 外溢）
+# 所有新字段可选，缺失回退原 surprise_z 逻辑（零回归）。
+# ---------------------------------------------------------------------------
+class TestBatch2ChannelSemantics:
+    # ---- 零售 ----
+    def test_retail_price_effect_nominal_strong_real_weak(self):
+        v = evaluate_macro(
+            _post_ctx(
+                "retail_sales",
+                actual=0.8,
+                surprise_z=1.5,
+                retail_control_group_mom=0.8,
+                retail_real_mom=-0.2,
+            )
+        )
+        assert v.direction == "short"
+        assert v.reason == "retail_price_effect"
+        assert any("retail_price_effect" in t for t in v.chain_trace)
+
+    def test_retail_control_group_drives_direction(self):
+        v = evaluate_macro(
+            _post_ctx("retail_sales", actual=0.6, surprise_z=1.2, retail_control_group_mom=0.6)
+        )
+        assert v.direction == "short"
+        assert v.reason == "retail_control_group"
+        assert any("retail_control_group" in t for t in v.chain_trace)
+
+    def test_retail_without_semantic_fields_falls_back(self):
+        v = evaluate_macro(_post_ctx("retail_sales", actual=0.6, surprise_z=1.2))
+        assert v.reason == "post_event_surprise"
+
+    # ---- GDP ----
+    def test_gdp_poor_quality_discounts_strength(self):
+        v = evaluate_macro(
+            _post_ctx(
+                "gdp",
+                actual=3.8,
+                surprise_z=1.6,
+                gdp_growth_pct=3.8,
+                gdp_consumption_pct=0.4,
+            )
+        )
+        assert v.direction == "short"
+        assert v.reason == "gdp_quality_or_round"
+        assert any("gdp_poor_quality" in t for t in v.chain_trace)
+        base = evaluate_macro(_post_ctx("gdp", actual=3.8, surprise_z=1.6))
+        assert v.strength < base.strength  # 质量差降权
+
+    def test_gdp_second_estimate_round_discount(self):
+        v = evaluate_macro(
+            _post_ctx("gdp", actual=3.2, surprise_z=0.6, gdp_estimate_round="second")
+        )
+        assert v.reason == "gdp_quality_or_round"
+        assert any("gdp_round_second" in t for t in v.chain_trace)
+        base = evaluate_macro(_post_ctx("gdp", actual=3.2, surprise_z=0.6))
+        assert v.strength < base.strength
+
+    def test_gdp_without_fields_falls_back(self):
+        v = evaluate_macro(_post_ctx("gdp", actual=3.8, surprise_z=1.6))
+        assert v.reason == "post_event_surprise"
+
+    # ---- 拍卖尾差（流动性通道） ----
+    def test_qra_supply_surprise_wide_tail_liquidity_short(self):
+        v = evaluate_macro(
+            _post_ctx(
+                "qra",
+                actual=120,
+                surprise_z=1.5,
+                auction_tail_bp=2.5,
+                auction_tail_bp_prev=0.5,
+                auction_bid_to_cover=2.2,
+            )
+        )
+        assert v.direction == "short"
+        assert v.reason == "liquidity_channel"
+        assert any("liquidity_channel" in t for t in v.chain_trace)
+
+    def test_auction_tail_liquidity_short(self):
+        v = evaluate_macro(
+            _post_ctx(
+                "auction", actual=1.5, surprise_z=1.0, auction_tail_bp=3.0, auction_bid_to_cover=2.0
+            )
+        )
+        assert v.direction == "short"
+        assert v.reason == "liquidity_channel"
+
+    def test_auction_without_tail_fields_falls_back(self):
+        v = evaluate_macro(_post_ctx("auction", actual=1.5, surprise_z=1.0))
+        assert v.reason == "post_event_surprise"  # 缺尾差回退默认
+
+    # ---- 海外央行 ----
+    def test_boj_hike_carry_unwind(self):
+        v = evaluate_macro(
+            _post_ctx(
+                "boj", actual=0.5, surprise_z=2.0, boj_policy_rate=0.5, boj_policy_rate_prev=0.1
+            )
+        )
+        assert v.direction == "short"
+        assert v.reason == "boj_carry_unwind"
+        assert any("carry_unwind" in t for t in v.chain_trace)
+
+    def test_ecb_hike_spillover(self):
+        v = evaluate_macro(
+            _post_ctx(
+                "ecb",
+                actual=0.5,
+                surprise_z=1.5,
+                ecb_deposit_rate=4.5,
+                ecb_deposit_rate_prev=4.25,
+            )
+        )
+        assert v.direction == "short"
+        assert v.reason == "ecb_policy_spillover"
+        assert any("ecb_spillover" in t for t in v.chain_trace)
+
+    def test_overseas_without_rate_fields_falls_back(self):
+        v = evaluate_macro(_post_ctx("boj", actual=0.5, surprise_z=2.0))
+        assert v.reason == "post_event_surprise"

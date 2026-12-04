@@ -114,6 +114,7 @@ def _register_defaults(reg: Registry) -> None:
 
     # SPEC-Phase2 §6.3: SEC 执法行动 / 加密政策事件
     from data_center.collectors.macro.sec_rss_collector import SecRssCollector
+    from data_center.collectors.macro.treasury_auction_collector import TreasuryAuctionCollector
     from data_center.collectors.news.cointelegraph_cn import CointelegraphCnCollector
     from data_center.collectors.news.cryptopanic_collector import CryptoPanicCollector
     from data_center.collectors.news.feedparser_collector import FeedparserCollector
@@ -131,6 +132,7 @@ def _register_defaults(reg: Registry) -> None:
     from data_center.collectors.prediction.polymarket_collector import PolymarketCollector
 
     reg.register("macro", "fred", FredCollector)
+    reg.register("macro", "treasury_auction", TreasuryAuctionCollector)
     reg.register("macro", "cme", FedEventCollector)
     # SPEC-Phase2 §6.1: CoinMarketCal 加密技术升级事件
     reg.register("protocol", "coinmarketcal", CoinMarketCalCollector)

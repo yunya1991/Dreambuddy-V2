@@ -48,6 +48,14 @@ GROWTH_EVENTS = frozenset(
     {"nfp", "retail_sales", "ism", "gdp", "jobless_claims", "adp", "jolts", "durable_goods"}
 )
 
+# B 方案 batch-2：零售控制组/价格效应 · GDP 质量与轮次 · 海外央行加息
+# （全部可选，缺数据回退原 surprise_z 逻辑，零 live 回归）
+RETAIL_CONTROL_MOM_THRESHOLD = 0.3  # 控制组 mom% 绝对值达到此值才视为有效需求信号
+GDP_QUALITY_CONSUMPTION_MIN = 1.0  # 消费增速（%）低于此 + 总量强 = 分项质量差
+GDP_QUALITY_DISCOUNT = 0.65  # 质量差时强度折扣（confidence 保持可定向）
+GDP_ROUND_DISCOUNT = {"advance": 1.0, "second": 0.7, "third": 0.6}  # 估计轮次信息量折扣
+CENTRAL_BANK_HIKE = 0.0  # 央行加息判定阈值（rate − prev > 此值）
+
 
 @dataclass(frozen=True)
 class MacroView:
@@ -275,6 +283,24 @@ def _liquidity_view(ctx, trace, event_type, phase, regime) -> MacroView | None:
         contribs.append(c)
         parts.append(f"walclΔ={c:+.3f}")
 
+    # 拍卖尾差 / 投标倍数（Treasury TA_WS）：尾差走阔或投标倍数低 = 需求弱/供给压力 = 利空
+    tail = _f(ctx.get("auction_tail_bp"))
+    tail_prev = _f(ctx.get("auction_tail_bp_prev"))
+    btc = _f(ctx.get("auction_bid_to_cover"))
+    au_neg = 0.0
+    au_parts: list[str] = []
+    if tail is not None:
+        au_neg += -min(0.8, max(0.0, tail - 0.5) / 2.0)  # tail 0.5→0，2.1→−0.8
+        if tail_prev is not None:
+            au_neg += -0.3 * max(0.0, tail - tail_prev)  # 走阔额外惩罚
+        au_parts.append(f"tail={tail:+.1f}bp")
+    if btc is not None and btc < 2.4:
+        au_neg += -0.25  # 投标倍数偏低 = 需求弱
+        au_parts.append(f"btc={btc:.2f}")
+    if au_parts:
+        contribs.append(au_neg)
+        parts.append("auction[" + " ".join(au_parts) + f"] → {au_neg:+.3f}")
+
     if not contribs:
         return None
     score = sum(contribs)
@@ -368,6 +394,118 @@ def _post_event(ctx, trace, event_type, phase, regime, surprise_z) -> MacroView:
                 confidence=0.6,
                 open_block="none",
                 reason="labor_supply_easing",
+                event_type=event_type,
+                phase=phase,
+                regime=regime,
+                chain_trace=tuple(trace),
+            )
+
+    # 零售：控制组优先 + 名义强实际弱的价格效应识别（B 方案 batch-2）
+    if event_type == "retail_sales":
+        real_mom = _f(ctx.get("retail_real_mom"))
+        cg_mom = _f(ctx.get("retail_control_group_mom"))
+        fired = False
+        if real_mom is not None and real_mom < 0 and surprise_z > 0:
+            direction = "short"
+            strength = round(min(0.4, 0.18 + 0.12 * abs(surprise_z)), 4)
+            confidence = 0.6
+            reason = "retail_price_effect"
+            trace.append(f"retail_price_effect real_mom={real_mom:+.2f} → 名义强实际弱=价格效应")
+            fired = True
+        elif cg_mom is not None and abs(cg_mom) >= RETAIL_CONTROL_MOM_THRESHOLD:
+            direction = "short" if cg_mom > 0 else "long"
+            strength = round(min(0.8, 0.45 + 0.22 * abs(surprise_z)), 4)
+            confidence = 0.65
+            reason = "retail_control_group"
+            trace.append(f"retail_control_group cg_mom={cg_mom:+.2f} → {direction}")
+            fired = True
+        if fired:
+            trace.append(f"direction={direction} strength={strength:.2f}")
+            return MacroView(
+                direction=direction,
+                strength=strength,
+                confidence=confidence,
+                open_block="none",
+                reason=reason,
+                event_type=event_type,
+                phase=phase,
+                regime=regime,
+                chain_trace=tuple(trace),
+            )
+
+    # GDP：分项质量差 / 估计轮次信息量低 → 降权（strength 折扣，confidence 保持可定向）
+    if event_type == "gdp":
+        gdp_g = _f(ctx.get("gdp_growth_pct"))
+        cons_g = _f(ctx.get("gdp_consumption_pct"))
+        rnd = ctx.get("gdp_estimate_round")
+        discount = 1.0
+        notes: list[str] = []
+        if (
+            gdp_g is not None
+            and cons_g is not None
+            and gdp_g >= 1.5
+            and cons_g < GDP_QUALITY_CONSUMPTION_MIN
+        ):
+            discount *= GDP_QUALITY_DISCOUNT
+            notes.append("gdp_poor_quality")
+            trace.append(f"gdp_poor_quality growth={gdp_g:+.1f} consumption={cons_g:+.1f}")
+        if rnd in GDP_ROUND_DISCOUNT and GDP_ROUND_DISCOUNT[rnd] < 1.0:
+            rd = GDP_ROUND_DISCOUNT[rnd]
+            discount *= rd
+            notes.append(f"gdp_round_{rnd}")
+            trace.append(f"gdp_estimate_round={rnd} ×{rd}")
+        if notes:
+            direction = "short" if surprise_z > 0 else "long"
+            base = min(1.0, 0.5 + 0.25 * abs(surprise_z))
+            strength = round(base * discount, 4)
+            confidence = 0.6
+            trace.append(f"direction={direction} strength={strength:.2f} ({'/'.join(notes)})")
+            return MacroView(
+                direction=direction,
+                strength=strength,
+                confidence=confidence,
+                open_block="none",
+                reason="gdp_quality_or_round",
+                event_type=event_type,
+                phase=phase,
+                regime=regime,
+                chain_trace=tuple(trace),
+            )
+
+    # 海外央行：BOJ 加息 → 套息平仓；ECB 加息 → 间接外溢（B 方案 batch-2）
+    if event_type == "boj":
+        rate = _f(ctx.get("boj_policy_rate"))
+        rate_prev = _f(ctx.get("boj_policy_rate_prev"))
+        if rate is not None and rate_prev is not None and rate - rate_prev > CENTRAL_BANK_HIKE:
+            direction = "short"
+            strength = round(min(0.75, 0.4 + 0.15 * abs(surprise_z)), 4)
+            confidence = 0.6
+            trace.append(f"boj_carry_unwind hike {rate_prev:.2f}→{rate:.2f} → {direction}")
+            return MacroView(
+                direction=direction,
+                strength=strength,
+                confidence=confidence,
+                open_block="none",
+                reason="boj_carry_unwind",
+                event_type=event_type,
+                phase=phase,
+                regime=regime,
+                chain_trace=tuple(trace),
+            )
+    if event_type == "ecb":
+        rate = _f(ctx.get("ecb_deposit_rate"))
+        rate_prev = _f(ctx.get("ecb_deposit_rate_prev"))
+        if rate is not None and rate_prev is not None and rate - rate_prev > CENTRAL_BANK_HIKE:
+            direction = "short"
+            strength = round(min(0.6, 0.35 + 0.12 * abs(surprise_z)), 4)
+            confidence = 0.58
+            trace.append(f"ecb_spillover hike {rate_prev:.2f}→{rate:.2f} → {direction}")
+            return MacroView(
+                direction=direction,
+                strength=strength,
+                confidence=confidence,
+                open_block="none",
+                reason="ecb_policy_spillover",
                 event_type=event_type,
                 phase=phase,
                 regime=regime,
