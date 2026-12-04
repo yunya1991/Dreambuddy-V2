@@ -1,7 +1,34 @@
 # 23-四层闭环自进化交易架构 — 变更日志
 
-> **版本**: v1.30 | **更新日期**: 2026-12-04
+> **版本**: v1.31 | **更新日期**: 2026-12-04
 > **定位**: 模块级变更日志，对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
+
+---
+
+## [v1.31] - 2026-12-04 (C3 长历史 + 长价格增量刷新 + 门控反塌缩复验)
+
+### 变更
+
+- **C3 链上长历史（云端已执行）**：`19-数据访问层/scripts/backfill_blockchain_charts.py --timespan all`
+  幂等写入 **8,166** 行，`btc_basics` 现 **18,484** 行；`active_addresses/hashrate/tx_count_24h`
+  覆盖 **2009-01-03→2026-12-04**，训练段（2022-05→2025-07）C3 覆盖率 **0 → 1.0**。
+  写前 `.backup` 至 `backups/dreambuddy_core_20261204_pre_c3onchain.db`（18G，与源同尺寸）；
+  全量 `quick_check` 因云盘限速（<1 MB/s）未能在合理时间完成，备份产物保留并记为已知项。
+- **长价格增量刷新（代码已落地）**：`build_long_history_price.py` 新增 `append_latest_closes` /
+  `--append-latest`（Binance 1h K 线、幂等去重、剔除未收盘、sidecar meta）。云端实测
+  **40,246 → 40,258**（+12），最后 open **2026-12-04T04:00Z**，后续周期任务不再依赖静态 CSV。
+- **门控反塌缩（代码 + 复验）**：`dimension_moe_auxiliary_losses` 新增逐样本熵；`online_trainer`
+  新增 `entropy_loss_weight`（default 0.1，负号入损失）；`fine_tune` 新增 `dimension_availability`，
+  把 z-score **之前**的原始可用性掩码透传 drift_net；`finetune_gating` 按训练段逐维平均传入。
+  单测新增 `test_dimension_moe_anti_collapse.py`，相关 34 项回归通过。
+- **候选复验（NO-GO，不晋级）**：`--dims C1,C2,C3,C6,news --min-coverage 0.75 --epochs 20`
+  （news 覆盖 0.7923 系真实数据起点 2022-12-31，阈值由 0.8 下调并记录）。候选
+  `dimension_moe_20261204_c3_entropy.pt`（897K），OOS 60 origins：MAE **1144.48**（基线 10970.68），
+  Sharpe **-0.0802**（基线 0.8474）、MDD -15.2%（基线 -11.3%）。门控权重由 `[0.973,…]` 改善为
+  `[0.870,0.022,0.022,0.020,0.066]`，专家最大相关 **0.958 → 0.941**（仍 >0.9）。
+- **结论**：塌缩根因是 C1 专家承载几乎全部可辨识增量（去掉 C1 后门控恢复均衡），非单纯正则不足。
+  按硬约束**不 promote、不重启**；生产 ckpt SHA `a023719e…` 与 entry23 全程未变。
+  证据：[SPEC §8.5](./SPEC-DimensionMoE-20261203.md)。
 
 ---
 

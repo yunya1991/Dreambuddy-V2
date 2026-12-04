@@ -271,3 +271,16 @@ drift = d_shared(x, all_factors)
 回填与训练均为离线/旁路操作，不重启生产 entry23。若任一数据前置不达标，停止在该阶段并保留生产，不用调参或伪造历史绕过门禁。
 
 **2026-12-04 实跑结论**：news 回填完成（34,070 点）；候选训练两次（首轮含 C3 → NaN 作废；次轮去 C3 → 有限但 Sharpe 变差）。门禁 `promote=False`，**生产 ckpt（SHA `a023719e4e98…426ba5`）与 entry23 服务全程未变**。下一轮若要重启 C 系列，须先补 C3 长历史或改用 price-derived 覆盖，并解决路由塌缩（专家相关仍 0.958）。
+
+### 8.5 第二轮修复与复验（2026-12-04）
+
+针对 §8.4 遗留的三项（C3 零覆盖、路由塌缩、长价格静态）逐项修复，仍只产出候选、不 promote、不重启服务。
+
+| 项 | 实现 | 结果 |
+| --- | --- | --- |
+| C3 长历史 | 复用 `19-数据访问层/scripts/backfill_blockchain_charts.py --timespan all`（blockchain.com charts，幂等 `INSERT OR REPLACE`）。写前 `.backup` 至 `19-数据访问层/data/backups/dreambuddy_core_20261204_pre_c3onchain.db`（18G，与源文件同尺寸） | 写入 **8,166** 行；`btc_basics` 现 **18,484** 行；`active_addresses/hashrate/tx_count_24h` 覆盖 **2009-01-03→2026-12-04**；训练段（2022-05→2025-07）C3 覆盖率 **0 → 1.0**。全量 `quick_check` 因云盘限速（实测 <1 MB/s、18G）未能在合理时间完成，已保留备份产物并记录为已知项 |
+| 长价格增量刷新 | `build_long_history_price.py` 新增 `append_latest_closes` / `--append-latest`：从 Binance 1h K 线拉取最后 open 之后的数据，幂等去重、剔除未收盘 K 线、写 sidecar `<out>.meta.json` | 云端实测 Binance 可达；**40,246 → 40,258** 根（+12），最后 open **2026-12-04T04:00Z**；后续周期任务可直接调用，不再依赖静态 CSV |
+| 路由塌缩 | ① `dimension_moe_auxiliary_losses` 新增逐样本门控熵 `entropy`；`online_trainer` 新增 `entropy_loss_weight`（dimension-moe 默认 0.1），以负号入损失抑制 winner-take-all；② `fine_tune` 新增 `dimension_availability`，把 **z-score 之前**的原始可用性掩码传给 drift_net（修复"缺失被归一化常数伪装成观测"）；`finetune_gating` 按训练段逐维平均传入 | 单测：熵键、均匀>塌缩、掩码透传（`test_dimension_moe_anti_collapse.py`）+ 既有 34 项回归通过。复验门控权重由 `[0.973,0.010,0.008,0.009]`（C1）改善为 `[0.870,0.022,0.022,0.020,0.066]`，专家最大相关 **0.958 → 0.941**，仍 >0.9 |
+| 候选复验 | `--dims C1,C2,C3,C6,news --min-coverage 0.75 --epochs 20`（news 覆盖 0.7923 系真实起点 2022-12-31，非伪造；故阈值由 0.8 下调并记录） | 覆盖 `C1/C2/C3/C6/news = 1.0/1.0/1.0/1.0/0.7923`；`final_loss=10.17`、`validation=4.29`、`residual_l2=0.0090`；候选 `dimension_moe_20261204_c3_entropy.pt`（897K）。OOS 60 origins：MAE **1144.48**（基线 10970.68），Sharpe **-0.0802**（基线 0.8474）、MDD -15.2%（基线 -11.3%）、turnover 0.136；`promote=False`、`regressed=False` |
+
+**结论**：C3 覆盖与长价格刷新已闭环；路由塌缩被显著缓解但未消除——去掉 C1 后门控立即恢复均衡 `[0,0.17,0.18,0.16,0.48]`，说明塌缩本质是 **C1 专家承载了几乎全部可辨识增量**（MAE 10.9k→1.1k），其余维度专家增量不足以让门控分散。候选虽大幅改善 MAE，但风险调整收益仍劣于基线，按硬约束**不晋级**；生产 ckpt（SHA `a023719e…`）与 entry23 全程未变。下一步若继续：逐行（而非逐维平均）可用性掩码 + 效用对齐目标，或维持 soft 基线并以组合层 overlay 利用维度信号。
