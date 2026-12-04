@@ -262,10 +262,12 @@ drift = d_shared(x, all_factors)
 | --- | --- | --- | --- |
 | C0 | 文档与清单同步 | SPEC/FIXLIST/CHANGELOG/TECHNICAL_DESIGN/INDEX 口径一致 | `[x]` |
 | C1 | 本域测试、精确 commit、push、云端 `--ff-only` pull | 云端 HEAD 与 GitHub 一致；不带入无关工作区改动 | `[x]` `5f5e75deda`，本地 67 项 + 云端 news 4 项通过 |
-| C2 | news 生产回填 | 写前 `.backup` + 备份 `quick_check`；热库跳过全量 integrity（避免长读事务）；按 id 去重、发布小时桶、幂等写入；仅写 2026-10-01 前；写后抽样重算一致 | `[~]` 写入模式 + 4 项测试通过，待云端执行 |
+| C2 | news 生产回填 | 写前 `.backup` + 备份 `quick_check`；热库跳过全量 integrity（避免长读事务）；按 id 去重、发布小时桶、幂等写入；仅写 2026-10-01 前；写后抽样重算一致 | `[x]` 云端已执行：备份 `quick_check=ok`；写入 **32,866** 个小时点（7 批次，20 点抽样校验通过）；`social_volume/news_count_24h` 现 **34,070 点**（distinct=34,070 无重复），区间 **2022-12-31 14:00→2026-12-04 03:00**，其中 2026-10-01 前 **32,866** 点 |
 | C3 | 扩展价格历史与训练面板 | 连续性/去重通过；C6 能跨周期评估，news 训练段覆盖 ≥90 天 | `[~]` 云端 40,246 根连续 1h（2022-05-01→2026-12-03）已就绪；训练/OOS 必须同时设置 `EVO_BTC_CLOSES_END_TS=2026-12-03T16:00:00+00:00`，防止全库未来指标时间戳平移价格轴；待 news 回填后复核面板 |
-| C4 | 云端训练独立候选 | 输出新 ckpt，不覆盖 prod；dims=`C1,C2,C3,C6,news`；C7 dominance 不参与 | `[ ]` |
-| C5 | OOS 门禁与逐维消融 | 同窗口比较 online/prod、benchmark、candidate；Sharpe/MDD/换手全面优于基线且在线不退化 | `[ ]` |
-| C6 | 持续训练与滚动复验 | 周期任务只写新候选并复验；未过门禁保留 prod，过门禁才允许显式 promote | `[ ]` |
+| C4 | 云端训练独立候选 | 输出新 ckpt，不覆盖 prod；dims=`C1,C2,C3,C6,news`；C7 dominance 不参与 | `[~]` 已训练，未晋级。首轮 dims=`C1,C2,C3,C6,news`：长历史训练段（2022-05→2025-07）覆盖 `C1=1.0/C2=1.0/C3=0.0/C6=0.9999/news=0.7923`，**C3 零覆盖 → 残差 `final_loss=nan`、候选无效**；min-coverage 为全有或全无，不能过滤单维。修正重训 dims=`C1,C2,C6,news`：无 NaN，候选存 `data/candidates/dimension_moe_20261204_second_noc3.pt` |
+| C5 | OOS 门禁与逐维消融 | 同窗口比较 online/prod、benchmark、candidate；Sharpe/MDD/换手全面优于基线且在线不退化 | `[x]` 已执行，**NO-GO**。长历史 60 origins：candidate MAE **1144.65**（vs 基线 11075.84）、Sharpe **-0.5986**（vs -0.2039，变差）、MDD -10.8%（vs -12.7%）、turnover 0.203；专家最大相关 **0.958**（>0.9）、门控权重塌缩 `[0.97,0.01,0.008,0.008]`（偏向 C1）；`promote=False`、`regressed=False`。结论：MAE 大幅改善但风险调整收益变差、路由仍塌缩，不晋级。 |
+| C6 | 持续训练与滚动复验 | 周期任务只写新候选并复验；未过门禁保留 prod，过门禁才允许显式 promote | `[ ]` 未配置。前置：长价格当前来自静态 CSV，直接挂 systemd timer 会形成"假滚动"，须先解决价格增量刷新再上周期任务；本轮仅手动复验。 |
 
 回填与训练均为离线/旁路操作，不重启生产 entry23。若任一数据前置不达标，停止在该阶段并保留生产，不用调参或伪造历史绕过门禁。
+
+**2026-12-04 实跑结论**：news 回填完成（34,070 点）；候选训练两次（首轮含 C3 → NaN 作废；次轮去 C3 → 有限但 Sharpe 变差）。门禁 `promote=False`，**生产 ckpt（SHA `a023719e4e98…426ba5`）与 entry23 服务全程未变**。下一轮若要重启 C 系列，须先补 C3 长历史或改用 price-derived 覆盖，并解决路由塌缩（专家相关仍 0.958）。
