@@ -209,6 +209,26 @@ class TestFullReasoningPipeline:
         assert result is not None
         assert "min_resistance" in result
 
+    def test_reason_reports_actual_sde_backend(self, monkeypatch):
+        """回归：reason() 的 sde_backend 必须读 SDESolver 实际后端，不能恒 unavailable."""
+        from dreambuddy_evolution.engines.deep_reasoning_engine import DeepReasoningEngine
+
+        engine = DeepReasoningEngine()
+        monkeypatch.setattr(
+            engine,
+            "timesfm_predict",
+            lambda history, horizon: np.full(horizon, float(np.asarray(history).ravel()[-1])),
+        )
+        monkeypatch.setattr(
+            engine,
+            "neural_sde_forecast",
+            lambda *args, **kwargs: np.full((10, 21), 100.0),
+        )
+        engine._sde._sde_backend_used = "euler_maruyama"
+
+        result = engine.reason(np.linspace(100.0, 101.0, 60), horizon=20, n_paths=10)
+        assert result["sde_backend"] == "euler_maruyama"
+
     def test_reason_uses_sde_paths(self):
         """reason() 现在调用 neural_sde_forecast（非死代码）"""
         from dreambuddy_evolution.engines.deep_reasoning_engine import DeepReasoningEngine

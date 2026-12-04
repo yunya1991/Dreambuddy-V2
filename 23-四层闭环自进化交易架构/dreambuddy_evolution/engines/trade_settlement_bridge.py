@@ -30,16 +30,19 @@ class TradeSettlementBridge:
         self,
         snapshot_dir: str | None = None,
         pipeline: Any = None,
+        ess_provider: Any = None,
     ):
         """
         snapshot_dir: JSON 持久化目录（默认 gene_data/）
         pipeline: Phase 4 P0-2 DI 注入; IEvolutionPipeline 实例 (或满足其契约的对象)
                   None 时 fallback 到 EvolutionPipeline._instance (过渡兼容)
+        ess_provider: ESSDirectionProvider 实例；非 None 时平仓后写回 entry 轨 ESS
         """
         self._snapshot_dir = Path(snapshot_dir) if snapshot_dir else _DEFAULT_SNAPSHOT_DIR
         self._snapshot_path = self._snapshot_dir / _SNAPSHOT_FILE
         # Phase 4 P0-2: DI 注入优先, _instance fallback (SPEC §10 过渡兼容)
         self._pipeline = pipeline
+        self._ess_provider = ess_provider
 
     # ==================================================================
     # Snapshot 持久化
@@ -181,9 +184,39 @@ class TradeSettlementBridge:
                     gmax=1.0,
                 )
 
+            # 4. entry 轨写回: ReflectionEngine ess_delta + L4 Bellman 调整
+            # 归因硬约束: ess_id 为空 → fail-open 跳过，绝不回退 top 组合
+            _ess_delta = float(reward.get("ess_delta", 0.0) or 0.0)
+            _ess_id = str(snapshot.get("ess_id", "") or "").strip()
+            _l4_adj = self._get_l4_adjustment(symbol)
+            _entry_updated = False
+            if _ess_id and self._ess_provider is not None:
+                _total_delta = max(-0.1, min(0.1, _ess_delta + _l4_adj))
+                _trade_id = str(
+                    getattr(trade_rec, "decision_id", "")
+                    or getattr(trade_rec, "trade_id", "")
+                    or ""
+                )
+                try:
+                    _entry_updated = bool(
+                        self._ess_provider.update_ess(
+                            ess_delta=_total_delta,
+                            symbol=symbol,
+                            combo_id=_ess_id,
+                            ess_type="entry",
+                            trade_id=_trade_id,
+                        )
+                    )
+                except Exception as e:  # noqa: BLE001 — 写回失败不阻断
+                    logger.warning("[FO] entry ESS writeback fail: %s", e)
+            elif not _ess_id:
+                logger.info("[Bridge] skip entry ESS writeback: empty ess_id for %s", symbol)
+
             return {
                 "cs": round(cs, 4),
                 "ess_delta": reward.get("ess_delta", 0.0),
+                "l4_adjustment": round(_l4_adj, 6),
+                "entry_ess_updated": _entry_updated,
                 "gmax_mult": reward.get("gmax_mult", 1.0),
                 "cluster_weight_mult": reward.get("cluster_weight_mult", 1.0),
                 "anti_pattern_flag": reward.get("anti_pattern_flag", False),
@@ -342,12 +375,30 @@ class TradeSettlementBridge:
         # 4. fallback: 按 pnl 正负推断
         return "TP" if float(pnl) >= 0 else "SL"
 
+    def _get_l4_adjustment(self, symbol: str) -> float:
+        """L4 Bellman V(s) → ESS 调整量（期本期接入；FAIL-OPEN 返回 0）."""
+        try:
+            pipe = self._pipeline
+            if pipe is None:
+                from dreambuddy_evolution.evolution_pipeline import EvolutionPipeline
+
+                pipe = EvolutionPipeline._instance
+            bellman = getattr(pipe, "bellman", None)
+            if bellman is None:
+                return 0.0
+            return float(bellman.get_ess_adjustment(symbol))
+        except Exception as e:  # noqa: BLE001
+            logger.debug("[FO] l4 ess adjustment fail: %s", e)
+            return 0.0
+
     @staticmethod
     def _empty_result() -> dict[str, Any]:
         """FAIL-OPEN 空结果"""
         return {
             "cs": 0.0,
             "ess_delta": 0.0,
+            "l4_adjustment": 0.0,
+            "entry_ess_updated": False,
             "gmax_mult": 1.0,
             "cluster_weight_mult": 1.0,
             "anti_pattern_flag": False,

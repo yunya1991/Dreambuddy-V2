@@ -976,6 +976,7 @@ class EvolutionPipeline:
                         n_paths=500,
                         exogenous_factors=exogenous_factors,
                         head_multipliers=getattr(self, "_last_head_multipliers", None),
+                        r_vector=r_out,
                     )
                     if dr_result is not None:
                         forecast = dr_result.get("forecast", [])
@@ -1001,6 +1002,7 @@ class EvolutionPipeline:
                                         "forecast_end": end_price,
                                         "n_paths": 500,
                                         "min_resistance": min_res,
+                                        "return_basis": "horizon",
                                     },
                                 }
                             )
@@ -1678,6 +1680,7 @@ class EvolutionPipeline:
             cognition_result = None  # FAIL-OPEN
 
         # 计算评分（v3.0 扩展：HJB + 矛盾强度 + 趋势延续性）
+        paths = self._normalize_path_returns(paths)
         scored = []
         for p in paths:
             score = (
@@ -1766,9 +1769,14 @@ class EvolutionPipeline:
         # 得分贴近阈值的路径仍会开仓；此处阈值按 1/conf_mult 上浮补偿，
         # 使分歧期间开仓标准实际收紧。一致期间（conf_mult ≥ 1.0）保持原阈值。
         _cv_mult_v = float(cv_result.get("confidence_mult", 1.0))
-        _validate_threshold = 0.05 / _cv_mult_v if 0.0 < _cv_mult_v < 1.0 else 0.05
+        _ret_scale = self._path_return_scale()
+        _validate_threshold = (
+            0.05 * _ret_scale / _cv_mult_v if 0.0 < _cv_mult_v < 1.0 else 0.05 * _ret_scale
+        )
         validated = best["score"] > _validate_threshold
-        low_conviction = second is not None and (best["score"] - second["score"]) < 0.02
+        low_conviction = (
+            second is not None and (best["score"] - second["score"]) < 0.02 * _ret_scale
+        )
 
         # Phase 3.5: 存储识别结果供 get_feedback() 回流使用
         self._last_primary_contradiction = primary_contradiction
@@ -1832,6 +1840,34 @@ class EvolutionPipeline:
 
             self._library = sgs.load_gene_library(self.gene_root)
         return self._library
+
+    def _path_return_scale(self) -> float:
+        """P1-c 收益尺度：legacy=1.0；horizon=决策 horizon 小时 / 8760."""
+        if os.getenv("EVOLUTION_PATH_RETURN_MODE", "legacy").lower() != "horizon":
+            return 1.0
+        horizon_h = float(os.getenv("EVOLUTION_DECISION_HORIZON", "20"))
+        return max(horizon_h, 1.0) / 8760.0
+
+    def _normalize_path_returns(self, paths: list[dict]) -> list[dict]:
+        """P1-c：把年化 expected_return 统一到决策 horizon；neutral 不参与方向竞争.
+
+        - annualized（l2_gene/trend/grid/bcrm/bdsm/strategic/synthesized）→ × H/8760
+        - horizon（deep_reasoning）→ 保持不变
+        - neutral/both → expected_return=0（当前 action 无法表达市场中性，避免 neutral 锁死 WAIT）
+        """
+        if os.getenv("EVOLUTION_PATH_RETURN_MODE", "legacy").lower() != "horizon":
+            return paths
+        scale = self._path_return_scale()
+        for p in paths:
+            md = p.setdefault("metadata", {})
+            basis = str(md.get("return_basis", "annualized"))
+            if str(p.get("direction", "")).lower() in ("neutral", "both", "wait"):
+                p["expected_return"] = 0.0
+            elif basis == "annualized":
+                p["expected_return"] = float(p.get("expected_return", 0.0)) * scale
+            md["return_basis"] = basis
+            md["return_mode"] = "horizon"
+        return paths
 
     def _resolve_action_direction(self, action_ids: list[str]) -> str:
         """从 action gene 解析方向 (long/short/both/neutral)."""
@@ -1953,10 +1989,16 @@ class EvolutionPipeline:
         except Exception as e:
             logger.debug("[W1] microstructure enrichment FAIL-OPEN: %s", e)
 
-    def run_symbol(self, symbol: str, market_data: dict, rv=None) -> dict[str, Any]:
+    def run_symbol(
+        self, symbol: str, market_data: dict, rv=None, persist: bool = True
+    ) -> dict[str, Any]:
         """
         单 symbol 全 pipeline 运行.
         完整进化闭环: L1→高阶调制→路径发现→寻优→argmin→统计验证→决策→L3/L4
+
+        Args:
+            persist: True=正常运行并写入 L3/L4（ShadowRL / Bellman）；
+                False=只读回放模式，跳过所有持久化写入，不污染生产记忆。
 
         返回: {l1_r_vector, path_discovery, level0_d_star, action, l3_sample, l4_v, ...}
         """
@@ -1967,7 +2009,8 @@ class EvolutionPipeline:
         # 入口口径归一：closes/kline_close → close（否则 L1 与 G_dim 全链路拿不到序列）
         _normalize_close_key(market_data)
         # 刷新 23 自产因子（无 11 trader 时的高阶调制数据源）
-        if self._bridge is not None:
+        # 只读回放（persist=False）不写市场因子缓存
+        if self._bridge is not None and persist:
             self._bridge.update_market(market_data, symbol)
 
         # ============ L1: 状态空间层 ============
@@ -2064,20 +2107,22 @@ class EvolutionPipeline:
         # ============ L3: Shadow-RL 记录 ============
         # Fix 1: 不再用 quality_score 作为 reward（数据质量≠方向正确性）
         # 真实 PnL reward 由 TradeSettlementBridge._record_real_pnl_reward 在平仓时注入
-        self.shadow_rl.record(
-            symbol=symbol,
-            state={
-                "R_up": r_out["R_up"],
-                "R_down": r_out["R_down"],
-                "R_smooth": r_out["R_smooth"],
-                "R_flow": r_out["R_flow"],
-                "R_reflexivity": r_out["R_reflexivity"],
-                "quality_score": r_out.get("quality_score", 0.5),
-            },
-            action=action,
-            reward=0.0,  # Fix 1: 占位，真实 reward 由平仓事件注入
-            next_state={},
-        )
+        # persist=False（只读回放）跳过写入，避免污染生产 shadow 样本
+        if persist:
+            self.shadow_rl.record(
+                symbol=symbol,
+                state={
+                    "R_up": r_out["R_up"],
+                    "R_down": r_out["R_down"],
+                    "R_smooth": r_out["R_smooth"],
+                    "R_flow": r_out["R_flow"],
+                    "R_reflexivity": r_out["R_reflexivity"],
+                    "quality_score": r_out.get("quality_score", 0.5),
+                },
+                action=action,
+                reward=0.0,  # Fix 1: 占位，真实 reward 由平仓事件注入
+                next_state={},
+            )
 
         # ============ AGI 增强点 H: TransferLearner 跨资产迁移（只读） ============
         agi_transfer = None
@@ -2153,7 +2198,9 @@ class EvolutionPipeline:
             )
         except Exception:
             _bellman_reward = float(r_out.get("quality_score", 0.5)) - 0.5
-        self.bellman.td_update(symbol, reward=_bellman_reward, next_symbol=symbol)
+        # persist=False（只读回放）不更新 Bellman，避免回放序列改变生产状态
+        if persist:
+            self.bellman.td_update(symbol, reward=_bellman_reward, next_symbol=symbol)
 
         return {
             "symbol": symbol,

@@ -291,6 +291,7 @@ def run_once(loop: EvolutionExitLoop, gateway: Any, okx: Any, args) -> Dict[str,
         try:
             from types import SimpleNamespace
 
+            from dreambuddy_evolution.adapters.ess_provider import ESSDirectionProvider
             from dreambuddy_evolution.engines.trade_settlement_bridge import TradeSettlementBridge
 
             _pnl_pct = float(ctx.get("upl_ratio") or 0.0)
@@ -306,8 +307,12 @@ def run_once(loop: EvolutionExitLoop, gateway: Any, okx: Any, args) -> Dict[str,
                 qty=float(ctx.get("position_qty") or 0.0),
                 exit_reason=str(getattr(decision, "reason", "") or ""),
                 source_tag=ctx.get("source_tag") or "23-evolution",
+                # 与开仓 snapshot 的 decision_id 对齐，供 ESS 写回幂等
+                decision_id=str(ctx.get("decision_id") or ctx.get("chain_id") or ""),
             )
-            _r = TradeSettlementBridge().on_trade_settled(rec)
+            _gene_root = _HERE / "dreambuddy_evolution" / "gene_data"
+            _provider = ESSDirectionProvider(str(_gene_root), min_sample=0)
+            _r = TradeSettlementBridge(ess_provider=_provider).on_trade_settled(rec)
             logger.info(
                 "[settle] %s cs=%s ess_delta=%s", inst_id, _r.get("cs"), _r.get("ess_delta")
             )

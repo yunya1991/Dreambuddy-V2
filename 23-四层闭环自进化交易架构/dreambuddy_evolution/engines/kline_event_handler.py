@@ -44,6 +44,7 @@ class KlineEventHandler:
         reflection_scanner: Any = None,
         project_root: str | None = None,
         pipeline: Any = None,
+        ess_provider: Any = None,
     ):
         """
         mode: "MVP" = 松耦合(Lark人工), "Phase2" = 紧耦合(自动推断+小仓)
@@ -83,6 +84,7 @@ class KlineEventHandler:
             settlement_bridge=settlement_bridge,
             pipeline=pipeline,
             router=self._router,
+            ess_provider=ess_provider,
         )
 
         # 向后兼容实例变量（旧测试引用）
@@ -174,9 +176,18 @@ class KlineEventHandler:
         ess_dir: str,
         ri: float,
         position_mult: float = 1.0,
-    ) -> None:
-        self._aggregator.store_pre_trade_snapshot(
-            symbol, action, d_star, ess_dir, ri, position_mult
+        ess_id: str = "",
+        cluster_id: str = "",
+    ) -> str:
+        return self._aggregator.store_pre_trade_snapshot(
+            symbol,
+            action,
+            d_star,
+            ess_dir,
+            ri,
+            position_mult,
+            ess_id=ess_id,
+            cluster_id=cluster_id,
         )
 
     @staticmethod
@@ -225,6 +236,7 @@ class KlineEventHandler:
         l4_v: float = 0.0,
         path_info: dict[str, Any] | None = None,
         trace_id: str | None = None,
+        decision_id: str | None = None,
     ) -> None:
         _pipeline = self._get_evolution_pipeline()
         _pi = path_info or {}
@@ -254,6 +266,7 @@ class KlineEventHandler:
             regime=regime,
             l4_v=l4_v,
             trace_id=trace_id,
+            decision_id=decision_id,
         )
 
     def _apply_macro_event_filter(
@@ -798,8 +811,15 @@ class KlineEventHandler:
                         # 23 决策信号的价格锚点（供 SL/TP 定价，缺失时执行侧兜底）
                         _signal_price, _signal_atr_pct = self._extract_price_atr_pct(kline_data)
                         auto_execute = True
-                    self._store_pre_trade_snapshot(
-                        symbol, action, d_star, ess_dir, ri, position_mult
+                    _decision_id = self._store_pre_trade_snapshot(
+                        symbol,
+                        action,
+                        d_star,
+                        ess_dir,
+                        ri,
+                        position_mult,
+                        ess_id=str(kline_data.get("ess_top1_id", "") or ""),
+                        cluster_id=str(kline_data.get("cluster_id", "") or ""),
                     )
                     _l4_v_pre = 0.0
                     try:
@@ -822,6 +842,7 @@ class KlineEventHandler:
                         l4_v=_l4_v_pre,
                         path_info=path_info,
                         trace_id=_trace_id,
+                        decision_id=_decision_id,
                     )
                     if self.mode == "MVP" and ri >= 0.75:
                         pass

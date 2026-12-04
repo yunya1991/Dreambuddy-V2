@@ -176,15 +176,17 @@ def build_entry_decision(
     horizon: str = "hours",
     trace_id: str | None = None,
     now: datetime | None = None,
+    decision_id: str | None = None,
 ) -> dict[str, Any]:
     """构造 23 域开仓 FinalDecisionSignal。
 
     direction: long / short；notional_usdt 为 23 决策后的目标名义仓位。
     price > 0 时补 sl_px/tp_px；否则由执行侧按 px 兜底。
+    decision_id: 外部传入时复用（与 pre_trade_snapshot 对齐，供平仓归因）。
     """
     _dir = "long" if str(direction).lower() in ("long", "buy", "up") else "short"
     _ts = _utc_now(now)
-    _did = _new_decision_id(symbol, "open", _ts)
+    _did = str(decision_id or "").strip() or _new_decision_id(symbol, "open", _ts)
     _sl_pct_calc, _tp_pct_calc = compute_sl_tp_pct(tier, atr_pct)
     _sl = float(sl_pct) if sl_pct is not None else _sl_pct_calc
     _tp = float(tp_pct) if tp_pct is not None else _tp_pct_calc

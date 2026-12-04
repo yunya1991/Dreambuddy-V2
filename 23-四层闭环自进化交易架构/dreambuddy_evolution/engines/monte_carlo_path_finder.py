@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 
+from dreambuddy_evolution.core.hjb_solver import normalize_total_cost
 from dreambuddy_evolution.core.path_integral import PathIntegralEngine
 
 logger = logging.getLogger(__name__)
@@ -58,10 +59,20 @@ class MonteCarloPathFinder:
     # ------------------------------------------------------------------
     # 3. 最小阻力路径搜索
     # ------------------------------------------------------------------
-    def find_min_resistance_path(self, paths: list[np.ndarray]) -> dict[str, Any]:
+    def find_min_resistance_path(
+        self, paths: list[np.ndarray], r_vector: dict | None = None
+    ) -> dict[str, Any]:
         """搜索最小阻力路径（最小作用量 = 最优交易路径）.
 
         HC-AGI-17 降级链: HJB → 变分法 → argmin
+
+        Args:
+            r_vector: 阻力向量（R_up/R_down/R_smooth/R_reflexivity），传入 HJB
+                Lagrangian；None 时使用求解器默认值。
+
+        Returns:
+            best_resistance 已归一化到 [0,1)，可直接作为 resistance/confidence 使用；
+            best_resistance_raw 保留 HJB/变分法原始成本，便于审计。
         """
         # 1. 优先 HJB/变分法（开关控制 + FAIL-OPEN）
         try:
@@ -84,11 +95,14 @@ class MonteCarloPathFinder:
                     start_price=start_price,
                     horizon=horizon,
                     volatility=vol,
+                    r_vector=r_vector,
                     monte_carlo_paths=paths,
                 )
+                raw = float(hjb_result["total_cost"])
                 return {
                     "best_index": -1,
-                    "best_resistance": hjb_result["total_cost"],
+                    "best_resistance": normalize_total_cost(raw, horizon),
+                    "best_resistance_raw": raw,
                     "best_path": hjb_result["optimal_path"],
                     "backend": hjb_result["backend"],
                     "converged": hjb_result["converged"],
@@ -98,10 +112,13 @@ class MonteCarloPathFinder:
             logger.warning("[FO-AGI-03] HJB/变分法降级到 argmin: %s", e)
 
         # 2. 兜底: argmin
+        horizon = max(len(p) for p in paths) - 1 if paths else 10
         best_idx, best_resistance = self._path_integral.find_least_resistance_path(paths)
+        raw = float(best_resistance)
         return {
             "best_index": best_idx,
-            "best_resistance": float(best_resistance),
+            "best_resistance": normalize_total_cost(raw, horizon),
+            "best_resistance_raw": raw,
             "best_path": paths[best_idx],
             "backend": "argmin",
             "converged": True,

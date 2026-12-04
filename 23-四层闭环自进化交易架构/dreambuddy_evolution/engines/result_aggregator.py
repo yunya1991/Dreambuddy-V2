@@ -32,10 +32,12 @@ class ResultAggregator:
         settlement_bridge: Any = None,
         pipeline: Any = None,
         router: Any = None,
+        ess_provider: Any = None,
     ) -> None:
         self._build_position_callback = build_position_callback
         self._bridge = settlement_bridge
         self._pipeline = pipeline
+        self._ess_provider = ess_provider
         # 延迟创建 EngineRouter
         if router is not None:
             self._router = router
@@ -52,11 +54,21 @@ class ResultAggregator:
         self._trader = trader
 
     def _get_bridge(self) -> Any:
-        """延迟初始化 TradeSettlementBridge"""
+        """延迟初始化 TradeSettlementBridge（默认注入 gene_data 的 ESSProvider）"""
         if self._bridge is None:
+            from pathlib import Path
+
+            from dreambuddy_evolution.adapters.ess_provider import ESSDirectionProvider
             from dreambuddy_evolution.engines.trade_settlement_bridge import TradeSettlementBridge
 
-            self._bridge = TradeSettlementBridge(pipeline=self._pipeline)
+            if self._ess_provider is None:
+                # 生产默认: dreambuddy_evolution/gene_data（与 DataPipelineAdapter 同源）
+                _root = Path(__file__).resolve().parent.parent / "gene_data"
+                self._ess_provider = ESSDirectionProvider(str(_root), min_sample=0)
+            self._bridge = TradeSettlementBridge(
+                pipeline=self._pipeline,
+                ess_provider=self._ess_provider,
+            )
         return self._bridge
 
     # ------------------------------------------------------------------
@@ -79,6 +91,7 @@ class ResultAggregator:
         regime: str = "",
         l4_v: float = 0.0,
         trace_id: str | None = None,
+        decision_id: str | None = None,
     ) -> None:
         """调用建仓回调（FAIL-OPEN）。
 
@@ -113,6 +126,7 @@ class ResultAggregator:
                     cross_validation=cross_validation,
                     elastic_result=elastic_result,
                     trace_id=trace_id,
+                    decision_id=decision_id,
                 )
                 _signal["payload"]["position_mult"] = float(position_mult)
                 emit_stage(
@@ -172,27 +186,42 @@ class ResultAggregator:
         ess_dir: str,
         ri: float,
         position_mult: float = 1.0,
-    ) -> None:
-        """存储 pre_trade_snapshot（FAIL-OPEN）"""
+        ess_id: str = "",
+        cluster_id: str = "",
+        decision_id: str = "",
+    ) -> str:
+        """存储 pre_trade_snapshot（FAIL-OPEN），返回与信号对齐的 decision_id。
+
+        归因硬约束: ess_id/cluster_id 必须来自本次决策（ess_top1_id / cluster），
+        否则平仓时无法把 ESS delta 写回正确组合。
+        """
         try:
             from dreambuddy_evolution.engines.reflection_engine import ReflectionEngine
+            from dreambuddy_evolution.execution.decision_signal import (
+                _new_decision_id,
+                _utc_now,
+            )
 
+            _did = str(decision_id or "").strip() or _new_decision_id(symbol, "open", _utc_now())
             dim_predictions = getattr(self._router, "_last_dimension_predictions", {}) or {}
             snapshot = ReflectionEngine().create_snapshot(
                 symbol=symbol,
                 u_open=position_mult,
                 action=action,
                 level0_dstar=d_star,
-                ess_id="",
+                ess_id=str(ess_id or ""),
                 ess_dir=ess_dir,
                 cbr_sim=0.5,
                 cbr_top1_outcome="TP",
-                cluster_id="",
+                cluster_id=str(cluster_id or ""),
                 dimension_predictions=dim_predictions,
             )
+            snapshot["decision_id"] = _did
             self._get_bridge().store_snapshot(symbol, snapshot)
+            return _did
         except Exception as e:
             logger.warning("[FO] store_pre_trade_snapshot crash: %s", e)
+            return ""
 
     # ------------------------------------------------------------------
     # 宏观事件过滤器

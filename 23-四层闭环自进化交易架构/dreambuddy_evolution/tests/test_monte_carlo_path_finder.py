@@ -65,3 +65,27 @@ class TestFindMinResistancePath:
         assert "best_resistance" in result
         assert "backend" in result
         assert "converged" in result
+
+    def test_best_resistance_normalized_to_unit_interval(self):
+        """回归：HJB 原始成本（0.075×horizon）必须归一化到 [0,1)，否则置信度恒 0."""
+        from dreambuddy_evolution.engines.monte_carlo_path_finder import MonteCarloPathFinder
+
+        finder = MonteCarloPathFinder()
+        paths = [np.linspace(100.0, 110.0, 21) for _ in range(20)]
+        result = finder.find_min_resistance_path(paths)
+        assert 0.0 <= result["best_resistance"] < 1.0
+        assert "best_resistance_raw" in result
+        # 归一化后置信度必须可非零
+        assert (1.0 - result["best_resistance"]) > 0.0
+
+    def test_resistance_reflects_r_vector(self):
+        """r_vector 必须真正进入 HJB，阻力随 R 变化而不是恒定."""
+        from dreambuddy_evolution.engines.monte_carlo_path_finder import MonteCarloPathFinder
+
+        finder = MonteCarloPathFinder()
+        paths = [np.linspace(100.0, 110.0, 21) for _ in range(20)]
+        low = {"R_up": 0.1, "R_down": 0.1, "R_smooth": 0.1, "R_reflexivity": 0.1}
+        high = {"R_up": 0.9, "R_down": 0.9, "R_smooth": 0.9, "R_reflexivity": 0.9}
+        r_low = finder.find_min_resistance_path(paths, r_vector=low)
+        r_high = finder.find_min_resistance_path(paths, r_vector=high)
+        assert r_high["best_resistance"] > r_low["best_resistance"]

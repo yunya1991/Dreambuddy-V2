@@ -146,13 +146,16 @@ class ESSDirectionProvider:
         symbol: str = "",
         combo_id: str = "",
         ess_type: str = "entry",
+        trade_id: str = "",
     ) -> bool:
         """
         P0 闭环修复：将平仓反思得到的 ess_delta 写回基因库。
 
-        策略: 更新 ESS 最高的组合（或指定 combo_id），clamp 到 [0,1]，
-              n_samples+1，记录 last_updated 时间戳。
+        策略: 只更新指定的 combo_id，clamp 到 [0,1]，n_samples+1，记录时间戳。
+        归因硬约束: combo_id 为空或不存在 → 直接返回 False，禁止回退 top 组合
+              （回退会把 A 组合的平仓结果写到 B 组合，污染闭环归因）。
         ess_type: "entry"（默认，入场轨）或 "exit"（离场轨），双轨隔离。
+        trade_id: 非空时按 trade_id 幂等，重复结算不重复累加。
         FAIL-OPEN: 任何异常返回 False，不阻断交易。
         """
         import json
@@ -160,22 +163,31 @@ class ESSDirectionProvider:
         from pathlib import Path
 
         try:
+            combo_key = str(combo_id or "").strip()
+            if not combo_key:
+                logger.info("[ESS] skip update: empty combo_id (no top fallback)")
+                return False
             lib_path = Path(self._root) / "strategy_combinations" / "library.json"
             if not lib_path.exists():
                 return False
             data = json.loads(lib_path.read_text(encoding="utf-8"))
             if not data:
                 return False
-            # 定位目标组合：指定 combo_id 优先，否则取 ESS 最高
+            # 严格按 combo_id 定位；找不到即失败，不回退 top
             target_idx = None
-            if combo_id:
-                for i, c in enumerate(data):
-                    if c.get("combo_id") == combo_id:
-                        target_idx = i
-                        break
+            for i, c in enumerate(data):
+                if c.get("combo_id") == combo_key:
+                    target_idx = i
+                    break
             if target_idx is None:
-                target_idx = max(range(len(data)), key=lambda i: float(data[i].get("ess", 0)))
+                logger.info("[ESS] skip update: combo_id=%s not found", combo_key)
+                return False
             combo = data[target_idx]
+            tid = str(trade_id or "").strip()
+            if tid:
+                history_before = combo.get("trade_history") or []
+                if any(isinstance(h, dict) and h.get("trade_id") == tid for h in history_before):
+                    return True
             ess_key = "ess" if ess_type == "entry" else "ess_exit"
             old_ess = float(combo.get(ess_key, 0.5))
             new_ess = max(0.0, min(1.0, old_ess + ess_delta))
@@ -183,15 +195,16 @@ class ESSDirectionProvider:
             samples_key = "n_samples" if ess_type == "entry" else "n_samples_exit"
             combo[samples_key] = int(combo.get(samples_key, 0)) + 1
             combo["last_updated"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-            if symbol:
-                combo.setdefault("trade_history", []).append(
-                    {
-                        "symbol": symbol,
-                        "ess_delta": round(ess_delta, 6),
-                        "ess_type": ess_type,
-                        "ts": combo["last_updated"],
-                    }
-                )
+            if symbol or tid:
+                entry = {
+                    "symbol": symbol,
+                    "ess_delta": round(ess_delta, 6),
+                    "ess_type": ess_type,
+                    "ts": combo["last_updated"],
+                }
+                if tid:
+                    entry["trade_id"] = tid
+                combo.setdefault("trade_history", []).append(entry)
             lib_path.write_text(
                 json.dumps(data, ensure_ascii=False, indent=2),
                 encoding="utf-8",

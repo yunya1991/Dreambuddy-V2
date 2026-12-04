@@ -179,9 +179,11 @@ class DeepReasoningEngine:
         """计算路径阻力 — 委托给 MonteCarloPathFinder."""
         return self._path_finder.compute_path_resistance(path)
 
-    def find_min_resistance_path(self, paths: list[np.ndarray]) -> dict[str, Any]:
+    def find_min_resistance_path(
+        self, paths: list[np.ndarray], r_vector: dict | None = None
+    ) -> dict[str, Any]:
         """搜索最小阻力路径 — 委托给 MonteCarloPathFinder."""
-        return self._path_finder.find_min_resistance_path(paths)
+        return self._path_finder.find_min_resistance_path(paths, r_vector=r_vector)
 
     # ------------------------------------------------------------------
     # 完整推理流水线
@@ -193,6 +195,7 @@ class DeepReasoningEngine:
         n_paths: int = 1000,
         exogenous_factors: Optional[np.ndarray] = None,
         head_multipliers: Optional[np.ndarray] = None,
+        r_vector: Optional[dict] = None,
     ) -> dict[str, Any]:
         """完整推理流程：签名→SDE→预测→采样→最优路径.
 
@@ -293,7 +296,7 @@ class DeepReasoningEngine:
         # 4. 最小阻力路径
         mr: dict[str, Any] = {"backend": "argmin", "converged": True}
         try:
-            mr = self.find_min_resistance_path(paths)
+            mr = self.find_min_resistance_path(paths, r_vector=r_vector)
             min_resistance = mr["best_resistance"]
             min_resistance_path = mr["best_path"]
         except Exception as e:  # noqa: BLE001
@@ -307,11 +310,17 @@ class DeepReasoningEngine:
             "forecast": forecast,
             "min_resistance_path": min_resistance_path,
             "min_resistance": float(min_resistance),
+            "min_resistance_raw": (
+                float(mr.get("best_resistance_raw", min_resistance))
+                if isinstance(mr, dict)
+                else float(min_resistance)
+            ),
             "min_resistance_backend": (
                 mr.get("backend", "argmin") if isinstance(mr, dict) else "argmin"
             ),
             "min_resistance_converged": mr.get("converged", True) if isinstance(mr, dict) else True,
             "n_paths": len(paths),
             "backends": self.backend_status(),
-            "sde_backend": self._sde_backend_used,
+            # 后端状态归属 SDESolver；DRE 自身字段仅为向后兼容，不能作为真值
+            "sde_backend": getattr(self._sde, "_sde_backend_used", self._sde_backend_used),
         }

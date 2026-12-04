@@ -1,7 +1,178 @@
 # 23-四层闭环自进化交易架构 — 变更日志
 
-> **版本**: v1.31 | **更新日期**: 2026-12-04
+> **版本**: v1.38 | **更新日期**: 2026-12-04
 > **定位**: 模块级变更日志，对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
+
+---
+
+## [v1.38] - 2026-12-04 (文档一致性 + 调研报告冲突裁决，无代码变更)
+
+### 文档
+
+- **新增裁决基线**：[ARCH-20261204 §16](./ARCH-20261204-23域设计架构与信号决策梳理.md#16-调研报告冲突裁决与落地状态2026-12-04)
+  对 4 份 2026-10-07 调研报告做代码事实复核与裁决：
+  - **Q5**：`detect_all()` 返回 dict、gate 按真值判断 → 真实全 `detected=False` 仍触发质变（score 2.0/1.4），**生产门控未生效**；修复列为 P0，阈值固定 1.0，0.4 仅临时。
+  - **Q1**：Bayesian 校准未实现，保持关闭；前置为质变日志接线 + ≥30 事件。
+  - **Q2**：`_head_multipliers` 从未写入，mean reversion 为死代码；报告乘性相平面前提不成立。
+  - **persistence**：维持 CVG=5 / Accumulator=14；报告 7-10 的对象是原始 dominance 条件，不可直接移植。
+  - **SPRT**：代码 `0.75/0.50` 偏离报告 `0.50/0.40`；MC 实测在真实一致率 0.60 时 60.3% 切中性；建议校准到 `0.65/0.50`。
+  - **事件频率**：以补充项 8 的 1h 25-40 次/年为规划基准，n=40 需 12-19 个月。
+  - **替代框架**：v0.7 与互信息统计不可区分（p=0.293），不得宣称夏普第一。
+- **修正 SSoT**：ENGINEERING_INDEX（N5 入口、tier 0.50/0.60/0.70、测试/代码计数、N8 覆盖、回放口径、43 权威、技术债务）；TRADING_FRAMEWORK（N8 覆盖规则、F4 口径、tier、43 权威）。
+- 4 份调研报告头部增加“落地状态（2026-12-04）”横幅；README 标注 ARCH 为最新架构基线。
+- 本轮**不改生产代码**；只读实验脚本位于 `/tmp/verify_cv_conflicts.py`、`/tmp/verify_sprt.py`。
+
+---
+
+## [v1.37] - 2026-12-04 (ESS 生产闭环打通 + HJB 阻力归一化)
+
+### 修复
+
+- **HJB 量纲**：`total_cost` 原始值（H20 恒 1.5）经 `normalize_total_cost`
+  映射到 `[0,1)`，避免 `confidence=1-resistance` 被结构性清零；
+  `r_vector` 真正透传 HJB Lagrangian；`reason()` 的 `sde_backend` 读取
+  SDESolver 实际后端而非固定 `unavailable`。
+- **归因**：`pre_trade_snapshot` 写入 `ess_id`（`ess_top1_id`）、`cluster_id`、
+  `decision_id`；`decision_id` 与 `FinalDecisionSignal` 复用同一值，可逐单对齐。
+- **entry 写回**：`TradeSettlementBridge.on_trade_settled` 用 ReflectionEngine
+  `ess_delta` 写回 entry 组合（`ess` 轨）；`ess_id` 为空时 fail-open 跳过，
+  **不回退 top 组合**；`update_ess` 增加 `trade_id` 幂等。
+- **L4 接入**：`BellmanTracker.get_ess_adjustment(symbol)` 合入同一次 entry
+  delta（合并后 clamp ±0.1）。
+- **exit 轨**：保留 `ess_exit`；`exit_runner` 注入 `ESSDirectionProvider` 并透传
+  `decision_id`，与 entry 轨隔离。
+
+### 测试
+
+- 新增 `tests/test_ess_closed_loop.py`（归因 / entry 写回 / 空 id 不回退 /
+  trade_id 幂等 / 双轨隔离 / L4 合并）。
+- `test_monte_carlo_path_finder.py`、`test_deep_reasoning_engine.py` 回归通过。
+
+---
+
+## [v1.36] - 2026-12-04 (P1-c 60 origins 验证：结构解锁成功，但不建议默认启用)
+
+### 新增
+
+- 独立 SPEC：[SPEC-20261204-双重WAIT锁与路径评分可比化-v0.1.md](../SPEC-20261204-双重WAIT锁与路径评分可比化-v0.1.md)
+  （证据、根因、V1–V5 验收标准、启用/回滚决策）。
+
+### 验证结论（auto/0.15 + horizon，60 origins）
+
+- dr 最优率 0% → **25%**；neutral 最优率 98.3% → **0%**；action WAIT 58 → **39**；
+  修复导致动作变化 **21** 次。结构性解锁达成。
+- 但 `low_conviction=75%`、`validated=35%`，dr 与 d_star 方向经常不一致；
+  21 笔 light 仓位 0bp 累计 -5.89%、Sharpe -1.29，10bp -7.85%。
+- 虽显著优于买入持有（-36.4%），但**无正期望**。
+
+### 决策
+
+- **保持默认 `legacy`，不启用 `horizon`**；开关与测试保留。
+- 下一项 P1-d（d_star wait 标定）独立立项；同时需解释 dr 预测方向与 d_star/实际收益的不一致。
+
+### 复核勘误（同日）
+
+- 逐条重算 60 条记录：**59/60 的 Level0 argmin 是 WAIT**；21 笔交易中 **20 笔来自
+  `d_star=WAIT` 被 `optimal_path.direction` 覆盖**（`evolution_pipeline.py` L2052-L2055），
+  20 笔与 argmin 方向冲突。
+- 因此 V4 的负收益不能归因于 dr alpha，P1-c 实际验证的是“WAIT 覆盖”路径；V4 降级为口径无效。
+
+---
+
+## [v1.35] - 2026-12-04 (成对回放结论：双重结构性 WAIT 锁)
+
+### 新增
+
+- 回放 harness 增加 `--refl-norm / --wait-scale` 与 `r_smooth / r_reflexivity /
+  wait_cost / dir_best_cost` 记录，汇总 `wait_over_dir_best_mean`，用于诊断 d_star 量纲。
+
+### 结论（60 origins，Arm L legacy vs Arm A auto/0.15）
+
+- 两臂动作与 `d_star` **完全一致**：WAIT 58 / light_long 1 / light_short 1；`l2_gene` 60/60 最优；
+  dr 最优率 0%；修复导致动作变化 0 次。
+- auto 实际走 calibrated（`R_smooth` 0.12–0.23 < 0.50），但 `wait_scale` 受 `REFL_NORM=0` 门控，
+  calibrated wait 仍为 `R_smooth×R_refl`（0.08–0.15），方向代价 0.42–0.58，margin 0.15 无法翻转。
+- **锁 1（路径评分）**：`l2_gene` neutral 均分 0.118，dr 0.00242，差约 50 倍且收益量纲不同。
+- **锁 2（d_star 量纲）**：wait 为二维乘积、方向为单维，典型差 3–4 倍。
+
+### 决策
+
+- 暂停模型训练方向；下一项优先“路径评分可比化”（neutral 处理 + 统一 horizon 收益尺度），
+  再单独处理 d_star wait 标定。两锁分别立项、分别开关、分别回放验证。
+
+---
+
+## [v1.34] - 2026-12-04 (d_star 回放口径对齐 + 配置漂移收敛 + l2_gene 中性路径诊断)
+
+### 变更
+
+- **回放 harness 支持 d_star 口径覆盖**：`replay_dstar_pipeline.py` 新增
+  `--wait-mode/--wait-margin/--smooth-threshold`，在 pipeline 实例化前写入环境变量；
+  `meta` 记录实际生效口径。默认沿用环境变量（未设置=legacy），**不再隐式用 legacy 代表生产**。
+- **回放记录扩展**：新增 `paths_detail`（每路径 `expected_return/confidence/resistance/score/ess`）、
+  `d_star_costs`、`l2_gene_neutral_score/optimal`，并汇总 dr 三分量均值与 neutral 最优率，
+  用于直接定位“分数量级不足”与“neutral 路径占优”。
+- **配置漂移收敛**：`23-.../deploy/dreambuddy-entry23.service` 删除硬编码
+  `EVOLUTION_DSTAR_WAIT_MODE=calibrated` / `MARGIN=0.10`，与仓库根模板一致——
+  DSTAR 动态参数唯一来源为 `deploy/systemd/dreambuddy-entry23.service.d/10-dstar.conf`
+  （`auto` + `0.15`）。
+- **文档口径补正**：`TRADING_FRAMEWORK_AND_SIGNAL_FLOW.md §6.5` 增加“代码默认 legacy、
+  生产 drop-in=auto/0.15、unit 禁止硬编码”的说明；`ENGINEERING_INDEX §4.1.1` 登记只读回放工具
+  及“N0–N8、跳过 N9”的边界。
+
+### 诊断（未改行为）
+
+- `l2_gene` 路径分数完全由 ESS 构造：`expected_return=ess*0.3`、`confidence=ess`、
+  `resistance=1-ess`（`evolution_pipeline.py:780-782`）。因此 `ess≈1.0` 且
+  `direction=neutral` 的组合天然得到高分（理论上限 0.3），会压过 `deep_reasoning` 的
+  0.003–0.008，并把 `optimal_direction` 固定为 neutral → `action=WAIT`。
+  这是当前“动作不变”的更直接原因，属评分构造问题，需单独立项决策，不在本版修改。
+
+---
+
+## [v1.33] - 2026-12-04 (完整 d_star 只读回放 harness)
+
+### 新增
+
+- **`run_symbol(persist=False)` 只读模式**：跳过 `_bridge.update_market`、`shadow_rl.record`、
+  `bellman.td_update`，回放不污染生产 ShadowRL 样本与 Bellman 状态。
+  单测 `test_TR_EP_04b_persist_false_skips_l3_l4` 验证。
+- **`scripts/replay_dstar_pipeline.py`**：按生产同一 `run_symbol` 链回放历史 OHLCV，
+  记录 `d_star`、`level0_confidence`、全路径 `score/source/direction`、`optimal_path`、
+  `aligned`、最终 `action`，并重算“修复前 deep_reasoning score=0”的反事实 `old_action`。
+  产物：`records.json` + `summary.json`（含动作分布、路径来源分布、dr 可达率、成本敏感性）。
+- **单测** `test_replay_dstar_pipeline.py`：`decide_action` 对齐规则 + 成本只对已交易仓位生效。
+
+### 冒烟结论（2 origins，persist=False）
+
+- `shadow_rl_samples.jsonl` 行数回放前后完全一致（479025），只读模式生效。
+- `deep_reasoning` 路径分数由修复前 0 恢复到 0.0027/0.0080，但 `l2_gene` 同期为 0.09/0.10，
+  仍未成为 `optimal_path`；`d_star=WAIT`，最终 `action=WAIT`，修复未改变动作。
+- 结论：HJB 修复恢复了“参赛资格”，但当前瓶颈已转为 **dr 分数量级不足 / l2_gene neutral 路径占优**，
+  不再是结构性零分。
+
+---
+
+## [v1.32] - 2026-12-04 (P0/P1 生产口径修复：阻力归一化 + 后端回写 + 基准指纹)
+
+### 变更
+
+- **F1 阻力/置信度归一化（修复结构性零分）**：新增 `core/hjb_solver.normalize_total_cost`
+  （`resistance = 1 - exp(-total_cost/horizon)`），`MonteCarloPathFinder.find_min_resistance_path`
+  返回归一化 `best_resistance` 并保留 `best_resistance_raw`。修复前 H20 原始成本恒 1.5 →
+  `confidence = 1 - 1.5` 被截为 0 → 路径评分恒 0；修复后默认 `resistance≈0.072`、`confidence≈0.928`，
+  且随 `R_smooth/R_reflexivity` 变化（0.2→0.988 / 0.9→0.861）。
+- **r_vector 全链打通**：`evolution_pipeline._discover_paths` → `DeepReasoningEngine.reason(r_vector=...)`
+  → `find_min_resistance_path` → `solve_optimal_path`，HJB Lagrangian 真正吃到 R 向量。
+- **F2 后端回写**：`reason()["sde_backend"]` 改读 `SDESolver._sde_backend_used`，不再恒报
+  `unavailable`；实测 `torchsde`。
+- **F5 基准指纹透明化**：`oos_router_ab` 报告新增 `meta.ckpt_identity`（online/benchmark SHA +
+  `benchmark_identical_to_online`）。冻结基准与在线同 SHA 属"尚未 promote"的预期状态，
+  不再静默当作独立基准；模型层面独立基准需单独立项。
+- **测试**：新增 `test_best_resistance_normalized_to_unit_interval`、`test_resistance_reflects_r_vector`、
+  `test_reason_reports_actual_sde_backend`；MonteCarlo/DeepReasoning 28 项、HJB/PromotionGate/OOS 67 项、
+  EvolutionPipeline/Dominance 62 项全绿，ruff 通过。
+- **边界**：未训练、未 promote、未重启 entry23；完整 `d_star` 链路回放待 pipeline harness。
 
 ---
 

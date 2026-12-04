@@ -33,6 +33,23 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 
+def normalize_total_cost(total_cost: float, horizon: int) -> float:
+    """HJB 原始总成本 → [0,1) 阻力尺度（单调、跨 horizon 可比）.
+
+    逆向 DP 的 total_cost 是「每步 Lagrangian 成本 × horizon」的原始量纲
+    （例如默认参数下 H20 恒为 1.5），不能直接当 resistance 使用；否则
+    `confidence = 1 - resistance` 会恒为 0，路径评分被结构性清零。
+
+    映射: resistance = 1 - exp(-total_cost / horizon)
+    - cost_per_step=0 → 0.0
+    - cost_per_step=0.075（默认 H20）→ 0.072
+    - cost_per_step→∞ → 趋近 1.0
+    """
+    h = max(int(horizon), 1)
+    per_step = max(0.0, float(total_cost)) / h
+    return float(1.0 - math.exp(-per_step))
+
+
 class HJBPathSolver:
     """HJB PDE 离散化求解器.
 
