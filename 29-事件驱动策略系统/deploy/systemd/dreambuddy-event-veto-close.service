@@ -7,6 +7,9 @@ Type=oneshot
 User=luke
 Group=luke
 WorkingDirectory=/home/luke/dreambuddy
+# 22 代码用裸 import（from credentials / from executors.okx_client），
+# systemd 非登录 shell 无 bashrc PYTHONPATH，须显式带 22 根目录 + executors 子目录。
+Environment=PYTHONPATH=/home/luke/dreambuddy/22-执行引擎中心:/home/luke/dreambuddy/22-执行引擎中心/executors
 # H4 安全默认：白名单空串 → 零平仓（22 EventVetoCloseExecutor._resolve_allowed_keys
 # 把空串解析为空集，enumerate_close_intents 不产任何意图，见 SPEC-29 §4.2 / 硬约束 H4）。
 # 武装灰度测试：用 drop-in 覆盖为测试持仓键（逗号分隔 inst_id:pos_side），例如
