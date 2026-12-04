@@ -1,7 +1,28 @@
 # 23-四层闭环自进化交易架构 — 变更日志
 
-> **版本**: v1.41 | **更新日期**: 2026-12-05
+> **版本**: v1.42 | **更新日期**: 2026-12-05
 > **定位**: 模块级变更日志，对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
+
+---
+
+## [v1.42] - 2026-12-05 (剩余五项落地：exit 读取/D7/D3/端到端/Q1 就绪)
+
+### 变更
+
+- **exit 读取侧**：`exit_runner` 按开仓 snapshot 的 `combo_id` 读 `ess_exit`；
+  `exit_engine._effective_ess` 优先 exit 轨、缺失回退 entry `ess`。
+- **D7**：新增 `_resolve_dr_direction`；开关 `enable_dr_direction_from_hjb`
+  默认 off，开启后 dr 方向由最小阻力路径决定，forecast 仅作回退。
+- **D3**：dominance 解析结果追加 `gene_data/dominance_shadow.jsonl`；
+  新增 `scripts/dominance_shadow_report.py` 评估 promote 就绪度。
+- **Q1**：新增 `scripts/cv_q1_readiness.py`，≥30 次质变事件才给出建议阈值，
+  生产仍固定 `persistence_threshold=5`。
+
+### 测试
+
+- `test_ess_closed_loop.py` 新增 exit 读取 + 下一轮 top direction 端到端用例。
+- 新增 `test_d7_direction_authority.py`、`test_d3_dominance_ledger.py`；
+  相关回归 124 项通过。
 
 ---
 

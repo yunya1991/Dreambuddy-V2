@@ -991,14 +991,14 @@ class EvolutionPipeline:
                         forecast = dr_result.get("forecast", [])
                         min_res = float(dr_result.get("min_resistance", 0.5))
                         current_price = float(np.asarray(price_path[-1]).item())
+                        dr_dir = EvolutionPipeline._resolve_dr_direction(
+                            current_price,
+                            forecast,
+                            dr_result.get("min_resistance_path"),
+                        )
                         if isinstance(forecast, (list, np.ndarray)) and len(forecast) > 0:
                             end_price = float(np.asarray(forecast[-1]).item())
                             expected_move = (end_price - current_price) / current_price
-                            dr_dir = (
-                                "long"
-                                if expected_move > 0.01
-                                else ("short" if expected_move < -0.01 else "neutral")
-                            )
                             paths.append(
                                 {
                                     "path_id": "deep_reasoning_mc",
@@ -1783,6 +1783,9 @@ class EvolutionPipeline:
         except Exception as _dom_e:  # noqa: BLE001 — 成对支配 FAIL-OPEN → argmax 回退
             logger.debug("[FO-T11] pairwise dominance fail, fallback to argmax: %s", _dom_e)
 
+        # D3: shadow 审计落盘，为 promote/回滚提供证据链
+        self._log_dominance_shadow(dominance_shadow, market_data)
+
         # 统计验证
         # P3 修复（主矛盾→实质交易影响链路）：验证阈值与交叉验证乘数联动。
         # 分歧期间（conf_mult < 1.0）得分已被压低 ×conf_mult，若阈值不变则
@@ -1909,6 +1912,88 @@ class EvolutionPipeline:
         except Exception as e:
             logger.warning("[FO] action direction resolve fail: %s", e)
             return "neutral"
+
+    @staticmethod
+    def _log_dominance_shadow(
+        shadow: dict | None,
+        market_data: dict | None,
+        ledger_path: str | Path | None = None,
+    ) -> None:
+        """D3: 把 dominance shadow/applied 结果追加到审计链（FAIL-OPEN）."""
+        if not shadow:
+            return
+        try:
+            import time
+
+            path = (
+                Path(ledger_path)
+                if ledger_path
+                else Path(__file__).resolve().parent / "gene_data" / "dominance_shadow.jsonl"
+            )
+            path.parent.mkdir(parents=True, exist_ok=True)
+            record = {
+                "ts": time.time(),
+                "symbol": str((market_data or {}).get("symbol", "")),
+                "argmax_path_id": shadow.get("argmax_path_id"),
+                "dominant_path_id": shadow.get("dominant_path_id"),
+                "agreement": shadow.get("agreement"),
+                "applied": shadow.get("applied", False),
+                "shadow_only": shadow.get("shadow_only", True),
+                "primary_dim": (
+                    (shadow.get("primary_contradiction") or {}).get("dimension")
+                    if isinstance(shadow.get("primary_contradiction"), dict)
+                    else None
+                ),
+            }
+            with path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
+
+    @staticmethod
+    def _direction_from_resistance_path(current_price: float, path: Any) -> str:
+        """D7: 从最小阻力价格路径末端推导方向."""
+        try:
+            arr = np.asarray(path, dtype=float).reshape(-1)
+            if arr.size == 0 or not np.isfinite(arr[-1]) or current_price <= 0:
+                return "neutral"
+            move = (float(arr[-1]) - float(current_price)) / float(current_price)
+            if move > 0.001:
+                return "long"
+            if move < -0.001:
+                return "short"
+        except Exception:
+            pass
+        return "neutral"
+
+    @staticmethod
+    def _resolve_dr_direction(
+        current_price: float,
+        forecast: Any,
+        min_resistance_path: Any,
+    ) -> str:
+        """D7: 开关开启且路径可定向时，方向由 HJB/最小阻力路径决定；否则回退 forecast."""
+        path_dir = EvolutionPipeline._direction_from_resistance_path(
+            current_price, min_resistance_path
+        )
+        try:
+            from dreambuddy_evolution.agi_config import get_switch
+
+            if get_switch("enable_dr_direction_from_hjb", False) and path_dir in ("long", "short"):
+                return path_dir
+        except Exception:
+            pass
+        try:
+            if isinstance(forecast, (list, np.ndarray)) and len(forecast) > 0:
+                end_price = float(np.asarray(forecast[-1]).item())
+                expected_move = (end_price - current_price) / current_price
+                if expected_move > 0.01:
+                    return "long"
+                if expected_move < -0.01:
+                    return "short"
+        except Exception:
+            pass
+        return "neutral"
 
     @staticmethod
     def _confidence_from_resistance(min_res: float) -> float:

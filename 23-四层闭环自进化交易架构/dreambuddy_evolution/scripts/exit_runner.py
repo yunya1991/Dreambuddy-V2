@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import signal
 import sys
@@ -195,6 +196,49 @@ def _pending_sl_tp(okx: Any, inst_id: str) -> tuple:
         return 0.0, 0.0
 
 
+_SNAPSHOT_FILE = _HERE / "dreambuddy_evolution" / "gene_data" / "evolution_snapshots.json"
+_GENE_DIR = _HERE / "dreambuddy_evolution" / "gene_data"
+
+
+def load_snapshot_combo_id(symbol: str, snapshot_path: Path | None = None) -> str:
+    """从开仓 snapshot 读取实际交易的 combo_id（ess_id）."""
+    path = Path(snapshot_path) if snapshot_path else _SNAPSHOT_FILE
+    if not path.exists():
+        return ""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for key in (symbol, str(symbol).split("-")[0]):
+            snap = data.get(key) or {}
+            combo_id = str(snap.get("ess_id") or "")
+            if combo_id:
+                return combo_id
+    except Exception as e:  # noqa: BLE001 — 读侧 FAIL-OPEN
+        logger.debug("[FO] snapshot combo_id read fail: %s", e)
+    return ""
+
+
+def resolve_exit_ess(
+    inst_id: str,
+    snapshot_path: Path | None = None,
+    gene_root: Path | None = None,
+) -> dict[str, Any]:
+    """读取持仓对应 combo 的 entry/exit 双轨 ESS；缺失返回 {}."""
+    combo_id = load_snapshot_combo_id(inst_id, snapshot_path=snapshot_path)
+    if not combo_id:
+        return {}
+    try:
+        from dreambuddy_evolution.adapters.ess_provider import ESSDirectionProvider
+
+        provider = ESSDirectionProvider(str(gene_root or _GENE_DIR), min_sample=0)
+        scores = provider.get_combo_ess(combo_id)
+        if not scores:
+            return {}
+        return {"combo_id": combo_id, **scores}
+    except Exception as e:  # noqa: BLE001
+        logger.debug("[FO] resolve_exit_ess fail: %s", e)
+        return {}
+
+
 def build_ctx(pos: Dict[str, Any], okx: Any, ess: float = 0.5) -> Dict[str, Any]:
     inst_id = str(pos["inst_id"])
     entry = float(pos.get("entry_price") or 0.0)
@@ -276,6 +320,12 @@ def run_once(loop: EvolutionExitLoop, gateway: Any, okx: Any, args) -> Dict[str,
 
     def _enrich(pos: Dict[str, Any], _ctx: Dict[str, Any]) -> Dict[str, Any]:
         _base = build_ctx(pos, okx)
+        # exit 读取侧：按开仓 snapshot 的 combo_id 注入双轨 ESS
+        _scores = resolve_exit_ess(str(pos.get("inst_id") or ""))
+        if _scores:
+            _base["combo_id"] = _scores["combo_id"]
+            _base["ess"] = _scores["ess"]
+            _base["ess_exit"] = _scores["ess_exit"]
         _base.update({k: v for k, v in _ctx.items() if v not in (None, 0, 0.0)})
         return _base
 

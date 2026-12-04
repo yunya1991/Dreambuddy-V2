@@ -101,6 +101,8 @@ AGI_SWITCHES: Dict[str, bool] = {
     "enable_attention_a_dim": True,  # B-03: CV gate 使用 attention A_dim（2026-11-14 开启：多维矛盾Transformer 现在力 真实参与交叉识别）
     "enable_a_dim_c_to_3": True,  # B-03: attention 不可用时降级：将 identifier C 维度映射到 3 维后再入 gate（与 G_dim 同空间）
     "enable_a_dim_factor_level": True,  # #3: 生产 A_dim 用因子级聚合（有判别力）；置 0 回滚 head-sum（共识期零信息）
+    # D7：dr 方向由 HJB/最小阻力路径决定（默认 off，先 shadow 验证再切）
+    "enable_dr_direction_from_hjb": False,
     # D6 离线验证（2026-12-05）：exp(-res) 的 Brier/LogLoss 显著优于 1-res；置 0 回滚
     "enable_confidence_exp_calibration": True,
     "enable_granger_pipeline": True,  # Granger 因果链 (从价格序列派生3维度因子)

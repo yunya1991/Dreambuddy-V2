@@ -318,6 +318,18 @@ class EvolutionExitEngine:
                 reason=f"evolution_exit:hold:fail_open:{type(exc).__name__}",
             )
 
+    @staticmethod
+    def _effective_ess(ctx: Dict[str, Any]) -> float:
+        """exit 读取侧：优先 ess_exit（离场学习轨），缺失回退 entry ess."""
+        entry = float(ctx.get("ess", 0.5) or 0.5)
+        ess_exit = ctx.get("ess_exit")
+        if ess_exit is None or ess_exit == "":
+            return entry
+        try:
+            return float(ess_exit)
+        except (TypeError, ValueError):
+            return entry
+
     def _decide_impl(self, ctx: Dict[str, Any]) -> ExitDecision:
         """实际决策逻辑（不带 try/except，由 decide() 兜底）"""
         symbol = str(ctx.get("symbol", "UNKNOWN"))
@@ -326,7 +338,7 @@ class EvolutionExitEngine:
         current_price = float(ctx.get("current_price", 0.0) or 0.0)
         upl_ratio = float(ctx.get("upl_ratio", 0.0) or 0.0)
         position_age_sec = float(ctx.get("position_age_sec", 0.0) or 0.0)
-        ess = float(ctx.get("ess", 0.5) or 0.5)
+        ess = self._effective_ess(ctx)
         tier = str(ctx.get("tier", "standard")).lower()
         okx_algo_triggered = bool(ctx.get("okx_algo_triggered", False))
         r_vector = ctx.get("r_vector") or {}

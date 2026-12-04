@@ -219,3 +219,129 @@ class TestEssProviderWriteContract:
         assert combo["ess_exit"] == pytest.approx(0.52)
         assert combo["n_samples"] == 1
         assert combo["n_samples_exit"] == 1
+
+
+class TestExitReadSide:
+    """exit 学习读取侧：combo_id → ess_exit → exit 决策."""
+
+    def test_get_combo_ess_reads_both_tracks(self, tmp_gene_dir):
+        from dreambuddy_evolution.adapters.ess_provider import ESSDirectionProvider
+
+        path = tmp_gene_dir / "strategy_combinations" / "library.json"
+        lib = json.loads(path.read_text(encoding="utf-8"))
+        lib[0]["ess"] = 0.60
+        lib[0]["ess_exit"] = 0.30
+        path.write_text(json.dumps(lib, indent=2), encoding="utf-8")
+
+        provider = ESSDirectionProvider(gene_root=str(tmp_gene_dir), min_sample=0)
+        scores = provider.get_combo_ess("CB-TREND-LONG-001")
+
+        assert scores["ess"] == pytest.approx(0.60)
+        assert scores["ess_exit"] == pytest.approx(0.30)
+        assert provider.get_combo_ess("CB-NOT-EXIST") == {}
+
+    def test_resolve_exit_ess_from_snapshot(self, tmp_gene_dir, tmp_path):
+        from dreambuddy_evolution.scripts.exit_runner import resolve_exit_ess
+
+        lib_path = tmp_gene_dir / "strategy_combinations" / "library.json"
+        lib = json.loads(lib_path.read_text(encoding="utf-8"))
+        lib[0]["ess"] = 0.61
+        lib[0]["ess_exit"] = 0.29
+        lib_path.write_text(json.dumps(lib, indent=2), encoding="utf-8")
+
+        snap_path = tmp_path / "evolution_snapshots.json"
+        snap_path.write_text(json.dumps({"BTC": {"ess_id": "CB-TREND-LONG-001"}}), encoding="utf-8")
+        out = resolve_exit_ess(
+            "BTC-USDT-SWAP",
+            snapshot_path=snap_path,
+            gene_root=tmp_gene_dir,
+        )
+        assert out["combo_id"] == "CB-TREND-LONG-001"
+        assert out["ess_exit"] == pytest.approx(0.29)
+
+    def test_exit_engine_prefers_exit_track(self):
+        from dreambuddy_evolution.engines.exit_engine.exit_engine import EvolutionExitEngine
+
+        assert EvolutionExitEngine._effective_ess({"ess": 0.8, "ess_exit": 0.2}) == pytest.approx(
+            0.2
+        )
+        assert EvolutionExitEngine._effective_ess({"ess": 0.8}) == pytest.approx(0.8)
+
+
+class TestNextRoundTopDirection:
+    """平仓写回后，下一轮 get_top_direction 必须变化（端到端）."""
+
+    def test_loss_changes_next_round_top_direction(self, tmp_gene_dir):
+        import shutil
+        from pathlib import Path
+
+        from dreambuddy_evolution.adapters.ess_provider import ESSDirectionProvider
+        from dreambuddy_evolution.engines.trade_settlement_bridge import TradeSettlementBridge
+
+        real = Path(__file__).resolve().parents[1] / "gene_data"
+        for sub in ("schemas", "strategy_genes", "strategy_combinations"):
+            shutil.copytree(real / sub, tmp_gene_dir / sub, dirs_exist_ok=True)
+
+        actions = {}
+        for f in (tmp_gene_dir / "strategy_genes" / "actions").glob("*.json"):
+            a = json.loads(f.read_text(encoding="utf-8"))
+            actions[str(a.get("gene_id"))] = a
+
+        def _directional(combo):
+            return any(
+                actions.get(str(aid), {}).get("direction") in ("long", "short")
+                for aid in combo.get("action_ids", [])
+            )
+
+        provider = ESSDirectionProvider(gene_root=str(tmp_gene_dir), min_sample=0)
+        before = provider.get_top_direction()
+        assert before["ess_top1_id"], "测试库必须存在可定向组合"
+
+        lib_path = tmp_gene_dir / "strategy_combinations" / "library.json"
+        lib = json.loads(lib_path.read_text(encoding="utf-8"))
+        top_id = before["ess_top1_id"]
+        other_id = ""
+        # 先把所有可定向组合压到低分，再只抬高 top（0.535）与次优（0.52）
+        for combo in lib:
+            if _directional(combo):
+                combo["ess"] = 0.10
+        for combo in lib:
+            if combo.get("combo_id") == top_id:
+                combo["ess"] = 0.535
+        for combo in lib:
+            cid = combo.get("combo_id")
+            if cid != top_id and _directional(combo):
+                other_id = cid
+                break
+        assert other_id
+        for combo in lib:
+            if combo.get("combo_id") == other_id:
+                combo["ess"] = 0.52
+        lib_path.write_text(json.dumps(lib, indent=2), encoding="utf-8")
+
+        provider.invalidate_cache()
+        assert provider.get_top_direction()["ess_top1_id"] == top_id
+
+        bridge = TradeSettlementBridge(snapshot_dir=str(tmp_gene_dir), ess_provider=provider)
+        bridge.store_snapshot(
+            "BTC",
+            {
+                "symbol": "BTC",
+                "u_open": 0.1,
+                "action": "long",
+                "level0_dstar": "short",
+                "ess_dir": "long",
+                "cbr_top1_outcome": "TP",
+                "cluster_id": "C-1",
+                "ess_id": top_id,
+                "cbr_sim": 0.0,
+            },
+        )
+        result = bridge.on_trade_settled(_make_trade_rec(pnl=-100.0, pnl_pct=-0.02))
+        assert result["entry_ess_updated"] is True
+        assert result["ess_delta"] < 0
+
+        provider.invalidate_cache()
+        after = provider.get_top_direction()
+        assert after["ess_top1_id"] == other_id
+        assert after["ess_top1_score"] < 0.535

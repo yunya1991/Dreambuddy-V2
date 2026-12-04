@@ -136,6 +136,41 @@ class ESSDirectionProvider:
             logger.warning("[FO] ESSDirectionProvider compute crash: %s", e)
             return {"ess_top_direction": "", "ess_top1_id": "", "ess_top1_score": 0.0}
 
+    def get_combo_ess(self, combo_id: str) -> dict[str, float]:
+        """按 combo_id 读取双轨 ESS（exit 读取侧）。
+
+        Returns:
+            {"ess": entry 轨, "ess_exit": exit 轨}；combo 不存在/异常 → {}
+        """
+        if not combo_id:
+            return {}
+        try:
+            import json
+            from pathlib import Path
+
+            from dreambuddy_evolution.core.strategy_gene import (
+                calculate_ess,
+                load_gene_library,
+            )
+
+            library = load_gene_library(self._root)
+            combos = library.get("combinations", []) or []
+            if not combos:
+                # 兼容测试/轻量目录：library.json 直接是组合列表
+                raw_path = Path(self._root) / "strategy_combinations" / "library.json"
+                if raw_path.exists():
+                    raw = json.loads(raw_path.read_text(encoding="utf-8"))
+                    combos = raw if isinstance(raw, list) else raw.get("combinations", []) or []
+            for combo in combos:
+                if str(combo.get("combo_id", "")) != str(combo_id):
+                    continue
+                ess = float(calculate_ess(combo))
+                ess_exit = float(combo.get("ess_exit", ess) or ess)
+                return {"ess": round(ess, 6), "ess_exit": round(ess_exit, 6)}
+        except Exception as e:  # noqa: BLE001 — 读侧 FAIL-OPEN
+            logger.debug("[FO] get_combo_ess crash: %s", e)
+        return {}
+
     def invalidate_cache(self) -> None:
         """手动失效缓存（测试用）"""
         self._cache_ts = 0.0
