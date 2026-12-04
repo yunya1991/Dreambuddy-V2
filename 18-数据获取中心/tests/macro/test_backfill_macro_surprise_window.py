@@ -10,6 +10,8 @@ import json
 from datetime import date
 from pathlib import Path
 
+import pytest
+
 _BACKFILL = Path(__file__).resolve().parents[2] / "backfill" / "backfill_macro_surprise.py"
 
 
@@ -32,6 +34,46 @@ def test_explicit_range_without_recent_days():
     start, end = mod._resolve_window("2025-12-02", "2026-12-02", None, date(2026, 12, 4))
     assert start == date(2025, 12, 2)
     assert end == date(2026, 12, 2)
+
+
+def _monthly(end_year: int, end_month: int, values: list[float]) -> list[tuple[date, float]]:
+    """从 end 月往前铺 len(values) 个月，返回升序 [(月份首日, 值)]。"""
+    out: list[tuple[date, float]] = []
+    year, month = end_year, end_month
+    for value in reversed(values):
+        out.append((date(year, month, 1), float(value)))
+        month -= 1
+        if month == 0:
+            month, year = 12, year - 1
+    out.reverse()
+    return out
+
+
+def _patch_fred(monkeypatch, mod, *, latest_month=(2026, 11)):
+    payems = _monthly(*latest_month, [159000.0, 159100.0, 159192.0])
+    cpi = _monthly(*latest_month, [100.0 + i for i in range(14)])
+    ppi = _monthly(*latest_month, [120.0 + i for i in range(14)])
+    series = {"PAYEMS": payems, "CPIAUCSL": cpi, "PPIFIS": ppi}
+    monkeypatch.setattr(mod, "_fetch_fred", lambda series_id: series[series_id])
+
+
+def test_fred_fallback_computes_nfp_change_and_yoy(monkeypatch):
+    mod = _load()
+    _patch_fred(monkeypatch, mod)
+    rows = {row["indicator"]: row for row in mod.build_fred_rows(date(2026, 12, 4))}
+    assert rows["nfp"]["actual"] == 92.0  # 159192 - 159100
+    assert rows["nfp"]["previous"] == 100.0
+    assert rows["nfp"]["source"] == "fred"
+    assert rows["nfp"]["forecast"] is None  # FRED 无预期，禁止编造
+    # CPI：最新 113 / 去年同月 101 - 1 = 11.88%
+    assert rows["cpi_yy"]["actual"] == pytest.approx(100.0 * (113.0 / 101.0 - 1.0), abs=1e-6)
+
+
+def test_fred_fallback_skips_when_not_updated_to_previous_month(monkeypatch):
+    mod = _load()
+    # 最新月份仍是 2026-10（未公布 11 月）→ 不得用旧月份冒充本次发布
+    _patch_fred(monkeypatch, mod, latest_month=(2026, 10))
+    assert mod.build_fred_rows(date(2026, 12, 4)) == []
 
 
 def test_merge_jsonl_preserves_history(tmp_path):

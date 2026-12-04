@@ -47,6 +47,10 @@ INDICATORS: dict[str, str] = {
 }
 TITLES = {value: key for key, value in INDICATORS.items()}
 
+# ForexFactory 被 Cloudflare 拦截（403）时的官方兜底：FRED fredgraph.csv 免 Key 端点。
+FRED_CSV = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}"
+FRED_SERIES = {"nfp": "PAYEMS", "cpi_yy": "CPIAUCSL", "ppi_yy": "PPIFIS"}
+
 _DAY_RE = re.compile(r"^(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+)?([A-Z][a-z]{2})\s+(\d{1,2})$")
 _IMG_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 _MONTHS = {
@@ -179,6 +183,86 @@ def _timestamp(release_date: str) -> int:
     return int(moment.timestamp())
 
 
+def _enrich(row: dict) -> dict:
+    """补齐 PIT 字段：available_at=发布日 15:00 UTC（覆盖美国上午发布）。"""
+    row["available_at"] = (
+        datetime.fromisoformat(row["release_date"])
+        .replace(hour=AVAILABLE_HOUR_UTC, tzinfo=timezone.utc)
+        .isoformat()
+    )
+    row["fetched_at"] = datetime.now(timezone.utc).isoformat()
+    row["timestamp"] = _timestamp(row["release_date"])
+    return row
+
+
+def _fetch_fred(series_id: str, timeout: int = 30) -> list[tuple[date, float]]:
+    """fredgraph.csv 免 Key 端点 → [(月份首日, 值)]；网络失败抛异常由调用方跳过。"""
+    request = urllib.request.Request(FRED_CSV.format(series=series_id), headers={"User-Agent": UA})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        text = response.read().decode("utf-8", errors="replace")
+    points: list[tuple[date, float]] = []
+    for line in text.splitlines()[1:]:
+        parts = line.split(",")
+        if len(parts) != 2:
+            continue
+        raw_date, raw_value = parts[0].strip(), parts[1].strip()
+        if not raw_date or raw_value in ("", "."):
+            continue
+        try:
+            points.append((date.fromisoformat(raw_date), float(raw_value)))
+        except ValueError:
+            continue
+    points.sort()
+    return points
+
+
+def _prev_month_start(today: date) -> date:
+    return (today.replace(day=1) - timedelta(days=1)).replace(day=1)
+
+
+def build_fred_rows(today: date) -> list[dict]:
+    """FRED 兜底：只取「上月参考期」的数据，未更新到上月 → 跳过（绝不用旧月冒充）。"""
+    expected_period = _prev_month_start(today)
+    rows: list[dict] = []
+    for indicator, series in FRED_SERIES.items():
+        try:
+            points = _fetch_fred(series)
+        except Exception as error:  # noqa: BLE001 — 兜底源失败不影响主流程
+            print(f"[WARN] fred {series}: {error}", file=sys.stderr, flush=True)
+            continue
+        if len(points) < 3 or points[-1][0] != expected_period:
+            continue
+        latest = points[-1][1]
+        if indicator == "nfp":
+            actual = latest - points[-2][1]
+            previous = points[-2][1] - points[-3][1]
+            unit = "K"
+        else:
+            if len(points) < 14:
+                continue
+            actual = (latest / points[-13][1] - 1.0) * 100.0
+            previous = (points[-2][1] / points[-14][1] - 1.0) * 100.0
+            unit = "%"
+        rows.append(
+            _enrich(
+                {
+                    "indicator": indicator,
+                    "title": INDICATORS[indicator],
+                    "release_date": today.isoformat(),
+                    "actual": round(actual, 6),
+                    "forecast": None,  # FRED 无市场预期；consensus 由 29 从 mm_events 取
+                    "previous": round(previous, 6),
+                    "surprise": None,
+                    "surprise_pct": None,
+                    "unit": unit,
+                    "source": "fred",
+                    "source_url": FRED_CSV.format(series=series),
+                }
+            )
+        )
+    return rows
+
+
 def _resolve_window(
     start: str | None, end: str | None, recent_days: int | None, today: date
 ) -> tuple[date, date]:
@@ -233,15 +317,10 @@ def build_rows(start: date, end: date, *, sleep_s: float, dry_run: bool) -> tupl
             print(f"[WARN] {week_start}: {error}", file=sys.stderr, flush=True)
         if not dry_run:
             time.sleep(max(0.0, sleep_s))
-    out = sorted(rows.values(), key=lambda item: (item["release_date"], item["indicator"]))
-    for item in out:
-        item["available_at"] = (
-            datetime.fromisoformat(item["release_date"])
-            .replace(hour=AVAILABLE_HOUR_UTC, tzinfo=timezone.utc)
-            .isoformat()
-        )
-        item["fetched_at"] = datetime.now(timezone.utc).isoformat()
-        item["timestamp"] = _timestamp(item["release_date"])
+    out = [
+        _enrich(item)
+        for item in sorted(rows.values(), key=lambda r: (r["release_date"], r["indicator"]))
+    ]
     return out, failures
 
 
@@ -306,6 +385,10 @@ def main(argv: list[str] | None = None) -> int:
     today = datetime.now(timezone.utc).date()
     start, end = _resolve_window(args.start, args.end, args.recent_days, today)
     rows, failures = build_rows(start, end, sleep_s=args.sleep, dry_run=args.dry_run)
+    if not rows:
+        # ForexFactory 被 Cloudflare 拦截（403）→ 官方 FRED 兜底（只补上月参考期）
+        rows = build_fred_rows(today)
+        print(f"[fallback] forexfactory_empty → fred rows={len(rows)}", file=sys.stderr, flush=True)
     jsonl = Path(args.jsonl)
     jsonl.parent.mkdir(parents=True, exist_ok=True)
     jsonl_total = _merge_jsonl(jsonl, rows)
