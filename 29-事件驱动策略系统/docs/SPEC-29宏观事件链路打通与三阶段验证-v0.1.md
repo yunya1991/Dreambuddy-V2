@@ -266,8 +266,19 @@
 **M-B0 第三批（2026-12-05，gap 数据云端调研与落地）**：
 - 云端调研（43.160.201.117 `mm_metrics`）：FRED 已挂 22 系列，含 RRPONTSYD(RRP)、WALCL(Fed 资产负债表)、PAYEMS、CPIAUCSL、PPIACO、FEDFUNDS、DFII10、T10YIE、DGS10、T10Y2Y、VIXCLS、SP500、INDPRO、M2、油价、美元、高收益利差。FF 有 CPI/PPI/NFP 的 actual/forecast/previous/surprise。mm_events 仅 nfp/cpi/fomc/macro_other(ppi) 四类。
 - **本批落地（纯配置扩展，无需新采集器）**：`fred_collector.SERIES` + `scheduler.default_tasks` 增挂 4 系列并云端回填完成——**ICSA 初请 3126 行(1967–)**、**WTREGEN TGA 1251 行(2002–)**、**JTSQUR 离职率 311 行(2000–)**、**JTSJOL 职位空缺 311 行(2000–)**；datacenter-scheduler 已重启生效。为「初请 4 周均值 / JOLTS 离职率 / TGA 流动性」场景转 full 供数。
-- **仍需新源的 gap（本轮未推进）**：NFP 前值修正（FRED 无 vintage，需 BLS API 或 ALFRED key）、ISM 分项（FRED 已下架，需 ISM 官网/TE）、零售控制组（Census）、ADP/NFP 背离（ADP 无公开 API）、GDP 分项轮次（BEA）、QRA/拍卖（Treasury 文本）、发言人角色/纪要措辞（NLP）、海外央行映射（FRED 可加 ECB/BOJ 系列）。
+- ~~零售控制组（Census）、GDP 分项轮次（BEA）、QRA/拍卖（Treasury 文本）、海外央行映射（FRED ECB/BOJ）~~ → **已在 M-B0 第四批扩源落地（转 full）**，见下。
+- **仍需新源的 gap（第三批未推进）**：NFP 前值修正（FRED 无 vintage，需 BLS API 或 ALFRED key）、ISM 分项/服务业权重（FRED 已下架，需 ISM 官网/TE）、ADP/NFP 背离（ADP 无公开 API）、PPI→PCE 组合修正、发言人角色/纪要措辞（NLP）、中国社融跨市场映射（china.tsf）。
 - 注意口径：FF 兜底用 PPIFIS(Final Demand)，云端采集器挂的是 PPIACO(All Commodities)，两者并存不冲突。
+
+**M-B0 第四批（2026-12-05，B 方案扩源落地 + 调度增量缺陷修复）**：
+- **扩源落地（8 gap → full）**：
+  - FRED `fred_collector.SERIES` 纯配置 +11 系列并云端回填 23389 行：零售 `RSAFS`/`RSXFS`（名义/控制组，派生 real_mom）、GDP `GDPC1`/`PCEC`/`GPDI`/`GCE`/`NETEXP`/`GDPNOW`（分项质量 + 估计轮次；轮次由 release_at 距参考季末天数派生 advance/second/third）、海外央行 `ECBDFR`/`ECBMLFR`（ECB 存款/边际贷款利率→外溢）、`IRSTCI01JPM156N`（BOJ 政策利率→套息平仓）。FRED `fredgraph.csv` 免 Key 全可达。
+  - 新建 `treasury_auction_collector`（TA_WS 免 Key）：尾差=(high−median)×100bp，按 `competitiveAuctionCloseDate` 升序幂等；dispatcher 注册 + scheduler 24h 任务；云端全量回填 7995 场拍卖 → 12861 指标行（tail_bp/bid_to_cover/long_supply_bn 各 4287）。
+  - 推理链 `rate_expectation_chain` 新增 4 分支（retail 价格效应/控制组、gdp 质量差/轮次折扣、boj 套息平仓、ecb 外溢）+ `_liquidity_view` 加拍卖尾差/投标倍数贡献；`macro_dal_context` 注入对应字段（均可选默认 None + fail-open，**零 live 回归**，不改变 P2 灰度口径）。
+  - 结果：`retail.nominal_strong_real_weak` / `retail.control_group` / `gdp.components_poor` / `gdp.second_estimate` / `qra.long_supply_surprise` / `auction.tail` / `boj.hike_carry_unwind` / `ecb.hike` 共 8 场景由 gap 转 **full**。scenario_lab 进度：**55 full / 13 gap**。
+- **调度增量落地缺陷修复（同批）**：treasury_auction 定时增量（90 天窗口 ~110 条）整批被 Silver 门禁拦截、mm_metrics 永不更新，根因三叠加：①`cache.stable_id` 对 macro 仅取 sub_category+date，同日多场拍卖撞 dedupe_key → 38× `DUPLICATE_DETECTED`；②`rec.timestamp` 是拍卖事件日（非采集时间），最老 93 天 > 48h → `TIMESTAMP_FRESHNESS`；③DedupAlign 走 TIMESERIES 模式按 [timestamp,asset] 合并掉 62 场同日拍卖 + resample 1h + ffill/linear 捏造 2161 行 + Outlier3LFilter clip 真实尾差极值。修复（拍卖数据零篡改）：`stable_id` 附加 `metrics['key']` 消歧（无 key 退化为原行为，零回归）+ treasury 记录带 `key=cusip`；新增 `EVENT_DATE_SUB_CATEGORIES` 豁免 freshness（仍走 Silver 写 mm_metrics，区别于整体 bypass 的 fomc_calendar）；`PipelineConfig.skip_cleaners` 让异构 macro 跳过 dedup/outlier/imputer/unit，仅保留 adapter 往返 + gate 契约校验；dispatcher 检测 `HETEROGENEOUS_MACRO_SUB_CATEGORIES` 透传。云端端到端验证：gate 通过 / 0 issue、110 行保值（含极值 8.3bp 无 clip）、DalSink 写 330 指标无字符串列泄漏；`datacenter-scheduler` 重启后注册正常、err.log 为空。
+- **残余 13 个 gap（仍需新源，本轮未推进）**：`ppi.pce_revision`（PPI→PCE 组合字段）、`nfp.revision_dominates`（NFP 前值修正，FRED 无 vintage，需 BLS API/ALFRED key）、`adp.diverges_nfp`（ADP 无公开 API）、`ism.prices_strong_output_weak` / `ism.output_strong_prices_weak` / `ism.services_weight`（ISM 分项与服务业权重，FRED 已下架，需 ISM 官网/TE）、`fomc.statement_wording` / `minutes.many_vs_several` / `minutes.path_inflection`（声明/纪要措辞 NLP + 路径位置字段）、`speech.chair_hawkish` / `speech.regional_noise` / `speech.jackson_hole`（发言人角色 + 框架标记）、`china.tsf`（中国社融跨市场映射）。
+- **后续（非本批）**：`mm_events` 日历目前仅有 cpi/fomc/ppi/nfp，缺 retail/gdp/boj/ecb/auction 事件行——本轮已把数据源 + ctx 注入 + 场景逻辑落地，这些 event_type 的日历采集（ForexFactory 等）是后续工作，数据已就绪可即插即用。
 
 ## 8. 风险与反模式
 - ✗ 为验证而让 29 新开仓；✗ 用全局开关做平仓测试（必须 position_id 白名单）；
