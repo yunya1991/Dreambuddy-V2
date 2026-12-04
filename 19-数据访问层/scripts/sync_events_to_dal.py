@@ -32,6 +32,10 @@ CONSENSUS_PATH = REPO_ROOT / "18-数据获取中心" / "data_center" / "events" 
 DST_DB = REPO_ROOT / "19-数据访问层" / "data" / "dreambuddy_core.db"
 
 CALENDAR_SOURCES = {"fed_calendar", "macro_calendar"}
+# 非 JSONL 管理的事件来源：窗口 DELETE 重建时豁免（由各自通道幂等维护）——
+#   treasury          ：auction 派生行（derive_auction_events，来自 mm_metrics）
+#   official_calendar ：Census/BEA/BOJ/ECB 官方发布日历（backfill_events_history 维护）
+_DERIVE_EXEMPT_SOURCES = ("treasury", "official_calendar")
 
 _WINDOW_BACK_DAYS = 60
 _WINDOW_AHEAD_DAYS = 90
@@ -257,6 +261,58 @@ def _apply_actual_to_dal(conn: sqlite3.Connection, lo: int, hi: int) -> int:
     return updated
 
 
+def derive_auction_events(
+    conn: sqlite3.Connection, lo: int | None = None, hi: int | None = None
+) -> int:
+    """mm_metrics(treasury_auction) → mm_events 拍卖日历行（幂等）。
+
+    同日多场合并为一条（日历粒度=日；尾差/投标倍数等数值由 29 域从 mm_metrics
+    注入，日历行本身不带数值，expected/previous/actual 保持 NULL）。
+    event_time 取当日最后一场收盘时刻；event_id=auction:{date} 保证幂等。
+    无 mm_metrics 表 / 查询失败 → 返回 0（FAIL-OPEN）。
+    """
+    sql = (
+        "SELECT date(timestamp,'unixepoch') AS d, MAX(timestamp) AS ts "
+        "FROM mm_metrics WHERE sub_category='treasury_auction'"
+    )
+    params: list = []
+    if lo is not None and hi is not None:
+        sql += " AND timestamp BETWEEN ? AND ?"
+        params = [lo, hi]
+    sql += " GROUP BY d"
+    try:
+        days = conn.execute(sql, params).fetchall()
+    except sqlite3.Error:
+        return 0
+    rows = [
+        (
+            f"auction:{d}",
+            int(ts),
+            "auction",
+            "",
+            "treasury",
+            f"US Treasury Auction {d}（多场合并；数值见 mm_metrics.treasury_auction）",
+            "",
+            None,
+            "derived",
+        )
+        for d, ts in days
+        if d
+    ]
+    if not rows:
+        return 0
+    conn.executemany(
+        """
+        INSERT OR REPLACE INTO mm_events
+            (event_id, event_time, event_type, subtype, source, title, symbols, confidence, quality)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        rows,
+    )
+    conn.commit()
+    return len(rows)
+
+
 def sync(
     events_path: str | Path | list[str | Path] = (EVENTS_PATH, SCHEDULE_PATH),
     dst_db: str | Path = DST_DB,
@@ -285,7 +341,14 @@ def sync(
         preserved = _snapshot_consensus(conn, lo, hi)
         # 只重建窗口内日历行：窗口外的历史行由 backfill_events_history.py 维护，
         # 全表 DELETE 会把 2015 起的回填历史一并清空。
-        conn.execute("DELETE FROM mm_events WHERE event_time BETWEEN ? AND ?", (lo, hi))
+        # 豁免非 JSONL 管理来源（treasury 派生行 / official_calendar 官方日历行），
+        # 由各自通道幂等维护，窗口重建不得抹掉。
+        placeholders = ",".join("?" for _ in _DERIVE_EXEMPT_SOURCES)
+        conn.execute(
+            f"DELETE FROM mm_events WHERE event_time BETWEEN ? AND ? "
+            f"AND COALESCE(source, '') NOT IN ({placeholders})",
+            (lo, hi, *_DERIVE_EXEMPT_SOURCES),
+        )
         for column in (*_CONSENSUS_COLUMNS, *_ACTUAL_COLUMNS):
             try:
                 conn.execute(f"ALTER TABLE mm_events ADD COLUMN {column} REAL")
@@ -309,6 +372,8 @@ def sync(
                 (expected, previous, event_id),
             )
         conn.commit()
+        # 拍卖日历派生：窗口重建后同步刷新（source='treasury' 豁免 DELETE，此处幂等补新）
+        auction_derived = derive_auction_events(conn, lo, hi)
         consensus_updated = _apply_consensus_to_dal(conn, now)
         actual_updated = _apply_actual_to_dal(conn, lo, hi)
         total = conn.execute("SELECT COUNT(*) FROM mm_events").fetchone()[0]
@@ -320,6 +385,7 @@ def sync(
     return {
         "ok": True,
         "synced_rows": len(rows),
+        "auction_derived": auction_derived,
         "consensus_updated": consensus_updated,
         "actual_updated": actual_updated,
         "db_row_count": total,
@@ -337,7 +403,26 @@ def main() -> int:
     )
     parser.add_argument("--dst", default=str(DST_DB))
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--derive-auction-only",
+        action="store_true",
+        help="只做 auction 全历史派生（无窗口裁剪、不 DELETE）；写前请先 sqlite3 .backup",
+    )
     args = parser.parse_args()
+    if args.derive_auction_only:
+        conn = sqlite3.connect(args.dst)
+        try:
+            conn.execute(_DDL)
+            conn.execute(_INDEX)
+            derived = derive_auction_events(conn)
+            total = conn.execute("SELECT COUNT(*) FROM mm_events").fetchone()[0]
+        finally:
+            conn.close()
+        print(
+            f"[sync_events_to_dal] "
+            f"{json.dumps({'ok': True, 'auction_derived_full': derived, 'db_row_count': total})}"
+        )
+        return 0
     sources = [args.events] if args.events else [EVENTS_PATH, SCHEDULE_PATH]
     result = sync(sources, args.dst, args.dry_run)
     print(f"[sync_events_to_dal] {json.dumps(result, ensure_ascii=False)}")
