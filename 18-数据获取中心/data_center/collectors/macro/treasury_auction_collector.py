@@ -104,10 +104,14 @@ class TreasuryAuctionCollector(BaseCollector):
             bid_to_cover = round(float(btc_str), 4)
         except ValueError:
             return None
+        cusip = (item.get("cusip") or "").strip()
         metrics = {
             "tail_bp": tail_bp,
             "bid_to_cover": bid_to_cover,
             "date": close_dt.date().isoformat(),
+            # key=cusip：stable_id 消歧（同日多场拍卖 dedupe_key 唯一），
+            # DalSink 通用路由会跳过非数值的 key/date/security_term，不污染 mm_metrics
+            "key": cusip,
         }
         offering = (item.get("offeringAmount") or "").strip()
         if offering:

@@ -113,3 +113,25 @@ def test_non_list_response_returns_empty(mocker):
         return_value=_FakeResp({"error": "x"}),
     )
     assert TreasuryAuctionCollector().fetch({}) == []
+
+
+def test_same_date_different_cusip_have_distinct_dedupe_key(mocker):
+    """同日多场拍卖（不同 cusip）必须产生不同 dedupe_key，否则 QualityGate 会因
+    DUPLICATE_DETECTED 拦截整批，导致定时增量写不进 mm_metrics。"""
+    from data_center.storage.cache import dedupe_key
+
+    mocker.patch(
+        "data_center.collectors.macro.treasury_auction_collector.requests.get",
+        return_value=_FakeResp(
+            [
+                _item(cusip="91282CRX1"),  # 7-Year Note
+                _item(cusip="912797VT1"),  # 6-Week Bill（同日拍卖）
+            ]
+        ),
+    )
+    recs = TreasuryAuctionCollector().fetch({})
+    assert len(recs) == 2
+    # 两条记录都带 key=cusip 作为 stable_id 消歧字段
+    assert recs[0].metrics.get("key") == "91282CRX1"
+    assert recs[1].metrics.get("key") == "912797VT1"
+    assert dedupe_key(recs[0]) != dedupe_key(recs[1])

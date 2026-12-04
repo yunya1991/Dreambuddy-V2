@@ -19,7 +19,10 @@ from dotenv import load_dotenv
 from data_center.core.contract import DataRecord
 from data_center.core.errors import SourceUnavailableError
 from data_center.core.registry import Registry, default_registry
-from data_center.monitoring.quality import CALENDAR_SUB_CATEGORIES
+from data_center.monitoring.quality import (
+    CALENDAR_SUB_CATEGORIES,
+    HETEROGENEOUS_MACRO_SUB_CATEGORIES,
+)
 
 # 自动注入 20-数据清洗中心路径，使 data_cleaning 可被 import（Silver 清洗链依赖）
 # dispatcher.py 位于 18-数据获取中心/data_center/core/，向上 3 层到 dreambuddy-v2/，再加 20-数据清洗中心/
@@ -337,6 +340,9 @@ class DataCenter:
         # Silver DF 转换会把整批压成 1 行 NaN（线上实测 53→1），必须绕过清洗链，
         # 原始 records 直接落库；质量告警仍由 scheduler 侧 QualityChecker 承担。
         _is_calendar = bool(result) and result[0].sub_category in CALENDAR_SUB_CATEGORIES
+        # 异构 macro（treasury_auction 等）：仍走 Silver（需 DalSink 写 mm_metrics），
+        # 但跳过 Cleaner 链（事件日戳 + 同日多条 + 稀疏，清洗会篡改/捏造数据）。
+        _het_macro = bool(result) and result[0].sub_category in HETEROGENEOUS_MACRO_SUB_CATEGORIES
         if _en_silver and result and category != "prediction" and not _is_calendar:
             if _dsh is not None:
                 _dsh["silver_attempted"] = True
@@ -358,6 +364,7 @@ class DataCenter:
                         fail_open=_fail_open,
                         freshness_threshold=_td(hours=_hours),
                         category=category,  # ← news → DedupAlign FLAT 模式，保留每条 sub_category 语义
+                        skip_cleaners=_het_macro,  # 异构 macro 跳清洗，仅 gate + DalSink
                     )
                 )
                 _silver = _pipe.clean(result, source=source, category=category)

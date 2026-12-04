@@ -196,3 +196,22 @@ def test_non_calendar_old_record_still_flagged():
     issues = QualityChecker().check_all([rec], source="fred", category="macro")
     codes = [i.code for i in issues]
     assert QualityIssueCode.TIMESTAMP_FRESHNESS in codes
+
+
+def test_treasury_auction_exempt_from_freshness():
+    """treasury_auction 的 rec.timestamp 是拍卖事件日（90 天窗口含历史拍卖），
+    不是采集时间；freshness 不应拦截，否则定时增量整批被 Silver 门禁丢弃。"""
+    from data_center.monitoring.quality import QualityChecker, QualityIssueCode
+
+    old = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat()
+    rec = _new_record(
+        source="treasury",
+        sub_category="treasury_auction",
+        metrics={"tail_bp": 6.8, "bid_to_cover": 2.43, "date": "2026-09-05", "key": "91282CRX1"},
+        ts=old,
+    )
+    issues = QualityChecker().check_all([rec], source="treasury", category="macro")
+    codes = [i.code for i in issues]
+    assert (
+        QualityIssueCode.TIMESTAMP_FRESHNESS not in codes
+    ), f"treasury_auction 被 freshness 误伤: {codes}"

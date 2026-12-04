@@ -43,8 +43,10 @@ def stable_id(rec: DataRecord) -> str:
         sym = rec.metrics.get("symbol", rec.sub_category)
         ts_bucket = (rec.timestamp or "")[:16]  # YYYY-MM-DDTHH:MM
         return f"{sym}|{ts_bucket}"
-    # macro / finance
-    return f"{rec.sub_category}:{rec.metrics.get('date', '')}"
+    # macro / finance：sub_category + date 为主键；可选 key 用于同日多条异构记录
+    # （如 treasury_auction 同日多场拍卖靠 cusip 区分）消歧，避免 dedupe_key 碰撞
+    # 被 QualityGate 判 DUPLICATE_DETECTED 拦截整批。无 key 时退化为原行为。
+    return f"{rec.sub_category}:{rec.metrics.get('date', '')}:{rec.metrics.get('key', '')}"
 
 
 def dedupe_key(rec: DataRecord) -> str:

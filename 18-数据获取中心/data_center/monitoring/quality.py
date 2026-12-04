@@ -23,6 +23,17 @@ from data_center.storage.cache import dedupe_key as _canonical_dedupe_key
 # fomc_calendar 含 2021 年起全部会议，若不豁免会每天整批被 Silver 门禁拦截。
 CALENDAR_SUB_CATEGORIES = frozenset({"fomc_calendar"})
 
+# 事件日戳类 sub_category：rec.timestamp 是事件发生日（如拍卖日），不是采集时间，
+# freshness 判定同样不适用。与 CALENDAR_SUB_CATEGORIES 的区别：这些仍走 Silver
+# （需要 DalSink 写 mm_metrics），仅豁免 freshness；fomc_calendar 则整体 bypass Silver。
+# treasury_auction 调度器拉 90 天窗口，最老记录远超 48h，不豁免会整批被拦截。
+EVENT_DATE_SUB_CATEGORIES = CALENDAR_SUB_CATEGORIES | frozenset({"treasury_auction"})
+
+# 异构 macro：事件日戳 + 同日多条（靠 cusip 等 key 区分）+ 稀疏数值。
+# 走 Silver 时必须跳过清洗链（dedup 按 timestamp 合并同日 / resample / outlier clip /
+# fillna(50) 会篡改或捏造数据），仅保留 adapter 往返 + gate 契约校验，再交 DalSink。
+HETEROGENEOUS_MACRO_SUB_CATEGORIES = frozenset({"treasury_auction"})
+
 # ---------------------------------------------------------------------------
 # Washout 硬门禁（W3b-1 §9.3 测试 6-7）
 # ---------------------------------------------------------------------------
@@ -210,8 +221,8 @@ class QualityChecker:
         now = datetime.now(timezone.utc)
         oldest: Optional[datetime] = None
         for rec in records:
-            # 日历类记录 timestamp 是事件日期而非采集时间，跳过 freshness
-            if rec.sub_category in CALENDAR_SUB_CATEGORIES:
+            # 日历/事件日戳类记录 timestamp 是事件日期而非采集时间，跳过 freshness
+            if rec.sub_category in EVENT_DATE_SUB_CATEGORIES:
                 continue
             try:
                 if isinstance(rec.timestamp, datetime):
