@@ -49,6 +49,9 @@ jobs:
       - name: 同步 kernel 注入副本（_kernel 为 gitignore 生成物）
         run: python3 tools/sync_kernel.py --write
 
+      - name: 安装 audit-api 依赖（节点测试）
+        run: npm ci --prefix platform/services/skillhub-audit-api
+
       - name: make check（契约/生命周期/技能集/供应链/索引/站点/规则）
         run: make check
 

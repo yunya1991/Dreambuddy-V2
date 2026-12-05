@@ -6,6 +6,55 @@
     <description>二十三画生的研究博客：关于交易系统、数据质量与可分发能力组件的工程研究笔记。</description>
     <language>zh-CN</language>
     <item>
+      <title>A股指数波动升温：创业板指 20日年化波动 60.9%</title>
+      <link>https://49.233.123.96/blog/oka-c-20261127t125057-0581c5.html</link>
+      <guid isPermaLink="true">https://49.233.123.96/blog/oka-c-20261127t125057-0581c5.html</guid>
+      <pubDate>Fri, 27 Nov 2026 00:00:00 +0800</pubDate>
+      <description>美国失业率(%) 20日年化波动 41.3%，样本 n=30；风险资产的估值扩张仍受折现与流动性约束</description>
+    </item>
+    <item>
+      <title>宏观变量波动升温：美国失业率(%) 20日年化波动 41.3%</title>
+      <link>https://49.233.123.96/blog/oka-c-20261125t040252-9974a0.html</link>
+      <guid isPermaLink="true">https://49.233.123.96/blog/oka-c-20261125t040252-9974a0.html</guid>
+      <pubDate>Wed, 25 Nov 2026 00:00:00 +0800</pubDate>
+      <description>美国失业率(%) 20日年化波动 41.3%，样本 n=30；风险资产的估值扩张仍受折现与流动性约束</description>
+    </item>
+    <item>
+      <title>宏观变量波动升温：美国失业率(%) 20日年化波动 41.3%</title>
+      <link>https://49.233.123.96/blog/oka-c-20261124t163722-0e1b56.html</link>
+      <guid isPermaLink="true">https://49.233.123.96/blog/oka-c-20261124t163722-0e1b56.html</guid>
+      <pubDate>Wed, 25 Nov 2026 00:00:00 +0800</pubDate>
+      <description>C2·利率：美国 10 年期国债收益率序列 DGS10 在 2026-11-20 的取值为 4.92%，在其 n=30 的样本中 pctile=0.2（按 0…</description>
+    </item>
+    <item>
+      <title>科技股回调背后：快钱撤退与慢钱留守</title>
+      <link>https://49.233.123.96/blog/fixed-20261123t110826.html</link>
+      <guid isPermaLink="true">https://49.233.123.96/blog/fixed-20261123t110826.html</guid>
+      <pubDate>Mon, 23 Nov 2026 00:00:00 +0800</pubDate>
+      <description>美股科技板块近期创下近年最大单周跌幅，对冲基金大幅降低敞口，但市场为何迟迟未见反弹？  1. 快速资金大幅撤退。据华尔街见闻报道，对冲基金净杠杆降至五年新低，科</description>
+    </item>
+    <item>
+      <title>科技板块回调，快钱撤退为何还没见底？</title>
+      <link>https://49.233.123.96/blog/fixed-20261123t021114.html</link>
+      <guid isPermaLink="true">https://49.233.123.96/blog/fixed-20261123t021114.html</guid>
+      <pubDate>Mon, 23 Nov 2026 00:00:00 +0800</pubDate>
+      <description>科技板块大幅回调，对冲基金已经大幅降低敞口，为什么市场还没出现反弹？  据华尔街见闻报道，最新数据揭示了市场内部的割裂。  1. 快钱撤退，慢钱留守 对冲基金净</description>
+    </item>
+    <item>
+      <title>财经早餐：美股大跌黄金下挫，韩国拟救市</title>
+      <link>https://49.233.123.96/blog/brief-20261123t121605.html</link>
+      <guid isPermaLink="true">https://49.233.123.96/blog/brief-20261123t121605.html</guid>
+      <pubDate>Mon, 23 Nov 2026 00:00:00 +0800</pubDate>
+      <description>早上好，3 分钟看懂今天和钱有关的事：  1. 国际｜英伟达股价大跌跌出美股前三    小白解读：科技巨头英伟达股价单日大跌，市值蒸发近9000亿美元，就像班里</description>
+    </item>
+    <item>
+      <title>DGS10与一次交易记录：系统研究笔记</title>
+      <link>https://49.233.123.96/blog/oka-c-20261122t122915-b346e3.html</link>
+      <guid isPermaLink="true">https://49.233.123.96/blog/oka-c-20261122t122915-b346e3.html</guid>
+      <pubDate>Sun, 22 Nov 2026 00:00:00 +0800</pubDate>
+      <description>CPIAUCSL 最新值 337.476index，处于近 30 个观测的 100% 分位；风险资产的估值扩张仍受折现与流动性约束</description>
+    </item>
+    <item>
       <title>每个数字都要能回溯：我们的数据可信度五道检查</title>
       <link>https://49.233.123.96/blog/why-every-data-point-needs-provenance.html</link>
       <guid isPermaLink="true">https://49.233.123.96/blog/why-every-data-point-needs-provenance.html</guid>
