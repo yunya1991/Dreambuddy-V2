@@ -44,8 +44,10 @@ class EtfFlowCollector(BaseCollector):
         html = self._fetch_html(url)
         items = self._parse_html(html) if html else []
         if not items:
-            # 云端 IP 常被 Cloudflare 拦截：回退到 r.jina.ai 的 markdown 表格
-            items = self._parse_markdown(self._fetch_markdown(url))
+            # 云端 IP 常被 Cloudflare 拦截：回退到 r.jina.ai（先 markdown，再 HTML）
+            items = self._parse_markdown(self._fetch_jina(url))
+        if not items:
+            items = self._parse_html(self._fetch_jina(url, return_format="html"))
         if not items:
             return []
         return self._build_records(items, asset)
@@ -77,15 +79,18 @@ class EtfFlowCollector(BaseCollector):
             return ""
 
     @staticmethod
-    def _fetch_markdown(url: str) -> str:
-        """Cloudflare 拦截时的回退：r.jina.ai 把页面转成 markdown 表格。"""
+    def _fetch_jina(url: str, return_format: str = "markdown") -> str:
+        """Cloudflare 拦截时的回退：r.jina.ai 渲染页面。
+
+        ETH 每日流向页在 markdown 下可能丢失表格，需再用 html 格式兜底。
+        """
         try:
             import requests
 
             resp = requests.get(
                 f"https://r.jina.ai/{url}",
-                timeout=60,
-                headers={"User-Agent": "Mozilla/5.0"},
+                timeout=90,
+                headers={"User-Agent": "Mozilla/5.0", "X-Return-Format": return_format},
             )
             resp.raise_for_status()
             return resp.text
