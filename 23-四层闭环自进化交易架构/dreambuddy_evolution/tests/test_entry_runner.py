@@ -246,3 +246,31 @@ def test_run_once_keeps_previous_pool_on_empty_scan():
     )
     runner.run_once()
     assert [c[0] for c in adapter.calls] == ["BTC"]
+
+
+# ── 40 宏观约束定容输入 ───────────────────────────────────────────────
+def test_coarse_asset_class_maps_coin_and_inst_id():
+    assert er._coarse_asset_class("XAU-USDT-SWAP") == "precious_metal"
+    assert er._coarse_asset_class("xag") == "precious_metal"
+    assert er._coarse_asset_class("MSTR") == "us_stock"
+    assert er._coarse_asset_class("BTC-USDT-SWAP") == "crypto_usdt"
+    assert er._coarse_asset_class("UNKNOWNCOIN") == "crypto_usdt"
+
+
+def test_used_notional_by_class_accumulates_qty_avg_entry_ct_val():
+    rows = [
+        {"inst_id": "XAU-USDT-SWAP", "qty": 2.0, "avg_entry": 100.0, "ct_val": 1.0},
+        {"inst_id": "XAG-USDT-SWAP", "qty": 1.0, "avg_entry": 50.0, "ct_val": 2.0},
+        {"inst_id": "BTC-USDT-SWAP", "qty": 1.0, "avg_entry": 300.0, "ct_val": 1.0},
+        {"inst_id": "BTC-USDT-SWAP", "qty": 0.0, "avg_entry": 300.0, "ct_val": 1.0},
+        {"inst_id": "ETH-USDT-SWAP", "qty": 1.0, "avg_entry": None, "ct_val": 1.0},
+    ]
+    used = er._used_notional_by_class(rows)
+    assert used["precious_metal"] == 300.0
+    assert used["crypto_usdt"] == 300.0
+    assert "us_stock" not in used
+
+
+def test_used_notional_by_class_empty_is_zero():
+    assert er._used_notional_by_class(None) == {}
+    assert er._used_notional_by_class([]) == {}

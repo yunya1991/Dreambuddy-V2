@@ -41,6 +41,10 @@ def _macro_file(tmp_path: Path, *, stale: bool = False, per_class=None) -> Path:
 
 def _patch(monkeypatch, path: Path) -> None:
     monkeypatch.setattr(mca, "_MACRO_CONSTRAINT_PATH", str(path))
+    # 隔离生产 cycle_state.json：否则真实文件会让缺失用例读到上下文视图，测试非 hermetic
+    monkeypatch.setattr(
+        mca, "_CYCLE_STATE_PATH", str(Path(path).parent / "_missing_cycle_state.json")
+    )
     monkeypatch.delenv("MACRO_CONSTRAINT_PATH", raising=False)
     monkeypatch.delenv("MACRO_CONSTRAINT_ENFORCE", raising=False)
 
@@ -101,3 +105,6 @@ def test_entry_runner_wires_macro_constraint_fn():
         Path(__file__).resolve().parents[1] / "dreambuddy_evolution" / "scripts" / "entry_runner.py"
     ).read_text(encoding="utf-8")
     assert "macro_constraint_fn=load_macro_constraint" in src
+    # 定容输入必须接线：资产分类与已用名义，否则 caps 对所有标的退化为同一类、used 恒 0
+    assert "asset_class_fn=_coarse_asset_class" in src
+    assert "used_notional_fn=lambda: _used_notional_by_class(" in src

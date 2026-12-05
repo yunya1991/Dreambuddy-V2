@@ -6,13 +6,15 @@
   - 资金费率异常（|rate| > 阈值，默认 0.1%/8h）→ 禁部署
   - hotfix 豁免：`--hotfix --confirmed-by <本人> --reason <原因>` 三者齐全才放行，
     并记录补审截止时间（部署后 24h 内补审，写入 review-reports）
-  - 数据缺失/陈旧 → FAIL-OPEN 放行并告警（不因取数失败阻塞部署）
+  - 数据缺失/不足/陈旧 → 默认禁部署（无法证明低波动窗口），exit 4；
+    `--allow-stale` 显式 FAIL-OPEN 放行，输出 verified=false 并告警
 
 只读脚本，不改动任何云端资源。P0 告警与云端健康由 `cloud-review.sh` 覆盖。
 
 用法：
     python3 37-一键启动脚本/g4-volatility-gate.py
     python3 37-一键启动脚本/g4-volatility-gate.py --symbol ETH --threshold 90
+    python3 37-一键启动脚本/g4-volatility-gate.py --allow-stale   # 显式允许数据不可用时放行
     python3 37-一键启动脚本/g4-volatility-gate.py --hotfix --confirmed-by 张江涛 --reason "P0 故障热修"
 
 退出码：0 放行 / 4 禁部署 / 2 参数或豁免不完整
@@ -66,28 +68,58 @@ def percentile_rank(values: list[float], current: float) -> float:
     return 100.0 * sum(1 for v in values if v <= current) / len(values)
 
 
-def check_volatility(symbol: str, data_file: Path | None, threshold: float):
-    """返回 (是否通过, 摘要 dict)。数据缺失/陈旧 → 通过但标注原因。"""
+def check_volatility(
+    symbol: str, data_file: Path | None, threshold: float, allow_stale: bool = False
+):
+    """返回 (是否通过, 摘要 dict)。
+
+    数据缺失/不足/陈旧时无法证明低波动窗口：默认不通过（禁部署）；
+    allow_stale=True 才退回显式 FAIL-OPEN 放行，并以 verified=False 标注。
+    """
     path = data_file or Path(DEFAULT_CACHE_TEMPLATE.format(symbol=symbol))
     if not path.is_file():
-        return True, {
+        return allow_stale, {
             "status": "data_missing",
-            "detail": f"未找到 {path}，按 FAIL-OPEN 放行（分位未采集）",
+            "verified": False,
+            "detail": (
+                f"未找到 {path}；"
+                + (
+                    "显式 --allow-stale FAIL-OPEN 放行"
+                    if allow_stale
+                    else "无法证明低波动窗口，禁部署"
+                )
+            ),
         }
 
     klines = load_klines(path)
     if len(klines) < ATR_WINDOW + 2:
-        return True, {
+        return allow_stale, {
             "status": "data_insufficient",
-            "detail": f"{path} 仅 {len(klines)} 根，跳过分位",
+            "verified": False,
+            "detail": (
+                f"{path} 仅 {len(klines)} 根；"
+                + (
+                    "显式 --allow-stale FAIL-OPEN 放行"
+                    if allow_stale
+                    else "无法证明低波动窗口，禁部署"
+                )
+            ),
         }
 
     last_ts = int(klines[-1]["t"]) / 1000
     age_days = (time.time() - last_ts) / 86400
     if age_days > STALE_DAYS:
-        return True, {
+        return allow_stale, {
             "status": "data_stale",
-            "detail": f"{path.name} 最新 K 线已过期 {age_days:.1f} 天（>{STALE_DAYS}），按 FAIL-OPEN 放行",
+            "verified": False,
+            "detail": (
+                f"{path.name} 最新 K 线已过期 {age_days:.1f} 天（>{STALE_DAYS}）；"
+                + (
+                    "显式 --allow-stale FAIL-OPEN 放行"
+                    if allow_stale
+                    else "无法证明低波动窗口，禁部署"
+                )
+            ),
         }
 
     series = atr_series(klines)
@@ -96,6 +128,7 @@ def check_volatility(symbol: str, data_file: Path | None, threshold: float):
     passed = pct <= threshold
     return passed, {
         "status": "ok",
+        "verified": True,
         "symbol": symbol,
         "atr20": round(current, 4),
         "percentile": round(pct, 2),
@@ -150,10 +183,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--hotfix", action="store_true", help="hotfix 分支豁免")
     parser.add_argument("--confirmed-by", default=None, help="hotfix 确认人（本人）")
     parser.add_argument("--reason", default=None, help="hotfix 原因")
+    parser.add_argument(
+        "--allow-stale",
+        action="store_true",
+        help="数据缺失/陈旧时显式 FAIL-OPEN 放行（标注 verified=false）",
+    )
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     args = parser.parse_args(argv)
 
-    vol_ok, vol = check_volatility(args.symbol, args.data_file, args.threshold)
+    vol_ok, vol = check_volatility(args.symbol, args.data_file, args.threshold, args.allow_stale)
     fund_ok, fund = check_funding(args.funding_rate, args.funding_threshold)
     blocked = not (vol_ok and fund_ok)
 
@@ -192,6 +230,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  波动率: {vol['detail']}  -> {'通过' if vol_ok else '拦截'}")
         print(f"  资金费率: {fund['detail']}  -> {'通过' if fund_ok else '拦截'}")
         print(f"  决策: {decision} — {detail}")
+        if not vol.get("verified", False):
+            print("  ⚠ 波动率未验证（data_/allow-stale）：本次放行不构成低波动窗口证明")
     return exit_code
 
 

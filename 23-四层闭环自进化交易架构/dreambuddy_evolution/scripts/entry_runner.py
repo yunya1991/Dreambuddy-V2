@@ -62,6 +62,39 @@ def _action_is_opened(action: str) -> bool:
     return str(action or "").strip().lower() in _OPENED_ACTIONS
 
 
+def _coarse_asset_class(symbol_or_inst: str) -> str:
+    """标的 → 40 粗资产类别（crypto_usdt/us_stock/precious_metal）。
+
+    未知标的回退 crypto_usdt（与 entry_loop 默认一致，FAIL-OPEN）。
+    入参可为币种（XAU）或 OKX inst_id（XAU-USDT-SWAP）。
+    """
+    from dreambuddy_evolution.engines.asset_class_mapper import get_coarse_class
+
+    coin = str(symbol_or_inst or "").upper().split("-")[0]
+    return get_coarse_class(coin) or "crypto_usdt"
+
+
+def _used_notional_by_class(positions: Optional[list[dict]]) -> Dict[str, float]:
+    """按资产类别累计已用名义，供 40 配额 gate 的 used_notional_fn 消费。
+
+    口径与 22 账本一致：qty（张）× avg_entry × ct_val（合约面值）。
+    22 账本无挂单读接口，故只计持仓；缺字段/非正数仓位跳过。
+    """
+    used: Dict[str, float] = {}
+    for row in positions or []:
+        try:
+            qty = float(row.get("qty") or 0.0)
+            px = float(row.get("avg_entry") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if qty <= 0 or px <= 0:
+            continue
+        notional = qty * px * float(row.get("ct_val") or 1.0)
+        cls = _coarse_asset_class(str(row.get("inst_id") or ""))
+        used[cls] = used.get(cls, 0.0) + notional
+    return used
+
+
 _STOP = False
 
 
@@ -416,6 +449,8 @@ def build_runtime(dry_run: bool, symbols: List[str], bar: str = "1H"):
         equity_fn=lambda: _equity(raw),
         min_sz_fn=lambda inst_id: _min_sz(raw, inst_id),
         price_fn=lambda inst_id: float(market.get_ticker(inst_id).get("last") or 0.0),
+        asset_class_fn=_coarse_asset_class,
+        used_notional_fn=lambda: _used_notional_by_class(gateway.list_effective_positions()),
         macro_constraint_fn=load_macro_constraint,
     )
 

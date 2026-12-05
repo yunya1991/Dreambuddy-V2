@@ -1,9 +1,10 @@
 #!/bin/bash
 # ============================================================
 # Dreambuddy V2 — Phase 1 代码更新脚本
-# 用法: bash update.sh [--skip-frontend] [--skip-v15] [--skip-deps] [--skip-g4] [--g4-hotfix "原因"]
+# 用法: bash update.sh [--skip-frontend] [--skip-v15] [--skip-deps] [--skip-g4] [--g4-hotfix "原因"] [--g4-allow-stale]
 # 流程: G4 部署窗口门 → 45 评测门禁 → git pull → 前端 pnpm install+build+systemd restart → V15 无需重启(timer自动拉新代码)
-# G4: 波动率分位/资金费率异常时中止部署（SPEC G4）；hotfix 需 --g4-hotfix "原因" 显式豁免并留补审记录
+# G4: 波动率分位/资金费率异常时中止部署（SPEC G4）；数据缺失/陈旧默认禁部署（不能证明低波动窗口），
+#     --g4-allow-stale 显式 FAIL-OPEN；hotfix 需 --g4-hotfix "原因" 显式豁免并留补审记录
 # 45 门禁: EVAL_ID=<eval_id> 时校验部署凭证（P3-2），影子模式只观测、实盘阻断；双凭证用 EVAL_REQUIRE_APPROVAL=1 EVAL_APPROVAL_ID=<id>
 # ============================================================
 set -e
@@ -20,6 +21,7 @@ SKIP_V15=false
 SKIP_DEPS=false
 SKIP_G4=false
 G4_HOTFIX_REASON=""
+G4_ALLOW_STALE=false
 
 # 解析参数
 while [ $# -gt 0 ]; do
@@ -28,6 +30,7 @@ while [ $# -gt 0 ]; do
         --skip-v15)      SKIP_V15=true ;;
         --skip-deps)     SKIP_DEPS=true ;;
         --skip-g4)       SKIP_G4=true ;;
+        --g4-allow-stale) G4_ALLOW_STALE=true ;;
         --g4-hotfix)
             G4_HOTFIX_REASON="${2:-}"
             if [ -z "${G4_HOTFIX_REASON}" ]; then
@@ -73,8 +76,11 @@ elif [ ! -f "${G4_SCRIPT}" ]; then
     echo "  ⚠ G4 脚本缺失: ${G4_SCRIPT}，FAIL-OPEN 放行"
 else
     G4_ARGS=()
+    if [ "${G4_ALLOW_STALE}" = true ]; then
+        G4_ARGS+=(--allow-stale)
+    fi
     if [ -n "${G4_HOTFIX_REASON}" ]; then
-        G4_ARGS=(--hotfix --confirmed-by "${G4_HOTFIX_BY:-${DEPLOY_USER}}" --reason "${G4_HOTFIX_REASON}")
+        G4_ARGS+=(--hotfix --confirmed-by "${G4_HOTFIX_BY:-${DEPLOY_USER}}" --reason "${G4_HOTFIX_REASON}")
     fi
     set +e
     python3 "${G4_SCRIPT}" "${G4_ARGS[@]}"
