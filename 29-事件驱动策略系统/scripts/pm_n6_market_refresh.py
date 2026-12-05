@@ -57,7 +57,10 @@ ENTITY_TO_CALENDAR = {
     "pce": "pce",
 }
 # gamma 宏观标签：economy + macro-indicators；只扫宏观标签，避免 2000+ 体育/政治市场。
-MACRO_TAGS = ("100328", "102000")
+# 宏观相关 gamma 标签：Economy(100328) / Macro Indicators(102000) / Economy(130)
+# / Interest Rates(131) / Recession(100201) / Economic Policy(101800)
+# 扩展后日历关联市场 1 → 42（2026-12-05 云端实测，FOMC/CPI 为主）
+MACRO_TAGS = ("100328", "102000", "130", "131", "100201", "101800")
 _MONTHS = "january|february|march|april|may|june|july|august|september|october|november|december"
 _EVENT_PERIOD_RE = re.compile(rf"\b({_MONTHS})\b(?:\s+\d{{1,2}},?)?\s+(20\d{{2}})", re.I)
 _MONTH_NUMBER = {

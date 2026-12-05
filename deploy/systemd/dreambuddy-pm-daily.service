@@ -10,7 +10,7 @@ WorkingDirectory=/home/luke/dreambuddy
 Environment="HOME=/home/luke"
 Environment="PYTHONPATH=/home/luke/dreambuddy/18-数据获取中心:/home/luke/dreambuddy/19-数据访问层"
 Environment="DAL_DB_PATH=/home/luke/dreambuddy/19-数据访问层/data/dreambuddy_core.db"
-ExecStart=/home/luke/venv-trading/bin/python "/home/luke/dreambuddy/29-事件驱动策略系统/scripts/pm_n6_market_refresh.py" --source dal --dal-db /home/luke/dreambuddy/19-数据访问层/data/dreambuddy_core.db --calendar-db /home/luke/dreambuddy/19-数据访问层/data/dreambuddy_core.db
+ExecStart=/home/luke/venv-trading/bin/python "/home/luke/dreambuddy/29-事件驱动策略系统/scripts/pm_n6_market_refresh.py" --source auto --tag-ids 100328,102000,130,131,100201,101800 --max-pages 10 --ahead-days 120 --window-days 30 --dal-db /home/luke/dreambuddy/19-数据访问层/data/dreambuddy_core.db --calendar-db /home/luke/dreambuddy/19-数据访问层/data/dreambuddy_core.db
 TimeoutStartSec=300
 StandardOutput=append:/home/luke/logs/datacenter/pm-daily.log
 StandardError=append:/home/luke/logs/datacenter/pm-daily.err.log
