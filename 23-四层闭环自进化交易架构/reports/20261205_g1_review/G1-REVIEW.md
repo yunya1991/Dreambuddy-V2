@@ -47,12 +47,17 @@
 |---|---|
 | ≥6 维有可用序列 | **达成**：C1 own + C2/C3/C4/C7/C8/news（C6 仍缺估值序列） |
 | C1 历史 ≥300 天 | **达成**：393 天，覆盖率 0.7558，质量 0.7198（funding 由 Binance 分页补至 400 天，27,698 行） |
-| donor 消融通过 | **未完成**：仍只有同步相关证据，需按 stat_protocol 做 nested WF + embargo 消融 |
+| donor 消融 | **已完成：未证实增量，默认禁用** | own=0.5119 / donor=0.5248，Δ=+1.29pp，95%CI **[−0.55pp, +2.74pp] 跨 0**（5040 条样本外预测，purge=embargo=7d）；同步相关未转化为可迁移增量 |
 | 统计阈值确认 | **未完成**：SPA/DSR、窗口、费用档待用户确认 |
 
 新增证据：`state-20261205-b67071bd1a64`；WP1.7 一致性在扩展后仍 PASS。
 
-**结论维持 HOLD（实施）/ GO（仅 Phase 2 规划）**：数据条件已满足两项，剩余 donor 消融与阈值确认。
+**结论：HOLD（实施）/ GO（仅 Phase 2 规划）**。数据条件已满足，donor 已按 FAIL-CLOSED 判定为**默认禁用、仅 shadow 观察**；唯一剩余前置项是统计阈值确认（SPA/DSR、outer 窗口、费用档）。
+
+donor 处置：
+- 不把 21 个 ALLOW 当作可迁移证据；白名单仅保留为 shadow 观察名单。
+- 生产 State 中 donor 字段保持 `availability=0`，直到出现 regime 分层下的显著增量。
+- C3/C6 继续全面禁止代填。
 
 注意：Binance 的 OI/多空比/taker 仅 30 天且禁用 startTime/endTime，未用于覆盖 OKX 长序列；OI/LS/taker 的更长历史仍需 Coinglass 或 18 域前向累计。
 
