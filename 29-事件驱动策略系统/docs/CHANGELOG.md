@@ -4,13 +4,13 @@
 
 ## [2.1.45] - 2026-12-05
 
-### 宏观事件链路打通：扩源 + 五类日历闭合（M-B0 / M-B1）
+### 宏观事件链路打通：扩源 + 五类日历闭合（M-B0 续）
 - **数据扩源（M-B0）**：FRED 纯配置 +11 系列云端回填 23389 行（零售 `RSAFS/RSXFS`、GDP `GDPC1/PCEC/GPDI/GCE/NETEXP/GDPNOW`、ECB `ECBDFR/ECBMLFR`、BOJ `IRSTCI01JPM156N`）；新建 `treasury_auction_collector`（TA_WS）回填 7995 场拍卖 → 12861 指标行。8 场景 gap→full（scenario_lab 55 full / 13 gap）。
 - **调度增量缺陷修复**：treasury 增量被 Silver 门禁整批拦截，根因三叠加（stable_id 同日碰撞 / freshness 事件日戳 / TS 模式 resample 捏造），修复为 `stable_id` 附 key + `EVENT_DATE_SUB_CATEGORIES` freshness 豁免 + `skip_cleaners` 异构 macro 跳清洗；110 行保值、极值零 clip。
-- **真实链路打通（M-B1）**：`macro_calendar_source._TYPE_ALIASES` 补 boj/ecb/auction；`rate_expectation_chain` 新增 `FIELD_DRIVEN_POST_EVENTS` 事后字段驱动前置通道（真实日历无 consensus/actual 也可达，事前不消费利率变化，未命中 FAIL-OPEN）；`_post_event` 原 boj/ecb 分支上移去重。
+- **真实链路打通（M-B0 续）**：`macro_calendar_source._TYPE_ALIASES` 补 boj/ecb/auction；`rate_expectation_chain` 新增 `FIELD_DRIVEN_POST_EVENTS` 事后字段驱动前置通道（真实日历无 consensus/actual 也可达，事前不消费利率变化，未命中 FAIL-OPEN）；`_post_event` 原 boj/ecb 分支上移去重。
 - **日历供给闭合**：19 `derive_auction_events` 从 mm_metrics 派生 4287 条拍卖日历（同日合并、幂等），sync 窗口 DELETE 豁免 `treasury/official_calendar`；18 `official_release_calendar` 抓 Census/BEA/BOJ/ECB 69 行（`official-calendar.timer` 周频，首触发幂等）。mm_events 548 → 4904。
 - **云端验证**：auction 真实注入 → short 0.8 / liquidity_channel；upcoming 45d 含 ecb 12-17/boj 12-18/gdp 12-23/retail 01-15；LIVE evaluate nfp 主导 + auction 降级留痕。三域全量零回归（29: 1402 / 19: 207 / 18: 755）。
-- **文档**：TECHNICAL_DESIGN 升 v2.4（新增 §4.7 宏观链路、§11 三行、§12 Phase C）；SPEC-29 §7.1 记录 M-B0/M-B1。
+- **文档**：TECHNICAL_DESIGN 升 v2.4（新增 §4.7 宏观链路、§11 三行、§12 Phase C）；SPEC-29 §7.1 记录 M-B0 与日历闭合批（M-B0 续）。
 
 ## [2.1.44] - 2026-12-02
 

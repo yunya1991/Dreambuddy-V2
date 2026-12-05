@@ -64,7 +64,7 @@
 | `9-基本面分析/dal_snapshot_provider.py` | 字段映射参考（etf_flow/stablecoins/positioning/macro/intermarket/onchain/sentiment），29 复用不重造 |
 | 现状债务 | 价格序列仍读 `kline_data`/CSV；`cpi/nfp/ppi` actual/forecast/surprise 已由 19 回填（80 次发布/399 行） |
 
-### 1.3 宏观事件链路（2026-12-05，M-A0~M-B1）
+### 1.3 宏观事件链路（2026-12-05，M-A0~M-B0 + 日历闭合批）
 
 | 文件 | 职责 |
 |------|------|

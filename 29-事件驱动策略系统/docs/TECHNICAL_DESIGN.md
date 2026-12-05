@@ -196,7 +196,7 @@
 3. **`symbol_hits` 未进契约**：仅供测试与诊断，VetoState/50/22 都不读。
 4. **`unclassified` 恒为 `tighten_only`**：市场异动类新闻（`market.movers`）系统性失效。
 
-### 4.7 宏观日历事件链路（2026-12-05 落地，M-A0~M-B1）
+### 4.7 宏观日历事件链路（2026-12-05 落地，M-A0~M-B0 + 日历闭合批）
 
 **定位**：与新闻轨并列的第二条事件源——离散宏观事件（CPI/NFP/FOMC/PPI/零售/GDP/BOJ/ECB/拍卖）按发布窗口驱动方向与门禁强度。仅做门禁/平仓，**禁止开仓**；模型（jev）未接入前基础链路自足。
 
@@ -454,7 +454,7 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 | 持仓/杠杆 | `mm_metrics`：`funding_rate_pct` 4,284、`long_short_ratio` 7,558、`derivatives_spot` 15,707（OI/清算/量） | 可用 | 已接 `dal_features`（未入 M1，待云端全量消融） | P0 |
 | ETF/稳定币 | `etf_flow` 14,643（`total_flow` 1,040）、`stablecoins_top_10` 9,438 | 可用 | 未接 | P1 |
 | 跨市场 | `DGS10` 16,724、`NASDAQCOM` 14,583、`DCOILWTICO` 10,065、`VIXCLS` 9,838、`DTWEXBGS` 5,243 | 长历史 | `ev_x_*` 由本地价派生 | P1 |
-| 宏观日历 | `mm_events` **4904**（nfp/cpi/fomc/ppi + **auction 4287 / gdp 24 / ecb 17 / boj 16 / retail 12**，2026-12-05 M-B1）；`fedwatch` cut/hold/hike 605（约 33 天）；**`us_macro_calendar` 80 次发布/399 行**（2025-12-16→2026-11-13，actual/forecast/surprise） | 预期差已回填 | `dal_cpi/nfp/ppi_surprise` 已接样本；fedwatch 已接；宏观链路五类日历已打通（§4.7） | P0 已完成数据侧 |
+| 宏观日历 | `mm_events` **4904**（nfp/cpi/fomc/ppi + **auction 4287 / gdp 24 / ecb 17 / boj 16 / retail 12**，2026-12-05 日历闭合批）；`fedwatch` cut/hold/hike 605（约 33 天）；**`us_macro_calendar` 80 次发布/399 行**（2025-12-16→2026-11-13，actual/forecast/surprise） | 预期差已回填 | `dal_cpi/nfp/ppi_surprise` 已接样本；fedwatch 已接；宏观链路五类日历已打通（§4.7） | P0 已完成数据侧 |
 | 预测市场 | `pm_markets` 14 / `pm_outcomes` 2,962 / `pm_candles` 34,460 / `pm_market_links` 9 active | 可用但覆盖窄 | 未接 | P2 |
 | 情绪/链上 | `crypto_fear_greed` 7,128、`btc_basics` 10,366 | 可用 | 未接 | P2 |
 
