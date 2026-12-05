@@ -37,6 +37,25 @@ C1_SOURCES = {
     "long_short": ("mm_long_short_ratio", "long_short_ratio"),
     "taker": ("mm_taker_volume", "taker_buy_sell_ratio"),
 }
+# 全局/龙头公共分量：不作为本标 own，也不用于 C3/C6 的本标代填。
+GLOBAL_DIM_SOURCES = {
+    "C2": ("global", [("crypto_fear_greed", "value"), ("social_volume", "social_volume")]),
+    "C3": ("leader_public", [("btc_basics", "active_addresses"), ("btc_basics", "hashrate")]),
+    "C4": ("global", [("DGS10", "value"), ("T10Y2Y", "value")]),
+    "C7": (
+        "global",
+        [
+            ("derivatives_spot", "fut_open_interest_usd"),
+            ("derivatives_spot", "fut_volume_24h_usd"),
+            ("overview_market", "global_cap"),
+        ],
+    ),
+    "C8": ("global", [("NASDAQCOM", "value"), ("VIXCLS", "value"), ("DCOILWTICO", "value")]),
+    "news": (
+        "global",
+        [("social_volume", "news_count_24h"), ("social_volume", "total_news_records")],
+    ),
+}
 ZW, ZMIN, ALPHA, DAYS = 60, 20, 0.2, 120
 
 
@@ -87,6 +106,41 @@ def kinematics(smooth: dict[int, float]) -> dict[int, dict]:
             "velocity": round(v, 6),
             "acceleration": round(a, 6),
             "curvature": round(a / ((1 + v * v) ** 1.5), 6),
+        }
+    return out
+
+
+def global_states(con) -> dict[str, dict]:
+    """计算全局维度运动学（同一序列复用到各标的，敏感度尚未分别估计）。"""
+    out = {}
+    for dim, (source, refs) in GLOBAL_DIM_SOURCES.items():
+        comp_z = {}
+        for sub, metric in refs:
+            raw = series(
+                con,
+                "SELECT timestamp, metric_value FROM mm_metrics WHERE sub_category=? AND metric_name=? AND timestamp>0",
+                (sub, metric),
+            )
+            z = causal_z(raw)
+            if z:
+                comp_z[f"{sub}.{metric}"] = z
+        if not comp_z:
+            continue
+        merged = {}
+        for z in comp_z.values():
+            for ts, v in z.items():
+                merged.setdefault(ts, []).append(v)
+        avg = {ts: sum(v) / len(v) for ts, v in merged.items()}
+        kin = kinematics(ema(avg))
+        last = max(avg)
+        coverage = len(avg) / max(1, len(set().union(*[set(z) for z in comp_z.values()])))
+        quality = round(min(1.0, coverage) * (0.8 if source == "global" else 0.6), 4)
+        out[dim] = {
+            "kin": kin,
+            "quality": quality,
+            "source": source,
+            "components": sorted(comp_z),
+            "last_ts": last,
         }
     return out
 
@@ -153,6 +207,7 @@ def main() -> int:
     members = load_members()
     con = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
     snap = snapshot_id(con, args.as_of)
+    gstates = global_states(con)
     rows, summary, panels = [], [], []
     for sym in members:
         close = series(
@@ -201,6 +256,22 @@ def main() -> int:
                             "freshness": round(freshness, 4),
                             "source": "own",
                             "components": sorted(comp_z),
+                        }
+                    )
+                elif dim in gstates and ts in gstates[dim]["kin"]:
+                    g = gstates[dim]
+                    rows.append(
+                        {
+                            "snapshot_id": snap,
+                            "symbol": sym,
+                            "dim": dim,
+                            "timestamp": ts,
+                            **g["kin"][ts],
+                            "availability": 1,
+                            "quality": g["quality"],
+                            "freshness": round(freshness, 4),
+                            "source": g["source"],
+                            "components": g["components"],
                         }
                     )
                 elif dim != "C1":
@@ -253,7 +324,21 @@ def main() -> int:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
     (OUT / "summary.json").write_text(
         json.dumps(
-            {"snapshot_id": snap, "as_of": args.as_of, "rows": len(rows), "symbols": summary},
+            {
+                "snapshot_id": snap,
+                "as_of": args.as_of,
+                "rows": len(rows),
+                "symbols": summary,
+                "global_dims": {
+                    d: {
+                        "source": v["source"],
+                        "quality": v["quality"],
+                        "components": v["components"],
+                        "days": len(v["kin"]),
+                    }
+                    for d, v in gstates.items()
+                },
+            },
             ensure_ascii=False,
             indent=2,
         ),
@@ -269,7 +354,7 @@ def main() -> int:
         f"- snapshot_id: `{snap}` · as_of: {args.as_of}",
         f"- 标的：{len(ok)}/{len(members)} 有 C1 状态；JSONL 行数 {len(rows)}",
         "- 口径：z-score 用过去 60 观测（不含当日），EMA 因果平滑；v/a/κ 由平滑值差分。",
-        "- 仅 C1 有逐标序列；其余维度 availability=0 并注明原因，C3/C6 禁止 donor 代填。",
+        f"- 全局维度已映射：{sorted(gstates)}（source=global/leader_public）；C6 无估值序列保持 unavailable。",
         "- 只读，未写生产库；产物供图表/回放按同一 snapshot_id 消费。",
         "",
         "| 标的 | 日线天数 | C1 天数 | 组件 | 覆盖率 | 质量 |",
