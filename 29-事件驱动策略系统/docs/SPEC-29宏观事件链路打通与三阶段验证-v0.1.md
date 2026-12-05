@@ -302,6 +302,15 @@
 - **明确覆盖缺口（不编造）**：Census 2015–2019 官方页面不可得；BOJ 2015 年 1–8 月索引缺失；ECB/BOJ 历史决议仅日期精度。
 - **边界**：本批只完成 18 域供数，scenario_lab 仍为 **55 full / 13 gap**；上述字段接入 29 域推理（NFP 修正、ADP/NFP 背离仲裁、PPI→PCE 组合、FOMC/纪要措辞、讲话加权、中国社融跨市场）需独立实现与验收后才可转 full。ISM 按用户决定本轮不处理。
 
+**M-B1 第六批（2026-12-05，新增数据统一接入 19-DAL）**：
+- **调度接入**：`default_tasks()` 新增 `alfred_nfp_vintage`、`adp_ner`、`china_tsf`、`bls_ppi_component`、`fed_text`（均 24h）；Fed 原文新增 `lookback_days`，避免常驻进程的静态 `start_date` 过期。
+- **Silver 放行**：NFP/ADP/社融/PPI 属历史序列、Fed 原文属文本，均整体 bypass Silver（原始 records 落 18 PG）；Treasury 仍走 gate + DalSink。`fed_text` 新增 `TEXT_SUB_CATEGORIES`。
+- **指标消歧**：PPI 8 条分项、社融 flow/stock 在同一 timestamp 使用同名指标，20 DalSink 与 19 `backfill_18_records` 统一按 `metrics.key` 加前缀 `{key}.{metric}`，避免 `mm_metrics` 主键互相覆盖；Fed 原文排除出数值回填。
+- **Fed 原文入 DAL**：19 新增 `scripts/sync_fed_text_to_dal.py`，从 18 PG records + `bodies.jsonl` 解析正文，按 `body_id` 幂等写入新增 `mm_texts`（source/sub_category/doc_key 主键，7 天增量）；scheduler 每 10 分钟 metrics 回填后同步，FAIL-OPEN。
+- **官方日历历史**：新增 `official-calendar-history.service/.timer`（季度），`collect_history --start-year 2015` → `official_release_calendar_history.jsonl` → `backfill_events_history` → `mm_events`；现有周度 current 日历服务不变。
+- **验证**：18 调度/白名单/dispatcher、20 DalSink、19 前缀与文本同步测试通过；云端一次性历史回填后用 SQL 校验 `mm_metrics` 新 sub_category、`mm_events` 历史区间与 `mm_texts` 文档计数。
+- **边界**：本批只解决“数据统一可经 19 读取”，不改变 29 场景状态；不实现 NFP 修正/ADP 背离/PPI→PCE/措辞量化推理；ISM 仍未采集。
+
 **M-B1 历史回放标定（2026-12-05，首轮，云端生产库只读）**：
 - 新增 `scripts/calibrate_macro_gate.py`：历史 ForexFactory surprise → `surprise_z = surprise / stdev(前 12 次)`（≥3 样本，与 `MacroDalContext` 同口径）→ `evaluate_macro(phase=repricing)` → 桶级 +1h/+4h/+24h/+72h 前向收益 → on/close 阈值网格。纪律：入场只用 ≤ 信号时刻报价、出场必须真实存在且落在 `目标期限 + slack` 内，缺价即跳过、不插值不外推。
 - 测试 9 项（`tests/test_calibrate_macro_gate.py`）：前向收益无未来数据、σ 只用历史、方向语义、网格覆盖率/正确率、样本不足、CLI 端到端；29 全量回归通过。

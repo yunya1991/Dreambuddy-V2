@@ -1,0 +1,10 @@
+[Unit]
+Description=Official release calendar history quarterly refresh (2015+)
+
+[Timer]
+# 每季度首日 03:30 UTC：官方归档更新频率低，避免每周重复抓 PDF。
+OnCalendar=*-01,04,07,10-01 03:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -691,8 +691,33 @@ for name, sql, expected in ASSERTIONS:
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v1.2 | 2026-12-05 | 新增脚本维护辅助表 `mm_texts`（§12）：Fed 原文入 19-DAL；`mm_metrics/mm_events` 一并说明为非 Alembic 表 |
 | v1.1 | 2026-12-01 | 新增 `pm_*` 预测市场域（10 表）：§1 分区总览 7→8 域 / 21→31 表；新增 §9 域表结构摘要 + 不变量；迁移经 `migrations/versions/0002_prediction_market.py` |
 | v1.0 | 2026-08-24 | 初版：7 域 21 表 + Alembic 首版迁移 |
+
+---
+
+## 12. 脚本维护的辅助表（非 Alembic 32 表）
+
+`mm_metrics` / `mm_events` 由 19 `scripts/` 自建（`CREATE TABLE IF NOT EXISTS`），不属于 §1 的 32 张 Alembic 表；2026-12-05 新增 `mm_texts`，同样由脚本自建，用于承载 Fed 声明/纪要/讲话原文。
+
+### 12.1 mm_texts（Fed 原文）
+
+| 列 | 类型 | 说明 |
+|---|---|---|
+| source | TEXT | 来源，如 `federalreserve` |
+| sub_category | TEXT | 固定 `fed_text` |
+| doc_key | TEXT | body_store `body_id`（幂等键） |
+| doc_type | TEXT | `statement` / `minutes` / `speech` |
+| title / speaker / role | TEXT | 原文标题、发言人、角色（来源明确头衔，不推断） |
+| published_ts | INTEGER | 源发布时间（UTC 秒） |
+| event_date | TEXT | 来源日期（按来源精度，不补造时刻） |
+| url / body / body_sha256 | TEXT | 原文 URL、正文、正文 SHA256 |
+| word_count / meta_json / ingested_at | INTEGER/TEXT | 派生字段 |
+
+- 主键 `(source, sub_category, doc_key)`，`INSERT OR REPLACE` 幂等；索引 `idx_mm_texts_published(published_ts)`。
+- 写入链路：18 FedTextCollector → 18 `records` + `data_center/events/bodies.jsonl` → `scripts/sync_fed_text_to_dal.py` → `mm_texts`。
+- 原文只存来源快照，不做鹰鸽/情绪推断；`published_ts` 缺失时不写。
 
 ---
 

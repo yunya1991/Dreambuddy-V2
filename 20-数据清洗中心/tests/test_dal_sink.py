@@ -235,3 +235,44 @@ def test_default_repo_factory():
     sink = DalSink()  # 不传 mm_repo
     # 验证 sink 有 mm_repo 属性（可能为 None 如果 DAL 不可用，但不应抛异常）
     assert hasattr(sink, "mm_repo")
+
+
+# ── T11 · 多序列 sub_category 用 key 前缀避免 19 PK 覆盖 ──
+def test_multi_series_metric_names_are_key_prefixed():
+    repo = _mock_repo()
+    sink = DalSink(mm_repo=repo)
+    ts = datetime(2026, 10, 1, tzinfo=timezone.utc)
+    df = pd.DataFrame(
+        {
+            "key": ["WPSFD4", "WPSFD41"],
+            "index_level": [160.0, 161.0],
+            "timestamp": [ts, ts],
+        }
+    )
+    silver = _make_silver(df, sub_cat="ppi_component")
+
+    sink.write_silver(silver, source="bls", category="macro", sub_category="ppi_component")
+
+    names = {c.kwargs["metric_name"] for c in repo.upsert_metric.call_args_list}
+    assert {"WPSFD4.index_level", "WPSFD41.index_level"} <= names
+    assert "index_level" not in names
+
+
+def test_flow_stock_metric_names_are_key_prefixed():
+    repo = _mock_repo()
+    sink = DalSink(mm_repo=repo)
+    ts = datetime(2026, 10, 1, tzinfo=timezone.utc)
+    df = pd.DataFrame(
+        {
+            "key": ["actual_flow", "actual_stock"],
+            "value": [11429.0, 4691600.0],
+            "timestamp": [ts, ts],
+        }
+    )
+    silver = _make_silver(df, sub_cat="china_tsf")
+
+    sink.write_silver(silver, source="pboc", category="macro", sub_category="china_tsf")
+
+    names = {c.kwargs["metric_name"] for c in repo.upsert_metric.call_args_list}
+    assert {"actual_flow.value", "actual_stock.value"} <= names
+    assert "value" not in names

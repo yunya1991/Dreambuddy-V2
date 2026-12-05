@@ -1,0 +1,19 @@
+[Unit]
+Description=Official release calendar history 2015+ (Census/BEA/BOJ/ECB) -> mm_events
+After=local-fs.target network-online.target
+
+[Service]
+Type=oneshot
+User=luke
+Group=luke
+WorkingDirectory=/home/luke/dreambuddy/18-数据获取中心
+Environment="HOME=/home/luke"
+Environment="PYTHONPATH=/home/luke/dreambuddy/18-数据获取中心"
+# 历史恢复：Census(2020+)/BEA/BOJ/ECB 官方归档（缺口显式记录，不外推）
+ExecStart=/home/luke/venv-trading/bin/python -m data_center.collectors.tradefin.official_release_calendar --history --start-year 2015
+# 入 mm_events（source=official_calendar；INSERT OR REPLACE 幂等，无窗口 DELETE）
+ExecStartPost=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/19-数据访问层/scripts/backfill_events_history.py --history /home/luke/dreambuddy/18-数据获取中心/data_center/events/official_release_calendar_history.jsonl --dst /home/luke/dreambuddy/19-数据访问层/data/dreambuddy_core.db
+# PDF 解析 + 多源归档抓取较慢；单源失败 FAIL-OPEN，不阻断其余源
+TimeoutStartSec=1800
+StandardOutput=append:/home/luke/logs/datacenter/official-calendar-history.log
+StandardError=append:/home/luke/logs/datacenter/official-calendar-history.err.log

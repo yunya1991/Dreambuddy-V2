@@ -25,6 +25,10 @@ from data_cleaning.contract import SilverRecord
 
 logger = logging.getLogger(__name__)
 
+# 多序列数据（PPI 分项 8 条、社融 flow/stock）在同一 timestamp 使用同名指标，
+# 而 19 mm_metrics 主键含 metric_name；必须用 metrics["key"] 前缀消歧，否则互相覆盖。
+MULTI_SERIES_PREFIX_SUB_CATEGORIES = frozenset({"ppi_component", "china_tsf"})
+
 # 自动注入 19-数据访问层路径，使 dreambuddy_dal 可被 import（避免 ModuleNotFoundError）
 # dal_sink.py 位于 20-数据清洗中心/data_cleaning/，向上 2 层到 dreambuddy-v2/，再加 19-数据访问层/
 _DAL_ROOT = os.path.abspath(
@@ -281,6 +285,11 @@ class DalSink:
         if is_generic:
             count = 0
             skip_cols = {"timestamp", "source", "category", "sub_category"}
+            prefix = ""
+            if sub_category in MULTI_SERIES_PREFIX_SUB_CATEGORIES:
+                prefix = str(
+                    row.get("key") or row.get("series_id") or row.get("series") or ""
+                ).strip()
             for col_name, col_val in row.items():
                 if col_name in skip_cols:
                     continue
@@ -288,11 +297,12 @@ class DalSink:
                     val = float(col_val)
                 except (ValueError, TypeError):
                     continue  # 跳过非数值字段
+                metric_name = f"{prefix}.{col_name}" if prefix else str(col_name)
                 try:
                     self.mm_repo.upsert_metric(
                         source=source,
                         sub_category=sub_category,
-                        metric_name=str(col_name),
+                        metric_name=metric_name,
                         metric_value=val,
                         ts=ts,
                     )
