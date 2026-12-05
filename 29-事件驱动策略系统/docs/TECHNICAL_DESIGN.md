@@ -4,7 +4,7 @@
 > - 本文档是 29 域**唯一最新统一技术文档**，同时覆盖 v1 只读能力与 v2 门禁全链路。
 > - `SPEC-29二层门禁与新闻驱动-v0.1.md`、`SPEC-29预测市场时序预期差-v0.2.md`、`RESEARCH-*`、`CALIBRATION-*`、`REVIEW-*` 为**设计决策与实验记录**，不再是实现依据；与本文冲突时，以本文 + 代码为准。
 > - `ENGINEERING_INDEX.md` 为模块索引；如与本文冲突，以本文为准。
-> - 版本：v2.3 ｜ 日期：2026-12-02 ｜ 代码基线：`de52b4d32`
+> - 版本：v2.4 ｜ 日期：2026-12-05 ｜ 代码基线：`a3846d6836`
 
 > **一页结论**
 > 1. 29 是**独立事件驱动系统**：事件信号经 42 `29-event` 发布，自身不新开仓；强度分档执行"阻止反向开仓（≥0.75）→ 平逆向仓（≥0.85）"。
@@ -195,6 +195,18 @@
 2. **`single` scope 不出 target**：单标的新闻无法触发门禁。
 3. **`symbol_hits` 未进契约**：仅供测试与诊断，VetoState/50/22 都不读。
 4. **`unclassified` 恒为 `tighten_only`**：市场异动类新闻（`market.movers`）系统性失效。
+
+### 4.7 宏观日历事件链路（2026-12-05 落地，M-A0~M-B1）
+
+**定位**：与新闻轨并列的第二条事件源——离散宏观事件（CPI/NFP/FOMC/PPI/零售/GDP/BOJ/ECB/拍卖）按发布窗口驱动方向与门禁强度。仅做门禁/平仓，**禁止开仓**；模型（jev）未接入前基础链路自足。
+
+**链路**（`event_gate_runner` 每轮拉起）：
+`19 DAL mm_events` → `macro_calendar_source`（归一 `_TYPE_ALIASES` + 窗口读取）→ `macro_window_tracker`（pre_event/hard_veto/release/press_conf/repricing/post_event）→ 仲裁（同日多事件按优先级）→ `rate_expectation_chain.evaluate_macro`（方向三态 + confidence + `chain_trace`）→ `macro_event_source.evaluate_gate_view`（view/component/open_block）→ `event_gate_runner` 融合落 VetoState（schema 1.3）。
+
+- **数值注入**：`macro_dal_context` 按 `event_type` 从 `mm_metrics` 注入字段（零售 `RSAFS/RSXFS`、GDP 分项、BOJ `IRSTCI01JPM156N`、ECB `ECBDFR/ECBMLFR`、拍卖 `treasury_auction`），**全部可选默认 None + FAIL-OPEN**，不改变 P2 灰度口径。
+- **字段驱动事后通道**：真实官方日历无 consensus/actual，`FIELD_DRIVEN_POST_EVENTS={boj,ecb,auction}` 仅在 `release/repricing` 阶段由注入字段直接定向（BOJ/ECB 利率变化、拍卖委托 `_liquidity_view`），事前阶段不消费利率变化；未命中回退原分发。
+- **日历来源**（`mm_events` 现 4904 行）：官方 JSONL（`fed_calendar`/`macro_calendar`，窗口重建）+ `treasury` auction 派生（19 从 `mm_metrics` 同日合并，4287 行）+ `official_calendar`（18 `official_release_calendar`：Census 零售 / BEA GDP 轮次 / BOJ MPM / ECB GC，69 行）。19 sync 窗口 DELETE 豁免后两者。
+- **缺口**：残余 13 场景需新源（BLS vintage / ADP / ISM 分项 / 声明纪要 NLP / 中国社融）；auction 未来日程与四家日历历史深度另排。详见 `SPEC-29宏观事件链路打通与三阶段验证-v0.1.md` §7.1。
 
 ---
 
@@ -442,7 +454,7 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 | 持仓/杠杆 | `mm_metrics`：`funding_rate_pct` 4,284、`long_short_ratio` 7,558、`derivatives_spot` 15,707（OI/清算/量） | 可用 | 已接 `dal_features`（未入 M1，待云端全量消融） | P0 |
 | ETF/稳定币 | `etf_flow` 14,643（`total_flow` 1,040）、`stablecoins_top_10` 9,438 | 可用 | 未接 | P1 |
 | 跨市场 | `DGS10` 16,724、`NASDAQCOM` 14,583、`DCOILWTICO` 10,065、`VIXCLS` 9,838、`DTWEXBGS` 5,243 | 长历史 | `ev_x_*` 由本地价派生 | P1 |
-| 宏观日历 | `mm_events` 548（仅日程）；`fedwatch` cut/hold/hike 605（约 33 天）；**`us_macro_calendar` 80 次发布/399 行**（2025-12-16→2026-11-13，actual/forecast/surprise） | 预期差已回填 | `dal_cpi/nfp/ppi_surprise` 已接样本；fedwatch 已接 | P0 已完成数据侧 |
+| 宏观日历 | `mm_events` **4904**（nfp/cpi/fomc/ppi + **auction 4287 / gdp 24 / ecb 17 / boj 16 / retail 12**，2026-12-05 M-B1）；`fedwatch` cut/hold/hike 605（约 33 天）；**`us_macro_calendar` 80 次发布/399 行**（2025-12-16→2026-11-13，actual/forecast/surprise） | 预期差已回填 | `dal_cpi/nfp/ppi_surprise` 已接样本；fedwatch 已接；宏观链路五类日历已打通（§4.7） | P0 已完成数据侧 |
 | 预测市场 | `pm_markets` 14 / `pm_outcomes` 2,962 / `pm_candles` 34,460 / `pm_market_links` 9 active | 可用但覆盖窄 | 未接 | P2 |
 | 情绪/链上 | `crypto_fear_greed` 7,128、`btc_basics` 10,366 | 可用 | 未接 | P2 |
 
@@ -963,17 +975,27 @@ event_polarity: {
 | 预测市场 | ⚠️ 设计冻结，数据未就绪 | links/resolutions 为 0 |
 | **赛道层** | ✅ **P0 本地落地 / 生产 shadow（§6）** | `sector_map.py` |
 | 标的级 veto | ❌ 未落地 | `symbol_hits` 未进契约 |
+| **宏观事件链路** | ✅ **已落地 / 生产 shadow（§4.7）** | `macro_calendar_source`→`macro_window_tracker`→`rate_expectation_chain`→`macro_event_source`；`EVENT_GATE_MACRO` 启用，live 需 `EVENT_GATE_MACRO_LIVE` |
+| **五类日历打通** | ✅ 已落地（2026-12-05） | mm_events 4904：auction 4287（19 派生）+ gdp 24/ecb 17/boj 16/retail 12（18 官方日历） |
+| jev 裁决模型 | ❌ 未接入（设计就绪，Phase C） | §4.7 基础链路自足；`jev_adjudicator.py` 未建；SPEC §6 回退矩阵与 A/B 准入已定义 |
 
 ---
 
 ## 12. 路线图与待办
 
-### P0（赛道层最小闭环，建议下一迭代）
-1. 新增 `sector_map.py`：赛道本体 + 事件→赛道 + 赛道→标的（先只做半导体链）。
-2. `news_event_source` 产出 `sector_targets`；`single` scope 不再丢弃。
-3. `veto_reader` 合并三层判定；VetoState 升 schema 1.2（只增不改）。
-4. 回归用例 §6.11 全绿；50 注册表覆盖率 CI。
-5. **仍在 shadow 下跑 30 天**，输出"会拦多少 / 误拦多少 / 事后对错"。
+### 宏观事件链路后续（2026-12-05 状态）
+- ✅ 已闭环：五类日历（auction 派生 + 四家官方日历）、字段驱动事后通道、29/19/18 三域 TDD 零回归、云端部署与真实端到端验证。
+- ⬜ 残余 13 场景新源：NFP 前值修正（BLS API/ALFRED vintage）、ADP（无公开 API）、ISM 分项/服务业权重（FRED 下架）、声明/纪要措辞 NLP、中国社融跨市场映射。
+- ⬜ auction 未来日程（TA_WS upcoming 接口）与四家官方日历 2015 起历史深度。
+- ⬜ 23 域 `primary_contradiction_detector.MACRO_EVENT_TYPES` 为独立机制，未扩新类型（按需评估）。
+- ⬜ **jev 裁决模型（Phase C）**：需先完成 M-B1 历史回放标定（A/B 对照 + 准入硬门槛），再决定 shadow→advisory；`jev_adjudicator.py` 尚未创建，详见 SPEC-29 §6 与下文 P2-12。
+
+### P0（赛道层最小闭环）— 代码已落地，生产 shadow 观察中
+1. ✅ `sector_map.py`：赛道本体 + 事件→赛道 + 赛道→标的（半导体链）。
+2. ⚠️ `news_event_source` 产出 `sector_targets`；`single` scope 不再丢弃（需核对生产常 0 target）。
+3. ⚠️ `veto_reader` 合并三层判定；VetoState schema 已升 1.3（宏观链路一并），赛道字段按只增不改。
+4. ⚠️ 回归用例 §6.11 全绿；50 注册表覆盖率 CI（待补）。
+5. ⬜ **仍在 shadow 下跑 30 天**，输出"会拦多少 / 误拦多少 / 事后对错"。
 
 ### P1
 6. 赛道阈值标定（回放网格搜索，替换先验 0.65/0.50）。
@@ -984,6 +1006,7 @@ event_polarity: {
 9. 赛道层是否扩展平仓（默认否）。
 10. 赛道特征进入 M1 消融。
 11. PM 数据就绪后接入校准层。
+12. **jev 裁决模型接入（Phase C）**：可插拔 `jev_adjudicator.py`，失败完全回退基础链路；准入硬门槛为 A/B 对照中方向正确率与平仓 CAR 净收益不劣且至少一项显著提升、误拦不升、abstain/时延在预算内；未达标永久 shadow。**前置依赖 M-B1 历史回放标定。**
 
 ---
 
@@ -1006,6 +1029,7 @@ v1.0 的 5 维评分、脉冲算法、`EventDrivenTrader`、`ConvictionScorer`�
 | `event_driven/event_prefilter.py` | 事前过滤、来源门、veto 语义、极性附加 |
 | `event_driven/event_consistency.py` | 事件极性、两个一致性、`direction_bias` |
 | `event_driven/event_signal.py` | `event_signal.v1`（29→42→50）与原子落盘 |
+| `event_driven/event_signal_publisher.py` | 运行期发布：VetoState → 逐标的 `event_signal.v1`（2026-12-02） |
 | `event_driven/news_event_source.py` | 新闻聚合 → NewsTrack |
 | `event_driven/event_tag.py` | 四维标签与 `tighten_only` |
 | `event_driven/direction_strength.py` | 脉冲/半衰期/滞回/交接 |
@@ -1018,6 +1042,13 @@ v1.0 的 5 维评分、脉冲算法、`EventDrivenTrader`、`ConvictionScorer`�
 | `event_driven/prediction_market_features.py` | PM 特征 |
 | `event_driven/regime_matrix.py` / `regime_context.py` | regime 覆盖与乘数 |
 | `event_driven/vol_linkage.py` / `cost_model.py` | 节奏、限额、成本 |
+| `event_driven/macro_calendar_source.py` | 宏观日历读取（19 mm_events，`_TYPE_ALIASES` 归一，不编造 consensus，FAIL-OPEN） |
+| `event_driven/macro_window_tracker.py` | 事件窗口阶段（pre/hard_veto/release/press_conf/repricing/post） |
+| `event_driven/rate_expectation_chain.py` | 方向三态 + confidence + `chain_trace`；`FIELD_DRIVEN_POST_EVENTS` 字段驱动事后通道；`jev_abstain` 弃权分支 |
+| `event_driven/macro_event_source.py` | 宏观门禁视图（`evaluate_gate_view`：view/component/open_block） |
+| `event_driven/macro_dal_context.py` | `event_type` → `mm_metrics` 字段注入（可选默认 None，FAIL-OPEN） |
+| `18/data_center/collectors/tradefin/official_release_calendar.py` | Census/BEA/BOJ/ECB 官方日历采集（独立 JSONL，零侵入 EventRecord 契约） |
+| `19/scripts/sync_events_to_dal.py` | JSONL→mm_events；窗口 DELETE 豁免 treasury/official_calendar；auction 派生 |
 | `22/event_veto.py` | 22 网关 veto |
 | `22/event_veto_close.py` | 平仓执行器 |
 | `50-NN主矛盾评估器/adapters/veto_constraint.py` | 50 第一层 veto |

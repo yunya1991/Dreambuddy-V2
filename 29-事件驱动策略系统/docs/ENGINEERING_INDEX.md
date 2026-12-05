@@ -1,6 +1,6 @@
 # 事件驱动策略系统 — 工程索引
 
-> **版本**：v2.2 | **更新日期**：2026-12-02
+> **版本**：v2.3 | **更新日期**：2026-12-05
 > **模块定位**：主神经网络（42/50）的二层风控门禁 + 逆向平仓执行者（不再独立开仓）
 > **事实源**：`docs/TECHNICAL_DESIGN.md`（唯一统一技术文档）；SPEC/RESEARCH 仅作设计决策与实验记录
 > **状态**：SPEC v0.1 已评审；P0 全部 + P1-1~P1-11 已落地（P1-7 90d 回放完成：LLM 未准入；P1-8 regime 覆盖；P1-9 技术指标仅 advisory + 权重先验校准；P1-11 vol/linkage 驱动分批与限额）
@@ -17,6 +17,7 @@
 | `event_driven/event_prefilter.py` | 事前过滤：tier 策略/来源门/veto 语义、`attach_polarity`、`prefilter_row` 读取样本极性 |
 | `event_driven/event_consistency.py` | 事件极性 `event_polarity`、`type_polarity_consistency`/`polarity_market_consistency`、`direction_bias`、动作语义 |
 | `event_driven/event_signal.py` | `event_signal.v1`（29→42→50）：方向/分量/有效期/半衰期，原子写 `runtime/event_signal_state.json` |
+| `event_driven/event_signal_publisher.py` | 运行期发布者（2026-12-02）：每轮 `run.py gate` 落盘 VetoState 后投影为逐标的 `event_signal.v1`，原子写 `runtime/event_signal_state.json` 供 42 优先消费；FAIL-OPEN、不改方向 |
 | `event_driven/newsflash_weights.py` | 39 `newsflash_weights.jsonl` 只读适配：按 `record_id` 附加权重/核验/政策情绪，FAIL-OPEN |
 | `event_driven/news_event_source.py` | 新闻按类别聚合方向/脉冲强度，输出 `NewsTrack`（含 `sector_targets`/`symbol_targets`）与 `news_sentiment_score` |
 | `event_driven/sector_map.py` | 赛道层：半导体链 5 赛道、事件→赛道识别、赛道→core 映射、独立强度/阈值（SPEC-29 赛道层） |
@@ -61,7 +62,20 @@
 | `dreambuddy_dal.get_market_macro_repo()` | 宏观/仓位/跨市场/情绪：读 `mm_metrics`（`query_metric_by_time` / `query_latest_metric`）；29 侧统一入口 `event_driven/dal_features.py`（显式 `backend="sqlite_unified"`） |
 | `dreambuddy_dal.get_prediction_market_repo()` / `get_prediction_market_query_service()` | 预测市场：`pm_markets/outcomes/candles/links` 只读查询 |
 | `9-基本面分析/dal_snapshot_provider.py` | 字段映射参考（etf_flow/stablecoins/positioning/macro/intermarket/onchain/sentiment），29 复用不重造 |
-| 现状债务 | 价格序列仍读 `kline_data`/CSV；`cpi/nfp/ppi` actual/forecast/surprise 在 19 为 0 行，需 18 回填 |
+| 现状债务 | 价格序列仍读 `kline_data`/CSV；`cpi/nfp/ppi` actual/forecast/surprise 已由 19 回填（80 次发布/399 行） |
+
+### 1.3 宏观事件链路（2026-12-05，M-A0~M-B1）
+
+| 文件 | 职责 |
+|------|------|
+| `event_driven/macro_calendar_source.py` | 读 19 `mm_events`；`_TYPE_ALIASES` 归一（含 boj/ecb/auction/retail→retail_sales/gdp）；不编造 consensus，FAIL-OPEN |
+| `event_driven/macro_window_tracker.py` | 窗口阶段：pre_event/hard_veto/release/press_conf/repricing/post_event |
+| `event_driven/rate_expectation_chain.py` | 方向三态 + confidence + `chain_trace`；`FIELD_DRIVEN_POST_EVENTS={boj,ecb,auction}` 事后字段驱动前置通道；`jev_abstain` 弃权 |
+| `event_driven/macro_event_source.py` | `evaluate_gate_view` 契约（view/component/open_block） |
+| `event_driven/macro_dal_context.py` | `event_type`→`mm_metrics` 字段注入（全可选默认 None，FAIL-OPEN） |
+| `18/.../collectors/tradefin/official_release_calendar.py` | Census/BEA/BOJ/ECB 官方日历（独立 JSONL → 19 backfill；`official-calendar.timer`） |
+| `19/scripts/sync_events_to_dal.py` | JSONL→mm_events；窗口 DELETE 豁免 `treasury/official_calendar`；`derive_auction_events` |
+| 测试 | `29/tests/test_macro_field_driven_events.py`、`test_macro_dal_context.py`、`test_scenario_lab.py`；`19/tests/test_sync_auction_derive.py`；`18/tests/test_official_release_calendar.py` |
 
 ## 2. 核心文件
 
