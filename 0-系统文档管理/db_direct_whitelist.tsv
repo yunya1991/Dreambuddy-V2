@@ -122,6 +122,7 @@
 23-四层闭环自进化交易架构/scripts/pit_isolation_audit.py	sqlite3	2
 23-四层闭环自进化交易架构/scripts/state_consistency_check.py	sqlite3	1
 23-四层闭环自进化交易架构/scripts/state_tensor_readonly.py	sqlite3	1
+23-四层闭环自进化交易架构/scripts/wp26_conditional_baseline_readonly.py	sqlite3	1
 26-策略管理模块/strategy_lib/services/registry.py	sqlite3	1
 29-事件驱动策略系统/event_driven/event_positioning.py	sqlite3	1
 29-事件驱动策略系统/event_driven/macro_calendar_source.py	sqlite3	1
@@ -187,7 +188,6 @@
 43-战略承接推演层/strategic_extension/sentiment_channel.py	sqlite3	1
 44-三端协作架构系统/shared/tests/test_c5_bcrm2_store_port.py	sqlite3	2
 44-三端协作架构系统/shared/tests/test_c5_bcrm2_write_store_port.py	sqlite3	1
-44-三端协作架构系统/shared/tests/test_c5_five_domain_ic_bt_store_port.py	sqlite3	1
 44-三端协作架构系统/shared/tests/test_c5_five_domain_store_port.py	sqlite3	3
 44-三端协作架构系统/shared/tests/test_c5_probe_store_port.py	sqlite3	1
 48-涌现架构/experiments/replay/replay_decisions.py	sqlite3	1
