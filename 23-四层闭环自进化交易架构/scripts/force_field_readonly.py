@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""WP2.1 力场与阻力只读计算.
+"""WP2.1/2.2 力场、阻力与 pre_path_pc 只读计算.
 
-输入：19-DAL 只读序列（与 state_tensor_readonly 同源）。
-输出：force_field.json（22 标的最新力场/阻力）+ BTC 力场 SVG + findings.md。
+v2 修正（相对 20261205 首版）：
+1. 全局维度改为 **as-of 连接**（取 ≤t 最近观测）+ 时效衰减 `0.5**(age_days/14)`，age>60 天丢弃；
+   解决精确 ts 对齐导致 C7/news 截面缺位的问题。
+2. R 量纲归一：instability 先在本标历史上做因果 z-score，再与 force 同尺度相加；
+   R_total = reverse + |instability_z| + conflict + data_uncertainty，不做饱和截断。
+3. 新增 **pre_path_pc**：仅由 t−1 维度力识别主矛盾，不消费任何路径信息。
 
-口径：
-    F[d] = polarity × z × effective_quality，effective_quality = availability × quality × freshness
-    polarity 是**诊断先验**（见 POLARITY 注释），不是已验证参数；WP2.4 负责证伪。
-    quality 只在此处计权一次；R 不再重复乘 quality（数据不确定性单列 R_data）。
-    donor 全程禁用；C3 仅用 leader_public 公共分量；C6 缺失即 unavailable。
-只读，不写库，不改生产。
+polarity 仍为诊断先验；quality 只在 effective_quality 计权一次；donor 禁用；只读不写库。
 """
 
 from __future__ import annotations
 
 import argparse
+import bisect
 import importlib.util
 import json
 import sqlite3
@@ -30,13 +30,12 @@ spec = importlib.util.spec_from_file_location("state_tensor_readonly", MOD_PATH)
 st = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(st)
 
-# polarity>0：数值偏强视为利多；<0：偏强视为利空（拥挤/利率/波动）；0：不定方向，只计入不稳定性
 POLARITY = {
-    "funding": -1,  # 资金费率偏高=多头拥挤，反向
-    "long_short": -1,  # 多空比偏高=拥挤多头，反向
-    "taker": 1,  # 主动买压
-    "oi": 0,  # 持仓量本身无方向
-    "crypto_fear_greed.value": -1,  # 极度贪婪反向
+    "funding": -1,
+    "long_short": -1,
+    "taker": 1,
+    "oi": 0,
+    "crypto_fear_greed.value": -1,
     "social_volume.social_volume": 0,
     "btc_basics.active_addresses": 1,
     "btc_basics.hashrate": 1,
@@ -52,19 +51,36 @@ POLARITY = {
     "social_volume.total_news_records": 0,
 }
 WAIT_NET, MIN_QUALITY = 0.10, 0.30
+FRESH_HALFLIFE_DAYS, MAX_AGE_DAYS = 14.0, 60.0
 
 
-def own_components(con, sym: str) -> dict[str, dict[int, float]]:
+class AsOf:
+    """≤t 最近观测 + 年龄（天）。只向过去看，不引入未来。"""
+
+    def __init__(self, series: dict[int, float]):
+        self.ts = sorted(series)
+        self.s = series
+
+    def at(self, ts: int):
+        i = bisect.bisect_right(self.ts, ts) - 1
+        if i < 0:
+            return None, None
+        obs_ts = self.ts[i]
+        return self.s[obs_ts], (ts - obs_ts) / 86400.0
+
+
+def own_components(con, sym):
     out = {}
     for name, (table, col) in st.C1_SOURCES.items():
-        raw = st.series(con, f"SELECT timestamp, {col} FROM {table} WHERE symbol=?", (sym,))
-        z = st.causal_z(raw)
+        z = st.causal_z(
+            st.series(con, f"SELECT timestamp, {col} FROM {table} WHERE symbol=?", (sym,))
+        )
         if z:
             out[name] = z
     return out
 
 
-def global_components(con) -> dict[str, dict[str, dict[int, float]]]:
+def global_components(con):
     out = {}
     for dim, (_source, refs) in st.GLOBAL_DIM_SOURCES.items():
         comp = {}
@@ -76,36 +92,81 @@ def global_components(con) -> dict[str, dict[str, dict[int, float]]]:
             )
             z = st.causal_z(raw)
             if z:
-                comp[f"{sub}.{metric}"] = z
+                comp[f"{sub}.{metric}"] = AsOf(z)
         if comp:
             out[dim] = comp
     return out
 
 
-def merge_avg(comp: dict[str, dict[int, float]]) -> dict[int, float]:
-    merged: dict[int, list[float]] = {}
+def merge_avg(comp):
+    merged = {}
     for z in comp.values():
         for ts, v in z.items():
             merged.setdefault(ts, []).append(v)
     return {ts: sum(v) / len(v) for ts, v in merged.items()}
 
 
-def dim_force(comp, quality, freshness, ts):
+def own_force(comp, quality, ts):
     vals = [
-        POLARITY.get(name, 0) * z[ts]
-        for name, z in comp.items()
-        if POLARITY.get(name, 0) != 0 and ts in z
+        POLARITY.get(n, 0) * z[ts] for n, z in comp.items() if POLARITY.get(n, 0) != 0 and ts in z
     ]
     if not vals:
         return None
     f = sum(vals) / len(vals)
-    strength = sum(abs(v) for v in vals) / len(vals)
-    eq = max(0.0, min(1.0, quality * freshness))
+    eq = max(0.0, min(1.0, quality))
     return {
         "force": round(f * eq, 6),
-        "raw_force": round(f, 6),
-        "strength": round(strength, 6),
+        "strength": round(sum(abs(v) for v in vals) / len(vals), 6),
         "effective_quality": round(eq, 6),
+        "age_days": 0.0,
+    }
+
+
+def asof_force(comp, quality, ts):
+    vals, ages = [], []
+    for name, ao in comp.items():
+        if POLARITY.get(name, 0) == 0:
+            continue
+        v, age = ao.at(ts)
+        if v is None or age is None or age > MAX_AGE_DAYS:
+            continue
+        vals.append(POLARITY[name] * v)
+        ages.append(age)
+    if not vals:
+        return None
+    age = sum(ages) / len(ages)
+    fresh = 0.5 ** (age / FRESH_HALFLIFE_DAYS)
+    eq = max(0.0, min(1.0, quality * fresh))
+    f = sum(vals) / len(vals)
+    return {
+        "force": round(f * eq, 6),
+        "strength": round(sum(abs(v) for v in vals) / len(vals), 6),
+        "effective_quality": round(eq, 6),
+        "age_days": round(age, 2),
+    }
+
+
+def primary_contradiction(dims, net):
+    """主矛盾：最强反向维度对；单边同向则为 consensus。只用维度力，不用路径。"""
+    if not dims:
+        return None
+    pos = max(dims.items(), key=lambda kv: kv[1]["force"])
+    neg = min(dims.items(), key=lambda kv: kv[1]["force"])
+    if pos[1]["force"] > 0 and neg[1]["force"] < 0:
+        strength = min(abs(pos[1]["force"]), abs(neg[1]["force"]))
+        return {
+            "regime": "conflict",
+            "pos_dim": pos[0],
+            "neg_dim": neg[0],
+            "strength": round(strength, 6),
+        }
+    dom = pos if abs(pos[1]["force"]) >= abs(neg[1]["force"]) else neg
+    return {
+        "regime": "consensus",
+        "dominant_dim": dom[0],
+        "dominant_sign": 1 if dom[1]["force"] > 0 else -1,
+        "strength": round(abs(dom[1]["force"]), 6),
+        "net_force": round(net, 6),
     }
 
 
@@ -119,11 +180,20 @@ def main() -> int:
     con = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
     members = st.load_members()
     gcomp = global_components(con)
-    gkin = {dim: st.kinematics(st.ema(merge_avg(comp))) for dim, comp in gcomp.items()}
+    gkin = {
+        dim: AsOf(
+            {
+                ts: abs(k["acceleration"]) + abs(k["curvature"])
+                for ts, k in st.kinematics(
+                    st.ema(merge_avg({n: ao.s for n, ao in comp.items()}))
+                ).items()
+            }
+        )
+        for dim, comp in gcomp.items()
+    }
     gstates = st.global_states(con)
-    freshness = 1.0  # 与 state_tensor 一致：最新观测在 as_of 内即为新鲜
 
-    symbols, series_out = [], {}
+    symbols, series_out, pc_out = [], {}, {}
     for sym in members:
         own = own_components(con, sym)
         if not own:
@@ -134,41 +204,50 @@ def main() -> int:
             continue
         own_quality = min(1.0, len(own) / len(st.C1_SOURCES)) * min(1.0, len(dates) / args.days)
 
-        per_ts = {}
+        raw = {}
         for ts in dates:
-            dims, instab, quals = {}, [], []
-            f1 = dim_force(own, own_quality, freshness, ts)
+            dims, instab_parts, quals = {}, [], []
+            f1 = own_force(own, own_quality, ts)
             if f1:
                 dims["C1"] = f1
                 quals.append(f1["effective_quality"])
             if ts in c1_kin:
-                instab.append(abs(c1_kin[ts]["acceleration"]) + abs(c1_kin[ts]["curvature"]))
+                instab_parts.append(abs(c1_kin[ts]["acceleration"]) + abs(c1_kin[ts]["curvature"]))
             for dim, comp in gcomp.items():
-                q = gstates.get(dim, {}).get("quality", 0.5)
-                fd = dim_force(comp, q, freshness, ts)
+                fd = asof_force(comp, gstates.get(dim, {}).get("quality", 0.5), ts)
                 if fd:
                     dims[dim] = fd
                     quals.append(fd["effective_quality"])
-                if ts in gkin.get(dim, {}):
-                    instab.append(
-                        abs(gkin[dim][ts]["acceleration"]) + abs(gkin[dim][ts]["curvature"])
-                    )
+                v, age = gkin.get(dim, AsOf({})).at(ts)
+                if v is not None and age is not None and age <= MAX_AGE_DAYS:
+                    instab_parts.append(v)
             if not dims:
                 continue
+            raw[ts] = {
+                "dims": dims,
+                "instab_raw": sum(instab_parts) / len(instab_parts) if instab_parts else 0.0,
+                "r_data": 1 - sum(quals) / len(quals) if quals else 1.0,
+            }
+
+        instab_z = st.causal_z({ts: r["instab_raw"] for ts, r in raw.items()})
+        per_ts = {}
+        for ts, r in raw.items():
+            dims = r["dims"]
             net = sum(d["force"] for d in dims.values())
             support = sum(d["force"] for d in dims.values() if d["force"] > 0)
             oppose = -sum(d["force"] for d in dims.values() if d["force"] < 0)
             forces = [d["force"] for d in dims.values()]
             mean_f = net / len(forces)
             conflict = (sum((f - mean_f) ** 2 for f in forces) / len(forces)) ** 0.5
-            r_data = 1 - sum(quals) / len(quals) if quals else 1.0
-            r_instab = sum(instab) / len(instab) if instab else 0.0
-            resistance = oppose + r_instab + conflict + r_data
+            instab = abs(instab_z.get(ts, 0.0))
+            r_data = r["r_data"]
+            r_total = oppose + instab + conflict + r_data
             direction = (
                 "wait"
                 if abs(net) < WAIT_NET or (1 - r_data) < MIN_QUALITY
                 else ("long" if net > 0 else "short")
             )
+            pc = primary_contradiction(dims, net)
             per_ts[ts] = {
                 "dims": dims,
                 "net_force": round(net, 6),
@@ -177,11 +256,12 @@ def main() -> int:
                 "direction": direction,
                 "R": {
                     "reverse": round(oppose, 6),
-                    "instability": round(r_instab, 6),
+                    "instability_z": round(instab, 6),
                     "conflict": round(conflict, 6),
                     "data_uncertainty": round(r_data, 6),
-                    "total": round(resistance, 6),
+                    "total": round(r_total, 6),
                 },
+                "pre_path_pc": pc,
             }
         if not per_ts:
             continue
@@ -190,71 +270,66 @@ def main() -> int:
             {
                 "symbol": sym,
                 "as_of_ts": max(per_ts),
-                **{k: latest[k] for k in ("net_force", "direction", "R")},
+                **{k: latest[k] for k in ("net_force", "direction", "R", "pre_path_pc")},
                 "dims": latest["dims"],
             }
         )
         if sym in {"BTC", "ETH", "SOL"}:
             series_out[sym] = per_ts
+            pc_out[sym] = {ts: v["pre_path_pc"] for ts, v in per_ts.items()}
     con.close()
 
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "force_field.json").write_text(
         json.dumps(
-            {"as_of": args.as_of, "polarity": POLARITY, "symbols": symbols, "series": series_out},
+            {
+                "as_of": args.as_of,
+                "version": "v2_asof_normalized",
+                "polarity": POLARITY,
+                "symbols": symbols,
+                "series": series_out,
+            },
+            ensure_ascii=False,
+            indent=1,
+        ),
+        encoding="utf-8",
+    )
+    (OUT / "pre_path_pc.json").write_text(
+        json.dumps(
+            {
+                "as_of": args.as_of,
+                "latest": {s["symbol"]: s["pre_path_pc"] for s in symbols},
+                "series": pc_out,
+            },
             ensure_ascii=False,
             indent=1,
         ),
         encoding="utf-8",
     )
 
-    btc = series_out.get("BTC", {})
-    svg = ""
-    if btc:
-        ts_list = sorted(btc)
-        nets = [btc[t]["net_force"] for t in ts_list]
-        rs = [btc[t]["R"]["total"] for t in ts_list]
-        w, h, pad = 960, 260, 44
-        lo, hi = min(nets + rs), max(nets + rs)
-        span = max(hi - lo, 1e-6)
-
-        def px(i):
-            return pad + (w - 2 * pad) * i / max(1, len(ts_list) - 1)
-
-        def py(v):
-            return h - pad - (h - 2 * pad) * (v - lo) / span
-
-        path_n = "M" + " L".join(f"{px(i):.1f},{py(v):.1f}" for i, v in enumerate(nets))
-        path_r = "M" + " L".join(f"{px(i):.1f},{py(v):.1f}" for i, v in enumerate(rs))
-        zero = f'<line x1="{pad}" y1="{py(0):.1f}" x2="{w - pad}" y2="{py(0):.1f}" stroke="#999" stroke-dasharray="4"/>'
-        svg = (
-            f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">'
-            f'<rect width="{w}" height="{h}" fill="#fff"/>'
-            f'<text x="{pad}" y="24" font-size="15" fill="#111">BTC net_force（绿）与 R_total（灰）· polarity 为诊断先验</text>'
-            f"{zero}"
-            f'<path d="{path_r}" fill="none" stroke="#888" stroke-width="1.4"/>'
-            f'<path d="{path_n}" fill="none" stroke="#1a7f37" stroke-width="1.6"/>'
-            f'<text x="{pad}" y="{h - 8}" font-size="11" fill="#555">{ts_list[0]} → {ts_list[-1]}；范围 [{lo:.3f},{hi:.3f}]</text></svg>'
-        )
-        (OUT / "btc_force.svg").write_text(svg, encoding="utf-8")
-
     lines = [
-        "# WP2.1 力场与阻力只读计算",
+        "# WP2.1/2.2 力场、阻力与 pre_path_pc（v2：as-of 对齐 + 量纲归一）",
         "",
-        f"- 标的：{len(symbols)}；polarity 为诊断先验，未经 WP2.4 验证。",
-        "- quality 仅在 effective_quality 计权一次；R 拆为 reverse/instability/conflict/data_uncertainty。",
-        "- donor 禁用；C3 仅 leader_public；C6 unavailable。",
+        "- 全局维度 as-of 连接 + 时效半衰 14 天，age>60 天丢弃。",
+        "- R = reverse + |instability_z| + conflict + data_uncertainty（instability 已 z 化，同尺度，无饱和截断）。",
+        "- pre_path_pc 只用维度力，不消费路径；consensus/conflict 两态。",
+        "- polarity 为诊断先验；donor 禁用；只读不写库。",
         "",
-        "| 标的 | net_force | direction | R_total | R_data |",
-        "|---|---:|---|---:|---:|",
+        "| 标的 | net_force | direction | R_total | pc_regime | pc 主矛盾 |",
+        "|---|---:|---|---:|---|---|",
     ]
     for s in symbols:
-        lines.append(
-            f"| {s['symbol']} | {s['net_force']:+.4f} | {s['direction']} | {s['R']['total']:.4f} | {s['R']['data_uncertainty']:.4f} |"
+        pc = s["pre_path_pc"] or {}
+        desc = (
+            f"{pc.get('pos_dim')}↔{pc.get('neg_dim')}"
+            if pc.get("regime") == "conflict"
+            else str(pc.get("dominant_dim"))
         )
-    lines += ["", "只读诊断，未写库、未改生产、未训练。"]
+        lines.append(
+            f"| {s['symbol']} | {s['net_force']:+.4f} | {s['direction']} | {s['R']['total']:.4f} | {pc.get('regime')} | {desc} |"
+        )
     (OUT / "findings.md").write_text("\n".join(lines), encoding="utf-8")
-    print(f"FORCE_FIELD_DONE symbols={len(symbols)} -> {OUT}")
+    print(f"FORCE_FIELD_V2_DONE symbols={len(symbols)} -> {OUT}")
     return 0
 
 
