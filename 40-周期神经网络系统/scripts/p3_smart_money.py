@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """P3 聪明钱采集（L4 维度三扩展，v0.7）：CFTC 持仓 + 稳定币供应。
 
-CFTC：CME Bitcoin 期货非商业/商业头寸与未平仓量（周更，publicreporting.cftc.gov）
-稳定币：DefiLlama USDT/USDC 流通量及日/周/月环比（日更）
-入库 data_center.db（records 表既有格式）+ 扩展 fund_flow.json 的 smart_money 字段。
+CFTC：18 域 cftc_cot 是唯一写入口（每周入库 records），本脚本只读复用；
+      仅当 18 域无数据时才直采 CFTC 公共 API（仍不回写，避免双写口径漂移）。
+稳定币：DefiLlama USDT/USDC 流通量及日/周/月环比（日更，本脚本写入口）。
+扩展 fund_flow.json 的 smart_money 字段。
 """
 
 import json
@@ -73,7 +74,16 @@ def upsert_record(conn, source, category, sub, ts_iso, metrics, raw):
 
 
 def fetch_cftc_btc(conn):
-    """CME Bitcoin 期货持仓（主合约，周更）。fail-open：拉取失败返回 (None, 0, 0)。"""
+    """CME Bitcoin 期货持仓（主合约，周更）。fail-open：拉取失败返回 (None, 0, 0)。
+
+    2026-12-05 P4：优先读取 18 域 cftc_cot 的入库记录（单一写入口）；
+    18 域暂无数据时才直采 CFTC，且不回写 records，避免双写。
+    """
+    canonical = db_access.query_latest_cftc_metrics("BTC_FUTURES_CME")
+    if canonical:
+        print("[ok] CFTC COT 读取 18 域 cftc_cot（单一写入口，跳过直采）")
+        return canonical, 0, 1
+
     try:
         rows = http_json(
             CFTC_URL,
@@ -93,13 +103,11 @@ def fetch_cftc_btc(conn):
         if "CHICAGO MERCANTILE" in r.get("market_and_exchange_names", "")
         and r.get("contract_market_name", "").strip() == "BITCOIN"
     ]
-    inserted = 0
     latest = None
     for r in cme:
         date_str = r.get("report_date_as_yyyy_mm_dd", "")[:10]
         if not date_str:
             continue
-        ts_iso = f"{date_str}T00:00:00+00:00"
         noncomm_long = int(r.get("noncomm_positions_long_all", 0))
         noncomm_short = int(r.get("noncomm_positions_short_all", 0))
         comm_long = int(r.get("comm_positions_long_all", 0))
@@ -115,11 +123,9 @@ def fetch_cftc_btc(conn):
             "open_interest": oi,
             "date": date_str,
         }
-        if upsert_record(conn, "cftc", "position", "BTC_FUTURES_CME", ts_iso, metrics, r):
-            inserted += 1
         if latest is None:
             latest = metrics
-    return latest, inserted, len(cme)
+    return latest, 0, len(cme)
 
 
 def fetch_stablecoins(conn):

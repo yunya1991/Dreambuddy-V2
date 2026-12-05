@@ -112,6 +112,42 @@ def query_fred_series(sub_category: str, source: str = "fred"):
         conn.close()
 
 
+def query_latest_cftc_metrics(sub_category: str = "BTC_FUTURES_CME") -> dict | None:
+    """读取 18 域 cftc_cot 已入库的最新持仓指标（40 只读，避免双写）。
+
+    兼容 SQLite（metrics 为 TEXT）与 PostgreSQL（jsonb 可能已反序列化为 dict）。
+    取 metrics.date 最大的一条；老记录无 date 时回退 timestamp。
+    """
+    sql = (
+        "SELECT timestamp, metrics FROM records WHERE sub_category = ? "
+        "AND source IN ('cftc', 'cftc_cot') ORDER BY timestamp DESC LIMIT 20"
+    )
+    sql = _placeholder(sql)
+    conn = connect()
+    try:
+        cur = conn.cursor()
+        cur.execute(sql, (sub_category,))
+        rows = cur.fetchall()
+    finally:
+        conn.close()
+
+    best: dict | None = None
+    best_key = ""
+    for ts, metrics in rows:
+        if isinstance(metrics, str):
+            try:
+                metrics = json.loads(metrics)
+            except json.JSONDecodeError:
+                continue
+        if not isinstance(metrics, dict):
+            continue
+        key = str(metrics.get("date") or ts or "")
+        if key > best_key:
+            best_key = key
+            best = metrics
+    return best
+
+
 def query_recent_timestamps(source: str, sub_category: str, limit: int = 5):
     """查询某序列最近 N 条时间戳（降序）。risk_guards 新鲜度检查用。"""
     sql = _placeholder(

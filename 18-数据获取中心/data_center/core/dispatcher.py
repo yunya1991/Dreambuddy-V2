@@ -107,6 +107,9 @@ def _register_defaults(reg: Registry) -> None:
     from data_center.collectors.finance.cftc_cot_collector import CftcCotCollector
     from data_center.collectors.finance.etf_flow_collector import EtfFlowCollector
     from data_center.collectors.finance.sosovalue_collector import SoSoValueCollector
+    from data_center.collectors.finance.westmetall_lme_collector import (
+        WestmetallLmeCollector,
+    )
     from data_center.collectors.finance.yfinance_collector import YFinanceCollector
     from data_center.collectors.macro.adp_employment_collector import AdpEmploymentCollector
 
@@ -177,6 +180,7 @@ def _register_defaults(reg: Registry) -> None:
     reg.register("chain", "fear_greed_enhanced", FearGreedEnhancedCollector)
     reg.register("finance", "cftc_cot", CftcCotCollector)
     reg.register("finance", "gold_supply_demand", GoldSupplyDemandCollector)
+    reg.register("finance", "westmetall_lme", WestmetallLmeCollector)
     # 🆕 P2 数据源补全
     reg.register("chain", "google_trends", GoogleTrendsCollector)
     reg.register("chain", "blockchain_info", BlockchainInfoCollector)

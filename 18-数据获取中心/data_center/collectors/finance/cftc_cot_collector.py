@@ -96,10 +96,14 @@ class CftcCotCollector(BaseCollector):
         if cfg is None:
             return []
         limit = int(params.get("limit", 60))
-        try:
-            rows = self._fetch_rows(limit, cfg["commodity"])
-        except Exception:
-            return []  # fail-open
+        rows: list[dict] = []
+        for _ in range(2):  # 偶发空响应/限流时重试一次
+            try:
+                rows = self._fetch_rows(limit, cfg["commodity"])
+            except Exception:
+                rows = []  # fail-open
+            if rows:
+                break
         if not rows:
             return []
         return self._build_records(rows, market, cfg)

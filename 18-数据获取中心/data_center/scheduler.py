@@ -514,7 +514,21 @@ class CollectionScheduler:
                 )
             )
         # ── finance/yfinance 跨市场标的（15min）──
-        for sym in ("^VIX", "DX-Y.NYB", "GC=F", "^GSPC", "^IXIC", "^TNX", "CL=F", "BTC-USD"):
+        #    CME/NYMEX 商品期货为 Yahoo 连续合约代理（官方结算价需 CME 授权源）
+        for sym in (
+            "^VIX",
+            "DX-Y.NYB",
+            "GC=F",
+            "^GSPC",
+            "^IXIC",
+            "^TNX",
+            "CL=F",
+            "BTC-USD",
+            "SI=F",  # COMEX 白银
+            "HG=F",  # COMEX 铜
+            "NG=F",  # NYMEX 天然气
+            "BZ=F",  # NYMEX Brent 原油
+        ):
             tasks.append(
                 CollectionTask(
                     name=f"yfinance_{sym.lower().replace('^','').replace('=','_').replace('-','_')}",
@@ -901,6 +915,17 @@ class CollectionScheduler:
                 category="finance",
                 source="gold_supply_demand",
                 params={},
+                interval_sec=86400,
+            )
+        )
+        # ── finance/westmetall_lme（24h，LME 库存 + Cash/3M 价差）──
+        #    铜/锌/镍每日仓库库存与期限结构，服务工业金属（XCU 等）库存周期
+        tasks.append(
+            CollectionTask(
+                name="westmetall_lme",
+                category="finance",
+                source="westmetall_lme",
+                params={"metals": ["cu", "zn", "ni"]},
                 interval_sec=86400,
             )
         )

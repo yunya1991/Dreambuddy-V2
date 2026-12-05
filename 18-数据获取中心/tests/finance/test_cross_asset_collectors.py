@@ -13,6 +13,10 @@ from data_center.collectors.chain.gold_supply_demand_collector import (
 )
 from data_center.collectors.finance.cftc_cot_collector import _MARKETS, CftcCotCollector
 from data_center.collectors.finance.etf_flow_collector import EtfFlowCollector
+from data_center.collectors.finance.westmetall_lme_collector import (
+    _METALS,
+    WestmetallLmeCollector,
+)
 from data_center.core.dispatcher import DataCenter
 from data_center.scheduler import CollectionScheduler
 
@@ -153,3 +157,45 @@ def test_scheduler_includes_new_cross_asset_tasks():
         assert tasks[f"fred_{series}"].params["series"] == series.upper()
 
     assert tasks["gold_supply_demand"].category == "finance"
+    assert tasks["westmetall_lme"].source == "westmetall_lme"
+
+    # CME/NYMEX 商品期货（Yahoo 连续合约代理）
+    for sym in ("si=f", "hg=f", "ng=f", "bz=f"):
+        assert tasks[f"yfinance_{sym.replace('=', '_')}"].params["symbol"] == sym.upper()
+
+
+# ---------------------------------------------------------------------------
+# LME 库存
+# ---------------------------------------------------------------------------
+
+_LME_HTML = """
+<table><thead><tr>
+<th>date</th><th>LME Copper stock</th>
+<th>LME Copper Cash-Settlement</th><th>LME Copper 3-month</th>
+</tr></thead><tbody>
+<tr><td>04. December 2026</td><td>343,825</td><td>12,106.50</td><td>12,175.00</td></tr>
+<tr class="shaded"><th>date</th><th>LME Copper stock</th><th>cash</th><th>3m</th></tr>
+<tr><td>03. December 2026</td><td>347,525</td><td>12,276.50</td><td>12,322.00</td></tr>
+</tbody></table>
+"""
+
+
+def test_westmetall_parse_latest_row_and_spread():
+    row = WestmetallLmeCollector._parse_latest(_LME_HTML)
+
+    assert row == {
+        "date": "2026-12-04",
+        "stock": 343825.0,
+        "cash_settlement": 12106.5,
+        "three_month": 12175.0,
+    }
+
+    rec = WestmetallLmeCollector._build_record(_METALS["cu"], row)
+
+    assert rec.sub_category == "LME_COPPER_STOCK"
+    assert rec.metrics["spread_3m_cash"] == 68.5  # contango
+    assert rec.metrics["date"] == "2026-12-04"
+
+
+def test_westmetall_registered():
+    assert ("finance", "westmetall_lme") in set(DataCenter().list_collectors())
