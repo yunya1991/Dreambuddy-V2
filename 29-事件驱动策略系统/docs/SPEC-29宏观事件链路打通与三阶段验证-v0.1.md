@@ -308,7 +308,7 @@
 - **指标消歧**：PPI 8 条分项、社融 flow/stock 在同一 timestamp 使用同名指标，20 DalSink 与 19 `backfill_18_records` 统一按 `metrics.key` 加前缀 `{key}.{metric}`，避免 `mm_metrics` 主键互相覆盖；Fed 原文排除出数值回填。
 - **Fed 原文入 DAL**：19 新增 `scripts/sync_fed_text_to_dal.py`，从 18 PG records + `bodies.jsonl` 解析正文，按 `body_id` 幂等写入新增 `mm_texts`（source/sub_category/doc_key 主键，7 天增量）；scheduler 每 10 分钟 metrics 回填后同步，FAIL-OPEN。
 - **官方日历历史**：新增 `official-calendar-history.service/.timer`（季度），`collect_history --start-year 2015` → `official_release_calendar_history.jsonl` → `backfill_events_history` → `mm_events`；现有周度 current 日历服务不变。
-- **验证**：18 调度/白名单/dispatcher、20 DalSink、19 前缀与文本同步测试通过；云端一次性历史回填后用 SQL 校验 `mm_metrics` 新 sub_category、`mm_events` 历史区间与 `mm_texts` 文档计数。
+- **验证（云端 2026-12-05）**：`mm_metrics` 新增 `nfp_vintage` 858 行 / `adp_ner` 606 行 / `ppi_component` 6816 行（48 个指标名 = 8 序列×6 指标，前缀生效）；`mm_texts` 217 篇（2015-01-28 至 2026-12-04：statement 101 / minutes 95 / speech 21）；`mm_events` 官方日历 493 行（2015 起）。PBOC 社融在云端出口网络不可达（`www.pbc.gov.cn` Errno 101），本批未入库，需换出口或本地回填；BEA 2026 当前年归档抓取失败、Census 2015–2019 与 BOJ 2015-09 前仍为官方覆盖缺口。
 - **边界**：本批只解决“数据统一可经 19 读取”，不改变 29 场景状态；不实现 NFP 修正/ADP 背离/PPI→PCE/措辞量化推理；ISM 仍未采集。
 
 **M-B1 历史回放标定（2026-12-05，首轮，云端生产库只读）**：

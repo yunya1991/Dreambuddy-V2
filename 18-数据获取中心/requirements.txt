@@ -23,3 +23,6 @@ lxml>=5.0
 pyyaml>=6.0
 # === Scrapling 增强（stealthy/dynamic/http 反爬 + 自适应解析）===
 scrapling[fetchers]>=0.4.0
+
+# === 官方日历 PDF 解析（BOJ 历史会议日程）===
+pypdf>=4.0
