@@ -1,40 +1,38 @@
-# WP2.1/2.2 力场、阻力与 pre_path_pc（v2：as-of 对齐 + 量纲归一）
+# WP2.1 力场与阻力只读计算
 
-- 全局维度 as-of 连接 + 时效半衰 14 天，age>60 天丢弃。
-- R = reverse + |instability_z| + conflict + data_uncertainty（instability 已 z 化，同尺度，无饱和截断）。
-- pre_path_pc 只用维度力，不消费路径；consensus/conflict 两态。
-- polarity 为诊断先验；donor 禁用；只读不写库。
+- 标的：22；polarity 为诊断先验，未经 WP2.4 验证。
+- quality 仅在 effective_quality 计权一次；R 拆为 reverse/instability/conflict/data_uncertainty。
+- donor 禁用；C3 仅 leader_public；C6 unavailable。
 
-| 标的 | net_force | direction | R_total | pc_regime | pc 主矛盾 |
-|---|---:|---|---:|---|---|
-| BTC | +0.4593 | long | 3.7948 | conflict | C1↔C7 |
-| ETH | -0.4254 | short | 3.5812 | conflict | C2↔C7 |
-| SOL | -0.8113 | short | 3.5140 | conflict | C2↔C7 |
-| AVAX | -2.0503 | short | 4.1627 | conflict | C2↔C7 |
-| LINK | -1.1897 | short | 3.4700 | conflict | C2↔C7 |
-| ADA | +1.5722 | long | 4.1298 | conflict | C1↔C7 |
-| DOGE | +0.0706 | wait | 3.6928 | conflict | C1↔C7 |
-| PEPE | +0.7205 | long | 1.6019 | conflict | C2↔C7 |
-| WIF | +1.3433 | long | 4.2248 | conflict | C1↔C7 |
-| BNB | -0.8978 | short | 3.5018 | conflict | C2↔C7 |
-| XRP | -0.4698 | short | 3.5724 | conflict | C2↔C7 |
-| SUI | +1.5308 | long | 4.1165 | conflict | C1↔C7 |
-| APT | -0.3294 | short | 3.6008 | conflict | C1↔C7 |
-| DOT | +0.0271 | wait | 3.6821 | conflict | C1↔C7 |
-| ATOM | -0.1893 | short | 3.6313 | conflict | C1↔C7 |
-| LTC | -1.6576 | short | 3.7529 | conflict | C2↔C7 |
-| ARB | -0.9761 | short | 3.4919 | conflict | C2↔C7 |
-| OP | -1.9013 | short | 4.0038 | conflict | C2↔C7 |
-| UNI | -1.6952 | short | 3.7908 | conflict | C2↔C7 |
-| AAVE | +1.2798 | long | 4.0373 | conflict | C1↔C7 |
-| NEAR | +0.4310 | long | 3.7871 | conflict | C1↔C7 |
-| HYPE | +0.4635 | long | 3.9875 | conflict | C1↔C7 |
+| 标的 | net_force | direction | R_total | R_data |
+|---|---:|---|---:|---:|
+| BTC | +0.5981 | long | 3.6643 | 0.2000 |
+| ETH | -0.2866 | short | 3.5043 | 0.2000 |
+| SOL | -0.6725 | short | 3.3221 | 0.2000 |
+| AVAX | -1.9115 | short | 4.0365 | 0.2000 |
+| LINK | -1.0509 | short | 3.2844 | 0.2000 |
+| ADA | +1.7110 | long | 4.0082 | 0.2000 |
+| DOGE | +0.2094 | long | 3.6410 | 0.2000 |
+| PEPE | +0.5802 | long | 1.6737 | 0.2000 |
+| WIF | +1.4821 | long | 3.9313 | 0.2000 |
+| BNB | -0.7590 | short | 3.2980 | 0.2000 |
+| XRP | -0.3309 | short | 3.4056 | 0.2000 |
+| SUI | +1.6696 | long | 4.2128 | 0.2000 |
+| APT | -0.1906 | short | 3.4780 | 0.2000 |
+| DOT | +0.1659 | long | 3.7520 | 0.2000 |
+| ATOM | -0.0505 | wait | 3.5287 | 0.2000 |
+| LTC | -1.5188 | short | 3.5477 | 0.2000 |
+| ARB | -0.8373 | short | 3.3052 | 0.2000 |
+| OP | -1.7625 | short | 3.8444 | 0.2000 |
+| UNI | -1.5564 | short | 3.8129 | 0.2000 |
+| AAVE | +1.4186 | long | 3.9811 | 0.2000 |
+| NEAR | +0.5698 | long | 3.7395 | 0.2000 |
+| HYPE | +0.6023 | long | 3.7763 | 0.2000 |
 
-## v2 验证与残留限制
+## 已知问题（WP2.2 前必须处理）
 
-- 最新截面维度从 5 个恢复到 **6 个（C1/C2/C3/C4/C7/C8）**，as-of 修复生效；C4 年龄 9.17 天，C7/C8 <0.1 天。
-- news 的 polarity=0，**只计入不稳定性、不产生方向力**，不出现在方向维度列表属设计而非缺失。
-- **限制**：22/22 全判为 conflict，“存在正负力即冲突”过于平凡；WP2.3 需引入强度阈值与 dominance ratio。
-- R_total 大于 net_force 属预期（含 oppose 与 data 项），进 HJB 前仍需权重标定。
+1. **时间戳对齐**：全局维度当前按精确 ts 对齐，最新截面仅 C1/C2/C3/C4/C8 命中，C7/news 因时间戳不一致而缺位。需改为 as-of 连接（取 ≤t 的最近观测）+ 时效衰减。
+2. **量纲未统一**：R_total≈3.3–4.0 而 net_force≈0.2–1.9，conflict/instability 与 force 不同尺度，**禁止直接送入 HJB**；需归一化与非饱和诊断。
+3. polarity 是诊断先验，方向分布（10 long / 11 short / 1 wait）不构成任何交易建议。
 
 只读诊断，未写库、未改生产、未训练。
