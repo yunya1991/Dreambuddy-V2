@@ -1,8 +1,9 @@
 # DreamBuddy v2 系统总体架构
 
-> **版本**: v4.2
-> **更新日期**: 2026-11-08
+> **版本**: v4.5
+> **更新日期**: 2026-12-05
 > **文档定位**: ★ **系统架构唯一事实源（SSoT）**。所有架构设计争议、模块边界、分层口径一律以本文档为准。
+> **新架构隔离**: 本文只描述**现行运行架构**。新架构设计（三层 × 三链第一性、L0 底座、三链装配、三层契约）已独立至 [v2/](./v2/README.md)，本文仅留此指针；新架构内容不得写入本文。
 > **维护说明**: 被本文档取代的旧架构文档已在顶部标注「已归档」横幅，**禁止作为实现依据**（详见第十六章「文档权威性与弃用指引」）。
 > **核心理念**: 三层能力架构（L0/L1/L2）+ 认知驱动编排（新 SACG）+ L0 双通道供给（port/MCP）+ DSH 多 agent（规划）+ 高度模块化 + OS内核 + 适配器接入
 > **实现状态**: 🟢 已实现 / 🟡 部分实现 / 🔴 规划中
@@ -33,7 +34,7 @@ DreamBuddy v2 采用**三层能力架构（L0/L1/L2）**，按「是否依赖生
 ```
 ┌──────────────────────────────────────────────────────────────────┐
 │                     应用层 (Applications)                         │
-│   Agent B / Agent A / 三屏交易 / 研究助手 / ...                   │
+│   交易前端 3.1 / 研究助手 / 飞书 8 / HTTP API / CLI / ...          │
 │   （每个应用都是 OS 内核的一个使用者）                              │
 ├──────────────────────────────────────────────────────────────────┤
 │                    能力层 (Capabilities)                          │
@@ -99,13 +100,14 @@ DreamBuddy v2 采用**三层能力架构（L0/L1/L2）**，按「是否依赖生
 
 ### 1.2 关键概念澄清
 
-> **⚠️ 同名异义警戒 —— 务必区分以下五组概念，它们互不等价：**
+> **⚠️ 同名异义警戒 —— 务必区分以下六组概念，它们互不等价：**
 >
 > 1. **L0/L1/L2** = 三层能力架构（系统整体分层，见 §1.1）
 > 2. **新 SACG** = **L2 内部**的编排四层（S=认知规划 / A=OKR 验收 / C=执行驱动 / G=压缩沉淀），仅在 L2 内部编排，C-drive 贯穿调度
 > 3. **S链 / C链 / F链** = 三大思维链（骨架层，见第二章）——**与 SACG 无关**，也与 L0/L1/L2 无关
 > 4. **认知 C1-C4** = 广义认知系统内部四层（C1 基础 / C2 记忆 / C3 路由 / C4 元认知，见 §1.5 与第七章）——与 L0/L1/L2 不同号语境，也与交易矛盾维度 C1-C8 不同号
 > 5. **BAC 三层** = 图结构压缩模型（B=Blueprint / A=Architecture / C=Chronicle，见第三章）——**第三章的 A 层 / C 层是本模型的层，不是新 SACG 的 A/C**
+> 6. **23 域 L1–L4** = 23 域内部交易闭环（状态空间 / 策略知识 / 高频探索 / 最优目标）——与全局 L0/L1/L2、新 SACG 均不等价；其中 Level0 是路径代价/`d_star` 计算层，HJB/变分/argmin 是其最优路径求解器的三级降级链，资源不足时另有 Level 0–3 推理降级阶梯；上述均不是 L1–L4 之外的逻辑层。23 域确定性算法与本地模型作为能力层供给全局 L1 意图，SACG 只编排、不计算交易方向
 >
 > **旧 SACG（已作废）**：S=Sense 感知 / A=Arrange 编排 / C=Compute 执行 / G=Graph 图存储。凡见旧命名一律以本节新口径为准。
 
@@ -184,7 +186,7 @@ DreamBuddy v2 整体采用**「应用层 + 能力层 + 路由器 + L0/L1/L2 分�
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                        应用层 (Applications) 🟢                          │
-│   TradingAgent / HTTP API / CLI / 三屏交易前端 / ...                      │
+│   TradingAgent / HTTP API / CLI / 交易前端 3.1 / ...                      │
 │   （每个应用都是内核的一个使用者，通过统一接口调用内核能力）                │
 ├─────────────────────────────────────────────────────────────────────────┤
 │                       能力层 (Capabilities) 🟡                           │
@@ -975,6 +977,8 @@ interface ChronicleGraph {
 | `event_analysis` | 金融事件分析 | 29-事件驱动策略系统 |
 | `risk_control` | 调控风控 | 16-调控系统 |
 | `price_query` | 实时价格查询 | OKX 实时行情 API（降级回查 18 中心） |
+
+**23 域接入边界**：18–21 在全局 L0 提供数据与快照；23 域的 State/R/HJB/DimensionMoE/ESS 等确定性算法和本地模型属于能力层，交互查询由 `contradiction_insight/path_insight` 等 L1 意图消费；23 域内部 L1–L4 不复用为全局分层。新 SACG 只承担 Spec/Plan、验收、执行编排和沉淀；`entry23/exit23` 生产热路径不因该映射改经 SACG/DSH。22 网关 + 13 风控继续独占执行/veto，49 域独占 FinalDecisionSignal 冻结契约。现行边界与八维规划目标态的隔离说明见 [23 域架构 §17](../23-四层闭环自进化交易架构/docs/ARCH-20261204-23域设计架构与信号决策梳理.md#17-总架构对齐与八维动态力学目标态2026-12-05)；该指针不表示目标态已上线。
 
 **L1 候选扩展**（暂缓，仅记录；详见 `34-前端应用训练系统/SPEC-v1.3-L0L1L2-architecture.md`）：经典指标计算、趋势信号查询、风控状态查询、策略运行状态、监控告警查询、执行引擎状态、信号触发记录、REA 工程分析。
 
@@ -2255,7 +2259,7 @@ Validator 评分 ≥ 80   ← "难度校验通过"
 | **DZE开发链（单任务落地）** | **85%** | **DZE Bridge 实现进化→DZE自动打通，Gate1/Gate2双门禁，11阶段完整推进** |
 | **Dream-Agent协作网络** | **80%** | **DreamAgent Bridge 实现DZE→协作网络自动打通，账本+DREAM奖励+三角色完整流程** |
 | **飞书审批与自主迭代** | **80%** | **Approval Bridge 实现4类审批（design/kickoff/merge/deployment）+超时自动批准，与进化系统全链路集成** |
-| **双决策链交易架构（49框架协议 + 50-NN主矛盾评估器）** | **15%** | **R0 进行中：FinalDecisionSignal v1.1 契约冻结（contract-freeze-v2）；50 的 evidence→path 合成 / shadow 决策 / 执行权骨架已落地（48 tests GREEN，本地-only）；23 自进化链零改动作对照；50 全程 paper-only，live 需 Mandate + 50_KILL_SWITCH 双门禁** |
+| **双决策链交易架构（49框架协议 + 50-NN主矛盾评估器）** | **85%** | **2026-11-27 云端核验：NN 链全链跑通——42 每 5 分钟（17 信号 / 12 源）→ 43 shadow（每 30 分钟）→ 50 决策（每 5 分钟，当日 3248 条）；50 按 47 `execution_rights` 对 70 标的 `live:50-bypass`（BTC/ETH/SOL 归 23-gateway），当日账本 10 开 8 平；50 测试 285 全绿、43 74 全绿、42 97 中 14 项因固定时间戳过期（陈旧闸门正常生效）待修；49 契约 6 份冻结；详见 §13.4** |
 
 ### 13.2 进化系统各模块进度
 
@@ -2294,6 +2298,27 @@ Validator 评分 ≥ 80   ← "难度校验通过"
 12. **低优**：AI主动联网思考能力
 13. **低优**：图压缩/展开算法优化
 
+### 13.4 主神经网络链运行现状（2026-11-27 云端核验）
+
+> 核验方式：SSH 登录 `43.160.201.117`（`dreambuddy-remote`），读取 systemd 单元/timer 与各域 `runtime/` 产出。
+
+| 环节 | 云端事实 | 状态 |
+|---|---|---|
+| 48 涌现架构 | `emergence_metrics.timer` 每日 06:10，`metrics/emergence_metrics.jsonl` 当日更新 | 🟢 |
+| 40 周期神经网络 | 日更 00:02–00:04 产出 `cycle_state` / `strategy_mapping` / `resonance_matrix` / `washout_verdicts` / `fund_flow`；P5、P6 门禁均 `ALLOW_TRAINING` | 🟢 日更；🟡 P6 E3 shadow 停更（`shadow_status.json` 停留 11-13） |
+| 43 战略承接 | `43-strategic-publish.timer` 每 30 分钟；19:18 产出 `strategic_extension_signal`，`shadow=true` | 🟢 shadow |
+| 42 协调层 | `nn-live-chain.timer` 每 5 分钟；`bus_state.json` 17 信号 / 0 拒绝；实际 12 源（8 基础源 + `40-divergence` + `40-resonance` + `11-bcrm-tactical`） | 🟢 |
+| 50 主矛盾评估 | 每 5 分钟出决策；当日 3248 条（paper 2229 + `live:50-bypass` 1019）；shadow latest `ok`（17 证据 / 6 标的）；22 账本 10 开 8 平、当前 6 仓 | 🟢 已实盘 |
+| 23 自进化链 | `entry23` / `exit23` active；当日账本 1 平 4 减（+13.15U） | 🟢 对照运行 |
+
+**已知偏差（以 49 §0.5 与 50 §0.0 为跟踪台账）**：
+
+1. 50 已对 70 标的启用 `live:50-bypass`，与早期「初期仅 paper」表述不一致；
+2. 50 同一轮同时记录 paper 与 live 两套执行权，唯一记账口径待 47 裁定；
+3. 40 P6 E3 shadow 无定时器刷新（停更 14 天），P5/P6 门禁文件停留在 11-11；
+4. 23 侧 `all_trades_index.jsonl` / `event_driven_state.json` 停留 11-18，可观测应改以 22 `PositionLedger` 为准；
+5. 50 `runtime/decisions.jsonl` 93MB 未轮转，42 `degraded_events.jsonl` 2.7MB 持续增长。
+
 ---
 
 ## 十四、维护记录
@@ -2309,6 +2334,9 @@ Validator 评分 ≥ 80   ← "难度校验通过"
 | **v4.0** | 2026-10-16 | **架构统一重大升级（跨系统一致性）**：1) 三层能力架构 **L0/L1/L2** 正式确立（唯一判据：是否依赖生成式 LLM 推理）；2) **新 SACG** 编排（S=认知驱动规划入口 / A=OKR 节点验收 / C=执行驱动 / G=压缩沉淀，C-drive 贯穿调度）取代旧 SACG（Sense/Arrange/Compute/Graph）；3) 认知系统内部四层改名 **C1-C4**（C1 基础/C2 记忆/C3 路由/C4 元认知）；4) **置信度门控**跨系统统一阈值契约；5) 新增第十六章「文档权威性与弃用指引」，旧架构文档统一加「已归档」横幅。**确保 0-系统文档管理 / 1-ARCHITECTURE / 3.1-FRONTEND / 34-前端应用训练系统 四处口径一致** | System |
 | **v4.1** | 2026-11-02 | **DSH 升级与 L0 供给口径增补**：1) 新增 §1.7「L0 统一出口层」——确立 port(in-process，默认) / MCP(跨端) 双通道及 5 条硬约束（热路径不走 MCP、信封映射、只经 DAL、写工具收权、trace 贯穿）；2) 新增 §1.8「DSH 多 agent 升级（规划）」——Router 无状态、Ticket+Mandate、能力集≤10、状态单一事实源=L0、验收外置、settle 五系统，含 4 条红线；3) 第十六章权威层级与保留清单纳入 `46-DSH架构` 域（DSH 子域细则与 SSoT 同口径） | System |
 | **v4.2** | 2026-11-08 | **收录双决策链交易架构（R0-09）**：1) §13.1 新增「49-交易框架协议 + 50-NN主矛盾评估器」进度行（R0 进行中；50 本地-only / paper-only，live 需 Mandate + 50_KILL_SWITCH）；2) §16.1 权威层级新增「交易契约域 SSoT」= `49-交易框架协议/`（FinalDecisionSignal 契约冻结 + ADR-0001/0002）；3) `0-系统文档管理/INDEX.md` 同步升 v2.12 收录 49/50 | System |
+| **v4.3** | 2026-11-27 | **主神经网络链运行现状回填**：1) §13.1 双决策链进度 15%→85%，改为云端实测口径（50 已按 47 执行权 live:50-bypass 实盘）；2) 新增 §13.4「主神经网络链运行现状」——48/40/43/42/50/23 六段实测表 + 5 条已知偏差；3) 同步 49 §0.5、40、42、43、48、50 各域 SPEC/PLAN 的现状行；4) 登记 42 测试 14 项时间戳过期债与 40 P6 E3 shadow 停更 | System |
+| **v4.4** | 2026-11-28 | **新架构设计剥离**：三层 × 三链第一性、层×链口径、人机双消费者、两条侧链装配、L0 底座与三层契约等新架构设计全部移至 [v2/](./v2/README.md)（原 v4.4–v4.12 内容独立演进），本文只描述现行运行架构并留指针；应用层图按现状修正（交易前端 3.1，移除 Agent A/B 主干表述） | System |
+| **v4.5** | 2026-12-05 | **23 域层级与交易边界补齐**：区分全局 L0/L1/L2、新 SACG 与 23 域 L1–L4；明确 Level0 为路径代价层、HJB/变分/argmin 为求解器三级降级链，均非额外逻辑层；登记 23 确定性能力经 L1 意图接入、22/13 执行/veto、49 冻结契约不变；仅链接八维规划目标态，不写成现行生产事实 | System |
 
 ---
 
@@ -2467,11 +2495,12 @@ reporting:
 
 | 层级 | 文档 | 定位 | 优先级 |
 |------|------|------|--------|
-| **权威层（SSoT）** | `1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md` **v4.2** | 系统架构**唯一事实源** | **最高**，一切争议以本文档为准 |
+| **权威层（SSoT）** | `1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md` **v4.5** | 系统架构**唯一事实源** | **最高**，一切争议以本文档为准 |
 | **导航层** | `0-系统文档管理/2-文档地图/ARCHITECTURE_MAP.md`、`SYSTEM_MAP.md`、`INDEX.md` | 只告诉你「文档在哪」，不含架构内容 | 高于业务文档，低于 SSoT |
 | **一致性子系统文档** | `34-前端应用训练系统/SPEC-v1.3-L0L1L2-architecture.md`、`SPEC-v1.2-SACG-orchestration.md` | 支撑 SSoT 的子域细则（L0/L1/L2 与 SACG 深化） | 与 SSoT 平级口径，细节补充 |
 | **MCP 域 SSoT** | `47-MCP管理系统/`（README + docs/tech/SPEC-L0-MCP-PACKAGING + ALIGNMENT-46-47） | MCP 壳的契约映射／写工具治理／能力集注册表／对齐审查 | **MCP 域内最高**；46 的 MCP 评估文档降为评估归档 |
 | **交易契约域 SSoT** | `49-交易框架协议/`（SPEC + contracts/ + docs/adr/ADR-0001/0002） | FinalDecisionSignal 契约冻结与双决策链（23 对照 + 50 评估器）治理 | **交易契约域内最高**；契约变更必须走 freeze 脚本 + ADR，禁止手工改冻结契约 |
+| **一致性子系统文档（23 域）** | `23-四层闭环自进化交易架构/docs/TRADING_FRAMEWORK_AND_SIGNAL_FLOW.md` + `ARCH-20261204-23域设计架构与信号决策梳理.md` | 23 内部 L1–L4、信号流与总架构映射 | 不得另立全局分层；全局边界服从本文档，FinalDecisionSignal 服从 49 域 |
 | **一致性子系统文档（DSH 域）** | `46-DSH架构/docs/tech/`（DESIGN-DSH-ARCH-UPGRADE / ANALYSIS-L0-MCP-ENCAPSULATION / REPORT-L0-MCP-DSH-IMPACT / SPEC-EVENT-DRIVEN-L1-GATEWAY / ANALYSIS-SUPERAGENT-ARCH-DATAFLOW / DESIGN-SUPERAGENT-FUSION） | DSH 多 agent 升级、事件驱动入口、L0 出口面的子域细则 | 与 SSoT 同口径；**不得另立分层/状态/验收口径** |
 | **已归档层** | 见 16.3 清单 | 被 SSoT 取代的历史文档 | **禁止作为实现依据**，仅历史留档 |
 
@@ -2505,7 +2534,7 @@ reporting:
 
 以下文档**现行有效**，**禁止**加弃用横幅：
 
-- ★ `1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md`（本 SSoT，v4.1）
+- ★ `1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md`（本 SSoT，v4.5）
 - `1-ARCHITECTURE/specs/` 下现行有效 SPEC：`DREAMOS_SKILL_ORCHESTRATION_SPEC.md`、`SKILL_IMITATION_EVOLUTION_SPEC.md`、`COGNITIVE_SYSTEM_INTEGRATION_SPEC.md`、`COGNITIVE_SYSTEM_INTEGRATION_P1_P3_SPEC.md`、`DATA_AND_COGNITIVE_READONLY_ACCESS_SPEC.md`、`DUAL_MODE_TRAINING_SPEC.md`
 - 根层专题 / 基础设施 / 调研文档（不构成系统分层第二套口径）：`SPEC-20260928-POSTGRESQL-CENTRALIZATION.md`、`SPEC-20260929-L1-TRACE-PILOT.md`（含 `-REPORT`）、`SPEC-20260930-COGNITIVE-TAG-HOOKS-AUTO-LOOP.md`、`SPEC-20261004-INTENT-TRAINING-LOOP-30-SYSTEM.md`、`PLAN-20261004-INTENT-TRAINING-LOOP-30-SYSTEM.md`、`TOP10_RANKING_RECOMMENDATION_SPEC.md`、`TRADING_MODULES_OVERVIEW.md`、`THREE_CHAIN_DISPATCH_CHECKLIST.md`、`WORKBUDDY_OS_COMPETITIVE_ANALYSIS.md`（外部同类项目调研）、`RESEARCH_20260930_FINANCE_AI_AGENT_ARCH_SURVEY.md`、`SPEC-自运行系统四层落地路径-总技术文档.md`（其"四层"=可观测→自检测→自修复→自迭代，非 SACG/能力分层）
 - `34-前端应用训练系统/SPEC-v1.3-L0L1L2-architecture.md`、`SPEC-v1.2-SACG-orchestration.md`（子域细则，与 SSoT 同口径）
@@ -2531,7 +2560,7 @@ reporting:
 - `PREDICTION_ERROR_MAX = 0.3`
 - `route_confidence = match_score − 0.3(若 prediction_error > 0.3) − 0.2(若 case_density < 3)`
 
-**同名异义警戒**（详见 §1.2）：L0/L1/L2 ≠ 新 SACG ≠ 认知 C1-C4 ≠ BAC 三层 ≠ S链/C链/F链。修改任何文档时，**先确认语境**再落笔。
+**同名异义警戒**（详见 §1.2）：L0/L1/L2 ≠ 新 SACG ≠ 认知 C1-C4 ≠ BAC 三层 ≠ S链/C链/F链 ≠ 23 域 L1–L4。修改任何文档时，**先确认语境**再落笔。
 
 ---
 

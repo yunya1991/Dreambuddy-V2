@@ -1,8 +1,8 @@
 # 全项目文档索引 — INDEX
 
-> **版本**: v2.28 | **更新日期**: 2026-12-01
+> **版本**: v2.30 | **更新日期**: 2026-12-05
 > **定位（视角 B）**: **文档导航中枢，不是架构内容本身**。由 0-系统文档管理 维护，告诉你「到哪里找什么文档」。
-> **架构唯一事实源（SSoT）**: 所有架构争议以 [1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md](../1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md) **v4.2** 为准（L0/L1/L2 三层 + L2 内部新 SACG + 认知 C1-C4 + 置信度门控）。被取代的旧架构文档已加「已归档」横幅，禁止作为实现依据。
+> **架构唯一事实源（SSoT）**: 所有架构争议以 [1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md](../1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md) **v4.5** 为准（L0/L1/L2 三层 + L2 内部新 SACG + 认知 C1-C4 + 置信度门控）。被取代的旧架构文档已加「已归档」横幅，禁止作为实现依据。
 > **维护**: 每次新增/删除文档时同步更新；由 `4-工具与自动化/doc_coverage.py` 自动校验（已建成）
 
 ---
@@ -16,7 +16,7 @@
 └── 告诉你「文档债有哪些、怎么治」  （DOC_DEBT_INDEX / DOC_LIFECYCLE / QUALITY_AUDIT）
 
 1-ARCHITECTURE/                    ← 架构主入口（SSoT 所在地）
-└── SYSTEM_ARCHITECTURE_OVERVIEW.md v4.2  ← ★ 唯一架构事实源
+└── SYSTEM_ARCHITECTURE_OVERVIEW.md v4.5  ← ★ 唯一架构事实源
     ├── L0/L1/L2 三层能力架构 + L2 内部新 SACG（S认知规划/A OKR验收/C执行驱动/G压缩沉淀）
     ├── 三大思维链 + 图结构压缩 BAC + 动态执行引擎
     ├── 认知系统 C1-C4 + 记忆进化 + 置信度门控
@@ -46,14 +46,14 @@
 
 | 文档 | 路径 | 职责 | 状态 |
 |------|------|------|------|
-| ★ **架构总览（SSoT）** | [1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md](../1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md) **v4.2** | **架构唯一事实源**：L0/L1/L2 三层 + L2 内部新 SACG + 认知 C1-C4 + 置信度门控 + 文档权威性指引 | ✅ 定稿 |
+| ★ **架构总览（SSoT）** | [1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md](../1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md) **v4.5** | **架构唯一事实源**：L0/L1/L2 三层 + L2 内部新 SACG + 认知 C1-C4 + 置信度门控 + 文档权威性指引 | ✅ 定稿 |
 | ★ **三大业务闭环链 SPEC** | [1-ARCHITECTURE/SPEC-20261113-THREE-BUSINESS-CLOSED-LOOPS.md](../1-ARCHITECTURE/SPEC-20261113-THREE-BUSINESS-CLOSED-LOOPS.md) **v0.3.2** | 交易链/涌现链/执行链目标架构、权限矩阵、跨链事件与 join、能力包、MCP 投影、P0-P3 与 G-BCL-0—5；v0.2.0 关闭 4 项 P0，v0.3.0 补齐 P1-03~06，v0.3.1 登记 D1 缺口，v0.3.2 裁决 DEC-BCL-06=B+C 并落地契约 | 🔍 待复评 |
 | **链能力包登记表** | [1-ARCHITECTURE/registry/capability_packages.yaml](../1-ARCHITECTURE/registry/capability_packages.yaml) **v0.1.0** | 6 条链能力包（全部 draft）+ mcp_projection；配套 `scripts/bcl_gate_check.py`（G-BCL 判定）、`fixtures/cross_chain_event.sample.json`、`36-通信系统层/signal_type_mapping.yaml` | ✅ Phase 0 已验证 |
 | ★ **三大业务闭环链 评审** | [1-ARCHITECTURE/REVIEW-20261113-THREE-BUSINESS-CLOSED-LOOPS.md](../1-ARCHITECTURE/REVIEW-20261113-THREE-BUSINESS-CLOSED-LOOPS.md) **v1.0** | 条件通过；4 项 P0 阻断、10 项 P1、4 项 P2；DEC-BCL-01—05 裁决建议（3 接受 / 2 有条件接受） | 🔍 需复评 |
 | ★ **三大业务闭环链 施工计划** | [1-ARCHITECTURE/PLAN-20261113-THREE-BUSINESS-CLOSED-LOOPS.md](../1-ARCHITECTURE/PLAN-20261113-THREE-BUSINESS-CLOSED-LOOPS.md) **v0.4.0** | Phase 0—6、16 个任务卡、5 个放行检查点、8 项风险；Phase 0 完成，Phase 1 契约已打通（B+C），G-BCL-1 仍 FAIL（执行层停在 X0 无成交） | 🟡 施工中 |
 | **3+3 架构模块映射** | [1-ARCHITECTURE/3+3架构模块映射.md](../1-ARCHITECTURE/3+3架构模块映射.md) **v1.1** | L0/L1/L2 × 三大能力链模块归属，并链接三大业务闭环链编排 SPEC | 🟡 持续维护 |
 | **Rust 热点评估与试点 SPEC** | [1-ARCHITECTURE/v2/SPEC-20261129-RUST-热点评估与试点-v0.1.md](../1-ARCHITECTURE/v2/SPEC-20261129-RUST-热点评估与试点-v0.1.md) **v0.1** | Python 大脑 + Rust 肌肉 + 语言无关契约；首个试点=54 MERS 统计核(PyO3)；含实测基线(N=100k：rolling_volatility 184.8ms)、候选热点 P0/P1/P2、前置条件(G-LANG/Arrow IPC)、迁移纪律；规划已确认未改生产码 | 🟡 规划（试点 S2） |
-| （历史归档）旧模块化架构 | [1-ARCHITECTURE/WORKBUDDY_OS_MODULAR_ARCHITECTURE.md](../1-ARCHITECTURE/WORKBUDDY_OS_MODULAR_ARCHITECTURE.md) v1.1 | TS 视角早期设计，仅作迁移参考，**所有决策以 v4.2 为准** | 📦 已归档（已加横幅） |
+| （历史归档）旧模块化架构 | [1-ARCHITECTURE/WORKBUDDY_OS_MODULAR_ARCHITECTURE.md](../1-ARCHITECTURE/WORKBUDDY_OS_MODULAR_ARCHITECTURE.md) v1.1 | TS 视角早期设计，仅作迁移参考，**所有决策以 v4.5 为准** | 📦 已归档（已加横幅） |
 | （历史归档）旧总览 | [1-ARCHITECTURE/README.md](../1-ARCHITECTURE/README.md) | 描述旧"六大核心系统"，与实际子系统目录 10-16 不匹配 | 📦 已被 v4.2 取代（已加横幅） |
 | 治理章程 | [2-GOVERNANCE/GOVERNANCE_CHARTER.md](../2-GOVERNANCE/GOVERNANCE_CHARTER.md) | 系统根本大法（宪法级） | ✅ |
 | 治理系统 | [2-GOVERNANCE/GOVERNANCE_SYSTEM.md](../2-GOVERNANCE/GOVERNANCE_SYSTEM.md) | 六部门 + 双中台 + 四层合规体系设计 | 🟡 部分 |
@@ -61,7 +61,7 @@
 | 审计日志 | [2-GOVERNANCE/AUDIT_LOGS.md](../2-GOVERNANCE/AUDIT_LOGS.md) | 审计记录 | ⚠️ |
 | ★ **环境变量与密码登记表** | [0-系统文档管理/ENV_REGISTRY.md](./ENV_REGISTRY.md) **v1.2** | **全系统密钥唯一查询入口**：云端 16 处 env/凭据位置 + 变量总表 + 现存问题；只登记路径不存明文 | ✅ 实测 |
 | 知识库入口 | [2-KNOWLEDGE/INDEX.md](../2-KNOWLEDGE/INDEX.md) | 交易/技术/理论领域知识库 | ✅ |
-| 记忆系统架构 | [4-MEMORY/MEMORY_SYSTEM_ARCHITECTURE.md](../4-MEMORY/MEMORY_SYSTEM_ARCHITECTURE.md) v5.0 · [4-MEMORY/6-应用记忆索引/MEMORY_INTERFACE_SPEC.md](../4-MEMORY/6-应用记忆索引/MEMORY_INTERFACE_SPEC.md) | 双层架构（总记忆+应用记忆）+ 7+2 接口契约 + 贝叶斯进化 v5 | 🟡 参考 SSoT v4.2 第7章（认知 C1-C4） |
+| 记忆系统架构 | [4-MEMORY/MEMORY_SYSTEM_ARCHITECTURE.md](../4-MEMORY/MEMORY_SYSTEM_ARCHITECTURE.md) v5.0 · [4-MEMORY/6-应用记忆索引/MEMORY_INTERFACE_SPEC.md](../4-MEMORY/6-应用记忆索引/MEMORY_INTERFACE_SPEC.md) | 双层架构（总记忆+应用记忆）+ 7+2 接口契约 + 贝叶斯进化 v5 | 🟡 参考 SSoT v4.5 第7章（认知 C1-C4） |
 | 业务管理 | [5-BUSINESS/BUSINESS_SYSTEM.md](../5-BUSINESS/BUSINESS_SYSTEM.md) | 业务运营系统设计 | ⚠️ |
 | 交易中台 | [6-TRADING/TRADING_SYSTEM.md](../6-TRADING/TRADING_SYSTEM.md) | A0-A9 交易流水线与 SKILL 引擎 | 🟡 |
 | 前端系统 (3.0) | ~~3-FRONTEND/FRONTEND_SYSTEM.md~~ v3.0 | 3.0 旧前端已删除（2026-11-13），替代为 3.1-FRONTEND | ❌ 已删除 |
@@ -163,9 +163,15 @@
 
 | 文档 | 路径 | 版本 |
 |------|------|------|
-| 技术设计 | [23-四层闭环自进化交易架构/docs/TECHNICAL_DESIGN.md](../23-四层闭环自进化交易架构/docs/TECHNICAL_DESIGN.md) | v1.16 |
+| 技术设计 | [23-四层闭环自进化交易架构/docs/TECHNICAL_DESIGN.md](../23-四层闭环自进化交易架构/docs/TECHNICAL_DESIGN.md) | v1.17 |
 | 接口规格 | [23-四层闭环自进化交易架构/docs/API_SPEC.md](../23-四层闭环自进化交易架构/docs/API_SPEC.md) | v1.1 |
-| 变更日志 | [23-四层闭环自进化交易架构/docs/CHANGELOG.md](../23-四层闭环自进化交易架构/docs/CHANGELOG.md) | v1.29 |
+| 变更日志 | [23-四层闭环自进化交易架构/docs/CHANGELOG.md](../23-四层闭环自进化交易架构/docs/CHANGELOG.md) | v1.48 |
+| ★ 交易主链 SSoT | [TRADING_FRAMEWORK_AND_SIGNAL_FLOW.md](../23-四层闭环自进化交易架构/docs/TRADING_FRAMEWORK_AND_SIGNAL_FLOW.md) | v1.6 |
+| 架构与信号决策 | [ARCH-20261204-23域设计架构与信号决策梳理.md](../23-四层闭环自进化交易架构/docs/ARCH-20261204-23域设计架构与信号决策梳理.md) | v0.15（§17 总架构对齐） |
+| 八维动态力学 SPEC | [SPEC-20261205-八维动态力学与最小阻力闭环-v0.2.md](../23-四层闭环自进化交易架构/SPEC-20261205-八维动态力学与最小阻力闭环-v0.2.md) | v0.2（CONDITIONAL） |
+| 八维动态力学 Plan | [PLAN-20261205-八维动态力学与最小阻力闭环-v0.2.md](../23-四层闭环自进化交易架构/PLAN-20261205-八维动态力学与最小阻力闭环-v0.2.md) | v0.2（待确认，仅 Phase 1 只读） |
+| 八维方案评审 | [SPEC-REVIEW-20261205-八维动态力学闭环-v0.2.md](../23-四层闭环自进化交易架构/docs/SPEC-REVIEW-20261205-八维动态力学闭环-v0.2.md) | CONDITIONAL |
+| 八维闭环架构图 | [ARCH-20261205-八维动态力学闭环.svg](../23-四层闭环自进化交易架构/docs/ARCH-20261205-八维动态力学闭环.svg) | v0.2（规划目标态） |
 | SPEC | `2-KNOWLEDGE/_analysis/SPEC-交易知识构建双通道方案.md`（目录被 gitignore，本地草稿） | v1.0（已完成） |
 | SPEC（Dimension-MoE） | [23-四层闭环自进化交易架构/docs/SPEC-DimensionMoE-20261203.md](../23-四层闭环自进化交易架构/docs/SPEC-DimensionMoE-20261203.md) | 2026-12-04（含云端候选训练清单） |
 | C6/C7/news 数据诊断 | [23-四层闭环自进化交易架构/docs/RESEARCH-20261203-C6C7news-data-dimension.md](../23-四层闭环自进化交易架构/docs/RESEARCH-20261203-C6C7news-data-dimension.md) | 2026-12-03 |
@@ -343,11 +349,11 @@
 | 人机协作 | [8-FEISHU/README.md](../8-FEISHU/README.md) · [6-TRADING/scripts/feishu_notify.py](../6-TRADING/scripts/feishu_notify.py) |
 | RAG检索 | [2-KNOWLEDGE/9-RAG-INFRA/INDEX.md](../2-KNOWLEDGE/9-RAG-INFRA/INDEX.md) v2.0 |
 | 交易知识 | [2-KNOWLEDGE/1-TRADING/经典模式/](../2-KNOWLEDGE/1-TRADING/经典模式/) · [2-KNOWLEDGE/1-TRADING/硬约束总表.md](../2-KNOWLEDGE/1-TRADING/硬约束总表.md) |
-| 自进化 | [23-四层闭环自进化交易架构/docs/TECHNICAL_DESIGN.md](../23-四层闭环自进化交易架构/docs/TECHNICAL_DESIGN.md) v1.16 · [23-四层闭环自进化交易架构/docs/CHANGELOG.md](../23-四层闭环自进化交易架构/docs/CHANGELOG.md) v1.29 |
+| 自进化 | [23-四层闭环自进化交易架构/docs/TECHNICAL_DESIGN.md](../23-四层闭环自进化交易架构/docs/TECHNICAL_DESIGN.md) v1.17 · [23-四层闭环自进化交易架构/docs/CHANGELOG.md](../23-四层闭环自进化交易架构/docs/CHANGELOG.md) v1.50 |
 | 双决策链 | [49-交易框架协议/SPEC.md](../49-交易框架协议/SPEC.md) v0.14.3 · [50-NN主矛盾评估器/SPEC.md](../50-NN主矛盾评估器/SPEC.md) v0.2.1 · [ADR-0002](../49-交易框架协议/docs/adr/ADR-0002-dual-decision-chain.md) |
 | 辩论系统 | `.trae/documents/debate-engine-v2-spec.md` v2.0 · `.trae/documents/debate-adjudication-training-spec.md` v1.2 · **jev集成SPEC v1.1**（以上均为本地草稿，`.trae/` 不入库） |
 | Jev 决策模型 | `.trae/documents/debate-jev-integration-spec.md`（本地草稿） v1.1 · `1-ARCHITECTURE/dream-harness-bridge/packages/python-server/{debate_quality_gate,adjudication_validator,jev_score_supplement,jev_preference_judge}.py` |
-| 架构设计 | [ARCHITECTURE_MAP.md](./2-文档地图/ARCHITECTURE_MAP.md) v2.4 · [1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md](../1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md) v4.2 |
+| 架构设计 | [ARCHITECTURE_MAP.md](./2-文档地图/ARCHITECTURE_MAP.md) v2.4 · [1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md](../1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md) v4.5 |
 
 ---
 
@@ -355,11 +361,11 @@
 
 | 层级 | 模块数 | 文档齐全 | 部分完整 | 缺失 | 覆盖率 |
 |------|--------|----------|----------|------|--------|
-| L2 子系统 | 34 | 17 | 8 | 9 | 55% |
+| L2 子系统 | 34 | 17 | 9 | 8 | 56% |
 | L3 辅助模块 | 6 | 6 | 0 | 0 | 100% |
-| **合计** | **40** | **23** | **8** | **9** | **62%** |
+| **合计** | **40** | **23** | **9** | **8** | **62%** |
 
-> 统计由 `4-工具与自动化/doc_coverage.py` 生成（2026-12-01 实测：40 模块 / 23 齐全 / 8 部分 / 9 缺失 / 62%）。本次断链校验：`13-通用风控模块/docs` 14 链接 / 0 断链，`0-系统文档管理` 580 链接 / 0 断链。`doc_lint.py` 对本次 13 域 5 个变更文档的版本头告警已清零；扫描范围内另有 8 项存量告警（管理目录 6 项、13 域既有 SPEC 2 项），不属于本次内容变更，按 FAIL-OPEN 留痕。
+> 统计由 `4-工具与自动化/doc_coverage.py` 生成（2026-12-05 实测：40 模块 / 23 齐全 / 9 部分 / 8 缺失 / 62%）。本次架构对齐校验：`0-系统文档管理` 603 链接 / 0 断链，`1-ARCHITECTURE` 708 链接 / 4 条存量断链（均位于本次未修改文档），23 域 docs 472 链接 / 0 断链；本次修改的 6 个 Markdown 文件 `doc_lint.py` 全部通过。全目录扫描另有 99 项存量命名/版本头告警，按 FAIL-OPEN 留痕，不作为本次架构对齐阻断项。
 
 ---
 

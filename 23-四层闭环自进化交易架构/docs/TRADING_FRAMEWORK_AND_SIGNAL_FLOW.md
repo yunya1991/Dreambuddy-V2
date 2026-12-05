@@ -1,6 +1,8 @@
 # 23 交易框架与信号流（SSoT）
 
-> **版本**: v1.2 | **创建日期**: 2026-11-17 | **更新日期**: 2026-11-18 | **状态**: Active
+> **版本**: v1.6 | **创建日期**: 2026-11-17 | **更新日期**: 2026-12-05 | **状态**: Active
+> v1.6（2026-12-05）：补齐层级同名异义——23 域四层仅 L1–L4；Level0 为路径代价层，HJB/变分/argmin 为其三级求解降级链，路径发现为支撑算符；全局映射指向 ARCH §17，不改交易行为。
+> v1.5（2026-12-05）：交叉验证 R1–R5 本地落地——状态按 symbol 隔离、回放 `persist=False` 全链贯通且使用独立 `state_root`、Q1 schema 对齐、head 状态限幅、断裂输入严格布尔化；R6 生产事件验收仍待真实样本，详见 [ARCH §16.5](./ARCH-20261204-23域设计架构与信号决策梳理.md#165-当前有效的剩余事项2026-12-05-代码复核)。
 > **定位**: 23 域交易主链唯一事实源（SSoT），覆盖分层框架、三类信号、开/平仓数据流、关联键与产物。
 > **边界**: 本文描述“交易怎么做、信号怎么传”；基因三层准入见 [TECHNICAL_DESIGN.md](./TECHNICAL_DESIGN.md)，接口签名见 [API_SPEC.md](./API_SPEC.md)，逐节点代码映射见 [ENGINEERING_INDEX.md §4](./ENGINEERING_INDEX.md#4-核心流程索引n0n15--e0e6)。
 > **监控口径**: 直接引用 [15-监控告警系统/TECHNICAL_DESIGN.md §13](../../15-监控告警系统/docs/TECHNICAL_DESIGN.md#13-分类监控模型与-23-交易链路逐节点监控v27)，本文不复制指标与告警定义。
@@ -22,6 +24,8 @@
 | L3 Shadow-RL | 该动作的历史期望如何 | `core/shadow_rl.py`、`shadow_rl_trainer.py` | 影子样本、策略权重 |
 | L4 Bellman | 当前状态的长期价值 | `core/bellman_tracker.py` | `l4_v` |
 
+> **层级口径**：23 域“四层”只指 L1 状态空间 / L2 策略知识 / L3 高频探索 / L4 最优目标。Level0 是路径代价/`d_star` 计算层；HJB/变分/argmin 是其最优路径求解器的三级降级链（见 [TECHNICAL_DESIGN §12](./TECHNICAL_DESIGN.md#12-l3-路径计算层--hjb变分法最优路径求解器v15-新增)），资源不足时另有 Level 0–3 推理降级阶梯；路径发现是共享支撑算符。以上均不是 L1–L4 之外的逻辑层。23 域 L1–L4 与全局 L0/L1/L2、新 SACG 均不同名异义；全局映射见 [ARCH §17](./ARCH-20261204-23域设计架构与信号决策梳理.md#17-总架构对齐与八维动态力学目标态2026-12-05)。
+
 ### 1.2 双链路横向
 
 | 链路 | 作用 | 实现 | 输出 |
@@ -31,8 +35,8 @@
 
 约束：
 
-1. 交叉验证只调制路径评分、开仓阈值与 NeuralSDE head 权重，不替代 `d_star`，也不进入 `position_mult` 乘数链；门禁异常按 FAIL-OPEN 处理并记录降级状态。
-2. 门禁实例挂在 `EvolutionPipeline` 上跨周期复用，`divergence_count / SPRT / 冷却期` 才能累积并触达 `persistence_threshold`（质变判定）；禁止按周期重建实例，否则质变永不触发。
+1. 交叉验证只调制路径评分、开仓阈值与 NeuralSDE head 权重，不替代 `d_star`，也不进入 `position_mult` 乘数链；门禁异常按 FAIL-OPEN 处理并记录降级状态。**D1 已落地：默认按 `d_star` 与 ESS 第一策略方向对齐，`enable_dstar_path_override=False`，路径覆盖不再是默认行为；兼容覆盖见 §3 规则 2。**
+2. 门禁实例挂在 `EvolutionPipeline` 上跨周期复用，`divergence_count / SPRT / 冷却期` 才能累积并触达 `persistence_threshold`（质变判定）；禁止按周期重建实例，否则质变永不触发。**R1/R2 已在本地落地：baseline/head/divergence/SPRT/冷却状态按 symbol 隔离，状态文件升级为 schema v2；`persist=False` 已贯通门禁与质变积累器，回放使用独立 `state_root`，不写共享门禁状态、质变日志或 ShadowRL 样本。真实生产事件验收见 [ARCH §16.5 R6](./ARCH-20261204-23域设计架构与信号决策梳理.md#165-当前有效的剩余事项2026-12-05-代码复核)。**
 3. 矛盾链路对 L1 阻力场的调制使用上一轮 `primary_contradiction`（1 根 K 线延迟）；当轮仅作用于路径评分、HJB、成对支配与弹性约束。
 4. `strength` 语义是"多空对立度"：单边共识时趋于 0，低于调制门槛（0.01）即不产生任何调制，属预期行为而非链路故障。
 5. head 权重的落点是 `_last_head_multipliers` → `DeepReasoningEngine.reason(head_multipliers=)` → `NeuralSDE.forecast`，在**下一轮**路径生成时生效（跨轮），而不是当轮。
@@ -54,7 +58,7 @@
 只保留 `yijing-data-server`(8765，前端趋势面板依赖) 与 BCRM/BDSM 非交易能力。
 23 不 import 11 模块、不写 11 路径；BCRM 方向、BDSM 估值、BTC regime、方向态由
 `adapters/indigenous_factors.py` 自产（开关 `EVOLUTION_INDIGENOUS_FACTORS`，默认 on），
-43 战略层仍是 `war_state/five_scores/position_cap` 的优先事实源。
+43 战略层是 `war_state/five_scores/position_band` 的**优先读取事实源之一**，但默认 `role=shadow`，不作硬约束；仅 `EVOLUTION_43_MACRO_MODE=live` 时参与约束，40 `macro_constraint.per_class_pct` 仍是唯一约束权威。
 
 ---
 
@@ -148,10 +152,11 @@ N15 成交回报 → 落账 → 反思/ESS/Bellman
 
 关键规则：
 
-1. N8 为 WAIT 时不进入 N10，链路以 `N8 status=skip` 结束。
-2. N10 与 N12 各生成一次 `decision_id`；复盘以 `chain_id`（N10 id）+ `upstream_decision_id` 串联。
-3. N13 重复信号以 outbox `decision_id` 幂等去重，不重复下单。
-4. N14 契约违规在观察期只告警，不阻断订单。
+1. **默认行为（D1 已落地）**：`d_star` 有方向时必须与 ESS 第一策略方向一致；不一致或 `d_star=WAIT` 时 `action=WAIT`，链路以 `N8 status=skip` 结束。`enable_dstar_path_override=False`，**不再默认把 WAIT 覆盖成 `light_*` 或把 validated 路径覆盖成 full `long/short`**。
+2. **兼容覆盖（仅显式开启 `enable_dstar_path_override`）**：回放/公共对齐函数可在 WAIT 时输出 `light_*`；生产 `engine_router` 可保留 validated 时的 full `long/short` 旧行为。该兼容模式不是默认生产口径；两条链的 Level0 时机仍不同，见 [ARCH §12](./ARCH-20261204-23域设计架构与信号决策梳理.md#12-简化架构-vs-生产链-vs-回放链2026-12-04-交叉验证)。
+3. N10 与 N12 各生成一次 `decision_id`；复盘以 `chain_id`（N10 id）+ `upstream_decision_id` 串联。
+4. N13 重复信号以 outbox `decision_id` 幂等去重，不重复下单。
+5. N14 契约违规在观察期只告警，不阻断订单。
 
 ---
 
@@ -295,6 +300,8 @@ trace_id（N1 生成，贯穿推理段）
 | A: `R_smooth×R_refl`（现状） | -118.38% | 2981 | 0.0% | 74.96% |
 | B: `(1-R_smooth)×R_refl` | +0.61% | 1093 | 63.3% | 21.84% |
 
+> **口径说明（2026-12-04）**：本节三处数据不可横向比较——上表是模拟回测（2981 笔）、下一段是云端实际事件（n=339 N2，去重 33 组）、再下一段是真实 K 线 walk-forward（300×1H）。三者的数据集、规则、样本不同，所以“0% WAIT / 100% WAIT / 87.8% WAIT”会并存。**生产唯一口径以云端 drop-in `auto/0.15` 为准**；回放/诊断必须显式带 `--wait-mode auto --wait-margin 0.15`，否则结果不可比。
+
 **F4 实际事件（云端 n=339 N2，去重 33 组）**：A=100% WAIT、B=100% long、flip_rate=100%
 → 简单翻符号会退化成单边死多，**不可直接采纳**。
 
@@ -308,13 +315,18 @@ trace_id（N1 生成，贯穿推理段）
 | **flip + 30% 中性区** | **87.8% / 0% / 12.2%** | **+21.07% / 3.91%** | **-2.72% / 10.37%** |
 
 裁决：legacy 恒 WAIT 属缺陷；单纯翻符号回撤 33%~60%，风险不可接受；**采用「翻符号 + 30% 中性区」**。
-落地方式：`compute_d_star` 增加 `wait_mode`（`legacy|calibrated`）与 `wait_margin`（默认 0.30），
-开关 `EVOLUTION_DSTAR_WAIT_MODE` **默认 legacy（行为不变）**，N4 事件同时记录 `d_star_shadow`
+落地方式：`compute_d_star` 增加 `wait_mode`（`legacy|calibrated|auto`）与 `wait_margin`（默认 0.30），
+开关 `EVOLUTION_DSTAR_WAIT_MODE` **代码默认 legacy（行为不变）**；N4 事件同时记录 `d_star_shadow`
 （`d_star_calibrated` / 两套 costs），云端观察一致后再切换。
+
+> **配置口径（2026-12-04 核对）**：代码默认 `legacy`，但生产以 drop-in 为准——
+> `deploy/systemd/dreambuddy-entry23.service.d/10-dstar.conf` 为 **`auto` + margin 0.15**；
+> unit 模板禁止硬编码 DSTAR 参数。回放/诊断必须显式带 `--wait-mode auto --wait-margin 0.15`，
+> 否则 `legacy` 会系统性偏向 WAIT，结果不可与云端对比。
 
 **ri 与 d_star 的关系**：F1 修好只是必要条件，不充分。`ri=max(ripple_ri, reflection_ri)`，
 `ripple_ri` 还要求 `vol_ratio ≥ threshold`（当前实测 0.42/0.24，确无放量，`ri=0.5` 正确）；
-`tier` 升级需 `ri≥0.55/0.60/0.70`，且 `reflection_ri` 冷启动仍为 0.5。因此 ri 不会因 F1 自动脱离 0.5，
+`tier` 升级阈值为 **`ri≥0.50/0.60/0.70`**（代码实测；`kline_event_handler` 的 `PROBE/STANDARD/TREND`）。`0.55` 属于 `get_ri_action` 的 RI 动作阈值，不是 tier。`reflection_ri` 冷启动仍为 0.5。因此 ri 不会因 F1 自动脱离 0.5，
 要等真实放量或 reflection 样本积累。
 
 
