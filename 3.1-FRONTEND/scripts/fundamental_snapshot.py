@@ -872,6 +872,10 @@ def _load_latest_pm_views(uids: list) -> dict:
         domain29 = os.path.normpath(os.path.join(script_dir, "..", "..", "29-事件驱动策略系统"))
         if domain29 not in sys.path:
             sys.path.insert(0, domain29)
+        # 前端 aggregator 以系统 python3 运行，需显式挂载 19 DAL 才能导入 dreambuddy_dal
+        dal_dir = os.path.normpath(os.path.join(script_dir, "..", "..", "19-数据访问层"))
+        if dal_dir not in sys.path:
+            sys.path.insert(0, dal_dir)
         from event_driven import pm_dal_source  # type: ignore
 
         if not pm_dal_source.pm_tables_available():
