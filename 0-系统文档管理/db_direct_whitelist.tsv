@@ -123,6 +123,7 @@
 23-四层闭环自进化交易架构/scripts/state_consistency_check.py	sqlite3	1
 23-四层闭环自进化交易架构/scripts/state_tensor_readonly.py	sqlite3	1
 23-四层闭环自进化交易架构/scripts/wp26_conditional_baseline_readonly.py	sqlite3	1
+23-四层闭环自进化交易架构/scripts/wp27_price_increment_readonly.py	sqlite3	1
 26-策略管理模块/strategy_lib/services/registry.py	sqlite3	1
 29-事件驱动策略系统/event_driven/event_positioning.py	sqlite3	1
 29-事件驱动策略系统/event_driven/macro_calendar_source.py	sqlite3	1
