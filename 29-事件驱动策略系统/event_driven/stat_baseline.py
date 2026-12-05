@@ -98,6 +98,7 @@ def compute_stat_score(
             "usable": False,
             "degraded": True,
             "missing": missing,
+            "components": {},
         }
 
     if pct_5d is None:
@@ -110,10 +111,14 @@ def compute_stat_score(
         missing.append("zscore_20d")
 
     sign = 1.0 if car > 0 else -1.0 if car < 0 else 0.0
+    # P1-9：归一化因子贡献（未加权），供 weight_calibration.fit_stat_weights 拟合权重
+    car_component = math.tanh(car_t / 2.0) * sign
+    pct_component = (_clamp(pct_5d, 0.0, 1.0) - 0.5) * 2.0
+    z_component = -zscore / 2.0
     score = (
-        factors["car"] * math.tanh(car_t / 2.0) * sign
-        + factors["pct_forward"] * (_clamp(pct_5d, 0.0, 1.0) - 0.5) * 2.0
-        + factors["zscore"] * (-zscore / 2.0)
+        factors["car"] * car_component
+        + factors["pct_forward"] * pct_component
+        + factors["zscore"] * z_component
     )
     score = _clamp(score, -1.0, 1.0)
     return {
@@ -124,6 +129,11 @@ def compute_stat_score(
         "usable": True,
         "degraded": degraded,
         "missing": missing,
+        "components": {
+            "car": round(car_component, 8),
+            "pct_forward": round(pct_component, 8),
+            "zscore": round(z_component, 8),
+        },
     }
 
 

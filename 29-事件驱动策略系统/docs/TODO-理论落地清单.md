@@ -19,10 +19,10 @@
 | G-09 | P2 | 可计算代理 §6 | 回放仅 A/B/C | `abc_replay` 扩 D=+credibility、E=+capacity、F=+positioning/regime 分层；保持同数据同阈值 | 每组 Brier/命中/误平成本；C 准入判定不变 | DONE |
 | G-10 | P2 | 周期 §7.3 | 无 available_at/发布滞后 | `abc_sample_builder` 支持 `available_at`（CPI/INDPRO +1 月、FEDFUNDS 当日）；严格 ≤ t0 | 单测：发布滞后后仍无未来数据 | DONE |
 | G-11 | P2 | 可计算代理 §5 | 只有全局 24h 半衰期 | 分事件 half-life 表（monetary 72h/geopolitical 24h/…）+ 时间止损 + 反转退出；`direction_strength` 可配置 | 单测：分类型衰减、时间止损独立于 strength | DONE |
-| G-12 | P2 | SPEC P2 | 只有测试，无标定产物 | 新增 `scripts/calibrate_half_life.py`，用 `event_gate_closes.jsonl` 网格/最小 Brier 标定，输出 json | 有产物、可复跑、样本不足报错 | DONE |
+| G-12 | P2 | SPEC P2 | 标定脚本已就绪，但输入 `event_gate_closes.jsonl` 无产物、回填链路缺失 | `scripts/calibrate_half_life.py` + 新增 `scripts/backfill_close_pnl.py`（读 closes/shadow，按 54 K线回填 px_1h/4h/24h 与 would_be_pnl）；标定产物分档 `source=shadow`（参考）/`source=live`（可替换先验） | 有产物、可复跑、样本不足报错；shadow 不得替换先验 | BLOCKED(数据) |
 | G-13 | P2 | 波动 §6 | 固定 bps 成本 | 成本模型 `half_spread + k·σ·√(Q/ADV)·(1+crowd)`；缺 ADV 回退 bps | 单测单调；缺数据不阻塞 | DONE |
-| G-14 | P2 | 周期 §3.2、§7.3 | A 股指数/IV/breadth 缺数据 | 数据采集（18/19）；代码侧先建 PIT 接口与降级 | 需外部数据源，**BLOCKED(数据)** | BLOCKED(数据) |
-| G-15 | P3 | SPEC P2 | 无前端面板 | veto 状态/最近否决/平仓展示 | 需前后端联调，另行排期 | TODO |
+| G-14 | P2 | 周期 §3.2、§7.3 | A 股指数/IV/breadth 缺数据 | **用户决策：A 股数据不采集**，不做外部数据接入 | 不落地 | DROPPED |
+| G-15 | P3 | SPEC P2 | 后端 veto 状态/审计历史已上线；平仓（含影子平仓）展示缺失 | `_build_event_reasoning` 增 `shadow_closes`；`EventReasoningPanel` 增「影子平仓」区块并明确标注“影子” | 前后端联调 + 浏览器验收 | DONE |
 
 ## B. 依赖与风险
 
@@ -44,3 +44,25 @@
 3. `ruff check` / `black --check` 通过；
 4. 更新 SPEC 对应行 + 本清单状态 + CHANGELOG；
 5. 不 commit / 不部署，除非用户明确要求。
+
+## E. 云端数据任务（本地不写生产库）
+
+### E-1 扩展 ForexFactory / FRED 宏观 surprise 历史（close_on 标定输入）
+
+- 目标：把宏观 surprise 历史从默认 1 年扩到 **>2 年**，提升 `scripts/calibrate_macro_gate.py` 的事件数（当前 19 < min_events 20，只能 blocked）。
+- 执行位置：**仅云端** `43.160.201.117`，属主 `luke`（`sudo -n -u luke -H`），写前自动备份 DB（脚本内置）。
+- 幂等：`INSERT OR REPLACE`（按 source/sub_category/metric_name/source_ts），可重复执行。
+- 建议命令（先 dry-run 看抓取量，再落库）：
+
+```bash
+sudo -n -u luke -H python3 18-数据获取中心/backfill/backfill_macro_surprise.py \
+  --start 2023-12-01 --end 2026-12-02 \
+  --jsonl 18-数据获取中心/backfill/macro_surprise_history.jsonl \
+  --db 19-数据访问层/data/dreambuddy_core.db \
+  --backup-dir 19-数据访问层/data/backups \
+  --dry-run
+```
+
+- 完成后在云端复跑 `29/scripts/calibrate_macro_gate.py`，关注 `status` 是否从 `blocked_insufficient_data` 转为可定向；**未达门禁不替换线上阈值**。
+- 判断：ForexFactory 经 `r.jina.ai` 代理，历史周历可能被 Cloudflare 拦截；失败时脚本按周跳过并回退 FRED 官方 CSV（无 forecast），不造数。
+

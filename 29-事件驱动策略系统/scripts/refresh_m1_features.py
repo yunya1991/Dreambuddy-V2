@@ -309,6 +309,7 @@ def _bucket_features(
             "usable": bool(stat.get("usable")),
             "degraded": bool(stat.get("degraded")),
             "history_n": int(stat.get("history_n") or 0),
+            "components": dict(stat.get("components") or {}),
         },
         "evidence": {
             "usable_n": usable_n,

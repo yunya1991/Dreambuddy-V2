@@ -158,6 +158,65 @@ def test_hard_cap_bounds_ratio_mode():
 
 
 # ================================================================
+# ADV：单轮名义 ≤ 5% × 候选标的近 20 日均量（名义额）
+# ================================================================
+
+
+def test_adv_ratio_limits_round_notional():
+    """敞口预算宽松(100%)时，ADV 5% 成为更紧约束：总敞口 500 / ADV 500 → 只平 1 笔。"""
+    adv = {item["inst_id"]: 100.0 for item in _five_positions()}
+    intents = enumerate_close_intents(
+        _view(),
+        _five_positions(),
+        now=NOW,
+        max_notional_ratio=1.0,
+        max_adv_ratio=0.05,
+        adv_by_symbol=adv,
+    )
+    assert len(intents) == 1
+
+
+def test_adv_missing_falls_back_to_exposure_only():
+    """ADV 数据缺失 → 不施加 ADV 限流（FAIL-OPEN），按敞口预算放行全部候选。"""
+    intents = enumerate_close_intents(
+        _view(),
+        _five_positions(),
+        now=NOW,
+        max_notional_ratio=1.0,
+        max_adv_ratio=0.05,
+        adv_by_symbol=None,
+    )
+    assert len(intents) == 3  # BTC/ETH/SOL 三个 crypto 桶候选全部放行
+
+
+def test_exposure_budget_takes_min_over_adv():
+    """敞口预算 150 比 ADV 预算 500 更紧 → 取敞口预算，只平 1 笔。"""
+    adv = {item["inst_id"]: 100.0 for item in _five_positions()}
+    intents = enumerate_close_intents(
+        _view(),
+        _five_positions(),
+        now=NOW,
+        max_notional_ratio=0.30,
+        max_adv_ratio=1.0,
+        adv_by_symbol=adv,
+    )
+    assert len(intents) == 1
+
+
+def test_adv_ratio_none_keeps_exposure_budget():
+    adv = {item["inst_id"]: 1.0 for item in _five_positions()}
+    intents = enumerate_close_intents(
+        _view(),
+        _five_positions(),
+        now=NOW,
+        max_notional_ratio=1.0,
+        max_adv_ratio=None,
+        adv_by_symbol=adv,
+    )
+    assert len(intents) == 3
+
+
+# ================================================================
 # G-05：tranche + 执行留痕字段 + cap_round 限流
 # ================================================================
 

@@ -69,6 +69,28 @@ def test_score_is_clipped():
     assert score["score"] == 1.0
 
 
+def test_components_exposed_for_weight_fitting():
+    """P1-9：输出未加权归一化因子贡献，供 fit_stat_weights 拟合。"""
+    score = compute_stat_score(
+        [_ev("D-E04", 0.02), _ev("D-G23", 2.0), _ev("D-E02", 0.6), _ev("D-A05", -1.0)]
+    )
+    components = score["components"]
+    assert abs(components["car"] - math.tanh(1.0)) < 1e-7
+    assert abs(components["pct_forward"] - 0.2) < 1e-7
+    assert abs(components["zscore"] - 0.5) < 1e-7
+    # 加权和仍等于原始 score（口径不变）
+    weighted = (
+        0.5 * components["car"] + 0.3 * components["pct_forward"] + 0.2 * components["zscore"]
+    )
+    assert abs(round(weighted, 6) - score["score"]) < 1e-6
+
+
+def test_unusable_has_empty_components():
+    score = compute_stat_score([_ev("D-E04", 0.02)])
+    assert score["usable"] is False
+    assert score["components"] == {}
+
+
 def test_build_from_pack_covers_all_classes():
     pack = {
         "classes": [

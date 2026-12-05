@@ -596,6 +596,8 @@ def build_samples(
                 "matrix_score": round(raw_sign / 2.0, 6),
                 **polarity_fields,
                 "stat": stat,
+                # P1-9：归一化因子贡献（供 weight_calibration.fit_stat_weights 拟合）
+                "stat_components": dict(stat.get("components") or {}),
                 "llm": None,
                 "forward_return": round(fwd, 8),
                 **{

@@ -1187,6 +1187,7 @@ def _build_event_reasoning(ts: str) -> dict:
     state_path = os.path.join(runtime_dir, "event_veto_state.json")
     sample_path = os.path.join(runtime_dir, "event_veto_state.sample.json")
     audit_path = os.path.join(runtime_dir, "event_gate_audit.jsonl")
+    shadow_path = os.path.join(runtime_dir, "event_gate_close_shadow.jsonl")
 
     state = None
     source = "event_veto_state"
@@ -1261,13 +1262,37 @@ def _build_event_reasoning(ts: str) -> dict:
         )
 
     available = bool(current and current["macro"].get("available"))
+
+    # G-15：影子平仓记录（22 EventVetoCloseExecutor 影子留痕），明确标 shadow
+    shadow_closes = []
+    for rec in _read_jsonl_tail(shadow_path, 20):
+        shadow_closes.append(
+            {
+                "shadow": True,
+                "ts": rec.get("ts"),
+                "symbol": rec.get("symbol"),
+                "pos_side": rec.get("pos_side"),
+                "qty": rec.get("qty"),
+                "entry_px": rec.get("entry_px"),
+                "veto_strength": rec.get("veto_strength"),
+                "asset_class": rec.get("asset_class"),
+                "event_id": rec.get("event_id"),
+                "elapsed_h": rec.get("elapsed_h"),
+                "would_be_pnl": rec.get("would_be_pnl"),
+                "px_24h_later": rec.get("px_24h_later"),
+                "decision_id": rec.get("decision_id"),
+            }
+        )
+
     return {
         "timestamp": ts,
         "current": current,
         "history": history,
+        "shadow_closes": shadow_closes,
         "meta": {
             "last_update": (current or {}).get("updated_at") if current else None,
             "source": [source],
+            "shadow_count": len(shadow_closes),
             "data_quality": "good" if available else ("partial" if state else "empty"),
         },
     }

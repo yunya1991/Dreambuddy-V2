@@ -71,23 +71,31 @@ def _position(inst_id="BTC-USDT-SWAP", pos_side="short", qty=3.0, domain="50"):
 
 
 def _state_file(
-    tmp_path, *, mode="live", state="active", strength=0.82, age_s=10, execution_hint=None
+    tmp_path,
+    *,
+    mode="live",
+    state="active",
+    strength=0.82,
+    age_s=10,
+    execution_hint=None,
+    elapsed_h=None,
 ):
     moment = datetime.fromtimestamp(NOW.timestamp() - age_s, tz=timezone.utc)
+    target = {
+        "asset_class": "crypto_l1l2",
+        "direction": "long",
+        "strength": strength,
+        "event_ids": ["EV-20261130-01"],
+    }
+    if elapsed_h is not None:
+        target["pulse"] = {"elapsed_h": elapsed_h, "half_life_h": 24.0}
     payload = {
         "schema_version": "1.1",
         "updated_at": moment.isoformat(),
         "mode": mode,
         "state": state,
         "thresholds": {"on": 0.75, "off": 0.55},
-        "targets": [
-            {
-                "asset_class": "crypto_l1l2",
-                "direction": "long",
-                "strength": strength,
-                "event_ids": ["EV-20261130-01"],
-            }
-        ],
+        "targets": [target],
         "audit_id": "EG-TEST-22",
         "degraded": False,
     }
@@ -175,6 +183,22 @@ def test_close_record_carries_vol_linkage_trace(tmp_path):
     assert record["linkage_id"] == "lk-def"
     assert record["beta"] == 1.2
     assert record["rho"] == 0.44
+
+
+def test_close_record_carries_event_elapsed_hours(tmp_path):
+    """G-12：平仓留痕带 elapsed_h / event_time，供半衰期标定使用。"""
+    state_path = _state_file(tmp_path, elapsed_h=6.0)
+    executor = _executor(tmp_path, _Gateway(), _Ledger([_position()]), state_path=state_path)
+
+    out = executor.run_once(now=NOW)
+
+    assert out["closed"] == 1
+    record = json.loads(
+        (tmp_path / "event_gate_closes.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )
+    assert record["elapsed_h"] == 6.0
+    expected_event_time = NOW.replace(hour=4, minute=0).isoformat()
+    assert record["event_time"] == expected_event_time
 
 
 def test_same_direction_position_kept(tmp_path):
@@ -280,6 +304,39 @@ def test_notional_ratio_defaults_enabled():
     assert executor.notional_ratio == 0.30
     assert executor.hard_cap == 10
     assert executor.max_batch == 10
+    assert executor.adv_ratio == 0.05
+
+
+def _five_positions():
+    symbols = ["BTC-USDT-SWAP", "ETH-USDT-SWAP", "SOL-USDT-SWAP"]
+    return [_position(inst_id=symbol, qty=1.0) for symbol in symbols]
+
+
+def test_adv_provider_caps_round_notional(tmp_path):
+    """ADV 5%（总 ADV 500 → 25）比敞口 100%（500）更紧 → 单轮只平 1 笔。"""
+    executor = _executor(
+        tmp_path,
+        _Gateway(),
+        _Ledger(_five_positions()),
+        notional_ratio=1.0,
+        adv_provider=lambda _symbol: 100.0,
+        adv_ratio=0.05,
+    )
+    out = executor.run_once(now=NOW)
+    assert out["closed"] == 1
+
+
+def test_adv_provider_unavailable_fails_open(tmp_path):
+    """ADV 取不到 → 不加 ADV 限流，敞口预算内全部平仓。"""
+    executor = _executor(
+        tmp_path,
+        _Gateway(),
+        _Ledger(_five_positions()),
+        notional_ratio=1.0,
+        adv_provider=lambda _symbol: None,
+    )
+    out = executor.run_once(now=NOW)
+    assert out["closed"] == 3
 
 
 def test_ledger_error_alerts_and_skips(tmp_path):
@@ -436,6 +493,31 @@ def test_shadow_disabled_by_default(tmp_path, monkeypatch):
     assert out["closed"] == 0
     assert gateway.calls == []
     assert not (tmp_path / "event_gate_close_shadow.jsonl").exists()
+
+
+def test_shadow_record_carries_event_elapsed_hours(tmp_path, monkeypatch):
+    """G-12：影子留痕同样带 elapsed_h / event_time，可作标定输入。"""
+    monkeypatch.setenv("EVENT_VETO_CLOSE_SHADOW", "1")
+    monkeypatch.delenv("EVENT_VETO_CLOSE_INJECT_VIEW", raising=False)
+    executor = EventVetoCloseExecutor(
+        _Gateway(),
+        _Ledger([_position()]),
+        state_path=_state_file(tmp_path, elapsed_h=12.0),
+        closes_path=tmp_path / "event_gate_closes.jsonl",
+        audit_path=tmp_path / "event_gate_close_audit.jsonl",
+        shadow_path=tmp_path / "event_gate_close_shadow.jsonl",
+        alert_fn=_recorder([]),
+        sleep_fn=lambda _s: None,
+    )
+
+    out = executor.run_once(now=NOW)
+
+    assert out["would_close"] == 1
+    record = json.loads(
+        (tmp_path / "event_gate_close_shadow.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )
+    assert record["elapsed_h"] == 12.0
+    assert record["event_time"] == "2026-11-29T22:00:00+00:00"
 
 
 # ================================================================

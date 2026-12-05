@@ -1,6 +1,6 @@
 # SPEC — 29 宏观日历预期门禁（Macro Expectation Gate，v0.2）
 
-> 日期：2026-12-04 ｜ 状态：**待评审**（评审通过前不落地）
+> 日期：2026-12-04 ｜ 状态：**代码已落地 shadow/open-block 档（commit 802d4730ac），待评审确认后进 live**（`run.py` 由 `EVENT_GATE_MACRO=1` 启用，`EVENT_GATE_MACRO_OPEN_BLOCK_LIVE=1` 才真实拦开仓）
 > 依据：[RESEARCH-宏观日历预期管理与风险资产推理链-v0.1.md](./RESEARCH-宏观日历预期管理与风险资产推理链-v0.1.md)（v0.2，含附录 A 经济日历链路、附录 B 逐事件推理链、附录 C 符合度验证、附录 D 实证）
 > 关系：**修订** SPEC-29二层门禁与新闻驱动-v0.1.md 的 D3（"不依赖宏观日历"）为"新闻轨与宏观日历轨并列"；其余 D1/D2/D4/D6/D7/D8 全部沿用。
 >
