@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { ImpliedProbabilityHint, IMPLIED_PROBABILITY_NOTE } from './ImpliedProbabilityHint';
 
 // ============== 类型（与 fundamental_snapshot._build_calendar 对齐） ==============
 interface Proposition {
@@ -119,13 +120,14 @@ function propLabel(p: Proposition): string {
 function MarketTable({ markets, live }: { markets: PMMarket[]; live: boolean }) {
   return (
     <div className="overflow-x-auto">
+      <p className="mb-1.5 text-[10px] text-slate-500">{IMPLIED_PROBABILITY_NOTE}</p>
       <table className="w-full min-w-[760px] text-left text-[11px]">
         <thead className="text-slate-500">
           <tr className="border-b border-slate-800">
             <th className="py-1.5 pr-3">平台</th>
             <th className="py-1.5 pr-3">市场问题 / 命题</th>
             <th className="py-1.5 pr-3">闭市</th>
-            <th className="py-1.5 pr-3">隐含概率</th>
+            <th className="py-1.5 pr-3">隐含概率<ImpliedProbabilityHint /></th>
             <th className="py-1.5 pr-3">24h量</th>
             <th className="py-1.5 pr-3">未平仓</th>
             <th className="py-1.5 pr-3">流动性</th>

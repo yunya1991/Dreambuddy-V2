@@ -9,6 +9,7 @@ import type {
   PredictionMarketItem,
 } from '@/lib/v3/api/fundamental';
 import { queryKey } from '@/lib/query-keys';
+import { ImpliedProbabilityHint, IMPLIED_PROBABILITY_NOTE } from './ImpliedProbabilityHint';
 
 const DEFAULT_FILTERS: PredictionMarketFilters = { limit: 20, sort: 'heat' };
 
@@ -181,10 +182,11 @@ export function PredictionMarketPanel() {
         )}
         {items.length > 0 && (
           <div className="overflow-x-auto">
+            <p className="mb-1.5 text-[10px] text-slate-500">{IMPLIED_PROBABILITY_NOTE}</p>
             <table className="w-full min-w-[1180px] text-left text-[11px]">
               <thead className="text-slate-500">
                 <tr className="border-b border-slate-800">
-                  <th className="py-2 pr-3">排名</th><th className="py-2 pr-3">平台</th><th className="py-2 pr-3">父事件 / 市场问题</th><th className="py-2 pr-3">Outcome</th><th className="py-2 pr-3">隐含概率</th><th className="py-2 pr-3">24h 变化</th><th className="py-2 pr-3">Bid–Ask</th><th className="py-2 pr-3">Spread</th><th className="py-2 pr-3">24h 量</th><th className="py-2 pr-3">OI / 流动性</th><th className="py-2 pr-3">闭市时间</th><th className="py-2 pr-3">报价时间</th><th className="py-2 pr-3">质量</th><th className="py-2">来源</th>
+                  <th className="py-2 pr-3">排名</th><th className="py-2 pr-3">平台</th><th className="py-2 pr-3">父事件 / 市场问题</th><th className="py-2 pr-3">Outcome</th><th className="py-2 pr-3">隐含概率<ImpliedProbabilityHint /></th><th className="py-2 pr-3">24h 变化</th><th className="py-2 pr-3">Bid–Ask</th><th className="py-2 pr-3">Spread</th><th className="py-2 pr-3">24h 量</th><th className="py-2 pr-3">OI / 流动性</th><th className="py-2 pr-3">闭市时间</th><th className="py-2 pr-3">报价时间</th><th className="py-2 pr-3">质量</th><th className="py-2">来源</th>
                 </tr>
               </thead>
               <tbody>
