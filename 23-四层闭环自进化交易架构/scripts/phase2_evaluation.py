@@ -168,6 +168,7 @@ def main() -> int:
 
     results, cost_rows = [], []
     for sym, per_ts in ff["series"].items():
+        per_ts = {int(k): v for k, v in per_ts.items()}  # JSON 键是字符串
         closes = load_closes(con, sym)
         ts_list = sorted(per_ts)
         nets = [per_ts[t]["net_force"] for t in ts_list]
