@@ -47,6 +47,33 @@ def test_derive_b_direction():
     assert mod.derive_b_direction("long", "unavailable") == "long"
     assert mod.derive_b_direction("long", "block") == "neutral"
     assert mod.derive_b_direction("short", "abstain") == "neutral"
+    # 盲测：用模型自判方向
+    assert mod.derive_b_direction("short", "pass", "long", blind=True) == "long"
+    assert mod.derive_b_direction("short", "pass", "neutral", blind=True) == "neutral"
+
+
+def test_blind_direction_used_in_metrics():
+    mod = _mod()
+    rows = [
+        {
+            "event_id": "e1",
+            "event_type": "nfp",
+            "direction": "short",
+            "strength": 0.9,
+            "horizon_h": 24.0,
+            "mean_return": -0.02,  # 市场下跌：A(short) 正确
+            "aligned": 0.02,
+        }
+    ]
+    decisions = {"e1": {"verdict": "pass", "b_direction": "long", "latency_ms": 10.0}}
+    report = mod.compare_rows(
+        rows, decisions, horizons=(24.0,), close_threshold=0.85, min_events=1, seed=7
+    )
+    horizon = report["horizons"][0]
+    assert horizon["A"]["mean_aligned"] == 0.02
+    assert horizon["B"]["mean_aligned"] == -0.02  # 模型改判 long → 逆势
+    assert horizon["B"]["changed_direction"] == 1
+    assert horizon["B"]["changed_right"] == 0
 
 
 def test_block_improves_and_gate_passes():

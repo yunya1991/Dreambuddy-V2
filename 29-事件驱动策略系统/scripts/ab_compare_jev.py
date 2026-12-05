@@ -50,11 +50,27 @@ BOOTSTRAP_ITERATIONS = 2000
 SIGNIFICANCE = 0.90
 
 
-def derive_b_direction(a_direction: str, verdict: str) -> str:
-    """B 的有效方向：pass/unavailable 保持；block/abstain → neutral。"""
-    if verdict in ACTIVE_VERDICTS:
+def derive_b_direction(
+    a_direction: str,
+    verdict: str,
+    resolved_direction: str | None = None,
+    *,
+    blind: bool = False,
+) -> str:
+    """B 的有效方向。
+
+    * unavailable → 完全回退基础方向；
+    * block / abstain → neutral；
+    * pass：blind 模式用模型自判 ``resolved_direction``，否则保持基础方向。
+    """
+    if verdict == "unavailable":
         return a_direction
-    return "neutral"
+    if verdict in ("block", "abstain"):
+        return "neutral"
+    if blind:
+        resolved = str(resolved_direction or "neutral").lower()
+        return resolved if resolved in ("long", "short") else "neutral"
+    return a_direction
 
 
 def _mean(values: Sequence[float]) -> float | None:
@@ -103,23 +119,37 @@ def _horizon_summary(
     blocked_when_base_right = 0
     abstain = 0
     unavailable = 0
+    changed = 0
+    changed_right = 0
     latencies: list[float] = []
     for row in rows:
         decision = decisions.get(str(row.get("event_id"))) or {"verdict": "unavailable"}
         verdict = str(decision.get("verdict") or "unavailable")
         latencies.append(float(decision.get("latency_ms") or 0.0))
         a_value = float(row.get("aligned") or 0.0)
+        a_direction = str(row.get("direction") or "neutral")
+        mean_return = row.get("mean_return")
+        mean_return = float(mean_return) if mean_return is not None else a_value
+        b_direction = str(
+            decision.get("b_direction")
+            or derive_b_direction(a_direction, verdict, decision.get("resolved_direction"))
+        )
         if verdict == "unavailable":
             unavailable += 1
-        if verdict in ACTIVE_VERDICTS:
+        if b_direction == a_direction:
             b_value = a_value
-        else:
+        elif b_direction == "neutral":
             b_value = 0.0
             blocked += 1
             if verdict == "abstain":
                 abstain += 1
             if a_value > 0:
                 blocked_when_base_right += 1
+        else:
+            b_value = mean_return if b_direction == "long" else -mean_return
+            changed += 1
+            if b_value > 0:
+                changed_right += 1
         a_aligned.append(a_value)
         b_aligned.append(b_value)
         deltas.append(b_value - a_value)
@@ -139,6 +169,8 @@ def _horizon_summary(
             "blocked_right_rate": (round(blocked_when_base_right / blocked, 4) if blocked else 0.0),
             "abstain_rate": round(abstain / len(rows), 4) if rows else 0.0,
             "unavailable_rate": round(unavailable / len(rows), 4) if rows else 0.0,
+            "changed_direction": changed,
+            "changed_right": changed_right,
         },
         "delta_mean": round(_mean(deltas) or 0.0, 6),
         "p_improve": _bootstrap_p(deltas, seed=seed),
@@ -172,7 +204,16 @@ def compare_rows(
         active_flags: list[bool] = []
         for row in rows:
             decision = decisions.get(str(row.get("event_id"))) or {"verdict": "unavailable"}
-            active_flags.append(str(decision.get("verdict") or "unavailable") in ACTIVE_VERDICTS)
+            verdict = str(decision.get("verdict") or "unavailable")
+            b_direction = str(
+                decision.get("b_direction")
+                or derive_b_direction(
+                    str(row.get("direction") or "neutral"),
+                    verdict,
+                    decision.get("resolved_direction"),
+                )
+            )
+            active_flags.append(b_direction != "neutral")
         summary["B"]["accuracy_covered"] = _rate(
             [
                 float(row.get("aligned") or 0.0) > 0
@@ -194,13 +235,22 @@ def compare_rows(
         for row, decision in close_rows:
             verdict = str(decision.get("verdict") or "unavailable")
             a_value = float(row.get("aligned") or 0.0)
-            if verdict in ACTIVE_VERDICTS:
+            a_direction = str(row.get("direction") or "neutral")
+            mean_return = row.get("mean_return")
+            mean_return = float(mean_return) if mean_return is not None else a_value
+            b_direction = str(
+                decision.get("b_direction")
+                or derive_b_direction(a_direction, verdict, decision.get("resolved_direction"))
+            )
+            if b_direction == a_direction:
                 b_value = a_value
-            else:
+            elif b_direction == "neutral":
                 b_value = 0.0
                 close_blocked += 1
                 if a_value > 0:
                     close_blocked_right += 1
+            else:
+                b_value = mean_return if b_direction == "long" else -mean_return
             close_a.append(a_value)
             close_b.append(b_value)
             close_deltas.append(b_value - a_value)
@@ -287,16 +337,20 @@ def make_deepseek_adjudicator(timeout_s: float = 20.0) -> JevAdjudicator:
     )
 
 
-def _evidence(event: Mapping[str, Any]) -> dict:
-    base = {
-        key: event.get(key)
-        for key in ("event_type", "phase", "direction", "strength", "confidence", "open_block")
-    }
-    return {
-        "macro": base,
+def _evidence(event: Mapping[str, Any], *, blind: bool = False) -> dict:
+    """构造证据包；blind 模式不暴露基础方向/强度/链结论，避免模型只做背书。"""
+    keys = (
+        ("event_type", "phase", "open_block")
+        if blind
+        else ("event_type", "phase", "direction", "strength", "confidence", "open_block")
+    )
+    evidence: dict[str, Any] = {
+        "macro": {key: event.get(key) for key in keys},
         "open_block": {"mode": event.get("open_block") or "none"},
-        "rule_chain_trace": list(event.get("chain_trace") or []),
     }
+    if not blind:
+        evidence["rule_chain_trace"] = list(event.get("chain_trace") or [])
+    return evidence
 
 
 def run_ab(
@@ -309,6 +363,7 @@ def run_ab(
     close_threshold: float = DEFAULT_CLOSE_THRESHOLD,
     min_events: int = 20,
     limit: int | None = None,
+    blind: bool = False,
     seed: int = 42,
 ) -> dict:
     path = Path(db_path)
@@ -328,8 +383,22 @@ def run_ab(
         event_id = str(event.get("event_id"))
         if event_id not in row_ids:
             continue
-        payload = run_shadow(adjudicator, event, _evidence(event))
+        payload = run_shadow(
+            adjudicator,
+            (
+                {key: event.get(key) for key in ("event_type", "phase", "regime")}
+                if blind
+                else event
+            ),
+            _evidence(event, blind=blind),
+        )
         decision = payload["jev"]
+        decision["b_direction"] = derive_b_direction(
+            str(event.get("direction") or "neutral"),
+            str(decision.get("verdict") or "unavailable"),
+            decision.get("resolved_direction"),
+            blind=blind,
+        )
         decisions[event_id] = decision
         latencies.append(float(decision.get("latency_ms") or 0.0))
 
@@ -363,6 +432,7 @@ def run_ab(
     }
     report["llm"] = {
         "mode": llm_mode,
+        "blind": bool(blind),
         "calls": len(decisions),
         "p95_latency_ms": _p95(latencies),
         "cost_note": "未估算（DeepSeek 返回体未计 token；mock 模式零成本）",
@@ -379,20 +449,22 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         "",
         f"- 生成时间：{report.get('generated_at')}",
         f"- 数据源：`{report.get('db')}`",
-        f"- LLM：{llm.get('mode')}｜调用 {llm.get('calls')} 次｜P95 {llm.get('p95_latency_ms')} ms",
+        f"- LLM：{llm.get('mode')}｜blind={llm.get('blind')}｜"
+        f"调用 {llm.get('calls')} 次｜P95 {llm.get('p95_latency_ms')} ms",
         f"- 事件：{inputs.get('events')}（可定向 {inputs.get('directional_events')}）",
         f"- 状态：**{report.get('status')}**",
         "",
         "| 期限 | n | A 正确率 | A 同向收益 | B 覆盖 | B 正确率 | B 同向收益 | "
-        "拦掉正确方向 | 弃权率 | p(提升) | 判定 |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "拦掉正确方向 | 改向(对) | 弃权率 | p(提升) | 判定 |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for horizon in report.get("horizons") or []:
         a = horizon.get("A") or {}
         b = horizon.get("B") or {}
         close = horizon.get("close") or {}
         lines.append(
-            "| {h}h | {n} | {aa} | {am} | {bc} | {ba} | {bm} | {br} | {ab} | {p} | {s} |".format(
+            "| {h}h | {n} | {aa} | {am} | {bc} | {ba} | {bm} | {br} | {ch}/{chr} | "
+            "{ab} | {p} | {s} |".format(
                 h=horizon.get("horizon_h"),
                 n=horizon.get("n"),
                 aa=a.get("accuracy"),
@@ -401,6 +473,8 @@ def render_markdown(report: Mapping[str, Any]) -> str:
                 ba=b.get("accuracy_covered"),
                 bm=b.get("mean_aligned"),
                 br=b.get("blocked_when_base_right"),
+                ch=b.get("changed_direction"),
+                chr=b.get("changed_right"),
                 ab=b.get("abstain_rate"),
                 p=horizon.get("p_improve"),
                 s=horizon.get("status"),
@@ -448,6 +522,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--llm", choices=("mock", "deepseek"), default="mock")
     parser.add_argument("--timeout-s", type=float, default=20.0)
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument(
+        "--blind",
+        action="store_true",
+        help="盲测：不向模型暴露基础方向/强度/链结论，用模型自判方向参与对照",
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--out", default=str(DEFAULT_OUT))
     parser.add_argument("--out-md", default=str(DEFAULT_OUT_MD))
@@ -468,6 +547,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             close_threshold=args.close_threshold,
             min_events=args.min_events,
             limit=args.limit,
+            blind=args.blind,
             seed=args.seed,
         )
     except (OSError, ValueError) as exc:
