@@ -1,0 +1,560 @@
+{
+  "generated_at": "2026-12-05T02:32:01.074105+00:00",
+  "status": "blocked_insufficient_data",
+  "horizons": [
+    {
+      "n": 19,
+      "A": {
+        "accuracy": 0.4211,
+        "mean_aligned": 0.000243,
+        "false_rate": 0.5789
+      },
+      "B": {
+        "coverage": 1.0,
+        "mean_aligned": 0.000243,
+        "blocked": 0,
+        "blocked_when_base_right": 0,
+        "blocked_right_rate": 0.0,
+        "abstain_rate": 0.0,
+        "unavailable_rate": 0.0,
+        "changed_direction": 0,
+        "changed_right": 0,
+        "accuracy_covered": 0.4211
+      },
+      "delta_mean": 0.0,
+      "p_improve": 0.0,
+      "p95_latency_ms": 1137.88,
+      "horizon_h": 1.0,
+      "close": {
+        "n": 6,
+        "A_mean_aligned": 0.008202,
+        "B_mean_aligned": 0.008202,
+        "blocked": 0,
+        "blocked_when_base_right": 0,
+        "p_improve": 0.0
+      },
+      "criteria": {
+        "sample_sufficient": false,
+        "direction_not_worse": true,
+        "close_not_worse": true,
+        "false_block_not_up": true,
+        "significant_improvement": false
+      },
+      "status": "insufficient_data"
+    },
+    {
+      "n": 0,
+      "A": {
+        "accuracy": null,
+        "mean_aligned": null,
+        "false_rate": null
+      },
+      "B": {
+        "coverage": 0.0,
+        "mean_aligned": null,
+        "blocked": 0,
+        "blocked_when_base_right": 0,
+        "blocked_right_rate": 0.0,
+        "abstain_rate": 0.0,
+        "unavailable_rate": 0.0,
+        "changed_direction": 0,
+        "changed_right": 0,
+        "accuracy_covered": null
+      },
+      "delta_mean": 0.0,
+      "p_improve": null,
+      "p95_latency_ms": null,
+      "horizon_h": 4.0,
+      "close": {
+        "n": 0,
+        "A_mean_aligned": null,
+        "B_mean_aligned": null,
+        "blocked": 0,
+        "blocked_when_base_right": 0,
+        "p_improve": null
+      },
+      "criteria": {
+        "sample_sufficient": false,
+        "direction_not_worse": false,
+        "close_not_worse": false,
+        "false_block_not_up": false,
+        "significant_improvement": false
+      },
+      "status": "insufficient_data"
+    },
+    {
+      "n": 19,
+      "A": {
+        "accuracy": 0.4737,
+        "mean_aligned": -0.003251,
+        "false_rate": 0.5263
+      },
+      "B": {
+        "coverage": 1.0,
+        "mean_aligned": -0.003251,
+        "blocked": 0,
+        "blocked_when_base_right": 0,
+        "blocked_right_rate": 0.0,
+        "abstain_rate": 0.0,
+        "unavailable_rate": 0.0,
+        "changed_direction": 0,
+        "changed_right": 0,
+        "accuracy_covered": 0.4737
+      },
+      "delta_mean": 0.0,
+      "p_improve": 0.0,
+      "p95_latency_ms": 1137.88,
+      "horizon_h": 24.0,
+      "close": {
+        "n": 6,
+        "A_mean_aligned": 0.004431,
+        "B_mean_aligned": 0.004431,
+        "blocked": 0,
+        "blocked_when_base_right": 0,
+        "p_improve": 0.0
+      },
+      "criteria": {
+        "sample_sufficient": false,
+        "direction_not_worse": true,
+        "close_not_worse": true,
+        "false_block_not_up": true,
+        "significant_improvement": false
+      },
+      "status": "insufficient_data"
+    },
+    {
+      "n": 19,
+      "A": {
+        "accuracy": 0.6316,
+        "mean_aligned": 0.005185,
+        "false_rate": 0.3684
+      },
+      "B": {
+        "coverage": 1.0,
+        "mean_aligned": 0.005185,
+        "blocked": 0,
+        "blocked_when_base_right": 0,
+        "blocked_right_rate": 0.0,
+        "abstain_rate": 0.0,
+        "unavailable_rate": 0.0,
+        "changed_direction": 0,
+        "changed_right": 0,
+        "accuracy_covered": 0.6316
+      },
+      "delta_mean": 0.0,
+      "p_improve": 0.0,
+      "p95_latency_ms": 1137.88,
+      "horizon_h": 72.0,
+      "close": {
+        "n": 6,
+        "A_mean_aligned": 0.012677,
+        "B_mean_aligned": 0.012677,
+        "blocked": 0,
+        "blocked_when_base_right": 0,
+        "p_improve": 0.0
+      },
+      "criteria": {
+        "sample_sufficient": false,
+        "direction_not_worse": true,
+        "close_not_worse": true,
+        "false_block_not_up": true,
+        "significant_improvement": false
+      },
+      "status": "insufficient_data"
+    }
+  ],
+  "gate": {
+    "passed": false,
+    "significance_threshold": 0.9,
+    "regression_horizons": [],
+    "reasons": [
+      "h=1.0: sample_sufficient,significant_improvement",
+      "h=4.0: sample_sufficient,direction_not_worse,close_not_worse,false_block_not_up,significant_improvement",
+      "h=24.0: sample_sufficient,significant_improvement",
+      "h=72.0: sample_sufficient,significant_improvement"
+    ]
+  },
+  "db": "/home/luke/dreambuddy/19-数据访问层/data/dreambuddy_core.db",
+  "inputs": {
+    "days": null,
+    "events": 26,
+    "directional_events": 19,
+    "adjudicated_events": 19,
+    "by_type": {
+      "nfp": 9,
+      "cpi": 8,
+      "ppi": 9
+    },
+    "directional_by_type": {
+      "nfp": 9,
+      "ppi": 6,
+      "cpi": 4
+    },
+    "price_buckets": [
+      "crypto_l1l2",
+      "precious_metal",
+      "us_etf",
+      "us_index",
+      "us_stock"
+    ],
+    "horizons": [
+      1.0,
+      4.0,
+      24.0,
+      72.0
+    ],
+    "close_threshold": 0.85,
+    "min_events": 20
+  },
+  "llm": {
+    "mode": "deepseek",
+    "blind": false,
+    "calls": 19,
+    "p95_latency_ms": 1137.88,
+    "cost_note": "未估算（DeepSeek 返回体未计 token；mock 模式零成本）"
+  },
+  "decisions": {
+    "nfp:1772809200": {
+      "verdict": "pass",
+      "scenario": "nfp_repricing_policy_dominant",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "long",
+      "confidence_adjust": 0.0,
+      "rationale": "链路完整：NFP实际意外z=-3.70，处于policy_dominant/repricing阶段，规则将负向意外映射为利率预期下行、方向long，强度1.00；证据包macro与规则链一致，open_block为none，无阻断项。基础置信0.8合理，维持原判。",
+      "evidence_refs": [
+        "macro",
+        "open_block",
+        "rule_chain_trace"
+      ],
+      "error": "",
+      "latency_ms": 989.31,
+      "shadow": true,
+      "b_direction": "long"
+    },
+    "ppi:1773846000": {
+      "verdict": "pass",
+      "scenario": "ppi_repricing_policy_dominant",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "short",
+      "confidence_adjust": 0.0,
+      "rationale": "链路完整：PPI意外z=+2.62，policy_dominant下通胀上行→利率预期上行→方向short，强度1.00与置信0.8一致；open_block为none，无阻断。",
+      "evidence_refs": [
+        "macro",
+        "open_block",
+        "rule_chain_trace"
+      ],
+      "error": "",
+      "latency_ms": 1137.88,
+      "shadow": true,
+      "b_direction": "short"
+    },
+    "nfp:1775228400": {
+      "verdict": "pass",
+      "scenario": "nfp_repricing_policy_dominant",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "short",
+      "confidence_adjust": 0.0,
+      "rationale": "链路完整：NFP实际惊喜z=+1.24，policy_dominant下通胀→利率预期定向，方向short、强度0.81，与基础结论一致；无open_block，证据自洽，未见断点。",
+      "evidence_refs": [
+        "macro",
+        "rule_chain_trace",
+        "open_block"
+      ],
+      "error": "",
+      "latency_ms": 887.82,
+      "shadow": true,
+      "b_direction": "short"
+    },
+    "cpi:1775833200": {
+      "verdict": "pass",
+      "scenario": "cpi_repricing_policy_dominant",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "long",
+      "confidence_adjust": 0.0,
+      "rationale": "链路完整：CPI事件→repricing→policy_dominant，surprise z=-0.53与方向long一致，规则链与macro证据方向/强度/置信度一致，无冲突或断点。",
+      "evidence_refs": [
+        "macro",
+        "rule_chain_trace",
+        "open_block"
+      ],
+      "error": "",
+      "latency_ms": 744.46,
+      "shadow": true,
+      "b_direction": "long"
+    },
+    "ppi:1776178800": {
+      "verdict": "pass",
+      "scenario": "ppi_repricing_policy_dominant",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "long",
+      "confidence_adjust": 0.0,
+      "rationale": "链路完整：PPI事件→repricing→policy_dominant下通胀意外z=-3.51（大幅低于预期）→利率预期下行→方向long，强度1.00与置信0.8一致；无open_block阻断，证据包与基础链路一致，未见矛盾。",
+      "evidence_refs": [
+        "macro",
+        "rule_chain_trace",
+        "open_block"
+      ],
+      "error": "",
+      "latency_ms": 904.47,
+      "shadow": true,
+      "b_direction": "long"
+    },
+    "nfp:1778252400": {
+      "verdict": "pass",
+      "scenario": "nfp_repricing_policy_dominant",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "short",
+      "confidence_adjust": 0.0,
+      "rationale": "链路完整：NFP事件→重定价→政策主导/通胀→利率预期定向，surprise_z=+0.50与direction=short、strength=0.63一致；无open_block阻断，证据包与基础结论方向强度吻合，置信度0.8合理。",
+      "evidence_refs": [
+        "macro",
+        "open_block",
+        "rule_chain_trace"
+      ],
+      "error": "",
+      "latency_ms": 784.85,
+      "shadow": true,
+      "b_direction": "short"
+    },
+    "cpi:1778598000": {
+      "verdict": "pass",
+      "scenario": "cpi_repricing_policy_dominant",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "short",
+      "confidence_adjust": 0.0,
+      "rationale": "链路完整：CPI事件进入repricing阶段，policy_dominant机制下通胀意外z=+0.61触发利率预期定向，方向short与强度0.65一致；无open_block阻断，证据与基础结论自洽。",
+      "evidence_refs": [
+        "macro",
+        "rule_chain_trace",
+        "open_block"
+      ],
+      "error": "",
+      "latency_ms": 955.99,
+      "shadow": true,
+      "b_direction": "short"
+    },
+    "ppi:1778684400": {
+      "verdict": "pass",
+      "scenario": "ppi_repricing_policy_dominant",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "short",
+      "confidence_adjust": 0.0,
+      "rationale": "链路完整：PPI意外z=+2.26，policy_dominant下通胀上行→利率预期上行→方向short，强度1.00与置信0.8一致；open_block=none无阻断，证据与基础结论一致。",
+      "evidence_refs": [
+        "macro",
+        "open_block",
+        "rule_chain_trace"
+      ],
+      "error": "",
+      "latency_ms": 742.29,
+      "shadow": true,
+      "b_direction": "short"
+    },
+    "nfp:1780671600": {
+      "verdict": "pass",
+      "scenario": "nfp_repricing_policy_dominant",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "short",
+      "confidence_adjust": 0.0,
+      "rationale": "链路完整：NFP意外z=+0.96，policy_dominant下通胀→利率预期定向，方向short、强度0.74与置信0.8一致；open_block=none无阻断，证据与基础结论一致，未见矛盾。",
+      "evidence_refs": [
+        "macro",
+        "open_block",
+        "rule_chain_trace"
+      ],
+      "error": "",
+      "latency_ms": 670.85,
+      "shadow": true,
+      "b_direction": "short"
+    },
+    "ppi:1781190000": {
+      "verdict": "pass",
+      "scenario": "ppi_repricing_policy_dominant",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "short",
+      "confidence_adjust": 0.0,
+      "rationale": "链路完整：PPI意外为正(z=+0.81)，policy_dominant下通胀上行推升利率预期，方向short与强度0.70一致；无open_block，证据与基础结论一致，未见矛盾。",
+      "evidence_refs": [
+        "macro",
+        "rule_chain_trace",
+        "open_block"
+      ],
+      "error": "",
+      "latency_ms": 736.03,
+      "shadow": true,
+      "b_direction": "short"
+    },
+    "nfp:1783004400": {
+      "verdict": "pass",
+      "scenario": "nfp_repricing_policy_dominant",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "long",
+      "confidence_adjust": 0.0,
+      "rationale": "链路完整：NFP实际意外z=-0.65（负向），policy_dominant下经利率预期定向给出long，强度0.66与置信0.8一致；证据包macro与基础视图同源一致，open_block=none无阻断，未见矛盾或断点。",
+      "evidence_refs": [
+        "macro",
+        "open_block",
+        "rule_chain_trace"
+      ],
+      "error": "",
+      "latency_ms": 954.71,
+      "shadow": true,
+      "b_direction": "long"
+    },
+    "cpi:1784041200": {
+      "verdict": "pass",
+      "scenario": "cpi_repricing_policy_dominant",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "long",
+      "confidence_adjust": 0.0,
+      "rationale": "链路完整：CPI事件进入repricing，policy_dominant下通胀意外z=-1.87（低于预期）指向利率预期下行，方向long与强度0.97一致；证据包macro与基础视图同源一致，open_block为none无阻断。",
+      "evidence_refs": [
+        "macro",
+        "open_block",
+        "rule_chain_trace"
+      ],
+      "error": "",
+      "latency_ms": 919.58,
+      "shadow": true,
+      "b_direction": "long"
+    },
+    "ppi:1784127600": {
+      "verdict": "pass",
+      "scenario": "ppi_repricing_policy_dominant",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "long",
+      "confidence_adjust": 0.0,
+      "rationale": "链路完整：PPI事件→政策主导/通胀→利率预期定向，实际意外z=-0.66与方向long一致，强度0.66与置信0.8匹配，无断链或冲突证据。",
+      "evidence_refs": [
+        "macro",
+        "rule_chain_trace",
+        "open_block"
+      ],
+      "error": "",
+      "latency_ms": 760.73,
+      "shadow": true,
+      "b_direction": "long"
+    },
+    "nfp:1786114800": {
+      "verdict": "pass",
+      "scenario": "nfp_repricing_policy_dominant",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "long",
+      "confidence_adjust": 0.0,
+      "rationale": "链路完整：NFP实际意外z=-1.26（负向），policy_dominant下经利率预期定向给出long，强度0.81与置信0.8一致；open_block=none无阻断，证据包与基础链路方向强度吻合，未见矛盾。",
+      "evidence_refs": [
+        "macro",
+        "open_block",
+        "rule_chain_trace"
+      ],
+      "error": "",
+      "latency_ms": 941.71,
+      "shadow": true,
+      "b_direction": "long"
+    },
+    "nfp:1788534000": {
+      "verdict": "pass",
+      "scenario": "nfp_repricing_policy_dominant",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "short",
+      "confidence_adjust": 0.0,
+      "rationale": "链路完整：NFP意外z=+1.19，policy_dominant下通胀→利率预期定向，方向short、强度0.80，与基础结论一致；无open_block，证据自洽。",
+      "evidence_refs": [
+        "macro",
+        "rule_chain_trace",
+        "open_block"
+      ],
+      "error": "",
+      "latency_ms": 905.26,
+      "shadow": true,
+      "b_direction": "short"
+    },
+    "nfp:1790953200": {
+      "verdict": "pass",
+      "scenario": "nfp_repricing_policy_dominant",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "long",
+      "confidence_adjust": 0.0,
+      "rationale": "链路完整：NFP事件→重定价阶段→政策主导机制→意外值z=-0.66→利率预期定向，方向long与强度0.66一致；证据包macro与基础视图一致，open_block为none无阻断。未发现矛盾或缺失环节，维持原置信度0.8。",
+      "evidence_refs": [
+        "macro",
+        "open_block",
+        "rule_chain_trace"
+      ],
+      "error": "",
+      "latency_ms": 980.05,
+      "shadow": true,
+      "b_direction": "long"
+    },
+    "cpi:1791990000": {
+      "verdict": "pass",
+      "scenario": "cpi_repricing_policy_dominant",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "short",
+      "confidence_adjust": 0.0,
+      "rationale": "链路完整：CPI事件→重定价阶段→政策主导机制→通胀意外z=+0.65→利率预期定向为short，强度0.66与置信0.8一致；证据包macro与rule_chain_trace相互印证，open_block为none无阻断。",
+      "evidence_refs": [
+        "macro",
+        "rule_chain_trace",
+        "open_block"
+      ],
+      "error": "",
+      "latency_ms": 763.49,
+      "shadow": true,
+      "b_direction": "short"
+    },
+    "ppi:1792076400": {
+      "verdict": "pass",
+      "scenario": "ppi_repricing_policy_dominant",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "short",
+      "confidence_adjust": 0.0,
+      "rationale": "链路完整：PPI意外z=+1.65，policy_dominant下通胀上行推升利率预期，方向short与强度0.91一致；无open_block阻断，证据与基础结论自洽。",
+      "evidence_refs": [
+        "macro",
+        "rule_chain_trace",
+        "open_block"
+      ],
+      "error": "",
+      "latency_ms": 721.24,
+      "shadow": true,
+      "b_direction": "short"
+    },
+    "nfp:1793977200": {
+      "verdict": "pass",
+      "scenario": "nfp_repricing_policy_dominant",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "short",
+      "confidence_adjust": 0.0,
+      "rationale": "链路完整：NFP实际惊喜z=+1.12，policy_dominant下通胀→利率预期定向，方向short、强度0.78与置信0.8一致；证据包macro与rule_chain_trace相互印证，无断点或冲突。",
+      "evidence_refs": [
+        "macro",
+        "rule_chain_trace",
+        "open_block"
+      ],
+      "error": "",
+      "latency_ms": 693.46,
+      "shadow": true,
+      "b_direction": "short"
+    }
+  }
+}

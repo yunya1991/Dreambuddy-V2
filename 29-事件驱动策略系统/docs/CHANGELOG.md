@@ -11,6 +11,7 @@
 - 结论：M-B1 未通过（样本不足、1h/4h 缺报价）；需扩展 FF 历史或积累 live 审计后复跑。
 - 产物：`runtime/macro_gate_calibration.json`、`runtime/MACRO-GATE-CALIBRATION.md`。
 - **jev 裁决 AI 审核员（Phase C shadow）**：新增 `event_driven/jev_adjudicator.py`（DeepSeek 可插拔、严格 JSON + `evidence_refs` 校验、超时/异常回退 `unavailable`）；`EventGateRunner` 新增 `jev_provider`，仅写 `components.jev`；`run.py` 由 `EVENT_GATE_JEV_SHADOW=1` 启用（默认关，不影响 targets/open_block/state）。测试 9 项。
+- **jev A/B 首轮（§6.3，云端 19 事件）**：新增 `scripts/ab_compare_jev.py`（含 `--blind` 盲测）。审核员模式 19/19 pass，B≡A 无增量；盲测 16 pass/3 abstain，1h 正确率 50.0% vs 42.1%（p=0.958），但 72h 反向、样本 19<20 → **准入未通过**，保持 shadow。产物 `runtime/jev_ab_comparison*.json/md`。
 
 ## [2.1.45] - 2026-12-05
 

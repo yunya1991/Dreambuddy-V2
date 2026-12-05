@@ -300,6 +300,14 @@
 - `EventGateRunner` 新增 `jev_provider`，仅写 `components.jev`；`run.py` 由 `EVENT_GATE_JEV_SHADOW=1` 启用（默认关），**不改变 targets/open_block/state**。
 - 测试 9 项（pass/block/abstain/坏 JSON/引用矛盾/超时/无模型/不变量/Fail-open）。A/B 对照（§6.3）待 M-B1 样本扩展后执行。
 
+**M-C0 A/B 首轮（2026-12-05，云端 DeepSeek，真实事件 19 条）**：
+- 新增 `scripts/ab_compare_jev.py`：A=基础链路，B=基础+jev；`pass/unavailable` 保持基础方向，`block/abstain` 拦截该次方向；指标含覆盖、方向正确率、误拦、平仓收益代理、弃权率、P95 时延与单侧 bootstrap p。盲测模式（`--blind`）只向模型提供事件类型/阶段/`surprise_z`，不暴露基础方向。
+- **审核员模式**（可见基础结论）：19/19 `pass`，B≡A，无任何增量（p=0）。
+- **盲测模式**：16 pass + 3 abstain，B 覆盖 84.2%。1h：A 42.1% / +0.024%，B 50.0% / +0.132%（p=0.958）；24h：A 47.4% / -0.325%，B 50.0% / -0.169%（p=0.854）；72h：A 63.2% / +0.519%，B 62.5% / +0.387%（p=0.234）。
+- **方向改判 0 次**：jev 的边际价值来自对 3 个噪声事件的弃权，而非方向纠错；且 1h 显著、24h 边缘、72h 反向，跨期限不一致。
+- 准入：**未通过**（19 < `min_events=20`，跨期限不一致）。jev 保持 shadow、默认关；需扩展 FF 历史（>2 年）或积累 live 审计样本后复跑。
+- 产物：`runtime/jev_ab_comparison.json` / `.md`（审核员）、`runtime/jev_ab_comparison_blind.json` / `JEV-AB-COMPARISON-BLIND.md`（盲测）。
+
 ## 8. 风险与反模式
 - ✗ 为验证而让 29 新开仓；✗ 用全局开关做平仓测试（必须 position_id 白名单）；
 - ✗ 用注入场景的结果冒充真实事件胜率；✗ 事前特征混入 actual；

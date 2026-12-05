@@ -1,0 +1,608 @@
+{
+  "generated_at": "2026-12-05T02:31:30.267024+00:00",
+  "status": "blocked_insufficient_data",
+  "horizons": [
+    {
+      "n": 19,
+      "A": {
+        "accuracy": 0.4211,
+        "mean_aligned": 0.000243,
+        "false_rate": 0.5789
+      },
+      "B": {
+        "coverage": 0.8421,
+        "mean_aligned": 0.001319,
+        "blocked": 3,
+        "blocked_when_base_right": 0,
+        "blocked_right_rate": 0.0,
+        "abstain_rate": 0.1579,
+        "unavailable_rate": 0.0,
+        "changed_direction": 0,
+        "changed_right": 0,
+        "accuracy_covered": 0.5
+      },
+      "delta_mean": 0.001077,
+      "p_improve": 0.9585,
+      "p95_latency_ms": 1504.94,
+      "horizon_h": 1.0,
+      "close": {
+        "n": 6,
+        "A_mean_aligned": 0.008202,
+        "B_mean_aligned": 0.008202,
+        "blocked": 0,
+        "blocked_when_base_right": 0,
+        "p_improve": 0.0
+      },
+      "criteria": {
+        "sample_sufficient": false,
+        "direction_not_worse": true,
+        "close_not_worse": true,
+        "false_block_not_up": true,
+        "significant_improvement": true
+      },
+      "status": "insufficient_data"
+    },
+    {
+      "n": 0,
+      "A": {
+        "accuracy": null,
+        "mean_aligned": null,
+        "false_rate": null
+      },
+      "B": {
+        "coverage": 0.0,
+        "mean_aligned": null,
+        "blocked": 0,
+        "blocked_when_base_right": 0,
+        "blocked_right_rate": 0.0,
+        "abstain_rate": 0.0,
+        "unavailable_rate": 0.0,
+        "changed_direction": 0,
+        "changed_right": 0,
+        "accuracy_covered": null
+      },
+      "delta_mean": 0.0,
+      "p_improve": null,
+      "p95_latency_ms": null,
+      "horizon_h": 4.0,
+      "close": {
+        "n": 0,
+        "A_mean_aligned": null,
+        "B_mean_aligned": null,
+        "blocked": 0,
+        "blocked_when_base_right": 0,
+        "p_improve": null
+      },
+      "criteria": {
+        "sample_sufficient": false,
+        "direction_not_worse": false,
+        "close_not_worse": false,
+        "false_block_not_up": false,
+        "significant_improvement": false
+      },
+      "status": "insufficient_data"
+    },
+    {
+      "n": 19,
+      "A": {
+        "accuracy": 0.4737,
+        "mean_aligned": -0.003251,
+        "false_rate": 0.5263
+      },
+      "B": {
+        "coverage": 0.8421,
+        "mean_aligned": -0.001687,
+        "blocked": 3,
+        "blocked_when_base_right": 1,
+        "blocked_right_rate": 0.3333,
+        "abstain_rate": 0.1579,
+        "unavailable_rate": 0.0,
+        "changed_direction": 0,
+        "changed_right": 0,
+        "accuracy_covered": 0.5
+      },
+      "delta_mean": 0.001564,
+      "p_improve": 0.854,
+      "p95_latency_ms": 1504.94,
+      "horizon_h": 24.0,
+      "close": {
+        "n": 6,
+        "A_mean_aligned": 0.004431,
+        "B_mean_aligned": 0.004431,
+        "blocked": 0,
+        "blocked_when_base_right": 0,
+        "p_improve": 0.0
+      },
+      "criteria": {
+        "sample_sufficient": false,
+        "direction_not_worse": true,
+        "close_not_worse": true,
+        "false_block_not_up": true,
+        "significant_improvement": false
+      },
+      "status": "insufficient_data"
+    },
+    {
+      "n": 19,
+      "A": {
+        "accuracy": 0.6316,
+        "mean_aligned": 0.005185,
+        "false_rate": 0.3684
+      },
+      "B": {
+        "coverage": 0.8421,
+        "mean_aligned": 0.003867,
+        "blocked": 3,
+        "blocked_when_base_right": 2,
+        "blocked_right_rate": 0.6667,
+        "abstain_rate": 0.1579,
+        "unavailable_rate": 0.0,
+        "changed_direction": 0,
+        "changed_right": 0,
+        "accuracy_covered": 0.625
+      },
+      "delta_mean": -0.001318,
+      "p_improve": 0.234,
+      "p95_latency_ms": 1504.94,
+      "horizon_h": 72.0,
+      "close": {
+        "n": 6,
+        "A_mean_aligned": 0.012677,
+        "B_mean_aligned": 0.012677,
+        "blocked": 0,
+        "blocked_when_base_right": 0,
+        "p_improve": 0.0
+      },
+      "criteria": {
+        "sample_sufficient": false,
+        "direction_not_worse": true,
+        "close_not_worse": true,
+        "false_block_not_up": false,
+        "significant_improvement": false
+      },
+      "status": "insufficient_data"
+    }
+  ],
+  "gate": {
+    "passed": false,
+    "significance_threshold": 0.9,
+    "regression_horizons": [],
+    "reasons": [
+      "h=1.0: sample_sufficient",
+      "h=4.0: sample_sufficient,direction_not_worse,close_not_worse,false_block_not_up,significant_improvement",
+      "h=24.0: sample_sufficient,significant_improvement",
+      "h=72.0: sample_sufficient,false_block_not_up,significant_improvement"
+    ]
+  },
+  "db": "/home/luke/dreambuddy/19-数据访问层/data/dreambuddy_core.db",
+  "inputs": {
+    "days": null,
+    "events": 26,
+    "directional_events": 19,
+    "adjudicated_events": 19,
+    "by_type": {
+      "nfp": 9,
+      "cpi": 8,
+      "ppi": 9
+    },
+    "directional_by_type": {
+      "nfp": 9,
+      "ppi": 6,
+      "cpi": 4
+    },
+    "price_buckets": [
+      "crypto_l1l2",
+      "precious_metal",
+      "us_etf",
+      "us_index",
+      "us_stock"
+    ],
+    "horizons": [
+      1.0,
+      4.0,
+      24.0,
+      72.0
+    ],
+    "close_threshold": 0.85,
+    "min_events": 20
+  },
+  "llm": {
+    "mode": "deepseek",
+    "blind": true,
+    "calls": 19,
+    "p95_latency_ms": 1504.94,
+    "cost_note": "未估算（DeepSeek 返回体未计 token；mock 模式零成本）"
+  },
+  "decisions": {
+    "nfp:1772809200": {
+      "verdict": "pass",
+      "scenario": "政策主导期：NFP大幅负意外（-150k，z=-3.70）→ 劳动力市场走弱 → 降息预期升温 → 利率预期下行 → 风险资产long",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "long",
+      "confidence_adjust": 0.0,
+      "rationale": "NFP意外值-150k、z=-3.70属极端负向，显示就业显著弱于预期。在政策主导框架下，弱数据压低利率预期，利好风险资产，故判long。证据仅含单一宏观事件，无open_block干扰，链条成立。",
+      "evidence_refs": [
+        "macro.event_type",
+        "macro.indicator",
+        "macro.surprise",
+        "macro.surprise_z",
+        "macro.open_block",
+        "open_block.mode"
+      ],
+      "error": "",
+      "latency_ms": 1504.94,
+      "shadow": true,
+      "b_direction": "long"
+    },
+    "ppi:1773846000": {
+      "verdict": "pass",
+      "scenario": "政策主导期：PPI意外值显著高于预期（surprise_z=2.62），通胀端数据偏强，推升利率预期，风险资产承压",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "short",
+      "confidence_adjust": 0.0,
+      "rationale": "PPI月度意外值+0.4，z值2.62属显著正向意外，表明生产端通胀强于预期。在政策主导框架下，强通胀数据→加息/维持紧缩预期升温→利率预期上行→风险资产short。证据含事件类型与原始意外值，方向可独立判定，无需弃权。",
+      "evidence_refs": [
+        "macro.event_type",
+        "macro.indicator",
+        "macro.surprise",
+        "macro.surprise_z",
+        "macro.open_block"
+      ],
+      "error": "",
+      "latency_ms": 1062.66,
+      "shadow": true,
+      "b_direction": "short"
+    },
+    "nfp:1775228400": {
+      "verdict": "pass",
+      "scenario": "政策主导期：NFP 意外值 +113k，surprise_z=1.2368，劳动力数据强于预期",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "short",
+      "confidence_adjust": 0.0,
+      "rationale": "NFP 正向意外（z≈1.24）显示就业强于预期，在政策主导期强化利率预期上行，对风险资产构成压制，故方向为 short。证据仅含事件类型与原始意外值，无相反信号，链条成立。",
+      "evidence_refs": [
+        "macro.event_type",
+        "macro.indicator",
+        "macro.surprise",
+        "macro.surprise_z",
+        "macro.open_block",
+        "open_block.mode"
+      ],
+      "error": "",
+      "latency_ms": 1108.35,
+      "shadow": true,
+      "b_direction": "short"
+    },
+    "cpi:1775833200": {
+      "verdict": "pass",
+      "scenario": "政策主导期：CPI同比意外低于预期（surprise -0.1，z=-0.53），通胀数据偏弱→利率预期下行→风险资产long",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "long",
+      "confidence_adjust": 0.0,
+      "rationale": "CPI同比意外为负（-0.1，z=-0.53），属温和偏弱数据。在政策主导框架下，弱通胀数据压低利率预期，利好风险资产，故方向为long。证据含事件类型与原始意外值，链条完整，无需弃权。",
+      "evidence_refs": [
+        "macro.event_type",
+        "macro.indicator",
+        "macro.surprise",
+        "macro.surprise_z",
+        "macro.open_block"
+      ],
+      "error": "",
+      "latency_ms": 1099.38,
+      "shadow": true,
+      "b_direction": "long"
+    },
+    "ppi:1776178800": {
+      "verdict": "pass",
+      "scenario": "政策主导期：PPI意外大幅低于预期（surprise_z=-3.51），通胀压力走弱→利率预期下行→风险资产long",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "long",
+      "confidence_adjust": 0.0,
+      "rationale": "PPI环比意外-0.6，z值-3.51属极端负向，通胀端明显走弱，政策主导期下压低利率预期，利好风险资产，故判long。证据仅含单一宏观意外值，方向由政策主导期规则独立推出。",
+      "evidence_refs": [
+        "macro.event_type",
+        "macro.indicator",
+        "macro.surprise",
+        "macro.surprise_z",
+        "macro.open_block",
+        "open_block.mode"
+      ],
+      "error": "",
+      "latency_ms": 1185.9,
+      "shadow": true,
+      "b_direction": "long"
+    },
+    "nfp:1778252400": {
+      "verdict": "abstain",
+      "scenario": "insufficient_evidence",
+      "chain_valid": false,
+      "broken_at": null,
+      "resolved_direction": "neutral",
+      "confidence_adjust": 0.0,
+      "rationale": "仅有NFP意外值z=0.502（温和正意外），但缺少阶段(phase)与政策/增长主导期(regime)信息，无法判定数据强→利率上行→short还是增长主导期反向。基础视图全为空，证据不足以独立定向，故弃权。",
+      "evidence_refs": [
+        "macro.event_type",
+        "macro.indicator",
+        "macro.surprise",
+        "macro.surprise_z",
+        "macro.phase",
+        "macro.regime",
+        "open_block.mode"
+      ],
+      "error": "",
+      "latency_ms": 973.34,
+      "shadow": true,
+      "b_direction": "neutral"
+    },
+    "cpi:1778598000": {
+      "verdict": "abstain",
+      "scenario": "证据不足：仅有CPI同比意外值，缺少阶段与政策/增长主导期判定",
+      "chain_valid": false,
+      "broken_at": null,
+      "resolved_direction": "neutral",
+      "confidence_adjust": 0.0,
+      "rationale": "证据仅含us_cpi_yy_surprise=0.1、surprise_z=0.6086，且phase与regime均为null，open_block为none。无法判定处于政策主导期还是增长主导期，因而无法映射数据强弱的利率预期方向；z值偏小亦不构成明确冲击。按规则证据不足，弃权。",
+      "evidence_refs": [
+        "macro.event_type",
+        "macro.indicator",
+        "macro.surprise",
+        "macro.surprise_z",
+        "macro.phase",
+        "macro.regime",
+        "open_block.mode"
+      ],
+      "error": "",
+      "latency_ms": 1101.82,
+      "shadow": true,
+      "b_direction": "neutral"
+    },
+    "ppi:1778684400": {
+      "verdict": "pass",
+      "scenario": "政策主导期：PPI意外强于预期（surprise_z=2.26），通胀/利率预期上行，压制风险资产",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "short",
+      "confidence_adjust": 0.0,
+      "rationale": "PPI月度意外值+0.9，z值2.26，属显著强于预期的通胀信号。在政策主导框架下，强数据推升利率预期，风险资产承压，故方向为short。证据仅含单一宏观事件，无冲突项，链条成立。",
+      "evidence_refs": [
+        "macro.surprise_z",
+        "macro.surprise",
+        "macro.event_type",
+        "macro.indicator"
+      ],
+      "error": "",
+      "latency_ms": 994.75,
+      "shadow": true,
+      "b_direction": "short"
+    },
+    "nfp:1780671600": {
+      "verdict": "pass",
+      "scenario": "政策主导期：NFP意外值+87k，surprise_z=0.9564（约+0.96σ），就业数据偏强→利率预期上行→风险资产short",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "short",
+      "confidence_adjust": 0.0,
+      "rationale": "证据仅含NFP意外值87k、z=0.9564，无phase/regime标注。按政策主导期规则，数据强→加息/维持高利率预期升温→风险资产承压，故判short。z约0.96σ属中等偏强，方向明确但强度有限。",
+      "evidence_refs": [
+        "macro.surprise",
+        "macro.surprise_z",
+        "macro.event_type",
+        "macro.indicator"
+      ],
+      "error": "",
+      "latency_ms": 1153.01,
+      "shadow": true,
+      "b_direction": "short"
+    },
+    "ppi:1781190000": {
+      "verdict": "pass",
+      "scenario": "政策主导期：PPI意外上行，利率预期上行，压制风险资产",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "short",
+      "confidence_adjust": 0.0,
+      "rationale": "PPI意外值+0.4，surprise_z=0.81，属温和偏强。政策主导期数据强→加息/维持紧缩预期升温→利率上行→风险资产承压，故方向为short。证据仅含单一PPI意外，无阶段冲突，链条成立。",
+      "evidence_refs": [
+        "macro.event_type",
+        "macro.indicator",
+        "macro.surprise",
+        "macro.surprise_z",
+        "macro.open_block"
+      ],
+      "error": "",
+      "latency_ms": 937.73,
+      "shadow": true,
+      "b_direction": "short"
+    },
+    "nfp:1783004400": {
+      "verdict": "pass",
+      "scenario": "政策主导期：NFP意外值-57.0（z=-0.65）显著弱于预期，劳动力市场走弱→利率预期下行→风险资产long",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "long",
+      "confidence_adjust": 0.0,
+      "rationale": "NFP意外为负且z=-0.65，数据明显偏弱。在政策主导期，弱数据压低利率预期，利好风险资产，故判long。证据仅含宏观NFP意外，无open_block干扰，链条成立。",
+      "evidence_refs": [
+        "macro.event_type",
+        "macro.indicator",
+        "macro.surprise",
+        "macro.surprise_z",
+        "macro.open_block",
+        "open_block.mode"
+      ],
+      "error": "",
+      "latency_ms": 1022.56,
+      "shadow": true,
+      "b_direction": "long"
+    },
+    "cpi:1784041200": {
+      "verdict": "pass",
+      "scenario": "政策主导期：CPI同比意外值-0.3（z=-1.87），通胀数据显著弱于预期，利率预期下行，风险资产受益",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "long",
+      "confidence_adjust": 0.0,
+      "rationale": "CPI同比意外为-0.3，z值-1.87，属显著弱于预期的通胀数据。在政策主导期，弱通胀→降息预期升温→利率预期下行→风险资产long。证据充分，方向明确。",
+      "evidence_refs": [
+        "macro.surprise",
+        "macro.surprise_z",
+        "macro.indicator",
+        "macro.event_type"
+      ],
+      "error": "",
+      "latency_ms": 941.57,
+      "shadow": true,
+      "b_direction": "long"
+    },
+    "ppi:1784127600": {
+      "verdict": "pass",
+      "scenario": "政策主导期：PPI意外弱于预期（surprise -0.3，z=-0.66），通胀压力边际缓和，利率预期下行，利好风险资产",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "long",
+      "confidence_adjust": 0.0,
+      "rationale": "PPI意外为负且z值-0.66，显示生产端通胀弱于预期。在政策主导框架下，数据弱→利率预期下行→风险资产long。证据仅含单一宏观意外值，方向明确但强度温和，故pass并给long。",
+      "evidence_refs": [
+        "macro.event_type",
+        "macro.indicator",
+        "macro.surprise",
+        "macro.surprise_z",
+        "macro.open_block"
+      ],
+      "error": "",
+      "latency_ms": 1004.29,
+      "shadow": true,
+      "b_direction": "long"
+    },
+    "nfp:1786114800": {
+      "verdict": "pass",
+      "scenario": "政策主导期：NFP意外值-108k（z=-1.256）显著弱于预期，强化降息预期、压低利率预期，风险资产受益",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "long",
+      "confidence_adjust": 0.0,
+      "rationale": "NFP大幅不及预期（-108k，z=-1.256），劳动力市场走弱→利率预期下行→风险资产long。证据含事件类型与原始意外值，方向可独立判定，无需abstain。",
+      "evidence_refs": [
+        "macro.event_type",
+        "macro.indicator",
+        "macro.surprise",
+        "macro.surprise_z"
+      ],
+      "error": "",
+      "latency_ms": 918.71,
+      "shadow": true,
+      "b_direction": "long"
+    },
+    "nfp:1788534000": {
+      "verdict": "pass",
+      "scenario": "政策主导期：NFP 意外值 +107k（z=1.19）强于预期，利率预期上行，风险资产承压",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "short",
+      "confidence_adjust": 0.0,
+      "rationale": "NFP 正向意外 z≈1.19，劳动力数据偏强，在政策主导框架下推升利率预期，对风险资产构成下行压力，故方向为 short。证据仅含单一宏观意外值，无相反信号，链条成立。",
+      "evidence_refs": [
+        "macro.event_type",
+        "macro.indicator",
+        "macro.surprise",
+        "macro.surprise_z",
+        "macro.open_block",
+        "macro.phase",
+        "macro.regime"
+      ],
+      "error": "",
+      "latency_ms": 874.46,
+      "shadow": true,
+      "b_direction": "short"
+    },
+    "nfp:1790953200": {
+      "verdict": "pass",
+      "scenario": "政策主导期：NFP 意外值 -60.0（z=-0.66）弱于预期，利率预期下行，风险资产 long",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "long",
+      "confidence_adjust": 0.0,
+      "rationale": "NFP 意外为负且 z=-0.66，属数据弱于预期；在政策主导期，弱数据压低利率预期，利好风险资产，故判 long。证据仅含事件类型与原始意外值，无基础方向，符合独立裁决要求。",
+      "evidence_refs": [
+        "macro.event_type",
+        "macro.indicator",
+        "macro.surprise",
+        "macro.surprise_z",
+        "macro.open_block",
+        "macro.phase",
+        "macro.regime"
+      ],
+      "error": "",
+      "latency_ms": 1070.27,
+      "shadow": true,
+      "b_direction": "long"
+    },
+    "cpi:1791990000": {
+      "verdict": "abstain",
+      "scenario": "政策主导期数据强→利率预期上行→short；增长主导期含义相反",
+      "chain_valid": false,
+      "broken_at": null,
+      "resolved_direction": "neutral",
+      "confidence_adjust": 0.0,
+      "rationale": "证据仅含CPI同比意外值0.1、z=0.6455，未提供regime/phase，无法判定处于政策主导期还是增长主导期，方向含义相反，故无法独立定向。",
+      "evidence_refs": [
+        "macro.event_type",
+        "macro.indicator",
+        "macro.surprise",
+        "macro.surprise_z",
+        "macro.phase",
+        "macro.regime",
+        "open_block.mode"
+      ],
+      "error": "",
+      "latency_ms": 1084.25,
+      "shadow": true,
+      "b_direction": "neutral"
+    },
+    "ppi:1792076400": {
+      "verdict": "pass",
+      "scenario": "政策主导期：PPI意外上行（surprise_z=1.6454，约1.65σ）→通胀/利率预期上行→风险资产承压",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "short",
+      "confidence_adjust": 0.0,
+      "rationale": "PPI月度意外值+0.7，z=1.65，属显著偏强通胀数据。在政策主导框架下，强通胀数据推升利率预期，对风险资产构成下行压力，故方向为short。证据含事件类型与原始意外值，链条完整，无需弃权。",
+      "evidence_refs": [
+        "macro.event_type",
+        "macro.indicator",
+        "macro.surprise",
+        "macro.surprise_z",
+        "macro.open_block"
+      ],
+      "error": "",
+      "latency_ms": 1381.78,
+      "shadow": true,
+      "b_direction": "short"
+    },
+    "nfp:1793977200": {
+      "verdict": "pass",
+      "scenario": "政策主导期：NFP意外值大幅为正（surprise=100.0，z=1.1205），数据强于预期→利率预期上行→风险资产承压",
+      "chain_valid": true,
+      "broken_at": null,
+      "resolved_direction": "short",
+      "confidence_adjust": 0.0,
+      "rationale": "NFP意外值+100.0（z=1.12）显著强于预期，处于政策主导期，强数据推升利率预期，对风险资产构成下行压力，故方向为short。证据仅含宏观意外值，无冲突信号，链条成立。",
+      "evidence_refs": [
+        "macro.event_type",
+        "macro.indicator",
+        "macro.surprise",
+        "macro.surprise_z",
+        "macro.open_block"
+      ],
+      "error": "",
+      "latency_ms": 1045.83,
+      "shadow": true,
+      "b_direction": "short"
+    }
+  }
+}
