@@ -145,6 +145,8 @@ def query_latest_cftc_metrics(sub_category: str = "BTC_FUTURES_CME") -> dict | N
         if key > best_key:
             best_key = key
             best = metrics
+    if best is not None and not best.get("date"):
+        best["date"] = best_key[:10]
     return best
 
 

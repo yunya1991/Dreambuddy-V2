@@ -56,6 +56,25 @@ def test_query_latest_cftc_prefers_newest_metrics_date(tmp_path, monkeypatch):
     assert db_access.query_latest_cftc_metrics()["v"] == 2
 
 
+def test_query_latest_cftc_backfills_missing_date_from_timestamp(tmp_path, monkeypatch):
+    db_access = _load("db_access")
+    db = tmp_path / "dc.db"
+    _make_records_db(
+        db,
+        [
+            {
+                "source": "cftc_cot",
+                "ts": "2026-12-05T07:00:00Z",
+                "metrics": {"noncomm_net": 2956},
+            }
+        ],
+    )
+    monkeypatch.setenv("DATA_CENTER_BACKEND", "sqlite")
+    monkeypatch.setattr(db_access, "SQLITE_DB", str(db))
+
+    assert db_access.query_latest_cftc_metrics()["date"] == "2026-12-05"
+
+
 def test_fetch_cftc_btc_reads_canonical_without_network(monkeypatch):
     p3 = _load("p3_smart_money")
     canonical = {"noncomm_net": 123, "open_interest": 456, "date": "2026-12-01"}
