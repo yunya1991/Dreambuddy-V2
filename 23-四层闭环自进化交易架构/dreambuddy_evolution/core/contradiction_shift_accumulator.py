@@ -91,6 +91,7 @@ class ContradictionShiftAccumulator:
         self,
         structural_break: dict[str, Any] | None = None,
         degraded_mode: str | None = None,
+        persist: bool = True,
     ) -> dict[str, Any] | None:
         """
         检测主要矛盾是否发生转移（修正算法）.
@@ -201,7 +202,7 @@ class ContradictionShiftAccumulator:
         }
 
         # 落盘质变事件（TDD-PRE-003: 解决内存列表重启丢失问题）
-        if self._log_path is not None:
+        if persist and self._log_path is not None:
             try:
                 record = {
                     "timestamp": time.time(),
@@ -213,10 +214,12 @@ class ContradictionShiftAccumulator:
                     "shifted_to": result["shifted_to"],
                     "structural_break_type": break_type,
                 }
+                self._log_path.parent.mkdir(parents=True, exist_ok=True)
                 with self._log_path.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(record, ensure_ascii=False) + "\n")
             except Exception as e:
-                logger.debug("quality_change_log write failed: %s", e)
+                # 写失败必须 WARNING 可见（不得静默吞错），但不影响检测结果返回（FAIL-OPEN）
+                logger.warning("quality_change_log write failed (path=%s): %s", self._log_path, e)
 
         return result
 

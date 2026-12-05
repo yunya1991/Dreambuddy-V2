@@ -1,0 +1,30 @@
+command=python3 -m pytest -v --tb=short dreambuddy_evolution/tests/test_cv_pipeline_integration.py dreambuddy_evolution/tests/test_d1_dstar_alignment.py dreambuddy_evolution/tests/test_cross_validation_gate.py dreambuddy_evolution/tests/test_p1_sprt_q2.py dreambuddy_evolution/tests/test_contradiction_shift_accumulator_fixes.py dreambuddy_evolution/tests/test_replay_dstar_pipeline.py
+============================= test session starts ==============================
+platform darwin -- Python 3.12.7, pytest-8.4.2, pluggy-1.6.0
+rootdir: /Users/zhangjiangtao/WorkBuddy/dreambuddy-v2
+configfile: pyproject.toml
+plugins: anyio-4.12.1, mock-3.15.1, cov-7.1.0, langsmith-0.9.3, asyncio-1.2.0, timeout-2.4.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 40 items
+
+dreambuddy_evolution/tests/test_cv_pipeline_integration.py .......       [ 17%]
+dreambuddy_evolution/tests/test_d1_dstar_alignment.py ....               [ 27%]
+dreambuddy_evolution/tests/test_cross_validation_gate.py ..........      [ 52%]
+dreambuddy_evolution/tests/test_p1_sprt_q2.py .........                  [ 75%]
+dreambuddy_evolution/tests/test_contradiction_shift_accumulator_fixes.py . [ 77%]
+......                                                                   [ 92%]
+dreambuddy_evolution/tests/test_replay_dstar_pipeline.py ...             [100%]
+
+============================== 40 passed in 9.87s ==============================
+exit=0
+
+adjacent_regression_command=python3 -m pytest -q dreambuddy_evolution/tests/test_evolution_pipeline.py dreambuddy_evolution/tests/test_phase2_causal.py dreambuddy_evolution/tests/test_d1_dstar_alignment.py dreambuddy_evolution/tests/test_pipeline_integration.py
+adjacent_regression_result=79 passed, 1 failed
+exit=1
+failure=dreambuddy_evolution/tests/test_evolution_pipeline.py::TestPathDiscovery::test_fail_open_no_paths_returns_wait
+observed_failure=assert 'long' in ('WAIT', 'light_long', 'light_short')
+classification=pre-existing D1 semantics/test mismatch; the test prohibits full-position long while current ESS-aligned D1 permits it. No R1-R5 diff changes _apply_dstar_alignment or this test.
+
+lint_command=python3 -m ruff check <11 changed Python files>
+lint_result=All checks passed!
+lint_exit=0

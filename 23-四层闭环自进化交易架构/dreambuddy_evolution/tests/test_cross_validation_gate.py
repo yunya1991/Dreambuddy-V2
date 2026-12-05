@@ -145,6 +145,29 @@ def test_structural_break_score_uses_detected_flag_not_dict_truthiness():
     assert gate_plain._structural_break_score(payload) == 0.0
 
 
+def test_structural_break_requires_literal_boolean_true():
+    """字符串、整数及非布尔 detected 均为未知结构，不得按真值触发断裂."""
+    from dreambuddy_evolution.core.cross_validation_gate import CrossValidationGate
+
+    gate = CrossValidationGate()
+    falsey_contract_values = [
+        "false",
+        "true",
+        0,
+        1,
+        ["detected"],
+        {"detected": "false"},
+        {"detected": "true"},
+        {"detected": 1},
+        {"detected": None},
+    ]
+    for value in falsey_contract_values:
+        assert gate._structural_break_score({"market_form_shift": value}) == 0.0
+
+    assert gate._structural_break_score({"market_form_shift": True}) == 1.0
+    assert gate._structural_break_score({"market_form_shift": {"detected": True}}) == 1.0
+
+
 def test_sprt_switches_to_neutral_on_low_consistency():
     """单链路持续与 baseline 不一致 → SPRT accept_h1 → 中性且标记 no_reliable_link。"""
     from dreambuddy_evolution.core.cross_validation_gate import CrossValidationGate

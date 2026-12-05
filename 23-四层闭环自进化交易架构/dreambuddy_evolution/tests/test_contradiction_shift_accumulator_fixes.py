@@ -158,6 +158,67 @@ class TestQualityChangeLogPersistence:
 
         assert not log_path.exists(), "未质变时不应创建日志文件"
 
+    def test_quality_change_log_read_only_replay(self, tmp_path):
+        """persist=False 保留检测结果，但不得追加或触碰既有生产日志."""
+        from dreambuddy_evolution.core.contradiction_shift_accumulator import (
+            ContradictionShiftAccumulator,
+        )
+
+        log_path = tmp_path / "quality_change_log.jsonl"
+        original = b'{"existing":true}\n'
+        log_path.write_bytes(original)
+        before = log_path.stat().st_mtime_ns
+        acc = ContradictionShiftAccumulator(
+            persistence=5,
+            quality_change_log_path=str(log_path),
+        )
+        acc.record(_make_contradictions("technical", 0.8))
+        for _ in range(4):
+            acc.record(_make_contradictions("fundamental", 0.9, "bear"))
+
+        result = acc.detect_shift(
+            {"volatility_regime_shift": {"detected": True}},
+            persist=False,
+        )
+
+        assert result is not None
+        assert log_path.read_bytes() == original
+        assert log_path.stat().st_mtime_ns == before
+
+    def test_q1_readiness_consumes_real_quality_change_log(self, tmp_path, monkeypatch):
+        """readiness 必须直接消费积累器真实 schema，不得把 30 条事件读成空分布."""
+        from pathlib import Path
+        from runpy import run_path
+
+        import dreambuddy_evolution.core.contradiction_shift_accumulator as csa
+
+        script = Path(__file__).resolve().parents[2] / "scripts" / "cv_q1_readiness.py"
+        evaluate = run_path(str(script))["evaluate"]
+        clock = {"now": 1_700_000_000.0}
+        monkeypatch.setattr(csa.time, "time", lambda: clock["now"])
+        log_path = tmp_path / "quality_change_log.jsonl"
+        acc = csa.ContradictionShiftAccumulator(
+            persistence=2,
+            quality_change_log_path=str(log_path),
+        )
+        structural_break = {"volatility_regime_shift": {"detected": True}}
+        for day in range(30):
+            clock["now"] = 1_700_000_000.0 + day * 86400.0
+            acc.record(_make_contradictions("technical", 0.8))
+            acc.record(_make_contradictions("fundamental", 0.9, "bear"))
+            assert acc.detect_shift(structural_break) is not None
+
+        events = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+        report = evaluate(events)
+
+        assert report["n_events"] == 30
+        assert report["ready"] is True
+        assert report["days"] == 29.0
+        assert report["primary_dims"] == {"fundamental": 30}
+        assert report["recommended_threshold"] is not None
+        assert 3 <= report["recommended_threshold"] <= 20
+        assert "当前生产仍固定 persistence_threshold=5" in report["note"]
+
 
 class TestStructuralBreakThresholdDefault:
     """structural_break_threshold 临时默认 0.4."""

@@ -24,17 +24,23 @@ DEFAULT_OUT = ROOT / "data" / "cv_q1_readiness.json"
 
 def evaluate(events: list[dict]) -> dict:
     n = len(events)
-    ts = sorted(float(e.get("ts", 0) or 0) for e in events)
+    ts = sorted(float(e.get("timestamp") or e.get("ts", 0) or 0) for e in events)
     ts = [t for t in ts if t > 0]
     days = round((ts[-1] - ts[0]) / 86400.0, 2) if len(ts) >= 2 else 0.0
     gaps_h = [round((b - a) / 3600.0, 2) for a, b in zip(ts, ts[1:], strict=False)]
-    dims = Counter(str(e.get("trigger_dim") or e.get("primary_dim") or "") for e in events)
+    dims = Counter(
+        str(e.get("primary_dim_confirmed") or e.get("trigger_dim") or e.get("primary_dim") or "")
+        for e in events
+    )
     dims.pop("", None)
     ready = n >= 30
 
     # 保守建议：最近 20 次事件，阈值取“主维度频次”的 5 分位映射后 clip[3,20]
     window = events[-20:] if n >= 20 else events
-    wdims = Counter(str(e.get("trigger_dim") or e.get("primary_dim") or "") for e in window)
+    wdims = Counter(
+        str(e.get("primary_dim_confirmed") or e.get("trigger_dim") or e.get("primary_dim") or "")
+        for e in window
+    )
     wdims.pop("", None)
     recommended = None
     if ready and wdims:

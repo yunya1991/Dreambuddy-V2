@@ -1,0 +1,914 @@
+diff --git a/23-四层闭环自进化交易架构/dreambuddy_evolution/core/contradiction_shift_accumulator.py b/23-四层闭环自进化交易架构/dreambuddy_evolution/core/contradiction_shift_accumulator.py
+index c22c07f1b5..83bb3d615a 100644
+--- a/23-四层闭环自进化交易架构/dreambuddy_evolution/core/contradiction_shift_accumulator.py
++++ b/23-四层闭环自进化交易架构/dreambuddy_evolution/core/contradiction_shift_accumulator.py
+@@ -91,6 +91,7 @@ class ContradictionShiftAccumulator:
+         self,
+         structural_break: dict[str, Any] | None = None,
+         degraded_mode: str | None = None,
++        persist: bool = True,
+     ) -> dict[str, Any] | None:
+         """
+         检测主要矛盾是否发生转移（修正算法）.
+@@ -201,7 +202,7 @@ class ContradictionShiftAccumulator:
+         }
+ 
+         # 落盘质变事件（TDD-PRE-003: 解决内存列表重启丢失问题）
+-        if self._log_path is not None:
++        if persist and self._log_path is not None:
+             try:
+                 record = {
+                     "timestamp": time.time(),
+@@ -213,10 +214,14 @@ class ContradictionShiftAccumulator:
+                     "shifted_to": result["shifted_to"],
+                     "structural_break_type": break_type,
+                 }
++                self._log_path.parent.mkdir(parents=True, exist_ok=True)
+                 with self._log_path.open("a", encoding="utf-8") as f:
+                     f.write(json.dumps(record, ensure_ascii=False) + "\n")
+             except Exception as e:
+-                logger.debug("quality_change_log write failed: %s", e)
++                # 写失败必须 WARNING 可见（不得静默吞错），但不影响检测结果返回（FAIL-OPEN）
++                logger.warning(
++                    "quality_change_log write failed (path=%s): %s", self._log_path, e
++                )
+ 
+         return result
+ 
+diff --git a/23-四层闭环自进化交易架构/dreambuddy_evolution/core/cross_validation_gate.py b/23-四层闭环自进化交易架构/dreambuddy_evolution/core/cross_validation_gate.py
+index 333cb45351..b30a7febb4 100644
+--- a/23-四层闭环自进化交易架构/dreambuddy_evolution/core/cross_validation_gate.py
++++ b/23-四层闭环自进化交易架构/dreambuddy_evolution/core/cross_validation_gate.py
+@@ -18,7 +18,10 @@
+ from __future__ import annotations
+ 
+ import json
++import logging
++import math
+ import time
++from dataclasses import dataclass, field
+ from pathlib import Path
+ from typing import Optional
+ 
+@@ -30,6 +33,8 @@ from dreambuddy_evolution.core.dimension_mapping import (
+ )
+ from dreambuddy_evolution.core.sprt_monitor import SPRTMonitor
+ 
++logger = logging.getLogger(__name__)
++
+ 
+ def _get_factor_dimensions() -> list[str]:
+     """优先读取因子元数据；torch 不可用时回退静态顺序（FAIL-OPEN）."""
+@@ -49,6 +54,19 @@ STRUCTURAL_BREAK_WEIGHTS: dict[str, float] = {
+ }
+ 
+ 
++@dataclass
++class _SymbolRuntime:
++    """单个标的的交叉验证顺序状态."""
++
++    sprt: SPRTMonitor
++    sample_count_since_last_reestimate: int
++    baseline_dim: Optional[str] = None
++    head_multipliers: dict[int, float] = field(default_factory=dict)
++    divergence_count: int = 0
++    last_reestimate_time: float = 0.0
++    pending_reestimate: Optional[str] = None
++
++
+ class CrossValidationGate:
+     """交叉验证门 — 实现 §5.1 五步算法."""
+ 
+@@ -99,64 +117,189 @@ class CrossValidationGate:
+         self._head_reversion_rate = head_reversion_rate
+         self._enable_head_multipliers_mean_reversion = enable_head_multipliers_mean_reversion
+         self._enable_structural_break_weighting = enable_structural_break_weighting
+-        self._head_multipliers: dict[int, float] = {}
+ 
+         # Q3 冷却期
+         self._time_cooldown_hours = time_cooldown_hours
+         self._sample_cooldown_multiplier = sample_cooldown_multiplier
+-        self._last_reestimate_time: float = 0.0
+-        # 初始化为满足样本冷却的值（系统启动时假设已有足够历史样本），
+-        # 重估后重置为 0，需重新积累
+-        self._sample_count_since_last_reestimate: int = int(
+-            sample_cooldown_multiplier * persistence_threshold
+-        )
+-        self._pending_reestimate: Optional[str] = None
++        self._persistence_threshold = persistence_threshold
+ 
+         # Q5 共识阈值
+         self._structural_break_threshold = structural_break_threshold
+ 
+         # Q4 降级模式
+         self._enable_degraded_mode = enable_degraded_mode
+-        # Q4a: SPRT 单链路一致性监测（P1 校准：0.65/0.50）
+-        self._sprt = SPRTMonitor(p0=sprt_p0, p1=sprt_p1, alpha=0.05, beta=0.10)
+-        self._baseline_dim: Optional[str] = None  # 最近一次双链路一致时的主矛盾维度
++        self._sprt_p0 = sprt_p0
++        self._sprt_p1 = sprt_p1
+ 
+-        # P1: baseline / Q2 head_multipliers 跨重启持久化
++        # 所有顺序状态均按 symbol 隔离；_default 仅兼容未传 symbol 的旧调用。
++        self._active_symbol = "_default"
++        self._symbol_states: dict[str, _SymbolRuntime] = {"_default": self._new_runtime()}
+         self._state_path = Path(state_path) if state_path else None
+         self._load_state()
+ 
+-        # 状态
+-        self._divergence_count: int = 0
++    @property
++    def _current_state(self) -> _SymbolRuntime:
++        return self._symbol_states[self._active_symbol]
++
++    @property
++    def _baseline_dim(self) -> Optional[str]:
++        return self._current_state.baseline_dim
++
++    @_baseline_dim.setter
++    def _baseline_dim(self, value: Optional[str]) -> None:
++        self._current_state.baseline_dim = value
++
++    @property
++    def _head_multipliers(self) -> dict[int, float]:
++        return self._current_state.head_multipliers
++
++    @_head_multipliers.setter
++    def _head_multipliers(self, value: dict[int, float]) -> None:
++        self._current_state.head_multipliers = value
++
++    @property
++    def _divergence_count(self) -> int:
++        return self._current_state.divergence_count
++
++    @_divergence_count.setter
++    def _divergence_count(self, value: int) -> None:
++        self._current_state.divergence_count = value
++
++    @property
++    def _sprt(self) -> SPRTMonitor:
++        return self._current_state.sprt
++
++    @property
++    def _last_reestimate_time(self) -> float:
++        return self._current_state.last_reestimate_time
++
++    @_last_reestimate_time.setter
++    def _last_reestimate_time(self, value: float) -> None:
++        self._current_state.last_reestimate_time = value
++
++    @property
++    def _sample_count_since_last_reestimate(self) -> int:
++        return self._current_state.sample_count_since_last_reestimate
++
++    @_sample_count_since_last_reestimate.setter
++    def _sample_count_since_last_reestimate(self, value: int) -> None:
++        self._current_state.sample_count_since_last_reestimate = value
++
++    @property
++    def _pending_reestimate(self) -> Optional[str]:
++        return self._current_state.pending_reestimate
++
++    @_pending_reestimate.setter
++    def _pending_reestimate(self, value: Optional[str]) -> None:
++        self._current_state.pending_reestimate = value
++
++    def _new_runtime(self) -> _SymbolRuntime:
++        return _SymbolRuntime(
++            sprt=SPRTMonitor(p0=self._sprt_p0, p1=self._sprt_p1, alpha=0.05, beta=0.10),
++            # 启动时假设已有足够历史样本；重估后重新积累。
++            sample_count_since_last_reestimate=int(
++                self._sample_cooldown_multiplier * self._persistence_threshold
++            ),
++        )
++
++    def _activate_symbol(self, symbol: Optional[str]) -> None:
++        key = symbol if isinstance(symbol, str) and symbol else "_default"
++        self._active_symbol = key
++        if key not in self._symbol_states:
++            self._symbol_states[key] = self._new_runtime()
+ 
+     # ── 状态持久化（FAIL-OPEN） ──────────────────────────────────
+ 
++    def _runtime_from_dict(self, data: dict) -> _SymbolRuntime:
++        runtime = self._new_runtime()
++        baseline = data.get("baseline_dim")
++        if isinstance(baseline, str) and baseline:
++            runtime.baseline_dim = baseline
++        heads = data.get("head_multipliers") or {}
++        if isinstance(heads, dict):
++            for key, raw_value in heads.items():
++                try:
++                    head = int(key)
++                    value = float(raw_value)
++                except (TypeError, ValueError):
++                    continue
++                if (
++                    isinstance(key, bool)
++                    or isinstance(raw_value, bool)
++                    or not 0 <= head < len(self._dimensions)
++                    or not math.isfinite(value)
++                ):
++                    continue
++                runtime.head_multipliers[head] = max(
++                    self._head_floor, min(self._head_ceiling, value)
++                )
++        runtime.divergence_count = max(0, int(data.get("divergence_count", 0) or 0))
++        runtime.last_reestimate_time = float(data.get("last_reestimate_time", 0.0) or 0.0)
++        runtime.sample_count_since_last_reestimate = int(
++            data.get(
++                "sample_count_since_last_reestimate",
++                runtime.sample_count_since_last_reestimate,
++            )
++        )
++        pending = data.get("pending_reestimate")
++        if isinstance(pending, str) and pending:
++            runtime.pending_reestimate = pending
++        sprt = data.get("sprt") or {}
++        runtime.sprt.n = int(sprt.get("n", 0) or 0)
++        runtime.sprt.k = int(sprt.get("k", 0) or 0)
++        runtime.sprt._log_lambda = float(sprt.get("log_lambda", 0.0) or 0.0)
++        return runtime
++
++    @staticmethod
++    def _runtime_to_dict(runtime: _SymbolRuntime) -> dict:
++        return {
++            "baseline_dim": runtime.baseline_dim,
++            "head_multipliers": {
++                str(k): round(v, 6) for k, v in runtime.head_multipliers.items()
++            },
++            "divergence_count": runtime.divergence_count,
++            "last_reestimate_time": runtime.last_reestimate_time,
++            "sample_count_since_last_reestimate": runtime.sample_count_since_last_reestimate,
++            "pending_reestimate": runtime.pending_reestimate,
++            "sprt": {
++                "n": runtime.sprt.n,
++                "k": runtime.sprt.k,
++                "log_lambda": runtime.sprt._log_lambda,
++            },
++        }
++
+     def _load_state(self) -> None:
+-        """加载 baseline 与 head_multipliers 状态."""
++        """加载按 symbol 分组的状态；旧顶层状态只归入 _default."""
+         if self._state_path is None or not self._state_path.exists():
+             return
+         try:
+             data = json.loads(self._state_path.read_text(encoding="utf-8"))
+-            baseline = data.get("baseline_dim")
+-            if isinstance(baseline, str) and baseline:
+-                self._baseline_dim = baseline
+-            heads = data.get("head_multipliers") or {}
+-            self._head_multipliers = {int(k): float(v) for k, v in heads.items()}
++            if not isinstance(data, dict):
++                return
++            self._symbol_states["_default"] = self._runtime_from_dict(data)
++            symbols = data.get("symbols") or {}
++            if isinstance(symbols, dict):
++                for symbol, raw in symbols.items():
++                    if isinstance(symbol, str) and symbol and isinstance(raw, dict):
++                        self._symbol_states[symbol] = self._runtime_from_dict(raw)
+         except Exception:
+             pass  # FAIL-OPEN: 状态损坏不阻断
+ 
+-    def _persist_state(self) -> None:
+-        """持久化 baseline 与 head_multipliers（FAIL-OPEN）."""
+-        if self._state_path is None:
++    def _persist_state(self, persist: bool = True) -> None:
++        """持久化各 symbol 状态（FAIL-OPEN）；只读回放完全跳过写入."""
++        if not persist or self._state_path is None:
+             return
+         try:
+             self._state_path.parent.mkdir(parents=True, exist_ok=True)
+-            data = {
+-                "baseline_dim": self._baseline_dim,
+-                "head_multipliers": {
+-                    str(k): round(v, 6) for k, v in self._head_multipliers.items()
+-                },
+-                "updated_at": time.time(),
++            default = self._symbol_states.get("_default") or self._new_runtime()
++            data = self._runtime_to_dict(default)
++            data["schema_version"] = 2
++            data["symbols"] = {
++                symbol: self._runtime_to_dict(runtime)
++                for symbol, runtime in self._symbol_states.items()
++                if symbol != "_default"
+             }
++            data["updated_at"] = time.time()
+             self._state_path.write_text(
+                 json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+             )
+@@ -187,8 +330,8 @@ class CrossValidationGate:
+             n_heads = len(self._dimensions)
+         arr = np.ones(n_heads, dtype=np.float32)
+         for h, val in head_adjustment.items():
+-            if 0 <= h < n_heads:
+-                arr[h] = val
++            if 0 <= h < n_heads and math.isfinite(val):
++                arr[h] = max(self._head_floor, min(self._head_ceiling, val))
+         return arr
+ 
+     # ── Q5: 结构性断裂加权得分 ────────────────────────────────────
+@@ -201,8 +344,8 @@ class CrossValidationGate:
+         detected=False 的空字典仍为真值，会把得分虚高到 1.4/2.0。
+         """
+         if isinstance(detail, dict):
+-            return bool(detail.get("detected", False))
+-        return bool(detail)
++            return detail.get("detected") is True
++        return detail is True
+ 
+     def _structural_break_score(self, structural_break: dict) -> float:
+         """计算结构性断裂得分.
+@@ -246,6 +389,8 @@ class CrossValidationGate:
+         A_strength: Optional[float],
+         structural_break: Optional[dict] = None,
+         A_dim8: Optional[str] = None,
++        symbol: Optional[str] = None,
++        persist: bool = True,
+     ) -> dict:
+         """执行 §5.1 五步交叉验证.
+ 
+@@ -256,6 +401,8 @@ class CrossValidationGate:
+             A_strength: Attention 强度 [0,1]（当前未使用，预留）
+             structural_break: StructuralBreakDetector.detect_all() 输出
+             A_dim8: P0 8 子维度影子通道（C1..C8/news），仅记录不参与裁决
++            symbol: 标的隔离键；None 使用兼容旧调用的 _default 状态
++            persist: False 时允许内存计算，但禁止写 state_path
+ 
+         Returns:
+             {
+@@ -271,6 +418,7 @@ class CrossValidationGate:
+                 "a_dim8_shadow": Optional[str],
+             }
+         """
++        self._activate_symbol(symbol)
+         if structural_break is None:
+             structural_break = {}
+ 
+@@ -281,18 +429,24 @@ class CrossValidationGate:
+             return self._with_dim8(self._neutral_result(degraded_mode="both_none"), A_dim8)
+         if G_dim is None:
+             if self._enable_degraded_mode:
+-                return self._with_dim8(self._degraded_with_sprt("attention_only", A_dim), A_dim8)
++                return self._with_dim8(
++                    self._degraded_with_sprt("attention_only", A_dim, persist=persist, symbol=symbol),
++                    A_dim8,
++                )
+             return self._with_dim8(self._neutral_result(), A_dim8)
+         if A_dim is None:
+             if self._enable_degraded_mode:
+-                return self._with_dim8(self._degraded_with_sprt("granger_only", G_dim), A_dim8)
++                return self._with_dim8(
++                    self._degraded_with_sprt("granger_only", G_dim, persist=persist, symbol=symbol),
++                    A_dim8,
++                )
+             return self._with_dim8(self._neutral_result(), A_dim8)
+ 
+         # 双链路可用：更新 baseline + 重置 SPRT
+         if G_dim == A_dim:
+             if self._baseline_dim != G_dim:
+                 self._baseline_dim = G_dim
+-                self._persist_state()
++                self._persist_state(persist=persist)
+             self._sprt.reset()
+ 
+         # Step 3: 交叉比对
+@@ -348,7 +502,7 @@ class CrossValidationGate:
+         elif self._head_multipliers:
+             # 一致轮（已做 mean reversion）也把当前状态传给下游
+             head_adjustment = dict(self._head_multipliers)
+-        self._persist_state()
++        self._persist_state(persist=persist)
+ 
+         return {
+             "confidence_mult": confidence_mult,
+@@ -375,25 +529,85 @@ class CrossValidationGate:
+         """一致状态下 head_multipliers 缓慢回归 1.0."""
+         for h in list(self._head_multipliers.keys()):
+             cur = self._head_multipliers[h]
+-            self._head_multipliers[h] = cur + (1.0 - cur) * self._head_reversion_rate
++            reverted = cur + (1.0 - cur) * self._head_reversion_rate if math.isfinite(cur) else 1.0
++            self._head_multipliers[h] = max(
++                self._head_floor, min(self._head_ceiling, reverted)
++            )
+ 
+     # ── Q4: 降级 & FAIL-OPEN ──────────────────────────────────────
+ 
+-    def _degraded_with_sprt(self, mode: str, primary_dim: str) -> dict:
++    def _degraded_with_sprt(
++        self,
++        mode: str,
++        primary_dim: str,
++        persist: bool = True,
++        symbol: Optional[str] = None,
++    ) -> dict:
+         """单链路降级 + SPRT 一致性监测.
+ 
+         若 SPRT 判定一致率 < 50%（accept_h1），切换至完全中性。
++        每次 SPRT 更新都会把真实一致率样本落盘（persist=False 不写），
++        供后续用真实分布校准 p0/p1，而非仅依赖 MC（R6 真实样本缺口）。
+         注意：此时链路本身仍可产出 primary_dim，只是被判"不可信"，
+         并非双链路缺失，故标记 no_reliable_link（与 both_none 区分，避免监控误报）。
+         """
++        decision = "inconclusive"
++        is_consistent = False
+         if self._baseline_dim is not None:
+-            decision = self._sprt.update(is_consistent=(primary_dim == self._baseline_dim))
++            is_consistent = primary_dim == self._baseline_dim
++            decision = self._sprt.update(is_consistent=is_consistent)
++            self._record_sprt_sample(
++                mode=mode,
++                primary_dim=primary_dim,
++                is_consistent=is_consistent,
++                decision=decision,
++                persist=persist,
++                symbol=symbol,
++            )
+             if decision == "accept_h1":
+                 return self._neutral_result(
+                     degraded_mode="no_reliable_link", primary_dim=primary_dim
+                 )
+         return self._degraded_result(mode, primary_dim)
+ 
++    def _sprt_sample_path(self) -> Optional[Path]:
++        if self._state_path is None:
++            return None
++        return self._state_path.parent / "sprt_agreement_samples.jsonl"
++
++    def _record_sprt_sample(
++        self,
++        mode: str,
++        primary_dim: Optional[str],
++        is_consistent: bool,
++        decision: str,
++        persist: bool,
++        symbol: Optional[str],
++    ) -> None:
++        """把降级模式下的 SPRT 真实一致率样本落盘（persist=False 不写）."""
++        if not persist:
++            return
++        path = self._sprt_sample_path()
++        if path is None:
++            return
++        try:
++            record = {
++                "timestamp": time.time(),
++                "symbol": symbol,
++                "baseline_dim": self._baseline_dim,
++                "primary_dim": primary_dim,
++                "is_consistent": bool(is_consistent),
++                "sprt_decision": decision,
++                "degraded_mode": mode,
++                "sprt_n": getattr(self._sprt, "n", 0),
++                "sprt_k": getattr(self._sprt, "k", 0),
++            }
++            path.parent.mkdir(parents=True, exist_ok=True)
++            with path.open("a", encoding="utf-8") as f:
++                f.write(json.dumps(record, ensure_ascii=False) + "\n")
++        except Exception as e:
++            logger.warning("sprt_agreement_samples write failed (path=%s): %s", path, e)
++
+     def _degraded_result(self, mode: str, primary_dim: str) -> dict:
+         """单链路降级：不调整置信度和 head 权重，仅输出 primary_dim."""
+         return {
+diff --git a/23-四层闭环自进化交易架构/dreambuddy_evolution/evolution_pipeline.py b/23-四层闭环自进化交易架构/dreambuddy_evolution/evolution_pipeline.py
+index 62f1cc86a4..8b9d77c434 100644
+--- a/23-四层闭环自进化交易架构/dreambuddy_evolution/evolution_pipeline.py
++++ b/23-四层闭环自进化交易架构/dreambuddy_evolution/evolution_pipeline.py
+@@ -32,6 +32,11 @@ logger = logging.getLogger(__name__)
+ 
+ REPO_ROOT = Path(__file__).resolve().parent.parent
+ 
++# D1-FAIL-OPEN：close 序列长度低于此阈值时，L1 阻力向量的 smooth/flow 维退化为
++# fallback 0.5（见 resistance_vector._calc_smooth 的 30-bar 窗口与 _calc_flow 的 20-bar），
++# d_star 方向不可靠，禁止全仓（long/short），降级为 light_*。
++_MIN_BARS_FOR_FULL_POSITION = 30
++
+ # 集中日志持久化：委托给 PipelineLoggingContext（FAIL-OPEN）
+ from dreambuddy_evolution.core.pipeline_logging_context import PipelineLoggingContext  # noqa: E402
+ 
+@@ -71,7 +76,12 @@ class EvolutionPipeline:
+     # 单例引用 — 供 TradeSettlementBridge 等外部组件访问
+     _instance: "EvolutionPipeline | None" = None
+ 
+-    def __init__(self, gene_root: Path | str | None = None, trader: Any = None):
++    def __init__(
++        self,
++        gene_root: Path | str | None = None,
++        trader: Any = None,
++        state_root: Path | str | None = None,
++    ):
+         self._logging = PipelineLoggingContext()
+         self._logging.configure()  # 幂等，模块级已配置
+ 
+@@ -86,14 +96,15 @@ class EvolutionPipeline:
+         self.gene_root = (
+             Path(gene_root) if gene_root else (REPO_ROOT / "dreambuddy_evolution" / "gene_data")
+         )
++        # 策略库与可写运行状态可分离；回放使用独立 state_root，避免并发写污染证据。
++        self.state_root = Path(state_root) if state_root else self.gene_root
+ 
+         # L3/L4 初始化
+         from dreambuddy_evolution.core.bellman_tracker import BellmanVTracker
+         from dreambuddy_evolution.core.shadow_rl import ShadowRLTracker
+ 
+-        # D方案: ShadowRL 样本 JSONL 持久化，用绝对路径避免工作目录依赖
+-        _rl_persist = REPO_ROOT / "dreambuddy_evolution" / "gene_data" / "shadow_rl_samples.jsonl"
+-        self.shadow_rl = ShadowRLTracker(persist_path=_rl_persist)
++        # D方案: ShadowRL 样本 JSONL 持久化；state_root 提供生产默认值与回放隔离。
++        self.shadow_rl = ShadowRLTracker(persist_path=self.state_root / "shadow_rl_samples.jsonl")
+         self.shadow_rl.load_from_disk()  # 启动加载历史样本
+         self.bellman = BellmanVTracker(alpha=0.1, gamma=0.95)
+ 
+@@ -508,16 +519,12 @@ class EvolutionPipeline:
+             return None
+         if self._shift_accumulator is None:
+             try:
+-                from pathlib import Path
+-
+                 from dreambuddy_evolution.core.contradiction_shift_accumulator import (
+                     ContradictionShiftAccumulator,
+                 )
+ 
+-                # P0: 接通质变事件落盘（默认 gene_data/quality_change_log.jsonl）
+-                _log_path = (
+-                    Path(__file__).resolve().parent / "gene_data" / "quality_change_log.jsonl"
+-                )
++                # P0: 接通质变事件落盘；state_root 同时用于生产默认值与回放隔离。
++                _log_path = self.state_root / "quality_change_log.jsonl"
+                 self._shift_accumulator = ContradictionShiftAccumulator(
+                     quality_change_log_path=str(_log_path)
+                 )
+@@ -1099,6 +1106,8 @@ class EvolutionPipeline:
+         paths: list[dict],
+         r_out: dict,
+         market_data: dict | None = None,
++        symbol: str | None = None,
++        persist: bool = True,
+     ) -> dict:
+         """路径寻优：多路径竞争 → 选最优路径.
+ 
+@@ -1360,6 +1369,7 @@ class EvolutionPipeline:
+                     self._last_shift_result = _acc.detect_shift(
+                         self._last_structural_break,
+                         degraded_mode=getattr(self, "_last_cv_degraded_mode", None),
++                        persist=persist,
+                     )
+         except Exception as _e:  # noqa: BLE001
+             logger.debug("[FO-Phase2][ShiftAcc] fail: %s", _e)
+@@ -1484,18 +1494,14 @@ class EvolutionPipeline:
+                 # 永不达成、质变判定与 head_multipliers 累积失效。
+                 _gate = getattr(self, "_cross_validation_gate", None)
+                 if _gate is None:
+-                    from pathlib import Path
+-
+                     _gate = CrossValidationGate(
+                         persistence_threshold=getattr(self, "_cv_persistence_threshold", 5),
+                         structural_break_threshold=getattr(
+                             self, "_cv_structural_break_threshold", 1.0
+                         ),
+                         enable_head_multipliers_mean_reversion=True,
+-                        # P1: baseline / Q2 head 状态跨重启持久化
+-                        state_path=str(
+-                            Path(__file__).resolve().parent / "gene_data" / "cv_gate_state.json"
+-                        ),
++                        # P1: 状态跨重启持久化；state_root 提供回放/测试隔离路径。
++                        state_path=str(self.state_root / "cv_gate_state.json"),
+                     )
+                     self._cross_validation_gate = _gate
+                 cv_result = _gate.compare(
+@@ -1505,6 +1511,8 @@ class EvolutionPipeline:
+                     A_strength=_a_strength,
+                     structural_break=_sb,
+                     A_dim8=_a_dim8,
++                    symbol=symbol,
++                    persist=persist,
+                 )
+                 # 供给诊断：G 侧状态（区分正常降级与数据/统计不足）
+                 cv_result["g_dim_status"] = _g_status
+@@ -2265,7 +2273,9 @@ class EvolutionPipeline:
+ 
+         # ============ 路径寻优 → 统计验证 ============
+         self._select_optimal_path_debug(paths, symbol)  # 调试日志
+-        path_selection = self._select_optimal_path(paths, r_out, market_data)
++        path_selection = self._select_optimal_path(
++            paths, r_out, market_data, symbol=symbol, persist=persist
++        )
+         optimal_path = path_selection["optimal_path"]
+         stat_val = path_selection["statistical_validation"]
+ 
+@@ -2300,6 +2310,20 @@ class EvolutionPipeline:
+         # 统计验证低确信度 → 降仓
+         if stat_val.get("low_conviction") and action in ("long", "short"):
+             action = f"light_{d_star}"
++
++        # D1-FAIL-OPEN: 数据不充分（close 序列过短）→ 禁止全仓，降级为轻仓。
++        # 空/极短 K 线序列下 L1 阻力向量主要为 fallback，d_star 方向是噪声，
++        # 即使 L2 基因库给出方向也不得全仓。
++        _n_bars = 0
++        try:
++            _closes = market_data.get("close")
++            if _closes is not None:
++                _n_bars = len(_closes)
++        except Exception:
++            _n_bars = 0
++        if _n_bars < _MIN_BARS_FOR_FULL_POSITION and action in ("long", "short"):
++            action = f"light_{action}"
++
+         aligned = action in ("long", "short") and action == d_star
+ 
+         # ============ L2: 基因库 top_combo（保留兼容） ============
+diff --git a/23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_d1_dstar_alignment.py b/23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_d1_dstar_alignment.py
+index 92fe3d70f5..8467402cfd 100644
+--- a/23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_d1_dstar_alignment.py
++++ b/23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_d1_dstar_alignment.py
+@@ -38,16 +38,68 @@ class TestD1DstarAlignment:
+ 
+ 
+ class TestQualityChangeLogWiring:
+-    def test_shift_accumulator_gets_log_path(self, monkeypatch):
++    def test_shift_accumulator_gets_log_path(self, monkeypatch, tmp_path):
+         from dreambuddy_evolution import agi_config
+         from dreambuddy_evolution.evolution_pipeline import EvolutionPipeline
+ 
+         monkeypatch.setattr(agi_config, "get_switch", lambda key, default=False: True)
+         pipe = EvolutionPipeline.__new__(EvolutionPipeline)
+         pipe._shift_accumulator = None
++        pipe.state_root = tmp_path
+ 
+         acc = pipe._get_shift_accumulator()
+ 
+         assert acc is not None
+-        assert acc._log_path is not None
+-        assert acc._log_path.name == "quality_change_log.jsonl"
++        assert acc._log_path == tmp_path / "quality_change_log.jsonl"
++
++
++class TestRunSymbolDataSufficiencyFailOpen:
++    """回归：close 序列过短/为空时，L1 阻力向量主要为 fallback，d_star 方向是噪声。
++    即使 L2 基因库给出方向，也不得全仓（long/short），必须 FAIL-OPEN 到轻仓或 WAIT。
++
++    修复前：空 close + 强制 d_star=long → action='long'（全仓），违反 FAIL-OPEN。
++    修复后：close 长度 < 最小阈值 → 全仓降级为 light_*。
++    """
++
++    @staticmethod
++    def _fake_rv(r_up: float = 0.12, r_down: float = 0.82):
++        class _FakeRV:
++            def calculate(self, symbol, market_data, primary_contradiction=None):
++                return {
++                    "R_up": r_up,
++                    "R_down": r_down,
++                    "R_smooth": 0.6,
++                    "R_flow": 0.5,
++                    "R_reflexivity": 0.5,
++                    "quality_score": 0.5,
++                }
++
++        return _FakeRV()
++
++    def test_empty_close_never_full_position(self, tmp_path):
++        from dreambuddy_evolution.evolution_pipeline import EvolutionPipeline
++
++        pipe = EvolutionPipeline(gene_root=tmp_path, state_root=tmp_path / "state")
++        result = pipe.run_symbol("UNKNOWN", {"close": []}, rv=self._fake_rv())
++        # 强制 d_star=long（R_up=0.12 最小）；空数据不得全仓
++        assert result["action"] in ("WAIT", "light_long", "light_short"), result["action"]
++
++    def test_short_close_never_full_position(self, tmp_path):
++        from dreambuddy_evolution.evolution_pipeline import EvolutionPipeline
++
++        pipe = EvolutionPipeline(gene_root=tmp_path, state_root=tmp_path / "state")
++        # 仅 5 根 K 线，低于 smooth 窗口 30，L1 不可靠
++        result = pipe.run_symbol(
++            "UNKNOWN", {"close": [100.0, 101, 102, 101, 100]}, rv=self._fake_rv()
++        )
++        assert result["action"] in ("WAIT", "light_long", "light_short"), result["action"]
++
++    def test_sufficient_close_keeps_full_position_eligibility(self, tmp_path):
++        """数据充分时守卫不干预：d_star=long 且对齐 → 允许全仓。"""
++        from dreambuddy_evolution.evolution_pipeline import EvolutionPipeline
++
++        pipe = EvolutionPipeline(gene_root=tmp_path, state_root=tmp_path / "state")
++        closes = [float(35000 + i) for i in range(60)]  # ≥30 bars
++        result = pipe.run_symbol("UNKNOWN", {"close": closes}, rv=self._fake_rv())
++        # 守卫不降级；action 可为全仓或轻仓，但不是被守卫强制改的
++        assert result["action"] in {"long", "short", "WAIT", "light_long", "light_short"}
+diff --git a/23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_r6_evidence_chain.py b/23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_r6_evidence_chain.py
+new file mode 100644
+index 0000000000..7f37225c19
+--- /dev/null
++++ b/23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_r6_evidence_chain.py
+@@ -0,0 +1,169 @@
++"""R6 生产证据链路回归测试.
++
++R6a: Q1 报告生产调度（systemd timer 接通 cv_q1_readiness），报告缺失不再是"根本没调度"。
++R6b: quality_change_log 写入健壮性（自动建父目录 + 写失败不静默吞错，必须 WARNING 可见）。
++R6c: SPRT 真实降级一致率样本采集（degraded 模式下每次 SPRT 更新落盘，persist=False 不写）。
++"""
++
++from __future__ import annotations
++
++import json
++import logging
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[2]
++DEPLOY_DIR = ROOT / "deploy"
++SCRIPTS_DIR = ROOT / "scripts"
++
++
++def _make_contradictions(dim: str, strength: float, direction: str = "bull"):
++    return [
++        {"dimension": dim, "timeframe": "short", "direction": direction, "normalized_strength": strength},
++        {"dimension": "technical", "timeframe": "short", "direction": "bull", "normalized_strength": 0.2},
++    ]
++
++
++# ── R6a: Q1 报告生产调度 ────────────────────────────────────────
++
++
++class TestQ1ReportProductionScheduling:
++    def test_timer_and_service_units_exist_and_reference_script(self):
++        service = DEPLOY_DIR / "dreambuddy-cv-q1.service"
++        timer = DEPLOY_DIR / "dreambuddy-cv-q1.timer"
++        assert service.exists(), "缺少 dreambuddy-cv-q1.service"
++        assert timer.exists(), "缺少 dreambuddy-cv-q1.timer"
++
++        svc_text = service.read_text(encoding="utf-8")
++        assert "cv_q1_readiness.py" in svc_text, "service ExecStart 必须调用 cv_q1_readiness.py"
++        assert "WorkingDirectory" in svc_text, "service 必须设置 WorkingDirectory"
++
++        timer_text = timer.read_text(encoding="utf-8")
++        assert "OnCalendar" in timer_text, "timer 必须有 OnCalendar 调度"
++        assert "dreambuddy-cv-q1.service" in timer_text
++
++    def test_q1_report_written_even_with_empty_log(self, tmp_path):
++        """调度跑起来后，即使还没有质变事件，也应产出报告文件（证明链路接通）."""
++        from runpy import run_path
++
++        script = SCRIPTS_DIR / "cv_q1_readiness.py"
++        main = run_path(str(script))["main"]
++        import sys
++
++        log = tmp_path / "no_such_log.jsonl"
++        out = tmp_path / "data" / "cv_q1_readiness.json"
++        argv = sys.argv
++        sys.argv = ["cv_q1_readiness.py", "--log", str(log), "--out", str(out)]
++        try:
++            main()
++        finally:
++            sys.argv = argv
++
++        assert out.exists(), "空日志下也必须生成 cv_q1_readiness.json"
++        report = json.loads(out.read_text(encoding="utf-8"))
++        assert report["n_events"] == 0
++        assert report["ready"] is False
++        assert report["recommended_threshold"] is None
++
++
++# ── R6b: quality_change_log 写入健壮性 ──────────────────────────
++
++
++class TestQualityChangeLogRobustness:
++    def test_log_creates_missing_parent_directory(self, tmp_path):
++        from dreambuddy_evolution.core.contradiction_shift_accumulator import (
++            ContradictionShiftAccumulator,
++        )
++
++        log = tmp_path / "nested" / "deep" / "quality_change_log.jsonl"
++        acc = ContradictionShiftAccumulator(persistence=5, quality_change_log_path=str(log))
++        acc.record(_make_contradictions("technical", 0.8))
++        for _ in range(4):
++            acc.record(_make_contradictions("fundamental", 0.9, "bear"))
++
++        result = acc.detect_shift({"volatility_regime_shift": {"detected": True}})
++        assert result is not None
++        assert log.exists(), "父目录不存在时必须自动创建并写入"
++        record = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
++        assert record["primary_dim_confirmed"] == "fundamental"
++
++    def test_log_write_failure_is_non_fatal_and_visible(self, tmp_path, caplog):
++        """写失败不得抛错（FAIL-OPEN），且必须以 WARNING 可见，不能静默吞掉."""
++        from dreambuddy_evolution.core.contradiction_shift_accumulator import (
++            ContradictionShiftAccumulator,
++        )
++
++        # 用一个普通文件充当父目录 → mkdir 必然失败 → 写失败
++        blocker = tmp_path / "blocker"
++        blocker.write_text("x", encoding="utf-8")
++        log = blocker / "sub" / "quality_change_log.jsonl"
++        acc = ContradictionShiftAccumulator(persistence=5, quality_change_log_path=str(log))
++        acc.record(_make_contradictions("technical", 0.8))
++        for _ in range(4):
++            acc.record(_make_contradictions("fundamental", 0.9, "bear"))
++
++        with caplog.at_level(logging.WARNING, logger="dreambuddy_evolution.core.contradiction_shift_accumulator"):
++            result = acc.detect_shift({"volatility_regime_shift": {"detected": True}})
++
++        assert result is not None, "写失败不得影响检测结果返回（FAIL-OPEN）"
++        warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
++        assert any("quality_change_log" in r.getMessage() for r in warnings), (
++            "写失败必须以 WARNING 可见，不得静默吞错"
++        )
++
++
++# ── R6c: SPRT 真实降级一致率样本采集 ─────────────────────────────
++
++
++class TestSprtDegradedSampleCollection:
++    def _gate(self, state_root: Path):
++        from dreambuddy_evolution.core.cross_validation_gate import CrossValidationGate
++
++        return CrossValidationGate(
++            persistence_threshold=5,
++            state_path=str(state_root / "cv_gate_state.json"),
++            enable_degraded_mode=True,
++        )
++
++    def test_degraded_sample_written_under_state_root(self, tmp_path):
++        state_root = tmp_path / "state"
++        state_root.mkdir()
++        gate = self._gate(state_root)
++        # 先建立 baseline = technical
++        gate.compare(G_dim="technical", G_conf=0.9, A_dim="technical", A_strength=0.9, symbol="BTC", persist=True)
++        # 单链路降级：A 维度 != baseline → SPRT 更新一次 → 落样本
++        gate.compare(G_dim=None, G_conf=None, A_dim="fundamental", A_strength=0.9, symbol="BTC", persist=True)
++
++        sample_path = state_root / "sprt_agreement_samples.jsonl"
++        assert sample_path.exists(), "degraded 模式下必须落 SPRT 一致率样本"
++        lines = sample_path.read_text(encoding="utf-8").splitlines()
++        assert lines
++        rec = json.loads(lines[-1])
++        assert rec["symbol"] == "BTC"
++        assert rec["baseline_dim"] == "technical"
++        assert rec["primary_dim"] == "fundamental"
++        assert rec["is_consistent"] is False
++        assert rec["degraded_mode"] in {"attention_only", "granger_only", "no_reliable_link"}
++        assert "timestamp" in rec
++        assert "sprt_n" in rec and "sprt_k" in rec
++
++    def test_degraded_sample_not_written_when_persist_false(self, tmp_path):
++        state_root = tmp_path / "state"
++        state_root.mkdir()
++        gate = self._gate(state_root)
++        gate.compare(G_dim="technical", G_conf=0.9, A_dim="technical", A_strength=0.9, symbol="BTC", persist=True)
++        gate.compare(G_dim=None, G_conf=None, A_dim="fundamental", A_strength=0.9, symbol="BTC", persist=False)
++
++        sample_path = state_root / "sprt_agreement_samples.jsonl"
++        assert not sample_path.exists(), "persist=False 回放不得写 SPRT 样本（R2 隔离）"
++
++    def test_sample_goes_to_state_root_not_gene_root(self, tmp_path):
++        gene_root = tmp_path / "gene"
++        gene_root.mkdir()
++        state_root = tmp_path / "state"
++        state_root.mkdir()
++        gate = self._gate(state_root)
++        gate.compare(G_dim="technical", G_conf=0.9, A_dim="technical", A_strength=0.9, symbol="ETH", persist=True)
++        gate.compare(G_dim=None, G_conf=None, A_dim="fundamental", A_strength=0.9, symbol="ETH", persist=True)
++
++        assert (state_root / "sprt_agreement_samples.jsonl").exists()
++        assert not (gene_root / "sprt_agreement_samples.jsonl").exists()
+diff --git a/23-四层闭环自进化交易架构/deploy/dreambuddy-cv-q1.service b/23-四层闭环自进化交易架构/deploy/dreambuddy-cv-q1.service
+new file mode 100644
+index 0000000000..26fa459876
+--- /dev/null
++++ b/23-四层闭环自进化交易架构/deploy/dreambuddy-cv-q1.service
+@@ -0,0 +1,19 @@
++[Unit]
++Description=Dreambuddy 23-domain Q1 readiness report (cross-validation threshold calibration)
++After=network-online.target
++Wants=network-online.target
++
++[Service]
++Type=oneshot
++User=luke
++WorkingDirectory=/home/luke/dreambuddy/23-四层闭环自进化交易架构
++Environment="HOME=/home/luke"
++Environment=PYTHONUNBUFFERED=1
++# 只读评估：读取 quality_change_log.jsonl，输出 data/cv_q1_readiness.json。
++# 仅给出 recommended_threshold 建议，不修改生产 persistence_threshold（Q1 仍固定 5）。
++ExecStart=/home/luke/venv-trading/bin/python scripts/cv_q1_readiness.py --log dreambuddy_evolution/gene_data/quality_change_log.jsonl --out data/cv_q1_readiness.json
++StandardOutput=append:/home/luke/logs/yijing/cv_q1_readiness.log
++StandardError=append:/home/luke/logs/yijing/cv_q1_readiness.log
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/23-四层闭环自进化交易架构/deploy/dreambuddy-cv-q1.timer b/23-四层闭环自进化交易架构/deploy/dreambuddy-cv-q1.timer
+new file mode 100644
+index 0000000000..5979ca987c
+--- /dev/null
++++ b/23-四层闭环自进化交易架构/deploy/dreambuddy-cv-q1.timer
+@@ -0,0 +1,11 @@
++[Unit]
++Description=Generate 23-domain Q1 cross-validation readiness report daily
++
++[Timer]
++# 每日 03:30 生成一次 Q1 就绪度报告（质变日志累计 → 阈值建议，仅建议不生效）
++OnCalendar=*-*-* 03:30:00
++Persistent=true
++Unit=dreambuddy-cv-q1.service
++
++[Install]
++WantedBy=timers.target

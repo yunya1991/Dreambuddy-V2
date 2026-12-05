@@ -1,0 +1,16 @@
+command=PYTHONPATH=. python3 /tmp/verify_23_cv_r1_r5.py
+observed=R1 divergence_counts=(1, 1, 2) symbols=['BTC', 'ETH']
+observed=R4 loaded_heads={0: 2.0, 1: 0.1} downstream={0: 1.85, 1: 0.23500000000000001}
+observed=R5 invalid_scores=[0.0, 0.0, 0.0, 0.0, 0.0] valid_score=1.0
+observed=R3 n_events=30 days=29.0 primary_dims={'fundamental': 30} recommended=20
+observed=R2 origins=1 errors=0 persist=False state_files_created={'cv_gate_state.json': False, 'quality_change_log.jsonl': False, 'shadow_rl_samples.jsonl': False}
+observed=ALL_LOCAL_SYMPTOMS_PASS
+exit=0
+
+R6_cloud_readonly:
+observed=HEAD a3846d6836c852c34e7f11893738d2eee692de39
+observed=entry23 ActiveState=active ActiveEnterTimestamp=2026-12-05T03:17:18+08:00
+observed=cv_gate_state.json exists=true size=1378 mtime=2026-12-05T04:16:03+08:00
+observed=quality_change_log.jsonl exists=false
+observed=data/cv_q1_readiness.json exists=false
+observed=R6_PENDING_REAL_EVENTS

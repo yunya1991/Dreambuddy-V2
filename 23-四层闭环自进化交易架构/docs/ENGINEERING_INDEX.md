@@ -1,6 +1,6 @@
 # 23-四层闭环自进化交易架构 — 工程索引
 
-> **版本**: v1.8 | **更新日期**: 2026-12-04
+> **版本**: v1.12 | **更新日期**: 2026-12-05
 > **定位**: 模块级工程索引（L2），对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
 
 ---
@@ -13,7 +13,7 @@
 | 模块名称 | 四层闭环自进化交易架构 |
 | 核心职责 | 观察→推断→实验→反思→回馈四层闭环自进化交易策略 |
 | 主入口 | `dreambuddy_evolution/evolution_pipeline.py` (EvolutionPipeline)、`dreambuddy_evolution/engines/kline_event_handler.py` (KlineEventHandler) |
-| 依赖关系 | 上游：18 数据获取中心（`data_center.compat.market_compat.fetch_candles`）、OKX 行情、SentimentEngine、40 周期神经网络（`macro_constraint.v1` 宏观约束唯一权威，默认 shadow）、43 战略层（war_state/five_scores 信号，默认 shadow，不作约束来源）；执行：22 `TradeExecutionGateway`/`PositionLedger`；反馈：22 成交结果 → 23 `TradeSettlementBridge`。已与 11 域解耦（不 import、不写 11 路径） |
+| 依赖关系 | 上游：18 数据获取中心（`data_center.compat.market_compat.fetch_candles`）、OKX 行情、SentimentEngine、40 周期神经网络（`macro_constraint.v1` 宏观约束唯一权威，默认 shadow）、43 战略层（war_state/five_scores/position_band：优先读取的事实源之一；默认 role=shadow，不作硬约束；仅 `EVOLUTION_43_MACRO_MODE=live` 时参与约束，40 `macro_constraint.per_class_pct` 仍是唯一约束权威）；执行：22 `TradeExecutionGateway`/`PositionLedger`；反馈：22 成交结果 → 23 `TradeSettlementBridge`。已与 11 域解耦（不 import、不写 11 路径） |
 | 文档状态 | ✅完整（SPEC 4 份 + 文档四件套 + 案例库） |
 
 ---
@@ -24,7 +24,10 @@
 23-四层闭环自进化交易架构/
 ├── docs/                               # 文档目录
 │   ├── ENGINEERING_INDEX.md            # 本文件
-│   ├── TECHNICAL_DESIGN.md             # 技术设计
+│   ├── ARCH-20261204-23域设计架构与信号决策梳理.md # 最新架构基线 + 冲突裁决（§16）
+│   ├── TRADING_FRAMEWORK_AND_SIGNAL_FLOW.md # 交易主链 SSoT
+│   ├── RESULT-20261204-P0P1-生产推理回放基线.md # 生产/回放基线
+│   ├── TECHNICAL_DESIGN.md             # 技术设计（仅基因三层准入）
 │   ├── API_SPEC.md                     # 接口规格
 │   ├── CHANGELOG.md                    # 变更日志
 │   ├── SPEC-DimensionMoE-20261203.md   # 分维度专家重构方案（含 §8 施工清单）
@@ -103,7 +106,7 @@
 │   │   ├── strategy_genes/             # Layer 2 实盘基因（条件+动作+versions版本快照+audit_log）
 │   │   ├── strategy_combinations/      # 组合库+ESS评分
 │   │   └── schemas/                    # JSON Schema
-│   ├── tests/                          # 测试套件（52 文件，692 测试）
+│   ├── tests/                          # 测试套件（202 个 test_*.py，用例数按 pytest 收集为准）
 │   ├── evolution_pipeline.py           # 四层闭环pipeline编排器
 │   ├── weights.py                      # 权威权重唯一源
 │   └── alert_bridge.py                 # Lark告警桥接
@@ -113,7 +116,7 @@
 └── SPEC-趋势跟踪正金字塔与网格策略落地.md # 趋势跟踪+网格SPEC
 ```
 
-**代码统计**：`engines/` 42 个文件（含 3 个子包），`core/` 57 个，`adapters/` 25 个，`tests/` 155 个文件。
+**代码统计（2026-12-04 实测）**：`engines/` 58 个 `.py`（含子包），`core/` 82 个，`adapters/` 28 个，`tests/` 202 个 `test_*.py`。
 
 ---
 
@@ -230,10 +233,10 @@
 | N2 | L1 阻力向量 | `core/resistance_vector.py` `calculate` | `R_up/R_down/R_smooth/R_flow/R_reflexivity/quality_score` | `trace_id` |
 | N3 | 高阶因子调制 | `evolution_pipeline._apply_high_order_factors` | 调制后 R 向量 | `trace_id` |
 | N4 | 路径发现 | `_discover_paths` / `PathDiscoveryService` | `paths[]`、`path_scores`、`optimal_path` | `trace_id` |
-| N5 | 主矛盾识别 | `core/primary_contradiction_detector.py` | `primary_contradiction{dimension,direction,strength}` | `trace_id` + `path_info` 返回值 |
+| N5 | 主矛盾识别 | 生产：`core/contradiction_identifier.py` `identify`；事件检测器：`engines/primary_contradiction_detector.py`（默认关，单列，不属生产主链） | `primary_contradiction{dimension,direction,strength}` | `trace_id` + `path_info` 返回值 |
 | N6 | 矛盾 Transformer 交叉验证 | `core/cross_validation_gate.py` | `cross_validation{confidence_mult,shift_signal,divergence_count,degraded_mode}` | `trace_id` + `path_info` 返回值 |
 | N7 | 统计验证 | `_select_optimal_path` | `statistical_validation{validated,best_score,score_gap,low_conviction}` | `trace_id` |
-| N8 | d* 与动作决策 | `compute_d_star` + `aligned` | `d_star`、`action`、`tier`、`reason_category` | `trace_id` |
+| N8 | d* 与动作决策 | `compute_d_star` + `aligned`；生产路径 validated 时由 `engine_router` 覆盖为 full `long/short`，回放 `run_symbol` 在 `d_star=WAIT` 时覆盖为 `light_*` | `d_star`、`action`、`tier`、`reason_category`；进入 N10 由 `action` 决定，不是 `d_star` | `trace_id` |
 | N9 | L3/L4 记录 | `shadow_rl.record`、`bellman.td_update` | L3 样本、`l4_v` | `(symbol,ts)` |
 | N10 | 首个信号构造 | `engines/result_aggregator.py` → `build_entry_decision` | v1.2 信号、`decision_id #1`、payload 12 字段 | `chain_id` 起点 |
 | N11 | 23 闸门/定容/配额 | `execution/entry_loop.py` `_check_gates`/`_size` | `tier`、`u_open`、`notional_usdt`、拦截原因 | `chain_id` |
@@ -241,6 +244,16 @@
 | N13 | 发件箱状态机 | `execution/outbox.py` | `pending/submitting/submitted/filled/failed`、attempts | `decision_id` |
 | N14 | 22 网关 → 13 风控 → 下单 | `22/trade_execution_gateway.submit`、13 `PreTradeGate` | `ExecutionResult{ok,executed,reason_code,order_result}` | `decision_id` |
 | N15 | 回报/对账/反馈 | 成交回报 → `TradeSettlementBridge` → L3/L4 | `filled_sz/avg_px/pnl`、反馈样本 | `decision_id`→`order_id/fill_id` |
+
+#### 4.1.1 只读回放工具（N0–N8，跳过 N9）
+
+| 工具 | 入口 | 覆盖范围 | 说明 |
+|---|---|---|---|
+| d_star 完整链路回放 | `scripts/replay_dstar_pipeline.py` | N0–N8 | 走 `EvolutionPipeline.run_symbol`，记录多路径评分、`optimal_path`、`d_star`、`action`；**注意：`run_symbol` 与生产 `on_kline_close` 不等价**（Level0 时机、对齐对象、覆盖仓位不同，见 ARCH §12），不能把回放结果直接当生产证据 |
+| 模型门禁回放 | `scripts/oos_router_ab.py` | 模型代理面 | SDE 方向/MAE/Sharpe，非生产决策链 |
+| Shadow 回放 | `scripts/replay_shadow_backtest.py` | 历史 shadow | 消费既有 shadow 记录 |
+
+> 回放统一用 `run_symbol(persist=False)`：**不写 N9（ShadowRL/Bellman）**，不回写市场因子缓存；`persist=False` 已贯通 CrossValidationGate 与质变积累器。`replay_dstar_pipeline.py` 使用独立 `state_root`，与只读 `gene_root` 分离，回放目录下不创建 `cv_gate_state.json`、`quality_change_log.jsonl` 或 `shadow_rl_samples.jsonl`；`d_star` 口径必须用 `--wait-mode/--wait-margin` 对齐目标环境（云端 drop-in：`auto/0.15`）。
 
 ### 4.2 平仓链路 E0–E6
 
@@ -268,13 +281,15 @@ reflect()  →  learn()    →  feedback()
 CS一致性      ESS delta      ESS→下一轮
 ```
 
-### 4.4 四层 Pipeline（EvolutionPipeline.run_symbol）
+### 4.4 四层 Pipeline（生产 vs 回放）
 
-```
-L1 状态空间 → Level0 路径代价 → L2 策略匹配 → 【交叉识别：G_dim(过去) × A_dim(现在)】→ 对齐决策 → L3 Shadow-RL → L4 Bellman V(s)
-```
+**生产 `on_kline_close`**：`L1 → Level0 compute_d_star → N4 路径发现 → N5/N6/N7 _select_optimal_path → D1 默认按 ESS 第一策略方向对齐 → action → L3/L4`。
 
-> **交叉识别环节**（`_run_cross_validation`，在 `_select_optimal_path` 内执行）：
+**回放 `run_symbol`**：`L1 → N4 路径发现 → N5/N6/N7 _select_optimal_path → Level0 compute_d_star → D1 默认按 ESS 第一策略方向对齐 → action → L3/L4`。
+
+> 两条链的 Level0 时机仍不同，但**默认都不再按 optimal_path 覆盖 WAIT**；`enable_dstar_path_override=True` 才启用兼容覆盖。R1/R2 已在本地落地：`persist=False` 贯通 CrossValidationGate/质变积累器，门禁状态按 symbol 隔离，真实回放使用独立 `state_root` 实现零共享写入，见 [ARCH §16.5](./ARCH-20261204-23域设计架构与信号决策梳理.md#165-当前有效的剩余事项2026-12-05-代码复核)。历史链差异见 [ARCH §12](./ARCH-20261204-23域设计架构与信号决策梳理.md#12-简化架构-vs-生产链-vs-回放链2026-12-04-交叉验证)。
+>
+> **交叉识别环节**（不是 `_run_cross_validation` 方法，而是 `_select_optimal_path` 内的内联块）：
 > - **G_dim（过去）**：`GrangerPipelineAdapter` 从价格序列派生 3 维因子 → Granger 因果检验 → 过去主矛盾维度
 > - **A_dim（现在）**：`AttentionAggregator` 从 `NeuralSDE` cross-attention 权重聚合 → 现在主矛盾维度
 > - **CrossValidationGate**：一致→`confidence_mult × 1.15`；分歧→`× 0.9` + `divergence_count++`；分歧累计+结构断裂→`quality_change.detected`（矛盾转化）→ head_multipliers 调整
@@ -287,19 +302,19 @@ L1 状态空间 → Level0 路径代价 → L2 策略匹配 → 【交叉识别�
 | 文件 | 作用 | 关键参数 |
 |------|------|----------|
 | `weights.py` | 权威权重唯一源 | `WEIGHTS["ESS"]={H:0.4,S:0.4,N_ratio:0.2}`, `FALLBACK_VALUES={RI:0.29,...}` |
-| `kline_event_handler.py` | 三层仓位门槛 | `PROBE_THRESHOLD=0.40`, `STANDARD_THRESHOLD=0.55`, `TREND_THRESHOLD=0.70` |
+| `kline_event_handler.py` | 三层仓位门槛 | `PROBE_THRESHOLD=0.50`, `STANDARD_THRESHOLD=0.60`, `TREND_THRESHOLD=0.70`（代码实测；0.55 属 `get_ri_action` 的 RI 动作阈值，不是 tier） |
 | `ripple_engine.py` | 涟漪检测门槛 | `vol_ratio_threshold=2.0`, `liq_change_threshold=0.30` |
 | `reflection_scanner.py` | 反思学习门槛 | `MIN_WIN_RATE=0.55`, `MAX_HISTORY_DAYS=90` |
 | `trade_index_builder.py` | 索引库配置 | `CACHE_TTL=300`, `DISCOVERY_CACHE_TTL=3600`, `MAX_SCAN_DEPTH=5`；成交源为 22 `runtime/position_ledger.db` 的 `fills`（`close/reduce/reduce_only`） |
 | `adapters/subsystem_bridge.py` | 自产因子开关 | `EVOLUTION_INDIGENOUS_FACTORS`（默认 on） |
-| `deploy/dreambuddy-entry23.service` | 开仓进程 | `--interval 300 --pool-mode dynamic --scan-top 8`, `EVOLUTION_ENTRY23_ENABLED=on` |
+| `deploy/dreambuddy-entry23.service` | 开仓进程 | `--interval 600 --pool-mode dynamic --scan-top 10 --max-pool 10`, `EVOLUTION_ENTRY23_ENABLED=on` |
 | `deploy/dreambuddy-exit23.service` | 平仓进程 | `--interval 60`；每轮 SL/TP 补挂 + 22 对账 |
 
 ---
 
 ## 6. 测试体系
 
-**总计**：52 个测试文件，692 个测试用例，全部通过。
+**总计**：202 个 `test_*.py`（2026-12-04 实测）；用例数按 pytest 收集为准，不再沿用旧的 52 文件/692 用例口径。
 
 | 文件 | 测试内容 |
 |------|----------|
@@ -388,6 +403,17 @@ cd 23-四层闭环自进化交易架构 && python -m pytest dreambuddy_evolution
 | Phase5 元认知 | — | ✅ MetaCognitionGate/UncertaintyQuantifier 懒初始化接入 pipeline | **已解决** |
 | 23 依赖 11 域 | — | ✅ 已解耦：因子自产（`indigenous_factors.py`）、交易索引改读 22 账本、K 线路走 18；不 import 11 | **已解决**（2026-11-18） |
 | 11 `polling_trader` 内嵌 23 方法体 | 低 | `_check_evolution_kline_signal` 等已由 `YIJING_23_ENABLED` 默认关闭，方法体待云端稳定观察后物理删除 | **待清理** |
+| 回放链与生产链分裂/只读隔离 | **P1** | D1 默认行为已统一为 ESS 对齐，但 Level0 时机仍不同；`persist=False` 已贯通门禁/积累器，真实 replay 使用独立 `state_root`，三类状态文件零写入（ARCH §16.5 R2） | **只读隔离本地已闭环；链结构差异仍保留** |
+| `d_star` 路径覆盖 | — | D1 已落地：默认 ESS 对齐、`enable_dstar_path_override=False`；full/light_* 仅为显式开关下的兼容行为 | **默认行为已解决** |
+| Dominance promotion 证据 | P1 | 解析台账与 shadow report 已实现；尚需累积满足门槛的独立样本，不能把“有日志”当作“可 promote” | **样本累积中** |
+| wait 代价量纲/F4 语义 | P1 | D2 已决策保留 old，真实生产配置重测结论稳定；F4 三处口径仍不可横向比较，`auto/0.15` 需独立验证 | **D2 已闭环；F4 待样本** |
+| HJB `v_adjust` 恒 0 | — | D4 已上线 `normalize_total_cost=1-exp(-cost/H)`，全链传 `r_vector` | **已解决** |
+| Q5 结构断裂字典误判 | P2 | 只接受字面布尔 `True`；字符串、整数、列表及非布尔 `detected` 均按无断裂处理（ARCH §16.5 R5） | **本地已解决；生产生效归 R6** |
+| CrossValidationGate 状态作用域 | **P1** | baseline/head/divergence/SPRT/冷却状态按 symbol 隔离，schema v2 可重载；旧顶层混合状态不泄漏给具体标的（ARCH §16.5 R1） | **本地已解决；生产生效归 R6** |
+| Q2 状态恢复边界 | **P1** | 跨轮累积/重载/mean reversion 已生效；非法状态丢弃或 clamp，所有下游 head 限制在 `[0.1,2.0]`（ARCH §16.5 R4） | **本地已解决；生产生效归 R6** |
+| 质变日志/Q1 readiness | **P1** | 日志路径、审计字段与 Q1 schema 已对齐；R6 跟进接通写健壮性（写前建父目录、写失败 WARNING）+ Q1 报告调度（`deploy/dreambuddy-cv-q1.{service,timer}`）；30 条真实积累器日志测试通过；云端仍无真实事件/Q1 报告（ARCH §16.5 R3/R6） | **代码链路已接通；R6 生产验收待部署 + 真实事件** |
+| SPRT 真实降级一致率样本采集 | **P1** | 原 `_degraded_with_sprt` 只更新内存聚合量、不落地原始样本，无法用真实分布校准；现写 `state_root/sprt_agreement_samples.jsonl`，`persist=False` 与回放隔离（ARCH §16.5 R6） | **采集链路已接通；生产样本待部署 + 事件累积** |
+| D1 数据充分性 FAIL-OPEN 守卫 | **P1** | 空/短 close（<30 根）时阻力向量退化为 fallback 0.5、`d_star` 方向为噪声，原可触发全仓；现降级为 `light_*`，消除相邻回归 flaky（ARCH §16.5） | **本地已解决；相邻回归 flaky 已消除** |
 
 详见 [DEBT_INDEX.md](../../DEBT_INDEX.md)。
 
@@ -397,7 +423,9 @@ cd 23-四层闭环自进化交易架构 && python -m pytest dreambuddy_evolution
 
 | 目标 | 路径 |
 |------|------|
-| 技术设计 | [TECHNICAL_DESIGN.md](./TECHNICAL_DESIGN.md) |
+| 最新架构基线/冲突裁决 | [ARCH-20261204-23域设计架构与信号决策梳理.md](./ARCH-20261204-23域设计架构与信号决策梳理.md)（§16 为调研裁决；§16.5 记录 R1–R5 与 D1 守卫本地证据、R6 代码链路已接通与生产证据待部署） |
+| 交易主链 SSoT | [TRADING_FRAMEWORK_AND_SIGNAL_FLOW.md](./TRADING_FRAMEWORK_AND_SIGNAL_FLOW.md) |
+| 技术设计（仅基因准入） | [TECHNICAL_DESIGN.md](./TECHNICAL_DESIGN.md) |
 | 接口规格 | [API_SPEC.md](./API_SPEC.md) |
 | 变更日志 | [CHANGELOG.md](./CHANGELOG.md) |
 | 数据管线SPEC | [SPEC-数据管线打通与能力落地.md](../SPEC-数据管线打通与能力落地.md) |
@@ -414,5 +442,5 @@ cd 23-四层闭环自进化交易架构 && python -m pytest dreambuddy_evolution
 
 ---
 
-**文档版本**: v1.8
-**最后更新**: 2026-12-04
+**文档版本**: v1.12（2026-12-05：R6 证据链路接通——Q1 调度/日志健壮写/SPRT 样本采集；D1 数据充分性 FAIL-OPEN 守卫落地，相邻回归 flaky 消除；R6 生产真实证据待部署 + 事件累积，Q1 固定 5）
+**最后更新**: 2026-12-05

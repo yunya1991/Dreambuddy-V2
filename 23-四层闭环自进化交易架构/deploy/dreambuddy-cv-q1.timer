@@ -1,0 +1,11 @@
+[Unit]
+Description=Generate 23-domain Q1 cross-validation readiness report daily
+
+[Timer]
+# 每日 03:30 生成一次 Q1 就绪度报告（质变日志累计 → 阈值建议，仅建议不生效）
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+Unit=dreambuddy-cv-q1.service
+
+[Install]
+WantedBy=timers.target

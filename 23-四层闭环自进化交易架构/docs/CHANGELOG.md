@@ -1,7 +1,65 @@
 # 23-四层闭环自进化交易架构 — 变更日志
 
-> **版本**: v1.46 | **更新日期**: 2026-12-05
+> **版本**: v1.49 | **更新日期**: 2026-12-05
 > **定位**: 模块级变更日志，对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
+
+---
+
+## [v1.49] - 2026-12-05 (R6 证据链路接通 + D1 数据充分性 FAIL-OPEN 守卫)
+
+### 变更
+
+- **D1 数据充分性 FAIL-OPEN 守卫**：根因裁决——空/短 `close`（<30 根）时 L1 阻力向量 `_calc_smooth` 退化为 fallback 0.5，`d_star` 方向为噪声，却仍可经 ESS 对齐触发全仓 `long`。原相邻回归 `test_fail_open_no_paths_returns_wait` 是 **flaky 非确定性失败，并非断言口径错误**。`evolution_pipeline.run_symbol` 新增 `_MIN_BARS_FOR_FULL_POSITION = 30`：`len(close) < 30` 且 action∈{long,short} → 降级为 `light_*`；≥30 根数据的正常决策不受影响。
+- **R6a Q1 报告生产调度**：`scripts/cv_q1_readiness.py` 此前无任何生产 timer/service 调用，故 `data/cv_q1_readiness.json` 永不生成（不是数据缺失，是没接调度）。新增 `deploy/dreambuddy-cv-q1.service`（oneshot，仅给建议不改阈值）+ `deploy/dreambuddy-cv-q1.timer`（每日 03:30，Persistent=true）；脚本空日志也写出报告，证明调度跑通即有产物。
+- **R6b 质变日志写入健壮性**：`ContradictionShiftAccumulator.detect_shift` 写前 `mkdir(parents=True, exist_ok=True)`；写失败从静默 `logger.debug` 改为可见 `logger.warning`，但不影响检测结果返回（FAIL-OPEN）。
+- **R6c SPRT 真实降级一致率样本采集**：`CrossValidationGate._record_sprt_sample` 把每次降级模式 SPRT 更新写入 `state_root/sprt_agreement_samples.jsonl`（timestamp/symbol/baseline_dim/primary_dim/is_consistent/sprt_decision/degraded_mode/sprt_n/sprt_k）；`persist=False` 不写（R2 回放隔离）；写失败 WARNING 可见且 FAIL-OPEN。
+- 新增回归测试 `test_d1_dstar_alignment.py::TestRunSymbolDataSufficiencyFailOpen`（3 项）与 `test_r6_evidence_chain.py`（7 项，覆盖 Q1 调度/日志健壮/SPRT 样本采集）。
+
+### 验证与未闭环
+
+- TDD：D1 与 R6a/b/c 共 10 个用例先确认 RED 再转 GREEN；聚焦回归 **126 passed, exit=0**；原 flaky 用例修复后连续 12 次通过；ruff `All checks passed`；`git diff --check` 通过。
+- 五维验收包：`acceptance_bundles/20261205_r6_d1_followup/`（repro_after.log / test.log / fix.diff / acceptance_report.md），repro 末尾 `observed=ALL_REPRO_PASS`。
+- **R6 生产真实产物仍需部署 + 事件累积**：本次接通的是代码链路。云端当前运行旧代码，部署并启用 timer 后 `data/cv_q1_readiness.json` 才开始出现；质变日志与 SPRT 样本随生产运行累积。真实事件出现前，R6 生产验收不算完成。
+- **Q1 仍固定 `persistence_threshold=5`**：cv_q1_readiness 只输出 `recommended_threshold` 建议，不自动生效。
+- 文档同步：ARCH 升 v0.14、ENGINEERING_INDEX 升 v1.12。
+- 未改生产 DB，未 commit/push，未重启或部署。
+
+---
+
+## [v1.48] - 2026-12-05 (交叉验证 R1–R5 落地，R6 待真实事件)
+
+### 变更
+
+- **R1 多 symbol 隔离**：`CrossValidationGate.compare()` 新增 `symbol`，baseline/head/divergence/SPRT/冷却状态按标的分组；状态文件升级 schema v2。旧顶层混合状态仅用于无 symbol 的兼容调用，不泄漏给具体标的。
+- **R2 回放零写入**：`run_symbol → _select_optimal_path → compare/detect_shift` 全链传递 `persist=False`；新增独立 `state_root`，与只读策略库 `gene_root` 分离。真实 replay 1 origin、0 error，回放目录未创建 cv 状态、质变日志或 ShadowRL 样本。
+- **R3 Q1 schema**：readiness 以生产者 `timestamp/primary_dim_confirmed` 为主字段并兼容旧字段；30 条真实积累器日志测试得到 `days=29`、维度分布与非空建议。生产仍固定 `persistence_threshold=5`。
+- **R4/R5 边界**：head 状态逐条丢弃非法 key 与 NaN/Inf，负数/超界 clamp 到 `[0.1,2.0]`，mean reversion 与下游数组再次限幅；结构断裂仅接受字面布尔 `True`，字符串、整数、list 和非布尔 `detected` 均判 False。
+- **文档同步**：ARCH 升 v0.13、TRADING 升 v1.5、ENGINEERING_INDEX 升 v1.11。
+
+### 验证与未闭环
+
+- TDD：R1/R2 首轮 6 个 RED；R3、R4、R5 及独立状态路径分别确认 RED 后转 GREEN。最终聚焦 **40 passed, exit=0**；ruff `All checks passed`。
+- 验收包：`acceptance_bundles/20261205_cv_state_replay_r1_r6/`（repro_after.log / test.log / fix.diff / acceptance_report.md）。
+- **R6 未完成生产验收**：云端 HEAD=`a3846d6836c8`，entry23 active，`cv_gate_state.json` 于 04:16:03 更新；真实质变日志与 Q1 报告仍不存在。文件缺失不等于故障，也不等于验收通过。
+- **既有回归红旗**：相邻 80 项为 79 passed/1 failed；`test_fail_open_no_paths_returns_wait` 仍禁止全仓 long，与当前 D1 ESS 对齐规则冲突。本次未改 D1 规则或该测试，需单独裁决。
+- 未改生产 DB，未 commit/push，未重启或部署。
+
+---
+
+## [v1.47] - 2026-12-05 (技术文档对齐交叉验证剩余事项，纯文档)
+
+### 文档
+
+- **ARCH 升 v0.12**：修正“P0/P1 已全部完成”的过度表述；§16.4 将 Q5、质变日志、SPRT、Q2、Q1 拆为“核心代码落地 / 统计验证 / 生产验收”状态。
+- 新增 **ARCH §16.5 当前有效剩余清单**：
+  - R1：Q2/SPRT baseline/head 状态缺少 symbol 隔离，动态池多标的存在串扰；
+  - R2：`persist=False` 未贯穿门禁/质变积累器写入，回放与生产状态待隔离；
+  - R3：Q1 消费者读取 `ts/trigger_dim/primary_dim`，生产者写 `timestamp/primary_dim_confirmed`，真实 schema 下会出现 ready=True 但 recommended_threshold=None；
+  - R4：Q2 损坏/NaN/Inf/越界状态未校验；R5：Q5 字符串等未知输入未严格 fail-closed；
+  - R6：云端已有 `cv_gate_state.json` 更新证据，但尚无真实质变日志/Q1 报告与 SPRT 生产一致率分布。
+- **TRADING 升 v1.4**：D1 默认恢复 `d_star` 与 ESS 第一策略方向对齐，路径覆盖默认关闭；full/light_* 仅为显式开关下的兼容行为。
+- **ENGINEERING_INDEX 升 v1.10**：技术债务对齐 D1/D2/D4 已落地状态与 R1–R6 当前遗留；entry23 参数同步为 interval=600、scan-top=10、max-pool=10。
+- 本轮**只改文档，不改代码**。复核证据：Q5 原症状消失；28 项相关测试 + 4 项无副作用集成测试 exit=0；Q2 多周期/重载/回归有效；SPRT 新参数 MC 改善但不替代真实样本校准。
 
 ---
 

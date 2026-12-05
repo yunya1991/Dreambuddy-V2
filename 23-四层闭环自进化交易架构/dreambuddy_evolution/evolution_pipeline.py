@@ -32,6 +32,11 @@ logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+# D1-FAIL-OPEN：close 序列长度低于此阈值时，L1 阻力向量的 smooth/flow 维退化为
+# fallback 0.5（见 resistance_vector._calc_smooth 的 30-bar 窗口与 _calc_flow 的 20-bar），
+# d_star 方向不可靠，禁止全仓（long/short），降级为 light_*。
+_MIN_BARS_FOR_FULL_POSITION = 30
+
 # 集中日志持久化：委托给 PipelineLoggingContext（FAIL-OPEN）
 from dreambuddy_evolution.core.pipeline_logging_context import PipelineLoggingContext  # noqa: E402
 
@@ -71,7 +76,12 @@ class EvolutionPipeline:
     # 单例引用 — 供 TradeSettlementBridge 等外部组件访问
     _instance: "EvolutionPipeline | None" = None
 
-    def __init__(self, gene_root: Path | str | None = None, trader: Any = None):
+    def __init__(
+        self,
+        gene_root: Path | str | None = None,
+        trader: Any = None,
+        state_root: Path | str | None = None,
+    ):
         self._logging = PipelineLoggingContext()
         self._logging.configure()  # 幂等，模块级已配置
 
@@ -86,14 +96,15 @@ class EvolutionPipeline:
         self.gene_root = (
             Path(gene_root) if gene_root else (REPO_ROOT / "dreambuddy_evolution" / "gene_data")
         )
+        # 策略库与可写运行状态可分离；回放使用独立 state_root，避免并发写污染证据。
+        self.state_root = Path(state_root) if state_root else self.gene_root
 
         # L3/L4 初始化
         from dreambuddy_evolution.core.bellman_tracker import BellmanVTracker
         from dreambuddy_evolution.core.shadow_rl import ShadowRLTracker
 
-        # D方案: ShadowRL 样本 JSONL 持久化，用绝对路径避免工作目录依赖
-        _rl_persist = REPO_ROOT / "dreambuddy_evolution" / "gene_data" / "shadow_rl_samples.jsonl"
-        self.shadow_rl = ShadowRLTracker(persist_path=_rl_persist)
+        # D方案: ShadowRL 样本 JSONL 持久化；state_root 提供生产默认值与回放隔离。
+        self.shadow_rl = ShadowRLTracker(persist_path=self.state_root / "shadow_rl_samples.jsonl")
         self.shadow_rl.load_from_disk()  # 启动加载历史样本
         self.bellman = BellmanVTracker(alpha=0.1, gamma=0.95)
 
@@ -508,16 +519,12 @@ class EvolutionPipeline:
             return None
         if self._shift_accumulator is None:
             try:
-                from pathlib import Path
-
                 from dreambuddy_evolution.core.contradiction_shift_accumulator import (
                     ContradictionShiftAccumulator,
                 )
 
-                # P0: 接通质变事件落盘（默认 gene_data/quality_change_log.jsonl）
-                _log_path = (
-                    Path(__file__).resolve().parent / "gene_data" / "quality_change_log.jsonl"
-                )
+                # P0: 接通质变事件落盘；state_root 同时用于生产默认值与回放隔离。
+                _log_path = self.state_root / "quality_change_log.jsonl"
                 self._shift_accumulator = ContradictionShiftAccumulator(
                     quality_change_log_path=str(_log_path)
                 )
@@ -1099,6 +1106,8 @@ class EvolutionPipeline:
         paths: list[dict],
         r_out: dict,
         market_data: dict | None = None,
+        symbol: str | None = None,
+        persist: bool = True,
     ) -> dict:
         """路径寻优：多路径竞争 → 选最优路径.
 
@@ -1360,6 +1369,7 @@ class EvolutionPipeline:
                     self._last_shift_result = _acc.detect_shift(
                         self._last_structural_break,
                         degraded_mode=getattr(self, "_last_cv_degraded_mode", None),
+                        persist=persist,
                     )
         except Exception as _e:  # noqa: BLE001
             logger.debug("[FO-Phase2][ShiftAcc] fail: %s", _e)
@@ -1484,18 +1494,14 @@ class EvolutionPipeline:
                 # 永不达成、质变判定与 head_multipliers 累积失效。
                 _gate = getattr(self, "_cross_validation_gate", None)
                 if _gate is None:
-                    from pathlib import Path
-
                     _gate = CrossValidationGate(
                         persistence_threshold=getattr(self, "_cv_persistence_threshold", 5),
                         structural_break_threshold=getattr(
                             self, "_cv_structural_break_threshold", 1.0
                         ),
                         enable_head_multipliers_mean_reversion=True,
-                        # P1: baseline / Q2 head 状态跨重启持久化
-                        state_path=str(
-                            Path(__file__).resolve().parent / "gene_data" / "cv_gate_state.json"
-                        ),
+                        # P1: 状态跨重启持久化；state_root 提供回放/测试隔离路径。
+                        state_path=str(self.state_root / "cv_gate_state.json"),
                     )
                     self._cross_validation_gate = _gate
                 cv_result = _gate.compare(
@@ -1505,6 +1511,8 @@ class EvolutionPipeline:
                     A_strength=_a_strength,
                     structural_break=_sb,
                     A_dim8=_a_dim8,
+                    symbol=symbol,
+                    persist=persist,
                 )
                 # 供给诊断：G 侧状态（区分正常降级与数据/统计不足）
                 cv_result["g_dim_status"] = _g_status
@@ -2265,7 +2273,9 @@ class EvolutionPipeline:
 
         # ============ 路径寻优 → 统计验证 ============
         self._select_optimal_path_debug(paths, symbol)  # 调试日志
-        path_selection = self._select_optimal_path(paths, r_out, market_data)
+        path_selection = self._select_optimal_path(
+            paths, r_out, market_data, symbol=symbol, persist=persist
+        )
         optimal_path = path_selection["optimal_path"]
         stat_val = path_selection["statistical_validation"]
 
@@ -2300,6 +2310,20 @@ class EvolutionPipeline:
         # 统计验证低确信度 → 降仓
         if stat_val.get("low_conviction") and action in ("long", "short"):
             action = f"light_{d_star}"
+
+        # D1-FAIL-OPEN: 数据不充分（close 序列过短）→ 禁止全仓，降级为轻仓。
+        # 空/极短 K 线序列下 L1 阻力向量主要为 fallback，d_star 方向是噪声，
+        # 即使 L2 基因库给出方向也不得全仓。
+        _n_bars = 0
+        try:
+            _closes = market_data.get("close")
+            if _closes is not None:
+                _n_bars = len(_closes)
+        except Exception:
+            _n_bars = 0
+        if _n_bars < _MIN_BARS_FOR_FULL_POSITION and action in ("long", "short"):
+            action = f"light_{action}"
+
         aligned = action in ("long", "short") and action == d_star
 
         # ============ L2: 基因库 top_combo（保留兼容） ============

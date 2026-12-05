@@ -297,6 +297,81 @@ class TestEvolutionPipeline:
         assert pipe.shadow_rl.sample_count() >= 1
         assert pipe.bellman.get_v("BTC") != 0.0  # 已更新
 
+    def test_TR_EP_04b_persist_false_skips_l3_l4(
+        self, rv, mock_market_data, gene_root, monkeypatch
+    ):
+        """persist=False 只读回放：不得写 ShadowRL / Bellman."""
+        from dreambuddy_evolution.evolution_pipeline import EvolutionPipeline
+
+        pipe = EvolutionPipeline(gene_root=gene_root)
+        calls = {"record": 0, "td": 0}
+        monkeypatch.setattr(
+            pipe.shadow_rl,
+            "record",
+            lambda *a, **k: calls.__setitem__("record", calls["record"] + 1),
+        )
+        monkeypatch.setattr(
+            pipe.bellman, "td_update", lambda *a, **k: calls.__setitem__("td", calls["td"] + 1)
+        )
+
+        pipe.run_symbol("BTC", mock_market_data, rv=rv, persist=False)
+        assert calls == {"record": 0, "td": 0}
+
+        pipe.run_symbol("BTC", mock_market_data, rv=rv, persist=True)
+        assert calls == {"record": 1, "td": 1}
+
+    def test_TR_EP_04c_path_return_mode_horizon(self, gene_root, monkeypatch):
+        """P1-c：horizon 模式把年化收益换算到 20h，neutral 归零；legacy 不变."""
+        from dreambuddy_evolution.evolution_pipeline import EvolutionPipeline
+
+        pipe = EvolutionPipeline(gene_root=gene_root)
+
+        def _paths():
+            return [
+                {
+                    "path_id": "l2",
+                    "source": "l2_gene",
+                    "direction": "long",
+                    "expected_return": 0.3,
+                    "confidence": 1.0,
+                    "resistance": 0.0,
+                    "metadata": {"ess": 1.0},
+                },
+                {
+                    "path_id": "dr",
+                    "source": "deep_reasoning",
+                    "direction": "long",
+                    "expected_return": 0.006,
+                    "confidence": 1.0,
+                    "resistance": 0.0,
+                    "metadata": {"return_basis": "horizon"},
+                },
+                {
+                    "path_id": "neu",
+                    "source": "l2_gene",
+                    "direction": "neutral",
+                    "expected_return": 0.3,
+                    "confidence": 1.0,
+                    "resistance": 0.0,
+                    "metadata": {"ess": 1.0},
+                },
+            ]
+
+        monkeypatch.setenv("EVOLUTION_PATH_RETURN_MODE", "legacy")
+        legacy = pipe._normalize_path_returns(_paths())
+        assert legacy[0]["expected_return"] == 0.3
+        assert pipe._path_return_scale() == 1.0
+
+        monkeypatch.setenv("EVOLUTION_PATH_RETURN_MODE", "horizon")
+        monkeypatch.setenv("EVOLUTION_DECISION_HORIZON", "20")
+        scaled = pipe._normalize_path_returns(_paths())
+        assert abs(scaled[0]["expected_return"] - 0.3 * 20 / 8760) < 1e-12
+        assert scaled[1]["expected_return"] == 0.006
+        assert scaled[2]["expected_return"] == 0.0
+        assert abs(pipe._path_return_scale() - 20 / 8760) < 1e-12
+        # 换算后 dr 分数必须高于 l2_gene（旧口径下相反）
+        assert scaled[1]["expected_return"] > scaled[0]["expected_return"]
+
     def test_TR_EP_05_fail_open_never_crash(self, gene_root):
         """市场数据全空 → 仍不崩，输出合法 action"""
         from dreambuddy_evolution.core.resistance_vector import ResistanceVector

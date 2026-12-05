@@ -1,0 +1,19 @@
+[Unit]
+Description=Dreambuddy 23-domain Q1 readiness report (cross-validation threshold calibration)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=luke
+WorkingDirectory=/home/luke/dreambuddy/23-四层闭环自进化交易架构
+Environment="HOME=/home/luke"
+Environment=PYTHONUNBUFFERED=1
+# 只读评估：读取 quality_change_log.jsonl，输出 data/cv_q1_readiness.json。
+# 仅给出 recommended_threshold 建议，不修改生产 persistence_threshold（Q1 仍固定 5）。
+ExecStart=/home/luke/venv-trading/bin/python scripts/cv_q1_readiness.py --log dreambuddy_evolution/gene_data/quality_change_log.jsonl --out data/cv_q1_readiness.json
+StandardOutput=append:/home/luke/logs/yijing/cv_q1_readiness.log
+StandardError=append:/home/luke/logs/yijing/cv_q1_readiness.log
+
+[Install]
+WantedBy=multi-user.target

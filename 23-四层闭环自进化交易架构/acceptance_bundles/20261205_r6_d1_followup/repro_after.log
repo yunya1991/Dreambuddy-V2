@@ -1,0 +1,10 @@
+observed=D1 empty_close_action=light_long (must not be long/short)
+observed=D1 short_close_action=light_long (must not be long/short)
+observed=D1 sufficient_action=light_long (guard must not force-downgrade)
+observed=R6b log_exists=True primary_confirmed=fundamental schema_keys=['consecutive_count', 'degraded_mode', 'primary_dim_confirmed', 'primary_dim_degraded', 'shifted_from', 'shifted_to', 'structural_break_type', 'timestamp']
+observed=R6c sprt_sample_exists=True
+observed=R6c sample_symbol=BTC baseline=technical primary=fundamental consistent=False mode=attention_only
+observed=R6c persist_false_no_increment lines_after_false=1 lines_after_true=2
+observed=R6a report_n=1 ready=False recommended=None note_has_fixed5=True
+observed=R6a empty_log_report n=0 ready=False
+observed=ALL_REPRO_PASS
