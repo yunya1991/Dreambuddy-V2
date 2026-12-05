@@ -1,0 +1,79 @@
+{
+  "version": "0.1",
+  "as_of": "2026-12-05",
+  "principle": "每个因子只在唯一 owner 处计权一次；下游只消费 owner 输出，禁止二次乘权",
+  "components": [
+    {
+      "name": "F",
+      "owner": "DimensionForceEvaluator",
+      "inputs": ["direction", "strength", "State.effective_quality"],
+      "output": "F[s,d,t]",
+      "consumers": ["R", "HJB"],
+      "forbidden_reweight": ["quality", "imputation_confidence", "direction", "strength"]
+    },
+    {
+      "name": "R",
+      "owner": "ResistanceBuilder",
+      "inputs": ["reverse_force", "instability", "contradiction_strength", "data_uncertainty", "transaction_cost"],
+      "output": "R[path,t]",
+      "consumers": ["HJB"],
+      "forbidden_reweight": ["quality", "imputation_confidence", "reverse_force", "contradiction_strength", "instability"]
+    },
+    {
+      "name": "HJB",
+      "owner": "HJBPathSolver",
+      "inputs": ["R", "scenario_priors"],
+      "output": "optimal_path",
+      "consumers": ["d_star", "ESS"],
+      "forbidden_reweight": ["R", "quality", "contradiction_strength", "transaction_cost"]
+    },
+    {
+      "name": "N5",
+      "owner": "PrimaryContradiction",
+      "inputs": ["F", "State"],
+      "output": "pre_path_pc",
+      "consumers": ["scenario_priors"],
+      "forbidden_reweight": ["R", "quality", "reverse_force"]
+    },
+    {
+      "name": "ESS",
+      "owner": "EssGate",
+      "inputs": ["optimal_path", "d_star", "N5"],
+      "output": "consistency_gate",
+      "consumers": ["FinalDecisionSignal"],
+      "forbidden_reweight": ["F", "R", "quality", "contradiction_strength"]
+    },
+    {
+      "name": "d_star",
+      "owner": "DirectionDecider",
+      "inputs": ["optimal_path", "ESS"],
+      "output": "direction",
+      "consumers": ["FinalDecisionSignal"],
+      "forbidden_reweight": ["F", "R", "quality"]
+    }
+  ],
+  "single_weight_fields": {
+    "quality": "State.effective_quality",
+    "imputation_confidence": "State.effective_quality",
+    "freshness": "State.effective_quality",
+    "direction": "F.direction",
+    "strength": "F.strength",
+    "reverse_force": "R.reverse_force",
+    "instability": "R.instability",
+    "contradiction_strength": "R.contradiction_strength",
+    "data_uncertainty": "R.data_uncertainty",
+    "transaction_cost": "R.transaction_cost",
+    "scenario_prior": "N5.pre_path_pc",
+    "consistency": "ESS.consistency_gate",
+    "direction_decision": "d_star.direction"
+  },
+  "rules": [
+    "quality/imputation_confidence/freshness 只在 State.effective_quality 合成一次，F 直接消费，R/HJB/N5/ESS 不得再乘",
+    "reverse_force/instability/contradiction_strength/data_uncertainty/transaction_cost 只在 R 中各出现一次",
+    "HJB 只读 R 与 scenario_priors，不重新估计阻力或质量",
+    "N5 只产出 pre_path_pc 情景先验，不得作为第二个阻力项进入 R 或 HJB",
+    "ESS 是一致性门（gate），不是评分权重；不得把 F/R 再乘进门",
+    "d_star 只做方向裁决，不得与 HJB 并行产生第二套方向真值",
+    "置信度校准是独立层，禁止回写到 F/R/HJB 形成闭环加权"
+  ]
+}

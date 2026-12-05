@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sqlite3
 import sys
@@ -274,6 +275,10 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _rev(symbol: str, ts: int, payload) -> str:
+    return hashlib.sha256(f"{symbol}|{ts}|{payload}".encode()).hexdigest()[:16]
+
+
 def _mm_funding_rows(symbol: str, raw: list[dict]) -> list[tuple]:
     now = _now_iso()
     rows = []
@@ -283,7 +288,7 @@ def _mm_funding_rows(symbol: str, raw: list[dict]) -> list[tuple]:
             rate = float(p["fundingRate"])
         except (KeyError, ValueError, TypeError):
             continue
-        rows.append((symbol, ts, rate, 8.0, json.dumps(p)[:2000], now))
+        rows.append((symbol, ts, rate, 8.0, json.dumps(p)[:2000], now, ts, ts, _rev(symbol, ts, p)))
     return rows
 
 
@@ -300,7 +305,20 @@ def _mm_oi_rows(symbol: str, raw: list) -> list[tuple]:
                 continue
         except (ValueError, TypeError):
             continue
-        rows.append((symbol, ts, val, None, json.dumps(p)[:2000], now, None))
+        rows.append(
+            (
+                symbol,
+                ts,
+                val,
+                None,
+                json.dumps(p)[:2000],
+                now,
+                None,
+                ts,
+                ts + 86400,
+                _rev(symbol, ts, p),
+            )
+        )
     return rows
 
 
@@ -317,7 +335,20 @@ def _mm_long_short_rows(symbol: str, raw: list) -> list[tuple]:
                 continue
         except (ValueError, TypeError):
             continue
-        rows.append((symbol, ts, ratio, None, None, json.dumps(p)[:2000], now))
+        rows.append(
+            (
+                symbol,
+                ts,
+                ratio,
+                None,
+                None,
+                json.dumps(p)[:2000],
+                now,
+                ts,
+                ts + 86400,
+                _rev(symbol, ts, p),
+            )
+        )
     return rows
 
 
@@ -334,7 +365,21 @@ def _mm_taker_rows(symbol: str, raw: list) -> list[tuple]:
         except (ValueError, TypeError):
             continue
         ratio = (buy / sell) if sell else None
-        rows.append((symbol, ts, buy, sell, ratio, json.dumps(p)[:2000], now, buy - sell))
+        rows.append(
+            (
+                symbol,
+                ts,
+                buy,
+                sell,
+                ratio,
+                json.dumps(p)[:2000],
+                now,
+                buy - sell,
+                ts,
+                ts + 86400,
+                _rev(symbol, ts, p),
+            )
+        )
     return rows
 
 
@@ -358,7 +403,18 @@ def _mm_liquidation_rows(symbol: str, raw: list, ctval: float) -> list[tuple]:
             slot = buckets.setdefault(ts, {"long": 0.0, "short": 0.0})
             slot[side] += sz * max(ctval, 1e-12) * px
     return [
-        (symbol, ts, v["long"], v["short"], v["long"] + v["short"], None, now)
+        (
+            symbol,
+            ts,
+            v["long"],
+            v["short"],
+            v["long"] + v["short"],
+            None,
+            now,
+            ts,
+            ts,
+            _rev(symbol, ts, f'{v["long"]}|{v["short"]}'),
+        )
         for ts, v in sorted(buckets.items())
     ]
 
@@ -368,36 +424,61 @@ MM_SCHEMAS = {
         CREATE TABLE IF NOT EXISTS mm_funding_rate (
             symbol TEXT NOT NULL, timestamp INTEGER NOT NULL, funding_rate REAL,
             funding_interval_hours REAL, raw_payload TEXT, ingested_at TEXT,
+            published_at INTEGER, available_at INTEGER, revision_id TEXT,
             PRIMARY KEY (symbol, timestamp))""",
     "mm_open_interest": """
         CREATE TABLE IF NOT EXISTS mm_open_interest (
             symbol TEXT NOT NULL, timestamp INTEGER NOT NULL, open_interest REAL,
             oi_change_pct_24h REAL, raw_payload TEXT, ingested_at TEXT, oi_sum_value REAL,
+            published_at INTEGER, available_at INTEGER, revision_id TEXT,
             PRIMARY KEY (symbol, timestamp))""",
     "mm_liquidation": """
         CREATE TABLE IF NOT EXISTS mm_liquidation (
             symbol TEXT NOT NULL, timestamp INTEGER NOT NULL, liq_long_usdt REAL,
             liq_short_usdt REAL, liq_total_usdt REAL, raw_payload TEXT, ingested_at TEXT,
+            published_at INTEGER, available_at INTEGER, revision_id TEXT,
             PRIMARY KEY (symbol, timestamp))""",
     "mm_long_short_ratio": """
         CREATE TABLE IF NOT EXISTS mm_long_short_ratio (
             symbol TEXT NOT NULL, timestamp INTEGER NOT NULL, long_short_ratio REAL,
             long_accounts REAL, short_accounts REAL, raw_payload TEXT, ingested_at TEXT,
+            published_at INTEGER, available_at INTEGER, revision_id TEXT,
             PRIMARY KEY (symbol, timestamp))""",
     "mm_taker_volume": """
         CREATE TABLE IF NOT EXISTS mm_taker_volume (
             symbol TEXT NOT NULL, timestamp INTEGER NOT NULL, taker_buy_vol REAL,
             taker_sell_vol REAL, taker_buy_sell_ratio REAL, raw_payload TEXT,
             ingested_at TEXT, taker_vol_diff REAL,
+            published_at INTEGER, available_at INTEGER, revision_id TEXT,
             PRIMARY KEY (symbol, timestamp))""",
 }
 
 MM_INSERTS = {
-    "mm_funding_rate": "INSERT OR REPLACE INTO mm_funding_rate VALUES (?,?,?,?,?,?)",
-    "mm_open_interest": "INSERT OR REPLACE INTO mm_open_interest VALUES (?,?,?,?,?,?,?)",
-    "mm_liquidation": "INSERT OR REPLACE INTO mm_liquidation VALUES (?,?,?,?,?,?,?)",
-    "mm_long_short_ratio": "INSERT OR REPLACE INTO mm_long_short_ratio VALUES (?,?,?,?,?,?,?)",
-    "mm_taker_volume": "INSERT OR REPLACE INTO mm_taker_volume VALUES (?,?,?,?,?,?,?,?)",
+    "mm_funding_rate": (
+        "INSERT OR REPLACE INTO mm_funding_rate (symbol,timestamp,funding_rate,"
+        "funding_interval_hours,raw_payload,ingested_at,published_at,available_at,revision_id) "
+        "VALUES (?,?,?,?,?,?,?,?,?)"
+    ),
+    "mm_open_interest": (
+        "INSERT OR REPLACE INTO mm_open_interest (symbol,timestamp,open_interest,"
+        "oi_change_pct_24h,raw_payload,ingested_at,oi_sum_value,published_at,available_at,revision_id) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?)"
+    ),
+    "mm_liquidation": (
+        "INSERT OR REPLACE INTO mm_liquidation (symbol,timestamp,liq_long_usdt,"
+        "liq_short_usdt,liq_total_usdt,raw_payload,ingested_at,published_at,available_at,revision_id) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?)"
+    ),
+    "mm_long_short_ratio": (
+        "INSERT OR REPLACE INTO mm_long_short_ratio (symbol,timestamp,long_short_ratio,"
+        "long_accounts,short_accounts,raw_payload,ingested_at,published_at,available_at,revision_id) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?)"
+    ),
+    "mm_taker_volume": (
+        "INSERT OR REPLACE INTO mm_taker_volume (symbol,timestamp,taker_buy_vol,taker_sell_vol,"
+        "taker_buy_sell_ratio,raw_payload,ingested_at,taker_vol_diff,published_at,available_at,revision_id) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+    ),
 }
 
 

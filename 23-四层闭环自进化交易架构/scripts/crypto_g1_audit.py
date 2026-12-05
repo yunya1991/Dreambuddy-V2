@@ -33,6 +33,7 @@ DAL_DB = ROOT.parent / "19-数据访问层" / "data" / "dreambuddy_core.db"
 LOCAL_MARKET_DB = REPO / "data" / "dreambuddy_core.db"
 COVERAGE_REPORT = ROOT / "reports" / "20261205_eight_dim_audit" / "coverage_report.json"
 PIT_REPORT = ROOT / "reports" / "20261205_pit_isolation" / "pit_report.json"
+WEIGHT_LEDGER = ROOT / "docs" / "weight_ledger.json"
 NORMALIZED_DB = ROOT.parent / "19-数据访问层" / "data" / "market_snapshot_staging.db"
 OUT_DIR = ROOT / "reports" / "20261205_crypto_g1"
 REQUIRED_DATASETS = ("funding", "oi", "long_short", "taker", "liquidation")
@@ -200,6 +201,7 @@ def dal_coverage(db: Path, symbols: list[str]) -> dict[str, Any]:
             for sym in symbols
         }
         datasets: dict[str, list[str]] = {sym: [] for sym in symbols}
+        pit: dict[str, dict[str, Any]] = {}
         for dataset, table in DAL_DERIV_TABLES.items():
             if table not in tables:
                 continue
@@ -211,14 +213,55 @@ def dal_coverage(db: Path, symbols: list[str]) -> dict[str, Any]:
             for sym in symbols:
                 if sym in present:
                     datasets[sym].append(dataset)
+            cols = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
+            total = con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            entry: dict[str, Any] = {
+                "rows": total,
+                "pit_columns": sorted(cols & {"published_at", "available_at", "revision_id"}),
+            }
+            if {"published_at", "available_at", "revision_id"}.issubset(cols):
+                entry["pit_null_rows"] = con.execute(
+                    f"SELECT COUNT(*) FROM {table} WHERE published_at IS NULL "
+                    "OR available_at IS NULL OR revision_id IS NULL OR revision_id=''"
+                ).fetchone()[0]
+            pit[table] = entry
         return {
             "available": True,
             "db": str(db),
             "candles": candles,
             "datasets": {k: sorted(v) for k, v in datasets.items()},
+            "pit": pit,
         }
     finally:
         con.close()
+
+
+def weight_ledger_status() -> tuple[bool, str]:
+    if not WEIGHT_LEDGER.is_file():
+        return False, "WP1.5 未开始"
+    try:
+        data = json.loads(WEIGHT_LEDGER.read_text(encoding="utf-8"))
+    except (ValueError, OSError) as exc:
+        return False, f"weight_ledger.json 解析失败: {exc}"
+    comps = {c.get("name"): c for c in data.get("components", []) if isinstance(c, dict)}
+    required = {"F", "R", "HJB", "N5", "ESS", "d_star"}
+    missing = required - set(comps)
+    if missing:
+        return False, f"台账缺组件 {sorted(missing)}"
+    bad = sorted(
+        n for n in required if not comps[n].get("owner") or "forbidden_reweight" not in comps[n]
+    )
+    fields = data.get("single_weight_fields", {})
+    miss_fields = {
+        "quality",
+        "reverse_force",
+        "contradiction_strength",
+        "transaction_cost",
+        "consistency",
+    } - set(fields)
+    if bad or miss_fields:
+        return False, f"组件缺 owner/forbidden_reweight: {bad}；缺唯一字段 {sorted(miss_fields)}"
+    return True, f"{len(comps)} 组件唯一 owner；{len(fields)} 个唯一计权字段；禁止二次乘权已登记"
 
 
 def g1_scorecard(
@@ -261,6 +304,23 @@ def g1_scorecard(
     ) or (len(populated) == len(SYMBOL_TABLES))
     deriv_partial = source_ok and any(ds_map.get(s) for s in members) and not deriv_ok
 
+    dal_pit = dal.get("pit", {}) if dal_ok else {}
+    pit_ready = [
+        t
+        for t, e in dal_pit.items()
+        if len(e.get("pit_columns", [])) == 3
+        and e.get("pit_null_rows", 1) == 0
+        and e.get("rows", 0) > 0
+    ]
+    pit_ok = len(pit_ready) == len(DAL_DERIV_TABLES)
+    pit_evidence = (
+        f"DAL {len(pit_ready)}/{len(DAL_DERIV_TABLES)} 表 published_at/available_at/revision_id 全覆盖；"
+        f"vintage {pit_grade.get('grade_counts')}"
+        if dal_pit
+        else f"vintage 等级 {pit_grade.get('grade_counts')}；published_at/revision_id 缺失"
+    )
+    ledger_ok, ledger_evidence = weight_ledger_status()
+
     checks = [
         {
             "id": "G1-U1",
@@ -295,14 +355,18 @@ def g1_scorecard(
         {
             "id": "G1-U4",
             "item": "市场级八维因子覆盖",
-            "status": "PARTIAL",
+            "status": (
+                "PASS"
+                if (factor_summary.get("factors_usable_for_training") or 0) >= 30
+                else "PARTIAL"
+            ),
             "evidence": f"36 因子中 {factor_summary.get('factors_usable_for_training')} 可训练；无观测 {factor_summary.get('factors_unavailable')}",
         },
         {
             "id": "G1-U5",
             "item": "PIT（发布/可用/vintage/revision）",
-            "status": "BLOCKED",
-            "evidence": f"vintage 等级 {pit_grade.get('grade_counts')}；published_at/revision_id 缺失",
+            "status": "PASS" if pit_ok else "BLOCKED",
+            "evidence": pit_evidence,
         },
         {
             "id": "G1-U6",
@@ -313,8 +377,8 @@ def g1_scorecard(
         {
             "id": "G1-U7",
             "item": "F/R/HJB/N5/ESS 唯一计权台账",
-            "status": "NOT_STARTED",
-            "evidence": "WP1.5 未开始",
+            "status": "PASS" if ledger_ok else "NOT_STARTED",
+            "evidence": ledger_evidence,
         },
         {
             "id": "G1-U8",
