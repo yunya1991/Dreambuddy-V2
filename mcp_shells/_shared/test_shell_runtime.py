@@ -29,6 +29,7 @@ _DEFS = {
     "data_fetch": {"description": "d"},
     "data_collect_once": {"description": "d"},
     "data_store_read": {"description": "d"},
+    "data_tables": {"description": "d"},
     "data_store_write": {"description": "d"},
 }
 
@@ -65,7 +66,13 @@ def test_tools_list_follows_registry_and_hides_unregistered_handler():
     extended = dict(_DEFS, internal_debug={"description": "not registered"})
     tools = build_tool_list(_SHELL_ID, extended)
     names = [t["name"] for t in tools]
-    assert names == ["data_fetch", "data_collect_once", "data_store_read", "data_store_write"]
+    assert names == [
+        "data_fetch",
+        "data_collect_once",
+        "data_store_read",
+        "data_tables",
+        "data_store_write",
+    ]
     assert "internal_debug" not in names
 
 

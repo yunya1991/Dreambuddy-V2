@@ -24,6 +24,7 @@ class ToolListTest(unittest.TestCase):
                 "market_data_onchain",
                 "a_share_index_facts",
                 "official_fed_sec_event_search",
+                "news_monitor_hot",
                 "ticket_reservation",
                 "reservation_job_list",
             },
