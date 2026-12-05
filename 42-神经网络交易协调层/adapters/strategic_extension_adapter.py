@@ -175,7 +175,9 @@ def main() -> int:
                 indent=2,
             )
         )
-        return 0 if result["published_count"] > 0 else 1
+        if result["published_count"] > 0:
+            return 0
+        # 逐币产物全部过期或被拒时，继续走既有的新鲜单文件回退。
 
     signal = load_43_signal()
     if not signal.get("source"):

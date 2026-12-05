@@ -5,6 +5,7 @@
 import json
 import os
 import sys
+from datetime import datetime, timedelta, timezone
 
 _42_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _ADAPTERS = os.path.join(_42_ROOT, "adapters")
@@ -18,6 +19,7 @@ from signal_bus import SignalBus  # noqa: E402
 
 
 def _per_token(symbol, direction="long", confidence=0.5):
+    now = datetime.now(timezone.utc)
     return {
         "signal_id": "sig_20261202_{}_abc".format(symbol.split("/")[0]),
         "source": "43-strategic",
@@ -25,13 +27,13 @@ def _per_token(symbol, direction="long", confidence=0.5):
         "family": "40-family",
         "parent": "40",
         "constraint_ref": "macro_constraint.v1@2026-12-02T00:00:00+00:00",
-        "ts": "2026-12-02T08:00:00+00:00",
+        "ts": now.isoformat(),
         "symbol": symbol,
         "direction": direction,
         "confidence": confidence,
         "horizon": "days",
         "risk_exposure_hint": confidence,
-        "expires_at": "2026-12-03T08:00:00+00:00",
+        "expires_at": (now + timedelta(days=1)).isoformat(),
         "shadow": True,
         "payload": {"default_ratio": 0.1, "constraint_clip": None},
     }
@@ -116,3 +118,29 @@ def test_main_falls_back_to_single_file(monkeypatch, tmp_path):
     state = json.loads(open(bus_path, encoding="utf-8").read())
     assert state["signal_count"] == 1
     assert state["signals"][0]["symbol"] == "BTC/USDT"
+
+
+def test_main_falls_back_to_single_file_when_jsonl_is_expired(monkeypatch, tmp_path):
+    monkeypatch.delenv("SOURCE_ALIAS_MODE", raising=False)
+    monkeypatch.setenv("SIGNAL_BUS_PERSIST", "1")
+    bus_path = str(tmp_path / "bus.json")
+    monkeypatch.setattr(signal_bus, "_BUS_STATE_PATH", bus_path)
+
+    expired = _per_token("ETH/USDT")
+    expired["ts"] = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+    expired["expires_at"] = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    jsonl = tmp_path / "signals.jsonl"
+    _write_jsonl(jsonl, [expired])
+    monkeypatch.setattr(sea, "_43_SIGNALS_JSONL_PATH", str(jsonl))
+
+    fresh = _per_token("BTC/USDT")
+    fresh["source"] = "strategic_extension"
+    single = tmp_path / "signal.json"
+    single.write_text(json.dumps(fresh), encoding="utf-8")
+    monkeypatch.setattr(sea, "_43_SIGNAL_PATH", str(single))
+
+    assert sea.main() == 0
+    state = json.loads(open(bus_path, encoding="utf-8").read())
+    assert state["signal_count"] == 1
+    assert state["signals"][0]["signal_id"] == fresh["signal_id"] + ":strategic_extension"
+    assert state["signals"][0]["source"] == "strategic_extension"
