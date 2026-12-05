@@ -16,15 +16,52 @@ interface MacroSummary {
   chain_trace: string[];
 }
 
+interface ArbiterSummary {
+  mode?: string | null;
+  version?: string | null;
+  applied?: boolean | null;
+  killed?: boolean | null;
+  reason?: string | null;
+  error?: string | null;
+}
+
+interface AssetImpact {
+  bucket: string;
+  direction?: string | null;
+  sensitivity?: number | null;
+  block_side?: string | null;
+  blockable?: boolean | null;
+  event_class?: string | null;
+  event_type?: string | null;
+  tier?: string | null;
+  strength?: number | null;
+  confidence?: number | null;
+  expires_at?: string | null;
+  reason?: string | null;
+  conflict?: boolean;
+  sources?: Array<Record<string, unknown>>;
+}
+
+interface OpenBlockState {
+  mode?: string | null;
+  by_bucket?: Record<
+    string,
+    { mode?: string | null; reason?: string | null; decision_id?: string | null }
+  > | null;
+}
+
 interface CurrentState {
   updated_at: string | null;
   state: string | null;
   mode: string | null;
   reason: string | null;
+  open_block_global?: OpenBlockState | null;
   active_since: string | null;
   active_direction: string | null;
   targets: unknown[];
   macro: MacroSummary;
+  arbiter?: ArbiterSummary | null;
+  asset_impacts?: AssetImpact[];
 }
 
 interface HistoryItem {
@@ -81,6 +118,48 @@ function stateColor(s: string | null | undefined): string {
   return 'bg-slate-700/40 text-slate-400 border-slate-600/40';
 }
 
+const BUCKET_LABELS: Record<string, string> = {
+  crypto_l1l2: 'Crypto L1/L2',
+  crypto_l3l4: 'Crypto L3/L4',
+  us_index: 'US 指数',
+  us_etf: 'US ETF',
+  us_stock: 'US 个股',
+  precious_metal: '贵金属',
+  energy: '能源',
+  industrial_metal: '工业金属',
+  rates_credit: '利率/信用',
+  fx: '外汇',
+  apac_index: '亚太指数',
+  cn_equity: '中国权益',
+};
+
+const BUCKET_GROUPS: Array<{ key: string; label: string; buckets: string[] }> = [
+  { key: 'crypto', label: '加密资产', buckets: ['crypto_l1l2', 'crypto_l3l4'] },
+  { key: 'us_equity', label: '美股', buckets: ['us_index', 'us_etf', 'us_stock'] },
+  { key: 'commodity', label: '商品', buckets: ['precious_metal', 'energy', 'industrial_metal'] },
+  { key: 'rates_fx', label: '利率与外汇', buckets: ['rates_credit', 'fx'] },
+  { key: 'asia', label: '亚太 / 中国', buckets: ['apac_index', 'cn_equity'] },
+];
+
+function blockSideLabel(side: string | null | undefined): string {
+  if (side === 'long') return '拦多';
+  if (side === 'short') return '拦空';
+  if (side === 'both') return '双向禁开';
+  return '仅观察 / 收紧';
+}
+
+function blockSideClass(side: string | null | undefined): string {
+  if (side === 'both') return 'border-red-500/40 bg-red-500/10 text-red-300';
+  if (side === 'long' || side === 'short') return 'border-amber-500/40 bg-amber-500/10 text-amber-300';
+  return 'border-slate-600/40 bg-slate-700/40 text-slate-400';
+}
+
+function blockSideBar(side: string | null | undefined): string {
+  if (side === 'both') return 'bg-red-400';
+  if (side === 'long' || side === 'short') return 'bg-amber-400';
+  return 'bg-slate-500';
+}
+
 // chain_trace 中与方向结论相关的步骤高亮
 function traceStepClass(step: string): string {
   if (step.includes('→')) {
@@ -109,6 +188,147 @@ function ChainTrace({ trace, compact = false }: { trace: string[]; compact?: boo
         </li>
       ))}
     </ol>
+  );
+}
+
+function AssetImpactCard({ impact }: { impact: AssetImpact }) {
+  const sensitivity =
+    typeof impact.sensitivity === 'number' ? Math.max(0, Math.min(1, impact.sensitivity)) : 0;
+  const conflict = Boolean(impact.conflict);
+  return (
+    <div
+      className={`rounded-lg border p-2.5 space-y-1.5 ${
+        conflict ? 'border-red-500/40 bg-red-500/5' : 'border-slate-700/50 bg-slate-800/30'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-1">
+        <span className="text-xs font-semibold text-slate-200">
+          {BUCKET_LABELS[impact.bucket] || impact.bucket}
+        </span>
+        <div className="flex items-center gap-1">
+          {impact.event_class && (
+            <span
+              className={`text-[10px] px-1 py-0.5 rounded border ${
+                impact.event_class === 'A_calendar'
+                  ? 'border-indigo-500/40 bg-indigo-500/10 text-indigo-300'
+                  : 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300'
+              }`}
+            >
+              {impact.event_class === 'A_calendar' ? 'A' : 'B'}
+            </span>
+          )}
+          {impact.tier && (
+            <span className="text-[10px] px-1 py-0.5 rounded bg-slate-700/50 text-slate-400">
+              {impact.tier}
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="flex items-center justify-between text-[11px]">
+        <span className={`font-semibold ${directionColor(impact.direction)}`}>
+          {impact.direction || 'neutral'}
+        </span>
+        <span className={`px-1.5 py-0.5 rounded border ${blockSideClass(impact.block_side)}`}>
+          {blockSideLabel(impact.block_side)}
+        </span>
+      </div>
+      <div>
+        <div className="flex justify-between text-[10px] text-slate-500">
+          <span>敏感度</span>
+          <span>{fmtNum(sensitivity, 2)}</span>
+        </div>
+        <div className="h-1.5 rounded bg-slate-700/50 overflow-hidden">
+          <div
+            className={`h-full ${blockSideBar(impact.block_side)}`}
+            style={{ width: `${Math.round(sensitivity * 100)}%` }}
+          />
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-1 text-[10px] text-slate-500">
+        <span>
+          强度 <span className="text-slate-300">{fmtNum(impact.strength)}</span>
+        </span>
+        <span>
+          置信 <span className="text-slate-300">{fmtNum(impact.confidence)}</span>
+        </span>
+      </div>
+      {impact.expires_at && (
+        <div className="text-[10px] text-slate-500">到期 {fmtTime(impact.expires_at)}</div>
+      )}
+      {impact.reason && (
+        <div className="text-[10px] text-slate-500 break-all">{impact.reason}</div>
+      )}
+      {conflict && <div className="text-[10px] text-red-400">A/B 冲突 → 该桶双边禁开</div>}
+    </div>
+  );
+}
+
+function AssetImpactBoard({
+  impacts,
+  arbiter,
+  openBlockGlobal,
+}: {
+  impacts: AssetImpact[];
+  arbiter?: ArbiterSummary | null;
+  openBlockGlobal?: OpenBlockState | null;
+}) {
+  const byBucket = new Map(impacts.map((impact) => [impact.bucket, impact]));
+  return (
+    <div className="rounded-lg border border-slate-700/50 bg-slate-900/20 p-3 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="text-xs font-semibold text-slate-200">资产影响看板（按资产族）</div>
+          <div className="text-[11px] text-slate-500">
+            同一事件对不同资产影响不同；仅风险桶拦截开仓，观察桶只展示。当前 open_block:{' '}
+            {openBlockGlobal?.mode || 'none'}
+          </div>
+        </div>
+        {arbiter && (
+          <div className="flex flex-wrap items-center gap-1 text-[10px]">
+            <span className="px-1.5 py-0.5 rounded border border-slate-600/40 bg-slate-700/40 text-slate-300">
+              {arbiter.mode || '—'}
+            </span>
+            <span
+              className={`px-1.5 py-0.5 rounded border ${
+                arbiter.applied
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                  : 'border-slate-600/40 bg-slate-700/40 text-slate-400'
+              }`}
+            >
+              {arbiter.applied ? 'live' : 'shadow'}
+            </span>
+            {arbiter.killed && (
+              <span className="px-1.5 py-0.5 rounded border border-red-500/40 bg-red-500/10 text-red-300">
+                KILL
+              </span>
+            )}
+            {arbiter.reason && <span className="text-slate-500">{arbiter.reason}</span>}
+          </div>
+        )}
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        {BUCKET_GROUPS.map((group) => (
+          <div key={group.key} className="space-y-2">
+            <div className="text-[11px] font-semibold text-slate-400 border-b border-slate-700/50 pb-1">
+              {group.label}
+            </div>
+            {group.buckets.map((bucket) => {
+              const impact = byBucket.get(bucket);
+              return impact ? (
+                <AssetImpactCard key={bucket} impact={impact} />
+              ) : (
+                <div
+                  key={bucket}
+                  className="rounded-lg border border-slate-700/30 bg-slate-800/10 p-2 text-[10px] text-slate-600"
+                >
+                  {BUCKET_LABELS[bucket] || bucket} · 无影响
+                </div>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -229,6 +449,18 @@ export function EventReasoningPanel() {
             <span className="px-2 py-0.5 rounded border border-slate-600/40 bg-slate-700/40 text-slate-300">
               mode: {current?.mode || '—'}
             </span>
+            {current?.arbiter && (
+              <span
+                className={`px-2 py-0.5 rounded border ${
+                  current.arbiter.applied
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                    : 'border-slate-600/40 bg-slate-700/40 text-slate-400'
+                }`}
+              >
+                arbiter: {current.arbiter.mode || '—'} · {current.arbiter.applied ? 'live' : 'shadow'}
+                {current.arbiter.killed ? ' · KILL' : ''}
+              </span>
+            )}
             <span className="text-slate-500">更新于 {fmtTime(current?.updated_at || data?.meta?.last_update)}</span>
             {isSample && (
               <span className="px-2 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-400">
@@ -244,7 +476,16 @@ export function EventReasoningPanel() {
 
           {/* 当前推理 */}
           {current ? (
-            <MacroCard macro={current.macro} label="当前推理（最新 VetoState）" />
+            <>
+              <MacroCard macro={current.macro} label="当前推理（最新 VetoState）" />
+              {current.asset_impacts && current.asset_impacts.length > 0 && (
+                <AssetImpactBoard
+                  impacts={current.asset_impacts}
+                  arbiter={current.arbiter}
+                  openBlockGlobal={current.open_block_global}
+                />
+              )}
+            </>
           ) : (
             <div className="rounded-lg border border-slate-700/50 bg-slate-800/30 p-3 text-xs text-slate-500">
               无 VetoState 数据（29 域 runtime/event_veto_state.json 缺失或未运行）

@@ -1,0 +1,219 @@
+"""test_event_arbiter_live.py — P1：逐桶提案、live 接入、标签、Kill 与 22 分桶消费。
+
+覆盖用户口径（2026-12-05）：
+    * 同一事件对不同资产影响不同：按 event_asset_matrix 逐桶差异化；
+    * 只拦开仓：close 不启用；
+    * live 需 ALLOW_LIVE；KILL 一键回退；异常 FAIL-OPEN；
+    * append-only 标签可回溯；22 按桶消费，禁止跨桶外溢。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from event_driven.event_arbiter_adapter import (
+    build_asset_impacts,
+    build_macro_proposals,
+)
+from event_driven.event_gate_runner import EventGateRunner
+from event_driven.news_event_source import NewsTarget, NewsTrack
+from event_driven.rate_expectation_chain import RISK_BUCKETS
+from event_driven.veto_reader import check_open_block, evaluate_symbol_veto
+
+NOW = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+
+
+def _payload(mode: str = "long", event_type: str = "cpi", direction: str = "short"):
+    return {
+        "view": {},
+        "component": {
+            "available": True,
+            "event_type": event_type,
+            "phase": "pre_event",
+            "regime": "policy_dominant",
+            "direction": direction,
+            "strength": 0.80,
+            "confidence": 0.70,
+            "open_block": "none",
+            "tighten_only": False,
+            "reason": "test",
+            "chain_trace": [],
+            "release_at": NOW.isoformat(),
+            "event_identity": f"{event_type}|2026-12",
+            "expires_at": (NOW + timedelta(hours=72)).isoformat(),
+        },
+        "open_block": {
+            "mode": mode,
+            "reason": "test",
+            "buckets": list(RISK_BUCKETS),
+            "confidence": 0.70,
+        },
+    }
+
+
+def _track(targets=None):
+    return NewsTrack(
+        targets={t.asset_class: t for t in (targets or [])},
+        symbol_hits={},
+        sentiment_score=0.0,
+        as_of=NOW.isoformat(),
+        event_meta={},
+    )
+
+
+def _target(bucket="crypto_l1l2", direction="long", strength=0.8):
+    return NewsTarget(
+        asset_class=bucket,
+        direction=direction,
+        strength=strength,
+        score=strength,
+        heat=1.0,
+        symbols=("BTC",),
+        event_ids=("EV-1",),
+    )
+
+
+def _runner(tmp_path, *, provider=None, mode="live"):
+    return EventGateRunner(
+        tmp_path / "event_veto_state.json",
+        mode=mode,
+        macro_provider=provider or (lambda now=None: _payload()),
+    )
+
+
+# ── 1) 逐桶差异化：CPI 热时 crypto/us_stock 强，us_index/us_etf 弱 ─────
+
+
+def test_macro_proposals_are_bucket_differentiated():
+    proposals = build_macro_proposals(_payload(mode="long"), NOW)
+    by_bucket = {p.asset_bucket: p for p in proposals}
+    # cpi_up：crypto_l1l2 / us_stock 矩阵 -2 → sensitivity 1.0；us_index/us_etf -1 → 0.5
+    assert by_bucket["crypto_l1l2"].action == "block_long"
+    assert by_bucket["us_stock"].action == "block_long"
+    assert by_bucket["crypto_l1l2"].strength == pytest.approx(0.80)
+    assert by_bucket["us_index"].strength == pytest.approx(0.40)
+    assert by_bucket["us_etf"].strength == pytest.approx(0.40)
+
+
+def test_asset_impacts_cover_all_buckets_with_blockable_flag():
+    impacts = build_asset_impacts(_payload(mode="long"), None, None, NOW)
+    assert len(impacts) == 12
+    by_bucket = {row["bucket"]: row for row in impacts}
+    assert by_bucket["crypto_l1l2"]["sensitivity"] == pytest.approx(1.0)
+    assert by_bucket["us_index"]["sensitivity"] == pytest.approx(0.5)
+    assert by_bucket["crypto_l1l2"]["block_side"] == "long"
+    assert by_bucket["us_index"]["block_side"] == "none"  # 低敏感度只收紧，看板与裁决一致
+    assert by_bucket["crypto_l1l2"]["blockable"] is True
+    assert by_bucket["precious_metal"]["blockable"] is False
+    assert by_bucket["precious_metal"]["block_side"] == "none"
+
+
+def test_fomc_easing_blocks_short_side():
+    proposals = build_macro_proposals(
+        _payload(mode="short", event_type="fomc", direction="long"), NOW
+    )
+    by_bucket = {p.asset_bucket: p for p in proposals}
+    assert by_bucket["crypto_l1l2"].action == "block_short"
+
+
+# ── 2) live 接入：按桶冲突冻结，其他桶不受影响 ────────────────────────
+
+
+def test_live_per_bucket_conflict_only_freezes_conflicting_bucket(tmp_path, monkeypatch):
+    monkeypatch.setenv("EVENT_ARBITER_MODE", "live")
+    monkeypatch.setenv("EVENT_ARBITER_ALLOW_LIVE", "1")
+    runner = _runner(tmp_path)
+    track = _track([_target(bucket="crypto_l1l2", direction="long", strength=0.8)])
+
+    state = runner.update(track, now=NOW)
+    block = state["open_block"]
+    assert block["mode"] == "by_bucket"
+    assert block["by_bucket"]["crypto_l1l2"]["mode"] == "both"  # A 拦多 vs B 利好→冲突
+    assert block["by_bucket"]["us_stock"]["mode"] == "long"  # 其他桶不受 crypto 冲突影响
+    assert "us_index" not in block["by_bucket"]  # 低敏感桶只收紧，不拦
+
+    # 22 消费：crypto 双向拦；us_stock 只拦多；us_index 不拦
+    path = tmp_path / "event_veto_state.json"
+    assert evaluate_symbol_veto("BTC", "long", path=path, now=NOW)["vetoed"] is True
+    assert evaluate_symbol_veto("BTC", "short", path=path, now=NOW)["vetoed"] is True
+    assert evaluate_symbol_veto("AAPL", "long", path=path, now=NOW)["vetoed"] is True
+    assert evaluate_symbol_veto("AAPL", "short", path=path, now=NOW)["vetoed"] is False
+
+
+def test_shadow_keeps_legacy_open_block_and_writes_labels(tmp_path):
+    runner = _runner(tmp_path)
+    state = runner.update(_track(), now=NOW)
+    assert state["open_block"]["mode"] == "long"  # 旧路径保持不变
+    assert state["components"]["arbiter"]["applied"] is False
+    label = tmp_path / "event_arbiter_decisions.jsonl"
+    assert label.exists()
+    assert "decision_id" in label.read_text(encoding="utf-8")
+
+
+def test_live_without_allow_flag_stays_shadow(tmp_path, monkeypatch):
+    monkeypatch.setenv("EVENT_ARBITER_MODE", "live")
+    monkeypatch.delenv("EVENT_ARBITER_ALLOW_LIVE", raising=False)
+    runner = _runner(tmp_path)
+    state = runner.update(_track(), now=NOW)
+    assert state["open_block"]["mode"] == "long"
+    assert state["components"]["arbiter"]["reason"] == "live_blocked_by_flag"
+
+
+def test_kill_switch_falls_back_to_legacy(tmp_path, monkeypatch):
+    monkeypatch.setenv("EVENT_ARBITER_MODE", "live")
+    monkeypatch.setenv("EVENT_ARBITER_ALLOW_LIVE", "1")
+    monkeypatch.setenv("EVENT_ARBITER_KILL", "1")
+    runner = _runner(tmp_path)
+    state = runner.update(_track(), now=NOW)
+    assert state["open_block"]["mode"] == "long"
+    assert state["components"]["arbiter"]["killed"] is True
+
+
+def test_arbiter_exception_fails_open(tmp_path, monkeypatch):
+    monkeypatch.setenv("EVENT_ARBITER_MODE", "live")
+    monkeypatch.setenv("EVENT_ARBITER_ALLOW_LIVE", "1")
+
+    import event_driven.event_gate_runner as runner_mod
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(runner_mod, "build_proposals", _boom)
+    runner = _runner(tmp_path)
+    state = runner.update(_track(), now=NOW)
+    assert state["open_block"]["mode"] == "long"  # 回退 legacy
+    assert state["components"]["arbiter"]["error"] == "RuntimeError"
+
+
+# ── 3) veto_reader 分桶消费 ─────────────────────────────────────────
+
+
+def test_veto_reader_by_bucket_has_no_cross_bucket_spillover():
+    view = {
+        "enforce": True,
+        "state": "active",
+        "audit_id": "A1",
+        "open_block": {
+            "mode": "by_bucket",
+            "by_bucket": {
+                "crypto_l1l2": {
+                    "mode": "both",
+                    "reason": "conflict_freeze",
+                    "decision_id": "d-crypto",
+                },
+                "us_stock": {
+                    "mode": "long",
+                    "reason": "directional_block_long",
+                    "decision_id": "d-stock",
+                },
+            },
+        },
+    }
+    hit = check_open_block(view, "BTC", "long", asset_class="crypto_l1l2")
+    assert hit and hit["decision_id"] == "d-crypto"
+    assert check_open_block(view, "BTC", "short", asset_class="crypto_l1l2")
+    assert check_open_block(view, "AAPL", "long", asset_class="us_stock")
+    assert check_open_block(view, "AAPL", "short", asset_class="us_stock") is None
+    # 未列出的桶不拦（禁止外溢）
+    assert check_open_block(view, "SPY", "long", asset_class="us_index") is None

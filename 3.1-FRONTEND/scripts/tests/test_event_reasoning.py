@@ -58,6 +58,60 @@ class EventReasoningShadowTest(unittest.TestCase):
         self.assertEqual(out["shadow_closes"], [])
         self.assertEqual(out["meta"]["shadow_count"], 0)
 
+    def test_arbiter_asset_impacts_exposed(self):
+        with tempfile.TemporaryDirectory() as td:
+            state = {
+                "schema_version": "1.4",
+                "updated_at": "2026-12-05T10:00:00+00:00",
+                "state": "active",
+                "mode": "live",
+                "open_block": {
+                    "mode": "by_bucket",
+                    "by_bucket": {"crypto_l1l2": {"mode": "both", "decision_id": "d1"}},
+                },
+                "components": {
+                    "macro": {
+                        "available": True,
+                        "event_type": "cpi",
+                        "phase": "pre_event",
+                        "direction": "short",
+                        "strength": 0.8,
+                        "confidence": 0.7,
+                        "open_block": "long",
+                        "chain_trace": [],
+                    },
+                    "arbiter": {
+                        "mode": "live",
+                        "version": "v0.2",
+                        "applied": True,
+                        "killed": False,
+                        "reason": "",
+                        "asset_impacts": [
+                            {
+                                "bucket": "crypto_l1l2",
+                                "direction": "short",
+                                "sensitivity": 1.0,
+                                "block_side": "long",
+                                "blockable": True,
+                                "event_class": "A_calendar",
+                                "tier": "tier1",
+                            }
+                        ],
+                    },
+                },
+                "targets": [],
+            }
+            (Path(td) / "event_veto_state.json").write_text(json.dumps(state), encoding="utf-8")
+            with mock.patch.object(
+                fundamental_snapshot, "_resolve_29_runtime_dir", return_value=td
+            ):
+                out = fundamental_snapshot._build_event_reasoning("t")
+
+        current = out["current"]
+        self.assertTrue(current["arbiter"]["applied"])
+        self.assertEqual(current["asset_impacts"][0]["bucket"], "crypto_l1l2")
+        self.assertEqual(current["open_block_global"]["mode"], "by_bucket")
+
 
 if __name__ == "__main__":
     unittest.main()

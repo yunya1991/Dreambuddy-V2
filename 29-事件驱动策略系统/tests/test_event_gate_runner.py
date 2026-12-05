@@ -70,7 +70,7 @@ def _runner(tmp_path, **kwargs):
 
 def test_active_when_strength_above_on(tmp_path):
     state = _runner(tmp_path).update(_track([_target(strength=0.8)]), now=NOW)
-    assert state["schema_version"] == "1.3"
+    assert state["schema_version"] == "1.4"
     assert state["state"] == "active"
     assert state["thresholds"] == {"on": 0.75, "off": 0.55, "close": 0.85}
     assert state["updated_at"].startswith("2026-11-30")

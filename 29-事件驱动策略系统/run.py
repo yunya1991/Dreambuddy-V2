@@ -152,12 +152,34 @@ def cmd_gate(args) -> None:
     # 只 open_block 双向禁开、不定向、绝不平仓（A7 数据补齐后再定向）。
     macro_provider = None
     if str(os.environ.get("EVENT_GATE_MACRO", "0")).lower() in {"1", "on", "true", "yes"}:
+        from event_driven.macro_calendar_source import MacroCalendarSource
         from event_driven.macro_dal_context import MacroDalContext
         from event_driven.macro_event_source import MacroEventSource
 
+        def _env_on(name: str) -> bool:
+            return str(os.environ.get(name, "0")).lower() in {"1", "on", "true", "yes"}
+
+        # PM 事前兜底（用户口径 2026-12-05）：expected 缺失时用预测市场隐含值定方向；
+        # PM_PRE_EVENT_MODE ∈ off/shadow/enforce，默认 shadow（只审计）；
+        # enforce 需 PM_PRE_EVENT_ALLOW_ENFORCE=1，否则降回 shadow。
+        from event_driven.pm_pre_event import make_pm_pre_event_provider  # noqa: PLC0415
+
+        _calendar = MacroCalendarSource()
+        _pm_pre_mode = str(os.environ.get("PM_PRE_EVENT_MODE", "shadow")).lower()
+        pm_pre_event_provider = None
+        if _pm_pre_mode in ("shadow", "enforce"):
+            pm_pre_event_provider = make_pm_pre_event_provider(
+                mode=_pm_pre_mode,
+                allow_enforce=_env_on("PM_PRE_EVENT_ALLOW_ENFORCE"),
+                db_path=os.environ.get("PM_DAL_DB") or None,
+                calendar=_calendar,
+            )
+
         macro_source = MacroEventSource(
+            calendar=_calendar,
             regime=str(os.environ.get("EVENT_MACRO_REGIME") or "policy_dominant"),
             context_provider=MacroDalContext(),  # FedWatch Δprob + DFII10（只读 DAL）
+            pm_pre_event_provider=pm_pre_event_provider,
         )
         raw_macro_provider = macro_source.evaluate_gate_view
         # 武装档位（仅 live 生效）：
@@ -166,9 +188,6 @@ def cmd_gate(args) -> None:
         #   都未设（默认）                      → 只审计，不拦不平
         # 原因：A7 数据未补齐前会持续低置信，直接全量 live 会常态化双向禁开。
         from event_driven.macro_arming import resolve_macro_provider  # noqa: PLC0415
-
-        def _env_on(name: str) -> bool:
-            return str(os.environ.get(name, "0")).lower() in {"1", "on", "true", "yes"}
 
         macro_provider = resolve_macro_provider(
             raw_macro_provider,

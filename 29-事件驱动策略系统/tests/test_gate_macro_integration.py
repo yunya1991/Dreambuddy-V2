@@ -51,7 +51,7 @@ def _run(tmp_path, source):
 class TestDirectionalVeto:
     def test_hike_expectation_blocks_long_only(self, tmp_path):
         state = _run(tmp_path, _macro_source())
-        assert state["schema_version"] == "1.3"
+        assert state["schema_version"] == "1.4"
         assert state["state"] == "active"
         assert state["open_block"]["mode"] == "none"
         assert state["components"]["macro"]["direction"] == "short"
@@ -114,3 +114,52 @@ class TestFailOpen:
         state = runner.update(NewsTrack(targets={}), now=NOW)
         assert state["open_block"]["mode"] == "none"
         assert state["components"]["macro"]["available"] is False
+
+
+def _macro_source_with_pm(*, apply: bool, mode: str = "long"):
+    release = NOW + timedelta(hours=3, minutes=12)
+    calendar = MacroCalendarSource(
+        provider=lambda: [
+            {
+                "event_id": "us.cpi.test",
+                "event_time": release.isoformat(),
+                "event_type": "cpi",
+                "subtype": "cpi",
+                "title": "Consumer Price Index for November 2026",
+                "expected": None,
+            }
+        ]
+    )
+
+    def _pm(release_obj, phase, now):
+        return {
+            "mode": mode,
+            "apply": apply,
+            "reason": "pm_above_previous",
+            "source": "pm",
+            "confidence": 0.6,
+        }
+
+    return MacroEventSource(calendar, context_provider=None, pm_pre_event_provider=_pm)
+
+
+class TestPmPreEventOpenBlock:
+    def test_enforce_directional_blocks_long_only(self, tmp_path):
+        state = _run(tmp_path, _macro_source_with_pm(apply=True, mode="long"))
+        assert state["open_block"]["mode"] == "long"
+        assert state["open_block"]["reason"] == "pm_pre_event:pm_above_previous"
+        assert state["components"]["pm_pre_event"]["mode"] == "long"
+        assert state["targets"] == []  # 只禁开，不产方向 targets
+
+        path = tmp_path / "event_veto_state.json"
+        blocked = evaluate_symbol_veto("BTC", "long", path=path, now=NOW)
+        assert blocked["vetoed"] is True
+        assert blocked["match"]["reason_code"] == "EVENT_MACRO_BLOCK_LONG_29"
+        assert blocked["match"]["close_allowed"] is False
+        allowed = evaluate_symbol_veto("BTC", "short", path=path, now=NOW)
+        assert allowed["vetoed"] is False
+
+    def test_shadow_keeps_both_and_writes_audit(self, tmp_path):
+        state = _run(tmp_path, _macro_source_with_pm(apply=False, mode="long"))
+        assert state["open_block"]["mode"] == "both"
+        assert state["components"]["pm_pre_event"]["mode"] == "long"

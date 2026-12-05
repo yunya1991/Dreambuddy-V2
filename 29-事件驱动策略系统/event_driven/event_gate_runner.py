@@ -14,6 +14,7 @@ SPEC: docs/SPEC-29二层门禁与新闻驱动-v0.1.md §4.1 / §5.2 / §6
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from dataclasses import replace
@@ -22,6 +23,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .direction_strength import DirectionStrength, FusedClass
+from .event_arbiter import arbitrate
+from .event_arbiter_adapter import build_asset_impacts, build_proposals
 from .event_tag import strength_multiplier_from
 from .news_event_source import NewsTarget, NewsTrack
 from .sector_map import (
@@ -31,7 +34,8 @@ from .technical_confirm import confirm_event
 
 __all__ = ["EventGateRunner", "default_state_path"]
 
-SCHEMA_VERSION = "1.3"
+SCHEMA_VERSION = "1.4"
+ARBITER_VERSION = "v0.2"
 DEFAULT_ON = 0.75
 DEFAULT_OFF = 0.55
 DEFAULT_CLOSE_ON = 0.85  # 分档：更高强度才平逆向仓（先验，待回放标定）
@@ -68,6 +72,10 @@ def default_state_path() -> Path:
 
 def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
+
+
+def _env_bool(value: Any) -> bool:
+    return str(value or "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _trading_days_between(start: Any, end: datetime) -> int:
@@ -138,6 +146,14 @@ class EventGateRunner:
         self.stale_after_s = float(stale_after_s)
         self.half_life_h = float(half_life_h)
         self.mode = str(mode)
+        self.arbiter_mode = str(os.getenv("EVENT_ARBITER_MODE", "shadow")).strip().lower()
+        self.arbiter_allow_live = _env_bool(os.getenv("EVENT_ARBITER_ALLOW_LIVE"))
+        label_path = os.getenv("EVENT_ARBITER_LABEL_PATH")
+        self.arbiter_label_path = (
+            Path(label_path)
+            if label_path
+            else self.state_path.parent / "event_arbiter_decisions.jsonl"
+        )
         self.notifier = notifier
         self.regime_provider = regime_provider
         self.tech_provider = tech_provider
@@ -180,6 +196,7 @@ class EventGateRunner:
         previous = self.load_state()
         degraded = False
         reason_parts: list[str] = []
+        audit_id = self._next_audit_id(moment)
 
         if existed and previous is None:
             degraded = True
@@ -235,10 +252,25 @@ class EventGateRunner:
                     item["chain_trace"] = list(macro_component.get("chain_trace") or [])
 
         open_block = macro_payload.get("open_block") or {"mode": "none"}
-        if open_block.get("mode") == "both":
-            # 低置信双向禁开：只禁开、不产生方向目标、不平仓（H2）
+        if open_block.get("mode") in ("both", "long", "short"):
+            # both=低置信双向禁开；long/short=PM 事前兜底单边禁开。均只禁开、不平仓
             state_name = "active"
             reason_parts.insert(0, f"macro_open_block: {open_block.get('reason')}")
+
+        # A/B 统一裁决（P1）：shadow 只审计；live 需 ALLOW_LIVE，KILL 可一键回退
+        arbiter_result = self._apply_arbiter(
+            macro_payload=macro_payload,
+            track=track,
+            scaled_targets=scaled_targets,
+            moment=moment,
+            legacy_open_block=open_block,
+            audit_id=audit_id,
+        )
+        if arbiter_result.get("applied"):
+            open_block = arbiter_result["open_block"]
+            if open_block.get("mode") in ("both", "long", "short", "by_bucket"):
+                state_name = "active"
+                reason_parts.insert(0, f"arbiter: {open_block.get('reason')}")
 
         sector_targets, symbol_targets, sector_component = self._sector_payload(
             track, previous, moment
@@ -253,6 +285,7 @@ class EventGateRunner:
 
         components = {
             "macro": macro_component or evaluation.macro,
+            "arbiter": arbiter_result["component"],
             "news": {
                 "window_h": 24,
                 "events": self._events_payload(track, targets),
@@ -263,6 +296,10 @@ class EventGateRunner:
         }
         if regime_context is not None:
             components["regime"] = regime_context
+        # PM 事前兜底审计（shadow 也写；enforce 且 apply 时 open_block 已带方向）
+        pm_pre_event = macro_payload.get("pm_pre_event")
+        if isinstance(pm_pre_event, dict) and pm_pre_event:
+            components["pm_pre_event"] = dict(pm_pre_event)
         timing = self._timing_vol(track)
         if timing is not None:
             components["timing_vol"] = timing
@@ -333,7 +370,7 @@ class EventGateRunner:
             "open_block": open_block,
             "components": components,
             "reason": "; ".join(reason_parts),
-            "audit_id": self._next_audit_id(moment),
+            "audit_id": audit_id,
             "degraded": degraded,
             "active_since": evaluation.active_since,
             "active_direction": evaluation.active_direction,
@@ -834,6 +871,220 @@ class EventGateRunner:
     def _target_fresh(item: dict, moment: datetime) -> bool:
         expires = _parse_ts(item.get("expires_at"))
         return expires is None or expires > moment
+
+    # ---------------------------------------------------------- A/B 裁决
+
+    def _apply_arbiter(
+        self,
+        *,
+        macro_payload: dict,
+        track: NewsTrack,
+        scaled_targets: dict,
+        moment: datetime,
+        legacy_open_block: dict,
+        audit_id: str,
+    ) -> dict:
+        """A/B 统一裁决：shadow 只审计，live 才替换 open_block。FAIL-OPEN。"""
+        killed = _env_bool(os.getenv("EVENT_ARBITER_KILL"))
+        component: dict[str, Any] = {
+            "mode": self.arbiter_mode,
+            "version": ARBITER_VERSION,
+            "applied": False,
+            "killed": killed,
+            "proposals": [],
+            "decision": {},
+            "asset_impacts": [],
+        }
+        if killed:
+            component["reason"] = "killed"
+            self._write_arbiter_labels(
+                component, moment, audit_id=audit_id, applied=False, killed=True
+            )
+            return {"applied": False, "open_block": legacy_open_block, "component": component}
+
+        try:
+            proposals = build_proposals(
+                macro_payload, track, scaled_targets, moment, threshold_on=self.on
+            )
+            impacts = build_asset_impacts(macro_payload, track, scaled_targets, moment)
+            decision = arbitrate(proposals, moment)
+        except Exception as exc:  # noqa: BLE001 — 裁决失败回退 legacy（FAIL-OPEN）
+            component["error"] = type(exc).__name__
+            component["reason"] = "arbiter_error"
+            self._write_arbiter_labels(
+                component,
+                moment,
+                audit_id=audit_id,
+                applied=False,
+                error=type(exc).__name__,
+            )
+            return {"applied": False, "open_block": legacy_open_block, "component": component}
+
+        live = self.arbiter_mode == "live" and self.arbiter_allow_live
+        if self.arbiter_mode == "live" and not self.arbiter_allow_live:
+            component["reason"] = "live_blocked_by_flag"
+        new_block = self._block_from_decision(decision, audit_id) if live else legacy_open_block
+        component.update(
+            {
+                "decision": decision,
+                "proposals": decision.get("proposals") or [],
+                "asset_impacts": impacts,
+                "open_block": new_block,
+                "applied": live,
+            }
+        )
+        self._write_arbiter_labels(component, moment, audit_id=audit_id, applied=live)
+        return {"applied": live, "open_block": new_block, "component": component}
+
+    def _block_from_decision(self, decision: dict, audit_id: str) -> dict:
+        """把裁决结果转成 VetoState.open_block（支持 by_bucket）。"""
+        by_bucket = decision.get("by_bucket") or {}
+        if by_bucket:
+            entries: dict[str, dict] = {}
+            for bucket, item in by_bucket.items():
+                block = item.get("open_block") or {}
+                mode = str(block.get("mode") or "none")
+                if mode not in ("both", "long", "short"):
+                    continue
+                entries[str(bucket)] = {
+                    "mode": mode,
+                    "reason": str(block.get("reason") or ""),
+                    "class": str(block.get("class") or ""),
+                    "tier": str(block.get("tier") or ""),
+                    "expires_at": block.get("expires_at"),
+                    "decision_id": self._decision_id(
+                        audit_id,
+                        str(bucket),
+                        mode,
+                        block.get("reason"),
+                        block.get("expires_at"),
+                    ),
+                }
+            if not entries:
+                return {
+                    "mode": "none",
+                    "reason": "arbiter_none",
+                    "decision_id": self._decision_id(audit_id, "", "none", "", ""),
+                }
+            modes = {entry["mode"] for entry in entries.values()}
+            if len(modes) == 1:
+                mode = modes.pop()
+                first = entries[sorted(entries)[0]]
+                return {
+                    **first,
+                    "mode": mode,
+                    "buckets": sorted(entries),
+                    "by_bucket": entries,
+                    "decision_id": self._decision_id(
+                        audit_id, "", mode, first.get("reason"), first.get("expires_at")
+                    ),
+                }
+            return {
+                "mode": "by_bucket",
+                "reason": "per_bucket",
+                "buckets": [],
+                "by_bucket": entries,
+                "decision_id": self._decision_id(audit_id, "", "by_bucket", "per_bucket", ""),
+            }
+
+        block = decision.get("open_block") or {}
+        mode = str(block.get("mode") or "none")
+        if mode not in ("both", "long", "short"):
+            return {
+                "mode": "none",
+                "reason": str(block.get("reason") or "arbiter_none"),
+                "decision_id": self._decision_id(audit_id, "", "none", "", ""),
+            }
+        return {
+            **block,
+            "decision_id": self._decision_id(
+                audit_id, "", mode, block.get("reason"), block.get("expires_at")
+            ),
+        }
+
+    @staticmethod
+    def _decision_id(audit_id: str, bucket: str, mode: str, reason: Any, expires: Any) -> str:
+        raw = f"{audit_id}|{bucket}|{mode}|{reason or ''}|{expires or ''}|{ARBITER_VERSION}"
+        return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+    def _write_arbiter_labels(
+        self,
+        component: dict,
+        moment: datetime,
+        *,
+        audit_id: str,
+        applied: bool,
+        killed: bool = False,
+        error: str = "",
+    ) -> None:
+        """append-only 决策标签（供回溯统计；失败不阻断门禁）。"""
+        decision = component.get("decision") or {}
+        by_bucket = decision.get("by_bucket") or {}
+        impacts = component.get("asset_impacts") or []
+        base = {
+            "ts": moment.isoformat(),
+            "audit_id": audit_id,
+            "arbiter_version": ARBITER_VERSION,
+            "arbiter_mode": self.arbiter_mode,
+            "applied": bool(applied),
+            "killed": bool(killed),
+            "error": error,
+        }
+        rows: list[dict] = []
+        if by_bucket:
+            for bucket, item in by_bucket.items():
+                block = item.get("open_block") or {}
+                mode = str(block.get("mode") or "none")
+                rows.append(
+                    {
+                        **base,
+                        "bucket": str(bucket),
+                        "mode": mode,
+                        "reason": str(block.get("reason") or component.get("reason") or ""),
+                        "class": str(block.get("class") or ""),
+                        "tier": str(block.get("tier") or ""),
+                        "expires_at": block.get("expires_at"),
+                        "decision_id": self._decision_id(
+                            audit_id,
+                            str(bucket),
+                            mode,
+                            block.get("reason"),
+                            block.get("expires_at"),
+                        ),
+                        "rules_fired": block.get("rules_fired")
+                        or decision.get("rules_fired")
+                        or [],
+                        "dominant": decision.get("dominant"),
+                        "asset_impacts": impacts,
+                    }
+                )
+        else:
+            block = decision.get("open_block") or {}
+            mode = str(block.get("mode") or "none")
+            rows.append(
+                {
+                    **base,
+                    "bucket": "",
+                    "mode": mode,
+                    "reason": str(block.get("reason") or component.get("reason") or ""),
+                    "class": str(block.get("class") or ""),
+                    "tier": str(block.get("tier") or ""),
+                    "expires_at": block.get("expires_at"),
+                    "decision_id": self._decision_id(
+                        audit_id, "", mode, block.get("reason"), block.get("expires_at")
+                    ),
+                    "rules_fired": decision.get("rules_fired") or [],
+                    "dominant": decision.get("dominant"),
+                    "asset_impacts": impacts,
+                }
+            )
+        try:
+            self.arbiter_label_path.parent.mkdir(parents=True, exist_ok=True)
+            with self.arbiter_label_path.open("a", encoding="utf-8") as handle:
+                for row in rows:
+                    handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except OSError:
+            pass  # 标签失败不阻断门禁
 
     def _persist(self, state: dict, moment: datetime) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)

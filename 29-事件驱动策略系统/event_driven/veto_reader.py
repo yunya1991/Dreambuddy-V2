@@ -419,34 +419,63 @@ def check_open_block(
     *,
     asset_class: str | None = None,
 ) -> dict | None:
-    """低置信双向禁开（宏观轨 M4）：命中即拦，**永不触发平仓**。
+    """宏观开仓封锁：命中即拦，**永不触发平仓**。
 
-    命中条件：enforce 生效 + ``open_block.mode == "both"`` + 标的桶在封锁范围内
-    （``buckets`` 为空表示不限制桶）。direction 为 long/short 均被拦。
+    支持三种模式：
+        * ``both``  双向禁开（低置信 / 无 consensus 且无 PM 兜底）
+        * ``long``  只拦多头（PM 兜底：通胀类无数据 / 隐含高于 previous）
+        * ``short`` 只拦空头（PM 兜底：隐含低于 previous / 预期降息）
+
+    命中条件：enforce 生效 + 模式匹配 + 标的桶在封锁范围内
+    （``buckets`` 为空表示不限制桶；``by_bucket`` 存在时按桶优先）。
     """
     if not isinstance(view, dict) or not view.get("enforce"):
         return None
     block = view.get("open_block") or {}
-    if str(block.get("mode") or "none") != "both":
+    bucket = asset_class or bucket_of(symbol)
+    entry = None
+    by_bucket = block.get("by_bucket")
+    if isinstance(by_bucket, dict) and by_bucket:
+        # 分桶裁决：未列出的桶视为不拦（禁止跨桶外溢）
+        candidate = by_bucket.get(bucket) if bucket else None
+        if not isinstance(candidate, dict):
+            return None
+        entry = candidate
+        mode = str(entry.get("mode") or "none")
+        buckets: list[str] = []
+    else:
+        mode = str(block.get("mode") or "none")
+        buckets = [str(b) for b in (block.get("buckets") or [])]
+    if mode not in ("both", "long", "short"):
         return None
     order_dir = str(direction or "").lower()
     if order_dir not in _VALID_DIRS:
         return None
-    bucket = asset_class or bucket_of(symbol)
-    buckets = [str(b) for b in (block.get("buckets") or [])]
+    if mode in ("long", "short") and order_dir != mode:
+        return None
     if buckets and bucket not in buckets:
         return None
+    reason_code = {
+        "both": "EVENT_MACRO_BLOCK_BOTH_29",
+        "long": "EVENT_MACRO_BLOCK_LONG_29",
+        "short": "EVENT_MACRO_BLOCK_SHORT_29",
+    }[mode]
+    source = entry if entry is not None else block
     return {
         "layer": "open_block",
-        "reason_code": "EVENT_MACRO_BLOCK_BOTH_29",
+        "reason_code": reason_code,
         "symbol": str(symbol or ""),
         "asset_class": bucket,
         "order_direction": order_dir,
-        "reason": str(block.get("reason") or "low_confidence"),
-        "confidence": block.get("confidence"),
+        "reason": str(source.get("reason") or "low_confidence"),
+        "confidence": source.get("confidence") if entry is not None else block.get("confidence"),
+        "decision_id": str(source.get("decision_id") or ""),
+        "arbiter_class": str(source.get("class") or ""),
+        "arbiter_tier": str(source.get("tier") or ""),
+        "expires_at": source.get("expires_at"),
         "audit_id": view.get("audit_id") or "",
         "state": view.get("state"),
-        "close_allowed": False,  # 硬约束：低置信只禁开，不平仓
+        "close_allowed": False,  # 硬约束：只禁开，不平仓
     }
 
 

@@ -68,13 +68,20 @@ class MacroView:
     direction: str = "neutral"  # long | short | neutral（对风险资产而言）
     strength: float = 0.0
     confidence: float = 0.0
-    open_block: str = "none"  # none | both
+    open_block: str = "none"  # none | both | long（只拦多） | short（只拦空）
     reason: str = ""
     event_type: str = ""
     phase: str = ""
     regime: str = "policy_dominant"
     tighten_only: bool = False
     chain_trace: tuple[str, ...] = field(default_factory=tuple)
+    # A/B 裁决所需的事件锚点（新增，默认空保持向后兼容）
+    release_at: str = ""
+    event_identity: str = ""
+    expires_at: str = ""
+    pm_pre_event: dict[str, Any] = field(
+        default_factory=dict
+    )  # PM 事前兜底审计（不参与 to_component）
 
     def to_component(self) -> dict[str, Any]:
         """写入 VetoState.components.macro 的载荷。"""
@@ -90,6 +97,9 @@ class MacroView:
             "tighten_only": self.tighten_only,
             "reason": self.reason,
             "chain_trace": list(self.chain_trace),
+            "release_at": self.release_at,
+            "event_identity": self.event_identity,
+            "expires_at": self.expires_at,
         }
 
 
@@ -207,6 +217,41 @@ def _pre_event(ctx, trace, event_type, phase, regime, expected) -> MacroView:
         )
 
     if expected is None:
+        # PM 事前兜底（用户口径 2026-12-05）：有 PM 用「隐含值 vs previous」；
+        # 无 PM 时通胀类只拦多头、增长类只收紧。仅 apply=True（enforce 武装）才改 open_block。
+        pm = ctx.get("pm_pre_event")
+        if isinstance(pm, Mapping) and pm:
+            trace.append(
+                f"pm_pre_event={pm.get('mode')} reason={pm.get('reason')} apply={pm.get('apply')}"
+            )
+            if bool(pm.get("apply")):
+                pm_mode = str(pm.get("mode") or "")
+                if pm_mode in ("long", "short", "both"):
+                    return MacroView(
+                        direction="neutral",
+                        strength=0.0,
+                        confidence=float(pm.get("confidence") or 0.5),
+                        open_block=pm_mode,
+                        reason=f"pm_pre_event:{pm.get('reason')}",
+                        event_type=event_type,
+                        phase=phase,
+                        regime=regime,
+                        chain_trace=tuple(trace),
+                    )
+                if pm_mode == "tighten":
+                    return MacroView(
+                        available=True,
+                        direction="neutral",
+                        strength=0.0,
+                        confidence=float(pm.get("confidence") or 0.4),
+                        open_block="none",
+                        tighten_only=True,
+                        reason=f"pm_pre_event:{pm.get('reason')}",
+                        event_type=event_type,
+                        phase=phase,
+                        regime=regime,
+                        chain_trace=tuple(trace),
+                    )
         trace.append("consensus_missing → open_block=both（禁止用 previous 冒充预期）")
         return _neutral("no_consensus", ctx, trace, confidence=0.3)
     trace.append(f"consensus={expected}")

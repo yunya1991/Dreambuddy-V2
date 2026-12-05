@@ -175,3 +175,30 @@ class TestContract:
         view = evaluate_macro(_base())
         joined = " ".join(view.chain_trace)
         assert "prob_change_7d" in joined
+
+
+class TestPmPreEventFallback:
+    """expected 缺失时 PM 兜底：仅 apply=True 改 open_block 方向，shadow 保持 both。"""
+
+    def test_pm_apply_directional_blocks_one_side(self):
+        view = evaluate_macro(
+            _base(expected=None, pm_pre_event={"mode": "long", "apply": True, "reason": "pm_x"})
+        )
+        assert view.direction == "neutral"
+        assert view.open_block == "long"
+        assert view.pm_pre_event == {}  # evaluate_macro 不自带 pm（由 macro_event_source 挂载）
+
+    def test_pm_shadow_keeps_both(self):
+        view = evaluate_macro(
+            _base(expected=None, pm_pre_event={"mode": "long", "apply": False, "reason": "pm_x"})
+        )
+        assert view.open_block == "both"
+        assert view.reason == "no_consensus"
+
+    def test_pm_tighten_applies_without_block(self):
+        view = evaluate_macro(
+            _base(expected=None, pm_pre_event={"mode": "tighten", "apply": True, "reason": "pm_y"})
+        )
+        assert view.open_block == "none"
+        assert view.tighten_only is True
+        assert "pm_pre_event" in view.reason

@@ -1236,6 +1236,7 @@ def _build_event_reasoning(ts: str) -> dict:
     current = None
     if state:
         comps = state.get("components") or {}
+        arbiter = comps.get("arbiter") or {}
         current = {
             "updated_at": state.get("updated_at"),
             "state": state.get("state"),
@@ -1246,6 +1247,15 @@ def _build_event_reasoning(ts: str) -> dict:
             "active_direction": state.get("active_direction"),
             "targets": state.get("targets") or [],
             "macro": _macro_summary(comps.get("macro") or {}),
+            "arbiter": {
+                "mode": arbiter.get("mode"),
+                "version": arbiter.get("version"),
+                "applied": bool(arbiter.get("applied")),
+                "killed": bool(arbiter.get("killed")),
+                "reason": arbiter.get("reason"),
+                "error": arbiter.get("error"),
+            },
+            "asset_impacts": list(arbiter.get("asset_impacts") or []),
         }
 
     history = []

@@ -14,7 +14,7 @@ SPEC: docs/SPEC-29宏观日历预期门禁-v0.1.md §3（v0.2）；兑现 gate_r
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping
 
 from .direction_strength import TrackSignal
@@ -37,12 +37,16 @@ class MacroEventSource:
         *,
         tracker: MacroWindowTracker | None = None,
         context_provider: Callable[[MacroRelease, str], Mapping[str, Any]] | None = None,
+        pm_pre_event_provider: (
+            Callable[[MacroRelease, str, datetime], Mapping[str, Any]] | None
+        ) = None,
         regime: str = "policy_dominant",
         buckets: tuple[str, ...] = RISK_BUCKETS,
     ) -> None:
         self.calendar = calendar or MacroCalendarSource()
         self.tracker = tracker or MacroWindowTracker()
         self.context_provider = context_provider
+        self.pm_pre_event_provider = pm_pre_event_provider
         self.regime = regime
         self.buckets = tuple(buckets)
 
@@ -102,6 +106,23 @@ class MacroEventSource:
         if phase in pre_phases:
             ctx.pop("actual", None)
             ctx.pop("surprise_z", None)
+        # 无 consensus 的事前窗口：用 PM 隐含值兜底（provider 内部按 arm 决定是否 apply）
+        pm_pre_event: dict[str, Any] = {}
+        if (
+            self.pm_pre_event_provider is not None
+            and release.expected is None
+            and phase in ("pre_event", "hard_veto")
+        ):
+            try:
+                pm_pre_event = dict(self.pm_pre_event_provider(release, phase, moment) or {})
+            except Exception:  # noqa: BLE001 — PM 故障不得阻断宏观轨
+                pm_pre_event = {
+                    "mode": "tighten",
+                    "reason": "pm_pre_event_error",
+                    "apply": False,
+                    "degraded": True,
+                }
+            ctx["pm_pre_event"] = pm_pre_event
         view = evaluate_macro(ctx)
         trace = view.chain_trace
         if demoted:
@@ -113,6 +134,10 @@ class MacroEventSource:
                 "phase": phase,
                 "event_type": release.event_type,
                 "chain_trace": trace,
+                "pm_pre_event": pm_pre_event,
+                "release_at": release.release_at.isoformat(),
+                "event_identity": f"{release.event_type}|{release.release_at.strftime('%Y-%m')}",
+                "expires_at": (release.release_at + timedelta(hours=72)).isoformat(),
             }
         )
 
@@ -138,15 +163,19 @@ class MacroEventSource:
                     available=True, direction=view.direction, strength=view.strength
                 )
         open_block = {"mode": "none", "reason": "", "buckets": []}
-        if view.open_block == "both":
+        if view.open_block in ("both", "long", "short"):
+            # both=双向禁开；long/short=PM 事前兜底只拦单边（不产生方向 targets）
             open_block = {
-                "mode": "both",
+                "mode": view.open_block,
                 "reason": view.reason,
                 "buckets": list(self.buckets),
                 "confidence": round(view.confidence, 4),
             }
-        return {
+        payload = {
             "view": signals,
             "component": view.to_component(),
             "open_block": open_block,
         }
+        if view.pm_pre_event:
+            payload["pm_pre_event"] = dict(view.pm_pre_event)
+        return payload

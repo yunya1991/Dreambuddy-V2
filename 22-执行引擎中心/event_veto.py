@@ -82,11 +82,17 @@ def format_match(match: dict, direction: str) -> str:
     degraded = " degraded" if match.get("degraded") else ""
     layer = match.get("layer") or "class"
     sector = f" sector_id={match.get('sector_id')}" if match.get("sector_id") else ""
+    decision = f" decision_id={match.get('decision_id')}" if match.get("decision_id") else ""
+    arbiter = (
+        f" arbiter={match.get('arbiter_class')}/{match.get('arbiter_tier')}"
+        if match.get("arbiter_class")
+        else ""
+    )
     return (
         f"event_veto_29 layer={layer}{sector} asset_class={match.get('asset_class')} "
         f"veto_direction={match.get('direction')} order_direction={direction} "
         f"strength={match.get('strength')} audit_id={match.get('audit_id') or '-'} "
-        f"event_ids={event_ids}{degraded}"
+        f"event_ids={event_ids}{decision}{arbiter}{degraded}"
     )
 
 

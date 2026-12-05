@@ -246,9 +246,19 @@ def extract_market_proposition(
         r"[^0-9]{0,12}?(\d+(?:\.\d+)?)\s*(?:bps?|basis points?)",
         lowered,
     )
+    # Poly 常见句式："Will the Fed decrease interest rates by 50+ bps ...?"
+    # 动词在 rates 前、数值在 rates by 之后，需单独匹配（decrease/increase 不在 match_b 动词表内）。
+    match_c = re.search(
+        r"\b(decrease|increase|lower|raise[sd]?)\s+(?:the\s+)?(?:interest\s+)?rates?"
+        r"\s+by\s+(\d+(?:\.\d+)?)\s*\+?\s*(?:bps?|basis points?)",
+        lowered,
+    )
     if match_a:
         fed_value = float(match_a.group(1))
         fed_action = "cut" if match_a.group(2) in ("decrease", "cut") else "hike"
+    elif match_c:
+        fed_value = float(match_c.group(2))
+        fed_action = "cut" if match_c.group(1).startswith(("decrease", "lower")) else "hike"
     elif match_b:
         fed_value = float(match_b.group(2))
         fed_action = "cut" if match_b.group(1).startswith(("cut", "lower")) else "hike"

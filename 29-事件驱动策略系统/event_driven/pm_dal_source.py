@@ -25,6 +25,7 @@ __all__ = [
     "pm_tables_available",
     "get_repo",
     "load_active_market_dicts",
+    "load_yes_quotes",
     "load_snapshot_fields",
     "load_hourly_prices",
     "select_size_from_fields",
@@ -134,6 +135,79 @@ def load_active_market_dicts(
         if view.close_time is not None
     ]
     return markets, {"available": True, "views": len(views), "markets": len(markets)}
+
+
+def load_yes_quotes(
+    db_path: str | Path | None = None,
+    *,
+    now: datetime,
+    ahead_days: int = 60,
+    venues: tuple[str, ...] = ("polymarket", "kalshi"),
+    repo=None,
+) -> tuple[list[dict], dict]:
+    """读未到期市场的 YES 最新报价（PIT：``as_of=now``）。
+
+    返回 ``([{market_uid, question, event_title, close_time, price, source_ts}], meta)``。
+    价格优先 mid，其次 last，最后 bid/ask 中值；缺失/非法 → 跳过（不伪造）。
+    """
+    if repo is None and not pm_tables_available(db_path):
+        return [], {"available": False, "reason": "pm_tables_missing"}
+    try:
+        repo = repo or get_repo(db_path)
+        from dreambuddy_dal.models.prediction_market import MarketViewQuery, QuoteQuery
+
+        views = list(
+            repo.load_market_view(
+                MarketViewQuery(
+                    as_of=now,
+                    venues=tuple(venues),
+                    close_after=now,
+                    close_before=now + timedelta(days=ahead_days),
+                )
+            ).items
+        )
+        outcomes = {}
+        for view in views:
+            outcome = _yes_outcome(view)
+            if outcome is not None:
+                outcomes[view.market_uid] = (view, outcome)
+        if not outcomes:
+            return [], {"available": True, "views": len(views), "quotes": 0}
+        quotes = repo.load_outcome_quotes(
+            QuoteQuery(
+                outcome_uids=tuple(item[1].outcome_uid for item in outcomes.values()), as_of=now
+            )
+        )
+    except Exception as exc:  # DAL 不可用/查询失败：显式降级，不伪造
+        return [], {"available": False, "reason": f"dal_error:{type(exc).__name__}:{exc}"}
+
+    quote_by_outcome = {quote.outcome_uid: quote for quote in quotes}
+    out: list[dict] = []
+    for market_uid, (view, outcome) in outcomes.items():
+        quote = quote_by_outcome.get(outcome.outcome_uid)
+        if quote is None:
+            continue
+        price = _num(quote.mid)
+        if price is None:
+            price = _num(quote.last)
+        if price is None:
+            bid, ask = _num(quote.bid), _num(quote.ask)
+            if bid is not None and ask is not None:
+                price = (bid + ask) / 2.0
+        if price is None or not 0.0 <= price <= 1.0:
+            continue
+        out.append(
+            {
+                "market_uid": market_uid,
+                "question": view.question,
+                "event_title": view.event_title,
+                "close_time": view.close_time,
+                "price": price,
+                "source_ts": _iso(quote.source_ts),
+                "available_at": _iso(quote.available_at),
+            }
+        )
+    return out, {"available": True, "views": len(views), "quotes": len(out)}
 
 
 def snapshot_size_fields(snapshot) -> dict:
