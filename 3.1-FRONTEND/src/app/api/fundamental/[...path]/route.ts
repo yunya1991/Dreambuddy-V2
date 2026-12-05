@@ -15,11 +15,12 @@ export const runtime = 'nodejs';
 export const revalidate = 60; // 60秒缓存
 
 // 所有 /api/fundamental/** 子路径统一走本地 aggregator (替代原 9094 反代)
-async function runAggregator(): Promise<any> {
+async function runAggregator(only?: string): Promise<any> {
   const scriptPath = path.join(process.cwd(), 'scripts', 'fundamental_snapshot.py');
-  // 云端冷启动聚合脚本实测约 15.7s，原 15s 超时会间歇性杀进程导致 503；
-  // 放宽到 60s（结果有 60s 缓存，仅冷启动付此代价）
-  const { stdout } = await execFileAsync('python3', [scriptPath], {
+  // 云端全量聚合冷启动实测 26s+（10 次 DAL fetch + 13 模块 timeseries）。
+  // 单模块端点通过 --only 裁剪，只构建自身；超时仍保留 60s 兜底。
+  const args = only ? [scriptPath, '--only', only] : [scriptPath];
+  const { stdout } = await execFileAsync('python3', args, {
     maxBuffer: 10 * 1024 * 1024,
     timeout: 60000,
     killSignal: 'SIGKILL',
@@ -27,15 +28,30 @@ async function runAggregator(): Promise<any> {
   return JSON.parse(stdout.trim());
 }
 
-// S1: 进程内 60s 缓存（聚合脚本约 0.8s，命中后 <10ms），失败结果不缓存避免粘住故障
-const AGG_CACHE_TTL_MS = 60_000;
-let aggCache: { at: number; data: any } | null = null;
+// 进程内缓存 + 并发去重（同 key 冷启动只 spawn 一次 python）。
+// 云端聚合成本高且数据为日级更新，TTL 从 60s 放宽到 5min，避免多实例反复冷启动。
+const AGG_CACHE_TTL_MS = 300_000;
+type AggCacheEntry = { at: number; data?: any; promise?: Promise<any> };
+const aggCache = new Map<string, AggCacheEntry>();
 
-async function runAggregatorCached(): Promise<any> {
-  if (aggCache && Date.now() - aggCache.at < AGG_CACHE_TTL_MS) return aggCache.data;
-  const data = await runAggregator();
-  if (!data?.degraded) aggCache = { at: Date.now(), data };
-  return data;
+async function runAggregatorCached(only?: string): Promise<any> {
+  const key = only || '__all__';
+  const hit = aggCache.get(key);
+  if (hit?.promise) return hit.promise; // 并发去重：共享同一次冷启动
+  if (hit?.data && Date.now() - hit.at < AGG_CACHE_TTL_MS) return hit.data;
+
+  const promise = runAggregator(only)
+    .then((data) => {
+      if (!data?.degraded) aggCache.set(key, { at: Date.now(), data });
+      else aggCache.delete(key); // 失败结果不缓存，避免粘住故障
+      return data;
+    })
+    .catch((err) => {
+      aggCache.delete(key);
+      throw err;
+    });
+  aggCache.set(key, { at: 0, promise });
+  return promise;
 }
 
 function clampDays(raw: string | null): number {
@@ -68,7 +84,7 @@ async function handleFundamental(
   // 29 域事件驱动推理链路看板：最新 VetoState + 最近审计历史（含 chain_trace）
   if (subPath === 'event-reasoning') {
     try {
-      const data = await runAggregatorCached();
+      const data = await runAggregatorCached('event-reasoning');
       return NextResponse.json(
         data?.modules?.['event-reasoning'] || {
           current: null,
@@ -110,7 +126,7 @@ async function handleFundamental(
   if (segments.length === 2 && segments[1] === 'snapshot') {
     const moduleKey = segments[0];
     try {
-      const data = await runAggregatorCached();
+      const data = await runAggregatorCached(moduleKey);
       const mod = data?.modules?.[moduleKey];
       if (!mod) {
         return NextResponse.json(

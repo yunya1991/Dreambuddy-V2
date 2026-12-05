@@ -1275,35 +1275,62 @@ def main():
     if os.path.isdir(core_dir) and core_dir not in sys.path:
         sys.path.insert(0, core_dir)
 
-    # ── 1. 拉 macro + chain 原始数据 ─────────────────────────────────
-    macro_raw = _fetch("data.dal_query", "macro")
-    chain_raw = _fetch("data.dal_query", "chain")
-    flow_raw = _fetch("data.dal_query", "flow")
-    breadth_raw = _fetch("data.dal_query", "breadth")
-    capital_flow_raw = _fetch("data.dal_query", "capital_flow")
-    sentiment_raw = _fetch("data.dal_query", "sentiment")
-    news_raw = _fetch("data.dal_query", "news")
-    narrative_raw = _fetch("data.dal_query", "narrative")
-    intermarket_raw = _fetch("data.dal_query", "intermarket")
-    calendar_raw = _fetch("data.dal_query", "calendar")
-    ts = macro_raw.get("timestamp") or chain_raw.get("timestamp")
+    # ── 0.5 可选模块裁剪（--only calendar,event-reasoning）────────────
+    # 云端全量聚合冷启动约 26s（10 次 DAL fetch + 13 模块 timeseries）；
+    # 单模块端点只需构建自己，避免整链开销。
+    _only = set()
+    _argv = sys.argv[1:]
+    if "--only" in _argv:
+        _idx = _argv.index("--only")
+        if _idx + 1 < len(_argv):
+            _only = {x.strip() for x in _argv[_idx + 1].split(",") if x.strip()}
 
-    # ── 2. 构建各模块 (双轨 schema) ─────────────────────────────────
-    modules = {
-        "macro": _build_macro(macro_raw, ts),
-        "onchain": _build_onchain(chain_raw, ts),
-        "sentiment": _build_sentiment(sentiment_raw, macro_raw, flow_raw, breadth_raw, ts),
-        "valuation": _build_valuation(macro_raw, chain_raw, ts),
-        "flow": _build_flow(flow_raw, ts),
-        "breadth": _build_breadth(breadth_raw, ts),
-        "capital_flow": _build_capital_flow(capital_flow_raw, ts),
-        "intermarket": _build_intermarket(intermarket_raw, ts),
-        "news": _build_news(news_raw, ts),
-        "narrative": _build_narrative(narrative_raw, ts),
-        "calendar": _build_calendar(calendar_raw, ts),
-        "event-reasoning": _build_event_reasoning(ts),
-        "web3": _build_web3(ts),
+    def _want(key):
+        return not _only or key in _only
+
+    # ── 1. 拉原始数据（按依赖裁剪）──────────────────────────────────
+    macro_raw = (
+        _fetch("data.dal_query", "macro")
+        if (_want("macro") or _want("sentiment") or _want("valuation"))
+        else {}
+    )
+    chain_raw = (
+        _fetch("data.dal_query", "chain") if (_want("onchain") or _want("valuation")) else {}
+    )
+    flow_raw = _fetch("data.dal_query", "flow") if (_want("sentiment") or _want("flow")) else {}
+    breadth_raw = (
+        _fetch("data.dal_query", "breadth") if (_want("sentiment") or _want("breadth")) else {}
+    )
+    capital_flow_raw = _fetch("data.dal_query", "capital_flow") if _want("capital_flow") else {}
+    sentiment_raw = _fetch("data.dal_query", "sentiment") if _want("sentiment") else {}
+    news_raw = _fetch("data.dal_query", "news") if _want("news") else {}
+    narrative_raw = _fetch("data.dal_query", "narrative") if _want("narrative") else {}
+    intermarket_raw = _fetch("data.dal_query", "intermarket") if _want("intermarket") else {}
+    calendar_raw = _fetch("data.dal_query", "calendar") if _want("calendar") else {}
+    ts = (
+        macro_raw.get("timestamp")
+        or chain_raw.get("timestamp")
+        or calendar_raw.get("timestamp")
+        or news_raw.get("timestamp")
+    )
+
+    # ── 2. 构建各模块 (双轨 schema，按 --only 裁剪) ─────────────────
+    _builders = {
+        "macro": lambda: _build_macro(macro_raw, ts),
+        "onchain": lambda: _build_onchain(chain_raw, ts),
+        "sentiment": lambda: _build_sentiment(sentiment_raw, macro_raw, flow_raw, breadth_raw, ts),
+        "valuation": lambda: _build_valuation(macro_raw, chain_raw, ts),
+        "flow": lambda: _build_flow(flow_raw, ts),
+        "breadth": lambda: _build_breadth(breadth_raw, ts),
+        "capital_flow": lambda: _build_capital_flow(capital_flow_raw, ts),
+        "intermarket": lambda: _build_intermarket(intermarket_raw, ts),
+        "news": lambda: _build_news(news_raw, ts),
+        "narrative": lambda: _build_narrative(narrative_raw, ts),
+        "calendar": lambda: _build_calendar(calendar_raw, ts),
+        "event-reasoning": lambda: _build_event_reasoning(ts),
+        "web3": lambda: _build_web3(ts),
     }
+    modules = {key: builder() for key, builder in _builders.items() if _want(key)}
 
     # ── 3. S1: 挂载真实历史序列（模块主序列，无合成数据） ────────────
     # 回滚开关（SPEC §7-P1.8）：FUNDAMENTAL_TIMESERIES_SOURCE=off → 回退空序列
