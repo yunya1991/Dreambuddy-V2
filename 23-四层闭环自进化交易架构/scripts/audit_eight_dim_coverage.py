@@ -1,0 +1,551 @@
+#!/usr/bin/env python3
+"""八维真实覆盖只读审计（Phase 1 WP1.1 / WP1.2，部分 WP1.3）.
+
+对应文档:
+- SPEC-20261205-八维动态力学与最小阻力闭环-v0.2.md §3 / §6 / §10
+- TECHNICAL_DESIGN.md §14 / §15
+- PLAN-20261205-八维动态力学与最小阻力闭环-v0.2.md WP1.1 / WP1.2 / WP1.3
+
+约束:
+- 只读打开 SQLite（mode=ro），不写生产库、不训练、不部署。
+- 不导入 torch；因子清单/来源策略通过 AST 从源码读取。
+- 零值不视为已观测：observed = 非零且时间戳合法；零值单列留证。
+- 面板为市场级口径，逐标的覆盖不在本脚本伪造。
+
+用法:
+    python3 scripts/audit_eight_dim_coverage.py --as-of 2026-12-05
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import csv
+import hashlib
+import json
+import sqlite3
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+ROOT = Path(__file__).resolve().parents[1]
+REPO = ROOT.parent
+DB_PATH = ROOT / "data" / "factor_panel_v1.db"
+BRIDGE_PATH = ROOT / "dreambuddy_evolution" / "core" / "exogenous_data_bridge.py"
+DIM_MAP_PATH = ROOT / "dreambuddy_evolution" / "core" / "dimension_mapping.py"
+PANEL_JSON = ROOT / "data" / "exogenous_factors_36.json"
+OUT_DIR = ROOT / "reports" / "20261205_eight_dim_audit"
+
+MIN_USABLE_SAMPLES = 50
+
+
+def sha256_file(path: Path, limit: Optional[int] = None) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+            if limit is not None and fh.tell() >= limit:
+                break
+    return h.hexdigest()
+
+
+def git_head() -> str:
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(REPO), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        return out.stdout.strip() or "unknown"
+    except Exception:
+        return "unknown"
+
+
+def literal_assignments(path: Path, names: set[str]) -> dict[str, Any]:
+    """从源码 AST 读取字面量常量，避免导入 torch。"""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    found: dict[str, Any] = {}
+    for node in tree.body:
+        target: Optional[ast.expr] = None
+        value: Optional[ast.expr] = None
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            target, value = node.target, node.value
+        if not isinstance(target, ast.Name) or target.id not in names:
+            continue
+        try:
+            found[target.id] = ast.literal_eval(value)
+        except Exception:
+            continue
+    missing = names - set(found)
+    if missing:
+        raise RuntimeError(f"未能从 {path} 解析: {sorted(missing)}")
+    return found
+
+
+def to_epoch_seconds(raw: Any) -> Optional[float]:
+    """把可能混用 s/ms/us/ns 的时间戳归一为秒。"""
+    try:
+        ts = float(raw)
+    except (TypeError, ValueError):
+        return None
+    mag = abs(ts)
+    if mag >= 1e17:
+        return ts / 1e9
+    if mag >= 1e14:
+        return ts / 1e6
+    if mag >= 1e11:
+        return ts / 1e3
+    return ts
+
+
+def select_series(
+    rows: list[tuple[str, float, float]],
+    policy: Optional[dict[str, Any]],
+) -> list[tuple[float, float]]:
+    """复刻 select_source_series 的 single / concat_dedupe 口径。"""
+    valid = [(src, ts, val) for src, ts, val in rows if val is not None]
+    if not policy:
+        return sorted(((ts, val) for _, ts, val in valid), key=lambda x: x[0])
+
+    order: list[str] = list(policy["sources"])
+    mode = str(policy["mode"])
+    by_source: dict[str, list[tuple[float, float]]] = {src: [] for src in order}
+    for src, ts, val in valid:
+        if src in by_source:
+            by_source[src].append((ts, val))
+
+    if mode == "single":
+        for src in order:
+            if by_source[src]:
+                return sorted(by_source[src], key=lambda x: x[0])
+        return []
+
+    if mode == "concat_dedupe":
+        merged: dict[float, float] = {}
+        for src in reversed(order):
+            for ts, val in by_source[src]:
+                merged[ts] = val
+        return sorted(merged.items(), key=lambda x: x[0])
+
+    return sorted(((ts, val) for _, ts, val in valid), key=lambda x: x[0])
+
+
+def audit_factor(
+    con: sqlite3.Connection,
+    sub_category: str,
+    metric_name: str,
+    factor_name: str,
+    dimension: str,
+    policy: Optional[dict[str, Any]],
+    as_of_epoch: float,
+) -> dict[str, Any]:
+    rows = con.execute(
+        "SELECT source, metric_value, timestamp FROM mm_metrics "
+        "WHERE sub_category = ? AND metric_name = ?",
+        (sub_category, metric_name),
+    ).fetchall()
+
+    parsed: list[tuple[str, float, float]] = []
+    invalid_ts = 0
+    null_values = 0
+    for source, value, raw_ts in rows:
+        ts = to_epoch_seconds(raw_ts)
+        if ts is None or ts <= 0 or ts > as_of_epoch:
+            invalid_ts += 1
+            continue
+        if value is None:
+            null_values += 1
+            continue
+        parsed.append((str(source), ts, float(value)))
+
+    series = select_series(parsed, policy)
+    zeros = sum(1 for _, v in series if v == 0.0)
+    observed = [(ts, v) for ts, v in series if v != 0.0]
+    observed_days = sorted({int(ts // 86400) for ts, _ in observed})
+
+    first_ts = observed[0][0] if observed else None
+    last_ts = observed[-1][0] if observed else None
+    span_days = (last_ts - first_ts) / 86400.0 if observed else 0.0
+    coverage = (len(observed_days) / (span_days + 1.0)) if observed else 0.0
+    max_gap = 0.0
+    for left, right in zip(observed_days, observed_days[1:], strict=False):
+        max_gap = max(max_gap, float(right - left - 1))
+
+    sources = sorted({src for src, _, _ in parsed})
+    nonzero = len(observed)
+    zero_ratio = zeros / (zeros + nonzero) if (zeros + nonzero) else 0.0
+
+    return {
+        "dimension": dimension,
+        "factor": factor_name,
+        "sub_category": sub_category,
+        "metric_name": metric_name,
+        "db_rows": len(rows),
+        "invalid_timestamp_rows": invalid_ts,
+        "null_value_rows": null_values,
+        "sources": sources,
+        "source_policy": (policy or {}).get("mode", "none"),
+        "selected_rows": len(series),
+        "zeros": zeros,
+        "nonzero_observed": nonzero,
+        "zero_ratio": round(zero_ratio, 4),
+        "first_observed_utc": _iso(first_ts),
+        "last_observed_utc": _iso(last_ts),
+        "span_days": round(span_days, 2),
+        "observed_days": len(observed_days),
+        "coverage_ratio": round(coverage, 4),
+        "max_gap_days": max_gap,
+        "usable_for_training": nonzero >= MIN_USABLE_SAMPLES,
+        "zero_placeholder_risk": zero_ratio >= 0.5 and nonzero > 0,
+        "scope": "market_proxy",
+    }
+
+
+def _iso(ts: Optional[float]) -> Optional[str]:
+    if ts is None:
+        return None
+    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def audit_dimensions(factors: list[dict[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    by_dim: dict[str, list[dict[str, Any]]] = {}
+    for item in factors:
+        by_dim.setdefault(item["dimension"], []).append(item)
+
+    for dim in sorted(by_dim):
+        items = by_dim[dim]
+        usable = [i for i in items if i["usable_for_training"]]
+        covered = [i for i in items if i["nonzero_observed"] > 0]
+        best = min(items, key=lambda i: -i["coverage_ratio"]) if items else None
+        worst = min(items, key=lambda i: i["coverage_ratio"]) if items else None
+        out[dim] = {
+            "factors": len(items),
+            "factors_with_observation": len(covered),
+            "factors_usable_for_training": len(usable),
+            "unavailable_factors": [i["factor"] for i in items if i["nonzero_observed"] == 0],
+            "zero_placeholder_risk_factors": [
+                i["factor"] for i in items if i["zero_placeholder_risk"]
+            ],
+            "invalid_timestamp_rows": sum(i["invalid_timestamp_rows"] for i in items),
+            "best_coverage": (
+                {
+                    "factor": best["factor"],
+                    "coverage_ratio": best["coverage_ratio"],
+                }
+                if best
+                else None
+            ),
+            "worst_coverage": (
+                {
+                    "factor": worst["factor"],
+                    "coverage_ratio": worst["coverage_ratio"],
+                }
+                if worst
+                else None
+            ),
+            "scope": "market_proxy",
+            "symbol_specific_verified": False,
+        }
+    return out
+
+
+def db_level_findings(con: sqlite3.Connection, as_of_epoch: float) -> dict[str, Any]:
+    total = con.execute("SELECT COUNT(*) FROM mm_metrics").fetchone()[0]
+    negative = con.execute("SELECT COUNT(*) FROM mm_metrics WHERE timestamp < 0").fetchone()[0]
+    future = con.execute(
+        "SELECT COUNT(*) FROM mm_metrics WHERE timestamp > ?", (as_of_epoch,)
+    ).fetchone()[0]
+    columns = [row[1] for row in con.execute("PRAGMA table_info(mm_metrics)")]
+    pit_fields = {
+        "event_time",
+        "observed_at",
+        "published_at",
+        "ingested_at",
+        "available_at",
+        "vintage_id",
+        "revision_id",
+    }
+    return {
+        "table": "mm_metrics",
+        "columns": columns,
+        "total_rows": total,
+        "negative_timestamp_rows": negative,
+        "future_timestamp_rows": future,
+        "has_pit_fields": sorted(pit_fields & set(columns)),
+        "missing_pit_fields": sorted(pit_fields - set(columns)),
+    }
+
+
+def panel_json_finding(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {"exists": False}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    first = data[0] if data else None
+    return {
+        "exists": True,
+        "rows": len(data) if isinstance(data, list) else None,
+        "columns_per_row": len(first) if isinstance(first, list) else None,
+        "has_timestamp_column": False if isinstance(first, list) else None,
+        "note": "矩阵无时间列，无法单独绑定 as_of/snapshot；只能与 DB 重建流程联合使用",
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="八维真实覆盖只读审计")
+    parser.add_argument("--as-of", default="2026-12-05", help="审计截止日 YYYY-MM-DD (UTC)")
+    parser.add_argument("--db", default=str(DB_PATH), help="只读 SQLite 路径")
+    parser.add_argument("--out", default=str(OUT_DIR), help="输出目录")
+    args = parser.parse_args()
+
+    as_of_epoch = datetime.strptime(args.as_of, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()
+    db_path = Path(args.db).resolve()
+    out_dir = Path(args.out).resolve()
+    if not db_path.is_file():
+        raise SystemExit(f"数据库不存在: {db_path}")
+    if not BRIDGE_PATH.is_file() or not DIM_MAP_PATH.is_file():
+        raise SystemExit("未能找到 dreambuddy_evolution 因子清单/维度映射源码")
+
+    bridge_consts = literal_assignments(
+        BRIDGE_PATH,
+        {"CROSS_ATTENTION_FACTOR_METRICS_P0", "FACTOR_SOURCE_POLICY", "PRICE_DERIVED_OVERRIDES"},
+    )
+    dim_consts = literal_assignments(DIM_MAP_PATH, {"DIM_SPEC"})
+
+    factor_specs: list[tuple[str, str, str, str]] = bridge_consts[
+        "CROSS_ATTENTION_FACTOR_METRICS_P0"
+    ]
+    source_policy: dict[tuple[str, str], dict[str, Any]] = bridge_consts["FACTOR_SOURCE_POLICY"]
+    dim_spec: dict[str, dict[str, Any]] = dim_consts["DIM_SPEC"]
+
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        findings = db_level_findings(con, as_of_epoch)
+        factors = [
+            audit_factor(
+                con,
+                sub,
+                metric,
+                factor_name,
+                dimension,
+                source_policy.get((sub, metric)),
+                as_of_epoch,
+            )
+            for sub, metric, factor_name, dimension in factor_specs
+        ]
+    finally:
+        con.close()
+
+    dimensions = audit_dimensions(factors)
+    for dim in dim_spec:
+        dimensions.setdefault(dim, {"factors": 0, "note": "DIM_SPEC 中登记但因子清单无对应列"})
+
+    panel = panel_json_finding(PANEL_JSON)
+    unavailable = [f["factor"] for f in factors if f["nonzero_observed"] == 0]
+    zero_risk = [f["factor"] for f in factors if f["zero_placeholder_risk"]]
+    usable = [f["factor"] for f in factors if f["usable_for_training"]]
+
+    report = {
+        "schema_version": "eight-dim-coverage-audit.v1",
+        "scope": "Phase1 WP1.1/WP1.2 (read-only)",
+        "as_of": args.as_of,
+        "symbol_scope": "market_proxy (mm_metrics 无 symbol 列，逐标的覆盖未验证)",
+        "source": {
+            "db_path": str(db_path),
+            "db_sha256_16": sha256_file(db_path)[:16],
+            "db_bytes": db_path.stat().st_size,
+            "db_mtime_utc": _iso(db_path.stat().st_mtime),
+            "code_git_head": git_head(),
+            "bridge_source": str(BRIDGE_PATH),
+            "bridge_sha256_16": sha256_file(BRIDGE_PATH)[:16],
+            "script": str(Path(__file__).resolve()),
+        },
+        "contract": {
+            "observed_definition": "时间戳合法且数值非零",
+            "zero_policy": "零值不视为观测，单列 zeros 留证",
+            "availability_timing": "先于归一化判定（本审计只读原始值）",
+            "read_only": True,
+            "forbidden": ["写生产库", "训练", "部署", "替换 ckpt", "自动 promote"],
+        },
+        "db_findings": findings,
+        "panel_json": panel,
+        "summary": {
+            "dimensions": len(dim_spec),
+            "factors": len(factors),
+            "factors_usable_for_training": len(usable),
+            "factors_unavailable": unavailable,
+            "zero_placeholder_risk_factors": zero_risk,
+            "invalid_timestamp_rows_total": sum(f["invalid_timestamp_rows"] for f in factors),
+        },
+        "dimensions": dimensions,
+        "factors": factors,
+        "p0_findings": _p0_findings(findings, panel, unavailable, zero_risk),
+    }
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "audit_id": f"eight-dim-{args.as_of.replace('-', '')}-{report['source']['db_sha256_16']}",
+                "as_of": args.as_of,
+                "read_only": True,
+                "db": report["source"],
+                "summary": report["summary"],
+                "db_findings": findings,
+                "panel_json": panel,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    (out_dir / "coverage_by_dimension.json").write_text(
+        json.dumps(dimensions, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    (out_dir / "coverage_report.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+    with (out_dir / "coverage_by_factor.csv").open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=list(factors[0].keys()))
+        writer.writeheader()
+        for item in factors:
+            row = dict(item)
+            row["sources"] = "|".join(row["sources"])
+            writer.writerow(row)
+
+    (out_dir / "findings.md").write_text(_render_markdown(report), encoding="utf-8")
+
+    print("AUDIT_OK")
+    print(f"out_dir={out_dir}")
+    print(f"factors={len(factors)} usable={len(usable)} unavailable={len(unavailable)}")
+    print(
+        "db_invalid_ts="
+        f"{findings['negative_timestamp_rows'] + findings['future_timestamp_rows']} "
+        f"missing_pit_fields={len(findings['missing_pit_fields'])}"
+    )
+    return 0
+
+
+def _p0_findings(
+    db_findings: dict[str, Any],
+    panel: dict[str, Any],
+    unavailable: list[str],
+    zero_risk: list[str],
+) -> list[dict[str, str]]:
+    items: list[dict[str, str]] = []
+    if db_findings["negative_timestamp_rows"] or db_findings["future_timestamp_rows"]:
+        items.append(
+            {
+                "id": "PIT-TS-ANOMALY",
+                "level": "P0",
+                "finding": "mm_metrics 存在负时间戳或晚于 as_of 的时间戳，当前口径会把脏时间当历史样本",
+                "action": "WP1.3 先隔离异常时间戳并按 source 追溯，修复前不得用于回放结论",
+            }
+        )
+    if not db_findings["has_pit_fields"]:
+        items.append(
+            {
+                "id": "PIT-FIELDS-MISSING",
+                "level": "P0",
+                "finding": "mm_metrics 只有 timestamp，没有事件/观测/发布/入库/可用时间及 vintage/revision",
+                "action": "WP1.3 需扩展或旁路登记 PIT 字段，并做未来扰动不变性测试",
+            }
+        )
+    if panel.get("exists") and panel.get("has_timestamp_column") is False:
+        items.append(
+            {
+                "id": "PANEL-NO-TIMESTAMP",
+                "level": "P0",
+                "finding": "exogenous_factors_36.json 是无时间列矩阵，无法单独绑定 as_of/snapshot",
+                "action": "图表与回放必须经 DB→面板重建并携带 timestamps，禁止直接消费该 JSON 充当历史状态",
+            }
+        )
+    if unavailable:
+        items.append(
+            {
+                "id": "DIM-UNAVAILABLE",
+                "level": "P0",
+                "finding": f"以下因子在 as_of 前没有任何非零观测：{', '.join(unavailable)}",
+                "action": "对应维度标记 unavailable/Shared 回退，禁止用 0 冒充观测",
+            }
+        )
+    if zero_risk:
+        items.append(
+            {
+                "id": "ZERO-PLACEHOLDER",
+                "level": "P0",
+                "finding": f"以下因子零值占比≥50%，无法区分真实零与占位零：{', '.join(zero_risk)}",
+                "action": "WP1.2 需数据源提供 observed 标记；在此之前不得作为有效覆盖",
+            }
+        )
+    items.append(
+        {
+            "id": "SYMBOL-SCOPE",
+            "level": "P0",
+            "finding": "mm_metrics 无 symbol 列，只有市场级口径；BTC/ETH/SOL 逐标的覆盖未被证明",
+            "action": "WP1.2 需逐标的 own/peer/leader/global 台账；C3/C6 不得由市场值代填",
+        }
+    )
+    return items
+
+
+def _render_markdown(report: dict[str, Any]) -> str:
+    s = report["summary"]
+    db = report["db_findings"]
+    lines = [
+        "# 八维真实覆盖只读审计（WP1.1 / WP1.2，部分 WP1.3）",
+        "",
+        f"- as_of: `{report['as_of']}`",
+        f"- 数据源: `{report['source']['db_path']}`",
+        f"- snapshot: `db_sha256_16={report['source']['db_sha256_16']}`，code_HEAD=`{report['source']['code_git_head'][:12]}`",
+        f"- 口径: {report['symbol_scope']}",
+        "- 只读: 是；禁止写库/训练/部署/替换 ckpt/promote",
+        "",
+        "## 汇总",
+        "",
+        f"- 维度 {s['dimensions']}，因子 {s['factors']}",
+        f"- 可用于训练（非零观测 ≥ {MIN_USABLE_SAMPLES}）: {s['factors_usable_for_training']}",
+        f"- 无任何观测: {len(s['factors_unavailable'])}",
+        f"- 零占位风险因子: {len(s['zero_placeholder_risk_factors'])}",
+        f"- DB 异常时间戳: 负 {db['negative_timestamp_rows']} / 未来 {db['future_timestamp_rows']}",
+        "",
+        "## 维度覆盖",
+        "",
+        "| 维度 | 因子数 | 有观测 | 可训练 | 最差覆盖 |",
+        "|---|---:|---:|---:|---|",
+    ]
+    for dim, item in sorted(report["dimensions"].items()):
+        worst = item.get("worst_coverage") or {}
+        lines.append(
+            f"| {dim} | {item.get('factors', 0)} | {item.get('factors_with_observation', 0)} | "
+            f"{item.get('factors_usable_for_training', 0)} | "
+            f"{worst.get('factor', '-')} {worst.get('coverage_ratio', '-')} |"
+        )
+
+    lines += ["", "## P0 发现（未关闭）", ""]
+    for item in report["p0_findings"]:
+        lines.append(f"- **[{item['id']}]** {item['finding']}")
+        lines.append(f"  - 处理: {item['action']}")
+
+    lines += [
+        "",
+        "## 结论",
+        "",
+        "本审计只证明市场级面板在 as_of 前的原始观测与异常分布；不证明逐标的覆盖、PIT 版本或可交易性。",
+        "P0 收紧项未关闭前，不进入 Phase 2 力场/路径诊断，也不得据此训练或接入生产。",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
