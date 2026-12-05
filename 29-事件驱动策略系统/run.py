@@ -177,6 +177,28 @@ def cmd_gate(args) -> None:
             open_block_live=_env_on("EVENT_GATE_MACRO_OPEN_BLOCK_LIVE"),
         )
 
+    # jev AI 审核员（Phase C，shadow-only）：EVENT_GATE_JEV_SHADOW=1 启用。
+    # 在基础链路输出之后追问 DeepSeek，只写 components.jev 审计；失败一律回退基础链路。
+    jev_provider = None
+    if (
+        str(os.environ.get("EVENT_GATE_JEV_SHADOW", "0")).lower() in {"1", "on", "true", "yes"}
+        and macro_provider is not None
+    ):
+        from event_driven.jev_adjudicator import (  # noqa: PLC0415
+            JevAdjudicator,
+            default_deepseek_llm,
+            run_shadow,
+        )
+
+        _jev_timeout = float(os.environ.get("EVENT_GATE_JEV_TIMEOUT") or 8.0)
+        _jev = JevAdjudicator(
+            llm_fn=lambda prompt: default_deepseek_llm(prompt, timeout_s=_jev_timeout),
+            timeout_s=_jev_timeout,
+        )
+
+        def jev_provider(macro_component: dict, evidence: dict) -> dict:
+            return run_shadow(_jev, macro_component, evidence)["jev"]
+
     sector_enabled = str(os.environ.get("EVENT_SECTOR_VETO", "1")).lower() not in {
         "0",
         "false",
@@ -197,6 +219,7 @@ def cmd_gate(args) -> None:
         tech_provider=tech_provider,
         m1_provider=m1_provider,
         macro_provider=macro_provider,
+        jev_provider=jev_provider,
         sector_enabled=sector_enabled,
         sector_on=sector_on,
         sector_off=sector_off,

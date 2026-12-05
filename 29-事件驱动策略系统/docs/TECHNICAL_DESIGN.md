@@ -988,7 +988,7 @@ event_polarity: {
 - ⬜ 残余 13 场景新源：NFP 前值修正（BLS API/ALFRED vintage）、ADP（无公开 API）、ISM 分项/服务业权重（FRED 下架）、声明/纪要措辞 NLP、中国社融跨市场映射。
 - ⬜ auction 未来日程（TA_WS upcoming 接口）与四家官方日历 2015 起历史深度。
 - ⬜ 23 域 `primary_contradiction_detector.MACRO_EVENT_TYPES` 为独立机制，未扩新类型（按需评估）。
-- ⬜ **jev 裁决模型（Phase C）**：需先完成 M-B1 历史回放标定（A/B 对照 + 准入硬门槛），再决定 shadow→advisory；`jev_adjudicator.py` 尚未创建，详见 SPEC-29 §6 与下文 P2-12。
+- ⚠️ **jev 裁决模型（Phase C）**：`jev_adjudicator.py` **shadow 已创建**（`EVENT_GATE_JEV_SHADOW=1` 默认关；只写 `components.jev`，超时/解析失败/证据矛盾一律回退基础链路）；M-B1 首轮标定 `blocked_insufficient_data`（可定向 19 < 20），**准入未通过**，保持 shadow。详见 SPEC-29 §6 与下文 P2-12。
 
 ### P0（赛道层最小闭环）— 代码已落地，生产 shadow 观察中
 1. ✅ `sector_map.py`：赛道本体 + 事件→赛道 + 赛道→标的（半导体链）。
@@ -1006,7 +1006,7 @@ event_polarity: {
 9. 赛道层是否扩展平仓（默认否）。
 10. 赛道特征进入 M1 消融。
 11. PM 数据就绪后接入校准层。
-12. **jev 裁决模型接入（Phase C）**：可插拔 `jev_adjudicator.py`，失败完全回退基础链路；准入硬门槛为 A/B 对照中方向正确率与平仓 CAR 净收益不劣且至少一项显著提升、误拦不升、abstain/时延在预算内；未达标永久 shadow。**前置依赖 M-B1 历史回放标定。**
+12. **jev 裁决模型接入（Phase C）**：可插拔 `jev_adjudicator.py`，失败完全回退基础链路；准入硬门槛为 A/B 对照中方向正确率与平仓 CAR 净收益不劣且至少一项显著提升、误拦不升、abstain/时延在预算内；未达标永久 shadow。**前置依赖 M-B1 历史回放标定。** 当前状态（2026-12-05）：shadow 已落地并接入 `EventGateRunner`（默认关）；M-B1 首轮样本不足，A/B 对照待数据扩展后执行。
 
 ---
 

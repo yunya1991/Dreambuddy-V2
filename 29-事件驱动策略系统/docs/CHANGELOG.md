@@ -10,6 +10,7 @@
 - 云端生产库只读实测：26 事件（nfp 9/cpi 8/ppi 9）、可定向 19，`status=blocked_insufficient_data`（19 < min_events 20）。72h 组 strength≥0.75 正确率 70.0%（n=10）、≥0.85 为 83.3%（n=6），仅作参考；**不替换线上阈值**。
 - 结论：M-B1 未通过（样本不足、1h/4h 缺报价）；需扩展 FF 历史或积累 live 审计后复跑。
 - 产物：`runtime/macro_gate_calibration.json`、`runtime/MACRO-GATE-CALIBRATION.md`。
+- **jev 裁决 AI 审核员（Phase C shadow）**：新增 `event_driven/jev_adjudicator.py`（DeepSeek 可插拔、严格 JSON + `evidence_refs` 校验、超时/异常回退 `unavailable`）；`EventGateRunner` 新增 `jev_provider`，仅写 `components.jev`；`run.py` 由 `EVENT_GATE_JEV_SHADOW=1` 启用（默认关，不影响 targets/open_block/state）。测试 9 项。
 
 ## [2.1.45] - 2026-12-05
 

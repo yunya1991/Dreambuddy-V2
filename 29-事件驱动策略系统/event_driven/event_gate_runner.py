@@ -121,6 +121,7 @@ class EventGateRunner:
         positioning_provider: Callable[[str], dict] | None = None,
         m1_provider: Callable[[NewsTrack, datetime], dict] | None = None,
         macro_provider: Callable[[datetime], dict] | None = None,
+        jev_provider: Callable[[dict, dict], dict] | None = None,
         sector_enabled: bool = True,
         sector_on: float | None = None,
         sector_off: float | None = None,
@@ -143,6 +144,7 @@ class EventGateRunner:
         self.positioning_provider = positioning_provider
         self.m1_provider = m1_provider
         self.macro_provider = macro_provider
+        self.jev_provider = jev_provider
         self.sector_enabled = bool(sector_enabled)
         default_on, default_off, thresholds_degraded = load_thresholds(sector_thresholds_path)
         self.sector_on = float(sector_on if sector_on is not None else default_on)
@@ -269,6 +271,17 @@ class EventGateRunner:
         if m1 is not None:
             components["m1"] = m1
         components["sector"] = sector_component
+        # jev AI 审核员（Phase C，shadow-only）：只写 components.jev，绝不改变门禁
+        if self.jev_provider is not None and macro_component:
+            try:
+                jev_component = self.jev_provider(
+                    dict(macro_component),
+                    {"macro": dict(macro_component), "open_block": dict(open_block)},
+                )
+            except Exception:  # noqa: BLE001 — 模型故障不得阻断门禁
+                jev_component = {"verdict": "unavailable", "error": "provider_error"}
+            if jev_component:
+                components["jev"] = jev_component
 
         state = {
             "schema_version": SCHEMA_VERSION,

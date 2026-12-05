@@ -295,6 +295,11 @@
 - 结论：**M-B1 未通过**——样本不足且 1h/4h 无有效报价，不满足"阈值/窗口替换先验且价值指标达标"。需扩展 FF 历史（>2 年）或积累 live 审计后复跑。`pre_event` 通道本脚本未实现（需历史 FedWatch 7d 基线与 cross_asset 快照），当前仅覆盖 post_event。
 - 产物：`runtime/macro_gate_calibration.json`、`runtime/MACRO-GATE-CALIBRATION.md`。
 
+**M-C0 前置：jev shadow 已落地（2026-12-05）**：
+- 新增 `event_driven/jev_adjudicator.py`：DeepSeek 可插拔 `llm_fn`，严格 JSON + `evidence_refs` 校验，超时/异常/引用矛盾 → `unavailable`（完全回退基础链路）。
+- `EventGateRunner` 新增 `jev_provider`，仅写 `components.jev`；`run.py` 由 `EVENT_GATE_JEV_SHADOW=1` 启用（默认关），**不改变 targets/open_block/state**。
+- 测试 9 项（pass/block/abstain/坏 JSON/引用矛盾/超时/无模型/不变量/Fail-open）。A/B 对照（§6.3）待 M-B1 样本扩展后执行。
+
 ## 8. 风险与反模式
 - ✗ 为验证而让 29 新开仓；✗ 用全局开关做平仓测试（必须 position_id 白名单）；
 - ✗ 用注入场景的结果冒充真实事件胜率；✗ 事前特征混入 actual；

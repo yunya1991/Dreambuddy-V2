@@ -73,9 +73,11 @@
 | `event_driven/rate_expectation_chain.py` | 方向三态 + confidence + `chain_trace`；`FIELD_DRIVEN_POST_EVENTS={boj,ecb,auction}` 事后字段驱动前置通道；`jev_abstain` 弃权 |
 | `event_driven/macro_event_source.py` | `evaluate_gate_view` 契约（view/component/open_block） |
 | `event_driven/macro_dal_context.py` | `event_type`→`mm_metrics` 字段注入（全可选默认 None，FAIL-OPEN） |
+| `event_driven/jev_adjudicator.py` | Phase C 裁决 AI 审核员（DeepSeek 可插拔；shadow-only，失败回退基础链路） |
+| `29/scripts/calibrate_macro_gate.py` | M-B1 历史回放标定（surprise_z→方向→前向收益→阈值网格） |
 | `18/.../collectors/tradefin/official_release_calendar.py` | Census/BEA/BOJ/ECB 官方日历（独立 JSONL → 19 backfill；`official-calendar.timer`） |
 | `19/scripts/sync_events_to_dal.py` | JSONL→mm_events；窗口 DELETE 豁免 `treasury/official_calendar`；`derive_auction_events` |
-| 测试 | `29/tests/test_macro_field_driven_events.py`、`test_macro_dal_context.py`、`test_scenario_lab.py`；`19/tests/test_sync_auction_derive.py`；`18/tests/test_official_release_calendar.py` |
+| 测试 | `29/tests/test_macro_field_driven_events.py`、`test_macro_dal_context.py`、`test_scenario_lab.py`、`test_calibrate_macro_gate.py`、`test_jev_adjudicator.py`；`19/tests/test_sync_auction_derive.py`；`18/tests/test_official_release_calendar.py` |
 
 ## 2. 核心文件
 
