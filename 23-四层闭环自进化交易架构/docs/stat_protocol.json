@@ -1,23 +1,33 @@
 {
-  "version": "0.1",
+  "version": "0.2",
   "as_of": "2026-12-05",
-  "scope": "Phase 2 八维动态力学/路径/置信度评估的统计预注册；冻结后变更需重新评审",
+  "scope": "Phase 2 八维动态力学/路径/置信度评估的统计预注册；阈值已由用户确认",
+  "confirmed_by_user": {
+    "date": "2026-12-05",
+    "spa_alpha": 0.05,
+    "dsr_threshold": ">0",
+    "outer_window": "365/90/90 为标准；当前 520 天历史临时使用 250/60/60，历史≥900 天后回切",
+    "purge_embargo_dynamic": true,
+    "fee_tiers_bps": [10, 20, 30]
+  },
   "universe": {
     "asset_class": "crypto",
     "members_source": "40-周期神经网络系统/asset_classes.py:crypto.members",
     "members_count": 22,
-    "state_snapshot_example": "state-20261205-1262d8a683c4"
+    "state_snapshot_example": "state-20261205-b67071bd1a64"
   },
   "labels": {
     "direction_horizon_days": 7,
     "path_horizons_days": [1, 3, 7, 14],
     "events": ["direction_hit", "path_coverage", "production_action"],
     "purge_days": 7,
-    "embargo_days": 7
+    "embargo_days": 7,
+    "dynamic_rule": "purge=embargo=max(7, horizon_days)"
   },
   "walk_forward": {
     "type": "nested",
     "outer": {"train_days": 365, "valid_days": 90, "test_days": 90, "step_days": 90, "min_folds": 4},
+    "temporary_current_data": {"train_days": 250, "test_days": 60, "step_days": 60, "until": "历史≥900天"},
     "inner": {"purpose": "仅用于超参/阈值选择", "folds": 3},
     "final_holdout": {"days": 180, "usage": "仅在最终评估使用一次", "locked": true}
   },
@@ -30,18 +40,18 @@
     "production_alignment": ["action_agreement", "WAIT_ratio", "gate_reject_rate"]
   },
   "costs": {
-    "fee_bps": [10, 20],
+    "fee_bps": [10, 20, 30],
     "include": ["slippage", "funding_fee", "borrow_fee", "latency", "capacity"]
   },
   "inference": {
     "block_bootstrap": {"block_days": 20, "reps": 1000, "ci": 0.95},
     "multiple_testing": "Benjamini-Hochberg FDR",
-    "spa": {"enabled": true, "threshold": "PENDING_USER"},
-    "dsr": {"enabled": true, "threshold": "PENDING_USER"}
+    "spa": {"enabled": true, "alpha": 0.05},
+    "dsr": {"enabled": true, "threshold": 0.0, "rule": "DSR>0"}
   },
   "ablation": {
     "one_factor_at_a_time": ["dynamic_state", "force_resistance", "path_generation", "confidence", "donor_imputation"],
-    "donor_rule": "donor 补维必须单独消融，且只在 nested WF + embargo 的留出集上判定"
+    "donor_rule": "donor 默认禁用（2026-12-05 消融 Δ=+1.29pp，95%CI 跨 0）；仅在 regime 分层显著时重新申请"
   },
   "baselines": ["current_production_chain", "neutral_shared_only", "no_imputation", "price_only_baseline"],
   "failure_policy": {
@@ -50,11 +60,5 @@
     "no_auto_promote": true,
     "no_online_weight_update": true
   },
-  "pending_user_confirmation": [
-    "SPA 显著性阈值（建议 p<0.05）",
-    "DSR 阈值（建议 >0）",
-    "outer fold 的 train/valid/test 窗口是否为 365/90/90",
-    "purge/embargo 是否随 horizon>7d 动态放大",
-    "费用档是否仅 10/20bp，是否增加 30bp 压力档"
-  ]
+  "pending_user_confirmation": []
 }

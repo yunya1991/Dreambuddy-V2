@@ -52,7 +52,9 @@
 
 新增证据：`state-20261205-b67071bd1a64`；WP1.7 一致性在扩展后仍 PASS。
 
-**结论：HOLD（实施）/ GO（仅 Phase 2 规划）**。数据条件已满足，donor 已按 FAIL-CLOSED 判定为**默认禁用、仅 shadow 观察**；唯一剩余前置项是统计阈值确认（SPA/DSR、outer 窗口、费用档）。
+**结论：GO（Phase 2 只读诊断与详细规划）**。四项前置全部关闭：7/8 维有序列、C1 393 天、donor 消融完成并默认禁用、统计阈值经用户确认（协议 v0.2，hash `0ec364a05697b702`）。
+
+边界：Phase 2 全程只读，不改生产评分、不训练、不替换 ckpt；Phase 3 shadow 与 Phase 4 训练/晋级仍需另行授权。
 
 donor 处置：
 - 不把 21 个 ALLOW 当作可迁移证据；白名单仅保留为 shadow 观察名单。
