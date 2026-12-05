@@ -1,0 +1,2198 @@
+{
+ "latest": [
+  {
+   "symbol": "BTC",
+   "ts": "1796457600",
+   "pc": {
+    "regime": "conflict",
+    "strength": 2.173293,
+    "dominance": 0.5605
+   },
+   "scenario_probs": {
+    "persistence": 0.118903,
+    "reversal": 0.46947,
+    "balance": 0.048342,
+    "macro_shock": 0.196038,
+    "liquidity": 0.048342,
+    "divergence": 0.118903
+   },
+   "sigma_daily": 0.02367,
+   "quantiles": {
+    "1": {
+     "q05": -0.048604,
+     "q25": -0.014837,
+     "q50": 0.00093,
+     "q75": 0.012024,
+     "q95": 0.046231
+    },
+    "3": {
+     "q05": -0.083904,
+     "q25": -0.030874,
+     "q50": -0.000369,
+     "q75": 0.024613,
+     "q95": 0.06938
+    },
+    "7": {
+     "q05": -0.14424,
+     "q25": -0.057723,
+     "q50": -0.010175,
+     "q75": 0.037802,
+     "q95": 0.107117
+    },
+    "14": {
+     "q05": -0.21278,
+     "q25": -0.091246,
+     "q50": -0.015856,
+     "q75": 0.052282,
+     "q95": 0.145544
+    }
+   }
+  },
+  {
+   "symbol": "ETH",
+   "ts": "1796457600",
+   "pc": {
+    "regime": "conflict",
+    "strength": 1.88673,
+    "dominance": 0.5353
+   },
+   "scenario_probs": {
+    "persistence": 0.134654,
+    "reversal": 0.399191,
+    "balance": 0.054746,
+    "macro_shock": 0.222007,
+    "liquidity": 0.054746,
+    "divergence": 0.134654
+   },
+   "sigma_daily": 0.028146,
+   "quantiles": {
+    "1": {
+     "q05": -0.054568,
+     "q25": -0.0152,
+     "q50": 0.001387,
+     "q75": 0.014565,
+     "q95": 0.053367
+    },
+    "3": {
+     "q05": -0.113245,
+     "q25": -0.042416,
+     "q50": -0.004752,
+     "q75": 0.032836,
+     "q95": 0.097727
+    },
+    "7": {
+     "q05": -0.155586,
+     "q25": -0.064563,
+     "q50": -0.008124,
+     "q75": 0.047002,
+     "q95": 0.13142
+    },
+    "14": {
+     "q05": -0.233669,
+     "q25": -0.099016,
+     "q50": -0.015225,
+     "q75": 0.067866,
+     "q95": 0.200904
+    }
+   }
+  },
+  {
+   "symbol": "SOL",
+   "ts": "1796457600",
+   "pc": {
+    "regime": "conflict",
+    "strength": 1.500809,
+    "dominance": 0.5915
+   },
+   "scenario_probs": {
+    "persistence": 0.154387,
+    "reversal": 0.311148,
+    "balance": 0.062769,
+    "macro_shock": 0.254541,
+    "liquidity": 0.062769,
+    "divergence": 0.154387
+   },
+   "sigma_daily": 0.032063,
+   "quantiles": {
+    "1": {
+     "q05": -0.069947,
+     "q25": -0.022693,
+     "q50": 0.001998,
+     "q75": 0.019382,
+     "q95": 0.058799
+    },
+    "3": {
+     "q05": -0.110634,
+     "q25": -0.043957,
+     "q50": -0.000507,
+     "q75": 0.040279,
+     "q95": 0.106557
+    },
+    "7": {
+     "q05": -0.172565,
+     "q25": -0.071812,
+     "q50": -0.007453,
+     "q75": 0.058567,
+     "q95": 0.15232
+    },
+    "14": {
+     "q05": -0.270273,
+     "q25": -0.113144,
+     "q50": -0.018369,
+     "q75": 0.078231,
+     "q95": 0.221277
+    }
+   }
+  }
+ ],
+ "pc_series": {
+  "BTC": {
+   "1793030400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.386081,
+    "dominance": 0.7915
+   },
+   "1793059200": {
+    "regime": "conflict",
+    "strength": 3.365576,
+    "dominance": 0.6039
+   },
+   "1793088000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.673076,
+    "dominance": 0.8186
+   },
+   "1793116800": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.360251,
+    "dominance": 0.7318
+   },
+   "1793145600": {
+    "regime": "conflict",
+    "strength": 3.638461,
+    "dominance": 0.6208
+   },
+   "1793174400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.136154,
+    "dominance": 0.9287
+   },
+   "1793203200": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.515286,
+    "dominance": 1.0
+   },
+   "1793232000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 3.52809,
+    "dominance": 0.9354
+   },
+   "1793260800": {
+    "regime": "conflict",
+    "strength": 0.20333,
+    "dominance": 0.543
+   },
+   "1793289600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.490898,
+    "dominance": 0.7917
+   },
+   "1793318400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 11.740261,
+    "dominance": 0.7172
+   },
+   "1793347200": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.842605,
+    "dominance": 0.9237
+   },
+   "1793376000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 3.517414,
+    "dominance": 1.0
+   },
+   "1793404800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 5.970187,
+    "dominance": 0.729
+   },
+   "1793433600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.068795,
+    "dominance": 1.0
+   },
+   "1793462400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.978027,
+    "dominance": 1.0
+   },
+   "1793491200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 4.167246,
+    "dominance": 0.7713
+   },
+   "1793520000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.464856,
+    "dominance": 0.8446
+   },
+   "1793548800": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.863541,
+    "dominance": 0.7262
+   },
+   "1793577600": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 6.670267,
+    "dominance": 0.6923
+   },
+   "1793606400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.742819,
+    "dominance": 1.0
+   },
+   "1793635200": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.562574,
+    "dominance": 1.0
+   },
+   "1793664000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 6.043532,
+    "dominance": 0.7036
+   },
+   "1793692800": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.039474,
+    "dominance": 1.0
+   },
+   "1793721600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.643375,
+    "dominance": 1.0
+   },
+   "1793750400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 4.567675,
+    "dominance": 0.8037
+   },
+   "1793779200": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.013284,
+    "dominance": 1.0
+   },
+   "1793808000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.575055,
+    "dominance": 1.0
+   },
+   "1793836800": {
+    "regime": "conflict",
+    "strength": 2.94103,
+    "dominance": 0.6046
+   },
+   "1793865600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.377617,
+    "dominance": 1.0
+   },
+   "1793894400": {
+    "regime": "conflict",
+    "strength": 1.747434,
+    "dominance": 0.5787
+   },
+   "1793923200": {
+    "regime": "conflict",
+    "strength": 2.651589,
+    "dominance": 0.6478
+   },
+   "1793952000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 0.59251,
+    "dominance": 1.0
+   },
+   "1793980800": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.317524,
+    "dominance": 1.0
+   },
+   "1794009600": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 3.884789,
+    "dominance": 0.8155
+   },
+   "1794038400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 2.057384,
+    "dominance": 1.0
+   },
+   "1794067200": {
+    "regime": "conflict",
+    "strength": 1.788132,
+    "dominance": 0.5617
+   },
+   "1794096000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 4.683315,
+    "dominance": 0.8416
+   },
+   "1794124800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 1.348238,
+    "dominance": 0.6501
+   },
+   "1794153600": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 1.591036,
+    "dominance": 0.7367
+   },
+   "1794182400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 4.303195,
+    "dominance": 1.0
+   },
+   "1794211200": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.389953,
+    "dominance": 0.7319
+   },
+   "1794240000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.63946,
+    "dominance": 0.9042
+   },
+   "1794268800": {
+    "regime": "conflict",
+    "strength": 5.246725,
+    "dominance": 0.6477
+   },
+   "1794297600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.477451,
+    "dominance": 0.6796
+   },
+   "1794326400": {
+    "regime": "conflict",
+    "strength": 1.411003,
+    "dominance": 0.5959
+   },
+   "1794355200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 7.648003,
+    "dominance": 0.8575
+   },
+   "1794384000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 2.3892,
+    "dominance": 0.7068
+   },
+   "1794412800": {
+    "regime": "conflict",
+    "strength": 1.20853,
+    "dominance": 0.6296
+   },
+   "1794441600": {
+    "regime": "conflict",
+    "strength": 3.835111,
+    "dominance": 0.6393
+   },
+   "1794470400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 1.304117,
+    "dominance": 0.9285
+   },
+   "1794499200": {
+    "regime": "conflict",
+    "strength": 0.82082,
+    "dominance": 0.6152
+   },
+   "1794528000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 3.384325,
+    "dominance": 0.8054
+   },
+   "1794556800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 4.194409,
+    "dominance": 0.7059
+   },
+   "1794585600": {
+    "regime": "conflict",
+    "strength": 1.267488,
+    "dominance": 0.6345
+   },
+   "1794614400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 3.298545,
+    "dominance": 0.7648
+   },
+   "1794643200": {
+    "regime": "conflict",
+    "strength": 1.467871,
+    "dominance": 0.6043
+   },
+   "1794672000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.385954,
+    "dominance": 0.9303
+   },
+   "1794700800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 2.25721,
+    "dominance": 0.66
+   },
+   "1794729600": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 2.649563,
+    "dominance": 0.7314
+   },
+   "1794758400": {
+    "regime": "conflict",
+    "strength": 0.621031,
+    "dominance": 0.6449
+   },
+   "1794787200": {
+    "regime": "conflict",
+    "strength": 5.285098,
+    "dominance": 0.521
+   },
+   "1794816000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 3.367618,
+    "dominance": 0.9615
+   },
+   "1794844800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 0.964912,
+    "dominance": 0.7556
+   },
+   "1794873600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 5.086137,
+    "dominance": 0.6852
+   },
+   "1794902400": {
+    "regime": "conflict",
+    "strength": 2.306723,
+    "dominance": 0.6066
+   },
+   "1794931200": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 4.191915,
+    "dominance": 0.9391
+   },
+   "1794960000": {
+    "regime": "conflict",
+    "strength": 0.67423,
+    "dominance": 0.502
+   },
+   "1794988800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 1.52911,
+    "dominance": 0.7401
+   },
+   "1795017600": {
+    "regime": "conflict",
+    "strength": 0.504065,
+    "dominance": 0.5955
+   },
+   "1795046400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 3.078081,
+    "dominance": 0.7115
+   },
+   "1795075200": {
+    "regime": "conflict",
+    "strength": 1.19214,
+    "dominance": 0.5585
+   },
+   "1795104000": {
+    "regime": "conflict",
+    "strength": 1.49952,
+    "dominance": 0.5359
+   },
+   "1795132800": {
+    "regime": "conflict",
+    "strength": 2.049186,
+    "dominance": 0.6267
+   },
+   "1795161600": {
+    "regime": "conflict",
+    "strength": 2.186429,
+    "dominance": 0.5865
+   },
+   "1795190400": {
+    "regime": "conflict",
+    "strength": 2.369965,
+    "dominance": 0.5593
+   },
+   "1795219200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 7.394596,
+    "dominance": 0.8781
+   },
+   "1795248000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 4.205243,
+    "dominance": 0.7991
+   },
+   "1795276800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 2.811276,
+    "dominance": 0.7537
+   },
+   "1795305600": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 4.914094,
+    "dominance": 0.8749
+   },
+   "1795334400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 1.664553,
+    "dominance": 0.7529
+   },
+   "1795363200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 2.196799,
+    "dominance": 0.862
+   },
+   "1795392000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 1.269683,
+    "dominance": 0.8137
+   },
+   "1795420800": {
+    "regime": "conflict",
+    "strength": 0.611635,
+    "dominance": 0.5817
+   },
+   "1795449600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 5.950646,
+    "dominance": 0.9214
+   },
+   "1795478400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 5.045417,
+    "dominance": 0.7383
+   },
+   "1795507200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 3.299028,
+    "dominance": 0.6788
+   },
+   "1795536000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 3.80985,
+    "dominance": 0.9513
+   },
+   "1795564800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 4.066408,
+    "dominance": 0.8447
+   },
+   "1795593600": {
+    "regime": "conflict",
+    "strength": 1.189283,
+    "dominance": 0.5046
+   },
+   "1795622400": {
+    "regime": "conflict",
+    "strength": 1.254704,
+    "dominance": 0.5444
+   },
+   "1795651200": {
+    "regime": "conflict",
+    "strength": 1.291229,
+    "dominance": 0.5335
+   },
+   "1795680000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.746319,
+    "dominance": 0.6843
+   },
+   "1795708800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 1.911067,
+    "dominance": 0.6647
+   },
+   "1795737600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.541581,
+    "dominance": 0.7291
+   },
+   "1795766400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.977114,
+    "dominance": 0.7044
+   },
+   "1795795200": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.510263,
+    "dominance": 0.8274
+   },
+   "1795824000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.091586,
+    "dominance": 1.0
+   },
+   "1795852800": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.71491,
+    "dominance": 1.0
+   },
+   "1795881600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.481792,
+    "dominance": 1.0
+   },
+   "1795910400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.736025,
+    "dominance": 1.0
+   },
+   "1795939200": {
+    "regime": "balanced",
+    "strength": 0.129141,
+    "dominance": null
+   },
+   "1795968000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.757218,
+    "dominance": 1.0
+   },
+   "1795996800": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.630275,
+    "dominance": 1.0
+   },
+   "1796025600": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 5.460578,
+    "dominance": 0.8737
+   },
+   "1796054400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 6.440838,
+    "dominance": 0.9181
+   },
+   "1796083200": {
+    "regime": "conflict",
+    "strength": 2.27228,
+    "dominance": 0.6142
+   },
+   "1796112000": {
+    "regime": "conflict",
+    "strength": 2.1751,
+    "dominance": 0.5474
+   },
+   "1796140800": {
+    "regime": "conflict",
+    "strength": 1.292225,
+    "dominance": 0.6319
+   },
+   "1796169600": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 5.539259,
+    "dominance": 0.913
+   },
+   "1796198400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 4.22073,
+    "dominance": 0.9017
+   },
+   "1796227200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 3.634967,
+    "dominance": 0.6893
+   },
+   "1796256000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 3.584782,
+    "dominance": 0.7951
+   },
+   "1796284800": {
+    "regime": "conflict",
+    "strength": 1.572022,
+    "dominance": 0.555
+   },
+   "1796313600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.141507,
+    "dominance": 0.9166
+   },
+   "1796342400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 5.888104,
+    "dominance": 0.9856
+   },
+   "1796371200": {
+    "regime": "conflict",
+    "strength": 1.406339,
+    "dominance": 0.641
+   },
+   "1796400000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.21138,
+    "dominance": 0.9141
+   },
+   "1796428800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 1.92916,
+    "dominance": 0.6934
+   },
+   "1796457600": {
+    "regime": "conflict",
+    "strength": 2.173293,
+    "dominance": 0.5605
+   }
+  },
+  "ETH": {
+   "1793030400": {
+    "regime": "conflict",
+    "strength": 0.365057,
+    "dominance": 0.6308
+   },
+   "1793059200": {
+    "regime": "conflict",
+    "strength": 3.144168,
+    "dominance": 0.62
+   },
+   "1793088000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.142202,
+    "dominance": 0.755
+   },
+   "1793116800": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.183794,
+    "dominance": 0.7036
+   },
+   "1793145600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 6.952293,
+    "dominance": 0.6564
+   },
+   "1793174400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.994701,
+    "dominance": 0.9194
+   },
+   "1793203200": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.788226,
+    "dominance": 1.0
+   },
+   "1793232000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 4.093855,
+    "dominance": 0.9438
+   },
+   "1793260800": {
+    "regime": "conflict",
+    "strength": 0.178109,
+    "dominance": 0.5331
+   },
+   "1793289600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.081884,
+    "dominance": 0.7339
+   },
+   "1793318400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 13.434564,
+    "dominance": 0.7438
+   },
+   "1793347200": {
+    "regime": "conflict",
+    "strength": 1.683976,
+    "dominance": 0.5225
+   },
+   "1793376000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.111771,
+    "dominance": 1.0
+   },
+   "1793404800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 9.872036,
+    "dominance": 0.9179
+   },
+   "1793433600": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 3.153544,
+    "dominance": 0.8065
+   },
+   "1793462400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.757329,
+    "dominance": 1.0
+   },
+   "1793491200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 5.634839,
+    "dominance": 1.0
+   },
+   "1793520000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 0.713979,
+    "dominance": 0.7277
+   },
+   "1793548800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 0.650702,
+    "dominance": 0.7928
+   },
+   "1793577600": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 7.157322,
+    "dominance": 0.7952
+   },
+   "1793606400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 0.869391,
+    "dominance": 1.0
+   },
+   "1793635200": {
+    "regime": "balanced",
+    "strength": 0.018222,
+    "dominance": null
+   },
+   "1793664000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 6.043532,
+    "dominance": 0.6753
+   },
+   "1793692800": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.376244,
+    "dominance": 1.0
+   },
+   "1793721600": {
+    "regime": "balanced",
+    "strength": 0.040974,
+    "dominance": null
+   },
+   "1793750400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 4.567675,
+    "dominance": 0.7974
+   },
+   "1793779200": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.277097,
+    "dominance": 1.0
+   },
+   "1793808000": {
+    "regime": "balanced",
+    "strength": 0.098199,
+    "dominance": null
+   },
+   "1793836800": {
+    "regime": "conflict",
+    "strength": 2.94103,
+    "dominance": 0.5913
+   },
+   "1793865600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.780845,
+    "dominance": 1.0
+   },
+   "1793894400": {
+    "regime": "conflict",
+    "strength": 1.747434,
+    "dominance": 0.5798
+   },
+   "1793923200": {
+    "regime": "conflict",
+    "strength": 2.93241,
+    "dominance": 0.6245
+   },
+   "1793952000": {
+    "regime": "balanced",
+    "strength": 0.297134,
+    "dominance": null
+   },
+   "1793980800": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.081816,
+    "dominance": 1.0
+   },
+   "1794009600": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 3.884789,
+    "dominance": 0.7759
+   },
+   "1794038400": {
+    "regime": "balanced",
+    "strength": 0.047364,
+    "dominance": null
+   },
+   "1794067200": {
+    "regime": "conflict",
+    "strength": 2.172692,
+    "dominance": 0.5133
+   },
+   "1794096000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 4.037016,
+    "dominance": 0.8144
+   },
+   "1794124800": {
+    "regime": "conflict",
+    "strength": 1.300644,
+    "dominance": 0.585
+   },
+   "1794153600": {
+    "regime": "conflict",
+    "strength": 1.014636,
+    "dominance": 0.5807
+   },
+   "1794182400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 6.419536,
+    "dominance": 1.0
+   },
+   "1794211200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 2.17128,
+    "dominance": 0.8174
+   },
+   "1794240000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.380177,
+    "dominance": 0.8949
+   },
+   "1794268800": {
+    "regime": "conflict",
+    "strength": 5.246725,
+    "dominance": 0.6385
+   },
+   "1794297600": {
+    "regime": "conflict",
+    "strength": 1.346706,
+    "dominance": 0.548
+   },
+   "1794326400": {
+    "regime": "conflict",
+    "strength": 1.411003,
+    "dominance": 0.5824
+   },
+   "1794355200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 9.212681,
+    "dominance": 0.8969
+   },
+   "1794384000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 2.3892,
+    "dominance": 0.7071
+   },
+   "1794412800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 2.054564,
+    "dominance": 0.6509
+   },
+   "1794441600": {
+    "regime": "conflict",
+    "strength": 4.21706,
+    "dominance": 0.5557
+   },
+   "1794470400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 0.795017,
+    "dominance": 0.7283
+   },
+   "1794499200": {
+    "regime": "conflict",
+    "strength": 0.82082,
+    "dominance": 0.5732
+   },
+   "1794528000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 3.576493,
+    "dominance": 0.8139
+   },
+   "1794556800": {
+    "regime": "conflict",
+    "strength": 1.747363,
+    "dominance": 0.5773
+   },
+   "1794585600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.615557,
+    "dominance": 0.6736
+   },
+   "1794614400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 3.298545,
+    "dominance": 0.7946
+   },
+   "1794643200": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.242074,
+    "dominance": 0.8109
+   },
+   "1794672000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.379689,
+    "dominance": 0.9301
+   },
+   "1794700800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 2.838963,
+    "dominance": 0.7094
+   },
+   "1794729600": {
+    "regime": "conflict",
+    "strength": 0.846822,
+    "dominance": 0.5347
+   },
+   "1794758400": {
+    "regime": "conflict",
+    "strength": 0.726849,
+    "dominance": 0.5058
+   },
+   "1794787200": {
+    "regime": "conflict",
+    "strength": 3.559706,
+    "dominance": 0.5975
+   },
+   "1794816000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 1.885465,
+    "dominance": 0.9333
+   },
+   "1794844800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 0.964912,
+    "dominance": 0.9492
+   },
+   "1794873600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 5.086137,
+    "dominance": 0.8254
+   },
+   "1794902400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 3.662758,
+    "dominance": 0.9419
+   },
+   "1794931200": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 4.530425,
+    "dominance": 0.9434
+   },
+   "1794960000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.727775,
+    "dominance": 0.779
+   },
+   "1794988800": {
+    "regime": "conflict",
+    "strength": 0.517889,
+    "dominance": 0.6372
+   },
+   "1795017600": {
+    "regime": "conflict",
+    "strength": 0.629333,
+    "dominance": 0.5205
+   },
+   "1795046400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 3.615678,
+    "dominance": 0.7434
+   },
+   "1795075200": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.81287,
+    "dominance": 0.7023
+   },
+   "1795104000": {
+    "regime": "conflict",
+    "strength": 1.49952,
+    "dominance": 0.5312
+   },
+   "1795132800": {
+    "regime": "conflict",
+    "strength": 2.148537,
+    "dominance": 0.5275
+   },
+   "1795161600": {
+    "regime": "conflict",
+    "strength": 1.478972,
+    "dominance": 0.6355
+   },
+   "1795190400": {
+    "regime": "conflict",
+    "strength": 2.50555,
+    "dominance": 0.5307
+   },
+   "1795219200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 8.646721,
+    "dominance": 0.8939
+   },
+   "1795248000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 4.203234,
+    "dominance": 0.7991
+   },
+   "1795276800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 2.504678,
+    "dominance": 0.7168
+   },
+   "1795305600": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 2.855651,
+    "dominance": 0.8025
+   },
+   "1795334400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 2.449406,
+    "dominance": 0.8233
+   },
+   "1795363200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 1.687504,
+    "dominance": 0.8276
+   },
+   "1795392000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 0.756688,
+    "dominance": 0.7224
+   },
+   "1795420800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 1.74047,
+    "dominance": 0.6717
+   },
+   "1795449600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 5.950646,
+    "dominance": 0.9456
+   },
+   "1795478400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 5.843117,
+    "dominance": 0.7656
+   },
+   "1795507200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 3.299028,
+    "dominance": 0.6683
+   },
+   "1795536000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 3.80985,
+    "dominance": 0.8564
+   },
+   "1795564800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 4.066408,
+    "dominance": 0.7427
+   },
+   "1795593600": {
+    "regime": "conflict",
+    "strength": 0.826295,
+    "dominance": 0.5945
+   },
+   "1795622400": {
+    "regime": "conflict",
+    "strength": 1.091088,
+    "dominance": 0.5787
+   },
+   "1795651200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 1.476438,
+    "dominance": 0.738
+   },
+   "1795680000": {
+    "regime": "conflict",
+    "strength": 0.80548,
+    "dominance": 0.5654
+   },
+   "1795708800": {
+    "regime": "conflict",
+    "strength": 1.120249,
+    "dominance": 0.6277
+   },
+   "1795737600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.31159,
+    "dominance": 0.71
+   },
+   "1795766400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.794453,
+    "dominance": 0.771
+   },
+   "1795795200": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.820197,
+    "dominance": 0.8434
+   },
+   "1795824000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.0981,
+    "dominance": 1.0
+   },
+   "1795852800": {
+    "regime": "balanced",
+    "strength": 0.196579,
+    "dominance": null
+   },
+   "1795881600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.849982,
+    "dominance": 1.0
+   },
+   "1795910400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.510684,
+    "dominance": 1.0
+   },
+   "1795939200": {
+    "regime": "balanced",
+    "strength": 0.265122,
+    "dominance": null
+   },
+   "1795968000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.029627,
+    "dominance": 1.0
+   },
+   "1795996800": {
+    "regime": "balanced",
+    "strength": 0.254138,
+    "dominance": null
+   },
+   "1796025600": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 5.460578,
+    "dominance": 0.7621
+   },
+   "1796054400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 6.440838,
+    "dominance": 0.8791
+   },
+   "1796083200": {
+    "regime": "conflict",
+    "strength": 2.27228,
+    "dominance": 0.5964
+   },
+   "1796112000": {
+    "regime": "conflict",
+    "strength": 2.1751,
+    "dominance": 0.543
+   },
+   "1796140800": {
+    "regime": "conflict",
+    "strength": 1.423705,
+    "dominance": 0.6091
+   },
+   "1796169600": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 4.885774,
+    "dominance": 0.8052
+   },
+   "1796198400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 3.620186,
+    "dominance": 0.7945
+   },
+   "1796227200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 3.634967,
+    "dominance": 0.76
+   },
+   "1796256000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 3.80485,
+    "dominance": 0.8046
+   },
+   "1796284800": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.960748,
+    "dominance": 0.7107
+   },
+   "1796313600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.666249,
+    "dominance": 0.9319
+   },
+   "1796342400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 6.229762,
+    "dominance": 0.9863
+   },
+   "1796371200": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.560487,
+    "dominance": 0.8265
+   },
+   "1796400000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.682164,
+    "dominance": 0.9281
+   },
+   "1796428800": {
+    "regime": "conflict",
+    "strength": 1.110818,
+    "dominance": 0.6169
+   },
+   "1796457600": {
+    "regime": "conflict",
+    "strength": 1.88673,
+    "dominance": 0.5353
+   }
+  },
+  "SOL": {
+   "1793030400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.961333,
+    "dominance": 0.7248
+   },
+   "1793059200": {
+    "regime": "conflict",
+    "strength": 3.0165,
+    "dominance": 0.6298
+   },
+   "1793088000": {
+    "regime": "conflict",
+    "strength": 0.370736,
+    "dominance": 0.6019
+   },
+   "1793116800": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.735913,
+    "dominance": 0.7769
+   },
+   "1793145600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 7.027934,
+    "dominance": 0.6589
+   },
+   "1793174400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.506196,
+    "dominance": 0.9453
+   },
+   "1793203200": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.004702,
+    "dominance": 1.0
+   },
+   "1793232000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 4.322729,
+    "dominance": 0.9467
+   },
+   "1793260800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 1.095399,
+    "dominance": 0.9238
+   },
+   "1793289600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.430158,
+    "dominance": 0.7847
+   },
+   "1793318400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 11.395497,
+    "dominance": 0.6603
+   },
+   "1793347200": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.842605,
+    "dominance": 0.9537
+   },
+   "1793376000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 3.089255,
+    "dominance": 1.0
+   },
+   "1793404800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 8.920892,
+    "dominance": 0.91
+   },
+   "1793433600": {
+    "regime": "conflict",
+    "strength": 0.756388,
+    "dominance": 0.5545
+   },
+   "1793462400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.647456,
+    "dominance": 1.0
+   },
+   "1793491200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 4.167246,
+    "dominance": 0.8232
+   },
+   "1793520000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.421332,
+    "dominance": 0.8406
+   },
+   "1793548800": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.43168,
+    "dominance": 0.8147
+   },
+   "1793577600": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 6.670267,
+    "dominance": 0.6935
+   },
+   "1793606400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.070494,
+    "dominance": 1.0
+   },
+   "1793635200": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.181065,
+    "dominance": 1.0
+   },
+   "1793664000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 6.043532,
+    "dominance": 0.7087
+   },
+   "1793692800": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.002198,
+    "dominance": 1.0
+   },
+   "1793721600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.600656,
+    "dominance": 1.0
+   },
+   "1793750400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 4.567675,
+    "dominance": 0.8107
+   },
+   "1793779200": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.942628,
+    "dominance": 1.0
+   },
+   "1793808000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.923452,
+    "dominance": 1.0
+   },
+   "1793836800": {
+    "regime": "conflict",
+    "strength": 2.873468,
+    "dominance": 0.5714
+   },
+   "1793865600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.286617,
+    "dominance": 1.0
+   },
+   "1793894400": {
+    "regime": "conflict",
+    "strength": 1.42143,
+    "dominance": 0.5514
+   },
+   "1793923200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 5.743861,
+    "dominance": 0.7665
+   },
+   "1793952000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 0.543557,
+    "dominance": 1.0
+   },
+   "1793980800": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.828131,
+    "dominance": 1.0
+   },
+   "1794009600": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 3.884789,
+    "dominance": 0.8316
+   },
+   "1794038400": {
+    "regime": "balanced",
+    "strength": 0.151762,
+    "dominance": null
+   },
+   "1794067200": {
+    "regime": "conflict",
+    "strength": 1.732162,
+    "dominance": 0.5695
+   },
+   "1794096000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 4.728076,
+    "dominance": 0.8429
+   },
+   "1794124800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 1.465082,
+    "dominance": 0.6688
+   },
+   "1794153600": {
+    "regime": "conflict",
+    "strength": 1.014636,
+    "dominance": 0.5672
+   },
+   "1794182400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 6.197242,
+    "dominance": 1.0
+   },
+   "1794211200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 3.460848,
+    "dominance": 0.8771
+   },
+   "1794240000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.169142,
+    "dominance": 0.8858
+   },
+   "1794268800": {
+    "regime": "conflict",
+    "strength": 5.246725,
+    "dominance": 0.6386
+   },
+   "1794297600": {
+    "regime": "conflict",
+    "strength": 1.167935,
+    "dominance": 0.6472
+   },
+   "1794326400": {
+    "regime": "conflict",
+    "strength": 1.411003,
+    "dominance": 0.5199
+   },
+   "1794355200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 7.7859,
+    "dominance": 0.8803
+   },
+   "1794384000": {
+    "regime": "conflict",
+    "strength": 1.296039,
+    "dominance": 0.6483
+   },
+   "1794412800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 2.054564,
+    "dominance": 0.6705
+   },
+   "1794441600": {
+    "regime": "conflict",
+    "strength": 3.835111,
+    "dominance": 0.616
+   },
+   "1794470400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 2.029436,
+    "dominance": 0.9529
+   },
+   "1794499200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 0.931734,
+    "dominance": 0.883
+   },
+   "1794528000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 3.344763,
+    "dominance": 0.8036
+   },
+   "1794556800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 4.444482,
+    "dominance": 0.7178
+   },
+   "1794585600": {
+    "regime": "conflict",
+    "strength": 1.267488,
+    "dominance": 0.6348
+   },
+   "1794614400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 3.335351,
+    "dominance": 0.8993
+   },
+   "1794643200": {
+    "regime": "conflict",
+    "strength": 2.242074,
+    "dominance": 0.5985
+   },
+   "1794672000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.140827,
+    "dominance": 0.8928
+   },
+   "1794700800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 5.198502,
+    "dominance": 0.8172
+   },
+   "1794729600": {
+    "regime": "conflict",
+    "strength": 0.972954,
+    "dominance": 0.6055
+   },
+   "1794758400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 1.413667,
+    "dominance": 0.6948
+   },
+   "1794787200": {
+    "regime": "conflict",
+    "strength": 4.26331,
+    "dominance": 0.5535
+   },
+   "1794816000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 2.244058,
+    "dominance": 0.9433
+   },
+   "1794844800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 1.993309,
+    "dominance": 1.0
+   },
+   "1794873600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 5.086137,
+    "dominance": 0.7406
+   },
+   "1794902400": {
+    "regime": "conflict",
+    "strength": 2.917939,
+    "dominance": 0.5493
+   },
+   "1794931200": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 4.008866,
+    "dominance": 0.8618
+   },
+   "1794960000": {
+    "regime": "conflict",
+    "strength": 0.67423,
+    "dominance": 0.6474
+   },
+   "1794988800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 3.276842,
+    "dominance": 0.8592
+   },
+   "1795017600": {
+    "regime": "conflict",
+    "strength": 0.683136,
+    "dominance": 0.6128
+   },
+   "1795046400": {
+    "regime": "conflict",
+    "strength": 1.595631,
+    "dominance": 0.5869
+   },
+   "1795075200": {
+    "regime": "conflict",
+    "strength": 1.19214,
+    "dominance": 0.6093
+   },
+   "1795104000": {
+    "regime": "conflict",
+    "strength": 1.161398,
+    "dominance": 0.5874
+   },
+   "1795132800": {
+    "regime": "conflict",
+    "strength": 2.049186,
+    "dominance": 0.5231
+   },
+   "1795161600": {
+    "regime": "conflict",
+    "strength": 1.478972,
+    "dominance": 0.5991
+   },
+   "1795190400": {
+    "regime": "conflict",
+    "strength": 2.369965,
+    "dominance": 0.6136
+   },
+   "1795219200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 7.275303,
+    "dominance": 0.8763
+   },
+   "1795248000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 5.313158,
+    "dominance": 0.8341
+   },
+   "1795276800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 3.496577,
+    "dominance": 0.792
+   },
+   "1795305600": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 2.769453,
+    "dominance": 0.6714
+   },
+   "1795334400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 1.664553,
+    "dominance": 0.7182
+   },
+   "1795363200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 1.73238,
+    "dominance": 0.8313
+   },
+   "1795392000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 0.64504,
+    "dominance": 0.6893
+   },
+   "1795420800": {
+    "regime": "conflict",
+    "strength": 0.762021,
+    "dominance": 0.5275
+   },
+   "1795449600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 5.950646,
+    "dominance": 0.9241
+   },
+   "1795478400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 5.833296,
+    "dominance": 0.7653
+   },
+   "1795507200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 3.299028,
+    "dominance": 0.6628
+   },
+   "1795536000": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 3.878307,
+    "dominance": 1.0
+   },
+   "1795564800": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 4.066408,
+    "dominance": 0.8023
+   },
+   "1795593600": {
+    "regime": "conflict",
+    "strength": 1.211584,
+    "dominance": 0.581
+   },
+   "1795622400": {
+    "regime": "conflict",
+    "strength": 0.957065,
+    "dominance": 0.6103
+   },
+   "1795651200": {
+    "regime": "conflict",
+    "strength": 0.978857,
+    "dominance": 0.6013
+   },
+   "1795680000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.722786,
+    "dominance": 0.6814
+   },
+   "1795708800": {
+    "regime": "conflict",
+    "strength": 1.021601,
+    "dominance": 0.649
+   },
+   "1795737600": {
+    "regime": "conflict",
+    "strength": 0.944309,
+    "dominance": 0.6307
+   },
+   "1795766400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.695035,
+    "dominance": 0.7646
+   },
+   "1795795200": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.355432,
+    "dominance": 0.6949
+   },
+   "1795824000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.95014,
+    "dominance": 1.0
+   },
+   "1795852800": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 0.575943,
+    "dominance": 1.0
+   },
+   "1795881600": {
+    "regime": "balanced",
+    "strength": 0.17239,
+    "dominance": null
+   },
+   "1795910400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.406837,
+    "dominance": 1.0
+   },
+   "1795939200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 0.784055,
+    "dominance": 1.0
+   },
+   "1795968000": {
+    "regime": "balanced",
+    "strength": 0.238697,
+    "dominance": null
+   },
+   "1795996800": {
+    "regime": "balanced",
+    "strength": 0.176131,
+    "dominance": null
+   },
+   "1796025600": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 5.460578,
+    "dominance": 0.7353
+   },
+   "1796054400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 6.537574,
+    "dominance": 0.9273
+   },
+   "1796083200": {
+    "regime": "conflict",
+    "strength": 2.27228,
+    "dominance": 0.6039
+   },
+   "1796112000": {
+    "regime": "conflict",
+    "strength": 2.1751,
+    "dominance": 0.5195
+   },
+   "1796140800": {
+    "regime": "conflict",
+    "strength": 1.209426,
+    "dominance": 0.6472
+   },
+   "1796169600": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 4.885774,
+    "dominance": 0.7579
+   },
+   "1796198400": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 4.097111,
+    "dominance": 0.899
+   },
+   "1796227200": {
+    "regime": "consensus",
+    "sign": 1,
+    "strength": 3.634967,
+    "dominance": 0.7444
+   },
+   "1796256000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.804977,
+    "dominance": 0.7523
+   },
+   "1796284800": {
+    "regime": "conflict",
+    "strength": 1.81389,
+    "dominance": 0.5195
+   },
+   "1796313600": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 1.898805,
+    "dominance": 0.9069
+   },
+   "1796342400": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 6.058311,
+    "dominance": 0.986
+   },
+   "1796371200": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 3.804098,
+    "dominance": 0.8762
+   },
+   "1796400000": {
+    "regime": "consensus",
+    "sign": -1,
+    "strength": 2.656769,
+    "dominance": 0.9274
+   },
+   "1796428800": {
+    "regime": "conflict",
+    "strength": 0.852865,
+    "dominance": 0.6064
+   },
+   "1796457600": {
+    "regime": "conflict",
+    "strength": 1.500809,
+    "dominance": 0.5915
+   }
+  }
+ }
+}
