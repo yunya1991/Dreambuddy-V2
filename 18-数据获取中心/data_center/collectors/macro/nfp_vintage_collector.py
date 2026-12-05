@@ -143,6 +143,7 @@ def records_from_archives(
                 "actual": actual,
                 "previous": previous,
                 "previous_revised": previous_revised,
+                "revised_previous": previous_revised,
                 "revision": revision,
                 "date": release,
                 "vintage_date": release,

@@ -443,6 +443,26 @@ class CollectionScheduler:
                 interval_sec=86400,
             )
         )
+        # ── SPEC-29 第五批：NFP vintage（ALFRED 免 Key）/ ADP 官方历史 ZIP，24h ──
+        #    首次历史回填用 historical=True 手动跑一次，日常只增量最近 150 天。
+        tasks.append(
+            CollectionTask(
+                name="nfp_vintage",
+                category="macro",
+                source="alfred",
+                params={"historical": False},
+                interval_sec=86400,
+            )
+        )
+        tasks.append(
+            CollectionTask(
+                name="adp_employment",
+                category="macro",
+                source="adp",
+                params={"historical": False},
+                interval_sec=86400,
+            )
+        )
         # ── P2/C8：FRED 传统金融 7 系列（1h，yfinance 限流时的稳定备用源）──
         #    VIXCLS 恐慌指数 / DGS10 美债10Y / DTWEXBGS 美元指数 /
         #    SP500 标普 / NASDAQCOM 纳指 / DCOILWTICO WTI原油 / IR14260 黄金

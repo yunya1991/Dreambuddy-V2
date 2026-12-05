@@ -8,12 +8,34 @@
   - yfinance_stock_info_{symbol}（6h）
 """
 
+from pathlib import Path
+
+import yaml
 from data_center.core.dispatcher import DataCenter
 from data_center.scheduler import CollectionScheduler
 
 # ---------------------------------------------------------------------------
 # Dispatcher 注册
 # ---------------------------------------------------------------------------
+
+
+def test_scheduler_includes_nfp_and_adp_tasks():
+    """SPEC-29 第五批：NFP（alfred）/ ADP 必须进入 24h 定时采集计划。"""
+    tasks = CollectionScheduler.default_tasks()
+    by_source = {task.source: task for task in tasks}
+    for source in ("alfred", "adp"):
+        task = by_source[source]
+        assert task.category == "macro"
+        assert task.interval_sec == 86400
+        assert task.params.get("historical") is False
+
+
+def test_sources_yaml_registers_alfred_and_adp():
+    """config/sources.yaml 的 macro 下需要显式启用 alfred/adp。"""
+    config_path = Path(__file__).resolve().parents[1] / "config/sources.yaml"
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    assert config["macro"]["alfred"]["enabled"] is True
+    assert config["macro"]["adp"]["enabled"] is True
 
 
 def test_dispatcher_registers_coingecko():

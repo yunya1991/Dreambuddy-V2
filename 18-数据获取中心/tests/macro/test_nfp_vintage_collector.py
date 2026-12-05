@@ -95,6 +95,7 @@ def test_reconstructs_release_time_previous_revision():
     assert rec.metrics["actual"] == pytest.approx(120)
     assert rec.metrics["previous"] == pytest.approx(100)
     assert rec.metrics["previous_revised"] == pytest.approx(80)
+    assert rec.metrics["revised_previous"] == pytest.approx(80)
     assert rec.metrics["revision"] == pytest.approx(-20)
     assert rec.metrics["unit"] == "thousand_persons"
     assert rec.raw["current_level"] == pytest.approx(130270)
