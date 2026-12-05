@@ -173,6 +173,54 @@ def normalized_coverage(db: Path, symbols: list[str]) -> dict[str, Any]:
         con.close()
 
 
+DAL_DERIV_TABLES = {
+    "funding": "mm_funding_rate",
+    "oi": "mm_open_interest",
+    "long_short": "mm_long_short_ratio",
+    "taker": "mm_taker_volume",
+    "liquidation": "mm_liquidation",
+}
+
+
+def dal_coverage(db: Path, symbols: list[str]) -> dict[str, Any]:
+    """读取 19 DAL 的 mm_metrics 日线 + mm_* 五表覆盖。"""
+    if not db.is_file() or db.stat().st_size == 0:
+        return {"available": False, "db": str(db), "reason": "DAL 库不存在或为空"}
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "mm_metrics" not in tables:
+            return {"available": False, "db": str(db), "reason": "DAL 缺少 mm_metrics"}
+        candles = {
+            sym: con.execute(
+                "SELECT COUNT(DISTINCT timestamp) FROM mm_metrics "
+                "WHERE source='okx' AND sub_category=?",
+                (f"candles_{sym.lower()}",),
+            ).fetchone()[0]
+            for sym in symbols
+        }
+        datasets: dict[str, list[str]] = {sym: [] for sym in symbols}
+        for dataset, table in DAL_DERIV_TABLES.items():
+            if table not in tables:
+                continue
+            present = {
+                r[0]
+                for r in con.execute(f"SELECT DISTINCT symbol FROM {table}")
+                if isinstance(r[0], str)
+            }
+            for sym in symbols:
+                if sym in present:
+                    datasets[sym].append(dataset)
+        return {
+            "available": True,
+            "db": str(db),
+            "candles": candles,
+            "datasets": {k: sorted(v) for k, v in datasets.items()},
+        }
+    finally:
+        con.close()
+
+
 def g1_scorecard(
     registry: dict[str, Any],
     factor_summary: dict[str, Any],
@@ -180,6 +228,7 @@ def g1_scorecard(
     price_files: list[str],
     pit_grade: dict[str, Any],
     normalized: Optional[dict[str, Any]] = None,
+    dal: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     crypto = registry["ASSET_CLASSES"]["crypto"]
     members = crypto["members"]
@@ -188,17 +237,29 @@ def g1_scorecard(
 
     trade_tables = [t for t in symbol_tables if t.get("exists")]
     populated = [t for t in trade_tables if (t.get("rows") or 0) > 0]
+    dal = dal or {}
+    dal_ok = bool(dal.get("available"))
     norm = normalized or {}
-    norm_ok = bool(norm.get("available"))
-    ohlcv_counts: dict[str, int] = norm.get("ohlcv", {})
-    ds_map: dict[str, list[str]] = norm.get("datasets", {})
+    norm_ok = bool(norm.get("available")) and not dal_ok
+    if dal_ok:
+        ohlcv_counts: dict[str, int] = dal.get("candles", {})
+        ds_map: dict[str, list[str]] = dal.get("datasets", {})
+    else:
+        ohlcv_counts = norm.get("ohlcv", {})
+        ds_map = norm.get("datasets", {})
+    source_ok = dal_ok or norm_ok
+    data_source = (
+        f"DAL {dal.get('db')}"
+        if dal_ok
+        else (f"归一化快照 {norm.get('snapshot_id')}" if norm_ok else "")
+    )
     price_ok = bool(price_files) or (
-        norm_ok and all(ohlcv_counts.get(s, 0) >= MIN_BARS for s in members)
+        source_ok and all(ohlcv_counts.get(s, 0) >= MIN_BARS for s in members)
     )
     deriv_ok = (
-        norm_ok and all(set(REQUIRED_DATASETS).issubset(set(ds_map.get(s, []))) for s in members)
+        source_ok and all(set(REQUIRED_DATASETS).issubset(set(ds_map.get(s, []))) for s in members)
     ) or (len(populated) == len(SYMBOL_TABLES))
-    deriv_partial = norm_ok and any(ds_map.get(s) for s in members) and not deriv_ok
+    deriv_partial = source_ok and any(ds_map.get(s) for s in members) and not deriv_ok
 
     checks = [
         {
@@ -212,8 +273,8 @@ def g1_scorecard(
             "item": "逐标的 OHLCV/成交量覆盖",
             "status": "PASS" if price_ok else "BLOCKED",
             "evidence": (
-                f"归一化快照 {norm.get('snapshot_id')}，{sum(1 for s in members if ohlcv_counts.get(s, 0) >= MIN_BARS)}/{len(members)} 标的达标"
-                if norm_ok
+                f"{data_source}，{sum(1 for s in members if ohlcv_counts.get(s, 0) >= MIN_BARS)}/{len(members)} 标的达标"
+                if source_ok
                 else (
                     f"本地找到行情文件 {len(price_files)} 个"
                     if price_files
@@ -226,7 +287,7 @@ def g1_scorecard(
             "item": "逐标的 C1 微观结构（funding/OI/清算/多空/taker）",
             "status": "PASS" if deriv_ok else ("PARTIAL" if deriv_partial else "BLOCKED"),
             "evidence": (
-                f"归一化快照 {norm.get('snapshot_id')}，{sum(1 for s in members if set(REQUIRED_DATASETS).issubset(set(ds_map.get(s, []))))}/{len(members)} 标的 5 类齐全"
+                f"{data_source}，{sum(1 for s in members if set(REQUIRED_DATASETS).issubset(set(ds_map.get(s, []))))}/{len(members)} 标的 5 类齐全"
                 if norm_ok
                 else f"{len(populated)}/{len(SYMBOL_TABLES)} 表有数据；总行数 {sum((t.get('rows') or 0) for t in trade_tables)}"
             ),
@@ -278,20 +339,20 @@ def g1_scorecard(
             "class": "crypto",
             "layer": layer_of.get(sym, "L4_meme" if sym in members else "unknown"),
             "market_dim_proxy": True,
-            "own_ohlcv": ohlcv_counts.get(sym, 0) >= MIN_BARS if norm_ok else price_ok,
+            "own_ohlcv": ohlcv_counts.get(sym, 0) >= MIN_BARS if source_ok else price_ok,
             "own_derivatives": (
                 set(REQUIRED_DATASETS).issubset(set(ds_map.get(sym, [])))
-                if norm_ok
+                if source_ok
                 else (all((t.get("rows") or 0) > 0 for t in trade_tables) and bool(trade_tables))
             ),
-            "ohlcv_bars": ohlcv_counts.get(sym, 0) if norm_ok else None,
-            "derivative_datasets": ds_map.get(sym, []) if norm_ok else [],
+            "ohlcv_bars": ohlcv_counts.get(sym, 0) if source_ok else None,
+            "derivative_datasets": ds_map.get(sym, []) if source_ok else [],
             "g1_status": (
                 "READY"
-                if (ohlcv_counts.get(sym, 0) >= MIN_BARS if norm_ok else price_ok)
+                if (ohlcv_counts.get(sym, 0) >= MIN_BARS if source_ok else price_ok)
                 and (
                     set(REQUIRED_DATASETS).issubset(set(ds_map.get(sym, [])))
-                    if norm_ok
+                    if source_ok
                     else bool(trade_tables)
                 )
                 else "BLOCKED_OWN_DATA"
@@ -408,6 +469,7 @@ def main() -> int:
         price_files,
         pit_grade,
         normalized_coverage(NORMALIZED_DB, registry["ASSET_CLASSES"]["crypto"]["members"]),
+        dal_coverage(DAL_DB, registry["ASSET_CLASSES"]["crypto"]["members"]),
     )
     report = {
         "schema_version": "crypto-g1-audit.v1",
@@ -427,6 +489,7 @@ def main() -> int:
         "normalized_source": normalized_coverage(
             NORMALIZED_DB, registry["ASSET_CLASSES"]["crypto"]["members"]
         ),
+        "dal_source": dal_coverage(DAL_DB, registry["ASSET_CLASSES"]["crypto"]["members"]),
         "price_files": price_files,
         "scorecard": scorecard,
         "read_only": True,
