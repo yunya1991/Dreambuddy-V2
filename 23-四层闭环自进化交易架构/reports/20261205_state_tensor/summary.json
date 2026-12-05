@@ -1,5 +1,5 @@
 {
-  "snapshot_id": "state-20261205-1262d8a683c4",
+  "snapshot_id": "state-20261205-b67071bd1a64",
   "as_of": "2026-12-05",
   "rows": 21120,
   "symbols": [
@@ -7,99 +7,99 @@
       "symbol": "BTC",
       "status": "OK",
       "close_days": 520,
-      "c1_days": 160,
+      "c1_days": 393,
       "c1_components": [
         "funding",
         "long_short",
         "oi",
         "taker"
       ],
-      "coverage": 0.3077,
-      "quality": 0.293
+      "coverage": 0.7558,
+      "quality": 0.7198
     },
     {
       "symbol": "ETH",
       "status": "OK",
       "close_days": 520,
-      "c1_days": 160,
+      "c1_days": 393,
       "c1_components": [
         "funding",
         "long_short",
         "oi",
         "taker"
       ],
-      "coverage": 0.3077,
-      "quality": 0.293
+      "coverage": 0.7558,
+      "quality": 0.7198
     },
     {
       "symbol": "SOL",
       "status": "OK",
       "close_days": 520,
-      "c1_days": 160,
+      "c1_days": 393,
       "c1_components": [
         "funding",
         "long_short",
         "oi",
         "taker"
       ],
-      "coverage": 0.3077,
-      "quality": 0.293
+      "coverage": 0.7558,
+      "quality": 0.7198
     },
     {
       "symbol": "AVAX",
       "status": "OK",
       "close_days": 520,
-      "c1_days": 160,
+      "c1_days": 393,
       "c1_components": [
         "funding",
         "long_short",
         "oi",
         "taker"
       ],
-      "coverage": 0.3077,
-      "quality": 0.293
+      "coverage": 0.7558,
+      "quality": 0.7198
     },
     {
       "symbol": "LINK",
       "status": "OK",
       "close_days": 520,
-      "c1_days": 160,
+      "c1_days": 393,
       "c1_components": [
         "funding",
         "long_short",
         "oi",
         "taker"
       ],
-      "coverage": 0.3077,
-      "quality": 0.293
+      "coverage": 0.7558,
+      "quality": 0.7198
     },
     {
       "symbol": "ADA",
       "status": "OK",
       "close_days": 520,
-      "c1_days": 160,
+      "c1_days": 393,
       "c1_components": [
         "funding",
         "long_short",
         "oi",
         "taker"
       ],
-      "coverage": 0.3077,
-      "quality": 0.293
+      "coverage": 0.7558,
+      "quality": 0.7198
     },
     {
       "symbol": "DOGE",
       "status": "OK",
       "close_days": 520,
-      "c1_days": 160,
+      "c1_days": 393,
       "c1_components": [
         "funding",
         "long_short",
         "oi",
         "taker"
       ],
-      "coverage": 0.3077,
-      "quality": 0.293
+      "coverage": 0.7558,
+      "quality": 0.7198
     },
     {
       "symbol": "PEPE",
@@ -119,197 +119,255 @@
       "symbol": "WIF",
       "status": "OK",
       "close_days": 520,
-      "c1_days": 160,
+      "c1_days": 396,
       "c1_components": [
         "funding",
         "long_short",
         "oi",
         "taker"
       ],
-      "coverage": 0.3077,
-      "quality": 0.293
+      "coverage": 0.7615,
+      "quality": 0.7253
     },
     {
       "symbol": "BNB",
       "status": "OK",
       "close_days": 520,
-      "c1_days": 160,
+      "c1_days": 386,
       "c1_components": [
         "funding",
         "long_short",
         "oi",
         "taker"
       ],
-      "coverage": 0.3077,
-      "quality": 0.293
+      "coverage": 0.7423,
+      "quality": 0.707
     },
     {
       "symbol": "XRP",
       "status": "OK",
       "close_days": 520,
-      "c1_days": 160,
+      "c1_days": 393,
       "c1_components": [
         "funding",
         "long_short",
         "oi",
         "taker"
       ],
-      "coverage": 0.3077,
-      "quality": 0.293
+      "coverage": 0.7558,
+      "quality": 0.7198
     },
     {
       "symbol": "SUI",
       "status": "OK",
       "close_days": 300,
-      "c1_days": 160,
+      "c1_days": 300,
       "c1_components": [
         "funding",
         "long_short",
         "oi",
         "taker"
       ],
-      "coverage": 0.5333,
-      "quality": 0.5079
+      "coverage": 1.0,
+      "quality": 0.9524
     },
     {
       "symbol": "APT",
       "status": "OK",
       "close_days": 300,
-      "c1_days": 160,
+      "c1_days": 300,
       "c1_components": [
         "funding",
         "long_short",
         "oi",
         "taker"
       ],
-      "coverage": 0.5333,
-      "quality": 0.5079
+      "coverage": 1.0,
+      "quality": 0.9524
     },
     {
       "symbol": "DOT",
       "status": "OK",
       "close_days": 300,
-      "c1_days": 160,
+      "c1_days": 300,
       "c1_components": [
         "funding",
         "long_short",
         "oi",
         "taker"
       ],
-      "coverage": 0.5333,
-      "quality": 0.5079
+      "coverage": 1.0,
+      "quality": 0.9524
     },
     {
       "symbol": "ATOM",
       "status": "OK",
       "close_days": 300,
-      "c1_days": 160,
+      "c1_days": 300,
       "c1_components": [
         "funding",
         "long_short",
         "oi",
         "taker"
       ],
-      "coverage": 0.5333,
-      "quality": 0.5079
+      "coverage": 1.0,
+      "quality": 0.9524
     },
     {
       "symbol": "LTC",
       "status": "OK",
       "close_days": 520,
-      "c1_days": 160,
+      "c1_days": 393,
       "c1_components": [
         "funding",
         "long_short",
         "oi",
         "taker"
       ],
-      "coverage": 0.3077,
-      "quality": 0.293
+      "coverage": 0.7558,
+      "quality": 0.7198
     },
     {
       "symbol": "ARB",
       "status": "OK",
       "close_days": 520,
-      "c1_days": 160,
+      "c1_days": 393,
       "c1_components": [
         "funding",
         "long_short",
         "oi",
         "taker"
       ],
-      "coverage": 0.3077,
-      "quality": 0.293
+      "coverage": 0.7558,
+      "quality": 0.7198
     },
     {
       "symbol": "OP",
       "status": "OK",
       "close_days": 520,
-      "c1_days": 160,
+      "c1_days": 393,
       "c1_components": [
         "funding",
         "long_short",
         "oi",
         "taker"
       ],
-      "coverage": 0.3077,
-      "quality": 0.293
+      "coverage": 0.7558,
+      "quality": 0.7198
     },
     {
       "symbol": "UNI",
       "status": "OK",
       "close_days": 520,
-      "c1_days": 160,
+      "c1_days": 393,
       "c1_components": [
         "funding",
         "long_short",
         "oi",
         "taker"
       ],
-      "coverage": 0.3077,
-      "quality": 0.293
+      "coverage": 0.7558,
+      "quality": 0.7198
     },
     {
       "symbol": "AAVE",
       "status": "OK",
       "close_days": 520,
-      "c1_days": 160,
+      "c1_days": 393,
       "c1_components": [
         "funding",
         "long_short",
         "oi",
         "taker"
       ],
-      "coverage": 0.3077,
-      "quality": 0.293
+      "coverage": 0.7558,
+      "quality": 0.7198
     },
     {
       "symbol": "NEAR",
       "status": "OK",
       "close_days": 520,
-      "c1_days": 160,
+      "c1_days": 393,
       "c1_components": [
         "funding",
         "long_short",
         "oi",
         "taker"
       ],
-      "coverage": 0.3077,
-      "quality": 0.293
+      "coverage": 0.7558,
+      "quality": 0.7198
     },
     {
       "symbol": "HYPE",
       "status": "OK",
       "close_days": 397,
-      "c1_days": 160,
+      "c1_days": 391,
       "c1_components": [
         "funding",
         "long_short",
         "oi",
         "taker"
       ],
-      "coverage": 0.403,
-      "quality": 0.3838
+      "coverage": 0.9849,
+      "quality": 0.938
     }
-  ]
+  ],
+  "global_dims": {
+    "C2": {
+      "source": "global",
+      "quality": 0.8,
+      "components": [
+        "crypto_fear_greed.value",
+        "social_volume.social_volume"
+      ],
+      "days": 4516
+    },
+    "C3": {
+      "source": "leader_public",
+      "quality": 0.6,
+      "components": [
+        "btc_basics.active_addresses",
+        "btc_basics.hashrate"
+      ],
+      "days": 4579
+    },
+    "C4": {
+      "source": "global",
+      "quality": 0.8,
+      "components": [
+        "DGS10.value",
+        "T10Y2Y.value"
+      ],
+      "days": 14791
+    },
+    "C7": {
+      "source": "global",
+      "quality": 0.8,
+      "components": [
+        "derivatives_spot.fut_open_interest_usd",
+        "derivatives_spot.fut_volume_24h_usd",
+        "overview_market.global_cap"
+      ],
+      "days": 890
+    },
+    "C8": {
+      "source": "global",
+      "quality": 0.8,
+      "components": [
+        "DCOILWTICO.value",
+        "NASDAQCOM.value",
+        "VIXCLS.value"
+      ],
+      "days": 14709
+    },
+    "news": {
+      "source": "global",
+      "quality": 0.8,
+      "components": [
+        "social_volume.news_count_24h",
+        "social_volume.total_news_records"
+      ],
+      "days": 34081
+    }
+  }
 }
