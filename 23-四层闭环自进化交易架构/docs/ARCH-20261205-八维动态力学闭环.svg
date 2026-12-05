@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="980" viewBox="0 0 1100 980" role="img" aria-labelledby="title desc">
+  <title id="title">23域八维动态力学与最小阻力闭环架构</title>
+  <desc id="desc">统一RunContext下，八维多源时序经PIT、质量与白名单补维形成运动轨迹，经唯一计权力场和pre_path_pc生成联合路径分布，由唯一decide输出最优路径与action，post_path_check只复核，执行结果经版本化shadow门禁进入下一周期。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arrowFeedback" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/>
+    </marker>
+    <style>
+      .bg{fill:#f8fafc}.title{font:700 25px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;fill:#0f172a}.subtitle{font:14px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;fill:#64748b}
+      .node{fill:#fff;stroke:#94a3b8;stroke-width:1.5}.focus{fill:#eff6ff;stroke:#2563eb;stroke-width:2.2}.side{fill:#f1f5f9;stroke:#94a3b8;stroke-width:1.2;stroke-dasharray:5 4}
+      .nodeTitle{font:700 17px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;fill:#0f172a}.nodeText{font:13px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;fill:#475569}.sideTitle{font:700 14px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;fill:#334155}.sideText{font:12px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;fill:#64748b}
+      .flow{fill:none;stroke:#2563eb;stroke-width:2.2;marker-end:url(#arrow)}.feedback{fill:none;stroke:#64748b;stroke-width:2;stroke-dasharray:7 5;marker-end:url(#arrowFeedback)}.edgeLabel{font:12px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;fill:#64748b}
+    </style>
+  </defs>
+  <rect class="bg" x="0" y="0" width="1100" height="980" rx="18"/>
+  <text class="title" x="550" y="44" text-anchor="middle">23 域八维动态力学与最小阻力闭环</text>
+  <text class="subtitle" x="550" y="70" text-anchor="middle">RunContext：symbol · as_of · snapshot_id · model/config/seed</text>
+
+  <g>
+    <rect class="node" x="370" y="100" width="360" height="92" rx="12"/>
+    <text class="nodeTitle" x="550" y="126" text-anchor="middle">1. 八维多源时序状态</text>
+    <text class="nodeText" x="550" y="150" text-anchor="middle">C1 / C2 / C3 / C4 / C6 / C7 / C8 / news</text>
+    <text class="nodeText" x="550" y="174" text-anchor="middle">raw / smooth / estimated 分列 · PIT / vintage</text>
+
+    <rect class="node" x="370" y="216" width="360" height="76" rx="12"/>
+    <text class="nodeTitle" x="550" y="246" text-anchor="middle">2. 平滑后的运动轨迹</text>
+    <text class="nodeText" x="550" y="270" text-anchor="middle">位置 z · 速度 v · 加速度 a · 曲率 κ</text>
+
+    <rect class="node" x="370" y="332" width="360" height="76" rx="12"/>
+    <text class="nodeTitle" x="550" y="362" text-anchor="middle">3. 驱动力与阻力分解</text>
+    <text class="nodeText" x="550" y="386" text-anchor="middle">方向 · 强度 · 不稳定性 · 数据不确定性 · 成本</text>
+
+    <rect class="node" x="370" y="448" width="360" height="76" rx="12"/>
+    <text class="nodeTitle" x="550" y="478" text-anchor="middle">4. pre_path_pc 与合力</text>
+    <text class="nodeText" x="550" y="502" text-anchor="middle">t 及以前生成情景 · post_path_check 只复核</text>
+
+    <rect class="focus" x="370" y="564" width="360" height="76" rx="12"/>
+    <text class="nodeTitle" x="550" y="594" text-anchor="middle">5. 合力驱动候选路径分布</text>
+    <text class="nodeText" x="550" y="618" text-anchor="middle">DimensionMoE / SDE · 情景路径 · 不确定性</text>
+
+    <rect class="focus" x="370" y="680" width="360" height="76" rx="12"/>
+    <text class="nodeTitle" x="550" y="710" text-anchor="middle">6. 唯一 decide()：路径与 action</text>
+    <text class="nodeText" x="550" y="734" text-anchor="middle">HJB 选路径 · d_star 定方向 · ESS 一致性门</text>
+
+    <rect class="node" x="370" y="796" width="360" height="76" rx="12"/>
+    <text class="nodeTitle" x="550" y="826" text-anchor="middle">7. 执行 / WAIT / 真实结果</text>
+    <text class="nodeText" x="550" y="850" text-anchor="middle">费用 · 滑点 · 资金/借币费 · 延迟 · 容量</text>
+  </g>
+
+  <path class="flow" d="M550 192 L550 210"/>
+  <path class="flow" d="M550 292 L550 326"/>
+  <path class="flow" d="M550 408 L550 442"/>
+  <path class="flow" d="M550 524 L550 558"/>
+  <path class="flow" d="M550 640 L550 674"/>
+  <path class="flow" d="M550 756 L550 790"/>
+
+  <rect class="side" x="44" y="100" width="260" height="164" rx="12"/>
+  <text class="sideTitle" x="64" y="130">PIT 数据质量与自动降级</text>
+  <text class="sideText" x="64" y="156">own → peer/leader 公共分量 → unavailable</text>
+  <text class="sideText" x="64" y="180">availability 先于归一化 · 缺失不算观测</text>
+  <text class="sideText" x="64" y="204">事件/观测/发布/入库/可用时间</text>
+  <text class="sideText" x="64" y="226">C3/C6 原值及派生值禁止 donor 代填</text>
+  <text class="sideText" x="64" y="248">同一 snapshot · 未来扰动不变性</text>
+  <path class="feedback" d="M304 171 L364 138"/>
+
+  <rect class="side" x="796" y="332" width="260" height="124" rx="12"/>
+  <text class="sideTitle" x="816" y="362">唯一计权与主矛盾隔离</text>
+  <text class="sideText" x="816" y="388">F / R / HJB / N5 / ESS 计权台账</text>
+  <text class="sideText" x="816" y="412">质量只计权一次 · 分量保留</text>
+  <text class="sideText" x="816" y="436">同 tick 禁回写 · R 仅用 t−1 主矛盾</text>
+  <path class="feedback" d="M796 394 L736 370"/>
+
+  <rect class="side" x="796" y="564" width="260" height="124" rx="12"/>
+  <text class="sideTitle" x="816" y="594">联合分布与成本后验收</text>
+  <text class="sideText" x="816" y="620">PIT / 覆盖率 / CRPS / NLL / variogram</text>
+  <text class="sideText" x="816" y="644">ECE / Brier · 相似度只做事后评价</text>
+  <text class="sideText" x="816" y="668">完整成本 · WAIT · 生产 action 一致性</text>
+  <path class="feedback" d="M796 626 L736 602"/>
+
+  <path class="feedback" d="M370 834 L170 834 Q140 834 140 804 L140 308 Q140 278 170 278 L330 278 L364 264"/>
+  <text class="edgeLabel" x="154" y="814">只写 shadow · 下一周期经门禁消费</text>
+  <text class="edgeLabel" x="154" y="296">下一轮</text>
+
+  <rect class="side" x="796" y="796" width="260" height="124" rx="12"/>
+  <text class="sideTitle" x="816" y="826">版本化反馈门禁</text>
+  <text class="sideText" x="816" y="852">run / model / config / data 版本</text>
+  <text class="sideText" x="816" y="876">禁止同 tick 回写或在线改生产权重</text>
+  <text class="sideText" x="816" y="900">漂移熔断 · 可回滚 · 人工 promote</text>
+  <path class="feedback" d="M730 834 L790 834"/>
+
+  <text class="subtitle" x="550" y="950" text-anchor="middle">图表共用同一 snapshot · 训练与晋级分离 · P0 证据未关闭不得生产实施</text>
+  <text class="subtitle" x="550" y="972" text-anchor="middle">18–21 L0 数据 → 23 确定性能力 / 内部 L1–L4 → 22 网关 / 13 风控 · SACG 仅编排</text>
+</svg>

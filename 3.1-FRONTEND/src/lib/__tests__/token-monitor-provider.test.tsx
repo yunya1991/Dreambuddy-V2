@@ -135,6 +135,7 @@ describe('fetchTokenBalance', () => {
       balance: 1200,
       totalEarned: 5000,
       totalSpent: 3800,
+      unlimited: false,
     });
     expect(api.get).toHaveBeenCalledWith('/api/token/balance');
   });
@@ -146,6 +147,7 @@ describe('fetchTokenBalance', () => {
       balance: 7,
       totalEarned: 0,
       totalSpent: 0,
+      unlimited: false,
     });
   });
 });

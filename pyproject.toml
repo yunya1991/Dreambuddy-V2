@@ -168,6 +168,10 @@ ignore = [
     "F841", "E741", "E722", "B007", "C416",
 ]
 "11-易经推理系统/scripts/memory_l4/tests/test_shadow_mode_gate.py" = ["F841"]
+# 59 事件上下文脚本必须在 sys.path.insert 之后导入本地模块（E402 已豁免）；
+# 该结构下 isort 的分块期望随 ruff 版本变化（本地 0.16 通过、CI 最新版报错），固定豁免避免门禁漂移。
+"59-通用组件管理/components/event-context/skill/scripts/handoff.py" = ["I001"]
+"59-通用组件管理/components/event-context/skill/scripts/context.py" = ["I001"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["dreamos", "dreambuddy_dal"]

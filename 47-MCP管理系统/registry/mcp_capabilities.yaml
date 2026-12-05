@@ -1107,8 +1107,8 @@ shells:
     annotations:
       readOnlyHint: true
       destructiveHint: false
-  - name: event_context_context
-    port: collector
+  - name: news_monitor_hot
+    port: analysis
     domain: data
     read_write: read
     requires_mandate: false
@@ -1131,46 +1131,6 @@ shells:
     annotations:
       readOnlyHint: true
       destructiveHint: false
-  - name: reservation_assist_doctor
-    port: store
-    domain: trade-exec
-    read_write: read
-    requires_mandate: false
-    annotations:
-      readOnlyHint: true
-      destructiveHint: false
-  - name: ticket_monitor_list
-    port: store
-    domain: trade-exec
-    read_write: read
-    requires_mandate: false
-    annotations:
-      readOnlyHint: true
-      destructiveHint: false
-  - name: ticket_monitor_report
-    port: store
-    domain: trade-exec
-    read_write: read
-    requires_mandate: false
-    annotations:
-      readOnlyHint: true
-      destructiveHint: false
-  - name: market_data_handoff
-    port: analysis
-    domain: data
-    read_write: write
-    requires_mandate: true
-    annotations:
-      readOnlyHint: false
-      destructiveHint: true
-  - name: event_context_handoff
-    port: collector
-    domain: data
-    read_write: write
-    requires_mandate: true
-    annotations:
-      readOnlyHint: false
-      destructiveHint: true
 worker_roles:
   research:
     description: 研究 Worker——认知检索 / 金融语义 / REA 分析（只读）
