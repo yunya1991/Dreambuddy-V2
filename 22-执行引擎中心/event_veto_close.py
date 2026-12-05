@@ -20,7 +20,7 @@ import json
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -33,7 +33,56 @@ DEFAULT_SHADOW_PATH = _29_DIR / "runtime" / "event_gate_close_shadow.jsonl"
 KILL_FILE = _29_DIR / "runtime" / "EVENT_GATE_KILL"
 
 DISABLED_ENV_VALUES = ("0", "off", "false", "no")
+DEFAULT_ADV_RATIO = 0.05
 _close_intent: Any = None
+_candles_module: Any = None
+
+
+def _base_symbol(inst_id: str) -> str:
+    """BTC-USDT-SWAP → BTC（54 K 线 OHLC 子类按基币映射）。"""
+    text = str(inst_id or "").strip().upper()
+    for sep in ("-", "/", ":", "_"):
+        if sep in text:
+            text = text.split(sep, 1)[0]
+            break
+    return text
+
+
+def _default_adv_provider(symbol: str) -> float | None:
+    """54 日线近 20 日平均成交量（volume_usd，已含价格）作为 ADV 名义额。
+
+    FAIL-OPEN：54 不可用 / 无 volume → None（不施加 ADV 限流）。
+    """
+    global _candles_module
+    if _candles_module is None:
+        try:
+            path = REPO_ROOT / "54-L1架构能力聚合层" / "l1agg" / "candles.py"
+            spec = importlib.util.spec_from_file_location("_l1agg_candles_22", path)
+            if spec is None or spec.loader is None:
+                raise ImportError("l1agg.candles spec unavailable")
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _candles_module = module
+        except Exception:  # noqa: BLE001
+            _candles_module = False
+    if not _candles_module:
+        return None
+    try:
+        cset = _candles_module.load(_base_symbol(symbol), bar="1d", days=30)
+    except Exception:  # noqa: BLE001
+        return None
+    volumes: list[float] = []
+    for value in cset.volume:
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            continue
+        if number > 0:
+            volumes.append(number)
+    tail = volumes[-20:]
+    if not tail:
+        return None
+    return sum(tail) / len(tail)
 
 
 def _load_close_intent() -> Any:
@@ -109,6 +158,8 @@ class EventVetoCloseExecutor:
         max_batch: int = 10,
         notional_ratio: float | None = 0.30,
         hard_cap: int = 10,
+        adv_provider: Callable[[str], float | None] | None = None,
+        adv_ratio: float | None = DEFAULT_ADV_RATIO,
         ledger_domain: str = "50",
         idempotent_window_s: float = 300.0,
         retry_interval_s: float = 3.0,
@@ -132,6 +183,10 @@ class EventVetoCloseExecutor:
         self.max_batch = max(0, int(max_batch))
         self.notional_ratio = None if notional_ratio is None else float(notional_ratio)
         self.hard_cap = max(0, int(hard_cap))
+        # ADV：单轮名义 ≤ adv_ratio × 候选标的近 20 日均量（名义额）；provider 缺失 FAIL-OPEN
+        self.adv_provider = adv_provider if adv_provider is not None else _default_adv_provider
+        self.adv_ratio = None if adv_ratio is None else float(adv_ratio)
+        self._adv_cache: dict[str, float | None] = {}
         self.ledger_domain = str(ledger_domain)
         self.idempotent_window_s = float(idempotent_window_s)
         self.retry_interval_s = float(retry_interval_s)
@@ -198,6 +253,8 @@ class EventVetoCloseExecutor:
                 max_batch=max_batch,
                 max_notional_ratio=self.notional_ratio,
                 hard_cap=self.hard_cap,
+                max_adv_ratio=self.adv_ratio,
+                adv_by_symbol=self._adv_map(positions),
                 allowed_keys=None,
             )
             records = [self._write_shadow(intent, view, moment) for intent in shadow_intents]
@@ -215,6 +272,8 @@ class EventVetoCloseExecutor:
             max_batch=max_batch,
             max_notional_ratio=self.notional_ratio,
             hard_cap=self.hard_cap,
+            max_adv_ratio=self.adv_ratio,
+            adv_by_symbol=self._adv_map(positions),
             allowed_keys=self._resolve_allowed_keys(),
         )
         self._prime_recent(moment)
@@ -452,12 +511,30 @@ class EventVetoCloseExecutor:
         except Exception:  # noqa: BLE001 — 撤单失败不阻断平仓（拿不到订单号则跳过）
             pass
 
+    def _adv_map(self, positions: list[dict]) -> dict[str, float]:
+        """候选持仓的 ADV 名义额（按 inst_id 缓存；provider 缺失/异常 → 跳过）。"""
+        out: dict[str, float] = {}
+        for position in positions or []:
+            symbol = str(position.get("inst_id") or position.get("symbol") or "")
+            if not symbol:
+                continue
+            if symbol not in self._adv_cache:
+                try:
+                    self._adv_cache[symbol] = self.adv_provider(symbol)
+                except Exception:  # noqa: BLE001 — ADV 不可用不阻断平仓（FAIL-OPEN）
+                    self._adv_cache[symbol] = None
+            value = self._adv_cache[symbol]
+            if value is not None and value > 0:
+                out[symbol] = float(value)
+        return out
+
     # ---------------------------------------------------------- 落盘
 
     def _write_shadow(self, intent: dict, view: dict, moment: datetime) -> dict:
         """影子留痕：记录"本会平"的仓，不提交、不落正式 closes。"""
         payload = intent.get("payload") or {}
         before = payload.get("position_before") or {}
+        elapsed_h = _float_or_none(payload.get("elapsed_h"))
         record = {
             "ts": moment.isoformat(),
             "shadow": True,
@@ -468,6 +545,9 @@ class EventVetoCloseExecutor:
             "asset_class": payload.get("asset_class"),
             "event_id": (payload.get("event_ids") or [None])[0],
             "veto_strength": payload.get("veto_strength"),
+            # G-12：半衰期标定留痕（事件距平仓小时数 + 事件时刻）
+            "elapsed_h": elapsed_h,
+            "event_time": self._event_time_iso(moment, elapsed_h),
             "decision_id": intent.get("decision_id"),
             "reason": intent.get("reason"),
             "audit_id": payload.get("veto_audit_id") or view.get("audit_id"),
@@ -479,6 +559,7 @@ class EventVetoCloseExecutor:
         payload = intent.get("payload") or {}
         before = payload.get("position_before") or {}
         order_result = outcome.get("order_result") or {}
+        elapsed_h = _float_or_none(payload.get("elapsed_h"))
         record = {
             "ts": moment.isoformat(),
             "symbol": intent.get("symbol"),
@@ -488,6 +569,9 @@ class EventVetoCloseExecutor:
             "close_px": self._close_px(order_result),
             "event_id": (payload.get("event_ids") or [None])[0],
             "veto_strength": payload.get("veto_strength"),
+            # G-12：半衰期标定留痕（事件距平仓小时数 + 事件时刻）
+            "elapsed_h": elapsed_h,
+            "event_time": self._event_time_iso(moment, elapsed_h),
             "component": payload.get("component"),
             # G-05：vol/linkage 执行留痕（回放底座）
             "cap_round": payload.get("cap_round"),
@@ -509,6 +593,16 @@ class EventVetoCloseExecutor:
         }
         self._append_jsonl(self.closes_path, record)
         return record
+
+    @staticmethod
+    def _event_time_iso(moment: datetime, elapsed_h: float | None) -> str | None:
+        """由「距离事件小时数」反推事件时刻（标定需要事件时间轴）。"""
+        if elapsed_h is None or elapsed_h < 0:
+            return None
+        try:
+            return (moment - timedelta(hours=float(elapsed_h))).isoformat()
+        except (TypeError, ValueError, OverflowError):
+            return None
 
     @staticmethod
     def _close_px(order_result: dict) -> float | None:

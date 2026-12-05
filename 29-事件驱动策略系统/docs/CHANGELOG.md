@@ -1,6 +1,18 @@
 # 事件驱动策略系统 — 变更日志
 
-> **版本**：v2.1.48 | **更新日期**：2026-12-05
+> **版本**：v2.1.49 | **更新日期**：2026-12-05
+
+## [2.1.49] - 2026-12-05
+
+### G-12/G-15/ADV 收尾（影子平仓标定链路 + 面板 + 单轮 ADV 上限）
+
+用户确认口径：①close_on 标定优先扩 FF 历史（云端数据任务）；②ADV 单轮上限用 20 日均量、5% ADV；③G-15 先展示 shadow 并明确标“影子”；④允许用“影子平仓 + 事后价格回填的反事实收益”作标定输入（`source=shadow` 仅供参考，`source=live` 才可替换先验/准入）；⑤G-14 A 股数据不采集，标 DROPPED。
+
+- **G-12（标定输入）**：22 `event_veto_close` 的 shadow/close 留痕补 `event_time`/`elapsed_h`；新增 `scripts/backfill_close_pnl.py`（读 `event_gate_closes.jsonl` + `event_gate_close_shadow.jsonl`，按 54 K 线 PIT 回填 `px_1h/4h/24h` 与 `would_be_pnl`，缺价跳过、不插值）；`calibrate_half_life.py` 增 `--source` 与输出 `source/admission_eligible`（shadow 参考、live 准入）。
+- **G-15（前端面板）**：`fundamental_snapshot._build_event_reasoning` 增 `shadow_closes`；`EventReasoningPanel.tsx` 增“影子平仓”区块，明确标注影子。
+- **ADV（执行限流）**：22 执行器注入 ADV provider（54 20 日均量×价格），单轮名义 `min(30% 总敞口, 5% ADV)` + hard_cap，FAIL-OPEN；补单测。
+- **close_on**：仅准备云端扩 FF 历史任务入口/文档，不在本地写生产库。
+- G-14 标 `DROPPED`。
 
 ## [2.1.48] - 2026-12-05
 

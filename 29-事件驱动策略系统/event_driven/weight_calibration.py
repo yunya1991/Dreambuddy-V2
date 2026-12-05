@@ -204,6 +204,7 @@ def fit_stat_weights(
         sample
         for sample in samples
         if isinstance(sample.get("stat_components"), Mapping)
+        and sample.get("stat_components")
         and _to_float(sample.get("forward_return")) is not None
     ]
     if not rows:
@@ -263,7 +264,11 @@ def calibrate_weights(
     count = len(rows)
     now = datetime.now(timezone.utc).isoformat()
 
-    stat_rows = [sample for sample in rows if isinstance(sample.get("stat_components"), Mapping)]
+    stat_rows = [
+        sample
+        for sample in rows
+        if isinstance(sample.get("stat_components"), Mapping) and sample.get("stat_components")
+    ]
     if len(stat_rows) >= min_samples:
         stat_weights = shrink_stat(
             fit_stat_weights(stat_rows, prior=base_stat_prior), base_stat_prior, lam

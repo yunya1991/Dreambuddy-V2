@@ -35,9 +35,25 @@ interface HistoryItem {
   macro: MacroSummary;
 }
 
+interface ShadowClose {
+  shadow: boolean;
+  ts: string | null;
+  symbol: string | null;
+  pos_side: string | null;
+  qty: number | null;
+  entry_px: number | null;
+  veto_strength: number | null;
+  asset_class: string | null;
+  event_id: string | null;
+  elapsed_h: number | null;
+  would_be_pnl: number | null;
+  px_24h_later: number | null;
+}
+
 interface EventReasoningData {
   current: CurrentState | null;
   history: HistoryItem[];
+  shadow_closes?: ShadowClose[];
   meta: { source: string[]; data_quality: string; last_update?: string | null };
   timestamp?: string;
   error?: string;
@@ -175,6 +191,7 @@ export function EventReasoningPanel() {
 
   const current = data?.current;
   const history = data?.history || [];
+  const shadowCloses = data?.shadow_closes || [];
   const isSample = (data?.meta?.source || []).includes('sample_dev');
 
   return (
@@ -284,6 +301,81 @@ export function EventReasoningPanel() {
                     </div>
                   );
                 })}
+              </div>
+            )}
+          </div>
+
+          {/* 影子平仓（G-15） */}
+          <div>
+            <div className="flex flex-wrap items-center gap-2 mb-2">
+              <div className="text-xs font-semibold text-slate-300">
+                影子平仓（would-close · {shadowCloses.length} 条）
+              </div>
+              <span className="text-[10px] px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-400">
+                影子 · 未真实成交
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-500 mb-2">
+              影子模式只枚举“本会平”的逆向持仓、不下单；反事实 PnL 为平仓后收益（&gt;0 表示平仓方向正确），仅供参考。
+            </div>
+            {shadowCloses.length === 0 ? (
+              <div className="text-xs text-slate-500 italic">无影子平仓记录</div>
+            ) : (
+              <div className="space-y-1.5">
+                {shadowCloses
+                  .slice()
+                  .reverse()
+                  .map((s, i) => {
+                    const pnl = s.would_be_pnl;
+                    return (
+                      <div
+                        key={`${s.symbol}-${s.ts}-${i}`}
+                        className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-2.5"
+                      >
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="text-[10px] px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-400">
+                            影子
+                          </span>
+                          <span className="font-mono text-slate-200">{s.symbol || '—'}</span>
+                          <span className={`font-semibold ${directionColor(s.pos_side)}`}>
+                            {s.pos_side || '—'}
+                          </span>
+                          <span className="text-slate-400">{fmtTime(s.ts)}</span>
+                          <span className="text-slate-500">强度 {fmtNum(s.veto_strength)}</span>
+                          <span className="text-slate-500">距事件 {fmtNum(s.elapsed_h, 1)}h</span>
+                          {s.asset_class && <span className="text-slate-500">{s.asset_class}</span>}
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-1.5 text-[11px]">
+                          <div>
+                            <span className="text-slate-500">qty </span>
+                            <span className="text-slate-200">{fmtNum(s.qty, 4)}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-500">entry </span>
+                            <span className="text-slate-200">{fmtNum(s.entry_px, 4)}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-500">24h价 </span>
+                            <span className="text-slate-200">{fmtNum(s.px_24h_later, 4)}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-500">反事实PnL </span>
+                            <span
+                              className={
+                                pnl == null
+                                  ? 'text-slate-400'
+                                  : pnl > 0
+                                    ? 'text-emerald-400'
+                                    : 'text-red-400'
+                              }
+                            >
+                              {pnl == null ? '待回填' : `${(pnl * 100).toFixed(2)}%`}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
               </div>
             )}
           </div>

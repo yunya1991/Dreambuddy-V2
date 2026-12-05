@@ -96,12 +96,18 @@ def calibrate(
     *,
     grid: Sequence[float] = DEFAULT_GRID,
     min_n: int = DEFAULT_MIN_N,
+    source: str | None = None,
 ) -> dict:
-    """网格标定；样本不足抛 ValueError（不伪造）。"""
+    """网格标定；样本不足抛 ValueError（不伪造）。
+
+    ``source``：``live`` 才可用于替换先验/准入；``shadow`` 仅作参考。
+    ``None`` 时按行内 ``shadow`` 标记推断（任一 shadow=True → shadow）。
+    """
     materialized = list(rows or [])
     valid = _valid_rows(materialized)
     if len(valid) < int(min_n):
         raise ValueError(f"insufficient_samples:{len(valid)}<{min_n}")
+    resolved_source = _resolve_source(materialized, source)
     scored = []
     for half_life in grid:
         brier = _brier(valid, float(half_life))
@@ -114,10 +120,21 @@ def calibrate(
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "n": len(valid),
         "min_n": int(min_n),
+        "source": resolved_source,
+        "admission_eligible": resolved_source == "live",
         "best_half_life_h": best["half_life_h"],
         "best_brier": best["brier"],
         "grid": scored,
     }
+
+
+def _resolve_source(rows: Sequence[Mapping[str, Any]], source: str | None) -> str:
+    if source in ("live", "shadow"):
+        return str(source)
+    for row in rows:
+        if isinstance(row, Mapping) and bool(row.get("shadow")):
+            return "shadow"
+    return "live"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -125,10 +142,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--closes", default=str(DEFAULT_CLOSES))
     parser.add_argument("--out", default=str(DEFAULT_OUT))
     parser.add_argument("--min-n", type=int, default=DEFAULT_MIN_N)
+    parser.add_argument(
+        "--source",
+        choices=("auto", "live", "shadow"),
+        default="auto",
+        help="样本来源分档：live 可替换先验；shadow 仅参考",
+    )
     args = parser.parse_args(argv)
 
     try:
-        result = calibrate(load_closes(args.closes), min_n=args.min_n)
+        result = calibrate(
+            load_closes(args.closes),
+            min_n=args.min_n,
+            source=None if args.source == "auto" else args.source,
+        )
     except (OSError, ValueError) as exc:
         print(f"calibrate_half_life failed: {exc}", file=sys.stderr)
         return 2
@@ -137,7 +164,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     print(
-        f"best_half_life_h={result['best_half_life_h']} brier={result['best_brier']} n={result['n']}"
+        f"source={result['source']} admission_eligible={result['admission_eligible']} "
+        f"best_half_life_h={result['best_half_life_h']} "
+        f"brier={result['best_brier']} n={result['n']}"
     )
     return 0
 

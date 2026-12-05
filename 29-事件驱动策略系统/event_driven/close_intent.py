@@ -19,7 +19,7 @@ from __future__ import annotations
 import importlib.util
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 __all__ = ["DEFAULT_CLOSE_ON", "DEFAULT_THRESHOLD", "POS_SIDES", "enumerate_close_intents"]
 
@@ -65,12 +65,41 @@ def _as_float(value: Any, default: float = 0.0) -> float:
         return default
 
 
+def _optional_float(value: Any) -> float | None:
+    if value in (None, ""):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _notional(position: dict) -> float:
     qty = _as_float(position.get("qty"))
     px = _as_float(
         position.get("avg_entry") or position.get("avg_entry_px") or position.get("mark_px")
     )
     return qty * px if px > 0 else qty
+
+
+def _adv_budget(
+    intents: Iterable[dict],
+    max_adv_ratio: float | None,
+    adv_by_symbol: Mapping[str, float] | None,
+) -> float | None:
+    """单轮 ADV 预算 = max_adv_ratio × 候选标的 ADV 之和；缺数据 → None（FAIL-OPEN）。"""
+    ratio = _optional_float(max_adv_ratio)
+    if ratio is None or ratio <= 0:
+        return None
+    adv_map = adv_by_symbol or {}
+    total = 0.0
+    for item in intents:
+        adv = _optional_float(adv_map.get(str(item.get("symbol"))))
+        if adv is not None and adv > 0:
+            total += adv
+    if total <= 0:
+        return None
+    return min(1.0, ratio) * total
 
 
 def enumerate_close_intents(
@@ -81,6 +110,8 @@ def enumerate_close_intents(
     max_batch: int = DEFAULT_MAX_BATCH,
     max_notional_ratio: float | None = None,
     hard_cap: int = DEFAULT_HARD_CAP,
+    max_adv_ratio: float | None = None,
+    adv_by_symbol: Mapping[str, float] | None = None,
     managed_domain: str = "50",
     managed_symbols: Iterable[str] | None = None,
     tranche: int = 1,
@@ -164,6 +195,9 @@ def enumerate_close_intents(
             continue
         seen.add(decision_id)
 
+        pulse = target.get("pulse") if isinstance(target.get("pulse"), dict) else {}
+        elapsed_h = _optional_float(pulse.get("elapsed_h"))
+
         intents.append(
             {
                 "signal_id": (f"29-event-gate|close|{inst_id}|{moment.strftime('%Y%m%dT%H%M%S')}"),
@@ -185,6 +219,9 @@ def enumerate_close_intents(
                     "component": "news",
                     "asset_class": asset_class,
                     "source_inferred": source_inferred,
+                    # G-12：半衰期标定留痕（事件距平仓小时数 + 事件时刻）
+                    "elapsed_h": elapsed_h,
+                    "half_life_h": _optional_float(pulse.get("half_life_h")),
                     # G-05：执行留痕字段（回放底座）
                     "cap_round": cap_round,
                     "tranche": int(tranche),
@@ -211,15 +248,21 @@ def enumerate_close_intents(
         item.pop("_sort_key", None)
 
     count_limit = max(0, int(max_batch))
-    if max_notional_ratio is None:
+    if max_notional_ratio is None and max_adv_ratio is None:
         for item in intents:
             item.pop("_notional", None)
         return intents[:count_limit]
 
-    # REVIEW P1-6：单轮名义 ≤ ratio × 总敞口，硬上限 hard_cap 标的
-    ratio = min(1.0, max(0.0, float(max_notional_ratio)))
-    total_exposure = sum(abs(_notional(position)) for position in position_rows)
-    budget = ratio * total_exposure
+    # REVIEW P1-6 + ADV：单轮名义 ≤ min(ratio × 总敞口, 5% × 候选 ADV 之和)
+    budgets: list[float] = []
+    if max_notional_ratio is not None:
+        ratio = min(1.0, max(0.0, float(max_notional_ratio)))
+        total_exposure = sum(abs(_notional(position)) for position in position_rows)
+        budgets.append(ratio * total_exposure)
+    adv_budget = _adv_budget(intents, max_adv_ratio, adv_by_symbol)
+    if adv_budget is not None:
+        budgets.append(adv_budget)
+    budget = min(budgets) if budgets else None
     cap = min(count_limit, max(0, int(hard_cap)))
 
     selected: list[dict] = []
@@ -228,7 +271,7 @@ def enumerate_close_intents(
         if len(selected) >= cap:
             break
         notional = float(item.pop("_notional", 0.0))
-        if budget > 0 and selected and used + notional > budget:
+        if budget is not None and budget > 0 and selected and used + notional > budget:
             break
         selected.append(item)
         used += notional

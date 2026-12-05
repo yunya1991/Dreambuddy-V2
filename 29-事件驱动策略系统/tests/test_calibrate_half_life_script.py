@@ -80,3 +80,31 @@ def test_cli_writes_json(tmp_path):
     payload = json.loads(out.read_text(encoding="utf-8"))
     assert payload["best_half_life_h"] == 24.0
     assert payload["n"] == 60
+    # 无 shadow 标记 → 推断为 live，可用于准入
+    assert payload["source"] == "live"
+    assert payload["admission_eligible"] is True
+
+
+def test_shadow_source_is_reference_only():
+    """影子平仓反事实样本可标定，但不能替换先验/准入。"""
+    mod = _mod()
+    rows = _rows_for_true_half_life(24.0)
+    for row in rows:
+        row["shadow"] = True
+    result = mod.calibrate(rows)
+    assert result["source"] == "shadow"
+    assert result["admission_eligible"] is False
+
+
+def test_cli_source_override_shadow(tmp_path):
+    mod = _mod()
+    closes = tmp_path / "closes.jsonl"
+    with closes.open("w", encoding="utf-8") as handle:
+        for row in _rows_for_true_half_life(24.0):
+            handle.write(json.dumps(row) + "\n")
+    out = tmp_path / "calib.json"
+    code = mod.main(["--closes", str(closes), "--out", str(out), "--source", "shadow"])
+    assert code == 0
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["source"] == "shadow"
+    assert payload["admission_eligible"] is False
