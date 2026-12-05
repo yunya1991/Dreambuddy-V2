@@ -4,6 +4,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import NewsPage from '@/app/dashboard/news/page';
 import FundamentalPage from '@/app/dashboard/fundamental/page';
 
+// DESIGN-20261205：基本面页新增旧深链重定向，依赖 useRouter
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: jest.fn() }),
+  useSearchParams: () => new URLSearchParams(''),
+}));
+
 const ITEMS = [
   {
     rank: 1,

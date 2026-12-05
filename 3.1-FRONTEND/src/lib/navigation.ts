@@ -32,6 +32,8 @@ const ALL_NAV_ITEMS: NavItem[] = [
   { id: 'task-board', label: '任务看板', href: '/dashboard/task', icon: '🗂', section: 'platform', matchPaths: ['/dashboard/task'], hidden: true },
   { id: 'fundamental', label: '基本面', href: '/dashboard/fundamental', icon: '📈', section: 'platform' },
   { id: 'news', label: '新闻', href: '/dashboard/news', icon: '📰', section: 'platform' },
+  // DESIGN-20261205：经济日历/预测市场/事件推演从基本面拆出为一级入口
+  { id: 'calendar-events', label: '经济日历与预测市场', href: '/dashboard/calendar-events', icon: '📅', section: 'platform' },
   // 2026-11-17：卡片已迁入「数据研究 · 技术图表」，前端隐藏入口；路由/组件保留，恢复时把 hidden 改为 false
   { id: 'visual', label: '数据与图表', href: '/dashboard/visual', icon: '📉', section: 'platform', hidden: true },
   // SPEC-20261116 §11：数据研究 / 技术图表 合并为一个入口（主 Tab 切换），与「基本面」同级

@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { ModuleDetail } from '@/components/features/fundamental/ModuleDetail';
 import { FlowPanel } from '@/components/features/fundamental/FlowPanel';
 import { OnchainPanel } from '@/components/features/fundamental/OnchainPanel';
@@ -11,16 +12,12 @@ import { OverviewPanel } from '@/components/features/fundamental/OverviewPanel';
 import { IntermarketPanel } from '@/components/features/fundamental/IntermarketPanel';
 import { BreadthPanel } from '@/components/features/fundamental/BreadthPanel';
 import { Web3Panel } from '@/components/features/fundamental/Web3Panel';
-import { PredictionMarketPanel } from '@/components/features/fundamental/PredictionMarketPanel';
-import { EventReasoningPanel } from '@/components/features/fundamental/EventReasoningPanel';
-import { CalendarPanel } from '@/components/features/fundamental/CalendarPanel';
 
 const tabModules: Record<string, string> = {
   flow: 'flow',
   valuation: 'valuation',
   narrative: 'narrative',
   breadth: 'breadth',
-  calendar: 'calendar',
   intermarket: 'intermarket',
 };
 
@@ -28,20 +25,31 @@ const tabs = [
   { id: 'overview', label: '总览' },
   { id: 'onchain', label: '链上数据' },
   { id: 'macro', label: '宏观指标' },
-  { id: 'prediction-market', label: '预测市场' },
-  { id: 'event-reasoning', label: '事件推理' },
   { id: 'sentiment', label: '市场情绪' },
   { id: 'flow', label: '资金流向' },
   { id: 'web3', label: '聪明钱与持仓监控' },
   { id: 'valuation', label: '估值模型' },
   { id: 'narrative', label: '叙事分析' },
   { id: 'breadth', label: '市场广度' },
-  { id: 'calendar', label: '经济日历' },
   { id: 'intermarket', label: '跨市场' },
 ];
 
+// 旧深链迁移（DESIGN-20261205 C-5）：经济日历/预测市场/事件推演已拆为一级模块。
+const LEGACY_TAB_REDIRECT: Record<string, string> = {
+  calendar: 'overview',
+  'prediction-market': 'markets',
+  'event-reasoning': 'reasoning',
+};
+
 export default function FundamentalPage() {
   const [activeTab, setActiveTab] = useState('overview');
+  const router = useRouter();
+
+  useEffect(() => {
+    const legacy = new URLSearchParams(window.location.search).get('tab');
+    const target = legacy ? LEGACY_TAB_REDIRECT[legacy] : undefined;
+    if (target) router.replace(`/dashboard/calendar-events?tab=${target}`);
+  }, [router]);
 
   return (
     <div className="p-6 space-y-4">
@@ -61,14 +69,11 @@ export default function FundamentalPage() {
         {activeTab === 'overview' && <OverviewPanel />}
         {activeTab === 'onchain' && <OnchainPanel />}
         {activeTab === 'macro' && <MacroPanel />}
-        {activeTab === 'prediction-market' && <PredictionMarketPanel />}
-        {activeTab === 'event-reasoning' && <EventReasoningPanel />}
         {activeTab === 'sentiment' && <SentimentPanel />}
         {activeTab === 'flow' && <FlowPanel />}
         {activeTab === 'web3' && <Web3Panel />}
         {activeTab === 'intermarket' && <IntermarketPanel />}
         {activeTab === 'breadth' && <BreadthPanel />}
-        {activeTab === 'calendar' && <CalendarPanel />}
         {activeTab === 'valuation' && (
           <div className="space-y-4">
             <ValuationPanel />
@@ -79,7 +84,7 @@ export default function FundamentalPage() {
             />
           </div>
         )}
-        {activeTab !== 'overview' && activeTab !== 'onchain' && activeTab !== 'macro' && activeTab !== 'sentiment' && activeTab !== 'flow' && activeTab !== 'valuation' && activeTab !== 'intermarket' && activeTab !== 'breadth' && activeTab !== 'calendar' && tabModules[activeTab] && (
+        {activeTab !== 'overview' && activeTab !== 'onchain' && activeTab !== 'macro' && activeTab !== 'sentiment' && activeTab !== 'flow' && activeTab !== 'web3' && activeTab !== 'valuation' && activeTab !== 'intermarket' && activeTab !== 'breadth' && tabModules[activeTab] && (
           <ModuleDetail
             key={activeTab}
             module={tabModules[activeTab]}

@@ -1,0 +1,158 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="980" viewBox="0 0 1400 980" font-family="PingFang SC, Microsoft YaHei, Noto Sans SC, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#64748b"/>
+    </marker>
+    <marker id="arrowRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#ef4444"/>
+    </marker>
+  </defs>
+
+  <!-- background -->
+  <rect x="0" y="0" width="1400" height="980" fill="#0b1220"/>
+
+  <!-- title -->
+  <text x="40" y="46" font-size="24" font-weight="700" fill="#e2e8f0">经济日历与预测市场 — 模块独立设计 v0.1</text>
+  <text x="40" y="72" font-size="13" fill="#94a3b8">壳层重构 · 后端零契约变更 · 复用既有数据链路 · 设计图（非实现）</text>
+
+  <!-- ============ Section A: data pipeline ============ -->
+  <text x="40" y="112" font-size="15" font-weight="700" fill="#f8fafc">① 数据链路（全部复用，零契约变更）</text>
+
+  <!-- Row A1: data sources -->
+  <text x="40" y="146" font-size="11" fill="#64748b">数据源</text>
+
+  <rect x="40" y="156" width="252" height="84" rx="8" fill="#0f1b33" stroke="#3b82f6" stroke-opacity="0.8"/>
+  <text x="56" y="182" font-size="13" fill="#dbeafe">18 经济日历采集</text>
+  <text x="56" y="203" font-size="11" fill="#93c5fd">collect_calendar</text>
+  <text x="56" y="222" font-size="11" fill="#64748b">→ calendar_schedule.jsonl</text>
+
+  <rect x="308" y="156" width="220" height="84" rx="8" fill="#0f1b33" stroke="#3b82f6" stroke-opacity="0.8"/>
+  <text x="324" y="182" font-size="13" fill="#dbeafe">19 DAL</text>
+  <text x="324" y="203" font-size="11" fill="#93c5fd">mm_events（官方日程）</text>
+  <text x="324" y="222" font-size="11" fill="#64748b">FOMC / CPI / NFP / PPI</text>
+
+  <rect x="544" y="156" width="260" height="84" rx="8" fill="#0f1b33" stroke="#3b82f6" stroke-opacity="0.8"/>
+  <text x="560" y="182" font-size="13" fill="#dbeafe">18 调度 Polymarket / Kalshi</text>
+  <text x="560" y="203" font-size="11" fill="#93c5fd">19 DAL pm_* 表</text>
+  <text x="560" y="222" font-size="11" fill="#64748b">快照 / 1h 序列 / 规模</text>
+
+  <rect x="820" y="156" width="240" height="84" rx="8" fill="#0f1b33" stroke="#3b82f6" stroke-opacity="0.8"/>
+  <text x="836" y="182" font-size="13" fill="#dbeafe">29 PM 影子索引</text>
+  <text x="836" y="203" font-size="11" fill="#93c5fd">pm_n6_market_index*.json</text>
+  <text x="836" y="222" font-size="11" fill="#64748b">事件 → 阶梯命题市场</text>
+
+  <rect x="1076" y="156" width="324" height="84" rx="8" fill="#0f1b33" stroke="#3b82f6" stroke-opacity="0.8"/>
+  <text x="1092" y="182" font-size="13" fill="#dbeafe">29 runtime</text>
+  <text x="1092" y="203" font-size="11" fill="#93c5fd">event_veto_state.json</text>
+  <text x="1092" y="222" font-size="11" fill="#64748b">event_gate_audit.jsonl（尾 30 条）</text>
+
+  <!-- arrows row1 -> row2 -->
+  <path d="M166,240 L166,288" stroke="#64748b" stroke-width="1.4" fill="none" marker-end="url(#arrow)"/>
+  <path d="M418,240 L330,288" stroke="#64748b" stroke-width="1.4" fill="none" marker-end="url(#arrow)"/>
+  <path d="M940,240 L430,288" stroke="#64748b" stroke-width="1.4" fill="none" marker-end="url(#arrow)"/>
+  <path d="M1238,240 L450,288" stroke="#64748b" stroke-width="1.4" fill="none" marker-end="url(#arrow)"/>
+  <path d="M674,240 L700,288" stroke="#64748b" stroke-width="1.4" fill="none" marker-end="url(#arrow)"/>
+
+  <!-- Row A2: aggregation -->
+  <text x="40" y="284" font-size="11" fill="#64748b">聚合</text>
+
+  <rect x="40" y="294" width="520" height="92" rx="8" fill="#161226" stroke="#8b5cf6" stroke-opacity="0.85"/>
+  <text x="56" y="320" font-size="13" fill="#ede9fe">fundamental_snapshot.py（既有，不改）</text>
+  <text x="56" y="342" font-size="11" fill="#c4b5fd">_build_calendar：事件时间轴 + 逐事件 prediction_market 关联</text>
+  <text x="56" y="362" font-size="11" fill="#c4b5fd">_build_event_reasoning：macro 推演 + 审计历史</text>
+  <text x="56" y="380" font-size="10" fill="#64748b">复用进程内 60s 聚合缓存，两面板共享一次 spawn</text>
+
+  <rect x="600" y="294" width="360" height="92" rx="8" fill="#161226" stroke="#8b5cf6" stroke-opacity="0.85"/>
+  <text x="616" y="320" font-size="13" fill="#ede9fe">queryPredictionMarket（既有）</text>
+  <text x="616" y="342" font-size="11" fill="#c4b5fd">hotlist / search / detail / history</text>
+  <text x="616" y="362" font-size="11" fill="#64748b">轻查询，直接读 19 DAL pm_*</text>
+
+  <rect x="1000" y="294" width="400" height="92" rx="8" fill="#161226" stroke="#8b5cf6" stroke-opacity="0.85"/>
+  <text x="1016" y="320" font-size="13" fill="#ede9fe">API 路由（既有，不改）</text>
+  <text x="1016" y="342" font-size="11" fill="#c4b5fd">route.ts 按子路径分发</text>
+  <text x="1016" y="362" font-size="11" fill="#64748b">prediction-market/* · event-reasoning · snapshot</text>
+
+  <!-- arrows row2 -> row3 -->
+  <path d="M200,386 L200,430" stroke="#64748b" stroke-width="1.4" fill="none" marker-end="url(#arrow)"/>
+  <path d="M420,386 L600,430" stroke="#64748b" stroke-width="1.4" fill="none" marker-end="url(#arrow)"/>
+  <path d="M780,386 L1100,430" stroke="#64748b" stroke-width="1.4" fill="none" marker-end="url(#arrow)"/>
+
+  <!-- Row A3: APIs -->
+  <text x="40" y="426" font-size="11" fill="#64748b">API</text>
+
+  <rect x="40" y="436" width="440" height="66" rx="8" fill="#0b231c" stroke="#10b981" stroke-opacity="0.85"/>
+  <text x="56" y="463" font-size="12" fill="#a7f3d0">GET /api/fundamental/calendar/snapshot</text>
+  <text x="56" y="484" font-size="10" fill="#64748b">→ 日历总览子 tab</text>
+
+  <rect x="508" y="436" width="380" height="66" rx="8" fill="#0b231c" stroke="#10b981" stroke-opacity="0.85"/>
+  <text x="524" y="463" font-size="12" fill="#a7f3d0">GET /api/fundamental/event-reasoning</text>
+  <text x="524" y="484" font-size="10" fill="#64748b">→ 事件推演子 tab</text>
+
+  <rect x="916" y="436" width="484" height="66" rx="8" fill="#0b231c" stroke="#10b981" stroke-opacity="0.85"/>
+  <text x="932" y="463" font-size="12" fill="#a7f3d0">GET /api/fundamental/prediction-market/{hotlist,search,detail,history}</text>
+  <text x="932" y="484" font-size="10" fill="#64748b">→ 预测市场子 tab</text>
+
+  <!-- ============ Section B: IA change ============ -->
+  <line x1="40" y1="530" x2="1360" y2="530" stroke="#1e293b" stroke-width="1"/>
+  <text x="40" y="562" font-size="15" font-weight="700" fill="#f8fafc">② 信息架构变更（壳层，先建后删）</text>
+
+  <!-- left: before -->
+  <rect x="40" y="584" width="620" height="330" rx="10" fill="#121a2b" stroke="#334155"/>
+  <text x="60" y="614" font-size="14" font-weight="700" fill="#cbd5e1">变更前：基本面页（单一入口，13 个 tab）</text>
+
+  <!-- tab pills row1 -->
+  <rect x="60" y="632" width="88" height="30" rx="15" fill="#1e293b"/><text x="78" y="652" font-size="11" fill="#cbd5e1">总览</text>
+  <rect x="158" y="632" width="96" height="30" rx="15" fill="#1e293b"/><text x="172" y="652" font-size="11" fill="#cbd5e1">链上数据</text>
+  <rect x="264" y="632" width="96" height="30" rx="15" fill="#1e293b"/><text x="278" y="652" font-size="11" fill="#cbd5e1">宏观指标</text>
+  <rect x="370" y="632" width="96" height="30" rx="15" fill="#451a1a" stroke="#ef4444"/><text x="382" y="652" font-size="11" fill="#fca5a5">预测市场</text>
+  <rect x="476" y="632" width="96" height="30" rx="15" fill="#451a1a" stroke="#ef4444"/><text x="488" y="652" font-size="11" fill="#fca5a5">事件推理</text>
+
+  <!-- row2 -->
+  <rect x="60" y="674" width="96" height="30" rx="15" fill="#1e293b"/><text x="72" y="694" font-size="11" fill="#cbd5e1">市场情绪</text>
+  <rect x="166" y="674" width="96" height="30" rx="15" fill="#1e293b"/><text x="178" y="694" font-size="11" fill="#cbd5e1">资金流向</text>
+  <rect x="272" y="674" width="140" height="30" rx="15" fill="#1e293b"/><text x="284" y="694" font-size="11" fill="#cbd5e1">聪明钱与持仓监控</text>
+  <rect x="422" y="674" width="96" height="30" rx="15" fill="#1e293b"/><text x="434" y="694" font-size="11" fill="#cbd5e1">估值模型</text>
+  <rect x="528" y="674" width="96" height="30" rx="15" fill="#1e293b"/><text x="540" y="694" font-size="11" fill="#cbd5e1">叙事分析</text>
+
+  <!-- row3 -->
+  <rect x="60" y="716" width="96" height="30" rx="15" fill="#1e293b"/><text x="72" y="736" font-size="11" fill="#cbd5e1">市场广度</text>
+  <rect x="166" y="716" width="96" height="30" rx="15" fill="#451a1a" stroke="#ef4444"/><text x="178" y="736" font-size="11" fill="#fca5a5">经济日历</text>
+  <rect x="272" y="716" width="88" height="30" rx="15" fill="#1e293b"/><text x="286" y="736" font-size="11" fill="#cbd5e1">跨市场</text>
+
+  <text x="60" y="778" font-size="11" fill="#fca5a5">■ 红框 3 个 tab 移出 → 新一级模块</text>
+  <text x="60" y="800" font-size="11" fill="#94a3b8">基本面保留 10 个 tab，行为与字段不变（G3）</text>
+  <text x="60" y="822" font-size="11" fill="#94a3b8">旧深链 ?tab=calendar|prediction-market|event-reasoning</text>
+  <text x="60" y="842" font-size="11" fill="#94a3b8">→ 客户端 router.replace 到新模块对应子 tab（G4）</text>
+  <text x="60" y="884" font-size="10" fill="#64748b">依据：fundamental/page.tsx L27-L41（tab 定义）、L64-L71（渲染分支）</text>
+
+  <!-- arrow moved -->
+  <path d="M660,700 L700,742" stroke="#ef4444" stroke-width="2" fill="none" marker-end="url(#arrowRed)"/>
+  <text x="644" y="676" font-size="11" fill="#fca5a5">移出 3 tab</text>
+
+  <!-- right: nav after -->
+  <rect x="700" y="584" width="660" height="110" rx="10" fill="#121a2b" stroke="#334155"/>
+  <text x="720" y="614" font-size="14" font-weight="700" fill="#cbd5e1">变更后：侧栏 platform 区（NAV_ITEMS 唯一事实源）</text>
+  <rect x="720" y="632" width="88" height="30" rx="15" fill="#1e293b"/><text x="744" y="652" font-size="11" fill="#cbd5e1">基本面</text>
+  <rect x="818" y="632" width="72" height="30" rx="15" fill="#1e293b"/><text x="842" y="652" font-size="11" fill="#cbd5e1">新闻</text>
+  <rect x="900" y="632" width="200" height="30" rx="15" fill="#052e1b" stroke="#22c55e"/>
+  <text x="912" y="652" font-size="11" fill="#86efac">经济日历与预测市场 ★</text>
+  <text x="720" y="684" font-size="10" fill="#64748b">navigation.ts L33-L34 之后插入 1 行；侧栏/移动端/⌘K 自动派生</text>
+
+  <!-- right: new module -->
+  <rect x="700" y="710" width="660" height="204" rx="10" fill="#121a2b" stroke="#f59e0b" stroke-dasharray="6 4"/>
+  <text x="720" y="740" font-size="14" font-weight="700" fill="#fde68a">新一级模块 /dashboard/calendar-events（📅）</text>
+
+  <!-- sub tabs -->
+  <rect x="720" y="756" width="104" height="34" rx="17" fill="#3b2a08" stroke="#f59e0b"/><text x="736" y="778" font-size="12" fill="#fde68a">日历总览</text>
+  <rect x="834" y="756" width="104" height="34" rx="17" fill="#3b2a08" stroke="#f59e0b"/><text x="850" y="778" font-size="12" fill="#fde68a">预测市场</text>
+  <rect x="948" y="756" width="104" height="34" rx="17" fill="#3b2a08" stroke="#f59e0b"/><text x="964" y="778" font-size="12" fill="#fde68a">事件推演</text>
+
+  <text x="720" y="818" font-size="11" fill="#94a3b8">· 日历总览：未来 20 / 近期 10 事件时间轴、impact_score、PM 覆盖摘要条</text>
+  <text x="720" y="840" font-size="11" fill="#94a3b8">· 预测市场：热榜 / 搜索 / 单市场详情与 1h·raw 历史 / 事件关联市场</text>
+  <text x="720" y="862" font-size="11" fill="#94a3b8">· 事件推演：方向 · 置信度 · open_block/tighten_only · chain_trace · 尾 30 条审计</text>
+  <text x="720" y="890" font-size="10" fill="#64748b">状态透明：PM shadow_local / 推演 sample_dev 徽标；接口降级 FAIL-OPEN 空态（G5）</text>
+
+  <!-- bottom note -->
+  <line x1="40" y1="936" x2="1360" y2="936" stroke="#1e293b" stroke-width="1"/>
+  <text x="40" y="962" font-size="12" fill="#94a3b8">约束：后端接口 / 快照 schema / 29 域阈值零改动 · 仅壳层 + 组件目录迁移 · 先建后删 · 旧深链重定向</text>
+</svg>

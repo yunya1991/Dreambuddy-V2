@@ -1,7 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { PredictionMarketPanel } from '@/components/features/fundamental/PredictionMarketPanel';
+import { PredictionMarketPanel } from '@/components/features/calendar-events/PredictionMarketPanel';
 import { fundamentalApi } from '@/lib/v3/api';
 
 jest.mock('@/lib/v3/api', () => ({
