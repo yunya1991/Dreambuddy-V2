@@ -454,7 +454,11 @@ def build_report(
         },
         "pre_event": {
             "status": pre_event_status,
-            "reason": "fedwatch 历史跨度不足 7 天基线；pre_event 通道暂无法历史标定",
+            "reason": (
+                "fedwatch 历史跨度不足 7 天基线"
+                if span is None or span < 7.0
+                else "pre_event 需要历史 FedWatch 7d 基线与 cross_asset 快照，本脚本暂未实现"
+            ),
             "fedwatch_span_days": span,
         },
         "post_event": grid,

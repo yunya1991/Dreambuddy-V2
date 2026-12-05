@@ -287,6 +287,14 @@
 - **云端真实端到端证据**：`releases()` 窗口内 42 行含 auction 32/boj/ecb/gdp/retail_sales；upcoming 45d = fomc 12-09 → cpi 12-10 → ppi 12-15 → **ecb 12-17 → boj 12-18 → gdp 12-23** → nfp 01-08 → retail 01-15；最近拍卖 `auction:2026-12-03`（repricing）真实注入 tail=2.0bp/btc=2.79 → **evaluate_macro 产出 short 0.8 / liquidity_channel**；boj/ecb 注入真实（1.227/2.5，利率未变）→ 正确回退中立 degraded 不编造方向；`MacroEventSource.evaluate(now)` 主导 nfp repricing long 0.77 + auction 降级留痕。event-gate 为 timer 每分钟触发，新代码即时生效，无长驻服务需重启。
 - **后续（可选）**：auction **未来**日程（TA_WS upcoming 接口，当前派生只覆盖已发生拍卖）；四家官方日历历史深度（2015 起，当前覆盖官方页面提供的当年+明年范围）；23 域 `primary_contradiction_detector.MACRO_EVENT_TYPES` 为独立机制未扩（如需主矛盾检测覆盖新类型另行评估）。
 
+**M-B1 历史回放标定（2026-12-05，首轮，云端生产库只读）**：
+- 新增 `scripts/calibrate_macro_gate.py`：历史 ForexFactory surprise → `surprise_z = surprise / stdev(前 12 次)`（≥3 样本，与 `MacroDalContext` 同口径）→ `evaluate_macro(phase=repricing)` → 桶级 +1h/+4h/+24h/+72h 前向收益 → on/close 阈值网格。纪律：入场只用 ≤ 信号时刻报价、出场必须真实存在且落在 `目标期限 + slack` 内，缺价即跳过、不插值不外推。
+- 测试 9 项（`tests/test_calibrate_macro_gate.py`）：前向收益无未来数据、σ 只用历史、方向语义、网格覆盖率/正确率、样本不足、CLI 端到端；29 全量回归通过。
+- 云端实测（`19/.../dreambuddy_core.db` 只读，属主 luke）：**26 事件（nfp 9 / cpi 8 / ppi 9），可定向 19**，价格桶 5 个（us_index/us_etf/us_stock/crypto_l1l2/precious_metal）。结果 **`status=blocked_insufficient_data`**（每期限 19 < `min_events=20`）。
+- 观测（仅参考，**不替换先验**）：72h baseline 方向正确率 63.2% / 同向 +0.52%；strength≥0.75 组 70.0% / +0.82%（n=10）；≥0.85 组 83.3% / +1.27%（n=6）。24h：60.0% / +0.15%、66.7% / +0.44%。1h baseline 仅 42.1%；4h 因报价粒度全缺（n=0）。
+- 结论：**M-B1 未通过**——样本不足且 1h/4h 无有效报价，不满足"阈值/窗口替换先验且价值指标达标"。需扩展 FF 历史（>2 年）或积累 live 审计后复跑。`pre_event` 通道本脚本未实现（需历史 FedWatch 7d 基线与 cross_asset 快照），当前仅覆盖 post_event。
+- 产物：`runtime/macro_gate_calibration.json`、`runtime/MACRO-GATE-CALIBRATION.md`。
+
 ## 8. 风险与反模式
 - ✗ 为验证而让 29 新开仓；✗ 用全局开关做平仓测试（必须 position_id 白名单）；
 - ✗ 用注入场景的结果冒充真实事件胜率；✗ 事前特征混入 actual；

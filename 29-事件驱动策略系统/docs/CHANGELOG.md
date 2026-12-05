@@ -1,6 +1,15 @@
 # 事件驱动策略系统 — 变更日志
 
-> **版本**：v2.1.45 | **更新日期**：2026-12-05
+> **版本**：v2.1.46 | **更新日期**：2026-12-05
+
+## [2.1.46] - 2026-12-05
+
+### M-B1 历史回放标定（首轮，未通过）
+- 新增 `scripts/calibrate_macro_gate.py`：历史 FF surprise → `surprise_z`（σ=前 12 次，≥3 样本）→ `evaluate_macro(repricing)` → +1h/+4h/+24h/+72h 前向收益 → on/close 网格；入场只用信号时刻及之前报价、出场必须真实存在，缺价跳过不插值。
+- 测试 9 项；29 全量回归通过。
+- 云端生产库只读实测：26 事件（nfp 9/cpi 8/ppi 9）、可定向 19，`status=blocked_insufficient_data`（19 < min_events 20）。72h 组 strength≥0.75 正确率 70.0%（n=10）、≥0.85 为 83.3%（n=6），仅作参考；**不替换线上阈值**。
+- 结论：M-B1 未通过（样本不足、1h/4h 缺报价）；需扩展 FF 历史或积累 live 审计后复跑。
+- 产物：`runtime/macro_gate_calibration.json`、`runtime/MACRO-GATE-CALIBRATION.md`。
 
 ## [2.1.45] - 2026-12-05
 
