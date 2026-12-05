@@ -33,6 +33,7 @@ class _FakeOkx:
         self.last_px = 50000.0
         self.ct_val = 0.01
         self.ct_mult = 1.0
+        self.lot_sz = 0.01
         self.has_instrument = True
         self.cfg = {
             "default_inst_id": "BTC-USDT-SWAP",
@@ -51,7 +52,7 @@ class _FakeOkx:
             "ok": True,
             "ct_val": self.ct_val,
             "ct_mult": self.ct_mult,
-            "lot_sz": 0.01,
+            "lot_sz": self.lot_sz,
         }
 
     def place_order(self, **kwargs):
@@ -722,3 +723,48 @@ def test_final_decision_signal_from_dict_carries_ts():
     )
     assert sig.ts == "2026-12-01T00:00:00Z"
     assert sig.to_dict()["ts"] == "2026-12-01T00:00:00Z"
+
+
+def test_reduce_sz_aligned_down_to_exchange_lot_size():
+    """CRCL-USDT-SWAP lotSz=0.1：减仓 6.7×0.5=3.35 必须先对齐 3.3，否则 OKX 拒单。"""
+    fake_okx = _FakeOkx()
+    fake_okx.lot_sz = 0.1
+    gw = TradeExecutionGateway(okx_client=fake_okx)
+
+    with patch.object(gw, "_gate") as gate:
+        gate.check.return_value = _allow()
+        result = gw.submit(
+            _sig(
+                symbol="CRCL-USDT-SWAP",
+                direction="short",
+                action="reduce",
+                sz=3.35,
+                pos_side="short",
+            )
+        )
+
+    assert result.executed is True
+    assert fake_okx.calls[-1]["sz"] == 3.3
+
+
+def test_reduce_sz_below_lot_size_reports_without_order():
+    """对齐后不足一手：不向交易所下单，返回 SZ_BELOW_LOT_SIZE。"""
+    fake_okx = _FakeOkx()
+    fake_okx.lot_sz = 0.1
+    gw = TradeExecutionGateway(okx_client=fake_okx)
+
+    with patch.object(gw, "_gate") as gate:
+        gate.check.return_value = _allow()
+        result = gw.submit(
+            _sig(
+                symbol="CRCL-USDT-SWAP",
+                direction="short",
+                action="reduce",
+                sz=0.05,
+                pos_side="short",
+            )
+        )
+
+    assert result.executed is False
+    assert result.reason_code == "SZ_BELOW_LOT_SIZE"
+    assert fake_okx.calls == []

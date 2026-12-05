@@ -687,3 +687,38 @@ def test_real_atr_state_stale_refetches(tmp_path, monkeypatch):
     # 第二次：TTL 过期 → 重拉
     auth.run_once()
     assert fake_okx.kline_calls == 2
+
+
+class _BelowLotGateway(_FakeGateway):
+    def submit(self, decision):
+        self.submitted.append(decision)
+        return SimpleNamespace(
+            executed=False,
+            reason="sz_below_lot_size",
+            reason_code="SZ_BELOW_LOT_SIZE",
+        )
+
+
+def test_reduce_below_lot_size_skipped_without_alert(tmp_path):
+    """对齐后不足一手不属执行故障：记 skipped，不发 P1 告警，不计 failed。"""
+    okx = _FakeOkx(_positions())
+    gateway = _BelowLotGateway()
+    alerts = []
+    authority = ea.ExitAuthority(
+        gateway,
+        okx,
+        engine=_FakeEngine(action="reduce", reduce_frac=0.5),
+        state_path=tmp_path / "state.json",
+        audit_path=tmp_path / "audit.jsonl",
+        kill_file=tmp_path / "KILL",
+        enabled=True,
+        live=True,
+        alert_fn=lambda level, message, details: alerts.append((level, message, details)),
+    )
+
+    summary = authority.run_once()
+
+    assert summary["failed"] == 0
+    assert summary["reduced"] == 0
+    assert alerts == []
+    assert any(rec.get("skipped") == "below_lot_size" for rec in _audit_records(tmp_path))

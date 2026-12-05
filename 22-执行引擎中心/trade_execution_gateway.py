@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import sys
 import threading
@@ -551,6 +552,10 @@ class TradeExecutionGateway:
         self._margin_balance_lock = threading.Lock()
         self._margin_reject_count = 0
 
+        # 减仓数量 lotSz 对齐：合约规格缓存（避免每单都打 OKX instruments）
+        self._lot_sz_cache: dict[str, tuple[float, float]] = {}
+        self._lot_sz_lock = threading.Lock()
+
         if audit_path is None:
             audit_path = REPO_ROOT / "22-执行引擎中心" / "audit" / "gateway.jsonl"
         self._audit_path = Path(audit_path)
@@ -981,6 +986,51 @@ class TradeExecutionGateway:
             self._cache_put(_did, result)
         self._record_ledger(sig, result)
         return result
+
+    # ── 下单数量 lotSz 对齐（交易所硬约束） ──────────────────────────
+    def _lot_size(self, inst_id: str) -> Optional[float]:
+        """查询并缓存标的 lotSz；查询失败返回 None（FAIL-OPEN，保持调用方原数量）。"""
+        now = time.time()
+        cached = self._lot_sz_cache.get(inst_id)
+        if cached is not None and (now - cached[1]) < 600.0:
+            return cached[0]
+        fn = getattr(self._okx, "get_instrument", None)
+        if not callable(fn):
+            return None
+        try:
+            info = fn(inst_id) or {}
+        except Exception as exc:  # noqa: BLE001 — 规格查询失败不阻断交易
+            logger.debug("[Gateway] lotSz query fail %s: %s", inst_id, exc)
+            return None
+        if not info.get("ok"):
+            return None
+        try:
+            lot_sz = float(info.get("lot_sz") or 0.0)
+        except (TypeError, ValueError):
+            return None
+        if lot_sz <= 0:
+            return None
+        with self._lot_sz_lock:
+            self._lot_sz_cache[inst_id] = (lot_sz, now)
+        return lot_sz
+
+    def _align_sz_to_lot(self, inst_id: str, sz: float) -> Optional[float]:
+        """数量向下对齐 lotSz；对齐后不足一手返回 0.0；取不到规格返回 None。
+
+        减仓数量由 ``持仓 × reduce_frac`` 得出，极易是非 lotSz 倍数
+        （如 CRCL-USDT-SWAP lotSz=0.1，6.7×0.5=3.35），OKX 会直接拒单。
+        """
+        lot_sz = self._lot_size(inst_id)
+        if lot_sz is None:
+            return None
+        steps = math.floor(float(sz) / lot_sz + 1e-9)
+        if steps <= 0:
+            return 0.0
+        aligned = steps * lot_sz
+        if lot_sz >= 1:
+            return float(int(round(aligned)))
+        digits = max(0, int(round(-math.log10(lot_sz))))
+        return round(aligned, digits)
 
     # ── 保证金前置拦截（开仓） ────────────────────────────────────────
     def margin_reject_count(self) -> int:
@@ -1743,6 +1793,29 @@ class TradeExecutionGateway:
                 )
                 self._audit(sig, result)
                 return result
+
+        # 减仓数量按交易所 lotSz 向下对齐：qty×reduce_frac 常非 lot 倍数，
+        # 直接提交会被 OKX 拒绝（Order quantity must be a multiple of the lot size）。
+        if final_sz is not None and sig.action in ("reduce", "reduce_only"):
+            _aligned_sz = self._align_sz_to_lot(sig.symbol, float(final_sz))
+            if _aligned_sz is not None:
+                if _aligned_sz <= 0:
+                    result = ExecutionResult(
+                        passed=True,
+                        executed=False,
+                        reason=f"sz_below_lot_size: {final_sz} < lotSz for {sig.symbol}",
+                        reason_code="SZ_BELOW_LOT_SIZE",
+                    )
+                    self._audit(sig, result)
+                    return result
+                if _aligned_sz != final_sz:
+                    logger.info(
+                        "[Gateway] 减仓数量对齐 lotSz: %s %s → %s",
+                        sig.symbol,
+                        final_sz,
+                        _aligned_sz,
+                    )
+                final_sz = _aligned_sz
 
         # SL/TP 兜底：23 侧 price=0 时顶层 sl_px/tp_px 为空，但 payload 带 sl_pct/tp_pct。
         _sl_px, _tp_px = (

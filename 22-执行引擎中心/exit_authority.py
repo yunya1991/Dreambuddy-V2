@@ -645,6 +645,12 @@ class ExitAuthority:
                         )
                 except Exception:  # noqa: BLE001 — 审计增强不得影响真实平仓
                     pass
+            # 数量对齐后不足一手：不是执行故障，也不应每 tick 推 P1 告警
+            _below_lot = (
+                not outcome["executed"] and outcome.get("reason_code") == "SZ_BELOW_LOT_SIZE"
+            )
+            if _below_lot:
+                record["skipped"] = "below_lot_size"
             self._write_audit(record)
             if outcome["executed"]:
                 if action == "close":
@@ -654,6 +660,8 @@ class ExitAuthority:
                     reduced += 1
                     latches = latches + [signal_id]
                     state["positions"][key]["reduce_latched"] = latches
+            elif _below_lot:
+                pass  # 已在审计留痕，无需告警
             else:
                 failed += 1
                 self._alert(
