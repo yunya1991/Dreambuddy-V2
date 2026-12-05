@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 interface MacroSummary {
   available: boolean;
@@ -306,6 +306,11 @@ function AssetImpactBoard({
           </div>
         )}
       </div>
+      {impacts.length === 0 && (
+        <div className="rounded border border-amber-500/30 bg-amber-500/5 p-2 text-[11px] text-amber-400/90">
+          当前无活跃事件影响；arbiter 每 60s 更新，页面每 30s 同步。
+        </div>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
         {BUCKET_GROUPS.map((group) => (
           <div key={group.key} className="space-y-2">
@@ -387,27 +392,39 @@ export function EventReasoningPanel() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const [lastRefresh, setLastRefresh] = useState<number>(Date.now());
+  const [lastRefresh, setLastRefresh] = useState<number>(0);
+  const [autoRefresh, setAutoRefresh] = useState(true);
+
+  const load = useCallback(async (force = false, silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const res = await fetch(
+        `/api/fundamental/event-reasoning${force ? '?force=1' : ''}`,
+        { cache: 'no-store' },
+      );
+      const d: EventReasoningData = await res.json();
+      setData(d);
+      setError(d?.error || null);
+      setLastRefresh(Date.now());
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let alive = true;
-    setLoading(true);
-    fetch('/api/fundamental/event-reasoning')
-      .then((r) => r.json())
-      .then((d: EventReasoningData) => {
-        if (!alive) return;
-        setData(d);
-        setError(d?.error || null);
-      })
-      .catch((e) => {
-        if (!alive) return;
-        setError(String(e));
-      })
-      .finally(() => alive && setLoading(false));
-    return () => {
-      alive = false;
-    };
-  }, [lastRefresh]);
+    load(false, false);
+  }, [load]);
+
+  // 30s 自动同步（页面不可见时暂停）；gate 每 60s 更新，API 侧缓存 15s
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') load(false, true);
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [autoRefresh, load]);
 
   const current = data?.current;
   const history = data?.history || [];
@@ -423,12 +440,23 @@ export function EventReasoningPanel() {
             展示宏观事件 → 政策预期 → 实际利率 → 风险资产方向的推理链（chain_trace），便于核查推理是否合理。
           </p>
         </div>
-        <button
-          onClick={() => setLastRefresh(Date.now())}
-          className="px-3 py-1.5 rounded-lg text-xs bg-indigo-600/20 text-indigo-400 hover:bg-indigo-600/30 transition-colors"
-        >
-          刷新
-        </button>
+        <div className="flex items-center gap-3">
+          <label className="flex items-center gap-1 text-[11px] text-slate-500">
+            <input
+              type="checkbox"
+              checked={autoRefresh}
+              onChange={(e) => setAutoRefresh(e.target.checked)}
+              className="accent-indigo-500"
+            />
+            自动 30s
+          </label>
+          <button
+            onClick={() => load(true, false)}
+            className="px-3 py-1.5 rounded-lg text-xs bg-indigo-600/20 text-indigo-400 hover:bg-indigo-600/30 transition-colors"
+          >
+            刷新
+          </button>
+        </div>
       </div>
 
       {loading && <div className="text-xs text-slate-500">加载中…</div>}
@@ -461,7 +489,10 @@ export function EventReasoningPanel() {
                 {current.arbiter.killed ? ' · KILL' : ''}
               </span>
             )}
-            <span className="text-slate-500">更新于 {fmtTime(current?.updated_at || data?.meta?.last_update)}</span>
+            <span className="text-slate-500">
+              数据: {fmtTime(current?.updated_at || data?.meta?.last_update)}
+              {lastRefresh ? ` · UI ${new Date(lastRefresh).toLocaleTimeString()}` : ''}
+            </span>
             {isSample && (
               <span className="px-2 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-400">
                 开发样本预览（sample_dev）— 非实盘实时数据
@@ -478,13 +509,11 @@ export function EventReasoningPanel() {
           {current ? (
             <>
               <MacroCard macro={current.macro} label="当前推理（最新 VetoState）" />
-              {current.asset_impacts && current.asset_impacts.length > 0 && (
-                <AssetImpactBoard
-                  impacts={current.asset_impacts}
-                  arbiter={current.arbiter}
-                  openBlockGlobal={current.open_block_global}
-                />
-              )}
+              <AssetImpactBoard
+                impacts={current.asset_impacts || []}
+                arbiter={current.arbiter}
+                openBlockGlobal={current.open_block_global}
+              />
             </>
           ) : (
             <div className="rounded-lg border border-slate-700/50 bg-slate-800/30 p-3 text-xs text-slate-500">

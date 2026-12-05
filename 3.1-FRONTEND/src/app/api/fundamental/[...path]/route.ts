@@ -31,14 +31,16 @@ async function runAggregator(only?: string): Promise<any> {
 // 进程内缓存 + 并发去重（同 key 冷启动只 spawn 一次 python）。
 // 云端聚合成本高且数据为日级更新，TTL 从 60s 放宽到 5min，避免多实例反复冷启动。
 const AGG_CACHE_TTL_MS = 300_000;
+// 29 事件推理看板需要跟随 VetoState（gate 每 60s 更新），30s 轮询时缓存不得超过 15s
+const EVENT_REASONING_TTL_MS = 15_000;
 type AggCacheEntry = { at: number; data?: any; promise?: Promise<any> };
 const aggCache = new Map<string, AggCacheEntry>();
 
-async function runAggregatorCached(only?: string): Promise<any> {
+async function runAggregatorCached(only?: string, ttlMs: number = AGG_CACHE_TTL_MS): Promise<any> {
   const key = only || '__all__';
   const hit = aggCache.get(key);
   if (hit?.promise) return hit.promise; // 并发去重：共享同一次冷启动
-  if (hit?.data && Date.now() - hit.at < AGG_CACHE_TTL_MS) return hit.data;
+  if (hit?.data && Date.now() - hit.at < ttlMs) return hit.data;
 
   const promise = runAggregator(only)
     .then((data) => {
@@ -84,13 +86,17 @@ async function handleFundamental(
   // 29 域事件驱动推理链路看板：最新 VetoState + 最近审计历史（含 chain_trace）
   if (subPath === 'event-reasoning') {
     try {
-      const data = await runAggregatorCached('event-reasoning');
+      const force = searchParams.get('force') === '1';
+      const data = force
+        ? await runAggregator('event-reasoning')
+        : await runAggregatorCached('event-reasoning', EVENT_REASONING_TTL_MS);
       return NextResponse.json(
         data?.modules?.['event-reasoning'] || {
           current: null,
           history: [],
           meta: { source: ['empty'], data_quality: 'empty' },
         },
+        { headers: { 'Cache-Control': 'no-store' } },
       );
     } catch (err: any) {
       return NextResponse.json(
@@ -100,7 +106,7 @@ async function handleFundamental(
           meta: { source: ['error'], data_quality: 'empty' },
           error: err?.message || String(err),
         },
-        { status: 503 },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } },
       );
     }
   }
