@@ -205,6 +205,7 @@ def evaluate_events(
                 "confidence": round(view.confidence, 4),
                 "open_block": view.open_block,
                 "reason": view.reason,
+                "chain_trace": list(view.chain_trace),
             }
         )
     return out
