@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ApprovalReportsTabs } from "@/components/features/governance/ApprovalReportsTabs";
 import { listPendingGateTasks } from "@/lib/task-board/server-store";
 import { GATE_RISK, getGateMode } from "@/lib/task-board/gate-policy";
 
@@ -28,6 +29,7 @@ export default async function GatesPage() {
 
   return (
     <div className="mx-auto w-full max-w-5xl space-y-4 p-6">
+      <ApprovalReportsTabs activeTab="gates" />
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold text-slate-100">门禁待办</h1>

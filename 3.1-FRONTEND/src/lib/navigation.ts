@@ -56,10 +56,17 @@ const ALL_NAV_ITEMS: NavItem[] = [
 
   { id: 'overview', label: '概览', href: '/dashboard', icon: '◉', section: 'operations' },
   { id: 'monitor', label: 'Agent工作监控', href: '/dashboard/monitor', icon: '🔍', section: 'operations' },
-  { id: 'gates', label: '门禁待办', href: '/dashboard/gates', icon: '🚧', section: 'operations' },
+  // 门禁待办 / 人工审批 / 报告合并为一个一级入口，页面内通过子 tab 切换。
+  {
+    id: 'approval-reports',
+    label: '审批与报告',
+    href: '/dashboard/gates',
+    icon: '🛡️',
+    section: 'operations',
+    badgeKey: 'approval_pending',
+    matchPaths: ['/dashboard/board/approval', '/dashboard/reports'],
+  },
   { id: 'memory', label: '记忆管理', href: '/dashboard/memory', icon: '🧠', section: 'operations' },
-  { id: 'approval', label: '人工审批', href: '/dashboard/board/approval', icon: '🛡️', section: 'operations', badgeKey: 'approval_pending' },
-  { id: 'reports', label: '报告', href: '/dashboard/reports', icon: '📋', section: 'operations' },
   { id: 'usage', label: '用量与审计', href: '/dashboard/usage', icon: '🧾', section: 'operations' },
 
   { id: 'settings', label: '通用设置', href: '/dashboard/settings', icon: '⚙', section: 'settings' },

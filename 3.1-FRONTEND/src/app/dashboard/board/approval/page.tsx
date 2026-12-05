@@ -3,6 +3,7 @@
 import { useState, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { V3Card, V3Badge, V3Empty, V3Spinner } from '@/components';
+import { ApprovalReportsTabs } from '@/components/features/governance/ApprovalReportsTabs';
 import { boardApi } from '@/lib/v3/api';
 import { queryKey, queryStaleTime } from '@/lib/query-keys';
 
@@ -80,6 +81,7 @@ export default function ApprovalGatePage() {
 
   return (
     <div className="p-6 space-y-4">
+      <ApprovalReportsTabs activeTab="approval" />
       {/* 头部 */}
       <div className="flex items-center justify-between">
         <div>

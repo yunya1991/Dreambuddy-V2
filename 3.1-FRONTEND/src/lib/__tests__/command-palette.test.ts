@@ -20,10 +20,10 @@ describe('command-palette (T-B10)', () => {
   });
 
   it('大小写不敏感子串匹配标签与提示', () => {
-    expect(buildCommandItems({ query: '报告' }).some((i) => i.id === 'nav:reports')).toBe(true);
+    expect(buildCommandItems({ query: '报告' }).some((i) => i.id === 'nav:approval-reports')).toBe(true);
     expect(buildCommandItems({ query: 'AGENT' }).some((i) => i.id === 'nav:agent')).toBe(true);
-    // hint 命中：/dashboard/board/approval
-    expect(buildCommandItems({ query: 'board' }).some((i) => i.id === 'nav:approval')).toBe(true);
+    // hint 命中：/dashboard/gates
+    expect(buildCommandItems({ query: 'gates' }).some((i) => i.id === 'nav:approval-reports')).toBe(true);
   });
 
   it('最多返回 20 条', () => {
