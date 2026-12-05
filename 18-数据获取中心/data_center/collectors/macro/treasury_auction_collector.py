@@ -13,19 +13,80 @@ sub_category=treasury_auction，metrics 数值键经 DalSink 通用路由各落�
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import requests
 
 from data_center.collectors._base import BaseCollector
+from data_center.collectors.tradefin.macro_calendar_collector import SYMBOLS as MACRO_SYMBOLS
 from data_center.core.contract import DataRecord, validate_record
 
 _TA_WS_URL = "https://www.treasurydirect.gov/TA_WS/securities/search"
+TA_WS_UPCOMING_URL = "https://www.treasurydirect.gov/TA_WS/securities/upcoming?format=json"
+_ET = ZoneInfo("America/New_York")
 # 尾差候选字段对：按证券类型取首个非空对
 _TAIL_PAIRS = (
     ("highYield", "medianYield"),
     ("highRate", "medianRate"),
     ("highDiscountMargin", "medianDiscountMargin"),
 )
+
+
+def _iso_z(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def upcoming_events(items: list[dict], url: str = TA_WS_UPCOMING_URL) -> list[dict]:
+    """TA_WS upcoming → 纯未来日程；同日多场合并，事件时刻取最晚竞拍截止。
+
+    公告日只有日期精度，available_at 按当日 00:00 ET 记录；不填 actual/forecast，
+    也不把未来 offeringAmount 当作已成交供给。
+    """
+    groups: dict[str, list[tuple[datetime, datetime, str]]] = {}
+    for item in items:
+        close_date = str(item.get("competitiveAuctionCloseDate") or "")[:10]
+        close_time = str(item.get("competitiveAuctionCloseTime") or "").strip()
+        announcement_date = str(item.get("announcementDate") or "")[:10]
+        cusip = str(item.get("cusip") or "").strip()
+        if not close_date or not close_time or not announcement_date or not cusip:
+            continue
+        try:
+            close_day = datetime.strptime(close_date, "%Y-%m-%d").date()
+            close_clock = datetime.strptime(close_time.upper(), "%I:%M %p").time()
+            announcement_day = datetime.strptime(announcement_date, "%Y-%m-%d").date()
+        except ValueError:
+            continue
+        close_dt = datetime.combine(close_day, close_clock, tzinfo=_ET)
+        available_dt = datetime.combine(announcement_day, datetime.min.time(), tzinfo=_ET)
+        groups.setdefault(close_day.isoformat(), []).append((close_dt, available_dt, cusip))
+
+    events: list[dict] = []
+    for day, rows in sorted(groups.items()):
+        rows.sort(key=lambda row: (row[0], row[2]))
+        close_dt = max(row[0] for row in rows)
+        available_dt = min(row[1] for row in rows)
+        cusips = list(dict.fromkeys(row[2] for row in rows))
+        events.append(
+            {
+                "event_id": f"auction:{day}",
+                "event_time": _iso_z(close_dt),
+                "available_at": _iso_z(available_dt),
+                "type": "auction",
+                "subtype": "upcoming",
+                "status": "scheduled",
+                "symbols": list(MACRO_SYMBOLS),
+                "sector": "macro",
+                "source": "official_calendar",
+                "source_url": url,
+                "title": f"US Treasury auctions（{len(cusips)} 场，未来竞拍日程）",
+                "confidence": 1.0,
+                "quality": "A",
+                "auction_count": len(cusips),
+                "cusips": cusips,
+                "available_at_precision": "date",
+            }
+        )
+    return events
 
 
 class TreasuryAuctionCollector(BaseCollector):

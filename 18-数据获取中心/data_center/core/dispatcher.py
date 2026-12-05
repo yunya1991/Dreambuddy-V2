@@ -104,6 +104,7 @@ def _register_defaults(reg: Registry) -> None:
     from data_center.collectors.finance.etf_flow_collector import EtfFlowCollector
     from data_center.collectors.finance.sosovalue_collector import SoSoValueCollector
     from data_center.collectors.finance.yfinance_collector import YFinanceCollector
+    from data_center.collectors.macro.adp_employment_collector import AdpEmploymentCollector
 
     # SPEC-Phase2 §6.1: 加密技术升级事件（CoinMarketCal）
     from data_center.collectors.macro.coinmarketcal_collector import CoinMarketCalCollector
@@ -113,7 +114,11 @@ def _register_defaults(reg: Registry) -> None:
         CongressionalHearingCollector,
     )
     from data_center.collectors.macro.fed_event_collector import FedEventCollector
+    from data_center.collectors.macro.fed_text_collector import FedTextCollector
     from data_center.collectors.macro.fred_collector import FredCollector
+    from data_center.collectors.macro.nfp_vintage_collector import NfpVintageCollector
+    from data_center.collectors.macro.pboc_tsf_collector import PbocTsfCollector
+    from data_center.collectors.macro.ppi_component_collector import PpiComponentCollector
 
     # SPEC-Phase2 §6.3: SEC 执法行动 / 加密政策事件
     from data_center.collectors.macro.sec_rss_collector import SecRssCollector
@@ -135,6 +140,11 @@ def _register_defaults(reg: Registry) -> None:
     from data_center.collectors.prediction.polymarket_collector import PolymarketCollector
 
     reg.register("macro", "fred", FredCollector)
+    reg.register("macro", "alfred", NfpVintageCollector)
+    reg.register("macro", "adp", AdpEmploymentCollector)
+    reg.register("macro", "fed_text", FedTextCollector)
+    reg.register("macro", "pboc", PbocTsfCollector)
+    reg.register("macro", "bls_ppi", PpiComponentCollector)
     reg.register("macro", "treasury_auction", TreasuryAuctionCollector)
     reg.register("macro", "cme", FedEventCollector)
     # SPEC-Phase2 §6.1: CoinMarketCal 加密技术升级事件

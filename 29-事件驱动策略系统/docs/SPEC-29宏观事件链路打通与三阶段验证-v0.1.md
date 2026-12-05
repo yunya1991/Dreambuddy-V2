@@ -1,6 +1,6 @@
 # SPEC — 29 宏观事件链路打通与三阶段验证（实盘平仓验证 / 场景仿真 / jev 裁决）v0.1
 
-> 日期：2026-12-04 ｜ 状态：**待评审，评审通过前不写实现代码**
+> 日期：2026-12-04（最新进度 2026-12-05） ｜ 状态：**实施中（M-A0/A1/B0 已落地，进度见 §7.1）**
 > 上游文档（唯一事实源）：
 > - [RESEARCH-宏观日历预期管理与风险资产推理链-v0.1.md](./RESEARCH-宏观日历预期管理与风险资产推理链-v0.1.md)（v0.2；附录 A 经济日历链路 / 附录 B 16 类事件推理链 / 附录 C 符合度验证 / 附录 D 实证）
 > - [SPEC-29宏观日历预期门禁-v0.1.md](./SPEC-29宏观日历预期门禁-v0.1.md)（v0.2；M1–M10 决策、schema 1.3、方向一致性与置信度闸门）
@@ -285,7 +285,22 @@
 - **auction 派生日历（零新源）**：19 `sync_events_to_dal.derive_auction_events` 从 mm_metrics(treasury_auction) 派生，同日多场合并一条（`auction:{date}`，event_time=当日最后一场），幂等 INSERT OR REPLACE，不带数值（数值由 29 注入）。**sync 窗口 DELETE 豁免 source∈{treasury,official_calendar}**（否则派生/官方行被窗口重建抹掉）；sync 末尾自动派生窗口行（随 dreambuddy-macro-actual-refresh 日常生效）；CLI `--derive-auction-only` 全历史回填。云端已执行：**4287 条拍卖日历行**（mm_events 548→4835）。TDD 5 用例 + 19 全量 207 零回归。
 - **四家官方日历采集**：18 `collectors/tradefin/official_release_calendar.py`（Census listview 零售 / BEA full+next-year GDP 含轮次 subtype / BOJ MPM 双年锚点取会议第二日 / ECB GC 取 Day2；决议时刻 08:30 ET、14:15 CET、12:00 JST，zoneinfo 含夏令时；四源直连免 Key）。零侵入 18 EventRecord 契约（§3.1 枚举禁止扩展）→ 写独立 `official_release_calendar.jsonl` → 19 backfill 入库。云端回填 **69 行**（retail 12 / gdp 24 / boj 16 / ecb 17，mm_events→4904）；挂接 `official-calendar.timer`（周一 04:20 UTC，Persistent 补跑），首触发幂等验证通过。解析器经真实页面活验证 + 6 fixture 用例（换行/月份变体/夏令时/去重）；18 全量 755 passed（5 失败为预先存在环境依赖）。
 - **云端真实端到端证据**：`releases()` 窗口内 42 行含 auction 32/boj/ecb/gdp/retail_sales；upcoming 45d = fomc 12-09 → cpi 12-10 → ppi 12-15 → **ecb 12-17 → boj 12-18 → gdp 12-23** → nfp 01-08 → retail 01-15；最近拍卖 `auction:2026-12-03`（repricing）真实注入 tail=2.0bp/btc=2.79 → **evaluate_macro 产出 short 0.8 / liquidity_channel**；boj/ecb 注入真实（1.227/2.5，利率未变）→ 正确回退中立 degraded 不编造方向；`MacroEventSource.evaluate(now)` 主导 nfp repricing long 0.77 + auction 降级留痕。event-gate 为 timer 每分钟触发，新代码即时生效，无长驻服务需重启。
-- **后续（可选）**：auction **未来**日程（TA_WS upcoming 接口，当前派生只覆盖已发生拍卖）；四家官方日历历史深度（2015 起，当前覆盖官方页面提供的当年+明年范围）；23 域 `primary_contradiction_detector.MACRO_EVENT_TYPES` 为独立机制未扩（如需主矛盾检测覆盖新类型另行评估）。
+- **后续（可选）**：~~auction 未来日程（TA_WS upcoming 接口）~~、~~四家官方日历历史深度（2015 起）~~ **已在第五批落地**（见下）；23 域 `primary_contradiction_detector.MACRO_EVENT_TYPES` 为独立机制未扩（如需主矛盾检测覆盖新类型另行评估）。
+
+**M-B0 第五批（2026-12-05，18 域供数采集器收尾；ISM 按用户要求跳过）**：
+- **新采集器（TDD，经真实官方样本验证）**：
+  - `macro/nfp_vintage_collector.py`（路由 `macro/alfred`）：ALFRED 免 Key 双 ZIP vintage 重建 actual / previous / revised_previous / revision，供 NFP 前值修正场景。
+  - `macro/adp_employment_collector.py`（路由 `macro/adp`）：ADP 官方 metadata/ZIP 自动发现、授权声明校验、全国月度 `NER_SA` 差分、SHA 快照留证，供 ADP/NFP 背离场景。
+  - `macro/fed_text_collector.py`（路由 `macro/fed_text`）：FOMC 声明/纪要 + Board/纽约联储地区讲话原文；扁平元数据含 `speaker/role/is_chair/is_regional/is_jackson_hole`，正文经 `body_store` 单独存储；不推断鹰鸽/情绪；纪要必须从官网索引取到明确发布日期，否则跳过（禁止用会议日冒充发布日）；无精确时刻时 `time_precision=date`。
+  - `macro/pboc_tsf_collector.py`（路由 `macro/pboc`）：央行社融流量表/存量表，保留原始单位、表注、方法学哈希与原始 SHA；流量与存量同比分离，`release_date` 未知不编造（`timestamp` 基于参考期起点）。
+  - `macro/ppi_component_collector.py`（路由 `macro/bls_ppi`）：BLS 8 条季调 PPI 分项（`WPSFD4/WPSFD41/WPSFD42/WPSFD43/WPSFD411/WPSFD412/WPSFD423/WPSFD422`），指数水平 + 由观测派生 MoM/YoY；按无 Key API 限制分块（≤10 年、≤25 序列）；不提供 PPI→PCE 权重。
+- **既有采集器扩展**：
+  - `treasury_auction_collector` 新增 TA_WS upcoming 未来拍卖：同日多场合并为 `auction:YYYY-MM-DD`，以最晚竞拍截止为事件时刻，`status=scheduled`，不写 actual/forecast/previous（实测 12 行→3 个交易日）。
+  - `tradefin/official_release_calendar.py` 新增 `collect_history`（2015 起）：Census 历史日历（2020+）、BEA 新闻归档（筛选 ID 动态读取，不当作年份）、BOJ `m_ref` 索引+PDF（会议最后一日为决议日）、ECB 历年决议 include 页；历史行统一 `status=archived`，仅日期时 `time_precision=date`，不外推当前发布时刻；独立输出 `official_release_calendar_history.jsonl`。
+- **注册与回归**：dispatcher 注册 `macro/alfred`、`macro/adp`、`macro/fed_text`、`macro/pboc`、`macro/bls_ppi`；NFP/ADP/拍卖/官方日历/Fed/社融/PPI/dispatcher 联合回归 **72 passed**；任务文件 ruff/black 通过（dispatcher 仅余基线已有的 I001）。
+- **真实样本**：PPI 176 条（8 序列×22 观测；`WPSFD4 2026-10` 指数 160.254 / MoM 0.3475% / YoY 6.5242%）；社融 2026 年 10 条流量 + 10 条存量（2026-10 流量 11429 亿元、存量 469.16 万亿元、同比 7.2%）；Fed 2015-01-28 声明与 2015-02-18 纪要按官网发布日期正确分离。
+- **明确覆盖缺口（不编造）**：Census 2015–2019 官方页面不可得；BOJ 2015 年 1–8 月索引缺失；ECB/BOJ 历史决议仅日期精度。
+- **边界**：本批只完成 18 域供数，scenario_lab 仍为 **55 full / 13 gap**；上述字段接入 29 域推理（NFP 修正、ADP/NFP 背离仲裁、PPI→PCE 组合、FOMC/纪要措辞、讲话加权、中国社融跨市场）需独立实现与验收后才可转 full。ISM 按用户决定本轮不处理。
 
 **M-B1 历史回放标定（2026-12-05，首轮，云端生产库只读）**：
 - 新增 `scripts/calibrate_macro_gate.py`：历史 ForexFactory surprise → `surprise_z = surprise / stdev(前 12 次)`（≥3 样本，与 `MacroDalContext` 同口径）→ `evaluate_macro(phase=repricing)` → 桶级 +1h/+4h/+24h/+72h 前向收益 → on/close 阈值网格。纪律：入场只用 ≤ 信号时刻报价、出场必须真实存在且落在 `目标期限 + slack` 内，缺价即跳过、不插值不外推。

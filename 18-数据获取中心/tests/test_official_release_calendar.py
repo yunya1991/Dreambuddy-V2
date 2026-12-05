@@ -123,14 +123,47 @@ def test_collect_dry_run_dedupes_and_flags_empty(tmp_path, monkeypatch):
         mod.BEA_NEXT_YEAR_URL: BEA_HTML,  # 与 full 同 fixture → event_id 重叠去重
         mod.BOJ_URL: BOJ_HTML,
         mod.ECB_URL: ECB_HTML,
+        mod.TA_WS_UPCOMING_URL: json.dumps(
+            [
+                {
+                    "cusip": "912797WK9",
+                    "announcementDate": "2026-12-03T00:00:00",
+                    "competitiveAuctionCloseDate": "2026-12-07T00:00:00",
+                    "competitiveAuctionCloseTime": "11:30 AM",
+                }
+            ]
+        ),
     }
     monkeypatch.setattr(mod, "fetch", lambda url, timeout=30: pages[url])
     result = mod.collect(tmp_path / "out.jsonl", dry_run=True)
-    # census 2 + bea full 2（2026）+ bea next 2（2027，event_id 不同不重叠）+ boj 4 + ecb 2 = 12
-    assert result["candidates"] == 12
+    # census 2 + bea full 2（2026）+ bea next 2（2027）+ boj 4 + ecb 2 + auction 1 = 13
+    assert result["candidates"] == 13
     assert result["per_source"]["bea_gdp_full"] == 2
     assert result["per_source"]["bea_gdp_next"] == 2
+    assert result["per_source"]["treasury_upcoming"] == 1
     assert result["failed_sources"] == []
+
+
+def test_collect_includes_treasury_upcoming_calendar(tmp_path, monkeypatch):
+    upcoming = [
+        {
+            "cusip": "912797WK9",
+            "announcementDate": "2026-12-03T00:00:00",
+            "competitiveAuctionCloseDate": "2026-12-07T00:00:00",
+            "competitiveAuctionCloseTime": "11:30 AM",
+        }
+    ]
+
+    def fake_fetch(url, timeout=30):
+        if url == mod.TA_WS_UPCOMING_URL:
+            return json.dumps(upcoming)
+        return ""
+
+    monkeypatch.setattr(mod, "fetch", fake_fetch)
+    result = mod.collect(tmp_path / "out.jsonl", dry_run=True)
+
+    assert result["candidates"] == 1
+    assert result["per_source"]["treasury_upcoming"] == 1
 
 
 def test_collect_writes_jsonl_backfill_compatible(tmp_path, monkeypatch):
@@ -140,7 +173,7 @@ def test_collect_writes_jsonl_backfill_compatible(tmp_path, monkeypatch):
     # 全空 → failed_sources 标记、不写文件（防空跑产生假成功）
     result = mod.collect(out)
     assert result["candidates"] == 0
-    assert len(result["failed_sources"]) == 5
+    assert len(result["failed_sources"]) == 6
     assert result["written"] == 0
 
     monkeypatch.setattr(mod, "fetch", lambda url, timeout=30: CENSUS_HTML)
@@ -156,3 +189,167 @@ def test_collect_writes_jsonl_backfill_compatible(tmp_path, monkeypatch):
     # 重跑幂等：已存在 event_id 不重复写
     result2 = mod.collect(out)
     assert result2["written"] == 0
+
+
+def test_bea_archive_recovers_actual_release_dates_as_archived():
+    html = """
+    <div class="views-row"><a href="/news/2015/gdp-advance">Gross Domestic Product, 4th quarter and annual 2014 (advance estimate)</a>
+      <span>January 30, 2015</span></div>
+    <div class="views-row"><a href="/news/2015/gdp-third">Gross Domestic Product, 1st quarter 2015 (third estimate); Corporate Profits</a>
+      <span>June 24, 2015</span></div>
+    """
+    events = mod.parse_bea_archive(html, "https://www.bea.gov/news/archive?year=2015")
+    assert [e["event_id"] for e in events] == ["gdp:2015-01-30:advance", "gdp:2015-06-24:third"]
+    assert events[0]["event_time"] == "2015-01-30T13:30:00Z"
+    assert events[0]["status"] == "archived"
+    assert events[0]["time_precision"] == "minute"
+    assert "actual" not in events[0]
+
+
+def test_ecb_decision_archive_does_not_invent_historical_clock_time():
+    html = """
+    <dt isoDate="2015-12-03"><div class="date">3 December 2015</div></dt>
+    <dd><div class="title"><a href="/press/pr/date/2015/html/pr151203.en.html">Monetary policy decisions</a></div></dd>
+    <dt isoDate="2015-10-22"><div class="date">22 October 2015</div></dt>
+    <dd><div class="title"><a href="/press/pr/date/2015/html/pr151022.en.html">Monetary policy decisions</a></div></dd>
+    """
+    events = mod.parse_ecb_decision_archive(html, "https://www.ecb.europa.eu/2015.include")
+    assert [e["event_id"] for e in events] == ["ecb:2015-10-22", "ecb:2015-12-03"]
+    assert events[0]["event_time"] == "2015-10-21T22:00:00Z"
+    assert events[0]["status"] == "archived"
+    assert events[0]["time_precision"] == "date"
+    assert events[0]["subtype"] == "decision_archive"
+    assert "actual" not in events[0]
+
+
+def test_boj_schedule_text_handles_one_day_cross_month_and_partial_2015():
+    text = """
+    Scheduled Dates of Monetary Policy Meetings in September-December 2015
+    Date of MPM
+    Sept. 2015 14 (Mon.), 15 (Tues.) Oct. 13 (Tues.) -- 16 (Wed.)
+    Oct. 6 (Tues.), 7 (Wed.) Nov. 5 (Thurs.) -- 8 (Thurs.)
+     30 (Fri.) Nov. 25 (Wed.) -- 30 (Fri.)
+    Notes: release times are not the meeting date.
+    Scheduled Dates of Monetary Policy Meetings in 2016
+    Date of MPM
+    Jan. 28 (Thurs.), 29 (Fri.) Jan. 29 (Fri.) Feb. 8 (Mon.) Mar. 18 (Fri.)
+    Apr. 27 (Wed.), 28 (Thurs.) Apr. 28 (Thurs.) May 12 (Thurs.) June 21 (Tues.)
+    Oct. 31 (Mon.), Nov. 1 (Tues.) Nov. 1 (Tues.) Nov. 10 (Thurs.) Dec. 26 (Mon.)
+    Note: done.
+    """
+    events = mod.boj_events_from_text(text, "https://www.boj.or.jp/schedule.pdf")
+    assert [e["event_id"] for e in events] == [
+        "boj:2015-09-15",
+        "boj:2015-10-07",
+        "boj:2015-10-30",
+        "boj:2016-01-29",
+        "boj:2016-04-28",
+        "boj:2016-11-01",
+    ]
+    assert events[0]["status"] == "archived"
+    assert events[0]["time_precision"] == "date"
+    assert events[0]["event_time"] == "2015-09-14T15:00:00Z"
+
+
+def test_bea_archive_filter_ids_come_from_official_form_not_hardcoded():
+    html = """
+    <select name="created_1"><option value="1">2026</option><option value="12">2015</option></select>
+    <select name="field_related_product_target_id"><option value="451">Gross Domestic Product</option></select>
+    """
+    years, product = mod.parse_bea_archive_filters(html)
+    assert years[2015] == "12"
+    assert years[2026] == "1"
+    assert product == "451"
+
+
+def test_history_marks_census_pre2020_gap_without_fabricating_events(tmp_path):
+    result = mod.collect_history(
+        2015,
+        2019,
+        sources=("census",),
+        output_path=tmp_path / "history.jsonl",
+        dry_run=True,
+    )
+    assert result["candidates"] == 0
+    assert len(result["coverage_gaps"]) == 5
+    assert all(
+        gap["reason"] == "official_year_page_unavailable_pre2020" for gap in result["coverage_gaps"]
+    )
+
+
+def test_history_writes_archived_census_year_and_is_idempotent(tmp_path, monkeypatch):
+    html = """
+    <table><tr><td>Advance Monthly Sales for Retail and Food Services January 15, 2020 8:30 AM December 2019</td></tr></table>
+    """
+    monkeypatch.setattr(mod, "fetch", lambda url, timeout=30: html)
+    out = tmp_path / "history.jsonl"
+    result = mod.collect_history(2020, 2020, sources=("census",), output_path=out)
+    assert result["candidates"] == 1
+    assert result["coverage_gaps"] == []
+    assert result["written"] == 1
+    row = json.loads(out.read_text(encoding="utf-8").strip())
+    assert row["status"] == "archived"
+    assert row["event_id"] == "retail:2020-01-15"
+    result2 = mod.collect_history(2020, 2020, sources=("census",), output_path=out)
+    assert result2["written"] == 0
+
+
+def test_history_bea_discovers_dynamic_filters_and_parses_archive(tmp_path, monkeypatch):
+    form = """
+    <select name="created_1"><option value="12">2015</option></select>
+    <select name="field_related_product_target_id"><option value="451">Gross Domestic Product</option></select>
+    """
+    archive = """
+    <div class="views-row"><a href="/news/2015/gdp">Gross Domestic Product, 4th quarter and annual 2014 (advance estimate)</a>
+    <span>January 30, 2015</span></div>
+    """
+    monkeypatch.setattr(
+        mod,
+        "fetch",
+        lambda url, timeout=30: form if url == mod.BEA_ARCHIVE_URL else archive,
+    )
+    result = mod.collect_history(
+        2015, 2015, sources=("bea",), output_path=tmp_path / "history.jsonl", dry_run=True
+    )
+    assert result["candidates"] == 1
+    assert result["coverage_gaps"] == []
+    assert result["per_source"]["bea_gdp:2015"] == 1
+
+
+def test_history_boj_discovers_pdf_and_marks_2015_partial_coverage(tmp_path, monkeypatch):
+    index = """
+    <a href="/en/mopo/mpmsche_minu/m_ref/rel150807c.pdf">Scheduled Dates of Monetary Policy Meetings in September 2015-December 2016 [PDF]</a>
+    """
+    text = """
+    Scheduled Dates of Monetary Policy Meetings in September-December 2015
+    Sept. 2015 14 (Mon.), 15 (Tues.) Oct. 13 (Tues.) -- 16 (Wed.)
+    Notes: done.
+    Scheduled Dates of Monetary Policy Meetings in 2016
+    Jan. 28 (Thurs.), 29 (Fri.) Jan. 29 (Fri.) Feb. 8 (Mon.) Mar. 18 (Fri.)
+    Note: done.
+    """
+    monkeypatch.setattr(mod, "fetch", lambda url, timeout=30: index)
+    monkeypatch.setattr(mod, "fetch_bytes", lambda url, timeout=30: b"pdf")
+    monkeypatch.setattr(mod, "boj_pdf_text", lambda payload: text)
+    result = mod.collect_history(
+        2015, 2015, sources=("boj",), output_path=tmp_path / "history.jsonl", dry_run=True
+    )
+    assert result["candidates"] == 1
+    assert result["per_source"]["boj_mpm:2015"] == 1
+    assert result["coverage_gaps"] == [
+        {"source": "boj", "year": 2015, "reason": "official_schedule_starts_2015_09"}
+    ]
+
+
+def test_history_ecb_uses_decision_include_and_preserves_date_precision(tmp_path, monkeypatch):
+    include = """
+    <dt isoDate="2015-12-03"><div class="date">3 December 2015</div></dt>
+    <dd><div class="title"><a href="/press/pr/date/2015/html/pr151203.en.html">Monetary policy decisions</a></div></dd>
+    """
+    monkeypatch.setattr(mod, "fetch", lambda url, timeout=30: include)
+    result = mod.collect_history(
+        2015, 2015, sources=("ecb",), output_path=tmp_path / "history.jsonl", dry_run=True
+    )
+    assert result["candidates"] == 1
+    assert result["coverage_gaps"] == []
+    assert result["per_source"]["ecb_decision:2015"] == 1

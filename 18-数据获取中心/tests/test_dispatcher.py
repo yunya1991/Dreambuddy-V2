@@ -23,6 +23,23 @@ def test_default_registry_has_fred():
     assert ("macro", "fred") in dc.list_collectors()
 
 
+def test_default_registry_has_nfp_vintage_and_adp():
+    dc = DataCenter()
+    collectors = set(dc.list_collectors())
+    assert ("macro", "alfred") in collectors
+    assert ("macro", "adp") in collectors
+
+
+def test_default_registry_has_spec29_text_tsf_and_ppi_collectors():
+    dc = DataCenter()
+    collectors = set(dc.list_collectors())
+    assert {
+        ("macro", "fed_text"),
+        ("macro", "pboc"),
+        ("macro", "bls_ppi"),
+    } <= collectors
+
+
 def test_fetch_routes_to_fred(mocker):
     mocker.patch(FRED_MOD).return_value.get_series.return_value = _make_series()
     dc = DataCenter(config={"api_key": "fake-key"})

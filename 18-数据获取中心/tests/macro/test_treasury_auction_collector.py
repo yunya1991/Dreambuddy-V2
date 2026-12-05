@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from data_center.collectors.macro import treasury_auction_collector as auction_mod
 from data_center.collectors.macro.treasury_auction_collector import TreasuryAuctionCollector
 
 
@@ -135,3 +136,54 @@ def test_same_date_different_cusip_have_distinct_dedupe_key(mocker):
     assert recs[0].metrics.get("key") == "91282CRX1"
     assert recs[1].metrics.get("key") == "912797VT1"
     assert dedupe_key(recs[0]) != dedupe_key(recs[1])
+
+
+def test_upcoming_events_are_scheduled_and_group_same_day_by_last_close():
+    items = [
+        _item(
+            cusip="912797WK9",
+            securityType="Bill",
+            competitiveAuctionCloseDate="2026-12-07T00:00:00",
+            competitiveAuctionCloseTime="11:30 AM",
+            announcementDate="2026-12-03T00:00:00",
+            bidToCoverRatio="",
+            highYield="",
+            medianYield="",
+        ),
+        _item(
+            cusip="91282CAB7",
+            securityType="Note",
+            competitiveAuctionCloseDate="2026-12-07T00:00:00",
+            competitiveAuctionCloseTime="1:00 PM",
+            announcementDate="2026-12-04T00:00:00",
+            bidToCoverRatio="",
+            highYield="",
+            medianYield="",
+        ),
+    ]
+
+    events = auction_mod.upcoming_events(items)
+
+    assert len(events) == 1
+    event = events[0]
+    assert event["event_id"] == "auction:2026-12-07"
+    assert event["event_time"] == "2026-12-07T18:00:00Z"
+    assert event["available_at"] == "2026-12-03T05:00:00Z"
+    assert event["status"] == "scheduled"
+    assert event["subtype"] == "upcoming"
+    assert event["auction_count"] == 2
+    assert event["cusips"] == ["912797WK9", "91282CAB7"]
+    assert "actual" not in event and "forecast" not in event and "previous" not in event
+
+
+def test_upcoming_events_skip_incomplete_rows_without_fabricating_time():
+    assert (
+        auction_mod.upcoming_events(
+            [
+                _item(competitiveAuctionCloseDate=""),
+                _item(competitiveAuctionCloseTime="not-a-time"),
+                _item(announcementDate=""),
+            ]
+        )
+        == []
+    )
