@@ -1,0 +1,11 @@
+{
+  "skill": "research-reflect",
+  "version": "0.1.0",
+  "generated_at": "2026-12-05T00:00:00",
+  "data_date": null,
+  "rows": [],
+  "missing": [],
+  "method_ids": ["R01"],
+  "sources": [],
+  "limits": "样例仅用于契约校验；真实输出以 reflect.py 读取的本地 OKA 数据为准。"
+}

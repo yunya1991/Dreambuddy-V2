@@ -80,6 +80,7 @@
 | 市场事实日报 `market-facts-daily` | components/market-facts-daily/ | v1.0.4 | active | — | 1 个 |
 | 手机预约助手 Mobile Reservation Assist `mobile-reservation-assist` | components/mobile-reservation-assist/ | v0.20.0 | draft | — | 1 个 |
 | 新闻监控（云端） `news-monitor` | components/news-monitor/ | v0.2.0 | beta | — | 1 个 |
+| 反思进化（候选/评审/缺口） `research-reflect` | components/research-reflect/ | v0.1.0 | active | — | 1 个 |
 | 预约助手 Reservation Assist `reservation-assist` | components/reservation-assist/ | v0.11.2 | draft | — | 1 个 |
 | 研究博客发布 `site-blog` | components/site-blog/ | v1.0.0 | draft | — | 1 个 |
 <!-- GEN:COMPONENT-REGISTRY:END -->

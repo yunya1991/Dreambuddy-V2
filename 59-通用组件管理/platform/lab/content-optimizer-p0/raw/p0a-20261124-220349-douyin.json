@@ -1,0 +1,72 @@
+{
+  "state": "done",
+  "detail": {
+    "adapter": "douyin",
+    "mode": "scout",
+    "steps": [
+      {
+        "action": "douyin_open",
+        "ok": true,
+        "note": "com.ss.android.ugc.aweme"
+      },
+      {
+        "action": "douyin_scout",
+        "ok": true,
+        "note": "时事：2 条"
+      },
+      {
+        "action": "douyin_scout_done",
+        "ok": true,
+        "note": "已侦察 2 条爆款"
+      }
+    ],
+    "items": [
+      {
+        "title": "黄仁勋重返英伟达，英伟达股价应声暴涨30%。 #全球创作者计划#零基础看懂全球#来抖音精选App看天下事#黄仁勋",
+        "likes": "5.8万",
+        "like_value": 58000,
+        "keyword": "时事",
+        "author": ""
+      },
+      {
+        "title": "黄仁勋11天后“王者归来”，他把黑色皮衣换成了行政夹克 #全球创作者计划  #零基础看懂全球",
+        "likes": "7685",
+        "like_value": 7685,
+        "keyword": "时事",
+        "author": ""
+      }
+    ],
+    "keywords": [
+      "时事"
+    ],
+    "attempts": [
+      {
+        "keyword": "时事",
+        "state": "ok",
+        "items": 2
+      }
+    ],
+    "screenshot": "/Users/zhangjiangtao/.mobile-reservation-assist/screenshots/douyin_scout_20261124_220431.png",
+    "note": "已侦察 2 条爆款"
+  },
+  "note": "已侦察 2 条爆款",
+  "driver": "u2",
+  "items": [
+    {
+      "title": "黄仁勋重返英伟达，英伟达股价应声暴涨30%。 #全球创作者计划#零基础看懂全球#来抖音精选App看天下事#黄仁勋",
+      "likes": "5.8万",
+      "like_value": 58000,
+      "keyword": "时事",
+      "author": ""
+    },
+    {
+      "title": "黄仁勋11天后“王者归来”，他把黑色皮衣换成了行政夹克 #全球创作者计划  #零基础看懂全球",
+      "likes": "7685",
+      "like_value": 7685,
+      "keyword": "时事",
+      "author": ""
+    }
+  ],
+  "interactions": [],
+  "scout_path": "/Users/zhangjiangtao/.mobile-reservation-assist/notes/douyin_scout_20261124_220432.json"
+}

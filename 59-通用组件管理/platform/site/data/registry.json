@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "generated_at": "2026-11-22T08:08:16Z",
+  "generated_at": "2026-12-05T12:41:05Z",
   "source": "59-通用组件管理/components/*/component.yaml",
   "components": [
     {
@@ -95,6 +95,19 @@
       ],
       "docs": [],
       "source": "components/news-monitor/component.yaml"
+    },
+    {
+      "name": "research-reflect",
+      "display_name": "反思进化（候选/评审/缺口）",
+      "version": "0.1.0",
+      "family": "cogsteward",
+      "lifecycle": "active",
+      "summary": "从 OKA 真实日记与决策生成回测候选、生成评审证据包、执行三模型评审，并扫描组件回放缺口；只读交易库，不直接下单。",
+      "entrypoints": [
+        "scripts/reflect.py"
+      ],
+      "docs": [],
+      "source": "components/research-reflect/component.yaml"
     },
     {
       "name": "reservation-assist",

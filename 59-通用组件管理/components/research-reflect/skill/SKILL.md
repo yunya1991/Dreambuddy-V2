@@ -1,3 +1,11 @@
+---
+name: research-reflect
+displayName: 反思进化（候选/评审/缺口）
+description: 从 OKX 与 BTC/ETH 真实交易日记、平仓记录与决策生成回测候选、评审证据包与组件回放缺口；只读交易库，不直接下单。
+version: 0.1.0
+tags: [反思进化, 回测候选, 评审, 缺口扫描]
+---
+
 # research-reflect
 
 反思进化组件（R4）：从 OKA 真实日记/决策生成候选、生成评审证据包、执行三模型评审，并扫描组件回放缺口。

@@ -1,0 +1,114 @@
+{
+  "state": "done",
+  "detail": {
+    "adapter": "douyin",
+    "mode": "scout",
+    "steps": [
+      {
+        "action": "douyin_open",
+        "ok": true,
+        "note": "com.ss.android.ugc.aweme"
+      },
+      {
+        "action": "douyin_scout",
+        "ok": true,
+        "note": "经济：5 条"
+      },
+      {
+        "action": "douyin_scout_done",
+        "ok": true,
+        "note": "已侦察 5 条爆款"
+      }
+    ],
+    "items": [
+      {
+        "title": "俄乌冲突最新动态",
+        "likes": "",
+        "like_value": 0,
+        "keyword": "经济",
+        "author": ""
+      },
+      {
+        "title": "俄乌冲突最新消息",
+        "likes": "",
+        "like_value": 0,
+        "keyword": "经济",
+        "author": ""
+      },
+      {
+        "title": "俄乌冲突最新动态解说",
+        "likes": "",
+        "like_value": 0,
+        "keyword": "经济",
+        "author": ""
+      },
+      {
+        "title": "俄乌冲突最新动态地图",
+        "likes": "",
+        "like_value": 0,
+        "keyword": "经济",
+        "author": ""
+      },
+      {
+        "title": "俄乌冲突最新动态特朗普",
+        "likes": "",
+        "like_value": 0,
+        "keyword": "经济",
+        "author": ""
+      }
+    ],
+    "keywords": [
+      "经济"
+    ],
+    "attempts": [
+      {
+        "keyword": "经济",
+        "state": "ok",
+        "items": 5
+      }
+    ],
+    "screenshot": "/Users/zhangjiangtao/.mobile-reservation-assist/screenshots/douyin_scout_20261124_220342.png",
+    "note": "已侦察 5 条爆款"
+  },
+  "note": "已侦察 5 条爆款",
+  "driver": "u2",
+  "items": [
+    {
+      "title": "俄乌冲突最新动态",
+      "likes": "",
+      "like_value": 0,
+      "keyword": "经济",
+      "author": ""
+    },
+    {
+      "title": "俄乌冲突最新消息",
+      "likes": "",
+      "like_value": 0,
+      "keyword": "经济",
+      "author": ""
+    },
+    {
+      "title": "俄乌冲突最新动态解说",
+      "likes": "",
+      "like_value": 0,
+      "keyword": "经济",
+      "author": ""
+    },
+    {
+      "title": "俄乌冲突最新动态地图",
+      "likes": "",
+      "like_value": 0,
+      "keyword": "经济",
+      "author": ""
+    },
+    {
+      "title": "俄乌冲突最新动态特朗普",
+      "likes": "",
+      "like_value": 0,
+      "keyword": "经济",
+      "author": ""
+    }
+  ],
+  "interactions": [],
+  "scout_path": "/Users/zhangjiangtao/.mobile-reservation-assist/notes/douyin_scout_20261124_220343.json"
+}

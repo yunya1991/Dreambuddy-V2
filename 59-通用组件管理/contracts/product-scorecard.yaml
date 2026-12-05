@@ -103,6 +103,14 @@ entity_lexicon:
     - 区块
     - 活跃地址
     - 链上
+  crypto:
+    - BTC
+    - ETH
+    - SOL
+    - OKX
+    - 币安
+    - 交易日记
+    - 平仓记录
   market:
     - A股
     - 美股

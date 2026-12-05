@@ -1,0 +1,72 @@
+{
+  "state": "done",
+  "detail": {
+    "adapter": "douyin",
+    "mode": "scout",
+    "steps": [
+      {
+        "action": "douyin_open",
+        "ok": true,
+        "note": "com.ss.android.ugc.aweme"
+      },
+      {
+        "action": "douyin_scout",
+        "ok": true,
+        "note": "财经：2 条"
+      },
+      {
+        "action": "douyin_scout_done",
+        "ok": true,
+        "note": "已侦察 2 条爆款"
+      }
+    ],
+    "items": [
+      {
+        "title": "黄仁勋重返英伟达，英伟达股价应声暴涨30%。 #全球创作者计划#零基础看懂全球#来抖音精选App看天下事#黄仁勋",
+        "likes": "5.8万",
+        "like_value": 58000,
+        "keyword": "财经",
+        "author": ""
+      },
+      {
+        "title": "2027经济会驶向何方？盘点影响2027经济走向的大事件！  #唐子棋 #财经 #燃起来了大国重器 #真才实学计划#零基础看懂全球",
+        "likes": "4.5万",
+        "like_value": 45000,
+        "keyword": "财经",
+        "author": ""
+      }
+    ],
+    "keywords": [
+      "财经"
+    ],
+    "attempts": [
+      {
+        "keyword": "财经",
+        "state": "ok",
+        "items": 2
+      }
+    ],
+    "screenshot": "/Users/zhangjiangtao/.mobile-reservation-assist/screenshots/douyin_scout_20261124_220301.png",
+    "note": "已侦察 2 条爆款"
+  },
+  "note": "已侦察 2 条爆款",
+  "driver": "u2",
+  "items": [
+    {
+      "title": "黄仁勋重返英伟达，英伟达股价应声暴涨30%。 #全球创作者计划#零基础看懂全球#来抖音精选App看天下事#黄仁勋",
+      "likes": "5.8万",
+      "like_value": 58000,
+      "keyword": "财经",
+      "author": ""
+    },
+    {
+      "title": "2027经济会驶向何方？盘点影响2027经济走向的大事件！  #唐子棋 #财经 #燃起来了大国重器 #真才实学计划#零基础看懂全球",
+      "likes": "4.5万",
+      "like_value": 45000,
+      "keyword": "财经",
+      "author": ""
+    }
+  ],
+  "interactions": [],
+  "scout_path": "/Users/zhangjiangtao/.mobile-reservation-assist/notes/douyin_scout_20261124_220302.json"
+}

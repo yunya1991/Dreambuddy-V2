@@ -1,7 +1,7 @@
 name: research-reflect
 display_name: 反思进化（候选/评审/缺口）
 version: 0.1.0
-family: research
+family: cogsteward
 lifecycle: active
 summary: 从 OKA 真实日记与决策生成回测候选、生成评审证据包、执行三模型评审，并扫描组件回放缺口；只读交易库，不直接下单。
 entrypoints:
@@ -14,7 +14,7 @@ tests:
   entry: python3 -m unittest discover -s tests -v
 actions:
   - name: status
-    description: "反思资产状态：最近候选与回测门禁结果"
+    description: "查看基于 OKX·BTC/ETH 交易日记生成的回测候选与门禁状态"
     when_to_use: "查看 R4 候选/评审资产是否就绪"
     not_for: "不用于下单或修改交易配置"
     script: scripts/reflect.py

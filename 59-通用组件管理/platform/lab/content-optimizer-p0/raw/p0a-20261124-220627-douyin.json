@@ -1,0 +1,72 @@
+{
+  "state": "done",
+  "detail": {
+    "adapter": "douyin",
+    "mode": "scout",
+    "steps": [
+      {
+        "action": "douyin_open",
+        "ok": true,
+        "note": "com.ss.android.ugc.aweme"
+      },
+      {
+        "action": "douyin_scout",
+        "ok": true,
+        "note": "数据服务：2 条"
+      },
+      {
+        "action": "douyin_scout_done",
+        "ok": true,
+        "note": "已侦察 2 条爆款"
+      }
+    ],
+    "items": [
+      {
+        "title": "余清研习社｜科技产业研究",
+        "likes": "632",
+        "like_value": 632,
+        "keyword": "数据服务",
+        "author": ""
+      },
+      {
+        "title": "AI数据服务行业十大核心公司 #AI数据 #行业研究 #股票干货 #投资理财 #公司研究",
+        "likes": "180",
+        "like_value": 180,
+        "keyword": "数据服务",
+        "author": ""
+      }
+    ],
+    "keywords": [
+      "数据服务"
+    ],
+    "attempts": [
+      {
+        "keyword": "数据服务",
+        "state": "ok",
+        "items": 2
+      }
+    ],
+    "screenshot": "/Users/zhangjiangtao/.mobile-reservation-assist/screenshots/douyin_scout_20261124_220708.png",
+    "note": "已侦察 2 条爆款"
+  },
+  "note": "已侦察 2 条爆款",
+  "driver": "u2",
+  "items": [
+    {
+      "title": "余清研习社｜科技产业研究",
+      "likes": "632",
+      "like_value": 632,
+      "keyword": "数据服务",
+      "author": ""
+    },
+    {
+      "title": "AI数据服务行业十大核心公司 #AI数据 #行业研究 #股票干货 #投资理财 #公司研究",
+      "likes": "180",
+      "like_value": 180,
+      "keyword": "数据服务",
+      "author": ""
+    }
+  ],
+  "interactions": [],
+  "scout_path": "/Users/zhangjiangtao/.mobile-reservation-assist/notes/douyin_scout_20261124_220709.json"
+}

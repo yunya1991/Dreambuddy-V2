@@ -1,0 +1,33 @@
+{
+  "state": "failed",
+  "detail": {
+    "adapter": "douyin",
+    "mode": "scout",
+    "steps": [
+      {
+        "action": "douyin_open",
+        "ok": true,
+        "note": "com.ss.android.ugc.aweme"
+      },
+      {
+        "action": "douyin_scout_done",
+        "ok": false,
+        "note": "未采集到爆款"
+      }
+    ],
+    "items": [],
+    "keywords": [
+      "AI Agent"
+    ],
+    "attempts": [
+      {
+        "keyword": "AI Agent",
+        "state": "search_failed"
+      }
+    ],
+    "screenshot": "/Users/zhangjiangtao/.mobile-reservation-assist/screenshots/douyin_scout_20261124_220251.png",
+    "note": "搜索页均未打开"
+  },
+  "note": "搜索页均未打开",
+  "driver": "u2"
+}
