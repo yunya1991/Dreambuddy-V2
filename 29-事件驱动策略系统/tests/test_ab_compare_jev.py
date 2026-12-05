@@ -52,6 +52,28 @@ def test_derive_b_direction():
     assert mod.derive_b_direction("short", "pass", "neutral", blind=True) == "neutral"
 
 
+def test_build_evidence_blind_hides_base_conclusion():
+    mod = _mod()
+    event = {
+        "event_type": "nfp",
+        "phase": "repricing",
+        "direction": "long",
+        "strength": 0.8,
+        "confidence": 0.8,
+        "surprise_z": -1.2,
+        "open_block": "none",
+        "chain_trace": ["direction=long"],
+    }
+    blind = mod.build_evidence(event, blind=True)
+    assert "direction" not in blind["macro"]
+    assert "strength" not in blind["macro"]
+    assert blind["macro"]["surprise_z"] == -1.2
+    assert "rule_chain_trace" not in blind
+    normal = mod.build_evidence(event)
+    assert normal["macro"]["direction"] == "long"
+    assert normal["rule_chain_trace"] == ["direction=long"]
+
+
 def test_blind_direction_used_in_metrics():
     mod = _mod()
     rows = [

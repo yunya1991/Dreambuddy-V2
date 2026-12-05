@@ -221,6 +221,7 @@ def default_deepseek_llm(
     base_url: str | None = None,
     model: str | None = None,
     timeout_s: float = DEFAULT_TIMEOUT_S,
+    system_prompt: str | None = None,
 ) -> str:
     """DeepSeek Chat Completions（stdlib urllib，无新依赖）。失败抛异常由调用方降级。"""
     key = api_key or os.environ.get("DEEPSEEK_API_KEY") or os.environ.get("JEV_API_KEY")
@@ -230,7 +231,7 @@ def default_deepseek_llm(
     body = {
         "model": model or os.environ.get("JEV_MODEL") or DEFAULT_MODEL,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt or SYSTEM_PROMPT},
             {"role": "user", "content": prompt},
         ],
         "temperature": 0.0,

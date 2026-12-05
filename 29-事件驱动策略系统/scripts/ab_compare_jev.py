@@ -48,6 +48,14 @@ DEFAULT_CLOSE_THRESHOLD = 0.85
 ACTIVE_VERDICTS = frozenset({"pass", "unavailable"})
 BOOTSTRAP_ITERATIONS = 2000
 SIGNIFICANCE = 0.90
+BLIND_SYSTEM_PROMPT = (
+    "你是交易事件独立裁决员。输入 evidence 只含事件类型、阶段与原始意外值（surprise_z 等），"
+    "不含基础方向。你必须依据证据独立判断风险资产方向：政策主导期数据强→利率预期上行→short，"
+    "数据弱→long；增长主导期含义相反。"
+    "输出一个 JSON：verdict(pass|abstain)、resolved_direction(long|short|neutral)、scenario、"
+    "chain_valid(boolean)、rationale(<=200字)、evidence_refs(必须是 evidence 中真实存在的键)。"
+    "证据不足才 abstain；不得编造。"
+)
 
 
 def derive_b_direction(
@@ -330,27 +338,41 @@ def make_mock_adjudicator() -> JevAdjudicator:
     )
 
 
-def make_deepseek_adjudicator(timeout_s: float = 20.0) -> JevAdjudicator:
+def make_deepseek_adjudicator(timeout_s: float = 20.0, *, blind: bool = False) -> JevAdjudicator:
+    system_prompt = BLIND_SYSTEM_PROMPT if blind else None
     return JevAdjudicator(
-        llm_fn=lambda prompt: default_deepseek_llm(prompt, timeout_s=timeout_s),
+        llm_fn=lambda prompt: default_deepseek_llm(
+            prompt, timeout_s=timeout_s, system_prompt=system_prompt
+        ),
         timeout_s=timeout_s,
     )
 
 
-def _evidence(event: Mapping[str, Any], *, blind: bool = False) -> dict:
-    """构造证据包；blind 模式不暴露基础方向/强度/链结论，避免模型只做背书。"""
-    keys = (
-        ("event_type", "phase", "open_block")
-        if blind
-        else ("event_type", "phase", "direction", "strength", "confidence", "open_block")
-    )
-    evidence: dict[str, Any] = {
-        "macro": {key: event.get(key) for key in keys},
-        "open_block": {"mode": event.get("open_block") or "none"},
+def build_evidence(event: Mapping[str, Any], *, blind: bool = False) -> dict:
+    """构造证据包；blind 模式只给原始驱动，不暴露基础方向结论。"""
+    if blind:
+        macro = {
+            "event_type": event.get("event_type"),
+            "phase": event.get("phase"),
+            "regime": event.get("regime"),
+            "surprise_z": event.get("surprise_z"),
+            "surprise": event.get("surprise"),
+            "indicator": event.get("indicator"),
+            "open_block": event.get("open_block"),
+        }
+        return {
+            "macro": macro,
+            "open_block": {"mode": event.get("open_block") or "none"},
+        }
+    base = {
+        key: event.get(key)
+        for key in ("event_type", "phase", "direction", "strength", "confidence", "open_block")
     }
-    if not blind:
-        evidence["rule_chain_trace"] = list(event.get("chain_trace") or [])
-    return evidence
+    return {
+        "macro": base,
+        "open_block": {"mode": event.get("open_block") or "none"},
+        "rule_chain_trace": list(event.get("chain_trace") or []),
+    }
 
 
 def run_ab(
@@ -390,7 +412,7 @@ def run_ab(
                 if blind
                 else event
             ),
-            _evidence(event, blind=blind),
+            build_evidence(event, blind=blind),
         )
         decision = payload["jev"]
         decision["b_direction"] = derive_b_direction(
@@ -533,7 +555,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     adjudicator: Callable = (
-        make_deepseek_adjudicator(args.timeout_s)
+        make_deepseek_adjudicator(args.timeout_s, blind=args.blind)
         if args.llm == "deepseek"
         else make_mock_adjudicator()
     )
