@@ -93,11 +93,14 @@ def main() -> int:
 
         def perturb(mode: str, cut=cut, comp=comp, close=close):
             def fix(s, mode=mode, cut=cut):
+                if mode == "past":
+                    # 负控必须是非仿射扰动：z-score 会抵消统一的 x*a+b
+                    pk = [k for k in sorted(s) if k <= cut]
+                    mp = dict(zip(pk, reversed([s[k] for k in pk]), strict=False))
+                    return {k: mp.get(k, v) for k, v in s.items()}
                 out = {}
                 for ts, v in s.items():
                     if mode == "future" and ts > cut:
-                        out[ts] = v * 3.0 + 1.0
-                    elif mode == "past" and ts <= cut:
                         out[ts] = v * 3.0 + 1.0
                     else:
                         out[ts] = v
