@@ -1,0 +1,100 @@
+{
+  "state": "done",
+  "detail": {
+    "adapter": "douyin",
+    "mode": "scout",
+    "steps": [
+      {
+        "action": "douyin_open",
+        "ok": true,
+        "note": "com.ss.android.ugc.aweme"
+      },
+      {
+        "action": "douyin_scout",
+        "ok": true,
+        "note": "数据服务：4 条"
+      },
+      {
+        "action": "douyin_scout_done",
+        "ok": true,
+        "note": "已侦察 4 条爆款"
+      }
+    ],
+    "items": [
+      {
+        "title": "余清研习社｜科技产业研究",
+        "likes": "10.23",
+        "like_value": 10,
+        "keyword": "数据服务",
+        "author": ""
+      },
+      {
+        "title": "未点赞，喜欢180，按钮",
+        "likes": "10.23",
+        "like_value": 10,
+        "keyword": "数据服务",
+        "author": ""
+      },
+      {
+        "title": "新央企国家数据集团：10个问题一次搞清 #央企 #雄安 #国家数据集团 #校招 #北京户口",
+        "likes": "10.23",
+        "like_value": 10,
+        "keyword": "数据服务",
+        "author": ""
+      },
+      {
+        "title": "未点赞，喜欢369，按钮",
+        "likes": "10.23",
+        "like_value": 10,
+        "keyword": "数据服务",
+        "author": ""
+      }
+    ],
+    "keywords": [
+      "数据服务"
+    ],
+    "attempts": [
+      {
+        "keyword": "数据服务",
+        "state": "ok",
+        "items": 4
+      }
+    ],
+    "screenshot": "/Users/zhangjiangtao/.mobile-reservation-assist/screenshots/douyin_scout_20261124_212037.png",
+    "note": "已侦察 4 条爆款"
+  },
+  "note": "已侦察 4 条爆款",
+  "driver": "u2",
+  "items": [
+    {
+      "title": "余清研习社｜科技产业研究",
+      "likes": "10.23",
+      "like_value": 10,
+      "keyword": "数据服务",
+      "author": ""
+    },
+    {
+      "title": "未点赞，喜欢180，按钮",
+      "likes": "10.23",
+      "like_value": 10,
+      "keyword": "数据服务",
+      "author": ""
+    },
+    {
+      "title": "新央企国家数据集团：10个问题一次搞清 #央企 #雄安 #国家数据集团 #校招 #北京户口",
+      "likes": "10.23",
+      "like_value": 10,
+      "keyword": "数据服务",
+      "author": ""
+    },
+    {
+      "title": "未点赞，喜欢369，按钮",
+      "likes": "10.23",
+      "like_value": 10,
+      "keyword": "数据服务",
+      "author": ""
+    }
+  ],
+  "interactions": [],
+  "scout_path": "/Users/zhangjiangtao/.mobile-reservation-assist/notes/douyin_scout_20261124_212038.json"
+}

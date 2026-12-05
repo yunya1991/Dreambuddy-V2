@@ -1,0 +1,72 @@
+{
+  "state": "done",
+  "detail": {
+    "adapter": "douyin",
+    "mode": "scout",
+    "steps": [
+      {
+        "action": "douyin_open",
+        "ok": true,
+        "note": "com.ss.android.ugc.aweme"
+      },
+      {
+        "action": "douyin_scout",
+        "ok": true,
+        "note": "AI Agent：2 条"
+      },
+      {
+        "action": "douyin_scout_done",
+        "ok": true,
+        "note": "已侦察 2 条爆款"
+      }
+    ],
+    "items": [
+      {
+        "title": "SuperAgent",
+        "likes": "6.2万",
+        "like_value": 62000,
+        "keyword": "AI Agent",
+        "author": ""
+      },
+      {
+        "title": "AI产业链全景深度解析 #大模型 #ai #agent #学大模型 #人工智能",
+        "likes": "5.2万",
+        "like_value": 52000,
+        "keyword": "AI Agent",
+        "author": ""
+      }
+    ],
+    "keywords": [
+      "AI Agent"
+    ],
+    "attempts": [
+      {
+        "keyword": "AI Agent",
+        "state": "ok",
+        "items": 2
+      }
+    ],
+    "screenshot": "/Users/zhangjiangtao/.mobile-reservation-assist/screenshots/douyin_scout_20261124_220620.png",
+    "note": "已侦察 2 条爆款"
+  },
+  "note": "已侦察 2 条爆款",
+  "driver": "u2",
+  "items": [
+    {
+      "title": "SuperAgent",
+      "likes": "6.2万",
+      "like_value": 62000,
+      "keyword": "AI Agent",
+      "author": ""
+    },
+    {
+      "title": "AI产业链全景深度解析 #大模型 #ai #agent #学大模型 #人工智能",
+      "likes": "5.2万",
+      "like_value": 52000,
+      "keyword": "AI Agent",
+      "author": ""
+    }
+  ],
+  "interactions": [],
+  "scout_path": "/Users/zhangjiangtao/.mobile-reservation-assist/notes/douyin_scout_20261124_220621.json"
+}

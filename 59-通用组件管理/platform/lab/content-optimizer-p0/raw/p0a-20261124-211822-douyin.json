@@ -1,0 +1,100 @@
+{
+  "state": "done",
+  "detail": {
+    "adapter": "douyin",
+    "mode": "scout",
+    "steps": [
+      {
+        "action": "douyin_open",
+        "ok": true,
+        "note": "com.ss.android.ugc.aweme"
+      },
+      {
+        "action": "douyin_scout",
+        "ok": true,
+        "note": "时事：4 条"
+      },
+      {
+        "action": "douyin_scout_done",
+        "ok": true,
+        "note": "已侦察 4 条爆款"
+      }
+    ],
+    "items": [
+      {
+        "title": "黄仁勋重返英伟达，英伟达股价应声暴涨30%。 #全球创作者计划#零基础看懂全球#来抖音精选App看天下事#黄仁勋",
+        "likes": "5.6万",
+        "like_value": 56000,
+        "keyword": "时事",
+        "author": ""
+      },
+      {
+        "title": "未点赞，喜欢5.6万，按钮",
+        "likes": "5.6万",
+        "like_value": 56000,
+        "keyword": "时事",
+        "author": ""
+      },
+      {
+        "title": "黄仁勋11天后“王者归来”，他把黑色皮衣换成了行政夹克 #全球创作者计划  #零基础看懂全球",
+        "likes": "5.6万",
+        "like_value": 56000,
+        "keyword": "时事",
+        "author": ""
+      },
+      {
+        "title": "未点赞，喜欢7556，按钮",
+        "likes": "5.6万",
+        "like_value": 56000,
+        "keyword": "时事",
+        "author": ""
+      }
+    ],
+    "keywords": [
+      "时事"
+    ],
+    "attempts": [
+      {
+        "keyword": "时事",
+        "state": "ok",
+        "items": 4
+      }
+    ],
+    "screenshot": "/Users/zhangjiangtao/.mobile-reservation-assist/screenshots/douyin_scout_20261124_211906.png",
+    "note": "已侦察 4 条爆款"
+  },
+  "note": "已侦察 4 条爆款",
+  "driver": "u2",
+  "items": [
+    {
+      "title": "黄仁勋重返英伟达，英伟达股价应声暴涨30%。 #全球创作者计划#零基础看懂全球#来抖音精选App看天下事#黄仁勋",
+      "likes": "5.6万",
+      "like_value": 56000,
+      "keyword": "时事",
+      "author": ""
+    },
+    {
+      "title": "未点赞，喜欢5.6万，按钮",
+      "likes": "5.6万",
+      "like_value": 56000,
+      "keyword": "时事",
+      "author": ""
+    },
+    {
+      "title": "黄仁勋11天后“王者归来”，他把黑色皮衣换成了行政夹克 #全球创作者计划  #零基础看懂全球",
+      "likes": "5.6万",
+      "like_value": 56000,
+      "keyword": "时事",
+      "author": ""
+    },
+    {
+      "title": "未点赞，喜欢7556，按钮",
+      "likes": "5.6万",
+      "like_value": 56000,
+      "keyword": "时事",
+      "author": ""
+    }
+  ],
+  "interactions": [],
+  "scout_path": "/Users/zhangjiangtao/.mobile-reservation-assist/notes/douyin_scout_20261124_211907.json"
+}

@@ -1,0 +1,86 @@
+{
+  "state": "done",
+  "detail": {
+    "adapter": "douyin",
+    "mode": "scout",
+    "steps": [
+      {
+        "action": "douyin_open",
+        "ok": true,
+        "note": "com.ss.android.ugc.aweme"
+      },
+      {
+        "action": "douyin_scout",
+        "ok": true,
+        "note": "时事：3 条"
+      },
+      {
+        "action": "douyin_scout_done",
+        "ok": true,
+        "note": "已侦察 3 条爆款"
+      }
+    ],
+    "items": [
+      {
+        "title": "黄仁勋重返英伟达，英伟达股价应声暴涨30%。 #全球创作者计划#零基础看懂全球#来抖音精选App看天下事#黄仁勋",
+        "likes": "5.7万",
+        "like_value": 57000,
+        "keyword": "时事",
+        "author": ""
+      },
+      {
+        "title": "未点赞，喜欢5.7万，按钮",
+        "likes": "5.7万",
+        "like_value": 57000,
+        "keyword": "时事",
+        "author": ""
+      },
+      {
+        "title": "未点赞，喜欢4.1万，按钮",
+        "likes": "5.7万",
+        "like_value": 57000,
+        "keyword": "时事",
+        "author": ""
+      }
+    ],
+    "keywords": [
+      "时事"
+    ],
+    "attempts": [
+      {
+        "keyword": "时事",
+        "state": "ok",
+        "items": 3
+      }
+    ],
+    "screenshot": "/Users/zhangjiangtao/.mobile-reservation-assist/screenshots/douyin_scout_20261124_213003.png",
+    "note": "已侦察 3 条爆款"
+  },
+  "note": "已侦察 3 条爆款",
+  "driver": "u2",
+  "items": [
+    {
+      "title": "黄仁勋重返英伟达，英伟达股价应声暴涨30%。 #全球创作者计划#零基础看懂全球#来抖音精选App看天下事#黄仁勋",
+      "likes": "5.7万",
+      "like_value": 57000,
+      "keyword": "时事",
+      "author": ""
+    },
+    {
+      "title": "未点赞，喜欢5.7万，按钮",
+      "likes": "5.7万",
+      "like_value": 57000,
+      "keyword": "时事",
+      "author": ""
+    },
+    {
+      "title": "未点赞，喜欢4.1万，按钮",
+      "likes": "5.7万",
+      "like_value": 57000,
+      "keyword": "时事",
+      "author": ""
+    }
+  ],
+  "interactions": [],
+  "scout_path": "/Users/zhangjiangtao/.mobile-reservation-assist/notes/douyin_scout_20261124_213004.json"
+}

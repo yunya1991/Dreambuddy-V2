@@ -1,0 +1,72 @@
+{
+  "state": "done",
+  "detail": {
+    "adapter": "douyin",
+    "mode": "scout",
+    "steps": [
+      {
+        "action": "douyin_open",
+        "ok": true,
+        "note": "com.ss.android.ugc.aweme"
+      },
+      {
+        "action": "douyin_scout",
+        "ok": true,
+        "note": "经济：2 条"
+      },
+      {
+        "action": "douyin_scout_done",
+        "ok": true,
+        "note": "已侦察 2 条爆款"
+      }
+    ],
+    "items": [
+      {
+        "title": "2027经济会驶向何方？盘点影响2027经济走向的大事件！  #唐子棋 #财经 #燃起来了大国重器 #真才实学计划#零基础看懂全球",
+        "likes": "4.5万",
+        "like_value": 45000,
+        "keyword": "经济",
+        "author": ""
+      },
+      {
+        "title": "10 月份经济数据，相当撕裂 宏观数据和民众体感存在差距#财经 #宏观经济 #中小企业 #居民收入 #宣德内参",
+        "likes": "6304",
+        "like_value": 6304,
+        "keyword": "经济",
+        "author": ""
+      }
+    ],
+    "keywords": [
+      "经济"
+    ],
+    "attempts": [
+      {
+        "keyword": "经济",
+        "state": "ok",
+        "items": 2
+      }
+    ],
+    "screenshot": "/Users/zhangjiangtao/.mobile-reservation-assist/screenshots/douyin_scout_20261124_220119.png",
+    "note": "已侦察 2 条爆款"
+  },
+  "note": "已侦察 2 条爆款",
+  "driver": "u2",
+  "items": [
+    {
+      "title": "2027经济会驶向何方？盘点影响2027经济走向的大事件！  #唐子棋 #财经 #燃起来了大国重器 #真才实学计划#零基础看懂全球",
+      "likes": "4.5万",
+      "like_value": 45000,
+      "keyword": "经济",
+      "author": ""
+    },
+    {
+      "title": "10 月份经济数据，相当撕裂 宏观数据和民众体感存在差距#财经 #宏观经济 #中小企业 #居民收入 #宣德内参",
+      "likes": "6304",
+      "like_value": 6304,
+      "keyword": "经济",
+      "author": ""
+    }
+  ],
+  "interactions": [],
+  "scout_path": "/Users/zhangjiangtao/.mobile-reservation-assist/notes/douyin_scout_20261124_220120.json"
+}
