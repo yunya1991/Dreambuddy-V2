@@ -170,6 +170,44 @@ def test_kill_switch_falls_back_to_legacy(tmp_path, monkeypatch):
     assert state["components"]["arbiter"]["killed"] is True
 
 
+def test_live_never_lifts_legacy_block_when_no_proposals(tmp_path, monkeypatch):
+    monkeypatch.setenv("EVENT_ARBITER_MODE", "live")
+    monkeypatch.setenv("EVENT_ARBITER_ALLOW_LIVE", "1")
+
+    import event_driven.event_gate_runner as runner_mod
+
+    monkeypatch.setattr(runner_mod, "build_proposals", lambda *a, **k: [])
+    runner = _runner(tmp_path)
+    state = runner.update(_track(), now=NOW)
+    assert state["open_block"]["mode"] == "long"  # legacy 封锁不被解除
+    assert state["components"]["arbiter"]["legacy_guarded"] is True
+
+
+def test_live_does_not_downgrade_legacy_both(tmp_path, monkeypatch):
+    monkeypatch.setenv("EVENT_ARBITER_MODE", "live")
+    monkeypatch.setenv("EVENT_ARBITER_ALLOW_LIVE", "1")
+
+    import event_driven.event_gate_runner as runner_mod
+
+    monkeypatch.setattr(runner_mod, "build_proposals", lambda *a, **k: [])
+    runner = EventGateRunner(
+        tmp_path / "event_veto_state.json",
+        mode="live",
+        macro_provider=lambda now=None: _payload(mode="both"),
+    )
+    state = runner.update(_track(), now=NOW)
+    assert state["open_block"]["mode"] == "both"
+    assert state["components"]["arbiter"]["legacy_guarded"] is True
+
+
+def test_legacy_direction_conflict_freezes_both(tmp_path):
+    runner = _runner(tmp_path)
+    block, guarded = runner._guard_legacy_block({"mode": "short"}, {"mode": "long"}, "A1")
+    assert guarded is True
+    assert block["mode"] == "both"
+    assert block["reason"] == "legacy_direction_conflict"
+
+
 def test_arbiter_exception_fails_open(tmp_path, monkeypatch):
     monkeypatch.setenv("EVENT_ARBITER_MODE", "live")
     monkeypatch.setenv("EVENT_ARBITER_ALLOW_LIVE", "1")

@@ -923,7 +923,13 @@ class EventGateRunner:
         live = self.arbiter_mode == "live" and self.arbiter_allow_live
         if self.arbiter_mode == "live" and not self.arbiter_allow_live:
             component["reason"] = "live_blocked_by_flag"
-        new_block = self._block_from_decision(decision, audit_id) if live else legacy_open_block
+        guarded = False
+        if live:
+            new_block, guarded = self._guard_legacy_block(
+                self._block_from_decision(decision, audit_id), legacy_open_block
+            )
+        else:
+            new_block = legacy_open_block
         component.update(
             {
                 "decision": decision,
@@ -931,10 +937,49 @@ class EventGateRunner:
                 "asset_impacts": impacts,
                 "open_block": new_block,
                 "applied": live,
+                "legacy_guarded": guarded,
             }
         )
         self._write_arbiter_labels(component, moment, audit_id=audit_id, applied=live)
         return {"applied": live, "open_block": new_block, "component": component}
+
+    def _guard_legacy_block(
+        self, new_block: dict, legacy: dict, audit_id: str = ""
+    ) -> tuple[dict, bool]:
+        """live 下裁决器只能加严/细化，不得解除 legacy 封锁（安全护栏）。"""
+        legacy_mode = str(legacy.get("mode") or "none")
+        new_mode = str(new_block.get("mode") or "none")
+        if legacy_mode not in ("both", "long", "short"):
+            return new_block, False
+        if new_mode == "none":
+            return {
+                **legacy,
+                "reason": legacy.get("reason") or "legacy_kept",
+                "guarded_by": "legacy",
+            }, True
+        if legacy_mode == "both" and new_mode != "both":
+            return {
+                **legacy,
+                "reason": "legacy_both_kept",
+                "guarded_by": "legacy",
+            }, True
+        if (
+            legacy_mode in ("long", "short")
+            and new_mode in ("long", "short")
+            and new_mode != legacy_mode
+        ):
+            merged = {
+                **legacy,
+                "mode": "both",
+                "reason": "legacy_direction_conflict",
+                "buckets": legacy.get("buckets") or new_block.get("buckets") or [],
+                "guarded_by": "legacy",
+                "decision_id": self._decision_id(
+                    audit_id, "", "both", "legacy_direction_conflict", legacy.get("expires_at")
+                ),
+            }
+            return merged, True
+        return new_block, False
 
     def _block_from_decision(self, decision: dict, audit_id: str) -> dict:
         """把裁决结果转成 VetoState.open_block（支持 by_bucket）。"""
@@ -1029,6 +1074,8 @@ class EventGateRunner:
             "applied": bool(applied),
             "killed": bool(killed),
             "error": error,
+            "legacy_guarded": bool(component.get("legacy_guarded")),
+            "final_mode": str((component.get("open_block") or {}).get("mode") or "none"),
         }
         rows: list[dict] = []
         if by_bucket:
