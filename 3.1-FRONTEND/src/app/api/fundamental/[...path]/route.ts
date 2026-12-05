@@ -17,9 +17,12 @@ export const revalidate = 60; // 60秒缓存
 // 所有 /api/fundamental/** 子路径统一走本地 aggregator (替代原 9094 反代)
 async function runAggregator(): Promise<any> {
   const scriptPath = path.join(process.cwd(), 'scripts', 'fundamental_snapshot.py');
+  // 云端冷启动聚合脚本实测约 15.7s，原 15s 超时会间歇性杀进程导致 503；
+  // 放宽到 60s（结果有 60s 缓存，仅冷启动付此代价）
   const { stdout } = await execFileAsync('python3', [scriptPath], {
     maxBuffer: 10 * 1024 * 1024,
-    timeout: 15000,
+    timeout: 60000,
+    killSignal: 'SIGKILL',
   });
   return JSON.parse(stdout.trim());
 }
