@@ -180,8 +180,8 @@ def test_write_connects_collected():
     learner_src = LEARNER_PATH.read_text(encoding="utf-8")
     macro_src = MACRO_PATH.read_text(encoding="utf-8")
     backfill_src = BACKFILL_PATH.read_text(encoding="utf-8")
-    # 收编容器：18 处固定（2 内部工厂 + 2 持久/自动提交工厂 + 11 助手 legacy 内联 + 3 第四批既有）
-    assert port_src.count(direct) == 18
+    # 收编容器：19 处固定（2 内部工厂 + 2 持久/自动提交工厂 + 11 助手 legacy 内联 + 3 第四批既有 + 1 交易身份迁移）
+    assert port_src.count(direct) == 19
     # learner 直连清零（第八批聚合读已收编），模块级 import sqlite3 已删除
     assert learner_src.count(direct) == 0
     assert "import sqlite3" not in learner_src
