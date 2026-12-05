@@ -33,9 +33,10 @@ async function runOverview(symbols: string[], history: number): Promise<any> {
   return JSON.parse(lines[lines.length - 1] || '{}');
 }
 
-// 进程内 60s 缓存（按资产池分键）；失败结果不缓存，避免粘住故障
+// 进程内 60s 缓存（按资产池分键）+ 同 key 进行中请求合并；失败结果不缓存。
 const CACHE_TTL_MS = 60_000;
 const cache = new Map<string, { at: number; data: any }>();
+const inFlight = new Map<string, Promise<any>>();
 
 export async function GET(request: NextRequest) {
   const symbols = normalizeSymbols(request.nextUrl.searchParams.get('symbols'));
@@ -47,12 +48,18 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(hit.data);
   }
 
+  let pending = inFlight.get(cacheKey);
+  if (!pending) {
+    pending = runOverview(symbols, history);
+    inFlight.set(cacheKey, pending);
+  }
+
   try {
-    const data = await runOverview(symbols, history);
+    const data = await pending;
     if (data?.ok) cache.set(cacheKey, { at: Date.now(), data });
     return NextResponse.json(data);
   } catch (err: any) {
-    // FAIL-OPEN：前端降级为空态，不伪造图
+    // FAIL-OPEN：前端显式降级，不伪造图
     return NextResponse.json(
       {
         ok: false,
@@ -63,5 +70,7 @@ export async function GET(request: NextRequest) {
       },
       { status: 503 },
     );
+  } finally {
+    if (inFlight.get(cacheKey) === pending) inFlight.delete(cacheKey);
   }
 }

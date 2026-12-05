@@ -1,3 +1,5 @@
+export {};
+
 const mockExecFile = jest.fn();
 
 jest.mock('child_process', () => ({
@@ -54,5 +56,46 @@ describe('GET /api/visual/overview Python 解释器', () => {
 
   it('环境变量均缺失时回退 python3', async () => {
     await expect(runOverview({})).resolves.toBe('python3');
+  });
+});
+
+describe('GET /api/visual/overview 请求合并', () => {
+  function request() {
+    return { nextUrl: { searchParams: { get: () => null } } } as any;
+  }
+
+  beforeEach(() => {
+    jest.resetModules();
+    mockExecFile.mockReset();
+  });
+
+  it('相同参数的进行中请求只启动一个 Python 子进程', async () => {
+    const resolvers: Array<(value: { stdout: string }) => void> = [];
+    mockExecFile.mockImplementation(
+      () => new Promise((resolve) => {
+        resolvers.push(resolve);
+      }),
+    );
+    const { GET } = require('./route') as typeof import('./route');
+
+    const pending = Promise.all([GET(request()), GET(request())]);
+    resolvers.forEach((resolve) => resolve({ stdout: '{"ok":true,"visuals":[],"recommended":[]}' }));
+    await pending;
+
+    expect(mockExecFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('失败不缓存，后续请求可以重试', async () => {
+    mockExecFile
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce({ stdout: '{"ok":true,"visuals":[],"recommended":[]}' });
+    const { GET } = require('./route') as typeof import('./route');
+
+    const failed = await GET(request());
+    const retried = await GET(request());
+
+    expect(failed.status).toBe(503);
+    expect(retried.status).toBe(200);
+    expect(mockExecFile).toHaveBeenCalledTimes(2);
   });
 });

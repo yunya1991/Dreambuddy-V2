@@ -108,6 +108,15 @@ function syntheticState(row: LightRow | undefined, litPct = 0.7, warmPct = 0.4):
   return 'dim';
 }
 
+async function parseOverviewResponse(response: Response): Promise<VisualOverview> {
+  const payload = (await response.json()) as VisualOverview;
+  if (!response.ok || !payload.ok) {
+    const detail = payload.error || 'overview_failed';
+    throw new Error(response.ok ? detail : `HTTP ${response.status}: ${detail}`);
+  }
+  return payload;
+}
+
 function Panel({
   title,
   sub,
@@ -159,7 +168,7 @@ export function TechnicalChartBoard({ embedded = false }: { embedded?: boolean }
     let alive = true;
     setLoading(true);
     fetch('/api/visual/overview', { cache: 'no-store' })
-      .then(async (response) => (await response.json()) as VisualOverview)
+      .then(parseOverviewResponse)
       .then((payload) => {
         if (alive) setOverview(payload);
       })
@@ -204,7 +213,7 @@ export function TechnicalChartBoard({ embedded = false }: { embedded?: boolean }
     setHistoryLoading(true);
     setHistoryError('');
     fetch('/api/visual/overview?history=24', { cache: 'no-store' })
-      .then(async (response) => (await response.json()) as VisualOverview)
+      .then(parseOverviewResponse)
       .then((payload) => {
         const history = payload.lights?.history ?? [];
         setPersistence(payload.lights?.persistence ?? null);

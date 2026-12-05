@@ -10,9 +10,10 @@ export const dynamic = 'force-dynamic';
 
 const CACHE_TTL_MS = 60_000;
 const cache = new Map<string, { at: number; data: any }>();
+const inFlight = new Map<string, Promise<any>>();
 
 // 「数据研究」五子页只读聚合：注册表 / 预注册空间 / 算法分类 / 关联图案。
-// 前端零重算，数值全部来自脚本投影；脚本 FAIL-OPEN，这里只做超时与缓存。
+// 前端零重算，数值全部来自脚本投影；脚本 FAIL-OPEN，这里只做超时、缓存与并发合并。
 export async function GET(request: NextRequest) {
   const top = Math.max(1, Math.min(Number(request.nextUrl.searchParams.get('top')) || 12, 50));
   const target = (request.nextUrl.searchParams.get('target') || '')
@@ -29,21 +30,27 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(hit.data);
   }
 
-  const pythonBin = process.env.COGNITIVE_PYTHON || process.env.PYTHON || 'python3';
-  const scriptPath = path.join(process.cwd(), 'scripts', 'visual_research.py');
-
-  try {
+  let pending = inFlight.get(cacheKey);
+  if (!pending) {
+    const pythonBin = process.env.COGNITIVE_PYTHON || process.env.PYTHON || 'python3';
+    const scriptPath = path.join(process.cwd(), 'scripts', 'visual_research.py');
     const args = [scriptPath, '--top', String(top)];
     if (target) args.push('--target', target, '--horizon', String(horizon));
-    const { stdout } = await execFileAsync(pythonBin, args, {
+    pending = execFileAsync(pythonBin, args, {
       maxBuffer: 20 * 1024 * 1024,
       timeout: 20000,
+    }).then(({ stdout }) => {
+      const lines = stdout
+        .trim()
+        .split('\n')
+        .filter((line: string) => line.trim().startsWith('{'));
+      return JSON.parse(lines[lines.length - 1] || '{"ok":false,"degraded":true}');
     });
-    const lines = stdout
-      .trim()
-      .split('\n')
-      .filter((line: string) => line.trim().startsWith('{'));
-    const data = JSON.parse(lines[lines.length - 1] || '{"ok":false,"degraded":true}');
+    inFlight.set(cacheKey, pending);
+  }
+
+  try {
+    const data = await pending;
     if (data?.ok) cache.set(cacheKey, { at: Date.now(), data });
     return NextResponse.json(data);
   } catch (err: any) {
@@ -57,5 +64,7 @@ export async function GET(request: NextRequest) {
       },
       { status: 503 },
     );
+  } finally {
+    if (inFlight.get(cacheKey) === pending) inFlight.delete(cacheKey);
   }
 }

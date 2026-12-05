@@ -1101,8 +1101,8 @@ def main():
                 "capability": "D-A04",
             },
             "as_of": as_of,
+            "panel_metrics": panel_metrics,
         },
-        "panel_metrics": panel_metrics,
         "recommended": _recommend(visuals, blocks, list(series), base, unavailable),
         "degraded": bool(unavailable)
         or any((envelope or {}).get("ok") is False for envelope in envelopes.values()),
