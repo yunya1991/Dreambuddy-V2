@@ -15,6 +15,11 @@ v3 修复（2026-10-27）：只上报最新报告期记录。历史记录已入�
 幂等），全量上报会因最老记录超过 Silver 门禁 48h 新鲜度阈值导致整批被
 拦截（EMPTY_RESULT 告警，2026-10-26 22:24 实测拦截）。
 
+v4（2026-12-05）：支持大宗商品 COT。`market` 参数从 bitcoin 扩展到
+gold/silver/copper/wti/natgas，覆盖 40 资产池的 XAU/XAG/XCU/CL/NG。
+各商品的主合约名/交易所/子类前缀见 `_MARKETS`（2026-12-05 实测
+publicreporting Socrata 数据集最新报告期可取）。
+
 fail-open：网络/HTTP 异常返回空列表，不抛异常。
 """
 
@@ -29,6 +34,47 @@ from data_center.collectors._base import BaseCollector
 from data_center.core.contract import DataRecord, validate_record
 
 _CFTC_API = "https://publicreporting.cftc.gov/resource/6dca-aqww.json"
+
+# 商品 → CFTC 主合约配置。contract/exchange 用于从同 commodity 的多个合约中
+# 精确挑出主合约（如 GOLD 排除 MICRO GOLD；天然气的 NYMEX 主合约为 NAT GAS NYME）。
+_MARKETS: dict[str, dict] = {
+    "bitcoin": {
+        "commodity": "BITCOIN",
+        "contract": "BITCOIN",
+        "exchange": "CHICAGO MERCANTILE",
+        "sub_category": "BTC_FUTURES_CME",
+    },
+    "gold": {
+        "commodity": "GOLD",
+        "contract": "GOLD",
+        "exchange": "COMMODITY EXCHANGE",
+        "sub_category": "GOLD_FUTURES_COMEX",
+    },
+    "silver": {
+        "commodity": "SILVER",
+        "contract": "SILVER",
+        "exchange": "COMMODITY EXCHANGE",
+        "sub_category": "SILVER_FUTURES_COMEX",
+    },
+    "copper": {
+        "commodity": "COPPER",
+        "contract": "COPPER- #1",
+        "exchange": "COMMODITY EXCHANGE",
+        "sub_category": "COPPER_FUTURES_COMEX",
+    },
+    "wti": {
+        "commodity": "CRUDE OIL",
+        "contract": "WTI FINANCIAL CRUDE OIL",
+        "exchange": "NEW YORK MERCANTILE",
+        "sub_category": "WTI_CRUDE_FUTURES_NYMEX",
+    },
+    "natgas": {
+        "commodity": "NATURAL GAS",
+        "contract": "NAT GAS NYME",
+        "exchange": "NEW YORK MERCANTILE",
+        "sub_category": "NAT_GAS_FUTURES_NYMEX",
+    },
+}
 
 
 def _now_iso() -> str:
@@ -45,22 +91,25 @@ class CftcCotCollector(BaseCollector):
         return True  # 公开数据
 
     def fetch(self, params: dict) -> list[DataRecord]:
-        market = params.get("market", "bitcoin")
+        market = str(params.get("market", "bitcoin")).lower()
+        cfg = _MARKETS.get(market)
+        if cfg is None:
+            return []
         limit = int(params.get("limit", 60))
         try:
-            rows = self._fetch_rows(limit)
+            rows = self._fetch_rows(limit, cfg["commodity"])
         except Exception:
             return []  # fail-open
         if not rows:
             return []
-        return self._build_records(rows, market)
+        return self._build_records(rows, market, cfg)
 
     @staticmethod
-    def _fetch_rows(limit: int) -> list[dict]:
+    def _fetch_rows(limit: int, commodity: str) -> list[dict]:
         query = urllib.parse.urlencode(
             {
                 "$limit": limit,
-                "commodity_name": "BITCOIN",
+                "commodity_name": commodity,
                 "$order": "report_date_as_yyyy_mm_dd DESC",
             }
         )
@@ -70,22 +119,28 @@ class CftcCotCollector(BaseCollector):
             return json.load(resp)
 
     @staticmethod
-    def _build_records(rows: list[dict], market: str) -> list[DataRecord]:
-        # 主合约：CHICAGO MERCANTILE 的 BITCOIN（非 Nano/Micro）
-        cme = [
+    def _build_records(rows: list[dict], market: str, cfg: dict) -> list[DataRecord]:
+        # 主合约：按交易所 + 合约名精确匹配（排除 Nano/Micro/其他交易所同类品种）
+        exchange = str(cfg["exchange"]).upper()
+        contract = str(cfg["contract"]).strip().upper()
+        main_rows = [
             r
             for r in rows
-            if "CHICAGO MERCANTILE" in r.get("market_and_exchange_names", "")
-            and r.get("contract_market_name", "").strip() == "BITCOIN"
+            if exchange in (r.get("market_and_exchange_names") or "").upper()
+            and (r.get("contract_market_name") or "").strip().upper() == contract
         ]
         # v3：只上报最新报告期记录，避免历史记录触发新鲜度门禁整批拦截
-        dates = [d for d in ((r.get("report_date_as_yyyy_mm_dd") or "")[:10] for r in cme) if d]
+        dates = [
+            d for d in ((r.get("report_date_as_yyyy_mm_dd") or "")[:10] for r in main_rows) if d
+        ]
         if not dates:
             return []
         latest_date = max(dates)
-        cme = [r for r in cme if (r.get("report_date_as_yyyy_mm_dd") or "")[:10] == latest_date]
+        main_rows = [
+            r for r in main_rows if (r.get("report_date_as_yyyy_mm_dd") or "")[:10] == latest_date
+        ]
         recs: list[DataRecord] = []
-        for r in cme:
+        for r in main_rows:
             date_str = (r.get("report_date_as_yyyy_mm_dd") or "")[:10]
             if not date_str:
                 continue
@@ -102,9 +157,10 @@ class CftcCotCollector(BaseCollector):
             rec = DataRecord(
                 source="cftc",
                 category="finance",
-                sub_category="BTC_FUTURES_CME",
+                sub_category=cfg["sub_category"],
                 timestamp=ts_iso,
                 metrics={
+                    "market": market,
                     "noncomm_long": noncomm_long,
                     "noncomm_short": noncomm_short,
                     "noncomm_net": noncomm_long - noncomm_short,

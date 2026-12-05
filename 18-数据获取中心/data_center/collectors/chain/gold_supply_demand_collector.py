@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import calendar
 from datetime import datetime, timezone
 
 import requests
@@ -62,10 +63,16 @@ class GoldSupplyDemandCollector(BaseCollector):
 
         # 汇总关键指标
         metrics = self._aggregate(data, quarter, year)
+        # 契约只允许 number/string：剔除缺失项（None），并补季度末日期用于幂等去重
+        metrics = {k: v for k, v in metrics.items() if v is not None}
+        if not any(isinstance(v, (int, float)) for v in metrics.values()):
+            return []
+        last_month = quarter * 3
+        metrics["date"] = f"{year}-{last_month:02d}-{calendar.monthrange(year, last_month)[1]:02d}"
 
         rec = DataRecord(
             source="gold_supply_demand",
-            category="chain",
+            category="finance",
             sub_category=f"q{quarter}_{year}",
             timestamp=datetime.now(timezone.utc).astimezone().isoformat(),
             metrics=metrics,

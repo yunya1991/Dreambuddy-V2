@@ -19,6 +19,10 @@ from data_center.collectors._base import BaseCollector
 from data_center.core.contract import DataRecord, validate_record
 
 FARSIDE_URL = "https://farside.co.uk/bitcoin-etf-flow-all-data/"
+FARSIDE_ETH_URL = "https://farside.co.uk/ethereum-etf-flow-all-data/"
+
+# 非 BTC 资产的 sub_category 独立命名，避免覆盖 BTC 的 etf_flow 序列
+_SUB_CATEGORY_BY_ASSET = {"BTC": "etf_flow"}
 
 
 def _now_iso() -> str:
@@ -26,7 +30,7 @@ def _now_iso() -> str:
 
 
 class EtfFlowCollector(BaseCollector):
-    """Bitcoin ETF 每日净流入/流出采集器。"""
+    """现货 ETF 每日净流入/流出采集器（默认 BTC，可用 asset/url 扩展 ETH）。"""
 
     source = "etf_flow"
     category = "finance"
@@ -35,14 +39,15 @@ class EtfFlowCollector(BaseCollector):
         return True  # 免费 HTML 页面
 
     def fetch(self, params: dict) -> list[DataRecord]:
-        url = params.get("url", FARSIDE_URL)
+        asset = str(params.get("asset", "BTC")).upper()
+        url = params.get("url", FARSIDE_ETH_URL if asset == "ETH" else FARSIDE_URL)
         html = self._fetch_html(url)
         if not html:
             return []
         items = self._parse_html(html)
         if not items:
             return []
-        return self._build_records(items)
+        return self._build_records(items, asset)
 
     def _fetch_html(self, url: str) -> str:
         """用 ScraplingEngine stealthy mode 绕过 Cloudflare 抓取 HTML。"""
@@ -78,48 +83,68 @@ class EtfFlowCollector(BaseCollector):
             return []
 
         sel = Selector(text=html)
-        table = sel.css("table")
-        if not table:
+        tables = sel.css("table")
+        if not tables:
             return []
 
-        # 提取表头（发行商名称）— farside 文本嵌套在 <span class="tabletext"> 中
-        headers = table.css("th *::text").getall()
+        # farside 页面可能同时含汇总表与明细表：取行数最多的一张，避免表头/数据错位
+        # （历史 bug：跨表取 th 再按行取 td，导致 per-issuer 数值错列、大量假 0）
+        table = max(tables, key=lambda t: len(t.css("tr")))
+        rows = table.css("tr")
+        if len(rows) < 2:
+            return []
+
+        def _cells(row) -> list[str]:
+            out: list[str] = []
+            for cell in row.css("th, td"):
+                text = "".join(cell.css("*::text").getall()).strip()
+                if not text:
+                    text = "".join(cell.css("::text").getall()).strip()
+                out.append(text)
+            return out
+
+        headers = _cells(rows[0])
         if not headers:
-            headers = table.css("th::text").getall()
-        # 清理表头
-        headers = [h.strip() for h in headers if h.strip()]
+            return []
 
         # 提取数据行
         items: list[dict] = []
-        for row in table.css("tr"):
-            # 用 *::text 捕获嵌套 span 中的文本
-            cells_raw = row.css("td")
-            if len(cells_raw) < 3:
-                continue
-            cells = []
-            for cell in cells_raw:
-                text = "".join(cell.css("*::text").getall()).strip()
-                cells.append(text)
-
-            date_str = cells[0]
-            if not date_str or date_str.lower() in ("total", "sum"):
+        for row in rows[1:]:
+            cells = _cells(row)
+            if len(cells) < 2:
                 continue
 
-            # 每列对应一个发行商
+            date_str = cells[0].strip()
+            if not date_str or date_str.lower() in ("total", "sum", "average", "date"):
+                continue
+
+            # 每列对应一个发行商；跳过非发行商列（Date/Total/Sum）
             flows: dict[str, float] = {}
             for i, val in enumerate(cells[1:], 1):
-                header = headers[i] if i < len(headers) else f"col_{i}"
-                val = val.strip().replace(",", "")
-                try:
-                    flows[header] = float(val)
-                except (ValueError, TypeError):
-                    flows[header] = 0.0
+                header = headers[i].strip() if i < len(headers) else f"col_{i}"
+                if not header or header.lower() in ("date", "total", "sum", "average"):
+                    continue
+                num = self._to_float(val)
+                if num is not None:
+                    flows[header] = num
 
-            items.append({"date": date_str, **flows})
+            if flows:
+                items.append({"date": date_str, **flows})
 
         return items
 
-    def _build_records(self, items: list[dict]) -> list[DataRecord]:
+    @staticmethod
+    def _to_float(text: str) -> float | None:
+        """farside 表格数值解析：'-' 视为 0 流量，空/非数字返回 None。"""
+        raw = str(text or "").strip().replace(",", "")
+        if raw in ("", "-", "—", "n/a", "N/A"):
+            return 0.0 if raw == "-" else None
+        try:
+            return float(raw)
+        except (ValueError, TypeError):
+            return None
+
+    def _build_records(self, items: list[dict], asset: str = "BTC") -> list[DataRecord]:
         if not items:
             return []
 
@@ -127,8 +152,19 @@ class EtfFlowCollector(BaseCollector):
         recent = items[-30:]
         ts = _now_iso()
 
-        # 最新一天数据作为 metrics
-        latest = recent[-1]
+        # 末尾行可能是尚未更新的全 0 行：取最近一条有实际流量的行
+        latest = next(
+            (
+                item
+                for item in reversed(recent)
+                if any(
+                    isinstance(v, (int, float)) and abs(v) > 1e-9
+                    for k, v in item.items()
+                    if k != "date"
+                )
+            ),
+            recent[-1],
+        )
         total_flow = sum(
             v for k, v in latest.items() if k != "date" and isinstance(v, (int, float))
         )
@@ -147,21 +183,30 @@ class EtfFlowCollector(BaseCollector):
                 }
             )
 
+        sub_category = _SUB_CATEGORY_BY_ASSET.get(asset, f"etf_flow_{asset.lower()}")
+        metrics: dict[str, float | str] = {
+            "asset": asset,
+            "date": latest["date"],
+            "latest_total_flow": total_flow,
+            "total_flow": total_flow,  # 54 series_catalog 期望的字段名
+            "total_net_flow": total_flow,
+            "record_count": len(recent),
+            **{k: v for k, v in latest.items() if k != "date"},
+        }
+        if asset == "BTC":
+            metrics["latest_total_flow_btc"] = total_flow
+
         rec = DataRecord(
             source="etf_flow",
             category="finance",
-            sub_category="etf_flow",
+            sub_category=sub_category,
             timestamp=ts,
-            metrics={
-                "latest_date": latest["date"],
-                "latest_total_flow_btc": total_flow,
-                "total_net_flow": total_flow,  # 下游 query_etf_flow 期望的字段名
-                "record_count": len(recent),
-            },
+            metrics=metrics,
             events=[],
             timeseries=ts_list,
             raw={
                 "source": "farside.co.uk",
+                "asset": asset,
                 "latest": latest,
             },
         )

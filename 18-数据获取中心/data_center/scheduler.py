@@ -185,6 +185,7 @@ class CollectionScheduler:
         gen_script = repo / "39-金融语义蒸馏系统" / "scripts" / "gen_semantic_events.py"
         sync_script = repo / "19-数据访问层" / "scripts" / "sync_events_to_dal.py"
         next_slow = 0.0
+        next_official = 0.0
         while not self._stop_flag.is_set():
             try:
                 if jitter > 0:
@@ -243,6 +244,36 @@ class CollectionScheduler:
                         "crypto events collect rc=%s %s",
                         cv.returncode,
                         (cv.stderr or cv.stdout).strip()[-200:],
+                    )
+                # 官方源事件（SEC EDGAR 财报/重大事项）：默认 6h 一轮，独立于快讯节奏。
+                # env DC_ENABLE_OFFICIAL_EVENTS=0 可关闭；DC_OFFICIAL_EVENTS_INTERVAL_SEC 可调频。
+                if (
+                    os.environ.get("DC_ENABLE_OFFICIAL_EVENTS", "1") == "1"
+                    and time.time() >= next_official
+                ):
+                    official_cmd = [
+                        sys.executable,
+                        "-m",
+                        "data_center.cli.collect_events",
+                        "--source",
+                        "sec_edgar",
+                        "--days",
+                        os.environ.get("DC_SEC_EDGAR_DAYS", "3"),
+                    ]
+                    ov = subprocess.run(
+                        official_cmd,
+                        cwd=str(root),
+                        capture_output=True,
+                        text=True,
+                        timeout=600,
+                    )
+                    log.info(
+                        "official events collect rc=%s %s",
+                        ov.returncode,
+                        (ov.stderr or ov.stdout).strip()[-200:],
+                    )
+                    next_official = time.time() + int(
+                        os.environ.get("DC_OFFICIAL_EVENTS_INTERVAL_SEC", "21600")
                     )
                 if gen_script.is_file():
                     gen = subprocess.run(
@@ -467,6 +498,19 @@ class CollectionScheduler:
                     source="fred",
                     params={"series": s},
                     interval_sec=3600,
+                )
+            )
+        # ── 大宗商品库存（周频，FRED/EIA 周度库存序列）──
+        #    WCESTUS1 原油库存（不含战略储备）/ WGTSTUS1 汽油库存
+        #    40 能源类（CL/BZ/NG）与工业金属的库存周期输入
+        for s in ("WCESTUS1", "WGTSTUS1"):
+            tasks.append(
+                CollectionTask(
+                    name=f"fred_{s.lower()}",
+                    category="macro",
+                    source="fred",
+                    params={"series": s},
+                    interval_sec=21600,  # 6h
                 )
             )
         # ── finance/yfinance 跨市场标的（15min）──
@@ -835,6 +879,31 @@ class CollectionScheduler:
                 interval_sec=7200,  # 2h
             )
         )
+        # ── finance/etf_flow ETH（2h，farside Ethereum 现货 ETF 净流入）──
+        #    与 BTC 同源同解析，sub_category=etf_flow_eth 独立存序列
+        tasks.append(
+            CollectionTask(
+                name="etf_flow_eth",
+                category="finance",
+                source="etf_flow",
+                params={
+                    "url": "https://farside.co.uk/ethereum-etf-flow-all-data/",
+                    "asset": "ETH",
+                },
+                interval_sec=7200,
+            )
+        )
+        # ── finance/gold_supply_demand（24h，WGC 季度黄金供需）──
+        #    供应端/央行购金/ETF 持仓等，服务贵金属大类基本面
+        tasks.append(
+            CollectionTask(
+                name="gold_supply_demand",
+                category="finance",
+                source="gold_supply_demand",
+                params={},
+                interval_sec=86400,
+            )
+        )
         # ── 🆕 P1 数据源补全 ──────────────────────────────────────────
         #    补齐期权/机构持仓/稳定币深度/增强情绪/ETH链上
         # ── chain/deribit（15min，期权数据）
@@ -859,6 +928,18 @@ class CollectionScheduler:
                 interval_sec=86400,  # 24h
             )
         )
+        # ── finance/cftc_cot 大宗商品（24h，CFTC Socrata 公共 API）──
+        #    覆盖 40 资产池：XAU/XAG/XCU/CL/NG 的机构持仓定位
+        for market in ("gold", "silver", "copper", "wti", "natgas"):
+            tasks.append(
+                CollectionTask(
+                    name=f"cftc_cot_{market}",
+                    category="finance",
+                    source="cftc_cot",
+                    params={"market": market},
+                    interval_sec=86400,
+                )
+            )
         # ── chain/defillama stablecoins（1h，稳定币总供应）
         #    覆盖五维 D7 稳定币市值 + AGI L1 流动性 proxy
         tasks.append(
@@ -1194,6 +1275,30 @@ class CollectionScheduler:
                     source="fed_text",
                     params={"type": "all", "lookback_days": 60},
                     interval_sec=86400,
+                ),
+            ]
+        )
+        # P2：预测市场在线快照采集（Polymarket/Kalshi）。15min 落 pm_market_snapshots，
+        # 含 volume/liquidity/openInterest，为 29 域 W1–W3 加权共识累积事件时点前的
+        # PIT 规模快照（SPEC-29 PM 多场加权共识）。watchlist = config 静态市场 +
+        # runtime/prediction_watchlist.json（由 29 域 pm_n6_market_refresh 每日刷新，
+        # 覆盖 CPI/NFP/PPI/FOMC 阶梯命题市场）。gamma 不可达时用
+        # DC_DISABLED_SOURCES=polymarket,kalshi 关闭，消除噪音日志。
+        tasks.extend(
+            [
+                CollectionTask(
+                    name="polymarket_snapshot",
+                    category="prediction",
+                    source="polymarket",
+                    params={},
+                    interval_sec=900,  # 15min：事件时点留痕密度与 gamma 限流的平衡
+                ),
+                CollectionTask(
+                    name="kalshi_snapshot",
+                    category="prediction",
+                    source="kalshi",
+                    params={},
+                    interval_sec=900,
                 ),
             ]
         )

@@ -84,6 +84,9 @@ def _register_defaults(reg: Registry) -> None:
     from data_center.collectors.chain.fear_greed_enhanced_collector import (
         FearGreedEnhancedCollector,
     )
+    from data_center.collectors.chain.gold_supply_demand_collector import (
+        GoldSupplyDemandCollector,
+    )
 
     # 🆕 P2 数据源补全
     from data_center.collectors.chain.google_trends_collector import GoogleTrendsCollector
@@ -173,6 +176,7 @@ def _register_defaults(reg: Registry) -> None:
     reg.register("chain", "blockscout", BlockscoutCollector)
     reg.register("chain", "fear_greed_enhanced", FearGreedEnhancedCollector)
     reg.register("finance", "cftc_cot", CftcCotCollector)
+    reg.register("finance", "gold_supply_demand", GoldSupplyDemandCollector)
     # 🆕 P2 数据源补全
     reg.register("chain", "google_trends", GoogleTrendsCollector)
     reg.register("chain", "blockchain_info", BlockchainInfoCollector)
