@@ -22,6 +22,7 @@ from data_center.core.registry import Registry, default_registry
 from data_center.monitoring.quality import (
     CALENDAR_SUB_CATEGORIES,
     HETEROGENEOUS_MACRO_SUB_CATEGORIES,
+    TEXT_SUB_CATEGORIES,
 )
 
 # 自动注入 20-数据清洗中心路径，使 data_cleaning 可被 import（Silver 清洗链依赖）
@@ -350,10 +351,12 @@ class DataCenter:
         # Silver DF 转换会把整批压成 1 行 NaN（线上实测 53→1），必须绕过清洗链，
         # 原始 records 直接落库；质量告警仍由 scheduler 侧 QualityChecker 承担。
         _is_calendar = bool(result) and result[0].sub_category in CALENDAR_SUB_CATEGORIES
+        # 原文类（Fed 声明/纪要/讲话）：DF 转换会丢正文，直接绕过 Silver 落原始记录。
+        _is_text = bool(result) and result[0].sub_category in TEXT_SUB_CATEGORIES
         # 异构 macro（treasury_auction 等）：仍走 Silver（需 DalSink 写 mm_metrics），
         # 但跳过 Cleaner 链（事件日戳 + 同日多条 + 稀疏，清洗会篡改/捏造数据）。
         _het_macro = bool(result) and result[0].sub_category in HETEROGENEOUS_MACRO_SUB_CATEGORIES
-        if _en_silver and result and category != "prediction" and not _is_calendar:
+        if _en_silver and result and category != "prediction" and not _is_calendar and not _is_text:
             if _dsh is not None:
                 _dsh["silver_attempted"] = True
             _fail_open = os.environ.get("SILVER_FAIL_OPEN", "true").lower() not in {

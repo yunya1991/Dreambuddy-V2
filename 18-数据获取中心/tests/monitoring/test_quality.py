@@ -187,6 +187,25 @@ def test_calendar_subcategory_exempt_from_freshness():
     ), f"日历类数据被 freshness 误伤: {codes}"
 
 
+def test_historical_series_subcategories_exempt_from_freshness():
+    """NFP vintage / ADP 的 timestamp 是数据月或发布日，不是采集时间 → 豁免 freshness。"""
+    from data_center.monitoring.quality import QualityChecker, QualityIssueCode
+
+    old = (datetime.now(timezone.utc) - timedelta(days=120)).isoformat()
+    for source, sub_category in (("alfred", "nfp_vintage"), ("adp", "adp_ner")):
+        rec = _new_record(
+            source=source,
+            sub_category=sub_category,
+            metrics={"actual": 1.0},
+            ts=old,
+        )
+        issues = QualityChecker().check_all([rec], source=source, category="macro")
+        codes = [i.code for i in issues]
+        assert (
+            QualityIssueCode.TIMESTAMP_FRESHNESS not in codes
+        ), f"{sub_category} 被 freshness 误伤: {codes}"
+
+
 def test_non_calendar_old_record_still_flagged():
     """非日历类老记录仍报 TIMESTAMP_FRESHNESS（门禁效力不回退）。"""
     from data_center.monitoring.quality import QualityChecker, QualityIssueCode
@@ -215,3 +234,18 @@ def test_treasury_auction_exempt_from_freshness():
     assert (
         QualityIssueCode.TIMESTAMP_FRESHNESS not in codes
     ), f"treasury_auction 被 freshness 误伤: {codes}"
+
+
+def test_spec29_subcategory_whitelists():
+    """新宏观 sub_category 必须豁免 freshness、跳过 cleaners；原文类绕 Silver。"""
+    from data_center.monitoring.quality import (
+        EVENT_DATE_SUB_CATEGORIES,
+        HETEROGENEOUS_MACRO_SUB_CATEGORIES,
+        TEXT_SUB_CATEGORIES,
+    )
+
+    expected = {"nfp_vintage", "adp_ner", "china_tsf", "ppi_component", "fed_text"}
+    assert expected <= set(EVENT_DATE_SUB_CATEGORIES)
+    # nfp/adp/社融/PPI 属历史序列，已整体 bypass Silver（CALENDAR 集合），无需再进 HETERO。
+    assert {"treasury_auction"} <= set(HETEROGENEOUS_MACRO_SUB_CATEGORIES)
+    assert TEXT_SUB_CATEGORIES == frozenset({"fed_text"})

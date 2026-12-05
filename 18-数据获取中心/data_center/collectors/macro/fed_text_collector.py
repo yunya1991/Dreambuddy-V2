@@ -323,6 +323,22 @@ def _get_html(session, url: str) -> str:
     return response.text
 
 
+def resolve_window_start(params: dict, today: date | None = None) -> str:
+    """解析采集起点：显式 start_date 优先，其次 lookback_days，默认当年 1 月 1 日。
+
+    常驻调度进程的内存参数不会随日期滚动，静态 start_date 会过期；
+    调度任务应传 lookback_days，由每次 fetch 按运行日重算。
+    """
+    explicit = params.get("start_date")
+    if explicit:
+        return str(explicit)
+    current = today or datetime.now(ET).date()
+    lookback = params.get("lookback_days")
+    if lookback not in (None, ""):
+        return (current - timedelta(days=int(lookback))).isoformat()
+    return current.replace(month=1, day=1).isoformat()
+
+
 class FedTextCollector(BaseCollector):
     """采集 Fed 官方原文；单索引或单文档失败均不影响其余文档。"""
 
@@ -331,9 +347,7 @@ class FedTextCollector(BaseCollector):
 
     def fetch(self, params: dict) -> list[DataRecord]:
         today = datetime.now(ET).date()
-        start = date.fromisoformat(
-            params.get("start_date") or today.replace(month=1, day=1).isoformat()
-        )
+        start = date.fromisoformat(resolve_window_start(params, today))
         end = date.fromisoformat(params.get("end_date") or today.isoformat())
         if end < start:
             raise ValueError("end_date 不能早于 start_date")

@@ -185,3 +185,24 @@ def test_scheduler_start_stop(tmp_path):
     health = sink.source_health()
     assert "ccxt" in health
     assert health["ccxt"]["total"] >= 1
+
+
+def test_default_tasks_include_spec29_macro_sources():
+    """SPEC-29 新增采集器必须进入默认调度，不再停留在手工调用。"""
+    tasks = {t.name: t for t in CollectionScheduler.default_tasks()}
+
+    assert tasks["alfred_nfp_vintage"].source == "alfred"
+    assert tasks["adp_ner"].source == "adp"
+    assert tasks["adp_ner"].params.get("historical") is True
+    assert tasks["china_tsf"].source == "pboc"
+    assert tasks["bls_ppi_component"].source == "bls_ppi"
+    assert tasks["fed_text"].source == "fed_text"
+    assert tasks["fed_text"].params.get("lookback_days") == 60
+    for name in (
+        "alfred_nfp_vintage",
+        "adp_ner",
+        "china_tsf",
+        "bls_ppi_component",
+        "fed_text",
+    ):
+        assert tasks[name].interval_sec >= 3600

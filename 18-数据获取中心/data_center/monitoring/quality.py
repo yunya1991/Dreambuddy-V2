@@ -18,16 +18,26 @@ from data_center.core.contract import DataRecord, validate_record
 from data_center.core.errors import ContractError
 from data_center.storage.cache import dedupe_key as _canonical_dedupe_key
 
+# 历史序列类 sub_category：timestamp 是数据月/发布日，且关键字段在 metrics 字典；
+# 走 Silver DF 转换会丢 metrics，因此与日历一样整体 bypass Silver（原始 records 落 18 PG，
+# 再由 19 backfill_18_records 写 mm_metrics）。
+HISTORICAL_SERIES_SUB_CATEGORIES = frozenset(
+    {"nfp_vintage", "adp_ner", "china_tsf", "ppi_component"}
+)
+
+# 原文类 sub_category（Fed 声明/纪要/讲话正文）：没有数值时序，走 Silver DF 会丢正文，
+# 必须像日历一样整体 bypass Silver，原文由 18 落库 / 19 文本链路消费。
+TEXT_SUB_CATEGORIES = frozenset({"fed_text"})
+
 # 日历/日程类 sub_category：rec.timestamp 是事件日期（含历史与未来日程），
 # 不是采集时间，「最老记录距当前 ≤ 阈值」的 freshness 判定对其不适用。
 # fomc_calendar 含 2021 年起全部会议，若不豁免会每天整批被 Silver 门禁拦截。
-CALENDAR_SUB_CATEGORIES = frozenset({"fomc_calendar"})
+CALENDAR_SUB_CATEGORIES = frozenset({"fomc_calendar"}) | HISTORICAL_SERIES_SUB_CATEGORIES
 
-# 事件日戳类 sub_category：rec.timestamp 是事件发生日（如拍卖日），不是采集时间，
-# freshness 判定同样不适用。与 CALENDAR_SUB_CATEGORIES 的区别：这些仍走 Silver
-# （需要 DalSink 写 mm_metrics），仅豁免 freshness；fomc_calendar 则整体 bypass Silver。
-# treasury_auction 调度器拉 90 天窗口，最老记录远超 48h，不豁免会整批被拦截。
-EVENT_DATE_SUB_CATEGORIES = CALENDAR_SUB_CATEGORIES | frozenset({"treasury_auction"})
+# 事件日戳类 sub_category：rec.timestamp 是事件发生日/数据月/发布日，不是采集时间，
+# freshness 判定不适用。与 CALENDAR 的区别：这些仍走 Silver（需 DalSink 写 mm_metrics），
+# 仅豁免 freshness；fomc_calendar/历史序列/fed_text 则整体 bypass Silver。
+EVENT_DATE_SUB_CATEGORIES = CALENDAR_SUB_CATEGORIES | frozenset({"treasury_auction", "fed_text"})
 
 # 异构 macro：事件日戳 + 同日多条（靠 cusip 等 key 区分）+ 稀疏数值。
 # 走 Silver 时必须跳过清洗链（dedup 按 timestamp 合并同日 / resample / outlier clip /

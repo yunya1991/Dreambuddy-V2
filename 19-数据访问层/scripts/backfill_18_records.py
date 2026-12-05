@@ -144,6 +144,28 @@ def _pg_conn():
     )
 
 
+MULTI_SERIES_PREFIX_SUB_CATEGORIES = frozenset({"ppi_component", "china_tsf"})
+TEXT_SUB_CATEGORIES = frozenset({"fed_text"})
+
+
+def _is_text_sub_category(sub_category: str) -> bool:
+    """原文类 sub_category 由 sync_fed_text_to_dal 处理，不进数值指标表。"""
+    return sub_category in TEXT_SUB_CATEGORIES
+
+
+def _metric_name(sub_category: str, metrics: dict, metric_name: str) -> str:
+    """多序列指标加 key 前缀，避免 19 mm_metrics 主键冲突。
+
+    PPI 8 条分项同日观测、社融 flow/stock 同参考期，指标名相同；
+    用 metrics["key"]（series_id / actual_flow / actual_stock）消歧。
+    """
+    if sub_category not in MULTI_SERIES_PREFIX_SUB_CATEGORIES:
+        return metric_name
+    key = metrics.get("key") or metrics.get("series_id") or metrics.get("series")
+    key = str(key or "").strip()
+    return f"{key}.{metric_name}" if key else metric_name
+
+
 def _iter_metric_rows(src_db: str) -> Iterable[tuple]:
     """从 18 records 产出 (source, sub_category, metric_name, metric_value, unix_ts)。
 
@@ -161,6 +183,8 @@ def _iter_metric_rows(src_db: str) -> Iterable[tuple]:
         """)
     for source, sub_category, ts_text, metrics_json, ts_json in cur:
         if not sub_category:
+            continue
+        if _is_text_sub_category(sub_category):
             continue
         if source in _WEB3_PER_TOKEN_SOURCES:
             continue
@@ -182,7 +206,13 @@ def _iter_metric_rows(src_db: str) -> Iterable[tuple]:
                     if metric_name == "asset":
                         continue
                     if _is_numeric(value):
-                        yield (source, sub_category, metric_name, float(value), unix_ts)
+                        yield (
+                            source,
+                            sub_category,
+                            _metric_name(sub_category, metrics, metric_name),
+                            float(value),
+                            unix_ts,
+                        )
                         found_numeric = True
 
         # 2. panewslab：展开 timeseries 的 30 日趋势点（btc_price / global_cap 等）

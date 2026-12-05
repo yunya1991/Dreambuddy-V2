@@ -375,6 +375,18 @@ class CollectionScheduler:
         except Exception as e:
             _logger.warning("18→19 backfill failed: %s", e)
 
+        # Fed 原文：18 records + bodies.jsonl → 19 mm_texts；FAIL-OPEN。
+        try:
+            from sync_fed_text_to_dal import sync as sync_fed_text  # type: ignore
+
+            _repo = Path(__file__).resolve().parents[2]
+            _bodies = _repo / "18-数据获取中心" / "data_center" / "events" / "bodies.jsonl"
+            _dst = str(_repo / "19-数据访问层" / "data" / "dreambuddy_core.db")
+            text_result = sync_fed_text(dst_db=_dst, bodies_path=str(_bodies))
+            _logger.info("18→19 fed_text: %s", text_result)
+        except Exception as e:
+            _logger.warning("18→19 fed_text sync failed: %s", e)
+
     # ------------------------------------------------------------------
     # 默认任务清单（9 collector × 频率分级）
     # ------------------------------------------------------------------
@@ -440,26 +452,6 @@ class CollectionScheduler:
                 category="macro",
                 source="treasury_auction",
                 params={},
-                interval_sec=86400,
-            )
-        )
-        # ── SPEC-29 第五批：NFP vintage（ALFRED 免 Key）/ ADP 官方历史 ZIP，24h ──
-        #    首次历史回填用 historical=True 手动跑一次，日常只增量最近 150 天。
-        tasks.append(
-            CollectionTask(
-                name="nfp_vintage",
-                category="macro",
-                source="alfred",
-                params={"historical": False},
-                interval_sec=86400,
-            )
-        )
-        tasks.append(
-            CollectionTask(
-                name="adp_employment",
-                category="macro",
-                source="adp",
-                params={"historical": False},
                 interval_sec=86400,
             )
         )
@@ -1163,6 +1155,48 @@ class CollectionScheduler:
                     interval_sec=86400,  # 24h
                 )
             )
+        # ── SPEC-29 宏观 gap 供数：统一走 18 records → 19-DAL（24h）──
+        # NFP/ADP/社融/PPI 属历史序列，dispatcher 整体 bypass Silver；
+        # Fed 原文 bypass Silver，正文由 19 sync_fed_text_to_dal 入 mm_texts。
+        tasks.extend(
+            [
+                CollectionTask(
+                    name="alfred_nfp_vintage",
+                    category="macro",
+                    source="alfred",
+                    params={},
+                    interval_sec=86400,  # 24h；collector 默认近 150 天
+                ),
+                CollectionTask(
+                    name="adp_ner",
+                    category="macro",
+                    source="adp",
+                    params={"historical": True},  # 小 ZIP 全量，捕捉修订
+                    interval_sec=86400,
+                ),
+                CollectionTask(
+                    name="china_tsf",
+                    category="macro",
+                    source="pboc",
+                    params={},  # 官方索引自动发现
+                    interval_sec=86400,
+                ),
+                CollectionTask(
+                    name="bls_ppi_component",
+                    category="macro",
+                    source="bls_ppi",
+                    params={},  # collector 默认近 2 年
+                    interval_sec=86400,
+                ),
+                CollectionTask(
+                    name="fed_text",
+                    category="macro",
+                    source="fed_text",
+                    params={"type": "all", "lookback_days": 60},
+                    interval_sec=86400,
+                ),
+            ]
+        )
         # 环境级禁用：DC_DISABLED_SOURCES="theblockbeats_dataview,xxx" 时剔除对应任务。
         # 云端（腾讯云机房 IP 被 theblockbeats CDN 封，TCP 超时）用它关掉不可达源，消除噪音日志。
         disabled = {

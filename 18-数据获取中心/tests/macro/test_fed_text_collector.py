@@ -14,6 +14,7 @@ from data_center.collectors.macro.fed_text_collector import (
     discover_fomc_documents,
     discover_regional_speeches,
     extract_document,
+    resolve_window_start,
 )
 from data_center.core.contract import validate_record
 from data_center.events.body_store import load_bodies
@@ -428,3 +429,18 @@ def test_minutes_without_source_release_date_are_skipped(mocker, tmp_path):
     )
 
     assert records == []
+
+
+def test_lookback_days_keeps_daily_task_window_fresh():
+    """常驻进程的静态 start_date 会过期；lookback_days 应按运行日重算。"""
+    from datetime import date
+
+    assert resolve_window_start({"lookback_days": 60}, today=date(2026, 12, 5)) == ("2026-10-06")
+    # 显式 start_date 优先，用于一次性历史回填。
+    assert (
+        resolve_window_start(
+            {"start_date": "2015-01-01", "lookback_days": 60}, today=date(2026, 12, 5)
+        )
+        == "2015-01-01"
+    )
+    assert resolve_window_start({}, today=date(2026, 12, 5)) == "2026-01-01"

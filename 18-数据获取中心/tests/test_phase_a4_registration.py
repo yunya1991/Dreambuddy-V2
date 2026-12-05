@@ -20,14 +20,21 @@ from data_center.scheduler import CollectionScheduler
 
 
 def test_scheduler_includes_nfp_and_adp_tasks():
-    """SPEC-29 第五批：NFP（alfred）/ ADP 必须进入 24h 定时采集计划。"""
-    tasks = CollectionScheduler.default_tasks()
-    by_source = {task.source: task for task in tasks}
-    for source in ("alfred", "adp"):
-        task = by_source[source]
-        assert task.category == "macro"
-        assert task.interval_sec == 86400
-        assert task.params.get("historical") is False
+    """SPEC-29 宏观 gap 供数：NFP（alfred）/ ADP 必须进入 24h 定时采集计划。"""
+    tasks = {task.name: task for task in CollectionScheduler.default_tasks()}
+
+    alfred = tasks["alfred_nfp_vintage"]
+    assert alfred.source == "alfred"
+    assert alfred.category == "macro"
+    assert alfred.interval_sec == 86400
+    assert alfred.params.get("historical", False) is False  # 默认近 150 天增量
+
+    adp = tasks["adp_ner"]
+    assert adp.source == "adp"
+    assert adp.category == "macro"
+    assert adp.interval_sec == 86400
+    # ADP 官方小 ZIP 全量拉取以捕捉修订
+    assert adp.params.get("historical") is True
 
 
 def test_sources_yaml_registers_alfred_and_adp():
