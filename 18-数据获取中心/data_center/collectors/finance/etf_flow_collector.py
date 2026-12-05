@@ -6,13 +6,14 @@
 - 用于 AGI 蓝图 Phase4.3 ETF 资金流信号 + 五维设计 D7
 
 解析策略：
-  1. ScraplingEngine static mode 抓取 HTML
-  2. Scrapy Selector 解析 <table> 行列
-  3. 汇总总净流入 + per-issuer 数据
+  1. ScraplingEngine / requests 抓取 HTML
+  2. 云端被 Cloudflare 拦截时回退 r.jina.ai（markdown → HTML）
+  3. bs4 解析 <table> 行列，汇总总净流入 + per-issuer 数据
 """
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 
 from data_center.collectors._base import BaseCollector
@@ -128,32 +129,29 @@ class EtfFlowCollector(BaseCollector):
         return items
 
     def _parse_html(self, html: str) -> list[dict]:
-        """解析 farside 表格，返回 per-date ETF flow 列表。"""
+        """解析 farside 表格，返回 per-date ETF flow 列表（bs4，云端无 scrapy 也可用）。"""
         try:
-            from scrapy import Selector
+            from bs4 import BeautifulSoup
         except ImportError:
             return []
 
-        sel = Selector(text=html)
-        tables = sel.css("table")
+        soup = BeautifulSoup(html, "html.parser")
+        tables = soup.find_all("table")
         if not tables:
             return []
 
         # farside 页面可能同时含汇总表与明细表：取行数最多的一张，避免表头/数据错位
         # （历史 bug：跨表取 th 再按行取 td，导致 per-issuer 数值错列、大量假 0）
-        table = max(tables, key=lambda t: len(t.css("tr")))
-        rows = table.css("tr")
+        table = max(tables, key=lambda t: len(t.find_all("tr")))
+        rows = table.find_all("tr")
         if len(rows) < 2:
             return []
 
         def _cells(row) -> list[str]:
-            out: list[str] = []
-            for cell in row.css("th, td"):
-                text = "".join(cell.css("*::text").getall()).strip()
-                if not text:
-                    text = "".join(cell.css("::text").getall()).strip()
-                out.append(text)
-            return out
+            return [
+                re.sub(r"\s+", " ", cell.get_text(" ", strip=True)).strip()
+                for cell in row.find_all(["th", "td"])
+            ]
 
         headers = _cells(rows[0])
         if not headers:
