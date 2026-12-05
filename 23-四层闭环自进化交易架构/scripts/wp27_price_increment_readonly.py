@@ -73,6 +73,8 @@ def spa_against_baseline(candidate: dict, baseline: dict) -> float:
         (a - y) ** 2 - (b - y) ** 2
         for a, b, y in zip(candidate["_mu"], baseline["_mu"], candidate["_y"], strict=False)
     ]
+    if sum(diff) >= 0:  # 仅候选 MSE 优于基线时，才进入“更优”检验。
+        return 1.0
     return wp26.bootstrap_p(diff)
 
 

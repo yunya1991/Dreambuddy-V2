@@ -103,3 +103,10 @@ def test_identical_predictions_are_not_significant():
     candidate = {"_mu": mu, "_y": np.array([0.02, 0.01, -0.01])}
     baseline = {"_mu": mu.copy()}
     assert mod.spa_against_baseline(candidate, baseline) == 1.0
+
+
+def test_worse_candidate_cannot_get_significant_spa():
+    mod = load_module()
+    candidate = {"_mu": np.ones(240), "_y": np.zeros(240)}
+    baseline = {"_mu": np.zeros(240)}
+    assert mod.spa_against_baseline(candidate, baseline) == 1.0
