@@ -99,11 +99,27 @@ def build_prompt(base_view: Mapping[str, Any], evidence: Mapping[str, Any]) -> s
 
 
 def _allowed_refs(evidence: Mapping[str, Any]) -> set[str]:
-    refs = {str(key) for key in evidence} if isinstance(evidence, Mapping) else set()
+    """允许的引用集合：顶层键、嵌套点路径、叶子名，以及 ``evidence.`` 前缀形式。
+
+    只做"引用必须真实存在"校验，不要求模型使用特定引用粒度。
+    """
+    refs: set[str] = set()
+
+    def walk(node: Any, prefix: str) -> None:
+        if not isinstance(node, Mapping):
+            return
+        for key, value in node.items():
+            path = f"{prefix}.{key}" if prefix else str(key)
+            refs.add(path)
+            refs.add(str(key))
+            walk(value, path)
+
     if isinstance(evidence, Mapping):
+        walk(evidence, "")
         extra = evidence.get("evidence_ids")
         if isinstance(extra, (list, tuple, set)):
             refs |= {str(item) for item in extra}
+    refs |= {f"evidence.{path}" for path in list(refs)}
     return refs
 
 

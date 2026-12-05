@@ -65,6 +65,18 @@ def test_evidence_ref_mismatch_discarded():
     assert decision.error == "evidence_ref_mismatch"
 
 
+def test_nested_evidence_ref_accepted():
+    # 模型引用嵌套路径（macro.surprise_z）或叶子名（surprise_z）都应视为真实引用
+    evidence = {"macro": {"surprise_z": 1.2}}
+    for ref in ("macro.surprise_z", "surprise_z", "evidence.macro.surprise_z"):
+        adjudicator = JevAdjudicator(
+            llm_fn=_llm_returning({"verdict": "pass", "evidence_refs": [ref]})
+        )
+        decision = adjudicator.adjudicate({}, evidence)
+        assert decision.verdict == "pass", ref
+        assert decision.error == ""
+
+
 def test_timeout_falls_back_unavailable():
     def _raise_timeout(prompt):
         raise TimeoutError("slow")
