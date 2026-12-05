@@ -199,6 +199,26 @@ def cmd_gate(args) -> None:
         def jev_provider(macro_component: dict, evidence: dict) -> dict:
             return run_shadow(_jev, macro_component, evidence)["jev"]
 
+    # PM 冲突否决 overlay（SPEC-29 PM 接入事件风控 v0.1）：
+    # PM_OVERLAY_MODE ∈ off/shadow/enforce，默认 off；enforce 需 PM_OVERLAY_ALLOW_ENFORCE=1
+    # （当前门禁 G-PMV-1/2/3 未过，保持 0 → enforce 被挡回 shadow）。仅 macro 启用时才有
+    # dir_sys 可比；缺 PM / 缺 DAL 表 → provider 自动 insufficient，不拦截（FAIL-OPEN）。
+    pm_overlay_provider = None
+    _pm_mode = str(os.environ.get("PM_OVERLAY_MODE", "off")).lower()
+    if _pm_mode in ("shadow", "enforce") and macro_provider is not None:
+        from event_driven.pm_overlay_runtime import make_pm_overlay_provider  # noqa: PLC0415
+
+        _pm_allow_enforce = str(os.environ.get("PM_OVERLAY_ALLOW_ENFORCE", "0")).lower() in {
+            "1",
+            "on",
+            "true",
+            "yes",
+        }
+        pm_overlay_provider = make_pm_overlay_provider(
+            mode=_pm_mode,
+            allow_enforce=_pm_allow_enforce,
+        )
+
     sector_enabled = str(os.environ.get("EVENT_SECTOR_VETO", "1")).lower() not in {
         "0",
         "false",
@@ -220,6 +240,7 @@ def cmd_gate(args) -> None:
         m1_provider=m1_provider,
         macro_provider=macro_provider,
         jev_provider=jev_provider,
+        pm_overlay_provider=pm_overlay_provider,
         sector_enabled=sector_enabled,
         sector_on=sector_on,
         sector_off=sector_off,

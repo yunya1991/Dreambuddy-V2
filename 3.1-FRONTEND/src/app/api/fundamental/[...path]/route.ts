@@ -62,6 +62,30 @@ async function handleFundamental(
     return NextResponse.json(result, { status: predictionMarketHttpStatus(result) });
   }
 
+  // 29 域事件驱动推理链路看板：最新 VetoState + 最近审计历史（含 chain_trace）
+  if (subPath === 'event-reasoning') {
+    try {
+      const data = await runAggregatorCached();
+      return NextResponse.json(
+        data?.modules?.['event-reasoning'] || {
+          current: null,
+          history: [],
+          meta: { source: ['empty'], data_quality: 'empty' },
+        },
+      );
+    } catch (err: any) {
+      return NextResponse.json(
+        {
+          current: null,
+          history: [],
+          meta: { source: ['error'], data_quality: 'empty' },
+          error: err?.message || String(err),
+        },
+        { status: 503 },
+      );
+    }
+  }
+
   if (subPath === 'snapshot') {
     try {
       return NextResponse.json(await runAggregatorCached());

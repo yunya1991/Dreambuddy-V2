@@ -809,6 +809,117 @@ def _build_web3(ts: str) -> dict:
     return build_web3(ts)
 
 
+def _resolve_29_ml_dir() -> str:
+    """29 域 ml_data/experiments 目录（预测市场→日历事件关联索引所在）。"""
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    return os.path.normpath(
+        os.path.join(script_dir, "..", "..", "29-事件驱动策略系统", "ml_data", "experiments")
+    )
+
+
+def _load_pm_market_index() -> tuple[dict, dict]:
+    """读 29 域 pm_markets_active_filtered_local.json → event_id → [market] 索引。
+
+    该索引由 29/scripts/pm_n6_market_refresh.py 每日刷新（云端
+    dreambuddy-pm-daily.timer），本地为开发影子副本（source=shadow_local）。
+    FAIL-OPEN：文件缺失/解析失败 → 空索引 + available=False，不抛异常、不阻塞日历。
+    """
+    path = os.path.join(_resolve_29_ml_dir(), "pm_markets_active_filtered_local.json")
+    meta = {
+        "available": False,
+        "source": "shadow_local",
+        "path": path,
+        "n_markets": 0,
+        "n_events": 0,
+    }
+    if not os.path.isfile(path):
+        return {}, meta
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            markets = json.load(f)
+    except Exception:
+        return {}, meta
+    if not isinstance(markets, list):
+        return {}, meta
+    index: dict = {}
+    for m in markets:
+        if not isinstance(m, dict):
+            continue
+        cal = m.get("calendar") or {}
+        eid = cal.get("event_id")
+        if not eid:
+            continue
+        index.setdefault(eid, []).append(m)
+    meta.update({"available": True, "n_markets": len(markets), "n_events": len(index)})
+    return index, meta
+
+
+def _load_latest_pm_views(uids: list) -> dict:
+    """从 19 DAL 取 market_uids 最新 MarketView（概率 mid + 规模），FAIL-OPEN 返回 {}。
+
+    本地只读副本无 pm_* 表 → pm_tables_available() 守卫返回 {}（source=shadow_local 退化）；
+    云端 A 阶段连续采集部署后自动出数。只读不写，PIT 用 as_of=now。
+    返回 {market_uid: {probability, bid, ask, volume_24h, open_interest,
+                       liquidity, volume_total, quote_ts}}，缺失字段为 None。
+    """
+    if not uids:
+        return {}
+    try:
+        from datetime import datetime as _dt
+        from datetime import timezone as _tz
+
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        domain29 = os.path.normpath(os.path.join(script_dir, "..", "..", "29-事件驱动策略系统"))
+        if domain29 not in sys.path:
+            sys.path.insert(0, domain29)
+        from event_driven import pm_dal_source  # type: ignore
+
+        if not pm_dal_source.pm_tables_available():
+            return {}
+        from dreambuddy_dal.models.prediction_market import MarketViewQuery  # type: ignore
+
+        repo = pm_dal_source.get_repo()
+        query = MarketViewQuery(
+            as_of=_dt.now(_tz.utc),
+            venues=(),  # 空 = 全平台，按 market_uids 精确匹配
+            market_uids=tuple(dict.fromkeys(uids)),
+        )
+        views = list(repo.load_market_view(query).items)
+    except Exception:
+        return {}
+
+    def _f(v):
+        return float(v) if v is not None else None
+
+    out: dict = {}
+    for v in views:
+        outcomes = v.outcomes or ()
+        yes = next(
+            (o for o in outcomes if str(o.label or "").strip().lower() in {"yes", "true"}),
+            None,
+        )
+        if yes is None and outcomes:
+            yes = outcomes[0]
+        q = getattr(yes, "quote", None) if yes is not None else None
+        snap = v.snapshot
+        quote_ts = None
+        if q is not None and getattr(q, "source_ts", None):
+            quote_ts = q.source_ts.isoformat()
+        elif snap is not None and getattr(snap, "source_ts", None):
+            quote_ts = snap.source_ts.isoformat()
+        out[v.market_uid] = {
+            "probability": _f(getattr(q, "mid", None)) if q is not None else None,
+            "bid": _f(getattr(q, "bid", None)) if q is not None else None,
+            "ask": _f(getattr(q, "ask", None)) if q is not None else None,
+            "volume_24h": _f(getattr(snap, "volume_24h", None)) if snap is not None else None,
+            "open_interest": _f(getattr(snap, "open_interest", None)) if snap is not None else None,
+            "liquidity": _f(getattr(snap, "liquidity", None)) if snap is not None else None,
+            "volume_total": _f(getattr(snap, "volume_total", None)) if snap is not None else None,
+            "quote_ts": quote_ts,
+        }
+    return out
+
+
 def _build_calendar(calendar_raw: dict, ts: str) -> dict:
     """calendar: 经济日历 (19-DAL mm_events: FOMC/CPI/非农/PPI 官方日程).
 
@@ -834,6 +945,19 @@ def _build_calendar(calendar_raw: dict, ts: str) -> dict:
     high_types = {"fomc", "rate_decision", "cpi", "nfp"}
     high_upcoming = [e for e in upcoming if e.get("event_type") in high_types]
 
+    # ── 预测市场关联（29 域 P2：事件→阶梯命题市场 + 在线快照）────────────────
+    # 索引来自 29 每日刷新的影子文件；在线概率/规模从 19 DAL 取（本地无 pm_*
+    # 表时退化，云端 A 阶段连续采集部署后自动出数）。全程 FAIL-OPEN。
+    pm_index, pm_meta = _load_pm_market_index()
+    _linked_uids: list = []
+    for e in upcoming[:20]:
+        for m in pm_index.get(e.get("event_id"), []):
+            uid = m.get("market_uid")
+            if uid:
+                _linked_uids.append(uid)
+    pm_quotes = _load_latest_pm_views(_linked_uids) if _linked_uids else {}
+    pm_live = bool(pm_quotes)  # 有快照即视为在线采集已生效
+
     impact = 0.0
     near_term = 0
     for e in high_upcoming:
@@ -854,6 +978,52 @@ def _build_calendar(calendar_raw: dict, ts: str) -> dict:
     def _iso(ts_val):
         return _dt.fromtimestamp(ts_val, tz=_tz.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
+    def _pm_for(e):
+        """单个日历事件的预测市场关联块；无关联 → {available:False}。"""
+        markets = pm_index.get(e.get("event_id")) or []
+        if not markets:
+            return {"available": False, "n_markets": 0}
+        out_markets = []
+        latest_ts = ""
+        for m in markets:
+            uid = m.get("market_uid")
+            q = pm_quotes.get(uid) or {}
+            prop = m.get("proposition") or {}
+            qts = q.get("quote_ts") or ""
+            if qts and qts > latest_ts:
+                latest_ts = qts
+            out_markets.append(
+                {
+                    "market_uid": uid,
+                    "venue": (uid.split(":", 1)[0] if isinstance(uid, str) and ":" in uid else ""),
+                    "question": m.get("question") or "",
+                    "group_item_title": m.get("group_item_title") or "",
+                    "proposition": {
+                        "entity": prop.get("entity"),
+                        "action": prop.get("action"),
+                        "value": prop.get("value"),
+                        "period": prop.get("period"),
+                        "kind": prop.get("kind"),
+                    },
+                    "close_time": m.get("close_time"),
+                    "probability": q.get("probability"),
+                    "bid": q.get("bid"),
+                    "ask": q.get("ask"),
+                    "volume_24h": q.get("volume_24h"),
+                    "open_interest": q.get("open_interest"),
+                    "liquidity": q.get("liquidity"),
+                    "quote_ts": qts or None,
+                }
+            )
+        return {
+            "available": True,
+            "n_markets": len(out_markets),
+            "source": "dal_live" if pm_live else pm_meta.get("source", "shadow_local"),
+            "snapshot_as_of": latest_ts or None,
+            "degraded": not pm_live,
+            "markets": out_markets,
+        }
+
     def _item(e):
         return {
             "event_id": e.get("event_id"),
@@ -861,6 +1031,7 @@ def _build_calendar(calendar_raw: dict, ts: str) -> dict:
             "type": e.get("event_type") or "",
             "source": e.get("source") or "",
             "title": e.get("title") or "",
+            "prediction_market": _pm_for(e),
         }
 
     signals = []
@@ -880,6 +1051,16 @@ def _build_calendar(calendar_raw: dict, ts: str) -> dict:
         t = e.get("event_type") or "other"
         by_type[t] = by_type.get(t, 0) + 1
 
+    pm_linked_upcoming = sum(1 for e in upcoming[:20] if pm_index.get(e.get("event_id")))
+    pm_summary = {
+        "available": bool(pm_meta.get("available")),
+        "source": "dal_live" if pm_live else pm_meta.get("source", "shadow_local"),
+        "total_linked_markets": pm_meta.get("n_markets", 0),
+        "linked_events_in_upcoming": pm_linked_upcoming,
+        "live_quotes": pm_live,
+        "degraded": not pm_live,
+    }
+
     return {
         "timestamp": ts,
         "data": {"source": "19-DAL mm_events"},
@@ -889,12 +1070,14 @@ def _build_calendar(calendar_raw: dict, ts: str) -> dict:
                 "upcoming_events": [_item(e) for e in upcoming[:20]],
                 "recent_events": [_item(e) for e in recent[:10]],
                 "by_type": by_type,
+                "prediction_market_summary": pm_summary,
             },
         },
         "signals": signals,
         "meta": {
             "last_update": ts,
-            "source": ["data.dal_query", "mm_events"],
+            "source": ["data.dal_query", "mm_events"]
+            + (["29-pm-index"] if pm_meta.get("available") else []),
             "data_quality": "good" if valid else "empty",
         },
     }
@@ -958,6 +1141,134 @@ def _build_narrative(narrative_raw: dict, ts: str) -> dict:
     }
 
 
+def _resolve_29_runtime_dir() -> str:
+    """29 域 runtime 目录（event_veto_state.json / event_gate_audit.jsonl 所在）。"""
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    return os.path.normpath(os.path.join(script_dir, "..", "..", "29-事件驱动策略系统", "runtime"))
+
+
+def _read_jsonl_tail(path: str, n: int) -> list:
+    """读 jsonl 最后 n 行，FAIL-OPEN 返回 []。"""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+        out = []
+        for line in lines[-n:]:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                out.append(json.loads(line))
+            except Exception:
+                continue
+        return out
+    except Exception:
+        return []
+
+
+def _build_event_reasoning(ts: str) -> dict:
+    """29 域事件驱动推理链路看板数据：最新 VetoState + 最近审计历史。
+
+    读 29 runtime/event_veto_state.json（components.macro 含完整 chain_trace）
+    与 event_gate_audit.jsonl（历史审计）。FAIL-OPEN：缺失/解析失败 →
+    available=false + reason，不抛异常、不阻塞其他模块。
+
+    开发辅助：若真实文件 macro.available=false 且存在 sample 文件
+    （runtime/event_veto_state.sample.json，由 scenario_lab 生成的活跃样本），
+    则用 sample 预览活跃 UI，meta.source 标 sample_dev；生产真实 active 时优先真实。
+    设 EVENT_REASONING_USE_SAMPLE=1 强制走 sample。
+    """
+    runtime_dir = _resolve_29_runtime_dir()
+    use_sample = os.environ.get("EVENT_REASONING_USE_SAMPLE", "0").strip() == "1"
+    state_path = os.path.join(runtime_dir, "event_veto_state.json")
+    sample_path = os.path.join(runtime_dir, "event_veto_state.sample.json")
+    audit_path = os.path.join(runtime_dir, "event_gate_audit.jsonl")
+
+    state = None
+    source = "event_veto_state"
+    if use_sample and os.path.isfile(sample_path):
+        try:
+            with open(sample_path, "r", encoding="utf-8") as f:
+                state = json.load(f)
+            source = "sample_dev"
+        except Exception:
+            state = None
+    if state is None and os.path.isfile(state_path):
+        try:
+            with open(state_path, "r", encoding="utf-8") as f:
+                state = json.load(f)
+        except Exception:
+            state = None
+    # 真实文件无活跃宏观事件时，开发期用 sample 预览活跃推理链 UI
+    if (
+        state is not None
+        and not use_sample
+        and not (((state.get("components") or {}).get("macro") or {}).get("available"))
+        and os.path.isfile(sample_path)
+    ):
+        try:
+            with open(sample_path, "r", encoding="utf-8") as f:
+                state = json.load(f)
+            source = "sample_dev"
+        except Exception:
+            pass
+
+    def _macro_summary(macro: dict) -> dict:
+        return {
+            "available": bool(macro.get("available")),
+            "event_type": macro.get("event_type"),
+            "phase": macro.get("phase"),
+            "regime": macro.get("regime"),
+            "direction": macro.get("direction"),
+            "strength": macro.get("strength"),
+            "confidence": macro.get("confidence"),
+            "open_block": macro.get("open_block"),
+            "tighten_only": macro.get("tighten_only"),
+            "reason": macro.get("reason"),
+            "chain_trace": list(macro.get("chain_trace") or []),
+        }
+
+    current = None
+    if state:
+        comps = state.get("components") or {}
+        current = {
+            "updated_at": state.get("updated_at"),
+            "state": state.get("state"),
+            "mode": state.get("mode"),
+            "reason": state.get("reason"),
+            "open_block_global": state.get("open_block"),
+            "active_since": state.get("active_since"),
+            "active_direction": state.get("active_direction"),
+            "targets": state.get("targets") or [],
+            "macro": _macro_summary(comps.get("macro") or {}),
+        }
+
+    history = []
+    for rec in _read_jsonl_tail(audit_path, 30):
+        comps = rec.get("components") or {}
+        history.append(
+            {
+                "audit_id": rec.get("audit_id"),
+                "updated_at": rec.get("updated_at"),
+                "state": rec.get("state"),
+                "reason": rec.get("reason"),
+                "macro": _macro_summary(comps.get("macro") or {}),
+            }
+        )
+
+    available = bool(current and current["macro"].get("available"))
+    return {
+        "timestamp": ts,
+        "current": current,
+        "history": history,
+        "meta": {
+            "last_update": (current or {}).get("updated_at") if current else None,
+            "source": [source],
+            "data_quality": "good" if available else ("partial" if state else "empty"),
+        },
+    }
+
+
 def main():
     # ── 0. 初始化壳层 ────────────────────────────────────────────────
     core_dir = _resolve_34_core_dir()
@@ -990,6 +1301,7 @@ def main():
         "news": _build_news(news_raw, ts),
         "narrative": _build_narrative(narrative_raw, ts),
         "calendar": _build_calendar(calendar_raw, ts),
+        "event-reasoning": _build_event_reasoning(ts),
         "web3": _build_web3(ts),
     }
 

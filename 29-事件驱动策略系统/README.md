@@ -17,6 +17,8 @@
 
 > v1.0 `EventDrivenTrader` 的开仓能力在 v2.0 中**关闭**（`ALLOW_OPEN=False`），但事件信号仍持续产出并经 42 `29-event` 发布；平仓范围仅 50-NN 受管持仓，23 域不受影响。
 
+> **事件源收口（2026-12-02）**：29 为**唯一事件权威**，11-event-arbitrage 已退役。每轮 `run.py gate` 由 `event_signal_publisher` 把 VetoState 投影为逐标的 `event_signal.v1` 并原子写 `runtime/event_signal_state.json`，42 优先消费；切换采用「共享开关 + 29 presence ≥80% 达标自动切」，默认仍 legacy。契约见 `1-ARCHITECTURE/v2/SPEC-20261202-事件源收口-11事件套利退役与29接管-v0.2.md`。
+
 ## 概述
 
 事件驱动策略子交易系统，专注于**离散单点宏观事件的冲击响应**（脉冲，小时-天尺度），与趋势策略（连续价格序列的方向性判断，天-周尺度）形成互补。

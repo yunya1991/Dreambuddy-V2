@@ -35,6 +35,7 @@ for _path in (BASE_DIR, DAL_ROOT, BASE_DIR / "scripts"):
     if _path.is_dir() and str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
+from event_driven.pm_calibration import summarize_calibration  # noqa: E402
 from event_driven.pm_proposition import utc_from_ms  # noqa: E402
 from pm_proposition_report import build_link_record  # noqa: E402
 
@@ -52,6 +53,16 @@ DETAIL_FIELDS = (
     "outcomes",
     "clobTokenIds",
     "umaResolutionStatus",
+    # 规模字段：仅用于「采集时点」快照，禁止回填历史事件（PIT，见 SPEC-29 PM 多场加权共识 §1.3）
+    "conditionId",
+    "volume",
+    "volumeNum",
+    "volume24hr",
+    "volume1wk",
+    "volume1mo",
+    "liquidity",
+    "liquidityNum",
+    "openInterest",
 )
 
 
@@ -239,6 +250,73 @@ def n1_verdict(primary: dict, *, min_n: int, ic_min: float) -> tuple[str, list[s
     return "fail", usable
 
 
+def _aligned_pairs(rows: list[dict]) -> tuple[list[float], list[float]]:
+    probs: list[float] = []
+    labels: list[float] = []
+    for row in rows:
+        prob = row.get("p_pre")
+        label = row.get("outcome_label")
+        if prob is None or label is None:
+            continue
+        probs.append(float(prob))
+        labels.append(float(label))
+    return probs, labels
+
+
+def build_calibration(rows: list[dict], *, bins: int = 5, min_n: int = 30) -> dict:
+    """N1.5 校准块：全部可用 / 标签一致 / 按 entity，附 G-CAL 门禁结论。"""
+    consistent = [row for row in rows if row.get("label_consistent") is True]
+
+    def _summary(subset: list[dict]) -> dict:
+        probs, labels = _aligned_pairs(subset)
+        return summarize_calibration(probs, labels, bins=bins)
+
+    groups = {
+        "all_available": _summary(rows),
+        "label_consistent": _summary(consistent),
+    }
+    entities = sorted({row.get("entity") for row in consistent if row.get("entity")})
+    by_entity = {
+        entity: _summary([row for row in consistent if row.get("entity") == entity])
+        for entity in entities
+    }
+    degraded = [f"{entity}_n_lt_{min_n}" for entity in entities if by_entity[entity]["n"] < min_n]
+
+    qualified = next(
+        ((entity, item) for entity, item in by_entity.items() if item["n"] >= 100), None
+    )
+    reasons: list[str] = []
+    if qualified is None:
+        reasons.append("no_entity_n_ge_100")
+    else:
+        entity, item = qualified
+        if item["brier_skill"] is None or item["brier_skill"] <= 0:
+            reasons.append(f"{entity}_brier_skill_le_0")
+        if item["ece"] is None or item["ece"] >= 0.05:
+            reasons.append(f"{entity}_ece_ge_0.05")
+        slope = item["calibration_slope"]
+        if slope is None or not (0.8 <= slope <= 1.2):
+            reasons.append(f"{entity}_slope_out_of_bounds")
+
+    return {
+        "spec": "N1.5 calibration v0.1",
+        "as_of": datetime.now(timezone.utc).isoformat(),
+        "bins": bins,
+        "min_group_n": min_n,
+        "groups": groups,
+        "by_entity": by_entity,
+        "degraded": degraded,
+        "gate": {
+            "verdict": (
+                "calibration_pass"
+                if qualified is not None and not reasons
+                else "calibration_not_passed"
+            ),
+            "reasons": reasons,
+        },
+    }
+
+
 def load_json(path: Path, default):
     if path.exists():
         return json.loads(path.read_text(encoding="utf-8"))
@@ -247,10 +325,16 @@ def load_json(path: Path, default):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="N1 到期分层评测")
-    parser.add_argument("--pairs", required=True, help="N0 配对明细 JSON")
+    parser.add_argument("--pairs", default="", help="N0 配对明细 JSON")
     parser.add_argument(
-        "--out", default=str(BASE_DIR / "ml_data/experiments/pm_proposition_n1.json")
+        "--out", default="", help="报告输出路径；默认 ml_data/experiments/pm_proposition_n1.json"
     )
+    parser.add_argument(
+        "--from-report", default="", help="离线模式：从既有 N1 报告读取 rows，不联网"
+    )
+    parser.add_argument("--calibration", action="store_true", help="附加 N1.5 校准块")
+    parser.add_argument("--calibration-out", default="", help="校准块单独输出路径")
+    parser.add_argument("--calibration-bins", type=int, default=5)
     parser.add_argument(
         "--market-cache",
         default=str(BASE_DIR / "ml_data/experiments/pm_n1_market_cache.json"),
@@ -277,34 +361,57 @@ def main(argv: list[str] | None = None) -> int:
     if len(edges) != 2:
         raise SystemExit("--bucket-edges 需要两个边界，例如 168,720")
 
-    pairs = json.loads(Path(args.pairs).read_text(encoding="utf-8"))["pairs"]
-    market_cache_path = Path(args.market_cache)
-    price_cache_path = Path(args.price_cache)
-    market_cache: dict = load_json(market_cache_path, {})
-    price_cache: dict = load_json(price_cache_path, {})
-
-    unique_markets: list[str] = []
-    for pair in pairs:
-        uid = str(pair["market"]["market_uid"])
-        if uid not in unique_markets:
-            unique_markets.append(uid)
-    if args.max_markets:
-        unique_markets = unique_markets[: args.max_markets]
-
-    rows: list[dict] = []
-    coverage = {
-        "pairs": len(pairs),
-        "markets": len(unique_markets),
-        "detail_ok": 0,
-        "label_ok": 0,
-        "price_ok": 0,
-        "p_pre_ok": 0,
-        "label_agreement": 0,
-        "label_compared": 0,
-        "missing_market": [],
-    }
-    record_pairs: list[tuple[dict, dict]] = []
     now = datetime.now(timezone.utc)
+    record_pairs: list[tuple[dict, dict]] = []
+
+    if args.from_report:
+        prior = json.loads(Path(args.from_report).read_text(encoding="utf-8"))
+        rows = list(prior.get("rows") or [])
+        pairs = list(prior.get("pairs") or [])
+        coverage = dict(prior.get("coverage") or {})
+        coverage.setdefault("pairs", len(pairs))
+        coverage.setdefault("missing_market", [])
+        for key in (
+            "detail_ok",
+            "label_ok",
+            "price_ok",
+            "p_pre_ok",
+            "label_agreement",
+            "label_compared",
+        ):
+            coverage.setdefault(key, 0)
+        unique_markets = []
+        market_cache_path = price_cache_path = None
+        market_cache, price_cache = {}, {}
+    else:
+        if not args.pairs:
+            raise SystemExit("--pairs 或 --from-report 至少提供一个")
+        pairs = json.loads(Path(args.pairs).read_text(encoding="utf-8"))["pairs"]
+        market_cache_path = Path(args.market_cache)
+        price_cache_path = Path(args.price_cache)
+        market_cache = load_json(market_cache_path, {})
+        price_cache = load_json(price_cache_path, {})
+
+        unique_markets = []
+        for pair in pairs:
+            uid = str(pair["market"]["market_uid"])
+            if uid not in unique_markets:
+                unique_markets.append(uid)
+        if args.max_markets:
+            unique_markets = unique_markets[: args.max_markets]
+
+        rows = []
+        coverage = {
+            "pairs": len(pairs),
+            "markets": len(unique_markets),
+            "detail_ok": 0,
+            "label_ok": 0,
+            "price_ok": 0,
+            "p_pre_ok": 0,
+            "label_agreement": 0,
+            "label_compared": 0,
+            "missing_market": [],
+        }
 
     for uid in unique_markets:
         try:
@@ -419,24 +526,58 @@ def main(argv: list[str] | None = None) -> int:
         "rows": rows,
         "pairs": pairs,
     }
-    out = Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-    market_cache_path.write_text(json.dumps(market_cache, ensure_ascii=False), encoding="utf-8")
-    price_cache_path.write_text(json.dumps(price_cache, ensure_ascii=False), encoding="utf-8")
-    print(
-        json.dumps(
-            {
-                "coverage": coverage,
-                "bucket_stats": stats,
-                "usable_buckets": usable_buckets,
-                "qualified_buckets": sorted(qualified),
-                "verdict": verdict,
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
+    calibration = None
+    if args.calibration or args.calibration_out:
+        calibration = build_calibration(rows, bins=args.calibration_bins, min_n=args.min_bucket_n)
+        report["calibration"] = calibration
+        if args.calibration_out:
+            calib_path = Path(args.calibration_out)
+            calib_path.parent.mkdir(parents=True, exist_ok=True)
+            calib_path.write_text(
+                json.dumps(calibration, ensure_ascii=False, indent=2, default=str),
+                encoding="utf-8",
+            )
+
+    out_path = args.out or (
+        "" if args.from_report else str(BASE_DIR / "ml_data/experiments/pm_proposition_n1.json")
     )
+    if out_path:
+        out = Path(out_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
+        )
+    if market_cache_path is not None:
+        market_cache_path.write_text(json.dumps(market_cache, ensure_ascii=False), encoding="utf-8")
+    if price_cache_path is not None:
+        price_cache_path.write_text(json.dumps(price_cache, ensure_ascii=False), encoding="utf-8")
+    summary: dict = {
+        "coverage": coverage,
+        "bucket_stats": stats,
+        "usable_buckets": usable_buckets,
+        "qualified_buckets": sorted(qualified),
+        "verdict": verdict,
+    }
+    if calibration is not None:
+        summary["calibration_gate"] = calibration["gate"]
+        summary["calibration_groups"] = {
+            name: {
+                key: item[key]
+                for key in (
+                    "n",
+                    "base_rate",
+                    "mean_p",
+                    "brier",
+                    "brier_skill",
+                    "ece",
+                    "accuracy",
+                    "majority_accuracy",
+                    "calibration_slope",
+                )
+            }
+            for name, item in {**calibration["groups"], **calibration["by_entity"]}.items()
+        }
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
 
     if args.write_links:
         if not args.db:

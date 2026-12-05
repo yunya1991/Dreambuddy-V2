@@ -149,8 +149,9 @@ def test_default_tasks_config(tmp_path):
         tasks=CollectionScheduler.default_tasks(),
     )
     # 默认应有任务覆盖 macro/finance/chain/news/coin（Phase A4）+ bdsm（Phase B 续）
+    # + prediction（P2：Polymarket/Kalshi 在线快照采集，SPEC-29 PM 多场加权共识）
     cats = {t.category for t in sched.tasks}
-    assert cats == {"macro", "finance", "chain", "news", "coin", "bdsm"}
+    assert cats == {"macro", "finance", "chain", "news", "coin", "bdsm", "prediction"}
     # 链上频率最高（≤ 5min），宏观最低（≥ 1h）
     chain_task = next(t for t in sched.tasks if t.category == "chain")
     macro_task = next(t for t in sched.tasks if t.category == "macro")
@@ -198,6 +199,15 @@ def test_default_tasks_include_spec29_macro_sources():
     assert tasks["bls_ppi_component"].source == "bls_ppi"
     assert tasks["fed_text"].source == "fed_text"
     assert tasks["fed_text"].params.get("lookback_days") == 60
+
+    # P2：预测市场在线快照采集进入默认调度（SPEC-29 PM 多场加权共识），
+    # 15min 落 pm_market_snapshots 含 volume/liquidity/openInterest，累积事件时点 PIT 规模。
+    assert tasks["polymarket_snapshot"].category == "prediction"
+    assert tasks["polymarket_snapshot"].source == "polymarket"
+    assert tasks["polymarket_snapshot"].interval_sec == 900
+    assert tasks["kalshi_snapshot"].category == "prediction"
+    assert tasks["kalshi_snapshot"].source == "kalshi"
+    assert tasks["kalshi_snapshot"].interval_sec == 900
     for name in (
         "alfred_nfp_vintage",
         "adp_ner",

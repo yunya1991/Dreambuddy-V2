@@ -96,6 +96,20 @@ write_event_signal_state(signals, path=None, *, mode="shadow", as_of=None) -> Pa
 
 输出 `event_signal.v1`：`signal_id / source / ts / symbol / bucket / direction / confidence / expires_at / payload`；`payload` 含 `direction_bias` 及分量、两个 consistency、`valid_until`、`half_life_h`、`policy_version`。事件类型为空/`none`/`unclassified` 不发布。42 适配器优先消费 `runtime/event_signal_state.json`。
 
+### 0.8b `event_driven.event_signal_publisher`（2026-12-02 已落地）
+
+```python
+build_signals_from_veto_state(state, *, now=None) -> list[dict]
+publish_event_signal_state(state, path=None, *, now=None) -> list[dict]
+```
+
+运行期发布者：每轮 `run.py gate` 落盘 VetoState 后，把逐标的 veto 投影为 `event_signal.v1` 并原子写 `runtime/event_signal_state.json`，供 42 优先消费（`source=29-event`）。
+
+- 唯一真源是 VetoState（`event_veto_state.json`），发布器不新增决策、不改方向。
+- 缺失矩阵先验 `type_direction` 置 0，避免 50 误判 `would_reverse`；tier 优先取该目标 `event_ids` 的事件类型，缺失按层保守兜底（symbol=1、sector/class=3）。
+- 事件类型为空/`none`/`unclassified` 跳过；默认 TTL 4h；发布失败由调用方 FAIL-OPEN 吞掉，不阻断门禁。
+- 跨域契约：`1-ARCHITECTURE/v2/SPEC-20261202-事件源收口-11事件套利退役与29接管-v0.2.md`。
+
 ### 0.9 `event_driven.newsflash_weights`（P1 已落地）
 
 ```python

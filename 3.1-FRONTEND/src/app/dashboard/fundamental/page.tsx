@@ -12,6 +12,8 @@ import { IntermarketPanel } from '@/components/features/fundamental/IntermarketP
 import { BreadthPanel } from '@/components/features/fundamental/BreadthPanel';
 import { Web3Panel } from '@/components/features/fundamental/Web3Panel';
 import { PredictionMarketPanel } from '@/components/features/fundamental/PredictionMarketPanel';
+import { EventReasoningPanel } from '@/components/features/fundamental/EventReasoningPanel';
+import { CalendarPanel } from '@/components/features/fundamental/CalendarPanel';
 
 const tabModules: Record<string, string> = {
   flow: 'flow',
@@ -27,6 +29,7 @@ const tabs = [
   { id: 'onchain', label: '链上数据' },
   { id: 'macro', label: '宏观指标' },
   { id: 'prediction-market', label: '预测市场' },
+  { id: 'event-reasoning', label: '事件推理' },
   { id: 'sentiment', label: '市场情绪' },
   { id: 'flow', label: '资金流向' },
   { id: 'web3', label: '聪明钱与持仓监控' },
@@ -59,11 +62,13 @@ export default function FundamentalPage() {
         {activeTab === 'onchain' && <OnchainPanel />}
         {activeTab === 'macro' && <MacroPanel />}
         {activeTab === 'prediction-market' && <PredictionMarketPanel />}
+        {activeTab === 'event-reasoning' && <EventReasoningPanel />}
         {activeTab === 'sentiment' && <SentimentPanel />}
         {activeTab === 'flow' && <FlowPanel />}
         {activeTab === 'web3' && <Web3Panel />}
         {activeTab === 'intermarket' && <IntermarketPanel />}
         {activeTab === 'breadth' && <BreadthPanel />}
+        {activeTab === 'calendar' && <CalendarPanel />}
         {activeTab === 'valuation' && (
           <div className="space-y-4">
             <ValuationPanel />
@@ -74,7 +79,7 @@ export default function FundamentalPage() {
             />
           </div>
         )}
-        {activeTab !== 'overview' && activeTab !== 'onchain' && activeTab !== 'macro' && activeTab !== 'sentiment' && activeTab !== 'flow' && activeTab !== 'valuation' && activeTab !== 'intermarket' && activeTab !== 'breadth' && tabModules[activeTab] && (
+        {activeTab !== 'overview' && activeTab !== 'onchain' && activeTab !== 'macro' && activeTab !== 'sentiment' && activeTab !== 'flow' && activeTab !== 'valuation' && activeTab !== 'intermarket' && activeTab !== 'breadth' && activeTab !== 'calendar' && tabModules[activeTab] && (
           <ModuleDetail
             key={activeTab}
             module={tabModules[activeTab]}

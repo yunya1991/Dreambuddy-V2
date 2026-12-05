@@ -1,6 +1,32 @@
 # 事件驱动策略系统 — 变更日志
 
-> **版本**：v2.1.46 | **更新日期**：2026-12-05
+> **版本**：v2.1.48 | **更新日期**：2026-12-05
+
+## [2.1.48] - 2026-12-05
+
+### PM 冲突否决接入事件门禁（P0/P1/P2 落地，shadow 就绪）
+
+`docs/SPEC-29-PM接入事件风控-v0.1.md` 评审通过后 TDD 落地：PM 多场加权共识 `p_mkt` 与系统方向冲突时否决，只收紧/禁开、不放开、不接 M1；失败成本是机会成本而非本金。
+
+- 新增 `event_driven/pm_overlay.py`（`pm_conflict` + `overlay_hint`：方向映射预注册、阈值 0.05/0.10、FAIL-OPEN）与 `event_driven/pm_overlay_runtime.py`（运行时 provider 工厂 + enforce 硬门禁 + 默认 DAL fetcher，本地无 pm_* 表自动 fail-open）。
+- `event_gate_runner.py` 新增可选 `pm_overlay_provider`（与 m1/jev 同构）：始终写 `components.pm_overlay` 审计，仅 enforce 才改 `open_block`（none→both，不解除已有封锁）或 `execution_hint.tighten_only`。
+- `run.py` 接 `PM_OVERLAY_MODE`（默认 off）+ `PM_OVERLAY_ALLOW_ENFORCE`（默认 0；G-PMV 门禁未过，enforce 挡回 shadow）。
+- 本地验收：off 模式 state 决策字段字节不变；shadow 模式留痕不改决策；29 域全量回归零回归。真实 shadow 样本待云端部署（本地无 pm_* DAL 表）。评审见 `docs/REVIEW-SPEC-29-PM接入事件风控-v0.1.md`。
+
+## [2.1.47] - 2026-12-05
+
+### P2 采集补齐 + 前端推理看板（C/A1/A2/A4/B 落地，A5 待云端）
+
+根因：W1–W3 / G-PMI-2 未生效是三层叠加——18 域 scheduler 未注册 prediction 在线采集任务、watchlist 不含 CPI/NFP/FOMC 阶梯命题市场、无事件时点留痕；同时前端无看板消费 29 域推理链与日历↔PM 关联。详见 `docs/PLAN-29-P2采集补齐与前端推理看板-v0.1.md` §0/§6。
+
+- **阶段 C（29 域推理链路看板）**：`fundamental_snapshot.py` 新增 `_build_event_reasoning`（读 `runtime/event_veto_state.json` + `event_gate_audit.jsonl` 尾 30 条 → `modules["event-reasoning"]`，含完整 chain_trace）；新增 API `/api/fundamental/event-reasoning`、`EventReasoningPanel.tsx`、dashboard「事件推理」tab；`scripts/gen_event_reasoning_sample.py` 生成活跃样本（CPI 事前→short，5 步链路），真实文件无活跃事件时回退预览并标 `sample_dev`。浏览器验收 5/5 PASS。
+- **阶段 A1（scheduler 注册在线采集）**：`18/data_center/scheduler.py::default_tasks()` 注册 `polymarket_snapshot` / `kalshi_snapshot`（`category=prediction`，15min），`DC_DISABLED_SOURCES` 可关。测试 6/6 PASS。
+- **阶段 A2（watchlist 扩展）**：`scripts/pm_n6_market_refresh.py` 新增 `write_watchlist` + `--watchlist-out`（默认写 `18/runtime/prediction_watchlist.json`），随已有日刷 `pm_n6_daily_collect.sh` 自动刷新 CPI/NFP/FOMC 阶梯命题市场，18 collector 自动合并。修复 meta 未定义即赋值的 NameError。测试 12/12 PASS。
+- **阶段 A3（事件时点留痕）**：评估省略——15min 采集密度已足够，且 DAL 去重键含 `source_ts` 不吞序列（A4），避免过度设计。
+- **阶段 A4（DAL 快照序列验证）**：确认 `pm_market_snapshots` PK 含 `source_ts`、collector 已写 volume/liquidity/OI；本地 DAL 无 pm_* 表（仅云端），字段从代码确认。
+- **阶段 B（前端经济日历 + PM 信息）**：后端新增 `_load_pm_market_index` / `_load_latest_pm_views`，`_build_calendar` 给每个 upcoming event 挂 `prediction_market`（市场列表 + 命题 + 最新概率/规模，DAL 不可用时 `shadow_local`+degraded）+ 模块级 `prediction_market_summary`；新增 `CalendarPanel.tsx`，「经济日历」tab 改用该面板（事件行「N 个预测市场」芯片 + 可展开市场明细表）。本地验收：42 市场覆盖 4 个即将到来事件（FOMC 5 / CPI 27 / NFP 5），event_id 与命题对齐正确，浏览器验收 5/5 PASS。
+- **A5 待云端**：commit/push → 云端 pull → 重启 18 调度器 → 累积 12-09 FOMC / 12-10 CPI / 后续 NFP 的 T−24h 前快照 → 达 G-PMI-1 门槛后重跑 `pm_n6_consensus_index.py` 判 G-PMI-2；未过门禁保持 shadow，不接 M1/live。
+- 29 域全程保持 shadow；看板不改执行逻辑；前端 FAIL-OPEN。
 
 ## [2.1.46] - 2026-12-05
 

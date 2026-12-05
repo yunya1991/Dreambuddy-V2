@@ -122,6 +122,7 @@ class EventGateRunner:
         m1_provider: Callable[[NewsTrack, datetime], dict] | None = None,
         macro_provider: Callable[[datetime], dict] | None = None,
         jev_provider: Callable[[dict, dict], dict] | None = None,
+        pm_overlay_provider: Callable[[datetime, dict], dict] | None = None,
         sector_enabled: bool = True,
         sector_on: float | None = None,
         sector_off: float | None = None,
@@ -145,6 +146,7 @@ class EventGateRunner:
         self.m1_provider = m1_provider
         self.macro_provider = macro_provider
         self.jev_provider = jev_provider
+        self.pm_overlay_provider = pm_overlay_provider
         self.sector_enabled = bool(sector_enabled)
         default_on, default_off, thresholds_degraded = load_thresholds(sector_thresholds_path)
         self.sector_on = float(sector_on if sector_on is not None else default_on)
@@ -283,6 +285,42 @@ class EventGateRunner:
             if jev_component:
                 components["jev"] = jev_component
 
+        # PM 冲突否决 overlay（SPEC-29 PM 接入事件风控 v0.1）：
+        # 始终写 components.pm_overlay 审计；仅 enforce + 非 degraded 才改 open_block / tighten。
+        pm_tighten = False
+        if self.pm_overlay_provider is not None and macro_component:
+            pm_comp = {
+                "available": False,
+                "degraded": True,
+                "reason": "pm_overlay_provider_error",
+            }
+            try:
+                pm_payload = self.pm_overlay_provider(moment, dict(macro_component))
+            except Exception:  # noqa: BLE001 — provider 故障不得阻断门禁
+                pm_payload = None
+            if isinstance(pm_payload, dict):
+                pm_comp = pm_payload.get("component") or {
+                    "available": False,
+                    "degraded": True,
+                    "reason": "no_component",
+                }
+                pm_state = str(pm_payload.get("state") or "off")
+                pm_degraded = bool(pm_payload.get("degraded"))
+                hint = pm_payload.get("veto_hint") or {}
+                hint_mode = str(hint.get("mode") or "none")
+                pm_comp.setdefault("state", pm_state)
+                if pm_state == "enforce" and not pm_degraded and hint_mode in ("block", "tighten"):
+                    hint_reason = str(hint.get("reason") or "")
+                    if hint_mode == "block":
+                        # 只能 none→both，禁止解除已有封锁（不把 both 改回 none）
+                        if open_block.get("mode") != "both":
+                            open_block = {"mode": "both", "reason": f"pm_conflict: {hint_reason}"}
+                            state_name = "active"
+                            reason_parts.insert(0, f"pm_conflict_block: {hint_reason}")
+                    else:
+                        pm_tighten = True
+            components["pm_overlay"] = pm_comp
+
         state = {
             "schema_version": SCHEMA_VERSION,
             "updated_at": moment.isoformat(),
@@ -316,6 +354,9 @@ class EventGateRunner:
                 "beta": rhythm.get("beta"),
                 "rho": rhythm.get("rho"),
             }
+
+        if pm_tighten:
+            state.setdefault("execution_hint", {})["tighten_only"] = True
 
         # G-06：拥挤度只收紧 size / 分批，不改方向；未注入 provider 时行为不变
         positioning = self._positioning(targets)
