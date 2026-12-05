@@ -1,0 +1,32 @@
+{
+  "pass": true,
+  "results": [
+    {
+      "symbol": "BTC",
+      "rows": 160,
+      "cut": 1793808000,
+      "deterministic": true,
+      "future_perturbation_invariant": true,
+      "negative_control_detects": true,
+      "hash": "cc4043237e26431b"
+    },
+    {
+      "symbol": "ETH",
+      "rows": 160,
+      "cut": 1793808000,
+      "deterministic": true,
+      "future_perturbation_invariant": true,
+      "negative_control_detects": true,
+      "hash": "bccab7eae0a81482"
+    },
+    {
+      "symbol": "SOL",
+      "rows": 160,
+      "cut": 1793808000,
+      "deterministic": true,
+      "future_perturbation_invariant": true,
+      "negative_control_detects": true,
+      "hash": "e7e015e6634b023c"
+    }
+  ]
+}
