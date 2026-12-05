@@ -108,6 +108,30 @@ def test_etf_eth_uses_independent_sub_category_and_date():
     assert rec.metrics["date"] == "2026-12-04"
 
 
+_ETF_MD = """Title: Farside Investors
+
+| Date | IBIT | FBTC | Total |
+| --- | --- | --- | --- |
+|  |
+| 03 Dec 2026 | (95.1) | 10.0 | (85.1) |
+| 04 Dec 2026 | 20.0 | - | 20.0 |
+| Total | (75.1) | 10.0 | (65.1) |
+"""
+
+
+def test_etf_markdown_fallback_parses_parenthesised_outflows():
+    items = EtfFlowCollector()._parse_markdown(_ETF_MD)
+
+    assert [i["date"] for i in items] == ["03 Dec 2026", "04 Dec 2026"]
+    assert items[0]["IBIT"] == -95.1  # (x) 视为流出
+    assert items[1]["FBTC"] == 0.0
+    assert "Total" not in items[-1]
+
+    rec = EtfFlowCollector()._build_records(items, "BTC")[0]
+    assert rec.metrics["date"] == "04 Dec 2026"
+    assert rec.metrics["total_flow"] == 20.0
+
+
 # ---------------------------------------------------------------------------
 # Gold supply & demand
 # ---------------------------------------------------------------------------

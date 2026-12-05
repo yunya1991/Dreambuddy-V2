@@ -42,9 +42,10 @@ class EtfFlowCollector(BaseCollector):
         asset = str(params.get("asset", "BTC")).upper()
         url = params.get("url", FARSIDE_ETH_URL if asset == "ETH" else FARSIDE_URL)
         html = self._fetch_html(url)
-        if not html:
-            return []
-        items = self._parse_html(html)
+        items = self._parse_html(html) if html else []
+        if not items:
+            # 云端 IP 常被 Cloudflare 拦截：回退到 r.jina.ai 的 markdown 表格
+            items = self._parse_markdown(self._fetch_markdown(url))
         if not items:
             return []
         return self._build_records(items, asset)
@@ -74,6 +75,52 @@ class EtfFlowCollector(BaseCollector):
             return resp.text
         except Exception:
             return ""
+
+    @staticmethod
+    def _fetch_markdown(url: str) -> str:
+        """Cloudflare 拦截时的回退：r.jina.ai 把页面转成 markdown 表格。"""
+        try:
+            import requests
+
+            resp = requests.get(
+                f"https://r.jina.ai/{url}",
+                timeout=60,
+                headers={"User-Agent": "Mozilla/5.0"},
+            )
+            resp.raise_for_status()
+            return resp.text
+        except Exception:
+            return ""
+
+    def _parse_markdown(self, markdown: str) -> list[dict]:
+        """解析 jina markdown 管道表格（与 HTML 表格语义一致）。"""
+        if not markdown:
+            return []
+        headers: list[str] | None = None
+        items: list[dict] = []
+        for line in markdown.splitlines():
+            line = line.strip()
+            if not line.startswith("|"):
+                continue
+            cells = [c.strip() for c in line.strip("|").split("|")]
+            if all(set(c) <= {"-", ":", " "} for c in cells if c):
+                continue  # 分隔行
+            if headers is None:
+                headers = cells
+                continue
+            if not cells or not cells[0] or cells[0].lower() in ("total", "sum", "date"):
+                continue
+            flows: dict[str, float] = {}
+            for i, val in enumerate(cells[1:], 1):
+                header = headers[i] if i < len(headers) else f"col_{i}"
+                if not header or header.lower() in ("total", "sum", "date"):
+                    continue
+                num = self._to_float(val)
+                if num is not None:
+                    flows[header] = num
+            if flows:
+                items.append({"date": cells[0], **flows})
+        return items
 
     def _parse_html(self, html: str) -> list[dict]:
         """解析 farside 表格，返回 per-date ETF flow 列表。"""
@@ -135,14 +182,18 @@ class EtfFlowCollector(BaseCollector):
 
     @staticmethod
     def _to_float(text: str) -> float | None:
-        """farside 表格数值解析：'-' 视为 0 流量，空/非数字返回 None。"""
+        """farside 数值解析：'-' 视为 0；'(123.4)' 为负数（流出）；空/非数字返回 None。"""
         raw = str(text or "").strip().replace(",", "")
         if raw in ("", "-", "—", "n/a", "N/A"):
             return 0.0 if raw == "-" else None
+        negative = raw.startswith("(") and raw.endswith(")")
+        if negative:
+            raw = raw[1:-1].strip()
         try:
-            return float(raw)
+            value = float(raw)
         except (ValueError, TypeError):
             return None
+        return -abs(value) if negative else value
 
     def _build_records(self, items: list[dict], asset: str = "BTC") -> list[DataRecord]:
         if not items:
