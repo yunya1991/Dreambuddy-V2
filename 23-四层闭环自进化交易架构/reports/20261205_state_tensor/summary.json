@@ -1,0 +1,315 @@
+{
+  "snapshot_id": "state-20261205-1262d8a683c4",
+  "as_of": "2026-12-05",
+  "rows": 21120,
+  "symbols": [
+    {
+      "symbol": "BTC",
+      "status": "OK",
+      "close_days": 520,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.3077,
+      "quality": 0.293
+    },
+    {
+      "symbol": "ETH",
+      "status": "OK",
+      "close_days": 520,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.3077,
+      "quality": 0.293
+    },
+    {
+      "symbol": "SOL",
+      "status": "OK",
+      "close_days": 520,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.3077,
+      "quality": 0.293
+    },
+    {
+      "symbol": "AVAX",
+      "status": "OK",
+      "close_days": 520,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.3077,
+      "quality": 0.293
+    },
+    {
+      "symbol": "LINK",
+      "status": "OK",
+      "close_days": 520,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.3077,
+      "quality": 0.293
+    },
+    {
+      "symbol": "ADA",
+      "status": "OK",
+      "close_days": 520,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.3077,
+      "quality": 0.293
+    },
+    {
+      "symbol": "DOGE",
+      "status": "OK",
+      "close_days": 520,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.3077,
+      "quality": 0.293
+    },
+    {
+      "symbol": "PEPE",
+      "status": "OK",
+      "close_days": 520,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.3077,
+      "quality": 0.293
+    },
+    {
+      "symbol": "WIF",
+      "status": "OK",
+      "close_days": 520,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.3077,
+      "quality": 0.293
+    },
+    {
+      "symbol": "BNB",
+      "status": "OK",
+      "close_days": 520,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.3077,
+      "quality": 0.293
+    },
+    {
+      "symbol": "XRP",
+      "status": "OK",
+      "close_days": 520,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.3077,
+      "quality": 0.293
+    },
+    {
+      "symbol": "SUI",
+      "status": "OK",
+      "close_days": 300,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.5333,
+      "quality": 0.5079
+    },
+    {
+      "symbol": "APT",
+      "status": "OK",
+      "close_days": 300,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.5333,
+      "quality": 0.5079
+    },
+    {
+      "symbol": "DOT",
+      "status": "OK",
+      "close_days": 300,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.5333,
+      "quality": 0.5079
+    },
+    {
+      "symbol": "ATOM",
+      "status": "OK",
+      "close_days": 300,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.5333,
+      "quality": 0.5079
+    },
+    {
+      "symbol": "LTC",
+      "status": "OK",
+      "close_days": 520,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.3077,
+      "quality": 0.293
+    },
+    {
+      "symbol": "ARB",
+      "status": "OK",
+      "close_days": 520,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.3077,
+      "quality": 0.293
+    },
+    {
+      "symbol": "OP",
+      "status": "OK",
+      "close_days": 520,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.3077,
+      "quality": 0.293
+    },
+    {
+      "symbol": "UNI",
+      "status": "OK",
+      "close_days": 520,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.3077,
+      "quality": 0.293
+    },
+    {
+      "symbol": "AAVE",
+      "status": "OK",
+      "close_days": 520,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.3077,
+      "quality": 0.293
+    },
+    {
+      "symbol": "NEAR",
+      "status": "OK",
+      "close_days": 520,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.3077,
+      "quality": 0.293
+    },
+    {
+      "symbol": "HYPE",
+      "status": "OK",
+      "close_days": 397,
+      "c1_days": 160,
+      "c1_components": [
+        "funding",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "coverage": 0.403,
+      "quality": 0.3838
+    }
+  ]
+}

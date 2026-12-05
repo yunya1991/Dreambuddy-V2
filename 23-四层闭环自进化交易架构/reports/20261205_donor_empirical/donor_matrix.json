@@ -1,0 +1,504 @@
+{
+  "as_of": "2026-12-05",
+  "snapshot_id": "donor-20261205-436453d8bd72",
+  "params": {
+    "roll": 60,
+    "min_days": 120,
+    "corr_th": 0.5,
+    "sign_th": 0.8
+  },
+  "leader": "BTC",
+  "allowed": [
+    "ETH",
+    "SOL",
+    "AVAX",
+    "LINK",
+    "ADA",
+    "DOGE",
+    "PEPE",
+    "WIF",
+    "BNB",
+    "XRP",
+    "SUI",
+    "APT",
+    "DOT",
+    "ATOM",
+    "LTC",
+    "ARB",
+    "OP",
+    "UNI",
+    "AAVE",
+    "NEAR",
+    "HYPE"
+  ],
+  "rejected": [],
+  "hard_forbidden": {
+    "C3": "链上/网络原值、标准化值及派生值禁止 donor 代填",
+    "C6": "估值/周期原值、标准化值及派生值禁止 donor 代填",
+    "C1": "本标合约事实不得伪造；donor 仅公共分量且需降置信度"
+  },
+  "results": [
+    {
+      "symbol": "ETH",
+      "return_days": 519,
+      "rolling_windows": 460,
+      "corr_btc_median": 0.9008,
+      "corr_btc_p10": 0.8062,
+      "corr_peer_median": 0.8597,
+      "sign_stability": 1.0,
+      "lead_lag": {
+        "by_lag": {
+          "-2": -0.0166,
+          "-1": 0.0595,
+          "0": 0.8686,
+          "1": 0.0572,
+          "2": -0.0077
+        },
+        "best_lag": 0,
+        "best_corr": 0.8685710069274695
+      },
+      "donor_decision": "ALLOW_SHARED_MARKET_COMPONENT",
+      "scope": "仅公共市场分量；不得代填本标 C1 合约事实；C3/C6 全面禁止"
+    },
+    {
+      "symbol": "SOL",
+      "return_days": 519,
+      "rolling_windows": 460,
+      "corr_btc_median": 0.8671,
+      "corr_btc_p10": 0.7916,
+      "corr_peer_median": 0.8911,
+      "sign_stability": 1.0,
+      "lead_lag": {
+        "by_lag": {
+          "-2": -0.0257,
+          "-1": 0.029,
+          "0": 0.8475,
+          "1": 0.0039,
+          "2": 0.0068
+        },
+        "best_lag": 0,
+        "best_corr": 0.8474806377808413
+      },
+      "donor_decision": "ALLOW_SHARED_MARKET_COMPONENT",
+      "scope": "仅公共市场分量；不得代填本标 C1 合约事实；C3/C6 全面禁止"
+    },
+    {
+      "symbol": "AVAX",
+      "return_days": 519,
+      "rolling_windows": 460,
+      "corr_btc_median": 0.7728,
+      "corr_btc_p10": 0.4353,
+      "corr_peer_median": 0.8818,
+      "sign_stability": 1.0,
+      "lead_lag": {
+        "by_lag": {
+          "-2": -0.0245,
+          "-1": 0.0443,
+          "0": 0.7029,
+          "1": 0.0114,
+          "2": 0.0388
+        },
+        "best_lag": 0,
+        "best_corr": 0.7029452390378288
+      },
+      "donor_decision": "ALLOW_SHARED_MARKET_COMPONENT",
+      "scope": "仅公共市场分量；不得代填本标 C1 合约事实；C3/C6 全面禁止"
+    },
+    {
+      "symbol": "LINK",
+      "return_days": 519,
+      "rolling_windows": 460,
+      "corr_btc_median": 0.8502,
+      "corr_btc_p10": 0.6393,
+      "corr_peer_median": 0.9351,
+      "sign_stability": 1.0,
+      "lead_lag": {
+        "by_lag": {
+          "-2": -0.0363,
+          "-1": 0.0165,
+          "0": 0.7842,
+          "1": -0.0022,
+          "2": -0.0358
+        },
+        "best_lag": 0,
+        "best_corr": 0.7841580255302846
+      },
+      "donor_decision": "ALLOW_SHARED_MARKET_COMPONENT",
+      "scope": "仅公共市场分量；不得代填本标 C1 合约事实；C3/C6 全面禁止"
+    },
+    {
+      "symbol": "ADA",
+      "return_days": 519,
+      "rolling_windows": 460,
+      "corr_btc_median": 0.8131,
+      "corr_btc_p10": 0.6547,
+      "corr_peer_median": 0.9229,
+      "sign_stability": 1.0,
+      "lead_lag": {
+        "by_lag": {
+          "-2": -0.0417,
+          "-1": 0.0267,
+          "0": 0.7795,
+          "1": -0.0109,
+          "2": 0.0212
+        },
+        "best_lag": 0,
+        "best_corr": 0.7795365685907095
+      },
+      "donor_decision": "ALLOW_SHARED_MARKET_COMPONENT",
+      "scope": "仅公共市场分量；不得代填本标 C1 合约事实；C3/C6 全面禁止"
+    },
+    {
+      "symbol": "DOGE",
+      "return_days": 519,
+      "rolling_windows": 460,
+      "corr_btc_median": 0.8179,
+      "corr_btc_p10": 0.7081,
+      "corr_peer_median": 0.9009,
+      "sign_stability": 1.0,
+      "lead_lag": {
+        "by_lag": {
+          "-2": -0.0471,
+          "-1": 0.0327,
+          "0": 0.7744,
+          "1": -0.024,
+          "2": 0.0105
+        },
+        "best_lag": 0,
+        "best_corr": 0.7743760822666218
+      },
+      "donor_decision": "ALLOW_SHARED_MARKET_COMPONENT",
+      "scope": "仅公共市场分量；不得代填本标 C1 合约事实；C3/C6 全面禁止"
+    },
+    {
+      "symbol": "PEPE",
+      "return_days": 519,
+      "rolling_windows": 460,
+      "corr_btc_median": 0.7674,
+      "corr_btc_p10": 0.6246,
+      "corr_peer_median": 0.8538,
+      "sign_stability": 1.0,
+      "lead_lag": {
+        "by_lag": {
+          "-2": -0.0368,
+          "-1": 0.0651,
+          "0": 0.7089,
+          "1": 0.0043,
+          "2": 0.0703
+        },
+        "best_lag": 0,
+        "best_corr": 0.7089095223292577
+      },
+      "donor_decision": "ALLOW_SHARED_MARKET_COMPONENT",
+      "scope": "仅公共市场分量；不得代填本标 C1 合约事实；C3/C6 全面禁止"
+    },
+    {
+      "symbol": "WIF",
+      "return_days": 519,
+      "rolling_windows": 460,
+      "corr_btc_median": 0.7419,
+      "corr_btc_p10": 0.6036,
+      "corr_peer_median": 0.8521,
+      "sign_stability": 1.0,
+      "lead_lag": {
+        "by_lag": {
+          "-2": -0.0986,
+          "-1": 0.0088,
+          "0": 0.706,
+          "1": -0.0114,
+          "2": 0.0213
+        },
+        "best_lag": 0,
+        "best_corr": 0.7060110303669164
+      },
+      "donor_decision": "ALLOW_SHARED_MARKET_COMPONENT",
+      "scope": "仅公共市场分量；不得代填本标 C1 合约事实；C3/C6 全面禁止"
+    },
+    {
+      "symbol": "BNB",
+      "return_days": 519,
+      "rolling_windows": 460,
+      "corr_btc_median": 0.7886,
+      "corr_btc_p10": 0.6149,
+      "corr_peer_median": 0.7988,
+      "sign_stability": 1.0,
+      "lead_lag": {
+        "by_lag": {
+          "-2": -0.0288,
+          "-1": 0.0598,
+          "0": 0.7837,
+          "1": 0.0327,
+          "2": 0.0454
+        },
+        "best_lag": 0,
+        "best_corr": 0.7836916179092872
+      },
+      "donor_decision": "ALLOW_SHARED_MARKET_COMPONENT",
+      "scope": "仅公共市场分量；不得代填本标 C1 合约事实；C3/C6 全面禁止"
+    },
+    {
+      "symbol": "XRP",
+      "return_days": 519,
+      "rolling_windows": 460,
+      "corr_btc_median": 0.8405,
+      "corr_btc_p10": 0.7281,
+      "corr_peer_median": 0.8396,
+      "sign_stability": 1.0,
+      "lead_lag": {
+        "by_lag": {
+          "-2": 0.0043,
+          "-1": 0.0346,
+          "0": 0.7921,
+          "1": 0.0546,
+          "2": 0.0036
+        },
+        "best_lag": 0,
+        "best_corr": 0.7921105799404125
+      },
+      "donor_decision": "ALLOW_SHARED_MARKET_COMPONENT",
+      "scope": "仅公共市场分量；不得代填本标 C1 合约事实；C3/C6 全面禁止"
+    },
+    {
+      "symbol": "SUI",
+      "return_days": 299,
+      "rolling_windows": 240,
+      "corr_btc_median": 0.7808,
+      "corr_btc_p10": 0.715,
+      "corr_peer_median": 0.8811,
+      "sign_stability": 1.0,
+      "lead_lag": {
+        "by_lag": {
+          "-2": -0.0781,
+          "-1": -0.0165,
+          "0": 0.7811,
+          "1": -0.0415,
+          "2": 0.0477
+        },
+        "best_lag": 0,
+        "best_corr": 0.7811174449432136
+      },
+      "donor_decision": "ALLOW_SHARED_MARKET_COMPONENT",
+      "scope": "仅公共市场分量；不得代填本标 C1 合约事实；C3/C6 全面禁止"
+    },
+    {
+      "symbol": "APT",
+      "return_days": 299,
+      "rolling_windows": 240,
+      "corr_btc_median": 0.7094,
+      "corr_btc_p10": 0.6132,
+      "corr_peer_median": 0.8563,
+      "sign_stability": 1.0,
+      "lead_lag": {
+        "by_lag": {
+          "-2": -0.0723,
+          "-1": 0.0024,
+          "0": 0.7066,
+          "1": -0.0217,
+          "2": 0.0829
+        },
+        "best_lag": 0,
+        "best_corr": 0.706557395787504
+      },
+      "donor_decision": "ALLOW_SHARED_MARKET_COMPONENT",
+      "scope": "仅公共市场分量；不得代填本标 C1 合约事实；C3/C6 全面禁止"
+    },
+    {
+      "symbol": "DOT",
+      "return_days": 299,
+      "rolling_windows": 240,
+      "corr_btc_median": 0.6323,
+      "corr_btc_p10": 0.5222,
+      "corr_peer_median": 0.8168,
+      "sign_stability": 1.0,
+      "lead_lag": {
+        "by_lag": {
+          "-2": -0.1043,
+          "-1": 0.0556,
+          "0": 0.6766,
+          "1": -0.0141,
+          "2": 0.0639
+        },
+        "best_lag": 0,
+        "best_corr": 0.6766227043562301
+      },
+      "donor_decision": "ALLOW_SHARED_MARKET_COMPONENT",
+      "scope": "仅公共市场分量；不得代填本标 C1 合约事实；C3/C6 全面禁止"
+    },
+    {
+      "symbol": "ATOM",
+      "return_days": 299,
+      "rolling_windows": 240,
+      "corr_btc_median": 0.5343,
+      "corr_btc_p10": 0.4092,
+      "corr_peer_median": 0.6444,
+      "sign_stability": 1.0,
+      "lead_lag": {
+        "by_lag": {
+          "-2": -0.0314,
+          "-1": -0.0132,
+          "0": 0.5459,
+          "1": 0.0254,
+          "2": 0.0868
+        },
+        "best_lag": 0,
+        "best_corr": 0.5458963880147015
+      },
+      "donor_decision": "ALLOW_SHARED_MARKET_COMPONENT",
+      "scope": "仅公共市场分量；不得代填本标 C1 合约事实；C3/C6 全面禁止"
+    },
+    {
+      "symbol": "LTC",
+      "return_days": 519,
+      "rolling_windows": 460,
+      "corr_btc_median": 0.735,
+      "corr_btc_p10": 0.5731,
+      "corr_peer_median": 0.8456,
+      "sign_stability": 1.0,
+      "lead_lag": {
+        "by_lag": {
+          "-2": -0.03,
+          "-1": 0.0438,
+          "0": 0.6901,
+          "1": -0.0358,
+          "2": 0.0394
+        },
+        "best_lag": 0,
+        "best_corr": 0.6900743264932019
+      },
+      "donor_decision": "ALLOW_SHARED_MARKET_COMPONENT",
+      "scope": "仅公共市场分量；不得代填本标 C1 合约事实；C3/C6 全面禁止"
+    },
+    {
+      "symbol": "ARB",
+      "return_days": 519,
+      "rolling_windows": 460,
+      "corr_btc_median": 0.7048,
+      "corr_btc_p10": 0.4209,
+      "corr_peer_median": 0.8666,
+      "sign_stability": 1.0,
+      "lead_lag": {
+        "by_lag": {
+          "-2": 0.0049,
+          "-1": -0.0014,
+          "0": 0.6181,
+          "1": -0.0002,
+          "2": 0.0542
+        },
+        "best_lag": 0,
+        "best_corr": 0.6180780084614902
+      },
+      "donor_decision": "ALLOW_SHARED_MARKET_COMPONENT",
+      "scope": "仅公共市场分量；不得代填本标 C1 合约事实；C3/C6 全面禁止"
+    },
+    {
+      "symbol": "OP",
+      "return_days": 519,
+      "rolling_windows": 460,
+      "corr_btc_median": 0.6344,
+      "corr_btc_p10": 0.5303,
+      "corr_peer_median": 0.8182,
+      "sign_stability": 1.0,
+      "lead_lag": {
+        "by_lag": {
+          "-2": -0.0334,
+          "-1": 0.0013,
+          "0": 0.635,
+          "1": 0.0109,
+          "2": 0.0785
+        },
+        "best_lag": 0,
+        "best_corr": 0.634980881292055
+      },
+      "donor_decision": "ALLOW_SHARED_MARKET_COMPONENT",
+      "scope": "仅公共市场分量；不得代填本标 C1 合约事实；C3/C6 全面禁止"
+    },
+    {
+      "symbol": "UNI",
+      "return_days": 519,
+      "rolling_windows": 460,
+      "corr_btc_median": 0.6359,
+      "corr_btc_p10": 0.4894,
+      "corr_peer_median": 0.7388,
+      "sign_stability": 1.0,
+      "lead_lag": {
+        "by_lag": {
+          "-2": -0.0013,
+          "-1": 0.014,
+          "0": 0.623,
+          "1": 0.0397,
+          "2": -0.0013
+        },
+        "best_lag": 0,
+        "best_corr": 0.6230444930569685
+      },
+      "donor_decision": "ALLOW_SHARED_MARKET_COMPONENT",
+      "scope": "仅公共市场分量；不得代填本标 C1 合约事实；C3/C6 全面禁止"
+    },
+    {
+      "symbol": "AAVE",
+      "return_days": 519,
+      "rolling_windows": 460,
+      "corr_btc_median": 0.6623,
+      "corr_btc_p10": 0.5103,
+      "corr_peer_median": 0.773,
+      "sign_stability": 1.0,
+      "lead_lag": {
+        "by_lag": {
+          "-2": -0.0291,
+          "-1": 0.0211,
+          "0": 0.6647,
+          "1": 0.014,
+          "2": 0.015
+        },
+        "best_lag": 0,
+        "best_corr": 0.6646816923121226
+      },
+      "donor_decision": "ALLOW_SHARED_MARKET_COMPONENT",
+      "scope": "仅公共市场分量；不得代填本标 C1 合约事实；C3/C6 全面禁止"
+    },
+    {
+      "symbol": "NEAR",
+      "return_days": 519,
+      "rolling_windows": 460,
+      "corr_btc_median": 0.6221,
+      "corr_btc_p10": 0.473,
+      "corr_peer_median": 0.7968,
+      "sign_stability": 1.0,
+      "lead_lag": {
+        "by_lag": {
+          "-2": -0.056,
+          "-1": 0.0031,
+          "0": 0.587,
+          "1": -0.0239,
+          "2": 0.044
+        },
+        "best_lag": 0,
+        "best_corr": 0.5869514551254166
+      },
+      "donor_decision": "ALLOW_SHARED_MARKET_COMPONENT",
+      "scope": "仅公共市场分量；不得代填本标 C1 合约事实；C3/C6 全面禁止"
+    },
+    {
+      "symbol": "HYPE",
+      "return_days": 396,
+      "rolling_windows": 337,
+      "corr_btc_median": 0.588,
+      "corr_btc_p10": 0.4561,
+      "corr_peer_median": 0.5919,
+      "sign_stability": 1.0,
+      "lead_lag": {
+        "by_lag": {
+          "-2": -0.1271,
+          "-1": -0.0055,
+          "0": 0.554,
+          "1": 0.0505,
+          "2": -0.0414
+        },
+        "best_lag": 0,
+        "best_corr": 0.5540417353862215
+      },
+      "donor_decision": "ALLOW_SHARED_MARKET_COMPONENT",
+      "scope": "仅公共市场分量；不得代填本标 C1 合约事实；C3/C6 全面禁止"
+    }
+  ]
+}
