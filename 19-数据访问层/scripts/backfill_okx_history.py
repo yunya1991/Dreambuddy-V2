@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sqlite3
 import sys
 import time
@@ -42,47 +43,30 @@ DEFAULT_DST = DAL_ROOT / "data" / "dreambuddy_core.db"
 _BASE = "https://www.okx.com"
 _SOURCE = "okx"
 
-# 默认回填币种（OKX base symbol，对应因子池 SECTOR_MAP + 主流币）
+# 默认回填币种：与 40 域 asset_classes.crypto.members 的 22 标的对齐
 DEFAULT_SYMBOLS = [
-    # 主流
     "BTC",
     "ETH",
     "SOL",
-    "BNB",
-    "XRP",
-    "ADA",
-    "ZEC",
     "AVAX",
-    "NEAR",
     "LINK",
-    "LTC",
-    # DEX
-    "UNI",
-    "CRV",
-    "1INCH",
-    "CAKE",
-    "SUSHI",
-    # Lending / LSD
-    "AAVE",
-    "COMP",
-    "MKR",
-    "LDO",
-    # L2
-    "OP",
-    "ARB",
-    "MATIC",
-    "STX",
-    # Meme
+    "ADA",
     "DOGE",
-    "SHIB",
     "PEPE",
     "WIF",
-    "PUMP",
-    # Perp DEX
+    "BNB",
+    "XRP",
+    "SUI",
+    "APT",
+    "DOT",
+    "ATOM",
+    "LTC",
+    "ARB",
+    "OP",
+    "UNI",
+    "AAVE",
+    "NEAR",
     "HYPE",
-    "GMX",
-    "GNS",
-    "DYDX",
 ]
 
 _SESSION = requests.Session()
@@ -162,6 +146,67 @@ def fetch_open_interest(symbol: str) -> list:
     return []
 
 
+def fetch_long_short(symbol: str) -> list:
+    """拉取多空账户比历史（容错）。"""
+    try:
+        return (
+            _get(
+                "/api/v5/rubik/stat/contracts/long-short-account-ratio",
+                {"ccy": symbol, "period": "1D"},
+            ).get("data", [])
+            or []
+        )
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def fetch_taker(symbol: str) -> list:
+    """拉取 taker 买卖量历史（容错）。"""
+    try:
+        return (
+            _get(
+                "/api/v5/rubik/stat/taker-volume",
+                {"ccy": symbol, "instType": "CONTRACTS", "period": "1D"},
+            ).get("data", [])
+            or []
+        )
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def fetch_instrument_ctval(symbol: str) -> float:
+    """永续合约面值 ctVal，用于把强平张数换算为名义价值。"""
+    try:
+        data = _get(
+            "/api/v5/public/instruments",
+            {"instType": "SWAP", "instId": f"{symbol}-USDT-SWAP"},
+        ).get("data", [])
+        if data:
+            return float(data[0].get("ctVal") or 1.0)
+    except Exception:  # noqa: BLE001
+        pass
+    return 1.0
+
+
+def fetch_liquidation(symbol: str) -> list:
+    """拉取近期强平订单（OKX 仅保留最近窗口，容错）。"""
+    try:
+        return (
+            _get(
+                "/api/v5/public/liquidation-orders",
+                {
+                    "instType": "SWAP",
+                    "uly": f"{symbol}-USDT",
+                    "state": "filled",
+                    "limit": "100",
+                },
+            ).get("data", [])
+            or []
+        )
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def _candle_rows(symbol: str, raw: list[list]) -> list[tuple]:
     """K线原始行 → mm_metrics 行（OHLCV 六个 metric）。"""
     sub = f"candles_{symbol.lower()}"
@@ -225,10 +270,142 @@ def _oi_rows(symbol: str, raw: list) -> list[tuple]:
     return rows
 
 
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _mm_funding_rows(symbol: str, raw: list[dict]) -> list[tuple]:
+    now = _now_iso()
+    rows = []
+    for p in raw:
+        try:
+            ts = int(p["fundingTime"]) // 1000
+            rate = float(p["fundingRate"])
+        except (KeyError, ValueError, TypeError):
+            continue
+        rows.append((symbol, ts, rate, 8.0, json.dumps(p)[:2000], now))
+    return rows
+
+
+def _mm_oi_rows(symbol: str, raw: list) -> list[tuple]:
+    now = _now_iso()
+    rows = []
+    for p in raw:
+        try:
+            if isinstance(p, (list, tuple)) and len(p) >= 2:
+                ts, val = int(p[0]) // 1000, float(p[-1])
+            elif isinstance(p, dict):
+                ts, val = int(p.get("ts", 0)) // 1000, float(p.get("oi", p.get("oiCcy", 0)))
+            else:
+                continue
+        except (ValueError, TypeError):
+            continue
+        rows.append((symbol, ts, val, None, json.dumps(p)[:2000], now, None))
+    return rows
+
+
+def _mm_long_short_rows(symbol: str, raw: list) -> list[tuple]:
+    now = _now_iso()
+    rows = []
+    for p in raw:
+        try:
+            if isinstance(p, (list, tuple)) and len(p) >= 2:
+                ts, ratio = int(p[0]) // 1000, float(p[1])
+            elif isinstance(p, dict):
+                ts, ratio = int(p.get("ts", 0)) // 1000, float(p.get("ratio", 0))
+            else:
+                continue
+        except (ValueError, TypeError):
+            continue
+        rows.append((symbol, ts, ratio, None, None, json.dumps(p)[:2000], now))
+    return rows
+
+
+def _mm_taker_rows(symbol: str, raw: list) -> list[tuple]:
+    now = _now_iso()
+    rows = []
+    for p in raw:
+        try:
+            # OKX rubik: [ts_ms, sellVol, buyVol]
+            if isinstance(p, (list, tuple)) and len(p) >= 3:
+                ts, sell, buy = int(p[0]) // 1000, float(p[1]), float(p[2])
+            else:
+                continue
+        except (ValueError, TypeError):
+            continue
+        ratio = (buy / sell) if sell else None
+        rows.append((symbol, ts, buy, sell, ratio, json.dumps(p)[:2000], now, buy - sell))
+    return rows
+
+
+def _mm_liquidation_rows(symbol: str, raw: list, ctval: float) -> list[tuple]:
+    """按秒聚合多空强平名义价值（sz × ctVal × 破产价）。"""
+    now = _now_iso()
+    buckets: dict[int, dict[str, float]] = {}
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        for d in item.get("details") or []:
+            try:
+                ts = int(d.get("ts", 0)) // 1000
+                sz = float(d.get("sz", 0))
+                px = float(d.get("bkPx") or d.get("px") or 0)
+            except (ValueError, TypeError):
+                continue
+            side = str(d.get("posSide") or "").lower()
+            if ts <= 0 or sz <= 0 or px <= 0 or side not in {"long", "short"}:
+                continue
+            slot = buckets.setdefault(ts, {"long": 0.0, "short": 0.0})
+            slot[side] += sz * max(ctval, 1e-12) * px
+    return [
+        (symbol, ts, v["long"], v["short"], v["long"] + v["short"], None, now)
+        for ts, v in sorted(buckets.items())
+    ]
+
+
+MM_SCHEMAS = {
+    "mm_funding_rate": """
+        CREATE TABLE IF NOT EXISTS mm_funding_rate (
+            symbol TEXT NOT NULL, timestamp INTEGER NOT NULL, funding_rate REAL,
+            funding_interval_hours REAL, raw_payload TEXT, ingested_at TEXT,
+            PRIMARY KEY (symbol, timestamp))""",
+    "mm_open_interest": """
+        CREATE TABLE IF NOT EXISTS mm_open_interest (
+            symbol TEXT NOT NULL, timestamp INTEGER NOT NULL, open_interest REAL,
+            oi_change_pct_24h REAL, raw_payload TEXT, ingested_at TEXT, oi_sum_value REAL,
+            PRIMARY KEY (symbol, timestamp))""",
+    "mm_liquidation": """
+        CREATE TABLE IF NOT EXISTS mm_liquidation (
+            symbol TEXT NOT NULL, timestamp INTEGER NOT NULL, liq_long_usdt REAL,
+            liq_short_usdt REAL, liq_total_usdt REAL, raw_payload TEXT, ingested_at TEXT,
+            PRIMARY KEY (symbol, timestamp))""",
+    "mm_long_short_ratio": """
+        CREATE TABLE IF NOT EXISTS mm_long_short_ratio (
+            symbol TEXT NOT NULL, timestamp INTEGER NOT NULL, long_short_ratio REAL,
+            long_accounts REAL, short_accounts REAL, raw_payload TEXT, ingested_at TEXT,
+            PRIMARY KEY (symbol, timestamp))""",
+    "mm_taker_volume": """
+        CREATE TABLE IF NOT EXISTS mm_taker_volume (
+            symbol TEXT NOT NULL, timestamp INTEGER NOT NULL, taker_buy_vol REAL,
+            taker_sell_vol REAL, taker_buy_sell_ratio REAL, raw_payload TEXT,
+            ingested_at TEXT, taker_vol_diff REAL,
+            PRIMARY KEY (symbol, timestamp))""",
+}
+
+MM_INSERTS = {
+    "mm_funding_rate": "INSERT OR REPLACE INTO mm_funding_rate VALUES (?,?,?,?,?,?)",
+    "mm_open_interest": "INSERT OR REPLACE INTO mm_open_interest VALUES (?,?,?,?,?,?,?)",
+    "mm_liquidation": "INSERT OR REPLACE INTO mm_liquidation VALUES (?,?,?,?,?,?,?)",
+    "mm_long_short_ratio": "INSERT OR REPLACE INTO mm_long_short_ratio VALUES (?,?,?,?,?,?,?)",
+    "mm_taker_volume": "INSERT OR REPLACE INTO mm_taker_volume VALUES (?,?,?,?,?,?,?,?)",
+}
+
+
 def backfill(
     dst_db: str, symbols: list[str], days: int, dry_run: bool, with_derivatives: bool
 ) -> dict:
     all_rows: list[tuple] = []
+    mm_rows: dict[str, list[tuple]] = {name: [] for name in MM_INSERTS}
     stats: dict[str, dict] = {}
 
     for sym in symbols:
@@ -253,12 +430,36 @@ def backfill(
             fr = fetch_funding(sym)
             frows = _funding_rows(sym, fr)
             all_rows.extend(frows)
-            entry["funding_points"] = len(fr)
+            mm_rows["mm_funding_rate"].extend(_mm_funding_rows(sym, fr))
+
             oi = fetch_open_interest(sym)
             orows = _oi_rows(sym, oi)
             all_rows.extend(orows)
-            entry["oi_points"] = len(oi)
-            print(f"  {sym:8s} funding: {len(fr)} 点, oi: {len(oi)} 点")
+            mm_rows["mm_open_interest"].extend(_mm_oi_rows(sym, oi))
+
+            ls = fetch_long_short(sym)
+            mm_rows["mm_long_short_ratio"].extend(_mm_long_short_rows(sym, ls))
+
+            tk = fetch_taker(sym)
+            mm_rows["mm_taker_volume"].extend(_mm_taker_rows(sym, tk))
+
+            ctval = fetch_instrument_ctval(sym)
+            lq = fetch_liquidation(sym)
+            mm_rows["mm_liquidation"].extend(_mm_liquidation_rows(sym, lq, ctval))
+
+            entry.update(
+                {
+                    "funding_points": len(fr),
+                    "oi_points": len(oi),
+                    "long_short_points": len(ls),
+                    "taker_points": len(tk),
+                    "liquidation_points": len(lq),
+                }
+            )
+            print(
+                f"  {sym:8s} funding: {len(fr)}, oi: {len(oi)}, "
+                f"long_short: {len(ls)}, taker: {len(tk)}, liq: {len(lq)}"
+            )
             time.sleep(0.15)
 
         stats[sym] = entry
@@ -295,8 +496,17 @@ def backfill(
             )
             append_vintages(conn, batch)
             inserted += len(batch)
+        for table, rows in mm_rows.items():
+            if not rows:
+                continue
+            conn.execute(MM_SCHEMAS[table])
+            conn.executemany(MM_INSERTS[table], rows)
         conn.commit()
         db_count = conn.execute("SELECT COUNT(*) FROM mm_metrics WHERE source='okx'").fetchone()[0]
+        mm_count = {
+            table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in MM_INSERTS
+        }
     finally:
         conn.close()
 
@@ -305,6 +515,8 @@ def backfill(
         "inserted_or_replaced": inserted,
         "per_symbol": stats,
         "db_okx_rows": db_count,
+        "mm_rows_written": {k: len(v) for k, v in mm_rows.items()},
+        "mm_table_totals": mm_count,
         "dry_run": False,
         "dst_db": dst_db,
     }
