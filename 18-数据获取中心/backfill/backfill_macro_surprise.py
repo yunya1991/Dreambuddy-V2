@@ -340,8 +340,11 @@ def _backup(db_path: Path, backup_dir: Path) -> Path:
     return target
 
 
-def _prune_backups(backup_dir: Path, keep: int = 2) -> int:
-    """整库备份单份可达数十 GB：只保留最新 keep 份，防止每日增量把磁盘写满。"""
+def _prune_backups(backup_dir: Path, keep: int = 1) -> int:
+    """整库备份单份可达数十 GB：只保留最新 keep 份，防止每日增量把磁盘写满。
+
+    keep 与中央 cleanup-cloud-backups.sh 的 KEEP_CORE_DUMPS(=1) 对齐：dal-backup
+    每日已产 VACUUM 全量 dump，此处 .bak 仅作写前瞬时兜底，保留 1 份足够。"""
     if not backup_dir.is_dir():
         return 0
     files = sorted(
