@@ -64,6 +64,40 @@ def _read_json(path: Path) -> dict:
         return {}
 
 
+def _last_field_ts(path: Path, field: str) -> float:
+    """取 JSON/JSONL 中最后一条记录的指定时间戳字段（epoch 秒）。
+
+    单 JSON 对象 → 解析整个文件；JSONL（多行）→ 从后向前取第一条含 ``field`` 的有效行。
+    解析失败或字段缺失 → 返回 0.0（与 ``_iso_to_ts`` 失败语义一致，调用方按 falsy 回退 mtime）。
+
+    修复 2026-12-05 误报：旧实现用 ``json.loads(整个文件)`` 解析 JSONL 多行必然 ValueError，
+    被 except 吞掉后 age 恒回退 mtime——文件一旦被 touch/备份改 mtime，age 即失真。
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return 0.0
+    # 先尝试整体解析（单 JSON 文件，如 cycle_state.json）
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        return _iso_to_ts(str(data.get(field)))
+    # JSONL：从后向前找第一条含 field 的有效行（如 event_gate_closes.jsonl / order_gate_audit.jsonl）
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and field in record:
+            return _iso_to_ts(str(record.get(field)))
+    return 0.0
+
+
 # 42 双写过渡期总线仍可能用旧别名发布，告警判定前先归一到规范源名。
 _BUS_SOURCE_ALIASES = {
     "strategic_extension": "43-strategic",
@@ -920,13 +954,9 @@ class Collector:
             field = item.get("timestamp_field")
             age = _now() - path.stat().st_mtime
             if field:
-                try:
-                    stamp = json.loads(path.read_text(encoding="utf-8")).get(field)
-                    ts = _iso_to_ts(str(stamp))
-                    if ts:
-                        age = max(0.0, _now() - ts)
-                except (OSError, ValueError):
-                    pass
+                ts = _last_field_ts(path, str(field))
+                if ts:
+                    age = max(0.0, _now() - ts)
             out.append(_metric("artifact_present", 1, **labels))
             out.append(_metric("artifact_age_seconds", round(age, 1), **labels))
             out.append(_metric("artifact_ttl_seconds", ttl, **labels))

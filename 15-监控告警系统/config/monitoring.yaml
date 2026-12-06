@@ -191,7 +191,9 @@ artifacts:
   - name: event_gate_closes
     path: 29-事件驱动策略系统/runtime/event_gate_closes.jsonl
     timestamp_field: ts
-    ttl_seconds: 86400
+    # 留痕文件：仅平仓成交时追加，"无平仓不写"是业务正常态。TTL 对齐同类 order_gate_audit（7d），
+    # 避免低波动期连续 24h+ 无事件达 close 阈值(0.85) 时的持续误报（2026-12-05 事故：stale 36h+）。
+    ttl_seconds: 604800
     severity: P2
     missing_ok: true
   # ---- 22 统一下单前门控（开仓门 enforce / 平仓门 observe）----
