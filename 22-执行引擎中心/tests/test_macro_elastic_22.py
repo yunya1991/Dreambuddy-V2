@@ -196,7 +196,7 @@ def test_precheck_exposure_failopen_without_rich_positions(monkeypatch, tmp_path
 # ── 3. room 不足 → fail-closed（禁止抬回大名义）──────────────────
 
 
-def test_precheck_fails_closed_when_elastic_room_below_min_notional(monkeypatch, tmp_path):
+def test_precheck_reports_below_22_min_but_keeps_room(monkeypatch, tmp_path):
     _setup(monkeypatch, tmp_path, leverage_cap=2.0, per_symbol_pct=0.06)
     positions = _snapshot()
     out = risk_bridge.precheck(
@@ -207,10 +207,29 @@ def test_precheck_fails_closed_when_elastic_room_below_min_notional(monkeypatch,
         asset_class="crypto",
         positions=positions,
     )
-    # 6% × 730 = 43.8U < 最小名义 100U → 拒绝，而不是抬到 100/300
+    # 6%×730=43.8U 低于 22 门槛，但 room>0 → 交给 x1 按 22 最低金额兜底
+    assert out["passed"] is True
+    assert out["notional_usdt"] == 43.8
+    assert out["sizing_below_22_min"] is True
+    assert out["exposure_room_min"] == 43.8
+    assert out["leverage"] == 2
+
+
+def test_precheck_fails_closed_when_room_exhausted(monkeypatch, tmp_path):
+    _setup(monkeypatch, tmp_path, leverage_cap=2.0, per_symbol_pct=0.06)
+    # 单币已用 500U ≫ 6%×730=43.8U → room=0，禁止新增敞口
+    positions = _snapshot(by_symbol={"BTC": 500.0}, by_class={"crypto_usdt": 500.0})
+    out = risk_bridge.precheck(
+        _decision(),
+        equity_override=730.0,
+        notional_cap=5000.0,
+        notional_floor=100.0,
+        asset_class="crypto",
+        positions=positions,
+    )
     assert out["passed"] is False
     assert out["reason_code"] == "SIZING_BELOW_MIN"
-    assert out["leverage"] == 2
+    assert out["exposure_room_min"] == 0.0
 
 
 # ── 4/5. x1：不再抬名义；实仓快照透传 ───────────────────────────
@@ -229,11 +248,54 @@ def _stub_risk(notional: float, leverage: int = 3) -> dict:
     }
 
 
-def test_x1_no_uplift_below_min_margin_fails_closed(monkeypatch, tmp_path):
+def test_x1_floors_to_22_min_when_40_room_below_threshold(monkeypatch, tmp_path):
     monkeypatch.setattr(ex, "_LEDGER", tmp_path / "fills.jsonl")
     monkeypatch.setattr(ex, "_LEDGER_DIR", tmp_path)
     monkeypatch.setattr(ex, "_STATE", tmp_path / "processed.json")
     monkeypatch.setattr(ex, "precheck", lambda decision, **kw: _stub_risk(43.8, leverage=2))
+    captured: dict = {}
+
+    def fake_bridge(payload, timeout=90):
+        if payload.get("action") == "status":
+            return {"ok": True, "positions": []}
+        captured.update(payload)
+        return {"ok": True, "order_id": "ord-min", "reference_px": 100.0}
+
+    monkeypatch.setattr(ex, "_bridge_call", fake_bridge)
+    outbox = tmp_path / "outbox.jsonl"
+    outbox.write_text(
+        json.dumps(
+            {
+                "decision_id": "50-nn|AVAX-USDT-SWAP|1",
+                "signal_id": "50-nn|AVAX-USDT-SWAP|1",
+                "source": "50-nn",
+                "mode": "live",
+                "shadow": False,
+                "symbol": "AVAX-USDT-SWAP",
+                "direction": "long",
+                "mandate_id": "m-1",
+                "execution": {"outcome": "live:50-bypass", "allowed": True},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    result = ex.run(outbox, dry_run=False, limit=10)
+    assert result["executed"] == 1
+    # 冲不足 22 门槛：按 100U 保证金 × 2x = 200U 下单
+    assert captured["notional_usdt"] == 200.0
+    assert captured["margin_usdt"] == 100.0
+    assert captured["leverage"] == 2
+
+
+def test_x1_blocks_when_elastic_room_exhausted(monkeypatch, tmp_path):
+    monkeypatch.setattr(ex, "_LEDGER", tmp_path / "fills.jsonl")
+    monkeypatch.setattr(ex, "_LEDGER_DIR", tmp_path)
+    monkeypatch.setattr(ex, "_STATE", tmp_path / "processed.json")
+    stub = _stub_risk(43.8, leverage=2)
+    stub["exposure_room_min"] = 0.0
+    monkeypatch.setattr(ex, "precheck", lambda decision, **kw: stub)
     monkeypatch.setattr(
         ex,
         "_bridge_call",
@@ -264,7 +326,7 @@ def test_x1_no_uplift_below_min_margin_fails_closed(monkeypatch, tmp_path):
 
     result = ex.run(outbox, dry_run=False, limit=10)
     assert result["executed"] == 0
-    assert result["risk_rejected"][0]["reason_code"] == "SIZING_BELOW_MIN_MARGIN"
+    assert result["risk_rejected"][0]["reason_code"] == "SIZING_BELOW_MIN"
     assert not (tmp_path / "fills.jsonl").exists()
 
 

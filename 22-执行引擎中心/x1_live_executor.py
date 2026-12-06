@@ -566,20 +566,49 @@ def run(outbox: Path, dry_run: bool, limit: int) -> dict[str, Any]:
             pass
         notional = min(notional, _notional_cap(symbol))
 
-        # 单笔保证金下限：名义须 ≥ min_margin × 杠杆。40/13 已把名义钳到弹性 room 内，
-        # 这里绝不再抬回（否则等于绕过 40）；不足即 fail-closed 跳过。
+        # 金额口径（用户确认）：
+        #  - 40 弹性 room 低于 22 门槛 → 统一按 22 最低设置（max(类别下限, min_margin×杠杆)）下单；
+        #  - room 高于 22 门槛 → 采用 40 弹性钳位后的名义（precheck 已给出，不放大）；
+        #  - room<=0（40 天花板已被实仓占满）→ 禁止新增敞口，fail-closed。
         leverage = int(risk.get("leverage") or MAX_LEVERAGE)
         req_notional = MIN_MARGIN_USDT * leverage if MIN_MARGIN_USDT > 0 else 0.0
-        if notional <= 0 or (req_notional and notional + 1e-9 < req_notional):
-            code = "SIZING_BELOW_MIN_MARGIN"
-            processed[decision_id] = {"status": "risk_blocked", "reason": code, "ts": _now()}
+        min_notional_22 = max(_notional_floor(symbol), req_notional)
+        room_min = risk.get("exposure_room_min")
+
+        skip_code = ""
+        skip_reason = ""
+        if room_min is not None and float(room_min) <= 1e-9:
+            skip_code = "SIZING_BELOW_MIN"
+            skip_reason = "40 弹性 room 已被实仓占满，禁止新增敞口"
+        elif notional <= 0:
+            skip_code = "SIZING_BELOW_MIN"
+            skip_reason = "名义 <= 0"
+        elif min_notional_22 > 0 and notional + 1e-9 < min_notional_22:
+            floor_notional = min(min_notional_22, _notional_cap(symbol))
+            if floor_notional + 1e-9 < min_notional_22:
+                skip_code = "SIZING_BELOW_MIN_MARGIN"
+                skip_reason = (
+                    f"22 最低金额 {min_notional_22:.0f} 超过类别上限 "
+                    f"{_notional_cap(symbol):.0f}，无法下单"
+                )
+            else:
+                risk["notional_policy"] = "22_min_floor"
+                risk["notional_22_min"] = round(min_notional_22, 2)
+                risk["elastic_room_min"] = room_min
+                risk["notional_from_40"] = round(notional, 2)
+                notional = floor_notional
+        if skip_code:
+            processed[decision_id] = {
+                "status": "risk_blocked",
+                "reason": skip_code,
+                "ts": _now(),
+            }
             result["skipped"] += 1
             result.setdefault("risk_rejected", []).append(
                 {
                     "decision_id": decision_id,
-                    "reason_code": code,
-                    "reason": f"弹性 room 后名义 {notional:.2f} < 保证金下限 "
-                    f"{MIN_MARGIN_USDT:.0f}×{leverage}x 所需 {req_notional:.0f}",
+                    "reason_code": skip_code,
+                    "reason": skip_reason,
                 }
             )
             _emit(
@@ -587,7 +616,7 @@ def run(outbox: Path, dry_run: bool, limit: int) -> dict[str, Any]:
                 decision,
                 "skip",
                 reason_category="wait_constraint_freeze",
-                data={"reason": code},
+                data={"reason": skip_code},
             )
             continue
 

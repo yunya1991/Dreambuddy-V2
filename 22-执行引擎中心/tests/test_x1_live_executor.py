@@ -352,8 +352,8 @@ def test_index_class_passes_through_and_carries_registry_scope(monkeypatch, tmp_
     assert captured["position_scope"] == "registry"
 
 
-def test_crypto_no_uplift_below_min_margin_fails_closed(monkeypatch, tmp_path):
-    """13/40 钳后的名义不足保证金下限时，x1 不得抬回 300U，必须 fail-closed 跳过。"""
+def test_crypto_floors_to_22_min_margin(monkeypatch, tmp_path):
+    """名义不足 22 最低门槛时，统一按 max(类别下限, min_margin×杠杆)=300U 下单。"""
     monkeypatch.setattr(ex, "_LEDGER", tmp_path / "fills.jsonl")
     monkeypatch.setattr(ex, "_LEDGER_DIR", tmp_path)
     monkeypatch.setattr(ex, "_STATE", tmp_path / "processed.json")
@@ -371,18 +371,22 @@ def test_crypto_no_uplift_below_min_margin_fails_closed(monkeypatch, tmp_path):
             "source": "13-pre-trade-gate",
         },
     )
-    monkeypatch.setattr(
-        ex,
-        "_bridge_call",
-        lambda payload, timeout=90: {"ok": True, "positions": []},
-    )
+    captured: dict = {}
+
+    def fake_bridge(payload, timeout=90):
+        if payload.get("action") == "status":
+            return {"ok": True, "positions": []}
+        captured.update(payload)
+        return {"ok": True, "order_id": "ord-btc", "reference_px": 100.0}
+
+    monkeypatch.setattr(ex, "_bridge_call", fake_bridge)
     outbox = tmp_path / "outbox.jsonl"
     outbox.write_text(json.dumps(_live_decision(), ensure_ascii=False) + "\n", encoding="utf-8")
 
     result = ex.run(outbox, dry_run=False, limit=10)
-    assert result["executed"] == 0
-    assert result["risk_rejected"][0]["reason_code"] == "SIZING_BELOW_MIN_MARGIN"
-    assert not (tmp_path / "fills.jsonl").exists()
+    assert result["executed"] == 1
+    assert captured["notional_usdt"] == 300.0
+    assert captured["margin_usdt"] == 100.0
 
 
 def test_risk_bridge_class_floor_contract():

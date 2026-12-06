@@ -338,6 +338,17 @@ def precheck(
         except Exception:  # noqa: BLE001 — 暴露钳位失败不阻断（FAIL-OPEN）
             exposure_audit = {"source": None, "degraded": ["apply_exposure_failed"]}
     macro_audit["exposure"] = exposure_audit
+    rooms = exposure_audit.get("rooms") if isinstance(exposure_audit, dict) else None
+    room_min: float | None = None
+    if isinstance(rooms, dict) and rooms:
+        values = [
+            float(item["room"])
+            for item in rooms.values()
+            if isinstance(item, dict) and isinstance(item.get("room"), (int, float))
+        ]
+        if values:
+            room_min = min(values)
+    result["exposure_room_min"] = room_min
     if notional_before_exposure > 0 and notional < notional_before_exposure - 1e-9:
         cur_pct = result.get("position_pct")
         if isinstance(cur_pct, (int, float)) and cur_pct > 0:
@@ -358,11 +369,17 @@ def precheck(
             result["leverage_cap"] = lev_cap
 
     if notional < MIN_NOTIONAL_USDT:
-        result.update(
-            reason_code="SIZING_BELOW_MIN",
-            reason=f"40 弹性 room 后定容 {notional:.2f} USDT < 下限 {MIN_NOTIONAL_USDT:.0f}",
-        )
-        return result
+        # 用户确认口径：弹性 room 低于 22 门槛时，统一按 22 最低设置下单；
+        # 仅在 room 仍为正时交由 x1 兜底抬到 22 最低金额。room<=0 表示 40 天花板
+        # 已被实仓占满，此时不得再新增敞口，仍 fail-closed。
+        if positions is not None and room_min is not None and room_min > 1e-9:
+            result["sizing_below_22_min"] = True
+        else:
+            result.update(
+                reason_code="SIZING_BELOW_MIN",
+                reason=f"40 弹性 room 后定容 {notional:.2f} USDT < 下限 {MIN_NOTIONAL_USDT:.0f}",
+            )
+            return result
 
     result.update(
         passed=True,
