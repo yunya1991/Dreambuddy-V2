@@ -95,6 +95,42 @@ def _used_notional_by_class(positions: Optional[list[dict]]) -> Dict[str, float]
     return used
 
 
+def _positions_snapshot(positions: Optional[list[dict]]) -> Dict[str, Any]:
+    """富持仓快照（40 弹性约束消费）：by_class / by_symbol / by_direction / gross。
+
+    - by_symbol 键取 inst_id 币种部分（与 entry_loop symbol 归一化后对齐）。
+    - by_direction 依赖 row.pos_side（long/short）；缺失则不计入（concentration 钳位 FAIL-OPEN）。
+    - gross = 多空名义绝对值之和（总敞口）。
+    口径与 _used_notional_by_class 一致：qty × avg_entry × ct_val。
+    """
+    snap: Dict[str, Any] = {
+        "by_class": {},
+        "by_symbol": {},
+        "by_direction": {"long": 0.0, "short": 0.0},
+        "gross": 0.0,
+    }
+    for row in positions or []:
+        try:
+            qty = float(row.get("qty") or 0.0)
+            px = float(row.get("avg_entry") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if qty <= 0 or px <= 0:
+            continue
+        notional = qty * px * float(row.get("ct_val") or 1.0)
+        inst_id = str(row.get("inst_id") or "")
+        cls = _coarse_asset_class(inst_id)
+        sym = inst_id.split("-")[0] if inst_id else ""
+        snap["by_class"][cls] = snap["by_class"].get(cls, 0.0) + notional
+        if sym:
+            snap["by_symbol"][sym] = snap["by_symbol"].get(sym, 0.0) + notional
+        side = str(row.get("pos_side") or "").lower()
+        if side in ("long", "short"):
+            snap["by_direction"][side] += notional
+        snap["gross"] += notional
+    return snap
+
+
 _STOP = False
 
 
@@ -450,7 +486,7 @@ def build_runtime(dry_run: bool, symbols: List[str], bar: str = "1H"):
         min_sz_fn=lambda inst_id: _min_sz(raw, inst_id),
         price_fn=lambda inst_id: float(market.get_ticker(inst_id).get("last") or 0.0),
         asset_class_fn=_coarse_asset_class,
-        used_notional_fn=lambda: _used_notional_by_class(gateway.list_effective_positions()),
+        used_notional_fn=lambda: _positions_snapshot(gateway.list_effective_positions()),
         macro_constraint_fn=load_macro_constraint,
     )
 

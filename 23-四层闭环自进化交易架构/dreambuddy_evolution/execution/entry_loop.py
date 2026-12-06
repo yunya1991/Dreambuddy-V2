@@ -430,7 +430,31 @@ class EvolutionEntryLoop:
         _kline = ctx["kline"] or {}
 
         _equity = float(self._call(self.equity_fn, 100.0, "equity_fn") or 100.0)
+        _coin_cls = str(self._call(self.asset_class_fn, "crypto_usdt", "asset_class_fn", (_sym,)))
+        # 40 宏观约束单一快照：供 leverage 钳位 / cap_mode / _apply_quota 复用，
+        # 避免同一入场多次调用产生口径漂移（经验 100008238：同一组状态只算一次）。
+        _mc = self._call(self.macro_constraint_fn, {}, "macro_constraint_fn", (_coin_cls,)) or {}
+        ctx["_mc_snapshot"] = _mc
+
         _leverage = int(self._cfg["leverage"])
+        # 40 leverage_cap：只收紧（min）；shadow 不生效；缺字段 FAIL-OPEN。
+        if (
+            _env_on("EVOLUTION_CAP_LEVERAGE", "on")
+            and str(_mc.get("mode") or "").lower() != "shadow"
+        ):
+            _lev_cap = _mc.get("leverage_cap")
+            if _lev_cap is not None:
+                try:
+                    _capped_lev = int(float(_lev_cap))
+                except (TypeError, ValueError):
+                    _capped_lev = _leverage
+                if 0 < _capped_lev < _leverage:
+                    self._log(
+                        f"[P2-S4b] {_sym} leverage_cap 钳位: {_leverage}x → {_capped_lev}x "
+                        f"(40 leverage_cap={_lev_cap})",
+                        "INFO",
+                    )
+                    _leverage = _capped_lev
         _notional_budget = _equity * _leverage
         _base_budget = min(_notional_budget, float(self._cfg["budget_per_coin"]))
 
@@ -446,22 +470,20 @@ class EvolutionEntryLoop:
         _notional = _base_budget * _track_mult * float(ctx["u_open"])
         _notional *= float(ctx.get("layered_pos_mult", 1.0) or 1.0)
 
-        _coin_cls = str(self._call(self.asset_class_fn, "crypto_usdt", "asset_class_fn", (_sym,)))
         _cap_mode = 1.0
-        if _env_on("EVOLUTION_MACRO_CAP_MODE", "off"):
-            _mc_caps = (
-                self._call(self.macro_constraint_fn, {}, "macro_constraint_fn", (_coin_cls,)) or {}
-            )
-            # 49 §3.1：mode=shadow 只观测，不得进入实盘定容
-            if str(_mc_caps.get("mode") or "").lower() != "shadow":
-                _caps = _mc_caps.get("aggregate_position_cap_pct", {}) or {}
-                _cap_mode = float(_caps.get(_coin_cls, 1.0) or 1.0)
-                if _cap_mode < 1.0:
-                    self._log(
-                        f"[P2-S4b] {_sym} 战略层 cap_mode 压缩: cap={_cap_mode:.2f} "
-                        f"(cls={_coin_cls}) → {_notional:.1f}U×{_cap_mode:.2f}",
-                        "WARN",
-                    )
+        # 49 §3.1：mode=shadow 只观测，不得进入实盘定容；复用 _size 顶部单一快照 _mc。
+        if (
+            _env_on("EVOLUTION_MACRO_CAP_MODE", "off")
+            and str(_mc.get("mode") or "").lower() != "shadow"
+        ):
+            _caps = _mc.get("aggregate_position_cap_pct", {}) or {}
+            _cap_mode = float(_caps.get(_coin_cls, 1.0) or 1.0)
+            if _cap_mode < 1.0:
+                self._log(
+                    f"[P2-S4b] {_sym} 战略层 cap_mode 压缩: cap={_cap_mode:.2f} "
+                    f"(cls={_coin_cls}) → {_notional:.1f}U×{_cap_mode:.2f}",
+                    "WARN",
+                )
         _notional *= _cap_mode
 
         _max_notional = float(self._cfg["max_notional"])
@@ -562,7 +584,10 @@ class EvolutionEntryLoop:
         """40/43 弹性约束配额（FAIL-OPEN；缺约束时原样放行）。"""
         if not _env_on("EVOLUTION_QUOTA_GATE", "on"):
             return notional, "quota=NA", None
-        _mc = self._call(self.macro_constraint_fn, {}, "macro_constraint_fn", (coin_cls,)) or {}
+        # 优先复用 _size 顶部的单一快照（同一次入场口径一致）；缺失则自取（FAIL-OPEN）。
+        _mc = ctx.get("_mc_snapshot") or (
+            self._call(self.macro_constraint_fn, {}, "macro_constraint_fn", (coin_cls,)) or {}
+        )
         if not _mc:
             return notional, "quota=NA", None
         # 49 §3.1：mode=shadow 的宏观约束只观测、不裁决 → 不得影响实盘定容
@@ -570,17 +595,26 @@ class EvolutionEntryLoop:
             return notional, f"quota=SKIP(shadow) src={_mc.get('source')}", None
 
         from dreambuddy_evolution.adapters.asset_class_quota import (
+            apply_elastic_constraints,
             build_quota_plan,
             direction_policy,
             evaluate_entry,
         )
 
+        # 持仓富快照（by_class/by_symbol/by_direction/gross）；旧 plain dict 兼容取 by_class。
+        _snapshot = self._call(self.used_notional_fn, {}, "used_notional_fn") or {}
+        _used_by_cls = _snapshot.get("by_class", _snapshot) if isinstance(_snapshot, dict) else {}
+
+        # EVOLUTION_CAP_ALLOCATION=off → 回退单类归一 1.0（旧行为），不启用建议配置。
+        _alloc = (
+            _mc.get("allocation") if _env_on("EVOLUTION_CAP_ALLOCATION", "on") else {coin_cls: 1.0}
+        )
         _plan = build_quota_plan(
             total_equity=equity,
             leverage=leverage,
             band_upper_pct=_mc.get("band_upper_pct"),
             exposure_hint=_mc.get("exposure_hint"),
-            allocation=_mc.get("allocation"),
+            allocation=_alloc,
             stale=bool(_mc.get("stale")),
         )
         _bias_row = (_mc.get("direction_bias") or {}).get(coin_cls) or {}
@@ -597,7 +631,42 @@ class EvolutionEntryLoop:
                 ),
             )
 
-        _used_by_cls = self._call(self.used_notional_fn, {}, "used_notional_fn") or {}
+        # 40 统一弹性钳位（per_symbol / gross / concentration / direction_bias 方案A）。
+        # 各约束独立 env 开关（默认 on）；关掉则不把字段传入 → apply_elastic 内部 FAIL-OPEN。
+        _elastic_mc: dict[str, Any] = {"mode": _mc.get("mode")}
+        if _env_on("EVOLUTION_CAP_PER_SYMBOL", "on"):
+            _elastic_mc["per_symbol_pct"] = _mc.get("per_symbol_pct")
+        if _env_on("EVOLUTION_CAP_GROSS", "on"):
+            _elastic_mc["gross_exposure_pct"] = _mc.get("gross_exposure_pct")
+        if _env_on("EVOLUTION_CAP_CONCENTRATION", "on"):
+            _elastic_mc["concentration_cap"] = _mc.get("concentration_cap")
+        if _env_on("EVOLUTION_CAP_DIRECTION_BIAS", "on"):
+            _elastic_mc["direction_bias_range"] = (_mc.get("direction_bias_range") or {}).get(
+                coin_cls
+            )
+        _sym_key = str(ctx["symbol"]).split("-")[0]
+        _elastic = apply_elastic_constraints(
+            notional=notional,
+            equity=equity,
+            symbol=_sym_key,
+            direction=ctx["direction"],
+            confidence=float(ctx.get("confidence") or 0.0),
+            mc=_elastic_mc,
+            positions=_snapshot,
+            min_notional=min_notional,
+        )
+        notional = float(_elastic["notional"])
+        if _elastic["blocked"]:
+            self._log(
+                f"[P2-S4b][CONSTRAINT] {ctx['symbol']} elastic_block {_elastic['block_reason']} "
+                f"| {_elastic['attr']}",
+                "WARN",
+            )
+            return (
+                notional,
+                _elastic["attr"],
+                self._blocked(ctx, "elastic_constraint", _elastic["block_reason"]),
+            )
         _qv = evaluate_entry(
             asset_class=coin_cls,
             requested_notional=notional,
@@ -608,7 +677,8 @@ class EvolutionEntryLoop:
         _q_attr = (
             f"quota={_qv.get('quota', 0):.0f}U used={_qv.get('used', 0):.0f}U "
             f"band={_mc.get('band_upper_pct')}% hint={_mc.get('exposure_hint')} "
-            f"bias={_dp.get('reason')} stale={_mc.get('stale')} src={_mc.get('source')}"
+            f"bias={_dp.get('reason')} stale={_mc.get('stale')} src={_mc.get('source')} "
+            f"{_elastic['attr']}"
         )
         if _qv["decision"] == "block_over_quota":
             self._log(

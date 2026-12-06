@@ -135,12 +135,35 @@ def _load_macro_caps() -> dict | None:
         degraded = list(data.get("degraded") or [])
         if expired:
             degraded.append("expired")
+
+        # per_class_allocation：跨类别建议配置比例（落地到 build_quota_plan 的 allocation）
+        per_class_allocation = {}
+        raw_alloc = data.get("per_class_allocation")
+        if isinstance(raw_alloc, dict):
+            for key, value in raw_alloc.items():
+                num = _finite(value)
+                if num is not None:
+                    per_class_allocation[str(key)] = num
+
+        # direction_bias_range：归一化为 {cls: (lo, hi)}（与 13 constraint_envelope 同口径）
+        direction_bias = {}
+        raw_dbr = data.get("direction_bias_range")
+        if isinstance(raw_dbr, dict):
+            for key, value in raw_dbr.items():
+                if isinstance(value, (list, tuple)) and len(value) == 2:
+                    lo = _finite(value[0])
+                    hi = _finite(value[1])
+                    if lo is not None and hi is not None:
+                        direction_bias[str(key)] = (lo, hi)
+
         return {
             "per_class": per_class,
             "per_symbol": per_symbol,
             "gross_exposure": _finite(caps.get("gross_exposure_pct")),
             "leverage_cap": _finite(caps.get("leverage_cap")),
             "concentration_cap": _finite(caps.get("concentration_cap")),
+            "per_class_allocation": per_class_allocation,
+            "direction_bias": direction_bias,
             "generated_at": generated_at,
             "expires_at": expires_at,
             "stale": bool(data.get("stale")) or expired or aged_out,
@@ -192,6 +215,8 @@ def load_macro_constraint(cls: str | None = None, path: str | None = None) -> di
             "concentration_cap": caps["concentration_cap"],
             "per_class_cap": dict(caps["per_class"]),
             "aggregate_position_cap_pct": dict(caps["per_class"]),
+            "per_class_allocation": dict(caps["per_class_allocation"]),
+            "direction_bias_range": dict(caps["direction_bias"]),
             "degraded": caps["degraded"],
             "note": "40 宏观约束（只读；默认 shadow 只观测，只收紧不放松）",
         }
@@ -200,11 +225,12 @@ def load_macro_constraint(cls: str | None = None, path: str | None = None) -> di
         out["cls"] = cls
         cap = caps["per_class"].get(cls)
         if cap is not None:
-            # entry_loop 配额入口：band_upper_pct 为百分数；allocation 单类归一到 1.0，
-            # 使 quota[cls] = equity × leverage × per_class_cap（只收紧）。
             out["band_upper_pct"] = cap * 100.0
             out["exposure_hint"] = 1.0
-            out["allocation"] = {cls: 1.0}
+        # 落地 per_class_allocation：优先用 40 建议配置（全类权重，供 build_quota_plan 分摊）；
+        # 40 未提供时 fallback 单类归一 1.0（保持旧行为：quota[cls]=equity×lev×per_class_cap）。
+        alloc = caps.get("per_class_allocation") or {}
+        out["allocation"] = dict(alloc) if alloc else {cls: 1.0}
     return out
 
 

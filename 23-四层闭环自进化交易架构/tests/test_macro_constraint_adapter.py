@@ -107,4 +107,81 @@ def test_entry_runner_wires_macro_constraint_fn():
     assert "macro_constraint_fn=load_macro_constraint" in src
     # 定容输入必须接线：资产分类与已用名义，否则 caps 对所有标的退化为同一类、used 恒 0
     assert "asset_class_fn=_coarse_asset_class" in src
-    assert "used_notional_fn=lambda: _used_notional_by_class(" in src
+    assert "used_notional_fn=lambda: _positions_snapshot(" in src
+
+
+def _macro_file_full(tmp_path: Path) -> Path:
+    """含 per_class_allocation + direction_bias_range 的完整 macro_constraint（defensive 档）。"""
+    payload = {
+        "schema": "macro_constraint.v1",
+        "generated_at": _iso(-1),
+        "expires_at": _iso(23),
+        "source_version": "40-p1p4",
+        "caps": {
+            "gross_exposure_pct": 0.35,
+            "per_class_pct": {
+                "crypto_usdt": 0.20,
+                "us_stock": 0.12,
+                "precious_metal": 0.10,
+            },
+            "per_symbol_pct": 0.06,
+            "leverage_cap": 2.0,
+            "concentration_cap": 0.30,
+        },
+        "per_class_allocation": {
+            "crypto_usdt": 0.40,
+            "us_stock": 0.30,
+            "precious_metal": 0.30,
+        },
+        "direction_bias_range": {"crypto_usdt": [-0.3, 0.2]},
+        "regime": {},
+        "confidence": 0.85,
+        "stale": False,
+        "degraded": [],
+    }
+    path = tmp_path / "macro_full.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def test_adapter_outputs_real_allocation_weights(monkeypatch, tmp_path):
+    """per_class_allocation 必须透传给消费方（替代旧的 {cls:1.0} 硬编码）。"""
+    path = _macro_file_full(tmp_path)
+    _patch(monkeypatch, path)
+    monkeypatch.setenv("MACRO_CONSTRAINT_ENFORCE", "true")
+
+    out = mca.load_macro_constraint("crypto_usdt")
+
+    assert out["mode"] == "live"
+    alloc = out["allocation"]
+    assert alloc["crypto_usdt"] == 0.40
+    assert alloc["us_stock"] == 0.30
+    assert alloc["precious_metal"] == 0.30
+
+
+def test_adapter_outputs_direction_bias_range_normalized(monkeypatch, tmp_path):
+    """direction_bias_range 解析为 {cls: (lo, hi)}（与 13 constraint_envelope 同口径）。"""
+    path = _macro_file_full(tmp_path)
+    _patch(monkeypatch, path)
+
+    out = mca.load_macro_constraint("crypto_usdt")
+    rng = out["direction_bias_range"]["crypto_usdt"]
+    assert tuple(rng) == (-0.3, 0.2)
+
+
+def test_adapter_all_macro_caps_present(monkeypatch, tmp_path):
+    """7 字段全部出现在 adapter 输出。"""
+    path = _macro_file_full(tmp_path)
+    _patch(monkeypatch, path)
+
+    out = mca.load_macro_constraint("crypto_usdt")
+    for key in (
+        "per_symbol_pct",
+        "gross_exposure_pct",
+        "leverage_cap",
+        "concentration_cap",
+        "per_class_allocation",
+        "direction_bias_range",
+        "per_class_cap",
+    ):
+        assert key in out, f"missing {key}"

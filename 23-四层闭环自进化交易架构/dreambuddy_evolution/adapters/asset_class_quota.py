@@ -163,3 +163,142 @@ def direction_policy(direction: str, bias_row: Optional[Dict[str, Any]]) -> Dict
             "reason": "neutral",
         }
     return {"multiplier": 0.6, "probe_only": False, "reason": "opposite"}
+
+
+def apply_direction_bias_range(
+    direction: str, confidence: float, bias_range: Any
+) -> Dict[str, Any]:
+    """40 `direction_bias_range` 方案A：逐笔方向幅度钳位。
+
+    与 13 域 ``constraint_envelope.apply_direction_bias`` 口径一致：
+    ``net = +confidence(long) / -confidence(short)``，clamp 到 ``[lo, hi]``，
+    ``multiplier = abs(clamped) / confidence``（只收紧，恒 ≤ 1.0）。
+
+    FAIL-OPEN：range 缺失/非法、confidence ≤ 0、方向非 long/short → multiplier=1.0。
+
+    Args:
+        bias_range: 当前 cls 已解出的 range 行（list/tuple [lo, hi]），None 表示缺失。
+    """
+    conf = max(0.0, _f(confidence, 0.0))
+    d = str(direction or "").lower()
+    noop = {
+        "multiplier": 1.0,
+        "reason": "no_range",
+        "range": None,
+        "bias_before": conf,
+        "bias_after": conf,
+    }
+    # 调用方应先从 {cls: range} dict 取当前 cls 行；误传 dict 视为未取到 → noop
+    if (
+        isinstance(bias_range, dict)
+        or not isinstance(bias_range, (list, tuple))
+        or len(bias_range) != 2
+    ):
+        return noop
+    lo = _f(bias_range[0], None)
+    hi = _f(bias_range[1], None)
+    if lo is None or hi is None or lo > hi or conf <= 0.0 or d not in ("long", "short"):
+        return noop
+    net = conf if d == "long" else -conf
+    clamped = min(max(net, lo), hi)
+    clipped = abs(clamped)
+    mult = min(1.0, clipped / conf)
+    within = abs(clamped - net) < 1e-12
+    return {
+        "multiplier": mult,
+        "reason": "within_range" if within else "clipped",
+        "range": [lo, hi],
+        "bias_before": net,
+        "bias_after": clamped,
+    }
+
+
+def apply_elastic_constraints(
+    *,
+    notional: float,
+    equity: float,
+    symbol: str,
+    direction: str,
+    confidence: float,
+    mc: Optional[Dict[str, Any]],
+    positions: Optional[Dict[str, Any]],
+    min_notional: float = 0.0,
+) -> Dict[str, Any]:
+    """统一弹性钳位唯一入口（40 域 per_symbol / gross / concentration / direction_bias）。
+
+    优先级（显式，避免隐式 if 碰运气）：
+      1. direction_bias 缩放（方案A，先于天花板）
+      2. 各天花板取 min：per_symbol_room / gross_room / concentration_room
+      3. 钳位后 < min_notional → blocked（不下单）
+
+    原则：只收紧不放松；任一字段缺失 → 跳过该钳位（FAIL-OPEN）；
+    ``mode=="shadow"`` → 全部透传（只观测不落实盘）。
+
+    Args:
+        positions: 富快照 ``{by_class, by_symbol, by_direction:{long,short}, gross}``；
+                   旧 plain dict（无 ``by_symbol``）→ 新钳位全部 FAIL-OPEN（向后兼容）。
+        mc: 需含 ``mode`` 及按需 ``per_symbol_pct/gross_exposure_pct/concentration_cap/
+            direction_bias_range``（range 为当前 cls 已解出的行）。
+    """
+    n = max(0.0, _f(notional))
+    eq = max(0.0, _f(equity))
+    result: Dict[str, Any] = {
+        "notional": n,
+        "attr": "",
+        "blocked": False,
+        "block_reason": None,
+        "clamp_reasons": [],
+    }
+    mc = mc if isinstance(mc, dict) else {}
+    if str(mc.get("mode") or "").lower() == "shadow":
+        result["attr"] = "elastic=SKIP(shadow)"
+        return result
+
+    # 1) 方向幅度缩放（方案A）
+    db = apply_direction_bias_range(direction, confidence, mc.get("direction_bias_range"))
+    if db["multiplier"] != 1.0:
+        n *= db["multiplier"]
+        result["clamp_reasons"].append(
+            f"bias={db['reason']}({db['bias_before']:.2f}->{db['bias_after']:.2f})"
+        )
+
+    # 2) 天花板：cap = equity × pct（不×leverage，匹配"占总资金"）
+    pos = positions if isinstance(positions, dict) else {}
+    is_rich = isinstance(pos.get("by_symbol"), dict)
+    rooms = []  # (name, cap, used)
+    if is_rich and eq > 0:
+        pct = _f(mc.get("per_symbol_pct"), None)
+        if pct is not None and pct > 0:
+            cap = eq * pct
+            used = _f((pos.get("by_symbol") or {}).get(symbol), 0.0)
+            rooms.append(("per_symbol", cap, used))
+        pct = _f(mc.get("gross_exposure_pct"), None)
+        if pct is not None and pct > 0:
+            cap = eq * pct
+            used = _f(pos.get("gross"), 0.0)
+            rooms.append(("gross", cap, used))
+        cap = _f(mc.get("concentration_cap"), None)
+        if cap is not None and cap > 0:
+            dir_cap = eq * cap
+            by_dir = pos.get("by_direction")
+            used = _f((by_dir or {}).get(direction), 0.0) if isinstance(by_dir, dict) else 0.0
+            rooms.append(("concentration", dir_cap, used))
+
+    for name, cap, used in rooms:
+        room = max(0.0, cap - used)
+        if n > room + 1e-9:
+            n = room
+            result["clamp_reasons"].append(f"{name}={cap:.0f}-{used:.0f}={room:.0f}")
+
+    # 3) 低于最小名义 → block
+    floor = max(0.0, _f(min_notional))
+    if n > 0.0 and n < max(floor, _EPS):
+        result["blocked"] = True
+        result["block_reason"] = f"elastic_room={n:.1f}U < min_notional={floor:.0f}U"
+        n = 0.0
+
+    result["notional"] = n
+    result["attr"] = "elastic=" + (
+        ",".join(result["clamp_reasons"]) if result["clamp_reasons"] else "pass"
+    )
+    return result
