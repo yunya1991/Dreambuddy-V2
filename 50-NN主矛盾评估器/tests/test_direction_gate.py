@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime, timedelta, timezone
 
 from adapters.direction_gate import evaluate, load_envelope, load_open_positions
 
@@ -19,12 +20,40 @@ def _env(direction=None, short=1, long=2, asset=3, bias=-0.2):
     }
 
 
-def _ledger(tmp_path, rows):
-    """rows: (inst_id, pos_side, source)"""
+def _ledger(tmp_path, rows, stale_inst_ids=None):
+    """构造与生产一致的账本：positions 表 + ledger_settings + v_effective_positions 视图。
+
+    rows: (inst_id, pos_side, source)
+    stale_inst_ids: 这些 inst_id 写入 10h 前的 verified_at（模拟「交易所已平但账本
+        残留」的幽灵仓，超过 effective_ttl=7200s 会被视图排除）；其余写入当前时间，
+        视为新鲜真实持仓，被视图正常计入。
+    """
+    stale_inst_ids = set(stale_inst_ids or [])
+    now = datetime.now(timezone.utc)
+    fresh = now.strftime("%Y-%m-%d %H:%M:%S")
+    stale = (now - timedelta(hours=10)).strftime("%Y-%m-%d %H:%M:%S")
     path = tmp_path / "position_ledger.db"
     conn = sqlite3.connect(path)
-    conn.execute("CREATE TABLE positions (inst_id TEXT, pos_side TEXT, source TEXT, status TEXT)")
-    conn.executemany("INSERT INTO positions VALUES (?, ?, ?, 'open')", rows)
+    conn.execute(
+        "CREATE TABLE positions (inst_id TEXT, pos_side TEXT, source TEXT, status TEXT, "
+        "qty REAL, verified_at TEXT)"
+    )
+    conn.execute("CREATE TABLE ledger_settings (key TEXT PRIMARY KEY, value TEXT)")
+    conn.execute("INSERT INTO ledger_settings VALUES ('effective_ttl_seconds', '7200')")
+    # 与生产 22 账本完全一致的视图定义（qty>0 + status=open + verified_at 在 TTL 内）
+    conn.execute(
+        "CREATE VIEW v_effective_positions AS "
+        "SELECT p.* FROM positions p "
+        "JOIN ledger_settings s ON s.key = 'effective_ttl_seconds' "
+        "WHERE p.qty > 1e-9 AND p.status = 'open' AND p.verified_at IS NOT NULL "
+        "AND (julianday('now') - julianday(p.verified_at)) * 86400.0 <= CAST(s.value AS REAL)"
+    )
+    for inst, side, src in rows:
+        conn.execute(
+            "INSERT INTO positions (inst_id, pos_side, source, status, qty, verified_at) "
+            "VALUES (?, ?, ?, 'open', 1.0, ?)",
+            (inst, side, src, stale if inst in stale_inst_ids else fresh),
+        )
     conn.commit()
     conn.close()
     return str(path)
@@ -308,3 +337,49 @@ def test_evaluate_groups_crypto_alias_together(tmp_path):
     assert out["reason"] == "short_count_cap"
     assert out["stats"]["class_shorts"] == 2
     assert out["stats"]["asset_class"] == "crypto_usdt"
+
+
+def test_ghost_stale_positions_excluded_from_long_cap(tmp_path):
+    """幽灵仓（交易所已平但账本残留，verified_at 超过 effective_ttl=2h）必须被
+    v_effective_positions 视图排除，不得占满 long_count_cap 误拦截新仓。
+
+    复现 2026-12-06 实盘事故：BNB/UNI/HYPE 幽灵多仓占满 crypto long_count_cap=2，
+    50 域 18h 无法开新仓。修复后 stale verified_at 的持仓不计入 cap。
+    """
+    db = _ledger(
+        tmp_path,
+        [(s, "long", "50-nn") for s in CRYPTO[:2]],
+        stale_inst_ids=set(CRYPTO[:2]),
+    )
+    positions = load_open_positions(db)
+    # 两个幽灵仓均被视图排除
+    assert positions == []
+    out = evaluate(
+        "NEW-USDT-SWAP",
+        "crypto_usdt",
+        "long",
+        _env(direction=None, short=1, long=2, asset=3),
+        positions,
+        inst_to_class=_cls(CRYPTO[:2]),
+    )
+    assert out["allowed"] is True
+    assert out["stats"]["class_longs"] == 0
+
+
+def test_fresh_positions_still_counted_in_cap(tmp_path):
+    """新鲜（verified_at 在 TTL 内）的真实持仓必须正常计入 long_count_cap，
+    确保视图修复不削弱闸门对真实敞口的计数。"""
+    db = _ledger(tmp_path, [(s, "long", "50-nn") for s in CRYPTO[:2]])
+    positions = load_open_positions(db)
+    assert len(positions) == 2
+    out = evaluate(
+        "NEW-USDT-SWAP",
+        "crypto_usdt",
+        "long",
+        _env(direction=None, short=1, long=2, asset=3),
+        positions,
+        inst_to_class=_cls(CRYPTO[:2]),
+    )
+    assert out["allowed"] is False
+    assert out["reason"] == "long_count_cap"
+    assert out["stats"]["class_longs"] == 2

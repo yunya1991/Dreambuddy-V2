@@ -133,7 +133,14 @@ def load_open_positions(
     db_path: str | Path | None = None,
     source: str = "50-nn",
 ) -> list[dict[str, Any]] | None:
-    """只读打开 22 账本，返回本域 open 持仓；库/表不可用返回 None（fail-open）。"""
+    """只读打开 22 账本，返回本域**有效**持仓；库/表不可用返回 None（fail-open）。
+
+    优先查 `v_effective_positions` 视图：该视图已校验 qty>0、status=open 且
+    `verified_at` 在 effective_ttl（默认 2h）内新鲜，天然排除「交易所已平但账本
+    残留」的幽灵仓——幽灵仓会污染 *_count_cap 计数，导致 50 域误拦截（2026-12-06
+    实盘事故：BNB/UNI/HYPE 幽灵多仓占满 crypto long_count_cap，50 域 18h 无法开新仓）。
+    视图缺失（旧账本/测试库）时回退 positions 原表，保持 fail-open 不退化。
+    """
     path = Path(db_path) if db_path else DEFAULT_LEDGER_PATH
     if not path.exists():
         return None
@@ -142,10 +149,17 @@ def load_open_positions(
     except sqlite3.Error:
         return None
     try:
-        rows = conn.execute(
-            "SELECT inst_id, pos_side FROM positions WHERE status='open' AND source=?",
-            (source,),
-        ).fetchall()
+        try:
+            rows = conn.execute(
+                "SELECT inst_id, pos_side FROM v_effective_positions WHERE source=?",
+                (source,),
+            ).fetchall()
+        except sqlite3.Error:
+            # 视图不存在 → 回退原表（兼容旧账本/单测简易库），fail-open 放行
+            rows = conn.execute(
+                "SELECT inst_id, pos_side FROM positions WHERE status='open' AND source=?",
+                (source,),
+            ).fetchall()
     except sqlite3.Error:
         return None
     finally:
