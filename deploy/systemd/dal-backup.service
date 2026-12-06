@@ -21,5 +21,10 @@ ExecStart=/home/luke/venv-trading/bin/python -m dreambuddy_dal.cron_runner backu
 # 不加 `-`：脚本对库缺失/WAL 忙已返回 0，真正的失败（无执行位/python 缺失）
 # 必须让 unit 变 failed，否则会重演 2026-11-25 WAL 涨到 12G 的静默故障。
 ExecStartPost=/home/luke/dreambuddy/deploy/ops/checkpoint-wal.sh
+# 新 dump 落地后再轮一次：dreambuddy-backup-retention.timer(04:30) 可能在本服务
+# VACUUM 结束(约 04:32)前触发，此时旧 dump 是唯一匹配文件被保留，新 dump 完成后
+# 就多出一份孤儿（2026-12-07 pre_wp26 18G 孤儿根因）。备份成功后清理确保始终只留 KEEP 份。
+# `-` 前缀：轮转失败不能让已成功的备份变 failed。
+ExecStartPost=-/home/luke/dreambuddy/deploy/ops/cleanup-cloud-backups.sh
 StandardOutput=append:/home/luke/logs/datacenter/dal-backup.log
 StandardError=append:/home/luke/logs/datacenter/dal-backup.err.log

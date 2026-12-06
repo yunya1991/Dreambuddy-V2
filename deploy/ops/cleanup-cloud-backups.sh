@@ -43,6 +43,13 @@ if [ -d "$CORE_DIR" ]; then
         echo "  rm cognitive/$f"
         rm -f -- "$f"
     done
+    # 宏观回填(backfill_macro_surprise)写前全量备份产生 dreambuddy_core.db.<ts>.bak，
+    # 与 dal-backup 的 VACUUM dump 重复；此前后缀不在本脚本 glob 内，每日净增 ~19G 且
+    # 永不轮转（2026-12-07 HostDiskWillFillIn24h 根因）。统一收口，只留最新 KEEP_CORE_DUMPS 份。
+    ls -1t dreambuddy_core.db.*.bak 2>/dev/null | tail -n +$((KEEP_CORE_DUMPS + 1)) | while read -r f; do
+        echo "  rm core-bak/$f"
+        rm -f -- "$f"
+    done
 fi
 
 # 3) 前端构建备份：只保留最新 N 个 next-* 可回滚构建
