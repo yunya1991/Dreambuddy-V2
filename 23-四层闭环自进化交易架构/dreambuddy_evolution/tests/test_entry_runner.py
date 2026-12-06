@@ -259,11 +259,41 @@ def test_coarse_asset_class_maps_coin_and_inst_id():
 
 def test_used_notional_by_class_accumulates_qty_avg_entry_ct_val():
     rows = [
-        {"inst_id": "XAU-USDT-SWAP", "qty": 2.0, "avg_entry": 100.0, "ct_val": 1.0},
-        {"inst_id": "XAG-USDT-SWAP", "qty": 1.0, "avg_entry": 50.0, "ct_val": 2.0},
-        {"inst_id": "BTC-USDT-SWAP", "qty": 1.0, "avg_entry": 300.0, "ct_val": 1.0},
-        {"inst_id": "BTC-USDT-SWAP", "qty": 0.0, "avg_entry": 300.0, "ct_val": 1.0},
-        {"inst_id": "ETH-USDT-SWAP", "qty": 1.0, "avg_entry": None, "ct_val": 1.0},
+        {
+            "inst_id": "XAU-USDT-SWAP",
+            "qty": 2.0,
+            "avg_entry": 100.0,
+            "ct_val": 1.0,
+            "source": "23-evolution",
+        },
+        {
+            "inst_id": "XAG-USDT-SWAP",
+            "qty": 1.0,
+            "avg_entry": 50.0,
+            "ct_val": 2.0,
+            "source": "23-evolution",
+        },
+        {
+            "inst_id": "BTC-USDT-SWAP",
+            "qty": 1.0,
+            "avg_entry": 300.0,
+            "ct_val": 1.0,
+            "source": "23-evolution",
+        },
+        {
+            "inst_id": "BTC-USDT-SWAP",
+            "qty": 0.0,
+            "avg_entry": 300.0,
+            "ct_val": 1.0,
+            "source": "23-evolution",
+        },
+        {
+            "inst_id": "ETH-USDT-SWAP",
+            "qty": 1.0,
+            "avg_entry": None,
+            "ct_val": 1.0,
+            "source": "23-evolution",
+        },
     ]
     used = er._used_notional_by_class(rows)
     assert used["precious_metal"] == 300.0
@@ -274,3 +304,77 @@ def test_used_notional_by_class_accumulates_qty_avg_entry_ct_val():
 def test_used_notional_by_class_empty_is_zero():
     assert er._used_notional_by_class(None) == {}
     assert er._used_notional_by_class([]) == {}
+
+
+def test_used_notional_by_class_filters_non_23_domain():
+    """非 23 域仓位（50-nn 等）不得计入 used。"""
+    rows = [
+        {
+            "inst_id": "BTC-USDT-SWAP",
+            "qty": 1.0,
+            "avg_entry": 300.0,
+            "ct_val": 1.0,
+            "source": "23-evolution",
+        },
+        {
+            "inst_id": "AMZN-USDT-SWAP",
+            "qty": 1.18,
+            "avg_entry": 253.57,
+            "ct_val": 1.0,
+            "source": "50-nn",
+        },
+        {
+            "inst_id": "NVDA-USDT-SWAP",
+            "qty": 0.56,
+            "avg_entry": 134.04,
+            "ct_val": 1.0,
+            "source": "50-nn",
+        },
+        {
+            "inst_id": "XAU-USDT-SWAP",
+            "qty": 197.0,
+            "avg_entry": 3791.3,
+            "ct_val": 1.0,
+            "source": "50-nn",
+        },
+        {"inst_id": "ETH-USDT-SWAP", "qty": 1.0, "avg_entry": 200.0, "ct_val": 1.0, "source": ""},
+    ]
+    used = er._used_notional_by_class(rows)
+    assert used["crypto_usdt"] == 300.0  # 仅 23-evolution 的 BTC
+    assert "us_stock" not in used  # 50-nn 的 AMZN/NVDA 被排除
+    assert "precious_metal" not in used  # 50-nn 的 XAU 被排除
+
+
+def test_positions_snapshot_filters_non_23_domain():
+    """_positions_snapshot 同样只统计 23 域仓位。"""
+    rows = [
+        {
+            "inst_id": "BTC-USDT-SWAP",
+            "qty": 1.0,
+            "avg_entry": 300.0,
+            "ct_val": 1.0,
+            "source": "23-evolution",
+            "pos_side": "long",
+        },
+        {
+            "inst_id": "AMZN-USDT-SWAP",
+            "qty": 1.18,
+            "avg_entry": 253.57,
+            "ct_val": 1.0,
+            "source": "50-nn",
+            "pos_side": "long",
+        },
+        {
+            "inst_id": "LINK-USDT-SWAP",
+            "qty": 40.8,
+            "avg_entry": 7.337,
+            "ct_val": 1.0,
+            "source": "50-nn",
+            "pos_side": "long",
+        },
+    ]
+    snap = er._positions_snapshot(rows)
+    assert snap["by_class"]["crypto_usdt"] == 300.0
+    assert "us_stock" not in snap["by_class"]
+    assert snap["gross"] == 300.0
+    assert snap["by_direction"]["long"] == 300.0

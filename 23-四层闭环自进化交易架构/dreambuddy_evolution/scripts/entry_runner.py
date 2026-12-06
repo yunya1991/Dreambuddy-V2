@@ -74,14 +74,27 @@ def _coarse_asset_class(symbol_or_inst: str) -> str:
     return get_coarse_class(coin) or "crypto_usdt"
 
 
+# 23 域 source 前缀（与 22 域 position_ledger.domain_of 映射一致）
+_23_SOURCE_PREFIXES = ("23-evolution", "evolution", "bcrm", "strategy", "event_arbitrage")
+
+
+def _is_23_position(row: dict) -> bool:
+    """仅统计 23 域自身仓位，排除 50-nn 等其他域的持仓。"""
+    src = str(row.get("source") or "").strip().lower()
+    return any(src == p or src.startswith(p) for p in _23_SOURCE_PREFIXES)
+
+
 def _used_notional_by_class(positions: Optional[list[dict]]) -> Dict[str, float]:
     """按资产类别累计已用名义，供 40 配额 gate 的 used_notional_fn 消费。
 
     口径与 22 账本一致：qty（张）× avg_entry × ct_val（合约面值）。
     22 账本无挂单读接口，故只计持仓；缺字段/非正数仓位跳过。
+    仅统计 23 域自身仓位（domain 隔离）。
     """
     used: Dict[str, float] = {}
     for row in positions or []:
+        if not _is_23_position(row):
+            continue
         try:
             qty = float(row.get("qty") or 0.0)
             px = float(row.get("avg_entry") or 0.0)
@@ -102,6 +115,7 @@ def _positions_snapshot(positions: Optional[list[dict]]) -> Dict[str, Any]:
     - by_direction 依赖 row.pos_side（long/short）；缺失则不计入（concentration 钳位 FAIL-OPEN）。
     - gross = 多空名义绝对值之和（总敞口）。
     口径与 _used_notional_by_class 一致：qty × avg_entry × ct_val。
+    仅统计 23 域自身仓位（domain 隔离）。
     """
     snap: Dict[str, Any] = {
         "by_class": {},
@@ -110,6 +124,8 @@ def _positions_snapshot(positions: Optional[list[dict]]) -> Dict[str, Any]:
         "gross": 0.0,
     }
     for row in positions or []:
+        if not _is_23_position(row):
+            continue
         try:
             qty = float(row.get("qty") or 0.0)
             px = float(row.get("avg_entry") or 0.0)
