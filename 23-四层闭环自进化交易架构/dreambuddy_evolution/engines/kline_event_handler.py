@@ -16,6 +16,7 @@ FAIL-OPEN: crash → 返回 WAIT + 不崩溃
 """
 
 import logging
+import os
 from typing import Any
 
 import numpy as np
@@ -24,6 +25,55 @@ from dreambuddy_evolution.adapters.macro_constraint_adapter import is_macro_cons
 from dreambuddy_evolution.execution.chain_events import emit_stage, new_trace_id
 
 logger = logging.getLogger(__name__)
+
+# 40 宏观弹性调控归一：信号层 macro_mult 的唯一决策入口。
+# signal=旧口径（live 时在信号层乘，回退用）／entry=收敛（交 entry_loop 唯一执行）／
+# shadow=仍按旧口径但暴露 entry_would_be 供对比。默认 signal=行为中性。
+_MACRO_MULT_SOURCES = ("signal", "shadow", "entry")
+
+
+def macro_mult_source() -> str:
+    """读取 40 宏观乘子应用源；非法/缺失 → signal（行为中性）。"""
+    v = str(os.getenv("EVOLUTION_MACRO_MULT_SOURCE", "signal")).strip().lower()
+    return v if v in _MACRO_MULT_SOURCES else "signal"
+
+
+def resolve_macro_mult(
+    base_position_mult: float,
+    macro_mult: Any,
+    *,
+    source: str = "signal",
+    live: bool = False,
+) -> dict:
+    """信号层 40 macro_mult 决策（唯一入口，只收紧不放松）。
+
+    - 未 live（宏观 shadow）→ 信号层永不应用；
+    - source="entry" → 信号层不乘（40 约束唯一由 entry_loop 执行）；
+    - source="signal"/"shadow" → live 时在信号层乘 macro_mult；
+    - macro_mult 非法（越界/None/NaN）→ 按 1.0（FAIL-OPEN，不收紧）。
+
+    返回 position_mult（实际采用）、signal_would_be（旧口径值）、entry_would_be（收敛口径值）。
+    """
+    src = source if source in _MACRO_MULT_SOURCES else "signal"
+    try:
+        mm = float(macro_mult)
+    except (TypeError, ValueError):
+        mm = 1.0
+    if not (0.0 <= mm <= 1.0):  # 覆盖越界与 NaN
+        mm = 1.0
+    base = max(0.0, float(base_position_mult or 0.0))
+    signal_would = base * mm
+    entry_would = base
+    apply_signal = bool(live and src in ("signal", "shadow"))
+    return {
+        "position_mult": signal_would if apply_signal else base,
+        "signal_would_be": signal_would,
+        "entry_would_be": entry_would,
+        "applied": bool(apply_signal and mm != 1.0),
+        "source": src,
+        "macro_mult": mm,
+    }
+
 
 # Phase 1: 事件驱动策略模块级导入（支持测试 monkeypatch）
 try:
@@ -695,18 +745,34 @@ class KlineEventHandler:
             try:
                 _bridge = self._get_subsystem_bridge()
                 if _bridge is not None:
-                    _macro_mult = float(_bridge.get_macro_mult())
-                    if 0.0 <= _macro_mult <= 1.0:
-                        if is_macro_constraint_live():
-                            position_mult = position_mult * _macro_mult
-                        else:
-                            logger.info(
-                                "[macro-shadow] %s macro_mult=%.2f position_mult=%.4f would_be=%.4f",
-                                symbol,
-                                _macro_mult,
-                                position_mult,
-                                position_mult * _macro_mult,
-                            )
+                    _live = is_macro_constraint_live()
+                    _mv = resolve_macro_mult(
+                        position_mult,
+                        _bridge.get_macro_mult(),
+                        source=macro_mult_source(),
+                        live=_live,
+                    )
+                    position_mult = _mv["position_mult"]
+                    if not _live:
+                        logger.info(
+                            "[macro-shadow] %s macro_mult=%.2f position_mult=%.4f would_be=%.4f",
+                            symbol,
+                            _mv["macro_mult"],
+                            position_mult,
+                            _mv["signal_would_be"],
+                        )
+                    elif _mv["source"] in ("shadow", "entry"):
+                        logger.info(
+                            "[macro-converge] %s source=%s base=%.4f macro_mult=%.4f "
+                            "signal_would=%.4f entry_would=%.4f applied=%s",
+                            symbol,
+                            _mv["source"],
+                            _mv["entry_would_be"],
+                            _mv["macro_mult"],
+                            _mv["signal_would_be"],
+                            _mv["entry_would_be"],
+                            _mv["applied"],
+                        )
             except Exception as _e:
                 logger.debug("[FO-T7] macro_mult apply fail: %s", _e)
 
@@ -778,13 +844,29 @@ class KlineEventHandler:
                             tier = "standard"
                             base_position_mult = 0.7
                         position_mult = base_position_mult * _regime_position_mult
-                        # T7: live 时在 tier 重映射后重新应用 40 macro_mult
+                        # T7: tier 重映射后走统一入口再决策 40 macro_mult（shadow/entry 可对比/收敛）
                         try:
                             _bridge = self._get_subsystem_bridge()
-                            if _bridge is not None:
-                                _mm = float(_bridge.get_macro_mult())
-                                if 0.0 <= _mm <= 1.0 and is_macro_constraint_live():
-                                    position_mult = position_mult * _mm
+                            if _bridge is not None and is_macro_constraint_live():
+                                _mv = resolve_macro_mult(
+                                    position_mult,
+                                    _bridge.get_macro_mult(),
+                                    source=macro_mult_source(),
+                                    live=True,
+                                )
+                                position_mult = _mv["position_mult"]
+                                if _mv["source"] in ("shadow", "entry"):
+                                    logger.info(
+                                        "[macro-converge] %s(tier) source=%s base=%.4f "
+                                        "macro_mult=%.4f signal_would=%.4f entry_would=%.4f applied=%s",
+                                        symbol,
+                                        _mv["source"],
+                                        _mv["entry_would_be"],
+                                        _mv["macro_mult"],
+                                        _mv["signal_would_be"],
+                                        _mv["entry_would_be"],
+                                        _mv["applied"],
+                                    )
                         except Exception:
                             pass
                 except Exception as _e:

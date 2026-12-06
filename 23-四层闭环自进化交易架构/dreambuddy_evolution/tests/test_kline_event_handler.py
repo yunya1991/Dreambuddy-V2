@@ -1082,3 +1082,68 @@ def test_n2_event_carries_r_inputs(monkeypatch):
     comp = r_inputs["refl_components"]
     assert "corr_term" in comp
     assert abs(comp["liq_term"] - (1.0 - 2.0 / 50.0)) < 1e-9
+
+
+# ============ 40 宏观弹性调控归一：信号层 macro_mult 决策（唯一入口） ============
+def test_resolve_macro_mult_signal_applies_when_live():
+    """source=signal（旧口径）：live 时在信号层乘 macro_mult。"""
+    from dreambuddy_evolution.engines.kline_event_handler import resolve_macro_mult
+
+    out = resolve_macro_mult(0.7, 0.25, source="signal", live=True)
+    assert out["position_mult"] == pytest.approx(0.7 * 0.25)
+    assert out["signal_would_be"] == pytest.approx(0.7 * 0.25)
+    assert out["entry_would_be"] == pytest.approx(0.7)
+    assert out["applied"] is True
+
+
+def test_resolve_macro_mult_entry_converged_skips_signal_layer():
+    """source=entry（收敛）：信号层不乘，交 entry_loop 唯一执行。"""
+    from dreambuddy_evolution.engines.kline_event_handler import resolve_macro_mult
+
+    out = resolve_macro_mult(0.7, 0.25, source="entry", live=True)
+    assert out["position_mult"] == pytest.approx(0.7)
+    assert out["entry_would_be"] == pytest.approx(0.7)
+    assert out["signal_would_be"] == pytest.approx(0.7 * 0.25)
+    assert out["applied"] is False
+
+
+def test_resolve_macro_mult_shadow_keeps_legacy_for_compare():
+    """source=shadow：仍按旧口径乘，仅额外暴露 entry_would_be 供对比。"""
+    from dreambuddy_evolution.engines.kline_event_handler import resolve_macro_mult
+
+    out = resolve_macro_mult(0.7, 0.25, source="shadow", live=True)
+    assert out["position_mult"] == pytest.approx(0.7 * 0.25)
+    assert out["entry_would_be"] == pytest.approx(0.7)
+    assert out["source"] == "shadow"
+
+
+def test_resolve_macro_mult_not_live_never_applies():
+    """宏观非 live（shadow）：任何 source 都不在信号层乘。"""
+    from dreambuddy_evolution.engines.kline_event_handler import resolve_macro_mult
+
+    for src in ("signal", "shadow", "entry"):
+        out = resolve_macro_mult(0.7, 0.25, source=src, live=False)
+        assert out["position_mult"] == pytest.approx(0.7)
+        assert out["applied"] is False
+
+
+def test_resolve_macro_mult_invalid_macro_mult_failopen():
+    """非法 macro_mult（越界/None/NaN）→ 按 1.0，不收紧（FAIL-OPEN）。"""
+    from dreambuddy_evolution.engines.kline_event_handler import resolve_macro_mult
+
+    for bad in (1.5, -0.2, None, float("nan")):
+        out = resolve_macro_mult(0.7, bad, source="signal", live=True)
+        assert out["position_mult"] == pytest.approx(0.7)
+        assert out["applied"] is False
+
+
+def test_macro_mult_source_env_fallback(monkeypatch):
+    """env 非法/缺失 → 默认 signal（行为中性）。"""
+    from dreambuddy_evolution.engines import kline_event_handler as m
+
+    monkeypatch.setenv("EVOLUTION_MACRO_MULT_SOURCE", "bogus")
+    assert m.macro_mult_source() == "signal"
+    monkeypatch.setenv("EVOLUTION_MACRO_MULT_SOURCE", "entry")
+    assert m.macro_mult_source() == "entry"
+    monkeypatch.delenv("EVOLUTION_MACRO_MULT_SOURCE", raising=False)
+    assert m.macro_mult_source() == "signal"
