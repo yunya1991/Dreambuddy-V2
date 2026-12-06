@@ -57,7 +57,7 @@ def test_dry_run_records_without_bridge(monkeypatch, tmp_path):
             "reason": "stub",
             "equity": 10000.0,
             "equity_source": "stub",
-            "notional_usdt": 100.0,
+            "notional_usdt": 300.0,
             "leverage": 3,
             "source": "13-pre-trade-gate",
         },
@@ -100,13 +100,14 @@ def test_risk_blocked_skips_execution(monkeypatch, tmp_path):
 
 
 def _stub_pass_risk():
+    # 300U = 100U 保证金下限 × 3x；13 预检通过后 x1 不再改写名义
     return {
         "passed": True,
         "reason_code": "OK",
         "reason": "stub",
         "equity": 730.0,
         "equity_source": "stub",
-        "notional_usdt": 73.0,
+        "notional_usdt": 300.0,
         "leverage": 3,
         "source": "13-pre-trade-gate",
     }
@@ -302,8 +303,8 @@ def test_check_uses_class_notional_cap():
     assert ex._check(_live_decision(symbol="US500-USDT-SWAP", notional_usdt=250)) is None
 
 
-def test_index_class_applies_floor_and_registry_scope(monkeypatch, tmp_path):
-    """指数类 13 定容 73U → 抬到保证金下限 100U×3x=300U，并携带 position_scope=registry。"""
+def test_index_class_passes_through_and_carries_registry_scope(monkeypatch, tmp_path):
+    """13 预检定容（已含类别下限/弹性钳位）原样下单，并透传实仓快照与 registry scope。"""
     monkeypatch.setattr(ex, "_LEDGER", tmp_path / "fills.jsonl")
     monkeypatch.setattr(ex, "_LEDGER_DIR", tmp_path)
     monkeypatch.setattr(ex, "_STATE", tmp_path / "processed.json")
@@ -319,7 +320,7 @@ def test_index_class_applies_floor_and_registry_scope(monkeypatch, tmp_path):
                 "reason": "stub",
                 "equity": 730.0,
                 "equity_source": "stub",
-                "notional_usdt": 73.0,
+                "notional_usdt": 300.0,
                 "leverage": 3,
                 "source": "13-pre-trade-gate",
             }
@@ -342,38 +343,46 @@ def test_index_class_applies_floor_and_registry_scope(monkeypatch, tmp_path):
 
     result = ex.run(outbox, dry_run=False, limit=10)
     assert result["executed"] == 1
-    assert seen_kwargs == {
-        "notional_cap": 300.0,
-        "notional_floor": 150.0,
-        "asset_class": "us_index",
-    }
+    assert seen_kwargs["notional_cap"] == 300.0
+    assert seen_kwargs["notional_floor"] == 150.0
+    assert seen_kwargs["asset_class"] == "us_index"
+    assert seen_kwargs["positions"]["by_symbol"] == {}
     assert captured["notional_usdt"] == 300.0
     assert captured["margin_usdt"] == 100.0
     assert captured["position_scope"] == "registry"
 
 
-def test_crypto_min_margin_floor_300(monkeypatch, tmp_path):
-    """非指数类按单笔保证金下限 100U×3x=300U 下单（13 定容 73U 被抬回）。"""
+def test_crypto_no_uplift_below_min_margin_fails_closed(monkeypatch, tmp_path):
+    """13/40 钳后的名义不足保证金下限时，x1 不得抬回 300U，必须 fail-closed 跳过。"""
     monkeypatch.setattr(ex, "_LEDGER", tmp_path / "fills.jsonl")
     monkeypatch.setattr(ex, "_LEDGER_DIR", tmp_path)
     monkeypatch.setattr(ex, "_STATE", tmp_path / "processed.json")
-    monkeypatch.setattr(ex, "precheck", lambda decision, **kw: _stub_pass_risk())
-    captured = {}
-
-    def fake_bridge(payload, timeout=90):
-        if payload.get("action") == "status":
-            return {"ok": True, "positions": []}
-        captured.update(payload)
-        return {"ok": True, "order_id": "ord-btc", "reference_px": 100.0}
-
-    monkeypatch.setattr(ex, "_bridge_call", fake_bridge)
+    monkeypatch.setattr(
+        ex,
+        "precheck",
+        lambda decision, **kw: {
+            "passed": True,
+            "reason_code": "OK",
+            "reason": "stub",
+            "equity": 730.0,
+            "equity_source": "stub",
+            "notional_usdt": 73.0,
+            "leverage": 3,
+            "source": "13-pre-trade-gate",
+        },
+    )
+    monkeypatch.setattr(
+        ex,
+        "_bridge_call",
+        lambda payload, timeout=90: {"ok": True, "positions": []},
+    )
     outbox = tmp_path / "outbox.jsonl"
     outbox.write_text(json.dumps(_live_decision(), ensure_ascii=False) + "\n", encoding="utf-8")
 
     result = ex.run(outbox, dry_run=False, limit=10)
-    assert result["executed"] == 1
-    assert captured["notional_usdt"] == 300.0
-    assert captured["position_scope"] == "registry"
+    assert result["executed"] == 0
+    assert result["risk_rejected"][0]["reason_code"] == "SIZING_BELOW_MIN_MARGIN"
+    assert not (tmp_path / "fills.jsonl").exists()
 
 
 def test_risk_bridge_class_floor_contract():

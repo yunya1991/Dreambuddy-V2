@@ -266,6 +266,120 @@ class ConstraintEnvelopeReader:
         audit["would_be_after"] = clipped_conf
         return conf_before, audit
 
+    def leverage_cap(self) -> Optional[float]:
+        """有效杠杆上限（40 优先，ENFORCE=false 时回落 43 既有语义）。缺失→None。"""
+        env = self.get_envelope()
+        if env is None:
+            return None
+        macro = env.get("macro")
+        if _env_flag("MACRO_CONSTRAINT_ENFORCE", False) and isinstance(macro, dict):
+            cap = _finite(macro.get("leverage_cap"))
+        else:
+            cap = _finite(env.get("leverage_cap"))
+        if cap is None or cap <= 0:
+            return None
+        return cap
+
+    def apply_exposure_caps(
+        self,
+        notional: float,
+        equity: float,
+        *,
+        symbol: str,
+        asset_class: Optional[str],
+        direction: str,
+        positions: Optional[Dict[str, Any]],
+    ) -> tuple[float, Dict[str, Any]]:
+        """实仓暴露天花板：per_symbol / per_class / gross / concentration。
+
+        口径与 23 asset_class_quota.apply_elastic_constraints 一致：
+        ``cap = equity × pct``，``room = max(0, cap - 已用)``，逐项取 min（只收紧）。
+        FAIL-OPEN：实仓快照缺失（旧 plain dict / 无 by_symbol）或权益不可用 → 不收紧。
+        ENFORCE=false → 只记 would_be_notional，不改变名义（shadow 语义）。
+        """
+        n_before = float(notional)
+        n = n_before
+        audit: Dict[str, Any] = {
+            "source": None,
+            "enforced": False,
+            "notional_before": n_before,
+            "notional_after": n_before,
+            "clamps": [],
+            "rooms": {},
+            "constraint_ref": None,
+            "stale": None,
+            "degraded": [],
+        }
+        env = self.get_envelope()
+        if env is None:
+            audit["degraded"].append("envelope_unavailable")
+            return n_before, audit
+        macro = env.get("macro")
+        if not isinstance(macro, dict):
+            return n_before, audit
+        audit.update(
+            source="40-macro-constraint",
+            constraint_ref=macro.get("constraint_ref"),
+            stale=macro.get("stale"),
+            degraded=_as_degraded(macro.get("degraded")),
+        )
+        pos = positions if isinstance(positions, dict) else {}
+        if not isinstance(pos.get("by_symbol"), dict):
+            audit["degraded"] = list(audit["degraded"]) + ["positions_unavailable"]
+            return n_before, audit
+        eq = _finite(equity)
+        if eq is None or eq <= 0:
+            audit["degraded"] = list(audit["degraded"]) + ["equity_unavailable"]
+            return n_before, audit
+
+        base_symbol = str(symbol or "").upper().replace("/", "-").split("-")[0]
+        by_symbol = pos.get("by_symbol") or {}
+        by_class = pos.get("by_class") or {}
+        by_direction = pos.get("by_direction")
+        if not isinstance(by_direction, dict):
+            by_direction = {}
+
+        # (名称, 天花板, 已用)：只收集 40 明确给出的字段
+        rooms: list = []
+        # _normalize_40 把 caps.per_symbol_pct 归一化为 cap_pct；兼容两种键名
+        pct = _finite(macro.get("per_symbol_pct"))
+        if pct is None:
+            pct = _finite(macro.get("cap_pct"))
+        if pct is not None and pct > 0:
+            rooms.append(("per_symbol", eq * pct, _finite(by_symbol.get(base_symbol)) or 0.0))
+        per_class = macro.get("per_class_pct")
+        if asset_class and isinstance(per_class, dict):
+            pct = _finite(per_class.get(asset_class))
+            if pct is not None and pct > 0:
+                rooms.append(("per_class", eq * pct, _finite(by_class.get(asset_class)) or 0.0))
+        pct = _finite(macro.get("gross_exposure_pct"))
+        if pct is not None and pct > 0:
+            rooms.append(("gross", eq * pct, _finite(pos.get("gross")) or 0.0))
+        cap = _finite(macro.get("concentration_cap"))
+        if cap is not None and cap > 0:
+            rooms.append(("concentration", eq * cap, _finite(by_direction.get(direction)) or 0.0))
+
+        enforce = _env_flag("MACRO_CONSTRAINT_ENFORCE", False)
+        for name, room_cap, used in rooms:
+            room = max(0.0, room_cap - used)
+            audit["rooms"][name] = {
+                "cap": round(room_cap, 2),
+                "used": round(used, 2),
+                "room": round(room, 2),
+            }
+            if n > room + 1e-9:
+                audit["clamps"].append(f"{name}:{n:.2f}->{room:.2f}")
+                n = room
+
+        audit["enforced"] = enforce
+        if not enforce:
+            audit["would_be_notional"] = round(max(0.0, n), 6)
+            audit["notional_after"] = n_before
+            return n_before, audit
+        n = max(0.0, n)
+        audit["notional_after"] = round(n, 6)
+        return n, audit
+
     # ------------------------------------------------------------------
     # 内部：组合 40 / 43
     # ------------------------------------------------------------------

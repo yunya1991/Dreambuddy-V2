@@ -113,6 +113,13 @@ def _base_symbol(symbol: str) -> str:
     return str(symbol or "").strip().upper().replace("/", "-").split("-")[0]
 
 
+def to_40_asset_class(name: str | None) -> str | None:
+    """22 资产类别 → 40 宏观约束命名（仅 crypto → crypto_usdt 不一致）。"""
+    if not name:
+        return None
+    return _ASSET_CLASS_TO_40.get(name, name)
+
+
 def _equity(component: Any | None) -> tuple[float, str]:
     """读取 13 真实权益；不可用时降级为默认值并标记来源。"""
     try:
@@ -144,6 +151,12 @@ def _sizing(allocator: Any | None, symbol: str, equity: float) -> dict[str, Any]
         return {"position_usdt": None, "final_position_pct": None, "allocator_mode": None}
 
 
+def _macro_enforce() -> bool:
+    """40 约束是否落到实盘（与 13 constraint_envelope 同口径）。"""
+    raw = os.environ.get("MACRO_CONSTRAINT_ENFORCE", "")
+    return str(raw).strip().lower() in ("1", "true", "yes", "on")
+
+
 def precheck(
     decision: dict[str, Any],
     *,
@@ -152,6 +165,7 @@ def precheck(
     notional_cap: float | None = None,
     notional_floor: float | None = None,
     asset_class: str | None = None,
+    positions: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """50 决策 → 13 风控判定 + 定容。返回 {passed, reason_code, notional_usdt, leverage, ...}。
 
@@ -239,6 +253,7 @@ def precheck(
     # 22 不复写约束逻辑——调 apply_position_cap 拿审计结果直接透传。
     macro_audit: dict[str, Any] = {}
     envelope = _load_envelope_reader()
+    asset_class_40 = to_40_asset_class(asset_class)
     if envelope is not None and isinstance(position_pct, (int, float)) and position_pct > 0:
         try:
             # max_pct 用同一值：apply_position_cap 只收紧不放大，基准取 max 不会漏掉任何钳位
@@ -265,7 +280,6 @@ def precheck(
     # 方案 A：direction_bias 单笔方向幅度 clamp（消费点 13，FAIL-OPEN）。
     # 方向超偏时按 clipped/confidence 比例缩放 notional（只收紧不放大），审计透传。
     bias_audit: dict[str, Any] = {}
-    asset_class_40 = _ASSET_CLASS_TO_40.get(asset_class, asset_class) if asset_class else None
     if envelope is not None and asset_class_40:
         try:
             conf = float(decision.get("confidence") or 0.0)
@@ -302,10 +316,47 @@ def precheck(
         result["notional_policy"] = "class_floor"
     else:
         result["notional_policy"] = "allocator"
+
+    # 实仓暴露天花板（per_symbol/per_class/gross/concentration，只收紧）。
+    # 必须在类别下限抬回之后执行，否则下限会把名义重新顶到弹性 room 之上。
+    exposure_audit: dict[str, Any] = {}
+    notional_before_exposure = float(notional)
+    if envelope is not None:
+        try:
+            notional, exposure_audit = envelope.apply_exposure_caps(
+                float(notional),
+                equity,
+                symbol=str(decision.get("symbol") or ""),
+                asset_class=asset_class_40,
+                direction=direction,
+                positions=positions,
+            )
+        except Exception:  # noqa: BLE001 — 暴露钳位失败不阻断（FAIL-OPEN）
+            exposure_audit = {"source": None, "degraded": ["apply_exposure_failed"]}
+    macro_audit["exposure"] = exposure_audit
+    if notional_before_exposure > 0 and notional < notional_before_exposure - 1e-9:
+        cur_pct = result.get("position_pct")
+        if isinstance(cur_pct, (int, float)) and cur_pct > 0:
+            result["position_pct"] = round(float(cur_pct) * notional / notional_before_exposure, 6)
+
+    # 实际下单杠杆 min(22 硬上限, 40 leverage_cap)；仅 40 ENFORCE 生效时改写。
+    # 提前计算：fail-closed 审计也能反映真实杠杆口径。
+    leverage = MAX_LEVERAGE
+    if envelope is not None and _macro_enforce():
+        try:
+            macro40 = envelope.get_macro_constraint()
+            lev_cap = envelope.leverage_cap() if isinstance(macro40, dict) else None
+        except Exception:  # noqa: BLE001
+            lev_cap = None
+        if lev_cap is not None and lev_cap >= 1:
+            leverage = max(1, min(MAX_LEVERAGE, int(lev_cap)))
+            result["leverage"] = leverage
+            result["leverage_cap"] = lev_cap
+
     if notional < MIN_NOTIONAL_USDT:
         result.update(
             reason_code="SIZING_BELOW_MIN",
-            reason=f"定容 {notional:.2f} USDT < 下限 {MIN_NOTIONAL_USDT:.0f}",
+            reason=f"40 弹性 room 后定容 {notional:.2f} USDT < 下限 {MIN_NOTIONAL_USDT:.0f}",
         )
         return result
 
@@ -314,6 +365,6 @@ def precheck(
         reason_code="OK",
         reason="13 风控通过",
         notional_usdt=round(notional, 2),
-        leverage=MAX_LEVERAGE,
+        leverage=leverage,
     )
     return result

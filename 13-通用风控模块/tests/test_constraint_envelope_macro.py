@@ -435,3 +435,110 @@ def test_direction_bias_failsafe_tightens_range(tmp_path, monkeypatch):
     assert clipped < 0.4 - 1e-9
     assert audit["stale"] is True
     assert any("failsafe" in d for d in audit["degraded"])
+
+
+# ── 7. 实仓暴露天花板（per_symbol / per_class / gross / concentration）──
+
+
+def _rich_positions(by_symbol: dict, by_class: dict, *, long: float = 0.0, short: float = 0.0):
+    return {
+        "by_symbol": dict(by_symbol),
+        "by_class": dict(by_class),
+        "by_direction": {"long": long, "short": short},
+        "gross": round(sum(by_symbol.values()), 6),
+    }
+
+
+def test_leverage_cap_reads_40_when_enforced(tmp_path, monkeypatch):
+    macro = _write_40(tmp_path / "macro.json", leverage_cap=2)
+    _env_off(monkeypatch, macro, enforce=True)
+    sig = _write_43(tmp_path / "sig.json", shadow=True)
+    reader = ConstraintEnvelopeReader(signal_path=sig, cache_ttl=0)
+    assert reader.leverage_cap() == 2
+
+
+def test_exposure_caps_clamp_per_symbol_room(tmp_path, monkeypatch):
+    """equity 10000 × 6% = 600，已用 500 → 新单最多 100。"""
+    macro = _write_40(tmp_path / "macro.json", per_symbol_pct=0.06)
+    _env_off(monkeypatch, macro, enforce=True)
+    sig = _write_43(tmp_path / "sig.json", shadow=True)
+    reader = ConstraintEnvelopeReader(signal_path=sig, cache_ttl=0)
+
+    notional, audit = reader.apply_exposure_caps(
+        1000.0,
+        10000.0,
+        symbol="BTC-USDT-SWAP",
+        asset_class="crypto_usdt",
+        direction="long",
+        positions=_rich_positions({"BTC": 500.0}, {"crypto_usdt": 500.0}),
+    )
+    assert notional == 100.0
+    assert audit["rooms"]["per_symbol"]["room"] == 100.0
+    assert audit["enforced"] is True
+    assert audit["source"] == "40-macro-constraint"
+
+
+def test_exposure_caps_use_class_gross_concentration(tmp_path, monkeypatch):
+    """三类天花板同时生效，取最小 room（此处均为 100）。"""
+    macro = _write_40(
+        tmp_path / "macro.json",
+        per_symbol_pct=0.50,
+        gross_exposure_pct=0.50,
+    )
+    _env_off(monkeypatch, macro, enforce=True)
+    sig = _write_43(tmp_path / "sig.json", shadow=True)
+    reader = ConstraintEnvelopeReader(signal_path=sig, cache_ttl=0)
+
+    notional, audit = reader.apply_exposure_caps(
+        1000.0,
+        10000.0,
+        symbol="BTC-USDT-SWAP",
+        asset_class="crypto_usdt",
+        direction="long",
+        positions=_rich_positions(
+            {"BTC": 4900.0},
+            {"crypto_usdt": 3400.0},  # per_class 0.35 → 3500，room 100
+            long=3900.0,  # concentration 0.40 → 4000，room 100
+        ),
+    )
+    assert notional == 100.0
+    assert audit["rooms"]["per_class"]["room"] == 100.0
+    assert audit["rooms"]["gross"]["room"] == 100.0
+    assert audit["rooms"]["concentration"]["room"] == 100.0
+
+
+def test_exposure_caps_shadow_records_would_be_only(tmp_path, monkeypatch):
+    macro = _write_40(tmp_path / "macro.json", per_symbol_pct=0.06)
+    _env_off(monkeypatch, macro, enforce=False)
+    sig = _write_43(tmp_path / "sig.json", shadow=True)
+    reader = ConstraintEnvelopeReader(signal_path=sig, cache_ttl=0)
+
+    notional, audit = reader.apply_exposure_caps(
+        1000.0,
+        10000.0,
+        symbol="BTC-USDT-SWAP",
+        asset_class="crypto_usdt",
+        direction="long",
+        positions=_rich_positions({"BTC": 500.0}, {"crypto_usdt": 500.0}),
+    )
+    assert notional == 1000.0  # shadow 不生效
+    assert audit["would_be_notional"] == 100.0
+    assert audit["enforced"] is False
+
+
+def test_exposure_caps_failopen_without_rich_positions(tmp_path, monkeypatch):
+    macro = _write_40(tmp_path / "macro.json", per_symbol_pct=0.06)
+    _env_off(monkeypatch, macro, enforce=True)
+    sig = _write_43(tmp_path / "sig.json", shadow=True)
+    reader = ConstraintEnvelopeReader(signal_path=sig, cache_ttl=0)
+
+    notional, audit = reader.apply_exposure_caps(
+        1000.0,
+        10000.0,
+        symbol="BTC-USDT-SWAP",
+        asset_class="crypto_usdt",
+        direction="long",
+        positions={"crypto_usdt": 500.0},  # 旧 plain dict，无 by_symbol
+    )
+    assert notional == 1000.0
+    assert "positions_unavailable" in audit["degraded"]

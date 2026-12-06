@@ -517,6 +517,8 @@ class OKXSimulatedClient:
                 "lever": d.get("lever"),
                 "liq_px": float(d.get("liqPx", 0) or 0),
                 "mark_px": float(d.get("markPx", 0) or 0),
+                # 40 弹性约束（per_class/gross/concentration）需要真实名义口径
+                "notional_usd": float(d.get("notionalUsd", 0) or 0),
                 # FIX Bug: cTime 字段缺失导致 _check_positions 的 OKX ctime fallback 永久失败
                 # 多进程并发或 PositionTracker.entry_time 丢失时，open_time=0 → yijing_window_wait 永久死锁
                 "cTime": d.get("cTime", "0"),

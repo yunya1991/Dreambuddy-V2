@@ -25,7 +25,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import event_veto  # noqa: E402
-from risk_bridge import precheck  # noqa: E402
+from risk_bridge import precheck, to_40_asset_class  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _MODULE_DIR = Path(__file__).resolve().parent
@@ -132,6 +132,47 @@ def _is_capacity_reject(outcome: dict[str, Any]) -> bool:
 
 def _class_of(inst_id: str) -> str:
     return _SYMBOL_CLASS.get(str(inst_id).upper(), "")
+
+
+def _portfolio_snapshot(positions: list[dict[str, Any]]) -> dict[str, Any]:
+    """交易所实仓 → 40 弹性约束快照（by_symbol/by_class/by_direction/gross）。
+
+    名义取 OKX positions.notionalUsd；缺失/为 0 的仓位不计入（按 0 已用处理）。
+    """
+    by_symbol: dict[str, float] = {}
+    by_class: dict[str, float] = {}
+    by_direction = {"long": 0.0, "short": 0.0}
+    gross = 0.0
+    for pos in positions:
+        inst = str(pos.get("inst_id") or "").upper()
+        if not inst:
+            continue
+        try:
+            notional = abs(float(pos.get("notional_usd") or 0))
+        except (TypeError, ValueError):
+            continue
+        if notional <= 0:
+            continue
+        symbol = inst.split("-")[0]
+        by_symbol[symbol] = by_symbol.get(symbol, 0.0) + notional
+        cls = to_40_asset_class(_class_of(inst)) or ""
+        by_class[cls] = by_class.get(cls, 0.0) + notional
+        side = str(pos.get("pos_side") or "").lower()
+        try:
+            signed = float(pos.get("pos") or 0)
+        except (TypeError, ValueError):
+            signed = 0.0
+        if side in ("long", "buy") or (side in ("", "net") and signed > 0):
+            by_direction["long"] += notional
+        else:
+            by_direction["short"] += notional
+        gross += notional
+    return {
+        "by_symbol": by_symbol,
+        "by_class": by_class,
+        "by_direction": by_direction,
+        "gross": round(gross, 6),
+    }
 
 
 def _notional_cap(inst_id: str) -> float:
@@ -324,9 +365,8 @@ def _close_cooldown_remaining(symbol: str) -> float:
     return max(_close_ts + sec - time.time(), 0.0)
 
 
-def _position_guard(decision: dict[str, Any]) -> str | None:
-    """真实下单前查 11 持仓：同标的已有仓位则跳过，避免每轮重复开仓。"""
-    status = _bridge_call({"action": "status"}, timeout=30)
+def _position_guard(decision: dict[str, Any], status: dict[str, Any]) -> str | None:
+    """同标的已有仓位则跳过，避免每轮重复开仓（status 复用本轮持仓快照）。"""
     if not status.get("ok"):
         return "position_query_failed"
     symbol = str(decision.get("symbol") or "").upper()
@@ -459,31 +499,15 @@ def run(outbox: Path, dry_run: bool, limit: int) -> dict[str, Any]:
             )
             continue
 
-        # P0-1/2/3：13 事前风控 + 真实权益 + 定容（fail-closed）；指数类按类别抬名义下限
-        risk = precheck(
-            decision,
-            notional_cap=_notional_cap(symbol),
-            notional_floor=_notional_floor(symbol),
-            asset_class=_SYMBOL_CLASS.get(symbol.upper()),
-        )
-        if not risk.get("passed"):
-            code = str(risk.get("reason_code") or "RISK_BLOCKED")
-            processed[decision_id] = {"status": "risk_blocked", "reason": code, "ts": _now()}
-            result["skipped"] += 1
-            result.setdefault("risk_rejected", []).append(
-                {"decision_id": decision_id, "reason_code": code, "reason": risk.get("reason")}
-            )
-            _emit(
-                "M13",
-                decision,
-                "skip",
-                reason_category="wait_constraint_freeze",
-                data={"reason": code},
-            )
-            continue
-
+        # 实仓快照先行：同标的防重 + 40 弹性约束（per_class/gross/concentration）输入
+        positions_snapshot: dict[str, Any] | None = None
         if not dry_run:
-            guard = _position_guard(decision)
+            status = _bridge_call({"action": "status"}, timeout=30)
+            guard = (
+                "position_query_failed"
+                if not status.get("ok")
+                else _position_guard(decision, status)
+            )
             if guard:
                 # 查询持仓失败属临时故障：不落幂等，下一轮重试
                 if guard != "position_query_failed":
@@ -504,9 +528,34 @@ def run(outbox: Path, dry_run: bool, limit: int) -> dict[str, Any]:
                     data={"reason": guard},
                 )
                 continue
+            positions_snapshot = _portfolio_snapshot(status.get("positions") or [])
+
+        # P0-1/2/3：13 事前风控 + 真实权益 + 定容（fail-closed）；实仓快照供 40 弹性 room
+        risk = precheck(
+            decision,
+            notional_cap=_notional_cap(symbol),
+            notional_floor=_notional_floor(symbol),
+            asset_class=_SYMBOL_CLASS.get(symbol.upper()),
+            positions=positions_snapshot,
+        )
+        if not risk.get("passed"):
+            code = str(risk.get("reason_code") or "RISK_BLOCKED")
+            processed[decision_id] = {"status": "risk_blocked", "reason": code, "ts": _now()}
+            result["skipped"] += 1
+            result.setdefault("risk_rejected", []).append(
+                {"decision_id": decision_id, "reason_code": code, "reason": risk.get("reason")}
+            )
+            _emit(
+                "M13",
+                decision,
+                "skip",
+                reason_category="wait_constraint_freeze",
+                data={"reason": code},
+            )
+            continue
 
         # M4-4：50 侧可声明更小的单笔名义上限（只降不升；仍受 22 的类别/全局硬上限约束）
-        notional = float(risk.get("notional_usdt") or MAX_NOTIONAL_USDT)
+        notional = float(risk.get("notional_usdt") or 0.0)
         declared = decision.get("notional_usdt")
         if declared is None and isinstance(decision.get("payload"), dict):
             declared = decision["payload"].get("notional_usdt")
@@ -515,17 +564,13 @@ def run(outbox: Path, dry_run: bool, limit: int) -> dict[str, Any]:
                 notional = min(notional, float(declared))
         except (TypeError, ValueError):
             pass
-        # 指数/高价 ETF：73U 定容贴近最小张数，按类别下限抬回（低于下限时仅此一类放宽）
-        floor = _notional_floor(symbol)
-        if floor and notional < floor:
-            notional = min(floor, _notional_cap(symbol))
+        notional = min(notional, _notional_cap(symbol))
 
-        # 单笔保证金下限：名义须 ≥ min_margin × 杠杆，否则抬到该值；仍不足则 fail-closed 拒单
+        # 单笔保证金下限：名义须 ≥ min_margin × 杠杆。40/13 已把名义钳到弹性 room 内，
+        # 这里绝不再抬回（否则等于绕过 40）；不足即 fail-closed 跳过。
         leverage = int(risk.get("leverage") or MAX_LEVERAGE)
         req_notional = MIN_MARGIN_USDT * leverage if MIN_MARGIN_USDT > 0 else 0.0
-        if req_notional and notional < req_notional:
-            notional = min(req_notional, _notional_cap(symbol))
-        if req_notional and notional + 1e-9 < req_notional:
+        if notional <= 0 or (req_notional and notional + 1e-9 < req_notional):
             code = "SIZING_BELOW_MIN_MARGIN"
             processed[decision_id] = {"status": "risk_blocked", "reason": code, "ts": _now()}
             result["skipped"] += 1
@@ -533,7 +578,7 @@ def run(outbox: Path, dry_run: bool, limit: int) -> dict[str, Any]:
                 {
                     "decision_id": decision_id,
                     "reason_code": code,
-                    "reason": f"名义上限 {_notional_cap(symbol):.0f} < 保证金下限 "
+                    "reason": f"弹性 room 后名义 {notional:.2f} < 保证金下限 "
                     f"{MIN_MARGIN_USDT:.0f}×{leverage}x 所需 {req_notional:.0f}",
                 }
             )
