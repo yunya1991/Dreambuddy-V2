@@ -478,6 +478,19 @@ groups:
           summary: "24h 内 ghost_stale 清理超过 20 笔，疑似对账源批量漂移"
           runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#138-11-交易循环退役后的监控对齐v210-2026-11-18"
 
+      # 状态式监测：verified_at 超 close_after_seconds 仍未归零 = 自动平仓未生效
+      # （如 exchange_fill_id 去重吞掉剩余量，reconcile 仍计 closed 的静默故障）。
+      # 与 GhostPositionCleaned 互补：前者看「该平未平」，后者看「平仓归因」。
+      - alert: GhostPositionStuck
+        expr: dreambuddy_ledger_ghost_pending > 0
+        for: 10m
+        labels:
+          severity: P2
+          channel: alert
+        annotations:
+          summary: "存在 verified_at 已过期但仍未平掉的幽灵仓，22/23 自动平仓未生效，需人工核对"
+          runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#138-11-交易循环退役后的监控对齐v210-2026-11-18"
+
       - alert: SltpReconcileFailed
         expr: dreambuddy_sltp_reconcile_failed_1h > 0
         for: 10m

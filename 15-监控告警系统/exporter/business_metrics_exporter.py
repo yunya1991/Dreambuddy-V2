@@ -423,6 +423,8 @@ class Collector:
                 _metric("ledger_ghost_closed_24h", 0),
                 _metric("ledger_ghost_stale_24h", 0),
                 _metric("ledger_ghost_exchange_flat_24h", 0),
+                _metric("ledger_ghost_pending", 0),
+                _metric("ledger_ghost_pending_max_age_seconds", 0),
                 _metric("ledger_exchange_sltp_24h", 0),
                 _metric("ledger_stale_positions", 0),
                 _metric("ledger_breaks_open", 0),
@@ -503,6 +505,34 @@ class Collector:
                 _feed = str(_row[0]) if _row and _row[0] else "ok"
             except sqlite3.Error:
                 _feed = "ok"
+            # P0-A 状态式幽灵仓：verified_at 超过 close_after_seconds 仍未平掉，
+            # 说明自动平仓未生效（如 exchange_fill_id 去重吞掉剩余量）。该口径
+            # 不依赖 cooldowns（仅平仓成功时写入），跨 exit23 重启有效。
+            _close_after = _scalar(
+                "SELECT CAST(value AS REAL) FROM ledger_settings WHERE key='close_after_seconds'"
+            )
+            if _close_after <= 0:
+                _close_after = 3600.0
+            ghost_pending = 0
+            ghost_pending_max_age = 0.0
+            try:
+                _verified_rows = cur.execute(
+                    "SELECT verified_at FROM positions"
+                    " WHERE qty > 1e-9 AND verified_at IS NOT NULL"
+                ).fetchall()
+            except sqlite3.Error:
+                _verified_rows = []
+            for (_verified_at,) in _verified_rows:
+                try:
+                    _dt = datetime.fromisoformat(str(_verified_at).replace("Z", "+00:00"))
+                except (TypeError, ValueError):
+                    continue
+                if _dt.tzinfo is None:
+                    _dt = _dt.replace(tzinfo=timezone.utc)
+                _age = max(0.0, _now() - _dt.timestamp())
+                if _age > _close_after:
+                    ghost_pending += 1
+                    ghost_pending_max_age = max(ghost_pending_max_age, _age)
             conn.close()
         except sqlite3.Error:
             return [_metric("ledger_error", 1)]
@@ -518,6 +548,8 @@ class Collector:
             _metric("ledger_ghost_closed_24h", ghost),
             _metric("ledger_ghost_stale_24h", ghost_stale),
             _metric("ledger_ghost_exchange_flat_24h", ghost_flat),
+            _metric("ledger_ghost_pending", ghost_pending),
+            _metric("ledger_ghost_pending_max_age_seconds", round(ghost_pending_max_age, 1)),
             _metric("ledger_exchange_sltp_24h", exchange_sltp),
             _metric("ledger_stale_positions", stale_pos),
             _metric("ledger_breaks_open", breaks_open),

@@ -1096,7 +1096,7 @@ SLO 建议：信号 schema 一致率 ≥99%；信号→网关 p95 ≤2s；成交
 | E1 | `exit_decide_total{action}`、`exit_hold_ratio`、`exit_decide_duration_seconds` | counter/hist | `ExitHoldAnomaly`：force/partial 连续 0 且浮亏扩大（观察项） | P3 | 决策 p95 ≤200ms |
 | E4 | `exit_signal_total{action}`、`exit_size_unknown_total`、`exit_signal_missing_dstar_ratio` | counter | `ExitSizeUnknown`：>0 且持续 10min | **P0** | size_unknown=0 |
 | E5 | `exit_close_failed_total{reason_code}`、`exit_close_latency_seconds` | counter/hist | `ExitCloseFailed`：>0 持续 10min（风险未释放） | **P0** | 平仓成功率 ≥99% |
-| E0/E6 | `ledger_positions`、`ledger_last_write_age_seconds`、`ledger_reconcile_updated_1h`、`ledger_ghost_closed_24h`、`ledger_ghost_stale_24h`、`ledger_ghost_exchange_flat_24h` | gauge | `LedgerDriftFrequent`（1h>3）、`GhostPositionCleaned`（exchange_flat>0）、`GhostStaleBulkCleanup`（stale>20） | P2 | 账本与交易所一致；对账每轮清零 |
+| E0/E6 | `ledger_positions`、`ledger_last_write_age_seconds`、`ledger_reconcile_updated_1h`、`ledger_ghost_closed_24h`、`ledger_ghost_stale_24h`、`ledger_ghost_exchange_flat_24h`、`ledger_ghost_pending` | gauge | `LedgerDriftFrequent`（1h>3）、`GhostPositionCleaned`（exchange_flat>0）、`GhostStaleBulkCleanup`（stale>20）、`GhostPositionStuck`（pending>0） | P2 | 账本与交易所一致；对账每轮清零 |
 
 **降噪约束**（继承 §10.6）：
 
@@ -1267,6 +1267,8 @@ python -m pytest tests/test_chain_events_and_signal_params.py tests/test_decisio
 | `ledger_last_write_age_seconds` | `fills` 最新 `ts` | 账本最近写入距今秒数（仅观察） |
 | `ledger_reconcile_updated_1h` | `fills.action=reconcile_update` | 近 1h 数量/均价校正次数 |
 | `ledger_ghost_closed_24h` | `cooldowns.exit_reason ∈ {ghost_stale,ghost_exchange_flat}` | 24h 内清理的无法解释残留/陈旧仓 |
+| `ledger_ghost_pending` | `positions.verified_at` 超过 `ledger_settings.close_after_seconds` 且 `qty>0` | 滞留幽灵仓数（状态式，跨重启有效；>0 说明自动平仓未生效） |
+| `ledger_ghost_pending_max_age_seconds` | 同上 | 滞留最久仓的 `verified_at` 年龄（仅观察） |
 | `ledger_exchange_sltp_24h` | `cooldowns.exit_reason=exchange_sltp` | 24h 内交易所 SL/TP 成交的账本回填数（正常路径，仅观察） |
 | `sltp_reconcile_age_seconds` | `22/audit/sltp_reconcile.jsonl` mtime | SL/TP 补挂巡检新鲜度（每轮写 `kind=summary`，无补挂动作也更新） |
 | `sltp_reconcile_patched_1h` / `_failed_1h` | 同上 `kind=summary` 行；无 summary 时回退逐条明细 | 近 1h 补挂成功数 / 真实补挂（下单、去重）失败数 |
@@ -1284,6 +1286,9 @@ python -m pytest tests/test_chain_events_and_signal_params.py tests/test_decisio
    algo 查询失败（50011 限流等，保护状态未知）改由 `sltp_reconcile_query_failed_1h > 0` for 30m → P2
    （2026-11-26 拆分，避免 AMZN 每轮限流误报 P1）。
 6. `exit23_active=1 且 ledger_positions>0 且 sltp_reconcile_age_seconds>600` → P2（有持仓但补挂巡检停摆）。
+7. `ledger_ghost_pending > 0` 持续 10min → P2（`GhostPositionStuck`）。该口径只看状态：`verified_at` 已超
+   TTL 但仓量仍 >0，即「该平未平」。与 `GhostPositionCleaned` 互补——后者取自 `cooldowns`（仅平仓成功落库时写），
+   无法发现 `record_fill` 被 `exchange_fill_id` 去重吞掉、`reconcile` 仍计 `closed` 的静默故障（2026-12-06 幽灵仓复盘）。
 
 #### 13.8.4 E4 数量解析口径（监控关注点）
 
@@ -1304,6 +1309,7 @@ python -m pytest tests/test_chain_events_and_signal_params.py tests/test_decisio
 | `LedgerDriftFrequent` | `dreambuddy_ledger_reconcile_updated_1h > 3` for 30m | P2 |
 | `GhostPositionCleaned` | `dreambuddy_ledger_ghost_exchange_flat_24h > 0` for 10m | P2 |
 | `GhostStaleBulkCleanup` | `dreambuddy_ledger_ghost_stale_24h > 20` for 30m | P2 |
+| `GhostPositionStuck` | `dreambuddy_ledger_ghost_pending > 0` for 10m | P2（`verified_at` 过期仍未平掉=自动平仓未生效） |
 | `SltpReconcileFailed` | `dreambuddy_sltp_reconcile_failed_1h > 0` for 10m | P1 |
 | `SltpAlgoQueryFailed` | `dreambuddy_sltp_reconcile_query_failed_1h > 0` for 30m | P2 |
 | `SltpReconcileStale` | `dreambuddy_exit23_active == 1 and dreambuddy_ledger_positions > 0 and dreambuddy_sltp_reconcile_age_seconds > 600` for 15m | P2 |

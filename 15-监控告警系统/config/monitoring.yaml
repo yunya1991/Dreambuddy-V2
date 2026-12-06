@@ -361,6 +361,8 @@ execution:
   sltp_audit: 22-执行引擎中心/audit/sltp_reconcile.jsonl
   reconcile_drift_alert_per_hour: 3
   sltp_stale_seconds: 600
+  # 幽灵仓滞留告警窗口（GhostPositionStuck 规则的 for 值，单位分钟）
+  ghost_pending_alert_minutes: 10
   # 主神经网络链（TD §14，M12–M14）：live 出箱与 22 执行/归因
   main_nn:
     decisions: 50-NN主矛盾评估器/runtime/decisions.jsonl
