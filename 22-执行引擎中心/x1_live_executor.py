@@ -227,7 +227,7 @@ _40_STRICT_VALUES = frozenset({"40_strict", "40", "strict", "off", "0", "false",
 
 
 def _min_floor_enabled() -> bool:
-    raw = str(os.environ.get("22_MIN_ORDER_MODE", "22_min")).strip().lower()
+    raw = str(os.environ.get("EXEC_MIN_ORDER_MODE", "22_min")).strip().lower()
     return raw not in _40_STRICT_VALUES
 
 

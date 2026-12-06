@@ -249,16 +249,16 @@ def _stub_risk(notional: float, leverage: int = 3) -> dict:
 
 
 def test_min_order_mode_defaults_on_for_invalid_value(monkeypatch):
-    monkeypatch.setenv("22_MIN_ORDER_MODE", "weird")
+    monkeypatch.setenv("EXEC_MIN_ORDER_MODE", "weird")
     assert ex._min_floor_enabled() is True
-    monkeypatch.setenv("22_MIN_ORDER_MODE", "40_strict")
+    monkeypatch.setenv("EXEC_MIN_ORDER_MODE", "40_strict")
     assert ex._min_floor_enabled() is False
-    monkeypatch.delenv("22_MIN_ORDER_MODE", raising=False)
+    monkeypatch.delenv("EXEC_MIN_ORDER_MODE", raising=False)
     assert ex._min_floor_enabled() is True
 
 
 def test_x1_floors_to_22_min_when_40_room_below_threshold(monkeypatch, tmp_path):
-    monkeypatch.delenv("22_MIN_ORDER_MODE", raising=False)
+    monkeypatch.delenv("EXEC_MIN_ORDER_MODE", raising=False)
     monkeypatch.setattr(ex, "_LEDGER", tmp_path / "fills.jsonl")
     monkeypatch.setattr(ex, "_LEDGER_DIR", tmp_path)
     monkeypatch.setattr(ex, "_STATE", tmp_path / "processed.json")
@@ -300,7 +300,7 @@ def test_x1_floors_to_22_min_when_40_room_below_threshold(monkeypatch, tmp_path)
 
 
 def test_x1_blocks_when_elastic_room_exhausted(monkeypatch, tmp_path):
-    monkeypatch.delenv("22_MIN_ORDER_MODE", raising=False)
+    monkeypatch.delenv("EXEC_MIN_ORDER_MODE", raising=False)
     monkeypatch.setattr(ex, "_LEDGER", tmp_path / "fills.jsonl")
     monkeypatch.setattr(ex, "_LEDGER_DIR", tmp_path)
     monkeypatch.setattr(ex, "_STATE", tmp_path / "processed.json")
@@ -365,7 +365,7 @@ def _write_avax_outbox(tmp_path) -> Path:
 
 def test_x1_40_strict_uses_40_amount_without_floor(monkeypatch, tmp_path):
     """开关关闭（40_strict）：不套 22 最低金额，直接按 40 钳位值 43.8U 下发。"""
-    monkeypatch.setenv("22_MIN_ORDER_MODE", "40_strict")
+    monkeypatch.setenv("EXEC_MIN_ORDER_MODE", "40_strict")
     monkeypatch.setattr(ex, "_LEDGER", tmp_path / "fills.jsonl")
     monkeypatch.setattr(ex, "_LEDGER_DIR", tmp_path)
     monkeypatch.setattr(ex, "_STATE", tmp_path / "processed.json")
@@ -392,7 +392,7 @@ def test_x1_40_strict_uses_40_amount_without_floor(monkeypatch, tmp_path):
 
 def test_x1_40_strict_still_blocks_when_room_exhausted(monkeypatch, tmp_path):
     """开关关闭时 room<=0 仍然 fail-closed（40 硬边界不因开关放开）。"""
-    monkeypatch.setenv("22_MIN_ORDER_MODE", "40_strict")
+    monkeypatch.setenv("EXEC_MIN_ORDER_MODE", "40_strict")
     monkeypatch.setattr(ex, "_LEDGER", tmp_path / "fills.jsonl")
     monkeypatch.setattr(ex, "_LEDGER_DIR", tmp_path)
     monkeypatch.setattr(ex, "_STATE", tmp_path / "processed.json")
