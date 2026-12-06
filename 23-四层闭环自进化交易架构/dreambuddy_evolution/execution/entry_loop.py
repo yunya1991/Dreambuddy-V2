@@ -335,7 +335,15 @@ class EvolutionEntryLoop:
         if isinstance(_cd, tuple) and _cd[0]:
             return self._blocked(ctx, "cooldown", str(_cd[1] or "in_cooldown"), "INFO")
 
-        # 1.7 方向状态（FREEZE / SHORT_ONLY / LONG_ONLY）
+        # 1.7 方向状态闸门（FREEZE / SHORT_ONLY / LONG_ONLY）
+        #   信号源：11 五域 / 43 战略层 direction_state（非 40 域宏观调控）。
+        #   ⚠️ 设计决策（2026-12-06 用户确认）：43 域在 23 入场链路仅允许 A+B 角色
+        #   （A=路径源输入 / B=阻力调制），禁止作为入场硬闸门。因此 23 entry23
+        #   永不注入 direction_state_fn → 此闸门恒放行（FAIL-OPEN）。如需 43 影响
+        #   开仓方向，只能经 B 阻力调制（f_bcrm）间接体现，不得在此硬禁止。
+        #   入场的宏观弹性调控（仓位上限/多空比/资产类别）唯一权威是 40 域
+        #   macro_constraint.json，经 macro_constraint_fn → asset_class_quota 生效，
+        #   不在此处。
         _ds = self._call(self.direction_state_fn, "", "direction_state_fn", (_sym, _dir))
         _ds_blocked, _ds_reason = self._direction_state_blocked(_ds, _dir)
         if _ds_blocked:

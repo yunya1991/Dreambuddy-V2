@@ -643,11 +643,13 @@ class EvolutionPipeline:
           valuation < 0.3（低估） → f_long=1-β, f_short=1+β
           β = |val-0.5| × 0.6
 
-        战略层 war_state 因子:
+        战略层 war_state 因子（⚠️ 仅 EVOLUTION_43_MACRO_MODE=live 时生效；
+        shadow 模式（默认）f 恒为 1.0，war_state 仅影子记录，不调制入场阻力；
+        入场宏观弹性调控权威是 40 域 macro_constraint，不在此因子）:
           ALLOW → f=1.0
           COOLDOWN → f=1.2
           RESTRICT → f=1.5
-          FREEZE → f=2.0（最大阻力倍增）
+          FREEZE → f=2.0（最大阻力倍增，仅 live）
 
         FAIL-OPEN: bridge 不可用 → 原值返回.
         """
@@ -704,8 +706,10 @@ class EvolutionPipeline:
                 f_bcrm_short *= 1.5  # 禁空 → 做空阻力更大
             elif dir_state == "SHORT_ONLY":
                 f_bcrm_long *= 1.5  # 禁多 → 做多阻力更大
-            elif dir_state == "FREEZE":
-                f_strategic *= 1.5  # 冻结 → 全局阻力更大
+            elif _macro43_live and dir_state == "FREEZE":
+                # 仅 live 模式：43 direction_state 冻结 → 全局阻力更大；
+                # shadow 模式下 43 不调制入场阻力（与 war_state 因子语义一致）。
+                f_strategic *= 1.5
 
             # 5. 调制后的阻力值（clamp [0.01, 1.0]）
             R_up_mod = max(0.01, min(1.0, R_up * f_bcrm_long * f_bdsm_long * f_strategic))
@@ -910,8 +914,12 @@ class EvolutionPipeline:
                     self._bridge.get_bdsm_valuation(),
                 )
                 if not is_strategic_macro_live():
+                    # 43 默认 shadow：不输出战略路径是配置预期，与 war_state 值无关；
+                    # war_state/dir_state 仅影子记录，不影响入场宏观调控（权威是 40 域）。
                     logger.info(
-                        "[43-shadow] strategic paths suppressed: war=%s dir=%s",
+                        "[43-shadow] strategic paths NOT emitted "
+                        "(EVOLUTION_43_MACRO_MODE=shadow); "
+                        "war_state=%s dir_state=%s observed-only, no entry impact",
                         war_state,
                         dir_state,
                     )

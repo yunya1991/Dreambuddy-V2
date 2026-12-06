@@ -10,7 +10,10 @@ WorkingDirectory=/home/luke/dreambuddy/23-四层闭环自进化交易架构
 Environment="HOME=/home/luke"
 Environment=PYTHONUNBUFFERED=1
 Environment=EVOLUTION_ENTRY23_ENABLED=on
-Environment=EVOLUTION_43_MACRO_MODE=shadow
+# 43 战略层角色：仅作为路径源输入 + 阻力调制（A+B），不参与入场硬闸门。
+# live = 战略路径真实注入候选池 + war_state/direction_state 调制 f_strategic/f_bcrm；
+# 入场宏观调控（仓位上限/多空比）唯一权威是 40 域 MACRO_CONSTRAINT（见下），43 不作约束。
+Environment=EVOLUTION_43_MACRO_MODE=live
 # 40 全局宏观约束：唯一宏观约束权威；默认 shadow（只记录/只收紧不生效），
 # 显式 MACRO_CONSTRAINT_ENFORCE=true 才允许影响实盘定容。
 Environment=MACRO_CONSTRAINT_ENABLED=true
