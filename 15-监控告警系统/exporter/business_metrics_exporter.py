@@ -743,7 +743,7 @@ class Collector:
             atr_source[src] = atr_source.get(src, 0) + 1
             action = str(rec.get("action") or "")
             executed = bool(rec.get("executed"))
-            if action in ("close", "reduce") and not executed:
+            if action in ("close", "reduce") and not executed and not rec.get("skipped"):
                 close_failed_1h += 1
             if action == "close" and executed:
                 close_total_1h += 1

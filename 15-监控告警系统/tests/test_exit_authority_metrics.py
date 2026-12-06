@@ -127,6 +127,33 @@ def test_exit_authority_metrics_end_to_end(tmp_path: Path) -> None:
     assert 'inst_id="ARB-USDT-SWAP",source="okx_4h_atr14_sma"} 0.013' in out
 
 
+def test_exit_authority_close_failed_ignores_skipped_decisions(tmp_path: Path) -> None:
+    """锁存去重和不足一手均未提交失败，不应触发 P0。"""
+    now = time.time()
+    rows = [
+        {
+            "ts": _iso(now - 30),
+            "event": "decision",
+            "action": "reduce",
+            "executed": False,
+            "skipped": "signal_latched",
+        },
+        {
+            "ts": _iso(now - 20),
+            "event": "decision",
+            "action": "reduce",
+            "executed": False,
+            "skipped": "below_lot_size",
+            "reason_code": "SZ_BELOW_LOT_SIZE",
+        },
+    ]
+    _write(tmp_path, rows, {})
+
+    out = "\n".join(_collector(tmp_path).exit_authority_metrics())
+
+    assert "dreambuddy_exit_authority_close_failed_1h 0" in out
+
+
 def test_empty_inputs_fail_open_and_no_ratio_without_samples(tmp_path: Path) -> None:
     """无 audit/state 文件：FAIL-OPEN 输出基线，且无样本时不输出比率（防误报）。"""
     out = "\n".join(_collector(tmp_path).exit_authority_metrics())
