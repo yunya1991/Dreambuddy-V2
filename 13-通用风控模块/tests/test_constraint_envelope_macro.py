@@ -449,6 +449,19 @@ def _rich_positions(by_symbol: dict, by_class: dict, *, long: float = 0.0, short
     }
 
 
+def test_position_cap_can_delegate_leverage_to_consumer(tmp_path, monkeypatch):
+    """use_leverage_cap=False：消费方自行控制实际杠杆时，只保留 per_symbol 0.06。"""
+    macro = _write_40(tmp_path / "macro.json", per_symbol_pct=0.06, leverage_cap=2)
+    _env_off(monkeypatch, macro, enforce=True)
+    sig = _write_43(tmp_path / "sig.json", shadow=True)
+    reader = ConstraintEnvelopeReader(signal_path=sig, cache_ttl=0)
+
+    legacy_pct, _ = reader.apply_position_cap(0.10, 0.10)
+    faithful_pct, _ = reader.apply_position_cap(0.10, 0.10, use_leverage_cap=False)
+    assert abs(legacy_pct - 0.04) < 1e-9  # 0.1 × 2/5
+    assert abs(faithful_pct - 0.06) < 1e-9  # per_symbol 6%
+
+
 def test_leverage_cap_reads_40_when_enforced(tmp_path, monkeypatch):
     macro = _write_40(tmp_path / "macro.json", leverage_cap=2)
     _env_off(monkeypatch, macro, enforce=True)

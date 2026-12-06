@@ -256,9 +256,13 @@ def precheck(
     asset_class_40 = to_40_asset_class(asset_class)
     if envelope is not None and isinstance(position_pct, (int, float)) and position_pct > 0:
         try:
-            # max_pct 用同一值：apply_position_cap 只收紧不放大，基准取 max 不会漏掉任何钳位
+            # max_pct 用同一值：apply_position_cap 只收紧不放大，基准取 max 不会漏掉任何钳位。
+            # 40 ENFORCE 时 22 已按 40 leverage_cap 设置实际下单杠杆，故不再用
+            # pct×lev/5 折算仓位（否则与真实杠杆重复收紧，偏离 40 的 per_symbol 口径）。
             clamped_pct, macro_audit = envelope.apply_position_cap(
-                float(position_pct), float(position_pct)
+                float(position_pct),
+                float(position_pct),
+                use_leverage_cap=not _macro_enforce(),
             )
             result["position_pct"] = clamped_pct
             # 同步按钳位比例缩放 notional（只收紧）：否则 40 仓位约束只改审计 pct，

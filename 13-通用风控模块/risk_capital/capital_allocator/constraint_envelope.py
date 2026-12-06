@@ -148,10 +148,19 @@ class ConstraintEnvelopeReader:
             return None
         return max_pct * leverage_cap / _LEVERAGE_BASE
 
-    def apply_position_cap(self, final_pct: float, max_pct: float) -> tuple[float, Dict[str, Any]]:
+    def apply_position_cap(
+        self,
+        final_pct: float,
+        max_pct: float,
+        *,
+        use_leverage_cap: bool = True,
+    ) -> tuple[float, Dict[str, Any]]:
         """只收紧：返回 (约束后 pct, 审计字段)。
 
         优先级 40 > 43；ENFORCE=false 时 40 只记录不生效，43 保持既有 fallback 行为。
+        use_leverage_cap=False：消费方自行控制实际杠杆（如 22 直接下单杠杆），
+        不再用 ``pct × leverage_cap / 5`` 折算仓位，避免与真实杠杆重复收紧。
+        此时 40 只保留 ``per_symbol_pct``（cap_pct）约束，其余交给实仓暴露天花板。
         """
         cap_before = float(final_pct)
         new_pct = cap_before
@@ -173,9 +182,10 @@ class ConstraintEnvelopeReader:
             cap40 = _finite(macro.get("cap_pct"))
             if cap40 is not None and cap40 > 0:
                 new_pct = min(new_pct, cap40)
-            lev40 = _finite(macro.get("leverage_cap"))
-            if lev40 is not None and lev40 > 0:
-                new_pct = min(new_pct, max_pct * lev40 / _LEVERAGE_BASE)
+            if use_leverage_cap:
+                lev40 = _finite(macro.get("leverage_cap"))
+                if lev40 is not None and lev40 > 0:
+                    new_pct = min(new_pct, max_pct * lev40 / _LEVERAGE_BASE)
             audit.update(
                 cap_source="40-macro-constraint",
                 constraint_ref=macro.get("constraint_ref"),

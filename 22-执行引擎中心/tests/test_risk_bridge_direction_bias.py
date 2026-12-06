@@ -142,16 +142,16 @@ def test_direction_bias_unmapped_class_passes_through(monkeypatch, tmp_path):
 # ── 40 仓位钳位（apply_position_cap）同步作用到 notional ──
 
 
-def test_macro_position_cap_scales_notional_when_enforced(monkeypatch, tmp_path):
-    """ENFORCE=true：per_symbol/leverage 钳位把 pct 0.1 压到 0.04，
-    notional 必须同比例缩到 400（cap 放宽到 5000 避免掩盖）。"""
+def test_macro_position_cap_uses_per_symbol_when_enforced(monkeypatch, tmp_path):
+    """ENFORCE=true：22 自行按 40 leverage_cap 设实际杠杆，仓位只受 per_symbol 0.06
+    约束，pct 0.1 → 0.06、notional 1000 → 600（不再叠加 lev/5 折算）。"""
     _setup(
         monkeypatch,
         tmp_path,
         {},
         enforce=True,
         per_symbol_pct=0.06,
-        leverage_cap=2,  # 映射 0.1*2/5=0.04
+        leverage_cap=2,
     )
     out = risk_bridge.precheck(
         {"symbol": "BTC-USDT-SWAP", "direction": "long", "confidence": 0.90},
@@ -160,12 +160,13 @@ def test_macro_position_cap_scales_notional_when_enforced(monkeypatch, tmp_path)
         notional_floor=100.0,
         asset_class="crypto",
     )
-    assert abs(out["position_pct"] - 0.04) < 1e-9
-    assert abs(out["notional_usdt"] - 400.0) < 0.5  # 1000 * 0.4
+    assert abs(out["position_pct"] - 0.06) < 1e-9
+    assert abs(out["notional_usdt"] - 600.0) < 0.5  # 1000 * 0.6
+    assert out["leverage"] == 2
     cap = out["macro_constraint"]
     assert cap["cap_source"] == "40-macro-constraint"
     assert abs(cap["notional_before"] - 1000.0) < 0.5
-    assert abs(cap["notional_after"] - 400.0) < 0.5
+    assert abs(cap["notional_after"] - 600.0) < 0.5
 
 
 def test_macro_position_cap_shadow_does_not_scale_notional(monkeypatch, tmp_path):
@@ -190,8 +191,8 @@ def test_macro_position_cap_shadow_does_not_scale_notional(monkeypatch, tmp_path
 
 
 def test_position_cap_and_direction_bias_compound(monkeypatch, tmp_path):
-    """两重约束串联：pct 0.1→0.04（cap）→×0.2222（bias）→notional 1000→88.89，
-    低于类别下限 100 → 由 class_floor 抬回最低单量 100 后放行。"""
+    """两重约束串联：pct 0.1→0.06（per_symbol）→×0.2222（bias）→notional 1000→133.33，
+    仍高于类别下限 100 → 按 allocator 口径放行。"""
     _setup(
         monkeypatch,
         tmp_path,
@@ -207,10 +208,10 @@ def test_position_cap_and_direction_bias_compound(monkeypatch, tmp_path):
         notional_floor=100.0,
         asset_class="crypto",
     )
-    # 1000 * 0.4 = 400（cap）；400 * (0.2/0.9) = 88.89（bias）< floor 100 → 抬回 100
+    # 1000 * 0.6 = 600（per_symbol）；600 * (0.2/0.9) = 133.33（bias）
     assert out["passed"] is True
-    assert out["notional_policy"] == "class_floor"
-    assert abs(out["notional_usdt"] - 100.0) < 0.5
-    # cap 段 1000→400；bias 段 400→88.89（floor 抬回是后续独立动作）
-    assert abs(out["macro_constraint"]["notional_after"] - 400.0) < 0.5
-    assert abs(out["macro_constraint"]["direction_bias"]["notional_after"] - 88.888889) < 0.01
+    assert out["notional_policy"] == "allocator"
+    assert abs(out["notional_usdt"] - 133.333333) < 0.01
+    # cap 段 1000→600；bias 段 600→133.33
+    assert abs(out["macro_constraint"]["notional_after"] - 600.0) < 0.5
+    assert abs(out["macro_constraint"]["direction_bias"]["notional_after"] - 133.333333) < 0.01
