@@ -220,6 +220,17 @@ def _kill_switch_on() -> bool:
     )
 
 
+# 金额兜底开关（用户确认 2026-12-06）：
+#   22_min（默认）= 40 弹性 room 不足 22 门槛时，按 max(类别下限, min_margin×杠杆) 下单；
+#   40_strict    = 严格按 40 钳位金额执行，22 最低模式不生效（取整为 0 张由下单桥拒绝）。
+_40_STRICT_VALUES = frozenset({"40_strict", "40", "strict", "off", "0", "false", "no"})
+
+
+def _min_floor_enabled() -> bool:
+    raw = str(os.environ.get("22_MIN_ORDER_MODE", "22_min")).strip().lower()
+    return raw not in _40_STRICT_VALUES
+
+
 def _load_state() -> dict[str, Any]:
     if not _STATE.exists():
         return {"processed": {}}
@@ -574,6 +585,8 @@ def run(outbox: Path, dry_run: bool, limit: int) -> dict[str, Any]:
         req_notional = MIN_MARGIN_USDT * leverage if MIN_MARGIN_USDT > 0 else 0.0
         min_notional_22 = max(_notional_floor(symbol), req_notional)
         room_min = risk.get("exposure_room_min")
+        min_floor_enabled = _min_floor_enabled()
+        risk["min_order_mode"] = "22_min" if min_floor_enabled else "40_strict"
 
         skip_code = ""
         skip_reason = ""
@@ -583,6 +596,10 @@ def run(outbox: Path, dry_run: bool, limit: int) -> dict[str, Any]:
         elif notional <= 0:
             skip_code = "SIZING_BELOW_MIN"
             skip_reason = "名义 <= 0"
+        elif not min_floor_enabled:
+            # 40_strict：不做 22 最低兜底，直接按 40 钳位金额下发；
+            # 若低于交易所最小张数，由 live_order_bridge 返回 size_zero 拒绝。
+            risk["notional_policy"] = "40_strict"
         elif min_notional_22 > 0 and notional + 1e-9 < min_notional_22:
             floor_notional = min(min_notional_22, _notional_cap(symbol))
             if floor_notional + 1e-9 < min_notional_22:
