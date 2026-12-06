@@ -26,10 +26,10 @@ from .decision_signal import (
 
 _DEFAULT_CONFIG: dict[str, Any] = {
     "budget_per_coin": 2000.0,
-    # 名义地板 400U = 80U 保证金 × 5x：单笔保证金严格不低于 80U
+    # 名义地板 200U = 40U 保证金 × 5x：单笔保证金严格不低于 40U
     # （本地 10U 级测试可显式传 config 覆盖 min_notional）
-    "min_notional": 400.0,
-    "min_notional_probe": 400.0,
+    "min_notional": 200.0,
+    "min_notional_probe": 200.0,
     # 名义上限 750U = 150U 保证金 × 5x：单笔下单保证金控制在 80-150U 区间上界
     "max_notional": 750.0,
     "leverage": 5,
