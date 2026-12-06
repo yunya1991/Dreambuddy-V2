@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent.parent  # 22-执行引擎中心
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from position_ledger import PositionLedger  # noqa: E402
+from position_ledger import PositionLedger, _utc_now  # noqa: E402
 
 
 def _ledger(tmp_path, name: str = "consistency.db") -> PositionLedger:
@@ -232,3 +232,85 @@ def test_reconcile_self_heal_is_idempotent(tmp_path):
 
     fills = [r for r in led.recent_fills(10) if r["action"] == "close"]
     assert len(fills) == 0  # 自愈只翻状态，不重复写 close 成交
+
+
+def test_reconcile_ghost_close_not_suppressed_by_stale_exchange_fill_id(tmp_path):
+    """复现线上 HYPE/CRCL 幽灵仓：OKX 部分平仓（如 12/50）已落 fills 并带
+    exchange_fill_id，剩余量（38）在 OKX 已消失但账本残留。对账时 fill_lookup
+    返回最近一笔平仓成交（即旧那笔，trade_id 相同），record_fill 全局去重命中
+    已有 fills 行 → duplicate no-op，持仓量不变，reconcile 却仍计 closed=N，
+    导致幽灵仓每轮对账都“被平仓”却永不归零。
+
+    修正：去重命中且持仓仍有剩余量时，必须无 efid 强制平掉剩余量（fee 置 0 避免重复计费）。
+    """
+    led = _ledger(tmp_path)
+    led.record_fill("HYPE-USDT-SWAP", "short", "open", 50.0, 60.0, source="50-nn", domain="50")
+    # 旧部分平仓：OKX 成交 12 张，trade_id=okx-hype-close-1，剩 38 张
+    led.record_fill(
+        "HYPE-USDT-SWAP",
+        "short",
+        "reduce",
+        12.0,
+        60.0,
+        source="50-nn",
+        domain="50",
+        exchange_fill_id="okx-hype-close-1",
+        fee=-0.1,
+    )
+    assert led.get_position("HYPE-USDT-SWAP", "short")["qty"] == 38.0
+
+    out = led.reconcile(
+        [],
+        source="22-reconciled",
+        ghost_confirm=lambda _i, _s: True,
+        fill_lookup=lambda _i, _s: {
+            "trade_id": "okx-hype-close-1",
+            "fill_px": 60.0,
+            "fill_sz": 12.0,
+            "fee": -0.1,
+        },
+    )
+    pos = led.get_position("HYPE-USDT-SWAP", "short")
+    assert pos is None or pos["qty"] == 0.0, f"幽灵仓剩余量未被关闭: {pos}"
+    assert out["closed"] == 1
+    # 旧平仓的 fee 不被重复计费：总 fee 仍为 0.1
+    closes = [r for r in led.recent_fills(20) if r["action"] in ("close", "reduce")]
+    assert abs(sum(r["fee"] for r in closes) - 0.1) < 1e-9
+
+
+def test_reconcile_closes_ghost_when_verified_at_expired_despite_ghost_confirm_false(tmp_path):
+    """P0-A：幽灵仓判定去内存化。verified_at 超过 close_after_seconds 即判幽灵，
+    不依赖 gateway 进程内 _ghost_misses（exit23 重启会重置为 0）。即使
+    ghost_confirm 返回 False（模拟重启后第一轮）也应关闭。
+    """
+    led = _ledger(tmp_path)
+    led.record_fill("CRCL-USDT-SWAP", "short", "open", 4.1, 42.0, source="50-nn", domain="50")
+    # 模拟长期未在交易所确认（verified_at 停留在很久以前）
+    with led._connect() as conn:
+        conn.execute(
+            "UPDATE positions SET verified_at=? WHERE inst_id=? AND pos_side=?",
+            ("2020-01-01T00:00:00Z", "CRCL-USDT-SWAP", "short"),
+        )
+    out = led.reconcile([], source="22-reconciled", ghost_confirm=lambda _i, _s: False)
+    pos = led.get_position("CRCL-USDT-SWAP", "short")
+    assert pos is None or pos["qty"] == 0.0, f"过期 verified_at 幽灵仓未被关闭: {pos}"
+    assert out["closed"] == 1
+
+
+def test_reconcile_keeps_fresh_or_unverified_position_when_ghost_confirm_false(tmp_path):
+    """回归护栏：verified_at 新鲜 或 为 NULL（从未确认）的仓，ghost_confirm=False
+    必须保留，不得被过期逻辑误关。"""
+    led = _ledger(tmp_path)
+    # 新鲜 verified_at
+    led.record_fill("BNB-USDT-SWAP", "long", "open", 5.0, 300.0, source="50-nn", domain="50")
+    # 从未确认 verified_at（NULL）
+    led.record_fill("UNI-USDT-SWAP", "long", "open", 7.0, 3.0, source="50-nn", domain="50")
+    with led._connect() as conn:
+        conn.execute(
+            "UPDATE positions SET verified_at=? WHERE inst_id=? AND pos_side=?",
+            (_utc_now(), "BNB-USDT-SWAP", "long"),
+        )
+    out = led.reconcile([], source="22-reconciled", ghost_confirm=lambda _i, _s: False)
+    assert out["closed"] == 0
+    assert led.get_position("BNB-USDT-SWAP", "long")["qty"] == 5.0
+    assert led.get_position("UNI-USDT-SWAP", "long")["qty"] == 7.0

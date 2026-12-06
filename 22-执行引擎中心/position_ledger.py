@@ -1073,6 +1073,29 @@ class PositionLedger:
             "cooldown_set": out.get("cooldown_set"),
         }
 
+    @staticmethod
+    def _verified_expired(verified_at: Optional[str], ttl_seconds: float) -> bool:
+        """verified_at 非空且早于 ttl_seconds 前 → 持久化判定为幽灵仓（跨重启生效）。
+
+        verified_at 为 NULL（从未在交易所确认）返回 False，避免 OKX 快照瞬时漏报
+        把真实仓误判为幽灵。与 v_effective_positions 视图的年龄口径一致。
+        """
+        if not verified_at:
+            return False
+        _dt = _parse_ts(verified_at)
+        if _dt is None:
+            return False
+        _age = (datetime.now(timezone.utc) - _dt).total_seconds()
+        return _age > float(ttl_seconds or 0.0)
+
+    def _position_closed(self, inst_id: str, pos_side: str) -> bool:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT qty FROM positions WHERE inst_id=? AND pos_side=?",
+                (inst_id, pos_side),
+            ).fetchone()
+        return row is None or float(row["qty"] or 0.0) <= _EPS
+
     def reconcile(
         self,
         positions: List[Dict[str, Any]],
@@ -1198,8 +1221,16 @@ class PositionLedger:
         # 不限于本对账源——50-nn/23 等域的 SL/TP 成交可能漏走 record_fill，由对账兜底。
         # legacy / 空 source 的人工补录行不动；连续 N 轮确认缺失才关闭（ghost_confirm）。
         with self._lock, self._connect() as conn:
+            _ttl_row = conn.execute(
+                "SELECT value FROM ledger_settings WHERE key='close_after_seconds'"
+            ).fetchone()
+            try:
+                _close_after = float(_ttl_row["value"]) if _ttl_row else 3600.0
+            except (TypeError, ValueError):
+                _close_after = 3600.0
             _rows = conn.execute(
-                "SELECT inst_id, pos_side, qty, avg_entry, source FROM positions WHERE qty > ?",
+                "SELECT inst_id, pos_side, qty, avg_entry, source, verified_at"
+                " FROM positions WHERE qty > ?",
                 (_EPS,),
             ).fetchall()
         for row in _rows:
@@ -1208,10 +1239,16 @@ class PositionLedger:
                 continue
             if not is_managed_source(row["source"]):
                 continue
+            # P0-A：持久化 verified_at 过期即判幽灵，不依赖 gateway 进程内
+            # _ghost_misses（exit23 重启会重置为 0）。verified_at 为 NULL（从未
+            # 在交易所确认）不误关，避免 OKX 快照瞬时漏报产生假幽灵仓。
+            _verified_expired = self._verified_expired(row["verified_at"], _close_after)
             # 连续 N 轮确认缺失才平仓：OKX 持仓快照可能瞬时返回不完整列表，
             # 单轮"没返回"不等于已平仓，误判会产生假幽灵仓并让开仓闸门看到空仓。
-            if ghost_confirm is not None and not ghost_confirm(
-                str(row["inst_id"]), str(row["pos_side"])
+            if (
+                ghost_confirm is not None
+                and not ghost_confirm(str(row["inst_id"]), str(row["pos_side"]))
+                and not _verified_expired
             ):
                 skipped.append(f"{row['inst_id']}:{row['pos_side']}")
                 continue
@@ -1251,6 +1288,25 @@ class PositionLedger:
                 exit_reason="exchange_sltp" if _has_fill else "ghost_stale",
                 exchange_fill_id=str(_fill.get("trade_id") or _fill.get("exchange_fill_id") or ""),
             )
+            # P0-A 修复：exchange_fill_id 全局去重可能吞掉幽灵仓剩余量平仓——旧
+            # 部分平仓（如 HYPE 12/50、CRCL 3.0/7.1）的 trade_id 被 fill_lookup
+            # 复用，命中已有 fills 行 → record_fill 返回 duplicate 且不减仓，
+            # reconcile 却仍计 closed，导致幽灵仓每轮"被平仓"却永不归零。若持仓
+            # 仍有剩余量，用空 efid 强制平掉（fee 置 0 避免对旧成交重复计费）；
+            # 幂等由 WHERE qty > _EPS 过滤保证（归零后不再被选中）。
+            if not self._position_closed(row["inst_id"], row["pos_side"]):
+                self.apply_partial_close(
+                    inst_id=row["inst_id"],
+                    pos_side=row["pos_side"],
+                    qty=float(row["qty"]),
+                    px=_exit_px,
+                    ratio=1.0,
+                    source=_attr_source,
+                    fee=0.0,
+                    ts=_exit_ts,
+                    exit_reason="exchange_sltp" if _has_fill else "ghost_stale",
+                    exchange_fill_id="",
+                )
             closed.append(f"{row['inst_id']}:{row['pos_side']}")
         # 自愈：修复历史 qty/status 不一致的幽灵行（幂等，每轮对账都跑）
         with self._lock, self._connect() as conn:

@@ -166,6 +166,10 @@ def test_negative_exchange_fee_is_normalized_to_cost(tmp_path):
 
 
 def test_reconcile_close_reuses_exchange_fill_id_without_duplicate_fee(tmp_path):
+    """同笔 exchange_fill_id 不重复计费：旧部分平仓（60/100）的 trade_id 被
+    fill_lookup 复用于幽灵仓剩余量（40）平仓时，record_fill 全局去重命中已有
+    fills 行 → 不减仓。对账必须回退为空 efid 强制平掉剩余量，且不得对旧成交
+    重复计 fee（fee 仍为 0.5）；原 60 的盈亏（599.5）+ 剩余 40 的盈亏（400）。"""
     led = _ledger(tmp_path)
     led.record_open("ETH-USDT-SWAP", "long", 100, 100.0, source="50-nn")
     led.record_fill(
@@ -190,9 +194,11 @@ def test_reconcile_close_reuses_exchange_fill_id_without_duplicate_fee(tmp_path)
     )
 
     closes = [row for row in led.recent_fills(10) if row["action"] in ("close", "reduce")]
-    assert len(closes) == 1
-    assert sum(row["fee"] for row in closes) == 0.5
-    assert sum(row["realized_pnl"] for row in closes) == 599.5
+    # 旧 60 reduce 不重复落账，但剩余 40 幽灵仓必须被关闭 → 共 2 笔
+    assert len(closes) == 2
+    assert sum(row["fee"] for row in closes) == 0.5  # 旧成交 fee 不重复计费
+    assert sum(row["realized_pnl"] for row in closes) == 999.5  # 599.5 + 40*10
+    assert led.get_position("ETH-USDT-SWAP", "long") is None
 
 
 class _OkxWithPositions:
