@@ -14,6 +14,7 @@ import os
 import re
 import sqlite3
 import time
+from datetime import datetime
 from typing import Any
 
 from ..core.safe_call import safe_call
@@ -255,6 +256,70 @@ class DataCenterAdapter:
             logger.debug("[FO] per-coin extract fail: %s", e)
 
         return {}
+
+    @staticmethod
+    def _liq_total_for(record: dict, symbol: str | None) -> float | None:
+        """取一条记录的 24h 清算总额：per-coin 优先（futN_{SYM}_liq24 或 timeseries 多空和），
+        缺则回退全局 fut_liq_total_24h_usd。解析失败/缺失 → None。"""
+        try:
+            metrics = record.get("metrics", {}) if isinstance(record, dict) else {}
+            if not isinstance(metrics, dict):
+                metrics = {}
+            if symbol:
+                coin = DataCenterAdapter._extract_per_coin(record, symbol)
+                if coin:
+                    if coin.get("total_liq") is not None:
+                        return float(coin["total_liq"])
+                    long_liq = coin.get("long_liq")
+                    short_liq = coin.get("short_liq")
+                    if long_liq is not None and short_liq is not None:
+                        return float(long_liq) + float(short_liq)
+            g = metrics.get("fut_liq_total_24h_usd")
+            return float(g) if g is not None else None
+        except Exception:
+            return None
+
+    def query_liq_accel(self, symbol: str | None = None, K: int = 12) -> float:
+        """A1 斜率法：24h 清算总额在最近 K 条记录上的 OLS 斜率 × 3600 / 均值。
+
+        单位：分数/小时（0.02 = 每小时 +2%）。即 slope($/s) × 3600 / mean($)。
+        - 数据不足 K 条 / 均值非正 / x 无方差 / 解析失败 → 0.0（FAIL-OPEN，A 路静默）
+        - per-coin 优先用 futN_{SYM}_liq24（或 timeseries 多空和），缺则回退全局
+          fut_liq_total_24h_usd
+        """
+        try:
+            records = self._query_latest_records(limit=K)
+            points: list[tuple[float, float]] = []
+            # records 按 timestamp DESC → 反转为时间正序再回归
+            for rec in reversed(records):
+                ts = rec.get("timestamp") if isinstance(rec, dict) else None
+                val = self._liq_total_for(rec, symbol)
+                if ts is None or val is None:
+                    continue
+                try:
+                    x = datetime.fromisoformat(str(ts).replace("Z", "+00:00")).timestamp()
+                except Exception:
+                    continue
+                points.append((float(x), float(val)))
+            if len(points) < K:
+                return 0.0
+            n = len(points)
+            xs = [p[0] for p in points]
+            ys = [p[1] for p in points]
+            mean_x = sum(xs) / n
+            mean_y = sum(ys) / n
+            if mean_y <= 0:
+                return 0.0
+            sxx = sum((x - mean_x) ** 2 for x in xs)
+            if sxx <= 0:
+                return 0.0
+            sxy = sum((xs[i] - mean_x) * (ys[i] - mean_y) for i in range(n))
+            slope = sxy / sxx  # $ / second
+            accel = slope * 3600.0 / mean_y  # fraction / hour
+            return float(accel)
+        except Exception as e:
+            logger.warning("[FO] query_liq_accel fail: %s", e)
+            return 0.0
 
     def query_recent_newsflash(self, limit: int = 20, hours: int = 0) -> list[dict]:
         """查询最近快讯（odaily_newsflash 为主，odaily/newsflash 为兼容回退）。

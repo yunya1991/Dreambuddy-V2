@@ -32,6 +32,13 @@ class RippleEngine:
         self._liq_change_threshold = float(
             os.getenv("EVOLUTION_RIPPLE_LIQ_CHANGE", liq_change_threshold)
         )
+        # D 方案（2026-12-07）：双门禁 OR 替代旧 liq_index_change≥0.30 单门。
+        #   A 路 liq_accel 阈值（单位：分数/小时，0.02 = 每小时 +2%），默认 0.02；
+        #   C 路 vol_proxy 在 base 门槛上再乘 _vol_proxy_mult（默认 1.2，更严），
+        #   用于 liq 数据不可靠（≈0）时的放量代理。均可 env 覆盖。
+        # 注：_liq_change_threshold 保留仅为向后兼容的可观测属性，不再参与源判定。
+        self._liq_accel_threshold = float(os.getenv("EVOLUTION_RIPPLE_LIQ_ACCEL", "0.02"))
+        self._vol_proxy_mult = float(os.getenv("EVOLUTION_RIPPLE_VOL_PROXY_MULT", "1.2"))
         # 2026-11-26 用户决策：ripple 龙头扩展到 Quantum 档（代币化股票等）。
         # 默认纳入；EVOLUTION_RIPPLE_INCLUDE_QUANTUM=0 可恢复 §0.7.5 旧排除口径。
         self._include_quantum = os.getenv(
@@ -61,17 +68,37 @@ class RippleEngine:
             logger.debug("[FO] calibrate_vol_threshold fail: %s", e)
             return self._vol_ratio_threshold
 
-    def detect_ripple_source(
+    def detect_ripple_source_tagged(
         self, source: dict[str, Any], vol_ratio_threshold: float | None = None
-    ) -> bool:
-        """
-        §0.7.2 Phase 0: 龙头检测
-        条件: S_up簇(ESS_top方向一致) + vol_5/vol_20≥门槛 + liq_index↑≥门槛
-              + Scale 默认含 {Classical,Meso,Quantum}（Quantum 排除可用环境变量恢复）
-              + Quantum 档放量门槛取 min(调用门槛, 1.5×)，避免代币化股票永不触发
+    ) -> dict[str, Any]:
+        """§0.7.2 Phase 0: 龙头检测（D 方案双门禁 OR + 路径归因标签）。
+
+        前置硬条件（AND，阻断即 false）:
+          - dir_match: ESS_top 方向与 R 向量方向一致
+          - scale_included: Quantum 档默认纳入（EVOLUTION_RIPPLE_INCLUDE_QUANTUM=0 排除）
+
+        源判定（OR，任一通过即 is_source=True）:
+          - A 路 liq_accel:  liq_accel ≥ _liq_accel_threshold(默认 0.02) 且 vol_ratio ≥ base 门槛
+          - C 路 vol_proxy:  vol_ratio ≥ base 门槛 × _vol_proxy_mult(默认 1.2，更严)
+                             —— liq 数据不可靠（≈0）时的放量代理
+
+        归因标签 ripple_source_path: "liq_accel" | "vol_proxy" | "both" | "none"
+        诊断字段: liq_floor_hit / vol_proxy_hit / dir_match / blocked_reason /
+                  liq_accel / vol_ratio / vol_threshold（供 N9 归因）
 
         vol_ratio_threshold: 调用方按 20 日波动率动态校准后的门槛；None 用实例默认值
         """
+        base: dict[str, Any] = {
+            "is_source": False,
+            "ripple_source_path": "none",
+            "liq_floor_hit": False,
+            "vol_proxy_hit": False,
+            "dir_match": False,
+            "blocked_reason": None,
+            "liq_accel": 0.0,
+            "vol_ratio": 0.0,
+            "vol_threshold": 0.0,
+        }
         try:
             threshold = (
                 self._vol_ratio_threshold
@@ -82,38 +109,64 @@ class RippleEngine:
             r_up = float(r_vec.get("R_up", 0.5))
             r_down = float(r_vec.get("R_down", 0.5))
             ess_dir = str(source.get("ess_top_direction", "")).lower()
-            vol_5 = float(source.get("vol_5", 0))
-            vol_20 = float(source.get("vol_20", 1e-9))
-            liq_change = float(source.get("liq_index_change", 0))
+            vol_5 = float(source.get("vol_5", 0) or 0)
+            vol_20 = float(source.get("vol_20", 1e-9) or 1e-9)
+            liq_accel = float(source.get("liq_accel", 0.0) or 0.0)
             scale = str(source.get("scale_class", ""))
 
             # Quantum 档使用更低放量门槛（只降不升，尊重调用方更严/更松的校准）
             if scale == "Quantum":
                 threshold = min(threshold, self._quantum_vol_ratio)
 
-            # 1. 方向: R_up < R_down = 上涨有利 → ess_dir=long 一致
+            # 0. 方向: R_up < R_down = 上涨有利 → ess_dir=long 一致
             is_up = r_up < r_down
             dir_match = (is_up and ess_dir == "long") or (not is_up and ess_dir == "short")
-            if not dir_match:
-                return False
-
-            # 2. 放量: vol_5/vol_20 ≥ 门槛
+            base["dir_match"] = dir_match
+            base["liq_accel"] = liq_accel
+            base["vol_threshold"] = threshold
             vol_ratio = vol_5 / max(vol_20, 1e-9)
-            if vol_ratio < threshold:
-                return False
+            base["vol_ratio"] = vol_ratio
+            if not dir_match:
+                base["blocked_reason"] = "dir_mismatch"
+                return base
 
-            # 3. 清算指数上升 ≥ 门槛
-            if liq_change < self._liq_change_threshold:
-                return False
-
-            # 4. Scale: Quantum 默认纳入（2026-11-26）；EVOLUTION_RIPPLE_INCLUDE_QUANTUM=0 时排除
+            # Scale: Quantum 默认纳入（2026-11-26）；EVOLUTION_RIPPLE_INCLUDE_QUANTUM=0 时排除
             if scale == "Quantum" and not self._include_quantum:
-                return False
+                base["blocked_reason"] = "scale_excluded"
+                return base
 
-            return True
+            # A 路 / C 路（OR）
+            base_vol_ok = vol_ratio >= threshold
+            liq_ok = liq_accel >= self._liq_accel_threshold
+            vol_proxy_ok = vol_ratio >= threshold * self._vol_proxy_mult
+            a_path = base_vol_ok and liq_ok
+            c_path = vol_proxy_ok
+
+            base["liq_floor_hit"] = bool(a_path)
+            base["vol_proxy_hit"] = bool(c_path)
+            if a_path and c_path:
+                base["ripple_source_path"] = "both"
+            elif a_path:
+                base["ripple_source_path"] = "liq_accel"
+            elif c_path:
+                base["ripple_source_path"] = "vol_proxy"
+            else:
+                base["ripple_source_path"] = "none"
+            base["is_source"] = bool(a_path or c_path)
+            return base
         except Exception as e:
             logger.warning("[FO] ripple source detection fail: %s", e)
-            return False
+            return base
+
+    def detect_ripple_source(
+        self, source: dict[str, Any], vol_ratio_threshold: float | None = None
+    ) -> bool:
+        """兼容旧 API：返回 detect_ripple_source_tagged(...)['is_source']。"""
+        return bool(
+            self.detect_ripple_source_tagged(source, vol_ratio_threshold=vol_ratio_threshold).get(
+                "is_source"
+            )
+        )
 
     def compute_ri(self, ripples: dict[str, Any]) -> float:
         """

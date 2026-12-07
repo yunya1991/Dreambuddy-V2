@@ -1,7 +1,31 @@
 # 23-四层闭环自进化交易架构 — 变更日志
 
-> **版本**: v1.50 | **更新日期**: 2026-12-05
+> **版本**: v1.51 | **更新日期**: 2026-12-07
 > **定位**: 模块级变更日志，对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
+
+---
+
+## [v1.51] - 2026-12-07 (ripple 源检测 D 方案：A+C 双门禁 OR + 路径归因 + A1 斜率指标)
+
+### 变更
+
+- **根因**：`liq_index_change` = 相邻两次 24h 滚动清算总额之差，采样间隔 19min~4h 下天然 ≈0（实测 0.0012），叠加旧门槛 0.30 永远不可达（A1 指标回测 31 天最高仅 0.096，0% 样本 ≥0.10）→ `is_source` 恒 False → `ri` 硬编码 0.50（60.3% 众数）→ `tier` 恒 probe。数据本身新鲜（panewslab 采集正常），是**指标口径 + 阈值数量级错配**，非数据缺失。
+- **D 方案双门禁 OR 替代旧单门**：新增 `RippleEngine.detect_ripple_source_tagged`，`is_source = (A ∨ C) ∧ dir_match ∧ scale_included`。A 路 `liq_accel ≥ 0.02` 且量过 base 门槛；C 路 `vol_ratio ≥ base 门槛 × 1.2`（liq 不可靠时的放量代理）。返回 `ripple_source_path`（`liq_accel`/`vol_proxy`/`both`/`none`）+ `liq_floor_hit`/`vol_proxy_hit`/`blocked_reason` 归因标签；旧 `detect_ripple_source` 保留为 bool 委托，向后兼容。
+- **A1 斜率指标**：新增 `DataCenterAdapter.query_liq_accel(symbol, K=12)` = 最近 K 条 `24h 清算总额` 的 OLS 斜率 × 3600 / 均值（单位：分数/小时，0.02 = 每小时 +2%）。数据不足 K 条 / 均值非正 / x 无方差 / 解析失败 → `0.0`（FAIL-OPEN，A 路静默不阻塞）。per-coin 优先用 `futN_{SYM}_liq24`（或 timeseries 多空和），缺则回退全局 `fut_liq_total_24h_usd`。
+- **接线**：`DataPipeline` 每轮注入 `kline_data["liq_accel"]`；`KlineEventHandler` 改调 `detect_ripple_source_tagged`，归因字段落到 N9 事件 data 与返回 dict；`TightCouplingOrchestrator` source 补 `liq_accel`。`liq_index_change` 降级为仅供 N9 诊断观测，不再参与源判定（`data_pipeline` 的 5d 代理分支同步标注为诊断用）。
+- **阈值 env**：新增 `EVOLUTION_RIPPLE_LIQ_ACCEL`（默认 0.02）、`EVOLUTION_RIPPLE_VOL_PROXY_MULT`（默认 1.2）。
+- 文档：`API_SPEC.md` §2.2 重写为双门禁说明，返回值契约新增 `ripple_source_path` / `liq_floor_hit`。
+
+### 验证
+
+- TDD：先 RED（8 双门禁 + 6 liq_accel + 1 N9 归因）确认正确失败，再 GREEN 最小实现；受影响旧测试 `test_detect_uses_passed_threshold` / `test_TR_RE_02b` 按新语义更新断言（补 `liq_accel` 走 A 路，保留原测试意图）。
+- 回归：23 域 ripple / data_center / kline / tight_coupling 测试全绿；仅 1 个预存无关失败（`test_event_arbitrage_breakpoint_fixes::test_upgrade_function_exists`，polling_trader probe 方法，非本次范围，改动前即存在）。
+
+### 未闭环 / 后续
+
+- **待部署后归因观察**（D 方案目的）：拉 1–2 天 N9 数据，看 `ripple_source_path` 分布、`ri` 脱离 0.50 的比例、按 path 分组的下游信号质量 → 决定阈值微调（0.02 / 1.2）。
+- P1-B（ESS 单向）延后，用户单独立项；P1-A（`calibrate_vol_threshold` 上限 2.5 评估）合并到本次观察期一并评估，暂不改动。
+- 未 commit/push，未部署云端（等用户指示）。
 
 ---
 

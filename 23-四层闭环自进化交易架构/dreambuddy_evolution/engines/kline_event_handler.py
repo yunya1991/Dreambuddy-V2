@@ -641,11 +641,17 @@ class KlineEventHandler:
                 "vol_5": kline_data.get("vol_5", 0),
                 "vol_20": kline_data.get("vol_20", 1e-9),
                 "liq_index_change": kline_data.get("liq_index_change", 0),
+                "liq_accel": kline_data.get("liq_accel", 0.0),
                 "scale_class": kline_data.get("scale_class", ""),
             }
             # 20 日已实现波动率动态校准放量门槛（替代固定 2.0）
             vol_threshold = self._ripple.calibrate_vol_threshold(kline_data.get("close"))
-            is_source = self._ripple.detect_ripple_source(source, vol_ratio_threshold=vol_threshold)
+            # D 方案双门禁 OR + 路径归因（is_source / ripple_source_path / liq_floor_hit）
+            _tagged = self._ripple.detect_ripple_source_tagged(
+                source, vol_ratio_threshold=vol_threshold
+            )
+            is_source = bool(_tagged.get("is_source"))
+            ripple_source_path = str(_tagged.get("ripple_source_path", "none"))
             ripple_ri = (
                 self._ripple.compute_ri(kline_data.get("ripples", {})) if is_source else 0.50
             )
@@ -1078,6 +1084,15 @@ class KlineEventHandler:
                     "ripple_ri": round(float(ripple_ri), 4),
                     "reflection_ri": round(float(reflection_ri), 4),
                     "reflection_eligible": bool(reflection_eligible),
+                    # D 方案归因：ripple 源由哪条门禁触发（liq_accel/vol_proxy/both/none）
+                    "ripple_source_path": ripple_source_path,
+                    "liq_accel": (
+                        round(float(kline_data["liq_accel"]), 6)
+                        if isinstance(kline_data.get("liq_accel"), (int, float))
+                        else None
+                    ),
+                    "liq_floor_hit": bool(_tagged.get("liq_floor_hit")),
+                    "vol_proxy_hit": bool(_tagged.get("vol_proxy_hit")),
                 },
             )
 
@@ -1133,6 +1148,8 @@ class KlineEventHandler:
                 "auto_execute": auto_execute,
                 "inference_formed": inference_formed,
                 "is_ripple_source": is_source,
+                "ripple_source_path": ripple_source_path,
+                "liq_floor_hit": bool(_tagged.get("liq_floor_hit")),
                 "agi_signature": agi_signature,
                 "agi_pattern": agi_pattern,
                 "agi_btc_regime": agi_btc_regime,
@@ -1164,6 +1181,8 @@ class KlineEventHandler:
                 "auto_execute": False,
                 "inference_formed": False,
                 "is_ripple_source": False,
+                "ripple_source_path": "none",
+                "liq_floor_hit": False,
                 "agi_signature": None,
                 "agi_pattern": None,
                 "agi_btc_regime": None,

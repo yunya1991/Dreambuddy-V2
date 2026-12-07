@@ -8,6 +8,8 @@ import json
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 
 from dreambuddy_evolution.adapters.data_center import DataCenterAdapter
 
@@ -161,3 +163,101 @@ class TestDataCenterAdapter:
         adapter = DataCenterAdapter(db_path)
         result = adapter.query_latest_derivatives()
         assert result == {}
+
+
+# ==============================================================================
+# A1 斜率法：query_liq_accel — slope(24h_total over K) × 3600 / mean（单位 %/h）
+# ==============================================================================
+def _make_series_db(tmp_path: Path, rows):
+    """rows: list[(timestamp_iso, metrics_dict)] — 按时间正序插入即可（查询时 DESC 取最近 K 条）。"""
+    db_path = tmp_path / "series.db"
+    conn = sqlite3.connect(str(db_path))
+    c = conn.cursor()
+    c.execute(
+        "CREATE TABLE records (id INTEGER PRIMARY KEY, source TEXT, category TEXT, "
+        "sub_category TEXT, timestamp TEXT, metrics TEXT, timeseries TEXT)"
+    )
+    for ts, m in rows:
+        c.execute(
+            "INSERT INTO records (source, category, sub_category, timestamp, metrics, timeseries) "
+            "VALUES ('panewslab', 'derivatives', 'derivatives_spot', ?, ?, '[]')",
+            (ts, json.dumps(m)),
+        )
+    conn.commit()
+    conn.close()
+    return str(db_path)
+
+
+class TestLiqAccel:
+    """A1 斜率指标：liq_accel = OLS 斜率($/s) × 3600 / 均值（分数/小时）。"""
+
+    def test_slope_positive_triggers_a_path(self, tmp_path):
+        """12 条等间隔线性增长记录 → 斜率>0，accel ≈ 3e6/mean ≈ 0.0258（≥0.02）"""
+        rows = [
+            (f"2026-09-05T{i:02d}:00:00Z", {"fut_liq_total_24h_usd": 1e8 + i * 3e6})
+            for i in range(12)
+        ]
+        db = _make_series_db(tmp_path, rows)
+        adapter = DataCenterAdapter(db)
+        accel = adapter.query_liq_accel(K=12)
+        mean_total = 1e8 + 5.5 * 3e6  # = 1.165e8
+        expected = 3e6 / mean_total  # ≈ 0.02575
+        assert accel == pytest.approx(expected, rel=1e-6)
+        assert accel >= 0.02  # 达到 A 路触发阈值
+
+    def test_slope_negative_accel_below_zero(self, tmp_path):
+        """下行趋势 → accel 为负（< 0.02，A 路不触发）"""
+        rows = [
+            (f"2026-09-05T{i:02d}:00:00Z", {"fut_liq_total_24h_usd": 1.5e8 - i * 3e6})
+            for i in range(12)
+        ]
+        db = _make_series_db(tmp_path, rows)
+        adapter = DataCenterAdapter(db)
+        accel = adapter.query_liq_accel(K=12)
+        assert accel < 0.0
+
+    def test_insufficient_data_returns_zero(self, tmp_path):
+        """记录数 < K → 斜率不可靠，FAIL-OPEN 返回 0.0"""
+        rows = [
+            (f"2026-09-05T{i:02d}:00:00Z", {"fut_liq_total_24h_usd": 1e8 + i * 3e6})
+            for i in range(3)  # 仅 3 条 < K=12
+        ]
+        db = _make_series_db(tmp_path, rows)
+        assert DataCenterAdapter(db).query_liq_accel(K=12) == 0.0
+
+    def test_empty_db_returns_zero(self, tmp_path):
+        """空表 → 0.0（不崩溃）"""
+        db_path = tmp_path / "empty.db"
+        conn = sqlite3.connect(str(db_path))
+        conn.execute(
+            "CREATE TABLE records (source TEXT, sub_category TEXT, timestamp TEXT, metrics TEXT)"
+        )
+        conn.commit()
+        conn.close()
+        assert DataCenterAdapter(str(db_path)).query_liq_accel() == 0.0
+
+    def test_per_coin_uses_flat_key(self, tmp_path):
+        """per-coin 优先用 fut1_BTC_liq24 扁平键算斜率（缺全局 total 时回退）"""
+        rows = [
+            (f"2026-09-05T{i:02d}:00:00Z", {"fut1_BTC_liq24": 1e8 + i * 3e6}) for i in range(12)
+        ]
+        db = _make_series_db(tmp_path, rows)
+        adapter = DataCenterAdapter(db)
+        accel = adapter.query_liq_accel(symbol="BTC", K=12)
+        mean_total = 1e8 + 5.5 * 3e6
+        assert accel == pytest.approx(3e6 / mean_total, rel=1e-6)
+
+    def test_per_coin_absent_falls_back_to_global(self, tmp_path):
+        """指定 symbol 但记录无 per-coin 键 → 回退全局 fut_liq_total_24h_usd"""
+        rows = [
+            (
+                f"2026-09-05T{i:02d}:00:00Z",
+                {"fut_liq_total_24h_usd": 1e8 + i * 3e6},
+            )
+            for i in range(12)
+        ]
+        db = _make_series_db(tmp_path, rows)
+        adapter = DataCenterAdapter(db)
+        accel_global = adapter.query_liq_accel(K=12)
+        accel_coin = adapter.query_liq_accel(symbol="ETH", K=12)  # ETH 无 per-coin → 回退全局
+        assert accel_coin == pytest.approx(accel_global, rel=1e-9)

@@ -83,6 +83,8 @@ def on_kline_close(
     "auto_execute": bool,        # Phase2 only
     "inference_formed": bool,
     "is_ripple_source": bool,
+    "ripple_source_path": str,       # "liq_accel" | "vol_proxy" | "both" | "none"（D 方案归因）
+    "liq_floor_hit": bool,           # A 路 liq_accel≥阈值 是否命中
     # v1.2 语义链路输出
     "path_info": {
         "primary_contradiction": dict | None,
@@ -137,13 +139,23 @@ RippleEngine(
 )
 ```
 
-### 2.2 detect_ripple_source
+### 2.2 龙头源检测（D 方案双门禁 OR + 路径归因）
 
+主方法（返回归因标签）：
 ```python
-def detect_ripple_source(source: dict[str, Any]) -> bool
+def detect_ripple_source_tagged(
+    source: dict[str, Any], vol_ratio_threshold: float | None = None
+) -> dict[str, Any]
 ```
 
-**输入**:
+兼容方法（仅返回 bool，委托主方法取 `is_source`）：
+```python
+def detect_ripple_source(
+    source: dict[str, Any], vol_ratio_threshold: float | None = None
+) -> bool
+```
+
+**输入**：
 ```python
 {
     "symbol": str,
@@ -151,8 +163,33 @@ def detect_ripple_source(source: dict[str, Any]) -> bool
     "ess_top_direction": str,       # "long" | "short" | ""
     "vol_5": float,
     "vol_20": float,
-    "liq_index_change": float,
+    "liq_index_change": float,      # 仅供 N9 诊断，不再参与源判定
+    "liq_accel": float,             # A1 斜率指标：24h 清算总额 OLS 斜率 × 3600 / 均值（分数/小时）
     "scale_class": str,             # "Classical" | "Meso" | "Quantum"
+}
+```
+
+**判定逻辑**（前置 AND 阻断 + 双门禁 OR）：
+- 前置 `dir_match`：ESS_top 方向与 R 向量方向一致，否则 `is_source=False`、`blocked_reason="dir_mismatch"`；
+- 前置 `scale_included`：Quantum 档默认纳入（`EVOLUTION_RIPPLE_INCLUDE_QUANTUM=0` 排除），否则 `blocked_reason="scale_excluded"`；
+- **A 路 `liq_accel`**：`liq_accel ≥ EVOLUTION_RIPPLE_LIQ_ACCEL`（默认 0.02）且 `vol_ratio ≥ base 门槛`；
+- **C 路 `vol_proxy`**：`vol_ratio ≥ base 门槛 × EVOLUTION_RIPPLE_VOL_PROXY_MULT`（默认 1.2，更严），liq 数据不可靠时的放量代理；
+- `is_source = (A ∨ C) ∧ dir_match ∧ scale_included`。
+
+`base 门槛` = 调用方传入的 `vol_ratio_threshold`（按 20 日波动率校准）或实例默认 `EVOLUTION_RIPPLE_VOL_RATIO`（2.0）；Quantum 档取 `min(base, EVOLUTION_RIPPLE_QUANTUM_VOL_RATIO=1.5)`。
+
+**`detect_ripple_source_tagged` 返回**：
+```python
+{
+    "is_source": bool,
+    "ripple_source_path": str,      # "liq_accel" | "vol_proxy" | "both" | "none"
+    "liq_floor_hit": bool,          # A 路是否命中
+    "vol_proxy_hit": bool,          # C 路是否命中
+    "dir_match": bool,
+    "blocked_reason": str | None,   # "dir_mismatch" | "scale_excluded" | None
+    "liq_accel": float,             # 诊断回显
+    "vol_ratio": float,
+    "vol_threshold": float,
 }
 ```
 

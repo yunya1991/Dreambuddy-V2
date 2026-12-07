@@ -44,6 +44,7 @@ class TightCouplingOrchestrator:
                 "vol_5": market_data.get("vol_5", 0),
                 "vol_20": market_data.get("vol_20", 1e-9),
                 "liq_index_change": market_data.get("liq_index_change", 0),
+                "liq_accel": market_data.get("liq_accel", 0.0),
                 "scale_class": market_data.get("scale_class", ""),
             }
             is_source = self.ripple.detect_ripple_source(source)

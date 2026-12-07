@@ -1147,3 +1147,65 @@ def test_macro_mult_source_env_fallback(monkeypatch):
     assert m.macro_mult_source() == "entry"
     monkeypatch.delenv("EVOLUTION_MACRO_MULT_SOURCE", raising=False)
     assert m.macro_mult_source() == "signal"
+
+
+class TestRippleSourceAttribution:
+    """D 方案：ripple 源检测结果（path/liq_accel/liq_floor_hit）落到返回值与 N9 事件。"""
+
+    def test_source_path_surfaces_in_result_and_n9(self, monkeypatch):
+        """handler 调 detect_ripple_source_tagged → 归因字段进入 return 与 N9 data"""
+        from dreambuddy_evolution.engines import kline_event_handler as keh
+        from dreambuddy_evolution.engines.kline_event_handler import KlineEventHandler
+
+        tagged = {
+            "is_source": True,
+            "ripple_source_path": "liq_accel",
+            "liq_accel": 0.03,
+            "vol_ratio": 2.5,
+            "vol_threshold": 2.0,
+            "liq_floor_hit": True,
+            "vol_proxy_hit": False,
+            "dir_match": True,
+            "blocked_reason": None,
+        }
+        handler = KlineEventHandler(mode="Phase2")
+        handler._ripple = MagicMock()
+        handler._ripple.calibrate_vol_threshold.return_value = 2.0
+        handler._ripple.detect_ripple_source_tagged.return_value = tagged
+        handler._ripple.compute_ri.return_value = 0.65
+        handler._ripple.get_ri_action.return_value = {
+            "cbr_boost": 0.20,
+            "ess_temp_mult": 1.05,
+            "trigger_a2": False,
+        }
+
+        captured: list = []
+        monkeypatch.setattr(keh, "emit_stage", lambda *a, **k: captured.append((a, k)))
+
+        kline_data = {
+            "symbol": "BTC-USDT-SWAP",
+            "close": [100.0 + i for i in range(40)],
+            "high": [105.0] * 40,
+            "low": [95.0] * 40,
+            "volume": [1000.0] * 40,
+            "vol_5": 2500.0,
+            "vol_20": 1000.0,
+            "liq_index_change": 0.001,
+            "liq_accel": 0.03,
+            "ess_top_direction": "long",
+        }
+        result = handler.on_kline_close(kline_data)
+
+        # 返回值带归因
+        assert result.get("is_ripple_source") is True
+        assert result.get("ripple_source_path") == "liq_accel"
+        assert result.get("liq_floor_hit") is True
+
+        # N9 事件 data 带归因字段
+        n9_calls = [c for c in captured if c[0] and c[0][0] == "N9"]
+        assert n9_calls, "N9 事件未发出"
+        n9_data = n9_calls[-1][1].get("data", {})
+        assert n9_data.get("ripple_source_path") == "liq_accel"
+        assert n9_data.get("liq_accel") == 0.03
+        assert n9_data.get("liq_floor_hit") is True
+        assert n9_data.get("vol_proxy_hit") is False

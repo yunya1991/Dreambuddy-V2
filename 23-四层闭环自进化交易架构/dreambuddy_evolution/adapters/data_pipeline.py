@@ -110,6 +110,11 @@ class DataPipelineAdapter:
                 kline_data.update(dc_data)
             except Exception as e:
                 logger.warning("[FO] DataCenterAdapter crash: %s", e)
+            # A1 斜率指标（D 方案双门禁 A 路输入）：数据不足/失败 → 0.0，A 路静默不阻塞
+            try:
+                kline_data["liq_accel"] = self._data_center.query_liq_accel(symbol)
+            except Exception:
+                kline_data["liq_accel"] = 0.0
 
         # 2b. 🆕 P1: 扩展数据源 — ETF/情绪/链上/期权/COT/Coinglass
         #     字段名对齐下游消费方（ExogenousStrengthEvaluator / ThreeFactorShort 等）
@@ -400,9 +405,9 @@ class DataPipelineAdapter:
         else:
             kline_data["narrative"] = None
 
-        # 5d. liq_index_change 代理：panewslab 清算数据缺失时，用量比作为清算指数变化代理
-        #     detect_ripple_source 要求 liq_index_change >= 0.30
-        #     量比 vol_5/vol_20 >= 1.3 → liq_index_change >= 0.30（放量伴随清算放大）
+        # 5d. liq_index_change 代理（仅供 N9 诊断观测，不再参与源判定）：
+        #     D 方案源判定改用 liq_accel + vol_proxy 双门禁（见 RippleEngine.detect_ripple_source_tagged），
+        #     此处仅在 data_center 缺失时用量比填充 liq_index_change，不影响 is_source。
         if "liq_index_change" not in kline_data:
             vol_5 = float(kline_data.get("vol_5", 0) or 0)
             vol_20 = float(kline_data.get("vol_20", 1e-9) or 1e-9)

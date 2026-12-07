@@ -40,6 +40,7 @@ class TestRippleEngine:
             "vol_5": 5000.0,
             "vol_20": 2000.0,
             "liq_index_change": 0.35,
+            "liq_accel": 0.03,  # D 方案 A 路触发（≥0.02）
             "scale_class": "Classical",
         }
         is_source = re.detect_ripple_source(source)
@@ -62,6 +63,7 @@ class TestRippleEngine:
             "vol_5": 10000.0,
             "vol_20": 3000.0,
             "liq_index_change": 0.5,
+            "liq_accel": 0.03,  # D 方案 A 路触发（≥0.02）
             "scale_class": "Quantum",
         }
         monkeypatch.delenv("EVOLUTION_RIPPLE_INCLUDE_QUANTUM", raising=False)
@@ -87,6 +89,7 @@ class TestRippleEngine:
             "vol_5": 1600.0,
             "vol_20": 1000.0,  # 1.6×
             "liq_index_change": 0.5,
+            "liq_accel": 0.03,  # D 方案 A 路触发，让 Quantum 量比门槛(1.5)成为决定项
         }
         monkeypatch.delenv("EVOLUTION_RIPPLE_VOL_RATIO", raising=False)
         monkeypatch.delenv("EVOLUTION_RIPPLE_QUANTUM_VOL_RATIO", raising=False)
