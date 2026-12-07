@@ -169,12 +169,16 @@ def detect_ripple_source(
 }
 ```
 
-**判定逻辑**（前置 AND 阻断 + 双门禁 OR）：
-- 前置 `dir_match`：ESS_top 方向与 R 向量方向一致，否则 `is_source=False`、`blocked_reason="dir_mismatch"`；
+**判定逻辑**（dir_match 双模式 + 双门禁 OR，C 方案 v1.52）：
+
+`dir_match` 行为由 `EVOLUTION_RIPPLE_DIR_MATCH_MODE` 控制（默认 `strict`，未知值 FAIL-CLOSED 回退 `strict`）：
+
+- `strict`（默认，现状不变）：`dir_match=False`（ESS_top 方向与 R 向量方向不一致）→ **阻断**，`is_source=False`、`blocked_reason="dir_mismatch"`，直接返回。
+- `soft`（新）：`dir_match=False` → **不阻断**，继续 A/C 路判定；但 C 路 `vol_proxy` 门槛收紧为 `base × EVOLUTION_RIPPLE_DIR_MISMATCH_VOL_MULT`（默认 1.25，替换常规的 1.2），并置 `dir_mismatch_penalty=True`（供下游 ri 打折 / tier 降级）。`ess_dir` 为空也不阻断（FAIL-OPEN）。
 - 前置 `scale_included`：Quantum 档默认纳入（`EVOLUTION_RIPPLE_INCLUDE_QUANTUM=0` 排除），否则 `blocked_reason="scale_excluded"`；
 - **A 路 `liq_accel`**：`liq_accel ≥ EVOLUTION_RIPPLE_LIQ_ACCEL`（默认 0.02）且 `vol_ratio ≥ base 门槛`；
-- **C 路 `vol_proxy`**：`vol_ratio ≥ base 门槛 × EVOLUTION_RIPPLE_VOL_PROXY_MULT`（默认 1.2，更严），liq 数据不可靠时的放量代理；
-- `is_source = (A ∨ C) ∧ dir_match ∧ scale_included`。
+- **C 路 `vol_proxy`**：`vol_ratio ≥ base 门槛 × vol_proxy_mult`，`vol_proxy_mult` = 常规 `EVOLUTION_RIPPLE_VOL_PROXY_MULT`（默认 1.2），但 `soft` + `dir_mismatch` 时换为 `EVOLUTION_RIPPLE_DIR_MISMATCH_VOL_MULT`（默认 1.25）；liq 数据不可靠时的放量代理；
+- `is_source = (A ∨ C) ∧ scale_included`；`strict` 下另需 `∧ dir_match`。
 
 `base 门槛` = 调用方传入的 `vol_ratio_threshold`（按 20 日波动率校准）或实例默认 `EVOLUTION_RIPPLE_VOL_RATIO`（2.0）；Quantum 档取 `min(base, EVOLUTION_RIPPLE_QUANTUM_VOL_RATIO=1.5)`。
 
@@ -186,6 +190,7 @@ def detect_ripple_source(
     "liq_floor_hit": bool,          # A 路是否命中
     "vol_proxy_hit": bool,          # C 路是否命中
     "dir_match": bool,
+    "dir_mismatch_penalty": bool,   # True = soft 模式下发生了 dir_mismatch（供下游 ri 打折）
     "blocked_reason": str | None,   # "dir_mismatch" | "scale_excluded" | None
     "liq_accel": float,             # 诊断回显
     "vol_ratio": float,

@@ -47,6 +47,20 @@ class RippleEngine:
         # 2026-11-26 用户决策：Quantum 档放量门槛降至 1.5×（代币化股票波动结构不同，
         # 2.0× 几乎不触发）。EVOLUTION_RIPPLE_QUANTUM_VOL_RATIO 可覆盖。
         self._quantum_vol_ratio = float(os.getenv("EVOLUTION_RIPPLE_QUANTUM_VOL_RATIO", 1.5))
+        # C 方案（P1-B，2026-12-07）：dir_match 从硬前置 AND 软化为加权条件。
+        #   strict（默认）: dir_mismatch → 阻断（blocked_reason="dir_mismatch"），行为不变。
+        #   soft         : dir_mismatch → 不阻断，继续 A/C 路；但 C 路 vol_proxy 门槛
+        #                  由 _vol_proxy_mult(1.2) 收紧为 _dir_mismatch_vol_mult(默认 1.25)，
+        #                  并打 dir_mismatch_penalty=True 供下游 ri 打折。
+        # 先 strict 上线收集 dir_match/blocked_reason 分布，确认后切 soft。
+        self._dir_match_mode = (
+            os.getenv("EVOLUTION_RIPPLE_DIR_MATCH_MODE", "strict").strip().lower()
+        )
+        if self._dir_match_mode not in ("strict", "soft"):
+            self._dir_match_mode = "strict"  # 未知值 FAIL-CLOSED 回退 strict
+        self._dir_mismatch_vol_mult = float(
+            os.getenv("EVOLUTION_RIPPLE_DIR_MISMATCH_VOL_MULT", "1.25")
+        )
 
     def calibrate_vol_threshold(self, close: Any, lookback_days: int = 20) -> float:
         """按 20 日已实现波动率动态校准放量门槛。
@@ -73,18 +87,22 @@ class RippleEngine:
     ) -> dict[str, Any]:
         """§0.7.2 Phase 0: 龙头检测（D 方案双门禁 OR + 路径归因标签）。
 
-        前置硬条件（AND，阻断即 false）:
-          - dir_match: ESS_top 方向与 R 向量方向一致
+        前置条件（dir_match 行为由 EVOLUTION_RIPPLE_DIR_MATCH_MODE 控制，C 方案 2026-12-07）:
+          - strict（默认）: dir_mismatch → 阻断，blocked_reason="dir_mismatch"
+          - soft         : dir_mismatch → 不阻断，继续 A/C 路；但 C 路 vol_proxy 门槛
+                           收紧为 base×_dir_mismatch_vol_mult(默认 1.25)，并打
+                           dir_mismatch_penalty=True 供下游 ri 打折
           - scale_included: Quantum 档默认纳入（EVOLUTION_RIPPLE_INCLUDE_QUANTUM=0 排除）
 
         源判定（OR，任一通过即 is_source=True）:
           - A 路 liq_accel:  liq_accel ≥ _liq_accel_threshold(默认 0.02) 且 vol_ratio ≥ base 门槛
-          - C 路 vol_proxy:  vol_ratio ≥ base 门槛 × _vol_proxy_mult(默认 1.2，更严)
-                             —— liq 数据不可靠（≈0）时的放量代理
+          - C 路 vol_proxy:  vol_ratio ≥ base 门槛 × vol_proxy_mult
+                             —— liq 数据不可靠（≈0）时的放量代理；
+                               soft+dir_mismatch 时 mult 由 1.2 收紧为 1.25
 
         归因标签 ripple_source_path: "liq_accel" | "vol_proxy" | "both" | "none"
-        诊断字段: liq_floor_hit / vol_proxy_hit / dir_match / blocked_reason /
-                  liq_accel / vol_ratio / vol_threshold（供 N9 归因）
+        诊断字段: liq_floor_hit / vol_proxy_hit / dir_match / dir_mismatch_penalty /
+                  blocked_reason / liq_accel / vol_ratio / vol_threshold（供 N9 归因）
 
         vol_ratio_threshold: 调用方按 20 日波动率动态校准后的门槛；None 用实例默认值
         """
@@ -94,6 +112,7 @@ class RippleEngine:
             "liq_floor_hit": False,
             "vol_proxy_hit": False,
             "dir_match": False,
+            "dir_mismatch_penalty": False,
             "blocked_reason": None,
             "liq_accel": 0.0,
             "vol_ratio": 0.0,
@@ -127,18 +146,31 @@ class RippleEngine:
             vol_ratio = vol_5 / max(vol_20, 1e-9)
             base["vol_ratio"] = vol_ratio
             if not dir_match:
-                base["blocked_reason"] = "dir_mismatch"
-                return base
+                if self._dir_match_mode == "soft":
+                    # soft 模式：dir_mismatch 不阻断，继续 A/C 路；打 penalty 供下游 ri 打折。
+                    # C 路 vol_proxy 门槛收紧见下方 vol_proxy_mult。
+                    base["dir_mismatch_penalty"] = True
+                else:
+                    base["blocked_reason"] = "dir_mismatch"
+                    return base
 
             # Scale: Quantum 默认纳入（2026-11-26）；EVOLUTION_RIPPLE_INCLUDE_QUANTUM=0 时排除
             if scale == "Quantum" and not self._include_quantum:
                 base["blocked_reason"] = "scale_excluded"
                 return base
 
+            # soft + dir_mismatch 时 C 路放量代理门槛收紧（默认 _dir_mismatch_vol_mult=1.25，
+            # 替换常规 _vol_proxy_mult=1.2）；其余情况用常规系数。
+            vol_proxy_mult = (
+                self._dir_mismatch_vol_mult
+                if (self._dir_match_mode == "soft" and not dir_match)
+                else self._vol_proxy_mult
+            )
+
             # A 路 / C 路（OR）
             base_vol_ok = vol_ratio >= threshold
             liq_ok = liq_accel >= self._liq_accel_threshold
-            vol_proxy_ok = vol_ratio >= threshold * self._vol_proxy_mult
+            vol_proxy_ok = vol_ratio >= threshold * vol_proxy_mult
             a_path = base_vol_ok and liq_ok
             c_path = vol_proxy_ok
 
