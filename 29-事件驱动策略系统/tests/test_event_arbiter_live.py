@@ -141,6 +141,18 @@ def test_precious_metal_blocks_long_under_tightening_direction():
     assert row["block_side"] == "long"
 
 
+def test_pm_directional_fallback_with_zero_strength_keeps_block():
+    """PM 事前兜底 strength=0 时，看板仍按方向显示拦截（与 legacy open_block 一致）。"""
+    payload = _payload(mode="long", event_type="fomc", direction="neutral")
+    payload["component"]["strength"] = 0.0
+    payload["component"]["confidence"] = 0.6
+    payload["component"]["reason"] = "pm_pre_event:pm_hike_expected"
+    impacts = build_asset_impacts(payload, None, None, NOW)
+    by_bucket = {item["bucket"]: item for item in impacts}
+    assert by_bucket["precious_metal"]["block_side"] == "long"
+    assert by_bucket["crypto_l1l2"]["block_side"] == "long"
+
+
 def test_b_news_tighten_is_not_flagged_as_conflict():
     """B 类基准降级为 tighten（无方向意见）时，不得与 A 的方向拦截判为冲突。"""
     impacts = build_asset_impacts(

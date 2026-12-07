@@ -130,7 +130,13 @@ def _effective_impact_action(
             return "tighten"
         return "block_both"
     if action in ("block_long", "block_short"):
-        if tier == "tier3" or strength < threshold_on:
+        if tier == "tier3":
+            return "tighten"
+        if strength <= 0.0:
+            # PM 事前兜底只有方向、没有强度（strength=0 为哨兵）；legacy open_block
+            # 会按方向真实拦截，看板必须与之一致，不能因 0 强度降级为 tighten。
+            return action
+        if strength < threshold_on:
             return "tighten"
         if event_class == "A_calendar" and confidence < _BOTH_CONF_FLOOR:
             return "block_both" if tier == "tier1" else "tighten"
