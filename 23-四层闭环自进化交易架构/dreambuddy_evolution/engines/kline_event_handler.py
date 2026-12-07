@@ -1056,6 +1056,24 @@ class KlineEventHandler:
                     "ess_top_direction": str(kline_data.get("ess_top_direction") or ""),
                     "vol_ratio": _vol_ratio_diag,
                     "vol_threshold": round(float(vol_threshold), 4),
+                    # 诊断增强（fail-open：缺数据落 None，不编造）：
+                    # 补 ripple 判定关键输入，便于定位 is_source=False 的具体拦截项
+                    "liq_index_change": (
+                        round(float(kline_data["liq_index_change"]), 6)
+                        if isinstance(kline_data.get("liq_index_change"), (int, float))
+                        else None
+                    ),
+                    "scale_class": str(kline_data.get("scale_class") or "") or None,
+                    "r_up": (
+                        round(float(r_vector.get("R_up")), 6)
+                        if isinstance(r_vector.get("R_up"), (int, float))
+                        else None
+                    ),
+                    "r_down": (
+                        round(float(r_vector.get("R_down")), 6)
+                        if isinstance(r_vector.get("R_down"), (int, float))
+                        else None
+                    ),
                     "ripple_is_source": bool(is_source),
                     "ripple_ri": round(float(ripple_ri), 4),
                     "reflection_ri": round(float(reflection_ri), 4),

@@ -298,6 +298,7 @@ class EntryRunner:
         symbols: List[str],
         bar: str = "1H",
         symbol_provider: Any = None,
+        has_position_fn: Any = None,
     ) -> None:
         self._adapter = adapter
         self._handler = handler
@@ -305,6 +306,8 @@ class EntryRunner:
         self._symbols = [s.strip().upper() for s in symbols if s and s.strip()]
         self._bar = bar
         self._symbol_provider = symbol_provider
+        # P2 信号生成端持仓去重：注入 has_position(inst_id)->bool（复用 22 LedgerGuards）
+        self._has_position_fn = has_position_fn
         self._pool_source = "fixed"
         self._klines: Dict[str, Dict[str, Any]] = {}
         if getattr(handler, "_build_position_callback", None) is None:
@@ -378,11 +381,20 @@ class EntryRunner:
                 _close = kline_data.get("close")
                 _trace_id = new_trace_id(_coin)
                 kline_data["trace_id"] = _trace_id
+                # P2 信号生成端持仓去重：已有持仓的币种不再生成开仓信号（FAIL-OPEN）
+                _pre_held = False
+                if self._has_position_fn is not None:
+                    try:
+                        _pre_held = bool(self._has_position_fn(f"{_coin}-USDT-SWAP"))
+                    except Exception as _hp_e:  # noqa: BLE001 — 持仓查询失败不阻塞
+                        logger.debug("[FO] has_position 查询失败 %s: %s", _coin, _hp_e)
+                        _pre_held = False
+                _bars_ok = _close is not None and len(_close) >= 20
                 emit_stage(
                     "N0",
                     "entry_runner.assemble",
                     _coin,
-                    "pass" if (_close is not None and len(_close) >= 20) else "skip",
+                    "pass" if (_bars_ok and not _pre_held) else "skip",
                     trace_id=_trace_id,
                     data={
                         "kline_bars": int(len(_close)) if _close is not None else 0,
@@ -393,11 +405,17 @@ class EntryRunner:
                             kline_data.get("bids_depth") is not None
                             and kline_data.get("asks_depth") is not None
                         ),
+                        "held_position": _pre_held,
                     },
                 )
                 if _close is None or len(_close) < 20:
                     logger.warning("%s 行情不足（close 缺失或 <20 根），跳过", _coin)
                     _failed += 1
+                    continue
+                if _pre_held:
+                    # 已持仓 → 信号生成端短路，避免下游重复信号与 gate 算力浪费
+                    _waited += 1
+                    logger.info("%s 已有持仓，信号生成端跳过（避免重复同向信号）", _coin)
                     continue
                 self._klines[_coin] = kline_data
                 result = self._handler.on_kline_close(kline_data, alpha=0.1, beta=0.2, gamma=0.2)
@@ -512,7 +530,14 @@ def build_runtime(dry_run: bool, symbols: List[str], bar: str = "1H"):
         project_root=str(_REPO),
         pipeline=pipeline,
     )
-    runner = EntryRunner(adapter=adapter, handler=handler, loop=loop, symbols=symbols, bar=bar)
+    runner = EntryRunner(
+        adapter=adapter,
+        handler=handler,
+        loop=loop,
+        symbols=symbols,
+        bar=bar,
+        has_position_fn=guards.has_position,
+    )
     return runner, gateway, adapter
 
 
