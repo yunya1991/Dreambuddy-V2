@@ -451,7 +451,9 @@ EVENT_ASSET_MATRIX: dict[str, dict[str, dict[str, int]]] = {
             us_etf=-2,
             rates_credit=-2,
             fx=1,
-            precious_metal=-1,
+            # 2026-12-07 用户确认：加息对贵金属利空提升到强档（-1→-2），
+            # 使 29 门禁可在方向模式下真正拦多（强度×敏感度≥on）
+            precious_metal=-2,
             industrial_metal=-1,
             crypto_l1l2=-2,
             crypto_l3l4=-2,

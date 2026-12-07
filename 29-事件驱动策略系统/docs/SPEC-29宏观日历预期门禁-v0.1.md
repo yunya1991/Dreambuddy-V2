@@ -28,7 +28,7 @@
 | M2 | 事前方向一致性拦截 | 对 T0 事件形成**方向预测**（含"利多/利空/不可判"三态）：预测利空 → 拦**开多**；预测利多 → 拦**开空**；只拦与预测不一致的一侧，同向开仓不拦。不需要涨幅条件 | 待确认 |
 | M3 | 逆向持仓处理 | 仅当持仓方向与预测方向**相反**且 `strength ≥ close_on(0.85)` → reduce-only 市价平仓（获利离场）；强度不足只禁开不平仓 | 待确认 |
 | M4 | **低置信双向不开** | 新增 `no_open_both`：`confidence < CONF_FLOOR(建议 0.55)`、或 consensus 缺失、或概率趋势与实际利率/跨资产信号互相冲突、或 jev 裁决弃权 → **双向禁开、无方向目标、绝不平仓**；`confidence` 与否决原因必须落盘 | 待确认 |
-| M5 | 作用范围 | 仅 50-NN 开仓单与受管持仓（沿用 D1/D6）；桶：`crypto_l1l2/crypto_l3l4/us_index/us_etf/us_stock`，`rates_credit/precious_metal/fx` 只产方向不拦（先 shadow 观察） | 待确认 |
+| M5 | 作用范围 | 仅 50-NN 开仓单与受管持仓（沿用 D1/D6）；桶：`crypto_l1l2/crypto_l3l4/us_index/us_etf/us_stock/precious_metal`，`rates_credit/fx` 只产方向不拦（先 shadow 观察）。2026-12-07 用户确认：`precious_metal` 由观察桶升级为可拦截桶（加息利空 → 拦多） | 已确认 |
 | M6 | 事前窗口长度（先验，待 CAR 标定） | CPI/PCE/NFP：T-24h 起 `pre_event`，T-4h 升 `hard_veto`（按预测方向拦截）；PPI：T-12h/T-2h；FOMC：沿用 6 阶段，`expectation_digest` 起启用方向拦截；事件后 T+1h 转 `repricing`，解除"纯事前"拦截，改由 surprise 驱动 | 待确认 |
 | M7 | 强度与置信度 | `strength = f(事件重要度, 预期差, FedWatch 概率水平与 7d 变化, 实际利率变化)`，0–1，复用 0.75/0.55/0.85 三档；另设**独立** `confidence = f(数据完整度, consensus 可得性, 多信号一致性, jev 是否弃权)`，**confidence 只决定是否行动，不改变方向** | 待确认 |
 | M8 | regime 开关 | `policy_dominant`（默认）与 `growth_dominant`；NFP/零售/PMI 等增长类在 `growth_dominant` 下方向取反；CPI/PPI/PCE 不取反 | 待确认 |

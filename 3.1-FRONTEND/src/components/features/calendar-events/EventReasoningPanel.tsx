@@ -232,6 +232,11 @@ function AssetImpactCard({ impact }: { impact: AssetImpact }) {
           {blockSideLabel(impact.block_side)}
         </span>
       </div>
+      {typeof impact.confidence === 'number' && impact.confidence < 0.55 && (
+        <div className="text-[10px] text-amber-400/80">
+          方向为事件矩阵的预期影响方向；置信度偏低，门禁按低置信处理，仅供观察
+        </div>
+      )}
       <div>
         <div className="flex justify-between text-[10px] text-slate-500">
           <span>敏感度</span>

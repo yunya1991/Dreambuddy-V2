@@ -105,8 +105,11 @@ def test_asset_impacts_cover_all_buckets_with_blockable_flag():
     assert by_bucket["crypto_l1l2"]["block_side"] == "long"
     assert by_bucket["us_index"]["block_side"] == "none"  # 低敏感度只收紧，看板与裁决一致
     assert by_bucket["crypto_l1l2"]["blockable"] is True
-    assert by_bucket["precious_metal"]["blockable"] is False
+    # 2026-12-07 用户确认：precious_metal 升级为可拦截桶（参与 both 模式拦截）
+    assert by_bucket["precious_metal"]["blockable"] is True
+    # 方向单边模式：矩阵 -1（敏感度0.5）强度折半 < on(0.75) → 只收紧（与 us_index 同口径）
     assert by_bucket["precious_metal"]["block_side"] == "none"
+    assert by_bucket["rates_credit"]["blockable"] is False
 
 
 def test_fomc_easing_blocks_short_side():
@@ -115,6 +118,40 @@ def test_fomc_easing_blocks_short_side():
     )
     by_bucket = {p.asset_bucket: p for p in proposals}
     assert by_bucket["crypto_l1l2"].action == "block_short"
+
+
+def test_precious_metal_blocks_in_both_mode():
+    impacts = build_asset_impacts(_payload(mode="both"), None, None, NOW)
+    row = {item["bucket"]: item for item in impacts}["precious_metal"]
+    assert row["blockable"] is True
+    assert row["block_side"] == "both"
+
+
+def test_precious_metal_blocks_long_under_tightening_direction():
+    """加息方向（tightening，贵金属矩阵 -2）→ 只拦多、允许空。"""
+    impacts = build_asset_impacts(
+        _payload(mode="long", event_type="fomc", direction="short"),
+        None,
+        None,
+        NOW,
+    )
+    row = {item["bucket"]: item for item in impacts}["precious_metal"]
+    assert row["direction"] == "short"
+    assert row["blockable"] is True
+    assert row["block_side"] == "long"
+
+
+def test_b_news_tighten_is_not_flagged_as_conflict():
+    """B 类基准降级为 tighten（无方向意见）时，不得与 A 的方向拦截判为冲突。"""
+    impacts = build_asset_impacts(
+        _payload(mode="both"),
+        _track([_target(bucket="crypto_l1l2", direction="long", strength=0.5)]),
+        {"crypto_l1l2": _target(bucket="crypto_l1l2", direction="long", strength=0.5)},
+        NOW,
+    )
+    row = {item["bucket"]: item for item in impacts}["crypto_l1l2"]
+    assert row["block_side"] == "both"
+    assert row.get("conflict") is not True
 
 
 # ── 2) live 接入：按桶冲突冻结，其他桶不受影响 ────────────────────────

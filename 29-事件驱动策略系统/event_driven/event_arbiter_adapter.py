@@ -448,9 +448,10 @@ def build_asset_impacts(
         existing = merged.get(bucket)
         if existing is None:
             merged[bucket] = row
-        elif existing.get("event_class") == "A_calendar" and existing["block_side"] not in (
-            "none",
-            row["block_side"],
+        elif (
+            existing.get("event_class") == "A_calendar"
+            and existing["block_side"] not in ("none", row["block_side"])
+            and row["block_side"] != "none"  # B 降级为 tighten 时无方向意见，不算冲突
         ):
             # A/B 同桶反向 → 看板标记冲突；裁决器会按交集冻结
             existing["conflict"] = True

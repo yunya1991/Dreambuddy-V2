@@ -45,8 +45,16 @@ LIQUIDITY_EVENTS = frozenset({"tga", "rrp", "qra", "auction"})
 FIELD_DRIVEN_POST_EVENTS = frozenset({"boj", "ecb", "auction"})
 
 # M5：只对这些桶做开仓拦截；观察桶只产方向供审计，不拦
-RISK_BUCKETS = ("crypto_l1l2", "crypto_l3l4", "us_index", "us_etf", "us_stock")
-OBSERVE_ONLY_BUCKETS = ("rates_credit", "precious_metal", "fx")
+# 2026-12-07 用户确认：precious_metal 从观察桶升级为可拦截桶（加息利空 → 拦多）
+RISK_BUCKETS = (
+    "crypto_l1l2",
+    "crypto_l3l4",
+    "us_index",
+    "us_etf",
+    "us_stock",
+    "precious_metal",
+)
+OBSERVE_ONLY_BUCKETS = ("rates_credit", "fx")
 
 INFLATION_EVENTS = frozenset({"cpi", "ppi", "pce", "fomc", "inflation_expectations"})
 GROWTH_EVENTS = frozenset(

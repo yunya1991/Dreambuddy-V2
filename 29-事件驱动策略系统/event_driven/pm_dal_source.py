@@ -15,10 +15,18 @@
 from __future__ import annotations
 
 import sqlite3
+import sys
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+
+# 与 dal_features._default_repo 同口径：29 从自身目录运行时，把 19-DAL 根目录
+# 加入 sys.path，否则云端 venv 未安装 dreambuddy_dal 会 ModuleNotFoundError，
+# 导致 PM 事前兜底永远 no_pm_data（2026-12-07 云端实测）。
+_DAL_ROOT = Path(__file__).resolve().parents[2] / "19-数据访问层"
+if _DAL_ROOT.is_dir() and str(_DAL_ROOT) not in sys.path:
+    sys.path.insert(0, str(_DAL_ROOT))
 
 __all__ = [
     "default_dal_db_path",
