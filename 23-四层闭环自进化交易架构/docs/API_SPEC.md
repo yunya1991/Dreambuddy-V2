@@ -85,6 +85,7 @@ def on_kline_close(
     "is_ripple_source": bool,
     "ripple_source_path": str,       # "liq_accel" | "vol_proxy" | "both" | "none"（D 方案归因）
     "liq_floor_hit": bool,           # A 路 liq_accel≥阈值 是否命中
+    "dir_mismatch_penalty": bool,    # True = soft 模式 dir_mismatch 解锁的源，ripple_ri 已打折（C 方案 v1.52）
     # v1.2 语义链路输出
     "path_info": {
         "primary_contradiction": dict | None,
@@ -197,6 +198,8 @@ def detect_ripple_source(
     "vol_threshold": float,
 }
 ```
+
+**下游消费（`kline_event_handler.on_kline_close`，C 方案第二阶段 v1.52）**：取 `dir_mismatch_penalty`，若为 True 则对 `ripple_ri` 打 `EVOLUTION_RIPPLE_DIR_MISMATCH_RI_MULT` 折（默认 0.6，clamp [0,1]），在 `ri = max(ripple_ri, reflection_ri)` 与 `signal_source` 选择**之前**生效——使方向不一致的源降权，严重时让出信号源给 reflection。`dir_mismatch_penalty` 同步写入 `FinalDecisionSignal`（return）与 N9 data（主路径 + 降级路径）。FAIL-OPEN：tagged 缺该字段或为 False 时不打折；`strict` 默认下 penalty 恒 False，本段不生效。
 
 ### 2.3 compute_ri
 

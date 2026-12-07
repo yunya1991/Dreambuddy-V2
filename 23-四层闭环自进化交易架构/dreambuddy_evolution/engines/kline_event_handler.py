@@ -123,6 +123,12 @@ class KlineEventHandler:
         self._rv = ResistanceVector()
         self._compute_d_star = compute_d_star
         self._ripple = RippleEngine(**(ripple_kwargs or {}))
+        # C 方案第二阶段（P1-B，2026-12-07）：soft 模式下 dir_mismatch 解锁的源打 ri 折扣降权。
+        # 默认 0.6，env EVOLUTION_RIPPLE_DIR_MISMATCH_RI_MULT 可调；strict 默认下
+        # dir_mismatch_penalty 恒 False（ripple_engine 直接阻断），故此系数不生效（零回归）。
+        self._dir_mismatch_ri_mult = float(
+            os.getenv("EVOLUTION_RIPPLE_DIR_MISMATCH_RI_MULT", "0.6")
+        )
 
         # P1-2: 创建拆分组件（共享同一个 EngineRouter）
         self._router = EngineRouter()
@@ -655,6 +661,11 @@ class KlineEventHandler:
             ripple_ri = (
                 self._ripple.compute_ri(kline_data.get("ripples", {})) if is_source else 0.50
             )
+            # C 方案第二阶段：soft 模式下 dir_mismatch 解锁的源打 ri 折扣（FAIL-OPEN：
+            # 缺字段/False 不打折），clamp 到 [0,1]，供 ri 与 signal_source 选择降权。
+            dir_mismatch_penalty = bool(_tagged.get("dir_mismatch_penalty"))
+            if dir_mismatch_penalty:
+                ripple_ri = max(0.0, min(1.0, ripple_ri * self._dir_mismatch_ri_mult))
 
             # ============ 4b. ReflectionScanner ============
             reflection_ri = 0.50
@@ -1093,6 +1104,7 @@ class KlineEventHandler:
                     ),
                     "liq_floor_hit": bool(_tagged.get("liq_floor_hit")),
                     "vol_proxy_hit": bool(_tagged.get("vol_proxy_hit")),
+                    "dir_mismatch_penalty": dir_mismatch_penalty,
                 },
             )
 
@@ -1150,6 +1162,7 @@ class KlineEventHandler:
                 "is_ripple_source": is_source,
                 "ripple_source_path": ripple_source_path,
                 "liq_floor_hit": bool(_tagged.get("liq_floor_hit")),
+                "dir_mismatch_penalty": dir_mismatch_penalty,
                 "agi_signature": agi_signature,
                 "agi_pattern": agi_pattern,
                 "agi_btc_regime": agi_btc_regime,
@@ -1183,6 +1196,7 @@ class KlineEventHandler:
                 "is_ripple_source": False,
                 "ripple_source_path": "none",
                 "liq_floor_hit": False,
+                "dir_mismatch_penalty": False,
                 "agi_signature": None,
                 "agi_pattern": None,
                 "agi_btc_regime": None,

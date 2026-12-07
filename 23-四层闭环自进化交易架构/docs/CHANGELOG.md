@@ -15,21 +15,22 @@
   - `soft`（新）：`dir_mismatch` → **不阻断**，继续 A/C 路判定；但 C 路 `vol_proxy` 门槛由 `base × EVOLUTION_RIPPLE_VOL_PROXY_MULT(1.2)` 收紧为 `base × EVOLUTION_RIPPLE_DIR_MISMATCH_VOL_MULT`（默认 1.25）；新增返回字段 `dir_mismatch_penalty=True`，供下游 ri 打折 / tier 降级（第二阶段接线）。
   - FAIL-OPEN：`soft` 模式下 `ess_dir` 为空也不阻断（比 `strict` 空→全失败更合理）。
   - 未知 `EVOLUTION_RIPPLE_DIR_MATCH_MODE` 值 → FAIL-CLOSED 回退 `strict`。
-- **阈值 env**：新增 `EVOLUTION_RIPPLE_DIR_MATCH_MODE`（`strict`/`soft`，默认 `strict`）、`EVOLUTION_RIPPLE_DIR_MISMATCH_VOL_MULT`（默认 `1.25`）。
-- **上线策略**：先以默认 `strict` 部署收集 `dir_match=False` 占比与 `blocked_reason=dir_mismatch` 频率，量化 soft 能解锁多少事件后再切换；`_dir_mismatch_vol_mult` 默认 1.25 为初值，需生产数据验证松紧。
-- 文档：`API_SPEC.md` §2.2 补 strict/soft 双模式契约与返回字段 `dir_mismatch_penalty`。
+- **阈值 env**：新增 `EVOLUTION_RIPPLE_DIR_MATCH_MODE`（`strict`/`soft`，默认 `strict`）、`EVOLUTION_RIPPLE_DIR_MISMATCH_VOL_MULT`（默认 `1.25`）、`EVOLUTION_RIPPLE_DIR_MISMATCH_RI_MULT`（默认 `0.6`）。
+- **第二阶段落地（同版本）**：`kline_event_handler.on_kline_close` 消费 `dir_mismatch_penalty`——penalty=True 时对 `ripple_ri` 打 `EVOLUTION_RIPPLE_DIR_MISMATCH_RI_MULT` 折（clamp [0,1]），在与 `reflection_ri` 取 max 之前生效，使方向不一致的源降权并可能让出信号源；`dir_mismatch_penalty` 同步写入 return 与 N9 data（主路径 + 降级路径）。FAIL-OPEN：tagged 缺字段或 False 时不打折。`strict` 默认下 penalty 恒 False，整段逻辑不生效（零回归）。
+- **上线策略**：先以默认 `strict` 部署收集 `dir_match=False` 占比与 `blocked_reason=dir_mismatch` 频率，量化 soft 能解锁多少事件后再切换；`_dir_mismatch_vol_mult` 默认 1.25 / `_dir_mismatch_ri_mult` 默认 0.6 均为初值，需生产数据验证松紧。
+- 文档：`API_SPEC.md` §2.2 补 strict/soft 双模式契约、返回字段 `dir_mismatch_penalty` 及 ri 打折规则。
 
 ### 验证
 
-- TDD：RED 新增 `TestDirMatchSoftMode`（7 个测试：soft 不阻断 / C 路门槛收紧到 ×1.25 / vol 足够大 C 仍触发 / 空 ess FAIL-OPEN / mult 可配 / strict 显式 env 回归 / 默认 strict 回归），确认 7 个全部正确失败（硬阻断 + 缺字段）；GREEN 最小实现后 `test_ripple_engine.py` 19/19 全绿（12 基线 + 7 新增）。
-- 回归：`test_tight_coupling.py` 24/24 全绿（bool API 调用方）；静态确认无调用方对 ripple 输出做精确 dict 相等断言（变更纯加法，`strict` 默认行为字节级不变）。
-- 第二阶段（`dir_mismatch_penalty` → N9 + ri 打折）本次不做，待 soft 模式上线验证后单独立项，降低回归风险。
+- TDD（第一阶段 ripple_engine）：RED 新增 `TestDirMatchSoftMode`（7 个测试），确认 7 个全部正确失败（硬阻断 + 缺字段）；GREEN 最小实现后 `test_ripple_engine.py` 19/19 全绿（12 基线 + 7 新增）。
+- TDD（第二阶段 kline_event_handler）：RED 新增 `TestDirMismatchRiDiscount`（4 个测试：penalty=True 默认 0.6 折 / env override 0.5 折 / penalty=False 不打折 / 缺字段 FAIL-OPEN 不打折），确认 4 个全部正确失败（未打折 + return/N9 缺字段）；GREEN 后 4/4 全绿。
+- 回归：`test_ripple_engine.py` 19/19、`TestRippleSourceAttribution` 4/4、`test_output_schema`（加字段不破坏，`issubset` 断言）、`test_tight_coupling.py` 24/24 全绿；静态确认无调用方对 ripple/kline 输出做精确 dict 相等断言（变更纯加法，`strict` 默认行为字节级不变）。
 
 ### 未闭环 / 后续
 
 - 本地 TDD 完成，待 `git push origin main`；**未部署云端**（等用户指示），`soft` 模式默认关闭。
 - 待 VPN 恢复后拉部署后 `dir_match`/`blocked_reason` 分布，评估 soft 解锁事件量，再决定是否切 `soft`。
-- 第二阶段：`kline_event_handler.py` 把 `dir_mismatch_penalty` 写入 N9 data 并对 `ripple_ri` 打折（系数待定，如 ×0.6）。
+- 切 `soft` 后观察 `dir_mismatch_penalty=True` 的事件占比与 ri 打折对 tier/signal_source 的实际影响，验证 0.6 系数是否合适（env 可调，无需改代码）。
 
 ---
 

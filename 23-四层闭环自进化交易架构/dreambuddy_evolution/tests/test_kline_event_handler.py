@@ -1209,3 +1209,137 @@ class TestRippleSourceAttribution:
         assert n9_data.get("liq_accel") == 0.03
         assert n9_data.get("liq_floor_hit") is True
         assert n9_data.get("vol_proxy_hit") is False
+
+
+class TestDirMismatchRiDiscount:
+    """C 方案第二阶段：dir_mismatch_penalty → ripple_ri 打折 + N9/return 观测字段。
+
+    strict 默认下 dir_mismatch_penalty 恒 False（ripple_engine 直接阻断），
+    故本组打折逻辑仅在 soft 模式解锁 source 后激活；strict 行为零回归。
+    """
+
+    @staticmethod
+    def _make_handler(monkeypatch, tagged: dict, compute_ri: float = 0.8):
+        from dreambuddy_evolution.engines import kline_event_handler as keh
+        from dreambuddy_evolution.engines.kline_event_handler import KlineEventHandler
+
+        handler = KlineEventHandler(mode="Phase2")
+        handler._ripple = MagicMock()
+        handler._ripple.calibrate_vol_threshold.return_value = 2.0
+        handler._ripple.detect_ripple_source_tagged.return_value = tagged
+        handler._ripple.compute_ri.return_value = compute_ri
+        handler._ripple.get_ri_action.return_value = {
+            "cbr_boost": 0.20,
+            "ess_temp_mult": 1.05,
+            "trigger_a2": False,
+        }
+        captured: list = []
+        monkeypatch.setattr(keh, "emit_stage", lambda *a, **k: captured.append((a, k)))
+        return handler, captured
+
+    @staticmethod
+    def _kline() -> dict:
+        return {
+            "symbol": "BTC-USDT-SWAP",
+            "close": [100.0 + i for i in range(40)],
+            "high": [105.0] * 40,
+            "low": [95.0] * 40,
+            "volume": [1000.0] * 40,
+            "vol_5": 2500.0,
+            "vol_20": 1000.0,
+            "liq_index_change": 0.001,
+            "liq_accel": 0.03,
+            "ess_top_direction": "long",
+        }
+
+    @staticmethod
+    def _n9(captured: list) -> dict:
+        n9 = [c for c in captured if c[0] and c[0][0] == "N9"]
+        assert n9, "N9 事件未发出"
+        return n9[-1][1].get("data", {})
+
+    def test_penalty_true_discounts_ripple_ri_default_06(self, monkeypatch):
+        """penalty=True：ripple_ri 打 0.6 折（默认），落到 return 与 N9"""
+        monkeypatch.delenv("EVOLUTION_RIPPLE_DIR_MISMATCH_RI_MULT", raising=False)
+        tagged = {
+            "is_source": True,
+            "ripple_source_path": "liq_accel",
+            "liq_accel": 0.03,
+            "vol_ratio": 2.5,
+            "vol_threshold": 2.0,
+            "liq_floor_hit": True,
+            "vol_proxy_hit": False,
+            "dir_match": False,
+            "dir_mismatch_penalty": True,
+            "blocked_reason": None,
+        }
+        handler, captured = self._make_handler(monkeypatch, tagged, compute_ri=0.8)
+        result = handler.on_kline_close(self._kline())
+        assert result["ripple_ri"] == pytest.approx(0.48)  # 0.8 × 0.6
+        assert result["dir_mismatch_penalty"] is True
+        n9 = self._n9(captured)
+        assert n9.get("dir_mismatch_penalty") is True
+        assert n9.get("ripple_ri") == pytest.approx(0.48)
+
+    def test_penalty_env_override(self, monkeypatch):
+        """EVOLUTION_RIPPLE_DIR_MISMATCH_RI_MULT 可覆盖打折系数"""
+        monkeypatch.setenv("EVOLUTION_RIPPLE_DIR_MISMATCH_RI_MULT", "0.5")
+        tagged = {
+            "is_source": True,
+            "ripple_source_path": "vol_proxy",
+            "liq_accel": 0.0,
+            "vol_ratio": 3.0,
+            "vol_threshold": 2.0,
+            "liq_floor_hit": False,
+            "vol_proxy_hit": True,
+            "dir_match": False,
+            "dir_mismatch_penalty": True,
+            "blocked_reason": None,
+        }
+        handler, captured = self._make_handler(monkeypatch, tagged, compute_ri=0.8)
+        result = handler.on_kline_close(self._kline())
+        assert result["ripple_ri"] == pytest.approx(0.4)  # 0.8 × 0.5
+        assert result["dir_mismatch_penalty"] is True
+
+    def test_penalty_false_no_discount(self, monkeypatch):
+        """penalty=False（strict/dir_match）：不打折，ripple_ri 原值，N9 落 False"""
+        monkeypatch.delenv("EVOLUTION_RIPPLE_DIR_MISMATCH_RI_MULT", raising=False)
+        tagged = {
+            "is_source": True,
+            "ripple_source_path": "liq_accel",
+            "liq_accel": 0.03,
+            "vol_ratio": 2.5,
+            "vol_threshold": 2.0,
+            "liq_floor_hit": True,
+            "vol_proxy_hit": False,
+            "dir_match": True,
+            "dir_mismatch_penalty": False,
+            "blocked_reason": None,
+        }
+        handler, captured = self._make_handler(monkeypatch, tagged, compute_ri=0.8)
+        result = handler.on_kline_close(self._kline())
+        assert result["ripple_ri"] == pytest.approx(0.8)
+        assert result["dir_mismatch_penalty"] is False
+        n9 = self._n9(captured)
+        assert n9.get("dir_mismatch_penalty") is False
+        assert n9.get("ripple_ri") == pytest.approx(0.8)
+
+    def test_penalty_missing_field_no_discount(self, monkeypatch):
+        """旧 tagged 缺 dir_mismatch_penalty → FAIL-OPEN 不打折，N9 落 False"""
+        monkeypatch.delenv("EVOLUTION_RIPPLE_DIR_MISMATCH_RI_MULT", raising=False)
+        tagged = {
+            "is_source": True,
+            "ripple_source_path": "liq_accel",
+            "liq_accel": 0.03,
+            "vol_ratio": 2.5,
+            "vol_threshold": 2.0,
+            "liq_floor_hit": True,
+            "vol_proxy_hit": False,
+            "dir_match": True,
+            "blocked_reason": None,
+        }
+        handler, captured = self._make_handler(monkeypatch, tagged, compute_ri=0.8)
+        result = handler.on_kline_close(self._kline())
+        assert result["ripple_ri"] == pytest.approx(0.8)
+        n9 = self._n9(captured)
+        assert n9.get("dir_mismatch_penalty") is False
