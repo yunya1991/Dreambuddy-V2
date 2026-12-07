@@ -478,14 +478,6 @@ class CognitiveLoopEntry:
         # B3: SLA 延迟预算埋点起点（FAIL-OPEN，统计失败不阻塞 recall）
         start_t = time.perf_counter()
 
-        # ---------- L4: FOK 预评估（执行前判断"能不能解决"） ----------
-        # FAIL-OPEN：FOK 失败不阻塞 recall
-        try:
-            fok = self.metacog_harness.pre_execute_fok(context, None, None)
-            self._l4_state["fok"] = fok
-        except Exception:
-            fok = None
-
         # ---------- P1-1: Hot path — recall_cache 查询 ----------
         cached_results: List[Dict[str, Any]] = []
         try:
@@ -685,6 +677,9 @@ class CognitiveLoopEntry:
             self.workspace_bus.broadcast(wc)
             self.self_model.monitor(wc)
             self._l4_state["broadcast_count"] += 1
+            # FOK 预评估：用本轮真实检索证据打分（此前传 None/None 恒为 0.0 → 永远 escalate）
+            fok = self.metacog_harness.pre_execute_fok(context, None, dicts)
+            self._l4_state["fok"] = fok
             # JOL 学习评估：判断 recall 结果的"学到了什么"
             jol = self.metacog_harness.post_execute_jol({"success": bool(dicts)})
             self._l4_state["jol"] = jol
@@ -932,12 +927,13 @@ class CognitiveLoopEntry:
         try:
             ws_stats = self.workspace_bus.stats()
             ws_state = self.workspace_bus.get_workspace_state()
+            current = ws_state.get("current")
             result["workspace_bus"] = {
                 "broadcasts": ws_stats.get("total_broadcasts", 0),
                 "ignited_count": ws_stats.get("ignited_count", 0),
                 "subscribers": ws_stats.get("subscribers", 0),
-                "current_confidence": ws_state.get("confidence", 0.0),
-                "ignited": ws_state.get("ignited", False),
+                "current_confidence": getattr(current, "confidence", 0.0) or 0.0,
+                "ignited": bool(getattr(current, "ignited", False)),
                 "history_count": len(self.workspace_bus.get_history(limit=100)),
             }
         except Exception:
