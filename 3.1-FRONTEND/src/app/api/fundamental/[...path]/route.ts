@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import path from 'path';
+import { queryEventCycle, type EventCycleOperation } from '@/lib/event-cycle';
 import {
   predictionMarketError,
   predictionMarketHttpStatus,
@@ -81,6 +82,16 @@ async function handleFundamental(
       result = predictionMarketError(error);
     }
     return NextResponse.json(result, { status: predictionMarketHttpStatus(result) });
+  }
+
+  // 29 历史周期推演：只读快照；空态/缺文件也返回 200 + availability=none。
+  if (
+    segments.length === 2 &&
+    segments[0] === 'event-cycle' &&
+    ['state', 'cases', 'forecast', 'calibration', 'comparison'].includes(segments[1])
+  ) {
+    const result = await queryEventCycle(segments[1] as EventCycleOperation, searchParams);
+    return NextResponse.json(result, { status: 200, headers: { 'Cache-Control': 'no-store' } });
   }
 
   // 29 域事件驱动推理链路看板：最新 VetoState + 最近审计历史（含 chain_trace）

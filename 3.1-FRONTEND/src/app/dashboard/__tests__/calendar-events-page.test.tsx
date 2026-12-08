@@ -22,6 +22,12 @@ jest.mock('@/components/features/calendar-events/PredictionMarketPanel', () => (
 jest.mock('@/components/features/calendar-events/EventReasoningPanel', () => ({
   EventReasoningPanel: () => <div data-testid="event-reasoning-panel">事件推演面板</div>,
 }));
+jest.mock('@/components/features/calendar-events/cycle/HistoricalCyclePanel', () => ({
+  HistoricalCyclePanel: () => <div data-testid="historical-cycle-panel">历史周期面板</div>,
+}));
+jest.mock('@/components/features/calendar-events/ChallengerComparisonPanel', () => ({
+  ChallengerComparisonPanel: () => <div data-testid="challenger-comparison-panel">挑战者对照面板</div>,
+}));
 jest.mock('@/components/features/fundamental/OverviewPanel', () => ({
   OverviewPanel: () => <div>总览面板</div>,
 }));
@@ -40,12 +46,29 @@ describe('经济日历与预测市场模块（DESIGN-20261205）', () => {
     mockReplace.mockReset();
   });
 
-  it('默认渲染日历总览，并展示三个子 tab', () => {
+  it('默认渲染日历总览，并展示五个子 tab', () => {
     renderWith(<CalendarEventsPage />);
     expect(screen.getByTestId('calendar-panel')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '日历总览' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '预测市场' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '事件推演' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '历史周期推演' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '挑战者对照' })).toBeInTheDocument();
+  });
+
+  it('挑战者对照支持深链，并保留 reject 影子面板', () => {
+    mockTab = 'challenger';
+    const { unmount } = renderWith(<CalendarEventsPage />);
+    expect(screen.getByTestId('challenger-comparison-panel')).toBeInTheDocument();
+    unmount();
+
+    mockTab = null;
+    renderWith(<CalendarEventsPage />);
+    fireEvent.click(screen.getByRole('button', { name: '挑战者对照' }));
+    expect(mockReplace).toHaveBeenCalledWith(
+      '/dashboard/calendar-events?tab=challenger',
+      { scroll: false },
+    );
   });
 
   it('深链 ?tab=markets 直达预测市场，?tab=reasoning 直达事件推演', () => {
@@ -64,6 +87,21 @@ describe('经济日历与预测市场模块（DESIGN-20261205）', () => {
     fireEvent.click(screen.getByRole('button', { name: '预测市场' }));
     expect(mockReplace).toHaveBeenCalledWith(
       '/dashboard/calendar-events?tab=markets',
+      { scroll: false },
+    );
+  });
+
+  it('历史周期推演支持深链，并通过 tab 更新 URL', () => {
+    mockTab = 'cycle';
+    const { unmount } = renderWith(<CalendarEventsPage />);
+    expect(screen.getByTestId('historical-cycle-panel')).toBeInTheDocument();
+    unmount();
+
+    mockTab = null;
+    renderWith(<CalendarEventsPage />);
+    fireEvent.click(screen.getByRole('button', { name: '历史周期推演' }));
+    expect(mockReplace).toHaveBeenCalledWith(
+      '/dashboard/calendar-events?tab=cycle',
       { scroll: false },
     );
   });
