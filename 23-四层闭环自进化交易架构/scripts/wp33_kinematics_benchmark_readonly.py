@@ -462,6 +462,19 @@ def analyse_symbol(
     }
 
 
+def _file_meta(path_str: str) -> dict:
+    path = Path(path_str)
+    if not path.exists():
+        return {"path": str(path), "exists": False}
+    stat = path.stat()
+    return {
+        "path": str(path),
+        "exists": True,
+        "size_bytes": stat.st_size,
+        "mtime_utc": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", default=str(DAL_DB))
@@ -538,6 +551,7 @@ def main() -> int:
     output = {
         "as_of": args.as_of,
         "candidates_frozen": frozen["content_sha256"],
+        "data": {"dal": _file_meta(args.db), "panel": _file_meta(args.panel_db)},
         "protocol": {
             "train": TRAIN,
             "test": TEST,
@@ -577,6 +591,8 @@ def render_findings(output: dict) -> str:
         "# Phase3 运动学增量基准（WP3.3/WP3.4）",
         "",
         f"- 候选冻结哈希：`{output['candidates_frozen']}`（`docs/phase3_candidates.v0.1.json`）",
+        f"- 数据版本：DAL `{output['data']['dal'].get('mtime_utc')}`；"
+        f"面板 `{output['data']['panel'].get('mtime_utc')}`（只读快照）",
         f"- 协议：outer WF {TRAIN}/{TEST}/{STEP}，{output['protocol']['k_candidates']} 候选，"
         f"最后 {CALIB} 日仅做 conformal 校准；horizon {HORIZONS}；SPA 5 seed 平均。",
         "",

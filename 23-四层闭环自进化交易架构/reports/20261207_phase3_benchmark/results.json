@@ -1,6 +1,20 @@
 {
  "as_of": "2026-12-08",
  "candidates_frozen": "e09ccdc305596c21970bfb27d2fad7ac276b3188c1e4e77f96ed473c81fda24f",
+ "data": {
+  "dal": {
+   "path": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/19-数据访问层/data/dreambuddy_core.db",
+   "exists": true,
+   "size_bytes": 17329848320,
+   "mtime_utc": "2026-12-08T15:55:40.917707+00:00"
+  },
+  "panel": {
+   "path": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/23-四层闭环自进化交易架构/data/factor_panel_v1.db",
+   "exists": true,
+   "size_bytes": 202731520,
+   "mtime_utc": "2026-12-08T15:41:32.062084+00:00"
+  }
+ },
  "protocol": {
   "train": 250,
   "test": 60,

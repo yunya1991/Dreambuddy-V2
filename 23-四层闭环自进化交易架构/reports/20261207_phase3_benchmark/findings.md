@@ -1,6 +1,7 @@
 # Phase3 运动学增量基准（WP3.3/WP3.4）
 
 - 候选冻结哈希：`e09ccdc305596c21970bfb27d2fad7ac276b3188c1e4e77f96ed473c81fda24f`（`docs/phase3_candidates.v0.1.json`）
+- 数据版本：DAL `2026-12-08T15:55:40.917707+00:00`；面板 `2026-12-08T15:41:32.062084+00:00`（只读快照）
 - 协议：outer WF 250/60/60，3 候选，最后 60 日仅做 conformal 校准；horizon [1, 3, 7, 14]；SPA 5 seed 平均。
 
 ## 1d 主表
