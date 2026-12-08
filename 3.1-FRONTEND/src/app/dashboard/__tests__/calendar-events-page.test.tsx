@@ -25,8 +25,8 @@ jest.mock('@/components/features/calendar-events/EventReasoningPanel', () => ({
 jest.mock('@/components/features/calendar-events/cycle/HistoricalCyclePanel', () => ({
   HistoricalCyclePanel: () => <div data-testid="historical-cycle-panel">历史周期面板</div>,
 }));
-jest.mock('@/components/features/calendar-events/ChallengerComparisonPanel', () => ({
-  ChallengerComparisonPanel: () => <div data-testid="challenger-comparison-panel">挑战者对照面板</div>,
+jest.mock('@/components/features/calendar-events/BaselineSignalPanel', () => ({
+  BaselineSignalPanel: () => <div data-testid="baseline-signal-panel">基线信号预测面板</div>,
 }));
 jest.mock('@/components/features/fundamental/OverviewPanel', () => ({
   OverviewPanel: () => <div>总览面板</div>,
@@ -53,20 +53,20 @@ describe('经济日历与预测市场模块（DESIGN-20261205）', () => {
     expect(screen.getByRole('button', { name: '预测市场' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '事件推演' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '历史周期推演' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '挑战者对照' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '基线信号预测' })).toBeInTheDocument();
   });
 
-  it('挑战者对照支持深链，并保留 reject 影子面板', () => {
-    mockTab = 'challenger';
+  it('基线信号预测支持深链，并展示 analog 基线面板', () => {
+    mockTab = 'baseline';
     const { unmount } = renderWith(<CalendarEventsPage />);
-    expect(screen.getByTestId('challenger-comparison-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('baseline-signal-panel')).toBeInTheDocument();
     unmount();
 
     mockTab = null;
     renderWith(<CalendarEventsPage />);
-    fireEvent.click(screen.getByRole('button', { name: '挑战者对照' }));
+    fireEvent.click(screen.getByRole('button', { name: '基线信号预测' }));
     expect(mockReplace).toHaveBeenCalledWith(
-      '/dashboard/calendar-events?tab=challenger',
+      '/dashboard/calendar-events?tab=baseline',
       { scroll: false },
     );
   });

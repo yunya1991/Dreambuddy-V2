@@ -1,7 +1,7 @@
 import { readFile } from 'fs/promises';
 import path from 'path';
 
-export type EventCycleOperation = 'state' | 'cases' | 'forecast' | 'calibration' | 'comparison';
+export type EventCycleOperation = 'state' | 'cases' | 'forecast' | 'calibration' | 'baseline';
 export type EventCycleAvailability = 'ok' | 'partial' | 'none';
 
 export interface EventCycleEnvelope<T = any> {
@@ -53,26 +53,6 @@ export async function queryEventCycle(
 ): Promise<EventCycleEnvelope> {
   const asOf = requestedAsOf(params, now);
   if (!asOf) return none(new Date(now).toISOString(), 'bad_as_of');
-  if (operation === 'comparison') {
-    try {
-      const comparison = JSON.parse(await readFile(path.join(root, 'model_comparison.json'), 'utf8'));
-      return {
-        ok: true,
-        availability: 'partial',
-        degraded: ['shadow_only', 'not_admitted'],
-        as_of: asOf,
-        data: {
-          ...comparison,
-          primary_baseline: 'analog',
-          verdict: 'reject',
-          shadow: true,
-          groups: Object.entries(comparison.per_group || {}).map(([key, value]) => ({ key, ...(value as object) })),
-        },
-      };
-    } catch {
-      return none(asOf, 'comparison_unavailable');
-    }
-  }
   try {
     const snapshot = JSON.parse(await readFile(path.join(root, 'cycle_snapshot.json'), 'utf8'));
     if (operation === 'state') {
@@ -85,6 +65,23 @@ export async function queryEventCycle(
         targets: Object.keys(targets).sort(),
         shadow: true,
       });
+    }
+    if (operation === 'baseline') {
+      const eventType = params.get('event_type');
+      const bucket = params.get('bucket');
+      const items = (snapshot.forecasts || [])
+        .filter((item: any) =>
+          (!eventType || item.target?.event_type === eventType) && (!bucket || item.target?.bucket === bucket),
+        )
+        .map((item: any) => ({
+          target: item.target,
+          analog: item.analog,
+          primary_baseline: 'analog',
+          shadow: true,
+        }))
+        .sort((a: any, b: any) => String(a.target?.release_at).localeCompare(String(b.target?.release_at)));
+      if (!items.length) return none(asOf, 'no_baseline_forecast');
+      return withSnapshotState(snapshot, asOf, { items, primary_baseline: 'analog', shadow: true });
     }
     if (operation === 'forecast') {
       const eventType = params.get('event_type');

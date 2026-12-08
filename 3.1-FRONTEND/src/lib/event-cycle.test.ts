@@ -21,7 +21,7 @@ function fixture() {
       {
         target: { event_type: 'fomc', bucket: 'us_index', release_at: '2020-01-03T19:00:00Z', features: { vix: 16 } },
         current: null,
-        analog: { n: 12, horizons: { '20d': { p10: -0.02, p90: 0.03, n: 12 } }, neighbors: [{ case_id: 'past-1', distance: 0.2 }] },
+        analog: { n: 12, horizons: { '20d': { p10: -0.02, p50: 0.01, p90: 0.03, n: 12 } }, neighbors: [{ case_id: 'past-1', distance: 0.2 }] },
         cycle: { n: 30, horizons: {} },
         sensitivity: {},
       },
@@ -90,30 +90,22 @@ describe('event-cycle 只读 API 查询', () => {
     expect(bad.degraded).toContain('window_not_preregistered');
   });
 
-  it('comparison 返回配对指标、逐组明细与只读 reject 影子状态', async () => {
-    await writeFile(path.join(root, 'model_comparison.json'), JSON.stringify({
-      meta: { n_joined: 2, seed: 42 },
-      overall: {
-        n: 2,
-        brier_vs_analog: { mean: 0.04, ci_low: 0.01, ci_high: 0.07, n: 2 },
-        crps_vs_analog: { mean: -0.001, ci_low: -0.003, ci_high: 0.001, n: 2 },
-      },
-      per_group: { 'fomc/us_index': { n: 2, brier_vs_analog: { mean: 0.04, ci_low: 0.01, n: 2 } } },
-    }));
-    const result = await queryEventCycle('comparison', new URLSearchParams('as_of=2020-01-03T00:00:00Z'), root, NOW);
+  it('baseline 返回 analog 主基线预测，不带入 current/cycle/挑战者对照', async () => {
+    const result = await queryEventCycle('baseline', new URLSearchParams('as_of=2020-01-03T00:00:00Z'), root, NOW);
     expect(result.availability).toBe('partial');
     expect(result.data.primary_baseline).toBe('analog');
-    expect(result.data.verdict).toBe('reject');
     expect(result.data.shadow).toBe(true);
-    expect(result.data.groups).toHaveLength(1);
-    expect(result.data.overall.brier_vs_analog.ci_low).toBe(0.01);
+    expect(result.data.items).toHaveLength(1);
+    expect(result.data.items[0].analog.horizons['20d'].p50).toBe(0.01);
+    expect(result.data.items[0]).not.toHaveProperty('current');
+    expect(result.data.items[0]).not.toHaveProperty('cycle');
   });
 
-  it('comparison 缺产物时 FAIL-OPEN，不伪造挑战者指标', async () => {
-    const result = await queryEventCycle('comparison', new URLSearchParams('as_of=2020-01-03T00:00:00Z'), root, NOW);
+  it('baseline 无匹配预测时 FAIL-OPEN，不伪造基线信号', async () => {
+    const result = await queryEventCycle('baseline', new URLSearchParams('event_type=cpi&as_of=2020-01-03T00:00:00Z'), root, NOW);
     expect(result.ok).toBe(true);
     expect(result.availability).toBe('none');
-    expect(result.degraded).toContain('comparison_unavailable');
+    expect(result.degraded).toContain('no_baseline_forecast');
     expect(result.data).toBeNull();
   });
 

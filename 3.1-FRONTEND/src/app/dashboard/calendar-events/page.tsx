@@ -6,7 +6,7 @@ import { CalendarPanel } from '@/components/features/calendar-events/CalendarPan
 import { PredictionMarketPanel } from '@/components/features/calendar-events/PredictionMarketPanel';
 import { EventReasoningPanel } from '@/components/features/calendar-events/EventReasoningPanel';
 import { HistoricalCyclePanel } from '@/components/features/calendar-events/cycle/HistoricalCyclePanel';
-import { ChallengerComparisonPanel } from '@/components/features/calendar-events/ChallengerComparisonPanel';
+import { BaselineSignalPanel } from '@/components/features/calendar-events/BaselineSignalPanel';
 
 // 经济日历与预测市场（DESIGN-20261205）：由基本面页拆出的一级模块。
 // 子 tab：日历总览（时间轴+PM摘要）/ 预测市场（热榜/搜索/详情）/ 事件推演（29 域）。
@@ -15,7 +15,7 @@ const TABS = [
   { id: 'markets', label: '预测市场' },
   { id: 'reasoning', label: '事件推演' },
   { id: 'cycle', label: '历史周期推演' },
-  { id: 'challenger', label: '挑战者对照' },
+  { id: 'baseline', label: '基线信号预测' },
 ] as const;
 
 type TabId = (typeof TABS)[number]['id'];
@@ -61,7 +61,7 @@ function CalendarEventsContent() {
         {activeTab === 'markets' && <PredictionMarketPanel />}
         {activeTab === 'reasoning' && <EventReasoningPanel />}
         {activeTab === 'cycle' && <HistoricalCyclePanel />}
-        {activeTab === 'challenger' && <ChallengerComparisonPanel />}
+        {activeTab === 'baseline' && <BaselineSignalPanel />}
       </div>
     </div>
   );

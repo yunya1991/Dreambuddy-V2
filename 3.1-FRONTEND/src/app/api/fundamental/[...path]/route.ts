@@ -88,7 +88,7 @@ async function handleFundamental(
   if (
     segments.length === 2 &&
     segments[0] === 'event-cycle' &&
-    ['state', 'cases', 'forecast', 'calibration', 'comparison'].includes(segments[1])
+    ['state', 'cases', 'forecast', 'calibration', 'baseline'].includes(segments[1])
   ) {
     const result = await queryEventCycle(segments[1] as EventCycleOperation, searchParams);
     return NextResponse.json(result, { status: 200, headers: { 'Cache-Control': 'no-store' } });
