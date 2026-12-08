@@ -37,11 +37,13 @@ def test_nightly_pipeline_runs_all_steps_in_order(tmp_path):
         "backfill_case_outcomes.py",
         "build_cycle_regime.py",
         "build_cycle_forecasts.py",
+        "build_event_scenario_evidence.py",
+        "build_event_fusion.py",
         "build_forecast_calibration.py",
         "build_cycle_snapshot.py",
     ]
     payload = json.loads(report.read_text(encoding="utf-8"))
-    assert len(payload["steps"]) == 7
+    assert len(payload["steps"]) == 9
     assert all(row["exit_code"] == 0 for row in payload["steps"])
 
 
@@ -63,6 +65,14 @@ def test_nightly_pipeline_stops_at_first_failure(tmp_path):
     payload = json.loads(report.read_text(encoding="utf-8"))
     assert payload["steps"][-1]["stderr"] == "boom"
     assert payload["steps"][-1]["exit_code"] == 1
+
+
+def test_nightly_pipeline_runs_fusion_after_analog_forecasts():
+    nightly = _load_script()
+    names = [name for name, _, _ in nightly.PIPELINE]
+    assert names.index("forecasts") < names.index("evidence")
+    assert names.index("evidence") < names.index("fusion")
+    assert names.index("fusion") < names.index("snapshot")
 
 
 def test_event_cycle_systemd_units_run_nightly_as_luke():

@@ -23,6 +23,8 @@ PIPELINE = (
     ("outcomes", "backfill_case_outcomes.py", False),
     ("regime", "build_cycle_regime.py", True),
     ("forecasts", "build_cycle_forecasts.py", True),
+    ("evidence", "build_event_scenario_evidence.py", True),
+    ("fusion", "build_event_fusion.py", False),
     ("calibration", "build_forecast_calibration.py", False),
     ("snapshot", "build_cycle_snapshot.py", False),
 )

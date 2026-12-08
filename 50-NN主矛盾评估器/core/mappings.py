@@ -28,7 +28,7 @@ EXTERNAL_SOURCES = {
     "11-bcrm-tactical",
 }
 
-# 外部证据权重之和必须为 1.0（约束/自环不投票，权重 0）
+# EXTERNAL_SOURCES 的 legacy 权重之和必须为 1.0；融合研究通道单独登记，不改旧权重集合。
 SOURCE_WEIGHT_MAP = {
     "11-bcrm": 0.15,
     "11-bdsm": 0.20,
@@ -36,6 +36,8 @@ SOURCE_WEIGHT_MAP = {
     "11-event-arbitrage": 0.15,
     "11-bcrm-tactical": 0.35,
     "29-event": 0.0,
+    # shadow 研究初始 raw weight；不得直接进入 live（run_live 仅接受 gate_mode=live）。
+    "29-event-fusion": 0.15,
     # N3（SPEC-M1 M4）：macro_force 权重表已注册，R0 未完成前保持 0（G1 红线）。
     # 解禁后目标值：40-cycle=0.15 / 43-strategic=0.10 / 40-divergence=0.05 / 40-resonance=0.05，micro 等比缩放。
     "40-cycle": 0.0,
@@ -69,6 +71,7 @@ SOURCE_DIM_MAP = {
     "11-event-arbitrage": "C7",
     "11-bcrm-tactical": "D3",
     "29-event": "C7",
+    "29-event-fusion": "C7",
     "40-cycle": "D1",
     "43-strategic": "D1",
     "40-divergence": "D1",
@@ -84,6 +87,7 @@ SOURCE_TF_MAP = {
     "11-event-arbitrage": "hours",
     "11-bcrm-tactical": "hours",
     "29-event": "hours",
+    "29-event-fusion": "days",
     "40-cycle": "days",
     "43-strategic": "days",
     "40-divergence": "days",
@@ -96,6 +100,7 @@ SOURCE_INTENT_MAP = {
     "11-washout": "reversal",
     "11-event-arbitrage": "event_shock",
     "29-event": "event_shock",
+    "29-event-fusion": "event_shock",
 }
 
 SOURCE_ALIASES = {
@@ -136,6 +141,7 @@ SOURCE_TTL_HOURS = {
     "11-bcrm-tactical": 24.0,
     "23-contradiction": 24.0,
     "29-event": 24.0,
+    "29-event-fusion": 24.0,
 }
 DEFAULT_TTL_HOURS = 24.0
 
@@ -153,6 +159,7 @@ SOURCE_ROLE = {
     "11-event-arbitrage": "external",
     "11-bcrm-tactical": "external",
     "29-event": "self_mirror",
+    "29-event-fusion": "external",
     "23-contradiction": "self_mirror",
 }
 
@@ -167,6 +174,7 @@ SOURCE_FAMILY = {
     "11-washout": "11-family",
     "11-event-arbitrage": "11-family",
     "11-bcrm-tactical": "11-family",
+    "29-event-fusion": "11-family",
 }
 
 # 冻结份额（PREREG/SPEC §4.4，禁止为凑信号放宽）

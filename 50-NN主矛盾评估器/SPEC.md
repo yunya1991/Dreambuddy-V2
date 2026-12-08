@@ -84,7 +84,8 @@
 | `11-bdsm` | 每币 | days | 外部证据 | 每币一票（与内部 bridge 同源时去重） |
 | `11-washout` | 每币 | hours | reversal 轨 | 不投方向；下调趋势路径 continuation、提高尾部风险 |
 | `11-event-arbitrage` | 每币/事件 | hours | event_shock 轨 | 事件窗口内参与 shock；与 29-event 冲突以可执行为准并审计 |
-| `29-event` | symbol/MACRO | hours | event_shock 轨 | **自环**（由 23 的 `kline_event_handler` 写入）；只作审计/一致性，不作独立票。**输入依赖披露**：50 的事件轨完整性依赖对照方 23 的写行为；23 停写时 50 降级为 unavailable（fail-open），并记录依赖事件 |
+| `29-event` | symbol/MACRO | hours | event_shock 轨 | 由 29 直接经 42 发布；legacy 模式只审计，`event29` 模式接管旧事件套利票。23 独立运行，不参与该发布链 |
+| `29-event-fusion` | 每币/事件 | days | event_shock shadow 研究 | 29 融合信号经 42 独立发布；显式 `veto_active=false` 的非零信号为 `event_forecast`，显式 `true` 为 `opening_veto`，缺失只审计；raw weight=0.15，live 排除 `gate_mode!=live` |
 | `40-cycle` | 宏观 | days | 约束 | 只进包络 |
 | `43-strategic` | 资产类 | days | 约束 | 只进包络 |
 | `23-contradiction` | 23 输出镜像 | hours | 自环 | 只审计，禁止入裁决 |
@@ -172,6 +173,8 @@ risk_exposure_hint, ts, expires_at, provenance, payload
 
 - 只有 `role=external evidence` 的 evidence 生成 path；constraint / self-mirror 不生成。
 - 同 `(source, symbol, dimension, horizon)` 去重后只生成一条 path；`bdsm` / `11-bdsm` 别名先归一化。
+- 同 symbol 已产生 `29-event-fusion` path 时，旧 `29-event` 与 `11-event-arbitrage` path 让位，避免事件双票；只过滤合成结果，输入 evidence 不删除、不改写，其他 symbol 不受影响。
+- 带事件门禁的 evidence 仅 `affects_decision=true` 时生成 path；audit/rejected（含零 bias、缺失融合 veto 标记）只保留证据链。
 - `confidence=0` 或 TTL 过期的 evidence 不生成 path（fail-open）。
 - **D3 数据源**：42 现有 8 源中没有每币技术源（`11-bcrm` 是资产类）。R0 必须新增 `11-bcrm-tactical`（11 每币 BCRM2 结果持久化 + 42 适配器）；注意 `_last_bcrm2_result` 当前仅为“最后一币”单值、逐币推理时覆盖，R0 需新增 per-symbol 快照文件。无该源时 D3=neutral（降级可观测），不得用资产类信号冒充 D3。
 - **source 映射**：50 必须定义自己的 `SOURCE_DIM_MAP` / `SOURCE_WEIGHT_MAP` / `SOURCE_TF_MAP`（或统一读 `metadata.dimension_hint`）；不得直接复用 23 的映射表（其键为 `bcrm`/`bdsm`/`strategic` 等，`11-*` 源会全部退化为 C3 / 0.05 / medium）。
@@ -180,8 +183,9 @@ risk_exposure_hint, ts, expires_at, provenance, payload
 ### 4.2 角色分类
 
 - **约束**：40-cycle、43-strategic → 不投票。
-- **外部证据**：11-bcrm（先验）、11-bdsm、11-washout、11-event-arbitrage。
-- **自环**：29-event、23-contradiction → 仅审计。
+- **外部证据**：11-bcrm（先验）、11-bdsm、11-washout、11-event-arbitrage；29-event-fusion 为 shadow 研究证据，live 默认排除。
+- **事件旧流**：29-event 由 29 直接经 42 发布，legacy 模式仅审计，event29 模式作为外部事件票；其非零信号角色始终保持 `opening_veto`。
+- **自环**：23-contradiction → 仅审计；23 与 29→42→50 融合链无运行时依赖。
 - **不可用**：缺失/TTL 过期 → 不参与，fail-open。
 
 ### 4.3 维度与力量
@@ -209,7 +213,7 @@ risk_exposure_hint, ts, expires_at, provenance, payload
 ### 4.7 horizon 分层
 
 - **唯一事实源：SignalSchema v1 的 horizon 枚举（minutes/hours/days/weeks）**；本模块不自定义第二套口径（v0.1.1 修订）。
-- minutes/hours（washout/event-arb/29-event）与 days（bcrm/bdsm/43）分组；跨层只加权汇总，不做共振。
+- minutes/hours（washout/event-arb/29-event）与 days（bcrm/bdsm/43/29-event-fusion）分组；跨层只加权汇总，不做共振。
 
 ### 4.8 去重与多子池
 
@@ -403,6 +407,7 @@ risk_exposure_hint, ts, expires_at, provenance, payload
 - v0.2.0（2026-11-07）：按同行评审 M1-M9 修订——新增 §4.1a evidence→path 合成（23 算法输入形态修正）；D3 数据源明确为 R0 新增 `11-bcrm-tactical`；新增 §3.1 执行权/Mandate/kill-switch/限额/审计；§2.1 补 11 子池状态写入条件；§4.10 补 asset_groups/asset_count_cap/long-short_count_cap/net_bias/leverage_cap 定义；§5.1 W6 样本 schema/冷启动；§5.2 状态恢复/fail-open/fail-closed。
 - v0.3.0（2026-11-08）：R3 执行接线落地——50 决策 -> 13 PreTradeGate（fail-closed，neutral 跳过）-> 16 PACA（建议制不拦截）-> 22 tee_core（shadow 模式 + no-op paper client，回执透传），三适配器均零侵入 sys.path 注入 + 各 4-5 测试全绿；端到端 paper 冒烟贯通（13 门禁通过/16 建议 shadow/22 审计 OK_WRITTEN）。R4 训练网关落地——W6 独立实现确认（R2-04 已覆盖 §5.1）；50 训练门禁（建议制裁决不改权重、40 P5/P6 不放宽、冷启动拒绝权重建议、审计 append-only）；48 反馈样本写入适配器（48 未就绪降级本地缓冲 + sample_id 幂等 + replay 回放钩子）；训练链路 shadow 冒烟贯通。已知问题修复：50/13/16 三层共用顶层 core 包名导致 sys.modules 缓存冲突，适配器加载函数已加 core.* 模块缓存隔离（加载前摘除、加载后恢复）。
 - v0.4.1（2026-12-02）：新增 §13 多源家族权重——40/43 与 11 家族份额 0.35/0.65、单源上限 0.20、家族目标权重分母（40 空份额不补满）、碰撞符号归并、决策日志补记 `weight/source_share/family`；43 初始权重 0.10 由用户显式放行（P2-5 未过，可回滚为 0）。云端实测 BTC 三源并存、collision=true。
+- v0.4.2（2026-12-08）：新增 `29-event-fusion` shadow 双通道——旧 29 门禁角色不变，融合按显式 `veto_active` 区分 `event_forecast`/`opening_veto`；live 排除非 live 融合证据；同 symbol 融合 path 取代旧事件 path；raw weight=0.15 且不改变 legacy 外部权重集合。
 
 ## §13 多源家族权重与碰撞（2026-12-02）
 

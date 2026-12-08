@@ -40,7 +40,7 @@ def _evidence(symbol: str, expires_at: datetime) -> dict:
 def test_run_skips_when_all_evidences_expired(monkeypatch, tmp_path):
     now = datetime.now(timezone.utc)
     monkeypatch.setattr(
-        run_live, "load_evidences", lambda _: [_evidence("BTC", now - timedelta(hours=1))]
+        run_live, "load_evidences", lambda _, **__: [_evidence("BTC", now - timedelta(hours=1))]
     )
     result = run_live.run(tmp_path / "bus.json", tmp_path / "out", ("BTC-USDT-SWAP",), "m-1")
     assert result["status"] == "skipped"
@@ -51,7 +51,7 @@ def test_run_skips_when_all_evidences_expired(monkeypatch, tmp_path):
 def test_run_emits_live_decision_for_fresh_evidence(monkeypatch, tmp_path):
     now = datetime.now(timezone.utc)
     monkeypatch.setattr(
-        run_live, "load_evidences", lambda _: [_evidence("BTC", now + timedelta(hours=1))]
+        run_live, "load_evidences", lambda _, **__: [_evidence("BTC", now + timedelta(hours=1))]
     )
     monkeypatch.setattr(run_live, "load_rights", lambda: {"symbols": {}})
     monkeypatch.setattr(run_live, "load_constraints", lambda: {})
@@ -79,7 +79,7 @@ def test_decision_id_stable_across_runs_for_same_evidence(monkeypatch, tmp_path)
     """同一批证据重复调度必须得到同一 decision_id（22 幂等依赖）。"""
     now = datetime.now(timezone.utc)
     monkeypatch.setattr(
-        run_live, "load_evidences", lambda _: [_evidence("BTC", now + timedelta(hours=1))]
+        run_live, "load_evidences", lambda _, **__: [_evidence("BTC", now + timedelta(hours=1))]
     )
     monkeypatch.setattr(run_live, "load_rights", lambda: {"symbols": {}})
     monkeypatch.setattr(run_live, "load_constraints", lambda: {})
@@ -103,7 +103,7 @@ def test_decision_id_stable_across_runs_for_same_evidence(monkeypatch, tmp_path)
 def test_decision_id_changes_when_evidence_changes(monkeypatch, tmp_path):
     now = datetime.now(timezone.utc)
     evidences = [_evidence("BTC", now + timedelta(hours=1))]
-    monkeypatch.setattr(run_live, "load_evidences", lambda _: list(evidences))
+    monkeypatch.setattr(run_live, "load_evidences", lambda _, **__: list(evidences))
     monkeypatch.setattr(run_live, "load_rights", lambda: {"symbols": {}})
     monkeypatch.setattr(run_live, "load_constraints", lambda: {})
     monkeypatch.setattr(run_live, "is_kill_switch_on", lambda: False)
@@ -172,7 +172,7 @@ def test_live_chain_shares_trace_across_m6_m11_m12(monkeypatch, tmp_path):
     """M6/M11/M12 必须共用同一 trace_id+decision_id，否则链路完整率恒为 0。"""
     now = datetime.now(timezone.utc)
     monkeypatch.setattr(
-        run_live, "load_evidences", lambda _: [_evidence("BTC", now + timedelta(hours=1))]
+        run_live, "load_evidences", lambda _, **__: [_evidence("BTC", now + timedelta(hours=1))]
     )
     monkeypatch.setattr(run_live, "load_rights", lambda: {"symbols": {}})
     monkeypatch.setattr(run_live, "load_constraints", lambda: {})
@@ -221,7 +221,7 @@ def test_run_uses_dynamic_allowlist_when_symbols_empty(monkeypatch, tmp_path):
     monkeypatch.setattr(
         run_live,
         "load_evidences",
-        lambda _: [
+        lambda _, **__: [
             {
                 "signal_id": "s1",
                 "symbol": "ARB",
@@ -270,7 +270,7 @@ def test_run_declares_small_notional_and_records_overlay_meta(monkeypatch, tmp_p
     """M4-4：小额名义上限与灰度参数随决策落盘，供 22 执行与事后归因。"""
     now = datetime.now(timezone.utc)
     monkeypatch.setattr(
-        run_live, "load_evidences", lambda _: [_evidence("BTC", now + timedelta(hours=1))]
+        run_live, "load_evidences", lambda _, **__: [_evidence("BTC", now + timedelta(hours=1))]
     )
     monkeypatch.setattr(run_live, "load_rights", lambda: {"symbols": {}})
     monkeypatch.setattr(run_live, "load_constraints", lambda: {})
@@ -304,7 +304,7 @@ def test_decision_declares_volatility_sltp(monkeypatch, tmp_path):
     """50 按自身波动率出 sl_pct/tp_pct（22 执行器最高优先级覆盖）。"""
     now = datetime.now(timezone.utc)
     monkeypatch.setattr(
-        run_live, "load_evidences", lambda _: [_evidence("ARB", now + timedelta(hours=1))]
+        run_live, "load_evidences", lambda _, **__: [_evidence("ARB", now + timedelta(hours=1))]
     )
     monkeypatch.setattr(run_live, "load_rights", lambda: {"symbols": {}})
     monkeypatch.setattr(run_live, "load_constraints", lambda: {})
@@ -338,7 +338,7 @@ def test_decision_sltp_falls_back_to_class_floor(monkeypatch, tmp_path):
     """ATR 取数失败（0）时仍输出合法 SL/TP，不出现 0 值被 22 拒单。"""
     now = datetime.now(timezone.utc)
     monkeypatch.setattr(
-        run_live, "load_evidences", lambda _: [_evidence("ARB", now + timedelta(hours=1))]
+        run_live, "load_evidences", lambda _, **__: [_evidence("ARB", now + timedelta(hours=1))]
     )
     monkeypatch.setattr(run_live, "load_rights", lambda: {"symbols": {}})
     monkeypatch.setattr(run_live, "load_constraints", lambda: {})
@@ -367,7 +367,7 @@ def test_decision_sltp_falls_back_to_class_floor(monkeypatch, tmp_path):
 def _stub_live_inputs(monkeypatch, tmp_path, direction="long"):
     now = datetime.now(timezone.utc)
     monkeypatch.setattr(
-        run_live, "load_evidences", lambda _: [_evidence("ARB", now + timedelta(hours=1))]
+        run_live, "load_evidences", lambda _, **__: [_evidence("ARB", now + timedelta(hours=1))]
     )
     monkeypatch.setattr(run_live, "load_rights", lambda: {"symbols": {}})
     monkeypatch.setattr(run_live, "load_constraints", lambda: {})
@@ -485,3 +485,21 @@ def test_direction_gate_allows_and_records_audit(monkeypatch, tmp_path):
     gate = result["decisions"][0]["payload"]["direction_gate"]
     assert gate["allowed"] is True
     assert gate["reason"] == "within_limits"
+
+
+def test_run_requests_live_evidence_filter(monkeypatch, tmp_path):
+    captured = {}
+
+    def fake_load(path, **kwargs):
+        captured["path"] = path
+        captured["live"] = kwargs.get("live")
+        return []
+
+    monkeypatch.setattr(run_live, "load_evidences", fake_load)
+    monkeypatch.setattr(run_live, "is_kill_switch_on", lambda: False)
+
+    result = run_live.run(tmp_path / "bus.json", tmp_path / "out", ("BTC-USDT-SWAP",), "m-1")
+
+    assert captured["live"] is True
+    assert result["status"] == "skipped"
+    assert result["evidence_count"] == 0

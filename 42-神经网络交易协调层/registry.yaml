@@ -52,6 +52,14 @@ subsystems:
     horizon: hours
     enabled: true
 
+  # 29 夜间时序融合预测：独立 source，shadow 研究期不回退/覆盖旧 29-event
+  - name: 29-event-fusion
+    publisher: adapters/event_fusion_adapter.py
+    publish: [event_fusion_signal]
+    subscribe: []
+    horizon: days
+    enabled: true
+
   # 2026-12-01 退役（P0-2 选项A）：11-bcrm 原读 11 战略层日级缓存
   # five_domain_state.json，该缓存自 2026-11-18 起冻结（写入器随 11 战略层
   # 解耦下线），适配器持续 fail-open，总线已无此源。战略信号现由 43-strategic

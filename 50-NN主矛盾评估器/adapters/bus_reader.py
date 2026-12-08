@@ -11,7 +11,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_BUS_PATH = REPO_ROOT / "42-神经网络交易协调层" / "runtime" / "bus_state.json"
 DEFAULT_METRICS_PATH = REPO_ROOT / "42-神经网络交易协调层" / "runtime" / "metrics.json"
 
-EVENT_SIGNAL_SOURCES = frozenset({"29-event"})
+EVENT_FUSION_SOURCE = "29-event-fusion"
+EVENT_SIGNAL_SOURCES = frozenset({"29-event", EVENT_FUSION_SOURCE})
 EVENT_SIGNAL_SCHEMA = "event_signal.v1"
 EVENT_CONSISTENCIES = frozenset(
     {
@@ -26,7 +27,7 @@ EVENT_CONSISTENCIES = frozenset(
 
 
 def gate_event_signal(signal: dict[str, Any], *, now: datetime | None = None) -> dict[str, Any]:
-    """29 ``event_signal`` 准入校验（只读、审计轨、绝不反向）。
+    """29 旧事件/融合 ``event_signal`` 准入校验（只读、审计轨、绝不反向）。
 
     规则：
         * schema 必须为 ``event_signal.v1``；
@@ -36,9 +37,9 @@ def gate_event_signal(signal: dict[str, Any], *, now: datetime | None = None) ->
         * 若 ``type_direction`` 与 ``direction_bias`` 异号 → 拒绝（29 不得自动反向）；
         * ``direction`` 必须与 ``direction_bias`` 同号（neutral 允许 0）。
 
-    准入后 ``decision_role=opening_veto`` 且 ``affects_decision=True``（零强度除外）：
-    29 事件信号对开仓具有否决权，真正的执行阻断由 22 统一下单前门控
-    （``order_gate_registry`` / ``event_opening_veto``）落地；50 侧保留证据链。
+    准入后旧 29 及显式 ``veto_active=true`` 的融合信号为 ``opening_veto``；
+    融合显式 ``veto_active=false`` 为 ``event_forecast``，缺失该字段或零强度只审计。
+    真正的执行阻断由 22 统一下单前门控落地；50 侧保留证据链。
     """
     payload = signal.get("payload") if isinstance(signal.get("payload"), dict) else {}
     moment = now or datetime.now(timezone.utc)
@@ -131,11 +132,16 @@ def gate_event_signal(signal: dict[str, Any], *, now: datetime | None = None) ->
         return gate
 
     gate["admitted"] = True
-    # 用户 2026-12-02 确认：29 不再只是 veto 建议，可直接否决开仓（22 门控执行）。
+    # 旧 29 保持 opening_veto；融合仅按显式 veto_active 区分预测/门禁，缺失时只审计。
     # 零方向强度（bias=0）不影响决策，仍按 audit 处理。
     if abs(bias) > 0:
-        gate["decision_role"] = "opening_veto"
-        gate["affects_decision"] = True
+        veto_active = payload.get("veto_active")
+        if str(signal.get("source") or "") != EVENT_FUSION_SOURCE or veto_active is True:
+            gate["decision_role"] = "opening_veto"
+            gate["affects_decision"] = True
+        elif veto_active is False:
+            gate["decision_role"] = "event_forecast"
+            gate["affects_decision"] = True
     return gate
 
 
@@ -175,10 +181,20 @@ def load_bus_state(path: str | Path | None = None) -> dict[str, Any]:
 
 
 def load_evidences(
-    path: str | Path | None = None, *, now: datetime | None = None
+    path: str | Path | None = None, *, now: datetime | None = None, live: bool = False
 ) -> list[dict[str, Any]]:
     state = load_bus_state(path)
-    return [to_evidence(sig, now=now) for sig in state.get("signals", [])]
+    signals = state.get("signals", [])
+    if live:
+        signals = [
+            sig
+            for sig in signals
+            if not (
+                str(sig.get("source") or "") == EVENT_FUSION_SOURCE
+                and (sig.get("payload") or {}).get("gate_mode") != "live"
+            )
+        ]
+    return [to_evidence(sig, now=now) for sig in signals]
 
 
 def _load_metrics(path: str | Path | None = None) -> dict[str, Any]:

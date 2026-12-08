@@ -12,6 +12,7 @@ from event_driven.analog_forecast import (
     cycle_prior,
     min_n_for_event,
     parallel_forecast,
+    scenario_label,
 )
 
 UTC = timezone.utc
@@ -31,15 +32,22 @@ def _case(
     car20: float = 0.02,
     phase: str = "pre",
     pm: float | None = None,
+    consensus: float | None = None,
+    actual: float | None = None,
+    event_subtype: str | None = None,
     snapshot_as_of: datetime = AS_OF,
 ) -> dict:
     release = AS_OF - timedelta(days=days_old)
     return {
         "case_id": idx,
         "event_type": event_type,
+        "event_subtype": event_subtype,
         "bucket": bucket,
         "release_at": release.isoformat(),
         "phase": phase,
+        "consensus": consensus,
+        "actual": actual,
+        "surprise": None if consensus is None or actual is None else actual - consensus,
         "surprise_z": None,
         "pm_implied_bps": pm,
         "features": {"ma200_dev_pct": ma200, "vol_20d_pct_rank": vol, "corr_cluster": None},
@@ -208,3 +216,111 @@ def test_no_history_returns_none_availability_not_exception():
     assert result["n"] == 0
     assert "no_data" in result["degraded"]
     assert result["horizons"]["60d"]["p50"] is None
+
+
+def test_scenario_distributions_require_consensus_and_preserve_weighted_samples():
+    cases = [
+        _case("above-a", days_old=30, consensus=1.0, actual=2.0, car20=0.02),
+        _case("above-b", days_old=40, consensus=1.0, actual=1.5, car20=-0.02),
+        _case("inline", days_old=50, consensus=1.0, actual=1.0, car20=0.0),
+        _case("below", days_old=60, consensus=1.0, actual=0.5, car20=-0.01),
+        _case("unlabeled", days_old=70, actual=100.0, car20=0.5),
+    ]
+    result = analog_forecast(_target(), cases, k=5, min_neighbors=2, min_n=2, time_decay=False)
+
+    assert result["direction_prob"]["up"] > 0  # 原 analog 输出仍存在
+    assert result["scenario_coverage"] == {"labeled": 4, "unlabeled": 1}
+    above = result["scenario_distributions"]["above"]
+    assert above["n"] == 2
+    assert above["direction_prob"] == {"up": 0.5, "down": 0.5, "neutral": 0.0}
+    assert [s["weight"] for s in above["samples"]] == pytest.approx([0.5, 0.5])
+    assert {s["case_id"] for s in above["samples"]} == {"above-a", "above-b"}
+    by_id = {s["case_id"]: s for s in above["samples"]}
+    assert by_id["above-a"]["returns"]["20d"] == 0.02
+    assert result["scenario_distributions"]["in_line"]["n"] == 1
+    assert result["scenario_distributions"]["below"]["n"] == 1
+
+
+def test_scenario_actual_sign_does_not_replace_missing_consensus():
+    result = analog_forecast(
+        _target(),
+        [_case("actual-only", consensus=None, actual=100.0)],
+        min_neighbors=1,
+        min_n=1,
+    )
+    assert result["scenario_distributions"] == {
+        "above": None,
+        "in_line": None,
+        "below": None,
+    }
+    assert result["scenario_reasons"] == {
+        "above": "scenario_unlabeled",
+        "in_line": "scenario_unlabeled",
+        "below": "scenario_unlabeled",
+    }
+
+
+def test_scenario_reasons_none_when_scenario_has_data():
+    cases = [
+        _case("above-a", days_old=30, consensus=1.0, actual=2.0, car20=0.02),
+        _case("above-b", days_old=40, consensus=1.0, actual=1.5, car20=-0.02),
+    ]
+    result = analog_forecast(_target(), cases, k=5, min_neighbors=2, min_n=2, time_decay=False)
+    assert result["scenario_reasons"]["above"] is None
+    assert result["scenario_reasons"]["in_line"] == "scenario_unlabeled"
+    assert result["scenario_reasons"]["below"] == "scenario_unlabeled"
+
+
+# ---- P2 #1: FOMC 场景标注（decision → above/in_line/below）----
+# FOMC 无 consensus forecast，场景由决议（event_subtype=decision）标注：
+#   hike → above, hold → in_line, cut → below。
+# 不得用 actual 正负号代替（AC-2），决议缺失时保持 unlabeled。
+
+
+@pytest.mark.parametrize(
+    "decision,expected",
+    [("hike", "above"), ("hold", "in_line"), ("cut", "below")],
+)
+def test_scenario_label_fomc_decision_maps_to_scenario(decision, expected):
+    case = {"event_type": "fomc", "event_subtype": decision, "actual": 4.5, "consensus": None}
+    assert scenario_label(case) == expected
+
+
+def test_scenario_label_fomc_without_decision_stays_unlabeled():
+    # actual 有值但无决议 → 不得用 actual 符号标场景
+    assert scenario_label({"event_type": "fomc", "event_subtype": None, "actual": 4.5}) is None
+    assert (
+        scenario_label({"event_type": "fomc", "event_subtype": "hold", "actual": -99}) == "in_line"
+    )
+
+
+def test_scenario_label_cpi_nfp_still_uses_consensus_not_decision():
+    assert (
+        scenario_label(
+            {"event_type": "cpi", "event_subtype": "hike", "actual": 3.8, "consensus": 3.7}
+        )
+        == "above"
+    )
+    assert (
+        scenario_label(
+            {"event_type": "cpi", "event_subtype": None, "actual": 3.8, "consensus": None}
+        )
+        is None
+    )
+
+
+def test_fomc_neighbors_labeled_by_decision_produce_scenario_distributions():
+    cases = [
+        _case("fh", event_type="fomc", event_subtype="hike", actual=4.5, car20=0.03),
+        _case("fi", event_type="fomc", event_subtype="hold", actual=4.5, car20=0.0),
+        _case("fc", event_type="fomc", event_subtype="cut", actual=4.25, car20=-0.02),
+        _case("fu", event_type="fomc", event_subtype=None, actual=4.5, car20=0.5),
+    ]
+    result = analog_forecast(
+        _target(event_type="fomc"), cases, k=4, min_neighbors=1, min_n=1, time_decay=False
+    )
+    assert result["scenario_coverage"] == {"labeled": 3, "unlabeled": 1}
+    assert result["scenario_distributions"]["above"]["n"] == 1
+    assert result["scenario_distributions"]["in_line"]["n"] == 1
+    assert result["scenario_distributions"]["below"]["n"] == 1
+    assert result["scenario_reasons"]["above"] is None

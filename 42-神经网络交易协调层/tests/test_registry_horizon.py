@@ -134,6 +134,19 @@ def test_validator_rejects_missing_required_fields(tmp_path, missing):
     assert any(missing in e for e in errors), "缺 {} 必须报错，实际: {}".format(missing, errors)
 
 
+def test_event_fusion_publisher_is_registered_as_canonical_days_source():
+    from registry_validator import CANONICAL_SOURCES, validate_registry
+
+    assert "29-event-fusion" in CANONICAL_SOURCES
+    subsystems = _load_registry().get("subsystems") or []
+    fusion = next((sub for sub in subsystems if sub.get("name") == "29-event-fusion"), None)
+    assert fusion is not None
+    assert fusion["publisher"] == "adapters/event_fusion_adapter.py"
+    assert fusion["horizon"] == "days"
+    assert fusion["enabled"] is True
+    assert validate_registry(_REGISTRY_PATH) == []
+
+
 # ── 6. CLI：当前仓库 registry.yaml 校验退出码为 0（本地即 CI）──
 def test_validator_cli_passes_on_repo_registry():
     proc = subprocess.run(

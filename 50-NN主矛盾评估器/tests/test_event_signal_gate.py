@@ -118,3 +118,83 @@ def test_load_evidences_applies_gate(tmp_path):
     assert evidences[1]["event_signal"]["reason"] == "expired"
     assert evidences[0]["affects_decision"] is True
     assert evidences[1]["affects_decision"] is False
+
+
+def test_legacy_veto_active_truth_table_remains_opening_veto():
+    signals = [
+        _signal(),
+        _signal(payload={"veto_active": False}),
+        _signal(payload={"veto_active": True}),
+    ]
+    for signal in signals:
+        gate = gate_event_signal(signal, now=_NOW)
+        assert gate["admitted"] is True
+        assert gate["decision_role"] == "opening_veto"
+        assert gate["affects_decision"] is True
+
+
+def _fusion_signal(**overrides):
+    payload = {"veto_active": False, "gate_mode": "shadow", "shadow": True}
+    payload.update(overrides.pop("payload", {}))
+    overrides["payload"] = payload
+    overrides.setdefault("source", "29-event-fusion")
+    overrides.setdefault("signal_id", "sig_29-event-fusion_BTC_abc")
+    return _signal(**overrides)
+
+
+def test_fusion_non_veto_signal_is_event_forecast():
+    gate = gate_event_signal(_fusion_signal(), now=_NOW)
+    assert gate["admitted"] is True
+    assert gate["decision_role"] == "event_forecast"
+    assert gate["affects_decision"] is True
+
+
+def test_fusion_explicit_veto_is_opening_veto():
+    gate = gate_event_signal(_fusion_signal(payload={"veto_active": True}), now=_NOW)
+    assert gate["admitted"] is True
+    assert gate["decision_role"] == "opening_veto"
+    assert gate["affects_decision"] is True
+
+
+def test_fusion_missing_veto_active_is_audit_only():
+    signal = _fusion_signal()
+    del signal["payload"]["veto_active"]
+    gate = gate_event_signal(signal, now=_NOW)
+    assert gate["admitted"] is True
+    assert gate["decision_role"] == "audit"
+    assert gate["affects_decision"] is False
+
+
+def test_fusion_zero_bias_is_audit_only_for_any_veto_flag():
+    for veto_active in (False, True):
+        gate = gate_event_signal(
+            _fusion_signal(payload={"direction_bias": 0, "veto_active": veto_active}),
+            now=_NOW,
+        )
+        assert gate["admitted"] is True
+        assert gate["decision_role"] == "audit"
+        assert gate["affects_decision"] is False
+
+
+def test_load_evidences_live_excludes_only_non_live_fusion(tmp_path):
+    signals = [
+        _signal(
+            signal_id="legacy-shadow",
+            payload={"shadow": True, "gate_mode": "shadow", "veto_active": False},
+        ),
+        _fusion_signal(signal_id="fusion-shadow"),
+        _fusion_signal(
+            signal_id="fusion-live",
+            payload={"gate_mode": "live", "shadow": True},
+        ),
+        _fusion_signal(signal_id="fusion-missing-gate-mode", payload={"gate_mode": ""}),
+        _signal(signal_id="legacy-other", source="11-bdsm"),
+    ]
+    path = tmp_path / "bus_state.json"
+    path.write_text(json.dumps({"signals": signals}), encoding="utf-8")
+
+    default_ids = {ev["evidence_id"] for ev in load_evidences(path, now=_NOW)}
+    live_ids = {ev["evidence_id"] for ev in load_evidences(path, now=_NOW, live=True)}
+
+    assert default_ids == {signal["signal_id"] for signal in signals}
+    assert live_ids == {"legacy-shadow", "fusion-live", "legacy-other"}

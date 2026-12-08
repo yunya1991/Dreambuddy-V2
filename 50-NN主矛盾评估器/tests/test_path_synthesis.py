@@ -230,3 +230,87 @@ def test_r2_01_bus_preferred_over_bridge():
     assert paths[0].direction == "long"
     assert paths[0].metadata["provenance"] == "42-bus"
     assert paths[0].metadata["dedup_count"] == 2
+
+
+def test_event_fusion_uses_registered_event_path_mapping():
+    paths = synthesize_paths(
+        [evidence(source="29-event-fusion", horizon=None, intent=None)],
+        now=NOW,
+    )
+    assert len(paths) == 1
+    path = paths[0]
+    assert path.dimension == "C7"
+    assert path.horizon == "days"
+    assert path.intent == "event_shock"
+    assert path.metadata["weight_raw"] == pytest.approx(0.15)
+    assert path.metadata["family"] == "11-family"
+
+
+@pytest.mark.parametrize("fusion_first", [True, False])
+def test_event_fusion_suppresses_legacy_event_paths_same_symbol_regardless_of_order(
+    monkeypatch, fusion_first
+):
+    from copy import deepcopy
+
+    monkeypatch.setenv("EVENT_SOURCE_MODE", "event29")
+    legacy = [
+        evidence(evidence_id="legacy-29", source="29-event"),
+        evidence(evidence_id="legacy-11ea", source="11-event-arbitrage"),
+    ]
+    fusion = evidence(evidence_id="fusion", source="29-event-fusion")
+    evidences = [fusion, *legacy] if fusion_first else [*legacy, fusion]
+    original = deepcopy(evidences)
+
+    paths = synthesize_paths(evidences, now=NOW)
+
+    assert [path.source for path in paths] == ["29-event-fusion"]
+    assert evidences == original
+
+
+def test_event_fusion_does_not_suppress_legacy_paths_for_other_symbols(monkeypatch):
+    monkeypatch.setenv("EVENT_SOURCE_MODE", "event29")
+    paths = synthesize_paths(
+        [
+            evidence(evidence_id="fusion", source="29-event-fusion"),
+            evidence(evidence_id="legacy-29", source="29-event", symbol="ETH-USDT-SWAP"),
+            evidence(
+                evidence_id="legacy-11ea",
+                source="11-event-arbitrage",
+                symbol="ETH-USDT-SWAP",
+            ),
+        ],
+        now=NOW,
+    )
+    assert {(path.source, path.symbol) for path in paths} == {
+        ("29-event-fusion", "BTC-USDT-SWAP"),
+        ("29-event", "ETH-USDT-SWAP"),
+        ("11-event-arbitrage", "ETH-USDT-SWAP"),
+    }
+
+
+def test_expired_event_fusion_does_not_suppress_legacy_path(monkeypatch):
+    monkeypatch.setenv("EVENT_SOURCE_MODE", "event29")
+    paths = synthesize_paths(
+        [
+            evidence(
+                evidence_id="fusion-expired",
+                source="29-event-fusion",
+                expires_at="2026-11-08T00:30:00Z",
+            ),
+            evidence(evidence_id="legacy-29", source="29-event"),
+        ],
+        now=NOW,
+    )
+    assert [path.source for path in paths] == ["29-event"]
+
+
+@pytest.mark.parametrize("admitted", [True, False])
+def test_audit_or_rejected_fusion_evidence_does_not_generate_path(admitted):
+    gated = evidence(
+        source="29-event-fusion",
+        direction="neutral",
+        event_signal={"admitted": admitted},
+        decision_role="audit",
+        affects_decision=False,
+    )
+    assert synthesize_paths([gated], now=NOW) == []

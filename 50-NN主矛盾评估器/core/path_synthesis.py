@@ -351,6 +351,10 @@ def synthesize_paths(
         role = role_of(source)
         if role in ("constraint", "self_mirror"):
             continue
+        if isinstance(evidence.get("event_signal"), dict) and not evidence.get(
+            "affects_decision", False
+        ):
+            continue
 
         raw_confidence = _clamp(float(evidence.get("confidence") or 0.0))
         if raw_confidence <= 0:
@@ -445,6 +449,17 @@ def synthesize_paths(
                 metadata=metadata,
             )
         )
+
+    # 同 symbol 已有融合 path 时，旧事件源让位；输入 evidence 不删除、不改写。
+    fusion_symbols = {path.symbol for path in result if path.source == "29-event-fusion"}
+    if fusion_symbols:
+        result = [
+            path
+            for path in result
+            if not (
+                path.source in {"29-event", "11-event-arbitrage"} and path.symbol in fusion_symbols
+            )
+        ]
 
     # P2-2（SPEC §4.4）：先按家族份额分配 source_share，再按该源置信度归一，
     # 不再按 path 数均分（避免 43 逐币信号被币数摊薄）。

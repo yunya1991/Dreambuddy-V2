@@ -25,6 +25,8 @@ __all__ = [
     "DEFAULT_WEIGHTS",
     "HORIZONS",
     "QUANTILES",
+    "SCENARIOS",
+    "scenario_label",
     "min_n_for_event",
     "analog_forecast",
     "analog_sensitivity",
@@ -43,6 +45,7 @@ DEFAULT_WEIGHTS = {
 CATEGORICAL = {"corr_cluster", "phase"}
 HORIZONS = (1, 5, 20, 60)
 QUANTILES = (0.10, 0.25, 0.50, 0.75, 0.90)
+SCENARIOS = ("above", "in_line", "below")
 
 
 def _parse(value: Any) -> datetime | None:
@@ -170,6 +173,89 @@ def _distributions(
         row["n_eff"] = round(_n_eff(horizon_weights), 6)
         output[f"{horizon}d"] = row
     return output
+
+
+FOMC_DECISION_SCENARIO = {"hike": "above", "hold": "in_line", "cut": "below"}
+
+
+def scenario_label(case: Mapping[str, Any], *, tolerance: float = 1e-12) -> str | None:
+    """实际值相对 consensus 的场景；缺任一方即不标注。
+
+    FOMC 无 consensus forecast：场景由决议（``event_subtype`` = hike/hold/cut）标注，
+    映射 ``hike→above / hold→in_line / cut→below``。决议缺失保持未标注，
+    不得用 actual 正负号代替（AC-2）。
+    """
+    event_type = case.get("event_type")
+    if event_type == "fomc":
+        decision = case.get("event_subtype")
+        return FOMC_DECISION_SCENARIO.get(decision)
+    actual = _numeric(case.get("actual"))
+    consensus = _numeric(case.get("consensus"))
+    if actual is None or consensus is None:
+        return None
+    surprise = _numeric(case.get("surprise"))
+    difference = surprise if surprise is not None else actual - consensus
+    if abs(difference) <= tolerance:
+        return "in_line"
+    return "above" if difference > 0 else "below"
+
+
+def _scenario_distributions(
+    neighbors: Sequence[Mapping[str, Any]], weights: Sequence[float]
+) -> tuple[dict[str, dict[str, Any] | None], dict[str, int], dict[str, str | None]]:
+    grouped: dict[str, tuple[list[Mapping[str, Any]], list[float]]] = {}
+    coverage = {"labeled": 0, "unlabeled": 0}
+    for case, weight in zip(neighbors, weights, strict=False):
+        scenario = scenario_label(case)
+        if scenario is None:
+            coverage["unlabeled"] += 1
+            continue
+        coverage["labeled"] += 1
+        cases, scenario_weights = grouped.setdefault(scenario, ([], []))
+        cases.append(case)
+        scenario_weights.append(float(weight))
+
+    output: dict[str, dict[str, Any] | None] = dict.fromkeys(SCENARIOS)
+    for scenario, (cases, scenario_weights) in grouped.items():
+        total = sum(scenario_weights)
+        if not cases or total <= 0:
+            continue
+        normalized = [weight / total for weight in scenario_weights]
+        direction_weights = dict.fromkeys(("up", "down", "neutral"), 0.0)
+        samples = []
+        for case, weight in zip(cases, normalized, strict=False):
+            outcome = case.get("outcome") or {}
+            returns = {
+                f"{horizon}d": _numeric(outcome.get(f"car_{horizon}d")) for horizon in HORIZONS
+            }
+            value_20d = returns["20d"]
+            if value_20d is not None:
+                label = "neutral" if abs(value_20d) < 0.005 else ("up" if value_20d > 0 else "down")
+                direction_weights[label] += weight
+            samples.append(
+                {
+                    "case_id": str(case.get("case_id") or ""),
+                    "weight": round(weight, 8),
+                    "returns": returns,
+                }
+            )
+        direction_total = sum(direction_weights.values())
+        output[scenario] = {
+            "n": len(cases),
+            "n_eff": round(_n_eff(scenario_weights), 6),
+            "direction_prob": (
+                {key: round(value / direction_total, 8) for key, value in direction_weights.items()}
+                if direction_total > 0
+                else None
+            ),
+            "horizons": _distributions(cases, scenario_weights),
+            "samples": samples,
+        }
+    reasons = {
+        scenario: (None if output[scenario] is not None else "scenario_unlabeled")
+        for scenario in SCENARIOS
+    }
+    return output, coverage, reasons
 
 
 def _empty_distributions() -> dict[str, dict[str, Any]]:
@@ -389,6 +475,9 @@ def analog_forecast(
         else None
     )
     availability = "none" if not selected else ("partial" if degraded else "ok")
+    scenario_distributions, scenario_coverage, scenario_reasons = _scenario_distributions(
+        selected_cases, selected_weights
+    )
     return {
         "method": "analog",
         "baseline": baseline,
@@ -411,6 +500,9 @@ def analog_forecast(
         "direction_prob": direction_prob,
         "hit_rate": hit_rate,
         "horizons": horizons,
+        "scenario_coverage": scenario_coverage,
+        "scenario_reasons": scenario_reasons,
+        "scenario_distributions": scenario_distributions,
         "neighbors": [
             {
                 key: _round(value) if key == "time_weight" else value

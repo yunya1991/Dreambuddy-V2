@@ -45,6 +45,12 @@ DEFAULT_CACHE = BASE_DIR / "runtime" / "cache"
 SCHEMA_VERSION = "1.0"
 P0_TYPES: tuple[str, ...] = ("cpi", "nfp", "fomc")
 
+try:  # 只读宏观证据加载（consensus / fedwatch），来自 19 mm_metrics
+    from event_driven import macro_evidence
+except ImportError:  # pragma: no cover - 脚本直跑时父目录未入 path
+    sys.path.insert(0, str(BASE_DIR))
+    from event_driven import macro_evidence
+
 BLS_URL = "https://api.bls.gov/publicAPI/v2/timeseries/data/{series}?startyear={y0}&endyear={y1}"
 BLS_SERIES = {"cpi": "CUUR0000SA0", "nfp": "CES0000000001"}
 FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}&cosd={start}&coed={end}"
@@ -493,6 +499,39 @@ def _fomc_from_fred(
 
 
 # --------------------------------------------------------------------------- 记录与落盘
+def enrich_macro_fields(
+    conn: sqlite3.Connection,
+    event_type: str,
+    release_at: datetime,
+    actual: float | None,
+) -> tuple[float | None, float | None, bool, float | None, str]:
+    """从 19 mm_metrics 只读加载 (consensus, surprise, consensus_missing, pm_implied_bps, pm_status)。
+
+    P2 #1（2026-12-09）：解锁真实 shadow 输入。consensus 仅取与 actual 同量纲的
+    forexfactory forecast（cpi→yy, nfp→千）；FOMC 无 forecast，pm_implied_bps 来自
+    fedwatch = (hike_prob - cut_prob)*25。缺数据保持 None / missing，不伪造。
+    """
+    consensus: float | None = None
+    consensus_missing = True
+    pm_implied_bps: float | None = None
+    pm_status = "pm_missing"
+    if event_type in ("cpi", "nfp"):
+        consensus, _metric, _ts = macro_evidence.load_consensus(conn, event_type, release_at)
+        if consensus is not None:
+            consensus_missing = False
+    elif event_type == "fomc":
+        fedwatch = macro_evidence.load_fedwatch(conn, release_at)
+        if fedwatch:
+            hike = float(fedwatch.get("hike_prob") or 0.0)
+            cut = float(fedwatch.get("cut_prob") or 0.0)
+            pm_implied_bps = round((hike - cut) * 25.0, 2)
+            pm_status = "pm_ok"
+    surprise: float | None = None
+    if consensus is not None and actual is not None:
+        surprise = round(actual - consensus, 6)
+    return consensus, surprise, consensus_missing, pm_implied_bps, pm_status
+
+
 def build_record(
     event: Mapping[str, Any],
     *,
@@ -500,6 +539,9 @@ def build_record(
     unit: str,
     source: str,
     decision: str | None = None,
+    consensus: float | None = None,
+    surprise: float | None = None,
+    consensus_missing: bool | None = None,
     pm_implied_bps: float | None = None,
     pm_status: str = "pm_missing",
     revised: bool = True,
@@ -510,6 +552,10 @@ def build_record(
     period = (
         reference_period(event.get("title"), release_at) if event_type in ("cpi", "nfp") else None
     )
+    if consensus is not None and actual is not None and surprise is None:
+        surprise = round(actual - consensus, 6)
+    if consensus_missing is None:
+        consensus_missing = consensus is None
     return {
         "event_id": str(event["event_id"]),
         "event_type": event_type,
@@ -518,9 +564,9 @@ def build_record(
         "actual": actual,
         "actual_unit": unit,
         "decision": decision,
-        "consensus": None,
-        "surprise": None,
-        "consensus_missing": True,
+        "consensus": consensus,
+        "surprise": surprise,
+        "consensus_missing": consensus_missing,
         "pm_implied_bps": pm_implied_bps,
         "pm_status": pm_status,
         "available_at": _iso(release_at),
@@ -593,12 +639,17 @@ def backfill(
 
     incoming: list[dict[str, Any]] = []
     sources: dict[str, str] = {}
+    db_file = Path(db_path or DEFAULT_DB)
+    macro_conn = sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)
 
     cpi_series, cpi_source = _load_series("cpi", fetcher=fetcher, cache_dir=cache_dir)
     sources["cpi"] = cpi_source
     for event in grouped.get("cpi", []):
         year, month = reference_period(event.get("title"), event["release_at"])
         value = cpi_yoy(cpi_series, year, month) if cpi_series else None
+        consensus, surprise, consensus_missing, pm, pm_status = enrich_macro_fields(
+            macro_conn, "cpi", event["release_at"], value
+        )
         incoming.append(
             build_record(
                 event,
@@ -606,6 +657,11 @@ def backfill(
                 unit="pct_yoy",
                 source=cpi_source,
                 revised=True,
+                consensus=consensus,
+                surprise=surprise,
+                consensus_missing=consensus_missing,
+                pm_implied_bps=pm,
+                pm_status=pm_status,
                 missing_reason=cpi_missing_reason(cpi_series, year, month),
             )
         )
@@ -615,6 +671,9 @@ def backfill(
     for event in grouped.get("nfp", []):
         year, month = reference_period(event.get("title"), event["release_at"])
         value = nfp_change(nfp_series, year, month) if nfp_series else None
+        consensus, surprise, consensus_missing, pm, pm_status = enrich_macro_fields(
+            macro_conn, "nfp", event["release_at"], value
+        )
         incoming.append(
             build_record(
                 event,
@@ -622,6 +681,11 @@ def backfill(
                 unit="thousand_change",
                 source=nfp_source,
                 revised=True,
+                consensus=consensus,
+                surprise=surprise,
+                consensus_missing=consensus_missing,
+                pm_implied_bps=pm,
+                pm_status=pm_status,
                 missing_reason=nfp_missing_reason(nfp_series, year, month),
             )
         )
@@ -631,6 +695,9 @@ def backfill(
     )
     sources["fomc"] = fomc_source
     for row in fomc_rows:
+        consensus, surprise, consensus_missing, pm, pm_status = enrich_macro_fields(
+            macro_conn, "fomc", row["event"]["release_at"], row["actual"]
+        )
         incoming.append(
             build_record(
                 row["event"],
@@ -639,9 +706,15 @@ def backfill(
                 source=row["source"],
                 decision=row["decision"],
                 revised=False,
+                consensus=consensus,
+                surprise=surprise,
+                consensus_missing=consensus_missing,
+                pm_implied_bps=pm,
+                pm_status=pm_status,
                 missing_reason="fomc_level_unavailable",
             )
         )
+    macro_conn.close()
 
     output_path = Path(out_path or DEFAULT_OUT)
     merged = merge_records(read_jsonl(output_path), incoming)

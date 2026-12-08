@@ -32,6 +32,7 @@ CANONICAL_SOURCES = (
     "43-strategic",
     "23-contradiction",
     "29-event",
+    "29-event-fusion",
     "11-bcrm",
     "11-bcrm-tactical",
     "11-bdsm",

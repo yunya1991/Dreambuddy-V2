@@ -42,6 +42,7 @@ DEFAULT_WHITELIST = (
     "40-divergence",
     "40-macro-constraint",
     "29-event",
+    "29-event-fusion",
     "43-strategic",
     "23-contradiction",
     "11-bdsm",

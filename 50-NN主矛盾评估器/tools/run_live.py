@@ -245,7 +245,7 @@ def run(
         )
         return result
 
-    evidences = load_evidences(str(bus_state))
+    evidences = load_evidences(str(bus_state), live=True)
     fresh = [ev for ev in evidences if _is_fresh(ev, now)]
     result["evidence_count"] = len(evidences)
     result["fresh_evidence_count"] = len(fresh)

@@ -62,3 +62,23 @@ def test_intent_defaults():
     assert intent_of("11-event-arbitrage", None) == "event_shock"
     assert intent_of("11-bdsm", None) == "trend"
     assert intent_of("11-bdsm", "event_shock") == "event_shock"
+
+
+def test_event_fusion_shadow_mapping_preserves_legacy_external_weights():
+    from core.mappings import (
+        SOURCE_TARGET_WEIGHT_MAP,
+        SOURCE_TTL_HOURS,
+        effective_source_weight,
+        family_of,
+    )
+
+    source = "29-event-fusion"
+    assert role_of(source) == "external"
+    assert family_of(source) == "11-family"
+    assert SOURCE_DIM_MAP[source] == "C7"
+    assert SOURCE_TF_MAP[source] == "days"
+    assert intent_of(source, None) == "event_shock"
+    assert SOURCE_TTL_HOURS[source] == 24.0
+    assert effective_source_weight(source) == 0.15
+    assert source not in EXTERNAL_SOURCES
+    assert source not in SOURCE_TARGET_WEIGHT_MAP

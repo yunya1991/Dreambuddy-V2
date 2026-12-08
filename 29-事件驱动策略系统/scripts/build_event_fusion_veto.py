@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""把融合信号投影为独立 VetoState；默认 shadow，绝不隐式覆盖现有门禁文件。"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+BASE_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BASE_DIR))
+
+from event_driven.fusion_veto_projection import project_veto_state  # noqa: E402
+
+DEFAULT_FUSION = BASE_DIR / "runtime" / "event_fusion_state.json"
+DEFAULT_CALIBRATION = BASE_DIR / "runtime" / "event_fusion_gate_calibration.json"
+DEFAULT_SHADOW_OUT = BASE_DIR / "runtime" / "event_fusion_veto_state.shadow.json"
+CALIBRATION_SCHEMA = "event_fusion_gate_calibration.v1"
+
+
+def _load(path: str | Path) -> Any:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def build(
+    *,
+    fusion_path: str | Path = DEFAULT_FUSION,
+    calibration_path: str | Path = DEFAULT_CALIBRATION,
+    out_path: str | Path | None = None,
+    now: datetime | None = None,
+    live: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    fusion = _load(fusion_path)
+    calibration = _load(calibration_path)
+    if not isinstance(fusion, dict) or not isinstance(calibration, dict):
+        raise ValueError("invalid_projection_input")
+    if calibration.get("schema_version") != CALIBRATION_SCHEMA:
+        raise ValueError("invalid_gate_calibration_schema")
+    scores = calibration.get("scores")
+    if not isinstance(scores, dict):
+        raise ValueError("invalid_gate_calibration_scores")
+    if live and calibration.get("mode") != "live":
+        raise ValueError("live_calibration_required")
+    if live and out_path is None:
+        raise ValueError("live_output_required")
+
+    mode = "live" if live else "shadow"
+    target_path = Path(out_path) if out_path is not None else DEFAULT_SHADOW_OUT
+    payload = project_veto_state(
+        fusion,
+        scores,
+        now=now or datetime.now(timezone.utc),
+        mode=mode,
+    )
+    if not dry_run:
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target_path.with_suffix(target_path.suffix + ".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(target_path)
+    return {
+        "mode": mode,
+        "counts": payload["counts"],
+        "rejections": payload["rejections"],
+        "out": str(target_path),
+        "written": not dry_run,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="29 融合预测 → 22 VetoState 受控投影")
+    parser.add_argument("--fusion", default=str(DEFAULT_FUSION))
+    parser.add_argument("--calibration", default=str(DEFAULT_CALIBRATION))
+    parser.add_argument("--out", default=None)
+    parser.add_argument("--live", action="store_true", help="需 live 校准文件并显式提供 --out")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        result = build(
+            fusion_path=args.fusion,
+            calibration_path=args.calibration,
+            out_path=args.out,
+            live=args.live,
+            dry_run=args.dry_run,
+        )
+    except (OSError, ValueError) as exc:
+        print(json.dumps({"ok": False, "reason": str(exc)}, ensure_ascii=False))
+        return 1
+    print(json.dumps({"ok": True, **result}, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
