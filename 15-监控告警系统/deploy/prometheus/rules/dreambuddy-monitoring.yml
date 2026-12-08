@@ -436,7 +436,7 @@ groups:
           runbook_url: "23-四层闭环自进化交易架构/docs/CHANGELOG.md"
 
       - alert: RippleTierElevatedHigh
-        expr: (dreambuddy_ripple_tier_1h{tier="standard"} + dreambuddy_ripple_tier_1h{tier="trend"}) / clamp_min(dreambuddy_ripple_events_1h, 1) > 0.30 and dreambuddy_ripple_events_1h >= 20
+        expr: (dreambuddy_ripple_tier_1h{tier="standard"} + dreambuddy_ripple_tier_1h{tier="trend"}) / clamp_min(dreambuddy_ripple_events_1h, 1) > 0.60 and dreambuddy_ripple_events_1h >= 20
         for: 60m
         labels:
           severity: P2
