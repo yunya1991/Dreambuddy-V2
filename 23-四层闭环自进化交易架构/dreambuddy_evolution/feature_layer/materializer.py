@@ -161,6 +161,19 @@ def materialize_with_metadata(
     daily = resample_to_daily_eod(raw, spec, as_of=as_of)
     metadata = _build_metadata(definition, spec, raw, daily, as_of, min_visual_samples)
     points = _materialize_series(definition, daily, snapshot_id) if daily.n else []
+    metadata.update(summarize_degeneracy(points, definition.scale.min_samples))
+    metadata.update(
+        {
+            "pct_window_days": 60,
+            "transform": definition.transform.transform_type,
+            "feature_method_id": definition.input_schema.get("feature_method_id"),
+            "feature_role": definition.input_schema.get("feature_role"),
+            "leader_asset": definition.input_schema.get("leader_asset"),
+            "value_validation_status": definition.input_schema.get(
+                "value_validation_status", "candidate_frozen"
+            ),
+        }
+    )
     if daily.n and not points:
         metadata["status"] = STATUS_UNAVAILABLE
         metadata["unavailable_reason"] = "unsupported_anchor"
@@ -187,6 +200,19 @@ def materialize(
     return result.points
 
 
+def summarize_degeneracy(points: list[MaterializedPoint], min_samples: int) -> dict:
+    """只统计预热后的真实观测；缺失日不进入分母。"""
+    eligible = [p for p in points if p.observed_mask and p.actual_samples >= int(min_samples)]
+    degenerate = [p for p in eligible if p.deviation is None]
+    n = len(eligible)
+    return {
+        "post_warmup_observations": n,
+        "warmup_observations": n,  # 兼容首版字段名，语义为预热后的真实观测数。
+        "degenerate_observations": len(degenerate),
+        "degenerate_ratio": len(degenerate) / n if n else 0.0,
+    }
+
+
 def _materialize_series(
     definition: FeatureDefinition,
     raw: RawSeries,
@@ -196,39 +222,76 @@ def _materialize_series(
     n = raw.n
     ts = raw.timestamps
     available = raw.available_at
-    observed_counts = np.cumsum(~np.isnan(x))
-    transform = x.copy()
+    observed = ~np.isnan(x)
+    observed_counts = np.cumsum(observed)
+
+    # 低频因子只在真实发布点上加工，再映射回日网格；日频不做紧凑化。
+    compact = definition.native_frequency in {"1w", "1M"}
+    work_idx = np.flatnonzero(observed) if compact else np.arange(n)
+    work_x = x[work_idx]
+    work_ts = ts[work_idx]
+    work_transform = O.apply_transform(
+        work_x,
+        definition.transform,
+        timestamps=work_ts,
+        native_frequency=definition.native_frequency,
+    )
 
     atype = definition.anchor.anchor_type
-    anchor = np.full(n, np.nan)
+    work_anchor = np.full(work_idx.shape[0], np.nan)
     if atype == ANCHOR_STRUCTURAL:
-        anchor[:] = float(definition.anchor.params.get("constant", np.nan))
+        work_anchor[:] = float(definition.anchor.params.get("constant", np.nan))
     elif atype == ANCHOR_DYNAMIC:
         w = int(definition.anchor.params.get("window", 20))
-        anchor = O.ema_causal(x, window=w, min_samples=min(5, w))
+        work_anchor = O.ema_causal(work_transform, window=w, min_samples=min(5, w))
     elif atype == ANCHOR_STATISTICAL:
-        anchor = O.expanding_median(x, min_samples=30)
+        work_anchor = O.expanding_median(
+            work_transform,
+            min_samples=int(definition.anchor.params.get("min_samples", 30)),
+        )
     else:
-        # 协整/事件锚首期 unavailable
         return []
 
     sw = int(definition.scale.window)
     smin = int(definition.scale.min_samples)
-    scale = O.rolling_mad(x, window=sw, min_samples=smin)
+    if definition.scale.scale_type == "rolling_std":
+        work_scale = O.rolling_std(
+            work_transform, window=sw, min_samples=smin, ddof=definition.scale.ddof
+        )
+    else:
+        work_scale = O.rolling_mad(work_transform, window=sw, min_samples=smin)
+
+    def _to_daily(work_values: np.ndarray) -> np.ndarray:
+        full = np.full(n, np.nan)
+        full[work_idx] = work_values
+        full[~observed] = np.nan
+        return full
+
+    transform = _to_daily(work_transform)
+    anchor = _to_daily(work_anchor)
+    scale = _to_daily(work_scale)
     abs_dev, dev = O.compute_deviations(transform, anchor, scale)
-    pct = O.percentile_causal(x, window=sw, min_samples=smin)
+    # pct 固定为 60 个日历日；低频真实观测不足时允许为 NaN。
+    pct = O.percentile_causal(transform, window=60, min_samples=smin)
+    pct[~observed] = np.nan
+    compact_positions = {int(original): j for j, original in enumerate(work_idx)}
 
     points: list[MaterializedPoint] = []
     for i in range(n):
         xi = x[i]
-        observed = not np.isnan(xi)
-        if not observed:
+        is_observed = bool(observed[i])
+        if not is_observed:
             status, reason = STATUS_UNAVAILABLE, "no_observation"
-        elif np.isnan(dev[i]) and observed:
+        elif np.isnan(dev[i]):
             status, reason = STATUS_DEGENERATE, "scale_zero_or_insufficient"
         else:
             status, reason = STATUS_OK, ""
-        if atype == ANCHOR_STATISTICAL:
+        if not is_observed:
+            actual = 0
+        elif compact:
+            j = compact_positions[i]
+            actual = j + 1 if atype == ANCHOR_STATISTICAL else min(j + 1, sw)
+        elif atype == ANCHOR_STATISTICAL:
             actual = int(observed_counts[i])
         else:
             start = max(0, i - sw + 1)
@@ -258,7 +321,7 @@ def _materialize_series(
                 duration=None,
                 window=sw,
                 actual_samples=int(actual),
-                observed_mask=bool(observed),
+                observed_mask=is_observed,
                 estimated_mask=False,
                 stale_mask=False,
                 status=status,
@@ -273,7 +336,7 @@ def _materialize_series(
                 snapshot_id=snapshot_id,
                 feature_version=definition.feature_version,
                 params_hash=definition.params_hash,
-                missing_reason="" if observed else "no_observation",
+                missing_reason="" if is_observed else "no_observation",
                 min_samples=smin,
                 independent_release_count=int(observed_counts[i]),
             )

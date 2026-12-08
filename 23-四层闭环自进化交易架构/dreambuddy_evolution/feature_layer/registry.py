@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Optional
 
 from . import contracts as C
+from . import processing_registry as PR
 from .contracts import (
     ANCHOR_DYNAMIC,
     ANCHOR_STATISTICAL,
@@ -29,7 +30,6 @@ from .contracts import (
     AnchorSpec,
     FeatureDefinition,
     ScaleSpec,
-    TransformSpec,
     compute_params_hash,
 )
 from .day_agg_registry import get_day_aggregation
@@ -89,7 +89,7 @@ def _load_p0_via_ast() -> list[tuple]:
     return []
 
 
-def _anchors_for(factor_name: str) -> list[AnchorSpec]:
+def _anchors_for(factor_name: str, native_frequency: str) -> list[AnchorSpec]:
     anchors: list[AnchorSpec] = []
     if factor_name in STRUCTURAL_ANCHOR_VALUE:
         anchors.append(
@@ -105,11 +105,12 @@ def _anchors_for(factor_name: str) -> list[AnchorSpec]:
                 anchor_type=ANCHOR_DYNAMIC, anchor_id="ema20", params={"window": 20, "kind": "ema"}
             )
         )
+        expanding_min = 12 if native_frequency == "1M" else 26 if native_frequency == "1w" else 30
         anchors.append(
             AnchorSpec(
                 anchor_type=ANCHOR_STATISTICAL,
                 anchor_id="expanding_median",
-                params={"kind": "expanding_median"},
+                params={"kind": "expanding_median", "min_samples": expanding_min},
             )
         )
     return anchors
@@ -123,6 +124,11 @@ def _make_definition(
     anchor: AnchorSpec,
 ) -> FeatureDefinition:
     day_spec = get_day_aggregation(sub_category, metric_name)
+    processing = PR.get_processing(factor_name)
+    native_frequency = day_spec.native_frequency if day_spec else "unregistered"
+    scale_window, scale_min = (
+        (24, 12) if native_frequency == "1M" else (52, 26) if native_frequency == "1w" else (60, 30)
+    )
     aggregation_schema = (
         {
             "day_agg": day_spec.day_agg,
@@ -134,25 +140,44 @@ def _make_definition(
         if day_spec
         else {}
     )
+    transform = C.TransformSpec(transform_type=C.TRANSFORM_IDENTITY)
+    if anchor.anchor_type == ANCHOR_DYNAMIC:
+        transform = C.TransformSpec(
+            transform_type=processing.transform_type,
+            window=scale_window if processing.transform_type == "detrend_causal" else 0,
+            min_samples=scale_min if processing.transform_type == "detrend_causal" else 1,
+            extra=dict(processing.transform_extra),
+        )
     fd = FeatureDefinition(
         feature_definition_id=f"{dimension}_{factor_name}_raw_{anchor.anchor_id}",
-        feature_version="1",
+        feature_version="2",
         params_hash="",  # 下面回填
         asset_class=DEFAULT_ASSET_CLASS,
         realization_id=DEFAULT_REALIZATION_ID,
         metric_name=factor_name,
         feature_family=dimension,
-        transform=TransformSpec(transform_type=C.TRANSFORM_IDENTITY),
+        transform=transform,
         anchor=anchor,
-        scale=ScaleSpec(scale_type=C.SCALE_ROLLING_MAD, window=60, min_samples=30, ddof=1),
+        scale=ScaleSpec(
+            scale_type=processing.scale_type,
+            window=scale_window,
+            min_samples=scale_min,
+            ddof=1,
+        ),
         source="",
         sub_category=sub_category,
         unit=day_spec.unit if day_spec else "",
-        native_frequency=day_spec.native_frequency if day_spec else "unregistered",
+        native_frequency=native_frequency,
         input_schema={
             "panel_sub_category": sub_category,
             "panel_metric_name": metric_name,
             "factor_name": factor_name,
+            "feature_method_id": f"{processing.method_id}.{anchor.anchor_id}",
+            "feature_role": processing.feature_role,
+            "leader_asset": processing.leader_asset,
+            "primary_endpoint": processing.primary_endpoint,
+            "value_validation_status": "candidate_frozen",
+            "candidate_eligible": anchor.anchor_type == ANCHOR_DYNAMIC,
             **aggregation_schema,
         },
         usage_scope=USAGE_VISUAL_ONLY,
@@ -170,7 +195,9 @@ def _build() -> tuple[dict[str, FeatureDefinition], dict[tuple[str, str], list[s
     index: dict[tuple[str, str], list[str]] = {}
     for entry in load_p0_metrics():
         sub, metric, factor_name, dim = entry[0], entry[1], entry[2], entry[3]
-        for anchor in _anchors_for(factor_name):
+        day_spec = get_day_aggregation(sub, metric)
+        native_frequency = day_spec.native_frequency if day_spec else "unregistered"
+        for anchor in _anchors_for(factor_name, native_frequency):
             fd = _make_definition(sub, metric, factor_name, dim, anchor)
             registry[fd.feature_definition_id] = fd
             index.setdefault((sub, metric), []).append(fd.feature_definition_id)

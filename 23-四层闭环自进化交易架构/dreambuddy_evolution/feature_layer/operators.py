@@ -93,6 +93,22 @@ def rolling_mad(x, window: int, min_samples: int) -> np.ndarray:
     return out
 
 
+def rolling_std(x, window: int, min_samples: int, ddof: int = 1) -> np.ndarray:
+    """滚动标准差：用于含大量真实零变化的序列；缺失不进入统计。"""
+    x = _as_float(x)
+    out = np.full(x.shape[0], np.nan)
+    w = max(int(window), 1)
+    for i in range(x.shape[0]):
+        if np.isnan(x[i]):
+            continue
+        start = max(0, i - w + 1)
+        seg = x[start : i + 1]
+        seg = seg[~np.isnan(seg)]
+        if seg.shape[0] >= max(int(min_samples), int(ddof) + 1):
+            out[i] = float(np.std(seg, ddof=int(ddof)))
+    return out
+
+
 def expanding_mad(x, min_samples: int) -> np.ndarray:
     """扩张 MAD：[0, i] 内 median(|x - median(x)|)；不足 → NaN."""
     x = _as_float(x)
@@ -210,6 +226,89 @@ def compute_deviations(
     valid = both & (~np.isnan(s)) & (s > 0)
     std_dev[valid] = abs_dev[valid] / s[valid]
     return abs_dev, std_dev
+
+
+# ---------------------------------------------------------------------------
+# 数据形态变换（全部单边；缺失不补值）
+# ---------------------------------------------------------------------------
+
+
+def diff1_causal(x, timestamps=None, expected_step_days: int | None = 1) -> np.ndarray:
+    """一阶差分；日频要求相邻日历日，紧凑月频/周频使用前一真实观测。"""
+    x = _as_float(x)
+    out = np.full(x.shape[0], np.nan)
+    if timestamps is None:
+        ts = np.arange(x.shape[0], dtype=np.int64)
+        step = 1 if expected_step_days is not None else None
+    else:
+        ts = np.asarray(timestamps, dtype=np.int64)
+        if ts.shape != x.shape:
+            raise ValueError("timestamps must have the same shape as x")
+        step = int(expected_step_days) * 86400 if expected_step_days is not None else None
+    for i in range(1, x.shape[0]):
+        if np.isnan(x[i]):
+            continue
+        j = i - 1
+        if step is None:
+            while j >= 0 and np.isnan(x[j]):
+                j -= 1
+            if j < 0:
+                continue
+        else:
+            if np.isnan(x[j]) or int(ts[i] - ts[j]) != step:
+                continue
+        out[i] = x[i] - x[j]
+    return out
+
+
+def detrend_causal(x, window: int, min_samples: int) -> np.ndarray:
+    """滚动单边线性趋势残差；每个原点只拟合 [i-window+1, i]。"""
+    x = _as_float(x)
+    out = np.full(x.shape[0], np.nan)
+    w = max(int(window), 2)
+    for i in range(x.shape[0]):
+        if np.isnan(x[i]):
+            continue
+        start = max(0, i - w + 1)
+        idx = np.arange(start, i + 1, dtype=float)
+        vals = x[start : i + 1]
+        valid = ~np.isnan(vals)
+        if int(valid.sum()) < min_samples:
+            continue
+        # 以当前点为 0，减少大时间戳数值误差；预测值即截距。
+        u = idx[valid] - float(i)
+        y = vals[valid]
+        slope, intercept = np.polyfit(u, y, 1)
+        out[i] = float(x[i] - intercept)
+    return out
+
+
+def apply_transform(x, spec, timestamps=None, native_frequency: str = "1d") -> np.ndarray:
+    """按 TransformSpec 变换；identity/none 明确保留原值。"""
+    x = _as_float(x)
+    kind = spec.transform_type
+    if kind in {"identity", "none"}:
+        return x.copy()
+    if kind in {"diff1", "diff"}:
+        expected = (
+            None
+            if native_frequency in {"1w", "1M"} or spec.extra.get("allow_observation_gap")
+            else 1
+        )
+        return diff1_causal(x, timestamps, expected_step_days=expected)
+    if kind == "log":
+        offset = float(spec.extra.get("offset", 0.0))
+        out = np.full(x.shape[0], np.nan)
+        valid = (~np.isnan(x)) & (x + offset > 0)
+        out[valid] = np.log(x[valid] + offset)
+        return out
+    if kind == "detrend_causal":
+        return detrend_causal(
+            x,
+            window=int(spec.window or 60),
+            min_samples=int(spec.min_samples or 30),
+        )
+    raise ValueError(f"unsupported causal transform: {kind}")
 
 
 # ---------------------------------------------------------------------------
