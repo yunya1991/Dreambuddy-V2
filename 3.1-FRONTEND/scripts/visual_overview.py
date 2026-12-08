@@ -27,6 +27,12 @@ _REPO_ROOT = os.path.normpath(os.path.join(_SCRIPT_DIR, "..", ".."))
 _L1_DIR = os.path.join(_REPO_ROOT, "54-L1架构能力聚合层")
 if _L1_DIR not in sys.path:
     sys.path.insert(0, _L1_DIR)
+# 八维特征层（23 域）：首期八维状态面板投影，torch-free 可独立导入
+_DOMAIN23_DIR = os.path.join(_REPO_ROOT, "23-四层闭环自进化交易架构")
+if _DOMAIN23_DIR not in sys.path:
+    sys.path.insert(0, _DOMAIN23_DIR)
+# 八维物化结果本地缓存（gitignore，不写生产 DB、不入 git、不上云端）
+_EIGHT_DIM_CACHE_DIR = os.path.join(_DOMAIN23_DIR, "data", "materialized")
 
 DB_PATH = os.environ.get("DREAMBUDDY_CORE_DB") or os.path.join(
     _REPO_ROOT, "19-数据访问层", "data", "dreambuddy_core.db"
@@ -942,6 +948,122 @@ def _recommend(visuals, blocks, assets, base, unavailable):
     return items
 
 
+def _feature_layer_source_fingerprint() -> str:
+    """feature_layer 包源码指纹：所有 .py 文件的 mtime_ns+size 哈希。
+
+    任何源码改动（contracts/operators/registry/materializer/projection/panel_source）
+    自动失效缓存，不依赖手动 bump `__version__`——避免改了物化/投影逻辑却命中旧缓存
+    导致前端展示陈旧数据。只读文件元信息，不读源码内容。
+    """
+    import hashlib
+
+    try:
+        import dreambuddy_evolution.feature_layer as fl
+
+        pkg_dir = os.path.dirname(os.path.abspath(fl.__file__))
+    except Exception:
+        return "no_fl"
+    h = hashlib.sha256()
+    try:
+        for name in sorted(os.listdir(pkg_dir)):
+            if not name.endswith(".py"):
+                continue
+            fp = os.path.join(pkg_dir, name)
+            st = os.stat(fp)
+            h.update(f"{name}:{st.st_mtime_ns}:{st.st_size}\n".encode())
+    except OSError:
+        return "err"
+    return h.hexdigest()[:12]
+
+
+def _eight_dim_cache_key(db_path, as_of, symbols) -> str:
+    """缓存键：DB 快照(mtime+size) + as_of + symbols + 注册表定义版本 + feature_layer 源码指纹。
+
+    数据/定义/源码任一变更即失效，防止陈旧缓存向前端输送错误投影。
+    """
+    import hashlib
+
+    st = os.stat(db_path)
+    try:
+        from dreambuddy_evolution.feature_layer import registry as R
+
+        defs_hash = hashlib.sha256("|".join(sorted(R.all_definition_ids())).encode()).hexdigest()[
+            :8
+        ]
+    except Exception:
+        defs_hash = "unknown"
+    src_hash = _feature_layer_source_fingerprint()
+    raw = (
+        f"{st.st_mtime_ns}:{st.st_size}:{as_of}:"
+        f"{','.join(sorted(symbols or []))}:{defs_hash}:{src_hash}"
+    )
+    return hashlib.sha256(raw.encode()).hexdigest()[:16]
+
+
+def _eight_dim_cache_read(key):
+    p = os.path.join(_EIGHT_DIM_CACHE_DIR, f"eight_dim_{key}.json")
+    if not os.path.isfile(p):
+        return None
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def _eight_dim_cache_write(key, payload) -> None:
+    try:
+        os.makedirs(_EIGHT_DIM_CACHE_DIR, exist_ok=True)
+        p = os.path.join(_EIGHT_DIM_CACHE_DIR, f"eight_dim_{key}.json")
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def _build_eight_dim(as_of, symbols):
+    """八维状态面板投影（首期 raw/结构·动态·统计锚与偏离）。
+
+    FAIL-OPEN：异常不影响现有 visuals 面板。结果本地缓存（gitignore），
+    数据/定义变更自动失效；不写生产 DB、不入 git、不上云端。
+    """
+    try:
+        from dreambuddy_evolution.feature_layer.panel_source import panel_db_path
+
+        db = panel_db_path()
+        if not db.exists():
+            return {
+                "available": False,
+                "reason": "panel_db_not_found",
+                "dimensions": [],
+                "matrix": {},
+                "table": {"columns": [], "rows": []},
+                "unavailable": [],
+            }
+        key = _eight_dim_cache_key(db, as_of, symbols)
+        cached = _eight_dim_cache_read(key)
+        if cached is not None:
+            cached["cached"] = True
+            return cached
+        from dreambuddy_evolution.feature_layer.projection import build_eight_dim_payload
+
+        payload = build_eight_dim_payload(db, as_of=as_of, symbols=list(symbols or []))
+        payload["available"] = True
+        payload["cached"] = False
+        _eight_dim_cache_write(key, payload)
+        return payload
+    except Exception as exc:
+        return {
+            "available": False,
+            "reason": f"{type(exc).__name__}: {exc}",
+            "dimensions": [],
+            "matrix": {},
+            "table": {"columns": [], "rows": []},
+            "unavailable": [],
+            "error": traceback.format_exc(limit=2),
+        }
+
+
 def main():
     symbols, base, days, history_periods = _parse_args(sys.argv[1:])
     if not os.path.isfile(DB_PATH):
@@ -1085,6 +1207,10 @@ def main():
     visuals = [item for item in visuals if item.get("id") in main_ids] + [
         item for item in visuals if item.get("id") not in main_ids
     ]
+    # 八维状态面板（首期 raw/锚/偏离；FAIL-OPEN，独立字段不干扰现有 visuals 渲染链）
+    # as_of 传 None：由 feature_layer 取面板库最新观测时间戳（面板数据独立于价格 DB 日期，
+    # 不人为截断；同时缓存键稳定）。价格侧 as_of 可能是日期字符串，不可直接转 int。
+    eight_dim = _build_eight_dim(None, list(series))
     payload = {
         "ok": True,
         "as_of": as_of,
@@ -1092,6 +1218,7 @@ def main():
         "assets": list(series),
         "unavailable": unavailable,
         "visuals": visuals,
+        "eight_dim": eight_dim,
         "lights": lights_payload,
         "base_metrics": {
             "percentile": {

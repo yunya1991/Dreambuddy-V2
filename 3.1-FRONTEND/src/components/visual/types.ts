@@ -249,12 +249,102 @@ export interface VisualOverview {
   assets?: string[];
   unavailable?: { asset: string; reason: string }[];
   visuals?: VisualSpec[];
+  /** 八维状态面板投影（23 域 feature_layer；独立字段，不混入 visuals 列表） */
+  eight_dim?: EightDimPayload | null;
   lights?: LightsPayload | null;
   base_metrics?: BaseMetrics | null;
   recommended?: RecommendItem[];
   degraded?: boolean;
   generated_at?: string;
   error?: string;
+}
+
+// ── 八维状态面板（23 域 feature_layer 投影）：前端只消费，不重算任何统计
+// 契约对齐 feature_layer/projection.py build_eight_dim_payload；字段只带数值与 definition/anchor id，
+// 不带窗口/阈值/公式（展示/训练隔离）。t 为 unix 秒时间戳。
+export type EightDimStatus = 'available' | 'unavailable';
+
+export interface EightDimSeriesPoint {
+  t: number;
+  raw: number | null;
+  anchor: number | null;
+  abs_dev: number | null;
+  dev: number | null;
+  pct: number | null;
+  status: string;
+}
+
+export interface EightDimLatest {
+  t: number;
+  raw: number | null;
+  anchor: number | null;
+  dev: number | null;
+  pct: number | null;
+  status: string;
+}
+
+export interface EightDimAnchorRef {
+  type: string;
+  id: string;
+  feature_definition_id?: string;
+}
+
+export interface EightDimFactor {
+  factor_name: string;
+  feature_definition_id: string | null;
+  anchor: EightDimAnchorRef | null;
+  n: number;
+  status: EightDimStatus | string;
+  unavailable_reason?: string;
+  series: EightDimSeriesPoint[];
+  latest: EightDimLatest | null;
+  available_anchors: EightDimAnchorRef[];
+}
+
+export interface EightDimDimension {
+  dimension: string;
+  label: string;
+  status: EightDimStatus | string;
+  factors: EightDimFactor[];
+}
+
+export interface EightDimMatrix {
+  title: string;
+  rows: string[];
+  row_labels: string[];
+  cols: string[];
+  col_labels: string[];
+  values: (number | null)[][];
+  status: string[];
+  value_unit: string;
+  market_level_proxy?: boolean;
+}
+
+export interface EightDimTable {
+  columns: string[];
+  rows: (string | number | null)[][];
+}
+
+export interface EightDimStateLayer {
+  available: boolean;
+  reason: string;
+}
+
+export interface EightDimPayload {
+  as_of: number;
+  snapshot_id?: string;
+  asset_scope?: string;
+  symbols?: string[];
+  availability_basis?: string;
+  dimensions: EightDimDimension[];
+  matrix: EightDimMatrix;
+  table: EightDimTable;
+  unavailable: string[];
+  state_layer: EightDimStateLayer;
+  available?: boolean;
+  cached?: boolean;
+  error?: string;
+  reason?: string;
 }
 
 /** 单位 → 展示格式（后端只给原始值，前端只做格式化，不做统计） */
