@@ -297,3 +297,91 @@ def test_title_short_keeps_short_and_truncates_long():
     assert short.endswith("…")
     # 硬截断不得把英文/数字切成半截：省略号前应是中文字符
     assert not short[-2].isascii()
+
+
+def _write_events(path, ids):
+    path.write_text(
+        "\n".join(json.dumps({"event_id": i, "title": f"title-{i}"}) for i in ids) + "\n",
+        encoding="utf-8",
+    )
+
+
+def test_emit_writes_incrementally_and_is_idempotent(tmp_path, monkeypatch):
+    """边打边写：落盘完整；重复运行不重复写（seen 幂等）。"""
+    mod = load_module()
+    events = tmp_path / "events.jsonl"
+    semantic = tmp_path / "semantic.jsonl"
+    _write_events(events, ["e0", "e1", "e2"])
+
+    def fake_to_line(ev, scorer=None, bodies=None):
+        return {"source": "events.jsonl", "trace_id": ev["event_id"]}
+
+    monkeypatch.setattr(mod, "_event_to_line", fake_to_line)
+    emitted, skipped = mod.emit_from_events(
+        events_path=str(events),
+        out_path=str(semantic),
+        scorer=lambda *a, **k: None,
+        bodies_path=str(tmp_path / "no_bodies"),
+    )
+    assert len(emitted) == 3 and skipped == 0
+    assert sum(1 for _ in open(semantic, encoding="utf-8")) == 3
+
+    emitted2, skipped2 = mod.emit_from_events(
+        events_path=str(events),
+        out_path=str(semantic),
+        scorer=lambda *a, **k: None,
+        bodies_path=str(tmp_path / "no_bodies"),
+    )
+    assert len(emitted2) == 0 and skipped2 == 3
+    assert sum(1 for _ in open(semantic, encoding="utf-8")) == 3
+
+
+def test_emit_single_failure_is_isolated(tmp_path, monkeypatch):
+    """单条事件构造失败只跳过该条，不阻塞其余事件落盘。"""
+    mod = load_module()
+    events = tmp_path / "events.jsonl"
+    semantic = tmp_path / "semantic.jsonl"
+    _write_events(events, ["e0", "e1", "e2"])
+
+    def fake_to_line(ev, scorer=None, bodies=None):
+        if ev["event_id"] == "e1":
+            raise RuntimeError("boom")
+        return {"source": "events.jsonl", "trace_id": ev["event_id"]}
+
+    monkeypatch.setattr(mod, "_event_to_line", fake_to_line)
+    emitted, skipped = mod.emit_from_events(
+        events_path=str(events),
+        out_path=str(semantic),
+        scorer=lambda *a, **k: None,
+        bodies_path=str(tmp_path / "no_bodies"),
+    )
+    assert len(emitted) == 2 and skipped == 1
+    ids = {json.loads(line)["trace_id"] for line in open(semantic, encoding="utf-8")}
+    assert ids == {"e0", "e2"}
+
+
+def test_emit_resumes_from_partial_write(tmp_path, monkeypatch):
+    """模拟进程中途被杀：已落盘的行下轮被 seen 加载，只补剩余。"""
+    mod = load_module()
+    events = tmp_path / "events.jsonl"
+    semantic = tmp_path / "semantic.jsonl"
+    _write_events(events, ["e0", "e1", "e2"])
+    # 上一轮写入 e0 后进程被杀（仅 e0 落盘）
+    semantic.write_text(
+        json.dumps({"source": "events.jsonl", "trace_id": "e0"}) + "\n", encoding="utf-8"
+    )
+
+    def fake_to_line(ev, scorer=None, bodies=None):
+        return {"source": "events.jsonl", "trace_id": ev["event_id"]}
+
+    monkeypatch.setattr(mod, "_event_to_line", fake_to_line)
+    emitted, skipped = mod.emit_from_events(
+        events_path=str(events),
+        out_path=str(semantic),
+        scorer=lambda *a, **k: None,
+        bodies_path=str(tmp_path / "no_bodies"),
+    )
+    assert len(emitted) == 2  # 只补 e1/e2
+    assert skipped == 1  # e0 已存在
+    ids = {json.loads(line)["trace_id"] for line in open(semantic, encoding="utf-8")}
+    assert ids == {"e0", "e1", "e2"}

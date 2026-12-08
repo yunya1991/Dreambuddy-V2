@@ -56,6 +56,10 @@ OUT_PATH = os.path.join(_SYS_DIR, "semantic_events.jsonl")
 HOT_NEWS_PATH = os.path.join(_SYS_DIR, "hot_news.json")
 STATE_PATH = os.path.join(_SYS_DIR, ".semantic_events_state.json")
 EVENTS_PATH = os.path.join(_REPO, "18-数据获取中心", "data_center", "events", "events.jsonl")
+# emit 边打边写盘：每 N 条 flush 一次。进程被杀/超时退出时已打分行已持久化，
+# 下一轮 seen 加载它们，补打量逐步收敛。修复 2026-12-06 hot_news 冻结 10.5h 事故
+# （旧实现攒内存最后一次性写，跑不完→写不进→永久阻塞）。
+EMIT_FLUSH_EVERY = 50
 # P1-A：中文财经正文外置存储（事件 body_ref → bodies.jsonl#<id>）
 BODIES_PATH = os.path.join(_REPO, "18-数据获取中心", "data_center", "events", "bodies.jsonl")
 SENTIMENT_ENGINE_PATH = os.path.join(_REPO, "9-基本面分析", "engines", "sentiment_engine.py")
@@ -1107,25 +1111,43 @@ def emit_from_events(events_path=None, out_path=None, scorer=None, bodies_path=N
                     seen.add(row["trace_id"])
 
     emitted, skipped = [], 0
-    with open(events_path, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                ev = json.loads(line)
-            except Exception:
-                continue
-            if ev.get("event_id") in seen:
-                skipped += 1
-                continue
-            emitted.append(_event_to_line(ev, scorer, bodies))
-            seen.add(ev.get("event_id"))
-
-    if emitted:
-        with open(out_path, "a", encoding="utf-8") as f:
-            for e in emitted:
-                f.write(json.dumps(e, ensure_ascii=False) + "\n")
+    # 边打边写盘（append）：每 EMIT_FLUSH_EVERY 条 flush，进程被杀/超时时已打分行
+    # 已持久化，下一轮 seen 会加载它们，补打量逐步收敛（不再攒内存最后一次性写）。
+    out_f = open(out_path, "a", encoding="utf-8")
+    pending = 0
+    try:
+        with open(events_path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except Exception:
+                    continue
+                if ev.get("event_id") in seen:
+                    skipped += 1
+                    continue
+                # 单条异常隔离：一条事件打分/构造失败只跳过该条，不阻塞整轮补打
+                try:
+                    e = _event_to_line(ev, scorer, bodies)
+                except Exception as exc:  # noqa: BLE001
+                    skipped += 1
+                    print(
+                        f"[WARN] emit 跳过 event_id={ev.get('event_id')}: "
+                        f"{type(exc).__name__}: {exc}"
+                    )
+                    continue
+                emitted.append(e)
+                seen.add(ev.get("event_id"))
+                out_f.write(json.dumps(e, ensure_ascii=False) + "\n")
+                pending += 1
+                if pending >= EMIT_FLUSH_EVERY:
+                    out_f.flush()
+                    pending = 0
+        out_f.flush()
+    finally:
+        out_f.close()
     return emitted, skipped
 
 
