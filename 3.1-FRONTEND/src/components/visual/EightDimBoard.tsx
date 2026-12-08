@@ -220,6 +220,192 @@ function FactorCard({ factor }: { factor: EightDimFactor }) {
   );
 }
 
+// 维度图（SPEC ⓪）：一维一张、图内多因子彩色折线；颜色编码图内因子，不编码维度/涨跌。
+const DIM_COLORS = [
+  '#60a5fa',
+  '#34d399',
+  '#fbbf24',
+  '#f472b6',
+  '#a78bfa',
+  '#22d3ee',
+  '#fb923c',
+  '#cbd5e1',
+];
+
+interface DimensionChartProps {
+  dimension: EightDimDimension;
+  compact?: boolean;
+  onExpand?: () => void;
+}
+
+export function DimensionChart({ dimension, compact = false, onExpand }: DimensionChartProps) {  const available = dimension.factors.filter(
+    (f) => f.status === 'available' && (f.series?.length ?? 0) > 0,
+  );
+  const [hidden, setHidden] = useState<string[]>([]);
+  const [showAnchor, setShowAnchor] = useState(false);
+
+  const colorOf = (name: string) => {
+    const idx = available.findIndex((f) => f.factor_name === name);
+    return DIM_COLORS[(idx >= 0 ? idx : 0) % DIM_COLORS.length];
+  };
+
+  const visible = available.filter((f) => !hidden.includes(f.factor_name));
+
+  const data = useMemo(() => {
+    const map = new Map<number, Record<string, number | null>>();
+    for (const f of visible) {
+      for (const p of f.series) {
+        const row = map.get(p.t) ?? { t: p.t };
+        row[f.factor_name] = p.raw;
+        if (showAnchor) row[`${f.factor_name}__anchor`] = p.anchor;
+        map.set(p.t, row);
+      }
+    }
+    return [...map.values()].sort((a, b) => Number(a.t) - Number(b.t));
+  }, [visible, showAnchor]);
+
+  const toggle = (name: string) =>
+    setHidden((prev) => (prev.includes(name) ? prev.filter((n) => n !== name) : [...prev, name]));
+
+  return (
+    <section className="min-w-0 rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+      <header className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={onExpand}
+          disabled={!onExpand}
+          className={`min-w-0 text-left ${onExpand ? 'hover:opacity-80' : 'cursor-default'}`}
+        >
+          <h3 className="truncate text-[12px] font-medium text-slate-200">
+            <span className="mr-1.5 font-mono text-indigo-300">{dimension.dimension}</span>
+            {dimension.label}
+          </h3>
+          <p className="text-[9.5px] text-slate-500">
+            {available.length}/{dimension.factors.length} 因子可用 · raw
+            {showAnchor ? ' + 主锚' : ''}
+            {compact ? ' · 点击展开' : ''}
+          </p>
+        </button>
+        <div className="flex items-center gap-2">
+          {!compact && (
+            <label className="flex cursor-pointer items-center gap-1 text-[9.5px] text-slate-500">
+              <input
+                type="checkbox"
+                checked={showAnchor}
+                onChange={(e) => setShowAnchor(e.target.checked)}
+                className="h-3 w-3 accent-indigo-500"
+              />
+              主锚虚线
+            </label>
+          )}
+          <span
+            className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] ${statusChip(dimension.status)}`}
+          >
+            {dimension.status}
+          </span>
+        </div>
+      </header>
+
+      {available.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-slate-800 bg-slate-950/30 px-3 py-5 text-center text-[11px] text-slate-500">
+          {dimension.dimension} 全部因子不可用（样本不足或无数据）— 不补造
+        </div>
+      ) : (
+        <>
+          <div className={`flex flex-wrap items-center gap-1 ${compact ? 'mb-1' : 'mb-2'}`}>
+            {dimension.factors.map((f) => {
+              const ok = f.status === 'available' && (f.series?.length ?? 0) > 0;
+              const on = ok && !hidden.includes(f.factor_name);
+              return (
+                <button
+                  key={f.factor_name}
+                  type="button"
+                  disabled={!ok}
+                  aria-pressed={on}
+                  onClick={() => ok && toggle(f.factor_name)}
+                  title={ok ? '点击显隐' : f.unavailable_reason || '不可用'}
+                  className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9px] ${
+                    ok
+                      ? 'border-slate-800 bg-slate-900/60 hover:border-slate-700'
+                      : 'cursor-not-allowed border-slate-800/60 bg-slate-950/40'
+                  }`}
+                >
+                  <span
+                    className="inline-block h-2 w-2 rounded-full"
+                    style={{
+                      backgroundColor: ok ? colorOf(f.factor_name) : '#475569',
+                      opacity: on ? 1 : 0.3,
+                    }}
+                  />
+                  <span className={on ? 'text-slate-300' : 'text-slate-600'}>{f.factor_name}</span>
+                </button>
+              );
+            })}
+          </div>
+          <ResponsiveContainer width="100%" height={compact ? 150 : 280}>
+            <ComposedChart data={data} margin={{ top: 6, right: 10, bottom: 0, left: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+              <XAxis
+                dataKey="t"
+                type="number"
+                scale="time"
+                domain={['dataMin', 'dataMax']}
+                tickFormatter={(t) => fmtTs(Number(t))}
+                tick={{ fontSize: 9, fill: '#64748b' }}
+                minTickGap={48}
+              />
+              <YAxis
+                tick={{ fontSize: 9, fill: '#64748b' }}
+                width={56}
+                domain={['auto', 'auto']}
+                tickFormatter={(v) => Number(v).toFixed(2)}
+              />
+              <Tooltip
+                contentStyle={TOOLTIP_STYLE}
+                labelStyle={{ color: '#94a3b8' }}
+                labelFormatter={(t) => fmtDate(Number(t))}
+              />
+              {visible.map((f) => (
+                <Line
+                  key={f.factor_name}
+                  type="monotone"
+                  dataKey={f.factor_name}
+                  name={f.factor_name}
+                  stroke={colorOf(f.factor_name)}
+                  strokeWidth={1.3}
+                  dot={false}
+                  connectNulls={false}
+                  isAnimationActive={false}
+                />
+              ))}
+              {showAnchor &&
+                visible.map((f) => (
+                  <Line
+                    key={`${f.factor_name}-anchor`}
+                    type="monotone"
+                    dataKey={`${f.factor_name}__anchor`}
+                    name={`${f.factor_name} · 锚`}
+                    stroke={colorOf(f.factor_name)}
+                    strokeDasharray="4 3"
+                    strokeWidth={1}
+                    dot={false}
+                    connectNulls={false}
+                    isAnimationActive={false}
+                  />
+                ))}
+            </ComposedChart>
+          </ResponsiveContainer>
+          {!compact && (
+            <p className="mt-1 text-[9.5px] text-slate-600">
+              颜色仅区分图内因子，不编码维度/涨跌；归一化/MA/BOLL 形态需后端物化，前端不重算。
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 function MatrixHeatmap({ matrix }: { matrix: EightDimMatrix }) {
   const colLabels = matrix.col_labels.length ? matrix.col_labels : matrix.cols;
   return (
@@ -285,6 +471,7 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [active, setActive] = useState<string>('');
+  const [view, setView] = useState<'single' | 'grid'>('single');
 
   useEffect(() => {
     let alive = true;
@@ -372,57 +559,91 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
 
       {eight && available && (
         <>
-          {/* 维度选择 */}
-          <nav className="flex flex-wrap items-center gap-1.5">
-            {eight.dimensions.map((d) => {
-              const on = d.dimension === active;
-              const nAvail = d.factors.filter((f) => f.status === 'available').length;
-              return (
-                <button
-                  key={d.dimension}
-                  type="button"
-                  onClick={() => setActive(d.dimension)}
-                  className={`rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
-                    on
-                      ? 'border-indigo-500/55 bg-indigo-500/10'
-                      : 'border-slate-800 bg-slate-900/40 hover:border-slate-700'
-                  }`}
-                >
-                  <span
-                    className={`flex items-center gap-1.5 text-[11px] font-semibold ${
-                      on ? 'text-indigo-200' : 'text-slate-300'
+          {/* 维度选择 + 视图切换 */}
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <nav className="flex flex-wrap items-center gap-1.5">
+              {eight.dimensions.map((d) => {
+                const on = d.dimension === active;
+                const nAvail = d.factors.filter((f) => f.status === 'available').length;
+                return (
+                  <button
+                    key={d.dimension}
+                    type="button"
+                    onClick={() => setActive(d.dimension)}
+                    className={`rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                      on
+                        ? 'border-indigo-500/55 bg-indigo-500/10'
+                        : 'border-slate-800 bg-slate-900/40 hover:border-slate-700'
                     }`}
                   >
-                    <span className="font-mono">{d.dimension}</span>
-                    <span className="text-slate-400">{d.label}</span>
                     <span
-                      className={`ml-0.5 inline-block h-1.5 w-1.5 rounded-full ${
-                        d.status === 'available' ? 'bg-emerald-400' : 'bg-slate-600'
+                      className={`flex items-center gap-1.5 text-[11px] font-semibold ${
+                        on ? 'text-indigo-200' : 'text-slate-300'
                       }`}
-                    />
-                    <span className="font-mono text-[9px] text-slate-600">
-                      {nAvail}/{d.factors.length}
+                    >
+                      <span className="font-mono">{d.dimension}</span>
+                      <span className="text-slate-400">{d.label}</span>
+                      <span
+                        className={`ml-0.5 inline-block h-1.5 w-1.5 rounded-full ${
+                          d.status === 'available' ? 'bg-emerald-400' : 'bg-slate-600'
+                        }`}
+                      />
+                      <span className="font-mono text-[9px] text-slate-600">
+                        {nAvail}/{d.factors.length}
+                      </span>
                     </span>
-                  </span>
+                  </button>
+                );
+              })}
+            </nav>
+            <div className="flex items-center gap-1">
+              {(['single', 'grid'] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => setView(v)}
+                  className={`rounded-lg border px-2 py-1 text-[10px] transition-colors ${
+                    view === v
+                      ? 'border-indigo-500/55 bg-indigo-500/10 text-indigo-200'
+                      : 'border-slate-800 bg-slate-900/40 text-slate-500 hover:border-slate-700'
+                  }`}
+                >
+                  {v === 'single' ? '单图' : '网格平铺'}
                 </button>
-              );
-            })}
-          </nav>
+              ))}
+            </div>
+          </div>
 
-          {/* 维度详情 */}
-          {activeDim ? (
+          {/* 维度图（SPEC ⓪）：一维一张，单图 / 网格平铺 */}
+          {view === 'grid' ? (
+            <div className="grid gap-3 md:grid-cols-2">
+              {eight.dimensions.map((d) => (
+                <DimensionChart
+                  key={d.dimension}
+                  dimension={d}
+                  compact
+                  onExpand={() => {
+                    setActive(d.dimension);
+                    setView('single');
+                  }}
+                />
+              ))}
+            </div>
+          ) : activeDim ? (
             activeDim.status === 'unavailable' ? (
               <V3Empty
                 title={`${activeDim.dimension} ${activeDim.label} 暂不可用`}
-                description={
-                  unavailableNote || '样本不足或无数据，不计算锚点偏离，不补造。'
-                }
+                description={unavailableNote || '样本不足或无数据，不计算锚点偏离，不补造。'}
               />
             ) : (
-              <div className="grid gap-3 lg:grid-cols-2">
-                {activeDim.factors.map((f) => (
-                  <FactorCard key={f.factor_name} factor={f} />
-                ))}
+              <div className="space-y-3">
+                <DimensionChart dimension={activeDim} />
+                {/* 逐因子细看：主锚 / 偏离（SPEC ④⑤ 的只读补充） */}
+                <div className="grid gap-3 lg:grid-cols-2">
+                  {activeDim.factors.map((f) => (
+                    <FactorCard key={f.factor_name} factor={f} />
+                  ))}
+                </div>
               </div>
             )
           ) : null}
