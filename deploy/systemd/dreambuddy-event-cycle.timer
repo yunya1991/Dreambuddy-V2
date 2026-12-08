@@ -1,0 +1,10 @@
+[Unit]
+Description=Dreambuddy event-cycle nightly timer (05:40 Asia/Shanghai)
+
+[Timer]
+OnCalendar=*-*-* 05:40:00
+Persistent=true
+Unit=dreambuddy-event-cycle.service
+
+[Install]
+WantedBy=timers.target

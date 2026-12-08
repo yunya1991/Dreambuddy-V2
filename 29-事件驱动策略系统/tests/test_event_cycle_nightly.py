@@ -63,3 +63,19 @@ def test_nightly_pipeline_stops_at_first_failure(tmp_path):
     payload = json.loads(report.read_text(encoding="utf-8"))
     assert payload["steps"][-1]["stderr"] == "boom"
     assert payload["steps"][-1]["exit_code"] == 1
+
+
+def test_event_cycle_systemd_units_run_nightly_as_luke():
+    root = Path(__file__).resolve().parents[2]
+    service = (root / "deploy/systemd/dreambuddy-event-cycle.service").read_text(encoding="utf-8")
+    timer = (root / "deploy/systemd/dreambuddy-event-cycle.timer").read_text(encoding="utf-8")
+
+    assert "Type=oneshot" in service
+    assert "User=luke" in service
+    assert "Group=luke" in service
+    assert "WorkingDirectory=/home/luke/dreambuddy/29-事件驱动策略系统" in service
+    assert "run_event_cycle_nightly.py" in service
+    assert "OnCalendar=*-*-* 05:40:00" in timer
+    assert "Persistent=true" in timer
+    assert "Unit=dreambuddy-event-cycle.service" in timer
+    assert "WantedBy=timers.target" in timer

@@ -1,0 +1,17 @@
+[Unit]
+Description=Dreambuddy event-cycle nightly read-only forecast pipeline (29 domain)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=luke
+Group=luke
+WorkingDirectory=/home/luke/dreambuddy/29-事件驱动策略系统
+Environment="HOME=/home/luke"
+Environment="DAL_DB_PATH=/home/luke/dreambuddy/19-数据访问层/data/dreambuddy_core.db"
+ExecStart=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/29-事件驱动策略系统/scripts/run_event_cycle_nightly.py
+TimeoutStartSec=5400
+Nice=10
+IOSchedulingClass=idle
+StandardOutput=append:/home/luke/logs/datacenter/event-cycle-nightly.log
+StandardError=append:/home/luke/logs/datacenter/event-cycle-nightly.err.log
