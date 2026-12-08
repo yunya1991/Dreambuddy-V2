@@ -24,10 +24,10 @@ async function runOverview(symbols: string[], history: number): Promise<any> {
   if (symbols.length > 0) args.push('--symbols', symbols.join(','));
   if (history > 0) args.push('--history', String(history));
   const pythonBin = process.env.COGNITIVE_PYTHON || process.env.PYTHON || 'python3';
-  // 影带回放需要逐期重跑 D-E19（约 +1.6s/期），仅显式请求时放宽超时；默认仍 25s
+  // 影带回放需要逐期重跑 D-E19（约 +1.6s/期）；云端冷启动实测约 32s，默认统一放宽到 60s
   const { stdout } = await execFileAsync(pythonBin, args, {
     maxBuffer: 20 * 1024 * 1024,
-    timeout: history > 0 ? 60000 : 25000,
+    timeout: 60000,
   });
   const lines = stdout.trim().split('\n').filter((l: string) => l.trim().startsWith('{'));
   return JSON.parse(lines[lines.length - 1] || '{}');
