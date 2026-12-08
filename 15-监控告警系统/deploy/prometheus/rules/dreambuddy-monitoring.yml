@@ -422,6 +422,49 @@ groups:
           summary: "平仓/减仓执行失败，持仓风险持续暴露"
           runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#132-23-交易链路信号环节全景n0n15"
 
+  # P1-A 观察期护栏（2026-12-08 Quantum 量能门槛 Q 1.5→1.2）：source 解锁率 / 仓位档位上移 / 解锁静默
+  - name: ripple
+    rules:
+      - alert: RippleSourceRatioHigh
+        expr: dreambuddy_ripple_source_ratio_1h > 0.10 and dreambuddy_ripple_events_1h >= 20
+        for: 60m
+        labels:
+          severity: P2
+          channel: alert
+        annotations:
+          summary: "ripple source 占比 >10%（P1-A 门槛可能过松或数据异常）"
+          runbook_url: "23-四层闭环自进化交易架构/docs/CHANGELOG.md"
+
+      - alert: RippleTierElevatedHigh
+        expr: (dreambuddy_ripple_tier_1h{tier="standard"} + dreambuddy_ripple_tier_1h{tier="trend"}) / clamp_min(dreambuddy_ripple_events_1h, 1) > 0.30 and dreambuddy_ripple_events_1h >= 20
+        for: 60m
+        labels:
+          severity: P2
+          channel: alert
+        annotations:
+          summary: "ripple standard/trend 档位占比 >30%，实盘仓位放大异常"
+          runbook_url: "23-四层闭环自进化交易架构/docs/CHANGELOG.md"
+
+      - alert: RippleSourceSilent
+        expr: max_over_time(dreambuddy_ripple_source_1h[48h]) == 0 and dreambuddy_ripple_events_1h >= 20
+        for: 30m
+        labels:
+          severity: P2
+          channel: alert
+        annotations:
+          summary: "连续 48h 有样本但无 ripple source（P1-B 解锁失效）"
+          runbook_url: "23-四层闭环自进化交易架构/docs/CHANGELOG.md"
+
+      - alert: RippleDirMismatchUnexpected
+        expr: dreambuddy_ripple_dir_mismatch_1h > 0 and dreambuddy_ripple_events_1h >= 20
+        for: 30m
+        labels:
+          severity: P2
+          channel: alert
+        annotations:
+          summary: "strict 模式下出现 dir_mismatch_penalty>0，疑似 soft 模式被意外启用"
+          runbook_url: "23-四层闭环自进化交易架构/docs/CHANGELOG.md"
+
   # 23 独立执行链 + 22 公共执行（2026-11-18，见 15 TD §13.8）
   - name: execution
     rules:

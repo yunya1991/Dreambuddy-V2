@@ -91,6 +91,59 @@ def test_signal_calibration_metrics(tmp_path: Path) -> None:
     assert 'dreambuddy_ripple_vol_threshold{symbol="BTC"} 1.93' in text
 
 
+def test_ripple_source_and_tier_metrics(tmp_path: Path) -> None:
+    """P1-A（Q 1.5→1.2）观察期护栏：source 解锁率 / tier 分布 / 方向错配折扣计数。"""
+    runtime = tmp_path / "23-四层闭环自进化交易架构/runtime"
+    runtime.mkdir(parents=True)
+    ts = _now_iso()
+    rows = [
+        {
+            "ts": ts,
+            "stage": "N9",
+            "symbol": "BTC-USDT-SWAP",
+            "data": {"ri": 0.62, "tier": "standard", "ripple_is_source": True},
+        },
+        {
+            "ts": ts,
+            "stage": "N9",
+            "symbol": "ETH-USDT-SWAP",
+            "data": {"ri": 0.5, "tier": "probe", "ripple_is_source": False},
+        },
+        {
+            "ts": ts,
+            "stage": "N9",
+            "symbol": "SOL-USDT-SWAP",
+            "data": {
+                "ri": 0.71,
+                "tier": "trend",
+                "ripple_is_source": True,
+                "dir_mismatch_penalty": True,
+            },
+        },
+        {
+            "ts": ts,
+            "stage": "N9",
+            "symbol": "XRP-USDT-SWAP",
+            "data": {"ri": 0.42, "tier": "none", "ripple_is_source": False},
+        },
+    ]
+    (runtime / "chain_events-20261208.jsonl").write_text(
+        "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8"
+    )
+
+    collector = Collector(tmp_path, BASE / "config/monitoring.yaml", BASE / "config/domains.yaml")
+    text = "\n".join(collector.signal_calibration_metrics())
+
+    assert "dreambuddy_ripple_events_1h 4" in text
+    assert "dreambuddy_ripple_source_1h 2" in text
+    assert "dreambuddy_ripple_source_ratio_1h 0.5" in text
+    assert "dreambuddy_ripple_dir_mismatch_1h 1" in text
+    assert 'dreambuddy_ripple_tier_1h{tier="standard"} 1' in text
+    assert 'dreambuddy_ripple_tier_1h{tier="probe"} 1' in text
+    assert 'dreambuddy_ripple_tier_1h{tier="trend"} 1' in text
+    assert 'dreambuddy_ripple_tier_1h{tier="none"} 1' in text
+
+
 def test_reflexivity_observability_metrics(tmp_path: Path) -> None:
     """N2 反射性分项 → r_reflexivity / distinct_24h / sentiment / spread / liq_term 指标。"""
     runtime = tmp_path / "23-四层闭环自进化交易架构/runtime"

@@ -339,6 +339,13 @@ signals:
   # 语义状态（primary_contradiction / cross_validation）时效窗口：
   # 超过窗口的旧决策不再参与"当前态"指标，避免 cv_degraded_mode 等告警永不恢复。
   state_window_seconds: 43200
+  # P1-A 观察期护栏（2026-12-08 Quantum 量能门槛 Q 1.5→1.2，线上 drop-in 15-ripple-quantum-vol.conf）
+  ripple:
+    source_ratio_high: 0.10  # 设计预期约 5%；1h source 占比超 10% 视为门槛过松或数据异常
+    tier_elevated_high: 0.30  # standard+trend 合计占比超 30% 视为仓位档位异常上移（真实资金放大）
+    min_events_1h: 20  # 语义比率守卫：1h N9 样本不足不判定，避免无样本误报
+    silent_hours: 48  # 连续无 source 时长（有样本时）→ P1-B 解锁失效
+    dir_mismatch_max: 0  # strict 模式下应为 0；>0 说明 soft 模式被意外打开
   # 主神经网络链（TD §14，M0–M14）。strategic_total 告警三条件之一：
   # bridge 开关 + 40 产物新鲜 + shadow 未解除，缺一不告警。
   main_nn:

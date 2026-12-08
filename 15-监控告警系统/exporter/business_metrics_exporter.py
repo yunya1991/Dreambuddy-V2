@@ -1139,6 +1139,9 @@ class Collector:
         latest_threshold: float | None = None
         ri_neutral = ess_empty = refl_ok = 0
         refl_max = 0.0
+        # P1-A 观察期护栏：ripple source 解锁率 / tier 分布 / 方向错配折扣
+        ripple_evt = ripple_src = ripple_dm = 0
+        ripple_tiers: dict[str, int] = {"none": 0, "probe": 0, "standard": 0, "trend": 0}
         latest_ri: dict[str, float] = {}
         latest_thr: dict[str, float] = {}
         latest_refl: dict[str, float] = {}
@@ -1229,6 +1232,15 @@ class Collector:
                     ess_empty += 1
                 if data.get("reflection_eligible"):
                     refl_ok += 1
+                # P1-A 观察期护栏（只读旁路，FAIL-OPEN）
+                ripple_evt += 1
+                if data.get("ripple_is_source"):
+                    ripple_src += 1
+                if data.get("dir_mismatch_penalty"):
+                    ripple_dm += 1
+                _tier = str(data.get("tier") or "")
+                if _tier in ripple_tiers:
+                    ripple_tiers[_tier] += 1
 
         # 口径隔离：只保留与最新样本同公式的 N2 记录
         #   1) 切换前 legacy 样本污染 distinct，会掩盖当前公式的真实恒定（假阴性）
@@ -1265,7 +1277,16 @@ class Collector:
             _metric("ess_direction_empty_1h", ess_empty),
             _metric("reflection_eligible_1h", refl_ok),
             _metric("reflection_ri_max", round(refl_max, 4)),
+            _metric("ripple_events_1h", ripple_evt),
+            _metric("ripple_source_1h", ripple_src),
+            _metric(
+                "ripple_source_ratio_1h",
+                round(ripple_src / ripple_evt, 4) if ripple_evt else 0.0,
+            ),
+            _metric("ripple_dir_mismatch_1h", ripple_dm),
         ]
+        for _tier, _cnt in ripple_tiers.items():
+            out.append(_metric("ripple_tier_1h", _cnt, tier=_tier))
         # F10 auto 模式可观测（2026-12-02 新增）
         if mode_effective:
             out.append(_metric("dstar_wait_mode_effective", 1, mode=mode_effective))
