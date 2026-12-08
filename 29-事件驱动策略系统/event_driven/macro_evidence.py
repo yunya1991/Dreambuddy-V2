@@ -135,28 +135,32 @@ def _yes_probability(
     优先 Yes outcome 的 mid；只有 No 时用 1 - mid(No)。mid = (bid+ask)/2。
     """
     as_of_iso = as_of.astimezone(timezone.utc).isoformat()
-    rows = conn.execute(
-        "SELECT o.label, q.bid, q.ask, q.received_at "
-        "FROM pm_outcome_quotes q JOIN pm_outcomes o ON o.outcome_uid = q.outcome_uid "
-        "WHERE q.market_uid = ? AND q.received_at <= ? "
-        "ORDER BY q.received_at DESC",
-        (market_uid, as_of_iso),
+    # pm_outcomes 按市场版本保留重复 outcome；直接 join 会把每段报价历史放大数千倍。
+    outcomes = conn.execute(
+        "SELECT DISTINCT outcome_uid, label FROM pm_outcomes WHERE market_uid = ?",
+        (market_uid,),
     ).fetchall()
     yes_mid: float | None = None
     no_mid: float | None = None
     latest: str | None = None
-    for label, bid, ask, received_at in rows:
-        if latest is None:
-            latest = received_at
-        mid_bid, mid_ask = _to_float(bid), _to_float(ask)
-        if mid_bid is None or mid_ask is None:
-            continue
-        mid = (mid_bid + mid_ask) / 2.0
-        if label == "Yes" and yes_mid is None:
-            yes_mid = mid
-        elif label == "No" and no_mid is None:
-            no_mid = mid
-        if yes_mid is not None and no_mid is not None:
+    for outcome_uid, label in outcomes:
+        rows = conn.execute(
+            "SELECT bid, ask, received_at FROM pm_outcome_quotes "
+            "WHERE outcome_uid = ? AND market_uid = ? AND received_at <= ? "
+            "ORDER BY received_at DESC",
+            (outcome_uid, market_uid, as_of_iso),
+        )
+        for bid, ask, received_at in rows:
+            if latest is None or received_at > latest:
+                latest = received_at
+            mid_bid, mid_ask = _to_float(bid), _to_float(ask)
+            if mid_bid is None or mid_ask is None:
+                continue
+            mid = (mid_bid + mid_ask) / 2.0
+            if label == "Yes":
+                yes_mid = mid
+            elif label == "No":
+                no_mid = mid
             break
     if yes_mid is not None:
         return yes_mid, latest

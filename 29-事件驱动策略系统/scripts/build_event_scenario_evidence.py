@@ -52,6 +52,7 @@ def build_evidence_rows(
 ) -> list[dict[str, Any]]:
     """从 cycle forecasts 生成证据行列表（纯函数，便于单测）。"""
     rows: list[dict[str, Any]] = []
+    cache: dict[tuple[str, str], tuple[dict[str, float] | None, str | None, list[str]]] = {}
     for forecast in cycle.get("forecasts") or []:
         if not isinstance(forecast, dict):
             continue
@@ -71,35 +72,44 @@ def build_evidence_rows(
         if not case_id:
             continue
 
-        probabilities: dict[str, float] | None = None
-        source: str | None = None
-        degraded: list[str] = []
+        cache_key = (str(event_type), str(release_at_str))
+        if cache_key in cache:
+            probabilities, source, degraded = cache[cache_key]
+        else:
+            probabilities: dict[str, float] | None = None
+            source: str | None = None
+            degraded: list[str] = []
 
-        if event_type == "fomc":
-            live = macro_evidence.load_fomc_live_scenario(conn, release_at=release_at, as_of=as_of)
-            if live:
-                probabilities = live["scenario_probabilities"]
-                source = live["source"]
-                degraded = list(live.get("degraded") or [])
-            else:
-                fedwatch = macro_evidence.load_fedwatch(conn, as_of)
-                if fedwatch:
-                    probabilities = macro_evidence.fedwatch_to_scenario(fedwatch)
-                    source = "fedwatch"
-                    degraded = ["pm_live_unavailable_used_fedwatch"]
-        else:  # cpi / nfp
-            consensus, _metric, _ts = macro_evidence.load_consensus(conn, event_type, release_at)
-            live = macro_evidence.load_macro_live_scenario(
-                conn,
-                event_type=event_type,
-                release_at=release_at,
-                consensus=consensus,
-                as_of=as_of,
-            )
-            if live:
-                probabilities = live["scenario_probabilities"]
-                source = live["source"]
-                degraded = list(live.get("degraded") or [])
+            if event_type == "fomc":
+                live = macro_evidence.load_fomc_live_scenario(
+                    conn, release_at=release_at, as_of=as_of
+                )
+                if live:
+                    probabilities = live["scenario_probabilities"]
+                    source = live["source"]
+                    degraded = list(live.get("degraded") or [])
+                else:
+                    fedwatch = macro_evidence.load_fedwatch(conn, as_of)
+                    if fedwatch:
+                        probabilities = macro_evidence.fedwatch_to_scenario(fedwatch)
+                        source = "fedwatch"
+                        degraded = ["pm_live_unavailable_used_fedwatch"]
+            else:  # cpi / nfp
+                consensus, _metric, _ts = macro_evidence.load_consensus(
+                    conn, event_type, release_at
+                )
+                live = macro_evidence.load_macro_live_scenario(
+                    conn,
+                    event_type=event_type,
+                    release_at=release_at,
+                    consensus=consensus,
+                    as_of=as_of,
+                )
+                if live:
+                    probabilities = live["scenario_probabilities"]
+                    source = live["source"]
+                    degraded = list(live.get("degraded") or [])
+            cache[cache_key] = (probabilities, source, degraded)
 
         if not probabilities or not source:
             continue  # 缺真实输入 → 缺席，不伪造

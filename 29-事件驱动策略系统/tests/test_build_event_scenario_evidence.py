@@ -246,3 +246,26 @@ def test_build_writes_evidence_file(tmp_path):
     payload = json.loads(out_file.read_text())
     assert payload["schema_version"] == "event_scenario_evidence.v1"
     assert isinstance(payload["evidence"], list) and len(payload["evidence"]) == 1
+
+
+def test_same_event_across_buckets_reuses_pm_lookup(monkeypatch):
+    calls = 0
+
+    def fake_live(_conn, *, release_at, as_of):
+        nonlocal calls
+        calls += 1
+        return {
+            "scenario_probabilities": {"above": 0.2, "in_line": 0.7, "below": 0.1},
+            "source": "prediction_market",
+            "degraded": [],
+        }
+
+    monkeypatch.setattr(mod.macro_evidence, "load_fomc_live_scenario", fake_live)
+    first = _fcast("evt-a", "fomc", "2026-12-09T19:00:00+00:00")
+    second = _fcast("evt-b", "fomc", "2026-12-09T19:00:00+00:00")
+    second["target"]["bucket"] = "crypto_l1l2"
+
+    rows = mod.build_evidence_rows(_targets([first, second]), object(), AS_OF)
+
+    assert calls == 1
+    assert [row["event_id"] for row in rows] == ["evt-a", "evt-b"]

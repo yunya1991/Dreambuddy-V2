@@ -21,7 +21,7 @@ from event_driven import macro_evidence as me
 UTC = timezone.utc
 
 
-def _ro_conn(tmp_path, schema: str, rows: list[tuple]):
+def _ro_conn(tmp_path, schema: str, rows: list[tuple], seed=None):
     db = tmp_path / "evidence.db"
     conn = sqlite3.connect(str(db))
     conn.executescript(schema)
@@ -29,6 +29,8 @@ def _ro_conn(tmp_path, schema: str, rows: list[tuple]):
         "INSERT INTO mm_metrics (source, sub_category, metric_name, metric_value, timestamp) VALUES (?,?,?,?,?)",
         rows,
     )
+    if seed is not None:
+        seed(conn)
     conn.commit()
     conn.close()
     return sqlite3.connect(f"file:{db}?mode=ro", uri=True)
@@ -167,6 +169,39 @@ def test_load_fedwatch_empty_returns_none(tmp_path):
 )
 def test_fomc_question_classification(question, expected):
     assert me.fomc_question_to_scenario(question) == expected
+
+
+def test_yes_probability_dedupes_outcomes_before_reading_quotes(tmp_path):
+    schema = MM_SCHEMA + (
+        "CREATE TABLE pm_outcomes (outcome_uid TEXT, market_uid TEXT, label TEXT);"
+        "CREATE TABLE pm_outcome_quotes (outcome_uid TEXT, market_uid TEXT, bid TEXT, ask TEXT, received_at TEXT);"
+    )
+
+    def seed(conn):
+        outcomes = [("yes", "m1", "Yes"), ("no", "m1", "No")]
+        conn.executemany("INSERT INTO pm_outcomes VALUES (?,?,?)", outcomes * 2)
+        conn.executemany(
+            "INSERT INTO pm_outcome_quotes VALUES (?,?,?,?,?)",
+            [
+                ("yes", "m1", "0.8", "0.9", "2026-12-08T19:00:00Z"),
+                ("yes", "m1", "0.7", None, "2026-12-08T17:54:00Z"),
+                ("no", "m1", "0.6", "0.8", "2026-12-08T17:54:00Z"),
+                ("yes", "m1", "0.2", "0.4", "2026-12-08T12:37:00Z"),
+            ],
+        )
+
+    conn = _ro_conn(tmp_path, schema, [], seed=seed)
+    statements: list[str] = []
+    conn.set_trace_callback(statements.append)
+    probability, latest = me._yes_probability(conn, "m1", datetime(2026, 12, 8, 18, tzinfo=UTC))
+    conn.close()
+
+    assert probability == pytest.approx(0.3)
+    assert latest == "2026-12-08T17:54:00Z"
+    quote_reads = [sql for sql in statements if "FROM pm_outcome_quotes" in sql]
+    assert len(quote_reads) == 2
+    assert all("JOIN pm_outcomes" not in sql for sql in quote_reads)
+    assert all("FROM pm_outcome_quotes WHERE outcome_uid = " in sql for sql in quote_reads)
 
 
 def test_fomc_live_scenario_aggregates_yes_quotes_and_normalizes(tmp_path):
