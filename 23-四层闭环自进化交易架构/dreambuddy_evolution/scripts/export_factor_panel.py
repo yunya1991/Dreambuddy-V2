@@ -78,9 +78,10 @@ def export_factor_panel(
     start_ts: int | None = None,
     end_ts: int | None = None,
 ) -> dict:
-    """把白名单 source 的 ``mm_metrics`` 行导出到 ``out_path`` 的 ``factor_panel`` 表。
+    """把白名单 source 的 ``mm_metrics`` 行导出到 ``out_path`` 的 ``mm_metrics`` 表。
 
-    输出表 ``factor_panel(timestamp, sub_category, metric_name, source, metric_value)``，
+    输出表 ``mm_metrics(timestamp, sub_category, metric_name, source, metric_value)``，
+    表名与消费端 ``panel_source`` / A1 审计一致（均读 ``mm_metrics``）；
     主键 ``(timestamp, sub_category, metric_name, source)``；重复执行用
     ``INSERT OR REPLACE`` 幂等覆盖。源库以只读 URI 打开。
 
@@ -101,7 +102,7 @@ def export_factor_panel(
     out.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(out))
     con.execute("""
-        CREATE TABLE IF NOT EXISTS factor_panel (
+        CREATE TABLE IF NOT EXISTS mm_metrics (
             timestamp INTEGER NOT NULL,
             sub_category TEXT NOT NULL,
             metric_name TEXT NOT NULL,
@@ -127,7 +128,7 @@ def export_factor_panel(
 
     rows = ro.execute(query, params).fetchall()
     con.executemany(
-        "INSERT OR REPLACE INTO factor_panel "
+        "INSERT OR REPLACE INTO mm_metrics "
         "(timestamp, sub_category, metric_name, source, metric_value) "
         "VALUES (?,?,?,?,?)",
         [
@@ -136,7 +137,7 @@ def export_factor_panel(
         ],
     )
     con.commit()
-    total = con.execute("SELECT COUNT(*) FROM factor_panel").fetchone()[0]
+    total = con.execute("SELECT COUNT(*) FROM mm_metrics").fetchone()[0]
     con.close()
     ro.close()
     return {"inserted": len(rows), "total": int(total), "sources": len(srcs)}

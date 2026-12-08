@@ -1,0 +1,1004 @@
+{
+  "generated_at": "2026-12-08T15:41:48.983545+00:00",
+  "panel_db": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/23-四层闭环自进化交易架构/data/factor_panel_v1.db",
+  "global_end": "2026-12-08",
+  "params": {
+    "frequency": "1d_eod",
+    "rz_window": 60,
+    "rz_min": 20,
+    "halflife_days": 14.0,
+    "max_age_days": 60.0,
+    "recent_days": 730,
+    "min_span_days": 365,
+    "min_contrib": 2,
+    "min_obs_coverage": 0.5,
+    "min_dim_coverage": 0.8,
+    "min_pass_dims": 5,
+    "polarity": "provisional_all_plus_1"
+  },
+  "a1_verdict": {
+    "pass_strict": true,
+    "aggregated_dims": [
+      "C1",
+      "C3",
+      "C4",
+      "C6",
+      "C8"
+    ],
+    "n_aggregated": 5,
+    "computable_dims": [
+      "C1",
+      "C2",
+      "C3",
+      "C4",
+      "C6",
+      "C7",
+      "C8",
+      "news"
+    ],
+    "n_computable": 8,
+    "required": 5
+  },
+  "dimensions": [
+    {
+      "dimension": "C1",
+      "status": "available",
+      "frequency": "1d_eod",
+      "span_days": 2501,
+      "window_days": 730,
+      "window": {
+        "start": "2024-12-09",
+        "end": "2026-12-08"
+      },
+      "n_factors": 7,
+      "median_contrib_window": 2.0,
+      "coverage_asof_window": 1.0,
+      "coverage_obs_window": 1.0,
+      "std_window": 2.131685,
+      "computable": true,
+      "aggregated": true,
+      "notes": [],
+      "features": {
+        "lvl": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": 1.0,
+          "std_window": 2.131685,
+          "adf": {
+            "stat": -6.5214,
+            "pvalue": 0.0,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": null
+        },
+        "vel": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 2.157202,
+          "adf": {
+            "stat": -11.3679,
+            "pvalue": 0.0,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": 0.5057
+        },
+        "acc": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 3.751587,
+          "adf": {
+            "stat": -12.6045,
+            "pvalue": 0.0,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": 0.2981
+        },
+        "curv": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 0.628352,
+          "adf": {
+            "stat": -31.7418,
+            "pvalue": 0.0,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": 0.0703
+        },
+        "agree": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 0.341996,
+          "adf": {
+            "stat": -11.7648,
+            "pvalue": 0.0,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": -0.0806
+        }
+      },
+      "factors": [
+        {
+          "factor": "etf_total_flow",
+          "sub_category": "etf_flow",
+          "metric": "total_flow",
+          "raw_n": 1123,
+          "first": "2024-01-11",
+          "last": "2026-12-08",
+          "z_nonnull": 1023
+        },
+        {
+          "factor": "funding_rate",
+          "sub_category": "okx_derivatives",
+          "metric": "funding_rate_pct",
+          "raw_n": 3459,
+          "first": "2020-02-03",
+          "last": "2026-12-08",
+          "z_nonnull": 2866
+        },
+        {
+          "factor": "long_short_ratio",
+          "sub_category": "long_short_ratio",
+          "metric": "long_short_ratio",
+          "raw_n": 1422,
+          "first": "2026-10-05",
+          "last": "2026-12-08",
+          "z_nonnull": 1403
+        },
+        {
+          "factor": "open_interest",
+          "sub_category": "derivatives_spot",
+          "metric": "fut_open_interest_usd",
+          "raw_n": 231,
+          "first": "2026-11-05",
+          "last": "2026-12-08",
+          "z_nonnull": 212
+        },
+        {
+          "factor": "exchange_inflow_24h",
+          "sub_category": "exchanges_whales",
+          "metric": "ex_summary_inflowUsd24h",
+          "raw_n": 231,
+          "first": "2026-11-05",
+          "last": "2026-12-08",
+          "z_nonnull": 212
+        },
+        {
+          "factor": "liq_long_24h",
+          "sub_category": "derivatives_spot",
+          "metric": "fut_liq_long_24h_usd",
+          "raw_n": 231,
+          "first": "2026-11-05",
+          "last": "2026-12-08",
+          "z_nonnull": 212
+        },
+        {
+          "factor": "liq_short_24h",
+          "sub_category": "derivatives_spot",
+          "metric": "fut_liq_short_24h_usd",
+          "raw_n": 231,
+          "first": "2026-11-05",
+          "last": "2026-12-08",
+          "z_nonnull": 212
+        }
+      ]
+    },
+    {
+      "dimension": "C2",
+      "status": "available",
+      "frequency": "1d_eod",
+      "span_days": 3233,
+      "window_days": 730,
+      "window": {
+        "start": "2024-12-09",
+        "end": "2026-12-08"
+      },
+      "n_factors": 5,
+      "median_contrib_window": 1.0,
+      "coverage_asof_window": 1.0,
+      "coverage_obs_window": 0.9973,
+      "std_window": 3.086123,
+      "computable": true,
+      "aggregated": false,
+      "notes": [
+        "中位贡献因子 1.0 < 2，实为单因子"
+      ],
+      "features": {
+        "lvl": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": 0.9973,
+          "std_window": 3.086123,
+          "adf": {
+            "stat": -4.4974,
+            "pvalue": 0.000199,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": null
+        },
+        "vel": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 1.271369,
+          "adf": {
+            "stat": -11.6597,
+            "pvalue": 0.0,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": 0.206
+        },
+        "acc": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 1.950392,
+          "adf": {
+            "stat": -11.341,
+            "pvalue": 0.0,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": 0.0476
+        },
+        "curv": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 0.570041,
+          "adf": {
+            "stat": -33.0524,
+            "pvalue": 0.0,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": 0.0674
+        },
+        "agree": {
+          "coverage_asof_window": 0.9603,
+          "coverage_obs_window": NaN,
+          "std_window": 0.150142,
+          "adf": {
+            "stat": -1.1628,
+            "pvalue": 0.689404,
+            "n": 701,
+            "stationary_at_5pct": false
+          },
+          "corr_with_lvl": 0.0204
+        }
+      },
+      "factors": [
+        {
+          "factor": "fear_greed",
+          "sub_category": "crypto_fear_greed",
+          "metric": "value",
+          "raw_n": 4591,
+          "first": "2018-02-01",
+          "last": "2026-12-08",
+          "z_nonnull": 4347
+        },
+        {
+          "factor": "fg_momentum",
+          "sub_category": "fear_greed_enhanced",
+          "metric": "momentum",
+          "raw_n": 1411,
+          "first": "2026-09-28",
+          "last": "2026-12-08",
+          "z_nonnull": 689
+        },
+        {
+          "factor": "fg_volatility",
+          "sub_category": "fear_greed_enhanced",
+          "metric": "volatility",
+          "raw_n": 1411,
+          "first": "2026-09-28",
+          "last": "2026-12-08",
+          "z_nonnull": 1044
+        },
+        {
+          "factor": "fg_capital_flow",
+          "sub_category": "fear_greed_enhanced",
+          "metric": "capital_flow",
+          "raw_n": 1411,
+          "first": "2026-09-28",
+          "last": "2026-12-08",
+          "z_nonnull": 516
+        },
+        {
+          "factor": "fg_funding",
+          "sub_category": "fear_greed_enhanced",
+          "metric": "funding",
+          "raw_n": 1411,
+          "first": "2026-09-28",
+          "last": "2026-12-08",
+          "z_nonnull": 414
+        }
+      ]
+    },
+    {
+      "dimension": "C3",
+      "status": "available",
+      "frequency": "1d_eod",
+      "span_days": 6549,
+      "window_days": 730,
+      "window": {
+        "start": "2024-12-09",
+        "end": "2026-12-08"
+      },
+      "n_factors": 6,
+      "median_contrib_window": 3.0,
+      "coverage_asof_window": 1.0,
+      "coverage_obs_window": 0.8781,
+      "std_window": 3.769536,
+      "computable": true,
+      "aggregated": true,
+      "notes": [],
+      "features": {
+        "lvl": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": 0.8781,
+          "std_window": 3.769536,
+          "adf": {
+            "stat": -3.9907,
+            "pvalue": 0.00146,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": null
+        },
+        "vel": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 5.234789,
+          "adf": {
+            "stat": -18.3226,
+            "pvalue": 0.0,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": 0.6944
+        },
+        "acc": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 9.072388,
+          "adf": {
+            "stat": -13.9271,
+            "pvalue": 0.0,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": 0.4022
+        },
+        "curv": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 3.535907,
+          "adf": {
+            "stat": -5.1846,
+            "pvalue": 9e-06,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": -0.0054
+        },
+        "agree": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 0.346873,
+          "adf": {
+            "stat": -6.4119,
+            "pvalue": 0.0,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": -0.0269
+        }
+      },
+      "factors": [
+        {
+          "factor": "active_addresses",
+          "sub_category": "btc_basics",
+          "metric": "active_addresses",
+          "raw_n": 3182,
+          "first": "2009-01-03",
+          "last": "2026-12-08",
+          "z_nonnull": 2852
+        },
+        {
+          "factor": "tx_count_24h",
+          "sub_category": "btc_basics",
+          "metric": "tx_count_24h",
+          "raw_n": 3313,
+          "first": "2009-01-17",
+          "last": "2026-12-08",
+          "z_nonnull": 2892
+        },
+        {
+          "factor": "exchange_balance_chg",
+          "sub_category": "exchanges_whales",
+          "metric": "ex_bal_BTC_chg30d_pct",
+          "raw_n": 231,
+          "first": "2026-11-05",
+          "last": "2026-12-08",
+          "z_nonnull": 212
+        },
+        {
+          "factor": "profit_supply_pct",
+          "sub_category": "utxo_age_distribution",
+          "metric": "profit_supply_pct",
+          "raw_n": 369,
+          "first": "2026-10-05",
+          "last": "2026-12-08",
+          "z_nonnull": 161
+        },
+        {
+          "factor": "hashrate",
+          "sub_category": "btc_basics",
+          "metric": "hashrate",
+          "raw_n": 3318,
+          "first": "2009-01-03",
+          "last": "2026-12-08",
+          "z_nonnull": 2848
+        },
+        {
+          "factor": "sth_supply_pct",
+          "sub_category": "utxo_age_distribution",
+          "metric": "short_term_holder_supply_pct",
+          "raw_n": 369,
+          "first": "2026-10-05",
+          "last": "2026-12-08",
+          "z_nonnull": 161
+        }
+      ]
+    },
+    {
+      "dimension": "C4",
+      "status": "available",
+      "frequency": "1m_eom",
+      "span_days": 41615,
+      "window_days": 730,
+      "window": {
+        "start": "2024-12-09",
+        "end": "2026-12-08"
+      },
+      "n_factors": 5,
+      "median_contrib_window": 3.0,
+      "coverage_asof_window": 1.0,
+      "coverage_obs_window": 0.96,
+      "std_window": 1.131066,
+      "computable": true,
+      "aggregated": true,
+      "notes": [],
+      "features": {
+        "lvl": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": 0.96,
+          "std_window": 1.131066,
+          "adf": null,
+          "corr_with_lvl": null
+        },
+        "vel": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 0.755007,
+          "adf": null,
+          "corr_with_lvl": null
+        },
+        "acc": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 0.980427,
+          "adf": null,
+          "corr_with_lvl": null
+        },
+        "curv": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 0.470731,
+          "adf": null,
+          "corr_with_lvl": null
+        },
+        "agree": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 0.349183,
+          "adf": null,
+          "corr_with_lvl": null
+        }
+      },
+      "factors": [
+        {
+          "factor": "cpi_z_momentum",
+          "sub_category": "CPIAUCSL",
+          "metric": "value",
+          "raw_n": 1695,
+          "first": "1947-01-01",
+          "last": "2026-12-08",
+          "z_nonnull": 1011
+        },
+        {
+          "factor": "ppi_z_momentum",
+          "sub_category": "PPIACO",
+          "metric": "value",
+          "raw_n": 2105,
+          "first": "1913-01-01",
+          "last": "2026-12-08",
+          "z_nonnull": 1422
+        },
+        {
+          "factor": "fed_hike_prob",
+          "sub_category": "fedwatch",
+          "metric": "hike_prob",
+          "raw_n": 769,
+          "first": "2026-10-29",
+          "last": "2026-12-08",
+          "z_nonnull": 97
+        },
+        {
+          "factor": "fed_hold_prob",
+          "sub_category": "fedwatch",
+          "metric": "hold_prob",
+          "raw_n": 769,
+          "first": "2026-10-29",
+          "last": "2026-12-08",
+          "z_nonnull": 97
+        },
+        {
+          "factor": "fed_funds",
+          "sub_category": "FEDFUNDS",
+          "metric": "value",
+          "raw_n": 1606,
+          "first": "1954-07-01",
+          "last": "2026-12-08",
+          "z_nonnull": 935
+        }
+      ]
+    },
+    {
+      "dimension": "C6",
+      "status": "available",
+      "frequency": "1d_eod",
+      "span_days": 5001,
+      "window_days": 730,
+      "window": {
+        "start": "2024-12-09",
+        "end": "2026-12-08"
+      },
+      "n_factors": 4,
+      "median_contrib_window": 3.0,
+      "coverage_asof_window": 1.0,
+      "coverage_obs_window": 1.0,
+      "std_window": 3.422849,
+      "computable": true,
+      "aggregated": true,
+      "notes": [],
+      "features": {
+        "lvl": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": 1.0,
+          "std_window": 3.422849,
+          "adf": {
+            "stat": -3.0099,
+            "pvalue": 0.033977,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": null
+        },
+        "vel": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 1.686345,
+          "adf": {
+            "stat": -5.3936,
+            "pvalue": 3e-06,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": 0.2461
+        },
+        "acc": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 2.21286,
+          "adf": {
+            "stat": -11.3163,
+            "pvalue": 0.0,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": -0.0522
+        },
+        "curv": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 0.604914,
+          "adf": {
+            "stat": -13.9397,
+            "pvalue": 0.0,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": 0.0432
+        },
+        "agree": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 0.256466,
+          "adf": {
+            "stat": -7.9625,
+            "pvalue": 0.0,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": -0.0201
+        }
+      },
+      "factors": [
+        {
+          "factor": "mvrv",
+          "sub_category": "cycle_signals",
+          "metric": "bottom_mvrv_value",
+          "raw_n": 5233,
+          "first": "2013-03-31",
+          "last": "2026-12-08",
+          "z_nonnull": 5214
+        },
+        {
+          "factor": "nupl",
+          "sub_category": "cycle_signals",
+          "metric": "bottom_nupl_value",
+          "raw_n": 5233,
+          "first": "2013-03-31",
+          "last": "2026-12-08",
+          "z_nonnull": 5214
+        },
+        {
+          "factor": "puell_multiple",
+          "sub_category": "cycle_signals",
+          "metric": "bottom_puell-multiple_value",
+          "raw_n": 4869,
+          "first": "2014-03-30",
+          "last": "2026-12-08",
+          "z_nonnull": 4850
+        },
+        {
+          "factor": "reserve_risk",
+          "sub_category": "cycle_signals",
+          "metric": "bottom_reserve-risk_value",
+          "raw_n": 233,
+          "first": "2026-11-05",
+          "last": "2026-12-08",
+          "z_nonnull": 214
+        }
+      ]
+    },
+    {
+      "dimension": "C7",
+      "status": "available",
+      "frequency": "1d_eod",
+      "span_days": 1223,
+      "window_days": 730,
+      "window": {
+        "start": "2024-12-09",
+        "end": "2026-12-08"
+      },
+      "n_factors": 3,
+      "median_contrib_window": 1.0,
+      "coverage_asof_window": 1.0,
+      "coverage_obs_window": 1.0,
+      "std_window": 2.381642,
+      "computable": true,
+      "aggregated": false,
+      "notes": [
+        "中位贡献因子 1.0 < 2，实为单因子"
+      ],
+      "features": {
+        "lvl": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": 1.0,
+          "std_window": 2.381642,
+          "adf": {
+            "stat": -3.5208,
+            "pvalue": 0.007469,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": null
+        },
+        "vel": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 0.526629,
+          "adf": {
+            "stat": -5.4995,
+            "pvalue": 2e-06,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": 0.108
+        },
+        "acc": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 0.65796,
+          "adf": {
+            "stat": -8.6867,
+            "pvalue": 0.0,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": -0.0379
+        },
+        "curv": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 0.271724,
+          "adf": {
+            "stat": -0.6978,
+            "pvalue": 0.84732,
+            "n": 730,
+            "stationary_at_5pct": false
+          },
+          "corr_with_lvl": -0.1249
+        },
+        "agree": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 0.083626,
+          "adf": {
+            "stat": -3.3304,
+            "pvalue": 0.013574,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": 0.1179
+        }
+      },
+      "factors": [
+        {
+          "factor": "btc_dominance",
+          "sub_category": "overview_market",
+          "metric": "btc_dominance_pct",
+          "raw_n": 233,
+          "first": "2026-11-05",
+          "last": "2026-12-08",
+          "z_nonnull": 214
+        },
+        {
+          "factor": "stablecoin_total",
+          "sub_category": "stablecoin_supply",
+          "metric": "total_circulating_usd_bln",
+          "raw_n": 1222,
+          "first": "2023-08-04",
+          "last": "2026-12-07",
+          "z_nonnull": 1203
+        },
+        {
+          "factor": "global_change_24h",
+          "sub_category": "overview_market",
+          "metric": "global_change24_pct",
+          "raw_n": 233,
+          "first": "2026-11-05",
+          "last": "2026-12-08",
+          "z_nonnull": 214
+        }
+      ]
+    },
+    {
+      "dimension": "C8",
+      "status": "available",
+      "frequency": "1d_eod",
+      "span_days": 23717,
+      "window_days": 730,
+      "window": {
+        "start": "2024-12-09",
+        "end": "2026-12-08"
+      },
+      "n_factors": 3,
+      "median_contrib_window": 3.0,
+      "coverage_asof_window": 1.0,
+      "coverage_obs_window": 0.7205,
+      "std_window": 1.184338,
+      "computable": true,
+      "aggregated": true,
+      "notes": [],
+      "features": {
+        "lvl": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": 0.7205,
+          "std_window": 1.184338,
+          "adf": {
+            "stat": -3.833,
+            "pvalue": 0.002587,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": null
+        },
+        "vel": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 0.514585,
+          "adf": {
+            "stat": -7.6972,
+            "pvalue": 0.0,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": 0.217
+        },
+        "acc": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 0.765732,
+          "adf": {
+            "stat": -11.0345,
+            "pvalue": 0.0,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": 0.0313
+        },
+        "curv": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 0.363333,
+          "adf": {
+            "stat": -8.2719,
+            "pvalue": 0.0,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": 0.1836
+        },
+        "agree": {
+          "coverage_asof_window": 0.9959,
+          "coverage_obs_window": NaN,
+          "std_window": 0.340607,
+          "adf": {
+            "stat": -7.1738,
+            "pvalue": 0.0,
+            "n": 727,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": 0.2565
+        }
+      },
+      "factors": [
+        {
+          "factor": "us10y",
+          "sub_category": "DGS10",
+          "metric": "value",
+          "raw_n": 16890,
+          "first": "1962-01-02",
+          "last": "2026-12-08",
+          "z_nonnull": 16487
+        },
+        {
+          "factor": "dxy_broad",
+          "sub_category": "DTWEXBGS",
+          "metric": "value",
+          "raw_n": 5919,
+          "first": "2006-01-02",
+          "last": "2026-12-08",
+          "z_nonnull": 5254
+        },
+        {
+          "factor": "vix",
+          "sub_category": "VIXCLS",
+          "metric": "value",
+          "raw_n": 10004,
+          "first": "1990-01-02",
+          "last": "2026-12-08",
+          "z_nonnull": 9683
+        }
+      ]
+    },
+    {
+      "dimension": "news",
+      "status": "available",
+      "frequency": "1d_eod",
+      "span_days": 1439,
+      "window_days": 730,
+      "window": {
+        "start": "2024-12-09",
+        "end": "2026-12-08"
+      },
+      "n_factors": 2,
+      "median_contrib_window": 1.0,
+      "coverage_asof_window": 1.0,
+      "coverage_obs_window": 0.9877,
+      "std_window": 4.830658,
+      "computable": true,
+      "aggregated": false,
+      "notes": [
+        "中位贡献因子 1.0 < 2，实为单因子"
+      ],
+      "features": {
+        "lvl": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": 0.9877,
+          "std_window": 4.830658,
+          "adf": {
+            "stat": -4.9659,
+            "pvalue": 2.6e-05,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": null
+        },
+        "vel": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 6.626878,
+          "adf": {
+            "stat": -11.5408,
+            "pvalue": 0.0,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": 0.6859
+        },
+        "acc": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 11.035958,
+          "adf": {
+            "stat": -12.4958,
+            "pvalue": 0.0,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": 0.3185
+        },
+        "curv": {
+          "coverage_asof_window": 1.0,
+          "coverage_obs_window": NaN,
+          "std_window": 1.69077,
+          "adf": {
+            "stat": -28.9971,
+            "pvalue": 0.0,
+            "n": 730,
+            "stationary_at_5pct": true
+          },
+          "corr_with_lvl": -0.0173
+        },
+        "agree": {
+          "coverage_asof_window": 0.963,
+          "coverage_obs_window": NaN,
+          "std_window": 0.101524,
+          "adf": {
+            "stat": -1.0278,
+            "pvalue": 0.742978,
+            "n": 703,
+            "stationary_at_5pct": false
+          },
+          "corr_with_lvl": 0.0074
+        }
+      },
+      "factors": [
+        {
+          "factor": "news_count_24h",
+          "sub_category": "social_volume",
+          "metric": "news_count_24h",
+          "raw_n": 34178,
+          "first": "2022-12-31",
+          "last": "2026-12-08",
+          "z_nonnull": 34123
+        },
+        {
+          "factor": "total_news_records",
+          "sub_category": "social_volume",
+          "metric": "total_news_records",
+          "raw_n": 1313,
+          "first": "2026-10-05",
+          "last": "2026-12-08",
+          "z_nonnull": 1241
+        }
+      ]
+    }
+  ]
+}

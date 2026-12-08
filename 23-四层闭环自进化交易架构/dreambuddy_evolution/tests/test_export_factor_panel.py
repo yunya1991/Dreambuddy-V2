@@ -38,7 +38,7 @@ def test_export_only_whitelisted_sources(tmp_path):
     assert report["total"] == 3
 
     con = sqlite3.connect(str(out))
-    sources = {r[0] for r in con.execute("SELECT DISTINCT source FROM factor_panel")}
+    sources = {r[0] for r in con.execute("SELECT DISTINCT source FROM mm_metrics")}
     con.close()
     assert sources == {"bgeometrics", "etf_flow"}
 
