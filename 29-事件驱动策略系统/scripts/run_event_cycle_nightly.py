@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""run_event_cycle_nightly — 29 历史周期推演本地/云端只读链路夜间编排。
+
+只写 29 runtime；不安装定时器、不写 18/19 生产表。每步记录 exit_code 与日志，
+失败即停止，避免继续生成看似完整的下游快照。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+BASE_DIR = Path(__file__).resolve().parents[1]
+DEFAULT_REPORT = BASE_DIR / "runtime" / "event_cycle_nightly_last_run.json"
+PIPELINE = (
+    ("event_results", "backfill_event_results.py", True),
+    ("cases", "build_event_cases.py", True),
+    ("outcomes", "backfill_case_outcomes.py", False),
+    ("regime", "build_cycle_regime.py", True),
+    ("forecasts", "build_cycle_forecasts.py", True),
+    ("calibration", "build_forecast_calibration.py", False),
+    ("snapshot", "build_cycle_snapshot.py", False),
+)
+
+
+def run(
+    *,
+    report_path: str | Path = DEFAULT_REPORT,
+    runner: Callable[..., Any] = subprocess.run,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    moment = now or datetime.now(timezone.utc)
+    as_of = moment.isoformat()
+    report: dict[str, Any] = {"ok": True, "as_of": as_of, "steps": []}
+    for name, script, accepts_as_of in PIPELINE:
+        command = [sys.executable, str(BASE_DIR / "scripts" / script)]
+        if accepts_as_of:
+            command += ["--as-of", as_of]
+        try:
+            completed = runner(command, cwd=BASE_DIR, capture_output=True, text=True, timeout=600)
+            step = {
+                "name": name,
+                "script": script,
+                "command": command,
+                "exit_code": int(completed.returncode),
+                "stdout": str(completed.stdout or "")[-4000:],
+                "stderr": str(completed.stderr or "")[-4000:],
+            }
+        except Exception as exc:  # noqa: BLE001 - 失败必须落审计报告
+            step = {
+                "name": name,
+                "script": script,
+                "command": command,
+                "exit_code": None,
+                "error": f"{type(exc).__name__}: {exc}",
+            }
+        report["steps"].append(step)
+        if step["exit_code"] != 0:
+            report["ok"] = False
+            report["failed_step"] = name
+            break
+    path = Path(report_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+    report["report_path"] = str(path)
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="29 历史周期推演夜间回写入口")
+    parser.add_argument("--report", default=str(DEFAULT_REPORT))
+    args = parser.parse_args(argv)
+    report = run(report_path=args.report)
+    print(
+        json.dumps(
+            {
+                "ok": report["ok"],
+                "as_of": report["as_of"],
+                "steps": len(report["steps"]),
+                "failed_step": report.get("failed_step"),
+                "report": report["report_path"],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
