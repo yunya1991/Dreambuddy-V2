@@ -5,20 +5,23 @@
 由所有算子单边（operators.py）天然保证，本模块不再引入任何全样本/双边计算。
 
 规则：
-  - 样本数 < min_visual_samples → 返回空（projection 层判 unavailable），不伪造；
-  - scale == 0 / NaN → standardized deviation 为 NaN（不补 0），status=degenerate；
+  - 日频因子的日历覆盖 < min_visual_samples（兼容旧参数名）→ 返回空，不伪造；
+  - 无观测日保留 NaN；scale == 0 / NaN → standardized deviation 为 NaN，status=degenerate；
   - 逐点写 observed_mask / estimated_mask / stale_mask / actual_samples / available_at；
-  - available_at = timestamp（保守口径，决策 1），不宣称真实发布滞后。
+  - 非宏观日频点 available_at = 23:59:59 UTC；宏观按 release_ts 可见性截断，
+    release_ts / vintage 未齐时因子级标记 pit_unsafe，但仍可展示。
 """
 
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
 
+from . import day_agg_registry as D
 from . import operators as O
 from .contracts import (
     ANCHOR_DYNAMIC,
@@ -26,14 +29,25 @@ from .contracts import (
     ANCHOR_STRUCTURAL,
     STATUS_DEGENERATE,
     STATUS_OK,
+    STATUS_STALE,
     STATUS_UNAVAILABLE,
     FeatureDefinition,
     MaterializedPoint,
 )
-from .panel_source import RawSeries, load_metric_series
+from .panel_source import RawSeries, load_metric_series, resample_to_daily_eod
 
-# 首期：样本不足此阈值的因子不物化（C6 等短历史 → unavailable，决策 4）
-DEFAULT_MIN_VISUAL_SAMPLES = 250
+# 日频因子按日历覆盖天数判定可用性；原参数名保留作调用兼容。
+DEFAULT_MIN_CALENDAR_DAYS = 250
+DEFAULT_MIN_VISUAL_SAMPLES = DEFAULT_MIN_CALENDAR_DAYS
+_DAILY_NATIVE_FREQUENCIES = {"1h", "2h", "4h", "1d"}
+
+
+@dataclass
+class MaterializationResult:
+    """物化点与因子级血缘；可用性/陈旧状态不污染历史点前缀。"""
+
+    points: list[MaterializedPoint]
+    metadata: dict
 
 
 def _f(v):
@@ -48,6 +62,111 @@ def _f(v):
     return float(v)
 
 
+def _base_metadata(definition: FeatureDefinition, spec: Optional[D.DayAggregationSpec]) -> dict:
+    return {
+        "n_points": 0,
+        "n_calendar_days": 0,
+        "first": None,
+        "last": None,
+        "age_days": None,
+        "native_frequency": spec.native_frequency if spec else definition.native_frequency,
+        "unit": spec.unit if spec else definition.unit,
+        "coverage_ratio": 0.0,
+        "day_agg": spec.day_agg if spec else None,
+        "agg_semantic": spec.agg_semantic if spec else None,
+        "pit_unsafe": bool(spec and spec.requires_release_vintage),
+        "status": STATUS_UNAVAILABLE,
+        "unavailable_reason": "no_data" if spec else "unregistered_aggregation",
+    }
+
+
+def _has_release_and_vintage(raw: RawSeries) -> bool:
+    if raw.n == 0 or raw.release_ts is None or raw.vintage_ids is None:
+        return False
+    if len(raw.release_ts) != raw.n or len(raw.vintage_ids) != raw.n:
+        return False
+    releases = np.asarray(raw.release_ts, dtype=np.int64)
+    vintages = np.asarray(raw.vintage_ids)
+    return bool(np.all(releases > 0) and all(str(v).strip() for v in vintages))
+
+
+def _expected_periods(spec: D.DayAggregationSpec, first: int, last: int, n_days: int) -> int:
+    if spec.native_frequency == "1M":
+        start = datetime.fromtimestamp(first, timezone.utc)
+        end = datetime.fromtimestamp(last, timezone.utc)
+        return (end.year - start.year) * 12 + end.month - start.month + 1
+    if spec.native_frequency == "1w":
+        return n_days // 7 + 1
+    return n_days
+
+
+def _build_metadata(
+    definition: FeatureDefinition,
+    spec: D.DayAggregationSpec,
+    raw: RawSeries,
+    daily: RawSeries,
+    as_of: Optional[int],
+    min_calendar_days: int,
+) -> dict:
+    metadata = _base_metadata(definition, spec)
+    observed = ~np.isnan(daily.values)
+    observed_idx = np.flatnonzero(observed)
+    if observed_idx.size == 0:
+        return metadata
+
+    first = int(daily.timestamps[observed_idx[0]])
+    last = int(daily.timestamps[observed_idx[-1]])
+    n_days = int(last // 86400 - first // 86400 + 1)
+    n_points = int(observed_idx.size)
+    reference = int(as_of) if as_of is not None else last
+    age_days = max(0.0, (reference - last) / 86400.0)
+    expected = max(1, _expected_periods(spec, first, last, n_days))
+    metadata.update(
+        {
+            "n_points": n_points,
+            "n_calendar_days": n_days,
+            "first": first,
+            "last": last,
+            "age_days": age_days,
+            "coverage_ratio": n_points / expected,
+            "pit_unsafe": spec.requires_release_vintage and not _has_release_and_vintage(raw),
+            "status": "available",
+            "unavailable_reason": "",
+        }
+    )
+    if spec.native_frequency in _DAILY_NATIVE_FREQUENCIES and n_days < min_calendar_days:
+        metadata["status"] = STATUS_UNAVAILABLE
+        metadata["unavailable_reason"] = "insufficient_calendar_days"
+    elif age_days > spec.stale_threshold_days:
+        # 日频 >3 天、登记的宏观低频 >45 天：展示 stale，不补值。
+        metadata["status"] = STATUS_STALE
+    return metadata
+
+
+def materialize_with_metadata(
+    db_path: Path,
+    definition: FeatureDefinition,
+    as_of: Optional[int] = None,
+    min_visual_samples: int = DEFAULT_MIN_VISUAL_SAMPLES,
+    snapshot_id: str = "",
+) -> MaterializationResult:
+    """物化并返回血缘元数据；日频门槛参数沿用旧名，语义为最小日历天数。"""
+    sub = definition.input_schema.get("panel_sub_category")
+    metric = definition.input_schema.get("panel_metric_name")
+    spec = D.get_day_aggregation(sub, metric) if sub and metric else None
+    if not sub or not metric or spec is None:
+        return MaterializationResult([], _base_metadata(definition, None))
+
+    raw = load_metric_series(db_path, sub, metric, as_of=as_of)
+    daily = resample_to_daily_eod(raw, spec, as_of=as_of)
+    metadata = _build_metadata(definition, spec, raw, daily, as_of, min_visual_samples)
+    points = _materialize_series(definition, daily, snapshot_id) if daily.n else []
+    if daily.n and not points:
+        metadata["status"] = STATUS_UNAVAILABLE
+        metadata["unavailable_reason"] = "unsupported_anchor"
+    return MaterializationResult(points, metadata)
+
+
 def materialize(
     db_path: Path,
     definition: FeatureDefinition,
@@ -55,15 +174,17 @@ def materialize(
     min_visual_samples: int = DEFAULT_MIN_VISUAL_SAMPLES,
     snapshot_id: str = "",
 ) -> list[MaterializedPoint]:
-    """物化单个 FeatureDefinition，返回逐时点 MaterializedPoint 列表（升序）。"""
-    sub = definition.input_schema.get("panel_sub_category")
-    metric = definition.input_schema.get("panel_metric_name")
-    if not sub or not metric:
+    """兼容原列表接口；unavailable 返回空，stale/pit_unsafe 仍可展示。"""
+    result = materialize_with_metadata(
+        db_path,
+        definition,
+        as_of=as_of,
+        min_visual_samples=min_visual_samples,
+        snapshot_id=snapshot_id,
+    )
+    if result.metadata["status"] == STATUS_UNAVAILABLE:
         return []
-    raw = load_metric_series(db_path, sub, metric, as_of=as_of)
-    if raw.n < min_visual_samples:
-        return []  # 样本不足 → unavailable，不伪造
-    return _materialize_series(definition, raw, snapshot_id)
+    return result.points
 
 
 def _materialize_series(
@@ -75,6 +196,7 @@ def _materialize_series(
     n = raw.n
     ts = raw.timestamps
     available = raw.available_at
+    observed_counts = np.cumsum(~np.isnan(x))
     transform = x.copy()
 
     atype = definition.anchor.anchor_type
@@ -106,7 +228,22 @@ def _materialize_series(
             status, reason = STATUS_DEGENERATE, "scale_zero_or_insufficient"
         else:
             status, reason = STATUS_OK, ""
-        actual = (i + 1) if atype == ANCHOR_STATISTICAL else min(i + 1, sw)
+        if atype == ANCHOR_STATISTICAL:
+            actual = int(observed_counts[i])
+        else:
+            start = max(0, i - sw + 1)
+            before = int(observed_counts[start - 1]) if start > 0 else 0
+            actual = int(observed_counts[i]) - before
+        published = (
+            int(raw.release_ts[i])
+            if raw.release_ts is not None and int(raw.release_ts[i]) > 0
+            else None
+        )
+        vintage = (
+            str(raw.vintage_ids[i])
+            if raw.vintage_ids is not None and str(raw.vintage_ids[i])
+            else f"v_{definition.params_hash}_{int(ts[i])}"
+        )
         points.append(
             MaterializedPoint(
                 feature_definition_id=definition.feature_definition_id,
@@ -129,7 +266,8 @@ def _materialize_series(
                 observed_at=int(ts[i]),
                 available_at=int(available[i]),
                 anchor_available_at=int(available[i]),
-                vintage_id=f"v_{definition.params_hash}_{int(ts[i])}",
+                published_at=published,
+                vintage_id=vintage,
                 source="own",
                 quality="raw",
                 snapshot_id=snapshot_id,
@@ -137,6 +275,7 @@ def _materialize_series(
                 params_hash=definition.params_hash,
                 missing_reason="" if observed else "no_observation",
                 min_samples=smin,
+                independent_release_count=int(observed_counts[i]),
             )
         )
     return points

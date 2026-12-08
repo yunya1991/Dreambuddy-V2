@@ -3,8 +3,8 @@
 设计决策（SPEC §0 / §5.4）：
   - eight_dim 作为 visual_overview payload 的**独立字段**，不混入现有 visuals 列表，
     避免干扰现有 VisualRenderer 渲染链；前端 EightDimBoard 专门消费本字段。
-  - payload 只携带 feature_definition_id / anchor_id / 数值，**不携带窗口/阈值/公式**
-    （展示/训练隔离）。
+  - payload 携带绘图数值与 WP-R1 因子级血缘（单位、原生频率、覆盖、年龄、PIT 标记），
+    不携带窗口/阈值/公式（展示/训练隔离）。
   - 缺失诚实：C6 / stablecoin 等样本不足或无数据 → status=unavailable + 原因，不补 0。
   - 首期每维每因子物化主锚（优先 dynamic ema20，其次 statistical expanding_median，
     最后 structural）；锚点切换留后续迭代。
@@ -39,6 +39,22 @@ def _select_primary(definitions: list) -> Optional[C.FeatureDefinition]:
         if atype in by_type:
             return by_type[atype]
     return definitions[0] if definitions else None
+
+
+def _empty_lineage() -> dict:
+    return {
+        "n_points": 0,
+        "n_calendar_days": 0,
+        "first": None,
+        "last": None,
+        "age_days": None,
+        "native_frequency": None,
+        "unit": "",
+        "coverage_ratio": 0.0,
+        "day_agg": None,
+        "agg_semantic": None,
+        "pit_unsafe": False,
+    }
 
 
 def _series_payload(points: list, max_points: int = 730) -> list[dict]:
@@ -143,10 +159,11 @@ def build_eight_dim_payload(
                         "series": [],
                         "latest": None,
                         "available_anchors": [],
+                        **_empty_lineage(),
                     }
                 )
                 continue
-            pts = M.materialize(
+            result = M.materialize_with_metadata(
                 db_path,
                 primary,
                 as_of=as_of,
@@ -161,35 +178,25 @@ def build_eight_dim_payload(
                 }
                 for d in all_fds
             ]
-            if not pts:
-                factors.append(
-                    {
-                        "factor_name": factor_name,
-                        "feature_definition_id": primary.feature_definition_id,
-                        "anchor": {
-                            "type": primary.anchor.anchor_type,
-                            "id": primary.anchor.anchor_id,
-                        },
-                        "n": 0,
-                        "status": "unavailable",
-                        "unavailable_reason": f"insufficient_or_no_data(<{min_visual_samples})",
-                        "series": [],
-                        "latest": None,
-                        "available_anchors": available_anchors,
-                    }
-                )
-                continue
+            status = result.metadata["status"]
+            pts = [] if status == C.STATUS_UNAVAILABLE else result.points
+            lineage = {
+                k: v
+                for k, v in result.metadata.items()
+                if k not in {"status", "unavailable_reason"}
+            }
             factors.append(
                 {
                     "factor_name": factor_name,
                     "feature_definition_id": primary.feature_definition_id,
                     "anchor": {"type": primary.anchor.anchor_type, "id": primary.anchor.anchor_id},
-                    "n": len(pts),
-                    "status": "available",
-                    "unavailable_reason": "",
+                    "n": result.metadata["n_points"],
+                    "status": status,
+                    "unavailable_reason": result.metadata["unavailable_reason"],
                     "series": _series_payload(pts),
                     "latest": _latest(pts),
                     "available_anchors": available_anchors,
+                    **lineage,
                 }
             )
         avail = [f for f in factors if f["status"] == "available"]

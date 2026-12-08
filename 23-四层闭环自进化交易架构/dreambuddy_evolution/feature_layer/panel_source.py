@@ -29,6 +29,7 @@ from typing import Optional
 import numpy as np
 
 from .contracts import AVAILABILITY_BASIS_TIMESTAMP_EOD
+from .day_agg_registry import DayAggregationSpec
 
 _PACKAGE_DIR = Path(__file__).resolve().parent  # .../feature_layer/
 _DOMAIN_DIR = _PACKAGE_DIR.parent.parent  # .../23-四层闭环自进化交易架构/
@@ -55,6 +56,9 @@ class RawSeries:
     available_at: np.ndarray  # = timestamps（保守口径）
     source_governance: str = "select_source_series"  # 或 "fallback_merge"
     availability_basis: str = AVAILABILITY_BASIS_TIMESTAMP_EOD
+    # 宏观 PIT 双要件；当前面板库尚无这两列，缺省时对应因子标 pit_unsafe。
+    release_ts: Optional[np.ndarray] = None
+    vintage_ids: Optional[np.ndarray] = None
 
     @property
     def n(self) -> int:
@@ -134,6 +138,112 @@ def load_metric_series(
         values=vals,
         available_at=ts.copy(),
         source_governance=governance,
+    )
+
+
+def resample_to_daily_eod(
+    raw: RawSeries,
+    spec: DayAggregationSpec,
+    as_of: Optional[int] = None,
+) -> RawSeries:
+    """按登记规则把原始观测映射到 23:59:59 UTC 日网格。
+
+    观测在其「观测日与可见日孰晚」的日终首次可见，杜绝把 release_ts 晚于
+    观测日的数据提前使用。输出覆盖首末可见日之间的完整日网格，无观测日保留
+    NaN，不前向填充、不补 0。去重仅针对同一时间戳的重复记录（保留最后一条）。
+    """
+    empty = RawSeries(
+        sub_category=raw.sub_category,
+        metric_name=raw.metric_name,
+        timestamps=np.asarray([], dtype=np.int64),
+        values=np.asarray([], dtype=float),
+        available_at=np.asarray([], dtype=np.int64),
+        source_governance=raw.source_governance,
+        availability_basis=raw.availability_basis,
+    )
+    if raw.n == 0:
+        return empty
+
+    order = np.argsort(raw.timestamps, kind="mergesort")
+    ts = np.asarray(raw.timestamps, dtype=np.int64)[order]
+    vals = np.asarray(raw.values, dtype=float)[order]
+    available = np.asarray(raw.available_at, dtype=np.int64)[order]
+    release = (
+        np.asarray(raw.release_ts, dtype=np.int64)[order]
+        if raw.release_ts is not None and len(raw.release_ts) == raw.n
+        else None
+    )
+    vintage = (
+        np.asarray(raw.vintage_ids)[order]
+        if raw.vintage_ids is not None and len(raw.vintage_ids) == raw.n
+        else None
+    )
+
+    # source 治理后仍可能出现同时间戳重复记录；只按时间戳去重，不按数值去重。
+    keep = np.ones(ts.shape[0], dtype=bool)
+    if ts.shape[0] > 1:
+        keep[:-1] = ts[:-1] != ts[1:]
+    ts, vals, available = ts[keep], vals[keep], available[keep]
+    release = release[keep] if release is not None else None
+    vintage = vintage[keep] if vintage is not None else None
+
+    valid = np.isfinite(vals)
+    ts, vals, available = ts[valid], vals[valid], available[valid]
+    release = release[valid] if release is not None else None
+    vintage = vintage[valid] if vintage is not None else None
+    if ts.size == 0:
+        return empty
+
+    effective_available = np.maximum(available, release) if release is not None else available
+    day_start = (ts // 86400) * 86400
+    available_day_start = (effective_available // 86400) * 86400
+    cutoffs = np.maximum(day_start, available_day_start) + 86399
+    if as_of is not None:
+        eligible = cutoffs <= int(as_of)
+        ts, vals, cutoffs = ts[eligible], vals[eligible], cutoffs[eligible]
+        release = release[eligible] if release is not None else None
+        vintage = vintage[eligible] if vintage is not None else None
+        if ts.size == 0:
+            return empty
+
+    order = np.argsort(cutoffs, kind="mergesort")
+    ts, vals, cutoffs = ts[order], vals[order], cutoffs[order]
+    release = release[order] if release is not None else None
+    vintage = vintage[order] if vintage is not None else None
+    cutoff_days = cutoffs // 86400
+    unique_days = np.unique(cutoff_days)
+    grid_days = np.arange(unique_days[0], unique_days[-1] + 1, dtype=np.int64)
+    grid_ts = grid_days * 86400 + 86399
+    grid_values = np.full(grid_days.shape[0], np.nan, dtype=float)
+    grid_release = np.zeros(grid_days.shape[0], dtype=np.int64) if release is not None else None
+    grid_vintage = np.full(grid_days.shape[0], "", dtype=object) if vintage is not None else None
+
+    for day in unique_days:
+        idx = np.flatnonzero(cutoff_days == day)
+        segment = vals[idx]
+        if spec.day_agg == "sum":
+            value = float(np.sum(segment))
+        elif spec.day_agg == "mean":
+            value = float(np.mean(segment))
+        else:
+            value = float(segment[-1])
+        out_i = int(day - unique_days[0])
+        grid_values[out_i] = value
+        if grid_release is not None:
+            grid_release[out_i] = int(np.max(release[idx]))
+        if grid_vintage is not None:
+            grid_vintage[out_i] = str(vintage[idx[-1]])
+
+    return RawSeries(
+        sub_category=raw.sub_category,
+        metric_name=raw.metric_name,
+        timestamps=grid_ts,
+        values=grid_values,
+        available_at=grid_ts.copy(),
+        source_governance=raw.source_governance,
+        availability_basis=raw.availability_basis,
+        release_ts=grid_release,
+        vintage_ids=grid_vintage,
     )
 
 

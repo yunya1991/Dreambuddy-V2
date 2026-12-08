@@ -42,6 +42,7 @@ TRANSFORM_DIFF = "diff"  # x_t - x_{t-k}，有符号流量
 
 STATUS_OK = "ok"
 STATUS_DEGENERATE = "degenerate"  # scale=0 或样本不足，标准化偏离不可用
+STATUS_STALE = "stale"  # 最新观测超过登记的新鲜度阈值
 STATUS_UNAVAILABLE = "unavailable"  # 无数据/未注册/不适用
 
 AVAILABILITY_BASIS_TIMESTAMP_EOD = "timestamp_observed_end_of_day"
@@ -138,6 +139,13 @@ def definition_canonical(d: FeatureDefinition) -> dict:
             "window": d.scale.window,
             "min_samples": d.scale.min_samples,
             "ddof": d.scale.ddof,
+        },
+        "daily_aggregation": {
+            "native_frequency": d.native_frequency,
+            "timezone": d.timezone,
+            "day_agg": d.input_schema.get("day_agg"),
+            "agg_semantic": d.input_schema.get("agg_semantic"),
+            "statistics_interval": d.input_schema.get("statistics_interval"),
         },
         "formula_version": d.formula_version,
         "value_point_rule": d.value_point_rule,

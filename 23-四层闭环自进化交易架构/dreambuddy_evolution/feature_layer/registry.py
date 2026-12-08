@@ -4,7 +4,8 @@
   - 结构锚（仅当 factor_name 有明确经济平衡点，见 STRUCTURAL_ANCHOR_VALUE）
   - 动态锚 EMA(20)
   - 统计锚 扩张中位数
-统一 transform=identity，scale=rolling MAD(60, min 30)。
+统一 transform=identity，scale=rolling MAD(60, min 30)；日聚合规则由
+`day_agg_registry.py` 逐因子显式登记并写入定义与 params_hash。
 
 所有 definition 的 usage_scope = visual_only（展示/训练隔离）。
 params_hash 由 contracts.compute_params_hash 生成，相同定义+参数复用同一物化序列。
@@ -31,6 +32,7 @@ from .contracts import (
     TransformSpec,
     compute_params_hash,
 )
+from .day_agg_registry import get_day_aggregation
 
 _DOMAIN_DIR = Path(__file__).resolve().parent.parent
 _P0_FILE = _DOMAIN_DIR / "core" / "exogenous_data_bridge.py"
@@ -120,6 +122,18 @@ def _make_definition(
     dimension: str,
     anchor: AnchorSpec,
 ) -> FeatureDefinition:
+    day_spec = get_day_aggregation(sub_category, metric_name)
+    aggregation_schema = (
+        {
+            "day_agg": day_spec.day_agg,
+            "agg_semantic": day_spec.agg_semantic,
+            "statistics_interval": day_spec.statistics_interval,
+            "stale_threshold_days": day_spec.stale_threshold_days,
+            "requires_release_vintage": day_spec.requires_release_vintage,
+        }
+        if day_spec
+        else {}
+    )
     fd = FeatureDefinition(
         feature_definition_id=f"{dimension}_{factor_name}_raw_{anchor.anchor_id}",
         feature_version="1",
@@ -133,10 +147,13 @@ def _make_definition(
         scale=ScaleSpec(scale_type=C.SCALE_ROLLING_MAD, window=60, min_samples=30, ddof=1),
         source="",
         sub_category=sub_category,
+        unit=day_spec.unit if day_spec else "",
+        native_frequency=day_spec.native_frequency if day_spec else "unregistered",
         input_schema={
             "panel_sub_category": sub_category,
             "panel_metric_name": metric_name,
             "factor_name": factor_name,
+            **aggregation_schema,
         },
         usage_scope=USAGE_VISUAL_ONLY,
     )
