@@ -1,0 +1,68 @@
+{
+ "by_candidate": {
+  "K1_price_kin": {
+   "BTC": {
+    "c1_sharpe_gt0_and_gt_K0": false,
+    "c2_spa_p_lt_005": false,
+    "c3_cov95_in_range": true,
+    "c4_ic_gt0": false,
+    "c5_folds_improved_ge2": false,
+    "c6_no_ablation_dominance": true,
+    "verdict": "NO_INCREMENT"
+   },
+   "ETH": {
+    "c1_sharpe_gt0_and_gt_K0": false,
+    "c2_spa_p_lt_005": false,
+    "c3_cov95_in_range": true,
+    "c4_ic_gt0": true,
+    "c5_folds_improved_ge2": true,
+    "c6_no_ablation_dominance": true,
+    "verdict": "NO_INCREMENT"
+   },
+   "SOL": {
+    "c1_sharpe_gt0_and_gt_K0": true,
+    "c2_spa_p_lt_005": false,
+    "c3_cov95_in_range": false,
+    "c4_ic_gt0": true,
+    "c5_folds_improved_ge2": true,
+    "c6_no_ablation_dominance": true,
+    "verdict": "NO_INCREMENT"
+   }
+  },
+  "K2_price_kin_regime": {
+   "BTC": {
+    "c1_sharpe_gt0_and_gt_K0": true,
+    "c2_spa_p_lt_005": false,
+    "c3_cov95_in_range": false,
+    "c4_ic_gt0": true,
+    "c5_folds_improved_ge2": true,
+    "c6_no_ablation_dominance": true,
+    "verdict": "NO_INCREMENT"
+   },
+   "ETH": {
+    "c1_sharpe_gt0_and_gt_K0": true,
+    "c2_spa_p_lt_005": false,
+    "c3_cov95_in_range": false,
+    "c4_ic_gt0": true,
+    "c5_folds_improved_ge2": true,
+    "c6_no_ablation_dominance": true,
+    "verdict": "NO_INCREMENT"
+   },
+   "SOL": {
+    "c1_sharpe_gt0_and_gt_K0": true,
+    "c2_spa_p_lt_005": false,
+    "c3_cov95_in_range": true,
+    "c4_ic_gt0": true,
+    "c5_folds_improved_ge2": true,
+    "c6_no_ablation_dominance": true,
+    "verdict": "NO_INCREMENT"
+   }
+  }
+ },
+ "gate": {
+  "K1_price_kin": "NO_INCREMENT",
+  "K2_price_kin_regime": "NO_INCREMENT",
+  "global": "KILL",
+  "blocked_dims": []
+ }
+}

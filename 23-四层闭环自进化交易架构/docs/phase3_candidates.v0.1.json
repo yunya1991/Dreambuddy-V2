@@ -1,0 +1,71 @@
+{
+ "version": "v0.1",
+ "status": "frozen",
+ "frozen_at": "2026-12-08T16:30:00+00:00",
+ "spec": "SPEC-20261207-Phase3-八维增量失败归因后的新假设只读研究-v0.1.md §4.1",
+ "frequency": "1d_eod",
+ "price_baseline": "past20（过去 20 日收益，复现 WP2.7 K0）",
+ "feature_source": "dreambuddy_evolution.feature_layer.dimension_trajectory_features.build_dimension_features",
+ "feature_alignment": "as-of：对每个 16:00 UTC 日频决策点，取 timestamps <= 决策点的最近特征点（day-end 23:59:59，无未来泄漏）",
+ "kinematic_features": [
+  "lvl_rz",
+  "vel_7d",
+  "acc_7d",
+  "curv",
+  "agree",
+  "disp"
+ ],
+ "dimensions": [
+  "C1",
+  "C2",
+  "C3",
+  "C4",
+  "C6",
+  "C7",
+  "C8",
+  "news"
+ ],
+ "missing_policy": "任一维 6 个运动学特征中有一个 NaN → 该维全部特征置 0 且缺失指示位=1；无 donor、无插值、不跨维代填",
+ "candidates": [
+  {
+   "id": "K0_price",
+   "hypothesis": "基线",
+   "features": "past20"
+  },
+  {
+   "id": "K1_price_kin",
+   "hypothesis": "H1 运动学",
+   "features": "past20 + 8 维 × 6 运动学特征 + 8 个缺失指示位"
+  },
+  {
+   "id": "K2_price_kin_regime",
+   "hypothesis": "H2 波动 regime 交互",
+   "features": "K1 + regime 主效应 + (past20 与 6 运动学) × regime 交互项；regime = 1{vol_z>0}"
+  }
+ ],
+ "excluded_conditional": {
+  "K3*": "Stage 0 A2（4h/8h 覆盖率）未审计，不纳入",
+  "K4*": "Stage 0 A3（22 标横截面）未审计，不纳入",
+  "K5*": "H4 后置，本轮不纳入"
+ },
+ "aggregation_rule": "候选 PASS = §4.3 第 1–5 项在 ≥2/3 标的成立，且第 6 项（留一 ablation 无单维反向主导）成立；无候选 PASS 即触发 §4.4 K-全部未过全局 Kill",
+ "inference": {
+  "spa": "单侧 block bootstrap（block=20d, 1000 次），5 个 seed 取平均 p；同标的内 K1/K2 家族做 BH-FDR 并列报告（q 与 p 同列，不作门禁）",
+  "dsr": "n_trials=2（K1/K2）",
+  "seed": 42,
+  "costs_bp": [
+   10,
+   20,
+   30
+  ]
+ },
+ "pass_gate": {
+  "net_sharpe_20bp": ">0 且 > K0",
+  "spa_p": "<0.05（单侧，5 seed 均值）；BH q 并列报告",
+  "cov95": "[0.90, 0.98]",
+  "ic_1d": ">0",
+  "fold_improvements": ">=2 folds 的 20bp 净 Sharpe 较 K0 改善",
+  "ablation": "任一维去掉使 1d IC 下降 >0.10 且跨 >=2 标的同向 → 不通过"
+ },
+ "content_sha256": "e09ccdc305596c21970bfb27d2fad7ac276b3188c1e4e77f96ed473c81fda24f"
+}
