@@ -4,7 +4,7 @@
 # 流程:
 #   1. 本地 git add -A && git commit (如有未提交改动)
 #   2. git push origin <branch>
-#   3. 云端 stash → git pull --ff-only → stash pop (冲突取 GitHub 版)
+#   3. 云端 cloud-safe-pull（stash 后 pull；pop 失败仅补缺失文件，不丢未跟踪运行期产物）
 #   4. 记录同步日志到 sync-log.jsonl
 # 硬约束: 禁止 rsync/scp 直传代码，必须经 GitHub 中转。
 set -euo pipefail
@@ -46,24 +46,14 @@ GITHUB_HEAD="$(git ls-remote origin "refs/heads/$BRANCH" | awk '{print $1}')"
 echo "      GitHub HEAD = $GITHUB_HEAD"
 
 # ── 3. 云端拉取 ──
-echo "[3/4] 云端从 GitHub 拉取..."
+# 统一走 deploy/ops/cloud-safe-pull.sh：裸 `git stash push -u → pop` 在 pop 冲突时
+# 会把未跟踪运行期产物滞留 stash 并（旧逻辑）静默 drop，导致 PM 索引 / 29 runtime
+# 快照丢失。该脚本 pop 失败时只补回“工作区不存在”的文件，且默认保留 stash 以便审计。
+echo "[3/4] 云端从 GitHub 拉取（cloud-safe-pull）..."
 ssh -o BatchMode=yes "$CLOUD_HOST" bash -s <<EOF
 set -e
-cd "$CLOUD_REPO"
-sudo -n -u luke -H git stash push -u -m "sync-auto-$TS" 2>/dev/null || true
-sudo -n -u luke -H git -C "$CLOUD_REPO" pull --ff-only origin "$BRANCH"
-# 恢复 stash，代码文件冲突取 GitHub 版
-if sudo -n -u luke -H git stash list | grep -q "sync-auto-$TS"; then
-  sudo -n -u luke -H git stash pop 2>/dev/null || {
-    echo "[stash] 检测到冲突，代码文件取 GitHub 版"
-    for f in \$(sudo -n -u luke -H git diff --name-only --diff-filter=U); do
-      sudo -n -u luke -H git checkout --theirs "\$f"
-      sudo -n -u luke -H git add "\$f"
-    done
-    sudo -n -u luke -H git stash drop
-  }
-fi
-CLOUD_HEAD=\$(sudo -n -u luke -H git rev-parse HEAD)
+sudo -n -u luke -H bash "$CLOUD_REPO/deploy/ops/cloud-safe-pull.sh" --repo "$CLOUD_REPO" --branch "$BRANCH"
+CLOUD_HEAD=\$(sudo -n -u luke -H git -C "$CLOUD_REPO" rev-parse HEAD)
 echo "CLOUD_HEAD=\$CLOUD_HEAD"
 EOF
 CLOUD_HEAD="$(ssh -o BatchMode=yes "$CLOUD_HOST" "sudo -n -u luke -H git -C '$CLOUD_REPO' rev-parse HEAD")"
