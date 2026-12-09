@@ -86,6 +86,65 @@ def _resolve(token: dict) -> dict:
     return {"venue": "nasdaq", "inst": symbol, "assetclass": "stocks"}
 
 
+def _bulk_write(
+    db_path: str, source: str, symbol: str, rows: list, with_volume: bool = False
+) -> None:
+    """单事务批量写 mm_metrics（+ 可选 vintage），避免逐行建连在并发写下 BUSY。
+
+    生产库由多个常驻服务并发写；逐行 `upsert_metric` 每次新建连接 + 5s busy_timeout
+    很容易被长事务打断。这里用 `BEGIN IMMEDIATE` + 120s busy_timeout 一次拿写锁，
+    幂等写入（INSERT OR REPLACE / OR IGNORE），失败整体回滚。
+    """
+    conn = sqlite3.connect(os.path.abspath(db_path), timeout=120, isolation_level=None)
+    try:
+        conn.execute("PRAGMA busy_timeout=120000")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS mm_metrics ("
+            "source TEXT NOT NULL, sub_category TEXT NOT NULL, metric_name TEXT NOT NULL, "
+            "metric_value REAL, timestamp INTEGER NOT NULL, "
+            "PRIMARY KEY (source, sub_category, metric_name, timestamp)) WITHOUT ROWID"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_mm_metrics_query "
+            "ON mm_metrics (sub_category, metric_name, timestamp)"
+        )
+        has_vintage = bool(
+            conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mm_metric_vintages'"
+            ).fetchone()
+        )
+        observed_at = int(datetime.datetime.now(datetime.UTC).timestamp())
+        conn.execute("BEGIN IMMEDIATE")
+        for row in rows:
+            period_ts = int(
+                datetime.datetime.combine(row["date"], datetime.time(), datetime.UTC).timestamp()
+            )
+            payload = [(symbol, "close_usd", row["close"], period_ts)]
+            if with_volume and float(row.get("volume") or 0) > 0:
+                payload.append((symbol, "volume", row["volume"], period_ts))
+                payload.append((symbol, "amount_usd", row["amount"], period_ts))
+            for sub, metric, value, ts in payload:
+                conn.execute(
+                    "INSERT OR REPLACE INTO mm_metrics "
+                    "(source, sub_category, metric_name, metric_value, timestamp) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (source, sub, metric, float(value), ts),
+                )
+                if has_vintage:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO mm_metric_vintages "
+                        "(source, sub_category, metric_name, period_ts, observed_at, metric_value) "
+                        "VALUES (?, ?, ?, ?, ?, ?)",
+                        (source, sub, metric, ts, observed_at, float(value)),
+                    )
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def run(
     db_path: str,
     *,
@@ -133,19 +192,9 @@ def run(
             continue
         rec["fetched"] = len(rows)
         if not dry_run and rows:
-            from dreambuddy_dal.implementations.sqlite_unified.market_macro_impl import (
-                SqliteMarketMacroRepository,
-            )
-
-            repo = SqliteMarketMacroRepository(os.path.abspath(db_path))
             source = "okx" if target["venue"] == "okx" else "nasdaq"
-            for row in rows:
-                ts = datetime.datetime.combine(row["date"], datetime.time(), datetime.UTC)
-                repo.upsert_metric(source, symbol, "close_usd", row["close"], ts)
-                if target["venue"] == "nasdaq" and float(row.get("volume") or 0) > 0:
-                    repo.upsert_metric(source, symbol, "volume", row["volume"], ts)
-                    repo.upsert_metric(source, symbol, "amount_usd", row["amount"], ts)
-                rec["written"] += 1
+            _bulk_write(db_path, source, symbol, rows, with_volume=target["venue"] == "nasdaq")
+        rec["written"] = len(rows) if not dry_run else 0
         rec["status"] = "ok" if rows else "empty"
         results.append(rec)
     return {
