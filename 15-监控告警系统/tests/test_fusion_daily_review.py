@@ -216,6 +216,35 @@ def test_collect_includes_node_health_event_history_and_case_cycle(tmp_path):
             {"event_id": "c2", "as_of_date": "2026-12-09", "status": "pending"},
         ],
     )
+    (runtime / "event_fusion_consistency.json").write_text(
+        json.dumps(
+            {
+                "conflict": False,
+                "summary": {
+                    "buckets": 1,
+                    "consistent": 1,
+                    "conflict": 0,
+                    "old_only": 0,
+                    "fusion_only": 0,
+                },
+                "fomc_window": {
+                    "active": True,
+                    "release_at": "2026-12-11T19:00:00+00:00",
+                    "days": 2,
+                },
+                "buckets": [
+                    {
+                        "bucket": "crypto_l1l2",
+                        "old_blocked": ["long"],
+                        "fusion_signal": "long",
+                        "fusion_target": None,
+                        "verdict": "consistent",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
     _write_jsonl(
         runtime / "event_cases.jsonl",
         [
@@ -248,3 +277,6 @@ def test_collect_includes_node_health_event_history_and_case_cycle(tmp_path):
     assert "案例库循环" in markdown
     assert "failed_step" in markdown
     assert "月份=1（2026-12）" in markdown
+    assert report["consistency"]["summary"]["consistent"] == 1
+    assert "旧新一致性" in markdown
+    assert "议息窗口" in markdown

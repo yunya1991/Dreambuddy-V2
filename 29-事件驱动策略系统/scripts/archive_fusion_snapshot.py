@@ -20,6 +20,7 @@ SNAPSHOT_FILES = (
     "event_fusion_gate_calibration.json",
     "event_fusion_veto_state.json",
     "event_fusion_veto_state.shadow.json",
+    "event_fusion_consistency.json",
     "event_veto_state.json",
     "cycle_forecasts.json",
 )

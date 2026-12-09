@@ -151,6 +151,7 @@ def collect(repo: Path, report_date: str) -> dict[str, Any]:
     scored = calibration.get("scores") if isinstance(calibration.get("scores"), dict) else {}
 
     health = _load_json(runtime / "event_cycle_health.json")
+    consistency = _load_json(runtime / "event_fusion_consistency.json")
     history_rows: list[dict[str, Any]] = []
     history_dir = runtime / "event_history"
     if history_dir.is_dir():
@@ -215,6 +216,12 @@ def collect(repo: Path, report_date: str) -> dict[str, Any]:
             "as_of": health.get("as_of"),
             "nodes": health.get("nodes") or [],
             "anomalies": health.get("anomalies") or [],
+        },
+        "consistency": {
+            "conflict": consistency.get("conflict"),
+            "summary": consistency.get("summary") or {},
+            "fomc_window": consistency.get("fomc_window") or {},
+            "buckets": consistency.get("buckets") or [],
         },
         "history": {
             "rows": len(history_rows),
@@ -295,6 +302,24 @@ def render_markdown(report: dict[str, Any]) -> str:
         lines.append("- 无健康快照")
     for anomaly in health.get("anomalies") or []:
         lines.append(f"- [{anomaly.get('code')}] {anomaly.get('detail')}")
+
+    lines += ["", "## 旧新一致性", ""]
+    consistency = report.get("consistency") or {}
+    summary = consistency.get("summary") or {}
+    lines.append(
+        f"- 冲突：{'是' if consistency.get('conflict') else '否'}"
+        f"｜桶={summary.get('buckets', 0)}｜一致={summary.get('consistent', 0)}"
+        f"｜仅旧={summary.get('old_only', 0)}｜仅新={summary.get('fusion_only', 0)}"
+    )
+    window = consistency.get("fomc_window") or {}
+    if window.get("active"):
+        lines.append(f"- 议息窗口：{str(window.get('release_at'))[:10]}（{window.get('days')} 天）")
+    for row in (consistency.get("buckets") or [])[:8]:
+        lines.append(
+            f"- {row.get('bucket')}: old={'/'.join(row.get('old_blocked') or []) or '无'}"
+            f" fusion={row.get('fusion_signal') or '无'}"
+            f" target={row.get('fusion_target') or '无'} → {row.get('verdict')}"
+        )
 
     lines += ["", "## 事件历史", ""]
     history = report.get("history") or {}

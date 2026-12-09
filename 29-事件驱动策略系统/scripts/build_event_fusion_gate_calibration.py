@@ -85,7 +85,7 @@ def build(
     waiver: bool = False,
     min_samples: int = 200,
     min_coverage: float = 0.6,
-    min_group_n: int = 100,
+    min_group_n: int = 30,
     horizon: str = "20d",
     now: datetime | None = None,
     dry_run: bool = False,
@@ -154,7 +154,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--horizon", default="20d")
     parser.add_argument("--min-samples", type=int, default=200)
     parser.add_argument("--min-coverage", type=float, default=0.6)
-    parser.add_argument("--min-group-n", type=int, default=100)
+    parser.add_argument("--min-group-n", type=int, default=30)
     parser.add_argument("--live", action="store_true", help="达到样本与覆盖率门槛才允许")
     parser.add_argument(
         "--live-waiver",

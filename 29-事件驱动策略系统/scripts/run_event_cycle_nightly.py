@@ -28,6 +28,7 @@ PIPELINE = (
     ("fusion", "build_event_fusion.py", False),
     ("gate_calibration", "build_event_fusion_gate_calibration.py", False),
     ("veto_projection", "build_event_fusion_veto.py", False),
+    ("consistency", "verify_fusion_consistency.py", True),
     ("calibration", "build_forecast_calibration.py", False),
     ("snapshot", "build_cycle_snapshot.py", False),
     ("archive", "archive_fusion_snapshot.py", False),
