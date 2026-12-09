@@ -898,12 +898,21 @@ _CHAIN_METRICS = [
         "ex_bal_BTC_chg30d_pct",
         "ex_bal_btc_chg30d_pct",
     ),  # 交易所BTC余额30日变化%
+    # exchanges_whales: 交易所余额/流入/巨鲸转账 (12-07 更新)
+    ("exchanges_whales", "ex_bal_BTC_total", "exchange_reserve_btc"),
+    ("exchanges_whales", "ex_summary_inflowUsd24h", "exchange_inflow_usd_24h"),
+    ("exchanges_whales", "whales_transfer_count", "whale_transfers"),
+    ("exchanges_whales", "whale_24h_to_ex_usd", "whale_24h_to_ex_usd"),
+    ("exchanges_whales", "whale_24h_from_ex_usd", "whale_24h_from_ex_usd"),
+    ("exchanges_whales", "whale_netflow_to_ex_usd", "whale_netflow_to_ex_usd"),
     # btc_basics: 链上基础指标 (收口 P2: OnchainPanel 需要)
     ("btc_basics", "market_cap_usd", "market_cap_usd"),
     ("btc_basics", "total_btc", "total_btc"),
     ("btc_basics", "active_addresses", "active_addresses"),
     ("btc_basics", "hashrate", "hash_rate"),
     ("btc_basics", "tx_count_24h", "tx_count_24h"),
+    ("btc_basics", "difficulty", "difficulty"),
+    ("btc_basics", "output_volume_btc", "output_volume_btc"),
     # btc_metrics: bgeometrics 链上估值指标 (收口 P2: ValuationPanel 真实 MVRV)
     ("btc_metrics", "mvrv", "mvrv"),
     ("btc_metrics", "mvrv_z_score", "mvrv_z_score"),
@@ -912,6 +921,28 @@ _CHAIN_METRICS = [
     ("btc_metrics", "puell_multiple", "puell_multiple"),
     ("btc_metrics", "realized_price", "realized_price"),
     ("btc_metrics", "nvt_ratio", "nvt_ratio"),
+    # cycle_signals: CryptoQuant 抄底信号/周期估值 (12-07 更新, 真实值)
+    ("cycle_signals", "bottom_mvrv_value", "bottom_mvrv"),
+    ("cycle_signals", "bottom_nupl_value", "bottom_nupl"),
+    ("cycle_signals", "bottom_puell-multiple_value", "bottom_puell_multiple"),
+    ("cycle_signals", "bottom_hit_count", "bottom_hit_count"),
+    ("cycle_signals", "bottom_total_count", "bottom_total_count"),
+    ("cycle_signals", "bottom_hit_ratio_pct", "bottom_hit_ratio_pct"),
+    ("cycle_signals", "bottom_two-year-ma_value", "two_year_ma"),
+    ("cycle_signals", "bottom_reserve-risk_value", "reserve_risk"),
+    # etf_institutional: BTC ETF 日流/AUM + 企业/政府持仓 (12-07 更新)
+    ("etf_institutional", "btc_etf_daily_flow_usd", "btc_etf_daily_flow_usd"),
+    ("etf_institutional", "btc_etf_total_aum_usd", "btc_etf_total_aum_usd"),
+    ("etf_institutional", "treasury_total_btc_holdings", "treasury_total_btc_holdings"),
+    ("etf_institutional", "treasury_companies_count", "treasury_companies_count"),
+    # derivatives_spot: BTC 现货/合约快照 (12-07 更新)
+    ("derivatives_spot", "spot1_BTC_price", "btc_spot_price"),
+    ("derivatives_spot", "spot1_BTC_chg24", "btc_spot_change_24h_pct"),
+    ("derivatives_spot", "spot1_BTC_mcap", "btc_spot_market_cap_usd"),
+    ("derivatives_spot", "spot1_BTC_nf24", "btc_spot_netflow_24h_usd"),
+    ("derivatives_spot", "fut1_BTC_oi", "btc_fut_oi_usd"),
+    ("derivatives_spot", "fut1_BTC_vol24", "btc_fut_volume_24h_usd"),
+    ("derivatives_spot", "fut1_BTC_liq24", "btc_fut_liq_24h_usd"),
     # chains_summary: DeFi TVL (收口 P2: BreadthPanel 需要)
     ("chains_summary", "total_tvl_bln", "defi_tvl_bln"),  # DeFi 总 TVL(十亿), tvl_bln 键为 0.0 坏值
     # utxo_age_distribution: 持有者分布 (收口 P2: OnchainPanel 需要)
@@ -975,6 +1006,29 @@ _FLOW_METRICS = [
     ("etf_flow", "HODL", "etf_hodl"),
     ("etf_flow", "MSBT", "etf_msbt"),
     ("etf_flow", "BTC", "etf_btc"),
+    # 稳定币 7 日变化 + 巨鲸进出/转账 (FlowPanel breakdown)
+    ("tether_current", "change_7d_pct", "usdt_supply_change_7d_pct"),
+    ("usdc_current", "change_7d_pct", "usdc_supply_change_7d_pct"),
+    ("exchanges_whales", "whale_24h_to_ex_usd", "whale_24h_to_ex_usd"),
+    ("exchanges_whales", "whale_24h_from_ex_usd", "whale_24h_from_ex_usd"),
+    ("exchanges_whales", "whales_transfer_count", "whale_transfers"),
+    # OKX 衍生品: taker 买卖量/比 + 持仓量
+    ("okx_derivatives", "taker_buy_sell_ratio", "taker_buy_sell_ratio"),
+    ("okx_derivatives", "taker_buy_vol", "taker_buy_vol"),
+    ("okx_derivatives", "taker_sell_vol", "taker_sell_vol"),
+    ("okx_derivatives", "open_interest_btc", "open_interest_btc"),
+    ("okx_derivatives", "open_interest_usd", "open_interest_usd_okx"),
+    # panewslab 衍生品 BTC 明细 (12-07 更新)
+    ("derivatives_spot", "fut1_BTC_oi", "btc_fut_oi_usd"),
+    ("derivatives_spot", "fut1_BTC_vol24", "btc_fut_volume_24h_usd"),
+    ("derivatives_spot", "fut1_BTC_liq24", "btc_fut_liq_24h_usd"),
+    ("derivatives_spot", "spot1_BTC_nf24", "btc_spot_netflow_24h_usd"),
+    # BTC ETF 日流/AUM + 企业持仓 (12-07 更新)
+    ("etf_institutional", "btc_etf_daily_flow_usd", "btc_etf_daily_flow_usd"),
+    ("etf_institutional", "btc_etf_total_aum_usd", "btc_etf_total_aum_usd"),
+    ("etf_institutional", "treasury_total_btc_holdings", "treasury_total_btc_holdings"),
+    # BTC 资金费率小数口径（okx/funding_rate 均缺失时回退）
+    ("funding_btc", "funding_rate", "funding_rate_decimal_btc"),
 ]
 # breadth 指标定义 (P1)
 _BREADTH_METRICS = [
@@ -998,6 +1052,8 @@ _CAPITAL_FLOW_METRICS = [
 # intermarket 指标定义 (收口 P2: IntermarketPanel)
 _INTERMARKET_METRICS = [
     ("BTC/USDT", "last", "btc_price"),  # ccxt BTC 价格
+    ("bitcoin", "current_price_usd", "btc_price_bitcoin"),  # coingecko 兜底价
+    ("derivatives_spot", "spot1_BTC_chg24", "btc_change_24h_pct"),  # panewslab 24h 涨跌
     ("DX-Y.NYB", "value", "dxy"),  # yfinance 真实值
     ("SP500", "value", "spx_price"),  # FRED 真实值
     ("^VIX", "value", "vix"),  # yfinance 真实值

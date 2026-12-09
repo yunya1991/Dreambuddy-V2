@@ -222,6 +222,17 @@ def _build_onchain(raw: dict, ts: str) -> dict:
     )
     network_health = "优秀" if isinstance(mempool, (int, float)) and mempool > 50000 else "良好"
 
+    # 巨鲸净流 BTC：USD / 实时 BTC 价（derivatives_spot.spot1_BTC_price），无价则不产出
+    _netflow_usd = raw.get("whale_netflow_to_ex_usd")
+    _btc_px = raw.get("btc_spot_price")
+    _whale_btc = (
+        round(_netflow_usd / _btc_px, 2)
+        if isinstance(_netflow_usd, (int, float))
+        and isinstance(_btc_px, (int, float))
+        and _btc_px > 0
+        else None
+    )
+
     core = {
         "onchain_trend": onchain_trend,
         "accumulation_signal": _acc_sig,  # 规则移植自 9-基本面分析: 交易所余额30日变化判定
@@ -236,6 +247,11 @@ def _build_onchain(raw: dict, ts: str) -> dict:
         "tx_count_24h": raw.get("tx_count_24h"),
         "market_cap_usd": raw.get("market_cap_usd"),
         "total_btc": raw.get("total_btc"),
+        # exchanges_whales: 交易所储备 + 巨鲸净流（真实值，12-07 更新）
+        "exchange_reserve_btc": raw.get("exchange_reserve_btc"),
+        "whale_netflow_to_ex_usd": _netflow_usd,
+        "whale_netflow_btc": _whale_btc,
+        "btc_spot_price": _btc_px,
     }
 
     return {
@@ -252,6 +268,12 @@ def _build_onchain(raw: dict, ts: str) -> dict:
                 "short_term_holder_supply": raw.get("sth_supply_pct"),
                 "profit_supply": raw.get("profit_supply_pct"),
                 "utxo_count": raw.get("utxo_count"),
+                # btc_basics / exchanges_whales 补充（ValuationPanel/OnchainPanel 消费）
+                "difficulty": raw.get("difficulty"),
+                "output_volume_btc": raw.get("output_volume_btc"),
+                "exchange_reserve_change_30d_pct": raw.get("ex_bal_btc_chg30d_pct"),
+                "exchange_inflow_usd_24h": raw.get("exchange_inflow_usd_24h"),
+                "whale_transfers": raw.get("whale_transfers"),
             },
         },
         "meta": {"last_update": ts, "source": ["data.dal_query"], "data_quality": "good"},
@@ -357,6 +379,26 @@ def _build_flow(flow_raw: dict, ts: str) -> dict:
         if isinstance(_etf_flow, (int, float))
         else None
     )
+    # ETF 分发行商明细汇总：正流入/负流出（百万美元，真实分项求和）
+    _issuer_flows = [
+        flow_raw.get(k)
+        for k in (
+            "etf_ibit",
+            "etf_fbtc",
+            "etf_arkb",
+            "etf_gbtc",
+            "etf_btco",
+            "etf_bitb",
+            "etf_ezbc",
+            "etf_btcw",
+            "etf_brrr",
+            "etf_hodl",
+            "etf_msbt",
+            "etf_btc",
+        )
+    ]
+    _etf_inflow = round(sum(v for v in _issuer_flows if isinstance(v, (int, float)) and v > 0), 2)
+    _etf_outflow = round(sum(v for v in _issuer_flows if isinstance(v, (int, float)) and v < 0), 2)
 
     # P0: 资金费率 / 多空比 / 鲸鱼 / 清算 (OKX 优先, Binance/panewslab 回退)
     _funding_pct = flow_raw.get("funding_rate_pct_okx")
@@ -364,6 +406,12 @@ def _build_flow(flow_raw: dict, ts: str) -> dict:
     if not isinstance(_funding_pct, (int, float)):
         _funding_pct = flow_raw.get("funding_rate_pct")
         _funding_src = "binance" if isinstance(_funding_pct, (int, float)) else None
+    # funding_btc 为小数口径（如 -1.2e-05），*100 转百分数作为最后回退
+    if not isinstance(_funding_pct, (int, float)):
+        _funding_decimal_btc = flow_raw.get("funding_rate_decimal_btc")
+        if isinstance(_funding_decimal_btc, (int, float)):
+            _funding_pct = _funding_decimal_btc * 100.0
+            _funding_src = "binance_btc"
     # 前端展示时 *100, 故这里传小数 (DAL 存储为百分数)
     _funding_rate = (
         round(_funding_pct / 100.0, 8) if isinstance(_funding_pct, (int, float)) else None
@@ -409,6 +457,14 @@ def _build_flow(flow_raw: dict, ts: str) -> dict:
         "smart_money_direction": (
             "增持" if _smart_score > 0.15 else "减持" if _smart_score < -0.15 else "观望"
         ),
+        # BTC ETF/机构持仓 + 衍生品真实补充（12-07 更新）
+        "btc_etf_daily_flow_usd": flow_raw.get("btc_etf_daily_flow_usd"),
+        "btc_etf_total_aum_usd": flow_raw.get("btc_etf_total_aum_usd"),
+        "treasury_total_btc_holdings": flow_raw.get("treasury_total_btc_holdings"),
+        "taker_buy_sell_ratio": flow_raw.get("taker_buy_sell_ratio"),
+        "open_interest_btc": flow_raw.get("open_interest_btc"),
+        "open_interest_usd": flow_raw.get("open_interest_usd_okx"),
+        "btc_fut_oi_usd": flow_raw.get("btc_fut_oi_usd"),
     }
     has_real = any(isinstance(v, (int, float)) for v in core.values())
     return {
@@ -463,6 +519,24 @@ def _build_flow(flow_raw: dict, ts: str) -> dict:
                 "liquidations_24h_usd": _liq_total,
                 "liquidations_long_24h_usd": flow_raw.get("liquidations_long_24h_usd"),
                 "liquidations_short_24h_usd": flow_raw.get("liquidations_short_24h_usd"),
+                # ETF 分项流入/流出（百万美元）+ 稳定币 7 日变化
+                "etf_inflow_24h": _etf_inflow,
+                "etf_outflow_24h": _etf_outflow,
+                "usdt_supply_change": flow_raw.get("usdt_supply_change_7d_pct"),
+                "usdc_supply_change": flow_raw.get("usdc_supply_change_7d_pct"),
+                # 巨鲸进出/转账 + taker 买卖量 + BTC 合约/现货明细
+                "whale_24h_to_ex_usd": flow_raw.get("whale_24h_to_ex_usd"),
+                "whale_24h_from_ex_usd": flow_raw.get("whale_24h_from_ex_usd"),
+                "whale_transfers": flow_raw.get("whale_transfers"),
+                "taker_buy_vol": flow_raw.get("taker_buy_vol"),
+                "taker_sell_vol": flow_raw.get("taker_sell_vol"),
+                "btc_fut_oi_usd": flow_raw.get("btc_fut_oi_usd"),
+                "btc_fut_volume_24h_usd": flow_raw.get("btc_fut_volume_24h_usd"),
+                "btc_fut_liq_24h_usd": flow_raw.get("btc_fut_liq_24h_usd"),
+                "btc_spot_netflow_24h_usd": flow_raw.get("btc_spot_netflow_24h_usd"),
+                "btc_etf_daily_flow_usd": flow_raw.get("btc_etf_daily_flow_usd"),
+                "btc_etf_total_aum_usd": flow_raw.get("btc_etf_total_aum_usd"),
+                "treasury_total_btc_holdings": flow_raw.get("treasury_total_btc_holdings"),
             },
         },
         "meta": {
@@ -476,11 +550,67 @@ def _build_flow(flow_raw: dict, ts: str) -> dict:
 def _build_valuation(macro_raw: dict, chain_raw: dict, ts: str) -> dict:
     sp500 = macro_raw.get("SP500")
     gold = macro_raw.get("Gold")
-    # 收口 P2: 优先 bgeometrics 真实 MVRV (DAL chain → btc_metrics/mvrv)
-    real_mvrv = chain_raw.get("mvrv")
-    mvrv = real_mvrv if isinstance(real_mvrv, (int, float)) else None
+
+    # ── 链上基础量 (btc_basics, 12-07 更新) ─────────────────────────
+    market_cap = chain_raw.get("market_cap_usd")
+    total_btc = chain_raw.get("total_btc")
+    tx_count = chain_raw.get("tx_count_24h")
+    output_volume = chain_raw.get("output_volume_btc")
+    btc_px = chain_raw.get("btc_spot_price")
+    if not isinstance(btc_px, (int, float)):
+        btc_px = chain_raw.get("btc_price")
+
+    def _first_num(*values):
+        for v in values:
+            if isinstance(v, (int, float)):
+                return float(v)
+        return None
+
+    # ── 周期估值: cycle_signals 优先 (12-07), btc_metrics 回退 ──────
+    mvrv = _first_num(chain_raw.get("bottom_mvrv"), chain_raw.get("mvrv"))
+    nupl = _first_num(chain_raw.get("bottom_nupl"), chain_raw.get("nupl"))
+    puell = _first_num(chain_raw.get("bottom_puell_multiple"), chain_raw.get("puell_multiple"))
     real_z = chain_raw.get("mvrv_z_score")
     mvrv_z = round(float(real_z), 2) if isinstance(real_z, (int, float)) else None
+
+    # 抄底信号 + 周期均线/储备风险 (cycle_signals 真实值)
+    bottom_hit_count = chain_raw.get("bottom_hit_count")
+    bottom_total_count = chain_raw.get("bottom_total_count")
+    bottom_hit_ratio = chain_raw.get("bottom_hit_ratio_pct")
+    two_year_ma = chain_raw.get("two_year_ma")
+    reserve_risk = chain_raw.get("reserve_risk")
+
+    # NVT：库内 nvt_ratio 仅接受 5-100 有效区间；越界/缺失时用
+    # 市值/(输出量*币价) 后端计算（真实值，前端零重算）
+    nvt_ratio = chain_raw.get("nvt_ratio")
+    if not (isinstance(nvt_ratio, (int, float)) and 5 <= nvt_ratio <= 100):
+        nvt_ratio = None
+        if (
+            isinstance(market_cap, (int, float))
+            and isinstance(output_volume, (int, float))
+            and isinstance(btc_px, (int, float))
+            and output_volume > 0
+            and btc_px > 0
+        ):
+            nvt_ratio = round(market_cap / (output_volume * btc_px), 2)
+    nvt_z = (
+        round(_clamp((nvt_ratio - 20.0) / 15.0, -3.0, 3.0), 2)
+        if isinstance(nvt_ratio, (int, float)) and 5 <= nvt_ratio <= 100
+        else None
+    )
+
+    # 已实现价格 = (市值 / MVRV) / 流通量（真实值后端计算，前端零重算）
+    realized_price = None
+    if (
+        isinstance(market_cap, (int, float))
+        and isinstance(total_btc, (int, float))
+        and isinstance(mvrv, (int, float))
+        and market_cap > 0
+        and total_btc > 0
+        and 0 < mvrv < 10
+    ):
+        realized_price = round((market_cap / mvrv) / total_btc, 2)
+
     valuation_zone = None
     if mvrv_z is not None:
         # MVRV Z-Score 标准区间: <0 低估, 0-3 合理, 3-7 偏高, >7 泡沫
@@ -511,23 +641,26 @@ def _build_valuation(macro_raw: dict, chain_raw: dict, ts: str) -> dict:
         else:
             valuation_zone = "合理"
             mvrv = 1.8
-    # P0 修复: NVT 比率与 Z 分数分列 (此前把比率误写入 z_score)
-    _nvt_ratio = chain_raw.get("nvt_ratio")
-    _nvt_z = (
-        round(_clamp((_nvt_ratio - 20.0) / 15.0, -3.0, 3.0), 2)
-        if isinstance(_nvt_ratio, (int, float)) and 5 <= _nvt_ratio <= 100
-        else None
-    )
+
     core = {
-        "mvrv_ratio": mvrv,
+        "mvrv_ratio": round(mvrv, 4) if mvrv is not None else None,
         "mvrv_z_score": mvrv_z,
-        "nvt_ratio": _nvt_ratio,
-        "nvt_z_score": _nvt_z,
+        "nvt_ratio": round(nvt_ratio, 2) if isinstance(nvt_ratio, (int, float)) else None,
+        "nvt_z_score": nvt_z,
         "valuation_zone": valuation_zone,
         "market_price": sp500,
+        "btc_price": btc_px,
+        "market_cap_usd": market_cap,
+        "nupl": round(nupl, 4) if nupl is not None else None,
+        "puell_multiple": round(puell, 4) if puell is not None else None,
+        "realized_price": realized_price,
     }
     return {
         "timestamp": ts,
+        # 顶层字段：ValuationPanel 直接读取 mod.realized_price / mod.nupl
+        "realized_price": realized_price,
+        "nupl": core["nupl"],
+        "market_price": btc_px,
         "data": {
             "sp500_pe_ratio": {"value": None, "label": "标普500 PE"},
             "gold_real_rate": {"value": gold, "label": "黄金价格"},
@@ -535,17 +668,35 @@ def _build_valuation(macro_raw: dict, chain_raw: dict, ts: str) -> dict:
         "metrics": {
             "core": core,
             "breakdown": {
-                "sopr": chain_raw.get("sopr"),  # bgeometrics 真实 SOPR (收口 P2)
-                "nupl": chain_raw.get("nupl"),  # bgeometrics 真实 NUPL (收口 P2)
-                "puell_multiple": chain_raw.get("puell_multiple"),  # bgeometrics 深度指标
-                "realized_price": chain_raw.get("realized_price"),  # bgeometrics 深度指标
-                "nvt_ratio": chain_raw.get("nvt_ratio"),  # bgeometrics 深度指标
+                "sopr": chain_raw.get("sopr"),  # bgeometrics 真实 SOPR
+                "nupl": core["nupl"],  # cycle_signals 优先, bgeometrics 回退
+                "puell_multiple": core["puell_multiple"],
+                "realized_price": (
+                    realized_price
+                    if realized_price is not None
+                    else chain_raw.get("realized_price")
+                ),
+                "nvt_ratio": core["nvt_ratio"],
+                # btc_basics 链上基础量（ValuationPanel 底部三卡）
+                "market_cap_usd": market_cap,
+                "tx_count_24h": tx_count,
+                "output_volume_btc": output_volume,
+                # cycle_signals 抄底信号（12 项指标）
+                "bottom_hit_count": bottom_hit_count,
+                "bottom_total_count": bottom_total_count,
+                "bottom_hit_ratio_pct": bottom_hit_ratio,
+                "two_year_ma": two_year_ma,
+                "reserve_risk": reserve_risk,
             },
         },
         "meta": {
             "last_update": ts,
             "source": ["data.dal_query"],
-            "data_quality": "good" if isinstance(real_mvrv, (int, float)) else "derived",
+            "data_quality": (
+                "good"
+                if isinstance(mvrv, (int, float)) or isinstance(bottom_total_count, (int, float))
+                else "derived"
+            ),
         },
     }
 
@@ -566,6 +717,7 @@ def _build_breadth(breadth_raw: dict, ts: str) -> dict:
             )
         ),
         "global_change_24h": _gchg,
+        "advance_decline_line": _adl,  # BreadthPanel: 涨跌线
         "market_participation_index": (  # 规则移植自 9-基本面分析: 50 + ADL*0.3
             round(_clamp(50 + _adl * 0.3, 0, 100), 2) if _adl is not None else None
         ),
@@ -630,8 +782,12 @@ def _build_capital_flow(cf_raw: dict, ts: str) -> dict:
 
 def _build_intermarket(im_raw: dict, ts: str) -> dict:
     """intermarket: DAL intermarket 命令真实数据 (收口 P2: IntermarketPanel)。"""
+    _btc_price = im_raw.get("btc_price")
+    if not isinstance(_btc_price, (int, float)):
+        _btc_price = im_raw.get("btc_price_bitcoin")  # coingecko 兜底
     core = {
-        "btc_price": im_raw.get("btc_price"),
+        "btc_price": _btc_price,
+        "btc_change_24h": im_raw.get("btc_change_24h_pct"),  # panewslab 24h 涨跌%
         "dxy": im_raw.get("dxy"),
         "dxy_correlation": (  # 规则移植自 9-基本面分析: DXY 线性插值
             round(_clamp(-(im_raw.get("dxy") - 102.0) / 5.0, -1.0, 1.0), 4)
@@ -663,7 +819,7 @@ def _build_intermarket(im_raw: dict, ts: str) -> dict:
     return {
         "timestamp": ts,
         "data": {
-            "btc_price": {"value": im_raw.get("btc_price"), "label": "BTC 价格"},
+            "btc_price": {"value": _btc_price, "label": "BTC 价格"},
             "dxy": {"value": im_raw.get("dxy"), "label": "美元指数"},
             "spx_price": {"value": im_raw.get("spx_price"), "label": "标普500"},
             "vix": {"value": im_raw.get("vix"), "label": "VIX"},
@@ -1112,6 +1268,17 @@ def _build_calendar(calendar_raw: dict, ts: str) -> dict:
             "markets": out_markets,
         }
 
+    def _symbols(raw):
+        if isinstance(raw, list):
+            return raw
+        if not raw:
+            return []
+        try:
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, list) else []
+        except Exception:
+            return []
+
     def _item(e):
         return {
             "event_id": e.get("event_id"),
@@ -1119,6 +1286,7 @@ def _build_calendar(calendar_raw: dict, ts: str) -> dict:
             "type": e.get("event_type") or "",
             "source": e.get("source") or "",
             "title": e.get("title") or "",
+            "symbols": _symbols(e.get("symbols")),
             "prediction_market": _pm_for(e),
         }
 
