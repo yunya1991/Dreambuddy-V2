@@ -18,6 +18,43 @@ def _load():
     return module
 
 
+def test_render_markdown_puts_anomaly_summary_near_top():
+    mod = _load()
+    report = {
+        "report_date": "2026-12-09",
+        "availability": "ok",
+        "runs": 1,
+        "signals": 0,
+        "projected": 0,
+        "rejected": 0,
+        "calibration": {},
+        "phase_decisions": {},
+        "promotion": {},
+        "health": {
+            "ok": False,
+            "nodes": [],
+            "anomalies": [
+                {"code": "history_regulator_all_degraded", "detail": "d1"},
+                {"code": "history_regulator_multiplier_stuck", "detail": "d2"},
+            ],
+        },
+        "consistency": {},
+        "history": {},
+        "case_cycle": {},
+        "rejection_reasons": {},
+        "blocked_sides": {},
+        "post_hoc": [],
+        "quality": {},
+        "layer_reasons": {},
+    }
+
+    markdown = mod.render_markdown(report)
+
+    head = markdown[:600]
+    assert "异常摘要" in head
+    assert "history_regulator_all_degraded" in head
+
+
 def _write_jsonl(path: Path, rows: list[dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")

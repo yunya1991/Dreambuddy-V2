@@ -199,3 +199,84 @@ def test_main_returns_zero_even_with_anomalies(tmp_path):
     assert code == 0
     payload = json.loads((runtime / "event_cycle_health.json").read_text(encoding="utf-8"))
     assert payload["ok"] is False
+
+
+def _quiet_runtime(runtime: Path) -> None:
+    """构造除目标异常外无其它告警的基线。"""
+    _nightly(runtime)
+    (runtime / "history" / "2026-12-09").mkdir(parents=True)
+    _audits(
+        runtime,
+        [
+            {
+                "as_of": "2026-12-09T05:40:00+00:00",
+                "counts": {"signals": 0, "projected": 0},
+                "rejections": [],
+                "targets": [],
+            }
+        ],
+    )
+    (runtime / "event_scenario_evidence.json").write_text(
+        json.dumps({"evidence": []}), encoding="utf-8"
+    )
+
+
+def test_health_flags_regulator_failopen_ratio_high(tmp_path):
+    mod = _load()
+    runtime = tmp_path / "runtime"
+    _quiet_runtime(runtime)
+    rows = [
+        {
+            "ts": f"2026-12-09T0{i}:00:00+00:00",
+            "bucket": "fx",
+            "degraded": True,
+            "reason": "analog_none",
+            "multiplier": 1.0,
+        }
+        for i in range(9)
+    ]
+    rows.append(
+        {
+            "ts": "2026-12-09T10:00:00+00:00",
+            "bucket": "fx",
+            "degraded": False,
+            "reason": "ok",
+            "multiplier": 0.8,
+        }
+    )
+    (runtime / "history_regulator_log.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8"
+    )
+
+    health = mod.build(
+        runtime_dir=runtime, as_of=datetime(2026, 12, 9, 10, 30, tzinfo=timezone.utc)
+    )
+
+    codes = {row["code"] for row in health["anomalies"]}
+    assert "history_regulator_failopen_ratio_high" in codes
+    assert health["counts"]["history_regulator_failopen"] == 9
+
+
+def test_health_flags_regulator_no_data_when_enabled(tmp_path):
+    mod = _load()
+    runtime = tmp_path / "runtime"
+    _quiet_runtime(runtime)
+    (runtime / "event_veto_state.json").write_text(
+        json.dumps({"components": {"history_regulator": {"enabled": True}}}),
+        encoding="utf-8",
+    )
+
+    health = mod.build(runtime_dir=runtime, as_of=datetime(2026, 12, 9, 6, 0, tzinfo=timezone.utc))
+
+    assert "history_regulator_no_data" in {row["code"] for row in health["anomalies"]}
+
+
+def test_health_no_regulator_no_data_when_disabled(tmp_path):
+    mod = _load()
+    runtime = tmp_path / "runtime"
+    _quiet_runtime(runtime)
+    (runtime / "event_veto_state.json").write_text(json.dumps({"components": {}}), encoding="utf-8")
+
+    health = mod.build(runtime_dir=runtime, as_of=datetime(2026, 12, 9, 6, 0, tzinfo=timezone.utc))
+
+    assert "history_regulator_no_data" not in {row["code"] for row in health["anomalies"]}

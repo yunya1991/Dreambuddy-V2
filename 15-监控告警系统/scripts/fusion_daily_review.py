@@ -262,6 +262,10 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- 校准：mode={calibration.get('mode')} n={calibration.get('n')} "
         f"coverage={calibration.get('coverage')} scored={calibration.get('scored')}"
     )
+    anomalies_top = (report.get("health") or {}).get("anomalies") or []
+    if anomalies_top:
+        codes = " / ".join(str(item.get("code")) for item in anomalies_top[:6])
+        lines.append(f"- 异常摘要（{len(anomalies_top)}）：{codes}")
     lines += ["", "## 分段归因", ""]
     phases = report.get("phase_decisions") or {}
     if phases:

@@ -773,7 +773,8 @@ def regulate_strength(
 | 强度链 | `event_driven/direction_strength.py` | `DirectionStrength(history_provider=...)`；`evaluate(..., history_event_types=...)`；`FusedClass.history_multiplier/history_regulator`；`GateEvaluation.all_classes` |
 | 门禁/台账 | `event_driven/event_gate_runner.py` | `components.history_regulator`（enabled/by_bucket/applied/degraded）；每 tick 逐桶追加 `runtime/history_regulator_log.jsonl`（案例台账，复盘用） |
 | 接线 | `run.py` | `EVENT_GATE_HISTORY=1` 启用；`EVENT_GATE_HISTORY_INDEX` / `EVENT_GATE_HISTORY_LOG` 可覆盖；默认关，行为不变 |
-| 监控 | `scripts/build_event_cycle_health.py` | 新增 `history_regulator_all_degraded` / `multiplier_stuck` / `log_stale` 三类异常 + `history_regulator_rows` 计数 |
+| 监控 | `scripts/build_event_cycle_health.py` | 5 类异常：`all_degraded` / `multiplier_stuck` / `log_stale` / `failopen_ratio_high`（最近 20 条 FAIL-OPEN 占比 >80%）/ `no_data`（VetoState 已启用但台账为空）；计数 `rows/degraded/failopen` |
+| 日报推送 | `15-监控告警系统/scripts/fusion_daily_review.py` | 消费 health.anomalies 渲染「节点健康」；**异常摘要置顶**（标题后一行）避免 3000 字推送截断；经 `dreambuddy-fusion-review.service --push` 推飞书 |
 | 复盘/进化 | `scripts/build_history_regulator_report.py` | 读台账 + 成熟案例 → `history_regulator_report.json/.md`（各桶/各事件乘数分布、最近应用复盘、反思闭环说明）；nightly 第 15 步 |
 | 测试 | `tests/test_history_regulator*.py` | 单元 14 + 集成 11，共 25；全量 1905 passed / 0 failed |
 

@@ -221,6 +221,18 @@ def build(
                 "warn",
                 f"最近 {len(recent)} 次调节器乘数恒为 1.0（疑似未生效）",
             )
+        failopen_recent = sum(
+            1
+            for row in recent
+            if bool(row.get("degraded")) or str(row.get("reason") or "") == "analog_none"
+        )
+        if recent and failopen_recent / len(recent) > 0.8:
+            add(
+                "history_regulator_failopen_ratio_high",
+                "warn",
+                f"最近 {len(recent)} 次调节器 FAIL-OPEN/降级 {failopen_recent} 次，占比 >80%",
+                ratio=round(failopen_recent / len(recent), 4),
+            )
         ts_values = [str(row.get("ts") or "") for row in regulator_rows if row.get("ts")]
         if ts_values:
             last_day = _day(max(ts_values))
@@ -236,6 +248,15 @@ def build(
                         f"调节器案例台账最后一条为 {last_day}，已 {lag} 天无更新",
                     )
 
+    state = _load_json(runtime / "event_veto_state.json")
+    regulator_comp = (state.get("components") or {}).get("history_regulator") or {}
+    if bool(regulator_comp.get("enabled")) and not regulator_rows:
+        add(
+            "history_regulator_no_data",
+            "warn",
+            "调节器已在 VetoState 标记启用，但案例台账无任何数据",
+        )
+
     health = {
         "schema_version": SCHEMA_VERSION,
         "as_of": moment.astimezone(timezone.utc).isoformat(),
@@ -247,6 +268,12 @@ def build(
             "history_rows": len(history_rows),
             "history_events": len(history_events),
             "history_regulator_rows": len(regulator_rows),
+            "history_regulator_degraded": sum(
+                1 for row in regulator_rows if bool(row.get("degraded"))
+            ),
+            "history_regulator_failopen": sum(
+                1 for row in regulator_rows if str(row.get("reason") or "") == "analog_none"
+            ),
             "archived_days": len(archive_days),
             "audit_days": len(audit_day_list),
             "latest_projected": int(latest_counts.get("projected") or 0),
