@@ -39,11 +39,13 @@ def test_nightly_pipeline_runs_all_steps_in_order(tmp_path):
         "build_cycle_forecasts.py",
         "build_event_scenario_evidence.py",
         "build_event_fusion.py",
+        "build_event_fusion_gate_calibration.py",
+        "build_event_fusion_veto.py",
         "build_forecast_calibration.py",
         "build_cycle_snapshot.py",
     ]
     payload = json.loads(report.read_text(encoding="utf-8"))
-    assert len(payload["steps"]) == 9
+    assert len(payload["steps"]) == 11
     assert all(row["exit_code"] == 0 for row in payload["steps"])
 
 
@@ -73,6 +75,33 @@ def test_nightly_pipeline_runs_fusion_after_analog_forecasts():
     assert names.index("forecasts") < names.index("evidence")
     assert names.index("evidence") < names.index("fusion")
     assert names.index("fusion") < names.index("snapshot")
+
+
+def test_nightly_pipeline_runs_gate_calibration_and_projection_before_snapshot():
+    nightly = _load_script()
+    names = [name for name, _, _ in nightly.PIPELINE]
+    assert names.index("fusion") < names.index("gate_calibration")
+    assert names.index("gate_calibration") < names.index("veto_projection")
+    assert names.index("veto_projection") < names.index("snapshot")
+
+
+def test_live_gate_flag_is_opt_in_and_passed_to_gate_steps(tmp_path):
+    commands = {}
+
+    def runner(cmd, **kwargs):
+        commands[Path(cmd[1]).name] = cmd
+        return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
+
+    nightly = _load_script()
+    nightly.run(report_path=tmp_path / "shadow.json", runner=runner)
+    assert "--live" not in commands["build_event_fusion_veto.py"]
+    assert "--gate-mode" not in commands["build_event_fusion.py"]
+
+    commands.clear()
+    nightly.run(report_path=tmp_path / "live.json", runner=runner, fusion_gate_live=True)
+    assert "--live" in commands["build_event_fusion_gate_calibration.py"]
+    assert "--live" in commands["build_event_fusion_veto.py"]
+    assert commands["build_event_fusion.py"][-2:] == ["--gate-mode", "live"]
 
 
 def test_event_cycle_systemd_units_run_nightly_as_luke():

@@ -264,10 +264,14 @@ def fuse_scenario_forecast(
     }
 
 
-def build_fusion_signal(prediction: Mapping[str, Any]) -> dict[str, Any] | None:
-    """可用融合预测 → 42/50 信号；不生成 22 门禁。"""
+def build_fusion_signal(
+    prediction: Mapping[str, Any], *, gate_mode: str = "shadow"
+) -> dict[str, Any] | None:
+    """可用融合预测 → 42/50 信号；发布保持 shadow，门禁资格由 gate_mode 决定。"""
     if prediction.get("availability") not in ("ok", "partial"):
         return None
+    if gate_mode not in ("shadow", "live"):
+        raise ValueError("invalid_gate_mode")
     direction_prob = prediction.get("direction_prob") or {}
     direction_name = str(prediction.get("direction") or "")
     if direction_name not in LABELS:
@@ -309,7 +313,7 @@ def build_fusion_signal(prediction: Mapping[str, Any]) -> dict[str, Any] | None:
             "technical_weight": None,
             "veto_strength": 0.0,
             "veto_active": False,
-            "gate_mode": "shadow",
+            "gate_mode": gate_mode,
             "shadow": True,
             "as_of": as_of.isoformat(),
             "fusion_as_of": as_of.isoformat(),

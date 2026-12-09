@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""融合门禁每日复盘：本地 Markdown/JSON 归档 + 可选飞书推送。
+
+只读 29 runtime 产物，不写生产表。推送失败只降级为「未推送」，不阻塞归档。
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import os
+import sys
+from collections import Counter
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_REPO = BASE_DIR.parent
+DEFAULT_OUT_DIR = BASE_DIR / "logs" / "fusion-daily-review"
+DEFAULT_CONFIG = BASE_DIR / "config/daily_insight.json"
+_DISABLED = ("0", "off", "false", "no")
+
+
+def _load_jsonl(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            continue
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _load_json(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _number(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return float(Decimal(str(value)))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+
+
+def _runtime(repo: Path) -> Path:
+    return repo / "29-事件驱动策略系统" / "runtime"
+
+
+def _blocked_side(direction: str) -> str | None:
+    if direction == "long":
+        return "short"
+    if direction == "short":
+        return "long"
+    return None
+
+
+def collect(repo: Path, report_date: str) -> dict[str, Any]:
+    runtime = _runtime(repo)
+    audits = [
+        row
+        for row in _load_jsonl(runtime / "event_fusion_gate_audit.jsonl")
+        if str(row.get("as_of") or "").startswith(report_date)
+    ]
+    cases = _load_jsonl(runtime / "event_cases.jsonl")
+    calibration = _load_json(runtime / "event_fusion_gate_calibration.json")
+
+    reason_counts: Counter[str] = Counter()
+    side_counts: Counter[str] = Counter()
+    signals = 0
+    projected = 0
+    targets: list[dict[str, Any]] = []
+    for row in audits:
+        counts = row.get("counts") if isinstance(row.get("counts"), dict) else {}
+        signals += int(counts.get("signals") or 0)
+        projected += int(counts.get("projected") or 0)
+        for rejection in row.get("rejections") or []:
+            if isinstance(rejection, dict) and rejection.get("reason"):
+                reason_counts[str(rejection["reason"])] += 1
+        for target in row.get("targets") or []:
+            if isinstance(target, dict):
+                targets.append(target)
+                if target.get("direction"):
+                    side_counts[str(target["direction"])] += 1
+
+    car_by_case = {}
+    for case in cases:
+        outcome = case.get("outcome") if isinstance(case.get("outcome"), dict) else {}
+        car = _number(outcome.get("car_20d"))
+        if car is None:
+            continue
+        prediction = case.get("prediction") if isinstance(case.get("prediction"), dict) else {}
+        for key in (prediction.get("forecast_id"), case.get("case_id")):
+            if key:
+                car_by_case[str(key)] = car
+
+    post_hoc = []
+    for target in targets:
+        forecast_id = str(target.get("forecast_id") or "")
+        car = car_by_case.get(forecast_id)
+        blocked = _blocked_side(str(target.get("direction") or ""))
+        if car is None or blocked is None:
+            continue
+        profitable = (car > 0) if blocked == "long" else (car < 0)
+        post_hoc.append(
+            {
+                "forecast_id": forecast_id,
+                "direction": target.get("direction"),
+                "strength": target.get("strength"),
+                "blocked_side": blocked,
+                "car_20d": car,
+                "blocked_side_profitable": profitable,
+            }
+        )
+
+    scored = calibration.get("scores") if isinstance(calibration.get("scores"), dict) else {}
+    return {
+        "availability": "ok" if audits else "none",
+        "report_date": report_date,
+        "runs": len(audits),
+        "signals": signals,
+        "projected": projected,
+        "rejected": sum(reason_counts.values()),
+        "rejection_reasons": dict(sorted(reason_counts.items())),
+        "blocked_sides": dict(sorted(side_counts.items())),
+        "post_hoc": post_hoc,
+        "calibration": {
+            "mode": calibration.get("mode"),
+            "n": calibration.get("n"),
+            "coverage": calibration.get("coverage"),
+            "scored": len(scored),
+        },
+    }
+
+
+def render_markdown(report: dict[str, Any]) -> str:
+    lines = [
+        f"# 融合门禁每日复盘 {report['report_date']}",
+        "",
+        f"- 可用性：{report['availability']}",
+        f"- 运行次数：{report['runs']}",
+        f"- 信号数：{report['signals']}｜投影数：{report['projected']}｜拒绝数：{report['rejected']}",
+    ]
+    calibration = report.get("calibration") or {}
+    lines.append(
+        f"- 校准：mode={calibration.get('mode')} n={calibration.get('n')} "
+        f"coverage={calibration.get('coverage')} scored={calibration.get('scored')}"
+    )
+    lines += ["", "## 拒绝原因", ""]
+    reasons = report.get("rejection_reasons") or {}
+    if reasons:
+        lines += [f"- {name}: {count}" for name, count in reasons.items()]
+    else:
+        lines.append("- 无")
+    lines += ["", "## 拦截方向", ""]
+    sides = report.get("blocked_sides") or {}
+    if sides:
+        lines += [f"- {name}: {count}" for name, count in sides.items()]
+    else:
+        lines.append("- 无")
+    lines += ["", "## 事后表现（car_20d）", ""]
+    post_hoc = report.get("post_hoc") or []
+    if post_hoc:
+        for row in post_hoc:
+            lines.append(
+                f"- {row['forecast_id']}: 信号={row['direction']} 拦截侧={row['blocked_side']} "
+                f"car_20d={row['car_20d']} 被拦方向本可获利={row['blocked_side_profitable']}"
+            )
+    else:
+        lines.append("- 无可对齐的成熟结果")
+    lines += ["", "## 异常", ""]
+    anomalies = []
+    if report["availability"] == "none":
+        anomalies.append("当日无融合门禁运行记录")
+    if calibration.get("n") in (None, 0):
+        anomalies.append("校准样本缺失")
+    if calibration.get("coverage") is not None and float(calibration["coverage"]) < 0.6:
+        anomalies.append(f"校准覆盖率偏低：{calibration['coverage']}")
+    lines += [f"- {item}" for item in anomalies] if anomalies else ["- 无"]
+    return "\n".join(lines) + "\n"
+
+
+def _push(text: str) -> tuple[bool, str]:
+    """复用 15 日报的飞书通道；未配置/失败都返回 False，不抛异常。"""
+    if str(os.getenv("FUSION_REVIEW_PUSH", "1")).lower() in _DISABLED:
+        return False, "push_disabled"
+    config = _load_json(DEFAULT_CONFIG)
+    if not config.get("push", {}).get("enabled"):
+        return False, "push_not_configured"
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "_daily_insight_push", BASE_DIR / "scripts" / "daily_insight.py"
+        )
+        if spec is None or spec.loader is None:
+            return False, "daily_insight_unavailable"
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.push_report(config, text)
+    except Exception as exc:  # noqa: BLE001 - 推送失败不影响归档
+        return False, f"{type(exc).__name__}: {exc}"
+
+
+def build(
+    *,
+    repo: str | Path = DEFAULT_REPO,
+    report_date: str,
+    out_dir: str | Path = DEFAULT_OUT_DIR,
+    push: bool = False,
+) -> dict[str, Any]:
+    report = collect(Path(repo), report_date)
+    markdown = render_markdown(report)
+    target_dir = Path(out_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    md_path = target_dir / f"{report_date}.md"
+    json_path = target_dir / f"{report_date}.json"
+    md_path.write_text(markdown, encoding="utf-8")
+    json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    pushed, push_detail = (False, "not_requested")
+    if push:
+        try:
+            pushed, push_detail = _push(markdown[:3000])
+        except Exception as exc:  # noqa: BLE001
+            pushed, push_detail = False, f"{type(exc).__name__}: {exc}"
+    return {
+        "report_date": report_date,
+        "availability": report["availability"],
+        "runs": report["runs"],
+        "md": str(md_path),
+        "json": str(json_path),
+        "written": True,
+        "pushed": bool(pushed),
+        "push_detail": push_detail,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="融合门禁每日复盘报告")
+    parser.add_argument(
+        "--repo-root", default=os.environ.get("DREAMBUDDY_REPO_ROOT", str(DEFAULT_REPO))
+    )
+    parser.add_argument("--date", required=True, help="报告日期 YYYY-MM-DD")
+    parser.add_argument("--out-dir", default=str(DEFAULT_OUT_DIR))
+    parser.add_argument("--push", action="store_true", help="推送飞书（未配置则跳过）")
+    args = parser.parse_args(argv)
+    try:
+        result = build(
+            repo=args.repo_root, report_date=args.date, out_dir=args.out_dir, push=args.push
+        )
+    except OSError as exc:
+        print(json.dumps({"ok": False, "reason": str(exc)}, ensure_ascii=False))
+        return 1
+    print(json.dumps({"ok": True, **result}, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

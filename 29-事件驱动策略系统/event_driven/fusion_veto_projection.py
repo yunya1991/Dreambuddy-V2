@@ -1,7 +1,9 @@
 """fusion_veto_projection — §5.5 融合预测到 22 VetoState 的受控投影。
 
-只接受独立校准输入 ``gate_score``；融合 confidence 不是门禁强度。默认 shadow，
-live 还要求融合状态与单条信号均显式为 live。普通低置信/证据分歧不生成双向禁开。
+只接受独立校准输入 ``gate_score``；融合 confidence 不是门禁强度。默认 shadow。
+发布轴（``mode``/``shadow``，供 42/50）与门禁轴（``gate_mode``，供 22）解耦：
+live 投影只要求 ``gate_mode=live``，不要求发布侧关闭 shadow。
+普通低置信/证据分歧不生成双向禁开。
 """
 
 from __future__ import annotations
@@ -84,9 +86,7 @@ def project_veto_state(
             _reject(rejections, forecast_id, "direction_not_actionable")
             continue
         if mode == "live" and (
-            fusion_state.get("mode") != "live"
-            or payload.get("gate_mode") != "live"
-            or payload.get("shadow") is not False
+            fusion_state.get("gate_mode") != "live" or payload.get("gate_mode") != "live"
         ):
             _reject(rejections, forecast_id, "gate_mode_not_live")
             continue
