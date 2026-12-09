@@ -367,5 +367,8 @@ scheduler_data/
 # 29 预测市场→日历事件关联索引及模型（PM nightly 生成，属生产状态，禁止入库与 stash -u 搬运）
 29-事件驱动策略系统/ml_data/
 
+# 18 运行期产物（PM watchlist 等，运行时重建，禁止入库与 stash -u 搬运）
+18-数据获取中心/runtime/
+
 # 34 前端训练 worker 运行期快照（可重建）
 34-前端应用训练系统/.worker_launcher/
