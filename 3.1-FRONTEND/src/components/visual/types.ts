@@ -242,6 +242,57 @@ export interface BaseMetrics {
   as_of?: string | null;
 }
 
+// ── 代币池 / 资产类别覆盖快照（G2-0，只读；后端 visual_pool.py 产出）
+export type PoolStatus = 'available' | 'partial' | 'missing' | 'no_source';
+
+export interface PoolMember {
+  symbol: string;
+  label: string;
+  role: 'leader' | 'member' | string;
+  class: string;
+  session: string;
+  series_id: string;
+  status: PoolStatus | string;
+  sample_n: number;
+  span: string;
+  source: string;
+  proxy: boolean;
+  tokenized: boolean;
+  degraded_reason: string;
+  in_pool: boolean;
+  pool_name: string;
+  pool_category: string;
+  pool_enabled: boolean;
+  risk_flag: string;
+}
+
+export interface PoolClass {
+  id: string;
+  label: string;
+  leader: string;
+  g1_anchor: boolean;
+  session: string;
+  members: PoolMember[];
+}
+
+export interface TokenPoolPayload {
+  ok: boolean;
+  as_of?: string | null;
+  generated_at?: string;
+  min_days?: number;
+  classes?: PoolClass[];
+  pool?: PoolMember[];
+  summary?: {
+    class_total?: number;
+    pool_total?: number;
+    pool_available?: number;
+    pool_partial?: number;
+    pool_missing?: number;
+    pool_no_source?: number;
+  };
+  error?: string;
+}
+
 export interface VisualOverview {
   ok: boolean;
   as_of?: string | null;

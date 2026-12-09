@@ -13,6 +13,9 @@ Environment="PYTHONUNBUFFERED=1"
 # 幂等回填最近 1 年 OKX 日频收盘（BTC/ETH/SOL 等核心锚定）。
 # 每次 INSERT OR REPLACE，可安全重跑；当日未确认 K 线由脚本跳过（PIT 安全）。
 ExecStart=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/54-L1架构能力聚合层/scripts/backfill_okx_prices.py --years 1
-TimeoutStartSec=900
+# 代币池增量刷新（token_registry：OKX 加密/贵金属 + Nasdaq 美股，最近 10 天）。
+# 用 `-` 前缀：池刷新失败不阻塞核心锚定任务，由日志/体检发现。
+ExecStart=-/home/luke/venv-trading/bin/python /home/luke/dreambuddy/54-L1架构能力聚合层/scripts/backfill_token_pool.py --recent-days 10
+TimeoutStartSec=1200
 StandardOutput=append:/home/luke/logs/datacenter/leader-prices.log
 StandardError=append:/home/luke/logs/datacenter/leader-prices.err.log

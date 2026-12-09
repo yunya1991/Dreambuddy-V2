@@ -1,16 +1,18 @@
 'use client';
 
-// 数据研究 · 技术图表 · 八维状态（同一入口，三个主 Tab）
-// 主 Tab：数据研究（研究视图 / 卡片模式）、技术图表（八子页）、八维状态（feature_layer 只读投影）。
-// 三个子看板各自只读；卡片模式配置仍落 localStorage，不触碰研究视图与注册表。
+// 数据研究 · 技术图表 · 八维状态 · 代币池（同一入口，四个主 Tab）
+// 主 Tab：数据研究（研究视图 / 卡片模式）、技术图表（八子页）、八维状态（feature_layer 只读投影）、
+// 代币池（40 域分类 + token_registry 交易池 + DAL 覆盖，只读）。四个子看板各自只读；
+// 卡片模式配置仍落 localStorage，不触碰研究视图与注册表。
 
 import { useState } from 'react';
 import { DataResearchBoard } from './DataResearchBoard';
 import { DataResearchCardBoard } from './DataResearchCardBoard';
 import { TechnicalChartBoard } from './TechnicalChartBoard';
 import { EightDimBoard } from './EightDimBoard';
+import { TokenPoolBoard } from './TokenPoolBoard';
 
-export type HubTab = 'research' | 'technical' | 'eight-dim';
+export type HubTab = 'research' | 'technical' | 'eight-dim' | 'pool';
 type ResearchMode = 'view' | 'cards';
 
 const MAIN_TABS: { id: HubTab; title: string; sub: string; steps: string }[] = [
@@ -32,6 +34,12 @@ const MAIN_TABS: { id: HubTab; title: string; sub: string; steps: string }[] = [
     sub: 'raw · 锚 · 偏离 · 热力',
     steps: 'C1–C8',
   },
+  {
+    id: 'pool',
+    title: '代币池',
+    sub: '类别 · 龙头 · 覆盖',
+    steps: 'G2',
+  },
 ];
 
 export function VisualHub({ initialTab = 'research' }: { initialTab?: HubTab }) {
@@ -42,14 +50,14 @@ export function VisualHub({ initialTab = 'research' }: { initialTab?: HubTab }) 
     <div className="space-y-4">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold text-slate-100">数据研究 · 技术图表 · 八维状态</h1>
+          <h1 className="text-lg font-semibold text-slate-100">数据研究 · 技术图表 · 八维状态 · 代币池</h1>
           <p className="mt-1 text-xs text-slate-500">
-            研究结论、读图证据与八维统计在同一入口；三个主 Tab 平级，互不改写
+            研究结论、读图证据、八维统计与代币池覆盖在同一入口；四个主 Tab 平级，互不改写
           </p>
         </div>
       </header>
 
-      <div className="grid gap-2.5 sm:grid-cols-3">
+      <div className="grid gap-2.5 sm:grid-cols-4">
         {MAIN_TABS.map((item) => {
           const active = tab === item.id;
           return (
@@ -107,6 +115,7 @@ export function VisualHub({ initialTab = 'research' }: { initialTab?: HubTab }) 
         (mode === 'view' ? <DataResearchBoard embedded /> : <DataResearchCardBoard />)}
       {tab === 'technical' && <TechnicalChartBoard embedded />}
       {tab === 'eight-dim' && <EightDimBoard embedded />}
+      {tab === 'pool' && <TokenPoolBoard embedded />}
     </div>
   );
 }
