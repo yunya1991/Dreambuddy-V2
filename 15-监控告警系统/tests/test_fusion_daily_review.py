@@ -247,3 +247,4 @@ def test_collect_includes_node_health_event_history_and_case_cycle(tmp_path):
     assert "事件历史" in markdown
     assert "案例库循环" in markdown
     assert "failed_step" in markdown
+    assert "月份=1（2026-12）" in markdown

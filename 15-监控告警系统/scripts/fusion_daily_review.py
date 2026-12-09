@@ -298,10 +298,12 @@ def render_markdown(report: dict[str, Any]) -> str:
 
     lines += ["", "## 事件历史", ""]
     history = report.get("history") or {}
+    months = history.get("months") or []
+    span = months[0] if len(months) == 1 else (f"{months[0]}~{months[-1]}" if months else "无")
     lines.append(
         f"- 台账行={history.get('rows')}｜事件={history.get('events')}｜已成熟={history.get('matured')}"
         f"｜待成熟={history.get('pending')}｜今日新增={history.get('new_today')}"
-        f"｜月份={','.join(history.get('months') or []) or '无'}"
+        f"｜月份={len(months)}（{span}）"
     )
 
     lines += ["", "## 案例库循环", ""]
