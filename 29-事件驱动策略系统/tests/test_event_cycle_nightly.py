@@ -122,3 +122,17 @@ def test_event_cycle_systemd_units_run_nightly_as_luke():
     assert "Persistent=true" in timer
     assert "Unit=dreambuddy-event-cycle.service" in timer
     assert "WantedBy=timers.target" in timer
+
+
+def test_live_gate_dropins_enable_fusion_enforcement():
+    root = Path(__file__).resolve().parents[2]
+    cycle = (
+        root / "deploy/systemd/dreambuddy-event-cycle.service.d/10-fusion-live.conf"
+    ).read_text(encoding="utf-8")
+    chain = (
+        root / "deploy/systemd/dreambuddy-nn-live-chain.service.d/60-event-fusion-veto.conf"
+    ).read_text(encoding="utf-8")
+
+    assert "ExecStart=" in cycle
+    assert "--fusion-gate-live" in cycle
+    assert "EVENT_FUSION_VETO_ENFORCE=1" in chain
