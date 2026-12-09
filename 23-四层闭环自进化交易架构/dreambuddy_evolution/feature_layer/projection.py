@@ -18,9 +18,16 @@ import time
 from pathlib import Path
 from typing import Optional
 
+import numpy as np
+
 from ..core.dimension_mapping import DIM_SPEC, EIGHT_DIMS  # torch-free 模块
 from . import contracts as C
+from . import factor_semantics as S
+from . import force_layer as F
+from . import group_competition as G
 from . import materializer as M
+from . import price_context as PC
+from . import price_relation as PR
 from . import registry as R
 from .contracts import (
     ANCHOR_DYNAMIC,
@@ -28,6 +35,9 @@ from .contracts import (
     ANCHOR_STRUCTURAL,
     VisualProjection,
 )
+
+FORCE_POLICY = F.ForcePolicy()
+DISPLAYABLE_STATUSES = frozenset({"available", "stale"})
 
 # 每因子主锚选择优先级
 _PRIMARY_ANCHOR_PRIORITY = (ANCHOR_DYNAMIC, ANCHOR_STATISTICAL, ANCHOR_STRUCTURAL)
@@ -117,24 +127,211 @@ def _panel_latest_timestamp(db_path: Path) -> int:
     return int(time.time())
 
 
+def _semantics_payload(sem: Optional[S.FactorSemantics]) -> Optional[dict]:
+    if sem is None:
+        return None
+    return {
+        "display_name": sem.display_name,
+        "force_axis": sem.force_axis,
+        "direction_polarity": sem.direction_polarity,
+        "level_polarity": sem.level_polarity,
+        "extremum_reading": sem.extremum_reading,
+        "force_channel": sem.force_channel,
+        "competition_group": sem.competition_group,
+        "leader_asset": sem.leader_asset,
+        "direction_rule": sem.direction_rule,
+        "level_direction_rule": sem.level_direction_rule,
+    }
+
+
+def _force_arrays(points: list[C.MaterializedPoint]) -> tuple[np.ndarray, np.ndarray]:
+    vals = np.asarray(
+        [p.raw_value if p.raw_value is not None else np.nan for p in points], dtype=float
+    )
+    ts = np.asarray([p.t for p in points], dtype=np.int64)
+    return vals, ts
+
+
+def _int_or_none(value) -> Optional[int]:
+    if value is None:
+        return None
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    return None if not np.isfinite(out) else int(out)
+
+
+def _f(value) -> Optional[float]:
+    """float 化：None/NaN/inf → None（JSON 安全，前端显示缺口而非假值）。"""
+    if value is None:
+        return None
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    return out if np.isfinite(out) else None
+
+
+def _force_point(ff: F.FactorForce, i: int) -> dict:
+    return {
+        "t": int(ff.timestamps[i]),
+        "direction": _int_or_none(ff.direction[i]),
+        "strength": _f(ff.strength[i]),
+        "percentile": _f(ff.percentile[i]),
+        "trajectory": str(ff.verdict[i]),
+        "trajectory_multiplier": _f(ff.multiplier[i]),
+        "va_modifier": _f(ff.va_modifier[i]),
+        "force": _f(ff.force[i]),
+    }
+
+
+def _force_series_payload(ff: F.FactorForce, max_points: int = 730) -> list[dict]:
+    n = ff.timestamps.size
+    if n == 0:
+        return []
+    start = max(0, n - max_points)
+    return [_force_point(ff, i) for i in range(start, n)]
+
+
+def _latest_force(ff: F.FactorForce) -> Optional[dict]:
+    idx = np.flatnonzero(ff.observed & np.isfinite(ff.percentile))
+    if idx.size == 0:
+        idx = np.flatnonzero(ff.observed)
+    if idx.size == 0:
+        return None
+    i = int(idx[-1])
+    point = _force_point(ff, i)
+    point["duration"] = int(ff.duration[i])
+    return point
+
+
+def _competition_payload(
+    ff: F.FactorForce, factor_name: str, allocation: F.ForceAllocation
+) -> Optional[dict]:
+    sem = ff.semantics
+    if not sem.competition_group:
+        return None
+    key = G.competition_key(sem)
+    alloc = allocation.allocations.get(key) if key else None
+    weight = allocation.weight(factor_name)
+    equal_weight = None
+    excluded: list[str] = []
+    applied = False
+    insufficient = True
+    stage = F.STAGE
+    if alloc is not None:
+        equal_weight = _f(alloc.equal_weights.get(factor_name))
+        excluded = list(alloc.excluded)
+        applied = bool(alloc.competition_applied)
+        insufficient = bool(alloc.insufficient)
+        stage = alloc.stage
+    return {
+        "group": sem.competition_group,
+        "key": key,
+        "leader_asset": sem.leader_asset,
+        "weight": _f(weight),
+        "equal_weight": equal_weight,
+        "sensitivity": _f(ff.sensitivity),
+        "applied": applied,
+        "insufficient": insufficient,
+        "excluded": excluded,
+        "stage": stage,
+        "gate_passed": ff.gate_passed,
+        "gate_reasons": list(ff.gate_reasons),
+    }
+
+
+def _force_payload(
+    ff: Optional[F.FactorForce], factor_name: str, allocation: F.ForceAllocation
+) -> Optional[dict]:
+    if ff is None:
+        return None
+    latest = _latest_force(ff)
+    competition = _competition_payload(ff, factor_name, allocation)
+    weight = competition.get("weight") if competition else None
+    weighted_force = None
+    if latest is not None:
+        raw_force = latest.get("force")
+        if raw_force is not None:
+            weighted_force = raw_force if weight is None else _f(raw_force * weight)
+    return {
+        "available": ff.available,
+        "reason": ff.reason,
+        "sensitivity": _f(ff.sensitivity),
+        "competition": competition,
+        "weighted_force": weighted_force,
+        "series": _force_series_payload(ff),
+        "latest": latest,
+    }
+
+
+def _relation_payload(vals, ts, semantics, leader_close: dict[int, float]) -> Optional[dict]:
+    """因子与龙头收益的领先/滞后关系；失败降级为 None，不阻塞主图。"""
+    try:
+        rel = PR.evaluate_price_relation(vals, ts, semantics=semantics, leader_close=leader_close)
+    except Exception:
+        return None
+    return rel.payload()
+
+
+def _research_payload(leader_close: dict[int, float], latest_t, research: bool):
+    """研究模式的未来收益；live 恒为 None，避免未来信息泄漏。"""
+    if not research or latest_t is None or not leader_close:
+        return None
+    day = int(latest_t) // PC.DAY_SECONDS
+    return {
+        "future_ret_7d": PR.future_log_return(leader_close, day, 7),
+        "future_ret_30d": PR.future_log_return(leader_close, day, 30),
+        "note": "retrospective_only",
+    }
+
+
 def build_eight_dim_payload(
     db_path: Path,
     as_of: Optional[int] = None,
     symbols: Optional[list[str]] = None,
     min_visual_samples: int = M.DEFAULT_MIN_VISUAL_SAMPLES,
     snapshot_id: str = "",
+    force_dimensions: Optional[tuple[str, ...]] = None,
+    research: bool = False,
 ) -> dict:
     """构建八维面板 payload（供 visual_overview 追加到响应，前端 EightDimBoard 消费）。
 
     as_of=None 时取面板库最新观测时间戳（见 _panel_latest_timestamp），既如实反映数据
     截至时点，又保持缓存键稳定；调用方传入 int 时按该时点做 PIT 截断。
+
+    除原始序列/锚/偏离外，逐因子附带 L1-L4 力量投影（语义、方向、强度、轨迹确认、
+    组内竞赛权重、V/A 修正与合成力），全部由后端因果计算，前端只读。
+
+    ``force_dimensions`` 是 G1 门控：只有列出的维度计算 force 与价格关系，其他维度
+    ``force=null``；``None`` 表示全维度（兼容旧调用）。``research=True`` 才附加未来收益，
+    live 固定不返回。
     """
     if not snapshot_id:
         snapshot_id = f"eight_dim_{int(time.time())}"
     as_of = int(as_of) if as_of is not None else _panel_latest_timestamp(db_path)
+    force_dims = set(EIGHT_DIMS) if force_dimensions is None else set(force_dimensions)
+
+    price_ctx = None
+    leader_close: dict[int, float] = {}
+    if force_dims:
+        try:
+            price_ctx = PC.load_price_context(db_path, as_of=as_of)
+            leader_close = {
+                int(t) // PC.DAY_SECONDS: float(c)
+                for t, c in zip(price_ctx.timestamps, price_ctx.close, strict=True)
+                if np.isfinite(c) and float(c) > 0.0
+            }
+        except Exception:
+            price_ctx = None
+
+    leader_returns = F.load_leader_forward_returns(db_path, as_of=as_of) if force_dims else {}
 
     dimensions = []
     unavailable_notes = []
+    factor_by_name: dict[str, dict] = {}
+    force_by_name: dict[str, F.FactorForce] = {}
     for dim in EIGHT_DIMS:
         dim_defs = R.list_definitions(dimension=dim)
         factors = []
@@ -145,23 +342,28 @@ def build_eight_dim_payload(
                 continue
             seen.add(key)
             factor_name = fd.input_schema.get("factor_name", fd.metric_name)
+            sem = S.FACTOR_SEMANTICS.get(factor_name)
             all_fds = R.definitions_for_factor(key[0], key[1])
             primary = _select_primary(all_fds)
             if primary is None:
-                factors.append(
-                    {
-                        "factor_name": factor_name,
-                        "feature_definition_id": None,
-                        "anchor": None,
-                        "n": 0,
-                        "status": "unavailable",
-                        "unavailable_reason": "no_definition",
-                        "series": [],
-                        "latest": None,
-                        "available_anchors": [],
-                        **_empty_lineage(),
-                    }
-                )
+                factor = {
+                    "factor_name": factor_name,
+                    "feature_definition_id": None,
+                    "anchor": None,
+                    "n": 0,
+                    "status": "unavailable",
+                    "unavailable_reason": "no_definition",
+                    "series": [],
+                    "latest": None,
+                    "available_anchors": [],
+                    "semantics": _semantics_payload(sem),
+                    "force": None,
+                    "price_relation": None,
+                    "research": None,
+                    **_empty_lineage(),
+                }
+                factors.append(factor)
+                factor_by_name[factor_name] = factor
                 continue
             result = M.materialize_with_metadata(
                 db_path,
@@ -185,21 +387,39 @@ def build_eight_dim_payload(
                 for k, v in result.metadata.items()
                 if k not in {"status", "unavailable_reason"}
             }
-            factors.append(
-                {
-                    "factor_name": factor_name,
-                    "feature_definition_id": primary.feature_definition_id,
-                    "anchor": {"type": primary.anchor.anchor_type, "id": primary.anchor.anchor_id},
-                    "n": result.metadata["n_points"],
-                    "status": status,
-                    "unavailable_reason": result.metadata["unavailable_reason"],
-                    "series": _series_payload(pts),
-                    "latest": _latest(pts),
-                    "available_anchors": available_anchors,
-                    **lineage,
-                }
-            )
-        avail = [f for f in factors if f["status"] == "available"]
+            factor = {
+                "factor_name": factor_name,
+                "feature_definition_id": primary.feature_definition_id,
+                "anchor": {"type": primary.anchor.anchor_type, "id": primary.anchor.anchor_id},
+                "n": result.metadata["n_points"],
+                "status": status,
+                "unavailable_reason": result.metadata["unavailable_reason"],
+                "series": _series_payload(pts),
+                "latest": _latest(pts),
+                "available_anchors": available_anchors,
+                "semantics": _semantics_payload(sem),
+                "force": None,
+                "price_relation": None,
+                "research": None,
+                **lineage,
+            }
+            factors.append(factor)
+            factor_by_name[factor_name] = factor
+            if dim in force_dims and sem is not None and status in DISPLAYABLE_STATUSES and pts:
+                vals, ts = _force_arrays(pts)
+                force_by_name[factor_name] = F.evaluate_factor_force(
+                    vals,
+                    ts,
+                    semantics=sem,
+                    native_frequency=result.metadata.get("native_frequency")
+                    or primary.native_frequency,
+                    agg_semantic=result.metadata.get("agg_semantic"),
+                    metadata=result.metadata,
+                    leader_returns=leader_returns,
+                    policy=FORCE_POLICY,
+                )
+                factor["price_relation"] = _relation_payload(vals, ts, sem, leader_close)
+        avail = [f for f in factors if f["status"] in DISPLAYABLE_STATUSES]
         dim_status = "available" if avail else "unavailable"
         if dim_status == "unavailable":
             unavailable_notes.append(f"{dim} {DIM_SPEC[dim]['semantic']}：全部因子样本不足或无数据")
@@ -210,6 +430,13 @@ def build_eight_dim_payload(
                 "status": dim_status,
                 "factors": factors,
             }
+        )
+
+    allocation = F.allocate_force_weights(force_by_name, FORCE_POLICY)
+    for name, factor in factor_by_name.items():
+        factor["force"] = _force_payload(force_by_name.get(name), name, allocation)
+        factor["research"] = _research_payload(
+            leader_close, (factor.get("latest") or {}).get("t"), research
         )
 
     matrix = _build_matrix(dimensions)
@@ -225,6 +452,24 @@ def build_eight_dim_payload(
         "table": table,
         "unavailable": unavailable_notes,
         "state_layer": {"available": False, "reason": "Phase 1e 状态切换层未开放"},
+        "price_context": PC.price_context_payload(price_ctx) if price_ctx is not None else None,
+        "force_scope": {
+            "dimensions": sorted(force_dims),
+            "research": bool(research),
+            "as_of": as_of,
+        },
+        "force_layers": {
+            "stage": F.STAGE,
+            "layers": [
+                "semantics",
+                "trajectory",
+                "history_strength",
+                "group_competition",
+                "va_modifier",
+            ],
+            "semantics_hash": S.semantics_hash()[:16],
+            "competition_protocol": F.PROTOCOL,
+        },
     }
     return payload
 
@@ -235,7 +480,7 @@ def _build_matrix(dimensions: list[dict]) -> dict:
     values = []
     statuses = []
     for d in dimensions:
-        avail = [f for f in d["factors"] if f["status"] == "available" and f.get("latest")]
+        avail = [f for f in d["factors"] if f["status"] in DISPLAYABLE_STATUSES and f.get("latest")]
         if not avail:
             values.append([None])
             statuses.append("unavailable")

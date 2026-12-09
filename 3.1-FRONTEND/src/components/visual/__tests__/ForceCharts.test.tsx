@@ -1,0 +1,142 @@
+import { render, screen } from '@testing-library/react';
+import {
+  FactorForceCard,
+  PriceForceChart,
+  PriceRelationDrawer,
+} from '@/components/visual/ForceCharts';
+import type { EightDimFactor, EightDimPriceContext } from '@/components/visual/types';
+
+function forceFactor(overrides: Partial<EightDimFactor> = {}): EightDimFactor {
+  return {
+    factor_name: 'hashrate',
+    feature_definition_id: 'fd-hashrate',
+    anchor: { type: 'dynamic', id: 'ema20' },
+    n: 30,
+    status: 'available',
+    series: [],
+    latest: null,
+    available_anchors: [],
+    semantics: {
+      display_name: '算力',
+      force_axis: 'directional',
+      direction_polarity: 'same_sign',
+      level_polarity: 'none',
+      extremum_reading: 'continuation',
+      force_channel: 'network_activity',
+      competition_group: 'miner_economics',
+      leader_asset: 'BTC',
+      direction_rule: '上升为多',
+      level_direction_rule: '',
+    },
+    force: {
+      available: true,
+      reason: '',
+      sensitivity: 0.31,
+      competition: {
+        group: 'miner_economics',
+        key: 'BTC::miner_economics',
+        leader_asset: 'BTC',
+        weight: 0.6,
+        equal_weight: 0.5,
+        sensitivity: 0.31,
+        applied: true,
+        insufficient: false,
+        excluded: [],
+        stage: 'semantics_equal_weight',
+        gate_passed: true,
+        gate_reasons: [],
+      },
+      weighted_force: 0.306,
+      series: [
+        {
+          t: 1700000000,
+          direction: 1,
+          strength: 0.51,
+          percentile: 0.86,
+          trajectory: 'confirm',
+          trajectory_multiplier: 1,
+          va_modifier: 0.06,
+          force: 0.509,
+        },
+      ],
+      latest: {
+        t: 1700000000,
+        direction: 1,
+        strength: 0.51,
+        percentile: 0.86,
+        trajectory: 'confirm',
+        trajectory_multiplier: 1,
+        va_modifier: 0.06,
+        force: 0.509,
+      },
+    },
+    price_relation: {
+      label: 'leading',
+      lag_days: -8,
+      corr: 0.31,
+      stability: '2/3',
+      sample_n: 240,
+      as_of: 1700000000,
+    },
+    research: null,
+    ...overrides,
+  };
+}
+
+describe('ForceCharts（C3 力量视图）', () => {
+  it('因子力量卡展示 d/s/w/c/force 与关系标签', () => {
+    render(<FactorForceCard factor={forceFactor()} index={0} />);
+    expect(screen.getByText(/▲ 多/)).toBeInTheDocument();
+    expect(screen.getByText('0.509')).toBeInTheDocument();
+    expect(screen.getByText('0.306')).toBeInTheDocument();
+    expect(screen.getByText('领先')).toBeInTheDocument();
+  });
+
+  it('力量不可用时不画 0，显示原因', () => {
+    render(
+      <FactorForceCard
+        factor={forceFactor({ force: null, price_relation: null })}
+        index={0}
+      />,
+    );
+    expect(screen.getByText(/力量不可用/)).toBeInTheDocument();
+    expect(screen.getByText('无关系数据')).toBeInTheDocument();
+  });
+
+  it('关系证据面板：live 不显示未来收益', () => {
+    render(<PriceRelationDrawer factors={[forceFactor()]} />);
+    expect(screen.getByText('仅研究模式')).toBeInTheDocument();
+    expect(screen.getByText('-8')).toBeInTheDocument();
+  });
+
+  it('价格上下文缺失时降级且不阻塞', () => {
+    render(<PriceForceChart priceContext={null} factors={[forceFactor()]} />);
+    expect(screen.getByText(/价格上下文不可用/)).toBeInTheDocument();
+  });
+
+  it('有价格上下文时渲染价格锚定主图', () => {
+    const ctx: EightDimPriceContext = {
+      leader: 'BTC/USDT',
+      as_of: 1700000000,
+      has_ohlc: true,
+      latest: {
+        t: 1700000000,
+        open: 100,
+        high: 102,
+        low: 99,
+        close: 101,
+        ma20: 100,
+        ma60: 98,
+        trend: 'up',
+        ret_20d: 0.05,
+        atr_pct: 0.02,
+        ma_slope: 'up',
+      },
+      series: [
+        { t: 1700000000, open: 100, high: 102, low: 99, close: 101, ma20: 100, ma60: 98 },
+      ],
+    };
+    render(<PriceForceChart priceContext={ctx} factors={[forceFactor()]} />);
+    expect(screen.getByText(/价格锚定/)).toBeInTheDocument();
+  });
+});

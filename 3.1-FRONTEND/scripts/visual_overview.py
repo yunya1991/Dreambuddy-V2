@@ -33,6 +33,8 @@ if _DOMAIN23_DIR not in sys.path:
     sys.path.insert(0, _DOMAIN23_DIR)
 # 八维物化结果本地缓存（gitignore，不写生产 DB、不入 git、不上云端）
 _EIGHT_DIM_CACHE_DIR = os.path.join(_DOMAIN23_DIR, "data", "materialized")
+# G1 力量视图门控：仅 C3 计算 force + 价格关系，其他维度保持旧视图
+FORCE_DIMENSIONS = ("C3",)
 
 DB_PATH = os.environ.get("DREAMBUDDY_CORE_DB") or os.path.join(
     _REPO_ROOT, "19-数据访问层", "data", "dreambuddy_core.db"
@@ -976,7 +978,7 @@ def _feature_layer_source_fingerprint() -> str:
     return h.hexdigest()[:12]
 
 
-def _eight_dim_cache_key(db_path, as_of, symbols) -> str:
+def _eight_dim_cache_key(db_path, as_of, symbols, force_dimensions=(), research=False) -> str:
     """缓存键：DB 快照(mtime+size) + as_of + symbols + 注册表定义版本 + feature_layer 源码指纹。
 
     数据/定义/源码任一变更即失效，防止陈旧缓存向前端输送错误投影。
@@ -995,7 +997,8 @@ def _eight_dim_cache_key(db_path, as_of, symbols) -> str:
     src_hash = _feature_layer_source_fingerprint()
     raw = (
         f"{st.st_mtime_ns}:{st.st_size}:{as_of}:"
-        f"{','.join(sorted(symbols or []))}:{defs_hash}:{src_hash}"
+        f"{','.join(sorted(symbols or []))}:{defs_hash}:{src_hash}:"
+        f"{','.join(sorted(force_dimensions or []))}:{int(bool(research))}"
     )
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
@@ -1040,14 +1043,20 @@ def _build_eight_dim(as_of, symbols):
                 "table": {"columns": [], "rows": []},
                 "unavailable": [],
             }
-        key = _eight_dim_cache_key(db, as_of, symbols)
+        key = _eight_dim_cache_key(db, as_of, symbols, FORCE_DIMENSIONS, research=False)
         cached = _eight_dim_cache_read(key)
         if cached is not None:
             cached["cached"] = True
             return cached
         from dreambuddy_evolution.feature_layer.projection import build_eight_dim_payload
 
-        payload = build_eight_dim_payload(db, as_of=as_of, symbols=list(symbols or []))
+        payload = build_eight_dim_payload(
+            db,
+            as_of=as_of,
+            symbols=list(symbols or []),
+            force_dimensions=FORCE_DIMENSIONS,
+            research=False,
+        )
         payload["available"] = True
         payload["cached"] = False
         _eight_dim_cache_write(key, payload)

@@ -299,6 +299,123 @@ export interface EightDimFactor {
   series: EightDimSeriesPoint[];
   latest: EightDimLatest | null;
   available_anchors: EightDimAnchorRef[];
+  /** 语义轴/极性等只读语义（G1 力量视图） */
+  semantics?: EightDimSemantics | null;
+  /** L1-L4 四层力量投影；非力量维度为 null */
+  force?: EightDimForce | null;
+  /** 因子与龙头收益的领先/共振/滞后关系；非力量维度为 null */
+  price_relation?: EightDimPriceRelation | null;
+  /** 研究模式未来收益；live 恒为 null */
+  research?: EightDimResearch | null;
+}
+
+export interface EightDimSemantics {
+  display_name: string;
+  force_axis: 'directional' | 'positional' | 'non_directional' | string;
+  direction_polarity: string;
+  level_polarity: string;
+  extremum_reading: string;
+  force_channel: string;
+  competition_group: string;
+  leader_asset: string;
+  direction_rule: string;
+  level_direction_rule: string;
+}
+
+export interface EightDimCompetition {
+  group: string;
+  key: string | null;
+  leader_asset: string;
+  weight: number | null;
+  equal_weight: number | null;
+  sensitivity: number | null;
+  applied: boolean;
+  insufficient: boolean;
+  excluded: string[];
+  stage: string;
+  gate_passed: boolean;
+  gate_reasons: string[];
+}
+
+export interface EightDimForceLatest {
+  t: number;
+  direction: number | null;
+  strength: number | null;
+  percentile: number | null;
+  trajectory: string;
+  trajectory_multiplier: number | null;
+  va_modifier: number | null;
+  force: number | null;
+  duration?: number;
+}
+
+export interface EightDimForcePoint extends EightDimForceLatest {
+  duration?: number;
+}
+
+export interface EightDimForce {
+  available: boolean;
+  reason: string;
+  sensitivity: number | null;
+  competition: EightDimCompetition | null;
+  weighted_force: number | null;
+  series: EightDimForcePoint[];
+  latest: EightDimForceLatest | null;
+}
+
+export type EightDimRelationLabel = 'leading' | 'coincident' | 'lagging' | 'unstable' | null;
+
+export interface EightDimPriceRelation {
+  label: EightDimRelationLabel;
+  lag_days: number | null;
+  corr: number | null;
+  stability: string | null;
+  sample_n: number;
+  as_of: number | null;
+}
+
+export interface EightDimResearch {
+  future_ret_7d: number | null;
+  future_ret_30d: number | null;
+  note: string;
+}
+
+export interface EightDimPriceLatest {
+  t: number;
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  close: number | null;
+  ma20: number | null;
+  ma60: number | null;
+  trend: 'up' | 'down' | 'range' | null;
+  ret_20d: number | null;
+  atr_pct: number | null;
+  ma_slope: 'up' | 'down' | 'flat' | null;
+}
+
+export interface EightDimPricePoint {
+  t: number;
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  close: number | null;
+  ma20: number | null;
+  ma60: number | null;
+}
+
+export interface EightDimPriceContext {
+  leader: string;
+  as_of: number | null;
+  has_ohlc: boolean;
+  latest: EightDimPriceLatest | null;
+  series: EightDimPricePoint[];
+}
+
+export interface EightDimForceScope {
+  dimensions: string[];
+  research: boolean;
+  as_of: number | null;
 }
 
 export interface EightDimDimension {
@@ -341,6 +458,16 @@ export interface EightDimPayload {
   table: EightDimTable;
   unavailable: string[];
   state_layer: EightDimStateLayer;
+  /** G1 力量视图：龙头价格上下文；非力量维度/加载失败为 null */
+  price_context?: EightDimPriceContext | null;
+  /** G1 力量视图门控：本轮计算力量的维度与 research 标记 */
+  force_scope?: EightDimForceScope | null;
+  force_layers?: {
+    stage: string;
+    layers: string[];
+    semantics_hash?: string;
+    competition_protocol?: string;
+  } | null;
   available?: boolean;
   cached?: boolean;
   error?: string;

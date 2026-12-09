@@ -19,6 +19,12 @@ import {
   YAxis,
 } from 'recharts';
 import { V3Badge, V3Empty } from '@/components';
+import {
+  FactorForceCard,
+  ForceOverviewChart,
+  PriceForceChart,
+  PriceRelationDrawer,
+} from './ForceCharts';
 import type {
   EightDimDimension,
   EightDimFactor,
@@ -27,6 +33,9 @@ import type {
   EightDimSeriesPoint,
   VisualOverview,
 } from './types';
+
+// G1 力量视图门控：仅 C3 渲染力量总览/价格锚定/因子力量卡；清空即回滚旧视图
+const FORCE_DIMENSIONS = new Set(['C3']);
 
 function fmtTs(t: number): string {
   if (!Number.isFinite(t)) return '';
@@ -635,6 +644,25 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
                 title={`${activeDim.dimension} ${activeDim.label} 暂不可用`}
                 description={unavailableNote || '样本不足或无数据，不计算锚点偏离，不补造。'}
               />
+            ) : FORCE_DIMENSIONS.has(activeDim.dimension) ? (
+              <div className="space-y-3">
+                {activeDim.factors.some((f) => f.status === 'stale') && (
+                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[10px] text-amber-300">
+                    存在陈旧因子（stale）：最后更新滞后，读数仅供背景参考，不进入可用集合。
+                  </div>
+                )}
+                <ForceOverviewChart factors={activeDim.factors} />
+                <PriceForceChart
+                  priceContext={eight.price_context ?? null}
+                  factors={activeDim.factors}
+                />
+                <div className="grid gap-3 lg:grid-cols-2">
+                  {activeDim.factors.map((f, i) => (
+                    <FactorForceCard key={f.factor_name} factor={f} index={i} />
+                  ))}
+                </div>
+                <PriceRelationDrawer factors={activeDim.factors} />
+              </div>
             ) : (
               <div className="space-y-3">
                 <DimensionChart dimension={activeDim} />
