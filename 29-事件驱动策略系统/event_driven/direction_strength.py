@@ -16,7 +16,9 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
+
+from .history_regulator import regulate_strength
 
 # --- 默认阈值（与 event_gate_runner / SPEC §5.4 对齐）---
 DEFAULT_ON: float = 0.75
@@ -208,13 +210,15 @@ class FusedClass:
 
     asset_class: str
     direction: str
-    strength: float  # 融合后、已衰减
+    strength: float  # 融合后、已衰减，并已乘历史调节器
     raw_news_strength: float
     phase: str  # acute | decay | residual
     handoff_weight: float
     elapsed_h: float
     half_life_h: float = DEFAULT_HALF_LIFE_H
     time_stopped: bool = False
+    history_multiplier: float = 1.0
+    history_regulator: Optional[Mapping[str, Any]] = None
 
 
 @dataclass(frozen=True)
@@ -226,6 +230,7 @@ class GateEvaluation:
     reason: str
     active_since: Optional[str]
     active_direction: Optional[str]
+    all_classes: tuple = ()  # 所有有方向的融合类别（含未达阈值的），供审计/调节器留痕
 
 
 class DirectionStrength:
@@ -241,6 +246,7 @@ class DirectionStrength:
         half_life_by_event: Optional[Mapping[str, float]] = None,
         time_stop_by_event: Optional[Mapping[str, float]] = None,
         time_stop_h: float = DEFAULT_TIME_STOP_H,
+        history_provider: Optional[Callable[[str, str], Optional[Mapping[str, Any]]]] = None,
     ) -> None:
         self.on = float(on)
         self.off = float(off)
@@ -250,6 +256,8 @@ class DirectionStrength:
         self.half_life_by_event = dict(half_life_by_event or {})
         self.time_stop_by_event = dict(time_stop_by_event or {})
         self.time_stop_h = float(time_stop_h)
+        # §5.8 历史周期相似度调节器：只调节强度，不决定方向；None → 行为与接线前完全一致
+        self.history_provider = history_provider
 
     # -- 公共 API ----------------------------------------------------------
     def evaluate(
@@ -260,6 +268,7 @@ class DirectionStrength:
         previous: Optional[Mapping[str, Any]] = None,
         now: datetime,
         event_types: Optional[Mapping[str, str]] = None,
+        history_event_types: Optional[Mapping[str, str]] = None,
     ) -> GateEvaluation:
         prev = previous or {}
         prev_state = str(prev.get("state") or "inactive")
@@ -324,17 +333,36 @@ class DirectionStrength:
                 conflict_detected = True
             if fused.direction not in _VALID_DIRS:
                 continue  # neutral / conflict 不产生目标
+            # §5.8 历史经验调节：只调强度，不改方向；provider 缺失/异常 → 乘数 1.0
+            hist_multiplier = 1.0
+            hist_regulator: Optional[Mapping[str, Any]] = None
+            effective_strength = fused.strength
+            if self.history_provider is not None:
+                hist_etype = ""
+                if isinstance(history_event_types, Mapping):
+                    hist_etype = str(history_event_types.get(asset_class) or "")
+                try:
+                    analog = self.history_provider(asset_class, hist_etype)
+                except Exception:  # noqa: BLE001 — 调节器故障不得阻断门禁
+                    analog = None
+                hist_regulator = regulate_strength(fused.strength, analog)
+                hist_multiplier = float(hist_regulator.get("multiplier") or 1.0)
+                effective_strength = float(
+                    hist_regulator.get("adjusted_strength") or fused.strength
+                )
             all_fused.append(
                 FusedClass(
                     asset_class=asset_class,
                     direction=fused.direction,
-                    strength=round(fused.strength, 4),
+                    strength=round(effective_strength, 4),
                     raw_news_strength=round(raw_news, 4),
-                    phase=self._phase(fused.strength),
-                    handoff_weight=round(handoff_weight(fused.strength, self.off, self.on), 4),
+                    phase=self._phase(effective_strength),
+                    handoff_weight=round(handoff_weight(effective_strength, self.off, self.on), 4),
                     elapsed_h=round(elapsed_h, 4),
                     half_life_h=hl,
                     time_stopped=time_stopped,
+                    history_multiplier=round(hist_multiplier, 6),
+                    history_regulator=hist_regulator,
                 )
             )
 
@@ -429,6 +457,7 @@ class DirectionStrength:
             reason=reason,
             active_since=new_since.isoformat() if isinstance(new_since, datetime) else new_since,
             active_direction=new_dir,
+            all_classes=tuple(all_fused),
         )
 
     # -- 内部 --------------------------------------------------------------

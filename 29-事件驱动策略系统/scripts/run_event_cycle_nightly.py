@@ -34,6 +34,7 @@ PIPELINE = (
     ("archive", "archive_fusion_snapshot.py", False),
     ("promotion_gate", "check_fusion_promotion_gate.py", False),
     ("history", "build_event_history.py", True),
+    ("history_regulator_report", "build_history_regulator_report.py", True),
     ("cycle_health", "build_event_cycle_health.py", True),
 )
 _STEP_ARGS = {

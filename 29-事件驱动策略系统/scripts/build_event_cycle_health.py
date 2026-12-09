@@ -107,6 +107,7 @@ def build(
     promotion = _load_json(runtime / "event_fusion_promotion_verdict.json")
     cases = _load_jsonl(runtime / "event_cases.jsonl")
     history_rows = _history_rows(runtime)
+    regulator_rows = _load_jsonl(runtime / "history_regulator_log.jsonl")
 
     nodes = _nodes(report)
     by_day = _audit_days(audits)
@@ -205,6 +206,36 @@ def build(
             sample=missing[:5],
         )
 
+    if regulator_rows:
+        recent = regulator_rows[-20:]
+        if all(bool(row.get("degraded")) for row in recent):
+            add(
+                "history_regulator_all_degraded",
+                "warn",
+                f"最近 {len(recent)} 次历史调节器全部降级（未实际生效）",
+            )
+        multipliers = {round(float(row.get("multiplier", 1.0) or 1.0), 6) for row in recent}
+        if multipliers == {1.0}:
+            add(
+                "history_regulator_multiplier_stuck",
+                "warn",
+                f"最近 {len(recent)} 次调节器乘数恒为 1.0（疑似未生效）",
+            )
+        ts_values = [str(row.get("ts") or "") for row in regulator_rows if row.get("ts")]
+        if ts_values:
+            last_day = _day(max(ts_values))
+            if last_day:
+                try:
+                    lag = (moment - datetime.fromisoformat(f"{last_day}T00:00:00+00:00")).days
+                except ValueError:
+                    lag = 0
+                if lag > 2:
+                    add(
+                        "history_regulator_log_stale",
+                        "warn",
+                        f"调节器案例台账最后一条为 {last_day}，已 {lag} 天无更新",
+                    )
+
     health = {
         "schema_version": SCHEMA_VERSION,
         "as_of": moment.astimezone(timezone.utc).isoformat(),
@@ -215,6 +246,7 @@ def build(
             "matured_cases": len(matured_cases),
             "history_rows": len(history_rows),
             "history_events": len(history_events),
+            "history_regulator_rows": len(regulator_rows),
             "archived_days": len(archive_days),
             "audit_days": len(audit_day_list),
             "latest_projected": int(latest_counts.get("projected") or 0),

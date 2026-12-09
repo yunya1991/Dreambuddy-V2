@@ -20,7 +20,7 @@ import os
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from .direction_strength import DirectionStrength, FusedClass
 from .event_arbiter import arbitrate
@@ -135,6 +135,8 @@ class EventGateRunner:
         sector_on: float | None = None,
         sector_off: float | None = None,
         sector_thresholds_path: str | Path | None = None,
+        history_provider: Callable[[str, str], dict | None] | None = None,
+        history_log_path: str | Path | None = None,
     ) -> None:
         self.state_path = Path(state_path) if state_path else default_state_path()
         self.audit_path = (
@@ -171,7 +173,18 @@ class EventGateRunner:
         self._seq = 0
         self.audit_retain_days = max(1, int(audit_retain_days))
         self._audit_rotated_day: str | None = None
-        self._direction = DirectionStrength(on=self.on, off=self.off, half_life_h=self.half_life_h)
+        self.history_provider = history_provider
+        self.history_log_path = (
+            Path(history_log_path)
+            if history_log_path
+            else self.state_path.parent / "history_regulator_log.jsonl"
+        )
+        self._direction = DirectionStrength(
+            on=self.on,
+            off=self.off,
+            half_life_h=self.half_life_h,
+            history_provider=history_provider,
+        )
 
     # ---------------------------------------------------------- 读取
 
@@ -221,11 +234,13 @@ class EventGateRunner:
             bucket: self._scale_by_tag(target) for bucket, target in track.targets.items()
         }
         macro_payload = self._macro(moment)
+        history_event_types = self._bucket_event_types(track)
         evaluation = self._direction.evaluate(
             scaled_targets,
             macro_view=macro_payload.get("view") or {},  # 宏观日历轨（A4 接线）
             previous=previous,
             now=moment,
+            history_event_types=history_event_types,
         )
         state_name = evaluation.state
         regime_context = self._regime_context(moment)
@@ -310,6 +325,12 @@ class EventGateRunner:
         if m1 is not None:
             components["m1"] = m1
         components["sector"] = sector_component
+        # §5.8 历史经验调节器审计（未注入 provider → 不写键，VetoState 向后兼容）
+        history_component = self._history_component(
+            evaluation, history_event_types, moment, audit_id, state_name
+        )
+        if history_component is not None:
+            components["history_regulator"] = history_component
         # jev AI 审核员（Phase C，shadow-only）：只写 components.jev，绝不改变门禁
         if self.jev_provider is not None and macro_component:
             try:
@@ -505,6 +526,86 @@ class EventGateRunner:
         scaled = _clamp(float(target.strength) * multiplier, 0.0, 1.0)
         return replace(target, strength=round(scaled, 6))
 
+    # ---------------------------------------------------------- §5.8 历史调节器
+
+    @staticmethod
+    def _bucket_event_types(track: NewsTrack) -> dict[str, str]:
+        """桶 → 事件类型（取该桶首个真实事件的 event_type；无则缺省）。"""
+        mapping: dict[str, str] = {}
+        meta = getattr(track, "event_meta", None) or {}
+        for bucket, target in (track.targets or {}).items():
+            for event_id in getattr(target, "event_ids", ()) or ():
+                item = meta.get(event_id) if isinstance(meta, Mapping) else None
+                if isinstance(item, Mapping) and item.get("event_type"):
+                    mapping[str(bucket)] = str(item["event_type"])
+                    break
+        return mapping
+
+    def _history_component(
+        self,
+        evaluation: Any,
+        history_event_types: Mapping[str, str],
+        moment: datetime,
+        audit_id: str,
+        state_name: str,
+    ) -> dict | None:
+        """把各桶调节器结果压成 components.history_regulator，并写案例留痕。"""
+        if self.history_provider is None:
+            return None
+        by_bucket: dict[str, dict] = {}
+        for cls in getattr(evaluation, "all_classes", ()) or ():
+            reg = getattr(cls, "history_regulator", None)
+            if not isinstance(reg, Mapping):
+                continue
+            by_bucket[str(cls.asset_class)] = {
+                "direction": str(cls.direction),
+                "event_type": str(history_event_types.get(cls.asset_class) or ""),
+                "multiplier": round(float(reg.get("multiplier") or 1.0), 6),
+                "base_strength": reg.get("base_strength"),
+                "adjusted_strength": reg.get("adjusted_strength"),
+                "final_strength": cls.strength,
+                "factors": dict(reg.get("factors") or {}),
+                "degraded": bool(reg.get("degraded")),
+                "reason": str(reg.get("reason") or ""),
+            }
+        degraded_count = sum(1 for item in by_bucket.values() if item["degraded"])
+        applied_count = sum(
+            1 for item in by_bucket.values() if abs(float(item["multiplier"]) - 1.0) > 1e-9
+        )
+        component = {
+            "enabled": True,
+            "by_bucket": by_bucket,
+            "applied_count": applied_count,
+            "degraded_count": degraded_count,
+        }
+        self._append_history_log(moment, audit_id, state_name, by_bucket)
+        return component
+
+    def _append_history_log(
+        self,
+        moment: datetime,
+        audit_id: str,
+        state_name: str,
+        by_bucket: Mapping[str, Mapping],
+    ) -> None:
+        """append-only 案例台账：每次 tick 每桶一行，供复盘与反思进化。"""
+        if not by_bucket:
+            return
+        try:
+            self.history_log_path.parent.mkdir(parents=True, exist_ok=True)
+            with self.history_log_path.open("a", encoding="utf-8") as handle:
+                for bucket, item in by_bucket.items():
+                    row = {
+                        "ts": moment.isoformat(),
+                        "audit_id": audit_id,
+                        "state": state_name,
+                        "bucket": str(bucket),
+                        **dict(item),
+                    }
+                    handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except OSError:
+            pass  # 案例留痕失败不阻断门禁（FAIL-OPEN）
+
     def _maybe_notify(self, previous: dict | None, state: dict) -> None:
         """inactive→active 或首次升入平仓档时推飞书（SPEC §7.4）；失败不影响门禁。"""
         if self.notifier is None:
@@ -671,7 +772,7 @@ class EventGateRunner:
                 "tighten_only": tighten_only,
                 "notes": list(target.tag_notes),
             }
-        return {
+        payload = {
             "asset_class": fused.asset_class,
             "direction": fused.direction,
             "strength": round(strength, 6),
@@ -688,6 +789,15 @@ class EventGateRunner:
             "symbols": symbols or list(_DEFAULT_SYMBOLS.get(fused.asset_class, [])),
             "event_ids": event_ids,
         }
+        if fused.history_regulator is not None:
+            payload["history_regulator"] = {
+                "multiplier": fused.history_multiplier,
+                "base_strength": fused.history_regulator.get("base_strength"),
+                "adjusted_strength": fused.history_regulator.get("adjusted_strength"),
+                "degraded": bool(fused.history_regulator.get("degraded")),
+                "reason": str(fused.history_regulator.get("reason") or ""),
+            }
+        return payload
 
     @staticmethod
     def _tech_confirm(

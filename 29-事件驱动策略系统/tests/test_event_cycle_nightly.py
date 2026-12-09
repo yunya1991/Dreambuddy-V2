@@ -47,10 +47,11 @@ def test_nightly_pipeline_runs_all_steps_in_order(tmp_path):
         "archive_fusion_snapshot.py",
         "check_fusion_promotion_gate.py",
         "build_event_history.py",
+        "build_history_regulator_report.py",
         "build_event_cycle_health.py",
     ]
     payload = json.loads(report.read_text(encoding="utf-8"))
-    assert len(payload["steps"]) == 16
+    assert len(payload["steps"]) == 17
     assert all(row["exit_code"] == 0 for row in payload["steps"])
 
 

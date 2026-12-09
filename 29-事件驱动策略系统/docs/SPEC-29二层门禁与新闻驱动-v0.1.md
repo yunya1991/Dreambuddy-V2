@@ -2,8 +2,8 @@
 
 > **历史版本提示（2026-12-02）**：本文为 v0.1 历史版本，其中“15 canonical”已过时；现行 canonical 为 **20 类**，以 [SPEC v0.4](./SPEC-29事件预处理与验证分层-v0.4.md) 与代码 `event_asset_matrix.CANONICAL_EVENT_TYPES` 为准。
 
-> **状态**：Draft（评审中）— P0-0 / P0-1 / P0-2 / P0-3 / P0-4 / P0-5 / P0-6 / P0-7 / P0-8a **全部已落地**（见 §9 状态列）；P1-1 ~ P1-11 **全部已落地**（P1-7 完成 90 天实跑：LLM 未准入，仅审计；P1-8 静态矩阵 + regime 覆盖；P1-9 技术指标仅 advisory + 权重先验校准；P1-10 四态/四象限；P1-11 vol_state/linkage 驱动分批与限额）
-> **日期**：2026-11-30（P0-8a 落地更新 2026-12-01）
+> **状态**：Draft（评审中）— P0-0 / P0-1 / P0-2 / P0-3 / P0-4 / P0-5 / P0-6 / P0-7 / P0-8a **全部已落地**（见 §9 状态列）；P1-1 ~ P1-11 **全部已落地**（P1-7 完成 90 天实跑：LLM 未准入，仅审计；P1-8 静态矩阵 + regime 覆盖；P1-9 技术指标仅 advisory + 权重先验校准；P1-10 四态/四象限；P1-11 vol_state/linkage 驱动分批与限额）；**§5.8 历史周期相似度调节器** — 已落地（2026-12-09，见 §5.8.9；默认关，`EVENT_GATE_HISTORY=1` 启用）
+> **日期**：2026-11-30（P0-8a 落地更新 2026-12-01；§5.8 启动 2026-12-09）
 > **范围**：29-事件驱动策略系统、42-神经网络交易协调层、50-NN主矛盾评估器、22-执行引擎中心、13-通用风控模块、39-金融语义蒸馏系统、15-监控告警系统
 > **关联**：[49-交易框架协议](../49-交易框架协议/SPEC.md)、`SPEC-事件驱动策略独立化-共享事件层与弹性约束.md`、`SPEC-Phase2-扩展事件类型与双轨制触发.md`
 
@@ -645,6 +645,139 @@ LLM 对最终值的影响限制在 S_stat ± 0.20 内
 - **预注册挑战者**：`logreg_l1` 固定挑战者只与 LightGBM baseline 在 valid Brier 比较并写入重训报告，test 只记录一次、不参与选型；模型族对照未发现可稳定跑赢常数基准率的替代族，LightGBM 保留为基线。
 - **样本门槛**：有标签事件 <500 → 不训练 M1，保持 M0；500–2000 → 强正则并按「≥33 事件/特征」控制特征数（1244 事件 → ≤37 维，当前 20 维满足）；>2000 → 再评估 M2。
 - 详细依据见 [RESEARCH-专属轻量模型与训练闭环-v0.1.md](./RESEARCH-专属轻量模型与训练闭环-v0.1.md)。
+
+### 5.8 历史周期相似度调节器（`history_regulator`，2026-12-09 新增）
+
+#### 5.8.1 问题背景
+
+现有旧门禁 `DirectionStrength` 的融合强度（新闻轨 + 宏观轨 + 脉冲衰减 + regime 调制）**未考虑历史周期经验的可信度**——当 analog 历史响应高度一致（`hit_rate` 高、历史邻居特征接近当前事件 `distance` 低）时，信号应被更强地信任；反之历史样本稀疏或分布分歧大时，信号应被自动减弱。
+
+融合门禁（v2）独立产出 veto，但 `open_threshold=0.75` 与校准 hit_rate 不在同一尺度，导致 6/6 信号卡壳。**不修复融合门禁阈值尺度问题**（另案处理），改为把 analog 的历史经验信号作为旧门禁 DirectionStrength 的**强度乘数调节器**——乘在旧门禁 strength 上，阈值语义不被破坏，且 FAIL-OPEN 友好。
+
+#### 5.8.2 设计原则
+
+| 原则 | 说明 |
+|---|---|
+| **调节器不决定方向，只调节强度** | 方向由现有 DirectionStrength 链（矩阵+新闻+宏观+regime）决定，历史经验只放大或缩小该方向的强度 |
+| **FAIL-OPEN 为 1.0** | analog 返回值中任一信号缺失 / degraded / 样本不足时，调节器退化为 1.0，旧门禁行为完全不变 |
+| **上限保护** | 综合乘数 `clamp(..., 0.5, 1.5)`——不超过 ±50% 调节幅度，避免极端历史样本扭曲门禁 |
+| **只改旧门禁链** | 本次不触碰融合门禁 VetoState schema / `fusion_veto_projection` / 22 消费契约 |
+| **复用现有 analog_forecast** | 不新增历史检索逻辑，直接消费 `analog_forecast()` 返回的 `hit_rate` / `n_eff` / `neighbors[].distance` |
+
+#### 5.8.3 调节器信号来源（analog_forecast 返回值）
+
+| 信号 | analog 返回字段 | 类型 | 含义 | 公式 |
+|---|---|---|---|---|
+| 历史方向一致率 | `hit_rate` | float ∈ [0,1] | k=12 邻居中方向与历史中位数一致的加权比例 | `mul_hit = 0.7 + 0.6 × hit_rate`（范围 0.7 ~ 1.3） |
+| 有效独立样本数 | `n_eff` | float ≥ 0 | k 邻居按距离加权后的有效独立样本数 | `mul_neff = clip(n_eff / 8, 0.5, 1.2)` |
+| 平均加权距离 | `neighbors[].distance` | float ∈ [0,1] | 当前事件特征与历史邻居的平均加权 L1 距离（归一化，0=完全相同，1=完全不同）；若 analog baseline="unconditional" 则 distance=None → 不参与调节 | `mul_dist = clip(1.0 - distance_mean, 0.5, 1.1)` |
+
+综合乘数：
+
+```
+mul_history = clip(mul_hit × mul_neff × mul_dist, 0.5, 1.5)
+```
+
+**旧门禁方向强度合成新增一步**（在 DirectionStrength.fuse() 之后、脉冲衰减之前）：
+
+```
+strength_adjusted = clip(fused_strength × mul_history, 0.0, 1.0)
+```
+
+#### 5.8.4 FAIL-OPEN 降级表
+
+| analog 状态 | 降级行为 |
+|---|---|
+| `availability="none"` 或返回 None | `mul_history = 1.0`（完全不调节） |
+| `baseline="unconditional"`（样本不足，退化为无条件分布） | `mul_dist = 1.0`（无 distance 信息，只用 hit_rate × n_eff） |
+| `hit_rate is None` 或 `n_eff is None` | 缺失项按 1.0 处理 |
+| `degraded` 含 "low_n" / "no_data" | 整体 `mul_history` 上限降为 1.2（仍可减弱，但加强保守） |
+| analog_forecast 抛异常 | 捕获 → `mul_history = 1.0`，记审计 |
+
+#### 5.8.5 实现契约
+
+**新模块**：`event_driven/history_regulator.py`
+
+```python
+def regulate_strength(
+    base_strength: float,
+    analog_result: Mapping[str, Any] | None,
+    *,
+    hit_rate_range: tuple[float, float] = (0.7, 1.3),      # mul_hit 范围
+    neff_scale: float = 8.0,                                # n_eff / neff_scale
+    neff_range: tuple[float, float] = (0.5, 1.2),          # mul_neff 范围
+    dist_range: tuple[float, float] = (0.5, 1.1),          # mul_dist 范围
+    overall_range: tuple[float, float] = (0.5, 1.5),       # 综合乘数范围
+) -> dict[str, Any]:
+    """纯函数：base_strength 乘 analog 历史经验调节系数。
+
+    返回字典：
+      adjusted_strength: float ∈ [0,1]
+      multiplier: float ∈ overall_range（或 1.0 当 FAIL-OPEN）
+      factors: dict[str, float]（各分量乘数，审计用）
+      degraded: bool（是否发生 FAIL-OPEN 降级）
+      reason: str（降级原因或 "ok"）
+    """
+```
+
+**DirectionStrength 集成**：`DirectionStrength(history_provider=callable)`（构造注入），签名 `history_provider(asset_class, event_type) -> dict | None`；`evaluate(..., history_event_types={bucket: event_type})` 仅用于查表、不影响半衰期。provider 缺失 → 退化到当前行为。
+
+**run.py gate 接线**：在 `cmd_gate()` 组装管线时，若 `EVENT_GATE_HISTORY=1`，从 nightly `runtime/cycle_forecasts.json` 构建 `(event_type,bucket)→analog` 查表 provider（`history_regulator_source`）注入 EventGateRunner；`EVENT_GATE_HISTORY_INDEX` / `EVENT_GATE_HISTORY_LOG` 可覆盖路径。默认关。
+
+#### 5.8.6 审计与可观测性
+
+每次 VetoState 更新新增字段：
+
+```json
+{
+  "components": {
+    "history_regulator": {
+      "enabled": true,
+      "multiplier": 1.12,
+      "factors": {"hit_rate": 1.10, "n_eff": 1.02, "distance": 0.99},
+      "base_strength": 0.78,
+      "adjusted_strength": 0.87,
+      "degraded": false,
+      "reason": "ok"
+    }
+  }
+}
+```
+
+当 `history_provider` 未启用（`EVENT_GATE_HISTORY=0` 或 analog 缺失），不写 `history_regulator` 键，VetoState schema 完全向后兼容。
+
+#### 5.8.7 风险与缓解
+
+| 风险 | 缓解 |
+|---|---|
+| 乘数方向搞反（该强的变弱） | 综合乘数上限 1.5×，下限 0.5×，极端场景受控；测试对已知场景做断言 |
+| analog 历史样本稀疏时调节器抖动 | `n_eff` 自动捕获稀疏性 → `mul_neff` 自动降低调节强度 |
+| pre-event 事前阶段 analog 样本不足（release_at 必须早于 as_of） | 事前 analog 本来就退化为无条件分布，hit_rate 低 → 调节器自动弱化为 0.7×，不会瞎加强 |
+| analog 特征缺失（pm_implied_bps 等） | analog 已有 degraded 标记 → 调节器上限降为 1.2×；同时 distance 缺失 → mul_dist=1.0 |
+| 与 regime_context 调制乘数叠加 | 综合乘数整体上限 1.5×，两者叠加不会超合理范围 |
+| 与融合门禁 VetoState 语义混淆 | 本次只改旧门禁 DirectionStrength 链，不改融合门禁 VetoState schema；两条链各自独立 |
+
+#### 5.8.8 验收标准
+
+1. `history_regulator.py` 单元测试：regulate_strength 在 analog 正常 / degraded / None / 异常四种情况下行为正确，乘数范围合规
+2. DirectionStrength 集成测试：history_provider 缺失时行为不变（零回归），启用时乘数正确应用
+3. 全量 pytest 回归 0 failed
+4. 云端 nightly 加 `--gate-mode live` 与不加的 VetoState 只在 `strength` 值和 `components.history_regulator` 字段上有差异，其他字段一致
+
+#### 5.8.9 落地记录（2026-12-09）
+
+| 层 | 文件 | 说明 |
+|---|---|---|
+| 纯函数 | `event_driven/history_regulator.py` | `regulate_strength(base, analog)`；hit_rate/n_eff/distance 三因子；综合乘数 clamp [0.5,1.5]；仅 `low_n/no_data` 触发降级上限 1.2，`pm_missing` 等单维缺失不误报 |
+| 输入源 | `event_driven/history_regulator_source.py` | 读 `cycle_forecasts.json` → `(event_type,bucket)` 索引；`monetary_policy→fomc`、`macro_data→cpi` 别名；未命中 FAIL-OPEN |
+| 强度链 | `event_driven/direction_strength.py` | `DirectionStrength(history_provider=...)`；`evaluate(..., history_event_types=...)`；`FusedClass.history_multiplier/history_regulator`；`GateEvaluation.all_classes` |
+| 门禁/台账 | `event_driven/event_gate_runner.py` | `components.history_regulator`（enabled/by_bucket/applied/degraded）；每 tick 逐桶追加 `runtime/history_regulator_log.jsonl`（案例台账，复盘用） |
+| 接线 | `run.py` | `EVENT_GATE_HISTORY=1` 启用；`EVENT_GATE_HISTORY_INDEX` / `EVENT_GATE_HISTORY_LOG` 可覆盖；默认关，行为不变 |
+| 监控 | `scripts/build_event_cycle_health.py` | 新增 `history_regulator_all_degraded` / `multiplier_stuck` / `log_stale` 三类异常 + `history_regulator_rows` 计数 |
+| 复盘/进化 | `scripts/build_history_regulator_report.py` | 读台账 + 成熟案例 → `history_regulator_report.json/.md`（各桶/各事件乘数分布、最近应用复盘、反思闭环说明）；nightly 第 15 步 |
+| 测试 | `tests/test_history_regulator*.py` | 单元 14 + 集成 11，共 25；全量 1905 passed / 0 failed |
+
+**启用方式**：云端 drop-in 追加 `Environment=EVENT_GATE_HISTORY=1`（建议先 shadow 观察 `history_regulator_log.jsonl` 与 health 无异常后再评估 live）。
 
 ---
 

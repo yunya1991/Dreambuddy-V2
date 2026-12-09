@@ -245,6 +245,22 @@ def cmd_gate(args) -> None:
         "no",
     }
     sector_on, sector_off, _ = load_thresholds(os.environ.get("EVENT_SECTOR_THRESHOLDS"))
+
+    # §5.8 历史周期相似度调节器：默认关；EVENT_GATE_HISTORY=1 启用。
+    # 读 nightly cycle_forecasts.json（as-of analog）→ (event_type,bucket) 查表 provider；
+    # 缺失/未命中 → FAIL-OPEN（乘数 1.0，旧门禁行为不变）。
+    history_provider = None
+    if str(os.environ.get("EVENT_GATE_HISTORY", "0")).lower() in {"1", "on", "true", "yes"}:
+        from event_driven.history_regulator_source import (  # noqa: PLC0415
+            load_history_index,
+            make_history_provider,
+        )
+
+        _index_path = os.environ.get("EVENT_GATE_HISTORY_INDEX") or str(
+            BASE_DIR / "runtime" / "cycle_forecasts.json"
+        )
+        history_provider = make_history_provider(load_history_index(_index_path))
+
     try:
         close_on = float(os.environ.get("EVENT_GATE_CLOSE_ON") or DEFAULT_CLOSE_ON)
     except ValueError:
@@ -263,6 +279,8 @@ def cmd_gate(args) -> None:
         sector_enabled=sector_enabled,
         sector_on=sector_on,
         sector_off=sector_off,
+        history_provider=history_provider,
+        history_log_path=os.environ.get("EVENT_GATE_HISTORY_LOG") or None,
     )
     source = NewsEventSource(hot_news_path=args.hot_news or None, regime_provider=regime_provider)
     kill_file = BASE_DIR / "runtime" / "EVENT_GATE_KILL"

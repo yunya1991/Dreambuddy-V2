@@ -1,0 +1,261 @@
+<mxfile host="app.diagrams.net" modified="2026-12-09T12:00:00.000Z" agent="trae" etag="arch29-v3" type="device">
+  <diagram id="arch29v3" name="29-事件驱动 v3 架构（双轨门禁）">
+    <mxGraphModel dx="1680" dy="1120" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1100" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+
+        <!-- ==================== 全局标题 ==================== -->
+        <mxCell id="title" value="29-事件驱动策略系统 v2.0 / v3 架构图 · 双轨门禁 + 定时编排" style="text;html=1;align=left;verticalAlign=middle;fontSize=16;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="10" width="1100" height="30" as="geometry"/>
+        </mxCell>
+        <mxCell id="legend" value="图例：  🔵 外部数据源    🟢 P0 已落地    🟡 P1/P2 影子 · 虚线=未实盘生效    🔴 执行链    🟣 定时编排 / 产物" style="text;html=1;align=left;verticalAlign=middle;fontSize=11;fontColor=#555555;" vertex="1" parent="1">
+          <mxGeometry x="40" y="40" width="1100" height="22" as="geometry"/>
+        </mxCell>
+
+        <!-- ==================== Layer 1 · 数据源 ==================== -->
+        <mxCell id="L1" value="① 数据源层（外部 · 只读 · 不改造）" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1e1e1;strokeColor=#666666;fontStyle=1;verticalAlign=top;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="40" y="75" width="1520" height="110" as="geometry"/>
+        </mxCell>
+        <mxCell id="src_n1" value="39 hot_news.json&#10;24h 热度/情绪/多源印证" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="L1">
+          <mxGeometry x="20" y="35" width="180" height="55" as="geometry"/>
+        </mxCell>
+        <mxCell id="src_n2" value="39 news_digest.json&#10;30d 长尾" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="L1">
+          <mxGeometry x="215" y="35" width="155" height="55" as="geometry"/>
+        </mxCell>
+        <mxCell id="src_dal" value="19 DAL&#10;FedWatch prob_change_7d&#10;DFII10 实际利率&#10;mm_metrics (US500/SPY…)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="L1">
+          <mxGeometry x="385" y="20" width="210" height="75" as="geometry"/>
+        </mxCell>
+        <mxCell id="src_cal" value="宏观日历日程&#10;19 mm_events" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="L1">
+          <mxGeometry x="610" y="35" width="170" height="55" as="geometry"/>
+        </mxCell>
+        <mxCell id="src_reg" value="48 regime&#10;risk_on/off/crisis&#10;四态" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="L1">
+          <mxGeometry x="795" y="30" width="175" height="65" as="geometry"/>
+        </mxCell>
+        <mxCell id="src_pm" value="预测市场链&#10;Kalshi / Poly&#10;命题 + 价格 + 成交量" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="L1">
+          <mxGeometry x="985" y="20" width="200" height="75" as="geometry"/>
+        </mxCell>
+        <mxCell id="src_50" value="50-NN 受管持仓&#10;（close_intent 只读）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="L1">
+          <mxGeometry x="1200" y="35" width="175" height="55" as="geometry"/>
+        </mxCell>
+        <mxCell id="src_54" value="54-L1 stats&#10;94 能力聚合" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="L1">
+          <mxGeometry x="1390" y="35" width="115" height="55" as="geometry"/>
+        </mxCell>
+
+        <!-- ==================== Layer 2 · 事件源 & 方向先验 ==================== -->
+        <mxCell id="L2" value="② 事件源 &amp; 方向先验矩阵（event_type × asset_class 12 桶 sign 矩阵）" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#999999;fontStyle=1;verticalAlign=top;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="40" y="200" width="1520" height="150" as="geometry"/>
+        </mxCell>
+        <mxCell id="n2_news" value="news_event_source ✅&#10;39 新闻 → 类别方向 + 脉冲强度&#10;event_id 单次计权" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="L2">
+          <mxGeometry x="20" y="35" width="220" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="n2_mat" value="event_asset_matrix ✅&#10;20 canonical × 12 桶 sign&#10;含 policy_support / policy_tightening" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="L2">
+          <mxGeometry x="255" y="35" width="230" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="n2_tag" value="event_tag ✅&#10;actor/credibility/capacity/surprise&#10;缺失→只收紧；quality 降档" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="L2">
+          <mxGeometry x="500" y="35" width="240" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="n2_regm" value="regime_matrix ✅&#10;48 四态覆盖&#10;risk_off/crisis 整桶翻转" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="L2">
+          <mxGeometry x="755" y="35" width="215" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="n2_macro" value="macro_calendar + macro_event_source ✅&#10;日历事前窗口 → 方向预测 + 置信度&#10;（当前低置信，数据未补齐）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="L2">
+          <mxGeometry x="995" y="25" width="240" height="75" as="geometry"/>
+        </mxCell>
+        <mxCell id="n2_pmpre" value="pm_pre_event 🟡 shadow&#10;expected 缺失用 PM 隐含值兜底" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;dashed=1;" vertex="1" parent="L2">
+          <mxGeometry x="1250" y="35" width="220" height="55" as="geometry"/>
+        </mxCell>
+        <mxCell id="n2_pmov" value="pm_overlay 🟡 shadow&#10;PM 冲突否决&#10;（门禁未过）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;dashed=1;" vertex="1" parent="L2">
+          <mxGeometry x="20" y="105" width="200" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="n2_tech" value="timing_vol_gate ✅ P1-9&#10;技术指标 → timing/vol advisory（不产方向票，缺失 FAIL-OPEN）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="L2">
+          <mxGeometry x="235" y="105" width="260" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="n2_llm" value="event_llm_reasoner 🟡&#10;受约束 LLM 三重校验（仅审计，不构成方向票）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;dashed=1;" vertex="1" parent="L2">
+          <mxGeometry x="510" y="105" width="245" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="n2_jev" value="jev_adjudicator 🟡 shadow&#10;AI 审核员追问（macro 启用时才有）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;dashed=1;" vertex="1" parent="L2">
+          <mxGeometry x="770" y="105" width="235" height="40" as="geometry"/>
+        </mxCell>
+
+        <!-- ==================== Layer 3 · 证据 & M1 模型 ==================== -->
+        <mxCell id="L3" value="③ 统计证据 &amp; M1 轻量模型（P1/P2 推理源）" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#999999;fontStyle=1;verticalAlign=top;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="40" y="365" width="1520" height="115" as="geometry"/>
+        </mxCell>
+        <mxCell id="n3_pack" value="event_evidence_pack ✅&#10;54 证据包（CAR / 分位前瞻 / 条件收益 / 跨资产相关）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="L3">
+          <mxGeometry x="20" y="30" width="290" height="55" as="geometry"/>
+        </mxCell>
+        <mxCell id="n3_stat" value="stat_baseline ✅&#10;CAR 显著性 + 分位 + z 分位" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="L3">
+          <mxGeometry x="325" y="30" width="225" height="55" as="geometry"/>
+        </mxCell>
+        <mxCell id="n3_ana" value="analog_forecast ✅&#10;历史相似事件响应 × 实时场景证据&#10;→ 带血缘分位数预测" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="L3">
+          <mxGeometry x="565" y="25" width="255" height="65" as="geometry"/>
+        </mxCell>
+        <mxCell id="n3_m1" value="m1_model / light_model 🟡 P2&#10;LightGBM（事件级切分）+ 等渗校准&#10;样本&lt;500 不训练；只读影子推理 components.m1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;dashed=1;" vertex="1" parent="L3">
+          <mxGeometry x="835" y="20" width="270" height="75" as="geometry"/>
+        </mxCell>
+        <mxCell id="n3_cal" value="forecast_calibration ✅ nightly&#10;等渗校准 isotonic" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="L3">
+          <mxGeometry x="1120" y="30" width="195" height="55" as="geometry"/>
+        </mxCell>
+        <mxCell id="n3_wcal" value="weight_calibration 🟡&#10;权重先验滚动拟合 + 收缩 + 样本外 Brier 门槛" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;dashed=1;" vertex="1" parent="L3">
+          <mxGeometry x="1330" y="30" width="170" height="55" as="geometry"/>
+        </mxCell>
+
+        <!-- ==================== Layer 4 · 双轨门禁 ==================== -->
+        <mxCell id="L4" value="④ 双轨门禁（v1 旧门禁 + v2 融合门禁 · 并存独立 · 融合当前 shadow-only）" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#999999;fontStyle=1;verticalAlign=top;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="40" y="495" width="1520" height="320" as="geometry"/>
+        </mxCell>
+
+        <!-- 左轨：旧门禁 -->
+        <mxCell id="L4L" value="旧门禁（v1 · 实时生效）" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#333333;fontStyle=1;verticalAlign=top;fontSize=12;" vertex="1" parent="L4">
+          <mxGeometry x="20" y="20" width="730" height="285" as="geometry"/>
+        </mxCell>
+        <mxCell id="old_runner" value="event_gate_runner ✅&#10;VetoState 状态机（schema 1.4）&#10;on=0.75 / off=0.55 / close_on=0.85&#10;active → hold（1800s stale）→ inactive&#10;原子写 .tmp + os.replace" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;fontStyle=1;" vertex="1" parent="L4L">
+          <mxGeometry x="20" y="30" width="270" height="110" as="geometry"/>
+        </mxCell>
+        <mxCell id="old_ds" value="DirectionStrength ✅&#10;双轨融合 + 脉冲衰减 + 连续交接" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="L4L">
+          <mxGeometry x="310" y="35" width="200" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="old_arb" value="event_arbiter ✅&#10;仲裁" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="L4L">
+          <mxGeometry x="525" y="35" width="185" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="old_rc" value="regime_context ✅ P1-8&#10;48 相位覆盖 + 强度乘数" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="L4L">
+          <mxGeometry x="310" y="100" width="200" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="old_tv" value="timing_vol_gate ✅ P1-9&#10;节奏约束" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="L4L">
+          <mxGeometry x="525" y="100" width="185" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="old_nw" value="news_writeback ✅&#10;情绪 → 23 kline_data news 维&#10;FAIL-OPEN" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="L4L">
+          <mxGeometry x="20" y="155" width="270" height="55" as="geometry"/>
+        </mxCell>
+        <mxCell id="old_vs" value="runtime/event_veto_state.json&#10;（12 桶 targets，逐资产桶方向+强度）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=11;fontStyle=1;" vertex="1" parent="L4L">
+          <mxGeometry x="20" y="220" width="330" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="old_audit" value="runtime/event_gate_audit.jsonl&#10;逐轮审计" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=11;" vertex="1" parent="L4L">
+          <mxGeometry x="370" y="220" width="170" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="old_note" value="✅ 当前实时生效&#10;22 侧 EVENT_VETO_ENFORCE=1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;" vertex="1" parent="L4L">
+          <mxGeometry x="560" y="220" width="150" height="50" as="geometry"/>
+        </mxCell>
+
+        <!-- 右轨：融合门禁 -->
+        <mxCell id="L4R" value="融合门禁（v2 · shadow-only · targets=0）" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#333333;fontStyle=1;verticalAlign=top;fontSize=12;" vertex="1" parent="L4">
+          <mxGeometry x="770" y="20" width="730" height="285" as="geometry"/>
+        </mxCell>
+        <mxCell id="fus_fusion" value="event_scenario_fusion ✅&#10;analog_forecast × event_evidence_pack&#10;→ event_fusion_state.json&#10;带 forecast_id 血缘（不可篡改）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="L4R">
+          <mxGeometry x="20" y="30" width="250" height="95" as="geometry"/>
+        </mxCell>
+        <mxCell id="fus_engine" value="fusion_gate_engine ✅&#10;纯函数分层判定：&#10;phase + pm_quality + semantic_rules&#10;+ gate_strength → 批准集合" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="L4R">
+          <mxGeometry x="285" y="30" width="235" height="95" as="geometry"/>
+        </mxCell>
+        <mxCell id="fus_cal" value="fusion_gate_calibration ✅ nightly&#10;(phase,event_type,bucket) 分组&#10;hit_rate=(hits+1)/(n+2) Laplace&#10;min_group_n=30" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="L4R">
+          <mxGeometry x="535" y="30" width="180" height="95" as="geometry"/>
+        </mxCell>
+        <mxCell id="fus_proj" value="fusion_veto_projection ✅&#10;open_threshold=0.75 / close=0.85&#10;证据新鲜度 25h&#10;🚨 当前 6/6 卡 open_threshold_not_met" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;dashed=1;" vertex="1" parent="L4R">
+          <mxGeometry x="20" y="140" width="280" height="80" as="geometry"/>
+        </mxCell>
+        <mxCell id="fus_state" value="runtime/event_fusion_veto_state.json&#10;（独立于旧门禁）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=10;" vertex="1" parent="L4R">
+          <mxGeometry x="315" y="140" width="195" height="45" as="geometry"/>
+        </mxCell>
+        <mxCell id="fus_audit" value="runtime/event_fusion_gate_audit.jsonl&#10;逐信号审计" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=10;" vertex="1" parent="L4R">
+          <mxGeometry x="525" y="140" width="185" height="45" as="geometry"/>
+        </mxCell>
+        <mxCell id="fus_note" value="🚫 准入 APPROVED 未过&#10;要求：n≥30 且 正确率≥55%&#10;且 mean_blocked_pnl>0&#10;当前 waive 通过 live-waiver drop-in" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=10;fontStyle=1;" vertex="1" parent="L4R">
+          <mxGeometry x="20" y="230" width="320" height="45" as="geometry"/>
+        </mxCell>
+        <mxCell id="fus_enforce" value="22 侧 EVENT_FUSION_VETO_ENFORCE=1&#10;但读不到 target 就放行（FAIL-OPEN）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=10;" vertex="1" parent="L4R">
+          <mxGeometry x="355" y="230" width="360" height="45" as="geometry"/>
+        </mxCell>
+
+        <!-- ==================== Layer 5 · 发布 & 执行 ==================== -->
+        <mxCell id="L5" value="⑤ 发布 &amp; 执行链（29 不下单 · 只产 VetoState + 平仓意图）" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#999999;fontStyle=1;verticalAlign=top;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="40" y="830" width="1520" height="110" as="geometry"/>
+        </mxCell>
+        <mxCell id="pub_pub" value="event_signal_publisher ✅&#10;逐标的 event_signal.v1&#10;→ runtime/event_signal_state.json" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="L5">
+          <mxGeometry x="20" y="25" width="195" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="pub_22r" value="22 执行引擎中心（只读消费者）&#10;event_veto.py ← 旧门禁 VetoState&#10;event_fusion_veto.py ← 融合 VetoState" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="L5">
+          <mxGeometry x="240" y="20" width="260" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="pub_50" value="50-NN 决策（第一层）&#10;反向开仓抑制" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="L5">
+          <mxGeometry x="520" y="25" width="175" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="pub_22t" value="22 TradeExecGateway（第二层）&#10;开仓前 veto 校验" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="L5">
+          <mxGeometry x="715" y="25" width="185" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="pub_13" value="13 PreTradeGate / 15 监控&#10;kill-switch / 审计" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="L5">
+          <mxGeometry x="920" y="25" width="165" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="pub_ex" value="交易所&#10;reduce-only 市价平仓&#10;（仅 50-NN 受管持仓）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="L5">
+          <mxGeometry x="1105" y="25" width="185" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="pub_ci" value="close_intent ✅&#10;强度≥close_on=0.85&#10;→ reduce-only 平仓意图&#10;（只作用 50-NN）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=11;fontStyle=1;" vertex="1" parent="L5">
+          <mxGeometry x="1310" y="15" width="195" height="80" as="geometry"/>
+        </mxCell>
+
+        <!-- ==================== Layer 6 · 定时 & 产物 ==================== -->
+        <mxCell id="L6" value="⑥ 定时编排 &amp; Runtime 产物" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#999999;fontStyle=1;verticalAlign=top;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="40" y="955" width="1520" height="130" as="geometry"/>
+        </mxCell>
+        <mxCell id="n6_nightly" value="run_event_cycle_nightly.py ✅&#10;16 步 nightly（05:40 UTC · timer 触发）&#10;结果 → event_cycle_nightly_last_run.json&#10;每步原子落盘 · 失败即停" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;fontStyle=1;" vertex="1" parent="L6">
+          <mxGeometry x="20" y="15" width="285" height="95" as="geometry"/>
+        </mxCell>
+        <mxCell id="n6_steps" value="16 步：&#10;event_results → cases → outcomes → regime → forecasts → evidence&#10;→ fusion → gate_calibration → veto_projection → consistency&#10;→ calibration → snapshot → archive → promotion_gate&#10;→ history（月度台账） → cycle_health（6 类异常）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=10;" vertex="1" parent="L6">
+          <mxGeometry x="320" y="15" width="490" height="95" as="geometry"/>
+        </mxCell>
+        <mxCell id="n6_realtime" value="run.py gate ✅&#10;5min 实时 gate&#10;--mode shadow/live&#10;kill-switch: env 29_EVENT_GATE_KILL=1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;" vertex="1" parent="L6">
+          <mxGeometry x="830" y="15" width="230" height="95" as="geometry"/>
+        </mxCell>
+        <mxCell id="n6_promo" value="check_fusion_promotion_gate ✅&#10;APPROVED / BLOCKED 判定&#10;→ event_fusion_promotion_verdict.json" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;" vertex="1" parent="L6">
+          <mxGeometry x="1085" y="15" width="225" height="95" as="geometry"/>
+        </mxCell>
+        <mxCell id="n6_history" value="runtime/event_history/YYYY-MM.jsonl ✅&#10;月度 append-only 台账&#10;幂等键 (event_id,bucket,phase,as_of_date)&#10;matured 不回退" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;" vertex="1" parent="L6">
+          <mxGeometry x="1330" y="15" width="170" height="95" as="geometry"/>
+        </mxCell>
+
+        <!-- ==================== 连线 ==================== -->
+
+        # Layer1 → Layer2
+        <mxCell id="e_s1_news" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="src_n1" target="n2_news"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_s2_news" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="src_n2" target="n2_news"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_cal_macro" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="src_cal" target="n2_macro"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_pm_pmpre" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="src_pm" target="n2_pmpre"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_pm_pmov" style="endArrow=block;html=1;rounded=0;dashed=1;" edge="1" parent="1" source="src_pm" target="n2_pmov"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_reg_regm" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="src_reg" target="n2_regm"><mxGeometry relative="1" as="geometry"/></mxCell>
+
+        # Layer2 内部
+        <mxCell id="e_news_mat" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="n2_news" target="n2_mat"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_news_tag" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="n2_news" target="n2_tag"><mxGeometry relative="1" as="geometry"/></mxCell>
+
+        # Layer2 → Layer3
+        <mxCell id="e_mat_pack" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="n2_mat" target="n3_pack"><mxGeometry relative="1" as="geometry"/></mxCell>
+
+        # Layer3 → Layer4 旧门禁
+        <mxCell id="e_pack_runner" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="n3_pack" target="old_runner"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_news_runner" value="新闻轨直通" style="endArrow=block;html=1;rounded=0;fontSize=9;" edge="1" parent="1" source="n2_news" target="old_runner"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_ds_runner" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="old_ds" target="old_runner"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_arb_runner" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="old_arb" target="old_runner"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_rc_runner" value="regime 调制" style="endArrow=block;html=1;rounded=0;fontSize=9;" edge="1" parent="1" source="old_rc" target="old_runner"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_tv_runner" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="old_tv" target="old_runner"><mxGeometry relative="1" as="geometry"/></mxCell>
+
+        # Layer3 → Layer4 融合门禁
+        <mxCell id="e_ana_fus" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="n3_ana" target="fus_fusion"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_pack_fus" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="n3_pack" target="fus_fusion"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_fus_eng" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="fus_fusion" target="fus_engine"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_fus_cal" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="fus_engine" target="fus_cal"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_fus_proj" style="endArrow=block;html=1;rounded=0;dashed=1;" edge="1" parent="1" source="fus_cal" target="fus_proj"><mxGeometry relative="1" as="geometry"/></mxCell>
+
+        # Layer4 → Layer5
+        <mxCell id="e_old_vs_pub" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="old_runner" target="pub_pub"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_old_vs_22r" value="event_veto_state.json" style="endArrow=block;html=1;rounded=0;fontSize=9;" edge="1" parent="1" source="old_vs" target="pub_22r"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_fus_vs_22r" value="event_fusion_veto_state.json" style="endArrow=block;html=1;rounded=0;fontSize=9;dashed=1;" edge="1" parent="1" source="fus_state" target="pub_22r"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_pub_22r_50" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="pub_22r" target="pub_50"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_50_22t" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="pub_50" target="pub_22t"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_22t_13" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="pub_22t" target="pub_13"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_13_ex" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="pub_13" target="pub_ex"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_runner_ci" value="close_on=0.85" style="endArrow=block;html=1;rounded=0;fontSize=9;" edge="1" parent="1" source="old_runner" target="pub_ci"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e_s50_ci" style="endArrow=block;html=1;rounded=0;" edge="1" parent="1" source="src_50" target="pub_ci"><mxGeometry relative="1" as="geometry"/></mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
