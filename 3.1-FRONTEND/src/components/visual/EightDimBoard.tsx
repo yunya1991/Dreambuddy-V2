@@ -36,7 +36,7 @@ import type {
 
 // 力量视图门控：前端白名单（回滚清空即恢复旧视图），并与后端 force_scope 取交集，
 // 保证“后端没算的维度绝不渲染”。
-const FORCE_DIMENSIONS = new Set(['C3', 'C1', 'C2']);
+const FORCE_DIMENSIONS = new Set(['C3', 'C1', 'C2', 'C4', 'C6', 'C7', 'C8', 'news']);
 
 function fmtTs(t: number): string {
   if (!Number.isFinite(t)) return '';
