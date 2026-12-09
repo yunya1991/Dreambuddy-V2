@@ -275,6 +275,49 @@ export interface PoolClass {
   members: PoolMember[];
 }
 
+export interface PoolAnalysisRow {
+  status: 'ok' | 'insufficient' | string;
+  corr_btc: number | null;
+  beta_btc: number | null;
+  down_corr_btc: number | null;
+  corr_leader: number | null;
+  beta_leader: number | null;
+  down_corr_leader: number | null;
+  leader: string | null;
+  vol_annual: number | null;
+  momentum_60d: number | null;
+  cluster: string | null;
+  sample_n: number;
+}
+
+export interface PoolCluster {
+  id: string;
+  size: number;
+  members: string[];
+  centroid: Record<string, number>;
+}
+
+export interface PoolAnalysis {
+  schema: string;
+  generated_at?: string;
+  anchor: string;
+  method: string;
+  window: {
+    days: number;
+    min_samples: number;
+    start: string | null;
+    end: string | null;
+  };
+  k: number;
+  eligible: number;
+  rows: Record<string, PoolAnalysisRow>;
+  clusters: PoolCluster[];
+  corr_matrix: {
+    symbols: string[];
+    matrix: (number | null)[][];
+  };
+}
+
 export interface TokenPoolPayload {
   ok: boolean;
   as_of?: string | null;
@@ -282,6 +325,7 @@ export interface TokenPoolPayload {
   min_days?: number;
   classes?: PoolClass[];
   pool?: PoolMember[];
+  analysis?: PoolAnalysis | null;
   summary?: {
     class_total?: number;
     pool_total?: number;

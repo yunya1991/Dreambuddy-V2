@@ -31,6 +31,7 @@
 │   ├── API_SPEC.md                     # 接口规格
 │   ├── CHANGELOG.md                    # 变更日志
 │   ├── SPEC-DimensionMoE-20261203.md   # 分维度专家重构方案（含 §8 施工清单）
+│   ├── SPEC-20261210-代币池G2聚类与相关分析-v0.1.md # G2 代币池相关/Beta/聚类 SPEC
 │   ├── RESEARCH-20261203-C6C7news-data-dimension.md # C6/C7/news 数据诊断
 │   ├── RESULT-20261204-C6-overlay.md # C6 组合层 overlay 回测（NO-GO）
 │   ├── RESEARCH-20261204-news-backfill.md # news 历史回填可行性与幂等方案
