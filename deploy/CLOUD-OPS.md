@@ -255,6 +255,7 @@ sudo -n -u luke -H /home/luke/venv-trading/bin/python \
 
 - 不在云端 `git reset --hard`、`git clean -f`、`push --force`。
 - **禁止裸 `git stash push -u` 做拉取前清理**：`-u` 会把未跟踪运行期产物（如 29 `ml_data/` PM 索引、`runtime/` 快照）收进 stash，`stash pop` 冲突失败即滞留丢失（历史 `stash@{0}` 已滞留 PM 索引三文件、`stash@{5}~{10}` 滞留 `cycle_snapshot/forecast_scores`）。云端拉取**唯一入口** = `deploy/ops/cloud-safe-pull.sh`（pop 失败仅补回缺失的 untracked 文件，默认保留 stash 审计）。
+- **禁止 `git clean -fdx`**：`-x` 删除所有 ignored 运行期产物。云端 `safe-clean.sh` 已入库为 `deploy/ops/safe-clean.sh` 并改为 `git clean -fd` + 补齐 29/18/23 运行期白名单；云端旧副本 `/home/luke/bin/safe-clean.sh` 应指向该仓库版。
 - 不把其他工作区的脏文件一起提交；云端不 `git add -A`。
 - 不在验证前宣称「已上线」。必须给出：新 SHA、BUILD_ID、`ActiveEnterTimestamp`、端点状态码。
 - 不泄露 token / 密钥内容，只报告是否存在。
