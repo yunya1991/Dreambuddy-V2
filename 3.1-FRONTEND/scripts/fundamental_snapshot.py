@@ -8,6 +8,7 @@
   modules.<module>.meta = { last_update, source, data_quality }
 """
 
+import contextlib
 import json
 import os
 import sys
@@ -817,12 +818,85 @@ def _resolve_29_ml_dir() -> str:
     )
 
 
+def _self_heal_pm_index() -> tuple[bool, str]:
+    """PM 索引文件缺失时，进程内触发真实刷新重建（DAL-only，不联网）。
+
+    索引文件是 git 仓库内的 untracked 运行时产物，可能被部署清理（如 git clean）
+    误删；timer 每日 05:10 才重建，期间前端会全天 degraded。本函数在首次访问发现
+    缺失时即时刷新，把"等次日"降级为"首屏慢 <1s 自愈"。
+
+    设计约束（与数据真实性原则一致）：
+    - 只走 DAL 真实数据（--source dal），不联网 gamma，不伪造默认值；
+    - 刷新脚本的 stdout/stderr 被吞掉，避免污染本聚合器的 JSON 输出；
+    - 文件锁防并发：同一时刻只一个进程刷新，其余请求本次显式降级；
+    - 失败（异常/非零 rc/无产出）返回 (False, reason)，由调用方降级，绝不伪造。
+
+    Returns:
+        (success, reason) — reason 用于可观测性，写入 pm_meta.heal_reason。
+    """
+    import fcntl
+
+    idx_dir = _resolve_29_ml_dir()
+    try:
+        os.makedirs(idx_dir, exist_ok=True)
+    except OSError as exc:
+        return False, f"mkdir_failed:{type(exc).__name__}"
+    idx_path = os.path.join(idx_dir, "pm_markets_active_filtered_local.json")
+    lock_path = os.path.join(idx_dir, ".pm_index_refresh.lock")
+
+    lock_fd = None
+    try:
+        lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (BlockingIOError, OSError):
+            # 另一进程正在刷新：本次降级，待其写完或下次缓存过期再试
+            return False, "another_refresh_running"
+        # 双检：等锁期间文件可能已被其它进程生成
+        if os.path.isfile(idx_path):
+            return True, "already_healed"
+
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        for rel in (
+            "29-事件驱动策略系统",
+            os.path.join("29-事件驱动策略系统", "scripts"),
+            "19-数据访问层",
+            "18-数据获取中心",
+        ):
+            p = os.path.normpath(os.path.join(script_dir, "..", "..", rel))
+            if os.path.isdir(p) and p not in sys.path:
+                sys.path.insert(0, p)
+
+        with open(os.devnull, "w") as _devnull:
+            with contextlib.redirect_stdout(_devnull), contextlib.redirect_stderr(_devnull):
+                try:
+                    import pm_n6_market_refresh as _refresher
+
+                    rc = _refresher.main(["--source", "dal"])
+                except Exception as exc:  # noqa: BLE001 — 任何异常都降级，不阻塞日历
+                    return False, f"refresh_error:{type(exc).__name__}"
+        if rc != 0:
+            return False, f"refresh_rc_{rc}"
+        if os.path.isfile(idx_path):
+            return True, "healed"
+        return False, "refresh_no_output"
+    finally:
+        if lock_fd is not None:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            os.close(lock_fd)
+
+
 def _load_pm_market_index() -> tuple[dict, dict]:
     """读 29 域 pm_markets_active_filtered_local.json → event_id → [market] 索引。
 
     该索引由 29/scripts/pm_n6_market_refresh.py 每日刷新（云端
     dreambuddy-pm-daily.timer），本地为开发影子副本（source=shadow_local）。
     FAIL-OPEN：文件缺失/解析失败 → 空索引 + available=False，不抛异常、不阻塞日历。
+    自修复：文件缺失时调用 _self_heal_pm_index() 即时重建（真实 DAL 刷新，
+    不伪造）；失败仍降级为空索引，由 meta.heal_status 暴露原因。
     """
     path = os.path.join(_resolve_29_ml_dir(), "pm_markets_active_filtered_local.json")
     meta = {
@@ -831,9 +905,19 @@ def _load_pm_market_index() -> tuple[dict, dict]:
         "path": path,
         "n_markets": 0,
         "n_events": 0,
+        "self_healed": False,
+        "heal_status": "none",
+        "heal_reason": "",
     }
     if not os.path.isfile(path):
-        return {}, meta
+        ok, reason = _self_heal_pm_index()
+        meta["self_healed"] = True
+        # 以文件真实存在为准：刷新脚本口头成功但没写出文件，仍按失败降级
+        healed = bool(ok) and os.path.isfile(path)
+        meta["heal_status"] = "ok" if healed else "failed"
+        meta["heal_reason"] = reason if healed else (reason or "no_output")
+        if not healed:
+            return {}, meta
     try:
         with open(path, "r", encoding="utf-8") as f:
             markets = json.load(f)
