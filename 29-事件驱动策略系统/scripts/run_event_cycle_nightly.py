@@ -47,6 +47,14 @@ _LIVE_GATE_ARGS = {
 }
 
 
+def _persist(report: dict[str, Any], report_path: str | Path) -> None:
+    path = Path(report_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
 def run(
     *,
     report_path: str | Path = DEFAULT_REPORT,
@@ -91,12 +99,12 @@ def run(
         if step["exit_code"] != 0:
             report["ok"] = False
             report["failed_step"] = name
+        # 每步落盘：cycle_health 作为最后一步需要读到本次运行而非上一晚的报告
+        _persist(report, report_path)
+        if step["exit_code"] != 0:
             break
     path = Path(report_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    _persist(report, report_path)
     report["report_path"] = str(path)
     return report
 

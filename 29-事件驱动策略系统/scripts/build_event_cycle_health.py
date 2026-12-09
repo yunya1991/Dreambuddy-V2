@@ -133,6 +133,18 @@ def build(
     if not report:
         add("nightly_report_missing", "warn", "未找到 event_cycle_nightly_last_run.json")
     else:
+        report_day = _day(report.get("as_of"))
+        if report_day:
+            try:
+                reported = datetime.fromisoformat(f"{report_day}T00:00:00+00:00")
+            except ValueError:
+                reported = None
+            if reported is not None and (moment - reported).days > 1:
+                add(
+                    "nightly_stale",
+                    "high",
+                    f"nightly 报告日期 {report_day} 早于 {today}，上一轮可能未完成",
+                )
         failed = report.get("failed_step") or next(
             (node["name"] for node in nodes if node["status"] == "failed"), None
         )

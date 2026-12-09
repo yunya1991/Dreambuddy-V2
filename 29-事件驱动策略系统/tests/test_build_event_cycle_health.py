@@ -140,6 +140,27 @@ def test_health_flags_stuck_projection_and_targets_without_evidence(tmp_path):
     assert "targets_without_evidence" in codes
 
 
+def test_health_flags_stale_nightly_report(tmp_path):
+    mod = _load()
+    runtime = tmp_path / "runtime"
+    runtime.mkdir(parents=True)
+    (runtime / "event_cycle_nightly_last_run.json").write_text(
+        json.dumps(
+            {
+                "ok": True,
+                "as_of": "2026-12-06T05:40:00+00:00",
+                "steps": [{"name": "cases", "exit_code": 0}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (runtime / "history" / "2026-12-09").mkdir(parents=True)
+
+    health = mod.build(runtime_dir=runtime, as_of=datetime(2026, 12, 9, 6, 0, tzinfo=timezone.utc))
+
+    assert [row["code"] for row in health["anomalies"]] == ["nightly_stale"]
+
+
 def test_health_flags_history_gap_for_matured_cases(tmp_path):
     mod = _load()
     runtime = tmp_path / "runtime"
