@@ -130,6 +130,25 @@ def test_known_answer_fixture_publishes_fusion_signal(tmp_path):
     assert summary["analog_labeled_targets"] == 1
 
 
+def test_gate_mode_live_keeps_publish_shadow(tmp_path):
+    target = _target()
+    cycle = tmp_path / "cycle.json"
+    cycle.write_text(
+        json.dumps(_cycle([{"target": target, "analog": _analog()}])), encoding="utf-8"
+    )
+    evidence = tmp_path / "evidence.json"
+    evidence.write_text(json.dumps({"evidence": [_evidence()]}), encoding="utf-8")
+    out = tmp_path / "event_fusion_state.json"
+
+    _build(cycle_path=cycle, evidence_path=evidence, out_path=out, gate_mode="live")
+
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["gate_mode"] == "live"
+    assert payload["mode"] == "shadow"
+    assert payload["signals"][0]["payload"]["gate_mode"] == "live"
+    assert payload["signals"][0]["payload"]["shadow"] is True
+
+
 def test_input_summary_exposes_gaps_when_no_evidence(tmp_path):
     cycle = tmp_path / "cycle.json"
     cycle.write_text(json.dumps(_cycle([{"target": _target(), "analog": {}}])), encoding="utf-8")

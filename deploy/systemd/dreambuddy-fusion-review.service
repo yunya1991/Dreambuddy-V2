@@ -1,0 +1,16 @@
+[Unit]
+Description=Dreambuddy fusion-gate daily review (29 gate audit, 08:30 Asia/Shanghai)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=luke
+Group=luke
+WorkingDirectory=/home/luke/dreambuddy
+Environment="HOME=/home/luke"
+ExecStart=/bin/bash -lc 'D=$(date +%%F); exec /home/luke/venv-trading/bin/python "/home/luke/dreambuddy/15-监控告警系统/scripts/fusion_daily_review.py" --repo-root=/home/luke/dreambuddy --date "$D" --push'
+TimeoutStartSec=600
+Nice=10
+IOSchedulingClass=idle
+StandardOutput=append:/home/luke/logs/datacenter/fusion-daily-review.log
+StandardError=append:/home/luke/logs/datacenter/fusion-daily-review.err.log

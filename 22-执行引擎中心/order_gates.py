@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+import event_fusion_veto
 import event_veto
 from order_gate_registry import GateVerdict, OrderIntent
 
@@ -48,6 +49,36 @@ class EventOpeningVetoGate:
             reason=event_veto.format_match(match, intent.direction),
             reason_code="EVENT_VETO_29",
             evidence={"event_veto": match},
+        )
+
+
+class EventFusionVetoGate:
+    """29 融合门禁：拦截反向开仓（独立开关，缺省关闭）。"""
+
+    name = "event_fusion_opening_veto"
+    version = "1"
+
+    def evaluate(self, intent: OrderIntent, context: Mapping[str, Any]) -> GateVerdict | None:
+        if intent.action not in _OPEN_ACTIONS:
+            return None
+        if intent.direction not in _POSITION_SIDES:
+            return None
+        match = event_fusion_veto.evaluate(intent.symbol, intent.direction)
+        if not match:
+            return GateVerdict(
+                gate=self.name,
+                version=self.version,
+                decision="allow",
+                reason_code="EVENT_FUSION_VETO_PASS",
+                evidence={"event_fusion_veto": "pass", "direction": intent.direction},
+            )
+        return GateVerdict(
+            gate=self.name,
+            version=self.version,
+            decision="deny",
+            reason=event_fusion_veto.format_match(match, intent.direction),
+            reason_code="EVENT_FUSION_VETO_29",
+            evidence={"event_fusion_veto": match},
         )
 
 
@@ -89,7 +120,12 @@ class EventClosingGuardGate:
 
 def default_gates() -> list[Any]:
     """内置门控插件清单（顺序即配置顺序，便于确定性审计）。"""
-    return [EventOpeningVetoGate(), EventClosingGuardGate()]
+    return [EventOpeningVetoGate(), EventFusionVetoGate(), EventClosingGuardGate()]
 
 
-__all__ = ["EventClosingGuardGate", "EventOpeningVetoGate", "default_gates"]
+__all__ = [
+    "EventClosingGuardGate",
+    "EventFusionVetoGate",
+    "EventOpeningVetoGate",
+    "default_gates",
+]

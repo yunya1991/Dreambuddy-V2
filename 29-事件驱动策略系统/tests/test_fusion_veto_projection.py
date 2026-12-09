@@ -123,10 +123,32 @@ def test_expired_signal_is_rejected():
     assert result["rejections"][0]["reason"] == "signal_expired"
 
 
+def test_live_gate_mode_is_independent_from_publish_shadow():
+    signal = _signal()
+    signal["payload"].update({"gate_mode": "live", "shadow": True})
+    state = _state([signal], mode="shadow", gate_mode="live")
+
+    live = projection.project_veto_state(state, {"ef-1": 0.9}, now=NOW, mode="live")
+
+    assert live["mode"] == "live"
+    assert live["targets"][0]["strength"] == 0.9
+
+
+def test_live_rejects_when_gate_mode_not_live():
+    signal = _signal()
+    signal["payload"].update({"gate_mode": "shadow", "shadow": False})
+    state = _state([signal], mode="live", gate_mode="shadow")
+
+    result = projection.project_veto_state(state, {"ef-1": 0.9}, now=NOW, mode="live")
+
+    assert result["targets"] == []
+    assert result["rejections"][0]["reason"] == "gate_mode_not_live"
+
+
 def test_live_requires_live_fusion_state_and_signal_gate_mode():
     signal = _signal()
     signal["payload"].update({"gate_mode": "live", "shadow": False})
-    live_state = _state([signal], mode="live")
+    live_state = _state([signal], mode="live", gate_mode="live")
 
     live = projection.project_veto_state(live_state, {"ef-1": 0.9}, now=NOW, mode="live")
     rejected = projection.project_veto_state(_state(), {"ef-1": 0.9}, now=NOW, mode="live")
@@ -139,7 +161,7 @@ def test_live_requires_live_fusion_state_and_signal_gate_mode():
 def test_existing_reader_enforces_open_and_close_thresholds_separately(tmp_path):
     signal = _signal()
     signal["payload"].update({"gate_mode": "live", "shadow": False})
-    state = _state([signal], mode="live")
+    state = _state([signal], mode="live", gate_mode="live")
     path = tmp_path / "event_veto_state.json"
 
     opening = projection.project_veto_state(state, {"ef-1": 0.80}, now=NOW, mode="live")
@@ -191,6 +213,62 @@ def test_cli_build_defaults_to_shadow_and_preserves_existing_veto_bytes(tmp_path
     assert result["written"] is True and result["mode"] == "shadow"
     assert json.loads(out.read_text(encoding="utf-8"))["targets"][0]["strength"] == 0.8
     assert hashlib.sha256(existing.read_bytes()).hexdigest() == before
+
+
+def test_live_default_output_is_dedicated_fusion_state_file():
+    module = _script()
+
+    assert module.DEFAULT_LIVE_OUT.name == "event_fusion_veto_state.json"
+    assert module.DEFAULT_LIVE_OUT != module.DEFAULT_SHADOW_OUT
+    assert module.DEFAULT_AUDIT.name == "event_fusion_gate_audit.jsonl"
+
+
+def test_live_projection_appends_audit_once_per_identical_run(tmp_path):
+    signal = _signal()
+    signal["payload"].update({"gate_mode": "live", "shadow": True})
+    fusion_path = tmp_path / "fusion.json"
+    fusion_path.write_text(json.dumps(_state([signal], gate_mode="live")), encoding="utf-8")
+    calibration_path = tmp_path / "calibration.json"
+    calibration_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "event_fusion_gate_calibration.v1",
+                "mode": "live",
+                "n": 300,
+                "scores": {"ef-1": 0.9},
+            }
+        ),
+        encoding="utf-8",
+    )
+    out = tmp_path / "event_fusion_veto_state.json"
+    audit = tmp_path / "event_fusion_gate_audit.jsonl"
+
+    first = _script().build(
+        fusion_path=fusion_path,
+        calibration_path=calibration_path,
+        out_path=out,
+        audit_path=audit,
+        live=True,
+        now=NOW,
+    )
+    _script().build(
+        fusion_path=fusion_path,
+        calibration_path=calibration_path,
+        out_path=out,
+        audit_path=audit,
+        live=True,
+        now=NOW,
+    )
+
+    assert first["mode"] == "live"
+    assert json.loads(out.read_text(encoding="utf-8"))["mode"] == "live"
+    lines = [line for line in audit.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(lines) == 1
+    record = json.loads(lines[0])
+    assert record["mode"] == "live"
+    assert record["counts"]["projected"] == 1
+    assert record["calibration_n"] == 300
+    assert record["targets"][0]["forecast_id"] == "ef-1"
 
 
 def test_cli_live_requires_live_calibration_and_explicit_output(tmp_path):

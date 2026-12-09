@@ -1,0 +1,10 @@
+[Unit]
+Description=Dreambuddy fusion-gate daily review timer (08:30 Asia/Shanghai)
+
+[Timer]
+OnCalendar=*-*-* 08:30:00
+Persistent=true
+Unit=dreambuddy-fusion-review.service
+
+[Install]
+WantedBy=timers.target
