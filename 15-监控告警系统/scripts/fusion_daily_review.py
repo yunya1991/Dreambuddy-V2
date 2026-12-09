@@ -149,6 +149,41 @@ def collect(repo: Path, report_date: str) -> dict[str, Any]:
         )
 
     scored = calibration.get("scores") if isinstance(calibration.get("scores"), dict) else {}
+
+    health = _load_json(runtime / "event_cycle_health.json")
+    history_rows: list[dict[str, Any]] = []
+    history_dir = runtime / "event_history"
+    if history_dir.is_dir():
+        for path in sorted(history_dir.glob("*.jsonl")):
+            history_rows.extend(_load_jsonl(path))
+    latest_history: dict[str, dict[str, Any]] = {}
+    for row in history_rows:
+        event_id = str(row.get("event_id") or "")
+        if not event_id:
+            continue
+        previous = latest_history.get(event_id)
+        if previous is None or str(row.get("as_of_date") or "") >= str(
+            previous.get("as_of_date") or ""
+        ):
+            latest_history[event_id] = row
+    matured_history = sum(1 for row in latest_history.values() if row.get("status") == "matured")
+
+    buckets: Counter[str] = Counter()
+    combos = set()
+    matured_combos = set()
+    matured_cases = 0
+    new_cases = 0
+    for case in cases:
+        bucket = str(case.get("bucket") or "")
+        buckets[bucket] += 1
+        combo = f"{case.get('event_type')}::{bucket}"
+        combos.add(combo)
+        if (case.get("outcome") or {}).get("label"):
+            matured_cases += 1
+            matured_combos.add(combo)
+        if str(case.get("release_at") or "")[:10] == report_date:
+            new_cases += 1
+
     return {
         "availability": "ok" if audits else "none",
         "report_date": report_date,
@@ -174,6 +209,35 @@ def collect(repo: Path, report_date: str) -> dict[str, Any]:
             "n": calibration.get("n"),
             "coverage": calibration.get("coverage"),
             "scored": len(scored),
+        },
+        "health": {
+            "ok": health.get("ok"),
+            "as_of": health.get("as_of"),
+            "nodes": health.get("nodes") or [],
+            "anomalies": health.get("anomalies") or [],
+        },
+        "history": {
+            "rows": len(history_rows),
+            "events": len(latest_history),
+            "matured": matured_history,
+            "pending": len(latest_history) - matured_history,
+            "new_today": sum(
+                1 for row in history_rows if str(row.get("as_of_date") or "") == report_date
+            ),
+            "months": sorted(
+                {
+                    str(row.get("as_of_date") or "")[:7]
+                    for row in history_rows
+                    if row.get("as_of_date")
+                }
+            ),
+        },
+        "case_cycle": {
+            "cases": len(cases),
+            "matured": matured_cases,
+            "new_today": new_cases,
+            "buckets": dict(sorted(buckets.items())),
+            "gaps": sorted(combos - matured_combos),
         },
     }
 
@@ -217,6 +281,37 @@ def render_markdown(report: dict[str, Any]) -> str:
         lines.append(
             f"- {phase}: n={block.get('n')} mean={metric.get('mean')} ci_low={metric.get('ci_low')}"
         )
+
+    lines += ["", "## 节点健康", ""]
+    health = report.get("health") or {}
+    nodes = health.get("nodes") or []
+    if nodes:
+        lines.append(f"- 总体：{'ok' if health.get('ok') else 'degraded'}")
+        for node in nodes:
+            lines.append(
+                f"- {node.get('name')}: {node.get('status')} (exit={node.get('exit_code')})"
+            )
+    else:
+        lines.append("- 无健康快照")
+    for anomaly in health.get("anomalies") or []:
+        lines.append(f"- [{anomaly.get('code')}] {anomaly.get('detail')}")
+
+    lines += ["", "## 事件历史", ""]
+    history = report.get("history") or {}
+    lines.append(
+        f"- 台账行={history.get('rows')}｜事件={history.get('events')}｜已成熟={history.get('matured')}"
+        f"｜待成熟={history.get('pending')}｜今日新增={history.get('new_today')}"
+        f"｜月份={','.join(history.get('months') or []) or '无'}"
+    )
+
+    lines += ["", "## 案例库循环", ""]
+    cycle = report.get("case_cycle") or {}
+    lines.append(
+        f"- 案例={cycle.get('cases')}｜已成熟={cycle.get('matured')}｜今日新增={cycle.get('new_today')}"
+        f"｜覆盖桶={len(cycle.get('buckets') or {})}"
+    )
+    gaps = cycle.get("gaps") or []
+    lines.append(f"- 覆盖缺口：{len(gaps)} 个" + (f"（{', '.join(gaps[:5])}）" if gaps else ""))
 
     lines += ["", "## 拒绝原因", ""]
     reasons = report.get("rejection_reasons") or {}

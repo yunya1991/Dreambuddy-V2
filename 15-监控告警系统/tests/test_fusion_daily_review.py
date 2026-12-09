@@ -186,3 +186,64 @@ def test_build_archives_markdown_and_push_failure_is_non_blocking(tmp_path, monk
     assert "融合门禁每日复盘" in markdown
     assert "2026-12-09" in markdown
     assert json.loads((out_dir / "2026-12-09.json").read_text(encoding="utf-8"))["runs"] == 1
+
+
+def test_collect_includes_node_health_event_history_and_case_cycle(tmp_path):
+    mod = _load()
+    runtime = tmp_path / "repo/29-事件驱动策略系统/runtime"
+    _write_jsonl(
+        runtime / "event_fusion_gate_audit.jsonl",
+        [_audit("2026-12-09T05:00:00+00:00", projected=1, reasons=[], directions=["long"])],
+    )
+    (runtime / "event_cycle_health.json").write_text(
+        json.dumps(
+            {
+                "ok": False,
+                "as_of": "2026-12-09T05:45:00+00:00",
+                "nodes": [{"name": "fusion", "status": "failed", "exit_code": 1}],
+                "anomalies": [
+                    {"code": "failed_step", "severity": "high", "detail": "fusion exit=1"}
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    _write_jsonl(
+        runtime / "event_history/2026-12.jsonl",
+        [
+            {"event_id": "c1", "as_of_date": "2026-12-08", "status": "matured"},
+            {"event_id": "c1", "as_of_date": "2026-12-09", "status": "matured"},
+            {"event_id": "c2", "as_of_date": "2026-12-09", "status": "pending"},
+        ],
+    )
+    _write_jsonl(
+        runtime / "event_cases.jsonl",
+        [
+            {
+                "case_id": "c1",
+                "event_type": "fomc",
+                "bucket": "crypto_l1l2",
+                "outcome": {"label": "up"},
+            },
+            {"case_id": "c2", "event_type": "fomc", "bucket": "crypto_l3l4", "outcome": None},
+        ],
+    )
+
+    report = mod.collect(tmp_path / "repo", "2026-12-09")
+
+    assert report["health"]["ok"] is False
+    assert report["health"]["nodes"][0]["name"] == "fusion"
+    assert report["history"]["rows"] == 3
+    assert report["history"]["events"] == 2
+    assert report["history"]["matured"] == 1
+    assert report["history"]["pending"] == 1
+    assert report["history"]["new_today"] == 2
+    assert report["case_cycle"]["cases"] == 2
+    assert report["case_cycle"]["matured"] == 1
+    assert report["case_cycle"]["gaps"] == ["fomc::crypto_l3l4"]
+
+    markdown = mod.render_markdown(report)
+    assert "节点健康" in markdown
+    assert "事件历史" in markdown
+    assert "案例库循环" in markdown
+    assert "failed_step" in markdown

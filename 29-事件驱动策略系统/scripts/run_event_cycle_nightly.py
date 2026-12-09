@@ -32,6 +32,8 @@ PIPELINE = (
     ("snapshot", "build_cycle_snapshot.py", False),
     ("archive", "archive_fusion_snapshot.py", False),
     ("promotion_gate", "check_fusion_promotion_gate.py", False),
+    ("history", "build_event_history.py", True),
+    ("cycle_health", "build_event_cycle_health.py", True),
 )
 _STEP_ARGS = {
     "promotion_gate": ("--report-only", "--out", str(DEFAULT_PROMOTION_VERDICT)),
