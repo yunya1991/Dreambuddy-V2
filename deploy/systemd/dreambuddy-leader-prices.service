@@ -1,0 +1,18 @@
+[Unit]
+Description=Dreambuddy daily leader price refresh (OKX daily close -> mm_metrics)
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=luke
+Group=luke
+WorkingDirectory=/home/luke/dreambuddy
+Environment="HOME=/home/luke"
+Environment="PYTHONUNBUFFERED=1"
+# 幂等回填最近 1 年 OKX 日频收盘（BTC/ETH/SOL 等核心锚定）。
+# 每次 INSERT OR REPLACE，可安全重跑；当日未确认 K 线由脚本跳过（PIT 安全）。
+ExecStart=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/54-L1架构能力聚合层/scripts/backfill_okx_prices.py --years 1
+TimeoutStartSec=900
+StandardOutput=append:/home/luke/logs/datacenter/leader-prices.log
+StandardError=append:/home/luke/logs/datacenter/leader-prices.err.log

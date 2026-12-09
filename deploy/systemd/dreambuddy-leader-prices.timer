@@ -1,0 +1,12 @@
+[Unit]
+Description=Daily leader price refresh timer (OKX daily close)
+
+[Timer]
+# 每日 00:40 UTC 拉取前一日确认收盘，补齐 mm_metrics 日线尾部。
+OnCalendar=*-*-* 00:40:00 UTC
+RandomizedDelaySec=300
+Persistent=true
+Unit=dreambuddy-leader-prices.service
+
+[Install]
+WantedBy=timers.target
