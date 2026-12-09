@@ -96,31 +96,28 @@ def build(
     if not isinstance(fusion, dict):
         raise ValueError("invalid_fusion_state")
     scores, detail = score_signals(fusion, calibration)
-    if (
-        live
-        and not waiver
-        and (
-            int(calibration["n"]) < min_samples
-            or float(detail["coverage"]) < min_coverage
-            or not scores
-        )
-    ):
+    thresholds_met = (
+        int(calibration["n"]) >= min_samples
+        and float(detail["coverage"]) >= min_coverage
+        and bool(scores)
+    )
+    if live and not waiver and not thresholds_met:
         raise ValueError(
             "live_gate_threshold_not_met:"
             f"n={calibration['n']}<{min_samples}"
             f" coverage={detail['coverage']}<{min_coverage}"
             f" scored={len(scores)}"
         )
+    waived = bool(live and waiver and not thresholds_met)
 
     moment = now or datetime.now(timezone.utc)
     payload = {
         **calibration,
         "schema_version": SCHEMA_VERSION,
         "mode": "live" if live else "shadow",
-        "waiver": bool(live and waiver),
-        "waiver_reason": (
-            "live_gate_threshold_not_met_manual_override" if live and waiver else None
-        ),
+        "waiver": waived,
+        "waiver_reason": ("live_gate_threshold_not_met_manual_override" if waived else None),
+        "thresholds_met": thresholds_met,
         "generated_at": moment.astimezone(timezone.utc).isoformat(),
         "scores": scores,
         "coverage": detail["coverage"],
