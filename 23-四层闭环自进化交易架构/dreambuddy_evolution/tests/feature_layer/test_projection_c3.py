@@ -105,6 +105,25 @@ def test_no_force_dimensions_skips_price_context(tmp_path):
     assert all(f["force"] is None for f in _factors(payload))
 
 
+def test_c1_force_when_enabled(tmp_path):
+    """逐维度落地：C1 加入白名单后力量与价格关系可用，未开放的 C2 仍为 null。"""
+    db = _seed(tmp_path)
+    payload = P.build_eight_dim_payload(
+        db,
+        as_of=DAY0 + 300 * DAY - 1,
+        min_visual_samples=10,
+        force_dimensions=("C3", "C1"),
+    )
+
+    funding = next(f for f in _factors(payload) if f["factor_name"] == "funding_rate")
+    assert funding["force"] is not None
+    assert funding["price_relation"] is not None
+
+    c2 = next(d for d in payload["dimensions"] if d["dimension"] == "C2")
+    assert all(f["force"] is None for f in c2["factors"])
+    assert payload["force_scope"]["dimensions"] == ["C1", "C3"]
+
+
 def test_c3_payload_isolation(tmp_path):
     db = _seed(tmp_path)
     payload = P.build_eight_dim_payload(

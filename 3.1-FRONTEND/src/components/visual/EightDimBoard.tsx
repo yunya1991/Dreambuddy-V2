@@ -34,8 +34,9 @@ import type {
   VisualOverview,
 } from './types';
 
-// G1 力量视图门控：仅 C3 渲染力量总览/价格锚定/因子力量卡；清空即回滚旧视图
-const FORCE_DIMENSIONS = new Set(['C3']);
+// 力量视图门控：前端白名单（回滚清空即恢复旧视图），并与后端 force_scope 取交集，
+// 保证“后端没算的维度绝不渲染”。
+const FORCE_DIMENSIONS = new Set(['C3', 'C1']);
 
 function fmtTs(t: number): string {
   if (!Number.isFinite(t)) return '';
@@ -644,7 +645,8 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
                 title={`${activeDim.dimension} ${activeDim.label} 暂不可用`}
                 description={unavailableNote || '样本不足或无数据，不计算锚点偏离，不补造。'}
               />
-            ) : FORCE_DIMENSIONS.has(activeDim.dimension) ? (
+            ) : FORCE_DIMENSIONS.has(activeDim.dimension) &&
+              (eight.force_scope?.dimensions ?? []).includes(activeDim.dimension) ? (
               <div className="space-y-3">
                 {activeDim.factors.some((f) => f.status === 'stale') && (
                   <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[10px] text-amber-300">

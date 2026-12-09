@@ -33,8 +33,8 @@ if _DOMAIN23_DIR not in sys.path:
     sys.path.insert(0, _DOMAIN23_DIR)
 # 八维物化结果本地缓存（gitignore，不写生产 DB、不入 git、不上云端）
 _EIGHT_DIM_CACHE_DIR = os.path.join(_DOMAIN23_DIR, "data", "materialized")
-# G1 力量视图门控：仅 C3 计算 force + 价格关系，其他维度保持旧视图
-FORCE_DIMENSIONS = ("C3",)
+# G1/G3 力量视图门控：逐维度开放；未列出的维度保持旧视图
+FORCE_DIMENSIONS = ("C3", "C1")
 
 DB_PATH = os.environ.get("DREAMBUDDY_CORE_DB") or os.path.join(
     _REPO_ROOT, "19-数据访问层", "data", "dreambuddy_core.db"
