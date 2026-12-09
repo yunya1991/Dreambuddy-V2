@@ -112,6 +112,10 @@ def make_targets(
             if snap["price_days"] == 0:
                 skipped[f"{bucket}:no_data"] += 1
                 continue
+            stale = builder.price_stale_days(snap.get("features_as_of"), as_of)
+            if stale is not None and stale > builder.MAX_PRICE_STALENESS_DAYS:
+                skipped[f"{bucket}:stale_source"] += 1
+                continue
             features = dict(snap["features"])
             for field, series in macro.items():
                 features[field] = series.value_asof(as_of)

@@ -25,6 +25,21 @@ def _load_script():
     return module
 
 
+def test_precious_metal_mapping_and_stale_guard():
+    builder = _load_script()._case_builder()
+
+    assert builder.BUCKET_SOURCES["precious_metal"] == ("XAU", "close_usd")
+    assert "precious_metal" not in builder.SKIPPED_BUCKETS
+
+    ref = datetime(2026, 12, 9, tzinfo=UTC)
+    assert builder.price_stale_days("2026-12-08T00:00:00+00:00", ref) == 1
+    assert (
+        builder.price_stale_days("2026-11-12T00:00:00+00:00", ref)
+        > builder.MAX_PRICE_STALENESS_DAYS
+    )
+    assert builder.price_stale_days(None, ref) is None
+
+
 def _db(path: Path) -> None:
     conn = sqlite3.connect(path)
     conn.execute(

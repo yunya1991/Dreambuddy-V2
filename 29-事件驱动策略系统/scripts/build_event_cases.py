@@ -11,7 +11,8 @@
     * 特征严格 as-of（``case_features`` 的 ts+1d 闭合规则），``meta.features_as_of < release_at``；
     * regime / outcome / prediction 在 M1 尚未生成，保持 None 并记 degraded；
     * us_etf / us_stock 按用户决策用 us_index 代理（标 ``proxy_us_index``）；
-    * 无源桶（precious_metal / industrial_metal / rates_credit）跳过并计入 skipped。
+    * 无源桶（industrial_metal / rates_credit / apac_index / cn_equity）跳过并计入 skipped；
+    * 价格源滞后超过 ``MAX_PRICE_STALENESS_DAYS`` 的桶跳过（stale_source），不注入陈旧特征。
 """
 
 from __future__ import annotations
@@ -46,13 +47,31 @@ BUCKET_SOURCES: dict[str, tuple[str, str]] = {
     "us_stock": ("NASDAQCOM", "value"),
     "energy": ("DCOILWTICO", "value"),
     "fx": ("DTWEXBGS", "value"),
+    "precious_metal": ("XAU", "close_usd"),
 }
 PROXY_BUCKETS = {"us_etf", "us_stock"}
 SKIPPED_BUCKETS = {
-    "precious_metal": "source_unavailable",
     "industrial_metal": "pcoppusdm_not_in_dal",
     "rates_credit": "rates_not_a_price_bucket",
 }
+
+# 价格源新鲜度上限：超过则该桶跳过（计 stale_source），避免用陈旧特征
+MAX_PRICE_STALENESS_DAYS = 7
+
+
+def price_stale_days(features_as_of: Any, ref: datetime) -> int | None:
+    """特征数据相对参考时点的滞后天数；无法解析时返回 None。"""
+    if not features_as_of:
+        return None
+    try:
+        stamp = datetime.fromisoformat(str(features_as_of).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return (ref.astimezone(timezone.utc).date() - stamp.astimezone(timezone.utc).date()).days
+
+
 MACRO_SOURCES = {
     "yield_curve_10y2y": "T10Y2Y",
     "real_yield_10y": "DFII10",
@@ -128,6 +147,10 @@ def build(
             snap = computer.snapshot(release_at)
             if snap["price_days"] == 0:
                 degraded_counter[f"{bucket}:no_data"] += 1
+                continue
+            stale = price_stale_days(snap.get("features_as_of"), release_at)
+            if stale is not None and stale > MAX_PRICE_STALENESS_DAYS:
+                degraded_counter[f"{bucket}:stale_source"] += 1
                 continue
             features = dict(snap["features"])
             macro_missing = 0
