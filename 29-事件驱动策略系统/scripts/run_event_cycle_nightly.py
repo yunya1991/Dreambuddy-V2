@@ -25,9 +25,18 @@ PIPELINE = (
     ("forecasts", "build_cycle_forecasts.py", True),
     ("evidence", "build_event_scenario_evidence.py", True),
     ("fusion", "build_event_fusion.py", False),
+    ("gate_calibration", "build_event_fusion_gate_calibration.py", False),
+    ("veto_projection", "build_event_fusion_veto.py", False),
     ("calibration", "build_forecast_calibration.py", False),
     ("snapshot", "build_cycle_snapshot.py", False),
 )
+
+# 融合门禁 live 只在显式开关下启用；缺省全部走 shadow，不触碰生产门禁文件。
+_LIVE_GATE_ARGS = {
+    "fusion": ("--gate-mode", "live"),
+    "gate_calibration": ("--live",),
+    "veto_projection": ("--live",),
+}
 
 
 def run(
@@ -35,14 +44,22 @@ def run(
     report_path: str | Path = DEFAULT_REPORT,
     runner: Callable[..., Any] = subprocess.run,
     now: datetime | None = None,
+    fusion_gate_live: bool = False,
 ) -> dict[str, Any]:
     moment = now or datetime.now(timezone.utc)
     as_of = moment.isoformat()
-    report: dict[str, Any] = {"ok": True, "as_of": as_of, "steps": []}
+    report: dict[str, Any] = {
+        "ok": True,
+        "as_of": as_of,
+        "fusion_gate_live": fusion_gate_live,
+        "steps": [],
+    }
     for name, script, accepts_as_of in PIPELINE:
         command = [sys.executable, str(BASE_DIR / "scripts" / script)]
         if accepts_as_of:
             command += ["--as-of", as_of]
+        if fusion_gate_live:
+            command += list(_LIVE_GATE_ARGS.get(name, ()))
         try:
             completed = runner(command, cwd=BASE_DIR, capture_output=True, text=True, timeout=600)
             step = {
@@ -78,14 +95,20 @@ def run(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="29 历史周期推演夜间回写入口")
     parser.add_argument("--report", default=str(DEFAULT_REPORT))
+    parser.add_argument(
+        "--fusion-gate-live",
+        action="store_true",
+        help="融合门禁切 live（写 runtime/event_fusion_veto_state.json），缺省 shadow",
+    )
     args = parser.parse_args(argv)
-    report = run(report_path=args.report)
+    report = run(report_path=args.report, fusion_gate_live=args.fusion_gate_live)
     print(
         json.dumps(
             {
                 "ok": report["ok"],
                 "as_of": report["as_of"],
                 "steps": len(report["steps"]),
+                "fusion_gate_live": report["fusion_gate_live"],
                 "failed_step": report.get("failed_step"),
                 "report": report["report_path"],
             },

@@ -49,8 +49,11 @@ def build(
     evidence_path: str | Path | None = None,
     out_path: str | Path = DEFAULT_OUT,
     as_of: datetime | None = None,
+    gate_mode: str = "shadow",
     dry_run: bool = False,
 ) -> dict[str, Any]:
+    if gate_mode not in ("shadow", "live"):
+        raise ValueError("invalid_gate_mode")
     cycle_file = Path(cycle_path)
     cycle = _load_json(cycle_file)
     if not isinstance(cycle, dict) or not isinstance(cycle.get("forecasts"), list):
@@ -92,7 +95,7 @@ def build(
         else:
             prediction = fuse_scenario_forecast(target, analog, evidence, as_of=moment)
         predictions.append(prediction)
-        signal = build_fusion_signal(prediction)
+        signal = build_fusion_signal(prediction, gate_mode=gate_mode)
         if signal is None:
             reason = str(prediction.get("reason") or "fusion_unavailable")
             reason_counts[reason] += 1
@@ -136,6 +139,7 @@ def build(
         "schema_version": "event_fusion.v1",
         "updated_at": moment.isoformat(),
         "mode": "shadow",
+        "gate_mode": gate_mode,
         "availability": (
             "none" if not signals else ("partial" if unavailable or degraded else "ok")
         ),
@@ -172,6 +176,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cycle", default=str(DEFAULT_CYCLE))
     parser.add_argument("--evidence", default=None)
     parser.add_argument("--out", default=str(DEFAULT_OUT))
+    parser.add_argument("--gate-mode", choices=("shadow", "live"), default="shadow")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -179,6 +184,7 @@ def main(argv: list[str] | None = None) -> int:
             cycle_path=args.cycle,
             evidence_path=args.evidence,
             out_path=args.out,
+            gate_mode=args.gate_mode,
             dry_run=args.dry_run,
         )
     except (OSError, ValueError) as exc:
