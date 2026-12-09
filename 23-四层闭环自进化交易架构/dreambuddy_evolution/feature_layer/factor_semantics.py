@@ -1,0 +1,1099 @@
+"""八维因子金融语义契约 SSoT（WP-R2.5 第一步）。
+
+本模块只回答“该因子的真实经济含义，以及它的变化方向代表什么多空力量”，
+不以 IC、回测收益或未来价格方向作为录用标准。价格与语义方向背离
+（例如 ETF 净流出但 BTC 上涨）不构成语义错误：它只说明其他力量更强，
+或卖压已被提前定价。
+
+四层力量识别架构（2026-12-09 用户确认）：
+  1. 金融语义：因子变化方向 → 多空力量方向（本模块）
+  2. 原始轨迹：时序与运动形态 → 力的方向（后续工作包）
+  3. 历史统计：历史分位/极值 → 力的强度（后续工作包）
+  4. V/A：速度与加速度只辅助趋势延续性，不再作为“运动—力量”主推理
+
+设计红线：
+  - 语义先验固定，禁止根据关联结果回改方向；
+  - 方向因子、位置因子、非方向因子必须显式区分；
+  - 同源因子登记 competition_group 作为竞赛池，组内按机制敏感度动态分配信号价值，
+    禁止同权重复计权；
+  - 不把“因子与未来收益同向”当成语义成立的前提。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import asdict, dataclass
+
+# 力量轴
+AXIS_DIRECTIONAL = "directional"  # 变化方向直接映射多空力量
+AXIS_POSITIONAL = "positional"  # 水平/极值映射超买超卖
+AXIS_NON_DIRECTIONAL = "non_directional"  # 注意力/事件/不确定性，不映射方向
+FORCE_AXES = frozenset({AXIS_DIRECTIONAL, AXIS_POSITIONAL, AXIS_NON_DIRECTIONAL})
+
+# 方向极性（相对“多头力量”）
+POLARITY_SAME = "same_sign"  # 因子上升 = 多头力量
+POLARITY_OPPOSITE = "opposite_sign"  # 因子上升 = 空头力量
+POLARITY_CONDITIONAL = "conditional"  # 方向依赖区间或联读变量
+POLARITY_NONE = "none"  # 不映射方向
+POLARITIES = frozenset({POLARITY_SAME, POLARITY_OPPOSITE, POLARITY_CONDITIONAL, POLARITY_NONE})
+
+# 历史极值读法
+EXTREMUM_CONTINUATION = "continuation"  # 越极端，同向力量越强
+EXTREMUM_REVERSAL = "reversal"  # 越极端，反向力量越可能积累
+EXTREMUM_TWO_SIDED = "two_sided"  # 双侧极端都不稳定
+EXTREMUM_NA = "not_applicable"  # 不按极值读
+EXTREMUM_READINGS = frozenset(
+    {EXTREMUM_CONTINUATION, EXTREMUM_REVERSAL, EXTREMUM_TWO_SIDED, EXTREMUM_NA}
+)
+
+# 传导渠道
+CHANNEL_FLOW = "flow_pressure"
+CHANNEL_CROWDING = "positioning_crowding"
+CHANNEL_VALUATION = "valuation_position"
+CHANNEL_ACTIVITY = "network_activity"
+CHANNEL_POLICY = "policy_discount"
+CHANNEL_SENTIMENT = "sentiment_position"
+CHANNEL_ATTENTION = "attention"
+CHANNEL_BREADTH = "market_breadth"
+CHANNEL_EVENT = "event_timing"
+CHANNEL_LIQUIDITY = "liquidity_backdrop"
+CHANNEL_CROSS_ASSET = "cross_asset_discount"
+FORCE_CHANNELS = frozenset(
+    {
+        CHANNEL_FLOW,
+        CHANNEL_CROWDING,
+        CHANNEL_VALUATION,
+        CHANNEL_ACTIVITY,
+        CHANNEL_POLICY,
+        CHANNEL_SENTIMENT,
+        CHANNEL_ATTENTION,
+        CHANNEL_BREADTH,
+        CHANNEL_EVENT,
+        CHANNEL_LIQUIDITY,
+        CHANNEL_CROSS_ASSET,
+    }
+)
+
+# 数据形态（与 day_agg_registry 对齐）
+DATA_FLOW = "flow"
+DATA_STOCK = "stock"
+DATA_ROLLING_24H = "rolling_24h"
+DATA_FORMS = frozenset({DATA_FLOW, DATA_STOCK, DATA_ROLLING_24H})
+
+DIMENSIONS = frozenset({"C1", "C2", "C3", "C4", "C6", "C7", "C8", "news"})
+
+SEMANTICS_VERSION = "semantics.v1"
+
+
+@dataclass(frozen=True)
+class FactorSemantics:
+    factor_name: str
+    dimension: str
+    display_name: str
+    economic_meaning: str  # 真实金融语义（事实层）
+    force_channel: str  # 传导渠道
+    force_axis: str  # directional / positional / non_directional
+    direction_polarity: str  # 变化方向相对多头力量的极性
+    direction_rule: str  # 方向→多空力量的明确表述
+    extremum_reading: str  # 历史极值读法
+    extremum_rule: str  # 极值如何转换为强度/反转
+    force_expression: str  # 可执行方向表达式（step 2/3 接口）
+    transmission: str  # 经济传导链
+    traditional_analog: str  # 传统金融类比
+    statistic_basis: str  # 历史统计基准（step 3）
+    caveats: tuple[str, ...]  # 语义陷阱与边界
+    data_form: str  # flow / stock / rolling_24h
+    requires_pairing: tuple[str, ...] = ()  # 必须联读的变量
+    competition_group: str = ""  # 同源竞赛分组：组内按敏感度动态分配信号价值
+    leader_asset: str = "BTC"
+    version: str = SEMANTICS_VERSION
+
+    def __post_init__(self) -> None:
+        if self.force_axis not in FORCE_AXES:
+            raise ValueError(f"unsupported force_axis: {self.force_axis}")
+        if self.direction_polarity not in POLARITIES:
+            raise ValueError(f"unsupported direction_polarity: {self.direction_polarity}")
+        if self.extremum_reading not in EXTREMUM_READINGS:
+            raise ValueError(f"unsupported extremum_reading: {self.extremum_reading}")
+        if self.force_channel not in FORCE_CHANNELS:
+            raise ValueError(f"unsupported force_channel: {self.force_channel}")
+        if self.data_form not in DATA_FORMS:
+            raise ValueError(f"unsupported data_form: {self.data_form}")
+        if self.dimension not in DIMENSIONS:
+            raise ValueError(f"unsupported dimension: {self.dimension}")
+        if not self.economic_meaning or not self.transmission or not self.statistic_basis:
+            raise ValueError(f"{self.factor_name}: meaning/transmission/statistic required")
+        if not self.caveats:
+            raise ValueError(f"{self.factor_name}: at least one caveat required")
+
+        if self.force_axis == AXIS_NON_DIRECTIONAL:
+            if self.direction_polarity != POLARITY_NONE:
+                raise ValueError(f"{self.factor_name}: non_directional must use polarity none")
+        if self.force_axis == AXIS_POSITIONAL:
+            if self.direction_polarity != POLARITY_NONE:
+                raise ValueError(f"{self.factor_name}: positional must use polarity none")
+            if self.extremum_reading not in {EXTREMUM_REVERSAL, EXTREMUM_TWO_SIDED}:
+                raise ValueError(f"{self.factor_name}: positional must read extremes")
+        if self.force_axis == AXIS_DIRECTIONAL:
+            if self.direction_polarity == POLARITY_NONE:
+                raise ValueError(f"{self.factor_name}: directional needs a polarity")
+            if self.force_expression in {
+                "",
+                "none",
+                "attention_only",
+                "volatility_only",
+            }:
+                raise ValueError(f"{self.factor_name}: directional needs a force expression")
+
+
+def _sem(
+    factor_name: str,
+    dimension: str,
+    display_name: str,
+    economic_meaning: str,
+    force_channel: str,
+    force_axis: str,
+    direction_polarity: str,
+    direction_rule: str,
+    extremum_reading: str,
+    extremum_rule: str,
+    force_expression: str,
+    transmission: str,
+    traditional_analog: str,
+    statistic_basis: str,
+    caveats: tuple[str, ...],
+    data_form: str,
+    requires_pairing: tuple[str, ...] = (),
+    competition_group: str = "",
+) -> FactorSemantics:
+    return FactorSemantics(
+        factor_name=factor_name,
+        dimension=dimension,
+        display_name=display_name,
+        economic_meaning=economic_meaning,
+        force_channel=force_channel,
+        force_axis=force_axis,
+        direction_polarity=direction_polarity,
+        direction_rule=direction_rule,
+        extremum_reading=extremum_reading,
+        extremum_rule=extremum_rule,
+        force_expression=force_expression,
+        transmission=transmission,
+        traditional_analog=traditional_analog,
+        statistic_basis=statistic_basis,
+        caveats=caveats,
+        data_form=data_form,
+        requires_pairing=requires_pairing,
+        competition_group=competition_group,
+    )
+
+
+FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
+    # ------------------------------------------------------------------ C1
+    "etf_total_flow": _sem(
+        "etf_total_flow",
+        "C1",
+        "比特币现货 ETF 净申赎",
+        "授权参与者在一级市场申购或赎回现货 ETF 份额；净申购需要基金在现货市场"
+        "买入 BTC，净赎回则卖出 BTC。净流是现货边际买卖盘的直接来源。",
+        CHANNEL_FLOW,
+        AXIS_DIRECTIONAL,
+        POLARITY_SAME,
+        "净流入为正代表现货买盘/多头力量，净流出为负代表现货卖压/空头力量；"
+        "方向由资金流符号决定，与当期价格涨跌无关。",
+        EXTREMUM_CONTINUATION,
+        "用 20/60 日累计净流的历史分位衡量力量强弱；单日极值先检查是否为" "指数再平衡或季度调仓。",
+        "sign(rolling_sum(net_flow, 5..20))",
+        "ETF 净申购 → 授权参与者买入 BTC 或收紧可借券源 → 现货边际买盘增加 → "
+        "价格上行压力；净赎回反向。",
+        "共同基金/ETF 一级市场申赎与 fund flows；股票回购/增发对供需的冲击。",
+        "滚动累计净流的扩张分位，按牛熊与波动 regime 分层。",
+        (
+            "流出是卖压的机制事实；价格可因其他力量更强而上涨，价格背离不否定卖压语义。",
+            "ETF 流量是净申赎，不是成交额；发布时间 T+1，须 PIT 对齐。",
+            "单日大额流可能是指数再平衡，需用持续期/累计流过滤。",
+        ),
+        DATA_FLOW,
+    ),
+    "funding_rate": _sem(
+        "funding_rate",
+        "C1",
+        "永续资金费率",
+        "永续合约价格相对现货的溢价/折价通过资金费率在多空之间转移；正费率是"
+        "多头向空头支付，代表多头愿意为维持杠杆付费，负费率相反。",
+        CHANNEL_CROWDING,
+        AXIS_DIRECTIONAL,
+        POLARITY_CONDITIONAL,
+        "正常区间：正费率表示多头占优的即时力量，负费率表示空头占优；"
+        "极端正/负费率代表多头/空头拥挤，脆弱性上升，按反转读。",
+        EXTREMUM_TWO_SIDED,
+        "扩张分位 + 波动 regime 分层；极端阈值用历史 Q05/Q95，不用固定值。",
+        "normal: sign(funding); tail: -sign(funding)",
+        "正费率 → 多头持仓成本上升 → 杠杆多头拥挤 → 价格停滞时平仓/清算风险 → "
+        "反向卖压；负费率 → 空头拥挤 → 轧空买压。",
+        "期货基差/展期收益（carry）、商品便利收益、融资融券成本。",
+        "扩张分位；按波动 regime 与费率区间分层。",
+        (
+            "正费率不等于必跌；它同时是即时多头力量和中期脆弱性。",
+            "资金费率是价格（每期百分比），不是流量；日聚合取均值。",
+            "极端值读反转、正常区间读方向，禁止单一符号一刀切。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("open_interest", "btc_trailing_1d_log_return"),
+    ),
+    "long_short_ratio": _sem(
+        "long_short_ratio",
+        "C1",
+        "多空账户数比",
+        "交易所多头账户数与空头账户数之比，反映散户参与方向与人数结构；"
+        "它衡量账户数而非名义敞口或资金量。",
+        CHANNEL_CROWDING,
+        AXIS_DIRECTIONAL,
+        POLARITY_CONDITIONAL,
+        "比值大于 1 表示多头账户占多数，上升代表多头参与增强；但极端一致"
+        "（无论多空）是散户拥挤，常作反向读。",
+        EXTREMUM_TWO_SIDED,
+        "自身历史分位；样本短时优先用滚动 z，不硬套长期分位。",
+        "normal: sign(ratio - 1); tail: -sign(ratio - 1)",
+        "散户多头账户增加 → 多头拥挤 → 边际买盘耗尽/被反向收割风险；" "空头账户增加反之。",
+        "AAII 散户情绪调查；CFTC 非商业持仓（后者是名义持仓，仅弱类比）。",
+        "自身历史分位；样本不足时退化为滚动 z。",
+        (
+            "账户比不等于仓位/资金比；一户可同时开多空两边。",
+            "历史仅约 29 个有效日，暂不足以建立稳定历史统计。",
+            "极端一致读反向，不能把大于 1 直接当持续看多。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("open_interest", "btc_trailing_1d_log_return"),
+    ),
+    "open_interest": _sem(
+        "open_interest",
+        "C1",
+        "未平仓合约名义额",
+        "衍生品市场尚未平仓的合约名义存量，代表系统杠杆与在场资金规模；"
+        "OI 变化是新增杠杆或退出杠杆。",
+        CHANNEL_CROWDING,
+        AXIS_DIRECTIONAL,
+        POLARITY_CONDITIONAL,
+        "OI 单独不指方向；必须与价格联读：价涨+OI增=新多入场，价跌+OI增="
+        "新空入场，价涨+OI减=空头回补，价跌+OI减=多头平仓。",
+        EXTREMUM_TWO_SIDED,
+        "OI 相对市值或自身历史的极端高位代表杠杆拥挤，极端低位代表杠杆出清。",
+        "sign(Δprice) * sign(ΔOI)",
+        "杠杆扩张 → 波动放大与强平连锁；去杠杆 → 被动卖出/买回，放大短期方向。",
+        "期货持仓量 + 价格四象限；融资余额与股价组合。",
+        "OI/市值比的扩张分位；OI 取对数变化。",
+        (
+            "OI 是存量，必须差分/对数变化，不能直接比较水平。",
+            "OI 增加不等于看多，方向由价格四象限决定。",
+            "当前有效历史点为 0，暂不能建立历史统计。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("btc_trailing_1d_log_return",),
+    ),
+    "exchange_inflow_24h": _sem(
+        "exchange_inflow_24h",
+        "C1",
+        "交易所净流入（24h 滚动）",
+        "链上转入交易所减去转出的净额，代表筹码向交易所迁移的意图；净流入"
+        "通常意味着潜在卖出准备，净流出意味着提币囤积。",
+        CHANNEL_FLOW,
+        AXIS_DIRECTIONAL,
+        POLARITY_OPPOSITE,
+        "净流入为正 = 潜在卖压/空头力量；净流出为负 = 提币囤积/潜在买盘；" "方向与净流符号相反。",
+        EXTREMUM_CONTINUATION,
+        "用 7/30 日累计净流入分位；大额单日流入需剔除交易所间转账与冷热钱包迁移。",
+        "-sign(rolling_sum(net_inflow, 7..30))",
+        "币转入交易所 → 可售库存增加 → 潜在卖压；提币 → 可售库存下降 → 供给收紧。",
+        "渠道库存迁移；大股东减持前的股份划转（弱类比）。",
+        "滚动累计净流入的扩张分位；按交易所口径分层。",
+        (
+            "净流入是卖出意图代理，不是已成交卖压。",
+            "交易所间转账、冷热钱包迁移会污染信号，须剔除。",
+            "当前有效历史点为 0，暂不能建立历史统计。",
+        ),
+        DATA_ROLLING_24H,
+        competition_group="exchange_supply",
+    ),
+    "liq_long_24h": _sem(
+        "liq_long_24h",
+        "C1",
+        "多头清算额（24h）",
+        "过去 24 小时被强制平仓的多头名义额，代表已实现的下行强制卖出。",
+        CHANNEL_FLOW,
+        AXIS_DIRECTIONAL,
+        POLARITY_CONDITIONAL,
+        "多头清算增加代表已实现卖压增强（当下空头力量）；但极端单边清算常是"
+        "抛压衰竭/短期底部特征。",
+        EXTREMUM_REVERSAL,
+        "log1p 后的扩张分位；极端高分位读衰竭，不线性外推。",
+        "sign(Δliq_long); tail: -sign(Δliq_long)",
+        "价格下跌 → 多头保证金不足 → 强平卖出 → 进一步下跌（清算瀑布）；" "强平出清后卖压衰竭。",
+        "追加保证金/强制平仓；期权做市商 gamma 对冲。",
+        "log1p 后的扩张分位；按波动 regime 分层。",
+        (
+            "清算数据来自单一交易所时存在样本偏差。",
+            "零膨胀严重，须 log1p 并保留零值指示位。",
+            "极端清算读衰竭，不能线性外推为继续下跌。",
+        ),
+        DATA_ROLLING_24H,
+        requires_pairing=("btc_abs_1d_log_return", "funding_rate"),
+        competition_group="liquidation",
+    ),
+    "liq_short_24h": _sem(
+        "liq_short_24h",
+        "C1",
+        "空头清算额（24h）",
+        "过去 24 小时被强制平仓的空头名义额，代表已实现的上行强制买入。",
+        CHANNEL_FLOW,
+        AXIS_DIRECTIONAL,
+        POLARITY_CONDITIONAL,
+        "空头清算增加代表已实现买压增强（当下多头力量）；但极端单边清算常是"
+        "轧空衰竭/短期顶部特征。",
+        EXTREMUM_REVERSAL,
+        "log1p 后的扩张分位；极端高分位读衰竭，不线性外推。",
+        "sign(Δliq_short); tail: -sign(Δliq_short)",
+        "价格上涨 → 空头保证金不足 → 强平买入 → 进一步上涨（轧空）；" "出清后买压衰竭。",
+        "追加保证金/强制平仓；期权做市商 gamma 对冲。",
+        "log1p 后的扩张分位；按波动 regime 分层。",
+        (
+            "清算数据来自单一交易所时存在样本偏差。",
+            "零膨胀严重，须 log1p 并保留零值指示位。",
+            "极端清算读衰竭，不能线性外推为继续上涨。",
+        ),
+        DATA_ROLLING_24H,
+        requires_pairing=("btc_abs_1d_log_return", "funding_rate"),
+        competition_group="liquidation",
+    ),
+    # ------------------------------------------------------------------ C2
+    "fear_greed": _sem(
+        "fear_greed",
+        "C2",
+        "恐慌贪婪指数",
+        "由波动率、动量、社媒热度、市场广度等分量合成的 0-100 零售情绪温度；"
+        "低分位代表恐慌，高分位代表贪婪。",
+        CHANNEL_SENTIMENT,
+        AXIS_POSITIONAL,
+        POLARITY_NONE,
+        "指数水平按逆向读：极端恐慌（低分位）对应卖压衰竭/潜在多头机会，"
+        "极端贪婪（高分位）对应买盘衰竭/潜在空头风险；中间区间方向性弱。",
+        EXTREMUM_REVERSAL,
+        "用自身历史分位，不用固定 25/75；极端持续期越长，反转风险越高。",
+        "-(pct_rank(fear_greed) - 0.5) * 2",
+        "情绪极端 → 仓位一致 → 边际买/卖盘耗尽 → 反向力量积累。",
+        "CNN Fear & Greed、AAII 情绪调查、Put/Call ratio。",
+        "扩张/滚动分位；按牛熊 regime 分层。",
+        (
+            "指数是衍生合成量，与 fg_* 子项同组竞赛；按敏感度分配信号价值，禁止同权重复计权。",
+            "极端值读反转，中间区间不要强行赋方向。",
+            "高分不等于必跌，需结合持续期与价格背离。",
+        ),
+        DATA_STOCK,
+        competition_group="fear_greed_family",
+    ),
+    "fg_momentum": _sem(
+        "fg_momentum",
+        "C2",
+        "情绪动量分量",
+        "恐慌贪婪指数中的动量分量，衡量情绪改善或恶化的速度。",
+        CHANNEL_SENTIMENT,
+        AXIS_DIRECTIONAL,
+        POLARITY_SAME,
+        "情绪动量上升代表风险偏好改善（多头力量），下降代表恶化；极端高/低"
+        "代表情绪过热/过冷，需结合持续期。",
+        EXTREMUM_TWO_SIDED,
+        "自身历史分位；极端读数不直接外推，先看是否已持续。",
+        "sign(Δfg_momentum)",
+        "情绪动量改善 → 风险偏好上升 → 边际买盘增加；恶化反向。",
+        "情绪调查的动量分量、分析师修正动量。",
+        "自身历史分位；样本不足时用滚动 z。",
+        (
+            "仅约 33 个有效点，历史统计不足。",
+            "与主指数同组竞赛；共线时权重收缩，禁止同权重复计权。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("fear_greed",),
+        competition_group="fear_greed_family",
+    ),
+    "fg_volatility": _sem(
+        "fg_volatility",
+        "C2",
+        "情绪波动分量",
+        "恐慌贪婪指数中的波动分量，衡量情绪分歧与不稳定程度，而非方向。",
+        CHANNEL_SENTIMENT,
+        AXIS_NON_DIRECTIONAL,
+        POLARITY_NONE,
+        "情绪波动上升代表分歧/不稳定，不直接指多空；方向需与主指数和价格联读。",
+        EXTREMUM_NA,
+        "不按超买超卖读；极端高波动只表示不确定性上升。",
+        "volatility_only",
+        "情绪分歧上升 → 定价不一致 → 波动放大，但不指定方向。",
+        "VIX 类不确定性指标；分析师预测分歧度。",
+        "滚动波动/分位；仅作状态背景。",
+        (
+            "仅约 33 个有效点，历史统计不足。",
+            "非方向变量，不能赋予多空符号。",
+            "与主指数同组竞赛；波动分量不赋方向，按敏感度分配信号价值。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("fear_greed",),
+        competition_group="fear_greed_family",
+    ),
+    "fg_capital_flow": _sem(
+        "fg_capital_flow",
+        "C2",
+        "情绪资金流分量",
+        "恐慌贪婪指数中的资金流分量，衡量资金流入/流出风险资产的强度。",
+        CHANNEL_SENTIMENT,
+        AXIS_DIRECTIONAL,
+        POLARITY_SAME,
+        "资金流分量上升代表资金流入/多头力量增强，下降代表流出。",
+        EXTREMUM_TWO_SIDED,
+        "自身历史分位；极端流入/流出读拥挤，需结合持续期。",
+        "sign(Δfg_capital_flow)",
+        "资金流入 → 风险偏好与买盘增强；流出反向。",
+        "基金资金流、ETF 资金流。",
+        "自身历史分位；样本不足时用滚动 z。",
+        (
+            "仅约 33 个有效点，历史统计不足。",
+            "与主指数/ETF 流量共线时权重收缩，按竞赛分配信号价值。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("fear_greed", "etf_total_flow"),
+        competition_group="fear_greed_family",
+    ),
+    "fg_funding": _sem(
+        "fg_funding",
+        "C2",
+        "情绪资金费率分量",
+        "恐慌贪婪指数中的资金费率分量，与永续资金费率同义，衡量杠杆拥挤。",
+        CHANNEL_SENTIMENT,
+        AXIS_DIRECTIONAL,
+        POLARITY_CONDITIONAL,
+        "正常区间按费率符号读多空占优；极端费率读拥挤反转，与 funding_rate 一致。",
+        EXTREMUM_TWO_SIDED,
+        "自身历史分位；极端阈值用 Q05/Q95。",
+        "normal: sign(fg_funding); tail: -sign(fg_funding)",
+        "正费率 → 多头拥挤 → 脆弱性；负费率 → 空头拥挤 → 轧空风险。",
+        "期货基差/资金费率。",
+        "自身历史分位；样本不足时用滚动 z。",
+        (
+            "仅约 33 个有效点，历史统计不足。",
+            "与 funding_rate 同源，进入同一竞赛组；按敏感度分配信号价值，禁止同权重复计权。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("fear_greed", "funding_rate"),
+        competition_group="fear_greed_family",
+    ),
+    # ------------------------------------------------------------------ C3
+    "active_addresses": _sem(
+        "active_addresses",
+        "C3",
+        "日活跃地址数",
+        "每日有链上活动的独立地址数，衡量网络真实使用与用户活跃度，是采用度的慢变量。",
+        CHANNEL_ACTIVITY,
+        AXIS_DIRECTIONAL,
+        POLARITY_SAME,
+        "活跃地址上升代表网络使用扩张（基本面正向/多头力量增强），下降代表活动收缩。",
+        EXTREMUM_TWO_SIDED,
+        "极端骤降可能对应恐慌/活动停滞，极端骤增可能来自空投/刷量，需结合交易结构判断。",
+        "sign(Δlog(active_addresses))",
+        "采用度上升 → 网络价值/需求增加 → 长期持有与买盘基础增强。",
+        "DAU/MAU、铁路货运量、用电量等经济活动慢变量。",
+        "log 差分的扩张分位；按采用周期分层。",
+        (
+            "地址数可被粉尘攻击、交易所批量归集、空投刷量污染。",
+            "慢变量，短周期方向性弱，不能当高频多空信号。",
+            "与 30 日收益关联不显著属正常：它是背景变量而非短周期力量。",
+        ),
+        DATA_FLOW,
+        requires_pairing=("tx_count_24h",),
+        competition_group="onchain_activity",
+    ),
+    "tx_count_24h": _sem(
+        "tx_count_24h",
+        "C3",
+        "日交易笔数",
+        "链上每日结算交易笔数，衡量网络使用与结算需求。",
+        CHANNEL_ACTIVITY,
+        AXIS_DIRECTIONAL,
+        POLARITY_SAME,
+        "交易笔数上升代表链上使用增加（多头基础增强），下降代表活动收缩。",
+        EXTREMUM_TWO_SIDED,
+        "极端暴增可能来自铭文/空投刷量或投机拥堵，不必然是健康需求。",
+        "sign(Δlog(tx_count))",
+        "使用增加 → 网络价值/手续费需求上升 → 长期需求基础增强。",
+        "支付网络交易量、铁路货运量。",
+        "log 差分的扩张分位；按采用周期分层。",
+        (
+            "需区分经济交易与刷量/铭文交易。",
+            "慢变量，短周期方向性弱。",
+        ),
+        DATA_ROLLING_24H,
+        requires_pairing=("active_addresses",),
+        competition_group="onchain_activity",
+    ),
+    "exchange_balance_chg": _sem(
+        "exchange_balance_chg",
+        "C3",
+        "交易所余额 30d 变化",
+        "交易所托管 BTC 余额的 30 日变化率，代表中期筹码供给迁移。",
+        CHANNEL_FLOW,
+        AXIS_DIRECTIONAL,
+        POLARITY_OPPOSITE,
+        "余额上升（存入）代表潜在卖压/空头力量；余额下降（提币）代表供给收紧/多头力量。",
+        EXTREMUM_CONTINUATION,
+        "30d 变化的扩张分位；先剔除托管迁移与 ETF 带来的长期趋势。",
+        "-sign(balance_chg_30d)",
+        "余额上升 → 可售库存增加 → 中期卖压；余额下降 → 流通供给收紧。",
+        "渠道库存/可售库存；股东持股集中度变化。",
+        "30d 变化的扩张分位；先去趋势。",
+        (
+            "口径依赖交易所冷钱包是否计入。",
+            "长期趋势向下（ETF/托管迁移），必须 detrend 后用分位。",
+            "当前有效历史点为 0，暂不能建立历史统计。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("exchange_inflow_24h",),
+        competition_group="exchange_supply",
+    ),
+    "profit_supply_pct": _sem(
+        "profit_supply_pct",
+        "C3",
+        "盈利供给占比",
+        "当前价格下处于盈利状态的 BTC 供应比例，衡量市场整体浮盈与获利了结压力。",
+        CHANNEL_VALUATION,
+        AXIS_POSITIONAL,
+        POLARITY_NONE,
+        "极高（历史高分位）代表多数筹码浮盈、获利了结卖压积累；极低代表多数亏损、"
+        "割肉衰竭，潜在多头机会。",
+        EXTREMUM_REVERSAL,
+        "用历史分位；90% 以上常对应周期高位区域，50% 以下对应底部区域，阈值仅作参考。",
+        "-(pct_rank(profit_supply) - 0.5) * 2",
+        "浮盈扩大 → 持有者兑现动机上升 → 上方供给增加；浮亏扩大 → 割肉后卖压衰竭。",
+        "获利盘比例、共同基金浮盈、股票筹码盈利比例。",
+        "扩张分位；按周期阶段分层。",
+        (
+            "样本仅约 21 个有效点，历史统计不足。",
+            "与 sth_supply_pct 同组竞赛；按敏感度分配信号价值，禁止同权重复计权。",
+            "比例阈值随周期漂移，用分位不用固定值。",
+        ),
+        DATA_STOCK,
+        competition_group="holder_profit",
+    ),
+    "hashrate": _sem(
+        "hashrate",
+        "C3",
+        "算力",
+        "矿工投入的算力总量，反映网络安全预算与矿工资本开支意愿。",
+        CHANNEL_ACTIVITY,
+        AXIS_DIRECTIONAL,
+        POLARITY_SAME,
+        "算力上升代表矿工扩张/看多（供给侧正向），下降代表矿工退出/压力。",
+        EXTREMUM_TWO_SIDED,
+        "算力骤降叠加价格下跌是矿工投降，常为底部特征；极端高位代表资本开支过热。",
+        "sign(Δlog(hashrate))",
+        "算力上升 → 网络安全/矿工信心增强；算力下降 → 矿工抛售库存压力。",
+        "资本开支/产能利用率；矿业公司 capex。",
+        "log 差分的扩张分位；按减半周期分层。",
+        (
+            "算力是趋势存量，必须差分。",
+            "难度调整滞后，短期算力波动含噪声。",
+            "矿工投降是慢变量，不是高频信号。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("btc_trailing_30d_log_return",),
+        competition_group="miner_economics",
+    ),
+    "sth_supply_pct": _sem(
+        "sth_supply_pct",
+        "C3",
+        "短期持有者供给占比",
+        "持有时间较短的 BTC 供应占比，代表投机筹码与换手率。",
+        CHANNEL_VALUATION,
+        AXIS_POSITIONAL,
+        POLARITY_NONE,
+        "短持占比高代表投机筹码多、结构脆弱（空头风险）；占比低代表长期持有者"
+        "主导、结构稳定（多头基础）。",
+        EXTREMUM_REVERSAL,
+        "用历史分位；极端高位对应脆弱结构，极端低位对应筹码稳定。",
+        "-(pct_rank(sth_supply) - 0.5) * 2",
+        "短持筹码增加 → 价格对情绪敏感、抛压脆弱；短持出清 → 筹码结构稳定。",
+        "换手率、短线交易占比、股东结构稳定性。",
+        "扩张分位；按周期阶段分层。",
+        (
+            "样本仅约 21 个有效点，历史统计不足。",
+            "与 profit_supply_pct 同组竞赛；按敏感度分配信号价值，禁止同权重复计权。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("profit_supply_pct",),
+        competition_group="holder_profit",
+    ),
+    # ------------------------------------------------------------------ C4
+    "cpi_z_momentum": _sem(
+        "cpi_z_momentum",
+        "C4",
+        "CPI z 动量",
+        "CPI 水平相对历史 z 分数的变化，衡量通胀升温或降温方向。",
+        CHANNEL_POLICY,
+        AXIS_DIRECTIONAL,
+        POLARITY_OPPOSITE,
+        "通胀上行代表紧缩预期/贴现率上升（空头力量），通胀下行代表宽松预期（多头力量）。",
+        EXTREMUM_CONTINUATION,
+        "月频 z 的扩张分位；极端高通胀强化紧缩，极端低通胀打开宽松空间。",
+        "-sign(Δcpi_z)",
+        "通胀上行 → 加息预期/实际利率上升 → 风险资产估值压力；通胀下行反向。",
+        "股票 DCF 中的通胀/贴现率；债券实际收益率。",
+        "月频 z 的扩张分位；按货币政策 regime 分层。",
+        (
+            "月频、发布滞后、修订；必须用 vintage。",
+            "BTC 的抗通胀叙事与风险资产属性冲突，方向先验需资产条件化。",
+            "样本约 52 点，历史统计弱。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("fed_funds", "us10y"),
+        competition_group="inflation",
+    ),
+    "ppi_z_momentum": _sem(
+        "ppi_z_momentum",
+        "C4",
+        "PPI z 动量",
+        "PPI 水平相对历史 z 分数的变化，衡量生产端通胀升温或降温；通常领先 CPI。",
+        CHANNEL_POLICY,
+        AXIS_DIRECTIONAL,
+        POLARITY_OPPOSITE,
+        "PPI 上行代表生产端通胀压力/紧缩预期（空头力量），下行代表压力缓解（多头力量）。",
+        EXTREMUM_CONTINUATION,
+        "月频 z 的扩张分位；极端高值强化紧缩，极端低值打开宽松空间。",
+        "-sign(Δppi_z)",
+        "PPI 上行 → 成本压力与紧缩预期 → 风险资产估值压力；下行反向。",
+        "PPI/CPI 剪刀差、企业成本传导。",
+        "月频 z 的扩张分位；按货币政策 regime 分层。",
+        (
+            "月频、发布滞后、修订；必须用 vintage。",
+            "样本约 54 点，历史统计弱。",
+            "与 CPI 同组竞赛；按敏感度分配信号价值，禁止同权重复计权。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("cpi_z_momentum", "fed_funds"),
+        competition_group="inflation",
+    ),
+    "fed_hike_prob": _sem(
+        "fed_hike_prob",
+        "C4",
+        "美联储加息概率",
+        "市场隐含的美联储下次会议加息概率，反映政策路径预期。",
+        CHANNEL_POLICY,
+        AXIS_DIRECTIONAL,
+        POLARITY_OPPOSITE,
+        "加息概率上升代表紧缩预期（空头力量），下降代表宽松预期（多头力量）。",
+        EXTREMUM_CONTINUATION,
+        "概率差分的扩张分位；接近 0/1 时边际信息下降。",
+        "-Δhike_prob",
+        "加息概率上升 → 贴现率/美元上升 → 风险资产压力。",
+        "联邦基金利率期货隐含概率、OIS 定价。",
+        "概率差分的扩张分位；按 FOMC 窗口分层。",
+        (
+            "有界 0-1，用差分而非水平。",
+            "会前重定价可能有跳跃。",
+            "当前有效历史点为 0，暂不能建立历史统计。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("fed_hold_prob", "us10y"),
+        competition_group="fed_policy",
+    ),
+    "fed_hold_prob": _sem(
+        "fed_hold_prob",
+        "C4",
+        "美联储维持概率",
+        "市场隐含的美联储下次会议维持利率不变的概率。",
+        CHANNEL_POLICY,
+        AXIS_DIRECTIONAL,
+        POLARITY_CONDITIONAL,
+        "维持概率上升通常意味着加息/降息预期下降，偏鸽派（多头力量）；但必须与"
+        "加息/降息概率联读，单独读会歧义。",
+        EXTREMUM_TWO_SIDED,
+        "概率差分的扩张分位；极端高维持概率可能代表不确定性而非明确方向。",
+        "sign(Δhold_prob) when paired with falling hike/cut odds",
+        "维持概率上升 → 政策不确定性/观望 → 需结合其他概率判断方向。",
+        "利率期货隐含概率、OIS 定价。",
+        "概率差分的扩张分位；按 FOMC 窗口分层。",
+        (
+            "有界 0-1，用差分而非水平。",
+            "单独读会歧义，必须与加息/降息概率联读。",
+            "当前有效历史点为 0，暂不能建立历史统计。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("fed_hike_prob",),
+        competition_group="fed_policy",
+    ),
+    "fed_funds": _sem(
+        "fed_funds",
+        "C4",
+        "联邦基金利率",
+        "美联储政策利率水平，代表无风险短端利率与流动性成本。",
+        CHANNEL_POLICY,
+        AXIS_DIRECTIONAL,
+        POLARITY_OPPOSITE,
+        "利率上升代表紧缩（空头力量），下降代表宽松（多头力量）。",
+        EXTREMUM_CONTINUATION,
+        "月频差分的扩张分位；利率水平本身非平稳，不能直接比较。",
+        "-Δfed_funds",
+        "政策利率上升 → 融资成本/贴现率上升 → 风险资产估值与杠杆承压。",
+        "无风险利率、政策利率。",
+        "月频差分的扩张分位；按加息/降息周期分层。",
+        (
+            "月频、阶梯状，差分后大量零值。",
+            "水平值非平稳，不能直接比较。",
+            "样本约 51 点，历史统计弱。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("us10y",),
+        competition_group="fed_policy",
+    ),
+    "days_to_fomc": _sem(
+        "days_to_fomc",
+        "C4",
+        "距下次 FOMC 天数",
+        "距离下一次 FOMC 决议的日历天数，是事件时间而非方向变量。",
+        CHANNEL_EVENT,
+        AXIS_NON_DIRECTIONAL,
+        POLARITY_NONE,
+        "不映射多空方向；仅表征事件窗口、不确定性与流动性状态。",
+        EXTREMUM_NA,
+        "不适用；事件窗口用距离阈值和会后衰减表达。",
+        "none",
+        "临近会议 → 不确定性上升/仓位观望 → 波动与流动性变化；会议后靴子落地。",
+        "财报日/期权到期日的事件时间效应。",
+        "事件窗口 dummy/衰减，不做历史分位。",
+        (
+            "锯齿状事件时间，禁止均线/趋势解释。",
+            "不构成方向因子。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("vix", "us10y"),
+    ),
+    # ------------------------------------------------------------------ C6
+    "mvrv": _sem(
+        "mvrv",
+        "C6",
+        "MVRV",
+        "市值相对链上实现市值（平均成本基础）的倍数；大于 1 表示市场整体浮盈，"
+        "小于 1 表示整体浮亏。",
+        CHANNEL_VALUATION,
+        AXIS_POSITIONAL,
+        POLARITY_NONE,
+        "MVRV 越高，未实现利润越大、获利了结卖压越强（空头风险）；越低越接近或"
+        "低于成本基础，卖压衰竭（多头机会）。",
+        EXTREMUM_REVERSAL,
+        "用历史周期分位；历史高位区域对应周期顶部风险，小于 1 对应底部区域。",
+        "-(pct_rank(mvrv) - 0.5) * 2",
+        "浮盈扩大 → 兑现动机上升 → 上方供给增加；跌破成本 → 割肉/投降后卖压衰竭。",
+        "PB/托宾 Q；实现市值是链上特有成本基础。",
+        "扩张/周期分位；必须 detrend，避免结构性漂移。",
+        (
+            "与 NUPL 同源，进入同一竞赛组；按敏感度分配信号价值，禁止同权重复计权。",
+            "慢变量、结构漂移，必须用分位/去趋势。",
+            "高 MVRV 不等于立即下跌，只代表风险积累。",
+        ),
+        DATA_STOCK,
+        competition_group="mvrv_nupl",
+    ),
+    "nupl": _sem(
+        "nupl",
+        "C6",
+        "NUPL",
+        "净未实现盈亏，市场整体浮盈/浮亏的归一化度量，与 MVRV 同源。",
+        CHANNEL_VALUATION,
+        AXIS_POSITIONAL,
+        POLARITY_NONE,
+        "高 NUPL 代表贪婪/获利了结压力（空头风险），负 NUPL 代表投降/卖压衰竭" "（多头机会）。",
+        EXTREMUM_REVERSAL,
+        "用历史周期分位；极端高低对应周期顶部/底部区域。",
+        "-(pct_rank(nupl) - 0.5) * 2",
+        "浮盈扩大 → 兑现动机上升；浮亏扩大 → 割肉后卖压衰竭。",
+        "PB/托宾 Q；链上成本基础。",
+        "扩张/周期分位；必须 detrend。",
+        (
+            "与 MVRV 完全同源，进入同一竞赛组；按敏感度分配信号价值，禁止同权重复计权。",
+            "慢变量，短周期无效。",
+        ),
+        DATA_STOCK,
+        competition_group="mvrv_nupl",
+    ),
+    "puell_multiple": _sem(
+        "puell_multiple",
+        "C6",
+        "Puell Multiple",
+        "矿工每日发行收入相对其年均值的倍数，衡量矿工收入压力或繁荣。",
+        CHANNEL_VALUATION,
+        AXIS_POSITIONAL,
+        POLARITY_NONE,
+        "Puell 极低代表矿工收入压力/投降（底部区域，多头机会）；极高代表矿工收入"
+        "繁荣/卖压动机（空头风险）。",
+        EXTREMUM_REVERSAL,
+        "周期分位；减半后需调整基线。",
+        "-(pct_rank(puell) - 0.5) * 2",
+        "矿工收入低 → 抛售库存/关机 → 卖压后衰竭；收入高 → 矿工兑现动机上升。",
+        "矿业公司单位毛利/产能盈利周期。",
+        "周期分位；减半后需调整基线。",
+        (
+            "减半导致结构性下移，必须周期调整。",
+            "与 hashrate 联读。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("hashrate",),
+        competition_group="miner_economics",
+    ),
+    "reserve_risk": _sem(
+        "reserve_risk",
+        "C6",
+        "储备风险",
+        "价格相对长期持有者机会成本的估值指标，衡量长期持币信心与价格风险。",
+        CHANNEL_VALUATION,
+        AXIS_POSITIONAL,
+        POLARITY_NONE,
+        "储备风险高代表价格相对长期成本过高（空头风险），低代表低估（多头机会）。",
+        EXTREMUM_REVERSAL,
+        "周期分位；极端高位对应长期持有者兑现风险。",
+        "-(pct_rank(reserve_risk) - 0.5) * 2",
+        "价格相对长期成本过高 → 长期持有者兑现动机上升；过低 → 低估。",
+        "风险溢价/ERP；长期持有成本。",
+        "周期分位的扩张统计；按牛熊与减半周期分层。",
+        (
+            "当前有效历史点为 0，暂不能建立历史统计。",
+            "慢变量，短周期无效。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("mvrv",),
+    ),
+    # ------------------------------------------------------------------ C7
+    "btc_dominance": _sem(
+        "btc_dominance",
+        "C7",
+        "BTC 市占率",
+        "BTC 市值占全市场市值的比例，反映资金在 BTC 与山寨之间的轮动。",
+        CHANNEL_BREADTH,
+        AXIS_DIRECTIONAL,
+        POLARITY_CONDITIONAL,
+        "主导率上升通常代表资金向 BTC 集中/避险（BTC 相对强势）；但若全市场下跌，"
+        "主导率上升可能只是跌得少，必须与全市场方向联读。",
+        EXTREMUM_TWO_SIDED,
+        "份额变化的扩张分位；极端高/低代表风格拥挤。",
+        "sign(Δdominance) when market up; context-dependent when market down",
+        "风险偏好下降 → 资金回流 BTC；风险偏好上升 → 资金流向山寨，主导率下降。",
+        "大盘股/小盘股风格轮动、避险资产份额。",
+        "份额变化的扩张分位；按市场 regime 分层。",
+        (
+            "当前数据仅约 27 天，历史统计不足。",
+            "全市场市值口径影响分母。",
+            "主导率上升不等于 BTC 上涨。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("global_change_24h",),
+        competition_group="breadth",
+    ),
+    "stablecoin_total": _sem(
+        "stablecoin_total",
+        "C7",
+        "稳定币总流通量",
+        "稳定币总发行量，代表加密市场内的法币计价干火药与潜在购买力。",
+        CHANNEL_LIQUIDITY,
+        AXIS_DIRECTIONAL,
+        POLARITY_SAME,
+        "稳定币总量上升代表增量资金/潜在买盘（多头力量），下降代表资金撤离。",
+        EXTREMUM_CONTINUATION,
+        "对数增长的扩张分位；极端扩张代表流动性脉冲，极端收缩代表去杠杆。",
+        "sign(Δlog(stablecoin_total))",
+        "稳定币增发 → 场内购买力增加 → 潜在买盘；赎回 → 购买力下降。",
+        "货币供应量/M2、基金现金仓位、干火药。",
+        "对数增长的扩张分位；按流动性 regime 分层。",
+        (
+            "稳定币增发可能是避险/套利需求，不必然买 BTC。",
+            "缺少交易所稳定币余额，传导链不完整。",
+            "慢变量，对 7 日收益的解释力天然有限。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("btc_forward_7d_log_return",),
+    ),
+    "global_change_24h": _sem(
+        "global_change_24h",
+        "C7",
+        "全市场 24h 涨跌",
+        "全市场总市值 24 小时变化率，代表整体风险偏好与市场结果。",
+        CHANNEL_BREADTH,
+        AXIS_DIRECTIONAL,
+        POLARITY_SAME,
+        "全市场上涨代表风险偏好上升（多头力量），下跌代表风险厌恶。",
+        EXTREMUM_CONTINUATION,
+        "历史分位；极端涨跌读情绪/动量，但与 BTC 收益高度共线。",
+        "sign(global_change_24h)",
+        "全市场市值变化 → 风险偏好/资金流结果；与 BTC 收益高度共线。",
+        "指数涨跌、市场 beta。",
+        "历史分位；与 BTC 收益共线时权重收缩，进入 breadth 竞赛组。",
+        (
+            "是结果变量而非原因，且与 BTC 收益高度共线。",
+            "当前有效历史点为 0，暂不能建立历史统计。",
+            "与 breadth 组竞赛，按敏感度分配信号价值，禁止同权重复计权。",
+        ),
+        DATA_ROLLING_24H,
+        requires_pairing=("btc_trailing_1d_log_return",),
+        competition_group="breadth",
+    ),
+    # ------------------------------------------------------------------ C8
+    "us10y": _sem(
+        "us10y",
+        "C8",
+        "10 年期美债收益率",
+        "美国 10 年期国债收益率，代表长期无风险利率与贴现率。",
+        CHANNEL_POLICY,
+        AXIS_DIRECTIONAL,
+        POLARITY_OPPOSITE,
+        "收益率上升代表贴现率上升/流动性收紧（空头力量），下降代表宽松（多头力量）。",
+        EXTREMUM_CONTINUATION,
+        "日频差分的扩张分位；快速上行代表冲击，缓慢上行代表趋势。",
+        "-Δus10y",
+        "长端利率上升 → 贴现率上升/金融条件收紧 → 风险资产估值压力。",
+        "DCF 贴现率、债券收益率。",
+        "日频差分的扩张分位；按利率 regime 分层。",
+        (
+            "日频为交易日观测，周末/假日不填值。",
+            "零变化多，需 rolling_std + 前一真实观测差分。",
+            "利率与 BTC 的关系随 regime 变化。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("dxy_broad", "vix"),
+        competition_group="rates_dollar",
+    ),
+    "dxy_broad": _sem(
+        "dxy_broad",
+        "C8",
+        "广义美元指数",
+        "美元相对一篮子货币的广义汇率，代表全球美元流动性与风险资产的外部金融条件。",
+        CHANNEL_CROSS_ASSET,
+        AXIS_DIRECTIONAL,
+        POLARITY_OPPOSITE,
+        "美元走强代表全球流动性收紧/风险资产压力（空头力量），美元走弱代表宽松（多头力量）。",
+        EXTREMUM_CONTINUATION,
+        "日频差分的扩张分位；美元周期高位代表持续压力。",
+        "-Δdxy_broad",
+        "美元走强 → 全球美元融资条件收紧 → 风险资产/加密承压。",
+        "美元指数、DXY；新兴市场资金流。",
+        "日频差分的扩张分位；按美元周期分层。",
+        (
+            "DTWEXBGS 为交易日数据。",
+            "美元与 BTC 关系在避险/流动性危机中可能反转。",
+            "需资产条件化（对黄金等不同）。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("us10y", "vix"),
+        competition_group="rates_dollar",
+    ),
+    "vix": _sem(
+        "vix",
+        "C8",
+        "VIX 波动率指数",
+        "标普 500 隐含波动率，代表市场风险厌恶与不确定性。",
+        CHANNEL_CROSS_ASSET,
+        AXIS_DIRECTIONAL,
+        POLARITY_OPPOSITE,
+        "VIX 上升代表风险厌恶/避险（空头力量），下降代表风险偏好回升（多头力量）；"
+        "极端低波动代表自满风险。",
+        EXTREMUM_TWO_SIDED,
+        "log 变化/分位的扩张统计；极端高=恐慌，极端低=自满，双侧都不稳定。",
+        "-sign(Δvix)",
+        "VIX 上升 → 风险厌恶/去杠杆 → 风险资产压力；VIX 极低 → 自满/杠杆积累。",
+        "VIX、MOVE、信用利差。",
+        "log 变化/分位的扩张统计；按波动 regime 分层。",
+        (
+            "VIX 是波动率而非方向价格。",
+            "与 BTC 的关系不稳定，需资产条件化。",
+            "极端低值也是风险信号，不能只读单边。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("dxy_broad", "us10y"),
+        competition_group="rates_dollar",
+    ),
+    # ------------------------------------------------------------------ news
+    "news_count_24h": _sem(
+        "news_count_24h",
+        "news",
+        "24h 新闻计数",
+        "过去 24 小时与加密相关的新闻条数，表征注意力与信息流量。",
+        CHANNEL_ATTENTION,
+        AXIS_NON_DIRECTIONAL,
+        POLARITY_NONE,
+        "新闻数量本身不指多空；它只表征注意力强度，方向需结合新闻情绪、价格与资金流。",
+        EXTREMUM_TWO_SIDED,
+        "新闻爆发代表注意力极值，常伴随波动放大；方向取决于叙事内容。",
+        "attention_only",
+        "新闻增加 → 注意力/参与度上升 → 波动与交易量放大；方向由内容决定。",
+        "Google Trends、媒体曝光度、AAII 调查响应率。",
+        "log1p 后的扩张分位；按时段/星期条件化。",
+        (
+            "计数零膨胀、转载簇发，须去重。",
+            "无方向；不能直接赋多空符号。",
+            "无新闻不等于中性，可能是数据缺失。",
+        ),
+        DATA_ROLLING_24H,
+        requires_pairing=("fear_greed", "btc_abs_1d_log_return"),
+        competition_group="attention",
+    ),
+    "total_news_records": _sem(
+        "total_news_records",
+        "news",
+        "累计新闻记录",
+        "新闻记录累计存量，其变化代表新增注意力。",
+        CHANNEL_ATTENTION,
+        AXIS_NON_DIRECTIONAL,
+        POLARITY_NONE,
+        "累计记录变化只代表新增注意力，不指多空方向。",
+        EXTREMUM_NA,
+        "不按超买超卖读；只作注意力状态背景。",
+        "attention_only",
+        "累计记录增加 → 新增注意力 → 波动与参与度上升，方向由内容决定。",
+        "媒体曝光累计量、搜索指数累计量。",
+        "差分的扩张分位；按时段条件化。",
+        (
+            "样本约 24 点，历史统计不足。",
+            "无方向，不能独立赋多空符号。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("news_count_24h",),
+        competition_group="attention",
+    ),
+}
+
+
+def get_semantics(factor_name: str) -> FactorSemantics:
+    """未登记即报错，禁止隐式回退到统一语义。"""
+    return FACTOR_SEMANTICS[factor_name]
+
+
+def semantics_hash() -> str:
+    """语义契约冻结哈希，报告与后续工作包必须携带。"""
+    payload = json.dumps(
+        {k: asdict(v) for k, v in sorted(FACTOR_SEMANTICS.items())},
+        ensure_ascii=False,
+        sort_keys=True,
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def validate_semantics_registry() -> int:
+    """校验覆盖率、枚举与冗余分组一致性；返回登记数量。"""
+    from .processing_registry import PROCESSING_REGISTRY
+
+    expected = set(PROCESSING_REGISTRY)
+    actual = set(FACTOR_SEMANTICS)
+    if actual != expected:
+        missing = sorted(expected - actual)
+        extra = sorted(actual - expected)
+        raise ValueError(f"semantics coverage mismatch: missing={missing}, extra={extra}")
+    if len(actual) != len(PROCESSING_REGISTRY):
+        raise ValueError("duplicate factor semantics entries")
+    for name, sem in FACTOR_SEMANTICS.items():
+        if sem.factor_name != name:
+            raise ValueError(f"{name}: factor_name mismatch")
+    return len(actual)
