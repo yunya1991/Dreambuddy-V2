@@ -53,22 +53,30 @@ def fit(
     horizon: str = "20d",
     min_group_n: int = 100,
 ) -> dict[str, Any]:
-    """按 ``(event_type, bucket)`` 统计历史方向命中率（Laplace 平滑）。"""
-    stats: dict[tuple[str, str], dict[str, Any]] = {}
+    """按 ``(phase, event_type, bucket)`` 统计历史方向命中率（Laplace 平滑）。"""
+    stats: dict[tuple[str, str, str], dict[str, Any]] = {}
     total = 0
     total_hits = 0
     for sample in samples:
         if not isinstance(sample, Mapping):
             continue
+        phase = str(sample.get("phase") or "pre")
         event_type = str(sample.get("event_type") or "")
         bucket = str(sample.get("bucket") or "")
         predicted = _predicted_label(sample.get("prediction"))
         actual = _actual_label(sample.get("outcome"), horizon)
         if not event_type or not bucket or predicted is None or actual is None:
             continue
-        key = (event_type, bucket)
+        key = (phase, event_type, bucket)
         entry = stats.setdefault(
-            key, {"event_type": event_type, "bucket": bucket, "n": 0, "hits": 0}
+            key,
+            {
+                "phase": phase,
+                "event_type": event_type,
+                "bucket": bucket,
+                "n": 0,
+                "hits": 0,
+            },
         )
         entry["n"] += 1
         total += 1
@@ -77,7 +85,9 @@ def fit(
             total_hits += 1
 
     groups = []
-    for entry in sorted(stats.values(), key=lambda row: (row["event_type"], row["bucket"])):
+    for entry in sorted(
+        stats.values(), key=lambda row: (row["phase"], row["event_type"], row["bucket"])
+    ):
         n = int(entry["n"])
         entry["hit_rate"] = None if n == 0 else round((entry["hits"] + 1) / (n + 2), 8)
         entry["sufficient"] = n >= min_group_n
@@ -85,12 +95,13 @@ def fit(
 
     return {
         "schema_version": SCHEMA_VERSION,
-        "method": "event_bucket_hit_rate_laplace",
+        "method": "phase_event_bucket_hit_rate_laplace",
         "horizon": horizon,
         "neutral_band": NEUTRAL_BAND,
         "min_group_n": min_group_n,
         "n": total,
         "hits": total_hits,
+        "phases": sorted({group["phase"] for group in groups}),
         "prior": None if total == 0 else round((total_hits + 1) / (total + 2), 8),
         "groups": groups,
     }
@@ -109,7 +120,9 @@ def score_signals(
     for group in calibration.get("groups") or []:
         if not isinstance(group, Mapping):
             continue
-        index[(str(group.get("event_type")), str(group.get("bucket")))] = group
+        index[(str(group.get("phase")), str(group.get("event_type")), str(group.get("bucket")))] = (
+            group
+        )
 
     scores: dict[str, float] = {}
     insufficient: list[str] = []
@@ -122,7 +135,13 @@ def score_signals(
         if not forecast_id:
             continue
         counted += 1
-        group = index.get((str(payload.get("event_type") or ""), str(payload.get("bucket") or "")))
+        group = index.get(
+            (
+                str(payload.get("phase") or "pre"),
+                str(payload.get("event_type") or ""),
+                str(payload.get("bucket") or ""),
+            )
+        )
         if group is None or int(group.get("n") or 0) < min_group_n or group.get("hit_rate") is None:
             insufficient.append(forecast_id)
             continue

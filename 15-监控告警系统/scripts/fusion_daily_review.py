@@ -96,6 +96,28 @@ def collect(repo: Path, report_date: str) -> dict[str, Any]:
                 if target.get("direction"):
                     side_counts[str(target["direction"])] += 1
 
+    phase_decisions: dict[str, Counter[str]] = {}
+    layer_reasons: Counter[str] = Counter()
+    pm_degraded = 0
+    semantic_fail = 0
+    for row in audits:
+        layers = row.get("layers") if isinstance(row.get("layers"), dict) else {}
+        for decision in layers.get("decisions") or []:
+            if not isinstance(decision, dict):
+                continue
+            phase = str(decision.get("phase") or "unknown")
+            phase_decisions.setdefault(phase, Counter())[str(decision.get("decision"))] += 1
+            quality = decision.get("quality") if isinstance(decision.get("quality"), dict) else {}
+            if quality.get("grade") == "degraded":
+                pm_degraded += 1
+            if decision.get("semantic_check") == "fail":
+                semantic_fail += 1
+        for reason in (layers.get("rejected") or {}).values():
+            if reason:
+                layer_reasons[str(reason)] += 1
+
+    promotion = _load_json(runtime / "event_fusion_promotion_verdict.json")
+
     car_by_case = {}
     for case in cases:
         outcome = case.get("outcome") if isinstance(case.get("outcome"), dict) else {}
@@ -137,6 +159,16 @@ def collect(repo: Path, report_date: str) -> dict[str, Any]:
         "rejection_reasons": dict(sorted(reason_counts.items())),
         "blocked_sides": dict(sorted(side_counts.items())),
         "post_hoc": post_hoc,
+        "phase_decisions": {
+            phase: dict(counter) for phase, counter in sorted(phase_decisions.items())
+        },
+        "layer_reasons": dict(sorted(layer_reasons.items())),
+        "quality": {"pm_degraded": pm_degraded, "semantic_fail": semantic_fail},
+        "promotion": {
+            "verdict": promotion.get("verdict"),
+            "reasons": promotion.get("reasons") or [],
+            "phases": promotion.get("phases") or {},
+        },
         "calibration": {
             "mode": calibration.get("mode"),
             "n": calibration.get("n"),
@@ -159,6 +191,33 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- 校准：mode={calibration.get('mode')} n={calibration.get('n')} "
         f"coverage={calibration.get('coverage')} scored={calibration.get('scored')}"
     )
+    lines += ["", "## 分段归因", ""]
+    phases = report.get("phase_decisions") or {}
+    if phases:
+        for phase, counts in phases.items():
+            detail = " / ".join(f"{name}={value}" for name, value in counts.items())
+            lines.append(f"- {phase}: {detail}")
+    else:
+        lines.append("- 无分层判定记录")
+    quality = report.get("quality") or {}
+    lines.append(
+        f"- PM 降级：{quality.get('pm_degraded', 0)}，语义不符：{quality.get('semantic_fail', 0)}"
+    )
+    layer_reasons = report.get("layer_reasons") or {}
+    if layer_reasons:
+        lines.append("- 分层放行原因：" + "；".join(f"{k}={v}" for k, v in layer_reasons.items()))
+
+    promotion = report.get("promotion") or {}
+    lines += ["", "## 准入进度", ""]
+    lines.append(f"- 结论：{promotion.get('verdict') or '未生成'}")
+    for reason in promotion.get("reasons") or []:
+        lines.append(f"- 阻塞：{reason}")
+    for phase, block in (promotion.get("phases") or {}).items():
+        metric = (block or {}).get("metric") or {}
+        lines.append(
+            f"- {phase}: n={block.get('n')} mean={metric.get('mean')} ci_low={metric.get('ci_low')}"
+        )
+
     lines += ["", "## 拒绝原因", ""]
     reasons = report.get("rejection_reasons") or {}
     if reasons:

@@ -17,6 +17,7 @@ from typing import Any, Callable
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_REPORT = BASE_DIR / "runtime" / "event_cycle_nightly_last_run.json"
+DEFAULT_PROMOTION_VERDICT = BASE_DIR / "runtime" / "event_fusion_promotion_verdict.json"
 PIPELINE = (
     ("event_results", "backfill_event_results.py", True),
     ("cases", "build_event_cases.py", True),
@@ -29,7 +30,12 @@ PIPELINE = (
     ("veto_projection", "build_event_fusion_veto.py", False),
     ("calibration", "build_forecast_calibration.py", False),
     ("snapshot", "build_cycle_snapshot.py", False),
+    ("archive", "archive_fusion_snapshot.py", False),
+    ("promotion_gate", "check_fusion_promotion_gate.py", False),
 )
+_STEP_ARGS = {
+    "promotion_gate": ("--report-only", "--out", str(DEFAULT_PROMOTION_VERDICT)),
+}
 
 # 融合门禁 live 只在显式开关下启用；缺省全部走 shadow，不触碰生产门禁文件。
 _LIVE_GATE_ARGS = {
@@ -58,6 +64,7 @@ def run(
         command = [sys.executable, str(BASE_DIR / "scripts" / script)]
         if accepts_as_of:
             command += ["--as-of", as_of]
+        command += list(_STEP_ARGS.get(name, ()))
         if fusion_gate_live:
             command += list(_LIVE_GATE_ARGS.get(name, ()))
         try:

@@ -104,6 +104,27 @@ def test_missing_or_broken_state_fails_open(monkeypatch, tmp_path):
     assert event_fusion_veto.evaluate("AVAX-USDT-SWAP", "long", path=broken) is None
 
 
+def test_legacy_and_fusion_gates_coexist_additively(monkeypatch, tmp_path):
+    """融合门禁启用时，旧事件推演门禁必须继续生效（包含而非替换）。"""
+    import event_veto
+    from order_gates import EventOpeningVetoGate
+
+    monkeypatch.setenv("EVENT_VETO_ENFORCE", "1")
+    monkeypatch.setenv("EVENT_FUSION_VETO_ENFORCE", "1")
+    legacy_dir = tmp_path / "legacy"
+    fusion_dir = tmp_path / "fusion"
+    legacy_dir.mkdir()
+    fusion_dir.mkdir()
+    monkeypatch.setattr(event_veto, "DEFAULT_STATE_PATH", _state(legacy_dir))
+    monkeypatch.setattr(event_fusion_veto, "DEFAULT_STATE_PATH", _state(fusion_dir))
+
+    legacy = EventOpeningVetoGate().evaluate(_intent(), {})
+    fusion = EventFusionVetoGate().evaluate(_intent(), {})
+
+    assert legacy.decision == "deny" and legacy.reason_code == "EVENT_VETO_29"
+    assert fusion.decision == "deny" and fusion.reason_code == "EVENT_FUSION_VETO_29"
+
+
 def test_default_gates_registers_fusion_gate():
     from order_gates import default_gates
 

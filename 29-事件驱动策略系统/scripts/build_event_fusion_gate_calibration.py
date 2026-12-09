@@ -50,6 +50,7 @@ def _samples_from_cases(cases: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if isinstance(prediction, dict) and isinstance(prediction.get("direction_prob"), dict):
             samples.append(
                 {
+                    "phase": case.get("phase") or "pre",
                     "event_type": case.get("event_type"),
                     "bucket": case.get("bucket"),
                     "prediction": prediction,
@@ -62,6 +63,7 @@ def _samples_from_cases(cases: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for record in walk_forward_predictions(missing, eval_plan=CALIBRATION_PLAN):
             samples.append(
                 {
+                    "phase": "pre",
                     "event_type": record.get("event_type"),
                     "bucket": record.get("bucket"),
                     "prediction": {

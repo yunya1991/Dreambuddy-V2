@@ -64,6 +64,20 @@ def test_fit_groups_by_event_and_bucket_with_smoothed_hit_rate():
     assert group["sufficient"] is True
 
 
+def test_fit_separates_pre_and_post_groups():
+    from event_driven import fusion_gate_calibration as calib
+
+    pre = [{**_sample(), "phase": "pre"} for _ in range(50)]
+    post = [{**_sample(car=-0.02), "phase": "post"} for _ in range(50)]
+
+    payload = calib.fit(pre + post, min_group_n=50)
+
+    assert payload["phases"] == ["post", "pre"]
+    by_phase = {group["phase"]: group for group in payload["groups"]}
+    assert by_phase["pre"]["hit_rate"] == pytest.approx((50 + 1) / (50 + 2))
+    assert by_phase["post"]["hits"] == 0
+
+
 def test_direction_label_respects_neutral_band():
     from event_driven import fusion_gate_calibration as calib
 

@@ -101,6 +101,55 @@ def test_collect_aggregates_rejections_targets_and_post_hoc_returns(tmp_path):
     assert report["post_hoc"][0]["blocked_side_profitable"] is True
 
 
+def test_collect_attributes_layers_by_phase_and_reads_promotion_verdict(tmp_path):
+    mod = _load()
+    runtime = tmp_path / "repo/29-事件驱动策略系统/runtime"
+    row = _audit("2026-12-09T05:00:00+00:00", projected=1, reasons=[], directions=["long"])
+    row["layers"] = {
+        "enabled": True,
+        "rejected": {"t9": "strength_below_threshold"},
+        "decisions": [
+            {
+                "forecast_id": "t0",
+                "phase": "pre",
+                "decision": "veto",
+                "quality": {"grade": "degraded"},
+                "semantic_check": "pass",
+            },
+            {
+                "forecast_id": "t1",
+                "phase": "post",
+                "decision": "pass",
+                "quality": {"grade": "ok"},
+                "semantic_check": "fail",
+            },
+        ],
+    }
+    _write_jsonl(runtime / "event_fusion_gate_audit.jsonl", [row])
+    (runtime / "event_fusion_promotion_verdict.json").write_text(
+        json.dumps(
+            {
+                "verdict": "BLOCKED",
+                "reasons": ["post_insufficient_aligned_samples:0<100"],
+                "phases": {"pre": {"n": 0, "metric": None}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    report = mod.collect(tmp_path / "repo", "2026-12-09")
+
+    assert report["phase_decisions"]["pre"] == {"veto": 1}
+    assert report["phase_decisions"]["post"] == {"pass": 1}
+    assert report["layer_reasons"] == {"strength_below_threshold": 1}
+    assert report["quality"]["pm_degraded"] == 1
+    assert report["quality"]["semantic_fail"] == 1
+    assert report["promotion"]["verdict"] == "BLOCKED"
+    markdown = mod.render_markdown(report)
+    assert "分段归因" in markdown
+    assert "准入进度" in markdown
+
+
 def test_systemd_units_are_daily_and_pushing():
     root = Path(__file__).resolve().parents[2]
     service = (root / "deploy/systemd/dreambuddy-fusion-review.service").read_text(encoding="utf-8")
