@@ -1,0 +1,15 @@
+[Unit]
+Description=Dreambuddy daily OHLC backfill + factor panel export
+After=local-fs.target dal-backup.service
+Wants=dal-backup.service
+
+[Service]
+Type=oneshot
+User=luke
+Group=luke
+Environment="HOME=/home/luke"
+Environment="REPO_DIR=/home/luke/dreambuddy"
+ExecStart=/bin/bash /home/luke/dreambuddy/deploy/ops/run-daily-ohlc-backfill.sh
+TimeoutStartSec=1800
+StandardOutput=append:/home/luke/logs/redundant/daily-ohlc-backfill.log
+StandardError=append:/home/luke/logs/redundant/daily-ohlc-backfill.err.log

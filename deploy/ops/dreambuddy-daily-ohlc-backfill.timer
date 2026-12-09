@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily OHLC backfill at 04:40 (after dal-backup)
+
+[Timer]
+OnCalendar=*-*-* 04:40:00
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target
