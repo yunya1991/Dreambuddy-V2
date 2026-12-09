@@ -360,3 +360,9 @@ scheduler_data/
 
 # 29 历史案例库：外部源响应缓存（可重抓，不入库）
 29-事件驱动策略系统/runtime/cache/
+
+# 29 运行期产物（nightly/gate 生成，属生产状态，禁止入库与 stash -u 搬运）
+29-事件驱动策略系统/runtime/
+
+# 34 前端训练 worker 运行期快照（可重建）
+34-前端应用训练系统/.worker_launcher/
