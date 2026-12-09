@@ -30,6 +30,8 @@ def test_precious_metal_mapping_and_stale_guard():
 
     assert builder.BUCKET_SOURCES["precious_metal"] == ("XAU", "close_usd")
     assert "precious_metal" not in builder.SKIPPED_BUCKETS
+    assert builder.STRICT_FRESHNESS_BUCKETS == {"precious_metal"}
+    assert "crypto_l3l4" not in builder.STRICT_FRESHNESS_BUCKETS
 
     ref = datetime(2026, 12, 9, tzinfo=UTC)
     assert builder.price_stale_days("2026-12-08T00:00:00+00:00", ref) == 1

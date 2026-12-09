@@ -57,6 +57,8 @@ SKIPPED_BUCKETS = {
 
 # 价格源新鲜度上限：超过则该桶跳过（计 stale_source），避免用陈旧特征
 MAX_PRICE_STALENESS_DAYS = 7
+# 仅对新增桶启用严格新鲜度校验，避免改变既有桶的当前行为
+STRICT_FRESHNESS_BUCKETS = {"precious_metal"}
 
 
 def price_stale_days(features_as_of: Any, ref: datetime) -> int | None:

@@ -113,7 +113,11 @@ def make_targets(
                 skipped[f"{bucket}:no_data"] += 1
                 continue
             stale = builder.price_stale_days(snap.get("features_as_of"), as_of)
-            if stale is not None and stale > builder.MAX_PRICE_STALENESS_DAYS:
+            if (
+                bucket in builder.STRICT_FRESHNESS_BUCKETS
+                and stale is not None
+                and stale > builder.MAX_PRICE_STALENESS_DAYS
+            ):
                 skipped[f"{bucket}:stale_source"] += 1
                 continue
             features = dict(snap["features"])
