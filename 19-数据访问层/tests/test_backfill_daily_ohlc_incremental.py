@@ -134,6 +134,25 @@ def test_fetch_failure_is_fail_open(tmp_path, monkeypatch):
     assert "network down" in report["symbols"][0]["error"]
 
 
+def test_apply_reuses_existing_backup(tmp_path, monkeypatch):
+    db = _make_db(tmp_path, last_day=10 * DAY)
+    reusable = tmp_path / "existing-backup.db"
+    reusable.write_bytes(b"backup-placeholder")
+    monkeypatch.setattr(
+        mod,
+        "fetch_daily",
+        lambda symbol, days=120, source=None: {
+            "bars": [_bar(11 * DAY, 110)],
+            "n_bars": 1,
+            "source": "binance",
+        },
+    )
+    report = mod.run(db, ["BTC/USDT"], days=30, apply=True, backup_file=reusable)
+
+    assert report["backup"] == str(reusable)
+    assert _count(db) == 2
+
+
 def test_missing_db_raises(tmp_path):
     with pytest.raises(FileNotFoundError):
         mod.run(tmp_path / "absent.db", ["BTC/USDT"], apply=False)

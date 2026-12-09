@@ -25,6 +25,7 @@ import argparse
 import json
 import sqlite3
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
@@ -124,6 +125,7 @@ def run(
     days: int = 120,
     source: str = "binance",
     apply: bool = False,
+    backup_file: Path | None = None,
 ) -> dict:
     """拉取并（可选）写入增量日线；FAIL-OPEN，单 symbol 失败不阻塞其他。"""
     if not db_path.exists():
@@ -173,19 +175,50 @@ def run(
         stats["symbols"] = [item for item, _ in plans]
         return stats
 
-    backup_path = backup_db(db_path)
+    if backup_file is not None:
+        if not backup_file.exists() or backup_file.stat().st_size == 0:
+            raise FileNotFoundError(f"复用备份不存在或为空: {backup_file}")
+        backup_path = backup_file
+    else:
+        backup_path = backup_db(db_path)
     stats["backup"] = str(backup_path)
-    conn = sqlite3.connect(str(db_path))
-    try:
-        for item, rows in plans:
-            if rows:
-                conn.executemany(INSERT_SQL, rows)
-                append_vintages(conn, rows)
-            stats["symbols"].append(item)
-        conn.commit()
-    finally:
-        conn.close()
+    _write_with_retry(db_path, plans, stats["symbols"])
+    stats["lock_retries"] = _LAST_RETRIES
     return stats
+
+
+_LAST_RETRIES = 0
+
+
+def _write_with_retry(
+    db_path: Path,
+    plans: list[tuple[dict, list[tuple]]],
+    symbol_stats: list[dict],
+    *,
+    attempts: int = 5,
+    base_sleep: float = 3.0,
+) -> None:
+    """写入增量行；云端常驻采集会持有写锁，用 busy_timeout + 指数退避重试。"""
+    global _LAST_RETRIES
+    _LAST_RETRIES = 0
+    for attempt in range(attempts):
+        conn = sqlite3.connect(str(db_path), timeout=30.0)
+        try:
+            conn.execute("PRAGMA busy_timeout=30000")
+            with conn:
+                for _, rows in plans:
+                    if rows:
+                        conn.executemany(INSERT_SQL, rows)
+                        append_vintages(conn, rows)
+            symbol_stats.extend(item for item, _ in plans)
+            return
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc).lower() or attempt == attempts - 1:
+                raise
+            _LAST_RETRIES = attempt + 1
+            time.sleep(base_sleep * (attempt + 1))
+        finally:
+            conn.close()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -195,6 +228,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--days", type=int, default=120, help="单次拉取回溯天数（覆盖断点即可）")
     parser.add_argument("--source", default="binance", choices=("binance", "okx"))
     parser.add_argument("--apply", action="store_true", help="备份并实际写库（默认 dry-run）")
+    parser.add_argument(
+        "--backup-file",
+        default="",
+        help="复用已存在的整库备份（本次写入前库未变更时可用，避免重复 19G 备份）",
+    )
     args = parser.parse_args(argv)
 
     symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
@@ -204,6 +242,7 @@ def main(argv: list[str] | None = None) -> int:
         days=args.days,
         source=args.source,
         apply=args.apply,
+        backup_file=Path(args.backup_file) if args.backup_file else None,
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
