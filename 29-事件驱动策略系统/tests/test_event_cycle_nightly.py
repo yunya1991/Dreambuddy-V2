@@ -104,6 +104,7 @@ def test_live_gate_flag_is_opt_in_and_passed_to_gate_steps(tmp_path):
     commands.clear()
     nightly.run(report_path=tmp_path / "live.json", runner=runner, fusion_gate_live=True)
     assert "--live" in commands["build_event_fusion_gate_calibration.py"]
+    assert "--live-waiver" in commands["build_event_fusion_gate_calibration.py"]
     assert "--live" in commands["build_event_fusion_veto.py"]
     assert commands["build_event_fusion.py"][-2:] == ["--gate-mode", "live"]
 

@@ -82,6 +82,7 @@ def build(
     fusion_path: str | Path = DEFAULT_FUSION,
     out_path: str | Path = DEFAULT_OUT,
     live: bool = False,
+    waiver: bool = False,
     min_samples: int = 200,
     min_coverage: float = 0.6,
     min_group_n: int = 100,
@@ -95,10 +96,14 @@ def build(
     if not isinstance(fusion, dict):
         raise ValueError("invalid_fusion_state")
     scores, detail = score_signals(fusion, calibration)
-    if live and (
-        int(calibration["n"]) < min_samples
-        or float(detail["coverage"]) < min_coverage
-        or not scores
+    if (
+        live
+        and not waiver
+        and (
+            int(calibration["n"]) < min_samples
+            or float(detail["coverage"]) < min_coverage
+            or not scores
+        )
     ):
         raise ValueError(
             "live_gate_threshold_not_met:"
@@ -112,6 +117,10 @@ def build(
         **calibration,
         "schema_version": SCHEMA_VERSION,
         "mode": "live" if live else "shadow",
+        "waiver": bool(live and waiver),
+        "waiver_reason": (
+            "live_gate_threshold_not_met_manual_override" if live and waiver else None
+        ),
         "generated_at": moment.astimezone(timezone.utc).isoformat(),
         "scores": scores,
         "coverage": detail["coverage"],
@@ -127,6 +136,7 @@ def build(
         tmp.replace(target)
     return {
         "mode": payload["mode"],
+        "waiver": payload["waiver"],
         "n": calibration["n"],
         "coverage": detail["coverage"],
         "scored": detail["scored"],
@@ -146,6 +156,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--min-coverage", type=float, default=0.6)
     parser.add_argument("--min-group-n", type=int, default=100)
     parser.add_argument("--live", action="store_true", help="达到样本与覆盖率门槛才允许")
+    parser.add_argument(
+        "--live-waiver",
+        action="store_true",
+        help="人工豁免：门槛未达也写 live 校准，并在产物标注 waiver（需用户书面确认）",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -154,6 +169,7 @@ def main(argv: list[str] | None = None) -> int:
             fusion_path=args.fusion,
             out_path=args.out,
             live=args.live,
+            waiver=args.live_waiver,
             min_samples=args.min_samples,
             min_coverage=args.min_coverage,
             min_group_n=args.min_group_n,

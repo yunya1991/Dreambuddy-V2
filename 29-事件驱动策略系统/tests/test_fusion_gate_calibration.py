@@ -132,6 +132,26 @@ def test_live_mode_requires_min_samples_and_coverage(tmp_path):
     assert not out.exists()
 
 
+def test_live_waiver_overrides_threshold_and_marks_output(tmp_path):
+    mod = _load_script()
+    cases = tmp_path / "cases.jsonl"
+    cases.write_text(
+        "\n".join(json.dumps(row) for row in _samples(hits=5, misses=0)) + "\n",
+        encoding="utf-8",
+    )
+    fusion = tmp_path / "fusion.json"
+    fusion.write_text(json.dumps({"signals": [_signal()]}), encoding="utf-8")
+    out = tmp_path / "calibration.json"
+
+    result = mod.build(cases_path=cases, fusion_path=fusion, out_path=out, live=True, waiver=True)
+
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert result["waiver"] is True
+    assert payload["mode"] == "live"
+    assert payload["waiver"] is True
+    assert payload["waiver_reason"] == "live_gate_threshold_not_met_manual_override"
+
+
 def test_build_falls_back_to_walk_forward_when_case_has_no_prediction(tmp_path, monkeypatch):
     mod = _load_script()
     cases = tmp_path / "cases.jsonl"

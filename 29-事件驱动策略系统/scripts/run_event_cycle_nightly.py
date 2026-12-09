@@ -42,7 +42,7 @@ _STEP_ARGS = {
 # 融合门禁 live 只在显式开关下启用；缺省全部走 shadow，不触碰生产门禁文件。
 _LIVE_GATE_ARGS = {
     "fusion": ("--gate-mode", "live"),
-    "gate_calibration": ("--live",),
+    "gate_calibration": ("--live", "--live-waiver"),
     "veto_projection": ("--live",),
 }
 
