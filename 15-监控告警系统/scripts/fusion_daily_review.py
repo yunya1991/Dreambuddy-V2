@@ -96,6 +96,28 @@ def collect(repo: Path, report_date: str) -> dict[str, Any]:
                 if target.get("direction"):
                     side_counts[str(target["direction"])] += 1
 
+    phase_decisions: dict[str, Counter[str]] = {}
+    layer_reasons: Counter[str] = Counter()
+    pm_degraded = 0
+    semantic_fail = 0
+    for row in audits:
+        layers = row.get("layers") if isinstance(row.get("layers"), dict) else {}
+        for decision in layers.get("decisions") or []:
+            if not isinstance(decision, dict):
+                continue
+            phase = str(decision.get("phase") or "unknown")
+            phase_decisions.setdefault(phase, Counter())[str(decision.get("decision"))] += 1
+            quality = decision.get("quality") if isinstance(decision.get("quality"), dict) else {}
+            if quality.get("grade") == "degraded":
+                pm_degraded += 1
+            if decision.get("semantic_check") == "fail":
+                semantic_fail += 1
+        for reason in (layers.get("rejected") or {}).values():
+            if reason:
+                layer_reasons[str(reason)] += 1
+
+    promotion = _load_json(runtime / "event_fusion_promotion_verdict.json")
+
     car_by_case = {}
     for case in cases:
         outcome = case.get("outcome") if isinstance(case.get("outcome"), dict) else {}
@@ -127,6 +149,42 @@ def collect(repo: Path, report_date: str) -> dict[str, Any]:
         )
 
     scored = calibration.get("scores") if isinstance(calibration.get("scores"), dict) else {}
+
+    health = _load_json(runtime / "event_cycle_health.json")
+    consistency = _load_json(runtime / "event_fusion_consistency.json")
+    history_rows: list[dict[str, Any]] = []
+    history_dir = runtime / "event_history"
+    if history_dir.is_dir():
+        for path in sorted(history_dir.glob("*.jsonl")):
+            history_rows.extend(_load_jsonl(path))
+    latest_history: dict[str, dict[str, Any]] = {}
+    for row in history_rows:
+        event_id = str(row.get("event_id") or "")
+        if not event_id:
+            continue
+        previous = latest_history.get(event_id)
+        if previous is None or str(row.get("as_of_date") or "") >= str(
+            previous.get("as_of_date") or ""
+        ):
+            latest_history[event_id] = row
+    matured_history = sum(1 for row in latest_history.values() if row.get("status") == "matured")
+
+    buckets: Counter[str] = Counter()
+    combos = set()
+    matured_combos = set()
+    matured_cases = 0
+    new_cases = 0
+    for case in cases:
+        bucket = str(case.get("bucket") or "")
+        buckets[bucket] += 1
+        combo = f"{case.get('event_type')}::{bucket}"
+        combos.add(combo)
+        if (case.get("outcome") or {}).get("label"):
+            matured_cases += 1
+            matured_combos.add(combo)
+        if str(case.get("release_at") or "")[:10] == report_date:
+            new_cases += 1
+
     return {
         "availability": "ok" if audits else "none",
         "report_date": report_date,
@@ -137,11 +195,56 @@ def collect(repo: Path, report_date: str) -> dict[str, Any]:
         "rejection_reasons": dict(sorted(reason_counts.items())),
         "blocked_sides": dict(sorted(side_counts.items())),
         "post_hoc": post_hoc,
+        "phase_decisions": {
+            phase: dict(counter) for phase, counter in sorted(phase_decisions.items())
+        },
+        "layer_reasons": dict(sorted(layer_reasons.items())),
+        "quality": {"pm_degraded": pm_degraded, "semantic_fail": semantic_fail},
+        "promotion": {
+            "verdict": promotion.get("verdict"),
+            "reasons": promotion.get("reasons") or [],
+            "phases": promotion.get("phases") or {},
+        },
         "calibration": {
             "mode": calibration.get("mode"),
             "n": calibration.get("n"),
             "coverage": calibration.get("coverage"),
             "scored": len(scored),
+        },
+        "health": {
+            "ok": health.get("ok"),
+            "as_of": health.get("as_of"),
+            "nodes": health.get("nodes") or [],
+            "anomalies": health.get("anomalies") or [],
+        },
+        "consistency": {
+            "conflict": consistency.get("conflict"),
+            "summary": consistency.get("summary") or {},
+            "fomc_window": consistency.get("fomc_window") or {},
+            "buckets": consistency.get("buckets") or [],
+        },
+        "history": {
+            "rows": len(history_rows),
+            "events": len(latest_history),
+            "matured": matured_history,
+            "pending": len(latest_history) - matured_history,
+            "new_today": sum(
+                1 for row in history_rows if str(row.get("as_of_date") or "") == report_date
+            ),
+            "months": sorted(
+                {
+                    str(row.get("as_of_date") or "")[:7]
+                    for row in history_rows
+                    if row.get("as_of_date")
+                }
+            ),
+        },
+        "case_cycle": {
+            "cases": len(cases),
+            "matured": matured_cases,
+            "new_today": new_cases,
+            "buckets": dict(sorted(buckets.items())),
+            "gaps": sorted(combos - matured_combos),
         },
     }
 
@@ -159,6 +262,84 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- 校准：mode={calibration.get('mode')} n={calibration.get('n')} "
         f"coverage={calibration.get('coverage')} scored={calibration.get('scored')}"
     )
+    lines += ["", "## 分段归因", ""]
+    phases = report.get("phase_decisions") or {}
+    if phases:
+        for phase, counts in phases.items():
+            detail = " / ".join(f"{name}={value}" for name, value in counts.items())
+            lines.append(f"- {phase}: {detail}")
+    else:
+        lines.append("- 无分层判定记录")
+    quality = report.get("quality") or {}
+    lines.append(
+        f"- PM 降级：{quality.get('pm_degraded', 0)}，语义不符：{quality.get('semantic_fail', 0)}"
+    )
+    layer_reasons = report.get("layer_reasons") or {}
+    if layer_reasons:
+        lines.append("- 分层放行原因：" + "；".join(f"{k}={v}" for k, v in layer_reasons.items()))
+
+    promotion = report.get("promotion") or {}
+    lines += ["", "## 准入进度", ""]
+    lines.append(f"- 结论：{promotion.get('verdict') or '未生成'}")
+    for reason in promotion.get("reasons") or []:
+        lines.append(f"- 阻塞：{reason}")
+    for phase, block in (promotion.get("phases") or {}).items():
+        metric = (block or {}).get("metric") or {}
+        lines.append(
+            f"- {phase}: n={block.get('n')} mean={metric.get('mean')} ci_low={metric.get('ci_low')}"
+        )
+
+    lines += ["", "## 节点健康", ""]
+    health = report.get("health") or {}
+    nodes = health.get("nodes") or []
+    if nodes:
+        lines.append(f"- 总体：{'ok' if health.get('ok') else 'degraded'}")
+        for node in nodes:
+            lines.append(
+                f"- {node.get('name')}: {node.get('status')} (exit={node.get('exit_code')})"
+            )
+    else:
+        lines.append("- 无健康快照")
+    for anomaly in health.get("anomalies") or []:
+        lines.append(f"- [{anomaly.get('code')}] {anomaly.get('detail')}")
+
+    lines += ["", "## 旧新一致性", ""]
+    consistency = report.get("consistency") or {}
+    summary = consistency.get("summary") or {}
+    lines.append(
+        f"- 冲突：{'是' if consistency.get('conflict') else '否'}"
+        f"｜桶={summary.get('buckets', 0)}｜一致={summary.get('consistent', 0)}"
+        f"｜仅旧={summary.get('old_only', 0)}｜仅新={summary.get('fusion_only', 0)}"
+    )
+    window = consistency.get("fomc_window") or {}
+    if window.get("active"):
+        lines.append(f"- 议息窗口：{str(window.get('release_at'))[:10]}（{window.get('days')} 天）")
+    for row in (consistency.get("buckets") or [])[:8]:
+        lines.append(
+            f"- {row.get('bucket')}: old={'/'.join(row.get('old_blocked') or []) or '无'}"
+            f" fusion={row.get('fusion_signal') or '无'}"
+            f" target={row.get('fusion_target') or '无'} → {row.get('verdict')}"
+        )
+
+    lines += ["", "## 事件历史", ""]
+    history = report.get("history") or {}
+    months = history.get("months") or []
+    span = months[0] if len(months) == 1 else (f"{months[0]}~{months[-1]}" if months else "无")
+    lines.append(
+        f"- 台账行={history.get('rows')}｜事件={history.get('events')}｜已成熟={history.get('matured')}"
+        f"｜待成熟={history.get('pending')}｜今日新增={history.get('new_today')}"
+        f"｜月份={len(months)}（{span}）"
+    )
+
+    lines += ["", "## 案例库循环", ""]
+    cycle = report.get("case_cycle") or {}
+    lines.append(
+        f"- 案例={cycle.get('cases')}｜已成熟={cycle.get('matured')}｜今日新增={cycle.get('new_today')}"
+        f"｜覆盖桶={len(cycle.get('buckets') or {})}"
+    )
+    gaps = cycle.get("gaps") or []
+    lines.append(f"- 覆盖缺口：{len(gaps)} 个" + (f"（{', '.join(gaps[:5])}）" if gaps else ""))
+
     lines += ["", "## 拒绝原因", ""]
     reasons = report.get("rejection_reasons") or {}
     if reasons:

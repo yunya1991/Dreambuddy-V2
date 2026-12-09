@@ -14,6 +14,7 @@ from typing import Any
 BASE_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE_DIR))
 
+from event_driven.fusion_gate_engine import evaluate_signals  # noqa: E402
 from event_driven.fusion_veto_projection import project_veto_state  # noqa: E402
 
 DEFAULT_FUSION = BASE_DIR / "runtime" / "event_fusion_state.json"
@@ -68,6 +69,7 @@ def build(
     audit_path: str | Path | None = DEFAULT_AUDIT,
     now: datetime | None = None,
     live: bool = False,
+    enforce_layers: bool = False,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     fusion = _load(fusion_path)
@@ -87,10 +89,25 @@ def build(
         target_path = Path(out_path)
     else:
         target_path = DEFAULT_LIVE_OUT if live else DEFAULT_SHADOW_OUT
+    moment = now or datetime.now(timezone.utc)
+    layers: dict[str, Any] | None = None
+    if enforce_layers:
+        layers = evaluate_signals(fusion, scores, now=moment)
+        approved = layers["approved"]
+        fusion = {
+            **fusion,
+            "signals": [
+                signal
+                for signal in fusion.get("signals") or []
+                if str((signal.get("payload") or {}).get("forecast_id") or signal.get("signal_id"))
+                in approved
+            ],
+        }
+        scores = approved
     payload = project_veto_state(
         fusion,
         scores,
-        now=now or datetime.now(timezone.utc),
+        now=moment,
         mode=mode,
     )
     if not dry_run:
@@ -111,6 +128,11 @@ def build(
                     "calibration_n": calibration.get("n"),
                     "coverage": calibration.get("coverage"),
                     "output": str(target_path),
+                    "layers": {
+                        "enabled": bool(enforce_layers),
+                        "rejected": (layers or {}).get("rejected", {}),
+                        "decisions": (layers or {}).get("decisions", []),
+                    },
                 },
             )
     return {
@@ -119,6 +141,7 @@ def build(
         "rejections": payload["rejections"],
         "out": str(target_path),
         "audit": str(audit_path) if (audit_path and not dry_run) else None,
+        "layers": (layers or {}).get("rejected") if enforce_layers else None,
         "written": not dry_run,
     }
 
@@ -133,6 +156,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--live", action="store_true", help="需 live 校准文件，默认写 live 门禁文件"
     )
+    parser.add_argument(
+        "--enforce-layers",
+        action="store_true",
+        help="启用 phase/质量/语义/强度分层判定后再投影（默认关闭）",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -142,6 +170,7 @@ def main(argv: list[str] | None = None) -> int:
             out_path=args.out,
             audit_path=None if args.no_audit else args.audit,
             live=args.live,
+            enforce_layers=args.enforce_layers,
             dry_run=args.dry_run,
         )
     except (OSError, ValueError) as exc:

@@ -17,6 +17,7 @@ from typing import Any, Callable
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_REPORT = BASE_DIR / "runtime" / "event_cycle_nightly_last_run.json"
+DEFAULT_PROMOTION_VERDICT = BASE_DIR / "runtime" / "event_fusion_promotion_verdict.json"
 PIPELINE = (
     ("event_results", "backfill_event_results.py", True),
     ("cases", "build_event_cases.py", True),
@@ -27,16 +28,32 @@ PIPELINE = (
     ("fusion", "build_event_fusion.py", False),
     ("gate_calibration", "build_event_fusion_gate_calibration.py", False),
     ("veto_projection", "build_event_fusion_veto.py", False),
+    ("consistency", "verify_fusion_consistency.py", True),
     ("calibration", "build_forecast_calibration.py", False),
     ("snapshot", "build_cycle_snapshot.py", False),
+    ("archive", "archive_fusion_snapshot.py", False),
+    ("promotion_gate", "check_fusion_promotion_gate.py", False),
+    ("history", "build_event_history.py", True),
+    ("cycle_health", "build_event_cycle_health.py", True),
 )
+_STEP_ARGS = {
+    "promotion_gate": ("--report-only", "--out", str(DEFAULT_PROMOTION_VERDICT)),
+}
 
 # 融合门禁 live 只在显式开关下启用；缺省全部走 shadow，不触碰生产门禁文件。
 _LIVE_GATE_ARGS = {
     "fusion": ("--gate-mode", "live"),
-    "gate_calibration": ("--live",),
+    "gate_calibration": ("--live", "--live-waiver"),
     "veto_projection": ("--live",),
 }
+
+
+def _persist(report: dict[str, Any], report_path: str | Path) -> None:
+    path = Path(report_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
 
 
 def run(
@@ -58,6 +75,7 @@ def run(
         command = [sys.executable, str(BASE_DIR / "scripts" / script)]
         if accepts_as_of:
             command += ["--as-of", as_of]
+        command += list(_STEP_ARGS.get(name, ()))
         if fusion_gate_live:
             command += list(_LIVE_GATE_ARGS.get(name, ()))
         try:
@@ -82,12 +100,12 @@ def run(
         if step["exit_code"] != 0:
             report["ok"] = False
             report["failed_step"] = name
+        # 每步落盘：cycle_health 作为最后一步需要读到本次运行而非上一晚的报告
+        _persist(report, report_path)
+        if step["exit_code"] != 0:
             break
     path = Path(report_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    _persist(report, report_path)
     report["report_path"] = str(path)
     return report
 

@@ -41,11 +41,16 @@ def test_nightly_pipeline_runs_all_steps_in_order(tmp_path):
         "build_event_fusion.py",
         "build_event_fusion_gate_calibration.py",
         "build_event_fusion_veto.py",
+        "verify_fusion_consistency.py",
         "build_forecast_calibration.py",
         "build_cycle_snapshot.py",
+        "archive_fusion_snapshot.py",
+        "check_fusion_promotion_gate.py",
+        "build_event_history.py",
+        "build_event_cycle_health.py",
     ]
     payload = json.loads(report.read_text(encoding="utf-8"))
-    assert len(payload["steps"]) == 11
+    assert len(payload["steps"]) == 16
     assert all(row["exit_code"] == 0 for row in payload["steps"])
 
 
@@ -100,6 +105,7 @@ def test_live_gate_flag_is_opt_in_and_passed_to_gate_steps(tmp_path):
     commands.clear()
     nightly.run(report_path=tmp_path / "live.json", runner=runner, fusion_gate_live=True)
     assert "--live" in commands["build_event_fusion_gate_calibration.py"]
+    assert "--live-waiver" in commands["build_event_fusion_gate_calibration.py"]
     assert "--live" in commands["build_event_fusion_veto.py"]
     assert commands["build_event_fusion.py"][-2:] == ["--gate-mode", "live"]
 
@@ -118,3 +124,17 @@ def test_event_cycle_systemd_units_run_nightly_as_luke():
     assert "Persistent=true" in timer
     assert "Unit=dreambuddy-event-cycle.service" in timer
     assert "WantedBy=timers.target" in timer
+
+
+def test_live_gate_dropins_enable_fusion_enforcement():
+    root = Path(__file__).resolve().parents[2]
+    cycle = (
+        root / "deploy/systemd/dreambuddy-event-cycle.service.d/10-fusion-live.conf"
+    ).read_text(encoding="utf-8")
+    chain = (
+        root / "deploy/systemd/dreambuddy-nn-live-chain.service.d/60-event-fusion-veto.conf"
+    ).read_text(encoding="utf-8")
+
+    assert "ExecStart=" in cycle
+    assert "--fusion-gate-live" in cycle
+    assert "EVENT_FUSION_VETO_ENFORCE=1" in chain

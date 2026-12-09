@@ -215,6 +215,51 @@ def test_cli_build_defaults_to_shadow_and_preserves_existing_veto_bytes(tmp_path
     assert hashlib.sha256(existing.read_bytes()).hexdigest() == before
 
 
+def test_enforce_layers_drops_signals_without_pm_quality(tmp_path):
+    module = _script()
+    signal = _signal()
+    signal["payload"].update(
+        {
+            "gate_mode": "live",
+            "shadow": True,
+            "phase": "pre",
+            "release_at": (NOW + timedelta(hours=2)).isoformat(),
+            "event_type": "fomc",
+            "evidence": {},
+        }
+    )
+    fusion = tmp_path / "fusion.json"
+    fusion.write_text(json.dumps(_state([signal], gate_mode="live")), encoding="utf-8")
+    calibration = tmp_path / "calibration.json"
+    calibration.write_text(
+        json.dumps(
+            {
+                "schema_version": "event_fusion_gate_calibration.v1",
+                "mode": "live",
+                "n": 300,
+                "scores": {"ef-1": 0.9},
+            }
+        ),
+        encoding="utf-8",
+    )
+    out = tmp_path / "event_fusion_veto_state.json"
+    audit = tmp_path / "audit.jsonl"
+
+    result = module.build(
+        fusion_path=fusion,
+        calibration_path=calibration,
+        out_path=out,
+        audit_path=audit,
+        live=True,
+        enforce_layers=True,
+        now=NOW,
+    )
+
+    assert result["counts"]["projected"] == 0
+    assert result["layers"] == {"ef-1": "pm_quality_degraded"}
+    assert json.loads(out.read_text(encoding="utf-8"))["targets"] == []
+
+
 def test_live_default_output_is_dedicated_fusion_state_file():
     module = _script()
 

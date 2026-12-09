@@ -64,6 +64,20 @@ def test_fit_groups_by_event_and_bucket_with_smoothed_hit_rate():
     assert group["sufficient"] is True
 
 
+def test_fit_separates_pre_and_post_groups():
+    from event_driven import fusion_gate_calibration as calib
+
+    pre = [{**_sample(), "phase": "pre"} for _ in range(50)]
+    post = [{**_sample(car=-0.02), "phase": "post"} for _ in range(50)]
+
+    payload = calib.fit(pre + post, min_group_n=50)
+
+    assert payload["phases"] == ["post", "pre"]
+    by_phase = {group["phase"]: group for group in payload["groups"]}
+    assert by_phase["pre"]["hit_rate"] == pytest.approx((50 + 1) / (50 + 2))
+    assert by_phase["post"]["hits"] == 0
+
+
 def test_direction_label_respects_neutral_band():
     from event_driven import fusion_gate_calibration as calib
 
@@ -116,6 +130,26 @@ def test_live_mode_requires_min_samples_and_coverage(tmp_path):
     with pytest.raises(ValueError, match="live_gate_threshold_not_met"):
         mod.build(cases_path=cases, fusion_path=fusion, out_path=out, live=True)
     assert not out.exists()
+
+
+def test_live_waiver_overrides_threshold_and_marks_output(tmp_path):
+    mod = _load_script()
+    cases = tmp_path / "cases.jsonl"
+    cases.write_text(
+        "\n".join(json.dumps(row) for row in _samples(hits=5, misses=0)) + "\n",
+        encoding="utf-8",
+    )
+    fusion = tmp_path / "fusion.json"
+    fusion.write_text(json.dumps({"signals": [_signal()]}), encoding="utf-8")
+    out = tmp_path / "calibration.json"
+
+    result = mod.build(cases_path=cases, fusion_path=fusion, out_path=out, live=True, waiver=True)
+
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert result["waiver"] is True
+    assert payload["mode"] == "live"
+    assert payload["waiver"] is True
+    assert payload["waiver_reason"] == "live_gate_threshold_not_met_manual_override"
 
 
 def test_build_falls_back_to_walk_forward_when_case_has_no_prediction(tmp_path, monkeypatch):

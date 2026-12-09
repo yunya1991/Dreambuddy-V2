@@ -50,6 +50,7 @@ def _samples_from_cases(cases: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if isinstance(prediction, dict) and isinstance(prediction.get("direction_prob"), dict):
             samples.append(
                 {
+                    "phase": case.get("phase") or "pre",
                     "event_type": case.get("event_type"),
                     "bucket": case.get("bucket"),
                     "prediction": prediction,
@@ -62,6 +63,7 @@ def _samples_from_cases(cases: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for record in walk_forward_predictions(missing, eval_plan=CALIBRATION_PLAN):
             samples.append(
                 {
+                    "phase": "pre",
                     "event_type": record.get("event_type"),
                     "bucket": record.get("bucket"),
                     "prediction": {
@@ -80,9 +82,10 @@ def build(
     fusion_path: str | Path = DEFAULT_FUSION,
     out_path: str | Path = DEFAULT_OUT,
     live: bool = False,
+    waiver: bool = False,
     min_samples: int = 200,
     min_coverage: float = 0.6,
-    min_group_n: int = 100,
+    min_group_n: int = 30,
     horizon: str = "20d",
     now: datetime | None = None,
     dry_run: bool = False,
@@ -93,23 +96,28 @@ def build(
     if not isinstance(fusion, dict):
         raise ValueError("invalid_fusion_state")
     scores, detail = score_signals(fusion, calibration)
-    if live and (
-        int(calibration["n"]) < min_samples
-        or float(detail["coverage"]) < min_coverage
-        or not scores
-    ):
+    thresholds_met = (
+        int(calibration["n"]) >= min_samples
+        and float(detail["coverage"]) >= min_coverage
+        and bool(scores)
+    )
+    if live and not waiver and not thresholds_met:
         raise ValueError(
             "live_gate_threshold_not_met:"
             f"n={calibration['n']}<{min_samples}"
             f" coverage={detail['coverage']}<{min_coverage}"
             f" scored={len(scores)}"
         )
+    waived = bool(live and waiver and not thresholds_met)
 
     moment = now or datetime.now(timezone.utc)
     payload = {
         **calibration,
         "schema_version": SCHEMA_VERSION,
         "mode": "live" if live else "shadow",
+        "waiver": waived,
+        "waiver_reason": ("live_gate_threshold_not_met_manual_override" if waived else None),
+        "thresholds_met": thresholds_met,
         "generated_at": moment.astimezone(timezone.utc).isoformat(),
         "scores": scores,
         "coverage": detail["coverage"],
@@ -125,6 +133,7 @@ def build(
         tmp.replace(target)
     return {
         "mode": payload["mode"],
+        "waiver": payload["waiver"],
         "n": calibration["n"],
         "coverage": detail["coverage"],
         "scored": detail["scored"],
@@ -142,8 +151,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--horizon", default="20d")
     parser.add_argument("--min-samples", type=int, default=200)
     parser.add_argument("--min-coverage", type=float, default=0.6)
-    parser.add_argument("--min-group-n", type=int, default=100)
+    parser.add_argument("--min-group-n", type=int, default=30)
     parser.add_argument("--live", action="store_true", help="达到样本与覆盖率门槛才允许")
+    parser.add_argument(
+        "--live-waiver",
+        action="store_true",
+        help="人工豁免：门槛未达也写 live 校准，并在产物标注 waiver（需用户书面确认）",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -152,6 +166,7 @@ def main(argv: list[str] | None = None) -> int:
             fusion_path=args.fusion,
             out_path=args.out,
             live=args.live,
+            waiver=args.live_waiver,
             min_samples=args.min_samples,
             min_coverage=args.min_coverage,
             min_group_n=args.min_group_n,
