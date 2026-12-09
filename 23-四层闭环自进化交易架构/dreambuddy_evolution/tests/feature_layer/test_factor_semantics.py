@@ -145,3 +145,74 @@ def test_semantics_hash_is_stable_and_covers_all_entries():
     assert len(S.semantics_hash()) == 64
     assert S.semantics_hash() == S.semantics_hash()
     assert S.validate_semantics_registry() == 36
+
+
+_POSITIONAL = {
+    "fear_greed",
+    "profit_supply_pct",
+    "sth_supply_pct",
+    "mvrv",
+    "nupl",
+    "puell_multiple",
+    "reserve_risk",
+}
+
+
+def test_positional_factors_declare_explicit_level_direction():
+    """位置因子必须显式声明水平方向：低分位=买盘/支撑(+1)，高分位=卖压/阻力(-1)。"""
+    positional = {n for n, s in S.FACTOR_SEMANTICS.items() if s.force_axis == S.AXIS_POSITIONAL}
+    assert positional == _POSITIONAL
+    for name in _POSITIONAL:
+        sem = S.FACTOR_SEMANTICS[name]
+        # 变化方向极性保持 none：变化不贡献方向，方向由水平给出，两者不混用
+        assert sem.direction_polarity == S.POLARITY_NONE, name
+        assert sem.level_polarity == S.LEVEL_INVERSE, name
+        assert sem.level_direction_rule, name
+        assert "+1" in sem.level_direction_rule and "-1" in sem.level_direction_rule, name
+        assert sem.force_expression.startswith("level_map("), name
+
+
+def test_non_positional_factors_carry_no_level_polarity():
+    for name, sem in S.FACTOR_SEMANTICS.items():
+        if sem.force_axis != S.AXIS_POSITIONAL:
+            assert sem.level_polarity == S.LEVEL_NONE, name
+            assert sem.level_direction_rule == "", name
+
+
+def test_positional_direction_not_double_counted():
+    """位置因子方向只在尾部出现、强度是尾深，避免 d×s 双重放大。"""
+    from dreambuddy_evolution.feature_layer.force_protocol import PositionalStrengthRule
+
+    rule = PositionalStrengthRule()
+    assert rule.map(0.5) == (0, 0.0)  # 中间区间无方向无强度
+    d_low, s_low = rule.map(0.05)
+    d_lower, s_lower = rule.map(0.01)
+    assert d_low == d_lower == 1 and s_lower > s_low  # 越低分位买盘越强
+    d_high, s_high = rule.map(0.95)
+    d_higher, s_higher = rule.map(0.99)
+    assert d_high == d_higher == -1 and s_higher > s_high  # 越高分位卖压越强
+    for name in ("mvrv", "nupl", "fear_greed"):
+        expr = S.get_semantics(name).force_expression
+        assert "* 2" not in expr and "0.5" not in expr, name
+
+
+def test_positional_without_level_polarity_is_rejected():
+    with pytest.raises(ValueError):
+        S.FactorSemantics(
+            factor_name="x",
+            dimension="C6",
+            display_name="x",
+            economic_meaning="x" * 20,
+            force_channel=S.CHANNEL_VALUATION,
+            force_axis=S.AXIS_POSITIONAL,
+            direction_polarity=S.POLARITY_NONE,
+            direction_rule="x",
+            extremum_reading=S.EXTREMUM_REVERSAL,
+            extremum_rule="x",
+            force_expression="level_map(x)",
+            transmission="x" * 10,
+            traditional_analog="x",
+            statistic_basis="x" * 6,
+            caveats=("x",),
+            data_form=S.DATA_STOCK,
+        )

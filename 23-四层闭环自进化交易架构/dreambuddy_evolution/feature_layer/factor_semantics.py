@@ -38,6 +38,13 @@ POLARITY_CONDITIONAL = "conditional"  # 方向依赖区间或联读变量
 POLARITY_NONE = "none"  # 不映射方向
 POLARITIES = frozenset({POLARITY_SAME, POLARITY_OPPOSITE, POLARITY_CONDITIONAL, POLARITY_NONE})
 
+# 水平极性（相对“多头力量”）：位置因子用历史水平/分位映射方向。
+# 这是把金融指标转为“买卖压力/支撑”力量语义的关键一层：低分位不等于“无方向”。
+LEVEL_INVERSE = "inverse"  # 低水平=多头力量（买盘/支撑，d=+1），高水平=空头力量（卖压/阻力，d=-1）
+LEVEL_SAME = "same_sign"  # 高水平=多头力量，顺势读
+LEVEL_NONE = "none"  # 水平不映射方向
+LEVEL_POLARITIES = frozenset({LEVEL_INVERSE, LEVEL_SAME, LEVEL_NONE})
+
 # 历史极值读法
 EXTREMUM_CONTINUATION = "continuation"  # 越极端，同向力量越强
 EXTREMUM_REVERSAL = "reversal"  # 越极端，反向力量越可能积累
@@ -83,7 +90,7 @@ DATA_FORMS = frozenset({DATA_FLOW, DATA_STOCK, DATA_ROLLING_24H})
 
 DIMENSIONS = frozenset({"C1", "C2", "C3", "C4", "C6", "C7", "C8", "news"})
 
-SEMANTICS_VERSION = "semantics.v1"
+SEMANTICS_VERSION = "semantics.v2"
 
 
 @dataclass(frozen=True)
@@ -108,12 +115,16 @@ class FactorSemantics:
     competition_group: str = ""  # 同源竞赛分组：组内按敏感度动态分配信号价值
     leader_asset: str = "BTC"
     version: str = SEMANTICS_VERSION
+    level_polarity: str = LEVEL_NONE  # 水平/分位相对多头力量的极性（位置因子专用）
+    level_direction_rule: str = ""  # 水平→多空力量的明确表述（位置因子专用）
 
     def __post_init__(self) -> None:
         if self.force_axis not in FORCE_AXES:
             raise ValueError(f"unsupported force_axis: {self.force_axis}")
         if self.direction_polarity not in POLARITIES:
             raise ValueError(f"unsupported direction_polarity: {self.direction_polarity}")
+        if self.level_polarity not in LEVEL_POLARITIES:
+            raise ValueError(f"unsupported level_polarity: {self.level_polarity}")
         if self.extremum_reading not in EXTREMUM_READINGS:
             raise ValueError(f"unsupported extremum_reading: {self.extremum_reading}")
         if self.force_channel not in FORCE_CHANNELS:
@@ -132,9 +143,18 @@ class FactorSemantics:
                 raise ValueError(f"{self.factor_name}: non_directional must use polarity none")
         if self.force_axis == AXIS_POSITIONAL:
             if self.direction_polarity != POLARITY_NONE:
-                raise ValueError(f"{self.factor_name}: positional must use polarity none")
+                raise ValueError(f"{self.factor_name}: positional must use direction polarity none")
+            if self.level_polarity not in {LEVEL_INVERSE, LEVEL_SAME}:
+                raise ValueError(
+                    f"{self.factor_name}: positional must declare level polarity "
+                    f"(inverse/same_sign)"
+                )
+            if not self.level_direction_rule:
+                raise ValueError(f"{self.factor_name}: positional needs level_direction_rule")
             if self.extremum_reading not in {EXTREMUM_REVERSAL, EXTREMUM_TWO_SIDED}:
                 raise ValueError(f"{self.factor_name}: positional must read extremes")
+        if self.force_axis != AXIS_POSITIONAL and self.level_polarity != LEVEL_NONE:
+            raise ValueError(f"{self.factor_name}: level polarity only for positional factors")
         if self.force_axis == AXIS_DIRECTIONAL:
             if self.direction_polarity == POLARITY_NONE:
                 raise ValueError(f"{self.factor_name}: directional needs a polarity")
@@ -166,6 +186,8 @@ def _sem(
     data_form: str,
     requires_pairing: tuple[str, ...] = (),
     competition_group: str = "",
+    level_polarity: str = LEVEL_NONE,
+    level_direction_rule: str = "",
 ) -> FactorSemantics:
     return FactorSemantics(
         factor_name=factor_name,
@@ -186,6 +208,8 @@ def _sem(
         data_form=data_form,
         requires_pairing=requires_pairing,
         competition_group=competition_group,
+        level_polarity=level_polarity,
+        level_direction_rule=level_direction_rule,
     )
 
 
@@ -380,7 +404,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         "极端贪婪（高分位）对应买盘衰竭/潜在空头风险；中间区间方向性弱。",
         EXTREMUM_REVERSAL,
         "用自身历史分位，不用固定 25/75；极端持续期越长，反转风险越高。",
-        "-(pct_rank(fear_greed) - 0.5) * 2",
+        "level_map(pct_rank(fear_greed), polarity=inverse, lower_tail=0.10, upper_tail=0.90)",
         "情绪极端 → 仓位一致 → 边际买/卖盘耗尽 → 反向力量积累。",
         "CNN Fear & Greed、AAII 情绪调查、Put/Call ratio。",
         "扩张/滚动分位；按牛熊 regime 分层。",
@@ -391,6 +415,9 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         ),
         DATA_STOCK,
         competition_group="fear_greed_family",
+        level_polarity=LEVEL_INVERSE,
+        level_direction_rule="水平逆向：极端恐慌（低分位）= 散户恐慌抛售衰竭、潜在买盘（d=+1）；"
+        "极端贪婪（高分位）= 追高买盘衰竭、潜在卖压（d=-1）；中间区间方向弱。",
     ),
     "fg_momentum": _sem(
         "fg_momentum",
@@ -570,7 +597,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         "割肉衰竭，潜在多头机会。",
         EXTREMUM_REVERSAL,
         "用历史分位；90% 以上常对应周期高位区域，50% 以下对应底部区域，阈值仅作参考。",
-        "-(pct_rank(profit_supply) - 0.5) * 2",
+        "level_map(pct_rank(profit_supply), polarity=inverse, lower_tail=0.10, upper_tail=0.90)",
         "浮盈扩大 → 持有者兑现动机上升 → 上方供给增加；浮亏扩大 → 割肉后卖压衰竭。",
         "获利盘比例、共同基金浮盈、股票筹码盈利比例。",
         "扩张分位；按周期阶段分层。",
@@ -581,6 +608,9 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         ),
         DATA_STOCK,
         competition_group="holder_profit",
+        level_polarity=LEVEL_INVERSE,
+        level_direction_rule="水平逆向：盈利供给占比高（高分位）= 获利了结卖压（d=-1）；占比低"
+        "（低分位）= 割肉衰竭、潜在买盘（d=+1）；越极端力量越强。",
     ),
     "hashrate": _sem(
         "hashrate",
@@ -618,7 +648,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         "主导、结构稳定（多头基础）。",
         EXTREMUM_REVERSAL,
         "用历史分位；极端高位对应脆弱结构，极端低位对应筹码稳定。",
-        "-(pct_rank(sth_supply) - 0.5) * 2",
+        "level_map(pct_rank(sth_supply), polarity=inverse, lower_tail=0.10, upper_tail=0.90)",
         "短持筹码增加 → 价格对情绪敏感、抛压脆弱；短持出清 → 筹码结构稳定。",
         "换手率、短线交易占比、股东结构稳定性。",
         "扩张分位；按周期阶段分层。",
@@ -629,6 +659,9 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         DATA_STOCK,
         requires_pairing=("profit_supply_pct",),
         competition_group="holder_profit",
+        level_polarity=LEVEL_INVERSE,
+        level_direction_rule="水平逆向：短期持有者供给占比高（高分位）= 投机筹码脆弱、卖压风险"
+        "（d=-1）；占比低（低分位）= 筹码结构稳定、潜在支撑（d=+1）。",
     ),
     # ------------------------------------------------------------------ C4
     "cpi_z_momentum": _sem(
@@ -788,7 +821,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         "低于成本基础，卖压衰竭（多头机会）。",
         EXTREMUM_REVERSAL,
         "用历史周期分位；历史高位区域对应周期顶部风险，小于 1 对应底部区域。",
-        "-(pct_rank(mvrv) - 0.5) * 2",
+        "level_map(pct_rank(mvrv), polarity=inverse, lower_tail=0.10, upper_tail=0.90)",
         "浮盈扩大 → 兑现动机上升 → 上方供给增加；跌破成本 → 割肉/投降后卖压衰竭。",
         "PB/托宾 Q；实现市值是链上特有成本基础。",
         "扩张/周期分位；必须 detrend，避免结构性漂移。",
@@ -799,6 +832,9 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         ),
         DATA_STOCK,
         competition_group="mvrv_nupl",
+        level_polarity=LEVEL_INVERSE,
+        level_direction_rule="水平逆向：MVRV 低估（低分位）= 接近/低于成本、卖压衰竭、买盘支撑"
+        "（d=+1）；高估（高分位）= 浮盈兑现卖压、阻力（d=-1）；越低估买盘越强，越高估卖压越强。",
     ),
     "nupl": _sem(
         "nupl",
@@ -811,7 +847,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         "高 NUPL 代表贪婪/获利了结压力（空头风险），负 NUPL 代表投降/卖压衰竭" "（多头机会）。",
         EXTREMUM_REVERSAL,
         "用历史周期分位；极端高低对应周期顶部/底部区域。",
-        "-(pct_rank(nupl) - 0.5) * 2",
+        "level_map(pct_rank(nupl), polarity=inverse, lower_tail=0.10, upper_tail=0.90)",
         "浮盈扩大 → 兑现动机上升；浮亏扩大 → 割肉后卖压衰竭。",
         "PB/托宾 Q；链上成本基础。",
         "扩张/周期分位；必须 detrend。",
@@ -821,6 +857,9 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         ),
         DATA_STOCK,
         competition_group="mvrv_nupl",
+        level_polarity=LEVEL_INVERSE,
+        level_direction_rule="水平逆向：NUPL 为负（低分位）= 投降后卖压衰竭、潜在买盘（d=+1）；"
+        "NUPL 高位（高分位）= 贪婪兑现压力、卖压（d=-1）。",
     ),
     "puell_multiple": _sem(
         "puell_multiple",
@@ -834,7 +873,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         "繁荣/卖压动机（空头风险）。",
         EXTREMUM_REVERSAL,
         "周期分位；减半后需调整基线。",
-        "-(pct_rank(puell) - 0.5) * 2",
+        "level_map(pct_rank(puell), polarity=inverse, lower_tail=0.10, upper_tail=0.90)",
         "矿工收入低 → 抛售库存/关机 → 卖压后衰竭；收入高 → 矿工兑现动机上升。",
         "矿业公司单位毛利/产能盈利周期。",
         "周期分位；减半后需调整基线。",
@@ -845,6 +884,9 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         DATA_STOCK,
         requires_pairing=("hashrate",),
         competition_group="miner_economics",
+        level_polarity=LEVEL_INVERSE,
+        level_direction_rule="水平逆向：Puell 极低（低分位）= 矿工收入压力/投降、底部买盘（d=+1）；"
+        "极高（高分位）= 矿工兑现卖压（d=-1）。",
     ),
     "reserve_risk": _sem(
         "reserve_risk",
@@ -857,7 +899,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         "储备风险高代表价格相对长期成本过高（空头风险），低代表低估（多头机会）。",
         EXTREMUM_REVERSAL,
         "周期分位；极端高位对应长期持有者兑现风险。",
-        "-(pct_rank(reserve_risk) - 0.5) * 2",
+        "level_map(pct_rank(reserve_risk), polarity=inverse, lower_tail=0.10, upper_tail=0.90)",
         "价格相对长期成本过高 → 长期持有者兑现动机上升；过低 → 低估。",
         "风险溢价/ERP；长期持有成本。",
         "周期分位的扩张统计；按牛熊与减半周期分层。",
@@ -867,6 +909,9 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         ),
         DATA_STOCK,
         requires_pairing=("mvrv",),
+        level_polarity=LEVEL_INVERSE,
+        level_direction_rule="水平逆向：储备风险高（高分位）= 价格相对长期持有成本过高、长期兑现"
+        "卖压（d=-1）；低（低分位）= 低估、潜在买盘（d=+1）。",
     ),
     # ------------------------------------------------------------------ C7
     "btc_dominance": _sem(
