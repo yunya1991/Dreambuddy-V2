@@ -79,6 +79,11 @@ def build(
     old_state = _load_json(runtime / "event_veto_state.json")
     fusion_state = _load_json(runtime / "event_fusion_state.json")
     fusion_veto = _load_json(runtime / "event_fusion_veto_state.json")
+    evidence = _load_json(runtime / "event_scenario_evidence.json")
+    evidence_by_id: dict[str, Mapping[str, Any]] = {}
+    for row in evidence.get("evidence") or []:
+        if isinstance(row, Mapping) and row.get("event_id"):
+            evidence_by_id[str(row["event_id"])] = row
 
     signals = [row for row in (fusion_state.get("signals") or []) if isinstance(row, Mapping)]
     signal_dir: dict[str, str] = {}
@@ -89,10 +94,12 @@ def build(
         direction = str(signal.get("direction") or "")
         if bucket and direction in ("long", "short"):
             signal_dir[bucket] = direction
-        if str(payload.get("event_type") or "") == "fomc":
-            release = _parse(payload.get("release_at"))
-            if release is not None:
-                fomc_releases.append(release)
+        event_ids = payload.get("event_ids") or []
+        meta = evidence_by_id.get(str(event_ids[0])) if event_ids else None
+        event_type = str(payload.get("event_type") or (meta or {}).get("event_type") or "")
+        release = _parse(payload.get("release_at")) or _parse((meta or {}).get("release_at"))
+        if event_type == "fomc" and release is not None:
+            fomc_releases.append(release)
 
     target_dir: dict[str, str] = {}
     for target in fusion_veto.get("targets") or []:

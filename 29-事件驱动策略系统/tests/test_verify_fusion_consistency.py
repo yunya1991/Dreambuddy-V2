@@ -125,6 +125,35 @@ def test_flags_fomc_window_within_7_days(tmp_path):
     assert report["fomc_window"]["days"] == 2
 
 
+def test_fomc_window_falls_back_to_evidence_release_at(tmp_path):
+    mod = _load()
+    runtime = tmp_path / "runtime"
+    _write(runtime, "event_veto_state.json", _old("none", []))
+    signal = _fusion(direction="long", bucket="crypto_l1l2")
+    signal["signals"][0]["payload"].pop("release_at")
+    signal["signals"][0]["payload"]["event_ids"] = ["ev-fomc"]
+    _write(runtime, "event_fusion_state.json", signal)
+    _write(runtime, "event_fusion_veto_state.json", {"targets": []})
+    _write(
+        runtime,
+        "event_scenario_evidence.json",
+        {
+            "evidence": [
+                {
+                    "event_id": "ev-fomc",
+                    "event_type": "fomc",
+                    "release_at": "2026-12-10T19:00:00+00:00",
+                }
+            ]
+        },
+    )
+
+    report = mod.build(runtime_dir=runtime, as_of=datetime(2026, 12, 9, 6, 0, tzinfo=timezone.utc))
+
+    assert report["fomc_window"]["active"] is True
+    assert report["fomc_window"]["days"] == 1
+
+
 def test_main_writes_report_and_returns_zero(tmp_path):
     mod = _load()
     runtime = tmp_path / "runtime"
