@@ -71,6 +71,8 @@ def _parse_args(argv):
     parser.add_argument("--base", default="")
     parser.add_argument("--days", type=int, default=1200)
     parser.add_argument("--history", type=int, default=0)
+    # 研究模式：开启后下发未来收益/领先平移线，证据抽屉展开；默认关（PIT 原则，live 不含未来）
+    parser.add_argument("--research", action="store_true")
     args, _ = parser.parse_known_args(argv)
     symbols = [s.strip().upper() for s in args.symbols.split(",") if s.strip()]
     if not symbols:
@@ -85,7 +87,13 @@ def _parse_args(argv):
     base = args.base.strip().upper() or deduped[0]
     if base not in deduped:
         deduped.insert(0, base)
-    return deduped[:16], base, max(int(args.days), 120), max(0, int(args.history))
+    return (
+        deduped[:16],
+        base,
+        max(int(args.days), 120),
+        max(0, int(args.history)),
+        bool(args.research),
+    )
 
 
 def _load_series(symbols, days):
@@ -1024,7 +1032,7 @@ def _eight_dim_cache_write(key, payload) -> None:
         pass
 
 
-def _build_eight_dim(as_of, symbols):
+def _build_eight_dim(as_of, symbols, research=False):
     """八维状态面板投影（首期 raw/结构·动态·统计锚与偏离）。
 
     FAIL-OPEN：异常不影响现有 visuals 面板。结果本地缓存（gitignore），
@@ -1043,7 +1051,7 @@ def _build_eight_dim(as_of, symbols):
                 "table": {"columns": [], "rows": []},
                 "unavailable": [],
             }
-        key = _eight_dim_cache_key(db, as_of, symbols, FORCE_DIMENSIONS, research=False)
+        key = _eight_dim_cache_key(db, as_of, symbols, FORCE_DIMENSIONS, research=research)
         cached = _eight_dim_cache_read(key)
         if cached is not None:
             cached["cached"] = True
@@ -1055,7 +1063,7 @@ def _build_eight_dim(as_of, symbols):
             as_of=as_of,
             symbols=list(symbols or []),
             force_dimensions=FORCE_DIMENSIONS,
-            research=False,
+            research=research,
         )
         payload["available"] = True
         payload["cached"] = False
@@ -1074,7 +1082,7 @@ def _build_eight_dim(as_of, symbols):
 
 
 def main():
-    symbols, base, days, history_periods = _parse_args(sys.argv[1:])
+    symbols, base, days, history_periods, research = _parse_args(sys.argv[1:])
     if not os.path.isfile(DB_PATH):
         raise FileNotFoundError(f"db not found: {DB_PATH}")
 
@@ -1219,7 +1227,7 @@ def main():
     # 八维状态面板（首期 raw/锚/偏离；FAIL-OPEN，独立字段不干扰现有 visuals 渲染链）
     # as_of 传 None：由 feature_layer 取面板库最新观测时间戳（面板数据独立于价格 DB 日期，
     # 不人为截断；同时缓存键稳定）。价格侧 as_of 可能是日期字符串，不可直接转 int。
-    eight_dim = _build_eight_dim(None, list(series))
+    eight_dim = _build_eight_dim(None, list(series), research=research)
     payload = {
         "ok": True,
         "as_of": as_of,

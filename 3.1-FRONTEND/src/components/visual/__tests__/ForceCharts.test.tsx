@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import {
   FactorForceCard,
   PriceForceChart,
@@ -103,8 +103,11 @@ describe('ForceCharts（C3 力量视图）', () => {
     expect(screen.getByText('无关系数据')).toBeInTheDocument();
   });
 
-  it('关系证据面板：live 不显示未来收益', () => {
+  it('关系证据面板：live 默认折叠，展开后不显示未来收益', () => {
     render(<PriceRelationDrawer factors={[forceFactor()]} />);
+    // 非研究模式默认折叠（设计稿：默认折叠，只在研究模式展开）
+    expect(screen.queryByText('仅研究模式')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /展开/ }));
     expect(screen.getByText('仅研究模式')).toBeInTheDocument();
     expect(screen.getByText('-8')).toBeInTheDocument();
   });

@@ -73,14 +73,13 @@ async function parseOverview(response: Response): Promise<VisualOverview> {
   return payload;
 }
 
-// 偏离热力：>0 暖（rose）/ <0 冷（emerald），强度 |z|/3 归一；用内联 style 避免 Tailwind JIT 动态类名失效
+// 偏离热力：中性蓝（不暗示多空方向），颜色深浅只编码 |z| 幅度——
+// 设计稿 A17 明确要求：funding_rate 高分位不应被暖色调误读为偏多。用内联 style 避免 Tailwind JIT 动态类名失效。
 function devCellStyle(dev: number | null): CSSProperties {
   if (dev === null || !Number.isFinite(dev)) return { backgroundColor: 'rgba(30,41,59,0.5)' };
   const mag = Math.min(1, Math.abs(dev) / 3);
-  const alpha = 0.12 + mag * 0.45;
-  return {
-    backgroundColor: dev > 0 ? `rgba(244,63,94,${alpha})` : `rgba(16,185,129,${alpha})`,
-  };
+  const alpha = 0.1 + mag * 0.5;
+  return { backgroundColor: `rgba(59,130,246,${alpha})` };
 }
 
 const STATUS_STYLE: Record<string, string> = {
@@ -482,11 +481,14 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
   const [error, setError] = useState('');
   const [active, setActive] = useState<string>('');
   const [view, setView] = useState<'single' | 'grid'>('single');
+  // 研究模式：开启后下发未来收益/领先平移线，证据抽屉展开（PIT 原则，默认关，live 不含未来）
+  const [research, setResearch] = useState(false);
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
-    fetch('/api/visual/overview', { cache: 'no-store' })
+    const qs = research ? '?research=1' : '';
+    fetch(`/api/visual/overview${qs}`, { cache: 'no-store' })
       .then(parseOverview)
       .then((payload) => {
         if (!alive) return;
@@ -507,7 +509,7 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [research]);
 
   const activeDim = useMemo<EightDimDimension | undefined>(
     () => eight?.dimensions.find((d) => d.dimension === active),
@@ -542,6 +544,18 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setResearch((v) => !v)}
+            title="研究模式：开启后展示未来收益 / 领先平移线（live 默认关，PIT 原则）"
+            className={`rounded-lg border px-2.5 py-1 text-[10.5px] transition-colors ${
+              research
+                ? 'border-violet-500/60 bg-violet-500/15 text-violet-200'
+                : 'border-slate-700 bg-slate-900/50 text-slate-400 hover:border-slate-600'
+            }`}
+          >
+            研究模式 {research ? '开' : '关'}
+          </button>
           {eight?.as_of ? (
             <V3Badge variant="info" label={`数据截至 ${fmtDate(eight.as_of)}`} />
           ) : null}
@@ -657,13 +671,14 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
                 <PriceForceChart
                   priceContext={eight.price_context ?? null}
                   factors={activeDim.factors}
+                  research={research}
                 />
                 <div className="grid gap-3 lg:grid-cols-2">
                   {activeDim.factors.map((f, i) => (
                     <FactorForceCard key={f.factor_name} factor={f} index={i} />
                   ))}
                 </div>
-                <PriceRelationDrawer factors={activeDim.factors} />
+                <PriceRelationDrawer factors={activeDim.factors} research={research} />
               </div>
             ) : (
               <div className="space-y-3">
@@ -693,7 +708,7 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
             </header>
             <MatrixHeatmap matrix={eight.matrix} />
             <p className="mt-2 text-[10px] text-slate-500">
-              偏离 {'>'} 0 暖（rose）/ {'<'} 0 冷（emerald），强度按 |z|/3 归一；首期单列 crypto，跨资产列后续立项采集。
+              中性蓝配色：颜色深浅只编码 |z| 幅度，不暗示多空方向（funding_rate 高分位≠偏多）；首期单列 crypto，跨资产列后续立项采集。
             </p>
           </section>
 

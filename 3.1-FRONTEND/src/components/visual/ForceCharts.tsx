@@ -1,16 +1,21 @@
 'use client';
 
-// 八维 C3 力量视图图表（G1）：独立力量总览 + 价格锚定详情。
-// 硬约束：前端零统计重算——force / d / s / w / c / 关系标签全部来自后端 payload；
-// 缺口显示为断线/灰带，不补 0；实时态不展示未来收益（research=null）。
+// 八维力量视图图表（G1）：对齐设计稿 v0.6 —— 独立力量总览 + 价格锚定三图联动（价格 / 因子 / 力量分解）
+// + 因子力量卡 + 价格关系证据抽屉。
+// 硬约束：前端零统计重算——force / d / s / w / c / 关系标签 / regime / lag_curve 全部来自后端 payload；
+// 缺口显示为断线/灰带，不补 0；实时态不展示未来收益（research=false 时 research 字段恒为 null）。
 
 import { useMemo, useState } from 'react';
 import {
+  Area,
+  Bar,
   CartesianGrid,
+  Cell,
   ComposedChart,
   Line,
   ReferenceLine,
   ResponsiveContainer,
+  Scatter,
   Tooltip,
   XAxis,
   YAxis,
@@ -27,7 +32,11 @@ const CB_UP = '#3b82f6';
 const CB_DOWN = '#f59e0b';
 const MA20_COLOR = '#fbbf24';
 const MA60_COLOR = '#a78bfa';
+const FORCE_LINE_COLOR = '#6366f1'; // indigo-500：力量线（右轴）
+const SHIFT_COLOR = '#c084fc'; // violet-400：研究模式领先平移线
 const FACTOR_COLORS = ['#60a5fa', '#34d399', '#fbbf24', '#f472b6', '#a78bfa', '#22d3ee'];
+const REGIME_UP = 'rgba(16,185,129,0.06)';
+const REGIME_DOWN = 'rgba(244,63,94,0.06)';
 
 const TOOLTIP_STYLE = {
   background: '#0f172a',
@@ -82,6 +91,19 @@ function relationChipClass(rel: EightDimPriceRelation | null | undefined): strin
     default:
       return 'border-rose-500/40 bg-rose-500/10 text-rose-300';
   }
+}
+
+function nearestDay<T>(map: Map<number, T>, t: number, tol = 1): T | undefined {
+  const d = dayOf(t);
+  const direct = map.get(d);
+  if (direct !== undefined) return direct;
+  for (let off = 1; off <= tol; off++) {
+    const a = map.get(d - off);
+    if (a !== undefined) return a;
+    const b = map.get(d + off);
+    if (b !== undefined) return b;
+  }
+  return undefined;
 }
 
 // ── 力量总览：多因子 force 曲线（只横向找异常，不承担精确读价）
@@ -145,7 +167,9 @@ export function ForceOverviewChart({
                   className="inline-block h-2 w-2 rounded-full"
                   style={{ backgroundColor: factorColor(i), opacity: on ? 1 : 0.3 }}
                 />
-                <span className={on ? 'text-slate-300' : 'text-slate-600'}>{f.factor_name}</span>
+                <span className={on ? 'text-slate-300' : 'text-slate-600'}>
+                  {f.semantics?.display_name ?? f.factor_name}
+                </span>
               </button>
             );
           })}
@@ -181,7 +205,7 @@ export function ForceOverviewChart({
                 key={f.factor_name}
                 type="monotone"
                 dataKey={f.factor_name}
-                name={f.factor_name}
+                name={f.semantics?.display_name ?? f.factor_name}
                 stroke={factorColor(i)}
                 strokeWidth={1.3}
                 dot={false}
@@ -196,7 +220,7 @@ export function ForceOverviewChart({
   );
 }
 
-// ── 蜡烛层：Recharts v3 hooks 读取尺度，自行绘制 wick/body 与力量条带
+// ── 蜡烛行 / 蜡烛层：Recharts v3 hooks 读取尺度，自行绘制 wick/body 与力量条带
 interface CandleRow {
   t: number;
   open: number | null;
@@ -206,6 +230,12 @@ interface CandleRow {
   ma20: number | null;
   ma60: number | null;
   force: number | null;
+  regime?: string | null;
+  raw?: number | null;
+  direction?: number | null;
+  percentile?: number | null;
+  force_shifted?: number | null;
+  event?: boolean;
 }
 
 function CandleLayer({
@@ -263,22 +293,8 @@ function CandleLayer({
             const bodyH = Math.max(1, Math.abs((yc as number) - (yo as number)));
             candle = (
               <g key={`c-${r.t}`}>
-                <line
-                  x1={x}
-                  x2={x}
-                  y1={yh as number}
-                  y2={yl as number}
-                  stroke={color}
-                  strokeWidth={1}
-                />
-                <rect
-                  x={x - width / 2}
-                  y={top}
-                  width={width}
-                  height={bodyH}
-                  fill={color}
-                  opacity={0.9}
-                />
+                <line x1={x} x2={x} y1={yh as number} y2={yl as number} stroke={color} strokeWidth={1} />
+                <rect x={x - width / 2} y={top} width={width} height={bodyH} fill={color} opacity={0.9} />
               </g>
             );
           }
@@ -310,17 +326,64 @@ function CandleLayer({
   );
 }
 
+// ── regime 背景底纹层：逐日 up/down 段画极淡背景（仅供视觉，不进入方向）
+function RegimeLayer({ rows, xAxisId }: { rows: CandleRow[]; xAxisId: string }) {
+  const xScale = useXAxisScale(xAxisId);
+  const area = usePlotArea();
+  if (!xScale || !area) return null;
+  const segs: { color: string; t0: number; t1: number }[] = [];
+  let i = 0;
+  while (i < rows.length) {
+    const r = rows[i];
+    const color = r.regime === 'up' ? REGIME_UP : r.regime === 'down' ? REGIME_DOWN : null;
+    if (!color) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < rows.length && rows[j].regime === r.regime) j++;
+    segs.push({ color, t0: rows[i].t, t1: rows[j - 1].t });
+    i = j;
+  }
+  if (segs.length === 0) return null;
+  const first = rows[0] ? xScale(rows[0].t) : undefined;
+  const last = rows.length > 1 ? xScale(rows[rows.length - 1].t) : undefined;
+  const step =
+    first !== undefined && last !== undefined && rows.length > 1
+      ? Math.max(1, ((last as number) - (first as number)) / (rows.length - 1))
+      : 8;
+  return (
+    <g>
+      {segs.map((s, k) => {
+        const x0 = xScale(s.t0);
+        const x1 = xScale(s.t1);
+        if (x0 === undefined || x1 === undefined) return null;
+        return (
+          <rect
+            key={k}
+            x={(x0 as number) - step / 2}
+            y={area.y}
+            width={(x1 as number) - (x0 as number) + step}
+            height={area.height}
+            fill={s.color}
+          />
+        );
+      })}
+    </g>
+  );
+}
+
 function PriceTooltip({
   active,
   payload,
-  factors,
+  factorName,
 }: {
   active?: boolean;
   payload?: { payload?: Record<string, unknown> }[];
-  factors: EightDimFactor[];
+  factorName?: string;
 }) {
   if (!active || !payload || payload.length === 0) return null;
-  const row = payload[0].payload as CandleRow & Record<string, number | null>;
+  const row = payload[0].payload as unknown as CandleRow;
   if (!row) return null;
   const rows: [string, string][] = [
     ['开', fmt(row.open)],
@@ -340,31 +403,28 @@ function PriceTooltip({
           </span>
         ))}
       </div>
-      <div className="mt-1 space-y-0.5 border-t border-slate-800 pt-1">
-        {factors.map((f) => {
-          const val = row[`force_${f.factor_name}`];
-          if (typeof val !== 'number') return null;
-          return (
-            <p key={f.factor_name} className="font-mono text-[10px] text-slate-300">
-              {f.factor_name} force {fmt(val, 3)}
-            </p>
-          );
-        })}
+      <div className="mt-1 space-y-0.5 border-t border-slate-800 pt-1 font-mono text-[10px] text-slate-300">
+        {factorName ? <p>{factorName} force {fmt(row.force, 3)}</p> : null}
+        {typeof row.raw === 'number' ? <p>raw {fmt(row.raw, 3)}</p> : null}
+        {row.regime ? <p>regime {row.regime}</p> : null}
       </div>
     </div>
   );
 }
 
-// ── 价格锚定主图：真实 OHLC + MA20/60 + 力量条带 + 可选右轴力量线
+type ForceOverlayMode = 'both' | 'ribbon' | 'off';
+
+// ── 价格锚定三图联动：价格主图 + 因子从图 + 力量分解从图（共享 x 轴 / 十字光标）
 export function PriceForceChart({
   priceContext,
   factors,
+  research = false,
 }: {
   priceContext: EightDimPriceContext | null;
   factors: EightDimFactor[];
+  research?: boolean;
 }) {
-  const [showForceLine, setShowForceLine] = useState(true);
-  const [showRibbon, setShowRibbon] = useState(true);
+  const [overlay, setOverlay] = useState<ForceOverlayMode>('both');
   const [logScale, setLogScale] = useState(false);
   const [colorBlind, setColorBlind] = useState(false);
   const [replayEnd, setReplayEnd] = useState<number | null>(null);
@@ -372,52 +432,87 @@ export function PriceForceChart({
   const up = colorBlind ? CB_UP : UP;
   const down = colorBlind ? CB_DOWN : DOWN;
 
-  const forceFactors = factors.filter((f) => (f.force?.series?.length ?? 0) > 0);
   const priceSeries = priceContext?.series ?? [];
+  const forceFactors = factors.filter((f) => (f.force?.series?.length ?? 0) > 0);
+  const selectable = forceFactors.length > 0 ? forceFactors : factors.filter((f) => f.status === 'available');
+  const [selectedName, setSelectedName] = useState<string>('');
 
-  const data = useMemo<CandleRow[]>(() => {
-    const merged = priceSeries.map((p) => ({
-      t: p.t,
-      open: p.open,
-      high: p.high,
-      low: p.low,
-      close: p.close,
-      ma20: p.ma20,
-      ma60: p.ma60,
-      force: null as number | null,
-      forceByName: {} as Record<string, number>,
-    }));
-    const byDay = new Map<number, (typeof merged)[number]>();
-    for (const row of merged) byDay.set(dayOf(row.t), row);
-    for (const f of forceFactors) {
-      for (const p of f.force?.series ?? []) {
-        const row = byDay.get(dayOf(p.t));
-        if (!row) continue;
-        row.forceByName[f.factor_name] = p.force ?? 0;
-        if (row.force === null && typeof p.force === 'number') row.force = p.force;
+  const selectedFactor = useMemo<EightDimFactor | undefined>(() => {
+    const pool = selectable.length > 0 ? selectable : factors;
+    if (pool.length === 0) return undefined;
+    if (selectedName && pool.some((f) => f.factor_name === selectedName)) {
+      return pool.find((f) => f.factor_name === selectedName);
+    }
+    return pool[0];
+  }, [selectable, factors, selectedName]);
+
+  const selColorIdx = useMemo(() => {
+    const idx = forceFactors.findIndex((f) => f.factor_name === selectedFactor?.factor_name);
+    return idx >= 0 ? idx : 0;
+  }, [forceFactors, selectedFactor]);
+
+  // 对齐：以价格日为公共 x 轴；因子 raw / 力量按最近日（容差 1 天）挂到价格行
+  const rows = useMemo<CandleRow[]>(() => {
+    const rawByDay = new Map<number, number | null>();
+    const forceByDay = new Map<number, { d: number | null; pct: number | null; f: number | null }>();
+    const forceSeq: { t: number; pct: number | null }[] = [];
+    if (selectedFactor) {
+      for (const p of selectedFactor.series ?? []) {
+        rawByDay.set(dayOf(p.t), p.raw ?? null);
+      }
+      for (const p of selectedFactor.force?.series ?? []) {
+        forceByDay.set(dayOf(p.t), {
+          d: p.direction ?? null,
+          pct: p.percentile ?? null,
+          f: p.force ?? null,
+        });
+        forceSeq.push({ t: p.t, pct: p.percentile ?? null });
       }
     }
-    return merged.map((row) => {
-      const out: CandleRow & Record<string, number | null> = {
-        t: row.t,
-        open: row.open,
-        high: row.high,
-        low: row.low,
-        close: row.close,
-        ma20: row.ma20,
-        ma60: row.ma60,
-        force: row.force,
-      };
-      for (const f of forceFactors) {
-        out[`force_${f.factor_name}`] = row.forceByName[f.factor_name] ?? null;
-      }
-      return out;
-    });
-  }, [priceSeries, forceFactors]);
+    // 事件锚点：因子进入极值（pct ≥0.9 或 ≤0.1）的边沿，仅展示用
+    const eventDays = new Set<number>();
+    let prevExtreme = false;
+    for (const p of forceSeq) {
+      const extreme = typeof p.pct === 'number' && (p.pct >= 0.9 || p.pct <= 0.1);
+      if (extreme && !prevExtreme) eventDays.add(dayOf(p.t));
+      prevExtreme = extreme;
+    }
 
-  const endIdx = replayEnd ?? data.length;
-  const shown = data.slice(0, Math.max(1, endIdx));
+    const lag = selectedFactor?.price_relation?.lag_days ?? null;
+    const isLeading = selectedFactor?.price_relation?.label === 'leading' && typeof lag === 'number';
+
+    return priceSeries.map((p) => {
+      const raw = selectedFactor ? nearestDay(rawByDay, p.t) : undefined;
+      const fp = selectedFactor ? nearestDay(forceByDay, p.t) : undefined;
+      let shifted: number | null = null;
+      if (research && isLeading && lag !== null && fp) {
+        const shiftedFp = forceByDay.get(dayOf(p.t) + lag);
+        shifted = shiftedFp?.f ?? null;
+      }
+      return {
+        t: p.t,
+        open: p.open,
+        high: p.high,
+        low: p.low,
+        close: p.close,
+        ma20: p.ma20,
+        ma60: p.ma60,
+        regime: p.regime ?? null,
+        raw: raw === undefined ? null : raw,
+        direction: fp?.d ?? null,
+        percentile: fp?.pct ?? null,
+        force: fp?.f ?? null,
+        force_shifted: shifted,
+        event: eventDays.has(dayOf(p.t)),
+      };
+    });
+  }, [priceSeries, selectedFactor, research]);
+
+  const endIdx = replayEnd ?? rows.length;
+  const shown = rows.slice(0, Math.max(1, endIdx));
+  const eventXs = shown.filter((r) => r.event).map((r) => r.t);
   const latest = priceContext?.latest ?? null;
+  const selRawBand = selectedFactor?.raw_percentiles ?? null;
 
   if (priceSeries.length === 0) {
     return (
@@ -429,79 +524,140 @@ export function PriceForceChart({
     );
   }
 
+  const showRibbon = overlay !== 'off';
+  const showForceLine = overlay === 'both';
+  const trendText = latest?.trend === 'up' ? '多头' : latest?.trend === 'down' ? '空头' : '震荡';
+
   return (
     <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
-      <header className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 className="text-[12px] font-medium text-slate-200">
-            {priceContext?.leader ?? 'BTC'} 价格锚定
-          </h3>
-          <p className="text-[9.5px] text-slate-500">
-            {latest
-              ? `价格截至 ${fmtDate(latest.t)} · ${latest.trend ?? '—'} · ret20d ${fmt(latest.ret_20d)} · atr ${fmt(latest.atr_pct)}`
-              : '—'}
-            {priceContext?.has_ohlc === false ? ' · 无 OHLC，降级收盘线' : ''}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 text-[9.5px] text-slate-400">
-          <label className="flex cursor-pointer items-center gap-1">
-            <input
-              type="checkbox"
-              checked={showRibbon}
-              onChange={(e) => setShowRibbon(e.target.checked)}
-              className="h-3 w-3 accent-indigo-500"
-            />
-            力量条带
-          </label>
-          <label className="flex cursor-pointer items-center gap-1">
-            <input
-              type="checkbox"
-              checked={showForceLine}
-              onChange={(e) => setShowForceLine(e.target.checked)}
-              className="h-3 w-3 accent-indigo-500"
-            />
-            力量线
-          </label>
-          <label className="flex cursor-pointer items-center gap-1">
-            <input
-              type="checkbox"
-              checked={logScale}
-              onChange={(e) => setLogScale(e.target.checked)}
-              className="h-3 w-3 accent-indigo-500"
-            />
-            对数轴
-          </label>
-          <label className="flex cursor-pointer items-center gap-1">
-            <input
-              type="checkbox"
-              checked={colorBlind}
-              onChange={(e) => setColorBlind(e.target.checked)}
-              className="h-3 w-3 accent-indigo-500"
-            />
-            色盲
-          </label>
-        </div>
-      </header>
+      <h3 className="mb-2 text-[12px] font-medium text-slate-200">价格锚定主图 · 三图联动</h3>
+      {/* 信息 chips 行 */}
+      <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
+        <span className="rounded border border-slate-700 bg-slate-800/50 px-1.5 py-0.5 font-medium text-slate-200">
+          龙头 {priceContext?.leader ?? 'BTC'}
+        </span>
+        <span className="rounded border border-slate-700 bg-slate-800/50 px-1.5 py-0.5">
+          趋势 {trendText}
+          {latest?.ma20 != null && latest?.ma60 != null
+            ? `（MA20 ${latest.ma20 > latest.ma60 ? '>' : '<'} MA60）`
+            : ''}
+        </span>
+        <span className="rounded border border-slate-700 bg-slate-800/50 px-1.5 py-0.5">
+          20d涨幅 {fmt(latest?.ret_20d)}
+        </span>
+        <span className="rounded border border-slate-700 bg-slate-800/50 px-1.5 py-0.5">
+          20d振幅 {fmt(latest?.atr_pct)}
+        </span>
+        <span className="rounded border border-slate-700 bg-slate-800/50 px-1.5 py-0.5">
+          数据截至 {fmtDate(latest?.t)}
+        </span>
+        <span className="rounded border border-indigo-500/40 bg-indigo-500/10 px-1.5 py-0.5 text-indigo-200">
+          十字光标 三图联动
+        </span>
+        {priceContext?.has_ohlc === false ? (
+          <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-amber-300">
+            无 OHLC，降级收盘线
+          </span>
+        ) : null}
+      </div>
 
-      <ResponsiveContainer width="100%" height={320}>
-        <ComposedChart data={shown} syncId="eight-dim-force" margin={{ top: 6, right: 8, bottom: 0, left: 0 }}>
+      {/* 工具栏：力量叠加分段 + 研究模式指示 + 对数/色盲 + 因子选择 */}
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+          <span className="text-slate-500">力量叠加</span>
+          {(['both', 'ribbon', 'off'] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setOverlay(m)}
+              className={`rounded border px-1.5 py-0.5 transition-colors ${
+                overlay === m
+                  ? 'border-indigo-500/55 bg-indigo-500/15 text-indigo-200'
+                  : 'border-slate-800 bg-slate-900/50 text-slate-400 hover:border-slate-700'
+              }`}
+            >
+              {m === 'both' ? '条带+线' : m === 'ribbon' ? '仅条带' : '关闭'}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => setLogScale((v) => !v)}
+            className={`rounded border px-1.5 py-0.5 transition-colors ${
+              logScale
+                ? 'border-indigo-500/55 bg-indigo-500/15 text-indigo-200'
+                : 'border-slate-800 bg-slate-900/50 text-slate-400 hover:border-slate-700'
+            }`}
+          >
+            对数轴
+          </button>
+          <button
+            type="button"
+            onClick={() => setColorBlind((v) => !v)}
+            className={`rounded border px-1.5 py-0.5 transition-colors ${
+              colorBlind
+                ? 'border-indigo-500/55 bg-indigo-500/15 text-indigo-200'
+                : 'border-slate-800 bg-slate-900/50 text-slate-400 hover:border-slate-700'
+            }`}
+          >
+            色盲
+          </button>
+          {research ? (
+            <span className="rounded border border-violet-500/50 bg-violet-500/10 px-1.5 py-0.5 text-violet-200">
+              研究模式开
+            </span>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="text-[10px] text-slate-500">因子</span>
+          {selectable.length === 0 ? (
+            <span className="text-[10px] text-slate-600">无可选</span>
+          ) : (
+            selectable.map((f) => {
+              const on = f.factor_name === selectedFactor?.factor_name;
+              return (
+                <button
+                  key={f.factor_name}
+                  type="button"
+                  onClick={() => setSelectedName(f.factor_name)}
+                  className={`rounded border px-1.5 py-0.5 text-[9.5px] transition-colors ${
+                    on
+                      ? 'border-sky-500/55 bg-sky-500/15 text-sky-200'
+                      : 'border-slate-800 bg-slate-900/50 text-slate-400 hover:border-slate-700'
+                  }`}
+                >
+                  {f.semantics?.display_name ?? f.factor_name}
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      {/* Pane 1：价格主图 */}
+      <ResponsiveContainer width="100%" height={300}>
+        <ComposedChart
+          data={shown}
+          syncId="eightdim-linked"
+          margin={{ top: 6, right: 8, bottom: 0, left: 0 }}
+        >
           <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
           <XAxis
-            xAxisId="price-x"
+            xAxisId="px"
             dataKey="t"
             type="number"
             scale="time"
             domain={['dataMin', 'dataMax']}
             tickFormatter={(t) => fmtDate(Number(t)).slice(5)}
-            tick={{ fontSize: 9, fill: '#64748b' }}
             minTickGap={48}
+            tick={false}
+            axisLine={false}
           />
           <YAxis
             yAxisId="price"
             domain={['auto', 'auto']}
             scale={logScale ? 'log' : 'linear'}
             tick={{ fontSize: 9, fill: '#64748b' }}
-            width={56}
+            width={52}
             tickFormatter={(v) => Number(v).toFixed(0)}
           />
           <YAxis
@@ -510,14 +666,25 @@ export function PriceForceChart({
             domain={[-1, 1]}
             hide={!showForceLine}
             tick={{ fontSize: 9, fill: '#64748b' }}
-            width={34}
+            width={30}
             tickFormatter={(v) => Number(v).toFixed(1)}
           />
-          <Tooltip content={<PriceTooltip factors={forceFactors} />} />
+          <Tooltip content={<PriceTooltip factorName={selectedFactor?.semantics?.display_name ?? selectedFactor?.factor_name} />} />
           <ReferenceLine yAxisId="force" y={0} stroke="#475569" strokeDasharray="4 3" />
+          {eventXs.map((t) => (
+            <ReferenceLine
+              key={`ev-${t}`}
+              x={t}
+              yAxisId="price"
+              stroke="#64748b"
+              strokeDasharray="3 3"
+              strokeWidth={1}
+            />
+          ))}
+          <RegimeLayer rows={shown} xAxisId="px" />
           <CandleLayer
-            rows={shown as unknown as CandleRow[]}
-            xAxisId="price-x"
+            rows={shown}
+            xAxisId="px"
             yAxisId="price"
             up={up}
             down={down}
@@ -546,36 +713,156 @@ export function PriceForceChart({
             connectNulls={false}
             isAnimationActive={false}
           />
-          {showForceLine &&
-            forceFactors.map((f, i) => (
-              <Line
-                key={f.factor_name}
-                yAxisId="force"
-                type="monotone"
-                dataKey={`force_${f.factor_name}`}
-                name={f.factor_name}
-                stroke={factorColor(i)}
-                strokeWidth={1.1}
-                dot={false}
-                connectNulls={false}
-                isAnimationActive={false}
+          {showForceLine ? (
+            <Line
+              yAxisId="force"
+              type="monotone"
+              dataKey="force"
+              name="force"
+              stroke={FORCE_LINE_COLOR}
+              strokeWidth={1.2}
+              strokeDasharray="5 3"
+              dot={false}
+              connectNulls={false}
+              isAnimationActive={false}
+            />
+          ) : null}
+          {research ? (
+            <Line
+              yAxisId="force"
+              type="monotone"
+              dataKey="force_shifted"
+              name="领先平移"
+              stroke={SHIFT_COLOR}
+              strokeWidth={1.1}
+              strokeDasharray="2 3"
+              dot={false}
+              connectNulls={false}
+              isAnimationActive={false}
+            />
+          ) : null}
+        </ComposedChart>
+      </ResponsiveContainer>
+
+      {/* Pane 2：因子从图 raw + P10/P90 尾部带 */}
+      <ResponsiveContainer width="100%" height={120}>
+        <ComposedChart data={shown} syncId="eightdim-linked" margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+          <XAxis
+            xAxisId="fx"
+            dataKey="t"
+            type="number"
+            scale="time"
+            domain={['dataMin', 'dataMax']}
+            tick={false}
+            axisLine={false}
+          />
+          <YAxis
+            yAxisId="raw"
+            domain={['auto', 'auto']}
+            tick={{ fontSize: 9, fill: '#64748b' }}
+            width={52}
+            tickFormatter={(v) => Number(v).toFixed(0)}
+          />
+          <Tooltip
+            contentStyle={TOOLTIP_STYLE}
+            labelFormatter={(t) => fmtDate(Number(t))}
+            formatter={(v) => [fmt(Number(v), 3), 'raw']}
+          />
+          {selRawBand ? (
+            <>
+              <ReferenceLine yAxisId="raw" y={selRawBand.p90} stroke="#475569" strokeDasharray="4 3" />
+              <ReferenceLine yAxisId="raw" y={selRawBand.p10} stroke="#475569" strokeDasharray="4 3" />
+            </>
+          ) : null}
+          <Line
+            yAxisId="raw"
+            type="monotone"
+            dataKey="raw"
+            name="raw"
+            stroke={factorColor(selColorIdx)}
+            strokeWidth={1.2}
+            dot={false}
+            connectNulls={false}
+            isAnimationActive={false}
+          />
+        </ComposedChart>
+      </ResponsiveContainer>
+
+      {/* Pane 3：力量分解 d 柱 + force 线 */}
+      <ResponsiveContainer width="100%" height={130}>
+        <ComposedChart data={shown} syncId="eightdim-linked" margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+          <XAxis
+            xAxisId="dcx"
+            dataKey="t"
+            type="number"
+            scale="time"
+            domain={['dataMin', 'dataMax']}
+            tickFormatter={(t) => fmtDate(Number(t)).slice(5)}
+            tick={{ fontSize: 9, fill: '#64748b' }}
+            minTickGap={48}
+          />
+          <YAxis
+            yAxisId="force2"
+            domain={[-1, 1]}
+            tick={{ fontSize: 9, fill: '#64748b' }}
+            width={52}
+            tickFormatter={(v) => Number(v).toFixed(1)}
+          />
+          <Tooltip
+            contentStyle={TOOLTIP_STYLE}
+            labelFormatter={(t) => fmtDate(Number(t))}
+          />
+          <ReferenceLine yAxisId="force2" y={0} stroke="#475569" strokeDasharray="4 3" />
+          <Bar
+            yAxisId="force2"
+            dataKey="direction"
+            name="d"
+            barSize={5}
+            isAnimationActive={false}
+          >
+            {shown.map((r, i) => (
+              <Cell
+                key={i}
+                fill={
+                  typeof r.direction === 'number'
+                    ? r.direction > 0
+                      ? up
+                      : r.direction < 0
+                        ? down
+                        : '#334155'
+                    : 'transparent'
+                }
               />
             ))}
+          </Bar>
+          <Line
+            yAxisId="force2"
+            type="monotone"
+            dataKey="force"
+            name="force"
+            stroke={FORCE_LINE_COLOR}
+            strokeWidth={1.3}
+            dot={false}
+            connectNulls={false}
+            isAnimationActive={false}
+          />
         </ComposedChart>
       </ResponsiveContainer>
 
       <div className="mt-2 flex flex-wrap items-center gap-2 text-[9.5px] text-slate-500">
-        <span>回放</span>
+        <span>as-of 回放</span>
         <input
           type="range"
           min={1}
-          max={data.length}
+          max={Math.max(1, rows.length)}
           value={shown.length}
           onChange={(e) => setReplayEnd(Number(e.target.value))}
           className="h-1 min-w-[120px] flex-1 accent-indigo-500"
         />
         <span className="font-mono text-slate-400">{fmtDate(shown[shown.length - 1]?.t)}</span>
-        {replayEnd !== null && replayEnd < data.length ? (
+        {replayEnd !== null && replayEnd < rows.length ? (
           <button
             type="button"
             onClick={() => setReplayEnd(null)}
@@ -586,45 +873,134 @@ export function PriceForceChart({
         ) : null}
       </div>
       <p className="mt-1 text-[9.5px] text-slate-600">
-        K 线下条带编码 force 方向/强度；右轴力量线区间 [-1,1]，与左轴价格刻度不对齐；
-        色盲模式改为蓝-橙。
+        K 线下条带编码选中因子 force 方向/强度；三图共享 x 轴与十字光标；
+        事件虚线=因子进入极值（pct 90/10 分位边沿）；研究模式叠加领先平移线（紫色）。
+        {priceContext?.has_ohlc === false ? ' 无 OHLC 降级为收盘线。' : ''}
       </p>
     </section>
   );
 }
 
-// ── 因子力量卡：语义 / d / s / 轨迹 / w / c / force / 质量
+// ── 因子卡：双向 force 条（带零线）
+function ForceBar({ value, color }: { value: number | null; color: string }) {
+  const v = typeof value === 'number' && Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0;
+  const pct = v * 50; // -50..+50
+  const left = 50 + Math.min(0, pct);
+  const width = Math.abs(pct);
+  return (
+    <div className="relative h-3 w-full rounded bg-slate-800/60">
+      <div className="absolute left-1/2 top-0 h-full w-px bg-slate-600" />
+      <div
+        className="absolute top-0 h-full rounded"
+        style={{ left: `${left}%`, width: `${width}%`, backgroundColor: color }}
+      />
+    </div>
+  );
+}
+
+// ── 因子卡：raw + 主锚迷你 sparkline
+function MiniSparkline({ factor, color }: { factor: EightDimFactor; color: string }) {
+  const series = factor.series ?? [];
+  if (series.length < 2) {
+    return (
+      <div className="flex h-14 items-center justify-center rounded border border-dashed border-slate-800 bg-slate-950/30 text-[9px] text-slate-600">
+        raw + 主锚：序列不足
+      </div>
+    );
+  }
+  const data = series.map((p) => ({ t: p.t, raw: p.raw, anchor: p.anchor }));
+  return (
+    <ResponsiveContainer width="100%" height={56}>
+      <ComposedChart data={data} margin={{ top: 2, right: 4, bottom: 0, left: 0 }}>
+        <Line
+          type="monotone"
+          dataKey="raw"
+          name="raw"
+          stroke={color}
+          strokeWidth={1.2}
+          dot={false}
+          isAnimationActive={false}
+        />
+        <Line
+          type="monotone"
+          dataKey="anchor"
+          name="主锚"
+          stroke="#64748b"
+          strokeWidth={0.9}
+          strokeDasharray="3 2"
+          dot={false}
+          isAnimationActive={false}
+        />
+        <Tooltip
+          contentStyle={TOOLTIP_STYLE}
+          labelFormatter={(t) => fmtDate(Number(t))}
+        />
+      </ComposedChart>
+    </ResponsiveContainer>
+  );
+}
+
+function trajectoryBadge(trajectory: string | undefined, mult: number | null): string {
+  const m = typeof mult === 'number' ? mult.toFixed(1) : '—';
+  const t = trajectory ?? '—';
+  return `${t} ×${m}`;
+}
+
+// ── 因子力量卡：对齐设计稿 §2 卡（语义 chips + 指标格 + force/weighted 条 + raw sparkline）
 export function FactorForceCard({ factor, index }: { factor: EightDimFactor; index: number }) {
   const force = factor.force;
   const latest = force?.latest;
   const relation = factor.price_relation;
+  const sem = factor.semantics;
+  const color = factorColor(index);
   const dir = latest?.direction ?? 0;
   const dirText = dir > 0 ? '▲ 多' : dir < 0 ? '▼ 空' : '— 中性';
+  const dirColor = dir > 0 ? UP : dir < 0 ? DOWN : '#64748b';
+  const forceVal = latest?.force ?? null;
+  const weighted = force?.weighted_force ?? null;
 
   return (
     <section className="min-w-0 rounded-xl border border-slate-800 bg-slate-900/40 p-3">
-      <header className="mb-2 flex flex-wrap items-center justify-between gap-2">
+      <header className="mb-2 flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span
-            className="inline-block h-2 w-2 rounded-full"
-            style={{ backgroundColor: factorColor(index) }}
-          />
+          <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />
           <div className="min-w-0">
             <h3 className="truncate text-[12px] font-medium text-slate-200">
-              {factor.semantics?.display_name ?? factor.factor_name}
+              {sem?.display_name ?? factor.factor_name}
             </h3>
-            <p className="text-[9.5px] text-slate-500">
-              {factor.factor_name} · {factor.semantics?.force_axis ?? '—'} ·{' '}
-              {factor.semantics?.direction_polarity ?? '—'}
-            </p>
+            <p className="text-[9.5px] text-slate-500">{factor.factor_name}</p>
           </div>
         </div>
         <span
-          className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] ${relationChipClass(relation)}`}
+          className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] ${
+            force?.available
+              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+              : 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+          }`}
         >
-          {relationLabelText(relation)}
+          {force?.available ? 'available' : 'unavailable'}
         </span>
       </header>
+
+      {/* L1 / 渠道 / 组 / 极值 chips */}
+      <div className="mb-2 flex flex-wrap items-center gap-1 text-[9px]">
+        <span className="rounded border border-slate-700 bg-slate-800/50 px-1.5 py-0.5 text-slate-300">
+          {sem?.force_axis ?? '—'}
+          {sem?.direction_polarity ? ` · ${sem.direction_polarity}` : ''}
+        </span>
+        <span className="rounded border border-slate-700 bg-slate-800/50 px-1.5 py-0.5 text-slate-400">
+          渠道 {sem?.force_channel ?? '—'}
+        </span>
+        <span className="rounded border border-slate-700 bg-slate-800/50 px-1.5 py-0.5 text-slate-400">
+          组 {sem?.competition_group ?? '—'}
+        </span>
+        <span className="rounded border border-slate-700 bg-slate-800/50 px-1.5 py-0.5 text-slate-400">
+          极值 {sem?.extremum_reading ?? '—'}
+        </span>
+        <span className={`rounded border px-1.5 py-0.5 ${relationChipClass(relation)}`}>
+          {relationLabelText(relation)}
+        </span>
+      </div>
 
       {!force || !force.available || !latest ? (
         <div className="rounded-lg border border-dashed border-slate-800 bg-slate-950/30 px-3 py-4 text-center text-[10px] text-slate-500">
@@ -632,42 +1008,79 @@ export function FactorForceCard({ factor, index }: { factor: EightDimFactor; ind
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-1.5 text-[10px] sm:grid-cols-4">
-            {[
-              ['方向 d', dirText],
-              ['强度 s', fmt(latest.strength)],
-              ['分位', fmt(latest.percentile)],
-              ['轨迹 m', `${latest.trajectory} · ${fmt(latest.trajectory_multiplier, 1)}`],
-              ['权重 w', fmt(force.competition?.weight)],
-              ['V/A c', fmt(latest.va_modifier)],
-              ['force', fmt(latest.force, 3)],
-              ['加权', fmt(force.weighted_force, 3)],
-            ].map(([k, v]) => (
-              <div key={k} className="rounded border border-slate-800 bg-slate-950/40 px-1.5 py-1">
-                <dt className="text-slate-500">{k}</dt>
-                <dd className="truncate font-mono text-slate-200">{v}</dd>
-              </div>
-            ))}
+          <div className="grid grid-cols-2 gap-1.5 text-[10px] sm:grid-cols-3">
+            <div className="rounded border border-slate-800 bg-slate-950/40 px-1.5 py-1">
+              <dt className="text-slate-500">方向 d</dt>
+              <dd className="font-mono" style={{ color: dirColor }}>{dirText}</dd>
+            </div>
+            <div className="rounded border border-slate-800 bg-slate-950/40 px-1.5 py-1">
+              <dt className="text-slate-500">强度 s</dt>
+              <dd className="font-mono text-slate-200">
+                {fmt(latest.strength)} <span className="text-slate-500">· pct {fmt(latest.percentile)}</span>
+              </dd>
+            </div>
+            <div className="rounded border border-slate-800 bg-slate-950/40 px-1.5 py-1">
+              <dt className="text-slate-500">轨迹 m</dt>
+              <dd className="font-mono text-slate-200">{trajectoryBadge(latest.trajectory, latest.trajectory_multiplier)}</dd>
+            </div>
+            <div className="rounded border border-slate-800 bg-slate-950/40 px-1.5 py-1">
+              <dt className="text-slate-500">V/A c</dt>
+              <dd className="font-mono text-slate-200">{fmt(latest.va_modifier)}</dd>
+            </div>
+            <div className="rounded border border-slate-800 bg-slate-950/40 px-1.5 py-1">
+              <dt className="text-slate-500">竞赛 w</dt>
+              <dd className="font-mono text-slate-200">
+                {fmt(force.competition?.weight)}
+                {force.competition?.sensitivity != null ? (
+                  <span className="text-slate-500"> · sens {fmt(force.competition.sensitivity)}</span>
+                ) : null}
+              </dd>
+            </div>
+            <div className="rounded border border-slate-800 bg-slate-950/40 px-1.5 py-1">
+              <dt className="text-slate-500">质量</dt>
+              <dd
+                className={`font-mono ${
+                  force.competition?.gate_passed ? 'text-emerald-300' : 'text-amber-300'
+                }`}
+              >
+                {force.competition?.gate_passed
+                  ? '通过'
+                  : force.competition?.gate_reasons?.join('/') || '受限'}
+              </dd>
+            </div>
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-1 text-[9px] text-slate-500">
-            <span className="text-slate-600">质量：</span>
-            <span
-              className={`rounded border px-1 py-0.5 ${
-                force.competition?.gate_passed
-                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                  : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
-              }`}
-            >
-              {force.competition?.gate_passed ? '通过' : (force.competition?.gate_reasons?.join('/') || '受限')}
-            </span>
-            {force.competition ? (
-              <span className="font-mono text-slate-500">
-                {force.competition.group} · {force.competition.stage}
+
+          {/* force / weighted 双向条（带零线） */}
+          <div className="mt-2 space-y-1.5">
+            <div className="flex items-center gap-2">
+              <span className="w-12 shrink-0 text-[9.5px] text-slate-500">force</span>
+              <div className="flex-1"><ForceBar value={forceVal} color={dirColor} /></div>
+              <span className="w-12 shrink-0 text-right font-mono text-[10px] text-slate-200">{fmt(forceVal, 3)}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="w-12 shrink-0 text-[9.5px] text-slate-500">加权</span>
+              <div className="flex-1"><ForceBar value={weighted} color={color} /></div>
+              <span className="w-12 shrink-0 text-right font-mono text-[10px] text-slate-200">{fmt(weighted, 3)}</span>
+            </div>
+          </div>
+
+          {/* raw + 主锚 mini sparkline */}
+          <div className="mt-2">
+            <p className="mb-0.5 text-[9.5px] text-slate-500">
+              raw + 主锚（{factor.anchor?.type ?? '—'} · {factor.anchor?.id ?? '—'}）
+            </p>
+            <MiniSparkline factor={factor} color={color} />
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[9px] text-slate-500">
+            {relation?.label ? (
+              <span className="font-mono">
+                滞后 {relation.lag_days ?? '—'}d · corr {fmt(relation.corr)} · {relation.stability ?? '—'} · n {relation.sample_n}
               </span>
             ) : null}
-            {relation?.label ? (
-              <span className="font-mono text-slate-500">
-                滞后 {relation.lag_days ?? '—'}d · corr {fmt(relation.corr)} · {relation.stability ?? '—'}
+            {factor.research ? (
+              <span className="font-mono text-violet-300">
+                未来 7d {fmt(factor.research.future_ret_7d)} · 30d {fmt(factor.research.future_ret_30d)}
               </span>
             ) : null}
           </div>
@@ -677,9 +1090,51 @@ export function FactorForceCard({ factor, index }: { factor: EightDimFactor; ind
   );
 }
 
-// ── 关系证据面板：领先/共振/滞后 + 未来收益（仅研究模式）
-export function PriceRelationDrawer({ factors }: { factors: EightDimFactor[] }) {
-  const [open, setOpen] = useState(true);
+// ── 关系证据：单因子 lag 曲线 sparkline（corr vs lag -20..+20）
+function LagCurveMini({ rel, color }: { rel: EightDimPriceRelation; color: string }) {
+  const curve = rel.lag_curve ?? [];
+  if (curve.length === 0) {
+    return <span className="text-[9px] text-slate-600">无 lag 曲线</span>;
+  }
+  const data = curve.map((c) => ({ lag: c.lag, corr: c.corr }));
+  const best = rel.lag_days;
+  return (
+    <div className="h-12 w-full">
+      <ResponsiveContainer width="100%" height="100%">
+        <ComposedChart data={data} margin={{ top: 2, right: 4, bottom: 0, left: 0 }}>
+          <ReferenceLine y={0} stroke="#475569" strokeDasharray="3 3" />
+          {typeof best === 'number' ? (
+            <ReferenceLine x={best} stroke={color} strokeDasharray="2 2" />
+          ) : null}
+          <Line
+            type="monotone"
+            dataKey="corr"
+            name="corr"
+            stroke={color}
+            strokeWidth={1.2}
+            dot={false}
+            isAnimationActive={false}
+          />
+          <Tooltip
+            contentStyle={TOOLTIP_STYLE}
+            labelFormatter={(lag) => `lag ${lag}`}
+            formatter={(v) => [fmt(Number(v), 3), 'corr']}
+          />
+        </ComposedChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+// ── 关系证据面板：默认折叠（非研究模式）；展开含 lag 曲线 + 领先/共振/滞后表
+export function PriceRelationDrawer({
+  factors,
+  research = false,
+}: {
+  factors: EightDimFactor[];
+  research?: boolean;
+}) {
+  const [open, setOpen] = useState(research);
   const list = factors.filter((f) => f.price_relation || f.research);
   if (list.length === 0) return null;
 
@@ -689,7 +1144,8 @@ export function PriceRelationDrawer({ factors }: { factors: EightDimFactor[] }) 
         <div>
           <h3 className="text-[12px] font-medium text-slate-200">价格关系证据</h3>
           <p className="text-[9.5px] text-slate-500">
-            领先/共振/滞后由后端因果互相关给出；前端只读标签，不重算
+            领先/共振/滞后由后端因果互相关给出；前端只读标签与 lag 曲线，不重算
+            {research ? ' · 研究模式：展开含未来收益' : ' · 默认折叠（研究模式自动展开）'}
           </p>
         </div>
         <button
@@ -701,54 +1157,77 @@ export function PriceRelationDrawer({ factors }: { factors: EightDimFactor[] }) 
         </button>
       </header>
       {open && (
-        <div className="mt-2 overflow-x-auto">
-          <table className="w-full border-collapse">
-            <thead>
-              <tr className="border-b border-slate-800 text-[9px] text-slate-500">
-                <th className="px-2 py-1 text-left font-normal">因子</th>
-                <th className="px-2 py-1 text-left font-normal">关系</th>
-                <th className="px-2 py-1 text-right font-normal">滞后(天)</th>
-                <th className="px-2 py-1 text-right font-normal">corr</th>
-                <th className="px-2 py-1 text-right font-normal">稳定</th>
-                <th className="px-2 py-1 text-right font-normal">样本</th>
-                <th className="px-2 py-1 text-right font-normal">未来 7d / 30d</th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.map((f) => {
-                const rel = f.price_relation;
-                return (
-                  <tr key={f.factor_name} className="border-b border-slate-800/50 last:border-0">
-                    <td className="px-2 py-1 text-[10px] text-slate-300">{f.factor_name}</td>
-                    <td className="px-2 py-1">
-                      <span
-                        className={`rounded border px-1 py-0.5 text-[9px] ${relationChipClass(rel)}`}
-                      >
-                        {relationLabelText(rel)}
-                      </span>
-                    </td>
-                    <td className="px-2 py-1 text-right font-mono text-[10px] text-slate-300">
-                      {rel?.lag_days ?? '—'}
-                    </td>
-                    <td className="px-2 py-1 text-right font-mono text-[10px] text-slate-300">
-                      {fmt(rel?.corr)}
-                    </td>
-                    <td className="px-2 py-1 text-right font-mono text-[10px] text-slate-300">
-                      {rel?.stability ?? '—'}
-                    </td>
-                    <td className="px-2 py-1 text-right font-mono text-[10px] text-slate-300">
-                      {rel?.sample_n ?? '—'}
-                    </td>
-                    <td className="px-2 py-1 text-right font-mono text-[10px] text-slate-400">
-                      {f.research
-                        ? `${fmt(f.research.future_ret_7d)} / ${fmt(f.research.future_ret_30d)}`
-                        : '仅研究模式'}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="mt-2 space-y-2">
+          {/* lag 曲线网格 */}
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {list
+              .filter((f) => f.price_relation)
+              .map((f, i) => (
+                <div
+                  key={f.factor_name}
+                  className="rounded border border-slate-800 bg-slate-950/30 p-2"
+                >
+                  <div className="mb-1 flex items-center justify-between">
+                    <span className="text-[10px] text-slate-300">
+                      {f.semantics?.display_name ?? f.factor_name}
+                    </span>
+                    <span className={`rounded border px-1 py-0.5 text-[9px] ${relationChipClass(f.price_relation)}`}>
+                      {relationLabelText(f.price_relation)}
+                    </span>
+                  </div>
+                  <LagCurveMini rel={f.price_relation as EightDimPriceRelation} color={factorColor(i)} />
+                </div>
+              ))}
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse">
+              <thead>
+                <tr className="border-b border-slate-800 text-[9px] text-slate-500">
+                  <th className="px-2 py-1 text-left font-normal">因子</th>
+                  <th className="px-2 py-1 text-left font-normal">关系</th>
+                  <th className="px-2 py-1 text-right font-normal">滞后(天)</th>
+                  <th className="px-2 py-1 text-right font-normal">corr</th>
+                  <th className="px-2 py-1 text-right font-normal">稳定</th>
+                  <th className="px-2 py-1 text-right font-normal">样本</th>
+                  <th className="px-2 py-1 text-right font-normal">未来 7d / 30d</th>
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((f) => {
+                  const rel = f.price_relation;
+                  return (
+                    <tr key={f.factor_name} className="border-b border-slate-800/50 last:border-0">
+                      <td className="px-2 py-1 text-[10px] text-slate-300">
+                        {f.semantics?.display_name ?? f.factor_name}
+                      </td>
+                      <td className="px-2 py-1">
+                        <span className={`rounded border px-1 py-0.5 text-[9px] ${relationChipClass(rel)}`}>
+                          {relationLabelText(rel)}
+                        </span>
+                      </td>
+                      <td className="px-2 py-1 text-right font-mono text-[10px] text-slate-300">
+                        {rel?.lag_days ?? '—'}
+                      </td>
+                      <td className="px-2 py-1 text-right font-mono text-[10px] text-slate-300">
+                        {fmt(rel?.corr)}
+                      </td>
+                      <td className="px-2 py-1 text-right font-mono text-[10px] text-slate-300">
+                        {rel?.stability ?? '—'}
+                      </td>
+                      <td className="px-2 py-1 text-right font-mono text-[10px] text-slate-300">
+                        {rel?.sample_n ?? '—'}
+                      </td>
+                      <td className="px-2 py-1 text-right font-mono text-[10px] text-slate-400">
+                        {f.research
+                          ? `${fmt(f.research.future_ret_7d)} / ${fmt(f.research.future_ret_30d)}`
+                          : '仅研究模式'}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </section>

@@ -307,6 +307,8 @@ export interface EightDimFactor {
   price_relation?: EightDimPriceRelation | null;
   /** 研究模式未来收益；live 恒为 null */
   research?: EightDimResearch | null;
+  /** raw 全局分位带（p10/p50/p90），供因子从图画尾部带；样本不足为 null */
+  raw_percentiles?: { p10: number; p50: number; p90: number; n: number } | null;
 }
 
 export interface EightDimSemantics {
@@ -372,6 +374,8 @@ export interface EightDimPriceRelation {
   stability: string | null;
   sample_n: number;
   as_of: number | null;
+  /** 全滞后相关曲线 lag ∈ [-20,+20]（已计算，PIT 安全），供证据抽屉画图 */
+  lag_curve?: Array<{ lag: number; corr: number }>;
 }
 
 export interface EightDimResearch {
@@ -388,6 +392,8 @@ export interface EightDimPriceLatest {
   close: number | null;
   ma20: number | null;
   ma60: number | null;
+  /** 逐日 regime（MA20/MA60 交叉），仅供背景底纹，不进入力量方向 */
+  regime?: 'up' | 'down' | 'range' | null;
   trend: 'up' | 'down' | 'range' | null;
   ret_20d: number | null;
   atr_pct: number | null;
@@ -402,6 +408,8 @@ export interface EightDimPricePoint {
   close: number | null;
   ma20: number | null;
   ma60: number | null;
+  /** 逐日 regime（MA20/MA60 交叉），仅供背景底纹 */
+  regime?: 'up' | 'down' | 'range' | null;
 }
 
 export interface EightDimPriceContext {

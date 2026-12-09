@@ -42,6 +42,11 @@ SLOPE_UP = "up"
 SLOPE_DOWN = "down"
 SLOPE_FLAT = "flat"
 
+# 逐日 regime（仅供前端背景底纹，不进入力量方向）：MA20/MA60 交叉，PIT 安全（只用 t 及以前）。
+REGIME_UP = "up"
+REGIME_DOWN = "down"
+REGIME_RANGE = "range"
+
 __all__ = [
     "PriceContext",
     "load_price_context",
@@ -63,6 +68,7 @@ class PriceContext:
     close: np.ndarray
     ma20: np.ndarray
     ma60: np.ndarray
+    regime: np.ndarray  # object dtype: per-day "up"/"down"/"range"/None，仅供背景底纹
     trend: Optional[str]
     ret_20d: Optional[float]
     atr_pct: Optional[float]
@@ -85,6 +91,7 @@ class PriceContext:
             "close": _opt(self.close[idx]),
             "ma20": _opt(self.ma20[idx]),
             "ma60": _opt(self.ma60[idx]),
+            "regime": self.regime[idx] if idx < self.regime.shape[0] else None,
             "trend": self.trend,
             "ret_20d": self.ret_20d,
             "atr_pct": self.atr_pct,
@@ -107,6 +114,7 @@ class PriceContext:
                     "close": _opt(self.close[i]),
                     "ma20": _opt(self.ma20[i]),
                     "ma60": _opt(self.ma60[i]),
+                    "regime": self.regime[i] if i < self.regime.shape[0] else None,
                 }
             )
         return out
@@ -136,6 +144,7 @@ def load_price_context(
 
     ma20 = _rolling_mean(close, MA_SHORT)
     ma60 = _rolling_mean(close, MA_LONG)
+    regime = _regime_series(ma20, ma60)
     trend, ma_slope = _trend(close, ma20, ma60)
     ret_20d = _ret_lookback(close, timestamps, RET_LOOKBACK)
     atr_pct = (
@@ -153,6 +162,7 @@ def load_price_context(
         close=close,
         ma20=ma20,
         ma60=ma60,
+        regime=regime,
         trend=trend,
         ret_20d=ret_20d,
         atr_pct=atr_pct,
@@ -221,6 +231,26 @@ def _rolling_mean(values: np.ndarray, window: int) -> np.ndarray:
         seg = values[i - window + 1 : i + 1]
         if np.all(np.isfinite(seg)):
             out[i] = float(np.mean(seg))
+    return out
+
+
+def _regime_series(ma20: np.ndarray, ma60: np.ndarray) -> np.ndarray:
+    """逐日 regime：MA20>MA60 → up，< → down，均线未形成 → None，相等 → range。
+
+    仅用 t 及以前的均线（PIT 安全），仅供前端背景底纹，不进入 L1-L4 力量方向。
+    """
+    n = ma20.shape[0]
+    out = np.full(n, None, dtype=object)
+    for i in range(n):
+        short_ma, long_ma = ma20[i], ma60[i]
+        if not (np.isfinite(short_ma) and np.isfinite(long_ma)):
+            continue
+        if short_ma > long_ma:
+            out[i] = REGIME_UP
+        elif short_ma < long_ma:
+            out[i] = REGIME_DOWN
+        else:
+            out[i] = REGIME_RANGE
     return out
 
 
@@ -311,6 +341,7 @@ def _empty_context(leader: str, as_of: Optional[int]) -> PriceContext:
         close=empty.copy(),
         ma20=empty.copy(),
         ma60=empty.copy(),
+        regime=np.asarray([], dtype=object),
         trend=None,
         ret_20d=None,
         atr_pct=None,

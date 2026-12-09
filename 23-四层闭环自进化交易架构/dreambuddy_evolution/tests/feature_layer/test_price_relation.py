@@ -146,5 +146,15 @@ def test_payload_keys():
     rel = PR.evaluate_price_relation(vals, ts, semantics=_sem(), leader_close=_leader())
     payload = rel.payload()
 
-    assert set(payload) == {"label", "lag_days", "corr", "stability", "sample_n", "as_of"}
+    assert set(payload) == {
+        "label",
+        "lag_days",
+        "corr",
+        "stability",
+        "sample_n",
+        "as_of",
+        "lag_curve",
+    }
+    assert isinstance(payload["lag_curve"], list)  # 全滞后曲线（可能为空）
     assert "window" not in payload  # 契约红线：样本量用 sample_n
+    assert "formula" not in payload  # 契约红线：禁止 formula/threshold/window

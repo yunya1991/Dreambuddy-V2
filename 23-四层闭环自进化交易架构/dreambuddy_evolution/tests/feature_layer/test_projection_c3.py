@@ -64,7 +64,11 @@ def test_only_c3_has_force(tmp_path):
         "stability",
         "sample_n",
         "as_of",
+        "lag_curve",
     }
+    assert isinstance(hash_rate["price_relation"]["lag_curve"], list)
+    # 因子从图尾部带：hash_rate 有足够历史应产出 p10/p90
+    assert "raw_percentiles" in hash_rate
     # 非 C3 维度：力量与价格关系都必须为 null，语义仍保留
     assert funding["force"] is None
     assert funding["price_relation"] is None

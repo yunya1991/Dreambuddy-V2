@@ -14,7 +14,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 import numpy as np
@@ -67,6 +67,8 @@ class PriceRelation:
     sample_n: int
     as_of: Optional[int]
     note: str = ""
+    # 全滞后相关曲线（lag ∈ [-max_lag, +max_lag]），供前端证据抽屉画图；已在计算中产生，PIT 安全。
+    lag_curve: list = field(default_factory=list)
 
     def payload(self) -> dict:
         return {
@@ -76,6 +78,7 @@ class PriceRelation:
             "stability": self.stability,
             "sample_n": self.sample_n,
             "as_of": self.as_of,
+            "lag_curve": self.lag_curve,
         }
 
 
@@ -143,6 +146,13 @@ def evaluate_price_relation(
     if not finite:
         return _empty(as_of, note="insufficient_samples")
 
+    # 全滞后曲线（已计算），随 payload 下发，供前端证据抽屉画图；不改变标签口径。
+    curve = [
+        {"lag": int(k), "corr": float(v)}
+        for k, v in sorted(corrs.items(), key=lambda kv: kv[0])
+        if np.isfinite(v)
+    ]
+
     best_lead = max(finite, key=lambda k: (abs(finite[k]), -abs(k)))
     best_corr = finite[best_lead]
     sample_n = len(pairs[best_lead])
@@ -157,6 +167,7 @@ def evaluate_price_relation(
             sample_n=sample_n,
             as_of=as_of,
             note="below_threshold",
+            lag_curve=curve,
         )
 
     if best_lead == 0:
@@ -175,6 +186,7 @@ def evaluate_price_relation(
             stability=f"{agree}/{segments}" if segments else None,
             sample_n=sample_n,
             as_of=as_of,
+            lag_curve=curve,
         )
 
     return PriceRelation(
@@ -184,6 +196,7 @@ def evaluate_price_relation(
         stability=f"{agree}/{segments}",
         sample_n=sample_n,
         as_of=as_of,
+        lag_curve=curve,
     )
 
 

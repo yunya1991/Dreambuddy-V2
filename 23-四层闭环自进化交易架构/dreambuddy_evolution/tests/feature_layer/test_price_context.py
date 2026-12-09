@@ -74,11 +74,14 @@ def test_ohlc_ma_trend_ret_atr(tmp_path):
         "close",
         "ma20",
         "ma60",
+        "regime",
         "trend",
         "ret_20d",
         "atr_pct",
         "ma_slope",
     }
+    # 线性上行 → MA20 > MA60 → regime 应为 up（PIT 安全，仅供背景底纹）
+    assert latest["regime"] == "up"
 
 
 def test_as_of_truncation(tmp_path):
@@ -130,4 +133,13 @@ def test_payload_shape(tmp_path):
     assert payload["leader"] == PC.LEADER_SUB_CATEGORY
     assert payload["has_ohlc"] is True
     assert len(payload["series"]) == 10
-    assert set(payload["series"][0]) == {"t", "open", "high", "low", "close", "ma20", "ma60"}
+    assert set(payload["series"][0]) == {
+        "t",
+        "open",
+        "high",
+        "low",
+        "close",
+        "ma20",
+        "ma60",
+        "regime",
+    }

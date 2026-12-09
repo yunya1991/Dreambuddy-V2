@@ -104,6 +104,26 @@ def _latest(points: list[C.MaterializedPoint]) -> Optional[dict]:
     return None
 
 
+def _raw_percentiles(points: list[C.MaterializedPoint]) -> Optional[dict]:
+    """因子 raw 的全局分位带（p10/p50/p90），供前端因子从图画尾部带。
+
+    只在已物化的历史（t <= as_of）上计算，PIT 安全；样本不足返回 None。
+    """
+    vals = np.asarray(
+        [p.raw_value for p in points if p.raw_value is not None and np.isfinite(p.raw_value)],
+        dtype=float,
+    )
+    if vals.size < 30:
+        return None
+    q10, q50, q90 = np.percentile(vals, [10, 50, 90])
+    return {
+        "p10": _f(q10),
+        "p50": _f(q50),
+        "p90": _f(q90),
+        "n": int(vals.size),
+    }
+
+
 def _panel_latest_timestamp(db_path: Path) -> int:
     """面板库最新观测时间戳（unix 秒），作为 eight_dim 默认 as_of。
 
@@ -360,6 +380,7 @@ def build_eight_dim_payload(
                     "force": None,
                     "price_relation": None,
                     "research": None,
+                    "raw_percentiles": None,
                     **_empty_lineage(),
                 }
                 factors.append(factor)
@@ -401,6 +422,7 @@ def build_eight_dim_payload(
                 "force": None,
                 "price_relation": None,
                 "research": None,
+                "raw_percentiles": _raw_percentiles(pts),
                 **lineage,
             }
             factors.append(factor)
