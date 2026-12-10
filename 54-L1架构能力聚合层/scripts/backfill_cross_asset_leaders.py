@@ -105,6 +105,52 @@ TARGETS = (
     {"symbol": "XIAOMI", "venue": "okx", "inst": "XIAOMI-USDT-SWAP"},
     {"symbol": "KUAISHOU", "venue": "okx", "inst": "KUAISHOU-USDT-SWAP"},
     {"symbol": "POPMART", "venue": "okx", "inst": "POPMART-USDT-SWAP"},
+    # ── 2026-12-10 补齐资产池缺失项 ──
+    # crypto：池内已注册但 DAL 无序列的 14 个 OKX 永续
+    {"symbol": "AVAX", "venue": "okx", "inst": "AVAX-USDT-SWAP"},
+    {"symbol": "ADA", "venue": "okx", "inst": "ADA-USDT-SWAP"},
+    {"symbol": "DOGE", "venue": "okx", "inst": "DOGE-USDT-SWAP"},
+    {"symbol": "PEPE", "venue": "okx", "inst": "PEPE-USDT-SWAP"},
+    {"symbol": "WIF", "venue": "okx", "inst": "WIF-USDT-SWAP"},
+    {"symbol": "XRP", "venue": "okx", "inst": "XRP-USDT-SWAP"},
+    {"symbol": "SUI", "venue": "okx", "inst": "SUI-USDT-SWAP"},
+    {"symbol": "APT", "venue": "okx", "inst": "APT-USDT-SWAP"},
+    {"symbol": "DOT", "venue": "okx", "inst": "DOT-USDT-SWAP"},
+    {"symbol": "ATOM", "venue": "okx", "inst": "ATOM-USDT-SWAP"},
+    {"symbol": "LTC", "venue": "okx", "inst": "LTC-USDT-SWAP"},
+    {"symbol": "OP", "venue": "okx", "inst": "OP-USDT-SWAP"},
+    {"symbol": "AAVE", "venue": "okx", "inst": "AAVE-USDT-SWAP"},
+    {"symbol": "NEAR", "venue": "okx", "inst": "NEAR-USDT-SWAP"},
+    # energy：USO（原油 ETF）走 Nasdaq 长历史
+    {"symbol": "USO", "venue": "nasdaq", "inst": "USO", "assetclass": "etf"},
+    # us_etf 缺失项（Nasdaq 长历史）
+    {"symbol": "IWM", "venue": "nasdaq", "inst": "IWM", "assetclass": "etf"},
+    {"symbol": "SMH", "venue": "nasdaq", "inst": "SMH", "assetclass": "etf"},
+    {"symbol": "XLE", "venue": "nasdaq", "inst": "XLE", "assetclass": "etf"},
+    {"symbol": "XLV", "venue": "nasdaq", "inst": "XLV", "assetclass": "etf"},
+    {"symbol": "XBI", "venue": "nasdaq", "inst": "XBI", "assetclass": "etf"},
+    {"symbol": "URNM", "venue": "nasdaq", "inst": "URNM", "assetclass": "etf"},
+    # apac_index：KR200 只有 OKX 永续
+    {"symbol": "KR200", "venue": "okx", "inst": "KR200-USDT-SWAP"},
+    # us_stock 缺失项：AMD 沿用 OKX 绑定；其余走 Nasdaq 长历史
+    {"symbol": "AMD", "venue": "okx", "inst": "AMD-USDT-SWAP"},
+    {"symbol": "AVGO", "venue": "nasdaq", "inst": "AVGO", "assetclass": "stocks"},
+    {"symbol": "TSM", "venue": "nasdaq", "inst": "TSM", "assetclass": "stocks"},
+    {"symbol": "ASML", "venue": "nasdaq", "inst": "ASML", "assetclass": "stocks"},
+    {"symbol": "ARM", "venue": "nasdaq", "inst": "ARM", "assetclass": "stocks"},
+    {"symbol": "NFLX", "venue": "nasdaq", "inst": "NFLX", "assetclass": "stocks"},
+    {"symbol": "GS", "venue": "nasdaq", "inst": "GS", "assetclass": "stocks"},
+    {"symbol": "JPM", "venue": "nasdaq", "inst": "JPM", "assetclass": "stocks"},
+    {"symbol": "V", "venue": "nasdaq", "inst": "V", "assetclass": "stocks"},
+    {"symbol": "IBKR", "venue": "nasdaq", "inst": "IBKR", "assetclass": "stocks"},
+    {"symbol": "HOOD", "venue": "nasdaq", "inst": "HOOD", "assetclass": "stocks"},
+    {"symbol": "XOM", "venue": "nasdaq", "inst": "XOM", "assetclass": "stocks"},
+    {"symbol": "CVX", "venue": "nasdaq", "inst": "CVX", "assetclass": "stocks"},
+    {"symbol": "OXY", "venue": "nasdaq", "inst": "OXY", "assetclass": "stocks"},
+    {"symbol": "GE", "venue": "nasdaq", "inst": "GE", "assetclass": "stocks"},
+    {"symbol": "DELL", "venue": "nasdaq", "inst": "DELL", "assetclass": "stocks"},
+    # BRKB：Nasdaq 代码为 BRK.B，若接口不识别则由后续 OKX 兜底
+    {"symbol": "BRKB", "venue": "nasdaq", "inst": "BRK.B", "assetclass": "stocks"},
 )
 
 
