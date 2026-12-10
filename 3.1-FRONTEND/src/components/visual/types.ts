@@ -461,6 +461,8 @@ export type EightDimStatus = 'available' | 'unavailable';
 export interface EightDimSeriesPoint {
   t: number;
   raw: number | null;
+  /** 主图技术化序列（transform 后）；旧 payload 可能缺省 */
+  transformed?: number | null;
   anchor: number | null;
   abs_dev: number | null;
   dev: number | null;
@@ -524,6 +526,14 @@ export interface EightDimFactor {
   feature_role?: string | null;
   leader_asset?: string | null;
   value_validation_status?: string | null;
+  /** 因子级血缘（WP-R1）：单位/原生频率/覆盖/年龄/退化/PIT */
+  unit?: string | null;
+  native_frequency?: string | null;
+  n_calendar_days?: number | null;
+  coverage_ratio?: number | null;
+  age_days?: number | null;
+  degenerate_ratio?: number | null;
+  pit_unsafe?: boolean | null;
   /** 语义轴/极性等只读语义（G1 力量视图） */
   semantics?: EightDimSemantics | null;
   /** L1-L4 四层力量投影；非力量维度为 null */

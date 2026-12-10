@@ -6,9 +6,10 @@
 // 状态切换层（HMM/CUSUM）首期占位，不伪造状态带。
 // 数据为 crypto 市场级代理（asset_scope=crypto_market_level），不假装 per-symbol 差异。
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import {
+  Brush,
   CartesianGrid,
   ComposedChart,
   Line,
@@ -30,6 +31,7 @@ import type {
   EightDimFactor,
   EightDimMatrix,
   EightDimPayload,
+  EightDimSeriesMeta,
   EightDimSeriesPoint,
   VisualOverview,
 } from './types';
@@ -229,7 +231,8 @@ function FactorCard({ factor }: { factor: EightDimFactor }) {
   );
 }
 
-// 维度图（SPEC ⓪）：一维一张、图内多因子彩色折线；颜色编码图内因子，不编码维度/涨跌。
+// 维度图（SPEC ⓪ / PLAN WP-R4）：主图因子曲线 + 副图 dev/pct，三图共享时间轴与缩放下钻。
+// 颜色编码图内因子，不编码维度/涨跌。只有真实 OHLC 才允许蜡烛图；单值因子一律 Line。
 const DIM_COLORS = [
   '#60a5fa',
   '#34d399',
@@ -241,37 +244,167 @@ const DIM_COLORS = [
   '#cbd5e1',
 ];
 
+// 已通过 R2 分类价值门禁的状态；其余（candidate_frozen/insufficient/value_rejected）不激活技术化主图。
+const VALIDATED_VALUE_STATUSES = new Set(['state_validated', 'forward_validated_historical']);
+const DEGENERATE_GRAY_THRESHOLD = 0.5;
+const UNIT_UNVERIFIED = 'unit_unverified';
+
+const VALUE_STATUS_LABEL: Record<string, string> = {
+  state_validated: '状态已验证',
+  forward_validated_historical: '前瞻已证',
+  value_rejected: '价值否决',
+  insufficient: '样本不足',
+  candidate_frozen: '待验证',
+};
+
+function unitKeyOf(factor: EightDimFactor): string {
+  const unit = (factor.unit ?? '').trim();
+  return unit || UNIT_UNVERIFIED;
+}
+
+function unitLabelOf(key: string): string {
+  return key === UNIT_UNVERIFIED ? '单位未登记' : key;
+}
+
+function isGrayed(factor: EightDimFactor): boolean {
+  return (
+    factor.status === 'stale' ||
+    (factor.degenerate_ratio ?? 0) > DEGENERATE_GRAY_THRESHOLD ||
+    !VALIDATED_VALUE_STATUSES.has(factor.value_validation_status ?? '')
+  );
+}
+
+function grayReason(factor: EightDimFactor): string {
+  const reasons: string[] = [];
+  if (factor.status === 'stale') reasons.push('陈旧');
+  const deg = factor.degenerate_ratio ?? 0;
+  if (deg > DEGENERATE_GRAY_THRESHOLD) reasons.push(`退化 ${(deg * 100).toFixed(0)}%`);
+  const status = factor.value_validation_status ?? '';
+  if (!VALIDATED_VALUE_STATUSES.has(status)) {
+    reasons.push(`特征未通过验证（${VALUE_STATUS_LABEL[status] ?? (status || '未登记')}）`);
+  }
+  return reasons.join(' · ');
+}
+
+function badge(text: string, tone: 'ok' | 'warn' | 'muted'): string {
+  const tones: Record<string, string> = {
+    ok: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
+    warn: 'border-amber-500/30 bg-amber-500/10 text-amber-300',
+    muted: 'border-slate-700 bg-slate-800/40 text-slate-400',
+  };
+  return `rounded border px-1 py-0.5 text-[8.5px] ${tones[tone]}`;
+}
+
+function precisionFor(values: number[]): number {
+  const peak = values.reduce((acc, v) => (Number.isFinite(v) ? Math.max(acc, Math.abs(v)) : acc), 0);
+  if (peak >= 1000) return 0;
+  if (peak >= 10) return 1;
+  if (peak >= 1) return 2;
+  return 4;
+}
+
+function fmtTsMs(ms: number): string {
+  if (!Number.isFinite(ms)) return '';
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '';
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${mm}-${dd}`;
+}
+
+function fmtDateMs(ms: number): string {
+  if (!Number.isFinite(ms)) return '—';
+  const d = new Date(ms);
+  return Number.isNaN(d.getTime()) ? '—' : d.toISOString().slice(0, 10);
+}
+
 interface DimensionChartProps {
   dimension: EightDimDimension;
   compact?: boolean;
   onExpand?: () => void;
+  /** 向前翻页：加载更早的完整时序（WP-R3 契约，父级负责合并） */
+  onLoadOlder?: (dimension: string) => void;
+  loadingOlder?: boolean;
 }
 
-export function DimensionChart({ dimension, compact = false, onExpand }: DimensionChartProps) {  const available = dimension.factors.filter(
+export function DimensionChart({
+  dimension,
+  compact = false,
+  onExpand,
+  onLoadOlder,
+  loadingOlder = false,
+}: DimensionChartProps) {
+  const available = dimension.factors.filter(
     (f) => f.status === 'available' && (f.series?.length ?? 0) > 0,
   );
   const [hidden, setHidden] = useState<string[]>([]);
   const [showAnchor, setShowAnchor] = useState(false);
+  const [showRaw, setShowRaw] = useState(false);
+  const [activeUnit, setActiveUnit] = useState('');
+  const [range, setRange] = useState<[number, number] | null>(null);
 
   const colorOf = (name: string) => {
     const idx = available.findIndex((f) => f.factor_name === name);
     return DIM_COLORS[(idx >= 0 ? idx : 0) % DIM_COLORS.length];
   };
 
-  const visible = available.filter((f) => !hidden.includes(f.factor_name));
+  const unitGroups = useMemo(() => {
+    const groups = new Map<string, EightDimFactor[]>();
+    for (const f of available) {
+      const key = unitKeyOf(f);
+      const list = groups.get(key) ?? [];
+      list.push(f);
+      groups.set(key, list);
+    }
+    return groups;
+  }, [available]);
+  const units = [...unitGroups.keys()];
+  const effectiveUnit = units.includes(activeUnit) ? activeUnit : (units[0] ?? '');
+  // 跨因子同轴叠加仅在单位相同时允许；其他单位的因子被阻断，切换单位后单独查看。
+  const visible = available.filter(
+    (f) => !hidden.includes(f.factor_name) && unitKeyOf(f) === effectiveUnit,
+  );
+  const blockedUnits = units.filter((u) => u !== effectiveUnit);
 
   const data = useMemo(() => {
     const map = new Map<number, Record<string, number | null>>();
     for (const f of visible) {
+      const validated = VALIDATED_VALUE_STATUSES.has(f.value_validation_status ?? '');
       for (const p of f.series) {
-        const row = map.get(p.t) ?? { t: p.t };
-        row[f.factor_name] = p.raw;
+        const tMs = p.t * 1000; // 统一毫秒时间戳，主副图共享同一时间轴
+        const row = map.get(tMs) ?? { t: tMs };
+        row[f.factor_name] = validated ? (p.transformed ?? p.raw) : p.raw;
+        if (showRaw && validated) row[`${f.factor_name}__raw`] = p.raw;
         if (showAnchor) row[`${f.factor_name}__anchor`] = p.anchor;
-        map.set(p.t, row);
+        row[`${f.factor_name}__dev`] = p.dev;
+        row[`${f.factor_name}__pct`] = p.pct;
+        map.set(tMs, row);
       }
     }
     return [...map.values()].sort((a, b) => Number(a.t) - Number(b.t));
-  }, [visible, showAnchor]);
+  }, [visible, showAnchor, showRaw]);
+
+  const mainValues = useMemo(
+    () =>
+      data.flatMap((row) =>
+        visible
+          .map((f) => row[f.factor_name])
+          .filter((v): v is number => typeof v === 'number' && Number.isFinite(v)),
+      ),
+    [data, visible],
+  );
+  const digits = precisionFor(mainValues);
+
+  const tAt = (index: number) => {
+    if (data.length === 0) return 0;
+    const clamped = Math.max(0, Math.min(data.length - 1, index));
+    return Number(data[clamped].t);
+  };
+  const domain: [number, number] | ['dataMin', 'dataMax'] = range
+    ? [tAt(range[0]), tAt(range[1])]
+    : ['dataMin', 'dataMax'];
+  const syncId = `eight-dim-${dimension.dimension}`;
+  const canLoadOlder = !compact && visible.some((f) => f.series_meta?.has_more);
 
   const toggle = (name: string) =>
     setHidden((prev) => (prev.includes(name) ? prev.filter((n) => n !== name) : [...prev, name]));
@@ -290,22 +423,33 @@ export function DimensionChart({ dimension, compact = false, onExpand }: Dimensi
             {dimension.label}
           </h3>
           <p className="text-[9.5px] text-slate-500">
-            {available.length}/{dimension.factors.length} 因子可用 · raw
+            {available.length}/{dimension.factors.length} 因子可用 · 主图：已验证用技术化曲线，否则 raw
             {showAnchor ? ' + 主锚' : ''}
             {compact ? ' · 点击展开' : ''}
           </p>
         </button>
         <div className="flex items-center gap-2">
           {!compact && (
-            <label className="flex cursor-pointer items-center gap-1 text-[9.5px] text-slate-500">
-              <input
-                type="checkbox"
-                checked={showAnchor}
-                onChange={(e) => setShowAnchor(e.target.checked)}
-                className="h-3 w-3 accent-indigo-500"
-              />
-              主锚虚线
-            </label>
+            <>
+              <label className="flex cursor-pointer items-center gap-1 text-[9.5px] text-slate-500">
+                <input
+                  type="checkbox"
+                  checked={showRaw}
+                  onChange={(e) => setShowRaw(e.target.checked)}
+                  className="h-3 w-3 accent-indigo-500"
+                />
+                raw 叠加
+              </label>
+              <label className="flex cursor-pointer items-center gap-1 text-[9.5px] text-slate-500">
+                <input
+                  type="checkbox"
+                  checked={showAnchor}
+                  onChange={(e) => setShowAnchor(e.target.checked)}
+                  className="h-3 w-3 accent-indigo-500"
+                />
+                主锚虚线
+              </label>
+            </>
           )}
           <span
             className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] ${statusChip(dimension.status)}`}
@@ -321,17 +465,21 @@ export function DimensionChart({ dimension, compact = false, onExpand }: Dimensi
         </div>
       ) : (
         <>
-          <div className={`flex flex-wrap items-center gap-1 ${compact ? 'mb-1' : 'mb-2'}`}>
+          <div className={`flex flex-wrap items-center gap-1 ${compact ? 'mb-1' : 'mb-1.5'}`}>
             {dimension.factors.map((f) => {
               const ok = f.status === 'available' && (f.series?.length ?? 0) > 0;
-              const on = ok && !hidden.includes(f.factor_name);
+              const on = ok && !hidden.includes(f.factor_name) && unitKeyOf(f) === effectiveUnit;
               return (
                 <button
                   key={f.factor_name}
                   type="button"
                   disabled={!ok}
                   aria-pressed={on}
-                  onClick={() => ok && toggle(f.factor_name)}
+                  onClick={() => {
+                    if (!ok) return;
+                    if (unitKeyOf(f) !== effectiveUnit) setActiveUnit(unitKeyOf(f));
+                    toggle(f.factor_name);
+                  }}
                   title={ok ? '点击显隐' : f.unavailable_reason || '不可用'}
                   className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9px] ${
                     ok
@@ -351,63 +499,278 @@ export function DimensionChart({ dimension, compact = false, onExpand }: Dimensi
               );
             })}
           </div>
-          <ResponsiveContainer width="100%" height={compact ? 150 : 280}>
-            <ComposedChart data={data} margin={{ top: 6, right: 10, bottom: 0, left: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-              <XAxis
-                dataKey="t"
-                type="number"
-                scale="time"
-                domain={['dataMin', 'dataMax']}
-                tickFormatter={(t) => fmtTs(Number(t))}
-                tick={{ fontSize: 9, fill: '#64748b' }}
-                minTickGap={48}
-              />
-              <YAxis
-                tick={{ fontSize: 9, fill: '#64748b' }}
-                width={56}
-                domain={['auto', 'auto']}
-                tickFormatter={(v) => Number(v).toFixed(2)}
-              />
-              <Tooltip
-                contentStyle={TOOLTIP_STYLE}
-                labelStyle={{ color: '#94a3b8' }}
-                labelFormatter={(t) => fmtDate(Number(t))}
-              />
-              {visible.map((f) => (
-                <Line
-                  key={f.factor_name}
-                  type="monotone"
-                  dataKey={f.factor_name}
-                  name={f.factor_name}
-                  stroke={colorOf(f.factor_name)}
-                  strokeWidth={1.3}
-                  dot={false}
-                  connectNulls={false}
-                  isAnimationActive={false}
-                />
+
+          {units.length > 1 && (
+            <div className="mb-1.5 flex flex-wrap items-center gap-1">
+              <span className="text-[9px] text-amber-400/80">单位不同，已阻断跨因子叠加：</span>
+              {units.map((u) => (
+                <button
+                  key={u}
+                  type="button"
+                  onClick={() => setActiveUnit(u)}
+                  aria-pressed={u === effectiveUnit}
+                  className={`rounded border px-1 py-0.5 text-[9px] ${
+                    u === effectiveUnit
+                      ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
+                      : 'border-slate-800 bg-slate-900 text-slate-500'
+                  }`}
+                >
+                  {unitLabelOf(u)} · {unitGroups.get(u)?.length ?? 0}
+                </button>
               ))}
-              {showAnchor &&
-                visible.map((f) => (
+              {blockedUnits.length > 0 && (
+                <span className="text-[9px] text-slate-600">（切换单位查看，禁止同轴混单位）</span>
+              )}
+            </div>
+          )}
+
+          <div className="rounded-lg border border-slate-800/60 bg-slate-900/30 p-2">
+            <p className="mb-1 text-[10px] text-slate-500">
+              主图 · {unitLabelOf(effectiveUnit)} · 共享时间轴/缩放/十字光标
+            </p>
+            <ResponsiveContainer width="100%" height={compact ? 150 : 250}>
+              <ComposedChart data={data} syncId={syncId} margin={{ top: 6, right: 10, bottom: 0, left: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                <XAxis
+                  dataKey="t"
+                  type="number"
+                  scale="time"
+                  domain={domain}
+                  allowDataOverflow
+                  tickFormatter={(t) => fmtTsMs(Number(t))}
+                  tick={{ fontSize: 9, fill: '#64748b' }}
+                  minTickGap={48}
+                />
+                <YAxis
+                  tick={{ fontSize: 9, fill: '#64748b' }}
+                  width={56}
+                  domain={['auto', 'auto']}
+                  tickFormatter={(v) => Number(v).toFixed(digits)}
+                />
+                <Tooltip
+                  contentStyle={TOOLTIP_STYLE}
+                  labelStyle={{ color: '#94a3b8' }}
+                  labelFormatter={(t) => fmtDateMs(Number(t))}
+                  formatter={(value, name) => {
+                    const f = visible.find((x) => name === x.factor_name);
+                    const unit = f?.unit?.trim();
+                    const num = typeof value === 'number' ? value.toFixed(digits) : String(value);
+                    return [`${num}${unit ? ` ${unit}` : ''}`, String(name)];
+                  }}
+                />
+                {visible.map((f) => (
                   <Line
-                    key={`${f.factor_name}-anchor`}
+                    key={f.factor_name}
                     type="monotone"
-                    dataKey={`${f.factor_name}__anchor`}
-                    name={`${f.factor_name} · 锚`}
+                    dataKey={f.factor_name}
+                    name={f.factor_name}
                     stroke={colorOf(f.factor_name)}
-                    strokeDasharray="4 3"
-                    strokeWidth={1}
+                    strokeWidth={1.3}
+                    strokeOpacity={isGrayed(f) ? 0.35 : 1}
                     dot={false}
                     connectNulls={false}
                     isAnimationActive={false}
                   />
                 ))}
-            </ComposedChart>
-          </ResponsiveContainer>
+                {showRaw &&
+                  visible
+                    .filter((f) => VALIDATED_VALUE_STATUSES.has(f.value_validation_status ?? ''))
+                    .map((f) => (
+                      <Line
+                        key={`${f.factor_name}-raw`}
+                        type="monotone"
+                        dataKey={`${f.factor_name}__raw`}
+                        name={`${f.factor_name} · raw`}
+                        stroke={colorOf(f.factor_name)}
+                        strokeDasharray="3 3"
+                        strokeWidth={1}
+                        dot={false}
+                        connectNulls={false}
+                        isAnimationActive={false}
+                      />
+                    ))}
+                {showAnchor &&
+                  visible.map((f) => (
+                    <Line
+                      key={`${f.factor_name}-anchor`}
+                      type="monotone"
+                      dataKey={`${f.factor_name}__anchor`}
+                      name={`${f.factor_name} · 锚`}
+                      stroke={colorOf(f.factor_name)}
+                      strokeDasharray="4 3"
+                      strokeWidth={1}
+                      dot={false}
+                      connectNulls={false}
+                      isAnimationActive={false}
+                    />
+                  ))}
+                {!compact && data.length > 2 && (
+                  <Brush
+                    dataKey="t"
+                    height={16}
+                    travellerWidth={6}
+                    stroke="#475569"
+                    tickFormatter={(t) => fmtTsMs(Number(t))}
+                    onChange={(e) => {
+                      if (typeof e.startIndex === 'number' && typeof e.endIndex === 'number') {
+                        setRange([e.startIndex, e.endIndex]);
+                      }
+                    }}
+                  />
+                )}
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+
+          {visible.length > 0 && (
+            <>
+              <div className="mt-2 rounded-lg border border-slate-800/60 bg-slate-900/30 p-2">
+                <p className="mb-1 text-[10px] text-slate-500">副图 · 偏离（robust z）</p>
+                <ResponsiveContainer width="100%" height={compact ? 72 : 96}>
+                  <ComposedChart
+                    data={data}
+                    syncId={syncId}
+                    margin={{ top: 2, right: 10, bottom: 0, left: 0 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                    <XAxis dataKey="t" type="number" scale="time" domain={domain} allowDataOverflow hide />
+                    <YAxis
+                      tick={{ fontSize: 8, fill: '#64748b' }}
+                      width={56}
+                      domain={['auto', 'auto']}
+                      tickFormatter={(v) => Number(v).toFixed(1)}
+                    />
+                    <Tooltip
+                      contentStyle={TOOLTIP_STYLE}
+                      labelStyle={{ color: '#94a3b8' }}
+                      labelFormatter={(t) => fmtDateMs(Number(t))}
+                    />
+                    <ReferenceLine y={0} stroke="#475569" strokeDasharray="4 3" />
+                    {visible.map((f) => (
+                      <Line
+                        key={`${f.factor_name}-dev`}
+                        type="monotone"
+                        dataKey={`${f.factor_name}__dev`}
+                        name={f.factor_name}
+                        stroke={colorOf(f.factor_name)}
+                        strokeWidth={1.1}
+                        strokeOpacity={isGrayed(f) ? 0.35 : 1}
+                        dot={false}
+                        connectNulls={false}
+                        isAnimationActive={false}
+                      />
+                    ))}
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="mt-2 rounded-lg border border-slate-800/60 bg-slate-900/30 p-2">
+                <p className="mb-1 text-[10px] text-slate-500">副图 · 分位（60 日因果经验 CDF）</p>
+                <ResponsiveContainer width="100%" height={compact ? 64 : 84}>
+                  <ComposedChart
+                    data={data}
+                    syncId={syncId}
+                    margin={{ top: 2, right: 10, bottom: 0, left: 0 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                    <XAxis dataKey="t" type="number" scale="time" domain={domain} allowDataOverflow hide />
+                    <YAxis
+                      tick={{ fontSize: 8, fill: '#64748b' }}
+                      width={56}
+                      domain={[0, 1]}
+                      tickFormatter={(v) => Number(v).toFixed(1)}
+                    />
+                    <Tooltip
+                      contentStyle={TOOLTIP_STYLE}
+                      labelStyle={{ color: '#94a3b8' }}
+                      labelFormatter={(t) => fmtDateMs(Number(t))}
+                    />
+                    {visible.map((f) => (
+                      <Line
+                        key={`${f.factor_name}-pct`}
+                        type="monotone"
+                        dataKey={`${f.factor_name}__pct`}
+                        name={f.factor_name}
+                        stroke={colorOf(f.factor_name)}
+                        strokeWidth={1.1}
+                        strokeOpacity={isGrayed(f) ? 0.35 : 1}
+                        dot={false}
+                        connectNulls={false}
+                        isAnimationActive={false}
+                      />
+                    ))}
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </div>
+            </>
+          )}
+
+          <div className="mt-2 space-y-1">
+            {visible.map((f) => {
+              const vs = f.value_validation_status ?? '';
+              const coverage = f.coverage_ratio;
+              return (
+                <div key={`badges-${f.factor_name}`} className="flex flex-wrap items-center gap-1">
+                  <span
+                    className="inline-block h-2 w-2 rounded-full"
+                    style={{ backgroundColor: colorOf(f.factor_name) }}
+                  />
+                  <span className="mr-1 font-mono text-[9px] text-slate-400">{f.factor_name}</span>
+                  <span className={badge(unitLabelOf(unitKeyOf(f)), 'muted')}>
+                    {unitLabelOf(unitKeyOf(f))}
+                  </span>
+                  {typeof coverage === 'number' && (
+                    <span className={badge(`覆盖 ${(coverage * 100).toFixed(0)}%`, 'muted')}>
+                      覆盖 {(coverage * 100).toFixed(0)}%
+                    </span>
+                  )}
+                  {typeof f.age_days === 'number' && f.age_days > 3 && (
+                    <span className={badge(`滞后 ${f.age_days.toFixed(0)}d`, 'warn')}>
+                      滞后 {f.age_days.toFixed(0)}d
+                    </span>
+                  )}
+                  {(f.degenerate_ratio ?? 0) > DEGENERATE_GRAY_THRESHOLD && (
+                    <span className={badge(`退化 ${((f.degenerate_ratio ?? 0) * 100).toFixed(0)}%`, 'warn')}>
+                      退化 {((f.degenerate_ratio ?? 0) * 100).toFixed(0)}%
+                    </span>
+                  )}
+                  <span
+                    className={badge(
+                      VALUE_STATUS_LABEL[vs] ?? vs ?? '未登记',
+                      VALIDATED_VALUE_STATUSES.has(vs) ? 'ok' : 'warn',
+                    )}
+                  >
+                    {VALUE_STATUS_LABEL[vs] ?? vs ?? '未登记'}
+                  </span>
+                  {isGrayed(f) && (
+                    <span className="text-[9px] text-slate-500">
+                      灰显：{grayReason(f)}；仍展示原始轨迹
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
           {!compact && (
-            <p className="mt-1 text-[9.5px] text-slate-600">
-              颜色仅区分图内因子，不编码维度/涨跌；归一化/MA/BOLL 形态需后端物化，前端不重算。
-            </p>
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[9.5px] text-slate-600">
+                颜色仅区分图内因子，不编码维度/涨跌；未验证因子只展示原始轨迹，不伪造技术化曲线。
+              </p>
+              {onLoadOlder && (
+                <button
+                  type="button"
+                  disabled={!canLoadOlder || loadingOlder}
+                  onClick={() => onLoadOlder(dimension.dimension)}
+                  className={`rounded border px-2 py-0.5 text-[9.5px] ${
+                    canLoadOlder && !loadingOlder
+                      ? 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-600'
+                      : 'cursor-not-allowed border-slate-800 bg-slate-950/40 text-slate-600'
+                  }`}
+                >
+                  {loadingOlder ? '加载中…' : canLoadOlder ? '加载更早序列' : '已到最早'}
+                </button>
+              )}
+            </div>
           )}
         </>
       )}
@@ -475,6 +838,36 @@ function MatrixHeatmap({ matrix }: { matrix: EightDimMatrix }) {
   );
 }
 
+// WP-R4：把「更早一页」按 t 去重合并进现有序列；只更新 series/series_meta，不重算 latest/矩阵。
+function mergeOlderSeries(prev: EightDimPayload, next: EightDimPayload | null): EightDimPayload {
+  const nextDims = new Map<string, EightDimDimension>();
+  for (const d of next?.dimensions ?? []) nextDims.set(d.dimension, d);
+  return {
+    ...prev,
+    dimensions: prev.dimensions.map((d) => {
+      const nd = nextDims.get(d.dimension);
+      if (!nd) return d;
+      const nextFactors = new Map<string, EightDimFactor>();
+      for (const f of nd.factors) nextFactors.set(f.factor_name, f);
+      return {
+        ...d,
+        factors: d.factors.map((f) => {
+          const nf = nextFactors.get(f.factor_name);
+          if (!nf?.series?.length || !nf.series_meta) return f;
+          const seen = new Map<number, EightDimSeriesPoint>();
+          for (const p of [...nf.series, ...f.series]) seen.set(p.t, p);
+          const series = [...seen.values()].sort((a, b) => a.t - b.t);
+          return {
+            ...f,
+            series,
+            series_meta: { ...nf.series_meta, returned_points: series.length },
+          };
+        }),
+      };
+    }),
+  };
+}
+
 export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
   const [eight, setEight] = useState<EightDimPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -483,6 +876,39 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
   const [view, setView] = useState<'single' | 'grid'>('single');
   // 研究模式：开启后下发未来收益/领先平移线，证据抽屉展开（PIT 原则，默认关，live 不含未来）
   const [research, setResearch] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+
+  // WP-R4 分页：固定首次 as_of/snapshot_id 向前翻页，按 t 去重合并；失败不清空现有序列。
+  const loadOlder = useCallback(
+    async (dimension: string) => {
+      if (!eight || loadingOlder) return;
+      const dim = eight.dimensions.find((d) => d.dimension === dimension);
+      const cursors = (dim?.factors ?? [])
+        .map((f) => f.series_meta)
+        .filter((m): m is EightDimSeriesMeta => Boolean(m?.has_more && m.next_before))
+        .map((m) => m.next_before as number);
+      if (cursors.length === 0) return;
+      const cursor = Math.min(...cursors);
+      setLoadingOlder(true);
+      try {
+        const qs = new URLSearchParams({
+          limit: '730',
+          before: String(cursor),
+          as_of: String(eight.as_of),
+        });
+        if (eight.snapshot_id) qs.set('snapshot_id', eight.snapshot_id);
+        if (research) qs.set('research', '1');
+        const response = await fetch(`/api/visual/overview?${qs.toString()}`, { cache: 'no-store' });
+        const payload = await parseOverview(response);
+        setEight((cur) => (cur ? mergeOlderSeries(cur, payload.eight_dim ?? null) : cur));
+      } catch {
+        // FAIL-OPEN：翻页失败保留现有序列，不伪造、不清空。
+      } finally {
+        setLoadingOlder(false);
+      }
+    },
+    [eight, research, loadingOlder],
+  );
 
   useEffect(() => {
     let alive = true;
@@ -682,7 +1108,11 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
               </div>
             ) : (
               <div className="space-y-3">
-                <DimensionChart dimension={activeDim} />
+                <DimensionChart
+                  dimension={activeDim}
+                  onLoadOlder={loadOlder}
+                  loadingOlder={loadingOlder}
+                />
                 {/* 逐因子细看：主锚 / 偏离（SPEC ④⑤ 的只读补充） */}
                 <div className="grid gap-3 lg:grid-cols-2">
                   {activeDim.factors.map((f) => (

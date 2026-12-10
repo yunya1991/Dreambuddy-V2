@@ -7,12 +7,14 @@ function factor(
   name: string,
   status: 'available' | 'unavailable',
   n = 3,
+  extra: Partial<EightDimFactor> = {},
 ): EightDimFactor {
   const series =
     status === 'available'
       ? Array.from({ length: n }, (_, i) => ({
           t: 1700000000 + i * 86400,
           raw: 1 + i * 0.1,
+          transformed: 0.01 + i * 0.001,
           anchor: 1.1 + i * 0.1,
           abs_dev: 0,
           dev: 0,
@@ -30,6 +32,7 @@ function factor(
     series,
     latest: null,
     available_anchors: [],
+    ...extra,
   };
 }
 
@@ -62,5 +65,84 @@ describe('DimensionChart（八维状态 维度图）', () => {
     expect(avail).toHaveAttribute('aria-pressed', 'false');
 
     expect(screen.getByRole('button', { name: /open_interest/ })).toBeDisabled();
+  });
+
+  it('不同单位因子阻断同轴叠加，切换单位后可单独查看', async () => {
+    const user = userEvent.setup();
+    render(
+      <DimensionChart
+        dimension={dim([
+          factor('funding_rate', 'available', 3, { unit: 'pct' }),
+          factor('open_interest', 'available', 3, { unit: 'usd' }),
+        ])}
+      />,
+    );
+    expect(screen.getByText(/单位不同，已阻断跨因子叠加/)).toBeInTheDocument();
+    const oi = screen.getByRole('button', { name: /open_interest/ });
+    expect(oi).toHaveAttribute('aria-pressed', 'false');
+    await user.click(screen.getByRole('button', { name: /usd/ }));
+    expect(oi).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('未通过特征价值验证的因子灰显并说明原因，仍展示原始轨迹', () => {
+    render(
+      <DimensionChart
+        dimension={dim([
+          factor('funding_rate', 'available', 3, {
+            unit: 'pct',
+            value_validation_status: 'insufficient',
+          }),
+        ])}
+      />,
+    );
+    expect(screen.getByText('样本不足')).toBeInTheDocument();
+    expect(screen.getByText(/灰显：/)).toBeInTheDocument();
+    expect(screen.getByText(/仍展示原始轨迹/)).toBeInTheDocument();
+    expect(screen.getByText(/副图 · 偏离/)).toBeInTheDocument();
+    expect(screen.getByText(/副图 · 分位/)).toBeInTheDocument();
+  });
+
+  it('已验证因子显示状态徽标（技术化主图）', () => {
+    render(
+      <DimensionChart
+        dimension={dim([
+          factor('funding_rate', 'available', 3, {
+            unit: 'pct',
+            value_validation_status: 'state_validated',
+          }),
+        ])}
+      />,
+    );
+    expect(screen.getByText('状态已验证')).toBeInTheDocument();
+    expect(screen.queryByText(/灰显：/)).not.toBeInTheDocument();
+  });
+
+  it('按 series_meta.has_more 提供「加载更早序列」并回调维度', async () => {
+    const user = userEvent.setup();
+    const onLoadOlder = jest.fn();
+    render(
+      <DimensionChart
+        dimension={dim([
+          factor('funding_rate', 'available', 3, {
+            value_validation_status: 'state_validated',
+            series_meta: {
+              total_points: 100,
+              returned_points: 3,
+              has_more: true,
+              next_before: 1700000000,
+              limit: 3,
+              before: null,
+              start: null,
+              end: null,
+              as_of: 1700172800,
+              snapshot_id: 'snap-test',
+            },
+          }),
+        ])}
+        onLoadOlder={onLoadOlder}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: /加载更早序列/ }));
+    expect(onLoadOlder).toHaveBeenCalledWith('C1');
   });
 });
