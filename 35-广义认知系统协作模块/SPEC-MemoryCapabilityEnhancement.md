@@ -1,7 +1,7 @@
 # SPEC — 认知记忆系统能力增强方案（源自 memo 项目调研）
 
 > **版本**: v0.4 (BM25 混合检索已实现) | **日期**: 2026-12-10
-> **状态**: 🟢 语义向量已落地；BM25 混合检索已实现（默认关+shadow+FAIL-OPEN 回滚+写入同步），端到端验证 R@1+10pp/MRR+5.8pp、frontend 不退化，21 单测全绿（见 §12.6）
+> **状态**: 🟢 已上线。语义向量 + BM25 混合检索本地+云端均已启用生效（meta.hybrid_search=1）；端到端 R@1+10pp/MRR+5.8pp、frontend 不退化，21 单测全绿；可一键回滚（见 §12.6）
 > **定位**: C2 记忆层「检索 / 存储可观测性 / 历史追溯 / 矛盾治理」子能力的增量增强方案。**不替代** [SPEC-CognitiveSystem-Evolution.md](./SPEC-CognitiveSystem-Evolution.md)（大认知系统蓝图，已完成）与 [SPEC-ResidualMemory-Admission.md](./SPEC-ResidualMemory-Admission.md)（记忆准入与遗忘治理），是对 C2 记忆层检索子能力的垂直增强。
 > **上级索引**: [35-广义认知系统协作模块/INDEX.md](./INDEX.md)
 > **调研对象**: [memo](https://github.com/jagoff/memo)（PyPI `mlx-memo`，v4.16.0，MIT，作者 Fernando Ferrari）
@@ -459,5 +459,7 @@ def hybrid_search(self, query: str, cfg: HybridSearchConfig, filters=None) -> Li
 - 默认关不建 FTS5 表、纯向量结果与现状一致；混合开在真实链路复现离线实验结论；代码符号保留分词器使 frontend 边界未退化。
 - **回滚**：关 `COGNITIVE_HYBRID_SEARCH`（或不建/删 `memories_fts` 表）即回退纯向量，返回结构与行为完全不变。
 - **启用方式**：`COGNITIVE_HYBRID_SEARCH=1`（环境变量）或 `python3 hybrid_retriever.py --enable`（写 meta.hybrid_search=1）；叠加 `COGNITIVE_HYBRID_SHADOW=1` 进入 shadow 观测（返回纯向量、混合结果仅记日志）。
+- **上线记录（2026-12-10）**：本地 + 云端均已启用 `meta.hybrid_search=1` 并生效。本地重启 cognitive MCP 后 recall 返回 RRF 分（top1 VM-1791716950835、score 0.016，与云端一致）；云端 cognitive-daemon 重启后混合检索生效（gold q06 top1 命中 expect VM-1791972992580）。两端写前均备份（本地 42MB / 云端 36MB，均为 `cognitive_memory_pre_hybrid_20261210.db`）。代码经三段式同步：本地 commit `fd108dfe43` → push GitHub main → 云端 `git pull --ff-only`。
+- **回滚**：`UPDATE meta SET value='0' WHERE key='hybrid_search'`（或删 `memories_fts` 表）即回退纯向量，行为完全不变。
 
 
