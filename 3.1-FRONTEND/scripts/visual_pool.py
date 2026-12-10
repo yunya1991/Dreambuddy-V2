@@ -778,13 +778,18 @@ def _compute_analysis(
         if leader and leader not in members:
             members.insert(0, leader)
         available = [symbol for symbol in members if series.get(symbol)]
+        # 分析用龙头：SSoT 龙头缺数据时（如 cn_equity 的 CSI300 无 DAL 序列），
+        # 退化到类内样本最长的可用成员，避免整类分析空白；仅影响分析层展示。
+        analysis_leader = leader
+        if analysis_leader not in series and available:
+            analysis_leader = max(available, key=lambda symbol: len(series[symbol]))
         market_anchor = MARKET_ANCHOR_BY_CLASS.get(class_id)
         rows: Dict[str, dict] = {}
         for symbol in available:
-            if symbol == leader:
+            if symbol == analysis_leader:
                 stats = _self_stats(series[symbol])
             else:
-                stats = _pair_stats(series.get(leader) or {}, series[symbol])
+                stats = _pair_stats(series.get(analysis_leader) or {}, series[symbol])
             stats["corr_market"] = None
             stats["beta_market"] = None
             stats["cluster"] = None
@@ -839,8 +844,8 @@ def _compute_analysis(
             {
                 "class_id": class_id,
                 "label": CLASS_LABELS.get(class_id, class_id),
-                "leader": leader,
-                "market_anchor": market_anchor if leader != market_anchor else None,
+                "leader": analysis_leader,
+                "market_anchor": market_anchor if analysis_leader != market_anchor else None,
                 "session": str(cfg.get("session") or ""),
                 "members": available,
                 "eligible": len(eligible),
