@@ -73,6 +73,13 @@ def _parse_args(argv):
     parser.add_argument("--history", type=int, default=0)
     # 研究模式：开启后下发未来收益/领先平移线，证据抽屉展开；默认关（PIT 原则，live 不含未来）
     parser.add_argument("--research", action="store_true")
+    # 八维完整时序分页（WP-R3）：只作用于 eight_dim 展示序列，不影响 visuals/matrix。
+    parser.add_argument("--as-of", type=int, default=None)
+    parser.add_argument("--before", type=int, default=None)
+    parser.add_argument("--start", type=int, default=None)
+    parser.add_argument("--end", type=int, default=None)
+    parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--snapshot-id", default="")
     args, _ = parser.parse_known_args(argv)
     symbols = [s.strip().upper() for s in args.symbols.split(",") if s.strip()]
     if not symbols:
@@ -93,6 +100,14 @@ def _parse_args(argv):
         max(int(args.days), 120),
         max(0, int(args.history)),
         bool(args.research),
+        {
+            "as_of": args.as_of,
+            "before": args.before,
+            "start": args.start,
+            "end": args.end,
+            "limit": args.limit,
+            "snapshot_id": args.snapshot_id.strip(),
+        },
     )
 
 
@@ -986,10 +1001,11 @@ def _feature_layer_source_fingerprint() -> str:
     return h.hexdigest()[:12]
 
 
-def _eight_dim_cache_key(db_path, as_of, symbols, force_dimensions=(), research=False) -> str:
+def _eight_dim_cache_key(db_path, as_of, symbols, force_dimensions=(), research=False, page=None):
     """缓存键：DB 快照(mtime+size) + as_of + symbols + 注册表定义版本 + feature_layer 源码指纹。
 
     数据/定义/源码任一变更即失效，防止陈旧缓存向前端输送错误投影。
+    分页参数（before/start/end/limit/snapshot_id）全部入键，避免不同页命中同一缓存。
     """
     import hashlib
 
@@ -1003,10 +1019,14 @@ def _eight_dim_cache_key(db_path, as_of, symbols, force_dimensions=(), research=
     except Exception:
         defs_hash = "unknown"
     src_hash = _feature_layer_source_fingerprint()
+    page = page or {}
+    page_key = ":".join(
+        str(page.get(k)) for k in ("as_of", "before", "start", "end", "limit", "snapshot_id")
+    )
     raw = (
         f"{st.st_mtime_ns}:{st.st_size}:{as_of}:"
         f"{','.join(sorted(symbols or []))}:{defs_hash}:{src_hash}:"
-        f"{','.join(sorted(force_dimensions or []))}:{int(bool(research))}"
+        f"{','.join(sorted(force_dimensions or []))}:{int(bool(research))}:{page_key}"
     )
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
@@ -1032,12 +1052,17 @@ def _eight_dim_cache_write(key, payload) -> None:
         pass
 
 
-def _build_eight_dim(as_of, symbols, research=False):
+def _build_eight_dim(page, symbols, research=False):
     """八维状态面板投影（首期 raw/结构·动态·统计锚与偏离）。
 
     FAIL-OPEN：异常不影响现有 visuals 面板。结果本地缓存（gitignore），
     数据/定义变更自动失效；不写生产 DB、不入 git、不上云端。
+
+    ``page`` 为 WP-R3 分页参数（as_of/before/start/end/limit/snapshot_id）；
+    as_of=None 时由投影层取面板库最新观测时间戳。
     """
+    page = page or {}
+    as_of = page.get("as_of")
     try:
         from dreambuddy_evolution.feature_layer.panel_source import panel_db_path
 
@@ -1051,19 +1076,27 @@ def _build_eight_dim(as_of, symbols, research=False):
                 "table": {"columns": [], "rows": []},
                 "unavailable": [],
             }
-        key = _eight_dim_cache_key(db, as_of, symbols, FORCE_DIMENSIONS, research=research)
+        key = _eight_dim_cache_key(
+            db, as_of, symbols, FORCE_DIMENSIONS, research=research, page=page
+        )
         cached = _eight_dim_cache_read(key)
         if cached is not None:
             cached["cached"] = True
             return cached
         from dreambuddy_evolution.feature_layer.projection import build_eight_dim_payload
 
+        # 未显式传入的分页参数沿用投影层默认（limit 默认 730 显式分页，limit=None 才是全量）。
+        page_kwargs = {
+            k: page[k] for k in ("before", "start", "end", "limit") if page.get(k) is not None
+        }
         payload = build_eight_dim_payload(
             db,
             as_of=as_of,
             symbols=list(symbols or []),
+            snapshot_id=page.get("snapshot_id") or "",
             force_dimensions=FORCE_DIMENSIONS,
             research=research,
+            **page_kwargs,
         )
         payload["available"] = True
         payload["cached"] = False
@@ -1082,7 +1115,7 @@ def _build_eight_dim(as_of, symbols, research=False):
 
 
 def main():
-    symbols, base, days, history_periods, research = _parse_args(sys.argv[1:])
+    symbols, base, days, history_periods, research, eight_page = _parse_args(sys.argv[1:])
     if not os.path.isfile(DB_PATH):
         raise FileNotFoundError(f"db not found: {DB_PATH}")
 
@@ -1227,7 +1260,7 @@ def main():
     # 八维状态面板（首期 raw/锚/偏离；FAIL-OPEN，独立字段不干扰现有 visuals 渲染链）
     # as_of 传 None：由 feature_layer 取面板库最新观测时间戳（面板数据独立于价格 DB 日期，
     # 不人为截断；同时缓存键稳定）。价格侧 as_of 可能是日期字符串，不可直接转 int。
-    eight_dim = _build_eight_dim(None, list(series), research=research)
+    eight_dim = _build_eight_dim(eight_page, list(series), research=research)
     payload = {
         "ok": True,
         "as_of": as_of,

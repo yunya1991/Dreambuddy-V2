@@ -67,27 +67,87 @@ def _empty_lineage() -> dict:
     }
 
 
-def _series_payload(points: list, max_points: int = 730) -> list[dict]:
-    """MaterializedPoint → 前端精简序列（仅绘图必需字段）。
+DEFAULT_SERIES_PAGE_LIMIT = 730
 
-    物化仍全量（保证 latest/matrix 与 PIT 正确），这里只截断**展示**到最近
-    max_points 个观测点，减小 payload；展示窗口 ≠ 计算窗口，不违反 PIT。
+
+def _point_payload(p) -> dict:
+    # NaN/inf → null（JSON 安全）：缺测日显示缺口，不补 0、不输出非法 JSON。
+    return {
+        "t": int(p.t),
+        "raw": _f(p.raw_value),
+        "anchor": _f(p.anchor_value),
+        "abs_dev": _f(p.absolute_deviation),
+        "dev": _f(p.deviation),
+        "pct": _f(p.percentile),
+        "status": p.status,
+    }
+
+
+def _series_page(
+    points: list,
+    before: Optional[int] = None,
+    start: Optional[int] = None,
+    end: Optional[int] = None,
+    limit: Optional[int] = DEFAULT_SERIES_PAGE_LIMIT,
+) -> tuple[list[dict], dict]:
+    """MaterializedPoint → 前端精简序列 + 分页元数据（WP-R3 完整时序契约）。
+
+    物化仍全量（保证 latest/matrix 与 PIT 正确），这里只切出**展示页**；展示窗口
+    ≠ 计算窗口，不违反 PIT。
+
+    顺序固定 t 升序；同一 t 只保留最后一条（后写入物化优先）。过滤顺序
+    start/end → before → limit 取最近 ``limit`` 个；``next_before`` 为页内最早 t，
+    下一页传 ``before=next_before`` 向前翻页。``limit=None`` 返回完整序列（内部审计）。
     """
-    pts = points[-max_points:] if max_points and len(points) > max_points else points
-    out = []
-    for p in pts:
-        out.append(
-            {
-                "t": p.t,
-                "raw": p.raw_value,
-                "anchor": p.anchor_value,
-                "abs_dev": p.absolute_deviation,
-                "dev": p.deviation,
-                "pct": p.percentile,
-                "status": p.status,
-            }
-        )
-    return out
+    seen: dict[int, object] = {}
+    for p in sorted(points, key=lambda x: x.t):
+        seen[int(p.t)] = p
+    ordered = [seen[t] for t in sorted(seen)]
+    if start is not None:
+        ordered = [p for p in ordered if int(p.t) >= int(start)]
+    if end is not None:
+        ordered = [p for p in ordered if int(p.t) <= int(end)]
+    if before is not None:
+        ordered = [p for p in ordered if int(p.t) < int(before)]
+    total = len(ordered)
+    if limit is None:
+        page = ordered
+    else:
+        page = ordered[-int(limit) :] if int(limit) > 0 else []
+    has_more = len(page) < total
+    meta = {
+        "total_points": total,
+        "returned_points": len(page),
+        "has_more": has_more,
+        "next_before": int(page[0].t) if page and has_more else None,
+        "limit": None if limit is None else int(limit),
+        "before": None if before is None else int(before),
+        "start": None if start is None else int(start),
+        "end": None if end is None else int(end),
+    }
+    return [_point_payload(p) for p in page], meta
+
+
+def _empty_series_meta(
+    as_of: int,
+    snapshot_id: str,
+    before: Optional[int],
+    start: Optional[int],
+    end: Optional[int],
+    limit: Optional[int],
+) -> dict:
+    return {
+        "total_points": 0,
+        "returned_points": 0,
+        "has_more": False,
+        "next_before": None,
+        "limit": None if limit is None else int(limit),
+        "before": None if before is None else int(before),
+        "start": None if start is None else int(start),
+        "end": None if end is None else int(end),
+        "as_of": int(as_of),
+        "snapshot_id": snapshot_id,
+    }
 
 
 def _latest(points: list[C.MaterializedPoint]) -> Optional[dict]:
@@ -315,6 +375,10 @@ def build_eight_dim_payload(
     snapshot_id: str = "",
     force_dimensions: Optional[tuple[str, ...]] = None,
     research: bool = False,
+    before: Optional[int] = None,
+    start: Optional[int] = None,
+    end: Optional[int] = None,
+    limit: Optional[int] = DEFAULT_SERIES_PAGE_LIMIT,
 ) -> dict:
     """构建八维面板 payload（供 visual_overview 追加到响应，前端 EightDimBoard 消费）。
 
@@ -327,6 +391,10 @@ def build_eight_dim_payload(
     ``force_dimensions`` 是 G1 门控：只有列出的维度计算 force 与价格关系，其他维度
     ``force=null``；``None`` 表示全维度（兼容旧调用）。``research=True`` 才附加未来收益，
     live 固定不返回。
+
+    分页（WP-R3）：``before/start/end/limit`` 只切展示序列，物化仍全量；返回
+    ``series_meta`` 与顶层 ``series_page``。跨页须回传首次 ``as_of/snapshot_id``，
+    保证固定快照；``limit=None`` 返回完整序列（内部审计）。
     """
     if not snapshot_id:
         snapshot_id = f"eight_dim_{int(time.time())}"
@@ -374,6 +442,9 @@ def build_eight_dim_payload(
                     "status": "unavailable",
                     "unavailable_reason": "no_definition",
                     "series": [],
+                    "series_meta": _empty_series_meta(
+                        as_of, snapshot_id, before, start, end, limit
+                    ),
                     "latest": None,
                     "available_anchors": [],
                     "semantics": _semantics_payload(sem),
@@ -381,6 +452,10 @@ def build_eight_dim_payload(
                     "price_relation": None,
                     "research": None,
                     "raw_percentiles": None,
+                    "feature_method_id": None,
+                    "feature_role": None,
+                    "leader_asset": None,
+                    "value_validation_status": None,
                     **_empty_lineage(),
                 }
                 factors.append(factor)
@@ -408,6 +483,11 @@ def build_eight_dim_payload(
                 for k, v in result.metadata.items()
                 if k not in {"status", "unavailable_reason"}
             }
+            series, series_meta = _series_page(
+                pts, before=before, start=start, end=end, limit=limit
+            )
+            series_meta["as_of"] = int(as_of)
+            series_meta["snapshot_id"] = snapshot_id
             factor = {
                 "factor_name": factor_name,
                 "feature_definition_id": primary.feature_definition_id,
@@ -415,7 +495,8 @@ def build_eight_dim_payload(
                 "n": result.metadata["n_points"],
                 "status": status,
                 "unavailable_reason": result.metadata["unavailable_reason"],
-                "series": _series_payload(pts),
+                "series": series,
+                "series_meta": series_meta,
                 "latest": _latest(pts),
                 "available_anchors": available_anchors,
                 "semantics": _semantics_payload(sem),
@@ -423,6 +504,12 @@ def build_eight_dim_payload(
                 "price_relation": None,
                 "research": None,
                 "raw_percentiles": _raw_percentiles(pts),
+                "feature_method_id": result.metadata.get("feature_method_id"),
+                "feature_role": result.metadata.get("feature_role"),
+                "leader_asset": result.metadata.get("leader_asset"),
+                "value_validation_status": result.metadata.get(
+                    "value_validation_status", "candidate_frozen"
+                ),
                 **lineage,
             }
             factors.append(factor)
@@ -466,6 +553,14 @@ def build_eight_dim_payload(
     payload = {
         "as_of": as_of,
         "snapshot_id": snapshot_id,
+        "series_page": {
+            "as_of": as_of,
+            "snapshot_id": snapshot_id,
+            "before": None if before is None else int(before),
+            "start": None if start is None else int(start),
+            "end": None if end is None else int(end),
+            "limit": None if limit is None else int(limit),
+        },
         "asset_scope": "crypto_market_level",  # 首期：市场级代理，不分 symbol
         "symbols": symbols or ["BTC"],
         "availability_basis": C.AVAILABILITY_BASIS_TIMESTAMP_EOD,

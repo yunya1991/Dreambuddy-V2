@@ -468,6 +468,30 @@ export interface EightDimSeriesPoint {
   status: string;
 }
 
+/** WP-R3 完整时序分页元数据：本页切片 + 向前翻页游标（next_before）。 */
+export interface EightDimSeriesMeta {
+  total_points: number;
+  returned_points: number;
+  has_more: boolean;
+  next_before: number | null;
+  limit: number | null;
+  before: number | null;
+  start: number | null;
+  end: number | null;
+  as_of: number;
+  snapshot_id: string;
+}
+
+/** 顶层分页回显：后续页必须回传首次 as_of/snapshot_id 保证固定快照。 */
+export interface EightDimSeriesPage {
+  as_of: number;
+  snapshot_id: string;
+  before: number | null;
+  start: number | null;
+  end: number | null;
+  limit: number | null;
+}
+
 export interface EightDimLatest {
   t: number;
   raw: number | null;
@@ -491,8 +515,15 @@ export interface EightDimFactor {
   status: EightDimStatus | string;
   unavailable_reason?: string;
   series: EightDimSeriesPoint[];
+  /** 序列分页元数据（WP-R3）；旧 payload 可能缺省 */
+  series_meta?: EightDimSeriesMeta;
   latest: EightDimLatest | null;
   available_anchors: EightDimAnchorRef[];
+  /** 技术化方法/角色/龙头/价值状态（R2 负结果时 value_validation_status=insufficient） */
+  feature_method_id?: string | null;
+  feature_role?: string | null;
+  leader_asset?: string | null;
+  value_validation_status?: string | null;
   /** 语义轴/极性等只读语义（G1 力量视图） */
   semantics?: EightDimSemantics | null;
   /** L1-L4 四层力量投影；非力量维度为 null */
@@ -652,6 +683,8 @@ export interface EightDimStateLayer {
 export interface EightDimPayload {
   as_of: number;
   snapshot_id?: string;
+  /** 分页回显（WP-R3）；旧 payload 可能缺省 */
+  series_page?: EightDimSeriesPage;
   asset_scope?: string;
   symbols?: string[];
   availability_basis?: string;
