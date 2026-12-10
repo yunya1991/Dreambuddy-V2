@@ -106,6 +106,8 @@ TARGETS = (
     {"symbol": "KUAISHOU", "venue": "okx", "inst": "KUAISHOU-USDT-SWAP"},
     {"symbol": "POPMART", "venue": "okx", "inst": "POPMART-USDT-SWAP"},
     # ── 2026-12-10 补齐资产池缺失项 ──
+    # G1 利率锚 TLT：ETF 真实价格（代币池分析口径覆盖，DGS10 收益率由 US10Y 承载）
+    {"symbol": "TLT", "venue": "nasdaq", "inst": "TLT", "assetclass": "etf"},
     # crypto：池内已注册但 DAL 无序列的 14 个 OKX 永续
     {"symbol": "AVAX", "venue": "okx", "inst": "AVAX-USDT-SWAP"},
     {"symbol": "ADA", "venue": "okx", "inst": "ADA-USDT-SWAP"},
@@ -352,11 +354,25 @@ def fetch_fred(series_id: str, start: datetime.date, api_key: str = "") -> list:
 
 
 def run(
-    fetchers: dict, writer, *, years: int = 3, dry_run: bool = False, only=None, today=None
+    fetchers: dict,
+    writer,
+    *,
+    years: int = 3,
+    recent_days: int = 0,
+    dry_run: bool = False,
+    only=None,
+    today=None,
 ) -> dict:
-    """按 TARGETS 回填。fetchers = {venue: callable(target, start) -> rows}。"""
+    """按 TARGETS 回填。fetchers = {venue: callable(target, start) -> rows}。
+
+    recent_days>0 时只回填最近 N 天（增量调度用），否则按 years 全量。
+    """
     today = today or datetime.date.today()
-    start = today - datetime.timedelta(days=365 * years)
+    start = (
+        today - datetime.timedelta(days=recent_days)
+        if recent_days > 0
+        else today - datetime.timedelta(days=365 * years)
+    )
     wanted = {s.strip().upper() for s in (only or []) if s.strip()}
     results = []
     for target in TARGETS:
@@ -438,6 +454,9 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="跨资产龙头历史回填")
     parser.add_argument("--db", default=_DEFAULT_DB, help="SQLite 数据库路径")
     parser.add_argument("--years", type=int, default=3)
+    parser.add_argument(
+        "--recent-days", type=int, default=0, help="增量模式：只回填最近 N 天（定时任务用）"
+    )
     parser.add_argument("--only", default="", help="逗号分隔 symbol，如 NVDA,XAG,BZ")
     parser.add_argument(
         "--fred-key",
@@ -457,6 +476,7 @@ def main(argv=None) -> int:
         default_fetchers(args.fred_key),
         repo.upsert_metric,
         years=args.years,
+        recent_days=args.recent_days,
         dry_run=args.dry_run,
         only=[s for s in args.only.split(",") if s.strip()],
     )

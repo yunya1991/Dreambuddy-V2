@@ -20,7 +20,8 @@
 窗口 60/120/250（默认 120）；样本 <60 一律 null + insufficient，禁止 0/1.0 伪造。
 
 member 字段：symbol/label/role/class/session/in_pool/pool_name/pool_category/
-pool_enabled/risk_flag/status/sample_n/span/source/proxy/tokenized/degraded_reason。
+pool_enabled/risk_flag/status/sample_n/span/source/proxy/tokenized/degraded_reason/
+last_date/age_days/stale（新鲜度，阈值 STALE_DAYS）。
 
 状态机（与 leader_registry.coverage 一致）：
   cash_market（A股）→ no_source；0 行 → missing；0<n<250 → partial（history_lt_250）；
@@ -39,7 +40,7 @@ import os
 import sqlite3
 import sys
 import traceback
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
 try:  # 分析层可选依赖：缺失时 analysis=null，不影响基础代币池
@@ -147,6 +148,35 @@ def _status(n: int, session: str, min_days: int = MIN_DAYS) -> Tuple[str, str]:
     return "available", ""
 
 
+# 代币池分析口径覆盖（SPEC v0.2 §4.1）：G1 利率锚 TLT 使用 ETF 真实价格，
+# 不沿用 54 域 DGS10 收益率代理（收益率由独立宏观序列 US10Y 承载）。
+ANALYSIS_SERIES_OVERRIDE: Dict[str, Tuple[str, str, str, bool]] = {
+    "TLT": ("TLT", "close_usd", "美债ETF", False),
+}
+STALE_DAYS = 5  # 日历日；覆盖周末与单日休市
+ROLLING_CORR_WINDOW = 60
+ROLLING_CORR_STEP = 5
+
+
+def _resolve_series(conn: Optional[sqlite3.Connection], symbol: str) -> Tuple[str, str, str, bool]:
+    """分析/覆盖共用序列口径：优先覆盖表，覆盖序列无数据时回退 54 域绑定。"""
+    override = ANALYSIS_SERIES_OVERRIDE.get(symbol)
+    if override is not None:
+        sub, metric, label, proxy = override
+        if conn is None:
+            return sub, metric, label, proxy
+        try:
+            row = conn.execute(
+                "SELECT 1 FROM mm_metrics WHERE sub_category = ? AND metric_name = ? LIMIT 1",
+                (sub, metric),
+            ).fetchone()
+        except sqlite3.Error:
+            row = None
+        if row is not None:
+            return sub, metric, label, proxy
+    return _series_ref(symbol)
+
+
 def _resolve_symbol(
     conn: Optional[sqlite3.Connection],
     symbol: str,
@@ -154,18 +184,14 @@ def _resolve_symbol(
     min_days: int,
     cache: Dict[str, dict],
 ) -> dict:
-    """逐标的解析覆盖状态（memoized）；绑定优先，其次按 price 契约回退。"""
+    """逐标的解析覆盖状态（memoized）；口径优先覆盖表，其次 54 域绑定。"""
     if symbol in cache:
         return cache[symbol]
     from l1agg.leader_registry import resolve
 
     binding = resolve(symbol)
-    if binding is not None:
-        sub, metric = binding.sub_category, binding.metric_name
-        proxy, tokenized, label = binding.proxy, binding.tokenized, binding.label
-    else:
-        sub, metric = symbol, "close_usd"
-        proxy, tokenized, label = False, False, symbol
+    sub, metric, label, proxy = _resolve_series(conn, symbol)
+    tokenized = bool(binding.tokenized) if binding is not None else False
 
     n, span, source = (0, "", "")
     if conn is not None:
@@ -235,7 +261,7 @@ def _load_series(
     out: Dict[str, Dict[str, float]] = {}
     meta: Dict[str, dict] = {}
     for symbol in symbols:
-        sub, metric, label, proxy = _series_ref(symbol)
+        sub, metric, label, proxy = _resolve_series(conn, symbol)
         meta[symbol] = {"series_id": f"{sub}::{metric}", "label": label, "proxy": proxy}
         series: Dict[str, float] = {}
         if conn is not None:
@@ -451,6 +477,144 @@ def _corr_matrix(
     return {"symbols": symbols, "matrix": matrix}
 
 
+def _pc1_explained(corr: dict) -> Optional[float]:
+    """相关矩阵第一主成分解释方差占比（P3）；仅用无缺失完整子集，不足 3 个返回 null。"""
+    if _np is None:
+        return None
+    symbols = corr.get("symbols") or []
+    matrix = corr.get("matrix") or []
+    # 完整案例子集：逐次剔除缺失相关最多的标的，直到剩余两两完整
+    keep = list(range(len(symbols)))
+    while len(keep) >= 3:
+        deficit = {i: sum(1 for j in keep if j != i and matrix[i][j] is None) for i in keep}
+        worst = max(deficit, key=lambda index: deficit[index])
+        if deficit[worst] == 0:
+            break
+        keep.remove(worst)
+    if len(keep) < 3:
+        return None
+    sub = _np.asarray([[matrix[i][j] for j in keep] for i in keep], dtype=float)
+    values = _np.linalg.eigvalsh(sub)
+    total = float(values.sum())
+    if total <= 0.0:
+        return None
+    return _round(float(values.max()) / total)
+
+
+def _adjusted_rand(labels_a: List[int], labels_b: List[int]) -> Optional[float]:
+    """调整兰德指数（P3）：衡量不同窗口聚类的一致性，-1~1，1 为完全一致。"""
+    pairs = [(a, b) for a, b in zip(labels_a, labels_b, strict=True) if a >= 0 and b >= 0]
+    n = len(pairs)
+    if n < 3:
+        return None
+    if len({a for a, _ in pairs}) < 2 or len({b for _, b in pairs}) < 2:
+        return None
+    index: Dict[Tuple[int, int], int] = {}
+    for pair in pairs:
+        index[pair] = index.get(pair, 0) + 1
+    rows: Dict[int, int] = {}
+    cols: Dict[int, int] = {}
+    for (a, b), count in index.items():
+        rows[a] = rows.get(a, 0) + count
+        cols[b] = cols.get(b, 0) + count
+
+    def comb2(value: int) -> float:
+        return value * (value - 1) / 2.0
+
+    sum_cells = sum(comb2(count) for count in index.values())
+    sum_rows = sum(comb2(count) for count in rows.values())
+    sum_cols = sum(comb2(count) for count in cols.values())
+    total = comb2(n)
+    expected = sum_rows * sum_cols / total if total else 0.0
+    max_index = (sum_rows + sum_cols) / 2.0
+    if max_index - expected == 0:
+        return None
+    return _round((sum_cells - expected) / (max_index - expected))
+
+
+def _window_labels(
+    available: List[str], eligible: List[str], corr_window: dict, max_k: int
+) -> List[int]:
+    """按指定窗口相关矩阵重新聚类，得到与主口径一致的标签（P3 ARI 用）。"""
+    index = {symbol: pos for pos, symbol in enumerate(available)}
+    matrix = corr_window.get("matrix") or []
+    dist = [[0.0] * len(eligible) for _ in eligible]
+    for i, left in enumerate(eligible):
+        for j, right in enumerate(eligible):
+            if i == j:
+                continue
+            value = matrix[index[left]][index[right]]
+            dist[i][j] = 1.0 if value is None else max(0.0, min(2.0, 1.0 - value))
+    records, _ = _cluster_from_distance(dist, max_k=max_k, exploratory=len(eligible) < 5)
+    labels = [-1] * len(eligible)
+    for record in records:
+        for pos in record["members"]:
+            labels[pos] = int(str(record["id"]).lstrip("C"))
+    return labels
+
+
+def _rolling_corr_stats(
+    base_series: Dict[str, float],
+    symbol_series: Dict[str, float],
+    window: int = ROLLING_CORR_WINDOW,
+    step: int = ROLLING_CORR_STEP,
+) -> dict:
+    """滚动窗口相关摘要（P3）：返回最新/均值/极值与窗口点数，不做外推。"""
+    common = _common_dates(base_series, symbol_series, window * 3)
+    if len(common) < window + 2:
+        return {"status": "insufficient", "points": 0}
+    base_ret = _log_returns([base_series[day] for day in common])
+    ret = _log_returns([symbol_series[day] for day in common])
+    values: List[float] = []
+    for end in range(len(ret), window - 1, -step):
+        value = _pearson(base_ret[end - window : end], ret[end - window : end])
+        if value is not None:
+            values.append(value)
+    if not values:
+        return {"status": "insufficient", "points": 0}
+    return {
+        "status": "ok",
+        "points": len(values),
+        "latest": _round(values[0]),
+        "mean": _round(sum(values) / len(values)),
+        "min": _round(min(values)),
+        "max": _round(max(values)),
+    }
+
+
+def _granger_stats(
+    base_series: Dict[str, float],
+    symbol_series: Dict[str, float],
+    max_lag: int = 2,
+) -> dict:
+    """Granger 因果检验（P3）：统计库缺失时显式 unavailable，不伪造 p 值。"""
+    try:  # 可选依赖，避免因统计库缺失阻塞整页
+        from statsmodels.tsa.stattools import grangercausalitytests
+    except Exception:
+        return {"status": "unavailable", "reason": "statsmodels_missing"}
+    common = _common_dates(base_series, symbol_series, ANALYSIS_WINDOW)
+    if len(common) < ANALYSIS_MIN_SAMPLES + 1:
+        return {"status": "insufficient", "sample_n": max(0, len(common) - 1)}
+    data = [
+        [base, ret]
+        for base, ret in zip(
+            _log_returns([base_series[day] for day in common]),
+            _log_returns([symbol_series[day] for day in common]),
+            strict=True,
+        )
+    ]
+    try:
+        result = grangercausalitytests(data, maxlag=max_lag, verbose=False)
+    except Exception:
+        return {"status": "error", "reason": "granger_failed"}
+    pvalues = {str(lag): _round(result[lag][0]["ssr_ftest"][1], 6) for lag in range(1, max_lag + 1)}
+    valid = {lag: p for lag, p in pvalues.items() if p is not None}
+    if not valid:
+        return {"status": "error", "reason": "no_pvalue"}
+    best_lag = min(valid, key=lambda lag: valid[lag])
+    return {"status": "ok", "pvalues": pvalues, "min_p": valid[best_lag], "min_lag": int(best_lag)}
+
+
 def _hier_dendrogram(dist: List[List[float]]) -> List[Tuple[float, int, int]]:
     """average linkage 层次聚类合并序列（O(n³)，n = 类成员数，规模有界）。"""
     n = len(dist)
@@ -654,7 +818,8 @@ def _compute_cross_leader(
                 stats = pair_stats.get((anchor, response)) or {}
                 row.append(stats.get(key) if stats.get("status") == "ok" else None)
             matrix.append(row)
-        return {"symbols": anchors, "matrix": matrix}
+        # 与 corr_matrix 一致按窗口分桶，前端统一按 window 读取
+        return {str(ANALYSIS_WINDOW): {"symbols": anchors, "matrix": matrix}}
 
     size = len(anchors)
     best_lag: List[List[Optional[int]]] = [[None] * size for _ in range(size)]
@@ -733,12 +898,28 @@ def _compute_cross_leader(
             }
         )
 
+    rolling: Dict[str, dict] = {}
+    granger: Dict[str, dict] = {}
+    for base in ok_anchors:
+        for symbol in ok_anchors:
+            if base == symbol:
+                continue
+            key = f"{base}|{symbol}"
+            rolling[key] = _rolling_corr_stats(series.get(base) or {}, series.get(symbol) or {})
+            granger[key] = _granger_stats(series.get(base) or {}, series.get(symbol) or {})
+
     return {
         "anchors": anchors,
         "rows": rows,
         "corr_matrix": corr_by_window,
         "beta_matrix": directional("beta"),
         "down_corr_matrix": directional("down_corr"),
+        "rolling_corr": {
+            "window": ROLLING_CORR_WINDOW,
+            "step": ROLLING_CORR_STEP,
+            "pairs": rolling,
+        },
+        "granger": {"max_lag": 2, "pairs": granger},
         "lag_matrix": {
             str(ANALYSIS_WINDOW): {
                 "symbols": anchors,
@@ -756,6 +937,7 @@ def _compute_cross_leader(
 def _compute_analysis(
     conn: sqlite3.Connection,
     asset_classes: Dict[str, dict],
+    registry: Optional[Dict[str, dict]] = None,
 ) -> dict:
     """G2 两层分析：类内（成员 vs 本类龙头）+ 跨类（六龙头矩阵）。只读。"""
     from l1agg.leader_registry import G1_ANCHORS
@@ -767,6 +949,8 @@ def _compute_analysis(
         if leader:
             class_symbols.append(leader)
         class_symbols.extend(str(item) for item in (cfg.get("members") or []) if item)
+    # 交易池 enabled 成员也进入序列加载，保证 pool_only 标的有分析行
+    class_symbols.extend(str(symbol) for symbol in (registry or {}))
     symbols = list(dict.fromkeys(class_symbols + anchors + list(CROSS_EXTENSIONS)))
     series, meta = _load_series(conn, symbols)
     as_of = max((max(values) for values in series.values() if values), default=None)
@@ -777,6 +961,10 @@ def _compute_analysis(
         members = [str(item) for item in (cfg.get("members") or []) if item]
         if leader and leader not in members:
             members.insert(0, leader)
+        # 交易池 enabled 成员即使不在 40 域名单，也纳入本类分析（与覆盖表 pool_only 口径一致）
+        for symbol, token in (registry or {}).items():
+            if CATEGORY_CLASS.get(token.get("category")) == class_id and symbol not in members:
+                members.append(symbol)
         available = [symbol for symbol in members if series.get(symbol)]
         # 分析用龙头：SSoT 龙头缺数据时（如 cn_equity 的 CSI300 无 DAL 序列），
         # 退化到类内样本最长的可用成员，避免整类分析空白；仅影响分析层展示。
@@ -828,6 +1016,22 @@ def _compute_analysis(
                     rows[symbol]["cluster"] = record["id"]
             clusters = records
 
+        stability_windows: Dict[str, Optional[float]] = {}
+        if len(eligible) >= 3:
+            base_labels = _window_labels(
+                available, eligible, corr_by_window[str(ANALYSIS_WINDOW)], ANALYSIS_CLUSTER_K
+            )
+            for window in ANALYSIS_WINDOWS:
+                if window == ANALYSIS_WINDOW or str(window) not in corr_by_window:
+                    continue
+                stability_windows[f"{window}_vs_{ANALYSIS_WINDOW}"] = _adjusted_rand(
+                    base_labels,
+                    _window_labels(
+                        available, eligible, corr_by_window[str(window)], ANALYSIS_CLUSTER_K
+                    ),
+                )
+        pc1_explained = _pc1_explained(corr_by_window[str(ANALYSIS_WINDOW)])
+
         above_ma200 = 0
         positive = 0
         breadth_total = 0
@@ -853,6 +1057,8 @@ def _compute_analysis(
                 "corr_matrix": corr_by_window,
                 "clusters": clusters,
                 "stability": stability,
+                "stability_windows": stability_windows,
+                "pc1_explained": pc1_explained,
                 "breadth": {
                     "above_ma200": above_ma200,
                     "positive_momentum": positive,
@@ -872,6 +1078,20 @@ def _compute_analysis(
         "intra_class": intra,
         "cross_leader": _compute_cross_leader(anchors, series, meta),
     }
+
+
+def _annotate_freshness(member: dict, as_of_date: Optional[date]) -> None:
+    """逐序列新鲜度：以全池最新日为基准计算滞后天数，超阈值标记 stale（不篡改 status）。"""
+    last = (member.get("span") or "").split("~")[-1]
+    age: Optional[int] = None
+    if as_of_date is not None and last:
+        try:
+            age = (as_of_date - date.fromisoformat(last)).days
+        except ValueError:
+            age = None
+    member["last_date"] = last or None
+    member["age_days"] = age
+    member["stale"] = bool(age is not None and age > STALE_DAYS)
 
 
 def build_payload(
@@ -945,7 +1165,7 @@ def build_payload(
         analysis = None
         if conn is not None:
             try:
-                analysis = _compute_analysis(conn, ASSET_CLASSES)
+                analysis = _compute_analysis(conn, ASSET_CLASSES, registry)
             except Exception:  # FAIL-OPEN：分析失败不影响基础代币池
                 analysis = None
     finally:
@@ -954,10 +1174,27 @@ def build_payload(
 
     pool_status = [row["status"] for row in pool]
     spans = [row["span"].split("~")[-1] for row in cache.values() if row.get("span")]
+    as_of = max(spans) if spans else None
+    as_of_date = None
+    if as_of:
+        try:
+            as_of_date = date.fromisoformat(as_of)
+        except ValueError:
+            as_of_date = None
+    stale_symbols = set()
+    for row in pool:
+        _annotate_freshness(row, as_of_date)
+        if row.get("stale"):
+            stale_symbols.add(row["symbol"])
+    for cls in classes:
+        for row in cls["members"]:
+            _annotate_freshness(row, as_of_date)
+            if row.get("stale"):
+                stale_symbols.add(row["symbol"])
     return {
         "schema": "visual_pool.v2",
         "ok": True,
-        "as_of": max(spans) if spans else None,
+        "as_of": as_of,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "min_days": min_days,
         "classification_source": "40-周期神经网络系统/asset_classes.py",
@@ -972,6 +1209,8 @@ def build_payload(
             "pool_partial": pool_status.count("partial"),
             "pool_missing": pool_status.count("missing"),
             "pool_no_source": pool_status.count("no_source"),
+            "stale_total": len(stale_symbols),
+            "stale_days": STALE_DAYS,
         },
     }
 

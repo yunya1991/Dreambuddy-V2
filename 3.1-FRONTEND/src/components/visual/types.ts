@@ -264,6 +264,10 @@ export interface PoolMember {
   pool_category: string;
   pool_enabled: boolean;
   risk_flag: string;
+  /** 新鲜度：序列最后日期（来自 span）与相对全池最新日的滞后天数 */
+  last_date?: string | null;
+  age_days?: number | null;
+  stale?: boolean;
 }
 
 export interface PoolClass {
@@ -329,6 +333,9 @@ export interface PoolIntraClass {
   corr_matrix: Record<string, PoolMatrix>;
   clusters: PoolCluster[];
   stability: PoolStability;
+  /** P3：不同窗口聚类一致性（调整兰德指数）与第一主成分解释方差占比 */
+  stability_windows?: Record<string, number | null>;
+  pc1_explained?: number | null;
   breadth: PoolBreadth;
 }
 
@@ -357,12 +364,40 @@ export interface PoolExtension {
   beta: Record<string, number | null>;
 }
 
+export interface PoolRollingStats {
+  status: string;
+  points?: number;
+  latest?: number | null;
+  mean?: number | null;
+  min?: number | null;
+  max?: number | null;
+}
+
+export interface PoolGrangerStats {
+  status: string;
+  reason?: string;
+  pvalues?: Record<string, number | null>;
+  min_p?: number | null;
+  min_lag?: number | null;
+  sample_n?: number;
+}
+
 export interface PoolCrossLeader {
   anchors: string[];
   rows: Record<string, PoolCrossRow>;
   corr_matrix: Record<string, PoolMatrix>;
   beta_matrix: Record<string, PoolMatrix>;
   down_corr_matrix: Record<string, PoolMatrix>;
+  /** P3：滚动 60 日相关摘要 + Granger 检验（统计库缺失时 status=unavailable） */
+  rolling_corr?: {
+    window: number;
+    step?: number;
+    pairs: Record<string, PoolRollingStats>;
+  };
+  granger?: {
+    max_lag: number;
+    pairs: Record<string, PoolGrangerStats>;
+  };
   lag_matrix: Record<string, PoolLagMatrix>;
   clusters: PoolCluster[];
   stability: PoolStability;

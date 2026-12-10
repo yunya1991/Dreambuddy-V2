@@ -311,6 +311,17 @@ function IntraView({
           <p className="mt-0.5 text-[10px] text-slate-500">
             {active.stability.method === 'silhouette' ? 'average linkage + silhouette' : active.stability.method}
           </p>
+          {active.pc1_explained != null && (
+            <p className="mt-0.5 text-[10px] text-slate-500">PC1 解释方差 {fmtPct(active.pc1_explained)}</p>
+          )}
+          {active.stability_windows && Object.keys(active.stability_windows).length > 0 && (
+            <p className="mt-0.5 text-[10px] text-slate-500">
+              窗口一致性{' '}
+              {Object.entries(active.stability_windows)
+                .map(([key, value]) => `${key.replace('_vs_120', '/120')}=${fmt(value, 2)}`)
+                .join(' · ')}
+            </p>
+          )}
         </div>
       </div>
 
@@ -498,6 +509,11 @@ function CrossView({
       : mode === 'beta'
         ? cross.beta_matrix?.[String(windowDays)] ?? cross.beta_matrix?.['120']
         : cross.down_corr_matrix?.[String(windowDays)] ?? cross.down_corr_matrix?.['120'];
+  const grangerOk = Object.values(cross.granger?.pairs ?? {}).filter((item) => item.status === 'ok');
+  const grangerSig = grangerOk.filter((item) => (item.min_p ?? 1) < 0.05);
+  const rollingOk = Object.values(cross.rolling_corr?.pairs ?? {}).filter(
+    (item) => item.status === 'ok'
+  );
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-1.5">
@@ -555,6 +571,18 @@ function CrossView({
       </div>
 
       <div className="space-y-1">
+        <p className="text-[10px] text-slate-500">
+          因果与滚动相关（P3，Granger lag≤{cross.granger?.max_lag ?? 2}，滚动 {cross.rolling_corr?.window ?? 60} 日）
+        </p>
+        <p className="text-[11px] text-slate-400">
+          {grangerOk.length > 0
+            ? `Granger 显著 ${grangerSig.length}/${grangerOk.length} 对（p<0.05）`
+            : 'Granger 不可用（统计库缺失或样本不足），不生成 p 值'}
+          {rollingOk.length > 0 ? ` · 滚动相关可用 ${rollingOk.length} 对` : ' · 滚动相关样本不足'}
+        </p>
+      </div>
+
+      <div className="space-y-1">
         <p className="text-[10px] text-slate-500">龙头聚类</p>
         <ClusterCards clusters={cross.clusters} emptyHint="有效锚不足 3 个，不聚类" />
         <StabilityLine stability={cross.stability} eligible={cross.anchors.length} />
@@ -578,6 +606,11 @@ function CoverageRow({ row }: { row: PoolMember }) {
       <td className="whitespace-nowrap px-2.5 py-1.5 text-[11px] text-slate-400">{row.in_pool ? '是' : '—'}</td>
       <td className="whitespace-nowrap px-2.5 py-1.5">
         <StatusChip status={row.status} />
+        {row.stale && (
+          <span className="ml-1 rounded bg-amber-500/15 px-1 py-0.5 text-[9px] text-amber-300">
+            陈旧 {row.age_days ?? '?'}d
+          </span>
+        )}
       </td>
       <td className="whitespace-nowrap px-2.5 py-1.5 text-right font-mono text-[11px] text-slate-300">{row.sample_n || 0}</td>
       <td className="whitespace-nowrap px-2.5 py-1.5 font-mono text-[10px] text-slate-500">{row.span || '—'}</td>

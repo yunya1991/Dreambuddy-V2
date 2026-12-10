@@ -16,6 +16,9 @@ ExecStart=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/54-L1架构�
 # 代币池增量刷新（token_registry：OKX 加密/贵金属 + Nasdaq 美股，最近 10 天）。
 # 用 `-` 前缀：池刷新失败不阻塞核心锚定任务，由日志/体检发现。
 ExecStart=-/home/luke/venv-trading/bin/python /home/luke/dreambuddy/54-L1架构能力聚合层/scripts/backfill_token_pool.py --recent-days 10
+# 扩池成员增量刷新（40 域研究资产：Nasdaq ETF/个股 + OKX + FRED，最近 10 天）。
+# 覆盖 backfill_token_pool 不包含的非交易池成员，失败不阻塞核心锚定。
+ExecStart=-/home/luke/venv-trading/bin/python /home/luke/dreambuddy/54-L1架构能力聚合层/scripts/backfill_cross_asset_leaders.py --recent-days 10
 TimeoutStartSec=1200
 StandardOutput=append:/home/luke/logs/datacenter/leader-prices.log
 StandardError=append:/home/luke/logs/datacenter/leader-prices.err.log

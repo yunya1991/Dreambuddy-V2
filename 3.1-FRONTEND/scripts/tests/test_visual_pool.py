@@ -187,6 +187,16 @@ class VisualPoolContractTest(unittest.TestCase):
             self.assertEqual(cross["rows"]["BTC"]["status"], "ok")
             self.assertEqual(cross["rows"]["XAU"]["status"], "insufficient")
             self.assertEqual(cross["lag_matrix"]["120"]["symbols"], cross["anchors"])
+            # Beta / 下跌相关与 corr_matrix 同口径按窗口分桶（前端按 window 读取）
+            self.assertIn("120", cross["beta_matrix"])
+            self.assertEqual(cross["beta_matrix"]["120"]["symbols"], cross["anchors"])
+            self.assertEqual(cross["down_corr_matrix"]["120"]["symbols"], cross["anchors"])
+            # P3：PC1 解释方差 / 跨窗口一致性 / 滚动相关 / Granger 占位
+            self.assertIsNotNone(crypto["pc1_explained"])
+            self.assertIn("60_vs_120", crypto["stability_windows"])
+            self.assertEqual(cross["rolling_corr"]["window"], 60)
+            self.assertIn("granger", cross)
+            self.assertIsInstance(cross["granger"]["pairs"], dict)
 
             us_stock = next(
                 item for item in analysis["intra_class"] if item["class_id"] == "us_stock"
@@ -194,6 +204,115 @@ class VisualPoolContractTest(unittest.TestCase):
             self.assertEqual(us_stock["market_anchor"], "SPY")
             self.assertAlmostEqual(us_stock["rows"]["AAPL"]["corr_market"], 1.0, places=3)
             self.assertAlmostEqual(us_stock["rows"]["NVDA"]["beta_market"], 1.25, places=3)
+
+    def test_tlt_prefers_etf_price_over_rates_proxy(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            db = root / "pool.db"
+            conn = _create_db(db)
+            _insert_series(conn, "TLT", [100.0 + i * 0.1 for i in range(300)])
+            conn.commit()
+            conn.close()
+            registry = root / "token_registry.json"
+            registry.write_text('{"tokens": []}', encoding="utf-8")
+
+            payload = visual_pool.build_payload(str(db), str(registry))
+            rates = next(cls for cls in payload["classes"] if cls["id"] == "rates_credit")
+            tlt = next(row for row in rates["members"] if row["symbol"] == "TLT")
+            self.assertEqual(tlt["series_id"], "TLT::close_usd")
+            self.assertEqual(tlt["label"], "美债ETF")
+            self.assertFalse(tlt["proxy"])
+            self.assertEqual(tlt["status"], "available")
+
+    def test_tlt_falls_back_to_rates_when_price_missing(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            db = root / "pool.db"
+            conn = _create_db(db)
+            conn.executemany(
+                "INSERT OR REPLACE INTO mm_metrics VALUES (?,?,?,?,?)",
+                [
+                    (
+                        "fred",
+                        "DGS10",
+                        "value",
+                        4.2,
+                        int((date(2025, 1, 1) + timedelta(days=i)).strftime("%s")),
+                    )
+                    for i in range(300)
+                ],
+            )
+            conn.commit()
+            conn.close()
+            registry = root / "token_registry.json"
+            registry.write_text('{"tokens": []}', encoding="utf-8")
+
+            payload = visual_pool.build_payload(str(db), str(registry))
+            rates = next(cls for cls in payload["classes"] if cls["id"] == "rates_credit")
+            tlt = next(row for row in rates["members"] if row["symbol"] == "TLT")
+            self.assertEqual(tlt["series_id"], "DGS10::value")
+            self.assertTrue(tlt["proxy"])
+
+    def test_pool_only_member_enters_intra_analysis(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            db = root / "pool.db"
+            conn = _create_db(db)
+            returns = [0.01 if i % 2 else -0.008 for i in range(199)]
+            _insert_series(conn, "BTC", _prices_from_returns(returns))
+            _insert_series(conn, "ETH", _prices_from_returns([2 * r for r in returns]))
+            _insert_series(conn, "ZEC", _prices_from_returns([1.5 * r for r in returns]))
+            conn.commit()
+            conn.close()
+            registry = root / "token_registry.json"
+            registry.write_text(
+                json.dumps(
+                    {
+                        "tokens": [
+                            {"symbol": "BTC", "name": "BTC", "category": "crypto", "enabled": True},
+                            {"symbol": "ZEC", "name": "ZEC", "category": "crypto", "enabled": True},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            payload = visual_pool.build_payload(str(db), str(registry))
+            crypto = next(
+                item for item in payload["analysis"]["intra_class"] if item["class_id"] == "crypto"
+            )
+            self.assertIn("ZEC", crypto["members"])
+            self.assertEqual(crypto["rows"]["ZEC"]["status"], "ok")
+            self.assertGreater(crypto["rows"]["ZEC"]["corr"], 0.5)
+
+    def test_stale_symbols_are_flagged(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            db = root / "pool.db"
+            conn = _create_db(db)
+            _insert_series(conn, "BTC", [100.0 + i for i in range(300)])
+            _insert_series(conn, "ETH", [100.0 + i for i in range(120)])
+            conn.commit()
+            conn.close()
+            registry = root / "token_registry.json"
+            registry.write_text(
+                json.dumps(
+                    {
+                        "tokens": [
+                            {"symbol": s, "name": s, "category": "crypto", "enabled": True}
+                            for s in ("BTC", "ETH")
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            payload = visual_pool.build_payload(str(db), str(registry))
+            by_symbol = {row["symbol"]: row for row in payload["pool"]}
+            self.assertFalse(by_symbol["BTC"]["stale"])
+            self.assertTrue(by_symbol["ETH"]["stale"])
+            self.assertGreater(by_symbol["ETH"]["age_days"], 5)
+            self.assertEqual(payload["summary"]["stale_total"], 1)
 
     def test_cash_market_is_no_source(self):
         with tempfile.TemporaryDirectory() as td:

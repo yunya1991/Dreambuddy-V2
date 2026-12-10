@@ -1,7 +1,29 @@
 # 23-四层闭环自进化交易架构 — 变更日志
 
-> **版本**: v1.52 | **更新日期**: 2026-12-07
+> **版本**: v1.53 | **更新日期**: 2026-12-10
 > **定位**: 模块级变更日志，对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
+
+---
+
+## [v1.53] - 2026-12-10 (代币池 v0.2.1 落地修订：TLT 真实价格 / 矩阵契约 / pool_only / stale / P3)
+
+### 变更
+
+- **TLT 语义裁决**：`visual_pool.ANALYSIS_SERIES_OVERRIDE` 将 G1 利率锚固定为 Nasdaq `TLT::close_usd` 真实价格，覆盖表与分析层一致生效；仅在价格序列整体缺失时回退 `DGS10::value` 且 `proxy=true`。`backfill_cross_asset_leaders.py` 新增 TLT 目标。
+- **矩阵契约修复**：`beta_matrix` / `down_corr_matrix` 改为与 `corr_matrix` 同构的 `{"120": {symbols, matrix}}`，修复前端按窗口读取落空。
+- **分析口径对齐覆盖表**：交易池 enabled 成员（BMNR/OKB/PUMP/SNDX/ZEC/SKHYNIX/SPCX）即使不在 40 域名单，也进入对应类内分析。
+- **逐序列 stale**：member 新增 `last_date`/`age_days`/`stale` 与 `summary.stale_total`（阈值 5 日历日），覆盖表新增“陈旧”徽标；不篡改 `status`。
+- **P3 后端**：类内 `pc1_explained` 与 `stability_windows`（60/250 vs 120 的 ARI）；跨类 `rolling_corr`（60 日/步长 5）与 `granger`（lag≤2，statsmodels 缺失时显式 `unavailable`，不伪造 p 值）。
+- **扩池增量调度**：`backfill_cross_asset_leaders.py --recent-days 10` 加入 `dreambuddy-leader-prices.service`，覆盖非交易池研究资产。
+
+### 验证
+
+- `scripts/tests/test_visual_pool.py` 7/7 通过（新增 TLT 优先/回退、pool_only 入分析、stale、P3 字段断言）。
+- `TokenPoolBoard.test.tsx` 3/3 通过；`tsc --noEmit` 通过。
+
+### 未闭环
+
+- C3 三档截图验收包待补；R3–R5 仍受 PLAN §10“L1–L3 可解释、可复现”门禁约束，未启动。
 
 ---
 
