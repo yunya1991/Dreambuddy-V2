@@ -47,11 +47,10 @@ def _fake_fetchers(n=5):
 
 
 def test_targets_cover_backfill_plan():
-    """回填清单覆盖美股龙头/ETF、金属、能源；JP225 因历史不足不纳入。"""
+    """回填清单覆盖美股龙头/ETF、金属、能源、亚太指数（FRED 代理）。"""
     symbols = {t["symbol"] for t in TARGETS}
     assert {"DJIA", "NVDA", "AAPL", "MSFT", "TSLA", "AMZN", "GOOGL", "META"} <= symbols
-    assert {"SPY", "QQQ", "XAG", "XCU", "BZ", "NG"} <= symbols
-    assert "JP225" not in symbols
+    assert {"SPY", "QQQ", "XAG", "XCU", "BZ", "NG", "JP225"} <= symbols
 
 
 def test_storage_contract_price_vs_series():

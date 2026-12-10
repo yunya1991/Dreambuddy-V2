@@ -76,6 +76,8 @@ TARGETS = (
     # ── energy（FRED 系列，存 sub_category=series_id）──
     {"symbol": "BZ", "venue": "fred", "inst": "DCOILBRENTEU", "storage": "series"},
     {"symbol": "NG", "venue": "fred", "inst": "DHHNGSP", "storage": "series"},
+    # ── apac_index（G1 锚 JP225 用 FRED 日经225 指数代理）──
+    {"symbol": "JP225", "venue": "fred", "inst": "NIKKEI225", "storage": "series"},
 )
 
 

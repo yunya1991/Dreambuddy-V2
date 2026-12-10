@@ -69,8 +69,12 @@ def test_proxy_flag_explicit():
 
 
 def test_unbound_has_reason():
-    assert R.resolve("JP225") is None
-    assert "历史不足" in (R.unbound_reason("JP225") or "")
+    assert R.resolve("COIN") is None
+    assert "未采集" in (R.unbound_reason("COIN") or "")
+    # JP225 已用 FRED 日经225 指数补齐（代理）
+    assert R.resolve("JP225") is not None
+    assert R.resolve("JP225").proxy is True
+    assert R.resolve("JP225").series_id == "NIKKEI225::value"
     assert R.class_of("JP225") == "apac_index"
     assert R.class_of("DJIA") == "us_index"  # 40 未登记成员，经绑定归属
 
@@ -110,7 +114,7 @@ def test_load_leader_raises_for_uncollected(tmp_path):
     db = tmp_path / "core.db"
     _make_db(str(db), [])
     with pytest.raises(A.AlignError) as exc:
-        A.load_leader(str(db), "JP225")
+        A.load_leader(str(db), "COIN")
     assert "not_collected" in str(exc.value)
     with pytest.raises(A.AlignError):
         A.load_leader(str(db), "NOT_A_SYMBOL")
@@ -137,7 +141,7 @@ def test_coverage_marks_status(tmp_path):
     assert rows_out["BTC"]["sample_n"] == 300
     assert rows_out["ETH"]["status"] == "missing"  # 已绑定但无点
     assert rows_out["NVDA"]["status"] == "missing"  # 已绑定但库里没有点
-    assert rows_out["JP225"]["status"] == "not_collected"
+    assert rows_out["JP225"]["status"] == "missing"  # 已绑定 FRED 代理但测试库无点
     summary = R.coverage_summary(str(db), min_days=250)
     assert summary["available"] == 1
     assert summary["class_count"] == len(R.CLASS_IDS)

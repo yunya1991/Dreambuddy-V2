@@ -123,10 +123,19 @@ class VisualPoolContractTest(unittest.TestCase):
             sol = _prices_from_returns(
                 [0.5 * r + 0.001 * math.sin(i) for i, r in enumerate(returns)]
             )
-            _insert_series(conn, "BTC", btc)
-            _insert_series(conn, "ETH", eth)
-            _insert_series(conn, "SOL", sol)
-            _insert_series(conn, "NEW", btc[:20])
+            spy = _prices_from_returns([0.8 * r for r in returns])
+            nvda = _prices_from_returns(returns)
+            aapl = _prices_from_returns([2 * r for r in returns])
+            for symbol, prices in (
+                ("BTC", btc),
+                ("ETH", eth),
+                ("SOL", sol),
+                ("NVDA", nvda),
+                ("SPY", spy),
+                ("AAPL", aapl),
+            ):
+                _insert_series(conn, symbol, prices)
+            _insert_series(conn, "BNB", btc[:20])
             conn.commit()
             conn.close()
 
@@ -136,7 +145,7 @@ class VisualPoolContractTest(unittest.TestCase):
                     {
                         "tokens": [
                             {"symbol": s, "name": s, "category": "crypto", "enabled": True}
-                            for s in ("BTC", "ETH", "SOL", "NEW")
+                            for s in ("BTC", "ETH", "SOL", "BNB")
                         ]
                     }
                 ),
@@ -146,25 +155,45 @@ class VisualPoolContractTest(unittest.TestCase):
             payload = visual_pool.build_payload(str(db), str(registry))
             analysis = payload["analysis"]
             self.assertIsNotNone(analysis)
-            self.assertEqual(analysis["schema"], "pool_analysis.v1")
-            self.assertGreaterEqual(analysis["eligible"], 3)
+            self.assertEqual(analysis["schema"], "pool_analysis.v2")
+            self.assertEqual(analysis["windows"], [60, 120, 250])
+            self.assertEqual(analysis["default_window"], 120)
 
-            rows = analysis["rows"]
-            self.assertAlmostEqual(rows["ETH"]["corr_btc"], 1.0, places=3)
-            self.assertAlmostEqual(rows["ETH"]["beta_btc"], 2.0, places=3)
-            self.assertGreater(rows["SOL"]["corr_btc"], 0.8)
-            self.assertGreater(rows["SOL"]["beta_btc"], 0.3)
-            self.assertLess(rows["SOL"]["beta_btc"], 0.7)
+            crypto = next(item for item in analysis["intra_class"] if item["class_id"] == "crypto")
+            self.assertEqual(crypto["leader"], "BTC")
+            self.assertIsNone(crypto["market_anchor"])
+            rows = crypto["rows"]
+            self.assertAlmostEqual(rows["ETH"]["corr"], 1.0, places=3)
+            self.assertAlmostEqual(rows["ETH"]["beta"], 2.0, places=3)
+            self.assertGreater(rows["SOL"]["corr"], 0.8)
+            self.assertGreater(rows["SOL"]["beta"], 0.3)
+            self.assertLess(rows["SOL"]["beta"], 0.7)
             self.assertIsNotNone(rows["BTC"]["cluster"])
             self.assertIsNotNone(rows["ETH"]["cluster"])
+            self.assertIn("best_lag", rows["ETH"])
+            self.assertIn("t_arrive", rows["ETH"])
 
-            self.assertEqual(rows["NEW"]["status"], "insufficient")
-            self.assertIsNone(rows["NEW"]["corr_btc"])
-            self.assertIsNone(rows["NEW"]["cluster"])
+            self.assertEqual(rows["BNB"]["status"], "insufficient")
+            self.assertIsNone(rows["BNB"]["corr"])
+            self.assertIsNone(rows["BNB"]["cluster"])
 
-            self.assertEqual(len(analysis["clusters"]), analysis["k"])
-            self.assertEqual(sorted(analysis["corr_matrix"]["symbols"]), ["BTC", "ETH", "SOL"])
-            self.assertEqual(analysis["corr_matrix"]["matrix"][0][0], 1.0)
+            self.assertGreaterEqual(crypto["stability"]["k"], 2)
+            matrix = crypto["corr_matrix"]["120"]
+            self.assertEqual(sorted(matrix["symbols"]), ["BNB", "BTC", "ETH", "SOL"])
+            self.assertEqual(matrix["matrix"][0][0], 1.0)
+
+            cross = analysis["cross_leader"]
+            self.assertEqual(cross["anchors"], ["BTC", "XAU", "CL", "US500", "JP225", "TLT"])
+            self.assertEqual(cross["rows"]["BTC"]["status"], "ok")
+            self.assertEqual(cross["rows"]["XAU"]["status"], "insufficient")
+            self.assertEqual(cross["lag_matrix"]["120"]["symbols"], cross["anchors"])
+
+            us_stock = next(
+                item for item in analysis["intra_class"] if item["class_id"] == "us_stock"
+            )
+            self.assertEqual(us_stock["market_anchor"], "SPY")
+            self.assertAlmostEqual(us_stock["rows"]["AAPL"]["corr_market"], 1.0, places=3)
+            self.assertAlmostEqual(us_stock["rows"]["NVDA"]["beta_market"], 1.25, places=3)
 
     def test_cash_market_is_no_source(self):
         with tempfile.TemporaryDirectory() as td:

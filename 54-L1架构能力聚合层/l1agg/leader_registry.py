@@ -179,6 +179,17 @@ BINDINGS: Dict[str, Binding] = {
     # us_etf
     "SPY": _b("SPY", "us_etf", "标普500 ETF", "SPY", "close_usd", note="Nasdaq 日线，752 点/3 年"),
     "QQQ": _b("QQQ", "us_etf", "纳指100 ETF", "QQQ", "close_usd", note="Nasdaq 日线，752 点/3 年"),
+    # apac_index（G1 锚 JP225 用 FRED 日经225 指数代理；KR200 未采集）
+    "JP225": _b(
+        "JP225",
+        "apac_index",
+        "日经225",
+        "NIKKEI225",
+        "value",
+        unit="点",
+        proxy=True,
+        note="FRED NIKKEI225，1965 起日频",
+    ),
     # precious_metal / industrial_metal（OKX 永续）
     "XAG": _b(
         "XAG",
@@ -275,8 +286,6 @@ BINDINGS: Dict[str, Binding] = {
 
 # ── 诚实缺失登记：40 层有该类/该龙头，但 DAL 无足够历史序列 ──────────────
 UNBOUND: Dict[str, str] = {
-    # apac_index：OKX JP225-USDT-SWAP 2026-09 才上线，仅 67 天，达不到 250 天门禁
-    "JP225": "历史不足（OKX 永续 2026-09 上线，67 天 < 250 天；待继续累积或换源）",
     # us_stock 代币龙头：40 已定义，DAL 尚未回填
     "COIN": "未采集（OKX COIN-USDT-SWAP 待回填）",
     "MSTR": "未采集（OKX MSTR-USDT-SWAP 待回填）",

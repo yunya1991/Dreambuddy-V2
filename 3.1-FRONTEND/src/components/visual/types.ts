@@ -275,51 +275,115 @@ export interface PoolClass {
   members: PoolMember[];
 }
 
-export interface PoolAnalysisRow {
+export interface PoolIntraRow {
   status: 'ok' | 'insufficient' | string;
-  corr_btc: number | null;
-  beta_btc: number | null;
-  down_corr_btc: number | null;
-  corr_leader: number | null;
-  beta_leader: number | null;
-  down_corr_leader: number | null;
-  leader: string | null;
+  corr: number | null;
+  beta: number | null;
+  down_corr: number | null;
+  best_lag: number | null;
+  corr_at_best: number | null;
+  t_arrive: number | null;
   vol_annual: number | null;
   momentum_60d: number | null;
+  corr_market: number | null;
+  beta_market: number | null;
   cluster: string | null;
   sample_n: number;
+}
+
+export interface PoolMatrix {
+  symbols: string[];
+  matrix: (number | null)[][];
 }
 
 export interface PoolCluster {
   id: string;
   size: number;
   members: string[];
-  centroid: Record<string, number>;
+  centroid?: Record<string, number>;
+  exploratory?: boolean;
+}
+
+export interface PoolStability {
+  method: string;
+  score: number | null;
+  k?: number;
+  reason?: string;
+}
+
+export interface PoolBreadth {
+  above_ma200: number;
+  positive_momentum: number;
+  total: number;
+}
+
+export interface PoolIntraClass {
+  class_id: string;
+  label: string;
+  leader: string;
+  market_anchor: string | null;
+  session: string;
+  members: string[];
+  eligible: number;
+  rows: Record<string, PoolIntraRow>;
+  corr_matrix: Record<string, PoolMatrix>;
+  clusters: PoolCluster[];
+  stability: PoolStability;
+  breadth: PoolBreadth;
+}
+
+export interface PoolCrossRow {
+  status: 'ok' | 'insufficient' | string;
+  sample_n: number;
+  cluster: string | null;
+  series_id?: string;
+  label?: string;
+  proxy?: boolean;
+}
+
+export interface PoolLagMatrix {
+  symbols: string[];
+  best_lag: (number | null)[][];
+  corr_at_best: (number | null)[][];
+  t_arrive: (number | null)[][];
+}
+
+export interface PoolExtension {
+  symbol: string;
+  label?: string;
+  status: string;
+  sample_n: number;
+  corr: Record<string, number | null>;
+  beta: Record<string, number | null>;
+}
+
+export interface PoolCrossLeader {
+  anchors: string[];
+  rows: Record<string, PoolCrossRow>;
+  corr_matrix: Record<string, PoolMatrix>;
+  beta_matrix: Record<string, PoolMatrix>;
+  down_corr_matrix: Record<string, PoolMatrix>;
+  lag_matrix: Record<string, PoolLagMatrix>;
+  clusters: PoolCluster[];
+  stability: PoolStability;
+  extensions: PoolExtension[];
 }
 
 export interface PoolAnalysis {
   schema: string;
   generated_at?: string;
-  anchor: string;
+  as_of?: string | null;
   method: string;
-  window: {
-    days: number;
-    min_samples: number;
-    start: string | null;
-    end: string | null;
-  };
-  k: number;
-  eligible: number;
-  rows: Record<string, PoolAnalysisRow>;
-  clusters: PoolCluster[];
-  corr_matrix: {
-    symbols: string[];
-    matrix: (number | null)[][];
-  };
+  windows: number[];
+  default_window: number;
+  min_samples: number;
+  intra_class: PoolIntraClass[];
+  cross_leader: PoolCrossLeader | null;
 }
 
 export interface TokenPoolPayload {
   ok: boolean;
+  schema?: string;
   as_of?: string | null;
   generated_at?: string;
   min_days?: number;
