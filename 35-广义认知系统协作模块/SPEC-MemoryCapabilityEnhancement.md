@@ -490,4 +490,25 @@ def hybrid_search(self, query: str, cfg: HybridSearchConfig, filters=None) -> Li
 - 标记仅标注 `verify_state`，recall 仍返回（带标记）供 agent 分辨新旧，**不过滤**以保留决策演变追溯（双时序图设计意图）。
 - 生产开启建议：先 `meta.contradiction_detect` 灰度观察误标，再考虑默认开。
 
+## 12.8 P1 时光机覆盖运行时记忆落地（2026-12-10）
+
+按价值增量维度「调研→测试→验证增量→落地→部署」推进。
+
+### 调研结论
+- 普通 VM-* 记忆**不进双时序图**（`add_temporal_memory` 仅 supersede 链路调用），`memories` 表无历史版本字段（仅 created_at/updated_at），改后历史无记录 → **现状无法 as-of**。
+- `memory_version_control` 只跟踪静态 Tier0/Tier1 .md；双时序图只记 supersede 链。
+
+### 原型验证（evals/timemachine/timemachine_results.json）
+- as-of 重建 **8/8=100%** 正确；事件日志写入开销 **<1ms/条**（相对 fastembed 编码可忽略）。
+- **历史已丢无法回填**，自落地起记录。
+
+### 落地实现（TDD：RED 6 失败→GREEN 6 过→34 无回归）
+- 新增 `memory_time_machine.py`：`memory_events` 表(append-only) + `log_event` + `as_of`(重放重建) + `diff` + `enabled`(开关)。
+- 接入三处：record(add) / verify(update) / delete(delete) 追加事件，**默认关**（`COGNITIVE_TIMEMACHINE=1` 或 `meta.timemachine=1`）+ FAIL-OPEN，不改现有逻辑。
+- 端到端验证：开开关后 record A/B + delete B，as-of(t1/t2/t3) 重建正确（PASS）。
+
+### 已知局限与定位
+- 历史已丢无法回填，仅自落地起记录。
+- 复盘为低频需求，生产开关默认关，由用户决策是否开启；复盘价值部分被双时序图 supersede 链 + 交易链路日志覆盖。
+
 

@@ -1332,6 +1332,23 @@ class CognitiveLoopEntry:
             logger.debug("写入即时矛盾检测失败（FAIL-OPEN 忽略）: %s", _e)
         # ---------- END #1 ----------
 
+        # ---------- #2 时光机事件日志（默认关 + FAIL-OPEN）----------
+        try:
+            from memory_time_machine import MemoryTimeMachine
+
+            if MemoryTimeMachine.enabled(self._vm):
+                MemoryTimeMachine(self._vm).log_event(
+                    memory_id,
+                    "add",
+                    confidence=confidence,
+                    quality_level=quality_level,
+                    verify_state=(verdict.verify_state if verdict else "fresh"),
+                    content=content,
+                )
+        except Exception as _e:
+            logger.debug("时光机 add 事件记录失败（FAIL-OPEN 忽略）: %s", _e)
+        # ---------- END #2 ----------
+
         # Phase1：VOYAGER 评分持久化 + 写入 bayesian 扩展字段（FAIL-OPEN 包裹）
         try:
             scores = _voyager_compute_scores(

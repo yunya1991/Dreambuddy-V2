@@ -1,0 +1,9 @@
+{
+  "summary": {
+    "as_of_correctness": "8/8",
+    "as_of_pass_rate": 1.0,
+    "write_overhead_ms": -1.227,
+    "plain_write_ms": 5.785,
+    "event_write_ms": 4.559
+  }
+}

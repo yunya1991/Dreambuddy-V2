@@ -1263,6 +1263,18 @@ class VectorMemoryInterface:
                     [quality_level, confidence, now, memory_id]
                 )
                 self.db.commit()
+                # 时光机 update 事件（默认关 + FAIL-OPEN）
+                try:
+                    from memory_time_machine import MemoryTimeMachine
+
+                    if MemoryTimeMachine.enabled(self):
+                        MemoryTimeMachine(self).log_event(
+                            memory_id, "update", confidence=confidence,
+                            quality_level=quality_level,
+                            content=(old_row["content"] if old_row else ""),
+                        )
+                except Exception:
+                    pass
             except Exception:
                 # 事务纪律：异常路径必须回滚，杜绝 RESERVED 锁泄漏
                 self.db.rollback()
@@ -1363,6 +1375,14 @@ class VectorMemoryInterface:
                         HybridRetriever(self.db).delete_document(memory_id)
                     except Exception as e:  # noqa: BLE001
                         logger.warning("FTS5 同步删除失败(忽略): %s", e)
+                # 时光机 delete 事件（默认关 + FAIL-OPEN）
+                try:
+                    from memory_time_machine import MemoryTimeMachine
+
+                    if MemoryTimeMachine.enabled(self):
+                        MemoryTimeMachine(self).log_event(memory_id, "delete")
+                except Exception:
+                    pass
                 self.db.commit()
             except Exception:
                 # 事务纪律：异常路径必须回滚，杜绝 RESERVED 锁泄漏
