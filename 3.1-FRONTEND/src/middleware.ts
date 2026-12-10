@@ -27,11 +27,12 @@ export default auth((req) => {
     return NextResponse.next();
   }
 
-  // 未登录 → 重定向到 /login?next=<原路径>
+  // 未登录 → 重定向到 /signin?next=<原路径>
+  // 使用 /signin 而非 /login：/login 曾被 CDN 静态缓存，重部署后旧 chunk 失效。
   const url = req.nextUrl.clone();
-  url.pathname = '/login';
+  url.pathname = '/signin';
   const next = req.nextUrl.pathname + (req.nextUrl.search ?? '');
-  if (next && next !== '/login') {
+  if (next && next !== '/signin') {
     url.searchParams.set('next', next);
   }
   return NextResponse.redirect(url);
