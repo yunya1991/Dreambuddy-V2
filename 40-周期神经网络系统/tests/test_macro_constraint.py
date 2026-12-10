@@ -302,3 +302,21 @@ def test_main_atomic_write_no_tmp_leftover(tmp_path):
     data = json.loads(out.read_text(encoding="utf-8"))
     assert data["schema"] == "macro_constraint.v1"
     assert not list(base.glob("*.tmp*"))
+
+
+def test_params_version_bump_skips_daily_limit():
+    """参数表版本升级时跳过 ±10%/日限幅，新 per_symbol 基线立即生效。"""
+    inputs = make_inputs(gen=NOW - timedelta(days=1))
+    prev = {
+        "generated_at": _iso(NOW - timedelta(days=1)),
+        "params_version": "1.0.0",
+        "caps": {
+            "gross_exposure_pct": 0.35,
+            "per_class_pct": {"crypto_usdt": 0.2, "us_stock": 0.12, "precious_metal": 0.1},
+            "per_symbol_pct": 0.06,
+            "leverage_cap": 2.0,
+            "concentration_cap": 0.3,
+        },
+    }
+    r = build(inputs, prev=prev, now=NOW)
+    assert r["caps"]["per_symbol_pct"] == pytest.approx(0.15)

@@ -134,6 +134,46 @@ def _class_of(inst_id: str) -> str:
     return _SYMBOL_CLASS.get(str(inst_id).upper(), "")
 
 
+# 50 域独立配额：弹性 room 只统计本域持仓，避免与 23 域互相挤占（用户确认 2026-12-10）
+_EXEC_DOMAIN = "50"
+
+
+def _domain_owned_keys(domain: str = _EXEC_DOMAIN) -> set[tuple[str, str]] | None:
+    """返回该域当前持仓的 (inst_id, pos_side) 集合。
+
+    读取失败返回 None，调用方 FAIL-OPEN 回退全局快照，避免误放开限额。
+    """
+    try:
+        from position_ledger import PositionLedger
+    except Exception:  # noqa: BLE001 — 账本不可用回退全局
+        return None
+    try:
+        rows = PositionLedger().list_domain_positions(domain=domain)
+    except Exception:  # noqa: BLE001 — 账本读取异常回退全局
+        return None
+    return {
+        (str(r.get("inst_id") or "").upper(), str(r.get("pos_side") or "").lower()) for r in rows
+    }
+
+
+def _filter_positions_by_domain(
+    positions: list[dict[str, Any]], domain: str = _EXEC_DOMAIN
+) -> list[dict[str, Any]]:
+    """只保留归属该域的持仓（独立配额）；归属不可读时回退全局。"""
+    owned = _domain_owned_keys(domain)
+    if owned is None:
+        return list(positions)
+    out: list[dict[str, Any]] = []
+    for pos in positions:
+        key = (
+            str(pos.get("inst_id") or "").upper(),
+            str(pos.get("pos_side") or "").lower(),
+        )
+        if key in owned:
+            out.append(pos)
+    return out
+
+
 def _portfolio_snapshot(positions: list[dict[str, Any]]) -> dict[str, Any]:
     """交易所实仓 → 40 弹性约束快照（by_symbol/by_class/by_direction/gross）。
 
@@ -539,7 +579,10 @@ def run(outbox: Path, dry_run: bool, limit: int) -> dict[str, Any]:
                     data={"reason": guard},
                 )
                 continue
-            positions_snapshot = _portfolio_snapshot(status.get("positions") or [])
+            # 50 域独立配额：弹性 40 room 只统计 50 域自身持仓（23 域不再挤占）
+            positions_snapshot = _portfolio_snapshot(
+                _filter_positions_by_domain(status.get("positions") or [])
+            )
 
         # P0-1/2/3：13 事前风控 + 真实权益 + 定容（fail-closed）；实仓快照供 40 弹性 room
         risk = precheck(

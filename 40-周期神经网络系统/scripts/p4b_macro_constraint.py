@@ -260,7 +260,11 @@ def build_constraint(inputs=None, params=None, prev=None, now=None):
             degraded.append("stale_no_previous_caps_use_risk_off")
     else:
         caps = _caps_from_state(params, effective_state)
-        caps = _limit_daily_change(caps, prev, float(params["max_daily_change_pct"]))
+        # 参数表版本升级 = 用户显式调整基表，跳过 ±max_change/日 限幅，
+        # 否则新基线会被旧生成的 caps 逐日钳回，调参不生效。
+        prev_version = (prev or {}).get("params_version")
+        if prev_version is None or str(prev_version) == str(params.get("version")):
+            caps = _limit_daily_change(caps, prev, float(params["max_daily_change_pct"]))
 
     cycle = inputs.get("cycle_state") or {}
     real_cycle = cycle.get("real_cycle") or {}

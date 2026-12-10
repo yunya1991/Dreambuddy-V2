@@ -546,3 +546,52 @@ def test_entry_payload_carries_class_sl_tp(monkeypatch, tmp_path):
     assert result["executed"] == 1
     assert captured["sl_pct"] == 3.0
     assert captured["tp_pct"] == 6.0
+
+
+def test_quota_snapshot_only_counts_own_domain(monkeypatch, tmp_path):
+    """50 域弹性快照只统计 50 域持仓，不被 23 域持仓挤占（独立配额）。"""
+    monkeypatch.setattr(ex, "_LEDGER", tmp_path / "fills.jsonl")
+    monkeypatch.setattr(ex, "_LEDGER_DIR", tmp_path)
+    monkeypatch.setattr(ex, "_STATE", tmp_path / "processed.json")
+    # 账本归属：50 域持有 ETH short；BZ long 属 23 域
+    monkeypatch.setattr(ex, "_domain_owned_keys", lambda domain="50": {("ETH-USDT-SWAP", "short")})
+    captured = {}
+
+    def _fake_precheck(decision, **kw):
+        captured.update(kw)
+        return {
+            "passed": True,
+            "reason_code": "OK",
+            "reason": "stub",
+            "equity": 10000.0,
+            "equity_source": "stub",
+            "notional_usdt": 300.0,
+            "leverage": 3,
+            "source": "13-pre-trade-gate",
+        }
+
+    monkeypatch.setattr(ex, "precheck", _fake_precheck)
+    monkeypatch.setattr(
+        ex,
+        "_bridge_call",
+        lambda payload, timeout=90: (
+            {
+                "ok": True,
+                "positions": [
+                    {"inst_id": "BZ-USDT-SWAP", "pos_side": "long", "notional_usd": 1000.0},
+                    {"inst_id": "ETH-USDT-SWAP", "pos_side": "short", "notional_usd": 300.0},
+                ],
+            }
+            if payload.get("action") == "status"
+            else {"ok": True, "order_id": "ord-1", "reference_px": 100.0}
+        ),
+    )
+    outbox = tmp_path / "outbox.jsonl"
+    outbox.write_text(json.dumps(_live_decision(), ensure_ascii=False) + "\n", encoding="utf-8")
+
+    result = ex.run(outbox, dry_run=False, limit=10)
+    assert result["executed"] == 1
+    snap = captured["positions"]
+    assert snap["gross"] == 300.0
+    assert "BZ" not in snap["by_symbol"]
+    assert snap["by_symbol"].get("ETH") == 300.0

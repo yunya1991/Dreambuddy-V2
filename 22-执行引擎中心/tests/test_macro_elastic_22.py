@@ -427,6 +427,12 @@ def test_x1_passes_portfolio_snapshot_to_precheck(monkeypatch, tmp_path):
         return _stub_risk(300.0, leverage=3)
 
     monkeypatch.setattr(ex, "precheck", fake_precheck)
+    # 配额域隔离：两笔持仓均归属 50 域，快照应完整保留
+    monkeypatch.setattr(
+        ex,
+        "_domain_owned_keys",
+        lambda domain="50": {("AAPL-USDT-SWAP", "long"), ("MSFT-USDT-SWAP", "short")},
+    )
     monkeypatch.setattr(
         ex,
         "_bridge_call",

@@ -1,7 +1,7 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "frozen_at": "2026-12-02",
-  "note": "P0-1 冻结的确定性参数表；代码不得硬编码这些数值。只收紧不放松。",
+  "note": "P0-1 冻结的确定性参数表；代码不得硬编码这些数值。只收紧不放松。v1.1.0（2026-12-10 用户确认）：per_symbol_pct 各状态统一提到 0.15，保证 2000U 可用资金下 300U 单笔能过 22 最小名义；版本升级后首次生成跳过 ±10%/日 限幅。",
   "ttl_hours": 30,
   "max_daily_change_pct": 0.10,
   "stale_tighten_ratio_per_day": 0.10,
@@ -33,7 +33,7 @@
         "us_stock": 0.30,
         "precious_metal": 0.15
       },
-      "per_symbol_pct": 0.10,
+      "per_symbol_pct": 0.15,
       "leverage_cap": 3.0,
       "concentration_cap": 0.40,
       "direction_bias_range": {
@@ -52,7 +52,7 @@
         "us_stock": 0.30,
         "precious_metal": 0.20
       },
-      "per_symbol_pct": 0.08,
+      "per_symbol_pct": 0.15,
       "leverage_cap": 2.5,
       "concentration_cap": 0.35,
       "direction_bias_range": {
@@ -71,7 +71,7 @@
         "us_stock": 0.30,
         "precious_metal": 0.30
       },
-      "per_symbol_pct": 0.06,
+      "per_symbol_pct": 0.15,
       "leverage_cap": 2.0,
       "concentration_cap": 0.30,
       "direction_bias_range": {
@@ -90,7 +90,7 @@
         "us_stock": 0.30,
         "precious_metal": 0.40
       },
-      "per_symbol_pct": 0.04,
+      "per_symbol_pct": 0.15,
       "leverage_cap": 2.0,
       "concentration_cap": 0.25,
       "direction_bias_range": {
