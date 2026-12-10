@@ -72,7 +72,7 @@ class ContradictionDetector:
         if not has_change_signal(new_content):
             return []
         try:
-            res = self.vm.search(new_content, top_k=top_k)
+            res = self.vm.search(new_content, top_k=top_k, use_hybrid=False)
             return [r.id for r in res if r.id != new_id and (r.score or 0.0) >= threshold]
         except Exception as exc:  # FAIL-OPEN：检测失败不阻断写入
             logger.warning("contradiction detect failed (fail-open): %s", exc)

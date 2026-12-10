@@ -894,6 +894,7 @@ class VectorMemoryInterface:
         quality_filter: Optional[str] = None,
         tags_filter: Optional[List[str]] = None,
         memory_type_filter: Optional[str] = None,
+        use_hybrid: Optional[bool] = None,
     ) -> List[SearchResult]:
         """
         语义搜索：查找与查询最相似的记忆。
@@ -915,7 +916,7 @@ class VectorMemoryInterface:
             query_vector = self.vectorizer.encode(query)
 
         # 混合检索（默认关）：开关开启且 FTS5 索引就绪时叠加 BM25 关键词腿 + RRF。
-        if self._hybrid_search_on and self.engine == "sqlite_vec":
+        if (use_hybrid if use_hybrid is not None else self._hybrid_search_on) and self.engine == "sqlite_vec":
             hybrid = self._get_hybrid()
             if hybrid is not None:
                 if self._hybrid_shadow_on:
