@@ -781,7 +781,7 @@ def _compute_analysis(
         # 分析用龙头：SSoT 龙头缺数据时（如 cn_equity 的 CSI300 无 DAL 序列），
         # 退化到类内样本最长的可用成员，避免整类分析空白；仅影响分析层展示。
         analysis_leader = leader
-        if analysis_leader not in series and available:
+        if not series.get(analysis_leader) and available:
             analysis_leader = max(available, key=lambda symbol: len(series[symbol]))
         market_anchor = MARKET_ANCHOR_BY_CLASS.get(class_id)
         rows: Dict[str, dict] = {}
