@@ -1,0 +1,61 @@
+{
+  "meta": {
+    "name": "recall_retrieval_goldset_v1",
+    "created": "2026-12-10",
+    "purpose": "认知记忆 recall 检索对照实验评估集：query → 期望命中 memory_id",
+    "query_types": {
+      "keyword": "含精确术语/代码符号/模块名，考验关键词(BM25)精确召回",
+      "semantic": "自然语言改写、少精确术语，考验向量语义召回",
+      "mixed": "术语+自然语言混合"
+    },
+    "note": "query 为人工策划，模拟开发者遇到相关问题时的真实搜索；非记忆原文复制，避免退化为精确匹配测试。"
+  },
+  "cases": [
+    {"id": "q01", "query": "Hermes 的记忆和我们认知记忆系统是什么关系，会不会有两份记忆漂移冲突", "type": "semantic", "domain": "memory", "expect": ["VM-1786241745186-252e0fb3"]},
+    {"id": "q02", "query": "认知记忆系统要不要清空重建，记忆淘汰和分级 TTL 策略是怎么定的", "type": "semantic", "domain": "memory", "expect": ["VM-1794762908674-6d5dcee4"]},
+    {"id": "q03", "query": "记忆库里有重复数据、confidence 和质量等级标签不一致，怎么做数据卫生清理", "type": "semantic", "domain": "memory", "expect": ["VM-1786327975263-2c8011a6"]},
+    {"id": "q04", "query": "SPEC 文档升版改了判定公式或阈值之后，必须做什么检查避免双口径", "type": "semantic", "domain": "memory", "expect": ["VM-1794202425728-56dd418d"]},
+    {"id": "q05", "query": "record 写入时 confidence 硬编码导致 S 级记忆 confidence 只有 0.3 的不一致问题", "type": "keyword", "domain": "memory", "expect": ["VM-1786327975263-2c8011a6"]},
+
+    {"id": "q06", "query": "OKX 多空比接口限频 50011 导致筹码维度降级怎么修", "type": "keyword", "domain": "trading", "expect": ["VM-1791972992580-c40a1b83"]},
+    {"id": "q07", "query": "okx_simulated place_order 真实下单路径 body 未定义 UnboundLocalError", "type": "keyword", "domain": "trading", "expect": ["VM-1791802399294-51ba0061", "VM-1791786057218-4ca36286"]},
+    {"id": "q08", "query": "V15 Phase D 闸门看起来在跑实际从未生效，try except 把异常吞了", "type": "mixed", "domain": "trading", "expect": ["VM-1786813114660-a4cfeed2"]},
+    {"id": "q09", "query": "V15 方向控制一直只做多，做空功能从未生效，死代码在 return 之后", "type": "semantic", "domain": "trading", "expect": ["VM-1786891673530-dbe07488"]},
+    {"id": "q10", "query": "离场 RL 覆盖规则链要不要默认开启，EVOLUTION_EXIT_RL 默认值", "type": "keyword", "domain": "trading", "expect": ["VM-1794643765416-125863e5"]},
+    {"id": "q11", "query": "平仓回填认知层时 dry_run 的模拟 pnl 污染了胜负记录，需要 px_source 守卫", "type": "mixed", "domain": "trading", "expect": ["VM-1786805700031-d2101387"]},
+    {"id": "q12", "query": "合并 PnL 恰好落在熔断阈值上浮点误差导致不触发，需要加容差", "type": "semantic", "domain": "trading", "expect": ["VM-1786880524786-31c4dea6"]},
+    {"id": "q13", "query": "23 链路决策沉默的判定应该看哪个文件，不能再用 execution_decisions", "type": "keyword", "domain": "trading", "expect": ["VM-1795607137256-4277bcdb"]},
+    {"id": "q14", "query": "40 弹性约束 room 不足时的金额口径和最低下单规则", "type": "keyword", "domain": "trading", "expect": ["VM-1796545303104-a7ccfbc5"]},
+
+    {"id": "q15", "query": "systemd 服务里脚本用 subprocess 裸调 python3 拉起子进程缺依赖怎么办", "type": "semantic", "domain": "deploy", "expect": ["VM-1791982507451-dad1bc05"]},
+    {"id": "q16", "query": "云端部署主机是哪台，仓库路径和登录用户是什么", "type": "semantic", "domain": "deploy", "expect": ["VM-1793717552554-a21afc78", "VM-1793718159381-4310407b"]},
+    {"id": "q17", "query": "pkill -f 把自己执行命令的 shell 也匹配杀掉了怎么避免", "type": "keyword", "domain": "deploy", "expect": ["VM-1786880524786-31c4dea6"]},
+    {"id": "q18", "query": "pgrep 守护进程误判调度器存活，被 grep 参数里的字符串误匹配", "type": "keyword", "domain": "deploy", "expect": ["VM-1786885830809-a793ea97"]},
+    {"id": "q19", "query": "launchd 定时任务读文件报 OSError Resource deadlock avoided，iCloud 锁文件", "type": "keyword", "domain": "deploy", "expect": ["VM-1795667110634-b3bb1c2b"]},
+    {"id": "q20", "query": "本地停掉前后端服务会不会影响远端云端的运行", "type": "semantic", "domain": "deploy", "expect": ["VM-1791979104545-2bc7964a"]},
+    {"id": "q21", "query": "云端必须有 trailing-stop-runner 移动止损的 systemd 单元这条红线", "type": "keyword", "domain": "deploy", "expect": ["VM-1791975070642-ceff3548"]},
+
+    {"id": "q22", "query": "前端页面逐页迁移到 react-query，useEffect 改成 useQuery", "type": "keyword", "domain": "frontend", "expect": ["VM-1794483816701-986027e0"]},
+    {"id": "q23", "query": "JSON 配置文件整文件重写后数字格式被规范化，0.20 变成 0.2 留下等价 git diff", "type": "semantic", "domain": "frontend", "expect": ["VM-1794737247152-71882f8f"]},
+    {"id": "q24", "query": "SKILL.md 的 frontmatter description 里有裸冒号导致 YAML 解析报错", "type": "keyword", "domain": "frontend", "expect": ["VM-1791767769595-fe69aaf0"]},
+    {"id": "q25", "query": "monitor_config 改动必须在线生效，生效时延上限和原子替换写链路", "type": "keyword", "domain": "frontend", "expect": ["VM-1794735077489-476bbebe"]},
+
+    {"id": "q26", "query": "模型输出恒为 NEUTRAL，权重全是 NaN，特征管道缺少 NaN 硬校验", "type": "mixed", "domain": "ai", "expect": ["VM-1794335051331-f98d5cf3"]},
+    {"id": "q27", "query": "NeuralSDE v3c 比 v2 的 MAE 退化，多 regime 拟合问题", "type": "keyword", "domain": "ai", "expect": ["VM-1791190210830-d574ef20"]},
+    {"id": "q28", "query": "NeuralSDE 最终用什么架构和损失函数击败了 GARCH", "type": "semantic", "domain": "ai", "expect": ["VM-1791205861569-40ba1f6b", "VM-1791200049796-85470745"]},
+    {"id": "q29", "query": "常驻 embedder 服务对单请求文本数设硬上限导致批量调用静默退回 in-process", "type": "mixed", "domain": "ai", "expect": ["VM-1794731283017-c846f4a6"]},
+    {"id": "q30", "query": "walk-forward 回测门禁不确定性，ForceEngine 用全局 random.seed 被打乱", "type": "mixed", "domain": "ai", "expect": ["VM-1786340022752-66a8d041"]},
+
+    {"id": "q31", "query": "L0 L1 L2 架构分层里置信度是怎么定义的，决策路由规则", "type": "mixed", "domain": "arch", "expect": ["VM-1792137300909-4a6d1210"]},
+    {"id": "q32", "query": "系统架构的唯一事实源 SSoT 是哪个文档，架构争议以哪个为准", "type": "semantic", "domain": "arch", "expect": ["VM-1792141515110-be1385f9"]},
+    {"id": "q33", "query": "我们三层架构跟 AutoGen LangGraph CrewAI 比有哪些领先和落后", "type": "keyword", "domain": "arch", "expect": ["VM-1793848990565-ea02feea"]},
+    {"id": "q34", "query": "DreamOS 编排应该细粒度节点编排还是 SKILL 选择编排", "type": "semantic", "domain": "arch", "expect": ["VM-1791390096373-d60ad086"]},
+    {"id": "q35", "query": "组件独立性，59 通用组件管理里禁止跨组件复制源码、依赖单向", "type": "mixed", "domain": "arch", "expect": ["VM-1795167927093-eac39129"]},
+
+    {"id": "q36", "query": "PoE 核心门禁的评分公式 poe_score 怎么计算，三级门禁阈值", "type": "keyword", "domain": "gov", "expect": ["VM-1791723057239-14d9c9da"]},
+    {"id": "q37", "query": "trade-exec MCP 只承载模拟盘，实盘走 11 域 okx_client 旁路网关", "type": "keyword", "domain": "gov", "expect": ["VM-1793855497838-1e8c0023"]},
+    {"id": "q38", "query": "L1 层只产生信号不直接执行交易，交易执行由 22 执行引擎承担", "type": "mixed", "domain": "gov", "expect": ["VM-1794726629553-376922d7"]},
+    {"id": "q39", "query": "ArtifactStale 存活判定要用 entry23_heartbeat 而不是 execution_decisions", "type": "keyword", "domain": "gov", "expect": ["VM-1795329623219-9b0073cf"]},
+    {"id": "q40", "query": "小红书抖音数据采集的合规边界，禁止伪造签名 a_bogus 直连 API", "type": "keyword", "domain": "gov", "expect": ["VM-1795572652322-18ad1132"]}
+  ]
+}

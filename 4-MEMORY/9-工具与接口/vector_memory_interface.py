@@ -48,6 +48,21 @@ DEFAULT_VECTOR_DIM = 256
 # fastembed 加载失败后退化为哈希向量（否则一律抛异常）。
 ALLOW_HASH_FALLBACK_ENV = "COGNITIVE_ALLOW_HASH_FALLBACK"
 
+# 混合检索（SPEC-MemoryCapabilityEnhancement §5.1）：BM25(FTS5) 关键词腿 + RRF 融合。
+# 默认关闭；开关开启且 FTS5 索引就绪才生效，shadow 模式下仅观测不改变返回（可回滚）。
+HYBRID_SEARCH_ENV = "COGNITIVE_HYBRID_SEARCH"
+HYBRID_SHADOW_ENV = "COGNITIVE_HYBRID_SHADOW"
+HYBRID_VEC_TOPK = 30
+HYBRID_BM25_TOPK = 30
+HYBRID_RRF_K = 60
+
+try:  # 同目录可选模块；缺失时混合检索自动禁用，VectorMemoryInterface 仍可用
+    from hybrid_retriever import HybridRetriever
+    _HYBRID_AVAILABLE = True
+except Exception:  # noqa: BLE001
+    HybridRetriever = None  # type: ignore
+    _HYBRID_AVAILABLE = False
+
 # 向量化维度自描述键（meta 表），用于 fail-loud 一致性校验
 META_EMBED_DIM = "embed_dim"
 
@@ -344,6 +359,11 @@ class VectorMemoryInterface:
         if self._sync_vectorizer_with_index():
             vector_dim = self.vector_dim
         self._resync_disabled = False
+
+        # 混合检索开关：环境变量优先，其次 meta 自描述（默认关）。懒初始化 FTS5 句柄。
+        self._hybrid_search_on = self._env_or_meta_flag(HYBRID_SEARCH_ENV, "hybrid_search")
+        self._hybrid_shadow_on = self._env_or_meta_flag(HYBRID_SHADOW_ENV, "hybrid_shadow")
+        self._hybrid: Optional[Any] = None
 
         # 初始化表结构
         self._init_schema()
@@ -843,6 +863,15 @@ class VectorMemoryInterface:
                         quality_level,
                     ])
 
+                # 混合检索 FTS5 同步（FAIL-OPEN：失败仅告警，不影响主写入）
+                if self._hybrid_search_on and _HYBRID_AVAILABLE:
+                    try:
+                        h = self._get_hybrid_for_write()
+                        if h is not None:
+                            h.add_document(mem_id, content)
+                    except Exception as e:  # noqa: BLE001
+                        logger.warning("FTS5 同步插入失败(忽略): %s", e)
+
                 self.db.commit()
             except Exception:
                 # 事务纪律：异常路径必须回滚，杜绝 RESERVED 锁泄漏
@@ -884,6 +913,24 @@ class VectorMemoryInterface:
         self._maybe_resync()
         if self.vectorizer.dim != len(query_vector):
             query_vector = self.vectorizer.encode(query)
+
+        # 混合检索（默认关）：开关开启且 FTS5 索引就绪时叠加 BM25 关键词腿 + RRF。
+        if self._hybrid_search_on and self.engine == "sqlite_vec":
+            hybrid = self._get_hybrid()
+            if hybrid is not None:
+                if self._hybrid_shadow_on:
+                    # shadow：返回纯向量（现状不变），混合结果仅记日志观测对比
+                    try:
+                        shadow = self._search_hybrid(query, query_vector, top_k, quality_filter, tags_filter, memory_type_filter, hybrid)
+                        vec = self._search_sqlite_vec(query_vector, top_k, quality_filter, tags_filter, memory_type_filter)
+                        logger.info("[hybrid-shadow] q=%r vec_top=%s hybrid_top=%s", query[:30], [r.id for r in vec[:3]], [r.id for r in shadow[:3]])
+                    except Exception as e:  # noqa: BLE001
+                        logger.warning("[hybrid-shadow] 观测失败忽略: %s", e)
+                else:
+                    try:
+                        return self._search_hybrid(query, query_vector, top_k, quality_filter, tags_filter, memory_type_filter, hybrid)
+                    except Exception as e:  # noqa: BLE001 - FAIL-OPEN 回退纯向量
+                        logger.warning("混合检索失败回退纯向量: %s", e)
 
         if self.engine == "sqlite_vec":
             return self._search_sqlite_vec(query_vector, top_k, quality_filter, tags_filter, memory_type_filter)
@@ -969,6 +1016,126 @@ class VectorMemoryInterface:
             if len(results) >= top_k:
                 break
 
+        return results
+
+    # ============================================================
+    # 混合检索（BM25 关键词腿 + RRF，默认关 / shadow / FAIL-OPEN）
+    # ============================================================
+
+    def _env_or_meta_flag(self, env_key: str, meta_key: str) -> bool:
+        """开关读取：环境变量优先，其次 meta 自描述；真值 1/true/yes/on。"""
+        val = (os.environ.get(env_key) or "").strip().lower()
+        if val:
+            return val in ("1", "true", "yes", "on")
+        return self._read_meta(meta_key).strip().lower() in ("1", "true", "yes", "on")
+
+    def _get_hybrid(self):
+        """懒初始化混合检索句柄；FTS5 索引未建/为空时返回 None（回退纯向量）。"""
+        if not _HYBRID_AVAILABLE:
+            return None
+        if self._hybrid is None:
+            try:
+                h = HybridRetriever(self.db)
+                if not h.table_exists() or h.indexed_count() == 0:
+                    return None
+                self._hybrid = h
+            except Exception as e:  # noqa: BLE001
+                logger.warning("混合检索初始化失败，回退纯向量: %s", e)
+                return None
+        return self._hybrid
+
+    def _get_hybrid_for_write(self):
+        """写入侧句柄：开关开启时确保 FTS5 表存在（即使当前为空也接收写入）。"""
+        if not _HYBRID_AVAILABLE:
+            return None
+        if self._hybrid is None:
+            try:
+                h = HybridRetriever(self.db)
+                h.ensure_table()
+                self._hybrid = h
+            except Exception:  # noqa: BLE001
+                return None
+        return self._hybrid
+
+    def _vector_candidate_ids(self, query_vector: List[float], topk: int) -> List[str]:
+        """向量腿候选 id（sqlite-vec KNN，按 distance 升序）。"""
+        query_bytes = vector_to_bytes(query_vector)
+        with self._db_lock:
+            try:
+                rows = self.db.execute(
+                    "SELECT memory_id FROM vec_memories WHERE embedding MATCH ? AND k = ? ORDER BY distance",
+                    [query_bytes, topk],
+                ).fetchall()
+                return [r[0] for r in rows]
+            except sqlite3.Error as e:
+                logger.warning("向量腿候选获取失败: %s", e)
+                return []
+
+    def _search_hybrid(
+        self,
+        query: str,
+        query_vector: List[float],
+        top_k: int,
+        quality_filter: Optional[str],
+        tags_filter: Optional[List[str]],
+        memory_type_filter: Optional[str],
+        hybrid,
+    ) -> List[SearchResult]:
+        """向量腿 + BM25 腿 → RRF 融合 → 取完整行。score 透传 RRF 分。返回结构与现状一致。"""
+        vec_ids = self._vector_candidate_ids(query_vector, HYBRID_VEC_TOPK)
+        bm_ids = hybrid.search_bm25(query, HYBRID_BM25_TOPK)
+        scores = HybridRetriever.rrf_scores([vec_ids, bm_ids], k=HYBRID_RRF_K)
+        if not scores:
+            return []
+        ordered = sorted(scores, key=lambda d: scores[d], reverse=True)
+        cand = ordered[: max(top_k * 3, HYBRID_VEC_TOPK)]
+        placeholders = ",".join("?" * len(cand))
+        sql = (
+            "SELECT id, content, quality_level, tags, confidence, memory_type, source, verify_count, level, "
+            "known_gaps, observations, subclass, form, source_anchor, verify_state FROM memories "
+            f"WHERE id IN ({placeholders}) AND (source IS NULL OR source NOT IN ('rag-bridge','l0.scheduler','l1_router'))"
+        )
+        params: list = list(cand)
+        if quality_filter:
+            quality_order = {"S": ["S"], "A": ["S", "A"], "B": ["S", "A", "B"], "C": ["S", "A", "B", "C"]}
+            allowed = quality_order.get(quality_filter, [quality_filter])
+            sql += f" AND quality_level IN ({','.join('?' * len(allowed))})"
+            params.extend(allowed)
+        if memory_type_filter:
+            sql += " AND memory_type = ?"
+            params.append(memory_type_filter)
+        with self._db_lock:
+            rows = self.db.execute(sql, params).fetchall()
+        rowmap = {r["id"]: r for r in rows}
+        results: List[SearchResult] = []
+        for mid in ordered:  # 按 RRF 分降序
+            if mid not in rowmap:
+                continue
+            row = rowmap[mid]
+            tags = _parse_json_list(row["tags"])
+            if tags_filter and not any(t in tags for t in tags_filter):
+                continue
+            results.append(SearchResult(
+                id=row["id"],
+                content=row["content"],
+                score=round(scores[mid], 6),
+                quality_level=row["quality_level"],
+                tags=tags,
+                metadata={
+                    "confidence": row["confidence"],
+                    "source": row["source"],
+                    "verify_count": row["verify_count"],
+                    "level": row["level"],
+                    "known_gaps": _parse_json_list(row["known_gaps"]),
+                    "observations": _parse_json_list(row["observations"]),
+                    "subclass": row["subclass"] or "",
+                    "form": row["form"] or "",
+                    "source_anchor": row["source_anchor"] or "",
+                    "verify_state": row["verify_state"] or "fresh",
+                },
+            ))
+            if len(results) >= top_k:
+                break
         return results
 
     def _search_numpy(
@@ -1190,6 +1357,12 @@ class VectorMemoryInterface:
                             memory_id,
                             e,
                         )
+                # 混合检索 FTS5 级联删除（FAIL-OPEN：失败仅告警）
+                if self._hybrid_search_on and _HYBRID_AVAILABLE:
+                    try:
+                        HybridRetriever(self.db).delete_document(memory_id)
+                    except Exception as e:  # noqa: BLE001
+                        logger.warning("FTS5 同步删除失败(忽略): %s", e)
                 self.db.commit()
             except Exception:
                 # 事务纪律：异常路径必须回滚，杜绝 RESERVED 锁泄漏
