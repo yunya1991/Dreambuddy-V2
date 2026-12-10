@@ -50,6 +50,12 @@ if [ -d "$CORE_DIR" ]; then
         echo "  rm core-bak/$f"
         rm -f -- "$f"
     done
+    # 手工写前备份 dreambuddy_core.pre-*.db 与 dal-backup dump 重复且不在上方 glob 内
+    # （2026-12-10 实测单份 19.9G 滞留），与 core dump 共用保留策略。
+    ls -1t dreambuddy_core.pre-*.db 2>/dev/null | tail -n +$((KEEP_CORE_DUMPS + 1)) | while read -r f; do
+        echo "  rm core-pre/$f"
+        rm -f -- "$f"
+    done
 fi
 
 # 3) 前端构建备份：只保留最新 N 个 next-* 可回滚构建
