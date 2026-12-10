@@ -604,7 +604,12 @@ def _granger_stats(
         )
     ]
     try:
-        result = grangercausalitytests(data, maxlag=max_lag, verbose=False)
+        import contextlib
+        import io
+
+        # 不同 statsmodels 版本对 verbose 参数支持不一致，统一静默 stdout 后调用
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = grangercausalitytests(data, maxlag=max_lag)
     except Exception:
         return {"status": "error", "reason": "granger_failed"}
     pvalues = {str(lag): _round(result[lag][0]["ssr_ftest"][1], 6) for lag in range(1, max_lag + 1)}
