@@ -1,0 +1,196 @@
+{
+ "baseline_dir": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/23-四层闭环自进化交易架构/reports/20261209_eight_dim_btc_audit",
+ "baseline_found": true,
+ "note": "IC 变化仅作研究记录，不作为口径正确性、上线或新假设依据。",
+ "rows": [
+  {
+   "dimension": "C1",
+   "factor": "etf_total_flow",
+   "pit_unsafe": false,
+   "n_before": 730,
+   "n_after": 1063,
+   "ic_dev_1d_before": 0.0255,
+   "ic_dev_1d_after": 0.0317,
+   "q_dev_1d_before": 0.5609,
+   "q_dev_1d_after": 0.7998
+  },
+  {
+   "dimension": "C1",
+   "factor": "funding_rate",
+   "pit_unsafe": false,
+   "n_before": 730,
+   "n_after": 2501,
+   "ic_dev_1d_before": null,
+   "ic_dev_1d_after": -0.0487,
+   "q_dev_1d_before": null,
+   "q_dev_1d_after": 0.963
+  },
+  {
+   "dimension": "C2",
+   "factor": "fear_greed",
+   "pit_unsafe": false,
+   "n_before": 730,
+   "n_after": 3233,
+   "ic_dev_1d_before": null,
+   "ic_dev_1d_after": 0.0511,
+   "q_dev_1d_before": null,
+   "q_dev_1d_after": 0.7998
+  },
+  {
+   "dimension": "C3",
+   "factor": "active_addresses",
+   "pit_unsafe": false,
+   "n_before": 730,
+   "n_after": 6549,
+   "ic_dev_1d_before": null,
+   "ic_dev_1d_after": 0.0273,
+   "q_dev_1d_before": null,
+   "q_dev_1d_after": 0.7998
+  },
+  {
+   "dimension": "C3",
+   "factor": "tx_count_24h",
+   "pit_unsafe": false,
+   "n_before": 730,
+   "n_after": 6535,
+   "ic_dev_1d_before": null,
+   "ic_dev_1d_after": 0.0558,
+   "q_dev_1d_before": null,
+   "q_dev_1d_after": 0.7998
+  },
+  {
+   "dimension": "C3",
+   "factor": "hashrate",
+   "pit_unsafe": false,
+   "n_before": 730,
+   "n_after": 6549,
+   "ic_dev_1d_before": null,
+   "ic_dev_1d_after": -0.0449,
+   "q_dev_1d_before": null,
+   "q_dev_1d_after": 0.9246
+  },
+  {
+   "dimension": "C4",
+   "factor": "cpi_z_momentum",
+   "pit_unsafe": true,
+   "n_before": 730,
+   "n_after": 29197,
+   "ic_dev_1d_before": 0.0043,
+   "ic_dev_1d_after": null,
+   "q_dev_1d_before": 0.6525,
+   "q_dev_1d_after": null
+  },
+  {
+   "dimension": "C4",
+   "factor": "ppi_z_momentum",
+   "pit_unsafe": true,
+   "n_before": 730,
+   "n_after": 41615,
+   "ic_dev_1d_before": 0.027,
+   "ic_dev_1d_after": null,
+   "q_dev_1d_before": 0.5609,
+   "q_dev_1d_after": null
+  },
+  {
+   "dimension": "C4",
+   "factor": "fed_funds",
+   "pit_unsafe": true,
+   "n_before": 730,
+   "n_after": 26459,
+   "ic_dev_1d_before": 0.0266,
+   "ic_dev_1d_after": null,
+   "q_dev_1d_before": 0.5609,
+   "q_dev_1d_after": null
+  },
+  {
+   "dimension": "C6",
+   "factor": "mvrv",
+   "pit_unsafe": false,
+   "n_before": 730,
+   "n_after": 5001,
+   "ic_dev_1d_before": -0.0123,
+   "ic_dev_1d_after": 0.0059,
+   "q_dev_1d_before": 0.8237,
+   "q_dev_1d_after": 0.8044
+  },
+  {
+   "dimension": "C6",
+   "factor": "nupl",
+   "pit_unsafe": false,
+   "n_before": 730,
+   "n_after": 5001,
+   "ic_dev_1d_before": 0.0056,
+   "ic_dev_1d_after": 0.0059,
+   "q_dev_1d_before": 0.6525,
+   "q_dev_1d_after": 0.8044
+  },
+  {
+   "dimension": "C6",
+   "factor": "puell_multiple",
+   "pit_unsafe": false,
+   "n_before": 730,
+   "n_after": 4637,
+   "ic_dev_1d_before": 0.0021,
+   "ic_dev_1d_after": -0.0056,
+   "q_dev_1d_before": 0.6525,
+   "q_dev_1d_after": 0.8353
+  },
+  {
+   "dimension": "C7",
+   "factor": "stablecoin_total",
+   "pit_unsafe": false,
+   "n_before": 730,
+   "n_after": 1222,
+   "ic_dev_1d_before": 0.0401,
+   "ic_dev_1d_after": -0.0446,
+   "q_dev_1d_before": 0.5046,
+   "q_dev_1d_after": 0.9557
+  },
+  {
+   "dimension": "C8",
+   "factor": "us10y",
+   "pit_unsafe": true,
+   "n_before": 730,
+   "n_after": 23717,
+   "ic_dev_1d_before": 0.0786,
+   "ic_dev_1d_after": null,
+   "q_dev_1d_before": null,
+   "q_dev_1d_after": null
+  },
+  {
+   "dimension": "C8",
+   "factor": "dxy_broad",
+   "pit_unsafe": true,
+   "n_before": 730,
+   "n_after": 7646,
+   "ic_dev_1d_before": -0.0458,
+   "ic_dev_1d_after": null,
+   "q_dev_1d_before": null,
+   "q_dev_1d_after": null
+  },
+  {
+   "dimension": "C8",
+   "factor": "vix",
+   "pit_unsafe": true,
+   "n_before": 730,
+   "n_after": 13490,
+   "ic_dev_1d_before": 0.1713,
+   "ic_dev_1d_after": null,
+   "q_dev_1d_before": null,
+   "q_dev_1d_after": null
+  },
+  {
+   "dimension": "news",
+   "factor": "news_count_24h",
+   "pit_unsafe": false,
+   "n_before": 730,
+   "n_after": 1439,
+   "ic_dev_1d_before": -0.0617,
+   "ic_dev_1d_after": 0.0314,
+   "q_dev_1d_before": null,
+   "q_dev_1d_after": 0.7998
+  }
+ ],
+ "baseline_as_of": 1796743358,
+ "post_as_of": 1796842800
+}
