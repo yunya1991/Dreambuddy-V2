@@ -75,6 +75,8 @@ def _point_payload(p) -> dict:
     return {
         "t": int(p.t),
         "raw": _f(p.raw_value),
+        # 主图技术化序列（transform 后）；未通过价值验证时前端仍以 raw 为主图。
+        "transformed": _f(p.transform_value),
         "anchor": _f(p.anchor_value),
         "abs_dev": _f(p.absolute_deviation),
         "dev": _f(p.deviation),

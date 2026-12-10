@@ -21,6 +21,7 @@ def _point(t: int, raw: float = 1.0, dev: float = 0.0) -> SimpleNamespace:
     return SimpleNamespace(
         t=t,
         raw_value=raw,
+        transform_value=raw,
         anchor_value=raw,
         absolute_deviation=dev,
         deviation=dev,
@@ -153,8 +154,8 @@ def test_payload_series_meta_and_lineage_fields(tmp_path):
     # 血缘字段：前端主副图判定依据
     for key in ("feature_method_id", "feature_role", "leader_asset", "value_validation_status"):
         assert key in factor
-    # 同因子 raw 与副图 dev/pct 同点提供
-    assert {"raw", "dev", "pct"} <= set(factor["series"][0])
+    # 同因子 raw、主图技术化序列与副图 dev/pct 同点提供
+    assert {"raw", "transformed", "dev", "pct"} <= set(factor["series"][0])
 
 
 def test_payload_fixed_snapshot_across_pages(tmp_path):
