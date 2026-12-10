@@ -1,7 +1,28 @@
 # 23-四层闭环自进化交易架构 — 变更日志
 
-> **版本**: v1.53 | **更新日期**: 2026-12-10
+> **版本**: v1.54 | **更新日期**: 2026-12-10
 > **定位**: 模块级变更日志，对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
+
+---
+
+## [v1.54] - 2026-12-10 (八维图表 WP-R3–R5：完整时序分页 / 主副图重构 / 确定性复核)
+
+### 变更
+
+- **门禁解除**：用户裁决「先启动 R3–R5」，解除 PLAN §10「L1–L3 可解释、可复现前不启动」约束；R 系严格串行，逐 WP 独立提交，不改生产评分/`decide()`/训练/promote、不改 `_build_matrix`。
+- **WP-R3 完整时序契约**：`projection.py` 移除 `_series_payload(730)` 静默截断，新增 `before/start/end/limit` 分页与逐因子 `series_meta`（`total_points/returned_points/has_more/next_before`，回显 `as_of/snapshot_id`）；序列按 t 升序去重、NaN→null，新增主图技术化序列 `transformed`；保留 `feature_method_id/feature_role/leader_asset/value_validation_status` 血缘。`visual_overview.py` 与 overview 路由透传分页参数、缓存键含全部分页参数；`limit=None` 供内部审计读取完整序列。
+- **WP-R4 主副图表达**：`DimensionChart` 重构为主图 + dev 副图 + pct 副图，三图共享毫秒时间轴、`syncId` 十字光标与 `Brush` 缩放；仅 `state_validated/forward_validated_historical` 使用技术化序列，其余默认 raw 并按 `value_validation_status` 灰显说明；`raw 叠加` 开关；不同单位跨因子叠加阻断并可切换单位；覆盖/滞后/退化/价值状态徽标；`series_meta.has_more` 驱动「加载更早序列」并在 `EightDimBoard` 内按 t 去重合并、固定 `as_of/snapshot_id`。无真实 OHLC，全部 Line。
+- **WP-R5 确定性复核**：审计脚本改为 23:59:59 UTC EOD 决策日历、前瞻收益从下一价格点起算、`limit=None` 读取完整序列；`pit_unsafe` 因子（cpi/ppi/fed_funds/us10y/dxy/vix）只展示不进入前瞻实证；保留 2026-12-09 基线，新增 post-R4 结果与前后对照。
+
+### 验证
+
+- Python：`tests/feature_layer` 全量通过（含新增 `test_wp_r3_series_pagination.py` 10 项：页边界/乱序去重/NaN 缺口/完整历史可达/固定快照/隔离白名单）；`ruff`/`black` 通过。
+- 前端：`EightDimBoard.test.tsx` 6/6；`tsc --noEmit`、`eslint`、`next build` 通过；`check:boundary` 登记已上线的 `api/visual/pool` 基线后转绿。
+- 审计：BTC 520 决策日、available 17（可实证 11）；dev@1d 正向且 q≤0.10 为 0 个、反向 4 个，按原样公开；报告见 `reports/20261210_eight_dim_btc_audit_post_r4/`。
+
+### 未闭环
+
+- 八维页截图验收包需登录态，未自动完成，已在审计报告列为人工待办；未部署云端。
 
 ---
 
