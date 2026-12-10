@@ -1311,6 +1311,27 @@ class CognitiveLoopEntry:
             verify_state=(verdict.verify_state if verdict else "fresh"),
         )
 
+        # ---------- #1 写入即时矛盾标记（默认关 + FAIL-OPEN）----------
+        # 写入新记忆后自动检测同主题语义冲突并标旧结论 stale（复用现有 verify_state 三态）。
+        # 默认关：COGNITIVE_CONTRADICTION_DETECT=1 或 meta.contradiction_detect=1 开启。
+        try:
+            _cd = os.environ.get("COGNITIVE_CONTRADICTION_DETECT", "").strip().lower()
+            if _cd not in ("1", "true", "on"):
+                _row = self._vm.db.execute(
+                    "SELECT value FROM meta WHERE key='contradiction_detect'"
+                ).fetchone()
+                _cd = str(_row[0]).strip().lower() if _row else ""
+            if _cd in ("1", "true", "on"):
+                from contradiction_detector import ContradictionDetector
+
+                _det = ContradictionDetector(self._vm)
+                _superseded = _det.find_superseded(content, new_id=memory_id)
+                if _superseded:
+                    _det.mark_stale(_superseded)
+        except Exception as _e:
+            logger.debug("写入即时矛盾检测失败（FAIL-OPEN 忽略）: %s", _e)
+        # ---------- END #1 ----------
+
         # Phase1：VOYAGER 评分持久化 + 写入 bayesian 扩展字段（FAIL-OPEN 包裹）
         try:
             scores = _voyager_compute_scores(

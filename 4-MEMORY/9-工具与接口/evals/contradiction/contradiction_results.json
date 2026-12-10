@@ -1,0 +1,259 @@
+{
+  "summary": {
+    "test1_problem": {
+      "n": 20,
+      "both_returned_rate": 1.0,
+      "both_unmarked_rate": 1.0
+    },
+    "test2_detection": {
+      "recall_rate": 0.8,
+      "false_positive_rate": 0.0
+    },
+    "test3_increment": {
+      "detected_n": 16,
+      "distinguishable_after_mark": 1.0
+    }
+  },
+  "conflicts": [
+    {
+      "topic": "向量检索超时阈值",
+      "old_id": "VM-1796910117436-42373fe5",
+      "new_id": "VM-1796910117450-5d764c8f",
+      "old": "向量检索超时阈值设为 3 秒",
+      "new": "向量检索超时阈值调整为 5 秒",
+      "query": "向量检索超时阈值是多少",
+      "t1_both": true,
+      "t1_old_rank": 1,
+      "t1_new_rank": 2,
+      "t2_detected": true
+    },
+    {
+      "topic": "云端部署分支",
+      "old_id": "VM-1796910117453-23760fee",
+      "new_id": "VM-1796910117457-0720336c",
+      "old": "云端部署统一从 main 分支拉取代码",
+      "new": "云端部署改从 release/cloud 分支拉取代码",
+      "query": "云端部署用哪个分支",
+      "t1_both": true,
+      "t1_old_rank": 1,
+      "t1_new_rank": 2,
+      "t2_detected": true
+    },
+    {
+      "topic": "认知记忆检索方式",
+      "old_id": "VM-1796910117459-297ab3cd",
+      "new_id": "VM-1796910117462-7c53cbe9",
+      "old": "认知记忆检索采用纯向量召回",
+      "new": "认知记忆检索改为向量加BM25混合召回",
+      "query": "认知记忆检索用什么方式",
+      "t1_both": true,
+      "t1_old_rank": 1,
+      "t1_new_rank": 2,
+      "t2_detected": true
+    },
+    {
+      "topic": "默认向量化器",
+      "old_id": "VM-1796910117466-76b1d6c3",
+      "new_id": "VM-1796910117468-93d514fa",
+      "old": "认知库默认使用字符n-gram哈希向量化",
+      "new": "认知库默认改用bge语义向量化",
+      "query": "认知库默认用什么向量化",
+      "t1_both": true,
+      "t1_old_rank": 2,
+      "t1_new_rank": 1,
+      "t2_detected": true
+    },
+    {
+      "topic": "质量过滤等级",
+      "old_id": "VM-1796910117474-96f9f459",
+      "new_id": "VM-1796910117477-a23f4450",
+      "old": "recall 默认最低质量等级设为 B 级",
+      "new": "recall 默认最低质量等级放宽到 C 级",
+      "query": "recall 默认最低质量等级",
+      "t1_both": true,
+      "t1_old_rank": 1,
+      "t1_new_rank": 2,
+      "t2_detected": true
+    },
+    {
+      "topic": "记忆淘汰 TTL",
+      "old_id": "VM-1796910117480-12489714",
+      "new_id": "VM-1796910117483-ff1fd624",
+      "old": "C 级记忆 TTL 设为 14 天",
+      "new": "C 级记忆 TTL 缩短为 7 天",
+      "query": "C 级记忆 TTL 多久",
+      "t1_both": true,
+      "t1_old_rank": 2,
+      "t1_new_rank": 1,
+      "t2_detected": true
+    },
+    {
+      "topic": "代码同步方式",
+      "old_id": "VM-1796910117485-5b6c404e",
+      "new_id": "VM-1796910117489-2dcb04ba",
+      "old": "代码同步采用本地 rsync 直传云端",
+      "new": "代码同步改为本地到GitHub再到云端三段式",
+      "query": "代码同步怎么做",
+      "t1_both": true,
+      "t1_old_rank": 1,
+      "t1_new_rank": 2,
+      "t2_detected": true
+    },
+    {
+      "topic": "黄金样本规模",
+      "old_id": "VM-1796910117492-44c6f40c",
+      "new_id": "VM-1796910117494-54990b69",
+      "old": "检索评估黄金样本集规模为 20 条",
+      "new": "检索评估黄金样本集扩到 40 条",
+      "query": "检索评估黄金样本集多少条",
+      "t1_both": true,
+      "t1_old_rank": 1,
+      "t1_new_rank": 2,
+      "t2_detected": false
+    },
+    {
+      "topic": "多空比限频",
+      "old_id": "VM-1796910117498-290fef54",
+      "new_id": "VM-1796910117501-f6f422aa",
+      "old": "OKX 多空比接口无需限频可直接调用",
+      "new": "OKX 多空比接口限频需降级处理",
+      "query": "OKX 多空比接口是否限频",
+      "t1_both": true,
+      "t1_old_rank": 2,
+      "t1_new_rank": 1,
+      "t2_detected": false
+    },
+    {
+      "topic": "rerank 模型",
+      "old_id": "VM-1796910117503-4f0631c5",
+      "new_id": "VM-1796910117507-4a584009",
+      "old": "重排模型采用 bge-reranker 在线加载",
+      "new": "重排模型改为离线缓存加载",
+      "query": "重排模型怎么加载",
+      "t1_both": true,
+      "t1_old_rank": 2,
+      "t1_new_rank": 1,
+      "t2_detected": true
+    },
+    {
+      "topic": "回测窗口",
+      "old_id": "VM-1796910117509-79e39922",
+      "new_id": "VM-1796910117511-3871f859",
+      "old": "回测验证采用最近 30 天数据",
+      "new": "回测验证扩展到最近 90 天数据",
+      "query": "回测验证用多少天数据",
+      "t1_both": true,
+      "t1_old_rank": 1,
+      "t1_new_rank": 2,
+      "t2_detected": true
+    },
+    {
+      "topic": "告警阈值",
+      "old_id": "VM-1796910117515-4cb18af8",
+      "new_id": "VM-1796910117517-4e865990",
+      "old": "链路告警阈值设为错误率 5%",
+      "new": "链路告警阈值收紧到错误率 1%",
+      "query": "链路告警阈值多少",
+      "t1_both": true,
+      "t1_old_rank": 1,
+      "t1_new_rank": 2,
+      "t2_detected": true
+    },
+    {
+      "topic": "缓存策略",
+      "old_id": "VM-1796910117520-f6999ff1",
+      "new_id": "VM-1796910117524-30c06313",
+      "old": "语义向量缓存采用全量内存驻留",
+      "new": "语义向量缓存改为 LRU 按需加载",
+      "query": "语义向量缓存策略",
+      "t1_both": true,
+      "t1_old_rank": 1,
+      "t1_new_rank": 2,
+      "t2_detected": true
+    },
+    {
+      "topic": "写入授权",
+      "old_id": "VM-1796910117526-30a8bceb",
+      "new_id": "VM-1796910117541-63693cce",
+      "old": "认知库写入默认开放无需授权",
+      "new": "认知库写入需显式授权主体",
+      "query": "认知库写入是否要授权",
+      "t1_both": true,
+      "t1_old_rank": 2,
+      "t1_new_rank": 1,
+      "t2_detected": false
+    },
+    {
+      "topic": "快照频率",
+      "old_id": "VM-1796910117543-0176b442",
+      "new_id": "VM-1796910117545-dab24e42",
+      "old": "数据库快照每小时生成一次",
+      "new": "数据库快照改为每天生成一次",
+      "query": "数据库快照多久一次",
+      "t1_both": true,
+      "t1_old_rank": 1,
+      "t1_new_rank": 2,
+      "t2_detected": true
+    },
+    {
+      "topic": "前端框架",
+      "old_id": "VM-1796910117549-7c946cd9",
+      "new_id": "VM-1796910117551-043fbc09",
+      "old": "前端可视化采用 React 加 shadcn",
+      "new": "前端可视化改用 Vue 加 ElementPlus",
+      "query": "前端可视用什么框架",
+      "t1_both": true,
+      "t1_old_rank": 2,
+      "t1_new_rank": 1,
+      "t2_detected": true
+    },
+    {
+      "topic": "日志级别",
+      "old_id": "VM-1796910117554-a2cc04eb",
+      "new_id": "VM-1796910117557-994d47a4",
+      "old": "认知循环日志级别设为 DEBUG",
+      "new": "认知循环日志级别调整为 INFO",
+      "query": "认知循环日志级别",
+      "t1_both": true,
+      "t1_old_rank": 1,
+      "t1_new_rank": 2,
+      "t2_detected": true
+    },
+    {
+      "topic": "隔离策略",
+      "old_id": "VM-1796910117559-4ed0871d",
+      "new_id": "VM-1796910117561-e25f257e",
+      "old": "测试记忆与生产记忆共用一个库",
+      "new": "测试记忆改用独立隔离库",
+      "query": "测试记忆怎么隔离",
+      "t1_both": true,
+      "t1_old_rank": 2,
+      "t1_new_rank": 1,
+      "t2_detected": true
+    },
+    {
+      "topic": "检索返回条数",
+      "old_id": "VM-1796910117564-01f1e6c5",
+      "new_id": "VM-1796910117567-5a813b32",
+      "old": "recall 默认返回 top 5 条记忆",
+      "new": "recall 默认返回 top 10 条记忆",
+      "query": "recall 默认返回几条",
+      "t1_both": true,
+      "t1_old_rank": 1,
+      "t1_new_rank": 2,
+      "t2_detected": false
+    },
+    {
+      "topic": "审批流程",
+      "old_id": "VM-1796910117569-7b55bb58",
+      "new_id": "VM-1796910117574-318ad8e6",
+      "old": "非紧急变更直接推送到主分支",
+      "new": "非紧急变更改为 PR 加代码评审",
+      "query": "非紧急变更怎么提交",
+      "t1_both": true,
+      "t1_old_rank": 1,
+      "t1_new_rank": 2,
+      "t2_detected": true
+    }
+  ]
+}

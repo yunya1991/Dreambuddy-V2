@@ -462,4 +462,32 @@ def hybrid_search(self, query: str, cfg: HybridSearchConfig, filters=None) -> Li
 - **上线记录（2026-12-10）**：本地 + 云端均已启用 `meta.hybrid_search=1` 并生效。本地重启 cognitive MCP 后 recall 返回 RRF 分（top1 VM-1791716950835、score 0.016，与云端一致）；云端 cognitive-daemon 重启后混合检索生效（gold q06 top1 命中 expect VM-1791972992580）。两端写前均备份（本地 42MB / 云端 36MB，均为 `cognitive_memory_pre_hybrid_20261210.db`）。代码经三段式同步：本地 commit `fd108dfe43` → push GitHub main → 云端 `git pull --ff-only`。
 - **回滚**：`UPDATE meta SET value='0' WHERE key='hybrid_search'`（或删 `memories_fts` 表）即回退纯向量，行为完全不变。
 
+## 12.7 P1 写入即时矛盾标记落地（2026-12-10）
+
+按价值增量维度「调研→测试→验证增量→落地→部署」推进。
+
+### 调研结论（现状）
+- 4 套现有机制各司其职：`supersedes`（显式）/ `verify_state` 三态 / `memory_drift_detector`（锚点失效）/ `drift_detector`（数值漂移）；`dreaming._detect_stale_contradictory` 为事后扫描。
+- recall 对 superseded/stale **只标注 `temporal_status`，不过滤不降权**（`filter_recall_results` 注释「不删除只标记」）。
+- `SearchResult.verify_state` 在 **metadata**（非顶层属性）。
+
+### 价值增量验证（evals/contradiction/contradiction_results.json）
+| 测试 | 指标 | 结果 | 结论 |
+|---|---|---|---|
+| 问题存在性 | 矛盾结论同时返回率 / 旧结论未标记率 | 100% / 100% | 问题真实且严重 |
+| 自动检测可行性 | 真实冲突检出率 / 非冲突误报率 | 80% / 0% | 方案可行、几乎不误伤 |
+| 增量量化 | 标记后旧结论可分辨为 stale | 100% | 增量真实 |
+
+净效果：约 80% 矛盾场景可自动标记并让 recall 可分辨（80% 检出 × 100% 可分辨），0% 误报；剩余 20% 隐式冲突为已知局限。
+
+### 落地实现（TDD：RED 7 失败 → GREEN 7 过 → 28 无回归）
+- 新增 `contradiction_detector.py`：`has_change_signal`（变更/否定信号词）+ `ContradictionDetector.find_superseded`（语义相似 ≥0.55 + 变更信号）+ `mark_stale`（复用现有 `verify_state='stale'`）。FAIL-OPEN：检测/标记失败不阻断。
+- `cognitive_loop_entry.record` 接入：`_vm.add` 写入后自动检测标 stale，**默认关**（`COGNITIVE_CONTRADICTION_DETECT=1` 或 `meta.contradiction_detect=1`）+ FAIL-OPEN，不改现有写入逻辑。
+- 端到端验证：开开关后 record 矛盾结论，旧结论自动标 stale、新结论 fresh（PASS）。
+
+### 已知局限与后续
+- 隐式冲突（无变更信号词）检出受限（约 20%），后续可 NLI/LLM 增强。
+- 标记仅标注 `verify_state`，recall 仍返回（带标记）供 agent 分辨新旧，**不过滤**以保留决策演变追溯（双时序图设计意图）。
+- 生产开启建议：先 `meta.contradiction_detect` 灰度观察误标，再考虑默认开。
+
 
