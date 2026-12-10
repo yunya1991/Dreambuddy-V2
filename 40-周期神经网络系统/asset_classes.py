@@ -95,6 +95,7 @@ ASSET_CLASSES: dict[str, dict] = {
         "inst_id": "XAU-USDT-SWAP",
         "g1_anchor": True,
         "session": "continuous_24h",
+        # OKX 贵金属永续全量（金/银/铂/钯），已无更多同类合约可扩。
         "members": ["XAU", "XAG", "XPT", "XPD"],
     },
     "industrial_metal": {
@@ -116,21 +117,40 @@ ASSET_CLASSES: dict[str, dict] = {
         "inst_id": "US500-USDT-SWAP",
         "g1_anchor": True,
         "session": "continuous_24h",
-        "members": ["US500", "US100", "SPX"],
+        # 仅 US500/US100 有 OKX 指数永续；原 SPX 在 OKX 实为 meme 币 SPX6900，
+        # 并非标普500，故移除以免误回填污染指数类。
+        "members": ["US500", "US100"],
     },
     "us_etf": {
         "leader": "SPY",
         "inst_id": "SPY-USDT-SWAP",
         "g1_anchor": False,
         "session": "continuous_24h",
-        "members": ["SPY", "QQQ", "IWM", "SMH", "XLE", "XLV", "XBI", "URNM", "TLT"],
+        # 2026-12-10 扩容：+SOXX（半导体）/XLF（金融）/DRAM（存储）/SHLD（国防）/IBIT（比特币ETF）。
+        "members": [
+            "SPY",
+            "QQQ",
+            "IWM",
+            "SMH",
+            "XLE",
+            "XLV",
+            "XBI",
+            "URNM",
+            "TLT",
+            "SOXX",
+            "XLF",
+            "DRAM",
+            "SHLD",
+            "IBIT",
+        ],
     },
     "apac_index": {
         "leader": "JP225",
         "inst_id": "JP225-USDT-SWAP",
         "g1_anchor": True,
         "session": "continuous_24h",
-        "members": ["JP225", "KR200"],
+        # 2026-12-10 扩容：+EWJ/EWY/EWT/EIDO（日/韩/台/印尼国家 ETF 代理）。
+        "members": ["JP225", "KR200", "EWJ", "EWY", "EWT", "EIDO"],
     },
     "us_stock": {
         "leader": "NVDA",
@@ -175,7 +195,42 @@ ASSET_CLASSES: dict[str, dict] = {
         "inst_id": None,
         "g1_anchor": False,
         "session": "cash_market",
-        "members": ["CSI300", "STAR50", "CHINEXT", "000300.SS", "000688.SS", "399006.SZ"],
+        # 2026-12-10 扩容：+10 个中国科技/互联网龙头（OKX 代币化股票永续）。
+        # 这些成员有 OKX 合约，故用 member_sessions 覆盖为 continuous_24h；
+        # A 股指数成员仍走 cash_market（无数据，诚实标注 no_source）。
+        "members": [
+            "CSI300",
+            "STAR50",
+            "CHINEXT",
+            "000300.SS",
+            "000688.SS",
+            "399006.SZ",
+            "TENCENT",
+            "MEITUAN",
+            "XIAOMI",
+            "KUAISHOU",
+            "POPMART",
+            "PDD",
+            "BIDU",
+            "BILI",
+            "JD",
+            "LI",
+        ],
+        "member_sessions": dict.fromkeys(
+            (
+                "TENCENT",
+                "MEITUAN",
+                "XIAOMI",
+                "KUAISHOU",
+                "POPMART",
+                "PDD",
+                "BIDU",
+                "BILI",
+                "JD",
+                "LI",
+            ),
+            "continuous_24h",
+        ),
     },
     "fx": {
         "leader": "DXY",
@@ -246,12 +301,22 @@ def class_of(symbol: str) -> str | None:
     return SYMBOL_CLASS.get(normalize_symbol(symbol))
 
 
+def session_of(symbol: str, class_id: str | None = None) -> str | None:
+    """标的的会话类型；支持成员级覆盖（如 cn_equity 里的 OKX 代币化股票）。"""
+    sym = normalize_symbol(symbol)
+    cls = class_id or SYMBOL_CLASS.get(sym)
+    if cls is None:
+        return None
+    cfg = ASSET_CLASSES.get(cls) or {}
+    return (cfg.get("member_sessions") or {}).get(sym) or cfg.get("session")
+
+
 def inst_id(symbol: str) -> str | None:
     """标的的 OKX 永续 instId；不可直交易（外汇等）返回 None。"""
     sym = normalize_symbol(symbol)
     cls = SYMBOL_CLASS.get(sym)
     if cls is None:
         return None
-    if ASSET_CLASSES[cls].get("session") in {"macro_series_only", "cash_market"}:
+    if session_of(sym, cls) in {"macro_series_only", "cash_market"}:
         return None
     return f"{sym}-USDT-SWAP"

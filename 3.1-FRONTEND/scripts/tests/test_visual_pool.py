@@ -206,7 +206,11 @@ class VisualPoolContractTest(unittest.TestCase):
             payload = visual_pool.build_payload(str(db), str(registry))
             cn = next(cls for cls in payload["classes"] if cls["id"] == "cn_equity")
             self.assertTrue(cn["members"])
-            self.assertTrue(all(row["status"] == "no_source" for row in cn["members"]))
+            cash = {"CSI300", "STAR50", "CHINEXT", "000300.SS", "000688.SS", "399006.SZ"}
+            # A 股指数 = cash_market（no_source）；OKX 代币化中国科技 = 0 行（missing）
+            for row in cn["members"]:
+                expected = "no_source" if row["symbol"] in cash else "missing"
+                self.assertEqual(row["status"], expected, row["symbol"])
 
 
 if __name__ == "__main__":

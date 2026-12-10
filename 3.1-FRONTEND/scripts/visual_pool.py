@@ -888,6 +888,7 @@ def build_payload(
         pool_only: Dict[str, list] = {}
         for class_id, cfg in (ASSET_CLASSES or {}).items():
             session = str(cfg.get("session") or "")
+            member_sessions = cfg.get("member_sessions") or {}
             members = list(cfg.get("members") or [])
             leader = str(cfg.get("leader") or "")
             if leader and leader not in members:
@@ -895,8 +896,9 @@ def build_payload(
             rows = []
             for symbol in members:
                 role = "leader" if symbol == leader else "member"
+                member_session = str(member_sessions.get(symbol) or session)
                 rows.append(
-                    _member(symbol, role, class_id, session, registry, conn, min_days, cache)
+                    _member(symbol, role, class_id, member_session, registry, conn, min_days, cache)
                 )
             # 交易池里不属于 40 域该类成员名单的标的，归入其 category 对应大类（诚实标注 pool_only）
             for symbol, token in registry.items():

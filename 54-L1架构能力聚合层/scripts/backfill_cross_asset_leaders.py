@@ -78,6 +78,33 @@ TARGETS = (
     {"symbol": "NG", "venue": "fred", "inst": "DHHNGSP", "storage": "series"},
     # ── apac_index（G1 锚 JP225 用 FRED 日经225 指数代理）──
     {"symbol": "JP225", "venue": "fred", "inst": "NIKKEI225", "storage": "series"},
+    # ── 2026-12-10 资产池扩容 ──
+    # 贵金属：OKX 铂/钯（补齐 precious_metal 全量 4 个）
+    {"symbol": "XPT", "venue": "okx", "inst": "XPT-USDT-SWAP"},
+    {"symbol": "XPD", "venue": "okx", "inst": "XPD-USDT-SWAP"},
+    # 亚太指数代理：日/韩/台/印尼国家 ETF（Nasdaq 长历史）
+    {"symbol": "EWJ", "venue": "nasdaq", "inst": "EWJ", "assetclass": "etf"},
+    {"symbol": "EWY", "venue": "nasdaq", "inst": "EWY", "assetclass": "etf"},
+    {"symbol": "EWT", "venue": "nasdaq", "inst": "EWT", "assetclass": "etf"},
+    {"symbol": "EIDO", "venue": "nasdaq", "inst": "EIDO", "assetclass": "etf"},
+    # 美股 ETF 扩容
+    {"symbol": "SOXX", "venue": "nasdaq", "inst": "SOXX", "assetclass": "etf"},
+    {"symbol": "XLF", "venue": "nasdaq", "inst": "XLF", "assetclass": "etf"},
+    {"symbol": "DRAM", "venue": "nasdaq", "inst": "DRAM", "assetclass": "etf"},
+    {"symbol": "SHLD", "venue": "nasdaq", "inst": "SHLD", "assetclass": "etf"},
+    {"symbol": "IBIT", "venue": "nasdaq", "inst": "IBIT", "assetclass": "etf"},
+    # 中国科技/互联网：美股 ADR 走 Nasdaq 长历史
+    {"symbol": "PDD", "venue": "nasdaq", "inst": "PDD", "assetclass": "stocks"},
+    {"symbol": "BIDU", "venue": "nasdaq", "inst": "BIDU", "assetclass": "stocks"},
+    {"symbol": "BILI", "venue": "nasdaq", "inst": "BILI", "assetclass": "stocks"},
+    {"symbol": "JD", "venue": "nasdaq", "inst": "JD", "assetclass": "stocks"},
+    {"symbol": "LI", "venue": "nasdaq", "inst": "LI", "assetclass": "stocks"},
+    # 中国科技：仅 OKX 代币化永续（无美股 ADR）
+    {"symbol": "TENCENT", "venue": "okx", "inst": "TENCENT-USDT-SWAP"},
+    {"symbol": "MEITUAN", "venue": "okx", "inst": "MEITUAN-USDT-SWAP"},
+    {"symbol": "XIAOMI", "venue": "okx", "inst": "XIAOMI-USDT-SWAP"},
+    {"symbol": "KUAISHOU", "venue": "okx", "inst": "KUAISHOU-USDT-SWAP"},
+    {"symbol": "POPMART", "venue": "okx", "inst": "POPMART-USDT-SWAP"},
 )
 
 

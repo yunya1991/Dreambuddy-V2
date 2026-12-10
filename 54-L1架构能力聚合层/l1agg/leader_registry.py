@@ -283,6 +283,50 @@ BINDINGS: Dict[str, Binding] = {
     ),
 }
 
+# ── 2026-12-10 资产池扩容：新成员序列绑定（分类仍以 40 为 SSoT）──────────
+# OKX 代币化标的（贵金属 / 中国科技）标 tokenized+proxy；美股/ETF 走 Nasdaq 长历史。
+_OKX_NEW: Dict[str, Tuple[str, str]] = {
+    "XPT": ("precious_metal", "铂金"),
+    "XPD": ("precious_metal", "钯金"),
+    "TENCENT": ("cn_equity", "腾讯"),
+    "MEITUAN": ("cn_equity", "美团"),
+    "XIAOMI": ("cn_equity", "小米"),
+    "KUAISHOU": ("cn_equity", "快手"),
+    "POPMART": ("cn_equity", "泡泡玛特"),
+}
+_NASDAQ_NEW: Dict[str, Tuple[str, str]] = {
+    "EWJ": ("apac_index", "日本 ETF"),
+    "EWY": ("apac_index", "韩国 ETF"),
+    "EWT": ("apac_index", "台湾 ETF"),
+    "EIDO": ("apac_index", "印尼 ETF"),
+    "SOXX": ("us_etf", "半导体 ETF"),
+    "XLF": ("us_etf", "金融 ETF"),
+    "DRAM": ("us_etf", "存储 ETF"),
+    "SHLD": ("us_etf", "国防 ETF"),
+    "IBIT": ("us_etf", "比特币 ETF"),
+    "PDD": ("cn_equity", "拼多多"),
+    "BIDU": ("cn_equity", "百度"),
+    "BILI": ("cn_equity", "哔哩哔哩"),
+    "JD": ("cn_equity", "京东"),
+    "LI": ("cn_equity", "理想汽车"),
+}
+for _sym, (_cls, _label) in _OKX_NEW.items():
+    BINDINGS.setdefault(
+        _sym,
+        _b(
+            _sym,
+            _cls,
+            _label,
+            _sym,
+            "close_usd",
+            proxy=True,
+            tokenized=True,
+            note="OKX 代币化永续，短历史",
+        ),
+    )
+for _sym, (_cls, _label) in _NASDAQ_NEW.items():
+    BINDINGS.setdefault(_sym, _b(_sym, _cls, _label, _sym, "close_usd", note="Nasdaq 日线"))
+
 
 # ── 诚实缺失登记：40 层有该类/该龙头，但 DAL 无足够历史序列 ──────────────
 UNBOUND: Dict[str, str] = {
