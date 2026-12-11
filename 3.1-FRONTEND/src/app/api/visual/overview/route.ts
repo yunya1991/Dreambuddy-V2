@@ -127,30 +127,43 @@ export async function GET(request: NextRequest) {
   // 八维分页：后续页须回传首次 as_of/snapshot_id，保证固定快照。
   const page = parseEightPage(request);
   const cacheKey = `${symbols.join(',')}|h${history}|r${research ? 1 : 0}|${pageCacheKey(page)}`;
+
+  const enqueue = (): Promise<any> => {
+    const existing = inFlight.get(cacheKey);
+    if (existing) return existing;
+    const pending = runOverview(symbols, history, research, page)
+      .then((data) => {
+        if (data?.ok) {
+          cache.set(cacheKey, { at: Date.now(), data });
+          void saveDiskCache(cacheKey, data);
+        }
+        return data;
+      })
+      .finally(() => {
+        if (inFlight.get(cacheKey) === pending) inFlight.delete(cacheKey);
+      });
+    inFlight.set(cacheKey, pending);
+    return pending;
+  };
+
   const hit = cache.get(cacheKey);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
     return NextResponse.json(hit.data);
   }
 
-  let pending = inFlight.get(cacheKey);
-  if (!pending) {
-    pending = runOverview(symbols, history, research, page);
-    inFlight.set(cacheKey, pending);
+  // SWR：有上一份成功快照就立即返回（stale），后台刷新；避免外部行情源抖动时整页空白/长等待。
+  const disk = hit ? null : await loadDiskCache(cacheKey);
+  const fallback = hit?.data ?? (disk?.ok ? disk : null);
+  if (fallback?.ok) {
+    cache.set(cacheKey, { at: hit?.at ?? 0, data: fallback });
+    void enqueue().catch(() => undefined);
+    return NextResponse.json({ ...fallback, stale: true });
   }
 
   try {
-    const data = await pending;
-    if (data?.ok) {
-      cache.set(cacheKey, { at: Date.now(), data });
-      void saveDiskCache(cacheKey, data);
-    }
-    return NextResponse.json(data);
+    return NextResponse.json(await enqueue());
   } catch (err: any) {
-    // FAIL-OPEN：优先回放上一份成功快照（标注 stale），避免外部行情源抖动导致整页空白。
-    const fallback = cache.get(cacheKey)?.data ?? (await loadDiskCache(cacheKey));
-    if (fallback?.ok) {
-      return NextResponse.json({ ...fallback, stale: true, degraded: true });
-    }
+    // FAIL-OPEN：无缓存时显式降级，不伪造图
     return NextResponse.json(
       {
         ok: false,
@@ -161,7 +174,5 @@ export async function GET(request: NextRequest) {
       },
       { status: 503 },
     );
-  } finally {
-    if (inFlight.get(cacheKey) === pending) inFlight.delete(cacheKey);
   }
 }

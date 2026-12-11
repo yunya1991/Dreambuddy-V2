@@ -22,6 +22,16 @@ jest.mock('next/server', () => ({
 const ENV_KEYS = ['COGNITIVE_PYTHON', 'PYTHON'] as const;
 const originalEnv = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
 
+// last-good 磁盘缓存是跨进程状态：每个用例前清空，避免上一条成功响应污染下一次 503 断言。
+beforeEach(async () => {
+  const fs = require('fs/promises');
+  const path = require('path');
+  await fs.rm(path.join(process.cwd(), '.cache', 'visual-overview'), {
+    recursive: true,
+    force: true,
+  });
+});
+
 async function runOverview(env: Partial<Record<(typeof ENV_KEYS)[number], string>>) {
   for (const key of ENV_KEYS) delete process.env[key];
   Object.assign(process.env, env);
@@ -79,6 +89,10 @@ describe('GET /api/visual/overview 请求合并', () => {
     const { GET } = require('./route') as typeof import('./route');
 
     const pending = Promise.all([GET(request()), GET(request())]);
+    // GET 会先检查磁盘 last-good 缓存（异步），等子进程真正发起后再放行。
+    while (resolvers.length === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
     resolvers.forEach((resolve) => resolve({ stdout: '{"ok":true,"visuals":[],"recommended":[]}' }));
     await pending;
 
