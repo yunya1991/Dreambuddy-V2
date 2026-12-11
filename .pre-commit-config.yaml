@@ -39,7 +39,39 @@ repos:
         pass_filenames: true
         require_serial: true
 
+      # === 61 工程护栏域：写代码即拦截（与 CI l0-contracts.yml 同口径 ratchet）===
+      # 只校验暂存文件：新文件/超白名单即 exit 1 阻断 commit；存量白名单内放行。
+      # 确属存量需收编：cd 61-工程护栏工程 && python3 rules/no_sys_path_insert.py --write-whitelist
+      - id: g61-sys-path
+        name: "61/B-003 no new sys.path.insert (staged, ratchet)"
+        entry: python3 "61-工程护栏工程/rules/no_sys_path_insert.py" --ratchet
+        language: system
+        types: [python]
+        pass_filenames: true
+        require_serial: true
+
+      - id: g61-cross-domain
+        name: "61/B-001 no cross-domain scripts/_internal import (staged, ratchet)"
+        entry: python3 "61-工程护栏工程/boundary/checkers/check_cross_domain_scripts.py" --ratchet
+        language: system
+        types: [python]
+        pass_filenames: true
+        require_serial: true
+
       # === 以下为手动触发（stages: manual），不参与 commit ===
+      - id: g61-self-check
+        name: "61 guardrail self-check (rules+tests+metrics)"
+        entry: bash -c 'cd "61-工程护栏工程" && make check'
+        language: system
+        pass_filenames: false
+        stages: [manual]
+
+      - id: g61-ratchet-all
+        name: "61 ratchet 全仓三闸（C10 / B-003 / B-001）"
+        entry: bash -c 'python3 scripts/check_db_direct_imports.py --ratchet && python3 "61-工程护栏工程/rules/no_sys_path_insert.py" --ratchet && python3 "61-工程护栏工程/boundary/checkers/check_cross_domain_scripts.py" --ratchet'
+        language: system
+        pass_filenames: false
+        stages: [manual]
       - id: pytest-quick
         name: pytest (quick)
         entry: python3 -m pytest -x -q -m "not slow and not integration and not e2e and not stress"

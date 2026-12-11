@@ -1,0 +1,47 @@
+# 61 ratchet · 地板基线（只升不降）
+# floor = 当前允许的最大值/最小值；超过 floor 即失败。
+# location = 基线数据的真实存储位置（61 只登记指针，不持有数据）。
+# decrease_action = 基线下降（变好）后该做什么。
+baselines:
+  eslint_errors:
+    metric: ESLint error 数
+    floor: 583
+    location: 3.1-FRONTEND/eslint-baseline.json
+    decrease_action: 下调 baseline 的 errors 值
+    rule: GR-L1-002
+  db_direct_whitelist_lines:
+    metric: DB 直连白名单行数
+    floor: 288
+    location: 0-系统文档管理/db_direct_whitelist.tsv
+    decrease_action: 收编直连后删除对应白名单行
+    rule: GR-L0-001
+  mypy_errors_dreamos_core:
+    metric: mypy error 数（dreamos shared + core/sense）
+    floor: 0
+    location: .github/workflows/ci.yml mypy job
+    decrease_action: 不得回升；新增 error 即 CI 失败
+    rule: GR-L1-001
+  root_pytest_collect_errors:
+    metric: 根 pytest --collect-only 错误数
+    floor: 0
+    location: 根 pyproject.toml + conftest.py
+    decrease_action: 不得回升
+    rule: GR-L2-001
+  dreamos_arch_tests:
+    metric: DreamOS 架构测试通过率
+    floor: 1.0
+    location: 1-ARCHITECTURE/dreamos-tests
+    decrease_action: 不得回红
+    rule: GR-L2-007
+  sys_path_insert_whitelist_lines:
+    metric: sys.path.insert 白名单登记行数（B-003）
+    floor: 2220
+    location: 61-工程护栏工程/rules/sys_path_whitelist.tsv
+    decrease_action: 包化/收编后删除对应白名单行（--write-whitelist 刷新）
+    rule: GR-L0-002
+  cross_domain_import_whitelist_lines:
+    metric: 跨域 scripts/_internal import 白名单登记行数（B-001）
+    floor: 36
+    location: 61-工程护栏工程/boundary/checkers/cross_domain_whitelist.tsv
+    decrease_action: 收编（改走契约层）后删除对应白名单行（--write-whitelist 刷新）
+    rule: GR-L0-003

@@ -1,0 +1,47 @@
+# 61-工程护栏工程 · 域声明（domain manifest）
+# 定位：五层工程护栏体系（L0 代码库 / L1 静态分析 / L2 验证 / L3 Prose / L4 Review）
+# 的可执行落地模块。横切于所有业务域，管"代码如何被生产出来才可信"。
+# 治理 SSoT（为什么/做什么）在 1-ARCHITECTURE/ENGINEERING_GUARDRAIL_SYSTEM.md；
+# 本域只放可执行资产、运营台账与度量，不重复定义治理口径。
+domain_id: 61-工程护栏工程
+name: 工程护栏 · 五层信任金字塔落地
+layer: cross
+primary_chain: cross
+secondary_chains: [trade, product, training]
+owner: architecture
+maturity: beta
+positioning: >
+  收拢散落在 scripts/、.github/、pyproject.toml、各域的护栏可执行资产，
+  提供自定义 lint 规则、模块边界契约、ratchet 基线、验收门禁登记与进化度量的
+  单一归属地；让后续每条工程规则的开发都有标准入口，不再散落。
+entrypoints:
+  make: Makefile              # 统一入口：make check / make metrics / make ratchet
+  registry: GUARDRAIL_REGISTRY.md   # 规则运营台账（prose→机器 迁移清单）
+  index: INDEX.md             # 全量护栏资产索引（现居位置→61 归属→迁移优先级）
+contracts:
+  - id: BOUNDARY_CONTRACTS
+    owner: 61-工程护栏工程
+    entry: boundary/boundaries.yaml
+    rule: 模块边界规则机器可读声明（B-001~B-004），每条指向真实检查器；存量豁免只减不增，新增即失败（import-linter 因顶层中文目录名非合法包名暂不适用，P1 包化后再评估）
+  - id: RATCHET_BASELINES
+    owner: 61-工程护栏工程
+    entry: ratchet/baselines.yaml
+    rule: 违规数 / 覆盖率 / 类型错误 设地板，只升不降（ratchet 原则）
+  - id: CUSTOM_LINT_RULES
+    owner: 61-工程护栏工程
+    entry: rules/
+    rule: 从 CLAUDE.md 高频 prose 提炼的 AST 规则，每条带单测
+  - id: ACCEPTANCE_CHECKLIST
+    owner: 61-工程护栏工程
+    entry: acceptance/checklist.md
+    rule: 五维验收清单入口；执行方为 dream-acceptance-verify SKILL，本域登记
+  - id: GUARDRAIL_METRICS
+    owner: 61-工程护栏工程
+    entry: metrics/collect.py
+    rule: 体系进化指标采集（prose↓ / machine↑ / CI 拦截 / ratchet 地板）
+boundaries:
+  - 业务域不得 import 本域实现（61 是治理工具，通过 CI/pre-commit/make 调用，非运行时依赖）
+  - 不持有 .github/workflows/*.yml（GitHub 惯例位置，本域仅登记指针）
+  - 不持有 pyproject.toml（工具配置单一入口在根，本域仅登记基线）
+  - 不重复定义 45 评测口径（L2b 终审以 45 SPEC 为准，本域只接入与登记）
+  - 不持有业务逻辑：只做静态检查、边界校验、度量采集

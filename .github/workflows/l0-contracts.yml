@@ -59,6 +59,12 @@ jobs:
       - name: C10 direct-connection gate (ratchet, blocking)
         run: |
           python scripts/check_db_direct_imports.py --ratchet
+      - name: B-003 sys.path.insert gate (ratchet, blocking; 61 域原生规则)
+        run: |
+          python "61-工程护栏工程/rules/no_sys_path_insert.py" --ratchet
+      - name: B-001 cross-domain scripts/_internal import gate (ratchet, blocking; 61 域原生规则)
+        run: |
+          python "61-工程护栏工程/boundary/checkers/check_cross_domain_scripts.py" --ratchet
       - name: Run L0 contract tests
         run: |
           python -m pytest '44-三端协作架构系统/shared/tests/' -v --tb=short

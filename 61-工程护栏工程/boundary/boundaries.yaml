@@ -1,0 +1,29 @@
+# 61 boundary · 模块边界规则声明
+# 机器可读，供 boundary/checkers/（P1 落地）消费。
+# 每条规则：id / 描述 / 检查器 / 状态。状态 draft=规则已声明但检查器未接入 CI。
+rules:
+  - id: B-001
+    description: 业务域不得 import 其他域的 scripts/ 或 *_internal 模块
+    checker: 61/boundary/checkers/check_cross_domain_scripts.py  # 已建：文件系统解析归属，本域优先防误报
+    whitelist: 61/boundary/checkers/cross_domain_whitelist.tsv  # 存量基线 36 行（43 处），ratchet 只减不增
+    ci: .github/workflows/l0-contracts.yml  # ratchet step，blocking
+    status: active
+    severity: blocking
+  - id: B-002
+    description: 59 通用组件不得反向依赖主系统
+    checker: 59-通用组件管理/tools/check_boundaries.py  # 域内自治，61 只登记
+    status: active
+    severity: blocking
+  - id: B-003
+    description: 禁止新增 sys.path.insert（sys.path 操作必须登记豁免）
+    checker: 61/rules/no_sys_path_insert.py  # 61 原生 AST 规则
+    whitelist: 61/rules/sys_path_whitelist.tsv  # 存量基线 2220 行，ratchet 只减不增
+    ci: .github/workflows/l0-contracts.yml  # ratchet step，blocking
+    status: active
+    severity: blocking
+    noqa_tag: guard-sys-path
+  - id: B-004
+    description: 3.1-FRONTEND 不得直连 DB（前端路由边界）
+    checker: 3.1-FRONTEND check:boundary  # 域内自治
+    status: active
+    severity: blocking
