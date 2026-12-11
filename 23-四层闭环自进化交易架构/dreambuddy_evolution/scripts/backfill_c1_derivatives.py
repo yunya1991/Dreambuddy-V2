@@ -85,6 +85,15 @@ def day_start(ts: int) -> int:
     return (int(ts) // DAY_SEC) * DAY_SEC
 
 
+def okx_ts_to_seconds(raw) -> int | None:
+    """OKX rubik 时间戳归一化为 unix 秒（接口返回毫秒，手工传参可能是秒）。"""
+    try:
+        ts = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return ts // 1000 if ts > 10_000_000_000 else ts
+
+
 def fetch_daily_series(
     endpoint: str,
     value_index: int,
@@ -106,10 +115,12 @@ def fetch_daily_series(
     for row in body.get("data") or []:
         if not isinstance(row, list) or len(row) <= value_index:
             continue
+        ts = okx_ts_to_seconds(row[0])
         try:
-            ts = int(row[0])
             value = float(row[value_index])
         except (TypeError, ValueError):
+            continue
+        if ts is None:
             continue
         series[day_start(ts)] = value
     return series

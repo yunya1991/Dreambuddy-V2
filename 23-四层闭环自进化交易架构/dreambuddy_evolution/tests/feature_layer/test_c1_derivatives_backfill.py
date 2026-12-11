@@ -28,6 +28,8 @@ from dreambuddy_evolution.feature_layer import registry as R
 from dreambuddy_evolution.scripts.backfill_c1_derivatives import (
     TARGETS,
     existing_day_starts,
+    fetch_daily_series,
+    okx_ts_to_seconds,
     plan_missing_days,
     run,
 )
@@ -103,6 +105,36 @@ def test_targets_cover_c1_panel_and_auxiliary_keys():
     # OKX 单交易所 OI 与 panewslab 全市场 OI 量级不同，严禁写入面板因子键。
     assert ("derivatives_spot", "fut_open_interest_usd") not in keys
     assert R.get("C1_long_short_ratio_raw_ema20") is not None
+
+
+def test_okx_millisecond_timestamps_are_normalized_to_seconds():
+    # OKX rubik 返回毫秒；未归一化会把规划日推到 1000 倍未来、与库里秒级时间戳完全不重叠。
+    assert okx_ts_to_seconds("1796918400000") == 1796918400
+    assert okx_ts_to_seconds(1796918400000) == 1796918400
+    assert okx_ts_to_seconds("1796918400") == 1796918400
+    assert okx_ts_to_seconds("oops") is None
+
+
+class _FakeResp:
+    def raise_for_status(self) -> None:
+        return None
+
+    def json(self) -> dict:
+        return {
+            "code": "0",
+            "data": [["1796918400000", "1.96"], ["1796832000000", "1.95"]],
+        }
+
+
+class _FakeSession:
+    def get(self, *args, **kwargs) -> _FakeResp:
+        return _FakeResp()
+
+
+def test_fetch_daily_series_normalizes_ms_and_extracts_value():
+    # OKX rubik 日频时间戳为交易所时区（16:00Z），统一落到其所在 UTC 日 00:00Z。
+    out = fetch_daily_series("long-short-account-ratio", 1, session=_FakeSession())
+    assert out == {1796860800: 1.96, 1796774400: 1.95}
 
 
 def test_plan_missing_days_only_returns_unobserved_days():
