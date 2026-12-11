@@ -1,7 +1,32 @@
 # 23-四层闭环自进化交易架构 — 变更日志
 
-> **版本**: v1.54 | **更新日期**: 2026-12-10
+> **版本**: v1.55 | **更新日期**: 2026-12-11
 > **定位**: 模块级变更日志，对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
+
+---
+
+## [v1.55] - 2026-12-11 (八维数据层夯实：C3 覆盖 0.29→0.995 / PIT 发布日历 / 健康端点与面板)
+
+### 变更
+
+- **Task 1 数据源矩阵冻结**：18 个 `insufficient_calendar_days` 因子在当前免费源 + 已注入 key 条件下**全部 `no_source`**，回填候选集为空（long_short_ratio 差 44 天但 OKX 180d/Binance 30d 均不够；CoinGlass/CoinGecko key 未注入；feargreedchart 无历史端点；新闻库仅 31 天）。矩阵见 [DATASOURCE-20261211-八维因子历史源矩阵-v0.1.md](./DATASOURCE-20261211-八维因子历史源矩阵-v0.1.md)。SPEC 4 条 Assumptions 全部证伪并降级留痕。
+- **Task 4 PIT 发布日历**：19-DAL 新增 `mm_metric_release_calendar`（DDL 唯一 owner 为 `implementations/sqlite_unified/vintage.py`，幂等 `upsert_release_calendar`）；`backfill_macro_release_calendar.py` 走 FRED ALFRED vintage（`alfred_vintage` / `alfred_vintage_tz8`）与 `observed_ingest` 三分支；`panel_source` / `health_matrix` 按 `(sub_category, metric_name, timestamp)` 左连接 `release_ts`+`vintage`（**全有或全无**，缺一点即整因子退回 pit_unsafe）；`materializer` 的 PIT 判据由 `release > 0` 改为不变量 `release >= timestamp`（允许 1970 前负值）；`export_factor_panel` 整表镜像日历到面板库。
+- **Task 5 C3 覆盖率**：新增 [backfill_c3_coverage.py](../dreambuddy_evolution/scripts/backfill_c3_coverage.py)，用 blockchain.info charts `sampled=false` 全量日序列**只补 UTC 缺失日**（同日任意时刻已有观测即整天跳过；不覆盖既有值、不插值），经 19-DAL `upsert_metric` 写入、`--dry-run` 先行、幂等。coverage：active_addresses 0.2929→**0.9953**、tx_count_24h 0.2943→**0.9995**、hashrate 0.2941→**0.9995**（根因是旧采样每 ~4 天 1 点，不是历史太短）。
+- **Task 6 后端健康端点**：新增 `/api/visual/eight-dim/health` + [visual_eight_dim_health.py](../../3.1-FRONTEND/scripts/visual_eight_dim_health.py)，元数据-only（不构建完整投影），torch-free（`health_matrix` 强制 registry 走 AST、取数走 `source_policy`），带磁盘缓存；返回 35 因子 status/coverage/age/pit/degenerate/vvs/first/last + 血缘。
+- **Task 7 前端健康面板**：新增 `EightDimHealthPanel`（6 汇总卡 + 8 维分组表格 + 六档严重度配色 + 缺口天数 + 下钻），`EightDimBoard` 增加「图表视图 / 健康矩阵」Tab 切换。
+
+### 验证
+
+- Python：`tests/feature_layer` **239 passed**（新增 `test_pit_release_calendar.py` 16、`test_c3_coverage_backfill.py` 7）；19-DAL `test_release_calendar.py` 3 passed；`ruff`/`black` clean。
+- 前端：`EightDimBoard` + `EightDimHealthPanel` + health route **17 passed**；`tsc --noEmit` 0 error；`pnpm build` 成功。
+- **云端生产（2026-12-11，SHA `8502774fd0`）**：写前备份 2 份 19G → C3 实写 13830 行（复跑 0 增量）→ PIT 日历实写 17345 行（复跑 `inserted=0/unchanged=17345`）→ 面板重导 `2167780` 行且 `release_calendar=17345` → 复审计 **pit_unsafe=0**、`available=16 / stale=1 / unavailable=18`、C3 三因子 coverage 达标。
+- 端点：`/api/visual/eight-dim/health` 200 / 0.28s（3001+3002），`ok=true, n=35`；`/api/visual/overview` 热态 0.12s / 200。
+
+### 未闭环
+
+- `available` 仍为 17（16 available + 1 stale）：Task 2/3 候选集为空，18 个无源因子按矩阵诚实保持 `unavailable`，自愈日期见矩阵 §2（2027-01~2027-07）。
+- `C7 stablecoin_total` 处于 stale（3.15 天未更新，采集器滞后，与本阶段改动无关）。
+- `com.dreambuddy.dbsync` 本地快照未同步（本地磁盘剩余不足）；八维页截图验收需登录态人工补充。
 
 ---
 

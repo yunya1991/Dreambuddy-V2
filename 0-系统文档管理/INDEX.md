@@ -166,7 +166,9 @@
 |------|------|------|
 | 技术设计 | [23-四层闭环自进化交易架构/docs/TECHNICAL_DESIGN.md](../23-四层闭环自进化交易架构/docs/TECHNICAL_DESIGN.md) | v1.17 |
 | 接口规格 | [23-四层闭环自进化交易架构/docs/API_SPEC.md](../23-四层闭环自进化交易架构/docs/API_SPEC.md) | v1.1 |
-| 变更日志 | [23-四层闭环自进化交易架构/docs/CHANGELOG.md](../23-四层闭环自进化交易架构/docs/CHANGELOG.md) | v1.48 |
+| 变更日志 | [23-四层闭环自进化交易架构/docs/CHANGELOG.md](../23-四层闭环自进化交易架构/docs/CHANGELOG.md) | v1.55 |
+| SPEC（数据层夯实） | [SPEC-20261211-八维数据层夯实-v0.1.md](../23-四层闭环自进化交易架构/docs/SPEC-20261211-八维数据层夯实-v0.1.md) | v0.1（已实施，云端 `8502774fd0`） |
+| 数据源矩阵（八维） | [DATASOURCE-20261211-八维因子历史源矩阵-v0.1.md](../23-四层闭环自进化交易架构/docs/DATASOURCE-20261211-八维因子历史源矩阵-v0.1.md) | v0.1（冻结） |
 | ★ 交易主链 SSoT | [TRADING_FRAMEWORK_AND_SIGNAL_FLOW.md](../23-四层闭环自进化交易架构/docs/TRADING_FRAMEWORK_AND_SIGNAL_FLOW.md) | v1.6 |
 | 架构与信号决策 | [ARCH-20261204-23域设计架构与信号决策梳理.md](../23-四层闭环自进化交易架构/docs/ARCH-20261204-23域设计架构与信号决策梳理.md) | v0.15（§17 总架构对齐） |
 | 八维动态力学 SPEC | [SPEC-20261205-八维动态力学与最小阻力闭环-v0.2.md](../23-四层闭环自进化交易架构/SPEC-20261205-八维动态力学与最小阻力闭环-v0.2.md) | v0.2（CONDITIONAL） |
