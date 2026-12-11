@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import path from 'path';
+import fs from 'fs/promises';
+import crypto from 'crypto';
 
 const execFileAsync = promisify(execFile);
 
@@ -37,10 +39,11 @@ async function runOverview(
   if (page.limit !== null) args.push('--limit', String(page.limit));
   if (page.snapshotId) args.push('--snapshot-id', page.snapshotId);
   const pythonBin = process.env.COGNITIVE_PYTHON || process.env.PYTHON || 'python3';
-  // 影带回放需要逐期重跑 D-E19（约 +1.6s/期）；云端冷启动实测约 32s，默认统一放宽到 60s
+  // 影带回放需要逐期重跑 D-E19（约 +1.6s/期）；云端外部行情源抖动时单次可达 90s+，
+  // 故超时放宽到 120s，并由磁盘 last-good 缓存兜底（失败不空图）。
   const { stdout } = await execFileAsync(pythonBin, args, {
     maxBuffer: 20 * 1024 * 1024,
-    timeout: 60000,
+    timeout: 120000,
   });
   const lines = stdout.trim().split('\n').filter((l: string) => l.trim().startsWith('{'));
   return JSON.parse(lines[lines.length - 1] || '{}');
@@ -90,6 +93,30 @@ function pageCacheKey(page: EightPage): string {
 const CACHE_TTL_MS = 60_000;
 const cache = new Map<string, { at: number; data: any }>();
 const inFlight = new Map<string, Promise<any>>();
+const DISK_CACHE_DIR = path.join(process.cwd(), '.cache', 'visual-overview');
+
+function diskCachePath(cacheKey: string): string {
+  const hash = crypto.createHash('sha1').update(cacheKey).digest('hex');
+  return path.join(DISK_CACHE_DIR, `${hash}.json`);
+}
+
+async function saveDiskCache(cacheKey: string, data: any): Promise<void> {
+  try {
+    await fs.mkdir(DISK_CACHE_DIR, { recursive: true });
+    await fs.writeFile(diskCachePath(cacheKey), JSON.stringify(data), 'utf8');
+  } catch {
+    // 缓存写失败不影响主链路
+  }
+}
+
+async function loadDiskCache(cacheKey: string): Promise<any | null> {
+  try {
+    const raw = await fs.readFile(diskCachePath(cacheKey), 'utf8');
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
 
 export async function GET(request: NextRequest) {
   const symbols = normalizeSymbols(request.nextUrl.searchParams.get('symbols'));
@@ -113,10 +140,17 @@ export async function GET(request: NextRequest) {
 
   try {
     const data = await pending;
-    if (data?.ok) cache.set(cacheKey, { at: Date.now(), data });
+    if (data?.ok) {
+      cache.set(cacheKey, { at: Date.now(), data });
+      void saveDiskCache(cacheKey, data);
+    }
     return NextResponse.json(data);
   } catch (err: any) {
-    // FAIL-OPEN：前端显式降级，不伪造图
+    // FAIL-OPEN：优先回放上一份成功快照（标注 stale），避免外部行情源抖动导致整页空白。
+    const fallback = cache.get(cacheKey)?.data ?? (await loadDiskCache(cacheKey));
+    if (fallback?.ok) {
+      return NextResponse.json({ ...fallback, stale: true, degraded: true });
+    }
     return NextResponse.json(
       {
         ok: false,
