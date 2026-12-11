@@ -75,12 +75,22 @@ export function relationLabelText(rel: EightDimPriceRelation | null | undefined)
     case 'unstable':
       return '不稳定';
     default:
+      // 样本不足时不再显示「无稳定关系」，改为「积累中 n/required」，
+      // 让 C1 刚接入的因子也能看到真实证据（曲线已下发，不给方向结论）。
+      if (rel.note === 'insufficient_samples' && (rel.lag_curve?.length ?? 0) > 0) {
+        const need = rel.required_samples ?? 120;
+        return `积累中 ${rel.sample_n}/${need}`;
+      }
       return '无稳定关系';
   }
 }
 
 function relationChipClass(rel: EightDimPriceRelation | null | undefined): string {
-  if (!rel || rel.label === null) return 'border-slate-700 bg-slate-800/40 text-slate-400';
+  if (!rel || rel.label === null) {
+    return rel?.note === 'insufficient_samples'
+      ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+      : 'border-slate-700 bg-slate-800/40 text-slate-400';
+  }
   switch (rel.label) {
     case 'leading':
       return 'border-sky-500/40 bg-sky-500/10 text-sky-300';
@@ -1137,6 +1147,13 @@ export function PriceRelationDrawer({
   const [open, setOpen] = useState(research);
   const list = factors.filter((f) => f.price_relation || f.research);
   if (list.length === 0) return null;
+  const relCount = list.filter((f) => f.price_relation?.label).length;
+  const accumCount = list.filter(
+    (f) =>
+      f.price_relation &&
+      !f.price_relation.label &&
+      (f.price_relation.lag_curve?.length ?? 0) > 0,
+  ).length;
 
   return (
     <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
@@ -1145,6 +1162,7 @@ export function PriceRelationDrawer({
           <h3 className="text-[12px] font-medium text-slate-200">价格关系证据</h3>
           <p className="text-[9.5px] text-slate-500">
             领先/共振/滞后由后端因果互相关给出；前端只读标签与 lag 曲线，不重算
+            {` · ${list.length} 因子（${relCount} 已出标签，${accumCount} 积累中）`}
             {research ? ' · 研究模式：展开含未来收益' : ' · 默认折叠（研究模式自动展开）'}
           </p>
         </div>
@@ -1153,7 +1171,7 @@ export function PriceRelationDrawer({
           onClick={() => setOpen((v) => !v)}
           className="rounded border border-slate-700 bg-slate-800/60 px-1.5 py-0.5 text-[9px] text-slate-300"
         >
-          {open ? '收起' : '展开'}
+          {open ? '收起' : `展开 ${list.length}`}
         </button>
       </header>
       {open && (

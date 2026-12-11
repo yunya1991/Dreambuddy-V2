@@ -43,7 +43,11 @@ class RelationPolicy:
 
     max_lag: int = 20
     sample_window: int = 252
+    # 统计标签门槛（冻结口径）：少于 120 对不给 leading/lagging 结论。
     min_samples: int = 120
+    # 证据展示门槛（2026-12-11）：C1 衍生品刚开始积累（约 35 天）时，
+    # 仍把可算的相关曲线下发前端，但只作「积累中」证据、绝不下发方向标签。
+    evidence_min_samples: int = 20
     min_abs_corr: float = 0.20
     stability_segments: int = 3
     stability_required: int = 2
@@ -69,6 +73,8 @@ class PriceRelation:
     note: str = ""
     # 全滞后相关曲线（lag ∈ [-max_lag, +max_lag]），供前端证据抽屉画图；已在计算中产生，PIT 安全。
     lag_curve: list = field(default_factory=list)
+    # 统计标签所需的配对数（min_samples）；配合 sample_n 供前端展示「积累中 n/required」。
+    required_samples: int = 0
 
     def payload(self) -> dict:
         return {
@@ -79,6 +85,8 @@ class PriceRelation:
             "sample_n": self.sample_n,
             "as_of": self.as_of,
             "lag_curve": self.lag_curve,
+            "note": self.note,
+            "required_samples": self.required_samples,
         }
 
 
@@ -144,7 +152,28 @@ def evaluate_price_relation(
 
     finite = {k: v for k, v in corrs.items() if np.isfinite(v)}
     if not finite:
-        return _empty(as_of, note="insufficient_samples")
+        # 统计标签样本不足：仍下发「证据曲线」（低门槛），明确标注积累中，不给方向结论。
+        display = {k: _pearson(pairs[k], min_samples=policy.evidence_min_samples) for k in lags}
+        display_finite = {k: v for k, v in display.items() if np.isfinite(v)}
+        if not display_finite:
+            return _empty(as_of, note="insufficient_samples")
+        curve = [
+            {"lag": int(k), "corr": float(v)}
+            for k, v in sorted(display.items(), key=lambda kv: kv[0])
+            if np.isfinite(v)
+        ]
+        best_lead = max(display_finite, key=lambda k: (abs(display_finite[k]), -abs(k)))
+        return PriceRelation(
+            label=None,
+            lag_days=-best_lead,
+            corr=float(display_finite[best_lead]),
+            stability=None,
+            sample_n=len(pairs[best_lead]),
+            as_of=as_of,
+            note="insufficient_samples",
+            lag_curve=curve,
+            required_samples=int(policy.min_samples),
+        )
 
     # 全滞后曲线（已计算），随 payload 下发，供前端证据抽屉画图；不改变标签口径。
     curve = [
@@ -168,6 +197,7 @@ def evaluate_price_relation(
             as_of=as_of,
             note="below_threshold",
             lag_curve=curve,
+            required_samples=int(policy.min_samples),
         )
 
     if best_lead == 0:
@@ -187,6 +217,7 @@ def evaluate_price_relation(
             sample_n=sample_n,
             as_of=as_of,
             lag_curve=curve,
+            required_samples=int(policy.min_samples),
         )
 
     return PriceRelation(
@@ -197,6 +228,7 @@ def evaluate_price_relation(
         sample_n=sample_n,
         as_of=as_of,
         lag_curve=curve,
+        required_samples=int(policy.min_samples),
     )
 
 

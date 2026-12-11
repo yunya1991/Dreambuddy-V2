@@ -117,16 +117,35 @@ def test_weak_relation_has_no_label():
 
 
 def test_insufficient_samples():
-    desired = np.zeros(30)
-    desired[:] = 1.0
-    desired[0] = 0.0
+    # 30 天、有波动但远少于 120 对：只给证据曲线，不给方向标签。
+    desired = 0.01 * np.sin(np.arange(30) / 3.0) + 0.001 * np.cos(np.arange(30))
     vals, ts = _factor_from_change(desired)
 
     rel = PR.evaluate_price_relation(vals, ts, semantics=_sem(), leader_close=_leader())
 
+    # 2026-12-11：统计标签仍要求 120 对，但证据曲线在低门槛下照常下发，
+    # 前端显示「积累中 n/120」而不是空白。
     assert rel.label is None
-    assert rel.sample_n == 0
     assert rel.note == "insufficient_samples"
+    assert rel.required_samples == 120
+    assert rel.sample_n > 0
+    assert rel.lag_curve, "样本不足也必须下发可算的 lag 证据曲线"
+    assert rel.corr is not None
+
+
+def test_accumulating_series_returns_evidence_without_label():
+    """真实 C1 场景：约 35 天日频，只能出证据曲线，不能出方向标签。"""
+    days = 35
+    r = _returns(days)
+    desired = np.zeros(days)
+    desired[:-3] = r[3:]
+    vals, ts = _factor_from_change(desired)
+    rel = PR.evaluate_price_relation(vals, ts, semantics=_sem(), leader_close=_leader(days))
+
+    assert rel.label is None
+    assert rel.note == "insufficient_samples"
+    assert 0 < rel.sample_n < rel.required_samples
+    assert rel.lag_curve
 
 
 def test_non_directional_skipped():
@@ -154,6 +173,8 @@ def test_payload_keys():
         "sample_n",
         "as_of",
         "lag_curve",
+        "note",
+        "required_samples",
     }
     assert isinstance(payload["lag_curve"], list)  # 全滞后曲线（可能为空）
     assert "window" not in payload  # 契约红线：样本量用 sample_n

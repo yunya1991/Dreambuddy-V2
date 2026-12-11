@@ -112,6 +112,28 @@ describe('ForceCharts（C3 力量视图）', () => {
     expect(screen.getByText('-8')).toBeInTheDocument();
   });
 
+  it('样本不足时展示积累中而不是空白', () => {
+    render(
+      <FactorForceCard
+        factor={forceFactor({
+          price_relation: {
+            label: null,
+            lag_days: -2,
+            corr: 0.22,
+            stability: null,
+            sample_n: 34,
+            as_of: 1700000000,
+            note: 'insufficient_samples',
+            required_samples: 120,
+            lag_curve: [{ lag: -2, corr: 0.22 }],
+          },
+        })}
+        index={0}
+      />,
+    );
+    expect(screen.getByText('积累中 34/120')).toBeInTheDocument();
+  });
+
   it('价格上下文缺失时降级且不阻塞', () => {
     render(<PriceForceChart priceContext={null} factors={[forceFactor()]} />);
     expect(screen.getByText(/价格上下文不可用/)).toBeInTheDocument();

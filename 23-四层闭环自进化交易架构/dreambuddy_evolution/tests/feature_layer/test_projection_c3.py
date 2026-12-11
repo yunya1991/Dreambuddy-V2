@@ -65,6 +65,8 @@ def test_only_c3_has_force(tmp_path):
         "sample_n",
         "as_of",
         "lag_curve",
+        "note",
+        "required_samples",
     }
     assert isinstance(hash_rate["price_relation"]["lag_curve"], list)
     # 因子从图尾部带：hash_rate 有足够历史应产出 p10/p90

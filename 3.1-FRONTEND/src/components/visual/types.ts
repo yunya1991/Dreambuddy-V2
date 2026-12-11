@@ -615,6 +615,10 @@ export interface EightDimPriceRelation {
   as_of: number | null;
   /** 全滞后相关曲线 lag ∈ [-20,+20]（已计算，PIT 安全），供证据抽屉画图 */
   lag_curve?: Array<{ lag: number; corr: number }>;
+  /** 后端判定原因：insufficient_samples / below_threshold / non_directional 等 */
+  note?: string;
+  /** 统计标签所需配对数（样本不足时前端展示 积累中 n/required） */
+  required_samples?: number;
 }
 
 export interface EightDimResearch {
