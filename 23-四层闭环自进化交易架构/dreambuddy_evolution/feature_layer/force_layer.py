@@ -163,6 +163,7 @@ def evaluate_factor_force(
     agg_semantic: str | None,
     metadata: dict,
     leader_returns: dict[int, float] | None = None,
+    leader_past_returns: dict[int, float] | None = None,
     policy: ForcePolicy | None = None,
 ) -> FactorForce:
     """计算单因子四层力量；缺口保留，方向只来自 L1 语义。"""
@@ -194,7 +195,7 @@ def evaluate_factor_force(
     data_form = _resolve_data_form(semantics, native_frequency, agg_semantic)
     strength = evaluate_strength(vals, ts, semantics=semantics, policy=policy.strength)
     l1_direction = strength.direction
-    override = _conditional_direction(vals, ts, semantics, leader_returns)
+    override = _conditional_direction(vals, ts, semantics, leader_past_returns)
     if override is not None:
         l1_direction = np.where(np.isfinite(override), override, strength.direction).astype(int)
     trajectory = evaluate_trajectory(

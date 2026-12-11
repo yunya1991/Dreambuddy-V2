@@ -189,7 +189,9 @@ def _extreme_reversal_change_signal(
     days = sorted(change)
     series = np.array([change[d] for d in days], dtype=float)
     z = _robust_z(series)
-    rank = _expanding_rank(series)
+    # 清算变化序列样本短（C1 仅 ~24 天），尾段分位用 10 天最小历史即可给出方向；
+    # 尾段只决定反转，不改变常态符号，短窗口误差可接受。
+    rank = _expanding_rank(series, min_history=10)
     q = float(semantics.conditional_quantile)
     normal_sign = float(semantics.conditional_normal_sign or 1.0)
     out: dict[int, float] = {}

@@ -425,6 +425,8 @@ def build_eight_dim_payload(
             price_ctx = None
 
     leader_returns = F.load_leader_forward_returns(db_path, as_of=as_of) if force_dims else {}
+    # 条件定向只看过去收益；前瞻标签仅用于敏感度，禁止混用（否则偷看未来）。
+    leader_past_returns = PR._log_return_by_day(leader_close) if leader_close else {}
 
     dimensions = []
     unavailable_notes = []
@@ -552,6 +554,8 @@ def build_eight_dim_payload(
                         agg_semantic=result.metadata.get("agg_semantic"),
                         metadata=result.metadata,
                         leader_returns=leader_returns,
+                        # 条件定向（OI 四象限）只能用已实现的过去收益，不能用前瞻标签
+                        leader_past_returns=leader_past_returns,
                         policy=FORCE_POLICY,
                     )
                     factor["price_relation"] = _relation_payload(vals, ts, sem, leader_close)

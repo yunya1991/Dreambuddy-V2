@@ -218,3 +218,13 @@ def test_liq_change_rule_normal_pressure_and_tail_exhaustion():
     assert sig[days[60]] < 0, "常态：清算上升是卖出压力"
     assert sig[days[-1]] > 0, "尾段：极端清算后反转看多"
     assert sum(v < 0 for v in sig.values()) > sum(v > 0 for v in sig.values())
+
+
+def test_liq_change_rule_works_with_short_history():
+    """C1 清算只有 ~24 天变化样本时也必须能定向（尾段分位最小历史 10）。"""
+    n = 20
+    rng = np.random.default_rng(7)
+    vals = 1e6 + np.cumsum(rng.normal(2e4, 1e4, n))
+    sig = DR.factor_signal_by_day(vals, _ts(n), _sem("liq_long_24h"))
+    assert sig, "短历史也应产出方向"
+    assert set(np.sign(list(sig.values()))).issubset({-1.0, 1.0})
