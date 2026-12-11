@@ -238,3 +238,13 @@ def test_gate_reasons_mark_pit_unsafe_and_short_history():
 def test_competition_key_is_none_for_single_factor_groups():
     ff = _force("etf_total_flow", np.linspace(1.0, 2.0, 80), "flow")
     assert G.competition_key(ff.semantics) is None
+
+
+def test_conditional_direction_survives_short_strength_history():
+    """统计强度样本不足（percentile=NaN）时，条件规则仍应给出多空方向。"""
+    vals = 1e-4 + 2e-5 * np.sin(np.arange(40))
+    ff = _force("funding_rate", vals, "stock")
+    directions = [float(v) for v in ff.direction if np.isfinite(v)]
+    assert directions, "方向不能全为 NaN"
+    assert float(ff.direction[-1]) in (-1.0, 1.0), "最新点必须有方向"
+    assert any(v in (-1.0, 1.0) for v in directions)

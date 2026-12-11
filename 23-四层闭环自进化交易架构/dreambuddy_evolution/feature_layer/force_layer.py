@@ -216,7 +216,9 @@ def evaluate_factor_force(
     direction = l1_direction.astype(float)
     strength_arr = strength.strength.astype(float)
     missing = ~np.isfinite(strength.percentile)
-    direction[missing] = np.nan
+    if override is None:
+        # 无条件规则：方向依赖 L1 强度有效，样本不足时保持原口径为 NaN。
+        direction[missing] = np.nan
     strength_arr[missing] = np.nan
 
     base = apply_va(direction, strength_arr, va.modifier, alpha=policy.va.alpha)
