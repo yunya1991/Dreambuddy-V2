@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { DimensionChart } from '@/components/visual/EightDimBoard';
+import { DimensionChart, EightDimBoard } from '@/components/visual/EightDimBoard';
 import type { EightDimDimension, EightDimFactor } from '@/components/visual/types';
 
 function factor(
@@ -144,5 +144,65 @@ describe('DimensionChart（八维状态 维度图）', () => {
     );
     await user.click(screen.getByRole('button', { name: /加载更早序列/ }));
     expect(onLoadOlder).toHaveBeenCalledWith('C1');
+  });
+});
+
+describe('EightDimBoard 视图切换（Task 7 / TR-7.1）', () => {
+  const overviewPayload = {
+    ok: true,
+    eight_dim: {
+      available: true,
+      as_of: 1700000000,
+      dimensions: [],
+      matrix: {
+        title: '偏离热力',
+        cols: [],
+        col_labels: [],
+        rows: [],
+        row_labels: [],
+        values: [],
+        status: [],
+        value_unit: 'z',
+        market_level_proxy: false,
+      },
+      table: { columns: [], rows: [] },
+      unavailable: [],
+      state_layer: { reason: 'Phase 1e 未开放' },
+      availability_basis: 'eod',
+      asset_scope: 'crypto_market_level',
+      symbols: ['BTC'],
+      cached: false,
+    },
+  };
+  const healthPayload = {
+    ok: true,
+    as_of: 1796842800,
+    snapshot_id: 'test',
+    generated_at: '2026-12-10T00:00:00Z',
+    asset_scope: 'crypto_market_level',
+    dimensions: [],
+    factors: [],
+    summary: { total: 0, available: 0, stale: 0, unavailable: 0, degenerate: 0, pit_unsafe: 0, min_calendar_days: 250 },
+  };
+
+  beforeEach(() => {
+    global.fetch = jest.fn((url: string) => {
+      const u = String(url);
+      const body = u.includes('/eight-dim/health') ? healthPayload : overviewPayload;
+      return Promise.resolve({ ok: true, json: async () => body });
+    }) as unknown as typeof fetch;
+  });
+
+  it('可在图表视图与健康矩阵间切换', async () => {
+    const user = userEvent.setup();
+    render(<EightDimBoard />);
+
+    expect(screen.getByRole('button', { name: '图表视图' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '健康矩阵' }));
+    expect(await screen.findByText('数据健康矩阵')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '图表视图' }));
+    expect(screen.queryByText('数据健康矩阵')).not.toBeInTheDocument();
   });
 });

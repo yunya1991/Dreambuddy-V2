@@ -13,6 +13,7 @@ torch-free，仅依赖 numpy。
 
 from __future__ import annotations
 
+import warnings
 from typing import Tuple
 
 import numpy as np
@@ -76,36 +77,59 @@ def _mad_of(seg: np.ndarray) -> float:
     return float(np.median(np.abs(seg - med)))
 
 
+def _rolling_window_view(x: np.ndarray, window: int) -> np.ndarray:
+    """长度 window 的滑窗视图，窗口在 i 处结束；左侧用 NaN 补齐。
+
+    返回 shape (n, window)，``W[i]`` 是以 i 为右端点的窗口（左端不足处为 NaN）。
+    视图零拷贝；配合 ``np.nanmedian`` / ``np.nanstd`` 沿 axis=1 做向量化滚动统计，
+    与「逐点取窗口去 NaN 后统计」的结果逐点一致（由 test_operators_vectorized 守护）。
+    """
+    w = max(int(window), 1)
+    padded = np.concatenate([np.full(w - 1, np.nan), x.astype(float, copy=False)])
+    return np.lib.stride_tricks.sliding_window_view(padded, w)
+
+
 def rolling_mad(x, window: int, min_samples: int) -> np.ndarray:
-    """滚动 MAD：窗口内 median(|x - median(x)|)；不足 → NaN."""
+    """滚动 MAD：窗口内 median(|x - median(x)|)；不足 → NaN.
+
+    向量化实现：滑窗视图 + np.nanmedian（与朴素循环逐点等价，缺失不插值）。
+    """
     x = _as_float(x)
     n = x.shape[0]
     out = np.full(n, np.nan)
     w = max(int(window), 1)
-    for i in range(n):
-        if np.isnan(x[i]):
-            continue  # 该时点无观测 → 缺失，不插值
-        start = max(0, i - w + 1)
-        seg = x[start : i + 1]
-        seg = seg[~np.isnan(seg)]
-        if seg.shape[0] >= min_samples:
-            out[i] = _mad_of(seg)
+    if n == 0:
+        return out
+    W = _rolling_window_view(x, w)
+    valid = ~np.isnan(W)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        med = np.nanmedian(W, axis=1)
+        mad = np.nanmedian(np.abs(W - med[:, None]), axis=1)
+    ok = (valid.sum(axis=1) >= min_samples) & (~np.isnan(x))
+    out[ok] = mad[ok]
     return out
 
 
 def rolling_std(x, window: int, min_samples: int, ddof: int = 1) -> np.ndarray:
-    """滚动标准差：用于含大量真实零变化的序列；缺失不进入统计。"""
+    """滚动标准差：用于含大量真实零变化的序列；缺失不进入统计。
+
+    向量化实现：滑窗视图 + np.nanstd（与朴素循环逐点等价，缺失不插值）。
+    """
     x = _as_float(x)
-    out = np.full(x.shape[0], np.nan)
+    n = x.shape[0]
+    out = np.full(n, np.nan)
     w = max(int(window), 1)
-    for i in range(x.shape[0]):
-        if np.isnan(x[i]):
-            continue
-        start = max(0, i - w + 1)
-        seg = x[start : i + 1]
-        seg = seg[~np.isnan(seg)]
-        if seg.shape[0] >= max(int(min_samples), int(ddof) + 1):
-            out[i] = float(np.std(seg, ddof=int(ddof)))
+    if n == 0:
+        return out
+    W = _rolling_window_view(x, w)
+    valid = ~np.isnan(W)
+    need = max(int(min_samples), int(ddof) + 1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        std = np.nanstd(W, axis=1, ddof=int(ddof))
+    ok = (valid.sum(axis=1) >= need) & (~np.isnan(x))
+    out[ok] = std[ok]
     return out
 
 
@@ -262,24 +286,35 @@ def diff1_causal(x, timestamps=None, expected_step_days: int | None = 1) -> np.n
 
 
 def detrend_causal(x, window: int, min_samples: int) -> np.ndarray:
-    """滚动单边线性趋势残差；每个原点只拟合 [i-window+1, i]。"""
+    """滚动单边线性趋势残差；每个原点只拟合 [i-window+1, i]。
+
+    向量化闭式滚动 OLS：当前点置于 u=0，残差 = x[i] - 截距。与逐点
+    ``np.polyfit`` 逐点等价（test_operators_vectorized 守护），缺失不进入拟合、
+    不插值；u 以当前点为 0 以降低大时间戳数值误差（与朴素实现一致）。
+    """
     x = _as_float(x)
-    out = np.full(x.shape[0], np.nan)
+    n = x.shape[0]
+    out = np.full(n, np.nan)
     w = max(int(window), 2)
-    for i in range(x.shape[0]):
-        if np.isnan(x[i]):
-            continue
-        start = max(0, i - w + 1)
-        idx = np.arange(start, i + 1, dtype=float)
-        vals = x[start : i + 1]
-        valid = ~np.isnan(vals)
-        if int(valid.sum()) < min_samples:
-            continue
-        # 以当前点为 0，减少大时间戳数值误差；预测值即截距。
-        u = idx[valid] - float(i)
-        y = vals[valid]
-        slope, intercept = np.polyfit(u, y, 1)
-        out[i] = float(x[i] - intercept)
+    if n == 0:
+        return out
+    W = _rolling_window_view(x, w)  # (n, w)，W[i, -1] == x[i]
+    valid = ~np.isnan(W)
+    u = (np.arange(w) - (w - 1)).astype(float)  # 右端点（当前点）u = 0
+    Wf = np.where(valid, W, 0.0)
+    s0 = valid.sum(axis=1).astype(float)
+    s1 = (u[None, :] * valid).sum(axis=1)
+    s2 = (u[None, :] ** 2 * valid).sum(axis=1)
+    sy = Wf.sum(axis=1)
+    suy = (u[None, :] * Wf).sum(axis=1)
+    denom = s2 * s0 - s1 * s1
+    last_obs = valid[:, -1]
+    ok = (denom != 0) & (s0 >= min_samples) & last_obs
+    slope = np.zeros(n)
+    slope[ok] = (suy[ok] * s0[ok] - s1[ok] * sy[ok]) / denom[ok]
+    intercept = np.full(n, np.nan)
+    intercept[ok] = (sy[ok] - slope[ok] * s1[ok]) / s0[ok]
+    out[ok] = (W[:, -1] - intercept)[ok]
     return out
 
 

@@ -35,6 +35,7 @@ from .contracts import (
     ANCHOR_STRUCTURAL,
     VisualProjection,
 )
+from .health_matrix import build_eight_dim_health_matrix  # noqa: F401  再导出，torch-free 健康矩阵
 
 FORCE_POLICY = F.ForcePolicy()
 DISPLAYABLE_STATUSES = frozenset({"available", "stale"})

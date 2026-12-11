@@ -14,6 +14,14 @@ metric_value, timestamp)` 表读取原始观测时序。
 写入物化结果并带 `availability_basis` 元数据。**不宣称真实发布滞后**；
 宏观 C4 后续接发布日历时升级为真实 available_at。
 
+发布日历升级（Task 4）：面板库若存在 `mm_metric_release_calendar`
+（由 DAL `mm_metric_release_calendar` 镜像而来），按
+`(sub_category, metric_name, timestamp)` 左连接补 `release_ts` / `vintage`；
+**全有或全无**——只要剩余段存在一个观测未覆盖，就整体退回 None，因子维持
+`pit_unsafe`（FAIL-SAFE，不允许用部分发布信息冒充严格 PIT）。发布日历覆盖
+起点之前的观测没有发布证据（如 FRED ALFRED 对 CPIAUCSL 仅回溯至 1972），
+不伪造发布日，直接从严格序列移除（缺失不伪造）。
+
 只读（mode=ro），不写生产库。低频/宏观保留原始发布点，不前向填充。
 """
 
@@ -30,10 +38,15 @@ import numpy as np
 
 from .contracts import AVAILABILITY_BASIS_TIMESTAMP_EOD
 from .day_agg_registry import DayAggregationSpec
+from .source_policy import select_source_series  # torch-free：避免为取数 import torch
 
 _PACKAGE_DIR = Path(__file__).resolve().parent  # .../feature_layer/
 _DOMAIN_DIR = _PACKAGE_DIR.parent.parent  # .../23-四层闭环自进化交易架构/
 DEFAULT_PANEL_DB = _DOMAIN_DIR / "data" / "factor_panel_v1.db"
+
+# 发布日历表（PIT release_ts + vintage）：由 DAL `mm_metric_release_calendar`
+# 经 `export_factor_panel` 镜像到面板库；缺表时取数行为与升级前逐字节一致。
+RELEASE_CALENDAR_TABLE = "mm_metric_release_calendar"
 
 # 过滤明显未来的异常时间戳（面板 max 含约 2027 年的脏数据）
 FUTURE_TOLERANCE_SEC = 86400  # 1 天容差
@@ -78,6 +91,78 @@ def _ts_to_int(ts) -> int:
     return int(ts)
 
 
+def _table_exists(con: sqlite3.Connection, name: str) -> bool:
+    row = con.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
+    ).fetchone()
+    return row is not None
+
+
+def load_release_calendar(
+    db_path: Path,
+    sub_category: str,
+    metric_name: str,
+) -> dict[int, tuple[int, str]]:
+    """读取单因子的发布日历：``{timestamp: (release_ts, vintage)}``；缺表返回空。"""
+    con = _connect_ro(db_path)
+    try:
+        if not _table_exists(con, RELEASE_CALENDAR_TABLE):
+            return {}
+        rows = con.execute(
+            f"SELECT timestamp, release_ts, vintage FROM {RELEASE_CALENDAR_TABLE} "
+            "WHERE sub_category = ? AND metric_name = ?",
+            (sub_category, metric_name),
+        ).fetchall()
+    finally:
+        con.close()
+    return {int(r[0]): (int(r[1]), str(r[2])) for r in rows}
+
+
+def align_release_arrays(
+    timestamps: list[int],
+    calendar: dict[int, tuple[int, str]],
+) -> tuple[Optional[np.ndarray], Optional[np.ndarray]]:
+    """把发布日历对齐到观测时间轴；**全有或全无**。
+
+    日历为空或存在未覆盖观测 → 返回 (None, None)，调用方维持 `pit_unsafe`。
+    不允许「部分覆盖」冒充严格 PIT：缺一个点就整因子退回不可信。
+    """
+    if not calendar or not timestamps:
+        return None, None
+    releases = np.zeros(len(timestamps), dtype=np.int64)
+    vintages = np.empty(len(timestamps), dtype=object)
+    for i, ts in enumerate(timestamps):
+        hit = calendar.get(int(ts))
+        if hit is None or not str(hit[1]).strip():
+            return None, None
+        releases[i] = int(hit[0])
+        vintages[i] = str(hit[1])
+    return releases, vintages
+
+
+def truncate_to_release_floor(
+    timestamps: list[int],
+    values: list[float],
+    calendar: dict[int, tuple[int, str]],
+) -> tuple[list[int], list[float]]:
+    """移出发布日历覆盖起点之前的观测。
+
+    严格 PIT 序列只能从「首个有发布证据的时点」开始：更早的观测没有 release_ts /
+    vintage 证据（如 FRED ALFRED 对 CPIAUCSL 仅回溯到 1972），既不伪造发布日，
+    也不让它们留在 pit_safe 序列里——直接从严格序列移除（缺失不伪造）。
+    """
+    if not calendar:
+        return timestamps, values
+    floor = min(calendar)
+    kept_ts: list[int] = []
+    kept_val: list[float] = []
+    for ts, val in zip(timestamps, values, strict=True):
+        if ts >= floor:
+            kept_ts.append(ts)
+            kept_val.append(val)
+    return kept_ts, kept_val
+
+
 def load_metric_series(
     db_path: Path,
     sub_category: str,
@@ -104,9 +189,8 @@ def load_metric_series(
 
     governance = "select_source_series"
     try:
-        # 延迟导入：exogenous_data_bridge 顶层 import torch；无 torch 环境降级合并
-        from dreambuddy_evolution.core.exogenous_data_bridge import select_source_series
-
+        # source_policy 是 torch-free 模块（从 exogenous_data_bridge 搬迁而来），
+        # 取数路径不再触发 torch import（冷启动 ~1.1s → 接近 0）。
         ts_vals = select_source_series(rows, sub_category, metric_name)
     except Exception:
         governance = "fallback_merge"
@@ -131,6 +215,20 @@ def load_metric_series(
 
     ts = np.asarray(ts_list, dtype=np.int64)
     vals = np.asarray(val_list, dtype=float)
+    calendar = load_release_calendar(db_path, sub_category, metric_name)
+    release: Optional[np.ndarray] = None
+    vintages: Optional[np.ndarray] = None
+    if calendar:
+        # 先裁掉无发布证据的历史段，再要求剩余段 100% 覆盖；内部缺口 → 整体退回
+        # None（保留全量数据，FAIL-SAFE，pit_unsafe 仍为 true）。
+        cut_ts, cut_val = truncate_to_release_floor(ts_list, val_list, calendar)
+        cut_release, cut_vintages = align_release_arrays(cut_ts, calendar)
+        if cut_release is not None:
+            ts_list, val_list = cut_ts, cut_val
+            release, vintages = cut_release, cut_vintages
+
+    ts = np.asarray(ts_list, dtype=np.int64)
+    vals = np.asarray(val_list, dtype=float)
     return RawSeries(
         sub_category=sub_category,
         metric_name=metric_name,
@@ -138,6 +236,8 @@ def load_metric_series(
         values=vals,
         available_at=ts.copy(),
         source_governance=governance,
+        release_ts=release,
+        vintage_ids=vintages,
     )
 
 

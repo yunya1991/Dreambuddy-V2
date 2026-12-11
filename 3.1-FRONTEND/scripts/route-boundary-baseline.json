@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-12-10T15:35:20.312Z",
+  "generated_at": "2026-12-11T01:37:48.174Z",
   "note": "只允许下降。新增 fs/child_process 使用必须先评审，再运行 node scripts/check-route-boundary.mjs --update-baseline 登记。",
   "totals": {
     "fs": 46,
-    "child_process": 39
+    "child_process": 40
   },
   "files": {
     "src/app/api/agent/brainstorm/route.ts": {
@@ -140,6 +140,10 @@
     },
     "src/app/api/visual/cards/recommend/route.ts": {
       "fs": 1,
+      "child_process": 1
+    },
+    "src/app/api/visual/eight-dim/health/route.ts": {
+      "fs": 0,
       "child_process": 1
     },
     "src/app/api/visual/overview/route.ts": {

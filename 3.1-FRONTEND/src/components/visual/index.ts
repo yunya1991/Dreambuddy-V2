@@ -7,6 +7,7 @@ export { DataResearchBoard } from './DataResearchBoard';
 export { DataResearchCardBoard } from './DataResearchCardBoard';
 export { TechnicalChartBoard } from './TechnicalChartBoard';
 export { EightDimBoard } from './EightDimBoard';
+export { EightDimHealthPanel } from './EightDimHealthPanel';
 export { VisualHub } from './VisualHub';
 export { SignalMatrix } from './SignalMatrix';
 export { LightsTimeline } from './LightsTimeline';

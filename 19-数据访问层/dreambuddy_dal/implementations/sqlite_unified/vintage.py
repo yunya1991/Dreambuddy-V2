@@ -5,10 +5,16 @@
 回放看到修订后数字即为前视。本模块提供最小 vintage 能力：
 
   - `ensure_vintage_table(conn)`：幂等建表（PK 含 `observed_at`）+ 回放索引；
-  - `append_vintages(conn, rows, observed_at=None)`：批量追加观测，主键冲突忽略。
+  - `append_vintages(conn, rows, observed_at=None)`：批量追加观测，主键冲突忽略；
+  - `ensure_release_calendar_table(conn)` / `upsert_release_calendar(conn, rows)`：
+    发布日历（`mm_metric_release_calendar`），记录「该观测首次可用的时刻」。
 
 约定：`observed_at` 为采集时刻（epoch 秒），As-Of 回放只读
 `observed_at <= as_of`；历史回填无法还原真实发布时刻，统一记「回填时刻」。
+
+与 `mm_metric_vintages` 的分工：vintages 回答「某个采集时刻看到的取值」（修订轨迹），
+release_calendar 回答「某个观测首次对决策可见的真实时刻」（发布日历，如 FRED ALFRED
+vintage 日期）。PIT 判定（release_ts + vintage 双要件）只认后者。
 """
 
 from __future__ import annotations
@@ -41,6 +47,76 @@ def ensure_vintage_table(conn: sqlite3.Connection) -> None:
     """幂等建表 + 建回放索引（调用方负责 commit）。"""
     conn.execute(_DDL)
     conn.execute(_INDEX_DDL)
+
+
+# ---------------------------------------------------------------------------
+# 发布日历（PIT release_ts + vintage）
+# ---------------------------------------------------------------------------
+
+RELEASE_CALENDAR_TABLE = "mm_metric_release_calendar"
+
+_RELEASE_DDL = f"""
+CREATE TABLE IF NOT EXISTS {RELEASE_CALENDAR_TABLE} (
+    sub_category TEXT    NOT NULL,
+    metric_name  TEXT    NOT NULL,
+    timestamp    INTEGER NOT NULL,
+    release_ts   INTEGER NOT NULL,
+    vintage      TEXT    NOT NULL,
+    basis        TEXT    NOT NULL,
+    PRIMARY KEY (sub_category, metric_name, timestamp)
+) WITHOUT ROWID
+"""
+
+
+def ensure_release_calendar_table(conn: sqlite3.Connection) -> None:
+    """幂等建发布日历表（调用方负责 commit）。主键即取数索引，不额外建索引。"""
+    conn.execute(_RELEASE_DDL)
+
+
+def upsert_release_calendar(
+    conn: sqlite3.Connection,
+    rows: Iterable[Sequence],
+) -> dict:
+    """幂等写入发布日历行 ``(sub_category, metric_name, timestamp, release_ts, vintage, basis)``。
+
+    只写新增/变更行，取值完全相同的行跳过，因此重复执行 0 增量（云端可重跑）。
+    返回 ``{"inserted": n, "updated": n, "unchanged": n}``；调用方负责 commit。
+    """
+    ensure_release_calendar_table(conn)
+    payload: dict[Tuple[str, str, int], Tuple[int, str, str]] = {}
+    for row in rows:
+        sub, metric, ts, release_ts, vintage, basis = row[:6]
+        payload[(str(sub), str(metric), int(ts))] = (
+            int(release_ts),
+            str(vintage),
+            str(basis),
+        )
+    if not payload:
+        return {"inserted": 0, "updated": 0, "unchanged": 0}
+
+    existing: dict[Tuple[str, str, int], Tuple[int, str, str]] = {}
+    for sub, metric in sorted({(k[0], k[1]) for k in payload}):
+        for ts, release_ts, vintage, basis in conn.execute(
+            f"SELECT timestamp, release_ts, vintage, basis FROM {RELEASE_CALENDAR_TABLE}"
+            " WHERE sub_category = ? AND metric_name = ?",
+            (sub, metric),
+        ):
+            existing[(sub, metric, int(ts))] = (int(release_ts), str(vintage), str(basis))
+
+    to_write = [k for k, v in payload.items() if existing.get(k) != v]
+    inserted = sum(1 for k in to_write if k not in existing)
+    if to_write:
+        conn.executemany(
+            f"INSERT OR REPLACE INTO {RELEASE_CALENDAR_TABLE}"
+            " (sub_category, metric_name, timestamp, release_ts, vintage, basis)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            [(k[0], k[1], k[2], *payload[k]) for k in to_write],
+        )
+    return {
+        "inserted": inserted,
+        "updated": len(to_write) - inserted,
+        "unchanged": len(payload) - len(to_write),
+    }
 
 
 _LAST_VALUE_SQL = f"""
@@ -129,4 +205,11 @@ def append_vintages(
     return conn.total_changes - before
 
 
-__all__ = ["VINTAGE_TABLE", "append_vintages", "ensure_vintage_table"]
+__all__ = [
+    "VINTAGE_TABLE",
+    "append_vintages",
+    "ensure_vintage_table",
+    "RELEASE_CALENDAR_TABLE",
+    "ensure_release_calendar_table",
+    "upsert_release_calendar",
+]

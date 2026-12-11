@@ -81,13 +81,21 @@ def _base_metadata(definition: FeatureDefinition, spec: Optional[D.DayAggregatio
 
 
 def _has_release_and_vintage(raw: RawSeries) -> bool:
+    """宏观 PIT 双要件：每个原始观测都有 release_ts 与 vintage。
+
+    判定用 PIT 不变量「发布时刻不早于观测时刻」而不是「release > 0」：
+    本仓库 fred 历史可回溯到 1913/1947 年，其 unix 时间戳与发布时刻均为负数，
+    `> 0` 会把合法的发布日历误判为缺失。缺一个点即整因子判不安全（全有或全无，
+    与 ``panel_source.align_release_arrays`` 一致）。
+    """
     if raw.n == 0 or raw.release_ts is None or raw.vintage_ids is None:
         return False
     if len(raw.release_ts) != raw.n or len(raw.vintage_ids) != raw.n:
         return False
     releases = np.asarray(raw.release_ts, dtype=np.int64)
     vintages = np.asarray(raw.vintage_ids)
-    return bool(np.all(releases > 0) and all(str(v).strip() for v in vintages))
+    stamps = np.asarray(raw.timestamps, dtype=np.int64)
+    return bool(np.all(releases >= stamps) and all(str(v).strip() for v in vintages))
 
 
 def _expected_periods(spec: D.DayAggregationSpec, first: int, last: int, n_days: int) -> int:
@@ -180,6 +188,65 @@ def materialize_with_metadata(
     return MaterializationResult(points, metadata)
 
 
+def materialize_metadata_only(
+    db_path: Path,
+    definition: FeatureDefinition,
+    as_of: Optional[int] = None,
+    min_visual_samples: int = DEFAULT_MIN_VISUAL_SAMPLES,
+    snapshot_id: str = "",
+    raw: Optional[RawSeries] = None,
+) -> MaterializationResult:
+    """健康端点专用：仅计算元数据 + 退化统计，跳过 _materialize_series 的点列表构造。
+
+    metadata 与 materialize_with_metadata 逐字段一致（status / coverage /
+    n_calendar_days / pit_unsafe / degenerate_ratio 等），由 test_eight_dim_health
+    守护。传入预加载 ``raw`` 可让健康构建器复用批量查询结果，避免 35 次独立 DB 扫描。
+    """
+    sub = definition.input_schema.get("panel_sub_category")
+    metric = definition.input_schema.get("panel_metric_name")
+    spec = D.get_day_aggregation(sub, metric) if sub and metric else None
+
+    lineage = {
+        "pct_window_days": 60,
+        "transform": definition.transform.transform_type,
+        "feature_method_id": definition.input_schema.get("feature_method_id"),
+        "feature_role": definition.input_schema.get("feature_role"),
+        "leader_asset": definition.input_schema.get("leader_asset"),
+        "value_validation_status": definition.input_schema.get(
+            "value_validation_status", "candidate_frozen"
+        ),
+    }
+    zero_degen = {
+        "post_warmup_observations": 0,
+        "warmup_observations": 0,
+        "degenerate_observations": 0,
+        "degenerate_ratio": 0.0,
+    }
+
+    if not sub or not metric or spec is None:
+        meta = _base_metadata(definition, None)
+        meta.update(lineage)
+        meta.update(zero_degen)
+        return MaterializationResult([], meta)
+
+    if raw is None:
+        raw = load_metric_series(db_path, sub, metric, as_of=as_of)
+    daily = resample_to_daily_eod(raw, spec, as_of=as_of)
+    metadata = _build_metadata(definition, spec, raw, daily, as_of, min_visual_samples)
+    atype = definition.anchor.anchor_type
+    if atype not in {ANCHOR_STRUCTURAL, ANCHOR_DYNAMIC, ANCHOR_STATISTICAL}:
+        # 与 materialize_with_metadata 保持一致：unsupported_anchor → unavailable
+        metadata["status"] = STATUS_UNAVAILABLE
+        metadata["unavailable_reason"] = "unsupported_anchor"
+        metadata.update(zero_degen)
+    elif daily.n:
+        metadata.update(_compute_degeneracy_stats(definition, daily))
+    else:
+        metadata.update(zero_degen)
+    metadata.update(lineage)
+    return MaterializationResult([], metadata)
+
+
 def materialize(
     db_path: Path,
     definition: FeatureDefinition,
@@ -210,6 +277,98 @@ def summarize_degeneracy(points: list[MaterializedPoint], min_samples: int) -> d
         "warmup_observations": n,  # 兼容首版字段名，语义为预热后的真实观测数。
         "degenerate_observations": len(degenerate),
         "degenerate_ratio": len(degenerate) / n if n else 0.0,
+    }
+
+
+def _compute_degeneracy_stats(definition: FeatureDefinition, raw: RawSeries) -> dict:
+    """元数据-only 退化统计：复用与 _materialize_series 完全相同的 numpy 算子，
+    但不构造 MaterializedPoint 列表（健康端点 <2s 冷启动的关键优化）。
+
+    结果必须与 ``summarize_degeneracy(_materialize_series(...))`` 逐字段一致——
+    由 test_eight_dim_health 守护；任何算子口径调整须同步两处。
+    """
+    x = raw.values.astype(float)
+    n = raw.n
+    ts = raw.timestamps
+    observed = ~np.isnan(x)
+    observed_counts = np.cumsum(observed)
+
+    # 低频因子只在真实发布点上加工，再映射回日网格；日频不做紧凑化。
+    compact = definition.native_frequency in {"1w", "1M"}
+    work_idx = np.flatnonzero(observed) if compact else np.arange(n)
+    work_x = x[work_idx]
+    work_ts = ts[work_idx]
+    work_transform = O.apply_transform(
+        work_x,
+        definition.transform,
+        timestamps=work_ts,
+        native_frequency=definition.native_frequency,
+    )
+
+    atype = definition.anchor.anchor_type
+    if atype not in {ANCHOR_STRUCTURAL, ANCHOR_DYNAMIC, ANCHOR_STATISTICAL}:
+        return {
+            "post_warmup_observations": 0,
+            "warmup_observations": 0,
+            "degenerate_observations": 0,
+            "degenerate_ratio": 0.0,
+        }
+    work_anchor = np.full(work_idx.shape[0], np.nan)
+    if atype == ANCHOR_STRUCTURAL:
+        work_anchor[:] = float(definition.anchor.params.get("constant", np.nan))
+    elif atype == ANCHOR_DYNAMIC:
+        w = int(definition.anchor.params.get("window", 20))
+        work_anchor = O.ema_causal(work_transform, window=w, min_samples=min(5, w))
+    else:  # ANCHOR_STATISTICAL
+        work_anchor = O.expanding_median(
+            work_transform,
+            min_samples=int(definition.anchor.params.get("min_samples", 30)),
+        )
+
+    sw = int(definition.scale.window)
+    smin = int(definition.scale.min_samples)
+    if definition.scale.scale_type == "rolling_std":
+        work_scale = O.rolling_std(
+            work_transform, window=sw, min_samples=smin, ddof=definition.scale.ddof
+        )
+    else:
+        work_scale = O.rolling_mad(work_transform, window=sw, min_samples=smin)
+
+    def _to_daily(work_values: np.ndarray) -> np.ndarray:
+        full = np.full(n, np.nan)
+        full[work_idx] = work_values
+        full[~observed] = np.nan
+        return full
+
+    transform = _to_daily(work_transform)
+    anchor = _to_daily(work_anchor)
+    scale = _to_daily(work_scale)
+    _, dev = O.compute_deviations(transform, anchor, scale)
+
+    # actual_samples：与 _materialize_series 逐点逻辑一致（向量化）
+    actual = np.zeros(n, dtype=np.int64)
+    if compact:
+        ranks = np.arange(1, work_idx.shape[0] + 1)
+        if atype == ANCHOR_STATISTICAL:
+            actual[work_idx] = ranks
+        else:
+            actual[work_idx] = np.minimum(ranks, sw)
+    elif atype == ANCHOR_STATISTICAL:
+        actual = observed_counts.astype(np.int64)
+    elif sw > 0:  # ANCHOR_DYNAMIC 非紧凑：窗口内观测计数
+        actual = np.convolve(observed.astype(np.int64), np.ones(sw, dtype=np.int64), mode="full")[
+            :n
+        ]
+
+    eligible = observed & (actual >= smin)
+    degenerate_mask = eligible & np.isnan(dev)
+    n_elig = int(eligible.sum())
+    n_deg = int(degenerate_mask.sum())
+    return {
+        "post_warmup_observations": n_elig,
+        "warmup_observations": n_elig,
+        "degenerate_observations": n_deg,
+        "degenerate_ratio": n_deg / n_elig if n_elig else 0.0,
     }
 
 
@@ -276,6 +435,15 @@ def _materialize_series(
     pct[~observed] = np.nan
     compact_positions = {int(original): j for j, original in enumerate(work_idx)}
 
+    # 日网格上的 release 只是「该日可见的发布时刻」（≤ 当日 EOD），不能用
+    # _has_release_and_vintage 的 release>=timestamp 不变量判定，这里只看是否存在。
+    has_release = (
+        raw.release_ts is not None
+        and len(np.asarray(raw.release_ts)) == n
+        and raw.vintage_ids is not None
+        and len(np.asarray(raw.vintage_ids)) == n
+    )
+
     points: list[MaterializedPoint] = []
     for i in range(n):
         xi = x[i]
@@ -297,14 +465,10 @@ def _materialize_series(
             start = max(0, i - sw + 1)
             before = int(observed_counts[start - 1]) if start > 0 else 0
             actual = int(observed_counts[i]) - before
-        published = (
-            int(raw.release_ts[i])
-            if raw.release_ts is not None and int(raw.release_ts[i]) > 0
-            else None
-        )
+        published = int(raw.release_ts[i]) if has_release else None
         vintage = (
             str(raw.vintage_ids[i])
-            if raw.vintage_ids is not None and str(raw.vintage_ids[i])
+            if has_release and str(raw.vintage_ids[i])
             else f"v_{definition.params_hash}_{int(ts[i])}"
         )
         points.append(

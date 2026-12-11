@@ -719,6 +719,69 @@ export interface EightDimPayload {
   reason?: string;
 }
 
+// ── 八维数据健康矩阵（23 域 feature_layer/health_matrix；可观测旁路，不触发全量投影重建）
+// 契约对齐 scripts/visual_eight_dim_health.py 输出；只带元数据与血缘，不带序列点，
+// 保证冷启动 <2s。first/last 为 unix 秒时间戳；t=now 与 as_of 同口径。
+export type EightDimHealthStatus = 'available' | 'stale' | 'unavailable' | string;
+
+export interface EightDimHealthFactor {
+  dimension: string;
+  factor: string;
+  status: EightDimHealthStatus;
+  unavailable_reason: string;
+  n_calendar_days: number;
+  coverage_ratio: number;
+  age_days: number;
+  pit_unsafe: boolean;
+  degenerate_ratio: number;
+  value_validation_status: string;
+  /** 首/末观测点 unix 秒；不可用时为 0 */
+  first: number;
+  last: number;
+  n_points: number;
+  feature_method_id: string | null;
+  feature_role: string | null;
+  leader_asset: string | null;
+  unit: string | null;
+  native_frequency: string | null;
+}
+
+export interface EightDimHealthDimension {
+  dimension: string;
+  label: string;
+  n_factors: number;
+  n_available: number;
+  n_stale: number;
+  n_unavailable: number;
+  n_degenerate: number;
+  n_pit_unsafe: number;
+}
+
+export interface EightDimHealthSummary {
+  total: number;
+  available: number;
+  stale: number;
+  unavailable: number;
+  degenerate: number;
+  pit_unsafe: number;
+  min_calendar_days: number;
+}
+
+export interface EightDimHealth {
+  ok: boolean;
+  as_of: number;
+  snapshot_id: string;
+  generated_at: string;
+  asset_scope: string;
+  dimensions: EightDimHealthDimension[];
+  factors: EightDimHealthFactor[];
+  summary: EightDimHealthSummary;
+  /** 脚本端磁盘缓存命中标记；进程内缓存命中时为 undefined */
+  cached?: boolean;
+  build_seconds?: number;
+  error?: string;
+}
+
 /** 单位 → 展示格式（后端只给原始值，前端只做格式化，不做统计） */
 export function formatValue(value: number | null | undefined, unit?: string): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—';

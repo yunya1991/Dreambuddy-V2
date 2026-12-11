@@ -26,6 +26,7 @@ import {
   PriceForceChart,
   PriceRelationDrawer,
 } from './ForceCharts';
+import { EightDimHealthPanel } from './EightDimHealthPanel';
 import type {
   EightDimDimension,
   EightDimFactor,
@@ -877,6 +878,8 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
   // 研究模式：开启后下发未来收益/领先平移线，证据抽屉展开（PIT 原则，默认关，live 不含未来）
   const [research, setResearch] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  // 视图切换（Task 7）：图表视图 / 健康矩阵；健康面板独立消费元数据-only 端点
+  const [panel, setPanel] = useState<'charts' | 'health'>('charts');
 
   // WP-R4 分页：固定首次 as_of/snapshot_id 向前翻页，按 t 去重合并；失败不清空现有序列。
   const loadOlder = useCallback(
@@ -992,22 +995,52 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
         </div>
       </header>
 
-      {error && (
+      {/* 视图切换：图表视图 / 健康矩阵（Task 7）；健康面板独立于 overview 可用性 */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+        <div className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5">
+          {(['charts', 'health'] as const).map((v) => (
+            <button
+              key={v}
+              type="button"
+              onClick={() => setPanel(v)}
+              className={`rounded-md px-2.5 py-1 text-[11px] ${
+                panel === v ? 'bg-indigo-500/20 text-indigo-200' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {v === 'charts' ? '图表视图' : '健康矩阵'}
+            </button>
+          ))}
+        </div>
+        <span className="text-[10px] text-slate-600">
+          {panel === 'charts' ? '维度图 / 偏离热力 / 因子明细' : '35 因子可观测状态（元数据-only）'}
+        </span>
+      </div>
+
+      {panel === 'health' && (
+        <EightDimHealthPanel
+          onDrill={(dimension) => {
+            setActive(dimension);
+            setPanel('charts');
+          }}
+        />
+      )}
+
+      {panel === 'charts' && error && (
         <V3Empty title="八维服务暂不可用" description={`${error}；可稍后刷新重试`} />
       )}
 
-      {loading && !eight && (
+      {panel === 'charts' && loading && !eight && (
         <div className="h-24 animate-pulse rounded-lg bg-slate-800/40" />
       )}
 
-      {eight && !available && (
+      {panel === 'charts' && eight && !available && (
         <V3Empty
           title="八维数据暂不可用"
           description={eight.reason || eight.error || '后端未产出 eight_dim（FAIL-OPEN）；不占位伪造。'}
         />
       )}
 
-      {eight && available && (
+      {panel === 'charts' && eight && available && (
         <>
           {/* 维度选择 + 视图切换 */}
           <div className="flex flex-wrap items-start justify-between gap-2">
