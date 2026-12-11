@@ -468,6 +468,10 @@ export interface EightDimSeriesPoint {
   dev: number | null;
   pct: number | null;
   status: string;
+  /** 金融语义方向：1=多、-1=空、0=中性；null/缺省=不可定向（后端按语义规则给出） */
+  dir?: number | null;
+  /** 方向信号强度（z 量级，仅条件规则因子给出） */
+  signal?: number | null;
 }
 
 /** WP-R3 完整时序分页元数据：本页切片 + 向前翻页游标（next_before）。 */
@@ -561,6 +565,8 @@ export interface EightDimSemantics {
   leader_asset: string;
   direction_rule: string;
   level_direction_rule: string;
+  /** 条件定向规则（extreme_reversal / oi_price_quadrant）；空=无 */
+  conditional_rule?: string;
 }
 
 export interface EightDimCompetition {

@@ -9,8 +9,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import {
+  Bar,
   Brush,
   CartesianGrid,
+  Cell,
   ComposedChart,
   Line,
   ReferenceLine,
@@ -112,13 +114,36 @@ function FactorChart({ factor }: { factor: EightDimFactor }) {
     anchor: p.anchor,
     dev: p.dev,
     pct: p.pct,
+    dir: p.dir ?? null,
+    signal: p.signal ?? null,
   }));
+  const directed = data.filter((d) => d.dir != null);
+  const latestDir = directed.length > 0 ? directed[directed.length - 1].dir : null;
+  const dirStyle =
+    latestDir === 1
+      ? { label: '多头', cls: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300' }
+      : latestDir === -1
+        ? { label: '空头', cls: 'border-rose-500/40 bg-rose-500/10 text-rose-300' }
+        : latestDir === 0
+          ? { label: '中性', cls: 'border-slate-700 bg-slate-800/40 text-slate-400' }
+          : { label: '不可定向', cls: 'border-slate-800 bg-slate-900/40 text-slate-600' };
+  const ruleLabel =
+    factor.semantics?.conditional_rule === 'extreme_reversal'
+      ? '极值反转'
+      : factor.semantics?.conditional_rule === 'oi_price_quadrant'
+        ? '价格四象限'
+        : '';
   return (
     <div className="space-y-2">
       <div className="rounded-lg border border-slate-800/60 bg-slate-900/30 p-2">
         <p className="mb-1 text-[10px] text-slate-500">
           raw + 主锚（{factor.anchor?.type ?? '—'} · {factor.anchor?.id ?? '—'}）
         </p>
+        <div className="mb-1 flex items-center gap-1 text-[9px] text-slate-500">
+          <span>金融语义方向</span>
+          <span className={`rounded border px-1.5 py-0.5 ${dirStyle.cls}`}>{dirStyle.label}</span>
+          {ruleLabel ? <span className="text-slate-600">· {ruleLabel}</span> : null}
+        </div>
         <ResponsiveContainer width="100%" height={190}>
           <ComposedChart data={data} margin={{ top: 6, right: 10, bottom: 0, left: 0 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
@@ -167,6 +192,26 @@ function FactorChart({ factor }: { factor: EightDimFactor }) {
               connectNulls={false}
               isAnimationActive={false}
             />
+          </ComposedChart>
+        </ResponsiveContainer>
+      </div>
+      <div className="rounded-lg border border-slate-800/60 bg-slate-900/30 p-2">
+        <p className="mb-1 text-[10px] text-slate-500">
+          方向带（多=绿 / 空=红 / 中性=灰；按金融语义逐日定向，非统计推断）
+        </p>
+        <ResponsiveContainer width="100%" height={38}>
+          <ComposedChart data={data} margin={{ top: 2, right: 10, bottom: 0, left: 0 }}>
+            <XAxis dataKey="x" hide />
+            <YAxis hide domain={[-1, 1]} />
+            <ReferenceLine y={0} stroke="#475569" />
+            <Bar dataKey="dir" isAnimationActive={false}>
+              {data.map((d, index) => (
+                <Cell
+                  key={index}
+                  fill={d.dir === 1 ? '#22c55e' : d.dir === -1 ? '#ef4444' : '#334155'}
+                />
+              ))}
+            </Bar>
           </ComposedChart>
         </ResponsiveContainer>
       </div>

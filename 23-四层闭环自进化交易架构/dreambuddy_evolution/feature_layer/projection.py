@@ -84,6 +84,10 @@ def _point_payload(p) -> dict:
         "dev": _f(p.deviation),
         "pct": _f(p.percentile),
         "status": p.status,
+        # 金融语义方向（-1 空 / 0 中性 / 1 多）；由 factor_signal_by_day 按语义契约
+        # 逐日计算后回填到展示页，缺省 null（不可定向/无规则），前端不重算。
+        "dir": None,
+        "signal": None,
     }
 
 
@@ -225,6 +229,8 @@ def _semantics_payload(sem: Optional[S.FactorSemantics]) -> Optional[dict]:
         "leader_asset": sem.leader_asset,
         "direction_rule": sem.direction_rule,
         "level_direction_rule": sem.level_direction_rule,
+        # 条件定向规则：前端展示「按语义直接定向」的依据（extreme_reversal/oi_price_quadrant）
+        "conditional_rule": sem.conditional_rule,
     }
 
 
@@ -521,6 +527,18 @@ def build_eight_dim_payload(
             factor_by_name[factor_name] = factor
             if sem is not None and status in DISPLAYABLE_STATUSES and pts:
                 vals, ts = _force_arrays(pts)
+                # 逐点方向：按金融语义契约直接给出（conditional 走区间规则），
+                # 只回填到展示页 series，不改物化/偏离计算。
+                try:
+                    signal_by_day = DR.factor_signal_by_day(vals, ts, sem, leader_close)
+                except Exception:
+                    signal_by_day = {}
+                if signal_by_day:
+                    for point in factor["series"]:
+                        value = signal_by_day.get(int(point["t"]) // PC.DAY_SECONDS)
+                        if value is not None:
+                            point["dir"] = 1 if value > 0 else (-1 if value < 0 else 0)
+                            point["signal"] = _f(value)
                 # 维度内关系/维度力量覆盖全部八维（不只 force_scope），但只有
                 # force_dims 才计算逐因子 force（保持 G1 门控口径）。
                 dim_items.setdefault(dim, []).append((factor_name, sem.display_name, vals, ts, sem))

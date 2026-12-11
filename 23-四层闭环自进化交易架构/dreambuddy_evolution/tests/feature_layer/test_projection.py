@@ -112,6 +112,8 @@ def test_real_db_calendar_availability():
     assert "warming_up" in oi
     assert 0 < oi["n_calendar_days"] < 250
     assert oi["series"], "C1 衍生品有观测就必须展示序列"
+    # 金融语义方向直接给出（1 多 / -1 空 / 0 中性），不等长周期验证。
+    assert any(p.get("dir") in (-1, 0, 1) for p in oi["series"]), "C1 衍生品必须带多空方向"
     # 至少 C1/C8 应有数据
     for dim in ("C1", "C8"):
         d = next(x for x in payload["dimensions"] if x["dimension"] == dim)
