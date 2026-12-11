@@ -41,6 +41,23 @@ DEFAULT_MIN_CALENDAR_DAYS = 250
 DEFAULT_MIN_VISUAL_SAMPLES = DEFAULT_MIN_CALENDAR_DAYS
 _DAILY_NATIVE_FREQUENCIES = {"1h", "2h", "4h", "1d"}
 
+# C1 衍生品五因子：数据源刚接入（OKX rubik 历史 + panewslab 正向累积）。
+# 2026-12-11 用户裁决「今天积累就展示今天，让前端先有数据」——门槛降为 1 天（有观测即展示），
+# 同时用 warming_up 标记样本仍不足 90 天；其余维度维持 250 天门槛不变。
+MIN_CALENDAR_DAYS_OVERRIDES: dict[str, int] = {
+    "long_short_ratio": 1,
+    "open_interest": 1,
+    "liq_long_24h": 1,
+    "liq_short_24h": 1,
+    "exchange_inflow_24h": 1,
+}
+WARMING_UP_TARGET_DAYS = 90
+
+
+def effective_min_calendar_days(definition: FeatureDefinition, default_min: int) -> int:
+    """因子级门槛：C1 衍生品早期展示覆盖默认值，其余因子沿用调用方门槛。"""
+    return MIN_CALENDAR_DAYS_OVERRIDES.get(definition.metric_name, default_min)
+
 
 @dataclass
 class MaterializationResult:
@@ -75,6 +92,8 @@ def _base_metadata(definition: FeatureDefinition, spec: Optional[D.DayAggregatio
         "day_agg": spec.day_agg if spec else None,
         "agg_semantic": spec.agg_semantic if spec else None,
         "pit_unsafe": bool(spec and spec.requires_release_vintage),
+        "min_calendar_days": effective_min_calendar_days(definition, DEFAULT_MIN_CALENDAR_DAYS),
+        "warming_up": False,
         "status": STATUS_UNAVAILABLE,
         "unavailable_reason": "no_data" if spec else "unregistered_aggregation",
     }
@@ -129,6 +148,7 @@ def _build_metadata(
     reference = int(as_of) if as_of is not None else last
     age_days = max(0.0, (reference - last) / 86400.0)
     expected = max(1, _expected_periods(spec, first, last, n_days))
+    min_days = effective_min_calendar_days(definition, min_calendar_days)
     metadata.update(
         {
             "n_points": n_points,
@@ -138,11 +158,17 @@ def _build_metadata(
             "age_days": age_days,
             "coverage_ratio": n_points / expected,
             "pit_unsafe": spec.requires_release_vintage and not _has_release_and_vintage(raw),
+            "min_calendar_days": min_days,
+            # 早期展示标记：C1 衍生品有观测即展示，但样本 <90 天时明确告知「积累中」。
+            "warming_up": (
+                definition.metric_name in MIN_CALENDAR_DAYS_OVERRIDES
+                and n_days < WARMING_UP_TARGET_DAYS
+            ),
             "status": "available",
             "unavailable_reason": "",
         }
     )
-    if spec.native_frequency in _DAILY_NATIVE_FREQUENCIES and n_days < min_calendar_days:
+    if spec.native_frequency in _DAILY_NATIVE_FREQUENCIES and n_days < min_days:
         metadata["status"] = STATUS_UNAVAILABLE
         metadata["unavailable_reason"] = "insufficient_calendar_days"
     elif age_days > spec.stale_threshold_days:

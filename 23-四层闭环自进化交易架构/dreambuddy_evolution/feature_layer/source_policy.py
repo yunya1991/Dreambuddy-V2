@@ -24,10 +24,29 @@ FACTOR_SOURCE_POLICY: dict[tuple[str, str], dict[str, object]] = {
         "mode": "concat_dedupe",
         "sources": ["farside", "etf_flow"],
     },
-    # 多空比：不同交易所口径不可混排，固定单一主源（Binance 优先，OKX 兜底）。
+    # 多空比：既有小时序列（long_short_ratio 采集器）与 OKX rubik 日频历史同为 OKX 口径，
+    # 拼接去重可同时保留近月小时点与 180 天日频历史；不同交易所（binance_futures）不混排。
     ("long_short_ratio", "long_short_ratio"): {
+        "mode": "concat_dedupe",
+        "sources": ["long_short_ratio", "okx"],
+    },
+    # 衍生品快照：只认 panewslab 全市场口径；OKX rubik 单交易所量级不同（约 2B vs 85B），
+    # 严禁混排，OKX 数据只作为独立 auxiliary 指标存储。
+    ("derivatives_spot", "fut_open_interest_usd"): {
         "mode": "single",
-        "sources": ["long_short_ratio", "binance_futures", "okx"],
+        "sources": ["panewslab"],
+    },
+    ("derivatives_spot", "fut_liq_long_24h_usd"): {
+        "mode": "single",
+        "sources": ["panewslab"],
+    },
+    ("derivatives_spot", "fut_liq_short_24h_usd"): {
+        "mode": "single",
+        "sources": ["panewslab"],
+    },
+    ("exchanges_whales", "ex_summary_inflowUsd24h"): {
+        "mode": "single",
+        "sources": ["panewslab"],
     },
     # 社媒量：social_volume 为主口径，news_aggregator 仅零星记录忽略。
     ("social_volume", "news_count_24h"): {

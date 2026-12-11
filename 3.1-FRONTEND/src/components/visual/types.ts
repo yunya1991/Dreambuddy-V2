@@ -534,6 +534,10 @@ export interface EightDimFactor {
   age_days?: number | null;
   degenerate_ratio?: number | null;
   pit_unsafe?: boolean | null;
+  /** 因子级最小日历天数门槛（C1 衍生品=1 天早期展示，其余 250 天） */
+  min_calendar_days?: number | null;
+  /** 数据仍在积累（样本 < 90 天）：只展示原始轨迹，避免误读 */
+  warming_up?: boolean | null;
   /** 语义轴/极性等只读语义（G1 力量视图） */
   semantics?: EightDimSemantics | null;
   /** L1-L4 四层力量投影；非力量维度为 null */
@@ -744,6 +748,10 @@ export interface EightDimHealthFactor {
   leader_asset: string | null;
   unit: string | null;
   native_frequency: string | null;
+  /** 因子级最小日历天数门槛；缺省回退 summary.min_calendar_days */
+  min_calendar_days?: number;
+  /** 数据仍在积累（样本 < 90 天） */
+  warming_up?: boolean;
 }
 
 export interface EightDimHealthDimension {

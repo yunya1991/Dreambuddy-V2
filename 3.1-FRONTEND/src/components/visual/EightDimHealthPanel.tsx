@@ -72,9 +72,11 @@ function fmtDegenerate(v: number | null | undefined): string {
 }
 
 // 缺口天数：距最小日历天数阈值的差额（纯展示派生，非统计重算）。
+// 因子自带门槛优先（C1 衍生品=1 天），缺省回退 summary 的 250 天。
 function gapDays(f: EightDimHealthFactor, minCalendarDays: number): number {
-  if (!Number.isFinite(minCalendarDays) || minCalendarDays <= 0) return 0;
-  return Math.max(0, minCalendarDays - (f.n_calendar_days ?? 0));
+  const threshold = f.min_calendar_days ?? minCalendarDays;
+  if (!Number.isFinite(threshold) || threshold <= 0) return 0;
+  return Math.max(0, threshold - (f.n_calendar_days ?? 0));
 }
 
 async function fetchHealth(): Promise<EightDimHealth> {
@@ -239,6 +241,11 @@ export function EightDimHealthPanel({ onDrill }: EightDimHealthPanelProps) {
                             <span className={`inline-block rounded border px-1.5 py-0.5 text-[8.5px] ${TONE_STYLE[cls.tone]}`}>
                               {cls.label}
                             </span>
+                            {f.warming_up ? (
+                              <span className="ml-1 inline-block rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[8.5px] text-amber-300">
+                                积累中 {f.n_calendar_days ?? 0}d
+                              </span>
+                            ) : null}
                           </td>
                           <td className="px-2 py-1 text-right font-mono text-[10px] text-slate-300">
                             {fmtPct(f.coverage_ratio)}

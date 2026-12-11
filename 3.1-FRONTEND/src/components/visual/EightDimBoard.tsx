@@ -205,6 +205,11 @@ function FactorCard({ factor }: { factor: EightDimFactor }) {
         <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] ${statusChip(factor.status)}`}>
           {factor.status}
         </span>
+        {factor.warming_up ? (
+          <span className="shrink-0 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[9px] text-amber-300">
+            积累中 {factor.n_calendar_days ?? 0}d
+          </span>
+        ) : null}
       </header>
       <FactorChart factor={factor} />
       {/* 状态层占位：Phase 1e 未开放，不伪造状态带 */}
@@ -719,6 +724,11 @@ export function DimensionChart({
                   <span className={badge(unitLabelOf(unitKeyOf(f)), 'muted')}>
                     {unitLabelOf(unitKeyOf(f))}
                   </span>
+                  {f.warming_up && (
+                    <span className={badge(`积累中 ${f.n_calendar_days ?? 0}d/90d`, 'warn')}>
+                      积累中 {f.n_calendar_days ?? 0}d/90d
+                    </span>
+                  )}
                   {typeof coverage === 'number' && (
                     <span className={badge(`覆盖 ${(coverage * 100).toFixed(0)}%`, 'muted')}>
                       覆盖 {(coverage * 100).toFixed(0)}%

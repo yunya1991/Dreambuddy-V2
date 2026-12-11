@@ -130,7 +130,9 @@ def test_aggregation_never_uses_observation_before_available_at():
 
 
 def test_short_calendar_history_is_unavailable_even_with_many_hourly_points(monkeypatch):
-    fd = R.get("C1_long_short_ratio_raw_ema20")
+    # C1 衍生品已改为「有观测即展示」（见 test_c1_derivatives_backfill），
+    # 默认 250 天门槛改由非 C1 因子守护。
+    fd = R.get("C3_active_addresses_raw_ema20")
     ts = [DAY0 + i * 3600 for i in range(30 * 24)]
     result = _materialize_raw(monkeypatch, fd, _raw(ts, np.arange(len(ts)) + 1.0))
     assert result.metadata["status"] == "unavailable"

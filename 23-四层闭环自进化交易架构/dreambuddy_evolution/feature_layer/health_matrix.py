@@ -222,6 +222,8 @@ def _empty_health_record(dim: str, factor_name: str) -> dict:
         "leader_asset": None,
         "unit": None,
         "native_frequency": None,
+        "min_calendar_days": M.DEFAULT_MIN_CALENDAR_DAYS,
+        "warming_up": False,
     }
 
 
@@ -305,6 +307,8 @@ def build_eight_dim_health_matrix(
                 "leader_asset": md["leader_asset"],
                 "unit": md["unit"],
                 "native_frequency": md["native_frequency"],
+                "min_calendar_days": md["min_calendar_days"],
+                "warming_up": bool(md["warming_up"]),
             }
         st = rec["status"]
         bucket = f"n_{st}"

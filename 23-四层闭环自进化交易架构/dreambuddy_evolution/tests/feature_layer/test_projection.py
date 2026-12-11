@@ -97,7 +97,7 @@ def test_unavailable_factor_series_empty_not_faked(tmp_path):
 
 @pytest.mark.skipif(not DEFAULT_PANEL_DB.exists(), reason="local panel db not present")
 def test_real_db_calendar_availability():
-    """真实面板：长历史 C6/C7 放行，短日历 4h 因子明确报覆盖不足。"""
+    """真实面板：长历史 C6/C7 放行；C1 衍生品有观测即展示（2026-12-11 用户裁决）。"""
     payload = P.build_eight_dim_payload(DEFAULT_PANEL_DB, as_of=None, symbols=["BTC"])
     c6 = next(d for d in payload["dimensions"] if d["dimension"] == "C6")
     assert c6["status"] == "available"
@@ -106,9 +106,12 @@ def test_real_db_calendar_availability():
     assert stable["status"] == "available"
     c1 = next(d for d in payload["dimensions"] if d["dimension"] == "C1")
     oi = next(f for f in c1["factors"] if f["factor_name"] == "open_interest")
-    assert oi["status"] == "unavailable"
-    assert oi["unavailable_reason"] == "insufficient_calendar_days"
+    # 「今天积累就展示今天」：不再因 <250 天整段判死，且带 warming_up 标记。
+    assert oi["status"] == "available"
+    assert oi["min_calendar_days"] == 1
+    assert "warming_up" in oi
     assert 0 < oi["n_calendar_days"] < 250
+    assert oi["series"], "C1 衍生品有观测就必须展示序列"
     # 至少 C1/C8 应有数据
     for dim in ("C1", "C8"):
         d = next(x for x in payload["dimensions"] if x["dimension"] == dim)
