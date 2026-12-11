@@ -22,6 +22,7 @@ import numpy as np
 
 from ..core.dimension_mapping import DIM_SPEC, EIGHT_DIMS  # torch-free 模块
 from . import contracts as C
+from . import dimension_relations as DR
 from . import factor_semantics as S
 from . import force_layer as F
 from . import group_competition as G
@@ -423,6 +424,7 @@ def build_eight_dim_payload(
     unavailable_notes = []
     factor_by_name: dict[str, dict] = {}
     force_by_name: dict[str, F.FactorForce] = {}
+    dim_items: dict[str, list[tuple[str, str, object, object, object]]] = {}
     for dim in EIGHT_DIMS:
         dim_defs = R.list_definitions(dimension=dim)
         factors = []
@@ -517,20 +519,24 @@ def build_eight_dim_payload(
             }
             factors.append(factor)
             factor_by_name[factor_name] = factor
-            if dim in force_dims and sem is not None and status in DISPLAYABLE_STATUSES and pts:
+            if sem is not None and status in DISPLAYABLE_STATUSES and pts:
                 vals, ts = _force_arrays(pts)
-                force_by_name[factor_name] = F.evaluate_factor_force(
-                    vals,
-                    ts,
-                    semantics=sem,
-                    native_frequency=result.metadata.get("native_frequency")
-                    or primary.native_frequency,
-                    agg_semantic=result.metadata.get("agg_semantic"),
-                    metadata=result.metadata,
-                    leader_returns=leader_returns,
-                    policy=FORCE_POLICY,
-                )
-                factor["price_relation"] = _relation_payload(vals, ts, sem, leader_close)
+                # 维度内关系/维度力量覆盖全部八维（不只 force_scope），但只有
+                # force_dims 才计算逐因子 force（保持 G1 门控口径）。
+                dim_items.setdefault(dim, []).append((factor_name, sem.display_name, vals, ts, sem))
+                if dim in force_dims:
+                    force_by_name[factor_name] = F.evaluate_factor_force(
+                        vals,
+                        ts,
+                        semantics=sem,
+                        native_frequency=result.metadata.get("native_frequency")
+                        or primary.native_frequency,
+                        agg_semantic=result.metadata.get("agg_semantic"),
+                        metadata=result.metadata,
+                        leader_returns=leader_returns,
+                        policy=FORCE_POLICY,
+                    )
+                    factor["price_relation"] = _relation_payload(vals, ts, sem, leader_close)
         avail = [f for f in factors if f["status"] in DISPLAYABLE_STATUSES]
         dim_status = "available" if avail else "unavailable"
         if dim_status == "unavailable":
@@ -553,6 +559,12 @@ def build_eight_dim_payload(
 
     matrix = _build_matrix(dimensions)
     table = _build_table(dimensions)
+    intra_relations = {
+        dim: DR.intra_dimension_relations(items)
+        for dim, items in dim_items.items()
+        if len(items) >= 2
+    }
+    dimension_price = DR.dimension_price_relations(dim_items, leader_close)
     payload = {
         "as_of": as_of,
         "snapshot_id": snapshot_id,
@@ -573,6 +585,10 @@ def build_eight_dim_payload(
         "unavailable": unavailable_notes,
         "state_layer": {"available": False, "reason": "Phase 1e 状态切换层未开放"},
         "price_context": PC.price_context_payload(price_ctx) if price_ctx is not None else None,
+        # 维度内因子两两关系（替代「维度内因子 vs 价格」的错位语义）。
+        "intra_dimension_relations": intra_relations,
+        # 各维归一化力量（因子方向信号 z 等权均值）× 价格。
+        "dimension_price_relations": dimension_price,
         "force_scope": {
             "dimensions": sorted(force_dims),
             "research": bool(research),

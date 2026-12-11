@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import {
+  DimensionRelationPanel,
   FactorForceCard,
   PriceForceChart,
   PriceRelationDrawer,
@@ -132,6 +133,50 @@ describe('ForceCharts（C3 力量视图）', () => {
       />,
     );
     expect(screen.getByText('积累中 34/120')).toBeInTheDocument();
+  });
+
+  it('维度内关系 / 各维×价格 双子 tab 切换', () => {
+    render(
+      <DimensionRelationPanel
+        dimension="C1"
+        intra={[
+          {
+            a: 'open_interest',
+            a_label: '未平仓合约',
+            b: 'long_short_ratio',
+            b_label: '多空账户比',
+            label: null,
+            lag_days: -2,
+            corr: -0.44,
+            sample_n: 25,
+            required_samples: 120,
+            note: 'insufficient_samples',
+            insufficient: true,
+            lag_curve: [{ lag: -2, corr: -0.44 }],
+          },
+        ]}
+        all={{
+          C1: {
+            dimension: 'C1',
+            n_factors: 7,
+            n_directional: 1,
+            strength_n: 30,
+            label: null,
+            lag_days: 0,
+            corr: 0.2,
+            stability: null,
+            sample_n: 30,
+            required_samples: 120,
+            note: 'insufficient_samples',
+            lag_curve: [{ lag: 0, corr: 0.2 }],
+          },
+        }}
+      />,
+    );
+    expect(screen.getByText('未平仓合约')).toBeInTheDocument();
+    expect(screen.getByText('积累中 25/120')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /各维 × 价格/ }));
+    expect(screen.getByText('1/7')).toBeInTheDocument();
   });
 
   it('价格上下文缺失时降级且不阻塞', () => {

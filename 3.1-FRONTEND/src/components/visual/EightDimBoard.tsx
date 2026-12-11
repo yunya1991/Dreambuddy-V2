@@ -24,7 +24,7 @@ import {
   FactorForceCard,
   ForceOverviewChart,
   PriceForceChart,
-  PriceRelationDrawer,
+  DimensionRelationPanel,
 } from './ForceCharts';
 import { EightDimHealthPanel } from './EightDimHealthPanel';
 import type {
@@ -1147,7 +1147,11 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
                     <FactorForceCard key={f.factor_name} factor={f} index={i} />
                   ))}
                 </div>
-                <PriceRelationDrawer factors={activeDim.factors} research={research} />
+                <DimensionRelationPanel
+                  dimension={activeDim.dimension}
+                  intra={eight.intra_dimension_relations?.[activeDim.dimension] ?? []}
+                  all={eight.dimension_price_relations ?? {}}
+                />
               </div>
             ) : (
               <div className="space-y-3">

@@ -141,6 +141,24 @@ def evaluate_price_relation(
     ret_day = _log_return_by_day(leader_close)
     if not x_day or not ret_day:
         return _empty(as_of, note="no_data")
+    return relation_from_day_series(x_day, ret_day, as_of=as_of, policy=policy)
+
+
+def relation_from_day_series(
+    x_day: dict[int, float],
+    ret_day: dict[int, float],
+    *,
+    as_of: Optional[int] = None,
+    policy: Optional[RelationPolicy] = None,
+) -> PriceRelation:
+    """日序列 × 目标日收益 → 领先/共振/滞后关系。
+
+    公开给「维度力量 × 价格」复用：x_day 可以是单因子去量纲序列，
+    也可以是维度归一化力量（等权 z 均值）。
+    """
+    policy = policy or RelationPolicy()
+    if as_of is None:
+        as_of = max(x_day) if x_day else None
 
     lags = list(range(-policy.max_lag, policy.max_lag + 1))
     corrs: dict[int, float] = {}

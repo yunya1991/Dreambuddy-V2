@@ -23,7 +23,13 @@ import {
   useXAxisScale,
   useYAxisScale,
 } from 'recharts';
-import type { EightDimFactor, EightDimPriceContext, EightDimPriceRelation } from './types';
+import type {
+  EightDimDimensionPriceRelation,
+  EightDimFactor,
+  EightDimIntraRelation,
+  EightDimPriceContext,
+  EightDimPriceRelation,
+} from './types';
 
 const DAY = 86400;
 const UP = '#10b981';
@@ -1246,6 +1252,212 @@ export function PriceRelationDrawer({
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ── 维度内关系 / 各维×价格 双子 tab（2026-12-11 用户裁决）
+// 维度内证据回答「谁跟谁同向/谁先动」，不再拿维度内因子去对价格；
+// 各维×价格用「可定向因子方向信号 z 等权均值」作为归一化维度力量。
+type RelBadge = {
+  label: EightDimPriceRelation['label'];
+  note?: string;
+  sample_n: number;
+  required_samples?: number;
+  lag_curve?: Array<{ lag: number; corr: number }>;
+};
+
+function relBadgeText(rel: RelBadge): string {
+  switch (rel.label) {
+    case 'leading':
+      return '领先';
+    case 'coincident':
+      return '共振';
+    case 'lagging':
+      return '滞后';
+    case 'unstable':
+      return '不稳定';
+    default:
+      if (rel.note === 'insufficient_samples' && (rel.lag_curve?.length ?? 0) > 0) {
+        return `积累中 ${rel.sample_n}/${rel.required_samples ?? 120}`;
+      }
+      return '无稳定关系';
+  }
+}
+
+function relBadgeCls(rel: RelBadge): string {
+  if (rel.label) {
+    if (rel.label === 'leading') return 'border-indigo-500/40 bg-indigo-500/10 text-indigo-200';
+    if (rel.label === 'coincident') return 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200';
+    if (rel.label === 'lagging') return 'border-amber-500/40 bg-amber-500/10 text-amber-200';
+    return 'border-slate-700 bg-slate-800/40 text-slate-300';
+  }
+  return rel.note === 'insufficient_samples'
+    ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+    : 'border-slate-700 bg-slate-800/40 text-slate-400';
+}
+
+const relationCurveAdapter = (
+  curve: Array<{ lag: number; corr: number }> | undefined,
+  lag: number | null,
+): EightDimPriceRelation => ({
+  label: null,
+  lag_days: lag,
+  corr: null,
+  stability: null,
+  sample_n: 0,
+  as_of: null,
+  lag_curve: curve ?? [],
+});
+
+export function DimensionRelationPanel({
+  dimension,
+  intra,
+  all,
+}: {
+  dimension: string;
+  intra: EightDimIntraRelation[];
+  all: Record<string, EightDimDimensionPriceRelation>;
+}) {
+  const [tab, setTab] = useState<'intra' | 'dimension'>('intra');
+  const intraList = intra ?? [];
+  const dimList = Object.values(all ?? {}).sort((a, b) => a.dimension.localeCompare(b.dimension));
+  if (intraList.length === 0 && dimList.length === 0) return null;
+  const labelCount = intraList.filter((r) => r.label).length;
+
+  return (
+    <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setTab('intra')}
+            className={`rounded border px-2 py-0.5 text-[10px] ${
+              tab === 'intra'
+                ? 'border-indigo-500/55 bg-indigo-500/10 text-indigo-200'
+                : 'border-slate-800 bg-slate-900/40 text-slate-500 hover:border-slate-700'
+            }`}
+          >
+            维度内关系（{intraList.length}）
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('dimension')}
+            className={`rounded border px-2 py-0.5 text-[10px] ${
+              tab === 'dimension'
+                ? 'border-indigo-500/55 bg-indigo-500/10 text-indigo-200'
+                : 'border-slate-800 bg-slate-900/40 text-slate-500 hover:border-slate-700'
+            }`}
+          >
+            各维 × 价格（{dimList.length}）
+          </button>
+        </div>
+        <span className="text-[9px] text-slate-500">
+          {tab === 'intra'
+            ? `${dimension} 内因子两两互相关 · ${labelCount} 条已出标签 · 统计标签需 120 对`
+            : '维度力量 = 可定向因子方向信号 z 等权均值 · conditional 极性不计入'}
+        </span>
+      </header>
+
+      {tab === 'intra' ? (
+        <div className="mt-2 overflow-x-auto">
+          <table className="w-full border-collapse">
+            <thead>
+              <tr className="border-b border-slate-800 text-[9px] text-slate-500">
+                <th className="px-2 py-1 text-left">因子 A</th>
+                <th className="px-2 py-1 text-left">因子 B</th>
+                <th className="px-2 py-1 text-left">关系</th>
+                <th className="px-2 py-1 text-right">lag</th>
+                <th className="px-2 py-1 text-right">corr</th>
+                <th className="px-2 py-1 text-right">n</th>
+                <th className="px-2 py-1 text-left">证据</th>
+              </tr>
+            </thead>
+            <tbody>
+              {intraList.map((r) => (
+                <tr key={`${r.a}-${r.b}`} className="border-b border-slate-800/50 last:border-0">
+                  <td className="px-2 py-1 text-[10px] text-slate-300">{r.a_label || r.a}</td>
+                  <td className="px-2 py-1 text-[10px] text-slate-300">{r.b_label || r.b}</td>
+                  <td className="px-2 py-1">
+                    <span className={`rounded border px-1 py-0.5 text-[9px] ${relBadgeCls(r)}`}>
+                      {relBadgeText(r)}
+                    </span>
+                  </td>
+                  <td className="px-2 py-1 text-right font-mono text-[10px] text-slate-300">
+                    {r.lag_days ?? '—'}
+                  </td>
+                  <td className="px-2 py-1 text-right font-mono text-[10px] text-slate-300">
+                    {fmt(r.corr, 3)}
+                  </td>
+                  <td className="px-2 py-1 text-right font-mono text-[10px] text-slate-400">
+                    {r.sample_n}
+                  </td>
+                  <td className="w-40 px-2 py-1">
+                    {r.lag_curve?.length ? (
+                      <LagCurveMini
+                        rel={relationCurveAdapter(r.lag_curve, r.lag_days)}
+                        color={r.corr != null && r.corr < 0 ? DOWN : UP}
+                      />
+                    ) : (
+                      <span className="text-[9px] text-slate-600">仅 top3 展示</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="mt-2 overflow-x-auto">
+          <table className="w-full border-collapse">
+            <thead>
+              <tr className="border-b border-slate-800 text-[9px] text-slate-500">
+                <th className="px-2 py-1 text-left">维度</th>
+                <th className="px-2 py-1 text-right">可定向/因子</th>
+                <th className="px-2 py-1 text-left">与价格关系</th>
+                <th className="px-2 py-1 text-right">lag</th>
+                <th className="px-2 py-1 text-right">corr</th>
+                <th className="px-2 py-1 text-right">n</th>
+                <th className="px-2 py-1 text-left">证据</th>
+              </tr>
+            </thead>
+            <tbody>
+              {dimList.map((r) => (
+                <tr key={r.dimension} className="border-b border-slate-800/50 last:border-0">
+                  <td className="px-2 py-1 font-mono text-[10px] text-slate-300">{r.dimension}</td>
+                  <td className="px-2 py-1 text-right font-mono text-[10px] text-slate-400">
+                    {r.n_directional}/{r.n_factors}
+                  </td>
+                  <td className="px-2 py-1">
+                    <span className={`rounded border px-1 py-0.5 text-[9px] ${relBadgeCls(r)}`}>
+                      {relBadgeText(r)}
+                    </span>
+                  </td>
+                  <td className="px-2 py-1 text-right font-mono text-[10px] text-slate-300">
+                    {r.lag_days ?? '—'}
+                  </td>
+                  <td className="px-2 py-1 text-right font-mono text-[10px] text-slate-300">
+                    {fmt(r.corr, 3)}
+                  </td>
+                  <td className="px-2 py-1 text-right font-mono text-[10px] text-slate-400">
+                    {r.sample_n}
+                  </td>
+                  <td className="w-40 px-2 py-1">
+                    {r.lag_curve?.length ? (
+                      <LagCurveMini
+                        rel={relationCurveAdapter(r.lag_curve, r.lag_days)}
+                        color="var(--chart-indigo, #6366f1)"
+                      />
+                    ) : (
+                      <span className="text-[9px] text-slate-600">无曲线</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
     </section>

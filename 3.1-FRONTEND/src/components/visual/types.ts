@@ -627,6 +627,39 @@ export interface EightDimResearch {
   note: string;
 }
 
+/** 维度内两个因子之间的关系证据（只读后端互相关结果） */
+export interface EightDimIntraRelation {
+  a: string;
+  a_label: string;
+  b: string;
+  b_label: string;
+  label: EightDimRelationLabel;
+  lag_days: number | null;
+  corr: number | null;
+  sample_n: number;
+  required_samples?: number;
+  note?: string;
+  insufficient?: boolean;
+  lag_curve?: Array<{ lag: number; corr: number }>;
+}
+
+/** 各维归一化力量 × 价格关系（维度力量 = 可定向因子方向信号 z 等权均值） */
+export interface EightDimDimensionPriceRelation {
+  dimension: string;
+  n_factors: number;
+  /** 可静态定向的因子数（conditional 极性不计入） */
+  n_directional: number;
+  strength_n: number;
+  label: EightDimRelationLabel;
+  lag_days: number | null;
+  corr: number | null;
+  stability: string | null;
+  sample_n: number;
+  required_samples?: number;
+  note?: string;
+  lag_curve?: Array<{ lag: number; corr: number }>;
+}
+
 export interface EightDimPriceLatest {
   t: number;
   open: number | null;
@@ -715,6 +748,10 @@ export interface EightDimPayload {
   price_context?: EightDimPriceContext | null;
   /** G1 力量视图门控：本轮计算力量的维度与 research 标记 */
   force_scope?: EightDimForceScope | null;
+  /** 维度内因子两两关系（按 |corr| 降序；top3 带 lag 曲线） */
+  intra_dimension_relations?: Record<string, EightDimIntraRelation[]> | null;
+  /** 各维归一化力量（方向信号 z 等权均值）× 价格关系 */
+  dimension_price_relations?: Record<string, EightDimDimensionPriceRelation> | null;
   force_layers?: {
     stage: string;
     layers: string[];
