@@ -917,6 +917,14 @@ function MatrixHeatmap({ matrix }: { matrix: EightDimMatrix }) {
                 <td className="px-2 py-1 text-[10.5px] text-slate-300">
                   <span className="font-mono">{row}</span>
                   <span className="ml-1.5 text-slate-500">{matrix.row_labels[ri]}</span>
+                  {(() => {
+                    const dir = matrix.row_directions?.[ri];
+                    if (dir == null) return null;
+                    const text = dir > 0 ? '▲ 多' : dir < 0 ? '▼ 空' : '— 中性';
+                    const cls =
+                      dir > 0 ? 'text-emerald-300' : dir < 0 ? 'text-rose-300' : 'text-slate-500';
+                    return <span className={`ml-1 text-[9px] ${cls}`}>{text}</span>;
+                  })()}
                 </td>
                 {colLabels.map((_, ci) => {
                   const dev = rowValues[ci] ?? null;
@@ -1323,8 +1331,33 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
                     <tr key={ri} className="border-b border-slate-800/50 last:border-0">
                       {row.map((cell, ci) => {
                         const col = eight.table.columns[ci];
+                        if (col === 'latest_dir') {
+                          const d = typeof cell === 'number' ? cell : null;
+                          const text =
+                            d === 1
+                              ? '▲ 多'
+                              : d === -1
+                                ? '▼ 空'
+                                : d === 0
+                                  ? '— 中性'
+                                  : '不可定向';
+                          const cls =
+                            d === 1
+                              ? 'text-emerald-300'
+                              : d === -1
+                                ? 'text-rose-300'
+                                : 'text-slate-500';
+                          return (
+                            <td key={ci} className={`px-2 py-1 text-[10px] ${cls}`}>
+                              {text}
+                            </td>
+                          );
+                        }
                         const isNum =
-                          col === 'n' || col === 'latest_dev' || col === 'latest_pct';
+                          col === 'n' ||
+                          col === 'latest_dev' ||
+                          col === 'latest_pct' ||
+                          col === 'latest_force';
                         return (
                           <td
                             key={ci}

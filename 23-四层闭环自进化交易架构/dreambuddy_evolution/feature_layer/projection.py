@@ -628,6 +628,18 @@ def build_eight_dim_payload(
     return payload
 
 
+def _latest_direction(factor: dict) -> int | None:
+    """因子最新多空方向：优先力量 d，其次逐点语义方向（两者同源，缺失时互为兜底）。"""
+    force_latest = (factor.get("force") or {}).get("latest") or {}
+    direction = force_latest.get("direction")
+    if direction is not None:
+        return int(direction)
+    for point in reversed(factor.get("series") or []):
+        if point.get("dir") is not None:
+            return int(point["dir"])
+    return None
+
+
 def _build_matrix(dimensions: list[dict]) -> dict:
     rows = [d["dimension"] for d in dimensions]
     row_labels = [d["label"] for d in dimensions]
@@ -644,10 +656,15 @@ def _build_matrix(dimensions: list[dict]) -> dict:
         dev = f["latest"]["dev"] if f["latest"] else None
         values.append([dev])
         statuses.append("available")
+    row_directions = []
+    for d in dimensions:
+        avail = [f for f in d["factors"] if f["status"] in DISPLAYABLE_STATUSES]
+        row_directions.append(_latest_direction(avail[0]) if avail else None)
     return {
         "title": "八维偏离热力（crypto 市场级代理）",
         "rows": rows,
         "row_labels": row_labels,
+        "row_directions": row_directions,
         "cols": ["crypto"],
         "col_labels": ["crypto 市场"],
         "values": values,
@@ -666,6 +683,8 @@ def _build_table(dimensions: list[dict]) -> dict:
         "n",
         "latest_dev",
         "latest_pct",
+        "latest_dir",
+        "latest_force",
         "status",
     ]
     rows = []
@@ -681,6 +700,8 @@ def _build_table(dimensions: list[dict]) -> dict:
                     f["n"],
                     latest.get("dev"),
                     latest.get("pct"),
+                    _latest_direction(f),
+                    ((f.get("force") or {}).get("latest") or {}).get("force"),
                     f["status"],
                 ]
             )

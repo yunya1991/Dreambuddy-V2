@@ -232,3 +232,10 @@ def test_c1_conditional_direction_rules_declared():
     assert lsr.conditional_center == 1.0
     assert funding.conditional_center == 0.0
     assert 0.5 < lsr.conditional_quantile < 1.0
+    # 清算按变化量定向：多头清算上升=强制卖出（-1），尾部衰竭反转
+    assert S.FACTOR_SEMANTICS["liq_long_24h"].conditional_rule == (
+        S.CONDITIONAL_EXTREME_REVERSAL_CHANGE
+    )
+    assert S.FACTOR_SEMANTICS["liq_long_24h"].conditional_normal_sign == -1.0
+    assert S.FACTOR_SEMANTICS["liq_short_24h"].conditional_normal_sign == 1.0
+    assert S.FACTOR_SEMANTICS["fg_funding"].conditional_rule == S.CONDITIONAL_EXTREME_REVERSAL

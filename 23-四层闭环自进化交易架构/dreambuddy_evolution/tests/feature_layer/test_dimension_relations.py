@@ -34,11 +34,12 @@ def _item(name, display, values, n, sem_name=None):
 
 
 def test_is_directional_only_definite_polarity():
-    # 2026-12-11：已声明条件规则的 conditional 因子可定向；未声明规则的不硬编码符号
+    # 已声明条件规则的 conditional 因子可定向；未声明规则的仍不硬编码符号
     assert DR.is_directional(_sem("long_short_ratio")) is True
     assert DR.is_directional(_sem("open_interest")) is True
     assert DR.is_directional(_sem("funding_rate")) is True
-    assert DR.is_directional(_sem("liq_long_24h")) is False
+    assert DR.is_directional(_sem("liq_long_24h")) is True
+    assert DR.is_directional(_sem("fed_hold_prob")) is False
     assert DR.is_directional(_sem("exchange_inflow_24h")) is True
 
 
@@ -202,3 +203,18 @@ def test_oi_quadrant_is_pit_safe_when_future_prices_change():
     sig_b = DR.factor_signal_by_day(vals, _ts(n), sem, leader_b)
     for d in range(trend_day - 2, trend_day + 1):
         assert sig_a.get(d) == sig_b.get(d), "t 日信号不得使用 t 日之后价格"
+
+
+def test_liq_change_rule_normal_pressure_and_tail_exhaustion():
+    """liq_long：上升=强制卖出（常态负），极端上升=抛压衰竭（尾段反转正）。"""
+    n = 160
+    rng = np.random.default_rng(3)
+    steps = rng.normal(5e4, 3e4, n)
+    steps[-10:] += 3e6
+    vals = 1e6 + np.cumsum(steps)
+    sem = _sem("liq_long_24h")
+    sig = DR.factor_signal_by_day(vals, _ts(n), sem)
+    days = sorted(sig)
+    assert sig[days[60]] < 0, "常态：清算上升是卖出压力"
+    assert sig[days[-1]] > 0, "尾段：极端清算后反转看多"
+    assert sum(v < 0 for v in sig.values()) > sum(v > 0 for v in sig.values())

@@ -9,7 +9,8 @@
 本模块只做编排与合成，不新增语义、不重算统计口径、不读取价格方向：
   - ``force = d · s · m · (1 + α·c)``，其中 ``m ∈ {1.0, 0.5, 0.0}``；
   - ``w`` 只作为当前竞赛快照附加在 ``weighted_force = w · force``，不伪造历史权重序列；
-  - 方向仍由 L1 固定；``d=0``（非方向/条件极性/中间区间）时 force 恒为 0；
+  - 方向仍由 L1 固定；conditional 极性按语义规则执行定向（基金费率/多空比/清算/OI），
+    无规则的 conditional 才保持 d=0；
   - 缺口/样本不足保留 NaN，不补 0、不前向填充；
   - 全部计算单边因果，历史前缀不变。
 """
@@ -123,6 +124,36 @@ __all__ = [
 ]
 
 
+def _conditional_direction(
+    vals: np.ndarray,
+    ts: np.ndarray,
+    semantics: S.FactorSemantics,
+    leader_returns: dict[int, float] | None,
+) -> np.ndarray | None:
+    """conditional 因子按语义规则给出逐点多空方向（±1/0），无规则返回 None。
+
+    与八维面板共用同一实现，避免卡片 d 与图表方向带口径分叉。
+    """
+    if not semantics.conditional_rule:
+        return None
+    from . import dimension_relations as DR
+
+    try:
+        signals = DR.factor_signal_by_day(vals, ts, semantics, leader_returns=leader_returns or {})
+    except Exception:
+        return None
+    if not signals:
+        return None
+    out = np.full(vals.size, np.nan, dtype=float)
+    hit = False
+    for i, day in enumerate(ts // DAY_SECONDS):
+        value = signals.get(int(day))
+        if value is not None:
+            out[i] = float(np.sign(value))
+            hit = True
+    return out if hit else None
+
+
 def evaluate_factor_force(
     values,
     timestamps,
@@ -162,23 +193,27 @@ def evaluate_factor_force(
 
     data_form = _resolve_data_form(semantics, native_frequency, agg_semantic)
     strength = evaluate_strength(vals, ts, semantics=semantics, policy=policy.strength)
+    l1_direction = strength.direction
+    override = _conditional_direction(vals, ts, semantics, leader_returns)
+    if override is not None:
+        l1_direction = np.where(np.isfinite(override), override, strength.direction).astype(int)
     trajectory = evaluate_trajectory(
         vals,
         ts,
         data_form=data_form,
-        l1_direction=strength.direction,
+        l1_direction=l1_direction,
         extremum_reading=semantics.extremum_reading,
         policy=_trajectory_policy(data_form),
     )
     va = evaluate_va(
         vals,
         ts,
-        l1_direction=strength.direction,
+        l1_direction=l1_direction,
         axis=semantics.force_axis,
         policy=_va_policy(data_form),
     )
 
-    direction = strength.direction.astype(float)
+    direction = l1_direction.astype(float)
     strength_arr = strength.strength.astype(float)
     missing = ~np.isfinite(strength.percentile)
     direction[missing] = np.nan

@@ -723,6 +723,8 @@ export interface EightDimMatrix {
   title: string;
   rows: string[];
   row_labels: string[];
+  /** 每维代表因子最新多空方向：1=多、-1=空、0=中性、null=不可定向 */
+  row_directions?: Array<number | null>;
   cols: string[];
   col_labels: string[];
   values: (number | null)[][];

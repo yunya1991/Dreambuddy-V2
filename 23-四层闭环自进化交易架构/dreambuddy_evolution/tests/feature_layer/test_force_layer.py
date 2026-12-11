@@ -121,12 +121,15 @@ def test_non_directional_never_creates_force():
     assert np.isnan(ff.sensitivity)
 
 
-def test_conditional_polarity_has_strength_without_direction():
+def test_conditional_polarity_executes_direction_rule():
+    """2026-12-11：funding 非零就必须有多空方向（正费率常态=多，尾段反转）。"""
     vals = np.linspace(1e-4, 2e-4, 80)
     ff = _force("funding_rate", vals, "stock")
-    assert _last_finite(ff.direction) == 0.0
+    direction = _last_finite(ff.direction)
+    assert direction in (-1.0, 1.0)
     assert _last_finite(ff.strength) > 0.0
-    assert _last_finite(ff.force) == 0.0
+    # force = d·s·m；m 可为 0（轨迹未确认），但方向不得为 0。
+    assert _last_finite(ff.force) * direction >= 0.0
 
 
 def test_force_is_bounded_and_keeps_sign():

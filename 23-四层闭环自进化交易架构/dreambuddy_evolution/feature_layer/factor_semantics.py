@@ -47,10 +47,19 @@ LEVEL_POLARITIES = frozenset({LEVEL_INVERSE, LEVEL_SAME, LEVEL_NONE})
 
 # ── 区间条件定向规则（2026-12-11 用户裁决）：conditional 极性可执行化
 # extreme_reversal：常态按水平符号定向，扩张分位到尾部时反向（拥挤反转）。
+# extreme_reversal_change：按变化量符号定向（清算等零膨胀流量），尾部反向（衰竭）。
 # oi_price_quadrant：OI 单独无方向，按「滞后一期价格方向 × OI 增/减仓」给方向与强度。
 CONDITIONAL_EXTREME_REVERSAL = "extreme_reversal"
+CONDITIONAL_EXTREME_REVERSAL_CHANGE = "extreme_reversal_change"
 CONDITIONAL_OI_PRICE_QUADRANT = "oi_price_quadrant"
-CONDITIONAL_RULES = frozenset({"", CONDITIONAL_EXTREME_REVERSAL, CONDITIONAL_OI_PRICE_QUADRANT})
+CONDITIONAL_RULES = frozenset(
+    {
+        "",
+        CONDITIONAL_EXTREME_REVERSAL,
+        CONDITIONAL_EXTREME_REVERSAL_CHANGE,
+        CONDITIONAL_OI_PRICE_QUADRANT,
+    }
+)
 
 # 历史极值读法
 EXTREMUM_CONTINUATION = "continuation"  # 越极端，同向力量越强
@@ -128,6 +137,8 @@ class FactorSemantics:
     conditional_rule: str = ""
     conditional_center: float = 0.0  # extreme_reversal 的中性水平（LSR=1，funding=0）
     conditional_quantile: float = 0.9  # 尾部阈值（双侧：>=q 或 <=1-q 触发反转）
+    # extreme_reversal_change 的常态符号：清算额上升对多空力量的符号（liq_long=-1）
+    conditional_normal_sign: float = 1.0
 
     def __post_init__(self) -> None:
         if self.force_axis not in FORCE_AXES:
@@ -184,6 +195,10 @@ class FactorSemantics:
             raise ValueError(f"{self.factor_name}: conditional_rule requires conditional polarity")
         if not 0.5 < float(self.conditional_quantile) < 1.0:
             raise ValueError(f"{self.factor_name}: conditional_quantile must be in (0.5, 1)")
+        if self.conditional_rule == CONDITIONAL_EXTREME_REVERSAL_CHANGE and (
+            float(self.conditional_normal_sign) not in (-1.0, 1.0)
+        ):
+            raise ValueError(f"{self.factor_name}: extreme_reversal_change normal_sign must be ±1")
 
 
 def _sem(
@@ -210,6 +225,7 @@ def _sem(
     conditional_rule: str = "",
     conditional_center: float = 0.0,
     conditional_quantile: float = 0.9,
+    conditional_normal_sign: float = 1.0,
 ) -> FactorSemantics:
     return FactorSemantics(
         factor_name=factor_name,
@@ -235,6 +251,7 @@ def _sem(
         conditional_rule=conditional_rule,
         conditional_center=conditional_center,
         conditional_quantile=conditional_quantile,
+        conditional_normal_sign=conditional_normal_sign,
     )
 
 
@@ -384,7 +401,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         "抛压衰竭/短期底部特征。",
         EXTREMUM_REVERSAL,
         "log1p 后的扩张分位；极端高分位读衰竭，不线性外推。",
-        "sign(Δliq_long); tail: -sign(Δliq_long)",
+        "sign(Δliq_long) 的常态为负（强平卖出=空头力量）；tail: 反向（抛压衰竭）",
         "价格下跌 → 多头保证金不足 → 强平卖出 → 进一步下跌（清算瀑布）；" "强平出清后卖压衰竭。",
         "追加保证金/强制平仓；期权做市商 gamma 对冲。",
         "log1p 后的扩张分位；按波动 regime 分层。",
@@ -396,6 +413,8 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         DATA_ROLLING_24H,
         requires_pairing=("btc_abs_1d_log_return", "funding_rate"),
         competition_group="liquidation",
+        conditional_rule=CONDITIONAL_EXTREME_REVERSAL_CHANGE,
+        conditional_normal_sign=-1.0,
     ),
     "liq_short_24h": _sem(
         "liq_short_24h",
@@ -421,6 +440,8 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         DATA_ROLLING_24H,
         requires_pairing=("btc_abs_1d_log_return", "funding_rate"),
         competition_group="liquidation",
+        conditional_rule=CONDITIONAL_EXTREME_REVERSAL_CHANGE,
+        conditional_normal_sign=1.0,
     ),
     # ------------------------------------------------------------------ C2
     "fear_greed": _sem(
@@ -544,6 +565,9 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         DATA_STOCK,
         requires_pairing=("fear_greed", "funding_rate"),
         competition_group="fear_greed_family",
+        conditional_rule=CONDITIONAL_EXTREME_REVERSAL,
+        conditional_center=0.0,
+        conditional_quantile=0.9,
     ),
     # ------------------------------------------------------------------ C3
     "active_addresses": _sem(

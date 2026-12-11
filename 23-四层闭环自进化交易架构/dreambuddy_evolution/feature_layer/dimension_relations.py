@@ -41,11 +41,13 @@ def factor_signal_by_day(
     timestamps,
     semantics: S.FactorSemantics,
     leader_close: Optional[dict[int, float]] = None,
+    leader_returns: Optional[dict[int, float]] = None,
 ) -> dict[int, float]:
     """单因子方向信号：方向因子用变化序列 z，位置因子用水平 z；中性因子跳过。
 
     2026-12-11 起 conditional 极性可按语义契约执行：
       - extreme_reversal（LSR/funding）：常态按符号，尾部扩张分位反向；
+      - extreme_reversal_change（清算）：按变化量符号，尾部反向（衰竭）；
       - oi_price_quadrant（OI）：方向随 t-1 日价格，强度按增/减仓调制。
     """
     if semantics.force_axis == S.AXIS_NON_DIRECTIONAL:
@@ -55,8 +57,13 @@ def factor_signal_by_day(
 
     if semantics.conditional_rule == S.CONDITIONAL_EXTREME_REVERSAL:
         return _extreme_reversal_signal(vals, ts, semantics)
+    if semantics.conditional_rule == S.CONDITIONAL_EXTREME_REVERSAL_CHANGE:
+        return _extreme_reversal_change_signal(vals, ts, semantics)
     if semantics.conditional_rule == S.CONDITIONAL_OI_PRICE_QUADRANT:
-        return _oi_price_quadrant_signal(vals, ts, semantics, leader_close or {})
+        ret_day = (
+            PR._log_return_by_day(leader_close) if leader_close else dict(leader_returns or {})
+        )
+        return _oi_price_quadrant_signal(vals, ts, semantics, ret_day)
 
     if semantics.force_axis == S.AXIS_POSITIONAL:
         if semantics.level_polarity == S.LEVEL_NONE:
@@ -165,11 +172,41 @@ def _extreme_reversal_signal(values, timestamps, semantics: S.FactorSemantics) -
     return out
 
 
+def _extreme_reversal_change_signal(
+    values, timestamps, semantics: S.FactorSemantics
+) -> dict[int, float]:
+    """变化量符号定向 + 尾部反转（清算等零膨胀流量）。
+
+    对应语义契约（清算）：常态 ``normal_sign·sign(Δliq)``，尾段反向。
+    ``conditional_normal_sign`` 编码「清算上升对多空力量的符号」：
+      liq_long 上升=强制卖出 → -1；liq_short 上升=强制买入 → +1。
+    """
+    change = PR._factor_day_series(
+        np.asarray(values, dtype=float), np.asarray(timestamps, np.int64), semantics
+    )
+    if not change:
+        return {}
+    days = sorted(change)
+    series = np.array([change[d] for d in days], dtype=float)
+    z = _robust_z(series)
+    rank = _expanding_rank(series)
+    q = float(semantics.conditional_quantile)
+    normal_sign = float(semantics.conditional_normal_sign or 1.0)
+    out: dict[int, float] = {}
+    for i, day in enumerate(days):
+        if not (np.isfinite(z[i]) and np.isfinite(rank[i])) or series[i] == 0.0:
+            continue
+        tail = rank[i] >= q or rank[i] <= 1.0 - q
+        direction = -1.0 if tail else 1.0
+        out[int(day)] = float(normal_sign * np.sign(series[i]) * min(abs(z[i]), 3.0) * direction)
+    return out
+
+
 def _oi_price_quadrant_signal(
     values,
     timestamps,
     semantics: S.FactorSemantics,
-    leader_close: dict[int, float],
+    ret_day: dict[int, float],
 ) -> dict[int, float]:
     """OI 四象限：方向随价格，强度由 OI 增/减仓调制。
 
@@ -177,7 +214,7 @@ def _oi_price_quadrant_signal(
     价涨+OI减=空头回补（+0.5），价跌+OI减=多头平仓（-0.5）。
     价格取 **t-1 日**收益（只用昨日及更早收盘），避免与目标收益同日内生。
     """
-    if not leader_close:
+    if not ret_day:
         return {}
     change = PR._factor_day_series(
         np.asarray(values, dtype=float), np.asarray(timestamps, dtype=np.int64), semantics
@@ -186,7 +223,6 @@ def _oi_price_quadrant_signal(
         return {}
     days = sorted(change)
     z = _robust_z(np.array([change[d] for d in days]))
-    ret_day = PR._log_return_by_day(leader_close)
     out: dict[int, float] = {}
     for day, zi in zip(days, z, strict=True):
         if not np.isfinite(zi):
