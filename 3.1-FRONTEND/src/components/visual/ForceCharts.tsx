@@ -1322,9 +1322,11 @@ export function DimensionRelationPanel({
   all: Record<string, EightDimDimensionPriceRelation>;
 }) {
   const [tab, setTab] = useState<'intra' | 'dimension'>('intra');
+  const [picked, setPicked] = useState<string>(dimension);
   const intraList = intra ?? [];
   const dimList = Object.values(all ?? {}).sort((a, b) => a.dimension.localeCompare(b.dimension));
   if (intraList.length === 0 && dimList.length === 0) return null;
+  const current = dimList.find((d) => d.dimension === picked) ?? dimList[0];
   const labelCount = intraList.filter((r) => r.label).length;
   const endogenous = dimList.reduce((sum, r) => sum + (r.n_endogenous ?? 0), 0);
 
@@ -1413,7 +1415,75 @@ export function DimensionRelationPanel({
           </table>
         </div>
       ) : (
-        <div className="mt-2 overflow-x-auto">
+        <div className="mt-2 space-y-2">
+          {current?.series?.length ? (
+            <div className="rounded-lg border border-slate-800/60 bg-slate-900/30 p-2">
+              <p className="mb-1 text-[10px] text-slate-500">
+                {current.dimension} 归一化力量（左轴 z） vs 龙头收盘价（右轴） · 点击表格行切换维度
+              </p>
+              <ResponsiveContainer width="100%" height={150}>
+                <ComposedChart
+                  data={current.series}
+                  margin={{ top: 4, right: 4, bottom: 0, left: 0 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                  <XAxis
+                    dataKey="t"
+                    type="number"
+                    scale="time"
+                    domain={['dataMin', 'dataMax']}
+                    tickFormatter={(t) => fmtDate(Number(t)).slice(5)}
+                    tick={{ fontSize: 9, fill: '#64748b' }}
+                    minTickGap={48}
+                  />
+                  <YAxis
+                    yAxisId="s"
+                    domain={['auto', 'auto']}
+                    tick={{ fontSize: 9, fill: '#818cf8' }}
+                    width={34}
+                    tickFormatter={(v) => Number(v).toFixed(1)}
+                  />
+                  <YAxis
+                    yAxisId="p"
+                    orientation="right"
+                    domain={['auto', 'auto']}
+                    tick={{ fontSize: 9, fill: '#f59e0b' }}
+                    width={46}
+                    tickFormatter={(v) => Number(v).toFixed(0)}
+                  />
+                  <Tooltip
+                    contentStyle={TOOLTIP_STYLE}
+                    labelFormatter={(t) => fmtDate(Number(t))}
+                  />
+                  <ReferenceLine yAxisId="s" y={0} stroke="#475569" strokeDasharray="3 3" />
+                  <Line
+                    yAxisId="s"
+                    type="monotone"
+                    dataKey="strength"
+                    name="维度力量"
+                    stroke="#818cf8"
+                    strokeWidth={1.4}
+                    dot={false}
+                    connectNulls
+                    isAnimationActive={false}
+                  />
+                  <Line
+                    yAxisId="p"
+                    type="monotone"
+                    dataKey="close"
+                    name="收盘价"
+                    stroke="#f59e0b"
+                    strokeWidth={1}
+                    strokeDasharray="4 3"
+                    dot={false}
+                    connectNulls
+                    isAnimationActive={false}
+                  />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+          ) : null}
+          <div className="overflow-x-auto">
           <table className="w-full border-collapse">
             <thead>
               <tr className="border-b border-slate-800 text-[9px] text-slate-500">
@@ -1428,7 +1498,13 @@ export function DimensionRelationPanel({
             </thead>
             <tbody>
               {dimList.map((r) => (
-                <tr key={r.dimension} className="border-b border-slate-800/50 last:border-0">
+                <tr
+                  key={r.dimension}
+                  onClick={() => setPicked(r.dimension)}
+                  className={`cursor-pointer border-b border-slate-800/50 last:border-0 ${
+                    r.dimension === current?.dimension ? 'bg-indigo-500/5' : ''
+                  }`}
+                >
                   <td className="px-2 py-1 font-mono text-[10px] text-slate-300">{r.dimension}</td>
                   <td className="px-2 py-1 text-right font-mono text-[10px] text-slate-400">
                     {r.n_directional}/{r.n_factors}
@@ -1461,6 +1537,7 @@ export function DimensionRelationPanel({
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
     </section>

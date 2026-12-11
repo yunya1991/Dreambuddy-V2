@@ -34,6 +34,7 @@ import type {
   EightDimFactor,
   EightDimMatrix,
   EightDimPayload,
+  EightDimPriceContext,
   EightDimSeriesMeta,
   EightDimSeriesPoint,
   VisualOverview,
@@ -97,7 +98,13 @@ function statusChip(status: string): string {
   return STATUS_STYLE[status] ?? 'border-slate-700 bg-slate-800/40 text-slate-400';
 }
 
-function FactorChart({ factor }: { factor: EightDimFactor }) {
+function FactorChart({
+  factor,
+  priceContext,
+}: {
+  factor: EightDimFactor;
+  priceContext?: EightDimPriceContext | null;
+}) {
   const series = factor.series ?? [];
   if (series.length === 0) {
     return (
@@ -108,6 +115,13 @@ function FactorChart({ factor }: { factor: EightDimFactor }) {
       </div>
     );
   }
+  const priceByDay = new Map<number, number>();
+  for (const p of priceContext?.series ?? []) {
+    if (typeof p.t === 'number' && typeof p.close === 'number') {
+      priceByDay.set(Math.floor(p.t / 86400), p.close);
+    }
+  }
+  const hasPrice = priceByDay.size > 0;
   const data = series.map((p: EightDimSeriesPoint) => ({
     x: fmtTs(p.t),
     raw: p.raw,
@@ -116,6 +130,7 @@ function FactorChart({ factor }: { factor: EightDimFactor }) {
     pct: p.pct,
     dir: p.dir ?? null,
     signal: p.signal ?? null,
+    price: priceByDay.get(Math.floor(p.t / 86400)) ?? null,
   }));
   const directed = data.filter((d) => d.dir != null);
   const latestDir = directed.length > 0 ? directed[directed.length - 1].dir : null;
@@ -138,6 +153,7 @@ function FactorChart({ factor }: { factor: EightDimFactor }) {
       <div className="rounded-lg border border-slate-800/60 bg-slate-900/30 p-2">
         <p className="mb-1 text-[10px] text-slate-500">
           raw + 主锚（{factor.anchor?.type ?? '—'} · {factor.anchor?.id ?? '—'}）
+          {hasPrice ? ' · 橙色虚线=价格（右轴）' : ''}
         </p>
         <div className="mb-1 flex items-center gap-1 text-[9px] text-slate-500">
           <span>金融语义方向</span>
@@ -148,9 +164,25 @@ function FactorChart({ factor }: { factor: EightDimFactor }) {
           <ComposedChart data={data} margin={{ top: 6, right: 10, bottom: 0, left: 0 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
             <XAxis dataKey="x" tick={{ fontSize: 9, fill: '#64748b' }} minTickGap={40} />
-            <YAxis tick={{ fontSize: 9, fill: '#64748b' }} width={56} domain={['auto', 'auto']} />
+            <YAxis
+              yAxisId="raw"
+              tick={{ fontSize: 9, fill: '#64748b' }}
+              width={56}
+              domain={['auto', 'auto']}
+            />
+            {hasPrice ? (
+              <YAxis
+                yAxisId="price"
+                orientation="right"
+                tick={{ fontSize: 9, fill: '#f59e0b' }}
+                width={48}
+                domain={['auto', 'auto']}
+                tickFormatter={(v) => Number(v).toFixed(0)}
+              />
+            ) : null}
             <Tooltip contentStyle={TOOLTIP_STYLE} labelStyle={{ color: '#94a3b8' }} />
             <Line
+              yAxisId="raw"
               type="monotone"
               dataKey="raw"
               name="raw"
@@ -161,6 +193,7 @@ function FactorChart({ factor }: { factor: EightDimFactor }) {
               isAnimationActive={false}
             />
             <Line
+              yAxisId="raw"
               type="monotone"
               dataKey="anchor"
               name="anchor"
@@ -170,6 +203,20 @@ function FactorChart({ factor }: { factor: EightDimFactor }) {
               connectNulls={false}
               isAnimationActive={false}
             />
+            {hasPrice ? (
+              <Line
+                yAxisId="price"
+                type="monotone"
+                dataKey="price"
+                name={`${priceContext?.leader ?? 'BTC'} 收盘价`}
+                stroke="#f59e0b"
+                strokeWidth={1}
+                strokeDasharray="4 3"
+                dot={false}
+                connectNulls
+                isAnimationActive={false}
+              />
+            ) : null}
           </ComposedChart>
         </ResponsiveContainer>
       </div>
@@ -234,7 +281,13 @@ function FactorChart({ factor }: { factor: EightDimFactor }) {
   );
 }
 
-function FactorCard({ factor }: { factor: EightDimFactor }) {
+function FactorCard({
+  factor,
+  priceContext,
+}: {
+  factor: EightDimFactor;
+  priceContext?: EightDimPriceContext | null;
+}) {
   return (
     <section className="min-w-0 rounded-xl border border-slate-800 bg-slate-900/40 p-3">
       <header className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -256,7 +309,7 @@ function FactorCard({ factor }: { factor: EightDimFactor }) {
           </span>
         ) : null}
       </header>
-      <FactorChart factor={factor} />
+      <FactorChart factor={factor} priceContext={priceContext} />
       {/* 状态层占位：Phase 1e 未开放，不伪造状态带 */}
       <div className="mt-2 rounded-lg border border-dashed border-slate-800 bg-slate-950/30 px-3 py-2 text-center text-[10px] text-slate-600">
         状态切换层（Phase 1e · HMM/CUSUM）未开放 — 不伪造状态带
@@ -376,6 +429,8 @@ interface DimensionChartProps {
   /** 向前翻页：加载更早的完整时序（WP-R3 契约，父级负责合并） */
   onLoadOlder?: (dimension: string) => void;
   loadingOlder?: boolean;
+  /** 龙头价格上下文：叠加到每张因子图，便于直接目视价格关系 */
+  priceContext?: EightDimPriceContext | null;
 }
 
 export function DimensionChart({
@@ -384,6 +439,7 @@ export function DimensionChart({
   onExpand,
   onLoadOlder,
   loadingOlder = false,
+  priceContext = null,
 }: DimensionChartProps) {
   const available = dimension.factors.filter(
     (f) => f.status === 'available' && (f.series?.length ?? 0) > 0,
@@ -1160,6 +1216,7 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
                   key={d.dimension}
                   dimension={d}
                   compact
+                  priceContext={eight.price_context ?? null}
                   onExpand={() => {
                     setActive(d.dimension);
                     setView('single');
@@ -1204,11 +1261,16 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
                   dimension={activeDim}
                   onLoadOlder={loadOlder}
                   loadingOlder={loadingOlder}
+                  priceContext={eight.price_context ?? null}
                 />
                 {/* 逐因子细看：主锚 / 偏离（SPEC ④⑤ 的只读补充） */}
                 <div className="grid gap-3 lg:grid-cols-2">
                   {activeDim.factors.map((f) => (
-                    <FactorCard key={f.factor_name} factor={f} />
+                    <FactorCard
+                      key={f.factor_name}
+                      factor={f}
+                      priceContext={eight.price_context ?? null}
+                    />
                   ))}
                 </div>
               </div>

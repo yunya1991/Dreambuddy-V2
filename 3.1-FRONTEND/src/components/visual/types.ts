@@ -666,6 +666,8 @@ export interface EightDimDimensionPriceRelation {
   required_samples?: number;
   note?: string;
   lag_curve?: Array<{ lag: number; corr: number }>;
+  /** 归一化维度力量逐日序列 + 同日收盘价（最近 500 日），供前端直接画「力量 vs 价格」 */
+  series?: Array<{ t: number; strength: number | null; close: number | null }>;
 }
 
 export interface EightDimPriceLatest {

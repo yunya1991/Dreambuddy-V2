@@ -118,6 +118,10 @@ def test_dimension_price_relations_payload_and_directional_coverage():
     assert rel["required_samples"] == 120
     assert rel["lag_curve"]
     assert rel["corr"] is not None
+    # 前端「各维×价格」图直接消费：力量序列与同日收盘价
+    assert rel["series"], "必须下发维度力量×价格序列"
+    assert set(rel["series"][0]) == {"t", "strength", "close"}
+    assert any(p["close"] is not None for p in rel["series"])
 
 
 def test_dimension_price_relation_skips_non_directional_dimension():

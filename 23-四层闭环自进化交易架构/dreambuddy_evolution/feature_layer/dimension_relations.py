@@ -279,5 +279,16 @@ def dimension_price_relations(
             1 for it in directional if it[4].conditional_rule == S.CONDITIONAL_OI_PRICE_QUADRANT
         )
         payload["strength_n"] = len(strength)
+        # 归一化维度力量的逐日序列 + 同日收盘价，供前端把「力量 vs 价格」直接画出来
+        # （只回传最近 500 个交易日，避免 payload 膨胀；图表本就只看近期）。
+        recent = sorted(strength)[-500:]
+        payload["series"] = [
+            {
+                "t": int(day * PR.PC.DAY_SECONDS),
+                "strength": round(float(strength[day]), 4),
+                "close": leader_close.get(int(day)),
+            }
+            for day in recent
+        ]
         out[dim] = payload
     return out
