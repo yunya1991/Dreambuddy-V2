@@ -36,12 +36,27 @@ def _robust_z(values: np.ndarray) -> np.ndarray:
     return (v - med) / scale
 
 
-def factor_signal_by_day(values, timestamps, semantics: S.FactorSemantics) -> dict[int, float]:
-    """单因子方向信号：方向因子用变化序列 z，位置因子用水平 z；中性因子跳过。"""
+def factor_signal_by_day(
+    values,
+    timestamps,
+    semantics: S.FactorSemantics,
+    leader_close: Optional[dict[int, float]] = None,
+) -> dict[int, float]:
+    """单因子方向信号：方向因子用变化序列 z，位置因子用水平 z；中性因子跳过。
+
+    2026-12-11 起 conditional 极性可按语义契约执行：
+      - extreme_reversal（LSR/funding）：常态按符号，尾部扩张分位反向；
+      - oi_price_quadrant（OI）：方向随 t-1 日价格，强度按增/减仓调制。
+    """
     if semantics.force_axis == S.AXIS_NON_DIRECTIONAL:
         return {}
     vals = np.asarray(values, dtype=float)
     ts = np.asarray(timestamps, dtype=np.int64)
+
+    if semantics.conditional_rule == S.CONDITIONAL_EXTREME_REVERSAL:
+        return _extreme_reversal_signal(vals, ts, semantics)
+    if semantics.conditional_rule == S.CONDITIONAL_OI_PRICE_QUADRANT:
+        return _oi_price_quadrant_signal(vals, ts, semantics, leader_close or {})
 
     if semantics.force_axis == S.AXIS_POSITIONAL:
         if semantics.level_polarity == S.LEVEL_NONE:
@@ -58,7 +73,7 @@ def factor_signal_by_day(values, timestamps, semantics: S.FactorSemantics) -> di
         sign = 1.0
     elif semantics.direction_polarity == S.POLARITY_OPPOSITE:
         sign = -1.0
-    else:  # conditional/none：方向不明确，不进入维度力量
+    else:  # conditional 无规则 / none：方向不明确，不进入维度力量
         return {}
     change = PR._factor_day_series(vals, ts, semantics)
     if not change:
@@ -68,26 +83,120 @@ def factor_signal_by_day(values, timestamps, semantics: S.FactorSemantics) -> di
     return {int(day): float(c) * sign for day, c in zip(days, z, strict=True) if np.isfinite(c)}
 
 
-def is_directional(semantics: S.FactorSemantics) -> bool:
-    """可静态定向：位置因子有水平极性，或方向因子有 same/opposite 极性。
+def dimension_strength_by_day(
+    items: Iterable[FactorInput], leader_close: Optional[dict[int, float]] = None
+) -> dict[int, float]:
+    """维度力量：当日子因子方向信号等权平均（至少 1 个可用因子）。"""
+    per_day: dict[int, list[float]] = {}
+    for _name, _label, vals, ts, sem in items:
+        for day, sig in factor_signal_by_day(vals, ts, sem, leader_close).items():
+            per_day.setdefault(day, []).append(sig)
+    return {day: float(np.mean(v)) for day, v in per_day.items() if v}
 
-    ``conditional``（如 LSR/OI/funding 的方向依赖区间联读）不硬编码符号，
-    避免把「拥挤度」误当多空力量；它们仍参与维度内关系（不需要方向）。
+
+def is_directional(semantics: S.FactorSemantics) -> bool:
+    """可静态定向：位置因子有水平极性、方向因子有 same/opposite、或已声明条件规则。
+
+    ``conditional`` 且未声明规则（如 OI 之外的联读因子）不硬编码符号，
+    仍参与维度内关系（不需要方向），但不进入维度力量。
     """
     if semantics.force_axis == S.AXIS_POSITIONAL:
         return semantics.level_polarity in {S.LEVEL_SAME, S.LEVEL_INVERSE}
     if semantics.force_axis == S.AXIS_DIRECTIONAL:
-        return semantics.direction_polarity in {S.POLARITY_SAME, S.POLARITY_OPPOSITE}
+        if semantics.direction_polarity in {S.POLARITY_SAME, S.POLARITY_OPPOSITE}:
+            return True
+        return bool(semantics.conditional_rule)
     return False
 
 
-def dimension_strength_by_day(items: Iterable[FactorInput]) -> dict[int, float]:
-    """维度力量：当日子因子方向信号等权平均（至少 1 个可用因子）。"""
-    per_day: dict[int, list[float]] = {}
-    for _name, _label, vals, ts, sem in items:
-        for day, sig in factor_signal_by_day(vals, ts, sem).items():
-            per_day.setdefault(day, []).append(sig)
-    return {day: float(np.mean(v)) for day, v in per_day.items() if v}
+def _expanding_rank(values: np.ndarray, min_history: int = 30) -> np.ndarray:
+    """PIT 扩张分位（当日值在历史及当日窗口内的分位），不足 min_history 返回 NaN。"""
+    v = np.asarray(values, dtype=float)
+    out = np.full(v.shape, np.nan)
+    for i in range(v.shape[0]):
+        hist = v[: i + 1]
+        hist = hist[np.isfinite(hist)]
+        if hist.size >= min_history and np.isfinite(v[i]):
+            out[i] = float(np.mean(hist <= v[i]))
+    return out
+
+
+def _expanding_scale(values: np.ndarray, min_history: int = 30) -> np.ndarray:
+    """PIT 扩张 MAD 尺度（1.4826·MAD），不足 min_history 或退化返回 NaN。"""
+    v = np.asarray(values, dtype=float)
+    out = np.full(v.shape, np.nan)
+    for i in range(v.shape[0]):
+        hist = v[: i + 1]
+        hist = hist[np.isfinite(hist)]
+        if hist.size < min_history:
+            continue
+        med = np.median(hist)
+        scale = 1.4826 * np.median(np.abs(hist - med))
+        if np.isfinite(scale) and scale > 0:
+            out[i] = scale
+    return out
+
+
+def _extreme_reversal_signal(values, timestamps, semantics: S.FactorSemantics) -> dict[int, float]:
+    """常态按偏离中心的符号定向，扩张分位进双侧尾部时反向（拥挤反转）。
+
+    对应语义契约：
+      funding: ``normal: sign(funding); tail: -sign(funding)``（center=0）
+      LSR:     ``normal: sign(ratio-1); tail: -sign(ratio-1)``（center=1）
+    """
+    vals = np.asarray(values, dtype=float)
+    ts = np.asarray(timestamps, dtype=np.int64)
+    order = np.argsort(ts, kind="mergesort")
+    vals, ts = vals[order], ts[order]
+    rank = _expanding_rank(vals)
+    scale = _expanding_scale(vals)
+    q = float(semantics.conditional_quantile)
+    out: dict[int, float] = {}
+    for i, day in enumerate(ts // PR.PC.DAY_SECONDS):
+        if not (np.isfinite(rank[i]) and np.isfinite(scale[i])):
+            continue
+        dist = vals[i] - float(semantics.conditional_center)
+        if not np.isfinite(dist) or dist == 0.0:
+            continue
+        tail = rank[i] >= q or rank[i] <= 1.0 - q
+        direction = -1.0 if tail else 1.0
+        magnitude = min(abs(dist) / scale[i], 3.0)
+        out[int(day)] = float(np.sign(dist) * magnitude * direction)
+    return out
+
+
+def _oi_price_quadrant_signal(
+    values,
+    timestamps,
+    semantics: S.FactorSemantics,
+    leader_close: dict[int, float],
+) -> dict[int, float]:
+    """OI 四象限：方向随价格，强度由 OI 增/减仓调制。
+
+    价涨+OI增=新多（+1.0），价跌+OI增=新空（-1.0），
+    价涨+OI减=空头回补（+0.5），价跌+OI减=多头平仓（-0.5）。
+    价格取 **t-1 日**收益（只用昨日及更早收盘），避免与目标收益同日内生。
+    """
+    if not leader_close:
+        return {}
+    change = PR._factor_day_series(
+        np.asarray(values, dtype=float), np.asarray(timestamps, dtype=np.int64), semantics
+    )
+    if not change:
+        return {}
+    days = sorted(change)
+    z = _robust_z(np.array([change[d] for d in days]))
+    ret_day = PR._log_return_by_day(leader_close)
+    out: dict[int, float] = {}
+    for day, zi in zip(days, z, strict=True):
+        if not np.isfinite(zi):
+            continue
+        prev_ret = ret_day.get(int(day) - 1)
+        if prev_ret is None or prev_ret == 0.0:
+            continue
+        amplification = 1.0 if zi > 0 else 0.5
+        out[int(day)] = float(np.sign(prev_ret) * min(abs(zi), 2.0) * amplification)
+    return out
 
 
 def _pair_relation(a: FactorInput, b: FactorInput, policy: PR.RelationPolicy) -> Optional[dict]:
@@ -156,7 +265,7 @@ def dimension_price_relations(
         directional = [it for it in items if is_directional(it[4])]
         if not directional:
             continue
-        strength = dimension_strength_by_day(directional)
+        strength = dimension_strength_by_day(directional, leader_close)
         if not strength:
             continue
         rel = PR.relation_from_day_series(strength, ret_day, as_of=max(strength), policy=policy)
@@ -164,6 +273,11 @@ def dimension_price_relations(
         payload["dimension"] = dim
         payload["n_factors"] = len(items)
         payload["n_directional"] = len(directional)
+        # 价格联读因子（OI 四象限）用 t-1 收益定向：与目标收益无同日重叠，
+        # 但仍是「价格派生方向」，前端需标注以免把结构确认误读为独立证据。
+        payload["n_endogenous"] = sum(
+            1 for it in directional if it[4].conditional_rule == S.CONDITIONAL_OI_PRICE_QUADRANT
+        )
         payload["strength_n"] = len(strength)
         out[dim] = payload
     return out

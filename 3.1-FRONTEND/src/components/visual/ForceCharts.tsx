@@ -1326,6 +1326,7 @@ export function DimensionRelationPanel({
   const dimList = Object.values(all ?? {}).sort((a, b) => a.dimension.localeCompare(b.dimension));
   if (intraList.length === 0 && dimList.length === 0) return null;
   const labelCount = intraList.filter((r) => r.label).length;
+  const endogenous = dimList.reduce((sum, r) => sum + (r.n_endogenous ?? 0), 0);
 
   return (
     <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
@@ -1357,7 +1358,9 @@ export function DimensionRelationPanel({
         <span className="text-[9px] text-slate-500">
           {tab === 'intra'
             ? `${dimension} 内因子两两互相关 · ${labelCount} 条已出标签 · 统计标签需 120 对`
-            : '维度力量 = 可定向因子方向信号 z 等权均值 · conditional 极性不计入'}
+            : `维度力量 = 可定向因子方向信号 z 等权均值 · conditional 按区间规则执行${
+                endogenous > 0 ? ` · 含 ${endogenous} 个价格联读因子` : ''
+              }`}
         </span>
       </header>
 

@@ -649,6 +649,8 @@ export interface EightDimDimensionPriceRelation {
   n_factors: number;
   /** 可静态定向的因子数（conditional 极性不计入） */
   n_directional: number;
+  /** 其中用价格联读定向的因子数（OI 四象限，仅作结构确认） */
+  n_endogenous?: number;
   strength_n: number;
   label: EightDimRelationLabel;
   lag_days: number | null;

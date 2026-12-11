@@ -34,9 +34,11 @@ def _item(name, display, values, n, sem_name=None):
 
 
 def test_is_directional_only_definite_polarity():
-    # C1 核心因子多为 conditional：不能硬编码多空符号
-    assert DR.is_directional(_sem("long_short_ratio")) is False
-    assert DR.is_directional(_sem("open_interest")) is False
+    # 2026-12-11：已声明条件规则的 conditional 因子可定向；未声明规则的不硬编码符号
+    assert DR.is_directional(_sem("long_short_ratio")) is True
+    assert DR.is_directional(_sem("open_interest")) is True
+    assert DR.is_directional(_sem("funding_rate")) is True
+    assert DR.is_directional(_sem("liq_long_24h")) is False
     assert DR.is_directional(_sem("exchange_inflow_24h")) is True
 
 
@@ -111,7 +113,8 @@ def test_dimension_price_relations_payload_and_directional_coverage():
     rel = out["C1"]
     assert rel["dimension"] == "C1"
     assert rel["n_factors"] == 2
-    assert rel["n_directional"] == 1
+    assert rel["n_directional"] == 2
+    assert rel["n_endogenous"] == 1  # OI 四象限用 t-1 价格定向
     assert rel["required_samples"] == 120
     assert rel["lag_curve"]
     assert rel["corr"] is not None
@@ -133,3 +136,65 @@ def test_relation_from_day_series_public_reuse():
     rel = PR.relation_from_day_series(x, y)
     assert rel.corr is not None and rel.corr > 0.99
     assert rel.required_samples == 120
+
+
+def test_extreme_reversal_lsr_normal_positive_tail_negative():
+    n = 140
+    vals = 1.2 + 0.05 * np.sin(np.arange(n))
+    vals[-10:] = 2.6  # 极端多头一致
+    sig = DR.factor_signal_by_day(vals, _ts(n), _sem("long_short_ratio"))
+    days = sorted(sig)
+    assert sig[days[60]] > 0, "常态：多头账户占优 → 正信号"
+    assert sig[days[-1]] < 0, "尾部：极端一致 → 反转负信号"
+
+
+def test_extreme_reversal_funding_low_tail_flips_positive():
+    n = 140
+    vals = -0.001 + 0.001 * np.sin(np.arange(n))
+    vals[-10:] = -0.20  # 极端负费率（空头拥挤）
+    sig = DR.factor_signal_by_day(vals, _ts(n), _sem("funding_rate"))
+    days = sorted(sig)
+    assert sig[days[60]] < 0, "常态：负费率 → 空头占优"
+    assert sig[days[-1]] > 0, "尾部：空头拥挤 → 轧空反转"
+
+
+def test_oi_quadrant_direction_follows_lagged_price():
+    n = 140
+    rets = np.where(np.arange(n - 1) % 2 == 0, 0.01, -0.01)
+    leader = {}
+    price = 100.0
+    leader[BASE // DAY] = price
+    for i, r in enumerate(rets, start=1):
+        price *= float(np.exp(r))
+        leader[BASE // DAY + i] = price
+    vals = _levels_from_changes(np.linspace(0.002, 0.01, n))  # OI 持续上升（加杠杆）
+    sem = _sem("open_interest")
+    sig = DR.factor_signal_by_day(vals, _ts(n), sem, leader)
+    assert sig, "有滞后价格时应产出四象限信号"
+    assert all(abs(v) <= 2.0 for v in sig.values())
+    # 方向 = sign(t-1 日收益)
+    for day, value in list(sig.items())[5:20]:
+        prev_ret = np.log(leader[day - 1] / leader[day - 2])
+        assert np.sign(value) == np.sign(prev_ret)
+
+
+def test_oi_quadrant_is_pit_safe_when_future_prices_change():
+    n = 140
+    rets = np.where(np.arange(n - 1) % 2 == 0, 0.01, -0.01)
+    leader_a, price = {}, 100.0
+    leader_a[BASE // DAY] = price
+    for i, r in enumerate(rets, start=1):
+        price *= float(np.exp(r))
+        leader_a[BASE // DAY + i] = price
+    trend_day = BASE // DAY + 120
+    leader_b = dict(leader_a)
+    p = leader_b[trend_day]
+    for d in range(trend_day + 1, trend_day + 30):
+        p *= 1.05
+        leader_b[d] = p
+    vals = _levels_from_changes(np.linspace(0.002, 0.01, n))
+    sem = _sem("open_interest")
+    sig_a = DR.factor_signal_by_day(vals, _ts(n), sem, leader_a)
+    sig_b = DR.factor_signal_by_day(vals, _ts(n), sem, leader_b)
+    for d in range(trend_day - 2, trend_day + 1):
+        assert sig_a.get(d) == sig_b.get(d), "t 日信号不得使用 t 日之后价格"

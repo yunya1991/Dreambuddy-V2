@@ -216,3 +216,19 @@ def test_positional_without_level_polarity_is_rejected():
             caveats=("x",),
             data_form=S.DATA_STOCK,
         )
+
+
+def test_c1_conditional_direction_rules_declared():
+    """2026-12-11：LSR/funding 极值反转、OI 价格四象限，作为 conditional 的可执行规则。"""
+    lsr = S.FACTOR_SEMANTICS["long_short_ratio"]
+    funding = S.FACTOR_SEMANTICS["funding_rate"]
+    oi = S.FACTOR_SEMANTICS["open_interest"]
+    assert lsr.direction_polarity == S.POLARITY_CONDITIONAL
+    assert funding.direction_polarity == S.POLARITY_CONDITIONAL
+    assert oi.direction_polarity == S.POLARITY_CONDITIONAL
+    assert lsr.conditional_rule == S.CONDITIONAL_EXTREME_REVERSAL
+    assert funding.conditional_rule == S.CONDITIONAL_EXTREME_REVERSAL
+    assert oi.conditional_rule == S.CONDITIONAL_OI_PRICE_QUADRANT
+    assert lsr.conditional_center == 1.0
+    assert funding.conditional_center == 0.0
+    assert 0.5 < lsr.conditional_quantile < 1.0

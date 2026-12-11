@@ -45,6 +45,13 @@ LEVEL_SAME = "same_sign"  # 高水平=多头力量，顺势读
 LEVEL_NONE = "none"  # 水平不映射方向
 LEVEL_POLARITIES = frozenset({LEVEL_INVERSE, LEVEL_SAME, LEVEL_NONE})
 
+# ── 区间条件定向规则（2026-12-11 用户裁决）：conditional 极性可执行化
+# extreme_reversal：常态按水平符号定向，扩张分位到尾部时反向（拥挤反转）。
+# oi_price_quadrant：OI 单独无方向，按「滞后一期价格方向 × OI 增/减仓」给方向与强度。
+CONDITIONAL_EXTREME_REVERSAL = "extreme_reversal"
+CONDITIONAL_OI_PRICE_QUADRANT = "oi_price_quadrant"
+CONDITIONAL_RULES = frozenset({"", CONDITIONAL_EXTREME_REVERSAL, CONDITIONAL_OI_PRICE_QUADRANT})
+
 # 历史极值读法
 EXTREMUM_CONTINUATION = "continuation"  # 越极端，同向力量越强
 EXTREMUM_REVERSAL = "reversal"  # 越极端，反向力量越可能积累
@@ -117,6 +124,10 @@ class FactorSemantics:
     version: str = SEMANTICS_VERSION
     level_polarity: str = LEVEL_NONE  # 水平/分位相对多头力量的极性（位置因子专用）
     level_direction_rule: str = ""  # 水平→多空力量的明确表述（位置因子专用）
+    # conditional 极性的可执行规则（仅 conditional 因子可用；空=仍不赋方向）
+    conditional_rule: str = ""
+    conditional_center: float = 0.0  # extreme_reversal 的中性水平（LSR=1，funding=0）
+    conditional_quantile: float = 0.9  # 尾部阈值（双侧：>=q 或 <=1-q 触发反转）
 
     def __post_init__(self) -> None:
         if self.force_axis not in FORCE_AXES:
@@ -166,6 +177,14 @@ class FactorSemantics:
             }:
                 raise ValueError(f"{self.factor_name}: directional needs a force expression")
 
+        # 条件定向规则：只允许 conditional 极性使用，且阈值必须合法。
+        if self.conditional_rule not in CONDITIONAL_RULES:
+            raise ValueError(f"{self.factor_name}: unsupported conditional_rule")
+        if self.conditional_rule and self.direction_polarity != POLARITY_CONDITIONAL:
+            raise ValueError(f"{self.factor_name}: conditional_rule requires conditional polarity")
+        if not 0.5 < float(self.conditional_quantile) < 1.0:
+            raise ValueError(f"{self.factor_name}: conditional_quantile must be in (0.5, 1)")
+
 
 def _sem(
     factor_name: str,
@@ -188,6 +207,9 @@ def _sem(
     competition_group: str = "",
     level_polarity: str = LEVEL_NONE,
     level_direction_rule: str = "",
+    conditional_rule: str = "",
+    conditional_center: float = 0.0,
+    conditional_quantile: float = 0.9,
 ) -> FactorSemantics:
     return FactorSemantics(
         factor_name=factor_name,
@@ -210,6 +232,9 @@ def _sem(
         competition_group=competition_group,
         level_polarity=level_polarity,
         level_direction_rule=level_direction_rule,
+        conditional_rule=conditional_rule,
+        conditional_center=conditional_center,
+        conditional_quantile=conditional_quantile,
     )
 
 
@@ -265,6 +290,9 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         ),
         DATA_STOCK,
         requires_pairing=("open_interest", "btc_trailing_1d_log_return"),
+        conditional_rule=CONDITIONAL_EXTREME_REVERSAL,
+        conditional_center=0.0,
+        conditional_quantile=0.9,
     ),
     "long_short_ratio": _sem(
         "long_short_ratio",
@@ -290,6 +318,9 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         ),
         DATA_STOCK,
         requires_pairing=("open_interest", "btc_trailing_1d_log_return"),
+        conditional_rule=CONDITIONAL_EXTREME_REVERSAL,
+        conditional_center=1.0,
+        conditional_quantile=0.9,
     ),
     "open_interest": _sem(
         "open_interest",
@@ -304,7 +335,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         "新空入场，价涨+OI减=空头回补，价跌+OI减=多头平仓。",
         EXTREMUM_TWO_SIDED,
         "OI 相对市值或自身历史的极端高位代表杠杆拥挤，极端低位代表杠杆出清。",
-        "sign(Δprice) * sign(ΔOI)",
+        "sign(Δprice) * (ΔOI>0 ? 1.0 : 0.5)",
         "杠杆扩张 → 波动放大与强平连锁；去杠杆 → 被动卖出/买回，放大短期方向。",
         "期货持仓量 + 价格四象限；融资余额与股价组合。",
         "OI/市值比的扩张分位；OI 取对数变化。",
@@ -315,6 +346,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         ),
         DATA_STOCK,
         requires_pairing=("btc_trailing_1d_log_return",),
+        conditional_rule=CONDITIONAL_OI_PRICE_QUADRANT,
     ),
     "exchange_inflow_24h": _sem(
         "exchange_inflow_24h",
