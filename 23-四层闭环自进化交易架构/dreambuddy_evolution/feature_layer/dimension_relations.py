@@ -69,7 +69,7 @@ def factor_signal_by_day(
         if semantics.level_polarity == S.LEVEL_NONE:
             return {}
         sign = 1.0 if semantics.level_polarity == S.LEVEL_SAME else -1.0
-        z = _robust_z(vals)
+        z = _expanding_robust_z(vals)
         out: dict[int, float] = {}
         for day, v in zip(ts // PR.PC.DAY_SECONDS, z, strict=True):
             if np.isfinite(v):
@@ -86,8 +86,16 @@ def factor_signal_by_day(
     if not change:
         return {}
     days = sorted(change)
-    z = _robust_z(np.array([change[d] for d in days]))
-    return {int(day): float(c) * sign for day, c in zip(days, z, strict=True) if np.isfinite(c)}
+    z = _expanding_robust_z(np.array([change[d] for d in days]))
+    out: dict[int, float] = {}
+    for day, c in zip(days, z, strict=True):
+        level = change[day]
+        if not np.isfinite(level) or level == 0.0:
+            continue
+        # 方向由水平/变化量符号决定（语义），强度用 z；z 退化时给最小权重，避免方向丢失。
+        magnitude = min(abs(c), 3.0) if np.isfinite(c) else 0.0
+        out[int(day)] = float(np.sign(level) * max(magnitude, 0.1) * sign)
+    return out
 
 
 def dimension_strength_by_day(
@@ -172,6 +180,22 @@ def _extreme_reversal_signal(values, timestamps, semantics: S.FactorSemantics) -
     return out
 
 
+def _expanding_robust_z(values: np.ndarray, min_history: int = 10) -> np.ndarray:
+    """PIT 扩张稳健 z（中位数/MAD），保证前缀不变且不偷看未来。"""
+    v = np.asarray(values, dtype=float)
+    out = np.full(v.shape, np.nan)
+    for i in range(v.shape[0]):
+        hist = v[: i + 1]
+        hist = hist[np.isfinite(hist)]
+        if hist.size < min_history or not np.isfinite(v[i]):
+            continue
+        med = np.median(hist)
+        scale = 1.4826 * np.median(np.abs(hist - med))
+        if np.isfinite(scale) and scale > 0:
+            out[i] = (v[i] - med) / scale
+    return out
+
+
 def _extreme_reversal_change_signal(
     values, timestamps, semantics: S.FactorSemantics
 ) -> dict[int, float]:
@@ -188,7 +212,7 @@ def _extreme_reversal_change_signal(
         return {}
     days = sorted(change)
     series = np.array([change[d] for d in days], dtype=float)
-    z = _robust_z(series)
+    z = _expanding_robust_z(series)
     # 清算变化序列样本短（C1 仅 ~24 天），尾段分位用 10 天最小历史即可给出方向；
     # 尾段只决定反转，不改变常态符号，短窗口误差可接受。
     rank = _expanding_rank(series, min_history=10)
@@ -224,7 +248,7 @@ def _oi_price_quadrant_signal(
     if not change:
         return {}
     days = sorted(change)
-    z = _robust_z(np.array([change[d] for d in days]))
+    z = _expanding_robust_z(np.array([change[d] for d in days]))
     out: dict[int, float] = {}
     for day, zi in zip(days, z, strict=True):
         if not np.isfinite(zi):

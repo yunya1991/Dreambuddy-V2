@@ -124,22 +124,23 @@ __all__ = [
 ]
 
 
-def _conditional_direction(
+def _semantic_direction(
     vals: np.ndarray,
     ts: np.ndarray,
     semantics: S.FactorSemantics,
-    leader_returns: dict[int, float] | None,
+    leader_past_returns: dict[int, float] | None,
 ) -> np.ndarray | None:
-    """conditional 因子按语义规则给出逐点多空方向（±1/0），无规则返回 None。
+    """按金融语义给出逐点多空方向（±1/0），无法定向返回 None。
 
+    方向是语义属性、强度是统计属性：样本不足只隐藏强度，方向照常给出。
     与八维面板共用同一实现，避免卡片 d 与图表方向带口径分叉。
     """
-    if not semantics.conditional_rule:
-        return None
     from . import dimension_relations as DR
 
     try:
-        signals = DR.factor_signal_by_day(vals, ts, semantics, leader_returns=leader_returns or {})
+        signals = DR.factor_signal_by_day(
+            vals, ts, semantics, leader_returns=leader_past_returns or {}
+        )
     except Exception:
         return None
     if not signals:
@@ -195,9 +196,11 @@ def evaluate_factor_force(
     data_form = _resolve_data_form(semantics, native_frequency, agg_semantic)
     strength = evaluate_strength(vals, ts, semantics=semantics, policy=policy.strength)
     l1_direction = strength.direction
-    override = _conditional_direction(vals, ts, semantics, leader_past_returns)
+    override = _semantic_direction(vals, ts, semantics, leader_past_returns)
+    direction_known = None
     if override is not None:
-        l1_direction = np.where(np.isfinite(override), override, strength.direction).astype(int)
+        direction_known = np.isfinite(override)
+        l1_direction = np.where(direction_known, override, strength.direction).astype(int)
     trajectory = evaluate_trajectory(
         vals,
         ts,
@@ -217,8 +220,11 @@ def evaluate_factor_force(
     direction = l1_direction.astype(float)
     strength_arr = strength.strength.astype(float)
     missing = ~np.isfinite(strength.percentile)
-    if override is None:
-        # 无条件规则：方向依赖 L1 强度有效，样本不足时保持原口径为 NaN。
+    if direction_known is not None:
+        # 语义方向未知的点保持 NaN（不能冒充中性 0），强度仍按统计口径缺失。
+        direction[~direction_known] = np.nan
+    else:
+        # 无法定向：方向依赖 L1 强度有效，样本不足时保持原口径为 NaN。
         direction[missing] = np.nan
     strength_arr[missing] = np.nan
 
