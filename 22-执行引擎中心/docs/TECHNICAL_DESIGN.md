@@ -291,3 +291,22 @@ stale --(交易所重新出现)--> open
 
 **禁止**：多域共持却不建子账；任一链路代别域平仓；用监控侧计算的 stale 替代账本状态。
 
+---
+
+## 9. 40 caps 口径与金额兜底（2026-12-12）
+
+口径 A（用户确认，详见 `40-周期神经网络系统/docs/TECHNICAL_DESIGN-macro-constraint.md` §6.1）：`caps.*_pct` = 占账户权益的**名义**比例，消费方禁止乘杠杆。本期在 22 侧落地：
+
+| 项 | 规则 |
+|---|---|
+| 权益基数 | `x1_live_executor` 调 `live_order_bridge action=status` 取 `total_equity`（OKX `total_eq`），作为 `precheck(equity_override=...)` 传入；**不再**依赖 13 `risk_capital_snapshot`（该值按系统归因聚合，实测 730~3321 抖动） |
+| 弹性房间 | `constraint_envelope.apply_exposure_caps`：`cap = 权益 × pct`（不含杠杆），`room = max(0, cap − 已用名义)`，逐项取 min |
+| 已用名义 | `positions.notional_usd`（交易所口径）；账本侧统一 `张数 × 均价 × ctVal` |
+| 金额兜底 | `EXEC_MIN_ORDER_MODE=22_min`（默认）：`room > 0` 且低于 `max(类别下限, min_margin_usdt × 杠杆)` → 抬到门槛；`room ≤ 0` → `SIZING_BELOW_MIN` fail-closed |
+| ctVal | `config/instrument_ct_val.json` 只登记 `ctVal ≠ 1` 的标的；2026-12-12 用 OKX `/api/v5/public/instruments` 全量校验并补齐（BTC=0.01、ETH=0.1 等） |
+
+**已定位的两个口径缺陷（本期修复）**：
+
+1. `instrument_ct_val.json` 缺 ETH/BTC 等登记 → `1.53 张 ETH × 1468.3 × 1.0 = 2246U`（真实 223U），23 域 crypto `used` 虚高 10 倍 → `block_over_quota`；现登记缺失时 `_ct_val` 输出 WARN（每标的每进程一次）。
+2. 同一份 caps 在 23 域曾按 `权益 × 杠杆 × pct × allocation` 计算（1095U），与本域 `权益 × pct`（146U）相差 5 倍；现 23 已改口径 A（`leverage=1`、单类归一），两侧数值一致。
+

@@ -137,6 +137,8 @@ class EvolutionEntryLoop:
         self.on_shadow = on_shadow
         self.on_opened = on_opened
         self.on_blocked = on_blocked
+        # 配额死锁告警去重（同一 cls+配额只报一次，避免刷屏）
+        self._deadlock_warned: set[str] = set()
 
     # ── 基础设施 ──────────────────────────────────────────────────
     def _log(self, msg: str, level: str = "INFO") -> None:
@@ -605,18 +607,30 @@ class EvolutionEntryLoop:
         _snapshot = self._call(self.used_notional_fn, {}, "used_notional_fn") or {}
         _used_by_cls = _snapshot.get("by_class", _snapshot) if isinstance(_snapshot, dict) else {}
 
-        # EVOLUTION_CAP_ALLOCATION=off → 回退单类归一 1.0（旧行为），不启用建议配置。
-        _alloc = (
-            _mc.get("allocation") if _env_on("EVOLUTION_CAP_ALLOCATION", "on") else {coin_cls: 1.0}
-        )
+        # 40 caps 口径 A（用户确认 2026-12-12，40 docs §6.1）：
+        #   caps.pct = 占账户权益的「名义」比例 → quota[cls] = 权益 × per_class_pct，
+        #   禁止再 × leverage、禁止再 × per_class_allocation 权重（避免双重折扣）。
+        #   per_class_allocation 仅作 40 域建议配置展示，不参与实盘定容。
         _plan = build_quota_plan(
             total_equity=equity,
-            leverage=leverage,
+            leverage=1.0,
             band_upper_pct=_mc.get("band_upper_pct"),
             exposure_hint=_mc.get("exposure_hint"),
-            allocation=_alloc,
+            allocation={coin_cls: 1.0},
             stale=bool(_mc.get("stale")),
         )
+        _cls_quota = float((_plan.get("quota") or {}).get(coin_cls) or 0.0)
+        if 0.0 < _cls_quota < min_notional:
+            _dk = f"{coin_cls}:{_cls_quota:.0f}"
+            if _dk not in self._deadlock_warned:
+                self._deadlock_warned.add(_dk)
+                self._log(
+                    f"[P2-S4b][DEADLOCK] {ctx['symbol']} per_class {coin_cls} 配额 "
+                    f"{_cls_quota:.0f}U < 最小名义 {min_notional:.0f}U "
+                    f"(equity={equity:.0f}U band={_mc.get('band_upper_pct')}%)，"
+                    f"权益回升前该类不可能开仓",
+                    "WARN",
+                )
         _bias_row = (_mc.get("direction_bias") or {}).get(coin_cls) or {}
         _dp = direction_policy(ctx["direction"], _bias_row)
         notional = notional * float(_dp["multiplier"])
@@ -667,6 +681,18 @@ class EvolutionEntryLoop:
                 _elastic["attr"],
                 self._blocked(ctx, "elastic_constraint", _elastic["block_reason"]),
             )
+        # 40 方向幅度钳位把仓位压到地板以下 → 地板优先（只回到最小可下单名义），
+        # 前提是各天棚 room 仍容得下地板额度；否则保持原样，交由 evaluate_entry 判定。
+        _bias_mult = float(_elastic.get("bias_multiplier") or 1.0)
+        _room_min = _elastic.get("room_min")
+        if 0.0 < notional < min_notional and _bias_mult < 1.0:
+            if _room_min is None or float(_room_min) + 1e-9 >= min_notional:
+                self._log(
+                    f"[P2-S4b][CONSTRAINT] {ctx['symbol']} bias 钳位后 {notional:.1f}U < "
+                    f"地板 {min_notional:.0f}U (bias×{_bias_mult:.2f})，按地板下单",
+                    "INFO",
+                )
+                notional = min_notional
         _qv = evaluate_entry(
             asset_class=coin_cls,
             requested_notional=notional,

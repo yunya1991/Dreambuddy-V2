@@ -1,5 +1,19 @@
 # 执行引擎中心 — 变更记录
 
+## v1.10.4（2026-12-12）— 40 caps 口径 A：权益基数与 ctVal
+
+### 修复
+- **权益基数**：`x1_live_executor` 改用 `live_order_bridge action=status` 新增的 `total_equity`（OKX `total_eq`）作为 `precheck(equity_override=...)`，不再依赖 13 `risk_capital_snapshot`（按系统归因聚合，实测 730~3321 抖动，把 `权益×pct` 整体缩小数倍导致 40 弹性 room 恒为 0）。
+- **ctVal 登记缺失**：`config/instrument_ct_val.json` 用 OKX `/api/v5/public/instruments` 全量校验并补齐（BTC=0.01、ETH=0.1、BCH/ETC/FIL/INJ 0.1、ENA/JUP/ONDO/SEI 10、TRX 1000、BONK 100000、FLOKI 100000、SHIB 1000000 等）。此前 ETH 按 1.0 计算，`1.53 张 × 1468.3 = 2246U`（真实 224.6U），使 23 域 crypto `used` 虚高 10 倍触发 `block_over_quota`。
+- `position_ledger._ct_val`：未登记标的按 1.0 计算时输出 WARN（每标的每进程一次），避免漏登记静默放大名义。
+
+### 测试
+- 新增 `tests/test_instrument_ct_val.py`（4 项）：配置契约、大小写、ETH 名义非 10 倍虚高、未登记告警一次。
+- `test_macro_elastic_22.py` / `test_x1_live_executor.py` / `test_ledger_notional_ct_val.py` / `test_risk_bridge_direction_bias.py` 全绿。
+
+### 关联
+- `22-执行引擎中心/docs/TECHNICAL_DESIGN.md` §9；`40-周期神经网络系统/docs/TECHNICAL_DESIGN-macro-constraint.md` §6.1
+
 ## v1.10.3（2026-12-01）— 平仓告警去重与测试隔离
 
 ### 修复

@@ -151,6 +151,10 @@ def _client() -> OKXSimulatedClient:
 def _status(client: OKXSimulatedClient) -> dict[str, Any]:
     positions = client.get_positions()
     balance = client.get_balance()
+    try:
+        total_equity = float(balance.get("total_eq") or 0.0) if balance.get("ok") else 0.0
+    except (TypeError, ValueError):
+        total_equity = 0.0
     return {
         "ok": True,
         "simulated": bool(client.simulated),
@@ -159,6 +163,8 @@ def _status(client: OKXSimulatedClient) -> dict[str, Any]:
         "position_count": positions.get("count", 0) if positions.get("ok") else 0,
         "balance_ok": bool(balance.get("ok")),
         "balance_error": balance.get("error"),
+        # 40 caps 口径 A：权益基数统一取交易所 total_eq（禁 13 risk_capital_snapshot）
+        "total_equity": total_equity,
     }
 
 

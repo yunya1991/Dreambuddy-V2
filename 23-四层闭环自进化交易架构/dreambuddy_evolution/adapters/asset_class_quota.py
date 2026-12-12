@@ -231,6 +231,12 @@ def apply_elastic_constraints(
       2. 各天花板取 min：per_symbol_room / gross_room / concentration_room
       3. 钳位后 < min_notional → blocked（不下单）
 
+    返回结构固定为
+        ``{notional, attr, blocked, block_reason, clamp_reasons,
+           bias_multiplier, room_min}``；
+        ``bias_multiplier`` 为方向幅度乘数（<1 表示被 range 压过），
+        ``room_min`` 为各天棚剩余 room 的最小值（None 表示未启用任何天棚）。
+
     原则：只收紧不放松；任一字段缺失 → 跳过该钳位（FAIL-OPEN）；
     ``mode=="shadow"`` → 全部透传（只观测不落实盘）。
 
@@ -248,6 +254,9 @@ def apply_elastic_constraints(
         "blocked": False,
         "block_reason": None,
         "clamp_reasons": [],
+        # 方向幅度乘数（<1 表示被 range 压过）+ 天棚最小 room（None 表示未启用任何天棚）
+        "bias_multiplier": 1.0,
+        "room_min": None,
     }
     mc = mc if isinstance(mc, dict) else {}
     if str(mc.get("mode") or "").lower() == "shadow":
@@ -256,6 +265,7 @@ def apply_elastic_constraints(
 
     # 1) 方向幅度缩放（方案A）
     db = apply_direction_bias_range(direction, confidence, mc.get("direction_bias_range"))
+    result["bias_multiplier"] = float(db["multiplier"])
     if db["multiplier"] != 1.0:
         n *= db["multiplier"]
         result["clamp_reasons"].append(
@@ -290,12 +300,18 @@ def apply_elastic_constraints(
             n = room
             result["clamp_reasons"].append(f"{name}={cap:.0f}-{used:.0f}={room:.0f}")
 
-    # 3) 低于最小名义 → block
+    if rooms:
+        result["room_min"] = round(min(max(0.0, cap - used) for _, cap, used in rooms), 4)
+
+    # 3) 低于最小名义 → block（只对「天棚 room 不足」成立）
     floor = max(0.0, _f(min_notional))
     if n > 0.0 and n < max(floor, _EPS):
-        result["blocked"] = True
-        result["block_reason"] = f"elastic_room={n:.1f}U < min_notional={floor:.0f}U"
-        n = 0.0
+        room_min = result["room_min"]
+        if room_min is not None and float(room_min) + 1e-9 < max(floor, _EPS):
+            result["blocked"] = True
+            result["block_reason"] = f"elastic_room={n:.1f}U < min_notional={floor:.0f}U"
+            n = 0.0
+        # 纯方向幅度缩放压到地板以下不在此拦截：由调用方按「地板优先」抬回最小可下单名义
 
     result["notional"] = n
     result["attr"] = "elastic=" + (

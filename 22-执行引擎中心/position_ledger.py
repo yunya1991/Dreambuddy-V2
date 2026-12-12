@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sqlite3
 import threading
@@ -20,6 +21,8 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+
+_LOGGER = logging.getLogger(__name__)
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _DEFAULT_DB = _REPO_ROOT / "22-执行引擎中心" / "runtime" / "position_ledger.db"
@@ -90,6 +93,8 @@ def _utc_now() -> str:
 # 合约面值（ctVal）：盈亏 = 价差 × 张数 × ctVal。仅非 1 的标的入配置，缺省 1.0。
 _CT_VAL_CONFIG = Path(__file__).resolve().parent / "config" / "instrument_ct_val.json"
 _CT_VAL_CACHE: Optional[Dict[str, float]] = None
+# 未登记标的只告警一次：漏登记会让名义按 10~100 倍虚高，直接打死 40 配额
+_CT_VAL_WARNED: set[str] = set()
 
 
 def _ct_val(inst_id: Any) -> float:
@@ -105,7 +110,18 @@ def _ct_val(inst_id: Any) -> float:
             }
         except (OSError, ValueError, TypeError):
             _CT_VAL_CACHE = {}
-    return _CT_VAL_CACHE.get(str(inst_id or "").upper(), 1.0)
+    key = str(inst_id or "").upper()
+    value = _CT_VAL_CACHE.get(key)
+    if value is not None:
+        return value
+    if key and key not in _CT_VAL_WARNED:
+        _CT_VAL_WARNED.add(key)
+        _LOGGER.warning(
+            "[ctVal] %s 未在 instrument_ct_val.json 登记，按 1.0 计算名义；"
+            "若实际 ctVal≠1 会导致名义/40 配额严重失真",
+            key,
+        )
+    return 1.0
 
 
 def ct_val(inst_id: Any) -> float:

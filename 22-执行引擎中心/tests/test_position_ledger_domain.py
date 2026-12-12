@@ -160,8 +160,8 @@ def test_u3_fifo_partial_close_consumes_oldest_lot(tmp_path):
 
     out = led.record_fill(ETH, "long", "reduce", 15, 130.0, source="23-evolution", fee=1.0)
 
-    # 10@100 + 5@120 → (30*10)+(10*5) - 1 = 349
-    assert abs(out["realized_pnl"] - 349.0) < 1e-9
+    # 10@100 + 5@120 → (30*10)+(10*5) 张·点 × ctVal0.1 - 1 = 34
+    assert abs(out["realized_pnl"] - 34.0) < 1e-9
     lots = led.list_lots(inst_id=ETH, domain="23")
     assert len(lots) == 1 and lots[0]["remaining_qty"] == 5.0 and lots[0]["px"] == 120.0
     _assert_balanced(led)

@@ -17,10 +17,49 @@ FAIL-OPEN: 未知币种返回 None，调用方回退到默认值。
 
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import Path
 from typing import Optional
 
 logger = logging.getLogger(__name__)
+
+# 22 live 标的注册表：40 粗类的唯一事实源（避免两域分类不一致）
+_REGISTRY_PATH = (
+    Path(__file__).resolve().parents[3] / "22-执行引擎中心" / "config" / "live_symbols.json"
+)
+# 22 asset_class → 40 粗类（40 只认三类，指数/ETF 归 us_stock）
+_REGISTRY_CLASS_TO_40 = {
+    "crypto": "crypto_usdt",
+    "crypto_usdt": "crypto_usdt",
+    "us_stock": "us_stock",
+    "us_index": "us_stock",
+    "us_etf": "us_stock",
+    "apac_index": "us_stock",
+    "precious_metal": "precious_metal",
+}
+_REGISTRY_COARSE: Optional[dict] = None
+
+
+def _registry_coarse_map() -> dict:
+    """22 注册表 → {COIN: 40 粗类}；文件缺失/损坏 FAIL-OPEN 返回 {}（回落本域映射）。"""
+    global _REGISTRY_COARSE
+    if _REGISTRY_COARSE is not None:
+        return _REGISTRY_COARSE
+    try:
+        data = json.loads(_REGISTRY_PATH.read_text(encoding="utf-8"))
+        mapped = {}
+        for coin, row in (data.get("symbols") or {}).items():
+            cls = str((row or {}).get("asset_class") or "").strip().lower()
+            coarse = _REGISTRY_CLASS_TO_40.get(cls)
+            if coarse:
+                mapped[str(coin).upper()] = coarse
+        _REGISTRY_COARSE = mapped
+    except (OSError, ValueError, TypeError) as exc:
+        logger.warning("[asset_class] 22 注册表读取失败（回落本域映射）: %s", exc)
+        _REGISTRY_COARSE = {}
+    return _REGISTRY_COARSE
+
 
 # ============================================================================
 # 常量
@@ -169,9 +208,13 @@ def get_asset_class(coin: str) -> Optional[str]:
 def get_coarse_class(coin: str) -> Optional[str]:
     """返回币种的粗分类（crypto_usdt / us_stock / precious_metal）。
 
-    本域独立维护粗分类（crypto_usdt / us_stock / precious_metal），不跨域导入。
-    导入失败时，从精细分类降级推导。
+    优先级：22 注册表（唯一事实源）→ 本域精细分类降级推导。
+    注册表未收录的标的（如新上市 / 未注册美股）才回落本域集合；两者都没有返回 None。
     """
+    coin_upper = coin.upper().strip()
+    coarse = _registry_coarse_map().get(coin_upper)
+    if coarse:
+        return coarse
     # 优先尝试精细分类降级
     fine = get_asset_class(coin)
     if fine is None:

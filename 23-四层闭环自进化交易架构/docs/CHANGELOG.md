@@ -1,7 +1,23 @@
 # 23-四层闭环自进化交易架构 — 变更日志
 
-> **版本**: v1.55 | **更新日期**: 2026-12-11
+> **版本**: v1.56 | **更新日期**: 2026-12-12
 > **定位**: 模块级变更日志，对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
+
+---
+
+## [v1.56] - 2026-12-12 (40 caps 口径 A 落地：配额去杠杆 / 分类 SSoT / bias 地板)
+
+### 变更
+
+- **口径 A（用户确认）**：40 `caps.pct` = 占账户权益的**名义**比例。[entry_loop.py](../dreambuddy_evolution/execution/entry_loop.py) `_apply_quota` 的 `build_quota_plan` 改为 `leverage=1.0` + 单类归一 `{cls: 1.0}`，即 `quota[cls] = 权益 × per_class_pct`，**不再 × leverage、不再 × per_class_allocation 权重**。云端样例：crypto 配额 1095U（2741×5×20%×0.4）→ **548U**（2741×20%），与 13/22 同口径。
+- **资产分类 SSoT**：[asset_class_mapper.py](../dreambuddy_evolution/engines/asset_class_mapper.py) `get_coarse_class` 优先读 22 `config/live_symbols.json`，修复 NFLX/ARM 等美股被误判为 `crypto_usdt`（从而套用 crypto 的 `direction_bias_range` 与配额）。本域硬编码集合降级为注册表未收录标的的兜底。
+- **bias 地板保护**：[asset_class_quota.py](../dreambuddy_evolution/adapters/asset_class_quota.py) 仅「天棚 room 不足」才 `blocked`；纯 `direction_bias` 缩放压到地板以下不再硬拦，改由 `_apply_quota` 按「地板优先」抬回最小可下单名义（前提 room 容得下）。修复 NFLX `elastic_room=197.9U < 200U` 这类 0.4% 差额拒单。
+- **死锁可观测**：`per_class` 配额 < 单笔最小名义时输出 `[DEADLOCK]` WARN（同 cls+配额只报一次）。
+
+### 验证
+
+- 新增 `tests/test_quota_semantics_a.py`（6 条）：分类 SSoT、配额无杠杆/无权重、room 钳位、死锁告警、bias 地板抬回。
+- `tests/test_asset_class_quota.py` / `test_macro_elastic_constraint.py` / `test_macro_constraint_adapter.py` / `test_evolution_entry_loop.py` 全绿（72 passed）；并修正 2 条与代码漂移的旧地板用例（400U → 实际 200U）。
 
 ---
 

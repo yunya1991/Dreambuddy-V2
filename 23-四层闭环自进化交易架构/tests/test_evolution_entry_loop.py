@@ -210,10 +210,10 @@ def test_track_multiplier_zero_blocks(tmp_path):
 
 def test_standard_floor_rejected(tmp_path):
     loop = _loop(tmp_path)
-    out = _run(loop, u_open=0.19)  # 380U < 400U（80U 保证金 @5x）
+    out = _run(loop, u_open=0.09)  # 180U < 200U（40U 保证金 @5x）
     assert out["gate"] == "floor_rejected"
 
-    out = _run(loop, u_open=0.2)  # 400U = 地板，放行
+    out = _run(loop, u_open=0.1)  # 200U = 地板，放行
     assert out["status"] == "opened"
 
 
@@ -230,12 +230,12 @@ def test_margin_range_80_to_150(tmp_path):
 
 
 def test_probe_floor_never_below_config(tmp_path):
-    # 交易所地板 minSz=0.1 × px=100 × 1.2 = 12U < 配置 400U → 用 400U
+    # 交易所地板 minSz=0.1 × px=100 × 1.2 = 12U < 配置 200U → 用 200U
     loop = _loop(tmp_path)
-    out = _run(loop, tier="probe", u_open=0.19)  # 380U < 400U
+    out = _run(loop, tier="probe", u_open=0.09)  # 180U < 200U
     assert out["gate"] == "floor_rejected"
 
-    out = _run(loop, tier="probe", u_open=0.2)  # 400U ≥ 400U
+    out = _run(loop, tier="probe", u_open=0.1)  # 200U ≥ 200U
     assert out["status"] == "opened"
 
 

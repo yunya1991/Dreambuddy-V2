@@ -552,6 +552,7 @@ def run(outbox: Path, dry_run: bool, limit: int) -> dict[str, Any]:
 
         # 实仓快照先行：同标的防重 + 40 弹性约束（per_class/gross/concentration）输入
         positions_snapshot: dict[str, Any] | None = None
+        account_equity: float | None = None
         if not dry_run:
             status = _bridge_call({"action": "status"}, timeout=30)
             guard = (
@@ -583,10 +584,17 @@ def run(outbox: Path, dry_run: bool, limit: int) -> dict[str, Any]:
             positions_snapshot = _portfolio_snapshot(
                 _filter_positions_by_domain(status.get("positions") or [])
             )
+            # 40 caps 口径 A：权益基数取交易所 total_eq（13 risk_capital_snapshot 会抖动）
+            try:
+                _eq = float(status.get("total_equity") or 0.0)
+            except (TypeError, ValueError):
+                _eq = 0.0
+            account_equity = _eq if _eq > 0 else None
 
         # P0-1/2/3：13 事前风控 + 真实权益 + 定容（fail-closed）；实仓快照供 40 弹性 room
         risk = precheck(
             decision,
+            equity_override=account_equity,
             notional_cap=_notional_cap(symbol),
             notional_floor=_notional_floor(symbol),
             asset_class=_SYMBOL_CLASS.get(symbol.upper()),

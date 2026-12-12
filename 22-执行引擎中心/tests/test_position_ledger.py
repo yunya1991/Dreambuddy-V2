@@ -35,7 +35,7 @@ def test_long_partial_close_realizes_pnl(tmp_path):
 
     out = led.apply_partial_close("ETH-USDT-SWAP", "long", 50, 110.0)
 
-    assert out["realized_pnl"] == 500.0
+    assert out["realized_pnl"] == 50.0  # 50 张 × 10 × ctVal 0.1（ETH-USDT-SWAP）
     assert out["remaining_qty"] == 50.0
     assert out["ratio"] == 0.5
     assert led.get_position("ETH-USDT-SWAP", "long")["qty"] == 50.0
@@ -47,7 +47,7 @@ def test_short_partial_close_sign_is_inverted(tmp_path):
 
     out = led.apply_partial_close("BTC-USDT-SWAP", "short", 10, 95.0)
 
-    assert out["realized_pnl"] == 50.0  # (100-95)*10
+    assert out["realized_pnl"] == 0.5  # (100-95)*10*ctVal0.01（BTC-USDT-SWAP）
     assert led.get_position("BTC-USDT-SWAP", "short") is None
 
 
@@ -151,7 +151,7 @@ def test_gateway_records_partial_close_automatically(tmp_path):
     assert pos["qty"] == 60.0
     last = led.recent_fills(1)[0]
     assert last["action"] == "reduce"
-    assert last["realized_pnl"] == 399.5  # 40*(110-100) - 0.5 fee
+    assert last["realized_pnl"] == 39.5  # 40*(110-100)*ctVal0.1 - 0.5 fee
     assert last["decision_id"] == "dec-test-1"
 
 
@@ -161,7 +161,7 @@ def test_negative_exchange_fee_is_normalized_to_cost(tmp_path):
 
     out = led.apply_partial_close("ETH-USDT-SWAP", "long", 100, 110.0, source="50-nn", fee=-0.5)
 
-    assert out["realized_pnl"] == 999.5
+    assert out["realized_pnl"] == 99.5  # 100*(110-100)*ctVal0.1 - 0.5 fee
     assert led.recent_fills(1)[0]["fee"] == 0.5
 
 
@@ -197,7 +197,7 @@ def test_reconcile_close_reuses_exchange_fill_id_without_duplicate_fee(tmp_path)
     # 旧 60 reduce 不重复落账，但剩余 40 幽灵仓必须被关闭 → 共 2 笔
     assert len(closes) == 2
     assert sum(row["fee"] for row in closes) == 0.5  # 旧成交 fee 不重复计费
-    assert sum(row["realized_pnl"] for row in closes) == 999.5  # 599.5 + 40*10
+    assert sum(row["realized_pnl"] for row in closes) == 99.5  # (59.5 + 40*10*0.1)
     assert led.get_position("ETH-USDT-SWAP", "long") is None
 
 
@@ -329,7 +329,7 @@ def test_full_close_sets_cooldown_but_partial_does_not(tmp_path):
     assert r2["cooldown_set"] is True
     cd = led.get_cooldown("BTC-USDT-SWAP")
     assert cd["exit_reason"] == "atr_retrace"
-    assert abs(cd["realized_pnl"] - (0.4 * 10 + 0.6 * 20)) < 1e-9
+    assert abs(cd["realized_pnl"] - (0.4 * 10 + 0.6 * 20) * 0.01) < 1e-9  # BTC ctVal=0.01
     assert [c["inst_id"] for c in led.list_cooldowns()] == ["BTC-USDT-SWAP"]
 
 
@@ -513,7 +513,7 @@ def test_gateway_retries_fill_lookup_for_reduce(tmp_path):
     assert okx.calls >= 2
     last = led.recent_fills(1)[0]
     assert last["px"] == 110.0
-    assert last["realized_pnl"] == 399.5
+    assert last["realized_pnl"] == 39.5  # 40*(110-100)*ctVal0.1 - 0.5 fee
 
 
 def test_gateway_close_ghost_position_keeps_exit_reason(tmp_path, monkeypatch):
