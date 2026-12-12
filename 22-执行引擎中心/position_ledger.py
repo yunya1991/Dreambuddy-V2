@@ -92,9 +92,29 @@ def _utc_now() -> str:
 
 # 合约面值（ctVal）：盈亏 = 价差 × 张数 × ctVal。仅非 1 的标的入配置，缺省 1.0。
 _CT_VAL_CONFIG = Path(__file__).resolve().parent / "config" / "instrument_ct_val.json"
+_SYMBOL_REGISTRY = Path(__file__).resolve().parent / "config" / "live_symbols.json"
+# 股票/指数类合约 ctVal 恒为 1，缺登记属正常，不告警（只有加密/贵金属才需登记）
+_CT1_ASSET_CLASSES = frozenset({"us_stock", "us_index", "us_etf", "apac_index"})
 _CT_VAL_CACHE: Optional[Dict[str, float]] = None
+_CT1_INSTS: Optional[set] = None
 # 未登记标的只告警一次：漏登记会让名义按 10~100 倍虚高，直接打死 40 配额
 _CT_VAL_WARNED: set[str] = set()
+
+
+def _ct1_insts() -> set:
+    """22 注册表里股票/指数类合约（ctVal=1 属预期），用于抑制误告警。"""
+    global _CT1_INSTS
+    if _CT1_INSTS is None:
+        try:
+            data = json.loads(_SYMBOL_REGISTRY.read_text(encoding="utf-8"))
+            _CT1_INSTS = {
+                str(row.get("inst_id") or "").upper()
+                for row in (data.get("symbols") or {}).values()
+                if str(row.get("asset_class") or "").strip().lower() in _CT1_ASSET_CLASSES
+            }
+        except (OSError, ValueError, TypeError):
+            _CT1_INSTS = set()
+    return _CT1_INSTS
 
 
 def _ct_val(inst_id: Any) -> float:
@@ -114,7 +134,7 @@ def _ct_val(inst_id: Any) -> float:
     value = _CT_VAL_CACHE.get(key)
     if value is not None:
         return value
-    if key and key not in _CT_VAL_WARNED:
+    if key and key not in _CT_VAL_WARNED and key not in _ct1_insts():
         _CT_VAL_WARNED.add(key)
         _LOGGER.warning(
             "[ctVal] %s 未在 instrument_ct_val.json 登记，按 1.0 计算名义；"

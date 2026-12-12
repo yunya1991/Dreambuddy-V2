@@ -48,3 +48,10 @@ def test_unknown_symbol_warns_once(caplog):
         assert pl.ct_val("ZZZ-USDT-SWAP") == 1.0
     hits = [r for r in caplog.records if "ZZZ-USDT-SWAP" in r.getMessage()]
     assert len(hits) == 1
+
+
+def test_stock_contract_no_warning(caplog):
+    """股票/指数类合约 ctVal 恒为 1，缺登记不告警（避免重启刷屏）。"""
+    with caplog.at_level(logging.WARNING, logger="position_ledger"):
+        assert pl.ct_val("MU-USDT-SWAP") == 1.0
+    assert not [r for r in caplog.records if "MU-USDT-SWAP" in r.getMessage()]
