@@ -942,6 +942,17 @@ class CollectionScheduler:
                 interval_sec=900,  # 15min
             )
         )
+        # ── chain/deribit DVOL（24h，隐含波动率指数日频）
+        #    C2 情绪长历史来源；每个已收盘 UTC 日 1 条，重复采集幂等覆盖。
+        tasks.append(
+            CollectionTask(
+                name="deribit_dvol",
+                category="chain",
+                source="deribit",
+                params={"route": "dvol", "currency": "BTC"},
+                interval_sec=86400,
+            )
+        )
         # ── finance/cftc_cot（24h，COT 持仓周报）
         #    机构/非商业持仓定位，每周二更新但每日轮询确保及时
         tasks.append(

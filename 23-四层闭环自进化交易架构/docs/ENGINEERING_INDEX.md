@@ -1,6 +1,6 @@
 # 23-四层闭环自进化交易架构 — 工程索引
 
-> **版本**: v1.13 | **更新日期**: 2026-12-10
+> **版本**: v1.14 | **更新日期**: 2026-12-12
 > **定位**: 模块级工程索引（L2），对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
 
 ---
@@ -36,6 +36,9 @@
 │   ├── RESULT-20261204-C6-overlay.md # C6 组合层 overlay 回测（NO-GO）
 │   ├── RESEARCH-20261204-news-backfill.md # news 历史回填可行性与幂等方案
 │   ├── RESEARCH-20261204-c7-dominance.md # C7 dominance 长历史源核查
+│   ├── RESEARCH-20261212-C2情绪叙事扩容调研评估-v0.1.md # C2 扩容调研（DVOL/期权/榜单）
+│   ├── SPEC-20261212-C2情绪叙事扩容-v0.2.md # C2 扩容 SPEC（面板解耦 + 8 因子）
+│   ├── PLAN-20261212-C2情绪叙事扩容实施-v0.2.md # C2 扩容 T0–T9 实施计划
 │   ├── FIXLIST-cross-validation-mult-degraded-20261202.md # 交叉验证降级问题清单
 │   └── entry_bcrm_soft_weight_design.md # BCRM软权重设计
 ├── dreambuddy_evolution/

@@ -50,6 +50,15 @@ MIN_CALENDAR_DAYS_OVERRIDES: dict[str, int] = {
     "liq_long_24h": 1,
     "liq_short_24h": 1,
     "exchange_inflow_24h": 1,
+    # C2 扩容（2026-12-12）：期权 PCR + 币安榜单 6 因子同样是「今天采集就展示今天」，
+    # 90 天内用 warming_up 标记；DVOL 可回填长历史，维持默认 250 天门槛。
+    "opt_put_call_oi_ratio": 1,
+    "social_sentiment_btc": 1,
+    "social_sentiment_breadth": 1,
+    "search_attention": 1,
+    "smart_money_participation": 1,
+    "smart_buy_tx_ratio": 1,
+    "smart_holder_pct": 1,
 }
 WARMING_UP_TARGET_DAYS = 90
 

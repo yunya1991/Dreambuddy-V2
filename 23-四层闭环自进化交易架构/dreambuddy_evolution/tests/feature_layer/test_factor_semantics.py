@@ -14,7 +14,7 @@ EXPECTED_FACTORS = set(PR.PROCESSING_REGISTRY)
 
 def test_semantics_covers_every_registered_factor():
     assert set(S.FACTOR_SEMANTICS) == EXPECTED_FACTORS
-    assert len(S.FACTOR_SEMANTICS) == 36
+    assert len(S.FACTOR_SEMANTICS) == 44
     assert S.get_semantics("etf_total_flow") is S.FACTOR_SEMANTICS["etf_total_flow"]
 
 
@@ -144,7 +144,7 @@ def test_dataclass_rejects_invalid_enum():
 def test_semantics_hash_is_stable_and_covers_all_entries():
     assert len(S.semantics_hash()) == 64
     assert S.semantics_hash() == S.semantics_hash()
-    assert S.validate_semantics_registry() == 36
+    assert S.validate_semantics_registry() == 44
 
 
 _POSITIONAL = {
@@ -155,6 +155,9 @@ _POSITIONAL = {
     "nupl",
     "puell_multiple",
     "reserve_risk",
+    # C2 扩容（2026-12-12）
+    "opt_put_call_oi_ratio",
+    "smart_holder_pct",
 }
 
 

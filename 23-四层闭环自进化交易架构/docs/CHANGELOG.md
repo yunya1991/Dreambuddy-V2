@@ -1,7 +1,25 @@
 # 23-四层闭环自进化交易架构 — 变更日志
 
-> **版本**: v1.57 | **更新日期**: 2026-12-12
+> **版本**: v1.58 | **更新日期**: 2026-12-12
 > **定位**: 模块级变更日志，对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
+
+---
+
+## [v1.58] - 2026-12-12 (八维 C2 情绪/叙事扩容：面板解耦 + DVOL 回填 + 榜单 6 因子)
+
+### 变更
+
+- **T0 面板/矩阵解耦**：新增 torch-free [panel_extra_factors.py](../dreambuddy_evolution/feature_layer/panel_extra_factors.py)；[registry.py](../dreambuddy_evolution/feature_layer/registry.py) 新增 `load_panel_metrics()`，`_build()` 分别展开 P0（36 条，逐字节冻结）与 extras；extras 强制 `candidate_eligible=False`。**交叉注意力 36 列宽度、ckpt、`build_factor_head_mask` 零改动**。
+- **C2 注册 8 因子**（`dvol_btc` / `opt_put_call_oi_ratio` / 6 个榜单因子）：processing/day_agg/semantics/结构锚同 commit 落地；快照类按 C1 模式 `min_calendar_days=1` + `warming_up(<90d)`，`dvol_btc` 维持 250 天。
+- **口径断点（本日起独立成序列）**：① `deribit.options` 新增 **OI 加权** `opt_put_call_oi_ratio`（旧 `put_call_ratio` 保留一轮观察，且修正了「'C' in 'BTC-...'」把全部合约误判为 call 的计数 bug）；② `web3_market` 新增 `web3_*` 6 指标基于**剔除代币化股票**后的 crypto 子集，**既有 L4_meme 5 指标逻辑一行不改**（40 域温度口径连续）。
+- **数据源**：Deribit `get_volatility_index_data`（免费，2021-03-24 起）新增 `route=dvol` 采集（每已收盘 UTC 日 1 条 EOD）与 24h 调度；新增 [backfill_deribit_dvol.py](../../scripts/backfill_deribit_dvol.py)（分段 ≤1000 行、幂等、`--dry-run`）。
+- **语义契约**：8 因子登记；`dvol_btc`/`opt_put_call_oi_ratio`/`vix` 进 `vol_fear` 竞赛组，榜单三因子进 `smart_crowd`——竞赛组内按敏感度分配价值，禁止同权重复计权。
+
+### 验证
+
+- 新增 `test_panel_registry_decoupling.py`（P0 指纹逐字节 + mask 36 + extras 隔离 + torch-free parity）、`test_c2_extra_factors.py`（1 天门槛 / warming_up / no_data）、`test_backfill_dvol.py`（幂等 / dry-run / EOD / 前缀不变）、18 域 `test_deribit_dvol_collector.py` 与 `test_binance_web3_aggregator_c2.py`。
+- `python3 -m pytest dreambuddy_evolution/tests/feature_layer -q` 全绿；健康矩阵由 35 → **43** 条（新增 8 条 extras）。
+- 未做：T7 云端回填（需授权）、T8 前端验收（依赖 T7 真实数据）。
 
 ---
 

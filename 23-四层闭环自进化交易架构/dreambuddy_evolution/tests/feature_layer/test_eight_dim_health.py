@@ -51,9 +51,9 @@ def health(as_of):
 
 
 def test_health_returns_35_records_and_fields(health):
-    """TR-6.1: 35 条记录，HTTP 等价字段齐全。"""
+    """TR-6.1: 35 条 P0 记录 + C2 扩容 8 条 extras = 43，HTTP 等价字段齐全。"""
     factors = health["factors"]
-    assert len(factors) == 35, f"expected 35 factors, got {len(factors)}"
+    assert len(factors) == 43, f"expected 43 factors, got {len(factors)}"
     for f in factors:
         missing = REQUIRED_FACTOR_FIELDS - set(f.keys())
         assert not missing, f"factor {f.get('factor')} missing fields: {missing}"

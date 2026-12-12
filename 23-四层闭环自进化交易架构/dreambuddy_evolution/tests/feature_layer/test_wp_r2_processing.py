@@ -48,8 +48,13 @@ def _daily_diff_fd():
 def test_processing_registry_covers_every_factor_without_default():
     from dreambuddy_evolution.feature_layer import processing_registry as PR
 
-    assert set(PR.PROCESSING_REGISTRY) == {e[2] for e in R.load_p0_metrics()}
-    assert len(PR.PROCESSING_REGISTRY) == len(D.DAY_AGGREGATION_REGISTRY) == 36
+    panel_factors = {e[2] for e in R.load_panel_metrics()}
+    assert set(PR.PROCESSING_REGISTRY) == panel_factors
+    assert (
+        len(PR.PROCESSING_REGISTRY)
+        == len(D.DAY_AGGREGATION_REGISTRY)
+        == len(R.load_panel_metrics())
+    )
     stable = PR.get_processing("stablecoin_total")
     assert stable.transform_type == "diff1"
     assert stable.feature_role == "forward"

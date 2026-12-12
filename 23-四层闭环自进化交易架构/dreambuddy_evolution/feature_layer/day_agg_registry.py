@@ -113,6 +113,21 @@ DAY_AGGREGATION_REGISTRY: dict[tuple[str, str], DayAggregationSpec] = {
     # 新闻
     ("social_volume", "news_count_24h"): _s("1h", "last", "rolling_24h", "24h", "articles"),
     ("social_volume", "total_news_records"): _s("1h", "last", "stock", "point_in_time", "articles"),
+    # C2 扩容（2026-12-12）：DVOL 日频长历史 + 期权 PCR + 币安榜单 6 个快照指标
+    ("deribit_dvol", "close"): _s("1d", "last", "stock", "point_in_time", "index"),
+    ("options", "opt_put_call_oi_ratio"): _s("1h", "last", "stock", "point_in_time", "ratio"),
+    ("web3_market", "web3_social_sentiment_btc"): _s(
+        "1h", "last", "stock", "point_in_time", "score"
+    ),
+    ("web3_market", "web3_social_sentiment_breadth"): _s(
+        "1h", "last", "stock", "point_in_time", "pct"
+    ),
+    ("web3_market", "web3_search_attention_med"): _s("1h", "last", "rolling_24h", "24h", "count"),
+    ("web3_market", "web3_smart_money_participation"): _s(
+        "1h", "last", "stock", "point_in_time", "traders"
+    ),
+    ("web3_market", "web3_smart_buy_tx_ratio"): _s("1h", "last", "stock", "point_in_time", "ratio"),
+    ("web3_market", "web3_smart_holder_pct_med"): _s("1h", "last", "stock", "point_in_time", "pct"),
 }
 
 

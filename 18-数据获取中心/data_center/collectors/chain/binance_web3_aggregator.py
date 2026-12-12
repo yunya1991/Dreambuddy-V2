@@ -62,6 +62,24 @@ def _median(values: list[float]) -> float | None:
     return float(median(values)) if values else None
 
 
+# 代币化股票在 social 榜只出现在 tagInfoList 里（无 stockCompanyName），
+# rank 榜则用 stockCompanyName 标记；两组判定不可互替（见 SPEC FR-4）。
+_STOCK_TAG_MARKER = "Tokenized Stocks"
+
+
+def _is_tokenized_stock(rec: DataRecord, group: str) -> bool:
+    raw = rec.raw or {}
+    if group == "social":
+        tags = raw.get("tagInfoList") or []
+        return any(_STOCK_TAG_MARKER in str(t) for t in tags if t)
+    return bool(raw.get("stockCompanyName"))
+
+
+def _crypto_only(records: list[DataRecord], group: str) -> list[DataRecord]:
+    """剔除代币化股票，只保留 crypto 样本（C2 新指标专用，不改既有 L4_meme 口径）。"""
+    return [rec for rec in records if not _is_tokenized_stock(rec, group)]
+
+
 def aggregate_web3_metrics(groups: dict[str, list[DataRecord]]) -> dict[str, float]:
     """把各路榜单记录压成一条横截面指标（纯函数，无 IO）。
 
@@ -149,6 +167,43 @@ def aggregate_web3_metrics(groups: dict[str, list[DataRecord]]) -> dict[str, flo
     m["web3_alpha_stock_count"] = float(
         sum(1 for rec in alpha if (rec.raw or {}).get("stockCompanyName"))
     )
+
+    # ── C2 情绪因子（2026-12-12 扩容，清洗后 crypto 子集，独立成序列）────────
+    # 既有 L4_meme 的 5 个指标（hype/sentiment_mean/high_risk/top10_conc/meme_score）
+    # 逻辑一行不动，保持 40 域口径连续；下面全部基于剔除代币化股票后的样本。
+    clean_struct = _crypto_only(struct, "rank")
+    clean_search = _crypto_only(groups.get("top_search") or [], "rank")
+    clean_social = _crypto_only(social, "social")
+    clean_smart = _crypto_only(smart, "smart")
+
+    sample = len(clean_struct) + len(clean_social) + len(clean_smart)
+    if sample:
+        m["web3_crypto_sample_count"] = float(sample)
+
+    btc_scores = [
+        s
+        for rec in clean_social
+        if rec.metrics.get("symbol") == "BTC"
+        for s in [_num(rec.metrics.get("sentiment_score"))]
+        if s is not None
+    ]
+    _put(m, "web3_social_sentiment_btc", _median(btc_scores))
+
+    scores = _values(clean_social, "sentiment_score")
+    if scores:
+        m["web3_social_sentiment_breadth"] = round(sum(1 for s in scores if s > 0) / len(scores), 6)
+
+    _put(m, "web3_search_attention_med", _median(_values(clean_search, "search_count_24h")))
+    _put(m, "web3_smart_holder_pct_med", _median(_values(clean_struct, "smart_money_pct")))
+
+    traders = _values(clean_smart, "smart_traders")
+    if traders:
+        m["web3_smart_money_participation"] = round(sum(traders), 2)
+
+    buys = sum(_values(clean_smart, "tx_count_buy"))
+    sells = sum(_values(clean_smart, "tx_count_sell"))
+    if buys + sells > 0:
+        m["web3_smart_buy_tx_ratio"] = round(buys / (buys + sells), 6)
     return m
 
 

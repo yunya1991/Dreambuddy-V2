@@ -33,6 +33,7 @@ from .contracts import (
     compute_params_hash,
 )
 from .day_agg_registry import get_day_aggregation
+from .panel_extra_factors import PANEL_EXTRA_FACTOR_METRICS
 
 _DOMAIN_DIR = Path(__file__).resolve().parent.parent
 _P0_FILE = _DOMAIN_DIR / "core" / "exogenous_data_bridge.py"
@@ -51,6 +52,10 @@ STRUCTURAL_ANCHOR_VALUE: dict[str, float] = {
     "mvrv": 1.0,  # MVRV 价值回归均衡
     "nupl": 0.0,  # NUPL 盈亏均衡
     "puell_multiple": 1.0,  # Puell 发射倍数均衡
+    # C2 扩容（2026-12-12）：有明确经济平衡点的快照因子
+    "opt_put_call_oi_ratio": 1.0,  # put/call 平价轴
+    "smart_buy_tx_ratio": 0.5,  # 买卖笔数均衡
+    "social_sentiment_breadth": 0.5,  # 情绪中性（半数看多）
 }
 
 # 事件时间类因子：禁止动态/统计锚（SPEC §4：不得对 days_to_fomc 做均线）
@@ -89,6 +94,15 @@ def _load_p0_via_ast() -> list[tuple]:
     return []
 
 
+def load_panel_metrics() -> list[tuple]:
+    """面板注册表全量清单：P0 + PANEL_EXTRA（后者只展示/健康，不进矩阵）。
+
+    注意：这里调用的是模块级 ``load_p0_metrics``（而非捕获引用），
+    以便 health_matrix 的 torch-free 打桩（R.load_p0_metrics = AST 路径）同时生效。
+    """
+    return list(load_p0_metrics()) + list(PANEL_EXTRA_FACTOR_METRICS)
+
+
 def _anchors_for(factor_name: str, native_frequency: str) -> list[AnchorSpec]:
     anchors: list[AnchorSpec] = []
     if factor_name in STRUCTURAL_ANCHOR_VALUE:
@@ -122,6 +136,7 @@ def _make_definition(
     factor_name: str,
     dimension: str,
     anchor: AnchorSpec,
+    panel_extra: bool = False,
 ) -> FeatureDefinition:
     day_spec = get_day_aggregation(sub_category, metric_name)
     processing = PR.get_processing(factor_name)
@@ -177,7 +192,8 @@ def _make_definition(
             "leader_asset": processing.leader_asset,
             "primary_endpoint": processing.primary_endpoint,
             "value_validation_status": "candidate_frozen",
-            "candidate_eligible": anchor.anchor_type == ANCHOR_DYNAMIC,
+            # extras 只做展示/健康，永不进候选池与 36 列矩阵（即便锚是 dynamic）。
+            "candidate_eligible": False if panel_extra else anchor.anchor_type == ANCHOR_DYNAMIC,
             **aggregation_schema,
         },
         usage_scope=USAGE_VISUAL_ONLY,
@@ -193,12 +209,15 @@ _FACTOR_INDEX: Optional[dict[tuple[str, str], list[str]]] = None  # (sub, metric
 def _build() -> tuple[dict[str, FeatureDefinition], dict[tuple[str, str], list[str]]]:
     registry: dict[str, FeatureDefinition] = {}
     index: dict[tuple[str, str], list[str]] = {}
-    for entry in load_p0_metrics():
+    entries = [(entry, False) for entry in load_p0_metrics()] + [
+        (entry, True) for entry in PANEL_EXTRA_FACTOR_METRICS
+    ]
+    for entry, panel_extra in entries:
         sub, metric, factor_name, dim = entry[0], entry[1], entry[2], entry[3]
         day_spec = get_day_aggregation(sub, metric)
         native_frequency = day_spec.native_frequency if day_spec else "unregistered"
         for anchor in _anchors_for(factor_name, native_frequency):
-            fd = _make_definition(sub, metric, factor_name, dim, anchor)
+            fd = _make_definition(sub, metric, factor_name, dim, anchor, panel_extra=panel_extra)
             registry[fd.feature_definition_id] = fd
             index.setdefault((sub, metric), []).append(fd.feature_definition_id)
     return registry, index
