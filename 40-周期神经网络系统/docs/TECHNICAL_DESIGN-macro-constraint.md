@@ -102,6 +102,20 @@
 - 22 域金额兜底（`EXEC_MIN_ORDER_MODE`，默认 `22_min`）：`room > 0` 且 `notional < max(类别下限, min_margin × 杠杆)` → 抬到该门槛下单；`room ≤ 0`（天花板已被实仓占满）→ fail-closed（`SIZING_BELOW_MIN`），**禁止**新增敞口。
 - 一致性要求：同一份 caps 在 13/22/23 必须得到同一 `cap_notional`；出现分歧按本口径修正消费方，不改 40 输出。
 
+#### 6.1.1 方案A 生效参数（2026-12-12 用户确认，params v1.2.0）
+
+目标：2000U 可用资金下，单笔 200–500U 可稳定并发 6–7 笔（此前 defensive 35% gross + 2x 仅容 ~4.8 笔且保证金利用率 15%）。
+
+| 字段 | 旧（defensive） | 新（defensive） | 新（neutral） |
+|---|---|---|---|
+| gross_exposure_pct | 0.35 | **0.50** | 0.50 |
+| per_class crypto / us_stock / precious | 0.20 / 0.12 / 0.10 | **0.25 / 0.18 / 0.12** | 0.35 / 0.20 / 0.12 |
+| per_symbol_pct | 0.15 | **0.18** | **0.18** |
+| concentration_cap | 0.30 | **0.35** | 0.35 |
+| leverage_cap | 2.0 | **3.0** | **3.0** |
+
+配套（22 注册表 `config/live_symbols.json`）：`min_margin_usdt` 100→**40**、`notional_floor_default` 100→**200**、`max_notional_default` 300→**500**（类别上限/下限同步 500/200）。23 `_DEFAULT_CONFIG.leverage` 5→**3**，与 40/22 对齐；50 声明上限改为读注册表 `max_notional_default`（不再硬编码 300）。
+
 ---
 
 ## 7. 运行与测试

@@ -32,7 +32,8 @@ _DEFAULT_CONFIG: dict[str, Any] = {
     "min_notional_probe": 200.0,
     # 名义上限 750U = 150U 保证金 × 5x：单笔下单保证金控制在 80-150U 区间上界
     "max_notional": 750.0,
-    "leverage": 5,
+    # 杠杆与 40 leverage_cap / 22 MAX_LEVERAGE 对齐（2026-12-12 方案A：2→3）
+    "leverage": 3,
     # 探索币种（Quantum 档小币）单币保证金上限，避免小币名义过大放大风险
     "explore_margin_cap": 300.0,
     "subpool_max": 5,

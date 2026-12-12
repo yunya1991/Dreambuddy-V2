@@ -1,5 +1,11 @@
 # 执行引擎中心 — 变更记录
 
+## v1.10.5（2026-12-12）— 方案A：单笔 200–500U、保证金下限 40U、杠杆 3x
+
+- 注册表 `config/live_symbols.json`：`min_margin_usdt` 100→**40**（使 5x 时最小单仍为 200U，而非被抬到 500U）、`notional_floor_default` 100→**200**、`max_notional_default` 300→**500**、类别上下限同步 500/200。
+- 效果：`22 最小单 = max(200, 40×3=120) = 200U`；单笔名义带宽 200–500U，配合 40 方案A 的 gross 50%（≈1371U）可并发 6–7 笔。
+- 测试：新增 `tests/test_risk_limits_plan_a.py`；`test_x1_live_executor.py` 同步新上限/下限与 200U 兜底期望。
+
 ## v1.10.4（2026-12-12）— 40 caps 口径 A：权益基数与 ctVal
 
 ### 修复

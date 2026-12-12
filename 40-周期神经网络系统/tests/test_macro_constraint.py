@@ -304,6 +304,20 @@ def test_main_atomic_write_no_tmp_leftover(tmp_path):
     assert not list(base.glob("*.tmp*"))
 
 
+def test_plan_a_caps_20261212():
+    """方案A（用户确认 2026-12-12）：弱市 defensive 也保留 50% gross / 3x 杠杆，提升资金利用率。"""
+    d = PARAMS["states"]["defensive"]
+    assert d["gross_exposure_pct"] == pytest.approx(0.50)
+    assert d["per_class_pct"] == {
+        "crypto_usdt": 0.25,
+        "us_stock": 0.18,
+        "precious_metal": 0.12,
+    }
+    assert d["per_symbol_pct"] == pytest.approx(0.18)
+    assert d["leverage_cap"] == pytest.approx(3.0)
+    assert d["concentration_cap"] == pytest.approx(0.35)
+
+
 def test_params_version_bump_skips_daily_limit():
     """参数表版本升级时跳过 ±10%/日限幅，新 per_symbol 基线立即生效。"""
     inputs = make_inputs(gen=NOW - timedelta(days=1))
@@ -319,4 +333,5 @@ def test_params_version_bump_skips_daily_limit():
         },
     }
     r = build(inputs, prev=prev, now=NOW)
-    assert r["caps"]["per_symbol_pct"] == pytest.approx(0.15)
+    # 以参数表为唯一事实源，避免每次调参都要改断言
+    assert r["caps"]["per_symbol_pct"] in [s["per_symbol_pct"] for s in PARAMS["states"].values()]

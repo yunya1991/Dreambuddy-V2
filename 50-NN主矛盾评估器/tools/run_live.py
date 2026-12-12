@@ -65,13 +65,23 @@ DEFAULT_MANDATE = os.environ.get("50_LIVE_MANDATE", "mandate-20261114-50-live-mu
 # 动态 allowlist：总线里置信度 ≥ 阈值的 long/short 且注册表内可交易标的
 MIN_CONFIDENCE = float(os.environ.get("50_LIVE_MIN_CONFIDENCE", "0.8"))
 # M4-4 小额验证：50 侧声明单笔名义上限（22 执行层只降不升）。
-# 默认 300 USDT = 22 单笔保证金下限 100U × 3x 杠杆（min_margin_usdt）。
+# 默认 300 USDT（与 22 min_margin_usdt 40U × 3x 门槛兼容，2026-12-12 方案A）
 DEFAULT_NOTIONAL_USDT = float(os.environ.get("50_LIVE_NOTIONAL_USDT", "300"))
-# 单笔声明名义硬上限：22 单笔保证金下限 100U × 3x 杠杆
-MAX_DECLARED_NOTIONAL_USDT = 100 * 3
+# 单笔声明名义硬上限：对齐 22 注册表 max_notional_default（勿硬编码，2026-12-12 方案A）
+MAX_DECLARED_NOTIONAL_USDT = float(os.environ.get("50_LIVE_MAX_NOTIONAL_USDT", "0") or 0)
 # M4-4：live 通道默认开启因子先验 overlay（shadow 通道仍默认关闭）
 DEFAULT_FACTOR_PRIORS = os.environ.get("50_LIVE_FACTOR_PRIORS", "on")
 _SYMBOL_REGISTRY = _REPO_ROOT / "22-执行引擎中心" / "config" / "live_symbols.json"
+
+
+def _registry_max_notional() -> float:
+    """22 注册表单笔名义上限（50 声明不得越过执行层上限）。"""
+    try:
+        data = json.loads(_SYMBOL_REGISTRY.read_text(encoding="utf-8"))
+        value = float(data.get("max_notional_default") or 0)
+        return value if value > 0 else 300.0
+    except (OSError, ValueError, TypeError):
+        return 300.0
 
 
 def _load_registry() -> dict[str, dict[str, str]]:
@@ -90,6 +100,8 @@ def _load_registry() -> dict[str, dict[str, str]]:
 
 
 _REGISTRY = _load_registry()
+if MAX_DECLARED_NOTIONAL_USDT <= 0:
+    MAX_DECLARED_NOTIONAL_USDT = _registry_max_notional()
 # inst_id → asset_class，供方向敞口闸门按资产类统计本域持仓
 _INST_TO_CLASS = {
     entry["inst_id"]: entry["asset_class"] for entry in _REGISTRY.values() if entry.get("inst_id")

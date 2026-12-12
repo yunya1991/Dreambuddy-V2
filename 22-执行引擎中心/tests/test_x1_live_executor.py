@@ -40,7 +40,9 @@ def test_check_rejects_denied_rights():
 
 
 def test_check_rejects_over_limit_notional():
-    assert ex._check(_live_decision(notional_usdt=400)) == "notional_limit"
+    # 方案A（2026-12-12）：单笔名义上限 300→500U
+    assert ex._check(_live_decision(notional_usdt=600)) == "notional_limit"
+    assert ex._check(_live_decision(notional_usdt=500)) is None
 
 
 def test_dry_run_records_without_bridge(monkeypatch, tmp_path):
@@ -293,13 +295,13 @@ def test_close_cooldown_blocks_reentry_after_close(monkeypatch, tmp_path):
 
 
 def test_check_uses_class_notional_cap():
-    """指数类上限 300U；crypto 上限 300U（= 保证金下限 100U × 3x 杠杆）。"""
-    assert ex._notional_cap("US500-USDT-SWAP") == 300
-    assert ex._notional_floor("US500-USDT-SWAP") == 150
-    assert ex._notional_cap("BTC-USDT-SWAP") == 300
-    assert ex._notional_floor("BTC-USDT-SWAP") == 100
-    assert ex._notional_floor("CL-USDT-SWAP") == 100
-    assert ex._check(_live_decision(notional_usdt=400)) == "notional_limit"
+    """方案A：单笔上限 500U、类别下限 200U（=40U 保证金 × 3x 与 200U 名义地板取大）。"""
+    assert ex._notional_cap("US500-USDT-SWAP") == 500
+    assert ex._notional_floor("US500-USDT-SWAP") == 200
+    assert ex._notional_cap("BTC-USDT-SWAP") == 500
+    assert ex._notional_floor("BTC-USDT-SWAP") == 200
+    assert ex._notional_floor("CL-USDT-SWAP") == 200
+    assert ex._check(_live_decision(notional_usdt=600)) == "notional_limit"
     assert ex._check(_live_decision(symbol="US500-USDT-SWAP", notional_usdt=250)) is None
 
 
@@ -343,8 +345,8 @@ def test_index_class_passes_through_and_carries_registry_scope(monkeypatch, tmp_
 
     result = ex.run(outbox, dry_run=False, limit=10)
     assert result["executed"] == 1
-    assert seen_kwargs["notional_cap"] == 300.0
-    assert seen_kwargs["notional_floor"] == 150.0
+    assert seen_kwargs["notional_cap"] == 500.0
+    assert seen_kwargs["notional_floor"] == 200.0
     assert seen_kwargs["asset_class"] == "us_index"
     assert seen_kwargs["positions"]["by_symbol"] == {}
     assert captured["notional_usdt"] == 300.0
@@ -353,7 +355,7 @@ def test_index_class_passes_through_and_carries_registry_scope(monkeypatch, tmp_
 
 
 def test_crypto_floors_to_22_min_margin(monkeypatch, tmp_path):
-    """名义不足 22 最低门槛时，统一按 max(类别下限, min_margin×杠杆)=300U 下单。"""
+    """名义不足 22 最低门槛时，统一按 max(类别下限 200, min_margin 40×杠杆 3=120)=200U 下单。"""
     monkeypatch.setattr(ex, "_LEDGER", tmp_path / "fills.jsonl")
     monkeypatch.setattr(ex, "_LEDGER_DIR", tmp_path)
     monkeypatch.setattr(ex, "_STATE", tmp_path / "processed.json")
@@ -385,8 +387,8 @@ def test_crypto_floors_to_22_min_margin(monkeypatch, tmp_path):
 
     result = ex.run(outbox, dry_run=False, limit=10)
     assert result["executed"] == 1
-    assert captured["notional_usdt"] == 300.0
-    assert captured["margin_usdt"] == 100.0
+    assert captured["notional_usdt"] == 200.0
+    assert round(captured["margin_usdt"], 2) == 66.67
 
 
 def test_risk_bridge_class_floor_contract():

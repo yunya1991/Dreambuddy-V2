@@ -3,18 +3,18 @@
   "description": "live 可交易标的单一事实源（22 执行器 + 11 bridge + 50 run_live 共用）；与 40 asset_classes.ASSET_CLASSES 的 G1/G2 全集对齐（fx/DXY 无 USDT 永续，不在此表）；2026-11-18 移除 BTC/ETH/SOL（移交 23 live:23-gateway 单出口）；2026-11-22 新增 HYPE（crypto，23 基线 16 币之一）",
   "source_of_truth": "40-周期神经网络系统/asset_classes.py",
   "max_positions_default": 12,
-  "max_notional_default": 300,
-  "notional_floor_default": 100,
-  "min_margin_usdt": 100,
+  "max_notional_default": 500,
+  "notional_floor_default": 200,
+  "min_margin_usdt": 40,
   "max_notional_by_class": {
-    "us_index": 300,
-    "apac_index": 300,
-    "us_etf": 300
+    "us_index": 500,
+    "apac_index": 500,
+    "us_etf": 500
   },
   "notional_floor_by_class": {
-    "us_index": 150,
-    "apac_index": 150,
-    "us_etf": 150
+    "us_index": 200,
+    "apac_index": 200,
+    "us_etf": 200
   },
   "sl_tp": {
     "description": "50 域开仓 OCO 间距（百分比）。优先级：决策自带 sl_pct/tp_pct > symbols 覆盖 > asset_class > default；用于替代 x1 执行器全局硬编码 1.5%/3.0%。数值按类别日内波动率设定，避免噪音扫损。",

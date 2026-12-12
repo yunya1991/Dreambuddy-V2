@@ -1,7 +1,7 @@
 {
-  "version": "1.1.0",
-  "frozen_at": "2026-12-02",
-  "note": "P0-1 冻结的确定性参数表；代码不得硬编码这些数值。只收紧不放松。v1.1.0（2026-12-10 用户确认）：per_symbol_pct 各状态统一提到 0.15，保证 2000U 可用资金下 300U 单笔能过 22 最小名义；版本升级后首次生成跳过 ±10%/日 限幅。",
+  "version": "1.2.0",
+  "frozen_at": "2026-12-12",
+  "note": "P0-1 冻结的确定性参数表；代码不得硬编码这些数值。只收紧不放松。v1.2.0（2026-12-12 用户确认方案A）：资金利用率提升——per_symbol_pct 各状态 0.18；defensive gross 0.50 / crypto 0.25 / us_stock 0.18 / precious 0.12 / concentration 0.35 / leverage_cap 3.0；neutral leverage_cap 3.0。目标：2000U 可用资金下 200-500U 单笔可稳定并发 6-7 笔。版本升级后首次生成跳过 ±10%/日 限幅。",
   "ttl_hours": 30,
   "max_daily_change_pct": 0.10,
   "stale_tighten_ratio_per_day": 0.10,
@@ -33,7 +33,7 @@
         "us_stock": 0.30,
         "precious_metal": 0.15
       },
-      "per_symbol_pct": 0.15,
+      "per_symbol_pct": 0.18,
       "leverage_cap": 3.0,
       "concentration_cap": 0.40,
       "direction_bias_range": {
@@ -52,28 +52,28 @@
         "us_stock": 0.30,
         "precious_metal": 0.20
       },
-      "per_symbol_pct": 0.15,
-      "leverage_cap": 2.5,
+      "per_symbol_pct": 0.18,
+      "leverage_cap": 3.0,
       "concentration_cap": 0.35,
       "direction_bias_range": {
         "crypto_usdt": [-0.2, 0.3]
       }
     },
     "defensive": {
-      "gross_exposure_pct": 0.35,
+      "gross_exposure_pct": 0.50,
       "per_class_pct": {
-        "crypto_usdt": 0.20,
-        "us_stock": 0.12,
-        "precious_metal": 0.10
+        "crypto_usdt": 0.25,
+        "us_stock": 0.18,
+        "precious_metal": 0.12
       },
       "per_class_allocation": {
         "crypto_usdt": 0.40,
         "us_stock": 0.30,
         "precious_metal": 0.30
       },
-      "per_symbol_pct": 0.15,
-      "leverage_cap": 2.0,
-      "concentration_cap": 0.30,
+      "per_symbol_pct": 0.18,
+      "leverage_cap": 3.0,
+      "concentration_cap": 0.35,
       "direction_bias_range": {
         "crypto_usdt": [-0.3, 0.2]
       }
@@ -90,7 +90,7 @@
         "us_stock": 0.30,
         "precious_metal": 0.40
       },
-      "per_symbol_pct": 0.15,
+      "per_symbol_pct": 0.18,
       "leverage_cap": 2.0,
       "concentration_cap": 0.25,
       "direction_bias_range": {
