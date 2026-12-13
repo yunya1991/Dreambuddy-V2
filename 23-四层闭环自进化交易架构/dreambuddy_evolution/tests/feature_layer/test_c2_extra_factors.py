@@ -49,7 +49,7 @@ def _as_of_end(n_days: int) -> int:
 
 
 def test_registration_chain_complete_for_all_extras():
-    assert len(E.PANEL_EXTRA_FACTOR_METRICS) == 8
+    assert len(E.PANEL_EXTRA_FACTOR_METRICS) == 6
     for sub, metric, factor_name, dim in E.PANEL_EXTRA_FACTOR_METRICS:
         assert dim == "C2"
         assert PR.get_processing(factor_name) is not None
@@ -86,8 +86,8 @@ def test_warming_up_clears_after_90_days(tmp_path):
 
 
 def test_no_observation_is_unavailable_not_fabricated(tmp_path):
-    db = _seed(tmp_path, "web3_market", "web3_smart_holder_pct_med", n_days=0)
-    fd = _primary_fd("web3_market", "web3_smart_holder_pct_med")
+    db = _seed(tmp_path, "web3_market", "web3_search_attention_med", n_days=0)
+    fd = _primary_fd("web3_market", "web3_search_attention_med")
     meta = M.materialize_with_metadata(db, fd, as_of=_as_of_end(1)).metadata
     assert meta["status"] == "unavailable"
     assert meta["unavailable_reason"] == "no_data"
@@ -140,14 +140,6 @@ def test_single_observation_uses_semantic_level_direction(factor_name, value, ex
 
 def test_non_directional_single_observation_is_explicitly_neutral():
     ff = _single_value_force("search_attention", [30.0])
-    assert ff.direction[-1] == 0.0
-    assert np.isnan(ff.force[-1])
-
-
-@pytest.mark.parametrize("factor_name", ["smart_money_participation", "smart_holder_pct"])
-def test_unanchored_single_observation_participates_as_neutral(factor_name):
-    """无零轴因子也必须参与：默认中性 0，不伪造多空，强度仍缺失。"""
-    ff = _single_value_force(factor_name, [100.0])
     assert ff.direction[-1] == 0.0
     assert np.isnan(ff.force[-1])
 

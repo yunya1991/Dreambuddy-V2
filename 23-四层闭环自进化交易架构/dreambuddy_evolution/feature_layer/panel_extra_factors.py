@@ -13,14 +13,14 @@
 from __future__ import annotations
 
 PANEL_EXTRA_FACTOR_METRICS: list[tuple[str, str, str, str]] = [
-    # C2 情绪/叙事扩容（2026-12-12）：DVOL 长历史 + 期权 PCR + 币安榜单 6 快照因子。
+    # C2 情绪/叙事扩容（2026-12-12）：DVOL 长历史 + 期权 PCR + 币安榜单快照因子。
+    # 2026-12-13 用户裁决：剔除 smart_money_participation（恒 100）与
+    # smart_holder_pct（量级 1e-6），原始采集保留在 18 域，仅退出面板与力量层。
     # 注意：这里的 metric_name 是面板指标名，factor_name 是语义/加工登记名（见 SPEC FR-6）。
     ("deribit_dvol", "close", "dvol_btc", "C2"),
     ("options", "opt_put_call_oi_ratio", "opt_put_call_oi_ratio", "C2"),
     ("web3_market", "web3_social_sentiment_btc", "social_sentiment_btc", "C2"),
     ("web3_market", "web3_social_sentiment_breadth", "social_sentiment_breadth", "C2"),
     ("web3_market", "web3_search_attention_med", "search_attention", "C2"),
-    ("web3_market", "web3_smart_money_participation", "smart_money_participation", "C2"),
     ("web3_market", "web3_smart_buy_tx_ratio", "smart_buy_tx_ratio", "C2"),
-    ("web3_market", "web3_smart_holder_pct_med", "smart_holder_pct", "C2"),
 ]

@@ -123,11 +123,7 @@ DAY_AGGREGATION_REGISTRY: dict[tuple[str, str], DayAggregationSpec] = {
         "1h", "last", "stock", "point_in_time", "pct"
     ),
     ("web3_market", "web3_search_attention_med"): _s("1h", "last", "rolling_24h", "24h", "count"),
-    ("web3_market", "web3_smart_money_participation"): _s(
-        "1h", "last", "stock", "point_in_time", "traders"
-    ),
     ("web3_market", "web3_smart_buy_tx_ratio"): _s("1h", "last", "stock", "point_in_time", "ratio"),
-    ("web3_market", "web3_smart_holder_pct_med"): _s("1h", "last", "stock", "point_in_time", "pct"),
 }
 
 

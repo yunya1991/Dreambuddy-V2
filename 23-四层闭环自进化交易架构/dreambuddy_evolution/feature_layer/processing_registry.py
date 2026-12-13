@@ -414,16 +414,6 @@ PROCESSING_REGISTRY: dict[str, ProcessingSpec] = {
         "搜索计数压缩重尾后刻画注意力",
         {"offset": 1.0},
     ),
-    "smart_money_participation": _p(
-        "smart_money_participation",
-        "log",
-        "state",
-        "btc_abs_1d_log_return",
-        0.10,
-        10,
-        "参与人数计数压缩重尾后看广度",
-        {"offset": 1.0},
-    ),
     "smart_buy_tx_ratio": _p(
         "smart_buy_tx_ratio",
         "none",
@@ -432,15 +422,6 @@ PROCESSING_REGISTRY: dict[str, ProcessingSpec] = {
         0.10,
         10,
         "买入笔数占比是 0-1 有界量",
-    ),
-    "smart_holder_pct": _p(
-        "smart_holder_pct",
-        "none",
-        "state",
-        "btc_trailing_1d_log_return",
-        0.10,
-        10,
-        "持仓占比是 0-1 有界位置量",
     ),
 }
 
