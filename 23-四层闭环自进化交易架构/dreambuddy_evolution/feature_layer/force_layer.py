@@ -101,8 +101,11 @@ class ForceAllocation:
 
     allocations: dict[str, G.WeightAllocation]
     keys: dict[str, str]  # factor_name → competition_key
+    zero_weight_factors: frozenset[str] = frozenset()
 
     def weight(self, factor_name: str) -> float | None:
+        if factor_name in self.zero_weight_factors:
+            return 0.0
         key = self.keys.get(factor_name)
         if key is None:
             return None
@@ -269,15 +272,25 @@ def allocate_force_weights(
     groups: dict[str, dict[str, float]] = {}
     gates: dict[str, dict[str, bool]] = {}
     keys: dict[str, str] = {}
+    zero_weight_factors: set[str] = set()
     for name, ff in forces.items():
         key = G.competition_key(ff.semantics)
+        if key is None and not ff.semantics.parent_factor:
+            continue
+        if key is not None:
+            keys[name] = key
+        if ff.semantics.parent_factor:
+            # 同源派生项只展示，不参与组内归一化，避免稀释父因子权重。
+            zero_weight_factors.add(name)
+            continue
         if key is None:
             continue
-        keys[name] = key
         groups.setdefault(key, {})[name] = ff.sensitivity
         gates.setdefault(key, {})[name] = ff.gate_passed
     if not groups:
-        return ForceAllocation(allocations={}, keys=keys)
+        return ForceAllocation(
+            allocations={}, keys=keys, zero_weight_factors=frozenset(zero_weight_factors)
+        )
     config = G.CompetitionConfig(
         policy=policy.competition,
         stage=BASELINE_LADDER[0],
@@ -286,7 +299,11 @@ def allocate_force_weights(
     )
     # 展示快照不在本地做最小停留冻结；正式复评由云端预注册协议执行。
     allocations = G.allocate_groups(groups, config, gate_passed=gates)
-    return ForceAllocation(allocations=allocations, keys=keys)
+    return ForceAllocation(
+        allocations=allocations,
+        keys=keys,
+        zero_weight_factors=frozenset(zero_weight_factors),
+    )
 
 
 def load_leader_forward_returns(

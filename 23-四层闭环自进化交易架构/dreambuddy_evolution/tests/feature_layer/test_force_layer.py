@@ -226,6 +226,25 @@ def test_competition_falls_back_to_equal_when_sensitivity_missing():
     assert alloc.weights["nupl"] == pytest.approx(0.5)
 
 
+def test_dvol_child_does_not_consume_competition_weight():
+    """fg_volatility 保留展示，但不得稀释 DVOL/VIX 的组内权重。"""
+    base_forces = {
+        "dvol_btc": _ff("dvol_btc", 0.8, True),
+        "vix": _ff("vix", 0.4, True),
+    }
+    base = F.allocate_force_weights(base_forces, _policy())
+    expected = base.allocations["BTC::vol_fear"].weights
+
+    with_child = dict(base_forces)
+    with_child["fg_volatility"] = _ff("fg_volatility", 0.9, True)
+    out = F.allocate_force_weights(with_child, _policy())
+    alloc = out.allocations["BTC::vol_fear"]
+
+    assert out.weight("fg_volatility") == 0.0
+    assert "fg_volatility" not in alloc.weights
+    assert {name: alloc.weights[name] for name in expected} == pytest.approx(expected)
+
+
 def test_gate_reasons_mark_pit_unsafe_and_short_history():
     ff = _force(
         "cpi_z_momentum", np.linspace(1.0, 2.0, 60), "stock", native="1M", meta=_meta(60, pit=True)

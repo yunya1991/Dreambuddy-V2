@@ -143,6 +143,8 @@ class FactorSemantics:
     cold_start_center: float | None = None
     # 无零轴但有观测时也必须参与：缺信号默认中性 0（默认低权重），不伪造多空。
     cold_start_default_neutral: bool = False
+    # 同源派生展示项：保留卡片与原始序列，但不独立参加竞赛、不分配权重。
+    parent_factor: str = ""
 
     def __post_init__(self) -> None:
         if self.force_axis not in FORCE_AXES:
@@ -232,6 +234,7 @@ def _sem(
     conditional_normal_sign: float = 1.0,
     cold_start_center: float | None = None,
     cold_start_default_neutral: bool = False,
+    parent_factor: str = "",
 ) -> FactorSemantics:
     return FactorSemantics(
         factor_name=factor_name,
@@ -260,6 +263,7 @@ def _sem(
         conditional_normal_sign=conditional_normal_sign,
         cold_start_center=cold_start_center,
         cold_start_default_neutral=cold_start_default_neutral,
+        parent_factor=parent_factor,
     )
 
 
@@ -508,26 +512,29 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
     "fg_volatility": _sem(
         "fg_volatility",
         "C2",
-        "情绪波动分量",
-        "恐慌贪婪指数中的波动分量，衡量情绪分歧与不稳定程度，而非方向。",
+        "隐含波动情绪分（DVOL 反向分位）",
+        "FearGreedChart 四分量之一：Deribit DVOL 的 365 日分位并反向缩放为 0–100 情绪分。"
+        "高分=期权隐含波动处于低位（平静/贪婪），低分=隐含波动处于高位（恐慌）；"
+        "它不是“情绪自身的波动率”，也不是独立于 DVOL 的新波动源。",
         CHANNEL_SENTIMENT,
         AXIS_NON_DIRECTIONAL,
         POLARITY_NONE,
-        "情绪波动上升代表分歧/不稳定，不直接指多空；方向需与主指数和价格联读。",
+        "该值是 DVOL 反向情绪得分，不直接给价格方向；高值对应低隐含波动，低值对应高隐含波动。",
         EXTREMUM_NA,
-        "不按超买超卖读；极端高波动只表示不确定性上升。",
+        "不按超买超卖读；极端低分只表示期权市场恐慌，极端高分表示自满，双侧均需结合 DVOL 水平。",
         "volatility_only",
-        "情绪分歧上升 → 定价不一致 → 波动放大，但不指定方向。",
-        "VIX 类不确定性指标；分析师预测分歧度。",
-        "滚动波动/分位；仅作状态背景。",
+        "DVOL 升高 → 期权保险溢价上升 → 本情绪分下降；它是同一隐含波动信息的派生展示。",
+        "VIX 情绪分（由隐含波动率反向构建），不是分析师分歧度。",
+        "来源为 DVOL 的 365 日反向分位；C2 另有 DVOL 原始序列，因此本项只作同源校验与综合指数复现。",
         (
-            "仅约 33 个有效点，历史统计不足。",
+            "2026-09-28 起约 71 个日值，来源无更早历史可补；统计强度不足。",
             "非方向变量，不能赋予多空符号。",
-            "与主指数同组竞赛；波动分量不赋方向，按敏感度分配信号价值。",
+            "是 dvol_btc 的同源派生项，并入 vol_fear 组但不独立分配竞赛权重，避免重复计权。",
         ),
         DATA_STOCK,
-        requires_pairing=("fear_greed",),
-        competition_group="fear_greed_family",
+        requires_pairing=("fear_greed", "dvol_btc"),
+        competition_group="vol_fear",
+        parent_factor="dvol_btc",
     ),
     "fg_capital_flow": _sem(
         "fg_capital_flow",

@@ -100,6 +100,16 @@ def test_competition_groups_have_at_least_two_members():
         assert len(members) >= 2, (group, members)
 
 
+def test_fg_volatility_is_inverted_dvol_percentile_and_child_of_dvol():
+    """来源口径是 DVOL 365 日反向分位，不是“情绪自身波动率”。"""
+    sem = S.get_semantics("fg_volatility")
+    assert "DVOL" in sem.economic_meaning
+    assert "反向" in sem.economic_meaning
+    assert sem.parent_factor == "dvol_btc"
+    assert sem.competition_group == "vol_fear"
+    assert sem.force_axis == S.AXIS_NON_DIRECTIONAL
+
+
 def test_same_source_caveats_are_competition_based():
     for name in (
         "fear_greed",
