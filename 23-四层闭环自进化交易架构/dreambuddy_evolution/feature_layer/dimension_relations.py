@@ -36,6 +36,39 @@ def _robust_z(values: np.ndarray) -> np.ndarray:
     return (v - med) / scale
 
 
+def _with_cold_start_level(
+    values: np.ndarray,
+    timestamps: np.ndarray,
+    semantics: S.FactorSemantics,
+    signals: dict[int, float],
+) -> dict[int, float]:
+    """统计信号尚未形成时，仅按已声明的经济零轴补方向，不补历史强度。"""
+    center = semantics.cold_start_center
+    if center is None:
+        return signals
+    if semantics.force_axis == S.AXIS_POSITIONAL:
+        if semantics.level_polarity == S.LEVEL_SAME:
+            polarity = 1.0
+        elif semantics.level_polarity == S.LEVEL_INVERSE:
+            polarity = -1.0
+        else:
+            return signals
+    elif semantics.direction_polarity in {S.POLARITY_SAME, S.POLARITY_CONDITIONAL}:
+        polarity = 1.0
+    elif semantics.direction_polarity == S.POLARITY_OPPOSITE:
+        polarity = -1.0
+    else:
+        return signals
+    for day, value in zip(timestamps // PR.PC.DAY_SECONDS, values, strict=True):
+        key = int(day)
+        if key in signals or not np.isfinite(value):
+            continue
+        deviation = float(value) - float(center)
+        # 固定最小幅度只承载方向；统计信号出现后仍优先使用历史校准结果。
+        signals[key] = 0.0 if deviation == 0.0 else 0.1 * float(np.sign(deviation)) * polarity
+    return signals
+
+
 def factor_signal_by_day(
     values,
     timestamps,
@@ -50,13 +83,19 @@ def factor_signal_by_day(
       - extreme_reversal_change（清算）：按变化量符号，尾部反向（衰竭）；
       - oi_price_quadrant（OI）：方向随 t-1 日价格，强度按增/减仓调制。
     """
-    if semantics.force_axis == S.AXIS_NON_DIRECTIONAL:
-        return {}
     vals = np.asarray(values, dtype=float)
     ts = np.asarray(timestamps, dtype=np.int64)
+    if semantics.force_axis == S.AXIS_NON_DIRECTIONAL:
+        return {
+            int(day): 0.0
+            for day, value in zip(ts // PR.PC.DAY_SECONDS, vals, strict=True)
+            if np.isfinite(value)
+        }
 
     if semantics.conditional_rule == S.CONDITIONAL_EXTREME_REVERSAL:
-        return _extreme_reversal_signal(vals, ts, semantics)
+        return _with_cold_start_level(
+            vals, ts, semantics, _extreme_reversal_signal(vals, ts, semantics)
+        )
     if semantics.conditional_rule == S.CONDITIONAL_EXTREME_REVERSAL_CHANGE:
         return _extreme_reversal_change_signal(vals, ts, semantics)
     if semantics.conditional_rule == S.CONDITIONAL_OI_PRICE_QUADRANT:
@@ -74,7 +113,7 @@ def factor_signal_by_day(
         for day, v in zip(ts // PR.PC.DAY_SECONDS, z, strict=True):
             if np.isfinite(v):
                 out[int(day)] = float(v) * sign
-        return out
+        return _with_cold_start_level(vals, ts, semantics, out)
 
     if semantics.direction_polarity == S.POLARITY_SAME:
         sign = 1.0
@@ -84,7 +123,7 @@ def factor_signal_by_day(
         return {}
     change = PR._factor_day_series(vals, ts, semantics)
     if not change:
-        return {}
+        return _with_cold_start_level(vals, ts, semantics, {})
     days = sorted(change)
     z = _expanding_robust_z(np.array([change[d] for d in days]))
     out: dict[int, float] = {}
@@ -95,7 +134,7 @@ def factor_signal_by_day(
         # 方向由水平/变化量符号决定（语义），强度用 z；z 退化时给最小权重，避免方向丢失。
         magnitude = min(abs(c), 3.0) if np.isfinite(c) else 0.0
         out[int(day)] = float(np.sign(level) * max(magnitude, 0.1) * sign)
-    return out
+    return _with_cold_start_level(vals, ts, semantics, out)
 
 
 def dimension_strength_by_day(

@@ -5,9 +5,12 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from dreambuddy_evolution.feature_layer import day_agg_registry as D
+from dreambuddy_evolution.feature_layer import factor_semantics as S
+from dreambuddy_evolution.feature_layer import force_layer as F
 from dreambuddy_evolution.feature_layer import materializer as M
 from dreambuddy_evolution.feature_layer import panel_extra_factors as E
 from dreambuddy_evolution.feature_layer import processing_registry as PR
@@ -98,3 +101,57 @@ def test_dvol_keeps_250_day_threshold(tmp_path):
     assert meta["min_calendar_days"] == M.DEFAULT_MIN_CALENDAR_DAYS
     assert meta["status"] == "unavailable"
     assert meta["unavailable_reason"] == "insufficient_calendar_days"
+
+
+def _single_value_force(factor_name: str, values: list[float]) -> F.FactorForce:
+    timestamps = [DAY0 + i * DAY + DAY - 1 for i in range(len(values))]
+    return F.evaluate_factor_force(
+        values,
+        timestamps,
+        semantics=S.get_semantics(factor_name),
+        native_frequency="1d",
+        agg_semantic="stock",
+        metadata={
+            "status": "available",
+            "pit_unsafe": False,
+            "degenerate_ratio": 0.0,
+            "n_points": len(values),
+            "coverage_ratio": 1.0,
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("factor_name", "value", "expected"),
+    [
+        ("social_sentiment_btc", -1.0, -1.0),
+        ("social_sentiment_breadth", 0.384615, -1.0),
+        ("smart_buy_tx_ratio", 0.724704, 1.0),
+        ("opt_put_call_oi_ratio", 0.791591, 1.0),
+    ],
+)
+def test_single_observation_uses_semantic_level_direction(factor_name, value, expected):
+    ff = _single_value_force(factor_name, [value])
+    assert ff.direction[-1] == expected
+    # 首值只给金融语义方向；统计强度和力量不得随之伪造。
+    assert np.isnan(ff.strength[-1])
+    assert np.isnan(ff.force[-1])
+
+
+def test_non_directional_single_observation_is_explicitly_neutral():
+    ff = _single_value_force("search_attention", [30.0])
+    assert ff.direction[-1] == 0.0
+    assert np.isnan(ff.force[-1])
+
+
+@pytest.mark.parametrize("factor_name", ["smart_money_participation", "smart_holder_pct"])
+def test_unanchored_single_observation_does_not_fabricate_direction(factor_name):
+    ff = _single_value_force(factor_name, [100.0])
+    assert np.isnan(ff.direction[-1])
+    assert np.isnan(ff.force[-1])
+
+
+def test_cold_start_direction_keeps_history_prefix_invariant():
+    one = _single_value_force("social_sentiment_breadth", [0.6])
+    two = _single_value_force("social_sentiment_breadth", [0.6, 0.7])
+    assert one.direction[0] == two.direction[0] == 1.0

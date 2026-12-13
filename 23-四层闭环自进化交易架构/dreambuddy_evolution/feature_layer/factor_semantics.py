@@ -139,6 +139,8 @@ class FactorSemantics:
     conditional_quantile: float = 0.9  # 尾部阈值（双侧：>=q 或 <=1-q 触发反转）
     # extreme_reversal_change 的常态符号：清算额上升对多空力量的符号（liq_long=-1）
     conditional_normal_sign: float = 1.0
+    # 有明确零轴/均衡轴时，统计历史不足也可先给方向；不生成强度或权重。
+    cold_start_center: float | None = None
 
     def __post_init__(self) -> None:
         if self.force_axis not in FORCE_AXES:
@@ -226,6 +228,7 @@ def _sem(
     conditional_center: float = 0.0,
     conditional_quantile: float = 0.9,
     conditional_normal_sign: float = 1.0,
+    cold_start_center: float | None = None,
 ) -> FactorSemantics:
     return FactorSemantics(
         factor_name=factor_name,
@@ -252,6 +255,7 @@ def _sem(
         conditional_center=conditional_center,
         conditional_quantile=conditional_quantile,
         conditional_normal_sign=conditional_normal_sign,
+        cold_start_center=cold_start_center,
     )
 
 
@@ -1219,6 +1223,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         DATA_STOCK,
         competition_group="vol_fear",
         level_polarity=LEVEL_INVERSE,
+        cold_start_center=1.0,
         level_direction_rule="水平逆向：PCR 极高（高分位）= 下行保护拥挤、恐慌已定价、"
         "潜在买盘（d=+1）；极低（低分位）= 保护缺失、自满（d=-1）；越极端力量越强。",
     ),
@@ -1247,6 +1252,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         DATA_STOCK,
         requires_pairing=("fear_greed",),
         competition_group="social_tone",
+        cold_start_center=0.0,
     ),
     "social_sentiment_breadth": _sem(
         "social_sentiment_breadth",
@@ -1273,6 +1279,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         DATA_STOCK,
         requires_pairing=("fear_greed",),
         competition_group="social_tone",
+        cold_start_center=0.5,
     ),
     "search_attention": _sem(
         "search_attention",
@@ -1350,6 +1357,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         conditional_rule=CONDITIONAL_EXTREME_REVERSAL,
         conditional_center=0.5,
         conditional_quantile=0.9,
+        cold_start_center=0.5,
     ),
     "smart_holder_pct": _sem(
         "smart_holder_pct",
