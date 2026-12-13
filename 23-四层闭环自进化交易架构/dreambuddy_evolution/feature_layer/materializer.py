@@ -59,6 +59,11 @@ MIN_CALENDAR_DAYS_OVERRIDES: dict[str, int] = {
     "smart_money_participation": 1,
     "smart_buy_tx_ratio": 1,
     "smart_holder_pct": 1,
+    # C2 情绪四分量（2026-12-13 用户裁决）：即时观测即参与，不因历史不足 250 天而不可用。
+    "fg_momentum": 1,
+    "fg_volatility": 1,
+    "fg_capital_flow": 1,
+    "fg_funding": 1,
 }
 WARMING_UP_TARGET_DAYS = 90
 

@@ -145,10 +145,44 @@ def test_non_directional_single_observation_is_explicitly_neutral():
 
 
 @pytest.mark.parametrize("factor_name", ["smart_money_participation", "smart_holder_pct"])
-def test_unanchored_single_observation_does_not_fabricate_direction(factor_name):
+def test_unanchored_single_observation_participates_as_neutral(factor_name):
+    """无零轴因子也必须参与：默认中性 0，不伪造多空，强度仍缺失。"""
     ff = _single_value_force(factor_name, [100.0])
-    assert np.isnan(ff.direction[-1])
+    assert ff.direction[-1] == 0.0
     assert np.isnan(ff.force[-1])
+
+
+@pytest.mark.parametrize(
+    "factor_name", ["fg_momentum", "fg_volatility", "fg_capital_flow", "fg_funding"]
+)
+def test_fg_components_available_from_first_observation(tmp_path, factor_name):
+    """情绪四分量不再等 250 天：有观测即可用，历史不足只标 warming_up。"""
+    metric = {
+        "fg_momentum": "momentum",
+        "fg_volatility": "volatility",
+        "fg_capital_flow": "capital_flow",
+        "fg_funding": "funding",
+    }[factor_name]
+    db = _seed(tmp_path, "fear_greed_enhanced", metric, n_days=1)
+    fd = _primary_fd("fear_greed_enhanced", metric)
+    meta = M.materialize_with_metadata(db, fd, as_of=_as_of_end(1)).metadata
+    assert meta["min_calendar_days"] == 1, meta
+    assert meta["status"] == "available", meta
+    assert meta["warming_up"] is True
+
+
+@pytest.mark.parametrize(
+    ("factor_name", "values", "expected"),
+    [
+        ("fg_momentum", [5.0], 1.0),
+        ("fg_capital_flow", [-3.0], -1.0),
+        ("fg_funding", [0.01], 1.0),
+        ("fg_volatility", [42.0], 0.0),
+    ],
+)
+def test_fg_components_first_value_direction(factor_name, values, expected):
+    ff = _single_value_force(factor_name, values)
+    assert ff.direction[-1] == expected
 
 
 def test_cold_start_direction_keeps_history_prefix_invariant():

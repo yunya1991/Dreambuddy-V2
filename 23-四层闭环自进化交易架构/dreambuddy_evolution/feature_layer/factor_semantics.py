@@ -141,6 +141,8 @@ class FactorSemantics:
     conditional_normal_sign: float = 1.0
     # 有明确零轴/均衡轴时，统计历史不足也可先给方向；不生成强度或权重。
     cold_start_center: float | None = None
+    # 无零轴但有观测时也必须参与：缺信号默认中性 0（默认低权重），不伪造多空。
+    cold_start_default_neutral: bool = False
 
     def __post_init__(self) -> None:
         if self.force_axis not in FORCE_AXES:
@@ -229,6 +231,7 @@ def _sem(
     conditional_quantile: float = 0.9,
     conditional_normal_sign: float = 1.0,
     cold_start_center: float | None = None,
+    cold_start_default_neutral: bool = False,
 ) -> FactorSemantics:
     return FactorSemantics(
         factor_name=factor_name,
@@ -256,6 +259,7 @@ def _sem(
         conditional_quantile=conditional_quantile,
         conditional_normal_sign=conditional_normal_sign,
         cold_start_center=cold_start_center,
+        cold_start_default_neutral=cold_start_default_neutral,
     )
 
 
@@ -499,6 +503,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         DATA_STOCK,
         requires_pairing=("fear_greed",),
         competition_group="fear_greed_family",
+        cold_start_center=0.0,
     ),
     "fg_volatility": _sem(
         "fg_volatility",
@@ -546,6 +551,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         DATA_STOCK,
         requires_pairing=("fear_greed", "etf_total_flow"),
         competition_group="fear_greed_family",
+        cold_start_center=0.0,
     ),
     "fg_funding": _sem(
         "fg_funding",
@@ -572,6 +578,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         conditional_rule=CONDITIONAL_EXTREME_REVERSAL,
         conditional_center=0.0,
         conditional_quantile=0.9,
+        cold_start_center=0.0,
     ),
     # ------------------------------------------------------------------ C3
     "active_addresses": _sem(
@@ -1330,6 +1337,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         DATA_STOCK,
         requires_pairing=("fear_greed",),
         competition_group="smart_crowd",
+        cold_start_default_neutral=True,
     ),
     "smart_buy_tx_ratio": _sem(
         "smart_buy_tx_ratio",
@@ -1386,6 +1394,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         level_direction_rule="水平逆向：聪明钱持仓占比极高（高分位）= 筹码集中、退出抛压"
         "（d=-1）；极低（低分位）= 筹码分散、缺少专业承接（d=-1 但强度弱）；中位区间"
         "方向弱（d≈+1 的承接支撑仅在低位出现）。",
+        cold_start_default_neutral=True,
     ),
 }
 

@@ -76,6 +76,25 @@ def factor_signal_by_day(
     leader_close: Optional[dict[int, float]] = None,
     leader_returns: Optional[dict[int, float]] = None,
 ) -> dict[int, float]:
+    """单因子方向信号：有锚按语义定向；声明默认中性的因子缺信号时补 0 参与。"""
+    signals = _factor_signal_core(values, timestamps, semantics, leader_close, leader_returns)
+    if not semantics.cold_start_default_neutral:
+        return signals
+    vals = np.asarray(values, dtype=float)
+    ts = np.asarray(timestamps, dtype=np.int64)
+    for day, value in zip(ts // PR.PC.DAY_SECONDS, vals, strict=True):
+        if np.isfinite(value):
+            signals.setdefault(int(day), 0.0)
+    return signals
+
+
+def _factor_signal_core(
+    values,
+    timestamps,
+    semantics: S.FactorSemantics,
+    leader_close: Optional[dict[int, float]] = None,
+    leader_returns: Optional[dict[int, float]] = None,
+) -> dict[int, float]:
     """单因子方向信号：方向因子用变化序列 z，位置因子用水平 z；中性因子跳过。
 
     2026-12-11 起 conditional 极性可按语义契约执行：
