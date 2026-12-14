@@ -157,7 +157,7 @@ def test_exchanges_converts_btc_balance_ms_series_without_fabricating_30d_histor
     record = _collector_with_get(monkeypatch, get)._fetch_exchanges()
 
     assert record.sub_category == "exchanges_whales"
-    entry = _entries(record)["ex_bal_BTC_total"]
+    entry = _entries(record)["ex_bal_BTC_total_series"]
     assert [point["ts"] for point in entry["series"]] == [1765411200000, 1765324800000]
     assert [point["v"] for point in entry["series"]] == [100.0, 101.0]
     assert [point["backfill"] for point in entry["series"]] == [False, True]

@@ -115,6 +115,14 @@ def _expand_point_timeseries(source: str, sub_category: str, ts_json: str) -> It
         if not name or not isinstance(series, list):
             continue
         target_sub_category = entry.get("target_sub_category") or sub_category
+        if (
+            source == "panewslab"
+            and target_sub_category == "exchanges_whales"
+            and name == "ex_bal_BTC_total"
+        ):
+            # 与 metrics 中按采集时点写入的 ex_bal_BTC_total 区分；
+            # 旧版本原始 records 已使用旧序列名，展开时统一改名。
+            name = "ex_bal_BTC_total_series"
         for point in series:
             if not isinstance(point, dict):
                 continue
@@ -196,6 +204,7 @@ def _iter_metric_rows(
     src_db: str,
     sources: set[str] | None = None,
     metric_names: set[str] | None = None,
+    series_only: bool = False,
 ) -> Iterable[tuple]:
     """从 18 records 产出 (source, sub_category, metric_name, metric_value, unix_ts)。
 
@@ -238,9 +247,10 @@ def _iter_metric_rows(
         if unix_ts is None:
             continue
         found_numeric = False
+        direct_metric_names: set[str] = set()
 
-        # 1. 优先从 metrics 提取
-        if metrics_json:
+        # 1. 优先从 metrics 提取（series_only 用于只回填历史点序列）
+        if metrics_json and not series_only:
             try:
                 metrics = json.loads(metrics_json)
             except (json.JSONDecodeError, TypeError):
@@ -252,6 +262,7 @@ def _iter_metric_rows(
                     if _is_numeric(value):
                         found_numeric = True
                         out_name = _metric_name(sub_category, metrics, metric_name)
+                        direct_metric_names.add(out_name)
                         if metric_names and out_name not in metric_names:
                             continue
                         yield (
@@ -265,13 +276,22 @@ def _iter_metric_rows(
         # 2. 标准点序列：PANews 旧趋势 + coinmetrics/kote 历史点；其他 source 不扩大。
         if source in _POINT_TIMESERIES_SOURCES and ts_json:
             for row in _expand_point_timeseries(source, sub_category, ts_json):
+                if (
+                    source == "panewslab"
+                    and row[2] in direct_metric_names
+                    and row[1] == sub_category
+                ):
+                    # PANews 旧图表常用与 metrics 相同的 name（如 btc_price），
+                    # 但 ts 是历史点；不得在同一主键空间覆盖采集时点值。
+                    # CoinMetrics/Kote 的最新 metrics 与日频序列有意共存，不受此限制。
+                    continue
                 if metric_names and row[2] not in metric_names:
                     continue
                 yield row
 
         # 3. metrics 无数值时，从 timeseries 提取 close 作为 fallback
         #    （yfinance 等采集器把价格存在 timeseries 而非 metrics）
-        if not found_numeric and ts_json and source != "panewslab":
+        if not series_only and not found_numeric and ts_json and source != "panewslab":
             try:
                 ts_list = json.loads(ts_json)
             except (json.JSONDecodeError, TypeError):
@@ -291,9 +311,17 @@ def backfill(
     dry_run: bool = False,
     sources: set[str] | None = None,
     metric_names: set[str] | None = None,
+    series_only: bool = False,
 ) -> dict:
-    """执行回填；sources/metric_names 非空时进一步缩小写入范围。"""
-    rows = list(_iter_metric_rows(src_db, sources=sources, metric_names=metric_names))
+    """执行回填；sources/metric_names/series_only 用于缩小写入范围。"""
+    rows = list(
+        _iter_metric_rows(
+            src_db,
+            sources=sources,
+            metric_names=metric_names,
+            series_only=series_only,
+        )
+    )
     total = len(rows)
 
     if dry_run:
@@ -368,6 +396,11 @@ def main() -> None:
         default=[],
         help="只回填指定最终 metric_name，可重复或用逗号分隔；默认全部指标",
     )
+    parser.add_argument(
+        "--series-only",
+        action="store_true",
+        help="只展开标准点序列，不从 metrics 写采集时点值",
+    )
     args = parser.parse_args()
     sources = {part.strip() for raw in args.source for part in raw.split(",") if part.strip()}
     metric_names = {part.strip() for raw in args.metric for part in raw.split(",") if part.strip()}
@@ -381,6 +414,7 @@ def main() -> None:
     print(f"[backfill] dry_run = {args.dry_run}")
     print(f"[backfill] sources = {','.join(sorted(sources)) or 'ALL'}")
     print(f"[backfill] metrics = {','.join(sorted(metric_names)) or 'ALL'}")
+    print(f"[backfill] series_only = {args.series_only}")
 
     stats = backfill(
         args.src,
@@ -388,6 +422,7 @@ def main() -> None:
         dry_run=args.dry_run,
         sources=sources or None,
         metric_names=metric_names or None,
+        series_only=args.series_only,
     )
     print("\n=== 回填结果 ===")
     for k, v in stats.items():

@@ -75,8 +75,27 @@ def test_point_expansion_honors_target_subcategory_and_backfill_source():
     assert rows == [
         ("panewslab_backfill", "utxo_age_distribution", "profit_supply_pct", 63.1, 1796860800),
         ("panewslab", "utxo_age_distribution", "profit_supply_pct", 64.2, 1797033600),
-        ("panewslab_backfill", "exchanges_whales", "ex_bal_BTC_total", 100.0, 1796947200),
+        (
+            "panewslab_backfill",
+            "exchanges_whales",
+            "ex_bal_BTC_total_series",
+            100.0,
+            1796947200,
+        ),
     ]
+
+
+def test_legacy_panewslab_balance_series_name_is_aliased_to_distinct_metric():
+    entries = [
+        {
+            "name": "ex_bal_BTC_total",
+            "series": [{"ts": 1796947200000, "v": 100.0, "backfill": False}],
+        }
+    ]
+
+    rows = _expand("panewslab", "exchanges_whales", entries)
+
+    assert rows == [("panewslab", "exchanges_whales", "ex_bal_BTC_total_series", 100.0, 1796947200)]
 
 
 def test_point_expansion_skips_none_bool_nan_inf_and_invalid_timestamps():
@@ -180,6 +199,60 @@ def test_iter_metric_rows_source_filter_applies_before_expansion(monkeypatch):
     rows = list(backfill._iter_metric_rows("unused", sources={"kote"}))
 
     assert [row[0] for row in rows] == ["kote"]
+
+
+def test_iter_metric_rows_skips_point_series_that_collides_with_direct_metric(monkeypatch):
+    ts_json = json.dumps(
+        [
+            {
+                "name": "btc_price",
+                "series": [{"ts": 1765497600, "v": 91000.0, "backfill": True}],
+            },
+            {
+                "name": "profit_supply_pct",
+                "series": [{"ts": 1765497600, "v": 43.2, "backfill": True}],
+            },
+        ]
+    )
+    row = (
+        "panewslab",
+        "overview_market",
+        "2026-12-14T00:00:00+00:00",
+        json.dumps({"btc_price": 90000.0}),
+        ts_json,
+    )
+    conn = _FakeConnection([row])
+    monkeypatch.setattr(backfill, "_pg_conn", lambda: conn)
+
+    rows = list(backfill._iter_metric_rows("unused", sources={"panewslab"}))
+
+    assert ("panewslab", "overview_market", "btc_price", 90000.0, 1797206400) in rows
+    assert not any(row[2] == "btc_price" and row[3] == 91000.0 for row in rows)
+    assert any(row[2] == "profit_supply_pct" for row in rows)
+
+
+def test_iter_metric_rows_series_only_skips_direct_metrics(monkeypatch):
+    ts_json = json.dumps(
+        [
+            {
+                "name": "profit_supply_pct",
+                "series": [{"ts": 1765497600, "v": 43.2, "backfill": True}],
+            }
+        ]
+    )
+    row = (
+        "panewslab",
+        "cycle_signals",
+        "2026-12-14T00:00:00+00:00",
+        json.dumps({"bottom_profit_supply_value": 43.0}),
+        ts_json,
+    )
+    conn = _FakeConnection([row])
+    monkeypatch.setattr(backfill, "_pg_conn", lambda: conn)
+
+    rows = list(backfill._iter_metric_rows("unused", sources={"panewslab"}, series_only=True))
+
+    assert [row[2] for row in rows] == ["profit_supply_pct"]
 
 
 def test_iter_metric_rows_metric_filter_skips_legacy_panewslab_metrics(monkeypatch):

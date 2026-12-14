@@ -797,7 +797,7 @@ class PanewslabCollector(BaseCollector):
                 metrics[f"ex_bal_{sym}_chg30d_pct"] = float(chg30d)
             if sym == "BTC":
                 entry = _make_point_entry(
-                    "ex_bal_BTC_total",
+                    "ex_bal_BTC_total_series",
                     b.get("series"),
                     "total",
                     iso_timestamp=False,
