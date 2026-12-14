@@ -398,8 +398,16 @@ def _fred_record(
     metrics: dict,
     collected_at: str = "2026-12-14T10:00:00+00:00",
     timeseries: list[dict] | None = None,
+    raw: dict | None = None,
 ):
-    return ("fred", "CPIAUCSL", collected_at, json.dumps(metrics), json.dumps(timeseries or []))
+    return (
+        "fred",
+        "CPIAUCSL",
+        collected_at,
+        json.dumps(metrics),
+        json.dumps(timeseries or []),
+        json.dumps(raw or {}),
+    )
 
 
 def test_fred_direct_metric_uses_observation_date_instead_of_collection_time(monkeypatch):
@@ -442,6 +450,24 @@ def test_fred_multi_point_timeseries_does_not_reassign_historical_record(monkeyp
     rows = list(backfill._iter_metric_rows("unused", sources={"fred"}))
 
     assert rows[0][4] == backfill._to_unix_sec(collected_at)
+
+
+def test_fred_raw_latest_date_recovers_observation_for_multi_point_payload(monkeypatch):
+    row = _fred_record(
+        {"asset": "", "value": 337.196},
+        timeseries=[
+            {"date": "2026-10-01", "value": 337.476},
+            {"date": "2026-11-01", "value": 337.196},
+        ],
+        raw={"series_id": "CPIAUCSL", "latest": {"date": "2026-11-01", "value": 337.196}},
+    )
+    conn = _FakeConnection([row])
+    monkeypatch.setattr(backfill, "_pg_conn", lambda: conn)
+
+    rows = list(backfill._iter_metric_rows("unused", sources={"fred"}))
+
+    expected_period = backfill._to_unix_sec("2026-11-01T00:00:00+00:00")
+    assert rows == [("fred", "CPIAUCSL", "value", 337.196, expected_period)]
 
 
 def test_fred_record_without_valid_observation_date_keeps_legacy_timestamp(monkeypatch):

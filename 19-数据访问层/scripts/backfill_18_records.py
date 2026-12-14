@@ -187,17 +187,35 @@ def _is_text_sub_category(sub_category: str) -> bool:
     return sub_category in TEXT_SUB_CATEGORIES
 
 
-def _fred_observation_unix(metrics: dict, timeseries_json: str | None = None) -> int | None:
-    """FRED 观测期 → unix 秒；优先 metrics.date，其次 timeseries 最新 date。
+def _fred_observation_unix(
+    metrics: dict,
+    timeseries_json: str | None = None,
+    raw_json: str | None = None,
+) -> int | None:
+    """FRED 最新观测期 → unix 秒。
 
-    清洗后的记录可能只在 timeseries 保留 date；两者都缺失/非法时返回 None，
-    由调用方保留旧的采集时间口径，禁止根据值或月初日期猜测。
+    优先级：metrics.date → raw.latest.date → 单点 timeseries.date。
+    多点 timeseries 可能是历史回放，不能据最后日期重估该 records 行；
+    全部缺失/非法时返回 None，由调用方保留旧采集时间，禁止按值猜测。
     """
     raw = metrics.get("date")
     if isinstance(raw, str) and raw.strip():
         parsed = _to_unix_sec(raw.strip())
         if parsed is not None:
             return parsed
+    if raw_json:
+        try:
+            raw_payload = json.loads(raw_json)
+        except (json.JSONDecodeError, TypeError):
+            raw_payload = None
+        if isinstance(raw_payload, dict):
+            latest = raw_payload.get("latest")
+            if isinstance(latest, dict):
+                raw_date = latest.get("date")
+                if isinstance(raw_date, str) and raw_date.strip():
+                    parsed = _to_unix_sec(raw_date.strip())
+                    if parsed is not None:
+                        return parsed
     if timeseries_json:
         try:
             points = json.loads(timeseries_json)
@@ -245,7 +263,7 @@ def _iter_metric_rows(
     conn = _pg_conn()
     cur = conn.cursor()
     sql = """
-        SELECT source, sub_category, timestamp, metrics, timeseries
+        SELECT source, sub_category, timestamp, metrics, timeseries, raw
         FROM records
         WHERE ((metrics IS NOT NULL AND metrics != '')
            OR (timeseries IS NOT NULL AND timeseries != ''))
@@ -261,7 +279,9 @@ def _iter_metric_rows(
         # 全量 hourly 回填不增加排序，避免在大表上产生额外 sort 成本。
         sql += " ORDER BY timestamp ASC, id ASC"
     cur.execute(sql, params)
-    for source, sub_category, ts_text, metrics_json, ts_json in cur:
+    for record_row in cur:
+        source, sub_category, ts_text, metrics_json, ts_json = record_row[:5]
+        raw_json = record_row[5] if len(record_row) > 5 else None
         if sources and source not in sources:
             continue
         if not sub_category:
@@ -288,7 +308,9 @@ def _iter_metric_rows(
                 metrics = None
             if isinstance(metrics, dict):
                 if source == "fred":
-                    unix_ts = _fred_observation_unix(metrics, ts_json) or collected_unix_ts
+                    unix_ts = (
+                        _fred_observation_unix(metrics, ts_json, raw_json) or collected_unix_ts
+                    )
                 for metric_name, value in metrics.items():
                     if metric_name == "asset":
                         continue
