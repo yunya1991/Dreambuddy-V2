@@ -203,10 +203,11 @@ def _fred_observation_unix(metrics: dict, timeseries_json: str | None = None) ->
             points = json.loads(timeseries_json)
         except (json.JSONDecodeError, TypeError):
             points = None
-        if isinstance(points, list):
-            for point in reversed(points):
-                if not isinstance(point, dict):
-                    continue
+        if isinstance(points, list) and len(points) == 1:
+            # 多点数序列可能是历史回放/完整快照，最后一天未必属于该 records 行；
+            # 只有实时单值记录才可用其唯一日期补 metrics.date。
+            point = points[0]
+            if isinstance(point, dict):
                 raw_date = point.get("date")
                 if isinstance(raw_date, str) and raw_date.strip():
                     parsed = _to_unix_sec(raw_date.strip())

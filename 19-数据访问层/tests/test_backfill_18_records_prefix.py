@@ -426,6 +426,24 @@ def test_fred_timeseries_observation_date_survives_cleaned_metrics(monkeypatch):
     assert rows == [("fred", "CPIAUCSL", "value", 337.196, expected_period)]
 
 
+def test_fred_multi_point_timeseries_does_not_reassign_historical_record(monkeypatch):
+    collected_at = "2026-10-01T00:00:00+00:00"
+    row = _fred_record(
+        {"value": 337.476},
+        collected_at=collected_at,
+        timeseries=[
+            {"date": "2026-10-01", "value": 337.476},
+            {"date": "2026-11-01", "value": 337.196},
+        ],
+    )
+    conn = _FakeConnection([row])
+    monkeypatch.setattr(backfill, "_pg_conn", lambda: conn)
+
+    rows = list(backfill._iter_metric_rows("unused", sources={"fred"}))
+
+    assert rows[0][4] == backfill._to_unix_sec(collected_at)
+
+
 def test_fred_record_without_valid_observation_date_keeps_legacy_timestamp(monkeypatch):
     collected_at = "2026-12-14T10:00:00+00:00"
     for metrics in ({"value": 337.196}, {"value": 337.196, "date": "not-a-date"}):

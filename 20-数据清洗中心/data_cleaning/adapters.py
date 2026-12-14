@@ -104,10 +104,11 @@ def records_to_cleaned_df(records: Iterable[DataRecord]) -> CleanedDF:
                 observation_date = row.get("date")
                 if not (isinstance(observation_date, str) and observation_date.strip()):
                     observation_date = None
-                    for point in reversed(rec.timeseries or []):
+                    timeseries = rec.timeseries or []
+                    if len(timeseries) == 1:
+                        point = timeseries[0]
                         if isinstance(point, dict) and point.get("date"):
                             observation_date = point["date"]
-                            break
                     if observation_date is None and isinstance(rec.raw, dict):
                         latest = rec.raw.get("latest")
                         if isinstance(latest, dict):
