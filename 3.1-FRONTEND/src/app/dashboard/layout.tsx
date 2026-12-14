@@ -35,6 +35,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // 窄屏默认折叠侧栏，给内容区留出基本宽度；用户仍可手动展开。
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 767px)');
+    const syncCollapsed = (event: MediaQueryListEvent | MediaQueryList) => {
+      if (event.matches) setCollapsed(true);
+    };
+    syncCollapsed(media);
+    media.addEventListener('change', syncCollapsed);
+    return () => media.removeEventListener('change', syncCollapsed);
+  }, []);
+
   // 轮询待审批数（30s 一次，badge 提醒）
   useEffect(() => {
     let active = true;
@@ -129,7 +140,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </div>
           </div>
         </aside>
-        <main className="flex-1 overflow-y-auto bg-[var(--color-bg-primary)]">
+        <main className="min-w-0 flex-1 overflow-y-auto bg-[var(--color-bg-primary)]">
           <QueryProvider>
             <ToastProvider>{children}</ToastProvider>
           </QueryProvider>

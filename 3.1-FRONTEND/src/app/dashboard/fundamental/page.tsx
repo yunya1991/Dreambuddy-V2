@@ -46,9 +46,16 @@ export default function FundamentalPage() {
   const router = useRouter();
 
   useEffect(() => {
-    const legacy = new URLSearchParams(window.location.search).get('tab');
-    const target = legacy ? LEGACY_TAB_REDIRECT[legacy] : undefined;
-    if (target) router.replace(`/dashboard/calendar-events?tab=${target}`);
+    const requested = new URLSearchParams(window.location.search).get('tab');
+    const target = requested ? LEGACY_TAB_REDIRECT[requested] : undefined;
+    if (target) {
+      router.replace(`/dashboard/calendar-events?tab=${target}`);
+      return;
+    }
+    // 资产估值详情仅通过白名单 tab 打开旧链上面板；无参数/非法值仍停留在总览。
+    if (requested && tabs.some(tab => tab.id === requested)) {
+      setActiveTab(requested);
+    }
   }, [router]);
 
   return (
