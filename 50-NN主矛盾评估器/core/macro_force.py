@@ -271,10 +271,14 @@ def compute_macro_forces(
                 if meme_struct is not None:
                     d4 = _clamp(d4 * (1.0 - MEME_STRUCT_DISCOUNT * _clamp(meme_struct)))
 
-            # 洗盘力：washout verdict → 反转意图
-            wv = washout.get(raw_sym) or washout.get(sym) or {}
+            # 洗盘力：washout verdict → 反转意图。
+            # 无 label 的 error/缺产物属于数据不可用，与正常触发门未满足的
+            # unknown 分开标记；两者均 FAIL-OPEN 为中性 0，但不得静默。
+            wv = washout.get(raw_sym) or washout.get(sym)
             washout_force = 0.0
-            if isinstance(wv, dict):
+            if not isinstance(wv, dict):
+                degraded.append("washout_data_unavailable")
+            else:
                 verdict = str(wv.get("verdict") or wv.get("label") or "").lower()
                 conf = _to_float(wv.get("confidence"), 0.0)
                 if verdict in ("washout", "reversal", "shakeout", "accumulation"):
@@ -285,6 +289,8 @@ def compute_macro_forces(
                     washout_force = _clamp(-conf)
                 elif verdict == "unknown":
                     degraded.append("washout_unknown")
+                elif not verdict:
+                    degraded.append("washout_data_unavailable")
 
             # t_arrive：lag_profile 中首个 |corr| < 0.5×|corr0| 的偏移日
             # G2 门禁：Granger 不显著（p 缺失或 > 0.05）→ t_arrive 禁用，

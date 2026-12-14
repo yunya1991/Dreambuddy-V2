@@ -1679,6 +1679,35 @@ trace_id（M6 生成，贯穿 M6→M11）
 
 **低噪声关键判断**：不做裸奔式 `strategic_total==51` 规则（见上三条件）；`main_nn_wait_vs_broken_ratio` 在 `main_nn_chain_stage_total{stage="M6"} == 0` 时不评估；对 B 类（48 训练、42 参数治理）只保留产物陈旧与任务失败。
 
+**washout 覆盖率口径与排查（2026-12-14 修正）**：R0 激活期的“非 unknown / 有 label”是一次性验收口径，不能直接作为持续 P2。40 全池、50 实际决策层和数据可用性必须分开看：
+
+| 指标/字段 | 分母与含义 | 用途 |
+|---|---|---|
+| `main_nn_shadow_washout_coverage` / `washout_pool_covered ÷ washout_pool_labeled` | 40 全资产池中，非 unknown / 有 label；无 label 的 error 不进分母 | R0 激活与长期趋势观察，**不直接触发 P2** |
+| `washout_pool_symbols/labeled/covered/unknown/unavailable/errors` | 全池标的、有 label、非 unknown、正常未触发、无 label（error 或缺记录）、有 error | 全池数据资产盘点 |
+| `main_nn_shadow_washout_decision_*` | 仅 `sector_transmission.json` 的 L1–L4 层内、实际读取 washout 分量的标的；跨类 G1 龙头不混入 | 当前 50 决策范围 |
+| `washout_decision_coverage` | 决策层非 unknown / 有 label | 信号稀疏度，不是数据完整率 |
+| `washout_decision_data_coverage` | 决策层有 label / 全部决策标的 | 数据完整率 |
+| `washout_decision_unavailable` / `_errors` / `_absent` | 决策层无 label 总数 / 其中有 error / 其中完全无 verdict | 真实数据不可用；`unknown` 不计入 |
+| `washout_insufficient_ohlcv` | 全池中 `error="insufficient_ohlcv"` 的精确数量，不等于全部 error | 历史 K 线不足专项排查 |
+
+对应告警：
+
+- `MainNNShadowWashoutCoverageLow`（P2，1h）：`main_nn_shadow_stats_error > 0`，或决策层至少 2 个标的且 `decision_unavailable_ratio > 0`。排查 `40/washout_verdicts.json` 对应条目的 `error/samples`、40 日更状态与取数日志。缺失分量仍按 FAIL-OPEN 取 0，但 `MacroForce.degraded` 会出现 `washout_data_unavailable`，不再静默。
+- `MainNNShadowWashoutDecisionNonUnknownLow`（P3，24h，`channel=meta`）：决策层至少 2 个有 label 标的且非 unknown 占比 <50%。这是触发门未满足/信号稀疏，**不是数据故障**，只观察，不推飞书。
+- `MainNNShadowWashoutPoolDataGap`（P3，24h，`channel=meta`）：全池仍有无 label 标的。常见于新扩资产历史不足 200 根；按 `errors`、`insufficient_ohlcv` 和 asset class 拆分，进入数据补齐台账，不代表当前决策链受损。
+
+只读排查：
+
+```bash
+curl -s http://127.0.0.1:9101/metrics | grep main_nn_shadow_washout
+# 明细在 50-NN主矛盾评估器/runtime/shadow/contradiction_stats.json
+# 原始错误在 40-周期神经网络系统/washout_verdicts.json
+# 日更与取数：40-周期神经网络系统/execution/cron.log、/tmp/40_daily_pipeline_cron.log
+```
+
+禁止为消除告警直接放宽 200 根 OHLCV 门槛，或把其他交易时段/语义不一致的数据拼入同一标的；生产回填仍只在云端按幂等和备份纪律执行。
+
 ### 14.7 看板、SLO 与复盘锚定索引
 
 **看板四面板**：
@@ -1885,6 +1914,7 @@ promtool check rules 15-监控告警系统/deploy/prometheus/rules/dreambuddy-mo
 
 | 版本 | 日期 | 变更内容 |
 |------|------|----------|
+| v2.38 | 2026-12-14 | 修正 MainNNShadowWashoutCoverageLow 口径：40 全池 R0 非 unknown 覆盖率仅观察；新增决策层与全池分类计数、数据完整率、error/缺 verdict 分离及 `washout_data_unavailable` 降级。P2 仅报统计异常或决策层数据不可用，信号稀疏与全池历史缺口降为 `channel=meta` 的 P3，并补 Runbook |
 | v2.37 | 2026-11-30 | 新增 §15.7「29 事件门禁监控」：`monitoring.yaml` 增加 `event_veto_state`(300s/P1)、`event_gate_audit`(1h/P2)、`event_gate_closes`(24h/P2)；激活通知与平仓通知接线位置 |
 | v2.36 | 2026-11-30 | 新增第 15 章「新闻链路监控」：修复 2026-11-28 `datacenter-scheduler` `TimeoutStartSec=90s` 自杀循环导致 `hot_news.json` 冻结 2.3 天且零告警的事故。补齐三层判据（artifacts 新鲜度 `hot_news_39/1h/P1` + units `datacenter-scheduler/P1` + `news_metrics` 空榜检测）、`news_chain` 告警组 3 条规则、watchdog 本机兜底、5 项单测；明确 scheduler timeout 硬约束与出口被拦时的本地 failover 口径 |
 | v2.35 | 2026-11-26 | 成交回溯全集补入 `x1_live_processed`（执行器台账，6542 条保留全部历史 `decision_id`），解决 outbox 仅存 500 行导致的存量成交不可回溯；实测当日 join 由 30.77% 收敛至 100% |

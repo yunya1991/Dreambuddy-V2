@@ -447,3 +447,16 @@ class TestWeaknessForceMapping:
         forces = compute_macro_forces(_cycle_state(), _resonance(), _sector(), wv)
         assert forces["ETH"].washout == 0.0
         assert "washout_unknown" in forces["ETH"].degraded
+
+    def test_error_verdict_keeps_zero_and_marks_data_unavailable(self):
+        wv = {"ETH/USDT": {"error": "insufficient_ohlcv", "samples": 60}}
+        forces = compute_macro_forces(_cycle_state(), _resonance(), _sector(), wv)
+        assert forces["ETH"].washout == 0.0
+        assert "washout_data_unavailable" in forces["ETH"].degraded
+        assert "washout_unknown" not in forces["ETH"].degraded
+
+    def test_absent_verdict_keeps_zero_and_marks_data_unavailable(self):
+        forces = compute_macro_forces(_cycle_state(), _resonance(), _sector(), {})
+        assert forces["ETH"].washout == 0.0
+        assert "washout_data_unavailable" in forces["ETH"].degraded
+        assert "washout_unknown" not in forces["ETH"].degraded

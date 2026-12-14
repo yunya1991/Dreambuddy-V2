@@ -117,4 +117,5 @@ def test_degraded_layer_falls_back_to_gap_only():
 def test_missing_platform_keeps_backward_compat():
     forces = compute_macro_forces(_cycle_state(), _resonance(), _sector(7.0), {})
     assert forces["DOGE"].d4_sentiment == pytest.approx(-7.0 / 15.0 * 2.0, abs=1e-6)
-    assert forces["DOGE"].degraded == []
+    # 空 washout 现在显式标记数据不可用；本用例只验证 meme 平台缺失不新增降级。
+    assert "meme_layer_degraded" not in forces["DOGE"].degraded

@@ -779,16 +779,53 @@ groups:
           summary: "42 总线 signal_count 持续 30min 为 0（上游证据源静默或归一化失效）"
           runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#14-主神经网络监控模块main-nn"
 
-      # 50 矛盾影子默认关闭（50_CONTRADICTION_SHADOW=0），无产物时导出器不输出该指标，
+      # 50 矛盾影子默认关闭（50_CONTRADICTION_SHADOW=0），无产物时导出器不输出指标，
       # Prometheus 无数据不触发，影子未开启不会误报。
+      # 2026-12-14：全池 washout_coverage 是 R0 激活/趋势口径，正常未触发的 unknown
+      # 也会计入分母；持续 P2 只看实际 L1-L4 决策范围的数据缺失/非 unknown 覆盖。
       - alert: MainNNShadowWashoutCoverageLow
-        expr: dreambuddy_main_nn_shadow_washout_coverage < 0.5
+        expr: >-
+          (
+            dreambuddy_main_nn_shadow_stats_error > 0
+            or
+            (
+              dreambuddy_main_nn_shadow_washout_decision_symbols >= 2
+              and
+              dreambuddy_main_nn_shadow_washout_decision_unavailable_ratio > 0
+            )
+          )
         for: 1h
         labels:
           severity: P2
           channel: alert
         annotations:
-          summary: "50 影子 washout 非 unknown 覆盖率 <50%（当前 {{ $value }}，40 verdicts 数据缺口，查 washout_insufficient_ohlcv）"
+          summary: "50 影子 washout 决策范围存在 error/缺 verdict（unavailable_ratio>0；unknown 为正常未触发，不计入不可用）"
+          runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#14-主神经网络监控模块main-nn"
+
+      # 有 label 但多数未触发（unknown）是市场状态/信号稀疏观察项，不推飞书。
+      - alert: MainNNShadowWashoutDecisionNonUnknownLow
+        expr: >-
+          dreambuddy_main_nn_shadow_washout_decision_labeled >= 2
+          and
+          dreambuddy_main_nn_shadow_washout_decision_coverage < 0.5
+        for: 24h
+        labels:
+          severity: P3
+          channel: meta
+        annotations:
+          summary: "50 决策层 washout 非 unknown 占比 <50%（当前 {{ $value }}；仅观察信号稀疏度，不是数据故障）"
+          runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#14-主神经网络监控模块main-nn"
+
+      # 40 全池历史不足/取数失败是数据欠账观察项，不代表当前 50 决策链受损。
+      # channel=meta → Alertmanager blackhole，仅在 Prometheus/Grafana 可见，不每日推飞书。
+      - alert: MainNNShadowWashoutPoolDataGap
+        expr: dreambuddy_main_nn_shadow_washout_pool_unavailable > 0
+        for: 24h
+        labels:
+          severity: P3
+          channel: meta
+        annotations:
+          summary: "40 washout 全池存在无 label 标的（当前 {{ $value }}，按 washout_pool_unavailable/errors/insufficient_ohlcv 分类排查）"
           runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#14-主神经网络监控模块main-nn"
 
   - name: training_chain

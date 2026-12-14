@@ -156,3 +156,117 @@ def test_washout_insufficient_ohlcv_gap(tmp_path, artifacts_dir, bus_state, monk
     assert stats["washout_insufficient_ohlcv"] == 1
     # coverage 口径不变：仍只统计有 label 的 BTC(unknown)+ETH(weakness) → 0.5
     assert stats["washout_coverage"] == 0.5
+
+
+def test_decision_scope_coverage_is_separate_from_global_r0_pool(
+    tmp_path, artifacts_dir, bus_state, monkeypatch
+):
+    """全池 R0 覆盖率只观察；P2 使用实际进入 washout 宏观力的层内标的。"""
+    monkeypatch.setenv(sc.ENV_FLAG, "1")
+    wf = artifacts_dir / "washout_verdicts.json"
+    payload = json.loads(wf.read_text(encoding="utf-8"))
+    payload["verdicts"]["BTC/USDT"] = {
+        "label": "weakness",
+        "confidence": 0.7,
+        "asset_class": "crypto",
+    }
+    payload["verdicts"].update(
+        {
+            "XAU/USDT": {"label": "unknown", "asset_class": "precious_metal"},
+            "CL/USDT": {"label": "unknown", "asset_class": "energy"},
+        }
+    )
+    wf.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    _write(
+        artifacts_dir / "cross_asset_matrix.json",
+        {"assets": {"XAU": {"corr0": 0.5, "momentum_3m_pct": 1.0}}},
+    )
+
+    out = tmp_path / "contradiction_stats.json"
+    result = sc.run(artifacts_dir, bus_state, out)
+    stats = result
+
+    # 全池 2/4；实际层内 BTC/ETH 2/2。
+    assert stats["washout_coverage"] == 0.5
+    assert stats.get("washout_pool_symbols") == 4
+    assert stats.get("washout_pool_labeled") == 4
+    assert stats.get("washout_pool_covered") == 2
+    assert stats.get("washout_decision_symbols") == 2
+    assert stats.get("washout_decision_labeled") == 2
+    assert stats.get("washout_decision_covered") == 2
+    assert stats.get("washout_decision_unknown") == 0
+    assert stats.get("washout_decision_coverage") == 1.0
+    assert stats.get("washout_decision_data_coverage") == 1.0
+    assert stats.get("washout_decision_unavailable") == 0
+    assert stats.get("washout_decision_unavailable_ratio") == 0.0
+
+    crypto = stats["by_asset_class"].get("crypto") or {}
+    assert crypto.get("symbols") == 2
+    assert crypto.get("washout_evaluated") == 2
+    assert crypto.get("washout_covered") == 2
+    assert crypto.get("washout_decision_symbols") == 2
+    precious = stats["by_asset_class"].get("precious_metal") or {}
+    assert precious.get("symbols") == 1
+    assert precious.get("washout_decision_symbols") == 0
+
+
+def test_error_counts_separate_ohlcv_gap_from_other_errors(
+    tmp_path, artifacts_dir, bus_state, monkeypatch
+):
+    monkeypatch.setenv(sc.ENV_FLAG, "1")
+    wf = artifacts_dir / "washout_verdicts.json"
+    payload = json.loads(wf.read_text(encoding="utf-8"))
+    payload["verdicts"].update(
+        {
+            "ASML/USDT": {"asset_class": "us_stock", "error": "insufficient_ohlcv"},
+            "GS/USDT": {"asset_class": "us_stock", "error": "price_source_timeout"},
+        }
+    )
+    wf.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    stats = sc.run(artifacts_dir, bus_state, tmp_path / "stats.json")
+
+    assert stats.get("washout_errors") == 2
+    assert stats.get("washout_insufficient_ohlcv") == 1
+    assert stats.get("washout_pool_unavailable") == 2
+
+
+@pytest.mark.parametrize(
+    ("verdict", "expected_errors", "expected_absent"),
+    [
+        ({"asset_class": "crypto", "error": "price_source_timeout"}, 1, 0),
+        (None, 0, 1),
+    ],
+)
+def test_decision_scope_tracks_unavailable_verdict(
+    tmp_path,
+    artifacts_dir,
+    bus_state,
+    monkeypatch,
+    verdict,
+    expected_errors,
+    expected_absent,
+):
+    """即使剩余 label 的 coverage=1，也要暴露层内 error/缺失，不能被比率掩盖。"""
+    monkeypatch.setenv(sc.ENV_FLAG, "1")
+    wf = artifacts_dir / "washout_verdicts.json"
+    payload = json.loads(wf.read_text(encoding="utf-8"))
+    payload["verdicts"]["BTC/USDT"] = {
+        "label": "weakness",
+        "confidence": 0.7,
+        "asset_class": "crypto",
+    }
+    if verdict is None:
+        payload["verdicts"].pop("ETH/USDT")
+    else:
+        payload["verdicts"]["ETH/USDT"] = verdict
+    wf.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    stats = sc.run(artifacts_dir, bus_state, tmp_path / "stats.json")
+
+    assert stats.get("washout_decision_symbols") == 2
+    assert stats.get("washout_decision_labeled") == 1
+    assert stats.get("washout_decision_coverage") == 1.0
+    assert stats.get("washout_decision_unavailable") == 1
+    assert stats.get("washout_decision_errors") == expected_errors
+    assert stats.get("washout_decision_absent") == expected_absent

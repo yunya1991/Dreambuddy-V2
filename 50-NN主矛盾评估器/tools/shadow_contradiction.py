@@ -39,6 +39,7 @@ from adapters.bus_reader import load_evidences  # noqa: E402
 from core.contradiction import detect_all_conflicts  # noqa: E402
 from core.macro_force import (  # noqa: E402
     CONFLICT_THRESHOLD,
+    LAYER_COMPONENT_WEIGHTS,
     compute_cross_class_forces,
     compute_macro_forces,
     normalize_symbol,
@@ -133,25 +134,99 @@ def _micro_forces(evidences: list[dict]) -> dict[str, dict[str, float]]:
     return buckets
 
 
-def _washout_coverage(washout_verdicts: dict) -> tuple[float, dict[str, tuple[int, int]]]:
-    """非 unknown 覆盖率（整体 + 按资产类：covered/evaluated）。"""
+def _washout_pool_stats(washout_verdicts: dict) -> dict[str, Any]:
+    """40 全资产池的 R0 口径；error/缺失不进入 label 分母但单独计数。"""
     verdicts = washout_verdicts.get("verdicts") or {}
     if not isinstance(verdicts, dict):
-        return 0.0, {}
-    covered = evaluated = 0
-    by_class: dict[str, list[int]] = {}
+        verdicts = {}
+    labeled = covered = unknown = errors = insufficient = 0
+    by_class: dict[str, dict[str, int]] = {}
     for v in verdicts.values():
-        if not isinstance(v, dict) or "label" not in v:
+        if not isinstance(v, dict):
             continue
-        evaluated += 1
-        hit = str(v.get("label") or "").lower() not in ("", "unknown")
-        covered += 1 if hit else 0
         cls = str(v.get("asset_class") or "unknown")
-        bucket = by_class.setdefault(cls, [0, 0])
-        bucket[1] += 1
-        bucket[0] += 1 if hit else 0
-    coverage = covered / evaluated if evaluated else 0.0
-    return coverage, {k: (v[0], v[1]) for k, v in by_class.items()}
+        bucket = by_class.setdefault(
+            cls,
+            {
+                "symbols": 0,
+                "labeled": 0,
+                "covered": 0,
+                "unknown": 0,
+                "unavailable": 0,
+                "errors": 0,
+                "insufficient_ohlcv": 0,
+            },
+        )
+        bucket["symbols"] += 1
+        has_label = "label" in v and str(v.get("label") or "").strip() != ""
+        if not has_label:
+            error = str(v.get("error") or "").strip()
+            if error:
+                errors += 1
+                bucket["errors"] += 1
+                if error == "insufficient_ohlcv":
+                    insufficient += 1
+                    bucket["insufficient_ohlcv"] += 1
+            bucket["unavailable"] += 1
+            continue
+        labeled += 1
+        bucket["labeled"] += 1
+        label = str(v.get("label") or "").lower()
+        if label == "unknown":
+            unknown += 1
+            bucket["unknown"] += 1
+        else:
+            covered += 1
+            bucket["covered"] += 1
+    return {
+        "symbols": len(verdicts),
+        "labeled": labeled,
+        "covered": covered,
+        "unknown": unknown,
+        "errors": errors,
+        "insufficient_ohlcv": insufficient,
+        "unavailable": len(verdicts) - labeled,
+        "by_class": by_class,
+    }
+
+
+def _washout_decision_stats(layer_symbols: set[str], verdicts_by_symbol: dict) -> dict[str, Any]:
+    """实际进入 washout 宏观力的层内标的；unknown 与 error/缺失严格分开。"""
+    labeled = covered = unknown = unavailable = errors = absent = insufficient = 0
+    for sym in sorted(layer_symbols):
+        v = verdicts_by_symbol.get(sym) or {}
+        if not isinstance(v, dict):
+            v = {}
+        has_label = "label" in v and str(v.get("label") or "").strip() != ""
+        if has_label:
+            labeled += 1
+            if str(v.get("label") or "").lower() == "unknown":
+                unknown += 1
+            else:
+                covered += 1
+            continue
+        unavailable += 1
+        error = str(v.get("error") or "").strip()
+        if error:
+            errors += 1
+            if error == "insufficient_ohlcv":
+                insufficient += 1
+        else:
+            absent += 1
+    total = len(layer_symbols)
+    return {
+        "symbols": total,
+        "labeled": labeled,
+        "covered": covered,
+        "unknown": unknown,
+        "unavailable": unavailable,
+        "errors": errors,
+        "absent": absent,
+        "insufficient_ohlcv": insufficient,
+        "coverage": round(covered / labeled, 4) if labeled else 0.0,
+        "data_coverage": round(labeled / total, 4) if total else 0.0,
+        "unavailable_ratio": round(unavailable / total, 4) if total else 0.0,
+    }
 
 
 def build_stats(
@@ -193,24 +268,39 @@ def build_stats(
         per_class_syms.setdefault(class_map.get(sym, "unknown"), []).append(sym)
 
     decisions = len(forces)
-    washout_coverage, cov_by_class = _washout_coverage(washout)
-    # 数据缺口（P0-3 选项1）：washout verdicts 中无 label 的 error 条目
-    # （如 insufficient_ohlcv）被 _washout_coverage 剔除出 evaluated，不计入
-    # unknown 占比 → 单列可观测，避免"coverage 达标"掩盖标的覆盖缺口。
-    _wv = washout.get("verdicts") if isinstance(washout.get("verdicts"), dict) else {}
-    washout_insufficient_ohlcv = sum(
-        1 for _v in _wv.values() if isinstance(_v, dict) and "label" not in _v and _v.get("error")
-    )
+    pool = _washout_pool_stats(washout)
+    pool_verdicts = washout.get("verdicts") if isinstance(washout.get("verdicts"), dict) else {}
+    pool_by_symbol = {
+        normalize_symbol(raw): v for raw, v in pool_verdicts.items() if isinstance(v, dict)
+    }
+    # washout 分量只作用于 sector_transmission 的 L1-L4 层内标的；
+    # 跨类 G1 龙头不读取该分量，不能混入决策池分母。
+    layer_symbols = {
+        normalize_symbol(raw)
+        for layer_name, syms in (sector.get("layers") or {}).items()
+        if layer_name in LAYER_COMPONENT_WEIGHTS and isinstance(syms, list)
+        for raw in syms
+    }
+    decision = _washout_decision_stats(layer_symbols, pool_by_symbol)
 
     by_asset_class: dict[str, dict[str, Any]] = {}
     for cls, syms in per_class_syms.items():
-        covered, evaluated = cov_by_class.get(cls, (0, 0))
+        cls_pool = pool["by_class"].get(cls, {})
+        evaluated = cls_pool.get("labeled", 0)
+        covered = cls_pool.get("covered", 0)
+        decision_symbols = {s for s in syms if s in layer_symbols}
         by_asset_class[cls] = {
             "symbols": len(syms),
             "conflict_rate": (
                 round(sum(1 for s in syms if s in conflicted) / len(syms), 4) if syms else 0.0
             ),
+            # 兼容旧字段：全池非 unknown / 有 label。
             "washout_coverage": round(covered / evaluated, 4) if evaluated else 0.0,
+            "washout_evaluated": evaluated,
+            "washout_covered": covered,
+            "washout_pool_symbols": cls_pool.get("symbols", 0),
+            "washout_pool_unavailable": cls_pool.get("unavailable", 0),
+            "washout_decision_symbols": len(decision_symbols),
         }
 
     return {
@@ -220,8 +310,27 @@ def build_stats(
         "dimension_count_hist": {str(k): v for k, v in sorted(dim_hist.items())},
         "conflict_rate": round(len(conflicted) / decisions, 4) if decisions else 0.0,
         "conflicts": len(conflicts),
-        "washout_coverage": round(washout_coverage, 4),
-        "washout_insufficient_ohlcv": washout_insufficient_ohlcv,
+        # 全池 R0 激活/趋势观察口径，不直接用于持续 P2。
+        "washout_coverage": round(pool["covered"] / pool["labeled"], 4) if pool["labeled"] else 0.0,
+        "washout_pool_symbols": pool["symbols"],
+        "washout_pool_labeled": pool["labeled"],
+        "washout_pool_covered": pool["covered"],
+        "washout_pool_unknown": pool["unknown"],
+        "washout_pool_unavailable": pool["unavailable"],
+        "washout_errors": pool["errors"],
+        "washout_insufficient_ohlcv": pool["insufficient_ohlcv"],
+        # 实际层内决策范围：coverage 只看有 label，data_coverage/unavailable 看缺失。
+        "washout_decision_symbols": decision["symbols"],
+        "washout_decision_labeled": decision["labeled"],
+        "washout_decision_covered": decision["covered"],
+        "washout_decision_unknown": decision["unknown"],
+        "washout_decision_coverage": decision["coverage"],
+        "washout_decision_data_coverage": decision["data_coverage"],
+        "washout_decision_unavailable": decision["unavailable"],
+        "washout_decision_unavailable_ratio": decision["unavailable_ratio"],
+        "washout_decision_errors": decision["errors"],
+        "washout_decision_absent": decision["absent"],
+        "washout_decision_insufficient_ohlcv": decision["insufficient_ohlcv"],
         "by_asset_class": by_asset_class,
         "degraded": sorted(degraded),
     }

@@ -7,6 +7,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+import yaml
+
 _EXPORTER_DIR = Path(__file__).resolve().parents[1] / "exporter"
 sys.path.insert(0, str(_EXPORTER_DIR))
 
@@ -233,7 +235,25 @@ def test_shadow_washout_coverage_metrics(tmp_path: Path) -> None:
     shadow = tmp_path / "50-NN主矛盾评估器" / "runtime" / "shadow"
     shadow.mkdir(parents=True)
     (shadow / "contradiction_stats.json").write_text(
-        json.dumps({"washout_coverage": 0.32, "washout_insufficient_ohlcv": 19}),
+        json.dumps(
+            {
+                "washout_coverage": 0.32,
+                "washout_insufficient_ohlcv": 19,
+                "washout_errors": 21,
+                "washout_decision_coverage": 0.8889,
+                "washout_decision_symbols": 10,
+                "washout_decision_labeled": 9,
+                "washout_decision_covered": 8,
+                "washout_decision_unavailable": 1,
+                "washout_decision_errors": 1,
+                "washout_decision_absent": 0,
+                "washout_decision_insufficient_ohlcv": 1,
+                "washout_pool_symbols": 81,
+                "washout_pool_labeled": 58,
+                "washout_pool_covered": 28,
+                "washout_pool_unavailable": 23,
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -241,6 +261,20 @@ def test_shadow_washout_coverage_metrics(tmp_path: Path) -> None:
 
     assert "dreambuddy_main_nn_shadow_washout_coverage 0.32" in text
     assert "dreambuddy_main_nn_shadow_washout_insufficient_ohlcv 19" in text
+    assert "dreambuddy_main_nn_shadow_washout_errors 21" in text
+    assert "dreambuddy_main_nn_shadow_washout_decision_coverage 0.8889" in text
+    assert "dreambuddy_main_nn_shadow_washout_decision_symbols 10" in text
+    assert "dreambuddy_main_nn_shadow_washout_decision_labeled 9" in text
+    assert "dreambuddy_main_nn_shadow_washout_decision_covered 8" in text
+    assert "dreambuddy_main_nn_shadow_washout_decision_unavailable 1" in text
+    assert "dreambuddy_main_nn_shadow_washout_decision_errors 1" in text
+    assert "dreambuddy_main_nn_shadow_washout_decision_absent 0" in text
+    assert "dreambuddy_main_nn_shadow_washout_decision_insufficient_ohlcv 1" in text
+    assert "dreambuddy_main_nn_shadow_washout_pool_symbols 81" in text
+    assert "dreambuddy_main_nn_shadow_washout_pool_labeled 58" in text
+    assert "dreambuddy_main_nn_shadow_washout_pool_covered 28" in text
+    assert "dreambuddy_main_nn_shadow_washout_pool_unavailable 23" in text
+    assert "dreambuddy_main_nn_shadow_stats_error 0" in text
 
 
 def test_shadow_washout_coverage_absent_when_no_file(tmp_path: Path) -> None:
@@ -250,3 +284,54 @@ def test_shadow_washout_coverage_absent_when_no_file(tmp_path: Path) -> None:
 
     assert "main_nn_shadow_washout_coverage" not in text
     assert "main_nn_shadow_washout_insufficient_ohlcv" not in text
+
+
+def test_shadow_stats_error_metric(tmp_path: Path) -> None:
+    shadow = tmp_path / "50-NN主矛盾评估器" / "runtime" / "shadow"
+    shadow.mkdir(parents=True)
+    (shadow / "contradiction_stats.json").write_text(
+        json.dumps({"status": "degraded", "error": "RuntimeError: boom"}),
+        encoding="utf-8",
+    )
+
+    text = "\n".join(Collector(tmp_path, _CFG, _DOMAINS).main_nn_metrics())
+
+    assert "dreambuddy_main_nn_shadow_stats_error 1" in text
+
+
+def test_shadow_washout_alert_uses_decision_scope_and_guards_empty() -> None:
+    rules_path = (
+        _CFG.parent.parent / "deploy" / "prometheus" / "rules" / "dreambuddy-monitoring.yml"
+    )
+    doc = yaml.safe_load(rules_path.read_text(encoding="utf-8"))
+    rules = {
+        rule["alert"]: rule
+        for group in doc.get("groups", [])
+        for rule in group.get("rules", [])
+        if rule.get("alert")
+    }
+
+    low = rules["MainNNShadowWashoutCoverageLow"]
+    expr = str(low["expr"])
+    assert "shadow_washout_decision_unavailable_ratio > 0" in expr
+    assert "shadow_washout_decision_symbols >= 2" in expr
+    assert "shadow_washout_decision_coverage < 0.5" not in expr
+    assert "shadow_washout_decision_data_coverage < 1" not in expr
+    assert "shadow_stats_error > 0" in expr
+    assert "shadow_washout_coverage < 0.5" not in expr
+    assert low["labels"]["severity"] == "P2"
+
+    signal_low = rules["MainNNShadowWashoutDecisionNonUnknownLow"]
+    signal_expr = str(signal_low["expr"])
+    assert "shadow_washout_decision_coverage < 0.5" in signal_expr
+    assert "shadow_washout_decision_labeled >= 2" in signal_expr
+    assert signal_low["labels"]["severity"] == "P3"
+    assert signal_low["labels"]["channel"] == "meta"
+
+    gap = rules["MainNNShadowWashoutPoolDataGap"]
+    assert "shadow_washout_pool_unavailable > 0" in str(gap["expr"])
+    assert gap["labels"]["severity"] == "P3"
+    assert gap["labels"]["channel"] == "meta"
+
+    # 全池 R0 覆盖率只保留趋势观察，不再用正常 unknown 比例触发持续 P2。
+    assert "MainNNShadowWashoutPoolCoverageLow" not in rules

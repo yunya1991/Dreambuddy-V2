@@ -1466,8 +1466,8 @@ class Collector:
                 )
             )
 
-        # M5b 矛盾影子统计（50 shadow，默认关闭）：无产物时不导出 coverage，
-        # 保证 <0.5 告警只在影子实际运行且覆盖率不足时触发（无数据不告警）。
+        # M5b 矛盾影子统计（50 shadow，默认关闭）：无产物时不导出任何指标，
+        # 保证无数据不告警。全池 R0 指标与实际层内决策指标分开导出。
         shadow_stats = _read_json(
             self.repo / "50-NN主矛盾评估器/runtime/shadow/contradiction_stats.json"
         )
@@ -1481,12 +1481,50 @@ class Collector:
                 )
             except (TypeError, ValueError):
                 pass
-            out.append(
-                _metric(
-                    "main_nn_shadow_washout_insufficient_ohlcv",
-                    int(shadow_stats.get("washout_insufficient_ohlcv") or 0),
-                )
+            count_fields = (
+                ("washout_insufficient_ohlcv", "washout_insufficient_ohlcv"),
+                ("washout_errors", "washout_errors"),
+                ("washout_pool_symbols", "washout_pool_symbols"),
+                ("washout_pool_labeled", "washout_pool_labeled"),
+                ("washout_pool_covered", "washout_pool_covered"),
+                ("washout_pool_unknown", "washout_pool_unknown"),
+                ("washout_pool_unavailable", "washout_pool_unavailable"),
+                ("washout_decision_symbols", "washout_decision_symbols"),
+                ("washout_decision_labeled", "washout_decision_labeled"),
+                ("washout_decision_covered", "washout_decision_covered"),
+                ("washout_decision_unknown", "washout_decision_unknown"),
+                ("washout_decision_unavailable", "washout_decision_unavailable"),
+                ("washout_decision_errors", "washout_decision_errors"),
+                ("washout_decision_absent", "washout_decision_absent"),
+                (
+                    "washout_decision_insufficient_ohlcv",
+                    "washout_decision_insufficient_ohlcv",
+                ),
             )
+            for json_key, metric_suffix in count_fields:
+                if json_key == "washout_insufficient_ohlcv" or json_key in shadow_stats:
+                    try:
+                        value = int(shadow_stats.get(json_key) or 0)
+                    except (TypeError, ValueError):
+                        continue
+                    out.append(_metric(f"main_nn_shadow_{metric_suffix}", value))
+            for json_key in (
+                "washout_decision_coverage",
+                "washout_decision_data_coverage",
+                "washout_decision_unavailable_ratio",
+            ):
+                if json_key not in shadow_stats:
+                    continue
+                try:
+                    value = round(float(shadow_stats[json_key]), 4)
+                except (TypeError, ValueError):
+                    continue
+                out.append(_metric(f"main_nn_shadow_{json_key}", value))
+            stats_failed = str(shadow_stats.get("status") or "").lower() in {
+                "degraded",
+                "error",
+            } or bool(shadow_stats.get("error"))
+            out.append(_metric("main_nn_shadow_stats_error", 1 if stats_failed else 0))
 
         # M11 决策（50 decisions.jsonl）
         dec_path = self.repo / str(ex.get("decisions", "50-NN主矛盾评估器/runtime/decisions.jsonl"))
