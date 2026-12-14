@@ -1313,6 +1313,7 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
             ) : FORCE_DIMENSIONS.has(activeDim.dimension) &&
               (eight.force_scope?.dimensions ?? []).includes(activeDim.dimension) ? (
               <div className="space-y-3">
+                {activeDim.dimension === 'C4' && <MacroCurrentStrip factors={activeDim.factors} />}
                 {activeDim.factors.some((f) => f.status === 'stale') && (
                   <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[10px] text-amber-300">
                     存在陈旧因子（stale）：最后更新滞后，读数仅供背景参考，不进入可用集合。

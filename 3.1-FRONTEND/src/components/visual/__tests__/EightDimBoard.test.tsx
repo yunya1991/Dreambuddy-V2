@@ -252,6 +252,59 @@ describe('EightDimBoard 视图切换（Task 7 / TR-7.1）', () => {
     }) as unknown as typeof fetch;
   });
 
+  it('C4 力量视图实际渲染当下方向，且不把短历史因子伪装成可用', async () => {
+    const c4 = {
+      ...dim([
+        factor('cpi_z_momentum', 'available', 30, {
+          semantics: { display_name: 'CPI z 动量' } as EightDimFactor['semantics'],
+          current_assessment: {
+            direction: 1,
+            strength: null,
+            direction_label: '降温偏多',
+            basis: 'latest_observation_change',
+            calibrated: false,
+            release_ts: Date.UTC(2026, 11, 10) / 1000,
+            release_age_days: 4,
+          },
+        }),
+        factor('fed_hike_prob', 'unavailable', 0, {
+          semantics: { display_name: '美联储加息概率' } as EightDimFactor['semantics'],
+          unavailable_reason: 'insufficient_calendar_days',
+          current_assessment: {
+            direction: -1,
+            strength: 0.804,
+            direction_label: '加息预期偏空',
+            basis: 'current_policy_probability',
+            calibrated: false,
+          },
+        }),
+      ]),
+      dimension: 'C4',
+      label: '宏观日历',
+    };
+    const payload = {
+      ...overviewPayload,
+      eight_dim: {
+        ...overviewPayload.eight_dim,
+        dimensions: [c4],
+        force_scope: { dimensions: ['C4'] },
+      },
+    };
+    global.fetch = jest.fn((url: string) => {
+      const u = String(url);
+      const body = u.includes('/eight-dim/health') ? healthPayload : payload;
+      return Promise.resolve({ ok: true, json: async () => body });
+    }) as unknown as typeof fetch;
+
+    render(<EightDimBoard />);
+
+    expect(await screen.findByText('当下宏观方向 · 按最新真实观测持续定向；非发布日不代表新事件')).toBeInTheDocument();
+    expect(screen.getByText('降温偏多')).toBeInTheDocument();
+    expect(screen.getByText('加息预期偏空')).toBeInTheDocument();
+    expect(screen.getByText('80.4%')).toBeInTheDocument();
+    expect(screen.getByText(/历史样本不足，250d 门槛不变/)).toBeInTheDocument();
+  });
+
   it('可在图表视图与健康矩阵间切换', async () => {
     const user = userEvent.setup();
     render(<EightDimBoard />);
