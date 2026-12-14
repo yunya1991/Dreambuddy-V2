@@ -92,10 +92,25 @@ def _cache_write(key: str, payload) -> None:
 
 def _build(db_path: str, as_of_arg):
     # 延迟导入：保持模块级 import 最小（torch-free）
+    from dreambuddy_evolution.feature_layer import macro_current as MC
     from dreambuddy_evolution.feature_layer.health_matrix import build_eight_dim_health_matrix
 
     as_of = int(as_of_arg) if as_of_arg is not None else None
     payload = build_eight_dim_health_matrix(db_path, as_of=as_of)
+    # 当下方向是独立的展示语义，不改变 status / 覆盖 / 缺口等历史健康判定。
+    effective_as_of = payload.get("as_of") or as_of
+    for factor in payload.get("factors", []):
+        if factor.get("dimension") != "C4":
+            continue
+        try:
+            factor["current_assessment"] = MC.load_current_assessment(
+                db_path,
+                factor["factor"],
+                as_of=effective_as_of,
+                display_mode=True,
+            )
+        except Exception:  # noqa: BLE001  单因子 fail-open
+            factor["current_assessment"] = None
     return payload
 
 

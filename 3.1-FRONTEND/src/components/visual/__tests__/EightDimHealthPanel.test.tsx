@@ -126,6 +126,64 @@ describe('EightDimHealthPanel（八维数据健康矩阵）', () => {
     expect(within(rowOf('f_gap')).getByText('150d')).toBeInTheDocument();
   });
 
+  it('C4 当下方向与历史健康并列展示，不把 FedWatch 标成历史可用', async () => {
+    mockHealth(
+      mkPayload([
+        mkFactor(3, {
+          factor: 'fed_hike_prob',
+          dimension: 'C4',
+          status: 'unavailable',
+          unavailable_reason: 'insufficient_calendar_days',
+          n_calendar_days: 12,
+          current_assessment: {
+            direction: -1,
+            strength: 0.804,
+            direction_label: '加息预期偏空',
+            basis: 'current_policy_probability',
+            calibrated: false,
+            observation_ts: 1797206400,
+          },
+        }),
+      ]),
+    );
+    render(<EightDimHealthPanel />);
+    await screen.findByText('因子总数');
+
+    const row = rowOf('fed_hike_prob');
+    expect(within(row).getByText('加息预期偏空')).toBeInTheDocument();
+    expect(within(row).getByText('80.4%')).toBeInTheDocument();
+    expect(within(row).getByText(/未校准/)).toBeInTheDocument();
+    expect(within(row).getByText('不可用')).toBeInTheDocument();
+    expect(within(row).getByText('238d')).toBeInTheDocument();
+  });
+
+  it('C4 月度指标展示最近发布日期与距今天数', async () => {
+    mockHealth(
+      mkPayload([
+        mkFactor(3, {
+          factor: 'cpi_z_momentum',
+          dimension: 'C4',
+          current_assessment: {
+            direction: 1,
+            strength: null,
+            direction_label: '降温偏多',
+            basis: 'latest_observation_change',
+            calibrated: false,
+            observation_ts: Date.UTC(2026, 10, 1) / 1000,
+            release_ts: Date.UTC(2026, 11, 10) / 1000,
+            release_age_days: 4,
+          },
+        }),
+      ]),
+    );
+    render(<EightDimHealthPanel />);
+    await screen.findByText('因子总数');
+
+    const row = rowOf('cpi_z_momentum');
+    expect(within(row).getByText('降温偏多')).toBeInTheDocument();
+    expect(within(row).getByText(/发布 2026-12-10 · 4d 前/)).toBeInTheDocument();
+  });
+
   it('点击因子名下钻回调（dimension, factor）（TR-7.1）', async () => {
     const user = userEvent.setup();
     const onDrill = jest.fn();

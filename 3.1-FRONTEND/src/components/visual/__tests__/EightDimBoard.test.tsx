@@ -51,6 +51,65 @@ describe('DimensionChart（八维状态 维度图）', () => {
     expect(screen.getByText(/全部因子不可用/)).toBeInTheDocument();
   });
 
+  it('C4 短历史概率仍显示当下真实方向，并明确未校准', () => {
+    render(
+      <DimensionChart
+        dimension={{
+          ...dim([
+            factor('fed_hike_prob', 'unavailable', 0, {
+              current_assessment: {
+                direction: -1,
+                strength: 0.804,
+                direction_label: '加息预期偏空',
+                basis: 'current_policy_probability',
+                calibrated: false,
+                observation_ts: 1797206400,
+                release_ts: null,
+                reason: null,
+              },
+            }),
+          ]),
+          dimension: 'C4',
+          label: '宏观日历',
+        }}
+      />,
+    );
+
+    expect(screen.getByText('加息预期偏空')).toBeInTheDocument();
+    expect(screen.getByText('80.4%')).toBeInTheDocument();
+    expect(screen.getByText(/当下语义 · 未校准/)).toBeInTheDocument();
+    expect(screen.getByText(/历史样本不足/)).toBeInTheDocument();
+  });
+
+  it('C4 月度方向无强度时仍显示两期变化和发布事件', () => {
+    render(
+      <DimensionChart
+        dimension={{
+          ...dim([
+            factor('cpi_z_momentum', 'available', 300, {
+              current_assessment: {
+                direction: 1,
+                strength: null,
+                direction_label: '降温偏多',
+                basis: 'latest_observation_change',
+                calibrated: false,
+                observation_ts: Date.UTC(2026, 10, 1) / 1000,
+                release_ts: Date.UTC(2026, 11, 10) / 1000,
+                release_age_days: 4,
+              },
+            }),
+          ]),
+          dimension: 'C4',
+          label: '宏观日历',
+        }}
+      />,
+    );
+
+    expect(screen.getByText('最近两期变化')).toBeInTheDocument();
+    expect(screen.getByText(/发布 2026-12-10 · 4d 前/)).toBeInTheDocument();
+    expect(screen.queryByText('无真实观测')).not.toBeInTheDocument();
+  });
+
   it('可用因子可显隐，不可用因子禁用', async () => {
     const user = userEvent.setup();
     render(

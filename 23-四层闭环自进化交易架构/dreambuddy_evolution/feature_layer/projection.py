@@ -26,6 +26,7 @@ from . import dimension_relations as DR
 from . import factor_semantics as S
 from . import force_layer as F
 from . import group_competition as G
+from . import macro_current as MC
 from . import materializer as M
 from . import price_context as PC
 from . import price_relation as PR
@@ -469,6 +470,7 @@ def build_eight_dim_payload(
                         as_of, snapshot_id, before, start, end, limit
                     ),
                     "latest": None,
+                    "current_assessment": None,
                     "available_anchors": [],
                     "semantics": _semantics_payload(sem),
                     "force": None,
@@ -512,6 +514,14 @@ def build_eight_dim_payload(
             )
             series_meta["as_of"] = int(as_of)
             series_meta["snapshot_id"] = snapshot_id
+            current_assessment = None
+            if dim == "C4":
+                try:
+                    current_assessment = MC.load_current_assessment(
+                        db_path, factor_name, as_of=as_of, display_mode=True
+                    )
+                except Exception:
+                    current_assessment = None
             factor = {
                 "factor_name": factor_name,
                 "feature_definition_id": primary.feature_definition_id,
@@ -522,6 +532,7 @@ def build_eight_dim_payload(
                 "series": series,
                 "series_meta": series_meta,
                 "latest": _latest(pts),
+                "current_assessment": current_assessment,
                 "available_anchors": available_anchors,
                 "semantics": _semantics_payload(sem),
                 "force": None,
@@ -644,15 +655,8 @@ def build_eight_dim_payload(
 
 
 def _latest_direction(factor: dict) -> int | None:
-    """因子最新多空方向：优先力量 d，其次逐点语义方向（两者同源，缺失时互为兜底）。"""
-    force_latest = (factor.get("force") or {}).get("latest") or {}
-    direction = force_latest.get("direction")
-    if direction is not None:
-        return int(direction)
-    for point in reversed(factor.get("series") or []):
-        if point.get("dir") is not None:
-            return int(point["dir"])
-    return None
+    """最新方向：C4 当下语义优先，其余沿用力量/历史语义方向。"""
+    return MC.latest_direction(factor)
 
 
 def _build_matrix(dimensions: list[dict]) -> dict:

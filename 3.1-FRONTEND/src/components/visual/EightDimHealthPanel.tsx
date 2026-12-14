@@ -79,6 +79,50 @@ function gapDays(f: EightDimHealthFactor, minCalendarDays: number): number {
   return Math.max(0, threshold - (f.n_calendar_days ?? 0));
 }
 
+function currentTone(direction: number | null | undefined): string {
+  if (direction === 1) return 'text-emerald-300';
+  if (direction === -1) return 'text-rose-300';
+  if (direction === 0) return 'text-slate-300';
+  return 'text-slate-600';
+}
+
+function fmtAssessmentDate(ts: number | null | undefined): string | null {
+  if (typeof ts !== 'number' || !Number.isFinite(ts)) return null;
+  const date = new Date(ts * 1000);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10);
+}
+
+function CurrentAssessmentCell({ factor }: { factor: EightDimHealthFactor }) {
+  const a = factor.current_assessment;
+  if (factor.dimension !== 'C4') return <span className="text-slate-700">—</span>;
+  if (!a) return <span className="text-slate-600">—</span>;
+  const isProbability = a.basis === 'current_policy_probability';
+  const probability =
+    isProbability && typeof a.strength === 'number' && Number.isFinite(a.strength)
+      ? `${(a.strength * 100).toFixed(1)}%`
+      : null;
+  const releaseDate = fmtAssessmentDate(a.release_ts);
+  const observationDate = fmtAssessmentDate(a.observation_ts);
+  const event = releaseDate
+    ? `发布 ${releaseDate}${a.release_age_days != null ? ` · ${a.release_age_days}d 前` : ''}`
+    : observationDate
+      ? `观测 ${observationDate}`
+      : '无真实观测';
+  return (
+    <div className="min-w-[132px]" title={a.reason ?? a.basis_label ?? undefined}>
+      <div className={`whitespace-nowrap text-[9.5px] ${currentTone(a.direction)}`}>
+        {a.direction_label ?? '不可定向'}
+        {probability ? <span className="ml-1 font-mono text-slate-300">{probability}</span> : null}
+      </div>
+      <div className="whitespace-nowrap text-[8.5px] text-slate-500">{event}</div>
+      <div className="whitespace-nowrap text-[8px] text-amber-400/75">
+        当下语义 · 未校准
+        {factor.status === 'unavailable' ? ' · 250d 门槛不变' : ''}
+      </div>
+    </div>
+  );
+}
+
 async function fetchHealth(): Promise<EightDimHealth> {
   const res = await fetch('/api/visual/eight-dim/health', { cache: 'no-store' });
   const payload = (await res.json()) as EightDimHealth;
@@ -208,7 +252,7 @@ export function EightDimHealthPanel({ onDrill }: EightDimHealthPanelProps) {
                 <table className="w-full border-collapse">
                   <thead>
                     <tr className="border-b border-slate-800">
-                      {['因子', '状态', '覆盖', '年龄', '缺口', 'PIT', '退化', '价值验证'].map((c) => (
+                      {['因子', '状态', '当下方向/事件', '覆盖', '年龄', '缺口', 'PIT', '退化', '价值验证'].map((c) => (
                         <th key={c} className="px-2 py-1 text-left text-[9px] font-normal text-slate-500">
                           {c}
                         </th>
@@ -247,6 +291,9 @@ export function EightDimHealthPanel({ onDrill }: EightDimHealthPanelProps) {
                               </span>
                             ) : null}
                           </td>
+                          <td className="px-2 py-1">
+                            <CurrentAssessmentCell factor={f} />
+                          </td>
                           <td className="px-2 py-1 text-right font-mono text-[10px] text-slate-300">
                             {fmtPct(f.coverage_ratio)}
                           </td>
@@ -280,7 +327,8 @@ export function EightDimHealthPanel({ onDrill }: EightDimHealthPanelProps) {
 
           <p className="text-[10px] leading-relaxed text-slate-500">
             颜色分级：不可用(红) / 陈旧(黄) / PIT 不安全(橙) / 低覆盖&lt;80%(黄) / 退化&gt;50%(紫) / 正常(绿)；
-            「缺口」= 距最小日历天数阈值的差额（纯展示派生）；点击因子名下钻到其图表时序。
+            「缺口」= 距最小日历天数阈值的差额（纯展示派生）；「当下方向/事件」仅 C4 按最新真实观测给出，
+            与历史健康判定分离且未校准，不代表今日新发布；点击因子名下钻到其图表时序。
             前端零统计重算，所有数值来自 23 域健康端点。
           </p>
         </>

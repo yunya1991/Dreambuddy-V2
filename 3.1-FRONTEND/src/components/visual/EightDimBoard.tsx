@@ -422,6 +422,76 @@ function fmtDateMs(ms: number): string {
   return Number.isNaN(d.getTime()) ? '—' : d.toISOString().slice(0, 10);
 }
 
+function currentDirectionStyle(dir: number | null | undefined): string {
+  return dir === 1
+    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+    : dir === -1
+      ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+      : dir === 0
+        ? 'border-slate-600 bg-slate-800/50 text-slate-300'
+        : 'border-slate-800 bg-slate-950/40 text-slate-600';
+}
+
+function fmtObservationDate(ts?: number | null): string {
+  return typeof ts === 'number' && Number.isFinite(ts) ? fmtDateMs(ts * 1000) : '观测期未知';
+}
+
+function MacroCurrentStrip({ factors }: { factors: EightDimFactor[] }) {
+  if (!factors.some((f) => f.current_assessment)) return null;
+  return (
+    <div
+      className="mb-2 rounded-lg border border-indigo-500/20 bg-indigo-950/10 p-2"
+      data-testid="c4-current-assessments"
+    >
+      <p className="mb-1.5 text-[9.5px] text-slate-500">
+        当下宏观方向 · 按最新真实观测持续定向；非发布日不代表新事件
+      </p>
+      <div className="grid gap-1.5 md:grid-cols-2 xl:grid-cols-5">
+        {factors.map((f) => {
+          const a = f.current_assessment;
+          const dir = a?.direction ?? null;
+          const strength = a?.strength;
+          const isProbability = a?.basis === 'current_policy_probability';
+          let valueText = '无真实观测';
+          if (isProbability && strength != null) {
+            valueText = `${(strength * 100).toFixed(1)}%`;
+          } else if (a?.basis === 'latest_observation_change') {
+            valueText =
+              dir == null
+                ? a.observation_ts != null
+                  ? '前值缺失，不猜测'
+                  : '无真实观测'
+                : '最近两期变化';
+          }
+          const eventText = a?.release_ts
+            ? `发布 ${fmtObservationDate(a.release_ts)}${a.release_age_days != null ? ` · ${a.release_age_days}d 前` : ''}`
+            : `观测 ${fmtObservationDate(a?.observation_ts)}`;
+          return (
+            <div key={f.factor_name} className="rounded border border-slate-800/70 bg-slate-950/40 p-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="truncate font-mono text-[9px] text-slate-400">{f.factor_name}</span>
+                <span className={`shrink-0 rounded border px-1 py-0.5 text-[9px] ${currentDirectionStyle(dir)}`}>
+                  {a?.direction_label ?? '不可定向'}
+                </span>
+              </div>
+              <div className="mt-1 flex items-center justify-between gap-1 text-[9px] text-slate-500">
+                <span className="font-mono text-slate-300">{valueText}</span>
+                <span>{eventText}</span>
+              </div>
+              <div className="mt-0.5 text-[8.5px] text-amber-400/80">
+                当下语义 · 未校准
+                {f.status === 'unavailable' || f.unavailable_reason === 'insufficient_calendar_days'
+                  ? ' · 历史样本不足，250d 门槛不变'
+                  : ''}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 interface DimensionChartProps {
   dimension: EightDimDimension;
   compact?: boolean;
@@ -566,9 +636,11 @@ export function DimensionChart({
         </div>
       </header>
 
+      {dimension.dimension === 'C4' && <MacroCurrentStrip factors={dimension.factors} />}
+
       {available.length === 0 ? (
         <div className="rounded-lg border border-dashed border-slate-800 bg-slate-950/30 px-3 py-5 text-center text-[11px] text-slate-500">
-          {dimension.dimension} 全部因子不可用（样本不足或无数据）— 不补造
+          {dimension.dimension} 全部因子不可用：暂无历史曲线（样本不足或无数据）；有当下真实观测时见上方判断，不补造序列
         </div>
       ) : (
         <>

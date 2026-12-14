@@ -524,6 +524,8 @@ export interface EightDimFactor {
   /** 序列分页元数据（WP-R3）；旧 payload 可能缺省 */
   series_meta?: EightDimSeriesMeta;
   latest: EightDimLatest | null;
+  /** C4 当下真实观测的金融语义方向；与历史统计/训练门槛分离 */
+  current_assessment?: EightDimCurrentAssessment | null;
   available_anchors: EightDimAnchorRef[];
   /** 技术化方法/角色/龙头/价值状态（R2 负结果时 value_validation_status=insufficient） */
   feature_method_id?: string | null;
@@ -552,6 +554,20 @@ export interface EightDimFactor {
   research?: EightDimResearch | null;
   /** raw 全局分位带（p10/p50/p90），供因子从图画尾部带；样本不足为 null */
   raw_percentiles?: { p10: number; p50: number; p90: number; n: number } | null;
+}
+
+export interface EightDimCurrentAssessment {
+  direction: -1 | 0 | 1 | null;
+  strength: number | null;
+  direction_label: string | null;
+  basis: string | null;
+  basis_label?: string | null;
+  calibrated: boolean;
+  as_of?: number | null;
+  observation_ts?: number | null;
+  release_ts?: number | null;
+  release_age_days?: number | null;
+  reason?: string | null;
 }
 
 export interface EightDimSemantics {
@@ -805,6 +821,8 @@ export interface EightDimHealthFactor {
   min_calendar_days?: number;
   /** 数据仍在积累（样本 < 90 天） */
   warming_up?: boolean;
+  /** C4 当下真实观测方向；不改变历史健康状态 */
+  current_assessment?: EightDimCurrentAssessment | null;
 }
 
 export interface EightDimHealthDimension {
