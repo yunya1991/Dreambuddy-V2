@@ -1407,8 +1407,8 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
             </dl>
             <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
               前端零统计重算：raw / anchor / dev / pct 全部来自 23 域 feature_layer 因果物化（PIT 单边，前缀不变）；
-              C6 / C7 本地样本不足或无数据 → 灰显 unavailable，不补 0、不插值、不跨类代填；
-              物化结果仅用于可视化，不进入训练（训练接入须另起 SPEC 预注册）。
+              样本不足或无数据的因子 → 灰显 unavailable；已有真实观测的短历史因子标注「积累中」；
+              不补 0、不插值、不跨类代填；物化结果仅用于可视化，不进入训练（训练接入须另起 SPEC 预注册）。
             </p>
           </section>
         </>

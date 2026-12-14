@@ -83,6 +83,32 @@ def test_export_includes_onchain_display_and_backfill_sources(tmp_path):
     assert len(rows) == 5
 
 
+def test_full_export_removes_rows_deleted_from_source(tmp_path):
+    core = tmp_path / "core.db"
+    out = tmp_path / "panel.db"
+    _make_core_db(core)
+    export_factor_panel(str(core), str(out))
+
+    con = sqlite3.connect(core)
+    con.execute("DELETE FROM mm_metrics WHERE source='bgeometrics' AND timestamp=100")
+    con.commit()
+    con.close()
+
+    report = export_factor_panel(str(core), str(out))
+
+    assert report["inserted"] == 2
+    assert report["total"] == 2
+    panel = sqlite3.connect(out)
+    timestamps = [
+        row[0]
+        for row in panel.execute(
+            "SELECT timestamp FROM mm_metrics WHERE source='bgeometrics' ORDER BY timestamp"
+        )
+    ]
+    panel.close()
+    assert timestamps == [200]
+
+
 def test_export_respects_time_window(tmp_path):
     core = tmp_path / "core.db"
     out = tmp_path / "panel.db"

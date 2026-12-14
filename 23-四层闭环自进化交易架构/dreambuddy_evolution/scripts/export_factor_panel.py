@@ -133,6 +133,10 @@ def export_factor_panel(
     query += " ORDER BY timestamp"
 
     rows = ro.execute(query, params).fetchall()
+    if start_ts is None and end_ts is None:
+        # 全量导出是源库镜像：必须删除源端已清理/不再属于白名单的旧行。
+        # 与后续插入处于同一事务，失败时回滚并保留上一版完整面板。
+        con.execute("DELETE FROM mm_metrics")
     con.executemany(
         "INSERT OR REPLACE INTO mm_metrics "
         "(timestamp, sub_category, metric_name, source, metric_value) "

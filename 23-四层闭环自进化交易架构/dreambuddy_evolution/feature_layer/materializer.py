@@ -65,12 +65,15 @@ MIN_CALENDAR_DAYS_OVERRIDES: dict[str, int] = {
 }
 WARMING_UP_TARGET_DAYS = 90
 
-# 2026-12-14 C3：三项 P0 候选因子已有真实观测，但日历覆盖不足 250 天。
+# 2026-12-14 C3/C7：候选因子已有真实观测，但日历覆盖不足 250 天。
 # 仅八维展示/健康路径放宽到 1 天；训练物化与价值校验仍使用原 250 天门槛。
 DISPLAY_MIN_CALENDAR_DAYS_OVERRIDES: dict[str, int] = {
     "exchange_balance_chg": 1,
     "profit_supply_pct": 1,
     "sth_supply_pct": 1,
+    # C7 全市场广度：panewslab 仅有约 34 天 4h 观测，不能因历史短而整段隐藏。
+    "btc_dominance": 1,
+    "global_change_24h": 1,
 }
 
 
