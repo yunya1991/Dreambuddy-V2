@@ -192,12 +192,17 @@ def _metric_name(sub_category: str, metrics: dict, metric_name: str) -> str:
     return f"{key}.{metric_name}" if key else metric_name
 
 
-def _iter_metric_rows(src_db: str, sources: set[str] | None = None) -> Iterable[tuple]:
+def _iter_metric_rows(
+    src_db: str,
+    sources: set[str] | None = None,
+    metric_names: set[str] | None = None,
+) -> Iterable[tuple]:
     """从 18 records 产出 (source, sub_category, metric_name, metric_value, unix_ts)。
 
     优先读 metrics 列；若 metrics 无数值，fallback 读 timeseries 列的 close 值
     （yfinance 等采集器把价格存在 timeseries 而非 metrics）。
-    ``sources`` 仅缩小读取范围，供定向回填避免触碰其他域记录。
+    ``sources`` 仅缩小读取范围；``metric_names`` 再按最终指标名过滤，
+    供定向回填避免重写同一 source 的其他既有指标。
     """
     conn = _pg_conn()
     cur = conn.cursor()
@@ -245,18 +250,24 @@ def _iter_metric_rows(src_db: str, sources: set[str] | None = None) -> Iterable[
                     if metric_name == "asset":
                         continue
                     if _is_numeric(value):
+                        found_numeric = True
+                        out_name = _metric_name(sub_category, metrics, metric_name)
+                        if metric_names and out_name not in metric_names:
+                            continue
                         yield (
                             source,
                             sub_category,
-                            _metric_name(sub_category, metrics, metric_name),
+                            out_name,
                             float(value),
                             unix_ts,
                         )
-                        found_numeric = True
 
         # 2. 标准点序列：PANews 旧趋势 + coinmetrics/kote 历史点；其他 source 不扩大。
         if source in _POINT_TIMESERIES_SOURCES and ts_json:
-            yield from _expand_point_timeseries(source, sub_category, ts_json)
+            for row in _expand_point_timeseries(source, sub_category, ts_json):
+                if metric_names and row[2] not in metric_names:
+                    continue
+                yield row
 
         # 3. metrics 无数值时，从 timeseries 提取 close 作为 fallback
         #    （yfinance 等采集器把价格存在 timeseries 而非 metrics）
@@ -269,7 +280,7 @@ def _iter_metric_rows(src_db: str, sources: set[str] | None = None) -> Iterable[
                 # 取最新一条的 close 值
                 latest = ts_list[-1] if isinstance(ts_list[-1], dict) else {}
                 close_val = latest.get("close")
-                if _is_numeric(close_val):
+                if _is_numeric(close_val) and (not metric_names or "value" in metric_names):
                     yield (source, sub_category, "value", float(close_val), unix_ts)
     conn.close()
 
@@ -279,9 +290,10 @@ def backfill(
     dst_db: str,
     dry_run: bool = False,
     sources: set[str] | None = None,
+    metric_names: set[str] | None = None,
 ) -> dict:
-    """执行回填，返回统计信息；sources 非空时只处理指定采集来源。"""
-    rows = list(_iter_metric_rows(src_db, sources=sources))
+    """执行回填；sources/metric_names 非空时进一步缩小写入范围。"""
+    rows = list(_iter_metric_rows(src_db, sources=sources, metric_names=metric_names))
     total = len(rows)
 
     if dry_run:
@@ -350,8 +362,15 @@ def main() -> None:
         default=[],
         help="只回填指定 source，可重复或用逗号分隔；默认全部来源",
     )
+    parser.add_argument(
+        "--metric",
+        action="append",
+        default=[],
+        help="只回填指定最终 metric_name，可重复或用逗号分隔；默认全部指标",
+    )
     args = parser.parse_args()
     sources = {part.strip() for raw in args.source for part in raw.split(",") if part.strip()}
+    metric_names = {part.strip() for raw in args.metric for part in raw.split(",") if part.strip()}
 
     if not Path(args.src).exists():
         print(f"[ERROR] 源库不存在: {args.src}")
@@ -361,8 +380,15 @@ def main() -> None:
     print(f"[backfill] dst = {args.dst}")
     print(f"[backfill] dry_run = {args.dry_run}")
     print(f"[backfill] sources = {','.join(sorted(sources)) or 'ALL'}")
+    print(f"[backfill] metrics = {','.join(sorted(metric_names)) or 'ALL'}")
 
-    stats = backfill(args.src, args.dst, dry_run=args.dry_run, sources=sources or None)
+    stats = backfill(
+        args.src,
+        args.dst,
+        dry_run=args.dry_run,
+        sources=sources or None,
+        metric_names=metric_names or None,
+    )
     print("\n=== 回填结果 ===")
     for k, v in stats.items():
         print(f"  {k}: {v}")

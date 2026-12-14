@@ -182,6 +182,48 @@ def test_iter_metric_rows_source_filter_applies_before_expansion(monkeypatch):
     assert [row[0] for row in rows] == ["kote"]
 
 
+def test_iter_metric_rows_metric_filter_skips_legacy_panewslab_metrics(monkeypatch):
+    ts_json = json.dumps(
+        [
+            {
+                "name": "profit_supply_pct",
+                "series": [{"ts": 1765497600, "v": 43.2, "backfill": False}],
+            },
+            {
+                "name": "btc_etf_daily_flow_usd",
+                "series": [{"ts": 1765497600, "v": 1000.0, "backfill": True}],
+            },
+        ]
+    )
+    row = (
+        "panewslab",
+        "cycle_signals",
+        "2026-12-14T00:00:00+00:00",
+        json.dumps({"btc_price": 90000.0, "ex_bal_BTC_chg30d_pct": 0.4}),
+        ts_json,
+    )
+    conn = _FakeConnection([row])
+    monkeypatch.setattr(backfill, "_pg_conn", lambda: conn)
+
+    rows = list(
+        backfill._iter_metric_rows(
+            "unused",
+            sources={"panewslab"},
+            metric_names={"profit_supply_pct"},
+        )
+    )
+
+    assert rows == [
+        (
+            "panewslab",
+            "cycle_signals",
+            "profit_supply_pct",
+            43.2,
+            1765497600,
+        )
+    ]
+
+
 def test_iter_metric_rows_orders_record_revisions_deterministically(monkeypatch):
     conn = _FakeConnection([])
     monkeypatch.setattr(backfill, "_pg_conn", lambda: conn)
