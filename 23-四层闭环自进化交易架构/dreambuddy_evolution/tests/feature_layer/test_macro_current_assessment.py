@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 
 from dreambuddy_evolution.feature_layer import macro_current as MC
 
@@ -89,6 +90,30 @@ def test_hike_and_hold_use_current_probability_without_pretending_calibration():
     assert hold["direction"] == 1
     assert hold["strength"] == 0.196
     assert hold["direction_label"] == "持稳预期偏多"
+
+
+def test_load_current_assessment_accepts_string_db_path(monkeypatch):
+    from pathlib import Path
+
+    raw = SimpleNamespace(n=1, values=[0.804], timestamps=[1797206400])
+    seen = {}
+
+    def fake_load(db_path, *_args, **_kwargs):
+        seen["db_path"] = db_path
+        return raw
+
+    monkeypatch.setattr(MC.PS, "load_metric_series", fake_load)
+
+    result = MC.load_current_assessment(
+        "/tmp/factor_panel.db",
+        "fed_hike_prob",
+        as_of=1797206400,
+    )
+
+    assert isinstance(seen["db_path"], Path)
+    assert result is not None
+    assert result["direction"] == -1
+    assert result["strength"] == 0.804
 
 
 def test_zero_probability_is_neutral_but_missing_or_invalid_is_null():

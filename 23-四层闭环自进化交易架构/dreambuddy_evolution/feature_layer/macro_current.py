@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import time
+from pathlib import Path
 from typing import Any, Sequence
 
 from . import panel_source as PS
@@ -155,6 +156,7 @@ def load_current_assessment(
     display_mode: bool = True,
 ) -> dict[str, Any] | None:
     """从面板库读取最新原始观测，复用 source policy 与 PIT 截断。"""
+    db_path = Path(db_path)
     if factor_name in MONTHLY_SERIES:
         sub, metric = MONTHLY_SERIES[factor_name][:2]
         raw = PS.load_metric_series(db_path, sub, metric, as_of=as_of, display_mode=display_mode)
