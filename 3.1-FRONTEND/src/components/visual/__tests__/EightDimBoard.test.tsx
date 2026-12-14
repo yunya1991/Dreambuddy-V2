@@ -308,6 +308,40 @@ describe('EightDimBoard 视图切换（Task 7 / TR-7.1）', () => {
     expect(screen.getAllByText(/历史样本不足，250d 门槛不变/).length).toBeGreaterThan(0);
   });
 
+  it('维度页签计数包含已有当下真实观测的短历史因子', async () => {
+    const c4 = {
+      ...dim([
+        factor('cpi_z_momentum', 'available', 30, {
+          semantics: { display_name: 'CPI z 动量' } as EightDimFactor['semantics'],
+          current_assessment: { direction: 1, strength: null, direction_label: '降温偏多', basis: 'latest_observation_change', calibrated: false },
+        }),
+        factor('fed_hike_prob', 'unavailable', 0, {
+          semantics: { display_name: '美联储加息概率' } as EightDimFactor['semantics'],
+          unavailable_reason: 'insufficient_calendar_days',
+          current_assessment: { direction: -1, strength: 0.804, direction_label: '加息预期偏空', basis: 'current_policy_probability', calibrated: false },
+        }),
+        factor('no_data_factor', 'unavailable', 0, {
+          semantics: { display_name: '无数据因子' } as EightDimFactor['semantics'],
+          current_assessment: null,
+        }),
+      ]),
+      dimension: 'C4',
+      label: '宏观日历',
+    };
+    global.fetch = jest.fn((url: string) => {
+      const body = String(url).includes('/eight-dim/health')
+        ? healthPayload
+        : { ...overviewPayload, eight_dim: { ...overviewPayload.eight_dim, dimensions: [c4], force_scope: { dimensions: ['C4'] } } };
+      return Promise.resolve({ ok: true, json: async () => body });
+    }) as unknown as typeof fetch;
+
+    render(<EightDimBoard />);
+
+    expect(await screen.findByText('当下宏观方向 · 按最新真实观测持续定向；非发布日不代表新事件')).toBeInTheDocument();
+    expect(screen.getByText('2/3')).toBeInTheDocument();
+    expect(screen.queryByText('1/3')).not.toBeInTheDocument();
+  });
+
   it('可在图表视图与健康矩阵间切换', async () => {
     const user = userEvent.setup();
     render(<EightDimBoard />);

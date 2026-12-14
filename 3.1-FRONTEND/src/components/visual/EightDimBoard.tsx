@@ -1238,7 +1238,10 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
             <nav className="flex flex-wrap items-center gap-1.5">
               {eight.dimensions.map((d) => {
                 const on = d.dimension === active;
-                const nAvail = d.factors.filter((f) => f.status === 'available').length;
+                // 页签计数 = 有展示数据的因子：历史可用，或已有当下真实观测方向（历史状态不变）。
+                const nAvail = d.factors.filter(
+                  (f) => f.status === 'available' || f.current_assessment?.direction != null,
+                ).length;
                 return (
                   <button
                     key={d.dimension}

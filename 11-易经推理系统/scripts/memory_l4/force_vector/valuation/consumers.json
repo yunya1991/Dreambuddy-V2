@@ -1,0 +1,57 @@
+{
+  "schema_version": "1.0",
+  "updated_at": "2026-12-13",
+  "legacy_field": "valuation_percentile",
+  "v2_namespace": "valuation_v2",
+  "deprecation_policy": "新旧双写一个版本周期；所有消费者适配并通过契约测试后再弃用旧字段",
+  "consumers": [
+    {
+      "path": "18-数据获取中心/data_center/scheduler.py",
+      "usage": "调度与落库字段编排",
+      "decision_use": false,
+      "migration": "无语义变化；仅保留旧字段读取"
+    },
+    {
+      "path": "23-四层闭环自进化交易架构/dreambuddy_evolution/adapters/subsystem_bridge.py",
+      "usage": "进化特征输入",
+      "decision_use": true,
+      "migration": "改读 valuation_v2.composite / fundamental_valuation_percentile"
+    },
+    {
+      "path": "42-神经网络交易协调层/adapters/bdsm_state_adapter.py",
+      "usage": "BDSM 状态适配",
+      "decision_use": true,
+      "migration": "加 valuation_v2 字段；旧字段保留"
+    },
+    {
+      "path": "3.1-FRONTEND/src/lib/bdsm-api.ts",
+      "usage": "前端 API 类型与展示",
+      "decision_use": false,
+      "migration": "增列 valuation_v2；旧列保留"
+    },
+    {
+      "path": "3.1-FRONTEND/scripts/data_query_executor.py",
+      "usage": "前端数据查询与字段映射",
+      "decision_use": false,
+      "migration": "增列 valuation_v2；旧列保留"
+    },
+    {
+      "path": "34-前端应用训练系统/adapters/bdsm_fundamental_collector.py",
+      "usage": "前端基本面数据组装",
+      "decision_use": false,
+      "migration": "同步新字段；旧字段保留"
+    },
+    {
+      "path": "39-金融语义蒸馏系统/scripts/gen_spacetime_events.py",
+      "usage": "事件特征",
+      "decision_use": true,
+      "migration": "双写；改读 fundamental_valuation_percentile"
+    },
+    {
+      "path": "1-ARCHITECTURE/dreamos/capabilities/trading/nodes/bdsm_node.py",
+      "usage": "DREAM 节点读取",
+      "decision_use": true,
+      "migration": "加 valuation_v2；旧字段保留"
+    }
+  ]
+}

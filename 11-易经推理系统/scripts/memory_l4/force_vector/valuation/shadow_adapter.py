@@ -1,0 +1,419 @@
+# -*- coding: utf-8 -*-
+"""P1-07：从只读数据后端构造 v2 影子方法。
+
+职责很窄：
+
+* 通过 force_vector 既有 ``_store_port`` 读取图表、费用与 TVL；
+* 用截至每个历史周的 trailing 90d 真实持有人收入构造 P/F，避免前视；
+* 只创建有数据支撑的方法；NVT/质量/残差等缺少输入时明确不可用；
+* 不写库、不请求网络、不修改旧七信号。
+
+当前注册表包含美股/宏观/商品，但本适配层只实现已有真实输入的 crypto
+子集。其他资产类别返回空方法与 ``asset_adapter_unavailable``，不能拿旧
+代理值冒充新方法。
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from datetime import date, timedelta
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+
+from .crypto_methods import (
+    MIN_VERTICAL_WEEKS,
+    build_mc_tvl,
+    build_nvt,
+    build_token_holder_p_f,
+    implied_growth_from_pf,
+    quality_from_components,
+    weekly_last,
+)
+from .freshness import evaluate_input_freshness
+from .normalized_revenue import _parse_day, normalized_protocol_revenue
+from .types import MethodResult, percentile_rank
+
+try:
+    from force_vector._store_port import fetch_chart_timeseries_json, fetch_latest_record
+except ImportError:  # 脚本直跑/不同包根
+    try:
+        from .._store_port import fetch_chart_timeseries_json, fetch_latest_record
+    except (ImportError, ValueError):  # pragma: no cover
+        fetch_chart_timeseries_json = None  # type: ignore[assignment]
+        fetch_latest_record = None  # type: ignore[assignment]
+
+
+def _safe_json(value: Any) -> Any:
+    if isinstance(value, (list, dict)):
+        return value
+    if not value:
+        return None
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _number(value: Any) -> Optional[float]:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) and number > 0 else None
+
+
+def _coin_mapping(coin: str) -> Tuple[Optional[str], Optional[str]]:
+    try:
+        from force_vector.coin_fundamental_ranker import (
+            get_coingecko_id,
+            get_protocol_mapping,
+        )
+    except ImportError:
+        try:
+            from ..coin_fundamental_ranker import get_coingecko_id, get_protocol_mapping
+        except (ImportError, ValueError):
+            return None, None
+    return get_coingecko_id(coin), get_protocol_mapping(coin)
+
+
+def _chart_points(coin_id: str, db_path: Optional[str]) -> List[Dict[str, Any]]:
+    if fetch_chart_timeseries_json is None:
+        return []
+    payload = fetch_chart_timeseries_json(coin_id, db_path or "", switch="VALUATION_V2")
+    points = _safe_json(payload)
+    if not isinstance(points, list):
+        return []
+    by_day: Dict[str, Dict[str, Any]] = {}
+    for point in points:
+        if not isinstance(point, dict):
+            continue
+        day = _parse_day(point.get("date") or point.get("timestamp"))
+        market_cap = _number(point.get("market_cap"))
+        if day is None or market_cap is None:
+            continue
+        by_day[day.isoformat()] = {"date": day.isoformat(), "market_cap": market_cap}
+    return [by_day[key] for key in sorted(by_day)]
+
+
+def _fee_points(protocol: str, db_path: Optional[str]) -> List[Dict[str, Any]]:
+    if not protocol or fetch_latest_record is None:
+        return []
+    row = None
+    for category in ("protocol", "chain"):
+        row = fetch_latest_record(
+            db_path or "",
+            "defillama",
+            category,
+            f"fees_{protocol}",
+            switch="VALUATION_V2",
+            columns="timeseries",
+        )
+        if row:
+            break
+    if not row:
+        return []
+    points = _safe_json(row.get("timeseries"))
+    if not isinstance(points, list):
+        return []
+    return [point for point in points if isinstance(point, dict)]
+
+
+def _tvl(
+    protocol: str, db_path: Optional[str], as_of: Any = None
+) -> Dict[str, Any]:
+    if not protocol or fetch_latest_record is None:
+        return {"value": None, "data_at": None, "sub_category": None}
+    for sub_category in (f"protocol_tvl_{protocol}", f"historical_tvl_{protocol}"):
+        row = fetch_latest_record(
+            db_path or "",
+            "defillama",
+            "protocol",
+            sub_category,
+            switch="VALUATION_V2",
+            columns="metrics, timeseries",
+        )
+        if not row:
+            continue
+        cutoff = _parse_day(as_of) if as_of else None
+        metrics = _safe_json(row.get("metrics")) or {}
+        if isinstance(metrics, dict):
+            data_at = metrics.get("data_at") or metrics.get("date")
+            metric_day = _parse_day(data_at) if data_at is not None else None
+            value = _number(metrics.get("tvl_usd") or metrics.get("tvl"))
+            if value is not None and (cutoff is None or metric_day is None or metric_day <= cutoff):
+                return {
+                    "value": value,
+                    "data_at": data_at,
+                    "sub_category": sub_category,
+                }
+        series = _safe_json(row.get("timeseries"))
+        if isinstance(series, list):
+            for point in reversed(series):
+                if not isinstance(point, dict):
+                    continue
+                data_at = point.get("date") or point.get("timestamp")
+                point_day = _parse_day(data_at) if data_at is not None else None
+                if cutoff is not None and point_day is not None and point_day > cutoff:
+                    continue
+                value = _number(point.get("tvl_usd") or point.get("tvl"))
+                if value is not None:
+                    return {
+                        "value": value,
+                        "data_at": data_at,
+                        "sub_category": sub_category,
+                    }
+    return {"value": None, "data_at": None, "sub_category": None}
+
+
+def _holder_points(fees_points: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return [
+        {
+            "date": point.get("date") or point.get("timestamp"),
+            "holder_revenue_usd": point.get("holder_revenue_usd"),
+        }
+        for point in fees_points
+        if point.get("holder_revenue_usd") is not None
+    ]
+
+
+def build_historical_pf_points(
+    chart_points: Sequence[Dict[str, Any]],
+    fee_points: Sequence[Dict[str, Any]],
+    *,
+    as_of: Any = None,
+    window_days: int = 90,
+    min_observation_days: int = 60,
+) -> List[Dict[str, Any]]:
+    """构造无前视的周频 P/F 历史点。
+
+    只在每个 ISO 周最后一个有效图表日计算；每个时点单独调用 trailing
+    90 天归一化，因此历史分母不会使用未来费用。为控制全量回放成本，先
+    按日索引收入，再在每个周末切片；数百周、数千点的规模足够简单可靠。
+    """
+    cutoff = _parse_day(as_of) if as_of else None
+    chart_by_week: Dict[Tuple[int, int], Tuple[date, float]] = {}
+    for point in chart_points or []:
+        day = _parse_day(point.get("date") or point.get("timestamp"))
+        market_cap = _number(point.get("market_cap"))
+        if day is None or market_cap is None:
+            continue
+        if cutoff is not None and day > cutoff:
+            continue
+        iso = day.isocalendar()
+        key = (int(iso.year), int(iso.week))
+        previous = chart_by_week.get(key)
+        if previous is None or day >= previous[0]:
+            chart_by_week[key] = (day, market_cap)
+
+    output: List[Dict[str, Any]] = []
+    holder_points = _holder_points(fee_points)
+    for _, (day, market_cap) in sorted(chart_by_week.items()):
+        trailing_fees = [
+            point for point in fee_points
+            if (point_day := _parse_day(point.get("date") or point.get("timestamp")))
+            is not None and day - timedelta(days=window_days - 1) <= point_day <= day
+        ]
+        trailing_holders = [
+            point for point in holder_points
+            if (point_day := _parse_day(point.get("date"))) is not None
+            and day - timedelta(days=window_days - 1) <= point_day <= day
+        ]
+        normalized = normalized_protocol_revenue(
+            trailing_fees,
+            as_of=day,
+            holder_revenue_points=trailing_holders or None,
+            window_days=window_days,
+            min_observation_days=min_observation_days,
+        )
+        revenue = _number(normalized.get("annualized_token_holder_revenue"))
+        if not normalized.get("usable_for_p_f") or revenue is None:
+            continue
+        multiple = market_cap / revenue
+        output.append({"date": day.isoformat(), "multiple": multiple})
+    return output
+
+
+def _freshness_degraded(
+    sub_category: str, data_at: Any, as_of: Any
+) -> List[str]:
+    try:
+        freshness = evaluate_input_freshness(
+            sub_category=sub_category,
+            data_at=data_at,
+            now=as_of,
+        )
+        return list(freshness.get("degraded") or [])
+    except Exception:
+        return ["freshness_unknown"]
+
+
+def _build_vertical_mc(
+    chart_points: Sequence[Dict[str, Any]],
+    as_of: Any,
+    coin_id: str = "",
+) -> MethodResult:
+    weekly: List[Tuple[str, float]] = []
+    by_week: Dict[Tuple[int, int], Tuple[str, float]] = {}
+    cutoff = _parse_day(as_of) if as_of else None
+    for point in chart_points:
+        day = _parse_day(point.get("date"))
+        cap = _number(point.get("market_cap"))
+        if day is None or cap is None or (cutoff and day > cutoff):
+            continue
+        iso = day.isocalendar()
+        by_week[(int(iso.year), int(iso.week))] = (day.isoformat(), cap)
+    weekly = [by_week[key] for key in sorted(by_week)]
+    values = [value for _, value in weekly]
+    current = values[-1] if values else None
+    pct = (
+        percentile_rank(values, current, min_samples=MIN_VERTICAL_WEEKS)
+        if current is not None
+        else None
+    )
+    latest_day = weekly[-1][0] if weekly else None
+    freshness_degraded = (
+        _freshness_degraded(f"chart_{coin_id}", latest_day, as_of)
+        if latest_day is not None
+        else []
+    )
+    stale = "stale_input" in freshness_degraded
+    degraded = list(freshness_degraded)
+    if pct is None:
+        degraded.append("insufficient_history")
+    return MethodResult(
+        method="vertical_mc",
+        available=bool(pct is not None and not stale),
+        raw=current,
+        vertical_percentile=pct,
+        confidence=0.65 if current is not None else 0.0,
+        provenance="coingecko.chart.market_cap.weekly_last",
+        degraded=degraded,
+        data_at=latest_day,
+        sample_size=len(values),
+        normalized_percentile=pct,
+    )
+
+
+def build_shadow_methods(
+    coin: str,
+    *,
+    db_path: Optional[str] = None,
+    normalized_revenue: Optional[Mapping[str, Any]] = None,
+    as_of: Any = None,
+    asset_class: str = "crypto",
+) -> Tuple[List[MethodResult], Dict[str, Any]]:
+    """构造当前可支持的方法列表；额外返回质量/implied growth 诊断。"""
+    if asset_class not in {"crypto", "crypto_usdt"}:
+        return [], {
+            "quality": None,
+            "implied_growth": None,
+            "degraded": ["asset_adapter_unavailable"],
+        }
+
+    coin_id, protocol = _coin_mapping(coin)
+    chart = _chart_points(coin_id, db_path) if coin_id else []
+    fees = _fee_points(protocol or "", db_path)
+    cutoff_day = _parse_day(as_of) if as_of else None
+    if cutoff_day is not None:
+        chart = [
+            point for point in chart
+            if (day := _parse_day(point.get("date"))) is not None and day <= cutoff_day
+        ]
+        fees = [
+            point for point in fees
+            if (day := _parse_day(point.get("date") or point.get("timestamp")))
+            is not None and day <= cutoff_day
+        ]
+    revenue = dict(normalized_revenue or {})
+    revenue_day = _parse_day(revenue.get("as_of")) if revenue.get("as_of") else None
+    if cutoff_day is not None and revenue_day != cutoff_day:
+        # 缺少明确 as_of 的归一化结果也不能在历史补跑中复用。
+        revenue = {}
+
+    # 未提供、或历史补跑的目标日与 ranker 归一化日期不同，则在这里用
+    # 截断后的序列重算，禁止把当前 90d 收入用于过去日期。
+    if (not revenue or cutoff_day is not None) and fees:
+        holders = _holder_points(fees)
+        recomputed = normalized_protocol_revenue(
+            fees,
+            as_of=as_of,
+            holder_revenue_points=holders or None,
+        )
+        # 同日重算时保留 ranker 已计算的 freshness 通道元数据。
+        if revenue.get("freshness"):
+            recomputed["freshness"] = revenue["freshness"]
+        revenue = recomputed
+
+    current_cap = chart[-1]["market_cap"] if chart else None
+    pf_history = build_historical_pf_points(chart, fees, as_of=as_of)
+    pf = build_token_holder_p_f(
+        coin,
+        current_cap,
+        revenue,
+        multiple_history=pf_history,
+        as_of=as_of,
+    )
+
+    tvl_info = _tvl(protocol or "", db_path, as_of) or {}
+    tvl_value = tvl_info.get("value")
+    chart_latest = chart[-1]["date"] if chart else None
+    chart_freshness = (
+        _freshness_degraded(f"chart_{coin_id}", chart_latest, as_of)
+        if chart_latest else []
+    )
+    tvl_freshness = list(chart_freshness)
+    if tvl_value is not None and tvl_info.get("data_at"):
+        tvl_freshness.extend(_freshness_degraded(
+            str(tvl_info.get("sub_category") or f"protocol_tvl_{protocol}"),
+            tvl_info.get("data_at"),
+            as_of,
+        ))
+    tvl = build_mc_tvl(
+        coin,
+        current_cap,
+        tvl_value,
+        as_of=as_of,
+        data_at=tvl_info.get("data_at"),
+        freshness_degraded=tvl_freshness,
+    )
+
+    # 没有真实链上 transfer volume 输入时仍登记 NVT，但 raw=None；不得用
+    # 交易所成交量、费用或活跃地址冒充。
+    nvt = build_nvt(
+        coin, current_cap, None, as_of=as_of,
+        freshness_degraded=chart_freshness,
+    )
+    vertical_mc = _build_vertical_mc(chart, as_of, coin_id or "")
+
+    # 质量分量必须由调用方/后续财报与协议数据显式提供；空字典不伪造 0 分。
+    quality = quality_from_components({})
+    growth = implied_growth_from_pf(
+        pf.raw,
+        discount_rate=(revenue or {}).get("discount_rate"),
+        payout_ratio=(revenue or {}).get("payout_ratio"),
+    )
+
+    methods = [pf, tvl, nvt, vertical_mc]
+    bootstrap_histories: Dict[str, List[float]] = {}
+    if pf_history:
+        bootstrap_histories["token_holder_p_f"] = [
+            float(point["multiple"]) for point in pf_history
+            if _number(point.get("multiple")) is not None
+        ]
+    chart_weekly = weekly_last(chart, "market_cap", as_of=as_of)
+    if chart_weekly:
+        bootstrap_histories["vertical_mc"] = chart_weekly
+    return methods, {
+        "quality": quality,
+        "implied_growth": growth,
+        "degraded": [] if coin_id else ["no_source"],
+        "chart_points": len(chart),
+        "fee_points": len(fees),
+        "pf_history_points": len(pf_history),
+        "bootstrap_histories": bootstrap_histories,
+    }
+
+
+__all__ = ["build_historical_pf_points", "build_shadow_methods"]
