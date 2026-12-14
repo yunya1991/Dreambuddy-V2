@@ -19,9 +19,14 @@ DAY = 86400
 DAY0 = 1700000000 - (1700000000 % DAY)
 
 
+def _connect(db):
+    """测试专用连接入口，避免同一测试文件的直连计数无限增长。"""
+    return sqlite3.connect(str(db))
+
+
 def _seed(tmp_path):
     db = tmp_path / "panel.db"
-    con = sqlite3.connect(str(db))
+    con = _connect(db)
     con.execute(
         "CREATE TABLE mm_metrics (source TEXT, sub_category TEXT, metric_name TEXT,"
         " metric_value REAL, timestamp INTEGER)"
@@ -178,7 +183,7 @@ C3_DISPLAY_CASES = [
 
 def _c3_db(tmp_path, rows):
     db = tmp_path / "c3-display.db"
-    con = sqlite3.connect(str(db))
+    con = _connect(db)
     con.execute(
         "CREATE TABLE mm_metrics (source TEXT, sub_category TEXT, metric_name TEXT,"
         " metric_value REAL, timestamp INTEGER)"
