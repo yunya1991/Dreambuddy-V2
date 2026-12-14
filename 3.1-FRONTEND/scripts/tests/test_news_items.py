@@ -98,6 +98,87 @@ class NewsItemsTest(unittest.TestCase):
         self.assertEqual(result["matched"], 1)
         self.assertEqual(result["items"][0]["event_id"], "c")
 
+    def test_rich_fields_region_entity_keyword_and_facets(self):
+        payload = _digest_payload()
+        item = payload["items"][0]
+        item.update(
+            {
+                "event_class": "corporate",
+                "tags": {
+                    "actor": "贝莱德",
+                    "region": ["US"],
+                    "asset_class": ["equity_us"],
+                    "confidence": 0.91,
+                    "capacity": 0.8,
+                },
+                "entities": [
+                    {
+                        "symbol": "IBIT",
+                        "name": "贝莱德比特币ETF",
+                        "asset_class": "equity_us",
+                        "exchange": "NASDAQ",
+                        "role": "subject",
+                        "confidence": 0.9,
+                    }
+                ],
+                "parts": {"type": 0.4, "corroboration": 0.815},
+                "dup_count": 4,
+                "recomputed": False,
+            }
+        )
+        self.digest.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+        result = news_items.query("24h", region="us", q="贝莱德")
+        self.assertEqual(result["matched"], 1)
+        normalized = result["items"][0]
+        self.assertEqual(normalized["tags"]["actor"], "贝莱德")
+        self.assertEqual(normalized["entities"][0]["exchange"], "NASDAQ")
+        self.assertEqual(normalized["parts"]["corroboration"], 0.815)
+        self.assertEqual(normalized["sentiment"]["confidence"], None)
+        self.assertEqual(result["facets"]["region"]["US"], 1)
+        self.assertEqual(result["facets"]["asset_class"]["equity_us"], 1)
+
+        by_entity = news_items.query("24h", q="IBIT")
+        self.assertEqual(by_entity["matched"], 1)
+        # 选择 US 后，地区分面仍保留其他地区选项（忽略自身筛选）。
+        self.assertIn("US", news_items.query("24h", region="US")["facets"]["region"])
+
+    def test_enrich_29_failure_degrades_only_annotation(self):
+        with mock.patch.object(news_items, "enrich_items_with_event29") as enrich:
+            enrich.side_effect = RuntimeError("must not escape")
+            result = news_items.query("24h", enrich_29=True)
+            self.assertEqual(result["matched"], 1)
+            self.assertFalse(result["event29"]["available"])
+            self.assertIsNone(result["items"][0]["event29"])
+
+        # 子进程失败的真实路径在 enrich_items_with_event29 内部捕获。
+        with mock.patch.object(news_items.subprocess, "run", side_effect=OSError("no python")):
+            items, meta = news_items.enrich_items_with_event29([{"title": "x"}])
+        self.assertIsNone(items[0]["event29"])
+        self.assertFalse(meta["available"])
+        self.assertIn("OSError", meta["reason"])
+
+    def test_legacy_digest_coverage_and_topics_recomputed_from_retained_items(self):
+        result = news_items.query("30d")
+        self.assertEqual(result["coverage_basis"], "retained_items_recomputed")
+        self.assertEqual(sum(result["coverage"].values()), 3)
+        self.assertEqual(result["topic_dist"]["crypto_reg"], 2)
+        self.assertEqual(len(result["coverage"]), 30)
+
+    def test_stored_retained_distributions_take_precedence_over_legacy_window_stats(self):
+        payload = _digest_payload()
+        payload["coverage"] = {"2026-11-15": 99}
+        payload["topic_dist"] = {"other": 99, "crypto_reg": 1}
+        payload["retained_coverage"] = {"2026-11-15": 1}
+        payload["retained_topic_dist"] = {"crypto_reg": 1}
+        payload["retained_dist_basis"] = "retained_items"
+        self.digest.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+        result = news_items.query("24h")
+        self.assertEqual(result["coverage"], payload["retained_coverage"])
+        self.assertEqual(result["topic_dist"], {"crypto_reg": 1})
+        self.assertEqual(result["coverage_basis"], "retained_items")
+
     def test_fallback_to_hot(self):
         self.digest.unlink()
         self.hot.write_text(

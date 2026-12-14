@@ -1,214 +1,67 @@
 'use client';
 
-import { Fragment, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { V3Card, V3Badge } from '@/components';
 import { queryKey, queryStaleTime } from '@/lib/query-keys';
 import { fetchModuleSnapshot } from '../fundamental/ModuleDetail';
+import { NewsEventDetails } from './NewsEventDetails';
+import { NewsTimestamp } from './NewsTimestamp';
+import {
+  EVENT_CLASS_LABELS,
+  FILTER_REASON_LABELS,
+  REVIEW_REASON_LABELS,
+  event29Label,
+  fmtImportance,
+  fmtPct,
+  itemAssetClasses,
+  itemEventClass,
+  itemRegions,
+  itemSymbols,
+  itemTimestamp,
+  levelVariant,
+  safeHttpUrl,
+  sentimentClass,
+  topicLabel,
+  type GateState29,
+  type HotNewsSummary,
+  type NewsItem,
+  type ThemeCluster,
+} from './news-types';
 
-// ============== 类型（39 hot_news.json 契约，SPEC-20261113 §5.1） ==============
-interface HotNewsSentiment {
-  score: number;
-  confidence?: number | null;
-  label: string;
+const ASSET_FILTERS = ['equity_us', 'equity_cn', 'equity_hk', 'crypto', 'commodity', 'fx', 'rates', 'index', 'macro'];
+
+function asItems(value: unknown): NewsItem[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (item): item is NewsItem =>
+      !!item && typeof item === 'object' && typeof (item as NewsItem).title === 'string',
+  );
 }
 
-interface HotNewsEntity {
-  symbol: string;
-  name?: string;
-  asset_class?: string;
-  confidence?: number;
+function asClusters(value: unknown): ThemeCluster[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (item): item is ThemeCluster =>
+      !!item && typeof item === 'object' && typeof (item as ThemeCluster).topic === 'string',
+  );
 }
 
-interface HotNewsTags {
-  event_class?: string;
-  event_type?: string;
-  asset_class?: string[];
-  topics?: string[];
-  legacy_type?: string;
+function asSummary(value: unknown): HotNewsSummary {
+  return value && typeof value === 'object' ? (value as HotNewsSummary) : {};
 }
 
-interface HotNewsItem {
-  rank: number;
-  event_id?: string;
-  title: string;
-  title_short?: string;
-  topic: string;
-  topics?: string[];
-  event_type: string;
-  event_class?: string;
-  legacy_type?: string;
-  tags?: HotNewsTags;
-  symbols?: string[];
-  entities?: HotNewsEntity[];
-  scope?: string;
-  sentiment?: HotNewsSentiment | null;
-  importance: number;
-  parts?: Record<string, number>;
-  published_at?: string;
-  origin?: string | null;
-  source_url?: string | null;
-  source_count?: number;
-  dup_count?: number;
-  recomputed?: boolean;
-}
-
-interface ThemeCluster {
-  topic: string;
-  label: string;
-  count: number;
-  avg_importance: number;
-}
-
-interface HotNewsSummary {
-  total?: number;
-  scored?: number;
-  clusters?: number;
-  dedup_saved?: number;
-  high_impact?: number;
-  avg_importance?: number;
-  generated_at?: string;
-  window_h?: number;
-}
-
-const TOPIC_LABELS: Record<string, string> = {
-  rates_policy: '利率与央行',
-  inflation: '通胀',
-  labor: '就业',
-  growth: '增长景气',
-  crypto_reg: '加密监管',
-  geopolitics: '地缘政治',
-  earnings: '财报业绩',
-  capital_action: '资本运作',
-  tech_ai: '科技与 AI',
-  commodities: '商品',
-  other: '其他',
-};
-
-const PART_LABELS: Record<string, string> = {
-  type: '类型',
-  sentiment: '情绪',
-  recency: '时效',
-  source: '来源',
-  corroboration: '印证',
-};
-
-// 资产类别与事件类目（SPEC-20261130 §4.2/§4.7）
-const ASSET_LABELS: Record<string, string> = {
-  equity_us: '美股',
-  equity_cn: 'A股',
-  equity_hk: '港股',
-  crypto: '加密',
-  commodity: '商品',
-  fx: '外汇',
-  rates: '利率',
-  index: '指数',
-  macro: '宏观',
-};
-
-const ASSET_FILTERS = ['equity_us', 'equity_cn', 'equity_hk', 'crypto', 'commodity', 'index', 'macro'];
-
-const EVENT_CLASS_LABELS: Record<string, string> = {
-  macro: '宏观',
-  corporate: '公司',
-  regulatory_legal: '监管',
-  geopolitics: '地缘',
-  crypto: '加密',
-  tech: '科技',
-  market: '行情',
-  other: '其他',
-};
-
-function itemAssetClasses(item: HotNewsItem): string[] {
-  const fromTags = item.tags?.asset_class;
-  if (Array.isArray(fromTags) && fromTags.length > 0) return fromTags;
-  const fromEntities = (item.entities ?? []).map((e) => e.asset_class).filter((x): x is string => !!x);
-  return fromEntities.length > 0 ? Array.from(new Set(fromEntities)) : ['macro'];
-}
-
-function itemEventClass(item: HotNewsItem): string {
-  return item.event_class || item.tags?.event_class || 'other';
-}
-
-// ============== 守卫与格式化 ==============
-/** 仅允许 http(s) 外链：source_url 来自外部数据源，属系统边界需最小校验 */
-function isHttpUrl(u?: string | null): u is string {
-  return typeof u === 'string' && /^https?:\/\//i.test(u.trim());
-}
-
-function asItems(v: unknown): HotNewsItem[] {
-  if (!Array.isArray(v)) return [];
-  return v.filter((x): x is HotNewsItem => !!x && typeof x === 'object' && typeof (x as HotNewsItem).title === 'string');
-}
-
-function asClusters(v: unknown): ThemeCluster[] {
-  if (!Array.isArray(v)) return [];
-  return v.filter((x): x is ThemeCluster => !!x && typeof x === 'object' && typeof (x as ThemeCluster).topic === 'string');
-}
-
-function asSummary(v: unknown): HotNewsSummary {
-  return v && typeof v === 'object' ? (v as HotNewsSummary) : {};
-}
-
-function topicLabel(topic: string): string {
-  return TOPIC_LABELS[topic] || topic || '其他';
-}
-
-function fmtImportance(n: number): string {
-  return typeof n === 'number' && Number.isFinite(n) ? n.toFixed(1) : '--';
-}
-
-function fmtScore(n?: number | null): string {
-  if (typeof n !== 'number' || !Number.isFinite(n)) return '--';
-  return `${n >= 0 ? '+' : ''}${n.toFixed(2)}`;
-}
-
-function fmtPart(n?: number): string {
-  return typeof n === 'number' && Number.isFinite(n) ? n.toFixed(2) : '--';
-}
-
-function levelVariant(n: number): 'danger' | 'warning' | 'default' {
-  if (n >= 70) return 'danger';
-  if (n >= 50) return 'warning';
-  return 'default';
-}
-
-function sentimentVariant(label?: string): 'success' | 'danger' | 'default' {
-  if (label === '利好') return 'success';
-  if (label === '利空') return 'danger';
-  return 'default';
-}
-
-function relTime(iso?: string): string {
-  if (!iso) return '--';
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return '--';
-  const diff = Date.now() - t;
-  if (diff < 0) return '刚刚';
-  const minutes = Math.floor(diff / 60000);
-  if (minutes < 60) return `${Math.max(minutes, 1)} 分钟前`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} 小时前`;
-  return `${Math.floor(hours / 24)} 天前`;
-}
-
-function absTime(iso?: string): string {
-  if (!iso) return '--';
-  const t = Date.parse(iso);
-  return Number.isNaN(t) ? '--' : new Date(t).toLocaleString('zh-CN');
-}
-
-// ============== 子组件 ==============
-function TitleCell({ item }: { item: HotNewsItem }) {
+function TitleCell({ item }: { item: NewsItem }) {
   const text = item.title_short || item.title;
-  if (isHttpUrl(item.source_url)) {
+  const href = safeHttpUrl(item.source_url);
+  if (href) {
     return (
       <a
-        href={item.source_url}
+        href={href}
         target="_blank"
         rel="noopener noreferrer"
         className="text-slate-200 hover:text-indigo-400 hover:underline"
-        onClick={(e) => e.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
       >
         {text}
       </a>
@@ -217,47 +70,67 @@ function TitleCell({ item }: { item: HotNewsItem }) {
   return <span className="text-slate-200">{text}</span>;
 }
 
-function PartsRow({ parts }: { parts?: Record<string, number> }) {
-  if (!parts) return null;
-  return (
-    <div className="flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-slate-500">
-      {Object.keys(PART_LABELS).map((k) => (
-        <span key={k}>
-          {PART_LABELS[k]} <span className="text-slate-400">{fmtPart(parts[k])}</span>
-        </span>
-      ))}
-    </div>
-  );
-}
-
-function EntityBadges({ item }: { item: HotNewsItem }) {
-  const symbols =
-    item.symbols && item.symbols.length > 0 ? item.symbols : (item.entities ?? []).map((e) => e.symbol);
+function EntityBadges({ item }: { item: NewsItem }) {
+  const symbols = itemSymbols(item);
   const shown = symbols.slice(0, 3);
-  const rest = symbols.length - shown.length;
-  const ec = itemEventClass(item);
+  const regions = itemRegions(item);
+  const eventClass = itemEventClass(item);
   return (
-    <div className="flex flex-wrap items-center gap-1 mt-0.5">
-      {shown.map((s) => (
-        <span
-          key={s}
-          className="px-1 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[10px] leading-none"
-        >
-          {s}
+    <div className="mt-0.5 flex flex-wrap items-center gap-1">
+      {shown.map((symbol) => (
+        <span key={symbol} className="rounded bg-indigo-500/15 px-1 py-0.5 text-[10px] leading-none text-indigo-300">
+          {symbol}
         </span>
       ))}
-      {rest > 0 && <span className="text-[10px] text-slate-500">+{rest}</span>}
-      <span className="px-1 py-0.5 rounded bg-slate-700/40 text-slate-400 text-[10px] leading-none">
-        {EVENT_CLASS_LABELS[ec] ?? ec}
+      {symbols.length > shown.length && <span className="text-[10px] text-slate-500">+{symbols.length - shown.length}</span>}
+      {regions.slice(0, 3).map((region) => (
+        <span key={region} className="rounded bg-slate-700/30 px-1 py-0.5 text-[10px] leading-none text-slate-500">
+          {region}
+        </span>
+      ))}
+      <span className="rounded bg-slate-700/40 px-1 py-0.5 text-[10px] leading-none text-slate-400">
+        {EVENT_CLASS_LABELS[eventClass] ?? eventClass}
       </span>
     </div>
   );
 }
 
-// ============== 主面板 ==============
+function Event29Cell({ item }: { item: NewsItem }) {
+  const event = item.event29;
+  if (!event) return <span className="text-slate-600">--</span>;
+  const variant = event.passes_news_filter ? (event.tighten_only ? 'warning' : 'info') : 'default';
+  return (
+    <div className="space-y-0.5" title={FILTER_REASON_LABELS[event.filter_reason || ''] || event.filter_reason || ''}>
+      <p className="text-[11px] text-slate-300">
+        {event29Label(event.event_type_29)}
+        {event.needs_review && <span className="ml-1 text-amber-500/80" title={(event.review_reasons ?? []).map((reason) => REVIEW_REASON_LABELS[reason] || reason).join('；')}>待复核</span>}
+      </p>
+      <V3Badge
+        variant={event.needs_review ? 'warning' : variant}
+        label={event.needs_review ? '分类待复核' : FILTER_REASON_LABELS[event.filter_reason || ''] || '未评估'}
+      />
+    </div>
+  );
+}
+
+function GateStrip({ gate }: { gate?: GateState29 | null }) {
+  if (!gate) return null;
+  if (!gate.available) {
+    return <span className="text-[10px] text-slate-600">29 门禁状态不可用（不影响新闻）</span>;
+  }
+  return (
+    <span className={gate.stale ? 'text-[10px] text-amber-500/80' : 'text-[10px] text-slate-500'}>
+      29 最近门禁：{gate.state || '--'} · <NewsTimestamp iso={gate.updated_at} />
+      {gate.stale ? ' · 状态已过期，仅作历史参考' : ''}
+    </span>
+  );
+}
+
 export function HotNewsPanel() {
   const [openId, setOpenId] = useState<string | null>(null);
-  const [assetFilter, setAssetFilter] = useState<string>('all');
+  const [assetFilter, setAssetFilter] = useState('all');
+  const [regionFilter, setRegionFilter] = useState('all');
+  const [showAll, setShowAll] = useState(false);
   const { data, isFetching, isError, error, refetch } = useQuery({
     queryKey: queryKey('fundamental', 'module-snapshot', { module: 'news' }),
     queryFn: () => fetchModuleSnapshot('news'),
@@ -265,10 +138,26 @@ export function HotNewsPanel() {
   });
 
   const breakdown = data?.metrics?.breakdown ?? {};
-  const items = asItems(breakdown.hot_news_top10);
+  const allItems = useMemo(() => {
+    const full = asItems(breakdown.hot_news_items);
+    return full.length > 0 ? full : asItems(breakdown.hot_news_top10);
+  }, [breakdown.hot_news_items, breakdown.hot_news_top10]);
   const clusters = asClusters(breakdown.theme_clusters);
   const summary = asSummary(breakdown.hot_news_summary);
-  const visible = assetFilter === 'all' ? items : items.filter((i) => itemAssetClasses(i).includes(assetFilter));
+  const gate = (breakdown.event29 as { gate?: GateState29 } | undefined)?.gate;
+
+  const regionOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    allItems.forEach((item) => itemRegions(item).forEach((region) => counts.set(region, (counts.get(region) ?? 0) + 1)));
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  }, [allItems]);
+
+  const visible = allItems.filter((item) => {
+    if (assetFilter !== 'all' && !itemAssetClasses(item).includes(assetFilter)) return false;
+    if (regionFilter !== 'all' && !itemRegions(item).includes(regionFilter)) return false;
+    return true;
+  });
+  const displayed = showAll ? visible : visible.slice(0, 10);
   const top3 = visible.slice(0, 3);
   const loading = isFetching && !data;
   const errorMsg = isError ? ((error as Error | null)?.message ?? '获取数据失败') : null;
@@ -276,7 +165,7 @@ export function HotNewsPanel() {
   if (loading) {
     return (
       <V3Card padding="md">
-        <p className="text-sm text-slate-500">加载新闻影响力榜中…</p>
+        <p className="text-sm text-slate-500">加载新闻影响力榜与事件画像中…</p>
       </V3Card>
     );
   }
@@ -286,10 +175,7 @@ export function HotNewsPanel() {
       <V3Card padding="md">
         <div className="flex items-center justify-between gap-3">
           <p className="text-sm text-rose-400">新闻影响力榜加载失败：{errorMsg}</p>
-          <button
-            onClick={() => void refetch()}
-            className="px-3 py-1.5 rounded-lg text-xs bg-indigo-600/20 text-indigo-400 hover:bg-indigo-600/30"
-          >
+          <button onClick={() => void refetch()} className="rounded-lg bg-indigo-600/20 px-3 py-1.5 text-xs text-indigo-400 hover:bg-indigo-600/30">
             重试
           </button>
         </div>
@@ -297,21 +183,15 @@ export function HotNewsPanel() {
     );
   }
 
-  if (items.length === 0) {
+  if (allItems.length === 0) {
     return (
       <V3Card padding="md">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="text-sm font-semibold text-slate-200">热点雷达 · 新闻影响力榜</p>
-            <p className="text-[10px] text-slate-500 mt-0.5">
-              近 24h 暂无可评分热点（39 语义流未产出或模型不可用）
-            </p>
+            <p className="mt-0.5 text-[10px] text-slate-500">近 24h 暂无可评分热点（39 语义流未产出或模型不可用）</p>
           </div>
-          <button
-            onClick={() => void refetch()}
-            disabled={isFetching}
-            className="px-3 py-1.5 rounded-lg text-xs bg-slate-800 text-slate-400 hover:bg-slate-700 disabled:opacity-50"
-          >
+          <button onClick={() => void refetch()} disabled={isFetching} className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs text-slate-400 hover:bg-slate-700 disabled:opacity-50">
             {isFetching ? '刷新中…' : '刷新'}
           </button>
         </div>
@@ -321,150 +201,138 @@ export function HotNewsPanel() {
 
   return (
     <V3Card padding="none" className="overflow-hidden">
-      {/* 头部 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-gray-700/30">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-700/30 px-4 py-3">
         <div className="flex items-center gap-2">
           <h3 className="text-sm font-semibold text-slate-200">热点雷达 · 新闻影响力榜</h3>
-          <V3Badge variant="info" label={`${summary.window_h ?? 24}h`} />
+          <V3Badge variant="info" label={`${summary.window_h ?? 24}h · ${allItems.length}条`} />
+          {summary.degraded && <V3Badge variant="warning" label="降级" />}
         </div>
-        <span className="text-[10px] text-slate-500">
-          更新 {absTime(summary.generated_at)}
-        </span>
+        <span className="text-[10px] text-slate-500">更新 <NewsTimestamp iso={summary.generated_at} absolute /></span>
       </div>
 
-      <div className="px-4 py-2 border-b border-gray-700/20">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-700/20 px-4 py-2">
         <p className="text-[10px] text-slate-500">
-          高影响 {summary.high_impact ?? 0} · 去重合并 {summary.dedup_saved ?? 0} · 事件{' '}
-          {summary.total ?? items.length} · 主题 {clusters.length}
+          全量 {summary.total ?? '--'} · 高影响 {summary.high_impact ?? 0} · 去重合并 {summary.dedup_saved ?? 0} ·
+          均分 {fmtImportance(summary.avg_importance)} · 主题 {clusters.length}
         </p>
+        <GateStrip gate={gate} />
       </div>
 
-      {/* 资产类别筛选 */}
-      <div className="px-4 py-2 border-b border-gray-700/20 flex flex-wrap gap-1.5">
-        {[{ key: 'all', label: '全部', count: items.length }]
-          .concat(
-            ASSET_FILTERS.map((k) => ({
-              key: k,
-              label: ASSET_LABELS[k],
-              count: items.filter((i) => itemAssetClasses(i).includes(k)).length,
-            })).filter((x) => x.count > 0),
-          )
-          .map(({ key, label, count }) => (
-            <button
-              key={key}
-              onClick={() => setAssetFilter(key)}
-              className={
-                'px-2 py-0.5 rounded-full text-[10px] border transition-colors ' +
-                (assetFilter === key
-                  ? 'bg-indigo-500/20 border-indigo-500/40 text-indigo-300'
-                  : 'bg-slate-800/40 border-transparent text-slate-400 hover:text-slate-200')
-              }
-            >
-              {label} {count}
-            </button>
-          ))}
+      <div className="space-y-1.5 border-b border-gray-700/20 px-4 py-2">
+        <div className="flex flex-wrap gap-1.5">
+          {[{ key: 'all', label: '全部资产', count: allItems.length }]
+            .concat(
+              ASSET_FILTERS.map((key) => ({
+                key,
+                label: key === 'equity_us' ? '美股' : key === 'equity_cn' ? 'A股' : key === 'equity_hk' ? '港股' : key === 'crypto' ? '加密' : key === 'commodity' ? '商品' : key === 'fx' ? '外汇' : key === 'rates' ? '利率' : key === 'index' ? '指数' : '宏观',
+                count: allItems.filter((item) => itemAssetClasses(item).includes(key)).length,
+              })).filter((option) => option.count > 0),
+            )
+            .map(({ key, label, count }) => (
+              <button
+                key={key}
+                onClick={() => setAssetFilter(key)}
+                className={`rounded-full border px-2 py-0.5 text-[10px] transition-colors ${
+                  assetFilter === key
+                    ? 'border-indigo-500/40 bg-indigo-500/20 text-indigo-300'
+                    : 'border-transparent bg-slate-800/40 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {label} {count}
+              </button>
+            ))}
+        </div>
+        {regionOptions.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] text-slate-600">地区</span>
+            {[{ key: 'all', count: allItems.length }, ...regionOptions.map(([key, count]) => ({ key, count }))].map(({ key, count }) => (
+              <button
+                key={key}
+                onClick={() => setRegionFilter(key)}
+                className={`rounded px-1.5 py-0.5 text-[10px] ${regionFilter === key ? 'bg-slate-700/60 text-slate-200' : 'text-slate-500 hover:text-slate-300'}`}
+              >
+                {key === 'all' ? '全部' : key} {count}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      {/* 关键事件卡 */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-2 p-4 pb-2">
+      <div className="grid grid-cols-1 gap-2 p-4 pb-2 md:grid-cols-3">
         {top3.map((item) => {
           const key = `${item.event_id ?? item.rank}-card`;
-          const href = isHttpUrl(item.source_url) ? item.source_url : null;
           const body = (
             <>
               <div className="flex items-center justify-between gap-2">
                 <V3Badge variant={levelVariant(item.importance)} label={fmtImportance(item.importance)} />
-                <span className="text-[10px] text-slate-500">{topicLabel(item.topic)}</span>
+                <span className="text-[10px] text-slate-500">
+                  {topicLabel(item.topic)} · {itemRegions(item).join('/') || '地区--'}
+                </span>
               </div>
-              <p className="text-xs text-slate-200 line-clamp-2">{item.title_short || item.title}</p>
+              <p className="line-clamp-2 text-xs text-slate-200">{item.title_short || item.title}</p>
               <EntityBadges item={item} />
               <p className="text-[10px] text-slate-500">
-                {item.sentiment?.label ?? '未知'} {fmtScore(item.sentiment?.score)} ·{' '}
-                {item.source_count ?? 1} 源 · {relTime(item.published_at)}
+                <span className={sentimentClass(item.sentiment?.label)}>
+                  {item.sentiment?.label ?? '未知'} {item.sentiment?.score?.toFixed?.(2) ?? '--'}
+                </span>{' '}
+                · 置信 {fmtPct(item.sentiment?.confidence)} · {item.source_count ?? 1} 源 · <NewsTimestamp iso={itemTimestamp(item)} />
               </p>
+              {item.event29 && (
+                <p className="truncate text-[10px] text-slate-500">
+                  29 {event29Label(item.event29.event_type_29)} · 质量 {item.event29.quality?.toFixed?.(2) ?? '--'} ·{' '}
+                  {item.event29.needs_review ? '分类待复核，方向已抑制' : FILTER_REASON_LABELS[item.event29.filter_reason || ''] || '未评估'}
+                </p>
+              )}
             </>
           );
-          const cardCls = 'rounded-lg bg-slate-800/40 p-3 space-y-1';
-          if (href) {
-            return (
-              <a
-                key={key}
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="在新窗口打开来源"
-                className={`${cardCls} block hover:bg-slate-800/60 transition-colors`}
-                onClick={(e) => e.stopPropagation()}
-              >
-                {body}
-              </a>
-            );
-          }
           return (
-            <div key={key} className={cardCls}>
+            <div key={key} className="space-y-1 rounded-lg bg-slate-800/40 p-3">
               {body}
             </div>
           );
         })}
       </div>
 
-      {/* Top10 表格（桌面） */}
-      <div className="hidden md:block px-4 pb-2">
+      <div className="hidden px-4 pb-2 md:block">
         <table className="w-full text-xs">
           <thead>
-            <tr className="text-[10px] text-slate-500 border-b border-gray-700/30">
-              <th className="text-left font-normal py-1.5 w-8">#</th>
-              <th className="text-left font-normal py-1.5">标题</th>
-              <th className="text-left font-normal py-1.5 w-20">主题</th>
-              <th className="text-left font-normal py-1.5 w-24">情绪</th>
-              <th className="text-right font-normal py-1.5 w-16">影响度</th>
-              <th className="text-right font-normal py-1.5 w-20">时间</th>
-              <th className="text-right font-normal py-1.5 w-12">源数</th>
+            <tr className="border-b border-gray-700/30 text-[10px] text-slate-500">
+              <th className="w-8 py-1.5 text-left font-normal">#</th>
+              <th className="py-1.5 text-left font-normal">标题 / 实体 / 地区</th>
+              <th className="w-28 py-1.5 text-left font-normal">29 事件 / 准入</th>
+              <th className="w-28 py-1.5 text-left font-normal">情绪 / 置信</th>
+              <th className="w-16 py-1.5 text-right font-normal">影响度</th>
+              <th className="w-20 py-1.5 text-right font-normal">时间</th>
+              <th className="w-14 py-1.5 text-right font-normal">源/合并</th>
             </tr>
           </thead>
           <tbody>
-            {visible.map((item) => {
-              const key = `${item.event_id ?? item.rank}`;
+            {displayed.map((item) => {
+              const key = `${item.event_id ?? item.id ?? item.rank}`;
               const expanded = openId === key;
               return (
                 <Fragment key={key}>
-                  <tr
-                    className="border-b border-gray-800/40 hover:bg-slate-800/30 cursor-pointer"
-                    onClick={() => setOpenId(expanded ? null : key)}
-                  >
-                    <td className="py-1.5 text-slate-500">{item.rank}</td>
+                  <tr className="cursor-pointer border-b border-gray-800/40 hover:bg-slate-800/30" onClick={() => setOpenId(expanded ? null : key)}>
+                    <td className="py-1.5 text-slate-500">{item.rank ?? '--'}</td>
                     <td className="py-1.5 pr-2">
                       <TitleCell item={item} />
                       <EntityBadges item={item} />
                     </td>
-                    <td className="py-1.5 text-slate-500">{topicLabel(item.topic)}</td>
+                    <td className="py-1.5"><Event29Cell item={item} /></td>
                     <td className="py-1.5">
-                      <span
-                        className={
-                          item.sentiment?.label === '利好'
-                            ? 'text-emerald-400'
-                            : item.sentiment?.label === '利空'
-                              ? 'text-rose-400'
-                              : 'text-slate-400'
-                        }
-                      >
-                        {item.sentiment?.label ?? '未知'} {fmtScore(item.sentiment?.score)}
+                      <span className={sentimentClass(item.sentiment?.label)}>
+                        {item.sentiment?.label ?? '未知'} {typeof item.sentiment?.score === 'number' ? item.sentiment.score.toFixed(2) : '--'}
                       </span>
+                      <div className="text-[10px] text-slate-600">置信 {fmtPct(item.sentiment?.confidence)}</div>
                     </td>
-                    <td className="py-1.5 text-right">
-                      <V3Badge variant={levelVariant(item.importance)} label={fmtImportance(item.importance)} />
-                    </td>
-                    <td className="py-1.5 text-right text-slate-500" title={absTime(item.published_at)}>
-                      {relTime(item.published_at)}
-                    </td>
-                    <td className="py-1.5 text-right text-slate-500">{item.source_count ?? 1}</td>
+                    <td className="py-1.5 text-right"><V3Badge variant={levelVariant(item.importance)} label={fmtImportance(item.importance)} /></td>
+                    <td className="py-1.5 text-right text-slate-500"><NewsTimestamp iso={itemTimestamp(item)} /></td>
+                    <td className="py-1.5 text-right text-slate-500">{item.source_count ?? 1}/{item.dup_count ?? 0}</td>
                   </tr>
                   {expanded && (
-                    <tr key={`${key}-parts`} className="bg-slate-800/20">
+                    <tr className="bg-slate-800/20">
                       <td />
-                      <td colSpan={6} className="py-1.5">
-                        <PartsRow parts={item.parts} />
-                      </td>
+                      <td colSpan={6} className="py-2 pr-2"><NewsEventDetails item={item} /></td>
                     </tr>
                   )}
                 </Fragment>
@@ -474,56 +342,49 @@ export function HotNewsPanel() {
         </table>
       </div>
 
-      {/* 移动端卡片列表 */}
-      <div className="md:hidden px-4 pb-2 space-y-1.5">
-        {visible.map((item) => (
-          <div key={`${item.event_id ?? item.rank}-m`} className="rounded-lg bg-slate-800/30 p-2.5 space-y-1">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] text-slate-500">
-                #{item.rank} · {topicLabel(item.topic)}
-              </span>
-              <V3Badge variant={levelVariant(item.importance)} label={fmtImportance(item.importance)} />
+      <div className="space-y-1.5 px-4 pb-2 md:hidden">
+        {displayed.map((item) => {
+          const key = `${item.event_id ?? item.id ?? item.rank}-m`;
+          const expanded = openId === key;
+          return (
+            <div key={key} className="space-y-1 rounded-lg bg-slate-800/30 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] text-slate-500">#{item.rank ?? '--'} · {topicLabel(item.topic)}</span>
+                <V3Badge variant={levelVariant(item.importance)} label={fmtImportance(item.importance)} />
+              </div>
+              <div className="text-xs"><TitleCell item={item} /><EntityBadges item={item} /></div>
+              <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500">
+                <span className={sentimentClass(item.sentiment?.label)}>
+                  {item.sentiment?.label ?? '未知'} · 置信 {fmtPct(item.sentiment?.confidence)} · <NewsTimestamp iso={itemTimestamp(item)} />
+                </span>
+                <button onClick={() => setOpenId(expanded ? null : key)} className="text-indigo-400">{expanded ? '收起' : '详情'}</button>
+              </div>
+              <Event29Cell item={item} />
+              {expanded && <NewsEventDetails item={item} />}
             </div>
-            <div className="text-xs">
-              <TitleCell item={item} />
-              <EntityBadges item={item} />
-            </div>
-            <p className="text-[10px] text-slate-500">
-              <span
-                className={
-                  item.sentiment?.label === '利好'
-                    ? 'text-emerald-400'
-                    : item.sentiment?.label === '利空'
-                      ? 'text-rose-400'
-                      : 'text-slate-400'
-                }
-              >
-                {item.sentiment?.label ?? '未知'} {fmtScore(item.sentiment?.score)}
-              </span>{' '}
-              · {item.source_count ?? 1} 源 · {relTime(item.published_at)}
-            </p>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
-      {/* 主题簇 chips */}
+      {visible.length > 10 && (
+        <div className="px-4 pb-2 text-center">
+          <button onClick={() => setShowAll((value) => !value)} className="rounded-lg bg-slate-800/70 px-4 py-1 text-[10px] text-slate-300 hover:bg-slate-700">
+            {showAll ? '收起至前10条' : `显示全部 ${visible.length} 条热点`}
+          </button>
+        </div>
+      )}
+
       {clusters.length > 0 && (
-        <div className="px-4 py-2 border-t border-gray-700/20 flex flex-wrap gap-1.5">
-          {clusters.map((c) => (
-            <V3Badge key={c.topic} variant="default" label={`${c.label || topicLabel(c.topic)} ${c.count}`} />
+        <div className="flex flex-wrap gap-1.5 border-t border-gray-700/20 px-4 py-2">
+          {clusters.map((cluster) => (
+            <V3Badge key={cluster.topic} variant="default" label={`${cluster.label || topicLabel(cluster.topic)} ${cluster.count}`} />
           ))}
         </div>
       )}
 
-      <div className="px-4 py-2 border-t border-gray-700/20 flex items-center justify-between gap-2">
-        <span className="text-[10px] text-slate-600">
-          数据源：39 语义蒸馏 · FinBERT(中文) · 启发式影响力评分（非预测）
-        </span>
-        <button
-          onClick={() => void refetch()}
-          disabled={isFetching}
-          className="px-3 py-1 rounded-lg text-[10px] bg-slate-800 text-slate-400 hover:bg-slate-700 disabled:opacity-50"
-        >
+      <div className="flex items-center justify-between gap-2 border-t border-gray-700/20 px-4 py-2">
+        <span className="text-[10px] text-slate-600">39 语义蒸馏 · 标签/情绪/影响力为描述性数据；29 矩阵为先验，非收益预测</span>
+        <button onClick={() => void refetch()} disabled={isFetching} className="rounded-lg bg-slate-800 px-3 py-1 text-[10px] text-slate-400 hover:bg-slate-700 disabled:opacity-50">
           {isFetching ? '刷新中…' : '刷新'}
         </button>
       </div>

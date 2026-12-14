@@ -49,6 +49,54 @@ def test_schema_and_coverage_cover_every_day():
     assert payload["stats"]["total"] == 1
 
 
+def test_truncated_payload_keeps_legacy_topic_dist_and_adds_retained_distributions(monkeypatch):
+    mod = _load_module()
+    monkeypatch.setattr(mod, "MAX_ITEMS", 1)
+    rows = [
+        _row("美联储维持利率不变", "2026-11-15T02:00:00Z", topic="rates_policy"),
+        _row("比特币ETF单日流入创新高", "2026-11-15T03:00:00Z", topic="crypto_reg"),
+    ]
+    payload = mod.build_news_digest(rows, now=NOW, window_days=7)
+    assert payload["stats"]["truncated"] is True
+    assert len(payload["items"]) == 1
+    assert sum(payload["coverage"].values()) == 1
+    retained_topics = {
+        topic
+        for item in payload["items"]
+        for topic in (item.get("topics") or [item.get("topic")])
+        if topic
+    }
+    # topic_dist 是 L1 未分类比例的全窗口输入，不能随展示截断改变语义。
+    assert set(payload["topic_dist"]) == {"rates_policy", "crypto_reg"}
+    assert set(payload["retained_topic_dist"]) == retained_topics
+    assert sum(payload["retained_coverage"].values()) == 1
+    assert payload["retained_dist_basis"] == "retained_items"
+
+
+def test_byte_budget_truncation_does_not_overwrite_legacy_coverage():
+    mod = _load_module()
+
+    def keep_first_item(payload):
+        payload["items"] = payload["items"][:1]
+        payload["stats"]["items"] = 1
+        payload["stats"]["truncated"] = True
+        return payload
+
+    rows = [
+        _row("美联储维持利率不变", "2026-11-15T02:00:00Z", topic="rates_policy"),
+        _row("比特币ETF单日流入创新高", "2026-11-15T03:00:00Z", topic="crypto_reg"),
+    ]
+    original_enforce = mod._enforce_size
+    mod._enforce_size = keep_first_item
+    try:
+        payload = mod.build_news_digest(rows, now=NOW, window_days=7)
+    finally:
+        mod._enforce_size = original_enforce
+    assert len(payload["items"]) == 1
+    assert sum(payload["coverage"].values()) == 2
+    assert sum(payload["retained_coverage"].values()) == 1
+
+
 def test_dedup_keeps_earliest_and_counts_dup_and_sources():
     mod = _load_module()
     rows = [

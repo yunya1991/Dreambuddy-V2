@@ -30,6 +30,46 @@ async function runAggregator(only?: string): Promise<any> {
   return JSON.parse(stdout.trim());
 }
 
+const NEWS_PARAMS = [
+  'window', 'limit', 'offset', 'topic', 'q', 'min_importance', 'sentiment',
+  'asset_class', 'event_class', 'symbol', 'region', 'lang',
+] as const;
+
+function parseLastJson(stdout: string): unknown {
+  const text = stdout.trim();
+  try {
+    return JSON.parse(text);
+  } catch {
+    for (let i = text.lastIndexOf('{'); i >= 0; i = text.lastIndexOf('{', i - 1)) {
+      try {
+        return JSON.parse(text.slice(i));
+      } catch {
+        // 忽略 Python 警告行，继续寻找最后的 JSON 对象
+      }
+    }
+  }
+  return null;
+}
+
+async function runNewsItems(search: URLSearchParams): Promise<Record<string, unknown>> {
+  const scriptPath = path.join(process.cwd(), 'scripts', 'news_items.py');
+  const args = [scriptPath];
+  for (const key of NEWS_PARAMS) {
+    const value = search.get(key)?.trim();
+    if (!value) continue;
+    args.push('--' + key.replace(/_/g, '-'), value.slice(0, key === 'q' ? 120 : 80));
+  }
+  if (search.get('enrich29') !== '0') args.push('--enrich-29');
+  const { stdout } = await execFileAsync('python3', args, {
+    maxBuffer: 20 * 1024 * 1024,
+    timeout: 35000,
+    killSignal: 'SIGKILL',
+  });
+  const payload = parseLastJson(stdout);
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('E_NEWS_ITEMS_SCHEMA');
+  return payload as Record<string, unknown>;
+}
+
 // 进程内缓存 + 并发去重（同 key 冷启动只 spawn 一次 python）。
 // 云端聚合成本高且数据为日级更新，TTL 从 60s 放宽到 5min，避免多实例反复冷启动。
 const AGG_CACHE_TTL_MS = 300_000;
@@ -87,6 +127,21 @@ async function handleFundamental(
       result = predictionMarketError(error);
     }
     return NextResponse.json(result, { status: predictionMarketHttpStatus(result) });
+  }
+
+  // News 历史明细：dashboard 只读通道；外部技能仍走 /api/news/items 的本地令牌门禁。
+  if (segments.length === 2 && segments[0] === 'news' && segments[1] === 'items') {
+    try {
+      const payload = await runNewsItems(searchParams);
+      return NextResponse.json(payload, {
+        headers: { 'Cache-Control': 'private, max-age=15' },
+      });
+    } catch (err: unknown) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : 'E_NEWS_ITEMS', items: [], matched: 0 },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
   }
 
   // 29 历史周期推演：只读快照；空态/缺文件也返回 200 + availability=none。

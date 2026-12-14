@@ -368,6 +368,26 @@ def cmd_config(args) -> None:
     print(f"  非宏观事件类型: {s.NON_MACRO_EVENT_TYPES}")
 
 
+def cmd_news_insights(args) -> None:
+    """前端 News 只读画像：stdin 接收 items，stdout 输出标注；不写任何状态。"""
+    from event_driven.news_insights import build_insights
+
+    try:
+        payload = json.loads(sys.stdin.read() or "{}")
+    except json.JSONDecodeError as exc:
+        print(json.dumps({"error": f"invalid_json: {exc}"}, ensure_ascii=False))
+        raise SystemExit(2) from exc
+    items = payload.get("items") if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        print(json.dumps({"error": "items must be a list"}, ensure_ascii=False))
+        raise SystemExit(2)
+    result = build_insights(
+        [item for item in items if isinstance(item, dict)],
+        include_track=bool(args.include_track or payload.get("include_track")),
+    )
+    print(json.dumps(result, ensure_ascii=False))
+
+
 def cmd_test(args) -> None:
     """运行事件驱动策略测试套件。"""
     import subprocess
@@ -404,6 +424,10 @@ def main() -> None:
     p_gate.add_argument("--interval", type=int, default=60, help="循环间隔秒（默认 60）")
     p_gate.add_argument("--hot-news", default=None, help="覆盖 hot_news.json 路径")
     p_gate.set_defaults(func=cmd_gate)
+
+    p_news = sub.add_parser("news-insights", help="逐新闻29只读画像（stdin JSON → stdout JSON）")
+    p_news.add_argument("--include-track", action="store_true", help="同时返回按门禁同口径聚合")
+    p_news.set_defaults(func=cmd_news_insights)
 
     p_config = sub.add_parser("config", help="查看策略配置")
     p_config.set_defaults(func=cmd_config)

@@ -237,10 +237,24 @@ def build_news_digest(rows, now=None, window_days=DEFAULT_WINDOW_DAYS):
     }
     payload["coverage"] = _coverage(items, now, window_days)
     payload = _enforce_size(payload)
-    # 截断后重算分布，保证 tag_dist 与 items 一致
+    # 兼容旧契约：coverage/topic_dist 保持截断前全窗口去重口径，供采集体检与 L1
+    # 未分类比例使用；News 展示最终高影响保留样本时读取 retained_* 字段。
     payload["tag_dist"] = _tag_dist(payload["items"])
     payload["coverage_tags"] = _coverage_tags(payload["items"])
+    payload["retained_coverage"] = _coverage(payload["items"], now, window_days)
+    payload["retained_topic_dist"] = _topic_dist(payload["items"])
+    payload["retained_dist_basis"] = "retained_items"
     return payload
+
+
+def _topic_dist(items):
+    dist = Counter()
+    for item in items:
+        topics = item.get("topics") or ([item.get("topic")] if item.get("topic") else [])
+        for topic in topics:
+            if topic:
+                dist[topic] += 1
+    return dict(dist.most_common())
 
 
 def _tag_dist(items):

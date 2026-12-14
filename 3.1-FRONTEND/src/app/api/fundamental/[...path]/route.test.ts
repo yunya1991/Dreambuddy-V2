@@ -1,4 +1,5 @@
 const mockQuery = jest.fn();
+const mockExecFile = jest.fn();
 
 jest.mock('next/server', () => ({
   NextResponse: {
@@ -14,6 +15,11 @@ jest.mock('@/lib/prediction-market', () => {
   return { ...actual, queryPredictionMarket: mockQuery };
 });
 
+jest.mock('child_process', () => ({
+  ...jest.requireActual('child_process'),
+  execFile: mockExecFile,
+}));
+
 import { GET } from './route';
 
 type MockResponse = { status: number; body: Record<string, unknown> };
@@ -27,6 +33,50 @@ function request(path: string[], query = '') {
 function params(path: string[]) {
   return { params: Promise.resolve({ path }) };
 }
+
+describe('/api/fundamental/news/items', () => {
+  beforeEach(() => {
+    mockExecFile.mockReset();
+  });
+
+  it('passes whitelisted filters as CLI arguments and returns the parsed payload', async () => {
+    const payload = { items: [], matched: 0, facets: {}, event29: { available: true } };
+    mockExecFile.mockImplementation((_cmd, _args, _opts, callback) => {
+      callback(null, { stdout: JSON.stringify(payload), stderr: '' });
+    });
+    const res = (await GET(
+      request(['news', 'items'], 'window=30d&region=US&q=Fed%20%E7%BE%8E%E8%81%94%E5%82%A8&limit=20&offset=40&enrich29=1'),
+      params(['news', 'items']),
+    )) as unknown as MockResponse;
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(payload);
+    const args: string[] = mockExecFile.mock.calls[0][1];
+    expect(args).toContain('--window');
+    expect(args).toContain('30d');
+    expect(args).toContain('--region');
+    expect(args).toContain('US');
+    expect(args).toContain('--q');
+    expect(args).toContain('Fed 美联储');
+    expect(args).toContain('--offset');
+    expect(args).toContain('40');
+    expect(args).toContain('--enrich-29');
+    expect(args.some((arg) => arg.includes(';' ) || arg.includes('--shell'))).toBe(false);
+  });
+
+  it('returns 503 with an empty list when the read-only query fails', async () => {
+    mockExecFile.mockImplementation((_cmd, _args, _opts, callback) => {
+      callback(new Error('boom'), { stdout: '', stderr: 'boom' });
+    });
+    const res = (await GET(
+      request(['news', 'items']),
+      params(['news', 'items']),
+    )) as unknown as MockResponse;
+    expect(res.status).toBe(503);
+    expect(res.body.items).toEqual([]);
+    expect(res.body.matched).toBe(0);
+  });
+});
 
 describe('/api/fundamental/prediction-market', () => {
   beforeEach(() => mockQuery.mockReset());

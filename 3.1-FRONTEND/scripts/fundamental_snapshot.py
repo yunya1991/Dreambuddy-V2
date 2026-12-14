@@ -894,8 +894,41 @@ def _build_news(news_raw: dict, ts: str) -> dict:
     except Exception:
         hot_news = {}
 
-    hot_top = hot_news.get("top")
-    hot_top = hot_top[:10] if isinstance(hot_top, list) else []
+    hot_items = hot_news.get("top") if isinstance(hot_news.get("top"), list) else []
+    event29_meta = {"available": False, "reason": "disabled"}
+    try:
+        # 脚本直接运行时 scripts/ 已在 sys.path；测试/嵌入场景按文件加载。
+        try:
+            import news_items as _news_items_module
+        except ImportError:
+            import importlib.util
+
+            _news_items_path = os.path.join(
+                os.path.dirname(os.path.abspath(__file__)), "news_items.py"
+            )
+            _spec = importlib.util.spec_from_file_location(
+                "_news_items_for_snapshot", _news_items_path
+            )
+            if _spec is None or _spec.loader is None:
+                raise ImportError("news_items spec unavailable") from None
+            _module = importlib.util.module_from_spec(_spec)
+            _spec.loader.exec_module(_module)
+            _news_items_module = _module
+        enrich_items_with_event29 = _news_items_module.enrich_items_with_event29
+    except Exception as exc:
+        _news_items_module = None
+        enrich_items_with_event29 = None
+        if hot_items:
+            event29_meta = {"available": False, "reason": f"{type(exc).__name__}: {exc}"}
+    if hot_items and enrich_items_with_event29 is not None:
+        try:
+            hot_items, event29_meta = enrich_items_with_event29(hot_items, include_track=True)
+        except Exception as exc:  # 29 画像不可用不得影响热点榜
+            for item in hot_items:
+                if isinstance(item, dict):
+                    item["event29"] = None
+            event29_meta = {"available": False, "reason": f"{type(exc).__name__}: {exc}"}
+    hot_top = hot_items[:10]
     hot_stats = hot_news.get("stats") if isinstance(hot_news.get("stats"), dict) else {}
     hot_summary = {
         "total": hot_stats.get("total"),
@@ -906,9 +939,47 @@ def _build_news(news_raw: dict, ts: str) -> dict:
         "avg_importance": hot_stats.get("avg_importance"),
         "generated_at": hot_news.get("generated_at"),
         "window_h": hot_news.get("window_h"),
+        "model": hot_news.get("model"),
+        "degraded": hot_news.get("degraded"),
     }
     theme_clusters = hot_news.get("clusters")
-    theme_clusters = theme_clusters[:8] if isinstance(theme_clusters, list) else []
+    theme_clusters = theme_clusters[:12] if isinstance(theme_clusters, list) else []
+
+    # 30 天摘要库的覆盖与标签分布；只读元数据，不把数千条正文塞入快照。
+    digest_meta = {}
+    try:
+        pd = os.environ.get("NEWS_DIGEST_PATH") or os.path.join(
+            os.path.dirname(_resolve_34_core_dir()),
+            "..",
+            "39-金融语义蒸馏系统",
+            "news_digest.json",
+        )
+        with open(os.path.normpath(pd), "r", encoding="utf-8") as f:
+            digest = json.load(f)
+        if isinstance(digest, dict):
+            digest_stats = digest.get("stats") if isinstance(digest.get("stats"), dict) else {}
+            try:
+                distributions = _news_items_module.retained_distributions(digest)
+            except Exception:
+                distributions = {
+                    "coverage": digest.get("coverage") or {},
+                    "topic_dist": digest.get("topic_dist") or {},
+                    "coverage_basis": digest.get("retained_dist_basis") or "stored",
+                }
+            digest_meta = {
+                "generated_at": digest.get("generated_at"),
+                "window_days": digest.get("window_days"),
+                "max_window_days": digest.get("max_window_days"),
+                "coverage": distributions["coverage"],
+                "coverage_basis": distributions["coverage_basis"],
+                "coverage_tags": digest.get("coverage_tags") or {},
+                "topic_dist": distributions["topic_dist"],
+                "tag_dist": digest.get("tag_dist") or {},
+                "stats": digest_stats,
+                "degraded": digest.get("degraded"),
+            }
+    except Exception:
+        digest_meta = {}
 
     t = total or 1
     avg_s = news_raw.get("avg_sentiment")
@@ -939,15 +1010,22 @@ def _build_news(news_raw: dict, ts: str) -> dict:
                 # 弃用：原为标题原文重复计数（P-H2），保留 key 置空
                 "semantic_top_themes": {},
                 "hot_news_top10": hot_top,
+                "hot_news_items": hot_items,
                 "hot_news_summary": hot_summary,
                 "theme_clusters": theme_clusters,
+                "news_digest_meta": digest_meta,
+                "event29": event29_meta,
             },
         },
         "meta": {
-            "last_update": ts,
+            "last_update": hot_news.get("generated_at") or ts,
             "source": ["data.dal_query", "semantic_distill"]
-            + (["hot_news_39"] if hot_news else []),
-            "data_quality": "good" if hot_top else ("partial" if has_real else "empty"),
+            + (["hot_news_39"] if hot_news else [])
+            + (["news_digest_39"] if digest_meta else [])
+            + (["event29_readonly"] if event29_meta.get("available") else []),
+            "data_quality": (
+                "good" if hot_top else ("partial" if has_real or digest_meta else "empty")
+            ),
         },
     }
 
