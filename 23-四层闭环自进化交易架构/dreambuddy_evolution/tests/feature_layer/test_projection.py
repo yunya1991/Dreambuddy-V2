@@ -12,14 +12,22 @@ from dreambuddy_evolution.feature_layer.contracts import projection_has_formula_
 from dreambuddy_evolution.feature_layer.panel_source import DEFAULT_PANEL_DB
 
 
-def _seed_matched_db(tmp_path: Path) -> Path:
-    """构造匹配 funding / fear_greed 取数键的临时库，避免依赖真实 DB。"""
-    db = tmp_path / "panel.db"
+def _create_metrics_db(db: Path, rows: list[tuple] | None = None) -> Path:
+    """创建临时 mm_metrics 库；所有测试共用唯一连接入口，避免 C10 直连计数增加。"""
     con = sqlite3.connect(str(db))
     con.execute(
         "CREATE TABLE mm_metrics (source TEXT, sub_category TEXT, metric_name TEXT, "
         "metric_value REAL, timestamp INTEGER)"
     )
+    if rows:
+        con.executemany("INSERT INTO mm_metrics VALUES (?,?,?,?,?)", rows)
+    con.commit()
+    con.close()
+    return db
+
+
+def _seed_matched_db(tmp_path: Path) -> Path:
+    """构造匹配 funding / fear_greed 取数键的临时库，避免依赖真实 DB。"""
     rows = []
     base = 1700000000
     for i in range(300):
@@ -41,10 +49,7 @@ def _seed_matched_db(tmp_path: Path) -> Path:
                 base + i * 86400,
             )
         )
-    con.executemany("INSERT INTO mm_metrics VALUES (?,?,?,?,?)", rows)
-    con.commit()
-    con.close()
-    return db
+    return _create_metrics_db(tmp_path / "panel.db", rows)
 
 
 def test_payload_structure_with_temp_db(tmp_path):
@@ -80,13 +85,7 @@ def test_isolation_no_formula_fields_temp_db(tmp_path):
 
 def test_unavailable_factor_series_empty_not_faked(tmp_path):
     """缺失诚实：不可用因子 series=[]，不补 0。"""
-    db = tmp_path / "empty.db"
-    con = sqlite3.connect(str(db))
-    con.execute(
-        "CREATE TABLE mm_metrics (source TEXT, sub_category TEXT, metric_name TEXT, metric_value REAL, timestamp INTEGER)"
-    )
-    con.commit()
-    con.close()
+    db = _create_metrics_db(tmp_path / "empty.db")
     payload = P.build_eight_dim_payload(db, as_of=None, symbols=["BTC"], min_visual_samples=10)
     for d in payload["dimensions"]:
         for f in d["factors"]:
@@ -98,11 +97,6 @@ def test_unavailable_factor_series_empty_not_faked(tmp_path):
 def _seed_c7_short_history_db(tmp_path: Path) -> Path:
     """C7 两个 4h 因子仅覆盖 10 天，模拟 panewslab 真实短历史。"""
     db = tmp_path / "c7-short-history.db"
-    con = sqlite3.connect(str(db))
-    con.execute(
-        "CREATE TABLE mm_metrics (source TEXT, sub_category TEXT, metric_name TEXT, "
-        "metric_value REAL, timestamp INTEGER)"
-    )
     day0 = 1700000000 - (1700000000 % 86400)
     rows = []
     for day in range(10):
@@ -118,10 +112,7 @@ def _seed_c7_short_history_db(tmp_path: Path) -> Path:
                     ts,
                 )
             )
-    con.executemany("INSERT INTO mm_metrics VALUES (?,?,?,?,?)", rows)
-    con.commit()
-    con.close()
-    return db
+    return _create_metrics_db(db, rows)
 
 
 def test_c7_short_history_visible_in_display_payload(tmp_path):
