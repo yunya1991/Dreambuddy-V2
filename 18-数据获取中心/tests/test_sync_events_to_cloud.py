@@ -29,15 +29,16 @@ def isolated_sync(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(sync, "BODIES_PATH", bodies)
     monkeypatch.setattr(sync, "collect", lambda: None)
     monkeypatch.setattr(sync, "push", lambda local, remote: None)
+    monkeypatch.setattr(sync.time, "sleep", lambda _seconds: None)
     monkeypatch.setenv("EVENTS_SYNC_CLEANUP", "1")
     return sync
 
 
-def _fake_run(remote_out: str, remote_err: str, calls: list[list[str]]):
+def _fake_run(remote_out: str, remote_err: str, calls: list[list[str]], remote_rc: int = 0):
     def run(cmd, **kwargs):
         calls.append(list(cmd))
         if cmd[0] == "ssh":
-            return subprocess.CompletedProcess(cmd, 0, stdout=remote_out, stderr=remote_err)
+            return subprocess.CompletedProcess(cmd, remote_rc, stdout=remote_out, stderr=remote_err)
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     return run
@@ -65,6 +66,18 @@ def test_valid_zero_new_merge_runs_cleanup(isolated_sync, monkeypatch):
     calls: list[list[str]] = []
     out = "MERGED_EVENTS=0 SKIPPED=10 BODIES_ADDED=0 BODIES_SKIPPED=10\nGEN_SKIPPED_NO_NEW\n"
     monkeypatch.setattr(sync.subprocess, "run", _fake_run(out, "", calls))
+
+    rc = sync.main()
+
+    assert rc == 0
+    assert any(any("cleanup_news_local.py" in str(part) for part in cmd) for cmd in calls)
+
+
+def test_cleanup_temp_file_error_after_merge_is_not_fatal(isolated_sync, monkeypatch):
+    calls: list[list[str]] = []
+    out = "MERGED_EVENTS=0 SKIPPED=10 BODIES_ADDED=0 BODIES_SKIPPED=10\nGEN_SKIPPED_NO_NEW\n"
+    err = "rm: cannot remove '/tmp/events_sync.jsonl': Operation not permitted\n"
+    monkeypatch.setattr(sync.subprocess, "run", _fake_run(out, err, calls, remote_rc=1))
 
     rc = sync.main()
 

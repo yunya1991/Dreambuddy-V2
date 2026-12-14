@@ -57,7 +57,7 @@ PY
 )
 printf '%s\\n' "$merge_out"
 added=$(printf '%s\\n' "$merge_out" | sed -n 's/.*MERGED_EVENTS=\\([0-9]*\\).*/\\1/p')
-rm -f /tmp/events_sync.jsonl /tmp/bodies_sync.jsonl
+rm -f /tmp/events_sync.jsonl /tmp/bodies_sync.jsonl 2>/dev/null || true
 if [ "${{added:-0}}" -gt 0 ]; then
   if pgrep -f 'gen_semantic_events.py --source events' >/dev/null; then
     echo 'GEN_ALREADY_RUNNING'
@@ -151,11 +151,21 @@ def main() -> int:
         log(f"remote: {line}")
     err = (proc.stderr or "").strip().splitlines()[-8:]
     match = re.search(r"^MERGED_EVENTS=(\d+)\s+SKIPPED=(\d+)", out, re.MULTILINE)
-    if proc.returncode != 0 or not match:
+    if not match:
         log(f"云端合并失败 rc={proc.returncode}，未确认 MERGED_EVENTS；保留本地数据，跳过清理")
         if err:
             log("remote stderr: " + " | ".join(err))
         return 1
+    temp_cleanup_only = bool(err) and all(
+        re.match(r"^rm: cannot remove '/tmp/(events|bodies)_sync\.jsonl':", line) for line in err
+    )
+    if proc.returncode != 0 and not temp_cleanup_only:
+        log(f"云端合并后状态异常 rc={proc.returncode}；保留本地数据，跳过清理")
+        if err:
+            log("remote stderr: " + " | ".join(err))
+        return 1
+    if proc.returncode != 0:
+        log("远端临时文件清理告警（不影响已确认的合并）: " + " | ".join(err))
     if int(match.group(1)) == 0:
         log("无新增事件")
 
