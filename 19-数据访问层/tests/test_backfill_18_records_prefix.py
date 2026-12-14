@@ -205,8 +205,9 @@ def test_iter_metric_rows_skips_point_series_that_collides_with_direct_metric(mo
     ts_json = json.dumps(
         [
             {
+                # 旧 PANews 趋势点没有 backfill 标记，使用正常 source。
                 "name": "btc_price",
-                "series": [{"ts": 1765497600, "v": 91000.0, "backfill": True}],
+                "series": [{"ts": 1765497600, "v": 91000.0}],
             },
             {
                 "name": "profit_supply_pct",
@@ -229,6 +230,50 @@ def test_iter_metric_rows_skips_point_series_that_collides_with_direct_metric(mo
     assert ("panewslab", "overview_market", "btc_price", 90000.0, 1797206400) in rows
     assert not any(row[2] == "btc_price" and row[3] == 91000.0 for row in rows)
     assert any(row[2] == "profit_supply_pct" for row in rows)
+
+
+@pytest.mark.parametrize("series_only", [False, True])
+def test_panewslab_normal_point_never_shares_direct_metric_namespace(monkeypatch, series_only):
+    ts_json = json.dumps(
+        [
+            {
+                "name": "btc_etf_daily_flow_usd",
+                "series": [
+                    {"ts": 1796860800, "v": -40_800_000.0, "backfill": True},
+                    {"ts": 1796947200, "v": -197_200_000.0, "backfill": False},
+                ],
+            }
+        ]
+    )
+    row = (
+        "panewslab",
+        "etf_institutional",
+        "2026-12-14T07:00:00+00:00",
+        json.dumps({"btc_etf_daily_flow_usd": -197_200_000.0}),
+        ts_json,
+    )
+    conn = _FakeConnection([row])
+    monkeypatch.setattr(backfill, "_pg_conn", lambda: conn)
+
+    rows = list(
+        backfill._iter_metric_rows(
+            "unused",
+            sources={"panewslab"},
+            metric_names={"btc_etf_daily_flow_usd"},
+            series_only=series_only,
+        )
+    )
+
+    assert (
+        "panewslab_backfill",
+        "etf_institutional",
+        "btc_etf_daily_flow_usd",
+        -40_800_000.0,
+        1796860800,
+    ) in rows
+    assert not any(row[0] == "panewslab" and row[4] == 1796947200 for row in rows)
+    direct = [row for row in rows if row[0] == "panewslab" and row[4] == 1797231600]
+    assert len(direct) == (0 if series_only else 1)
 
 
 def test_iter_metric_rows_series_only_skips_direct_metrics(monkeypatch):

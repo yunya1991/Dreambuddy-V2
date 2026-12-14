@@ -249,8 +249,9 @@ def _iter_metric_rows(
         found_numeric = False
         direct_metric_names: set[str] = set()
 
-        # 1. 优先从 metrics 提取（series_only 用于只回填历史点序列）
-        if metrics_json and not series_only:
+        # 1. 优先从 metrics 提取；series_only 只跳过 direct 写入，
+        #    但仍需记录 direct 名称，避免最新序列点混入同一命名空间。
+        if metrics_json:
             try:
                 metrics = json.loads(metrics_json)
             except (json.JSONDecodeError, TypeError):
@@ -263,6 +264,8 @@ def _iter_metric_rows(
                         found_numeric = True
                         out_name = _metric_name(sub_category, metrics, metric_name)
                         direct_metric_names.add(out_name)
+                        if series_only:
+                            continue
                         if metric_names and out_name not in metric_names:
                             continue
                         yield (
@@ -278,11 +281,13 @@ def _iter_metric_rows(
             for row in _expand_point_timeseries(source, sub_category, ts_json):
                 if (
                     source == "panewslab"
+                    and row[0] == source
                     and row[2] in direct_metric_names
                     and row[1] == sub_category
                 ):
-                    # PANews 旧图表常用与 metrics 相同的 name（如 btc_price），
-                    # 但 ts 是历史点；不得在同一主键空间覆盖采集时点值。
+                    # PANews 同名 direct metric 以记录采集时间为周期；
+                    # 正常源序列点（含旧无 backfill 标记趋势）不得进入该命名空间。
+                    # 显式 _backfill 的历史点与 direct 分属不同 source，可以保留。
                     # CoinMetrics/Kote 的最新 metrics 与日频序列有意共存，不受此限制。
                     continue
                 if metric_names and row[2] not in metric_names:
