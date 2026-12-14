@@ -470,6 +470,29 @@ def test_fred_raw_latest_date_recovers_observation_for_multi_point_payload(monke
     assert rows == [("fred", "CPIAUCSL", "value", 337.196, expected_period)]
 
 
+def test_load_fred_observation_periods_uses_raw_latest_for_multi_point_payload(monkeypatch):
+    collected_at = "2026-12-14T10:00:00+00:00"
+    row = _fred_record(
+        {"asset": "", "value": 337.196},
+        collected_at=collected_at,
+        timeseries=[
+            {"date": "2026-10-01", "value": 337.476},
+            {"date": "2026-11-01", "value": 337.196},
+        ],
+        raw={"latest": {"date": "2026-11-01", "value": 337.196}},
+    )
+    conn = _FakeConnection([row[1:]])
+    monkeypatch.setattr(backfill, "_pg_conn", lambda: conn)
+
+    mapping = backfill._load_fred_observation_periods({"CPIAUCSL"})
+
+    collected = backfill._to_unix_sec(collected_at)
+    expected_period = backfill._to_unix_sec("2026-11-01T00:00:00+00:00")
+    assert mapping == {("CPIAUCSL", collected): expected_period}
+    assert "timeseries, raw" in conn._cursor.sql
+    assert conn.closed is True
+
+
 def test_fred_record_without_valid_observation_date_keeps_legacy_timestamp(monkeypatch):
     collected_at = "2026-12-14T10:00:00+00:00"
     for metrics in ({"value": 337.196}, {"value": 337.196, "date": "not-a-date"}):

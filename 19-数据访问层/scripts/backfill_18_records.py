@@ -698,11 +698,11 @@ def _load_fred_observation_periods(series: set[str]) -> dict[tuple[str, int], in
     try:
         cur = conn.cursor()
         cur.execute(
-            "SELECT sub_category, timestamp, metrics, timeseries FROM records"
+            "SELECT sub_category, timestamp, metrics, timeseries, raw FROM records"
             " WHERE source='fred' AND sub_category = ANY(%s)",
             (sorted(series),),
         )
-        for sub_category, ts_text, metrics_json, timeseries_json in cur:
+        for sub_category, ts_text, metrics_json, timeseries_json, raw_json in cur:
             collected = _to_unix_sec(ts_text)
             if collected is None:
                 continue
@@ -712,7 +712,7 @@ def _load_fred_observation_periods(series: set[str]) -> dict[tuple[str, int], in
                 metrics = {}
             if not isinstance(metrics, dict):
                 metrics = {}
-            period = _fred_observation_unix(metrics, timeseries_json)
+            period = _fred_observation_unix(metrics, timeseries_json, raw_json)
             if period is None:
                 continue
             key = (sub_category, collected)
