@@ -29,6 +29,9 @@ def test_monthly_cooling_keeps_persistent_long_direction_with_latest_release():
     assert result["observation_ts"] == _month(11)
     assert result["release_ts"] == _month(12) + 10 * 86400
     assert result["release_age_days"] == 4
+    assert result["latest_value"] == 337.196
+    assert result["previous_value"] == 337.476
+    assert round(result["value_change"], 6) == -0.28
     assert result["basis"] == "latest_observation_change"
     assert result["calibrated"] is False
 

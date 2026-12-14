@@ -962,6 +962,69 @@ function trajectoryBadge(trajectory: string | undefined, mult: number | null): s
   return `${t} ×${m}`;
 }
 
+function fmtObservationValue(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  return value.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+function CurrentObservationPanel({ factor }: { factor: EightDimFactor }) {
+  const a = factor.current_assessment;
+  if (!a) return null;
+  const isProbability = a.basis === 'current_policy_probability';
+  const rawLatest = a.latest_value ?? (isProbability ? a.strength : null);
+  const latest = isProbability
+    ? typeof rawLatest === 'number' && Number.isFinite(rawLatest)
+      ? `${(rawLatest * 100).toFixed(1)}%`
+      : '—'
+    : fmtObservationValue(rawLatest);
+  const event = a.release_ts
+    ? `发布 ${fmtDate(a.release_ts)}${a.release_age_days != null ? ` · ${a.release_age_days}d 前` : ''}`
+    : `观测 ${fmtDate(a.observation_ts)}`;
+  const tone =
+    a.direction === 1
+      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+      : a.direction === -1
+        ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+        : 'border-slate-600 bg-slate-800/50 text-slate-300';
+
+  return (
+    <div
+      className="mb-2 rounded-lg border border-indigo-500/25 bg-indigo-950/15 px-2.5 py-2"
+      data-testid={`c4-current-observation-${factor.factor_name}`}
+    >
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1">
+        <span className="text-[9.5px] font-medium text-indigo-200">当下真实观测</span>
+        <span className={`rounded border px-1.5 py-0.5 text-[9px] ${tone}`}>
+          {a.direction_label ?? '不可定向'}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-1 text-[10px]">
+        <div>
+          <span className="mr-1 text-slate-500">{isProbability ? '当下概率' : '最新值'}</span>
+          <span className="font-mono text-[12px] text-slate-100">{latest}</span>
+        </div>
+        {!isProbability ? (
+          <>
+            <div>
+              <span className="mr-1 text-slate-500">前值</span>
+              <span className="font-mono text-slate-300">{fmtObservationValue(a.previous_value)}</span>
+            </div>
+            <div>
+              <span className="mr-1 text-slate-500">两期变化</span>
+              <span className="font-mono text-slate-300">{fmtObservationValue(a.value_change)}</span>
+            </div>
+          </>
+        ) : null}
+        <span className="ml-auto font-mono text-[9px] text-slate-400">{event}</span>
+      </div>
+      <div className="mt-1 text-[8.5px] text-amber-400/80">
+        当下语义 · 未校准，不替代历史统计
+        {a.reason ? ` · ${a.reason}` : ''}
+      </div>
+    </div>
+  );
+}
+
 // ── 因子力量卡：对齐设计稿 §2 卡（语义 chips + 指标格 + force/weighted 条 + raw sparkline）
 export function FactorForceCard({ factor, index }: { factor: EightDimFactor; index: number }) {
   const force = factor.force;
@@ -1018,9 +1081,18 @@ export function FactorForceCard({ factor, index }: { factor: EightDimFactor; ind
         </span>
       </div>
 
+      <CurrentObservationPanel factor={factor} />
+
       {!force || !force.available || !latest ? (
         <div className="rounded-lg border border-dashed border-slate-800 bg-slate-950/30 px-3 py-4 text-center text-[10px] text-slate-500">
-          力量不可用{factor.unavailable_reason ? `：${factor.unavailable_reason}` : '（样本不足/未开放）'}
+          <div>
+            力量不可用{factor.unavailable_reason ? `：${factor.unavailable_reason}` : '（样本不足/未开放）'}
+          </div>
+          {factor.current_assessment ? (
+            <div className="mt-1 text-[9px] text-amber-400/75">
+              历史力量与统计仍需 {factor.min_calendar_days ?? 250}d 样本；上方当下观测不改变该门槛。
+            </div>
+          ) : null}
         </div>
       ) : (
         <>

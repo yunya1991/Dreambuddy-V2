@@ -52,6 +52,9 @@ def _base(factor_name: str, as_of: int | None) -> dict[str, Any]:
         "observation_ts": None,
         "release_ts": None,
         "release_age_days": None,
+        "latest_value": None,
+        "previous_value": None,
+        "value_change": None,
         "reason": None,
     }
 
@@ -98,6 +101,7 @@ def assess_monthly_change(
         out["reason"] = "current_observation_missing"
         return out
     out["observation_ts"] = int(timestamps[latest_i])
+    out["latest_value"] = latest
     latest_release = (
         release_ts[latest_i] if release_ts is not None and latest_i < len(release_ts) else None
     )
@@ -112,6 +116,7 @@ def assess_monthly_change(
     previous = _finite(values[previous_i])
     assert previous is not None
     delta = latest - previous
+    out.update(previous_value=previous, value_change=delta)
     cooling_label, heating_label = MONTHLY_SERIES[factor_name][2:]
     if delta < 0:
         direction, label = 1, cooling_label
@@ -138,6 +143,7 @@ def assess_policy_probability(
         out["reason"] = "current_probability_missing"
         return out
     out["observation_ts"] = int(observed_ts) if observed_ts is not None else None
+    out["latest_value"] = value
     if factor_name == "fed_hike_prob":
         direction = -1 if value > 0 else 0
         label = "加息预期偏空" if direction < 0 else "加息概率为零"

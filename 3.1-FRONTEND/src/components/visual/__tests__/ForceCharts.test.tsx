@@ -104,6 +104,70 @@ describe('ForceCharts（C3 力量视图）', () => {
     expect(screen.getByText('无关系数据')).toBeInTheDocument();
   });
 
+  it('C4 短历史概率大卡片展示当下真实概率，同时保留历史不可用原因', () => {
+    render(
+      <FactorForceCard
+        factor={forceFactor({
+          factor_name: 'fed_hold_prob',
+          status: 'unavailable',
+          unavailable_reason: 'insufficient_calendar_days',
+          force: null,
+          price_relation: null,
+          current_assessment: {
+            direction: 1,
+            strength: 0.196,
+            latest_value: 0.196,
+            previous_value: null,
+            value_change: null,
+            direction_label: '持稳预期偏多',
+            basis: 'current_policy_probability',
+            calibrated: false,
+            observation_ts: 1797206400,
+          },
+        })}
+        index={0}
+      />,
+    );
+
+    expect(screen.getByText('当下真实观测')).toBeInTheDocument();
+    expect(screen.getByText('持稳预期偏多')).toBeInTheDocument();
+    expect(screen.getByText('19.6%')).toBeInTheDocument();
+    expect(screen.getByText('观测 2026-12-14')).toBeInTheDocument();
+    expect(screen.getByText('力量不可用：insufficient_calendar_days')).toBeInTheDocument();
+    expect(screen.getByText(/历史力量与统计仍需 250d 样本/)).toBeInTheDocument();
+  });
+
+  it('C4 月度大卡片展示最新值、前值、变化和发布日期', () => {
+    render(
+      <FactorForceCard
+        factor={forceFactor({
+          factor_name: 'cpi_z_momentum',
+          status: 'available',
+          current_assessment: {
+            direction: 1,
+            strength: null,
+            latest_value: 337.196,
+            previous_value: 337.476,
+            value_change: -0.28,
+            direction_label: '降温偏多',
+            basis: 'latest_observation_change',
+            calibrated: false,
+            observation_ts: 1793491200,
+            release_ts: 1796860800,
+            release_age_days: 4,
+          },
+        })}
+        index={0}
+      />,
+    );
+
+    expect(screen.getByText('当下真实观测')).toBeInTheDocument();
+    expect(screen.getByText('337.196')).toBeInTheDocument();
+    expect(screen.getByText('337.476')).toBeInTheDocument();
+    expect(screen.getByText('-0.28')).toBeInTheDocument();
+    expect(screen.getByText('发布 2026-12-10 · 4d 前')).toBeInTheDocument();
+  });
+
   it('关系证据面板：live 默认折叠，展开后不显示未来收益', () => {
     render(<PriceRelationDrawer factors={[forceFactor()]} />);
     // 非研究模式默认折叠（设计稿：默认折叠，只在研究模式展开）

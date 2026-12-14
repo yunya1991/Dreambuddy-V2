@@ -567,6 +567,10 @@ export interface EightDimCurrentAssessment {
   observation_ts?: number | null;
   release_ts?: number | null;
   release_age_days?: number | null;
+  /** 最新原始观测；概率为 0..1，月度指标保留原单位 */
+  latest_value?: number | null;
+  previous_value?: number | null;
+  value_change?: number | null;
   reason?: string | null;
 }
 

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DimensionChart, EightDimBoard } from '@/components/visual/EightDimBoard';
 import type { EightDimDimension, EightDimFactor } from '@/components/visual/types';
@@ -299,10 +299,13 @@ describe('EightDimBoard 视图切换（Task 7 / TR-7.1）', () => {
     render(<EightDimBoard />);
 
     expect(await screen.findByText('当下宏观方向 · 按最新真实观测持续定向；非发布日不代表新事件')).toBeInTheDocument();
-    expect(screen.getByText('降温偏多')).toBeInTheDocument();
-    expect(screen.getByText('加息预期偏空')).toBeInTheDocument();
-    expect(screen.getByText('80.4%')).toBeInTheDocument();
-    expect(screen.getByText(/历史样本不足，250d 门槛不变/)).toBeInTheDocument();
+    const cpiCard = screen.getByTestId('c4-current-observation-cpi_z_momentum');
+    const hikeCard = screen.getByTestId('c4-current-observation-fed_hike_prob');
+    expect(within(cpiCard).getByText('降温偏多')).toBeInTheDocument();
+    expect(within(hikeCard).getByText('加息预期偏空')).toBeInTheDocument();
+    expect(within(hikeCard).getByText('80.4%')).toBeInTheDocument();
+    expect(screen.getByText(/力量不可用：insufficient_calendar_days/)).toBeInTheDocument();
+    expect(screen.getAllByText(/历史样本不足，250d 门槛不变/).length).toBeGreaterThan(0);
   });
 
   it('可在图表视图与健康矩阵间切换', async () => {
