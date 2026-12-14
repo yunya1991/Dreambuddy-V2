@@ -22,6 +22,7 @@ hot_news.json」留在云端。
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import time
@@ -37,7 +38,7 @@ REMOTE_PYTHON = os.environ.get("EVENTS_SYNC_REMOTE_PYTHON", "/home/luke/venv-tra
 COLLECT_TIMEOUT = int(os.environ.get("EVENTS_SYNC_COLLECT_TIMEOUT", "600"))
 DRY_RUN = os.environ.get("EVENTS_SYNC_DRY_RUN", "0") == "1"
 
-REMOTE_SCRIPT = f"""set -u
+REMOTE_SCRIPT = f"""set -euo pipefail
 cd '{REMOTE_REPO}/18-数据获取中心' || exit 1
 merge_out=$(PYTHONPATH='{REMOTE_REPO}/18-数据获取中心:{REMOTE_REPO}/20-数据清洗中心' \\
 '{REMOTE_PYTHON}' - <<'PY'
@@ -148,11 +149,14 @@ def main() -> int:
     out = (proc.stdout or "").strip()
     for line in out.splitlines():
         log(f"remote: {line}")
-    if proc.returncode != 0:
-        err = (proc.stderr or "").strip().splitlines()[-5:]
-        log(f"云端合并失败 rc={proc.returncode} :: " + " | ".join(err))
+    err = (proc.stderr or "").strip().splitlines()[-8:]
+    match = re.search(r"^MERGED_EVENTS=(\d+)\s+SKIPPED=(\d+)", out, re.MULTILINE)
+    if proc.returncode != 0 or not match:
+        log(f"云端合并失败 rc={proc.returncode}，未确认 MERGED_EVENTS；保留本地数据，跳过清理")
+        if err:
+            log("remote stderr: " + " | ".join(err))
         return 1
-    if "MERGED_EVENTS=0" in out:
+    if int(match.group(1)) == 0:
         log("无新增事件")
 
     if os.environ.get("EVENTS_SYNC_CLEANUP", "1") == "1":
