@@ -173,6 +173,7 @@ def build_calendar_rows(
     sub_category: str,
     metric_name: str = METRIC_NAME,
     evidence_start: date | None = None,
+    observed_at: dict[int, int] | None = None,
 ) -> list[tuple]:
     """把观测时间戳映射为日历行 ``(sub, metric, ts, release_ts, vintage, basis)``。
 
@@ -215,11 +216,20 @@ def build_calendar_rows(
                 )
             )
         else:
-            # 采集器实时快照行（时间戳即采集时刻）：以采集时刻为可得时刻是信息最强
-            # 的诚实口径。真周期点未命中 ALFRED 时同样落此分支（release=timestamp，
-            # 维持现状），由 summarize 的 midnight_unmatched 计数留痕便于人工复核。
+            # 未命中 ALFRED 时，优先使用 vintage 中该周期的首次 observed_at。
+            # 对修正后的真实月度点，timestamp=月初而首次采集在月中，不能把月初
+            # 当成 release；没有 vintage 证据的旧快照才退回 timestamp 本身。
+            first_seen = int((observed_at or {}).get(ts, ts))
+            release = max(first_seen, ts)
             rows.append(
-                (sub_category, metric_name, ts, ts, f"ingest@{_iso(ts)}", "observed_ingest")
+                (
+                    sub_category,
+                    metric_name,
+                    ts,
+                    release,
+                    f"ingest@{_iso(release)}",
+                    "observed_ingest",
+                )
             )
     return rows
 
@@ -253,6 +263,28 @@ def _read_observations(db_path: Path, series_id: str) -> list[int]:
                 (series_id, METRIC_NAME),
             )
         ]
+    finally:
+        con.close()
+
+
+def _read_first_observed_at(db_path: Path, series_id: str) -> dict[int, int]:
+    """周期 → vintage 中最早可见时刻；无表/无记录时返回空映射。"""
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        exists = con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mm_metric_vintages'"
+        ).fetchone()
+        if not exists:
+            return {}
+        return {
+            int(period_ts): int(first_seen)
+            for period_ts, first_seen in con.execute(
+                "SELECT period_ts, MIN(observed_at) FROM mm_metric_vintages"
+                " WHERE source='fred' AND sub_category=? AND metric_name=?"
+                " GROUP BY period_ts",
+                (series_id, METRIC_NAME),
+            )
+        }
     finally:
         con.close()
 
@@ -300,11 +332,13 @@ def main(argv: list[str] | None = None) -> int:
         evidence_start = fetch_first_vintage_date(series_id, api_key, session)
         fetch_from = max(start, evidence_start) if evidence_start else start
         first_release = fetch_first_release(series_id, api_key, fetch_from, today, session)
+        observed_at = _read_first_observed_at(db_path, series_id)
         rows = build_calendar_rows(
             observations,
             first_release,
             series_id,
             evidence_start=evidence_start,
+            observed_at=observed_at,
         )
         pending[series_id] = rows
         info = summarize(rows)

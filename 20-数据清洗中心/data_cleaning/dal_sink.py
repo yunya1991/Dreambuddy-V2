@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -224,8 +224,23 @@ class DalSink:
             if col not in row.index:
                 return None
 
-        # 解析 timestamp
+        # 解析 timestamp。FRED 的 observation_ts 是真实观测期（月初），
+        # timestamp/fetched_at 是采集时刻；只有前者可作为 mm_metrics.period。
         ts = _parse_ts(row["timestamp"])
+        if source == "fred" and "observation_ts" in row.index:
+            observation_ts = row.get("observation_ts")
+            if isinstance(observation_ts, str) and observation_ts.strip():
+                try:
+                    period = datetime.fromisoformat(observation_ts.strip().replace("Z", "+00:00"))
+                    if period.tzinfo is None:
+                        period = period.replace(tzinfo=timezone.utc)
+                    ts = period
+                except ValueError:
+                    logger.warning(
+                        "[DalSink] FRED %s 非法 observation_ts=%r，回退采集时间",
+                        sub_category,
+                        observation_ts,
+                    )
 
         if route_key in ("fear_greed", "crypto_fear_greed"):
             return dict(  # noqa: C408

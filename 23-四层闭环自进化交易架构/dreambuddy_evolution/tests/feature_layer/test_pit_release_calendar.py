@@ -387,3 +387,46 @@ def test_build_calendar_rows_skips_pre_alfred_history():
         evidence_start=PERIODS[0].date(),
     )
     assert [r[2] for r in rows] == [_unix(PERIODS[0])]
+
+
+def test_build_calendar_rows_unmatched_prefers_first_vintage_observed_at():
+    """真实月度点未命中 ALFRED 时，release 用首次采集时刻而非月初观测期。"""
+    period = _unix(PERIODS[0])
+    first_seen = _unix(PERIODS[0] + timedelta(days=13, hours=2))
+
+    rows = build_calendar_rows(
+        [period],
+        {},
+        "CPIAUCSL",
+        evidence_start=PERIODS[0].date(),
+        observed_at={period: first_seen},
+    )
+
+    assert rows[0][3] == first_seen
+    assert rows[0][4] == f"ingest@{datetime.fromtimestamp(first_seen, UTC).isoformat()}"
+    assert rows[0][5] == "observed_ingest"
+
+
+def test_read_first_observed_at_returns_earliest_vintage_per_period(tmp_path):
+    from dreambuddy_evolution.scripts.backfill_macro_release_calendar import (
+        _read_first_observed_at,
+    )
+
+    db = tmp_path / "core.db"
+    con = sqlite3.connect(db)
+    con.execute(
+        "CREATE TABLE mm_metric_vintages (source TEXT, sub_category TEXT, metric_name TEXT,"
+        " period_ts INTEGER, observed_at INTEGER, metric_value REAL)"
+    )
+    period = _unix(PERIODS[0])
+    con.executemany(
+        "INSERT INTO mm_metric_vintages VALUES ('fred','CPIAUCSL','value',?,?,337.1)",
+        [(period, 1797000000), (period, 1796000000), (period + 86400, 1795000000)],
+    )
+    con.commit()
+    con.close()
+
+    assert _read_first_observed_at(db, "CPIAUCSL") == {
+        period: 1796000000,
+        period + 86400: 1795000000,
+    }

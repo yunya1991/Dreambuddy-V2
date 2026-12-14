@@ -42,6 +42,17 @@ if [ "${rc}" -ne 0 ]; then
 fi
 
 cd "${PANEL_DIR}" || exit 1
+
+# 发布日历必须先于面板导出刷新：否则新增月度观测会因缺少 release 证据
+# 被标记为 pit_unsafe，甚至让整个因子不可用。ALFRED 增量接口幂等。
+/home/luke/venv-trading/bin/python -m dreambuddy_evolution.scripts.backfill_macro_release_calendar \
+    --dal-db "${REPO_DIR}/19-数据访问层/data/dreambuddy_core.db"
+rc=$?
+if [ "${rc}" -ne 0 ]; then
+    log "[FAIL] macro release calendar rc=${rc}；停止面板导出，避免继续物化缺失证据的窗口"
+    exit "${rc}"
+fi
+
 /home/luke/venv-trading/bin/python -m dreambuddy_evolution.scripts.export_factor_panel \
     --db "${REPO_DIR}/19-数据访问层/data/dreambuddy_core.db" \
     --out "data/factor_panel_v1.db"

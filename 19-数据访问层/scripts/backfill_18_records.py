@@ -187,6 +187,34 @@ def _is_text_sub_category(sub_category: str) -> bool:
     return sub_category in TEXT_SUB_CATEGORIES
 
 
+def _fred_observation_unix(metrics: dict, timeseries_json: str | None = None) -> int | None:
+    """FRED 观测期 → unix 秒；优先 metrics.date，其次 timeseries 最新 date。
+
+    清洗后的记录可能只在 timeseries 保留 date；两者都缺失/非法时返回 None，
+    由调用方保留旧的采集时间口径，禁止根据值或月初日期猜测。
+    """
+    raw = metrics.get("date")
+    if isinstance(raw, str) and raw.strip():
+        parsed = _to_unix_sec(raw.strip())
+        if parsed is not None:
+            return parsed
+    if timeseries_json:
+        try:
+            points = json.loads(timeseries_json)
+        except (json.JSONDecodeError, TypeError):
+            points = None
+        if isinstance(points, list):
+            for point in reversed(points):
+                if not isinstance(point, dict):
+                    continue
+                raw_date = point.get("date")
+                if isinstance(raw_date, str) and raw_date.strip():
+                    parsed = _to_unix_sec(raw_date.strip())
+                    if parsed is not None:
+                        return parsed
+    return None
+
+
 def _metric_name(sub_category: str, metrics: dict, metric_name: str) -> str:
     """多序列指标加 key 前缀，避免 19 mm_metrics 主键冲突。
 
@@ -246,6 +274,7 @@ def _iter_metric_rows(
         unix_ts = _to_unix_sec(ts_text)
         if unix_ts is None:
             continue
+        collected_unix_ts = unix_ts
         found_numeric = False
         direct_metric_names: set[str] = set()
 
@@ -257,6 +286,8 @@ def _iter_metric_rows(
             except (json.JSONDecodeError, TypeError):
                 metrics = None
             if isinstance(metrics, dict):
+                if source == "fred":
+                    unix_ts = _fred_observation_unix(metrics, ts_json) or collected_unix_ts
                 for metric_name, value in metrics.items():
                     if metric_name == "asset":
                         continue
@@ -308,6 +339,386 @@ def _iter_metric_rows(
                 if _is_numeric(close_val) and (not metric_names or "value" in metric_names):
                     yield (source, sub_category, "value", float(close_val), unix_ts)
     conn.close()
+
+
+FRED_MONTHLY_SNAPSHOT_SERIES = ("CPIAUCSL", "PPIACO", "FEDFUNDS")
+
+
+def _is_fred_month_period(ts: int) -> bool:
+    """UTC 月初或历史 UTC+8 本地月初（前一日 16:00Z）。"""
+    utc_dt = datetime.fromtimestamp(int(ts), timezone.utc)
+    if utc_dt.day == 1 and (utc_dt.hour, utc_dt.minute, utc_dt.second) == (0, 0, 0):
+        return True
+    tz8_dt = datetime.fromtimestamp(int(ts) + 8 * 3600, timezone.utc)
+    return tz8_dt.day == 1 and (tz8_dt.hour, tz8_dt.minute, tz8_dt.second) == (0, 0, 0)
+
+
+def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
+    return bool(
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
+        ).fetchone()
+    )
+
+
+def _canonical_fred_period(ts: int, valid_period_days: set[str] | None) -> int | None:
+    """返回 UTC 月初主周期；非法/无证据返回 None。
+
+    有 ``valid_period_days`` 时，只有 FRED 实际存在的观测日才是周期点；
+    否则仅接受 UTC 月初或历史 UTC+8 别名（保守模式，不删除月初形状的存疑点）。
+    """
+    dt = datetime.fromtimestamp(int(ts), timezone.utc)
+    shifted = datetime.fromtimestamp(int(ts) + 8 * 3600, timezone.utc)
+    candidates: list[tuple[datetime, bool]] = []
+    if (dt.day, dt.hour, dt.minute, dt.second) == (1, 0, 0, 0):
+        candidates.append((dt, False))
+    if (shifted.day, shifted.hour, shifted.minute, shifted.second) == (1, 0, 0, 0):
+        candidates.append((shifted, True))
+    for candidate, is_tz8 in candidates:
+        day = candidate.date().isoformat()
+        if valid_period_days is not None and day not in valid_period_days:
+            continue
+        canonical = datetime(candidate.year, candidate.month, 1, tzinfo=timezone.utc)
+        return int(canonical.timestamp()) if is_tz8 else int(dt.timestamp())
+    return None
+
+
+def cleanup_fred_snapshots(
+    conn: sqlite3.Connection,
+    *,
+    series: set[str] | None = None,
+    apply: bool = False,
+    observation_periods: dict[tuple[str, int], int] | None = None,
+    valid_period_days: dict[str, set[str]] | None = None,
+) -> dict:
+    """清理误写为采集时刻的 FRED 月频快照（幂等）。
+
+    候选 = 非月初/UTC+8 月初时间戳，或 18 原始记录明确给出不同观测期的行。
+    只处理 ``source=fred, metric_name=value`` 与指定序列。发布日历随错误主表
+    点一起删除；vintage 是审计记录，能确定真实周期时平移并按主键去重，否则保留。
+    调用方负责 commit 与写前备份；``apply=False`` 仅统计。
+    """
+    selected = set(series or FRED_MONTHLY_SNAPSHOT_SERIES)
+    observation_periods = observation_periods or {}
+    has_calendar = _table_exists(conn, "mm_metric_release_calendar")
+    has_vintages = _table_exists(conn, "mm_metric_vintages")
+    report: dict[str, dict] = {}
+
+    for sub_category in sorted(selected):
+        rows = conn.execute(
+            "SELECT timestamp, metric_value FROM mm_metrics"
+            " WHERE source='fred' AND sub_category=? AND metric_name='value'"
+            " ORDER BY timestamp",
+            (sub_category,),
+        ).fetchall()
+        by_ts = {int(ts): value for ts, value in rows}
+        installed_periods = set(by_ts)
+        calendar_periods: set[int] = set()
+        if has_calendar:
+            calendar_periods = {
+                int(row[0])
+                for row in conn.execute(
+                    "SELECT timestamp FROM mm_metric_release_calendar"
+                    " WHERE sub_category=? AND metric_name='value'",
+                    (sub_category,),
+                )
+            }
+        valid_days = (valid_period_days or {}).get(sub_category)
+        canonical: dict[int, int] = {}
+        for raw_ts in by_ts:
+            period = _canonical_fred_period(raw_ts, valid_days)
+            if period is not None:
+                canonical[raw_ts] = period
+
+        # 每个真实周期只保留一个主点。优先 UTC 零点；只有 UTC+8 别名且无 UTC
+        # 副本时平移到 UTC 周期，避免删除唯一历史。冲突值不自动覆盖，单独计数。
+        duplicates: dict[int, int] = {}
+        relocations: dict[int, int] = {}
+        conflicts: list[int] = []
+        groups: dict[int, list[int]] = {}
+        for ts, period in canonical.items():
+            groups.setdefault(period, []).append(ts)
+        for period, timestamps in groups.items():
+            if period not in by_ts:
+                # 没有 UTC 副本时平移最早的别名，其余同期行才是重复项。
+                primary = sorted(timestamps)[0]
+                relocations[primary] = period
+            else:
+                primary = period
+            for ts in timestamps:
+                if ts == primary:
+                    continue
+                duplicates[ts] = period
+                if primary in by_ts and by_ts.get(ts) != by_ts.get(primary):
+                    conflicts.append(ts)
+
+        candidates: list[tuple[int, int | None]] = []
+        for ts in by_ts:
+            mapped = observation_periods.get((sub_category, ts))
+            if mapped == ts:
+                mapped = None
+            if ts in duplicates:
+                candidates.append((ts, duplicates[ts]))
+            elif ts in relocations:
+                candidates.append((ts, relocations[ts]))
+            elif mapped is not None and mapped != canonical.get(ts):
+                # 原始 records 的明确观测期优先于月初形状（例如月初采集的旧值）。
+                candidates.append((ts, mapped))
+            elif ts in canonical:
+                continue
+            elif not _is_fred_month_period(ts):
+                # 非月期时间戳必为坏快照；若原始 records 给出观测期则平移
+                # vintage，否则仅删除主表/日历，不猜测其真实周期。
+                candidates.append((ts, mapped))
+            # 月初形状但不在权威观测日集合中：valid_days 已提供时属于坏点；
+            # 未提供时保守保留。
+            elif valid_days is not None:
+                candidates.append((ts, mapped))
+
+        # 同一缺失周期可能对应多个采集快照；主表代表最新值，取最晚采集行，
+        # 而不是按时间顺序 first-insert-wins。vintage 仍保留每次采集。
+        latest_relocation_value: dict[int, tuple[int, float]] = {}
+        for ts, period_ts in candidates:
+            if period_ts is None or period_ts in by_ts:
+                continue
+            current = latest_relocation_value.get(period_ts)
+            if current is None or ts >= current[0]:
+                latest_relocation_value[period_ts] = (ts, by_ts[ts])
+
+        pending_relocations = set(latest_relocation_value)
+        info = {
+            "observed_rows": len(rows),
+            "candidate_rows": len(candidates),
+            "duplicate_period_rows": len(duplicates),
+            "duplicate_value_conflicts": len(conflicts),
+            "delete_mm_metrics": 0,
+            "insert_mm_metrics": 0,
+            "delete_release_calendar": 0,
+            "move_release_calendar": 0,
+            "move_vintages": 0,
+            "retain_unmapped_vintages": 0,
+            "vintage_value_conflicts": 0,
+        }
+        for ts, period_ts in candidates:
+            vintage_count = 0
+            if has_vintages:
+                vintage_count = conn.execute(
+                    "SELECT COUNT(*) FROM mm_metric_vintages"
+                    " WHERE source='fred' AND sub_category=? AND metric_name='value'"
+                    " AND period_ts=?",
+                    (sub_category, ts),
+                ).fetchone()[0]
+            vintage_conflicts = 0
+            if has_vintages and vintage_count and period_ts is not None:
+                vintage_conflicts = conn.execute(
+                    "SELECT COUNT(*) FROM mm_metric_vintages AS old"
+                    " JOIN mm_metric_vintages AS dst"
+                    " ON dst.source=old.source AND dst.sub_category=old.sub_category"
+                    " AND dst.metric_name=old.metric_name AND dst.period_ts=?"
+                    " AND dst.observed_at=old.observed_at"
+                    " AND (dst.metric_value IS NOT old.metric_value)"
+                    " WHERE old.source='fred' AND old.sub_category=?"
+                    " AND old.metric_name='value' AND old.period_ts=?",
+                    (period_ts, sub_category, ts),
+                ).fetchone()[0]
+            if not apply:
+                info["delete_mm_metrics"] += 1
+                if period_ts in pending_relocations:
+                    info["insert_mm_metrics"] += 1
+                    pending_relocations.remove(period_ts)
+                    installed_periods.add(period_ts)
+                if has_calendar:
+                    has_cal_row = bool(
+                        conn.execute(
+                            "SELECT 1 FROM mm_metric_release_calendar"
+                            " WHERE sub_category=? AND metric_name='value' AND timestamp=?",
+                            (sub_category, ts),
+                        ).fetchone()
+                    )
+                    if period_ts is not None and period_ts not in calendar_periods and has_cal_row:
+                        info["move_release_calendar"] += 1
+                        calendar_periods.add(period_ts)
+                        calendar_periods.discard(ts)
+                    elif has_cal_row:
+                        info["delete_release_calendar"] += 1
+                if period_ts is not None:
+                    info["move_vintages"] += vintage_count - vintage_conflicts
+                    info["retain_unmapped_vintages"] += vintage_conflicts
+                    info["vintage_value_conflicts"] += vintage_conflicts
+                else:
+                    info["retain_unmapped_vintages"] += vintage_count
+                continue
+
+            if has_vintages and vintage_count:
+                movable = vintage_count
+                if period_ts is not None:
+                    # 仅迁移目标周期不存在或值完全相同的 observed_at；同刻不同
+                    # 修订值不能被 IGNORE 后删除，保留原行供审计并单独计数。
+                    info["vintage_value_conflicts"] += vintage_conflicts
+                    movable -= vintage_conflicts
+                    conn.execute(
+                        "INSERT OR IGNORE INTO mm_metric_vintages"
+                        " (source, sub_category, metric_name, period_ts, observed_at, metric_value)"
+                        " SELECT source, sub_category, metric_name, ?, observed_at, metric_value"
+                        " FROM mm_metric_vintages AS old"
+                        " WHERE source='fred' AND sub_category=? AND metric_name='value'"
+                        " AND period_ts=?"
+                        " AND NOT EXISTS ("
+                        "   SELECT 1 FROM mm_metric_vintages AS dst"
+                        "   WHERE dst.source=old.source AND dst.sub_category=old.sub_category"
+                        "     AND dst.metric_name=old.metric_name AND dst.period_ts=?"
+                        "     AND dst.observed_at=old.observed_at"
+                        "     AND dst.metric_value IS NOT old.metric_value)",
+                        (period_ts, sub_category, ts, period_ts),
+                    )
+                    conn.execute(
+                        "DELETE FROM mm_metric_vintages AS old"
+                        " WHERE source='fred' AND sub_category=? AND metric_name='value'"
+                        " AND period_ts=? AND NOT EXISTS ("
+                        "   SELECT 1 FROM mm_metric_vintages AS dst"
+                        "   WHERE dst.source=old.source AND dst.sub_category=old.sub_category"
+                        "     AND dst.metric_name=old.metric_name AND dst.period_ts=?"
+                        "     AND dst.observed_at=old.observed_at"
+                        "     AND dst.metric_value IS NOT old.metric_value)",
+                        (sub_category, ts, period_ts),
+                    )
+                    info["move_vintages"] += movable
+                    info["retain_unmapped_vintages"] += vintage_conflicts
+                else:
+                    info["retain_unmapped_vintages"] += vintage_count
+
+            if has_calendar:
+                if (
+                    period_ts is not None
+                    and period_ts not in calendar_periods
+                    and ts in calendar_periods
+                ):
+                    conn.execute(
+                        "UPDATE mm_metric_release_calendar SET timestamp=?"
+                        " WHERE sub_category=? AND metric_name='value' AND timestamp=?",
+                        (period_ts, sub_category, ts),
+                    )
+                    calendar_periods.add(period_ts)
+                    calendar_periods.discard(ts)
+                    info["move_release_calendar"] += 1
+                cur = conn.execute(
+                    "DELETE FROM mm_metric_release_calendar"
+                    " WHERE sub_category=? AND metric_name='value' AND timestamp=?",
+                    (sub_category, ts),
+                )
+                info["delete_release_calendar"] += max(cur.rowcount, 0)
+            if period_ts in pending_relocations:
+                _, latest_value = latest_relocation_value[period_ts]
+                conn.execute(
+                    "INSERT OR IGNORE INTO mm_metrics"
+                    " (source, sub_category, metric_name, metric_value, timestamp)"
+                    " VALUES ('fred', ?, 'value', ?, ?)",
+                    (sub_category, latest_value, period_ts),
+                )
+                pending_relocations.remove(period_ts)
+                installed_periods.add(period_ts)
+                info["insert_mm_metrics"] += 1
+            cur = conn.execute(
+                "DELETE FROM mm_metrics"
+                " WHERE source='fred' AND sub_category=? AND metric_name='value' AND timestamp=?",
+                (sub_category, ts),
+            )
+            info["delete_mm_metrics"] += max(cur.rowcount, 0)
+        report[sub_category] = info
+    return report
+
+
+def _parse_fred_observation_days(csv_text: str) -> set[str]:
+    """fredgraph.csv → 有有效观测的 YYYY-MM-DD 集合。"""
+    import csv
+    import io
+
+    days: set[str] = set()
+    reader = csv.reader(io.StringIO(csv_text))
+    next(reader, None)
+    for row in reader:
+        if len(row) < 2 or not row[0].strip() or row[1].strip() in ("", "."):
+            continue
+        try:
+            datetime.strptime(row[0].strip(), "%Y-%m-%d")
+        except ValueError:
+            continue
+        days.add(row[0].strip())
+    return days
+
+
+def _fetch_fred_observation_days(series: set[str]) -> dict[str, set[str]]:
+    """读取权威观测日；任一序列失败即抛错，调用方不得据此删除月初行。"""
+    import requests
+
+    base = "https://fred.stlouisfed.org/graph/fredgraph.csv"
+    out: dict[str, set[str]] = {}
+    for sub_category in sorted(series):
+        resp = requests.get(base, params={"id": sub_category}, timeout=60)
+        resp.raise_for_status()
+        days = _parse_fred_observation_days(resp.text)
+        if not days:
+            raise RuntimeError(f"{sub_category}: FRED 观测日为空，停止清理")
+        out[sub_category] = days
+    return out
+
+
+def _load_fred_observation_periods(series: set[str]) -> dict[tuple[str, int], int]:
+    """从 18 PG 原始 records 读取 (series, 采集时间) → 观测期。
+
+    同一采集时间出现冲突观测期时不加入映射，禁止猜测。连接/解析失败由调用方
+    fail-open 为“无额外映射”，仍可清理明确的非月期时间戳。
+    """
+    conn = _pg_conn()
+    mapping: dict[tuple[str, int], int] = {}
+    conflicts: set[tuple[str, int]] = set()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT sub_category, timestamp, metrics, timeseries FROM records"
+            " WHERE source='fred' AND sub_category = ANY(%s)",
+            (sorted(series),),
+        )
+        for sub_category, ts_text, metrics_json, timeseries_json in cur:
+            collected = _to_unix_sec(ts_text)
+            if collected is None:
+                continue
+            try:
+                metrics = json.loads(metrics_json) if metrics_json else {}
+            except (json.JSONDecodeError, TypeError):
+                metrics = {}
+            if not isinstance(metrics, dict):
+                metrics = {}
+            period = _fred_observation_unix(metrics, timeseries_json)
+            if period is None:
+                continue
+            key = (sub_category, collected)
+            previous = mapping.get(key)
+            if previous is not None and previous != period:
+                conflicts.add(key)
+            else:
+                mapping[key] = period
+    finally:
+        conn.close()
+    for key in conflicts:
+        mapping.pop(key, None)
+    return mapping
+
+
+def _backup_sqlite(db_path: Path) -> Path:
+    """写前在线备份到 19/data/backups（不打印任何连接信息）。"""
+    backup_dir = DAL_ROOT / "data" / "backups"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    target = backup_dir / f"dreambuddy_core-fred-snapshot-cleanup.{stamp}.db"
+    src = sqlite3.connect(str(db_path))
+    dst = sqlite3.connect(str(target))
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    return target
 
 
 def backfill(
@@ -406,9 +817,85 @@ def main() -> None:
         action="store_true",
         help="只展开标准点序列，不从 metrics 写采集时点值",
     )
+    parser.add_argument(
+        "--cleanup-fred-snapshots",
+        action="store_true",
+        help="只清理 CPIAUCSL/PPIACO/FEDFUNDS 误写为采集时刻的快照，不执行常规回填",
+    )
+    parser.add_argument(
+        "--cleanup-series",
+        action="append",
+        default=[],
+        help="清理模式限定序列，可重复或逗号分隔；默认三个白名单月频序列",
+    )
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="清理模式下真正写库（默认 dry-run；写前自动在线备份）",
+    )
+    parser.add_argument(
+        "--no-fred-authority-check",
+        action="store_true",
+        help="无法访问 FRED 时的降级预览/执行：不删除月初形状的存疑点（不推荐）",
+    )
     args = parser.parse_args()
     sources = {part.strip() for raw in args.source for part in raw.split(",") if part.strip()}
     metric_names = {part.strip() for raw in args.metric for part in raw.split(",") if part.strip()}
+
+    if args.cleanup_fred_snapshots:
+        db_path = Path(args.dst).expanduser().resolve()
+        if not db_path.exists():
+            print(f"[ERROR] DAL 库不存在: {db_path}")
+            sys.exit(2)
+        cleanup_series = {
+            part.strip() for raw in args.cleanup_series for part in raw.split(",") if part.strip()
+        }
+        selected = cleanup_series or set(FRED_MONTHLY_SNAPSHOT_SERIES)
+        unknown = selected - set(FRED_MONTHLY_SNAPSHOT_SERIES)
+        if unknown:
+            print(f"[ERROR] 清理仅允许 {FRED_MONTHLY_SNAPSHOT_SERIES}，收到 {sorted(unknown)}")
+            sys.exit(2)
+        valid_days = None
+        if not args.no_fred_authority_check:
+            try:
+                valid_days = _fetch_fred_observation_days(selected)
+                print("[cleanup] 已获取 FRED 权威观测日")
+            except Exception as exc:  # noqa: BLE001
+                print(f"[ERROR] FRED 权威观测日获取失败，停止: {type(exc).__name__}: {exc}")
+                sys.exit(2)
+        try:
+            observation_periods = _load_fred_observation_periods(selected)
+        except Exception as exc:  # noqa: BLE001
+            observation_periods = {}
+            print(f"[WARN] 18 原始观测期映射不可用，继续按权威日期清理: {type(exc).__name__}")
+
+        backup_path = None
+        if args.apply:
+            backup_path = _backup_sqlite(db_path)
+            print(f"[backup] {backup_path}")
+        conn = sqlite3.connect(str(db_path))
+        try:
+            report = cleanup_fred_snapshots(
+                conn,
+                series=selected,
+                apply=args.apply,
+                observation_periods=observation_periods,
+                valid_period_days=valid_days,
+            )
+            if args.apply:
+                conn.commit()
+            else:
+                conn.rollback()
+        finally:
+            conn.close()
+        for sub_category, info in report.items():
+            print(f"[cleanup] {sub_category}: {info}")
+        total_delete = sum(x["delete_mm_metrics"] for x in report.values())
+        print(
+            f"[{'APPLIED' if args.apply else 'DRY-RUN'}] delete_mm_metrics={total_delete}"
+            f" backup={backup_path or ''}"
+        )
+        return
 
     if not Path(args.src).exists():
         print(f"[ERROR] 源库不存在: {args.src}")

@@ -392,3 +392,184 @@ def test_iter_metric_rows_orders_record_revisions_deterministically(monkeypatch)
 @pytest.mark.parametrize("bad_json", [None, "", "not-json", "{}", "[1, 2]"])
 def test_point_expansion_tolerates_bad_json_and_non_entries(bad_json):
     assert list(backfill._expand_point_timeseries("kote", "test_sub", bad_json)) == []
+
+
+def _fred_record(
+    metrics: dict,
+    collected_at: str = "2026-12-14T10:00:00+00:00",
+    timeseries: list[dict] | None = None,
+):
+    return ("fred", "CPIAUCSL", collected_at, json.dumps(metrics), json.dumps(timeseries or []))
+
+
+def test_fred_direct_metric_uses_observation_date_instead_of_collection_time(monkeypatch):
+    conn = _FakeConnection([_fred_record({"value": 337.196, "date": "2026-11-01"})])
+    monkeypatch.setattr(backfill, "_pg_conn", lambda: conn)
+
+    rows = list(backfill._iter_metric_rows("unused", sources={"fred"}))
+
+    expected_period = backfill._to_unix_sec("2026-11-01T00:00:00+00:00")
+    assert rows == [("fred", "CPIAUCSL", "value", 337.196, expected_period)]
+
+
+def test_fred_timeseries_observation_date_survives_cleaned_metrics(monkeypatch):
+    row = _fred_record(
+        {"asset": "", "value": 337.196},
+        timeseries=[{"date": "2026-11-01", "value": 337.196}],
+    )
+    conn = _FakeConnection([row])
+    monkeypatch.setattr(backfill, "_pg_conn", lambda: conn)
+
+    rows = list(backfill._iter_metric_rows("unused", sources={"fred"}))
+
+    expected_period = backfill._to_unix_sec("2026-11-01T00:00:00+00:00")
+    assert rows == [("fred", "CPIAUCSL", "value", 337.196, expected_period)]
+
+
+def test_fred_record_without_valid_observation_date_keeps_legacy_timestamp(monkeypatch):
+    collected_at = "2026-12-14T10:00:00+00:00"
+    for metrics in ({"value": 337.196}, {"value": 337.196, "date": "not-a-date"}):
+        conn = _FakeConnection([_fred_record(metrics, collected_at)])
+        monkeypatch.setattr(backfill, "_pg_conn", lambda conn=conn: conn)
+
+        rows = list(backfill._iter_metric_rows("unused", sources={"fred"}))
+
+        assert rows[0][4] == backfill._to_unix_sec(collected_at)
+
+
+def test_cleanup_fred_snapshots_only_removes_non_period_rows_and_their_pit_evidence(tmp_path):
+    import sqlite3
+
+    db = tmp_path / "core.db"
+    conn = sqlite3.connect(db)
+    conn.executescript("""
+        CREATE TABLE mm_metrics (
+            source TEXT NOT NULL, sub_category TEXT NOT NULL, metric_name TEXT NOT NULL,
+            metric_value REAL, timestamp INTEGER NOT NULL,
+            PRIMARY KEY (source, sub_category, metric_name, timestamp)
+        ) WITHOUT ROWID;
+        CREATE TABLE mm_metric_release_calendar (
+            sub_category TEXT NOT NULL, metric_name TEXT NOT NULL, timestamp INTEGER NOT NULL,
+            release_ts INTEGER NOT NULL, vintage TEXT NOT NULL, basis TEXT NOT NULL,
+            PRIMARY KEY (sub_category, metric_name, timestamp)
+        ) WITHOUT ROWID;
+        CREATE TABLE mm_metric_vintages (
+            source TEXT NOT NULL, sub_category TEXT NOT NULL, metric_name TEXT NOT NULL,
+            period_ts INTEGER NOT NULL, observed_at INTEGER NOT NULL, metric_value REAL,
+            PRIMARY KEY (source, sub_category, metric_name, period_ts, observed_at)
+        ) WITHOUT ROWID;
+        """)
+    utc_period = backfill._to_unix_sec("2026-10-01T00:00:00+00:00")
+    tz8_period = backfill._to_unix_sec("2026-09-30T16:00:00+00:00")
+    sep_period = backfill._to_unix_sec("2026-09-01T00:00:00+00:00")
+    latest_period = backfill._to_unix_sec("2026-11-01T00:00:00+00:00")
+    snapshot = backfill._to_unix_sec("2026-12-14T10:00:00+00:00")
+    day_one_snapshot = backfill._to_unix_sec("2026-12-01T10:00:00+00:00")
+    false_month_start = backfill._to_unix_sec("2026-12-01T00:00:00+00:00")
+    other_series_ts = backfill._to_unix_sec("2026-12-14T10:00:00+00:00")
+    rows = [
+        ("fred", "CPIAUCSL", "value", 337.196, utc_period),
+        ("fred", "CPIAUCSL", "value", 336.0, tz8_period),
+        ("fred", "CPIAUCSL", "value", 335.0, sep_period),
+        ("fred", "CPIAUCSL", "value", 337.196, snapshot),
+        ("fred", "CPIAUCSL", "value", 337.196, day_one_snapshot),
+        ("fred", "CPIAUCSL", "value", 337.476, false_month_start),
+        ("fred", "DGS10", "value", 4.1, other_series_ts),
+    ]
+    conn.executemany("INSERT INTO mm_metrics VALUES (?,?,?,?,?)", rows)
+    conn.executemany(
+        "INSERT INTO mm_metric_release_calendar VALUES (?,?,?,?,?,?)",
+        [
+            ("CPIAUCSL", "value", ts, ts, "ingest", "observed_ingest")
+            for ts in (
+                utc_period,
+                tz8_period,
+                sep_period,
+                snapshot,
+                day_one_snapshot,
+                false_month_start,
+            )
+        ]
+        + [("DGS10", "value", other_series_ts, other_series_ts, "ingest", "observed_ingest")],
+    )
+    conn.executemany(
+        "INSERT INTO mm_metric_vintages VALUES (?,?,?,?,?,?)",
+        [
+            ("fred", "CPIAUCSL", "value", ts, ts + 10, 337.196)
+            for ts in (utc_period, tz8_period, snapshot, day_one_snapshot, false_month_start)
+        ],
+    )
+    conn.commit()
+
+    periods = {
+        ("CPIAUCSL", snapshot): latest_period,
+        ("CPIAUCSL", day_one_snapshot): latest_period,
+        ("CPIAUCSL", false_month_start): latest_period,
+    }
+    valid_days = {"CPIAUCSL": {"2026-09-01", "2026-10-01", "2026-11-01"}}
+    preview = backfill.cleanup_fred_snapshots(
+        conn,
+        series={"CPIAUCSL"},
+        apply=False,
+        observation_periods=periods,
+        valid_period_days=valid_days,
+    )
+    assert preview["CPIAUCSL"]["delete_mm_metrics"] == 4
+    assert preview["CPIAUCSL"]["insert_mm_metrics"] == 1
+    assert preview["CPIAUCSL"]["move_release_calendar"] == 1
+    assert conn.execute("SELECT COUNT(*) FROM mm_metrics").fetchone()[0] == 7
+
+    applied = backfill.cleanup_fred_snapshots(
+        conn,
+        series={"CPIAUCSL"},
+        apply=True,
+        observation_periods=periods,
+        valid_period_days=valid_days,
+    )
+    conn.commit()
+    assert applied["CPIAUCSL"]["delete_mm_metrics"] == 4
+    assert applied["CPIAUCSL"]["insert_mm_metrics"] == 1
+    assert applied["CPIAUCSL"]["delete_release_calendar"] == 3
+    assert applied["CPIAUCSL"]["move_release_calendar"] == 1
+    assert applied["CPIAUCSL"]["move_vintages"] == 4
+    remaining = {
+        row[0]
+        for row in conn.execute(
+            "SELECT timestamp FROM mm_metrics WHERE source='fred' AND sub_category='CPIAUCSL'"
+        )
+    }
+    assert remaining == {utc_period, sep_period, latest_period}
+    latest_value = conn.execute(
+        "SELECT metric_value FROM mm_metrics WHERE sub_category='CPIAUCSL' AND timestamp=?",
+        (latest_period,),
+    ).fetchone()[0]
+    assert latest_value == 337.196
+    assert (
+        conn.execute("SELECT COUNT(*) FROM mm_metrics WHERE sub_category='DGS10'").fetchone()[0]
+        == 1
+    )
+    cal_ts = {row[0] for row in conn.execute("SELECT timestamp FROM mm_metric_release_calendar")}
+    assert cal_ts == {utc_period, sep_period, latest_period, other_series_ts}
+    assert conn.execute("SELECT COUNT(*) FROM mm_metric_vintages").fetchone()[0] == 5
+    moved_periods = {
+        row[0]
+        for row in conn.execute(
+            "SELECT DISTINCT period_ts FROM mm_metric_vintages WHERE sub_category='CPIAUCSL'"
+        )
+    }
+    assert moved_periods == {utc_period, latest_period}
+
+    again = backfill.cleanup_fred_snapshots(
+        conn,
+        series={"CPIAUCSL"},
+        apply=True,
+        observation_periods=periods,
+        valid_period_days=valid_days,
+    )
+    assert again["CPIAUCSL"]["delete_mm_metrics"] == 0
+    conn.close()
+
+
+def test_fred_observation_days_parser_reads_csv_and_skips_invalid_rows():
+    text = "observation_date,CPIAUCSL\n2026-10-01,337.476\n2026-11-01,337.196\nbad,.\n"
+    assert backfill._parse_fred_observation_days(text) == {"2026-10-01", "2026-11-01"}

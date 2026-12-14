@@ -98,6 +98,22 @@ def records_to_cleaned_df(records: Iterable[DataRecord]) -> CleanedDF:
         else:
             # macro 或 fallback：metrics 扁平 → 1行
             row = dict(rec.metrics) if isinstance(rec.metrics, dict) else {}
+            # FRED 的 rec.timestamp 按契约是采集时间；metrics.date 才是观测期。
+            # 不覆盖 timestamp，避免月度数据在质量门禁眼中变成过期数据。
+            if rec.source == "fred":
+                observation_date = row.get("date")
+                if not (isinstance(observation_date, str) and observation_date.strip()):
+                    observation_date = None
+                    for point in reversed(rec.timeseries or []):
+                        if isinstance(point, dict) and point.get("date"):
+                            observation_date = point["date"]
+                            break
+                    if observation_date is None and isinstance(rec.raw, dict):
+                        latest = rec.raw.get("latest")
+                        if isinstance(latest, dict):
+                            observation_date = latest.get("date")
+                if isinstance(observation_date, str) and observation_date.strip():
+                    row["observation_ts"] = observation_date.strip()
             row.setdefault("fetched_at", fetched_at)
             frag = pd.DataFrame([row])
 

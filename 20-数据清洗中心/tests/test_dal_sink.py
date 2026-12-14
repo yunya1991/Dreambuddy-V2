@@ -258,6 +258,63 @@ def test_multi_series_metric_names_are_key_prefixed():
     assert "index_level" not in names
 
 
+def test_fred_observation_date_is_dal_period_while_fetched_at_stays_collect_time():
+    from data_center.core.contract import DataRecord
+    from data_cleaning.adapters import records_to_cleaned_df
+
+    collected_at = "2026-12-14T10:00:00+00:00"
+    rec = DataRecord(
+        source="fred",
+        category="macro",
+        sub_category="CPIAUCSL",
+        timestamp=collected_at,
+        metrics={"value": 337.196, "date": "2026-11-01"},
+        events=[],
+        timeseries=[{"date": "2026-11-01", "value": 337.196}],
+        raw={"latest": {"date": "2026-11-01", "value": 337.196}},
+    )
+
+    cleaned = records_to_cleaned_df([rec])
+    row = cleaned.df.iloc[0]
+    assert row["timestamp"] == collected_at
+    assert row["observation_ts"] == "2026-11-01"
+    assert row["fetched_at"] == collected_at
+
+    repo = _mock_repo()
+    sink = DalSink(mm_repo=repo)
+    silver = _make_silver(cleaned.df)
+    written = sink.write_silver(silver, source="fred", category="macro", sub_category="CPIAUCSL")
+
+    assert written == 1
+    kwargs = repo.upsert_metric.call_args.kwargs
+    assert kwargs["sub_category"] == "CPIAUCSL"
+    assert kwargs["metric_name"] == "value"
+    assert kwargs["ts"] == datetime(2026, 11, 1, tzinfo=timezone.utc)
+
+
+def test_fred_observation_date_falls_back_to_timeseries_latest_date():
+    from data_center.core.contract import DataRecord
+    from data_cleaning.adapters import records_to_cleaned_df
+
+    collected_at = "2026-12-14T10:00:00Z"
+    rec = DataRecord(
+        source="fred",
+        category="macro",
+        sub_category="CPIAUCSL",
+        timestamp=collected_at,
+        metrics={"asset": "", "value": 337.196},
+        events=[],
+        timeseries=[
+            {"date": "2026-10-01", "value": 337.476},
+            {"date": "2026-11-01", "value": 337.196},
+        ],
+        raw={"latest": {"date": "2026-11-01", "value": 337.196}},
+    )
+
+    row = records_to_cleaned_df([rec]).df.iloc[0]
+    assert row["observation_ts"] == "2026-11-01"
+
+
 def test_flow_stock_metric_names_are_key_prefixed():
     repo = _mock_repo()
     sink = DalSink(mm_repo=repo)
