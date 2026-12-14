@@ -6,7 +6,7 @@
   2. entry23 / exit23 日志是否 10min 内有更新
   3. 22 账本 position_ledger.db 是否 24h 内有写入（仅 exit23 active 时）
   4. execution_decisions.jsonl 是否 24h 内有写入（仅提示）
-  5. 磁盘根分区使用率 <90%
+  5. 磁盘根分区使用率 <90%，且可用空间足够下一次 DAL 全量备份（主库 ×1.2）
   6. 新闻链路：datacenter-scheduler 是否 active、hot_news.json 是否 1h 内刷新、
      news_digest.json / events.jsonl 是否 26h 内有产出（2026-11-30 停摆事故补齐）
 异常经本机 receiver 发飞书；同一检查项 30min 内只发一次。
@@ -27,6 +27,8 @@ LOG = Path("/home/luke/logs/yijing/entry23.log")
 EXIT_LOG = Path("/home/luke/logs/yijing/exit23.log")
 DECISIONS = REPO / "23-四层闭环自进化交易架构/runtime/execution_decisions.jsonl"
 LEDGER = REPO / "22-执行引擎中心/runtime/position_ledger.db"
+DAL_DB = REPO / "19-数据访问层/data/dreambuddy_core.db"
+DAL_BACKUP_REQUIRED_FREE_RATIO = 1.2
 STATE = Path.home() / ".cache/dreambuddy-watchdog.json"
 RECEIVER = "http://127.0.0.1:9098/notify"
 COOLDOWN = 1800
@@ -134,6 +136,28 @@ def check() -> list[dict]:
         problems.append(
             {"key": "disk", "level": "P2", "text": f"**磁盘告警**: 根分区使用率 {pct:.0f}%"}
         )
+
+    # 与 dal-backup 的 VACUUM INTO 预检保持同一口径：即使使用率未到 90%，
+    # 可用空间不足主库 120% 也会导致下一次全量备份失败，需提前清理。
+    try:
+        db_size = DAL_DB.stat().st_size
+    except OSError:
+        pass
+    else:
+        required = db_size * DAL_BACKUP_REQUIRED_FREE_RATIO
+        if usage.free < required:
+            gb = 1024**3
+            problems.append(
+                {
+                    "key": "disk_backup_headroom",
+                    "level": "P1",
+                    "text": (
+                        "**备份余量不足**: 根分区可用 "
+                        f"{usage.free / gb:.1f}G，低于 DAL 主库 ×1.2 所需 "
+                        f"{required / gb:.1f}G；请先执行 backup-retention 清理"
+                    ),
+                }
+            )
 
     # ---- 新闻链路（2026-11-30 scheduler TimeoutStartSec 自杀循环停摆 2 天事故）----
     if not _active(NEWS_SCHEDULER_UNIT):

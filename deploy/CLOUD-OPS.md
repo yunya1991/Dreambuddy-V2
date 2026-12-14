@@ -132,7 +132,7 @@ cd /home/luke/dreambuddy/3.1-FRONTEND && /home/luke/venv-trading/bin/python scri
 | 常量 | 值 | 含义 |
 |---|---|---|
 | `KEEP_DAILY` | 1 | runtime-data-backup/daily 份数 |
-| `KEEP_CORE_DUMPS` | 1 | 每日 DAL core dump 份数（含 sha256）；仓库外 `sync-snapshots/dreambuddy_core.db` 硬链接指向同一 inode 兜底 |
+| `KEEP_CORE_DUMPS` | 1 | 标准 daily、`dreambuddy_core.db.*.bak`、`dreambuddy_core.pre-*.db` **跨后缀合计**保留份数（含 sha256）；最新标准 daily 固定作为快照锚点，仓库外 `sync-snapshots/dreambuddy_core.db` 硬链接指向同一 inode 兜底 |
 | `KEEP_COGNITIVE_DUMPS` | 1 | `backups/` 中一次性 `cognitive_memory*.db` 份数 |
 | `KEEP_NEXT_BUILDS` | 2 | 前端可回滚构建 |
 | `JOURNAL_MAX` | 200M | systemd journal 上限 |
@@ -144,10 +144,11 @@ cd /home/luke/dreambuddy/3.1-FRONTEND && /home/luke/venv-trading/bin/python scri
 
 事故链：主库涨到 18G → `VACUUM INTO` 需要额外等量空间 → 根分区剩余不足 → `sqlite3.OperationalError: database or disk is full` → 遗留 3.5G `.tmp` 残留 → 清理脚本不匹配 `.tmp` → 空间只减不增 → 分区 99%。
 
-已落地三道防线：
+已落地四道防线：
 1. `backup.py` 备份前做空间预检（需 `库大小 × 1.2` 可用空间），不足时明确报错并提示先跑 cleanup；
 2. 备份失败时 `finally` 清理 `.tmp` 与 `-journal`，不再留垃圾；
-3. `dal-backup.service` 增加 `ExecStartPre` 调用 cleanup，先按保留策略腾空间。
+3. `dal-backup.service` 增加 `ExecStartPre` 调用 cleanup，先按保留策略腾空间；
+4. `watchdog.py` 检查同一备份余量：根分区可用空间低于 DAL 主库 ×1.2 时产生 `disk_backup_headroom` / P1 告警；主库缺失或不可读时跳过该项，原根分区使用率 ≥90% 的 `disk` 告警保持不变。
 
 排障命令：
 
