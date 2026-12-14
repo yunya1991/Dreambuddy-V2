@@ -12,6 +12,51 @@
 
 from __future__ import annotations
 
+# 2026-10-15 20:00 至 2026-11-05 14:00 UTC（云端原始数据实查）：
+# 旧 UTXO 采集器在缺少盈利供给时统一写 50.0，并派生 STH=27.5。
+# 仅用于八维展示读取时隔离这段已确认的合成回退；默认训练/价值校验保留原始行。
+C3_UTXO_FALLBACK_START_TS = 1792094400
+C3_UTXO_FALLBACK_END_TS = 1793887200
+_C3_UTXO_FALLBACK_VALUES = {
+    "profit_supply_pct": 50.0,
+    "short_term_holder_supply_pct": 27.5,
+}
+
+
+def _row_ts_seconds(ts) -> int:
+    if hasattr(ts, "timestamp"):
+        return int(ts.timestamp())
+    return int(ts)
+
+
+def _is_c3_utxo_fallback_row(row: tuple, sub_category: str, metric_name: str) -> bool:
+    """严格识别已确认窗口内的精确回退值，禁止扩大为删除所有 50.0。"""
+    expected = _C3_UTXO_FALLBACK_VALUES.get(metric_name)
+    if (
+        expected is None
+        or sub_category != "utxo_age_distribution"
+        or row[0] != "utxo_age_distribution"
+        or row[2] is None
+    ):
+        return False
+    try:
+        if float(row[2]) != expected:
+            return False
+        ts = _row_ts_seconds(row[3])
+    except (TypeError, ValueError, OverflowError, OSError):
+        return False
+    return C3_UTXO_FALLBACK_START_TS <= ts <= C3_UTXO_FALLBACK_END_TS
+
+
+def filter_display_rows(
+    rows: list[tuple],
+    sub_category: str,
+    metric_name: str,
+) -> list[tuple]:
+    """过滤仅用于展示的已知合成回退；其他来源、窗口和真实值原样保留。"""
+    return [row for row in rows if not _is_c3_utxo_fallback_row(row, sub_category, metric_name)]
+
+
 # ----------------------------------------------------------------------
 # P0-4 多源治理：同一 (sub_category, metric_name) 存在多个 source 混排时，
 # 用白名单/优先级裁剪，避免把不同交易所/口径串成一条"假"序列。
@@ -60,18 +105,16 @@ def select_source_series(
     rows: list[tuple],
     sub_category: str,
     metric_name: str,
+    *,
+    display_mode: bool = False,
 ) -> list[tuple]:
     """把 DAL 多源行按治理策略裁剪/拼接为单一有序 ``(ts, value)`` 序列。
 
-    Args:
-        rows: DAL ``query_metric_by_time`` 原样返回的
-              ``[(source, metric_name, value, timestamp(datetime)), ...]``。
-        sub_category: 指标 sub_category（与 rows 对应）。
-        metric_name: 指标 metric_name。
-
-    Returns:
-        按时间升序的 ``[(timestamp, value), ...]``。未配置策略时等价原实现。
+    ``display_mode=True`` 仅隔离已确认的旧采集器合成回退，供八维展示/健康使用；
+    默认 ``False`` 保持训练、价值校验与原始历史物化口径不变。
     """
+    if display_mode:
+        rows = filter_display_rows(rows, sub_category, metric_name)
     raw = [(r[3], float(r[2])) for r in rows if r[2] is not None]
     policy = FACTOR_SOURCE_POLICY.get((sub_category, metric_name))
     if not policy:

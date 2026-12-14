@@ -160,7 +160,6 @@ def test_semantics_hash_is_stable_and_covers_all_entries():
 _POSITIONAL = {
     "fear_greed",
     "profit_supply_pct",
-    "sth_supply_pct",
     "mvrv",
     "nupl",
     "puell_multiple",

@@ -65,10 +65,32 @@ MIN_CALENDAR_DAYS_OVERRIDES: dict[str, int] = {
 }
 WARMING_UP_TARGET_DAYS = 90
 
+# 2026-12-14 C3：三项 P0 候选因子已有真实观测，但日历覆盖不足 250 天。
+# 仅八维展示/健康路径放宽到 1 天；训练物化与价值校验仍使用原 250 天门槛。
+DISPLAY_MIN_CALENDAR_DAYS_OVERRIDES: dict[str, int] = {
+    "exchange_balance_chg": 1,
+    "profit_supply_pct": 1,
+    "sth_supply_pct": 1,
+}
 
-def effective_min_calendar_days(definition: FeatureDefinition, default_min: int) -> int:
-    """因子级门槛：C1 衍生品早期展示覆盖默认值，其余因子沿用调用方门槛。"""
+
+def effective_min_calendar_days(
+    definition: FeatureDefinition,
+    default_min: int,
+    *,
+    display_mode: bool = False,
+) -> int:
+    """返回可用性门槛；展示专用豁免不得泄漏到训练/价值校验。"""
+    if display_mode and definition.metric_name in DISPLAY_MIN_CALENDAR_DAYS_OVERRIDES:
+        return DISPLAY_MIN_CALENDAR_DAYS_OVERRIDES[definition.metric_name]
     return MIN_CALENDAR_DAYS_OVERRIDES.get(definition.metric_name, default_min)
+
+
+def _is_warming_up(definition: FeatureDefinition, n_days: int, display_mode: bool) -> bool:
+    early_exposure = definition.metric_name in MIN_CALENDAR_DAYS_OVERRIDES or (
+        display_mode and definition.metric_name in DISPLAY_MIN_CALENDAR_DAYS_OVERRIDES
+    )
+    return bool(early_exposure and n_days < WARMING_UP_TARGET_DAYS)
 
 
 @dataclass
@@ -91,7 +113,12 @@ def _f(v):
     return float(v)
 
 
-def _base_metadata(definition: FeatureDefinition, spec: Optional[D.DayAggregationSpec]) -> dict:
+def _base_metadata(
+    definition: FeatureDefinition,
+    spec: Optional[D.DayAggregationSpec],
+    *,
+    display_mode: bool = False,
+) -> dict:
     return {
         "n_points": 0,
         "n_calendar_days": 0,
@@ -104,7 +131,9 @@ def _base_metadata(definition: FeatureDefinition, spec: Optional[D.DayAggregatio
         "day_agg": spec.day_agg if spec else None,
         "agg_semantic": spec.agg_semantic if spec else None,
         "pit_unsafe": bool(spec and spec.requires_release_vintage),
-        "min_calendar_days": effective_min_calendar_days(definition, DEFAULT_MIN_CALENDAR_DAYS),
+        "min_calendar_days": effective_min_calendar_days(
+            definition, DEFAULT_MIN_CALENDAR_DAYS, display_mode=display_mode
+        ),
         "warming_up": False,
         "status": STATUS_UNAVAILABLE,
         "unavailable_reason": "no_data" if spec else "unregistered_aggregation",
@@ -146,8 +175,10 @@ def _build_metadata(
     daily: RawSeries,
     as_of: Optional[int],
     min_calendar_days: int,
+    *,
+    display_mode: bool = False,
 ) -> dict:
-    metadata = _base_metadata(definition, spec)
+    metadata = _base_metadata(definition, spec, display_mode=display_mode)
     observed = ~np.isnan(daily.values)
     observed_idx = np.flatnonzero(observed)
     if observed_idx.size == 0:
@@ -160,7 +191,7 @@ def _build_metadata(
     reference = int(as_of) if as_of is not None else last
     age_days = max(0.0, (reference - last) / 86400.0)
     expected = max(1, _expected_periods(spec, first, last, n_days))
-    min_days = effective_min_calendar_days(definition, min_calendar_days)
+    min_days = effective_min_calendar_days(definition, min_calendar_days, display_mode=display_mode)
     metadata.update(
         {
             "n_points": n_points,
@@ -171,11 +202,8 @@ def _build_metadata(
             "coverage_ratio": n_points / expected,
             "pit_unsafe": spec.requires_release_vintage and not _has_release_and_vintage(raw),
             "min_calendar_days": min_days,
-            # 早期展示标记：C1 衍生品有观测即展示，但样本 <90 天时明确告知「积累中」。
-            "warming_up": (
-                definition.metric_name in MIN_CALENDAR_DAYS_OVERRIDES
-                and n_days < WARMING_UP_TARGET_DAYS
-            ),
+            # 早期展示标记：有观测即展示，但样本 <90 天时明确告知「积累中」。
+            "warming_up": _is_warming_up(definition, n_days, display_mode),
             "status": "available",
             "unavailable_reason": "",
         }
@@ -195,17 +223,28 @@ def materialize_with_metadata(
     as_of: Optional[int] = None,
     min_visual_samples: int = DEFAULT_MIN_VISUAL_SAMPLES,
     snapshot_id: str = "",
+    display_mode: bool = False,
 ) -> MaterializationResult:
     """物化并返回血缘元数据；日频门槛参数沿用旧名，语义为最小日历天数。"""
     sub = definition.input_schema.get("panel_sub_category")
     metric = definition.input_schema.get("panel_metric_name")
     spec = D.get_day_aggregation(sub, metric) if sub and metric else None
     if not sub or not metric or spec is None:
-        return MaterializationResult([], _base_metadata(definition, None))
+        return MaterializationResult(
+            [], _base_metadata(definition, None, display_mode=display_mode)
+        )
 
-    raw = load_metric_series(db_path, sub, metric, as_of=as_of)
+    raw = load_metric_series(db_path, sub, metric, as_of=as_of, display_mode=display_mode)
     daily = resample_to_daily_eod(raw, spec, as_of=as_of)
-    metadata = _build_metadata(definition, spec, raw, daily, as_of, min_visual_samples)
+    metadata = _build_metadata(
+        definition,
+        spec,
+        raw,
+        daily,
+        as_of,
+        min_visual_samples,
+        display_mode=display_mode,
+    )
     points = _materialize_series(definition, daily, snapshot_id) if daily.n else []
     metadata.update(summarize_degeneracy(points, definition.scale.min_samples))
     metadata.update(
@@ -233,6 +272,7 @@ def materialize_metadata_only(
     min_visual_samples: int = DEFAULT_MIN_VISUAL_SAMPLES,
     snapshot_id: str = "",
     raw: Optional[RawSeries] = None,
+    display_mode: bool = False,
 ) -> MaterializationResult:
     """健康端点专用：仅计算元数据 + 退化统计，跳过 _materialize_series 的点列表构造。
 
@@ -262,15 +302,23 @@ def materialize_metadata_only(
     }
 
     if not sub or not metric or spec is None:
-        meta = _base_metadata(definition, None)
+        meta = _base_metadata(definition, None, display_mode=display_mode)
         meta.update(lineage)
         meta.update(zero_degen)
         return MaterializationResult([], meta)
 
     if raw is None:
-        raw = load_metric_series(db_path, sub, metric, as_of=as_of)
+        raw = load_metric_series(db_path, sub, metric, as_of=as_of, display_mode=display_mode)
     daily = resample_to_daily_eod(raw, spec, as_of=as_of)
-    metadata = _build_metadata(definition, spec, raw, daily, as_of, min_visual_samples)
+    metadata = _build_metadata(
+        definition,
+        spec,
+        raw,
+        daily,
+        as_of,
+        min_visual_samples,
+        display_mode=display_mode,
+    )
     atype = definition.anchor.anchor_type
     if atype not in {ANCHOR_STRUCTURAL, ANCHOR_DYNAMIC, ANCHOR_STATISTICAL}:
         # 与 materialize_with_metadata 保持一致：unsupported_anchor → unavailable

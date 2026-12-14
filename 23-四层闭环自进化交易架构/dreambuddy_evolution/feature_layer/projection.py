@@ -344,7 +344,10 @@ def _force_payload(
     competition = _competition_payload(ff, factor_name, allocation)
     weight = competition.get("weight") if competition else None
     weighted_force = None
-    if latest is not None:
+    if weight == 0:
+        # 同源派生项明确不贡献力量；即使自身统计强度尚未形成，加权结果也是 0。
+        weighted_force = 0.0
+    elif latest is not None:
         raw_force = latest.get("force")
         if raw_force is not None:
             weighted_force = raw_force if weight is None else _f(raw_force * weight)
@@ -483,6 +486,7 @@ def build_eight_dim_payload(
                 as_of=as_of,
                 min_visual_samples=min_visual_samples,
                 snapshot_id=snapshot_id,
+                display_mode=True,
             )
             available_anchors = [
                 {

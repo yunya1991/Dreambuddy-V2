@@ -38,7 +38,15 @@ import numpy as np
 
 from .contracts import AVAILABILITY_BASIS_TIMESTAMP_EOD
 from .day_agg_registry import DayAggregationSpec
-from .source_policy import select_source_series  # torch-free：避免为取数 import torch
+from .source_policy import (  # torch-free：避免为取数 import torch
+    C3_UTXO_FALLBACK_END_TS as C3_UTXO_FALLBACK_END_TS,
+)
+from .source_policy import (
+    C3_UTXO_FALLBACK_START_TS as C3_UTXO_FALLBACK_START_TS,
+)
+from .source_policy import (
+    select_source_series,
+)
 
 _PACKAGE_DIR = Path(__file__).resolve().parent  # .../feature_layer/
 _DOMAIN_DIR = _PACKAGE_DIR.parent.parent  # .../23-四层闭环自进化交易架构/
@@ -168,10 +176,13 @@ def load_metric_series(
     sub_category: str,
     metric_name: str,
     as_of: Optional[int] = None,
+    *,
+    display_mode: bool = False,
 ) -> RawSeries:
     """读取单个指标的原始观测时序（升序），复用现有 source 治理口径。
 
     PIT 截断：仅保留 timestamp ≤ as_of；并过滤 timestamp > now+1d 的明显未来脏数据。
+    display_mode=True 时额外隔离已确认的 C3 合成回退，不影响默认训练读取。
     """
     con = _connect_ro(db_path)
     try:
@@ -191,7 +202,7 @@ def load_metric_series(
     try:
         # source_policy 是 torch-free 模块（从 exogenous_data_bridge 搬迁而来），
         # 取数路径不再触发 torch import（冷启动 ~1.1s → 接近 0）。
-        ts_vals = select_source_series(rows, sub_category, metric_name)
+        ts_vals = select_source_series(rows, sub_category, metric_name, display_mode=display_mode)
     except Exception:
         governance = "fallback_merge"
         ts_vals = sorted(

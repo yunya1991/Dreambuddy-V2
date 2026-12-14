@@ -3,8 +3,17 @@
 from __future__ import annotations
 
 import sqlite3
+from types import SimpleNamespace
 
+import pytest
+
+from dreambuddy_evolution.feature_layer import dimension_relations as DR
+from dreambuddy_evolution.feature_layer import factor_semantics as S
+from dreambuddy_evolution.feature_layer import force_layer as F
+from dreambuddy_evolution.feature_layer import materializer as M
+from dreambuddy_evolution.feature_layer import panel_source as PS
 from dreambuddy_evolution.feature_layer import projection as P
+from dreambuddy_evolution.feature_layer import registry as R
 
 DAY = 86400
 DAY0 = 1700000000 - (1700000000 % DAY)
@@ -136,3 +145,212 @@ def test_c3_payload_isolation(tmp_path):
         db, as_of=DAY0 + 300 * DAY - 1, min_visual_samples=10, force_dimensions=("C3",)
     )
     assert P.assert_payload_isolation(payload) == []
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-14：已有真实观测可见 + 合成/缺失值隔离 + STH 同源零权重
+# ---------------------------------------------------------------------------
+
+C3_DISPLAY_CASES = [
+    (
+        "exchange_balance_chg",
+        "exchanges_whales",
+        "ex_bal_BTC_chg30d_pct",
+        "C3_exchange_balance_chg_raw_ema20",
+        0.42,
+    ),
+    (
+        "profit_supply_pct",
+        "utxo_age_distribution",
+        "profit_supply_pct",
+        "C3_profit_supply_pct_raw_ema20",
+        43.69,
+    ),
+    (
+        "sth_supply_pct",
+        "utxo_age_distribution",
+        "short_term_holder_supply_pct",
+        "C3_sth_supply_pct_raw_ema20",
+        24.0,
+    ),
+]
+
+
+def _c3_db(tmp_path, rows):
+    db = tmp_path / "c3-display.db"
+    con = sqlite3.connect(str(db))
+    con.execute(
+        "CREATE TABLE mm_metrics (source TEXT, sub_category TEXT, metric_name TEXT,"
+        " metric_value REAL, timestamp INTEGER)"
+    )
+    con.executemany("INSERT INTO mm_metrics VALUES (?,?,?,?,?)", rows)
+    con.commit()
+    con.close()
+    return db
+
+
+@pytest.mark.parametrize(
+    ("factor_name", "sub", "metric", "definition_id", "value"), C3_DISPLAY_CASES
+)
+def test_c3_short_history_visible_only_in_display_mode(
+    tmp_path, factor_name, sub, metric, definition_id, value
+):
+    ts = DAY0 + 12 * DAY
+    source = "utxo_age_distribution" if sub == "utxo_age_distribution" else "panewslab"
+    db = _c3_db(tmp_path, [(source, sub, metric, value, ts)])
+    fd = R.get(definition_id)
+    as_of = DAY0 + 13 * DAY - 1
+
+    training = M.materialize_with_metadata(db, fd, as_of=as_of)
+    assert training.metadata["status"] == "unavailable"
+    assert training.metadata["unavailable_reason"] == "insufficient_calendar_days"
+
+    display = M.materialize_with_metadata(db, fd, as_of=as_of, display_mode=True)
+    assert display.metadata["status"] == "available", display.metadata
+    assert display.metadata["min_calendar_days"] == 1
+    assert display.metadata["warming_up"] is True
+    assert display.points[-1].raw_value == value
+
+
+def test_c3_display_ignores_known_collector_fallback_rows(tmp_path):
+    start = PS.C3_UTXO_FALLBACK_START_TS
+    end = PS.C3_UTXO_FALLBACK_END_TS
+    rows = [
+        (
+            "utxo_age_distribution",
+            "utxo_age_distribution",
+            "profit_supply_pct",
+            50.0,
+            start + DAY,
+        ),
+        (
+            "utxo_age_distribution",
+            "utxo_age_distribution",
+            "short_term_holder_supply_pct",
+            27.5,
+            start + DAY,
+        ),
+        (
+            "utxo_age_distribution",
+            "utxo_age_distribution",
+            "profit_supply_pct",
+            43.69,
+            end + DAY,
+        ),
+        (
+            "utxo_age_distribution",
+            "utxo_age_distribution",
+            "short_term_holder_supply_pct",
+            24.0,
+            end + DAY,
+        ),
+    ]
+    db = _c3_db(tmp_path, rows)
+
+    profit = PS.load_metric_series(
+        db, "utxo_age_distribution", "profit_supply_pct", display_mode=True
+    )
+    sth = PS.load_metric_series(
+        db, "utxo_age_distribution", "short_term_holder_supply_pct", display_mode=True
+    )
+    assert profit.values.tolist() == [43.69]
+    assert sth.values.tolist() == [24.0]
+
+    # 默认训练/验证取数保持原始序列，不在本轮改写历史输入。
+    raw = PS.load_metric_series(db, "utxo_age_distribution", "profit_supply_pct")
+    assert raw.values.tolist() == [50.0, 43.69]
+
+
+def test_c3_fallback_filter_keeps_real_50_outside_confirmed_window(tmp_path):
+    outside = PS.C3_UTXO_FALLBACK_START_TS - 7 * DAY
+    db = _c3_db(
+        tmp_path,
+        [
+            (
+                "utxo_age_distribution",
+                "utxo_age_distribution",
+                "profit_supply_pct",
+                50.0,
+                outside,
+            )
+        ],
+    )
+    raw = PS.load_metric_series(db, "utxo_age_distribution", "profit_supply_pct", display_mode=True)
+    assert raw.values.tolist() == [50.0]
+
+
+def test_sth_is_labeled_as_profit_proxy_and_zero_weight():
+    sem = S.get_semantics("sth_supply_pct")
+    assert sem.parent_factor == "profit_supply_pct"
+    assert sem.force_axis == S.AXIS_NON_DIRECTIONAL
+    assert sem.display_name == "短期持有者供给占比（盈利供给×0.55 代理）"
+    assert "不是独立" in " ".join(sem.caveats)
+
+    ff = SimpleNamespace(semantics=sem, sensitivity=0.9, gate_passed=True)
+    allocation = F.allocate_force_weights({"sth_supply_pct": ff})
+    assert allocation.weight("sth_supply_pct") == 0.0
+
+
+def test_profit_and_sth_do_not_invent_cold_start_direction():
+    profit_sem = S.get_semantics("profit_supply_pct")
+    signals = DR.factor_signal_by_day([43.69, 43.69], [DAY0, DAY0 + DAY], profit_sem)
+    assert not signals
+
+    sth_sem = S.get_semantics("sth_supply_pct")
+    assert DR.is_directional(sth_sem) is False
+    sth_signals = DR.factor_signal_by_day([24.0], [DAY0 + DAY], sth_sem)
+    assert sth_signals == {(DAY0 + DAY) // DAY: 0.0}
+
+
+def test_exchange_balance_has_zero_axis_cold_start_direction():
+    sem = S.get_semantics("exchange_balance_chg")
+    ts = [DAY0 + DAY]
+    signals = DR.factor_signal_by_day([0.42], ts, sem)
+    assert signals[(DAY0 + DAY) // DAY] < 0
+
+
+def test_c3_health_matrix_matches_display_short_history_policy(tmp_path):
+    ts = DAY0 + 20 * DAY
+    rows = []
+    for _, sub, metric, _, value in C3_DISPLAY_CASES:
+        source = "utxo_age_distribution" if sub == "utxo_age_distribution" else "panewslab"
+        rows.append((source, sub, metric, value, ts))
+    db = _c3_db(tmp_path, rows)
+
+    health = P.build_eight_dim_health_matrix(db, as_of=DAY0 + 21 * DAY - 1)
+    by_name = {f["factor"]: f for f in health["factors"]}
+    for name, *_ in C3_DISPLAY_CASES:
+        factor = by_name[name]
+        assert factor["status"] == "available", factor
+        assert factor["min_calendar_days"] == 1
+        assert factor["warming_up"] is True
+
+
+def test_c3_payload_marks_three_short_history_factors_and_sth_weight(tmp_path):
+    rows = []
+    ts = DAY0 + 20 * DAY
+    for _, sub, metric, _, value in C3_DISPLAY_CASES:
+        source = "utxo_age_distribution" if sub == "utxo_age_distribution" else "panewslab"
+        rows.append((source, sub, metric, value, ts))
+    db = _c3_db(tmp_path, rows)
+    payload = P.build_eight_dim_payload(
+        db,
+        as_of=DAY0 + 21 * DAY - 1,
+        force_dimensions=("C3",),
+    )
+    c3 = next(d for d in payload["dimensions"] if d["dimension"] == "C3")
+    by_name = {f["factor_name"]: f for f in c3["factors"]}
+
+    for name, *_ in C3_DISPLAY_CASES:
+        factor = by_name[name]
+        assert factor["status"] == "available", factor
+        assert factor["warming_up"] is True
+        assert factor["n"] >= 1
+
+    sth = by_name["sth_supply_pct"]
+    comp = sth["force"]["competition"]
+    assert comp["role"] == "derivative"
+    assert comp["parent_factor"] == "profit_supply_pct"
+    assert comp["weight"] == 0.0
+    assert sth["force"]["weighted_force"] == 0
+    assert by_name["profit_supply_pct"]["force"]["competition"]["role"] == "primary"

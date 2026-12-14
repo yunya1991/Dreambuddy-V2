@@ -17,6 +17,7 @@ FAIL-OPEN 铁律: API 异常 → 返回空列表不阻塞。
 from __future__ import annotations
 
 import logging
+import math
 from datetime import datetime, timezone
 
 import requests
@@ -70,21 +71,36 @@ class UTXOAgeDistributionCollector(BaseCollector):
         return int(vals[-1]["y"]) if vals else 0
 
     @staticmethod
-    def _fetch_profit_supply() -> float:
-        """通过统一存储接口读取 panewslab cycle_signals 的 profit-supply。"""
+    def _fetch_profit_supply() -> float | None:
+        """读取最新合法盈利供给；缺失、异常或越界时返回 None，绝不伪造 50。"""
         try:
             from data_center.storage.sink_postgres import get_sink
 
             sink = get_sink()
             for rec in sink.query_records(source="panewslab", limit=50):
-                if rec.sub_category == "cycle_signals":
-                    return float(rec.metrics.get("bottom_profit-supply_value", 50.0))
+                if rec.sub_category != "cycle_signals":
+                    continue
+                value = rec.metrics.get("bottom_profit-supply_value")
+                try:
+                    parsed = float(value)
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(parsed) and 0.0 <= parsed <= 100.0:
+                    return parsed
         except Exception:
             pass
-        return 50.0
+        return None
 
-    def _build_records(self, utxo_count: int, profit_supply_pct: float) -> list[DataRecord]:
-        # 派生: profit-supply 越高 → 短期持有者占比越高
+    def _build_records(self, utxo_count: int, profit_supply_pct: float | None) -> list[DataRecord]:
+        try:
+            profit_supply_pct = float(profit_supply_pct)
+        except (TypeError, ValueError):
+            return []
+        if not math.isfinite(profit_supply_pct) or not 0.0 <= profit_supply_pct <= 100.0:
+            logger.warning("UTXO profit supply missing/invalid; skip synthetic age buckets")
+            return []
+
+        # 仅在真实盈利供给存在时生成明确标注的粗粒度代理，不冒充独立年龄观测。
         short_term = round(_clamp(profit_supply_pct * 0.55, 10, 70), 1)
         long_term = round(_clamp(100 - short_term - 25, 15, 70), 1)
         mid_term = round(100 - short_term - long_term, 1)
@@ -107,6 +123,14 @@ class UTXOAgeDistributionCollector(BaseCollector):
             raw={
                 "source": "blockchain.info + panewslab",
                 "derived": True,
+                "derivation": {
+                    "short_term_holder_supply_pct": "clamp(profit_supply_pct * 0.55, 10, 70), rounded to 0.1",
+                    "mid_term_holder_supply_pct": "residual after fixed 25% mid-term assumption",
+                    "long_term_holder_supply_pct": "clamp(100 - short_term - 25, 15, 70)",
+                    "hodl_waves_1y_plus_pct": "same as long_term_holder_supply_pct",
+                    "not_independent": True,
+                    "notice": "All age buckets are coarse formula-derived proxies from profit supply, not observed holder-age cohorts.",
+                },
                 "profit_supply_pct": profit_supply_pct,
             },
         )

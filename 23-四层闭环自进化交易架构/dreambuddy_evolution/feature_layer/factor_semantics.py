@@ -653,11 +653,12 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         (
             "口径依赖交易所冷钱包是否计入。",
             "长期趋势向下（ETF/托管迁移），必须 detrend 后用分位。",
-            "当前有效历史点为 0，暂不能建立历史统计。",
+            "已有真实观测但历史较短；统计分位未形成时只用 0 轴给方向，不生成强度。",
         ),
         DATA_STOCK,
         requires_pairing=("exchange_inflow_24h",),
         competition_group="exchange_supply",
+        cold_start_center=0.0,
     ),
     "profit_supply_pct": _sem(
         "profit_supply_pct",
@@ -676,8 +677,8 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         "获利盘比例、共同基金浮盈、股票筹码盈利比例。",
         "扩张分位；按周期阶段分层。",
         (
-            "样本仅约 21 个有效点，历史统计不足。",
-            "与 sth_supply_pct 同组竞赛；按敏感度分配信号价值，禁止同权重复计权。",
+            "已有真实观测但历史较短，扩张分位未形成时不硬编多空方向。",
+            "sth_supply_pct 是本因子的同源派生代理，只展示、不独立计权，避免重复计权。",
             "比例阈值随周期漂移，用分位不用固定值。",
         ),
         DATA_STOCK,
@@ -713,29 +714,27 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
     "sth_supply_pct": _sem(
         "sth_supply_pct",
         "C3",
-        "短期持有者供给占比",
-        "持有时间较短的 BTC 供应占比，代表投机筹码与换手率。",
+        "短期持有者供给占比（盈利供给×0.55 代理）",
+        "当前入库序列由盈利供给乘以 0.55 并截断到 10–70 后四舍五入得到，"
+        "不是独立的短期持有者链上观测，也不是真实的 UTXO 年龄分桶。",
         CHANNEL_VALUATION,
-        AXIS_POSITIONAL,
+        AXIS_NON_DIRECTIONAL,
         POLARITY_NONE,
-        "短持占比高代表投机筹码多、结构脆弱（空头风险）；占比低代表长期持有者"
-        "主导、结构稳定（多头基础）。",
-        EXTREMUM_REVERSAL,
-        "用历史分位；极端高位对应脆弱结构，极端低位对应筹码稳定。",
-        "level_map(pct_rank(sth_supply), polarity=inverse, lower_tail=0.10, upper_tail=0.90)",
-        "短持筹码增加 → 价格对情绪敏感、抛压脆弱；短持出清 → 筹码结构稳定。",
-        "换手率、短线交易占比、股东结构稳定性。",
-        "扩张分位；按周期阶段分层。",
+        "仅作为盈利供给的同源派生展示项，不独立解释多空方向；方向由父因子 profit_supply_pct 承担。",
+        EXTREMUM_NA,
+        "不按短持供给极值解读筹码出清或投机过热，避免把公式派生值误当独立证据。",
+        "derivative_of(profit_supply_pct)",
+        "盈利供给变化经固定比例映射为本序列；不新增独立传导信息。",
+        "由主指标机械派生的辅助图表，类似同一财务指标的换算口径。",
+        "与盈利供给序列逐点共线，不单独建立统计基准或参加因子竞赛。",
         (
-            "样本仅约 21 个有效点，历史统计不足。",
-            "与 profit_supply_pct 同组竞赛；按敏感度分配信号价值，禁止同权重复计权。",
+            "不是独立的短期持有者链上观测，而是盈利供给派生代理，禁止独立计权。",
+            "保留卡片与序列仅用于核对来源和覆盖；不进入维度方向均值。",
         ),
         DATA_STOCK,
         requires_pairing=("profit_supply_pct",),
         competition_group="holder_profit",
-        level_polarity=LEVEL_INVERSE,
-        level_direction_rule="水平逆向：短期持有者供给占比高（高分位）= 投机筹码脆弱、卖压风险"
-        "（d=-1）；占比低（低分位）= 筹码结构稳定、潜在支撑（d=+1）。",
+        parent_factor="profit_supply_pct",
     ),
     # ------------------------------------------------------------------ C4
     "cpi_z_momentum": _sem(

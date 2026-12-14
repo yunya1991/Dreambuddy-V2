@@ -97,6 +97,8 @@ def load_metric_series_batch(
     db_path: Path,
     keys: list[tuple[str, str]],
     as_of: Optional[int],
+    *,
+    display_mode: bool = False,
 ) -> dict[tuple[str, str], RawSeries]:
     """取全部 keys 的行，分组 + source 治理 + PIT 截断。
 
@@ -168,7 +170,7 @@ def load_metric_series_batch(
     out: dict[tuple[str, str], RawSeries] = {}
     for k in keys:
         sub, metric = k
-        governed = select_source_series(groups.get(k, []), sub, metric)
+        governed = select_source_series(groups.get(k, []), sub, metric, display_mode=display_mode)
         ts_list: list[int] = []
         val_list: list[float] = []
         for ts, val in governed:
@@ -260,7 +262,7 @@ def build_eight_dim_health_matrix(
             factor_specs.append((dim, factor_name, primary, key))
             keys.append(key)
 
-    raw_by_key = load_metric_series_batch(db_path, keys, as_of) if keys else {}
+    raw_by_key = load_metric_series_batch(db_path, keys, as_of, display_mode=True) if keys else {}
 
     dim_summary: dict[str, dict] = {
         d: {
@@ -286,6 +288,7 @@ def build_eight_dim_health_matrix(
                 as_of=as_of,
                 snapshot_id=snapshot_id,
                 raw=raw_by_key.get(key),
+                display_mode=True,
             )
             md = res.metadata
             rec = {
