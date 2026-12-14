@@ -276,6 +276,43 @@ def test_panewslab_normal_point_never_shares_direct_metric_namespace(monkeypatch
     assert len(direct) == (0 if series_only else 1)
 
 
+def test_panewslab_balance_series_latest_point_remains_distinct_from_direct_metric(monkeypatch):
+    ts_json = json.dumps(
+        [
+            {
+                "name": "ex_bal_BTC_total_series",
+                "series": [
+                    {"ts": 1797127200, "v": 2656457.6, "backfill": True},
+                    {"ts": 1797213600, "v": 2657749.2, "backfill": False},
+                ],
+            }
+        ]
+    )
+    row = (
+        "panewslab",
+        "exchanges_whales",
+        "2026-12-14T07:00:00+00:00",
+        json.dumps({"ex_bal_BTC_total": 2639925.38}),
+        ts_json,
+    )
+    conn = _FakeConnection([row])
+    monkeypatch.setattr(backfill, "_pg_conn", lambda: conn)
+
+    rows = list(
+        backfill._iter_metric_rows(
+            "unused",
+            sources={"panewslab"},
+            metric_names={"ex_bal_BTC_total_series"},
+            series_only=True,
+        )
+    )
+
+    assert [(row[0], row[2], row[4]) for row in rows] == [
+        ("panewslab_backfill", "ex_bal_BTC_total_series", 1797127200),
+        ("panewslab", "ex_bal_BTC_total_series", 1797213600),
+    ]
+
+
 def test_iter_metric_rows_series_only_skips_direct_metrics(monkeypatch):
     ts_json = json.dumps(
         [
