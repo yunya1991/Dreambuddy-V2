@@ -50,6 +50,10 @@ DEFAULT_SOURCE_WHITELIST: tuple[str, ...] = (
     "utxo_age_distribution",
     "exchanges_whales",
     "derivatives_spot",
+    "coinmetrics",
+    "coinmetrics_backfill",
+    "kote",
+    "kote_backfill",
     # 宏观
     "fred",
     "forexfactory",
@@ -66,6 +70,7 @@ DEFAULT_SOURCE_WHITELIST: tuple[str, ...] = (
     # 新闻 / 事件
     "odaily_newsflash",
     "panewslab",
+    "panewslab_backfill",
     # web3
     "binance_web3_agg",
 )

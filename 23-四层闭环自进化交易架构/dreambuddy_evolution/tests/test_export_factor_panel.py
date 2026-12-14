@@ -53,6 +53,36 @@ def test_export_is_idempotent(tmp_path):
     assert first["total"] == second["total"] == 3
 
 
+def test_export_includes_onchain_display_and_backfill_sources(tmp_path):
+    core = tmp_path / "core.db"
+    out = tmp_path / "panel.db"
+    _make_core_db(core)
+    con = sqlite3.connect(core)
+    con.executemany(
+        "INSERT INTO mm_metrics VALUES (?,?,?,?,?)",
+        [
+            ("panewslab_backfill", "utxo_age_distribution", "profit_supply_pct", 43.2, 100),
+            ("kote", "utxo_age_distribution", "short_term_holder_supply_pct", 26.0, 200),
+            ("kote_backfill", "utxo_age_distribution", "short_term_holder_supply_pct", 25.4, 100),
+            ("coinmetrics", "coinmetrics_exchange", "exchange_netflow_btc", -2201.0, 200),
+            ("coinmetrics_backfill", "coinmetrics_exchange", "exchange_netflow_btc", 100.0, 100),
+        ],
+    )
+    con.commit()
+    con.close()
+
+    report = export_factor_panel(str(core), str(out))
+
+    assert report["inserted"] == 8
+    panel = sqlite3.connect(out)
+    rows = panel.execute(
+        "SELECT source, metric_name FROM mm_metrics WHERE source IN "
+        "('panewslab_backfill','kote','kote_backfill','coinmetrics','coinmetrics_backfill')"
+    ).fetchall()
+    panel.close()
+    assert len(rows) == 5
+
+
 def test_export_respects_time_window(tmp_path):
     core = tmp_path / "core.db"
     out = tmp_path / "panel.db"
