@@ -31,6 +31,7 @@ const ALL_NAV_ITEMS: NavItem[] = [
   // 2026-11-18：任务看板已内嵌到 Agent 工作台主区，不再单独占一级导航；路由保留作为深链
   { id: 'task-board', label: '任务看板', href: '/dashboard/task', icon: '🗂', section: 'platform', matchPaths: ['/dashboard/task'], hidden: true },
   { id: 'fundamental', label: '基本面', href: '/dashboard/fundamental', icon: '📈', section: 'platform' },
+  { id: 'valuation', label: '资产估值', href: '/dashboard/valuation', icon: '⚖️', section: 'platform' },
   { id: 'news', label: '新闻', href: '/dashboard/news', icon: '📰', section: 'platform' },
   // DESIGN-20261205：经济日历/预测市场/事件推演从基本面拆出为一级入口
   { id: 'calendar-events', label: '经济日历与预测市场', href: '/dashboard/calendar-events', icon: '📅', section: 'platform' },

@@ -3,7 +3,6 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import path from 'path';
 import { queryEventCycle, type EventCycleOperation } from '@/lib/event-cycle';
-import { handleValuationRequest } from '@/lib/valuation/dashboard-server';
 import {
   predictionMarketError,
   predictionMarketHttpStatus,
@@ -70,10 +69,6 @@ async function handleFundamental(
   searchParams: URLSearchParams = new URLSearchParams(),
 ): Promise<NextResponse> {
   const subPath = segments.join('/');
-
-  if (segments[0] === 'valuation') {
-    return handleValuationRequest(segments, searchParams, 'GET');
-  }
 
   if (
     segments.length === 2 &&
@@ -225,8 +220,5 @@ export async function POST(
   { params }: { params: Promise<{ path: string[] }> },
 ) {
   const { path } = await params;
-  if (path[0] === 'valuation') {
-    return handleValuationRequest(path, request.nextUrl.searchParams, 'POST');
-  }
   return handleFundamental(path, request.nextUrl.searchParams.get('days'), request.nextUrl.searchParams);
 }
