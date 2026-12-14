@@ -1,0 +1,222 @@
+{
+  "schema_version": "1.0",
+  "updated_at": "2026-12-13",
+  "source_of_truth": "40-周期神经网络系统/asset_classes.py",
+  "min_members": 5,
+  "peer_groups": [
+    {
+      "name": "crypto.l1_btc",
+      "asset_class": "crypto",
+      "leader": "BTC",
+      "members": ["BTC"],
+      "note": "类级别锚，不做横向分位"
+    },
+    {
+      "name": "crypto.l1_major",
+      "asset_class": "crypto",
+      "leader": "ETH",
+      "members": ["ETH", "SOL", "BNB", "ADA", "AVAX", "NEAR"]
+    },
+    {
+      "name": "crypto.l1_alt",
+      "asset_class": "crypto",
+      "leader": "XRP",
+      "members": ["XRP", "SUI", "APT", "DOT", "ATOM", "LTC", "LINK"]
+    },
+    {
+      "name": "crypto.l2",
+      "asset_class": "crypto",
+      "leader": "ARB",
+      "members": ["ARB", "OP"]
+    },
+    {
+      "name": "crypto.defi",
+      "asset_class": "crypto",
+      "leader": "UNI",
+      "members": ["UNI", "AAVE"]
+    },
+    {
+      "name": "crypto.meme",
+      "asset_class": "crypto",
+      "leader": "DOGE",
+      "members": ["DOGE", "PEPE", "WIF"]
+    },
+    {
+      "name": "crypto.perp_dex",
+      "asset_class": "crypto",
+      "leader": "HYPE",
+      "members": ["HYPE"]
+    },
+    {
+      "name": "us.semis",
+      "asset_class": "us_stock",
+      "leader": "NVDA",
+      "members": ["NVDA", "AMD", "AVGO", "TSM", "ASML", "MU", "ARM"]
+    },
+    {
+      "name": "us.software_platform",
+      "asset_class": "us_stock",
+      "leader": "MSFT",
+      "members": ["AAPL", "MSFT", "GOOGL", "AMZN", "META", "NFLX"]
+    },
+    {
+      "name": "us.financials",
+      "asset_class": "us_stock",
+      "leader": "JPM",
+      "members": ["GS", "JPM", "V", "BRKB", "IBKR"]
+    },
+    {
+      "name": "us.crypto_equity",
+      "asset_class": "us_stock",
+      "leader": "COIN",
+      "members": ["COIN", "MSTR", "HOOD", "CRCL"]
+    },
+    {
+      "name": "us.energy_equity",
+      "asset_class": "us_stock",
+      "leader": "XOM",
+      "members": ["XOM", "CVX", "OXY"]
+    },
+    {
+      "name": "us.industrial",
+      "asset_class": "us_stock",
+      "leader": "GE",
+      "members": ["GE", "DELL"]
+    },
+    {
+      "name": "us.autos",
+      "asset_class": "us_stock",
+      "leader": "TSLA",
+      "members": ["TSLA"]
+    },
+    {
+      "name": "etf.broad",
+      "asset_class": "us_etf",
+      "leader": "SPY",
+      "members": ["SPY", "QQQ", "IWM"]
+    },
+    {
+      "name": "etf.sector_semis",
+      "asset_class": "us_etf",
+      "leader": "SMH",
+      "members": ["SMH", "SOXX"]
+    },
+    {
+      "name": "etf.sector_health",
+      "asset_class": "us_etf",
+      "leader": "XLV",
+      "members": ["XLV", "XBI"]
+    },
+    {
+      "name": "etf.sector_energy",
+      "asset_class": "us_etf",
+      "leader": "XLE",
+      "members": ["XLE"]
+    },
+    {
+      "name": "etf.sector_uranium",
+      "asset_class": "us_etf",
+      "leader": "URNM",
+      "members": ["URNM"]
+    },
+    {
+      "name": "etf.sector_financials",
+      "asset_class": "us_etf",
+      "leader": "XLF",
+      "members": ["XLF"]
+    },
+    {
+      "name": "etf.sector_memory",
+      "asset_class": "us_etf",
+      "leader": "DRAM",
+      "members": ["DRAM"]
+    },
+    {
+      "name": "etf.sector_defense",
+      "asset_class": "us_etf",
+      "leader": "SHLD",
+      "members": ["SHLD"]
+    },
+    {
+      "name": "etf.crypto",
+      "asset_class": "us_etf",
+      "leader": "IBIT",
+      "members": ["IBIT"]
+    },
+    {
+      "name": "us.index",
+      "asset_class": "us_index",
+      "leader": "US500",
+      "members": ["US500", "US100"]
+    },
+    {
+      "name": "apac.index",
+      "asset_class": "apac_index",
+      "leader": "JP225",
+      "members": ["JP225", "KR200", "EWJ", "EWY", "EWT", "EIDO"]
+    },
+    {
+      "name": "cn.equity",
+      "asset_class": "cn_equity",
+      "leader": "CSI300",
+      "members": ["CSI300", "STAR50", "CHINEXT", "TENCENT", "MEITUAN", "XIAOMI", "KUAISHOU", "POPMART", "PDD", "BIDU", "BILI", "JD", "LI"]
+    },
+    {
+      "name": "energy.futures",
+      "asset_class": "energy",
+      "leader": "CL",
+      "members": ["CL", "BZ", "NG", "USO"]
+    },
+    {
+      "name": "industrial_metal.futures",
+      "asset_class": "industrial_metal",
+      "leader": "XCU",
+      "members": ["XCU"]
+    },
+    {
+      "name": "precious_metal.anchor",
+      "asset_class": "precious_metal",
+      "leader": "XAU",
+      "members": ["XAU", "XAG", "XPT", "XPD"]
+    },
+    {
+      "name": "rates_credit.core",
+      "asset_class": "rates_credit",
+      "leader": "TLT",
+      "members": ["TLT"]
+    },
+    {
+      "name": "fx.macro",
+      "asset_class": "fx",
+      "leader": "DXY",
+      "members": ["DXY"]
+    }
+  ],
+  "pending_registration": [
+    {
+      "peer_group": "crypto.defi",
+      "symbols": ["CRV", "1INCH", "CAKE", "SUSHI", "COMP", "MKR", "LDO"],
+      "reason": "SECTOR_MAP 成员尚未登记 40 资产注册表；登记前不得进入估值池"
+    },
+    {
+      "peer_group": "crypto.perp_dex",
+      "symbols": ["GMX", "GNS", "DYDX", "PUMP"],
+      "reason": "SECTOR_MAP/Perp 成员尚未登记 40 资产注册表"
+    },
+    {
+      "peer_group": "crypto.l2",
+      "symbols": ["MATIC", "STX"],
+      "reason": "SECTOR_MAP 成员尚未登记 40 资产注册表"
+    },
+    {
+      "peer_group": "crypto.meme",
+      "symbols": ["SHIB"],
+      "reason": "SECTOR_MAP 成员尚未登记 40 资产注册表"
+    },
+    {
+      "peer_group": "crypto.l1_privacy",
+      "symbols": ["ZEC"],
+      "reason": "BDSM 池成员，40 注册表尚未登记"
+    }
+  ]
+}
