@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sqlite3
 import sys
@@ -58,11 +59,11 @@ def _to_unix_sec(ts_text: str) -> int | None:
     txt = ts_text.replace("Z", "+00:00")
     try:
         dt = datetime.fromisoformat(txt)
-    except ValueError:
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return int(dt.timestamp())
+    except (ValueError, OverflowError, OSError):
         return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return int(dt.timestamp())
 
 
 def _point_ts_to_unix(ts_val) -> int | None:
@@ -73,7 +74,12 @@ def _point_ts_to_unix(ts_val) -> int | None:
     if ts_val is None:
         return None
     if isinstance(ts_val, (int, float)):
-        v = int(ts_val)
+        try:
+            if not math.isfinite(ts_val):
+                return None
+            v = int(ts_val)
+        except (OverflowError, ValueError):
+            return None
         # 毫秒级（13位）→ 转秒
         if v > 10**12:
             return v // 1000
@@ -87,15 +93,13 @@ def _is_numeric(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
-def _expand_panewslab_timeseries(source: str, sub_category: str, ts_json: str) -> Iterable[tuple]:
-    """展开 panewslab timeseries 的 30 日趋势点。
+def _expand_point_timeseries(source: str, sub_category: str, ts_json: str) -> Iterable[tuple]:
+    """展开标准 `{name, series: [{ts, v, backfill}]}` 时序列。
 
-    panewslab timeseries 格式：
-      [{"name": "btc_price", "series": [{"ts": ..., "v": ...}, ...]},
-       {"name": "global_cap", "series": [...]},
-       {"name": "coins_top10", "items": [...]}]  ← 非 series 项跳过
+    `target_sub_category` 可把指标写入另一子域；只有显式 `backfill=True`
+    才给 source 追加 `_backfill`。旧格式没有该字段时保持原 source/sub_category。
 
-    产出：(source, sub_category, metric_name=name, value, unix_ts)
+    产出：(out_source, target_sub_category, metric_name=name, value, unix_ts)
     """
     try:
         ts_list = json.loads(ts_json)
@@ -110,16 +114,38 @@ def _expand_panewslab_timeseries(source: str, sub_category: str, ts_json: str) -
         series = entry.get("series")
         if not name or not isinstance(series, list):
             continue
+        target_sub_category = entry.get("target_sub_category") or sub_category
         for point in series:
             if not isinstance(point, dict):
                 continue
             v = point.get("v")
             if not _is_numeric(v):
                 continue
+            try:
+                value = float(v)
+            except (OverflowError, ValueError):
+                continue
+            if not math.isfinite(value):
+                continue
             unix_ts = _point_ts_to_unix(point.get("ts"))
             if unix_ts is None:
                 continue
-            yield (source, sub_category, str(name), float(v), unix_ts)
+            out_source = f"{source}_backfill" if point.get("backfill") is True else source
+            yield (
+                out_source,
+                str(target_sub_category),
+                str(name),
+                value,
+                unix_ts,
+            )
+
+
+def _expand_panewslab_timeseries(source: str, sub_category: str, ts_json: str) -> Iterable[tuple]:
+    """PANews 旧调用名兼容别名；实现与通用点展开一致。"""
+    yield from _expand_point_timeseries(source, sub_category, ts_json)
+
+
+_POINT_TIMESERIES_SOURCES = frozenset({"panewslab", "coinmetrics", "kote"})
 
 
 def _pg_conn():
@@ -166,22 +192,35 @@ def _metric_name(sub_category: str, metrics: dict, metric_name: str) -> str:
     return f"{key}.{metric_name}" if key else metric_name
 
 
-def _iter_metric_rows(src_db: str) -> Iterable[tuple]:
+def _iter_metric_rows(src_db: str, sources: set[str] | None = None) -> Iterable[tuple]:
     """从 18 records 产出 (source, sub_category, metric_name, metric_value, unix_ts)。
 
     优先读 metrics 列；若 metrics 无数值，fallback 读 timeseries 列的 close 值
     （yfinance 等采集器把价格存在 timeseries 而非 metrics）。
+    ``sources`` 仅缩小读取范围，供定向回填避免触碰其他域记录。
     """
     conn = _pg_conn()
     cur = conn.cursor()
-    cur.execute("""
+    sql = """
         SELECT source, sub_category, timestamp, metrics, timeseries
         FROM records
-        WHERE (metrics IS NOT NULL AND metrics != '')
-           OR (timeseries IS NOT NULL AND timeseries != '')
+        WHERE ((metrics IS NOT NULL AND metrics != '')
+           OR (timeseries IS NOT NULL AND timeseries != ''))
           AND sub_category NOT LIKE 'newsflash%%'
-        """)
+    """
+    params: tuple = ()
+    if sources:
+        source_list = sorted(sources)
+        sql += " AND source = ANY(%s)"
+        params = (source_list,)
+        # 定向回填同一历史点时，按采集时间与自增 id 升序，
+        # 让较新原始记录最后执行 INSERT OR REPLACE，避免旧响应随机覆盖修订值。
+        # 全量 hourly 回填不增加排序，避免在大表上产生额外 sort 成本。
+        sql += " ORDER BY timestamp ASC, id ASC"
+    cur.execute(sql, params)
     for source, sub_category, ts_text, metrics_json, ts_json in cur:
+        if sources and source not in sources:
+            continue
         if not sub_category:
             continue
         if _is_text_sub_category(sub_category):
@@ -215,9 +254,9 @@ def _iter_metric_rows(src_db: str) -> Iterable[tuple]:
                         )
                         found_numeric = True
 
-        # 2. panewslab：展开 timeseries 的 30 日趋势点（btc_price / global_cap 等）
-        if source == "panewslab" and ts_json:
-            yield from _expand_panewslab_timeseries(source, sub_category, ts_json)
+        # 2. 标准点序列：PANews 旧趋势 + coinmetrics/kote 历史点；其他 source 不扩大。
+        if source in _POINT_TIMESERIES_SOURCES and ts_json:
+            yield from _expand_point_timeseries(source, sub_category, ts_json)
 
         # 3. metrics 无数值时，从 timeseries 提取 close 作为 fallback
         #    （yfinance 等采集器把价格存在 timeseries 而非 metrics）
@@ -235,9 +274,14 @@ def _iter_metric_rows(src_db: str) -> Iterable[tuple]:
     conn.close()
 
 
-def backfill(src_db: str, dst_db: str, dry_run: bool = False) -> dict:
-    """执行回填，返回统计信息。"""
-    rows = list(_iter_metric_rows(src_db))
+def backfill(
+    src_db: str,
+    dst_db: str,
+    dry_run: bool = False,
+    sources: set[str] | None = None,
+) -> dict:
+    """执行回填，返回统计信息；sources 非空时只处理指定采集来源。"""
+    rows = list(_iter_metric_rows(src_db, sources=sources))
     total = len(rows)
 
     if dry_run:
@@ -300,7 +344,14 @@ def main() -> None:
     parser.add_argument("--src", default=str(DEFAULT_SRC), help="18 data_center.db 路径")
     parser.add_argument("--dst", default=str(DEFAULT_DST), help="19 dreambuddy_core.db 路径")
     parser.add_argument("--dry-run", action="store_true", help="仅统计不写入")
+    parser.add_argument(
+        "--source",
+        action="append",
+        default=[],
+        help="只回填指定 source，可重复或用逗号分隔；默认全部来源",
+    )
     args = parser.parse_args()
+    sources = {part.strip() for raw in args.source for part in raw.split(",") if part.strip()}
 
     if not Path(args.src).exists():
         print(f"[ERROR] 源库不存在: {args.src}")
@@ -309,8 +360,9 @@ def main() -> None:
     print(f"[backfill] src = {args.src}")
     print(f"[backfill] dst = {args.dst}")
     print(f"[backfill] dry_run = {args.dry_run}")
+    print(f"[backfill] sources = {','.join(sorted(sources)) or 'ALL'}")
 
-    stats = backfill(args.src, args.dst, dry_run=args.dry_run)
+    stats = backfill(args.src, args.dst, dry_run=args.dry_run, sources=sources or None)
     print("\n=== 回填结果 ===")
     for k, v in stats.items():
         print(f"  {k}: {v}")

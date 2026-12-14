@@ -323,7 +323,11 @@ def _competition_payload(
         "leader_asset": sem.leader_asset,
         "weight": _f(weight),
         "equal_weight": equal_weight,
-        "role": "derivative" if sem.parent_factor else "primary",
+        "role": (
+            "derivative"
+            if sem.parent_factor
+            else "observation_only" if sem.zero_weight else "primary"
+        ),
         "parent_factor": sem.parent_factor or None,
         "sensitivity": _f(ff.sensitivity),
         "applied": applied,

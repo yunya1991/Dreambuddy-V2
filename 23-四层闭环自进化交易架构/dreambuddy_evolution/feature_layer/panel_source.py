@@ -38,14 +38,16 @@ import numpy as np
 
 from .contracts import AVAILABILITY_BASIS_TIMESTAMP_EOD
 from .day_agg_registry import DayAggregationSpec
+from .source_policy import (
+    C3_DISPLAY_SOURCE_FAMILIES,
+    FACTOR_SOURCE_POLICY,
+    select_source_series,
+)
 from .source_policy import (  # torch-free：避免为取数 import torch
     C3_UTXO_FALLBACK_END_TS as C3_UTXO_FALLBACK_END_TS,
 )
 from .source_policy import (
     C3_UTXO_FALLBACK_START_TS as C3_UTXO_FALLBACK_START_TS,
-)
-from .source_policy import (
-    select_source_series,
 )
 
 _PACKAGE_DIR = Path(__file__).resolve().parent  # .../feature_layer/
@@ -204,11 +206,20 @@ def load_metric_series(
         # 取数路径不再触发 torch import（冷启动 ~1.1s → 接近 0）。
         ts_vals = select_source_series(rows, sub_category, metric_name, display_mode=display_mode)
     except Exception:
-        governance = "fallback_merge"
-        ts_vals = sorted(
-            [(_ts_to_int(r[3]), float(r[2])) for r in rows],
-            key=lambda x: x[0],
+        policy_key = (sub_category, metric_name)
+        governed = policy_key in FACTOR_SOURCE_POLICY or (
+            display_mode and policy_key in C3_DISPLAY_SOURCE_FAMILIES
         )
+        if governed:
+            # 多源/回填治理失效时禁止退回全源合并：那会绕过口径隔离与历史隔离。
+            governance = "source_policy_error"
+            ts_vals = []
+        else:
+            governance = "fallback_merge"
+            ts_vals = sorted(
+                [(_ts_to_int(r[3]), float(r[2])) for r in rows],
+                key=lambda x: x[0],
+            )
 
     # PIT 截断 + 未来脏数据过滤
     hard_cap = int(time.time()) + FUTURE_TOLERANCE_SEC

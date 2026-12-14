@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
+
+import pytest
 
 _SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
@@ -43,3 +46,152 @@ def test_single_series_sub_category_keeps_metric_name():
 def test_fed_text_is_excluded_from_numeric_metrics():
     assert backfill._is_text_sub_category("fed_text") is True
     assert backfill._is_text_sub_category("ppi_component") is False
+
+
+def _expand(source: str, sub_category: str, entries: list[dict], *, legacy: bool = False):
+    fn = backfill._expand_panewslab_timeseries if legacy else backfill._expand_point_timeseries
+    return list(fn(source, sub_category, json.dumps(entries)))
+
+
+def test_point_expansion_honors_target_subcategory_and_backfill_source():
+    entries = [
+        {
+            "name": "profit_supply_pct",
+            "target_sub_category": "utxo_age_distribution",
+            "series": [
+                {"ts": "2026-12-10T00:00:00Z", "v": 63.1, "backfill": True},
+                {"ts": 1797033600000, "v": 64.2, "backfill": False},
+            ],
+        },
+        {
+            "name": "ex_bal_BTC_total",
+            "target_sub_category": "exchanges_whales",
+            "series": [{"ts": 1796947200000, "v": 100.0, "backfill": True}],
+        },
+    ]
+
+    rows = _expand("panewslab", "cycle_signals", entries)
+
+    assert rows == [
+        ("panewslab_backfill", "utxo_age_distribution", "profit_supply_pct", 63.1, 1796860800),
+        ("panewslab", "utxo_age_distribution", "profit_supply_pct", 64.2, 1797033600),
+        ("panewslab_backfill", "exchanges_whales", "ex_bal_BTC_total", 100.0, 1796947200),
+    ]
+
+
+def test_point_expansion_skips_none_bool_nan_inf_and_invalid_timestamps():
+    entries = [
+        {
+            "name": "bad_values",
+            "series": [
+                {"ts": 1765497600, "v": None, "backfill": True},
+                {"ts": 1765497600, "v": True, "backfill": True},
+                {"ts": 1765497600, "v": "1.25", "backfill": True},
+                {"ts": 1765497600, "v": float("nan"), "backfill": True},
+                {"ts": 1765497600, "v": float("inf"), "backfill": True},
+                {"ts": 1765497600, "v": float("-inf"), "backfill": True},
+                {"ts": 1765497600, "v": 10**400, "backfill": True},
+                {"ts": None, "v": 1.0, "backfill": True},
+                {"ts": "not-a-time", "v": 1.0, "backfill": True},
+                {"ts": float("nan"), "v": 1.0, "backfill": True},
+                {"ts": 1797033600000, "v": 0, "backfill": False},
+            ],
+        }
+    ]
+
+    assert _expand("kote", "kote_onchain", entries) == [
+        ("kote", "kote_onchain", "bad_values", 0.0, 1797033600)
+    ]
+
+
+def test_legacy_panewslab_points_without_backfill_keep_exact_source_and_subcategory():
+    entries = [
+        {
+            "name": "btc_price",
+            "series": [
+                {"ts": "2026-12-10T00:00:00Z", "v": 90000.0},
+                {"ts": 1797033600000, "v": 91000.0},
+            ],
+        },
+        {"name": "coins_top10", "items": [{"symbol": "BTC"}]},
+    ]
+
+    expected = [
+        ("panewslab", "overview_market", "btc_price", 90000.0, 1796860800),
+        ("panewslab", "overview_market", "btc_price", 91000.0, 1797033600),
+    ]
+    assert _expand("panewslab", "overview_market", entries) == expected
+    assert _expand("panewslab", "overview_market", entries, legacy=True) == expected
+
+
+class _FakeCursor:
+    def __init__(self, rows):
+        self._rows = rows
+        self.sql = ""
+
+    def execute(self, sql, *_args, **_kwargs):
+        self.sql = sql
+        return None
+
+    def __iter__(self):
+        return iter(self._rows)
+
+
+class _FakeConnection:
+    def __init__(self, rows):
+        self._cursor = _FakeCursor(rows)
+        self.closed = False
+
+    def cursor(self):
+        return self._cursor
+
+    def close(self):
+        self.closed = True
+
+
+def _record_row(source: str):
+    ts_json = json.dumps(
+        [
+            {
+                "name": "metric_a",
+                "series": [{"ts": 1765497600, "v": 1.5, "backfill": False}],
+            }
+        ]
+    )
+    return (source, "test_sub", "2026-12-14T00:00:00+00:00", "{}", ts_json)
+
+
+def test_iter_metric_rows_expands_only_panewslab_coinmetrics_and_kote(monkeypatch):
+    sources = ["panewslab", "coinmetrics", "kote", "yfinance", "other"]
+    conn = _FakeConnection([_record_row(source) for source in sources])
+    monkeypatch.setattr(backfill, "_pg_conn", lambda: conn)
+
+    rows = list(backfill._iter_metric_rows("unused"))
+
+    assert [row[0] for row in rows] == ["panewslab", "coinmetrics", "kote"]
+    assert all(row[2:] == ("metric_a", 1.5, 1765497600) for row in rows)
+    assert conn.closed is True
+
+
+def test_iter_metric_rows_source_filter_applies_before_expansion(monkeypatch):
+    conn = _FakeConnection([_record_row(source) for source in ("panewslab", "kote")])
+    monkeypatch.setattr(backfill, "_pg_conn", lambda: conn)
+
+    rows = list(backfill._iter_metric_rows("unused", sources={"kote"}))
+
+    assert [row[0] for row in rows] == ["kote"]
+
+
+def test_iter_metric_rows_orders_record_revisions_deterministically(monkeypatch):
+    conn = _FakeConnection([])
+    monkeypatch.setattr(backfill, "_pg_conn", lambda: conn)
+
+    assert list(backfill._iter_metric_rows("unused", sources={"panewslab"})) == []
+
+    normalized = " ".join(conn._cursor.sql.upper().split())
+    assert "ORDER BY TIMESTAMP ASC, ID ASC" in normalized
+
+
+@pytest.mark.parametrize("bad_json", [None, "", "not-json", "{}", "[1, 2]"])
+def test_point_expansion_tolerates_bad_json_and_non_entries(bad_json):
+    assert list(backfill._expand_point_timeseries("kote", "test_sub", bad_json)) == []

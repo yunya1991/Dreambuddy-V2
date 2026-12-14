@@ -1113,6 +1113,26 @@ class CollectionScheduler:
                 interval_sec=14400,  # 4 小时
             )
         )
+        # ── chain/coinmetrics（6h，交易所流入/流出/余额及流通供给）
+        tasks.append(
+            CollectionTask(
+                name="coinmetrics_exchange_daily",
+                category="chain",
+                source="coinmetrics",
+                params={"lookback_days": 30},
+                interval_sec=21600,
+            )
+        )
+        # ── chain/kote（6h，UTXO<155d 年龄队列；无 KOTE_API_KEY 时安全跳过）
+        tasks.append(
+            CollectionTask(
+                name="kote_onchain_daily",
+                category="chain",
+                source="kote",
+                params={"lookback_days": 30},
+                interval_sec=21600,
+            )
+        )
         # ── chain/social_volume（30min，社交声量）
         #    从新闻采集器记录计数派生，30min 与新闻采集频率对齐
         tasks.append(

@@ -73,6 +73,9 @@ def _register_defaults(reg: Registry) -> None:
     from data_center.collectors.chain.blockscout_collector import BlockscoutCollector
     from data_center.collectors.chain.ccxt_collector import CcxtCollector
     from data_center.collectors.chain.coinglass_collector import CoinglassCollector
+    from data_center.collectors.chain.coinmetrics_exchange_collector import (
+        CoinMetricsExchangeCollector,
+    )
     from data_center.collectors.chain.defillama_collector import DeFiLlamaCollector
 
     # 🆕 P1 数据源补全
@@ -90,6 +93,7 @@ def _register_defaults(reg: Registry) -> None:
 
     # 🆕 P2 数据源补全
     from data_center.collectors.chain.google_trends_collector import GoogleTrendsCollector
+    from data_center.collectors.chain.kote_onchain_collector import KoteOnchainCollector
 
     # 🆕 P0 基本面缺失数据补全（Binance 免费 API + 派生）
     from data_center.collectors.chain.long_short_ratio_collector import LongShortRatioCollector
@@ -173,6 +177,8 @@ def _register_defaults(reg: Registry) -> None:
     reg.register("chain", "mempool", MempoolCollector)
     reg.register("chain", "bgeometrics", BGeometricsCollector)
     reg.register("chain", "coinglass", CoinglassCollector)
+    reg.register("chain", "coinmetrics", CoinMetricsExchangeCollector)
+    reg.register("chain", "kote", KoteOnchainCollector)
     reg.register("finance", "etf_flow", EtfFlowCollector)
     # 🆕 P1 数据源补全
     reg.register("chain", "deribit", DeribitOptionsCollector)

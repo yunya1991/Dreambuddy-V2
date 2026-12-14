@@ -143,8 +143,10 @@ class FactorSemantics:
     cold_start_center: float | None = None
     # 无零轴但有观测时也必须参与：缺信号默认中性 0（默认低权重），不伪造多空。
     cold_start_default_neutral: bool = False
-    # 同源派生展示项：保留卡片与原始序列，但不独立参加竞赛、不分配权重。
+    # 同源派生项：不独立参加竞赛、不分配权重。
     parent_factor: str = ""
+    # 独立观测但尚未通过增量价值校验时，可显式只展示、不参与力量竞赛。
+    zero_weight: bool = False
 
     def __post_init__(self) -> None:
         if self.force_axis not in FORCE_AXES:
@@ -235,6 +237,7 @@ def _sem(
     cold_start_center: float | None = None,
     cold_start_default_neutral: bool = False,
     parent_factor: str = "",
+    zero_weight: bool = False,
 ) -> FactorSemantics:
     return FactorSemantics(
         factor_name=factor_name,
@@ -264,6 +267,7 @@ def _sem(
         cold_start_center=cold_start_center,
         cold_start_default_neutral=cold_start_default_neutral,
         parent_factor=parent_factor,
+        zero_weight=zero_weight,
     )
 
 
@@ -678,7 +682,8 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         "扩张分位；按周期阶段分层。",
         (
             "已有真实观测但历史较短，扩张分位未形成时不硬编多空方向。",
-            "sth_supply_pct 是本因子的同源派生代理，只展示、不独立计权，避免重复计权。",
+            "sth_supply_pct 展示短期持有者的 UTXO 年龄队列占比；当前只作非方向观察并保持零权，"
+            "不与盈利供给混作同一公式信号。",
             "比例阈值随周期漂移，用分位不用固定值。",
         ),
         DATA_STOCK,
@@ -714,27 +719,35 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
     "sth_supply_pct": _sem(
         "sth_supply_pct",
         "C3",
-        "短期持有者供给占比（盈利供给×0.55 代理）",
-        "当前入库序列由盈利供给乘以 0.55 并截断到 10–70 后四舍五入得到，"
-        "不是独立的短期持有者链上观测，也不是真实的 UTXO 年龄分桶。",
+        "短期持有者供给占比（UTXO<155天近似）",
+        "Kote 等链上数据源按 UTXO 创建年龄统计，将短期持有者供给近似定义为 UTXO<155天 的 "
+        "BTC 供给；分母为同期流通供给。它描述筹码年龄结构，不是盈利供给的换算值，"
+        "也不是 Glassnode 按实体识别后的短期持有者口径。",
         CHANNEL_VALUATION,
         AXIS_NON_DIRECTIONAL,
         POLARITY_NONE,
-        "仅作为盈利供给的同源派生展示项，不独立解释多空方向；方向由父因子 profit_supply_pct 承担。",
+        "该指标只描述短期 UTXO 持有供给的占比变化，不直接映射多空方向；"
+        "需结合价格、盈利供给与长期持有者行为联读。",
         EXTREMUM_NA,
-        "不按短持供给极值解读筹码出清或投机过热，避免把公式派生值误当独立证据。",
-        "derivative_of(profit_supply_pct)",
-        "盈利供给变化经固定比例映射为本序列；不新增独立传导信息。",
-        "由主指标机械派生的辅助图表，类似同一财务指标的换算口径。",
-        "与盈利供给序列逐点共线，不单独建立统计基准或参加因子竞赛。",
+        "当前不按短持供给极值生成方向或强度，避免把 UTXO 年龄队列占比直接解释为筹码出清或投机过热。",
+        "utxo_age_cohort_share(age<155d, denominator=circulating_supply); display_only",
+        "新创建或移动的 UTXO 进入低年龄队列，随币龄增长离开该队列；"
+        "交易所内部归集、自转账与钱包迁移会改变 UTXO 年龄而不一定改变真实持有人的经济行为。",
+        "链上 UTXO 年龄分布中的短期队列供给占比；与 Glassnode 实体级 STH 供给指标仅概念相近，口径不同。",
+        "按来源分别检查时间覆盖、分母一致性和异常跳变；Kote 新序列通过 PIT/价值校验前不进入训练，"
+        "当前不建立独立方向统计基准或参加因子权重分配。",
         (
-            "不是独立的短期持有者链上观测，而是盈利供给派生代理，禁止独立计权。",
-            "保留卡片与序列仅用于核对来源和覆盖；不进入维度方向均值。",
+            "UTXO<155天是年龄近似，不是 Glassnode 实体口径；自转账、混币和交易所内部转账可能造成噪声。",
+            "分母使用流通供给，不等于可交易供给或交易所余额；不同来源的年龄阈值与分母不可拼接。",
+            "该观测尚未完成独立 PIT 与增量价值校验，当前不独立计权；"
+            "zero_weight 是研究状态，不代表指标永久无效。",
+            "保留卡片与序列用于核对来源和覆盖；当前 weight=0，不进入维度方向均值。",
+            "训练保留旧盈利供给公式代理以维持历史口径；它不作为本卡片的年龄观测回退。",
         ),
         DATA_STOCK,
         requires_pairing=("profit_supply_pct",),
         competition_group="holder_profit",
-        parent_factor="profit_supply_pct",
+        zero_weight=True,
     ),
     # ------------------------------------------------------------------ C4
     "cpi_z_momentum": _sem(

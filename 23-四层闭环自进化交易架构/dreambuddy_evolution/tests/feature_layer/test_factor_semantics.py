@@ -110,6 +110,44 @@ def test_fg_volatility_is_inverted_dvol_percentile_and_child_of_dvol():
     assert sem.force_axis == S.AXIS_NON_DIRECTIONAL
 
 
+def test_sth_semantics_describes_real_utxo_age_cohort_without_proxy_claims():
+    sem = S.get_semantics("sth_supply_pct")
+    profit_sem = S.get_semantics("profit_supply_pct")
+    text = " ".join(
+        (
+            sem.display_name,
+            sem.economic_meaning,
+            sem.direction_rule,
+            sem.extremum_rule,
+            sem.force_expression,
+            sem.transmission,
+            sem.traditional_analog,
+            sem.statistic_basis,
+            *sem.caveats,
+            *profit_sem.caveats,
+        )
+    )
+
+    assert sem.display_name == "短期持有者供给占比（UTXO<155天近似）"
+    assert "UTXO<155天" in sem.economic_meaning
+    assert "流通供给" in sem.economic_meaning
+    assert "Kote" in text
+    assert "Glassnode" in text and "实体口径" in text
+    assert "自转账" in text and "交易所内部转账" in text
+    assert "0.55" not in text
+    assert "逐点共线" not in text
+    assert "同源派生代理" not in text
+    assert "父因子" not in text
+    assert "训练保留旧盈利供给公式代理" in sem.caveats[-1]
+    assert "不作为本卡片的年龄观测回退" in sem.caveats[-1]
+    assert sem.force_axis == S.AXIS_NON_DIRECTIONAL
+    assert sem.direction_polarity == S.POLARITY_NONE
+    assert sem.extremum_reading == S.EXTREMUM_NA
+    assert sem.parent_factor == ""
+    assert sem.zero_weight is True
+    assert any("不独立计权" in c for c in sem.caveats)
+
+
 def test_same_source_caveats_are_competition_based():
     for name in (
         "fear_greed",

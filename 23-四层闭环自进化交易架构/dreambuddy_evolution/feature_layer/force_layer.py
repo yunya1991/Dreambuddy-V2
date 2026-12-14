@@ -275,12 +275,12 @@ def allocate_force_weights(
     zero_weight_factors: set[str] = set()
     for name, ff in forces.items():
         key = G.competition_key(ff.semantics)
-        if key is None and not ff.semantics.parent_factor:
+        if key is None and not (ff.semantics.parent_factor or ff.semantics.zero_weight):
             continue
         if key is not None:
             keys[name] = key
-        if ff.semantics.parent_factor:
-            # 同源派生项只展示，不参与组内归一化，避免稀释父因子权重。
+        if ff.semantics.parent_factor or ff.semantics.zero_weight:
+            # 派生项或未通过增量价值校验的独立观测只展示，不参与组内归一化。
             zero_weight_factors.add(name)
             continue
         if key is None:

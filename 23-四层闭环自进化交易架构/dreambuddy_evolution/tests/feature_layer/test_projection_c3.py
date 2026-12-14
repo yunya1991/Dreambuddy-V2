@@ -14,6 +14,7 @@ from dreambuddy_evolution.feature_layer import materializer as M
 from dreambuddy_evolution.feature_layer import panel_source as PS
 from dreambuddy_evolution.feature_layer import projection as P
 from dreambuddy_evolution.feature_layer import registry as R
+from dreambuddy_evolution.feature_layer import source_policy as SP
 
 DAY = 86400
 DAY0 = 1700000000 - (1700000000 % DAY)
@@ -153,7 +154,7 @@ def test_c3_payload_isolation(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 2026-12-14：已有真实观测可见 + 合成/缺失值隔离 + STH 同源零权重
+# 2026-12-14：已有真实观测可见 + 合成/缺失值隔离 + STH 展示期零权重
 # ---------------------------------------------------------------------------
 
 C3_DISPLAY_CASES = [
@@ -201,8 +202,12 @@ def test_c3_short_history_visible_only_in_display_mode(
     tmp_path, factor_name, sub, metric, definition_id, value
 ):
     ts = DAY0 + 12 * DAY
-    source = "utxo_age_distribution" if sub == "utxo_age_distribution" else "panewslab"
-    db = _c3_db(tmp_path, [(source, sub, metric, value, ts)])
+    source = "kote" if metric == "short_term_holder_supply_pct" else "panewslab"
+    rows = [(source, sub, metric, value, ts)]
+    if metric == "short_term_holder_supply_pct":
+        # 训练侧仍只读旧代理；展示侧必须优先选择同 ts 的 Kote 年龄序列。
+        rows.append(("utxo_age_distribution", sub, metric, value, ts))
+    db = _c3_db(tmp_path, rows)
     fd = R.get(definition_id)
     as_of = DAY0 + 13 * DAY - 1
 
@@ -259,11 +264,16 @@ def test_c3_display_ignores_known_collector_fallback_rows(tmp_path):
         db, "utxo_age_distribution", "short_term_holder_supply_pct", display_mode=True
     )
     assert profit.values.tolist() == [43.69]
-    assert sth.values.tolist() == [24.0]
+    # 旧 27.5/24.0 均为盈利供给派生代理，不得在新 UTXO 年龄卡片中复活。
+    assert sth.values.tolist() == []
 
     # 默认训练/验证取数保持原始序列，不在本轮改写历史输入。
     raw = PS.load_metric_series(db, "utxo_age_distribution", "profit_supply_pct")
     assert raw.values.tolist() == [50.0, 43.69]
+    sth_training = PS.load_metric_series(
+        db, "utxo_age_distribution", "short_term_holder_supply_pct"
+    )
+    assert sth_training.values.tolist() == [27.5, 24.0]
 
 
 def test_c3_fallback_filter_keeps_real_50_outside_confirmed_window(tmp_path):
@@ -284,13 +294,188 @@ def test_c3_fallback_filter_keeps_real_50_outside_confirmed_window(tmp_path):
     assert raw.values.tolist() == [50.0]
 
 
-def test_sth_is_labeled_as_profit_proxy_and_zero_weight():
-    sem = S.get_semantics("sth_supply_pct")
-    assert sem.parent_factor == "profit_supply_pct"
-    assert sem.force_axis == S.AXIS_NON_DIRECTIONAL
-    assert sem.display_name == "短期持有者供给占比（盈利供给×0.55 代理）"
-    assert "不是独立" in " ".join(sem.caveats)
+def _c3_row(source: str, value, ts: int, metric: str = "profit_supply_pct") -> tuple:
+    return (source, metric, value, ts)
 
+
+def _values(rows) -> list[float]:
+    return [value for _, value in rows]
+
+
+def test_training_excludes_backfill_sources_globally_and_display_can_read_them():
+    rows = [
+        _c3_row("custom_source", 1.0, DAY0, "custom_metric"),
+        _c3_row("custom_source_backfill", 2.0, DAY0 + DAY, "custom_metric"),
+        _c3_row("another_source", 3.0, DAY0 + 2 * DAY, "custom_metric"),
+    ]
+
+    training = SP.select_source_series(rows, "custom_sub", "custom_metric")
+    assert training == [(DAY0, 1.0), (DAY0 + 2 * DAY, 3.0)]
+
+    display = SP.select_source_series(rows, "custom_sub", "custom_metric", display_mode=True)
+    assert display == [
+        (DAY0, 1.0),
+        (DAY0 + DAY, 2.0),
+        (DAY0 + 2 * DAY, 3.0),
+    ]
+
+
+def test_profit_training_keeps_all_non_backfill_sources():
+    rows = [
+        _c3_row("panewslab", 40.0, DAY0),
+        _c3_row("panewslab_backfill", 41.0, DAY0 + DAY),
+        _c3_row("utxo_age_distribution", 42.0, DAY0 + 2 * DAY),
+        _c3_row("blockchain_info", 43.0, DAY0 + 3 * DAY),
+        _c3_row("community_source", 44.0, DAY0 + 4 * DAY),
+    ]
+
+    training = SP.select_source_series(rows, "utxo_age_distribution", "profit_supply_pct")
+    assert _values(training) == [40.0, 42.0, 43.0, 44.0]
+
+
+def test_profit_display_merges_only_panews_family_with_normal_source_wins():
+    rows = [
+        _c3_row("panewslab_backfill", 30.0, DAY0),
+        _c3_row("panewslab", 40.0, DAY0),  # 同 ts：正常 panewslab 优先于 backfill
+        _c3_row("panewslab_backfill", 31.0, DAY0 + DAY),
+        _c3_row("utxo_age_distribution", 99.0, DAY0 + DAY),
+        _c3_row("panewslab", 42.0, DAY0 + 2 * DAY),
+        _c3_row("utxo_age_distribution", 100.0, DAY0 + 3 * DAY),
+        _c3_row("blockchain_info", 101.0, DAY0 + 4 * DAY),
+    ]
+
+    display = SP.select_source_series(
+        rows, "utxo_age_distribution", "profit_supply_pct", display_mode=True
+    )
+    assert display == [(DAY0, 40.0), (DAY0 + DAY, 31.0), (DAY0 + 2 * DAY, 42.0)]
+
+
+def test_profit_display_falls_back_to_legacy_only_when_panews_has_no_valid_rows():
+    rows = [
+        _c3_row("panewslab", None, DAY0),
+        _c3_row("panewslab_backfill", None, DAY0 + DAY),
+        _c3_row("utxo_age_distribution", 43.0, DAY0 + 2 * DAY),
+        _c3_row("blockchain_info", 44.0, DAY0 + 3 * DAY),
+    ]
+
+    display = SP.select_source_series(
+        rows, "utxo_age_distribution", "profit_supply_pct", display_mode=True
+    )
+    assert display == [(DAY0 + 2 * DAY, 43.0)]
+
+
+def test_profit_display_uses_blockchain_info_after_panews_and_legacy_absent():
+    rows = [
+        _c3_row("panewslab_backfill", None, DAY0),
+        _c3_row("blockchain_info", 44.0, DAY0 + DAY),
+    ]
+
+    display = SP.select_source_series(
+        rows, "utxo_age_distribution", "profit_supply_pct", display_mode=True
+    )
+    assert display == [(DAY0 + DAY, 44.0)]
+
+
+def test_sth_display_merges_only_kote_family_with_normal_source_wins():
+    metric = "short_term_holder_supply_pct"
+    rows = [
+        _c3_row("kote_backfill", 20.0, DAY0, metric),
+        _c3_row("kote", 25.0, DAY0, metric),
+        _c3_row("kote_backfill", 21.0, DAY0 + DAY, metric),
+        _c3_row("utxo_age_distribution", 99.0, DAY0 + DAY, metric),
+        _c3_row("kote", 26.0, DAY0 + 2 * DAY, metric),
+        _c3_row("utxo_age_distribution", 24.0, DAY0 + 3 * DAY, metric),
+    ]
+
+    display = SP.select_source_series(rows, "utxo_age_distribution", metric, display_mode=True)
+    assert display == [(DAY0, 25.0), (DAY0 + DAY, 21.0), (DAY0 + 2 * DAY, 26.0)]
+
+
+def test_sth_display_does_not_fall_back_to_legacy_proxy_without_kote():
+    metric = "short_term_holder_supply_pct"
+    rows = [
+        _c3_row("kote", None, DAY0, metric),
+        _c3_row("kote_backfill", None, DAY0 + DAY, metric),
+        _c3_row("utxo_age_distribution", 24.0, DAY0 + 2 * DAY, metric),
+    ]
+
+    display = SP.select_source_series(rows, "utxo_age_distribution", metric, display_mode=True)
+    assert display == []
+
+
+def test_sth_training_allows_only_legacy_source_even_when_kote_exists():
+    metric = "short_term_holder_supply_pct"
+    rows = [
+        _c3_row("kote", 25.0, DAY0, metric),
+        _c3_row("kote_backfill", 26.0, DAY0 + DAY, metric),
+        _c3_row("utxo_age_distribution", 24.0, DAY0 + 2 * DAY, metric),
+        _c3_row("blockchain_info", 23.0, DAY0 + 3 * DAY, metric),
+    ]
+
+    training = SP.select_source_series(rows, "utxo_age_distribution", metric)
+    assert training == [(DAY0 + 2 * DAY, 24.0)]
+
+    display = SP.select_source_series(rows, "utxo_age_distribution", metric, display_mode=True)
+    assert display == [(DAY0, 25.0), (DAY0 + DAY, 26.0)]
+
+
+@pytest.mark.parametrize(
+    ("sub_category", "metric_name"),
+    [
+        ("utxo_age_distribution", "short_term_holder_supply_pct"),
+        ("etf_flow", "total_flow"),
+    ],
+)
+def test_source_policy_error_fails_closed_for_governed_metrics(
+    tmp_path, monkeypatch, sub_category, metric_name
+):
+    db = _c3_db(
+        tmp_path,
+        [
+            ("kote_backfill", sub_category, metric_name, 25.0, DAY0),
+            ("other_source", sub_category, metric_name, 99.0, DAY0 + DAY),
+        ],
+    )
+
+    def _raise(*args, **kwargs):
+        raise RuntimeError("policy unavailable")
+
+    monkeypatch.setattr(PS, "select_source_series", _raise)
+    raw = PS.load_metric_series(db, sub_category, metric_name, display_mode=True)
+
+    assert raw.values.tolist() == []
+    assert raw.source_governance == "source_policy_error"
+
+
+def test_sth_has_utxo_age_semantics_and_forced_zero_weight():
+    sem = S.get_semantics("sth_supply_pct")
+    text = " ".join(
+        (
+            sem.display_name,
+            sem.economic_meaning,
+            sem.direction_rule,
+            sem.extremum_rule,
+            sem.force_expression,
+            sem.transmission,
+            sem.traditional_analog,
+            sem.statistic_basis,
+            *sem.caveats,
+        )
+    )
+    assert "UTXO<155天" in text
+    assert "流通供给" in text
+    assert "Glassnode" in text and "实体口径" in text
+    assert "自转账" in text and "交易所内部转账" in text
+    assert "0.55" not in text
+    assert "逐点共线" not in text
+    assert "盈利供给乘以" not in text
+    assert sem.force_axis == S.AXIS_NON_DIRECTIONAL
+    assert sem.direction_polarity == S.POLARITY_NONE
+    assert sem.extremum_reading == S.EXTREMUM_NA
+
+    assert sem.parent_factor == ""
+    assert sem.zero_weight is True
+    assert any("不独立计权" in caveat for caveat in sem.caveats)
     ff = SimpleNamespace(semantics=sem, sensitivity=0.9, gate_passed=True)
     allocation = F.allocate_force_weights({"sth_supply_pct": ff})
     assert allocation.weight("sth_supply_pct") == 0.0
@@ -318,7 +503,7 @@ def test_c3_health_matrix_matches_display_short_history_policy(tmp_path):
     ts = DAY0 + 20 * DAY
     rows = []
     for _, sub, metric, _, value in C3_DISPLAY_CASES:
-        source = "utxo_age_distribution" if sub == "utxo_age_distribution" else "panewslab"
+        source = "kote" if metric == "short_term_holder_supply_pct" else "panewslab"
         rows.append((source, sub, metric, value, ts))
     db = _c3_db(tmp_path, rows)
 
@@ -335,7 +520,7 @@ def test_c3_payload_marks_three_short_history_factors_and_sth_weight(tmp_path):
     rows = []
     ts = DAY0 + 20 * DAY
     for _, sub, metric, _, value in C3_DISPLAY_CASES:
-        source = "utxo_age_distribution" if sub == "utxo_age_distribution" else "panewslab"
+        source = "kote" if metric == "short_term_holder_supply_pct" else "panewslab"
         rows.append((source, sub, metric, value, ts))
     db = _c3_db(tmp_path, rows)
     payload = P.build_eight_dim_payload(
@@ -354,8 +539,8 @@ def test_c3_payload_marks_three_short_history_factors_and_sth_weight(tmp_path):
 
     sth = by_name["sth_supply_pct"]
     comp = sth["force"]["competition"]
-    assert comp["role"] == "derivative"
-    assert comp["parent_factor"] == "profit_supply_pct"
+    assert comp["role"] == "observation_only"
+    assert comp["parent_factor"] is None
     assert comp["weight"] == 0.0
     assert sth["force"]["weighted_force"] == 0
     assert by_name["profit_supply_pct"]["force"]["competition"]["role"] == "primary"

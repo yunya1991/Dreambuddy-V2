@@ -22,6 +22,7 @@ fail-open：除 429 抛 RateLimitError 外，所有 HTTP/解析异常 → 静默
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 from typing import Any
 
@@ -82,6 +83,76 @@ _MEME_FEATURE = ("meme-risk-appetite-v2", "跨链 MEME 风险偏好指数")
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat()
+
+
+def _finite_float(value: Any) -> float | None:
+    """把数值转为有限 float；None、bool、NaN/Inf 和非法字符串返回 None。"""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def _timestamp_sort_key(value: Any, *, iso: bool) -> float | None:
+    """校验原始时间戳并返回可比较的秒数；原始 ts 仍原样写入 entry。"""
+    if iso:
+        if not isinstance(value, str) or not value:
+            return None
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if parsed.tzinfo is None or parsed.utcoffset() is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed.timestamp()
+        except (ValueError, OverflowError, OSError):
+            return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        numeric = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return numeric if math.isfinite(numeric) else None
+
+
+def _make_point_entry(
+    name: str,
+    points: Any,
+    value_field: str,
+    *,
+    iso_timestamp: bool,
+    target_sub_category: str | None = None,
+) -> dict | None:
+    """把上游 `timestamp/value|total|flowUsd` 点转为标准 v/backfill 序列。"""
+    if not isinstance(points, list):
+        return None
+
+    converted: list[tuple[Any, float, float]] = []
+    for point in points:
+        if not isinstance(point, dict):
+            continue
+        ts = point.get("timestamp")
+        ts_key = _timestamp_sort_key(ts, iso=iso_timestamp)
+        value = _finite_float(point.get(value_field))
+        if ts_key is None or value is None:
+            continue
+        converted.append((ts, ts_key, value))
+
+    if not converted:
+        return None
+    latest_ts_key = max(item[1] for item in converted)
+    entry = {
+        "name": name,
+        "series": [
+            {"ts": ts, "v": value, "backfill": ts_key != latest_ts_key}
+            for ts, ts_key, value in converted
+        ],
+    }
+    if target_sub_category:
+        entry["target_sub_category"] = target_sub_category
+    return entry
 
 
 class PanewslabCollector(BaseCollector):
@@ -314,7 +385,51 @@ class PanewslabCollector(BaseCollector):
             if feat.get("hit") is not None:
                 metrics[f"feat_{slug}_hit"] = bool(feat["hit"])
 
-        # timeseries：逐项指标详细信息
+        # timeseries：逐项指标详细信息 + 可用的历史点序列
+        profit_item = next((it for it in items if it.get("slug") == "profit-supply"), None)
+        profit_entry = None
+        if profit_item is not None:
+            profit_entry = _make_point_entry(
+                "profit_supply_pct",
+                profit_item.get("series"),
+                "value",
+                iso_timestamp=True,
+                target_sub_category="utxo_age_distribution",
+            )
+        timeseries = [
+            {
+                "name": "bottom_signals",
+                "items": [
+                    {
+                        "slug": i.get("slug"),
+                        "name": i.get("name"),
+                        "value": i.get("value"),
+                        "hit": i.get("hit"),
+                        "threshold": i.get("thresholdValue"),
+                        "explanation": i.get("explanation"),
+                        "source": i.get("source"),
+                    }
+                    for i in items
+                ],
+            },
+            {
+                "name": "omnitools_features",
+                "items": [
+                    {
+                        "slug": s,
+                        "name": f.get("name"),
+                        "current_range": f.get("currentRange"),
+                        "range_status": f.get("rangeStatus"),
+                        "hit": f.get("hit"),
+                    }
+                    for s, f in breadth.items()
+                    if isinstance(f, dict)
+                ],
+            },
+        ]
+        if profit_entry is not None:
+            timeseries.append(profit_entry)
+
         rec = DataRecord(
             source="panewslab",
             category="chain",
@@ -322,37 +437,7 @@ class PanewslabCollector(BaseCollector):
             timestamp=ts,
             metrics=metrics,
             events=[],
-            timeseries=[
-                {
-                    "name": "bottom_signals",
-                    "items": [
-                        {
-                            "slug": i.get("slug"),
-                            "name": i.get("name"),
-                            "value": i.get("value"),
-                            "hit": i.get("hit"),
-                            "threshold": i.get("thresholdValue"),
-                            "explanation": i.get("explanation"),
-                            "source": i.get("source"),
-                        }
-                        for i in items
-                    ],
-                },
-                {
-                    "name": "omnitools_features",
-                    "items": [
-                        {
-                            "slug": s,
-                            "name": f.get("name"),
-                            "current_range": f.get("currentRange"),
-                            "range_status": f.get("rangeStatus"),
-                            "hit": f.get("hit"),
-                        }
-                        for s, f in breadth.items()
-                        if isinstance(f, dict)
-                    ],
-                },
-            ],
+            timeseries=timeseries,
             raw={
                 "bottom_signals_summary": summary,
                 "bottom_signals_items_count": len(items),
@@ -418,6 +503,17 @@ class PanewslabCollector(BaseCollector):
             if isinstance(current_val, (int, float)):
                 metrics[f"co{i+1}_{name}_value_usd"] = float(current_val)
 
+        flow_entries = []
+        for asset, market in (("btc", btc), ("eth", eth)):
+            entry = _make_point_entry(
+                f"{asset}_etf_daily_flow_usd",
+                market.get("series"),
+                "flowUsd",
+                iso_timestamp=False,
+            )
+            if entry is not None:
+                flow_entries.append(entry)
+
         rec = DataRecord(
             source="panewslab",
             category="chain",
@@ -448,6 +544,7 @@ class PanewslabCollector(BaseCollector):
                         for p in (eth.get("series") or [])[:90]
                     ],
                 },
+                *flow_entries,
                 {
                     "name": "top10_treasury",
                     "items": [
@@ -688,7 +785,8 @@ class PanewslabCollector(BaseCollector):
         for k, v in summary.items():
             if isinstance(v, (int, float, str, bool)):
                 metrics[f"ex_summary_{k}"] = v
-        # 每种资产的交易所总额和 30d 变化
+        # 每种资产的交易所总额和 30d 变化；仅 BTC 展开已有的历史余额点。
+        balance_entries = []
         for b in balances:
             sym = b.get("symbol") or "X"
             total = b.get("total")
@@ -697,6 +795,15 @@ class PanewslabCollector(BaseCollector):
                 metrics[f"ex_bal_{sym}_total"] = float(total)
             if isinstance(chg30d, (int, float)):
                 metrics[f"ex_bal_{sym}_chg30d_pct"] = float(chg30d)
+            if sym == "BTC":
+                entry = _make_point_entry(
+                    "ex_bal_BTC_total",
+                    b.get("series"),
+                    "total",
+                    iso_timestamp=False,
+                )
+                if entry is not None:
+                    balance_entries.append(entry)
 
         # 巨鲸转账：按 symbol 聚合 24h 总量（只统计最近 1 天的）
         whale_by_symbol: dict[str, float] = {}
@@ -741,6 +848,7 @@ class PanewslabCollector(BaseCollector):
                         for b in balances
                     ],
                 },
+                *balance_entries,
                 {
                     "name": "transparency_scores",
                     "items": [

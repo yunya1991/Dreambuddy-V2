@@ -52,6 +52,27 @@ def test_dispatcher_registers_coingecko():
     assert ("coin", "coingecko") in collectors
 
 
+def test_dispatcher_registers_auxiliary_onchain_collectors():
+    """CoinMetrics 与 Kote 必须可由统一 DataCenter 调度。"""
+    dc = DataCenter()
+    collectors = set(dc.list_collectors())
+    assert ("chain", "coinmetrics") in collectors
+    assert ("chain", "kote") in collectors
+
+
+def test_scheduler_includes_auxiliary_onchain_tasks():
+    tasks = {task.name: task for task in CollectionScheduler.default_tasks()}
+    for name, source in (
+        ("coinmetrics_exchange_daily", "coinmetrics"),
+        ("kote_onchain_daily", "kote"),
+    ):
+        task = tasks[name]
+        assert task.category == "chain"
+        assert task.source == source
+        assert task.interval_sec == 21600
+        assert task.params["lookback_days"] == 30
+
+
 def test_dispatcher_registers_protocol_category_for_defillama():
     """DeFiLlama 仍注册为 ("chain", "defillama")，protocols route 通过 params 路由。"""
     dc = DataCenter()

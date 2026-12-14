@@ -62,6 +62,23 @@ def filter_display_rows(
 # 用白名单/优先级裁剪，避免把不同交易所/口径串成一条"假"序列。
 # 未登记的指标保持原行为（全部行按时间排序，通常即单源）。
 # ----------------------------------------------------------------------
+# C3 新采集家族只在展示层优先；训练读取另有白名单，避免未过 PIT/价值校验的新源入训。
+C3_DISPLAY_SOURCE_FAMILIES: dict[tuple[str, str], tuple[tuple[str, ...], ...]] = {
+    ("utxo_age_distribution", "profit_supply_pct"): (
+        ("panewslab", "panewslab_backfill"),
+        ("utxo_age_distribution",),
+        ("blockchain_info",),
+    ),
+    # 旧 utxo_age_distribution 行是盈利供给×0.55 的公式代理，不是年龄观测；
+    # 展示层宁可无数据，也不把它回退拼接成 UTXO<155d。
+    ("utxo_age_distribution", "short_term_holder_supply_pct"): (("kote", "kote_backfill"),),
+}
+
+# STH 训练保持原口径：Kote 真实 UTXO 年龄序列在通过 PIT/价值校验前不得入训。
+C3_TRAINING_SOURCES: dict[tuple[str, str], tuple[str, ...]] = {
+    ("utxo_age_distribution", "short_term_holder_supply_pct"): ("utxo_age_distribution",),
+}
+
 FACTOR_SOURCE_POLICY: dict[tuple[str, str], dict[str, object]] = {
     # ETF 总流：farside 提供 2024→2026-11-13 历史，etf_flow 提供其后增量；
     # 拼接后按时间戳去重（同 ts 以高优先级源为准）。
@@ -101,6 +118,27 @@ FACTOR_SOURCE_POLICY: dict[tuple[str, str], dict[str, object]] = {
 }
 
 
+def _merge_source_family(rows: list[tuple], family: tuple[str, ...]) -> list[tuple] | None:
+    """合并一个同源家族；家族没有有效数值行时返回 ``None`` 以触发下一级回退。"""
+    order = list(family)  # 前 = 高优先级；正常源排在对应 backfill 前。
+    by_source: dict[str, list[tuple]] = {src: [] for src in order}
+    for row in rows:
+        src = row[0]
+        if row[2] is None or src not in by_source:
+            continue
+        by_source[src].append((row[3], float(row[2])))
+
+    if not any(by_source[src] for src in order):
+        return None
+
+    merged: dict[object, float] = {}
+    # 低优先级先写，高优先级覆盖 → 同 ts 正常源优先于 backfill。
+    for src in reversed(order):
+        for ts, value in by_source[src]:
+            merged[ts] = value
+    return sorted(merged.items(), key=lambda item: item[0])
+
+
 def select_source_series(
     rows: list[tuple],
     sub_category: str,
@@ -110,13 +148,29 @@ def select_source_series(
 ) -> list[tuple]:
     """把 DAL 多源行按治理策略裁剪/拼接为单一有序 ``(ts, value)`` 序列。
 
-    ``display_mode=True`` 仅隔离已确认的旧采集器合成回退，供八维展示/健康使用；
-    默认 ``False`` 保持训练、价值校验与原始历史物化口径不变。
+    默认训练/价值读取全局排除 ``source`` 以 ``_backfill`` 结尾的行；
+    ``display_mode=True`` 允许读取这些回填源，并隔离已确认的旧采集器合成回退。
+    C3 新源按“完整家族优先、无有效行才整体回退”选择，禁止不同口径拼接。
     """
+    policy_key = (sub_category, metric_name)
     if display_mode:
         rows = filter_display_rows(rows, sub_category, metric_name)
+        families = C3_DISPLAY_SOURCE_FAMILIES.get(policy_key)
+        if families is not None:
+            for family in families:
+                selected = _merge_source_family(rows, family)
+                if selected is not None:
+                    return selected
+            return []
+    else:
+        rows = [row for row in rows if not str(row[0]).endswith("_backfill")]
+        training_sources = C3_TRAINING_SOURCES.get(policy_key)
+        if training_sources is not None:
+            allowed = set(training_sources)
+            rows = [row for row in rows if row[0] in allowed]
+
     raw = [(r[3], float(r[2])) for r in rows if r[2] is not None]
-    policy = FACTOR_SOURCE_POLICY.get((sub_category, metric_name))
+    policy = FACTOR_SOURCE_POLICY.get(policy_key)
     if not policy:
         raw.sort(key=lambda x: x[0])
         return raw
