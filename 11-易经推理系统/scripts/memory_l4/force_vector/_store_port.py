@@ -21,12 +21,20 @@ RecordsStorePort 结构化实现 dreambuddy_l0.ports.store.StorePort 协议
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sqlite3
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 _TRUTHY = ("1", "true", "on")
+
+# 19-DAL 只读后端：把 mm_metrics 长表合成 records 风格的 metrics/timeseries。
+_DAL_BACKENDS = ("dal", "19dal", "sqlite_dal", "dal_sqlite")
+_THIS_FILE = os.path.abspath(__file__)
+_REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(_THIS_FILE), "..", "..", "..", ".."))
+_DEFAULT_DAL_DB = os.path.join(_REPO_ROOT, "19-数据访问层", "data", "dreambuddy_core.db")
 
 
 def _switch(name: str) -> bool:
@@ -34,7 +42,7 @@ def _switch(name: str) -> bool:
 
 
 def store_backend() -> str:
-    """当前读后端：postgres | sqlite（默认 sqlite）。"""
+    """当前读后端：postgres | dal | sqlite（默认 sqlite）。"""
     return os.environ.get("FV_STORE_BACKEND", "sqlite").strip().lower()
 
 
@@ -42,11 +50,152 @@ def _pg_enabled() -> bool:
     return store_backend() in ("postgres", "postgresql", "pg")
 
 
+def dal_enabled() -> bool:
+    return store_backend() in _DAL_BACKENDS
+
+
+def dal_db_path() -> str:
+    return os.environ.get("FV_DAL_DB_PATH", "").strip() or _DEFAULT_DAL_DB
+
+
 def store_available(db_path: str) -> bool:
-    """数据源是否可用：PG 后端无需本地 sqlite 文件；sqlite 后端要求文件存在。"""
+    """数据源是否可用：PG 后端无需本地 sqlite；DAL 后端看 19-DAL 文件；sqlite 看 18 文件。"""
     if _pg_enabled():
         return True
+    if dal_enabled():
+        return os.path.exists(dal_db_path())
     return bool(db_path) and os.path.exists(db_path)
+
+
+def _dal_connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(f"file:{dal_db_path()}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _as_number(value: Any) -> Any:
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return value
+    try:
+        text = str(value).strip()
+        if not text:
+            return None
+        return float(text)
+    except (TypeError, ValueError):
+        return value
+
+
+def _iso_date(timestamp: Any) -> str:
+    try:
+        return datetime.fromtimestamp(float(timestamp), tz=timezone.utc).date().isoformat()
+    except (TypeError, ValueError, OSError):
+        return str(timestamp)
+
+
+def _dal_latest_metrics(sub_category: str) -> Optional[Dict[str, Any]]:
+    """取某 sub_category 每个 metric_name 各自最新的观测。
+
+    DAL 是长表，不同指标的采集时间可能不同；不能用全局 MAX(timestamp)
+    只取同一批行，否则只更新部分指标的稀疏记录会遮蔽其他指标的最近值。
+    """
+    if not sub_category:
+        return None
+    conn = _dal_connect()
+    try:
+        rows = conn.execute(
+            "SELECT m.metric_name, m.metric_value FROM mm_metrics m "
+            "JOIN (SELECT metric_name, MAX(timestamp) AS ts FROM mm_metrics "
+            "      WHERE sub_category = ? GROUP BY metric_name) latest "
+            "ON m.metric_name = latest.metric_name AND m.timestamp = latest.ts "
+            "WHERE m.sub_category = ?",
+            (sub_category, sub_category),
+        ).fetchall()
+        if not rows:
+            return None
+        return {str(r["metric_name"]): _as_number(r["metric_value"]) for r in rows}
+    finally:
+        conn.close()
+
+
+def _dal_series(sub_category: str) -> List[Dict[str, Any]]:
+    """取某 sub_category 全量时间序列，按 timestamp 聚合成 [{date, metric...}]。"""
+    if not sub_category:
+        return []
+    conn = _dal_connect()
+    try:
+        rows = conn.execute(
+            "SELECT timestamp, metric_name, metric_value FROM mm_metrics "
+            "WHERE sub_category = ? ORDER BY timestamp ASC",
+            (sub_category,),
+        ).fetchall()
+    finally:
+        conn.close()
+    buckets: Dict[Any, Dict[str, Any]] = {}
+    for row in rows:
+        ts = row["timestamp"]
+        item = buckets.setdefault(ts, {"date": _iso_date(ts)})
+        item[str(row["metric_name"])] = _as_number(row["metric_value"])
+    return [buckets[key] for key in sorted(buckets, key=lambda v: float(v))]
+
+
+def _dal_chart_timeseries_json(coin_id: str) -> Optional[str]:
+    series = _dal_series("chart_" + coin_id)
+    if not series:
+        return None
+    # DAL 为分钟级长表；按日取最后一点，避免日内样本淹没错觉历史分布。
+    by_date: Dict[str, Dict[str, Any]] = {}
+    for item in series:
+        if item.get("market_cap") in (None, 0) and item.get("price") in (None, 0):
+            continue
+        by_date[str(item.get("date"))] = {
+            "date": item.get("date"),
+            "price": item.get("price"),
+            "market_cap": item.get("market_cap"),
+            "volume": item.get("volume"),
+        }
+    normalized = [by_date[key] for key in sorted(by_date)]
+    return json.dumps(normalized, ensure_ascii=False) if normalized else None
+
+
+def _dal_payload(sub_category: str, columns: str) -> Optional[Dict[str, Any]]:
+    """把 DAL 长表合成 records 风格 payload（只填请求的列，缺失为空串）。"""
+    metrics = _dal_latest_metrics(sub_category)
+    if metrics is None:
+        return None
+    cols = [c.strip() for c in columns.split(",") if c.strip()]
+    out: Dict[str, Any] = {}
+    series = _dal_series(sub_category) if "timeseries" in cols else []
+    for col in cols:
+        if col == "metrics":
+            out[col] = json.dumps(metrics, ensure_ascii=False)
+        elif col == "timeseries":
+            if sub_category.startswith("fees_"):
+                # fees_7d/fees_30d 是滚动汇总，不能伪装成日度序列；
+                # 但回填展开的真实 fees_usd / holder_revenue_usd 必须保留。
+                daily_keys = {"date", "fees_usd", "holder_revenue_usd", "revenue_usd"}
+                daily = [
+                    {key: value for key, value in point.items() if key in daily_keys}
+                    for point in series
+                ]
+                daily = [
+                    point
+                    for point in daily
+                    if any(key != "date" and value is not None for key, value in point.items())
+                ]
+                out[col] = json.dumps(daily, ensure_ascii=False)
+            elif sub_category.startswith("chart_"):
+                out[col] = _dal_chart_timeseries_json(sub_category[len("chart_") :]) or "[]"
+            else:
+                out[col] = json.dumps(series, ensure_ascii=False)
+        elif col == "events":
+            out[col] = ""
+        elif col == "raw":
+            out[col] = json.dumps(metrics, ensure_ascii=False)
+        else:
+            out[col] = metrics.get(col, "")
+    return out
 
 
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -187,7 +336,13 @@ def fetch_chart_timeseries_json(coin_id: str, db_path: str, switch: str = "CHART
     （各传自己的 switch 名，实现文件粒度开关）。
     开关打开 → 走 RecordsStorePort；默认 legacy 直连（原 SQL 原样保留）。
     FV_STORE_BACKEND=postgres → 读数据中心 PG，FAIL-OPEN 返回 None。
+    FV_STORE_BACKEND=dal → 读 19-DAL mm_metrics，合成为同构 timeseries。
     """
+    if dal_enabled():
+        try:
+            return _dal_chart_timeseries_json(coin_id)
+        except Exception:
+            return None  # FAIL-OPEN
     if _pg_enabled():
         try:
             rows = _pg_query(
@@ -242,7 +397,10 @@ def fetch_newsflash_rows(db_path: str, switch: str = "NEWSFLASH") -> List[Tuple[
     供 coin_fundamental_event_timeline 使用。
     开关打开 → 走 RecordsStorePort；默认 legacy 直连（原 SQL 原样保留）。
     FV_STORE_BACKEND=postgres → 读数据中心 PG，FAIL-OPEN 返回 []。
+    FV_STORE_BACKEND=dal → 19-DAL 暂无新闻表，返回 []。
     """
+    if dal_enabled():
+        return []  # 19-DAL 当前无 odaily_newsflash 同构表
     if _pg_enabled():
         try:
             rows = _pg_query(
@@ -296,12 +454,20 @@ def fetch_latest_record(
     供 coin_fundamental_crypto / metal / stock / historical_data_loader 使用
     （各传自己的 switch 名，实现文件粒度开关）。
     FV_STORE_BACKEND=postgres → 读数据中心 PG，FAIL-OPEN 返回 None。
+    FV_STORE_BACKEND=dal → 读 19-DAL mm_metrics，合成为 metrics/timeseries。
     """
     filters = {"source": source}
     if category is not None:
         filters["category"] = category
     if sub_category is not None:
         filters["sub_category"] = sub_category
+    if dal_enabled():
+        try:
+            if not sub_category:
+                return None
+            return _dal_payload(sub_category, columns)
+        except Exception:
+            return None  # FAIL-OPEN
     if _pg_enabled():
         try:
             rows = _pg_query(
@@ -371,7 +537,27 @@ def fetch_all_records(
     供 FRED 历史序列 / historical_data_loader 拼接历史使用。
     开关打开 → 走 RecordsStorePort；默认 legacy 直连（原 SQL 原样保留）。
     FV_STORE_BACKEND=postgres → 读数据中心 PG，FAIL-OPEN 返回 []。
+    FV_STORE_BACKEND=dal → 读 19-DAL mm_metrics 长表，按时间聚合。
     """
+    if dal_enabled():
+        try:
+            series = _dal_series(sub_category)
+            cols = [c.strip() for c in columns.split(",") if c.strip()]
+            out: List[Dict[str, Any]] = []
+            for item in series:
+                metrics = {k: v for k, v in item.items() if k != "date"}
+                row: Dict[str, Any] = {}
+                for col in cols:
+                    if col == "metrics":
+                        row[col] = json.dumps(metrics, ensure_ascii=False)
+                    elif col == "timeseries":
+                        row[col] = json.dumps([item], ensure_ascii=False)
+                    else:
+                        row[col] = ""
+                out.append(row)
+            return out
+        except Exception:
+            return []  # FAIL-OPEN
     if _pg_enabled():
         try:
             rows = _pg_query(
@@ -415,6 +601,8 @@ __all__ = [
     "RecordsStorePort",
     "store_available",
     "store_backend",
+    "dal_enabled",
+    "dal_db_path",
     "fetch_chart_timeseries_json",
     "fetch_newsflash_rows",
     "fetch_latest_record",

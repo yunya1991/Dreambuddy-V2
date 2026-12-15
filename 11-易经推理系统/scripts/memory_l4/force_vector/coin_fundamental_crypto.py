@@ -91,13 +91,15 @@ SECTOR_MAP: Dict[str, list] = {
 _SECTOR_COIN_META: Dict[str, Dict[str, Optional[str]]] = {
     # DEX
     "UNI": {"coingecko_id": "uniswap", "defillama_slug": "uniswap"},
-    "CRV": {"coingecko_id": "curve-dao-token", "defillama_slug": "curve"},
+    "CRV": {"coingecko_id": "curve-dao-token", "defillama_slug": "curve-dex"},
     "1INCH": {"coingecko_id": "1inch", "defillama_slug": "1inch"},
     "CAKE": {"coingecko_id": "pancakeswap-token", "defillama_slug": "pancakeswap"},
-    "SUSHI": {"coingecko_id": "sushi", "defillama_slug": "sushi"},
+    # SUSHI 为 classic 口径（非聚合 sushi），需与 ranker/coverage 保持一致。
+    "SUSHI": {"coingecko_id": "sushi", "defillama_slug": "sushiswap"},
     # Lending
     "AAVE": {"coingecko_id": "aave", "defillama_slug": "aave"},
-    "COMP": {"coingecko_id": "compound-governance-token", "defillama_slug": "compound"},
+    # COMP 为 V3 口径；旧 compound slug 已失效。
+    "COMP": {"coingecko_id": "compound-governance-token", "defillama_slug": "compound-v3"},
     "MKR": {"coingecko_id": "maker", "defillama_slug": "makerdao"},
     "LDO": {"coingecko_id": "lido-dao", "defillama_slug": "lido"},
     # L1（无 defillama_slug，用 NVT 替代 MC/Fees）
@@ -110,7 +112,7 @@ _SECTOR_COIN_META: Dict[str, Dict[str, Optional[str]]] = {
     "AVAX": {"coingecko_id": "avalanche-2", "defillama_slug": None},
     "NEAR": {"coingecko_id": "near", "defillama_slug": None},
     # L2
-    "OP": {"coingecko_id": "optimism", "defillama_slug": "optimism"},
+    "OP": {"coingecko_id": "optimism", "defillama_slug": None},
     "ARB": {"coingecko_id": "arbitrum", "defillama_slug": "arbitrum"},
     "MATIC": {"coingecko_id": "matic-network", "defillama_slug": "polygon"},
     "STX": {"coingecko_id": "blockstack", "defillama_slug": "stacks"},
@@ -1083,6 +1085,105 @@ def _L1_calc_dual_slope_growth(timeseries: list) -> Optional[float]:
 # ===========================================================================
 
 
+def _valuation_v2_enabled() -> bool:
+    return os.environ.get("ENABLE_VALUATION_V2", "").strip().lower() in ("1", "true", "on")
+
+
+def _attach_valuation_percentile(result: Dict[str, float], coin: str, db_path: str) -> None:
+    """P0-01：把纵向估值分位接入 compute_all（开关关闭时保持旧行为）。"""
+    if not _valuation_v2_enabled():
+        return
+    try:
+        try:
+            from force_vector.coin_fundamental_valuation_query import query_valuation_percentile
+        except ImportError:
+            from coin_fundamental_valuation_query import query_valuation_percentile
+
+        result["valuation_percentile"] = round(float(query_valuation_percentile(coin, db_path)), 2)
+    except Exception:
+        pass  # FAIL-OPEN：保持缺省 50（由调用方补）
+
+
+def _attach_normalized_revenue(
+    result: Dict[str, object],
+    fees_data: Dict[str, object],
+    *,
+    market_cap: float,
+    protocol: str = "",
+    as_of: Optional[str] = None,
+) -> None:
+    """P0-06：附加 90d 中位数/年化与真实持有人收入，不改变旧信号。"""
+    if not _valuation_v2_enabled():
+        return
+    try:
+        try:
+            from force_vector.valuation.normalized_revenue import (
+                normalized_protocol_revenue,
+                token_holder_p_f,
+            )
+        except ImportError:
+            from valuation.normalized_revenue import (
+                normalized_protocol_revenue,
+                token_holder_p_f,
+            )
+
+        points = fees_data.get("timeseries", []) if isinstance(fees_data, dict) else []
+        if not isinstance(points, list):
+            points = []
+        holder_points = None
+        if any(isinstance(point, dict) and "holder_revenue_usd" in point for point in points):
+            holder_points = [
+                {
+                    "date": point.get("date"),
+                    "holder_revenue_usd": point.get("holder_revenue_usd"),
+                }
+                for point in points
+                if isinstance(point, dict)
+            ]
+        normalized = normalized_protocol_revenue(
+            points,
+            as_of=as_of,
+            holder_revenue_points=holder_points,
+        )
+        try:
+            from force_vector.valuation.freshness import evaluate_input_freshness
+        except ImportError:
+            from valuation.freshness import evaluate_input_freshness
+
+        fee_freshness = evaluate_input_freshness(
+            sub_category=f"fees_{protocol or 'unknown'}",
+            data_at=normalized.get("last_date"),
+            now=as_of,
+        )
+        holder_freshness = evaluate_input_freshness(
+            sub_category=f"fees_{protocol or 'unknown'}",
+            data_at=normalized.get("holder_last_date") or normalized.get("last_date"),
+            now=as_of,
+        )
+        stale = fee_freshness["stale"] or (
+            normalized.get("revenue_basis") == "observed_holder_revenue"
+            and holder_freshness["stale"]
+        )
+        normalized["freshness"] = {
+            "fees": fee_freshness,
+            "holder_revenue": holder_freshness,
+        }
+        if stale:
+            normalized["usable_for_p_f"] = False
+            normalized["token_holder_p_f"] = None
+            normalized["degraded"] = list(
+                dict.fromkeys(list(normalized.get("degraded") or []) + ["stale_input"])
+            )
+        else:
+            normalized["token_holder_p_f"] = token_holder_p_f(
+                market_cap, normalized.get("annualized_token_holder_revenue")
+            )
+        result["normalized_revenue"] = normalized
+    except Exception:
+        # FAIL-OPEN：影子计算失败不能影响原有七个信号。
+        return
+
+
 def compute_all(coin: str, db_path: str = DEFAULT_DB_PATH) -> Dict[str, float]:
     """计算指定加密货币的七个基本面信号（含 E5/E6/E7 阶段识别器输入）。
 
@@ -1166,6 +1267,10 @@ def compute_all(coin: str, db_path: str = DEFAULT_DB_PATH) -> Dict[str, float]:
         else:
             result["mc_fees_mean_reversion"] = compute_mc_fees_mean_reversion(market_cap, fees_30d)
 
+        _attach_normalized_revenue(
+            result, fees_data, market_cap=market_cap, protocol=protocol or ""
+        )
+
         # 3. TVL Growth Momentum
         #   DeFi 币：TVL 7d 增速同构 compute_tvl_growth_momentum (1σ=5%)
         #   L1 币：长周期成交量动量（90/60/30d 尺度）→ L1 专用 1σ=25%（避免周内脉冲饱和）
@@ -1247,4 +1352,5 @@ def compute_all(coin: str, db_path: str = DEFAULT_DB_PATH) -> Dict[str, float]:
     except Exception:
         pass  # FAIL-OPEN：全部保持 0.0
 
+    _attach_valuation_percentile(result, coin, db_path)
     return result

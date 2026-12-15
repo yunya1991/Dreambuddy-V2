@@ -25,7 +25,7 @@ import os
 import sys
 from dataclasses import asdict
 from datetime import date, datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 # 保证 force_vector 包可被正确 import（作为脚本直接运行时 sys.path 不含父目录）
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -157,6 +157,220 @@ except Exception:  # pragma: no cover - 编排器缺失时降级中性
 
 logger = logging.getLogger("bdsm_snapshot")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+
+try:  # P0-02：估值健康门禁（只观察/告警，不改算法）
+    from force_vector.valuation.health import apply_snapshot_health as _apply_snapshot_health
+except Exception:  # pragma: no cover
+    try:
+        from valuation.health import apply_snapshot_health as _apply_snapshot_health
+    except Exception:
+
+        def _apply_snapshot_health(snapshot: Dict[str, Any], **_: Any) -> Dict[str, Any]:
+            return snapshot
+
+
+try:  # P0-09：peer_group 注册表（读 40 config，缺失时降级）
+    from force_vector.valuation.peer_groups import load_registry as _load_peer_registry
+except Exception:  # pragma: no cover
+    try:
+        from valuation.peer_groups import load_registry as _load_peer_registry
+    except Exception:
+        _load_peer_registry = None  # type: ignore[assignment]
+
+_TRUTHY_ENV = ("1", "true", "on")
+
+
+def _valuation_v2_enabled() -> bool:
+    return os.environ.get("ENABLE_VALUATION_V2", "").strip().lower() in _TRUTHY_ENV
+
+
+def _peer_binding(coin: str) -> Tuple[Optional[str], Optional[str]]:
+    """返回 (peer_group, leader)；未登记/加载失败返回 (None, None)。"""
+    if _load_peer_registry is None:
+        return None, None
+    try:
+        registry = _load_peer_registry()
+        group = registry.group_for(coin)
+        if group is not None:
+            return group.name, group.leader
+        pending = registry.pending_for(coin)
+        if pending is not None:
+            return f"pending:{pending.peer_group}", None
+    except Exception:
+        return None, None
+    return None, None
+
+
+def _valuation_v2_shadow(
+    coin: str,
+    fundamental_pct: float,
+    technical_pct: float,
+    confidence: float,
+    normalized_revenue: Optional[Dict[str, Any]] = None,
+    *,
+    db_path: Optional[str] = None,
+    asset_class: str = "crypto",
+    data_quality: str = "insufficient",
+    as_of: Optional[str] = None,
+) -> Dict[str, Any]:
+    enabled = _valuation_v2_enabled()
+    peer_group, leader = _peer_binding(coin)
+    degraded = [] if enabled else ["v2_not_enabled"]
+    if peer_group and peer_group.startswith("pending:"):
+        degraded.append("pending_registration")
+    if isinstance(normalized_revenue, dict):
+        degraded.extend(normalized_revenue.get("degraded") or [])
+
+    observation = {
+        "schema": "valuation_v2.snapshot.v1",
+        "status": "shadow" if enabled else "disabled",
+        "peer_group": peer_group,
+        "leader": leader,
+        "fundamental_valuation_percentile": round(float(fundamental_pct), 2),
+        "technical_extension_percentile": round(float(technical_pct), 2),
+        "evidence_confidence": round(float(confidence), 4),
+        "normalized_revenue": normalized_revenue or {},
+        "degraded": list(dict.fromkeys(degraded)),
+    }
+    if not enabled:
+        return observation
+
+    try:
+        from force_vector.valuation import shadow_adapter
+        from force_vector.valuation.leader_center import build_peer_center
+        from force_vector.valuation.method_registry import registry_for
+        from force_vector.valuation.orchestrator import (
+            build_macro_state,
+            build_valuation_snapshot,
+            compose_composite,
+        )
+    except ImportError:  # 脚本直跑兼容
+        from valuation import shadow_adapter  # type: ignore[no-redef]
+        from valuation.leader_center import build_peer_center  # type: ignore[no-redef]
+        from valuation.method_registry import registry_for  # type: ignore[no-redef]
+        from valuation.orchestrator import (  # type: ignore[no-redef]
+            build_macro_state,
+            build_valuation_snapshot,
+            compose_composite,
+        )
+
+    try:
+        methods, extras = shadow_adapter.build_shadow_methods(
+            coin,
+            db_path=db_path,
+            normalized_revenue=normalized_revenue,
+            as_of=as_of,
+            asset_class=asset_class,
+        )
+        quality = extras.get("quality") if isinstance(extras, dict) else None
+        quality_value = (
+            float(quality.get("score"))
+            if isinstance(quality, dict) and quality.get("score") is not None
+            else None
+        )
+        quality_components = (
+            quality.get("components") if isinstance(quality, dict) else None
+        ) or {}
+        if quality_value is None and not quality_components:
+            quality = None
+
+        quality_evidence = {
+            "sufficient": 1.0,
+            "partial": 0.7,
+            "insufficient": 0.3,
+        }.get(str(data_quality or "").lower(), 0.3)
+        evidence = {result.method: {"data_quality": quality_evidence} for result in methods}
+        composite = compose_composite(
+            peer_group or "",
+            methods,
+            quality=quality,
+            evidence=evidence,
+            implied_growth=extras.get("implied_growth") if isinstance(extras, dict) else None,
+            bootstrap_histories=(
+                extras.get("bootstrap_histories") if isinstance(extras, dict) else None
+            ),
+            bootstrap_iterations=int(os.environ.get("VALUATION_BOOTSTRAP_ITERATIONS", "1000")),
+        )
+
+        members: List[str] = []
+        try:
+            if (
+                _load_peer_registry is not None
+                and peer_group
+                and not peer_group.startswith("pending:")
+            ):
+                group = _load_peer_registry().by_name.get(peer_group)
+                members = list(group.members) if group is not None else []
+        except Exception:
+            members = []
+        current_pf = next((item for item in methods if item.method == "token_holder_p_f"), None)
+        current_mc = next((item for item in methods if item.method == "vertical_mc"), None)
+        current_pct = (
+            current_pf.vertical_percentile
+            if current_pf is not None and current_pf.vertical_percentile is not None
+            else current_mc.vertical_percentile if current_mc is not None else None
+        )
+        multiples = {coin: current_pf.raw} if current_pf is not None and current_pf.raw else {}
+        verticals = {coin: current_pct} if current_pct is not None else {}
+        peer_center = build_peer_center(
+            leader=leader or coin,
+            members=members or [coin],
+            multiples=multiples,
+            vertical_percentiles=verticals,
+            evidence_confidence={coin: quality_evidence},
+        )
+        macro_enabled = (
+            os.environ.get("ENABLE_VALUATION_MACRO_SENSITIVITY", "").strip().lower() in _TRUTHY_ENV
+        )
+        macro = build_macro_state(enabled=macro_enabled)
+        return build_valuation_snapshot(
+            symbol=coin,
+            asset_class=asset_class,
+            peer_group=peer_group,
+            leader=leader,
+            as_of=as_of,
+            methods=methods,
+            composite=composite,
+            peer_center=peer_center,
+            macro=macro,
+            legacy_fundamental_pct=float(fundamental_pct),
+            technical_pct=float(technical_pct),
+            legacy_confidence=float(confidence),
+            normalized_revenue=normalized_revenue,
+            enabled=True,
+            extra_degraded=(extras.get("degraded") if isinstance(extras, dict) else None),
+            registered_method_count=len(registry_for(peer_group or "")),
+        )
+    except Exception as exc:
+        logger.warning("valuation_v2 shadow compute failed coin=%s: %s", coin, exc)
+        fallback_composite = {
+            "composite_allowed": False,
+            "undervalued_score": None,
+            "weighted_percentile": None,
+            "interval": None,
+            "degraded": ["shadow_compute_error"],
+            "blockers": ["shadow_compute_error"],
+        }
+        try:
+            return build_valuation_snapshot(
+                symbol=coin,
+                asset_class=asset_class,
+                peer_group=peer_group,
+                leader=leader,
+                as_of=as_of,
+                methods=[],
+                composite=fallback_composite,
+                macro=build_macro_state(),
+                legacy_fundamental_pct=float(fundamental_pct),
+                technical_pct=float(technical_pct),
+                legacy_confidence=float(confidence),
+                normalized_revenue=normalized_revenue,
+                enabled=True,
+                extra_degraded=[f"shadow_compute_error:{type(exc).__name__}"],
+            )
+        except Exception:
+            observation["degraded"].append("shadow_compute_error")
+            return observation
 
 
 def _get_sector_valuation_result(db_path: Optional[str] = None) -> Optional[Any]:
@@ -457,6 +671,11 @@ def _neutral_coin_entry(reason: str = "insufficient_data") -> Dict[str, Any]:
         "phase": "P2_REVENUE_EXPANSION",
         "phase_confidence": 0.0,
         "valuation_percentile": 50.0,
+        "fundamental_valuation_percentile": 50.0,
+        "technical_extension_percentile": 50.0,
+        "valuation_confidence": 0.0,
+        "valuation_degraded": ["v2_not_enabled"],
+        "valuation_v2": _valuation_v2_shadow("", 50.0, 50.0, 0.0),
         "direction_constraint": "NEUTRAL",
         "cap_multiplier": 1.0,
         "exit_action": "NONE",
@@ -482,7 +701,7 @@ def _neutral_coin_entry(reason: str = "insufficient_data") -> Dict[str, Any]:
 def neutral_snapshot(reason: str = "generic_fallback") -> Dict[str, Any]:
     """整体 FAIL-OPEN 中性快照（R3）。"""
     snapshot_date = date.today().isoformat()
-    return {
+    snapshot = {
         "snapshot_date": snapshot_date,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "version": _SCHEMA_VERSION,
@@ -494,6 +713,7 @@ def neutral_snapshot(reason: str = "generic_fallback") -> Dict[str, Any]:
             "generated_at": datetime.now(timezone.utc).isoformat(),
         },
     }
+    return _apply_snapshot_health(snapshot)
 
 
 # =========================================================================
@@ -1027,7 +1247,9 @@ def _maybe_apply_e7_bias(e7: float) -> float:
 # =========================================================================
 
 
-def _build_coin_entry(coin: str, db_path: str | None = None) -> Dict[str, Any]:
+def _build_coin_entry(
+    coin: str, db_path: str | None = None, target_date: str | None = None
+) -> Dict[str, Any]:
     """对单个币种执行 compute_signal → 计算约束。
 
     coin_fundamental_ranker.compute_signal(coin, db_path) 返回 CoinFundamentalSignal
@@ -1101,6 +1323,8 @@ def _build_coin_entry(coin: str, db_path: str | None = None) -> Dict[str, Any]:
     try:
         from force_vector.coin_fundamental_phase_classifier import classify_phase  # noqa: WPS433
 
+        # v2 影子百分位已在 ranker 聚合前从 sub_signals 移出；
+        # 因此这里保持 HEAD 的旧 phase 中性输入，影子值不得回写。
         val_pct_input = float(sub_signals.get("valuation_percentile", 50.0))
         phase_obj = classify_phase(
             coin, sub_signals=dict(sub_signals), valuation_percentile=val_pct_input
@@ -1148,6 +1372,16 @@ def _build_coin_entry(coin: str, db_path: str | None = None) -> Dict[str, Any]:
         "buffett_discount_applied": discount_applied,
     }
 
+    # P0-08：估值 v2 影子字段（旧 valuation_percentile 语义保持不变）
+    # 使用 v2 独立查询通道；关闭开关时该字段为 None，保持中性 50。
+    _shadow_pct = getattr(sig, "shadow_valuation_percentile", None)
+    entry["fundamental_valuation_percentile"] = round(
+        float(50.0 if _shadow_pct is None else _shadow_pct), 2
+    )
+    entry["technical_extension_percentile"] = 50.0
+    entry["valuation_confidence"] = round(float(confidence or 0.0), 4)
+    entry["valuation_degraded"] = []
+
     # ── P0-A1: Phase 0 真实值写回（技术面/趋势/估值三维 → CVS）──────────────
     # spec §3.2: CVS = BDS×0.6 + TS×0.4 动态分批建仓
     # spec §3.3: 趋势止损 MA200/MA128
@@ -1165,6 +1399,7 @@ def _build_coin_entry(coin: str, db_path: str | None = None) -> Dict[str, Any]:
             # 用 BUG-4 正方向代理公式（MA200_dev×2+50）从 technical_assessment 推导估值分位替代值
             _ma_dev = float(_ta.get("ma200_deviation", 0.0) or 0.0)
             _val_pct_ta = min(100.0, max(0.0, _ma_dev * 2.0 + 50.0))
+            entry["technical_extension_percentile"] = round(_val_pct_ta, 2)
             # 与 classify_phase 的估值分位合并：取 max(基本面分位, 技术代理分位) — 取高估一侧保守
             _val_merged = max(float(entry.get("valuation_percentile", 50.0) or 50.0), _val_pct_ta)
             _ve = _compute_value_exit(bds_score, _val_merged, e8_cross_sector=e8_cross_sector)
@@ -1213,6 +1448,19 @@ def _build_coin_entry(coin: str, db_path: str | None = None) -> Dict[str, Any]:
         entry["scaling_plan"] = _neutral["scaling_plan"]
         entry["trend_stop"] = _neutral["trend_stop"]
         entry["value_exit"] = _neutral["value_exit"]
+
+    # P0-08：写入 valuation_v2 影子快照（status=shadow/disabled，不参与决策）
+    entry["valuation_v2"] = _valuation_v2_shadow(
+        coin,
+        entry.get("fundamental_valuation_percentile", 50.0),
+        entry.get("technical_extension_percentile", 50.0),
+        entry.get("valuation_confidence", 0.0),
+        normalized_revenue=getattr(sig, "normalized_revenue", {}) or {},
+        db_path=db_path,
+        asset_class=str(getattr(sig, "asset_class", "") or "crypto"),
+        data_quality=data_quality,
+        as_of=target_date or date.today().isoformat(),
+    )
 
     # ── §4.1.2 三层矛盾感知方向约束（v2）覆盖 ──
     # Phase 0 写回 value_exit / valuation_percentile 后，用 v2 重新计算 direction_constraint。
@@ -1296,7 +1544,7 @@ def write_snapshot(
     coins_data: Dict[str, Dict[str, Any]] = {}
     if dry_run_read_coin_data_from_db:
         for coin in BDSM_COINS:
-            coins_data[coin] = _build_coin_entry(coin, db_path=db_path)
+            coins_data[coin] = _build_coin_entry(coin, db_path=db_path, target_date=today_str)
     else:
         # 纯结构骨架：每币 neutral，但保留字段齐全
         for coin in BDSM_COINS:
@@ -1318,6 +1566,30 @@ def write_snapshot(
     _sv_result_for_summary = _get_sector_valuation_result(db_path)
     sector_valuation_summary = _build_sector_valuation_summary(_sv_result_for_summary)
 
+    valuation_inputs: List[Dict[str, Any]] = []
+    for symbol, entry in coins_data.items():
+        normalized = (
+            (entry.get("valuation_v2") or {}).get("normalized_revenue")
+            if isinstance(entry, dict)
+            else None
+        )
+        if not isinstance(normalized, dict) or not normalized:
+            continue
+        freshness = normalized.get("freshness") or {}
+        for channel in ("fees", "holder_revenue"):
+            meta = freshness.get(channel) or {}
+            if not meta:
+                continue
+            valuation_inputs.append(
+                {
+                    "name": f"{symbol}:{channel}",
+                    "sub_category": meta.get("sub_category") or f"fees_{symbol.lower()}",
+                    "data_at": meta.get("data_at"),
+                    "observed_at": meta.get("observed_at"),
+                    "ttl_hours": meta.get("ttl_hours"),
+                }
+            )
+
     snapshot: Dict[str, Any] = {
         "snapshot_date": today_str,
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -1325,7 +1597,25 @@ def write_snapshot(
         "neutral_fallback_reason": "",
         "coins": coins_data,
         "sector_valuation_summary": sector_valuation_summary,
+        "valuation_inputs": valuation_inputs,
     }
+
+    # P0-02：健康门禁（只观察/告警；不改变快照字段语义）
+    _apply_snapshot_health(snapshot)
+    _health = snapshot.get("valuation_health") or {}
+    if _health.get("neutral_all"):
+        logger.error(
+            "BDSM 估值健康告警: neutral_all (coins=%s waterline=%s)",
+            _health.get("total_coins"),
+            _health.get("waterline_nonempty"),
+        )
+    elif _health.get("status") not in (None, "ok"):
+        logger.warning(
+            "BDSM 估值健康: status=%s coverage=%.2f degraded=%s",
+            _health.get("status"),
+            float(_health.get("coverage_ratio", 0.0) or 0.0),
+            ",".join(_health.get("degraded") or []),
+        )
 
     # 原子写入（先写 tmp 再 rename）
     tmp_path = f"{output_path}.tmp"

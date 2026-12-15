@@ -6,6 +6,8 @@ import json
 from force_vector.bdsm_snapshot_writer import neutral_snapshot, write_snapshot
 from force_vector.valuation.health import evaluate_snapshot_health
 
+_FIXED_NOW = "2026-12-13T00:00:00+00:00"
+
 
 def _coin(pct=50.0, e8=0.0, available=True):
     return {
@@ -41,7 +43,7 @@ def test_health_ok_when_coverage_and_waterline_present():
         },
         "sector_valuation_summary": {"waterlines": [{"sector": "DEX"}]},
     }
-    health = evaluate_snapshot_health(snapshot)
+    health = evaluate_snapshot_health(snapshot, now=_FIXED_NOW)
     assert health["coverage_ratio"] == 1.0
     assert health["neutral_all"] is False
     assert health["status"] == "ok"
@@ -58,7 +60,7 @@ def test_health_insufficient_when_coverage_low():
         },
         "sector_valuation_summary": {"waterlines": [{"sector": "DEX"}]},
     }
-    health = evaluate_snapshot_health(snapshot)
+    health = evaluate_snapshot_health(snapshot, now=_FIXED_NOW)
     assert health["coverage_ratio"] == 0.25
     assert health["status"] == "insufficient"
 

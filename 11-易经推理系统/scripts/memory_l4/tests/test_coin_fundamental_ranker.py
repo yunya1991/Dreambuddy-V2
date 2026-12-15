@@ -300,6 +300,37 @@ class TestGetProtocolMapping:
         assert get_protocol_mapping("DOGE") is None
 
 
+class TestSectorSlugRegression:
+    """CRV/SUSHI/COMP/OP 口径回归（与估值 coverage/backfill 保持一致）。
+
+    这些映射在 ENABLE_VALUATION_V2 关闭时也会影响旧 DeFi 信号，
+    因此单独锁定，避免再次回退到已失效或口径不符的 slug。
+    """
+
+    EXPECTED = {
+        "CRV": "curve-dex",  # 旧 curve 已被 DeFiLlama 判定失效
+        "SUSHI": "sushiswap",  # classic 口径，非聚合 sushi
+        "COMP": "compound-v3",  # V3 口径，非已失效的 compound
+        "OP": None,  # 无稳定同名聚合 protocol slug，保持缺口
+    }
+
+    def test_ranker_slugs_match_verified_mapping(self):
+        for coin, slug in self.EXPECTED.items():
+            assert get_protocol_mapping(coin) == slug
+
+    def test_sector_meta_slugs_match_ranker(self):
+        from force_vector.coin_fundamental_crypto import _SECTOR_COIN_META
+
+        for coin, slug in self.EXPECTED.items():
+            assert _SECTOR_COIN_META[coin]["defillama_slug"] == slug
+        # 全量共有币不得漂移，避免两处口径分叉。
+        common = set(CRYPTO_MAP) & set(_SECTOR_COIN_META)
+        for coin in common:
+            assert CRYPTO_MAP[coin].get("defillama_slug") == _SECTOR_COIN_META[coin].get(
+                "defillama_slug"
+            ), f"slug mismatch for {coin}"
+
+
 class TestGetCoingeckoId:
     """验证 get_coingecko_id。"""
 

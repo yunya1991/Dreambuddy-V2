@@ -88,12 +88,14 @@ CRYPTO_MAP: Dict[str, Dict[str, Optional[str]]] = {
     # --- SECTOR_MAP 全量补全（供 query_valuation_percentile / sector_waterline 使用）---
     # 与 coin_fundamental_crypto.py._SECTOR_COIN_META 保持 1:1 对齐
     # DEX
-    "CRV": {"coingecko_id": "curve-dao-token", "defillama_slug": "curve"},
+    "CRV": {"coingecko_id": "curve-dao-token", "defillama_slug": "curve-dex"},
     "1INCH": {"coingecko_id": "1inch", "defillama_slug": "1inch"},
     "CAKE": {"coingecko_id": "pancakeswap-token", "defillama_slug": "pancakeswap"},
-    "SUSHI": {"coingecko_id": "sushi", "defillama_slug": "sushi"},
+    # SUSHI 有意使用 classic(sushiswap) 口径，非聚合 sushi；改动需同步 coverage/backfill。
+    "SUSHI": {"coingecko_id": "sushi", "defillama_slug": "sushiswap"},
     # Lending
-    "COMP": {"coingecko_id": "compound-governance-token", "defillama_slug": "compound"},
+    # COMP 有意使用 V3(compound-v3) 口径；旧 compound slug 已失效。
+    "COMP": {"coingecko_id": "compound-governance-token", "defillama_slug": "compound-v3"},
     "MKR": {"coingecko_id": "maker", "defillama_slug": "makerdao"},
     "LDO": {"coingecko_id": "lido-dao", "defillama_slug": "lido"},
     # L1
@@ -102,7 +104,7 @@ CRYPTO_MAP: Dict[str, Dict[str, Optional[str]]] = {
     "AVAX": {"coingecko_id": "avalanche-2", "defillama_slug": None},
     "NEAR": {"coingecko_id": "near", "defillama_slug": None},
     # L2
-    "OP": {"coingecko_id": "optimism", "defillama_slug": "optimism"},
+    "OP": {"coingecko_id": "optimism", "defillama_slug": None},
     "MATIC": {"coingecko_id": "matic-network", "defillama_slug": "polygon"},
     "STX": {"coingecko_id": "blockstack", "defillama_slug": "stacks"},
     # Meme
@@ -173,6 +175,10 @@ class CoinFundamentalSignal:
     # --- 真实行情字段（用于榜单决策卡入场价/止损/止盈）---
     current_price: float = 0.0  # 实时市场价（USD），0 表示不可用
     atr: float = 0.0  # 14 日 ATR（USD），0 表示不可用
+    # P0-06：90d 正常化收入影子结果；不得参与旧七信号数值遍历。
+    normalized_revenue: Dict[str, Any] = field(default_factory=dict)
+    # v2 纵向估值分位（0-100）只供影子快照消费；不得留在 sub_signals 参与旧决策。
+    shadow_valuation_percentile: Optional[float] = None
 
 
 # ===========================================================================
@@ -375,9 +381,14 @@ def compute_signal(coin: str, db_path: str = None) -> CoinFundamentalSignal:
     FAIL-OPEN：任何异常 → fundamental_score=0.0, rank="B",
               data_quality="insufficient", error=异常信息。
     """
-    # 默认 db_path
+    # 默认 db_path：FV_STORE_BACKEND=dal 时读 19-DAL，否则保持 18-DB
     if db_path is None:
-        db_path = DEFAULT_DB_PATH
+        try:
+            from force_vector._store_port import dal_db_path, dal_enabled
+
+            db_path = dal_db_path() if dal_enabled() else DEFAULT_DB_PATH
+        except ImportError:
+            db_path = DEFAULT_DB_PATH
 
     now = datetime.now(timezone.utc).astimezone().isoformat()
     neutral = CoinFundamentalSignal(
@@ -414,6 +425,17 @@ def compute_signal(coin: str, db_path: str = None) -> CoinFundamentalSignal:
         else:
             neutral.error = f"unsupported asset_class: {asset_class}"
             return neutral
+
+        normalized_revenue = sub_signals.pop("normalized_revenue", {})
+        if not isinstance(normalized_revenue, dict):
+            normalized_revenue = {}
+        shadow_pct_raw = sub_signals.pop("valuation_percentile", None)
+        try:
+            shadow_valuation_percentile = (
+                float(shadow_pct_raw) if shadow_pct_raw is not None else None
+            )
+        except (TypeError, ValueError):
+            shadow_valuation_percentile = None
 
         # 合成
         score = _synthesize_score(sub_signals)
@@ -482,6 +504,8 @@ def compute_signal(coin: str, db_path: str = None) -> CoinFundamentalSignal:
                 else []
             ),
             phase_strategy_hint=phase_strategy_hint,
+            normalized_revenue=normalized_revenue,
+            shadow_valuation_percentile=shadow_valuation_percentile,
         )
     except Exception as exc:
         # FAIL-OPEN：6 层堆栈日志 + 中性默认

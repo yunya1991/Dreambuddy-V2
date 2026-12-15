@@ -242,7 +242,12 @@ def compute_sector_waterline(
         return None  # R4 FAIL-OPEN：成员 < 3
 
     if not db_path:
-        db_path = DEFAULT_DB_PATH
+        try:
+            from force_vector._store_port import dal_db_path, dal_enabled
+
+            db_path = dal_db_path() if dal_enabled() else DEFAULT_DB_PATH
+        except ImportError:
+            db_path = DEFAULT_DB_PATH
 
     # 1. 收集各币纵向百分位
     percentiles: List[float] = []
