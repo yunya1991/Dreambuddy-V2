@@ -545,7 +545,7 @@ def fetch_all_records(
     FV_STORE_BACKEND=postgres → 读数据中心 PG，FAIL-OPEN 返回 []。
     FV_STORE_BACKEND=dal → 读 19-DAL mm_metrics 长表，按时间聚合。
     """
-    if dal_enabled():
+    if dal_enabled(switch):
         try:
             series = _dal_series(sub_category)
             cols = [c.strip() for c in columns.split(",") if c.strip()]
