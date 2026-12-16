@@ -6,6 +6,7 @@ from datetime import date, timedelta
 
 import pytest
 from force_vector.valuation.shadow_adapter import (
+    build_historical_mc_tvl_points,
     build_historical_pf_points,
     build_shadow_methods,
 )
@@ -168,6 +169,7 @@ def test_shadow_exposes_bootstrap_histories_only_for_available_series(monkeypatc
     monkeypatch.setattr(adapter, "_chart_points", lambda *args: chart)
     monkeypatch.setattr(adapter, "_fee_points", lambda *args: [])
     monkeypatch.setattr(adapter, "_tvl", lambda *args: {})
+    monkeypatch.setattr(adapter, "_tvl_points", lambda *args: [])
     monkeypatch.setattr(adapter, "build_historical_pf_points", lambda *args, **kwargs: pf_points)
 
     _, extras = adapter.build_shadow_methods("UNI", as_of="2026-12-13")
@@ -175,6 +177,95 @@ def test_shadow_exposes_bootstrap_histories_only_for_available_series(monkeypatc
     assert histories["token_holder_p_f"] == [point["multiple"] for point in pf_points]
     assert len(histories["vertical_mc"]) == 180
     assert "mc_tvl" not in histories
+
+
+def test_historical_mc_tvl_points_pair_each_week_with_latest_prior_tvl():
+    chart = [
+        {"date": "2026-01-05", "market_cap": 1_000.0},
+        {"date": "2026-01-12", "market_cap": 2_000.0},
+        {"date": "2026-01-19", "market_cap": 3_000.0},
+    ]
+    tvl = [
+        {"date": "2026-01-04", "tvl_usd": 100.0},
+        {"date": "2026-01-12", "tvl_usd": 200.0},
+        # 1-20 的 TVL 发生在 1-19 之后，不得被回填到 1-19 的倍数。
+        {"date": "2026-01-20", "tvl_usd": 999.0},
+    ]
+
+    points = build_historical_mc_tvl_points(chart, tvl, as_of="2026-01-19")
+
+    assert [point["date"] for point in points] == [
+        "2026-01-05",
+        "2026-01-12",
+        "2026-01-19",
+    ]
+    assert points[0]["multiple"] == pytest.approx(1_000.0 / 100.0)
+    assert points[1]["multiple"] == pytest.approx(2_000.0 / 200.0)
+    assert points[2]["multiple"] == pytest.approx(3_000.0 / 200.0)
+
+
+def test_historical_mc_tvl_points_skip_weeks_without_prior_tvl():
+    chart = [
+        {"date": "2026-01-05", "market_cap": 1_000.0},
+        {"date": "2026-01-12", "market_cap": 2_000.0},
+    ]
+    tvl = [{"date": "2026-01-10", "tvl_usd": 100.0}]
+
+    points = build_historical_mc_tvl_points(chart, tvl)
+
+    # 1-05 之前没有 TVL，不能猜；1-12 复用 1-10 的最近值。
+    assert [point["date"] for point in points] == ["2026-01-12"]
+    assert points[0]["multiple"] == pytest.approx(2_000.0 / 100.0)
+
+
+def test_historical_mc_tvl_points_reject_nonpositive_tvl():
+    chart = [
+        {"date": "2026-01-05", "market_cap": 100.0},
+        {"date": "2026-01-12", "market_cap": 200.0},
+    ]
+    tvl = [
+        {"date": "2026-01-05", "tvl_usd": 0.0},
+        {"date": "2026-01-12", "tvl_usd": -5.0},
+    ]
+
+    assert build_historical_mc_tvl_points(chart, tvl) == []
+
+
+def test_build_shadow_methods_wires_mc_tvl_history(monkeypatch):
+    from force_vector.valuation import shadow_adapter as adapter
+
+    start = date(2026, 1, 5)
+    chart = [
+        {
+            "date": (start + timedelta(days=7 * i)).isoformat(),
+            "market_cap": 1_000.0 + i,
+        }
+        for i in range(20)
+    ]
+    tvl_series = [
+        {"date": (start + timedelta(days=7 * i)).isoformat(), "tvl_usd": 100.0} for i in range(20)
+    ]
+    monkeypatch.setattr(adapter, "_coin_mapping", lambda coin: ("uniswap", "uniswap"))
+    monkeypatch.setattr(adapter, "_chart_points", lambda *args: chart)
+    monkeypatch.setattr(adapter, "_fee_points", lambda *args: [])
+    monkeypatch.setattr(
+        adapter,
+        "_tvl",
+        lambda *args: {
+            "value": 100.0,
+            "data_at": chart[-1]["date"],
+            "sub_category": "protocol_tvl_uniswap",
+        },
+    )
+    monkeypatch.setattr(adapter, "_tvl_points", lambda *args: tvl_series)
+    monkeypatch.setattr(adapter, "_freshness_degraded", lambda *args: [])
+
+    methods, extras = adapter.build_shadow_methods("UNI", as_of="2026-05-25")
+
+    mc_tvl = next(item for item in methods if item.method == "mc_tvl")
+    assert mc_tvl.available is True
+    assert mc_tvl.vertical_percentile is not None
+    assert len(extras["bootstrap_histories"]["mc_tvl"]) == 20
 
 
 def test_bdsm_shadow_switch_builds_full_snapshot_without_replacing_legacy(monkeypatch):

@@ -49,7 +49,12 @@ class DeFiLlamaCollector(BaseCollector):
             if route == "protocols":
                 return self._fetch_protocols()
             if route == "protocol_fees":
-                return self._fetch_protocol_fees(params.get("protocol", ""))
+                return self._fetch_protocol_fees(
+                    params.get("protocol", ""),
+                    include_holder_revenue=bool(params.get("include_holder_revenue")),
+                )
+            if route == "protocol_tvl":
+                return self._fetch_protocol_tvl(params.get("protocol", ""))
             # 🆕 P1：稳定币总供应量路由
             if route == "stablecoins":
                 return self._fetch_stablecoins()
@@ -260,44 +265,110 @@ class DeFiLlamaCollector(BaseCollector):
         validate_record(rec)
         return [rec]
 
-    def _fetch_protocol_fees(self, protocol: str) -> list[DataRecord]:
+    @staticmethod
+    def _daily_chart(data: dict, value_key: str) -> dict[str, dict]:
+        out: dict[str, dict] = {}
+        for item in data.get("totalDataChart") or []:
+            try:
+                d_ts, val = item[0], item[1]
+                dt = datetime.fromtimestamp(int(d_ts), tz=timezone.utc).date().isoformat()
+                out.setdefault(dt, {"date": dt})[value_key] = float(val)
+            except (TypeError, IndexError, ValueError, OverflowError):
+                continue
+        return out
+
+    def _fetch_protocol_fees(
+        self, protocol: str, *, include_holder_revenue: bool = False
+    ) -> list[DataRecord]:
         """GET /summary/fees/{protocol} → per-protocol 费用收入。
 
         用于 CoinFundamentalRanker 的 Revenue Stability + MC/Fees Mean Reversion 信号。
+        P0-04：可选拉取 dailyHoldersRevenue，并合并为同日独立字段；默认关闭，
+        避免增加每日调度请求。
         """
         if not protocol:
             return []
-        data = self._get(f"{_BASE}/summary/fees/{protocol}")
+        data = self._get(f"{_BASE}/summary/fees/{protocol}?dataType=dailyFees")
         if not isinstance(data, dict):
             return []
         total_24h = float(data.get("total24h") or 0.0)
         total_7d = float(data.get("total7d") or 0.0)
         total_30d = float(data.get("total30d") or 0.0)
-        ts = []
-        raw_chart = data.get("totalDataChart")
-        for item in raw_chart or []:
+        by_date = self._daily_chart(data, "fees_usd")
+        metrics = {
+            "protocol": protocol,
+            "fees_24h": total_24h,
+            "fees_7d": total_7d,
+            "fees_30d": total_30d,
+        }
+        raw: dict = {"url": f"/summary/fees/{protocol}?dataType=dailyFees"}
+
+        if include_holder_revenue:
             try:
-                d_ts, val = item[0], item[1]
-                dt = datetime.fromtimestamp(int(d_ts), tz=timezone.utc).date().isoformat()
-                ts.append({"date": dt, "fees_usd": float(val)})
-            except (TypeError, IndexError, ValueError):
-                continue
+                holder = self._get(f"{_BASE}/summary/fees/{protocol}?dataType=dailyHoldersRevenue")
+            except Exception as exc:  # 可选维度失败不得丢弃总费用历史
+                holder = None
+                raw["holder_revenue_error"] = f"{type(exc).__name__}: {exc}"[:300]
+            if isinstance(holder, dict):
+                holder_by_date = self._daily_chart(holder, "holder_revenue_usd")
+                for dt, point in holder_by_date.items():
+                    by_date.setdefault(dt, {"date": dt}).update(point)
+                metrics["holder_revenue_24h"] = float(holder.get("total24h") or 0.0)
+                metrics["holder_revenue_7d"] = float(holder.get("total7d") or 0.0)
+                metrics["holder_revenue_30d"] = float(holder.get("total30d") or 0.0)
+                raw["holder_revenue_url"] = "dataType=dailyHoldersRevenue"
+            else:
+                metrics["holder_revenue_unavailable"] = "dailyHoldersRevenue"
+
+        ts = [by_date[dt] for dt in sorted(by_date)]
+        metrics["points"] = len(ts)
         now = datetime.now(timezone.utc).astimezone().isoformat()
         rec = DataRecord(
             source="defillama",
             category="protocol",
             sub_category=f"fees_{protocol}",
             timestamp=now,
+            metrics=metrics,
+            events=[],
+            timeseries=ts,
+            raw=raw,
+        )
+        validate_record(rec)
+        return [rec]
+
+    def _fetch_protocol_tvl(self, protocol: str) -> list[DataRecord]:
+        """GET /protocol/{slug} → 协议自身 TVL 历史（不是链 TVL）。"""
+        if not protocol:
+            return []
+        data = self._get(f"{_BASE}/protocol/{protocol}")
+        if not isinstance(data, dict):
+            return []
+        by_date: dict[str, dict] = {}
+        for item in data.get("tvl") or []:
+            try:
+                dt = datetime.fromtimestamp(int(item["date"]), tz=timezone.utc).date().isoformat()
+                value = float(item["totalLiquidityUSD"])
+            except (TypeError, KeyError, ValueError, OverflowError):
+                continue
+            by_date[dt] = {"date": dt, "tvl_usd": value}
+        if not by_date:
+            return []
+        ts = [by_date[dt] for dt in sorted(by_date)]
+        latest = ts[-1]
+        rec = DataRecord(
+            source="defillama",
+            category="protocol",
+            sub_category=f"protocol_tvl_{protocol}",
+            timestamp=datetime.now(timezone.utc).astimezone().isoformat(),
             metrics={
                 "protocol": protocol,
-                "fees_24h": total_24h,
-                "fees_7d": total_7d,
-                "fees_30d": total_30d,
                 "points": len(ts),
+                "latest_tvl": latest["tvl_usd"],
+                "latest_date": latest["date"],
             },
             events=[],
             timeseries=ts,
-            raw={"url": f"/summary/fees/{protocol}"},
+            raw={"url": f"/protocol/{protocol}"},
         )
         validate_record(rec)
         return [rec]

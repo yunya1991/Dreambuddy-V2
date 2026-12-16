@@ -176,6 +176,99 @@ def _holder_points(fees_points: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]
     ]
 
 
+def _tvl_points(protocol: str, db_path: Optional[str]) -> List[Dict[str, Any]]:
+    """读取同一协议 TVL 的历史序列；链 TVL 不得混入。"""
+    if not protocol or fetch_latest_record is None:
+        return []
+    for sub_category in (f"protocol_tvl_{protocol}", f"historical_tvl_{protocol}"):
+        try:
+            row = fetch_latest_record(
+                db_path or "",
+                "defillama",
+                "protocol",
+                sub_category,
+                switch="VALUATION_V2",
+                columns="timeseries",
+            )
+        except Exception:  # 只读后端异常不得中断其他方法
+            row = None
+        if not row:
+            continue
+        series = _safe_json(row.get("timeseries"))
+        if not isinstance(series, list):
+            continue
+        points: List[Dict[str, Any]] = []
+        for item in series:
+            if not isinstance(item, dict):
+                continue
+            day = _parse_day(item.get("date") or item.get("timestamp"))
+            value = _number(item.get("tvl_usd") or item.get("tvl"))
+            if day is None or value is None:
+                continue
+            points.append({"date": day.isoformat(), "tvl_usd": value})
+        if points:
+            return points
+    return []
+
+
+def build_historical_mc_tvl_points(
+    chart_points: Sequence[Dict[str, Any]],
+    tvl_points: Sequence[Dict[str, Any]],
+    *,
+    as_of: Any = None,
+) -> List[Dict[str, Any]]:
+    """构造无前视的周频 MC/TVL 历史点。
+
+    每个 ISO 周取最后一个有效市值日，配该日或之前最近的协议 TVL；市值和
+    TVL 都不得晚于 ``as_of``。TVL 是存量指标，不做 trailing 平滑。缺 TVL
+    的周直接跳过，不用邻近协议或链 TVL 顶替。
+    """
+    cutoff = _parse_day(as_of) if as_of else None
+    chart_by_week: Dict[Tuple[int, int], Tuple[date, float]] = {}
+    for point in chart_points or []:
+        day = _parse_day(point.get("date") or point.get("timestamp"))
+        market_cap = _number(point.get("market_cap"))
+        if day is None or market_cap is None:
+            continue
+        if cutoff is not None and day > cutoff:
+            continue
+        iso = day.isocalendar()
+        key = (int(iso.year), int(iso.week))
+        previous = chart_by_week.get(key)
+        if previous is None or day >= previous[0]:
+            chart_by_week[key] = (day, market_cap)
+
+    tvl_series: List[Tuple[date, float]] = []
+    for point in tvl_points or []:
+        day = _parse_day(point.get("date") or point.get("timestamp"))
+        value = _number(point.get("tvl_usd") or point.get("tvl"))
+        if day is None or value is None:
+            continue
+        if cutoff is not None and day > cutoff:
+            continue
+        tvl_series.append((day, value))
+    tvl_series.sort(key=lambda item: item[0])
+
+    output: List[Dict[str, Any]] = []
+    index = 0
+    latest_tvl: Optional[float] = None
+    for _, (day, market_cap) in sorted(chart_by_week.items()):
+        while index < len(tvl_series) and tvl_series[index][0] <= day:
+            latest_tvl = tvl_series[index][1]
+            index += 1
+        if latest_tvl is None or latest_tvl <= 0:
+            continue
+        output.append(
+            {
+                "date": day.isoformat(),
+                "market_cap": market_cap,
+                "tvl_usd": latest_tvl,
+                "multiple": market_cap / latest_tvl,
+            }
+        )
+    return output
+
+
 def build_historical_pf_points(
     chart_points: Sequence[Dict[str, Any]],
     fee_points: Sequence[Dict[str, Any]],
@@ -376,10 +469,16 @@ def build_shadow_methods(
                 as_of,
             )
         )
+    mc_tvl_history = (
+        build_historical_mc_tvl_points(chart, _tvl_points(protocol or "", db_path), as_of=as_of)
+        if tvl_value is not None
+        else []
+    )
     tvl = build_mc_tvl(
         coin,
         current_cap,
         tvl_value,
+        multiple_history=mc_tvl_history,
         as_of=as_of,
         data_at=tvl_info.get("data_at"),
         freshness_degraded=tvl_freshness,
@@ -415,6 +514,12 @@ def build_shadow_methods(
     chart_weekly = weekly_last(chart, "market_cap", as_of=as_of)
     if chart_weekly:
         bootstrap_histories["vertical_mc"] = chart_weekly
+    if mc_tvl_history:
+        bootstrap_histories["mc_tvl"] = [
+            float(point["multiple"])
+            for point in mc_tvl_history
+            if _number(point.get("multiple")) is not None
+        ]
     return methods, {
         "quality": quality,
         "implied_growth": growth,
@@ -426,4 +531,8 @@ def build_shadow_methods(
     }
 
 
-__all__ = ["build_historical_pf_points", "build_shadow_methods"]
+__all__ = [
+    "build_historical_mc_tvl_points",
+    "build_historical_pf_points",
+    "build_shadow_methods",
+]

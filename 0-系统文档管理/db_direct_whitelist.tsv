@@ -91,6 +91,7 @@
 19-数据访问层/tests/test_sync_auction_derive.py	sqlite3	8
 19-数据访问层/tests/test_sync_fed_text_to_dal.py	sqlite3	1
 19-数据访问层/tests/test_sync_macro_actual.py	sqlite3	6
+19-数据访问层/tests/test_valuation_backfill.py	sqlite3	2
 20-数据清洗中心/tests/test_e2e_four_modules.py	sqlite3	1
 20-数据清洗中心/tests/test_e2e_silver_chain.py	sqlite3	1
 22-执行引擎中心/exit_authority.py	sqlite3	1

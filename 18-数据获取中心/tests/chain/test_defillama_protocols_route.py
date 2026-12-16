@@ -160,6 +160,80 @@ def test_protocol_fees_missing_fields_defaults_to_zero(mocker):
     assert r.metrics["fees_30d"] == 0
 
 
+def test_protocol_fees_can_merge_observed_holder_revenue_history(mocker):
+    """P0-04/P0-06：dataType=dailyHoldersRevenue 合并为独立指标，不覆盖总费用。"""
+    from data_center.collectors.chain.defillama_collector import DeFiLlamaCollector
+
+    m = mocker.patch(DEFILLAMA_MOD)
+    fee = _protocol_fees_resp()
+    holder = {
+        "total24h": 600_000,
+        "total30d": 18_000_000,
+        "totalDataChart": [[1704067200, 500_000], [1704153600, 600_000]],
+    }
+    m.get.side_effect = [_Resp(fee), _Resp(holder)]
+
+    recs = DeFiLlamaCollector().fetch(
+        {
+            "route": "protocol_fees",
+            "protocol": "uniswap",
+            "include_holder_revenue": True,
+        }
+    )
+
+    record = recs[0]
+    assert record.metrics["holder_revenue_30d"] == pytest.approx(18_000_000)
+    assert record.metrics["fees_30d"] == pytest.approx(60_000_000)
+    assert record.timeseries[0]["fees_usd"] == pytest.approx(2_000_000)
+    assert record.timeseries[0]["holder_revenue_usd"] == pytest.approx(500_000)
+    assert "dataType=dailyHoldersRevenue" in m.get.call_args_list[1][0][0]
+
+
+def test_holder_revenue_failure_keeps_total_fee_history(mocker):
+    from data_center.collectors.chain.defillama_collector import DeFiLlamaCollector
+
+    m = mocker.patch(DEFILLAMA_MOD)
+
+    def fake_get(url, *args, **kwargs):
+        if "dailyHoldersRevenue" in url:
+            raise RuntimeError("HTTP 400")
+        return _Resp(_protocol_fees_resp())
+
+    m.get.side_effect = fake_get
+    recs = DeFiLlamaCollector().fetch(
+        {"route": "protocol_fees", "protocol": "arbitrum", "include_holder_revenue": True}
+    )
+
+    assert len(recs) == 1
+    assert recs[0].timeseries[0]["fees_usd"] == pytest.approx(2_000_000)
+    assert "holder_revenue_usd" not in recs[0].timeseries[0]
+    assert recs[0].metrics["holder_revenue_unavailable"] == "dailyHoldersRevenue"
+
+
+def test_protocol_tvl_history_route_uses_protocol_endpoint(mocker):
+    """P0-04b：/protocol/{slug} 的 tvl 展开为 protocol_tvl_usd 日序列。"""
+    from data_center.collectors.chain.defillama_collector import DeFiLlamaCollector
+
+    m = mocker.patch(DEFILLAMA_MOD)
+    m.get.return_value = _Resp(
+        {
+            "name": "Aave",
+            "symbol": "AAVE",
+            "tvl": [
+                {"date": 1704067200, "totalLiquidityUSD": 10_000_000_000},
+                {"date": 1704153600, "totalLiquidityUSD": 10_100_000_000},
+            ],
+        }
+    )
+
+    recs = DeFiLlamaCollector().fetch({"route": "protocol_tvl", "protocol": "aave"})
+
+    record = recs[0]
+    assert record.sub_category == "protocol_tvl_aave"
+    assert record.timeseries[0]["tvl_usd"] == pytest.approx(10_000_000_000)
+    assert record.timeseries[1]["date"] == "2024-01-02"
+
+
 # ── 回归：原有路由不破坏 ──
 
 
