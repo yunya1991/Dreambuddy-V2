@@ -156,6 +156,10 @@ def test_backup_slice_writes_only_affected_keys(tmp_path):
     db = _tmp_db(tmp_path)
     conn = sqlite3.connect(db)
     conn.execute("INSERT INTO mm_metrics VALUES ('other','X','m',1.0,1700000000)")
+    conn.execute(
+        "INSERT INTO mm_metrics VALUES "
+        "('cftc_cot','GOLD_FUTURES_COMEX','open_interest',1.0,1690000000)"
+    )
     conn.commit()
     conn.close()
     rows = [("cftc_cot", "GOLD_FUTURES_COMEX", "open_interest", 500.0, 1700000000)]
