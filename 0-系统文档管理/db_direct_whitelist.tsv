@@ -101,11 +101,14 @@
 22-执行引擎中心/tests/test_position_ledger_p0.py	sqlite3	1
 23-四层闭环自进化交易架构/dreambuddy_evolution/adapters/data_center.py	psycopg2	1
 23-四层闭环自进化交易架构/dreambuddy_evolution/adapters/data_center.py	sqlite3	1
+23-四层闭环自进化交易架构/dreambuddy_evolution/adapters/ftc_state_store.py	sqlite3	1
 23-四层闭环自进化交易架构/dreambuddy_evolution/adapters/narrative_adapter.py	sqlite3	1
 23-四层闭环自进化交易架构/dreambuddy_evolution/core/dimension_force_evaluator.py	sqlite3	2
 23-四层闭环自进化交易架构/dreambuddy_evolution/core/factor_ic_selector.py	sqlite3	1
 23-四层闭环自进化交易架构/dreambuddy_evolution/core/streaming_sample_store.py	sqlite3	1
 23-四层闭环自进化交易架构/dreambuddy_evolution/engines/trade_index_builder.py	sqlite3	2
+23-四层闭环自进化交易架构/dreambuddy_evolution/execution/exploration_decision_store.py	sqlite3	1
+23-四层闭环自进化交易架构/dreambuddy_evolution/execution/ftc_feedback.py	sqlite3	1
 23-四层闭环自进化交易架构/dreambuddy_evolution/execution/outbox.py	sqlite3	1
 23-四层闭环自进化交易架构/dreambuddy_evolution/feature_layer/health_matrix.py	sqlite3	2
 23-四层闭环自进化交易架构/dreambuddy_evolution/feature_layer/panel_source.py	sqlite3	1
@@ -115,7 +118,9 @@
 23-四层闭环自进化交易架构/dreambuddy_evolution/scripts/backfill_c1_derivatives.py	sqlite3	1
 23-四层闭环自进化交易架构/dreambuddy_evolution/scripts/backfill_c3_coverage.py	sqlite3	1
 23-四层闭环自进化交易架构/dreambuddy_evolution/scripts/backfill_macro_release_calendar.py	sqlite3	3
+23-四层闭环自进化交易架构/dreambuddy_evolution/scripts/exploration_audit.py	sqlite3	1
 23-四层闭环自进化交易架构/dreambuddy_evolution/scripts/export_factor_panel.py	sqlite3	2
+23-四层闭环自进化交易架构/dreambuddy_evolution/scripts/ftc_lifecycle_review.py	sqlite3	2
 23-四层闭环自进化交易架构/dreambuddy_evolution/scripts/news_backfill_dryrun.py	sqlite3	2
 23-四层闭环自进化交易架构/dreambuddy_evolution/scripts/replay_shadow_backtest.py	sqlite3	1
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_backfill_dvol.py	sqlite3	2
@@ -123,8 +128,8 @@
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_c2_extra_factors.py	sqlite3	1
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_c3_coverage_backfill.py	sqlite3	2
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_materializer_pit.py	sqlite3	3
-23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_pit_release_calendar.py	sqlite3	5
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_panel_source.py	sqlite3	2
+23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_pit_release_calendar.py	sqlite3	5
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_price_context.py	sqlite3	1
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_projection.py	sqlite3	2
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_projection_c3.py	sqlite3	1
@@ -134,8 +139,10 @@
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_d2_oi_liq.py	sqlite3	1
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_d2_web3_flow.py	sqlite3	1
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_data_center_adapter.py	sqlite3	5
+23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_exploration_decision_store.py	sqlite3	7
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_export_factor_panel.py	sqlite3	6
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_factor_coverage_audit.py	sqlite3	1
+23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_ftc_feedback.py	sqlite3	2
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_narrative_adapter.py	sqlite3	3
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_news_backfill_dryrun.py	sqlite3	4
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_reflection_sample_quality.py	sqlite3	2

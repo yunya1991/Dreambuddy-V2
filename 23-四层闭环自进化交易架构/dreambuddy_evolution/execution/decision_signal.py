@@ -478,6 +478,11 @@ class EvolutionSignalDispatcher:
                     "order_result": _cached.get("order_result"),
                     "sltp_result": _cached.get("sltp_result"),
                     "decision_id": decision_id,
+                    "attributions": list(_cached.get("attributions") or []),
+                    "attribution_status": str(_cached.get("attribution_status") or "unavailable"),
+                    "realized_pnl": _cached.get("realized_pnl"),
+                    "remaining_qty": _cached.get("remaining_qty"),
+                    "ledger_fill_id": _cached.get("ledger_fill_id"),
                 }
             if _state == STATE_SUBMITTING:
                 return {
@@ -527,6 +532,11 @@ class EvolutionSignalDispatcher:
             "order_result": getattr(result, "order_result", None),
             "sltp_result": getattr(result, "sltp_result", None),
             "decision_id": _did,
+            "attributions": list(getattr(result, "attributions", None) or []),
+            "attribution_status": str(getattr(result, "attribution_status", "") or "unavailable"),
+            "realized_pnl": getattr(result, "realized_pnl", None),
+            "remaining_qty": getattr(result, "remaining_qty", None),
+            "ledger_fill_id": getattr(result, "ledger_fill_id", None),
         }
         if executed:
             self._mark_submitted(_did, out)

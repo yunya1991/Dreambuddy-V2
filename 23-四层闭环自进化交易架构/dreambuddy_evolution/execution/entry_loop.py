@@ -247,10 +247,49 @@ class EvolutionEntryLoop:
             "source_tag": str(source_tag or "evolution").strip().lower(),
             "cbr_sim": float(cbr_sim if cbr_sim is not None else 0.5),
             "signal": signal or {},
-            "kline": kline or {},
+            "kline": dict(kline or {}),
         }
         _sig_meta = ctx["signal"] or {}
         _sig_payload = _sig_meta.get("payload") or {}
+        # Outbox/回调重试只携带执行信号；从 payload 恢复首次决策的探索元数据，
+        # 不重新读取当前行情的 FTC 选择，也不覆盖主方向/RI/价格。
+        _exploration_payload = _sig_payload.get("exploration")
+        if not isinstance(_exploration_payload, dict):
+            _exploration_payload = {}
+        for _field in (
+            "ftc_id",
+            "ftc_direction",
+            "ftc_shadow_direction",
+            "ftc_confidence",
+            "ftc_rule_version",
+            "ftc_selection_mode",
+            "ftc_selection_reason",
+            "epsilon_ftc",
+            "track_multiplier",
+            "track_multiplier_shadow",
+            "track_sizing_applied",
+            "admission_mode",
+            "epsilon_admission",
+            "admission_reason",
+        ):
+            if _field in _sig_payload:
+                ctx["kline"][_field] = _sig_payload[_field]
+            elif _field in _exploration_payload:
+                ctx["kline"][_field] = _exploration_payload[_field]
+        for _source, _target in (
+            ("top_ftc", "ftc_id"),
+            ("top_ftc_direction", "ftc_direction"),
+            ("top_ftc_selection_mode", "ftc_selection_mode"),
+            ("top_ftc_epsilon", "epsilon_ftc"),
+        ):
+            if _target in ctx["kline"] and _source not in ctx["kline"]:
+                ctx["kline"][_source] = ctx["kline"][_target]
+        if "top_ftc_track" in _sig_payload and "top_ftc_track" not in ctx["kline"]:
+            ctx["kline"]["top_ftc_track"] = _sig_payload["top_ftc_track"]
+        elif "ftc_track" in _sig_payload and "top_ftc_track" not in ctx["kline"]:
+            ctx["kline"]["top_ftc_track"] = _sig_payload["ftc_track"]
+        elif "ftc_track" in _exploration_payload and "top_ftc_track" not in ctx["kline"]:
+            ctx["kline"]["top_ftc_track"] = _exploration_payload["ftc_track"]
         ctx["trace_id"] = str(
             _sig_payload.get("trace_id") or _sig_meta.get("trace_id") or new_trace_id(symbol)
         )
@@ -461,7 +500,24 @@ class EvolutionEntryLoop:
         _notional_budget = _equity * _leverage
         _base_budget = min(_notional_budget, float(self._cfg["budget_per_coin"]))
 
-        _track_mult = float(self._call(self.track_mult_fn, 1.0, "track_mult_fn", (_kline,)) or 0.0)
+        _track_sizing_enabled = bool(self._cfg.get("ftc_track_sizing_enabled", False))
+        if "track_sizing_applied" in _kline:
+            _track_sizing_enabled = _track_sizing_enabled and bool(_kline["track_sizing_applied"])
+        if "track_multiplier" in _kline:
+            if _track_sizing_enabled:
+                try:
+                    # 0.0 是 discard 的合法值，不能用 `or 1.0` 吞掉。
+                    _track_mult = float(_kline["track_multiplier"])
+                except (TypeError, ValueError):
+                    _track_mult = 1.0
+            else:
+                # 新 FTC 选择默认 shadow：假设乘数只进审计，不改变真实定容。
+                _track_mult = 1.0
+        else:
+            # 保留 HEAD 既有直接 top_ftc_track 调用方的行为。
+            _track_mult = float(
+                self._call(self.track_mult_fn, 1.0, "track_mult_fn", (_kline,)) or 0.0
+            )
         if _track_mult <= 0:
             return self._blocked(
                 ctx,
@@ -832,8 +888,48 @@ class EvolutionEntryLoop:
 
         # 23 产出的 signal 元数据（decision_id/expires_at）若存在，保持 23 主链一致
         _incoming = ctx.get("signal") or {}
-        if _incoming.get("decision_id"):
-            _decision["payload"]["upstream_decision_id"] = _incoming["decision_id"]
+        _incoming_payload = _incoming.get("payload") or {}
+        _upstream_id = str(
+            _incoming_payload.get("upstream_decision_id") or _incoming.get("decision_id") or ""
+        )
+        if _upstream_id:
+            _decision["payload"]["upstream_decision_id"] = _upstream_id
+        if isinstance(_incoming_payload.get("exploration"), dict):
+            _decision["payload"]["exploration"] = dict(_incoming_payload["exploration"])
+        # 重建执行信号时继续携带首次选择，供下一次 outbox/进程重启重试恢复。
+        for _field in (
+            "ftc_id",
+            "ftc_track",
+            "ftc_direction",
+            "ftc_shadow_direction",
+            "ftc_confidence",
+            "ftc_rule_version",
+            "ftc_selection_mode",
+            "ftc_selection_reason",
+            "epsilon_ftc",
+            "track_multiplier",
+            "track_multiplier_shadow",
+            "track_sizing_applied",
+            "admission_mode",
+            "admission_reason",
+            "epsilon_admission",
+            "normal_probe_threshold",
+            "effective_probe_threshold",
+            "case_count",
+            "case_count_source",
+            "exploration_hit",
+            "allowed_to_order",
+            "counts_as_live_case",
+        ):
+            if _field in _incoming_payload:
+                _decision["payload"][_field] = _incoming_payload[_field]
+            elif _field == "ftc_track" and "top_ftc_track" in _incoming_payload:
+                _decision["payload"]["ftc_track"] = _incoming_payload["top_ftc_track"]
+            elif (
+                isinstance(_incoming_payload.get("exploration"), dict)
+                and _field in _incoming_payload["exploration"]
+            ):
+                _decision["payload"][_field] = _incoming_payload["exploration"][_field]
         _chain_id = str(
             _decision["payload"].get("upstream_decision_id")
             or _incoming.get("decision_id")
@@ -859,6 +955,18 @@ class EvolutionEntryLoop:
                 "ri": _decision["payload"].get("ri"),
                 "l4_v": _decision["payload"].get("l4_v"),
                 "regime": _decision["payload"].get("regime"),
+                "admission_mode": _decision["payload"].get("admission_mode"),
+                "epsilon_admission": _decision["payload"].get("epsilon_admission"),
+                "ftc_id": _decision["payload"].get("ftc_id"),
+                "ftc_track": _decision["payload"].get("ftc_track"),
+                "ftc_selection_mode": _decision["payload"].get("ftc_selection_mode"),
+                "epsilon_ftc": _decision["payload"].get("epsilon_ftc"),
+                "track_multiplier": _decision["payload"].get("track_multiplier"),
+                "track_multiplier_shadow": _decision["payload"].get("track_multiplier_shadow"),
+                "track_sizing_applied": bool(
+                    self._cfg.get("ftc_track_sizing_enabled", False)
+                    and _decision["payload"].get("track_sizing_applied", True)
+                ),
             },
         )
 

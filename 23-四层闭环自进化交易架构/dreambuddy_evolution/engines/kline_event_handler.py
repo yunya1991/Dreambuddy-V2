@@ -22,6 +22,7 @@ from typing import Any
 import numpy as np
 
 from dreambuddy_evolution.adapters.macro_constraint_adapter import is_macro_constraint_live
+from dreambuddy_evolution.core.exploration_policy import ExplorationPolicy, ri_tier
 from dreambuddy_evolution.execution.chain_events import emit_stage, new_trace_id
 
 logger = logging.getLogger(__name__)
@@ -82,6 +83,29 @@ except ImportError:  # event_driven 包不在 sys.path 时
     EventDrivenStrategy = None  # type: ignore[assignment]
 
 
+def _decision_market_time(kline_data: dict[str, Any]):
+    """Return a trustworthy decision anchor and its source.
+
+    ``ts`` on an assembled kline document can be a bucket open time or an
+    unrelated source timestamp; only explicitly named decision/event fields
+    are accepted after the dedicated market timestamp.
+    """
+    from dreambuddy_evolution.execution.ftc_feedback import normalize_event_time
+
+    for field in ("market_event_time", "event_time", "close_time"):
+        parsed = normalize_event_time(kline_data.get(field))
+        if parsed is not None:
+            return parsed, field
+    # ``timestamp`` is a generic envelope field in several producers and may
+    # contain local wall-clock. Accept it only with an explicit market source.
+    timestamp_source = str(kline_data.get("timestamp_source") or "").lower()
+    if timestamp_source in {"exchange", "market", "ticker", "okx", "ccxt"}:
+        parsed = normalize_event_time(kline_data.get("timestamp"))
+        if parsed is not None:
+            return parsed, "timestamp"
+    return None, "missing"
+
+
 class KlineEventHandler:
     """K线收盘事件处理器 — Phase 2 连续在线更新 (Facade)"""
 
@@ -95,6 +119,8 @@ class KlineEventHandler:
         project_root: str | None = None,
         pipeline: Any = None,
         ess_provider: Any = None,
+        exploration_store: Any = None,
+        ftc_feedback: Any = None,
     ):
         """
         mode: "MVP" = 松耦合(Lark人工), "Phase2" = 紧耦合(自动推断+小仓)
@@ -112,6 +138,12 @@ class KlineEventHandler:
         self._bridge = settlement_bridge
         self._pipeline = pipeline
         self._project_root = project_root
+
+        self._exploration_policy = ExplorationPolicy()
+        self._exploration_store = exploration_store
+        # Per-cycle error marker; a transient lock must not poison later bars.
+        self._exploration_store_error = ""
+        self._ftc_feedback = ftc_feedback
 
         from dreambuddy_evolution.core.level0_path_cost import compute_d_star
         from dreambuddy_evolution.core.resistance_vector import ResistanceVector
@@ -234,6 +266,10 @@ class KlineEventHandler:
         position_mult: float = 1.0,
         ess_id: str = "",
         cluster_id: str = "",
+        cbr_sim: float | None = None,
+        cbr_top1_outcome: str = "unknown",
+        decision_id: str = "",
+        snapshot_out: dict | None = None,
     ) -> str:
         return self._aggregator.store_pre_trade_snapshot(
             symbol,
@@ -244,7 +280,15 @@ class KlineEventHandler:
             position_mult,
             ess_id=ess_id,
             cluster_id=cluster_id,
+            cbr_sim=cbr_sim,
+            cbr_top1_outcome=cbr_top1_outcome,
+            decision_id=decision_id,
+            snapshot_out=snapshot_out,
         )
+
+    @staticmethod
+    def _snapshot_float(value: Any, default: float) -> float:
+        return float(default) if value is None else float(value)
 
     @staticmethod
     def _extract_price_atr_pct(kline_data: dict[str, Any]) -> tuple[float, float]:
@@ -293,6 +337,7 @@ class KlineEventHandler:
         path_info: dict[str, Any] | None = None,
         trace_id: str | None = None,
         decision_id: str | None = None,
+        exploration: dict[str, Any] | None = None,
     ) -> None:
         _pipeline = self._get_evolution_pipeline()
         _pi = path_info or {}
@@ -323,6 +368,7 @@ class KlineEventHandler:
             l4_v=l4_v,
             trace_id=trace_id,
             decision_id=decision_id,
+            exploration=exploration,
         )
 
     def _apply_macro_event_filter(
@@ -380,6 +426,9 @@ class KlineEventHandler:
         gamma: float = 0.0,
     ) -> dict[str, Any]:
         """K线收盘 → L1 R 向量 → 修饰子 → Level0 d* → RippleEngine RI."""
+        # Reset per-bar degradation before any store access; a previous lock
+        # must not be reported after the store has recovered.
+        self._exploration_store_error = ""
         try:
             # 同步 handler 级 AGI 状态到 router（测试兼容：测试直接设 handler._sig_engine 等）
             for _a in (
@@ -738,21 +787,8 @@ class KlineEventHandler:
                 _regime_position_mult = 0.50
 
             PROBE_THRESHOLD = 0.50
-            STANDARD_THRESHOLD = 0.60
-            TREND_THRESHOLD = 0.70
 
-            if ri >= TREND_THRESHOLD:
-                tier = "trend"
-                base_position_mult = 1.0
-            elif ri >= STANDARD_THRESHOLD:
-                tier = "standard"
-                base_position_mult = 0.7
-            elif ri >= PROBE_THRESHOLD:
-                tier = "probe"
-                base_position_mult = 0.4
-            else:
-                tier = "none"
-                base_position_mult = 0.0
+            tier, base_position_mult = ri_tier(ri)
 
             position_mult = base_position_mult * _regime_position_mult
 
@@ -838,6 +874,213 @@ class KlineEventHandler:
 
             self._last_agi_pattern = agi_pattern
             inference_formed = ri >= PROBE_THRESHOLD
+            _upstream_decision_id = str(
+                kline_data.get("upstream_decision_id") or kline_data.get("decision_id") or ""
+            ).strip()
+            if not _upstream_decision_id:
+                from dreambuddy_evolution.execution.decision_signal import (
+                    _new_decision_id,
+                    _utc_now,
+                )
+
+                _upstream_decision_id = _new_decision_id(symbol, "open", _utc_now())
+                kline_data["upstream_decision_id"] = _upstream_decision_id
+            try:
+                _case_count, _case_source = (
+                    self._exploration_store.case_count()
+                    if self._exploration_store is not None
+                    else (None, "unknown")
+                )
+            except Exception as exc:
+                # Admission annealing is advisory.  An unavailable store must
+                # not turn a valid normal-chain signal into a dropped cycle.
+                _case_count, _case_source = None, "unknown"
+                self._exploration_store_error = type(exc).__name__
+                logger.warning(
+                    "[EXPLORATION] case baseline unavailable %s: %s",
+                    _upstream_decision_id,
+                    exc,
+                )
+            exploration = self._exploration_policy.evaluate_admission(
+                ri,
+                case_count=_case_count,
+                case_count_source=_case_source,
+                normal_probe_threshold=PROBE_THRESHOLD,
+            )
+            _ftc_track = str(kline_data.get("top_ftc_track") or "").strip()
+            exploration.update(
+                case_count=_case_count,
+                case_count_source=_case_source,
+                upstream_decision_id=_upstream_decision_id,
+                ftc_id=str(kline_data.get("top_ftc") or ""),
+                ftc_track=_ftc_track,
+                ftc_direction=str(kline_data.get("top_ftc_direction") or ""),
+                ftc_confidence=kline_data.get("top_ftc_confidence"),
+                ftc_rule_version=str(kline_data.get("top_ftc_rule_version") or ""),
+                ftc_shadow_direction=str(kline_data.get("top_ftc_direction") or ""),
+                ftc_selection_mode=str(
+                    kline_data.get("top_ftc_selection_mode")
+                    or ("pipeline_top" if kline_data.get("top_ftc") else "none")
+                ),
+                ftc_selection_reason=str(kline_data.get("top_ftc_selection_reason") or ""),
+                ftc_candidates=list(kline_data.get("top_ftc_candidates") or []),
+                ftc_candidate_reasons=dict(kline_data.get("top_ftc_candidate_reasons") or {}),
+                epsilon_ftc=float(kline_data.get("top_ftc_epsilon") or 0.0),
+                track_multiplier_shadow={
+                    "exploit": 1.0,
+                    "mixed": 0.5,
+                    "explore": 0.2,
+                    "discard": 0.0,
+                }.get(_ftc_track, 1.0),
+                track_sizing_applied=str(os.getenv("EVOLUTION_FTC_TRACK_SIZING_ENABLED", "0"))
+                .strip()
+                .lower()
+                in {"1", "true", "yes", "on"},
+            )
+            exploration["track_multiplier"] = (
+                exploration["track_multiplier_shadow"]
+                if exploration["track_sizing_applied"]
+                else 1.0
+            )
+            if self._exploration_store is not None and _upstream_decision_id:
+                try:
+                    _decision_record = self._exploration_store.get_or_create(
+                        _upstream_decision_id,
+                        {
+                            **exploration,
+                            "symbol": symbol,
+                            "direction": d_star,
+                            "signal_ri": ri,
+                            "d_star": d_star,
+                            "action": d_star,
+                            "ess_id": str(kline_data.get("ess_top1_id", "") or ""),
+                            "cluster_id": str(kline_data.get("cluster_id", "") or ""),
+                            "cbr_sim": kline_data.get("cbr_sim"),
+                            "cbr_top1_outcome": str(
+                                kline_data.get("cbr_top1_outcome") or "unknown"
+                            ),
+                        },
+                    )
+                    exploration["selection_reused"] = not bool(_decision_record.get("created"))
+                    _saved_snapshot = _decision_record.get("snapshot") or {}
+                    if _decision_record.get("created") is False and _saved_snapshot:
+                        # 整份首次快照恢复，避免新增审计字段后逐字段漏恢复。
+                        # 只覆盖探索命名空间；主 action/direction/RI 仍由本次主链计算。
+                        exploration.update(_saved_snapshot)
+                        exploration.update(
+                            upstream_decision_id=_upstream_decision_id,
+                            exploration_enabled=bool(_decision_record.get("exploration_enabled")),
+                            normal_probe_threshold=float(
+                                _decision_record.get("normal_probe_threshold")
+                                if _decision_record.get("normal_probe_threshold") is not None
+                                else _saved_snapshot.get("normal_probe_threshold", 0.50)
+                            ),
+                            case_count=_decision_record.get("case_count"),
+                            case_count_source=str(
+                                _decision_record.get("case_count_source") or "unknown"
+                            ),
+                            admission_mode=str(_decision_record.get("admission_mode") or "normal"),
+                            admission_reason=str(_decision_record.get("admission_reason") or ""),
+                            epsilon_admission=self._snapshot_float(
+                                _decision_record.get("epsilon_admission"), 0.0
+                            ),
+                            epsilon=self._snapshot_float(
+                                _saved_snapshot.get("epsilon"),
+                                self._snapshot_float(
+                                    _decision_record.get("epsilon_admission"), 0.0
+                                ),
+                            ),
+                            ftc_id=str(_decision_record.get("ftc_id") or ""),
+                            ftc_track=str(_decision_record.get("ftc_track") or ""),
+                            ftc_selection_mode=str(
+                                _decision_record.get("ftc_selection_mode") or "none"
+                            ),
+                            epsilon_ftc=self._snapshot_float(
+                                _decision_record.get("epsilon_ftc"), 0.0
+                            ),
+                            track_multiplier=self._snapshot_float(
+                                _decision_record.get("track_multiplier"), 1.0
+                            ),
+                            selection_reused=True,
+                        )
+                except Exception as exc:
+                    exploration["reason"] = "state_unavailable"
+                    exploration["state_error"] = type(exc).__name__
+                    exploration["snapshot_status"] = "state_unavailable"
+                    self._exploration_store_error = type(exc).__name__
+                    logger.warning(
+                        "[EXPLORATION] decision snapshot unavailable %s: %s",
+                        _upstream_decision_id,
+                        exc,
+                    )
+            elif self._exploration_store_error:
+                exploration["reason"] = "state_unavailable"
+                exploration["state_error"] = self._exploration_store_error
+                exploration["snapshot_status"] = "state_unavailable"
+            elif self._exploration_store is not None:
+                exploration["snapshot_status"] = "missing_upstream_decision_id"
+
+            if self._ftc_feedback is not None and _upstream_decision_id:
+                _ftc_direction = str(exploration.get("ftc_direction") or "").lower()
+                if exploration.get("ftc_id") and _ftc_direction in {"long", "short"}:
+                    try:
+                        _decision_price, _ = self._extract_price_atr_pct(kline_data)
+                        _observed_at, _time_source = _decision_market_time(kline_data)
+                        exploration["ftc_observed_at_source"] = _time_source
+                        if _observed_at is None:
+                            exploration["ftc_direction_status"] = "missing_event_time"
+                        else:
+                            self._ftc_feedback.observe_direction(
+                                _upstream_decision_id,
+                                ftc_id=str(exploration["ftc_id"]),
+                                symbol=symbol,
+                                direction=_ftc_direction,
+                                observed_at=_observed_at,
+                                entry_px=_decision_price or None,
+                            )
+                            exploration["ftc_direction_status"] = "observed"
+                    except Exception as exc:
+                        exploration["ftc_direction_status"] = "unavailable"
+                        logger.warning(
+                            "[EXPLORATION] FTC direction observation failed %s: %s",
+                            _upstream_decision_id,
+                            exc,
+                        )
+
+            if exploration.get("admission_mode") == "shadow_below_threshold":
+                inference_formed = False
+                exploration["shadow_recorded"] = False
+                if self._exploration_store is not None and _upstream_decision_id:
+                    try:
+                        _shadow_observed_at, _shadow_time_source = _decision_market_time(kline_data)
+                        _shadow_price, _ = self._extract_price_atr_pct(kline_data)
+                        exploration["shadow_recorded"] = (
+                            self._exploration_store.record_admission_shadow(
+                                _upstream_decision_id,
+                                {
+                                    **exploration,
+                                    "symbol": symbol,
+                                    "direction": d_star,
+                                    "signal_ri": ri,
+                                    "observed_at_epoch": _shadow_observed_at,
+                                    "observed_at_source": _shadow_time_source,
+                                    "entry_px": _shadow_price or None,
+                                    "horizons_min": [60, 240, 1440],
+                                    "evaluation_only": "admission_shadow",
+                                    "counts_as_live_case": False,
+                                },
+                            )
+                        )
+                        if _shadow_observed_at is None:
+                            exploration["shadow_status"] = "missing_event_time"
+                    except Exception as exc:
+                        exploration["shadow_status"] = "unavailable"
+                        logger.warning(
+                            "[EXPLORATION] admission shadow unavailable %s: %s",
+                            _upstream_decision_id,
+                            exc,
+                        )
+
             action = "WAIT"
             auto_execute = False
             aligned = False
@@ -891,7 +1134,11 @@ class KlineEventHandler:
                 if _macro_info.get("direction") == d_star and d_star in ("long", "short"):
                     _macro_source_tag = "event_arbitrage"
 
-            if inference_formed and d_star in ("long", "short"):
+            if (
+                inference_formed
+                and exploration.get("allowed_to_order", True)
+                and d_star in ("long", "short")
+            ):
                 aligned = (d_star == ess_dir) if ess_dir else True
                 if not aligned:
                     # 可观测性：方向错配是"d* 有方向但不出信号"的主因之一
@@ -910,6 +1157,7 @@ class KlineEventHandler:
                         # 23 决策信号的价格锚点（供 SL/TP 定价，缺失时执行侧兜底）
                         _signal_price, _signal_atr_pct = self._extract_price_atr_pct(kline_data)
                         auto_execute = True
+                    _learning_snapshot: dict[str, Any] = {}
                     _decision_id = self._store_pre_trade_snapshot(
                         symbol,
                         action,
@@ -919,7 +1167,23 @@ class KlineEventHandler:
                         position_mult,
                         ess_id=str(kline_data.get("ess_top1_id", "") or ""),
                         cluster_id=str(kline_data.get("cluster_id", "") or ""),
+                        cbr_sim=kline_data.get("cbr_sim"),
+                        cbr_top1_outcome=str(kline_data.get("cbr_top1_outcome") or "unknown"),
+                        decision_id=_upstream_decision_id,
+                        snapshot_out=_learning_snapshot,
                     )
+                    if self._exploration_store is not None and _decision_id:
+                        try:
+                            self._exploration_store.attach_learning_snapshot(
+                                _decision_id, _learning_snapshot
+                            )
+                        except Exception as exc:
+                            exploration["learning_snapshot_status"] = "unavailable"
+                            logger.warning(
+                                "[EXPLORATION] learning snapshot unavailable %s: %s",
+                                _decision_id,
+                                exc,
+                            )
                     _l4_v_pre = 0.0
                     try:
                         _p = self._get_evolution_pipeline()
@@ -942,6 +1206,7 @@ class KlineEventHandler:
                         path_info=path_info,
                         trace_id=_trace_id,
                         decision_id=_decision_id,
+                        exploration=exploration,
                     )
                     if self.mode == "MVP" and ri >= 0.75:
                         pass
@@ -1159,6 +1424,7 @@ class KlineEventHandler:
                 "modifiers_applied": modifiers_applied,
                 "auto_execute": auto_execute,
                 "inference_formed": inference_formed,
+                "exploration": exploration,
                 "is_ripple_source": is_source,
                 "ripple_source_path": ripple_source_path,
                 "liq_floor_hit": bool(_tagged.get("liq_floor_hit")),

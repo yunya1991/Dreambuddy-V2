@@ -127,6 +127,12 @@ class ExecutionResult:
     rule_name: str = ""  # 触发拒绝/降级的规则名
     order_result: Optional[Dict[str, Any]] = None
     sltp_result: Optional[Dict[str, Any]] = None  # 主单后自动补的 SL/TP 条件单结果
+    # 22 平仓批次归因（additive；旧调用方可忽略）。缺省表示账本未提供/未落账。
+    attributions: list[Dict[str, Any]] = field(default_factory=list)
+    attribution_status: str = "attribution_unavailable"
+    realized_pnl: Optional[float] = None
+    remaining_qty: Optional[float] = None
+    ledger_fill_id: Optional[int] = None
 
 
 class RiskGatedOkxClient:
@@ -1146,18 +1152,20 @@ class TradeExecutionGateway:
             self._ledger = None
         return self._ledger
 
-    def _record_ledger(self, sig: FinalDecisionSignal, result: ExecutionResult) -> None:
-        """成交后自动落账；部分减仓也会扣减剩余数量并累计已实现盈亏。"""
+    def _record_ledger(
+        self, sig: FinalDecisionSignal, result: ExecutionResult
+    ) -> Optional[Dict[str, Any]]:
+        """成交后自动落账；返回账本结果并把归因 additive 写回 ExecutionResult。"""
         try:
             if not getattr(result, "executed", False):
-                return
+                return None
             ledger = self._get_ledger()
             if ledger is None:
-                return
+                return None
             _action = str(sig.action or "").lower()
             _side = str(sig.pos_side or sig.direction or "").lower()
             if _side not in ("long", "short"):
-                return
+                return None
             _expect_side = (
                 ("buy" if _side == "long" else "sell")
                 if _action == "open"
@@ -1215,6 +1223,7 @@ class TradeExecutionGateway:
                     px=_px,
                     source=sig.source,
                     decision_id=str(sig.decision_id or ""),
+                    upstream_decision_id=str(sig.payload.get("upstream_decision_id") or ""),
                     exchange_fill_id=str((_fill or {}).get("trade_id") or ""),
                     fee=float((_fill or {}).get("fee") or 0.0),
                     tier=str(sig.payload.get("tier") or ""),
@@ -1227,7 +1236,7 @@ class TradeExecutionGateway:
                         sig.decision_id,
                     )
             elif _action in ("close", "reduce", "reduce_only"):
-                ledger.record_fill(
+                _rec = ledger.record_fill(
                     inst_id=sig.symbol,
                     pos_side=_side,
                     action=_action,
@@ -1240,8 +1249,21 @@ class TradeExecutionGateway:
                     fee=float((_fill or {}).get("fee") or 0.0),
                     exit_reason=str(sig.reason or ""),
                 )
+                if isinstance(_rec, dict) and _rec.get("ok"):
+                    result.attributions = list(_rec.get("attributions") or [])
+                    # 旧版 22 没有该字段：明确 unavailable，不能误报为已知 unattributed。
+                    result.attribution_status = str(
+                        _rec.get("attribution_status") or "attribution_unavailable"
+                    )
+                    result.realized_pnl = _rec.get("realized_pnl")
+                    result.remaining_qty = _rec.get("remaining_qty")
+                    result.ledger_fill_id = _rec.get("fill_id")
+                return _rec
+            return None
         except Exception as exc:  # noqa: BLE001 — 落账失败不影响已成交订单
             logger.warning("[Gateway] 账本落账失败(FAIL-OPEN): %s", exc)
+            result.attribution_status = "attribution_unavailable"
+            return None
 
     def _latest_fill(
         self,

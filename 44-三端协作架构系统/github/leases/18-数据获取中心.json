@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0",
+  "module": "18-数据获取中心",
+  "leases": [
+    {
+      "end": "local",
+      "role": "dev",
+      "task_id": "T-EXPLORATION-CLOSE",
+      "session": "trae-explore-dev-main",
+      "base_sha": "6ac93e2a23ea559f1ea3855f9a0eb0ee6365de5c",
+      "started_at": "2026-12-16T15:11:16+08:00",
+      "ttl_hours": 72,
+      "status": "active",
+      "released_at": null
+    },
+    {
+      "end": "local",
+      "role": "test",
+      "task_id": "T-EXPLORATION-CLOSE",
+      "session": "trae-independent-ac89",
+      "base_sha": "6ac93e2a23ea559f1ea3855f9a0eb0ee6365de5c",
+      "started_at": "2026-12-16T15:11:21+08:00",
+      "ttl_hours": 72,
+      "status": "active",
+      "released_at": null
+    },
+    {
+      "end": "local",
+      "role": "review",
+      "task_id": "T-EXPLORATION-CLOSE",
+      "session": "trae-independent-ac89",
+      "base_sha": "6ac93e2a23ea559f1ea3855f9a0eb0ee6365de5c",
+      "started_at": "2026-12-16T15:11:26+08:00",
+      "ttl_hours": 72,
+      "status": "active",
+      "released_at": null
+    }
+  ]
+}

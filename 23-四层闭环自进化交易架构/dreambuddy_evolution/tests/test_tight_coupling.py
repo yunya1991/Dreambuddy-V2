@@ -236,6 +236,22 @@ class TestReflectionEngine:
         # CS = 0.4*(-1) + 0.3*(-1) + 0.3*(-1) = -1.0
         assert cs == pytest.approx(-1.0, abs=0.01)
 
+    def test_unknown_cbr_does_not_add_fake_negative_or_positive_score(self):
+        from dreambuddy_evolution.engines.reflection_engine import ReflectionEngine
+
+        rf = ReflectionEngine()
+        outcome = {"real_direction": "long", "real_outcome": "TP"}
+        snapshot = {
+            "level0_dstar": "long",
+            "ess_dir": "long",
+            "cbr_top1_outcome": "unknown",
+        }
+
+        assert rf.calculate_cs(snapshot, outcome) == pytest.approx(1.0)
+        snapshot["level0_dstar"] = "short"
+        snapshot["ess_dir"] = "short"
+        assert rf.calculate_cs(snapshot, outcome) == pytest.approx(-1.0)
+
     def test_TR_RF_04_reward_table_correct_and_tp(self):
         """CS≥0.7 & TP → ESS +0.02"""
         from dreambuddy_evolution.engines.reflection_engine import ReflectionEngine

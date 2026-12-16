@@ -20,6 +20,19 @@ def _read_library(root):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _ess_update_worker(args):
+    root, i = args
+    from dreambuddy_evolution.adapters.ess_provider import ESSDirectionProvider
+
+    provider = ESSDirectionProvider(gene_root=str(root), min_sample=0)
+    return provider.update_ess(
+        0.001,
+        combo_id="CB-TREND-LONG-001",
+        ess_type="entry",
+        trade_id=f"parallel-{i}",
+    )
+
+
 def _find_combo(root, combo_id):
     for c in _read_library(root):
         if c.get("combo_id") == combo_id:
@@ -205,6 +218,29 @@ class TestEssProviderWriteContract:
         combo = _find_combo(tmp_gene_dir, cid)
         assert combo["n_samples"] == 1
         assert combo["ess"] == pytest.approx(0.55)
+
+    def test_concurrent_process_updates_do_not_lost_samples(self, tmp_gene_dir):
+        import multiprocessing as mp
+
+        cid = "CB-TREND-LONG-001"
+
+        ctx = mp.get_context("fork")
+        with ctx.Pool(processes=4) as pool:
+            results = pool.map(_ess_update_worker, [(str(tmp_gene_dir), i) for i in range(12)])
+
+        assert all(results)
+        combo = _find_combo(tmp_gene_dir, cid)
+        assert combo["n_samples"] == 12
+        assert (
+            len(
+                [
+                    h
+                    for h in combo["trade_history"]
+                    if str(h.get("trade_id", "")).startswith("parallel-")
+                ]
+            )
+            == 12
+        )
 
     def test_exit_track_isolated(self, tmp_gene_dir):
         from dreambuddy_evolution.adapters.ess_provider import ESSDirectionProvider

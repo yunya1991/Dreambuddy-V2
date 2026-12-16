@@ -5,6 +5,8 @@
 > **目标：** 将 PathLibrary 的 17 条经验路径拆解为可组合的"金融思维链"（Financial Thinking Chain, FTC）种子，接入 L2 基因组进化闭环；通过金融知识库相似度对齐避免无序探索，先模仿再创新，最终由回测 ESS + 实盘盈亏验证最优路径。
 > **约束：** FAIL-OPEN 铁律不可破坏；不破坏现有基因组/回测/反思引擎；inference 步骤不参与执行（仅用于对齐与可解释）。
 
+> **2026-12-15 现行口径覆盖（优先于下文旧阈值）：** 本文中的 `N≥300/ESS≥0.5`、连续 50 笔降级及按相似度固定 25U/12.5U/5U 均为**历史设计值，不是当前已批准的生产自动迁移或下单规则**。合成回测字段为 `n_backtest/backtest_ess`，在线方向/执行证据分别为 `n_live_direction/n_live_execution` 与独立 `direction_ess/execution_ess`，不得混用。`promote_demote()` 默认不执行迁移；只有显式写入并批准 `ftc_meta.ftc_lifecycle_policy`（`enabled=true`、`version`、`rules`）后才按该规则检查在线证据，未达标原因写入 `ftc_lifecycle_decisions`，实际迁移写入 `ftc_track_transitions`。默认 `track_multiplier=1.0`，假设轨道乘数只进 shadow；`EVOLUTION_FTC_TRACK_SIZING_ENABLED=1` 仍需首次快照许可和单独资金批准。`EVOLUTION_FTC_KILL_SWITCH=1` 只停止新 FTC 选择，同 upstream 重试继续使用首次快照。实现与运维见 [ARCH §18](./docs/ARCH-20261204-23域设计架构与信号决策梳理.md#18-探索模式与结算闭环2026-12-15-实施口径)。
+
 ***
 
 ## 零 · 问题总结

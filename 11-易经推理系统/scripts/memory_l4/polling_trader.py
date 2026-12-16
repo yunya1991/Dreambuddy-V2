@@ -10305,6 +10305,14 @@ class PollingTrader:
         _src_tag = str(getattr(trade_rec, "source_tag", "") or "")
         if _src_tag != "evolution":
             return
+        # exit23 owns attribution, ESS and FTC settlement.  The legacy bridge
+        # lacks upstream event idempotency, so keep it disabled unless an
+        # operator explicitly runs a one-off historical migration.
+        _legacy_learning_allowed = (
+            str(os.getenv("YIJING_ALLOW_LEGACY_EVOLUTION_MIGRATION", "0")).strip() == "1"
+        )
+        ess_delta = 0.0
+        cs = None
         try:
             import sys as _sys
 
@@ -10313,12 +10321,20 @@ class PollingTrader:
                 _sys.path.insert(0, _evo_root)
             from dreambuddy_evolution.engines.trade_settlement_bridge import TradeSettlementBridge
 
-            bridge = TradeSettlementBridge()
-            result = bridge.on_trade_settled(trade_rec)
+            result = (
+                TradeSettlementBridge().on_trade_settled(trade_rec)
+                if _legacy_learning_allowed
+                else {"ess_delta": 0.0, "cs": None}
+            )
             ess_delta = result.get("ess_delta", 0.0)
             cs = result.get("cs", 0.0)
             _symbol = str(getattr(trade_rec, "inst_id", "?") or "?").split("-")[0]
-            if ess_delta != 0:
+            if not _legacy_learning_allowed:
+                self._log(
+                    f"[P2-S4] {_symbol} 旧桥 ESS/FTC 回灌已隔离；由 exit23 结算",
+                    "DEBUG",
+                )
+            elif ess_delta != 0:
                 # P0 闭环修复：将 ess_delta 写回基因库
                 _updated = False
                 if (
@@ -10406,7 +10422,7 @@ class PollingTrader:
                     try:
                         _snapshot = getattr(trade_rec, "market_snapshot", None) or {}
                         _ftc_id = str(_snapshot.get("ftc_id", "") or "")
-                        if _ftc_id:
+                        if _ftc_id and _legacy_learning_allowed:
                             _ftc_orch = self._data_pipeline.get_ftc_orchestrator()
                             if _ftc_orch is not None:
                                 from dreambuddy_evolution.adapters.ftc_evolution_bridge import (
@@ -10414,15 +10430,21 @@ class PollingTrader:
                                 )
 
                                 _ftc_bridge = FTCEvolutionBridge(
-                                    ftc_orchestrator=_ftc_orch,
-                                    path_library=self._data_pipeline.get_path_library(),
+                                    orchestrator=_ftc_orch,
                                 )
                                 _outcome = "TP" if _pnl_pct >= 0 else "SL"
+                                _settlement_event_key = str(
+                                    _snapshot.get("upstream_decision_id")
+                                    or getattr(trade_rec, "decision_id", "")
+                                    or getattr(trade_rec, "trade_id", "")
+                                    or ""
+                                )
                                 _ftc_res = _ftc_bridge.on_trade_settlement(
                                     ftc_id=_ftc_id,
                                     confidence_score=cs,
                                     outcome=_outcome,
                                     pnl_pct=_pnl_pct,
+                                    event_key=_settlement_event_key or None,
                                 )
                                 self._log(
                                     f"[P2-S4-FTC] {_symbol} FTC={_ftc_id} "

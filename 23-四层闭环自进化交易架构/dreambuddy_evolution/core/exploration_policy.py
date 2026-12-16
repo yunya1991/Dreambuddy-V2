@@ -30,6 +30,19 @@ logger = logging.getLogger(__name__)
 
 # 硬约束默认阈值 (开关关断 / 异常 / 稳定期)
 _DEFAULT_THRESHOLD = 0.55
+POLICY_THRESHOLD_VERSION = "exploration-admission-v2026-12-15"
+
+
+def ri_tier(ri: float) -> tuple[str, float]:
+    """Current main-chain RI position tiers; exploration must not alter them."""
+    value = float(ri)
+    if value >= 0.70:
+        return "trend", 1.0
+    if value >= 0.60:
+        return "standard", 0.7
+    if value >= 0.50:
+        return "probe", 0.4
+    return "none", 0.0
 
 
 class ExplorationPolicy:
@@ -219,6 +232,79 @@ class ExplorationPolicy:
             return 0.10
         else:
             return 0.05
+
+    def evaluate_admission(
+        self,
+        signal_ri: float,
+        *,
+        case_count: int | None,
+        case_count_source: str = "unknown",
+        rng_seed: int | None = None,
+        normal_probe_threshold: float = 0.50,
+    ) -> dict:
+        """Evaluate exploration without changing the live RI thresholds.
+
+        - RI >= normal threshold: normal order; an epsilon hit only tags a live
+          exploration decision and does not relax sizing or risk gates.
+        - RI < normal threshold: epsilon hit creates a shadow candidate, never
+          an order and never a live trading case.
+        - unknown/invalid case count: epsilon=0 to avoid accidental cold-start
+          exploration after a state-store outage.
+        """
+        threshold = float(normal_probe_threshold)
+        try:
+            ri = float(signal_ri)
+        except (TypeError, ValueError):
+            ri = 0.0
+        base = {
+            "policy_threshold_version": POLICY_THRESHOLD_VERSION,
+            "exploration_enabled": bool(self._enabled),
+            "normal_probe_threshold": threshold,
+            "effective_probe_threshold": threshold,
+            "epsilon": 0.0,
+            "epsilon_admission": 0.0,
+            "exploration_hit": False,
+            "admission_mode": "normal",
+            "reason": "",
+            "allowed_to_order": ri >= threshold,
+            "counts_as_live_case": ri >= threshold,
+        }
+        if not self._enabled:
+            base["admission_mode"] = "disabled"
+            base["reason"] = "exploration_disabled" if ri >= threshold else "below_normal_probe"
+            return base
+        if case_count is None or str(case_count_source) == "unknown":
+            base["reason"] = "case_count_unknown" if ri >= threshold else "below_normal_probe"
+            return base
+        try:
+            n = int(case_count)
+            if n < 0:
+                raise ValueError("negative case count")
+        except (TypeError, ValueError):
+            base["reason"] = "case_count_invalid" if ri >= threshold else "below_normal_probe"
+            return base
+
+        epsilon = self.get_epsilon(n)
+        base["epsilon"] = epsilon
+        base["epsilon_admission"] = epsilon
+        hit = self.should_explore(n, rng_seed=rng_seed)
+        base["exploration_hit"] = hit
+        if ri < threshold:
+            if hit:
+                base.update(
+                    admission_mode="shadow_below_threshold",
+                    reason="below_threshold_exploration_shadow",
+                    allowed_to_order=False,
+                    counts_as_live_case=False,
+                )
+            else:
+                base["reason"] = "below_normal_probe"
+            return base
+        if hit:
+            base.update(admission_mode="live_explore", reason="eligible_epsilon_explore")
+        else:
+            base["reason"] = "ri_above_probe"
+        return base
 
     def should_explore(self, case_count: int, rng_seed: int | None = None) -> bool:
         """是否走随机探索路径 (Epsilon-Greedy).

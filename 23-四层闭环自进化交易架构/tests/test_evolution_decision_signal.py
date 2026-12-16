@@ -111,6 +111,47 @@ def test_dispatcher_forwards_to_gateway(tmp_path):
     assert gw.calls and gw.calls[0]["decision_id"] == sig["decision_id"]
 
 
+def test_dispatcher_preserves_close_attributions_on_first_and_cached_result(tmp_path):
+    attribution = {
+        "exit_fill_id": "exit-1",
+        "lot_id": "lot-1",
+        "upstream_decision_id": "up-1",
+        "qty": 1.0,
+        "realized_pnl": 12.3,
+        "allocated_fee": 0.1,
+    }
+
+    class _AttributedResult(_FakeExecResult):
+        attributions = [attribution]
+        attribution_status = "attributed"
+        realized_pnl = 12.3
+        remaining_qty = 0.0
+
+    class _AttributedGateway(_FakeGateway):
+        def submit(self, decision):
+            self.calls.append(decision)
+            return _AttributedResult()
+
+    from dreambuddy_evolution.execution.outbox import ExecutionOutbox
+
+    d = EvolutionSignalDispatcher(
+        gateway=_AttributedGateway(),
+        runtime_dir=tmp_path,
+        outbox=ExecutionOutbox(tmp_path / "outbox.sqlite3"),
+    )
+    sig = build_exit_decision("BTC-USDT-SWAP", "long", sz=1)
+    sig["expires_at"] = "2099-01-01T00:00:00Z"
+
+    first = d.dispatch(sig)
+    duplicate = d.dispatch(sig)
+
+    assert first["attributions"] == [attribution]
+    assert first["attribution_status"] == "attributed"
+    assert first["realized_pnl"] == 12.3
+    assert duplicate["attributions"] == [attribution]
+    assert duplicate["cached"] is True
+
+
 def test_dispatcher_gateway_reject(tmp_path):
     d = EvolutionSignalDispatcher(gateway=_FakeGateway(executed=False), runtime_dir=tmp_path)
     res = d.dispatch(build_entry_decision("BTC-USDT-SWAP", "long", 0.8, 300.0))

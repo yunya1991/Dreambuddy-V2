@@ -92,6 +92,7 @@ class ResultAggregator:
         l4_v: float = 0.0,
         trace_id: str | None = None,
         decision_id: str | None = None,
+        exploration: dict | None = None,
     ) -> None:
         """调用建仓回调（FAIL-OPEN）。
 
@@ -129,6 +130,37 @@ class ResultAggregator:
                     decision_id=decision_id,
                 )
                 _signal["payload"]["position_mult"] = float(position_mult)
+                if decision_id:
+                    _signal["payload"]["upstream_decision_id"] = str(decision_id)
+                if isinstance(exploration, dict):
+                    for _field in (
+                        "ftc_id",
+                        "ftc_track",
+                        "ftc_direction",
+                        "ftc_shadow_direction",
+                        "ftc_confidence",
+                        "ftc_rule_version",
+                        "ftc_selection_mode",
+                        "ftc_selection_reason",
+                        "epsilon_ftc",
+                        "track_multiplier",
+                        "track_multiplier_shadow",
+                        "track_sizing_applied",
+                        "admission_mode",
+                        "admission_reason",
+                        "epsilon_admission",
+                        "normal_probe_threshold",
+                        "effective_probe_threshold",
+                        "case_count",
+                        "case_count_source",
+                        "exploration_hit",
+                        "allowed_to_order",
+                        "counts_as_live_case",
+                    ):
+                        if _field in exploration:
+                            _signal["payload"][_field] = exploration[_field]
+                    # 完整保留首次探索快照；上述顶层字段只是便于执行侧读取的索引。
+                    _signal["payload"]["exploration"] = dict(exploration)
                 emit_stage(
                     "N10",
                     "result_aggregator.build_signal",
@@ -188,7 +220,10 @@ class ResultAggregator:
         position_mult: float = 1.0,
         ess_id: str = "",
         cluster_id: str = "",
+        cbr_sim: float | None = None,
+        cbr_top1_outcome: str = "unknown",
         decision_id: str = "",
+        snapshot_out: dict | None = None,
     ) -> str:
         """存储 pre_trade_snapshot（FAIL-OPEN），返回与信号对齐的 decision_id。
 
@@ -211,12 +246,15 @@ class ResultAggregator:
                 level0_dstar=d_star,
                 ess_id=str(ess_id or ""),
                 ess_dir=ess_dir,
-                cbr_sim=0.5,
-                cbr_top1_outcome="TP",
+                cbr_sim=0.0 if cbr_sim is None else float(cbr_sim),
+                cbr_top1_outcome=str(cbr_top1_outcome or "unknown"),
                 cluster_id=str(cluster_id or ""),
                 dimension_predictions=dim_predictions,
             )
             snapshot["decision_id"] = _did
+            if isinstance(snapshot_out, dict):
+                snapshot_out.clear()
+                snapshot_out.update(snapshot)
             self._get_bridge().store_snapshot(symbol, snapshot)
             return _did
         except Exception as e:

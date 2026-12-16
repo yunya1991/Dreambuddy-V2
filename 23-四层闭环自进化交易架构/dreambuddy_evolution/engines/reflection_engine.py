@@ -118,11 +118,15 @@ class ReflectionEngine:
                     return 1.0
                 return -1.0
 
-            cs = (
-                0.4 * cos_dir(d_star, real_dir)
-                + 0.3 * cos_dir(ess_dir, real_dir)
-                + 0.3 * sign_match(cbr_outcome, real_outcome)
-            )
+            if cbr_outcome in {"TP", "SL"}:
+                cs = (
+                    0.4 * cos_dir(d_star, real_dir)
+                    + 0.3 * cos_dir(ess_dir, real_dir)
+                    + 0.3 * sign_match(cbr_outcome, real_outcome)
+                )
+            else:
+                # 无真实 CBR top1 结果时不得伪造正负预测；方向权重归一化。
+                cs = (0.4 * cos_dir(d_star, real_dir) + 0.3 * cos_dir(ess_dir, real_dir)) / 0.7
 
             return max(-1.0, min(1.0, cs))
         except Exception as e:

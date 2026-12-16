@@ -13,6 +13,7 @@ FAIL-OPEN: 所有异常 try/except，不阻断交易，crash → 返回空 ESS d
 
 import json
 import logging
+import math
 from pathlib import Path
 from typing import Any
 
@@ -130,8 +131,48 @@ class TradeSettlementBridge:
     # ==================================================================
 
     def on_trade_settled(self, trade_rec: Any) -> dict[str, Any]:
+        """旧入口：按 symbol 检索并消费唯一快照，保持历史兼容。"""
+        if trade_rec is None:
+            logger.warning("[FO] on_trade_settled: trade_rec is None")
+            return self._empty_result()
+        symbol = self._extract_symbol(trade_rec)
+        snapshot = self.retrieve_snapshot(symbol)
+        if snapshot is None:
+            snapshot = self._reconstruct_snapshot_from_trade(trade_rec)
+            logger.info("[Bridge] 无持久化 snapshot，降级重建 for %s", symbol)
+        return self._settle_with_snapshot(trade_rec, snapshot, trade_id="")
+
+    def on_decision_settled(
+        self,
+        trade_rec: Any,
+        *,
+        snapshot: dict[str, Any],
+        trade_id: str,
+    ) -> dict[str, Any]:
+        """决策级入口：使用 upstream ID 的不可变快照，绝不按 symbol 取最新。"""
+        if not isinstance(snapshot, dict) or not snapshot:
+            return self._empty_result()
+        return self._settle_with_snapshot(
+            trade_rec,
+            snapshot,
+            trade_id=str(trade_id or ""),
+            raise_on_error=True,
+            # 决策级重试由 settlement store 驱动；无事件键的 ShadowRL 采样
+            # 不能在每次 ESS 补偿时重复写入。
+            record_shadow_reward=False,
+        )
+
+    def _settle_with_snapshot(
+        self,
+        trade_rec: Any,
+        snapshot: dict[str, Any],
+        *,
+        trade_id: str = "",
+        raise_on_error: bool = False,
+        record_shadow_reward: bool = True,
+    ) -> dict[str, Any]:
         """
-        平仓回调入口: 检索 snapshot（或重建）→ ReflectionEngine measure→reflect→learn→feedback
+        平仓回调实现: 指定 snapshot → ReflectionEngine measure→reflect→learn→feedback
 
         返回: {cs, ess_delta, gmax_mult, cluster_weight_mult, anti_pattern_flag}
         FAIL-OPEN: 任何异常 → 返回空 ESS delta
@@ -141,12 +182,7 @@ class TradeSettlementBridge:
                 logger.warning("[FO] on_trade_settled: trade_rec is None")
                 return self._empty_result()
 
-            # 1. 检索 snapshot（或降级重建）
             symbol = self._extract_symbol(trade_rec)
-            snapshot = self.retrieve_snapshot(symbol)
-            if snapshot is None:
-                snapshot = self._reconstruct_snapshot_from_trade(trade_rec)
-                logger.info("[Bridge] 无持久化 snapshot，降级重建 for %s", symbol)
 
             # 2. 从 trade_rec 提取 outcome
             real_direction = self._infer_real_direction(trade_rec)
@@ -190,14 +226,17 @@ class TradeSettlementBridge:
             _ess_id = str(snapshot.get("ess_id", "") or "").strip()
             _l4_adj = self._get_l4_adjustment(symbol)
             _entry_updated = False
+            _ess_write_attempted = False
             if _ess_id and self._ess_provider is not None:
                 _total_delta = max(-0.1, min(0.1, _ess_delta + _l4_adj))
                 _trade_id = str(
-                    getattr(trade_rec, "decision_id", "")
+                    trade_id
+                    or getattr(trade_rec, "decision_id", "")
                     or getattr(trade_rec, "trade_id", "")
                     or ""
                 )
                 try:
+                    _ess_write_attempted = True
                     _entry_updated = bool(
                         self._ess_provider.update_ess(
                             ess_delta=_total_delta,
@@ -217,6 +256,8 @@ class TradeSettlementBridge:
                 "ess_delta": reward.get("ess_delta", 0.0),
                 "l4_adjustment": round(_l4_adj, 6),
                 "entry_ess_updated": _entry_updated,
+                "ess_write_attempted": _ess_write_attempted,
+                "ess_write_confirmed": (not _ess_write_attempted) or _entry_updated,
                 "gmax_mult": reward.get("gmax_mult", 1.0),
                 "cluster_weight_mult": reward.get("cluster_weight_mult", 1.0),
                 "anti_pattern_flag": reward.get("anti_pattern_flag", False),
@@ -224,13 +265,15 @@ class TradeSettlementBridge:
             }
         except Exception as e:
             logger.warning("[FO] on_trade_settled crash: %s", e)
+            if raise_on_error:
+                raise
             return self._empty_result()
 
         finally:
             # Fix 1: 向 ShadowRL 记录基于真实 PnL 的 reward
             # 替代 kline_event_handler 中用 quality_score 作为 reward 的做法
             _snap = locals().get("snapshot")
-            if _snap is not None:
+            if record_shadow_reward and _snap is not None:
                 self._record_real_pnl_reward(trade_rec, _snap)
 
     def _record_real_pnl_reward(self, trade_rec: Any, snapshot: dict) -> None:
@@ -301,10 +344,15 @@ class TradeSettlementBridge:
             return "UNKNOWN"
 
     def _infer_real_direction(self, trade_rec: Any) -> str:
-        """从 entry→exit 价格变化推断实际方向"""
+        """从 entry→exit 价格变化推断实际方向；调用方可提供已核实值。"""
+        supplied = str(getattr(trade_rec, "real_direction", "") or "").lower()
+        if supplied in {"long", "short", "wait"}:
+            return supplied
         try:
             entry = float(getattr(trade_rec, "entry_price", 0.0))
             exit_p = float(getattr(trade_rec, "exit_price", 0.0))
+            if not (math.isfinite(entry) and math.isfinite(exit_p) and entry > 0 and exit_p > 0):
+                return "wait"
             if exit_p > entry:
                 return "long"
             elif exit_p < entry:
