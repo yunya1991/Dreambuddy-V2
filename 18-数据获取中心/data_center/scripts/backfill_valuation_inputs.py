@@ -29,16 +29,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
-from data_center.collectors.chain.defillama_collector import DeFiLlamaCollector
-from data_center.collectors.chain.gold_supply_demand_collector import (
-    GoldSupplyDemandCollector,
-)
-from data_center.collectors.finance.cftc_cot_collector import CftcCotCollector
-from data_center.collectors.finance.westmetall_lme_collector import (
-    WestmetallLmeCollector,
-)
-from data_center.collectors.finance.yfinance_collector import YFinanceCollector
-
 from dreambuddy_dal.valuation_backfill import expand_record, write_metric_rows
 
 # .../dreambuddy-v2/18-数据获取中心/data_center/scripts/本文件
@@ -144,15 +134,31 @@ def build_plan(
 
 
 def _collector_for(task: str):
+    # 惰性导入：云端 luke 环境只装了 fees/tvl 需要的最小依赖，
+    # 顶层导入 yfinance/gold/cftc/westmetall 会让 CLI 在纯的费用/TVL 回填时 ImportError。
     if task in {"fees", "tvl"}:
+        from data_center.collectors.chain.defillama_collector import DeFiLlamaCollector
+
         return DeFiLlamaCollector()
     if task in {"financials", "stock_info"}:
+        from data_center.collectors.finance.yfinance_collector import YFinanceCollector
+
         return YFinanceCollector()
     if task == "cot":
+        from data_center.collectors.finance.cftc_cot_collector import CftcCotCollector
+
         return CftcCotCollector()
     if task == "lme":
+        from data_center.collectors.finance.westmetall_lme_collector import (
+            WestmetallLmeCollector,
+        )
+
         return WestmetallLmeCollector()
     if task == "gold":
+        from data_center.collectors.chain.gold_supply_demand_collector import (
+            GoldSupplyDemandCollector,
+        )
+
         return GoldSupplyDemandCollector()
     raise ValueError(f"unsupported task: {task}")
 
