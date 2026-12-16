@@ -74,9 +74,9 @@ const methods = {
   registry_updated_at: '2026-12-14', min_members: 1,
   peer_groups: [{ peer_group: 'crypto.l1_btc', configured_weights: { nvt: 0.6, mcap_tvl: 0.4 } }],
   real_weight_min_ratio: 0.5, imputed_weight_max_ratio: 0.3,
-  quality: { weak_gate: 0.7 }, vertical_min_history: 180,
+  quality: { weak_gate: 0.7 }, vertical_min_history: 12,
   macro: { min_monthly_observations: 60, min_quarterly_observations: 20 },
-  bootstrap: { min_history: 180, iterations: 1000, block_size: 12, confidence: 0.8 },
+  bootstrap: { min_history: 12, full_history: 180, iterations: 1000, block_size: 4, confidence: 0.8 },
   undervalued_score_formula: 'formula', notice: '配置不等于验证',
 };
 
@@ -163,9 +163,10 @@ describe('ValuationDashboard', () => {
     await waitFor(() => expect(within(detailPanel).getByText('nvt')).toBeInTheDocument());
     expect(within(detailPanel).getByText('真实权重（封顶前）').parentElement).toHaveTextContent('40%');
     expect(within(detailPanel).getByText('真实权重（封顶后）').parentElement).toHaveTextContent('60%');
-    expect(within(detailPanel).getByText('macro_disabled')).toBeInTheDocument();
-    expect(within(detailPanel).getByText('beta_unavailable')).toBeInTheDocument();
+    expect(within(detailPanel).getByText('宏观支持未启用')).toBeInTheDocument();
+    expect(within(detailPanel).getByText('宏观 β 不可用')).toBeInTheDocument();
     expect(within(detailPanel).getByText('small_peer_group')).toBeInTheDocument();
+    expect(within(detailPanel).getByText('短历史（低于完整历史，低置信）')).toBeInTheDocument();
     expect(within(detailPanel).getByRole('link', { name: '查看旧版链上指标' })).toHaveAttribute(
       'href', '/dashboard/fundamental?tab=onchain',
     );
@@ -224,8 +225,9 @@ describe('ValuationDashboard', () => {
     expect(await screen.findByText('Peer group 配置权重')).toBeInTheDocument();
     expect(screen.getByText('crypto.l1_btc')).toBeInTheDocument();
     expect(screen.getByText(/^nvt: 60%$/)).toBeInTheDocument();
-    expect(screen.getByText('至少 180 周')).toBeInTheDocument();
-    expect(screen.getByText(/1000 次 \/ block 12 周 \/ 80%/)).toBeInTheDocument();
+    expect(screen.getByText(/至少 12 周/)).toBeInTheDocument();
+    expect(screen.getByText(/180 周为完整历史/)).toBeInTheDocument();
+    expect(screen.getByText(/1000 次 \/ block 4 周 \/ 80%/)).toBeInTheDocument();
     expect(screen.getByText('配置不等于验证')).toBeInTheDocument();
   });
 

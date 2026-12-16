@@ -23,6 +23,7 @@ from .macro_sensitivity import (
 )
 from .method_registry import METHOD_WEIGHTS
 from .peer_groups import Registry, load_validated
+from .types import FULL_HISTORY_WEEKS, SHORT_HISTORY_CONFIDENCE_FACTOR
 from .uncertainty import (
     DEFAULT_BLOCK_SIZE,
     DEFAULT_CONFIDENCE,
@@ -269,6 +270,8 @@ def build_methods(*, registry_path: Optional[str] = None) -> Dict[str, Any]:
         },
         "bootstrap": {
             "min_history": MIN_HISTORY,
+            "full_history": FULL_HISTORY_WEEKS,
+            "short_history_confidence_factor": SHORT_HISTORY_CONFIDENCE_FACTOR,
             "iterations": DEFAULT_ITERATIONS,
             "block_size": DEFAULT_BLOCK_SIZE,
             "confidence": DEFAULT_CONFIDENCE,

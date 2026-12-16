@@ -134,6 +134,31 @@ def test_compute_all_attaches_valuation_percentile_only_when_enabled(monkeypatch
     assert result["valuation_percentile"] == 23.4
 
 
+def test_valuation_v2_dal_switch_does_not_change_legacy_backend(tmp_path, monkeypatch):
+    dal_path = tmp_path / "valuation-only.db"
+    _seed(dal_path)
+    legacy_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(legacy_path)
+    conn.execute(
+        "CREATE TABLE records (source TEXT, category TEXT, sub_category TEXT, "
+        "timestamp INTEGER, timeseries TEXT)"
+    )
+    conn.commit()
+    conn.close()
+
+    monkeypatch.delenv("FV_STORE_BACKEND", raising=False)
+    monkeypatch.setenv("FV_DAL_DB_PATH", str(dal_path))
+    monkeypatch.setenv("VALUATION_V2_DAL", "1")
+
+    assert sp.dal_enabled() is False
+    assert sp.dal_enabled("VALUATION_V2") is True
+    assert (
+        sp.fetch_chart_timeseries_json("bitcoin", str(legacy_path), switch="VALUATION_V2")
+        is not None
+    )
+    assert sp.fetch_chart_timeseries_json("bitcoin", str(legacy_path), switch="CHART") is None
+
+
 def test_dal_latest_metrics_keeps_last_observation_per_metric(dal_env):
     """新稀疏时间戳只含部分指标时，不得遮蔽其他指标的最近观测。"""
     conn = sqlite3.connect(dal_env)

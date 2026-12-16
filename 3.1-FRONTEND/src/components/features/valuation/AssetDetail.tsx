@@ -29,8 +29,8 @@ function CodeList({ values }: { values: unknown }) {
   return (
     <div className="flex flex-wrap gap-1.5">
       {Array.from(new Set(list)).map((code) => (
-        <code key={code} className="rounded bg-slate-800 px-1.5 py-1 text-[10px] text-amber-300">
-          {code}
+        <code key={code} title={code} className="rounded bg-slate-800 px-1.5 py-1 text-[10px] text-amber-300">
+          {blockerText(code)}
         </code>
       ))}
     </div>

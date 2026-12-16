@@ -95,6 +95,23 @@ def test_bootstrap_histories_generate_composite_interval_with_provenance():
     assert "interval_unavailable" not in composed["degraded"]
 
 
+def test_twelve_week_history_generates_interval_and_short_history_degradation():
+    history = [float(i + 1) for i in range(12)]
+    method = _pf(pct=100.0, degraded=("short_history",))
+    composed = compose_composite(
+        "crypto.defi",
+        [method],
+        quality={"score": 0.8, "available": True},
+        bootstrap_histories={"token_holder_p_f": history},
+        bootstrap_iterations=100,
+        bootstrap_seed=7,
+    )
+    assert composed["composite_allowed"] is True
+    assert composed["interval"] is not None
+    assert composed["interval_details"]["history_size"] == 12
+    assert "short_history" in composed["degraded"]
+
+
 def test_all_neutral_methods_are_flagged():
     result = compose_composite(
         "crypto.defi",

@@ -18,9 +18,15 @@ from statistics import median
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .normalized_revenue import _parse_day
-from .types import MethodResult, clamp, percentile_rank
+from .types import (
+    MethodResult,
+    clamp,
+    configured_min_history_weeks,
+    history_confidence,
+    percentile_rank,
+)
 
-MIN_VERTICAL_WEEKS = 180
+MIN_VERTICAL_WEEKS = configured_min_history_weeks()
 MIN_PEER_MEMBERS = 5
 NVT_WINDOW_DAYS = 90
 NVT_MIN_VOLUME_DAYS = 60
@@ -180,6 +186,13 @@ def _finalize_multiple(
     if raw is not None and horizontal is None:
         reasons.append("insufficient_peers")
 
+    sample_size = len(history_values)
+    confidence, short_history = history_confidence(
+        confidence, sample_size, min_weeks=min_vertical_weeks
+    )
+    if vertical is not None and short_history:
+        reasons.append("short_history")
+
     latest_history_day = series[-1][0].isoformat() if series else None
     normalized = vertical if vertical is not None else horizontal
     return MethodResult(
@@ -188,11 +201,11 @@ def _finalize_multiple(
         raw=raw,
         vertical_percentile=vertical,
         horizontal_percentile=horizontal,
-        confidence=clamp(confidence),
+        confidence=confidence,
         provenance=provenance,
         degraded=tuple(dict.fromkeys(reasons)),
         data_at=data_at or latest_history_day,
-        sample_size=len(history_values),
+        sample_size=sample_size,
         normalized_percentile=normalized,
     )
 

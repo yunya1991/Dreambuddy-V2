@@ -423,7 +423,9 @@ def test_h9_missing_is_separate_from_p1(tmp_path):
 
 def test_methods_weights_come_from_registry_and_paths_are_redacted(tmp_path):
     result = dq.build_methods(registry_path=str(_registry(tmp_path)))
-    assert result["bootstrap"]["min_history"] == 180
+    assert result["bootstrap"]["min_history"] == 12
+    assert result["bootstrap"]["full_history"] == 180
+    assert result["bootstrap"]["short_history_confidence_factor"] == 0.7
     assert result["macro"]["min_monthly_observations"] == 60
     assert result["quality"]["weak_gate"] == 0.7
     groups = {group["peer_group"]: group for group in result["peer_groups"]}

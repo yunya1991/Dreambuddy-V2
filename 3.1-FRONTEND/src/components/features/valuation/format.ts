@@ -10,6 +10,7 @@ export const STATUS_LABELS: Record<AssetValuationStatus, string> = {
 export const BLOCKER_LABELS: Record<string, string> = {
   real_weight_below_50pct: '真实权重不足',
   insufficient_history: '历史不足',
+  short_history: '短历史（低于完整历史，低置信）',
   insufficient_peers: '可比成员不足',
   quality_missing: '质量数据缺失',
   no_usable_percentile: '无可用分位',

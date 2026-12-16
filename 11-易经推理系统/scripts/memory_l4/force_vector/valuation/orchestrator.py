@@ -22,6 +22,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 from .method_registry import resolve_weights
 from .types import MethodResult, clamp
 from .uncertainty import (
+    MIN_HISTORY,
     bootstrap_percentile_band,
     bootstrap_percentile_replicates,
     combine_percentile_replicates,
@@ -182,7 +183,7 @@ def compose_composite(
     bootstrap_histories: Optional[Mapping[str, Sequence[Any]]] = None,
     bootstrap_iterations: int = 1_000,
     bootstrap_seed: int = 0,
-    bootstrap_block_size: int = 12,
+    bootstrap_block_size: int = 4,
 ) -> Dict[str, Any]:
     """按条件权重和证据置信度合成；不准入时分数为 None。"""
     methods = list(results or [])
@@ -237,6 +238,8 @@ def compose_composite(
         degraded.append("no_usable_percentile")
 
     evidence_confidence = min(evidence_values) if evidence_values else 0.0
+    if any("short_history" in by_name[name].degraded for name in used_methods):
+        degraded.append("short_history")
     score = (
         _score_from_percentile(weighted_pct, quality_gate)
         if allowed and weighted_pct is not None
@@ -261,6 +264,7 @@ def compose_composite(
                 iterations=bootstrap_iterations,
                 seed=bootstrap_seed,
                 block_size=bootstrap_block_size,
+                min_history=MIN_HISTORY,
             )
             method_bands[name] = band
             if band.get("available"):

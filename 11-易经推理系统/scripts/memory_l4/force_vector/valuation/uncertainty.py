@@ -15,11 +15,11 @@ import math
 import random
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
-from .types import percentile_rank
+from .types import configured_min_history_weeks, percentile_rank
 
-MIN_HISTORY = 180
+MIN_HISTORY = configured_min_history_weeks()
 DEFAULT_ITERATIONS = 1_000
-DEFAULT_BLOCK_SIZE = 12  # 周；约一个季度
+DEFAULT_BLOCK_SIZE = 4  # 周；短样本下避免块长吞掉全部观测
 DEFAULT_CONFIDENCE = 0.8
 MIN_COVERAGE_OBSERVATIONS = 30
 

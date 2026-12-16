@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .peer_groups import Registry, load_validated
+from .types import FULL_HISTORY_WEEKS, configured_min_history_weeks
 
 DEFAULT_DAL = os.path.normpath(
     os.path.join(
@@ -162,9 +163,23 @@ def _capabilities(conn, symbol: str, asset_class: str) -> Dict[str, Any]:
             conn, "historical_tvl_" + slug, "tvl_usd", 60
         )
         caps["nvt"] = bool(coin_id) and _has(conn, "l1_" + coin_id, "nvt_ratio", 90)
-        caps["nvt_vertical"] = bool(coin_id) and _has_weeks(conn, "l1_" + coin_id, "nvt_ratio", 180)
-        caps["pf_vertical"] = _has_weeks(conn, "fees_" + slug, "holder_revenue_usd", 180)
-        caps["tvl_vertical"] = _has_weeks(conn, "protocol_tvl_" + slug, "tvl_usd", 180)
+        min_weeks = configured_min_history_weeks()
+        caps["vertical_mc"] = bool(coin_id) and _has_weeks(
+            conn, "chart_" + coin_id, "market_cap", min_weeks
+        )
+        caps["nvt_vertical"] = bool(coin_id) and _has_weeks(
+            conn, "l1_" + coin_id, "nvt_ratio", min_weeks
+        )
+        caps["pf_vertical"] = _has_weeks(conn, "fees_" + slug, "holder_revenue_usd", min_weeks)
+        caps["tvl_vertical"] = _has_weeks(conn, "protocol_tvl_" + slug, "tvl_usd", min_weeks)
+        caps["short_history"] = (
+            bool(coin_id)
+            and _has_weeks(conn, "chart_" + coin_id, "market_cap", min_weeks)
+            and not (
+                bool(coin_id)
+                and _has_weeks(conn, "chart_" + coin_id, "market_cap", FULL_HISTORY_WEEKS)
+            )
+        )
     elif asset_class == "us_stock":
         info = "stock_info_" + symbol
         caps["pe"] = _has(conn, info, "trailingPE") or _has(conn, info, "forwardPE")
@@ -220,9 +235,12 @@ def _methods(caps: Dict[str, bool], asset_class: str) -> Dict[str, bool]:
             ),
             "mc_tvl": caps.get("market_cap") and caps.get("tvl"),
             "nvt": caps.get("nvt"),
-            # vertical 指估值倍数自身的 180 周历史，不是价格/K 线历史。
+            # 12 周起可计算并标记 short_history；180 周才视为完整历史。
             "vertical": (
-                caps.get("nvt_vertical") or caps.get("pf_vertical") or caps.get("tvl_vertical")
+                caps.get("vertical_mc")
+                or caps.get("nvt_vertical")
+                or caps.get("pf_vertical")
+                or caps.get("tvl_vertical")
             ),
         }
     if asset_class == "us_stock":
