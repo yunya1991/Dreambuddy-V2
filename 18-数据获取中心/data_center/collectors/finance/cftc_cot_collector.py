@@ -17,6 +17,7 @@ v3 修复（2026-10-27）：只上报最新报告期记录。历史记录已入�
 
 v4（2026-12-05）：支持大宗商品 COT。`market` 参数从 bitcoin 扩展到
 gold/silver/copper/wti/natgas，覆盖 40 资产池的 XAU/XAG/XCU/CL/NG。
+v5（2026-12-17）：增加 platinum/palladium，覆盖 XPT/XPD 的 COT 方法。
 各商品的主合约名/交易所/子类前缀见 `_MARKETS`（2026-12-05 实测
 publicreporting Socrata 数据集最新报告期可取）。
 
@@ -55,6 +56,18 @@ _MARKETS: dict[str, dict] = {
         "contract": "SILVER",
         "exchange": "COMMODITY EXCHANGE",
         "sub_category": "SILVER_FUTURES_COMEX",
+    },
+    "platinum": {
+        "commodity": "PLATINUM",
+        "contract": "PLATINUM",
+        "exchange": "NEW YORK MERCANTILE",
+        "sub_category": "PLATINUM_FUTURES_NYMEX",
+    },
+    "palladium": {
+        "commodity": "PALLADIUM",
+        "contract": "PALLADIUM",
+        "exchange": "NEW YORK MERCANTILE",
+        "sub_category": "PALLADIUM_FUTURES_NYMEX",
     },
     "copper": {
         "commodity": "COPPER",
