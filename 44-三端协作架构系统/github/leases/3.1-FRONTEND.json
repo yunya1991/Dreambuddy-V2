@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0",
+  "module": "3.1-FRONTEND",
+  "leases": [
+    {
+      "end": "local",
+      "role": "dev",
+      "task_id": "T-RELEASE-GATES",
+      "session": "trae-release-dev",
+      "base_sha": null,
+      "started_at": "2026-12-16T15:49:40+08:00",
+      "ttl_hours": 72,
+      "status": "active",
+      "released_at": null
+    },
+    {
+      "end": "local",
+      "role": "test",
+      "task_id": "T-RELEASE-GATES",
+      "session": "trae-independent-release",
+      "base_sha": null,
+      "started_at": "2026-12-16T15:49:41+08:00",
+      "ttl_hours": 72,
+      "status": "active",
+      "released_at": null
+    },
+    {
+      "end": "local",
+      "role": "review",
+      "task_id": "T-RELEASE-GATES",
+      "session": "trae-independent-release",
+      "base_sha": null,
+      "started_at": "2026-12-16T15:49:41+08:00",
+      "ttl_hours": 72,
+      "status": "active",
+      "released_at": null
+    }
+  ]
+}
