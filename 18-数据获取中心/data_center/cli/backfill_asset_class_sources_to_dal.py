@@ -65,7 +65,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_DST = REPO_ROOT / "19-数据访问层" / "data" / "dreambuddy_core.db"
-BACKUP_DIR = REPO_ROOT / "19-数据访问层" / "data" / "backups"
 
 INSERT_SQL = (
     "INSERT OR REPLACE INTO mm_metrics "
@@ -258,9 +257,11 @@ def _dedupe(rows: list[tuple]) -> list[tuple]:
 
 
 def _backup(dst: Path, tag: str) -> Path:
-    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    """写前整库 ``.backup``：始终落在**目标库同级** ``backups/``（跨 worktree 也正确）。"""
+    backup_dir = dst.parent / "backups"
+    backup_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    backup_path = BACKUP_DIR / f"dreambuddy_core-asset_class_backfill_{tag}.{stamp}.db"
+    backup_path = backup_dir / f"dreambuddy_core-asset_class_backfill_{tag}.{stamp}.db"
     src_conn = sqlite3.connect(f"file:{dst.as_posix()}?mode=ro", uri=True)
     dst_conn = sqlite3.connect(backup_path)
     try:
