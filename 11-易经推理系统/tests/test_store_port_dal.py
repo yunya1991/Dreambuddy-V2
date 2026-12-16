@@ -158,6 +158,39 @@ def test_valuation_v2_dal_switch_does_not_change_legacy_backend(tmp_path, monkey
     )
     assert sp.fetch_chart_timeseries_json("bitcoin", str(legacy_path), switch="CHART") is None
 
+    # 历史序列也必须识别 VALUATION_V2_DAL，否则传统资产适配器全部读到空。
+    rows = sp.fetch_all_records(str(legacy_path), "fred", "macro", "DFII10", switch="VALUATION_V2")
+    assert rows == []  # 该库无 DFII10，但证明走 DAL 而非 legacy 缺表
+
+
+def test_fetch_all_records_valuation_switch_reads_dal(tmp_path, monkeypatch):
+    dal_path = tmp_path / "valuation-series.db"
+    conn = sqlite3.connect(dal_path)
+    conn.execute(
+        "CREATE TABLE mm_metrics ("
+        "source TEXT, sub_category TEXT, metric_name TEXT, "
+        "metric_value REAL, timestamp INTEGER)"
+    )
+    conn.executemany(
+        "INSERT INTO mm_metrics VALUES (?, ?, ?, ?, ?)",
+        [
+            ("fred", "DFII10", "value", 2.0, 1_760_803_200),
+            ("fred", "DFII10", "value", 2.1, 1_760_889_600),
+        ],
+    )
+    conn.commit()
+    conn.close()
+    monkeypatch.delenv("FV_STORE_BACKEND", raising=False)
+    monkeypatch.setenv("FV_DAL_DB_PATH", str(dal_path))
+    monkeypatch.setenv("VALUATION_V2_DAL", "1")
+
+    rows = sp.fetch_all_records(
+        "/nonexistent/legacy.db", "fred", "macro", "DFII10", switch="VALUATION_V2"
+    )
+
+    assert len(rows) == 2
+    assert [json.loads(row["metrics"])["value"] for row in rows] == [2.0, 2.1]
+
 
 def test_dal_latest_metrics_keeps_last_observation_per_metric(dal_env):
     """新稀疏时间戳只含部分指标时，不得遮蔽其他指标的最近观测。"""
