@@ -270,16 +270,26 @@ def build_exit_decision(
     regime: str = "",
     mode: str | None = None,
     now: datetime | None = None,
+    position_epoch: str | int | None = None,
+    batch: int | None = None,
 ) -> dict[str, Any]:
     """构造 23 域平仓/减仓 FinalDecisionSignal。
 
     direction 表示「待平的持仓方向」（long/short），action 由 reduce_ratio 决定。
+    规则4分批止盈传 ``position_epoch + batch`` 后使用确定性 decision_id，
+    使重启/并发扫描的同一持仓周期、同一批次落到 outbox 同一主键。
     """
     _dir = "long" if str(direction).lower() in ("long", "buy", "up") else "short"
     _ratio = max(0.0, min(float(reduce_ratio or 1.0), 1.0))
     _action = "close" if _ratio >= 0.999 else "reduce"
     _ts = _utc_now(now)
-    _did = _new_decision_id(symbol, _action, _ts)
+    _epoch = str(position_epoch or "").strip()
+    _batch = int(batch) if batch is not None else None
+    if _epoch and _batch is not None:
+        _did = f"dec-23-{symbol}-{_action}-b{_batch}-{_epoch}"
+    else:
+        _did = _new_decision_id(symbol, _action, _ts)
+    _exit_batch = f"{_epoch}:{_batch}" if _epoch and _batch is not None else ""
     return {
         "signal_id": f"{SOURCE}|{_did}",
         "decision_id": _did,
@@ -306,6 +316,7 @@ def build_exit_decision(
             "tag": "evo23",
             "notional_usdt": float(notional_usdt or 0.0),
             "reduce_ratio": _ratio,
+            "exit_batch": _exit_batch,
             **_contract_fields(
                 ts=_ts,
                 action=_action,
@@ -408,9 +419,23 @@ class EvolutionSignalDispatcher:
         if self._outbox is not None and _did:
             try:
                 _gate = self._outbox_gate(str(_did), decision)
-            except Exception as e:  # noqa: BLE001 — outbox 异常 FAIL-OPEN，回退直提
-                logger.warning("[23-evolution] outbox gate fail (fail-open): %s", e)
-                _gate = None
+            except Exception as e:  # noqa: BLE001
+                _payload = decision.get("payload") or {}
+                if _payload.get("exit_batch"):
+                    # 分批止盈的跨重启防重依赖 outbox；存储故障时禁止直提。
+                    logger.error("[23-evolution] exit batch outbox gate fail-closed: %s", e)
+                    _gate = {
+                        "ok": False,
+                        "passed": False,
+                        "executed": False,
+                        "reason": f"outbox_unavailable:{e}",
+                        "reason_code": "OUTBOX_UNAVAILABLE",
+                        "decision_id": _did,
+                    }
+                else:
+                    # 其他决策保持原有 FAIL-OPEN，避免审计存储故障阻断全部离场。
+                    logger.warning("[23-evolution] outbox gate fail (fail-open): %s", e)
+                    _gate = None
             if _gate is not None:
                 self._emit_result(decision, _gate)
                 return _gate

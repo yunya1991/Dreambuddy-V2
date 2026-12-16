@@ -126,6 +126,7 @@ def _position_from_exchange(okx: Any, inst_id: str) -> Optional[Dict[str, Any]]:
                 "pos_side": str(p.get("pos_side") or "long").lower(),
                 "entry_price": float(p.get("avg_px") or p.get("avgPx") or 0.0),
                 "position_qty": _qty,
+                "position_epoch": str(p.get("cTime") or p.get("ctime") or ""),
                 "source_tag": "exchange",
             }
     except Exception as exc:  # noqa: BLE001

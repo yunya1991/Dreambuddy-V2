@@ -54,8 +54,8 @@
       "base_sha": "a642281f525d5efe7a9ea8010aa718bda93da0fc",
       "started_at": "2026-12-16T17:01:17+08:00",
       "ttl_hours": 24,
-      "status": "active",
-      "released_at": null
+      "status": "released",
+      "released_at": "2026-12-16T18:20:26+08:00"
     }
   ]
 }
