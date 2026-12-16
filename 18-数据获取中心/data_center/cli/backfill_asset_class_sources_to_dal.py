@@ -256,30 +256,52 @@ def _dedupe(rows: list[tuple]) -> list[tuple]:
     return [merged[k] for k in sorted(merged, key=lambda k: (k[3], k[0], k[1], k[2]))]
 
 
-def _backup(dst: Path, tag: str) -> Path:
-    """写前整库 ``.backup``：始终落在**目标库同级** ``backups/``（跨 worktree 也正确）。"""
+def _backup(dst: Path, tag: str, scope: list[tuple[str, str]] | None = None) -> Path:
+    """写前备份：落在**目标库同级** ``backups/``（跨 worktree 也正确）。
+
+    ``scope`` 为空 → 整库 ``.backup``；给出受影响 (source, sub_category) 列表 →
+    只备份这些切片。生产库约 19G 且磁盘余量不足时用切片模式（本脚本的写入只新增
+    历史行，切片足够回滚）。
+    """
     backup_dir = dst.parent / "backups"
     backup_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    backup_path = backup_dir / f"dreambuddy_core-asset_class_backfill_{tag}.{stamp}.db"
-    src_conn = sqlite3.connect(f"file:{dst.as_posix()}?mode=ro", uri=True)
-    dst_conn = sqlite3.connect(backup_path)
+    suffix = "slice" if scope else "full"
+    backup_path = backup_dir / f"dreambuddy_core-asset_class_backfill_{tag}.{suffix}.{stamp}.db"
+    dst_conn = sqlite3.connect(backup_path, uri=True)
     try:
-        src_conn.backup(dst_conn)
+        dst_conn.execute("ATTACH ? AS src", (f"file:{dst.as_posix()}?mode=ro",))
+        if not scope:
+            dst_conn.execute("CREATE TABLE mm_metrics AS SELECT * FROM src.mm_metrics")
+        else:
+            dst_conn.execute("CREATE TABLE mm_metrics AS SELECT * FROM src.mm_metrics WHERE 0")
+            for source, sub_category in scope:
+                dst_conn.execute(
+                    "INSERT INTO mm_metrics SELECT * FROM src.mm_metrics "
+                    "WHERE source=? AND sub_category=?",
+                    (source, sub_category),
+                )
+        dst_conn.commit()
     finally:
         dst_conn.close()
-        src_conn.close()
     return backup_path
 
 
-def apply_rows(dst: Path, rows: list[tuple], *, backup: bool, tag: str) -> dict:
-    """幂等写入并按 sub_category 汇总 delta（写前 .backup）。"""
+def apply_rows(
+    dst: Path,
+    rows: list[tuple],
+    *,
+    backup: bool,
+    tag: str,
+    backup_slice: bool = False,
+) -> dict:
+    """幂等写入并按 sub_category 汇总 delta（写前 .backup，可切片）。"""
     rows = _dedupe(rows)
+    subs = sorted({(r[0], r[1]) for r in rows})
     if backup:
-        print(f"  backup -> {_backup(dst, tag).name}", flush=True)
+        print(f"  backup -> {_backup(dst, tag, subs if backup_slice else None).name}", flush=True)
     conn = sqlite3.connect(dst)
     try:
-        subs = sorted({(r[0], r[1]) for r in rows})
         stats: dict = {}
         before = {
             sub: conn.execute(
@@ -407,6 +429,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dst", default=str(DEFAULT_DST))
     parser.add_argument("--apply", action="store_true", help="实际写入（默认 dry-run）")
     parser.add_argument("--no-backup", action="store_true", help="跳过 .backup（仅限测试）")
+    parser.add_argument(
+        "--backup-slice",
+        action="store_true",
+        help="只备份受影响的 (source, sub_category) 切片（生产库大/磁盘余量不足时用）",
+    )
     parser.add_argument("--start-year", type=int, default=COT_DEFAULT_START_YEAR)
     parser.add_argument("--cot-markets", nargs="+", default=list(COT_MARKETS))
     parser.add_argument("--cot-limit", type=int, default=COT_FETCH_LIMIT)
@@ -451,6 +478,7 @@ def main(argv: list[str] | None = None) -> int:
         rows,
         backup=not args.no_backup,
         tag="-".join(args.sources),
+        backup_slice=args.backup_slice,
     )
     print(f"  写入完成：{json.dumps(stats, ensure_ascii=False)}", flush=True)
     return 0
