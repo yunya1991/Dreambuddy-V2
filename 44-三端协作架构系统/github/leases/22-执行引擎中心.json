@@ -45,6 +45,17 @@
       "ttl_hours": 72,
       "status": "active",
       "released_at": null
+    },
+    {
+      "end": "local",
+      "role": "dev",
+      "task_id": "T-NG-FILL-ATTRIBUTION",
+      "session": "trae-ng-fill-hotfix",
+      "base_sha": "a642281f525d5efe7a9ea8010aa718bda93da0fc",
+      "started_at": "2026-12-16T17:01:17+08:00",
+      "ttl_hours": 24,
+      "status": "active",
+      "released_at": null
     }
   ]
 }
