@@ -1,0 +1,109 @@
+{
+  "schema": "book.chapters.v1",
+  "book_id": "theory-of-tide",
+  "source": {
+    "kind": "public-toc",
+    "verified": false,
+    "note": "章目来自公开目录页（当当/书摘页），非原书核对；取得正版副本后必须改为 e-toc/print-toc 并填 print_pages"
+  },
+  "updated_at": "2026-12-16",
+  "chapters": [
+    {
+      "id": "ch-asset-allocation",
+      "order": 1,
+      "title": "大类资产配置（含「美元破百的全球影响」）",
+      "title_verified": false,
+      "print_pages": {
+        "from": null,
+        "to": null
+      },
+      "sections": [],
+      "cards": [
+        "tot-001",
+        "tot-002",
+        "tot-004",
+        "tot-005",
+        "tot-014"
+      ],
+      "status": "topic-verified-title-pending"
+    },
+    {
+      "id": "ch-real-estate-cycle",
+      "order": 2,
+      "title": "康波中的房地产周期研究",
+      "title_verified": false,
+      "print_pages": {
+        "from": null,
+        "to": null
+      },
+      "sections": [],
+      "cards": [
+        "tot-012"
+      ],
+      "status": "topic-verified-title-pending"
+    },
+    {
+      "id": "ch-gold",
+      "order": 3,
+      "title": "康波体系下的黄金价格",
+      "title_verified": false,
+      "print_pages": {
+        "from": null,
+        "to": null
+      },
+      "sections": [],
+      "cards": [
+        "tot-009",
+        "tot-010",
+        "tot-011"
+      ],
+      "status": "topic-verified-title-pending"
+    },
+    {
+      "id": "ch-global-shift",
+      "order": 4,
+      "title": "全球变局：如何进行大类资产配置",
+      "title_verified": false,
+      "print_pages": {
+        "from": null,
+        "to": null
+      },
+      "sections": [],
+      "cards": [
+        "tot-006",
+        "tot-007",
+        "tot-008"
+      ],
+      "status": "topic-verified-title-pending"
+    },
+    {
+      "id": "ch-merrill-remake",
+      "order": 5,
+      "title": "改造美林投资时钟",
+      "title_verified": false,
+      "print_pages": {
+        "from": null,
+        "to": null
+      },
+      "sections": [],
+      "cards": [],
+      "status": "topic-verified-title-pending"
+    },
+    {
+      "id": "ch-speech-fate",
+      "order": 6,
+      "title": "演讲实录：宿命与反抗",
+      "title_verified": false,
+      "print_pages": {
+        "from": null,
+        "to": null
+      },
+      "sections": [],
+      "cards": [
+        "tot-003",
+        "tot-013"
+      ],
+      "status": "topic-verified-title-pending"
+    }
+  ]
+}

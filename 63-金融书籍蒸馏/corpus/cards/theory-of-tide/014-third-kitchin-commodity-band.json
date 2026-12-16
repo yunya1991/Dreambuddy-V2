@@ -1,0 +1,18 @@
+{
+  "id": "tot-014",
+  "book": "涛动周期论",
+  "book_version": null,
+  "chapter": "ch-asset-allocation",
+  "chapter_title": "大类资产配置（含「美元破百的全球影响」）",
+  "claim": "每轮中周期大宗商品都会出现一次波段行情，大概率落在第三库存周期；2016 年第三库存周期启动带动商品中级反弹",
+  "quote": "每轮中周期大宗商品都会出现一次波段行情，这个行情大概率都会出现在第三库存周期位置",
+  "locator": { "page": null, "section": "第五次康波中的价格波动", "url": "https://xqdoc.imedao.com/15fa624a63c4d53fd0fddfec.pdf" },
+  "evidence_level": "C",
+  "falsifiable": "回测各中周期内商品波段起点与库存相位的关系；若波段落在第一/第二库存周期比例更高则本条被弱化",
+  "three_column": "narrative",
+  "contract_field": null,
+  "status": "pending_source_verification",
+  "source_tier": "public-report",
+  "secondary_sources": ["U2", "U1"],
+  "note": "可检验但依赖库存相位实现；62 的 kitchin 增量检验未通过（BTC 60d p=0.0499 多重检验后不显著），故不进契约"
+}

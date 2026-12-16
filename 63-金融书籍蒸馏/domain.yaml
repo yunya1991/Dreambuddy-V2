@@ -1,0 +1,38 @@
+# 63-金融书籍蒸馏 · 域声明（domain manifest）
+# 定位：金融书籍（周期 / 宏观 / 交易 / 方法论）的合法获取登记、章节级知识卡蒸馏、
+# 合规门禁的单一归属地。消费方是各理论域与策略域，本域不定义任何理论口径。
+domain_id: 63-金融书籍蒸馏
+name: 金融书籍蒸馏 · 书库与「书 → 可计算知识」工厂
+layer: research
+primary_chain: cross
+secondary_chains: [trade, product]
+owner: research
+maturity: alpha
+positioning: >
+  把「一本书」变成「可被工程消费的知识」：合法副本登记 → 解析切章 → 章节级知识卡
+  （claim + 有限摘录 + 三栏归类 + 口径映射）→ 合规校验 → 供下游只读消费。
+  本域只生产证据与卡片，不产交易信号、不定义相位、不写任何理论契约。
+entrypoints:
+  policy: ACQUISITION-POLICY.md        # 合法获取渠道与禁入清单（红线）
+  index: INDEX.md                       # 书台账：书 → 状态 → 证据上限 → 卡片位置
+  spec: SPEC-63-金融书籍蒸馏.md          # 定位 / 边界 / 准入 / 验收
+  pipeline: ../59-通用组件管理/components/book-distiller/skill/scripts/distiller.py
+contracts:
+  - id: BOOK_META
+    owner: 63-金融书籍蒸馏
+    entry: books/*/META.json
+    rule: 每本书必须有 META（版次 / 获取状态 / 证据上限 / 卡片位置 / 缺口指针）；无 META 的书不得进 corpus
+  - id: CORPUS_CARD
+    owner: 59-通用组件管理（book-distiller，output_contract=corpus.card.v1）
+    entry: books/*/cards/*.json
+    rule: 三栏归类齐备（computable / narrative / rejected）+ 单卡摘录 ≤120 字 + 全文不入库
+  - id: ACQUISITION_REDLINE
+    owner: 63-金融书籍蒸馏
+    entry: ACQUISITION-POLICY.md
+    rule: 只登记合法渠道；盗版站 / 网盘打包一律拒绝——不下载、不入库、不进 CI、不外发
+boundaries:
+  - 不定义理论口径：康波等口径归 62，本域只提供卡片与摘录证据
+  - 不产交易信号，不直连 40/42/43/50，不写 macro_constraint.json
+  - 不存 PDF / EPUB / OCR 全文；私有副本放仓库外目录，不入 git
+  - 不重复实现解析 / 切章 / 校验：统一复用 59 book-distiller，本域只做登记与蒸馏
+  - 卡片证据等级不得高于 META 声明的 evidence_ceiling（无原本 → 上限 C）

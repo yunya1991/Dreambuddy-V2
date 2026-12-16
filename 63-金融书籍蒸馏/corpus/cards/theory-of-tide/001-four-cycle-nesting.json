@@ -1,0 +1,18 @@
+{
+  "id": "tot-001",
+  "book": "涛动周期论",
+  "book_version": null,
+  "chapter": "ch-asset-allocation",
+  "chapter_title": "大类资产配置（暂定，待原书目录核对）",
+  "claim": "60 年康波内含 3 个地产周期、6 个中周期、18 个库存周期",
+  "quote": "",
+  "locator": { "page": null, "section": null },
+  "evidence_level": "C",
+  "falsifiable": "若原书为「9 个投资周期」口径，本条需拆分为两版并存",
+  "three_column": "computable",
+  "contract_field": "nesting.ratio",
+  "status": "pending_source_verification",
+  "source_tier": "secondary",
+  "secondary_sources": ["S4", "S5"],
+  "note": "S4 为 1:3:6:18，S5 为 1:3:9:18；定稿前不得进入契约 major 版本"
+}

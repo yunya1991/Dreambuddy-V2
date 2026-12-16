@@ -1,0 +1,18 @@
+{
+  "id": "tot-006",
+  "book": "涛动周期论",
+  "book_version": null,
+  "chapter": "ch-global-shift",
+  "chapter_title": "全球变局：如何进行大类资产配置",
+  "claim": "康波的本质是长期总价格水平的上升或下降，且每个康波内嵌套若干库兹涅茨周期与朱格拉周期",
+  "quote": "每一个康波是指一个相当长时期的总的价格的上升或总的价格的下降",
+  "locator": { "page": null, "section": "康波就是价格波动", "url": "https://xqdoc.imedao.com/15fa624a63c4d53fd0fddfec.pdf" },
+  "evidence_level": "C",
+  "falsifiable": "若原书以产出/技术而非价格定义康波，则本条与契约 driver 表述都需改写",
+  "three_column": "computable",
+  "contract_field": "cycles.kondratieff.definition",
+  "status": "pending_source_verification",
+  "source_tier": "public-report",
+  "secondary_sources": ["U2"],
+  "note": "支撑契约 driver 中的「商品/价格长波」一项；同源表述另见「每一个康波又嵌套着几个库兹涅茨周期和几个朱格拉周期」"
+}

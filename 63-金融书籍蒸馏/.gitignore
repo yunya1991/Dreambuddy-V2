@@ -1,0 +1,30 @@
+# 63 域正文层守卫（方案 A：全文不入 git）
+# 规则：本域只允许「卡片 + 索引 + META + 文档」入库；正文副本一律留在仓外。
+# 说明：本文件只作用于 63 域子树，不影响其它域。
+
+# 1) 正文格式（含扫描件与 OCR 产物）
+*.pdf
+*.epub
+*.mobi
+*.azw
+*.azw3
+*.djvu
+*.chm
+
+# 2) 切章中间产物
+books/**/chapters_raw/
+books/**/work/
+books/**/private/
+books/**/_private/
+books-private/
+
+# 3) 打包文件与临时件
+books/**/*.zip
+books/**/*.rar
+books/**/*.7z
+books/**/*.tar.gz
+
+# 4) 版本控制例外：卡片与索引必须入库
+!books/**/cards/*.json
+!books/**/META.json
+!books/**/chapters.json

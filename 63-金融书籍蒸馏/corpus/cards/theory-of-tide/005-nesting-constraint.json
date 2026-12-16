@@ -1,0 +1,18 @@
+{
+  "id": "tot-005",
+  "book": "涛动周期论",
+  "book_version": null,
+  "chapter": "ch-asset-allocation",
+  "chapter_title": "大类资产配置（含「美元破百的全球影响」）",
+  "claim": "四周期嵌套是上级约束下级的结构：大周期决定次级周期表现的高度与形态，次级周期提供具体投资时点",
+  "quote": "大周期制约着次一级周期的表现，比如高度、表现形态",
+  "locator": { "page": null, "section": "谈周期：对周期的三点强调", "url": "http://finance.sina.cn/2016-03-23/detail-ifxqnnkr9885746.d.html" },
+  "evidence_level": "C",
+  "falsifiable": "若原书仅把嵌套当作并列描述、不承认约束关系，本条降为 narrative；可检验形式为「上级相位内下级极值被压缩」",
+  "three_column": "narrative",
+  "contract_field": null,
+  "status": "pending_source_verification",
+  "source_tier": "public-report",
+  "secondary_sources": ["U1"],
+  "note": "结构性约束，无可计算量；契约 nesting.consistency_rule 只用数值偏差，不承载此语义"
+}

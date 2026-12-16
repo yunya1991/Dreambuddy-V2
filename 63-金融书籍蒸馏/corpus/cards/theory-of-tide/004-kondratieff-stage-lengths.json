@@ -1,0 +1,18 @@
+{
+  "id": "tot-004",
+  "book": "涛动周期论",
+  "book_version": null,
+  "chapter": "ch-asset-allocation",
+  "chapter_title": "大类资产配置（含「美元破百的全球影响」）",
+  "claim": "第五次康波四阶段长度：回升约 10 年、繁荣约 20 年、衰退约 10 年、萧条约 10 年",
+  "quote": "前10年是回升期，孕育着新技术创新；接着20年是再投资期，期间新技术不断采用，迎来繁荣期；繁荣后的10年是衰退期",
+  "locator": { "page": null, "section": "谈周期：人生不过是一次康波", "url": "http://finance.sina.cn/2016-03-23/detail-ifxqnnkr9885746.d.html" },
+  "evidence_level": "C",
+  "falsifiable": "若原书给出 20/10/10/10 或回升 20 年口径，本条需改写；若四段之和与 45–60 年区间冲突则降级",
+  "three_column": "computable",
+  "contract_field": "cycles.kondratieff.definition",
+  "status": "pending_source_verification",
+  "source_tier": "public-report",
+  "secondary_sources": ["U1"],
+  "note": "与契约 definition.length_years=[45,60] 一致（10+20+10+10=50）；仅为长度口径，不含起止年份"
+}

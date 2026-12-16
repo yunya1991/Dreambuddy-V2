@@ -1,0 +1,18 @@
+{
+  "id": "tot-007",
+  "book": "涛动周期论",
+  "book_version": null,
+  "chapter": "ch-global-shift",
+  "chapter_title": "全球变局：如何进行大类资产配置",
+  "claim": "第五次康波中大宗商品 2002 年后走出十年牛市，2008 与 2011 为双头，2012 年起进入熊市",
+  "quote": "2008年和2011年视为大宗商品牛市的双头，自2012年之后，大宗商品一直在熊市中运行",
+  "locator": { "page": null, "section": "第五次康波中的价格波动", "url": "https://xqdoc.imedao.com/15fa624a63c4d53fd0fddfec.pdf" },
+  "evidence_level": "C",
+  "falsifiable": "以 CRB 或 BCOM 指数复核双头时点；若 2012 后仍有新高则本条不成立",
+  "three_column": "narrative",
+  "contract_field": null,
+  "status": "pending_source_verification",
+  "source_tier": "public-report",
+  "secondary_sources": ["U2"],
+  "note": "历史事实陈述，可作衰退期「商品牛」叙事的时间锚点；不进入任何计权环节"
+}

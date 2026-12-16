@@ -1,0 +1,188 @@
+{
+  "schema": "corpus.index.v1",
+  "updated_at": "2026-12-16",
+  "books": [
+    {
+      "id": "theory-of-tide",
+      "title": "涛动周期论：经济周期决定人生财富命运",
+      "author": "周金涛",
+      "book_version": null,
+      "source_acquisition": "unavailable-legal-copy",
+      "evidence_basis": "public-report (L4)：中信建投研报 2 篇 + 媒体专访 1 篇，见 books/theory-of-tide/SOURCES.json",
+      "evidence_ceiling": "C",
+      "chapters": [
+        {
+          "id": "ch-asset-allocation",
+          "title": "大类资产配置（含「美元破百的全球影响」）",
+          "status": "topic-verified-title-pending"
+        },
+        {
+          "id": "ch-real-estate-cycle",
+          "title": "康波中的房地产周期研究",
+          "status": "topic-verified-title-pending"
+        },
+        {
+          "id": "ch-gold",
+          "title": "康波体系下的黄金价格",
+          "status": "topic-verified-title-pending"
+        },
+        {
+          "id": "ch-global-shift",
+          "title": "全球变局：如何进行大类资产配置",
+          "status": "topic-verified-title-pending"
+        },
+        {
+          "id": "ch-merrill-remake",
+          "title": "改造美林投资时钟",
+          "status": "topic-verified-title-pending"
+        },
+        {
+          "id": "ch-speech-fate",
+          "title": "演讲实录：宿命与反抗",
+          "status": "topic-verified-title-pending"
+        }
+      ],
+      "cards": [
+        {
+          "file": "cards/theory-of-tide/001-four-cycle-nesting.json",
+          "claim": "60 年康波内含 3 个地产周期、6 个中周期、18 个库存周期",
+          "three_column": "computable",
+          "contract_field": "nesting.ratio",
+          "status": "pending_source_verification",
+          "source_tier": "secondary",
+          "chapter": "ch-asset-allocation"
+        },
+        {
+          "file": "cards/theory-of-tide/002-kondratieff-phases.json",
+          "claim": "第五次康波：回升 1982–1991 / 繁荣 1991–2004 / 衰退 2005–2019 / 萧条 2019–2030",
+          "three_column": "computable",
+          "contract_field": "cycles.kondratieff.phase_table",
+          "status": "pending_source_verification",
+          "source_tier": "secondary",
+          "chapter": "ch-asset-allocation"
+        },
+        {
+          "file": "cards/theory-of-tide/003-fortune-by-kondratieff.json",
+          "claim": "人生财富靠康波；一生约三次大机会（2008 / 2019 / 2030 附近）",
+          "three_column": "rejected",
+          "contract_field": null,
+          "status": "pending_source_verification",
+          "source_tier": "secondary",
+          "chapter": "ch-speech-fate"
+        },
+        {
+          "file": "cards/theory-of-tide/004-kondratieff-stage-lengths.json",
+          "claim": "第五次康波四阶段长度：回升约 10 年、繁荣约 20 年、衰退约 10 年、萧条约 10 年",
+          "three_column": "computable",
+          "contract_field": "cycles.kondratieff.definition",
+          "status": "pending_source_verification",
+          "source_tier": "public-report",
+          "chapter": "ch-asset-allocation"
+        },
+        {
+          "file": "cards/theory-of-tide/005-nesting-constraint.json",
+          "claim": "四周期嵌套是上级约束下级的结构：大周期决定次级周期表现的高度与形态",
+          "three_column": "narrative",
+          "contract_field": null,
+          "status": "pending_source_verification",
+          "source_tier": "public-report",
+          "chapter": "ch-asset-allocation"
+        },
+        {
+          "file": "cards/theory-of-tide/006-kondratieff-price-definition.json",
+          "claim": "康波的本质是长期总价格水平的上升或下降，且内嵌若干库兹涅茨与朱格拉周期",
+          "three_column": "computable",
+          "contract_field": "cycles.kondratieff.definition",
+          "status": "pending_source_verification",
+          "source_tier": "public-report",
+          "chapter": "ch-global-shift"
+        },
+        {
+          "file": "cards/theory-of-tide/007-commodity-supercycle-heads.json",
+          "claim": "大宗商品 2002 后十年牛市，2008/2011 双头，2012 起熊市",
+          "three_column": "narrative",
+          "contract_field": null,
+          "status": "pending_source_verification",
+          "source_tier": "public-report",
+          "chapter": "ch-global-shift"
+        },
+        {
+          "file": "cards/theory-of-tide/008-recession-depression-turning-point.json",
+          "claim": "衰退与萧条的连接点必定是康波商品价格最低点（2016–2018 转换点）",
+          "three_column": "rejected",
+          "contract_field": null,
+          "status": "pending_source_verification",
+          "source_tier": "public-report",
+          "chapter": "ch-global-shift"
+        },
+        {
+          "file": "cards/theory-of-tide/009-gold-real-return-by-phase.json",
+          "claim": "黄金实际收益率在衰退/萧条上行、萧条见顶，复苏繁荣下行",
+          "three_column": "narrative",
+          "contract_field": null,
+          "status": "pending_source_verification",
+          "source_tier": "public-report",
+          "chapter": "ch-gold"
+        },
+        {
+          "file": "cards/theory-of-tide/010-gold-credit-hedge.json",
+          "claim": "黄金根本属性为信用对冲：长期金价与实体信用、货币信用反相关",
+          "three_column": "narrative",
+          "contract_field": null,
+          "status": "pending_source_verification",
+          "source_tier": "public-report",
+          "chapter": "ch-gold"
+        },
+        {
+          "file": "cards/theory-of-tide/011-gold-metal-ratio-vs-kitchin.json",
+          "claim": "黄金-金属比在库存周期层面与风险偏好反向波动",
+          "three_column": "narrative",
+          "contract_field": null,
+          "status": "pending_source_verification",
+          "source_tier": "public-report",
+          "chapter": "ch-gold"
+        },
+        {
+          "file": "cards/theory-of-tide/012-real-estate-cycle-wealth.json",
+          "claim": "本代人可经历约两个地产周期，1999 年开启的地产周期成就一批财富积累者",
+          "three_column": "narrative",
+          "contract_field": null,
+          "status": "pending_source_verification",
+          "source_tier": "public-report",
+          "chapter": "ch-real-estate-cycle"
+        },
+        {
+          "file": "cards/theory-of-tide/013-three-wealth-cycles-alt.json",
+          "claim": "一生财富轮回约三次；2016 访谈口径为 1999/2009/2019",
+          "three_column": "rejected",
+          "contract_field": null,
+          "status": "pending_source_verification",
+          "source_tier": "public-report",
+          "chapter": "ch-speech-fate"
+        },
+        {
+          "file": "cards/theory-of-tide/014-third-kitchin-commodity-band.json",
+          "claim": "每轮中周期商品波段大概率出现在第三库存周期；2016 年第三库存周期启动",
+          "three_column": "narrative",
+          "contract_field": null,
+          "status": "pending_source_verification",
+          "source_tier": "public-report",
+          "chapter": "ch-asset-allocation"
+        }
+      ],
+      "metrics": {}
+    }
+  ],
+  "compliance": {
+    "fulltext_in_repo": false,
+    "max_quote_chars_per_card": 120,
+    "max_quote_ratio_per_book": 0.05,
+    "private_copy_location": "repo-external",
+    "prohibited_sources": [
+      "z-library",
+      "网盘打包",
+      "盗版镜像站"
+    ]
+  },
+  "metrics": {}
+}

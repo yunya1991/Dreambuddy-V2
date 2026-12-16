@@ -1,0 +1,40 @@
+{
+  "schema": "book.sources.v1",
+  "book_id": "theory-of-tide",
+  "note": "L4 公开合法来源（券商研报 / 媒体访谈）。只用于 C 级证据与 ≤120 字摘录，不能替代原书核对。",
+  "sources": [
+    {
+      "id": "U1",
+      "kind": "media-interview",
+      "title": "还在为买房或买股焦虑吗 看「周期天王」周金涛怎么说（每日经济新闻专访）",
+      "publisher": "每日经济新闻",
+      "date": "2016-03-23",
+      "url": "http://finance.sina.cn/2016-03-23/detail-ifxqnnkr9885746.d.html",
+      "tier": "L4",
+      "retrieved_at": "2026-12-16",
+      "usable_for": ["四周期嵌套", "康波四阶段长度", "地产周期与财富机会", "第三库存周期"]
+    },
+    {
+      "id": "U2",
+      "kind": "broker-research",
+      "title": "康波中的价格波动（康波周期研究之一）",
+      "publisher": "中信建投证券研究发展部 · 周金涛，执业证书 S1440510120017",
+      "date": "2015-09-16",
+      "url": "https://xqdoc.imedao.com/15fa624a63c4d53fd0fddfec.pdf",
+      "tier": "L4",
+      "retrieved_at": "2026-12-16",
+      "usable_for": ["康波=价格波动", "第五次康波商品双头", "衰退萧条连接点", "第三库存周期"]
+    },
+    {
+      "id": "U3",
+      "kind": "broker-research",
+      "title": "康波体系下的黄金价格——当前黄金的配置意义（策略深度）",
+      "publisher": "中信建投证券研究发展部 · 周金涛，执业证书 S1440510120017",
+      "date": "2016-08-16",
+      "url": "http://pdf.dfcfw.com/pdf/H3_AP201608170017131284_1.pdf",
+      "tier": "L4",
+      "retrieved_at": "2026-12-16",
+      "usable_for": ["黄金实际收益率与康波阶段", "黄金信用对冲属性", "黄金-金属比与库存周期", "第五次康波分期（周金涛划分）"]
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "id": "tot-013",
+  "book": "涛动周期论",
+  "book_version": null,
+  "chapter": "ch-speech-fate",
+  "chapter_title": "演讲实录：宿命与反抗",
+  "claim": "一生可把握的财富轮回约三次且不可能全部把握；2016 年访谈给出 1999 / 2009 / 2019 的节点口径",
+  "quote": "就一生来看，基本的财富轮回实际只有三次，且不可能全部把握",
+  "locator": { "page": null, "section": "谈周期：可以把握几次财富积累的机会", "url": "http://finance.sina.cn/2016-03-23/detail-ifxqnnkr9885746.d.html" },
+  "evidence_level": "C",
+  "falsifiable": "「三次」无时间窗口定义即不可检验；不同来源给出 1999/2009/2019 与 2008/2019/2030 两套节点，口径冲突",
+  "three_column": "rejected",
+  "contract_field": null,
+  "status": "pending_source_verification",
+  "source_tier": "public-report",
+  "secondary_sources": ["U1"],
+  "note": "与 62 既有 tot-003（2008/2019/2030）口径冲突，两版并存；同属单点预言，已拒绝作规则"
+}

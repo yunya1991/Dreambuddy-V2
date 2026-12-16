@@ -1,0 +1,18 @@
+{
+  "id": "tot-008",
+  "book": "涛动周期论",
+  "book_version": null,
+  "chapter": "ch-global-shift",
+  "chapter_title": "全球变局：如何进行大类资产配置",
+  "claim": "衰退与萧条的连接点必定是康波大宗商品价格的最低点；据此判断 2016–2018 为商品价格转换点",
+  "quote": "衰退和萧条的连接点一定是一个康波大宗商品价格的最低点",
+  "locator": { "page": null, "section": "第五次康波中的价格波动", "url": "https://xqdoc.imedao.com/15fa624a63c4d53fd0fddfec.pdf" },
+  "evidence_level": "C",
+  "falsifiable": "「最低点」无可复现口径（品种 / 名义实际 / 收盘盘中不同则结论不同），故不可证伪，判为拒绝项",
+  "three_column": "rejected",
+  "contract_field": null,
+  "status": "pending_source_verification",
+  "source_tier": "public-report",
+  "secondary_sources": ["U2"],
+  "note": "与 62 契约 forbidden「精确到年的拐点预言」一致；拒绝的是作为规则使用，不否定其叙事价值"
+}

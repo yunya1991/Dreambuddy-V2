@@ -1,0 +1,18 @@
+{
+  "id": "tot-003",
+  "book": "涛动周期论",
+  "book_version": null,
+  "chapter": "ch-speech-fate",
+  "chapter_title": "演讲实录：宿命与反抗（暂定，待原书目录核对）",
+  "claim": "人生财富靠康波；一生约三次大机会（2008 / 2019 / 2030 附近）",
+  "quote": "",
+  "locator": { "page": null, "section": null },
+  "evidence_level": "C",
+  "falsifiable": "2030 未到期；且「机会」无量化定义，无法证伪",
+  "three_column": "rejected",
+  "contract_field": null,
+  "status": "pending_source_verification",
+  "source_tier": "secondary",
+  "secondary_sources": ["S19"],
+  "note": "永久禁止作为规则或计权依据；仅允许叙事展示（display_only）"
+}

@@ -1,0 +1,42 @@
+{
+  "schema": "book.meta.v1",
+  "id": "theory-of-tide",
+  "title": "涛动周期论：经济周期决定人生财富命运",
+  "title_aliases": [
+    "人生财富靠康波：涛动周期论"
+  ],
+  "author": "周金涛",
+  "publisher": "中信出版集团",
+  "edition": null,
+  "isbn": null,
+  "acquired_at": null,
+  "acquisition": {
+    "status": "not-acquired",
+    "channel": "public research reports + media interview",
+    "channel_tier": "L4",
+    "private_copy_path": null,
+    "policy": "../../ACQUISITION-POLICY.md",
+    "blocked_reason": "未取得合法副本；现有材料为中信建投研报 2 篇 + 媒体专访 1 篇（L4），可复原框架与分期，但无法核对原书方法论细节"
+  },
+  "evidence_ceiling": "C",
+  "corpus_location": "../../corpus/cards/theory-of-tide/",
+  "corpus_index": "../../corpus/INDEX.json",
+  "sources": "./SOURCES.json",
+  "distill_doc": "./DISTILL-v2.md",
+  "distill_prev": "../../../62-周期理论研究/docs/DISTILL-涛动周期论-v1.md",
+  "consumer": [
+    "62-周期理论研究"
+  ],
+  "cards": {
+    "count": 14,
+    "pending_source_verification": 14,
+    "verified": 0
+  },
+  "open_gaps_ref": "./DISTILL-v2.md#三v1-十项待核的进度",
+  "open_gaps_count": 10,
+  "open_gaps_resolved": 0,
+  "open_gaps_partial": 6,
+  "migration_status": "done",
+  "migration_note": "tot-001~003 已于 2026-12-16 迁入 63；62 的 corpus 目录已移除，书库入口唯一在 63",
+  "updated_at": "2026-12-16"
+}

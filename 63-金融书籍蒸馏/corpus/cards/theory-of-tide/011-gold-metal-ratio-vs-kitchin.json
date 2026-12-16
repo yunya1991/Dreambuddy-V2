@@ -1,0 +1,18 @@
+{
+  "id": "tot-011",
+  "book": "涛动周期论",
+  "book_version": null,
+  "chapter": "ch-gold",
+  "chapter_title": "康波体系下的黄金价格",
+  "claim": "在风险偏好驱动下，黄金-金属比在库存周期层面存在明显的反向波动规律",
+  "quote": "受市场风险偏好的推动，黄金-金属比在库存周期层面存在明显的反向波动规律",
+  "locator": { "page": null, "section": "黄金价格研究体系的重塑", "url": "http://pdf.dfcfw.com/pdf/H3_AP201608170017131284_1.pdf" },
+  "evidence_level": "C",
+  "falsifiable": "以金/铜价比值与库存相位做相关检验；控制美林象限后若增量不显著则不得升级",
+  "three_column": "narrative",
+  "contract_field": null,
+  "status": "pending_source_verification",
+  "source_tier": "public-report",
+  "secondary_sources": ["U3"],
+  "note": "候选可计算指标（金-金属比 vs 库存相位），但 62 的 kitchin 仅允许 background_label + shadow，故暂列 narrative"
+}

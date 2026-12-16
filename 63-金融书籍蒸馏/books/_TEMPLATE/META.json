@@ -1,0 +1,29 @@
+{
+  "schema": "book.meta.v1",
+  "id": "<book-id>",
+  "title": "<书名>",
+  "title_aliases": [],
+  "author": "<作者>",
+  "publisher": "<出版社>",
+  "edition": null,
+  "isbn": null,
+  "acquired_at": null,
+  "acquisition": {
+    "status": "not-acquired",
+    "channel": null,
+    "channel_tier": null,
+    "private_copy_path": null,
+    "policy": "../../ACQUISITION-POLICY.md",
+    "blocked_reason": "<为什么还没有合法副本>"
+  },
+  "evidence_ceiling": "C",
+  "corpus_location": "cards/",
+  "corpus_index": null,
+  "distill_doc": null,
+  "consumer": [],
+  "cards": { "count": 0, "pending_source_verification": 0, "verified": 0 },
+  "open_gaps_ref": null,
+  "open_gaps_count": 0,
+  "migration_status": null,
+  "updated_at": "<YYYY-MM-DD>"
+}

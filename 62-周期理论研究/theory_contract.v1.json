@@ -1,0 +1,238 @@
+{
+  "schema": "theory_contract.v1",
+  "version": "0.2.0",
+  "reviewed_by": "zhangjiangtao",
+  "reviewed_at": "2026-12-16",
+  "changelog": [
+    {
+      "version": "0.2.0",
+      "date": "2026-12-16",
+      "change": "人工签署：reviewed_by 由 pending-human-review 改为 zhangjiangtao（用户批准方案 A），契约定稿；四周期仍仅 background_label/phase_prior/shadow，禁止方向票"
+    },
+    {
+      "version": "0.2.0",
+      "date": "2026-12-16",
+      "change": "R4 资产映射补全：新增康波衰退/萧条期黄金两条（display_only，证据 C，指向 63 域卡片 tot-009/010）；distill 证据源切换到 63 域 DISTILL-v2，v1 转 archive"
+    },
+    {
+      "version": "0.1.1",
+      "date": "2026-12-16",
+      "change": "新增 kondratieff.distill_ref（R2 蒸馏 v1，证据等级 C，待原书核对）"
+    },
+    {
+      "version": "0.1.0",
+      "date": "2026-12-16",
+      "change": "初版：四周期定义、证据等级、争议登记、允许用法；基钦因增量检验未通过暂禁 modulator"
+    }
+  ],
+  "disclaimer": "本契约为周期理论的定义与口径来源，不含任何方向判断；下游只读，禁止据此产生方向票",
+  "nesting": {
+    "ratio": "1:3:6:18",
+    "ratio_meaning": "1 康波 : 3 地产周期 : 6 中周期 : 18 库存周期",
+    "consistency_rule": "各层独立计得的周期数与该比例的相对偏差 > 40% 记为违例（violation），只告警不推断",
+    "evidence_level": "C",
+    "note": "另有 9 次投资周期口径（见 kondratieff.disputes），比例仅作一致性校验"
+  },
+  "cycles": {
+    "kondratieff": {
+      "definition": { "length_years": [45, 60], "driver": "技术革命集群 + 资本积累 + 商品/价格长波" },
+      "evidence_level": "A",
+      "primary_source": "S1/S2（实证争议）+ S6/S7（分期表）",
+      "disputes": [
+        {
+          "item": "康波内中周期数量",
+          "alternatives": [
+            { "value": "6 个中周期", "source": "S4" },
+            { "value": "9 个投资周期", "source": "S5" }
+          ],
+          "resolution": "冻结 1:3:6:18 版本（60/20/3 整数嵌套自洽）"
+        },
+        {
+          "item": "第五次康波衰退期结束年",
+          "alternatives": [
+            { "value": "2005-2019 衰退 / 2019-2030 萧条", "source": "S6" },
+            { "value": "2005-2016 衰退 / 2016- 萧条", "source": "S7" }
+          ],
+          "resolution": "两版并存，标记 disputed；禁止据此断言单一权威相位"
+        }
+      ],
+      "phase_table_version": "kd.v1",
+      "distill_ref": "../63-金融书籍蒸馏/books/theory-of-tide/DISTILL-v2.md",
+      "distill_archive_ref": "docs/DISTILL-涛动周期论-v1.md",
+      "distill_evidence_level": "C",
+      "distill_note": "证据层已迁至 63 域（14 张卡，L4 公开研报 2 篇 + 访谈 1 篇）；10 项待核 0 全解 / 6 部分 / 3 未解，见 DISTILL-v2 §三",
+      "phase_table": {
+        "cycle": "fifth",
+        "phases": [
+          { "phase": "recovery", "from": "1982", "to": "1991" },
+          { "phase": "prosperity", "from": "1991", "to": "2004" },
+          { "phase": "recession", "from": "2005", "to": "2019" },
+          { "phase": "depression", "from": "2019", "to": "2030" }
+        ],
+        "disputed": true
+      },
+      "compute_policy": {
+        "allowed": ["background_label"],
+        "forbidden": ["direction_vote", "phase_prior", "modulator", "macro_constraint"]
+      },
+      "methods": [
+        {
+          "name": "literature_phase_table",
+          "note": "人工版本化查表；禁止任何滤波/FFT 自算长波相位",
+          "trap": "样本约 2 轮，任何统计推断无效"
+        }
+      ],
+      "data_requirements": [
+        { "item": "200 年级别实际商品价格/产出", "status": "unavailable", "impact": "永久 background_label" }
+      ],
+      "empirical": {
+        "date": "2026-12-16",
+        "verdict": "不可统计推断",
+        "basis": "Solomou(1987) 拒绝康波分期；15 项实证研究 10 支持/5 反对；NBER 指第 4 次康波分期可疑"
+      }
+    },
+    "kuznets": {
+      "definition": { "length_years": [15, 25], "driver": "住宅/建筑投资、人口迁移" },
+      "evidence_level": "B",
+      "primary_source": "S17",
+      "disputes": [],
+      "compute_policy": {
+        "allowed": ["phase_prior", "background_label"],
+        "forbidden": ["direction_vote", "macro_constraint"]
+      },
+      "methods": [
+        {
+          "name": "bry_boschan_bandpass",
+          "params": { "band_years": [15, 25], "min_phase_ratio": 0.5 },
+          "trap": "端点偏差；末端 6 期低置信"
+        }
+      ],
+      "data_requirements": [
+        { "series": "HOUST", "span": "1959-01→2026-10", "rows": 814, "cycles_est": 3.3, "status": "available-not-collected" },
+        { "series": "CSUSHPINSA", "span": "1987-01→2026-09", "rows": 477, "cycles_est": 2.0, "status": "available-not-collected" },
+        { "series": "PERMIT", "status": "unverified" }
+      ],
+      "empirical": { "date": "2026-12-16", "verdict": "未检验（未接入数据）" }
+    },
+    "juglar": {
+      "definition": { "length_years": [7, 11], "driver": "设备投资/产能更新" },
+      "evidence_level": "B",
+      "primary_source": "S15/S16",
+      "disputes": [],
+      "compute_policy": {
+        "allowed": ["phase_prior", "background_label"],
+        "forbidden": ["direction_vote", "macro_constraint"]
+      },
+      "methods": [
+        {
+          "name": "bry_boschan_bandpass",
+          "params": { "band_years": [7, 11], "min_phase_ratio": 0.5 },
+          "trap": "GPDI 为总量代理，含住宅分项；产能利用率缺失时置信度降一档"
+        }
+      ],
+      "data_requirements": [
+        { "series": "GPDI", "span": "1947-01→2026-07", "status": "collected" },
+        { "series": "NEWORDER", "span": "1992-02→2026-10", "rows": 417, "status": "available-not-collected" },
+        { "series": "CAPUT", "status": "unavailable-without-api-key" }
+      ],
+      "empirical": { "date": "2026-12-16", "verdict": "未检验" }
+    },
+    "kitchin": {
+      "definition": { "length_years": [3, 5], "driver": "库存/需求错配（梅茨勒）" },
+      "evidence_level": "B",
+      "primary_source": "S8/S9/S10",
+      "disputes": [
+        {
+          "item": "中美口径不可混用",
+          "alternatives": [
+            { "value": "CN：产成品存货同比 × 工业企业营业收入同比", "source": "S8/S9" },
+            { "value": "US：库存/销售比率 × 销售变动", "source": "本仓实测序列" }
+          ],
+          "resolution": "分 method 与 proxy_domain 两套实现，禁止跨市场套用相位"
+        }
+      ],
+      "compute_policy": {
+        "allowed": ["background_label", "shadow_record_only"],
+        "forbidden": ["direction_vote", "modulator", "phase_prior", "macro_constraint"],
+        "unlock_condition": "控制美林象限后增量显著（多重检验校正后）+ 走前样本外不劣化 + 与美林 max|corr|<0.7，三条同时满足才允许升 modulator"
+      },
+      "methods": [
+        {
+          "name": "inventory_revenue_4phase_cn",
+          "params": { "deflate_revenue": true, "phase_confirm_n": 2, "min_phase_months": 6, "data_lag_months": 2 },
+          "trap": "名义值受 PPI 扰动；需 PMI 新订单−库存 交叉校验，缺失则降一档"
+        },
+        {
+          "name": "inventory_sales_ratio_4phase_us",
+          "params": { "phase_confirm_n": 2, "min_phase_months": 6, "data_lag_months": 2 },
+          "trap": "库存/销售比与同比增速不是同一量纲；2020-03 存在结构断点"
+        }
+      ],
+      "data_requirements": [
+        { "series": "BUSINV", "span": "1992-01→2026-09", "rows": 417, "status": "available-not-collected" },
+        { "series": "ISRATIO", "span": "1992-01→2026-09", "rows": 417, "status": "available-not-collected" },
+        { "item": "CN 工业产成品存货同比 / 营业收入同比", "status": "unavailable" }
+      ],
+      "empirical": {
+        "date": "2026-12-16",
+        "verdict": "未通过增量检验",
+        "detail": "控制美林象限后：SPX 20d/F p=0.226，SPX 60d/F p=0.162，BTC 20d/F p=0.333，BTC 60d/F p=0.0499（4 组合多重检验后不显著）；BTC 60d 走前样本外符号准确率 60.8% vs 纯美林 54.6%，但 MAE 0.259 vs 0.245 更差，有效样本约 51",
+        "consequence": "仅允许 background_label + shadow_record_only，禁止 modulator/phase_prior"
+      }
+    }
+  },
+  "asset_mapping": [
+    {
+      "cycle": "kondratieff",
+      "phase": "recession",
+      "claim": "大宗商品牛市",
+      "evidence_level": "C",
+      "apply_scope": "display_only"
+    },
+    {
+      "cycle": "kondratieff",
+      "phase": "recession",
+      "claim": "黄金资产进入长期牛市，相对收益优于股票",
+      "evidence_level": "C",
+      "apply_scope": "display_only",
+      "card_ref": "../63-金融书籍蒸馏/corpus/cards/theory-of-tide/009-gold-real-return-by-phase.json",
+      "note": "研报口径：以衰退为起点步入长期牛市，萧条期 5–10 年超级行情达到高潮"
+    },
+    {
+      "cycle": "kondratieff",
+      "phase": "depression",
+      "claim": "黄金的相对投资价值更高",
+      "evidence_level": "C",
+      "apply_scope": "display_only",
+      "card_ref": "../63-金融书籍蒸馏/corpus/cards/theory-of-tide/010-gold-credit-hedge.json",
+      "note": "与实际收益率在萧条期见顶一致；与「现金/债券占优」并列，不确定方向"
+    },
+    {
+      "cycle": "kondratieff",
+      "phase": "depression",
+      "claim": "现金/债券占优",
+      "evidence_level": "C",
+      "apply_scope": "display_only",
+      "note": "媒体外推，待原书核实"
+    },
+    {
+      "cycle": "kitchin",
+      "phase": "passive_destock",
+      "claim": "需求回暖、风险资产相对占优",
+      "evidence_level": "B",
+      "apply_scope": "display_only",
+      "note": "BTC 60d 迹象存在但未过增量门禁"
+    }
+  ],
+  "consumer_rules": {
+    "allowed_consumers": ["40-周期神经网络系统"],
+    "read_only": true,
+    "fail_open": "契约缺失 / schema 不符 / reviewed_at 超过 180 天 → 下游忽略本契约，行为与未接入前完全一致",
+    "must_not": [
+      "产生方向票",
+      "写入 macro_constraint.json 的 caps",
+      "被 42/43/50 直接读取",
+      "由任何脚本自动改写"
+    ]
+  }
+}

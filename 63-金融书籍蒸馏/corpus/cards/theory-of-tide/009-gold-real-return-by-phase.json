@@ -1,0 +1,18 @@
+{
+  "id": "tot-009",
+  "book": "涛动周期论",
+  "book_version": null,
+  "chapter": "ch-gold",
+  "chapter_title": "康波体系下的黄金价格",
+  "claim": "黄金实际持有收益率在康波衰退与萧条期上行、萧条期见顶，在复苏与繁荣期下行——金价可视为经济增长的反面",
+  "quote": "黄金的实际持有收益率在康波的衰退和萧条期趋于上行，在萧条期达到高点，而在复苏和繁荣期则趋于下降",
+  "locator": { "page": null, "section": "1.1 康波中的金价波动与周期性特征", "url": "http://pdf.dfcfw.com/pdf/H3_AP201608170017131284_1.pdf" },
+  "evidence_level": "C",
+  "falsifiable": "以实际金价（名义价 ÷ CPI）逐轮复核四阶段方向；若繁荣期同样上行则本条被否",
+  "three_column": "narrative",
+  "contract_field": null,
+  "status": "pending_source_verification",
+  "source_tier": "public-report",
+  "secondary_sources": ["U3"],
+  "note": "62 契约 asset_mapping 只登记了 kondratieff 的衰退（商品）与萧条（现金/债券），无黄金字段，故本条仅作展示层"
+}

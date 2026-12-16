@@ -1,0 +1,22 @@
+{
+  "schema": "book.chapters.v1",
+  "book_id": "<book-id>",
+  "source": {
+    "kind": "e-toc",
+    "verified": false,
+    "note": "章目来源必须写明：e-toc=正版电子书目录；print-toc=纸质目录；public-toc=公开目录页（不可作为最终章目）"
+  },
+  "updated_at": "<YYYY-MM-DD>",
+  "chapters": [
+    {
+      "id": "ch-<slug>",
+      "order": 1,
+      "title": "<章节标题，未核对时与公开目录一致>",
+      "title_verified": false,
+      "print_pages": { "from": null, "to": null },
+      "sections": [],
+      "cards": [],
+      "status": "topic-verified-title-pending"
+    }
+  ]
+}

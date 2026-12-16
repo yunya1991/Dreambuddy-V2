@@ -46,6 +46,8 @@ const ALL_NAV_ITEMS: NavItem[] = [
     section: 'platform',
     matchPaths: ['/dashboard/visual/technical'],
   },
+  // 62-周期理论研究：理论契约只读展示（口径/证据），不产方向票，与 40 周期研究页分离
+  { id: 'cycle-theory', label: '周期理论', href: '/dashboard/cycle-theory', icon: '🌀', section: 'platform' },
   { id: 'ranking', label: '今日热门资产', href: '/dashboard/ranking', icon: '🔥', section: 'platform' },
   // 三屏系统：2026-11-15 暂不在前端展示（代码/路由保留），恢复时把 hidden 改为 false
   { id: 'three-screens', label: '三屏系统', href: '/dashboard/three-screens', icon: '🖥', section: 'platform', hidden: true },

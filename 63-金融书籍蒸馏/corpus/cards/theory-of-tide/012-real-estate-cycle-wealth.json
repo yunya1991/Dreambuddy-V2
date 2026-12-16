@@ -1,0 +1,18 @@
+{
+  "id": "tot-012",
+  "book": "涛动周期论",
+  "book_version": null,
+  "chapter": "ch-real-estate-cycle",
+  "chapter_title": "康波中的房地产周期研究",
+  "claim": "一代人可经历约两个房地产周期；1999 年开启的地产周期成就一批财富积累者，地产是本代人财富机会的主要载体",
+  "quote": "1999年开始的房地产周期，成就了一批财富积累者，人生一个财富基本轮回是10年",
+  "locator": { "page": null, "section": "谈周期：可以把握几次财富积累的机会", "url": "http://finance.sina.cn/2016-03-23/detail-ifxqnnkr9885746.d.html" },
+  "evidence_level": "C",
+  "falsifiable": "若原书给出的地产周期数不是「一个康波含 3 个」，或本代人所处地产周期数不为 2，则本条需改写",
+  "three_column": "narrative",
+  "contract_field": null,
+  "status": "pending_source_verification",
+  "source_tier": "public-report",
+  "secondary_sources": ["U1"],
+  "note": "库兹涅茨层在 62 仅有 definition 与 HOUST/CSUSHPINSA 代理，无资产映射字段，故不进契约"
+}
