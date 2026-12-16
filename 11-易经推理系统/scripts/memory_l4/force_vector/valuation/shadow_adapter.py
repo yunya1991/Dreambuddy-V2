@@ -34,13 +34,22 @@ from .normalized_revenue import _parse_day, normalized_protocol_revenue
 from .types import MethodResult, history_confidence, percentile_rank
 
 try:
-    from force_vector._store_port import fetch_chart_timeseries_json, fetch_latest_record
+    from force_vector._store_port import (
+        fetch_all_records,
+        fetch_chart_timeseries_json,
+        fetch_latest_record,
+    )
 except ImportError:  # 脚本直跑/不同包根
     try:
-        from .._store_port import fetch_chart_timeseries_json, fetch_latest_record
+        from .._store_port import (
+            fetch_all_records,
+            fetch_chart_timeseries_json,
+            fetch_latest_record,
+        )
     except (ImportError, ValueError):  # pragma: no cover
         fetch_chart_timeseries_json = None  # type: ignore[assignment]
         fetch_latest_record = None  # type: ignore[assignment]
+        fetch_all_records = None  # type: ignore[assignment]
 
 
 def _safe_json(value: Any) -> Any:
@@ -437,6 +446,10 @@ def build_shadow_methods(
     asset_class: str = "crypto",
 ) -> Tuple[List[MethodResult], Dict[str, Any]]:
     """构造当前可支持的方法列表；额外返回质量/implied growth 诊断。"""
+    if asset_class == "precious_metal":
+        return _build_precious_metal_methods(coin, db_path=db_path, as_of=as_of)
+    if asset_class == "rates_credit":
+        return _build_rates_methods(coin, db_path=db_path, as_of=as_of)
     if asset_class not in {"crypto", "crypto_usdt"}:
         return [], {
             "quality": None,
@@ -565,6 +578,139 @@ def build_shadow_methods(
         "pf_history_points": len(pf_history),
         "bootstrap_histories": bootstrap_histories,
     }
+
+
+def _build_precious_metal_methods(
+    symbol: str, *, db_path: Optional[str], as_of: Any
+) -> Tuple[List[MethodResult], Dict[str, Any]]:
+    from .traditional_methods import (
+        build_cot_z,
+        build_gold_silver_ratio,
+        build_real_rate_anchor,
+    )
+
+    symbol = str(symbol or "").upper()
+    price = _traditional_series(symbol, db_path, value_key="close_usd")
+    silver = _traditional_series("XAG", db_path, value_key="close_usd")
+    real_rate = _traditional_series("DFII10", db_path)
+    cot_key = {
+        "XAU": "GOLD_FUTURES_COMEX",
+        "XAG": "SILVER_FUTURES_COMEX",
+        "XPT": "PLATINUM_FUTURES_NYMEX",
+        "XPD": "PALLADIUM_FUTURES_NYMEX",
+    }.get(symbol, f"{symbol}_FUTURES_COMEX")
+    cot = _traditional_series(cot_key, db_path, value_key="noncomm_net")
+
+    anchor, anchor_history = build_real_rate_anchor(price, real_rate, as_of=as_of)
+    ratio, ratio_history = build_gold_silver_ratio(symbol, price, silver, as_of=as_of)
+    cot_result, cot_history = build_cot_z(cot, as_of=as_of)
+    mining_cost = MethodResult(
+        method="mining_cost",
+        available=False,
+        provenance="all_in_sustaining_cost",
+        degraded=("no_source",),
+    )
+    methods = [anchor, ratio, mining_cost, cot_result]
+    histories = {
+        "real_rate_anchor": anchor_history,
+        "gold_silver_ratio": ratio_history,
+        "cot_z": cot_history,
+    }
+    _apply_staleness(methods, {"DFII10": anchor, cot_key: cot_result}, as_of)
+    return methods, {
+        "quality": quality_from_components({}),
+        "implied_growth": None,
+        "degraded": [] if price else ["no_source"],
+        "bootstrap_histories": {name: values for name, values in histories.items() if values},
+    }
+
+
+def _build_rates_methods(
+    symbol: str, *, db_path: Optional[str], as_of: Any
+) -> Tuple[List[MethodResult], Dict[str, Any]]:
+    from .traditional_methods import build_rate_percentile
+
+    specs = (
+        ("real_rate", "DFII10"),
+        ("term_spread", "T10Y2Y"),
+        ("credit_spread", "BAMLH0A0HYM2"),
+    )
+    methods: List[MethodResult] = []
+    histories: Dict[str, List[float]] = {}
+    for method, series_key in specs:
+        points = _traditional_series(series_key, db_path)
+        result, history = build_rate_percentile(method, points, as_of=as_of)
+        freshness = _freshness_degraded(series_key, result.data_at, as_of)
+        if "stale_input" in freshness:
+            result = _mark_stale(result, freshness)
+        methods.append(result)
+        if history:
+            histories[method] = history
+    return methods, {
+        "quality": quality_from_components({}),
+        "implied_growth": None,
+        "degraded": [],
+        "bootstrap_histories": histories,
+    }
+
+
+def _traditional_series(
+    sub_category: str, db_path: Optional[str], *, value_key: str = "value"
+) -> List[Dict[str, Any]]:
+    """读取传统资产长表并归一为 [{date, value}]；DAL 模式下各指标在同一行。"""
+    if not sub_category or fetch_all_records is None:
+        return []
+    try:
+        rows = fetch_all_records(
+            db_path or "",
+            "",
+            "",
+            sub_category,
+            switch="VALUATION_V2",
+            columns="metrics,timeseries",
+        )
+    except Exception:
+        return []
+    points: List[Dict[str, Any]] = []
+    for row in rows or []:
+        payload = _safe_json(row.get("timeseries"))
+        candidates: List[Any] = []
+        if isinstance(payload, list):
+            candidates.extend(payload)
+        # 非 DAL 记录模式：COT/FRED 等单期记录的值在 metrics，业务日期在
+        # metrics.date；不能只依赖 timeseries，否则历史报告期全部丢失。
+        metrics = _safe_json(row.get("metrics"))
+        if isinstance(metrics, dict):
+            candidates.append(metrics)
+        for item in candidates:
+            if not isinstance(item, dict):
+                continue
+            day = _parse_day(item.get("date") or item.get("timestamp"))
+            value = _number(item.get(value_key))
+            if day is None or value is None:
+                continue
+            points.append({"date": day.isoformat(), "value": value})
+    # 同一业务日可能同时出现在 timeseries 与 metrics；去重并稳定排序。
+    by_day = {point["date"]: point for point in points}
+    return [by_day[key] for key in sorted(by_day)]
+
+
+def _mark_stale(result: MethodResult, flags: Sequence[str]) -> MethodResult:
+    result.available = False
+    result.normalized_percentile = None
+    result.degraded = tuple(dict.fromkeys((*result.degraded, *flags)))
+    return result
+
+
+def _apply_staleness(
+    methods: Sequence[MethodResult], freshness_by_key: Mapping[str, MethodResult], as_of: Any
+) -> None:
+    for sub_category, result in freshness_by_key.items():
+        if not result.data_at:
+            continue
+        flags = _freshness_degraded(sub_category, result.data_at, as_of)
+        if "stale_input" in flags:
+            _mark_stale(result, flags)
 
 
 __all__ = [

@@ -69,6 +69,8 @@ MCAP_HIST_COINS: Dict[str, str] = {
 
 COT_MARKETS = ("gold", "silver", "copper", "wti", "natgas")
 LME_METALS = ("cu", "ni", "zn")
+# 贵金属实际利率锚 + 利率/信用方法所需的 FRED 序列（日频，全历史幂等展开）。
+FRED_RATE_SERIES = ("DFII10", "T10Y2Y", "BAMLH0A0HYM2", "T10YIE", "DTWEXBGS")
 
 
 def load_universe(path: Path = PEER_GROUPS_PATH) -> Dict[str, List[str]]:
@@ -137,6 +139,8 @@ def build_plan(
         add("cot", market, {"market": market, "history": True})
     for metal in LME_METALS:
         add("lme", metal, {"metal": metal, "history": True})
+    for series in FRED_RATE_SERIES:
+        add("fred", series, {"series": series, "historical": True})
     for offset in range(10):
         year = datetime.now(timezone.utc).year
         quarter = (datetime.now(timezone.utc).month - 1) // 3 + 1 - 1 - offset
@@ -172,6 +176,10 @@ def _collector_for(task: str):
         )
 
         return WestmetallLmeCollector()
+    if task == "fred":
+        from data_center.collectors.macro.fred_collector import FredCollector
+
+        return FredCollector()
     if task == "gold":
         from data_center.collectors.chain.gold_supply_demand_collector import (
             GoldSupplyDemandCollector,
@@ -246,8 +254,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--tasks",
-        default="fees,tvl,financials,cot,lme,gold",
-        help="逗号分隔：fees,tvl,mcap_hist,financials,stock_info,cot,lme,gold",
+        default="fees,tvl,financials,cot,lme,fred,gold",
+        help="逗号分隔：fees,tvl,mcap_hist,financials,stock_info,cot,lme,fred,gold",
     )
     parser.add_argument("--protocols", help="仅执行这些币种/slug，逗号分隔")
     parser.add_argument("--stocks", help="仅执行这些美股，逗号分隔")
@@ -258,7 +266,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     tasks = [item.strip() for item in args.tasks.split(",") if item.strip()]
-    allowed = {"fees", "tvl", "mcap_hist", "financials", "stock_info", "cot", "lme", "gold"}
+    allowed = {
+        "fees",
+        "tvl",
+        "mcap_hist",
+        "financials",
+        "stock_info",
+        "cot",
+        "lme",
+        "fred",
+        "gold",
+    }
     unknown = sorted(set(tasks) - allowed)
     if unknown:
         parser.error(f"unknown tasks: {unknown}")
