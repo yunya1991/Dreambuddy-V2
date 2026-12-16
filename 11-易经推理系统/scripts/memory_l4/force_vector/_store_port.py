@@ -126,16 +126,20 @@ def _dal_latest_metrics(sub_category: str) -> Optional[Dict[str, Any]]:
         conn.close()
 
 
-def _dal_series(sub_category: str, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
+def _dal_series(
+    sub_category: str, db_path: Optional[str] = None, source: str = ""
+) -> List[Dict[str, Any]]:
     """取某 sub_category 全量时间序列，按 timestamp 聚合成 [{date, metric...}]。"""
     if not sub_category:
         return []
     conn = _dal_connect(db_path)
     try:
+        source_filter = " AND source = ?" if source else ""
+        params: tuple[Any, ...] = (sub_category, source) if source else (sub_category,)
         rows = conn.execute(
             "SELECT timestamp, metric_name, metric_value FROM mm_metrics "
-            "WHERE sub_category = ? ORDER BY timestamp ASC",
-            (sub_category,),
+            f"WHERE sub_category = ?{source_filter} ORDER BY timestamp ASC",
+            params,
         ).fetchall()
     finally:
         conn.close()
@@ -549,7 +553,7 @@ def fetch_all_records(
     """
     if dal_path or dal_enabled(switch):
         try:
-            series = _dal_series(sub_category, dal_path)
+            series = _dal_series(sub_category, dal_path, source=source)
             cols = [c.strip() for c in columns.split(",") if c.strip()]
             out: List[Dict[str, Any]] = []
             for item in series:

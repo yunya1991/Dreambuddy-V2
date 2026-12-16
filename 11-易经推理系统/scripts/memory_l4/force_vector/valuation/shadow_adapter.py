@@ -605,7 +605,15 @@ def _build_precious_metal_methods(
         "XPT": "PLATINUM_FUTURES_NYMEX",
         "XPD": "PALLADIUM_FUTURES_NYMEX",
     }.get(symbol, f"{symbol}_FUTURES_COMEX")
-    cot = _traditional_series(cot_key, db_path, value_key="noncomm_net", dal_path=dal_path)
+    # 估值回填源 cftc 以报告期为 timestamp；cftc_cot 定时源以采集时间为
+    # timestamp，同一报告会在多个交易日重复出现，不能混入周度历史分位。
+    cot = _traditional_series(
+        cot_key,
+        db_path,
+        value_key="noncomm_net",
+        dal_path=dal_path,
+        source="cftc",
+    )
 
     anchor, anchor_history = build_real_rate_anchor(price, real_rate, as_of=as_of)
     ratio, ratio_history = build_gold_silver_ratio(symbol, gold_price, silver, as_of=as_of)
@@ -676,6 +684,7 @@ def _traditional_series(
     *,
     value_key: str = "value",
     dal_path: Optional[str] = None,
+    source: str = "",
 ) -> List[Dict[str, Any]]:
     """读取传统资产长表并归一为 [{date, value}]；DAL 模式下各指标在同一行。
 
@@ -686,7 +695,7 @@ def _traditional_series(
     try:
         rows = fetch_all_records(
             db_path or "",
-            "",
+            source,
             "",
             sub_category,
             switch="VALUATION_V2",

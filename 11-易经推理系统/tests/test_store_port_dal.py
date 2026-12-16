@@ -210,6 +210,32 @@ def test_fetch_all_records_explicit_dal_path_needs_no_global_switch(tmp_path, mo
     assert json.loads(rows[0]["metrics"])["value"] == -1.25
 
 
+def test_dal_series_can_filter_source_without_merging_cot_vintages(tmp_path):
+    dal_path = tmp_path / "cot-source.db"
+    report_day = 1_765_152_000  # 2025-12-08 UTC，业务报告期
+    _seed(
+        dal_path,
+        extra_rows=[
+            ("cftc", "GOLD_FUTURES_COMEX", "noncomm_net", 120.0, report_day),
+            ("cftc_cot", "GOLD_FUTURES_COMEX", "noncomm_net", 120.0, report_day + 86400 * 2),
+            ("cftc_cot", "GOLD_FUTURES_COMEX", "noncomm_net", 120.0, report_day + 86400 * 3),
+        ],
+    )
+
+    rows = sp.fetch_all_records(
+        "",
+        "cftc",
+        "",
+        "GOLD_FUTURES_COMEX",
+        switch="VALUATION_V2",
+        dal_path=str(dal_path),
+    )
+    points = [json.loads(row["timeseries"])[0] for row in rows]
+    assert len(points) == 1
+    assert points[0]["date"] == "2025-12-08"
+    assert points[0]["noncomm_net"] == 120.0
+
+
 def test_dal_latest_metrics_keeps_last_observation_per_metric(dal_env):
     """新稀疏时间戳只含部分指标时，不得遮蔽其他指标的最近观测。"""
     conn = sqlite3.connect(dal_env)
