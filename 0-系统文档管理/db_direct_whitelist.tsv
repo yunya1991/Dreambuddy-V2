@@ -15,6 +15,8 @@
 11-易经推理系统/scripts/memory_l4/finbert_ablation_eval.py	sqlite3	1
 11-易经推理系统/scripts/memory_l4/force_vector/_store_port.py	psycopg2	1
 11-易经推理系统/scripts/memory_l4/force_vector/_store_port.py	sqlite3	6
+11-易经推理系统/scripts/memory_l4/force_vector/valuation/backtest_data.py	sqlite3	2
+11-易经推理系统/scripts/memory_l4/force_vector/valuation/coverage_matrix.py	sqlite3	1
 11-易经推理系统/scripts/memory_l4/research/exit_attribution.py	sqlite3	1
 11-易经推理系统/scripts/memory_l4/research/parity_probe.py	sqlite3	1
 11-易经推理系统/scripts/memory_l4/tests/test_coin_fundamental_event_timeline.py	sqlite3	1
@@ -30,6 +32,7 @@
 11-易经推理系统/skills/3-SUPPORT/boss-secretary/daily_report_system.py	sqlite3	4
 11-易经推理系统/tests/test_p0_event_boost_pg_bridge.py	sqlite3	2
 11-易经推理系统/tests/test_p1_c14_three_guards.py	sqlite3	1
+11-易经推理系统/tests/test_store_port_dal.py	sqlite3	2
 12-三屏趋势系统/data_center_adapter.py	sqlite3	1
 13-通用风控模块/scripts/backfill_exit_regime_history.py	sqlite3	1
 13-通用风控模块/scripts/exit_shadow_runner.py	sqlite3	1
