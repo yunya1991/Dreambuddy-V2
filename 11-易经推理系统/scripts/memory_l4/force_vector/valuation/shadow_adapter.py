@@ -591,6 +591,9 @@ def _build_precious_metal_methods(
 
     symbol = str(symbol or "").upper()
     price = _traditional_series(symbol, db_path, value_key="close_usd")
+    gold_price = (
+        price if symbol == "XAU" else _traditional_series("XAU", db_path, value_key="close_usd")
+    )
     silver = _traditional_series("XAG", db_path, value_key="close_usd")
     real_rate = _traditional_series("DFII10", db_path)
     cot_key = {
@@ -602,7 +605,7 @@ def _build_precious_metal_methods(
     cot = _traditional_series(cot_key, db_path, value_key="noncomm_net")
 
     anchor, anchor_history = build_real_rate_anchor(price, real_rate, as_of=as_of)
-    ratio, ratio_history = build_gold_silver_ratio(symbol, price, silver, as_of=as_of)
+    ratio, ratio_history = build_gold_silver_ratio(symbol, gold_price, silver, as_of=as_of)
     cot_result, cot_history = build_cot_z(cot, as_of=as_of)
     mining_cost = MethodResult(
         method="mining_cost",

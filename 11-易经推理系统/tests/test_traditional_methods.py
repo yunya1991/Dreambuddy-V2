@@ -268,6 +268,29 @@ def test_traditional_adapter_dispatches_precious_metals_and_marks_stale(monkeypa
     assert extras["bootstrap_histories"]["gold_silver_ratio"]
 
 
+def test_xag_ratio_uses_xau_numerator_not_silver_twice(monkeypatch):
+    import json
+
+    from force_vector.valuation import shadow_adapter as adapter
+
+    days = _weekly("2024-01-01", 60)
+
+    def fake_records(db_path, source, category, sub_category, switch="", columns=""):
+        value = {"XAU": 2000.0, "XAG": 25.0}.get(sub_category)
+        if value is None:
+            return []
+        payload = [{"date": day, "close_usd": value} for day in days]
+        return [{"metrics": "{}", "timeseries": json.dumps(payload)}]
+
+    monkeypatch.setattr(adapter, "fetch_all_records", fake_records)
+
+    methods, _ = adapter.build_shadow_methods("XAG", asset_class="precious_metal", as_of=days[-1])
+    ratio = next(method for method in methods if method.method == "gold_silver_ratio")
+
+    assert ratio.available is True
+    assert ratio.raw == pytest.approx(80.0)
+
+
 def test_traditional_adapter_rates_credit_emits_three_methods(monkeypatch):
     import json
 
