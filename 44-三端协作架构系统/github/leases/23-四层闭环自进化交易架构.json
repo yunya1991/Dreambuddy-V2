@@ -32,8 +32,8 @@
       "base_sha": "6ac93e2a23ea559f1ea3855f9a0eb0ee6365de5c",
       "started_at": "2026-12-16T15:11:19+08:00",
       "ttl_hours": 72,
-      "status": "active",
-      "released_at": null
+      "status": "released",
+      "released_at": "2026-12-16T18:20:00+08:00"
     },
     {
       "end": "local",
@@ -54,6 +54,17 @@
       "base_sha": "6ac93e2a23ea559f1ea3855f9a0eb0ee6365de5c",
       "started_at": "2026-12-16T15:11:28+08:00",
       "ttl_hours": 72,
+      "status": "active",
+      "released_at": null
+    },
+    {
+      "end": "local",
+      "role": "dev",
+      "task_id": "T-EXIT-BATCH-IDEMPOTENCY",
+      "session": "trae-ng-fill-hotfix",
+      "base_sha": "96b0a7d01ef5dad125c5d5f85a16c23c96a8172a",
+      "started_at": "2026-12-16T18:20:25+08:00",
+      "ttl_hours": 24,
       "status": "active",
       "released_at": null
     }
