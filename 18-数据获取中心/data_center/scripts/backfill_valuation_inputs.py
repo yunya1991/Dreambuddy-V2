@@ -58,6 +58,15 @@ PROTOCOL_SLUGS: Dict[str, str] = {
     "PUMP": "pump-fun",
 }
 
+# P0-B 长历史市值：写入独立子类 mcap_hist_<coin_id>，不动 chart_<coin_id>。
+# SOL 在 Coin Metrics 社区 API 无权限（403），不登记、不用别的源顶替。
+MCAP_HIST_COINS: Dict[str, str] = {
+    "BTC": "bitcoin",
+    "ETH": "ethereum",
+    "UNI": "uniswap",
+    "AAVE": "aave",
+}
+
 COT_MARKETS = ("gold", "silver", "copper", "wti", "natgas")
 LME_METALS = ("cu", "ni", "zn")
 
@@ -105,6 +114,11 @@ def build_plan(
         )
         add("tvl", coin, {"route": "protocol_tvl", "protocol": slug})
 
+    for coin, coin_id in MCAP_HIST_COINS.items():
+        if protocol_filter and coin not in protocol_filter and coin_id not in protocol_filter:
+            continue
+        add("mcap_hist", coin, {"route": "mcap_hist", "coin_id": coin_id})
+
     for symbol in universe["us_stock"]:
         if stock_filter and symbol not in stock_filter:
             continue
@@ -140,6 +154,10 @@ def _collector_for(task: str):
         from data_center.collectors.chain.defillama_collector import DeFiLlamaCollector
 
         return DeFiLlamaCollector()
+    if task == "mcap_hist":
+        from data_center.collectors.chain.coinmetrics_collector import CoinMetricsCollector
+
+        return CoinMetricsCollector()
     if task in {"financials", "stock_info"}:
         from data_center.collectors.finance.yfinance_collector import YFinanceCollector
 
@@ -229,7 +247,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--tasks",
         default="fees,tvl,financials,cot,lme,gold",
-        help="逗号分隔：fees,tvl,financials,stock_info,cot,lme,gold",
+        help="逗号分隔：fees,tvl,mcap_hist,financials,stock_info,cot,lme,gold",
     )
     parser.add_argument("--protocols", help="仅执行这些币种/slug，逗号分隔")
     parser.add_argument("--stocks", help="仅执行这些美股，逗号分隔")
@@ -240,7 +258,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     tasks = [item.strip() for item in args.tasks.split(",") if item.strip()]
-    allowed = {"fees", "tvl", "financials", "stock_info", "cot", "lme", "gold"}
+    allowed = {"fees", "tvl", "mcap_hist", "financials", "stock_info", "cot", "lme", "gold"}
     unknown = sorted(set(tasks) - allowed)
     if unknown:
         parser.error(f"unknown tasks: {unknown}")

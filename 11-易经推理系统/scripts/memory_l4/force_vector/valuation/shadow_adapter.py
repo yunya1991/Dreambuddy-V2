@@ -78,6 +78,39 @@ def _coin_mapping(coin: str) -> Tuple[Optional[str], Optional[str]]:
     return get_coingecko_id(coin), get_protocol_mapping(coin)
 
 
+def _mcap_hist_points(coin_id: str, db_path: Optional[str]) -> List[Dict[str, Any]]:
+    """读取 Coin Metrics 长历史市值（独立子类 mcap_hist_<coin_id>）。
+
+    只用于补 ``chart_<coin_id>`` 缺失的日期，绝不回写 chart 子类。
+    """
+    if not coin_id or fetch_latest_record is None:
+        return []
+    try:
+        row = fetch_latest_record(
+            db_path or "",
+            "coinmetrics",
+            "coin",
+            f"mcap_hist_{coin_id}",
+            switch="VALUATION_V2",
+            columns="timeseries",
+        )
+    except Exception:  # 只读后端异常不得中断 chart 主路径
+        return []
+    series = _safe_json((row or {}).get("timeseries"))
+    if not isinstance(series, list):
+        return []
+    points: List[Dict[str, Any]] = []
+    for item in series:
+        if not isinstance(item, dict):
+            continue
+        day = _parse_day(item.get("date") or item.get("timestamp"))
+        market_cap = _number(item.get("market_cap"))
+        if day is None or market_cap is None:
+            continue
+        points.append({"date": day.isoformat(), "market_cap": market_cap})
+    return points
+
+
 def _chart_points(coin_id: str, db_path: Optional[str]) -> List[Dict[str, Any]]:
     if fetch_chart_timeseries_json is None:
         return []
@@ -94,6 +127,9 @@ def _chart_points(coin_id: str, db_path: Optional[str]) -> List[Dict[str, Any]]:
         if day is None or market_cap is None:
             continue
         by_day[day.isoformat()] = {"date": day.isoformat(), "market_cap": market_cap}
+    # CoinGecko 优先；只在其缺失的日期用 Coin Metrics 长历史市值补齐。
+    for point in _mcap_hist_points(coin_id, db_path):
+        by_day.setdefault(point["date"], point)
     return [by_day[key] for key in sorted(by_day)]
 
 
