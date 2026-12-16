@@ -96,6 +96,10 @@ class CftcCotCollector(BaseCollector):
         if cfg is None:
             return []
         limit = int(params.get("limit", 60))
+        history = bool(params.get("history", False))
+        if history:
+            # 周频持仓：5 年约 260 期，覆盖 180 周纵向窗口即可；上限防拉全量。
+            limit = max(limit, int(params.get("history_limit", 520)))
         rows: list[dict] = []
         for _ in range(2):  # 偶发空响应/限流时重试一次
             try:
@@ -106,7 +110,7 @@ class CftcCotCollector(BaseCollector):
                 break
         if not rows:
             return []
-        return self._build_records(rows, market, cfg)
+        return self._build_records(rows, market, cfg, latest_only=not history)
 
     @staticmethod
     def _fetch_rows(limit: int, commodity: str) -> list[dict]:
@@ -123,7 +127,9 @@ class CftcCotCollector(BaseCollector):
             return json.load(resp)
 
     @staticmethod
-    def _build_records(rows: list[dict], market: str, cfg: dict) -> list[DataRecord]:
+    def _build_records(
+        rows: list[dict], market: str, cfg: dict, *, latest_only: bool = True
+    ) -> list[DataRecord]:
         # 主合约：按交易所 + 合约名精确匹配（排除 Nano/Micro/其他交易所同类品种）
         exchange = str(cfg["exchange"]).upper()
         contract = str(cfg["contract"]).strip().upper()
@@ -139,10 +145,15 @@ class CftcCotCollector(BaseCollector):
         ]
         if not dates:
             return []
-        latest_date = max(dates)
-        main_rows = [
-            r for r in main_rows if (r.get("report_date_as_yyyy_mm_dd") or "")[:10] == latest_date
-        ]
+        # 默认只上报最新报告期，避免历史记录触发新鲜度门禁整批拦截；
+        # 显式 history=True（估值回填）时保留全部报告期，业务日期在 metrics.date。
+        if latest_only:
+            latest_date = max(dates)
+            main_rows = [
+                r
+                for r in main_rows
+                if (r.get("report_date_as_yyyy_mm_dd") or "")[:10] == latest_date
+            ]
         recs: list[DataRecord] = []
         for r in main_rows:
             date_str = (r.get("report_date_as_yyyy_mm_dd") or "")[:10]
