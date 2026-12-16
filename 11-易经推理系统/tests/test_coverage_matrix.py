@@ -135,6 +135,8 @@ def test_cot_lme_protocol_tvl_and_etf_flow_keys(tmp_path):
     rows = []
     for sub, metric in [
         ("GOLD_FUTURES_COMEX", "noncomm_net"),
+        ("PLATINUM_FUTURES_NYMEX", "noncomm_net"),
+        ("PALLADIUM_FUTURES_NYMEX", "noncomm_net"),
         ("LME_COPPER_STOCK", "stock"),
         ("protocol_tvl_uniswap", "tvl_usd"),
         ("etf_flow_SPY", "net_flow_usd"),
@@ -149,6 +151,8 @@ def test_cot_lme_protocol_tvl_and_etf_flow_keys(tmp_path):
     conn.commit()
 
     assert cm._capabilities(conn, "XAU", "precious_metal")["cot"] is True
+    assert cm._capabilities(conn, "XPT", "precious_metal")["cot"] is True
+    assert cm._capabilities(conn, "XPD", "precious_metal")["cot"] is True
     assert cm._capabilities(conn, "CU", "industrial_metal")["inventory"] is False
     for i in range(52):
         ts = 1_760_000_000 + i * 7 * 86400

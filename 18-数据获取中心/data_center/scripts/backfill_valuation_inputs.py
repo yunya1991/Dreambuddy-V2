@@ -67,7 +67,7 @@ MCAP_HIST_COINS: Dict[str, str] = {
     "AAVE": "aave",
 }
 
-COT_MARKETS = ("gold", "silver", "copper", "wti", "natgas")
+COT_MARKETS = ("gold", "silver", "platinum", "palladium", "copper", "wti", "natgas")
 LME_METALS = ("cu", "ni", "zn")
 # 贵金属实际利率锚 + 利率/信用方法所需的 FRED 序列（日频，全历史幂等展开）。
 FRED_RATE_SERIES = ("DFII10", "T10Y2Y", "BAMLH0A0HYM2", "T10YIE", "DTWEXBGS")

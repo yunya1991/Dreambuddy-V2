@@ -965,8 +965,8 @@ class CollectionScheduler:
             )
         )
         # ── finance/cftc_cot 大宗商品（24h，CFTC Socrata 公共 API）──
-        #    覆盖 40 资产池：XAU/XAG/XCU/CL/NG 的机构持仓定位
-        for market in ("gold", "silver", "copper", "wti", "natgas"):
+        #    覆盖 40 资产池：XAU/XAG/XPT/XPD/XCU/CL/NG 的机构持仓定位
+        for market in ("gold", "silver", "platinum", "palladium", "copper", "wti", "natgas"):
             tasks.append(
                 CollectionTask(
                     name=f"cftc_cot_{market}",
