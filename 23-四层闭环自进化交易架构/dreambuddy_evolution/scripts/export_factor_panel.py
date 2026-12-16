@@ -58,6 +58,10 @@ DEFAULT_SOURCE_WHITELIST: tuple[str, ...] = (
     "fred",
     "forexfactory",
     "cme",
+    # 非加密资产类别 own 源（SPEC-20261216 P0-A 回填；COT 商品/LME/WGC/EIA 库存）
+    "westmetall_lme",
+    "gold_supply_demand",
+    "eia",
     # 市场广度 / 流动性
     "defillama",
     "defillama_stablecoins",

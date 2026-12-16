@@ -63,6 +63,14 @@ def test_cftc_natgas_uses_nyme_contract():
     assert recs[0].sub_category == "NAT_GAS_FUTURES_NYMEX"
 
 
+def test_cftc_history_flag_keeps_all_report_periods():
+    rows = [_cot_row("GOLD - COMMODITY EXCHANGE INC.", "GOLD", "2026-12-02")]
+    rows.append(_cot_row("GOLD - COMMODITY EXCHANGE INC.", "GOLD", "2026-12-09"))
+    records = CftcCotCollector._build_records(rows, "gold", _MARKETS["gold"], latest_only=False)
+    assert len(records) == 2
+    assert {r.metrics["date"] for r in records} == {"2026-12-02", "2026-12-09"}
+
+
 def test_cftc_unknown_market_returns_empty_without_network():
     assert CftcCotCollector().fetch({"market": "not_a_market"}) == []
 
@@ -177,8 +185,11 @@ def test_scheduler_includes_new_cross_asset_tasks():
     assert eth.source == "etf_flow"
     assert eth.params["asset"] == "ETH"
 
+    # 2026-12-17：FRED 同 id 序列已下线（fredgraph.csv 404），改采 EIA 官方周表
     for series in ("wcestus1", "wgtstus1"):
-        assert tasks[f"fred_{series}"].params["series"] == series.upper()
+        task = tasks[f"eia_{series}"]
+        assert task.source == "eia"
+        assert task.params["series"] == series.upper()
 
     assert tasks["gold_supply_demand"].category == "finance"
     assert tasks["westmetall_lme"].source == "westmetall_lme"
@@ -219,6 +230,12 @@ def test_westmetall_parse_latest_row_and_spread():
     assert rec.sub_category == "LME_COPPER_STOCK"
     assert rec.metrics["spread_3m_cash"] == 68.5  # contango
     assert rec.metrics["date"] == "2026-12-04"
+
+
+def test_westmetall_history_parser_keeps_multiple_rows():
+    rows = WestmetallLmeCollector._parse_history(_LME_HTML)
+    assert [row["date"] for row in rows] == ["2026-12-04", "2026-12-03"]
+    assert rows[1]["stock"] == 347_525.0
 
 
 def test_westmetall_registered():

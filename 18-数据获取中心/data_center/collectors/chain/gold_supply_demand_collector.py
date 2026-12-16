@@ -45,9 +45,15 @@ class GoldSupplyDemandCollector(BaseCollector):
         return True
 
     def fetch(self, params: dict) -> list[DataRecord]:
-        """自动探测最新季度并抓取供需数据。"""
-        # 探测最新季度
-        quarter, year = self._detect_latest_quarter()
+        """默认探测最新季度；回填时可显式指定 quarter/year。"""
+        quarter = params.get("quarter")
+        year = params.get("year")
+        if quarter is not None and year is not None:
+            quarter, year = int(quarter), int(year)
+            if quarter not in (1, 2, 3, 4) or year < 2000:
+                return []
+        else:
+            quarter, year = self._detect_latest_quarter()
         if quarter is None:
             return []
 
