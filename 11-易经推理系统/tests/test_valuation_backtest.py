@@ -2,7 +2,6 @@
 """VS2-P1-06：预注册、多重比较与样本门禁测试。"""
 
 import pytest
-
 from force_vector.valuation.backtest import (
     HYPOTHESES,
     evaluate_h2,

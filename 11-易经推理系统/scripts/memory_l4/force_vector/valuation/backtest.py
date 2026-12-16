@@ -27,9 +27,7 @@ HYPOTHESES: Dict[str, Dict[str, Any]] = {
         "min_n": 30,
         "sample_window": ["2024-01-01", "2026-09-30"],
         "test": "walk_forward_paired_bootstrap",
-        "required_fields": [
-            "legacy_early_exit", "v2_early_exit", "legacy_calmar", "v2_calmar"
-        ],
+        "required_fields": ["legacy_early_exit", "v2_early_exit", "legacy_calmar", "v2_calmar"],
     },
     "H2": {
         "metric": "forward_30d_mean_return_after_waterline>=80",
@@ -123,27 +121,29 @@ def evaluate_h2(returns_pct: Sequence[Any]) -> Dict[str, Any]:
     avg = mean(values)
     sd = stdev(values)
     se = sd / math.sqrt(n) if sd > 0 else 0.0
-    t_value = avg / se if se > 0 else (
-        -math.inf if avg < 0 else math.inf if avg > 0 else 0.0
-    )
+    t_value = avg / se if se > 0 else (-math.inf if avg < 0 else math.inf if avg > 0 else 0.0)
     if scipy_stats is not None:
-        p_two = float(scipy_stats.t.sf(abs(t_value), df=n - 1) * 2.0) if math.isfinite(t_value) else 0.0
+        p_two = (
+            float(scipy_stats.t.sf(abs(t_value), df=n - 1) * 2.0) if math.isfinite(t_value) else 0.0
+        )
         p_one = p_two / 2.0 if avg < 0 else 1.0 - p_two / 2.0
     else:  # pragma: no cover
         p_one = None
     cohens_d = avg / sd if sd > 0 else None
     raw_passed = bool(avg < 0 and p_one is not None and p_one < 0.1)
-    result.update({
-        "status": "evaluated",
-        "p_value": p_one,
-        "p_value_one_sided": p_one,
-        "t_value": t_value if math.isfinite(t_value) else str(t_value),
-        "cohens_d": cohens_d,
-        "effect_size": cohens_d,
-        "std_return": sd,
-        "raw_threshold_met": raw_passed,
-        "passed": raw_passed,
-    })
+    result.update(
+        {
+            "status": "evaluated",
+            "p_value": p_one,
+            "p_value_one_sided": p_one,
+            "t_value": t_value if math.isfinite(t_value) else str(t_value),
+            "cohens_d": cohens_d,
+            "effect_size": cohens_d,
+            "std_return": sd,
+            "raw_threshold_met": raw_passed,
+            "passed": raw_passed,
+        }
+    )
     return result
 
 
@@ -160,21 +160,16 @@ def evaluate_h3(
     else:
         flags = list(catalyst_flags)
     paired = [
-        value for index, value in enumerate(returns)
-        if index < len(flags) and flags[index] is True
+        value for index, value in enumerate(returns) if index < len(flags) and flags[index] is True
     ]
     result["n"] = len(paired)
     result["mean_excess_return"] = mean(paired) if paired else None
-    result["win_rate"] = (
-        sum(value > 0 for value in paired) / len(paired) if paired else None
-    )
+    result["win_rate"] = sum(value > 0 for value in paired) / len(paired) if paired else None
     if len(paired) < HYPOTHESES["H3"]["min_n"]:
         result["degraded"].extend(("insufficient_n", "catalyst_event_required"))
         return result
     result["status"] = "evaluated"
-    raw_passed = bool(
-        result["mean_excess_return"] > 0 and result["win_rate"] >= 0.55
-    )
+    raw_passed = bool(result["mean_excess_return"] > 0 and result["win_rate"] >= 0.55)
     result["raw_threshold_met"] = raw_passed
     result["passed"] = raw_passed
     return result
@@ -213,10 +208,7 @@ def evaluate_h7(
     avg_diff = mean(differences)
     sd_diff = stdev(differences) if n > 1 else 0.0
     se = sd_diff / math.sqrt(n) if sd_diff > 0 else 0.0
-    ci = (
-        [avg_diff - Z95 * se, avg_diff + Z95 * se]
-        if se > 0 else [avg_diff, avg_diff]
-    )
+    ci = [avg_diff - Z95 * se, avg_diff + Z95 * se] if se > 0 else [avg_diff, avg_diff]
     excess_improvement = avg_diff
     excess_ok = excess_improvement >= HYPOTHESES["H7"]["excess_improvement_pp"]
     dd_ok = (
@@ -224,16 +216,18 @@ def evaluate_h7(
         and dd_improvement >= HYPOTHESES["H7"]["drawdown_improvement_pct"]
     )
     raw_passed = bool(excess_ok or dd_ok)
-    result.update({
-        "status": "evaluated",
-        "excess_improvement_pp": excess_improvement,
-        "ci95_mean_difference_pp": ci,
-        "effect_size": avg_diff / sd_diff if sd_diff > 0 else None,
-        "raw_threshold_met": raw_passed,
-        "passed": raw_passed,
-        "excess_threshold_met": excess_ok,
-        "drawdown_threshold_met": dd_ok,
-    })
+    result.update(
+        {
+            "status": "evaluated",
+            "excess_improvement_pp": excess_improvement,
+            "ci95_mean_difference_pp": ci,
+            "effect_size": avg_diff / sd_diff if sd_diff > 0 else None,
+            "raw_threshold_met": raw_passed,
+            "passed": raw_passed,
+            "excess_threshold_met": excess_ok,
+            "drawdown_threshold_met": dd_ok,
+        }
+    )
     return result
 
 
@@ -257,14 +251,16 @@ def evaluate_h1(
     improvement = (old_exit - new_exit) * 100.0 if old_exit is not None else None
     calmar_not_worse = new_calmar >= old_calmar
     raw_passed = bool(improvement >= 10.0 and calmar_not_worse)
-    result.update({
-        "status": "evaluated",
-        "early_exit_improvement_pp": improvement,
-        "calmar_not_worse": calmar_not_worse,
-        "p_value": _finite(paired_bootstrap_p),
-        "raw_threshold_met": raw_passed,
-        "passed": raw_passed,
-    })
+    result.update(
+        {
+            "status": "evaluated",
+            "early_exit_improvement_pp": improvement,
+            "calmar_not_worse": calmar_not_worse,
+            "p_value": _finite(paired_bootstrap_p),
+            "raw_threshold_met": raw_passed,
+            "passed": raw_passed,
+        }
+    )
     return result
 
 

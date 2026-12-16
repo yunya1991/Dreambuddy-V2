@@ -17,10 +17,10 @@ DEFAULT_ARTIFACT_TTL_HOURS = 48
 # 小时。未配置的类别返回 None，调用方不得猜测其新鲜度。
 _EXACT_TTL_HOURS: Dict[str, float] = {
     # 日频市场/链上数据允许一个采集周期与重试窗口。
-    "INDPRO": 45 * 24,       # 月频，附发布延迟
+    "INDPRO": 45 * 24,  # 月频，附发布延迟
     "CPIAUCSL": 45 * 24,
     "FEDFUNDS": 45 * 24,
-    "ICSA": 7 * 24,         # 周频初请
+    "ICSA": 7 * 24,  # 周频初请
     "T10YIE": 72,
     "DFII10": 72,
     "DFII5": 72,
@@ -164,9 +164,8 @@ def evaluate_input_freshness(
         "age_hours": None if age_hours is None else round(age_hours, 2),
         "fresh": fresh,
         "stale": timestamp is not None and not fresh and "stale_input" in degraded,
-        "usable": fresh and not any(
-            item in degraded for item in ("ttl_unconfigured", "input_age_unknown")
-        ),
+        "usable": fresh
+        and not any(item in degraded for item in ("ttl_unconfigured", "input_age_unknown")),
         "degraded": list(dict.fromkeys(degraded)),
         "checked_at": current.isoformat(),
     }
@@ -176,9 +175,7 @@ def _input_name(item: Dict[str, Any]) -> str:
     return str(item.get("name") or item.get("input") or item.get("sub_category") or "unknown")
 
 
-def filter_usable_inputs(
-    inputs: Iterable[Dict[str, Any]], *, now: Any = None
-) -> Dict[str, Any]:
+def filter_usable_inputs(inputs: Iterable[Dict[str, Any]], *, now: Any = None) -> Dict[str, Any]:
     current = _now(now)
     usable: List[Dict[str, Any]] = []
     stale: List[Dict[str, Any]] = []

@@ -18,7 +18,17 @@ from typing import Any, Dict, List, Optional
 from .peer_groups import Registry, load_validated
 
 DEFAULT_DAL = os.path.normpath(
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..", "..", "19-数据访问层", "data", "dreambuddy_core.db")
+    os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "..",
+        "..",
+        "..",
+        "..",
+        "..",
+        "19-数据访问层",
+        "data",
+        "dreambuddy_core.db",
+    )
 )
 
 _COINGECKO = {
@@ -147,25 +157,14 @@ def _capabilities(conn, symbol: str, asset_class: str) -> Dict[str, Any]:
         slug = _FEE_SLUG.get(symbol) or (coin_id or "").lower()
         caps["market_cap"] = bool(coin_id) and _has(conn, "chart_" + coin_id, "market_cap", 30)
         caps["fees"] = _has(conn, "fees_" + slug, "fees_usd", 60)
-        caps["holder_revenue"] = _has(
-            conn, "fees_" + slug, "holder_revenue_usd", 60
+        caps["holder_revenue"] = _has(conn, "fees_" + slug, "holder_revenue_usd", 60)
+        caps["tvl"] = _has(conn, "protocol_tvl_" + slug, "tvl_usd", 60) or _has(
+            conn, "historical_tvl_" + slug, "tvl_usd", 60
         )
-        caps["tvl"] = (
-            _has(conn, "protocol_tvl_" + slug, "tvl_usd", 60)
-            or _has(conn, "historical_tvl_" + slug, "tvl_usd", 60)
-        )
-        caps["nvt"] = bool(coin_id) and _has(
-            conn, "l1_" + coin_id, "nvt_ratio", 90
-        )
-        caps["nvt_vertical"] = bool(coin_id) and _has_weeks(
-            conn, "l1_" + coin_id, "nvt_ratio", 180
-        )
-        caps["pf_vertical"] = _has_weeks(
-            conn, "fees_" + slug, "holder_revenue_usd", 180
-        )
-        caps["tvl_vertical"] = _has_weeks(
-            conn, "protocol_tvl_" + slug, "tvl_usd", 180
-        )
+        caps["nvt"] = bool(coin_id) and _has(conn, "l1_" + coin_id, "nvt_ratio", 90)
+        caps["nvt_vertical"] = bool(coin_id) and _has_weeks(conn, "l1_" + coin_id, "nvt_ratio", 180)
+        caps["pf_vertical"] = _has_weeks(conn, "fees_" + slug, "holder_revenue_usd", 180)
+        caps["tvl_vertical"] = _has_weeks(conn, "protocol_tvl_" + slug, "tvl_usd", 180)
     elif asset_class == "us_stock":
         info = "stock_info_" + symbol
         caps["pe"] = _has(conn, info, "trailingPE") or _has(conn, info, "forwardPE")
@@ -174,30 +173,26 @@ def _capabilities(conn, symbol: str, asset_class: str) -> Dict[str, Any]:
             _has(conn, info, "operatingMargins")
             or _has(conn, "stock_financials_" + symbol, "net_income")
         )
-        caps["financials"] = _has(
-            conn, "stock_financials_" + symbol, "ebitda", 1
-        ) and _has(conn, info, "enterpriseValue", 1) and _has(
-            conn, "stock_financials_" + symbol, "ebitda", 8
+        caps["financials"] = (
+            _has(conn, "stock_financials_" + symbol, "ebitda", 1)
+            and _has(conn, info, "enterpriseValue", 1)
+            and _has(conn, "stock_financials_" + symbol, "ebitda", 8)
         )
-        caps["pe_vertical"] = _has_weeks(
-            conn, info, "trailingPE", 180
-        ) or _has_weeks(conn, info, "forwardPE", 180)
+        caps["pe_vertical"] = _has_weeks(conn, info, "trailingPE", 180) or _has_weeks(
+            conn, info, "forwardPE", 180
+        )
         caps["price"] = _has(conn, symbol, minimum=30)
     elif asset_class == "us_etf":
         caps["price"] = _has(conn, symbol, minimum=30)
         flow_key = _ETF_FLOW_SUBCATEGORY.get(symbol, f"etf_flow_{symbol}")
-        caps["flow"] = _has(conn, flow_key, "net_flow_usd") or _has(
-            conn, flow_key, "flow_usd"
-        )
+        caps["flow"] = _has(conn, flow_key, "net_flow_usd") or _has(conn, flow_key, "flow_usd")
     elif asset_class in ("us_index", "apac_index", "cn_equity"):
         key = _PRICE_SUBCATEGORY.get(symbol, symbol)
         caps["price"] = _has(conn, key, minimum=30)
     elif asset_class in ("energy", "industrial_metal"):
         key = "CL=F" if symbol in ("CL", "BZ") else symbol
         caps["price"] = _has(conn, key, minimum=30)
-        cot_key = _COT_SUBCATEGORY.get(
-            symbol, f"{symbol}_FUTURES_COMEX"
-        )
+        cot_key = _COT_SUBCATEGORY.get(symbol, f"{symbol}_FUTURES_COMEX")
         caps["cot"] = _has_weeks(conn, cot_key, "noncomm_net", 52)
         lme_key = _LME_SUBCATEGORY.get(symbol, f"LME_{symbol}_STOCK")
         caps["inventory"] = _has_weeks(conn, lme_key, "stock", 52)
@@ -208,9 +203,7 @@ def _capabilities(conn, symbol: str, asset_class: str) -> Dict[str, Any]:
         caps["ratio"] = caps["price"] and _has(conn, "XAG", minimum=30) and symbol in ("XAU", "XAG")
     elif asset_class == "rates_credit":
         caps["real_rate"] = _has(conn, _FRED_SERIES["real_rate"])
-        caps["real_rate_vertical"] = _has_weeks(
-            conn, _FRED_SERIES["real_rate"], "value", 180
-        )
+        caps["real_rate_vertical"] = _has_weeks(conn, _FRED_SERIES["real_rate"], "value", 180)
         caps["term_spread"] = _has(conn, _FRED_SERIES["term_spread"])
         caps["credit_spread"] = _has(conn, _FRED_SERIES["credit_spread"])
         caps["price"] = _has(conn, symbol, minimum=30)
@@ -223,17 +216,13 @@ def _methods(caps: Dict[str, bool], asset_class: str) -> Dict[str, bool]:
     if asset_class == "crypto":
         return {
             "token_holder_p_f": (
-                caps.get("market_cap")
-                and caps.get("fees")
-                and caps.get("holder_revenue")
+                caps.get("market_cap") and caps.get("fees") and caps.get("holder_revenue")
             ),
             "mc_tvl": caps.get("market_cap") and caps.get("tvl"),
             "nvt": caps.get("nvt"),
             # vertical 指估值倍数自身的 180 周历史，不是价格/K 线历史。
             "vertical": (
-                caps.get("nvt_vertical")
-                or caps.get("pf_vertical")
-                or caps.get("tvl_vertical")
+                caps.get("nvt_vertical") or caps.get("pf_vertical") or caps.get("tvl_vertical")
             ),
         }
     if asset_class == "us_stock":

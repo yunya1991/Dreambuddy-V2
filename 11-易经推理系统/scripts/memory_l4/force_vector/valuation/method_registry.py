@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List, Mapping, MutableMapping, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 from .types import MethodResult
 
@@ -72,28 +72,49 @@ METHOD_WEIGHTS: Dict[str, Dict[str, float]] = {
         "vertical_mc": 0.20,
     },
     "us.semis": {
-        "pe": 0.20, "ev_ebitda": 0.20, "residual": 0.20,
-        "revenue_growth": 0.15, "fcf_yield": 0.10, "quality": 0.15,
+        "pe": 0.20,
+        "ev_ebitda": 0.20,
+        "residual": 0.20,
+        "revenue_growth": 0.15,
+        "fcf_yield": 0.10,
+        "quality": 0.15,
     },
     "us.software_platform": {
-        "pe": 0.20, "ev_ebitda": 0.20, "residual": 0.20,
-        "revenue_growth": 0.15, "fcf_yield": 0.10, "quality": 0.15,
+        "pe": 0.20,
+        "ev_ebitda": 0.20,
+        "residual": 0.20,
+        "revenue_growth": 0.15,
+        "fcf_yield": 0.10,
+        "quality": 0.15,
     },
     "us.financials": {
-        "pe": 0.20, "justified_p_b": 0.20, "residual": 0.20,
-        "revenue_growth": 0.15, "fcf_yield": 0.10, "quality": 0.15,
+        "pe": 0.20,
+        "justified_p_b": 0.20,
+        "residual": 0.20,
+        "revenue_growth": 0.15,
+        "fcf_yield": 0.10,
+        "quality": 0.15,
     },
     "us.crypto_equity": {
-        "pe": 0.25, "ev_ebitda": 0.25, "revenue_growth": 0.20,
-        "fcf_yield": 0.15, "quality": 0.15,
+        "pe": 0.25,
+        "ev_ebitda": 0.25,
+        "revenue_growth": 0.20,
+        "fcf_yield": 0.15,
+        "quality": 0.15,
     },
     "us.energy_equity": {
-        "pe": 0.25, "ev_ebitda": 0.25, "revenue_growth": 0.20,
-        "fcf_yield": 0.15, "quality": 0.15,
+        "pe": 0.25,
+        "ev_ebitda": 0.25,
+        "revenue_growth": 0.20,
+        "fcf_yield": 0.15,
+        "quality": 0.15,
     },
     "us.industrial": {
-        "pe": 0.25, "ev_ebitda": 0.25, "revenue_growth": 0.20,
-        "fcf_yield": 0.15, "quality": 0.15,
+        "pe": 0.25,
+        "ev_ebitda": 0.25,
+        "revenue_growth": 0.20,
+        "fcf_yield": 0.15,
+        "quality": 0.15,
     },
     "etf.broad": {"index_earnings_yield": 0.50, "erp": 0.30, "flow": 0.20},
     "etf.sector": {"flow": 0.50, "momentum": 0.50},
@@ -106,12 +127,16 @@ METHOD_WEIGHTS: Dict[str, Dict[str, float]] = {
     "etf.sector_defense": {"flow": 0.50, "momentum": 0.50},
     "etf.crypto": {"flow": 0.50, "momentum": 0.50},
     "precious_metal.anchor": {
-        "real_rate_anchor": 0.45, "gold_silver_ratio": 0.20,
-        "mining_cost": 0.20, "cot_z": 0.15,
+        "real_rate_anchor": 0.45,
+        "gold_silver_ratio": 0.20,
+        "mining_cost": 0.20,
+        "cot_z": 0.15,
     },
     "energy.futures": {"carry_inventory": 0.40, "cost_curve": 0.30, "cot_z": 0.30},
     "industrial_metal.futures": {
-        "carry_inventory": 0.40, "cost_curve": 0.30, "cot_z": 0.30,
+        "carry_inventory": 0.40,
+        "cost_curve": 0.30,
+        "cot_z": 0.30,
     },
     "rates_credit.core": {"real_rate": 0.40, "term_spread": 0.30, "credit_spread": 0.30},
     "fx.macro": {"ppp_reer": 0.60, "carry": 0.40},
@@ -142,7 +167,9 @@ def _available(result: MethodResult, allow_imputed: bool) -> bool:
     return bool(result.available or result.is_imputed)
 
 
-def _fallback_target(method: str, configured: Mapping[str, float], active: set[str]) -> Optional[str]:
+def _fallback_target(
+    method: str, configured: Mapping[str, float], active: set[str]
+) -> Optional[str]:
     targets = _RESIDUAL_TARGETS.get(method, ())
     for target in targets:
         if target in configured and (target in active or configured.get(target, 0) > 0):
@@ -173,10 +200,11 @@ def resolve_weights(
             by_name[result.method] = result
 
     active = {
-        name for name, result in by_name.items()
+        name
+        for name, result in by_name.items()
         if configured.get(name, 0) > 0 and _available(result, allow_imputed)
     }
-    weights: Dict[str, float] = {name: 0.0 for name in configured}
+    weights: Dict[str, float] = dict.fromkeys(configured, 0.0)
     degraded: List[str] = []
 
     for name, base_weight in configured.items():
@@ -205,20 +233,21 @@ def resolve_weights(
         weights = {name: value / total for name, value in weights.items()}
 
     imputed_total = sum(
-        weight for name, weight in weights.items()
-        if name in active and by_name[name].is_imputed
+        weight for name, weight in weights.items() if name in active and by_name[name].is_imputed
     )
     # 准入必须基于封顶前的真实证据占比；否则把补维压到 30% 会掩盖
     # “原始组合本来就是补维为主”的事实。
     pre_cap_real_weight = sum(
-        weight for name, weight in weights.items()
+        weight
+        for name, weight in weights.items()
         if name in active and not by_name[name].is_imputed
     )
     if imputed_total > max_imputed_weight_ratio:
         # 补维封顶：保留其相对比例至 30%，其余权重转给真实方法；若没有真实
         # 方法，则全部置零并由 composite_allowed=false 拒绝合成。
         real_total = sum(
-            weight for name, weight in weights.items()
+            weight
+            for name, weight in weights.items()
             if name in active and not by_name[name].is_imputed
         )
         if real_total > 0:
@@ -227,14 +256,12 @@ def resolve_weights(
             for name in list(weights):
                 if by_name.get(name) and by_name[name].is_imputed:
                     weights[name] *= scale
-            real_names = [
-                name for name in active if not by_name[name].is_imputed
-            ]
+            real_names = [name for name in active if not by_name[name].is_imputed]
             for name in real_names:
                 weights[name] += freed * weights[name] / real_total
             degraded.append("imputed_weight_capped")
         else:
-            weights = {name: 0.0 for name in weights}
+            weights = dict.fromkeys(weights, 0.0)
             imputed_total = 0.0
 
     total = sum(weights.values())
@@ -242,18 +269,15 @@ def resolve_weights(
         weights = {name: value / total for name, value in weights.items()}
 
     real_weight = sum(
-        weight for name, weight in weights.items()
+        weight
+        for name, weight in weights.items()
         if name in active and not by_name[name].is_imputed
     )
     imputed_weight = sum(
-        weight for name, weight in weights.items()
-        if name in active and by_name[name].is_imputed
+        weight for name, weight in weights.items() if name in active and by_name[name].is_imputed
     )
     blockers: List[str] = []
-    if not any(
-        by_name[name].available and not by_name[name].is_imputed
-        for name in active
-    ):
+    if not any(by_name[name].available and not by_name[name].is_imputed for name in active):
         blockers.append("no_real_method")
     if total <= 0 or pre_cap_real_weight < min_real_weight_ratio:
         blockers.append("real_weight_below_50pct")

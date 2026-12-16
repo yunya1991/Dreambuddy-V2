@@ -153,7 +153,7 @@ def fit_method_betas(
         "prior": {"mean": PRIOR_MEAN, "variance": PRIOR_VARIANCE},
         "available": False,
         "significant": False,
-        "beta": {name: 0.0 for name in names},
+        "beta": dict.fromkeys(names, 0.0),
         "predictor_details": {},
         # 测试/调用方习惯使用 predictors 读取逐项统计。
         "predictors_detail": {},
@@ -198,13 +198,12 @@ def fit_method_betas(
         return base
 
     residuals = [
-        y - sum(coef * value for coef, value in zip(beta, x))
-        for x, y in complete
+        y - sum(coef * value for coef, value in zip(beta, x, strict=False)) for x, y in complete
     ]
 
     # Newey-West sandwich: bread * S * bread，Bartlett kernel，固定 lag=3。
     meat = [[0.0] * dimension for _ in range(dimension)]
-    for (x, _), error in zip(complete, residuals):
+    for (x, _), error in zip(complete, residuals, strict=False):
         for i in range(dimension):
             for j in range(dimension):
                 meat[i][j] += error * error * x[i] * x[j]
@@ -214,11 +213,7 @@ def fit_method_betas(
         for index in range(distance, len(complete)):
             x_now = complete[index][0]
             x_prev = complete[index - distance][0]
-            cross = (
-                residuals[index]
-                * residuals[index - distance]
-                * weight
-            )
+            cross = residuals[index] * residuals[index - distance] * weight
             for i in range(dimension):
                 for j in range(dimension):
                     contribution = cross * x_now[i] * x_prev[j]
@@ -245,9 +240,7 @@ def fit_method_betas(
         ci_low = raw_coef - Z95 * se
         ci_high = raw_coef + Z95 * se
         excludes_zero = ci_low > 0 or ci_high < 0
-        rule = apply_significance_rule(
-            t_value, raw_coef, ci_excludes_zero=excludes_zero
-        )
+        rule = apply_significance_rule(t_value, raw_coef, ci_excludes_zero=excludes_zero)
         coefficient = round(float(rule["coefficient"]), 8)
         final_betas[name] = coefficient
         any_significant = any_significant or bool(rule["significant"])
@@ -265,14 +258,16 @@ def fit_method_betas(
             "rule": rule["rule"],
         }
 
-    base.update({
-        "available": True,
-        "significant": any_significant,
-        "beta": final_betas,
-        "predictors": details,
-        "predictor_details": details,
-        "degraded": [] if any_significant else ["no_significant_beta"],
-    })
+    base.update(
+        {
+            "available": True,
+            "significant": any_significant,
+            "beta": final_betas,
+            "predictors": details,
+            "predictor_details": details,
+            "degraded": [] if any_significant else ["no_significant_beta"],
+        }
+    )
     return base
 
 
