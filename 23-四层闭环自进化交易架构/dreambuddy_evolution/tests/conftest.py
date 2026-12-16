@@ -181,9 +181,37 @@ def fake_sentiment_0(monkeypatch):
     return _FakeEngine()
 
 
+@pytest.fixture(autouse=True)
+def _allow_synthetic_reverse_case_writes(monkeypatch):
+    """权重/检索测试使用合成错误案例，不评估 GR-F5 价值。
+
+    门禁本身由 ``tests/test_reverse_case_admission.py`` 专门覆盖；
+    生产 ``ReverseCaseStore`` 默认仍强制准入。
+    """
+    try:
+        from dreambuddy_evolution.engines import reverse_case_store as rcs
+
+        monkeypatch.setattr(
+            rcs,
+            "verify_admission",
+            lambda record, **kwargs: {"verdict": "pass", "allowed": True},
+        )
+    except Exception:
+        pass
+
+
 # --------------------------------------------------------------------------------
 # 4. agi_switch_reset: autouse fixture，防止测试污染全局 AGI 开关
 # --------------------------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def _isolate_exploration_runtime_databases(tmp_path, monkeypatch):
+    """Never let unit/integration tests touch runtime or production ledgers."""
+    monkeypatch.setenv("EVOLUTION_EXPLORATION_DB", str(tmp_path / "exploration_decisions.sqlite3"))
+    monkeypatch.setenv("EVOLUTION_FTC_STATE_DB", str(tmp_path / "ftc_state.sqlite3"))
+    monkeypatch.setenv("EVOLUTION_FTC_FEEDBACK_DB", str(tmp_path / "ftc_feedback.sqlite3"))
+    monkeypatch.setenv("POSITION_LEDGER_PATH", str(tmp_path / "position_ledger.db"))
+
+
 @pytest.fixture(autouse=True)
 def _reset_agi_switches():
     """每个测试前后保存并恢复所有 AGI 开关状态，防止 set_switch 污染后续测试."""

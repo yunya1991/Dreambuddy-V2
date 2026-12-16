@@ -63,16 +63,76 @@ def test_get_kline_converts_ascending_to_okx_descending():
     assert [c["ts"] for c in out["candles"]] == [2, 1]
 
 
+def test_real_data_center_order_reaches_okx_adapter_as_ascending(monkeypatch):
+    from data_center.compat import market_compat
+
+    from dreambuddy_evolution.adapters.okx_market import OKXMarketAdapter
+
+    raw_ccxt_rows = [
+        [1_700_000_000_000, 100.0, 101.0, 99.0, 100.0, 1.0],
+        [1_700_003_600_000, 100.0, 103.0, 100.0, 102.0, 1.0],
+        [1_700_007_200_000, 102.0, 105.0, 101.0, 104.0, 1.0],
+    ]
+
+    class _Exchange:
+        def fetch_ohlcv(self, *args, **kwargs):
+            return raw_ccxt_rows
+
+    monkeypatch.setattr(market_compat.ccxt, "okx", lambda: _Exchange())
+    market = DataCenterMarketClient()
+    response = market.get_kline("BTC-USDT-SWAP", limit=3)
+    assert [c["ts"] for c in response["candles"]] == [
+        1_700_007_200,
+        1_700_003_600,
+        1_700_000_000,
+    ]
+
+    class _NoExtraMarketCalls:
+        def get_kline(self, *args, **kwargs):
+            return response
+
+        def get_ticker(self, *args, **kwargs):
+            return {"ok": False}
+
+    data = OKXMarketAdapter(_NoExtraMarketCalls()).fetch("BTC", "BTC-USDT-SWAP", limit=3)
+    assert data["close"].tolist() == [100.0, 102.0, 104.0]
+    assert data["close"][-1] == 104.0
+
+
 def test_get_kline_empty_is_fail_open():
     client = DataCenterMarketClient(candles_fn=lambda sym, bar, limit: [])
     out = client.get_kline("BTC-USDT-SWAP")
     assert out["ok"] is False
 
 
-def test_get_ticker_uses_latest_price():
-    client = DataCenterMarketClient(ticker_fn=lambda sym: {"last": 123.0})
+def test_get_ticker_uses_latest_price_and_exchange_event_time():
+    client = DataCenterMarketClient(
+        ticker_fn=lambda sym: {"last": 123.0, "timestamp": 1_700_000_123_000}
+    )
     out = client.get_ticker("BTC-USDT-SWAP")
     assert out["ok"] is True and out["last"] == 123.0
+    assert out["market_event_time"] == 1_700_000_123_000
+
+
+def test_okx_market_exposes_ticker_event_time_without_changing_spread():
+    from dreambuddy_evolution.adapters.okx_market import OKXMarketAdapter
+
+    class _Client:
+        def get_kline(self, inst_id, bar="1H", limit=200):
+            return {"ok": False}
+
+        def get_ticker(self, inst_id):
+            return {
+                "ok": True,
+                "last": 123.0,
+                "bid": 122.9,
+                "ask": 123.1,
+                "ts": 1_700_000_123_000,
+            }
+
+    data = OKXMarketAdapter(_Client()).fetch("BTC", "BTC-USDT-SWAP")
+    assert data["market_event_time"] == 1_700_000_123_000
+    assert data["bid_ask_spread_bps"] > 0
 
 
 def test_get_positions_returns_long_short_ratio_from_22_ledger():
@@ -378,3 +438,121 @@ def test_positions_snapshot_filters_non_23_domain():
     assert "us_stock" not in snap["by_class"]
     assert snap["gross"] == 300.0
     assert snap["by_direction"]["long"] == 300.0
+
+
+class _ExplorationStore:
+    def __init__(self):
+        self.bindings = []
+        self.notionals = []
+
+    def bind_execution(self, upstream, execution):
+        if (upstream, execution) not in self.bindings:
+            self.bindings.append((upstream, execution))
+        return True
+
+    def record_execution_notional(self, upstream, notional):
+        self.notionals.append((upstream, notional))
+
+    def execution_ids(self, upstream):
+        return [execution for up, execution in self.bindings if up == upstream]
+
+
+def test_on_opened_binds_execution_and_records_ledger_notional():
+    store = _ExplorationStore()
+    on_opened = er._bind_exploration_execution(store, notional_fn=lambda execution: 20.0)
+    ctx = {
+        "signal": {
+            "decision_id": "upstream-1",
+            "payload": {"upstream_decision_id": "upstream-1"},
+        }
+    }
+
+    on_opened(ctx, {"decision_id": "execution-1", "executed": True})
+
+    assert store.bindings == [("upstream-1", "execution-1")]
+    assert store.notionals == [("upstream-1", 20.0)]
+
+
+def test_on_opened_without_reliable_notional_does_not_use_target_as_actual():
+    store = _ExplorationStore()
+    on_opened = er._bind_exploration_execution(store, notional_fn=lambda execution: None)
+    ctx = {
+        "signal": {"payload": {"upstream_decision_id": "upstream-1"}},
+        "notional_usdt": 200.0,
+    }
+
+    on_opened(ctx, {"decision_id": "execution-1", "executed": True})
+
+    assert store.bindings == [("upstream-1", "execution-1")]
+    assert store.notionals == []
+
+
+def test_on_opened_sums_notional_across_all_execution_ids_of_upstream():
+    store = _ExplorationStore()
+    notionals = {"exec-1": 20.0, "exec-2": 30.0}
+    on_opened = er._bind_exploration_execution(
+        store, notional_fn=lambda execution: notionals[execution]
+    )
+    ctx = {"signal": {"payload": {"upstream_decision_id": "upstream-1"}}}
+
+    on_opened(ctx, {"decision_id": "exec-1"})
+    on_opened(ctx, {"decision_id": "exec-2"})
+    on_opened(ctx, {"decision_id": "exec-1"})
+
+    assert store.notionals[-1] == ("upstream-1", 50.0)
+
+
+def test_execution_notional_sums_actual_open_lots_with_contract_value():
+    rows = [
+        {"decision_id": "execution-1", "qty": 2.0, "px": 100.0},
+        {"decision_id": "other-execution", "qty": 99.0, "px": 100.0},
+    ]
+
+    class _Ledger:
+        def list_lots(self, only_open=False):
+            assert only_open is False
+            return rows
+
+    class _Gateway:
+        _ledger = _Ledger()
+
+    notional_fn = er._execution_notional_fn(_Gateway(), ct_val_fn=lambda _symbol: 0.1)
+
+    assert notional_fn("execution-1") == 20.0
+    assert notional_fn("missing") is None
+
+
+def test_entry_and_exit_share_default_exploration_state_paths(monkeypatch):
+    from dreambuddy_evolution.scripts import exit_runner as xr
+
+    monkeypatch.delenv("EVOLUTION_EXPLORATION_DB", raising=False)
+    monkeypatch.delenv("EVOLUTION_FTC_STATE_DB", raising=False)
+
+    entry_db = er._default_exploration_db()
+    assert entry_db == xr._HERE / "runtime" / "exploration_decisions.sqlite3"
+    assert er._default_ftc_state_db() == entry_db.with_name("ftc_state.sqlite3")
+
+
+def test_execution_notional_initializes_lazy_gateway_ledger():
+    rows = [{"decision_id": "execution-lazy", "qty": 1.0, "px": 100.0}]
+
+    class _Ledger:
+        def list_lots(self, only_open=False):
+            return rows
+
+    class _Gateway:
+        _ledger = None
+
+        def __init__(self):
+            self.loaded = 0
+
+        def _get_ledger(self):
+            self.loaded += 1
+            self._ledger = _Ledger()
+            return self._ledger
+
+    gateway = _Gateway()
+    notional_fn = er._execution_notional_fn(gateway, ct_val_fn=lambda _symbol: 1.0)
+
+    assert notional_fn("execution-lazy") == 100.0
+    assert gateway.loaded == 1

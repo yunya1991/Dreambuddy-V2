@@ -56,6 +56,78 @@ class MockTrader:
         self._last_bdsm_snapshot = {"valuation_percentile": 0.65}
 
 
+class TestFTCSelectionWiring:
+    def test_empty_explore_is_audited_and_falls_back_without_changing_direction(self):
+        from dreambuddy_evolution.adapters.data_pipeline import select_ftc_for_bar
+
+        class _Selection(list):
+            selection_mode = "mixed_fallback"
+            reason = "explore_candidate_empty"
+            epsilon = 0.3
+            candidates = ["ftc-mixed"]
+            candidate_reasons = {"ftc-explore": "explore_candidate_empty"}
+            rule_version = "ftc-selection-v1"
+
+            def to_dict(self):
+                return {"reason": self.reason}
+
+        class _Orch:
+            def select_ftc(self, **kwargs):
+                assert kwargs["top_n"] == 1
+                assert kwargs["context"] == {
+                    "market": "BTC",
+                    "execution_mode": "shadow",
+                }
+                assert kwargs["seed"] == 12345
+                return _Selection([])
+
+        class _FTC:
+            ftc_id = "ftc-mixed"
+            track = "mixed"
+            ess = 0.71
+
+        selection = _Selection([_FTC()])
+        # select_ftc is called once; return the populated fallback selection.
+        _Orch.select_ftc = lambda self, **kwargs: selection
+
+        data = select_ftc_for_bar(_Orch(), symbol="BTC", upstream_decision_id="up-1", seed=12345)
+
+        assert data["top_ftc"] == "ftc-mixed"
+        assert data["top_ftc_track"] == "mixed"
+        assert data["top_ftc_direction"] == ""
+        assert data["top_ftc_selection_reason"] == "explore_candidate_empty"
+        assert data["ftc_explore_candidate_empty"] is True
+        assert data["top_ftc_epsilon"] == 0.3
+
+    def test_selection_failure_is_explicit_and_does_not_raise(self):
+        from dreambuddy_evolution.adapters.data_pipeline import select_ftc_for_bar
+
+        class _Orch:
+            def select_ftc(self, **kwargs):
+                raise RuntimeError("state unavailable")
+
+        data = select_ftc_for_bar(_Orch(), symbol="BTC")
+
+        assert data["top_ftc"] == ""
+        assert data["top_ftc_selection_mode"] == "unavailable"
+        assert "state unavailable" in data["top_ftc_selection_error"]
+
+
+def test_ftc_kill_switch_skips_new_selection(monkeypatch):
+    from dreambuddy_evolution.adapters.data_pipeline import select_ftc_for_bar
+
+    class _MustNotCall:
+        def select_ftc(self, *args, **kwargs):
+            raise AssertionError("kill-switch must not invoke selector")
+
+    monkeypatch.setenv("EVOLUTION_FTC_KILL_SWITCH", "1")
+    result = select_ftc_for_bar(_MustNotCall(), symbol="BTC", upstream_decision_id="up-kill")
+
+    assert result["top_ftc"] == ""
+    assert result["top_ftc_selection_mode"] == "disabled"
+    assert result["top_ftc_selection_reason"] == "ftc_kill_switch"
+
+
 class TestDataPipelineAdapter:
 
     def test_assemble_full_fields(self, monkeypatch):

@@ -4,7 +4,11 @@
 inst_id/bar 格式自动转换，返回格式保持 {"ts","o","h","l","c","vol"} 不变。
 """
 
-from data_center.compat.market_compat import fetch_candles, resample_candles
+from data_center.compat.market_compat import (
+    fetch_candles,
+    fetch_ticker,
+    resample_candles,
+)
 
 CCXT_MOD = "data_center.compat.market_compat.ccxt"
 
@@ -38,6 +42,26 @@ def test_fetch_candles_basic(mocker):
     assert candles[0]["vol"] == 100.0
 
 
+def test_fetch_candles_real_ccxt_ascending_input_stays_ascending(mocker):
+    mock_ccxt = mocker.patch(CCXT_MOD)
+    mock_ex = mocker.MagicMock()
+    mock_ccxt.okx.return_value = mock_ex
+    mock_ex.fetch_ohlcv.return_value = [
+        [1700000000000, 50000, 50100, 49900, 50050, 100.0],
+        [1700000060000, 50050, 50200, 50000, 50150, 200.0],
+        [1700000120000, 50150, 50300, 50100, 50250, 300.0],
+    ]
+
+    candles = fetch_candles("BTC/USDT:USDT", "1H", 3)
+
+    assert [c["ts"] for c in candles] == [
+        1700000000,
+        1700000060,
+        1700000120,
+    ]
+    assert candles[-1]["c"] == 50250.0
+
+
 def test_fetch_candles_bar_conversion(mocker):
     """OKX bar 格式 → ccxt timeframe：1H→1h, 4H→4h, 1D→1d, 1W→1w。"""
     mock_ccxt = mocker.patch(CCXT_MOD)
@@ -56,6 +80,24 @@ def test_fetch_candles_bar_conversion(mocker):
 
     fetch_candles("BTC-USDT", "1W", 10)
     assert mock_ex.fetch_ohlcv.call_args[1]["timeframe"] == "1W".lower()
+
+
+def test_fetch_ticker_preserves_exchange_timestamp(mocker):
+    mock_ccxt = mocker.patch(CCXT_MOD)
+    mock_ex = mocker.MagicMock()
+    mock_ccxt.okx.return_value = mock_ex
+    mock_ex.fetch_ticker.return_value = {
+        "last": 50150.0,
+        "high": 50300.0,
+        "low": 49800.0,
+        "quoteVolume": 123.0,
+        "timestamp": 1700000060123,
+    }
+
+    ticker = fetch_ticker("BTC/USDT:USDT")
+
+    assert ticker["last"] == 50150.0
+    assert ticker["timestamp"] == 1700000060123
 
 
 def test_fetch_candles_empty_on_error(mocker):

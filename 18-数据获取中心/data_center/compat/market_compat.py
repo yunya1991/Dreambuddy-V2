@@ -35,7 +35,9 @@ def fetch_candles(inst_id: str, bar: str, limit: int) -> list[dict]:
             }
             for item in (raw or [])
         ]
-        return list(reversed(candles))
+        # CCXT/OKX endpoints may return either ascending or descending rows
+        # depending on market/version. The compatibility contract is ascending.
+        return sorted(candles, key=lambda candle: candle["ts"])
     except Exception:
         return []
 
@@ -58,6 +60,9 @@ def fetch_ticker(inst_id: str) -> dict | None:
                 "high": float(t.get("high") or 0),
                 "low": float(t.get("low") or 0),
                 "vol": float(t.get("quoteVolume") or t.get("baseVolume") or 0),
+                # CCXT timestamp is exchange time in ms; preserve it for horizon
+                # anchoring instead of replacing event time with local now().
+                "timestamp": t.get("timestamp"),
             }
     except Exception:
         pass

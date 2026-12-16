@@ -191,6 +191,9 @@ class OKXMarketAdapter:
             mid = (bid + ask) / 2.0
             if mid > 0:
                 out["bid_ask_spread_bps"] = (ask - bid) / mid * 10000.0
+            event_time = resp.get("market_event_time") or resp.get("ts")
+            if event_time not in (None, ""):
+                out["market_event_time"] = event_time
         except Exception as e:
             logger.warning("[FO] _fetch_ticker crash: %s", e)
 

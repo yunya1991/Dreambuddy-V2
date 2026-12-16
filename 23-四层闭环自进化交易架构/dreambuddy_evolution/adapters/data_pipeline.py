@@ -36,6 +36,90 @@ from .traditional_finance import TraditionalFinanceBridge
 logger = logging.getLogger(__name__)
 
 
+def select_ftc_for_bar(
+    orchestrator: Any,
+    *,
+    symbol: str,
+    upstream_decision_id: str = "",
+    seed: int | None = None,
+    execution_mode: str = "shadow",
+) -> dict[str, Any]:
+    """Select one FTC for audit/shadow feedback, never for main direction."""
+    import os
+
+    if str(os.getenv("EVOLUTION_FTC_KILL_SWITCH", "0")).strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+        return {
+            "top_ftc": "",
+            "top_ftc_track": "",
+            "top_ftc_direction": "",
+            "top_ftc_selection_mode": "disabled",
+            "top_ftc_selection_reason": "ftc_kill_switch",
+            "top_ftc_epsilon": 0.0,
+            "top_ftc_candidates": [],
+        }
+    if orchestrator is None:
+        return {
+            "top_ftc": "",
+            "top_ftc_selection_mode": "unavailable",
+            "top_ftc_selection_error": "ftc_orchestrator_unavailable",
+        }
+    if seed is None and upstream_decision_id:
+        import hashlib
+
+        digest = hashlib.sha256(str(upstream_decision_id).encode("utf-8")).digest()
+        seed = int.from_bytes(digest[:8], "big") & 0x7FFFFFFF
+    try:
+        selection = orchestrator.select_ftc(
+            top_n=1,
+            seed=seed,
+            context={"market": symbol, "execution_mode": execution_mode},
+        )
+        primary = getattr(selection, "primary", None)
+        if primary is None and selection:
+            primary = selection[0]
+        metadata = selection.to_dict() if hasattr(selection, "to_dict") else {}
+        candidate_reasons = dict(
+            getattr(selection, "candidate_reasons", None) or metadata.get("candidate_reasons") or {}
+        )
+        reason = str(getattr(selection, "reason", "") or metadata.get("reason", ""))
+        return {
+            "top_ftc": str(getattr(primary, "ftc_id", "") or ""),
+            "top_ftc_track": str(getattr(primary, "track", "") or ""),
+            "top_ftc_direction": "",
+            "top_ftc_ess": getattr(primary, "ess", None),
+            "top_ftc_selection_mode": str(
+                getattr(selection, "selection_mode", "")
+                or metadata.get("selection_mode")
+                or "unknown"
+            ),
+            "top_ftc_selection_reason": reason,
+            "top_ftc_epsilon": float(getattr(selection, "epsilon", 0.0) or 0.0),
+            "top_ftc_candidates": list(
+                getattr(selection, "candidates", None) or metadata.get("candidates") or []
+            ),
+            "top_ftc_candidate_reasons": candidate_reasons,
+            "top_ftc_rule_version": str(
+                getattr(selection, "rule_version", "") or metadata.get("rule_version", "")
+            ),
+            "ftc_explore_candidate_empty": bool(
+                getattr(selection, "explore_candidate_empty", False)
+                or reason == "explore_candidate_empty"
+            ),
+        }
+    except Exception as exc:  # noqa: BLE001 - FTC is advisory only
+        logger.warning("[FO] FTC selection failed(FAIL-OPEN): %s", exc)
+        return {
+            "top_ftc": "",
+            "top_ftc_selection_mode": "unavailable",
+            "top_ftc_selection_error": f"{type(exc).__name__}: {exc}"[:500],
+        }
+
+
 class DataPipelineAdapter:
     """统一数据管线装配器"""
 
@@ -49,6 +133,8 @@ class DataPipelineAdapter:
         min_sample: int = 0,  # Phase 0 降级
         cognitive_db: str | None = None,
         cognitive_enabled: bool = False,  # Phase 3 解冻前默认关闭
+        ftc_orchestrator: FTCOrchestrator | None = None,
+        ftc_state_path: str | None = None,
     ) -> None:
         self._okx = OKXMarketAdapter(okx_client)
         self._data_center = DataCenterAdapter(data_center_db) if data_center_db else None
@@ -75,10 +161,13 @@ class DataPipelineAdapter:
         self._coin_scanner = CoinScanner(okx_client)
         # Phase 4(FTC): 金融思维链编排器 — 自进化最优路径
         try:
-            self._ftc_orch = FTCOrchestrator(path_library=self._path_lib)
-            self._ftc_orch.initialize_seeds()
-            # 运行一次回测，为所有 FTC 计算 ESS 并分配轨道
-            self._ftc_orch.run_backtest_all(symbol="BTC")
+            self._ftc_orch = ftc_orchestrator or FTCOrchestrator(
+                path_library=self._path_lib, state_path=ftc_state_path
+            )
+            if ftc_orchestrator is None:
+                self._ftc_orch.initialize_seeds()
+                # 回测只更新合成证据，不覆盖在线方向/执行统计。
+                self._ftc_orch.run_backtest_all(symbol="BTC")
         except Exception as _e:
             logger.warning("[FO] FTCOrchestrator init failed: %s", _e)
             self._ftc_orch = None
@@ -354,45 +443,53 @@ class DataPipelineAdapter:
             kline_data["triggered_paths"] = []
             kline_data["top_path"] = ""
 
-        # 5b-5. FTC 金融思维链评估 (Phase 4)
-        #        自进化最优路径：经验路径拆解→基因组合→回测ESS→盈亏验证
+        # 5b-5. FTC selection + independent shadow hypothesis evaluation.
+        #        FTC never overwrites the main ESS/Ripple action or sizing.
         try:
-            if self._ftc_orch is not None:
-                top_ftcs = self._ftc_orch.get_top_ftcs(n=3)
-                kline_data["top_ftcs"] = [f.ftc_id for f in top_ftcs]
-                # 对 top FTC 执行条件检查
-                best_signal = None
-                best_ftc = None
-                for ftc in top_ftcs:
-                    sig = evaluate_ftc(ftc, kline_data)
-                    if sig["signal"] != "WAIT" and (
-                        best_signal is None or sig["confidence"] > best_signal["confidence"]
-                    ):
-                        best_signal = sig
-                        best_ftc = ftc
-                if best_ftc and best_signal:
-                    kline_data["top_ftc"] = best_ftc.ftc_id
-                    kline_data["top_ftc_direction"] = best_signal["signal"]
-                    kline_data["top_ftc_ess"] = best_ftc.ess or 0.0
-                    kline_data["top_ftc_track"] = best_ftc.track
-                    kline_data["top_ftc_confidence"] = best_signal["confidence"]
+            _bar_seed = None
+            _closes = kline_data.get("close")
+            if _closes is not None and len(_closes) > 0:
+                import hashlib
+
+                _seed_key = f"{symbol}:{_closes[-1]}:{len(_closes)}"
+                _bar_seed = (
+                    int.from_bytes(hashlib.sha256(_seed_key.encode("utf-8")).digest()[:8], "big")
+                    & 0x7FFFFFFF
+                )
+            kline_data.update(
+                select_ftc_for_bar(
+                    self._ftc_orch,
+                    symbol=symbol,
+                    upstream_decision_id=str(
+                        kline_data.get("upstream_decision_id")
+                        or kline_data.get("decision_id")
+                        or ""
+                    ),
+                    seed=_bar_seed,
+                )
+            )
+            kline_data["top_ftcs"] = [kline_data["top_ftc"]] if kline_data.get("top_ftc") else []
+            kline_data["top_ftc_direction_source"] = "evaluate_ftc"
+            if kline_data.get("top_ftc") and self._ftc_orch is not None:
+                selected = self._ftc_orch.get_ftc(kline_data["top_ftc"])
+                signal = evaluate_ftc(selected, kline_data) if selected else None
+                if signal and signal.get("signal") not in (None, "", "WAIT"):
+                    kline_data["top_ftc_direction"] = signal["signal"]
+                    kline_data["top_ftc_confidence"] = signal.get("confidence", 0.0)
                 else:
-                    kline_data["top_ftc"] = ""
-                    kline_data["top_ftc_direction"] = "neutral"
-                    kline_data["top_ftc_ess"] = 0.0
-                    kline_data["top_ftc_track"] = "exploit"
+                    kline_data["top_ftc_direction"] = ""
                     kline_data["top_ftc_confidence"] = 0.0
+                    kline_data["top_ftc_direction_status"] = "direction_unavailable"
             else:
-                kline_data["top_ftc"] = ""
-                kline_data["top_ftc_direction"] = "neutral"
-                kline_data["top_ftc_ess"] = 0.0
-                kline_data["top_ftc_track"] = "exploit"
+                kline_data["top_ftc_direction"] = ""
                 kline_data["top_ftc_confidence"] = 0.0
         except Exception as e:
             logger.warning("[FO] FTC evaluate crash: %s", e)
             kline_data["top_ftc"] = ""
-            kline_data["top_ftc_direction"] = "neutral"
-            kline_data["top_ftc_track"] = "exploit"
+            kline_data["top_ftc_direction"] = ""
+            kline_data["top_ftc_track"] = ""
+            kline_data["top_ftc_selection_mode"] = "unavailable"
+            kline_data["top_ftc_selection_error"] = str(e)[:500]
 
         # 5c. Narrative (Phase 2: odaily 叙事标签库 → R_narrative)
         if self._narrative is not None:

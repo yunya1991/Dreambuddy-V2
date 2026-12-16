@@ -197,6 +197,7 @@ class ESSDirectionProvider:
         import time
         from pathlib import Path
 
+        lock_fd = None
         try:
             combo_key = str(combo_id or "").strip()
             if not combo_key:
@@ -205,6 +206,16 @@ class ESSDirectionProvider:
             lib_path = Path(self._root) / "strategy_combinations" / "library.json"
             if not lib_path.exists():
                 return False
+
+            # Entry and exit are separate processes. Lock before re-reading so
+            # concurrent read-modify-write cycles cannot drop trade samples.
+            import fcntl
+            import os
+
+            lock_path = lib_path.with_suffix(lib_path.suffix + ".lock")
+            lock_fd = open(lock_path, "a+", encoding="utf-8")
+            fcntl.flock(lock_fd.fileno(), fcntl.LOCK_EX)
+
             data = json.loads(lib_path.read_text(encoding="utf-8"))
             if not data:
                 return False
@@ -240,12 +251,22 @@ class ESSDirectionProvider:
                 if tid:
                     entry["trade_id"] = tid
                 combo.setdefault("trade_history", []).append(entry)
-            lib_path.write_text(
+            tmp_path = lib_path.with_name(f".{lib_path.name}.{os.getpid()}.tmp")
+            tmp_path.write_text(
                 json.dumps(data, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
+            os.replace(tmp_path, lib_path)
             self.invalidate_cache()  # 下次读取重新计算
             return True
         except Exception as e:
             logger.warning("[FO] update_ess crash: %s", e)
             return False
+        finally:
+            if lock_fd is not None:
+                try:
+                    import fcntl
+
+                    fcntl.flock(lock_fd.fileno(), fcntl.LOCK_UN)
+                finally:
+                    lock_fd.close()

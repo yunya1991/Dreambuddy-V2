@@ -364,6 +364,482 @@ class TestAutoExecuteBuildPosition:
         assert result["action"] in ("long", "short", "WAIT")
 
 
+class TestEntryTierBaseline:
+    """T1: 冻结探索改造前的 RI 分档与仓位基线。"""
+
+    @pytest.mark.parametrize(
+        ("ri_value", "expected_tier", "expected_mult", "expected_auto"),
+        [
+            (0.4999, "none", 0.0, False),
+            (0.5000, "probe", 0.4, True),
+            (0.5999, "probe", 0.4, True),
+            (0.6000, "standard", 0.7, True),
+            (0.6999, "standard", 0.7, True),
+            (0.7000, "trend", 1.0, True),
+        ],
+    )
+    def test_ri_tier_thresholds_remain_frozen(
+        self, tmp_path, ri_value, expected_tier, expected_mult, expected_auto
+    ):
+        from dreambuddy_evolution.engines.kline_event_handler import KlineEventHandler
+        from dreambuddy_evolution.engines.trade_settlement_bridge import TradeSettlementBridge
+
+        calls = []
+        bridge = TradeSettlementBridge(snapshot_dir=str(tmp_path))
+        handler = KlineEventHandler(
+            mode="Phase2",
+            build_position_callback=lambda **kw: calls.append(kw),
+            settlement_bridge=bridge,
+        )
+        handler._ripple = MagicMock()
+        handler._ripple.calibrate_vol_threshold.return_value = 2.0
+        handler._ripple.detect_ripple_source_tagged.return_value = {
+            "is_source": True,
+            "ripple_source_path": "test",
+            "dir_mismatch_penalty": False,
+        }
+        handler._ripple.compute_ri.return_value = ri_value
+        handler._compute_d_star = MagicMock(return_value={"d_star": "long"})
+        handler._apply_macro_event_filter = lambda *args, **kwargs: ("", 0.0, {"active": False})
+        handler._get_reflection_scanner = lambda: type(
+            "Scanner",
+            (),
+            {"get_coin_stats": lambda self, symbol: {"eligible": False, "reflection_ri": 0.0}},
+        )()
+        handler._get_evolution_pipeline = lambda: None
+        handler._get_subsystem_bridge = lambda: None
+
+        result = handler.on_kline_close(
+            {
+                "symbol": "BTC",
+                "close": [100.0] * 30,
+                "high": [105.0] * 30,
+                "low": [95.0] * 30,
+                "volume": [1000.0] * 30,
+                "ess_top_direction": "long",
+                "vol_5": 3000.0,
+                "vol_20": 1000.0,
+            }
+        )
+
+        assert result["ri"] == pytest.approx(ri_value)
+        assert result["tier"] == expected_tier
+        assert result["position_mult"] == pytest.approx(expected_mult)
+        assert result["auto_execute"] is expected_auto
+        assert len(calls) == (1 if expected_auto else 0)
+
+
+class TestExplorationAdmissionWiring:
+    def _handler(self, tmp_path, ri_value, store, monkeypatch):
+        from dreambuddy_evolution.engines.kline_event_handler import KlineEventHandler
+        from dreambuddy_evolution.engines.trade_settlement_bridge import TradeSettlementBridge
+
+        calls = []
+        bridge = TradeSettlementBridge(snapshot_dir=str(tmp_path / "snapshots"))
+        handler = KlineEventHandler(
+            mode="Phase2",
+            build_position_callback=lambda **kw: calls.append(kw),
+            settlement_bridge=bridge,
+            exploration_store=store,
+        )
+        handler._ripple = MagicMock()
+        handler._ripple.calibrate_vol_threshold.return_value = 2.0
+        handler._ripple.detect_ripple_source_tagged.return_value = {
+            "is_source": True,
+            "ripple_source_path": "test",
+            "dir_mismatch_penalty": False,
+        }
+        handler._ripple.compute_ri.return_value = ri_value
+        handler._compute_d_star = MagicMock(return_value={"d_star": "long"})
+        handler._apply_macro_event_filter = lambda *args, **kwargs: ("", 0.0, {"active": False})
+        handler._get_reflection_scanner = lambda: type(
+            "Scanner",
+            (),
+            {"get_coin_stats": lambda self, symbol: {"eligible": False, "reflection_ri": 0.0}},
+        )()
+        handler._get_evolution_pipeline = lambda: None
+        handler._get_subsystem_bridge = lambda: None
+        return handler, calls
+
+    @staticmethod
+    def _kline():
+        return {
+            "symbol": "BTC",
+            "close": [100.0] * 30,
+            "high": [105.0] * 30,
+            "low": [95.0] * 30,
+            "volume": [1000.0] * 30,
+            "ess_top_direction": "long",
+            "ess_top1_id": "CB-TREND-LONG-001",
+            "vol_5": 3000.0,
+            "vol_20": 1000.0,
+            "decision_id": "up-shadow-1",
+        }
+
+    def test_exploration_store_outage_does_not_block_normal_entry(self, tmp_path, monkeypatch):
+        class BrokenStore:
+            def case_count(self):
+                raise RuntimeError("database is locked")
+
+            def get_or_create(self, *args, **kwargs):
+                raise RuntimeError("database is locked")
+
+        handler, calls = self._handler(tmp_path, 0.70, BrokenStore(), monkeypatch)
+
+        result = handler.on_kline_close(self._kline())
+
+        assert result["auto_execute"] is True
+        assert len(calls) == 1
+        assert result["exploration"]["reason"] == "state_unavailable"
+        assert result["exploration"]["state_error"] == "RuntimeError"
+
+    def test_below_threshold_hit_only_persists_shadow(self, tmp_path, monkeypatch):
+        from dreambuddy_evolution.execution.exploration_decision_store import (
+            ExplorationDecisionStore,
+        )
+
+        monkeypatch.setenv("ENABLE_EVOLUTION_EXPLORATION", "1")
+        store = ExplorationDecisionStore(tmp_path / "explore.db")
+        store.mark_case_count_ready(0, source="test_baseline")
+        handler, calls = self._handler(tmp_path, 0.49, store, monkeypatch)
+        monkeypatch.setattr(
+            handler._exploration_policy,
+            "evaluate_admission",
+            lambda *a, **kw: {
+                "normal_probe_threshold": 0.50,
+                "effective_probe_threshold": 0.50,
+                "epsilon": 0.30,
+                "exploration_hit": True,
+                "admission_mode": "shadow_below_threshold",
+                "reason": "below_threshold_exploration_shadow",
+                "allowed_to_order": False,
+                "counts_as_live_case": False,
+            },
+        )
+
+        kline = self._kline()
+        kline["close_time"] = 1_700_000_000_000
+        result = handler.on_kline_close(kline)
+
+        assert result["inference_formed"] is False
+        assert result["auto_execute"] is False
+        assert result["exploration"]["admission_mode"] == "shadow_below_threshold"
+        assert calls == []
+        decision = store.get("up-shadow-1")
+        assert decision["admission_mode"] == "shadow_below_threshold"
+        assert decision["counts_as_case"] is False
+        shadow = store.get_admission_shadow("up-shadow-1")
+        assert shadow["evaluation_status"] == "observing"
+        assert shadow["snapshot"]["admission_mode"] == "shadow_below_threshold"
+        assert shadow["snapshot"]["observed_at_epoch"] == 1_700_000_000.0
+        assert shadow["snapshot"]["entry_px"] == 100.0
+        assert store.execution_ids("up-shadow-1") == []
+
+    def test_upstream_id_links_exploration_snapshot_and_entry_signal(self, tmp_path, monkeypatch):
+        from dreambuddy_evolution.execution.exploration_decision_store import (
+            ExplorationDecisionStore,
+        )
+
+        monkeypatch.setenv("ENABLE_EVOLUTION_EXPLORATION", "1")
+        store = ExplorationDecisionStore(tmp_path / "explore.db")
+        store.mark_case_count_ready(0, source="test_baseline")
+        handler, calls = self._handler(tmp_path, 0.61, store, monkeypatch)
+        kline = self._kline()
+        kline["decision_id"] = "upstream-stable-1"
+
+        result = handler.on_kline_close(kline)
+
+        assert result["exploration"]["upstream_decision_id"] == "upstream-stable-1"
+        assert len(calls) == 1
+        signal = calls[0]["signal"]
+        assert signal["decision_id"] == "upstream-stable-1"
+        assert signal["payload"]["upstream_decision_id"] == "upstream-stable-1"
+        decision = store.get("upstream-stable-1")
+        assert decision["learning_snapshot"]["decision_id"] == "upstream-stable-1"
+        assert decision["learning_snapshot"]["ess_id"] == "CB-TREND-LONG-001"
+
+    def test_retry_reuses_persisted_ftc_selection_instead_of_resampling(
+        self, tmp_path, monkeypatch
+    ):
+        from dreambuddy_evolution.execution.exploration_decision_store import (
+            ExplorationDecisionStore,
+        )
+
+        monkeypatch.setenv("ENABLE_EVOLUTION_EXPLORATION", "1")
+        store = ExplorationDecisionStore(tmp_path / "explore.db")
+        store.mark_case_count_ready(0, source="test_baseline")
+        handler, calls = self._handler(tmp_path, 0.61, store, monkeypatch)
+
+        first = self._kline()
+        first.update(
+            decision_id="up-ftc-stable-retry",
+            top_ftc="ftc-first",
+            top_ftc_track="explore",
+            top_ftc_direction="short",
+            top_ftc_selection_mode="epsilon_explore_hit",
+            top_ftc_epsilon=0.3,
+            top_ftc_confidence=0.73,
+            top_ftc_rule_version="ftc-test-v1",
+        )
+        first_result = handler.on_kline_close(first)
+        assert first_result["exploration"].get("selection_reused") is False
+        assert first_result["exploration"]["track_multiplier"] == 1.0
+        assert first_result["exploration"]["track_multiplier_shadow"] == 0.2
+        assert first_result["exploration"]["track_sizing_applied"] is False
+
+        second = self._kline()
+        second.update(
+            decision_id="up-ftc-stable-retry",
+            top_ftc="ftc-second",
+            top_ftc_track="exploit",
+            top_ftc_direction="long",
+            top_ftc_selection_mode="epsilon_exploit_hit",
+            top_ftc_epsilon=0.2,
+            top_ftc_confidence=0.11,
+            top_ftc_rule_version="ftc-test-v2",
+        )
+        result = handler.on_kline_close(second)
+
+        exploration = result["exploration"]
+        assert exploration["ftc_id"] == "ftc-first"
+        assert exploration["ftc_track"] == "explore"
+        assert exploration["ftc_direction"] == "short"
+        assert exploration["ftc_selection_mode"] == "epsilon_explore_hit"
+        assert exploration["epsilon_ftc"] == 0.3
+        assert exploration["ftc_confidence"] == 0.73
+        assert exploration["ftc_rule_version"] == "ftc-test-v1"
+        assert exploration["track_multiplier"] == 1.0
+        assert exploration["track_multiplier_shadow"] == 0.2
+        assert len(calls) == 2
+        assert calls[-1]["signal"]["payload"]["ftc_id"] == "ftc-first"
+        assert store.get("up-ftc-stable-retry")["ftc_id"] == "ftc-first"
+
+    def test_retry_reuses_first_admission_result_and_threshold(self, tmp_path, monkeypatch):
+        from dreambuddy_evolution.execution.exploration_decision_store import (
+            ExplorationDecisionStore,
+        )
+
+        monkeypatch.setenv("ENABLE_EVOLUTION_EXPLORATION", "1")
+        store = ExplorationDecisionStore(tmp_path / "explore.db")
+        store.mark_case_count_ready(0, source="test_baseline")
+        handler, calls = self._handler(tmp_path, 0.61, store, monkeypatch)
+        case_counts = iter(
+            [
+                (0, "settled_decisions"),
+                (100, "settled_decisions"),
+            ]
+        )
+        monkeypatch.setattr(store, "case_count", lambda: next(case_counts))
+        evaluations = []
+
+        def evaluate(ri, **kwargs):
+            evaluations.append(kwargs)
+            if len(evaluations) == 1:
+                return {
+                    "exploration_enabled": True,
+                    "normal_probe_threshold": 0.50,
+                    "effective_probe_threshold": 0.50,
+                    "epsilon": 0.30,
+                    "epsilon_admission": 0.30,
+                    "exploration_hit": True,
+                    "admission_mode": "live_explore",
+                    "admission_reason": "eligible_epsilon_explore",
+                    "reason": "eligible_epsilon_explore",
+                    "allowed_to_order": True,
+                    "counts_as_live_case": True,
+                }
+            return {
+                "exploration_enabled": True,
+                "normal_probe_threshold": 0.55,
+                "effective_probe_threshold": 0.55,
+                "epsilon": 0.05,
+                "epsilon_admission": 0.05,
+                "exploration_hit": False,
+                "admission_mode": "normal",
+                "admission_reason": "ri_above_probe",
+                "reason": "ri_above_probe",
+                "allowed_to_order": True,
+                "counts_as_live_case": True,
+            }
+
+        monkeypatch.setattr(handler._exploration_policy, "evaluate_admission", evaluate)
+        first_kline = self._kline()
+        first_kline["decision_id"] = "up-admission-stable-retry"
+        first = handler.on_kline_close(first_kline)
+        second_kline = self._kline()
+        second_kline["decision_id"] = "up-admission-stable-retry"
+        second = handler.on_kline_close(second_kline)
+
+        for result in (first, second):
+            exploration = result["exploration"]
+            assert exploration["admission_mode"] == "live_explore"
+            assert exploration["epsilon_admission"] == 0.30
+            assert exploration["epsilon"] == 0.30
+            assert exploration["normal_probe_threshold"] == 0.50
+            assert exploration["effective_probe_threshold"] == 0.50
+            assert exploration["case_count"] == 0
+            assert exploration["exploration_hit"] is True
+        assert second["exploration"]["selection_reused"] is True
+        assert len(calls) == 2
+        assert calls[-1]["signal"]["payload"]["exploration"]["epsilon"] == 0.30
+
+    def test_ftc_shadow_direction_observed_independently_of_main_action(
+        self, tmp_path, monkeypatch
+    ):
+        from dreambuddy_evolution.execution.exploration_decision_store import (
+            ExplorationDecisionStore,
+        )
+
+        class _Feedback:
+            def __init__(self):
+                self.calls = []
+
+            def observe_direction(self, upstream, **kwargs):
+                self.calls.append((upstream, kwargs))
+                return 3
+
+        monkeypatch.setenv("ENABLE_EVOLUTION_EXPLORATION", "1")
+        store = ExplorationDecisionStore(tmp_path / "explore.db")
+        store.mark_case_count_ready(0, source="test_baseline")
+        feedback = _Feedback()
+        handler, _calls = self._handler(tmp_path, 0.61, store, monkeypatch)
+        handler._ftc_feedback = feedback
+        kline = self._kline()
+        kline.update(
+            decision_id="up-ftc-shadow-1",
+            top_ftc="ftc-1",
+            top_ftc_track="explore",
+            top_ftc_direction="short",
+            close_time=1_700_000_000_000,
+        )
+
+        result = handler.on_kline_close(kline)
+
+        assert result["action"] == "long"
+        assert len(feedback.calls) == 1
+        upstream, kwargs = feedback.calls[0]
+        assert upstream == "up-ftc-shadow-1"
+        assert kwargs["ftc_id"] == "ftc-1"
+        assert kwargs["direction"] == "short"
+        assert kwargs["entry_px"] == 100.0
+        assert kwargs["observed_at"] == 1_700_000_000.0
+        assert result["exploration"]["ftc_observed_at_source"] == "close_time"
+
+    def test_missing_decision_time_marks_shadow_unevaluable_without_wall_clock(
+        self, tmp_path, monkeypatch
+    ):
+        from dreambuddy_evolution.execution.exploration_decision_store import (
+            ExplorationDecisionStore,
+        )
+
+        monkeypatch.setenv("ENABLE_EVOLUTION_EXPLORATION", "1")
+        store = ExplorationDecisionStore(tmp_path / "explore.db")
+        store.mark_case_count_ready(0, source="test_baseline")
+        feedback = MagicMock()
+        handler, calls = self._handler(tmp_path, 0.49, store, monkeypatch)
+        handler._ftc_feedback = feedback
+        monkeypatch.setattr(
+            handler._exploration_policy,
+            "evaluate_admission",
+            lambda *a, **kw: {
+                "normal_probe_threshold": 0.50,
+                "effective_probe_threshold": 0.50,
+                "epsilon": 0.30,
+                "exploration_hit": True,
+                "admission_mode": "shadow_below_threshold",
+                "reason": "below_threshold_exploration_shadow",
+                "allowed_to_order": False,
+                "counts_as_live_case": False,
+            },
+        )
+        kline = self._kline()
+        kline.update(
+            decision_id="up-shadow-missing-time",
+            top_ftc="ftc-no-time",
+            top_ftc_direction="short",
+            ts=1_700_000_000_000,
+        )
+
+        result = handler.on_kline_close(kline)
+
+        assert calls == []
+        feedback.observe_direction.assert_not_called()
+        assert result["exploration"]["ftc_direction_status"] == "missing_event_time"
+        assert result["exploration"]["shadow_status"] == "missing_event_time"
+        shadow = store.get_admission_shadow("up-shadow-missing-time")
+        assert shadow["evaluation_status"] == "unevaluable"
+        assert shadow["evaluation"]["reason_code"] == "missing_event_time"
+        assert shadow["snapshot"]["observed_at_epoch"] is None
+        assert shadow["snapshot"]["observed_at_source"] == "missing"
+
+    def test_market_event_time_is_used_for_independent_ftc_observation(self, tmp_path, monkeypatch):
+        from dreambuddy_evolution.execution.exploration_decision_store import (
+            ExplorationDecisionStore,
+        )
+
+        monkeypatch.setenv("ENABLE_EVOLUTION_EXPLORATION", "1")
+        store = ExplorationDecisionStore(tmp_path / "explore.db")
+        store.mark_case_count_ready(0, source="test_baseline")
+        feedback = MagicMock()
+        handler, _calls = self._handler(tmp_path, 0.61, store, monkeypatch)
+        handler._ftc_feedback = feedback
+        kline = self._kline()
+        kline.update(
+            decision_id="up-ftc-market-time",
+            top_ftc="ftc-market-time",
+            top_ftc_direction="short",
+            market_event_time=1_700_000_123_000,
+            event_time="2026-12-15T00:00:00Z",
+        )
+
+        result = handler.on_kline_close(kline)
+
+        kwargs = feedback.observe_direction.call_args.kwargs
+        assert kwargs["observed_at"] == 1_700_000_123.0
+        assert result["exploration"]["ftc_observed_at_source"] == "market_event_time"
+
+    def test_untrusted_generic_timestamp_is_not_a_decision_event_time(self, tmp_path, monkeypatch):
+        from dreambuddy_evolution.execution.exploration_decision_store import (
+            ExplorationDecisionStore,
+        )
+
+        monkeypatch.setenv("ENABLE_EVOLUTION_EXPLORATION", "1")
+        store = ExplorationDecisionStore(tmp_path / "explore.db")
+        store.mark_case_count_ready(0, source="test_baseline")
+        feedback = MagicMock()
+        handler, _calls = self._handler(tmp_path, 0.61, store, monkeypatch)
+        handler._ftc_feedback = feedback
+        kline = self._kline()
+        kline.update(
+            decision_id="up-generic-wall-clock",
+            top_ftc="ftc-generic-time",
+            top_ftc_direction="long",
+            timestamp=1_700_000_000_000,
+            timestamp_source="local_wall_clock",
+        )
+
+        result = handler.on_kline_close(kline)
+
+        feedback.observe_direction.assert_not_called()
+        assert result["exploration"]["ftc_observed_at_source"] == "missing"
+        assert result["exploration"]["ftc_direction_status"] == "missing_event_time"
+
+    def test_store_failure_does_not_block_existing_order_path(self, tmp_path, monkeypatch):
+        class BrokenStore:
+            def case_count(self):
+                return None, "unknown"
+
+            def get_or_create(self, *args, **kwargs):
+                raise RuntimeError("locked")
+
+        handler, calls = self._handler(tmp_path, 0.61, BrokenStore(), monkeypatch)
+        result = handler.on_kline_close(self._kline())
+
+        assert result["auto_execute"] is True
+        assert result["exploration"]["reason"] == "state_unavailable"
+        assert len(calls) == 1
+
+
 class TestAGIEnhancement:
     """AGI 增强点测试：FAIL-OPEN + 开关控制 + 只读增强"""
 

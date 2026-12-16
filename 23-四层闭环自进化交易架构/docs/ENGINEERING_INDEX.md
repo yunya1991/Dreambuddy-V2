@@ -1,6 +1,6 @@
 # 23-四层闭环自进化交易架构 — 工程索引
 
-> **版本**: v1.14 | **更新日期**: 2026-12-12
+> **版本**: v1.18 | **更新日期**: 2026-12-15
 > **定位**: 模块级工程索引（L2），对齐 [DOC_STANDARD.md](../../0-系统文档管理/1-规范体系/DOC_STANDARD.md)
 
 ---
@@ -24,7 +24,7 @@
 23-四层闭环自进化交易架构/
 ├── docs/                               # 文档目录
 │   ├── ENGINEERING_INDEX.md            # 本文件
-│   ├── ARCH-20261204-23域设计架构与信号决策梳理.md # 最新架构基线 + 冲突裁决（§16）
+│   ├── ARCH-20261204-23域设计架构与信号决策梳理.md # 最新架构基线 + 冲突裁决（§16）+ 探索闭环（§18）
 │   ├── TRADING_FRAMEWORK_AND_SIGNAL_FLOW.md # 交易主链 SSoT
 │   ├── RESULT-20261204-P0P1-生产推理回放基线.md # 生产/回放基线
 │   ├── TECHNICAL_DESIGN.md             # 技术设计（仅基因三层准入）
@@ -95,10 +95,15 @@
 │   │   ├── decision_signal.py          # FinalDecisionSignal 构造与分发
 │   │   ├── outbox.py                   # 发件箱幂等状态机
 │   │   ├── chain_events.py             # N/E 节点事件
+│   │   ├── exploration_decision_store.py # 快照/allocation/finalize/ε、shadow horizon、未归因 fill 队列与日审计
+│   │   ├── settlement_service.py       # 22逐lot归因消费、全平唯一finalize、ESS/FTC补偿
+│   │   ├── ftc_feedback.py             # FTC影子方向horizon与执行反馈同步队列
 │   │   └── ledger_guards.py            # 账本一致性守卫
 │   ├── scripts/                        # 脚本
 │   │   ├── entry_runner.py             # 23 独立开仓进程入口（18 数据 → pipeline → 22）
-│   │   ├── exit_runner.py              # 23 独立离场进程入口（对账 → SL/TP 补挂 → 巡检）
+│   │   ├── exit_runner.py              # 23 独立离场进程入口（对账 → SL/TP 补挂 → 平仓补偿/学习重试）
+│   │   ├── exploration_audit.py       # 决策链/日汇总/旧快照与旧账本只读审计
+│   │   ├── ftc_lifecycle_review.py     # FTC 候选阈值仅在源库副本上影子评审
 │   │   ├── shadow_backtest.py          # 影子验证回测引擎
 │   │   ├── shadow_ate_eval.py          # Shadow ATE 评估子进程入口（隔离 DML）
 │   │   ├── train_neural_sde.py         # Neural SDE 训练脚本
@@ -212,10 +217,14 @@
 | `execution/exit_loop.py` | `EvolutionExitLoop` | 持仓巡检、离场决策、RL 覆盖、`sz` 解析与 lotSz 对齐 | `run()`, `_resolve_close_sz()`, `_lot_sz()` |
 | `execution/decision_signal.py` | `EvolutionSignalDispatcher` / `build_*_decision` | v1.2 信号构造、outbox 分发、审计落盘 | `dispatch()`, `build_entry_decision()`, `build_exit_decision()` |
 | `execution/outbox.py` | `default_outbox()` | `decision_id` 幂等、重试、卡单检测 | SQLite 状态机 |
+| `execution/exploration_decision_store.py` | `ExplorationDecisionStore` | upstream 首次不可变快照、execution 绑定、逐 lot allocation、finalize/学习/ε 状态 | `get_or_create()`, `record_allocation()`, `try_finalize()`, `pending_*()` |
+| `execution/settlement_service.py` | `ExplorationSettlementService` | 22 close fills 恢复、数量核对、主 ESS 与 FTC 独立补偿 | `recover_close_fills()`, `recover_pending()`, `consume_close_result()` |
 | `execution/chain_events.py` | `emit_stage()` | N/E 节点时间线 | `new_trace_id()`, `emit_stage()` |
 | `execution/ledger_guards.py` | 账本一致性守卫 | 开仓前账本/交易所一致性检查 | — |
 | `scripts/entry_runner.py` | `main()` | 独立开仓进程（`--interval 300 --pool-mode dynamic --scan-top 8`） | `entry23` service |
 | `scripts/exit_runner.py` | `main()` | 独立离场进程（`--interval 60`）：SL/TP 补挂 → 22 对账 → 巡检 → 结算反馈 | `exit23` service |
+| `scripts/exploration_audit.py` | `main()` | 只读查询 upstream/execution 决策链、日汇总及旧快照/22 账本归因覆盖率；数据库不存在时不创建 | `chain`, `summary`, `legacy-snapshots`, `legacy-ledger` |
+| `scripts/ftc_lifecycle_review.py` | `review_on_copy()` / `main()` | 将源库只读备份到临时副本后运行候选生命周期策略，输出 would 迁移建议；源库零写入、不装 policy、不接定时任务 | `--state-db`, `--policy-json`, `--output` |
 
 > 部署与单一 owner 语义见 [TRADING_FRAMEWORK_AND_SIGNAL_FLOW.md §6.4](./TRADING_FRAMEWORK_AND_SIGNAL_FLOW.md#64-部署与单一-owner)；
 > 公共执行（账本/对账/SL-TP 补挂/幽灵仓）归属见 [22 TD §7](../../22-执行引擎中心/docs/TECHNICAL_DESIGN.md#7-统一持仓账本与执行兜底2026-11-18)。
@@ -446,5 +455,5 @@ cd 23-四层闭环自进化交易架构 && python -m pytest dreambuddy_evolution
 
 ---
 
-**文档版本**: v1.12（2026-12-05：R6 证据链路接通——Q1 调度/日志健壮写/SPRT 样本采集；D1 数据充分性 FAIL-OPEN 守卫落地，相邻回归 flaky 消除；R6 生产真实证据待部署 + 事件累积，Q1 固定 5）
-**最后更新**: 2026-12-05
+**文档版本**: v1.18（2026-12-15：同步探索决策/批次归因/结算补偿审计与 FTC 副本影子生命周期评审入口；生产部署、云端灰度与真实迁移阈值仍未验收）
+**最后更新**: 2026-12-15

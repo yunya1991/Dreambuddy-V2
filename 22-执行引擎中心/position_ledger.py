@@ -255,6 +255,7 @@ class PositionLedger:
                 """)
             self._migrate_p0(conn)
             self._migrate_p1(conn)
+            self._migrate_t4(conn)
 
     # ── 迁移（增量、幂等） ────────────────────────────────────────
     @staticmethod
@@ -529,6 +530,57 @@ class PositionLedger:
             " WHERE d.qty > 1e-9"
         )
 
+    def _migrate_t4(self, conn: sqlite3.Connection) -> None:
+        """T4：开仓上游 ID 与平仓 fill→lot 明细（只增列/建表，不猜历史 ID）。"""
+        self._ensure_column(
+            conn,
+            "position_lots",
+            "upstream_decision_id",
+            "upstream_decision_id TEXT DEFAULT ''",
+        )
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS fill_lot_allocations (
+                id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+                exit_fill_id          TEXT NOT NULL,
+                exit_fill_pk          INTEGER NOT NULL,
+                exchange_fill_id      TEXT NOT NULL DEFAULT '',
+                exit_decision_id      TEXT NOT NULL DEFAULT '',
+                lot_id                INTEGER NOT NULL,
+                upstream_decision_id  TEXT NOT NULL DEFAULT '',
+                execution_decision_id TEXT NOT NULL DEFAULT '',
+                qty                   REAL NOT NULL,
+                entry_px              REAL NOT NULL,
+                exit_px               REAL NOT NULL,
+                allocated_fee         REAL NOT NULL DEFAULT 0,
+                realized_pnl          REAL,
+                tier                  TEXT NOT NULL DEFAULT '',
+                opened_at             TEXT,
+                attribution_status    TEXT NOT NULL
+                                      CHECK (attribution_status IN ('attributed','unattributed')),
+                status                TEXT NOT NULL DEFAULT ''
+                                      CHECK (status IN ('','attributed','unattributed')),
+                UNIQUE (exit_fill_id, lot_id)
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_fill_lot_allocations_exit_lot
+                ON fill_lot_allocations (exit_fill_id, lot_id);
+            CREATE INDEX IF NOT EXISTS idx_fill_lot_allocations_upstream
+                ON fill_lot_allocations (upstream_decision_id, lot_id);
+            CREATE INDEX IF NOT EXISTS idx_fill_lot_allocations_exit_pk
+                ON fill_lot_allocations (exit_fill_pk);
+        """)
+        _alloc_columns = self._columns(conn, "fill_lot_allocations")
+        if "status" not in _alloc_columns:
+            conn.execute(
+                "ALTER TABLE fill_lot_allocations ADD COLUMN status TEXT NOT NULL DEFAULT ''"
+            )
+            conn.execute(
+                "UPDATE fill_lot_allocations SET status=attribution_status WHERE status=''"
+            )
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?,?)",
+            ("t4-lot-attribution", _utc_now()),
+        )
+
     # ── 写 ────────────────────────────────────────────────────────
     # ── 写：成交落账（P1 单一事件流 + 域子账 + FIFO 批次） ────────────
     def _fill_domain(
@@ -643,22 +695,24 @@ class PositionLedger:
         qty: float,
         px: float,
         fee: float,
-    ) -> Tuple[float, Optional[float], float]:
-        """FIFO 扣减批次：返回 (实际扣减量, 批次 PnL, 缺口量)。
+    ) -> Tuple[float, Optional[float], float, List[Dict[str, Any]]]:
+        """FIFO 扣减批次：返回 (实际扣减量, 批次 PnL, 缺口量, 逐批计划)。
 
         fee 按扣减数量比例摊到各批次，尾差计入最后一批（SPEC §5.1）。
+        逐批计划只描述本事务实际消耗的 lot，供同事务写 allocation。
         """
         _sign = 1.0 if pos_side == "long" else -1.0
         _ct = _ct_val(inst_id)
         rows = conn.execute(
-            "SELECT lot_id, remaining_qty, px FROM position_lots"
+            "SELECT lot_id, remaining_qty, px, decision_id, upstream_decision_id, tier, opened_at"
+            " FROM position_lots"
             " WHERE inst_id=? AND pos_side=? AND domain=? AND status='open' AND remaining_qty>?"
             " ORDER BY lot_id ASC",
             (inst_id, pos_side, domain, _EPS),
         ).fetchall()
         if not rows:
-            return 0.0, None, qty
-        plan: List[Tuple[int, float, float, float]] = []
+            return 0.0, None, qty, []
+        plan: List[Dict[str, Any]] = []
         left = qty
         take_total = 0.0
         for r in rows:
@@ -666,25 +720,135 @@ class PositionLedger:
                 break
             avail = float(r["remaining_qty"])
             take = min(avail, left)
-            plan.append((int(r["lot_id"]), take, float(r["px"]), avail))
+            plan.append(
+                {
+                    "lot_id": int(r["lot_id"]),
+                    "qty": take,
+                    "entry_px": float(r["px"]),
+                    "available_qty": avail,
+                    "execution_decision_id": str(r["decision_id"] or ""),
+                    "upstream_decision_id": str(r["upstream_decision_id"] or ""),
+                    "tier": str(r["tier"] or ""),
+                    "opened_at": r["opened_at"],
+                }
+            )
             take_total += take
             left -= take
         _fee = float(fee or 0.0)
         pnl = 0.0
         fee_left = _fee
-        for i, (lot_id, take, lot_px, avail) in enumerate(plan):
+        for i, item in enumerate(plan):
             if i == len(plan) - 1:
                 fee_alloc = fee_left
             else:
-                fee_alloc = _fee * (take / take_total) if take_total > _EPS else 0.0
+                fee_alloc = _fee * (item["qty"] / take_total) if take_total > _EPS else 0.0
                 fee_left -= fee_alloc
-            pnl += (px - lot_px) * take * _sign * _ct - fee_alloc
-            new_rem = max(0.0, avail - take)
+            lot_pnl = (px - item["entry_px"]) * item["qty"] * _sign * _ct - fee_alloc
+            item["allocated_fee"] = fee_alloc
+            item["realized_pnl"] = lot_pnl
+            pnl += lot_pnl
+            new_rem = max(0.0, item["available_qty"] - item["qty"])
             conn.execute(
                 "UPDATE position_lots SET remaining_qty=?, status=? WHERE lot_id=?",
-                (new_rem, "closed" if new_rem <= _EPS else "open", lot_id),
+                (new_rem, "closed" if new_rem <= _EPS else "open", item["lot_id"]),
             )
-        return take_total, pnl, max(0.0, qty - take_total)
+        return take_total, pnl, max(0.0, qty - take_total), plan
+
+    @staticmethod
+    def _attribution_status(attributions: List[Dict[str, Any]]) -> str:
+        if not attributions:
+            return "unattributed"
+        statuses = {str(a.get("attribution_status") or "unattributed") for a in attributions}
+        if statuses == {"attributed"}:
+            return "attributed"
+        if "attributed" in statuses and "unattributed" in statuses:
+            return "partially_attributed"
+        return "unattributed"
+
+    @staticmethod
+    def _allocation_dict(row: sqlite3.Row) -> Dict[str, Any]:
+        return {
+            "exit_fill_id": str(row["exit_fill_id"]),
+            "exit_decision_id": str(row["exit_decision_id"] or ""),
+            "exit_fill_pk": int(row["exit_fill_pk"]),
+            "exchange_fill_id": str(row["exchange_fill_id"] or ""),
+            "lot_id": int(row["lot_id"]),
+            "upstream_decision_id": str(row["upstream_decision_id"] or ""),
+            "execution_decision_id": str(row["execution_decision_id"] or ""),
+            "qty": float(row["qty"]),
+            "entry_px": float(row["entry_px"]),
+            "exit_px": float(row["exit_px"]),
+            "allocated_fee": float(row["allocated_fee"]),
+            "realized_pnl": None if row["realized_pnl"] is None else float(row["realized_pnl"]),
+            "tier": str(row["tier"] or ""),
+            "opened_at": row["opened_at"],
+            "attribution_status": str(row["attribution_status"]),
+            "status": str(row["attribution_status"]),
+        }
+
+    def _list_allocations_tx(self, conn: sqlite3.Connection, fill_id: int) -> List[Dict[str, Any]]:
+        rows = conn.execute(
+            "SELECT * FROM fill_lot_allocations WHERE exit_fill_pk=? ORDER BY lot_id ASC, id ASC",
+            (int(fill_id),),
+        ).fetchall()
+        return [self._allocation_dict(row) for row in rows]
+
+    def _insert_allocation_tx(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        fill_id: int,
+        exchange_fill_id: str,
+        exit_decision_id: str,
+        lot_id: int,
+        upstream_decision_id: str,
+        execution_decision_id: str,
+        qty: float,
+        entry_px: float,
+        exit_px: float,
+        allocated_fee: float,
+        realized_pnl: Optional[float],
+        tier: str,
+        opened_at: Optional[str],
+        external: bool = False,
+    ) -> Dict[str, Any]:
+        """写真实 lot 或仓位级（lot_id=0）明细；外部/空上游 ID 不产生学习归因。"""
+        _upstream = str(upstream_decision_id or "")
+        _execution = str(execution_decision_id or "")
+        # 学习事件键使用本地 fills.id：稳定且每个平仓事务唯一；交易所成交号另列保存。
+        _exit_fill_id = str(fill_id)
+        # 外部清理可保留 lot 原始 ID 供审计，但状态绝不能升级为 attributed。
+        status = "attributed" if _upstream and not external else "unattributed"
+        conn.execute(
+            "INSERT INTO fill_lot_allocations("
+            "exit_fill_id,exit_fill_pk,exchange_fill_id,exit_decision_id,lot_id,"
+            "upstream_decision_id,execution_decision_id,qty,entry_px,exit_px,allocated_fee,"
+            "realized_pnl,tier,opened_at,attribution_status,status)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                _exit_fill_id,
+                int(fill_id),
+                str(exchange_fill_id or ""),
+                str(exit_decision_id or ""),
+                int(lot_id),
+                _upstream,
+                _execution,
+                float(qty),
+                float(entry_px),
+                float(exit_px),
+                float(allocated_fee or 0.0),
+                realized_pnl,
+                str(tier or ""),
+                opened_at,
+                status,
+                status,
+            ),
+        )
+        row = conn.execute(
+            "SELECT * FROM fill_lot_allocations WHERE exit_fill_id=? AND lot_id=?",
+            (_exit_fill_id, int(lot_id)),
+        ).fetchone()
+        return self._allocation_dict(row)
 
     def _record_fill_tx(
         self,
@@ -699,6 +863,7 @@ class PositionLedger:
         ratio: Optional[float] = None,
         source: str = "",
         decision_id: str = "",
+        upstream_decision_id: str = "",
         domain: str = "",
         exchange_fill_id: str = "",
         alloc_id: str = "",
@@ -707,6 +872,7 @@ class PositionLedger:
         tier: str = "",
         ts: Optional[str] = None,
         set_cooldown: bool = True,
+        external_attribution: bool = False,
     ) -> Dict[str, Any]:
         """单事务写 fills + L1 + L2 + lots + cooldown（§3.1 三条铁律）。"""
         _ts = ts or _utc_now()
@@ -718,8 +884,16 @@ class PositionLedger:
         _fee = abs(float(fee or 0.0))
         _action = str(action or "").lower()
         _decision_id = str(decision_id or "")
+        _upstream_decision_id = str(upstream_decision_id or "")
+        _exit_reason = str(exit_reason or "").lower()
+        _source = str(source or "").lower()
         _alloc = str(alloc_id or "")
         _efid = str(exchange_fill_id or "")
+        # 无真实成交的幽灵/对账账务清理不能因复用了 lot ID 而被当成学习归因。
+        if _exit_reason in {"ghost_exchange_flat", "ghost_stale"} or (
+            not _efid and _source in {"22-janitor", "22-reconciled"}
+        ):
+            external_attribution = True
         _sign = 1.0 if _side == "long" else -1.0
         _ct = _ct_val(_inst)
 
@@ -787,9 +961,21 @@ class PositionLedger:
             )
             conn.execute(
                 "INSERT INTO position_lots(inst_id, pos_side, domain, qty, remaining_qty, px,"
-                " opened_at, source_detail, decision_id, tier, status)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,'open')",
-                (_inst, _side, _dom, _qty, _qty, _px, _ts, source, _decision_id, str(tier or "")),
+                " opened_at, source_detail, decision_id, upstream_decision_id, tier, status)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,'open')",
+                (
+                    _inst,
+                    _side,
+                    _dom,
+                    _qty,
+                    _qty,
+                    _px,
+                    _ts,
+                    source,
+                    _decision_id,
+                    _upstream_decision_id,
+                    str(tier or ""),
+                ),
             )
             fill_id = self._insert_fill_tx(
                 conn,
@@ -845,7 +1031,9 @@ class PositionLedger:
             )
             _qty = max(0.0, d_avail)
 
-        consumed, lot_pnl, _gap = self._consume_lots(conn, _inst, _side, _dom, _qty, _px, _fee)
+        consumed, lot_pnl, _gap, lot_plan = self._consume_lots(
+            conn, _inst, _side, _dom, _qty, _px, _fee
+        )
         if drow is not None and consumed + _EPS < _qty:
             # 批次缺失（历史漂移）：按域均价补齐剩余量，避免漏记盈亏
             rest = _qty - consumed
@@ -854,7 +1042,7 @@ class PositionLedger:
                 lot_pnl = (lot_pnl or 0.0) + (_px - d_avg) * rest * _sign * _ct
 
         row = conn.execute(
-            "SELECT qty, avg_entry, entry_known, realized_pnl FROM positions"
+            "SELECT qty, avg_entry, entry_known, realized_pnl, opened_at FROM positions"
             " WHERE inst_id=? AND pos_side=?",
             (_inst, _side),
         ).fetchone()
@@ -941,6 +1129,78 @@ class PositionLedger:
             "UPDATE positions SET seq=? WHERE inst_id=? AND pos_side=?",
             (fill_id, _inst, _side),
         )
+        attributions: List[Dict[str, Any]] = []
+        if not lot_plan:
+            # 无真实 lot 计划：只给仓位级汇总，禁止借用当前活跃决策 ID 补猜。
+            attributions.append(
+                self._insert_allocation_tx(
+                    conn,
+                    fill_id=fill_id,
+                    exchange_fill_id=_efid,
+                    exit_decision_id=_decision_id,
+                    lot_id=0,
+                    upstream_decision_id="",
+                    execution_decision_id="",
+                    qty=_qty,
+                    entry_px=entry,
+                    exit_px=_px,
+                    allocated_fee=_fee,
+                    realized_pnl=pnl,
+                    tier="",
+                    opened_at=row["opened_at"] if row is not None else None,
+                    external=True,
+                )
+            )
+        else:
+            for item in lot_plan:
+                attributions.append(
+                    self._insert_allocation_tx(
+                        conn,
+                        fill_id=fill_id,
+                        exchange_fill_id=_efid,
+                        exit_decision_id=_decision_id,
+                        lot_id=int(item["lot_id"]),
+                        upstream_decision_id=str(item["upstream_decision_id"] or ""),
+                        execution_decision_id=str(item["execution_decision_id"] or ""),
+                        qty=float(item["qty"]),
+                        entry_px=float(item["entry_px"]),
+                        exit_px=_px,
+                        allocated_fee=float(item["allocated_fee"]),
+                        realized_pnl=float(item["realized_pnl"]),
+                        tier=str(item["tier"] or ""),
+                        opened_at=item["opened_at"],
+                        external=external_attribution,
+                    )
+                )
+            if consumed + _EPS < _qty:
+                # 历史批次缺口只有域均价汇总，不能虚构 lot_id 或上游 ID。
+                rest = _qty - consumed
+                d_avg = float(drow["avg_entry"]) if drow is not None else 0.0
+                d_known = bool(drow is not None and int(drow["entry_known"] or 0))
+                rest_pnl = (
+                    (_px - d_avg) * rest * _sign * _ct
+                    if d_known and d_avg > _EPS and _px > _EPS
+                    else None
+                )
+                attributions.append(
+                    self._insert_allocation_tx(
+                        conn,
+                        fill_id=fill_id,
+                        exchange_fill_id=_efid,
+                        exit_decision_id=_decision_id,
+                        lot_id=0,
+                        upstream_decision_id="",
+                        execution_decision_id="",
+                        qty=rest,
+                        entry_px=d_avg,
+                        exit_px=_px,
+                        allocated_fee=0.0,
+                        realized_pnl=rest_pnl,
+                        tier="",
+                        opened_at=None,
+                        external=True,
+                    )
+                )
         return {
             "ok": True,
             "fill_id": fill_id,
@@ -951,6 +1211,25 @@ class PositionLedger:
             "cooldown_set": cooldown_set,
             "executed_qty": _qty,
             "shortfall": max(0.0, requested - _qty),
+            "attributions": attributions,
+            "attribution_status": self._attribution_status(attributions),
+        }
+
+    def _duplicate_fill_result(self, conn: sqlite3.Connection, fill_id: int) -> Dict[str, Any]:
+        """重复成交只回放首次 fill 的归因，不重新扣减批次或累计 PnL。"""
+        fill = conn.execute("SELECT * FROM fills WHERE id=?", (fill_id,)).fetchone()
+        attributions = self._list_allocations_tx(conn, fill_id)
+        return {
+            "ok": True,
+            "duplicate": True,
+            "fill_id": fill_id,
+            "domain": str(fill["domain"] or "") if fill is not None else "",
+            "attributions": attributions,
+            "attribution_status": (
+                self._attribution_status(attributions)
+                if attributions
+                else "attribution_unavailable"
+            ),
         }
 
     def record_fill(
@@ -964,6 +1243,7 @@ class PositionLedger:
         domain: str = "",
         source: str = "",
         decision_id: str = "",
+        upstream_decision_id: str = "",
         exchange_fill_id: str = "",
         alloc_id: str = "",
         parent_fill_id: Optional[int] = None,
@@ -973,6 +1253,7 @@ class PositionLedger:
         tier: str = "",
         ts: Optional[str] = None,
         set_cooldown: bool = True,
+        external_attribution: bool = False,
     ) -> Dict[str, Any]:
         """P1 统一成交入口：同一事务写 fills + L1 + L2 + lots；exchange_fill_id 幂等。"""
         _efid = str(exchange_fill_id or "")
@@ -981,8 +1262,8 @@ class PositionLedger:
                 dup = conn.execute(
                     "SELECT id FROM fills WHERE exchange_fill_id=? LIMIT 1", (_efid,)
                 ).fetchone()
-            if dup is not None:
-                return {"ok": True, "duplicate": True, "fill_id": int(dup["id"])}
+                if dup is not None:
+                    return self._duplicate_fill_result(conn, int(dup["id"]))
         try:
             with self._tx() as conn:
                 return self._record_fill_tx(
@@ -996,6 +1277,7 @@ class PositionLedger:
                     ratio=ratio,
                     source=source,
                     decision_id=decision_id,
+                    upstream_decision_id=upstream_decision_id,
                     domain=domain,
                     exchange_fill_id=_efid,
                     alloc_id=alloc_id,
@@ -1004,9 +1286,16 @@ class PositionLedger:
                     tier=tier,
                     ts=ts,
                     set_cooldown=set_cooldown,
+                    external_attribution=external_attribution,
                 )
         except sqlite3.IntegrityError as exc:
             if _efid and "exchange_fill_id" in str(exc):
+                with self._lock, self._connect() as conn:
+                    dup = conn.execute(
+                        "SELECT id FROM fills WHERE exchange_fill_id=? LIMIT 1", (_efid,)
+                    ).fetchone()
+                    if dup is not None:
+                        return self._duplicate_fill_result(conn, int(dup["id"]))
                 return {"ok": True, "duplicate": True, "reason": "exchange_fill_id_conflict"}
             return {"ok": False, "reason": f"integrity_error: {exc}"}
         except sqlite3.Error as exc:
@@ -1026,6 +1315,8 @@ class PositionLedger:
         exit_reason: str = "",
         set_cooldown: bool = True,
         ts: Optional[str] = None,
+        exchange_fill_id: str = "",
+        external_attribution: bool = False,
     ) -> Dict[str, Any]:
         """仅允许关闭本域份额（§5.2）；janitor 关闭时传 set_cooldown=False。"""
         _dom = str(domain or "").strip().lower()
@@ -1037,7 +1328,7 @@ class PositionLedger:
             ).fetchone()
         if row is None:
             return {"ok": False, "reason": "domain_mismatch", "domain": _dom}
-        return self.record_fill(
+        out = self.record_fill(
             inst_id,
             pos_side,
             "reduce",
@@ -1050,7 +1341,16 @@ class PositionLedger:
             exit_reason=exit_reason,
             ts=ts,
             set_cooldown=set_cooldown,
+            exchange_fill_id=exchange_fill_id,
+            external_attribution=external_attribution,
         )
+        if not out.get("ok"):
+            return out
+        return {
+            **out,
+            "attributions": out.get("attributions") or [],
+            "attribution_status": out.get("attribution_status") or "unattributed",
+        }
 
     def record_open(
         self,
@@ -1060,9 +1360,23 @@ class PositionLedger:
         px: float,
         source: str = "",
         ts: Optional[str] = None,
+        decision_id: str = "",
+        upstream_decision_id: str = "",
+        tier: str = "",
     ) -> Dict[str, Any]:
         """开仓/加仓：按数量加权更新均价（兼容旧 API，内部走 record_fill）。"""
-        out = self.record_fill(inst_id, pos_side, "open", qty, px, source=source, ts=ts)
+        out = self.record_fill(
+            inst_id,
+            pos_side,
+            "open",
+            qty,
+            px,
+            source=source,
+            ts=ts,
+            decision_id=decision_id,
+            upstream_decision_id=upstream_decision_id,
+            tier=tier,
+        )
         if not out.get("ok"):
             return {"ok": False, "reason": out.get("reason")}
         return {"ok": True, "qty": out.get("qty"), "avg_entry": out.get("avg_entry")}
@@ -1080,6 +1394,7 @@ class PositionLedger:
         ts: Optional[str] = None,
         exit_reason: str = "",
         exchange_fill_id: str = "",
+        external_attribution: bool = False,
     ) -> Dict[str, Any]:
         """部分/全部平仓（兼容旧 API）：扣减数量并累计已实现盈亏。
 
@@ -1098,15 +1413,25 @@ class PositionLedger:
             exit_reason=exit_reason,
             exchange_fill_id=exchange_fill_id,
             ts=ts,
+            external_attribution=external_attribution,
         )
         if not out.get("ok"):
             return {"ok": False, "reason": out.get("reason")}
+        _duplicate = bool(out.get("duplicate"))
         return {
             "ok": True,
-            "realized_pnl": out.get("realized_pnl"),
-            "remaining_qty": out.get("remaining_qty"),
-            "ratio": out.get("ratio"),
-            "cooldown_set": out.get("cooldown_set"),
+            "duplicate": _duplicate,
+            "fill_id": out.get("fill_id"),
+            "domain": out.get("domain"),
+            # 旧版重复事件只返回 ok/duplicate/fill_id；兼容包装保持其余字段 None。
+            "realized_pnl": None if _duplicate else out.get("realized_pnl"),
+            "remaining_qty": None if _duplicate else out.get("remaining_qty"),
+            "ratio": None if _duplicate else out.get("ratio"),
+            "cooldown_set": None if _duplicate else out.get("cooldown_set"),
+            "executed_qty": out.get("executed_qty"),
+            "shortfall": out.get("shortfall"),
+            "attributions": out.get("attributions") or [],
+            "attribution_status": out.get("attribution_status") or "unattributed",
         }
 
     @staticmethod
@@ -1323,6 +1648,7 @@ class PositionLedger:
                 ts=_exit_ts,
                 exit_reason="exchange_sltp" if _has_fill else "ghost_stale",
                 exchange_fill_id=str(_fill.get("trade_id") or _fill.get("exchange_fill_id") or ""),
+                external_attribution=not _has_fill,
             )
             # P0-A 修复：exchange_fill_id 全局去重可能吞掉幽灵仓剩余量平仓——旧
             # 部分平仓（如 HYPE 12/50、CRCL 3.0/7.1）的 trade_id 被 fill_lookup
@@ -1342,6 +1668,8 @@ class PositionLedger:
                     ts=_exit_ts,
                     exit_reason="exchange_sltp" if _has_fill else "ghost_stale",
                     exchange_fill_id="",
+                    # 该分支是旧 efid 冲突后的账务强平，并非新的真实成交事实。
+                    external_attribution=True,
                 )
             closed.append(f"{row['inst_id']}:{row['pos_side']}")
         # 自愈：修复历史 qty/status 不一致的幽灵行（幂等，每轮对账都跑）
@@ -1384,7 +1712,15 @@ class PositionLedger:
             " WHERE inst_id=? AND pos_side=? AND domain=?",
             (qty, avg, 1 if avg > _EPS else 0, ts, source, inst_id, pos_side, _dom),
         )
-        # 批次按当前交易所持仓重建为一条对账批，避免长期数量漂移累积
+        # 批次按当前交易所持仓重建为一条对账批，避免长期数量漂移累积。
+        # 只有唯一旧批时 ID 映射无歧义才可继承；多批合并/新建一律空 ID。
+        old_lots = conn.execute(
+            "SELECT decision_id, upstream_decision_id FROM position_lots"
+            " WHERE inst_id=? AND pos_side=? AND domain=? AND status='open'",
+            (inst_id, pos_side, _dom),
+        ).fetchall()
+        _decision_id = str(old_lots[0]["decision_id"] or "") if len(old_lots) == 1 else ""
+        _upstream_id = str(old_lots[0]["upstream_decision_id"] or "") if len(old_lots) == 1 else ""
         conn.execute(
             "UPDATE position_lots SET remaining_qty=0, status='closed'"
             " WHERE inst_id=? AND pos_side=? AND domain=? AND status='open'",
@@ -1393,9 +1729,19 @@ class PositionLedger:
         if qty > _EPS and avg > _EPS:
             conn.execute(
                 "INSERT INTO position_lots(inst_id, pos_side, domain, qty, remaining_qty, px,"
-                " opened_at, source_detail, decision_id, status)"
-                " VALUES (?,?,?,?,?,?,?,'reconcile','','open')",
-                (inst_id, pos_side, _dom, qty, qty, avg, ts),
+                " opened_at, source_detail, decision_id, upstream_decision_id, status)"
+                " VALUES (?,?,?,?,?,?,?,'reconcile',?,?,'open')",
+                (
+                    inst_id,
+                    pos_side,
+                    _dom,
+                    qty,
+                    qty,
+                    avg,
+                    ts,
+                    _decision_id,
+                    _upstream_id,
+                ),
             )
         return _dom
 
@@ -1956,6 +2302,45 @@ class PositionLedger:
                 "SELECT * FROM fills ORDER BY id DESC LIMIT ?", (max(1, int(limit)),)
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def list_close_fills(
+        self,
+        *,
+        after_id: int = 0,
+        limit: int = 100,
+        domain: str = "",
+    ) -> List[Dict[str, Any]]:
+        """按本地 fill PK 升序重建真实平仓事件及其 lot allocations。
+
+        仅供只读补偿扫描；不重放订单、不重新扣减批次。调用方以最后处理的
+        fill id 作为游标，重复读取由学习侧 allocation 唯一键幂等处理。
+        """
+        sql = (
+            "SELECT id,decision_id,realized_pnl FROM fills "
+            "WHERE id>? AND action IN ('close','reduce','reduce_only')"
+        )
+        params: List[Any] = [max(0, int(after_id or 0))]
+        if domain:
+            sql += " AND domain=?"
+            params.append(str(domain))
+        sql += " ORDER BY id ASC LIMIT ?"
+        params.append(max(1, min(int(limit or 100), 1000)))
+        with self._lock, self._connect() as conn:
+            fills = conn.execute(sql, params).fetchall()
+            events = []
+            for fill in fills:
+                fill_id = int(fill["id"])
+                attributions = self._list_allocations_tx(conn, fill_id)
+                events.append(
+                    {
+                        "fill_id": fill_id,
+                        "exit_decision_id": str(fill["decision_id"] or ""),
+                        "realized_pnl": fill["realized_pnl"],
+                        "attributions": attributions,
+                        "attribution_status": self._attribution_status(attributions),
+                    }
+                )
+        return events
 
     def get_cooldown(self, inst_id: str) -> Optional[Dict[str, Any]]:
         with self._lock, self._connect() as conn:

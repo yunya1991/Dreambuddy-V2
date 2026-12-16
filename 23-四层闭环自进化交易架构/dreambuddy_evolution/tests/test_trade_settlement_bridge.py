@@ -81,6 +81,16 @@ class TestTradeSettlementBridgeOnTradeSettled:
             hexagram="乾",
         )
 
+    @pytest.mark.parametrize("entry,exit_p", [(0.0, 51000.0), (None, 51000.0), (50000.0, None)])
+    def test_missing_or_zero_prices_infer_wait_not_long(self, tmp_path, entry, exit_p):
+        from dreambuddy_evolution.engines.trade_settlement_bridge import TradeSettlementBridge
+
+        bridge = TradeSettlementBridge(snapshot_dir=str(tmp_path))
+        trade_rec = self._make_trade_rec(entry=entry, exit_p=exit_p)
+        trade_rec.real_direction = None
+
+        assert bridge._infer_real_direction(trade_rec) == "wait"
+
     def test_on_trade_settled_tp(self, tmp_path):
         """盈利平仓 + 方向对 → CS=1.0≥0.9 & TP → ESS +0.05（Phase1.2动态步长）"""
         from dreambuddy_evolution.engines.trade_settlement_bridge import TradeSettlementBridge

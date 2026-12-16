@@ -227,7 +227,13 @@ class DataCenterMarketClient:
         if _last <= 0:
             return {"ok": False, "error": "no_last"}
         # 公共行情无盘口，用最新价填充 bid/ask（价差=0，不影响下单）
-        return {"ok": True, "last": _last, "bid": _last, "ask": _last}
+        return {
+            "ok": True,
+            "last": _last,
+            "bid": _last,
+            "ask": _last,
+            "market_event_time": data.get("timestamp") or data.get("ts"),
+        }
 
     def get_positions(self, inst_id: str | None = None) -> Dict[str, Any]:
         """账户多空占比（22 账本口径），供 okx_market 的持仓维度消费。
@@ -475,6 +481,122 @@ def _authority(dry_run: bool, tags: tuple[str, ...]) -> Callable[[str], bool]:
     return _fn
 
 
+def _default_exploration_db() -> Path:
+    return Path(
+        os.getenv(
+            "EVOLUTION_EXPLORATION_DB",
+            str(_HERE / "runtime" / "exploration_decisions.sqlite3"),
+        )
+    )
+
+
+def _default_ftc_state_db() -> Path:
+    return Path(
+        os.getenv(
+            "EVOLUTION_FTC_STATE_DB",
+            str(_default_exploration_db().with_name("ftc_state.sqlite3")),
+        )
+    )
+
+
+def _build_ftc_feedback(*, dry_run: bool = False):
+    if dry_run:
+        return None
+    try:
+        from dreambuddy_evolution.execution.ftc_feedback import FTCFeedbackStore
+
+        default_path = _default_exploration_db().with_name("ftc_feedback.sqlite3")
+        return FTCFeedbackStore(os.getenv("EVOLUTION_FTC_FEEDBACK_DB", str(default_path)))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("FTC 反馈状态不可用，主链继续: %s", exc)
+        return None
+
+
+def _build_exploration_store(*, dry_run: bool = False):
+    """决策状态独立于 22 账本；baseline 未显式登记时保持 unknown。"""
+    if dry_run:
+        return None
+    try:
+        from dreambuddy_evolution.execution.exploration_decision_store import (
+            ExplorationDecisionStore,
+        )
+
+        store = ExplorationDecisionStore(_default_exploration_db())
+        raw_baseline = os.getenv("EVOLUTION_EXPLORATION_CASE_BASELINE", "").strip()
+        if raw_baseline:
+            baseline = int(raw_baseline)
+            if baseline < 0:
+                raise ValueError("baseline must be >= 0")
+            store.mark_case_count_ready(baseline, source="explicit_online_attributed_baseline")
+        return store
+    except Exception as exc:  # noqa: BLE001 — 学习状态故障不阻断开仓
+        logger.warning("探索决策状态不可用，按 unknown 降级: %s", exc)
+        return None
+
+
+def _execution_notional_fn(gateway: Any, *, ct_val_fn: Callable[[str], float] | None = None):
+    """从 22 已落账开仓批次求实际名义；缺失时返回 None，不用目标金额冒充。"""
+
+    def _notional(execution_decision_id: str) -> float | None:
+        ledger = getattr(gateway, "_ledger", None)
+        if ledger is None:
+            get_ledger = getattr(gateway, "_get_ledger", None)
+            ledger = get_ledger() if callable(get_ledger) else None
+        list_lots = getattr(ledger, "list_lots", None)
+        if not callable(list_lots):
+            return None
+        lots = list_lots(only_open=False) or []
+        matched = [
+            lot for lot in lots if str(lot.get("decision_id") or "") == str(execution_decision_id)
+        ]
+        if not matched:
+            return None
+        if ct_val_fn is None:
+            from position_ledger import ct_val
+
+            contract_value = ct_val
+        else:
+            contract_value = ct_val_fn
+        total = 0.0
+        for lot in matched:
+            qty = float(lot.get("qty") or 0.0)
+            px = float(lot.get("px") or 0.0)
+            if qty <= 0 or px <= 0:
+                return None
+            total += qty * px * float(contract_value(str(lot.get("inst_id") or "")))
+        return total if total > 0 else None
+
+    return _notional
+
+
+def _bind_exploration_execution(store, *, notional_fn=None):
+    """成交后绑定 upstream↔execution；失败只影响学习归因，不影响持仓。"""
+    if store is None:
+        return None
+
+    def _on_opened(ctx, result):
+        signal = ctx.get("signal") or {}
+        payload = signal.get("payload") or {}
+        upstream = str(payload.get("upstream_decision_id") or signal.get("decision_id") or "")
+        execution = str(result.get("decision_id") or "")
+        if not upstream or not execution:
+            return
+        store.bind_execution(upstream, execution)
+        if notional_fn is None or not hasattr(store, "execution_ids"):
+            return
+        total = 0.0
+        for execution_id in store.execution_ids(upstream):
+            notional = notional_fn(execution_id)
+            if notional is None or float(notional) <= 0:
+                return
+            total += float(notional)
+        if total > 0:
+            # 每次按全部 execution 的 22 实际批次重算并覆盖，重试不重复累加。
+            store.record_execution_notional(upstream, total)
+
+    return _on_opened
+
+
 def build_runtime(dry_run: bool, symbols: List[str], bar: str = "1H"):
     """构造 18 行情 + 23 管线 + 22 执行栈。"""
     from credentials import load_okx_config  # 22/executors/credentials.py
@@ -496,6 +618,7 @@ def build_runtime(dry_run: bool, symbols: List[str], bar: str = "1H"):
         trader=None,
         data_center_db=str(DATA_CENTER_DB),
         gene_data_root=str(GENE_DATA_ROOT),
+        ftc_state_path=None if dry_run else str(_default_ftc_state_db()),
     )
 
     tags = tuple(
@@ -506,6 +629,9 @@ def build_runtime(dry_run: bool, symbols: List[str], bar: str = "1H"):
 
     pipeline = EvolutionPipeline()
 
+    _ftc_track_sizing_enabled = str(
+        os.getenv("EVOLUTION_FTC_TRACK_SIZING_ENABLED", "0")
+    ).strip().lower() in {"1", "true", "yes", "on"}
     loop = EvolutionEntryLoop(
         gateway=gateway,
         log_fn=_log_fn,
@@ -513,6 +639,7 @@ def build_runtime(dry_run: bool, symbols: List[str], bar: str = "1H"):
         has_position_fn=guards.has_position,
         cooldown_fn=guards.cooldown,
         subpool_fn=guards.subpool,
+        config={"ftc_track_sizing_enabled": _ftc_track_sizing_enabled},
         track_mult_fn=lambda kd: adapter.get_ftc_track_multiplier(
             (kd or {}).get("top_ftc_track", "exploit")
         ),
@@ -522,13 +649,20 @@ def build_runtime(dry_run: bool, symbols: List[str], bar: str = "1H"):
         asset_class_fn=_coarse_asset_class,
         used_notional_fn=lambda: _positions_snapshot(gateway.list_effective_positions()),
         macro_constraint_fn=load_macro_constraint,
+        on_opened=None,
     )
 
+    exploration_store = _build_exploration_store(dry_run=dry_run)
+    loop.on_opened = _bind_exploration_execution(
+        exploration_store, notional_fn=_execution_notional_fn(gateway)
+    )
     handler = KlineEventHandler(
         mode="Phase2",
         build_position_callback=None,
         project_root=str(_REPO),
         pipeline=pipeline,
+        exploration_store=exploration_store,
+        ftc_feedback=_build_ftc_feedback(dry_run=dry_run),
     )
     runner = EntryRunner(
         adapter=adapter,

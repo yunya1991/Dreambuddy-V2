@@ -47,6 +47,7 @@ class FTCEvolutionBridge:
         confidence_score: float,
         outcome: str,
         pnl_pct: float,
+        event_key: str | None = None,
     ) -> dict[str, Any]:
         """
         交易结算后调用，通过 ReflectionEngine 计算奖惩并回灌 FTC。
@@ -104,7 +105,7 @@ class FTCEvolutionBridge:
         self._gmax = max(0.1, min(0.5, self._gmax * gmax_mult))
 
         # 更新 ε 探索因子
-        self._orch.update_epsilon_on_trade(confidence_score, pnl_pct)
+        self._orch.update_epsilon_on_trade(confidence_score, pnl_pct, event_key=event_key or None)
 
         logger.info(
             f"[FTC-Bridge] {ftc_id}: CS={confidence_score:.2f} {outcome} "
