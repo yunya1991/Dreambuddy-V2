@@ -577,6 +577,9 @@ def compute_on_demand_detail(
         extra_degraded=("computed_on_demand", "not_in_bdsm_snapshot"),
     )
     payload["computed_on_demand"] = True
+    if composite.get("quality_score") is None and payload.get("data_quality") == "sufficient":
+        # 方法覆盖高不等于输入质量已验证；缺少 quality evidence 时不得显示充分。
+        payload["data_quality"] = "partial"
     return payload
 
 
@@ -672,9 +675,15 @@ def build_detail(
         "coverage_error": coverage_error,
         "source": {
             "mode": source_mode,
-            "snapshot_date": (snapshot or {}).get("snapshot_date"),
-            "generated_at": (snapshot or {}).get("generated_at"),
-            "snapshot_file": snapshot_file.name if snapshot_file else None,
+            "snapshot_date": (
+                (snapshot or {}).get("snapshot_date") if source_mode == "snapshot" else None
+            ),
+            "generated_at": (
+                (snapshot or {}).get("generated_at") if source_mode == "snapshot" else None
+            ),
+            "snapshot_file": (
+                snapshot_file.name if snapshot_file and source_mode == "snapshot" else None
+            ),
             "coverage_generated_at": (coverage or {}).get("generated_at"),
         },
     }

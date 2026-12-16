@@ -490,6 +490,65 @@ def test_detail_on_demand_traditional_asset_is_not_snapshot_allowed(tmp_path):
     ]
 
 
+def test_on_demand_missing_quality_evidence_is_partial_and_not_snapshot_sourced(
+    tmp_path, monkeypatch
+):
+    from force_vector.valuation import shadow_adapter
+    from force_vector.valuation.types import MethodResult
+
+    method = MethodResult(
+        method="real_rate",
+        available=True,
+        raw=2.0,
+        vertical_percentile=20.0,
+        confidence=0.8,
+        data_at="2026-12-15",
+        sample_size=180,
+        provenance="FRED.DFII10",
+    )
+    monkeypatch.setattr(
+        shadow_adapter,
+        "build_shadow_methods",
+        lambda *_args, **_kwargs: ([method], {"quality": {"available": False, "score": None}}),
+    )
+    payload = dq.compute_on_demand_detail(
+        "TLT",
+        asset_class="rates_credit",
+        dal_path=str(tmp_path / "readonly.db"),
+        peer_group="rates_credit.core",
+        leader="TLT",
+    )
+    assert payload is not None
+    assert payload["composite"]["composite_allowed"] is True
+    assert payload["composite"]["quality_score"] is None
+    assert payload["data_quality"] == "partial"
+
+    registry_path = _registry(tmp_path)
+    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    registry["peer_groups"].append(
+        {
+            "name": "rates_credit.core",
+            "asset_class": "rates_credit",
+            "leader": "TLT",
+            "members": ["TLT"],
+        }
+    )
+    registry_path.write_text(json.dumps(registry), encoding="utf-8")
+    snapshot_file = _write_snapshot(tmp_path / "snapshots", coins={"BTC": _v2()})
+    assert snapshot_file.exists()
+    detail = dq.build_detail(
+        "TLT",
+        snapshot_dir=str(snapshot_file.parent),
+        registry_path=str(registry_path),
+        coverage_loader=lambda _dal: _coverage(),
+        on_demand_computer=lambda *_args, **_kwargs: payload,
+    )
+    assert detail["source"]["mode"] == "on_demand"
+    assert detail["source"]["snapshot_date"] is None
+    assert detail["source"]["generated_at"] is None
+    assert detail["source"]["snapshot_file"] is None
+
+
 def test_detail_on_demand_failure_falls_back_to_not_emitted(tmp_path):
     registry_path = _registry(tmp_path)
     payload = json.loads(registry_path.read_text(encoding="utf-8"))
