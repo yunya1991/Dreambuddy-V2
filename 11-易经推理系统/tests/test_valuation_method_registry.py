@@ -2,13 +2,12 @@
 """VS2-P1-01：估值契约、条件权重与 fallback 测试。"""
 
 import pytest
-
-from force_vector.valuation.types import MethodResult, percentile_rank
 from force_vector.valuation.method_registry import (
     METHOD_WEIGHTS,
     registry_for,
     resolve_weights,
 )
+from force_vector.valuation.types import MethodResult, percentile_rank
 
 
 def _result(method, available=True, *, imputed=False, confidence=0.8, degraded=()):

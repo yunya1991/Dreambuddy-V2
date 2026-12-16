@@ -63,8 +63,7 @@ def _solve_linear(matrix: List[List[float]], vector: List[float]) -> Optional[Li
     solution = [0.0] * size
     for row in range(size - 1, -1, -1):
         remainder = augmented[row][size] - sum(
-            augmented[row][col] * solution[col]
-            for col in range(row + 1, size)
+            augmented[row][col] * solution[col] for col in range(row + 1, size)
         )
         if abs(augmented[row][row]) <= tolerance:
             return None
@@ -84,17 +83,22 @@ def _prepare_rows(
         symbol = _symbol(raw.get("symbol"))
         multiple = _finite(raw.get("multiple"))
         features = {name: _finite(raw.get(name)) for name in predictors}
-        if not symbol or multiple is None or multiple <= 0 or any(
-            value is None for value in features.values()
+        if (
+            not symbol
+            or multiple is None
+            or multiple <= 0
+            or any(value is None for value in features.values())
         ):
             if symbol:
                 excluded.append(symbol)
             continue
-        complete.append({
-            "symbol": symbol,
-            "log_multiple": math.log(multiple),
-            "features": features,
-        })
+        complete.append(
+            {
+                "symbol": symbol,
+                "log_multiple": math.log(multiple),
+                "features": features,
+            }
+        )
     return complete, excluded
 
 
@@ -164,16 +168,15 @@ def fit_pooled_residuals(
     residuals: Dict[str, float] = {}
     for row in rows:
         x = [1.0] + [row["features"][name] for name in names]
-        fitted = sum(coef * value for coef, value in zip(beta, x))
+        fitted = sum(coef * value for coef, value in zip(beta, x, strict=False))
         residuals[row["symbol"]] = row["log_multiple"] - fitted
 
     residual_values = list(residuals.values())
     residual_pcts = {
         symbol: pct
         for symbol, value in residuals.items()
-        if (pct := percentile_rank(
-            residual_values, value, min_samples=int(min_samples)
-        )) is not None
+        if (pct := percentile_rank(residual_values, value, min_samples=int(min_samples)))
+        is not None
     }
     target_residual = residuals.get(target)
     target_pct = residual_pcts.get(target)
@@ -183,16 +186,18 @@ def fit_pooled_residuals(
 
     coefficients = {"intercept": beta[0]}
     coefficients.update({name: beta[index + 1] for index, name in enumerate(names)})
-    base.update({
-        "available": True,
-        "coefficients": coefficients,
-        "residual_log": target_residual,
-        "residual_pct": target_pct,
-        "residuals_by_symbol": residuals,
-        "residual_pct_by_symbol": residual_pcts,
-        "fallback": None,
-        "degraded": [],
-    })
+    base.update(
+        {
+            "available": True,
+            "coefficients": coefficients,
+            "residual_log": target_residual,
+            "residual_pct": target_pct,
+            "residuals_by_symbol": residuals,
+            "residual_pct_by_symbol": residual_pcts,
+            "fallback": None,
+            "degraded": [],
+        }
+    )
     return base
 
 

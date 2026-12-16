@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import math
 from datetime import date, timedelta
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .crypto_methods import (
     MIN_VERTICAL_WEEKS,
@@ -120,9 +120,7 @@ def _fee_points(protocol: str, db_path: Optional[str]) -> List[Dict[str, Any]]:
     return [point for point in points if isinstance(point, dict)]
 
 
-def _tvl(
-    protocol: str, db_path: Optional[str], as_of: Any = None
-) -> Dict[str, Any]:
+def _tvl(protocol: str, db_path: Optional[str], as_of: Any = None) -> Dict[str, Any]:
     if not protocol or fetch_latest_record is None:
         return {"value": None, "data_at": None, "sub_category": None}
     for sub_category in (f"protocol_tvl_{protocol}", f"historical_tvl_{protocol}"):
@@ -211,12 +209,14 @@ def build_historical_pf_points(
     holder_points = _holder_points(fee_points)
     for _, (day, market_cap) in sorted(chart_by_week.items()):
         trailing_fees = [
-            point for point in fee_points
-            if (point_day := _parse_day(point.get("date") or point.get("timestamp")))
-            is not None and day - timedelta(days=window_days - 1) <= point_day <= day
+            point
+            for point in fee_points
+            if (point_day := _parse_day(point.get("date") or point.get("timestamp"))) is not None
+            and day - timedelta(days=window_days - 1) <= point_day <= day
         ]
         trailing_holders = [
-            point for point in holder_points
+            point
+            for point in holder_points
             if (point_day := _parse_day(point.get("date"))) is not None
             and day - timedelta(days=window_days - 1) <= point_day <= day
         ]
@@ -235,9 +235,7 @@ def build_historical_pf_points(
     return output
 
 
-def _freshness_degraded(
-    sub_category: str, data_at: Any, as_of: Any
-) -> List[str]:
+def _freshness_degraded(sub_category: str, data_at: Any, as_of: Any) -> List[str]:
     try:
         freshness = evaluate_input_freshness(
             sub_category=sub_category,
@@ -274,9 +272,7 @@ def _build_vertical_mc(
     )
     latest_day = weekly[-1][0] if weekly else None
     freshness_degraded = (
-        _freshness_degraded(f"chart_{coin_id}", latest_day, as_of)
-        if latest_day is not None
-        else []
+        _freshness_degraded(f"chart_{coin_id}", latest_day, as_of) if latest_day is not None else []
     )
     stale = "stale_input" in freshness_degraded
     degraded = list(freshness_degraded)
@@ -318,13 +314,15 @@ def build_shadow_methods(
     cutoff_day = _parse_day(as_of) if as_of else None
     if cutoff_day is not None:
         chart = [
-            point for point in chart
+            point
+            for point in chart
             if (day := _parse_day(point.get("date"))) is not None and day <= cutoff_day
         ]
         fees = [
-            point for point in fees
-            if (day := _parse_day(point.get("date") or point.get("timestamp")))
-            is not None and day <= cutoff_day
+            point
+            for point in fees
+            if (day := _parse_day(point.get("date") or point.get("timestamp"))) is not None
+            and day <= cutoff_day
         ]
     revenue = dict(normalized_revenue or {})
     revenue_day = _parse_day(revenue.get("as_of")) if revenue.get("as_of") else None
@@ -360,16 +358,17 @@ def build_shadow_methods(
     tvl_value = tvl_info.get("value")
     chart_latest = chart[-1]["date"] if chart else None
     chart_freshness = (
-        _freshness_degraded(f"chart_{coin_id}", chart_latest, as_of)
-        if chart_latest else []
+        _freshness_degraded(f"chart_{coin_id}", chart_latest, as_of) if chart_latest else []
     )
     tvl_freshness = list(chart_freshness)
     if tvl_value is not None and tvl_info.get("data_at"):
-        tvl_freshness.extend(_freshness_degraded(
-            str(tvl_info.get("sub_category") or f"protocol_tvl_{protocol}"),
-            tvl_info.get("data_at"),
-            as_of,
-        ))
+        tvl_freshness.extend(
+            _freshness_degraded(
+                str(tvl_info.get("sub_category") or f"protocol_tvl_{protocol}"),
+                tvl_info.get("data_at"),
+                as_of,
+            )
+        )
     tvl = build_mc_tvl(
         coin,
         current_cap,
@@ -382,7 +381,10 @@ def build_shadow_methods(
     # 没有真实链上 transfer volume 输入时仍登记 NVT，但 raw=None；不得用
     # 交易所成交量、费用或活跃地址冒充。
     nvt = build_nvt(
-        coin, current_cap, None, as_of=as_of,
+        coin,
+        current_cap,
+        None,
+        as_of=as_of,
         freshness_degraded=chart_freshness,
     )
     vertical_mc = _build_vertical_mc(chart, as_of, coin_id or "")
@@ -399,7 +401,8 @@ def build_shadow_methods(
     bootstrap_histories: Dict[str, List[float]] = {}
     if pf_history:
         bootstrap_histories["token_holder_p_f"] = [
-            float(point["multiple"]) for point in pf_history
+            float(point["multiple"])
+            for point in pf_history
             if _number(point.get("multiple")) is not None
         ]
     chart_weekly = weekly_last(chart, "market_cap", as_of=as_of)

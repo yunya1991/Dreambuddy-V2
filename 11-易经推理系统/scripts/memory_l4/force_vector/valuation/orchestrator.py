@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 import math
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from .method_registry import resolve_weights
@@ -84,11 +84,13 @@ def build_macro_state(
     # β，也需要 x_now 与历史中位数；本函数不臆造这些宏观输入。
     macro_support = 0.0
     input_confidence = (
-        min(regime_confidence, max(
-            (_finite(item.get("confidence")) or 0.0
-             for item in significant_betas.values()),
-            default=0.0,
-        ))
+        min(
+            regime_confidence,
+            max(
+                (_finite(item.get("confidence")) or 0.0 for item in significant_betas.values()),
+                default=0.0,
+            ),
+        )
         if significant_betas and regime_name != "unknown"
         else 0.0
     )
@@ -184,9 +186,7 @@ def compose_composite(
 ) -> Dict[str, Any]:
     """按条件权重和证据置信度合成；不准入时分数为 None。"""
     methods = list(results or [])
-    resolution = resolve_weights(
-        peer_group, methods, allow_imputed=allow_imputed
-    )
+    resolution = resolve_weights(peer_group, methods, allow_imputed=allow_imputed)
     by_name = {result.method: result for result in methods}
     weighted_numerator = 0.0
     weighted_denominator = 0.0
@@ -220,18 +220,12 @@ def compose_composite(
     else:
         quality_score = clamp(quality_score)
         quality_gate = (
-            QUALITY_GATE_FULL
-            if quality_score >= QUALITY_WEAK_THRESHOLD
-            else QUALITY_GATE_WEAK
+            QUALITY_GATE_FULL if quality_score >= QUALITY_WEAK_THRESHOLD else QUALITY_GATE_WEAK
         )
         if quality_score < QUALITY_WEAK_THRESHOLD:
             degraded.append("quality_weak")
 
-    weighted_pct = (
-        weighted_numerator / weighted_denominator
-        if weighted_denominator > 0
-        else None
-    )
+    weighted_pct = weighted_numerator / weighted_denominator if weighted_denominator > 0 else None
     allowed = bool(
         resolution.get("composite_allowed")
         and weighted_pct is not None
@@ -248,11 +242,7 @@ def compose_composite(
         if allowed and weighted_pct is not None
         else None
     )
-    interval = (
-        _interval_to_scores(percentile_interval, quality_gate)
-        if allowed
-        else None
-    )
+    interval = _interval_to_scores(percentile_interval, quality_gate) if allowed else None
     interval_basis = "supplied_confidence_band" if interval is not None else None
     interval_details: Dict[str, Any] = {}
     if allowed and interval is None and bootstrap_histories:
@@ -284,20 +274,15 @@ def compose_composite(
                 if values:
                     replicates[name] = values
             else:
-                degraded.extend(
-                    f"{name}_{reason}" for reason in band.get("degraded", [])
-                )
+                degraded.extend(f"{name}_{reason}" for reason in band.get("degraded", []))
         if len(replicates) == len(used_methods) and replicates:
-            combined_band = combine_percentile_replicates(
-                replicates, resolution["weights"]
-            )
+            combined_band = combine_percentile_replicates(replicates, resolution["weights"])
             if combined_band.get("available"):
-                interval = _interval_to_scores(
-                    combined_band["percentile_interval"], quality_gate
-                )
+                interval = _interval_to_scores(combined_band["percentile_interval"], quality_gate)
                 interval_basis = "block_bootstrap"
                 interval_details = {
-                    key: value for key, value in combined_band.items()
+                    key: value
+                    for key, value in combined_band.items()
                     if key not in {"schema", "weights"}
                 }
                 first_band = next(iter(method_bands.values()), {})
@@ -377,9 +362,7 @@ def build_valuation_snapshot(
     available_methods = sum(1 for result in methods if result.available)
     registered_methods = max(
         1,
-        int(registered_method_count)
-        if registered_method_count is not None
-        else len(methods),
+        int(registered_method_count) if registered_method_count is not None else len(methods),
     )
     coverage_ratio = available_methods / registered_methods
     if not methods or available_methods == 0:

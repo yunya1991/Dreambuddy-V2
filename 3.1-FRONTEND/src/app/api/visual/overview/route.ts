@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import path from 'path';
-import fs from 'fs/promises';
-import crypto from 'crypto';
+import {
+  loadOverviewDiskCache,
+  saveOverviewDiskCache,
+} from '@/lib/visual/overview-disk-cache';
 
 const execFileAsync = promisify(execFile);
 
@@ -93,31 +95,6 @@ function pageCacheKey(page: EightPage): string {
 const CACHE_TTL_MS = 60_000;
 const cache = new Map<string, { at: number; data: any }>();
 const inFlight = new Map<string, Promise<any>>();
-const DISK_CACHE_DIR = path.join(process.cwd(), '.cache', 'visual-overview');
-
-function diskCachePath(cacheKey: string): string {
-  const hash = crypto.createHash('sha1').update(cacheKey).digest('hex');
-  return path.join(DISK_CACHE_DIR, `${hash}.json`);
-}
-
-async function saveDiskCache(cacheKey: string, data: any): Promise<void> {
-  try {
-    await fs.mkdir(DISK_CACHE_DIR, { recursive: true });
-    await fs.writeFile(diskCachePath(cacheKey), JSON.stringify(data), 'utf8');
-  } catch {
-    // 缓存写失败不影响主链路
-  }
-}
-
-async function loadDiskCache(cacheKey: string): Promise<any | null> {
-  try {
-    const raw = await fs.readFile(diskCachePath(cacheKey), 'utf8');
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
-
 export async function GET(request: NextRequest) {
   const symbols = normalizeSymbols(request.nextUrl.searchParams.get('symbols'));
   // 点亮影带期数（T9-2）：0 = 不回溯（保持旧 payload）；上限 45 期，避免超时
@@ -135,7 +112,7 @@ export async function GET(request: NextRequest) {
       .then((data) => {
         if (data?.ok) {
           cache.set(cacheKey, { at: Date.now(), data });
-          void saveDiskCache(cacheKey, data);
+          void saveOverviewDiskCache(cacheKey, data);
         }
         return data;
       })
@@ -152,7 +129,7 @@ export async function GET(request: NextRequest) {
   }
 
   // SWR：有上一份成功快照就立即返回（stale），后台刷新；避免外部行情源抖动时整页空白/长等待。
-  const disk = hit ? null : await loadDiskCache(cacheKey);
+  const disk = hit ? null : await loadOverviewDiskCache(cacheKey);
   const fallback = hit?.data ?? (disk?.ok ? disk : null);
   if (fallback?.ok) {
     cache.set(cacheKey, { at: hit?.at ?? 0, data: fallback });

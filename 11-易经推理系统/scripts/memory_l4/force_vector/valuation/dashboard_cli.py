@@ -73,9 +73,7 @@ def _dispatch(args: argparse.Namespace) -> Dict[str, Any]:
             dal_path=_dal_path(),
         )
     if args.command == "coverage":
-        return dq.build_coverage(
-            registry_path=_registry_path(), dal_path=_dal_path()
-        )
+        return dq.build_coverage(registry_path=_registry_path(), dal_path=_dal_path())
     if args.command == "hypotheses":
         return dq.build_hypotheses(
             report_path=_env("VALUATION_BACKTEST_REPORT"),

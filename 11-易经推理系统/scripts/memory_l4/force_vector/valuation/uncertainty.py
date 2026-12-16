@@ -128,14 +128,17 @@ def bootstrap_percentile_band(
     if degraded:
         return empty
 
-    replicates = bootstrap_percentile_replicates(
-        values,
-        target,
-        iterations=iterations,
-        seed=seed,
-        block_size=block_size,
-        min_history=min_history,
-    ) or []
+    replicates = (
+        bootstrap_percentile_replicates(
+            values,
+            target,
+            iterations=iterations,
+            seed=seed,
+            block_size=block_size,
+            min_history=min_history,
+        )
+        or []
+    )
     if not replicates:
         degraded.append("no_replicates")
         return {**empty, "degraded": degraded}
@@ -164,10 +167,7 @@ def combine_percentile_replicates(
         for name, values in (replicates_by_method or {}).items()
         if values
     }
-    valid_weights = {
-        name: max(0.0, _finite(weights.get(name)) or 0.0)
-        for name in usable
-    }
+    valid_weights = {name: max(0.0, _finite(weights.get(name)) or 0.0) for name in usable}
     total_weight = sum(valid_weights.values())
     if not usable or total_weight <= 0:
         return {
@@ -226,9 +226,7 @@ def evaluate_interval_coverage(
         "available": bool(enough and coverage is not None),
         "n": n,
         "min_observations": int(min_observations),
-        "coverage": (
-            round(coverage, 6) if enough and coverage is not None else None
-        ),
+        "coverage": (round(coverage, 6) if enough and coverage is not None else None),
         "observed_coverage": round(coverage, 6) if coverage is not None else None,
         "target_range": [target_low, target_high],
         "within_target": bool(

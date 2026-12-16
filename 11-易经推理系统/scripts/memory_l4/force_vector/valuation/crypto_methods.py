@@ -163,9 +163,7 @@ def _finalize_multiple(
         if raw is not None
         else None
     )
-    horizontal, peer_count = _peer_percentile(
-        symbol, raw, peers_current, min_peers=min_peers
-    )
+    horizontal, peer_count = _peer_percentile(symbol, raw, peers_current, min_peers=min_peers)
 
     reasons = list(degraded)
     reasons.extend(freshness_degraded)
@@ -186,11 +184,7 @@ def _finalize_multiple(
     normalized = vertical if vertical is not None else horizontal
     return MethodResult(
         method=method,
-        available=bool(
-            raw is not None
-            and normalized is not None
-            and "stale_input" not in reasons
-        ),
+        available=bool(raw is not None and normalized is not None and "stale_input" not in reasons),
         raw=raw,
         vertical_percentile=vertical,
         horizontal_percentile=horizontal,
@@ -389,10 +383,7 @@ def quality_from_components(
 
     total_weight = sum(max(0.0, configured.get(name, 1.0)) for name in available)
     score = (
-        sum(
-            value * max(0.0, configured.get(name, 1.0))
-            for name, value in available.items()
-        )
+        sum(value * max(0.0, configured.get(name, 1.0)) for name, value in available.items())
         / total_weight
         if total_weight > 0
         else None

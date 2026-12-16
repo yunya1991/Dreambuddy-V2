@@ -18,7 +18,7 @@ from __future__ import annotations
 import math
 from datetime import date, datetime, timedelta, timezone
 from statistics import median
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 WINDOW_DAYS = 90
 MIN_OBSERVATION_DAYS = 60

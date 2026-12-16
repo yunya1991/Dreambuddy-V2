@@ -59,9 +59,7 @@ def evaluate_snapshot_health(
     waterline_nonempty = bool(waterlines)
 
     coverage_ratio = (non_neutral / total) if total else 0.0
-    freshness = evaluate_artifact_freshness(
-        snapshot, now=now, ttl_hours=float(stale_hours)
-    )
+    freshness = evaluate_artifact_freshness(snapshot, now=now, ttl_hours=float(stale_hours))
     stale = bool(freshness["stale"])
     age_hours = freshness["age_hours"]
 
@@ -79,18 +77,15 @@ def evaluate_snapshot_health(
         degraded.append("waterline_empty")
     degraded = list(dict.fromkeys(degraded))
 
-    neutral_all = bool(total) and neutral_count == total and e8_nonzero == 0 and not waterline_nonempty
+    neutral_all = (
+        bool(total) and neutral_count == total and e8_nonzero == 0 and not waterline_nonempty
+    )
 
     if not total or neutral_all:
         status = "degraded"
     elif coverage_ratio < 0.3:
         status = "insufficient"
-    elif (
-        coverage_ratio < 0.5
-        or not waterline_nonempty
-        or stale_input
-        or unknown_inputs
-    ):
+    elif coverage_ratio < 0.5 or not waterline_nonempty or stale_input or unknown_inputs:
         status = "partial"
     else:
         status = "ok"
@@ -124,9 +119,7 @@ def evaluate_snapshot_health(
     }
 
 
-def apply_snapshot_health(
-    snapshot: Dict[str, Any], stale_hours: int = 48
-) -> Dict[str, Any]:
+def apply_snapshot_health(snapshot: Dict[str, Any], stale_hours: int = 48) -> Dict[str, Any]:
     snapshot["valuation_health"] = evaluate_snapshot_health(snapshot, stale_hours=stale_hours)
     return snapshot
 

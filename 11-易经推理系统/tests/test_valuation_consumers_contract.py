@@ -6,7 +6,9 @@ import os
 
 import force_vector.valuation as valuation_pkg
 
-_REPO = os.path.normpath(os.path.join(os.path.dirname(valuation_pkg.__file__), "..", "..", "..", "..", ".."))
+_REPO = os.path.normpath(
+    os.path.join(os.path.dirname(valuation_pkg.__file__), "..", "..", "..", "..", "..")
+)
 _REGISTRY = os.path.join(os.path.dirname(valuation_pkg.__file__), "consumers.json")
 
 

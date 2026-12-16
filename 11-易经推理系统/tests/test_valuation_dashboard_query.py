@@ -5,9 +5,7 @@ import json
 from pathlib import Path
 
 import pytest
-
 from force_vector.valuation import dashboard_query as dq
-
 
 SCHEMA = "valuation_v2.snapshot.v1"
 
@@ -238,9 +236,7 @@ def test_latest_snapshot_selected_by_snapshot_date(tmp_path):
 
 def test_corrupt_latest_snapshot_fails_instead_of_using_old_file(tmp_path):
     snapshots = tmp_path / "snapshots"
-    _write_snapshot(
-        snapshots, date="20261213", coins={"BTC": {"valuation_v2": _v2()}}
-    )
+    _write_snapshot(snapshots, date="20261213", coins={"BTC": {"valuation_v2": _v2()}})
     latest = snapshots / "bdsm_snapshot_20261214.json"
     latest.write_text("{broken", encoding="utf-8")
     with pytest.raises(dq.DashboardQueryError) as exc:
@@ -312,9 +308,7 @@ def test_empty_coverage_methods_do_not_override_adapter_availability(tmp_path):
 
 
 def test_overview_filters_and_invalid_status(tmp_path):
-    _write_snapshot(
-        tmp_path / "snapshots", coins={"BTC": {"valuation_v2": _v2()}}
-    )
+    _write_snapshot(tmp_path / "snapshots", coins={"BTC": {"valuation_v2": _v2()}})
     allowed = _overview(tmp_path, status="allowed")
     assert [item["symbol"] for item in allowed["items"]] == ["BTC"]
     assert allowed["summary"]["registered_asset_count"] == 3
@@ -337,7 +331,9 @@ def test_overview_filters_and_invalid_status(tmp_path):
 def test_unsupported_backtest_schema_is_invalid(tmp_path):
     path = tmp_path / "report.json"
     path.write_text(
-        json.dumps({"schema": "unknown.report.v99", "status": "evaluated"},),
+        json.dumps(
+            {"schema": "unknown.report.v99", "status": "evaluated"},
+        ),
         encoding="utf-8",
     )
     result = dq.build_hypotheses(report_path=str(path))
@@ -356,9 +352,7 @@ def test_coverage_failure_keeps_items_and_nulls_dependent_kpis(tmp_path):
 
 
 def test_detail_requires_registered_symbol_and_returns_full_snapshot(tmp_path):
-    _write_snapshot(
-        tmp_path / "snapshots", coins={"BTC": {"valuation_v2": _v2()}}
-    )
+    _write_snapshot(tmp_path / "snapshots", coins={"BTC": {"valuation_v2": _v2()}})
     detail = dq.build_detail(
         "btc",
         snapshot_dir=str(tmp_path / "snapshots"),

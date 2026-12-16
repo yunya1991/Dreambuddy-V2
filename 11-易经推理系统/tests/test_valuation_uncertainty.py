@@ -2,10 +2,9 @@
 """V12/H9：估值百分位 block bootstrap 与区间覆盖率测试。"""
 
 import pytest
-
 from force_vector.valuation.uncertainty import (
-    bootstrap_percentile_replicates,
     bootstrap_percentile_band,
+    bootstrap_percentile_replicates,
     combine_percentile_replicates,
     evaluate_interval_coverage,
 )
@@ -16,15 +15,12 @@ def _history(n=180):
 
 
 def test_bootstrap_refuses_short_history_and_invalid_controls():
-    assert bootstrap_percentile_replicates(
-        _history(179), 50.0, iterations=100, seed=7
-    ) is None
-    assert bootstrap_percentile_band(
-        _history(), 50.0, iterations=0, seed=7
-    )["available"] is False
-    assert "invalid_iterations" in bootstrap_percentile_band(
-        _history(), 50.0, iterations=0, seed=7
-    )["degraded"]
+    assert bootstrap_percentile_replicates(_history(179), 50.0, iterations=100, seed=7) is None
+    assert bootstrap_percentile_band(_history(), 50.0, iterations=0, seed=7)["available"] is False
+    assert (
+        "invalid_iterations"
+        in bootstrap_percentile_band(_history(), 50.0, iterations=0, seed=7)["degraded"]
+    )
 
 
 def test_bootstrap_is_deterministic_and_current_extreme_has_degenerate_band():
@@ -38,9 +34,7 @@ def test_bootstrap_is_deterministic_and_current_extreme_has_degenerate_band():
     assert len(first) == 200
     assert set(first) == {100.0}
 
-    band = bootstrap_percentile_band(
-        _history(), 50.0, iterations=300, seed=42, confidence=0.8
-    )
+    band = bootstrap_percentile_band(_history(), 50.0, iterations=300, seed=42, confidence=0.8)
     assert band["available"] is True
     assert band["confidence_level"] == 0.8
     assert band["block_size"] == 12
@@ -62,7 +56,9 @@ def test_combine_replicates_uses_fixed_weights_and_quantiles():
 
 def test_interval_coverage_gate_requires_enough_observations():
     rows = [
-        {"covered": True}, {"covered": False}, {"covered": True},
+        {"covered": True},
+        {"covered": False},
+        {"covered": True},
     ] * 10
     result = evaluate_interval_coverage(rows, min_observations=30)
     assert result["n"] == 30
