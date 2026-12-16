@@ -23,6 +23,11 @@ export const BLOCKER_LABELS: Record<string, string> = {
   invalid_v2_payload: 'v2 数据损坏',
   symbol_mismatch: '资产标识不一致',
   composite_not_allowed: '合成未准入',
+  no_real_method: '无真实可用方法',
+  no_weighted_percentile: '无可用加权分位',
+  on_demand_unavailable: '按需试算暂不可用',
+  not_in_bdsm_snapshot: '未进入 BDSM 快照',
+  computed_on_demand: '按需试算',
 };
 
 export function formatNumber(value: unknown, digits = 1): string {

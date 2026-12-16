@@ -68,7 +68,7 @@ export function AssetDetail({
   const methods = data.methods || [];
   const allowed = data.status === 'allowed';
   const onDemand = data.status === 'computed_on_demand';
-  const showValues = allowed || onDemand;
+  const showValues = allowed || (onDemand && composite.composite_allowed === true);
   const percentile = showValues ? data.weighted_percentile : null;
 
   return (
@@ -104,7 +104,7 @@ export function AssetDetail({
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <Metric label="加权估值分位" value={formatNumber(percentile, 1)} hint="0=相对便宜，100=相对昂贵" />
           <Metric label="低估分" value={formatNumber(showValues ? data.undervalued_score : null, 2)} />
-          <Metric label="80% 区间（低估分）" value={formatInterval(showValues ? data.interval : null)} hint={data.interval_basis || '按需试算不跑 bootstrap'} />
+          <Metric label="80% 区间（低估分）" value={formatInterval(showValues ? data.interval : null)} hint={showValues ? data.interval_basis || '—' : onDemand ? '试算未准入或未生成区间' : '仅正式 allowed 展示'} />
           <Metric label="Quality gate" value={formatNumber(composite.quality_gate, 2)} />
         </div>
         <div className="mt-4">

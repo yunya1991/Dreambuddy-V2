@@ -641,7 +641,9 @@ def build_detail(
         composite = _empty_composite()
     else:
         composite = dict(payload.get("composite") or {})
-    show_values = status in {"allowed", "computed_on_demand"}
+    show_values = status == "allowed" or (
+        status == "computed_on_demand" and composite.get("composite_allowed") is True
+    )
     degraded = list((payload or {}).get("degraded") or [])
     degraded.extend(on_demand_degraded)
     return {
