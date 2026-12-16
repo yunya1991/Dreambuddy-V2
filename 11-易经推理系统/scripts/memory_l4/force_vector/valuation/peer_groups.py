@@ -18,9 +18,7 @@ _SCHEMA_VERSION = "1.0"
 # valuation/ → force_vector → memory_l4 → scripts → 11-易经推理系统 → repo
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 _REPO_ROOT = os.path.normpath(os.path.join(_THIS_DIR, "..", "..", "..", "..", ".."))
-_DEFAULT_PATH = os.path.join(
-    _REPO_ROOT, "40-周期神经网络系统", "config", "peer_groups.json"
-)
+_DEFAULT_PATH = os.path.join(_REPO_ROOT, "40-周期神经网络系统", "config", "peer_groups.json")
 
 
 @dataclass(frozen=True)
@@ -155,9 +153,7 @@ def validate_registry(registry: Registry) -> List[str]:
 
         for symbol in group.members:
             if symbol in seen_symbols:
-                errors.append(
-                    f"symbol {symbol} 同时属于 {seen_symbols[symbol]} 与 {group.name}"
-                )
+                errors.append(f"symbol {symbol} 同时属于 {seen_symbols[symbol]} 与 {group.name}")
             seen_symbols[symbol] = group.name
 
     for item in registry.pending:

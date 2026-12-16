@@ -4,7 +4,6 @@
 from datetime import date, timedelta
 
 import pytest
-
 from force_vector.valuation import backtest_data as bd
 from force_vector.valuation.backtest_data import (
     build_forward_return,
@@ -31,15 +30,12 @@ def test_snapshot_waterline_never_falls_back_to_legacy_percentile():
 def test_forward_return_uses_closed_prices_and_requires_horizon():
     start = date(2026, 1, 1)
     prices = [
-        {"date": (start + timedelta(days=i)).isoformat(), "price": 100.0 + i}
-        for i in range(45)
+        {"date": (start + timedelta(days=i)).isoformat(), "price": 100.0 + i} for i in range(45)
     ]
     result = build_forward_return(prices, "2026-01-01", horizon_days=30)
     assert result["entry_date"] == "2026-01-02"
     assert result["exit_date"] == "2026-01-31"
-    assert result["forward_30d_return_pct"] == pytest.approx(
-        (130.0 / 101.0 - 1.0) * 100.0
-    )
+    assert result["forward_30d_return_pct"] == pytest.approx((130.0 / 101.0 - 1.0) * 100.0)
 
     late = build_forward_return(prices, "2026-01-20", horizon_days=30)
     assert late is None

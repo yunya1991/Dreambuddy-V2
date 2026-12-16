@@ -2,13 +2,12 @@
 """VS2-P1-07：合成分、宏观缺失门禁与完整快照契约测试。"""
 
 import pytest
-
-from force_vector.valuation.types import MethodResult
 from force_vector.valuation.orchestrator import (
     build_macro_state,
     build_valuation_snapshot,
     compose_composite,
 )
+from force_vector.valuation.types import MethodResult
 
 
 def _pf(pct=20.0, confidence=0.8, **kwargs):
@@ -38,9 +37,7 @@ def test_composite_uses_min_evidence_confidence_and_quality_gate():
 
 
 def test_low_or_missing_quality_uses_seven_tenths_not_fake_full_quality():
-    low = compose_composite(
-        "crypto.defi", [_pf()], quality={"score": 0.2, "available": True}
-    )
+    low = compose_composite("crypto.defi", [_pf()], quality={"score": 0.2, "available": True})
     assert low["quality_gate"] == 0.7
     assert low["undervalued_score"] == pytest.approx(0.42)
 
@@ -53,7 +50,9 @@ def test_low_or_missing_quality_uses_seven_tenths_not_fake_full_quality():
 def test_real_weight_gate_blocks_score_and_interval():
     imputed = _pf(imputed=0.4, confidence=0.3)
     result = compose_composite(
-        "crypto.defi", [imputed], allow_imputed=True,
+        "crypto.defi",
+        [imputed],
+        allow_imputed=True,
         percentile_interval=[10.0, 30.0],
     )
     assert result["composite_allowed"] is False
@@ -142,8 +141,13 @@ def test_snapshot_has_complete_v2_sections_but_never_overwrites_legacy_values():
     assert snapshot["symbol"] == "UNI"
     assert snapshot["as_of"] == "2026-12-13"
     assert set(snapshot) >= {
-        "macro", "peer_center", "methods", "composite", "data_quality",
-        "degraded", "health",
+        "macro",
+        "peer_center",
+        "methods",
+        "composite",
+        "data_quality",
+        "degraded",
+        "health",
     }
     assert snapshot["fundamental_valuation_percentile"] == 77.0
     assert snapshot["technical_extension_percentile"] == 66.0

@@ -36,9 +36,7 @@ BACKTEST_SCHEMA = "valuation_v2.p1_backtest_report.v1"
 INTERVAL_SCHEMA = "valuation_v2.interval_coverage.v1"
 VERTICAL_REQUIRED_ASSET_CLASSES = frozenset({"crypto", "us_stock", "rates_credit"})
 ADAPTER_AVAILABLE_ASSET_CLASSES = frozenset({"crypto"})
-STATUSES = frozenset(
-    {"all", "allowed", "not_allowed", "not_emitted", "method_not_configured"}
-)
+STATUSES = frozenset({"all", "allowed", "not_allowed", "not_emitted", "method_not_configured"})
 _SYMBOL_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _SNAPSHOT_RE = re.compile(r"^bdsm_snapshot_(\d{8})\.json$")
 
@@ -98,8 +96,7 @@ def _load_latest_snapshot(directory: str) -> Tuple[Optional[Dict[str, Any]], Opt
     if not root.is_dir():
         return None, None
     files = [
-        path for path in root.iterdir()
-        if path.is_file() and _SNAPSHOT_RE.fullmatch(path.name)
+        path for path in root.iterdir() if path.is_file() and _SNAPSHOT_RE.fullmatch(path.name)
     ]
     if not files:
         return None, None
@@ -125,9 +122,7 @@ def _coverage_index(matrix: Optional[Mapping[str, Any]]) -> Dict[str, Dict[str, 
     return index
 
 
-def _member_coverage(
-    member: Optional[Mapping[str, Any]], asset_class: str
-) -> Dict[str, Any]:
+def _member_coverage(member: Optional[Mapping[str, Any]], asset_class: str) -> Dict[str, Any]:
     vertical_required = asset_class in VERTICAL_REQUIRED_ASSET_CLASSES
     methods = member.get("methods") if isinstance(member, Mapping) else {}
     methods = methods if isinstance(methods, Mapping) else {}
@@ -175,10 +170,7 @@ def _read_optional_report(
     if not file_path.is_file():
         return None, None
     payload = _read_json(file_path, code="report_invalid", status=200)
-    if (
-        not isinstance(payload, dict)
-        or payload.get("schema") != expected_schema
-    ):
+    if not isinstance(payload, dict) or payload.get("schema") != expected_schema:
         raise DashboardQueryError("report_invalid", "审计报告结构或 schema 无效", 200)
     return payload, file_path.name
 
@@ -189,9 +181,7 @@ def build_hypotheses(
     interval_report_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     try:
-        report, report_name = _read_optional_report(
-            report_path, expected_schema=BACKTEST_SCHEMA
-        )
+        report, report_name = _read_optional_report(report_path, expected_schema=BACKTEST_SCHEMA)
         report_error = None
     except DashboardQueryError as exc:
         report, report_name, report_error = None, None, exc.code
@@ -210,9 +200,13 @@ def build_hypotheses(
         status = _hypothesis_summary_status(report)
 
     h9_status = (
-        "report_invalid" if interval_error
-        else "audit_not_generated" if interval is None
-        else str(interval.get("status") or "evaluated")
+        "report_invalid"
+        if interval_error
+        else (
+            "audit_not_generated"
+            if interval is None
+            else str(interval.get("status") or "evaluated")
+        )
     )
     return {
         "schema": "valuation_v2.dashboard_hypotheses.v1",
@@ -380,15 +374,10 @@ def _build_items(
             composite = (payload or {}).get("composite")
             composite = composite if isinstance(composite, Mapping) else {}
             allowed = status == "allowed"
-            member_coverage = _member_coverage(
-                coverage_by_symbol.get(symbol), group.asset_class
-            )
+            member_coverage = _member_coverage(coverage_by_symbol.get(symbol), group.asset_class)
             # 是否存在估值适配器由 asset class 决定；coverage methods 为空
             # 只说明没有可统计检查，不能覆盖“适配器存在但尚未产出”的事实。
-            if (
-                not adapter_available
-                and status == "not_emitted"
-            ):
+            if not adapter_available and status == "not_emitted":
                 status = "method_not_configured"
             items.append(
                 {
@@ -400,10 +389,14 @@ def _build_items(
                     "primary_blocker": primary or (blockers[0] if blockers else None),
                     "blockers": blockers,
                     "data_quality": (payload or {}).get("data_quality"),
-                    "as_of": (payload or {}).get("as_of") or snapshot.get("snapshot_date")
-                    if isinstance(snapshot, Mapping)
-                    else None,
-                    "weighted_percentile": composite.get("weighted_percentile") if allowed else None,
+                    "as_of": (
+                        (payload or {}).get("as_of") or snapshot.get("snapshot_date")
+                        if isinstance(snapshot, Mapping)
+                        else None
+                    ),
+                    "weighted_percentile": (
+                        composite.get("weighted_percentile") if allowed else None
+                    ),
                     "undervalued_score": composite.get("undervalued_score") if allowed else None,
                     "interval": composite.get("interval") if allowed else None,
                     "interval_basis": composite.get("interval_basis") if allowed else None,
@@ -424,9 +417,7 @@ def _coverage_summary(
     covered = sum(int(item["coverage"]["covered_methods"]) for item in items)
     applicable = sum(int(item["coverage"]["applicable_methods"]) for item in items)
     pending_history = sum(
-        1
-        for item in items
-        if item["vertical_required"] and not item["has_vertical"]
+        1 for item in items if item["vertical_required"] and not item["has_vertical"]
     )
     return {
         "coverage": {
@@ -464,9 +455,7 @@ def build_overview(
         raise DashboardQueryError("invalid_query", "allowed_only 必须为布尔值", 400)
 
     registry = _load_registry(registry_path)
-    snapshot, snapshot_file = _load_latest_snapshot(
-        snapshot_dir or _default_snapshot_dir()
-    )
+    snapshot, snapshot_file = _load_latest_snapshot(snapshot_dir or _default_snapshot_dir())
     loader = coverage_loader or build_coverage_matrix
     coverage: Optional[Mapping[str, Any]] = None
     coverage_error: Optional[str] = None
@@ -531,13 +520,9 @@ def build_detail(
     group = registry.group_for(normalized)
     if group is None:
         raise DashboardQueryError("symbol_not_registered", "symbol 未注册", 404)
-    snapshot, snapshot_file = _load_latest_snapshot(
-        snapshot_dir or _default_snapshot_dir()
-    )
+    snapshot, snapshot_file = _load_latest_snapshot(snapshot_dir or _default_snapshot_dir())
     raw_coin = (snapshot or {}).get("coins", {}).get(normalized) if snapshot else None
-    status, blockers, payload, primary = _classify_asset(
-        normalized, group.asset_class, raw_coin
-    )
+    status, blockers, payload, primary = _classify_asset(normalized, group.asset_class, raw_coin)
     try:
         coverage = (coverage_loader or build_coverage_matrix)(dal_path)
     except Exception as exc:
@@ -586,7 +571,9 @@ def build_detail(
     }
 
 
-def build_coverage(*, registry_path: Optional[str] = None, dal_path: str = DEFAULT_DAL) -> Dict[str, Any]:
+def build_coverage(
+    *, registry_path: Optional[str] = None, dal_path: str = DEFAULT_DAL
+) -> Dict[str, Any]:
     registry = _load_registry(registry_path)
     try:
         matrix = build_coverage_matrix(dal_path, registry=registry)
@@ -596,9 +583,7 @@ def build_coverage(*, registry_path: Optional[str] = None, dal_path: str = DEFAU
             "coverage matrix 读取失败",
             503,
         ) from exc
-    output = {
-        key: value for key, value in matrix.items() if key != "dal_db"
-    }
+    output = {key: value for key, value in matrix.items() if key != "dal_db"}
     output["schema"] = "valuation_v2.dashboard_coverage.v1"
     output["pending"] = [
         {
@@ -610,7 +595,7 @@ def build_coverage(*, registry_path: Optional[str] = None, dal_path: str = DEFAU
     ]
     for group in output.get("groups") or []:
         asset_class = str(group.get("asset_class") or "")
-        for symbol, member in (group.get("members") or {}).items():
+        for member in (group.get("members") or {}).values():
             enriched = _member_coverage(member, asset_class)
             member.update(
                 {
@@ -627,9 +612,7 @@ def build_coverage(*, registry_path: Optional[str] = None, dal_path: str = DEFAU
 
 
 def _default_snapshot_dir() -> str:
-    return str(
-        Path(__file__).resolve().parents[5] / "11-易经推理系统" / ".workbuddy" / "bdsm"
-    )
+    return str(Path(__file__).resolve().parents[5] / "11-易经推理系统" / ".workbuddy" / "bdsm")
 
 
 __all__ = [

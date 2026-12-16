@@ -14,7 +14,7 @@ import os
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .normalized_revenue import _parse_day
 
@@ -88,10 +88,7 @@ def load_chart_prices(
             continue
         if day is not None and price > 0:
             by_day[day] = price
-    return [
-        {"date": day.isoformat(), "price": by_day[day]}
-        for day in sorted(by_day)
-    ]
+    return [{"date": day.isoformat(), "price": by_day[day]} for day in sorted(by_day)]
 
 
 def build_forward_return(
@@ -119,16 +116,17 @@ def build_forward_return(
     # 快照在信号日收盘后生成，因此禁止使用信号日当天收盘价；最早从
     # 下一 UTC 日入场，最多等待 max_entry_delay_days。
     entry = next(
-        ((day, price) for day, price in ordered
-         if signal < day <= signal + timedelta(days=max_entry_delay_days + 1)),
+        (
+            (day, price)
+            for day, price in ordered
+            if signal < day <= signal + timedelta(days=max_entry_delay_days + 1)
+        ),
         None,
     )
     if entry is None:
         return None
     target = signal + timedelta(days=horizon_days)
-    exit_point = next(
-        ((day, price) for day, price in ordered if day >= target), None
-    )
+    exit_point = next(((day, price) for day, price in ordered if day >= target), None)
     if exit_point is None:
         return None
     entry_day, entry_price = entry
@@ -159,9 +157,7 @@ def select_nonoverlapping_events(
     selected: List[Dict[str, Any]] = []
     for symbol in sorted(by_symbol):
         last_selected: Optional[date] = None
-        ordered = sorted(
-            by_symbol[symbol], key=lambda item: str(item.get("signal_date"))
-        )
+        ordered = sorted(by_symbol[symbol], key=lambda item: str(item.get("signal_date")))
         for event in ordered:
             day = _parse_day(event.get("signal_date"))
             if day is None:
@@ -200,9 +196,7 @@ def load_snapshot_events(
         except (OSError, ValueError):
             continue
         audit["snapshot_files"] += 1
-        snapshot_date = payload.get("snapshot_date") or path.stem.replace(
-            "bdsm_snapshot_", ""
-        )
+        snapshot_date = payload.get("snapshot_date") or path.stem.replace("bdsm_snapshot_", "")
         snapshot_date = str(snapshot_date)
         if len(snapshot_date) == 8 and snapshot_date.isdigit():
             snapshot_date = f"{snapshot_date[:4]}-{snapshot_date[4:6]}-{snapshot_date[6:]}"
@@ -218,11 +212,13 @@ def load_snapshot_events(
                 continue
             audit["v2_allowed_coin_days"] += 1
             if waterline >= threshold:
-                events.append({
-                    "symbol": str(symbol).upper(),
-                    "signal_date": snapshot_date,
-                    "v2_waterline": waterline,
-                })
+                events.append(
+                    {
+                        "symbol": str(symbol).upper(),
+                        "signal_date": snapshot_date,
+                        "v2_waterline": waterline,
+                    }
+                )
     audit["high_waterline_events"] = len(events)
     return events, audit
 
@@ -258,9 +254,7 @@ def build_h2_dataset(
         "h2_raw_events": len(events),
         "h2_completed_events": len(completed),
         "h2_selected_events": len(selected),
-        "h2_forward_30d_returns_pct": [
-            event["forward_30d_return_pct"] for event in selected
-        ],
+        "h2_forward_30d_returns_pct": [event["forward_30d_return_pct"] for event in selected],
         "h2_events": selected,
         "h2_dependence_note": "per-symbol 30d nonoverlap; cross-sectional common-factor dependence remains",
     }

@@ -26,9 +26,7 @@ def test_frequency_aware_ttls_cover_daily_weekly_quarterly_and_monthly():
 
 
 def test_monthly_period_uses_month_end_not_month_start():
-    result = evaluate_input_freshness(
-        sub_category="INDPRO", data_at="2026-10", now=NOW
-    )
+    result = evaluate_input_freshness(sub_category="INDPRO", data_at="2026-10", now=NOW)
     assert result["data_at"] == "2026-10-31T00:00:00+00:00"
     assert result["fresh"] is True
 
@@ -49,9 +47,7 @@ def test_old_business_period_is_stale_even_if_collected_now():
 
 
 def test_fresh_daily_input_and_unknown_age():
-    fresh = evaluate_input_freshness(
-        sub_category="fees_uniswap", data_at="2026-12-12", now=NOW
-    )
+    fresh = evaluate_input_freshness(sub_category="fees_uniswap", data_at="2026-12-12", now=NOW)
     assert fresh["fresh"] is True
     assert fresh["stale"] is False
 

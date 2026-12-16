@@ -107,16 +107,10 @@ def build_peer_center(
     if leader_symbol and leader_symbol not in symbols:
         symbols.insert(0, leader_symbol)
 
-    pct = {
-        symbol: _finite(_mapping_get(vertical_percentiles, symbol))
-        for symbol in symbols
-    }
-    raw = {
-        symbol: _positive(_mapping_get(multiples, symbol))
-        for symbol in symbols
-    }
+    pct = {symbol: _finite(_mapping_get(vertical_percentiles, symbol)) for symbol in symbols}
+    raw = {symbol: _positive(_mapping_get(multiples, symbol)) for symbol in symbols}
     if evidence_confidence is None:
-        confidence = {symbol: 1.0 for symbol in symbols}
+        confidence = dict.fromkeys(symbols, 1.0)
     else:
         confidence = {
             symbol: max(0.0, _finite(_mapping_get(evidence_confidence, symbol)) or 0.0)
@@ -126,7 +120,8 @@ def build_peer_center(
     leader_center = pct.get(leader_symbol)
     nonleaders = [symbol for symbol in symbols if symbol != leader_symbol]
     valid_nonleaders = [
-        symbol for symbol in nonleaders
+        symbol
+        for symbol in nonleaders
         if pct.get(symbol) is not None and confidence.get(symbol, 0.0) > 0
     ]
 
@@ -138,27 +133,29 @@ def build_peer_center(
     if leader_included:
         # 小群体纳入 leader 时，每个使用中的成员固定 1/n，避免 leader 凭
         # 置信度或市值再次主导类中心。
-        weights = {
-            symbol: 1.0 / len(class_symbols) for symbol in class_symbols
-        } if class_symbols else {}
+        weights = (
+            {symbol: 1.0 / len(class_symbols) for symbol in class_symbols} if class_symbols else {}
+        )
     else:
         total_confidence = sum(confidence.get(symbol, 0.0) for symbol in class_symbols)
-        weights = {
-            symbol: confidence.get(symbol, 0.0) / total_confidence
-            for symbol in class_symbols
-        } if total_confidence > 0 else {}
+        weights = (
+            {symbol: confidence.get(symbol, 0.0) / total_confidence for symbol in class_symbols}
+            if total_confidence > 0
+            else {}
+        )
 
-    class_median = weighted_median([
-        (pct[symbol], weights[symbol])
-        for symbol in class_symbols
-        if pct.get(symbol) is not None and weights.get(symbol, 0.0) > 0
-    ])
+    class_median = weighted_median(
+        [
+            (pct[symbol], weights[symbol])
+            for symbol in class_symbols
+            if pct.get(symbol) is not None and weights.get(symbol, 0.0) > 0
+        ]
+    )
 
     raw_class_symbols = [symbol for symbol in class_symbols if raw.get(symbol) is not None]
     center_h = harmonic_mean(raw[symbol] for symbol in raw_class_symbols)
     history_values = [
-        number for item in (pooled_history or [])
-        if (number := _positive(item)) is not None
+        number for item in (pooled_history or []) if (number := _positive(item)) is not None
     ]
     center_h_pct = (
         percentile_rank(
@@ -181,10 +178,13 @@ def build_peer_center(
     }
 
     degraded: List[str] = []
-    valid_member_count = len([
-        symbol for symbol in symbols
-        if raw.get(symbol) is not None and pct.get(symbol) is not None
-    ])
+    valid_member_count = len(
+        [
+            symbol
+            for symbol in symbols
+            if raw.get(symbol) is not None and pct.get(symbol) is not None
+        ]
+    )
     if len(symbols) < int(min_peer_members) or valid_member_count < int(min_peer_members):
         degraded.append("insufficient_peers")
     if center_h is None:
@@ -225,7 +225,7 @@ def build_relative_to_leader(
     """计算 ``log(member/leader)`` 及其在 peer group 内的经验分位。"""
     leader_symbol = _upper(leader)
     values: Dict[str, float] = {}
-    for key in (multiples or {}):
+    for key in multiples or {}:
         symbol = _upper(key)
         number = _positive(_mapping_get(multiples, key))
         if symbol and number is not None:
