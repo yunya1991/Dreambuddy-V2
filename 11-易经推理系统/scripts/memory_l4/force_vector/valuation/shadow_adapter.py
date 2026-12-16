@@ -31,7 +31,7 @@ from .crypto_methods import (
 )
 from .freshness import evaluate_input_freshness
 from .normalized_revenue import _parse_day, normalized_protocol_revenue
-from .types import MethodResult, percentile_rank
+from .types import MethodResult, history_confidence, percentile_rank
 
 try:
     from force_vector._store_port import fetch_chart_timeseries_json, fetch_latest_record
@@ -278,12 +278,19 @@ def _build_vertical_mc(
     degraded = list(freshness_degraded)
     if pct is None:
         degraded.append("insufficient_history")
+    confidence, short_history = history_confidence(
+        0.65 if current is not None else 0.0,
+        len(values),
+        min_weeks=MIN_VERTICAL_WEEKS,
+    )
+    if pct is not None and short_history:
+        degraded.append("short_history")
     return MethodResult(
         method="vertical_mc",
         available=bool(pct is not None and not stale),
         raw=current,
         vertical_percentile=pct,
-        confidence=0.65 if current is not None else 0.0,
+        confidence=confidence,
         provenance="coingecko.chart.market_cap.weekly_last",
         degraded=degraded,
         data_at=latest_day,

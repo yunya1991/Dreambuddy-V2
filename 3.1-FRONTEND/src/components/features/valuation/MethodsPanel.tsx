@@ -32,7 +32,8 @@ export function MethodsPanel() {
         </div>
         <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 text-xs text-slate-300">
           <p className="text-[10px] text-slate-500">纵向历史</p>
-          <p className="mt-2">至少 {data.vertical_min_history} 周</p>
+          <p className="mt-2">{data.vertical_min_history} 周起可计算，{data.bootstrap?.full_history || 180} 周为完整历史</p>
+          <p className="mt-1 text-amber-300">短历史结果降低置信度，不代表完整周期结论</p>
         </div>
       </div>
 

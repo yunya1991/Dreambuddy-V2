@@ -14,8 +14,15 @@ def _history(n=180):
     return [float((i * 7) % 100 + 1) for i in range(n)]
 
 
-def test_bootstrap_refuses_short_history_and_invalid_controls():
-    assert bootstrap_percentile_replicates(_history(179), 50.0, iterations=100, seed=7) is None
+def test_bootstrap_requires_twelve_weeks_and_rejects_invalid_controls():
+    assert bootstrap_percentile_replicates(_history(11), 50.0, iterations=100, seed=7) is None
+    replicates = bootstrap_percentile_replicates(_history(12), 50.0, iterations=100, seed=7)
+    assert len(replicates or []) == 100
+    short_band = bootstrap_percentile_band(_history(12), 50.0, iterations=100, seed=7)
+    assert short_band["available"] is True
+    assert short_band["history_size"] == 12
+    assert short_band["min_history"] == 12
+    assert short_band["block_size"] == 4
     assert bootstrap_percentile_band(_history(), 50.0, iterations=0, seed=7)["available"] is False
     assert (
         "invalid_iterations"
@@ -37,7 +44,7 @@ def test_bootstrap_is_deterministic_and_current_extreme_has_degenerate_band():
     band = bootstrap_percentile_band(_history(), 50.0, iterations=300, seed=42, confidence=0.8)
     assert band["available"] is True
     assert band["confidence_level"] == 0.8
-    assert band["block_size"] == 12
+    assert band["block_size"] == 4
     assert 0.0 <= band["percentile_interval"][0] <= 50.0
     assert 50.0 <= band["percentile_interval"][1] <= 100.0
 

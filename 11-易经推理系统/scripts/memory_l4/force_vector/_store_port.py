@@ -50,8 +50,14 @@ def _pg_enabled() -> bool:
     return store_backend() in ("postgres", "postgresql", "pg")
 
 
-def dal_enabled() -> bool:
-    return store_backend() in _DAL_BACKENDS
+def dal_enabled(switch: str = "") -> bool:
+    """全局 DAL 开关保持原行为；VALUATION_V2 可单独启用，避免影响旧信号。"""
+    if store_backend() in _DAL_BACKENDS:
+        return True
+    return (
+        switch == "VALUATION_V2"
+        and os.environ.get("VALUATION_V2_DAL", "").strip().lower() in _TRUTHY
+    )
 
 
 def dal_db_path() -> str:
@@ -338,7 +344,7 @@ def fetch_chart_timeseries_json(coin_id: str, db_path: str, switch: str = "CHART
     FV_STORE_BACKEND=postgres → 读数据中心 PG，FAIL-OPEN 返回 None。
     FV_STORE_BACKEND=dal → 读 19-DAL mm_metrics，合成为同构 timeseries。
     """
-    if dal_enabled():
+    if dal_enabled(switch):
         try:
             return _dal_chart_timeseries_json(coin_id)
         except Exception:
@@ -461,7 +467,7 @@ def fetch_latest_record(
         filters["category"] = category
     if sub_category is not None:
         filters["sub_category"] = sub_category
-    if dal_enabled():
+    if dal_enabled(switch):
         try:
             if not sub_category:
                 return None

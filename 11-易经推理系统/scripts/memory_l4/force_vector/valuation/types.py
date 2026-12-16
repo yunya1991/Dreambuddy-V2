@@ -3,12 +3,42 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, Optional, Tuple
+
+DEFAULT_MIN_VERTICAL_WEEKS = 12
+FULL_HISTORY_WEEKS = 180
+SHORT_HISTORY_CONFIDENCE_FACTOR = 0.7
+
+
+def configured_min_history_weeks() -> int:
+    raw = os.environ.get("VALUATION_MIN_HISTORY_WEEKS", "").strip()
+    if not raw:
+        return DEFAULT_MIN_VERTICAL_WEEKS
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_MIN_VERTICAL_WEEKS
+    return min(FULL_HISTORY_WEEKS, max(DEFAULT_MIN_VERTICAL_WEEKS, value))
 
 
 def clamp(value: float, low: float = 0.0, high: float = 1.0) -> float:
     return max(low, min(high, float(value)))
+
+
+def history_confidence(
+    confidence: float,
+    sample_size: int,
+    *,
+    min_weeks: int = DEFAULT_MIN_VERTICAL_WEEKS,
+    full_weeks: int = FULL_HISTORY_WEEKS,
+) -> tuple[float, bool]:
+    """短于完整历史时保留结果，但显式降低证据置信度。"""
+    sample_size = max(0, int(sample_size))
+    short = sample_size < max(int(min_weeks), int(full_weeks))
+    factor = SHORT_HISTORY_CONFIDENCE_FACTOR if short and sample_size >= min_weeks else 1.0
+    return clamp(float(confidence) * factor), short
 
 
 def percentile_rank(

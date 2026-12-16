@@ -208,6 +208,8 @@ export interface MethodsData {
   macro: Record<string, number>;
   bootstrap: {
     min_history: number;
+    full_history?: number;
+    short_history_confidence_factor?: number;
     iterations: number;
     block_size: number;
     confidence: number;
