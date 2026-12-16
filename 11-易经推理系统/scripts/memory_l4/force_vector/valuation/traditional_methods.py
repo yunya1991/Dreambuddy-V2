@@ -18,7 +18,7 @@ import math
 from datetime import date
 from typing import Any, Iterable, List, Optional, Sequence, Tuple
 
-from .crypto_methods import _weekly_series
+from .crypto_methods import _point_day
 from .types import DEFAULT_MIN_VERTICAL_WEEKS, MethodResult, history_confidence, percentile_rank
 
 # COT 是周频持仓，至少 52 周才能计算稳定 z-score；分位仍要求 >=12 个有效周。
@@ -29,10 +29,41 @@ _ANCHOR_MAX_WEEKS = 180
 _RATE_CONFIDENCE = {"real_rate": 0.60, "term_spread": 0.55, "credit_spread": 0.55}
 
 
+def _signed_number(value: Any) -> Optional[float]:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 def _series(
     points: Optional[Sequence[Any]], value_key: str = "value", as_of: Any = None
 ) -> List[Tuple[date, float]]:
-    return _weekly_series(points, value_key=value_key, as_of=as_of)
+    """周频保留零/负值；价格正值约束由具体方法负责。"""
+    from .crypto_methods import _parse_day
+
+    cutoff = _parse_day(as_of) if as_of else None
+    by_week: dict[Tuple[int, int], Tuple[date, float]] = {}
+    for point in points or []:
+        if not isinstance(point, dict):
+            continue
+        day = _point_day(point)
+        if day is None or (cutoff is not None and day > cutoff):
+            continue
+        value = _signed_number(point.get(value_key))
+        if value is None and value_key != "value":
+            value = _signed_number(point.get("value"))
+        if value is None:
+            continue
+        iso = day.isocalendar()
+        week = (int(iso.year), int(iso.week))
+        previous = by_week.get(week)
+        if previous is None or day >= previous[0]:
+            by_week[week] = (day, value)
+    return [by_week[week] for week in sorted(by_week)]
 
 
 def _result(

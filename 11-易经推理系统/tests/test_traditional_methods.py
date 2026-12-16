@@ -36,6 +36,29 @@ def test_rate_percentile_reverse_makes_high_yield_cheap():
     assert len(history) == 20
 
 
+def test_signed_rates_and_cot_keep_zero_and_negative_observations():
+    dates = _weekly("2024-01-01", 20)
+    points = [{"date": day, "value": -1.0 + i * 0.2} for i, day in enumerate(dates)]
+
+    result, history = build_rate_percentile(
+        "real_rate", points, as_of=None, min_weeks=12, confidence=0.6
+    )
+
+    assert result.available is True
+    assert result.raw == pytest.approx(2.8)
+    assert len(history) == 20
+    assert history[0] == pytest.approx(-1.0)
+    assert 0.0 in history
+
+    cot_points = [
+        {"date": day, "value": -100.0 + i * 10.0} for i, day in enumerate(_weekly("2023-01-02", 80))
+    ]
+    cot, cot_history = build_cot_z(cot_points)
+    assert cot.available is True
+    assert cot.raw is not None
+    assert all(math.isfinite(value) for value in cot_history)
+
+
 def test_rate_percentile_insufficient_history_is_unavailable():
     dates = _weekly("2024-01-01", 8)
     points = [{"date": day, "value": 2.0} for day in dates]
@@ -263,6 +286,28 @@ def test_xag_ratio_uses_xau_numerator_not_silver_twice(monkeypatch):
 
     assert ratio.available is True
     assert ratio.raw == pytest.approx(80.0)
+
+
+def test_traditional_adapter_preserves_negative_rate_values(monkeypatch):
+    import json
+
+    from force_vector.valuation import shadow_adapter as adapter
+
+    days = _weekly("2023-01-02", 130)
+
+    def fake_records(db_path, source, category, sub_category, switch="", columns=""):
+        if sub_category != "DFII10":
+            return []
+        payload = [{"date": day, "value": -1.0 + i * 0.01} for i, day in enumerate(days)]
+        return [{"metrics": "{}", "timeseries": json.dumps(payload)}]
+
+    monkeypatch.setattr(adapter, "fetch_all_records", fake_records)
+
+    methods, _ = adapter.build_shadow_methods("TLT", asset_class="rates_credit", as_of=days[-1])
+    real_rate = next(method for method in methods if method.method == "real_rate")
+    assert real_rate.available is True
+    assert real_rate.raw == pytest.approx(0.29)
+    assert real_rate.sample_size == 130
 
 
 def test_traditional_adapter_rates_credit_emits_three_methods(monkeypatch):

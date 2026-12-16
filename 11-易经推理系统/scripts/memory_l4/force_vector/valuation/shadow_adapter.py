@@ -444,12 +444,13 @@ def build_shadow_methods(
     normalized_revenue: Optional[Mapping[str, Any]] = None,
     as_of: Any = None,
     asset_class: str = "crypto",
+    dal_path: Optional[str] = None,
 ) -> Tuple[List[MethodResult], Dict[str, Any]]:
     """构造当前可支持的方法列表；额外返回质量/implied growth 诊断。"""
     if asset_class == "precious_metal":
-        return _build_precious_metal_methods(coin, db_path=db_path, as_of=as_of)
+        return _build_precious_metal_methods(coin, db_path=db_path, as_of=as_of, dal_path=dal_path)
     if asset_class == "rates_credit":
-        return _build_rates_methods(coin, db_path=db_path, as_of=as_of)
+        return _build_rates_methods(coin, db_path=db_path, as_of=as_of, dal_path=dal_path)
     if asset_class not in {"crypto", "crypto_usdt"}:
         return [], {
             "quality": None,
@@ -581,7 +582,7 @@ def build_shadow_methods(
 
 
 def _build_precious_metal_methods(
-    symbol: str, *, db_path: Optional[str], as_of: Any
+    symbol: str, *, db_path: Optional[str], as_of: Any, dal_path: Optional[str] = None
 ) -> Tuple[List[MethodResult], Dict[str, Any]]:
     from .traditional_methods import (
         build_cot_z,
@@ -590,19 +591,21 @@ def _build_precious_metal_methods(
     )
 
     symbol = str(symbol or "").upper()
-    price = _traditional_series(symbol, db_path, value_key="close_usd")
+    price = _traditional_series(symbol, db_path, value_key="close_usd", dal_path=dal_path)
     gold_price = (
-        price if symbol == "XAU" else _traditional_series("XAU", db_path, value_key="close_usd")
+        price
+        if symbol == "XAU"
+        else _traditional_series("XAU", db_path, value_key="close_usd", dal_path=dal_path)
     )
-    silver = _traditional_series("XAG", db_path, value_key="close_usd")
-    real_rate = _traditional_series("DFII10", db_path)
+    silver = _traditional_series("XAG", db_path, value_key="close_usd", dal_path=dal_path)
+    real_rate = _traditional_series("DFII10", db_path, dal_path=dal_path)
     cot_key = {
         "XAU": "GOLD_FUTURES_COMEX",
         "XAG": "SILVER_FUTURES_COMEX",
         "XPT": "PLATINUM_FUTURES_NYMEX",
         "XPD": "PALLADIUM_FUTURES_NYMEX",
     }.get(symbol, f"{symbol}_FUTURES_COMEX")
-    cot = _traditional_series(cot_key, db_path, value_key="noncomm_net")
+    cot = _traditional_series(cot_key, db_path, value_key="noncomm_net", dal_path=dal_path)
 
     anchor, anchor_history = build_real_rate_anchor(price, real_rate, as_of=as_of)
     ratio, ratio_history = build_gold_silver_ratio(symbol, gold_price, silver, as_of=as_of)
@@ -629,7 +632,7 @@ def _build_precious_metal_methods(
 
 
 def _build_rates_methods(
-    symbol: str, *, db_path: Optional[str], as_of: Any
+    symbol: str, *, db_path: Optional[str], as_of: Any, dal_path: Optional[str] = None
 ) -> Tuple[List[MethodResult], Dict[str, Any]]:
     from .traditional_methods import build_rate_percentile
 
@@ -641,7 +644,7 @@ def _build_rates_methods(
     methods: List[MethodResult] = []
     histories: Dict[str, List[float]] = {}
     for method, series_key in specs:
-        points = _traditional_series(series_key, db_path)
+        points = _traditional_series(series_key, db_path, dal_path=dal_path)
         result, history = build_rate_percentile(method, points, as_of=as_of)
         freshness = _freshness_degraded(series_key, result.data_at, as_of)
         if "stale_input" in freshness:
@@ -657,10 +660,27 @@ def _build_rates_methods(
     }
 
 
+def _signed_number(value: Any) -> Optional[float]:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 def _traditional_series(
-    sub_category: str, db_path: Optional[str], *, value_key: str = "value"
+    sub_category: str,
+    db_path: Optional[str],
+    *,
+    value_key: str = "value",
+    dal_path: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """读取传统资产长表并归一为 [{date, value}]；DAL 模式下各指标在同一行。"""
+    """读取传统资产长表并归一为 [{date, value}]；DAL 模式下各指标在同一行。
+
+    利率、利差与净持仓允许零/负值；价格和成交额仍使用 ``_number`` 正值约束。
+    """
     if not sub_category or fetch_all_records is None:
         return []
     try:
@@ -671,6 +691,7 @@ def _traditional_series(
             sub_category,
             switch="VALUATION_V2",
             columns="metrics,timeseries",
+            **({"dal_path": dal_path} if dal_path else {}),
         )
     except Exception:
         return []
@@ -689,7 +710,8 @@ def _traditional_series(
             if not isinstance(item, dict):
                 continue
             day = _parse_day(item.get("date") or item.get("timestamp"))
-            value = _number(item.get(value_key))
+            parser = _number if value_key in {"close_usd", "amount_usd"} else _signed_number
+            value = parser(item.get(value_key))
             if day is None or value is None:
                 continue
             points.append({"date": day.isoformat(), "value": value})

@@ -401,15 +401,121 @@ def test_detail_metal_without_snapshot_is_not_emitted_not_unconfigured(tmp_path)
             "members": ["XAU", "XAG", "XPT", "XPD"],
         }
     )
-    registry_path.write_text(_json.dumps(payload), encoding="utf-8")
+    registry_path.write_text(json.dumps(payload), encoding="utf-8")
     detail = dq.build_detail(
         "XAU",
         snapshot_dir=str(tmp_path / "empty-snapshots"),
         registry_path=str(registry_path),
         coverage_loader=lambda _dal: _coverage(),
+        on_demand_computer=None,
     )
     assert detail["status"] == "not_emitted"
     assert detail["blockers"] == []
+
+
+def test_detail_on_demand_traditional_asset_is_not_snapshot_allowed(tmp_path):
+    registry_path = _registry(tmp_path)
+    payload = json.loads(registry_path.read_text(encoding="utf-8"))
+    payload["peer_groups"].append(
+        {
+            "name": "rates_credit.tlt",
+            "asset_class": "rates_credit",
+            "leader": "TLT",
+            "members": ["TLT"],
+        }
+    )
+    registry_path.write_text(json.dumps(payload), encoding="utf-8")
+    computed = {
+        "schema": "valuation_v2.snapshot.v1",
+        "status": "shadow",
+        "symbol": "TLT",
+        "asset_class": "rates_credit",
+        "as_of": "2026-12-16",
+        "methods": [
+            {
+                "method": "real_rate",
+                "available": True,
+                "vertical_percentile": 12.5,
+                "data_at": "2026-12-15",
+            }
+        ],
+        "composite": {
+            "composite_allowed": True,
+            "weighted_percentile": 12.5,
+            "undervalued_score": 0.7,
+            "weights": {"real_rate": 1.0},
+            "used_methods": ["real_rate"],
+            "blockers": [],
+            "degraded": [],
+        },
+        "data_quality": "partial",
+        "degraded": ["short_history"],
+        "health": {"available_methods": 1},
+    }
+    calls = []
+
+    def compute(symbol, **kwargs):
+        calls.append((symbol, kwargs))
+        return computed
+
+    detail = dq.build_detail(
+        "TLT",
+        snapshot_dir=str(tmp_path / "empty-snapshots"),
+        registry_path=str(registry_path),
+        coverage_loader=lambda _dal: _coverage(),
+        on_demand_computer=compute,
+    )
+
+    assert detail["status"] == "computed_on_demand"
+    assert detail["primary_blocker"] is None
+    # 试算数值可在详情中展示，但状态不是 allowed，也不进入 overview 计数。
+    assert detail["weighted_percentile"] == 12.5
+    assert detail["undervalued_score"] == 0.7
+    assert detail["composite"]["weighted_percentile"] == 12.5
+    assert detail["snapshot"]["computed_on_demand"] is True
+    assert detail["source"]["mode"] == "on_demand"
+    assert detail["source"]["snapshot_date"] is None
+    assert detail["as_of"] == "2026-12-16"
+    assert detail["methods"][0]["data_at"] == "2026-12-15"
+    assert calls == [
+        (
+            "TLT",
+            {
+                "asset_class": "rates_credit",
+                "dal_path": dq.DEFAULT_DAL,
+                "peer_group": "rates_credit.tlt",
+                "leader": "TLT",
+            },
+        )
+    ]
+
+
+def test_detail_on_demand_failure_falls_back_to_not_emitted(tmp_path):
+    registry_path = _registry(tmp_path)
+    payload = json.loads(registry_path.read_text(encoding="utf-8"))
+    payload["peer_groups"].append(
+        {
+            "name": "precious_metal.anchor",
+            "asset_class": "precious_metal",
+            "leader": "XAU",
+            "members": ["XAU"],
+        }
+    )
+    registry_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    def fail(_symbol, **_kwargs):
+        raise RuntimeError("dal unavailable")
+
+    detail = dq.build_detail(
+        "XAU",
+        snapshot_dir=str(tmp_path / "empty-snapshots"),
+        registry_path=str(registry_path),
+        coverage_loader=lambda _dal: _coverage(),
+        on_demand_computer=fail,
+    )
+    assert detail["status"] == "not_emitted"
+    assert detail["source"]["mode"] == "snapshot"
+    assert "on_demand_unavailable" in detail["degraded"]
 
 
 def test_hypotheses_distinguishes_missing_unapproved_and_invalid(tmp_path):

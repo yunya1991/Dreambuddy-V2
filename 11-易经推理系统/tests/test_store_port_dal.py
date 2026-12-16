@@ -187,6 +187,29 @@ def test_fetch_all_records_valuation_switch_reads_dal(tmp_path, monkeypatch):
     assert [json.loads(row["metrics"])["value"] for row in rows] == [2.0, 2.1]
 
 
+def test_fetch_all_records_explicit_dal_path_needs_no_global_switch(tmp_path, monkeypatch):
+    dal_path = tmp_path / "explicit-readonly.db"
+    _seed(
+        dal_path,
+        extra_rows=[("fred", "DFII10", "value", -1.25, 1_760_803_200)],
+    )
+    monkeypatch.delenv("FV_STORE_BACKEND", raising=False)
+    monkeypatch.delenv("VALUATION_V2_DAL", raising=False)
+    monkeypatch.setenv("FV_DAL_DB_PATH", str(tmp_path / "must-not-use.db"))
+
+    rows = sp.fetch_all_records(
+        "/nonexistent/legacy.db",
+        "",
+        "",
+        "DFII10",
+        switch="VALUATION_V2",
+        dal_path=str(dal_path),
+    )
+
+    assert len(rows) == 1
+    assert json.loads(rows[0]["metrics"])["value"] == -1.25
+
+
 def test_dal_latest_metrics_keeps_last_observation_per_metric(dal_env):
     """新稀疏时间戳只含部分指标时，不得遮蔽其他指标的最近观测。"""
     conn = sqlite3.connect(dal_env)

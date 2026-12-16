@@ -194,6 +194,71 @@ describe('ValuationDashboard', () => {
     await waitFor(() => expect(within(detailPanel).getByText('待生成')).toBeInTheDocument());
   });
 
+  it('shows on-demand values as trial calculations without formal admission', async () => {
+    search = 'symbol=BTC';
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn(async (input) => {
+      const url = String(input);
+      if (url.includes('/detail?')) {
+        return json({
+          ...detail,
+          status: 'computed_on_demand',
+          primary_blocker: null,
+          blockers: [],
+          weighted_percentile: 64.2,
+          undervalued_score: -0.3,
+          composite: {
+            ...detail.composite,
+            composite_allowed: true,
+            weighted_percentile: 64.2,
+            undervalued_score: -0.3,
+          },
+          source: { mode: 'on_demand', snapshot_date: null },
+          snapshot: { computed_on_demand: true },
+        }) as never;
+      }
+      return originalFetch(input);
+    }) as typeof fetch;
+    renderDashboard();
+    const detailPanel = await screen.findByTestId('asset-detail');
+    await waitFor(() => expect(within(detailPanel).getByText('按需试算')).toBeInTheDocument());
+    expect(within(detailPanel).getByText('64.2')).toBeInTheDocument();
+    expect(within(detailPanel).getByText('-0.30')).toBeInTheDocument();
+    expect(within(detailPanel).getByText(/不计入快照 allowed 榜单/)).toBeInTheDocument();
+  });
+
+  it('does not show a formal score when on-demand composition is blocked', async () => {
+    search = 'symbol=BTC';
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn(async (input) => {
+      const url = String(input);
+      if (url.includes('/detail?')) {
+        return json({
+          ...detail,
+          status: 'computed_on_demand',
+          primary_blocker: 'no_real_method',
+          blockers: ['no_real_method'],
+          weighted_percentile: null,
+          undervalued_score: null,
+          composite: {
+            ...detail.composite,
+            composite_allowed: false,
+            weighted_percentile: null,
+            undervalued_score: null,
+            blockers: ['no_real_method'],
+          },
+        }) as never;
+      }
+      return originalFetch(input);
+    }) as typeof fetch;
+    renderDashboard();
+    const detailPanel = await screen.findByTestId('asset-detail');
+    await waitFor(() => expect(within(detailPanel).getByText(/试算合成未准入/)).toBeInTheDocument());
+    const percentileLabel = within(detailPanel).getByText('加权估值分位').parentElement;
+    expect(percentileLabel).toHaveTextContent('—');
+    expect(within(detailPanel).getByText('无真实可用方法')).toBeInTheDocument();
+  });
+
   it('renders coverage groups and pending registration separately', async () => {
     search = 'tab=coverage';
     renderDashboard();
