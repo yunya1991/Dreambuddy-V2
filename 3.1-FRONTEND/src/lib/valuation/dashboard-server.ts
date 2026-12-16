@@ -29,7 +29,7 @@ const TTL_MS: Record<Command, number> = {
 };
 const TIMEOUT_MS: Record<Command, number> = {
   overview: 60_000,
-  detail: 30_000,
+  detail: 60_000,
   coverage: 60_000,
   hypotheses: 30_000,
   methods: 30_000,
@@ -40,6 +40,7 @@ const STATUS_VALUES = new Set([
   'not_allowed',
   'not_emitted',
   'method_not_configured',
+  'computed_on_demand',
 ]);
 const SAFE_MESSAGES: Record<string, string> = {
   invalid_symbol: 'symbol 缺失或格式非法',

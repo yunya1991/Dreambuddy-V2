@@ -288,6 +288,28 @@ def test_xag_ratio_uses_xau_numerator_not_silver_twice(monkeypatch):
     assert ratio.raw == pytest.approx(80.0)
 
 
+def test_traditional_adapter_preserves_negative_rate_values(monkeypatch):
+    import json
+
+    from force_vector.valuation import shadow_adapter as adapter
+
+    days = _weekly("2023-01-02", 130)
+
+    def fake_records(db_path, source, category, sub_category, switch="", columns=""):
+        if sub_category != "DFII10":
+            return []
+        payload = [{"date": day, "value": -1.0 + i * 0.01} for i, day in enumerate(days)]
+        return [{"metrics": "{}", "timeseries": json.dumps(payload)}]
+
+    monkeypatch.setattr(adapter, "fetch_all_records", fake_records)
+
+    methods, _ = adapter.build_shadow_methods("TLT", asset_class="rates_credit", as_of=days[-1])
+    real_rate = next(method for method in methods if method.method == "real_rate")
+    assert real_rate.available is True
+    assert real_rate.raw == pytest.approx(0.29)
+    assert real_rate.sample_size == 130
+
+
 def test_traditional_adapter_rates_credit_emits_three_methods(monkeypatch):
     import json
 

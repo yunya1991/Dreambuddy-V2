@@ -5,6 +5,7 @@ export const STATUS_LABELS: Record<AssetValuationStatus, string> = {
   not_allowed: '未准入',
   not_emitted: '待生成',
   method_not_configured: '方法未配置',
+  computed_on_demand: '按需试算',
 };
 
 export const BLOCKER_LABELS: Record<string, string> = {
