@@ -156,8 +156,14 @@ def test_cot_lme_protocol_tvl_and_etf_flow_keys(tmp_path):
             "INSERT INTO mm_metrics VALUES (?, ?, ?, ?, ?)",
             ("test", "LME_COPPER_STOCK", "stock", 1.0, ts),
         )
+        conn.execute(
+            "INSERT INTO mm_metrics VALUES (?, ?, ?, ?, ?)",
+            ("test", "COPPER_FUTURES_COMEX", "noncomm_net", 1.0, ts),
+        )
     conn.commit()
     assert cm._capabilities(conn, "CU", "industrial_metal")["inventory"] is True
+    assert cm._capabilities(conn, "XCU", "industrial_metal")["inventory"] is True
+    assert cm._capabilities(conn, "XCU", "industrial_metal")["cot"] is True
     assert cm._capabilities(conn, "UNI", "crypto")["tvl"] is True
     assert cm._capabilities(conn, "UNI", "crypto")["fees"] is True
     assert cm._capabilities(conn, "SPY", "us_etf")["flow"] is True

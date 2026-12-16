@@ -10,7 +10,7 @@ from force_vector.coin_fundamental_valuation_query import query_valuation_percen
 from force_vector.sector_waterline import compute_sector_waterline
 
 
-def _seed(db_path):
+def _seed(db_path, extra_rows=None):
     conn = sqlite3.connect(db_path)
     conn.execute(
         "CREATE TABLE mm_metrics ("
@@ -48,7 +48,10 @@ def _seed(db_path):
             rows.append(("coingecko", "chart_" + slug, "market_cap", mc, ts))
             rows.append(("coingecko", "chart_" + slug, "price", 1.0 + i * 0.01, ts))
             rows.append(("coingecko", "chart_" + slug, "volume", 5.0, ts))
-    conn.executemany("INSERT INTO mm_metrics VALUES (?, ?, ?, ?, ?)", rows)
+    conn.executemany(
+        "INSERT INTO mm_metrics VALUES (?, ?, ?, ?, ?)",
+        [*rows, *(extra_rows or [])],
+    )
     conn.commit()
     conn.close()
 
@@ -165,21 +168,13 @@ def test_valuation_v2_dal_switch_does_not_change_legacy_backend(tmp_path, monkey
 
 def test_fetch_all_records_valuation_switch_reads_dal(tmp_path, monkeypatch):
     dal_path = tmp_path / "valuation-series.db"
-    conn = sqlite3.connect(dal_path)
-    conn.execute(
-        "CREATE TABLE mm_metrics ("
-        "source TEXT, sub_category TEXT, metric_name TEXT, "
-        "metric_value REAL, timestamp INTEGER)"
-    )
-    conn.executemany(
-        "INSERT INTO mm_metrics VALUES (?, ?, ?, ?, ?)",
-        [
+    _seed(
+        dal_path,
+        extra_rows=[
             ("fred", "DFII10", "value", 2.0, 1_760_803_200),
             ("fred", "DFII10", "value", 2.1, 1_760_889_600),
         ],
     )
-    conn.commit()
-    conn.close()
     monkeypatch.delenv("FV_STORE_BACKEND", raising=False)
     monkeypatch.setenv("FV_DAL_DB_PATH", str(dal_path))
     monkeypatch.setenv("VALUATION_V2_DAL", "1")
