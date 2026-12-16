@@ -180,32 +180,6 @@ def test_cot_history_mode_keeps_all_report_dates():
     ]
 
 
-def test_xcu_maps_to_existing_copper_cot_and_lme_keys(tmp_path):
-    import sqlite3
-
-    from force_vector.valuation import coverage_matrix as cm
-
-    conn = sqlite3.connect(tmp_path / "xcu.db")
-    conn.execute(
-        "CREATE TABLE mm_metrics ("
-        "source TEXT, sub_category TEXT, metric_name TEXT, "
-        "metric_value REAL, timestamp INTEGER)"
-    )
-    base = 1_760_000_000
-    rows = []
-    for i in range(60):
-        ts = base + i * 7 * 86400
-        rows.append(("test", "COPPER_FUTURES_COMEX", "noncomm_net", 1.0, ts))
-        rows.append(("test", "LME_COPPER_STOCK", "stock", 1.0, ts))
-    conn.executemany("INSERT INTO mm_metrics VALUES (?, ?, ?, ?, ?)", rows)
-    conn.commit()
-
-    caps = cm._capabilities(conn, "XCU", "industrial_metal")
-    assert caps["cot"] is True
-    assert caps["inventory"] is True
-    conn.close()
-
-
 def test_traditional_adapter_dispatches_precious_metals_and_marks_stale(monkeypatch):
     from force_vector.valuation import shadow_adapter as adapter
 

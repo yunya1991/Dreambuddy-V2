@@ -388,6 +388,30 @@ def test_detail_adapter_unconfigured_has_consistent_primary_blocker(tmp_path):
     assert detail["primary_blocker"] == "asset_adapter_unavailable"
 
 
+def test_detail_metal_without_snapshot_is_not_emitted_not_unconfigured(tmp_path):
+    import json as _json
+
+    registry_path = _registry(tmp_path)
+    payload = _json.loads(registry_path.read_text(encoding="utf-8"))
+    payload["peer_groups"].append(
+        {
+            "name": "precious_metal.anchor",
+            "asset_class": "precious_metal",
+            "leader": "XAU",
+            "members": ["XAU", "XAG", "XPT", "XPD"],
+        }
+    )
+    registry_path.write_text(_json.dumps(payload), encoding="utf-8")
+    detail = dq.build_detail(
+        "XAU",
+        snapshot_dir=str(tmp_path / "empty-snapshots"),
+        registry_path=str(registry_path),
+        coverage_loader=lambda _dal: _coverage(),
+    )
+    assert detail["status"] == "not_emitted"
+    assert detail["blockers"] == []
+
+
 def test_hypotheses_distinguishes_missing_unapproved_and_invalid(tmp_path):
     missing = dq.build_hypotheses(report_path=str(tmp_path / "absent.json"))
     assert missing["status"] == "audit_not_generated"
