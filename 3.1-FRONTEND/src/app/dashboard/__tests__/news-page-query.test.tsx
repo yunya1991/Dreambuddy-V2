@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import NewsPage from '@/app/dashboard/news/page';
 import FundamentalPage from '@/app/dashboard/fundamental/page';
@@ -113,5 +113,110 @@ describe('新闻页与头条外链（SPEC-20261115）', () => {
 
     await waitFor(() => expect(screen.getByText('基本面分析')).toBeInTheDocument());
     expect(screen.queryByRole('button', { name: '新闻监控' })).toBeNull();
+  });
+});
+
+describe('新闻页顶部统一搜索 + Tab 分区', () => {
+  const originalFetch = global.fetch;
+
+  const ITEMS_PAYLOAD = {
+    items: [],
+    matched: 0,
+    scanned: 0,
+    window_h: 168,
+    has_more: false,
+    facets: { topics: {}, asset_class: {}, event_class: {}, region: {}, sentiment: {} },
+  };
+
+  const SMART_PAYLOAD = {
+    ok: true,
+    data: {
+      handled: true,
+      intent: 'event_listing',
+      answer: '最近 7 天命中 1 条相关新闻',
+      data: {
+        matched: 1,
+        scanned: 12,
+        window_h: 168,
+        items: [
+          {
+            ts: '2026-11-15T02:00:00Z',
+            title: '美联储宣布降息25个基点',
+            topic: 'rates_policy',
+            event_class: 'macro',
+            importance: 88,
+            sentiment: '利好',
+            source_url: 'https://www.cls.cn/detail/9',
+          },
+        ],
+      },
+    },
+  };
+
+  function mockRoutedFetch() {
+    const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/fundamental/news/items')) {
+        return { ok: true, json: async () => ITEMS_PAYLOAD };
+      }
+      if (url.includes('/api/data/query')) {
+        return { ok: true, json: async () => SMART_PAYLOAD };
+      }
+      return { ok: true, json: async () => SNAPSHOT };
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    return fetchMock;
+  }
+
+  function urls(fetchMock: jest.Mock): string[] {
+    return fetchMock.mock.calls.map((call) => decodeURIComponent(String(call[0])));
+  }
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  it('搜索框常驻页面顶部，默认展示热点榜 Tab', async () => {
+    mockRoutedFetch();
+    renderWith(<NewsPage />);
+
+    await waitFor(() => expect(screen.getAllByText('热点雷达 · 新闻影响力榜').length).toBeGreaterThan(0));
+    expect(screen.getByLabelText('新闻搜索')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '热点榜' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '历史检索' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('关键词模式提交后切到历史检索，并把关键词与时间窗口带给明细接口', async () => {
+    const fetchMock = mockRoutedFetch();
+    renderWith(<NewsPage />);
+
+    fireEvent.change(screen.getByLabelText('新闻搜索'), { target: { value: '美联储' } });
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '历史检索' })).toHaveAttribute('aria-pressed', 'true'),
+    );
+    await waitFor(() => {
+      const calls = urls(fetchMock);
+      expect(
+        calls.some(
+          (url) => url.includes('/api/fundamental/news/items?') && url.includes('q=美联储') && url.includes('window=7d'),
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it('切到智能问答提交后走 /api/data/query 并在搜索栏下方展示回答', async () => {
+    const fetchMock = mockRoutedFetch();
+    renderWith(<NewsPage />);
+
+    fireEvent.change(screen.getByLabelText('新闻搜索'), { target: { value: '美联储' } });
+    fireEvent.click(screen.getByRole('button', { name: '智能问答' }));
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
+
+    await waitFor(() => expect(urls(fetchMock).some((url) => url === '/api/data/query')).toBe(true));
+    expect(await screen.findByText('智能问答结果')).toBeInTheDocument();
+    expect(await screen.findByText('最近 7 天命中 1 条相关新闻')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '热点榜' })).toHaveAttribute('aria-pressed', 'true');
   });
 });

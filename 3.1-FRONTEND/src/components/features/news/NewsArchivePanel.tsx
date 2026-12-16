@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { V3Badge, V3Card, IconSearch, IconClose } from '@/components';
+import { V3Badge, V3Card } from '@/components';
 import { queryKey } from '@/lib/query-keys';
 import { NewsEventDetails } from './NewsEventDetails';
 import { NewsTimestamp } from './NewsTimestamp';
@@ -23,18 +23,10 @@ import {
   type NewsItemsResponse,
 } from './news-types';
 
-const WINDOWS = [
-  { value: '24h', label: '24小时' },
-  { value: '7d', label: '7天' },
-  { value: '30d', label: '30天' },
-] as const;
-
 const PAGE_SIZE = 20;
 const MIN_IMPORTANCE = ['', '50', '70', '85'];
 
 type Filters = {
-  window: string;
-  q: string;
   topic: string;
   asset_class: string;
   event_class: string;
@@ -44,8 +36,6 @@ type Filters = {
 };
 
 const INITIAL_FILTERS: Filters = {
-  window: '7d',
-  q: '',
   topic: '',
   asset_class: '',
   event_class: '',
@@ -53,6 +43,15 @@ const INITIAL_FILTERS: Filters = {
   sentiment: '',
   min_importance: '',
 };
+
+const FACET_LABELS: Array<[keyof Filters, string]> = [
+  ['topic', '主题'],
+  ['asset_class', '资产'],
+  ['event_class', '事件'],
+  ['region', '地区'],
+  ['sentiment', '情绪'],
+  ['min_importance', '影响≥'],
+];
 
 async function fetchNewsItems(params: Record<string, string | number>): Promise<NewsItemsResponse> {
   const search = new URLSearchParams();
@@ -96,27 +95,33 @@ function FacetSelect({
   );
 }
 
-export function NewsArchivePanel() {
-  const [draftKeyword, setDraftKeyword] = useState('');
+type NewsArchivePanelProps = {
+  /** 顶部统一搜索栏下发的关键词；空串表示不过滤 */
+  keyword?: string;
+  /** 顶部统一搜索栏下发的时间窗口 */
+  windowKey?: '24h' | '7d' | '30d';
+};
+
+export function NewsArchivePanel({ keyword = '', windowKey = '7d' }: NewsArchivePanelProps = {}) {
   const [filters, setFilters] = useState<Filters>(INITIAL_FILTERS);
   const [offset, setOffset] = useState(0);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
+  // 顶部搜索栏换词/换窗口后必须回到第一页，否则会停留在越界页码上
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const keyword = draftKeyword.trim();
-      setFilters((current) => (current.q === keyword ? current : { ...current, q: keyword }));
-      setOffset(0);
-    }, 350);
-    return () => window.clearTimeout(timer);
-  }, [draftKeyword]);
+    setOffset(0);
+    setOpenId(null);
+  }, [keyword, windowKey]);
 
   const params = useMemo<Record<string, string | number>>(() => ({
     ...filters,
+    window: windowKey,
+    q: keyword.trim(),
     limit: PAGE_SIZE,
     offset,
     enrich29: 1,
-  }), [filters, offset]);
+  }), [filters, windowKey, keyword, offset]);
 
   const query = useQuery({
     queryKey: queryKey('fundamental', 'news-items', params),
@@ -131,7 +136,8 @@ export function NewsArchivePanel() {
   const matched = data?.matched ?? 0;
   const page = Math.floor(offset / PAGE_SIZE) + 1;
   const totalPages = Math.max(1, Math.ceil(matched / PAGE_SIZE));
-  const hasFilters = Object.entries(filters).some(([key, value]) => key !== 'window' && value !== '');
+  const activeFacets = FACET_LABELS.filter(([key]) => filters[key] !== '');
+  const hasFilters = activeFacets.length > 0;
 
   function updateFilter<K extends keyof Filters>(key: K, value: Filters[K]) {
     setFilters((current) => ({ ...current, [key]: value }));
@@ -140,76 +146,66 @@ export function NewsArchivePanel() {
   }
 
   function reset() {
-    setDraftKeyword('');
     setFilters(INITIAL_FILTERS);
     setOffset(0);
     setOpenId(null);
   }
 
+  const trimmedKeyword = keyword.trim();
+
   return (
     <V3Card padding="none" className="overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-700/30 px-4 py-3">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-sm font-semibold text-slate-200">历史明细 · 多维检索</h3>
-          <V3Badge variant="default" label={`${data?.window_h ?? (filters.window === '30d' ? 720 : filters.window === '7d' ? 168 : 24)}h`} />
+          <V3Badge variant="default" label={`${data?.window_h ?? (windowKey === '30d' ? 720 : windowKey === '7d' ? 168 : 24)}h`} />
           {data?.source && <V3Badge variant="info" label={data.source === 'news_digest' ? '30天摘要库' : '24h热榜'} />}
+          {trimmedKeyword && <V3Badge variant="info" label={`关键词 ${trimmedKeyword}`} />}
         </div>
-        <span className="text-[10px] text-slate-500">
-          {query.isFetching ? '查询中…' : `命中 ${matched} 条 · 扫描 ${data?.scanned ?? '--'} 条`}
-        </span>
-      </div>
-
-      <div className="space-y-2 border-b border-gray-700/20 px-4 py-3">
         <div className="flex items-center gap-2">
-          <div className="relative flex-1">
-            <IconSearch className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-600" />
-            <input
-              value={draftKeyword}
-              onChange={(event) => setDraftKeyword(event.target.value)}
-              placeholder="搜索标题、主体、事件类型、实体名称或代码…"
-              className="w-full rounded-lg border border-slate-700/50 bg-slate-900/50 py-1.5 pl-8 pr-8 text-xs text-slate-200 placeholder-slate-600 focus:border-indigo-500/50 focus:outline-none"
-            />
-            {draftKeyword && (
-              <button
-                type="button"
-                aria-label="清空关键词"
-                onClick={() => setDraftKeyword('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-200"
-              >
-                <IconClose className="h-3 w-3" />
-              </button>
-            )}
-          </div>
-          <button onClick={() => void query.refetch()} disabled={query.isFetching} className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-700 disabled:opacity-50">
+          <span className="text-[10px] text-slate-500">
+            {query.isFetching ? '查询中…' : `命中 ${matched} 条 · 扫描 ${data?.scanned ?? '--'} 条`}
+          </span>
+          <button onClick={() => void query.refetch()} disabled={query.isFetching} className="rounded-lg bg-slate-800 px-2.5 py-1 text-[10px] text-slate-300 hover:bg-slate-700 disabled:opacity-50">
             刷新
           </button>
         </div>
+      </div>
 
+      <div className="border-b border-gray-700/20 px-4 py-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 text-[10px] text-slate-500">窗口</span>
-          {WINDOWS.map((window) => (
-            <button
-              key={window.value}
-              onClick={() => updateFilter('window', window.value)}
-              className={`rounded px-2 py-0.5 text-[10px] ${filters.window === window.value ? 'bg-indigo-600/20 text-indigo-300' : 'text-slate-500 hover:text-slate-300'}`}
-            >
-              {window.label}
-            </button>
+          <button
+            type="button"
+            aria-expanded={filtersOpen}
+            onClick={() => setFiltersOpen((value) => !value)}
+            className="rounded border border-slate-700/50 px-2 py-1 text-[10px] text-slate-400 hover:text-slate-200"
+          >
+            筛选{filtersOpen ? ' ▲' : ' ▼'}{hasFilters ? ` · 已选 ${activeFacets.length}` : ''}
+          </button>
+          {!filtersOpen && activeFacets.map(([key, label]) => (
+            <span key={key} className="rounded bg-indigo-500/10 px-1.5 py-0.5 text-[10px] text-indigo-300">
+              {label}={filters[key]}
+            </span>
           ))}
-          <span className="mx-1 h-3 w-px bg-slate-700" />
-          <FacetSelect label="主题" value={filters.topic} onChange={(value) => updateFilter('topic', value)} options={Object.entries(data?.facets?.topics ?? {}).sort((a, b) => b[1] - a[1])} />
-          <FacetSelect label="资产" value={filters.asset_class} onChange={(value) => updateFilter('asset_class', value)} options={Object.entries(data?.facets?.asset_class ?? {}).sort((a, b) => b[1] - a[1])} />
-          <FacetSelect label="事件" value={filters.event_class} onChange={(value) => updateFilter('event_class', value)} options={Object.entries(data?.facets?.event_class ?? {}).sort((a, b) => b[1] - a[1])} />
-          <FacetSelect label="地区" value={filters.region} onChange={(value) => updateFilter('region', value)} options={Object.entries(data?.facets?.region ?? {}).sort((a, b) => b[1] - a[1])} />
-          <FacetSelect label="情绪" value={filters.sentiment} onChange={(value) => updateFilter('sentiment', value)} options={Object.entries(data?.facets?.sentiment ?? {}).sort((a, b) => b[1] - a[1])} />
-          <label className="flex items-center gap-1 text-[10px] text-slate-500">
-            <span>影响≥</span>
-            <select aria-label="最低影响度筛选" value={filters.min_importance} onChange={(event) => updateFilter('min_importance', event.target.value)} className="rounded border border-slate-700/50 bg-slate-900/70 px-1.5 py-1 text-[11px] text-slate-300 focus:outline-none">
-              {MIN_IMPORTANCE.map((value) => <option key={value || 'all'} value={value}>{value || '不限'}</option>)}
-            </select>
-          </label>
           {hasFilters && <button onClick={reset} className="text-[10px] text-indigo-400 hover:text-indigo-300">清空筛选</button>}
+          <span className="ml-auto text-[10px] text-slate-600">关键词与时间窗口统一由顶部搜索栏控制</span>
         </div>
+
+        {filtersOpen && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <FacetSelect label="主题" value={filters.topic} onChange={(value) => updateFilter('topic', value)} options={Object.entries(data?.facets?.topics ?? {}).sort((a, b) => b[1] - a[1])} />
+            <FacetSelect label="资产" value={filters.asset_class} onChange={(value) => updateFilter('asset_class', value)} options={Object.entries(data?.facets?.asset_class ?? {}).sort((a, b) => b[1] - a[1])} />
+            <FacetSelect label="事件" value={filters.event_class} onChange={(value) => updateFilter('event_class', value)} options={Object.entries(data?.facets?.event_class ?? {}).sort((a, b) => b[1] - a[1])} />
+            <FacetSelect label="地区" value={filters.region} onChange={(value) => updateFilter('region', value)} options={Object.entries(data?.facets?.region ?? {}).sort((a, b) => b[1] - a[1])} />
+            <FacetSelect label="情绪" value={filters.sentiment} onChange={(value) => updateFilter('sentiment', value)} options={Object.entries(data?.facets?.sentiment ?? {}).sort((a, b) => b[1] - a[1])} />
+            <label className="flex items-center gap-1 text-[10px] text-slate-500">
+              <span>影响≥</span>
+              <select aria-label="最低影响度筛选" value={filters.min_importance} onChange={(event) => updateFilter('min_importance', event.target.value)} className="rounded border border-slate-700/50 bg-slate-900/70 px-1.5 py-1 text-[11px] text-slate-300 focus:outline-none">
+                {MIN_IMPORTANCE.map((value) => <option key={value || 'all'} value={value}>{value || '不限'}</option>)}
+              </select>
+            </label>
+          </div>
+        )}
       </div>
 
       {data?.coverage_note && (

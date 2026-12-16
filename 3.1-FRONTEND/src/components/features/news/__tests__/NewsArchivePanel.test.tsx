@@ -99,6 +99,8 @@ describe('NewsArchivePanel', () => {
     renderPanel();
     await screen.findAllByText('美联储宣布降息25个基点');
 
+    // 分面筛选默认折叠（关键词与时间窗口统一由顶部搜索栏控制）
+    fireEvent.click(screen.getByRole('button', { name: /筛选/ }));
     fireEvent.change(screen.getByLabelText('地区筛选'), { target: { value: 'US' } });
     await waitFor(() => {
       const calls = fetchMock.mock.calls.map((call) => String(call[0]));
