@@ -124,10 +124,21 @@ def resolve_asset(asset_class: str, asset: str | None = None) -> str:
     return spec.leader
 
 
+# 首期 own 序列只覆盖龙头；其他成员暂无本类定义（见 realized_asset）。
+OWN_REALIZED_ASSETS: dict[str, tuple[str, ...]] = {
+    spec.asset_class: (spec.leader,) for spec in ASSET_CLASS_SPECS if spec.enabled and spec.leader
+}
+
+
 def realized_asset(asset_class: str, asset: str | None = None) -> str:
-    """声明式 realization 是否覆盖该标的（首期只做龙头 own 数据）。"""
+    """实际能提供 own 序列的标的（首期只有龙头）。
+
+    类内其他成员（XAG/ETH/BZ/US100/AAPL…）尚无本类 own 定义，
+    **禁止换名不换数**：回退龙头并在 payload 标注 requested_asset ≠ asset。
+    """
     spec = asset_class_spec(asset_class)
-    return resolve_asset(asset_class, asset) if spec.members else ""
+    candidate = asset if asset and asset in spec.members else spec.leader
+    return candidate if candidate in OWN_REALIZED_ASSETS.get(asset_class, ()) else spec.leader
 
 
 # ── 价格上下文序列键（无条目 = 该类暂无可用价格序列，上下文为空）────

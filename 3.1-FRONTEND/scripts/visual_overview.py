@@ -1092,7 +1092,7 @@ def _build_eight_dim(page, symbols, research=False, category="", asset=""):
                 "table": {"columns": [], "rows": []},
                 "unavailable": [],
             }
-        asset_label = AD.resolve_asset(cls, asset or None)
+        asset_label = AD.realized_asset(cls, asset or None)
         db = panel_db_path()
         if not db.exists():
             return {
