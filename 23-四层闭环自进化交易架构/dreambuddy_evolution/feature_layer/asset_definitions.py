@@ -297,6 +297,18 @@ _PRECIOUS_METAL: tuple[AssetDefinition, ...] = (
         "1d",
         "USD",
     ),
+    _d(
+        "precious_metal",
+        "news",
+        "gold_news_volume",
+        "GDELT_GOLD",
+        "article_count",
+        "黄金市场新闻量（GDELT）",
+        SOURCE_PUBLIC,
+        "1d",
+        "articles",
+        note="市场级 news：关键词日频时间线，逐资产只估 beta；只表征注意力，不指多空",
+    ),
 )
 
 _INDUSTRIAL_METAL: tuple[AssetDefinition, ...] = (
@@ -333,6 +345,18 @@ _INDUSTRIAL_METAL: tuple[AssetDefinition, ...] = (
         "1d",
         "USD",
         note="期限结构：contango 为正，backwardation 为负",
+    ),
+    _d(
+        "industrial_metal",
+        "news",
+        "copper_news_volume",
+        "GDELT_COPPER",
+        "article_count",
+        "铜市场新闻量（GDELT）",
+        SOURCE_PUBLIC,
+        "1d",
+        "articles",
+        note="市场级 news：关键词日频时间线，逐资产只估 beta；只表征注意力，不指多空",
     ),
 )
 
@@ -398,6 +422,18 @@ _ENERGY: tuple[AssetDefinition, ...] = (
         "1w",
         "kbbl",
     ),
+    _d(
+        "energy",
+        "news",
+        "oil_news_volume",
+        "GDELT_OIL",
+        "article_count",
+        "原油市场新闻量（GDELT）",
+        SOURCE_PUBLIC,
+        "1d",
+        "articles",
+        note="市场级 news：关键词日频时间线，逐资产只估 beta；只表征注意力，不指多空",
+    ),
 )
 
 _US_INDEX: tuple[AssetDefinition, ...] = (
@@ -433,6 +469,18 @@ _US_INDEX: tuple[AssetDefinition, ...] = (
         SOURCE_OWN,
         "1d",
         "ratio",
+    ),
+    _d(
+        "us_index",
+        "news",
+        "equity_news_volume",
+        "GDELT_EQUITY",
+        "article_count",
+        "美股市场新闻量（GDELT）",
+        SOURCE_PUBLIC,
+        "1d",
+        "articles",
+        note="市场级 news：关键词日频时间线，逐资产只估 beta；只表征注意力，不指多空",
     ),
 )
 
@@ -494,6 +542,18 @@ _US_STOCK: tuple[AssetDefinition, ...] = (
         "1d",
         "USD",
     ),
+    _d(
+        "us_stock",
+        "news",
+        "nvda_news_volume",
+        "GDELT_NVDA",
+        "article_count",
+        "NVDA/半导体新闻量（GDELT）",
+        SOURCE_PUBLIC,
+        "1d",
+        "articles",
+        note="市场级 news：行业关键词日频时间线，逐资产只估 beta；只表征注意力，不指多空",
+    ),
 )
 
 
@@ -510,28 +570,22 @@ ASSET_DEFINITIONS: dict[str, tuple[AssetDefinition, ...]] = {
 # ── 无源维度的显式原因（不注册假因子、不占位）──────────────────────
 DIMENSION_GAPS: dict[str, dict[str, str]] = {
     "crypto": {},
-    "precious_metal": {
-        "news": "GDELT 关键词尚未参数化到 gold",
-    },
+    "precious_metal": {},
     "industrial_metal": {
         "C2": "本类无免费情绪/叙事源",
         "C7": "铜无成交量序列（现仅 close_usd）",
-        "news": "GDELT 关键词尚未参数化到 copper",
     },
     "energy": {
         "C7": "原油无成交量序列（DCOILWTICO 仅价格）",
-        "news": "GDELT 关键词尚未参数化到 oil",
     },
     "us_index": {
         "C3": "成分聚合盈利需成分股数据（P2）",
         "C6": "指数层面 ERP/PE 无长历史源（stock_info 快照仅 2 个月）",
         "C7": "成分股广度需成分表（P2）",
-        "news": "GDELT 关键词尚未参数化到 equities",
     },
     "us_stock": {
         "C1": "OKX 代币化美股永续未采集（funding/OI 缺失）",
         "C2": "个股情绪无源；VIX 属 C8 公共风险因子，禁止当个股 C2",
-        "news": "GDELT 个股/行业关键词尚未接入",
     },
 }
 

@@ -159,6 +159,12 @@ DAY_AGGREGATION_REGISTRY: dict[tuple[str, str], DayAggregationSpec] = {
     ("XAU", "volume_usd"): _s("1d", "last", "flow", "1d", "USD", 7),
     ("NVDA", "volume"): _s("1d", "last", "flow", "1d", "shares", 7),
     ("NVDA", "amount_usd"): _s("1d", "last", "flow", "1d", "USD", 7),
+    # GDELT 关键词时间线（SPEC-20261217 P0-D W2）：日频原始匹配条数，市场级 public。
+    ("GDELT_GOLD", "article_count"): _s("1d", "last", "flow", "1d", "articles", 7),
+    ("GDELT_COPPER", "article_count"): _s("1d", "last", "flow", "1d", "articles", 7),
+    ("GDELT_OIL", "article_count"): _s("1d", "last", "flow", "1d", "articles", 7),
+    ("GDELT_EQUITY", "article_count"): _s("1d", "last", "flow", "1d", "articles", 7),
+    ("GDELT_NVDA", "article_count"): _s("1d", "last", "flow", "1d", "articles", 7),
 }
 
 

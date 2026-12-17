@@ -160,7 +160,17 @@ def test_same_source_caveats_are_competition_based():
 
 
 def test_news_and_event_timing_are_non_directional():
-    for name in ("news_count_24h", "total_news_records", "days_to_fomc"):
+    for name in (
+        "news_count_24h",
+        "total_news_records",
+        "days_to_fomc",
+        # P0-D D2（2026-12-17）：各类市场级 GDELT 新闻量只表征注意力
+        "gold_news_volume",
+        "copper_news_volume",
+        "oil_news_volume",
+        "equity_news_volume",
+        "nvda_news_volume",
+    ):
         sem = S.get_semantics(name)
         assert sem.force_axis == S.AXIS_NON_DIRECTIONAL, name
         assert sem.direction_polarity == S.POLARITY_NONE, name

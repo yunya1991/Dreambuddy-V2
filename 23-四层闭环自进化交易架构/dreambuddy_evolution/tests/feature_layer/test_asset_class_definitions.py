@@ -251,3 +251,47 @@ def test_unsupported_asset_class_is_rejected(tmp_path):
     db = _create_db(tmp_path / "empty.db", [])
     with pytest.raises(ValueError):
         P.build_eight_dim_payload(db, as_of=None, asset_class="us_etf")
+
+
+_NEWS_FACTORS: dict[str, tuple[str, str]] = {
+    # asset_class → (sub_category, factor_name)
+    "precious_metal": ("GDELT_GOLD", "gold_news_volume"),
+    "industrial_metal": ("GDELT_COPPER", "copper_news_volume"),
+    "energy": ("GDELT_OIL", "oil_news_volume"),
+    "us_index": ("GDELT_EQUITY", "equity_news_volume"),
+    "us_stock": ("GDELT_NVDA", "nvda_news_volume"),
+}
+
+
+def _seed_gdelt_news(tmp_path: Path) -> Path:
+    """五类 GDELT 关键词时间线各 300 天（日频原始条数）。"""
+    rows: list[tuple] = []
+    for sub, _factor in _NEWS_FACTORS.values():
+        for i in range(300):
+            rows.append(
+                ("gdelt_timeline", sub, "article_count", 500.0 + (i % 17) * 20, BASE + i * DAY)
+            )
+    return _create_db(tmp_path / "news.db", rows)
+
+
+def test_p0d_news_dimensions_are_filled_from_gdelt(tmp_path):
+    """P0-D D2：五类 news 维由本类 GDELT 关键词时间线点亮（public，不跨类代填）。"""
+    for factor in (f for _sub, f in _NEWS_FACTORS.values()):
+        PR.get_processing(factor)
+        sem = S.get_semantics(factor)
+        assert sem.dimension == "news"
+        assert sem.force_axis == S.AXIS_NON_DIRECTIONAL
+    for asset_class in _NEWS_FACTORS:
+        assert AD.dimension_gap(asset_class, "news") == ""
+
+    db = _seed_gdelt_news(tmp_path)
+    for asset_class, (_sub, factor) in _NEWS_FACTORS.items():
+        payload = P.build_eight_dim_payload(
+            db, as_of=None, min_visual_samples=100, asset_class=asset_class
+        )
+        dims = {d["dimension"]: d for d in payload["dimensions"]}
+        news = dims["news"]
+        assert news["status"] == "available", asset_class
+        assert news["source"] == "public", asset_class
+        assert news["factors"][0]["source_kind"] == "public", asset_class
+        assert {f["factor_name"] for f in news["factors"]} == {factor}, asset_class

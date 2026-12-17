@@ -597,6 +597,18 @@ class CollectionScheduler:
                     interval_sec=1800,
                 )
             )
+        # ── finance/gdelt_timeline（24h，各类日频新闻量/语调）──
+        #    SPEC-20261217 P0-D W2：金/铜/油/股指/NVDA 的 news 维 public 源，
+        #    增量窗口 30 天（历史回填走 backfill CLI）。
+        tasks.append(
+            CollectionTask(
+                name="gdelt_timeline_news",
+                category="finance",
+                source="gdelt_timeline",
+                params={"days": 30},
+                interval_sec=86400,
+            )
+        )
         # ── news/feedparser（30min）──
         tasks.append(
             CollectionTask(
