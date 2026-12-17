@@ -22,15 +22,39 @@ function normalizeSymbols(raw: string | null): string[] {
     .slice(0, 16);
 }
 
+// 八维资产类别（SPEC-20261216 P0-C）：类别 → 类内标的；只做格式约束，
+// 类别/标的合法性由后端 asset_definitions 判定（未知类别不回退，显式灰显）。
+function normalizeCategory(raw: string | null): string {
+  if (!raw) return '';
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z_]/g, '')
+    .slice(0, 32);
+}
+
+function normalizeAsset(raw: string | null): string {
+  if (!raw) return '';
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9^.-]/g, '')
+    .slice(0, 16);
+}
+
 async function runOverview(
   symbols: string[],
   history: number,
   research: boolean,
   page: EightPage,
+  category: string,
+  asset: string,
 ): Promise<any> {
   const scriptPath = path.join(process.cwd(), 'scripts', 'visual_overview.py');
   const args = [scriptPath];
   if (symbols.length > 0) args.push('--symbols', symbols.join(','));
+  if (category) args.push('--category', category);
+  if (asset) args.push('--asset', asset);
   if (history > 0) args.push('--history', String(history));
   if (research) args.push('--research');
   // 八维完整时序分页（WP-R3）：只切 eight_dim 展示序列，不影响 visuals/matrix。
@@ -103,12 +127,18 @@ export async function GET(request: NextRequest) {
   const research = request.nextUrl.searchParams.get('research') === '1';
   // 八维分页：后续页须回传首次 as_of/snapshot_id，保证固定快照。
   const page = parseEightPage(request);
-  const cacheKey = `${symbols.join(',')}|h${history}|r${research ? 1 : 0}|${pageCacheKey(page)}`;
+  // 八维资产类别：category:asset 分键，不同类别/标的不共用缓存。
+  const category = normalizeCategory(request.nextUrl.searchParams.get('category'));
+  const asset = normalizeAsset(request.nextUrl.searchParams.get('asset'));
+  const scope = `${category}:${asset}`;
+  const cacheKey = `${symbols.join(',')}|h${history}|r${
+    research ? 1 : 0
+  }|c${scope}|${pageCacheKey(page)}`;
 
   const enqueue = (): Promise<any> => {
     const existing = inFlight.get(cacheKey);
     if (existing) return existing;
-    const pending = runOverview(symbols, history, research, page)
+    const pending = runOverview(symbols, history, research, page, category, asset)
       .then((data) => {
         if (data?.ok) {
           cache.set(cacheKey, { at: Date.now(), data });

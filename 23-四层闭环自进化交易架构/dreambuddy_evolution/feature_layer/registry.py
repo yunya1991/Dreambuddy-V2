@@ -20,6 +20,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Optional
 
+from . import asset_definitions as AD
 from . import contracts as C
 from . import processing_registry as PR
 from .contracts import (
@@ -56,6 +57,14 @@ STRUCTURAL_ANCHOR_VALUE: dict[str, float] = {
     "opt_put_call_oi_ratio": 1.0,  # put/call 平价轴
     "smart_buy_tx_ratio": 0.5,  # 买卖笔数均衡
     "social_sentiment_breadth": 0.5,  # 情绪中性（半数看多）
+    # 多资产类别（SPEC-20261216 P0-C）：净持仓零轴 / 期限结构平水
+    "gold_cot_noncomm_net": 0.0,
+    "copper_cot_noncomm_net": 0.0,
+    "wti_cot_noncomm_net": 0.0,
+    "sp500_cot_noncomm_net": 0.0,
+    "lme_copper_spread_3m_cash": 0.0,
+    "cboe_index_pc_ratio": 1.0,
+    "cboe_total_pc_ratio": 1.0,
 }
 
 # 事件时间类因子：禁止动态/统计锚（SPEC §4：不得对 days_to_fomc 做均线）
@@ -137,6 +146,11 @@ def _make_definition(
     dimension: str,
     anchor: AnchorSpec,
     panel_extra: bool = False,
+    *,
+    asset_class: str = DEFAULT_ASSET_CLASS,
+    realization_id: str = DEFAULT_REALIZATION_ID,
+    source_kind: str = AD.SOURCE_OWN,
+    candidate_eligible_override: Optional[bool] = None,
 ) -> FeatureDefinition:
     day_spec = get_day_aggregation(sub_category, metric_name)
     processing = PR.get_processing(factor_name)
@@ -163,12 +177,20 @@ def _make_definition(
             min_samples=scale_min if processing.transform_type == "detrend_causal" else 1,
             extra=dict(processing.transform_extra),
         )
+    # 首期只有 crypto 定义沿用旧 id 格式（保持物化缓存与既有契约不变）；
+    # 其他类别按 realization 命名空间，避免同名因子（us10y/vix 等公共分量）冲突。
+    fd_prefix = "" if asset_class == DEFAULT_ASSET_CLASS else f"{realization_id}:"
+    candidate_eligible = (
+        candidate_eligible_override
+        if candidate_eligible_override is not None
+        else (False if panel_extra else anchor.anchor_type == ANCHOR_DYNAMIC)
+    )
     fd = FeatureDefinition(
-        feature_definition_id=f"{dimension}_{factor_name}_raw_{anchor.anchor_id}",
+        feature_definition_id=f"{fd_prefix}{dimension}_{factor_name}_raw_{anchor.anchor_id}",
         feature_version="2",
         params_hash="",  # 下面回填
-        asset_class=DEFAULT_ASSET_CLASS,
-        realization_id=DEFAULT_REALIZATION_ID,
+        asset_class=asset_class,
+        realization_id=realization_id,
         metric_name=factor_name,
         feature_family=dimension,
         transform=transform,
@@ -192,8 +214,9 @@ def _make_definition(
             "leader_asset": processing.leader_asset,
             "primary_endpoint": processing.primary_endpoint,
             "value_validation_status": "candidate_frozen",
-            # extras 只做展示/健康，永不进候选池与 36 列矩阵（即便锚是 dynamic）。
-            "candidate_eligible": False if panel_extra else anchor.anchor_type == ANCHOR_DYNAMIC,
+            # 多资产新因子一律只展示：入训练须另起 SPEC + A/B（SPEC §1.2 第 4 条）。
+            "source_kind": source_kind,
+            "candidate_eligible": candidate_eligible,
             **aggregation_schema,
         },
         usage_scope=USAGE_VISUAL_ONLY,
@@ -203,12 +226,12 @@ def _make_definition(
 
 # 模块级缓存：白名单不可变（展示/训练隔离：UI 不写注册表）
 _REGISTRY: Optional[dict[str, FeatureDefinition]] = None
-_FACTOR_INDEX: Optional[dict[tuple[str, str], list[str]]] = None  # (sub, metric) -> [fd_id]
+_FACTOR_INDEX: Optional[dict[tuple[str, str, str], list[str]]] = None  # (class, sub, metric)
 
 
-def _build() -> tuple[dict[str, FeatureDefinition], dict[tuple[str, str], list[str]]]:
+def _build() -> tuple[dict[str, FeatureDefinition], dict[tuple[str, str, str], list[str]]]:
     registry: dict[str, FeatureDefinition] = {}
-    index: dict[tuple[str, str], list[str]] = {}
+    index: dict[tuple[str, str, str], list[str]] = {}
     entries = [(entry, False) for entry in load_p0_metrics()] + [
         (entry, True) for entry in PANEL_EXTRA_FACTOR_METRICS
     ]
@@ -216,10 +239,43 @@ def _build() -> tuple[dict[str, FeatureDefinition], dict[tuple[str, str], list[s
         sub, metric, factor_name, dim = entry[0], entry[1], entry[2], entry[3]
         day_spec = get_day_aggregation(sub, metric)
         native_frequency = day_spec.native_frequency if day_spec else "unregistered"
+        # C4 宏观日历 / C8 跨市场是公共分量（逐资产只估 beta），不是 crypto realization。
+        source_kind = AD.SOURCE_PUBLIC if dim in {"C4", "C8"} else AD.SOURCE_OWN
         for anchor in _anchors_for(factor_name, native_frequency):
-            fd = _make_definition(sub, metric, factor_name, dim, anchor, panel_extra=panel_extra)
+            fd = _make_definition(
+                sub,
+                metric,
+                factor_name,
+                dim,
+                anchor,
+                panel_extra=panel_extra,
+                source_kind=source_kind,
+            )
             registry[fd.feature_definition_id] = fd
-            index.setdefault((sub, metric), []).append(fd.feature_definition_id)
+            index.setdefault((DEFAULT_ASSET_CLASS, sub, metric), []).append(
+                fd.feature_definition_id
+            )
+
+    # 非 crypto 类别：声明式矩阵 → 每因子按锚优先级出 1~3 个定义（与 crypto 同口径）。
+    for asset_class in AD.SUPPORTED_ASSET_CLASSES:
+        for decl in AD.definitions_for(asset_class):
+            native_frequency = decl.native_frequency
+            for anchor in _anchors_for(decl.factor_name, native_frequency):
+                fd = _make_definition(
+                    decl.sub_category,
+                    decl.metric_name,
+                    decl.factor_name,
+                    decl.dimension,
+                    anchor,
+                    asset_class=asset_class,
+                    realization_id=decl.realization_id,
+                    source_kind=decl.source_kind,
+                    candidate_eligible_override=False,
+                )
+                registry[fd.feature_definition_id] = fd
+                index.setdefault((asset_class, decl.sub_category, decl.metric_name), []).append(
+                    fd.feature_definition_id
+                )
     return registry, index
 
 
@@ -235,10 +291,15 @@ def get(feature_definition_id: str) -> Optional[FeatureDefinition]:
 
 
 def list_definitions(
-    asset_class: Optional[str] = None,
+    asset_class: Optional[str] = DEFAULT_ASSET_CLASS,
     realization_id: Optional[str] = None,
     dimension: Optional[str] = None,
 ) -> list[FeatureDefinition]:
+    """按类别列出定义；``asset_class=None`` 返回全部类别（审计用）。
+
+    默认 crypto：健康矩阵 / 价值校验 / 训练侧都只消费 crypto 白名单，
+    多资产新因子只服务八维展示，避免把 visual_only 定义漏进训练路径。
+    """
     _ensure()
     out = []
     for fd in _REGISTRY.values():
@@ -252,11 +313,20 @@ def list_definitions(
     return out
 
 
-def definitions_for_factor(sub_category: str, metric_name: str) -> list[FeatureDefinition]:
-    """返回该 (sub_category, metric_name) 因子的所有注册定义。"""
+def definitions_for_factor(
+    sub_category: str,
+    metric_name: str,
+    asset_class: str = DEFAULT_ASSET_CLASS,
+) -> list[FeatureDefinition]:
+    """返回该类别下 (sub_category, metric_name) 因子的所有注册定义。"""
     _ensure()
-    ids = _FACTOR_INDEX.get((sub_category, metric_name), [])
+    ids = _FACTOR_INDEX.get((asset_class, sub_category, metric_name), [])
     return [_REGISTRY[i] for i in ids]
+
+
+def list_asset_classes() -> tuple[str, ...]:
+    """首期可点亮类别（含 crypto）。"""
+    return AD.SUPPORTED_ASSET_CLASSES
 
 
 def all_definition_ids() -> list[str]:

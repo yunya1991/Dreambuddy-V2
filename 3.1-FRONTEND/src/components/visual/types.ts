@@ -515,6 +515,10 @@ export interface EightDimAnchorRef {
 
 export interface EightDimFactor {
   factor_name: string;
+  /** 金融语义展示名（后端 factor_semantics 下发，前端不翻译） */
+  display_name?: string;
+  /** 取数来源等级：own=本类 realization / proxy=同类替代 / public=公共分量 */
+  source_kind?: 'own' | 'proxy' | 'public' | string | null;
   feature_definition_id: string | null;
   anchor: EightDimAnchorRef | null;
   n: number;
@@ -736,7 +740,32 @@ export interface EightDimDimension {
   dimension: string;
   label: string;
   status: EightDimStatus | string;
+  /** 该维取数来源（own/proxy/public）；无注册因子时为空 */
+  source?: 'own' | 'proxy' | 'public' | string | null;
+  /** 各来源等级因子计数（own/proxy/public） */
+  source_mix?: Record<string, number>;
+  /** 该维不可用原因（无源/回填中），不伪造占位 */
+  unavailable_reason?: string;
   factors: EightDimFactor[];
+}
+
+/** 资产类别两级选择器（后端 asset_definitions 下发，前端不硬编码类别） */
+export interface EightDimAssetClassSpec {
+  asset_class: string;
+  label: string;
+  leader: string;
+  members: string[];
+  enabled: boolean;
+  disabled_reason?: string;
+  dimension_gaps?: Record<string, string>;
+}
+
+/** 点亮门禁：own 可用维 ≥ required 才点亮，未达标灰显 */
+export interface EightDimLighting {
+  lit: boolean;
+  own_available_dimensions: string[];
+  required: number;
+  reason?: string;
 }
 
 export interface EightDimMatrix {
@@ -745,6 +774,8 @@ export interface EightDimMatrix {
   row_labels: string[];
   /** 每维代表因子最新多空方向：1=多、-1=空、0=中性、null=不可定向 */
   row_directions?: Array<number | null>;
+  /** 每维取数来源等级（own/proxy/public），与 rows 同序 */
+  row_sources?: string[];
   cols: string[];
   col_labels: string[];
   values: (number | null)[][];
@@ -769,6 +800,13 @@ export interface EightDimPayload {
   /** 分页回显（WP-R3）；旧 payload 可能缺省 */
   series_page?: EightDimSeriesPage;
   asset_scope?: string;
+  /** 资产类别（一等公民）：crypto/precious_metal/... 与类内标的 */
+  asset_class?: string;
+  asset?: string;
+  asset_label?: string;
+  asset_classes?: EightDimAssetClassSpec[];
+  /** 点亮门禁（own 可用维 ≥2） */
+  lighting?: EightDimLighting;
   symbols?: string[];
   availability_basis?: string;
   dimensions: EightDimDimension[];

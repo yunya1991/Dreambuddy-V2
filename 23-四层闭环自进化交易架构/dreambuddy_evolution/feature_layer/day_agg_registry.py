@@ -124,6 +124,36 @@ DAY_AGGREGATION_REGISTRY: dict[tuple[str, str], DayAggregationSpec] = {
     ),
     ("web3_market", "web3_search_attention_med"): _s("1h", "last", "rolling_24h", "24h", "count"),
     ("web3_market", "web3_smart_buy_tx_ratio"): _s("1h", "last", "stock", "point_in_time", "ratio"),
+    # ===== 多资产类别 own 源（SPEC-20261216 P0-C）=====
+    # 周频 COT：写入即发布点（周五 20:30Z），物化层在真实观测点上加工，
+    # 禁止日频前向填充再算 MA/BOLL/σ/分位（SPEC §1.2 第 3 条）。
+    ("GOLD_FUTURES_COMEX", "noncomm_net"): _s("1w", "last", "stock", "1w", "contracts", 21),
+    ("GOLD_FUTURES_COMEX", "open_interest"): _s("1w", "last", "stock", "1w", "contracts", 21),
+    ("COPPER_FUTURES_COMEX", "noncomm_net"): _s("1w", "last", "stock", "1w", "contracts", 21),
+    ("WTI_CRUDE_FUTURES_NYMEX", "noncomm_net"): _s("1w", "last", "stock", "1w", "contracts", 21),
+    ("SP500_FUTURES_CME", "noncomm_net"): _s("1w", "last", "stock", "1w", "contracts", 21),
+    # 季频 WGC 供需：事件锚，stale 阈值放宽到 120 天；不做日频插值。
+    ("GOLD_SUPPLY_DEMAND", "central_banks"): _s("1M", "last", "flow", "quarter", "tonnes", 120),
+    ("GOLD_SUPPLY_DEMAND", "gold_etfs"): _s("1M", "last", "flow", "quarter", "tonnes", 120),
+    # LME 库存/期限结构：数据日 → 次日 12:00Z 为发布点。
+    ("LME_COPPER_STOCK", "stock"): _s("1d", "last", "stock", "1d", "tonnes", 7),
+    ("LME_COPPER_STOCK", "spread_3m_cash"): _s("1d", "last", "stock", "1d", "USD", 7),
+    # EIA 周度库存：周五截止 + 下周三 15:30Z 发布。
+    ("EIA_CRUDE_OIL_STOCKS", "stocks_kbbl"): _s("1w", "last", "stock", "1w", "kbbl", 14),
+    ("EIA_GASOLINE_STOCKS", "stocks_kbbl"): _s("1w", "last", "stock", "1w", "kbbl", 14),
+    # 实际利率：FRED 日频，PIT 依赖发布日历（缺日历则 pit_unsafe，仍展示）。
+    ("DFII10", "value"): _s("1d", "last", "stock", "1d", "pct", 5, True),
+    # CBOE put/call 日频。
+    ("CBOE_INDEX_PUT_CALL", "pc_ratio"): _s("1d", "last", "stock", "1d", "ratio", 7),
+    ("CBOE_TOTAL_PUT_CALL", "pc_ratio"): _s("1d", "last", "stock", "1d", "ratio", 7),
+    # SEC 季度财报（Q4 由年度−Q1~Q3 派生）。
+    ("SEC_FUNDAMENTALS_NVDA", "revenue"): _s("1M", "last", "flow", "quarter", "USD", 150),
+    ("SEC_FUNDAMENTALS_NVDA", "gross_margin_pct"): _s("1M", "last", "stock", "quarter", "pct", 150),
+    ("SEC_FUNDAMENTALS_NVDA", "net_margin_pct"): _s("1M", "last", "stock", "quarter", "pct", 150),
+    # 成交量/额。
+    ("XAU", "volume_usd"): _s("1d", "last", "flow", "1d", "USD", 7),
+    ("NVDA", "volume"): _s("1d", "last", "flow", "1d", "shares", 7),
+    ("NVDA", "amount_usd"): _s("1d", "last", "flow", "1d", "USD", 7),
 }
 
 
