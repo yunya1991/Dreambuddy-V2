@@ -142,10 +142,12 @@ def test_projection_is_parameterized_by_asset_class(tmp_path):
         assert dims[dim]["source"] == "own"
     # 公共维：C8 来源 public
     assert dims["C8"]["source"] == "public"
-    # 无源维：显式原因，不伪造占位因子
+    # 无源维：显式原因，不伪造占位因子；C2 已接 own 源（GVZ）但本库未回填 →
+    # 因子存在、状态 unavailable，原因不再是"本类无源"。
     assert dims["C2"]["status"] == "unavailable"
     assert dims["C2"]["unavailable_reason"]
-    assert dims["C2"]["factors"] == []
+    assert [f["factor_name"] for f in dims["C2"]["factors"]] == ["gold_implied_vol"]
+    assert dims["C2"]["factors"][0]["status"] == "unavailable"
     assert payload["lighting"]["lit"] is True
     assert set(payload["lighting"]["own_available_dimensions"]) >= {"C1", "C6", "C7"}
 
@@ -194,6 +196,55 @@ def test_member_without_own_series_is_labeled_as_fallback(tmp_path):
     assert payload["asset"] == "BTC"
     assert payload["requested_asset"] == "ETH"
     assert payload["asset_scope"] == "crypto:BTC"
+
+
+def _seed_energy(tmp_path: Path) -> Path:
+    """energy 的 own 源：COT 周频 + OVX 日频 + EIA 周频 + Brent−WTI 价差日频。"""
+    rows: list[tuple] = []
+    for i in range(60):  # C1 COT 60 周
+        rows.append(
+            ("cftc_cot", "WTI_CRUDE_FUTURES_NYMEX", "noncomm_net", 1e5 + i, BASE + i * 7 * DAY)
+        )
+    for i in range(300):  # C2 OVX 日频
+        rows.append(("cboe_vol", "CBOE_OVX", "close", 35.0 + (i % 7), BASE + i * DAY))
+    for i in range(60):  # C3 EIA 周频
+        rows.append(
+            ("eia", "EIA_CRUDE_OIL_STOCKS", "stocks_kbbl", 4e5 + i * 10, BASE + i * 7 * DAY)
+        )
+    for i in range(300):  # C6 价差日频
+        rows.append(
+            (
+                "energy_term_structure",
+                "CL_BZ_SPREAD",
+                "brent_wti_spread",
+                3.0 + (i % 5) * 0.1,
+                BASE + i * DAY,
+            )
+        )
+    return _create_db(tmp_path / "energy.db", rows)
+
+
+def test_p0d_gap_dimensions_are_filled_from_new_sources(tmp_path):
+    """P0-D D1：金/油 C2（GVZ/OVX own）与 energy C6（Brent−WTI 价差 own）可点亮。"""
+    # 定义/语义/日聚合登记链完整
+    for factor in ("gold_implied_vol", "oil_implied_vol", "brent_wti_spread"):
+        PR.get_processing(factor)
+        assert S.get_semantics(factor).display_name
+    assert AD.dimension_gap("precious_metal", "C2") == ""
+    assert AD.dimension_gap("energy", "C2") == ""
+    assert AD.dimension_gap("energy", "C6") == ""
+
+    db = _seed_energy(tmp_path)
+    payload = P.build_eight_dim_payload(
+        db, as_of=None, min_visual_samples=250, asset_class="energy"
+    )
+    dims = {d["dimension"]: d for d in payload["dimensions"]}
+    for dim in ("C1", "C2", "C3", "C6"):
+        assert dims[dim]["status"] == "available", dim
+        assert dims[dim]["source"] == "own", dim
+    names = {f["factor_name"] for f in dims["C2"]["factors"]}
+    assert names == {"oil_implied_vol"}
+    assert {f["factor_name"] for f in dims["C6"]["factors"]} == {"brent_wti_spread"}
 
 
 def test_unsupported_asset_class_is_rejected(tmp_path):

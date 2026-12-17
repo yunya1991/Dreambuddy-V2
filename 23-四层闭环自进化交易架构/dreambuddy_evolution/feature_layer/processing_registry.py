@@ -581,6 +581,38 @@ PROCESSING_REGISTRY: dict[str, ProcessingSpec] = {
         "全市场 put/call 是有界位置量",
         leader_asset="US500",
     ),
+    # 商品隐含波动率（SPEC-20261217 P0-D W1）：波动率水平是有界位置量，不重复差分。
+    "gold_implied_vol": _p(
+        "gold_implied_vol",
+        "none",
+        "state",
+        "xau_trailing_1d_log_return",
+        0.10,
+        10,
+        "GVZ 是黄金期权隐含波动率的水平量，按分位读恐慌拥挤度",
+        leader_asset="XAU",
+    ),
+    "oil_implied_vol": _p(
+        "oil_implied_vol",
+        "none",
+        "state",
+        "cl_trailing_1d_log_return",
+        0.10,
+        10,
+        "OVX 是原油期权隐含波动率的水平量，按分位读恐慌拥挤度",
+        leader_asset="CL",
+    ),
+    # Brent−WTI 价差（P0-D W3-C6）：跨市场紧张度位置量，零轴=两油价平水。
+    "brent_wti_spread": _p(
+        "brent_wti_spread",
+        "none",
+        "state",
+        "cl_trailing_30d_log_return",
+        0.10,
+        30,
+        "Brent−WTI 价差走阔=非美现货紧张，属能源跨市场结构状态量",
+        leader_asset="CL",
+    ),
     # SEC 季度财报：营收重尾取对数；利润率是有界比例。
     "nvda_revenue": _p(
         "nvda_revenue",

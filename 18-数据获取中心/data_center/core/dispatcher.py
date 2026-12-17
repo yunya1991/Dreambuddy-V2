@@ -109,9 +109,13 @@ def _register_defaults(reg: Registry) -> None:
     from data_center.collectors.coin.coingecko_collector import CoinGeckoCollector
     from data_center.collectors.coin.coinmarketcap_collector import CoinMarketCapCollector
     from data_center.collectors.finance.cboe_put_call_collector import CboePutCallCollector
+    from data_center.collectors.finance.cboe_vol_index_collector import CboeVolIndexCollector
     from data_center.collectors.finance.cftc_cot_collector import CftcCotCollector
     from data_center.collectors.finance.eia_weekly_stocks_collector import (
         EiaWeeklyStocksCollector,
+    )
+    from data_center.collectors.finance.energy_term_structure_collector import (
+        EnergyTermStructureCollector,
     )
     from data_center.collectors.finance.etf_flow_collector import EtfFlowCollector
     from data_center.collectors.finance.sec_edgar_companyfacts_collector import (
@@ -197,6 +201,9 @@ def _register_defaults(reg: Registry) -> None:
     # SPEC-20261216 P0-B：CBOE put/call（us_index C2）与 SEC companyfacts（us_stock C3/C6）
     reg.register("finance", "cboe", CboePutCallCollector)
     reg.register("finance", "sec_edgar", SecEdgarCompanyfactsCollector)
+    # SPEC-20261217 P0-D W1/W3-C6：GVZ/OVX（金/油 C2 own）+ Brent−WTI 价差（energy C6）
+    reg.register("finance", "cboe_vol", CboeVolIndexCollector)
+    reg.register("finance", "energy_term_structure", EnergyTermStructureCollector)
     reg.register("finance", "gold_supply_demand", GoldSupplyDemandCollector)
     reg.register("finance", "westmetall_lme", WestmetallLmeCollector)
     # 🆕 P2 数据源补全

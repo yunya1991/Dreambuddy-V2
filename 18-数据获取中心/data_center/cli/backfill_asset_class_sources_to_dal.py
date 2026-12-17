@@ -17,6 +17,9 @@
              （周频库存，1982/1990 起）
   cboe       CBOE_TOTAL/INDEX/EQUITY/ETP_PUT_CALL（日频，      us_index 的 C2
              2006-11 起；CSV 止于 2019-10，缺口用每日页补）
+  cboe_vol   CBOE_GVZ / CBOE_OVX（日频，2009-09 起）           precious_metal /
+                                                                energy 的 C2
+  energy_ts  CL_BZ_SPREAD（日频派生，Brent−WTI）                energy 的 C6
   sec_edgar  SEC_FUNDAMENTALS_{NVDA,AAPL,MSFT,TSLA,GOOGL,META}  us_stock 的 C3/C6
              （季频，Q4 由年度值减 Q1~Q3 派生）
   ========== ================================================== ==============
@@ -137,6 +140,19 @@ CBOE_SOURCE = "cboe"
 CBOE_PRODUCTS = ("total", "index", "equity", "etp")
 CBOE_METRICS = ("calls", "puts", "total_volume", "pc_ratio")
 CBOE_RELEASE_LAG_DAYS = 1  # 美东收盘后统计 → 次日 12:00Z（保守）
+
+# --- CBOE GVZ/OVX（日频，precious_metal/energy 的 C2）---------------------
+CBOE_VOL_SOURCE = "cboe_vol"
+CBOE_VOL_SYMBOLS = ("GVZ", "OVX")
+CBOE_VOL_METRICS = ("close",)
+CBOE_VOL_DEFAULT_START_YEAR = 2009  # GVZ/OVX 自 2009-09-18 起
+CBOE_VOL_RELEASE_LAG_DAYS = 1  # 交易日 EOD → 次日 12:00Z
+
+# --- Brent−WTI 价差（日频，energy 的 C6）---------------------------------
+ENERGY_TS_SOURCE = "energy_term_structure"
+ENERGY_TS_SUB_CATEGORY = "CL_BZ_SPREAD"
+ENERGY_TS_METRICS = ("brent_wti_spread", "brent_usd", "wti_usd")
+ENERGY_TS_RELEASE_LAG_DAYS = 1
 
 # --- SEC EDGAR companyfacts（季频，us_stock C3/C6）-----------------------
 SEC_SOURCE = "sec_edgar"
@@ -291,6 +307,43 @@ def cboe_rows(
         ts = release_ts(day, lag_days=lag_days, hour_utc=LME_RELEASE_HOUR_UTC)
         for name, value in _numeric(metrics, CBOE_METRICS):
             rows.append((CBOE_SOURCE, rec.sub_category, name, value, ts))
+    return rows
+
+
+def cboe_vol_rows(
+    records: list,
+    *,
+    start_year: int = CBOE_VOL_DEFAULT_START_YEAR,
+    lag_days: int = CBOE_VOL_RELEASE_LAG_DAYS,
+) -> list[tuple]:
+    """CBOE GVZ/OVX → mm_metrics 行（timestamp=交易日 +1d 12:00Z，PIT 保守）。"""
+    rows: list[tuple] = []
+    for rec in records:
+        metrics = dict(getattr(rec, "metrics", None) or {})
+        day = parse_data_date(metrics.get("date"))
+        if day is None or day.year < start_year:
+            continue
+        ts = release_ts(day, lag_days=lag_days, hour_utc=LME_RELEASE_HOUR_UTC)
+        for name, value in _numeric(metrics, CBOE_VOL_METRICS):
+            rows.append((CBOE_VOL_SOURCE, rec.sub_category, name, value, ts))
+    return rows
+
+
+def energy_ts_rows(
+    records: list,
+    *,
+    lag_days: int = ENERGY_TS_RELEASE_LAG_DAYS,
+) -> list[tuple]:
+    """Brent−WTI 价差 → mm_metrics 行（价差 + 两条腿；timestamp=交易日 +1d 12:00Z）。"""
+    rows: list[tuple] = []
+    for rec in records:
+        metrics = dict(getattr(rec, "metrics", None) or {})
+        day = parse_data_date(metrics.get("date"))
+        if day is None:
+            continue
+        ts = release_ts(day, lag_days=lag_days, hour_utc=LME_RELEASE_HOUR_UTC)
+        for name, value in _numeric(metrics, ENERGY_TS_METRICS):
+            rows.append((ENERGY_TS_SOURCE, ENERGY_TS_SUB_CATEGORY, name, value, ts))
     return rows
 
 
@@ -545,6 +598,30 @@ def fetch_cboe(
     return records
 
 
+def fetch_cboe_vol(symbols: tuple[str, ...]) -> list:
+    """CBOE GVZ/OVX 历史全量（单列收盘点位，2009-09 起）。"""
+    from data_center.collectors.finance.cboe_vol_index_collector import CboeVolIndexCollector
+
+    collector = CboeVolIndexCollector()
+    records: list = []
+    for symbol in symbols:
+        fetched = collector.fetch({"product": symbol, "history": True})
+        print(f"[cboe_vol] {symbol}: fetched {len(fetched)} records", flush=True)
+        records.extend(fetched)
+    return records
+
+
+def fetch_energy_ts() -> list:
+    """Brent−WTI 价差历史全量（FRED 双序列交集交易日）。"""
+    from data_center.collectors.finance.energy_term_structure_collector import (
+        EnergyTermStructureCollector,
+    )
+
+    records = EnergyTermStructureCollector().fetch({"history": True})
+    print(f"[energy_ts] fetched {len(records)} records", flush=True)
+    return records
+
+
 def fetch_sec(symbols: tuple[str, ...], sleep_sec: float = 0.2) -> list:
     from data_center.collectors.finance.sec_edgar_companyfacts_collector import (
         SecEdgarCompanyfactsCollector,
@@ -564,7 +641,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="多资产类别 own 源历史幂等回填 → 19 DAL mm_metrics（P0-A/P0-B）"
     )
-    parser.add_argument("--sources", nargs="+", default=["cot", "lme", "wgc", "eia", "cboe", "sec"])
+    parser.add_argument(
+        "--sources",
+        nargs="+",
+        default=["cot", "lme", "wgc", "eia", "cboe", "cboe_vol", "energy_ts", "sec"],
+    )
     parser.add_argument("--dst", default=str(DEFAULT_DST))
     parser.add_argument("--apply", action="store_true", help="实际写入（默认 dry-run）")
     parser.add_argument("--no-backup", action="store_true", help="跳过 .backup（仅限测试）")
@@ -587,6 +668,7 @@ def main(argv: list[str] | None = None) -> int:
         help="逐日抓 CBOE 每日统计页补 CSV 停更后的缺口（如 2019-10-05；默认不抓）",
     )
     parser.add_argument("--cboe-sleep", type=float, default=0.4)
+    parser.add_argument("--cboe-vol-symbols", nargs="+", default=list(CBOE_VOL_SYMBOLS))
     parser.add_argument("--sec-symbols", nargs="+", default=list(SEC_SYMBOLS))
     args = parser.parse_args(argv)
 
@@ -615,6 +697,10 @@ def main(argv: list[str] | None = None) -> int:
                 sleep_sec=args.cboe_sleep,
             )
         )
+    if "cboe_vol" in args.sources:
+        rows += cboe_vol_rows(fetch_cboe_vol(tuple(args.cboe_vol_symbols)))
+    if "energy_ts" in args.sources:
+        rows += energy_ts_rows(fetch_energy_ts())
     if "sec" in args.sources:
         rows += sec_rows(fetch_sec(tuple(args.sec_symbols)))
 

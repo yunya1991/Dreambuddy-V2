@@ -217,6 +217,18 @@ def _public_definitions(asset_class: str) -> list[AssetDefinition]:
 _PRECIOUS_METAL: tuple[AssetDefinition, ...] = (
     _d(
         "precious_metal",
+        "C2",
+        "gold_implied_vol",
+        "CBOE_GVZ",
+        "close",
+        "黄金隐含波动率 GVZ",
+        SOURCE_OWN,
+        "1d",
+        "index",
+        note="CBOE GVZ 日频（2009-09 起）；本类 own 情绪源，VIX 属 C8 禁止替代",
+    ),
+    _d(
+        "precious_metal",
         "C1",
         "gold_cot_noncomm_net",
         "GOLD_FUTURES_COMEX",
@@ -325,6 +337,33 @@ _INDUSTRIAL_METAL: tuple[AssetDefinition, ...] = (
 )
 
 _ENERGY: tuple[AssetDefinition, ...] = (
+    _d(
+        "energy",
+        "C2",
+        "oil_implied_vol",
+        "CBOE_OVX",
+        "close",
+        "原油隐含波动率 OVX",
+        SOURCE_OWN,
+        "1d",
+        "index",
+        note="CBOE OVX 日频（2009-09 起）；本类 own 情绪源，VIX 属 C8 禁止替代",
+    ),
+    _d(
+        "energy",
+        "C6",
+        "brent_wti_spread",
+        "CL_BZ_SPREAD",
+        "brent_wti_spread",
+        "Brent−WTI 价差",
+        SOURCE_OWN,
+        "1d",
+        "USD",
+        note=(
+            "派生：DCOILBRENTEU−DCOILWTICO，只取交集交易日；"
+            "Brent 序列自 2025 起、WTI 自 1986 起，跨度差异见 lineage"
+        ),
+    ),
     _d(
         "energy",
         "C1",
@@ -472,7 +511,6 @@ ASSET_DEFINITIONS: dict[str, tuple[AssetDefinition, ...]] = {
 DIMENSION_GAPS: dict[str, dict[str, str]] = {
     "crypto": {},
     "precious_metal": {
-        "C2": "本类无免费情绪/叙事源（COT 情绪未通过评审，禁止以 VIX 冒充）",
         "news": "GDELT 关键词尚未参数化到 gold",
     },
     "industrial_metal": {
@@ -481,8 +519,6 @@ DIMENSION_GAPS: dict[str, dict[str, str]] = {
         "news": "GDELT 关键词尚未参数化到 copper",
     },
     "energy": {
-        "C2": "本类无免费情绪/叙事源",
-        "C6": "期限结构/价差为派生序列，首期未物化（CL-BZ 需双序列对齐）",
         "C7": "原油无成交量序列（DCOILWTICO 仅价格）",
         "news": "GDELT 关键词尚未参数化到 oil",
     },

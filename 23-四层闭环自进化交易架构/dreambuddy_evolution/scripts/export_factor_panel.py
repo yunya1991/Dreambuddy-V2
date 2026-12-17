@@ -65,6 +65,9 @@ DEFAULT_SOURCE_WHITELIST: tuple[str, ...] = (
     # CBOE put/call（us_index C2）与 SEC 财报（us_stock C3/C6）
     "cboe",
     "sec_edgar",
+    # SPEC-20261217 P0-D：GVZ/OVX（金/油 C2 own）+ Brent−WTI 价差（energy C6 own）
+    "cboe_vol",
+    "energy_term_structure",
     # 市场广度 / 流动性
     "defillama",
     "defillama_stablecoins",
