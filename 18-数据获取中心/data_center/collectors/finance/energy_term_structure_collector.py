@@ -7,7 +7,7 @@
 
 源（2026-12-17 实测，免 Key，走 18 域既有 FRED CSV 通道）：
   * ``DCOILWTICO``：WTI Cushing 现货，日频，1986 起；
-  * ``DCOILBRENTEU``：Brent 现货，日频，**面板库 769 点、自 2023-11 起**（跨度短得多）。
+  * ``DCOILBRENTEU``：Brent 现货，日频，FRED 全历史自 1987-05 起（WTI 自 1986，取交集）。
 
 纪律（SPEC §4 第 4 条）：
   * 只取两序列**交集**交易日，不裁剪、不外推单边，跨度差异写入 ``raw.lineage``；
