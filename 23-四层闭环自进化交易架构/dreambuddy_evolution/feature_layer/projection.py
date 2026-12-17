@@ -427,7 +427,15 @@ def build_eight_dim_payload(
     """
     if not AD.is_supported(asset_class):
         raise ValueError(f"unsupported asset_class: {asset_class}")
-    asset_label = AD.resolve_asset(asset_class, asset)
+    requested_asset = (asset or "").strip().upper() or None
+    # 首期只有龙头有 own 序列：类内其他成员回退龙头，并显式标注 requested ≠ asset，
+    # 禁止「换名不换数」（如 XAG 面板显示 XAU 数据却标成 XAG）。
+    asset_label = AD.realized_asset(asset_class, requested_asset)
+    asset_fallback_reason = (
+        ""
+        if not requested_asset or requested_asset == asset_label
+        else f"{requested_asset} 本类暂无 own 序列，已回退龙头 {asset_label}"
+    )
     if not snapshot_id:
         snapshot_id = f"eight_dim_{int(time.time())}"
     as_of = int(as_of) if as_of is not None else _panel_latest_timestamp(db_path)
@@ -690,6 +698,8 @@ def build_eight_dim_payload(
         # 资产类别是一等公民：面板按 (类别, 标的) 分键，禁止跨类代填。
         "asset_class": asset_class,
         "asset": asset_label,
+        "requested_asset": requested_asset or asset_label,
+        "asset_fallback_reason": asset_fallback_reason,
         "asset_label": class_label,
         "asset_scope": f"{asset_class}:{asset_label}",
         "asset_classes": AD.asset_class_payload(),

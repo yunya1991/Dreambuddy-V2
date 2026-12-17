@@ -1299,6 +1299,9 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
               ))}
             </div>
           ) : null}
+          {eight?.asset_fallback_reason ? (
+            <p className="text-[9.5px] text-amber-400/90">{eight.asset_fallback_reason}</p>
+          ) : null}
         </section>
       )}
 

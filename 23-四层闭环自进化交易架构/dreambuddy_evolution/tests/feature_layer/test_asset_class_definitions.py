@@ -178,6 +178,24 @@ def test_unknown_asset_falls_back_to_class_leader():
     assert AD.resolve_asset("us_stock", "AAPL") == "AAPL"
 
 
+def test_member_without_own_series_is_labeled_as_fallback(tmp_path):
+    """类内非龙头暂无 own 序列：必须回退龙头并标注，禁止换名不换数。"""
+    db = _seed_precious_metal(tmp_path)
+    payload = P.build_eight_dim_payload(
+        db, as_of=None, min_visual_samples=100, asset_class="precious_metal", asset="XAG"
+    )
+    assert payload["asset"] == "XAU"
+    assert payload["requested_asset"] == "XAG"
+    assert payload["asset_scope"] == "precious_metal:XAU"
+    assert payload["asset_fallback_reason"]
+    assert payload["matrix"]["cols"] == ["XAU"]
+    # crypto 同理：ETH 面板不得把 BTC 市场级数据标成 ETH
+    payload = P.build_eight_dim_payload(db, as_of=None, asset_class="crypto", asset="ETH")
+    assert payload["asset"] == "BTC"
+    assert payload["requested_asset"] == "ETH"
+    assert payload["asset_scope"] == "crypto:BTC"
+
+
 def test_unsupported_asset_class_is_rejected(tmp_path):
     db = _create_db(tmp_path / "empty.db", [])
     with pytest.raises(ValueError):

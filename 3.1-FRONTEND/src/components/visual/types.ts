@@ -803,6 +803,10 @@ export interface EightDimPayload {
   /** 资产类别（一等公民）：crypto/precious_metal/... 与类内标的 */
   asset_class?: string;
   asset?: string;
+  /** 前端请求的标的（类内非龙头无 own 序列时会与 asset 不同） */
+  requested_asset?: string;
+  /** 回退原因：请求标的暂无本类 own 序列，已回退龙头 */
+  asset_fallback_reason?: string;
   asset_label?: string;
   asset_classes?: EightDimAssetClassSpec[];
   /** 点亮门禁（own 可用维 ≥2） */
