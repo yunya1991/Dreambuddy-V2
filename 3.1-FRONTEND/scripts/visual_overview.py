@@ -1107,7 +1107,10 @@ def _build_eight_dim(page, symbols, research=False, category="", asset=""):
                 "table": {"columns": [], "rows": []},
                 "unavailable": [],
             }
-        scope = f"{cls}:{asset_label}"
+        # 缓存键按「请求标的」分键：同一个龙头可能被 XAG/XAU 两种请求命中，
+        # 但 payload 的 requested_asset / asset_fallback_reason 不同，不能共用缓存。
+        requested_asset = (asset or "").strip().upper()
+        scope = f"{cls}:{requested_asset or asset_label}"
         key = _eight_dim_cache_key(
             db,
             as_of,
@@ -1135,7 +1138,7 @@ def _build_eight_dim(page, symbols, research=False, category="", asset=""):
             force_dimensions=FORCE_DIMENSIONS,
             research=research,
             asset_class=cls,
-            asset=asset_label,
+            asset=requested_asset or None,
             **page_kwargs,
         )
         payload["available"] = True
