@@ -1017,6 +1017,29 @@ class CollectionScheduler:
                 interval_sec=21600,
             )
         )
+        # ── finance/cboe_vol（6h，GVZ/OVX 商品隐含波动率指数）──
+        #    SPEC-20261217 P0-D W1：precious_metal/energy 的 C2 own 源（VIX 属 C8，
+        #    禁止当商品 C2）；EOD 点位，6h 轮询足够。
+        tasks.append(
+            CollectionTask(
+                name="cboe_vol_index",
+                category="finance",
+                source="cboe_vol",
+                params={},
+                interval_sec=21600,
+            )
+        )
+        # ── finance/energy_term_structure（24h，Brent−WTI 价差）──
+        #    SPEC-20261217 P0-D W3-C6：energy 的 C6 期限结构/价差 own 源，日频派生。
+        tasks.append(
+            CollectionTask(
+                name="energy_term_structure",
+                category="finance",
+                source="energy_term_structure",
+                params={},
+                interval_sec=86400,
+            )
+        )
         # ── finance/sec_edgar（7d，美股季度财报基本面）──
         #    SPEC-20261216 P0-B：us_stock 的 C3/C6 own 源；财报季频，周检即可。
         for symbol in ("NVDA", "AAPL", "MSFT", "TSLA", "GOOGL", "META"):

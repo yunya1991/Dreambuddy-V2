@@ -207,6 +207,9 @@ _POSITIONAL = {
     # 多资产类别（2026-12-17）：CBOE put/call 水平读恐慌/自满
     "cboe_index_pc_ratio",
     "cboe_total_pc_ratio",
+    # P0-D D1（2026-12-17）：GVZ/OVX 商品隐含波动率水平读恐慌/自满
+    "gold_implied_vol",
+    "oil_implied_vol",
 }
 
 

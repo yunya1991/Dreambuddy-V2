@@ -146,6 +146,11 @@ DAY_AGGREGATION_REGISTRY: dict[tuple[str, str], DayAggregationSpec] = {
     # CBOE put/call 日频。
     ("CBOE_INDEX_PUT_CALL", "pc_ratio"): _s("1d", "last", "stock", "1d", "ratio", 7),
     ("CBOE_TOTAL_PUT_CALL", "pc_ratio"): _s("1d", "last", "stock", "1d", "ratio", 7),
+    # CBOE 商品隐含波动率指数（SPEC-20261217 P0-D W1）：日频 EOD 点位。
+    ("CBOE_GVZ", "close"): _s("1d", "last", "stock", "1d", "index", 7),
+    ("CBOE_OVX", "close"): _s("1d", "last", "stock", "1d", "index", 7),
+    # Brent−WTI 价差（P0-D W3-C6）：派生日频，只含交集交易日。
+    ("CL_BZ_SPREAD", "brent_wti_spread"): _s("1d", "last", "stock", "1d", "USD", 7),
     # SEC 季度财报（Q4 由年度−Q1~Q3 派生）。
     ("SEC_FUNDAMENTALS_NVDA", "revenue"): _s("1M", "last", "flow", "quarter", "USD", 150),
     ("SEC_FUNDAMENTALS_NVDA", "gross_margin_pct"): _s("1M", "last", "stock", "quarter", "pct", 150),
