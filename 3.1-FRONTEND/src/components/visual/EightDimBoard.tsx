@@ -1158,9 +1158,10 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
         if (!alive) return;
         const ed = payload.eight_dim ?? null;
         setEight(ed);
-        // 后端解析后的实际标的（未知标的回退类内龙头）：同步选择器，避免 UI 与数据不一致。
+        // 后端解析后的实际标的：非龙头无 own 序列时回退龙头（带 fallback 原因），
+        // 此时保留用户请求的标的，避免提示一闪而过；否则同步为后端标的。
         if (ed?.asset_class) setCategory(ed.asset_class);
-        if (ed?.asset) setAsset(ed.asset);
+        if (ed?.asset && !ed.asset_fallback_reason) setAsset(ed.asset);
         setActive((cur) => {
           if (cur) return cur;
           const firstAvail = ed?.dimensions.find((d) => d.status === 'available')?.dimension;
