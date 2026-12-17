@@ -128,6 +128,7 @@
 23-四层闭环自进化交易架构/dreambuddy_evolution/scripts/ftc_lifecycle_review.py	sqlite3	2
 23-四层闭环自进化交易架构/dreambuddy_evolution/scripts/news_backfill_dryrun.py	sqlite3	2
 23-四层闭环自进化交易架构/dreambuddy_evolution/scripts/replay_shadow_backtest.py	sqlite3	1
+23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_asset_class_definitions.py	sqlite3	1
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_backfill_dvol.py	sqlite3	2
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_c1_derivatives_backfill.py	sqlite3	2
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_c2_extra_factors.py	sqlite3	1
