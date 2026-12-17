@@ -21,6 +21,11 @@ v5（2026-12-17）：增加 platinum/palladium，覆盖 XPT/XPD 的 COT 方法�
 各商品的主合约名/交易所/子类前缀见 `_MARKETS`（2026-12-05 实测
 publicreporting Socrata 数据集最新报告期可取）。
 
+v5（2026-12-17）：新增可选 ``params['contract_filter']``，把「商品名 + 主合约名」
+下推到 Socrata ``$where`` 服务端过滤。历史回填时同一商品每周有多个合约（Micro/
+Nano/其他交易所），不下推过滤要拉 2 万行才够 2019 年，下推后约 5s 拿全 1986 年起
+主合约序列；同时把 HTTP 超时放宽到 60s。默认关闭，定时采集路径行为不变。
+
 fail-open：网络/HTTP 异常返回空列表，不抛异常。
 """
 
@@ -110,13 +115,17 @@ class CftcCotCollector(BaseCollector):
             return []
         limit = int(params.get("limit", 60))
         history = bool(params.get("history", False))
+        server_filter = bool(params.get("contract_filter", False))
         if history:
             # 周频持仓：5 年约 260 期，覆盖 180 周纵向窗口即可；上限防拉全量。
             limit = max(limit, int(params.get("history_limit", 520)))
         rows: list[dict] = []
         for _ in range(2):  # 偶发空响应/限流时重试一次
             try:
-                rows = self._fetch_rows(limit, cfg["commodity"])
+                if server_filter:
+                    rows = self._fetch_rows(limit, cfg["commodity"], cfg["contract"])
+                else:
+                    rows = self._fetch_rows(limit, cfg["commodity"])
             except Exception:
                 rows = []  # fail-open
             if rows:
@@ -126,17 +135,19 @@ class CftcCotCollector(BaseCollector):
         return self._build_records(rows, market, cfg, latest_only=not history)
 
     @staticmethod
-    def _fetch_rows(limit: int, commodity: str) -> list[dict]:
-        query = urllib.parse.urlencode(
-            {
-                "$limit": limit,
-                "commodity_name": commodity,
-                "$order": "report_date_as_yyyy_mm_dd DESC",
-            }
-        )
-        url = f"{_CFTC_API}?{query}"
+    def _fetch_rows(limit: int, commodity: str, contract: str | None = None) -> list[dict]:
+        query: dict[str, object] = {
+            "$limit": limit,
+            "commodity_name": commodity,
+            "$order": "report_date_as_yyyy_mm_dd DESC",
+        }
+        if contract:
+            # 服务端下推主合约（历史回填用）：避免同商品多合约行挤占 limit 窗口
+            # （不下推时天然气只能回溯到 2019 年）
+            query["$where"] = f"commodity_name='{commodity}' AND contract_market_name='{contract}'"
+        url = f"{_CFTC_API}?{urllib.parse.urlencode(query)}"
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=60) as resp:
             return json.load(resp)
 
     @staticmethod

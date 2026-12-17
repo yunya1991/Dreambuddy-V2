@@ -500,15 +500,16 @@ class CollectionScheduler:
                     interval_sec=3600,
                 )
             )
-        # ── 大宗商品库存（周频，FRED/EIA 周度库存序列）──
+        # ── 大宗商品库存（周频，EIA 官方周表）──
         #    WCESTUS1 原油库存（不含战略储备）/ WGTSTUS1 汽油库存
-        #    40 能源类（CL/BZ/NG）与工业金属的库存周期输入
+        #    40 能源类（CL/BZ/NG）库存周期输入。
+        #    2026-12-17：原 FRED 同 id 序列已下线（fredgraph.csv 404），改采 EIA 官方表。
         for s in ("WCESTUS1", "WGTSTUS1"):
             tasks.append(
                 CollectionTask(
-                    name=f"fred_{s.lower()}",
-                    category="macro",
-                    source="fred",
+                    name=f"eia_{s.lower()}",
+                    category="finance",
+                    source="eia",
                     params={"series": s},
                     interval_sec=21600,  # 6h
                 )

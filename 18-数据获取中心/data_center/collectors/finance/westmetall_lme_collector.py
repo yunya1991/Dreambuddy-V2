@@ -59,12 +59,16 @@ class WestmetallLmeCollector(BaseCollector):
                 continue
             try:
                 html = self._fetch_html(cfg["field"])
-                row = self._parse_latest(html)
+                if params.get("history"):
+                    rows = self._parse_history(html)
+                else:
+                    row = self._parse_latest(html)
+                    rows = [row] if row else []
             except Exception:  # noqa: BLE001  fail-open：单金属失败不影响其他
                 continue
-            if not row:
-                continue
-            records.append(self._build_record(cfg, row))
+            for row in rows:
+                if row:
+                    records.append(self._build_record(cfg, row))
         return records
 
     @staticmethod
@@ -77,8 +81,10 @@ class WestmetallLmeCollector(BaseCollector):
             return resp.read().decode("utf-8", errors="ignore")
 
     @staticmethod
-    def _parse_latest(html: str) -> dict | None:
-        """取表格首个有效数据行（westmetall 按日期倒序，且会中途重复表头）。"""
+    def _parse_history(html: str) -> list[dict]:
+        """解析全部有效行（页面按日期倒序，可能中途重复表头）。"""
+        rows: list[dict] = []
+        seen: set[str] = set()
         for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", html, re.S | re.I):
             cells = [_text(c) for c in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S | re.I)]
             if len(cells) < 4:
@@ -93,15 +99,24 @@ class WestmetallLmeCollector(BaseCollector):
             stock = _num(cells[1])
             cash = _num(cells[2])
             three_month = _num(cells[3])
-            if stock is None or cash is None or three_month is None:
+            if stock is None or cash is None or three_month is None or date in seen:
                 continue
-            return {
-                "date": date,
-                "stock": stock,
-                "cash_settlement": cash,
-                "three_month": three_month,
-            }
-        return None
+            seen.add(date)
+            rows.append(
+                {
+                    "date": date,
+                    "stock": stock,
+                    "cash_settlement": cash,
+                    "three_month": three_month,
+                }
+            )
+        return rows
+
+    @classmethod
+    def _parse_latest(cls, html: str) -> dict | None:
+        """取表格首个有效数据行，保持每日调度只上报最新一期。"""
+        rows = cls._parse_history(html)
+        return rows[0] if rows else None
 
     @staticmethod
     def _build_record(cfg: dict, row: dict) -> DataRecord:

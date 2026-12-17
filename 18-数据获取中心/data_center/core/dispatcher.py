@@ -109,6 +109,9 @@ def _register_defaults(reg: Registry) -> None:
     from data_center.collectors.coin.coingecko_collector import CoinGeckoCollector
     from data_center.collectors.coin.coinmarketcap_collector import CoinMarketCapCollector
     from data_center.collectors.finance.cftc_cot_collector import CftcCotCollector
+    from data_center.collectors.finance.eia_weekly_stocks_collector import (
+        EiaWeeklyStocksCollector,
+    )
     from data_center.collectors.finance.etf_flow_collector import EtfFlowCollector
     from data_center.collectors.finance.sosovalue_collector import SoSoValueCollector
     from data_center.collectors.finance.westmetall_lme_collector import (
@@ -185,6 +188,8 @@ def _register_defaults(reg: Registry) -> None:
     reg.register("chain", "blockscout", BlockscoutCollector)
     reg.register("chain", "fear_greed_enhanced", FearGreedEnhancedCollector)
     reg.register("finance", "cftc_cot", CftcCotCollector)
+    # EIA 周度石油库存（替代 FRED 已下线的 WCESTUS1/WGTSTUS1）
+    reg.register("finance", "eia", EiaWeeklyStocksCollector)
     reg.register("finance", "gold_supply_demand", GoldSupplyDemandCollector)
     reg.register("finance", "westmetall_lme", WestmetallLmeCollector)
     # 🆕 P2 数据源补全
