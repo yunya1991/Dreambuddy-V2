@@ -22,6 +22,10 @@
   energy_ts  CL_BZ_SPREAD（日频派生，Brent−WTI）                energy 的 C6
   sec_edgar  SEC_FUNDAMENTALS_{NVDA,AAPL,MSFT,TSLA,GOOGL,META}  us_stock 的 C3/C6
              （季频，Q4 由年度值减 Q1~Q3 派生）
+  gdelt_news GDELT_{GOLD,COPPER,OIL,EQUITY,NVDA}（日频，       precious_metal /
+             关键词时间线，实测可回溯 ≥3 年）                  industrial_metal /
+                                                                energy / us_index /
+                                                                us_stock 的 news
   ========== ================================================== ==============
 
 为什么 eia 而不是 FRED：原调度配置的 FRED ``WCESTUS1``/``WGTSTUS1`` 在 2026-12-17
@@ -168,6 +172,13 @@ SEC_METRICS = (
     "operating_margin_pct",
 )
 SEC_RELEASE_LAG_DAYS = 1  # 申报日 filing 当日晚间公开 → 次日 12:00Z
+
+# --- GDELT 关键词时间线（日频，各类 news）-------------------------------
+GDELT_NEWS_SOURCE = "gdelt_timeline"
+GDELT_NEWS_PRODUCTS = ("GOLD", "COPPER", "OIL", "EQUITY", "NVDA")
+GDELT_NEWS_METRICS = ("article_count", "avg_tone")
+GDELT_NEWS_DEFAULT_DAYS = 1095  # 3 年（SPEC §W2 与 crypto news 口径对齐）
+GDELT_NEWS_RELEASE_LAG_DAYS = 1  # 当日新闻 → 次日 12:00Z（PIT 保守）
 
 
 def parse_data_date(value) -> date | None:
@@ -377,6 +388,24 @@ def sec_rows(
         ts = release_ts(filed, lag_days=lag_days, hour_utc=LME_RELEASE_HOUR_UTC) + idx * 60
         for name, value in _numeric(metrics, SEC_METRICS):
             rows.append((SEC_SOURCE, sub, name, value, ts))
+    return rows
+
+
+def gdelt_news_rows(
+    records: list,
+    *,
+    lag_days: int = GDELT_NEWS_RELEASE_LAG_DAYS,
+) -> list[tuple]:
+    """GDELT 关键词时间线 → mm_metrics 行（timestamp=数据日 +1d 12:00Z）。"""
+    rows: list[tuple] = []
+    for rec in records:
+        metrics = dict(getattr(rec, "metrics", None) or {})
+        day = parse_data_date(metrics.get("date"))
+        if day is None:
+            continue
+        ts = release_ts(day, lag_days=lag_days, hour_utc=LME_RELEASE_HOUR_UTC)
+        for name, value in _numeric(metrics, GDELT_NEWS_METRICS):
+            rows.append((GDELT_NEWS_SOURCE, rec.sub_category, name, value, ts))
     return rows
 
 
@@ -637,6 +666,19 @@ def fetch_sec(symbols: tuple[str, ...], sleep_sec: float = 0.2) -> list:
     return records
 
 
+def fetch_gdelt_news(products: tuple[str, ...], days: int) -> list:
+    """GDELT 关键词时间线历史（各产品日频新闻量/语调）。"""
+    from data_center.collectors.finance.gdelt_timeline_collector import GdeltTimelineCollector
+
+    collector = GdeltTimelineCollector()
+    records: list = []
+    for product in products:
+        fetched = collector.fetch({"product": product, "history": True, "days": days})
+        print(f"[gdelt_news] {product}: fetched {len(fetched)} days", flush=True)
+        records.extend(fetched)
+    return records
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="多资产类别 own 源历史幂等回填 → 19 DAL mm_metrics（P0-A/P0-B）"
@@ -644,7 +686,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--sources",
         nargs="+",
-        default=["cot", "lme", "wgc", "eia", "cboe", "cboe_vol", "energy_ts", "sec"],
+        default=["cot", "lme", "wgc", "eia", "cboe", "cboe_vol", "energy_ts", "sec", "gdelt_news"],
     )
     parser.add_argument("--dst", default=str(DEFAULT_DST))
     parser.add_argument("--apply", action="store_true", help="实际写入（默认 dry-run）")
@@ -670,6 +712,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cboe-sleep", type=float, default=0.4)
     parser.add_argument("--cboe-vol-symbols", nargs="+", default=list(CBOE_VOL_SYMBOLS))
     parser.add_argument("--sec-symbols", nargs="+", default=list(SEC_SYMBOLS))
+    parser.add_argument("--gdelt-news-products", nargs="+", default=list(GDELT_NEWS_PRODUCTS))
+    parser.add_argument("--gdelt-news-days", type=int, default=GDELT_NEWS_DEFAULT_DAYS)
     args = parser.parse_args(argv)
 
     dst = Path(args.dst)
@@ -703,6 +747,10 @@ def main(argv: list[str] | None = None) -> int:
         rows += energy_ts_rows(fetch_energy_ts())
     if "sec" in args.sources:
         rows += sec_rows(fetch_sec(tuple(args.sec_symbols)))
+    if "gdelt_news" in args.sources:
+        rows += gdelt_news_rows(
+            fetch_gdelt_news(tuple(args.gdelt_news_products), args.gdelt_news_days)
+        )
 
     print(
         f"[asset_class_backfill] rows={len(rows)} apply={args.apply} dst={dst}",

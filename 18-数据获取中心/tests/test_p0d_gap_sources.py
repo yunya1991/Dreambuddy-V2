@@ -18,6 +18,12 @@ from data_center.collectors.finance.energy_term_structure_collector import (
     build_spread_rows,
     parse_fred_pairs,
 )
+from data_center.collectors.finance.gdelt_timeline_collector import (
+    PRODUCTS as PRODUCTS_NEWS,
+)
+from data_center.collectors.finance.gdelt_timeline_collector import (
+    GdeltTimelineCollector,
+)
 
 _GVZ_CSV = "DATE,GVZ\n09/18/2009,22.620000\n12/15/2026,28.100000\n12/16/2026,29.340000\n"
 _OVX_CSV = "DATE,OVX\n09/18/2009,41.670000\n12/16/2026,38.910000\n"
@@ -165,3 +171,70 @@ def test_scheduler_registers_p0d_tasks():
     assert tasks["cboe_vol_index"].interval_sec == 21600
     assert tasks["energy_term_structure"].source == "energy_term_structure"
     assert tasks["energy_term_structure"].interval_sec == 86400
+    # D2：GDELT 关键词时间线 24h 增量
+    assert tasks["gdelt_timeline_news"].source == "gdelt_timeline"
+    assert tasks["gdelt_timeline_news"].interval_sec == 86400
+    assert tasks["gdelt_timeline_news"].params["days"] == 30
+
+
+# ---------------------------------------------------------------------------
+# GDELT 关键词时间线（W2）
+# ---------------------------------------------------------------------------
+
+
+def test_gdelt_timeline_parse_points():
+    payload = {
+        "timeline": [
+            {
+                "series": "Article Count",
+                "data": [
+                    {"date": "20230101T000000Z", "value": 715},
+                    {"date": "20230102000000", "value": 1044},
+                    {"date": "bad", "value": 1},
+                    {"date": "20230103T000000Z", "value": None},
+                ],
+            }
+        ]
+    }
+    assert GdeltTimelineCollector.parse_timeline(payload) == {
+        "2023-01-01": 715.0,
+        "2023-01-02": 1044.0,
+    }
+
+
+def test_gdelt_timeline_merges_count_and_tone(monkeypatch):
+    counts = {"2023-01-01": 715.0, "2023-01-02": 1044.0}
+    tones = {"2023-01-01": -1.25}
+
+    def _fake_timeline(self, query, mode, start_text, end_text):
+        return counts if mode == "timelinevolraw" else tones
+
+    monkeypatch.setattr(GdeltTimelineCollector, "_timeline", _fake_timeline)
+    monkeypatch.setattr(
+        "data_center.collectors.finance.gdelt_timeline_collector.time.sleep", lambda *_: None
+    )
+    recs = GdeltTimelineCollector().fetch({"product": "GOLD", "history": True, "days": 10})
+    assert [r.sub_category for r in recs] == ["GDELT_GOLD"] * 2
+    assert recs[0].metrics == {"date": "2023-01-01", "article_count": 715.0, "avg_tone": -1.25}
+    assert recs[1].metrics == {"date": "2023-01-02", "article_count": 1044.0}
+
+
+def test_gdelt_timeline_fail_open(monkeypatch):
+    monkeypatch.setattr(GdeltTimelineCollector, "_timeline", lambda self, *a, **k: {})
+    monkeypatch.setattr(
+        "data_center.collectors.finance.gdelt_timeline_collector.time.sleep", lambda *_: None
+    )
+    assert GdeltTimelineCollector().fetch({"product": "OIL", "history": True}) == []
+
+
+def test_gdelt_timeline_rows_release_next_day_noon():
+    rec = GdeltTimelineCollector._build_record(
+        PRODUCTS_NEWS["COPPER"],
+        {"date": "2026-12-16", "article_count": 812.0, "avg_tone": 0.4},
+    )
+    rows = bf.gdelt_news_rows([rec])
+    assert {(r[0], r[1], r[2]) for r in rows} == {
+        ("gdelt_timeline", "GDELT_COPPER", "article_count"),
+        ("gdelt_timeline", "GDELT_COPPER", "avg_tone"),
+    }
+    assert {r[4] for r in rows} == {_epoch(2026, 12, 17, 12)}

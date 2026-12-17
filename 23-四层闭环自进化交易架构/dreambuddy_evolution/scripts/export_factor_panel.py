@@ -68,6 +68,8 @@ DEFAULT_SOURCE_WHITELIST: tuple[str, ...] = (
     # SPEC-20261217 P0-D：GVZ/OVX（金/油 C2 own）+ Brent−WTI 价差（energy C6 own）
     "cboe_vol",
     "energy_term_structure",
+    # P0-D W2：GDELT 关键词时间线（各类 news public）
+    "gdelt_timeline",
     # 市场广度 / 流动性
     "defillama",
     "defillama_stablecoins",

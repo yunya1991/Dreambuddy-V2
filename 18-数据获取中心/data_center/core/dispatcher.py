@@ -118,6 +118,7 @@ def _register_defaults(reg: Registry) -> None:
         EnergyTermStructureCollector,
     )
     from data_center.collectors.finance.etf_flow_collector import EtfFlowCollector
+    from data_center.collectors.finance.gdelt_timeline_collector import GdeltTimelineCollector
     from data_center.collectors.finance.sec_edgar_companyfacts_collector import (
         SecEdgarCompanyfactsCollector,
     )
@@ -204,6 +205,8 @@ def _register_defaults(reg: Registry) -> None:
     # SPEC-20261217 P0-D W1/W3-C6：GVZ/OVX（金/油 C2 own）+ Brent−WTI 价差（energy C6）
     reg.register("finance", "cboe_vol", CboeVolIndexCollector)
     reg.register("finance", "energy_term_structure", EnergyTermStructureCollector)
+    # SPEC-20261217 P0-D W2：GDELT 关键词时间线（日频新闻量/语调，各类 news 维）
+    reg.register("finance", "gdelt_timeline", GdeltTimelineCollector)
     reg.register("finance", "gold_supply_demand", GoldSupplyDemandCollector)
     reg.register("finance", "westmetall_lme", WestmetallLmeCollector)
     # 🆕 P2 数据源补全
