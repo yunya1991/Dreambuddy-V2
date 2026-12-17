@@ -361,7 +361,7 @@ _ENERGY: tuple[AssetDefinition, ...] = (
         "USD",
         note=(
             "派生：DCOILBRENTEU−DCOILWTICO，只取交集交易日；"
-            "Brent 序列自 2025 起、WTI 自 1986 起，跨度差异见 lineage"
+            "Brent 面板自 2023-11 起、WTI 自 1986 起，跨度差异见 lineage"
         ),
     ),
     _d(
