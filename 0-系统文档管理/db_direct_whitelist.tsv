@@ -50,6 +50,7 @@
 15-监控告警系统/tests/test_ledger_ghost_pending.py	sqlite3	1
 16-调控系统/tests/trailing_stop/test_financial_semantics.py	sqlite3	1
 18-数据获取中心/backfill/backfill_macro_surprise.py	sqlite3	3
+18-数据获取中心/data_center/cli/backfill_asset_class_sources_to_dal.py	sqlite3	2
 18-数据获取中心/data_center/cli/backfill_fedwatch_to_dal.py	sqlite3	4
 18-数据获取中心/data_center/cli/backfill_fred_series_to_dal.py	sqlite3	3
 18-数据获取中心/data_center/cli/backfill_treasury_auction_to_dal.py	sqlite3	3
@@ -62,6 +63,7 @@
 18-数据获取中心/scripts/build_pattern_library.py	sqlite3	1
 18-数据获取中心/scripts/cleanup_news_local.py	sqlite3	1
 18-数据获取中心/tests/news/test_dimension_context.py	sqlite3	2
+18-数据获取中心/tests/test_backfill_asset_class_sources.py	sqlite3	4
 19-数据访问层/scripts/backfill_18_records.py	psycopg2	1
 19-数据访问层/scripts/backfill_18_records.py	sqlite3	4
 19-数据访问层/scripts/backfill_binance_derivatives.py	sqlite3	1
