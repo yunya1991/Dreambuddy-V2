@@ -388,6 +388,195 @@ def test_detail_adapter_unconfigured_has_consistent_primary_blocker(tmp_path):
     assert detail["primary_blocker"] == "asset_adapter_unavailable"
 
 
+def test_detail_metal_without_snapshot_is_not_emitted_not_unconfigured(tmp_path):
+    import json as _json
+
+    registry_path = _registry(tmp_path)
+    payload = _json.loads(registry_path.read_text(encoding="utf-8"))
+    payload["peer_groups"].append(
+        {
+            "name": "precious_metal.anchor",
+            "asset_class": "precious_metal",
+            "leader": "XAU",
+            "members": ["XAU", "XAG", "XPT", "XPD"],
+        }
+    )
+    registry_path.write_text(json.dumps(payload), encoding="utf-8")
+    detail = dq.build_detail(
+        "XAU",
+        snapshot_dir=str(tmp_path / "empty-snapshots"),
+        registry_path=str(registry_path),
+        coverage_loader=lambda _dal: _coverage(),
+        on_demand_computer=None,
+    )
+    assert detail["status"] == "not_emitted"
+    assert detail["blockers"] == []
+
+
+def test_detail_on_demand_traditional_asset_is_not_snapshot_allowed(tmp_path):
+    registry_path = _registry(tmp_path)
+    payload = json.loads(registry_path.read_text(encoding="utf-8"))
+    payload["peer_groups"].append(
+        {
+            "name": "rates_credit.tlt",
+            "asset_class": "rates_credit",
+            "leader": "TLT",
+            "members": ["TLT"],
+        }
+    )
+    registry_path.write_text(json.dumps(payload), encoding="utf-8")
+    computed = {
+        "schema": "valuation_v2.snapshot.v1",
+        "status": "shadow",
+        "symbol": "TLT",
+        "asset_class": "rates_credit",
+        "as_of": "2026-12-16",
+        "methods": [
+            {
+                "method": "real_rate",
+                "available": True,
+                "vertical_percentile": 12.5,
+                "data_at": "2026-12-15",
+            }
+        ],
+        "composite": {
+            "composite_allowed": True,
+            "weighted_percentile": 12.5,
+            "undervalued_score": 0.7,
+            "weights": {"real_rate": 1.0},
+            "used_methods": ["real_rate"],
+            "blockers": [],
+            "degraded": [],
+        },
+        "data_quality": "partial",
+        "degraded": ["short_history"],
+        "health": {"available_methods": 1},
+    }
+    calls = []
+
+    def compute(symbol, **kwargs):
+        calls.append((symbol, kwargs))
+        return computed
+
+    detail = dq.build_detail(
+        "TLT",
+        snapshot_dir=str(tmp_path / "empty-snapshots"),
+        registry_path=str(registry_path),
+        coverage_loader=lambda _dal: _coverage(),
+        on_demand_computer=compute,
+    )
+
+    assert detail["status"] == "computed_on_demand"
+    assert detail["primary_blocker"] is None
+    # 试算数值可在详情中展示，但状态不是 allowed，也不进入 overview 计数。
+    assert detail["weighted_percentile"] == 12.5
+    assert detail["undervalued_score"] == 0.7
+    assert detail["composite"]["weighted_percentile"] == 12.5
+    assert detail["snapshot"]["computed_on_demand"] is True
+    assert detail["source"]["mode"] == "on_demand"
+    assert detail["source"]["snapshot_date"] is None
+    assert detail["as_of"] == "2026-12-16"
+    assert detail["methods"][0]["data_at"] == "2026-12-15"
+    assert calls == [
+        (
+            "TLT",
+            {
+                "asset_class": "rates_credit",
+                "dal_path": dq.DEFAULT_DAL,
+                "peer_group": "rates_credit.tlt",
+                "leader": "TLT",
+            },
+        )
+    ]
+
+
+def test_on_demand_missing_quality_evidence_is_partial_and_not_snapshot_sourced(
+    tmp_path, monkeypatch
+):
+    from force_vector.valuation import shadow_adapter
+    from force_vector.valuation.types import MethodResult
+
+    method = MethodResult(
+        method="real_rate",
+        available=True,
+        raw=2.0,
+        vertical_percentile=20.0,
+        confidence=0.8,
+        data_at="2026-12-15",
+        sample_size=180,
+        provenance="FRED.DFII10",
+    )
+    monkeypatch.setattr(
+        shadow_adapter,
+        "build_shadow_methods",
+        lambda *_args, **_kwargs: ([method], {"quality": {"available": False, "score": None}}),
+    )
+    payload = dq.compute_on_demand_detail(
+        "TLT",
+        asset_class="rates_credit",
+        dal_path=str(tmp_path / "readonly.db"),
+        peer_group="rates_credit.core",
+        leader="TLT",
+    )
+    assert payload is not None
+    assert payload["composite"]["composite_allowed"] is True
+    assert payload["composite"]["quality_score"] is None
+    assert payload["data_quality"] == "partial"
+
+    registry_path = _registry(tmp_path)
+    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    registry["peer_groups"].append(
+        {
+            "name": "rates_credit.core",
+            "asset_class": "rates_credit",
+            "leader": "TLT",
+            "members": ["TLT"],
+        }
+    )
+    registry_path.write_text(json.dumps(registry), encoding="utf-8")
+    snapshot_file = _write_snapshot(tmp_path / "snapshots", coins={"BTC": _v2()})
+    assert snapshot_file.exists()
+    detail = dq.build_detail(
+        "TLT",
+        snapshot_dir=str(snapshot_file.parent),
+        registry_path=str(registry_path),
+        coverage_loader=lambda _dal: _coverage(),
+        on_demand_computer=lambda *_args, **_kwargs: payload,
+    )
+    assert detail["source"]["mode"] == "on_demand"
+    assert detail["source"]["snapshot_date"] is None
+    assert detail["source"]["generated_at"] is None
+    assert detail["source"]["snapshot_file"] is None
+
+
+def test_detail_on_demand_failure_falls_back_to_not_emitted(tmp_path):
+    registry_path = _registry(tmp_path)
+    payload = json.loads(registry_path.read_text(encoding="utf-8"))
+    payload["peer_groups"].append(
+        {
+            "name": "precious_metal.anchor",
+            "asset_class": "precious_metal",
+            "leader": "XAU",
+            "members": ["XAU"],
+        }
+    )
+    registry_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    def fail(_symbol, **_kwargs):
+        raise RuntimeError("dal unavailable")
+
+    detail = dq.build_detail(
+        "XAU",
+        snapshot_dir=str(tmp_path / "empty-snapshots"),
+        registry_path=str(registry_path),
+        coverage_loader=lambda _dal: _coverage(),
+        on_demand_computer=fail,
+    )
+    assert detail["status"] == "not_emitted"
+    assert detail["source"]["mode"] == "snapshot"
+    assert "on_demand_unavailable" in detail["degraded"]
+
+
 def test_hypotheses_distinguishes_missing_unapproved_and_invalid(tmp_path):
     missing = dq.build_hypotheses(report_path=str(tmp_path / "absent.json"))
     assert missing["status"] == "audit_not_generated"

@@ -79,10 +79,11 @@ _FEE_SLUG = {
 _COT_SUBCATEGORY = {
     "XAU": "GOLD_FUTURES_COMEX",
     "XAG": "SILVER_FUTURES_COMEX",
+    "XPT": "PLATINUM_FUTURES_NYMEX",
+    "XPD": "PALLADIUM_FUTURES_NYMEX",
     "XCU": "COPPER_FUTURES_COMEX",
     "CU": "COPPER_FUTURES_COMEX",
     "CL": "WTI_CRUDE_FUTURES_NYMEX",
-    "BZ": "WTI_CRUDE_FUTURES_NYMEX",
     "NG": "NAT_GAS_FUTURES_NYMEX",
 }
 
@@ -139,17 +140,43 @@ def _has_weeks(
     sub_category: str,
     metric: str,
     minimum_weeks: int,
+    *,
+    source: str = "",
 ) -> bool:
-    """按 UTC ISO 周去重计数，避免同周多行伪装成长期历史。"""
+    """按 UTC 周去重计数，避免同周多行伪装成长期历史。"""
+    source_filter = " AND source=?" if source else ""
+    params = (sub_category, metric, source) if source else (sub_category, metric)
     row = conn.execute(
-        """
+        f"""
         SELECT COUNT(DISTINCT strftime('%Y-%W', timestamp, 'unixepoch'))
         FROM mm_metrics
-        WHERE sub_category=? AND metric_name=?
+        WHERE sub_category=? AND metric_name=?{source_filter}
         """,
-        (sub_category, metric),
+        params,
     ).fetchone()
     return int(row[0] or 0) >= minimum_weeks
+
+
+def _paired_weeks(
+    conn: sqlite3.Connection,
+    left: tuple[str, str],
+    right: tuple[str, str],
+) -> int:
+    """两序列按 ISO 年/周配对后的周数，避免各自有数据却无法对齐。"""
+    rows = conn.execute(
+        """
+        WITH left_weeks AS (
+            SELECT DISTINCT strftime('%Y-%W', timestamp, 'unixepoch') AS week
+            FROM mm_metrics WHERE sub_category=? AND metric_name=?
+        ), right_weeks AS (
+            SELECT DISTINCT strftime('%Y-%W', timestamp, 'unixepoch') AS week
+            FROM mm_metrics WHERE sub_category=? AND metric_name=?
+        )
+        SELECT COUNT(*) FROM left_weeks JOIN right_weeks USING (week)
+        """,
+        (left[0], left[1], right[0], right[1]),
+    ).fetchone()
+    return int(rows[0] or 0)
 
 
 def _capabilities(conn, symbol: str, asset_class: str) -> Dict[str, Any]:
@@ -207,17 +234,29 @@ def _capabilities(conn, symbol: str, asset_class: str) -> Dict[str, Any]:
         key = _PRICE_SUBCATEGORY.get(symbol, symbol)
         caps["price"] = _has(conn, key, minimum=30)
     elif asset_class in ("energy", "industrial_metal"):
-        key = "CL=F" if symbol in ("CL", "BZ") else symbol
+        key = "CL=F" if symbol == "CL" else symbol
         caps["price"] = _has(conn, key, minimum=30)
-        cot_key = _COT_SUBCATEGORY.get(symbol, f"{symbol}_FUTURES_COMEX")
-        caps["cot"] = _has_weeks(conn, cot_key, "noncomm_net", 52)
-        lme_key = _LME_SUBCATEGORY.get(symbol, f"LME_{symbol}_STOCK")
-        caps["inventory"] = _has_weeks(conn, lme_key, "stock", 52)
+        cot_key = _COT_SUBCATEGORY.get(symbol)
+        # 没有本品种持仓映射时保持 no_source，禁止把 WTI 持仓借给 BZ。
+        caps["cot"] = bool(cot_key) and _has_weeks(conn, cot_key, "noncomm_net", 52, source="cftc")
+        lme_key = _LME_SUBCATEGORY.get(symbol)
+        caps["inventory"] = bool(lme_key) and _has_weeks(conn, lme_key, "stock", 52)
     elif asset_class == "precious_metal":
-        caps["price"] = _has(conn, symbol, minimum=30)
+        caps["price"] = _has(conn, symbol, "close_usd", minimum=30) or _has(
+            conn, symbol, "close", minimum=30
+        )
         caps["real_rate"] = _has(conn, _FRED_SERIES["real_rate"])
-        caps["cot"] = _has(conn, _COT_SUBCATEGORY.get(symbol, f"{symbol}_FUTURES_COMEX"))
-        caps["ratio"] = caps["price"] and _has(conn, "XAG", minimum=30) and symbol in ("XAU", "XAG")
+        cot_key = _COT_SUBCATEGORY.get(symbol, f"{symbol}_FUTURES_COMEX")
+        caps["cot"] = _has_weeks(conn, cot_key, "noncomm_net", 52, source="cftc")
+        # 52 周训练后至少再产生 12 个偏离样本，才满足实际利率锚的分位门槛。
+        caps["real_rate_anchor"] = (
+            _paired_weeks(conn, (symbol, "close_usd"), ("DFII10", "value")) >= 63
+            or _paired_weeks(conn, (symbol, "close"), ("DFII10", "value")) >= 63
+        )
+        caps["ratio"] = (
+            symbol in ("XAU", "XAG")
+            and _paired_weeks(conn, ("XAU", "close_usd"), ("XAG", "close_usd")) >= 12
+        )
     elif asset_class == "rates_credit":
         caps["real_rate"] = _has(conn, _FRED_SERIES["real_rate"])
         caps["real_rate_vertical"] = _has_weeks(conn, _FRED_SERIES["real_rate"], "value", 180)
@@ -270,9 +309,10 @@ def _methods(caps: Dict[str, bool], asset_class: str) -> Dict[str, bool]:
         }
     if asset_class == "precious_metal":
         return {
-            "real_rate_anchor": caps.get("real_rate"),
+            "real_rate_anchor": caps.get("real_rate_anchor"),
             "gold_silver_ratio": caps.get("ratio"),
             "cot_z": caps.get("cot"),
+            "vertical": bool(caps.get("real_rate_anchor") or caps.get("ratio") or caps.get("cot")),
         }
     if asset_class == "rates_credit":
         return {
@@ -282,7 +322,8 @@ def _methods(caps: Dict[str, bool], asset_class: str) -> Dict[str, bool]:
             "vertical": caps.get("real_rate_vertical"),
         }
     if asset_class == "fx":
-        return {"ppp_reer": caps.get("dollar")}
+        # DTWEXBGS 是美元指数/价格序列，不是 PPP 或 REER；无真源前不得计为估值。
+        return {"ppp_reer": False}
     return {}
 
 
