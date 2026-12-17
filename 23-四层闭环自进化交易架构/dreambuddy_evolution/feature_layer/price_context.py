@@ -125,9 +125,18 @@ def load_price_context(
     *,
     as_of: Optional[int] = None,
     leader: str = LEADER_SUB_CATEGORY,
+    metric_close: str = METRIC_CLOSE,
+    metric_open: Optional[str] = METRIC_OPEN,
+    metric_high: Optional[str] = METRIC_HIGH,
+    metric_low: Optional[str] = METRIC_LOW,
 ) -> PriceContext:
-    """读取龙头资产价格上下文；数据库缺失/空序列返回空上下文而不抛错。"""
-    close_raw = _safe_load(db_path, leader, METRIC_CLOSE, as_of)
+    """读取龙头资产价格上下文；数据库缺失/空序列返回空上下文而不抛错。
+
+    多资产类别（SPEC-20261216）：``leader`` 是面板 sub_category，``metric_close``
+    是该源的收盘指标名（crypto=BTC/USDT+close_1d，XAU=close_usd 等）。
+    OHLC 指标传 None 表示该资产只有收盘价（``has_ohlc=False``，不补高开低）。
+    """
+    close_raw = _safe_load(db_path, leader, metric_close, as_of)
     close_by_day = _daily_map(close_raw)
     if not close_by_day:
         return _empty_context(leader, as_of)
@@ -136,9 +145,15 @@ def load_price_context(
     close = np.asarray([close_by_day[int(d)] for d in days], dtype=float)
     timestamps = days * DAY_SECONDS
 
-    open_arr = _align(_safe_load(db_path, leader, METRIC_OPEN, as_of), days)
-    high_arr = _align(_safe_load(db_path, leader, METRIC_HIGH, as_of), days)
-    low_arr = _align(_safe_load(db_path, leader, METRIC_LOW, as_of), days)
+    def _opt_align(metric: Optional[str]) -> np.ndarray:
+        nan = np.full(days.shape[0], np.nan, dtype=float)
+        if not metric:
+            return nan
+        return _align(_safe_load(db_path, leader, metric, as_of), days)
+
+    open_arr = _opt_align(metric_open)
+    high_arr = _opt_align(metric_high)
+    low_arr = _opt_align(metric_low)
 
     ohlc_ready = np.isfinite(open_arr) & np.isfinite(high_arr) & np.isfinite(low_arr)
 

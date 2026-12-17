@@ -311,15 +311,21 @@ def load_leader_forward_returns(
     *,
     as_of: int | None = None,
     horizon_days: int = 7,
+    sub_category: str = LEADER_SUB_CATEGORY,
+    metric_name: str = LEADER_METRIC,
+    fallback: tuple[str, str] | None = LEADER_FALLBACK,
 ) -> dict[int, float]:
-    """读取 BTC 日收盘并计算未来 ``horizon_days`` 的对数收益，键为观测日序号。
+    """读取龙头日收盘并计算未来 ``horizon_days`` 的对数收益，键为观测日序号。
 
     PIT：只使用 ``as_of`` 及之前的数据；未来收益只存在于历史配对中，
     末端 ``horizon_days`` 天没有收益标签，自然不参与敏感度。
+
+    多资产类别（SPEC-20261216）：敏感度端点必须与被估因子同类资产的龙头对齐，
+    禁止用 BTC 收益做其他类别因子的敏感度（跨类语义错配）。无该资产价格时返回空。
     """
-    raw = P.load_metric_series(db_path, LEADER_SUB_CATEGORY, LEADER_METRIC, as_of=as_of)
-    if raw.n == 0:
-        raw = P.load_metric_series(db_path, LEADER_FALLBACK[0], LEADER_FALLBACK[1], as_of=as_of)
+    raw = P.load_metric_series(db_path, sub_category, metric_name, as_of=as_of)
+    if raw.n == 0 and fallback:
+        raw = P.load_metric_series(db_path, fallback[0], fallback[1], as_of=as_of)
     if raw.n == 0:
         return {}
     day_close: dict[int, float] = {}
