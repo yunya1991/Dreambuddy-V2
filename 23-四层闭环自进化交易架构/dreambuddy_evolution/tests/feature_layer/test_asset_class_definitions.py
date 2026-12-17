@@ -253,6 +253,48 @@ def test_unsupported_asset_class_is_rejected(tmp_path):
         P.build_eight_dim_payload(db, as_of=None, asset_class="us_etf")
 
 
+def test_p0d_energy_c7_uses_open_interest_proxy(tmp_path):
+    """P0-D D3：yfinance CL=F 成交量不可用 → C7 用 COT 持仓量代理（proxy，非成交量）。"""
+    rows = [
+        (
+            "cftc_cot",
+            "WTI_CRUDE_FUTURES_NYMEX",
+            "open_interest",
+            1.5e6 + i * 1000,
+            BASE + i * 7 * DAY,
+        )
+        for i in range(300)
+    ]
+    db = _create_db(tmp_path / "energy_c7.db", rows)
+    payload = P.build_eight_dim_payload(
+        db, as_of=None, min_visual_samples=100, asset_class="energy"
+    )
+    c7 = next(d for d in payload["dimensions"] if d["dimension"] == "C7")
+    assert c7["status"] == "available"
+    assert c7["source"] == "proxy"
+    factor = c7["factors"][0]
+    assert factor["factor_name"] == "wti_open_interest"
+    assert "流动性代理" in factor["display_name"]
+    assert AD.dimension_gap("energy", "C7") == ""
+    # 周频原始点不得被前向填充成日频
+    raw_points = [p for p in factor["series"] if p["raw"] is not None]
+    gaps = {raw_points[i + 1]["t"] - raw_points[i]["t"] for i in range(len(raw_points) - 1)}
+    assert gaps == {7 * DAY}
+
+
+def test_p2_gaps_document_prerequisite_and_workplan():
+    """P0-D W4：铜 C2、US500 C3/C6/C7 的缺口原因须含前置条件与 P2 工作包。"""
+    for asset_class, dim in (
+        ("industrial_metal", "C2"),
+        ("us_index", "C3"),
+        ("us_index", "C6"),
+        ("us_index", "C7"),
+    ):
+        reason = AD.dimension_gap(asset_class, dim)
+        assert "前置" in reason, (asset_class, dim, reason)
+        assert "P2" in reason, (asset_class, dim, reason)
+
+
 _NEWS_FACTORS: dict[str, tuple[str, str]] = {
     # asset_class → (sub_category, factor_name)
     "precious_metal": ("GDELT_GOLD", "gold_news_volume"),
