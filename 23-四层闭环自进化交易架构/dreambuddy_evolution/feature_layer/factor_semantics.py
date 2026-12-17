@@ -1844,6 +1844,28 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
         DATA_FLOW,
         competition_group="nvda_attention",
     ),
+    "wti_open_interest": _sem(
+        "wti_open_interest",
+        "C7",
+        "WTI 持仓量（流动性代理）",
+        "CFTC COT 口径的 WTI 期货总持仓量（周频），表征原油期货市场的参与规模与流动性。",
+        CHANNEL_ATTENTION,
+        AXIS_NON_DIRECTIONAL,
+        POLARITY_NONE,
+        "持仓量只反映参与规模，不映射多空方向；方向需结合价格与净持仓结构。",
+        EXTREMUM_NA,
+        "不按极值读方向；极端持仓同样需要净持仓方向配合。",
+        "attention_only",
+        "持仓量上升 → 参与规模与流动性上升 → 价格发现更充分、波动结构变化。",
+        "交易所持仓量与成交量组合（本类无成交量源，用持仓量代理）。",
+        "周频 600+ 周历史分位。",
+        (
+            "持仓量不是成交量，禁止冒充成交量或单独定向。",
+            "周频数据，禁止日频前向填充。",
+        ),
+        DATA_STOCK,
+        requires_pairing=("cl_trailing_30d_log_return",),
+    ),
     # ------------------------------------- news（P0-D W2，市场级 public 注意力）
     "gold_news_volume": _sem(
         "gold_news_volume",
@@ -1986,6 +2008,7 @@ _NON_CRYPTO_LEADER: dict[str, str] = {
     "gold_news_volume": "XAU",
     "copper_news_volume": "XCU",
     "oil_news_volume": "CL",
+    "wti_open_interest": "CL",
     "equity_news_volume": "US500",
     "nvda_news_volume": "NVDA",
 }

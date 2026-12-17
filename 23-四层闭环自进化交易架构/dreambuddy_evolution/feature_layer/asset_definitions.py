@@ -434,6 +434,21 @@ _ENERGY: tuple[AssetDefinition, ...] = (
         "articles",
         note="市场级 news：关键词日频时间线，逐资产只估 beta；只表征注意力，不指多空",
     ),
+    _d(
+        "energy",
+        "C7",
+        "wti_open_interest",
+        "WTI_CRUDE_FUTURES_NYMEX",
+        "open_interest",
+        "WTI 持仓量（流动性代理）",
+        SOURCE_PROXY,
+        "1w",
+        "contracts",
+        note=(
+            "CFTC COT 周频持仓量：C7 流动性代理，不是成交量；"
+            "yfinance CL=F 成交量实测被 Yahoo 429 阻断，按 SPEC W3-C7 二选一降级"
+        ),
+    ),
 )
 
 _US_INDEX: tuple[AssetDefinition, ...] = (
@@ -572,16 +587,14 @@ DIMENSION_GAPS: dict[str, dict[str, str]] = {
     "crypto": {},
     "precious_metal": {},
     "industrial_metal": {
-        "C2": "本类无免费情绪/叙事源",
+        "C2": "前置条件=COMEX/LME 铜期权隐含波动率商业源；P2 工作包：商业源评估后接入",
         "C7": "铜无成交量序列（现仅 close_usd）",
     },
-    "energy": {
-        "C7": "原油无成交量序列（DCOILWTICO 仅价格）",
-    },
+    "energy": {},
     "us_index": {
-        "C3": "成分聚合盈利需成分股数据（P2）",
-        "C6": "指数层面 ERP/PE 无长历史源（stock_info 快照仅 2 个月）",
-        "C7": "成分股广度需成分表（P2）",
+        "C3": "前置条件=成分股快照表；P2 工作包：成分聚合盈利（≥8 季）",
+        "C6": "前置条件=成分聚合管线；P2 工作包：指数级 EPS/PE 长历史",
+        "C7": "前置条件=成分快照表；P2 工作包：成分日线广度派生",
     },
     "us_stock": {
         "C1": "OKX 代币化美股永续未采集（funding/OI 缺失）",

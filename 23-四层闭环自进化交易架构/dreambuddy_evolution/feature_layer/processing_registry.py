@@ -669,6 +669,17 @@ PROCESSING_REGISTRY: dict[str, ProcessingSpec] = {
         {"offset": 1.0},
         leader_asset="NVDA",
     ),
+    # energy C7 流动性代理（P0-D W3-C7）：持仓量是存量，先看增减；不冒充成交量。
+    "wti_open_interest": _p(
+        "wti_open_interest",
+        "diff1",
+        "state",
+        "cl_trailing_30d_log_return",
+        0.10,
+        21,
+        "WTI 期货持仓量作为流动性/参与度代理，按增减读，不是成交量",
+        leader_asset="CL",
+    ),
     # SEC 季度财报：营收重尾取对数；利润率是有界比例。
     "nvda_revenue": _p(
         "nvda_revenue",

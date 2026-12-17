@@ -170,6 +170,8 @@ def test_news_and_event_timing_are_non_directional():
         "oil_news_volume",
         "equity_news_volume",
         "nvda_news_volume",
+        # P0-D D3（2026-12-17）：原油 C7 流动性代理（持仓量）不指多空
+        "wti_open_interest",
     ):
         sem = S.get_semantics(name)
         assert sem.force_axis == S.AXIS_NON_DIRECTIONAL, name

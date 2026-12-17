@@ -131,6 +131,8 @@ DAY_AGGREGATION_REGISTRY: dict[tuple[str, str], DayAggregationSpec] = {
     ("GOLD_FUTURES_COMEX", "open_interest"): _s("1w", "last", "stock", "1w", "contracts", 21),
     ("COPPER_FUTURES_COMEX", "noncomm_net"): _s("1w", "last", "stock", "1w", "contracts", 21),
     ("WTI_CRUDE_FUTURES_NYMEX", "noncomm_net"): _s("1w", "last", "stock", "1w", "contracts", 21),
+    # energy C7 流动性代理（P0-D W3-C7）：COT 周频持仓量，发布点=周五 20:30Z。
+    ("WTI_CRUDE_FUTURES_NYMEX", "open_interest"): _s("1w", "last", "stock", "1w", "contracts", 21),
     ("SP500_FUTURES_CME", "noncomm_net"): _s("1w", "last", "stock", "1w", "contracts", 21),
     # 季频 WGC 供需：事件锚，stale 阈值放宽到 120 天；不做日频插值。
     ("GOLD_SUPPLY_DEMAND", "central_banks"): _s("1M", "last", "flow", "quarter", "tonnes", 120),
