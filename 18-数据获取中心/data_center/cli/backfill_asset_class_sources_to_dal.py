@@ -15,6 +15,10 @@
   wgc        GOLD_SUPPLY_DEMAND（季频供需，2015 起）            precious_metal 的 C3
   eia        EIA_CRUDE_OIL_STOCKS / EIA_GASOLINE_STOCKS        energy 的 C3
              （周频库存，1982/1990 起）
+  cboe       CBOE_TOTAL/INDEX/EQUITY/ETP_PUT_CALL（日频，      us_index 的 C2
+             2006-11 起；CSV 止于 2019-10，缺口用每日页补）
+  sec_edgar  SEC_FUNDAMENTALS_{NVDA,AAPL,MSFT,TSLA,GOOGL,META}  us_stock 的 C3/C6
+             （季频，Q4 由年度值减 Q1~Q3 派生）
   ========== ================================================== ==============
 
 为什么 eia 而不是 FRED：原调度配置的 FRED ``WCESTUS1``/``WGTSTUS1`` 在 2026-12-17
@@ -34,7 +38,9 @@
 timestamp / PIT 口径（低频源**不**前向填充）：
     * COT 周二持仓 → 周五 15:30 ET 发布：``timestamp = report_date + 3d 20:30Z``；
     * LME 当日库存 → 次日公布：``timestamp = data_date + 1d 12:00Z``；
-    * WGC 季末数据 → 季后约 1 月发布：``timestamp = quarter_end + 30d 12:00Z``。
+    * WGC 季末数据 → 季后约 1 月发布：``timestamp = quarter_end + 30d 12:00Z``；
+    * CBOE 当日 EOD 统计 → 次日：``timestamp = trade_date + 1d 12:00Z``；
+    * SEC 财报 → 申报日次一日：``timestamp = filed + 1d 12:00Z``。
   面板层 ``available_at = timestamp``，故写入发布点而非数据点时 PIT 天然保守，
   满足 SPEC §3 验收 4/5（低频按真实发布点绘制、追加新数据不改历史前缀）。
 
@@ -73,7 +79,7 @@ INSERT_SQL = (
 
 # --- COT（CFTC，周频）----------------------------------------------------
 COT_SOURCE = "cftc_cot"
-COT_MARKETS = ("gold", "silver", "copper", "wti", "natgas")
+COT_MARKETS = ("gold", "silver", "copper", "wti", "natgas", "sp500")
 COT_METRICS = (
     "noncomm_long",
     "noncomm_short",
@@ -125,6 +131,27 @@ EIA_METRICS = ("stocks_kbbl",)
 EIA_RELEASE_LAG_DAYS = 5  # 周五截止 → 下周三 10:30 ET 发布
 EIA_RELEASE_HOUR_UTC = 15
 EIA_RELEASE_MINUTE_UTC = 30
+
+# --- CBOE Put/Call（日频，us_index C2）-----------------------------------
+CBOE_SOURCE = "cboe"
+CBOE_PRODUCTS = ("total", "index", "equity", "etp")
+CBOE_METRICS = ("calls", "puts", "total_volume", "pc_ratio")
+CBOE_RELEASE_LAG_DAYS = 1  # 美东收盘后统计 → 次日 12:00Z（保守）
+
+# --- SEC EDGAR companyfacts（季频，us_stock C3/C6）-----------------------
+SEC_SOURCE = "sec_edgar"
+SEC_SYMBOLS = ("NVDA", "AAPL", "MSFT", "TSLA", "GOOGL", "META")
+SEC_METRICS = (
+    "revenue",
+    "net_income",
+    "eps_diluted",
+    "gross_profit",
+    "operating_income",
+    "net_margin_pct",
+    "gross_margin_pct",
+    "operating_margin_pct",
+)
+SEC_RELEASE_LAG_DAYS = 1  # 申报日 filing 当日晚间公开 → 次日 12:00Z
 
 
 def parse_data_date(value) -> date | None:
@@ -245,6 +272,58 @@ def eia_rows(
         )
         for name, value in _numeric(metrics, EIA_METRICS):
             rows.append((EIA_SOURCE, rec.sub_category, name, value, ts))
+    return rows
+
+
+def cboe_rows(
+    records: list,
+    *,
+    start_year: int = 2006,
+    lag_days: int = CBOE_RELEASE_LAG_DAYS,
+) -> list[tuple]:
+    """CBOE put/call → mm_metrics 行（timestamp=交易日 +1d 12:00Z，PIT 保守）。"""
+    rows: list[tuple] = []
+    for rec in records:
+        metrics = dict(getattr(rec, "metrics", None) or {})
+        day = parse_data_date(metrics.get("date"))
+        if day is None or day.year < start_year:
+            continue
+        ts = release_ts(day, lag_days=lag_days, hour_utc=LME_RELEASE_HOUR_UTC)
+        for name, value in _numeric(metrics, CBOE_METRICS):
+            rows.append((CBOE_SOURCE, rec.sub_category, name, value, ts))
+    return rows
+
+
+def sec_rows(
+    records: list,
+    *,
+    lag_days: int = SEC_RELEASE_LAG_DAYS,
+) -> list[tuple]:
+    """SEC 季度财报 → mm_metrics 行（timestamp=申报日 +1d 12:00Z）。
+
+    同一次申报会披露多期（10-K 附分季度表 / 10-Q 含上年比较期），多期共用同一
+    申报日；按季度先后加 **1 分钟偏移**，避免在 ``mm_metrics`` 主键
+    ``(source, sub_category, metric_name, timestamp)`` 上互相覆盖（排序确定，
+    重复执行幂等）。
+    """
+    parsed: list[tuple] = []
+    for rec in records:
+        metrics = dict(getattr(rec, "metrics", None) or {})
+        filed = parse_data_date(metrics.get("filed"))
+        day = parse_data_date(metrics.get("date"))
+        if filed is None or day is None:
+            continue
+        parsed.append((rec.sub_category, filed, day.isoformat(), metrics))
+
+    rows: list[tuple] = []
+    offsets: dict[tuple, int] = {}
+    for sub, filed, _day, metrics in sorted(parsed, key=lambda p: (p[0], p[1], p[2])):
+        key = (sub, filed)
+        idx = offsets.get(key, 0)
+        offsets[key] = idx + 1
+        ts = release_ts(filed, lag_days=lag_days, hour_utc=LME_RELEASE_HOUR_UTC) + idx * 60
+        for name, value in _numeric(metrics, SEC_METRICS):
+            rows.append((SEC_SOURCE, sub, name, value, ts))
     return rows
 
 
@@ -421,11 +500,71 @@ def fetch_eia(series: tuple[str, ...]) -> list:
     return records
 
 
+def fetch_cboe(
+    products: tuple[str, ...],
+    *,
+    scrape_from: str | None = None,
+    sleep_sec: float = 0.4,
+) -> list:
+    """CBOE 历史 CSV（2006→2019-10）+ 可选逐日页面回填缺口。
+
+    历史 CSV 已停更（止于 2019-10-04），2019-10 之后的缺口需逐交易日抓每日
+    统计页（每页约 450KB）。``scrape_from`` 显式给出起点才抓，避免误触发。
+    """
+    from data_center.collectors.finance.cboe_put_call_collector import (
+        PRODUCTS,
+        CboePutCallCollector,
+    )
+
+    collector = CboePutCallCollector()
+    records: list = collector.fetch({"history": True})
+    print(f"[cboe] csv: fetched {len(records)} records", flush=True)
+
+    if scrape_from:
+        start = parse_data_date(scrape_from)
+        today = datetime.now(timezone.utc).date()
+        day = start
+        skipped = 0
+        while day is not None and day < today:
+            if day.weekday() < 5:  # 只抓工作日（周末/假日页面无比率，自动跳过）
+                fetched = collector.fetch({"date": day.isoformat()})
+                if not fetched:
+                    skipped += 1
+                records.extend(fetched)
+                time.sleep(sleep_sec)
+            day += timedelta(days=1)
+        print(
+            f"[cboe] scrape {scrape_from}→{today}: cumulative {len(records)} records "
+            f"(no-data days={skipped})",
+            flush=True,
+        )
+
+    wanted = {PRODUCTS[p]["sub_category"] for p in products if p in PRODUCTS}
+    if wanted and wanted != {c["sub_category"] for c in PRODUCTS.values()}:
+        records = [r for r in records if r.sub_category in wanted]
+    return records
+
+
+def fetch_sec(symbols: tuple[str, ...], sleep_sec: float = 0.2) -> list:
+    from data_center.collectors.finance.sec_edgar_companyfacts_collector import (
+        SecEdgarCompanyfactsCollector,
+    )
+
+    collector = SecEdgarCompanyfactsCollector()
+    records: list = []
+    for symbol in symbols:
+        fetched = collector.fetch({"symbol": symbol, "history": True})
+        print(f"[sec] {symbol}: fetched {len(fetched)} quarters", flush=True)
+        records.extend(fetched)
+        time.sleep(sleep_sec)  # SEC 限流 10 req/s，串行留余量
+    return records
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="多资产类别 own 源历史幂等回填 → 19 DAL mm_metrics（P0-A）"
+        description="多资产类别 own 源历史幂等回填 → 19 DAL mm_metrics（P0-A/P0-B）"
     )
-    parser.add_argument("--sources", nargs="+", default=["cot", "lme", "wgc", "eia"])
+    parser.add_argument("--sources", nargs="+", default=["cot", "lme", "wgc", "eia", "cboe", "sec"])
     parser.add_argument("--dst", default=str(DEFAULT_DST))
     parser.add_argument("--apply", action="store_true", help="实际写入（默认 dry-run）")
     parser.add_argument("--no-backup", action="store_true", help="跳过 .backup（仅限测试）")
@@ -441,6 +580,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--wgc-start-year", type=int, default=WGC_DEFAULT_START_YEAR)
     parser.add_argument("--wgc-sleep", type=float, default=0.3)
     parser.add_argument("--eia-series", nargs="+", default=list(EIA_SERIES))
+    parser.add_argument("--cboe-products", nargs="+", default=list(CBOE_PRODUCTS))
+    parser.add_argument(
+        "--cboe-scrape-from",
+        default=None,
+        help="逐日抓 CBOE 每日统计页补 CSV 停更后的缺口（如 2019-10-05；默认不抓）",
+    )
+    parser.add_argument("--cboe-sleep", type=float, default=0.4)
+    parser.add_argument("--sec-symbols", nargs="+", default=list(SEC_SYMBOLS))
     args = parser.parse_args(argv)
 
     dst = Path(args.dst)
@@ -460,6 +607,16 @@ def main(argv: list[str] | None = None) -> int:
         )
     if "eia" in args.sources:
         rows += eia_rows(fetch_eia(tuple(args.eia_series)), start_year=args.start_year)
+    if "cboe" in args.sources:
+        rows += cboe_rows(
+            fetch_cboe(
+                tuple(args.cboe_products),
+                scrape_from=args.cboe_scrape_from,
+                sleep_sec=args.cboe_sleep,
+            )
+        )
+    if "sec" in args.sources:
+        rows += sec_rows(fetch_sec(tuple(args.sec_symbols)))
 
     print(
         f"[asset_class_backfill] rows={len(rows)} apply={args.apply} dst={dst}",

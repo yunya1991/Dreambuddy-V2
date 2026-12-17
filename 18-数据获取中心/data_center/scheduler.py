@@ -579,6 +579,24 @@ class CollectionScheduler:
                 interval_sec=1800,
             )
         )
+        # ── news/gdelt 多资产类别关键词（30min）──
+        #    SPEC-20261216 P0-B：贵金属/工业金属/能源/美股的市场级新闻层，
+        #    label 为稳定 sub_category（供 P0-C 类别矩阵引用的 market-level news）。
+        for label, query in (
+            ("gold", "gold price bullion precious metals"),
+            ("copper", "copper price industrial metals mining"),
+            ("oil", "crude oil price OPEC energy"),
+            ("equities", "S&P 500 stocks earnings Wall Street"),
+        ):
+            tasks.append(
+                CollectionTask(
+                    name=f"gdelt_{label}",
+                    category="news",
+                    source="gdelt",
+                    params={"query": query, "label": label},
+                    interval_sec=1800,
+                )
+            )
         # ── news/feedparser（30min）──
         tasks.append(
             CollectionTask(
@@ -967,7 +985,17 @@ class CollectionScheduler:
         )
         # ── finance/cftc_cot 大宗商品（24h，CFTC Socrata 公共 API）──
         #    覆盖 40 资产池：XAU/XAG/XPT/XPD/XCU/CL/NG 的机构持仓定位
-        for market in ("gold", "silver", "platinum", "palladium", "copper", "wti", "natgas"):
+        #    sp500：E-mini S&P500 CME 主合约（US500 的 C1 own 源）
+        for market in (
+            "gold",
+            "silver",
+            "platinum",
+            "palladium",
+            "copper",
+            "wti",
+            "natgas",
+            "sp500",
+        ):
             tasks.append(
                 CollectionTask(
                     name=f"cftc_cot_{market}",
@@ -975,6 +1003,30 @@ class CollectionScheduler:
                     source="cftc_cot",
                     params={"market": market},
                     interval_sec=86400,
+                )
+            )
+        # ── finance/cboe（6h，CBOE put/call 比率）──
+        #    SPEC-20261216 P0-B：us_index（US500）的 C2 情绪 own 源；
+        #    一次抓 total/index/equity/etp 四类每日统计页（EOD 数据，6h 足够）。
+        tasks.append(
+            CollectionTask(
+                name="cboe_put_call",
+                category="finance",
+                source="cboe",
+                params={},
+                interval_sec=21600,
+            )
+        )
+        # ── finance/sec_edgar（7d，美股季度财报基本面）──
+        #    SPEC-20261216 P0-B：us_stock 的 C3/C6 own 源；财报季频，周检即可。
+        for symbol in ("NVDA", "AAPL", "MSFT", "TSLA", "GOOGL", "META"):
+            tasks.append(
+                CollectionTask(
+                    name=f"sec_edgar_{symbol.lower()}",
+                    category="finance",
+                    source="sec_edgar",
+                    params={"symbol": symbol},
+                    interval_sec=604800,
                 )
             )
         # ── chain/defillama stablecoins（1h，稳定币总供应）

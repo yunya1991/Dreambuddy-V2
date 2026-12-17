@@ -35,6 +35,10 @@ class GdeltCollector(BaseCollector):
         if not query:
             return []
 
+        # 多资产类别扩源（SPEC-20261216 P0-B）：sub_category 默认沿用 query，
+        # 可用 label 指定稳定键（如 gold/copper/oil/equities）供因子注册表引用。
+        sub_category = str(params.get("label") or query)
+
         max_records = params.get("max_records", 10)
         resp = requests.get(
             GDELT_DOC_API,
@@ -64,7 +68,7 @@ class GdeltCollector(BaseCollector):
             rec = DataRecord(
                 source="gdelt",
                 category="news",
-                sub_category=query,
+                sub_category=sub_category,
                 timestamp=ts,
                 metrics={
                     "title": art.get("title", ""),

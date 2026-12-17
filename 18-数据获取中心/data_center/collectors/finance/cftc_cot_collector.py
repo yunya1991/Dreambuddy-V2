@@ -92,6 +92,13 @@ _MARKETS: dict[str, dict] = {
         "exchange": "NEW YORK MERCANTILE",
         "sub_category": "NAT_GAS_FUTURES_NYMEX",
     },
+    # 股指持仓：US500 的 C1 own 源（SPEC-20261216 P0-B；Socrata 实测 2005 起逐周）
+    "sp500": {
+        "commodity": "S&P BROAD BASED STOCK INDICES",
+        "contract": "E-MINI S&P 500",
+        "exchange": "CHICAGO MERCANTILE",
+        "sub_category": "SP500_FUTURES_CME",
+    },
 }
 
 
