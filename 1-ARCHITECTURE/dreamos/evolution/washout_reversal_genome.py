@@ -41,11 +41,15 @@ from typing import Dict, Optional
 
 import pandas as pd
 
+from .case_admission import build_case_admission
 from .exploration_policy import ExplorationPolicy
 from .washout_bayesian_updater import BayesianUpdater
 from .washout_case_library import WashoutCase
 from .washout_ending_detector import EndingSignal, WashoutEndingDetector
-from .washout_reversal_case_library import WashoutReversalCaseLibrary
+from .washout_reversal_case_library import (
+    AdmissionDenied,
+    WashoutReversalCaseLibrary,
+)
 
 __all__ = ["WashoutReversalGenome", "WashoutReversalSignal"]
 
@@ -262,15 +266,36 @@ class WashoutReversalGenome:
     # ============================================================
     # 案例入库 (自进化训练)
     # ============================================================
-    def record_case(self, case: WashoutCase) -> None:
+    def record_case(
+        self,
+        case: WashoutCase,
+        admission: dict | None = None,
+        *,
+        realized_pnl_pct: float | None = None,
+        fill_ref: str | None = None,
+    ) -> None:
         """平仓后记录案例 (HC-G7).
 
         Args:
             case: WashoutCase 闭环案例
                   actual_label: reversal_long_success / reversal_long_fail
+            admission: 显式 GR-F5 准入记录；None 时基于本库查重自动生成。
+            realized_pnl_pct/fill_ref: 可选成交回执核对证据。
+
+        AdmissionDenied 显式上抛，不被 FAIL-OPEN 吞掉。
         """
         try:
-            self.case_library.add(case)
+            if admission is None:
+                admission = build_case_admission(
+                    case,
+                    self.case_library,
+                    realized_pnl_pct=realized_pnl_pct,
+                    fill_ref=fill_ref,
+                    expected_feature_count=5,
+                )
+            self.case_library.add(case, admission=admission)
+        except AdmissionDenied:
+            raise
         except Exception as e:
             logger.warning("WashoutReversalGenome.record_case FAIL-OPEN: %s", e)
 

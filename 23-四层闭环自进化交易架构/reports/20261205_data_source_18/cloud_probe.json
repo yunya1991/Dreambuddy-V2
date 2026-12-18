@@ -1,0 +1,38 @@
+{
+  "checked_at": "2026-12-05",
+  "host": "43.160.201.117",
+  "method": "ssh + sqlite3 -readonly",
+  "source_18_records": {
+    "db": "/home/luke/dreambuddy/18-数据获取中心/data_center.db",
+    "records": 1,
+    "tables": ["records", "sqlite_sequence", "metrics", "quality_issues", "alerts"],
+    "only_pair": {"source": "bgeometrics", "sub_category": "btc_metrics", "rows": 1},
+    "timestamp": "2026-11-12T18:00:00Z",
+    "ohlcv_candidates": 0,
+    "derivative_candidates": 0,
+    "verdict": "NO_MAPPABLE_ROWS"
+  },
+  "dal": {
+    "db": "/home/luke/dreambuddy/19-数据访问层/data/dreambuddy_core.db",
+    "size_bytes": 19275993088,
+    "pm_candles": {
+      "rows": 34460,
+      "distinct_markets": 13,
+      "venues": ["polymarket"],
+      "intervals": ["1h", "720m"],
+      "semantics": "预测市场合约价格，不是 BTC/ETH/SOL 现货或永续 K 线"
+    },
+    "mm_funding_rate": 0,
+    "mm_open_interest": 0,
+    "mm_liquidation": 0,
+    "mm_long_short_ratio": 0,
+    "mm_taker_volume": 0,
+    "pit_fields": {
+      "pm_candles": ["bucket_start", "bucket_end", "is_complete", "received_at", "available_at", "ingested_at", "source_revision", "payload_hash", "batch_id", "schema_version"],
+      "mm_*": ["timestamp", "ingested_at"],
+      "missing_in_mm": ["published_at", "available_at", "revision_id"]
+    }
+  },
+  "verdict": "NO_CRYPTO_OWN_MARKET_DATA",
+  "implication": "G1 U2/U3 仍阻塞；18 需要把逐标的加密 OHLCV 与 5 类衍生品写入可复用存储（DAL mm_* 或 18 records timeseries），当前云端没有该数据"
+}

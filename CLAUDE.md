@@ -106,6 +106,19 @@ verify(memory_id="VM-xxx", success=true)
 
 - ✗ 等"之后有空再写"（事后遗忘率 70%+）
 
+### 4. 任务收尾 — SKILL 自动沉淀（对话时）
+
+任务完成/收尾时执行一次增量沉淀，把本次沉淀的可复用经验转成 `proposed` 草稿（不会自动生效）：
+
+```bash
+python3 1-ARCHITECTURE/skills/dream-skill-index-governance/skill_autosediment.py
+```
+
+- 只生成 `status: proposed` 草稿（双位置落盘：`1-ARCHITECTURE/skills` + `.trae/skills`），正文留 TODO，复核后才改 active；
+- 与 registry 现有 name、与 `_registry/autosediment_rejected.json` 否决清单双向去重，避免重复生成垃圾草稿；
+- `--dry-run` 只看候选；`--reject <name>` 把某个候选永久加入否决清单；
+- 提交时由 `.git/hooks/post-commit` 后台自动跑同一链路（`auto_register_skill` + `skill_autosediment`，FAIL-OPEN 不阻塞提交）。
+
 ## 🎯 质量等级说明
 
 | 等级 | 含义       | 置信度范围 |
@@ -126,6 +139,17 @@ verify(memory_id="VM-xxx", success=true)
 - 蒸馏产物：`4-MEMORY/2-交易记忆单元/bayesian_memories.json`
 
 - 会话数据：`.cognitive/sessions/`
+
+## 🛡️ 工程护栏（61 域 · 开发即生效，硬约束）
+
+写业务代码时**生成阶段就必须遵守**以下两条机器门禁（不要等提交被拦再返工）：
+
+1. **禁止新增 `sys.path.insert`（B-003）**：新代码用包化导入 / 契约层 / 共享包。中文编号目录不是合法包名是历史原因，**新文件不得再沿用 sys.path 拼路径的老模式**。确需保留的个别入口，行尾加 `# noqa: guard-sys-path` 并说明理由。
+2. **禁止跨域 import 其他域的 `scripts/` 或 `*_internal` 模块（B-001）**：需要复用的逻辑放进契约层 / 共享包，不要 `from scripts.xxx import` 引用别的域。
+
+**被拦后的处置优先级**：改实现（首选）→ 单行 `# noqa` 豁免（仅 B-003，可审计）→ 基线收编（`cd 61-工程护栏工程 && python3 rules/no_sys_path_insert.py --write-whitelist`，并同步 `ratchet/baselines.yaml` 地板，等于承认技术债须留痕）。
+
+**自动拦截已接好，无需手动触发**：`git commit` 时 pre-commit（`g61-sys-path` / `g61-cross-domain`，只查暂存文件）拦截；push/PR 时 CI `l0-contracts.yml` 全仓 ratchet 兜底。本地手动全量校验：`pre-commit run g61-ratchet-all`；规则台账与证据见 `61-工程护栏工程/GUARDRAIL_REGISTRY.md`。
 
 ## ⚠️ 注意事项
 

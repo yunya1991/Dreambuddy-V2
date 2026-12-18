@@ -1,21 +1,21 @@
 # 61 护栏体系进化指标 · 基线报告
 
-> 生成时间：2026-12-11T05:55:03+08:00  
+> 生成时间：2026-12-14T10:06:46+08:00  
 > 口径：所有数字由 `metrics/collect.py` 程序实时采集，无硬编码。本文件是趋势观测的第一个数据点。
 
 ## 一、核心指标（prose ↓ / machine ↑）
 
 | 指标 | 数值 | 口径说明 |
 |---|---|---|
-| 机器规则总数（台账 GR 条目） | 17 | 解析 GUARDRAIL_REGISTRY.md 表行数 |
-| └ active（已落地有证据） | 12 | 状态列为 active |
-| └ draft（待解除阻塞） | 5 | 状态列为 draft |
+| 机器规则总数（台账 GR 条目） | 24 | 解析 GUARDRAIL_REGISTRY.md 表行数 |
+| └ active（已落地有证据） | 22 | 状态列为 active |
+| └ draft（待解除阻塞） | 2 | 状态列为 draft |
 | 原生 AST 规则模块 | 1 | rules/*.py（不含 tests） |
 | 原生规则单测 | 22 个函数 / 1 文件 | rules/tests/test_*.py |
 | boundary 声明规则 | 4 | boundary/boundaries.yaml |
 | ratchet 地板基线 | 7 | ratchet/baselines.yaml |
-| prose 约束行数（代理指标） | 14 | 根 CLAUDE.md 命中 必须/禁止/不得/上限/下限/阈值 的行数 |
-| B-003 存量违规（sys.path.insert） | 2711 | 全仓 AST 实扫，已扣 noqa 豁免；0 处豁免 |
+| prose 约束行数（代理指标） | 17 | 根 CLAUDE.md 命中 必须/禁止/不得/上限/下限/阈值 的行数 |
+| B-003 存量违规（sys.path.insert） | 2710 | 全仓 AST 实扫，已扣 noqa 豁免；0 处豁免 |
 | CI workflow 总数 / 护栏相关 | 22 / 7 | .github/workflows/*.yml |
 
 ## 二、ratchet 地板明细（只升不降）
@@ -41,11 +41,19 @@
 
 ## 四、解读与行动
 
-- **machine ↑**：当前 active 规则 12 条，draft 5 条。draft 清零（尤其 GR-L2-001 受 14-V15 套件红灯阻塞）是下一阶段杠杆。
-- **存量待治理**：B-003 当前 2711 处违规、0 处豁免。以 ratchet 节奏分批加 `# noqa: guard-sys-path` 登记存量，再把检查器接入 CI blocking 拦新增——一次性清零会冲击 2261 个文件，不可行。
-- **prose ↓（代理）**：CLAUDE.md 硬约束关键词行 14 行。能落成 machine 规则的应从 prose 删除并登记到台账（规则向上迁移原则）。
+- **machine ↑**：当前 active 规则 22 条，draft 2 条。draft 清零（尤其 GR-L2-001 受 14-V15 套件红灯阻塞）是下一阶段杠杆。
+- **存量待治理**：B-003 当前 2710 处违规、0 处豁免。以 ratchet 节奏分批加 `# noqa: guard-sys-path` 登记存量，再把检查器接入 CI blocking 拦新增——一次性清零会冲击 2261 个文件，不可行。
+- **prose ↓（代理）**：CLAUDE.md 硬约束关键词行 17 行。能落成 machine 规则的应从 prose 删除并登记到台账（规则向上迁移原则）。
 
-## 五、数据来源与口径声明
+## 五、GR-F4 有效性 metrics（拦截率 / 返工率代理 / 白名单递减）
+
+| 指标 | 数值 | 口径说明 |
+|---|---|---|
+| SES 裁决总数 / 拦截数 / 拦截率 | 8 / 6 / 0.75 | eval_store.json reports；拦截=非 PASS（BLOCK 1 + INCONCLUSIVE 5 + OTHER 0），PASS 2 |
+| 账本 backlog 总数 / 返工率代理 | 12 / 0.6667 | progress_ledger.json；(blocked 3 / done 4 / rejected 5)；返工率=(rejected+blocked)/总数【代理指标】，attempt 累计 10 |
+| B-003 白名单数据行数 | 2220 | sys_path_whitelist.tsv 非注释行；D2 只减不增，递减趋势由历史报告对比观测 |
+
+## 六、数据来源与口径声明
 
 - `prose_keyword_lines` 是**代理指标**（关键词行数 ≠ 精确规则条数），只用于观察趋势，不作 KPI 考核。
 - `b003_violations` 为 AST 真实调用计数（对比 `grep` 得 2802 行，AST 得本值，差值为字符串/注释误报）。

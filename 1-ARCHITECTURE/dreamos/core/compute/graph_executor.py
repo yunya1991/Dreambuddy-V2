@@ -62,7 +62,12 @@ from .types import (
 logger = logging.getLogger(__name__)
 
 
-GATE_NODES = {"A4", "A7", "G1"}
+GATE_NODES = {"A4", "A7", "G1", "G3_promotion_gate"}
+
+# 硬门禁：节点返回 FAILED + outputs.hard_gate_blocked=True 时立即终止执行图。
+# 反射器默认会在重试耗尽后 SKIP 并继续，这对金融/晋级门禁等于绕过；
+# 因此在反射决策之前拦截，stop_reason=error、不可续跑。
+HARD_GATE_BLOCKED = "hard_gate_blocked"
 
 # trace_id / run_id 合法字符集（与 stop_reason.schema.json pattern 对齐）
 _ID_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{3,64}$")
@@ -316,6 +321,28 @@ class GraphExecutor:
                     "soft_budget": soft_budget,
                     "tokens_used": used_budget,
                     "next_node_id": nxt.node_id if nxt else None,
+                }
+                break
+
+            # ── 硬门禁拦截：FAILED + hard_gate_blocked → 立即终止，禁止反射跳过 ──
+            gate_result = state.get_result(node_id)
+            if (
+                gate_result is not None
+                and gate_result.status.value == "failed"
+                and isinstance(gate_result.outputs, dict)
+                and gate_result.outputs.get(HARD_GATE_BLOCKED) is True
+            ):
+                report.stop_reason = "error"
+                report.termination_reason = gate_result.error or "hard gate blocked"
+                report.stop_detail = {
+                    "hard_gate": node_id,
+                    "exit_code": gate_result.outputs.get("exit_code"),
+                    "reasons": gate_result.outputs.get("reasons", []),
+                    "next_node_id": (
+                        graph.get_next(node_id, state).node_id
+                        if graph.get_next(node_id, state)
+                        else None
+                    ),
                 }
                 break
 

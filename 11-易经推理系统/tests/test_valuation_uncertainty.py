@@ -16,8 +16,10 @@ def _history(n=180):
 
 def test_bootstrap_requires_twelve_weeks_and_rejects_invalid_controls():
     assert bootstrap_percentile_replicates(_history(11), 50.0, iterations=100, seed=7) is None
-    replicates = bootstrap_percentile_replicates(_history(12), 50.0, iterations=100, seed=7)
-    assert len(replicates or []) == 100
+    assert (
+        len(bootstrap_percentile_replicates(_history(12), 50.0, iterations=100, seed=7) or [])
+        == 100
+    )
     short_band = bootstrap_percentile_band(_history(12), 50.0, iterations=100, seed=7)
     assert short_band["available"] is True
     assert short_band["history_size"] == 12

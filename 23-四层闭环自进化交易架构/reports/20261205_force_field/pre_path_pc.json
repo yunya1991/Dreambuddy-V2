@@ -1,0 +1,2315 @@
+{
+ "as_of": "2026-12-05",
+ "latest": {
+  "BTC": {
+   "regime": "conflict",
+   "pos_dim": "C1",
+   "neg_dim": "C7",
+   "strength": 1.226402
+  },
+  "ETH": {
+   "regime": "conflict",
+   "pos_dim": "C2",
+   "neg_dim": "C7",
+   "strength": 0.955816
+  },
+  "SOL": {
+   "regime": "conflict",
+   "pos_dim": "C2",
+   "neg_dim": "C7",
+   "strength": 0.955816
+  },
+  "AVAX": {
+   "regime": "conflict",
+   "pos_dim": "C2",
+   "neg_dim": "C7",
+   "strength": 0.955816
+  },
+  "LINK": {
+   "regime": "conflict",
+   "pos_dim": "C2",
+   "neg_dim": "C7",
+   "strength": 0.955816
+  },
+  "ADA": {
+   "regime": "conflict",
+   "pos_dim": "C1",
+   "neg_dim": "C7",
+   "strength": 1.226402
+  },
+  "DOGE": {
+   "regime": "conflict",
+   "pos_dim": "C1",
+   "neg_dim": "C7",
+   "strength": 1.226402
+  },
+  "PEPE": {
+   "regime": "conflict",
+   "pos_dim": "C2",
+   "neg_dim": "C7",
+   "strength": 0.475107
+  },
+  "WIF": {
+   "regime": "conflict",
+   "pos_dim": "C1",
+   "neg_dim": "C7",
+   "strength": 1.226402
+  },
+  "BNB": {
+   "regime": "conflict",
+   "pos_dim": "C2",
+   "neg_dim": "C7",
+   "strength": 0.955816
+  },
+  "XRP": {
+   "regime": "conflict",
+   "pos_dim": "C2",
+   "neg_dim": "C7",
+   "strength": 0.955816
+  },
+  "SUI": {
+   "regime": "conflict",
+   "pos_dim": "C1",
+   "neg_dim": "C7",
+   "strength": 1.226402
+  },
+  "APT": {
+   "regime": "conflict",
+   "pos_dim": "C1",
+   "neg_dim": "C7",
+   "strength": 1.026849
+  },
+  "DOT": {
+   "regime": "conflict",
+   "pos_dim": "C1",
+   "neg_dim": "C7",
+   "strength": 1.226402
+  },
+  "ATOM": {
+   "regime": "conflict",
+   "pos_dim": "C1",
+   "neg_dim": "C7",
+   "strength": 1.166953
+  },
+  "LTC": {
+   "regime": "conflict",
+   "pos_dim": "C2",
+   "neg_dim": "C7",
+   "strength": 0.955816
+  },
+  "ARB": {
+   "regime": "conflict",
+   "pos_dim": "C2",
+   "neg_dim": "C7",
+   "strength": 0.955816
+  },
+  "OP": {
+   "regime": "conflict",
+   "pos_dim": "C2",
+   "neg_dim": "C7",
+   "strength": 0.955816
+  },
+  "UNI": {
+   "regime": "conflict",
+   "pos_dim": "C2",
+   "neg_dim": "C7",
+   "strength": 0.955816
+  },
+  "AAVE": {
+   "regime": "conflict",
+   "pos_dim": "C1",
+   "neg_dim": "C7",
+   "strength": 1.226402
+  },
+  "NEAR": {
+   "regime": "conflict",
+   "pos_dim": "C1",
+   "neg_dim": "C7",
+   "strength": 1.226402
+  },
+  "HYPE": {
+   "regime": "conflict",
+   "pos_dim": "C1",
+   "neg_dim": "C7",
+   "strength": 1.226402
+  }
+ },
+ "series": {
+  "BTC": {
+   "1793030400": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C1",
+    "strength": 0.281326
+   },
+   "1793059200": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 1.637434
+   },
+   "1793088000": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C1",
+    "strength": 0.447006
+   },
+   "1793116800": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C1",
+    "strength": 0.498582
+   },
+   "1793145600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C3",
+    "strength": 3.638461
+   },
+   "1793174400": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C1",
+    "strength": 0.087196
+   },
+   "1793203200": {
+    "regime": "consensus",
+    "dominant_dim": "C8",
+    "dominant_sign": -1,
+    "strength": 0.583109,
+    "net_force": -1.210257
+   },
+   "1793232000": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C3",
+    "strength": 0.180395
+   },
+   "1793260800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 0.20333
+   },
+   "1793289600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 0.392306
+   },
+   "1793318400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C3",
+    "strength": 2.865296
+   },
+   "1793347200": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C3",
+    "strength": 0.152175
+   },
+   "1793376000": {
+    "regime": "consensus",
+    "dominant_dim": "C1",
+    "dominant_sign": -1,
+    "strength": 1.886835,
+    "net_force": -4.044903
+   },
+   "1793404800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 1.337211
+   },
+   "1793433600": {
+    "regime": "consensus",
+    "dominant_dim": "C1",
+    "dominant_sign": -1,
+    "strength": 1.312407,
+    "net_force": -2.579157
+   },
+   "1793462400": {
+    "regime": "consensus",
+    "dominant_dim": "C1",
+    "dominant_sign": -1,
+    "strength": 1.367809,
+    "net_force": -2.480036
+   },
+   "1793491200": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 1.235482
+   },
+   "1793520000": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 0.269602
+   },
+   "1793548800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 0.325645
+   },
+   "1793577600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.843682
+   },
+   "1793606400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.813505
+   },
+   "1793635200": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.783821
+   },
+   "1793664000": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.482305
+   },
+   "1793692800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.458042
+   },
+   "1793721600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.434177
+   },
+   "1793750400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 0.993221
+   },
+   "1793779200": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 1.013284
+   },
+   "1793808000": {
+    "regime": "conflict",
+    "pos_dim": "C7",
+    "neg_dim": "C1",
+    "strength": 0.575055
+   },
+   "1793836800": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C8",
+    "strength": 1.623345
+   },
+   "1793865600": {
+    "regime": "conflict",
+    "pos_dim": "C7",
+    "neg_dim": "C8",
+    "strength": 0.959345
+   },
+   "1793894400": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C8",
+    "strength": 1.747434
+   },
+   "1793923200": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.749343
+   },
+   "1793952000": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C8",
+    "strength": 0.931816
+   },
+   "1793980800": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C8",
+    "strength": 0.916564
+   },
+   "1794009600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.664841
+   },
+   "1794038400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.637591
+   },
+   "1794067200": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C8",
+    "strength": 0.826013
+   },
+   "1794096000": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 0.881291
+   },
+   "1794124800": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C8",
+    "strength": 0.587156
+   },
+   "1794153600": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C8",
+    "strength": 0.418797
+   },
+   "1794182400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C7",
+    "strength": 2.23299
+   },
+   "1794211200": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C7",
+    "strength": 0.552267
+   },
+   "1794240000": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C1",
+    "strength": 0.466829
+   },
+   "1794268800": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C4",
+    "strength": 5.246725
+   },
+   "1794297600": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C1",
+    "strength": 0.844641
+   },
+   "1794326400": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C7",
+    "strength": 1.201893
+   },
+   "1794355200": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C7",
+    "strength": 0.333789
+   },
+   "1794384000": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C7",
+    "strength": 0.21107
+   },
+   "1794412800": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C1",
+    "strength": 0.570865
+   },
+   "1794441600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C4",
+    "strength": 3.835111
+   },
+   "1794470400": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C7",
+    "strength": 0.450122
+   },
+   "1794499200": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C7",
+    "strength": 0.69619
+   },
+   "1794528000": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C4",
+    "strength": 0.801001
+   },
+   "1794556800": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C3",
+    "strength": 0.661627
+   },
+   "1794585600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C3",
+    "strength": 0.663358
+   },
+   "1794614400": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C2",
+    "strength": 0.640564
+   },
+   "1794643200": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C2",
+    "strength": 0.732019
+   },
+   "1794672000": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C7",
+    "strength": 0.17875
+   },
+   "1794700800": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C7",
+    "strength": 0.943735
+   },
+   "1794729600": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C8",
+    "strength": 0.353989
+   },
+   "1794758400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 0.097308
+   },
+   "1794787200": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C8",
+    "strength": 2.901841
+   },
+   "1794816000": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C7",
+    "strength": 0.561154
+   },
+   "1794844800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C7",
+    "strength": 0.752465
+   },
+   "1794873600": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C8",
+    "strength": 2.336826
+   },
+   "1794902400": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C2",
+    "strength": 1.060671
+   },
+   "1794931200": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C8",
+    "strength": 0.272052
+   },
+   "1794960000": {
+    "regime": "conflict",
+    "pos_dim": "C7",
+    "neg_dim": "C8",
+    "strength": 0.408707
+   },
+   "1794988800": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C8",
+    "strength": 0.536952
+   },
+   "1795017600": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C7",
+    "strength": 0.439977
+   },
+   "1795046400": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C2",
+    "strength": 0.866254
+   },
+   "1795075200": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C2",
+    "strength": 0.859135
+   },
+   "1795104000": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C2",
+    "strength": 0.757947
+   },
+   "1795132800": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C2",
+    "strength": 1.29109
+   },
+   "1795161600": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C2",
+    "strength": 1.340255
+   },
+   "1795190400": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C8",
+    "strength": 1.372796
+   },
+   "1795219200": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C8",
+    "strength": 0.869479
+   },
+   "1795248000": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 0.66859
+   },
+   "1795276800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 0.573259
+   },
+   "1795305600": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C8",
+    "strength": 0.428102
+   },
+   "1795334400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C7",
+    "strength": 0.670675
+   },
+   "1795363200": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C7",
+    "strength": 0.452273
+   },
+   "1795392000": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C7",
+    "strength": 0.133308
+   },
+   "1795420800": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C3",
+    "strength": 0.404877
+   },
+   "1795449600": {
+    "regime": "conflict",
+    "pos_dim": "C7",
+    "neg_dim": "C8",
+    "strength": 1.023475
+   },
+   "1795478400": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C8",
+    "strength": 0.558577
+   },
+   "1795507200": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C8",
+    "strength": 0.377405
+   },
+   "1795536000": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C7",
+    "strength": 0.353457
+   },
+   "1795564800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 0.747842
+   },
+   "1795593600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.211584
+   },
+   "1795622400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C7",
+    "strength": 0.915404
+   },
+   "1795651200": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C1",
+    "strength": 0.685165
+   },
+   "1795680000": {
+    "regime": "conflict",
+    "pos_dim": "C7",
+    "neg_dim": "C1",
+    "strength": 0.590639
+   },
+   "1795708800": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C2",
+    "strength": 0.758846
+   },
+   "1795737600": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C1",
+    "strength": 0.632699
+   },
+   "1795766400": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C3",
+    "strength": 0.544164
+   },
+   "1795795200": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C8",
+    "strength": 0.472169
+   },
+   "1795824000": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C1",
+    "strength": 0.449767
+   },
+   "1795852800": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C8",
+    "strength": 0.442406
+   },
+   "1795881600": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C7",
+    "strength": 0.435164
+   },
+   "1795910400": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C3",
+    "strength": 0.428042
+   },
+   "1795939200": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C3",
+    "strength": 0.421035
+   },
+   "1795968000": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C3",
+    "strength": 0.414144
+   },
+   "1795996800": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C3",
+    "strength": 0.407365
+   },
+   "1796025600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C3",
+    "strength": 0.615926
+   },
+   "1796054400": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C7",
+    "strength": 0.910851
+   },
+   "1796083200": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C1",
+    "strength": 1.013093
+   },
+   "1796112000": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C1",
+    "strength": 0.968976
+   },
+   "1796140800": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C1",
+    "strength": 0.435595
+   },
+   "1796169600": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C7",
+    "strength": 0.002532
+   },
+   "1796198400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C7",
+    "strength": 0.154474
+   },
+   "1796227200": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 1.253741
+   },
+   "1796256000": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C7",
+    "strength": 0.87639
+   },
+   "1796284800": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C7",
+    "strength": 1.206634
+   },
+   "1796313600": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C7",
+    "strength": 0.130878
+   },
+   "1796342400": {
+    "regime": "conflict",
+    "pos_dim": "C7",
+    "neg_dim": "C2",
+    "strength": 0.873987
+   },
+   "1796371200": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C2",
+    "strength": 0.868701
+   },
+   "1796400000": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C2",
+    "strength": 0.159926
+   },
+   "1796428800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C7",
+    "strength": 0.475107
+   },
+   "1796457600": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C7",
+    "strength": 1.226402
+   }
+  },
+  "ETH": {
+   "1793030400": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C8",
+    "strength": 0.281326
+   },
+   "1793059200": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 1.416026
+   },
+   "1793088000": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C1",
+    "strength": 0.447006
+   },
+   "1793116800": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C1",
+    "strength": 0.498582
+   },
+   "1793145600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C3",
+    "strength": 3.638461
+   },
+   "1793174400": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C1",
+    "strength": 0.087196
+   },
+   "1793203200": {
+    "regime": "consensus",
+    "dominant_dim": "C8",
+    "dominant_sign": -1,
+    "strength": 0.583109,
+    "net_force": -1.483197
+   },
+   "1793232000": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C3",
+    "strength": 0.180395
+   },
+   "1793260800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 0.20333
+   },
+   "1793289600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 0.392306
+   },
+   "1793318400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C3",
+    "strength": 2.865296
+   },
+   "1793347200": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C3",
+    "strength": 1.498216
+   },
+   "1793376000": {
+    "regime": "consensus",
+    "dominant_dim": "C3",
+    "dominant_sign": -1,
+    "strength": 1.310092,
+    "net_force": -2.63926
+   },
+   "1793404800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C3",
+    "strength": 0.882632
+   },
+   "1793433600": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C3",
+    "strength": 0.659937
+   },
+   "1793462400": {
+    "regime": "consensus",
+    "dominant_dim": "C3",
+    "dominant_sign": -1,
+    "strength": 0.510158,
+    "net_force": -1.259338
+   },
+   "1793491200": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 0.483244
+   },
+   "1793520000": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C8",
+    "strength": 0.444377
+   },
+   "1793548800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 0.325645
+   },
+   "1793577600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.843682
+   },
+   "1793606400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.813505
+   },
+   "1793635200": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.783821
+   },
+   "1793664000": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.482305
+   },
+   "1793692800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.458042
+   },
+   "1793721600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.434177
+   },
+   "1793750400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 1.038544
+   },
+   "1793779200": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 1.277097
+   },
+   "1793808000": {
+    "regime": "conflict",
+    "pos_dim": "C7",
+    "neg_dim": "C8",
+    "strength": 0.11813
+   },
+   "1793836800": {
+    "regime": "conflict",
+    "pos_dim": "C7",
+    "neg_dim": "C8",
+    "strength": 1.566578
+   },
+   "1793865600": {
+    "regime": "conflict",
+    "pos_dim": "C7",
+    "neg_dim": "C8",
+    "strength": 0.959345
+   },
+   "1793894400": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C8",
+    "strength": 1.747434
+   },
+   "1793923200": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.749343
+   },
+   "1793952000": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C8",
+    "strength": 0.931816
+   },
+   "1793980800": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C8",
+    "strength": 0.916564
+   },
+   "1794009600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.664841
+   },
+   "1794038400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.637591
+   },
+   "1794067200": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C8",
+    "strength": 0.826013
+   },
+   "1794096000": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 0.881291
+   },
+   "1794124800": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C1",
+    "strength": 0.587156
+   },
+   "1794153600": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C1",
+    "strength": 0.50657
+   },
+   "1794182400": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C7",
+    "strength": 2.510957
+   },
+   "1794211200": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C7",
+    "strength": 1.600612
+   },
+   "1794240000": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C1",
+    "strength": 0.466829
+   },
+   "1794268800": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C4",
+    "strength": 5.246725
+   },
+   "1794297600": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C2",
+    "strength": 0.821518
+   },
+   "1794326400": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C7",
+    "strength": 1.201893
+   },
+   "1794355200": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C7",
+    "strength": 0.333789
+   },
+   "1794384000": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C7",
+    "strength": 0.21107
+   },
+   "1794412800": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C1",
+    "strength": 0.464097
+   },
+   "1794441600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C4",
+    "strength": 3.835111
+   },
+   "1794470400": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C7",
+    "strength": 0.450122
+   },
+   "1794499200": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C7",
+    "strength": 0.69619
+   },
+   "1794528000": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C4",
+    "strength": 0.801001
+   },
+   "1794556800": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C3",
+    "strength": 0.661627
+   },
+   "1794585600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 0.663358
+   },
+   "1794614400": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C2",
+    "strength": 0.479218
+   },
+   "1794643200": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C2",
+    "strength": 0.299607
+   },
+   "1794672000": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C7",
+    "strength": 0.17875
+   },
+   "1794700800": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C7",
+    "strength": 0.943735
+   },
+   "1794729600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 0.353989
+   },
+   "1794758400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 0.105818
+   },
+   "1794787200": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C8",
+    "strength": 1.893951
+   },
+   "1794816000": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C7",
+    "strength": 0.561154
+   },
+   "1794844800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C7",
+    "strength": 0.752465
+   },
+   "1794873600": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C8",
+    "strength": 1.075957
+   },
+   "1794902400": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C2",
+    "strength": 0.225788
+   },
+   "1794931200": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C8",
+    "strength": 0.272052
+   },
+   "1794960000": {
+    "regime": "conflict",
+    "pos_dim": "C7",
+    "neg_dim": "C1",
+    "strength": 0.408707
+   },
+   "1794988800": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C8",
+    "strength": 0.396255
+   },
+   "1795017600": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C7",
+    "strength": 0.439977
+   },
+   "1795046400": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C2",
+    "strength": 0.866254
+   },
+   "1795075200": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C2",
+    "strength": 0.859135
+   },
+   "1795104000": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C2",
+    "strength": 0.757947
+   },
+   "1795132800": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C2",
+    "strength": 1.161593
+   },
+   "1795161600": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C2",
+    "strength": 0.976139
+   },
+   "1795190400": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C8",
+    "strength": 1.372796
+   },
+   "1795219200": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C8",
+    "strength": 0.869479
+   },
+   "1795248000": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 0.66859
+   },
+   "1795276800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 0.573259
+   },
+   "1795305600": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C8",
+    "strength": 0.428102
+   },
+   "1795334400": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C7",
+    "strength": 0.784853
+   },
+   "1795363200": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C7",
+    "strength": 0.452273
+   },
+   "1795392000": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C7",
+    "strength": 0.133308
+   },
+   "1795420800": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C3",
+    "strength": 0.513093
+   },
+   "1795449600": {
+    "regime": "conflict",
+    "pos_dim": "C7",
+    "neg_dim": "C8",
+    "strength": 1.023475
+   },
+   "1795478400": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C8",
+    "strength": 0.558577
+   },
+   "1795507200": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C1",
+    "strength": 0.415521
+   },
+   "1795536000": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 0.638742
+   },
+   "1795564800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 1.408926
+   },
+   "1795593600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.211584
+   },
+   "1795622400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C7",
+    "strength": 0.915404
+   },
+   "1795651200": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C2",
+    "strength": 0.322316
+   },
+   "1795680000": {
+    "regime": "conflict",
+    "pos_dim": "C7",
+    "neg_dim": "C2",
+    "strength": 0.590639
+   },
+   "1795708800": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C2",
+    "strength": 0.758846
+   },
+   "1795737600": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C1",
+    "strength": 0.632699
+   },
+   "1795766400": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C3",
+    "strength": 0.544164
+   },
+   "1795795200": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C8",
+    "strength": 0.472169
+   },
+   "1795824000": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C1",
+    "strength": 0.449767
+   },
+   "1795852800": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C8",
+    "strength": 0.442406
+   },
+   "1795881600": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C7",
+    "strength": 0.435164
+   },
+   "1795910400": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C3",
+    "strength": 0.428042
+   },
+   "1795939200": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C3",
+    "strength": 0.421035
+   },
+   "1795968000": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C3",
+    "strength": 0.414144
+   },
+   "1795996800": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C3",
+    "strength": 0.407365
+   },
+   "1796025600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 1.089028
+   },
+   "1796054400": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C7",
+    "strength": 0.910851
+   },
+   "1796083200": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C1",
+    "strength": 1.013093
+   },
+   "1796112000": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C1",
+    "strength": 0.968976
+   },
+   "1796140800": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C1",
+    "strength": 0.567075
+   },
+   "1796169600": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C1",
+    "strength": 0.654387
+   },
+   "1796198400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 0.476083
+   },
+   "1796227200": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 0.763188
+   },
+   "1796256000": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C1",
+    "strength": 0.923787
+   },
+   "1796284800": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C7",
+    "strength": 0.432701
+   },
+   "1796313600": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C7",
+    "strength": 0.130878
+   },
+   "1796342400": {
+    "regime": "conflict",
+    "pos_dim": "C7",
+    "neg_dim": "C2",
+    "strength": 0.873987
+   },
+   "1796371200": {
+    "regime": "conflict",
+    "pos_dim": "C7",
+    "neg_dim": "C2",
+    "strength": 0.510855
+   },
+   "1796400000": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C2",
+    "strength": 0.159926
+   },
+   "1796428800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 0.9
+   },
+   "1796457600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C7",
+    "strength": 0.955816
+   }
+  },
+  "SOL": {
+   "1793030400": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C8",
+    "strength": 0.281326
+   },
+   "1793059200": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 1.288358
+   },
+   "1793088000": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C8",
+    "strength": 0.447006
+   },
+   "1793116800": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C1",
+    "strength": 0.498582
+   },
+   "1793145600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C3",
+    "strength": 3.638461
+   },
+   "1793174400": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C1",
+    "strength": 0.087196
+   },
+   "1793203200": {
+    "regime": "consensus",
+    "dominant_dim": "C1",
+    "dominant_sign": -1,
+    "strength": 0.795193,
+    "net_force": -1.699673
+   },
+   "1793232000": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C3",
+    "strength": 0.180395
+   },
+   "1793260800": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C8",
+    "strength": 0.838656
+   },
+   "1793289600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 0.392306
+   },
+   "1793318400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C3",
+    "strength": 2.865296
+   },
+   "1793347200": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C3",
+    "strength": 0.089384
+   },
+   "1793376000": {
+    "regime": "consensus",
+    "dominant_dim": "C1",
+    "dominant_sign": -1,
+    "strength": 1.458676,
+    "net_force": -3.616744
+   },
+   "1793404800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C3",
+    "strength": 0.882632
+   },
+   "1793433600": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C3",
+    "strength": 0.659937
+   },
+   "1793462400": {
+    "regime": "consensus",
+    "dominant_dim": "C1",
+    "dominant_sign": -1,
+    "strength": 1.037238,
+    "net_force": -2.149465
+   },
+   "1793491200": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 0.895241
+   },
+   "1793520000": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 0.269602
+   },
+   "1793548800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 0.325645
+   },
+   "1793577600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.843682
+   },
+   "1793606400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.813505
+   },
+   "1793635200": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.783821
+   },
+   "1793664000": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.482305
+   },
+   "1793692800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.458042
+   },
+   "1793721600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.434177
+   },
+   "1793750400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 0.944277
+   },
+   "1793779200": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 0.942628
+   },
+   "1793808000": {
+    "regime": "conflict",
+    "pos_dim": "C7",
+    "neg_dim": "C1",
+    "strength": 0.923452
+   },
+   "1793836800": {
+    "regime": "conflict",
+    "pos_dim": "C7",
+    "neg_dim": "C8",
+    "strength": 1.566578
+   },
+   "1793865600": {
+    "regime": "conflict",
+    "pos_dim": "C7",
+    "neg_dim": "C8",
+    "strength": 0.959345
+   },
+   "1793894400": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C8",
+    "strength": 1.747434
+   },
+   "1793923200": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.749343
+   },
+   "1793952000": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C8",
+    "strength": 0.931816
+   },
+   "1793980800": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C8",
+    "strength": 0.916564
+   },
+   "1794009600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.664841
+   },
+   "1794038400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.637591
+   },
+   "1794067200": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C8",
+    "strength": 0.826013
+   },
+   "1794096000": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 0.881291
+   },
+   "1794124800": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C8",
+    "strength": 0.587156
+   },
+   "1794153600": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C1",
+    "strength": 0.50657
+   },
+   "1794182400": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C7",
+    "strength": 2.288663
+   },
+   "1794211200": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C7",
+    "strength": 1.600612
+   },
+   "1794240000": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C1",
+    "strength": 0.466829
+   },
+   "1794268800": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C4",
+    "strength": 5.246725
+   },
+   "1794297600": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C2",
+    "strength": 0.821518
+   },
+   "1794326400": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C7",
+    "strength": 1.201893
+   },
+   "1794355200": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C7",
+    "strength": 0.333789
+   },
+   "1794384000": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C1",
+    "strength": 0.489344
+   },
+   "1794412800": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C1",
+    "strength": 0.372179
+   },
+   "1794441600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C4",
+    "strength": 3.835111
+   },
+   "1794470400": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C7",
+    "strength": 0.450122
+   },
+   "1794499200": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C7",
+    "strength": 0.69619
+   },
+   "1794528000": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C4",
+    "strength": 0.801001
+   },
+   "1794556800": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C3",
+    "strength": 0.661627
+   },
+   "1794585600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C3",
+    "strength": 0.663358
+   },
+   "1794614400": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C2",
+    "strength": 0.373565
+   },
+   "1794643200": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C2",
+    "strength": 0.732019
+   },
+   "1794672000": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C7",
+    "strength": 0.17875
+   },
+   "1794700800": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C7",
+    "strength": 0.943735
+   },
+   "1794729600": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C8",
+    "strength": 0.353989
+   },
+   "1794758400": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C8",
+    "strength": 0.097308
+   },
+   "1794787200": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C8",
+    "strength": 1.893951
+   },
+   "1794816000": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C7",
+    "strength": 0.561154
+   },
+   "1794844800": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C7",
+    "strength": 0.752465
+   },
+   "1794873600": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C8",
+    "strength": 1.781588
+   },
+   "1794902400": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C2",
+    "strength": 1.060671
+   },
+   "1794931200": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C8",
+    "strength": 0.370621
+   },
+   "1794960000": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C8",
+    "strength": 0.67423
+   },
+   "1794988800": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C8",
+    "strength": 0.536952
+   },
+   "1795017600": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C7",
+    "strength": 0.577222
+   },
+   "1795046400": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C2",
+    "strength": 0.866254
+   },
+   "1795075200": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C2",
+    "strength": 0.859135
+   },
+   "1795104000": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C2",
+    "strength": 0.757947
+   },
+   "1795132800": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C2",
+    "strength": 1.161593
+   },
+   "1795161600": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C2",
+    "strength": 0.976139
+   },
+   "1795190400": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C8",
+    "strength": 1.372796
+   },
+   "1795219200": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C8",
+    "strength": 0.869479
+   },
+   "1795248000": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C8",
+    "strength": 0.66859
+   },
+   "1795276800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 0.573259
+   },
+   "1795305600": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C1",
+    "strength": 0.65268
+   },
+   "1795334400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C7",
+    "strength": 0.670675
+   },
+   "1795363200": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C7",
+    "strength": 0.452273
+   },
+   "1795392000": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C7",
+    "strength": 0.133308
+   },
+   "1795420800": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C3",
+    "strength": 0.513093
+   },
+   "1795449600": {
+    "regime": "conflict",
+    "pos_dim": "C7",
+    "neg_dim": "C8",
+    "strength": 1.023475
+   },
+   "1795478400": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C8",
+    "strength": 0.558577
+   },
+   "1795507200": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C1",
+    "strength": 0.456187
+   },
+   "1795536000": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C7",
+    "strength": 0.353457
+   },
+   "1795564800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 1.001914
+   },
+   "1795593600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C8",
+    "strength": 1.211584
+   },
+   "1795622400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C7",
+    "strength": 0.915404
+   },
+   "1795651200": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C1",
+    "strength": 0.656541
+   },
+   "1795680000": {
+    "regime": "conflict",
+    "pos_dim": "C7",
+    "neg_dim": "C1",
+    "strength": 0.590639
+   },
+   "1795708800": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C2",
+    "strength": 0.758846
+   },
+   "1795737600": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C2",
+    "strength": 0.632699
+   },
+   "1795766400": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C3",
+    "strength": 0.544164
+   },
+   "1795795200": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C8",
+    "strength": 0.510338
+   },
+   "1795824000": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C1",
+    "strength": 0.449767
+   },
+   "1795852800": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C8",
+    "strength": 0.442406
+   },
+   "1795881600": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C7",
+    "strength": 0.435164
+   },
+   "1795910400": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C3",
+    "strength": 0.428042
+   },
+   "1795939200": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C3",
+    "strength": 0.784055
+   },
+   "1795968000": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C3",
+    "strength": 0.414144
+   },
+   "1795996800": {
+    "regime": "conflict",
+    "pos_dim": "C4",
+    "neg_dim": "C3",
+    "strength": 0.407365
+   },
+   "1796025600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 1.349442
+   },
+   "1796054400": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C7",
+    "strength": 0.910851
+   },
+   "1796083200": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C1",
+    "strength": 1.013093
+   },
+   "1796112000": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C1",
+    "strength": 0.968976
+   },
+   "1796140800": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C1",
+    "strength": 0.352796
+   },
+   "1796169600": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C1",
+    "strength": 1.032437
+   },
+   "1796198400": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C7",
+    "strength": 0.154474
+   },
+   "1796227200": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C1",
+    "strength": 0.863056
+   },
+   "1796256000": {
+    "regime": "conflict",
+    "pos_dim": "C3",
+    "neg_dim": "C7",
+    "strength": 0.87639
+   },
+   "1796284800": {
+    "regime": "conflict",
+    "pos_dim": "C1",
+    "neg_dim": "C7",
+    "strength": 1.448502
+   },
+   "1796313600": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C7",
+    "strength": 0.130878
+   },
+   "1796342400": {
+    "regime": "conflict",
+    "pos_dim": "C7",
+    "neg_dim": "C2",
+    "strength": 0.873987
+   },
+   "1796371200": {
+    "regime": "conflict",
+    "pos_dim": "C7",
+    "neg_dim": "C2",
+    "strength": 0.510855
+   },
+   "1796400000": {
+    "regime": "conflict",
+    "pos_dim": "C8",
+    "neg_dim": "C2",
+    "strength": 0.159926
+   },
+   "1796428800": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C7",
+    "strength": 0.475107
+   },
+   "1796457600": {
+    "regime": "conflict",
+    "pos_dim": "C2",
+    "neg_dim": "C7",
+    "strength": 0.955816
+   }
+  }
+ }
+}

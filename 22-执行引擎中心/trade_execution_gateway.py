@@ -1171,42 +1171,31 @@ class TradeExecutionGateway:
                 if _action == "open"
                 else ("sell" if _side == "long" else "buy")
             )
-            _order = result.order_result or {}
-            _ord_id = str(_order.get("ord_id") or _order.get("ordId") or "")
-            _fill = self._latest_fill(sig.symbol, _side, side=_expect_side, ord_id=_ord_id or None)
-            # 成交索引有秒级延迟：只重试当前订单，绝不能用上一订单成交兜底。
+            _fill = self._latest_fill(sig.symbol, _side, side=_expect_side)
+            # 成交索引有秒级延迟：开/平/减仓落账前重试，避免 px=0 导致开仓漏账或盈亏失真
             if _fill is None and _action in ("open", "close", "reduce", "reduce_only"):
                 for _ in range(2):
                     time.sleep(0.4)
-                    _fill = self._latest_fill(
-                        sig.symbol, _side, side=_expect_side, ord_id=_ord_id or None
-                    )
+                    _fill = self._latest_fill(sig.symbol, _side, side=_expect_side)
                     if _fill is not None:
                         break
-            # 订单累计成交回报优先于最近一笔成交：一个订单可能有多笔 trade。
-            if _ord_id:
-                _order_detail = self._order_fill_detail(sig.symbol, _ord_id)
-                if _order_detail is not None:
-                    _order = {**_order, **_order_detail}
+            _order = result.order_result or {}
             _qty = float(
-                _order.get("filled_sz")
+                (_fill or {}).get("fill_sz")
+                or _order.get("filled_sz")
                 or _order.get("accFillSz")
-                or (_fill or {}).get("fill_sz")
                 or sig.sz
                 or 0.0
             )
             _px = float(
-                _order.get("avg_px")
+                (_fill or {}).get("fill_px")
+                or _order.get("avg_px")
                 or _order.get("avgPx")
                 or _order.get("fillPx")
                 or _order.get("px")
-                or (_fill or {}).get("fill_px")
                 or sig.px
                 or 0.0
             )
-            _fee = float(_order.get("fee") or 0.0)
-            if not _fee and _fill is not None:
-                _fee = float(_fill.get("fee") or 0.0)
             if _px <= 0 and _action in ("close", "reduce", "reduce_only"):
                 logger.warning(
                     "[Gateway] %s %s 成交价回填失败(px=0)，已实现盈亏记为未知 decision_id=%s",
@@ -1236,7 +1225,7 @@ class TradeExecutionGateway:
                     decision_id=str(sig.decision_id or ""),
                     upstream_decision_id=str(sig.payload.get("upstream_decision_id") or ""),
                     exchange_fill_id=str((_fill or {}).get("trade_id") or ""),
-                    fee=_fee,
+                    fee=float((_fill or {}).get("fee") or 0.0),
                     tier=str(sig.payload.get("tier") or ""),
                 )
                 if not (_rec or {}).get("ok"):
@@ -1257,7 +1246,7 @@ class TradeExecutionGateway:
                     source=sig.source,
                     decision_id=str(sig.decision_id or ""),
                     exchange_fill_id=str((_fill or {}).get("trade_id") or ""),
-                    fee=_fee,
+                    fee=float((_fill or {}).get("fee") or 0.0),
                     exit_reason=str(sig.reason or ""),
                 )
                 if isinstance(_rec, dict) and _rec.get("ok"):
@@ -1276,24 +1265,12 @@ class TradeExecutionGateway:
             result.attribution_status = "attribution_unavailable"
             return None
 
-    def _order_fill_detail(self, inst_id: str, ord_id: str) -> Optional[Dict[str, Any]]:
-        """读取订单累计成交；查询失败时返回 None，由成交索引/下单响应兜底。"""
-        fn = getattr(self._okx, "get_order", None)
-        if not callable(fn):
-            return None
-        try:
-            data = fn(inst_id, ord_id) or {}
-            return data if data.get("ok", False) else None
-        except Exception:  # noqa: BLE001
-            return None
-
     def _latest_fill(
         self,
         inst_id: str,
         pos_side: str,
         side: Optional[str] = None,
         max_age_sec: Optional[float] = 120.0,
-        ord_id: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """取最近一笔成交。
 
@@ -1312,8 +1289,6 @@ class TradeExecutionGateway:
         _fills = sorted(data.get("fills") or [], key=lambda f: int(f.get("ts") or 0), reverse=True)
         for f in _fills:
             if str(f.get("pos_side") or "").lower() not in ("", str(pos_side).lower()):
-                continue
-            if ord_id and str(f.get("ord_id") or "") != str(ord_id):
                 continue
             if side and str(f.get("side") or "").lower() != side:
                 continue

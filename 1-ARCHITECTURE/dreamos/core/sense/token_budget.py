@@ -20,7 +20,7 @@ S 层预算分配:
 from __future__ import annotations
 
 from enum import Enum
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 # 预算档位
 BUDGET_MODES = {
@@ -140,7 +140,11 @@ class TokenBudgetManager:
         return self.remaining >= estimated_tokens
 
     def consume(self, tokens: int, layer: str = "unknown") -> int:
-        """消耗 token，返回实际消耗（预算关闭时不扣除，返回请求量）"""
+        """消耗 token，返回实际消耗（预算关闭时不扣除，返回请求量）
+
+        负数 token 视为非法输入，钳制为 0，避免反向增加可用预算。
+        """
+        tokens = max(0, tokens)
         if not self.enabled:
             return tokens
         actual = min(tokens, self.remaining)
@@ -206,7 +210,7 @@ class TokenBudgetManager:
 
     # ── 诊断 ───────────────────────────────────────
 
-    def summary(self) -> Dict[str, any]:
+    def summary(self) -> Dict[str, Any]:
         """预算摘要"""
         return {
             "mode": self.mode,

@@ -213,3 +213,10 @@ nodes:
     adapter: function
     handler: dreamos.capabilities.trading.nodes.g2_governance.G2GovernanceNode
     description: 策略治理与审计
+
+  - node_id: G3_promotion_gate
+    name: G0→G4 晋级闸门
+    chain: G
+    adapter: function
+    handler: dreamos.capabilities.trading.nodes.g3_promotion_gate.promotion_gate
+    description: 调用 45 evalctl promotion；不可跳级、G2 起人确认、证据不足不放行，reject/跳级即停机

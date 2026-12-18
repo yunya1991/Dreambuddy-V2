@@ -333,7 +333,7 @@ def tier_orchestration_hint(tier: str) -> Dict[str, Any]:
     T2 → 完整编排（全节点）
     T3 → 委托 Harness 深度分析
     """
-    hints = {
+    hints: Dict[str, Dict[str, Any]] = {
         TIER_T0: {"mode": "direct_answer", "phase": None, "desc": "零编排直答（≤2s）"},
         TIER_T1: {"mode": "phased", "phase": 1, "desc": "渐进式：phase=1 起步，追问深化"},
         TIER_T2: {"mode": "full", "phase": None, "desc": "完整多链编排"},

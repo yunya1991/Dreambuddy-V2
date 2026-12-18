@@ -1,0 +1,21 @@
+# GR-F3 baseline floor（由 45 评测系统登记；晋级须 approved_by，floor 只升不降）
+# metric 口径见各指标 def 注释：direction=gte 越大越好 / lte 越小越好
+# 修改请走 BaselineFloorRegistry.register（人工确认），禁止手工改 value
+version: incremental-value-floor.v1
+strategy_id: oka-journal-live
+run_id: bt-trading-20261213T105307-2780--baseline
+registered_at: '2026-12-13T11:00:27Z'
+approved_by: user:zhangjiangtao
+metrics:
+  cumulative_trade_return:
+    value: -0.12160606
+    ci_lower: -0.27068
+    ci_upper: 0.001154
+    n: 213
+    direction: gte
+    min_n: 100
+history:
+- kind: initial
+  run_id: bt-trading-20261213T105307-2780--baseline
+  approved_by: user:zhangjiangtao
+  registered_at: '2026-12-13T11:00:27Z'

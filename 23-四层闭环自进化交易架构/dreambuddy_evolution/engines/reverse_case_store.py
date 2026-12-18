@@ -21,16 +21,32 @@ import logging
 import os
 import uuid
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
+
+try:  # 兼容包导入与历史 sys.path 直导（tests/scripts 两种入口）
+    from .gr_f5_adapter import (
+        AdmissionDenied,
+        build_reverse_case_admission,
+        verify_admission,
+    )
+except ImportError:  # pragma: no cover - 直导模式
+    from gr_f5_adapter import (  # type: ignore[no-redef]
+        AdmissionDenied,
+        build_reverse_case_admission,
+        verify_admission,
+    )
 
 logger = logging.getLogger(__name__)
+
+__all__ = ["ReverseCaseStore", "AdmissionDenied"]
 
 
 class ReverseCaseStore:
     """逆向推导错误案例库（JSON 持久化）。"""
 
-    def __init__(self, storage_path: str | None = None) -> None:
+    def __init__(self, storage_path: str | None = None, verifier: Callable | None = None) -> None:
         self._storage_path = storage_path or self._default_path()
+        self._verifier = verifier or verify_admission
         self._cases: list[dict[str, Any]] = []
         self._load()
 
@@ -60,7 +76,11 @@ class ReverseCaseStore:
     # 写入
     # ------------------------------------------------------------------
     def add_case(
-        self, derive_result: Any, snapshot: dict[str, Any], outcome: dict[str, Any]
+        self,
+        derive_result: Any,
+        snapshot: dict[str, Any],
+        outcome: dict[str, Any],
+        admission: dict[str, Any] | None = None,
     ) -> str | None:
         """入库一个错误案例。
 
@@ -68,6 +88,8 @@ class ReverseCaseStore:
             derive_result: ReverseDeriveResult（须含 wrong_dimensions）
             snapshot: 开仓快照
             outcome: 交易结果
+            admission: GR-F5 准入记录；为 None 时由错误维度/闭环 outcome/
+                库内同维度组合自动生成。非 pass 抛 AdmissionDenied。
 
         Returns:
             case_id（无错误维度时返回 None，不入库）
@@ -76,8 +98,28 @@ class ReverseCaseStore:
         if not wrong_dims:
             return None  # 正确案例不入库
 
+        admission_case_id = (
+            admission.get("case_id")
+            if isinstance(admission, dict) and isinstance(admission.get("case_id"), str)
+            else None
+        )
+        case_id = (
+            admission_case_id.strip()
+            if admission_case_id and admission_case_id.strip()
+            else str(uuid.uuid4())
+        )
+        if admission is None:
+            admission = build_reverse_case_admission(
+                case_id=case_id,
+                derive_result=derive_result,
+                snapshot=snapshot,
+                outcome=outcome,
+                existing_cases=self._cases,
+            )
+        self._verifier(admission, case_id=case_id)
+
         case = {
-            "case_id": str(uuid.uuid4()),
+            "case_id": case_id,
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "symbol": snapshot.get("symbol", ""),
             "action": snapshot.get("action", ""),

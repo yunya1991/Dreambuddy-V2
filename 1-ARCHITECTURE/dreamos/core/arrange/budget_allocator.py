@@ -52,7 +52,11 @@ class BudgetAllocator:
             BudgetAllocation: 预算分配方案
         """
         if not nodes:
-            return BudgetAllocation(total_budget=self._total, mode=self._mode)
+            return BudgetAllocation(
+                total_budget=self._total,
+                reserved=int(self._total * self._reserve_ratio),
+                mode=self._mode,
+            )
 
         reserved = int(self._total * self._reserve_ratio)
         available = self._total - reserved

@@ -26,9 +26,9 @@ def test_intent_types():
     """测试意图类型"""
     from dreamos.core.sense import IntentType, get_intent_definition
 
-    # 6 种标准类型
+    # 标准类型（后续新增通用意图/策略意图，故断言至少包含原 6 种）
     all_types = IntentType.all_types()
-    assert len(all_types) == 5  # 排除 UNCERTAIN
+    assert len(all_types) >= 5  # 排除 UNCERTAIN
     assert "TREND_FOLLOWING" in all_types
     assert "MEAN_REVERSION" in all_types
     assert "FUNDAMENTAL_PLAY" in all_types
@@ -195,7 +195,7 @@ def test_token_budget():
     assert BUDGET_MODES["standard"] == 6000
     assert BUDGET_MODES["full"] == 10000
 
-    budget = TokenBudgetManager(mode="lean")
+    budget = TokenBudgetManager(mode="lean", enabled=True)
     assert budget.total == 3000
     assert budget.remaining == 3000
     assert budget.level() == BudgetLevel.HEALTHY
@@ -226,7 +226,7 @@ def test_token_budget():
     assert budget.should_switch_classic()
 
     # 分层预算
-    budget2 = TokenBudgetManager(mode="standard")
+    budget2 = TokenBudgetManager(mode="standard", enabled=True)
     assert budget2.layer_budget("sense") > 0
     assert budget2.layer_budget("compute") > budget2.layer_budget("sense")
 

@@ -1,0 +1,156 @@
+{
+  "schema": "bcrm2_universe.v1",
+  "generated_at": "2026-12-02T04:06:16.084233+00:00",
+  "source": "11-token-registry",
+  "registry_path": "config/token_registry.json",
+  "symbols": [
+    "BTC",
+    "ETH",
+    "SOL",
+    "BNB",
+    "OKB",
+    "UNI",
+    "HYPE",
+    "PUMP",
+    "ZEC",
+    "ARB",
+    "LINK",
+    "XAU",
+    "XAG",
+    "MU",
+    "SKHYNIX",
+    "GOOGL",
+    "NVDA",
+    "AMZN",
+    "SNDK",
+    "SPCX",
+    "MSTR",
+    "COIN",
+    "CRCL",
+    "BMNR"
+  ],
+  "fallback_symbols": [
+    "UNI",
+    "PUMP",
+    "HYPE",
+    "AAVE",
+    "SOL",
+    "CRCL",
+    "ETH",
+    "BTC",
+    "ZEC",
+    "ARB",
+    "MU",
+    "SKHYNIX",
+    "XAU",
+    "XAG",
+    "GOOGL",
+    "NVDA",
+    "AMZN",
+    "OKB",
+    "SNDK",
+    "SPCX",
+    "COIN",
+    "BMNR",
+    "MSTR"
+  ],
+  "assets": {
+    "BTC": {
+      "category": "crypto",
+      "asset_class": "crypto_usdt"
+    },
+    "ETH": {
+      "category": "crypto",
+      "asset_class": "crypto_usdt"
+    },
+    "SOL": {
+      "category": "crypto",
+      "asset_class": "crypto_usdt"
+    },
+    "BNB": {
+      "category": "crypto",
+      "asset_class": "crypto_usdt"
+    },
+    "OKB": {
+      "category": "crypto",
+      "asset_class": "crypto_usdt"
+    },
+    "UNI": {
+      "category": "crypto",
+      "asset_class": "crypto_usdt"
+    },
+    "HYPE": {
+      "category": "crypto",
+      "asset_class": "crypto_usdt"
+    },
+    "PUMP": {
+      "category": "crypto",
+      "asset_class": "crypto_usdt"
+    },
+    "ZEC": {
+      "category": "crypto",
+      "asset_class": "crypto_usdt"
+    },
+    "ARB": {
+      "category": "crypto",
+      "asset_class": "crypto_usdt"
+    },
+    "LINK": {
+      "category": "crypto",
+      "asset_class": "crypto_usdt"
+    },
+    "XAU": {
+      "category": "metal",
+      "asset_class": "precious_metal"
+    },
+    "XAG": {
+      "category": "metal",
+      "asset_class": "precious_metal"
+    },
+    "MU": {
+      "category": "stock",
+      "asset_class": "us_stock"
+    },
+    "SKHYNIX": {
+      "category": "stock",
+      "asset_class": "us_stock"
+    },
+    "GOOGL": {
+      "category": "stock",
+      "asset_class": "us_stock"
+    },
+    "NVDA": {
+      "category": "stock",
+      "asset_class": "us_stock"
+    },
+    "AMZN": {
+      "category": "stock",
+      "asset_class": "us_stock"
+    },
+    "SNDK": {
+      "category": "stock",
+      "asset_class": "us_stock"
+    },
+    "SPCX": {
+      "category": "stock",
+      "asset_class": "us_stock"
+    },
+    "MSTR": {
+      "category": "stock",
+      "asset_class": "us_stock"
+    },
+    "COIN": {
+      "category": "stock",
+      "asset_class": "us_stock"
+    },
+    "CRCL": {
+      "category": "stock",
+      "asset_class": "us_stock"
+    },
+    "BMNR": {
+      "category": "stock",
+      "asset_class": "us_stock"
+    }
+  },
+  "count": 24
+}

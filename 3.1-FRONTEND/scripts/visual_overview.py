@@ -80,9 +80,6 @@ def _parse_args(argv):
     parser.add_argument("--end", type=int, default=None)
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--snapshot-id", default="")
-    # 八维资产类别（SPEC-20261216 P0-C）：类别 → 类内标的；缺省 crypto/BTC。
-    parser.add_argument("--category", default="")
-    parser.add_argument("--asset", default="")
     args, _ = parser.parse_known_args(argv)
     symbols = [s.strip().upper() for s in args.symbols.split(",") if s.strip()]
     if not symbols:
@@ -111,8 +108,6 @@ def _parse_args(argv):
             "limit": args.limit,
             "snapshot_id": args.snapshot_id.strip(),
         },
-        args.category.strip().lower(),
-        args.asset.strip().upper(),
     )
 
 
@@ -1006,14 +1001,11 @@ def _feature_layer_source_fingerprint() -> str:
     return h.hexdigest()[:12]
 
 
-def _eight_dim_cache_key(
-    db_path, as_of, symbols, force_dimensions=(), research=False, page=None, scope=""
-):
+def _eight_dim_cache_key(db_path, as_of, symbols, force_dimensions=(), research=False, page=None):
     """缓存键：DB 快照(mtime+size) + as_of + symbols + 注册表定义版本 + feature_layer 源码指纹。
 
     数据/定义/源码任一变更即失效，防止陈旧缓存向前端输送错误投影。
     分页参数（before/start/end/limit/snapshot_id）全部入键，避免不同页命中同一缓存。
-    资产类别键（``category:asset``）同样入键，避免不同类别串用同一投影。
     """
     import hashlib
 
@@ -1034,7 +1026,7 @@ def _eight_dim_cache_key(
     raw = (
         f"{st.st_mtime_ns}:{st.st_size}:{as_of}:"
         f"{','.join(sorted(symbols or []))}:{defs_hash}:{src_hash}:"
-        f"{','.join(sorted(force_dimensions or []))}:{int(bool(research))}:{page_key}:{scope}"
+        f"{','.join(sorted(force_dimensions or []))}:{int(bool(research))}:{page_key}"
     )
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
@@ -1060,65 +1052,32 @@ def _eight_dim_cache_write(key, payload) -> None:
         pass
 
 
-def _build_eight_dim(page, symbols, research=False, category="", asset=""):
-    """八维状态面板投影（按资产类别 → 类内标的；首期 raw/锚/偏离）。
+def _build_eight_dim(page, symbols, research=False):
+    """八维状态面板投影（首期 raw/结构·动态·统计锚与偏离）。
 
     FAIL-OPEN：异常不影响现有 visuals 面板。结果本地缓存（gitignore），
     数据/定义变更自动失效；不写生产 DB、不入 git、不上云端。
 
     ``page`` 为 WP-R3 分页参数（as_of/before/start/end/limit/snapshot_id）；
     as_of=None 时由投影层取面板库最新观测时间戳。
-    ``category``/``asset`` 为资产类别与类内标的（缺省 crypto/BTC）；灰显类别不物化，
-    只回 ``asset_classes`` 供前端渲染选择器。
     """
     page = page or {}
     as_of = page.get("as_of")
     try:
-        from dreambuddy_evolution.feature_layer import asset_definitions as AD
         from dreambuddy_evolution.feature_layer.panel_source import panel_db_path
 
-        asset_classes = AD.asset_class_payload()
-        cls = (category or AD.DEFAULT_ASSET_CLASS).lower()
-        if not AD.is_supported(cls):
-            return {
-                "available": False,
-                "reason": "unsupported_asset_class",
-                "asset_class": cls,
-                "asset": "",
-                "asset_scope": "",
-                "asset_classes": asset_classes,
-                "dimensions": [],
-                "matrix": {},
-                "table": {"columns": [], "rows": []},
-                "unavailable": [],
-            }
-        asset_label = AD.realized_asset(cls, asset or None)
         db = panel_db_path()
         if not db.exists():
             return {
                 "available": False,
                 "reason": "panel_db_not_found",
-                "asset_class": cls,
-                "asset": asset_label,
-                "asset_scope": f"{cls}:{asset_label}",
-                "asset_classes": asset_classes,
                 "dimensions": [],
                 "matrix": {},
                 "table": {"columns": [], "rows": []},
                 "unavailable": [],
             }
-        # 缓存键按「请求标的」分键：同一个龙头可能被 XAG/XAU 两种请求命中，
-        # 但 payload 的 requested_asset / asset_fallback_reason 不同，不能共用缓存。
-        requested_asset = (asset or "").strip().upper()
-        scope = f"{cls}:{requested_asset or asset_label}"
         key = _eight_dim_cache_key(
-            db,
-            as_of,
-            symbols,
-            FORCE_DIMENSIONS,
-            research=research,
-            page=page,
-            scope=scope,
+            db, as_of, symbols, FORCE_DIMENSIONS, research=research, page=page
         )
         cached = _eight_dim_cache_read(key)
         if cached is not None:
@@ -1137,8 +1096,6 @@ def _build_eight_dim(page, symbols, research=False, category="", asset=""):
             snapshot_id=page.get("snapshot_id") or "",
             force_dimensions=FORCE_DIMENSIONS,
             research=research,
-            asset_class=cls,
-            asset=requested_asset or None,
             **page_kwargs,
         )
         payload["available"] = True
@@ -1158,16 +1115,7 @@ def _build_eight_dim(page, symbols, research=False, category="", asset=""):
 
 
 def main():
-    (
-        symbols,
-        base,
-        days,
-        history_periods,
-        research,
-        eight_page,
-        category,
-        asset,
-    ) = _parse_args(sys.argv[1:])
+    symbols, base, days, history_periods, research, eight_page = _parse_args(sys.argv[1:])
     if not os.path.isfile(DB_PATH):
         raise FileNotFoundError(f"db not found: {DB_PATH}")
 
@@ -1312,9 +1260,7 @@ def main():
     # 八维状态面板（首期 raw/锚/偏离；FAIL-OPEN，独立字段不干扰现有 visuals 渲染链）
     # as_of 传 None：由 feature_layer 取面板库最新观测时间戳（面板数据独立于价格 DB 日期，
     # 不人为截断；同时缓存键稳定）。价格侧 as_of 可能是日期字符串，不可直接转 int。
-    eight_dim = _build_eight_dim(
-        eight_page, list(series), research=research, category=category, asset=asset
-    )
+    eight_dim = _build_eight_dim(eight_page, list(series), research=research)
     payload = {
         "ok": True,
         "as_of": as_of,

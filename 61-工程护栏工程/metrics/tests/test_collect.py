@@ -72,6 +72,24 @@ def test_parse_registry_excludes_header_and_handles_backtick_pipes(tmp_path, mon
     assert row6["status"] == "draft"
 
 
+def test_parse_registry_includes_financial_and_pipeline_rules(tmp_path, monkeypatch):
+    f = tmp_path / "reg.md"
+    f.write_text(
+        SAMPLE_REGISTRY
+        + "| GR-F3 | F | 增量价值门禁 | 45 value-gate | SPEC §2.2 | blocking | **active** | pass |\n"
+        + "| GR-PIPE-001 | F | 晋级状态机 | 45 promotion | SPEC §5 | blocking | **active** | pass |\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(collect, "REGISTRY", f)
+
+    result = collect.parse_registry()
+
+    assert result["total"] == 6
+    assert result["by_status"] == {"active": 4, "draft": 2}
+    ids = {r["id"] for r in result["rows"]}
+    assert {"GR-F3", "GR-PIPE-001"} <= ids
+
+
 # ── parse_baselines / parse_boundaries 烟雾 ────────────────────────
 def test_parse_baselines_real_file():
     result = collect.parse_baselines()

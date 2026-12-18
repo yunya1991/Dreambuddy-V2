@@ -37,7 +37,7 @@ class C5ExitSystemNode(BaseNode):
     name = "离场系统"
     description = "四级离场体系（P0安全硬退出/P1价值风险/P2三重屏障/P3执行约束）"
     chain = "C"
-    tags = ["exit", "classic", "risk", "stop_loss", "take_profit"]
+    tags = ["exit", "classic", "risk", "stop_loss", "take_profit", "internal"]
     estimated_tokens = 0
     estimated_latency_ms = 150
 

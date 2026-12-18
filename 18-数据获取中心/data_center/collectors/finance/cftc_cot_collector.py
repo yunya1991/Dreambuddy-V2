@@ -17,14 +17,13 @@ v3 修复（2026-10-27）：只上报最新报告期记录。历史记录已入�
 
 v4（2026-12-05）：支持大宗商品 COT。`market` 参数从 bitcoin 扩展到
 gold/silver/copper/wti/natgas，覆盖 40 资产池的 XAU/XAG/XCU/CL/NG。
-v5（2026-12-17）：增加 platinum/palladium，覆盖 XPT/XPD 的 COT 方法。
 各商品的主合约名/交易所/子类前缀见 `_MARKETS`（2026-12-05 实测
 publicreporting Socrata 数据集最新报告期可取）。
 
 v5（2026-12-17）：新增可选 ``params['contract_filter']``，把「商品名 + 主合约名」
 下推到 Socrata ``$where`` 服务端过滤。历史回填时同一商品每周有多个合约（Micro/
 Nano/其他交易所），不下推过滤要拉 2 万行才够 2019 年，下推后约 5s 拿全 1986 年起
-主合约序列；同时把 HTTP 超时放宽到 60s。默认关闭，定时采集路径行为不变。
+主合约序列。默认关闭，定时采集路径行为不变。
 
 fail-open：网络/HTTP 异常返回空列表，不抛异常。
 """
@@ -62,18 +61,6 @@ _MARKETS: dict[str, dict] = {
         "exchange": "COMMODITY EXCHANGE",
         "sub_category": "SILVER_FUTURES_COMEX",
     },
-    "platinum": {
-        "commodity": "PLATINUM",
-        "contract": "PLATINUM",
-        "exchange": "NEW YORK MERCANTILE",
-        "sub_category": "PLATINUM_FUTURES_NYMEX",
-    },
-    "palladium": {
-        "commodity": "PALLADIUM",
-        "contract": "PALLADIUM",
-        "exchange": "NEW YORK MERCANTILE",
-        "sub_category": "PALLADIUM_FUTURES_NYMEX",
-    },
     "copper": {
         "commodity": "COPPER",
         "contract": "COPPER- #1",
@@ -91,13 +78,6 @@ _MARKETS: dict[str, dict] = {
         "contract": "NAT GAS NYME",
         "exchange": "NEW YORK MERCANTILE",
         "sub_category": "NAT_GAS_FUTURES_NYMEX",
-    },
-    # 股指持仓：US500 的 C1 own 源（SPEC-20261216 P0-B；Socrata 实测 2005 起逐周）
-    "sp500": {
-        "commodity": "S&P BROAD BASED STOCK INDICES",
-        "contract": "E-MINI S&P 500",
-        "exchange": "CHICAGO MERCANTILE",
-        "sub_category": "SP500_FUTURES_CME",
     },
 }
 
@@ -121,25 +101,22 @@ class CftcCotCollector(BaseCollector):
         if cfg is None:
             return []
         limit = int(params.get("limit", 60))
-        history = bool(params.get("history", False))
-        server_filter = bool(params.get("contract_filter", False))
-        if history:
-            # 周频持仓：5 年约 260 期，覆盖 180 周纵向窗口即可；上限防拉全量。
-            limit = max(limit, int(params.get("history_limit", 520)))
+        server_filter = bool(params.get("contract_filter"))
         rows: list[dict] = []
         for _ in range(2):  # 偶发空响应/限流时重试一次
             try:
-                if server_filter:
-                    rows = self._fetch_rows(limit, cfg["commodity"], cfg["contract"])
-                else:
-                    rows = self._fetch_rows(limit, cfg["commodity"])
+                rows = self._fetch_rows(
+                    limit,
+                    cfg["commodity"],
+                    cfg["contract"] if server_filter else None,
+                )
             except Exception:
                 rows = []  # fail-open
             if rows:
                 break
         if not rows:
             return []
-        return self._build_records(rows, market, cfg, latest_only=not history)
+        return self._build_records(rows, market, cfg, history=bool(params.get("history")))
 
     @staticmethod
     def _fetch_rows(limit: int, commodity: str, contract: str | None = None) -> list[dict]:
@@ -149,8 +126,7 @@ class CftcCotCollector(BaseCollector):
             "$order": "report_date_as_yyyy_mm_dd DESC",
         }
         if contract:
-            # 服务端下推主合约（历史回填用）：避免同商品多合约行挤占 limit 窗口
-            # （不下推时天然气只能回溯到 2019 年）
+            # 服务端下推主合约（历史回填用）：避免同一商品的多合约行挤占 limit 窗口
             query["$where"] = f"commodity_name='{commodity}' AND contract_market_name='{contract}'"
         url = f"{_CFTC_API}?{urllib.parse.urlencode(query)}"
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
@@ -159,7 +135,7 @@ class CftcCotCollector(BaseCollector):
 
     @staticmethod
     def _build_records(
-        rows: list[dict], market: str, cfg: dict, *, latest_only: bool = True
+        rows: list[dict], market: str, cfg: dict, *, history: bool = False
     ) -> list[DataRecord]:
         # 主合约：按交易所 + 合约名精确匹配（排除 Nano/Micro/其他交易所同类品种）
         exchange = str(cfg["exchange"]).upper()
@@ -176,10 +152,8 @@ class CftcCotCollector(BaseCollector):
         ]
         if not dates:
             return []
-        # 默认只上报最新报告期，避免历史记录触发新鲜度门禁整批拦截；
-        # 显式 history=True（估值回填）时保留全部报告期，业务日期在 metrics.date。
-        if latest_only:
-            latest_date = max(dates)
+        latest_date = max(dates)
+        if not history:
             main_rows = [
                 r
                 for r in main_rows

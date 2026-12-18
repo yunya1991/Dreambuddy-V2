@@ -24,8 +24,12 @@ from typing import Dict, Optional
 
 import pandas as pd
 
+from .case_admission import build_case_admission
 from .pump_dump_ending_detector import PumpDumpEndingDetector, PumpDumpEndingSignal
-from .pump_dump_reversal_case_library import PumpDumpReversalCaseLibrary
+from .pump_dump_reversal_case_library import (
+    AdmissionDenied,
+    PumpDumpReversalCaseLibrary,
+)
 from .washout_bayesian_updater import BayesianUpdater
 from .washout_case_library import WashoutCase
 
@@ -178,9 +182,26 @@ class PumpDumpReversalGenome:
                 timestamp=ts,
             )
 
-    def record_case(self, case: WashoutCase) -> None:
+    def record_case(
+        self,
+        case: WashoutCase,
+        admission: dict | None = None,
+        *,
+        realized_pnl_pct: float | None = None,
+        fill_ref: str | None = None,
+    ) -> None:
         try:
-            self.case_library.add(case)
+            if admission is None:
+                admission = build_case_admission(
+                    case,
+                    self.case_library,
+                    realized_pnl_pct=realized_pnl_pct,
+                    fill_ref=fill_ref,
+                    expected_feature_count=5,
+                )
+            self.case_library.add(case, admission=admission)
+        except AdmissionDenied:
+            raise
         except Exception as e:
             logger.warning("PumpDumpReversalGenome.record_case FAIL-OPEN: %s", e)
 

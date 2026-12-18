@@ -1,0 +1,20 @@
+{
+  "negative_count": 3140,
+  "zero_count": 3,
+  "future_count": 9,
+  "by_source": {
+    "future:cme": 9,
+    "negative:fred": 3140,
+    "zero:fred": 3
+  },
+  "by_metric": {
+    "future:fomc_calendar.timestamp": 9,
+    "negative:CPIAUCSL.value": 276,
+    "negative:DGS10.value": 1994,
+    "negative:FEDFUNDS.value": 186,
+    "negative:PPIACO.value": 684,
+    "zero:CPIAUCSL.value": 1,
+    "zero:FEDFUNDS.value": 1,
+    "zero:PPIACO.value": 1
+  }
+}

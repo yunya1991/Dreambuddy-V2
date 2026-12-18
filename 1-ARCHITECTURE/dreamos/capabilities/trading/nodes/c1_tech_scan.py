@@ -30,7 +30,7 @@ class C1TechScanNode(BaseNode):
     name = "技术扫描"
     description = "多周期技术指标扫描（EMA/RSI/MACD/量能/波动率）"
     chain = "C"
-    tags = ["technical", "classic", "trend"]
+    tags = ["technical", "classic", "trend", "internal"]
     estimated_tokens = 0
     estimated_latency_ms = 100
 

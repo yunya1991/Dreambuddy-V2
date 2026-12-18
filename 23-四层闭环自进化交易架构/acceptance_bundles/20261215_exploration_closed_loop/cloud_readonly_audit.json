@@ -1,0 +1,22 @@
+{
+  "observed_at_note": "2026-12-15 local session; production mutable counts are point-in-time",
+  "ledger_path": "/home/luke/dreambuddy/22-执行引擎中心/runtime/position_ledger.db",
+  "snapshots_path": "/home/luke/dreambuddy/23-四层闭环自进化交易架构/dreambuddy_evolution/gene_data/evolution_snapshots.json",
+  "ledger": {
+    "integrity": "ok",
+    "lots_total": 546,
+    "lots_open": 11,
+    "execution_id_nonempty": 271,
+    "has_upstream_column": false,
+    "has_allocations_table": false
+  },
+  "snapshots": {
+    "top_level_count": 202,
+    "record_count": 202,
+    "decision_id_nonempty": 22,
+    "ess_id_nonempty": 20,
+    "both_nonempty": 20,
+    "decision_coverage": 0.108911,
+    "ess_coverage": 0.09901
+  }
+}

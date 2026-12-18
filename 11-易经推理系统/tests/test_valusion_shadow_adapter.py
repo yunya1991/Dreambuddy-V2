@@ -169,7 +169,6 @@ def test_shadow_exposes_bootstrap_histories_only_for_available_series(monkeypatc
     monkeypatch.setattr(adapter, "_chart_points", lambda *args: chart)
     monkeypatch.setattr(adapter, "_fee_points", lambda *args: [])
     monkeypatch.setattr(adapter, "_tvl", lambda *args: {})
-    monkeypatch.setattr(adapter, "_tvl_points", lambda *args: [])
     monkeypatch.setattr(adapter, "build_historical_pf_points", lambda *args, **kwargs: pf_points)
 
     _, extras = adapter.build_shadow_methods("UNI", as_of="2026-12-13")
@@ -194,11 +193,7 @@ def test_historical_mc_tvl_points_pair_each_week_with_latest_prior_tvl():
 
     points = build_historical_mc_tvl_points(chart, tvl, as_of="2026-01-19")
 
-    assert [point["date"] for point in points] == [
-        "2026-01-05",
-        "2026-01-12",
-        "2026-01-19",
-    ]
+    assert [point["date"] for point in points] == ["2026-01-05", "2026-01-12", "2026-01-19"]
     assert points[0]["multiple"] == pytest.approx(1_000.0 / 100.0)
     assert points[1]["multiple"] == pytest.approx(2_000.0 / 200.0)
     assert points[2]["multiple"] == pytest.approx(3_000.0 / 200.0)
@@ -307,67 +302,3 @@ def test_bdsm_shadow_switch_builds_full_snapshot_without_replacing_legacy(monkey
     assert snapshot["evidence_confidence"] == 0.4
     assert snapshot["macro"]["macro_support"] == 0.0
     assert snapshot["health"]["legacy_fields_unchanged"] is True
-
-
-def test_chart_points_merge_long_history_only_for_missing_days(monkeypatch):
-    """P0-B：CoinGecko 优先，缺失日期才用 Coin Metrics 长历史市值补齐。"""
-    import json
-
-    from force_vector.valuation import shadow_adapter as adapter
-
-    chart_payload = json.dumps(
-        [
-            {"date": "2026-12-14", "market_cap": 3_800_000_000.0},
-            {"date": "2026-12-15", "market_cap": 3_900_000_000.0},
-        ]
-    )
-    hist_payload = json.dumps(
-        [
-            {"date": "2020-09-18", "market_cap": 6_995_452_038.0},
-            {"date": "2026-12-14", "market_cap": 1.0},
-        ]
-    )
-    calls = {}
-
-    def fake_chart(coin_id, db_path, switch=""):
-        calls["chart"] = (coin_id, db_path, switch)
-        return chart_payload
-
-    def fake_record(db_path, source, category, sub_category, switch="", columns=""):
-        calls["record"] = (source, category, sub_category, switch, columns)
-        return {"timeseries": hist_payload}
-
-    monkeypatch.setattr(adapter, "fetch_chart_timeseries_json", fake_chart)
-    monkeypatch.setattr(adapter, "fetch_latest_record", fake_record)
-
-    points = adapter._chart_points("uniswap", "/tmp/read-only.db")
-
-    assert [point["date"] for point in points] == ["2020-09-18", "2026-12-14", "2026-12-15"]
-    # 同日以 CoinGecko 为准，长历史不得覆盖
-    assert points[1]["market_cap"] == pytest.approx(3_800_000_000.0)
-    assert calls["record"] == (
-        "coinmetrics",
-        "coin",
-        "mcap_hist_uniswap",
-        "VALUATION_V2",
-        "timeseries",
-    )
-
-
-def test_chart_points_tolerate_mcap_hist_backend_failure(monkeypatch):
-    from force_vector.valuation import shadow_adapter as adapter
-
-    monkeypatch.setattr(
-        adapter,
-        "fetch_chart_timeseries_json",
-        lambda *args, **kwargs: '[{"date": "2026-12-15", "market_cap": 100.0}]',
-    )
-
-    def boom(*args, **kwargs):
-        raise RuntimeError("dal unavailable")
-
-    monkeypatch.setattr(adapter, "fetch_latest_record", boom)
-
-    points = adapter._chart_points("uniswap", "/tmp/read-only.db")
-
-    assert points == [{"date": "2026-12-15", "market_cap": 100.0}]

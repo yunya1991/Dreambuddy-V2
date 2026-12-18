@@ -1,0 +1,837 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>八维状态 · 四层力量与代币池研究设计稿 v0.2</title>
+<style>
+  :root{
+    --bg:#070b14; --panel:#0d1424; --panel2:#111a2e; --line:#1e293b;
+    --text:#e2e8f0; --muted:#94a3b8; --dim:#64748b;
+    --indigo:#818cf8; --blue:#60a5fa; --green:#34d399; --red:#fb7185;
+    --amber:#fbbf24; --cyan:#22d3ee; --pink:#f472b6; --violet:#a78bfa;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:13px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;}
+  a{color:var(--indigo)}
+  .wrap{max-width:1180px;margin:0 auto;padding:28px 22px 60px}
+  h1{font-size:20px;margin:0 0 6px}
+  h2{font-size:15px;margin:26px 0 10px;color:#cbd5e1}
+  h3{font-size:12.5px;margin:0 0 8px;color:#cbd5e1}
+  p{margin:6px 0;color:var(--muted)}
+  .tag{display:inline-block;border:1px solid var(--line);border-radius:999px;
+    padding:1px 8px;font-size:10.5px;color:var(--muted);margin-right:6px}
+  .tag.wait{border-color:#78350f;background:#3b2a0b;color:#fcd34d}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+  .grid{display:grid;gap:12px}
+  .g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+  @media(max-width:860px){.g2,.g3{grid-template-columns:1fr}}
+  table{width:100%;border-collapse:collapse;font-size:11.5px}
+  th,td{border-bottom:1px solid #172033;padding:6px 7px;text-align:left;vertical-align:top}
+  th{color:var(--dim);font-weight:500;font-size:10.5px}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:#c7d2fe}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .num{text-align:right;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);
+    border-radius:6px;padding:1px 6px;font-size:10px;color:var(--muted);margin:2px 4px 2px 0}
+  .dot{width:7px;height:7px;border-radius:50%;display:inline-block}
+  .tabs{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+  .tab{border:1px solid var(--line);background:var(--panel);border-radius:9px;padding:6px 10px;font-size:11px;color:var(--muted)}
+  .tab.on{border-color:#4f46e5;background:rgba(79,70,229,.12);color:#c7d2fe}
+  .badge{display:inline-block;border-radius:5px;padding:1px 6px;font-size:10px;border:1px solid var(--line)}
+  .ok{color:#6ee7b7;border-color:#065f46;background:rgba(6,95,70,.18)}
+  .warn{color:#fcd34d;border-color:#78350f;background:rgba(120,53,15,.18)}
+  .bad{color:#fda4af;border-color:#7f1d1d;background:rgba(127,29,29,.18)}
+  .muted{color:var(--dim)}
+  .bar{height:7px;border-radius:4px;background:#16213a;overflow:hidden;position:relative}
+  .bar > i{display:block;height:100%;background:var(--indigo)}
+  .bigbar{height:9px}
+  .zero{position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:#334155}
+  .center{text-align:center}
+  .accent{color:var(--indigo)}
+  .legend{display:flex;flex-wrap:wrap;gap:12px;font-size:10.5px;color:var(--muted)}
+  .legend span{display:inline-flex;align-items:center;gap:5px}
+  .legend i{width:16px;height:2px;display:inline-block;border-radius:2px}
+  .note{border-left:2px solid #4f46e5;background:rgba(79,70,229,.07);padding:8px 10px;border-radius:0 8px 8px 0;font-size:11.5px;color:#cbd5e1}
+  .field{color:#c7d2fe}
+  .check{list-style:none;padding:0;margin:0}
+  .check li{padding:5px 0;border-bottom:1px dashed #172033;font-size:11.5px}
+  .check li:last-child{border-bottom:0}
+  .check b{color:#e2e8f0}
+  .strike{color:var(--dim);text-decoration:line-through}
+  .footer{margin-top:30px;color:var(--dim);font-size:10.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>八维状态 · 四层力量 + 价格锚定联动 + 资产代币池研究 <span class="accent">设计稿 v0.6</span></h1>
+  <p>
+    <span class="tag wait">待验收</span>
+    <span class="tag">2026-12-09</span>
+    <span class="tag">范围：八维状态图表 + 新增资产代币池研究 Tab</span>
+    <span class="tag">不改生产评分 / decide / 训练</span>
+  </p>
+  <p class="note">
+    本稿只做“图元 ↔ 后端字段 ↔ 口径”的验收，不含真实数据结论。下方示例数字均标注
+    <b>示意值</b>，用于确认图表形态与读法，不代表当前市场状态。
+  </p>
+
+  <h2>1. 四层力量链路（数据流）</h2>
+  <div class="card">
+    <svg viewBox="0 0 1100 190" width="100%" height="190" role="img" aria-label="四层力量链路">
+      <defs>
+        <marker id="ar" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+          <path d="M0,0 L8,4 L0,8 z" fill="#475569"/>
+        </marker>
+      </defs>
+      <g font-family="-apple-system,BlinkMacSystemFont,PingFang SC" font-size="11">
+        <rect x="8" y="52" width="150" height="78" rx="9" fill="#0f172a" stroke="#334155"/>
+        <text x="83" y="76" fill="#c7d2fe" text-anchor="middle" font-size="12">L1 金融语义</text>
+        <text x="83" y="96" fill="#94a3b8" text-anchor="middle">轴 / 极性 / 极值读法</text>
+        <text x="83" y="113" fill="#64748b" text-anchor="middle">→ 方向 d ∈ {-1,0,+1}</text>
+
+        <rect x="196" y="52" width="150" height="78" rx="9" fill="#0f172a" stroke="#334155"/>
+        <text x="271" y="76" fill="#c7d2fe" text-anchor="middle" font-size="12">L2 自身轨迹</text>
+        <text x="271" y="96" fill="#94a3b8" text-anchor="middle">confirm / neutral / contradict</text>
+        <text x="271" y="113" fill="#64748b" text-anchor="middle">→ 乘数 m ∈ {1, .5, 0}</text>
+
+        <rect x="384" y="20" width="168" height="78" rx="9" fill="#0f172a" stroke="#334155"/>
+        <text x="468" y="44" fill="#c7d2fe" text-anchor="middle" font-size="12">L3a 历史强度</text>
+        <text x="468" y="64" fill="#94a3b8" text-anchor="middle">因果分位 / 尾深 / 持续期</text>
+        <text x="468" y="81" fill="#64748b" text-anchor="middle">→ 强度 s ∈ [0,1]</text>
+
+        <rect x="384" y="108" width="168" height="70" rx="9" fill="#0f172a" stroke="#334155"/>
+        <text x="468" y="132" fill="#c7d2fe" text-anchor="middle" font-size="12">L3b 同源竞赛</text>
+        <text x="468" y="151" fill="#94a3b8" text-anchor="middle">组内敏感度 / 质量门</text>
+        <text x="468" y="167" fill="#64748b" text-anchor="middle">→ 权重 w（仅当前快照）</text>
+
+        <rect x="590" y="52" width="150" height="78" rx="9" fill="#0f172a" stroke="#334155"/>
+        <text x="665" y="76" fill="#c7d2fe" text-anchor="middle" font-size="12">L4 V/A</text>
+        <text x="665" y="96" fill="#94a3b8" text-anchor="middle">速度 / 加速度 / 曲率</text>
+        <text x="665" y="113" fill="#64748b" text-anchor="middle">→ 修正 c ∈ [-1,1]，α=0.05</text>
+
+        <rect x="778" y="42" width="180" height="96" rx="9" fill="#101a33" stroke="#4f46e5"/>
+        <text x="868" y="68" fill="#c7d2fe" text-anchor="middle" font-size="12">合成力量</text>
+        <text x="868" y="89" fill="#e2e8f0" text-anchor="middle" class="mono">force = d·s·m·(1+αc)</text>
+        <text x="868" y="108" fill="#94a3b8" text-anchor="middle">weighted = w · force</text>
+        <text x="868" y="126" fill="#64748b" text-anchor="middle">d=0 → force=0</text>
+
+        <g stroke="#475569" stroke-width="1.2" fill="none" marker-end="url(#ar)">
+          <path d="M158 91 H190"/>
+          <path d="M346 91 H378"/>
+          <path d="M552 91 H584"/>
+          <path d="M740 91 H772"/>
+          <path d="M552 143 C570 143 566 120 584 108"/>
+        </g>
+        <path d="M468 98 V104" stroke="#334155" stroke-dasharray="3 3"/>
+        <text x="476" y="103" fill="#475569" font-size="9">s 进入合成；w 只做当前快照</text>
+      </g>
+    </svg>
+  </div>
+
+  <h2>2. 八维状态 Tab 布局（示例：C3，示意值）</h2>
+  <div class="card">
+    <div class="tabs">
+      <span class="tab">C1 资金面</span><span class="tab">C2 情绪</span>
+      <span class="tab on">C3 链上/矿工</span><span class="tab">C4 宏观</span>
+      <span class="tab">C6 估值</span><span class="tab">C7 稳定币/广度</span>
+      <span class="tab">C8 利率/美元</span><span class="tab">news 新闻</span>
+      <span style="margin-left:auto"><span class="tab on">单图</span><span class="tab">网格平铺</span></span>
+    </div>
+
+    <h3>页面信息架构（v0.5 优化）</h3>
+    <div class="grid" style="grid-template-columns:2fr 1fr;gap:8px;margin-bottom:10px">
+      <div class="card" style="background:var(--panel2);padding:10px">
+        <span class="muted">维度 Tabs · as-of 状态 · 单图/网格切换</span>
+      </div>
+      <div class="card" style="background:var(--panel2);padding:10px">
+        <span class="muted">数据截至 · 覆盖率 · stale 计数</span>
+      </div>
+      <div class="card" style="background:var(--panel2);padding:10px">
+        <b>总览：因子力量</b><br/><span class="muted">多因子 force 曲线，横向比较，不承担精确读价</span>
+      </div>
+      <div class="card" style="background:var(--panel2);padding:10px">
+        <b>维度健康</b><br/><span class="muted">可用/陈旧/缺口 · 竞赛状态</span>
+      </div>
+      <div class="card" style="background:var(--panel2);padding:10px">
+        <b>详情：价格锚定主图</b><br/><span class="muted">K 线 + MA + 力量条带/线 + 事件</span>
+      </div>
+      <div class="card" style="background:var(--panel2);padding:10px">
+        <b>因子选择 / 图例</b><br/><span class="muted">选中因子 → 下方从图与卡片联动</span>
+      </div>
+    </div>
+    <p class="muted" style="font-size:10.5px">
+      阅读顺序：先看总览找异常维度/因子，再看价格锚定详情确认时点与形态，最后看因子卡与证据抽屉。
+    </p>
+
+    <h3 style="margin-top:16px">总览：因子力量（独立总览图，保留）</h3>
+    <div class="legend" style="margin-bottom:8px">
+      <span><i style="background:#60a5fa"></i>active_addresses</span>
+      <span><i style="background:#34d399"></i>tx_count_24h</span>
+      <span><i style="background:#fb7185"></i>exchange_balance_chg</span>
+      <span><i style="background:#fbbf24"></i>profit_supply_pct</span>
+      <span><i style="background:#a78bfa"></i>hashrate</span>
+      <span class="muted">正=多头力量，负=空头力量；无量纲 [-1,+1]</span>
+    </div>
+    <svg viewBox="0 0 1080 190" width="100%" height="190" role="img" aria-label="因子力量总览示意">
+      <rect x="0" y="0" width="1080" height="190" fill="#0a1120" rx="8"/>
+      <g stroke="#1e293b"><path d="M40 20 H1040 M40 62 H1040 M40 105 H1040 M40 148 H1040"/></g>
+      <g fill="#64748b" font-size="9" font-family="ui-monospace,Menlo">
+        <text x="12" y="24">+1</text><text x="12" y="66">+0.5</text><text x="22" y="109">0</text><text x="12" y="152">-0.5</text>
+      </g>
+      <path d="M40 105 H1040" stroke="#475569" stroke-dasharray="5 4"/>
+      <g fill="none" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">
+        <polyline stroke="#60a5fa" points="60,116 140,104 220,110 300,92 380,86 460,96 540,76 620,82 700,68 780,78 860,62 940,58 1020,52"/>
+        <polyline stroke="#34d399" points="60,122 140,114 220,118 300,108 380,112 460,102 540,106 620,96 700,102 780,92 860,96 940,88 1020,84"/>
+        <polyline stroke="#fb7185" points="60,98 140,108 220,102 300,112 380,118 460,110 540,122 620,116 700,128 780,122 860,130 940,136 1020,140"/>
+        <polyline stroke="#fbbf24" points="60,110 140,104 220,112 300,100 380,106 460,94 540,100 620,88 700,96 780,84 860,90 940,80 1020,82"/>
+        <polyline stroke="#a78bfa" points="60,114 140,108 220,104 300,102 380,96 460,100 540,92 620,88 700,84 780,86 860,78 940,74 1020,70"/>
+      </g>
+      <g font-size="9.5" font-family="ui-monospace,Menlo">
+        <text x="1048" y="52" fill="#60a5fa">+.68</text>
+        <text x="1048" y="84" fill="#34d399">+.20</text>
+        <text x="1048" y="143" fill="#fb7185">-.28</text>
+        <text x="1048" y="82" fill="#fbbf24">-.15</text>
+        <text x="1048" y="70" fill="#a78bfa">+.51</text>
+      </g>
+    </svg>
+
+    <h3 style="margin-top:16px">详情：价格锚定主图（见 2A）</h3>
+    <div class="note">
+      总览保留独立力量图；详情图把力量放进价格坐标——
+      ① K 线下方逐日<b>力量条带</b>（颜色=方向，深浅=强度）；
+      ② 可选<b>右轴力量线</b>叠加；
+      ③ 事件锚点直接标在 K 线上。
+      两图共享同一 as-of 与因子集合，数值口径必须一致。
+    </div>
+    <svg viewBox="0 0 1080 104" width="100%" height="104" role="img" aria-label="价格与力量条带布局鸟瞰">
+      <rect x="0" y="0" width="1080" height="104" fill="#0a1120" rx="8"/>
+      <text x="16" y="16" fill="#94a3b8" font-size="9.5">价格 K 线（主图）</text>
+      <g stroke-width="1.1">
+        <g stroke="#34d399" fill="#34d399">
+          <line x1="60" y1="30" x2="60" y2="52"/><rect x="57" y="34" width="6" height="12"/>
+          <line x1="120" y1="26" x2="120" y2="48"/><rect x="117" y="30" width="6" height="12"/>
+          <line x1="180" y1="24" x2="180" y2="46"/><rect x="177" y="28" width="6" height="12"/>
+          <line x1="240" y1="22" x2="240" y2="44"/><rect x="237" y="26" width="6" height="12"/>
+          <line x1="300" y1="24" x2="300" y2="46"/><rect x="297" y="28" width="6" height="12"/>
+          <line x1="360" y1="20" x2="360" y2="42"/><rect x="357" y="24" width="6" height="12"/>
+          <line x1="420" y1="18" x2="420" y2="40"/><rect x="417" y="22" width="6" height="12"/>
+          <line x1="480" y1="20" x2="480" y2="42"/><rect x="477" y="24" width="6" height="12"/>
+          <line x1="540" y1="16" x2="540" y2="38"/><rect x="537" y="20" width="6" height="12"/>
+          <line x1="600" y1="18" x2="600" y2="40"/><rect x="597" y="22" width="6" height="12"/>
+          <line x1="660" y1="14" x2="660" y2="36"/><rect x="657" y="18" width="6" height="12"/>
+          <line x1="720" y1="16" x2="720" y2="38"/><rect x="717" y="20" width="6" height="12"/>
+          <line x1="780" y1="14" x2="780" y2="36"/><rect x="777" y="18" width="6" height="12"/>
+          <line x1="840" y1="16" x2="840" y2="38"/><rect x="837" y="20" width="6" height="12"/>
+          <line x1="900" y1="12" x2="900" y2="34"/><rect x="897" y="16" width="6" height="12"/>
+          <line x1="960" y1="14" x2="960" y2="36"/><rect x="957" y="18" width="6" height="12"/>
+          <line x1="1020" y1="10" x2="1020" y2="32"/><rect x="1017" y="14" width="6" height="12"/>
+        </g>
+      </g>
+      <polyline fill="none" stroke="#60a5fa" stroke-width="1.6" points="60,50 120,46 180,42 240,40 300,42 360,38 420,36 480,38 540,32 600,34 660,30 720,32 780,30 840,32 900,28 960,30 1020,26"/>
+      <polyline fill="none" stroke="#fbbf24" stroke-width="1.6" points="60,56 120,52 180,50 240,48 300,48 360,46 420,44 480,44 540,40 600,40 660,38 720,38 780,36 840,36 900,34 960,34 1020,32"/>
+      <text x="16" y="76" fill="#94a3b8" font-size="9.5">逐日力量条带（颜色=方向，深浅=强度）</text>
+      <g>
+        <rect x="56" y="84" width="8" height="8" fill="rgba(52,211,153,.35)"/>
+        <rect x="116" y="84" width="8" height="8" fill="rgba(52,211,153,.45)"/>
+        <rect x="176" y="84" width="8" height="8" fill="rgba(251,113,133,.30)"/>
+        <rect x="236" y="84" width="8" height="8" fill="rgba(52,211,153,.55)"/>
+        <rect x="296" y="84" width="8" height="8" fill="rgba(52,211,153,.65)"/>
+        <rect x="356" y="84" width="8" height="8" fill="rgba(52,211,153,.75)"/>
+        <rect x="416" y="84" width="8" height="8" fill="rgba(52,211,153,.60)"/>
+        <rect x="476" y="84" width="8" height="8" fill="rgba(251,113,133,.25)"/>
+        <rect x="536" y="84" width="8" height="8" fill="rgba(52,211,153,.70)"/>
+        <rect x="596" y="84" width="8" height="8" fill="rgba(52,211,153,.80)"/>
+        <rect x="656" y="84" width="8" height="8" fill="rgba(52,211,153,.85)"/>
+        <rect x="716" y="84" width="8" height="8" fill="rgba(251,113,133,.35)"/>
+        <rect x="776" y="84" width="8" height="8" fill="rgba(52,211,153,.55)"/>
+        <rect x="836" y="84" width="8" height="8" fill="rgba(52,211,153,.70)"/>
+        <rect x="896" y="84" width="8" height="8" fill="rgba(52,211,153,.60)"/>
+        <rect x="956" y="84" width="8" height="8" fill="rgba(52,211,153,.75)"/>
+        <rect x="1016" y="84" width="8" height="8" fill="rgba(52,211,153,.80)"/>
+      </g>
+    </svg>
+    <p class="muted" style="font-size:10.5px">
+      主图只有一套坐标：价格在上、力量条带紧贴 K 线；需要看分解时再展开 d/s/V-A 从图。
+      不再出现“不同量纲 raw 同轴压平”和 `toFixed(2)` 全 0.00 问题。
+    </p>
+
+    <h3 style="margin-top:16px">逐因子力量卡（截取 3 张）</h3>
+    <div class="grid g2">
+      <div class="card" style="background:var(--panel2)">
+        <div style="display:flex;justify-content:space-between;gap:8px">
+          <b>active_addresses</b><span class="badge ok">available</span>
+        </div>
+        <div style="margin:6px 0">
+          <span class="chip">L1 directional · same_sign</span>
+          <span class="chip">渠道 network_activity</span>
+          <span class="chip">组 onchain_activity</span>
+        </div>
+        <div class="grid g2" style="gap:6px;font-size:10.5px">
+          <div>方向 d <b style="color:#34d399">+1</b></div>
+          <div>强度 s <b>0.62</b> <span class="muted">pct 0.78</span></div>
+          <div>轨迹 <span class="badge ok">confirm</span> ×1.0</div>
+          <div>V/A c <b>+0.18</b> <span class="muted">α 0.05</span></div>
+          <div>竞赛 w <b>0.57</b> <span class="muted">sens 0.31</span></div>
+          <div>质量 <span class="badge ok">gate passed</span></div>
+        </div>
+        <div style="margin-top:8px">
+          <div style="display:flex;justify-content:space-between;font-size:10px;color:#94a3b8">
+            <span>force <b style="color:#60a5fa">+0.676</b></span>
+            <span>weighted <b style="color:#818cf8">+0.385</b></span>
+          </div>
+          <div class="bar bigbar" style="position:relative;margin-top:4px">
+            <span class="zero"></span>
+            <i style="width:34%;margin-left:50%;background:#60a5fa"></i>
+          </div>
+        </div>
+        <div style="margin-top:8px;height:54px;background:#0a1120;border:1px solid #1e293b;border-radius:6px;
+             display:flex;align-items:center;justify-content:center;color:#475569;font-size:9.5px">
+          raw + 主锚（同单位，单因子卡内展示）
+        </div>
+      </div>
+
+      <div class="card" style="background:var(--panel2)">
+        <div style="display:flex;justify-content:space-between;gap:8px">
+          <b>exchange_balance_chg</b><span class="badge ok">available</span>
+        </div>
+        <div style="margin:6px 0">
+          <span class="chip">L1 directional · opposite_sign</span>
+          <span class="chip">渠道 flow_pressure</span>
+          <span class="chip">组 exchange_supply</span>
+        </div>
+        <div class="grid g2" style="gap:6px;font-size:10.5px">
+          <div>方向 d <b style="color:#fb7185">-1</b></div>
+          <div>强度 s <b>0.55</b> <span class="muted">pct 0.83</span></div>
+          <div>轨迹 <span class="badge warn">neutral</span> ×0.5</div>
+          <div>V/A c <b>-0.05</b></div>
+          <div>竞赛 w <b>0.50</b> <span class="muted">该组不足→等权</span></div>
+          <div>质量 <span class="badge ok">gate passed</span></div>
+        </div>
+        <div style="margin-top:8px">
+          <div style="display:flex;justify-content:space-between;font-size:10px;color:#94a3b8">
+            <span>force <b style="color:#fb7185">-0.283</b></span>
+            <span>weighted <b style="color:#818cf8">-0.141</b></span>
+          </div>
+          <div class="bar bigbar" style="position:relative;margin-top:4px">
+            <span class="zero"></span>
+            <i style="width:14%;margin-left:36%;background:#fb7185"></i>
+          </div>
+        </div>
+        <div style="margin-top:8px;height:54px;background:#0a1120;border:1px solid #1e293b;border-radius:6px;
+             display:flex;align-items:center;justify-content:center;color:#475569;font-size:9.5px">
+          raw + 主锚（同单位，单因子卡内展示）
+        </div>
+      </div>
+
+      <div class="card" style="background:var(--panel2)">
+        <div style="display:flex;justify-content:space-between;gap:8px">
+          <b>profit_supply_pct</b><span class="badge ok">available</span>
+        </div>
+        <div style="margin:6px 0">
+          <span class="chip">L1 positional · level inverse</span>
+          <span class="chip">极值 reversal</span>
+          <span class="chip">组 holder_profit</span>
+        </div>
+        <div class="grid g2" style="gap:6px;font-size:10.5px">
+          <div>方向 d <b style="color:#fb7185">-1</b></div>
+          <div>强度 s <b>0.30</b> <span class="muted">尾深 pct 0.93</span></div>
+          <div>轨迹 <span class="badge warn">neutral</span> ×0.5</div>
+          <div>V/A c <b>0.00</b></div>
+          <div>竞赛 w <b>0.50</b> <span class="muted">insufficient</span></div>
+          <div>质量 <span class="badge ok">gate passed</span></div>
+        </div>
+        <div style="margin-top:8px">
+          <div style="display:flex;justify-content:space-between;font-size:10px;color:#94a3b8">
+            <span>force <b style="color:#fbbf24">-0.150</b></span>
+            <span>weighted <b style="color:#818cf8">-0.075</b></span>
+          </div>
+          <div class="bar bigbar" style="position:relative;margin-top:4px">
+            <span class="zero"></span>
+            <i style="width:7.5%;margin-left:42.5%;background:#fbbf24"></i>
+          </div>
+        </div>
+        <div style="margin-top:8px;height:54px;background:#0a1120;border:1px solid #1e293b;border-radius:6px;
+             display:flex;align-items:center;justify-content:center;color:#475569;font-size:9.5px">
+          raw + 主锚（同单位，单因子卡内展示）
+        </div>
+      </div>
+
+      <div class="card" style="background:var(--panel2)">
+        <div style="display:flex;justify-content:space-between;gap:8px">
+          <b>sth_supply_pct</b><span class="badge bad">unavailable</span>
+        </div>
+        <div style="margin:6px 0">
+          <span class="chip">L1 positional · level inverse</span>
+          <span class="chip">组 holder_profit</span>
+        </div>
+        <div class="note" style="margin-top:8px;border-left-color:#7f1d1d;background:rgba(127,29,29,.10)">
+          样本不足（&lt;250 日历日）：force = null，不补 0、不插值；原始轨迹保留。
+        </div>
+      </div>
+    </div>
+
+    <h3 style="margin-top:16px">偏离幅度热力（改为中性色，不再用暖/冷暗示方向）</h3>
+    <table>
+      <thead><tr><th>维度</th><th>crypto 市场</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><b>C1</b> 资金面</td><td><span class="badge" style="background:rgba(96,165,250,.18);color:#93c5fd">+1.2</span></td><td class="muted">robust-z 偏离，仅幅度</td></tr>
+        <tr><td><b>C3</b> 链上/矿工</td><td><span class="badge" style="background:rgba(96,165,250,.10);color:#93c5fd">-0.6</span></td><td class="muted">正负不代表多空</td></tr>
+        <tr><td><b>C8</b> 利率/美元</td><td><span class="badge" style="background:rgba(96,165,250,.26);color:#93c5fd">+1.8</span></td><td class="muted">颜色深浅只编码 |z|</td></tr>
+      </tbody>
+    </table>
+    <p class="muted" style="font-size:10.5px">
+      力量方向请看“主图 / 因子力量卡”；矩阵只回答“偏离有多大”，避免把 funding_rate 高分位读成偏多。
+    </p>
+  </div>
+
+  <h2>2A. 价格锚定的主从联动图（v0.6 定稿）</h2>
+  <div class="card">
+    <p class="note">
+      <b>PIT 红线</b>：决策视图只显示 <code>t</code> 及以前的价格与因子；未来 7/30 日走势只在
+      <b>「研究复盘」模式</b>显示，标注“未来仅研究”，<b>禁止进入 live AI 决策上下文</b>。
+    </p>
+    <p class="muted" style="font-size:10.5px;margin-top:6px">
+      已确认：① 主从多面板联动；② 按领先阶数平移只允许“研究模式 + 单因子”；③ 主图用真实 OHLC 蜡烛。
+    </p>
+
+    <h3 style="margin-top:14px">BTC 主图（真实 OHLC 蜡烛 + MA20/MA60 + 事件锚点）</h3>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+      <span class="chip">龙头 BTC</span>
+      <span class="chip">趋势 <b style="color:#34d399">多头（MA20 &gt; MA60）</b></span>
+      <span class="chip">20d 涨幅 <b>+8.4%</b></span>
+      <span class="chip">20d 振幅 <b>6.2%</b></span>
+      <span class="chip">数据截至 <b>2026-11-14</b></span>
+      <span class="chip">十字光标 <b class="accent">三图联动</b></span>
+    </div>
+    <div class="legend" style="margin-bottom:8px">
+      <span><i style="background:#34d399"></i>K 线</span>
+      <span><i style="background:#60a5fa"></i>MA20</span>
+      <span><i style="background:#fbbf24"></i>MA60</span>
+      <span><i style="background:#22d3ee"></i>力量条带</span>
+      <span><i style="background:#818cf8"></i>力量线（右轴）</span>
+      <span><i style="background:#c7d2fe"></i>事件锚点</span>
+    </div>
+    <div style="margin-bottom:8px">
+      <span class="chip">力量叠加：<b class="accent">条带 + 线</b></span>
+      <span class="chip">仅条带</span>
+      <span class="chip">关闭</span>
+      <span class="chip">研究模式：<b class="accent">关</b></span>
+      <span class="chip">as-of 回放</span>
+    </div>
+
+    <svg viewBox="0 0 1080 440" width="100%" height="440" role="img" aria-label="价格主图、因子从图、力量从图联动示意">
+      <rect x="0" y="0" width="1080" height="440" fill="#0a1120" rx="8"/>
+      <!-- regime shading -->
+      <rect x="40" y="8" width="660" height="162" fill="rgba(52,211,153,.05)"/>
+      <rect x="700" y="8" width="340" height="162" fill="rgba(251,191,36,.05)"/>
+      <!-- price grid -->
+      <g stroke="#1e293b"><path d="M40 40 H1040 M40 80 H1040 M40 120 H1040 M40 160 H1040"/></g>
+      <g font-size="9" fill="#64748b" font-family="ui-monospace,Menlo">
+        <text x="8" y="44">50k</text><text x="8" y="84">45k</text><text x="8" y="124">40k</text><text x="8" y="164">35k</text>
+      </g>
+      <!-- candlesticks -->
+      <g stroke-width="1.2">
+        <g stroke="#34d399" fill="#34d399">
+          <line x1="50" y1="120" x2="50" y2="148"/><rect x="46" y="126" width="8" height="16"/>
+          <line x1="120" y1="108" x2="120" y2="136"/><rect x="116" y="112" width="8" height="20"/>
+          <line x1="190" y1="98" x2="190" y2="126"/><rect x="186" y="102" width="8" height="20"/>
+          <line x1="260" y1="88" x2="260" y2="118"/><rect x="256" y="92" width="8" height="22"/>
+          <line x1="330" y1="82" x2="330" y2="110"/><rect x="326" y="86" width="8" height="20"/>
+          <line x1="470" y1="78" x2="470" y2="106"/><rect x="466" y="82" width="8" height="20"/>
+          <line x1="540" y1="66" x2="540" y2="96"/><rect x="536" y="70" width="8" height="22"/>
+          <line x1="610" y1="60" x2="610" y2="90"/><rect x="606" y="64" width="8" height="22"/>
+          <line x1="680" y1="54" x2="680" y2="84"/><rect x="676" y="58" width="8" height="22"/>
+          <line x1="890" y1="62" x2="890" y2="94"/><rect x="886" y="68" width="8" height="22"/>
+          <line x1="960" y1="54" x2="960" y2="86"/><rect x="956" y="58" width="8" height="24"/>
+          <line x1="1020" y1="46" x2="1020" y2="78"/><rect x="1016" y="50" width="8" height="24"/>
+        </g>
+        <g stroke="#fb7185" fill="#fb7185">
+          <line x1="400" y1="74" x2="400" y2="104"/><rect x="396" y="80" width="8" height="20"/>
+          <line x1="750" y1="58" x2="750" y2="92"/><rect x="746" y="64" width="8" height="24"/>
+          <line x1="820" y1="66" x2="820" y2="100"/><rect x="816" y="72" width="8" height="24"/>
+        </g>
+      </g>
+      <!-- MA lines -->
+      <polyline fill="none" stroke="#60a5fa" stroke-width="2" points="50,136 120,124 190,116 260,108 330,102 400,96 470,90 540,82 610,76 680,70 750,74 820,80 890,78 960,70 1020,64"/>
+      <polyline fill="none" stroke="#fbbf24" stroke-width="2" points="50,144 120,136 190,128 260,122 330,116 400,110 470,104 540,98 610,92 680,86 750,86 820,88 890,84 960,78 1020,72"/>
+      <g font-size="10" font-family="ui-monospace,Menlo">
+        <text x="1046" y="64" fill="#60a5fa">MA20</text>
+        <text x="1046" y="76" fill="#fbbf24">MA60</text>
+      </g>
+      <!-- force ribbon directly under candles: direction=color, magnitude=opacity -->
+      <text x="8" y="163" fill="#22d3ee" font-size="8.5">force</text>
+      <g>
+        <rect x="46" y="154" width="8" height="8" fill="rgba(52,211,153,.35)"/>
+        <rect x="116" y="154" width="8" height="8" fill="rgba(52,211,153,.45)"/>
+        <rect x="186" y="154" width="8" height="8" fill="rgba(251,113,133,.30)"/>
+        <rect x="256" y="154" width="8" height="8" fill="rgba(52,211,153,.55)"/>
+        <rect x="326" y="154" width="8" height="8" fill="rgba(52,211,153,.65)"/>
+        <rect x="396" y="154" width="8" height="8" fill="rgba(52,211,153,.75)"/>
+        <rect x="466" y="154" width="8" height="8" fill="rgba(251,113,133,.25)"/>
+        <rect x="536" y="154" width="8" height="8" fill="rgba(52,211,153,.60)"/>
+        <rect x="606" y="154" width="8" height="8" fill="rgba(52,211,153,.70)"/>
+        <rect x="676" y="154" width="8" height="8" fill="rgba(52,211,153,.80)"/>
+        <rect x="746" y="154" width="8" height="8" fill="rgba(251,113,133,.35)"/>
+        <rect x="816" y="154" width="8" height="8" fill="rgba(251,113,133,.30)"/>
+        <rect x="886" y="154" width="8" height="8" fill="rgba(52,211,153,.55)"/>
+        <rect x="956" y="154" width="8" height="8" fill="rgba(52,211,153,.70)"/>
+        <rect x="1016" y="154" width="8" height="8" fill="rgba(52,211,153,.80)"/>
+      </g>
+      <!-- optional force overlay on right axis (-1..+1) -->
+      <polyline fill="none" stroke="#818cf8" stroke-width="1.4" stroke-dasharray="4 4" opacity=".5"
+        points="50,96 120,89 190,92 260,86 330,82 400,84 470,101 540,91 610,87 680,82 750,96 820,105 890,94 960,85 1020,81"/>
+      <g font-size="8.5" fill="#818cf8" font-family="ui-monospace,Menlo">
+        <text x="1046" y="46">force +1</text>
+        <text x="1046" y="112">0</text>
+        <text x="1046" y="168">-1</text>
+      </g>
+      <!-- event anchors -->
+      <g stroke="#c7d2fe" stroke-dasharray="3 3" opacity=".75">
+        <line x1="400" y1="12" x2="400" y2="404"/>
+        <line x1="750" y1="12" x2="750" y2="404"/>
+      </g>
+      <g font-size="9.5" font-family="ui-monospace,Menlo" fill="#c7d2fe">
+        <text x="406" y="20">事件：因子进入极值</text>
+        <text x="756" y="20">事件：轨迹 confirm</text>
+      </g>
+      <!-- research-only shifted overlay -->
+      <polyline fill="none" stroke="#a78bfa" stroke-width="1.4" stroke-dasharray="5 4" opacity=".85"
+        points="50,150 120,142 190,132 260,124 330,116 400,108 470,100 540,94 610,86 680,80 750,82 820,86 890,80 960,74 1020,68"/>
+      <text x="1046" y="90" fill="#a78bfa" font-size="9">领先因子 -8d</text>
+      <text x="1046" y="101" fill="#a78bfa" font-size="9">（仅研究）</text>
+
+      <!-- factor pane -->
+      <rect x="40" y="182" width="1000" height="96" fill="#0b1322" stroke="#1e293b" rx="4"/>
+      <text x="48" y="198" fill="#94a3b8" font-size="10">因子从图：hashrate raw + P10/P90 尾部带 + 事件点</text>
+      <rect x="40" y="220" width="1000" height="28" fill="rgba(96,165,250,.07)"/>
+      <polyline fill="none" stroke="#60a5fa" stroke-width="1.8"
+        points="50,250 120,244 190,238 260,232 330,226 400,220 470,226 540,230 610,224 680,218 750,214 820,220 890,226 960,222 1020,216"/>
+      <g fill="#c7d2fe">
+        <circle cx="400" cy="220" r="3"/><circle cx="750" cy="214" r="3"/>
+      </g>
+      <g fill="#64748b" font-size="9" font-family="ui-monospace,Menlo">
+        <text x="8" y="226">P90</text><text x="8" y="272">P10</text>
+      </g>
+
+      <!-- force pane -->
+      <rect x="40" y="290" width="1000" height="110" fill="#0b1322" stroke="#1e293b" rx="4"/>
+      <text x="48" y="306" fill="#94a3b8" font-size="10">力量分解（可选展开）：d 柱（绿多/红空） + s 面积 + force 线 + V/A 修正</text>
+      <line x1="40" y1="350" x2="1040" y2="350" stroke="#475569" stroke-dasharray="4 4"/>
+      <g stroke-width="10">
+        <line x1="50" y1="350" x2="50" y2="330" stroke="#34d399"/>
+        <line x1="120" y1="350" x2="120" y2="322" stroke="#34d399"/>
+        <line x1="190" y1="350" x2="190" y2="326" stroke="#34d399"/>
+        <line x1="260" y1="350" x2="260" y2="318" stroke="#34d399"/>
+        <line x1="330" y1="350" x2="330" y2="310" stroke="#34d399"/>
+        <line x1="400" y1="350" x2="400" y2="314" stroke="#34d399"/>
+        <line x1="470" y1="350" x2="470" y2="334" stroke="#fb7185"/>
+        <line x1="540" y1="350" x2="540" y2="326" stroke="#34d399"/>
+        <line x1="610" y1="350" x2="610" y2="318" stroke="#34d399"/>
+        <line x1="680" y1="350" x2="680" y2="312" stroke="#34d399"/>
+        <line x1="750" y1="350" x2="750" y2="330" stroke="#34d399"/>
+        <line x1="820" y1="350" x2="820" y2="342" stroke="#fb7185"/>
+        <line x1="890" y1="350" x2="890" y2="330" stroke="#34d399"/>
+        <line x1="960" y1="350" x2="960" y2="320" stroke="#34d399"/>
+        <line x1="1020" y1="350" x2="1020" y2="314" stroke="#34d399"/>
+      </g>
+      <polyline fill="none" stroke="#818cf8" stroke-width="2"
+        points="50,332 120,324 190,328 260,320 330,312 400,316 470,336 540,328 610,320 680,314 750,332 820,344 890,332 960,322 1020,316"/>
+      <g font-size="9" fill="#64748b" font-family="ui-monospace,Menlo">
+        <text x="8" y="314">+1</text><text x="8" y="354">0</text><text x="8" y="394">-1</text>
+      </g>
+
+      <!-- crosshair -->
+      <line x1="680" y1="12" x2="680" y2="400" stroke="#e2e8f0" stroke-dasharray="2 3" opacity=".85"/>
+      <rect x="690" y="204" width="300" height="86" fill="#101a33" stroke="#4f46e5" rx="7"/>
+      <g font-size="9.5" font-family="ui-monospace,Menlo" fill="#cbd5e1">
+        <text x="700" y="220">2026-10-15 · 十字光标联动</text>
+        <text x="700" y="236">BTC 42,180 · MA20 &gt; MA60</text>
+        <text x="700" y="252">hashrate pct .86 · d +1 · s .48</text>
+        <text x="700" y="268">force +.51 · 轨迹 confirm · c +.06</text>
+        <text x="700" y="284" fill="#fbbf24">未来 +7d +3.2%（仅研究）</text>
+      </g>
+
+      <!-- x axis -->
+      <g font-size="9.5" fill="#64748b" font-family="ui-monospace,Menlo">
+        <text x="44" y="430">09-01</text><text x="520" y="430">10-01</text><text x="980" y="430">11-14</text>
+      </g>
+    </svg>
+    <p class="muted" style="font-size:10.5px">
+      三张图共享同一 x 轴、同一十字光标与缩放；<b>力量已进入价格主图</b>：K 线下方条带逐日编码方向/强度，
+      右轴虚线为可关闭的力量线；事件直接标在价格上；紫色平移线仅研究模式显示。
+      均线只做趋势背景，不进入 L1-L4 力量方向。
+    </p>
+
+    <h3 style="margin-top:14px">成熟设计参考（我们借了什么）</h3>
+    <table>
+      <thead><tr><th style="width:22%">参考</th><th>借鉴点</th><th>我们的落法</th></tr></thead>
+      <tbody>
+        <tr><td>TradingView</td><td>价格主图 + 指标从图、十字光标/缩放联动、color bars、指标显隐</td><td>价格主图 + 力量条带/右轴线 + 可展开分解从图 + 统一 crosshair</td></tr>
+        <tr><td>Glassnode / CryptoQuant</td><td>price + metric 双轴、分位带、regime 背景、事件标注</td><td>P10/P90 尾部带、趋势背景着色、极值/轨迹事件锚点</td></tr>
+        <tr><td>Bloomberg / FRED</td><td>linked panels、regime bands、as-of 回放</td><td>共享时间轴、as-of 回放、研究复盘抽屉</td></tr>
+      </tbody>
+    </table>
+
+    <h3 style="margin-top:16px">传统金融图表规范落地（调研结论）</h3>
+    <table>
+      <thead><tr><th style="width:26%">规范</th><th style="width:30%">参考</th><th>我们的落法</th></tr></thead>
+      <tbody>
+        <tr><td>主副图 3:1；overlay 与 own-pane 分工</td><td>TradingView / Deephaven</td><td>价格主图 3，因子/力量从图各 1；MA、条带、事件为 overlay，指标分解独立 pane</td></tr>
+        <tr><td>全 pane 联动十字光标 + 轴标签</td><td>TradingView Lightweight Charts</td><td>syncId 同步 crosshair/缩放；tooltip 常显 O/H/L/C + 因子 + force</td></tr>
+        <tr><td>低饱和 regime 底纹 + 全高事件线</td><td>FRED / Fidelity</td><td>趋势背景用 5% 透明度；事件用全高竖线 + 轴上短标（E/D/S），不常驻长文本</td></tr>
+        <tr><td>双轴边界：单位不同才用，且需归一化</td><td>Datawrapper / UK Gov</td><td>力量默认用右轴 -1..+1，可关闭；优先条带编码；右轴刻度不与左轴对齐</td></tr>
+        <tr><td>涨跌红绿 + 方向符号冗余 + 色盲备选</td><td>Bloomberg / Gov palette</td><td>d 用 ▲/▼ 冗余；提供蓝-橙色盲模式，颜色不单独承载信息</td></tr>
+        <tr><td>replay/as-of 必须封印未来 bar</td><td>TradingView Bar Replay</td><td>研究模式隐藏未来；回放状态条常显；退出即恢复</td></tr>
+        <tr><td>高密度但分区清楚；图例固定可折叠</td><td>Bloomberg / 同花顺</td><td>工具栏置顶；图例左上可折叠；网格低对比，贴近背景</td></tr>
+        <tr><td>骨架屏 / 缺口断线 / stale 警告</td><td>Hedge UI / Carbon</td><td>加载骨架不跳动；缺口用灰色竖带+断线；stale 显示不可关闭警告与最后更新时间</td></tr>
+        <tr><td>长跨度可选对数轴</td><td>Alpha Factory</td><td>价格轴提供 线性/对数 切换，默认线性，跨度 &gt;2 年提示对数</td></tr>
+      </tbody>
+    </table>
+
+    <h3 style="margin-top:16px">关系证据抽屉（默认折叠，只在研究模式展开）</h3>
+    <p class="muted" style="font-size:10.5px">
+      抽屉回答“为什么说它领先/共振/滞后”，不是再画一条线：左侧 lag 曲线给出峰值位置，右侧分位分桶给出历史未来收益差异。
+    </p>
+    <svg viewBox="0 0 1080 140" width="100%" height="140" role="img" aria-label="lag 曲线与分位分桶未来收益示意">
+      <rect x="0" y="0" width="1080" height="140" fill="#0a1120" rx="8"/>
+      <!-- lag curve -->
+      <rect x="20" y="10" width="500" height="116" fill="#0b1322" stroke="#1e293b" rx="6"/>
+      <text x="30" y="26" fill="#94a3b8" font-size="10">lag 曲线：hashrate 变化 vs BTC 收益（-20d ~ +20d）</text>
+      <line x1="50" y1="100" x2="490" y2="100" stroke="#334155"/>
+      <line x1="270" y1="40" x2="270" y2="108" stroke="#475569" stroke-dasharray="3 3"/>
+      <polyline fill="none" stroke="#a78bfa" stroke-width="2"
+        points="50,96 90,94 130,90 170,86 210,80 250,70 270,66 290,62 330,58 370,64 410,72 450,82 490,90"/>
+      <circle cx="290" cy="62" r="3.5" fill="#c7d2fe"/>
+      <text x="296" y="56" fill="#c7d2fe" font-size="9">峰值 -8d · |corr| .31</text>
+      <text x="240" y="118" fill="#64748b" font-size="9">0</text>
+      <text x="44" y="118" fill="#64748b" font-size="9">-20d</text>
+      <text x="456" y="118" fill="#64748b" font-size="9">+20d</text>
+      <!-- binned forward return -->
+      <rect x="540" y="10" width="520" height="116" fill="#0b1322" stroke="#1e293b" rx="6"/>
+      <text x="550" y="26" fill="#94a3b8" font-size="10">分位分桶：未来 7d 平均收益（仅研究）</text>
+      <line x1="560" y1="78" x2="1040" y2="78" stroke="#334155"/>
+      <g>
+        <rect x="570" y="78" width="30" height="10" fill="rgba(251,113,133,.55)"/>
+        <rect x="618" y="78" width="30" height="6" fill="rgba(251,113,133,.45)"/>
+        <rect x="666" y="72" width="30" height="6" fill="rgba(52,211,153,.45)"/>
+        <rect x="714" y="66" width="30" height="12" fill="rgba(52,211,153,.55)"/>
+        <rect x="762" y="60" width="30" height="18" fill="rgba(52,211,153,.65)"/>
+        <rect x="810" y="56" width="30" height="22" fill="rgba(52,211,153,.75)"/>
+        <rect x="858" y="64" width="30" height="14" fill="rgba(52,211,153,.55)"/>
+        <rect x="906" y="70" width="30" height="8" fill="rgba(52,211,153,.45)"/>
+        <rect x="954" y="78" width="30" height="8" fill="rgba(251,113,133,.45)"/>
+        <rect x="1002" y="78" width="30" height="14" fill="rgba(251,113,133,.55)"/>
+      </g>
+      <g font-size="8.5" fill="#64748b"><text x="562" y="118">Q1</text><text x="1000" y="118">Q10</text></g>
+    </svg>
+
+    <h3 style="margin-top:14px">因子 × 龙头：领先 / 共振 / 滞后标签（C3 示例，示意值）</h3>
+    <table>
+      <thead>
+        <tr><th>因子</th><th>关系</th><th>峰值滞后</th><th>|corr|</th><th>稳定性</th><th>读法</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>active_addresses</td><td><span class="badge ok">共振</span></td><td class="num">0</td><td class="num">0.42</td>
+          <td><span class="badge ok">2/3 折一致</span></td><td class="muted">与 BTC 同期收益同向放大</td>
+        </tr>
+        <tr>
+          <td>hashrate</td><td><span class="badge warn">领先</span></td><td class="num">-8d</td><td class="num">0.31</td>
+          <td><span class="badge ok">2/3 折一致</span></td><td class="muted">矿工活动先于价格，弱领先</td>
+        </tr>
+        <tr>
+          <td>tx_count_24h</td><td><span class="badge ok">共振</span></td><td class="num">0</td><td class="num">0.28</td>
+          <td><span class="badge warn">1/3 折</span></td><td class="muted">关系不稳定，降级为观察</td>
+        </tr>
+        <tr>
+          <td>profit_supply_pct</td><td><span class="badge bad">滞后</span></td><td class="num">+6d</td><td class="num">0.35</td>
+          <td><span class="badge ok">2/3 折一致</span></td><td class="muted">价格先动，筹码后反应</td>
+        </tr>
+        <tr>
+          <td>sth_supply_pct</td><td><span class="badge">无稳定关系</span></td><td class="num">—</td><td class="num">0.12</td>
+          <td><span class="badge bad">不达标</span></td><td class="muted">样本不足/不稳定，不赋标签</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="muted" style="font-size:10.5px">
+      判定口径（研究标签，非交易信号）：因子变化与 BTC 对数收益在 <code>lag ∈ [-20d, +20d]</code> 做互相关；
+      峰值在负滞后=领先、0=共振、正滞后=滞后；|corr| 低于阈值或 3 折中不足 2 折一致 → “无稳定关系”。
+      标签冻结后不改因子定义、窗口与方向。
+    </p>
+
+    <h3 style="margin-top:14px">AI 辅助决策上下文包（每 as_of 一份，只含 t 及以前）</h3>
+    <table>
+      <thead><tr><th style="width:22%">字段</th><th>内容</th></tr></thead>
+      <tbody>
+        <tr><td><code>as_of / leader</code></td><td>决策时点与龙头资产（BTC）；后续按 40 域资产类别切换龙头</td></tr>
+        <tr><td><code>price_context</code></td><td>open/high/low/close（真实 OHLC）/ MA20 / MA60 / trend(up|down|range) / ret_20d / atr_pct / ma_slope / regime_shading</td></tr>
+        <tr><td><code>factors[]</code></td><td>name / force / weighted_force / strength / trajectory / lead_lag / lead_lag_corr / lead_lag_bars</td></tr>
+        <tr><td><code>future</code></td><td><b>仅研究复盘模式</b>：ret_7d / ret_30d；live 上下文固定为 null</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>2B. 资产代币池研究 Tab（新增，位于八维状态之后）</h2>
+  <div class="card">
+    <div class="tabs">
+      <span class="tab">数据研究</span><span class="tab">技术图表</span>
+      <span class="tab">八维状态</span><span class="tab on">资产代币池研究</span>
+    </div>
+    <p>
+      复用 10 域已验证的 C1 Universe 体系：龙头定方向 → 相关性/聚类筛选 → 趋势跟随或对冲角色
+      → 微观特征精选。资产类别与成员直接读 40 域 <code>asset_classes.py</code>，<b>不新建标的清单</b>。
+    </p>
+
+    <h3>四步流程</h3>
+    <div class="grid g2">
+      <div class="card" style="background:var(--panel2)">
+        <b>① 龙头定方向</b>
+        <p class="muted">读八维状态：BTC（crypto 类龙头）四层力量 + 价格趋势；其他类别用各自 leader（XAU / CL / US500 / JP225 / TLT）。</p>
+      </div>
+      <div class="card" style="background:var(--panel2)">
+        <b>② 相关性与聚类</b>
+        <p class="muted">按类别成员读取日收盘，计算对数收益相关性、beta、K-Means 聚类；滚动窗口 + ARI/NMI 稳定性。</p>
+      </div>
+      <div class="card" style="background:var(--panel2)">
+        <b>③ 角色标注</b>
+        <p class="muted">高相关 + beta≈1 → 趋势跟随候选；低/负相关 → 对冲候选；关系不稳定 → 观察，不强行入池。</p>
+      </div>
+      <div class="card" style="background:var(--panel2)">
+        <b>④ 微观特征精选</b>
+        <p class="muted">对候选标的做微观特征/流动性/数据覆盖复核，输出“最具价值标的”，仍为研究结论，不自动下单。</p>
+      </div>
+    </div>
+
+    <h3 style="margin-top:16px">候选池表（crypto 类示例，示意值）</h3>
+    <table>
+      <thead>
+        <tr><th>标的</th><th>层级</th><th>与 BTC corr</th><th>beta</th><th>聚类</th><th>角色</th><th>覆盖 / PIT</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><b>ETH</b></td><td>L2_major</td><td class="num">0.86</td><td class="num">1.08</td><td class="num">1</td><td><span class="badge ok">趋势跟随</span></td><td>完整 / safe</td></tr>
+        <tr><td><b>SOL</b></td><td>L2_major</td><td class="num">0.79</td><td class="num">1.21</td><td class="num">1</td><td><span class="badge ok">趋势跟随</span></td><td>完整 / safe</td></tr>
+        <tr><td><b>LINK</b></td><td>L3_growth</td><td class="num">0.72</td><td class="num">1.05</td><td class="num">1</td><td><span class="badge ok">趋势跟随</span></td><td>完整 / safe</td></tr>
+        <tr><td><b>DOGE</b></td><td>L4_meme</td><td class="num">0.41</td><td class="num">1.60</td><td class="num">2</td><td><span class="badge warn">观察</span></td><td>完整 / safe</td></tr>
+        <tr><td><b>PAXG</b></td><td>类外对冲</td><td class="num">-0.08</td><td class="num">-0.15</td><td class="num">3</td><td><span class="badge ok">对冲候选</span></td><td>完整 / safe</td></tr>
+        <tr><td><b>WIF</b></td><td>L4_meme</td><td class="num">0.63</td><td class="num">1.85</td><td class="num">2</td><td><span class="badge bad">数据不足</span></td><td>不足 / 观察</td></tr>
+      </tbody>
+    </table>
+
+    <h3 style="margin-top:16px">复用与扩展</h3>
+    <table>
+      <thead><tr><th style="width:20%">项</th><th style="width:34%">来源</th><th>结论</th></tr></thead>
+      <tbody>
+        <tr><td>相关性 / beta</td><td>10 域 <code>classic_pipeline/c1_universe/universe.py</code></td><td><b>直接复用</b>：Pearson/Spearman、beta、BTC 相关性纯函数</td></tr>
+        <tr><td>聚类 / 稳定性</td><td>同上 <code>_universe_kmeans_assign</code> / <code>_universe_ari_nmi</code></td><td><b>直接复用</b>：K-Means 与 ARI/NMI</td></tr>
+        <tr><td>研究 UI 结构</td><td>10 域 <code>UniversePage.tsx</code>（snapshot / clusters / pools / review）</td><td><b>复用交互骨架</b>，迁入 3.1-FRONTEND 视觉风格</td></tr>
+        <tr><td>资产类别 / 龙头 / 成员</td><td>40 域 <code>asset_classes.py</code>（11 类，crypto L1-L4）</td><td><b>扩展接入</b>；禁止另建清单</td></tr>
+        <tr><td>数据源</td><td>23 域 <code>factor_panel_v1.db</code> 各标的 <code>close_1d</code></td><td><b>扩展接入</b>：统一 EOD 网格、≥250 观测、stale 过滤</td></tr>
+      </tbody>
+    </table>
+    <p class="note" style="margin-top:10px">
+      缺口：非 crypto 类别的日线/成员数据当前不齐；首期只做 crypto 类（BTC 龙头，22 个成员），
+      其他类别按 40 域 G1 六锚逐类补齐后再开放，禁止跨类代填。聚类与相关性只做研究筛选，
+      不产生交易指令；相关性不稳定时回退“观察”，不强行给角色。
+    </p>
+  </div>
+
+  <h2>3. 数据契约（前端只读，零统计重算）</h2>
+  <div class="card">
+    <table>
+      <thead><tr><th style="width:26%">字段</th><th style="width:16%">类型</th><th>口径 / 用途</th></tr></thead>
+      <tbody>
+        <tr><td><code>factor.semantics</code></td><td>object | null</td><td>L1：display_name / force_axis / direction_polarity / level_polarity / extremum_reading / competition_group / leader_asset</td></tr>
+        <tr><td><code>factor.force.series[]</code></td><td>array</td><td>逐时点：t / direction / strength / percentile / trajectory / trajectory_multiplier / va_modifier / force</td></tr>
+        <tr><td><code>factor.force.latest</code></td><td>object | null</td><td>最新观测快照；含 duration；缺口为 null</td></tr>
+        <tr><td><code>factor.force.competition</code></td><td>object | null</td><td>group / key / weight / equal_weight / sensitivity / applied / insufficient / excluded / gate_passed / gate_reasons</td></tr>
+        <tr><td><code>factor.force.weighted_force</code></td><td>number | null</td><td>w · force；独立因子 w 视为 1，仅用于展示</td></tr>
+        <tr><td><code>payload.force_layers</code></td><td>object</td><td>stage / layers / semantics_hash / competition_protocol；不含公式、窗口、阈值</td></tr>
+        <tr><td><code>factor.unit / coverage_ratio / age_days / degenerate_ratio / pit_unsafe / value_validation_status</code></td><td>血缘</td><td>质量徽标：覆盖、年龄、退化率、PIT、特征价值状态</td></tr>
+      </tbody>
+    </table>
+    <p class="note" style="margin-top:10px">
+      合成口径：<code>force = d · s · m · (1 + α·c)</code>。其中 <code>m</code> 只取 1.0 / 0.5 / 0.0；
+      <code>d=0</code> 时 force 恒为 0；<code>w</code> 只作为当前竞赛快照，不生成历史权重序列，不参与 WP-W1 的矩阵聚合。
+    </p>
+  </div>
+
+  <h2>4. 验收标准（设计验收）</h2>
+  <div class="card">
+    <ul class="check">
+      <li><b>A1 方向</b>：same_sign / opposite_sign / positional-inverse 的 d 与语义表一致；中间区间 d=0。</li>
+      <li><b>A2 轨迹</b>：confirm→×1.0，neutral→×0.5，contradict→×0.0；任何情况不反手。</li>
+      <li><b>A3 强度</b>：位置因子用尾深、方向因子用单侧分位；不出现“同一分位同时定方向和强度”。</li>
+      <li><b>A4 竞赛</b>：组内 Σw=1、w∈[0.1,0.6]；eligible&lt;2 或敏感度缺失退回等权；竞赛不改 d。</li>
+      <li><b>A5 V/A</b>：|c|≤1、α=0.05、1+αc∈(0,2)；d=0 时 force=0。</li>
+      <li><b>A6 缺口</b>：样本不足/缺口 → null，不补 0；stale 因子可见并带徽标。</li>
+      <li><b>A7 零重算</b>：主图/卡片/表格所有数字都能在 payload 找到同名字段。</li>
+      <li><b>A8 单位安全</b>：多因子只叠加无量纲 force；raw 仅在单因子卡内展示。</li>
+      <li><b>A9 价格上下文 PIT</b>：决策视图不含未来收益；未来 7/30d 只在研究复盘模式出现，且 live 上下文固定为 null。</li>
+      <li><b>A10 领先/共振/滞后</b>：标签必须带峰值滞后、|corr| 与 3 折稳定性；不达标显示“无稳定关系”，不得强行贴标签。</li>
+      <li><b>A11 代币池复用</b>：资产类别/成员来自 40 域，不新建清单；相关性、beta、K-Means、ARI/NMI 复用 10 域纯函数。</li>
+      <li><b>A12 代币池只读</b>：只输出研究角色（趋势跟随/对冲/观察），不产生交易指令；角色可追溯到 corr / beta / cluster。</li>
+      <li><b>A13 联动</b>：价格主图、因子从图、力量从图共享 x 轴、十字光标与缩放；一个光标同时读出三图同一时点值。</li>
+      <li><b>A14 蜡烛</b>：只有真实 open/high/low/close 才画蜡烛；缺 OHLC 的标的降级为收盘线 + 均线，禁止伪造蜡烛。</li>
+      <li><b>A15 研究叠加</b>：按领先阶数平移仅限研究模式、单因子、次轴分位；live 视图不显示；事件锚点可追溯到因子极值/轨迹确认。</li>
+      <li><b>A16 主图唯一性</b>：页面不再存在“独立于价格的力量主图”；力量必须以条带/叠加线进入价格坐标，或作为紧贴价格、共享 x 轴的从图。</li>
+      <li><b>A17 编码克制</b>：同一量最多两个视觉通道（颜色=方向、透明度=强度）；不做红绿+高低+面积三重编码；提供色盲友好的线型/形状备选。</li>
+      <li><b>A18 可降级</b>：关闭力量叠加后，价格主图与均线仍可独立阅读；力量条带/线不遮挡 K 线实体。</li>
+    </ul>
+  </div>
+
+  <h2>5. 典型案例与分阶段落地</h2>
+  <div class="card">
+    <table>
+      <thead><tr><th style="width:18%">阶段</th><th style="width:26%">范围</th><th>验收门</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><b>G0 设计验收</b></td>
+          <td>本稿</td>
+          <td>确认图元、字段、读法与验收标准；确认典型案例。</td>
+        </tr>
+        <tr>
+          <td><b>G1 典型案例</b></td>
+          <td><b>C3 链上/矿工</b>（推荐）<br/><span class="muted">active_addresses / tx_count_24h / hashrate / profit_supply_pct / sth_supply_pct</span></td>
+          <td>
+            方向、轨迹、竞赛、缺口四类状态 + 价格锚定主从联动 + 领先/滞后证据抽屉；前端仅 C3 走新视图，
+            其他维度保持现状；对照后端单元测试与页面截图验收。
+          </td>
+        </tr>
+        <tr>
+          <td><b>G2 代币池 Tab</b></td>
+          <td>crypto 类 + BTC 龙头；复用 10 域相关性/聚类/稳定性</td>
+          <td>候选池表、聚类视图、趋势跟随/对冲/观察角色正确；只读、无下单；非 crypto 类先灰显。</td>
+        </tr>
+        <tr>
+          <td><b>G3 全量</b></td>
+          <td>全部维度 + 价格上下文 + 矩阵/表格 + 其他资产类别</td>
+          <td>G1/G2 通过后切换；跑完整 pytest / tsc / build；保留一键回滚（前端维度/类别白名单）。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="note" style="margin-top:10px">
+      案例选择理由：C3 同时包含方向因子、位置因子、同源竞赛（onchain_activity / miner_economics /
+      holder_profit）以及短历史不足态，能用最小范围验证四层链路的全部读法。
+      若更希望先看“纯方向 + 三成员竞赛”，可换成 C8（us10y / dxy_broad / vix）。
+    </p>
+  </div>
+
+  <h2>6. 明确不做</h2>
+  <div class="card">
+    <p>
+      不改生产评分 / <code>decide()</code> / 训练 / promote；不引入跨维度加权代表值（仍归 WP-W1）；
+      不伪造状态带（Phase 1e 继续关闭）；不用 IC 结果反推方向或调窗口；
+      不做自动下单，不把未来收益喂给 live AI 上下文；不新建资产清单，不跨类代填非 crypto 数据。
+    </p>
+  </div>
+
+  <p class="footer">
+    设计稿 v0.6 · 2026-12-09 · 关联：CONTRACT-20261209-八维因子金融语义 v0.7、PREREG-20261209-四层力量基线阶梯 v0.1、SPEC-20261209-八维数据图表修复设计 v0.5、10 域 C1 Universe、40 域 asset_classes.py。
+  </p>
+</div>
+</body>
+</html>

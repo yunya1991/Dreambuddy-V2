@@ -78,6 +78,7 @@ def _get_pg_conn():
 
 def _pg_emit_event(record: Dict[str, Any]) -> None:
     """将事件写入 PostgreSQL（失败兜底 logging.warning）"""
+    global _pg_conn
     conn = _get_pg_conn()
     if conn is None:
         return

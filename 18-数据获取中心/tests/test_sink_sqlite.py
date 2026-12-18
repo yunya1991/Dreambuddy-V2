@@ -6,7 +6,9 @@
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from data_center.core.contract import DataRecord
+from data_center.core.errors import ContractError
 from data_center.monitoring.alerting import Alert, AlertLevel
 from data_center.monitoring.metrics import InvocationMetric
 from data_center.monitoring.quality import QualityChecker, QualityIssue, QualityIssueCode
@@ -45,6 +47,26 @@ def test_dedupe_at_sink(tmp_path):
     assert sink.write([rec]) == 1
     assert sink.write([rec]) == 0  # 同 dedupe_key，INSERT OR IGNORE 跳过
     assert len(sink.read_all()) == 1
+
+
+def test_semantic_violation_blocks_whole_batch_before_write(tmp_path):
+    sink = SqliteSink(str(tmp_path / "t.db"))
+    valid = _rec("FEDFUNDS", "2026-08-01", 5.25)
+    invalid = _rec("CPI", "2026-08-01", 3.0)
+    invalid.raw = {
+        "semantics": {
+            "event_time": "2026-08-24T08:00:00+00:00",
+            "available_at": "2026-08-24T07:00:00+00:00",
+            "adjustment": "backward",
+            "unit": "USD",
+            "universe_policy": "not_applicable",
+        }
+    }
+
+    with pytest.raises(ContractError, match="PIT"):
+        sink.write([valid, invalid])
+
+    assert sink.read_all() == []
 
 
 # ── 扩展：metrics / quality / alerts 三表 ─────────────────────────────────────

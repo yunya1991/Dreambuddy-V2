@@ -65,7 +65,7 @@ class MultiIntentDetector:
     def __init__(self) -> None:
         # late import 规避循环依赖（classifier.py 反向引用本模块）
         # 在 __init__ 中一次性加载，避免每次 detect 都触发 import
-        from .slots import STOCK_ALIASES  # type: ignore
+        from .slots import STOCK_ALIASES
 
         global _STOCK_ALIASES
         _STOCK_ALIASES = STOCK_ALIASES
@@ -198,6 +198,6 @@ class MultiIntentDetector:
     @staticmethod
     def _rule_classify(text: str) -> Optional[str]:
         """复用 classifier._rule_classify（late import 规避循环依赖）"""
-        from .classifier import _rule_classify  # type: ignore
+        from .classifier import _rule_classify
 
         return _rule_classify(text)

@@ -13,6 +13,7 @@ Bug 重现（v15_20260901.log）:
 """
 
 import importlib
+import importlib.util
 import sys
 import typing
 from pathlib import Path
@@ -28,6 +29,21 @@ TRADING_CORE_FILES = [
     "core/ai_boundary_scaler.py",
     "lib/phase_d_gateway.py",
 ]
+
+
+def _load_v15_core_module(name: str):
+    """按文件路径加载 14 域 core 子模块，避免同目录其他用例注册的顶层 `core` 包遮蔽。
+
+    test_v15_exit_shadow 会把 13 域根塞到 sys.path[0] 并 import core.context，
+    导致 sys.modules['core'] 指向 13 域；此处显式按文件加载，隔离测试顺序。
+    """
+    path = V15_ROOT / "core" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"_v15_core_{name}", path)
+    assert spec is not None and spec.loader is not None, f"无法加载 {path}"
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[f"_v15_core_{name}"] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def _count_kwarg_in_file(rel: str, kw: str) -> int:
@@ -80,8 +96,7 @@ def test_trading_core_has_no_zip_strict_kwarg():
 # ── RED 3 ─────────────────────────────────────────────
 def test_ai_boundary_scaler_init_type_hints_ok():
     """core/ai_boundary_scaler BoundaryStateStore.__init__ 的注解在 3.9 安全解析。"""
-    mod = importlib.import_module("core.ai_boundary_scaler")
-    importlib.reload(mod)
+    mod = _load_v15_core_module("ai_boundary_scaler")
     hints = typing.get_type_hints(mod.BoundaryStateStore.__init__)
     assert "state_file" in hints
     sf = hints["state_file"]

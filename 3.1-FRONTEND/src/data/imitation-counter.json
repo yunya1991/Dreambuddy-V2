@@ -1,0 +1,19 @@
+[
+  {
+    "query_pattern": "pattern one",
+    "count": 3,
+    "first_seen": 1797252135899,
+    "last_seen": 1797252135903,
+    "document_sources": [
+      "/a.md",
+      "/b.md",
+      "/c.md"
+    ],
+    "execution_plan_examples": [
+      "plan1",
+      "plan2",
+      "plan3"
+    ],
+    "sedimentation_triggered": true
+  }
+]

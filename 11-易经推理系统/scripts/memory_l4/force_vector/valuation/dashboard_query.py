@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """资产估值 dashboard 只读查询层。
 
-组装注册表、已有 BDSM 快照、coverage matrix 与离线审计报告。详情查询
-可对快照未发射的已接入传统资产做只读按需试算；不运行回测、不访问网络、
-不写任何文件。旧 ``valuation_percentile`` 不进入正式合成。
+只组装注册表、已有 BDSM 快照、coverage matrix 与离线审计报告；不计算
+新估值、不运行回测、不访问网络、不写任何文件。旧 ``valuation_percentile``
+不进入本模块的正式结果。
 """
 
 from __future__ import annotations
@@ -36,17 +36,8 @@ SNAPSHOT_SCHEMA = "valuation_v2.snapshot.v1"
 BACKTEST_SCHEMA = "valuation_v2.p1_backtest_report.v1"
 INTERVAL_SCHEMA = "valuation_v2.interval_coverage.v1"
 VERTICAL_REQUIRED_ASSET_CLASSES = frozenset({"crypto", "us_stock", "rates_credit"})
-ADAPTER_AVAILABLE_ASSET_CLASSES = frozenset({"crypto", "precious_metal", "rates_credit"})
-STATUSES = frozenset(
-    {
-        "all",
-        "allowed",
-        "not_allowed",
-        "not_emitted",
-        "method_not_configured",
-        "computed_on_demand",
-    }
-)
+ADAPTER_AVAILABLE_ASSET_CLASSES = frozenset({"crypto"})
+STATUSES = frozenset({"all", "allowed", "not_allowed", "not_emitted", "method_not_configured"})
 _SYMBOL_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _SNAPSHOT_RE = re.compile(r"^bdsm_snapshot_(\d{8})\.json$")
 
@@ -519,70 +510,6 @@ def build_overview(
     }
 
 
-def compute_on_demand_detail(
-    symbol: str,
-    *,
-    asset_class: str,
-    dal_path: str = DEFAULT_DAL,
-    peer_group: Optional[str] = None,
-    leader: Optional[str] = None,
-) -> Optional[Dict[str, Any]]:
-    """为未进入周期快照的传统资产做一次只读 shadow 合成。"""
-    from .shadow_adapter import build_shadow_methods
-
-    try:
-        from .orchestrator import build_macro_state, build_valuation_snapshot, compose_composite
-    except ImportError:  # 轻量脚本直接执行
-        from valuation.orchestrator import (  # type: ignore[no-redef]
-            build_macro_state,
-            build_valuation_snapshot,
-            compose_composite,
-        )
-
-    methods, extras = build_shadow_methods(
-        symbol, asset_class=asset_class, dal_path=dal_path, as_of=None
-    )
-    if not methods or not any(int(item.sample_size or 0) > 0 for item in methods):
-        return None
-    quality = extras.get("quality") if isinstance(extras, Mapping) else None
-    if isinstance(quality, Mapping) and quality.get("score") is None:
-        quality = None
-    composite = compose_composite(
-        peer_group or "",
-        methods,
-        quality=quality,
-        evidence={},
-        implied_growth=(
-            (extras or {}).get("implied_growth") if isinstance(extras, Mapping) else None
-        ),
-        # 详情请求不跑 1000 次重采样；无区间是真实状态，不伪造固定区间。
-        bootstrap_histories=None,
-    )
-    as_of = max((str(item.data_at) for item in methods if item.data_at), default=None)
-    payload = build_valuation_snapshot(
-        symbol=symbol,
-        asset_class=asset_class,
-        peer_group=peer_group,
-        leader=leader,
-        as_of=as_of,
-        methods=methods,
-        composite=composite,
-        peer_center={
-            "available": False,
-            "degraded": ["on_demand_peer_center_not_computed"],
-        },
-        macro=build_macro_state(),
-        enabled=True,
-        registered_method_count=len(methods),
-        extra_degraded=("computed_on_demand", "not_in_bdsm_snapshot"),
-    )
-    payload["computed_on_demand"] = True
-    if composite.get("quality_score") is None and payload.get("data_quality") == "sufficient":
-        # 方法覆盖高不等于输入质量已验证；缺少 quality evidence 时不得显示充分。
-        payload["data_quality"] = "partial"
-    return payload
-
-
 def build_detail(
     symbol: str,
     *,
@@ -590,9 +517,6 @@ def build_detail(
     registry_path: Optional[str] = None,
     dal_path: str = DEFAULT_DAL,
     coverage_loader: Optional[Callable[[str], Mapping[str, Any]]] = None,
-    on_demand_computer: Optional[
-        Callable[..., Optional[Mapping[str, Any]]]
-    ] = compute_on_demand_detail,
 ) -> Dict[str, Any]:
     normalized = validate_symbol(symbol)
     registry = _load_registry(registry_path)
@@ -602,34 +526,6 @@ def build_detail(
     snapshot, snapshot_file = _load_latest_snapshot(snapshot_dir or _default_snapshot_dir())
     raw_coin = (snapshot or {}).get("coins", {}).get(normalized) if snapshot else None
     status, blockers, payload, primary = _classify_asset(normalized, group.asset_class, raw_coin)
-    source_mode = "snapshot"
-    on_demand_degraded: List[str] = []
-    if (
-        status == "not_emitted"
-        and group.asset_class in {"precious_metal", "rates_credit"}
-        and on_demand_computer is not None
-    ):
-        try:
-            computed = on_demand_computer(
-                normalized,
-                asset_class=group.asset_class,
-                dal_path=dal_path,
-                peer_group=group.name,
-                leader=group.leader,
-            )
-        except Exception:
-            computed = None
-            on_demand_degraded.append("on_demand_unavailable")
-        if isinstance(computed, Mapping):
-            payload = {**dict(computed), "computed_on_demand": True}
-            source_mode = "on_demand"
-            status = "computed_on_demand"
-            blockers = [
-                str(item) for item in (payload.get("composite") or {}).get("blockers") or []
-            ]
-            primary = blockers[0] if blockers else None
-        elif not on_demand_degraded:
-            on_demand_degraded.append("on_demand_unavailable")
     try:
         coverage = (coverage_loader or build_coverage_matrix)(dal_path)
     except Exception as exc:
@@ -644,11 +540,7 @@ def build_detail(
         composite = _empty_composite()
     else:
         composite = dict(payload.get("composite") or {})
-    show_values = status == "allowed" or (
-        status == "computed_on_demand" and composite.get("composite_allowed") is True
-    )
-    degraded = list((payload or {}).get("degraded") or [])
-    degraded.extend(on_demand_degraded)
+    allowed = status == "allowed"
     return {
         "schema": "valuation_v2.dashboard_detail.v1",
         "symbol": normalized,
@@ -660,30 +552,23 @@ def build_detail(
         "blockers": blockers,
         "data_quality": (payload or {}).get("data_quality"),
         "as_of": (payload or {}).get("as_of") or (snapshot or {}).get("snapshot_date"),
-        "weighted_percentile": composite.get("weighted_percentile") if show_values else None,
-        "undervalued_score": composite.get("undervalued_score") if show_values else None,
-        "interval": composite.get("interval") if show_values else None,
-        "interval_basis": composite.get("interval_basis") if show_values else None,
+        "weighted_percentile": composite.get("weighted_percentile") if allowed else None,
+        "undervalued_score": composite.get("undervalued_score") if allowed else None,
+        "interval": composite.get("interval") if allowed else None,
+        "interval_basis": composite.get("interval_basis") if allowed else None,
         "snapshot": payload,
         "composite": composite,
         "methods": (payload or {}).get("methods") or [],
         "macro": (payload or {}).get("macro") or {},
         "peer_center": (payload or {}).get("peer_center") or {},
-        "degraded": list(dict.fromkeys(degraded)),
+        "degraded": (payload or {}).get("degraded") or [],
         "health": (payload or {}).get("health") or {},
         "coverage": member_coverage,
         "coverage_error": coverage_error,
         "source": {
-            "mode": source_mode,
-            "snapshot_date": (
-                (snapshot or {}).get("snapshot_date") if source_mode == "snapshot" else None
-            ),
-            "generated_at": (
-                (snapshot or {}).get("generated_at") if source_mode == "snapshot" else None
-            ),
-            "snapshot_file": (
-                snapshot_file.name if snapshot_file and source_mode == "snapshot" else None
-            ),
+            "snapshot_date": (snapshot or {}).get("snapshot_date"),
+            "generated_at": (snapshot or {}).get("generated_at"),
+            "snapshot_file": snapshot_file.name if snapshot_file else None,
             "coverage_generated_at": (coverage or {}).get("generated_at"),
         },
     }
@@ -713,7 +598,7 @@ def build_coverage(
     ]
     for group in output.get("groups") or []:
         asset_class = str(group.get("asset_class") or "")
-        for member in (group.get("members") or {}).values():
+        for _symbol, member in (group.get("members") or {}).items():
             enriched = _member_coverage(member, asset_class)
             member.update(
                 {
@@ -736,7 +621,6 @@ def _default_snapshot_dir() -> str:
 __all__ = [
     "DashboardQueryError",
     "ADAPTER_AVAILABLE_ASSET_CLASSES",
-    "compute_on_demand_detail",
     "STATUSES",
     "VERTICAL_REQUIRED_ASSET_CLASSES",
     "build_coverage",

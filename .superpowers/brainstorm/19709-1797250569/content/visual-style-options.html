@@ -1,0 +1,113 @@
+<style>
+  .vs-head { margin-bottom: 18px; }
+  .vs-head h2 { margin: 0 0 6px; }
+  .vs-head p { margin: 0; color: #8290a3; font-size: 13px; line-height: 1.7; }
+  .vs-grid { display: grid; grid-template-columns: repeat(3, minmax(280px,1fr)); gap: 16px; }
+  .vs-option { border: 1px solid #273348; border-radius: 14px; padding: 10px; background: #0d1420; cursor: pointer; transition: .18s ease; }
+  .vs-option:hover { transform: translateY(-2px); border-color: #5268c8; }
+  .vs-option.selected { border-color: #8da2ff; box-shadow: 0 0 0 2px rgba(99,102,241,.25); }
+  .vs-label { display: flex; justify-content: space-between; align-items: center; margin: 2px 3px 9px; color: #dbe4f0; font-size: 13px; font-weight: 700; }
+  .vs-label span { font-size: 10px; font-weight: 500; color: #a5b4fc; border: 1px solid #354273; background: #1b2342; border-radius: 99px; padding: 3px 8px; }
+  .mock { border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: var(--bg); color: var(--text); min-height: 340px; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
+  .mock .nav { padding: 9px 11px; background: var(--nav); border-bottom: 1px solid var(--line); font-size: 7px; color: var(--muted); white-space: nowrap; }
+  .mock .nav b { color: var(--accent); margin-left: 12px; }
+  .mock .body { padding: 11px; }
+  .mock h4 { margin: 0; color: var(--text); font-size: 12px; }
+  .mock .sub { margin-top: 3px; color: var(--muted); font-size: 6px; }
+  .mock .tabs { display: flex; gap: 5px; margin: 10px 0; }
+  .mock .tabs i { font-style: normal; font-size: 6px; color: var(--muted); padding: 3px 6px; border-radius: 4px; background: var(--chip); }
+  .mock .tabs i.on { color: var(--accent); background: var(--accent-soft); }
+  .mock .kpis { display: grid; grid-template-columns: repeat(4,1fr); gap: 5px; margin-bottom: 8px; }
+  .mock .kpi { border: 1px solid var(--line); background: var(--panel); border-radius: 5px; padding: 6px; }
+  .mock .kpi small { display: block; color: var(--muted); font-size: 5px; margin-bottom: 3px; }
+  .mock .kpi strong { font-size: 10px; color: var(--text); }
+  .mock .kpi em { display: block; font-style: normal; color: var(--muted); font-size: 4.5px; margin-top: 2px; }
+  .mock .split { display: grid; grid-template-columns: 1.35fr .85fr; gap: 7px; }
+  .mock .panel { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 7px; }
+  .mock .panel-title { display: flex; justify-content: space-between; color: var(--text); font-size: 7px; font-weight: 650; margin-bottom: 6px; }
+  .mock .panel-title span { color: var(--warn); font-size: 5px; font-weight: 400; }
+  .mock table { width: 100%; border-collapse: collapse; }
+  .mock th { text-align: left; color: var(--muted); font-size: 5px; font-weight: 500; padding: 3px; border-bottom: 1px solid var(--line); }
+  .mock td { color: var(--muted); font-size: 6px; padding: 5px 3px; border-bottom: 1px solid var(--line-soft); }
+  .mock tr.on td { color: var(--text); background: var(--accent-soft); }
+  .mock td.good { color: var(--good); }
+  .mock .score { color: var(--accent); font-size: 22px; font-weight: 750; line-height: 1; margin-top: 9px; }
+  .mock .score-label { color: var(--muted); font-size: 5px; margin-top: 4px; }
+  .mock .gauge { height: 6px; border-radius: 99px; margin: 13px 0 9px; background: linear-gradient(90deg,var(--good),var(--neutral),var(--bad)); position: relative; }
+  .mock .gauge:after { content: ''; position: absolute; width: 2px; height: 10px; top: -2px; left: 20%; background: var(--text); }
+  .mock .row { display: flex; justify-content: space-between; color: var(--muted); font-size: 5.5px; margin: 7px 0; }
+  .mock .track { height: 3px; background: var(--chip); border-radius: 3px; margin-top: 3px; overflow: hidden; }
+  .mock .track i { display: block; width: 35%; height: 100%; background: var(--accent); }
+  .mock .badge { color: var(--warn); background: var(--warn-soft); border-radius: 3px; padding: 2px 4px; font-size: 5px; }
+  .mock .foot { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line-soft); color: var(--muted); font-size: 5px; line-height: 1.7; }
+  .caption { padding: 12px 4px 3px; }
+  .caption h3 { margin: 0 0 5px; color: #e2e8f0; font-size: 14px; }
+  .caption p { margin: 0; color: #8997aa; font-size: 12px; line-height: 1.65; }
+  .caption .fit { color: #a5b4fc; font-size: 11px; margin-top: 8px; }
+  .slate { --bg:#0b1220; --nav:#0f172a; --panel:#151f2e; --chip:#1d293b; --line:#26334a; --line-soft:#1d293b; --text:#dbe4f0; --muted:#7c8ba1; --accent:#818cf8; --accent-soft:#202a4d; --good:#34d399; --warn:#fbbf24; --warn-soft:#332813; --bad:#f87171; --neutral:#64748b; }
+  .midnight { --bg:#080b18; --nav:#0c1022; --panel:#11162b; --chip:#1a2040; --line:#293056; --line-soft:#1b2140; --text:#e7e9ff; --muted:#858dbb; --accent:#22d3ee; --accent-soft:#103148; --good:#2dd4bf; --warn:#fbbf24; --warn-soft:#352713; --bad:#fb7185; --neutral:#56608c; }
+  .paper { --bg:#f4f6f9; --nav:#e9edf3; --panel:#ffffff; --chip:#eef1f5; --line:#d8dee8; --line-soft:#edf0f4; --text:#182230; --muted:#667085; --accent:#4f46e5; --accent-soft:#e9eaff; --good:#047857; --warn:#b45309; --warn-soft:#fff4d6; --bad:#b91c1c; --neutral:#98a2b3; }
+  .note { margin-top: 18px; padding: 11px 13px; border: 1px solid #2a3548; border-radius: 9px; color: #7f8da1; font-size: 12px; line-height: 1.65; background: #101826; }
+  @media(max-width:1050px){ .vs-grid{grid-template-columns:1fr;} .mock{min-height:0;} }
+</style>
+
+<div class="vs-head">
+  <div class="label">ASSET VALUATION · VISUAL DIRECTION</div>
+  <h2>布局 A 已确认：选择哪种视觉语言？</h2>
+  <p>信息结构保持一致：顶部 KPI → 左侧榜单 → 右侧估值详情与方法证据。以下为静态设计示意，数字不代表真实资产估值。</p>
+</div>
+
+<div class="vs-grid">
+  <div class="vs-option" data-choice="slate-pro" onclick="toggleSelect(this)">
+    <div class="vs-label"><span>推荐</span>A1 · Slate Professional</div>
+    <div class="mock slate">
+      <div class="nav">基本面 <b>资产估值</b> &nbsp; 经济日历与预测市场</div>
+      <div class="body">
+        <h4>资产估值</h4><div class="sub">贵便宜、证据质量与区间 · 不直接输出买卖点</div>
+        <div class="tabs"><i class="on">估值总览</i><i>覆盖与质量</i><i>假设检验</i><i>方法口径</i></div>
+        <div class="kpis"><div class="kpi"><small>已准入资产</small><strong>--</strong><em>真实权重≥50%</em></div><div class="kpi"><small>数据覆盖率</small><strong>--</strong><em>按注册方法</em></div><div class="kpi"><small>待补历史</small><strong>--</strong><em>180 周 / 5 peer</em></div><div class="kpi"><small>假设状态</small><strong>未检验</strong><em>P1-06 blocked</em></div></div>
+        <div class="split">
+          <div class="panel"><div class="panel-title">资产估值榜 <span>仅看可合成</span></div><table><thead><tr><th>资产 / 组</th><th>低估分</th><th>分位</th><th>质量</th></tr></thead><tbody><tr class="on"><td>UNI · DeFi</td><td class="good">+0.60</td><td>20.0</td><td>partial</td></tr><tr><td>BTC · L1</td><td>--</td><td>--</td><td>待数据</td></tr><tr><td>ETH · L1</td><td>--</td><td>--</td><td>待数据</td></tr><tr><td>XAU · 贵金属</td><td>--</td><td>--</td><td>未接入</td></tr></tbody></table></div>
+          <div class="panel"><div class="panel-title">UNI · 详情 <span>shadow</span></div><div class="score">20.0</div><div class="score-label">加权估值分位 · 越低越便宜</div><div class="gauge"></div><div class="row"><span>真实权重</span><b>--</b></div><div class="track"><i></i></div><div class="row"><span>P/F 原值</span><b>--</b></div><div class="row"><span>区间</span><b>--</b></div><div class="foot">quality 0.7 · macro 0<br>insufficient_history</div></div>
+        </div>
+      </div>
+    </div>
+    <div class="caption"><h3>深色石板 · 专业研究台</h3><p>沿用现有页面的 slate/indigo 体系，低装饰、高密度，状态色只用于低估/高估和警告。</p><div class="fit">推荐：与现有系统最一致，开发组件可复用，长期看不疲劳。</div></div>
+  </div>
+
+  <div class="vs-option" data-choice="midnight-glow" onclick="toggleSelect(this)">
+    <div class="vs-label">A2 · Midnight Signal</div>
+    <div class="mock midnight">
+      <div class="nav">基本面 <b>资产估值</b> &nbsp; 经济日历与预测市场</div>
+      <div class="body">
+        <h4>资产估值</h4><div class="sub">VALUATION INTELLIGENCE · SHADOW</div>
+        <div class="tabs"><i class="on">总览</i><i>覆盖</i><i>实验室</i><i>口径</i></div>
+        <div class="kpis"><div class="kpi"><small>ELIGIBLE</small><strong>--</strong><em>证据准入门</em></div><div class="kpi"><small>COVERAGE</small><strong>--</strong><em>方法覆盖率</em></div><div class="kpi"><small>CONFLICTS</small><strong>--</strong><em>跨方法分歧</em></div><div class="kpi"><small>REGIME</small><strong>UNKNOWN</strong><em>support 0</em></div></div>
+        <div class="split">
+          <div class="panel"><div class="panel-title">ASSET MATRIX <span>LIVE SHADOW</span></div><table><thead><tr><th>ASSET</th><th>SCORE</th><th>PCT</th><th>STATUS</th></tr></thead><tbody><tr class="on"><td>UNI / DEF I</td><td class="good">+0.60</td><td>20.0</td><td>PARTIAL</td></tr><tr><td>BTC / L1</td><td>--</td><td>--</td><td>NO DATA</td></tr><tr><td>ETH / L1</td><td>--</td><td>--</td><td>NO DATA</td></tr><tr><td>XAU / METAL</td><td>--</td><td>--</td><td>P3</td></tr></tbody></table></div>
+          <div class="panel"><div class="panel-title">UNI / SIGNAL <span class="badge">OBSERVE</span></div><div class="score">20.0</div><div class="score-label">UNDERVALUED PERCENTILE</div><div class="gauge"></div><div class="row"><span>EVIDENCE</span><b>--</b></div><div class="track"><i></i></div><div class="row"><span>PF / TVL / NVT</span><b>--</b></div><div class="row"><span>INTERVAL</span><b>NULL</b></div><div class="foot">NEON CYAN FOR DATA FRESHNESS<br>NO GLOW FOR MISSING VALUES</div></div>
+        </div>
+      </div>
+    </div>
+    <div class="caption"><h3>午夜霓虹 · 信号终端</h3><p>更强的 cyan 强调、卡片边界和交易终端氛围，适合大屏与演示；但长文本和降级原因较多时视觉噪声更高。</p><div class="fit">适合：希望“AI 交易终端”感更强，接受少量定制视觉。</div></div>
+  </div>
+
+  <div class="vs-option" data-choice="paper-research" onclick="toggleSelect(this)">
+    <div class="vs-label">A3 · Paper Research</div>
+    <div class="mock paper">
+      <div class="nav">基本面 <b>资产估值</b> &nbsp; 经济日历与预测市场</div>
+      <div class="body">
+        <h4>资产估值</h4><div class="sub">研究报告式表格 · 打印友好 · 证据优先</div>
+        <div class="tabs"><i class="on">估值总览</i><i>数据覆盖</i><i>假设检验</i><i>方法说明</i></div>
+        <div class="kpis"><div class="kpi"><small>已准入资产</small><strong>--</strong><em>真实权重门槛</em></div><div class="kpi"><small>覆盖</small><strong>--</strong><em>方法注册数</em></div><div class="kpi"><small>待补数据</small><strong>--</strong><em>历史与 peer</em></div><div class="kpi"><small>研究结论</small><strong>未检验</strong><em>不作投资建议</em></div></div>
+        <div class="split">
+          <div class="panel"><div class="panel-title">资产比较 <span>按低估分排序</span></div><table><thead><tr><th>资产</th><th>低估分</th><th>分位</th><th>证据</th></tr></thead><tbody><tr class="on"><td>UNI · DeFi</td><td class="good">+0.60</td><td>20.0</td><td>partial</td></tr><tr><td>BTC · L1</td><td>--</td><td>--</td><td>缺历史</td></tr><tr><td>ETH · L1</td><td>--</td><td>--</td><td>缺历史</td></tr><tr><td>XAU · 贵金属</td><td>--</td><td>--</td><td>未接入</td></tr></tbody></table></div>
+          <div class="panel"><div class="panel-title">估值结论 / UNI <span>仅研究</span></div><div class="score">20.0</div><div class="score-label">加权估值分位（0=低，100=高）</div><div class="gauge"></div><div class="row"><span>真实方法权重</span><b>--</b></div><div class="track"><i></i></div><div class="row"><span>质量门控</span><b>0.7</b></div><div class="row"><span>置信区间</span><b>未生成</b></div><div class="foot">缺历史或样本时显示“不可估”，不以 50 中性替代。</div></div>
+        </div>
+      </div>
+    </div>
+    <div class="caption"><h3>浅色纸面 · 研究报告</h3><p>减少色块与发光，强化表格、数字和注释，适合阅读长报告与截图分享；与现有深色工作台切换会有明显割裂。</p><div class="fit">适合：独立研究报告页，而不是当前 Dashboard 的嵌入式模块。</div></div>
+  </div>
+</div>
+
+<div class="note"><b>我的建议：A1。</b> 不引入新的视觉体系，把开发量集中在真实数据状态、方法下钻和可访问性。选定后我会继续给出页面字段与首期数据范围，不会直接开始改代码。</div>

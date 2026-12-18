@@ -4,8 +4,7 @@
 // 硬约束：前端零统计重算——raw / anchor / dev / pct 全部来自后端因果物化；
 // 缺失/不可用维度灰显，不补 0、不插值、不跨类代填；
 // 状态切换层（HMM/CUSUM）首期占位，不伪造状态带。
-// 数据按「资产类别 → 类内标的」分键（asset_scope=类别:标的）；crypto 为市场级代理，
-// 其他类别是本类龙头 own 序列，缺源维度显式 unavailable_reason，不跨类代填。
+// 数据为 crypto 市场级代理（asset_scope=crypto_market_level），不假装 per-symbol 差异。
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
@@ -31,7 +30,6 @@ import {
 } from './ForceCharts';
 import { EightDimHealthPanel } from './EightDimHealthPanel';
 import type {
-  EightDimAssetClassSpec,
   EightDimDimension,
   EightDimFactor,
   EightDimMatrix,
@@ -45,33 +43,6 @@ import type {
 // 力量视图门控：前端白名单（回滚清空即恢复旧视图），并与后端 force_scope 取交集，
 // 保证“后端没算的维度绝不渲染”。
 const FORCE_DIMENSIONS = new Set(['C3', 'C1', 'C2', 'C4', 'C6', 'C7', 'C8', 'news']);
-
-// 取数来源等级（SPEC-20261216 P0-C）：own → proxy → public，缺源才 unavailable。
-// 前端只翻译后端下发的 source_kind，不改写、不推断。
-const SOURCE_LABEL: Record<string, string> = {
-  own: '本类 own',
-  proxy: '同类 proxy',
-  public: '公共分量',
-};
-
-function sourceChipClass(source?: string | null): string {
-  if (source === 'own') return 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300';
-  if (source === 'proxy') return 'border-amber-500/40 bg-amber-500/10 text-amber-300';
-  if (source === 'public') return 'border-sky-500/40 bg-sky-500/10 text-sky-300';
-  return 'border-slate-700 bg-slate-800/40 text-slate-400';
-}
-
-function SourceChip({ source }: { source?: string | null }) {
-  if (!source) return null;
-  return (
-    <span
-      className={`rounded border px-1 py-[1px] text-[9px] ${sourceChipClass(source)}`}
-      title="取数优先级：own（本类真实数据）→ proxy（同类替代）→ public（公共分量）"
-    >
-      {SOURCE_LABEL[source] ?? source}
-    </span>
-  );
-}
 
 function fmtTs(t: number): string {
   if (!Number.isFinite(t)) return '';
@@ -627,9 +598,6 @@ export function DimensionChart({
           <h3 className="truncate text-[12px] font-medium text-slate-200">
             <span className="mr-1.5 font-mono text-indigo-300">{dimension.dimension}</span>
             {dimension.label}
-            <span className="ml-1.5 align-middle">
-              <SourceChip source={dimension.source} />
-            </span>
           </h3>
           <p className="text-[9.5px] text-slate-500">
             {available.length}/{dimension.factors.length} 因子可用 · 主图：已验证用技术化曲线，否则 raw
@@ -1021,11 +989,6 @@ function MatrixHeatmap({ matrix }: { matrix: EightDimMatrix }) {
                 <td className="px-2 py-1 text-[10.5px] text-slate-300">
                   <span className="font-mono">{row}</span>
                   <span className="ml-1.5 text-slate-500">{matrix.row_labels[ri]}</span>
-                  {matrix.row_sources?.[ri] ? (
-                    <span className="ml-1.5 align-middle">
-                      <SourceChip source={matrix.row_sources[ri]} />
-                    </span>
-                  ) : null}
                   {(() => {
                     const dir = matrix.row_directions?.[ri];
                     if (dir == null) return null;
@@ -1108,10 +1071,6 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
   const [loadingOlder, setLoadingOlder] = useState(false);
   // 视图切换（Task 7）：图表视图 / 健康矩阵；健康面板独立消费元数据-only 端点
   const [panel, setPanel] = useState<'charts' | 'health'>('charts');
-  // 资产类别两级选择器（SPEC-20261216 P0-C）：类别 → 类内标的；缺省 crypto/BTC。
-  // 类别清单由后端 asset_classes 下发，前端不硬编码、不推断可用性。
-  const [category, setCategory] = useState('crypto');
-  const [asset, setAsset] = useState('BTC');
 
   // WP-R4 分页：固定首次 as_of/snapshot_id 向前翻页，按 t 去重合并；失败不清空现有序列。
   const loadOlder = useCallback(
@@ -1127,8 +1086,6 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
       setLoadingOlder(true);
       try {
         const qs = new URLSearchParams({
-          category,
-          asset,
           limit: '730',
           before: String(cursor),
           as_of: String(eight.as_of),
@@ -1144,24 +1101,19 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
         setLoadingOlder(false);
       }
     },
-    [eight, research, loadingOlder, category, asset],
+    [eight, research, loadingOlder],
   );
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
-    const qs = new URLSearchParams({ category, asset });
-    if (research) qs.set('research', '1');
-    fetch(`/api/visual/overview?${qs.toString()}`, { cache: 'no-store' })
+    const qs = research ? '?research=1' : '';
+    fetch(`/api/visual/overview${qs}`, { cache: 'no-store' })
       .then(parseOverview)
       .then((payload) => {
         if (!alive) return;
         const ed = payload.eight_dim ?? null;
         setEight(ed);
-        // 后端解析后的实际标的：非龙头无 own 序列时回退龙头（带 fallback 原因），
-        // 此时保留用户请求的标的，避免提示一闪而过；否则同步为后端标的。
-        if (ed?.asset_class) setCategory(ed.asset_class);
-        if (ed?.asset && !ed.asset_fallback_reason) setAsset(ed.asset);
         setActive((cur) => {
           if (cur) return cur;
           const firstAvail = ed?.dimensions.find((d) => d.status === 'available')?.dimension;
@@ -1177,7 +1129,7 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
     return () => {
       alive = false;
     };
-  }, [research, category, asset]);
+  }, [research]);
 
   const activeDim = useMemo<EightDimDimension | undefined>(
     () => eight?.dimensions.find((d) => d.dimension === active),
@@ -1193,14 +1145,6 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
   }, [eight, activeDim]);
 
   const available = eight?.available !== false && Boolean(eight?.dimensions?.length);
-
-  const assetClasses = eight?.asset_classes ?? [];
-  const currentClass = assetClasses.find((c) => c.asset_class === category) ?? null;
-  const switchClass = (spec: EightDimAssetClassSpec) => {
-    if (!spec.enabled) return;
-    setCategory(spec.asset_class);
-    setAsset(spec.leader);
-  };
 
   return (
     <div className="space-y-4">
@@ -1241,70 +1185,6 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
           ) : null}
         </div>
       </header>
-
-      {/* 资产类别 → 类内标的（SPEC-20261216 P0-C）：类别是一等公民；
-          未接源的类别灰显且不可点，不伪造占位数据。 */}
-      {assetClasses.length > 0 && (
-        <section className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/40 p-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[10px] text-slate-500">资产类别</span>
-            {assetClasses.map((c) => {
-              const on = c.asset_class === category;
-              return (
-                <button
-                  key={c.asset_class}
-                  type="button"
-                  disabled={!c.enabled}
-                  onClick={() => switchClass(c)}
-                  title={c.enabled ? c.asset_class : c.disabled_reason || '本类源未接'}
-                  className={`rounded-lg border px-2 py-1 text-[10.5px] transition-colors ${
-                    !c.enabled
-                      ? 'cursor-not-allowed border-slate-800 bg-slate-900/30 text-slate-600'
-                      : on
-                        ? 'border-indigo-500/55 bg-indigo-500/10 text-indigo-200'
-                        : 'border-slate-800 bg-slate-900/40 text-slate-400 hover:border-slate-700'
-                  }`}
-                >
-                  {c.label}
-                  {!c.enabled ? ' · 源未接' : ''}
-                </button>
-              );
-            })}
-            {eight?.lighting && !eight.lighting.lit ? (
-              <span className="ml-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-[1px] text-[9.5px] text-amber-300">
-                未点亮：{eight.lighting.reason || 'own 可用维不足'}
-              </span>
-            ) : null}
-          </div>
-          {currentClass && currentClass.members.length > 1 ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-[10px] text-slate-500">类内标的</span>
-              {currentClass.members.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setAsset(m)}
-                  title={
-                    m === currentClass.leader
-                      ? `${m}（龙头，own 序列）`
-                      : `${m}：首期只展示龙头 own 数据，切换后回退龙头`
-                  }
-                  className={`rounded border px-2 py-0.5 font-mono text-[10px] transition-colors ${
-                    m === asset
-                      ? 'border-indigo-500/55 bg-indigo-500/10 text-indigo-200'
-                      : 'border-slate-800 bg-slate-900/40 text-slate-400 hover:border-slate-700'
-                  }`}
-                >
-                  {m}
-                </button>
-              ))}
-            </div>
-          ) : null}
-          {eight?.asset_fallback_reason ? (
-            <p className="text-[9.5px] text-amber-400/90">{eight.asset_fallback_reason}</p>
-          ) : null}
-        </section>
-      )}
 
       {/* 视图切换：图表视图 / 健康矩阵（Task 7）；健康面板独立于 overview 可用性 */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
@@ -1388,7 +1268,6 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
                       <span className="font-mono text-[9px] text-slate-600">
                         {nAvail}/{d.factors.length}
                       </span>
-                      <SourceChip source={d.source} />
                     </span>
                   </button>
                 );
@@ -1432,11 +1311,7 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
             activeDim.status === 'unavailable' ? (
               <V3Empty
                 title={`${activeDim.dimension} ${activeDim.label} 暂不可用`}
-                description={
-                  activeDim.unavailable_reason ||
-                  unavailableNote ||
-                  '样本不足或无数据，不计算锚点偏离，不补造。'
-                }
+                description={unavailableNote || '样本不足或无数据，不计算锚点偏离，不补造。'}
               />
             ) : FORCE_DIMENSIONS.has(activeDim.dimension) &&
               (eight.force_scope?.dimensions ?? []).includes(activeDim.dimension) ? (
@@ -1501,8 +1376,7 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
             </header>
             <MatrixHeatmap matrix={eight.matrix} />
             <p className="mt-2 text-[10px] text-slate-500">
-              中性蓝配色：颜色深浅只编码 |z| 幅度，不暗示多空方向（funding_rate 高分位≠偏多）；列为所选「
-              {eight.asset_scope || 'crypto'}」标的，行来源按 own → proxy → public 顺序取数，缺源显式灰格。
+              中性蓝配色：颜色深浅只编码 |z| 幅度，不暗示多空方向（funding_rate 高分位≠偏多）；首期单列 crypto，跨资产列后续立项采集。
             </p>
           </section>
 

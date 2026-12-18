@@ -1,0 +1,23 @@
+{
+  "symbol": "BTC",
+  "volatility": {
+    "status": "ok",
+    "verified": true,
+    "symbol": "BTC",
+    "atr20": 3868.0,
+    "percentile": 91.62,
+    "threshold": 90.0,
+    "samples": 382,
+    "detail": "ATR20=3868.0000，分位 91.62%（阈值 90.0%）"
+  },
+  "funding": {
+    "status": "not_provided",
+    "detail": "资金费率未提供，跳过（FAIL-OPEN）"
+  },
+  "decision": "blocked",
+  "detail": "禁部署：进入 pending 队列，推迟到下一个低波动窗口",
+  "checked_at": "2026-12-16 01:29:40",
+  "g4_exit": 4,
+  "allow_stale_used": false,
+  "hotfix_used": false
+}

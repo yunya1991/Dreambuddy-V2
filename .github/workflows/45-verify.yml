@@ -1,0 +1,93 @@
+name: 45 Verify
+
+# L2b 评测系统终审的前置门：45 自测 + 契约测试必须全绿（blocking）。
+# 依据 1-ARCHITECTURE/ENGINEERING_GUARDRAIL_SYSTEM.md v1.1 §3（A5）/ §6 P0-地基。
+# 45 自身走根门禁（SPEC §2.3）：先自测全绿，终审才可信。
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  PYTHON_VERSION: "3.12"
+
+concurrency:
+  group: 45-verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: 45-评测系统
+
+jobs:
+  verify:
+    name: 45 self-test + contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # GR-L2-002 需要按 base_sha 自算 diff，必须拿到完整历史（否则 merge-base 不可用）
+          fetch-depth: 0
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache pip dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-45-pip-${{ hashFiles('45-评测系统/requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-45-pip-
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      # P0-地基：45 自测全绿（原先 3 红已修：CLI 注入固定时钟，消除凭证 TTL 时间炸弹）
+      # 同时产出 coverage.json，供 GR-L2-002 新增行覆盖率门禁自算（不信任提交方自报数字）。
+      - name: 45 self-test (unit + export)
+        run: python -m pytest tests/unit tests/test_export_verdicts.py -q --tb=short --cov=. --cov-report=json:coverage.json
+
+      # GR-L2-002 / E-H4 新增行覆盖率门禁（blocking）：新增行 ≥80% 被执行；无新增代码行不阻断。
+      # 范围限 45-评测系统（本 job 的 coverage 数据面）；基线取 PR base / push before，缺失回落 merge-base。
+      - name: GR-L2-002 diff coverage gate (E-H4)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            python scripts/diff_coverage_gate.py --coverage-json coverage.json --base-ref "$BASE_SHA"
+          else
+            python scripts/diff_coverage_gate.py --coverage-json coverage.json
+          fi
+
+      # 契约测试：eval_spec/eval_request/eval_report/evidence schema 校验
+      - name: 45 contract tests
+        run: python -m pytest tests/contract -q --tb=short
+
+      # GR-L2-004 / E-H2 依赖漏洞门禁（blocking）：CRITICAL=0；HIGH 且有修复版本=0。
+      # 严重度由 pip-audit(None) + OSV/GHSA database_specific 补全；解析不到即 fail-closed。
+      - name: Install pip-audit
+        run: python -m pip install pip-audit
+
+      - name: GR-L2-004 dependency vuln gate (E-H2)
+        run: python scripts/dep_audit_gate.py --requirements requirements.txt
+
+      # GR-L2-006 / E-H5 旁路痕迹 ratchet（blocking）：只拦超出基线的新增旁路
+      # （命令后强制成功、lint 以 0 退出码放行、错误容忍开关、skip 标记等）。
+      # 基线见 config/ci_bypass_baseline.txt；收编存量须人确认后 --write-baseline。
+      - name: GR-L2-006 CI bypass ratchet (E-H5)
+        run: python scripts/ci_gate.py --ratchet --workflows ../.github/workflows
+
+      # GR-F3 baseline floor 台账完整性（blocking）：floor 是 SES value-gate 的信任锚，
+      # 手工调弱会让所有"优于基线"的裁决失真。字段校验复用 BaselineFloorRegistry.load（SSoT），
+      # 另校验审计链（approved_by 不脱节）、只升不降（previous_values）、strategy_id 唯一。
+      - name: GR-F3 baseline floor integrity
+        run: python -m core.floor_registry_gate --dir config/baseline_floors

@@ -1,0 +1,562 @@
+{
+  "schema_version": "crypto-g1-audit.v1",
+  "scope": "Phase1a crypto G1 readiness (read-only)",
+  "as_of": "2026-12-05",
+  "generated_at_utc": "2026-12-05T08:26:54Z",
+  "asset_registry": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/40-周期神经网络系统/asset_classes.py",
+  "registry_digest": {
+    "asset_classes": 11,
+    "crypto_members": [
+      "BTC",
+      "ETH",
+      "SOL",
+      "AVAX",
+      "LINK",
+      "ADA",
+      "DOGE",
+      "PEPE",
+      "WIF",
+      "BNB",
+      "XRP",
+      "SUI",
+      "APT",
+      "DOT",
+      "ATOM",
+      "LTC",
+      "ARB",
+      "OP",
+      "UNI",
+      "AAVE",
+      "NEAR",
+      "HYPE"
+    ],
+    "g1_anchors": [
+      "BTC",
+      "XAU",
+      "CL",
+      "US500",
+      "JP225",
+      "TLT"
+    ],
+    "validation_universe": [
+      "BTC",
+      "ETH",
+      "SOL",
+      "XAU",
+      "XAG",
+      "XCU",
+      "CL",
+      "BZ",
+      "NG",
+      "US500",
+      "SPY",
+      "NVDA",
+      "JP225",
+      "TLT"
+    ]
+  },
+  "factor_summary": {
+    "dimensions": 8,
+    "factors": 36,
+    "factors_usable_for_training": 34,
+    "factors_unavailable": [
+      "stablecoin_total"
+    ],
+    "zero_placeholder_risk_factors": [
+      "fed_hold_prob"
+    ],
+    "invalid_timestamp_rows_total": 3152
+  },
+  "pit_grade": {
+    "C_BACKFILL": 7,
+    "C_BATCH_OBSERVED": 24,
+    "C_LIVE_OBSERVED": 4,
+    "D_UNVERIFIED": 1
+  },
+  "symbol_tables": [
+    {
+      "db": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/data/dreambuddy_core.db",
+      "table": "mm_funding_rate",
+      "exists": true,
+      "rows": 0,
+      "symbols": 0,
+      "has_pit_columns": [
+        "ingested_at"
+      ]
+    },
+    {
+      "db": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/data/dreambuddy_core.db",
+      "table": "mm_open_interest",
+      "exists": true,
+      "rows": 0,
+      "symbols": 0,
+      "has_pit_columns": [
+        "ingested_at"
+      ]
+    },
+    {
+      "db": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/data/dreambuddy_core.db",
+      "table": "mm_liquidation",
+      "exists": true,
+      "rows": 0,
+      "symbols": 0,
+      "has_pit_columns": [
+        "ingested_at"
+      ]
+    },
+    {
+      "db": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/data/dreambuddy_core.db",
+      "table": "mm_long_short_ratio",
+      "exists": true,
+      "rows": 0,
+      "symbols": 0,
+      "has_pit_columns": [
+        "ingested_at"
+      ]
+    },
+    {
+      "db": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/data/dreambuddy_core.db",
+      "table": "mm_taker_volume",
+      "exists": true,
+      "rows": 0,
+      "symbols": 0,
+      "has_pit_columns": [
+        "ingested_at"
+      ]
+    },
+    {
+      "db": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/19-数据访问层/data/dreambuddy_core.db",
+      "table": "mm_funding_rate",
+      "exists": false
+    },
+    {
+      "db": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/19-数据访问层/data/dreambuddy_core.db",
+      "table": "mm_open_interest",
+      "exists": false
+    },
+    {
+      "db": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/19-数据访问层/data/dreambuddy_core.db",
+      "table": "mm_liquidation",
+      "exists": false
+    },
+    {
+      "db": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/19-数据访问层/data/dreambuddy_core.db",
+      "table": "mm_long_short_ratio",
+      "exists": false
+    },
+    {
+      "db": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/19-数据访问层/data/dreambuddy_core.db",
+      "table": "mm_taker_volume",
+      "exists": false
+    }
+  ],
+  "normalized_source": {
+    "available": false,
+    "db": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/19-数据访问层/data/market_snapshot_staging.db",
+    "reason": "staging 库不存在或为空"
+  },
+  "dal_source": {
+    "available": true,
+    "db": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/19-数据访问层/data/dreambuddy_core.db",
+    "candles": {
+      "BTC": 0,
+      "ETH": 0,
+      "SOL": 0,
+      "AVAX": 0,
+      "LINK": 0,
+      "ADA": 0,
+      "DOGE": 0,
+      "PEPE": 0,
+      "WIF": 0,
+      "BNB": 0,
+      "XRP": 0,
+      "SUI": 0,
+      "APT": 0,
+      "DOT": 0,
+      "ATOM": 0,
+      "LTC": 0,
+      "ARB": 0,
+      "OP": 0,
+      "UNI": 0,
+      "AAVE": 0,
+      "NEAR": 0,
+      "HYPE": 0
+    },
+    "datasets": {
+      "BTC": [],
+      "ETH": [],
+      "SOL": [],
+      "AVAX": [],
+      "LINK": [],
+      "ADA": [],
+      "DOGE": [],
+      "PEPE": [],
+      "WIF": [],
+      "BNB": [],
+      "XRP": [],
+      "SUI": [],
+      "APT": [],
+      "DOT": [],
+      "ATOM": [],
+      "LTC": [],
+      "ARB": [],
+      "OP": [],
+      "UNI": [],
+      "AAVE": [],
+      "NEAR": [],
+      "HYPE": []
+    },
+    "pit": {}
+  },
+  "price_files": [],
+  "scorecard": {
+    "scope": "crypto (Phase 1a)",
+    "universe_source": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/40-周期神经网络系统/asset_classes.py",
+    "universe_size": 22,
+    "g1_anchors": {
+      "BTC": {
+        "class": "crypto",
+        "inst_id": "BTC-USDT-SWAP",
+        "session": "continuous_24h"
+      },
+      "XAU": {
+        "class": "precious_metal",
+        "inst_id": "XAU-USDT-SWAP",
+        "session": "continuous_24h"
+      },
+      "CL": {
+        "class": "energy",
+        "inst_id": "CL-USDT-SWAP",
+        "session": "continuous_24h"
+      },
+      "US500": {
+        "class": "us_index",
+        "inst_id": "US500-USDT-SWAP",
+        "session": "continuous_24h"
+      },
+      "JP225": {
+        "class": "apac_index",
+        "inst_id": "JP225-USDT-SWAP",
+        "session": "continuous_24h"
+      },
+      "TLT": {
+        "class": "rates_credit",
+        "inst_id": "TLT-USDT-SWAP",
+        "session": "continuous_24h"
+      }
+    },
+    "validation_universe_size": 14,
+    "checks": [
+      {
+        "id": "G1-U1",
+        "item": "标的池唯一来自 40 域注册表",
+        "status": "PASS",
+        "evidence": "crypto members=22, G1 anchors=['BTC', 'XAU', 'CL', 'US500', 'JP225', 'TLT']"
+      },
+      {
+        "id": "G1-U2",
+        "item": "逐标的 OHLCV/成交量覆盖",
+        "status": "BLOCKED",
+        "evidence": "DAL /Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/19-数据访问层/data/dreambuddy_core.db，0/22 标的达标"
+      },
+      {
+        "id": "G1-U3",
+        "item": "逐标的 C1 微观结构（funding/OI/清算/多空/taker）",
+        "status": "BLOCKED",
+        "evidence": "0/5 表有数据；总行数 0"
+      },
+      {
+        "id": "G1-U4",
+        "item": "市场级八维因子覆盖",
+        "status": "PASS",
+        "evidence": "36 因子中 34 可训练；无观测 ['stablecoin_total']"
+      },
+      {
+        "id": "G1-U5",
+        "item": "PIT（发布/可用/vintage/revision）",
+        "status": "BLOCKED",
+        "evidence": "vintage 等级 {'C_BACKFILL': 7, 'C_BATCH_OBSERVED': 24, 'C_LIVE_OBSERVED': 4, 'D_UNVERIFIED': 1}；published_at/revision_id 缺失"
+      },
+      {
+        "id": "G1-U6",
+        "item": "donor/补维拒绝规则",
+        "status": "PARTIAL",
+        "evidence": "策略已写入跨资产评估稿；尚未有逐标的补维统计与消融"
+      },
+      {
+        "id": "G1-U7",
+        "item": "F/R/HJB/N5/ESS 唯一计权台账",
+        "status": "PASS",
+        "evidence": "6 组件唯一 owner；13 个唯一计权字段；禁止二次乘权已登记"
+      },
+      {
+        "id": "G1-U8",
+        "item": "未来扰动不变性",
+        "status": "PASS",
+        "evidence": "3 个 as_of 切点 PASS，负控可检出泄漏"
+      },
+      {
+        "id": "G1-U9",
+        "item": "只读与回放基线",
+        "status": "PASS",
+        "evidence": "本轮仅读；未写库/未训练/未部署"
+      }
+    ],
+    "blocked_checks": [
+      "G1-U2",
+      "G1-U3",
+      "G1-U5"
+    ],
+    "verdict": "BLOCKED",
+    "symbols": [
+      {
+        "symbol": "BTC",
+        "class": "crypto",
+        "layer": "L1_anchor",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      },
+      {
+        "symbol": "ETH",
+        "class": "crypto",
+        "layer": "L2_major",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      },
+      {
+        "symbol": "SOL",
+        "class": "crypto",
+        "layer": "L2_major",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      },
+      {
+        "symbol": "AVAX",
+        "class": "crypto",
+        "layer": "L3_growth",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      },
+      {
+        "symbol": "LINK",
+        "class": "crypto",
+        "layer": "L3_growth",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      },
+      {
+        "symbol": "ADA",
+        "class": "crypto",
+        "layer": "L3_growth",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      },
+      {
+        "symbol": "DOGE",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      },
+      {
+        "symbol": "PEPE",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      },
+      {
+        "symbol": "WIF",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      },
+      {
+        "symbol": "BNB",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      },
+      {
+        "symbol": "XRP",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      },
+      {
+        "symbol": "SUI",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      },
+      {
+        "symbol": "APT",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      },
+      {
+        "symbol": "DOT",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      },
+      {
+        "symbol": "ATOM",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      },
+      {
+        "symbol": "LTC",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      },
+      {
+        "symbol": "ARB",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      },
+      {
+        "symbol": "OP",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      },
+      {
+        "symbol": "UNI",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      },
+      {
+        "symbol": "AAVE",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      },
+      {
+        "symbol": "NEAR",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      },
+      {
+        "symbol": "HYPE",
+        "class": "crypto",
+        "layer": "L3_growth",
+        "market_dim_proxy": true,
+        "own_ohlcv": false,
+        "own_derivatives": false,
+        "ohlcv_bars": 0,
+        "derivative_datasets": [],
+        "g1_status": "BLOCKED_OWN_DATA"
+      }
+    ],
+    "required_data": [
+      "逐标的 OHLCV（至少日线+成交量，最好 1h）",
+      "逐标的 funding_rate / open_interest / liquidation / long_short_ratio / taker_volume",
+      "每类数据的 published_at/available_at/ingested_at 与 revision_id"
+    ]
+  },
+  "read_only": true
+}

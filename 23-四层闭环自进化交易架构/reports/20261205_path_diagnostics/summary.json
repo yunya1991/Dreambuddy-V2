@@ -1,0 +1,114 @@
+{
+  "symbols": [
+    "BTC_1H",
+    "ETH_1H",
+    "SOL_1H"
+  ],
+  "summaries": {
+    "BTC_1H": {
+      "n_origins": 333,
+      "candidate_mean_similarity": {
+        "channel_lower": 0.553805,
+        "channel_upper": 0.558373,
+        "ema_trend": 0.576716,
+        "flat": 0.558739,
+        "linear_trend": 0.560497,
+        "mean_revert": 0.579745,
+        "model_neural_sde": 0.496399,
+        "momentum": 0.57502
+      },
+      "mean_selected_similarity": 0.564825,
+      "mean_v1_selected_similarity": 0.583675,
+      "mean_oracle_similarity": 0.814953,
+      "selected_direction_hit_rate": 0.498498,
+      "corr_resistance_similarity": null,
+      "corr_confidence_future_return": -0.071371,
+      "confidence_top_bottom_hit_spread": 0.203125,
+      "confidence_top_bottom_return_spread": -0.00931081,
+      "candidate_selection_counts": {
+        "linear_trend": 307,
+        "ema_trend": 17,
+        "mean_revert": 2,
+        "momentum": 5,
+        "channel_upper": 2
+      },
+      "v1_candidate_selection_counts": {
+        "mean_revert": 282,
+        "channel_upper": 12,
+        "channel_lower": 8,
+        "ema_trend": 16,
+        "linear_trend": 15
+      }
+    },
+    "ETH_1H": {
+      "n_origins": 1275,
+      "candidate_mean_similarity": {
+        "channel_lower": 0.559249,
+        "channel_upper": 0.56715,
+        "ema_trend": 0.548957,
+        "flat": 0.559105,
+        "linear_trend": 0.561465,
+        "mean_revert": 0.591561,
+        "model_neural_sde": 0.229581,
+        "momentum": 0.560353
+      },
+      "mean_selected_similarity": 0.562577,
+      "mean_v1_selected_similarity": 0.589359,
+      "mean_oracle_similarity": 0.805384,
+      "selected_direction_hit_rate": 0.506279,
+      "corr_resistance_similarity": null,
+      "corr_confidence_future_return": -0.034495,
+      "confidence_top_bottom_hit_spread": 0.180234,
+      "confidence_top_bottom_return_spread": -0.00322326,
+      "candidate_selection_counts": {
+        "linear_trend": 1157,
+        "ema_trend": 88,
+        "momentum": 9,
+        "channel_upper": 14,
+        "mean_revert": 7
+      },
+      "v1_candidate_selection_counts": {
+        "mean_revert": 1073,
+        "channel_upper": 29,
+        "channel_lower": 44,
+        "linear_trend": 48,
+        "ema_trend": 81
+      }
+    },
+    "SOL_1H": {
+      "n_origins": 1275,
+      "candidate_mean_similarity": {
+        "channel_lower": 0.55657,
+        "channel_upper": 0.56714,
+        "ema_trend": 0.558755,
+        "flat": 0.556761,
+        "linear_trend": 0.56179,
+        "mean_revert": 0.577423,
+        "model_neural_sde": 0.223794,
+        "momentum": 0.566812
+      },
+      "mean_selected_similarity": 0.563897,
+      "mean_v1_selected_similarity": 0.577791,
+      "mean_oracle_similarity": 0.809315,
+      "selected_direction_hit_rate": 0.504314,
+      "corr_resistance_similarity": null,
+      "corr_confidence_future_return": -0.007591,
+      "confidence_top_bottom_hit_spread": 0.185771,
+      "confidence_top_bottom_return_spread": -0.00613813,
+      "candidate_selection_counts": {
+        "linear_trend": 1152,
+        "ema_trend": 73,
+        "channel_upper": 23,
+        "mean_revert": 13,
+        "momentum": 14
+      },
+      "v1_candidate_selection_counts": {
+        "mean_revert": 1048,
+        "linear_trend": 54,
+        "ema_trend": 102,
+        "channel_lower": 31,
+        "channel_upper": 40
+      }
+    }
+  }
+}

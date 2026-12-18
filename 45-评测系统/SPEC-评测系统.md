@@ -580,6 +580,37 @@ exit 0 = PASS | 2 = BLOCK | 3 = INCONCLUSIVE | 4 = ERROR
 
 支持 `--wait` 与超时；CI 用退出码阻断，不允许解析日志判断。
 
+#### 13.4.1 金融/进化门禁子命令（双层护栏）
+
+同一退出码约定适用于下列子命令；输出均为 JSON，`--out` 可将报告/状态落盘。**只有 `pass` / rc=0 允许进入下一阶段，`reject`、`insufficient-evidence`、执行错误一律不得放行。**
+
+| 子命令 | 用途 | 关键输入 | 退出码 |
+|---|---|---|---|
+| `value-gate` | GR-F3 增量价值裁决 + baseline floor ratchet | `--registry` `--candidate`；`--publish` 落 eval 凭证 | 0 pass / 2 reject / 3 证据不足 / 4 error |
+| `floor-create` | 首次登记 baseline floor（不可静默覆盖） | `--candidate` `--out` `--strategy-id` `--approved-by` | 0 写入 / 2 占位或未授权 / 4 error |
+| `proposal-gate` | G0 提案单最小 schema | `--proposal` | 0 pass / 2 reject / 4 error |
+| `sandbox-fidelity` | R2 沙箱逼真度（数据 hash/成本/PIT） | `--manifest` | 0 pass / 2 reject / 3 证据不足 / 4 error |
+| `optimize-gate` | GR-F6 优化防过拟合 | `--journal` | 0 pass / 2 reject / 3 证据不足 / 4 error |
+| `case-admission-gate` | GR-F5 反思准入（4 维 + 四禁入） | `--record` | 0 pass / 2 reject / 3 证据不足 / 4 error |
+| `live-consistency` | GR-F4 实盘/影子一致性 | `--record` | 0 pass / 2 reject / 3 证据不足 / 4 error |
+| `promotion advance` | G0→G4 逐级晋级（不可跳级；G2 起须 `--confirmed-by`） | `--state` 或 `--proposal-id`、`--target`、`--evidence` | 0 advanced / 2 blocked（reject 或缺人确认）/ 3 证据不足 / 4 跳级等执行错误 |
+| `promotion rollback` | 降级/回退（原因必填，只能更低） | `--state` `--reason` `--to` | 0 rolled_back / 4 error |
+
+`promotion advance --evidence` 的 JSON 是「门禁名 → 裁决」映射：
+
+```json
+{
+  "proposal": "pass",
+  "sandbox_fidelity": "pass",
+  "value_gate": "pass",
+  "consistency": "pass"
+}
+```
+
+每级必需：→G1 `proposal`+`sandbox_fidelity`；→G2 `value_gate`；→G3/→G4 `consistency`。状态文件结构 `{version, proposal_id, level, history[]}`，`history` 记录 init/advance/blocked/rollback。
+
+**DreamOS 执行图接入**：`G3_promotion_gate`（`dreamos.capabilities.trading.nodes.g3_promotion_gate`）以子进程调用上述 CLI（不跨域 import）。rc=0 → SUCCESS；缺人确认 → `PARKED/waiting_for_human`；证据不足 → `PARKED/async_tool`；reject 或 rc=4 → `FAILED + outputs.hard_gate_blocked=true`，`GraphExecutor` 立即以 `stop_reason=error` 终止，反射器不得跳过。
+
 ---
 
 ## 14. 运行与平台工程（v1.0 新增）

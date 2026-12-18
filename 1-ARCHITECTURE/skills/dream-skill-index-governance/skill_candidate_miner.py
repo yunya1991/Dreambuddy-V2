@@ -72,18 +72,18 @@ def _extract_keywords(text: str) -> list[str]:
 
 
 def _pattern_signature(text: str) -> str:
-    """生成 text 的 pattern 签名：取频次最高的 2-3 个关键词拼接。"""
+    """生成 text 的 pattern 签名：按频次取前 3 个关键词，排序后拼接。
+
+    排序是为了让「同一组关键词、不同语序」的记忆归入同一 cluster；按频次取值
+    避免被开头两句的偶然措辞决定签名（旧实现按出现顺序取前 3 个，导致签名粒度过细、
+    同类记忆永远达不到阈值）。
+    """
     kws = _extract_keywords(text)
     if not kws:
         return ""
-    # 取前 3 个关键词（按出现顺序去重）
-    seen: list[str] = []
-    for k in kws:
-        if k not in seen:
-            seen.append(k)
-        if len(seen) >= 3:
-            break
-    return "_".join(seen)
+    counts = Counter(kws)
+    top = [k for k, _ in counts.most_common(3)]
+    return "_".join(sorted(top))
 
 
 # ───────────────────────────── 记忆查询 ─────────────────────────────
@@ -93,7 +93,9 @@ def _memory_read_port(db_path: Path):
     """构造 Memory port 只读 adapter（函数级 sys.path 注入，禁止模块级）。"""
     repo_root = Path(__file__).resolve().parents[3]
     if str(repo_root) not in sys.path:
-        sys.path.insert(0, str(repo_root))
+        sys.path.insert(
+            0, str(repo_root)
+        )  # noqa: guard-sys-path — 技能脚本按目录自举导入（无包结构），存量沿用
     from dreambuddy_l0.adapters.cognitive import from_vector_memory
 
     return from_vector_memory(storage_path=str(db_path))
@@ -150,7 +152,7 @@ class SkillCandidate:
         }
 
 
-def mine_candidates(db_path: Path | str | None = None, min_occurrences: int = 3) -> list[dict]:
+def mine_candidates(db_path: Path | str | None = None, min_occurrences: int = 2) -> list[dict]:
     """挖掘 SKILL 候选。
 
     Args:
@@ -208,9 +210,14 @@ def mine_candidates(db_path: Path | str | None = None, min_occurrences: int = 3)
 
 
 def _derive_skill_name(sig: str, mems: list[dict]) -> str:
-    """从 pattern 签名推导 SKILL 名（dream- 前缀）。"""
-    parts = sig.split("_")[:3]
-    slug = "-".join(parts)
+    """从 pattern 签名推导 SKILL 名（dream- 前缀，去重分词与重复段）。"""
+    tokens: list[str] = []
+    for part in sig.split("_"):
+        token = part.strip().lower()
+        if not token or token == "dream" or token in tokens:
+            continue
+        tokens.append(token)
+    slug = "-".join(tokens[:3]) or "auto-mined"
     return f"dream-{slug}"
 
 
@@ -222,20 +229,20 @@ def _derive_triggers(sig: str, mems: list[dict]) -> list[str]:
 
 
 def _infer_category(mems: list[dict]) -> str:
-    """从记忆标签推断 category。"""
+    """从记忆标签推断 category（必须落在 registry 白名单内，否则登记会报 E6）。"""
     all_tags: list[str] = []
     for m in mems:
         all_tags.extend(m.get("tags", []))
     tag_str = " ".join(all_tags).lower()
-    if "tdd" in tag_str or "测试" in tag_str:
-        return "development"
     if "research" in tag_str or "调研" in tag_str:
         return "research"
-    if "bugfix" in tag_str or "bug" in tag_str:
-        return "bugfix"
-    if "skill" in tag_str or "治理" in tag_str:
+    if "skill" in tag_str or "治理" in tag_str or "governance" in tag_str:
         return "governance"
-    return "uncategorized"
+    if "trading" in tag_str or "交易" in tag_str:
+        return "trading"
+    if "doc" in tag_str or "文档" in tag_str:
+        return "orchestration"
+    return "tooling"
 
 
 # ───────────────────────────── SKILL 草稿生成 ─────────────────────────────
@@ -409,7 +416,7 @@ def create_skill_from_candidate(
 def mine_and_create(
     output_root: Path | str,
     db_path: Path | str | None = None,
-    min_occurrences: int = 3,
+    min_occurrences: int = 2,
     max_create: int = 3,
 ) -> list[Path]:
     """端到端流水线：挖掘候选 → 自动创建 SKILL。
@@ -449,7 +456,7 @@ if __name__ == "__main__":
         # 端到端流水线：挖掘候选 → 自动创建 SKILL
         # 用法: skill_candidate_miner.py create <output_root> [min_occurrences] [max_create]
         output_root = sys.argv[2] if len(sys.argv) > 2 else "1-ARCHITECTURE/skills"
-        min_occ = int(sys.argv[3]) if len(sys.argv) > 3 else 3
+        min_occ = int(sys.argv[3]) if len(sys.argv) > 3 else 2
         max_create = int(sys.argv[4]) if len(sys.argv) > 4 else 3
         mine_and_create(output_root, min_occurrences=min_occ, max_create=max_create)
     else:

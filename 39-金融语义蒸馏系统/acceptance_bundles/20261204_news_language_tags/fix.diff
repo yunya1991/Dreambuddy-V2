@@ -1,0 +1,674 @@
+diff --git a/18-数据获取中心/data_center/collectors/tradefin/crypto_rss_adapter.py b/18-数据获取中心/data_center/collectors/tradefin/crypto_rss_adapter.py
+index 12954d3ad6..6e57c031ff 100644
+--- a/18-数据获取中心/data_center/collectors/tradefin/crypto_rss_adapter.py
++++ b/18-数据获取中心/data_center/collectors/tradefin/crypto_rss_adapter.py
+@@ -157,6 +157,7 @@ def fetch(days: int = 30, now: datetime | None = None) -> CollectResult:
+                     "source": origin,
+                     "source_url": link or None,
+                     "title": title[:200],
++                    "lang": "en",
+                     "body_ref": body_ref(body_id),
+                     "confidence": 0.5,
+                     "quality": "B",
+diff --git a/18-数据获取中心/data_center/events/store.py b/18-数据获取中心/data_center/events/store.py
+index 00c3a9aaf2..93ab39b63d 100644
+--- a/18-数据获取中心/data_center/events/store.py
++++ b/18-数据获取中心/data_center/events/store.py
+@@ -107,6 +107,7 @@ def normalize_event(rec: dict) -> dict:
+         "source": str(rec["source"]),
+         "source_url": rec.get("source_url"),
+         "title": str(rec["title"]),
++        "lang": rec.get("lang"),
+         "body_ref": rec.get("body_ref"),
+         "surprise": rec.get("surprise"),
+         "surprise_unit": unit,
+diff --git a/18-数据获取中心/tests/news/test_crypto_news_adapters.py b/18-数据获取中心/tests/news/test_crypto_news_adapters.py
+index 5856754c2a..92d386579a 100644
+--- a/18-数据获取中心/tests/news/test_crypto_news_adapters.py
++++ b/18-数据获取中心/tests/news/test_crypto_news_adapters.py
+@@ -155,7 +155,9 @@ def test_crypto_rss_adapter_maps_entries_and_preserves_origin(monkeypatch):
+     sources = sorted(e["source"] for e in result.events)
+     assert sources == ["coindesk", "theblock"]  # distinct origins
+     for ev in result.events:
+-        store.normalize_event(ev)  # 契约通过
++        normalized = store.normalize_event(ev)  # 契约通过
++        assert ev["lang"] == "en"
++        assert normalized["lang"] == "en"
+     btc_ev = next(e for e in result.events if "Bitcoin" in e["title"])
+     assert "BTC" in btc_ev["symbols"]
+ 
+diff --git a/3.1-FRONTEND/scripts/news_items.py b/3.1-FRONTEND/scripts/news_items.py
+index d3b63ce5cd..f4dc3b4a2f 100644
+--- a/3.1-FRONTEND/scripts/news_items.py
++++ b/3.1-FRONTEND/scripts/news_items.py
+@@ -19,6 +19,7 @@ import argparse
+ import hashlib
+ import json
+ import os
++import re
+ from datetime import datetime, timedelta, timezone
+ from pathlib import Path
+ from typing import Any, Dict, List, Optional, Tuple
+@@ -89,6 +90,17 @@ def _sentiment(item: Dict[str, Any]) -> Dict[str, Any]:
+     return {"label": None, "score": None}
+ 
+ 
++def _detect_lang(title: str, explicit: Any = None) -> str:
++    normalized = str(explicit or "").strip().lower()
++    if normalized in {"zh", "en"}:
++        return normalized
++    if re.search(r"[\u4e00-\u9fff]", title):
++        return "zh"
++    if re.search(r"[A-Za-z]", title):
++        return "en"
++    return "unknown"
++
++
+ def _normalize(item: Dict[str, Any]) -> Dict[str, Any]:
+     sentiment = _sentiment(item)
+     title = item.get("title") or item.get("title_short") or ""
+@@ -98,6 +110,7 @@ def _normalize(item: Dict[str, Any]) -> Dict[str, Any]:
+         "event_id": item.get("event_id") or item.get("id") or _digest(published, title),
+         "title": title,
+         "title_short": item.get("title_short") or title,
++        "lang": _detect_lang(title, item.get("lang")),
+         "topic": item.get("topic"),
+         "topics": item.get("topics") or ([item.get("topic")] if item.get("topic") else []),
+         "event_type": item.get("event_type"),
+@@ -170,6 +183,7 @@ def query(
+     asset_class: Optional[str] = None,
+     event_class: Optional[str] = None,
+     symbol: Optional[str] = None,
++    lang: str = "zh",
+ ) -> Dict[str, Any]:
+     source = _load_source(window)
+     items = [_normalize(item) for item in source["items"] if isinstance(item, dict)]
+@@ -177,6 +191,8 @@ def query(
+     # hot_news 本身已是 24h 榜；digest 需要按窗口切片
+     if source["source"] == "news_digest":
+         items = [item for item in items if _in_window(item, cutoff)]
++    if lang != "all":
++        items = [item for item in items if item.get("lang") == lang]
+ 
+     topics = _topic_set(topic)
+     asset_classes = _topic_set(asset_class)
+@@ -227,6 +243,7 @@ def query(
+         "source_generated_at": source_payload.get("generated_at"),
+         "window": window,
+         "window_hours": WINDOW_HOURS.get(window, 24),
++        "lang": lang,
+         "total": len(items),
+         "matched": len(matched),
+         "offset": page_offset,
+@@ -263,6 +280,7 @@ def build_parser() -> argparse.ArgumentParser:
+         help="macro,corporate,regulatory_legal,geopolitics,crypto,tech,market",
+     )
+     parser.add_argument("--symbol", default=None, help="逗号分隔标的，如 NVDA,BTC")
++    parser.add_argument("--lang", choices=["zh", "en", "all"], default="zh")
+     return parser
+ 
+ 
+@@ -279,6 +297,7 @@ def main(argv: Optional[List[str]] = None) -> int:
+         asset_class=args.asset_class,
+         event_class=args.event_class,
+         symbol=args.symbol,
++        lang=args.lang,
+     )
+     print(json.dumps(payload, ensure_ascii=False))
+     return 0
+diff --git a/3.1-FRONTEND/scripts/tests/test_news_items.py b/3.1-FRONTEND/scripts/tests/test_news_items.py
+index 4d86ddb2ed..aef919b82c 100644
+--- a/3.1-FRONTEND/scripts/tests/test_news_items.py
++++ b/3.1-FRONTEND/scripts/tests/test_news_items.py
+@@ -133,6 +133,43 @@ class NewsItemsTest(unittest.TestCase):
+         self.assertEqual(result["total"], 0)
+         self.assertEqual(result["items"], [])
+ 
++    def test_default_query_is_chinese_and_language_can_be_explicit(self):
++        payload = _digest_payload()
++        payload["items"].append(
++            {
++                "id": "en",
++                "ts": _iso(1),
++                "title": "Bitcoin drops amid market selloff",
++                "topic": "crypto_reg",
++                "sentiment": {"label": "利空", "score": -0.6},
++                "importance": 95,
++                "origin": "coindesk",
++                "lang": "en",
++            }
++        )
++        payload["items"].append(
++            {
++                "id": "old-en",
++                "ts": _iso(1),
++                "title": "Ethereum fees spike amid market selloff",
++                "topic": "crypto_reg",
++                "sentiment": {"label": "利空", "score": -0.4},
++                "importance": 94,
++                "origin": "theblock",
++            }
++        )
++        self.digest.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
++
++        default = news_items.query("24h")
++        self.assertEqual(default["total"], 1)
++        self.assertEqual([item["event_id"] for item in default["items"]], ["a"])
++
++        english = news_items.query("24h", lang="en")
++        self.assertEqual({item["event_id"] for item in english["items"]}, {"en", "old-en"})
++
++        all_items = news_items.query("24h", lang="all")
++        self.assertEqual({item["event_id"] for item in all_items["items"]}, {"a", "en", "old-en"})
++
+ 
+ if __name__ == "__main__":
+     unittest.main()
+diff --git a/3.1-FRONTEND/src/app/api/news/items/route.ts b/3.1-FRONTEND/src/app/api/news/items/route.ts
+index 13f8031630..fc4d20efea 100644
+--- a/3.1-FRONTEND/src/app/api/news/items/route.ts
++++ b/3.1-FRONTEND/src/app/api/news/items/route.ts
+@@ -10,7 +10,7 @@
+  * 数据：
+  *   执行 scripts/news_items.py，只读 39-金融语义蒸馏系统/news_digest.json
+  *   （缺失时回退 hot_news.json），支持 window/limit/offset/topic/q/
+- *   min_importance/sentiment/asset_class/event_class/symbol 过滤与分页。
++ *   min_importance/sentiment/asset_class/event_class/symbol/lang 过滤与分页。
+  *
+  * 说明：令牌只存云端服务环境与本机 600 文件，不写入仓库、不回显。
+  */
+@@ -41,6 +41,7 @@ const ALLOWED_PARAMS = [
+   'asset_class',
+   'event_class',
+   'symbol',
++  'lang',
+ ];
+ 
+ function tokenOk(value: string | null): boolean {
+diff --git a/39-金融语义蒸馏系统/scripts/gen_news_digest.py b/39-金融语义蒸馏系统/scripts/gen_news_digest.py
+index caeff3debd..35437a106e 100644
+--- a/39-金融语义蒸馏系统/scripts/gen_news_digest.py
++++ b/39-金融语义蒸馏系统/scripts/gen_news_digest.py
+@@ -36,8 +36,9 @@ from gen_semantic_events import (  # noqa: E402
+     _row_title,
+     _sentiment_block,
+     importance,
++    language_of,
++    news_metadata_of,
+     normalize_title,
+-    topic_of,
+ )
+ from news_taxonomy import classify_event, regions_of, resolve_asset_classes  # noqa: E402
+ 
+@@ -126,7 +127,7 @@ def build_news_digest(rows, now=None, window_days=DEFAULT_WINDOW_DAYS):
+         origins = {str(m["row"].get("origin") or "unknown") for m in members}
+         sentiment = row.get("sentiment")
+         etype = _row_event_type(row)
+-        topic = row.get("topic") or topic_of(rep["title"])
++        topic, tags = news_metadata_of(row, rep["title"])
+         score, parts = importance(
+             published_at=row.get("timestamp"),
+             etype=etype,
+@@ -147,7 +148,6 @@ def build_news_digest(rows, now=None, window_days=DEFAULT_WINDOW_DAYS):
+         topic_dist[topic] += 1
+ 
+         # 多维标签：优先复用语义行已打好的 tags；旧行现场补打（零 token）
+-        tags = row.get("tags")
+         entities = row.get("entities")
+         if not isinstance(tags, dict) or not tags.get("event_type"):
+             tags = classify_event(rep["title"], "", etype)
+@@ -181,6 +181,7 @@ def build_news_digest(rows, now=None, window_days=DEFAULT_WINDOW_DAYS):
+                 "id": _item_id(rep["title"], row.get("timestamp")),
+                 "ts": row.get("timestamp"),
+                 "title": rep["title"][:MAX_TITLE_LEN],
++                "lang": language_of(rep["title"], row.get("lang")),
+                 "topic": topic,
+                 "topics": tags.get("topics") or [topic],
+                 "event_type": tags.get("event_type") or etype,
+diff --git a/39-金融语义蒸馏系统/scripts/gen_semantic_events.py b/39-金融语义蒸馏系统/scripts/gen_semantic_events.py
+index 45e5dec731..c8fd1eb158 100644
+--- a/39-金融语义蒸馏系统/scripts/gen_semantic_events.py
++++ b/39-金融语义蒸馏系统/scripts/gen_semantic_events.py
+@@ -128,7 +128,7 @@ HOT_NEWS_TOP_N = 50
+ # 顶层 crypto topic（news_taxonomy）
+ CRYPTO_TOPICS = {"crypto_reg"}
+ CRYPTO_SYMBOLS = {"BTC", "ETH", "SOL", "XRP", "ADA", "DOGE", "CRYPTO"}
+-# 强密码学术语（与 29 event_asset_matrix 对齐；命中即 crypto 侧 + 额外加成）
++# 密码学术语仅供 29 安全风险链路排序/聚类使用，新闻主题标签由 taxonomy 独立判定。
+ CRYPTO_STRONG_TERMS = (
+     "密码学",
+     "格密码",
+@@ -393,7 +393,7 @@ def importance(
+     topic=None,
+     title=None,
+ ):
+-    """importance = 100 × Σ(权重 × 分项)；B2 对 crypto / 密码学事件加 boost。"""
++    """importance = 100 × Σ(权重 × 分项)；密码学加成仅供 29 安全风险链路。"""
+     parts = importance_parts(published_at, etype, sentiment, origin, source_count, now)
+     total = sum(IMPORTANCE_WEIGHTS[k] * parts[k] for k in IMPORTANCE_WEIGHTS)
+     score = 100.0 * total
+@@ -486,6 +486,19 @@ def _sentiment_block(sentiment):
+     }
+ 
+ 
++def language_of(title, explicit=None):
++    """优先使用上游语言；旧数据按标题检测，含中文即视为中文，避免英文专名误伤。"""
++    normalized = str(explicit or "").strip().lower()
++    if normalized in {"zh", "en"}:
++        return normalized
++    text = str(title or "")
++    if re.search(r"[\u4e00-\u9fff]", text):
++        return "zh"
++    if re.search(r"[A-Za-z]", text):
++        return "en"
++    return "unknown"
++
++
+ def _row_title(row):
+     return str(row.get("raw") or row.get("term") or "").strip()
+ 
+@@ -494,6 +507,30 @@ def _row_event_type(row):
+     return (row.get("event") or {}).get("type") or "macro_other"
+ 
+ 
++def news_metadata_of(row, title):
++    """旧产物重建时仅纠正已不再满足规则的 crypto 标签，其他分类保持稳定。"""
++    tags = row.get("tags") if isinstance(row.get("tags"), dict) else None
++    topic = row.get("topic")
++    symbols = {str(s).upper() for s in (row.get("symbols") or [])}
++    if row.get("symbol"):
++        symbols.add(str(row["symbol"]).upper())
++    if symbols & CRYPTO_SYMBOLS:
++        return topic or topic_of(title), tags
++    topics = row.get("topics") or (tags or {}).get("topics") or []
++    event_class = row.get("event_class") or (tags or {}).get("event_class")
++    if topic != "crypto_reg" and "crypto_reg" not in topics and event_class != "crypto":
++        return topic or topic_of(title), tags
++
++    fresh = classify_event(title, "", _row_event_type(row))
++    if "crypto_reg" in fresh["topics"] or fresh["event_class"] == "crypto":
++        return topic or fresh["topics"][0], tags
++    fresh["region"] = regions_of(title)
++    old_asset_classes = (tags or {}).get("asset_class")
++    if old_asset_classes and "crypto" not in old_asset_classes:
++        fresh["asset_class"] = old_asset_classes
++    return fresh["topics"][0], fresh
++
++
+ def _collect_rows(rows, now, hours):
+     """只取 events 源、有 event 块、且在窗口内的行（排除 trader.log 历史行）。"""
+     cutoff = now - timedelta(hours=hours)
+@@ -516,12 +553,17 @@ def build_hot_news(
+     window_h=HOT_NEWS_WINDOW_H,
+     cluster_window_h=HOT_NEWS_CLUSTER_WINDOW_H,
+     top_n=HOT_NEWS_TOP_N,
++    lang="zh",
+ ):
+-    """语义事件行 → 热点新闻影响力榜产物（dict）。纯函数，便于测试。"""
++    """语义事件行 → 热点新闻影响力榜产物；默认中文，原始语义行保持不删。"""
+     now = now or datetime.now(timezone.utc)
+     entries = []
+     for row, dt in _collect_rows(rows, now, cluster_window_h):
+         title = _row_title(row) or _row_event_type(row)
++        item_lang = language_of(title, row.get("lang"))
++        if lang != "all" and item_lang != lang:
++            continue
++        display_topic, display_tags = news_metadata_of(row, title)
+         norm = normalize_title(title)
+         entry_syms_list = [str(s) for s in (row.get("symbols") or []) if s] or [
+             str(row.get("symbol") or "MACRO")
+@@ -532,13 +574,15 @@ def build_hot_news(
+                 "ts": dt,
+                 "type": _row_event_type(row),
+                 "title": title,
++                "display_topic": display_topic,
++                "display_tags": display_tags,
+                 "norm": norm,
+                 "grams": _ngrams(norm),
+                 # B3：币种别名扩展后的 grams（跨源 / 跨语言同事件提升重叠）
+                 "grams_expanded": _ngrams(_expand_coin_aliases(norm)),
+                 "symbols": set(entry_syms_list),
+                 # B2/B3：crypto 识别与主标的分桶
+-                "is_crypto": _entry_is_crypto(title, row.get("topic"), entry_syms_list),
++                "is_crypto": _entry_is_crypto(title, display_topic, entry_syms_list),
+                 "crypto_primary": _crypto_primary(title, entry_syms_list),
+                 "crypto_tokens": _crypto_token_set(title),
+             }
+@@ -614,14 +658,14 @@ def build_hot_news(
+                 origin=row.get("origin"),
+                 source_count=source_count,
+                 now=now,
+-                topic=row.get("topic"),
++                topic=member["display_topic"],
+                 title=member["title"],
+             )
+             if member["ts"] >= window_cutoff:
+                 in_window.append(member)
+                 total += 1
+                 type_dist[member["type"]] = type_dist.get(member["type"], 0) + 1
+-                topic = row.get("topic") or topic_of(member["title"])
++                topic = member["display_topic"]
+                 topic_dist[topic] = topic_dist.get(topic, 0) + 1
+                 if _sentiment_block(sentiment) is not None:
+                     scored += 1
+@@ -639,11 +683,11 @@ def build_hot_news(
+             continue
+         rep = max(ranked, key=lambda m: (m["importance"], m["ts"].timestamp()))
+         row = rep["row"]
+-        topic = row.get("topic") or topic_of(rep["title"])
++        topic = rep["display_topic"]
+ 
+         # 旧语义行（改造前生成）没有 tags/entities：榜单侧现场补打，避免出现「榜单无标签」
+         linker = _get_entity_linker()
+-        row_tags = row.get("tags")
++        row_tags = rep["display_tags"]
+         if not isinstance(row_tags, dict) or not row_tags.get("event_type"):
+             row_tags = classify_event(rep["title"], "", rep["type"])
+             row_tags["region"] = regions_of(rep["title"])
+@@ -663,8 +707,9 @@ def build_hot_news(
+                 "event_id": row.get("trace_id"),
+                 "title": rep["title"],
+                 "title_short": title_short(rep["title"]),
++                "lang": language_of(rep["title"], row.get("lang")),
+                 "topic": topic,
+-                "topics": row.get("topics") or row_tags.get("topics") or [topic],
++                "topics": row_tags.get("topics") or row.get("topics") or [topic],
+                 "event_type": row_tags.get("event_type") or rep["type"],
+                 "event_class": row_tags.get("event_class") or "",
+                 "tags": row_tags,
+@@ -734,6 +779,7 @@ def build_hot_news(
+     return {
+         "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+         "window_h": window_h,
++        "lang": lang,
+         "model": {"name": model_name, "normalized": True},
+         "stats": {
+             "total": total,
+@@ -1022,6 +1068,7 @@ def _event_to_line(ev, scorer=_score_text, bodies=None):
+         "values": [f"{sentiment['score']:.4f}"] if sentiment else [],
+         "raw": title[:200],
+         "source": "events.jsonl",
++        "lang": language_of(title, ev.get("lang")),
+         "sentiment": sentiment,
+         "event": {
+             "type": etype,
+diff --git a/39-金融语义蒸馏系统/scripts/news_taxonomy.py b/39-金融语义蒸馏系统/scripts/news_taxonomy.py
+index 35b301e758..317abc8d1d 100644
+--- a/39-金融语义蒸馏系统/scripts/news_taxonomy.py
++++ b/39-金融语义蒸馏系统/scripts/news_taxonomy.py
+@@ -41,6 +41,36 @@ def event_class_of(leaf: str) -> str:
+ 
+ 
+ # ── 主题簇（沿用 SPEC-20261113 §4.1 的 10 个 topic，改为多标签）──
++# 金融加密上下文必须明确；「ETF / SEC / 加密技术」不能单独证明与加密资产相关。
++CRYPTO_CONTEXT_TERMS = (
++    "比特币",
++    "以太坊",
++    "狗狗币",
++    "瑞波币",
++    "加密货币",
++    "加密资产",
++    "加密市场",
++    "加密监管",
++    "数字资产",
++    "虚拟资产",
++    "稳定币",
++    "币安",
++    "Coinbase",
++    "链上",
++    "代币",
++    "空投",
++    "主网",
++    "bitcoin",
++    "ethereum",
++    "dogecoin",
++    "crypto",
++    "btc",
++    "eth",
++    "solana",
++    "xrp",
++    "usdt",
++    "usdc",
++)
+ TOPIC_RULES = (
+     (
+         "rates_policy",
+@@ -66,11 +96,7 @@ TOPIC_RULES = (
+         "增长景气",
+         ["GDP", "PMI", "社融", "M2", "社零", "进出口", "工业增加值", "零售销售", "ISM"],
+     ),
+-    (
+-        "crypto_reg",
+-        "加密监管",
+-        ["加密", "比特币", "以太坊", "稳定币", "ETF", "SEC", "币安", "Coinbase"],
+-    ),
++    ("crypto_reg", "加密监管", list(CRYPTO_CONTEXT_TERMS)),
+     (
+         "geopolitics",
+         "地缘政治",
+@@ -704,6 +730,10 @@ def _hits(text: str, keywords: tuple[str, ...]) -> int:
+     return n
+ 
+ 
++def _has_crypto_context(text: str) -> bool:
++    return _hits(text, CRYPTO_CONTEXT_TERMS) > 0
++
++
+ def topics_of(text: str) -> list[str]:
+     """标题/正文 → 多标签主题（最多 TOPIC_MAX 个，保持规则顺序）。"""
+     hay = str(text or "")
+@@ -814,6 +844,8 @@ def classify_event(title: str, body: str = "", legacy_type: str | None = None) -
+     for leaf, cn_kws, en_kws in LEAF_RULES:
+         if leaf == "other.other":
+             continue
++        if leaf.startswith("crypto.") and not _has_crypto_context(hay):
++            continue
+         score = 2 * _hits(title, cn_kws + en_kws) + _hits(body, cn_kws + en_kws)
+         if score > best_score:  # 严格大于 → 同分保留更靠前的叶子
+             best_leaf, best_score = leaf, score
+diff --git a/39-金融语义蒸馏系统/tests/test_crypto_ranking.py b/39-金融语义蒸馏系统/tests/test_crypto_ranking.py
+index f70426bd8f..c6f0d9faad 100644
+--- a/39-金融语义蒸馏系统/tests/test_crypto_ranking.py
++++ b/39-金融语义蒸馏系统/tests/test_crypto_ranking.py
+@@ -82,7 +82,7 @@ def test_importance_crypto_boost_applied():
+     assert parts_base.get("crypto_boost", 0) == 0
+ 
+ 
+-def test_importance_cryptographic_extra_boost():
++def test_importance_cryptographic_security_boost_preserved():
+     mod = load_module()
+     crypto_only, _ = mod.importance(
+         published_at="2026-12-03T11:00:00Z",
+@@ -176,7 +176,7 @@ def test_crypto_cross_source_merges_relaxed():
+             topic="crypto_reg",
+         ),
+     ]
+-    payload = mod.build_hot_news(rows, now=NOW)
++    payload = mod.build_hot_news(rows, now=NOW, lang="all")
+     assert payload["stats"]["clusters"] == 1
+     assert payload["top"][0]["source_count"] == 2
+ 
+@@ -226,7 +226,7 @@ def test_crypto_merge_corroboration_above_threshold():
+             topic="crypto_reg",
+         ),
+     ]
+-    payload = mod.build_hot_news(rows, now=NOW)
++    payload = mod.build_hot_news(rows, now=NOW, lang="all")
+     item = payload["top"][0]
+     corr = mod.corroboration_from_source_count(item["source_count"])
+     assert corr >= 0.815
+diff --git a/39-金融语义蒸馏系统/tests/test_events_source.py b/39-金融语义蒸馏系统/tests/test_events_source.py
+index 9271a02b6f..b9f9fbdc73 100644
+--- a/39-金融语义蒸馏系统/tests/test_events_source.py
++++ b/39-金融语义蒸馏系统/tests/test_events_source.py
+@@ -116,6 +116,33 @@ def test_timestamp_falls_back_to_event_time(tmp_path):
+     assert read_jsonl(out)[0]["timestamp"] == EVENT["event_time"]
+ 
+ 
++def test_event_language_is_propagated_or_detected(tmp_path):
++    mod = load_module()
++    events = tmp_path / "events.jsonl"
++    out = tmp_path / "semantic.jsonl"
++    explicit = {
++        **EVENT,
++        "event_id": "en-explicit",
++        "title": "Bitcoin drops amid market selloff",
++        "body": "Risk assets retreat.",
++        "lang": "en",
++    }
++    detected = {
++        **EVENT,
++        "event_id": "en-detected",
++        "title": "Ethereum fees spike amid market selloff",
++        "body": "Network activity increases.",
++    }
++    chinese = {**EVENT, "event_id": "zh", "title": "Bitcoin 哈希 ribbon 显示矿工承压"}
++    write_jsonl(events, [explicit, detected, chinese])
++
++    mod.emit_from_events(events, out, scorer=lambda text, hl: None)
++    lines = {line["trace_id"]: line for line in read_jsonl(out)}
++    assert lines["en-explicit"]["lang"] == "en"
++    assert lines["en-detected"]["lang"] == "en"
++    assert lines["zh"]["lang"] == "zh"
++
++
+ def test_model_name_is_normalized_to_four_values():
+     mod = load_module()
+     assert mod._normalize_model("yiyanghkust/finbert-tone-chinese") == "finbert-tone-chinese"
+diff --git a/39-金融语义蒸馏系统/tests/test_hot_news.py b/39-金融语义蒸馏系统/tests/test_hot_news.py
+index aacb9acd99..75d13f76a9 100644
+--- a/39-金融语义蒸馏系统/tests/test_hot_news.py
++++ b/39-金融语义蒸馏系统/tests/test_hot_news.py
+@@ -185,6 +185,56 @@ def test_trader_log_rows_are_excluded():
+     assert payload["top"] == []
+ 
+ 
++def test_hot_news_defaults_to_chinese_and_can_explicitly_include_english():
++    mod = load_module()
++    rows = [
++        row("zh", "比特币现货ETF获批上市", symbols=["BTC"], topic="crypto_reg"),
++        row(
++            "en",
++            "Bitcoin spot ETF approved",
++            origin="coindesk",
++            symbols=["BTC"],
++            topic="crypto_reg",
++            lang="en",
++        ),
++    ]
++    default_payload = mod.build_hot_news(rows, now=NOW)
++    assert [item["event_id"] for item in default_payload["top"]] == ["zh"]
++    assert default_payload["top"][0]["lang"] == "zh"
++
++    all_payload = mod.build_hot_news(rows, now=NOW, lang="all")
++    assert {item["event_id"] for item in all_payload["top"]} == {"zh", "en"}
++
++
++def test_old_english_line_without_lang_is_detected_and_hidden_by_default():
++    mod = load_module()
++    rows = [row("old-en", "Bitcoin drops amid market selloff", origin="coindesk")]
++    assert mod.build_hot_news(rows, now=NOW)["top"] == []
++    assert len(mod.build_hot_news(rows, now=NOW, lang="all")["top"]) == 1
++
++
++def test_rebuild_corrects_stale_crypto_topic_and_tags():
++    mod = load_module()
++    stale = row(
++        "stale-etf",
++        "ETF午评：酒ETF领涨2.23%，化工ETF领跌4.77%",
++        topic="crypto_reg",
++        topics=["crypto_reg"],
++        tags={
++            "event_class": "market",
++            "event_type": "market.movers.index",
++            "topics": ["crypto_reg"],
++            "asset_class": ["index"],
++        },
++    )
++    payload = mod.build_hot_news([stale], now=NOW)
++    item = payload["top"][0]
++    assert item["topic"] != "crypto_reg"
++    assert "crypto_reg" not in item["topics"]
++    assert "crypto_reg" not in item["tags"]["topics"]
++    assert item["tags"]["asset_class"] == ["index"]
++
++
+ def test_old_line_without_ranking_fields_is_recomputed():
+     mod = load_module()
+     legacy = row("t-old", "美联储逆回购接纳 1 个对手方 2.5 亿美元", origin=None)
+diff --git a/39-金融语义蒸馏系统/tests/test_news_digest.py b/39-金融语义蒸馏系统/tests/test_news_digest.py
+index 251bfdc3fd..f115e9b239 100644
+--- a/39-金融语义蒸馏系统/tests/test_news_digest.py
++++ b/39-金融语义蒸馏系统/tests/test_news_digest.py
+@@ -127,3 +127,34 @@ def test_legacy_type_survives_when_no_keyword_hit():
+     item = payload["items"][0]
+     assert item["legacy_type"] == "product"
+     assert item["event_type"] == "corporate.operations.product"
++
++
++def test_rebuild_corrects_stale_crypto_topic_without_touching_asset_class():
++    mod = _load_module()
++    stale = _row("ETF午评：酒ETF领涨，化工ETF领跌", "2026-11-15T02:00:00Z", topic="crypto_reg")
++    stale["topics"] = ["crypto_reg"]
++    stale["tags"] = {
++        "event_class": "market",
++        "event_type": "market.movers.index",
++        "topics": ["crypto_reg"],
++        "asset_class": ["index"],
++    }
++    payload = mod.build_news_digest([stale], now=NOW, window_days=7)
++    item = payload["items"][0]
++    assert item["topic"] != "crypto_reg"
++    assert "crypto_reg" not in item["topics"]
++    assert "crypto_reg" not in item["tags"]["topics"]
++    assert item["tags"]["asset_class"] == ["index"]
++
++
++def test_digest_retains_english_and_marks_language_for_old_and_new_rows():
++    mod = _load_module()
++    explicit = {**_row("Bitcoin spot ETF approved", "2026-11-15T02:00:00Z"), "lang": "en"}
++    detected = _row("Ethereum fees spike amid market selloff", "2026-11-15T03:00:00Z")
++    chinese = _row("美联储维持利率不变", "2026-11-15T04:00:00Z")
++    payload = mod.build_news_digest([explicit, detected, chinese], now=NOW, window_days=7)
++    by_title = {item["title"]: item for item in payload["items"]}
++    assert len(by_title) == 3
++    assert by_title["Bitcoin spot ETF approved"]["lang"] == "en"
++    assert by_title["Ethereum fees spike amid market selloff"]["lang"] == "en"
++    assert by_title["美联储维持利率不变"]["lang"] == "zh"
+diff --git a/39-金融语义蒸馏系统/tests/test_news_taxonomy.py b/39-金融语义蒸馏系统/tests/test_news_taxonomy.py
+index 29cb710359..826c4e0425 100644
+--- a/39-金融语义蒸馏系统/tests/test_news_taxonomy.py
++++ b/39-金融语义蒸馏系统/tests/test_news_taxonomy.py
+@@ -88,6 +88,32 @@ def test_topic_of_keeps_legacy_single_label():
+     assert t.topic_of("无关文本") == "other"
+ 
+ 
++def test_generic_etf_and_sec_are_not_crypto_topics():
++    t = load()
++    for title in (
++        "ETF午评：酒ETF领涨2.23%，化工ETF领跌4.77%",
++        "美国SEC发布上市公司信息披露指引",
++    ):
++        assert "crypto_reg" not in t.classify_event(title)["topics"]
++
++
++def test_cryptography_and_generic_hack_are_not_crypto_events():
++    t = load()
++    cyber = t.classify_event("美国加密技术升级呼声推动网络安全股大涨")
++    assert "crypto_reg" not in cyber["topics"]
++    assert cyber["event_class"] != "crypto"
++
++    hack = t.classify_event("某科技公司遭黑客攻击，客户数据泄露")
++    assert hack["event_class"] == "tech"
++    assert hack["event_type"] == "tech.cyber.breach"
++
++
++def test_crypto_etf_still_recognizes_crypto_topic():
++    t = load()
++    r = t.classify_event("比特币现货ETF正式获批上市")
++    assert "crypto_reg" in r["topics"]
++
++
+ # ── G-02：actor 标签 ─────────────────────────────────────────────
+ 
+ 

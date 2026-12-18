@@ -1,0 +1,207 @@
+{
+  "observed": "AC8_AC9_CURRENT_CODE_TEMP_DB_PASS",
+  "workdir": "/var/folders/bq/2szq0m2s51s_mq6l3rywb50m0000gn/T/explore-final-ac-10keihne",
+  "decisions": {
+    "up-shadow": {
+      "learning_status": "learned",
+      "learning_reason": "learned",
+      "counts_as_case": true,
+      "finalized_at_present": true,
+      "execution_notional": 100.0,
+      "diagnosis": {
+        "order_expected": true,
+        "order_status": "execution_bound",
+        "settlement_status": "finalized",
+        "learning_status": "learned",
+        "ftc_transition_status": "shadow_only",
+        "reason_codes": [
+          "ftc_shadow_not_counted_as_sized_execution"
+        ],
+        "next_actions": [
+          "run_ftc_lifecycle_review_for_actual_transition_decision"
+        ]
+      },
+      "ftc_epsilon_status": "done"
+    },
+    "up-sized": {
+      "learning_status": "learned",
+      "learning_reason": "learned",
+      "counts_as_case": true,
+      "finalized_at_present": true,
+      "execution_notional": 50.0,
+      "diagnosis": {
+        "order_expected": true,
+        "order_status": "execution_bound",
+        "settlement_status": "finalized",
+        "learning_status": "learned",
+        "ftc_transition_status": "sizing_applied",
+        "reason_codes": [],
+        "next_actions": [
+          "run_ftc_lifecycle_review_for_actual_transition_decision"
+        ]
+      },
+      "ftc_epsilon_status": "done"
+    },
+    "up-no-ess": {
+      "learning_status": "learned",
+      "learning_reason": "ess_id_empty_skip_ess",
+      "counts_as_case": true,
+      "finalized_at_present": true,
+      "execution_notional": 100.0,
+      "diagnosis": {
+        "order_expected": true,
+        "order_status": "execution_bound",
+        "settlement_status": "finalized",
+        "learning_status": "learned",
+        "ftc_transition_status": "not_selected",
+        "reason_codes": [
+          "ess_id_empty_skip_ess"
+        ],
+        "next_actions": [
+          "restore_ess_id_on_new_signal; no_top_ess_backfill"
+        ]
+      },
+      "ftc_epsilon_status": "done"
+    }
+  },
+  "ftc": {
+    "shadow_event": {
+      "upstream_decision_id": "up-shadow",
+      "ftc_id": "ftc-shadow",
+      "execution_decision_ids_json": "[\"exec-up-shadow\"]",
+      "realized_pnl": 10.0,
+      "fees": 0.1,
+      "settled_qty": 1.0,
+      "track": "explore",
+      "multiplier": 1.0,
+      "execution_mode": "shadow_observed",
+      "sizing_applied": 0,
+      "actual_notional": 100.0,
+      "shadow_multiplier": 0.2,
+      "updated_at": 1797351378.372895,
+      "counted": 0,
+      "evidence_synced_at": null
+    },
+    "sized_event": {
+      "upstream_decision_id": "up-sized",
+      "ftc_id": "ftc-sized",
+      "execution_decision_ids_json": "[\"exec-up-sized\"]",
+      "realized_pnl": 5.0,
+      "fees": 0.1,
+      "settled_qty": 1.0,
+      "track": "mixed",
+      "multiplier": 0.5,
+      "execution_mode": "sized",
+      "sizing_applied": 1,
+      "actual_notional": 50.0,
+      "shadow_multiplier": 0.2,
+      "updated_at": 1797351378.401658,
+      "counted": 1,
+      "evidence_synced_at": 1797351378.404743
+    },
+    "shadow_counts": {
+      "n_live_direction": 0,
+      "n_live_execution": 0
+    },
+    "sized_counts": {
+      "n_live_direction": 0,
+      "n_live_execution": 1
+    },
+    "shadow_state_n": 0,
+    "sized_state_n": 1
+  },
+  "summary": {
+    "day": "all",
+    "decisions": 3,
+    "shadow_below_threshold": 0,
+    "live_explore": 0,
+    "normal": 3,
+    "disabled": 0,
+    "finalized": 3,
+    "learned_cases": 3,
+    "realized_pnl": 16.0,
+    "admission_explore_decisions": 0,
+    "ftc_explore_selections": 0,
+    "explore_candidate_empty": 0,
+    "attribution_unavailable": 1,
+    "unresolved_attribution_pending": 1,
+    "settlement_pending": 0,
+    "learning_unconfirmed": 0,
+    "ftc_epsilon_update_failed": 0,
+    "no_execution_bound": 0,
+    "execution_id_binding_missing": 0,
+    "settlement_blocked": 0,
+    "settlement_open": 0,
+    "ftc_shadow_not_counted": 1,
+    "ftc_transition_review_pending": 2,
+    "diagnostic_decisions": [
+      {
+        "upstream_decision_id": "up-no-ess",
+        "symbol": "BTC",
+        "diagnosis": {
+          "order_expected": true,
+          "order_status": "execution_bound",
+          "settlement_status": "finalized",
+          "learning_status": "learned",
+          "ftc_transition_status": "not_selected",
+          "reason_codes": [
+            "ess_id_empty_skip_ess"
+          ],
+          "next_actions": [
+            "restore_ess_id_on_new_signal; no_top_ess_backfill"
+          ]
+        }
+      }
+    ],
+    "diagnostic_decisions_truncated": 0
+  },
+  "unresolved": [
+    {
+      "fill_id": "fill-unattributed-99",
+      "reason_code": "attribution_unavailable",
+      "status": "pending",
+      "first_seen_at": "2026-12-15T16:16:18.443421+00:00",
+      "last_seen_at": "2026-12-15T16:16:18.443421+00:00",
+      "occurrence_count": 1,
+      "resolved_at": null,
+      "details": {
+        "fill_id": "fill-unattributed-99"
+      }
+    }
+  ],
+  "bridge_calls": [
+    "up-shadow",
+    "up-sized",
+    "up-no-ess"
+  ],
+  "integrity": "ok",
+  "epsilon_recovery": {
+    "calls": [
+      [
+        "up-shadow",
+        0.61,
+        0.1
+      ],
+      [
+        "up-sized",
+        0.61,
+        0.1
+      ],
+      [
+        "up-no-ess",
+        0.61,
+        0.01
+      ]
+    ],
+    "report": {
+      "processed": 0,
+      "finalized": [],
+      "learned": [],
+      "failed": 0,
+      "skipped": [],
+      "reason_codes": []
+    },
+    "all_done": true
+  },
+  "diagnosis_refreshed_with_final_code": true
+}

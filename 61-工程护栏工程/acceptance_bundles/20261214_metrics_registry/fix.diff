@@ -1,0 +1,42 @@
+diff --git a/61-工程护栏工程/metrics/collect.py b/61-工程护栏工程/metrics/collect.py
+index fc471d153f..d467f17a32 100644
+--- a/61-工程护栏工程/metrics/collect.py
++++ b/61-工程护栏工程/metrics/collect.py
+@@ -54,7 +54,7 @@ CI_GUARD_KEYWORDS = (
+ 
+ # ── 各数据源采集 ───────────────────────────────────────────────────
+ _STATUS_RE = re.compile(r"\b(active|draft|deprecated|ratchet)\b")
+-_ID_RE = re.compile(r"^GR-L\d+-\d+$")
++_ID_RE = re.compile(r"^GR-(?:(?:L\d+|PIPE)-\d+|F\d+)$")
+ 
+ 
+ def _extract_status(cell: str) -> str:
+diff --git a/61-工程护栏工程/metrics/tests/test_collect.py b/61-工程护栏工程/metrics/tests/test_collect.py
+index 6295edd153..6d410b6a35 100644
+--- a/61-工程护栏工程/metrics/tests/test_collect.py
++++ b/61-工程护栏工程/metrics/tests/test_collect.py
+@@ -72,6 +72,24 @@ def test_parse_registry_excludes_header_and_handles_backtick_pipes(tmp_path, mon
+     assert row6["status"] == "draft"
+ 
+ 
++def test_parse_registry_includes_financial_and_pipeline_rules(tmp_path, monkeypatch):
++    f = tmp_path / "reg.md"
++    f.write_text(
++        SAMPLE_REGISTRY
++        + "| GR-F3 | F | 增量价值门禁 | 45 value-gate | SPEC §2.2 | blocking | **active** | pass |\n"
++        + "| GR-PIPE-001 | F | 晋级状态机 | 45 promotion | SPEC §5 | blocking | **active** | pass |\n",
++        encoding="utf-8",
++    )
++    monkeypatch.setattr(collect, "REGISTRY", f)
++
++    result = collect.parse_registry()
++
++    assert result["total"] == 6
++    assert result["by_status"] == {"active": 4, "draft": 2}
++    ids = {r["id"] for r in result["rows"]}
++    assert {"GR-F3", "GR-PIPE-001"} <= ids
++
++
+ # ── parse_baselines / parse_boundaries 烟雾 ────────────────────────
+ def test_parse_baselines_real_file():
+     result = collect.parse_baselines()

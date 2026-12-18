@@ -319,11 +319,15 @@ def test_reflector():
     decision = reflector.decide("A0", result, state, graph, 1, 3)
     assert decision.action == ReflectAction.CONTINUE
 
-    # 成功但置信度极低 → 可能终止
+    # 成功但置信度极低 → 重做（REDO）
     result2 = NodeResult(node_id="A1", confidence=0.1)
     state.update("A1", result2)
     decision2 = reflector.decide("A1", result2, state, graph, 2, 3)
-    assert decision2.action in (ReflectAction.CONTINUE, ReflectAction.EARLY_TERMINATE)
+    assert decision2.action in (
+        ReflectAction.REDO,
+        ReflectAction.CONTINUE,
+        ReflectAction.EARLY_TERMINATE,
+    )
 
     print("✅ Reflector 测试通过")
 
@@ -519,7 +523,8 @@ def test_compressor():
 
     assert len(state.trace) == 30
 
-    compressor = ContextCompressor(keep_recent_trace=10, keep_recent_results=10)
+    # anchor_nodes=0：关闭 24 BAC 首部锚点保留，验证纯 keep_recent_trace 语义
+    compressor = ContextCompressor(keep_recent_trace=10, keep_recent_results=10, anchor_nodes=0)
     result = compressor.compress(state)
 
     assert result.original_size > 0

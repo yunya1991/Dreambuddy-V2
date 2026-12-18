@@ -1,0 +1,57 @@
+{
+  "audit_id": "eight-dim-20261205-5a3250ba0377144a",
+  "as_of": "2026-12-05",
+  "read_only": true,
+  "db": {
+    "db_path": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/23-四层闭环自进化交易架构/data/factor_panel_v1.db",
+    "db_sha256_16": "5a3250ba0377144a",
+    "db_bytes": 3158016,
+    "db_mtime_utc": "2026-12-03T14:22:14Z",
+    "code_git_head": "883c8c6867841d0e80ac69cc16d24d4e846fcd94",
+    "bridge_source": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/23-四层闭环自进化交易架构/dreambuddy_evolution/core/exogenous_data_bridge.py",
+    "bridge_sha256_16": "8b9cd7d08c0e9992",
+    "script": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/23-四层闭环自进化交易架构/scripts/audit_eight_dim_coverage.py"
+  },
+  "summary": {
+    "dimensions": 8,
+    "factors": 36,
+    "factors_usable_for_training": 34,
+    "factors_unavailable": [
+      "stablecoin_total"
+    ],
+    "zero_placeholder_risk_factors": [
+      "fed_hold_prob"
+    ],
+    "invalid_timestamp_rows_total": 3152
+  },
+  "db_findings": {
+    "table": "mm_metrics",
+    "columns": [
+      "source",
+      "sub_category",
+      "metric_name",
+      "metric_value",
+      "timestamp"
+    ],
+    "total_rows": 62236,
+    "negative_timestamp_rows": 3140,
+    "future_timestamp_rows": 9,
+    "has_pit_fields": [],
+    "missing_pit_fields": [
+      "available_at",
+      "event_time",
+      "ingested_at",
+      "observed_at",
+      "published_at",
+      "revision_id",
+      "vintage_id"
+    ]
+  },
+  "panel_json": {
+    "exists": true,
+    "rows": 6072,
+    "columns_per_row": 36,
+    "has_timestamp_column": false,
+    "note": "矩阵无时间列，无法单独绑定 as_of/snapshot；只能与 DB 重建流程联合使用"
+  }
+}

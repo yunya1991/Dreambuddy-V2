@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<!-- AUTO-GENERATED from templates/post.html — 禁止手改；改模板后跑 build_site.py --write -->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DGS10与一次交易记录：系统研究笔记 · 二十三画生</title>
+<meta name="description" content="CPIAUCSL 最新值 337.476index，处于近 30 个观测的 100% 分位；风险资产的估值扩张仍受折现与流动性约束">
+<link rel="alternate" type="application/rss+xml" title="二十三画生 · 研究博客 RSS" href="feed.xml">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="../index.html">
+      <img src="../assets/logo.jpg" alt="logo">
+      <span>二十三画生</span>
+    </a>
+    <nav class="nav-links">
+      <a href="../index.html">产品介绍</a>
+      <a href="../trial.html">免费体检</a>
+      <a href="../guide.html">使用说明</a>
+      <a href="index.html" class="active">研究博客</a>
+    </nav>
+  </div>
+</header>
+
+<main class="section">
+  <div class="wrap">
+    <article class="post">
+      <p class="hint"><a href="index.html">← 返回研究博客</a></p>
+      <h1>DGS10与一次交易记录：系统研究笔记</h1>
+      <p class="post-meta">2026-11-22 · <span class="tag">宏观</span> <span class="tag">交易日记</span> <span class="tag">数据研究</span></p>
+      <div class="series-box">
+        <p class="series-label">系列 · <strong>欧易研究笔记</strong> · 第 1 / 7 篇</p>
+        <nav class="series-jump"><a href="index.html#series-okx-research-notes">系列目录</a> · <a href="fixed-20261123t021114.html">下一篇：科技板块回调，快钱撤退为何还没见底？ →</a></nav>
+      </div>
+      <div class="prose">
+<h2>DGS10与一次交易记录：系统研究笔记</h2>
+<h3>导语</h3>
+<p>这篇记录来自系统的一次真实运行：一边是可复核的宏观与市场数据，一边是一笔交易的进入与退出理由。我们不复述行情，只回答一个问题——在当前利率、美元与风险偏好的组合下，这笔交易依赖的假设是否仍然成立。选择记录而不是喊单，是因为事实、口径与失效条件可以复核，而情绪与点位不能。</p>
+<h3>为什么记录这件事</h3>
+<p>系统每小时运行一次，真正值得留下的不是每一次波动，而是“为什么开、为什么平、什么情况下判断失效”。把这些理由与宏观数据放在同一张表里，才能区分运气与逻辑：同样的信号在不同利率与波动环境下，胜率与回撤可能完全不同。记录的目的不是证明判断正确，而是让下一次决策有可追溯的参照。</p>
+<figure class="post-figure"><img src="../assets/charts/c-20261122T122915-b346e3/c3_macro_blog.png" alt="宏观分位" loading="lazy" style="max-width:100%;border-radius:12px"><figcaption>宏观分位</figcaption></figure>
+<h3>数据事实</h3>
+<table>
+<thead><tr>
+<th>事实</th>
+<th>数值</th>
+<th>日期</th>
+<th>方法</th>
+<th>样本</th>
+<th>来源</th>
+</tr></thead>
+<tbody>
+<tr><td>CPIAUCSL 最新值 337.476index，处于近 30 个观测的 100% 分位</td><td>337.48index</td><td>2026-10-01</td><td>M12</td><td>30</td><td>FRED</td></tr>
+<tr><td>DGS10 最新值 5.04%，处于近 30 个观测的 47% 分位</td><td>5.04%</td><td>2026-11-19</td><td>M12</td><td>30</td><td>FRED</td></tr>
+<tr><td>UNRATE 最新值 4.1%，处于近 30 个观测的 37% 分位</td><td>4.1%</td><td>2026-10-01</td><td>M12</td><td>30</td><td>FRED</td></tr>
+<tr><td>XAU-USDT-SWAP close：账本空头，影子矛盾同向低置信，退出循环建议减仓</td><td>-</td><td>2026-11-22</td><td>J1</td><td>4</td><td>OKA journal</td></tr>
+<tr><td>上证综指 收盘 3533.79，日涨跌 -1.23%，20日涨跌 -4.25%</td><td>3533.79</td><td>2026-11-20</td><td>M01</td><td>320</td><td>腾讯行情(前复权)</td></tr>
+<tr><td>深证成指 收盘 10256.39，日涨跌 -3.09%，20日涨跌 -12.14%</td><td>10256.39</td><td>2026-11-20</td><td>M01</td><td>320</td><td>腾讯行情(前复权)</td></tr>
+<tr><td>Federal Reserve Board releases results from survey of senior</td><td>-</td><td>2026-11-20</td><td>E1</td><td>1</td><td>美联储新闻发布</td></tr>
+</tbody>
+</table>
+<p>上述事实均来自系统可复核口径，缺少日期、方法或样本量的观察不会写入正文。</p>
+<h3>三层解释</h3>
+<h4>市场结构</h4>
+<p>BTC-USDT-SWAP 近 48 小时收盘价与 24 小时涨跌幅 0.0056%</p>
+<h4>宏观与流动性</h4>
+<p>DGS10 最新值 5.04%，处于近 30 个观测的 47% 分位；CPIAUCSL 最新值 337.476index，处于近 30 个观测的 100% 分位；UNRATE 最新值 4.1%，处于近 30 个观测的 37% 分位</p>
+<h4>跨资产与地缘</h4>
+<p>上证综指 收盘 3533.79，日涨跌 -1.23%，20日涨跌 -4.25%；深证成指 收盘 10256.39，日涨跌 -3.09%，20日涨跌 -12.14%</p>
+<p>把三层放在一起看，结论会更克制：市场结构回答“能不能承受波动”，宏观回答“估值有没有支撑”，跨资产回答“资金是否在同一个方向下注”。三者不一致时，我们倾向于降低风险预算，而不是用单一指标说服自己。</p>
+<h3>反面证据与失效条件</h3>
+<p>最强反面逻辑是：反面证据：样本区间有限，跨资产传导可能弱于历史均值；若宏观变量反转，本文观察项将失效</p>
+<p>失效条件：若宏观变量方向反转、波动率快速回落或系统信号与价格出现持续背离，本文的观察框架需要重新校准。我们不预测点位，只记录假设与验证方式。</p>
+<h3>观察清单</h3>
+<ul>
+<li>观察：利率与通胀组合是否继续压制估值</li>
+<li>观察：美元与黄金的相对强弱是否延续</li>
+<li>观察：宏观数据下一次更新后的方向是否延续</li>
+</ul>
+<h3>方法与口径</h3>
+<p>本记录只使用三类证据：系统交易日记（理由、失效条件、风险预算）、云端只读快照（周期、战略、矛盾与链路状态）、公开宏观与行情数据（FRED、OKX 公共接口）。每条事实都标注数据日期、方法编号与样本量；缺少任一字段的观察只进入内部统计，不进入正文。跨资产与宏观事实的占比不低于一半，以避免把单一市场噪声误读为全局结论。本文不提供买卖建议，也不预测点位。如果后续数据推翻当前假设，我们会在下一期明确标注“已被新版本取代”，而不是删除旧记录。</p>
+<figure class="post-figure"><img src="../assets/charts/c-20261122T122915-b346e3/c2_events_blog.png" alt="c2_events" loading="lazy" style="max-width:100%;border-radius:12px"><figcaption>c2_events</figcaption></figure>
+<figure class="post-figure"><img src="../assets/charts/c-20261122T122915-b346e3/c4_market_blog.png" alt="c4_market" loading="lazy" style="max-width:100%;border-radius:12px"><figcaption>c4_market</figcaption></figure>
+<h3>数据附录</h3>
+<ul>
+<li>数据日期：2026-11-22</li>
+<li>方法编号：E1、J1、M01、M12、M21</li>
+<li>样本量：见上表 n 列</li>
+<li>来源与许可：FRED（Public Domain）、OKX 公共行情（Public）、系统内部记录（Internal）</li>
+<li>缺失项：social</li>
+<li>事实溯源完整率：100.0%</li>
+</ul>
+<blockquote><p>本文为系统研究记录，不构成投资建议；历史统计不代表未来。</p></blockquote>
+      </div>
+      <div class="post-cta">
+        <h3>把你的 Skill 也体检一遍</h3>
+        <p>免费体检会检查结构、版本、示例可执行性与敏感信息泄露，给出总分与逐项修复建议。</p>
+        <p style="margin-top:12px"><a class="btn btn-primary" href="../trial.html">开始免费体检</a></p>
+      </div>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>二十三画生 · 研究博客</span>
+    <span><a href="index.html">研究博客</a> · <a href="https://skillhub.cn/dashboard" target="_blank" rel="noopener">SkillHub 控制台</a> · <a href="../privacy.html">隐私说明</a></span>
+  </div>
+</footer>
+
+</body>
+</html>

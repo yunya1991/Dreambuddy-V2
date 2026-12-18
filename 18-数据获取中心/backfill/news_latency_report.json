@@ -1,0 +1,57 @@
+{
+  "input": "18-数据获取中心/data_center/events/bodies.jsonl",
+  "rows_total": 11735,
+  "invalid_ts": 0,
+  "negative_skew_gt_60s": 0,
+  "gt_7d": 0,
+  "overall": {
+    "n": 11735,
+    "median_s": 698.53,
+    "p90_s": 1624.84,
+    "p99_s": 5689.33,
+    "le_60s_pct": 5.22,
+    "le_300s_pct": 25.33
+  },
+  "by_source": {
+    "sina_finance": {
+      "n": 4376,
+      "median_s": 637.34,
+      "p90_s": 1598.68,
+      "p99_s": 5178.16,
+      "le_60s_pct": 6.22,
+      "le_300s_pct": 27.86
+    },
+    "odaily_newsflash": {
+      "n": 3357,
+      "median_s": 965.7,
+      "p90_s": 1676.25,
+      "p99_s": 2199.65,
+      "le_60s_pct": 4.05,
+      "le_300s_pct": 17.07
+    },
+    "jin10": {
+      "n": 1669,
+      "median_s": 484.42,
+      "p90_s": 1217.78,
+      "p99_s": 1846.73,
+      "le_60s_pct": 4.13,
+      "le_300s_pct": 32.23
+    },
+    "cls": {
+      "n": 1184,
+      "median_s": 607.48,
+      "p90_s": 1601.26,
+      "p99_s": 10975.33,
+      "le_60s_pct": 7.26,
+      "le_300s_pct": 30.15
+    },
+    "wallstreetcn": {
+      "n": 1149,
+      "median_s": 677.84,
+      "p90_s": 2006.63,
+      "p99_s": 6817.91,
+      "le_60s_pct": 4.35,
+      "le_300s_pct": 24.8
+    }
+  }
+}

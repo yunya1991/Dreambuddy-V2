@@ -285,14 +285,6 @@ class EvolutionExitLoop:
         _entry_epoch = _to_epoch(pos.get("entry_time"))
         age_sec = max(0.0, time.time() - _entry_epoch) if _entry_epoch > 0 else 0.0
 
-        _known_epoch = str(
-            (self._engine_state(engine, coin, pos_side) or {}).get("position_epoch") or ""
-        )
-        _position_epoch = self._resolve_position_epoch(
-            pos, inst_id, pos_side, allow_query=bool(_known_epoch)
-        )
-        self._sync_position_epoch(engine, coin, pos_side, _position_epoch)
-
         ctx: dict[str, Any] = {
             "symbol": coin,
             "inst_id": inst_id,
@@ -312,7 +304,6 @@ class EvolutionExitLoop:
             "regime": str(pos.get("regime") or ""),
             "d_star": str(pos.get("d_star") or ""),
             "trace_id": _trace_id,
-            "position_epoch": _position_epoch,
             "atr_pct": 0.02,
             "current_sl_px": 0.0,
             "current_tp_px": 0.0,
@@ -372,66 +363,7 @@ class EvolutionExitLoop:
         if decision.action == "partial_close":
             _pct = float((decision.params or {}).get("partial_pct", 0.5) or 0.5)
             _pct = max(0.1, min(0.9, _pct))
-            _batch = (decision.params or {}).get("batch")
-            if _batch is not None:
-                _batch = int(_batch)
-                _epoch = str(ctx.get("position_epoch") or "").strip()
-                if not _epoch:
-                    _epoch = self._resolve_position_epoch(pos, inst_id, pos_side, allow_query=True)
-                    ctx["position_epoch"] = _epoch
-                    self._sync_position_epoch(engine, coin, pos_side, _epoch)
-                if not _epoch:
-                    self._rollback_partial_batch(engine, coin, pos_side, _batch)
-                    self._log(
-                        f"[ExitLoop] {coin} 规则4 batch{_batch} 缺少交易所持仓 cTime，"
-                        "fail-closed 跳过；其他风控离场不受影响",
-                        "WARN",
-                    )
-                    return {"status": "skipped", "reason": "position_epoch_required"}
-                if not self._batch_idempotency_available():
-                    self._rollback_partial_batch(engine, coin, pos_side, _batch)
-                    self._log(
-                        f"[ExitLoop] {coin} batch{_batch} 无持久化 outbox 可核验，"
-                        "fail-closed 跳过",
-                        "WARN",
-                    )
-                    return {"status": "skipped", "reason": "batch_idempotency_unavailable"}
-                try:
-                    _completed = self._highest_successful_exit_batch(inst_id, pos_side, _epoch)
-                except Exception as exc:  # noqa: BLE001 — 无法核验则禁止本批下单
-                    self._rollback_partial_batch(engine, coin, pos_side, _batch)
-                    self._log(
-                        f"[ExitLoop] {coin} batch{_batch} 幂等记录查询失败，"
-                        f"fail-closed 跳过: {exc}",
-                        "WARN",
-                    )
-                    return {"status": "skipped", "reason": "batch_idempotency_unavailable"}
-                _completed_batch = int(_completed[0]) if _completed else 0
-                _duplicate = _completed[1] if _completed else {}
-                if _completed_batch >= _batch:
-                    self._advance_partial_batch(engine, coin, pos_side, _epoch, _completed_batch)
-                    self._log(
-                        f"[ExitLoop] {coin} 同持仓周期 {_epoch} 已成功至 "
-                        f"batch{_completed_batch}，当前 batch{_batch} 跳过 "
-                        f"({_duplicate.get('decision_id')})",
-                        "WARN",
-                    )
-                    return {
-                        "status": "skipped",
-                        "reason": "exit_batch_already_executed",
-                        "batch": _batch,
-                        "completed_batch": _completed_batch,
-                        "position_epoch": _epoch,
-                        "decision_id": _duplicate.get("decision_id"),
-                    }
-            _close_res = self._execute_close(
-                pos, inst_id, coin, pos_side, _pct, decision, ctx, on_closed
-            )
-            if _batch is not None and _close_res.get("status") != "executed":
-                self._rollback_partial_batch(engine, coin, pos_side, _batch)
-            elif _batch is not None:
-                self._advance_partial_batch(engine, coin, pos_side, _epoch, _batch)
-            return _close_res
+            return self._execute_close(pos, inst_id, coin, pos_side, _pct, decision, ctx, on_closed)
 
         if decision.action in ("adjust_sl_tp", "trailing"):
             return self._apply_sl_tp(pos, inst_id, coin, decision, ctx)
@@ -641,136 +573,6 @@ class EvolutionExitLoop:
             )
             self._log(f"[ExitLoop] {coin} ShadowRL 记录异常(FAIL-OPEN): {e}", "DEBUG")
 
-    def _resolve_position_epoch(
-        self, pos, inst_id: str, pos_side: str, *, allow_query: bool = True
-    ) -> str:
-        """返回 OKX 当前持仓周期 cTime（毫秒字符串）。
-
-        cTime 在分批减仓期间保持不变，同标的重新开仓后变化。优先使用 runner
-        已附带的交易所快照；规则4缺少快照时允许强制查询，绝不使用账本陈旧
-        opened_at 或本地推断代替。
-        """
-        _pos_epoch = pos.get("position_epoch") or pos.get("cTime") or pos.get("ctime")
-        if _pos_epoch not in (None, "", 0, "0"):
-            try:
-                return str(int(float(_pos_epoch)))
-            except (TypeError, ValueError):
-                return ""
-        if not allow_query or self._okx is None:
-            return ""
-        try:
-            _q = self._okx.get_positions(inst_id) or {}
-            if not _q.get("ok") or _q.get("query_failed"):
-                return ""
-            _cands = [
-                p for p in (_q.get("positions") or []) if abs(float(p.get("pos", 0) or 0)) > 0
-            ]
-            _match = next((p for p in _cands if p.get("pos_side") == pos_side), None)
-            if _match is None:
-                _match = next((p for p in _cands if p.get("pos_side") in (None, "", "net")), None)
-            if _match is None and len(_cands) == 1:
-                _match = _cands[0]
-            if _match is None:
-                return ""
-            _raw = _match.get("cTime") or _match.get("ctime") or _match.get("position_epoch")
-            if _raw in (None, "", 0, "0"):
-                return ""
-            return str(int(float(_raw)))
-        except Exception as exc:  # noqa: BLE001 — 规则4对此 fail-closed
-            self._log(f"[ExitLoop] {inst_id} 读取持仓 cTime 失败: {exc}", "WARN")
-            return ""
-
-    @staticmethod
-    def _engine_state(engine, coin: str, pos_side: str) -> dict[str, Any] | None:
-        _fn = getattr(engine, "_state_for", None)
-        if not callable(_fn):
-            return None
-        try:
-            return _fn(coin, pos_side)
-        except Exception:  # noqa: BLE001 — 测试替身/非标准 engine 不影响下单
-            return None
-
-    def _sync_position_epoch(self, engine, coin: str, pos_side: str, position_epoch: str) -> None:
-        if not position_epoch:
-            return
-        _st = self._engine_state(engine, coin, pos_side)
-        if _st is None:
-            return
-        _old_epoch = str(_st.get("position_epoch") or "")
-        if _old_epoch and _old_epoch != position_epoch:
-            _cleanup = getattr(engine, "cleanup_position", None)
-            if callable(_cleanup):
-                try:
-                    _cleanup(coin, pos_side)
-                except Exception:  # noqa: BLE001
-                    _st.clear()
-            else:
-                _st["partial_batch"] = 0.0
-                _st["peak_price"] = 0.0
-                _st["peak_upl_ratio"] = 0.0
-                _st["initial_risk_px"] = 0.0
-                _st["trailing_armed"] = 0.0
-                _st["be_armed"] = 0.0
-            _st = self._engine_state(engine, coin, pos_side)
-            self._log(
-                f"[ExitLoop] {coin} 检测到新持仓周期 {position_epoch}，"
-                f"清理旧周期 {_old_epoch} 的分批/峰值状态",
-                "INFO",
-            )
-        if _st is not None:
-            _st["position_epoch"] = position_epoch
-
-    def _advance_partial_batch(
-        self, engine, coin: str, pos_side: str, position_epoch: str, batch: int
-    ) -> None:
-        _st = self._engine_state(engine, coin, pos_side)
-        if _st is None:
-            return
-        if str(_st.get("position_epoch") or "") != position_epoch:
-            self._sync_position_epoch(engine, coin, pos_side, position_epoch)
-            _st = self._engine_state(engine, coin, pos_side)
-        if _st is not None:
-            _st["partial_batch"] = max(int(_st.get("partial_batch") or 0), batch)
-
-    def _rollback_partial_batch(self, engine, coin: str, pos_side: str, batch: int) -> None:
-        _st = self._engine_state(engine, coin, pos_side)
-        if _st is None:
-            return
-        if int(_st.get("partial_batch") or 0) <= batch:
-            _st["partial_batch"] = float(max(0, batch - 1))
-
-    def _batch_idempotency_available(self) -> bool:
-        _box = getattr(self._dispatcher, "_outbox", None)
-        return _box is not None and callable(getattr(_box, "has_successful_exit_batch", None))
-
-    def _highest_successful_exit_batch(
-        self, inst_id: str, pos_side: str, position_epoch: str
-    ) -> tuple[int, dict[str, Any]] | None:
-        _box = getattr(self._dispatcher, "_outbox", None)
-        _epoch_value = float(position_epoch)
-        _since = _epoch_value / 1000.0 if _epoch_value > 10_000_000_000 else _epoch_value
-        _fn = getattr(_box, "highest_successful_exit_batch", None)
-        if callable(_fn):
-            return _fn(
-                symbol=inst_id,
-                direction=pos_side,
-                position_epoch=position_epoch,
-                since=_since,
-            )
-        # 兼容只实现精确查询的测试/自定义 outbox。
-        _matches = []
-        for _batch in (1, 2, 3):
-            _row = _box.has_successful_exit_batch(
-                symbol=inst_id,
-                direction=pos_side,
-                position_epoch=position_epoch,
-                batch=_batch,
-                since=_since,
-            )
-            if _row is not None:
-                _matches.append((_batch, _row))
-        return max(_matches, key=lambda item: item[0]) if _matches else None
-
     def _resolve_close_sz(self, pos, inst_id: str, pos_side: str, ratio: float) -> float:
         """解析平仓数量（支持小数合约，禁止 int 截断）。
 
@@ -870,8 +672,6 @@ class EvolutionExitLoop:
             )
             return {"status": "failed", "reason": "size_unknown"}
 
-        _params = getattr(decision, "params", None) or {}
-        _batch = _params.get("batch")
         _sig = build_exit_decision(
             symbol=inst_id,
             direction=pos_side,
@@ -881,11 +681,7 @@ class EvolutionExitLoop:
             reason=str(decision.reason or f"23 exit {inst_id}"),
             d_star=str(ctx.get("d_star") or ""),
             regime=str(ctx.get("regime") or ""),
-            position_epoch=_batch and ctx.get("position_epoch"),
-            batch=_batch,
         )
-        if _batch is not None:
-            _sig["payload"]["position_epoch"] = str(ctx.get("position_epoch") or "")
         _chain = str(_sig.get("decision_id") or "")
         emit_stage(
             "E4",

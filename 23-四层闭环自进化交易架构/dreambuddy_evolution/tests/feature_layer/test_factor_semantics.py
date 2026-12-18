@@ -14,7 +14,7 @@ EXPECTED_FACTORS = set(PR.PROCESSING_REGISTRY)
 
 def test_semantics_covers_every_registered_factor():
     assert set(S.FACTOR_SEMANTICS) == EXPECTED_FACTORS
-    assert len(S.FACTOR_SEMANTICS) == len(EXPECTED_FACTORS)
+    assert len(S.FACTOR_SEMANTICS) == 42
     assert S.get_semantics("etf_total_flow") is S.FACTOR_SEMANTICS["etf_total_flow"]
 
 
@@ -25,7 +25,7 @@ def test_every_factor_has_meaning_transmission_and_statistic_basis():
         assert len(sem.transmission) >= 10, name
         assert len(sem.statistic_basis) >= 6, name
         assert sem.caveats, name
-        assert sem.leader_asset in {"BTC", "XAU", "XCU", "CL", "US500", "NVDA"}, name
+        assert sem.leader_asset == "BTC"
 
 
 def test_axis_polarity_extremum_are_consistent():
@@ -160,19 +160,7 @@ def test_same_source_caveats_are_competition_based():
 
 
 def test_news_and_event_timing_are_non_directional():
-    for name in (
-        "news_count_24h",
-        "total_news_records",
-        "days_to_fomc",
-        # P0-D D2（2026-12-17）：各类市场级 GDELT 新闻量只表征注意力
-        "gold_news_volume",
-        "copper_news_volume",
-        "oil_news_volume",
-        "equity_news_volume",
-        "nvda_news_volume",
-        # P0-D D3（2026-12-17）：原油 C7 流动性代理（持仓量）不指多空
-        "wti_open_interest",
-    ):
+    for name in ("news_count_24h", "total_news_records", "days_to_fomc"):
         sem = S.get_semantics(name)
         assert sem.force_axis == S.AXIS_NON_DIRECTIONAL, name
         assert sem.direction_polarity == S.POLARITY_NONE, name
@@ -204,7 +192,7 @@ def test_dataclass_rejects_invalid_enum():
 def test_semantics_hash_is_stable_and_covers_all_entries():
     assert len(S.semantics_hash()) == 64
     assert S.semantics_hash() == S.semantics_hash()
-    assert S.validate_semantics_registry() == len(S.FACTOR_SEMANTICS)
+    assert S.validate_semantics_registry() == 42
 
 
 _POSITIONAL = {
@@ -216,12 +204,6 @@ _POSITIONAL = {
     "reserve_risk",
     # C2 扩容（2026-12-12）
     "opt_put_call_oi_ratio",
-    # 多资产类别（2026-12-17）：CBOE put/call 水平读恐慌/自满
-    "cboe_index_pc_ratio",
-    "cboe_total_pc_ratio",
-    # P0-D D1（2026-12-17）：GVZ/OVX 商品隐含波动率水平读恐慌/自满
-    "gold_implied_vol",
-    "oil_implied_vol",
 }
 
 
@@ -233,7 +215,7 @@ def test_positional_factors_declare_explicit_level_direction():
         sem = S.FACTOR_SEMANTICS[name]
         # 变化方向极性保持 none：变化不贡献方向，方向由水平给出，两者不混用
         assert sem.direction_polarity == S.POLARITY_NONE, name
-        assert sem.level_polarity in {S.LEVEL_INVERSE, S.LEVEL_SAME}, name
+        assert sem.level_polarity == S.LEVEL_INVERSE, name
         assert sem.level_direction_rule, name
         assert "+1" in sem.level_direction_rule and "-1" in sem.level_direction_rule, name
         assert sem.force_expression.startswith("level_map("), name

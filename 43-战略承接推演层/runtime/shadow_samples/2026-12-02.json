@@ -1,0 +1,356 @@
+{
+  "schema": "shadow_sample.v1",
+  "date": "2026-12-02",
+  "generated_at": "2026-12-02T05:41:33.776662+00:00",
+  "signal_count": 23,
+  "baseline_11_available": false,
+  "baseline_11_count": 0,
+  "signals": [
+    {
+      "symbol": "AMZN",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "us_stock",
+      "five_scores": {
+        "dao": 48,
+        "di": 59,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 58
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "ARB",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "crypto_usdt",
+      "five_scores": {
+        "dao": 57,
+        "di": 40,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 54
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "BMNR",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "us_stock",
+      "five_scores": {
+        "dao": 54,
+        "di": 38,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 58
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "BNB",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "crypto_usdt",
+      "five_scores": {
+        "dao": 54,
+        "di": 37,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 56
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "BTC",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "crypto_usdt",
+      "five_scores": {
+        "dao": 54,
+        "di": 37,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 58
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "COIN",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "us_stock",
+      "five_scores": {
+        "dao": 54,
+        "di": 39,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 57
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "CRCL",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "us_stock",
+      "five_scores": {
+        "dao": 54,
+        "di": 43,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 57
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "ETH",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "crypto_usdt",
+      "five_scores": {
+        "dao": 54,
+        "di": 37,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 57
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "GOOGL",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "us_stock",
+      "five_scores": {
+        "dao": 57,
+        "di": 51,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 58
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "HYPE",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "crypto_usdt",
+      "five_scores": {
+        "dao": 51,
+        "di": 40,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 55
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "LINK",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "crypto_usdt",
+      "five_scores": {
+        "dao": 57,
+        "di": 40,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 55
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "MSTR",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "us_stock",
+      "five_scores": {
+        "dao": 54,
+        "di": 39,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 58
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "MU",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "us_stock",
+      "five_scores": {
+        "dao": 51,
+        "di": 47,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 57
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "NVDA",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "us_stock",
+      "five_scores": {
+        "dao": 54,
+        "di": 46,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 58
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "OKB",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "crypto_usdt",
+      "five_scores": {
+        "dao": 57,
+        "di": 40,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 55
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "PUMP",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "crypto_usdt",
+      "five_scores": {
+        "dao": 57,
+        "di": 40,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 53
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "SNDK",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "us_stock",
+      "five_scores": {
+        "dao": 54,
+        "di": 45,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 58
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "SOL",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "crypto_usdt",
+      "five_scores": {
+        "dao": 57,
+        "di": 41,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 53
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "SPCX",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "us_stock",
+      "five_scores": {
+        "dao": 54,
+        "di": 51,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 53
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "UNI",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "crypto_usdt",
+      "five_scores": {
+        "dao": 57,
+        "di": 40,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 56
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "XAG",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "precious_metal",
+      "five_scores": {
+        "dao": 54,
+        "di": 39,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 57
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "XAU",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "precious_metal",
+      "five_scores": {
+        "dao": 57,
+        "di": 37,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 58
+      },
+      "default_ratio": 0.12,
+      "total": null
+    },
+    {
+      "symbol": "ZEC",
+      "direction": null,
+      "confidence": null,
+      "asset_class": "crypto_usdt",
+      "five_scores": {
+        "dao": 54,
+        "di": 40,
+        "fa": 61,
+        "jiang": 51,
+        "tian": 57
+      },
+      "default_ratio": 0.12,
+      "total": null
+    }
+  ],
+  "baseline_11": []
+}

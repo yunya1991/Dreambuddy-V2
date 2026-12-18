@@ -10,7 +10,20 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent / "dreambuddy_evolution"))
 sys.path.insert(0, str(Path(__file__).parent.parent / "dreambuddy_evolution" / "engines"))
 
+import pytest  # noqa: I001
 from reverse_case_store import ReverseCaseStore
+
+
+@pytest.fixture(autouse=True)
+def _allow_legacy_test_writes(monkeypatch):
+    """存储/检索既有测试不评估 GR-F5 价值；门禁由专门测试覆盖。"""
+    import reverse_case_store
+
+    monkeypatch.setattr(
+        reverse_case_store,
+        "verify_admission",
+        lambda record, **kwargs: {"verdict": "pass", "allowed": True},
+    )
 
 
 def _make_derive_result(wrong_dims, root_cause="因子计算错误", root_cause_type="factor_error"):

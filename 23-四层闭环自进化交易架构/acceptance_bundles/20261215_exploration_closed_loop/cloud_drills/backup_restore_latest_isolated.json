@@ -1,0 +1,51 @@
+{
+  "observed": "LATEST_CODE_CLOUD_BACKUP_COPY_MIGRATION_RESTORE_PASS",
+  "source_sha256": "0e9a4ba4b0606b0c110513c482ffdf15b81c48ae2a90bdaedd1d8c4469037635",
+  "workdir": "/var/folders/bq/2szq0m2s51s_mq6l3rywb50m0000gn/T/explore-final-restore-7rtt06ki",
+  "before": {
+    "fills": 1235,
+    "position_lots": 548,
+    "positions": 54,
+    "domain_positions": 91,
+    "quick_check": "ok",
+    "upstream_column": false,
+    "allocation_table": false,
+    "migrations": [
+      "20261130_ct_val_pnl",
+      "p0-001",
+      "p1-001"
+    ]
+  },
+  "migrated_reopen_twice": {
+    "fills": 1235,
+    "position_lots": 548,
+    "positions": 54,
+    "domain_positions": 91,
+    "quick_check": "ok",
+    "upstream_column": true,
+    "allocation_table": true,
+    "migrations": [
+      "20261130_ct_val_pnl",
+      "p0-001",
+      "p1-001",
+      "t4-lot-attribution"
+    ]
+  },
+  "restored_reopen_twice": {
+    "fills": 1235,
+    "position_lots": 548,
+    "positions": 54,
+    "domain_positions": 91,
+    "quick_check": "ok",
+    "upstream_column": true,
+    "allocation_table": true,
+    "migrations": [
+      "20261130_ct_val_pnl",
+      "p0-001",
+      "p1-001",
+      "t4-lot-attribution"
+    ]
+  },
+  "production_write": false,
+  "note": "Cloud backup streamed to local /tmp as data only; latest release code applied only to isolated copy. No code transferred to cloud, no cloud production migration or restart."
+}

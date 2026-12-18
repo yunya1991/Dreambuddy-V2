@@ -130,10 +130,11 @@ class DeepSeekLLMClient(LLMClient):
     ):
         self.api_key = api_key or os.environ.get("DEEPSEEK_API_KEY", "")
         self.base_url = (
-            base_url or os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
+            base_url or os.environ.get("DEEPSEEK_BASE_URL") or "https://api.deepseek.com/v1"
         ).rstrip("/")
         self.model = model or os.environ.get("DEEPSEEK_MODEL", "deepseek-v4-pro")
-        self._session = None
+        self._session: Any = None
+        self._requests: Any = None
         self._max_retries = 2
         self._timeout = 60
         self.last_error = ""
@@ -266,10 +267,11 @@ class QwenLLMClient(LLMClient):
     ):
         self.api_key = api_key or os.environ.get("QWEN_API_KEY", "")
         self.base_url = (
-            base_url or os.environ.get("QWEN_BASE_URL", self._DEFAULT_BASE_URL)
+            base_url or os.environ.get("QWEN_BASE_URL") or self._DEFAULT_BASE_URL
         ).rstrip("/")
         self.model = model or os.environ.get("QWEN_MODEL", "qwen3.8-max")
-        self._session = None
+        self._session: Any = None
+        self._requests: Any = None
         self._max_retries = 2
         self._timeout = 120  # qwen-max 级模型推理较慢,放宽超时
         self.last_error = ""

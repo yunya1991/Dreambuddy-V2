@@ -1,0 +1,12 @@
+{
+  "as_of": "2026-12-05",
+  "source_18_db": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/18-数据获取中心/data_center.db",
+  "out_db": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/19-数据访问层/data/market_snapshot_staging.db",
+  "self_test": false,
+  "probe": {
+    "verdict": "WAITING_FOR_18_SNAPSHOT",
+    "source": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/18-数据获取中心/data_center.db",
+    "size_bytes": 0
+  },
+  "verdict": "WAITING_FOR_18_SNAPSHOT"
+}

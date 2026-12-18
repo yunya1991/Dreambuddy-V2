@@ -11,7 +11,7 @@ baselines:
     rule: GR-L1-002
   db_direct_whitelist_lines:
     metric: DB 直连白名单行数
-    floor: 289
+    floor: 288
     location: 0-系统文档管理/db_direct_whitelist.tsv
     decrease_action: 收编直连后删除对应白名单行
     rule: GR-L0-001

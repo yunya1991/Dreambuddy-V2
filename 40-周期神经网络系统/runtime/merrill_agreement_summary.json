@@ -1,0 +1,23 @@
+{
+  "schema": "merrill_agreement_summary.v1",
+  "common_samples": 1,
+  "agreements": 0,
+  "overall_agreement": 0.0,
+  "recent_20_samples": 1,
+  "recent_20_agreements": 0,
+  "recent_20_agreement": 0.0,
+  "thresholds": {
+    "min_common_samples": 60,
+    "min_overall_agreement": 0.7,
+    "min_recent_20_agreement": 0.6
+  },
+  "switch_review_eligible": false,
+  "ssot_switched": false,
+  "blockers": [
+    "insufficient_samples",
+    "overall_below_threshold",
+    "recent_20_below_threshold"
+  ],
+  "first_common_date": "2026-12-13",
+  "last_common_date": "2026-12-13"
+}

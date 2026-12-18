@@ -150,24 +150,3 @@ def test_apply_rows_is_idempotent_and_last_wins(tmp_path):
     finally:
         conn.close()
     assert value == 480.0  # 批内后写优先
-
-
-def test_backup_slice_writes_only_affected_keys(tmp_path):
-    db = _tmp_db(tmp_path)
-    conn = sqlite3.connect(db)
-    conn.execute("INSERT INTO mm_metrics VALUES ('other','X','m',1.0,1700000000)")
-    conn.execute(
-        "INSERT INTO mm_metrics VALUES "
-        "('cftc_cot','GOLD_FUTURES_COMEX','open_interest',1.0,1690000000)"
-    )
-    conn.commit()
-    conn.close()
-    rows = [("cftc_cot", "GOLD_FUTURES_COMEX", "open_interest", 500.0, 1700000000)]
-    bf.apply_rows(db, rows, backup=True, tag="t", backup_slice=True)
-    backup = sorted((tmp_path / "backups").glob("*.slice.*.db"))[0]
-    conn = sqlite3.connect(backup)
-    try:
-        got = conn.execute("SELECT source, sub_category FROM mm_metrics").fetchall()
-    finally:
-        conn.close()
-    assert got == [("cftc_cot", "GOLD_FUTURES_COMEX")]

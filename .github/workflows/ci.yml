@@ -46,6 +46,38 @@ jobs:
       - name: Run black format check
         run: black --check .
 
+  mypy:
+    name: Type check (mypy — DreamOS kernel)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache pip dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+
+      - name: Install mypy
+        run: |
+          python -m pip install --upgrade pip
+          pip install mypy
+
+      # P0-② / GR-L1-001：DreamOS 内核核心目录类型门禁（blocking，无 continue-on-error）。
+      # 作用域 = 已清零的 shared + core/sense（基线 0 错，等价于只降不升的极限）。
+      # 其余 core 子目录（compute/capability/memory/arrange/scheduler）存量 43 错
+      # 待后续清理或建 per-file ratchet，暂不纳入本门禁。
+      # 红灯必须修代码/补类型，禁止靠加 type: ignore 或缩 scope 掩盖。
+      - name: Run mypy on DreamOS kernel core
+        run: python -m mypy 1-ARCHITECTURE/dreamos/shared 1-ARCHITECTURE/dreamos/core/sense
+
   test:
     name: Test (pytest)
     runs-on: ubuntu-latest
@@ -211,6 +243,12 @@ jobs:
       - name: Route boundary gate (fs/child_process 不得增加)
         working-directory: 3.1-FRONTEND
         run: pnpm run check:boundary
+
+      # L1（护栏 v1.1 §6 P0③）：eslint 以 ratchet 接入——存量 583 error 不阻断，
+      # 但新增 error 一律 exit 1（只降不升）。清零后把 eslint-baseline.json 下调。
+      - name: ESLint ratchet (no new errors)
+        working-directory: 3.1-FRONTEND
+        run: pnpm run lint:ratchet
 
   quality-gate:
     name: Quality Gate

@@ -2,8 +2,7 @@ export type AssetValuationStatus =
   | 'allowed'
   | 'not_allowed'
   | 'not_emitted'
-  | 'method_not_configured'
-  | 'computed_on_demand';
+  | 'method_not_configured';
 
 export interface CoverageMemberSummary {
   available?: boolean;
@@ -44,7 +43,6 @@ export interface OverviewData {
     snapshot_file: string | null;
     coverage_generated_at: string | null;
     coverage_available: boolean;
-    mode?: 'snapshot' | 'on_demand';
   };
   summary: {
     registered_asset_count: number;

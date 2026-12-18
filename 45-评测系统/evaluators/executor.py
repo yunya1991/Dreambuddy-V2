@@ -9,7 +9,8 @@ executor.py — 45-评测系统 生产执行器 v2（专项评测器接入）
   * ai:      A-H4 裁判校准（人工/裁判标签）+ A-W2 压测（样本+阈值）
   * engineering: E-H1/H2/H3/H5 工程扫描 + E-H4/E-W5/E-W6 测试基准
 - 专项输入交付通道：artifacts/inputs/{eval_id}.json（提交方/取证侧在受理后写入）
-- 输入缺失 → 该专项产出 SKIPPED 项（可审计，不静默跳过）
+- 输入缺失 → 可选专项产出 SKIPPED 项（可审计，不静默跳过）；
+  金融回测统计（GR-F2 强制项）缺失 → INCONCLUSIVE fail-closed，要求补数据
 - 产出 EvalRunRecord + EvalItemRecord，走 Reporter.finalize 报告归档
 """
 
@@ -31,6 +32,10 @@ logger = logging.getLogger(__name__)
 MODULE_ROOT = Path(__file__).resolve().parents[1]
 INPUTS_DIR = MODULE_ROOT / "artifacts" / "inputs"
 
+# GR-F2 加严：40-42-50-22 主 NN 链路必须走 purged CV + 成本假设，
+# 否则回测结论不具备可信性（训练数据泄漏/零成本幻觉）。
+NN_CHAIN_MARKERS = {"nn", "main_nn", "nn_chain", "40-42-50-22"}
+
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
@@ -48,6 +53,46 @@ def _skipped_item(run_id: str, name: str, reason: str) -> EvalItemRecord:
         ci_upper=None,
         weight=None,
         status="SKIPPED",
+        evidence_id=None,
+        detail=reason,
+    )
+
+
+def _insufficient_evidence_item(run_id: str, name: str, reason: str) -> EvalItemRecord:
+    """强制项缺证据 → INCONCLUSIVE（fail-closed，要求补数据，不误杀为 BLOCK）。
+
+    GR-F2：金融回测统计（F-H6/F-H7）属强制项，输入缺失不得按 SKIPPED 放行，
+    否则裁决会因其它项 PASS 而给出 PASS 凭证，造成零证据部署。
+    """
+    return EvalItemRecord(
+        item_id=f"{run_id}-{name}",
+        run_id=run_id,
+        name=name,
+        kind="hard",
+        score=None,
+        n=None,
+        ci_lower=None,
+        ci_upper=None,
+        weight=None,
+        status="INCONCLUSIVE",
+        evidence_id=None,
+        detail=reason,
+    )
+
+
+def _pass_item(run_id: str, name: str, reason: str) -> EvalItemRecord:
+    """强制项已满足证据要求 → PASS（留痕，避免只记录失败）。"""
+    return EvalItemRecord(
+        item_id=f"{run_id}-{name}",
+        run_id=run_id,
+        name=name,
+        kind="hard",
+        score=None,
+        n=None,
+        ci_lower=None,
+        ci_upper=None,
+        weight=None,
+        status="PASS",
         evidence_id=None,
         detail=reason,
     )
@@ -128,9 +173,76 @@ class E3Executor:
             )
             items.extend(BacktestStatisticsEvaluator().evaluate(backtest, run_id))
         else:
+            # GR-F2 强制：回测统计是金融类必填证据，缺失按 insufficient-evidence
+            # fail-closed（INCONCLUSIVE，要求补数据），不得 SKIPPED 放行。
             items.append(
-                _skipped_item(run_id, "F-H6-backtest", "F-H6_input_missing:backtest_stats")
+                _insufficient_evidence_item(
+                    run_id, "F-H6-backtest", "F-H6_input_missing:backtest_stats"
+                )
             )
+        items.extend(self._nn_backtest_integrity(run_id, inputs, stats))
+        return items
+
+    def _nn_backtest_integrity(
+        self, run_id: str, inputs: dict[str, Any], stats: dict[str, Any]
+    ) -> list[EvalItemRecord]:
+        """NN 链路回测真实性加严（GR-F2 遗留）：purged CV 与成本假设强制。
+
+        - purged_cv.purged=true 且 embargo_bars >= label_horizon_bars，否则 INCONCLUSIVE；
+        - cost_model 必须给出非负 fee_bps / slippage_bps，否则 INCONCLUSIVE。
+        非 NN 链路不触发，保持原口径不误杀。
+        """
+        chain = str(inputs.get("chain") or "").strip().lower()
+        if chain not in NN_CHAIN_MARKERS:
+            return []
+        items: list[EvalItemRecord] = []
+
+        split = stats.get("purged_cv") or {}
+        try:
+            embargo = int(split.get("embargo_bars") or 0)
+            horizon = int(split.get("label_horizon_bars") or 0)
+        except (TypeError, ValueError):
+            embargo = horizon = 0
+        if bool(split.get("purged")) and horizon > 0 and embargo >= horizon:
+            items.append(
+                _pass_item(
+                    run_id,
+                    "F-H8-purged-cv",
+                    f"purged_cv_ok:embargo={embargo}>=horizon={horizon}",
+                )
+            )
+        else:
+            items.append(
+                _insufficient_evidence_item(
+                    run_id,
+                    "F-H8-purged-cv",
+                    "F-H8_purged_cv_missing_or_insufficient_embargo",
+                )
+            )
+
+        cost = stats.get("cost_model") or {}
+        try:
+            fee_bps = float(cost["fee_bps"])
+            slippage_bps = float(cost["slippage_bps"])
+        except (KeyError, TypeError, ValueError):
+            items.append(
+                _insufficient_evidence_item(run_id, "F-H8-cost-model", "F-H8_cost_model_missing")
+            )
+        else:
+            if fee_bps < 0 or slippage_bps < 0:
+                items.append(
+                    _insufficient_evidence_item(
+                        run_id, "F-H8-cost-model", "F-H8_cost_model_negative"
+                    )
+                )
+            else:
+                items.append(
+                    _pass_item(
+                        run_id,
+                        "F-H8-cost-model",
+                        f"cost_model_ok:fee={fee_bps}bps,slip={slippage_bps}bps",
+                    )
+                )
         return items
 
     def _ai_items(self, run_id: str, inputs: dict[str, Any]) -> list[EvalItemRecord]:

@@ -1,7 +1,7 @@
 """18 域跨资产采集扩展回归测试（2026-12-05）。
 
 覆盖：
-  - CFTC COT 商品参数化（gold/silver/platinum/palladium/copper/wti/natgas）
+  - CFTC COT 商品参数化（gold/silver/copper/wti/natgas）
   - farside ETF 解析（多表选择、Total 行剔除、ETH 独立 sub_category、按日幂等）
   - scheduler 新增任务（商品 COT / ETH ETF / 库存 FRED / 黄金供需）
 """
@@ -66,52 +66,9 @@ def test_cftc_natgas_uses_nyme_contract():
 def test_cftc_history_flag_keeps_all_report_periods():
     rows = [_cot_row("GOLD - COMMODITY EXCHANGE INC.", "GOLD", "2026-12-02")]
     rows.append(_cot_row("GOLD - COMMODITY EXCHANGE INC.", "GOLD", "2026-12-09"))
-    records = CftcCotCollector._build_records(rows, "gold", _MARKETS["gold"], latest_only=False)
+    records = CftcCotCollector._build_records(rows, "gold", _MARKETS["gold"], history=True)
     assert len(records) == 2
     assert {r.metrics["date"] for r in records} == {"2026-12-02", "2026-12-09"}
-
-
-def test_cftc_platinum_and_palladium_history_keep_report_dates(monkeypatch):
-    expected = {
-        "platinum": "PLATINUM_FUTURES_NYMEX",
-        "palladium": "PALLADIUM_FUTURES_NYMEX",
-    }
-    for market, sub_category in expected.items():
-        contract = market.upper()
-        rows = [
-            _cot_row(
-                f"{contract} - NEW YORK MERCANTILE EXCHANGE",
-                contract,
-                date="2026-12-08",
-            ),
-            _cot_row(
-                f"{contract} - NEW YORK MERCANTILE EXCHANGE",
-                contract,
-                date="2026-12-01",
-                oi=450,
-            ),
-        ]
-        monkeypatch.setattr(
-            CftcCotCollector,
-            "_fetch_rows",
-            staticmethod(lambda _limit, _commodity, rows=rows: rows),
-        )
-        recs = CftcCotCollector().fetch({"market": market, "history": True})
-
-        assert len(recs) == 2
-        assert {rec.sub_category for rec in recs} == {sub_category}
-        assert [rec.metrics["date"] for rec in recs] == ["2026-12-08", "2026-12-01"]
-
-
-def test_valuation_backfill_plan_includes_platinum_and_palladium_cot():
-    from data_center.scripts.backfill_valuation_inputs import build_plan
-
-    plan = build_plan(["cot"])
-    targets = {item["target"] for item in plan}
-    assert {"platinum", "palladium"} <= targets
-    for item in plan:
-        if item["target"] in {"platinum", "palladium"}:
-            assert item["params"] == {"market": item["target"], "history": True}
 
 
 def test_cftc_unknown_market_returns_empty_without_network():
@@ -218,7 +175,7 @@ def test_gold_supply_demand_registered():
 def test_scheduler_includes_new_cross_asset_tasks():
     tasks = {t.name: t for t in CollectionScheduler.default_tasks()}
 
-    for market in ("gold", "silver", "platinum", "palladium", "copper", "wti", "natgas"):
+    for market in ("gold", "silver", "copper", "wti", "natgas"):
         task = tasks[f"cftc_cot_{market}"]
         assert task.source == "cftc_cot"
         assert task.params == {"market": market}

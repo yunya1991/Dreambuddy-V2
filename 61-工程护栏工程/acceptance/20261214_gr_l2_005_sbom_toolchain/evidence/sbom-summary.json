@@ -1,0 +1,24 @@
+{
+  "note": "完整 SBOM 2.6MB 不入仓；可用 syft 对同一 commit 的 git archive 复现，或从运行态证据目录取原件",
+  "sha256": "sha256:075dba7074f552838e551afe7a7345bb3677000d2638b363744610268e850732",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "component_count": 2102,
+  "metadata_component": {
+    "bom-ref": "d591b05cda0e7d40",
+    "type": "file",
+    "name": "head-current.tar",
+    "version": "sha256:959d2061cc2ef63454199d60bd7b85332ac062555bb41d678c0a1cdfbaa5efd1"
+  },
+  "tools": {
+    "components": [
+      {
+        "type": "application",
+        "author": "anchore",
+        "name": "syft",
+        "version": "1.57.2"
+      }
+    ]
+  },
+  "language_counts_note": "javascript 1478 / rust 487 / python 16（syft properties 统计）；python 覆盖不足见决策记录 §风险"
+}

@@ -1,0 +1,31 @@
+{
+  "event_type": {
+    "fiscal_policy": 0,
+    "geopolitical_conflict": 1,
+    "macro_data": 2,
+    "monetary_policy": 3
+  },
+  "asset_class": {
+    "crypto_l1l2": 0,
+    "crypto_l3l4": 1,
+    "energy": 2,
+    "fx": 3,
+    "industrial_metal": 4,
+    "precious_metal": 5,
+    "us_index": 6,
+    "us_stock": 7
+  },
+  "sub_type": {
+    "austerity": 0,
+    "cpi_up": 1,
+    "de_escalation": 2,
+    "debt_ceiling": 3,
+    "easing": 4,
+    "escalation": 5,
+    "expansion": 6,
+    "hike_growth": 7,
+    "nfp_strong": 8,
+    "nfp_weak": 9,
+    "tightening": 10
+  }
+}

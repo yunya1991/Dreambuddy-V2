@@ -1,0 +1,904 @@
+diff --git a/29-事件驱动策略系统/event_driven/analog_forecast.py b/29-事件驱动策略系统/event_driven/analog_forecast.py
+index bbfa91852d..ead278a2ee 100644
+--- a/29-事件驱动策略系统/event_driven/analog_forecast.py
++++ b/29-事件驱动策略系统/event_driven/analog_forecast.py
+@@ -25,6 +25,8 @@ __all__ = [
+     "DEFAULT_WEIGHTS",
+     "HORIZONS",
+     "QUANTILES",
++    "SCENARIOS",
++    "scenario_label",
+     "min_n_for_event",
+     "analog_forecast",
+     "analog_sensitivity",
+@@ -43,6 +45,7 @@ DEFAULT_WEIGHTS = {
+ CATEGORICAL = {"corr_cluster", "phase"}
+ HORIZONS = (1, 5, 20, 60)
+ QUANTILES = (0.10, 0.25, 0.50, 0.75, 0.90)
++SCENARIOS = ("above", "in_line", "below")
+ 
+ 
+ def _parse(value: Any) -> datetime | None:
+@@ -172,6 +175,78 @@ def _distributions(
+     return output
+ 
+ 
++def scenario_label(case: Mapping[str, Any], *, tolerance: float = 1e-12) -> str | None:
++    """实际值相对 consensus 的场景；缺任一方即不标注。"""
++    actual = _numeric(case.get("actual"))
++    consensus = _numeric(case.get("consensus"))
++    if actual is None or consensus is None:
++        return None
++    surprise = _numeric(case.get("surprise"))
++    difference = surprise if surprise is not None else actual - consensus
++    if abs(difference) <= tolerance:
++        return "in_line"
++    return "above" if difference > 0 else "below"
++
++
++def _scenario_distributions(
++    neighbors: Sequence[Mapping[str, Any]], weights: Sequence[float]
++) -> tuple[dict[str, dict[str, Any] | None], dict[str, int]]:
++    grouped: dict[str, tuple[list[Mapping[str, Any]], list[float]]] = {}
++    coverage = {"labeled": 0, "unlabeled": 0}
++    for case, weight in zip(neighbors, weights, strict=False):
++        scenario = scenario_label(case)
++        if scenario is None:
++            coverage["unlabeled"] += 1
++            continue
++        coverage["labeled"] += 1
++        cases, scenario_weights = grouped.setdefault(scenario, ([], []))
++        cases.append(case)
++        scenario_weights.append(float(weight))
++
++    output: dict[str, dict[str, Any] | None] = dict.fromkeys(SCENARIOS)
++    for scenario, (cases, scenario_weights) in grouped.items():
++        total = sum(scenario_weights)
++        if not cases or total <= 0:
++            continue
++        normalized = [weight / total for weight in scenario_weights]
++        direction_weights = dict.fromkeys(("up", "down", "neutral"), 0.0)
++        samples = []
++        for case, weight in zip(cases, normalized, strict=False):
++            outcome = case.get("outcome") or {}
++            returns = {
++                f"{horizon}d": _numeric(outcome.get(f"car_{horizon}d"))
++                for horizon in HORIZONS
++            }
++            value_20d = returns["20d"]
++            if value_20d is not None:
++                label = (
++                    "neutral"
++                    if abs(value_20d) < 0.005
++                    else ("up" if value_20d > 0 else "down")
++                )
++                direction_weights[label] += weight
++            samples.append(
++                {
++                    "case_id": str(case.get("case_id") or ""),
++                    "weight": round(weight, 8),
++                    "returns": returns,
++                }
++            )
++        direction_total = sum(direction_weights.values())
++        output[scenario] = {
++            "n": len(cases),
++            "n_eff": round(_n_eff(scenario_weights), 6),
++            "direction_prob": (
++                {key: round(value / direction_total, 8) for key, value in direction_weights.items()}
++                if direction_total > 0
++                else None
++            ),
++            "horizons": _distributions(cases, scenario_weights),
++            "samples": samples,
++        }
++    return output, coverage
++
++
+ def _empty_distributions() -> dict[str, dict[str, Any]]:
+     return {
+         f"{horizon}d": {
+@@ -389,6 +464,9 @@ def analog_forecast(
+         else None
+     )
+     availability = "none" if not selected else ("partial" if degraded else "ok")
++    scenario_distributions, scenario_coverage = _scenario_distributions(
++        selected_cases, selected_weights
++    )
+     return {
+         "method": "analog",
+         "baseline": baseline,
+@@ -411,6 +489,8 @@ def analog_forecast(
+         "direction_prob": direction_prob,
+         "hit_rate": hit_rate,
+         "horizons": horizons,
++        "scenario_coverage": scenario_coverage,
++        "scenario_distributions": scenario_distributions,
+         "neighbors": [
+             {
+                 key: _round(value) if key == "time_weight" else value
+diff --git a/29-事件驱动策略系统/scripts/run_event_cycle_nightly.py b/29-事件驱动策略系统/scripts/run_event_cycle_nightly.py
+index 26f53595bb..f8b2ae6000 100644
+--- a/29-事件驱动策略系统/scripts/run_event_cycle_nightly.py
++++ b/29-事件驱动策略系统/scripts/run_event_cycle_nightly.py
+@@ -23,6 +23,7 @@ PIPELINE = (
+     ("outcomes", "backfill_case_outcomes.py", False),
+     ("regime", "build_cycle_regime.py", True),
+     ("forecasts", "build_cycle_forecasts.py", True),
++    ("fusion", "build_event_fusion.py", False),
+     ("calibration", "build_forecast_calibration.py", False),
+     ("snapshot", "build_cycle_snapshot.py", False),
+ )
+diff --git a/29-事件驱动策略系统/tests/test_analog_forecast.py b/29-事件驱动策略系统/tests/test_analog_forecast.py
+index 45fa1df3cf..1820d735fb 100644
+--- a/29-事件驱动策略系统/tests/test_analog_forecast.py
++++ b/29-事件驱动策略系统/tests/test_analog_forecast.py
+@@ -31,6 +31,8 @@ def _case(
+     car20: float = 0.02,
+     phase: str = "pre",
+     pm: float | None = None,
++    consensus: float | None = None,
++    actual: float | None = None,
+     snapshot_as_of: datetime = AS_OF,
+ ) -> dict:
+     release = AS_OF - timedelta(days=days_old)
+@@ -40,6 +42,9 @@ def _case(
+         "bucket": bucket,
+         "release_at": release.isoformat(),
+         "phase": phase,
++        "consensus": consensus,
++        "actual": actual,
++        "surprise": None if consensus is None or actual is None else actual - consensus,
+         "surprise_z": None,
+         "pm_implied_bps": pm,
+         "features": {"ma200_dev_pct": ma200, "vol_20d_pct_rank": vol, "corr_cluster": None},
+@@ -208,3 +213,42 @@ def test_no_history_returns_none_availability_not_exception():
+     assert result["n"] == 0
+     assert "no_data" in result["degraded"]
+     assert result["horizons"]["60d"]["p50"] is None
++
++
++def test_scenario_distributions_require_consensus_and_preserve_weighted_samples():
++    cases = [
++        _case("above-a", days_old=30, consensus=1.0, actual=2.0, car20=0.02),
++        _case("above-b", days_old=40, consensus=1.0, actual=1.5, car20=-0.02),
++        _case("inline", days_old=50, consensus=1.0, actual=1.0, car20=0.0),
++        _case("below", days_old=60, consensus=1.0, actual=0.5, car20=-0.01),
++        _case("unlabeled", days_old=70, actual=100.0, car20=0.5),
++    ]
++    result = analog_forecast(
++        _target(), cases, k=5, min_neighbors=2, min_n=2, time_decay=False
++    )
++
++    assert result["direction_prob"]["up"] > 0  # 原 analog 输出仍存在
++    assert result["scenario_coverage"] == {"labeled": 4, "unlabeled": 1}
++    above = result["scenario_distributions"]["above"]
++    assert above["n"] == 2
++    assert above["direction_prob"] == {"up": 0.5, "down": 0.5, "neutral": 0.0}
++    assert [s["weight"] for s in above["samples"]] == pytest.approx([0.5, 0.5])
++    assert {s["case_id"] for s in above["samples"]} == {"above-a", "above-b"}
++    by_id = {s["case_id"]: s for s in above["samples"]}
++    assert by_id["above-a"]["returns"]["20d"] == 0.02
++    assert result["scenario_distributions"]["in_line"]["n"] == 1
++    assert result["scenario_distributions"]["below"]["n"] == 1
++
++
++def test_scenario_actual_sign_does_not_replace_missing_consensus():
++    result = analog_forecast(
++        _target(),
++        [_case("actual-only", consensus=None, actual=100.0)],
++        min_neighbors=1,
++        min_n=1,
++    )
++    assert result["scenario_distributions"] == {
++        "above": None,
++        "in_line": None,
++        "below": None,
++    }
+diff --git a/29-事件驱动策略系统/tests/test_event_cycle_nightly.py b/29-事件驱动策略系统/tests/test_event_cycle_nightly.py
+index e295cdf057..6805af7ea3 100644
+--- a/29-事件驱动策略系统/tests/test_event_cycle_nightly.py
++++ b/29-事件驱动策略系统/tests/test_event_cycle_nightly.py
+@@ -37,11 +37,12 @@ def test_nightly_pipeline_runs_all_steps_in_order(tmp_path):
+         "backfill_case_outcomes.py",
+         "build_cycle_regime.py",
+         "build_cycle_forecasts.py",
++        "build_event_fusion.py",
+         "build_forecast_calibration.py",
+         "build_cycle_snapshot.py",
+     ]
+     payload = json.loads(report.read_text(encoding="utf-8"))
+-    assert len(payload["steps"]) == 7
++    assert len(payload["steps"]) == 8
+     assert all(row["exit_code"] == 0 for row in payload["steps"])
+ 
+ 
+@@ -65,6 +66,13 @@ def test_nightly_pipeline_stops_at_first_failure(tmp_path):
+     assert payload["steps"][-1]["exit_code"] == 1
+ 
+ 
++def test_nightly_pipeline_runs_fusion_after_analog_forecasts():
++    nightly = _load_script()
++    names = [name for name, _, _ in nightly.PIPELINE]
++    assert names.index("fusion") == names.index("forecasts") + 1
++    assert names.index("fusion") < names.index("snapshot")
++
++
+ def test_event_cycle_systemd_units_run_nightly_as_luke():
+     root = Path(__file__).resolve().parents[2]
+     service = (root / "deploy/systemd/dreambuddy-event-cycle.service").read_text(encoding="utf-8")
+diff --git a/42-神经网络交易协调层/registry.yaml b/42-神经网络交易协调层/registry.yaml
+index f7d936c302..f7f913c66a 100644
+--- a/42-神经网络交易协调层/registry.yaml
++++ b/42-神经网络交易协调层/registry.yaml
+@@ -52,6 +52,14 @@ subsystems:
+     horizon: hours
+     enabled: true
+ 
++  # 29 夜间时序融合预测：独立 source，shadow 研究期不回退/覆盖旧 29-event
++  - name: 29-event-fusion
++    publisher: adapters/event_fusion_adapter.py
++    publish: [event_fusion_signal]
++    subscribe: []
++    horizon: days
++    enabled: true
++
+   # 2026-12-01 退役（P0-2 选项A）：11-bcrm 原读 11 战略层日级缓存
+   # five_domain_state.json，该缓存自 2026-11-18 起冻结（写入器随 11 战略层
+   # 解耦下线），适配器持续 fail-open，总线已无此源。战略信号现由 43-strategic
+diff --git a/42-神经网络交易协调层/registry_validator.py b/42-神经网络交易协调层/registry_validator.py
+index e9a4902488..9a46265c4a 100644
+--- a/42-神经网络交易协调层/registry_validator.py
++++ b/42-神经网络交易协调层/registry_validator.py
+@@ -32,6 +32,7 @@ CANONICAL_SOURCES = (
+     "43-strategic",
+     "23-contradiction",
+     "29-event",
++    "29-event-fusion",
+     "11-bcrm",
+     "11-bcrm-tactical",
+     "11-bdsm",
+diff --git a/42-神经网络交易协调层/run_bus.py b/42-神经网络交易协调层/run_bus.py
+index 73346eb72e..dc4574b2f5 100644
+--- a/42-神经网络交易协调层/run_bus.py
++++ b/42-神经网络交易协调层/run_bus.py
+@@ -42,6 +42,7 @@ DEFAULT_WHITELIST = (
+     "40-divergence",
+     "40-macro-constraint",
+     "29-event",
++    "29-event-fusion",
+     "43-strategic",
+     "23-contradiction",
+     "11-bdsm",
+diff --git a/42-神经网络交易协调层/tests/test_registry_horizon.py b/42-神经网络交易协调层/tests/test_registry_horizon.py
+index dae077008c..3e48643e96 100644
+--- a/42-神经网络交易协调层/tests/test_registry_horizon.py
++++ b/42-神经网络交易协调层/tests/test_registry_horizon.py
+@@ -134,6 +134,19 @@ def test_validator_rejects_missing_required_fields(tmp_path, missing):
+     assert any(missing in e for e in errors), "缺 {} 必须报错，实际: {}".format(missing, errors)
+ 
+ 
++def test_event_fusion_publisher_is_registered_as_canonical_days_source():
++    from registry_validator import CANONICAL_SOURCES, validate_registry
++
++    assert "29-event-fusion" in CANONICAL_SOURCES
++    subsystems = _load_registry().get("subsystems") or []
++    fusion = next((sub for sub in subsystems if sub.get("name") == "29-event-fusion"), None)
++    assert fusion is not None
++    assert fusion["publisher"] == "adapters/event_fusion_adapter.py"
++    assert fusion["horizon"] == "days"
++    assert fusion["enabled"] is True
++    assert validate_registry(_REGISTRY_PATH) == []
++
++
+ # ── 6. CLI：当前仓库 registry.yaml 校验退出码为 0（本地即 CI）──
+ def test_validator_cli_passes_on_repo_registry():
+     proc = subprocess.run(
+diff --git a/42-神经网络交易协调层/tests/test_run_bus.py b/42-神经网络交易协调层/tests/test_run_bus.py
+index b7bdbbb8cd..0a5d7f262b 100644
+--- a/42-神经网络交易协调层/tests/test_run_bus.py
++++ b/42-神经网络交易协调层/tests/test_run_bus.py
+@@ -20,6 +20,7 @@ def test_default_whitelist():
+         "40-divergence",
+         "40-macro-constraint",
+         "29-event",
++        "29-event-fusion",
+         "43-strategic",
+         "23-contradiction",
+         "11-bdsm",
+@@ -38,6 +39,7 @@ def test_select_subsystems_default():
+         "40-divergence",
+         "40-macro-constraint",
+         "29-event",
++        "29-event-fusion",
+         "43-strategic",
+         "23-contradiction",
+         "11-bdsm",
+@@ -72,6 +74,7 @@ def test_run_only_whitelisted():
+         "40-divergence",
+         "40-macro-constraint",
+         "29-event",
++        "29-event-fusion",
+         "43-strategic",
+         "23-contradiction",
+         "11-bdsm",
+@@ -97,6 +100,7 @@ def test_run_failopen_on_adapter_error():
+         "40-divergence",
+         "40-macro-constraint",
+         "29-event",
++        "29-event-fusion",
+         "43-strategic",
+         "23-contradiction",
+         "11-bdsm",
+diff --git a/50-NN主矛盾评估器/SPEC.md b/50-NN主矛盾评估器/SPEC.md
+index cdadd65a5e..69c8f054e6 100644
+--- a/50-NN主矛盾评估器/SPEC.md
++++ b/50-NN主矛盾评估器/SPEC.md
+@@ -84,7 +84,8 @@
+ | `11-bdsm` | 每币 | days | 外部证据 | 每币一票（与内部 bridge 同源时去重） |
+ | `11-washout` | 每币 | hours | reversal 轨 | 不投方向；下调趋势路径 continuation、提高尾部风险 |
+ | `11-event-arbitrage` | 每币/事件 | hours | event_shock 轨 | 事件窗口内参与 shock；与 29-event 冲突以可执行为准并审计 |
+-| `29-event` | symbol/MACRO | hours | event_shock 轨 | **自环**（由 23 的 `kline_event_handler` 写入）；只作审计/一致性，不作独立票。**输入依赖披露**：50 的事件轨完整性依赖对照方 23 的写行为；23 停写时 50 降级为 unavailable（fail-open），并记录依赖事件 |
++| `29-event` | symbol/MACRO | hours | event_shock 轨 | 由 29 直接经 42 发布；legacy 模式只审计，`event29` 模式接管旧事件套利票。23 独立运行，不参与该发布链 |
++| `29-event-fusion` | 每币/事件 | days | event_shock shadow 研究 | 29 融合信号经 42 独立发布；显式 `veto_active=false` 的非零信号为 `event_forecast`，显式 `true` 为 `opening_veto`，缺失只审计；raw weight=0.15，live 排除 `gate_mode!=live` |
+ | `40-cycle` | 宏观 | days | 约束 | 只进包络 |
+ | `43-strategic` | 资产类 | days | 约束 | 只进包络 |
+ | `23-contradiction` | 23 输出镜像 | hours | 自环 | 只审计，禁止入裁决 |
+@@ -172,6 +173,8 @@ risk_exposure_hint, ts, expires_at, provenance, payload
+ 
+ - 只有 `role=external evidence` 的 evidence 生成 path；constraint / self-mirror 不生成。
+ - 同 `(source, symbol, dimension, horizon)` 去重后只生成一条 path；`bdsm` / `11-bdsm` 别名先归一化。
++- 同 symbol 已产生 `29-event-fusion` path 时，旧 `29-event` 与 `11-event-arbitrage` path 让位，避免事件双票；只过滤合成结果，输入 evidence 不删除、不改写，其他 symbol 不受影响。
++- 带事件门禁的 evidence 仅 `affects_decision=true` 时生成 path；audit/rejected（含零 bias、缺失融合 veto 标记）只保留证据链。
+ - `confidence=0` 或 TTL 过期的 evidence 不生成 path（fail-open）。
+ - **D3 数据源**：42 现有 8 源中没有每币技术源（`11-bcrm` 是资产类）。R0 必须新增 `11-bcrm-tactical`（11 每币 BCRM2 结果持久化 + 42 适配器）；注意 `_last_bcrm2_result` 当前仅为“最后一币”单值、逐币推理时覆盖，R0 需新增 per-symbol 快照文件。无该源时 D3=neutral（降级可观测），不得用资产类信号冒充 D3。
+ - **source 映射**：50 必须定义自己的 `SOURCE_DIM_MAP` / `SOURCE_WEIGHT_MAP` / `SOURCE_TF_MAP`（或统一读 `metadata.dimension_hint`）；不得直接复用 23 的映射表（其键为 `bcrm`/`bdsm`/`strategic` 等，`11-*` 源会全部退化为 C3 / 0.05 / medium）。
+@@ -180,8 +183,9 @@ risk_exposure_hint, ts, expires_at, provenance, payload
+ ### 4.2 角色分类
+ 
+ - **约束**：40-cycle、43-strategic → 不投票。
+-- **外部证据**：11-bcrm（先验）、11-bdsm、11-washout、11-event-arbitrage。
+-- **自环**：29-event、23-contradiction → 仅审计。
++- **外部证据**：11-bcrm（先验）、11-bdsm、11-washout、11-event-arbitrage；29-event-fusion 为 shadow 研究证据，live 默认排除。
++- **事件旧流**：29-event 由 29 直接经 42 发布，legacy 模式仅审计，event29 模式作为外部事件票；其非零信号角色始终保持 `opening_veto`。
++- **自环**：23-contradiction → 仅审计；23 与 29→42→50 融合链无运行时依赖。
+ - **不可用**：缺失/TTL 过期 → 不参与，fail-open。
+ 
+ ### 4.3 维度与力量
+@@ -209,7 +213,7 @@ risk_exposure_hint, ts, expires_at, provenance, payload
+ ### 4.7 horizon 分层
+ 
+ - **唯一事实源：SignalSchema v1 的 horizon 枚举（minutes/hours/days/weeks）**；本模块不自定义第二套口径（v0.1.1 修订）。
+-- minutes/hours（washout/event-arb/29-event）与 days（bcrm/bdsm/43）分组；跨层只加权汇总，不做共振。
++- minutes/hours（washout/event-arb/29-event）与 days（bcrm/bdsm/43/29-event-fusion）分组；跨层只加权汇总，不做共振。
+ 
+ ### 4.8 去重与多子池
+ 
+@@ -403,6 +407,7 @@ risk_exposure_hint, ts, expires_at, provenance, payload
+ - v0.2.0（2026-11-07）：按同行评审 M1-M9 修订——新增 §4.1a evidence→path 合成（23 算法输入形态修正）；D3 数据源明确为 R0 新增 `11-bcrm-tactical`；新增 §3.1 执行权/Mandate/kill-switch/限额/审计；§2.1 补 11 子池状态写入条件；§4.10 补 asset_groups/asset_count_cap/long-short_count_cap/net_bias/leverage_cap 定义；§5.1 W6 样本 schema/冷启动；§5.2 状态恢复/fail-open/fail-closed。
+ - v0.3.0（2026-11-08）：R3 执行接线落地——50 决策 -> 13 PreTradeGate（fail-closed，neutral 跳过）-> 16 PACA（建议制不拦截）-> 22 tee_core（shadow 模式 + no-op paper client，回执透传），三适配器均零侵入 sys.path 注入 + 各 4-5 测试全绿；端到端 paper 冒烟贯通（13 门禁通过/16 建议 shadow/22 审计 OK_WRITTEN）。R4 训练网关落地——W6 独立实现确认（R2-04 已覆盖 §5.1）；50 训练门禁（建议制裁决不改权重、40 P5/P6 不放宽、冷启动拒绝权重建议、审计 append-only）；48 反馈样本写入适配器（48 未就绪降级本地缓冲 + sample_id 幂等 + replay 回放钩子）；训练链路 shadow 冒烟贯通。已知问题修复：50/13/16 三层共用顶层 core 包名导致 sys.modules 缓存冲突，适配器加载函数已加 core.* 模块缓存隔离（加载前摘除、加载后恢复）。
+ - v0.4.1（2026-12-02）：新增 §13 多源家族权重——40/43 与 11 家族份额 0.35/0.65、单源上限 0.20、家族目标权重分母（40 空份额不补满）、碰撞符号归并、决策日志补记 `weight/source_share/family`；43 初始权重 0.10 由用户显式放行（P2-5 未过，可回滚为 0）。云端实测 BTC 三源并存、collision=true。
++- v0.4.2（2026-12-08）：新增 `29-event-fusion` shadow 双通道——旧 29 门禁角色不变，融合按显式 `veto_active` 区分 `event_forecast`/`opening_veto`；live 排除非 live 融合证据；同 symbol 融合 path 取代旧事件 path；raw weight=0.15 且不改变 legacy 外部权重集合。
+ 
+ ## §13 多源家族权重与碰撞（2026-12-02）
+ 
+diff --git a/50-NN主矛盾评估器/adapters/bus_reader.py b/50-NN主矛盾评估器/adapters/bus_reader.py
+index e2b440913e..c28d2f4f03 100644
+--- a/50-NN主矛盾评估器/adapters/bus_reader.py
++++ b/50-NN主矛盾评估器/adapters/bus_reader.py
+@@ -11,7 +11,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
+ DEFAULT_BUS_PATH = REPO_ROOT / "42-神经网络交易协调层" / "runtime" / "bus_state.json"
+ DEFAULT_METRICS_PATH = REPO_ROOT / "42-神经网络交易协调层" / "runtime" / "metrics.json"
+ 
+-EVENT_SIGNAL_SOURCES = frozenset({"29-event"})
++EVENT_FUSION_SOURCE = "29-event-fusion"
++EVENT_SIGNAL_SOURCES = frozenset({"29-event", EVENT_FUSION_SOURCE})
+ EVENT_SIGNAL_SCHEMA = "event_signal.v1"
+ EVENT_CONSISTENCIES = frozenset(
+     {
+@@ -26,7 +27,7 @@ EVENT_CONSISTENCIES = frozenset(
+ 
+ 
+ def gate_event_signal(signal: dict[str, Any], *, now: datetime | None = None) -> dict[str, Any]:
+-    """29 ``event_signal`` 准入校验（只读、审计轨、绝不反向）。
++    """29 旧事件/融合 ``event_signal`` 准入校验（只读、审计轨、绝不反向）。
+ 
+     规则：
+         * schema 必须为 ``event_signal.v1``；
+@@ -36,9 +37,9 @@ def gate_event_signal(signal: dict[str, Any], *, now: datetime | None = None) ->
+         * 若 ``type_direction`` 与 ``direction_bias`` 异号 → 拒绝（29 不得自动反向）；
+         * ``direction`` 必须与 ``direction_bias`` 同号（neutral 允许 0）。
+ 
+-    准入后 ``decision_role=opening_veto`` 且 ``affects_decision=True``（零强度除外）：
+-    29 事件信号对开仓具有否决权，真正的执行阻断由 22 统一下单前门控
+-    （``order_gate_registry`` / ``event_opening_veto``）落地；50 侧保留证据链。
++    准入后旧 29 及显式 ``veto_active=true`` 的融合信号为 ``opening_veto``；
++    融合显式 ``veto_active=false`` 为 ``event_forecast``，缺失该字段或零强度只审计。
++    真正的执行阻断由 22 统一下单前门控落地；50 侧保留证据链。
+     """
+     payload = signal.get("payload") if isinstance(signal.get("payload"), dict) else {}
+     moment = now or datetime.now(timezone.utc)
+@@ -131,11 +132,16 @@ def gate_event_signal(signal: dict[str, Any], *, now: datetime | None = None) ->
+         return gate
+ 
+     gate["admitted"] = True
+-    # 用户 2026-12-02 确认：29 不再只是 veto 建议，可直接否决开仓（22 门控执行）。
++    # 旧 29 保持 opening_veto；融合仅按显式 veto_active 区分预测/门禁，缺失时只审计。
+     # 零方向强度（bias=0）不影响决策，仍按 audit 处理。
+     if abs(bias) > 0:
+-        gate["decision_role"] = "opening_veto"
+-        gate["affects_decision"] = True
++        veto_active = payload.get("veto_active")
++        if str(signal.get("source") or "") != EVENT_FUSION_SOURCE or veto_active is True:
++            gate["decision_role"] = "opening_veto"
++            gate["affects_decision"] = True
++        elif veto_active is False:
++            gate["decision_role"] = "event_forecast"
++            gate["affects_decision"] = True
+     return gate
+ 
+ 
+@@ -175,10 +181,20 @@ def load_bus_state(path: str | Path | None = None) -> dict[str, Any]:
+ 
+ 
+ def load_evidences(
+-    path: str | Path | None = None, *, now: datetime | None = None
++    path: str | Path | None = None, *, now: datetime | None = None, live: bool = False
+ ) -> list[dict[str, Any]]:
+     state = load_bus_state(path)
+-    return [to_evidence(sig, now=now) for sig in state.get("signals", [])]
++    signals = state.get("signals", [])
++    if live:
++        signals = [
++            sig
++            for sig in signals
++            if not (
++                str(sig.get("source") or "") == EVENT_FUSION_SOURCE
++                and (sig.get("payload") or {}).get("gate_mode") != "live"
++            )
++        ]
++    return [to_evidence(sig, now=now) for sig in signals]
+ 
+ 
+ def _load_metrics(path: str | Path | None = None) -> dict[str, Any]:
+diff --git a/50-NN主矛盾评估器/core/mappings.py b/50-NN主矛盾评估器/core/mappings.py
+index 989ccb701c..f2646de517 100644
+--- a/50-NN主矛盾评估器/core/mappings.py
++++ b/50-NN主矛盾评估器/core/mappings.py
+@@ -28,7 +28,7 @@ EXTERNAL_SOURCES = {
+     "11-bcrm-tactical",
+ }
+ 
+-# 外部证据权重之和必须为 1.0（约束/自环不投票，权重 0）
++# EXTERNAL_SOURCES 的 legacy 权重之和必须为 1.0；融合研究通道单独登记，不改旧权重集合。
+ SOURCE_WEIGHT_MAP = {
+     "11-bcrm": 0.15,
+     "11-bdsm": 0.20,
+@@ -36,6 +36,8 @@ SOURCE_WEIGHT_MAP = {
+     "11-event-arbitrage": 0.15,
+     "11-bcrm-tactical": 0.35,
+     "29-event": 0.0,
++    # shadow 研究初始 raw weight；不得直接进入 live（run_live 仅接受 gate_mode=live）。
++    "29-event-fusion": 0.15,
+     # N3（SPEC-M1 M4）：macro_force 权重表已注册，R0 未完成前保持 0（G1 红线）。
+     # 解禁后目标值：40-cycle=0.15 / 43-strategic=0.10 / 40-divergence=0.05 / 40-resonance=0.05，micro 等比缩放。
+     "40-cycle": 0.0,
+@@ -69,6 +71,7 @@ SOURCE_DIM_MAP = {
+     "11-event-arbitrage": "C7",
+     "11-bcrm-tactical": "D3",
+     "29-event": "C7",
++    "29-event-fusion": "C7",
+     "40-cycle": "D1",
+     "43-strategic": "D1",
+     "40-divergence": "D1",
+@@ -84,6 +87,7 @@ SOURCE_TF_MAP = {
+     "11-event-arbitrage": "hours",
+     "11-bcrm-tactical": "hours",
+     "29-event": "hours",
++    "29-event-fusion": "days",
+     "40-cycle": "days",
+     "43-strategic": "days",
+     "40-divergence": "days",
+@@ -96,6 +100,7 @@ SOURCE_INTENT_MAP = {
+     "11-washout": "reversal",
+     "11-event-arbitrage": "event_shock",
+     "29-event": "event_shock",
++    "29-event-fusion": "event_shock",
+ }
+ 
+ SOURCE_ALIASES = {
+@@ -136,6 +141,7 @@ SOURCE_TTL_HOURS = {
+     "11-bcrm-tactical": 24.0,
+     "23-contradiction": 24.0,
+     "29-event": 24.0,
++    "29-event-fusion": 24.0,
+ }
+ DEFAULT_TTL_HOURS = 24.0
+ 
+@@ -153,6 +159,7 @@ SOURCE_ROLE = {
+     "11-event-arbitrage": "external",
+     "11-bcrm-tactical": "external",
+     "29-event": "self_mirror",
++    "29-event-fusion": "external",
+     "23-contradiction": "self_mirror",
+ }
+ 
+@@ -167,6 +174,7 @@ SOURCE_FAMILY = {
+     "11-washout": "11-family",
+     "11-event-arbitrage": "11-family",
+     "11-bcrm-tactical": "11-family",
++    "29-event-fusion": "11-family",
+ }
+ 
+ # 冻结份额（PREREG/SPEC §4.4，禁止为凑信号放宽）
+diff --git a/50-NN主矛盾评估器/core/path_synthesis.py b/50-NN主矛盾评估器/core/path_synthesis.py
+index 8532b63796..d1fa8f1a7d 100644
+--- a/50-NN主矛盾评估器/core/path_synthesis.py
++++ b/50-NN主矛盾评估器/core/path_synthesis.py
+@@ -351,6 +351,10 @@ def synthesize_paths(
+         role = role_of(source)
+         if role in ("constraint", "self_mirror"):
+             continue
++        if isinstance(evidence.get("event_signal"), dict) and not evidence.get(
++            "affects_decision", False
++        ):
++            continue
+ 
+         raw_confidence = _clamp(float(evidence.get("confidence") or 0.0))
+         if raw_confidence <= 0:
+@@ -446,6 +450,18 @@ def synthesize_paths(
+             )
+         )
+ 
++    # 同 symbol 已有融合 path 时，旧事件源让位；输入 evidence 不删除、不改写。
++    fusion_symbols = {path.symbol for path in result if path.source == "29-event-fusion"}
++    if fusion_symbols:
++        result = [
++            path
++            for path in result
++            if not (
++                path.source in {"29-event", "11-event-arbitrage"}
++                and path.symbol in fusion_symbols
++            )
++        ]
++
+     # P2-2（SPEC §4.4）：先按家族份额分配 source_share，再按该源置信度归一，
+     # 不再按 path 数均分（避免 43 逐币信号被币数摊薄）。
+     per_source: dict[str, int] = {}
+diff --git a/50-NN主矛盾评估器/tests/test_event_signal_gate.py b/50-NN主矛盾评估器/tests/test_event_signal_gate.py
+index 4e5099b709..f36fd6b88b 100644
+--- a/50-NN主矛盾评估器/tests/test_event_signal_gate.py
++++ b/50-NN主矛盾评估器/tests/test_event_signal_gate.py
+@@ -118,3 +118,83 @@ def test_load_evidences_applies_gate(tmp_path):
+     assert evidences[1]["event_signal"]["reason"] == "expired"
+     assert evidences[0]["affects_decision"] is True
+     assert evidences[1]["affects_decision"] is False
++
++
++def test_legacy_veto_active_truth_table_remains_opening_veto():
++    signals = [
++        _signal(),
++        _signal(payload={"veto_active": False}),
++        _signal(payload={"veto_active": True}),
++    ]
++    for signal in signals:
++        gate = gate_event_signal(signal, now=_NOW)
++        assert gate["admitted"] is True
++        assert gate["decision_role"] == "opening_veto"
++        assert gate["affects_decision"] is True
++
++
++def _fusion_signal(**overrides):
++    payload = {"veto_active": False, "gate_mode": "shadow", "shadow": True}
++    payload.update(overrides.pop("payload", {}))
++    overrides["payload"] = payload
++    overrides.setdefault("source", "29-event-fusion")
++    overrides.setdefault("signal_id", "sig_29-event-fusion_BTC_abc")
++    return _signal(**overrides)
++
++
++def test_fusion_non_veto_signal_is_event_forecast():
++    gate = gate_event_signal(_fusion_signal(), now=_NOW)
++    assert gate["admitted"] is True
++    assert gate["decision_role"] == "event_forecast"
++    assert gate["affects_decision"] is True
++
++
++def test_fusion_explicit_veto_is_opening_veto():
++    gate = gate_event_signal(_fusion_signal(payload={"veto_active": True}), now=_NOW)
++    assert gate["admitted"] is True
++    assert gate["decision_role"] == "opening_veto"
++    assert gate["affects_decision"] is True
++
++
++def test_fusion_missing_veto_active_is_audit_only():
++    signal = _fusion_signal()
++    del signal["payload"]["veto_active"]
++    gate = gate_event_signal(signal, now=_NOW)
++    assert gate["admitted"] is True
++    assert gate["decision_role"] == "audit"
++    assert gate["affects_decision"] is False
++
++
++def test_fusion_zero_bias_is_audit_only_for_any_veto_flag():
++    for veto_active in (False, True):
++        gate = gate_event_signal(
++            _fusion_signal(payload={"direction_bias": 0, "veto_active": veto_active}),
++            now=_NOW,
++        )
++        assert gate["admitted"] is True
++        assert gate["decision_role"] == "audit"
++        assert gate["affects_decision"] is False
++
++
++def test_load_evidences_live_excludes_only_non_live_fusion(tmp_path):
++    signals = [
++        _signal(
++            signal_id="legacy-shadow",
++            payload={"shadow": True, "gate_mode": "shadow", "veto_active": False},
++        ),
++        _fusion_signal(signal_id="fusion-shadow"),
++        _fusion_signal(
++            signal_id="fusion-live",
++            payload={"gate_mode": "live", "shadow": True},
++        ),
++        _fusion_signal(signal_id="fusion-missing-gate-mode", payload={"gate_mode": ""}),
++        _signal(signal_id="legacy-other", source="11-bdsm"),
++    ]
++    path = tmp_path / "bus_state.json"
++    path.write_text(json.dumps({"signals": signals}), encoding="utf-8")
++
++    default_ids = {ev["evidence_id"] for ev in load_evidences(path, now=_NOW)}
++    live_ids = {ev["evidence_id"] for ev in load_evidences(path, now=_NOW, live=True)}
++
++    assert default_ids == {signal["signal_id"] for signal in signals}
++    assert live_ids == {"legacy-shadow", "fusion-live", "legacy-other"}
+diff --git a/50-NN主矛盾评估器/tests/test_mappings.py b/50-NN主矛盾评估器/tests/test_mappings.py
+index 2902ebe8e2..4df79343a8 100644
+--- a/50-NN主矛盾评估器/tests/test_mappings.py
++++ b/50-NN主矛盾评估器/tests/test_mappings.py
+@@ -62,3 +62,23 @@ def test_intent_defaults():
+     assert intent_of("11-event-arbitrage", None) == "event_shock"
+     assert intent_of("11-bdsm", None) == "trend"
+     assert intent_of("11-bdsm", "event_shock") == "event_shock"
++
++
++def test_event_fusion_shadow_mapping_preserves_legacy_external_weights():
++    from core.mappings import (
++        SOURCE_TARGET_WEIGHT_MAP,
++        SOURCE_TTL_HOURS,
++        effective_source_weight,
++        family_of,
++    )
++
++    source = "29-event-fusion"
++    assert role_of(source) == "external"
++    assert family_of(source) == "11-family"
++    assert SOURCE_DIM_MAP[source] == "C7"
++    assert SOURCE_TF_MAP[source] == "days"
++    assert intent_of(source, None) == "event_shock"
++    assert SOURCE_TTL_HOURS[source] == 24.0
++    assert effective_source_weight(source) == 0.15
++    assert source not in EXTERNAL_SOURCES
++    assert source not in SOURCE_TARGET_WEIGHT_MAP
+diff --git a/50-NN主矛盾评估器/tests/test_path_synthesis.py b/50-NN主矛盾评估器/tests/test_path_synthesis.py
+index 1211a9f70d..870bfaf788 100644
+--- a/50-NN主矛盾评估器/tests/test_path_synthesis.py
++++ b/50-NN主矛盾评估器/tests/test_path_synthesis.py
+@@ -230,3 +230,87 @@ def test_r2_01_bus_preferred_over_bridge():
+     assert paths[0].direction == "long"
+     assert paths[0].metadata["provenance"] == "42-bus"
+     assert paths[0].metadata["dedup_count"] == 2
++
++
++def test_event_fusion_uses_registered_event_path_mapping():
++    paths = synthesize_paths(
++        [evidence(source="29-event-fusion", horizon=None, intent=None)],
++        now=NOW,
++    )
++    assert len(paths) == 1
++    path = paths[0]
++    assert path.dimension == "C7"
++    assert path.horizon == "days"
++    assert path.intent == "event_shock"
++    assert path.metadata["weight_raw"] == pytest.approx(0.15)
++    assert path.metadata["family"] == "11-family"
++
++
++@pytest.mark.parametrize("fusion_first", [True, False])
++def test_event_fusion_suppresses_legacy_event_paths_same_symbol_regardless_of_order(
++    monkeypatch, fusion_first
++):
++    from copy import deepcopy
++
++    monkeypatch.setenv("EVENT_SOURCE_MODE", "event29")
++    legacy = [
++        evidence(evidence_id="legacy-29", source="29-event"),
++        evidence(evidence_id="legacy-11ea", source="11-event-arbitrage"),
++    ]
++    fusion = evidence(evidence_id="fusion", source="29-event-fusion")
++    evidences = [fusion, *legacy] if fusion_first else [*legacy, fusion]
++    original = deepcopy(evidences)
++
++    paths = synthesize_paths(evidences, now=NOW)
++
++    assert [path.source for path in paths] == ["29-event-fusion"]
++    assert evidences == original
++
++
++def test_event_fusion_does_not_suppress_legacy_paths_for_other_symbols(monkeypatch):
++    monkeypatch.setenv("EVENT_SOURCE_MODE", "event29")
++    paths = synthesize_paths(
++        [
++            evidence(evidence_id="fusion", source="29-event-fusion"),
++            evidence(evidence_id="legacy-29", source="29-event", symbol="ETH-USDT-SWAP"),
++            evidence(
++                evidence_id="legacy-11ea",
++                source="11-event-arbitrage",
++                symbol="ETH-USDT-SWAP",
++            ),
++        ],
++        now=NOW,
++    )
++    assert {(path.source, path.symbol) for path in paths} == {
++        ("29-event-fusion", "BTC-USDT-SWAP"),
++        ("29-event", "ETH-USDT-SWAP"),
++        ("11-event-arbitrage", "ETH-USDT-SWAP"),
++    }
++
++
++def test_expired_event_fusion_does_not_suppress_legacy_path(monkeypatch):
++    monkeypatch.setenv("EVENT_SOURCE_MODE", "event29")
++    paths = synthesize_paths(
++        [
++            evidence(
++                evidence_id="fusion-expired",
++                source="29-event-fusion",
++                expires_at="2026-11-08T00:30:00Z",
++            ),
++            evidence(evidence_id="legacy-29", source="29-event"),
++        ],
++        now=NOW,
++    )
++    assert [path.source for path in paths] == ["29-event"]
++
++
++@pytest.mark.parametrize("admitted", [True, False])
++def test_audit_or_rejected_fusion_evidence_does_not_generate_path(admitted):
++    gated = evidence(
++        source="29-event-fusion",
++        direction="neutral",
++        event_signal={"admitted": admitted},
++        decision_role="audit",
++        affects_decision=False,
++    )
++    assert synthesize_paths([gated], now=NOW) == []
+diff --git a/50-NN主矛盾评估器/tests/test_run_live.py b/50-NN主矛盾评估器/tests/test_run_live.py
+index 70c5f2e6b8..afa8067b74 100644
+--- a/50-NN主矛盾评估器/tests/test_run_live.py
++++ b/50-NN主矛盾评估器/tests/test_run_live.py
+@@ -40,7 +40,7 @@ def _evidence(symbol: str, expires_at: datetime) -> dict:
+ def test_run_skips_when_all_evidences_expired(monkeypatch, tmp_path):
+     now = datetime.now(timezone.utc)
+     monkeypatch.setattr(
+-        run_live, "load_evidences", lambda _: [_evidence("BTC", now - timedelta(hours=1))]
++        run_live, "load_evidences", lambda _, **__: [_evidence("BTC", now - timedelta(hours=1))]
+     )
+     result = run_live.run(tmp_path / "bus.json", tmp_path / "out", ("BTC-USDT-SWAP",), "m-1")
+     assert result["status"] == "skipped"
+@@ -51,7 +51,7 @@ def test_run_skips_when_all_evidences_expired(monkeypatch, tmp_path):
+ def test_run_emits_live_decision_for_fresh_evidence(monkeypatch, tmp_path):
+     now = datetime.now(timezone.utc)
+     monkeypatch.setattr(
+-        run_live, "load_evidences", lambda _: [_evidence("BTC", now + timedelta(hours=1))]
++        run_live, "load_evidences", lambda _, **__: [_evidence("BTC", now + timedelta(hours=1))]
+     )
+     monkeypatch.setattr(run_live, "load_rights", lambda: {"symbols": {}})
+     monkeypatch.setattr(run_live, "load_constraints", lambda: {})
+@@ -79,7 +79,7 @@ def test_decision_id_stable_across_runs_for_same_evidence(monkeypatch, tmp_path)
+     """同一批证据重复调度必须得到同一 decision_id（22 幂等依赖）。"""
+     now = datetime.now(timezone.utc)
+     monkeypatch.setattr(
+-        run_live, "load_evidences", lambda _: [_evidence("BTC", now + timedelta(hours=1))]
++        run_live, "load_evidences", lambda _, **__: [_evidence("BTC", now + timedelta(hours=1))]
+     )
+     monkeypatch.setattr(run_live, "load_rights", lambda: {"symbols": {}})
+     monkeypatch.setattr(run_live, "load_constraints", lambda: {})
+@@ -103,7 +103,7 @@ def test_decision_id_stable_across_runs_for_same_evidence(monkeypatch, tmp_path)
+ def test_decision_id_changes_when_evidence_changes(monkeypatch, tmp_path):
+     now = datetime.now(timezone.utc)
+     evidences = [_evidence("BTC", now + timedelta(hours=1))]
+-    monkeypatch.setattr(run_live, "load_evidences", lambda _: list(evidences))
++    monkeypatch.setattr(run_live, "load_evidences", lambda _, **__: list(evidences))
+     monkeypatch.setattr(run_live, "load_rights", lambda: {"symbols": {}})
+     monkeypatch.setattr(run_live, "load_constraints", lambda: {})
+     monkeypatch.setattr(run_live, "is_kill_switch_on", lambda: False)
+@@ -172,7 +172,7 @@ def test_live_chain_shares_trace_across_m6_m11_m12(monkeypatch, tmp_path):
+     """M6/M11/M12 必须共用同一 trace_id+decision_id，否则链路完整率恒为 0。"""
+     now = datetime.now(timezone.utc)
+     monkeypatch.setattr(
+-        run_live, "load_evidences", lambda _: [_evidence("BTC", now + timedelta(hours=1))]
++        run_live, "load_evidences", lambda _, **__: [_evidence("BTC", now + timedelta(hours=1))]
+     )
+     monkeypatch.setattr(run_live, "load_rights", lambda: {"symbols": {}})
+     monkeypatch.setattr(run_live, "load_constraints", lambda: {})
+@@ -221,7 +221,7 @@ def test_run_uses_dynamic_allowlist_when_symbols_empty(monkeypatch, tmp_path):
+     monkeypatch.setattr(
+         run_live,
+         "load_evidences",
+-        lambda _: [
++        lambda _, **__: [
+             {
+                 "signal_id": "s1",
+                 "symbol": "ARB",
+@@ -270,7 +270,7 @@ def test_run_declares_small_notional_and_records_overlay_meta(monkeypatch, tmp_p
+     """M4-4：小额名义上限与灰度参数随决策落盘，供 22 执行与事后归因。"""
+     now = datetime.now(timezone.utc)
+     monkeypatch.setattr(
+-        run_live, "load_evidences", lambda _: [_evidence("BTC", now + timedelta(hours=1))]
++        run_live, "load_evidences", lambda _, **__: [_evidence("BTC", now + timedelta(hours=1))]
+     )
+     monkeypatch.setattr(run_live, "load_rights", lambda: {"symbols": {}})
+     monkeypatch.setattr(run_live, "load_constraints", lambda: {})
+@@ -304,7 +304,7 @@ def test_decision_declares_volatility_sltp(monkeypatch, tmp_path):
+     """50 按自身波动率出 sl_pct/tp_pct（22 执行器最高优先级覆盖）。"""
+     now = datetime.now(timezone.utc)
+     monkeypatch.setattr(
+-        run_live, "load_evidences", lambda _: [_evidence("ARB", now + timedelta(hours=1))]
++        run_live, "load_evidences", lambda _, **__: [_evidence("ARB", now + timedelta(hours=1))]
+     )
+     monkeypatch.setattr(run_live, "load_rights", lambda: {"symbols": {}})
+     monkeypatch.setattr(run_live, "load_constraints", lambda: {})
+@@ -338,7 +338,7 @@ def test_decision_sltp_falls_back_to_class_floor(monkeypatch, tmp_path):
+     """ATR 取数失败（0）时仍输出合法 SL/TP，不出现 0 值被 22 拒单。"""
+     now = datetime.now(timezone.utc)
+     monkeypatch.setattr(
+-        run_live, "load_evidences", lambda _: [_evidence("ARB", now + timedelta(hours=1))]
++        run_live, "load_evidences", lambda _, **__: [_evidence("ARB", now + timedelta(hours=1))]
+     )
+     monkeypatch.setattr(run_live, "load_rights", lambda: {"symbols": {}})
+     monkeypatch.setattr(run_live, "load_constraints", lambda: {})
+@@ -367,7 +367,7 @@ def test_decision_sltp_falls_back_to_class_floor(monkeypatch, tmp_path):
+ def _stub_live_inputs(monkeypatch, tmp_path, direction="long"):
+     now = datetime.now(timezone.utc)
+     monkeypatch.setattr(
+-        run_live, "load_evidences", lambda _: [_evidence("ARB", now + timedelta(hours=1))]
++        run_live, "load_evidences", lambda _, **__: [_evidence("ARB", now + timedelta(hours=1))]
+     )
+     monkeypatch.setattr(run_live, "load_rights", lambda: {"symbols": {}})
+     monkeypatch.setattr(run_live, "load_constraints", lambda: {})
+@@ -485,3 +485,21 @@ def test_direction_gate_allows_and_records_audit(monkeypatch, tmp_path):
+     gate = result["decisions"][0]["payload"]["direction_gate"]
+     assert gate["allowed"] is True
+     assert gate["reason"] == "within_limits"
++
++
++def test_run_requests_live_evidence_filter(monkeypatch, tmp_path):
++    captured = {}
++
++    def fake_load(path, **kwargs):
++        captured["path"] = path
++        captured["live"] = kwargs.get("live")
++        return []
++
++    monkeypatch.setattr(run_live, "load_evidences", fake_load)
++    monkeypatch.setattr(run_live, "is_kill_switch_on", lambda: False)
++
++    result = run_live.run(tmp_path / "bus.json", tmp_path / "out", ("BTC-USDT-SWAP",), "m-1")
++
++    assert captured["live"] is True
++    assert result["status"] == "skipped"
++    assert result["evidence_count"] == 0
+diff --git a/50-NN主矛盾评估器/tools/run_live.py b/50-NN主矛盾评估器/tools/run_live.py
+index ba62f9d4d7..60aefdd8f1 100644
+--- a/50-NN主矛盾评估器/tools/run_live.py
++++ b/50-NN主矛盾评估器/tools/run_live.py
+@@ -245,7 +245,7 @@ def run(
+         )
+         return result
+ 
+-    evidences = load_evidences(str(bus_state))
++    evidences = load_evidences(str(bus_state), live=True)
+     fresh = [ev for ev in evidences if _is_fresh(ev, now)]
+     result["evidence_count"] = len(evidences)
+     result["fresh_evidence_count"] = len(fresh)

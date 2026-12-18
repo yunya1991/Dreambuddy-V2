@@ -31,7 +31,7 @@ class C2MomentumNode(BaseNode):
     name = "动量分析"
     description = "多维度动量分析（趋势强度/变化率/背离检测/RSI/MACD）"
     chain = "C"
-    tags = ["momentum", "classic", "divergence"]
+    tags = ["momentum", "classic", "divergence", "internal"]
     estimated_tokens = 0
     estimated_latency_ms = 100
 

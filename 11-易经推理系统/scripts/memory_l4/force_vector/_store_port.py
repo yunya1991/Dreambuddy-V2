@@ -73,9 +73,8 @@ def store_available(db_path: str) -> bool:
     return bool(db_path) and os.path.exists(db_path)
 
 
-def _dal_connect(db_path: Optional[str] = None) -> sqlite3.Connection:
-    path = db_path or dal_db_path()
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+def _dal_connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(f"file:{dal_db_path()}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -126,20 +125,16 @@ def _dal_latest_metrics(sub_category: str) -> Optional[Dict[str, Any]]:
         conn.close()
 
 
-def _dal_series(
-    sub_category: str, db_path: Optional[str] = None, source: str = ""
-) -> List[Dict[str, Any]]:
+def _dal_series(sub_category: str) -> List[Dict[str, Any]]:
     """取某 sub_category 全量时间序列，按 timestamp 聚合成 [{date, metric...}]。"""
     if not sub_category:
         return []
-    conn = _dal_connect(db_path)
+    conn = _dal_connect()
     try:
-        source_filter = " AND source = ?" if source else ""
-        params: tuple[Any, ...] = (sub_category, source) if source else (sub_category,)
         rows = conn.execute(
             "SELECT timestamp, metric_name, metric_value FROM mm_metrics "
-            f"WHERE sub_category = ?{source_filter} ORDER BY timestamp ASC",
-            params,
+            "WHERE sub_category = ? ORDER BY timestamp ASC",
+            (sub_category,),
         ).fetchall()
     finally:
         conn.close()
@@ -543,7 +538,6 @@ def fetch_all_records(
     sub_category: str,
     switch: str,
     columns: str = "metrics, timeseries",
-    dal_path: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """按 source/category/sub_category 取全量记录序列（id ASC，C5 第二批通用助手）。
     供 FRED 历史序列 / historical_data_loader 拼接历史使用。
@@ -551,9 +545,9 @@ def fetch_all_records(
     FV_STORE_BACKEND=postgres → 读数据中心 PG，FAIL-OPEN 返回 []。
     FV_STORE_BACKEND=dal → 读 19-DAL mm_metrics 长表，按时间聚合。
     """
-    if dal_path or dal_enabled(switch):
+    if dal_enabled():
         try:
-            series = _dal_series(sub_category, dal_path, source=source)
+            series = _dal_series(sub_category)
             cols = [c.strip() for c in columns.split(",") if c.strip()]
             out: List[Dict[str, Any]] = []
             for item in series:

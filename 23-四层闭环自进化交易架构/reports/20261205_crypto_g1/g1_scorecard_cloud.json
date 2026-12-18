@@ -1,0 +1,835 @@
+{
+  "schema_version": "crypto-g1-audit.v1",
+  "scope": "Phase1a crypto G1 readiness (read-only)",
+  "as_of": "2026-12-05",
+  "generated_at_utc": "2026-12-05T07:48:26Z",
+  "asset_registry": "/home/luke/dreambuddy/40-周期神经网络系统/asset_classes.py",
+  "registry_digest": {
+    "asset_classes": 11,
+    "crypto_members": [
+      "BTC",
+      "ETH",
+      "SOL",
+      "AVAX",
+      "LINK",
+      "ADA",
+      "DOGE",
+      "PEPE",
+      "WIF",
+      "BNB",
+      "XRP",
+      "SUI",
+      "APT",
+      "DOT",
+      "ATOM",
+      "LTC",
+      "ARB",
+      "OP",
+      "UNI",
+      "AAVE",
+      "NEAR",
+      "HYPE"
+    ],
+    "g1_anchors": [
+      "BTC",
+      "XAU",
+      "CL",
+      "US500",
+      "JP225",
+      "TLT"
+    ],
+    "validation_universe": [
+      "BTC",
+      "ETH",
+      "SOL",
+      "XAU",
+      "XAG",
+      "XCU",
+      "CL",
+      "BZ",
+      "NG",
+      "US500",
+      "SPY",
+      "NVDA",
+      "JP225",
+      "TLT"
+    ]
+  },
+  "factor_summary": {},
+  "pit_grade": {},
+  "symbol_tables": [
+    {
+      "db": "/home/luke/dreambuddy/data/dreambuddy_core.db",
+      "table": "mm_funding_rate",
+      "exists": true,
+      "rows": 0,
+      "symbols": 0,
+      "has_pit_columns": [
+        "ingested_at"
+      ]
+    },
+    {
+      "db": "/home/luke/dreambuddy/data/dreambuddy_core.db",
+      "table": "mm_open_interest",
+      "exists": true,
+      "rows": 0,
+      "symbols": 0,
+      "has_pit_columns": [
+        "ingested_at"
+      ]
+    },
+    {
+      "db": "/home/luke/dreambuddy/data/dreambuddy_core.db",
+      "table": "mm_liquidation",
+      "exists": true,
+      "rows": 0,
+      "symbols": 0,
+      "has_pit_columns": [
+        "ingested_at"
+      ]
+    },
+    {
+      "db": "/home/luke/dreambuddy/data/dreambuddy_core.db",
+      "table": "mm_long_short_ratio",
+      "exists": true,
+      "rows": 0,
+      "symbols": 0,
+      "has_pit_columns": [
+        "ingested_at"
+      ]
+    },
+    {
+      "db": "/home/luke/dreambuddy/data/dreambuddy_core.db",
+      "table": "mm_taker_volume",
+      "exists": true,
+      "rows": 0,
+      "symbols": 0,
+      "has_pit_columns": [
+        "ingested_at"
+      ]
+    },
+    {
+      "db": "/home/luke/dreambuddy/19-数据访问层/data/dreambuddy_core.db",
+      "table": "mm_funding_rate",
+      "exists": true,
+      "rows": 2200,
+      "symbols": 22,
+      "has_pit_columns": [
+        "ingested_at"
+      ]
+    },
+    {
+      "db": "/home/luke/dreambuddy/19-数据访问层/data/dreambuddy_core.db",
+      "table": "mm_open_interest",
+      "exists": true,
+      "rows": 2200,
+      "symbols": 22,
+      "has_pit_columns": [
+        "ingested_at"
+      ]
+    },
+    {
+      "db": "/home/luke/dreambuddy/19-数据访问层/data/dreambuddy_core.db",
+      "table": "mm_liquidation",
+      "exists": true,
+      "rows": 1224,
+      "symbols": 22,
+      "has_pit_columns": [
+        "ingested_at"
+      ]
+    },
+    {
+      "db": "/home/luke/dreambuddy/19-数据访问层/data/dreambuddy_core.db",
+      "table": "mm_long_short_ratio",
+      "exists": true,
+      "rows": 3960,
+      "symbols": 22,
+      "has_pit_columns": [
+        "ingested_at"
+      ]
+    },
+    {
+      "db": "/home/luke/dreambuddy/19-数据访问层/data/dreambuddy_core.db",
+      "table": "mm_taker_volume",
+      "exists": true,
+      "rows": 1584,
+      "symbols": 22,
+      "has_pit_columns": [
+        "ingested_at"
+      ]
+    }
+  ],
+  "normalized_source": {
+    "available": false,
+    "db": "/home/luke/dreambuddy/19-数据访问层/data/market_snapshot_staging.db",
+    "reason": "staging 库不存在或为空"
+  },
+  "dal_source": {
+    "available": true,
+    "db": "/home/luke/dreambuddy/19-数据访问层/data/dreambuddy_core.db",
+    "candles": {
+      "BTC": 520,
+      "ETH": 520,
+      "SOL": 520,
+      "AVAX": 520,
+      "LINK": 520,
+      "ADA": 520,
+      "DOGE": 520,
+      "PEPE": 520,
+      "WIF": 520,
+      "BNB": 520,
+      "XRP": 520,
+      "SUI": 300,
+      "APT": 300,
+      "DOT": 300,
+      "ATOM": 300,
+      "LTC": 520,
+      "ARB": 520,
+      "OP": 520,
+      "UNI": 520,
+      "AAVE": 520,
+      "NEAR": 520,
+      "HYPE": 397
+    },
+    "datasets": {
+      "BTC": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "ETH": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "SOL": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "AVAX": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "LINK": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "ADA": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "DOGE": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "PEPE": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "WIF": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "BNB": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "XRP": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "SUI": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "APT": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "DOT": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "ATOM": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "LTC": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "ARB": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "OP": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "UNI": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "AAVE": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "NEAR": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ],
+      "HYPE": [
+        "funding",
+        "liquidation",
+        "long_short",
+        "oi",
+        "taker"
+      ]
+    }
+  },
+  "price_files": [
+    "/home/luke/dreambuddy/19-数据访问层/data/backups/dreambuddy_core.pre_candles_20261114_232249.db"
+  ],
+  "scorecard": {
+    "scope": "crypto (Phase 1a)",
+    "universe_source": "/home/luke/dreambuddy/40-周期神经网络系统/asset_classes.py",
+    "universe_size": 22,
+    "g1_anchors": {
+      "BTC": {
+        "class": "crypto",
+        "inst_id": "BTC-USDT-SWAP",
+        "session": "continuous_24h"
+      },
+      "XAU": {
+        "class": "precious_metal",
+        "inst_id": "XAU-USDT-SWAP",
+        "session": "continuous_24h"
+      },
+      "CL": {
+        "class": "energy",
+        "inst_id": "CL-USDT-SWAP",
+        "session": "continuous_24h"
+      },
+      "US500": {
+        "class": "us_index",
+        "inst_id": "US500-USDT-SWAP",
+        "session": "continuous_24h"
+      },
+      "JP225": {
+        "class": "apac_index",
+        "inst_id": "JP225-USDT-SWAP",
+        "session": "continuous_24h"
+      },
+      "TLT": {
+        "class": "rates_credit",
+        "inst_id": "TLT-USDT-SWAP",
+        "session": "continuous_24h"
+      }
+    },
+    "validation_universe_size": 14,
+    "checks": [
+      {
+        "id": "G1-U1",
+        "item": "标的池唯一来自 40 域注册表",
+        "status": "PASS",
+        "evidence": "crypto members=22, G1 anchors=['BTC', 'XAU', 'CL', 'US500', 'JP225', 'TLT']"
+      },
+      {
+        "id": "G1-U2",
+        "item": "逐标的 OHLCV/成交量覆盖",
+        "status": "PASS",
+        "evidence": "DAL /home/luke/dreambuddy/19-数据访问层/data/dreambuddy_core.db，22/22 标的达标"
+      },
+      {
+        "id": "G1-U3",
+        "item": "逐标的 C1 微观结构（funding/OI/清算/多空/taker）",
+        "status": "PASS",
+        "evidence": "5/5 表有数据；总行数 11168"
+      },
+      {
+        "id": "G1-U4",
+        "item": "市场级八维因子覆盖",
+        "status": "PARTIAL",
+        "evidence": "36 因子中 None 可训练；无观测 None"
+      },
+      {
+        "id": "G1-U5",
+        "item": "PIT（发布/可用/vintage/revision）",
+        "status": "BLOCKED",
+        "evidence": "vintage 等级 None；published_at/revision_id 缺失"
+      },
+      {
+        "id": "G1-U6",
+        "item": "donor/补维拒绝规则",
+        "status": "PARTIAL",
+        "evidence": "策略已写入跨资产评估稿；尚未有逐标的补维统计与消融"
+      },
+      {
+        "id": "G1-U7",
+        "item": "F/R/HJB/N5/ESS 唯一计权台账",
+        "status": "NOT_STARTED",
+        "evidence": "WP1.5 未开始"
+      },
+      {
+        "id": "G1-U8",
+        "item": "未来扰动不变性",
+        "status": "PASS",
+        "evidence": "3 个 as_of 切点 PASS，负控可检出泄漏"
+      },
+      {
+        "id": "G1-U9",
+        "item": "只读与回放基线",
+        "status": "PASS",
+        "evidence": "本轮仅读；未写库/未训练/未部署"
+      }
+    ],
+    "blocked_checks": [
+      "G1-U5",
+      "G1-U7"
+    ],
+    "verdict": "BLOCKED",
+    "symbols": [
+      {
+        "symbol": "BTC",
+        "class": "crypto",
+        "layer": "L1_anchor",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 520,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      },
+      {
+        "symbol": "ETH",
+        "class": "crypto",
+        "layer": "L2_major",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 520,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      },
+      {
+        "symbol": "SOL",
+        "class": "crypto",
+        "layer": "L2_major",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 520,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      },
+      {
+        "symbol": "AVAX",
+        "class": "crypto",
+        "layer": "L3_growth",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 520,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      },
+      {
+        "symbol": "LINK",
+        "class": "crypto",
+        "layer": "L3_growth",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 520,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      },
+      {
+        "symbol": "ADA",
+        "class": "crypto",
+        "layer": "L3_growth",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 520,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      },
+      {
+        "symbol": "DOGE",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 520,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      },
+      {
+        "symbol": "PEPE",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 520,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      },
+      {
+        "symbol": "WIF",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 520,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      },
+      {
+        "symbol": "BNB",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 520,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      },
+      {
+        "symbol": "XRP",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 520,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      },
+      {
+        "symbol": "SUI",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 300,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      },
+      {
+        "symbol": "APT",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 300,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      },
+      {
+        "symbol": "DOT",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 300,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      },
+      {
+        "symbol": "ATOM",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 300,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      },
+      {
+        "symbol": "LTC",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 520,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      },
+      {
+        "symbol": "ARB",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 520,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      },
+      {
+        "symbol": "OP",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 520,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      },
+      {
+        "symbol": "UNI",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 520,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      },
+      {
+        "symbol": "AAVE",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 520,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      },
+      {
+        "symbol": "NEAR",
+        "class": "crypto",
+        "layer": "L4_meme",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 520,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      },
+      {
+        "symbol": "HYPE",
+        "class": "crypto",
+        "layer": "L3_growth",
+        "market_dim_proxy": true,
+        "own_ohlcv": true,
+        "own_derivatives": true,
+        "ohlcv_bars": 397,
+        "derivative_datasets": [
+          "funding",
+          "liquidation",
+          "long_short",
+          "oi",
+          "taker"
+        ],
+        "g1_status": "READY"
+      }
+    ],
+    "required_data": [
+      "逐标的 OHLCV（至少日线+成交量，最好 1h）",
+      "逐标的 funding_rate / open_interest / liquidation / long_short_ratio / taker_volume",
+      "每类数据的 published_at/available_at/ingested_at 与 revision_id"
+    ]
+  },
+  "read_only": true
+}

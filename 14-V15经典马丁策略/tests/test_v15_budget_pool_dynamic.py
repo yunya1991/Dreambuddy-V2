@@ -133,11 +133,20 @@ class TestS1BaselinePoolSize:
 # §1 BIG avail：avail大场景（L4平仓，avail=$500 eq=$654 CAP=50%→$327上限）
 # ==========================================================================
 class TestS1AvailBigCapped:
-    def test_avail_500_capped_327(self):
-        """avail=$500 > POOL=$200且500 > eq×50%=$327 → gross被钳制到$327。"""
+    def test_avail_500_capped_by_equity_ratio(self):
+        """avail=$500 → gross=min(max(POOL,500)×UTIL, eq×CAP)；CAP 取当前配置（0.8）。
+
+        断言公式而非硬编码常量：比例上限可由 config/.env.v15 调参（当前 0.8）。
+        """
         cm = _reload_cm()
         pool = cm._resolve_v15_budget_pool(_baseline_cap(avail=500, eq=654.56))
-        assert abs(pool["budget_pool_gross"] - 327.28) < 0.5, pool
+        expected = min(
+            max(cm.V15_POOL_SIZE_USDT, 500.0) * cm.V15_BUDGET_UTIL_PCT,
+            654.56 * cm.V15_MAX_RATIO_CAP,
+        )
+        assert abs(pool["budget_pool_gross"] - expected) < 0.5, pool
+        # 权益比例上限必须生效：不得超过 eq×CAP
+        assert pool["budget_pool_gross"] <= 654.56 * cm.V15_MAX_RATIO_CAP + 0.01, pool
 
     def test_util_120_still_in_cap(self):
         """UTIL=1.2放大时, (max(200,46)×1.2=240) ≤ 327 → gross=$240（未顶上限）。"""

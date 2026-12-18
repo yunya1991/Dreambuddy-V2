@@ -29,6 +29,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
+from data_center.collectors.chain.defillama_collector import DeFiLlamaCollector
+from data_center.collectors.chain.gold_supply_demand_collector import (
+    GoldSupplyDemandCollector,
+)
+from data_center.collectors.finance.cftc_cot_collector import CftcCotCollector
+from data_center.collectors.finance.westmetall_lme_collector import (
+    WestmetallLmeCollector,
+)
+from data_center.collectors.finance.yfinance_collector import YFinanceCollector
+
 from dreambuddy_dal.valuation_backfill import expand_record, write_metric_rows
 
 # .../dreambuddy-v2/18-数据获取中心/data_center/scripts/本文件
@@ -58,19 +68,8 @@ PROTOCOL_SLUGS: Dict[str, str] = {
     "PUMP": "pump-fun",
 }
 
-# P0-B 长历史市值：写入独立子类 mcap_hist_<coin_id>，不动 chart_<coin_id>。
-# SOL 在 Coin Metrics 社区 API 无权限（403），不登记、不用别的源顶替。
-MCAP_HIST_COINS: Dict[str, str] = {
-    "BTC": "bitcoin",
-    "ETH": "ethereum",
-    "UNI": "uniswap",
-    "AAVE": "aave",
-}
-
-COT_MARKETS = ("gold", "silver", "platinum", "palladium", "copper", "wti", "natgas")
+COT_MARKETS = ("gold", "silver", "copper", "wti", "natgas")
 LME_METALS = ("cu", "ni", "zn")
-# 贵金属实际利率锚 + 利率/信用方法所需的 FRED 序列（日频，全历史幂等展开）。
-FRED_RATE_SERIES = ("DFII10", "T10Y2Y", "BAMLH0A0HYM2", "T10YIE", "DTWEXBGS")
 
 
 def load_universe(path: Path = PEER_GROUPS_PATH) -> Dict[str, List[str]]:
@@ -116,11 +115,6 @@ def build_plan(
         )
         add("tvl", coin, {"route": "protocol_tvl", "protocol": slug})
 
-    for coin, coin_id in MCAP_HIST_COINS.items():
-        if protocol_filter and coin not in protocol_filter and coin_id not in protocol_filter:
-            continue
-        add("mcap_hist", coin, {"route": "mcap_hist", "coin_id": coin_id})
-
     for symbol in universe["us_stock"]:
         if stock_filter and symbol not in stock_filter:
             continue
@@ -139,8 +133,6 @@ def build_plan(
         add("cot", market, {"market": market, "history": True})
     for metal in LME_METALS:
         add("lme", metal, {"metal": metal, "history": True})
-    for series in FRED_RATE_SERIES:
-        add("fred", series, {"series": series, "historical": True})
     for offset in range(10):
         year = datetime.now(timezone.utc).year
         quarter = (datetime.now(timezone.utc).month - 1) // 3 + 1 - 1 - offset
@@ -152,39 +144,15 @@ def build_plan(
 
 
 def _collector_for(task: str):
-    # 惰性导入：云端 luke 环境只装了 fees/tvl 需要的最小依赖，
-    # 顶层导入 yfinance/gold/cftc/westmetall 会让 CLI 在纯的费用/TVL 回填时 ImportError。
     if task in {"fees", "tvl"}:
-        from data_center.collectors.chain.defillama_collector import DeFiLlamaCollector
-
         return DeFiLlamaCollector()
-    if task == "mcap_hist":
-        from data_center.collectors.chain.coinmetrics_collector import CoinMetricsCollector
-
-        return CoinMetricsCollector()
     if task in {"financials", "stock_info"}:
-        from data_center.collectors.finance.yfinance_collector import YFinanceCollector
-
         return YFinanceCollector()
     if task == "cot":
-        from data_center.collectors.finance.cftc_cot_collector import CftcCotCollector
-
         return CftcCotCollector()
     if task == "lme":
-        from data_center.collectors.finance.westmetall_lme_collector import (
-            WestmetallLmeCollector,
-        )
-
         return WestmetallLmeCollector()
-    if task == "fred":
-        from data_center.collectors.macro.fred_collector import FredCollector
-
-        return FredCollector()
     if task == "gold":
-        from data_center.collectors.chain.gold_supply_demand_collector import (
-            GoldSupplyDemandCollector,
-        )
-
         return GoldSupplyDemandCollector()
     raise ValueError(f"unsupported task: {task}")
 
@@ -254,8 +222,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--tasks",
-        default="fees,tvl,financials,cot,lme,fred,gold",
-        help="逗号分隔：fees,tvl,mcap_hist,financials,stock_info,cot,lme,fred,gold",
+        default="fees,tvl,financials,cot,lme,gold",
+        help="逗号分隔：fees,tvl,financials,stock_info,cot,lme,gold",
     )
     parser.add_argument("--protocols", help="仅执行这些币种/slug，逗号分隔")
     parser.add_argument("--stocks", help="仅执行这些美股，逗号分隔")
@@ -266,17 +234,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     tasks = [item.strip() for item in args.tasks.split(",") if item.strip()]
-    allowed = {
-        "fees",
-        "tvl",
-        "mcap_hist",
-        "financials",
-        "stock_info",
-        "cot",
-        "lme",
-        "fred",
-        "gold",
-    }
+    allowed = {"fees", "tvl", "financials", "stock_info", "cot", "lme", "gold"}
     unknown = sorted(set(tasks) - allowed)
     if unknown:
         parser.error(f"unknown tasks: {unknown}")

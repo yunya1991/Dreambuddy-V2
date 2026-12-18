@@ -22,6 +22,9 @@ python3 metrics/collect.py --check # make check 调用：只校验配置可解�
 | prose 约束行数 | 根 `CLAUDE.md` | 命中 {必须,禁止,不得,上限,下限,阈值} 的行数 | **代理指标**（非精确规则数） |
 | B-003 存量违规 | 全仓 | 用 `rules/no_sys_path_insert.py` AST 实扫，扣 noqa 豁免 | 精确（AST 调用计数） |
 | CI workflow | `.github/workflows/*.yml` | 文件数 + 含护栏关键词的文件数 | 精确 |
+| SES 裁决拦截率（GR-F4） | `~/.local/share/oka-runtime/state/reverse/ses/eval_store.json` | reports 裁决分布，拦截=非 PASS（BLOCK+INCONCLUSIVE+OTHER） | 精确（运行态快照；文件缺失标 unavailable，fail-open） |
+| 账本返工率（GR-F4） | `~/.local/share/oka-runtime/state/progress_ledger.json` | (rejected+blocked)/backlog 总数 + attempt 累计 | **代理指标**（状态占比≠精确返工次数；缺失标 unavailable） |
+| 白名单递减（GR-F4/D2） | [`../rules/sys_path_whitelist.tsv`](../rules/sys_path_whitelist.tsv) | 非注释数据行数快照，只减不增，趋势靠历史报告对比 | 精确（当前值快照） |
 
 ## 产物
 

@@ -18,7 +18,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from data_center.core.contract import DataRecord
+from data_center.core.contract import DataRecord, validate_record
 
 
 def _json_default(obj: Any) -> Any:
@@ -148,7 +148,9 @@ class SqliteSink:
     # records 表（DataRecord 原始采集结果）
     # ──────────────────────────────────────────────────────────────────────
     def write(self, records: list[DataRecord]) -> int:
-        """落库 DataRecord，返回实际新增行数（同 dedupe_key 覆盖旧值但不计为新增）。"""
+        """整批校验后落库；任一记录违反契约则不写入任何记录。"""
+        for record in records:
+            validate_record(record)
         conn = sqlite3.connect(self.db_path)
         inserted = 0
         for r in records:

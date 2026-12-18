@@ -1,0 +1,29 @@
+{
+  "decision": "NOT_APPROVED_FOR_REAL_TRANSITION",
+  "policy_version": "candidate-online-shadow-v1",
+  "enabled": false,
+  "approval_status": "candidate_not_approved_for_real_transition",
+  "decided_at": "2026-12-15",
+  "decision_owner": "evidence-based implementation review; no user signature claimed",
+  "reason": "Cloud read-only scan found no exploration_decisions, ftc_definitions or ftc_online_stats state DB for the new chain. Real online direction/execution evidence is zero. Empty-DB lifecycle smoke only proves zero recommendations and source immutability, not threshold validity.",
+  "permitted": [
+    "shadow selection and audit",
+    "review_on_copy / promote_demote(shadow=True)",
+    "local synthetic tests with explicitly labeled constructed evidence"
+  ],
+  "prohibited_until_separate_user_approval": [
+    "real track promotion/demotion",
+    "installing policy in production",
+    "enabling lifecycle timer",
+    "FTC-driven real sizing",
+    "claiming candidate thresholds are production-approved"
+  ],
+  "required_for_future_approval": [
+    "real cloud shadow sample counts by direction/execution and track",
+    "ESS/H distributions and missing-evidence rates",
+    "observation window and out-of-sample or walk-forward review",
+    "formal scoring formula, sample minima, cooldown and rollback conditions",
+    "explicit user approval with approver, timestamp and policy version"
+  ],
+  "shadow_accounting_fix": "Only valid explore/mixed/exploit/discard track with explicit track_sizing_applied=true and actual 22-ledger notional can count as sized execution. Default and shadow records are audited with counted=0 and do not increment n_live_execution."
+}

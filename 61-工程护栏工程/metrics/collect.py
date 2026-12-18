@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import ast
 import importlib.util
+import json
 import re
 import sys
 from datetime import datetime, timezone
@@ -40,6 +41,13 @@ CLAUDE_MD = REPO_ROOT / "CLAUDE.md"
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 REPORT = DOMAIN_ROOT / "metrics" / "baseline_report.md"
 
+# GR-F4 有效性 metrics 数据源（SPEC §8 P2）：
+#   - eval_store / ledger 属 OKA 运行态（~/.local/share，不入仓、CI 不存在）→ 缺失 fail-open
+#   - 白名单是 61 域自有资产（入仓）→ 真实采集
+EVAL_STORE = Path.home() / ".local/share/oka-runtime/state/reverse/ses/eval_store.json"
+PROGRESS_LEDGER = Path.home() / ".local/share/oka-runtime/state/progress_ledger.json"
+WHITELIST_TSV = RULES_DIR / "sys_path_whitelist.tsv"
+
 PROSE_KEYWORDS = ("必须", "禁止", "不得", "上限", "下限", "阈值")
 CI_GUARD_KEYWORDS = (
     "quality-gate",
@@ -54,7 +62,7 @@ CI_GUARD_KEYWORDS = (
 
 # ── 各数据源采集 ───────────────────────────────────────────────────
 _STATUS_RE = re.compile(r"\b(active|draft|deprecated|ratchet)\b")
-_ID_RE = re.compile(r"^GR-L\d+-\d+$")
+_ID_RE = re.compile(r"^GR-(?:(?:L\d+|PIPE)-\d+|F\d+)$")
 
 
 def _extract_status(cell: str) -> str:
@@ -153,6 +161,138 @@ def scan_b003_violations() -> int:
     return len(mod.scan_path(REPO_ROOT))
 
 
+# ── GR-F4 有效性 metrics（拦截率 / 返工率代理 / 白名单递减）────────
+def count_eval_verdicts(path: Path) -> dict | None:
+    """SES value-gate 裁决分布与拦截率（GR-F4 拦截率数据源）。
+
+    拦截口径 = 非 PASS（BLOCK/INCONCLUSIVE/OTHER）一律拦截不切实盘。
+    文件缺失/不可解析 → None（fail-open，61 metrics 不因外部运行态阻断）。
+    """
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    counts = {"PASS": 0, "BLOCK": 0, "INCONCLUSIVE": 0, "OTHER": 0}
+    for r in (data.get("reports") or {}).values():
+        v = str(r.get("verdict", "OTHER")).upper()
+        counts[v] = counts.get(v, 0) + 1
+    total = sum(counts.values())
+    intercepted = counts["BLOCK"] + counts["INCONCLUSIVE"] + counts["OTHER"]
+    rate = round(intercepted / total, 4) if total else None
+    return {
+        "total": total,
+        "by_verdict": counts,
+        "intercepted": intercepted,
+        "interception_rate": rate,
+    }
+
+
+def summarize_ledger(path: Path) -> dict | None:
+    """接力账本状态分布与返工率代理（GR-F4 返工率数据源）。
+
+    返工率**代理** = (rejected + blocked) / backlog 总数，非精确返工次数。
+    文件缺失/不可解析 → None。
+    """
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    by_status: dict = {}
+    attempt_sum = 0
+    backlog = data.get("backlog") or []
+    for item in backlog:
+        s = str(item.get("status") or "unknown")
+        by_status[s] = by_status.get(s, 0) + 1
+        try:
+            attempt_sum += int(item.get("attempt_count") or 0)
+        except (TypeError, ValueError):
+            pass
+    total = len(backlog)
+    rework = by_status.get("rejected", 0) + by_status.get("blocked", 0)
+    return {
+        "total": total,
+        "by_status": by_status,
+        "attempt_sum": attempt_sum,
+        "rework_rate": round(rework / total, 4) if total else None,
+    }
+
+
+def count_whitelist(path: Path) -> int | None:
+    """B-003 白名单数据行数快照（D2 收编须授权 + 留痕 + 只减不增递减目标）。
+
+    只数非空且非 # 注释的数据行；文件缺失 → None。
+    """
+    if not path.exists():
+        return None
+    n = 0
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        s = line.strip()
+        if s and not s.startswith("#"):
+            n += 1
+    return n
+
+
+def collect_effectiveness() -> dict:
+    """GR-F4 有效性 metrics 汇总；外部运行态缺失时显式 unavailable（fail-open）。"""
+    return {
+        "ses_verdicts": count_eval_verdicts(EVAL_STORE),
+        "ledger": summarize_ledger(PROGRESS_LEDGER),
+        "whitelist_lines": count_whitelist(WHITELIST_TSV),
+    }
+
+
+def _render_effectiveness_lines(eff: dict) -> list[str]:
+    lines: list[str] = []
+    ses = eff.get("ses_verdicts")
+    led = eff.get("ledger")
+    wl = eff.get("whitelist_lines")
+    lines.append("## 五、GR-F4 有效性 metrics（拦截率 / 返工率代理 / 白名单递减）")
+    lines.append("")
+    lines.append("| 指标 | 数值 | 口径说明 |")
+    lines.append("|---|---|---|")
+    if ses and ses["total"]:
+        bv = ses["by_verdict"]
+        lines.append(
+            f"| SES 裁决总数 / 拦截数 / 拦截率 | {ses['total']} / {ses['intercepted']} / "
+            f"{ses['interception_rate']} | eval_store.json reports；拦截=非 PASS"
+            f"（BLOCK {bv.get('BLOCK', 0)} + INCONCLUSIVE {bv.get('INCONCLUSIVE', 0)}"
+            f" + OTHER {bv.get('OTHER', 0)}），PASS {bv.get('PASS', 0)} |"
+        )
+    else:
+        lines.append(
+            "| SES 裁决拦截率 | unavailable | eval_store.json 缺失/不可解析（OKA 运行态未初始化）|"
+        )
+    if led and led["total"]:
+        bs = led["by_status"]
+        status_txt = " / ".join(f"{k} {v}" for k, v in sorted(bs.items()))
+        lines.append(
+            f"| 账本 backlog 总数 / 返工率代理 | {led['total']} / {led['rework_rate']} |"
+            f" progress_ledger.json；({status_txt})；返工率=(rejected+blocked)/总数"
+            f"【代理指标】，attempt 累计 {led['attempt_sum']} |"
+        )
+    else:
+        lines.append(
+            "| 账本返工率代理 | unavailable | progress_ledger.json 缺失/不可解析（OKA 运行态未初始化）|"
+        )
+    if isinstance(wl, int):
+        lines.append(
+            f"| B-003 白名单数据行数 | {wl} | sys_path_whitelist.tsv 非注释行；D2 只减不增，"
+            "递减趋势由历史报告对比观测 |"
+        )
+    else:
+        lines.append("| B-003 白名单数据行数 | unavailable | sys_path_whitelist.tsv 缺失 |")
+    lines.append("")
+    return lines
+
+
 def count_native_rules() -> dict:
     rule_files = sorted(RULES_DIR.glob("*.py")) if RULES_DIR.exists() else []
     test_files = (
@@ -182,6 +322,7 @@ def collect_all() -> dict:
         "workflows": count_workflows(),
         "b003_violations": scan_b003_violations(),
         "native_rules": count_native_rules(),
+        "effectiveness": collect_effectiveness(),
     }
 
 
@@ -192,6 +333,7 @@ def render_report(m: dict) -> str:
     bnd = m["boundaries"]
     wf = m["workflows"]
     nr = m["native_rules"]
+    eff = m["effectiveness"]
     lines: list[str] = []
     lines.append("# 61 护栏体系进化指标 · 基线报告")
     lines.append("")
@@ -255,7 +397,8 @@ def render_report(m: dict) -> str:
         f"- **prose ↓（代理）**：CLAUDE.md 硬约束关键词行 {m['prose_keyword_lines']} 行。能落成 machine 规则的应从 prose 删除并登记到台账（规则向上迁移原则）。"
     )
     lines.append("")
-    lines.append("## 五、数据来源与口径声明")
+    lines.extend(_render_effectiveness_lines(eff))
+    lines.append("## 六、数据来源与口径声明")
     lines.append("")
     lines.append(
         "- `prose_keyword_lines` 是**代理指标**（关键词行数 ≠ 精确规则条数），只用于观察趋势，不作 KPI 考核。"
@@ -304,6 +447,20 @@ def main(argv: list[str] | None = None) -> int:
         f"prose(proxy)={m['prose_keyword_lines']} | "
         f"B-003 violations={m['b003_violations']}"
     )
+    eff = m["effectiveness"]
+    ses = eff["ses_verdicts"]
+    led = eff["ledger"]
+    ses_txt = (
+        f"SES 拦截率={ses['interception_rate']}({ses['intercepted']}/{ses['total']})"
+        if ses and ses["total"]
+        else "SES=unavailable"
+    )
+    led_txt = (
+        f"账本返工率代理={led['rework_rate']}(n={led['total']})"
+        if led and led["total"]
+        else "账本=unavailable"
+    )
+    print(f"  GR-F4 有效性: {ses_txt} | {led_txt} | 白名单行数={eff['whitelist_lines']}")
     return 0
 
 

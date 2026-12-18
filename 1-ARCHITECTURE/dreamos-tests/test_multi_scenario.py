@@ -552,6 +552,7 @@ def test_intent_engine_budget_exhausted():
         budget_mode="lean",
         use_llm_based=True,
         use_dynamic=False,
+        use_token_budget=True,  # 启用预算控制，验证耗尽后不调用 LLM
         llm_trigger_threshold=0.0,  # 总是触发 LLM
     )
     # 先消耗大量预算
@@ -1181,7 +1182,7 @@ def test_token_budget_modes():
 
 def test_token_budget_degradation():
     """测试 S 层预算降级"""
-    budget = TokenBudgetManager(mode="lean")  # 3000
+    budget = TokenBudgetManager(mode="lean", enabled=True)  # 3000
     budget.consume(2500)  # 83% used → CRITICAL
     assert_true(budget.should_degrade_llm())
     assert_false(budget.should_switch_classic())

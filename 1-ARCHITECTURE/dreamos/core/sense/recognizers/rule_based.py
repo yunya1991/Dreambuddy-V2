@@ -61,11 +61,40 @@ class RuleBasedRecognizer(BaseRecognizer):
     # 裸节点代号 A0/A1/A2/A3（带边界，避免误伤 MA200/a3 等子串）
     _DEEP_NODE_RE = re.compile(r"(?<![a-z0-9])a[0-3](?![0-9a-z])")
 
+    # ── 经典交易流水线显式标记（确定性路由，零 Token，跳过 LLM 复判） ──
+    # 使用完整标记词而非裸 c0/c1，避免误伤 c0ffee/mac0/c3po 等子串
+    _CLASSIC_MARKERS = (
+        "经典流水线",
+        "classic pipeline",
+        "c0-c8",
+        "c0c8",
+        "八阶段流水线",
+        "八阶段",
+        "经典交易",
+        "经典管线",
+    )
+
+    # ── 进化提案晋级显式标记（确定性路由，零 Token，跳过 LLM 复判） ──
+    # "晋级"在本系统中仅指 G0→G4 晋级门禁链，误路由时节点 fail-safe（缺证据 parked，无副作用）
+    _PROMOTION_MARKERS = (
+        "晋级",
+        "进化提案",
+        "promotion gate",
+    )
+
     def _match_deep_analysis(self, text: str) -> bool:
         t = (text or "").lower()
         if any(m in t for m in self._DEEP_MARKERS):
             return True
         return bool(self._DEEP_NODE_RE.search(t))
+
+    def _match_classic_pipeline(self, text: str) -> bool:
+        t = (text or "").lower()
+        return any(m in t for m in self._CLASSIC_MARKERS)
+
+    def _match_promotion(self, text: str) -> bool:
+        t = (text or "").lower()
+        return any(m in t for m in self._PROMOTION_MARKERS)
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -75,7 +104,25 @@ class RuleBasedRecognizer(BaseRecognizer):
     def recognize(self, _input: IntentInput) -> RecognizerResult:
         timer = Timer("rule_based")
 
-        # 0. A系列深度分析显式标记 → 确定性短路（零 Token，防 LLM 误改写）
+        # 0. 经典交易流水线显式标记 → 确定性短路（零 Token，防 LLM 误改写）
+        if _input.user_message and self._match_classic_pipeline(_input.user_message):
+            definition = get_intent_definition(IntentType.CLASSIC_PIPELINE.value)
+            base_chain = self._recommend_chain(IntentType.CLASSIC_PIPELINE.value, definition)
+            with timer:
+                pass
+            return RecognizerResult(
+                recognizer=self.name,
+                intent_type=IntentType.CLASSIC_PIPELINE.value,
+                confidence=0.9,
+                rationale="显式经典交易流水线标记，确定性路由到 C_CLASSIC (C0-C8)",
+                base_chain=base_chain,
+                context={"explicit_marker": True},
+                latency_ms=timer.elapsed_ms,
+                tokens_used=0,
+                level=self.level,
+            )
+
+        # 0.1 A系列深度分析显式标记 → 确定性短路（零 Token，防 LLM 误改写）
         if _input.user_message and self._match_deep_analysis(_input.user_message):
             definition = get_intent_definition(IntentType.DEEP_ANALYSIS.value)
             base_chain = self._recommend_chain(IntentType.DEEP_ANALYSIS.value, definition)
@@ -86,6 +133,25 @@ class RuleBasedRecognizer(BaseRecognizer):
                 intent_type=IntentType.DEEP_ANALYSIS.value,
                 confidence=0.88,
                 rationale="显式A系列深度分析标记，确定性路由到 Hermes SKILL 桥接",
+                base_chain=base_chain,
+                context={"explicit_marker": True},
+                latency_ms=timer.elapsed_ms,
+                tokens_used=0,
+                level=self.level,
+            )
+
+        # 0.2 进化提案晋级显式标记 → 确定性短路（零 Token，防 LLM 误改写）
+        # 误路由 fail-safe：G3_promotion_gate 缺晋级状态/证据时 parked，无生产副作用
+        if _input.user_message and self._match_promotion(_input.user_message):
+            definition = get_intent_definition(IntentType.EVOLUTION_PROMOTION.value)
+            base_chain = self._recommend_chain(IntentType.EVOLUTION_PROMOTION.value, definition)
+            with timer:
+                pass
+            return RecognizerResult(
+                recognizer=self.name,
+                intent_type=IntentType.EVOLUTION_PROMOTION.value,
+                confidence=0.9,
+                rationale="显式晋级/进化提案标记，确定性路由到 G0→G4 晋级门禁链",
                 base_chain=base_chain,
                 context={"explicit_marker": True},
                 latency_ms=timer.elapsed_ms,
@@ -133,7 +199,7 @@ class RuleBasedRecognizer(BaseRecognizer):
         if not scores:
             return self._uncertain("无可用输入数据")
 
-        best_type = max(scores, key=scores.get)
+        best_type = max(scores, key=lambda k: scores[k])
         best_score = scores[best_type]
 
         # 计算置信度（基于最高分与第二名的差距）
@@ -407,6 +473,10 @@ class RuleBasedRecognizer(BaseRecognizer):
             "KNOWLEDGE_MATCH": ["C3", "A4", "A5", "A9"],
             # A系列深度分析: 委托 Hermes 大模型 SKILL 桥接（A0/A1/A2 重 LLM 任务）
             "DEEP_ANALYSIS": ["A_HERMES_SKILL"],
+            # 经典交易流水线: C0-C8 八阶段串行
+            "CLASSIC_PIPELINE": ["C0", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8"],
+            # 进化提案晋级: G0→G4 门禁链（治理环，不串入交易主链）
+            "EVOLUTION_PROMOTION": ["G3_promotion_gate"],
             "UNCERTAIN": ["C1", "A1", "A2", "A4", "A5", "A9"],
         }
         return chain_map.get(intent_type, ["C1", "A1", "A2", "A4", "A5", "A9"])

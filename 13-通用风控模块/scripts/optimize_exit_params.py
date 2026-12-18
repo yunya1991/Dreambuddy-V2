@@ -467,6 +467,32 @@ def _default_klines_loader(symbol: str, timeframe: str = "1H"):
 # ---------------------------------------------------------------------------
 # 优化主流程
 # ---------------------------------------------------------------------------
+def _gr_f6_verdict(
+    result: Dict[str, Any],
+    symbol: str,
+    regime: str,
+    seed: int,
+    eval_root: Optional[str],
+) -> Dict[str, Any]:
+    """把优化结果送 45 GR-F6 门禁裁决（fail-closed；异常即 allowed=False）。"""
+    try:
+        from core.gr_f6_adapter import evaluate_gr_f6, journal_from_optimization
+
+        journal = journal_from_optimization(
+            result,
+            strategy_id=f"13-exit-{symbol}-{regime}",
+            run_id=f"EXITOPT-{symbol}-{regime}-{seed}",
+        )
+        return evaluate_gr_f6(journal, eval_root=eval_root)
+    except Exception as exc:  # noqa: BLE001 - 门禁不可用必须 fail-closed
+        return {
+            "allowed": False,
+            "verdict": "error",
+            "reason": "gr_f6_error",
+            "detail": str(exc)[:500],
+        }
+
+
 def run_optimization(
     symbol: str,
     regime: str,
@@ -482,6 +508,8 @@ def run_optimization(
     entry_ma: int = 50,
     ma_slope: int = 5,
     compounding: bool = False,
+    gr_f6: bool = False,
+    eval_root: Optional[str] = None,
 ) -> Dict[str, Any]:
     """按 regime 跑参数搜索，增量写 checkpoint，产出结果 JSON（不自动应用）。
 
@@ -595,6 +623,8 @@ def run_optimization(
         "checkpoint": str(checkpoint_path),
         "history": trials,
     }
+    if gr_f6:
+        result["gr_f6"] = _gr_f6_verdict(result, symbol, regime, seed, eval_root)
     _atomic_write_json(out_path, result)
     return result
 
@@ -612,6 +642,8 @@ def _spawn_detached(
     entry_ma: int,
     ma_slope: int,
     compounding: bool,
+    gr_f6: bool,
+    eval_root: str,
     checkpoint: Path,
     out: Path,
     log: Path,
@@ -644,6 +676,10 @@ def _spawn_detached(
     ]
     if compounding:
         cmd.append("--compounding")
+    if gr_f6:
+        cmd.append("--gr-f6")
+    if eval_root:
+        cmd.extend(["--eval-root", eval_root])
     with log.open("ab") as fh:
         proc = subprocess.Popen(
             cmd,
@@ -672,6 +708,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument(
         "--compounding", action="store_true", help="回撤按跨笔复利计算（默认不跨笔复利）"
     )
+    ap.add_argument(
+        "--gr-f6",
+        action="store_true",
+        help="产出后送 45 GR-F6 优化防过拟合门禁裁决（默认关，仅记录不阻断）",
+    )
+    ap.add_argument("--eval-root", default="", help="45 评测系统目录（GR-F6 用，默认自动定位）")
     ap.add_argument("--checkpoint", default="", help="checkpoint 路径（默认 artifacts）")
     ap.add_argument("--out", default="", help="结果 JSON 路径（默认 artifacts）")
     ap.add_argument("--log", default="", help="--detach 时的日志路径")
@@ -697,6 +739,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             args.entry_ma,
             args.ma_slope,
             args.compounding,
+            args.gr_f6,
+            args.eval_root,
             checkpoint,
             out,
             log,
@@ -715,6 +759,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         entry_ma=args.entry_ma,
         ma_slope=args.ma_slope,
         compounding=args.compounding,
+        gr_f6=args.gr_f6,
+        eval_root=(args.eval_root or None),
     )
     if res.get("error"):
         print(f"[ERROR] {args.symbol}/{args.regime}: {res['error']} → {out}")
@@ -724,6 +770,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         f"best_calmar={res['best_calmar']:.4f} best_trend_pnl={res['best_trend_pnl']:.4%} "
         f"elapsed={time.time() - t0:.1f}s → {out} (applied=false)"
     )
+    gr = res.get("gr_f6")
+    if gr:
+        print(
+            f"[GR-F6] verdict={gr.get('verdict')} allowed={gr.get('allowed')} "
+            f"reasons={gr.get('reasons') or gr.get('reason')}"
+        )
     return 0
 
 
