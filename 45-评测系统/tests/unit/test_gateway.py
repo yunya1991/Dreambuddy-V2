@@ -8,7 +8,7 @@ test_gateway.py — P0-4 受理网关测试
 - 缺 Idempotency-Key → 拒绝（§13.1 强制幂等头）
 - 请求体不符合 eval_request.v1.json → 拒绝
 - category 与 object_type 不匹配 → 拒绝（§13.1 受理即拒条件）
-- 影子模式：config/categories.yaml 默认 gate.shadow=true（初期只受理不拦截）
+- 影子/实盘：config/categories.yaml 的 gate.shadow 为唯一开关（2026-12-12 A-1 起默认 false=阻断）
 """
 
 from __future__ import annotations
@@ -215,10 +215,10 @@ def test_valid_category_combos_accepted(gateway, category, object_type):
 # ---------- 影子模式与配置加载 ----------
 
 
-def test_shadow_gate_enabled_by_default(categories, gateway):
-    """影子模式硬要求：初期只受理不拦截，gate.shadow 默认 true。"""
-    assert categories.gate_shadow is True
-    assert gateway.gate_shadow is True
+def test_gate_shadow_disabled_after_a1(categories, gateway):
+    """2026-12-12 A-1：转实盘阻断，gate.shadow=false（否则 no-pass 变更可绕过）。"""
+    assert categories.gate_shadow is False
+    assert gateway.gate_shadow is False
 
 
 def test_categories_config_version(categories):

@@ -1,0 +1,1032 @@
+diff --git a/18-数据获取中心/data_center/core/contract.py b/18-数据获取中心/data_center/core/contract.py
+index 84471d21dd..6345b43c07 100644
+--- a/18-数据获取中心/data_center/core/contract.py
++++ b/18-数据获取中心/data_center/core/contract.py
+@@ -17,6 +17,10 @@ from data_center.core.errors import ContractError
+ # 🆕 Phase A2：新增 "coin" 用于 per-coin market_cap/supply 数据（CoinFundamentalRanker 数据源）
+ CATEGORIES = ("macro", "finance", "chain", "news", "web", "protocol", "coin", "bdsm", "prediction")
+ 
++_ADJUSTMENTS = ("forward", "backward", "unadjusted", "not_applicable")
++_UNIVERSE_POLICIES = ("point_in_time", "not_applicable")
++_SEMANTIC_REQUIRED = ("event_time", "available_at", "adjustment", "unit", "universe_policy")
++
+ 
+ @dataclass
+ class DataRecord:
+@@ -39,13 +43,57 @@ def validate_record(rec: DataRecord) -> None:
+         raise ContractError(f"category {rec.category!r} 非法，应为 {CATEGORIES}")
+     _validate_timestamp(rec.timestamp)
+     _validate_metrics(rec.metrics)
++    _validate_financial_semantics(rec.raw)
+ 
+ 
+-def _validate_timestamp(ts: str) -> None:
++def _parse_aware_timestamp(ts: str, field: str) -> datetime:
+     try:
+-        datetime.fromisoformat(ts.replace("Z", "+00:00"))
++        parsed = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+     except (ValueError, AttributeError) as e:
+-        raise ContractError(f"timestamp 非合法 ISO8601: {ts!r}") from e
++        raise ContractError(f"{field} 非合法 ISO8601: {ts!r}") from e
++    if parsed.tzinfo is None or parsed.utcoffset() is None:
++        raise ContractError(f"{field} 必须带时区: {ts!r}")
++    return parsed
++
++
++def _validate_timestamp(ts: str) -> None:
++    _parse_aware_timestamp(ts, "timestamp")
++
++
++def _validate_financial_semantics(raw: dict) -> None:
++    """校验已声明的金融语义；存量无语义记录兼容，语义声明必须完整且合规。"""
++    if not isinstance(raw, dict) or "semantics" not in raw:
++        return
++    semantics = raw["semantics"]
++    if not isinstance(semantics, dict):
++        raise ContractError("raw.semantics 必须是对象")
++    missing = [field for field in _SEMANTIC_REQUIRED if field not in semantics]
++    if missing:
++        raise ContractError(f"金融语义缺少必填字段: {missing}")
++
++    event_time = _parse_aware_timestamp(semantics["event_time"], "semantics.event_time")
++    available_at = _parse_aware_timestamp(semantics["available_at"], "semantics.available_at")
++    if available_at < event_time:
++        raise ContractError(
++            f"PIT 前视违规: available_at({available_at.isoformat()}) 早于 "
++            f"event_time({event_time.isoformat()})"
++        )
++
++    adjustment = semantics["adjustment"]
++    if adjustment not in _ADJUSTMENTS:
++        raise ContractError(f"复权 adjustment={adjustment!r} 非法，应为 {_ADJUSTMENTS}")
++    unit = semantics["unit"]
++    if not isinstance(unit, str) or not unit.strip():
++        raise ContractError("金融数据单位 unit 必须是非空字符串")
++
++    universe_policy = semantics["universe_policy"]
++    if universe_policy not in _UNIVERSE_POLICIES:
++        raise ContractError(
++            f"幸存者偏差策略 universe_policy={universe_policy!r} 非法，"
++            f"应为 {_UNIVERSE_POLICIES}"
++        )
++    if universe_policy == "point_in_time" and not semantics.get("universe_as_of"):
++        raise ContractError("point_in_time 标的池必须提供 universe_as_of，防幸存者偏差")
+ 
+ 
+ def _validate_metrics(metrics: dict) -> None:
+diff --git a/18-数据获取中心/data_center/storage/sink_postgres.py b/18-数据获取中心/data_center/storage/sink_postgres.py
+index 5f01c803cc..3e59e35381 100644
+--- a/18-数据获取中心/data_center/storage/sink_postgres.py
++++ b/18-数据获取中心/data_center/storage/sink_postgres.py
+@@ -46,7 +46,7 @@ def _discover_password() -> str:
+     return ""
+ 
+ 
+-from data_center.core.contract import DataRecord  # noqa: E402
++from data_center.core.contract import DataRecord, validate_record  # noqa: E402
+ from data_center.monitoring.alerting import Alert  # noqa: E402
+ from data_center.monitoring.metrics import InvocationMetric  # noqa: E402
+ from data_center.monitoring.quality import QualityIssue  # noqa: E402
+@@ -169,7 +169,9 @@ class PostgresSink:
+     # records 表（DataRecord 原始采集结果）
+     # ──────────────────────────────────────────────────────────────────────
+     def write(self, records: list[DataRecord]) -> int:
+-        """落库 DataRecord，返回实际新增行数（同 dedupe_key 覆盖旧值但不计为新增）。"""
++        """整批校验后落库；任一记录违反契约则不写入任何记录。"""
++        for record in records:
++            validate_record(record)
+         inserted = 0
+         with self._conn() as conn:
+             with conn.cursor() as cur:
+diff --git a/18-数据获取中心/data_center/storage/sink_sqlite.py b/18-数据获取中心/data_center/storage/sink_sqlite.py
+index ecee12f58f..e0728c6403 100644
+--- a/18-数据获取中心/data_center/storage/sink_sqlite.py
++++ b/18-数据获取中心/data_center/storage/sink_sqlite.py
+@@ -18,7 +18,7 @@ from collections import defaultdict
+ from datetime import datetime, timezone
+ from typing import Any, Optional
+ 
+-from data_center.core.contract import DataRecord
++from data_center.core.contract import DataRecord, validate_record
+ 
+ 
+ def _json_default(obj: Any) -> Any:
+@@ -148,7 +148,9 @@ class SqliteSink:
+     # records 表（DataRecord 原始采集结果）
+     # ──────────────────────────────────────────────────────────────────────
+     def write(self, records: list[DataRecord]) -> int:
+-        """落库 DataRecord，返回实际新增行数（同 dedupe_key 覆盖旧值但不计为新增）。"""
++        """整批校验后落库；任一记录违反契约则不写入任何记录。"""
++        for record in records:
++            validate_record(record)
+         conn = sqlite3.connect(self.db_path)
+         inserted = 0
+         for r in records:
+diff --git a/18-数据获取中心/tests/chain/test_washout_collectors.py b/18-数据获取中心/tests/chain/test_washout_collectors.py
+index 22a5b8b4fa..8788178441 100644
+--- a/18-数据获取中心/tests/chain/test_washout_collectors.py
++++ b/18-数据获取中心/tests/chain/test_washout_collectors.py
+@@ -155,7 +155,10 @@ def test_long_short_ratio_collector_fetch(mocker):
+     assert isinstance(r, DataRecord)
+     assert r.source == "binance_futures"
+     assert r.category == "chain"
+-    assert r.sub_category == "BTCUSDT"
++    # 2026-10-13（8960ab8543）：sub_category 从 symbol 改为 long_short_ratio，
++    # 与 enrich 查询口径对齐；symbol 保留在 raw 中用于溯源。
++    assert r.sub_category == "long_short_ratio"
++    assert r.raw["symbol"] == "BTCUSDT"
+     assert "long_ratio" in r.metrics
+     assert "short_ratio" in r.metrics
+     assert r.metrics["long_ratio"] == 1.25
+diff --git a/18-数据获取中心/tests/macro/test_fred_collector.py b/18-数据获取中心/tests/macro/test_fred_collector.py
+index 47d3d42327..21b39e74d1 100644
+--- a/18-数据获取中心/tests/macro/test_fred_collector.py
++++ b/18-数据获取中心/tests/macro/test_fred_collector.py
+@@ -86,13 +86,30 @@ def test_fetch_returns_datarecord(mocker):
+     assert r.raw["series_id"] == "FEDFUNDS"
+ 
+ 
+-def test_no_api_key_returns_empty(mocker, monkeypatch):
++def test_no_api_key_falls_back_to_fredgraph_csv(mocker, monkeypatch):
++    """无 Key 时走 fredgraph.csv 免 Key 端点降级（2026-11-06 修复静默失败）。"""
+     mocker.patch(FRED_MOD)
+     monkeypatch.delenv("FRED_API_KEY", raising=False)
++    csv_resp = mocker.Mock(
++        status_code=200,
++        text="observation_date,FEDFUNDS\n2026-07-01,5.0\n2026-08-01,5.25\n",
++    )
++    http_get = mocker.patch(
++        "data_center.collectors.macro.fred_collector.requests.get", return_value=csv_resp
++    )
+ 
+     c = FredCollector()  # 无 config 且无环境变量
+-    assert c.is_available() is False
+-    assert c.fetch({"series": "FEDFUNDS"}) == []  # 无 Key 降级，不抛异常
++    assert c.is_available() is True  # CSV 端点始终可用
++    recs = c.fetch({"series": "FEDFUNDS"})
++
++    assert len(recs) == 1
++    assert recs[0].metrics["value"] == 5.25  # 默认模式只取最新值
++    assert recs[0].raw["via"] == "fredgraph_csv"
++    assert http_get.call_args.kwargs["params"] == {"id": "FEDFUNDS"}
++
++    # CSV 端点无数据时降级为空列表，不抛异常
++    http_get.return_value = mocker.Mock(status_code=200, text="observation_date,FEDFUNDS\n")
++    assert c.fetch({"series": "FEDFUNDS"}) == []
+ 
+ 
+ def test_rate_limit_raises(mocker):
+diff --git a/18-数据获取中心/tests/news/test_day_alignment.py b/18-数据获取中心/tests/news/test_day_alignment.py
+index 06f015fd44..ec46afd33b 100644
+--- a/18-数据获取中心/tests/news/test_day_alignment.py
++++ b/18-数据获取中心/tests/news/test_day_alignment.py
+@@ -9,6 +9,7 @@
+ from __future__ import annotations
+ 
+ import json
++import sqlite3
+ from datetime import datetime
+ 
+ import pytest
+@@ -82,9 +83,26 @@ def test_newsflash_day_boundary(tmp_path):
+ # ── 真实 K 线回归（无库则跳过）────────────────────────────
+ 
+ 
+-def test_real_kline_has_no_nan_key_and_all_dates_normalized():
++def _has_records_table(db) -> bool:
++    """库文件存在不代表有数据：0 字节占位库/未建表库一律视为无库。"""
+     if not DEFAULT_KLINE_DB.exists():
+-        pytest.skip("kline db 不存在")
++        return False
++    try:
++        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
++        try:
++            row = conn.execute(
++                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='records'"
++            ).fetchone()
++        finally:
++            conn.close()
++    except sqlite3.DatabaseError:
++        return False
++    return row is not None
++
++
++def test_real_kline_has_no_nan_key_and_all_dates_normalized():
++    if not _has_records_table(DEFAULT_KLINE_DB):
++        pytest.skip("kline db 不存在或无 records 表（空占位库）")
+     series = _load_kline(DEFAULT_KLINE_DB)
+     assert len(series) > 1000
+     for d, _ in series:
+diff --git a/18-数据获取中心/tests/news/test_news_factor_mapping.py b/18-数据获取中心/tests/news/test_news_factor_mapping.py
+index c4e43aa9e5..5bc33cc5d8 100644
+--- a/18-数据获取中心/tests/news/test_news_factor_mapping.py
++++ b/18-数据获取中心/tests/news/test_news_factor_mapping.py
+@@ -89,6 +89,8 @@ def test_real_corpus_coverage_above_60pct(mapping):
+     if not NEWSFLASH.exists():
+         pytest.skip("newsflash 语料不存在")
+     stats = mapping_coverage(_iter_records(NEWSFLASH), mapping)
+-    assert stats["total"] > 100_000
++    # 语料是运行时产物、会轮转：2026-12-12 实测工作集 52,248 条、.gz 归档 197,020 条。
++    # 只要求真实样本量足够大（覆盖率统计有意义），不钉死条数以免语料轮转造成假红。
++    assert stats["total"] >= 10_000, stats["total"]
+     assert stats["coverage"] >= 0.60, stats["unmapped_types"]
+     assert stats["mapping_version"] == MAPPING_VERSION
+diff --git a/18-数据获取中心/tests/test_contract.py b/18-数据获取中心/tests/test_contract.py
+index 054b67b7f0..b95c6d3557 100644
+--- a/18-数据获取中心/tests/test_contract.py
++++ b/18-数据获取中心/tests/test_contract.py
+@@ -58,3 +58,67 @@ def test_empty_source_rejected():
+     rec = _valid_record(source="")
+     with pytest.raises(ContractError):
+         validate_record(rec)
++
++
++def _financial_semantics(**over):
++    base = {
++        "event_time": "2026-08-24T08:00:00+00:00",
++        "available_at": "2026-08-24T09:00:00+00:00",
++        "adjustment": "backward",
++        "unit": "USD",
++        "universe_policy": "not_applicable",
++    }
++    base.update(over)
++    return base
++
++
++def test_valid_financial_semantics_pass():
++    rec = _valid_record(raw={"semantics": _financial_semantics()})
++    validate_record(rec)
++
++
++def test_timestamp_must_include_timezone():
++    rec = _valid_record(timestamp="2026-08-24T08:00:00")
++    with pytest.raises(ContractError, match="时区"):
++        validate_record(rec)
++
++
++@pytest.mark.parametrize(
++    ("field", "value", "message"),
++    [
++        ("available_at", "2026-08-24T07:00:00+00:00", "PIT"),
++        ("event_time", "2026-08-24T08:00:00", "时区"),
++        ("adjustment", "split_adjusted", "复权"),
++        ("unit", "", "单位"),
++        ("universe_policy", "current_universe", "幸存者"),
++    ],
++)
++def test_invalid_financial_semantics_rejected(field, value, message):
++    rec = _valid_record(raw={"semantics": _financial_semantics(**{field: value})})
++    with pytest.raises(ContractError, match=message):
++        validate_record(rec)
++
++
++def test_partial_financial_semantics_rejected():
++    semantics = _financial_semantics()
++    del semantics["available_at"]
++    rec = _valid_record(raw={"semantics": semantics})
++    with pytest.raises(ContractError, match="available_at"):
++        validate_record(rec)
++
++
++def test_point_in_time_universe_requires_as_of():
++    rec = _valid_record(raw={"semantics": _financial_semantics(universe_policy="point_in_time")})
++    with pytest.raises(ContractError, match="universe_as_of"):
++        validate_record(rec)
++
++
++def test_point_in_time_universe_with_as_of_passes():
++    rec = _valid_record(
++        raw={
++            "semantics": _financial_semantics(
++                universe_policy="point_in_time", universe_as_of="2026-08-24"
++            )
++        }
++    )
++    validate_record(rec)
+diff --git a/18-数据获取中心/tests/test_sink_sqlite.py b/18-数据获取中心/tests/test_sink_sqlite.py
+index d7a490c7fa..cab3ba928b 100644
+--- a/18-数据获取中心/tests/test_sink_sqlite.py
++++ b/18-数据获取中心/tests/test_sink_sqlite.py
+@@ -6,7 +6,9 @@
+ 
+ from datetime import datetime, timedelta, timezone
+ 
++import pytest
+ from data_center.core.contract import DataRecord
++from data_center.core.errors import ContractError
+ from data_center.monitoring.alerting import Alert, AlertLevel
+ from data_center.monitoring.metrics import InvocationMetric
+ from data_center.monitoring.quality import QualityChecker, QualityIssue, QualityIssueCode
+@@ -47,6 +49,26 @@ def test_dedupe_at_sink(tmp_path):
+     assert len(sink.read_all()) == 1
+ 
+ 
++def test_semantic_violation_blocks_whole_batch_before_write(tmp_path):
++    sink = SqliteSink(str(tmp_path / "t.db"))
++    valid = _rec("FEDFUNDS", "2026-08-01", 5.25)
++    invalid = _rec("CPI", "2026-08-01", 3.0)
++    invalid.raw = {
++        "semantics": {
++            "event_time": "2026-08-24T08:00:00+00:00",
++            "available_at": "2026-08-24T07:00:00+00:00",
++            "adjustment": "backward",
++            "unit": "USD",
++            "universe_policy": "not_applicable",
++        }
++    }
++
++    with pytest.raises(ContractError, match="PIT"):
++        sink.write([valid, invalid])
++
++    assert sink.read_all() == []
++
++
+ # ── 扩展：metrics / quality / alerts 三表 ─────────────────────────────────────
+ 
+ 
+diff --git a/61-工程护栏工程/GUARDRAIL_REGISTRY.md b/61-工程护栏工程/GUARDRAIL_REGISTRY.md
+index 986c997dbf..ead0a6aa9d 100644
+--- a/61-工程护栏工程/GUARDRAIL_REGISTRY.md
++++ b/61-工程护栏工程/GUARDRAIL_REGISTRY.md
+@@ -9,7 +9,7 @@
+ | 字段 | 说明 |
+ |---|---|
+ | `GR-ID` | 规则唯一编号（`GR-<层>-<序号>`） |
+-| 层 | L0 / L1 / L2a / L2b / L3 / L4 |
++| 层 | L0 / L1 / L2a / L2b / L3 / L4 / F（金融） |
+ | 规则 | 一句话描述 |
+ | 载体 | 代码结构 / ruff / mypy / pytest / eslint / CI workflow / 脚本 |
+ | 来源 prose | 迁移前所在的 CLAUDE.md / SPEC 条目（迁移后应从 prose 删除） |
+@@ -36,6 +36,8 @@
+ | GR-L0-001 | L0 | 禁止新增 DB 直连（sqlite3/psycopg2/pg8000） | `scripts/check_db_direct_imports.py --ratchet` + 白名单 | SPEC-L0 §6 C10 | ratchet | **active** | 白名单 288 行；2026-12-11 收编 WP-R3 测试与八维健康矩阵新文件后实测 ratchet **exit 0** |
+ | GR-L0-002 | L0 | 禁止新增 sys.path.insert（B-003） | `61-工程护栏工程/rules/no_sys_path_insert.py --ratchet` + `rules/sys_path_whitelist.tsv` + `l0-contracts.yml` | 护栏 §2 L0 / B-003 | ratchet | **active** | 22 单测全绿；白名单 2220 行；2026-12-11 实测：全仓 exit 0 / 新文件 exit 1 / 超量 exit 1；CI 已接 blocking |
+ | GR-L0-003 | L0 | 业务域不得 import 其他域 scripts/ 或 *_internal（B-001） | `61-工程护栏工程/boundary/checkers/check_cross_domain_scripts.py --ratchet` + `cross_domain_whitelist.tsv` + `l0-contracts.yml` | 护栏 §2 L0 / B-001 | ratchet | **active** | 16 单测全绿；白名单 36 行（43 处存量）；2026-12-11 实测：全仓 exit 0 / new_import exit 1 / count_exceeded exit 1；CI 已接 blocking |
++| GR-F3 | F | 新策略/因子必须统计显著优于基线；baseline floor 只升不降，晋级须 approved_by | `45-评测系统/core/incremental_value.py` + `evalctl value-gate` + `45-verify.yml` | 双层护栏 SPEC §2.2 GR-F3 | blocking | **active** | 新增 10 项测试通过；45 全套 702 passed / 2 skipped；不优候选真实 CLI `verdict=reject / allowed=false / exit=2`，证据见 `acceptance/20261212_gr_f3_f1/` |
++| GR-F1 | F | DataRecord 入库校验时区与已声明金融语义（PIT/复权/单位/幸存者策略）；违规批次零写入 | `18-数据获取中心/data_center/core/contract.py` + SQLite/PostgreSQL Sink + `p0-architecture.yml` `gr-f1-data-semantics` | 双层护栏 SPEC §2.2 GR-F1 | blocking | **active** | 聚焦 28 项通过；真实运行 5 类违规全拦截、混合批次 0 行；CI 无 continue-on-error；18 全域 2026-12-12 复测 **844 passed / 1 skipped / 0 failed** |
+ | GR-L1-001 | L1 | mypy 核心目录严格（基线 0 错） | `.github/workflows/ci.yml` mypy job | 护栏 §2 L1 | blocking | **active** | `mypy dreamos/shared dreamos/core/sense` → 0 errors（33 files） |
+ | GR-L1-002 | L1 | eslint 前端检查（只降不升） | `3.1-FRONTEND/eslint.config.mjs` + `scripts/eslint-ratchet.mjs` + `ci.yml` | 护栏 §2 L1 / §6 P0③ | ratchet | **active** | 基线 583 error；`node scripts/eslint-ratchet.mjs` exit 0 |
+ | GR-L1-003 | L1 | ruff + black 阻断 | `ci.yml` lint job | CLAUDE.md | blocking | active | `ruff check .` + `black --check .` |
+@@ -57,7 +59,8 @@
+ 
+ 1. **GR-L2-001**：`14-V15经典马丁策略/tests` 3 红（`test_v15_exit_shadow` 2 项、`test_v15_suite` 循环导入 1 项）。修绿后方可把 `ci.yml` 核心白名单 test 改 blocking 并纳入 quality-gate。
+ 2. ~~**GR-L0-001**~~（2026-12-11 已处置）：WP-R3 测试文件 2 处 `sqlite3.connect` 属测试夹具合法用途，遵循 104 条 tests 登记先例，`--write-whitelist` 收编（286→287 行），ratchet 复绿 exit 0。
++3. ~~**18 全域回归**~~（2026-12-12 已清零）：原 838 passed / 7 failed 的根因分两类——5 项为断言落后于生产实现（long_short_ratio sub_category 已于 8960ab8543 改为 `long_short_ratio`；FRED 无 Key 已改走 fredgraph.csv 降级；语料/库文件为运行时产物），2 项为测试未隔离本机 `runtime/prediction_watchlist.json`。已修正断言口径、新增 `18-数据获取中心/tests/conftest.py` 统一隔离运行时 watchlist、0 字节占位库按「无可用库」跳过；复测 844 passed / 1 skipped / 0 failed。
+ 
+ ---
+ 
+-**最后更新**：2026-12-11
++**最后更新**：2026-12-12
+
+diff --git a/tmp/gr_p0_cli_before.py b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/api/cli.py
+index 66cd73f6db..b6135ed7d3 100644
+--- a/tmp/gr_p0_cli_before.py
++++ b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/api/cli.py
+@@ -120,6 +120,16 @@ def _build_parser() -> argparse.ArgumentParser:
+     baseline.add_argument("--tolerance", type=float, default=None, help="回归容差（默认取配置）")
+     baseline.add_argument("--out", default=None, help="回归报告输出路径（JSON）")
+ 
++    value_gate = sub.add_parser("value-gate", help="GR-F3 增量价值门禁：统计显著优于基线才放行")
++    value_gate.add_argument("--registry", required=True, help="策略 baseline floor YAML 路径")
++    value_gate.add_argument("--candidate", required=True, help="候选指标与置信区间 JSON 路径")
++    value_gate.add_argument("--out", default=None, help="裁决证据输出路径（JSON）")
++    value_gate.add_argument(
++        "--register", action="store_true", help="pass 后将候选晋升为 baseline floor（需人确认）"
++    )
++    value_gate.add_argument(
++        "--approved-by", default=None, help="baseline floor 晋级确认人/授权主体"
++    )
+     return parser
+ 
+ 
+@@ -155,6 +165,8 @@ def main(
+         return _slo(args, repo, shadow, out)
+     if args.command == "baseline":
+         return _baseline(args, repo, out)
++    if args.command == "value-gate":
++        return _value_gate(args, out, clock)
+     print(f"未知命令: {args.command}", file=out)
+     return EXIT_ERROR
+ 
+@@ -431,6 +443,33 @@ def _baseline(args: argparse.Namespace, repo: EvalRepo, out: Any) -> int:
+     return verdict_codes[payload["verdict"]]
+ 
+ 
++def _value_gate(args: argparse.Namespace, out: Any, clock: Callable[[], Any] | None = None) -> int:
++    """GR-F3：统计三态增量价值裁决；登记基线必须显式人确认。"""
++    from core.incremental_value import BaselineFloorRegistry
++
++    verdict_codes = {
++        "pass": EXIT_PASS,
++        "reject": EXIT_BLOCK,
++        "insufficient-evidence": EXIT_INCONCLUSIVE,
++    }
++    try:
++        candidate = json.loads(Path(args.candidate).read_text(encoding="utf-8"))
++        registry = BaselineFloorRegistry.load(args.registry, clock=clock)
++        payload = registry.evaluate(candidate)
++        if args.register:
++            registry.register(payload, approved_by=args.approved_by or "", clock=clock)
++            payload["registered"] = True
++        if args.out:
++            Path(args.out).write_text(
++                json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
++            )
++    except (OSError, TypeError, ValueError, LookupError) as exc:
++        print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=out)
++        return EXIT_ERROR
++
++    print(json.dumps(payload, ensure_ascii=False), file=out)
++    return verdict_codes[payload["verdict"]]
++
+ 
+ if __name__ == "__main__":  # pragma: no cover
+     raise SystemExit(main())
+
+diff --git a/tmp/gr_p0_workflow_before.yml b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/.github/workflows/p0-architecture.yml
+index 06d786c67c..a73fc43606 100644
+--- a/tmp/gr_p0_workflow_before.yml
++++ b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/.github/workflows/p0-architecture.yml
+@@ -104,10 +104,30 @@ jobs:
+       - name: MCP shell tests
+         run: python -m pytest mcp_shells -q --tb=short
+ 
++  gr-f1-data-semantics:
++    name: GR-F1 data semantics contract
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++
++      - name: Set up Python ${{ env.PYTHON_VERSION }}
++        uses: actions/setup-python@v5
++        with:
++          python-version: ${{ env.PYTHON_VERSION }}
++
++      - name: Install pytest
++        run: |
++          python -m pip install --upgrade pip
++          pip install pytest
++
++      - name: DataRecord semantics + atomic sink rejection
++        working-directory: 18-数据获取中心
++        run: python -m pytest tests/test_contract.py tests/test_sink_sqlite.py -q --tb=short
++
+   architecture-gate:
+     name: Architecture Gate
+     runs-on: ubuntu-latest
+-    needs: [dreamos-tests, shared-contracts, mcp-shells-contracts]
++    needs: [dreamos-tests, shared-contracts, mcp-shells-contracts, gr-f1-data-semantics]
+     if: always()
+     steps:
+       - name: Check results
+@@ -116,6 +136,7 @@ jobs:
+           echo "DreamOS kernel : ${{ needs.dreamos-tests.result }}"
+           echo "Shared + C10   : ${{ needs.shared-contracts.result }}"
+           echo "MCP shells     : ${{ needs.mcp-shells-contracts.result }}"
++          echo "GR-F1 semantics: ${{ needs.gr-f1-data-semantics.result }}"
+           echo ""
+           if [ "${{ needs.dreamos-tests.result }}" != "success" ]; then
+             echo "❌ DreamOS kernel tests failed"; exit 1
+@@ -126,4 +147,7 @@ jobs:
+           if [ "${{ needs.mcp-shells-contracts.result }}" != "success" ]; then
+             echo "❌ MCP shell contracts failed"; exit 1
+           fi
++          if [ "${{ needs.gr-f1-data-semantics.result }}" != "success" ]; then
++            echo "GR-F1 data semantics contract failed"; exit 1
++          fi
+           echo "✅ Architecture gate passed"
+
+diff --git a/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/core/incremental_value.py b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/core/incremental_value.py
+new file mode 100644
+index 0000000000..efb2e46324
+--- /dev/null
++++ b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/core/incremental_value.py
+@@ -0,0 +1,279 @@
++# -*- coding: utf-8 -*-
++"""GR-F3 增量价值门禁：统计三态裁决 + baseline floor 单向 ratchet。"""
++
++from __future__ import annotations
++
++import copy
++import math
++from datetime import datetime, timezone
++from pathlib import Path
++from typing import Any, Callable
++
++import yaml
++from storage.repo import zulu
++
++VERSION = "incremental-value-floor.v1"
++REPORT_VERSION = "gr-f3-incremental-value.v1"
++DIRECTIONS = ("gte", "lte")
++
++
++class IncrementalValueError(ValueError):
++    """基线配置、候选证据或基线晋级非法。"""
++
++
++class BaselineFloorRegistry:
++    """单策略基线台账；候选所有登记指标均显著改善才放行。"""
++
++    def __init__(
++        self,
++        path: Path,
++        *,
++        strategy_id: str,
++        run_id: str,
++        registered_at: str,
++        approved_by: str,
++        metrics: dict[str, dict[str, Any]],
++        history: list[dict[str, Any]],
++        clock: Callable[[], datetime] | None = None,
++    ) -> None:
++        self.path = path
++        self.strategy_id = strategy_id
++        self.run_id = run_id
++        self.registered_at = registered_at
++        self.approved_by = approved_by
++        self.metrics = metrics
++        self.history = history
++        self._clock = clock or (lambda: datetime.now(timezone.utc))
++
++    @classmethod
++    def load(
++        cls, path: str | Path, *, clock: Callable[[], datetime] | None = None
++    ) -> "BaselineFloorRegistry":
++        config_path = Path(path)
++        try:
++            raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
++        except (OSError, yaml.YAMLError) as exc:
++            raise IncrementalValueError(f"baseline floor 读取失败：{exc}") from exc
++        if not isinstance(raw, dict) or raw.get("version") != VERSION:
++            raise IncrementalValueError(f"baseline floor version 必须为 {VERSION}")
++
++        metrics_raw = raw.get("metrics")
++        if not isinstance(metrics_raw, dict) or not metrics_raw:
++            raise IncrementalValueError("baseline floor metrics 必须是非空映射")
++        metrics = {
++            str(name): _parse_stats(value, context=f"metrics.{name}", baseline=True)
++            for name, value in metrics_raw.items()
++        }
++        history = raw.get("history", [])
++        if not isinstance(history, list):
++            raise IncrementalValueError("baseline floor history 必须是列表")
++        return cls(
++            config_path,
++            strategy_id=_required_text(raw, "strategy_id"),
++            run_id=_required_text(raw, "run_id"),
++            registered_at=_required_text(raw, "registered_at"),
++            approved_by=_required_text(raw, "approved_by"),
++            metrics=metrics,
++            history=copy.deepcopy(history),
++            clock=clock,
++        )
++
++    def evaluate(self, candidate: dict[str, Any]) -> dict[str, Any]:
++        """比较候选与固定基线的指标差 CI；非 pass 一律不允许上线。"""
++        if not isinstance(candidate, dict) or not isinstance(candidate.get("metrics"), dict):
++            raise IncrementalValueError("candidate 必须包含 metrics 映射")
++        candidate_run_id = _required_text(candidate, "run_id")
++        candidate_metrics = candidate["metrics"]
++        items: dict[str, dict[str, Any]] = {}
++        reasons: list[str] = []
++
++        for name, baseline in self.metrics.items():
++            raw = candidate_metrics.get(name)
++            if raw is None:
++                items[name] = {"status": "insufficient-evidence"}
++                reasons.append(f"missing_metric:{name}")
++                continue
++            current = _parse_stats(raw, context=f"candidate.metrics.{name}", baseline=False)
++            item = _compare_metric(baseline, current)
++            items[name] = item
++            if item["status"] == "reject":
++                reasons.append(f"not_better_than_baseline:{name}")
++            elif item["status"] == "insufficient-evidence":
++                if current["n"] < baseline["min_n"]:
++                    reasons.append(
++                        f"insufficient_samples:{name}:{current['n']}<{baseline['min_n']}"
++                    )
++                else:
++                    reasons.append(f"inconclusive_delta:{name}")
++
++        statuses = {item["status"] for item in items.values()}
++        if "reject" in statuses:
++            verdict = "reject"
++        elif "insufficient-evidence" in statuses:
++            verdict = "insufficient-evidence"
++        else:
++            verdict = "pass"
++        return {
++            "version": REPORT_VERSION,
++            "strategy_id": self.strategy_id,
++            "baseline_run_id": self.run_id,
++            "candidate_run_id": candidate_run_id,
++            "evaluated_at": zulu(self._clock()),
++            "verdict": verdict,
++            "allowed": verdict == "pass",
++            "reasons": reasons,
++            "items": items,
++            "candidate": copy.deepcopy(candidate),
++        }
++
++    def register(
++        self,
++        report: dict[str, Any],
++        *,
++        approved_by: str,
++        clock: Callable[[], datetime] | None = None,
++    ) -> None:
++        """仅将人工确认的 pass 候选晋升为基线，并保留上一基线审计痕迹。"""
++        if report.get("verdict") != "pass":
++            raise IncrementalValueError("仅 pass 裁决可晋升为 baseline floor")
++        if report.get("strategy_id") != self.strategy_id:
++            raise IncrementalValueError("裁决 strategy_id 与 baseline floor 不一致")
++        approver = approved_by.strip()
++        if not approver:
++            raise IncrementalValueError("baseline floor 晋级必须提供 approved_by（人确认）")
++        candidate = report.get("candidate")
++        if not isinstance(candidate, dict) or not isinstance(candidate.get("metrics"), dict):
++            raise IncrementalValueError("pass 裁决缺候选指标，拒绝晋级")
++
++        promoted: dict[str, dict[str, Any]] = {}
++        for name, baseline in self.metrics.items():
++            raw = candidate["metrics"].get(name)
++            if not isinstance(raw, dict):
++                raise IncrementalValueError(f"pass 裁决缺指标：{name}")
++            value = _number(raw.get("value"), f"candidate.metrics.{name}.value")
++            if baseline["direction"] == "gte" and value < baseline["value"]:
++                raise IncrementalValueError(f"baseline floor 只升不降：{name}")
++            if baseline["direction"] == "lte" and value > baseline["value"]:
++                raise IncrementalValueError(
++                    f"baseline floor 只升不降（lte 指标数值只降不升）：{name}"
++                )
++            current = _parse_stats(raw, context=f"candidate.metrics.{name}", baseline=False)
++            promoted[name] = {
++                **current,
++                "min_n": baseline["min_n"],
++                "direction": baseline["direction"],
++            }
++
++        registered_at = zulu((clock or self._clock)())
++        audit = {
++            "previous_run_id": self.run_id,
++            "previous_values": {name: stats["value"] for name, stats in self.metrics.items()},
++            "run_id": _required_text(candidate, "run_id"),
++            "approved_by": approver,
++            "registered_at": registered_at,
++        }
++        document = {
++            "version": VERSION,
++            "strategy_id": self.strategy_id,
++            "run_id": audit["run_id"],
++            "registered_at": registered_at,
++            "approved_by": approver,
++            "metrics": promoted,
++            "history": [*self.history, audit],
++        }
++        temporary = self.path.with_suffix(self.path.suffix + ".tmp")
++        try:
++            temporary.write_text(
++                yaml.safe_dump(document, allow_unicode=True, sort_keys=False), encoding="utf-8"
++            )
++            temporary.replace(self.path)
++        except OSError as exc:
++            raise IncrementalValueError(f"baseline floor 写入失败：{exc}") from exc
++
++        self.run_id = document["run_id"]
++        self.registered_at = registered_at
++        self.approved_by = approver
++        self.metrics = promoted
++        self.history = document["history"]
++
++
++def _compare_metric(baseline: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
++    if candidate["n"] < baseline["min_n"]:
++        return {
++            "status": "insufficient-evidence",
++            "baseline": baseline["value"],
++            "candidate": candidate["value"],
++            "n": candidate["n"],
++            "min_n": baseline["min_n"],
++        }
++
++    if baseline["direction"] == "gte":
++        delta = candidate["value"] - baseline["value"]
++        delta_lower = candidate["ci_lower"] - baseline["ci_upper"]
++        delta_upper = candidate["ci_upper"] - baseline["ci_lower"]
++    else:
++        delta = baseline["value"] - candidate["value"]
++        delta_lower = baseline["ci_lower"] - candidate["ci_upper"]
++        delta_upper = baseline["ci_upper"] - candidate["ci_lower"]
++
++    if delta_lower > 0:
++        status = "pass"
++    elif delta_upper <= 0:
++        status = "reject"
++    else:
++        status = "insufficient-evidence"
++    return {
++        "status": status,
++        "direction": baseline["direction"],
++        "baseline": baseline["value"],
++        "candidate": candidate["value"],
++        "delta": delta,
++        "delta_ci_lower": delta_lower,
++        "delta_ci_upper": delta_upper,
++        "n": candidate["n"],
++        "min_n": baseline["min_n"],
++    }
++
++
++def _parse_stats(raw: Any, *, context: str, baseline: bool) -> dict[str, Any]:
++    if not isinstance(raw, dict):
++        raise IncrementalValueError(f"{context} 必须是映射")
++    result = {
++        "value": _number(raw.get("value"), f"{context}.value"),
++        "ci_lower": _number(raw.get("ci_lower"), f"{context}.ci_lower"),
++        "ci_upper": _number(raw.get("ci_upper"), f"{context}.ci_upper"),
++        "n": _integer(raw.get("n"), f"{context}.n", minimum=1),
++    }
++    if not result["ci_lower"] <= result["value"] <= result["ci_upper"]:
++        raise IncrementalValueError(f"{context} 必须满足 ci_lower <= value <= ci_upper")
++    if baseline:
++        direction = raw.get("direction")
++        if direction not in DIRECTIONS:
++            raise IncrementalValueError(f"{context}.direction 必须为 gte/lte")
++        result["direction"] = direction
++        result["min_n"] = _integer(raw.get("min_n"), f"{context}.min_n", minimum=1)
++        if result["n"] < result["min_n"]:
++            raise IncrementalValueError(f"{context}.n 小于 min_n，基线证据不足")
++    return result
++
++
++def _number(value: Any, field: str) -> float:
++    if isinstance(value, bool) or not isinstance(value, (int, float)):
++        raise IncrementalValueError(f"{field} 必须是数值")
++    result = float(value)
++    if not math.isfinite(result):
++        raise IncrementalValueError(f"{field} 必须是有限数值")
++    return result
++
++
++def _integer(value: Any, field: str, *, minimum: int) -> int:
++    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
++        raise IncrementalValueError(f"{field} 必须是 >= {minimum} 的整数")
++    return value
++
++
++def _required_text(raw: dict[str, Any], field: str) -> str:
++    value = raw.get(field)
++    if not isinstance(value, str) or not value.strip():
++        raise IncrementalValueError(f"{field} 必须是非空字符串")
++    return value.strip()
+
+diff --git a/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/tests/unit/test_incremental_value.py b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/tests/unit/test_incremental_value.py
+new file mode 100644
+index 0000000000..bd44df60d4
+--- /dev/null
++++ b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/tests/unit/test_incremental_value.py
+@@ -0,0 +1,219 @@
++# -*- coding: utf-8 -*-
++"""GR-F3：候选策略必须统计显著优于已登记基线，baseline floor 只升不降。"""
++
++from __future__ import annotations
++
++import io
++import json
++from datetime import datetime, timezone
++from pathlib import Path
++
++import pytest
++import yaml
++from api.cli import EXIT_BLOCK, EXIT_INCONCLUSIVE, EXIT_PASS, main
++from core.incremental_value import BaselineFloorRegistry, IncrementalValueError
++
++NOW = datetime(2026, 12, 12, 12, 0, 0, tzinfo=timezone.utc)
++
++
++def _baseline_doc() -> dict:
++    return {
++        "version": "incremental-value-floor.v1",
++        "strategy_id": "strategy-a",
++        "run_id": "RUN-BASE",
++        "registered_at": "2026-12-01T00:00:00Z",
++        "approved_by": "risk-admin",
++        "metrics": {
++            "sharpe": {
++                "value": 1.0,
++                "ci_lower": 0.9,
++                "ci_upper": 1.1,
++                "n": 200,
++                "min_n": 100,
++                "direction": "gte",
++            },
++            "max_drawdown": {
++                "value": 0.20,
++                "ci_lower": 0.18,
++                "ci_upper": 0.22,
++                "n": 200,
++                "min_n": 100,
++                "direction": "lte",
++            },
++        },
++        "history": [],
++    }
++
++
++def _write_registry(path: Path) -> None:
++    path.write_text(yaml.safe_dump(_baseline_doc(), sort_keys=False), encoding="utf-8")
++
++
++def _candidate(sharpe: dict | None = None, max_drawdown: dict | None = None) -> dict:
++    return {
++        "run_id": "RUN-CANDIDATE",
++        "metrics": {
++            "sharpe": sharpe or {"value": 1.4, "ci_lower": 1.25, "ci_upper": 1.55, "n": 200},
++            "max_drawdown": max_drawdown
++            or {"value": 0.12, "ci_lower": 0.10, "ci_upper": 0.14, "n": 200},
++        },
++    }
++
++
++def test_significant_improvement_passes(tmp_path: Path) -> None:
++    path = tmp_path / "floor.yaml"
++    _write_registry(path)
++    report = BaselineFloorRegistry.load(path).evaluate(_candidate())
++
++    assert report["verdict"] == "pass"
++    assert report["allowed"] is True
++    assert report["baseline_run_id"] == "RUN-BASE"
++    assert report["candidate_run_id"] == "RUN-CANDIDATE"
++    assert all(item["status"] == "pass" for item in report["items"].values())
++
++
++def test_not_better_than_baseline_is_rejected(tmp_path: Path) -> None:
++    path = tmp_path / "floor.yaml"
++    _write_registry(path)
++    candidate = _candidate(sharpe={"value": 0.80, "ci_lower": 0.75, "ci_upper": 0.85, "n": 200})
++
++    report = BaselineFloorRegistry.load(path).evaluate(candidate)
++
++    assert report["verdict"] == "reject"
++    assert report["allowed"] is False
++    assert report["items"]["sharpe"]["status"] == "reject"
++    assert report["items"]["sharpe"]["delta_ci_upper"] < 0
++    assert "not_better_than_baseline:sharpe" in report["reasons"]
++
++
++def test_confidence_interval_crossing_baseline_is_insufficient(tmp_path: Path) -> None:
++    path = tmp_path / "floor.yaml"
++    _write_registry(path)
++    candidate = _candidate(sharpe={"value": 1.05, "ci_lower": 0.95, "ci_upper": 1.15, "n": 200})
++
++    report = BaselineFloorRegistry.load(path).evaluate(candidate)
++
++    assert report["verdict"] == "insufficient-evidence"
++    assert report["allowed"] is False
++    assert report["items"]["sharpe"]["status"] == "insufficient-evidence"
++
++
++def test_missing_metric_and_small_sample_are_insufficient(tmp_path: Path) -> None:
++    path = tmp_path / "floor.yaml"
++    _write_registry(path)
++    registry = BaselineFloorRegistry.load(path)
++
++    missing = _candidate()
++    del missing["metrics"]["sharpe"]
++    missing_report = registry.evaluate(missing)
++    small_report = registry.evaluate(
++        _candidate(sharpe={"value": 1.4, "ci_lower": 1.25, "ci_upper": 1.55, "n": 50})
++    )
++
++    assert missing_report["verdict"] == "insufficient-evidence"
++    assert "missing_metric:sharpe" in missing_report["reasons"]
++    assert small_report["verdict"] == "insufficient-evidence"
++    assert "insufficient_samples:sharpe:50<100" in small_report["reasons"]
++
++
++def test_registration_requires_pass_and_human_approval(tmp_path: Path) -> None:
++    path = tmp_path / "floor.yaml"
++    _write_registry(path)
++    registry = BaselineFloorRegistry.load(path)
++    rejected = registry.evaluate(
++        _candidate(sharpe={"value": 0.8, "ci_lower": 0.75, "ci_upper": 0.85, "n": 200})
++    )
++
++    with pytest.raises(IncrementalValueError, match="仅 pass"):
++        registry.register(rejected, approved_by="release-manager")
++    passed = registry.evaluate(_candidate())
++    with pytest.raises(IncrementalValueError, match="approved_by"):
++        registry.register(passed, approved_by="")
++
++
++def test_successful_registration_promotes_floor_and_writes_audit(tmp_path: Path) -> None:
++    path = tmp_path / "floor.yaml"
++    _write_registry(path)
++    registry = BaselineFloorRegistry.load(path)
++    report = registry.evaluate(_candidate())
++
++    registry.register(report, approved_by="release-manager", clock=lambda: NOW)
++    promoted = BaselineFloorRegistry.load(path)
++
++    assert promoted.run_id == "RUN-CANDIDATE"
++    assert promoted.metrics["sharpe"]["value"] == pytest.approx(1.4)
++    assert promoted.metrics["max_drawdown"]["value"] == pytest.approx(0.12)
++    assert len(promoted.history) == 1
++    assert promoted.history[0]["previous_run_id"] == "RUN-BASE"
++    assert promoted.history[0]["approved_by"] == "release-manager"
++    assert promoted.history[0]["registered_at"] == "2026-12-12T12:00:00Z"
++
++
++def test_rachet_rejects_floor_downgrade_even_with_forged_pass_report(tmp_path: Path) -> None:
++    path = tmp_path / "floor.yaml"
++    _write_registry(path)
++    registry = BaselineFloorRegistry.load(path)
++    forged = registry.evaluate(_candidate())
++    forged["candidate"]["metrics"]["sharpe"]["value"] = 0.7
++
++    with pytest.raises(IncrementalValueError, match="floor 只升不降"):
++        registry.register(forged, approved_by="release-manager")
++    assert BaselineFloorRegistry.load(path).metrics["sharpe"]["value"] == pytest.approx(1.0)
++
++
++def test_cli_negative_verification_writes_reject_evidence(tmp_path: Path) -> None:
++    registry_path = tmp_path / "floor.yaml"
++    candidate_path = tmp_path / "candidate.json"
++    evidence_path = tmp_path / "decision.json"
++    _write_registry(registry_path)
++    candidate_path.write_text(
++        json.dumps(_candidate(sharpe={"value": 0.8, "ci_lower": 0.75, "ci_upper": 0.85, "n": 200})),
++        encoding="utf-8",
++    )
++    out = io.StringIO()
++
++    code = main(
++        [
++            "value-gate",
++            "--registry",
++            str(registry_path),
++            "--candidate",
++            str(candidate_path),
++            "--out",
++            str(evidence_path),
++        ],
++        out=out,
++    )
++
++    assert code == EXIT_BLOCK
++    assert json.loads(out.getvalue())["verdict"] == "reject"
++    evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
++    assert evidence["allowed"] is False
++    assert "not_better_than_baseline:sharpe" in evidence["reasons"]
++
++
++@pytest.mark.parametrize(
++    ("sharpe", "expected_code", "expected_verdict"),
++    [
++        (None, EXIT_PASS, "pass"),
++        (
++            {"value": 1.05, "ci_lower": 0.95, "ci_upper": 1.15, "n": 200},
++            EXIT_INCONCLUSIVE,
++            "insufficient-evidence",
++        ),
++    ],
++)
++def test_cli_maps_pass_and_insufficient_exit_codes(
++    tmp_path: Path, sharpe: dict | None, expected_code: int, expected_verdict: str
++) -> None:
++    registry_path = tmp_path / "floor.yaml"
++    candidate_path = tmp_path / "candidate.json"
++    _write_registry(registry_path)
++    candidate_path.write_text(json.dumps(_candidate(sharpe=sharpe)), encoding="utf-8")
++
++    code = main(
++        ["value-gate", "--registry", str(registry_path), "--candidate", str(candidate_path)],
++        out=io.StringIO(),
++    )
++
++    assert code == expected_code
+
+diff --git a/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/18-数据获取中心/tests/conftest.py b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/18-数据获取中心/tests/conftest.py
+new file mode 100644
+index 0000000000..7fe20876fb
+--- /dev/null
++++ b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/18-数据获取中心/tests/conftest.py
+@@ -0,0 +1,17 @@
++"""18 域测试会话隔离。
++
++运行时状态（prediction watchlist、占位 DB 等）属于本机采集产物，不得注入用例断言：
++- `PREDICTION_WATCHLIST_PATH` 默认指向真实 runtime 文件（本机 2026-12-09 已写入 6 个市场），
++  会让“显式 watchlist / 空 watchlist”用例拿到额外 id，造成与环境相关的假红。
++  这里统一指向不存在的临时文件；需要验证 watchlist 行为的用例自行 monkeypatch 覆盖。
++"""
++
++from __future__ import annotations
++
++import pytest
++
++
++@pytest.fixture(autouse=True)
++def _isolate_prediction_watchlist(monkeypatch, tmp_path_factory):
++    path = tmp_path_factory.mktemp("prediction_watchlist") / "prediction_watchlist.json"
++    monkeypatch.setenv("PREDICTION_WATCHLIST_PATH", str(path))

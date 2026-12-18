@@ -20,4 +20,6 @@ categories:
     object_types: [code_artifact, dataset, knowledge]
 
 gate:
-  shadow: true
+  # 2026-12-12 A-1：由影子改为实盘阻断（SPEC §6 / D4）。关闭方式：改回 true 即恢复观测模式。
+  # 转实盘后部署必须携带有效 eval_id：先 `value-gate --publish` 拿到 PASS 凭证，再 EVAL_ID=... update.sh
+  shadow: false

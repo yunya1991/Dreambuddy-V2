@@ -1,0 +1,20 @@
+continue-on-error	# P0-② / GR-L1-001：DreamOS 内核核心目录类型门禁（blocking，无 continue-on-error）。
+continue-on-error	# 《五层工程护栏体系》v1.1 §6 P0-地基 的架构层门禁（blocking，无 continue-on-error）：
+continue-on-error	# 与 ci.yml 相互独立；本 job 不设 continue-on-error，测试失败即 CI 变红。
+continue-on-error	# 红灯必须修代码/断言，禁止靠 continue-on-error 或删测试掩盖。
+continue-on-error	continue-on-error: true
+continue-on-error	continue-on-error: true
+continue-on-error	continue-on-error: true
+continue-on-error	continue-on-error: true
+continue-on-error	continue-on-error: true
+continue-on-error	continue-on-error: true
+continue-on-error	continue-on-error: true
+continue-on-error	continue-on-error: true
+|| true	cat pr_context.json >> "$GITHUB_STEP_SUMMARY" || true
+|| true	comments="$(gh pr view ${PR_NUMBER} --json comments --jq '.comments[].body' || true)"
+|| true	comments="$(gh pr view ${PR_NUMBER} --json comments --jq '.comments[].body' || true)"
+|| true	gh pr view ${PR_NUMBER} --json comments --jq '.comments[].body' > pr_comments.txt || true
+|| true	gh pr view ${PR_NUMBER} --json comments --jq '.comments[].body' > pr_comments.txt || true
+|| true	git add .nojekyll 2>/dev/null && git commit -m "chore: ensure .nojekyll" --allow-empty 2>/dev/null || true
+|| true	git push origin gh-pages 2>/dev/null || true
+|| true	git stash pop || true

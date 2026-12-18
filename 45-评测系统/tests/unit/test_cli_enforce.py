@@ -7,7 +7,7 @@ import io
 import json
 from datetime import datetime, timezone
 
-from api.cli import EXIT_BLOCK, EXIT_ERROR, EXIT_PASS, main
+from api.cli import EXIT_BLOCK, EXIT_ERROR, EXIT_INCONCLUSIVE, EXIT_PASS, main
 from core.gateway import EvalRequestRecord
 from core.registry import ThresholdRegistry
 from core.reporter import Reporter
@@ -88,7 +88,8 @@ def tmp_audit_path(repo: InMemoryRepo):
 
 def run_cli(argv, repo, audit, **kwargs) -> tuple[int, dict]:
     out = io.StringIO()
-    code = main(argv, repo=repo, out=out, audit_log=audit, **kwargs)
+    # 注入固定时钟：报告 TTL 与门禁判定同源，避免依赖真实时间导致测试过期失效
+    code = main(argv, repo=repo, out=out, audit_log=audit, clock=lambda: NOW, **kwargs)
     return code, json.loads(out.getvalue())
 
 
@@ -100,6 +101,7 @@ def test_enforce_shadow_pass_exits_zero():
     assert code == EXIT_PASS
     assert payload["decision"] == "PASS"
     assert payload["mode"] == "shadow"
+    assert payload["exit_code"] == code
 
 
 def test_enforce_shadow_block_is_observe_only():
@@ -109,6 +111,7 @@ def test_enforce_shadow_block_is_observe_only():
     )
     assert code == EXIT_PASS
     assert payload["decision"] == "SHADOW_WOULD_BLOCK"
+    assert payload["exit_code"] == code
 
 
 def test_enforce_live_block_exits_two():
@@ -118,7 +121,18 @@ def test_enforce_live_block_exits_two():
     )
     assert code == EXIT_BLOCK
     assert payload["decision"] == "BLOCK"
+    assert payload["exit_code"] == code
     assert any("verdict_not_pass" in r for r in payload["reasons"])
+
+
+def test_enforce_live_inconclusive_exits_three():
+    repo, audit = seed(status="INCONCLUSIVE")
+    code, payload = run_cli(
+        ["enforce", "--kind", "deploy", "--eval-id", EVAL_ID], repo, audit, shadow=False
+    )
+    assert code == EXIT_INCONCLUSIVE
+    assert payload["exit_code"] == code  # 三态口径：证据不足→3，提示补数据
+    assert payload["decision"] == "BLOCK"
 
 
 def test_enforce_live_unknown_eval_exits_error():
@@ -127,6 +141,7 @@ def test_enforce_live_unknown_eval_exits_error():
         ["enforce", "--kind", "deploy", "--eval-id", "EV-unknown"], repo, audit, shadow=False
     )
     assert code == EXIT_ERROR
+    assert payload["exit_code"] == code  # JSON 口径必须与进程 rc 一致（曾为 2，已修）
     assert any("unknown_eval_id" in r for r in payload["reasons"])
 
 
@@ -147,6 +162,7 @@ def test_enforce_live_dual_without_approval_exits_block():
         approvals=lambda _aid: True,
     )
     assert code == EXIT_BLOCK
+    assert payload["exit_code"] == code
     assert any("approval_missing" in r for r in payload["reasons"])
 
 
@@ -169,6 +185,7 @@ def test_enforce_live_dual_with_approval_passes():
         approvals=lambda aid: aid == "AP-1",
     )
     assert code == EXIT_PASS
+    assert payload["exit_code"] == code
     assert payload["approval_id"] == "AP-1"
 
 

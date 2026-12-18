@@ -45,6 +45,9 @@
 | [docs/tech/INVENTORY-EVENT-SOURCES-v0.1.md](docs/tech/INVENTORY-EVENT-SOURCES-v0.1.md) | 🟡 v0.1 初稿 | **P0 前置①**:事件源盘点(本地 launchd 27 项已实测/远端待复核);事件意图导出与 A5 回放集依据 |
 | [docs/tech/G0-PROTOTYPE-CONTRACT-CHECK-v0.1.md](docs/tech/G0-PROTOTYPE-CONTRACT-CHECK-v0.1.md) | 🟡 v0.1 初稿,**阻塞待原型** | **P0 前置②**:G0 契约核实清单(Mandate schema 8 项 + 上下文注入 hook 5 项);实测原型不在本地,待用户决策获取途径 |
 | [docs/tech/ARCHITECTURE-DSH-HERMES-END-TO-END-v1.0.md](docs/tech/ARCHITECTURE-DSH-HERMES-END-TO-END-v1.0.md) | 🟢 v1.0 设计基线 | **整体链路**:DSH 主链路 + D3C 外援 + D3D 决策 + Presentation 表达 + 审批/状态/门禁/安全/落地阶段 |
+| [docs/tech/ASSESSMENT-20261211-外部AI调研工具与全流程闭环-v0.1.md](docs/tech/ASSESSMENT-20261211-外部AI调研工具与全流程闭环-v0.1.md) | 🟡 v0.1 评估 | **外部 AI 作为可开关研究员工具**:复用 D3D 闭环,新增能力开关/证据契约/停止条件;API 优先,网页版仅单用户实验旁路,Browser-Use 只做修复助手 |
+| [docs/tech/SPEC-P0-EXTERNAL-RESEARCH-TOOL-v0.1.md](docs/tech/SPEC-P0-EXTERNAL-RESEARCH-TOOL-v0.1.md) | 🟡 v0.1 草案 | **P0 外部研究员工具**:能力开关(三层 gate)/ResearchResult+证据账本/最小闭环/云端多用户授权模式;P0 仅官方 API,不接网页版 |
+| [docs/tech/ASSESSMENT-20261211-云端本地协同-外部AI本地执行-v0.1.md](docs/tech/ASSESSMENT-20261211-云端本地协同-外部AI本地执行-v0.1.md) | 🟡 v0.1 评估 | **Local Research Bridge**:云端不登录、用户本地登录并授权;设备配对+逐次授权+出站长连接+本地 Playwright;技术可行,合规有条件,建议 P2;**§14 插件化交付**:协议通用+双实现(桌面 Agent 主力/浏览器扩展辅助) |
 | [docs/tech/SPEC-P0-D3B-HERMES-EXECUTOR-v0.1.md](docs/tech/SPEC-P0-D3B-HERMES-EXECUTOR-v0.1.md) | 🟡 v0.1 草案,**评审后需修订 v0.2** | **P0-D3 扩展**:Hermes 作为 Worker 执行内核的接口契约、53 外部运行时治理增补、3+3 层边界约束与 POC 验收(H0–H8) |
 | [docs/tech/REVIEW-SPEC-P0-D3B-HERMES-EXECUTOR-v0.1.md](docs/tech/REVIEW-SPEC-P0-D3B-HERMES-EXECUTOR-v0.1.md) | 🟡 评审结论:修改后接受 | **同行评审**:Major 12 / Minor 15;阻断项集中在未验证假设、双事实源、tool-level 边界、run_batch 契约与统计功效 |
 | [docs/tech/SPEC-P0-D3C-HERMES-FIELD-ASSISTANT-v0.1.md](docs/tech/SPEC-P0-D3C-HERMES-FIELD-ASSISTANT-v0.1.md) | 🟢 P0-D3C 主方案,Phase 1 已落地 | **场外助手**:DSH 断路救援(防乒乓/新信息/2 次上限) + A 层规则/语义双层验收 + 有界自主(AL0-AL3) + 死信队列;5 模块 + 单测已交付 |

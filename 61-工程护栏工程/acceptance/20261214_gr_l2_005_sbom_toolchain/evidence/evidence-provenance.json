@@ -1,0 +1,17 @@
+{
+  "schema": "dreambuddy.provenance-evidence.v1",
+  "generated_at": "2026-12-14T02:33:24.949867+00:00",
+  "ok": true,
+  "mode": "blob",
+  "commit_sha": "73838f3d97aed6134372a8091358bb191fa58435",
+  "artifact": "head-current.tar",
+  "artifact_digest": "sha256:959d2061cc2ef63454199d60bd7b85332ac062555bb41d678c0a1cdfbaa5efd1",
+  "sbom": "sbom-current.cdx.json",
+  "sbom_digest": "sha256:075dba7074f552838e551afe7a7345bb3677000d2638b363744610268e850732",
+  "sbom_component_count": 2102,
+  "predicate_digest": "sha256:c09829ba3186f6fea9dafdc047e5ecff5c47da59ad0848947af3a0f9a3ebc53e",
+  "predicate_type": "https://dreambuddy.dev/provenance/v1",
+  "signature_verified": true,
+  "issues": [],
+  "cosign_detail": ""
+}

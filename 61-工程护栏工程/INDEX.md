@@ -40,6 +40,7 @@
 | 核心白名单 test | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) | 留在 CI（61 登记） | P0-不动 | GR-L2-001 |
 | 架构层测试（A1-A3/A5） | [`.github/workflows/p0-architecture.yml`](../.github/workflows/p0-architecture.yml) | 留在 CI | P0-不动 | GR-L2-007/009/010 |
 | 45 自测 + 契约 | [`.github/workflows/45-verify.yml`](../.github/workflows/45-verify.yml) | 留在 CI | P0-不动 | GR-L2-008 |
+| SBOM/构建溯源证据门禁 | 新建（本域）[`supply_chain/provenance_gate.py`](./supply_chain/provenance_gate.py) + [选型决策记录](./acceptance/20261214_gr_l2_005_sbom_toolchain/DECISION.md) | `supply_chain/` | P1（工具链已实测；CI blocking/根密钥待授权） | GR-L2-005 |
 | 59 域验证 | [`.github/workflows/59-verify.yml`](../.github/workflows/59-verify.yml) | 留在 CI | P0-不动 | — |
 | L0 契约 | [`.github/workflows/l0-contracts.yml`](../.github/workflows/l0-contracts.yml) | 留在 CI | P0-不动 | — |
 | 漂移守卫 | [`.github/workflows/drift-guard.yml`](../.github/workflows/drift-guard.yml) | 留在 CI | P0-不动 | L4 回流 |

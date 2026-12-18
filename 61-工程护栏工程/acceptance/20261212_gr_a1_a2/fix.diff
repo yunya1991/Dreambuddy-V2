@@ -1,0 +1,1410 @@
+diff --git a/45-评测系统/api/cli.py b/45-评测系统/api/cli.py
+index 2967420bb1..3ede385ce3 100644
+--- a/45-评测系统/api/cli.py
++++ b/45-评测系统/api/cli.py
+@@ -13,7 +13,7 @@ cli.py — evalctl 门禁 CLI（P0-6 / P3-2 / P3-5 / SPEC §13.4）
+     0 = PASS / 影子观测   2 = BLOCK   3 = INCONCLUSIVE   4 = ERROR（未知 id / 无报告 / 超时）
+ 
+ 装配：
+-- 默认从环境变量 EVAL_PG_DSN 装配 PgRepo；未设置回退 InMemoryRepo（本地空跑）
++- 默认从环境变量 EVAL_PG_DSN 装配 PgRepo；未设置回退 FileRepo（跨进程持久化，见 storage/file_repo.py）
+ - `enforce` 的影子/实盘由 config/categories.yaml 的 gate.shadow 决定（唯一开关）
+ - 27 审批台账路径由 EVAL_APPROVALS_LOG 给定；未配置即视为无审批（fail-closed）
+ - 证据包签名密钥由 EVAL_EVIDENCE_KEY 注入（EVAL_EVIDENCE_SIGNER 标注签名主体）
+@@ -30,7 +30,7 @@ import time
+ from pathlib import Path
+ from typing import Any, Callable, Sequence
+ 
+-from storage.repo import EvalRepo, InMemoryRepo
++from storage.repo import EvalRepo
+ 
+ logger = logging.getLogger("evalctl")
+ 
+@@ -52,7 +52,10 @@ def _default_repo() -> EvalRepo:
+         from storage.repo import PgRepo
+ 
+         return PgRepo(dsn)
+-    return InMemoryRepo()
++    # 无 PG：落文件库，保证 value-gate 与 deploy preflight 跨进程取得到同一报告
++    from storage.file_repo import FileRepo
++
++    return FileRepo()
+ 
+ 
+ def _build_parser() -> argparse.ArgumentParser:
+@@ -119,6 +122,24 @@ def _build_parser() -> argparse.ArgumentParser:
+     )
+     baseline.add_argument("--tolerance", type=float, default=None, help="回归容差（默认取配置）")
+     baseline.add_argument("--out", default=None, help="回归报告输出路径（JSON）")
++
++    value_gate = sub.add_parser("value-gate", help="GR-F3 增量价值门禁：统计显著优于基线才放行")
++    value_gate.add_argument("--registry", required=True, help="策略 baseline floor YAML 路径")
++    value_gate.add_argument("--candidate", required=True, help="候选指标与置信区间 JSON 路径")
++    value_gate.add_argument("--out", default=None, help="裁决证据输出路径（JSON）")
++    value_gate.add_argument(
++        "--register", action="store_true", help="pass 后将候选晋升为 baseline floor（需人确认）"
++    )
++    value_gate.add_argument(
++        "--approved-by", default=None, help="baseline floor 晋级确认人/授权主体"
++    )
++    value_gate.add_argument(
++        "--publish",
++        action="store_true",
++        help="把裁决落成 45 eval 报告（deploy preflight 凭 eval_id 取凭证）",
++    )
++    value_gate.add_argument("--purpose", default="deploy", help="发布用途：deploy / l0_settle")
++    value_gate.add_argument("--eval-id", default=None, help="指定 eval_id（缺省按裁决内容派生）")
+     return parser
+ 
+ 
+@@ -130,8 +151,12 @@ def main(
+     shadow: bool | None = None,
+     approvals: Callable[[str], bool] | None = None,
+     audit_log: Any = None,
++    clock: Callable[[], Any] | None = None,
+ ) -> int:
+-    """入口：返回退出码（不调用 sys.exit，便于测试注入）。"""
++    """入口：返回退出码（不调用 sys.exit，便于测试注入）。
++
++    ``clock`` 供测试注入固定时钟，避免凭证 TTL 依赖真实时间导致测试随时间失效。
++    """
+     args = _build_parser().parse_args(argv)
+     if repo is None:
+         repo = _default_repo()
+@@ -139,7 +164,7 @@ def main(
+     if args.command == "gate":
+         return _gate(args, repo, sleeper, out)
+     if args.command == "enforce":
+-        return _enforce(args, repo, shadow, approvals, audit_log, out)
++        return _enforce(args, repo, shadow, approvals, audit_log, out, clock)
+     if args.command == "audit":
+         return _audit(args, repo, audit_log, out)
+     if args.command == "evidence":
+@@ -150,6 +175,8 @@ def main(
+         return _slo(args, repo, shadow, out)
+     if args.command == "baseline":
+         return _baseline(args, repo, out)
++    if args.command == "value-gate":
++        return _value_gate(args, repo, out, clock)
+     print(f"未知命令: {args.command}", file=out)
+     return EXIT_ERROR
+ 
+@@ -212,6 +239,7 @@ def _enforce(
+     approvals: Callable[[str], bool] | None,
+     audit_log: Any,
+     out: Any,
++    clock: Callable[[], Any] | None = None,
+ ) -> int:
+     from core.enforcement import Enforcer
+     from core.gate import Gate
+@@ -224,7 +252,11 @@ def _enforce(
+     log = audit_log if audit_log is not None else AuditLog()
+ 
+     decision = Enforcer(
+-        gate=Gate(repo=repo), audit=log, shadow=effective_shadow, approvals=checker
++        gate=Gate(repo=repo, clock=clock),
++        audit=log,
++        shadow=effective_shadow,
++        approvals=checker,
++        clock=clock,
+     ).enforce(
+         args.kind,
+         args.eval_id,
+@@ -421,5 +453,46 @@ def _baseline(args: argparse.Namespace, repo: EvalRepo, out: Any) -> int:
+     return verdict_codes[payload["verdict"]]
+ 
+ 
++def _value_gate(
++    args: argparse.Namespace,
++    repo: EvalRepo,
++    out: Any,
++    clock: Callable[[], Any] | None = None,
++) -> int:
++    """GR-F3：统计三态增量价值裁决；登记基线须人确认，--publish 才进凭证链。"""
++    from core.incremental_value import BaselineFloorRegistry, publish_report
++
++    verdict_codes = {
++        "pass": EXIT_PASS,
++        "reject": EXIT_BLOCK,
++        "insufficient-evidence": EXIT_INCONCLUSIVE,
++    }
++    try:
++        candidate = json.loads(Path(args.candidate).read_text(encoding="utf-8"))
++        registry = BaselineFloorRegistry.load(args.registry, clock=clock)
++        payload = registry.evaluate(candidate)
++        if args.register:
++            registry.register(payload, approved_by=args.approved_by or "", clock=clock)
++            payload["registered"] = True
++        if args.publish:
++            payload["eval_id"] = publish_report(
++                repo,
++                payload,
++                eval_id=args.eval_id,
++                purpose=args.purpose,
++                clock=clock,
++            )
++        if args.out:
++            Path(args.out).write_text(
++                json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
++            )
++    except (OSError, TypeError, ValueError, LookupError) as exc:
++        print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=out)
++        return EXIT_ERROR
++
++    print(json.dumps(payload, ensure_ascii=False), file=out)
++    return verdict_codes[payload["verdict"]]
++
++
+ if __name__ == "__main__":  # pragma: no cover
+     raise SystemExit(main())
+diff --git a/45-评测系统/config/categories.yaml b/45-评测系统/config/categories.yaml
+index 8b9325bc8f..638802f176 100644
+--- a/45-评测系统/config/categories.yaml
++++ b/45-评测系统/config/categories.yaml
+@@ -20,4 +20,6 @@ categories:
+     object_types: [code_artifact, dataset, knowledge]
+ 
+ gate:
+-  shadow: true
++  # 2026-12-12 A-1：由影子改为实盘阻断（SPEC §6 / D4）。关闭方式：改回 true 即恢复观测模式。
++  # 转实盘后部署必须携带有效 eval_id：先 `value-gate --publish` 拿到 PASS 凭证，再 EVAL_ID=... update.sh
++  shadow: false
+diff --git a/45-评测系统/tests/unit/test_gateway.py b/45-评测系统/tests/unit/test_gateway.py
+index 3669c4ef1d..9373940ec4 100644
+--- a/45-评测系统/tests/unit/test_gateway.py
++++ b/45-评测系统/tests/unit/test_gateway.py
+@@ -8,7 +8,7 @@ test_gateway.py — P0-4 受理网关测试
+ - 缺 Idempotency-Key → 拒绝（§13.1 强制幂等头）
+ - 请求体不符合 eval_request.v1.json → 拒绝
+ - category 与 object_type 不匹配 → 拒绝（§13.1 受理即拒条件）
+-- 影子模式：config/categories.yaml 默认 gate.shadow=true（初期只受理不拦截）
++- 影子/实盘：config/categories.yaml 的 gate.shadow 为唯一开关（2026-12-12 A-1 起默认 false=阻断）
+ """
+ 
+ from __future__ import annotations
+@@ -215,10 +215,10 @@ def test_valid_category_combos_accepted(gateway, category, object_type):
+ # ---------- 影子模式与配置加载 ----------
+ 
+ 
+-def test_shadow_gate_enabled_by_default(categories, gateway):
+-    """影子模式硬要求：初期只受理不拦截，gate.shadow 默认 true。"""
+-    assert categories.gate_shadow is True
+-    assert gateway.gate_shadow is True
++def test_gate_shadow_disabled_after_a1(categories, gateway):
++    """2026-12-12 A-1：转实盘阻断，gate.shadow=false（否则 no-pass 变更可绕过）。"""
++    assert categories.gate_shadow is False
++    assert gateway.gate_shadow is False
+ 
+ 
+ def test_categories_config_version(categories):
+diff --git a/61-工程护栏工程/GUARDRAIL_REGISTRY.md b/61-工程护栏工程/GUARDRAIL_REGISTRY.md
+index 986c997dbf..438e5ed86e 100644
+--- a/61-工程护栏工程/GUARDRAIL_REGISTRY.md
++++ b/61-工程护栏工程/GUARDRAIL_REGISTRY.md
+@@ -9,7 +9,7 @@
+ | 字段 | 说明 |
+ |---|---|
+ | `GR-ID` | 规则唯一编号（`GR-<层>-<序号>`） |
+-| 层 | L0 / L1 / L2a / L2b / L3 / L4 |
++| 层 | L0 / L1 / L2a / L2b / L3 / L4 / F（金融） |
+ | 规则 | 一句话描述 |
+ | 载体 | 代码结构 / ruff / mypy / pytest / eslint / CI workflow / 脚本 |
+ | 来源 prose | 迁移前所在的 CLAUDE.md / SPEC 条目（迁移后应从 prose 删除） |
+@@ -36,6 +36,8 @@
+ | GR-L0-001 | L0 | 禁止新增 DB 直连（sqlite3/psycopg2/pg8000） | `scripts/check_db_direct_imports.py --ratchet` + 白名单 | SPEC-L0 §6 C10 | ratchet | **active** | 白名单 288 行；2026-12-11 收编 WP-R3 测试与八维健康矩阵新文件后实测 ratchet **exit 0** |
+ | GR-L0-002 | L0 | 禁止新增 sys.path.insert（B-003） | `61-工程护栏工程/rules/no_sys_path_insert.py --ratchet` + `rules/sys_path_whitelist.tsv` + `l0-contracts.yml` | 护栏 §2 L0 / B-003 | ratchet | **active** | 22 单测全绿；白名单 2220 行；2026-12-11 实测：全仓 exit 0 / 新文件 exit 1 / 超量 exit 1；CI 已接 blocking |
+ | GR-L0-003 | L0 | 业务域不得 import 其他域 scripts/ 或 *_internal（B-001） | `61-工程护栏工程/boundary/checkers/check_cross_domain_scripts.py --ratchet` + `cross_domain_whitelist.tsv` + `l0-contracts.yml` | 护栏 §2 L0 / B-001 | ratchet | **active** | 16 单测全绿；白名单 36 行（43 处存量）；2026-12-11 实测：全仓 exit 0 / new_import exit 1 / count_exceeded exit 1；CI 已接 blocking |
++| GR-F3 | F | 新策略/因子必须统计显著优于基线；baseline floor 只升不降，晋级须 approved_by | `45-评测系统/core/incremental_value.py` + `evalctl value-gate` + `storage/file_repo.py` + `deploy/preflight-eval-gate.sh`（`gate.shadow=false`）+ `45-verify.yml` | 双层护栏 SPEC §2.2 GR-F3 | blocking | **active** | 2026-12-12：`--publish` 落 eval 报告→preflight 取凭证；实测空 EVAL_ID rc=4 中止、不优候选 rc=2 拦截、PASS rc=0 放行；45 全套 723 passed / 2 skipped；证据 `acceptance/20261212_gr_a1_a2/`。**真实基线未登记**（本地成交为占位数据，脚本 rc=2 拒绝，待云端真实快照） |
++| GR-F1 | F | DataRecord 入库校验时区与已声明金融语义（PIT/复权/单位/幸存者策略）；违规批次零写入 | `18-数据获取中心/data_center/core/contract.py` + SQLite/PostgreSQL Sink + `p0-architecture.yml` `gr-f1-data-semantics` | 双层护栏 SPEC §2.2 GR-F1 | blocking | **active** | 聚焦 28 项通过；真实运行 5 类违规全拦截、混合批次 0 行；CI 无 continue-on-error；18 全域 2026-12-12 复测 **844 passed / 1 skipped / 0 failed** |
+ | GR-L1-001 | L1 | mypy 核心目录严格（基线 0 错） | `.github/workflows/ci.yml` mypy job | 护栏 §2 L1 | blocking | **active** | `mypy dreamos/shared dreamos/core/sense` → 0 errors（33 files） |
+ | GR-L1-002 | L1 | eslint 前端检查（只降不升） | `3.1-FRONTEND/eslint.config.mjs` + `scripts/eslint-ratchet.mjs` + `ci.yml` | 护栏 §2 L1 / §6 P0③ | ratchet | **active** | 基线 583 error；`node scripts/eslint-ratchet.mjs` exit 0 |
+ | GR-L1-003 | L1 | ruff + black 阻断 | `ci.yml` lint job | CLAUDE.md | blocking | active | `ruff check .` + `black --check .` |
+@@ -57,7 +59,8 @@
+ 
+ 1. **GR-L2-001**：`14-V15经典马丁策略/tests` 3 红（`test_v15_exit_shadow` 2 项、`test_v15_suite` 循环导入 1 项）。修绿后方可把 `ci.yml` 核心白名单 test 改 blocking 并纳入 quality-gate。
+ 2. ~~**GR-L0-001**~~（2026-12-11 已处置）：WP-R3 测试文件 2 处 `sqlite3.connect` 属测试夹具合法用途，遵循 104 条 tests 登记先例，`--write-whitelist` 收编（286→287 行），ratchet 复绿 exit 0。
++3. ~~**18 全域回归**~~（2026-12-12 已清零）：原 838 passed / 7 failed 的根因分两类——5 项为断言落后于生产实现（long_short_ratio sub_category 已于 8960ab8543 改为 `long_short_ratio`；FRED 无 Key 已改走 fredgraph.csv 降级；语料/库文件为运行时产物），2 项为测试未隔离本机 `runtime/prediction_watchlist.json`。已修正断言口径、新增 `18-数据获取中心/tests/conftest.py` 统一隔离运行时 watchlist、0 字节占位库按「无可用库」跳过；复测 844 passed / 1 skipped / 0 failed。
+ 
+ ---
+ 
+-**最后更新**：2026-12-11
++**最后更新**：2026-12-12
+
+diff --git a/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/storage/file_repo.py b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/storage/file_repo.py
+new file mode 100644
+index 0000000000..a550e46351
+--- /dev/null
++++ b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/storage/file_repo.py
+@@ -0,0 +1,272 @@
++# -*- coding: utf-8 -*-
++"""file_repo.py — 单机文件持久化 EvalRepo（无 PG 环境下的凭证链承载）
++=====================================================================
++存在原因：`evalctl value-gate --publish` 与 `deploy/preflight-eval-gate.sh`
++是两次独立进程；仅用 InMemoryRepo 时报告在进程退出即丢失，部署卡点永远
++取不到凭证（等于护栏可绕）。本实现把请求/执行/证据/报告落到单个 JSON 文件，
++原子替换写入，供本地与未装配 PG 的云端沿用同一 EvalRepo 契约。
++
++边界：
++- 单机单写者假设（部署串行）；并发由进程内 RLock 保护，不做跨进程文件锁；
++- 生产首选 PG（`EVAL_PG_DSN`），本实现只做降级承载，语义与 PgRepo 一致
++  （报告经 `assemble_report` 还原，证据缺失即 LookupError）。
++"""
++
++from __future__ import annotations
++
++import json
++import os
++import threading
++from dataclasses import asdict, replace
++from datetime import datetime
++from pathlib import Path
++from typing import Any
++
++from storage.repo import (
++    EvalItemRecord,
++    EvalRunRecord,
++    EvidenceRow,
++    assemble_report,
++    parse_zulu,
++    report_to_row,
++    zulu,
++)
++
++DEFAULT_STORE_PATH = Path(__file__).resolve().parent.parent / "data" / "eval_store.json"
++
++_SECTIONS = ("requests", "runs", "items", "evidence", "reports")
++
++
++class FileRepo:
++    """JSON 文件版 EvalRepo；每次写入落盘，读时按请求/报告重建契约对象。"""
++
++    def __init__(self, path: str | Path | None = None) -> None:
++        self.path = (
++            Path(path) if path else Path(os.environ.get("EVAL_STORE_PATH", DEFAULT_STORE_PATH))
++        )
++        self._lock = threading.RLock()
++        self._data = self._load()
++
++    # ---------- 存取 ----------
++
++    def _load(self) -> dict[str, Any]:
++        if not self.path.exists():
++            return {section: {} for section in _SECTIONS}
++        try:
++            raw = json.loads(self.path.read_text(encoding="utf-8"))
++        except (OSError, json.JSONDecodeError) as exc:
++            raise ValueError(f"eval 存储损坏（{self.path}）：{exc}") from exc
++        data = {section: dict(raw.get(section) or {}) for section in _SECTIONS}
++        return data
++
++    def _flush(self) -> None:
++        self.path.parent.mkdir(parents=True, exist_ok=True)
++        temporary = self.path.with_suffix(self.path.suffix + ".tmp")
++        temporary.write_text(json.dumps(self._data, ensure_ascii=False), encoding="utf-8")
++        os.replace(temporary, self.path)
++
++    # ---------- 受理 ----------
++
++    def insert_request(self, record: Any) -> None:
++        from core.gateway import EvalRequestRecord
++
++        if not isinstance(record, EvalRequestRecord):
++            raise TypeError(f"需要 EvalRequestRecord，收到 {type(record).__name__}")
++        with self._lock:
++            if record.eval_id in self._data["requests"]:
++                raise ValueError(f"eval_id 冲突: {record.eval_id}")
++            if self.get_by_idempotency_key(record.idempotency_key) is not None:
++                raise ValueError(f"幂等键冲突: {record.idempotency_key}")
++            payload = {**asdict(record), "created_at": zulu(record.created_at)}
++            self._data["requests"][record.eval_id] = payload
++            self._flush()
++
++    def get_by_idempotency_key(self, key: str) -> Any:
++        for payload in self._data["requests"].values():
++            if payload["idempotency_key"] == key:
++                return _request_from(payload)
++        return None
++
++    def get_request(self, eval_id: str) -> Any:
++        payload = self._data["requests"].get(eval_id)
++        return _request_from(payload) if payload else None
++
++    def count_for_day(self, day: str) -> int:
++        prefix = f"EV-{day}-"
++        return sum(1 for eval_id in self._data["requests"] if eval_id.startswith(prefix))
++
++    def update_status(self, eval_id: str, status: str) -> bool:
++        with self._lock:
++            payload = self._data["requests"].get(eval_id)
++            if payload is None:
++                return False
++            payload["status"] = status
++            self._flush()
++            return True
++
++    def list_requests(
++        self,
++        submitter: str | None = None,
++        category: str | None = None,
++        verdict: str | None = None,
++        from_dt: datetime | None = None,
++        to_dt: datetime | None = None,
++        limit: int = 100,
++    ) -> list[dict[str, Any]]:
++        rows = []
++        for eval_id, payload in self._data["requests"].items():
++            created_at = parse_zulu(payload["created_at"])
++            if submitter is not None and payload["submitter"] != submitter:
++                continue
++            if category is not None and payload["category"] != category:
++                continue
++            if from_dt is not None and created_at < from_dt:
++                continue
++            if to_dt is not None and created_at > to_dt:
++                continue
++            report = self._data["reports"].get(eval_id)
++            if verdict is not None and (report or {}).get("verdict") != verdict:
++                continue
++            rows.append(
++                {
++                    "eval_id": eval_id,
++                    "submitter": payload["submitter"],
++                    "category": payload["category"],
++                    "object_type": payload["object_type"],
++                    "purpose": payload["purpose"],
++                    "priority": payload["priority"],
++                    "status": payload["status"],
++                    "verdict": (report or {}).get("verdict"),
++                    "created_at": created_at,
++                    "decided_at": parse_zulu(report["decided_at"]) if report else None,
++                }
++            )
++        rows.sort(key=lambda row: row["created_at"], reverse=True)
++        return rows[: max(1, min(limit, 1000))]
++
++    # ---------- Run ----------
++
++    def insert_run(self, run: EvalRunRecord) -> None:
++        with self._lock:
++            if run.run_id in self._data["runs"]:
++                raise ValueError(f"run_id 冲突: {run.run_id}")
++            self._data["runs"][run.run_id] = _run_to_dict(run)
++            self._flush()
++
++    def get_run(self, run_id: str) -> EvalRunRecord | None:
++        payload = self._data["runs"].get(run_id)
++        return _run_from(payload) if payload else None
++
++    def latest_run_for_eval(self, eval_id: str) -> EvalRunRecord | None:
++        runs = [
++            _run_from(payload)
++            for payload in self._data["runs"].values()
++            if payload["eval_id"] == eval_id
++        ]
++        return max(runs, key=lambda run: run.attempt, default=None)
++
++    # ---------- 评测项 ----------
++
++    def insert_items(self, items: list[EvalItemRecord]) -> None:
++        with self._lock:
++            for item in items:
++                bucket = self._data["items"].setdefault(item.run_id, [])
++                bucket.append({**asdict(item)})
++            self._flush()
++
++    def list_items(self, run_id: str) -> list[EvalItemRecord]:
++        return sorted(
++            (EvalItemRecord(**payload) for payload in self._data["items"].get(run_id, [])),
++            key=lambda item: item.item_id,
++        )
++
++    # ---------- 证据链 ----------
++
++    def insert_evidence(self, entry: EvidenceRow) -> None:
++        with self._lock:
++            bucket = self._data["evidence"].setdefault(entry.run_id, [])
++            if any(payload["hash"] == entry.hash for payload in bucket):
++                raise ValueError(f"证据哈希冲突: {entry.hash}")
++            bucket.append({**asdict(entry), "created_at": zulu(entry.created_at)})
++            self._flush()
++
++    def list_evidence(self, run_id: str) -> list[EvidenceRow]:
++        rows = [
++            EvidenceRow(**{**payload, "created_at": parse_zulu(payload["created_at"])})
++            for payload in self._data["evidence"].get(run_id, [])
++        ]
++        return sorted(rows, key=lambda row: (row.created_at, row.evidence_id))
++
++    def count_evidence(self, run_id: str) -> int:
++        return len(self._data["evidence"].get(run_id, []))
++
++    def latest_evidence_hash(self, run_id: str) -> str | None:
++        chain = self.list_evidence(run_id)
++        return chain[-1].hash if chain else None
++
++    # ---------- 报告 ----------
++
++    def insert_report(self, report: dict[str, Any]) -> None:
++        with self._lock:
++            row = report_to_row(report)
++            if row["eval_id"] in self._data["reports"]:
++                raise ValueError(f"报告已存在: {row['eval_id']}")
++            row["decided_at"] = zulu(row["decided_at"])
++            self._data["reports"][row["eval_id"]] = row
++            self._flush()
++
++    def get_report(self, eval_id: str) -> dict[str, Any] | None:
++        stored = self._data["reports"].get(eval_id)
++        if stored is None:
++            return None
++        row = {**stored, "decided_at": parse_zulu(stored["decided_at"])}
++        run = self._data["runs"].get(stored["run_id"])
++        if run is None:
++            raise LookupError(f"报告 {eval_id} 缺 run 记录")
++        evidence = sorted(
++            self._data["evidence"].get(stored["run_id"], []),
++            key=lambda payload: (payload["created_at"], payload["evidence_id"]),
++        )
++        return assemble_report(
++            report_row=row,
++            run_row={
++                "spec_hash": run["spec_hash"],
++                "budget_ms": run["budget_ms"],
++                "degraded": run["degraded"],
++                "started_at": _parse_optional(run["started_at"]),
++                "ended_at": _parse_optional(run["ended_at"]),
++            },
++            item_rows=self._data["items"].get(stored["run_id"], []),
++            evidence_row=evidence[0] if evidence else None,
++        )
++
++
++def _request_from(payload: dict[str, Any]) -> Any:
++    from core.gateway import EvalRequestRecord
++
++    return EvalRequestRecord(**{**payload, "created_at": parse_zulu(payload["created_at"])})
++
++
++def _run_to_dict(run: EvalRunRecord) -> dict[str, Any]:
++    return {
++        **asdict(run),
++        "started_at": zulu(run.started_at) if run.started_at else None,
++        "ended_at": zulu(run.ended_at) if run.ended_at else None,
++    }
++
++
++def _run_from(payload: dict[str, Any]) -> EvalRunRecord:
++    return EvalRunRecord(
++        **{
++            **payload,
++            "started_at": _parse_optional(payload["started_at"]),
++            "ended_at": _parse_optional(payload["ended_at"]),
++        }
++    )
++
++
++def _parse_optional(text: str | None) -> datetime | None:
++    return parse_zulu(text) if text else None
++
++
++__all__ = ["DEFAULT_STORE_PATH", "FileRepo", "replace"]
+
+diff --git a/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/core/baseline_stats.py b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/core/baseline_stats.py
+new file mode 100644
+index 0000000000..2601ab314f
+--- /dev/null
++++ b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/core/baseline_stats.py
+@@ -0,0 +1,164 @@
++# -*- coding: utf-8 -*-
++"""baseline_stats.py — 真实成交收益 → 基线指标（GR-F3 首次登记用）
++================================================================
++指标口径（写入 floor 时同时写入 `definitions`，避免口径漂移）：
++- `sharpe`：逐笔收益均值/标准差（per-trade Sharpe，非年化；不乘 sqrt(n)，
++  以免与 t 统计量混淆）；越大越好（gte）
++- `max_drawdown`：净值曲线 `cumprod(1+r)` 的最大峰谷回撤，正值表示回撤幅度；
++  越小越好（lte）
++- `total_return`：`cumprod(1+r)-1` 累计收益；越大越好（gte）
++
++区间估计：对逐笔收益做有放回 bootstrap（默认 2000 次，seed 固定），
++取 2.5%/97.5% 分位；重采样出现零方差时跳过该次（不伪造区间）。
++样本不足（<2）或含非法收益（非有限值、单笔亏损 ≥100%）直接拒绝。
++"""
++
++from __future__ import annotations
++
++import math
++import random
++import statistics
++from typing import Iterable
++
++RESAMPLES = 2000
++CI_SEED = 42
++ALPHA = 0.05
++
++
++class BaselineStatsError(ValueError):
++    """收益样本非法（不足/非有限/不可复利/零方差）。"""
++
++
++def summarize_returns(
++    returns: Iterable[float],
++    *,
++    resamples: int = RESAMPLES,
++    seed: int = CI_SEED,
++) -> dict[str, dict[str, float] | int]:
++    """收益率口径：sharpe / max_drawdown / total_return 的点估计与 bootstrap CI。"""
++    values = [float(value) for value in returns]
++    if len(values) < 2:
++        raise BaselineStatsError(f"样本不足：至少需 2 笔，收到 {len(values)}")
++    for value in values:
++        if not math.isfinite(value):
++            raise BaselineStatsError(f"非法收益：{value!r} 非有限值")
++        if 1.0 + value <= 0:
++            raise BaselineStatsError(f"非法收益：{value!r} 导致净值归零（亏损 ≥100%）")
++    return _summarize(values, _return_metrics, resamples=resamples, seed=seed)
++
++
++def summarize_pnl(
++    pnls: Iterable[float],
++    *,
++    resamples: int = RESAMPLES,
++    seed: int = CI_SEED,
++) -> dict[str, dict[str, float] | int]:
++    """绝对盈亏口径（USDT）：成交账本只有 pnl 时使用，不伪造收益率。
++
++    指标：`sharpe_pnl`（逐笔 PnL 均值/标准差，**量纲为账户货币**）、
++    `max_drawdown_usdt`（累计 PnL 曲线最大峰谷回落，货币单位）、
++    `total_pnl`（累计盈亏，货币单位）。
++    可比性前提：候选与基线使用同一资金规模与仓位口径；换资金须重新登记基线。
++    """
++    values = [float(value) for value in pnls]
++    if len(values) < 2:
++        raise BaselineStatsError(f"样本不足：至少需 2 笔，收到 {len(values)}")
++    for value in values:
++        if not math.isfinite(value):
++            raise BaselineStatsError(f"非法盈亏：{value!r} 非有限值")
++    return _summarize(values, _pnl_metrics, resamples=resamples, seed=seed)
++
++
++def _summarize(values, metric_fn, *, resamples: int, seed: int):
++    point = metric_fn(values)
++    rng = random.Random(seed)
++    draws: dict[str, list[float]] = {name: [] for name in point}
++    size = len(values)
++    for _ in range(max(1, resamples)):
++        sample = [values[rng.randrange(size)] for _ in range(size)]
++        try:
++            resampled = metric_fn(sample)
++        except BaselineStatsError:
++            continue
++        for name, value in resampled.items():
++            draws[name].append(value)
++
++    result: dict[str, dict[str, float] | int] = {"n": len(values)}
++    for name, value in point.items():
++        if not draws[name]:
++            raise BaselineStatsError(f"{name} 无法给出 bootstrap 区间（重采样全部退化）")
++        result[name] = {
++            "value": round(value, 6),
++            "ci_lower": round(_percentile(draws[name], ALPHA / 2), 6),
++            "ci_upper": round(_percentile(draws[name], 1 - ALPHA / 2), 6),
++        }
++    return result
++
++
++def _return_metrics(returns: list[float]) -> dict[str, float]:
++    mean = statistics.fmean(returns)
++    stdev = statistics.stdev(returns)
++    if stdev == 0:
++        raise BaselineStatsError("零方差：逐笔收益恒定，无法计算 Sharpe")
++    equity = 1.0
++    peak = 1.0
++    max_drawdown = 0.0
++    for value in returns:
++        equity *= 1.0 + value
++        peak = max(peak, equity)
++        max_drawdown = max(max_drawdown, (peak - equity) / peak)
++    return {
++        "sharpe": mean / stdev,
++        "max_drawdown": max_drawdown,
++        "total_return": equity - 1.0,
++    }
++
++
++def _pnl_metrics(pnls: list[float]) -> dict[str, float]:
++    mean = statistics.fmean(pnls)
++    stdev = statistics.stdev(pnls)
++    if stdev == 0:
++        raise BaselineStatsError("零方差：逐笔盈亏恒定，无法计算 Sharpe")
++    cumulative = 0.0
++    peak = 0.0
++    max_drawdown = 0.0
++    for value in pnls:
++        cumulative += value
++        peak = max(peak, cumulative)
++        max_drawdown = max(max_drawdown, peak - cumulative)
++    return {
++        "sharpe_pnl": mean / stdev,
++        "max_drawdown_usdt": max_drawdown,
++        "total_pnl": cumulative,
++    }
++
++
++def _percentile(values: list[float], q: float) -> float:
++    ordered = sorted(values)
++    if len(ordered) == 1:
++        return ordered[0]
++    position = q * (len(ordered) - 1)
++    lower = math.floor(position)
++    upper = math.ceil(position)
++    if lower == upper:
++        return ordered[lower]
++    weight = position - lower
++    return ordered[lower] * (1 - weight) + ordered[upper] * weight
++
++
++DEFINITIONS = {
++    "sharpe": "逐笔收益 mean/stdev（per-trade，非年化）；gte 越大越好",
++    "max_drawdown": "cumprod(1+r) 净值最大峰谷回撤（正值为回撤幅度）；lte 越小越好",
++    "total_return": "cumprod(1+r)-1 累计收益；gte 越大越好",
++    "sharpe_pnl": "逐笔 PnL mean/stdev（量纲=账户货币，非年化）；gte 越大越好",
++    "max_drawdown_usdt": "累计 PnL 曲线最大峰谷回落（账户货币）；lte 越小越好",
++    "total_pnl": "累计盈亏（账户货币）；gte 越大越好",
++}
++
++__all__ = [
++    "BaselineStatsError",
++    "DEFINITIONS",
++    "RESAMPLES",
++    "summarize_pnl",
++    "summarize_returns",
++]
+
+diff --git a/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/core/baseline_registration.py b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/core/baseline_registration.py
+new file mode 100644
+index 0000000000..e61126f30c
+--- /dev/null
++++ b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/core/baseline_registration.py
+@@ -0,0 +1,56 @@
++# -*- coding: utf-8 -*-
++"""baseline_registration.py — 真实基线登记的防伪与口径选择
++=========================================================
++为什么单独成模块：登记脚本 import 本模块即可，避免测试会话里
++`scripts` 被其他域同名包劫持；同时把“占位成交不得登记”的门禁
++放在可单测的纯函数里。
++
++拒登记判据（任一命中即拒绝，宁可无基线也不登记假基线）：
++- 无成交记录；
++- 全部成交 `entry_price=0`（模拟/测试账本典型特征，PnL 再大也不是真实收益）；
++- 收益率与绝对盈亏全为 0（零信息量，无法形成 floor）。
++"""
++
++from __future__ import annotations
++
++from typing import Any
++
++SPACES: dict[str, dict[str, Any]] = {
++    "pnl_pct": {
++        "unit": "fraction",
++        "directions": {"sharpe": "gte", "max_drawdown": "lte", "total_return": "gte"},
++    },
++    "pnl": {
++        "unit": "USDT",
++        "directions": {
++            "sharpe_pnl": "gte",
++            "max_drawdown_usdt": "lte",
++            "total_pnl": "gte",
++        },
++    },
++}
++
++
++def detect_placeholder(rows: list[dict[str, Any]]) -> None:
++    """占位/模拟成交直接拒绝登记（真实成交必有非零成交价）。"""
++    if not rows:
++        raise ValueError("占位数据：无成交记录，禁止登记基线")
++    priced = [row for row in rows if float(row.get("entry_price") or 0.0) != 0.0]
++    if not priced:
++        raise ValueError(
++            "占位数据：全部成交 entry_price=0（模拟/测试账本特征），禁止登记为真实基线"
++        )
++
++
++def pick_space(value_field: str, returns: list[float], pnls: list[float]) -> str:
++    """auto：优先收益率口径；收益率为空（真实账本常见）时退回绝对 PnL 口径。"""
++    if value_field in SPACES:
++        return value_field
++    if any(value != 0 for value in returns):
++        return "pnl_pct"
++    if any(value != 0 for value in pnls):
++        return "pnl"
++    raise ValueError("真实样本 pnl_pct 与 pnl 全为 0，无法登记基线（不得伪造指标）")
++
++
++__all__ = ["SPACES", "detect_placeholder", "pick_space"]
+
+diff --git a/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/scripts/register_baseline.py b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/scripts/register_baseline.py
+new file mode 100644
+index 0000000000..5f045a4c5e
+--- /dev/null
++++ b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/scripts/register_baseline.py
+@@ -0,0 +1,210 @@
++#!/usr/bin/env python3
++# -*- coding: utf-8 -*-
++"""从真实成交索引登记 GR-F3 baseline floor（首次登记，A-2）。
++
++职责与边界：
++- 只读真实成交索引（默认 23 域 `.workbuddy/trade_index/all_trades_index.jsonl`），
++  不写业务库、不改交易数据；
++- 只做「读真实样本 → 算指标+bootstrap CI → 首次登记 floor」，
++  晋级（register）仍走 `evalctl value-gate --register --approved-by`；
++- 已存在 floor 时拒绝执行（防静默覆盖 ratchet，需人工归档旧文件）。
++
++用法（在 45-评测系统 目录下，避免 sys.path 拼接）：
++    python3 -m scripts.register_baseline --dry-run
++    python3 -m scripts.register_baseline --approved-by "user:<你的主体>"
++"""
++
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++from pathlib import Path
++
++from core.baseline_registration import SPACES, detect_placeholder, pick_space
++from core.baseline_stats import CI_SEED, RESAMPLES, summarize_pnl, summarize_returns
++from core.incremental_value import BaselineFloorRegistry
++
++BASE = Path(__file__).resolve().parents[1]
++REPO_ROOT = BASE.parent
++DEFAULT_TRADES = (
++    REPO_ROOT
++    / "23-四层闭环自进化交易架构"
++    / ".workbuddy"
++    / "trade_index"
++    / "all_trades_index.jsonl"
++)
++DEFAULT_OUT = BASE / "config" / "baseline_floors" / "22-ledger-live.yaml"
++
++
++def load_returns(
++    path: Path, *, record_source: str, require_pnl_valid: bool, exclude_test: bool
++) -> tuple[list[float], list[float], list[dict]]:
++    """按过滤条件取真实成交，返回 (收益率序列, 绝对盈亏序列, 选中记录)。"""
++    selected: list[dict] = []
++    with path.open(encoding="utf-8") as handle:
++        for line in handle:
++            line = line.strip()
++            if not line:
++                continue
++            try:
++                row = json.loads(line)
++            except json.JSONDecodeError:
++                continue
++            if row.get("is_backtest"):
++                continue
++            if require_pnl_valid and not row.get("pnl_valid"):
++                continue
++            if exclude_test and row.get("record_source") == "test":
++                continue
++            if record_source and row.get("record_source") != record_source:
++                continue
++            selected.append(row)
++    returns = [float(row.get("pnl_pct") or 0.0) / 100.0 for row in selected]
++    pnls = [float(row.get("pnl") or 0.0) for row in selected]
++    return returns, pnls, selected
++
++
++def build_registry(
++    values: list[float],
++    selected: list[dict],
++    *,
++    space: str,
++    strategy_id: str,
++    approved_by: str,
++    out_path: Path,
++    min_n: int,
++    resamples: int,
++    seed: int,
++) -> BaselineFloorRegistry:
++    stats = (
++        summarize_returns(values, resamples=resamples, seed=seed)
++        if space == "pnl_pct"
++        else summarize_pnl(values, resamples=resamples, seed=seed)
++    )
++    directions = SPACES[space]["directions"]
++    metrics = {
++        name: {**stats[name], "n": stats["n"], "direction": directions[name]} for name in directions
++    }
++    windows = sorted(row.get("exit_time", "") for row in selected if row.get("exit_time"))
++    digest = hashlib.sha256(
++        "\n".join(sorted(str(row.get("trade_id", "")) for row in selected)).encode("utf-8")
++    ).hexdigest()
++    return BaselineFloorRegistry.create(
++        out_path,
++        strategy_id=strategy_id,
++        run_id=f"TRADE-INDEX-{digest[:8]}",
++        approved_by=approved_by,
++        metrics=metrics,
++        min_n=min_n,
++        directions=directions,
++        audit_note={
++            "source": str(DEFAULT_TRADES.name),
++            "window": f"{windows[0]}..{windows[-1]}" if windows else "unknown",
++            "trades": stats["n"],
++            "value_field": space,
++            "unit": SPACES[space]["unit"],
++            "filters": {
++                "record_source": "11-yijing",
++                "require_pnl_valid": True,
++                "exclude_test": True,
++                "exclude_backtest": True,
++            },
++            "stats": {"resamples": resamples, "seed": seed, "ci": "percentile 2.5/97.5"},
++        },
++    )
++
++
++def main(argv: list[str] | None = None) -> int:
++    parser = argparse.ArgumentParser(description="从真实成交登记 GR-F3 基线（首次登记）")
++    parser.add_argument("--trades", default=str(DEFAULT_TRADES), help="成交索引 JSONL")
++    parser.add_argument("--out", default=str(DEFAULT_OUT), help="floor YAML 输出路径")
++    parser.add_argument("--strategy-id", default="22-ledger-live", help="策略标识")
++    parser.add_argument("--approved-by", default="", help="登记确认人/授权主体（必填，D2）")
++    parser.add_argument("--record-source", default="11-yijing", help="成交记录来源过滤")
++    parser.add_argument(
++        "--value-field", default="auto", choices=["auto", "pnl_pct", "pnl"], help="指标口径"
++    )
++    parser.add_argument("--min-n", type=int, default=100, help="最小样本量")
++    parser.add_argument("--resamples", type=int, default=RESAMPLES, help="bootstrap 次数")
++    parser.add_argument("--seed", type=int, default=CI_SEED, help="bootstrap 随机种子")
++    parser.add_argument("--dry-run", action="store_true", help="只打印指标，不写 floor")
++    args = parser.parse_args(argv)
++
++    trades_path = Path(args.trades)
++    if not trades_path.is_file():
++        print(json.dumps({"error": f"成交索引不存在: {trades_path}"}, ensure_ascii=False))
++        return 2
++    returns, pnls, selected = load_returns(
++        trades_path, record_source=args.record_source, require_pnl_valid=True, exclude_test=True
++    )
++    if len(selected) < args.min_n:
++        print(
++            json.dumps(
++                {"error": f"样本不足：{len(selected)} < min_n={args.min_n}"}, ensure_ascii=False
++            )
++        )
++        return 2
++    try:
++        detect_placeholder(selected)
++        space = pick_space(args.value_field, returns, pnls)
++    except ValueError as exc:
++        print(json.dumps({"error": str(exc)}, ensure_ascii=False))
++        return 2
++    values = returns if space == "pnl_pct" else pnls
++    stats = (
++        summarize_returns(values, resamples=args.resamples, seed=args.seed)
++        if space == "pnl_pct"
++        else summarize_pnl(values, resamples=args.resamples, seed=args.seed)
++    )
++    if args.dry_run:
++        print(
++            json.dumps(
++                {
++                    "dry_run": True,
++                    "trades": len(values),
++                    "value_field": space,
++                    "unit": SPACES[space]["unit"],
++                    "metrics": stats,
++                },
++                ensure_ascii=False,
++            )
++        )
++        return 0
++    if not args.approved_by.strip():
++        print(
++            json.dumps({"error": "首次登记必须提供 --approved-by（D2 人确认）"}, ensure_ascii=False)
++        )
++        return 2
++
++    registry = build_registry(
++        values,
++        selected,
++        space=space,
++        strategy_id=args.strategy_id,
++        approved_by=args.approved_by,
++        out_path=Path(args.out),
++        min_n=args.min_n,
++        resamples=args.resamples,
++        seed=args.seed,
++    )
++    print(
++        json.dumps(
++            {
++                "registered": True,
++                "path": str(Path(args.out)),
++                "strategy_id": registry.strategy_id,
++                "run_id": registry.run_id,
++                "trades": len(values),
++                "value_field": space,
++                "unit": SPACES[space]["unit"],
++                "metrics": registry.metrics,
++            },
++            ensure_ascii=False,
++        )
++    )
++    return 0
++
++
++if __name__ == "__main__":  # pragma: no cover
++    raise SystemExit(main())
+
+diff --git a/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/tests/unit/test_file_repo.py b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/tests/unit/test_file_repo.py
+new file mode 100644
+index 0000000000..bc010d4d66
+--- /dev/null
++++ b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/tests/unit/test_file_repo.py
+@@ -0,0 +1,123 @@
++# -*- coding: utf-8 -*-
++"""FileRepo：单机持久化 eval 记录，使 deploy preflight 能跨进程读到报告。"""
++
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++import pytest
++from core.gateway import EvalRequestRecord
++from storage.file_repo import FileRepo
++from storage.repo import EvalRunRecord, EvidenceRow, sha256_hex
++
++NOW = datetime(2026, 12, 12, 8, 0, 0, tzinfo=timezone.utc)
++
++
++def _request(eval_id: str = "EV-20261212-000001", key: str = "k-1") -> EvalRequestRecord:
++    return EvalRequestRecord(
++        eval_id=eval_id,
++        idempotency_key=key,
++        object_ref="strategy:demo",
++        category="finance",
++        object_type="strategy",
++        submitter="value-gate",
++        purpose="deploy",
++        priority="normal",
++        spec_id="GR-F3@1.0.0",
++        env_manifest={},
++        spec_hash="a" * 64,
++        status="succeeded",
++        created_at=NOW,
++    )
++
++
++def _run(eval_id: str = "EV-20261212-000001") -> EvalRunRecord:
++    return EvalRunRecord(
++        run_id=f"RUN-{eval_id}",
++        eval_id=eval_id,
++        evaluator_id="GR-F3.incremental-value",
++        evaluator_version="1.0.0",
++        scorer_versions=None,
++        attempt=1,
++        spec_hash="a" * 64,
++        code_commit=None,
++        env_snapshot=None,
++        budget_ms=None,
++        degraded=False,
++        started_at=NOW,
++        ended_at=NOW,
++        status="succeeded",
++    )
++
++
++def _evidence(run_id: str) -> EvidenceRow:
++    digest = sha256_hex("evidence")
++    return EvidenceRow(
++        evidence_id=f"{run_id}-ev",
++        run_id=run_id,
++        sha256=digest,
++        uri="local://evidence/x.json",
++        prev_hash=None,
++        hash=digest,
++        signed_by=None,
++        created_at=NOW,
++    )
++
++
++def _report(eval_id: str = "EV-20261212-000001", verdict: str = "PASS") -> dict:
++    return {
++        "eval_id": eval_id,
++        "run_id": f"RUN-{eval_id}",
++        "spec_hash": "a" * 64,
++        "verdict": verdict,
++        "score": 1.0,
++        "n": 182,
++        "ci": {"lower": 1.1, "upper": 1.3},
++        "thresholds_version": "gr-f3@1",
++        "baseline_run_id": "RUN-BASE",
++        "block_reasons": [] if verdict == "PASS" else ["not_better_than_baseline:sharpe"],
++        "evidence": {"uri": "local://evidence/x.json", "sha256": sha256_hex("evidence")},
++        "evaluated_at": "2026-12-12T08:00:00Z",
++        "expires_at": "2026-12-19T08:00:00Z",
++    }
++
++
++def _seed(repo: FileRepo, eval_id: str = "EV-20261212-000001", verdict: str = "PASS") -> None:
++    repo.insert_request(_request(eval_id))
++    repo.insert_run(_run(eval_id))
++    repo.insert_evidence(_evidence(f"RUN-{eval_id}"))
++    repo.insert_report(_report(eval_id, verdict))
++
++
++def test_report_survives_new_instance(tmp_path) -> None:
++    store = tmp_path / "eval_store.json"
++    _seed(FileRepo(store))
++    reloaded = FileRepo(store)
++
++    assert reloaded.get_request("EV-20261212-000001").purpose == "deploy"
++    assert reloaded.latest_run_for_eval("EV-20261212-000001").evaluator_version == "1.0.0"
++    report = reloaded.get_report("EV-20261212-000001")
++    assert report["verdict"] == "PASS"
++    assert report["evidence"]["sha256"] == sha256_hex("evidence")
++    assert report["spec_hash"] == "a" * 64
++
++
++def test_duplicate_eval_id_and_idempotency_key_rejected(tmp_path) -> None:
++    repo = FileRepo(tmp_path / "eval_store.json")
++    _seed(repo)
++
++    with pytest.raises(ValueError, match="eval_id 冲突"):
++        repo.insert_request(_request())
++    with pytest.raises(ValueError, match="幂等键冲突"):
++        repo.insert_request(_request("EV-20261212-000002", key="k-1"))
++
++
++def test_count_for_day_and_unknown_lookups(tmp_path) -> None:
++    repo = FileRepo(tmp_path / "eval_store.json")
++    _seed(repo)
++
++    assert repo.count_for_day("20261212") == 1
++    assert repo.count_for_day("20260101") == 0
++    assert repo.get_request("EV-20260101-000001") is None
++    assert repo.get_report("EV-20260101-000001") is None
++    assert repo.latest_run_for_eval("EV-20260101-000001") is None
+
+diff --git a/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/tests/unit/test_value_gate_publish.py b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/tests/unit/test_value_gate_publish.py
+new file mode 100644
+index 0000000000..f411e3a79a
+--- /dev/null
++++ b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/tests/unit/test_value_gate_publish.py
+@@ -0,0 +1,122 @@
++# -*- coding: utf-8 -*-
++"""A-1：GR-F3 裁决必须落成 eval 报告，deploy 凭证链才取得到（否则生产可绕）。"""
++
++from __future__ import annotations
++
++import io
++import json
++from pathlib import Path
++
++import pytest
++from api.cli import EXIT_BLOCK, EXIT_PASS, main
++from storage.file_repo import FileRepo
++
++FLOOR = {
++    "version": "incremental-value-floor.v1",
++    "strategy_id": "strategy-a",
++    "run_id": "RUN-BASE",
++    "registered_at": "2026-12-01T00:00:00Z",
++    "approved_by": "risk-admin",
++    "metrics": {
++        "sharpe": {
++            "value": 1.0,
++            "ci_lower": 0.9,
++            "ci_upper": 1.1,
++            "n": 200,
++            "min_n": 100,
++            "direction": "gte",
++        }
++    },
++    "history": [],
++}
++
++REJECT = {
++    "run_id": "RUN-REJECT",
++    "metrics": {"sharpe": {"value": 0.8, "ci_lower": 0.75, "ci_upper": 0.85, "n": 200}},
++}
++PASS = {
++    "run_id": "RUN-PASS",
++    "metrics": {"sharpe": {"value": 1.4, "ci_lower": 1.25, "ci_upper": 1.55, "n": 200}},
++}
++
++
++class _Audit:
++    def __init__(self) -> None:
++        self.rows: list[dict] = []
++
++    def append(self, row: dict) -> None:
++        self.rows.append(row)
++
++
++def _write(tmp_path: Path, name: str, payload: dict) -> Path:
++    path = tmp_path / name
++    path.write_text(json.dumps(payload), encoding="utf-8")
++    return path
++
++
++def _publish(tmp_path: Path, repo: FileRepo, candidate: dict) -> str:
++    out = io.StringIO()
++    code = main(
++        [
++            "value-gate",
++            "--registry",
++            str(_write(tmp_path, "floor.yaml", FLOOR)),
++            "--candidate",
++            str(_write(tmp_path, "candidate.json", candidate)),
++            "--publish",
++            "--purpose",
++            "deploy",
++        ],
++        repo=repo,
++        out=out,
++    )
++    payload = json.loads(out.getvalue())
++    assert payload["eval_id"].startswith("EV-")
++    assert (
++        code
++        == {"pass": EXIT_PASS, "reject": EXIT_BLOCK, "insufficient-evidence": 3}[payload["verdict"]]
++    )
++    return payload["eval_id"]
++
++
++@pytest.mark.parametrize(("candidate", "expected"), [(REJECT, EXIT_BLOCK), (PASS, EXIT_PASS)])
++def test_published_report_controls_deploy_credential(tmp_path, candidate, expected) -> None:
++    store = tmp_path / "eval_store.json"
++    eval_id = _publish(tmp_path, FileRepo(store), candidate)
++
++    # 新进程：只靠落盘记录即可取到报告并裁决
++    fresh = FileRepo(store)
++    assert fresh.get_report(eval_id)["verdict"] == ("PASS" if expected == EXIT_PASS else "BLOCK")
++
++    audit = _Audit()
++    code = main(
++        ["enforce", "--kind", "deploy", "--eval-id", eval_id],
++        repo=fresh,
++        out=io.StringIO(),
++        shadow=False,
++        audit_log=audit,
++    )
++    assert code == expected
++    assert audit.rows and audit.rows[-1]["decision"] in {"PASS", "BLOCK"}
++
++
++def test_shadow_mode_observes_without_blocking(tmp_path) -> None:
++    eval_id = _publish(tmp_path, FileRepo(tmp_path / "s.json"), REJECT)
++    out = io.StringIO()
++    code = main(
++        ["enforce", "--kind", "deploy", "--eval-id", eval_id],
++        repo=FileRepo(tmp_path / "s.json"),
++        out=out,
++        shadow=True,
++        audit_log=_Audit(),
++    )
++    assert code == EXIT_PASS
++    assert json.loads(out.getvalue())["decision"] == "SHADOW_WOULD_BLOCK"
++
++
++def test_publish_is_idempotent_by_eval_id(tmp_path) -> None:
++    repo = FileRepo(tmp_path / "s.json")
++    eval_id = _publish(tmp_path, repo, REJECT)
++    again = _publish(tmp_path, repo, REJECT)
++    assert again == eval_id
++    assert repo.count_for_day("20261212") == 1
+
+diff --git a/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/tests/unit/test_baseline_stats.py b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/tests/unit/test_baseline_stats.py
+new file mode 100644
+index 0000000000..cf10cecdc1
+--- /dev/null
++++ b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/tests/unit/test_baseline_stats.py
+@@ -0,0 +1,65 @@
++# -*- coding: utf-8 -*-
++"""真实交易收益 → 基线指标（trade-level Sharpe / 最大回撤 / 累计收益）+ bootstrap CI。"""
++
++from __future__ import annotations
++
++import pytest
++from core.baseline_stats import BaselineStatsError, summarize_pnl, summarize_returns
++
++
++def test_metrics_and_bootstrap_ci_are_deterministic() -> None:
++    returns = [0.02, -0.01, 0.03, 0.00, -0.02, 0.04, 0.01, -0.015, 0.025, 0.005] * 12
++
++    first = summarize_returns(returns, seed=42)
++    second = summarize_returns(returns, seed=42)
++
++    assert first == second
++    assert first["n"] == len(returns)
++    for name in ("sharpe", "max_drawdown", "total_return"):
++        metric = first[name]
++        # bootstrap 百分位区间不保证覆盖点估计（回撤分布偏斜），只约束区间有序
++        assert metric["ci_lower"] <= metric["ci_upper"]
++    assert first["sharpe"]["value"] > 0
++    assert first["max_drawdown"]["value"] >= 0
++    assert first["total_return"]["value"] > 0
++
++
++def test_negative_expectancy_flags_negative_sharpe() -> None:
++    stats = summarize_returns([-0.02, -0.01, -0.03, 0.005, -0.015] * 20, seed=7)
++    assert stats["sharpe"]["value"] < 0
++    assert stats["total_return"]["value"] < 0
++    assert stats["max_drawdown"]["value"] > 0
++
++
++@pytest.mark.parametrize(
++    ("returns", "message"),
++    [
++        ([], "样本不足"),
++        ([0.01], "样本不足"),
++        ([0.01, 0.01, 0.01], "零方差"),
++        ([0.01, float("nan"), 0.02], "非法收益"),
++    ],
++)
++def test_invalid_samples_rejected(returns, message) -> None:
++    with pytest.raises(BaselineStatsError, match=message):
++        summarize_returns(returns)
++
++
++def test_pnl_space_metrics_are_absolute_and_deterministic() -> None:
++    """真实成交只有绝对 pnl 时按 USDT 口径计算，不做收益率伪造。"""
++    pnls = [12.5, -3.2, 8.0, -1.5, 22.0, -0.8, 4.4, -6.1, 15.0, -2.2] * 12
++
++    stats = summarize_pnl(pnls, seed=11)
++
++    assert stats["n"] == len(pnls)
++    assert stats["total_pnl"]["value"] == pytest.approx(sum(pnls), rel=1e-6)
++    assert stats["sharpe_pnl"]["value"] > 0
++    assert stats["max_drawdown_usdt"]["value"] > 0
++    for name in ("sharpe_pnl", "max_drawdown_usdt", "total_pnl"):
++        assert stats[name]["ci_lower"] <= stats[name]["ci_upper"]
++    assert stats == summarize_pnl(pnls, seed=11)
++
++
++def test_pnl_space_rejects_constant_series() -> None:
++    with pytest.raises(BaselineStatsError, match="零方差"):
++        summarize_pnl([0.0] * 120)
+
+diff --git a/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/tests/unit/test_baseline_floor_create.py b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/tests/unit/test_baseline_floor_create.py
+new file mode 100644
+index 0000000000..13d139f0d1
+--- /dev/null
++++ b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/tests/unit/test_baseline_floor_create.py
+@@ -0,0 +1,72 @@
++# -*- coding: utf-8 -*-
++"""A-2：首次登记真实基线（create）必须可审计、不可静默覆盖。"""
++
++from __future__ import annotations
++
++from datetime import datetime, timezone
++from pathlib import Path
++
++import pytest
++from core.incremental_value import BaselineFloorRegistry, IncrementalValueError
++
++NOW = datetime(2026, 12, 12, 9, 0, 0, tzinfo=timezone.utc)
++
++METRICS = {
++    "sharpe": {"value": 0.18, "ci_lower": 0.05, "ci_upper": 0.31, "n": 182},
++    "max_drawdown": {"value": 0.42, "ci_lower": 0.3, "ci_upper": 0.55, "n": 182},
++}
++
++
++def _create(path: Path, **over):
++    kwargs = {
++        "strategy_id": "22-ledger-live",
++        "run_id": "TRADE-INDEX-abc12345",
++        "approved_by": "user:zhangjiangtao",
++        "metrics": METRICS,
++        "min_n": 100,
++        "directions": {"sharpe": "gte", "max_drawdown": "lte"},
++        "audit_note": {"source": "trade_index", "window": "2026-11-22..2026-12-09"},
++        "clock": lambda: NOW,
++    }
++    kwargs.update(over)
++    return BaselineFloorRegistry.create(path, **kwargs)
++
++
++def test_create_writes_loadable_floor_with_audit(tmp_path) -> None:
++    path = tmp_path / "floors" / "22-ledger-live.yaml"
++
++    registry = _create(path)
++    reloaded = BaselineFloorRegistry.load(path)
++
++    assert registry.strategy_id == reloaded.strategy_id == "22-ledger-live"
++    assert reloaded.run_id == "TRADE-INDEX-abc12345"
++    assert reloaded.metrics["sharpe"]["direction"] == "gte"
++    assert reloaded.metrics["max_drawdown"]["direction"] == "lte"
++    assert reloaded.metrics["sharpe"]["min_n"] == 100
++    assert reloaded.registered_at == "2026-12-12T09:00:00Z"
++    assert reloaded.history[0]["kind"] == "initial"
++    assert reloaded.history[0]["approved_by"] == "user:zhangjiangtao"
++    assert reloaded.history[0]["source"] == "trade_index"
++    assert reloaded.history[0]["window"] == "2026-11-22..2026-12-09"
++
++
++def test_create_refuses_to_overwrite_existing_floor(tmp_path) -> None:
++    path = tmp_path / "floor.yaml"
++    _create(path)
++
++    with pytest.raises(IncrementalValueError, match="已存在"):
++        _create(path)
++    assert BaselineFloorRegistry.load(path).run_id == "TRADE-INDEX-abc12345"
++
++
++def test_create_requires_approver_and_significant_sample(tmp_path) -> None:
++    with pytest.raises(IncrementalValueError, match="approved_by"):
++        _create(tmp_path / "a.yaml", approved_by=" ")
++    with pytest.raises(IncrementalValueError, match="样本不足"):
++        _create(
++            tmp_path / "b.yaml",
++            metrics={"sharpe": {"value": 0.1, "ci_lower": 0.0, "ci_upper": 0.2, "n": 30}},
++        )
++    with pytest.raises(IncrementalValueError, match="direction"):
++        _create(tmp_path / "c.yaml", directions={"sharpe": "up"})
++    assert not (tmp_path / "a.yaml").exists()
+
+diff --git a/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/tests/unit/test_register_baseline.py b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/tests/unit/test_register_baseline.py
+new file mode 100644
+index 0000000000..3b6eeafc95
+--- /dev/null
++++ b/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/45-评测系统/tests/unit/test_register_baseline.py
+@@ -0,0 +1,32 @@
++# -*- coding: utf-8 -*-
++"""真实基线登记脚本的防伪门禁：占位/模拟成交不得登记成 baseline floor。"""
++
++from __future__ import annotations
++
++import pytest
++from core.baseline_registration import detect_placeholder, pick_space
++
++REAL = [
++    {"trade_id": "t1", "entry_price": 61000.0, "exit_price": 62000.0, "pnl": 12.5, "pnl_pct": 0.6},
++    {"trade_id": "t2", "entry_price": 61000.0, "exit_price": 60500.0, "pnl": -4.0, "pnl_pct": -0.2},
++]
++PLACEHOLDER = [
++    {"trade_id": "p1", "entry_price": 0.0, "exit_price": 0.0, "pnl": 50000.0, "pnl_pct": 0.0},
++    {"trade_id": "p2", "entry_price": 0.0, "exit_price": 0.0, "pnl": -500000.0, "pnl_pct": 0.0},
++]
++
++
++def test_placeholder_fills_rejected() -> None:
++    with pytest.raises(ValueError, match="占位"):
++        detect_placeholder(PLACEHOLDER)
++
++
++def test_real_fills_accepted() -> None:
++    detect_placeholder(REAL)
++
++
++def test_pick_space_prefers_returns_then_pnl() -> None:
++    assert pick_space("auto", [0.01, -0.02], [10.0, -5.0]) == "pnl_pct"
++    assert pick_space("auto", [0.0, 0.0], [10.0, -5.0]) == "pnl"
++    with pytest.raises(ValueError, match="全为 0"):
++        pick_space("auto", [0.0, 0.0], [0.0, 0.0])

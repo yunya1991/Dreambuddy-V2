@@ -1,0 +1,22 @@
+ M 1-ARCHITECTURE/dreamos/evolution/pump_dump_reversal_case_library.py
+ M 1-ARCHITECTURE/dreamos/evolution/pump_dump_reversal_genome.py
+ M 1-ARCHITECTURE/dreamos/evolution/washout_case_library.py
+ M 1-ARCHITECTURE/dreamos/evolution/washout_classifier.py
+ M 1-ARCHITECTURE/dreamos/evolution/washout_reversal_case_library.py
+ M 1-ARCHITECTURE/dreamos/evolution/washout_reversal_genome.py
+ M 1-ARCHITECTURE/skills/evolution-case-ingest/SKILL.md
+ M 11-易经推理系统/scripts/memory_l4/tests/test_case_library_persistence.py
+ M 23-四层闭环自进化交易架构/dreambuddy_evolution/engines/reverse_case_store.py
+ M 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/conftest.py
+ M 23-四层闭环自进化交易架构/tests/test_reverse_case_store.py
+ M 45-评测系统/CHANGELOG.md
+ M 61-工程护栏工程/GUARDRAIL_REGISTRY.md
+?? 1-ARCHITECTURE/SPEC-DUAL-GUARDRAIL-AUTONOMOUS-EVOLUTION-v0.1.md
+?? 1-ARCHITECTURE/dreamos/evolution/case_admission.py
+?? 1-ARCHITECTURE/dreamos/tests/test_case_admission.py
+?? 1-ARCHITECTURE/dreamos/tests/test_case_library_admission.py
+?? 11-易经推理系统/scripts/memory_l4/tests/conftest.py
+?? 23-四层闭环自进化交易架构/dreambuddy_evolution/engines/gr_f5_adapter.py
+?? 23-四层闭环自进化交易架构/tests/test_reverse_case_admission.py
+?? 61-工程护栏工程/acceptance/20261213_gr_f5_enforcement/report.md
+?? 61-工程护栏工程/acceptance/20261214_gr_f5_auto_evidence/（report.md、repro_after.log、test.log、test-initial.log、fix.diff、change-scope.txt）

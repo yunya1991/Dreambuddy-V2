@@ -3,6 +3,22 @@
 > 记录方式：里程碑 + 变更条目 + 提交哈希；对应 PLAN 任务编号。
 > 根门禁（PLAN §2.6）：45 自身变更 = pytest 全绿 + 人工评审 + 本 CHANGELOG 更新，不调用自身评测器。
 
+## [Unreleased] — 2026-12-13 — 双层护栏 GR-F / 晋级流水线
+
+> 对应 `1-ARCHITECTURE/SPEC-DUAL-GUARDRAIL-AUTONOMOUS-EVOLUTION-v0.1.md`。均未 commit。
+
+- **GR-F3 增量价值门禁**：`core/incremental_value.py` 三态裁决 + baseline floor 单向 ratchet；`evalctl value-gate`、`evalctl floor-create`；`--publish` 落 eval 凭证供 `deploy/preflight-eval-gate.sh` 阻断；真实 baseline 待云端真实成交快照（A-2）。
+- **GR-F1 数据语义**：18 域 `DataRecord` 时区/金融语义写入前整批校验（详见 18 域台账）。
+- **GR-F2 回测真实性**：金融类别缺 `backtest` 输入 fail-closed 为 INCONCLUSIVE；NN 链路强制 purged CV（embargo≥label horizon）与非负成本。
+- **GR-F4 实盘一致性**：`core/consistency_gate.py` + `evalctl live-consistency`（对齐样本≥30 / 信号一致率≥0.90 / 笔数偏离≤0.20 / 收益偏离≤0.01 / 滑点≤50bps）；reject → downgrade-or-rollback；待真实影子/实盘数据。
+- **GR-F5 反思准入**：`core/reflection_gate.py` + `evalctl case-admission-gate`：认知四禁入硬拒 + 正确性/可复用性/增量/成本 4 维阈值（默认 0.60/0.60/0.60/0.50），仅 pass 允许入库；已接入 `evolution-case-ingest` SKILL 3.5。DreamOS `record_case` 与 23 `add_case` 在 `admission=None` 时可自动生成内部一致性、可选成交回执、查重与成本证据；库级 `add()` 仍要求显式准入记录。
+- **GR-F6 优化防过拟合**：`core/optimization_gate.py` + `evalctl optimize-gate`（试验登记/禁样本外选参/PBO≤0.50/WF≥5 折/样本外确认/IS→OOS 不塌陷）；已接 13 域优化器。
+- **G0 提案单门禁**：`core/proposal_gate.py` + `evalctl proposal-gate`（六字段 + 可度量预期，缺项/定性预期 rc=2）。
+- **R2 沙箱逼真度**：`core/sandbox_fidelity.py` + `evalctl sandbox-fidelity`（数据 hash 一致 / 费>0 滑点≥0 / PIT no-future + embargo≥horizon）；非 pass 不得作为晋级证据。
+- **G0→G4 晋级状态机**：`core/promotion_state.py` + `evalctl promotion advance|rollback`（不可跳级 rc=4；G2 起 `confirmed_by`；证据缺失 rc=3、reject rc=2；回退留痕），29 项单测。
+- **DreamOS 执行图接入**：新增 `G3_promotion_gate` 节点（子进程调 CLI，不跨域 import）；缺人确认 parked/waiting_for_human、证据不足 parked/async_tool、reject/rc=4 → hard_gate_blocked，`GraphExecutor` 以 `stop_reason=error` 立即终止，禁止反射跳过。
+- 测试：45 全量 **843 passed / 2 skipped**；DreamOS 新增节点 10 项通过。
+
 ## [0.5.0] — 2026-11-01 — P4 世界级加固
 
 ### P4-1 证据签名与 Merkle 根

@@ -1,0 +1,7 @@
+{
+  "artifact_digest": "sha256:959d2061cc2ef63454199d60bd7b85332ac062555bb41d678c0a1cdfbaa5efd1",
+  "builder": "dreambuddy-61-provenance-gate",
+  "commit_sha": "73838f3d97aed6134372a8091358bb191fa58435",
+  "predicate_version": 1,
+  "sbom_digest": "sha256:075dba7074f552838e551afe7a7345bb3677000d2638b363744610268e850732"
+}

@@ -23,4 +23,4 @@ ratchet:
 	@python3 -c "import yaml,sys; d=yaml.safe_load(open('ratchet/baselines.yaml')); [print(f\"{k}: {v['floor']} ({v['location']})\") for k,v in d['baselines'].items()]" 2>/dev/null || cat ratchet/baselines.yaml
 
 rules:
-	@python3 -m pytest rules/tests metrics/tests boundary/tests -q 2>&1 | tail -5
+	@python3 -m pytest rules/tests metrics/tests boundary/tests supply_chain/tests -q 2>&1 | tail -5
