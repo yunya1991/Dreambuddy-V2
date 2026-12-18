@@ -4,6 +4,7 @@
 // 康波相位带读契约；宏观三周期读 40 P1b 产物（theory_cycle.json）；减半分支读 11 域
 // 红线：不画价格目标、不做滤波自算、不做统计投影
 
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { queryKey, queryStaleTime } from '@/lib/query-keys';
 import { CycleHalvingBranch } from './CycleHalvingBranch';
@@ -53,6 +54,17 @@ function pct(year: number): number {
 }
 
 export function CycleCurves({ currentYear }: { currentYear: number }) {
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!selectedKey) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedKey(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedKey]);
+
   const query = useQuery({
     queryKey: queryKey('theory', 'contract'),
     queryFn: async (): Promise<TheoryApiResponse> => {
@@ -67,13 +79,17 @@ export function CycleCurves({ currentYear }: { currentYear: number }) {
   const kondratieff = query.data?.contract?.cycles?.kondratieff;
   const phases = kondratieff?.phase_table?.phases ?? [];
   const cursor = pct(currentYear + 0.5);
+  const selectedPhase = selectedKey ? phases.find((p) => `${p.phase}-${p.from}` === selectedKey) : undefined;
+  const selectedFrom = selectedPhase ? Number(selectedPhase.from) : NaN;
+  const selectedTo = selectedPhase ? Number(selectedPhase.to) : NaN;
 
   return (
     <div className="space-y-3">
       <div className="rounded-lg border border-amber-700/40 bg-amber-950/25 px-3 py-2 text-[11px] text-amber-300/90">
         P1 康波相位带来自契约人工相位表；P2 已接入 11 域减半分支；P3
         已接入宏观三周期（库兹涅茨 / 朱格拉 / 基钦，40 P1b 产物）；P4 已接入相位投影（右端浅带 =
-        下一转折时间窗，历史均长外推、不计权）。任何图都不表示价格。
+        下一转折时间窗，历史均长外推、不计权）；P5 重点节点可点（相位块 / 转折点 / 结构性断点 /
+        投影窗 / 端点区 / 数据截止 / 减半里程碑），点开看阶段与判定口径。任何图都不表示价格。
       </div>
 
       <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5">
@@ -96,19 +112,26 @@ export function CycleCurves({ currentYear }: { currentYear: number }) {
               const from = Number(p.from);
               const to = Number(p.to);
               if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return null;
+              const key = `${p.phase}-${p.from}`;
+              const active = selectedKey === key;
               return (
-                <div
-                  key={`${p.phase}-${p.from}`}
-                  className={`absolute inset-y-0 flex flex-col items-center justify-center border-r border-dashed border-slate-500/25 ${
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setSelectedKey(active ? null : key)}
+                  aria-pressed={active}
+                  aria-label={`${PHASE_LABEL[p.phase ?? ''] ?? p.phase ?? '相位'} ${p.from} 至 ${p.to}`}
+                  title={`${PHASE_LABEL[p.phase ?? ''] ?? p.phase ?? '相位'} ${p.from} → ${p.to}`}
+                  className={`absolute inset-y-0 flex flex-col items-center justify-center overflow-hidden border-r border-dashed border-slate-500/25 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
                     PHASE_STYLE[p.phase ?? ''] ?? 'bg-slate-500/10'
-                  }`}
+                  } ${active ? 'ring-1 ring-inset ring-sky-300/70' : 'hover:brightness-125'}`}
                   style={{ left: `${pct(from)}%`, width: `${pct(to) - pct(from)}%` }}
                 >
                   <span className="text-[10px] text-slate-200">{PHASE_LABEL[p.phase ?? ''] ?? p.phase ?? '—'}</span>
                   <span className="mt-0.5 font-mono text-[9px] text-slate-500">
                     {p.from} → {p.to}
                   </span>
-                </div>
+                </button>
               );
             })
           ) : (
@@ -120,9 +143,63 @@ export function CycleCurves({ currentYear }: { currentYear: number }) {
         </div>
         <div className="mt-1.5 flex items-center justify-between text-[9.5px] text-slate-600">
           <span>{START}</span>
-          <span>竖线 = 当前年份（{currentYear}）· 无统计投影</span>
+          <span>竖线 = 当前年份（{currentYear}）· 点相位块查看阶段说明 · 无统计投影</span>
           <span>{END}</span>
         </div>
+
+        {selectedPhase && (
+          <div className="mt-1.5 rounded border border-sky-500/30 bg-sky-500/5 px-2.5 py-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="text-[10.5px] font-semibold text-sky-200">
+                {PHASE_LABEL[selectedPhase.phase ?? ''] ?? selectedPhase.phase ?? '相位'}
+                <span className="ml-1.5 font-mono text-[9.5px] font-normal text-sky-300/80">
+                  {selectedPhase.from} → {selectedPhase.to}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedKey(null)}
+                aria-label="关闭阶段说明"
+                className="shrink-0 rounded border border-slate-700 px-1 text-[10px] leading-4 text-slate-400 hover:border-slate-500 hover:text-slate-200"
+              >
+                ×
+              </button>
+            </div>
+            <dl className="mt-1 grid grid-cols-1 gap-x-3 gap-y-0.5 text-[9.5px] sm:grid-cols-2">
+              <div className="flex gap-1.5">
+                <dt className="shrink-0 text-slate-500">时长</dt>
+                <dd className="text-slate-300">
+                  {Number.isFinite(selectedFrom) && Number.isFinite(selectedTo)
+                    ? `${selectedTo - selectedFrom} 年（相位表起止差）`
+                    : '—'}
+                </dd>
+              </div>
+              <div className="flex gap-1.5">
+                <dt className="shrink-0 text-slate-500">判定口径</dt>
+                <dd className="text-slate-300">人工相位表（契约冻结，禁止滤波/FFT 自算）</dd>
+              </div>
+              <div className="flex gap-1.5">
+                <dt className="shrink-0 text-slate-500">契约版本</dt>
+                <dd className="font-mono text-slate-300">{kondratieff?.phase_table_version ?? 'kd.v1'}</dd>
+              </div>
+              <div className="flex gap-1.5">
+                <dt className="shrink-0 text-slate-500">争议标记</dt>
+                <dd className={kondratieff?.phase_table?.disputed ? 'text-amber-300' : 'text-slate-300'}>
+                  {kondratieff?.phase_table?.disputed ? '存争议（disputed）' : '无争议标记'}
+                </dd>
+              </div>
+              <div className="flex gap-1.5">
+                <dt className="shrink-0 text-slate-500">证据等级</dt>
+                <dd className="font-mono text-slate-300">
+                  {kondratieff?.evidence_level ?? kondratieff?.distill_evidence_level ?? '—'}
+                </dd>
+              </div>
+            </dl>
+            <p className="mt-1 text-[9px] leading-relaxed text-slate-500">
+              长波样本仅约 2 轮：相位边界为人工判定并冻结，本图不据此产生方向或价格判断；实时判定较事后定年存在滞后。
+            </p>
+          </div>
+        )}
       </div>
 
       <div className="text-[10.5px] font-semibold text-slate-300">

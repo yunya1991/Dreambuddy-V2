@@ -26,6 +26,14 @@ function pickLayer(raw: unknown) {
     months_since_turn: typeof layer.months_since_turn === 'number' ? layer.months_since_turn : null,
     turning_point: typeof layer.turning_point === 'string' ? layer.turning_point : null,
     turning_points: Array.isArray(layer.turning_points) ? layer.turning_points : [],
+    // P5 节点详情：仅补充产物已有字段（末次确认相位/转折点、相位月数、确认标记、端点期数）
+    last_confirmed_phase: typeof layer.last_confirmed_phase === 'string' ? layer.last_confirmed_phase : null,
+    last_confirmed_turning_point:
+      typeof layer.last_confirmed_turning_point === 'string' ? layer.last_confirmed_turning_point : null,
+    phase_months: typeof layer.phase_months === 'number' ? layer.phase_months : null,
+    confirmed: typeof layer.confirmed === 'boolean' ? layer.confirmed : null,
+    endpoint_low_conf_periods:
+      typeof layer.endpoint_low_conf_periods === 'number' ? layer.endpoint_low_conf_periods : null,
     endpoint_low_conf: Boolean(layer.endpoint_low_conf),
     counts_weight: layer.counts_weight === false ? false : null,
     as_of_period: typeof layer.as_of_period === 'string' ? layer.as_of_period : null,

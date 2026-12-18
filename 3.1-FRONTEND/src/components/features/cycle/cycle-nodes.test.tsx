@@ -1,0 +1,231 @@
+import React from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { CycleMacroRows } from './CycleMacroRows';
+import { CycleHalvingBranch } from './CycleHalvingBranch';
+
+// 曲线重点节点（P5）：节点对齐 + 点击详情
+// 回归点：库兹涅茨/朱格拉序列是降采样月份（有 1–3 月空档），节点日期须按最近点对齐，否则静默丢节点
+
+function renderWithQuery(ui: React.ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
+function mockFetch(payloads: Record<string, unknown>) {
+  const fn = jest.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const hit = Object.keys(payloads).find((key) => url.includes(key));
+    return {
+      ok: Boolean(hit),
+      status: hit ? 200 : 404,
+      json: async () => payloads[hit ?? ''],
+    } as unknown as Response;
+  });
+  global.fetch = fn as unknown as typeof fetch;
+  return fn;
+}
+
+const theoryPayload = {
+  success: true,
+  data: {
+    generated_at: '2026-12-18T00:00:00Z',
+    contract_version: 'v1',
+    contract_ok: true,
+    data_cutoff: '2021-07',
+    direction_policy: '不含方向量',
+    disclaimer: null,
+    cycles: {
+      kuznets: {
+        mode: 'cf',
+        phase: 'contraction',
+        gate: 'ok',
+        confidence: null,
+        degraded: null,
+        n_cycles: 3,
+        mean_cycle_years: 16.08,
+        months_since_turn: 2,
+        turning_point: '2021-05',
+        // 2021-05 在序列中缺月（序列为 1–3 月空档采样）→ 必须落到最近点 2021-04
+        turning_points: [{ t: '2021-05', type: 'peak' }],
+        endpoint_low_conf: false,
+        endpoint_low_conf_periods: 6,
+        counts_weight: null,
+        as_of_period: '2021-07',
+        phase_since: null,
+        data_lag_months: null,
+        structural_break: [],
+        series_name: 'HOUST',
+        band_years: [15, 25],
+        series: [
+          { t: '2020-12', v: -10 },
+          { t: '2021-04', v: 18 },
+          { t: '2021-07', v: 12 },
+        ],
+        projection: {
+          method: 'historical_mean_half_cycle',
+          anchor: '2021-05',
+          window: ['2023-01', '2025-01'],
+          counts_weight: false,
+          note: '仅时间窗口',
+        },
+      },
+      juglar: {
+        mode: 'cf',
+        phase: 'contraction',
+        gate: 'ok',
+        confidence: null,
+        degraded: null,
+        n_cycles: 1,
+        mean_cycle_years: 8.38,
+        months_since_turn: 1,
+        turning_point: '2021-04',
+        turning_points: [],
+        endpoint_low_conf: true,
+        endpoint_low_conf_periods: 1,
+        counts_weight: null,
+        as_of_period: '2021-07',
+        phase_since: null,
+        data_lag_months: 2,
+        structural_break: [],
+        series_name: 'GPDI',
+        band_years: [7, 11],
+        series: [
+          { t: '2020-12', v: -10 },
+          { t: '2021-04', v: 18 },
+          { t: '2021-07', v: 12 },
+        ],
+        projection: null,
+      },
+      kitchin: {
+        mode: 'shadow',
+        phase: 'active_restock',
+        gate: 'ok',
+        confidence: null,
+        degraded: null,
+        n_cycles: null,
+        mean_cycle_years: null,
+        months_since_turn: null,
+        turning_point: null,
+        turning_points: [],
+        endpoint_low_conf: false,
+        endpoint_low_conf_periods: null,
+        counts_weight: false,
+        as_of_period: '2021-07',
+        phase_since: '2020-08',
+        data_lag_months: 2,
+        structural_break: ['2021-04'],
+        series_name: 'BUSINV',
+        band_years: [3, 5],
+        series: [
+          { t: '2020-12', inventory_yoy: 1, sales_yoy: 2 },
+          { t: '2021-04', inventory_yoy: 3, sales_yoy: 4 },
+          { t: '2021-07', inventory_yoy: 5, sales_yoy: 6 },
+        ],
+        projection: null,
+      },
+    },
+    nesting: { ratio: '1:3:6:18', consistent: true, violations: [] },
+    data_quality: { degraded: [], endpoint_low_conf_periods: 6 },
+  },
+};
+
+const halvingPayload = {
+  success: true,
+  degraded: false,
+  fetched_at: '2026-12-18T00:00:00Z',
+  data: {
+    symbol: 'BTCUSDT',
+    dates: ['2024-01-01', '2024-01-02', '2024-01-03', '2024-01-04', '2024-01-05', '2024-01-06'],
+    classic_cycle: [1, 2, 3, 2, 1, 2],
+    current_stage: [],
+    forecast: [2.5, 3],
+    forecast_points: [],
+    correction_applied: false,
+    cycle4y: {
+      total_days: 1460,
+      anchor: { halving_date: '2024-04-20', method: 'PCHIP + 历史锚点均值' },
+      milestones: [
+        { t_rel: 0, label: '减半复苏', date: '2024-04-20' },
+        { t_rel: 180, label: '主升浪加速', date: '2024-10-17' },
+      ],
+      t_rel_current: 438,
+      progress: 0.3,
+      current_stage_name: '稳健扩张',
+    },
+    metrics: null,
+  },
+};
+
+describe('CycleMacroRows 重点节点', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('降采样月份空档下按最近点对齐，不静默丢节点', async () => {
+    mockFetch({ '/api/cycle/theory': theoryPayload });
+    renderWithQuery(<CycleMacroRows />);
+
+    // 库兹涅茨：1 个转折点（缺月对齐）+ 数据截止 + 投影窗 = 3 个节点
+    expect(await screen.findByText('3 个节点 · 点击查看')).toBeInTheDocument();
+    // 朱格拉：无转折点、序列太短画不出端点区，只剩数据截止 = 1 个节点
+    expect(screen.getByText('1 个节点 · 点击查看')).toBeInTheDocument();
+    // 基钦：结构性断点 + 数据截止 = 2 个节点
+    expect(screen.getByText('2 个节点 · 点击查看')).toBeInTheDocument();
+  });
+
+  it('点击转折点显示阶段与判定口径，且不出现价格目标', async () => {
+    mockFetch({ '/api/cycle/theory': theoryPayload });
+    renderWithQuery(<CycleMacroRows />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '峰值转折点 2021-05' }));
+
+    expect(screen.getByText('峰值 peak（顶部转折）')).toBeInTheDocument();
+    expect(screen.getByText('事后机械识别（Bry-Boschan；端点期做降级处理）')).toBeInTheDocument();
+    expect(screen.getByText('该层当前相位')).toBeInTheDocument();
+    expect(screen.queryByText(/目标价|目标位/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭节点详情' }));
+    await waitFor(() => expect(screen.queryByText('峰值 peak（顶部转折）')).toBeNull());
+  });
+
+  it('投影窗与结构性断点也可点开', async () => {
+    mockFetch({ '/api/cycle/theory': theoryPayload });
+    renderWithQuery(<CycleMacroRows />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /^投影时间窗/ }));
+    expect(screen.getByText('不计权（counts_weight=false）')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '结构性断点 2021-04' }));
+    expect(screen.getByText('结构性断点（产物标注）')).toBeInTheDocument();
+  });
+});
+
+describe('CycleHalvingBranch 重点节点', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('历史/预测分界可点，并渲染理论里程碑 chip', async () => {
+    mockFetch({ '/api/cycle/halving': halvingPayload });
+    renderWithQuery(<CycleHalvingBranch />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '历史 / 预测分界 第 4 / 6 点' }));
+    expect(screen.getByText('在线预测（虚线，2 点，不计权）')).toBeInTheDocument();
+
+    expect(screen.getByRole('button', { name: '减半复苏 2024-04-20' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '主升浪加速 2024-10-17' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '减半复苏 2024-04-20' }));
+    expect(screen.getByText('锚定日期')).toBeInTheDocument();
+    expect(screen.getByText('理论形态锚点（4y 教科书曲线，PCHIP），非实际价格预测，不构成目标位。')).toBeInTheDocument();
+  });
+
+  it('11 域不可用时 fail-open，不补造节点', async () => {
+    mockFetch({ '/api/cycle/halving': { success: false, reason: 'fetch failed' } });
+    renderWithQuery(<CycleHalvingBranch />);
+
+    expect(await screen.findByText(/11 域数据未就绪/)).toBeInTheDocument();
+    expect(screen.queryByText('理论里程碑（4y 形态锚点 · 点击查看，非价格预测）')).toBeNull();
+  });
+});
