@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from datetime import datetime
 
 import pytest
@@ -82,9 +83,26 @@ def test_newsflash_day_boundary(tmp_path):
 # ── 真实 K 线回归（无库则跳过）────────────────────────────
 
 
-def test_real_kline_has_no_nan_key_and_all_dates_normalized():
+def _has_records_table(db) -> bool:
+    """库文件存在不代表有数据：0 字节占位库/未建表库一律视为无库。"""
     if not DEFAULT_KLINE_DB.exists():
-        pytest.skip("kline db 不存在")
+        return False
+    try:
+        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            row = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='records'"
+            ).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.DatabaseError:
+        return False
+    return row is not None
+
+
+def test_real_kline_has_no_nan_key_and_all_dates_normalized():
+    if not _has_records_table(DEFAULT_KLINE_DB):
+        pytest.skip("kline db 不存在或无 records 表（空占位库）")
     series = _load_kline(DEFAULT_KLINE_DB)
     assert len(series) > 1000
     for d, _ in series:

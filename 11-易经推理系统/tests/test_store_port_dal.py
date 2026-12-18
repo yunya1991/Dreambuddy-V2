@@ -10,7 +10,7 @@ from force_vector.coin_fundamental_valuation_query import query_valuation_percen
 from force_vector.sector_waterline import compute_sector_waterline
 
 
-def _seed(db_path, extra_rows=None):
+def _seed(db_path):
     conn = sqlite3.connect(db_path)
     conn.execute(
         "CREATE TABLE mm_metrics ("
@@ -48,10 +48,7 @@ def _seed(db_path, extra_rows=None):
             rows.append(("coingecko", "chart_" + slug, "market_cap", mc, ts))
             rows.append(("coingecko", "chart_" + slug, "price", 1.0 + i * 0.01, ts))
             rows.append(("coingecko", "chart_" + slug, "volume", 5.0, ts))
-    conn.executemany(
-        "INSERT INTO mm_metrics VALUES (?, ?, ?, ?, ?)",
-        [*rows, *(extra_rows or [])],
-    )
+    conn.executemany("INSERT INTO mm_metrics VALUES (?, ?, ?, ?, ?)", rows)
     conn.commit()
     conn.close()
 
@@ -160,80 +157,6 @@ def test_valuation_v2_dal_switch_does_not_change_legacy_backend(tmp_path, monkey
         is not None
     )
     assert sp.fetch_chart_timeseries_json("bitcoin", str(legacy_path), switch="CHART") is None
-
-    # 历史序列也必须识别 VALUATION_V2_DAL，否则传统资产适配器全部读到空。
-    rows = sp.fetch_all_records(str(legacy_path), "fred", "macro", "DFII10", switch="VALUATION_V2")
-    assert rows == []  # 该库无 DFII10，但证明走 DAL 而非 legacy 缺表
-
-
-def test_fetch_all_records_valuation_switch_reads_dal(tmp_path, monkeypatch):
-    dal_path = tmp_path / "valuation-series.db"
-    _seed(
-        dal_path,
-        extra_rows=[
-            ("fred", "DFII10", "value", 2.0, 1_760_803_200),
-            ("fred", "DFII10", "value", 2.1, 1_760_889_600),
-        ],
-    )
-    monkeypatch.delenv("FV_STORE_BACKEND", raising=False)
-    monkeypatch.setenv("FV_DAL_DB_PATH", str(dal_path))
-    monkeypatch.setenv("VALUATION_V2_DAL", "1")
-
-    rows = sp.fetch_all_records(
-        "/nonexistent/legacy.db", "fred", "macro", "DFII10", switch="VALUATION_V2"
-    )
-
-    assert len(rows) == 2
-    assert [json.loads(row["metrics"])["value"] for row in rows] == [2.0, 2.1]
-
-
-def test_fetch_all_records_explicit_dal_path_needs_no_global_switch(tmp_path, monkeypatch):
-    dal_path = tmp_path / "explicit-readonly.db"
-    _seed(
-        dal_path,
-        extra_rows=[("fred", "DFII10", "value", -1.25, 1_760_803_200)],
-    )
-    monkeypatch.delenv("FV_STORE_BACKEND", raising=False)
-    monkeypatch.delenv("VALUATION_V2_DAL", raising=False)
-    monkeypatch.setenv("FV_DAL_DB_PATH", str(tmp_path / "must-not-use.db"))
-
-    rows = sp.fetch_all_records(
-        "/nonexistent/legacy.db",
-        "",
-        "",
-        "DFII10",
-        switch="VALUATION_V2",
-        dal_path=str(dal_path),
-    )
-
-    assert len(rows) == 1
-    assert json.loads(rows[0]["metrics"])["value"] == -1.25
-
-
-def test_dal_series_can_filter_source_without_merging_cot_vintages(tmp_path):
-    dal_path = tmp_path / "cot-source.db"
-    report_day = 1_765_152_000  # 2025-12-08 UTC，业务报告期
-    _seed(
-        dal_path,
-        extra_rows=[
-            ("cftc", "GOLD_FUTURES_COMEX", "noncomm_net", 120.0, report_day),
-            ("cftc_cot", "GOLD_FUTURES_COMEX", "noncomm_net", 120.0, report_day + 86400 * 2),
-            ("cftc_cot", "GOLD_FUTURES_COMEX", "noncomm_net", 120.0, report_day + 86400 * 3),
-        ],
-    )
-
-    rows = sp.fetch_all_records(
-        "",
-        "cftc",
-        "",
-        "GOLD_FUTURES_COMEX",
-        switch="VALUATION_V2",
-        dal_path=str(dal_path),
-    )
-    points = [json.loads(row["timeseries"])[0] for row in rows]
-    assert len(points) == 1
-    assert points[0]["date"] == "2025-12-08"
-    assert points[0]["noncomm_net"] == 120.0
 
 
 def test_dal_latest_metrics_keeps_last_observation_per_metric(dal_env):

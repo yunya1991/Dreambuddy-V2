@@ -1,0 +1,1927 @@
+{
+  "schema": "coverage_matrix.v1",
+  "generated_at": "2026-12-13T13:16:21.904112+00:00",
+  "dal_db": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/19-数据访问层/data/dreambuddy_core.db",
+  "min_members": 5,
+  "g1_close_ratio": 0.6,
+  "groups": [
+    {
+      "peer_group": "crypto.l1_btc",
+      "asset_class": "crypto",
+      "leader": "BTC",
+      "member_count": 1,
+      "min_members_ok": false,
+      "members": {
+        "BTC": {
+          "capabilities": {
+            "market_cap": true,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "crypto.l1_major",
+      "asset_class": "crypto",
+      "leader": "ETH",
+      "member_count": 6,
+      "min_members_ok": true,
+      "members": {
+        "ETH": {
+          "capabilities": {
+            "market_cap": true,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "SOL": {
+          "capabilities": {
+            "market_cap": true,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "BNB": {
+          "capabilities": {
+            "market_cap": true,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "ADA": {
+          "capabilities": {
+            "market_cap": true,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "AVAX": {
+          "capabilities": {
+            "market_cap": true,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "NEAR": {
+          "capabilities": {
+            "market_cap": true,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "no_source"
+    },
+    {
+      "peer_group": "crypto.l1_alt",
+      "asset_class": "crypto",
+      "leader": "XRP",
+      "member_count": 7,
+      "min_members_ok": true,
+      "members": {
+        "XRP": {
+          "capabilities": {
+            "market_cap": false,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "SUI": {
+          "capabilities": {
+            "market_cap": false,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "APT": {
+          "capabilities": {
+            "market_cap": false,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "DOT": {
+          "capabilities": {
+            "market_cap": false,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "ATOM": {
+          "capabilities": {
+            "market_cap": false,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "LTC": {
+          "capabilities": {
+            "market_cap": false,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "LINK": {
+          "capabilities": {
+            "market_cap": false,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "no_source"
+    },
+    {
+      "peer_group": "crypto.l2",
+      "asset_class": "crypto",
+      "leader": "ARB",
+      "member_count": 2,
+      "min_members_ok": false,
+      "members": {
+        "ARB": {
+          "capabilities": {
+            "market_cap": true,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "OP": {
+          "capabilities": {
+            "market_cap": true,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "crypto.defi",
+      "asset_class": "crypto",
+      "leader": "UNI",
+      "member_count": 2,
+      "min_members_ok": false,
+      "members": {
+        "UNI": {
+          "capabilities": {
+            "market_cap": true,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "AAVE": {
+          "capabilities": {
+            "market_cap": true,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "crypto.meme",
+      "asset_class": "crypto",
+      "leader": "DOGE",
+      "member_count": 3,
+      "min_members_ok": false,
+      "members": {
+        "DOGE": {
+          "capabilities": {
+            "market_cap": true,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "PEPE": {
+          "capabilities": {
+            "market_cap": true,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "WIF": {
+          "capabilities": {
+            "market_cap": false,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "crypto.perp_dex",
+      "asset_class": "crypto",
+      "leader": "HYPE",
+      "member_count": 1,
+      "min_members_ok": false,
+      "members": {
+        "HYPE": {
+          "capabilities": {
+            "market_cap": true,
+            "fees": false,
+            "holder_revenue": false,
+            "tvl": false,
+            "nvt": false,
+            "nvt_vertical": false,
+            "pf_vertical": false,
+            "tvl_vertical": false
+          },
+          "methods": {
+            "token_holder_p_f": false,
+            "mc_tvl": false,
+            "nvt": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "us.semis",
+      "asset_class": "us_stock",
+      "leader": "NVDA",
+      "member_count": 7,
+      "min_members_ok": true,
+      "members": {
+        "NVDA": {
+          "capabilities": {
+            "pe": true,
+            "revenue_growth": true,
+            "quality": true,
+            "financials": false,
+            "pe_vertical": false,
+            "price": true
+          },
+          "methods": {
+            "pe": true,
+            "revenue_growth": true,
+            "quality": true,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 3,
+          "has_vertical": false
+        },
+        "AMD": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": false
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "AVGO": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": false
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "TSM": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": false
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "ASML": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": false
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "MU": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": false
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "ARM": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": false
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "partial"
+    },
+    {
+      "peer_group": "us.software_platform",
+      "asset_class": "us_stock",
+      "leader": "MSFT",
+      "member_count": 6,
+      "min_members_ok": true,
+      "members": {
+        "AAPL": {
+          "capabilities": {
+            "pe": true,
+            "revenue_growth": true,
+            "quality": true,
+            "financials": false,
+            "pe_vertical": false,
+            "price": true
+          },
+          "methods": {
+            "pe": true,
+            "revenue_growth": true,
+            "quality": true,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 3,
+          "has_vertical": false
+        },
+        "MSFT": {
+          "capabilities": {
+            "pe": true,
+            "revenue_growth": true,
+            "quality": true,
+            "financials": false,
+            "pe_vertical": false,
+            "price": true
+          },
+          "methods": {
+            "pe": true,
+            "revenue_growth": true,
+            "quality": true,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 3,
+          "has_vertical": false
+        },
+        "GOOGL": {
+          "capabilities": {
+            "pe": true,
+            "revenue_growth": true,
+            "quality": true,
+            "financials": false,
+            "pe_vertical": false,
+            "price": true
+          },
+          "methods": {
+            "pe": true,
+            "revenue_growth": true,
+            "quality": true,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 3,
+          "has_vertical": false
+        },
+        "AMZN": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": true
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "META": {
+          "capabilities": {
+            "pe": true,
+            "revenue_growth": true,
+            "quality": true,
+            "financials": false,
+            "pe_vertical": false,
+            "price": true
+          },
+          "methods": {
+            "pe": true,
+            "revenue_growth": true,
+            "quality": true,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 3,
+          "has_vertical": false
+        },
+        "NFLX": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": false
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "partial"
+    },
+    {
+      "peer_group": "us.financials",
+      "asset_class": "us_stock",
+      "leader": "JPM",
+      "member_count": 5,
+      "min_members_ok": true,
+      "members": {
+        "GS": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": false
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "JPM": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": false
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "V": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": false
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "BRKB": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": false
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "IBKR": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": false
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "no_source"
+    },
+    {
+      "peer_group": "us.crypto_equity",
+      "asset_class": "us_stock",
+      "leader": "COIN",
+      "member_count": 4,
+      "min_members_ok": false,
+      "members": {
+        "COIN": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": false
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "MSTR": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": false
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "HOOD": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": false
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "CRCL": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": false
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "us.energy_equity",
+      "asset_class": "us_stock",
+      "leader": "XOM",
+      "member_count": 3,
+      "min_members_ok": false,
+      "members": {
+        "XOM": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": false
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "CVX": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": false
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "OXY": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": false
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "us.industrial",
+      "asset_class": "us_stock",
+      "leader": "GE",
+      "member_count": 2,
+      "min_members_ok": false,
+      "members": {
+        "GE": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": false
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "DELL": {
+          "capabilities": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "financials": false,
+            "pe_vertical": false,
+            "price": false
+          },
+          "methods": {
+            "pe": false,
+            "revenue_growth": false,
+            "quality": false,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "us.autos",
+      "asset_class": "us_stock",
+      "leader": "TSLA",
+      "member_count": 1,
+      "min_members_ok": false,
+      "members": {
+        "TSLA": {
+          "capabilities": {
+            "pe": true,
+            "revenue_growth": true,
+            "quality": true,
+            "financials": false,
+            "pe_vertical": false,
+            "price": true
+          },
+          "methods": {
+            "pe": true,
+            "revenue_growth": true,
+            "quality": true,
+            "ev_ebitda": false,
+            "vertical": false
+          },
+          "real_method_count": 3,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "etf.broad",
+      "asset_class": "us_etf",
+      "leader": "SPY",
+      "member_count": 3,
+      "min_members_ok": false,
+      "members": {
+        "SPY": {
+          "capabilities": {
+            "price": true,
+            "flow": false
+          },
+          "methods": {
+            "flow": false,
+            "index_earnings_yield": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "QQQ": {
+          "capabilities": {
+            "price": true,
+            "flow": false
+          },
+          "methods": {
+            "flow": false,
+            "index_earnings_yield": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "IWM": {
+          "capabilities": {
+            "price": false,
+            "flow": false
+          },
+          "methods": {
+            "flow": false,
+            "index_earnings_yield": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "etf.sector_semis",
+      "asset_class": "us_etf",
+      "leader": "SMH",
+      "member_count": 2,
+      "min_members_ok": false,
+      "members": {
+        "SMH": {
+          "capabilities": {
+            "price": false,
+            "flow": false
+          },
+          "methods": {
+            "flow": false,
+            "index_earnings_yield": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "SOXX": {
+          "capabilities": {
+            "price": false,
+            "flow": false
+          },
+          "methods": {
+            "flow": false,
+            "index_earnings_yield": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "etf.sector_health",
+      "asset_class": "us_etf",
+      "leader": "XLV",
+      "member_count": 2,
+      "min_members_ok": false,
+      "members": {
+        "XLV": {
+          "capabilities": {
+            "price": false,
+            "flow": false
+          },
+          "methods": {
+            "flow": false,
+            "index_earnings_yield": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "XBI": {
+          "capabilities": {
+            "price": false,
+            "flow": false
+          },
+          "methods": {
+            "flow": false,
+            "index_earnings_yield": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "etf.sector_energy",
+      "asset_class": "us_etf",
+      "leader": "XLE",
+      "member_count": 1,
+      "min_members_ok": false,
+      "members": {
+        "XLE": {
+          "capabilities": {
+            "price": false,
+            "flow": false
+          },
+          "methods": {
+            "flow": false,
+            "index_earnings_yield": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "etf.sector_uranium",
+      "asset_class": "us_etf",
+      "leader": "URNM",
+      "member_count": 1,
+      "min_members_ok": false,
+      "members": {
+        "URNM": {
+          "capabilities": {
+            "price": false,
+            "flow": false
+          },
+          "methods": {
+            "flow": false,
+            "index_earnings_yield": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "etf.sector_financials",
+      "asset_class": "us_etf",
+      "leader": "XLF",
+      "member_count": 1,
+      "min_members_ok": false,
+      "members": {
+        "XLF": {
+          "capabilities": {
+            "price": false,
+            "flow": false
+          },
+          "methods": {
+            "flow": false,
+            "index_earnings_yield": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "etf.sector_memory",
+      "asset_class": "us_etf",
+      "leader": "DRAM",
+      "member_count": 1,
+      "min_members_ok": false,
+      "members": {
+        "DRAM": {
+          "capabilities": {
+            "price": false,
+            "flow": false
+          },
+          "methods": {
+            "flow": false,
+            "index_earnings_yield": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "etf.sector_defense",
+      "asset_class": "us_etf",
+      "leader": "SHLD",
+      "member_count": 1,
+      "min_members_ok": false,
+      "members": {
+        "SHLD": {
+          "capabilities": {
+            "price": false,
+            "flow": false
+          },
+          "methods": {
+            "flow": false,
+            "index_earnings_yield": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "etf.crypto",
+      "asset_class": "us_etf",
+      "leader": "IBIT",
+      "member_count": 1,
+      "min_members_ok": false,
+      "members": {
+        "IBIT": {
+          "capabilities": {
+            "price": false,
+            "flow": false
+          },
+          "methods": {
+            "flow": false,
+            "index_earnings_yield": false,
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "us.index",
+      "asset_class": "us_index",
+      "leader": "US500",
+      "member_count": 2,
+      "min_members_ok": false,
+      "members": {
+        "US500": {
+          "capabilities": {
+            "price": true
+          },
+          "methods": {
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "US100": {
+          "capabilities": {
+            "price": false
+          },
+          "methods": {
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "apac.index",
+      "asset_class": "apac_index",
+      "leader": "JP225",
+      "member_count": 6,
+      "min_members_ok": true,
+      "members": {
+        "JP225": {
+          "capabilities": {
+            "price": false
+          },
+          "methods": {
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "KR200": {
+          "capabilities": {
+            "price": false
+          },
+          "methods": {
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "EWJ": {
+          "capabilities": {
+            "price": false
+          },
+          "methods": {
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "EWY": {
+          "capabilities": {
+            "price": false
+          },
+          "methods": {
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "EWT": {
+          "capabilities": {
+            "price": false
+          },
+          "methods": {
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "EIDO": {
+          "capabilities": {
+            "price": false
+          },
+          "methods": {
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "no_source"
+    },
+    {
+      "peer_group": "cn.equity",
+      "asset_class": "cn_equity",
+      "leader": "CSI300",
+      "member_count": 13,
+      "min_members_ok": true,
+      "members": {
+        "CSI300": {
+          "capabilities": {
+            "price": false
+          },
+          "methods": {
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "STAR50": {
+          "capabilities": {
+            "price": false
+          },
+          "methods": {
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "CHINEXT": {
+          "capabilities": {
+            "price": false
+          },
+          "methods": {
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "TENCENT": {
+          "capabilities": {
+            "price": false
+          },
+          "methods": {
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "MEITUAN": {
+          "capabilities": {
+            "price": false
+          },
+          "methods": {
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "XIAOMI": {
+          "capabilities": {
+            "price": false
+          },
+          "methods": {
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "KUAISHOU": {
+          "capabilities": {
+            "price": false
+          },
+          "methods": {
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "POPMART": {
+          "capabilities": {
+            "price": false
+          },
+          "methods": {
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "PDD": {
+          "capabilities": {
+            "price": false
+          },
+          "methods": {
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "BIDU": {
+          "capabilities": {
+            "price": false
+          },
+          "methods": {
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "BILI": {
+          "capabilities": {
+            "price": false
+          },
+          "methods": {
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "JD": {
+          "capabilities": {
+            "price": false
+          },
+          "methods": {
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "LI": {
+          "capabilities": {
+            "price": false
+          },
+          "methods": {
+            "vertical": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "no_source"
+    },
+    {
+      "peer_group": "energy.futures",
+      "asset_class": "energy",
+      "leader": "CL",
+      "member_count": 4,
+      "min_members_ok": false,
+      "members": {
+        "CL": {
+          "capabilities": {
+            "price": true,
+            "cot": false,
+            "inventory": false
+          },
+          "methods": {
+            "carry_inventory": false,
+            "cot_z": false,
+            "cost_curve": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "BZ": {
+          "capabilities": {
+            "price": true,
+            "cot": false,
+            "inventory": false
+          },
+          "methods": {
+            "carry_inventory": false,
+            "cot_z": false,
+            "cost_curve": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "NG": {
+          "capabilities": {
+            "price": false,
+            "cot": false,
+            "inventory": false
+          },
+          "methods": {
+            "carry_inventory": false,
+            "cot_z": false,
+            "cost_curve": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        },
+        "USO": {
+          "capabilities": {
+            "price": false,
+            "cot": false,
+            "inventory": false
+          },
+          "methods": {
+            "carry_inventory": false,
+            "cot_z": false,
+            "cost_curve": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "industrial_metal.futures",
+      "asset_class": "industrial_metal",
+      "leader": "XCU",
+      "member_count": 1,
+      "min_members_ok": false,
+      "members": {
+        "XCU": {
+          "capabilities": {
+            "price": true,
+            "cot": false,
+            "inventory": false
+          },
+          "methods": {
+            "carry_inventory": false,
+            "cot_z": false,
+            "cost_curve": false
+          },
+          "real_method_count": 0,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "precious_metal.anchor",
+      "asset_class": "precious_metal",
+      "leader": "XAU",
+      "member_count": 4,
+      "min_members_ok": false,
+      "members": {
+        "XAU": {
+          "capabilities": {
+            "price": true,
+            "real_rate": true,
+            "cot": true,
+            "ratio": true
+          },
+          "methods": {
+            "real_rate_anchor": true,
+            "gold_silver_ratio": true,
+            "cot_z": true
+          },
+          "real_method_count": 3,
+          "has_vertical": false
+        },
+        "XAG": {
+          "capabilities": {
+            "price": true,
+            "real_rate": true,
+            "cot": true,
+            "ratio": true
+          },
+          "methods": {
+            "real_rate_anchor": true,
+            "gold_silver_ratio": true,
+            "cot_z": true
+          },
+          "real_method_count": 3,
+          "has_vertical": false
+        },
+        "XPT": {
+          "capabilities": {
+            "price": false,
+            "real_rate": true,
+            "cot": false,
+            "ratio": false
+          },
+          "methods": {
+            "real_rate_anchor": true,
+            "gold_silver_ratio": false,
+            "cot_z": false
+          },
+          "real_method_count": 1,
+          "has_vertical": false
+        },
+        "XPD": {
+          "capabilities": {
+            "price": false,
+            "real_rate": true,
+            "cot": false,
+            "ratio": false
+          },
+          "methods": {
+            "real_rate_anchor": true,
+            "gold_silver_ratio": false,
+            "cot_z": false
+          },
+          "real_method_count": 1,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "rates_credit.core",
+      "asset_class": "rates_credit",
+      "leader": "TLT",
+      "member_count": 1,
+      "min_members_ok": false,
+      "members": {
+        "TLT": {
+          "capabilities": {
+            "real_rate": true,
+            "real_rate_vertical": true,
+            "term_spread": true,
+            "credit_spread": true,
+            "price": false
+          },
+          "methods": {
+            "real_rate": true,
+            "term_spread": true,
+            "credit_spread": true,
+            "vertical": true
+          },
+          "real_method_count": 4,
+          "has_vertical": true
+        }
+      },
+      "closure_ratio": 1.0,
+      "vertical_ratio": 1.0,
+      "closed": false,
+      "status": "insufficient_members"
+    },
+    {
+      "peer_group": "fx.macro",
+      "asset_class": "fx",
+      "leader": "DXY",
+      "member_count": 1,
+      "min_members_ok": false,
+      "members": {
+        "DXY": {
+          "capabilities": {
+            "dollar": true
+          },
+          "methods": {
+            "ppp_reer": true
+          },
+          "real_method_count": 1,
+          "has_vertical": false
+        }
+      },
+      "closure_ratio": 0.0,
+      "vertical_ratio": 0.0,
+      "closed": false,
+      "status": "insufficient_members"
+    }
+  ],
+  "summary": {
+    "total_groups": 31,
+    "closed_groups": 0,
+    "partial_groups": 2,
+    "no_source_groups": 5,
+    "insufficient_member_groups": 24
+  }
+}

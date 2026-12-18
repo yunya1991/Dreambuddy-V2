@@ -1,0 +1,70 @@
+{
+  "schema": "merrill_dual_run.v1",
+  "generated_at": "2026-12-13T11:50:16.291617+00:00",
+  "as_of": "2026-12-13",
+  "dal_db": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/19-数据访问层/data/dreambuddy_core.db",
+  "ok": true,
+  "r29": {
+    "ok": true,
+    "trade_date": "2026-12-13",
+    "growth": "down",
+    "inflation": "down",
+    "quadrant": "reflation",
+    "growth_score": 0.1629995,
+    "inflation_score": 0.0,
+    "prob": {
+      "reflation": 0.8370005,
+      "recovery": 0.1629995,
+      "overheat": 0.0,
+      "stagflation": 0.0
+    },
+    "degraded": [
+      "pmi_missing"
+    ],
+    "summary": {
+      "daily_rows": 4365,
+      "regime_counts": {
+        "overheat": 1001,
+        "recovery": 1321,
+        "reflation": 1693,
+        "stagflation": 349,
+        "unknown": 1
+      },
+      "degraded": {
+        "pmi_missing": 4365
+      }
+    }
+  },
+  "r40": {
+    "ok": true,
+    "month": "2026-12",
+    "growth_yoy_pct": 1.19,
+    "inflation_yoy_pct": 3.33,
+    "quadrant": "stagflation",
+    "thresholds": {
+      "growth": 1.5,
+      "inflation": 2.5
+    },
+    "coverage": {
+      "indpro": 1296,
+      "cpi": 960
+    }
+  },
+  "agree": false,
+  "quadrant_29": "reflation",
+  "quadrant_40": "stagflation",
+  "diff": {
+    "quadrant": {
+      "29": "reflation",
+      "40": "stagflation"
+    },
+    "growth": {
+      "29": "down",
+      "40": 1.19
+    },
+    "inflation": {
+      "29": "down",
+      "40": 3.33
+    }
+  }
+}

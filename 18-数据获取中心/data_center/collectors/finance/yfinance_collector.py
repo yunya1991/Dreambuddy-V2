@@ -29,7 +29,10 @@ class YFinanceCollector(BaseCollector):
             if route == "stock_info":
                 return self._fetch_stock_info(params.get("symbol", ""))
             if route == "stock_financials":
-                return self._fetch_stock_financials(params.get("symbol", ""))
+                return self._fetch_stock_financials(
+                    params.get("symbol", ""),
+                    quarters=int(params.get("quarters") or 8),
+                )
             # 默认：原有价格获取逻辑（向后兼容，无 route 参数时）
             return self._fetch_price(params)
         except Exception:
@@ -80,18 +83,42 @@ class YFinanceCollector(BaseCollector):
         if not isinstance(info, dict) or not info:
             return []
 
-        def _num(key: str) -> float:
+        def _num(key: str):
             v = info.get(key)
             if v is None:
-                return 0.0
+                return None
             try:
-                return float(v)
+                number = float(v)
             except (TypeError, ValueError):
-                return 0.0
+                return None
+            return number if number == number and abs(number) != float("inf") else None
 
         def _str(key: str) -> str:
             v = info.get(key)
             return str(v) if v is not None else ""
+
+        metrics = {
+            "symbol": symbol,
+            "longName": _str("longName"),
+            "currency": _str("currency"),
+        }
+        for source_key in (
+            "trailingPE",
+            "forwardPE",
+            "operatingMargins",
+            "returnOnEquity",
+            "marketCap",
+            "revenueGrowth",
+            "priceToBook",
+            "enterpriseValue",
+            "totalRevenue",
+            "ebitda",
+            "netIncomeToCommon",
+            "sharesOutstanding",
+        ):
+            value = _num(source_key)
+            if value is not None:
+                metrics[source_key] = value
 
         now = datetime.now(timezone.utc).astimezone().isoformat()
         rec = DataRecord(
@@ -99,17 +126,7 @@ class YFinanceCollector(BaseCollector):
             category="finance",
             sub_category=f"stock_info_{symbol}",
             timestamp=now,
-            metrics={
-                "symbol": symbol,
-                "trailingPE": _num("trailingPE"),
-                "forwardPE": _num("forwardPE"),
-                "operatingMargins": _num("operatingMargins"),
-                "returnOnEquity": _num("returnOnEquity"),
-                "marketCap": _num("marketCap"),
-                "revenueGrowth": _num("revenueGrowth"),
-                "longName": _str("longName"),
-                "currency": _str("currency"),
-            },
+            metrics=metrics,
             events=[],
             timeseries=[],
             raw={"route": "stock_info", "symbol": symbol},
@@ -120,61 +137,67 @@ class YFinanceCollector(BaseCollector):
     # ------------------------------------------------------------------
     # 🆕 Phase A3：stock_financials 路由
     # ------------------------------------------------------------------
-    def _fetch_stock_financials(self, symbol: str) -> list[DataRecord]:
-        """yf.Ticker(symbol).financials → 营收/盈利季度 DataFrame → 时序列。
+    def _fetch_stock_financials(self, symbol: str, *, quarters: int = 8) -> list[DataRecord]:
+        """yf.Ticker(symbol).quarterly_financials → 最近 N 个报告期。
 
-        用于 CoinFundamentalRanker 的 Earnings Stability 信号（4Q Sharpe）。
+        缺失行/NaN 一律省略，不伪造成真实零值。
         """
         if not symbol:
             return []
         tkr = yf.Ticker(symbol)
-        financials = tkr.financials
+        financials = tkr.quarterly_financials
         if financials is None or financials.empty:
             return []
 
-        # 提取关键行（可能不存在）
-        def _row(name: str):
-            if name in financials.index:
-                return financials.loc[name]
-            return None
+        row_names = {
+            "revenue": "Total Revenue",
+            "net_income": "Net Income",
+            "ebitda": "EBITDA",
+            "diluted_eps": "Diluted EPS",
+            "basic_eps": "Basic EPS",
+            "operating_cash_flow": "Operating Cash Flow",
+            "free_cash_flow": "Free Cash Flow",
+            "total_assets": "Total Assets",
+            "total_debt": "Total Debt",
+            "stockholders_equity": "Stockholders Equity",
+        }
+        rows = {
+            metric: financials.loc[yf_name]
+            for metric, yf_name in row_names.items()
+            if yf_name in financials.index
+        }
 
-        revenue_row = _row("Total Revenue")
-        net_income_row = _row("Net Income")
-        ebitda_row = _row("EBITDA")
-
-        # 按列（季度日期）生成 timeseries
         ts = []
-        for col in financials.columns:
+        for col in list(financials.columns)[: max(1, quarters)]:
             try:
-                date_str = str(col.date()) if hasattr(col, "date") else str(col)
+                date_str = str(col.date()) if hasattr(col, "date") else str(col)[:10]
             except Exception:
-                date_str = str(col)
+                date_str = str(col)[:10]
             entry = {"date": date_str}
-            if revenue_row is not None:
+            for metric, row in rows.items():
                 try:
-                    entry["revenue"] = float(revenue_row[col])
+                    value = float(row[col])
                 except (TypeError, ValueError):
-                    entry["revenue"] = 0.0
-            else:
-                entry["revenue"] = 0.0
-            if net_income_row is not None:
-                try:
-                    entry["net_income"] = float(net_income_row[col])
-                except (TypeError, ValueError):
-                    entry["net_income"] = 0.0
-            else:
-                entry["net_income"] = 0.0
-            if ebitda_row is not None:
-                try:
-                    entry["ebitda"] = float(ebitda_row[col])
-                except (TypeError, ValueError):
-                    entry["ebitda"] = 0.0
-            else:
-                entry["ebitda"] = 0.0
-            ts.append(entry)
+                    continue
+                if value == value and abs(value) != float("inf"):  # 排除 NaN/Inf
+                    entry[metric] = value
+            if len(entry) > 1:
+                ts.append(entry)
 
-        # 列按时间倒序排列（yfinance 默认最新在前），反转使最旧在前
-        ts.reverse()
+        ts.sort(key=lambda point: point["date"])
+        if not ts:
+            return []
+        latest = ts[-1]
+
+        metrics = {
+            "symbol": symbol,
+            "quarters": len(ts),
+            "latest_period": latest["date"],
+        }
+        for key in ("latest_revenue", "latest_net_income"):
+            source_key = key.removeprefix("latest_")
+            if latest.get(source_key) is not None:
+                metrics[key] = latest[source_key]
 
         now = datetime.now(timezone.utc).astimezone().isoformat()
         rec = DataRecord(
@@ -182,15 +205,14 @@ class YFinanceCollector(BaseCollector):
             category="finance",
             sub_category=f"stock_financials_{symbol}",
             timestamp=now,
-            metrics={
-                "symbol": symbol,
-                "quarters": len(ts),
-                "latest_revenue": ts[-1]["revenue"] if ts else 0.0,
-                "latest_net_income": ts[-1]["net_income"] if ts else 0.0,
-            },
+            metrics=metrics,
             events=[],
             timeseries=ts,
-            raw={"route": "stock_financials", "symbol": symbol},
+            raw={
+                "route": "stock_financials",
+                "statement": "quarterly_financials",
+                "symbol": symbol,
+            },
         )
         validate_record(rec)
         return [rec]

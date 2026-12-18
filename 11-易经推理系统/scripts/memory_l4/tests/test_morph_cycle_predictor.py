@@ -219,6 +219,25 @@ def test_T_A3_fft_weight_correction_normalized(tmp_storage):
 
 
 # ================================================================
+# T_A6: hist 必须取最新窗口且 dates 升序（2026-12-18 回归）
+# ================================================================
+def test_T_A6_hist_window_uses_latest_dates(tmp_storage):
+    from datetime import date
+
+    predictor = MorphCyclePredictor(tmp_storage)
+    result = predictor.predict("BTCUSDT", hist_days=60, forecast_days=20)
+    assert result["ok"], f"predict failed: {result}"
+
+    dates = result["dates"]
+    assert dates == sorted(dates), f"dates 必须升序，实际首尾 {dates[0]} / {dates[-1]}"
+    assert dates[-1] == "2026-06-29", f"应取最新一根，实际 {dates[-1]}"
+
+    expected = (date(2026, 6, 29) - date(2024, 4, 20)).days
+    t_rel = result["params"]["cycle_4y"]["t_rel_current"]
+    assert abs(t_rel - expected) <= 1, f"t_rel_current 应按最新日期算 {expected}，实际 {t_rel}"
+
+
+# ================================================================
 # T_A4: 修正后最大单步变化 < 0.1（保持平滑）
 # ================================================================
 def test_T_A4_forecast_smooth_after_correction(tmp_storage):

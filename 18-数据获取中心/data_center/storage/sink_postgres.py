@@ -46,7 +46,7 @@ def _discover_password() -> str:
     return ""
 
 
-from data_center.core.contract import DataRecord  # noqa: E402
+from data_center.core.contract import DataRecord, validate_record  # noqa: E402
 from data_center.monitoring.alerting import Alert  # noqa: E402
 from data_center.monitoring.metrics import InvocationMetric  # noqa: E402
 from data_center.monitoring.quality import QualityIssue  # noqa: E402
@@ -169,7 +169,9 @@ class PostgresSink:
     # records 表（DataRecord 原始采集结果）
     # ──────────────────────────────────────────────────────────────────────
     def write(self, records: list[DataRecord]) -> int:
-        """落库 DataRecord，返回实际新增行数（同 dedupe_key 覆盖旧值但不计为新增）。"""
+        """整批校验后落库；任一记录违反契约则不写入任何记录。"""
+        for record in records:
+            validate_record(record)
         inserted = 0
         with self._conn() as conn:
             with conn.cursor() as cur:

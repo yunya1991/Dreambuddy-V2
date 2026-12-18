@@ -979,7 +979,7 @@ class MorphCyclePredictor:
         # ② 小修正：FFT 权重 + Hermite 切线（冷却 23h）
         auto_correction_result = self._maybe_auto_correct(symbol)
 
-        # 1. 取 trajectory（倒序 → 正序）
+        # 1. 取 trajectory（storage 已按时间升序返回；不得再反转，否则 hist 会落在最旧窗口）
         fft_window = max(hist_days * FFT_HIST_MULT, FFT_MIN_HISTORY)
         traj = storage.get_trajectory(symbol, fft_window)
         if not traj or len(traj) < 20:
@@ -987,7 +987,6 @@ class MorphCyclePredictor:
                 "ok": False,
                 "error": f"trajectory 数据不足（{len(traj) if traj else 0} 条），至少需要 20 条",
             }
-        traj = list(reversed(traj))
         hist = traj[-hist_days:] if len(traj) >= hist_days else traj
         n_hist = len(hist)
 

@@ -583,36 +583,6 @@ class CollectionScheduler:
                 interval_sec=1800,
             )
         )
-        # ── news/gdelt 多资产类别关键词（30min）──
-        #    SPEC-20261216 P0-B：贵金属/工业金属/能源/美股的市场级新闻层，
-        #    label 为稳定 sub_category（供 P0-C 类别矩阵引用的 market-level news）。
-        for label, query in (
-            ("gold", "gold price bullion precious metals"),
-            ("copper", "copper price industrial metals mining"),
-            ("oil", "crude oil price OPEC energy"),
-            ("equities", "S&P 500 stocks earnings Wall Street"),
-        ):
-            tasks.append(
-                CollectionTask(
-                    name=f"gdelt_{label}",
-                    category="news",
-                    source="gdelt",
-                    params={"query": query, "label": label},
-                    interval_sec=1800,
-                )
-            )
-        # ── finance/gdelt_timeline（24h，各类日频新闻量/语调）──
-        #    SPEC-20261217 P0-D W2：金/铜/油/股指/NVDA 的 news 维 public 源，
-        #    增量窗口 30 天（历史回填走 backfill CLI）。
-        tasks.append(
-            CollectionTask(
-                name="gdelt_timeline_news",
-                category="finance",
-                source="gdelt_timeline",
-                params={"days": 30},
-                interval_sec=86400,
-            )
-        )
         # ── news/feedparser（30min）──
         tasks.append(
             CollectionTask(
@@ -1000,18 +970,8 @@ class CollectionScheduler:
             )
         )
         # ── finance/cftc_cot 大宗商品（24h，CFTC Socrata 公共 API）──
-        #    覆盖 40 资产池：XAU/XAG/XPT/XPD/XCU/CL/NG 的机构持仓定位
-        #    sp500：E-mini S&P500 CME 主合约（US500 的 C1 own 源）
-        for market in (
-            "gold",
-            "silver",
-            "platinum",
-            "palladium",
-            "copper",
-            "wti",
-            "natgas",
-            "sp500",
-        ):
+        #    覆盖 40 资产池：XAU/XAG/XCU/CL/NG 的机构持仓定位
+        for market in ("gold", "silver", "copper", "wti", "natgas"):
             tasks.append(
                 CollectionTask(
                     name=f"cftc_cot_{market}",
@@ -1019,53 +979,6 @@ class CollectionScheduler:
                     source="cftc_cot",
                     params={"market": market},
                     interval_sec=86400,
-                )
-            )
-        # ── finance/cboe（6h，CBOE put/call 比率）──
-        #    SPEC-20261216 P0-B：us_index（US500）的 C2 情绪 own 源；
-        #    一次抓 total/index/equity/etp 四类每日统计页（EOD 数据，6h 足够）。
-        tasks.append(
-            CollectionTask(
-                name="cboe_put_call",
-                category="finance",
-                source="cboe",
-                params={},
-                interval_sec=21600,
-            )
-        )
-        # ── finance/cboe_vol（6h，GVZ/OVX 商品隐含波动率指数）──
-        #    SPEC-20261217 P0-D W1：precious_metal/energy 的 C2 own 源（VIX 属 C8，
-        #    禁止当商品 C2）；EOD 点位，6h 轮询足够。
-        tasks.append(
-            CollectionTask(
-                name="cboe_vol_index",
-                category="finance",
-                source="cboe_vol",
-                params={},
-                interval_sec=21600,
-            )
-        )
-        # ── finance/energy_term_structure（24h，Brent−WTI 价差）──
-        #    SPEC-20261217 P0-D W3-C6：energy 的 C6 期限结构/价差 own 源，日频派生。
-        tasks.append(
-            CollectionTask(
-                name="energy_term_structure",
-                category="finance",
-                source="energy_term_structure",
-                params={},
-                interval_sec=86400,
-            )
-        )
-        # ── finance/sec_edgar（7d，美股季度财报基本面）──
-        #    SPEC-20261216 P0-B：us_stock 的 C3/C6 own 源；财报季频，周检即可。
-        for symbol in ("NVDA", "AAPL", "MSFT", "TSLA", "GOOGL", "META"):
-            tasks.append(
-                CollectionTask(
-                    name=f"sec_edgar_{symbol.lower()}",
-                    category="finance",
-                    source="sec_edgar",
-                    params={"symbol": symbol},
-                    interval_sec=604800,
                 )
             )
         # ── chain/defillama stablecoins（1h，稳定币总供应）

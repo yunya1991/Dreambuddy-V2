@@ -79,8 +79,8 @@ def test_stock_info_returns_pe_ratio(mocker):
     assert r.raw["route"] == "stock_info"
 
 
-def test_stock_info_missing_field_defaults_to_none(mocker):
-    """info 部分字段缺失 → 默认 0.0，不抛异常。"""
+def test_stock_info_missing_field_is_omitted_not_zero(mocker):
+    """info 部分字段缺失 → 省略，不伪造成真实零值。"""
     from data_center.collectors.finance.yfinance_collector import YFinanceCollector
 
     mock_yf = mocker.patch(YF_MOD)
@@ -97,11 +97,8 @@ def test_stock_info_missing_field_defaults_to_none(mocker):
     assert len(recs) == 1
     r = recs[0]
     assert r.metrics["trailingPE"] == pytest.approx(65.5)
-    assert r.metrics["forwardPE"] == pytest.approx(0.0)
-    assert r.metrics["operatingMargins"] == pytest.approx(0.0)
-    assert r.metrics["returnOnEquity"] == pytest.approx(0.0)
-    assert r.metrics["marketCap"] == pytest.approx(0.0)
-    assert r.metrics["revenueGrowth"] == pytest.approx(0.0)
+    for key in ("forwardPE", "operatingMargins", "returnOnEquity", "marketCap", "revenueGrowth"):
+        assert key not in r.metrics
 
 
 def test_stock_info_empty_info_returns_empty(mocker):
@@ -141,11 +138,12 @@ def test_stock_financials_returns_revenue(mocker):
 
     mock_yf = mocker.patch(YF_MOD)
     mock_ticker = mock_yf.Ticker.return_value
-    mock_ticker.financials = _financials_df()
+    mock_ticker.quarterly_financials = _financials_df()
 
     c = YFinanceCollector()
     recs = c.fetch({"route": "stock_financials", "symbol": "NVDA"})
 
+    assert mock_ticker.quarterly_financials is not None
     assert len(recs) == 1
     r = recs[0]
     assert isinstance(r, DataRecord)
@@ -169,13 +167,47 @@ def test_stock_financials_returns_revenue(mocker):
     assert r.raw["route"] == "stock_financials"
 
 
+def test_stock_financials_missing_row_is_omitted_not_fabricated_zero(mocker):
+    from data_center.collectors.finance.yfinance_collector import YFinanceCollector
+
+    df = _financials_df().drop(index=["Net Income", "EBITDA"])
+    mock_yf = mocker.patch(YF_MOD)
+    mock_ticker = mock_yf.Ticker.return_value
+    mock_ticker.quarterly_financials = df
+
+    recs = YFinanceCollector().fetch({"route": "stock_financials", "symbol": "NVDA"})
+
+    assert len(recs) == 1
+    assert "revenue" in recs[0].timeseries[0]
+    assert "net_income" not in recs[0].timeseries[0]
+    assert "ebitda" not in recs[0].timeseries[0]
+
+
+def test_stock_financials_keeps_at_most_eight_quarters(mocker):
+    from data_center.collectors.finance.yfinance_collector import YFinanceCollector
+
+    dates = pd.period_range("2023Q1", periods=12, freq="Q").astype(str)
+    df = pd.DataFrame(
+        {"Total Revenue": [float(i + 1) for i in range(12)]},
+        index=dates,
+    ).T
+    mock_yf = mocker.patch(YF_MOD)
+    mock_ticker = mock_yf.Ticker.return_value
+    mock_ticker.quarterly_financials = df
+
+    recs = YFinanceCollector().fetch({"route": "stock_financials", "symbol": "NVDA", "quarters": 8})
+
+    assert len(recs[0].timeseries) == 8
+    assert recs[0].metrics["quarters"] == 8
+
+
 def test_stock_financials_empty_df_returns_empty(mocker):
     """financials 返回空 DataFrame → 返回空列表。"""
     from data_center.collectors.finance.yfinance_collector import YFinanceCollector
 
     mock_yf = mocker.patch(YF_MOD)
     mock_ticker = mock_yf.Ticker.return_value
-    mock_ticker.financials = pd.DataFrame()
+    mock_ticker.quarterly_financials = pd.DataFrame()
 
     c = YFinanceCollector()
     recs = c.fetch({"route": "stock_financials", "symbol": "TEST"})
@@ -250,7 +282,7 @@ def test_stock_financials_exception_returns_empty(mocker):
 
     mock_yf = mocker.patch(YF_MOD)
     mock_ticker = mock_yf.Ticker.return_value
-    type(mock_ticker).financials = PropertyMock(side_effect=RuntimeError("boom"))
+    type(mock_ticker).quarterly_financials = PropertyMock(side_effect=RuntimeError("boom"))
 
     c = YFinanceCollector()
     recs = c.fetch({"route": "stock_financials", "symbol": "TEST"})

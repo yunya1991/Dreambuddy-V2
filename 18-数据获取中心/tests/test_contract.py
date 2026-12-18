@@ -58,3 +58,67 @@ def test_empty_source_rejected():
     rec = _valid_record(source="")
     with pytest.raises(ContractError):
         validate_record(rec)
+
+
+def _financial_semantics(**over):
+    base = {
+        "event_time": "2026-08-24T08:00:00+00:00",
+        "available_at": "2026-08-24T09:00:00+00:00",
+        "adjustment": "backward",
+        "unit": "USD",
+        "universe_policy": "not_applicable",
+    }
+    base.update(over)
+    return base
+
+
+def test_valid_financial_semantics_pass():
+    rec = _valid_record(raw={"semantics": _financial_semantics()})
+    validate_record(rec)
+
+
+def test_timestamp_must_include_timezone():
+    rec = _valid_record(timestamp="2026-08-24T08:00:00")
+    with pytest.raises(ContractError, match="时区"):
+        validate_record(rec)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("available_at", "2026-08-24T07:00:00+00:00", "PIT"),
+        ("event_time", "2026-08-24T08:00:00", "时区"),
+        ("adjustment", "split_adjusted", "复权"),
+        ("unit", "", "单位"),
+        ("universe_policy", "current_universe", "幸存者"),
+    ],
+)
+def test_invalid_financial_semantics_rejected(field, value, message):
+    rec = _valid_record(raw={"semantics": _financial_semantics(**{field: value})})
+    with pytest.raises(ContractError, match=message):
+        validate_record(rec)
+
+
+def test_partial_financial_semantics_rejected():
+    semantics = _financial_semantics()
+    del semantics["available_at"]
+    rec = _valid_record(raw={"semantics": semantics})
+    with pytest.raises(ContractError, match="available_at"):
+        validate_record(rec)
+
+
+def test_point_in_time_universe_requires_as_of():
+    rec = _valid_record(raw={"semantics": _financial_semantics(universe_policy="point_in_time")})
+    with pytest.raises(ContractError, match="universe_as_of"):
+        validate_record(rec)
+
+
+def test_point_in_time_universe_with_as_of_passes():
+    rec = _valid_record(
+        raw={
+            "semantics": _financial_semantics(
+                universe_policy="point_in_time", universe_as_of="2026-08-24"
+            )
+        }
+    )
+    validate_record(rec)

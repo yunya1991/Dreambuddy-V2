@@ -155,7 +155,10 @@ def test_long_short_ratio_collector_fetch(mocker):
     assert isinstance(r, DataRecord)
     assert r.source == "binance_futures"
     assert r.category == "chain"
-    assert r.sub_category == "BTCUSDT"
+    # 2026-10-13（8960ab8543）：sub_category 从 symbol 改为 long_short_ratio，
+    # 与 enrich 查询口径对齐；symbol 保留在 raw 中用于溯源。
+    assert r.sub_category == "long_short_ratio"
+    assert r.raw["symbol"] == "BTCUSDT"
     assert "long_ratio" in r.metrics
     assert "short_ratio" in r.metrics
     assert r.metrics["long_ratio"] == 1.25
