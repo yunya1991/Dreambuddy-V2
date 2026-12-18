@@ -30,7 +30,7 @@
 11-易经推理系统/scripts/memory_l4/winrate_guard.py	sqlite3	1
 11-易经推理系统/scripts/refresh_klines_csv.py	sqlite3	1
 11-易经推理系统/skills/3-SUPPORT/boss-secretary/daily_report_system.py	sqlite3	4
-11-易经推理系统/tests/test_coverage_matrix.py	sqlite3	4
+11-易经推理系统/tests/test_coverage_matrix.py	sqlite3	1
 11-易经推理系统/tests/test_p0_event_boost_pg_bridge.py	sqlite3	2
 11-易经推理系统/tests/test_p1_c14_three_guards.py	sqlite3	1
 11-易经推理系统/tests/test_store_port_dal.py	sqlite3	3
@@ -45,10 +45,9 @@
 15-监控告警系统/scripts/daily_insight.py	sqlite3	2
 15-监控告警系统/scripts/exit_loop_daily_patrol.py	sqlite3	1
 15-监控告警系统/tests/test_daily_insight.py	sqlite3	2
-15-监控告警系统/tests/test_exit_loop_daily_patrol.py	sqlite3	1
+15-监控告警系统/tests/test_exit_loop_daily_patrol.py	sqlite3	2
 15-监控告警系统/tests/test_ledger_ghost_metrics.py	sqlite3	1
 15-监控告警系统/tests/test_ledger_ghost_pending.py	sqlite3	1
-16-调控系统/tests/trailing_stop/test_financial_semantics.py	sqlite3	1
 18-数据获取中心/backfill/backfill_macro_surprise.py	sqlite3	3
 18-数据获取中心/data_center/cli/backfill_asset_class_sources_to_dal.py	sqlite3	2
 18-数据获取中心/data_center/cli/backfill_fedwatch_to_dal.py	sqlite3	4
@@ -137,7 +136,7 @@
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_panel_source.py	sqlite3	2
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_pit_release_calendar.py	sqlite3	5
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_price_context.py	sqlite3	1
-23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_projection.py	sqlite3	2
+23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_projection.py	sqlite3	1
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_projection_c3.py	sqlite3	1
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_wp_r1_data_layer.py	sqlite3	2
 23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_wp_r3_series_pagination.py	sqlite3	2
@@ -247,6 +246,7 @@
 4-MEMORY/tests/test_hybrid_retriever.py	sqlite3	1
 40-周期神经网络系统/scripts/db_access.py	psycopg2	1
 40-周期神经网络系统/scripts/db_access.py	sqlite3	1
+40-周期神经网络系统/scripts/p1b_theory_cycle.py	sqlite3	1
 40-周期神经网络系统/tests/test_p3_smart_money_cftc_read.py	sqlite3	1
 43-战略承接推演层/strategic_extension/sentiment_channel.py	psycopg2	2
 43-战略承接推演层/strategic_extension/sentiment_channel.py	sqlite3	1
@@ -304,9 +304,6 @@
 59-通用组件管理/components/mobile-reservation-assist/skill/scripts/store.py	sqlite3	1
 59-通用组件管理/components/mobile-reservation-assist/skill/scripts/twitter.py	sqlite3	1
 59-通用组件管理/components/reservation-assist/skill/scripts/store.py	sqlite3	1
-59-通用组件管理/dist/cogsteward/free/scripts/core/store.py	sqlite3	1
-59-通用组件管理/dist/cogsteward/pro-pay/scripts/core/store.py	sqlite3	1
-59-通用组件管理/dist/cogsteward/pro/scripts/core/store.py	sqlite3	1
 59-通用组件管理/platform/lab/content-optimizer-p0/scripts/collect_p0a.py	sqlite3	1
 59-通用组件管理/tools/cloud_sync.py	sqlite3	1
 59-通用组件管理/tools/jobs.py	sqlite3	1
