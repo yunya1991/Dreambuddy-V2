@@ -63,6 +63,8 @@
 | 其余一级子系统（`18-数据获取中心/...` 等） | 取第一级目录名 |
 | 根级文件（`CLAUDE.md`/`README.md`/registry 等） | `root:repo` |
 | 分支 `hotfix/<id>` | `hotfix:<id>`（**免租约**，24h 内补审 + 留 hotfix 记录） |
+| 分支 `chore/converge-<id>` | `converge`（**免租约**，但 PR 描述必须写 `合并理由:`；用于把已在云端运行的历史回灌主干、无新开发的收敛合并） |
+| PR 标签 `lease-waiver` | `lease-waiver`（**job 级跳过**，见 `lease-guard.yml`） |
 
 > 粒度：一级子系统为默认粒度；docs/review 细分到文件；`root:*` 更细以免一次改 `.github` 锁死全仓。
 

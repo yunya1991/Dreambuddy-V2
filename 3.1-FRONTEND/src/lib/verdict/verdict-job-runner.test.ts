@@ -6,7 +6,10 @@ import {
 } from "./verdict-job-runner";
 import type { VerdictJobRequest } from "./verdict-jobs";
 
-const NOW = Date.UTC(2026, 10, 18);
+// 采集时间必须相对真实时钟：U3 job 请求不暴露 reconciliation 注入点，对账默认
+// now=Date.now()、max_age_ms=30 天（cross-source-reconcile.ts:158-161）。写死绝对
+// 日期会让夹具在 30 天后被判过期证据，把「多源一致 → supported」误判成 inconclusive。
+const NOW = Date.now();
 
 function source(id: string, origin: string): SourceRecord {
   return {

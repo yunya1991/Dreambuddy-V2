@@ -285,8 +285,24 @@ def cmd_check_pr(args) -> int:
     body = ctx.get("body") or ""
     files = ctx.get("files") or []
 
+    def field(name: str) -> str:
+        for line in body.splitlines():
+            if line.strip().startswith(name):
+                return line.split(":", 1)[1].strip() if ":" in line else ""
+        return ""
+
     if branch.startswith("hotfix/"):
         print(f"SAFE   hotfix 分支免租约（{branch}），需 24h 内补审")
+        return 0
+
+    # 收敛/回灌合并（把已在云端运行的历史回灌主干）：无「新开发」，不适用逐模块租约，
+    # 但必须在 PR 描述写明「合并理由:」留痕，否则阻断——避免变成通用后门。
+    if branch.startswith("chore/converge-"):
+        reason = field("合并理由")
+        if not reason:
+            print("BLOCK  chore/converge-* 收敛合并须在 PR 描述写明「合并理由:」（豁免审计留痕）")
+            return 2
+        print(f"SAFE   chore/converge-* 收敛合并免租约（{branch}）：{reason[:80]}")
         return 0
 
     modules = sorted({module_for_path(p) for p in files})
@@ -294,20 +310,15 @@ def cmd_check_pr(args) -> int:
         print("SAFE   仅改动租约文件，豁免本门禁")
         return 0
 
-    def field(name: str) -> str:
-        for line in body.splitlines():
-            if line.strip().startswith(name):
-                return line.split(":", 1)[1].strip() if ":" in line else ""
-        return ""
-
     task, end, role = field("Task ID"), field("端"), field("角色")
     session = field("会话") or None
+    hint = "；非开发形态的合并（收敛/批量回灌）请改用 chore/converge-* 分支并写「合并理由:」，或加 lease-waiver 标签"
     if not task or not end or not role:
-        print("BLOCK  PR 描述缺少 [协作 PR] 四项（Task ID/端/角色/模块）")
+        print("BLOCK  PR 描述缺少 [协作 PR] 四项（Task ID/端/角色/模块）" + hint)
         return 2
 
     if f"@{end}" not in branch:
-        print(f"BLOCK  分支名须为 feat/<task-id>@{end}，实际：{branch}")
+        print(f"BLOCK  分支名须为 feat/<task-id>@{end}，实际：{branch}" + hint)
         return 2
 
     if args.identities and Path(args.identities).exists():

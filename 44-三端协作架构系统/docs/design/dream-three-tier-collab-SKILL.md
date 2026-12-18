@@ -221,6 +221,7 @@ provides:
 | 其余一级子系统 | 一级目录名 |
 | 根级文件 | `root:repo` |
 | `hotfix/<id>` 分支 | `hotfix:<id>`（免租约，24h 内补审） |
+| `chore/converge-<id>` 分支 | `converge`（免租约，但 PR 必须写 `合并理由:`；收敛/回灌合并专用，无新开发） |
 
 ### 8.2 租约操作
 

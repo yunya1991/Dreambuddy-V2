@@ -153,6 +153,23 @@ class LeaseTest(unittest.TestCase):
     def test_check_pr_hotfix_safe(self):
         self.assertEqual(self._pr(branch="hotfix/P0-1", files=["18-数据获取中心/a.py"]), 0)
 
+    def test_check_pr_converge_safe_with_reason(self):
+        # 收敛/回灌合并：无新开发，不适用逐模块租约，但必须写「合并理由:」留痕
+        self.assertEqual(
+            self._pr(
+                branch="chore/converge-cloud-main",
+                body="合并理由: 把已在云端运行的周期模块回灌主干",
+                files=["18-数据获取中心/a.py"],
+            ),
+            0,
+        )
+
+    def test_check_pr_converge_requires_reason(self):
+        self.assertEqual(
+            self._pr(branch="chore/converge-cloud-main", body="", files=["18-数据获取中心/a.py"]),
+            2,
+        )
+
     def test_check_pr_branch_end_mismatch(self):
         lease.cmd_claim(ns(module="18-数据获取中心", task="T-1"))
         self.assertEqual(self._pr(branch="feat/T-1@cloud"), 2)

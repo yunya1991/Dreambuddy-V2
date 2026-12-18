@@ -1,7 +1,7 @@
 name: lease-guard
 
 # 双端协作门禁：模块租约 + 角色分离（SPEC §3.5）
-# 允许：lease 文件专 PR、hotfix/* 分支、带 lease-waiver 标签的 PR
+# 允许：lease 文件专 PR、hotfix/* 分支、chore/converge-* 分支（须写「合并理由:」）、带 lease-waiver 标签的 PR
 # 阻断：未持租约的模块改动、开发方自审自测
 
 on:
