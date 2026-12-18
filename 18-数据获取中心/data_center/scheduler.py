@@ -466,6 +466,10 @@ class CollectionScheduler:
             "ECBDFR",
             "ECBMLFR",
             "IRSTCI01JPM156N",
+            # 62 理论周期 P3（SPEC-62 R15）：HOUST 库兹涅茨 / BUSINV+ISRATIO 基钦
+            "HOUST",
+            "BUSINV",
+            "ISRATIO",
         ):
             tasks.append(
                 CollectionTask(

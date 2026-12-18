@@ -85,6 +85,21 @@ for step in "${STEPS[@]}"; do
   echo "ok: $step" >>"$LOG_FILE"
 done
 
+# P1b 理论周期（62 契约 → theory_cycle.json）：独立产物、不被 P1–P4b 读取
+# fail-open：失败只告警不中止（62 SPEC §六 / RESEARCH §7 —— 理论周期不得阻塞日更）
+P1B="$SCRIPT_DIR/p1b_theory_cycle.py"
+if [ -f "$P1B" ]; then
+  echo "--- p1b_theory_cycle $(date -u +%FT%TZ) ---" >>"$LOG_FILE"
+  timeout --signal=TERM --kill-after="$STEP_KILL_AFTER" "$STEP_TIMEOUT" \
+    "$PYTHON_BIN" "$P1B" >>"$LOG_FILE" 2>&1
+  rcp1b=$?
+  if [ $rcp1b -ne 0 ]; then
+    echo "!!! WARN: p1b_theory_cycle failed (exit=$rcp1b), 理论周期产物保持上一版" | tee -a "$LOG_FILE"
+  else
+    echo "ok: p1b_theory_cycle" >>"$LOG_FILE"
+  fi
+fi
+
 # 43 逐币宏观因子发布（依赖 40 产物；fail-open：43 失败不回滚 40，只告警记录）
 PUBLISH_43="$DREAMBUDDY_ROOT/43-战略承接推演层/scripts/publish_per_token.py"
 if [ -f "$PUBLISH_43" ]; then

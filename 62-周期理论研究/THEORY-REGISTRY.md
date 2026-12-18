@@ -1,6 +1,6 @@
 # THEORY-REGISTRY — 周期理论条目登记
 
-> 版本：v0.2（2026-12-16，R1 文献基座迁入 / R2 蒸馏已完成）　权威性：本文件与 `theory_contract.v1.json` 为周期理论口径的 SSoT
+> 版本：v0.6（2026-12-18，R15 P3 数据与引擎落地）　权威性：本文件与 `theory_contract.v1.json` 为周期理论口径的 SSoT
 > 规则：每条理论必须三栏齐备（可计算 / 仅叙 / 明确拒绝），缺一不入契约（SPEC §4.2）
 > 证据分级：**A** 同行评审/官方一手；**B** 央行/机构/券商；**C** 研报/媒体/本仓；**D** 待核实
 
@@ -9,7 +9,7 @@
 本 registry 的文献结论由 `40/docs/RESEARCH-周期理论应用-v0.1.md` 迁入并经同行评审（`40/docs/REVIEW-周期理论应用-v0.1.md`）。原始文献编号 S1–S25 见 §6。
 **周金涛体系**：综述层 `docs/DISTILL-涛动周期论-v1.md`（归档），证据层已迁至 `63-金融书籍蒸馏`（14 张卡 + `DISTILL-v2.md`，L4 公开研报 2 篇 + 访谈 1 篇）；证据等级一律 C，原书 10 项待核仍未全解。
 
-## 1. 四周期条目
+## 1. 周期条目（四条主线 + 1 分支）
 
 ### 1.1 康波（长波，45–60 年）
 
@@ -30,13 +30,13 @@
 ### 1.2 库兹涅茨 / 地产（15–25 年）
 
 - **定义**：住宅/建筑投资、人口迁移驱动
-- **可计算项**：`HOUST`（1959→814 obs，约 3.3 轮）为主代理；`CSUSHPINSA`（1987→477 obs，约 2 轮）为辅
+- **可计算项**：`HOUST`（1959→815 obs，约 3.3 轮）为主代理；`CSUSHPINSA`（1987→477 obs，约 2 轮）为辅
 - **仅叙事项**：建筑周期与城镇化叙事
 - **明确拒绝**：方向票
 - **文献基座**：Kuznets(1930) 15–25 年平均约 20 年，以建筑业兴衰为标志（亦称建筑/房地产周期）
 - **反例 / 证伪线索**：人口迁移与城镇化阶段差异导致跨国外推不可比；房价序列短（1987→）易把单轮上行误判为"周期"
 - **证据**：B
-- **状态**：数据未接入，契约允许 `phase_prior`（条件），实际未启用
+- **状态**：已接入（2026-12-18 R15）：HOUST 采集并回填 19 DAL；40 P1b 实测 4 轮、均长 15.75y、当前 phase=expansion（`gate=ok`，末端低置信）；仍只作 `phase_prior`
 
 ### 1.3 朱格拉（中周期，7–11 年）
 
@@ -47,7 +47,7 @@
 - **文献基座**：Juglar(1862)《法国、英国、美国的商业恐慌与其周期的再现》，以固定资产更新/设备投资解释 7–11 年波动
 - **反例 / 证伪线索**：投资周期受利率与信贷条件调制，"长度"并不稳定；用 GPDI 总量代理会混入住宅分项
 - **证据**：B
-- **状态**：未实现；`CAPUT` 免 key 不可达
+- **状态**：已接入（2026-12-18 R15）：GPDI 为季频，引擎按观测频率推断通带（7–11y → 28–44 观测）；实测 10 轮、均长 7.99y、当前 phase=expansion（`gate=ok`）；`CAPUT` 免 key 不可达，产能利用率缺失时置信度降一档
 
 ### 1.4 基钦 / 库存（3–5 年）
 
@@ -62,7 +62,23 @@
 - **文献基座**：Kitchin 3–5 年库存周期；Metzler 库存加速机制；中国券商四阶段口径（产成品存货同比 × 工业企业营业收入同比）；美版为库存/销售比 × 销售变动
 - **反例 / 证伪线索**：①两序列均为名义值，PPI 大幅波动期会假切换；②2020-03 供应链重构造成结构断点；③本仓实证：控制美林象限后对 SPX 无增量、对 BTC 60 日仅边缘且样本外 MAE 更差
 - **证据**：B（研报交叉验证）
-- **状态**：允许 `background_label` + `shadow_record_only`（只记录、不计权）
+- **状态**：允许 `background_label` + `shadow_record_only`（只记录、不计权）；2026-12-18 R15 已接入 BUSINV/ISRATIO（418+418 obs），40 P1b 实测 6 轮、均长 5.62y、当前 phase=active_restock（`gate=ok`，`counts_weight=false`）；与 1:3:6:18 期望 3.33y 偏差 68.8%，记一致性告警（只告警不推断）
+
+### 1.5 基钦分支：BTC 减半（4 年）
+
+> 2026-12-18 用户决策：减半不再作为独立第五周期，归入基钦（`parent_cycle=kitchin` / `is_branch=true`）；4 年与基钦 3–5 年同属短周期族，减半只是供给侧时间锚，只做分支研究。
+
+- **定义**：协议减半（每 210,000 块≈4 年）使新增供给收缩，叠加周期叙事；不是宏观周期，不参与 1:3:6:18 嵌套
+- **可计算项**：`BTC/USDT 日线`（OKX，2011-08→）→ 对齐减半日归一化价格（减半日=1.0，横轴 0→1400 天）；减半日期为协议决定（A 级事实）
+- **仅叙事项**：历史顶部/底部时间窗（减半后 369/525/548 天；顶部后 413/363/382 天）标带；涨幅逐轮收窄
+- **明确拒绝**：
+  - 方向票 / `phase_prior` / `modulator` / 写入 `macro_constraint` caps（四项全禁）
+  - 价格目标位、目标区间（等同方向主张）
+  - Stock-to-Flow / 彩虹带 / Pi Cycle Top 作为当前判据（样本外失效）
+- **文献基座**：减半供给时间表（协议层）；S22 事后识别的时间聚类；S27 对齐减半叠加形态；S26 S2F 样本外失效记录
+- **反例 / 证伪线索**：①样本仅 3 轮；②拐点由「历史新高 + ≥45% 回撤」事后识别，无实时前瞻记录；③对齐后涨幅逐轮收窄，固定阈值在波动率压缩后失效
+- **证据**：C（预印本 + 媒体复盘 + 机构研究）
+- **状态**：允许 `background_label` + `shadow_record_only`（只记录、不计权）；解禁需实时前瞻记录 + 多重检验显著 + 与美林 max|corr|<0.7；**计算源=11 域 `bcrm2/cycle4y_theory` + `/api/morph/cycle`（唯一，40 不重复实现）**
 
 ## 2. 实证登记（含否证）
 
@@ -84,6 +100,8 @@
 | 库存阶段判据 | CN 双同比增速 | US 库存销售比 | 分 method + proxy_domain |
 | 康波四阶段长度 | 回升 10 / 繁荣 20 / 衰退 10 / 萧条 10（U1，tot-004） | 回升 20 年（S18 转述） | 并存，待原书；两版和值均在 45–60 年内，不影响长度区间 |
 | 三次财富机会节点 | 1999 / 2009 / 2019（U1，tot-013） | 2008 / 2019 / 2030（S19，tot-003） | 两条均为单点预言，**均拒绝作规则**；仅登记不裁决 |
+| 减半周期计算归属 | 11 域 `cycle4y_theory`（减半锚点 PCHIP，形态 level） | 43 域 `cycle4y_t_rel`（近 1460 日价格区间位置） | 11 为减半唯一源；43 字段是价格位置代理，**禁止混用**，建议改名或加 `proxy_domain` |
+| 减半能否定方向 | 11 域 `halving_top_exit_strategy` 用于定方向（域内既有） | 62 契约 `halving` 四项全禁（仅约束 62→40 链路） | 范围分离：契约 `consumer_rules.scope_note` 已限定；11 用法不改，但不得被 40 引用为方向来源 |
 
 ## 4. 待研究（R1–R6，见 SPEC §七）
 
@@ -94,12 +112,24 @@
 | R3 | 口径冲突裁决定稿 | **定稿**：§3 共 7 条（新增四阶段长度、三次机会节点），待人工签署 |
 | R4 | 资产映射证据强度分级 | **完成**：契约 `asset_mapping` 5 条，全部 `display_only`（新增 2 条黄金映射，card_ref 指向 63 卡） |
 | R5 | 契约定稿 + schema 校验 | **定稿**：v0.2.0 过 schema 0 违规；`reviewed_by=zhangjiangtao`（2026-12-16 人工签署），AC6 闭环 |
-| R6 | 移交 40：fail-open 回归 | **阻塞**：40 当前无任何 `theory_contract` 引用（无消费端），fail-open 回归无法执行；待 40 P1b 落地后启动 |
+| R6 | 移交 40：fail-open 回归 | **阻塞**：40 当前无任何 `theory_contract` 引用（无消费端），fail-open 回归无法执行；待 40 P1b 落地后启动。2026-12-17 复测：40 `scripts/` 无 `theory_cycle`/P1b 脚本，日更链不读契约 |
+| R7 | 前端只读展示通道 | **完成**（2026-12-17）：`/dashboard/cycle-theory` + `GET /api/theory/contract`；只读、零重算、契约缺失 fail-open 灰显；资产映射一律 `display_only` |
+| R8 | 周期曲线与两页重构 | **调研+设计稿完成，待评审**（2026-12-18）：`docs/RESEARCH-周期曲线与页面重构-v0.1.md` + `docs/assets/DESIGN-周期视图-v0.1.html`；未改任何业务代码；含 P1–P5 分期 |
+| R9 | 新增 `halving` 契约条目 | **完成**（2026-12-18，用户确认）：契约 v0.3.0，五条周期；`allowed=background_label+shadow_record_only`，四项 `forbidden` 全含；schema 同步（`cycles` 增加 halving 且 required）；AC1 校验通过 |
+| R10 | 减半计算源确权 | **完成**（2026-12-18，用户确认）：11 域 `bcrm2/cycle4y_theory` + `/api/morph/cycle` 为唯一计算源；契约 v0.3.1 增 `canonical_source`、`consumer_rules.scope_note`；实证天数修正为 369/525/548（以 11 真实顶部日期为准）；40 P1b 只做宏观三周期 |
+| R11 | 前端 P1 单入口合并 | **完成**（2026-12-18）：`/dashboard/cycle` 四 Tab（总览/曲线/证据/研究建议）；`CycleOverview`（5 联 chip + 契约相位带 + 当前游标 + 一致性/印证）、`CycleCurves`（P1 仅康波相位带 + 四层占位）、`CycleWorkspace`；`/dashboard/cycle-theory` → `?tab=evidence` 重定向；零计算、零推断、缺数据灰显 |
+| R12 | 减半归入基钦分支 + P2 接 11 | **完成**（2026-12-18，用户确认）：契约 v0.4.0（`parent_cycle=kitchin` / `is_branch=true` / `branches:["halving"]`）；新增代理 `/api/cycle/halving`（env `YIJING_DATA_SERVER_URL`，5s 超时，fail-open，剔除 `price_hist`）；`CycleHalvingBranch` 渲染形态 level + 在线预测/METRICS；总览与曲线均改为基钦下的缩进分支；11 模块实测 `cycle4y_theory` = 972d / 66.58% / 恐慌 |
+| R13 | 11 减半取窗修复 + 轨迹回填 | **完成**（2026-12-18，用户确认）：① 删除 `morph_cycle_predictor` 对 storage 已升序结果的二次反转，`hist` 取最新窗口；新增 T_A6 回归，8/8 通过；② 拉 OKX 300 根日线跑 `run_evolution_pipeline --sqlite-db` 回填 300 frame（写前备份 `backups/evolution-20261218-pre-backfill.db`），DB max 2026-12-17、`quick_check ok`；③ API 实测 731d/深度衰退 → **971d/66.51%/恐慌**（数据截止 2026-12-17，滞后 1 天）；冷启动校准因有效标签 28<200 跳过（维持未校准 regime_probs） |
+| R14 | 11 每日轨迹回填定时 | **完成**（2026-12-18）：新增 [daily_backfill.sh](../../11-易经推理系统/scripts/memory_l4/bcrm2/scripts/daily_backfill.sh)（mkdir 锁防重入 + 滚动备份 `evolution-prev.db` + OKX 拉 300 根 + pipeline 幂等 upsert；日志 `11-易经推理系统/logs/evolution_daily.log`）与 `~/Library/LaunchAgents/com.dreambuddy.evolution_daily.plist`（每日 03:30，`plutil -lint` OK）；脚本手动实跑通过（300 frame，snap_t 2026-12-17）。**launchctl 被本机权限策略拒绝（sandbox 12013），需用户手动执行一次 `launchctl bootstrap` 完成注册** |
+| R15 | P3 宏观三周期数据 + 引擎 + 前端曲线 | **完成**（2026-12-18，用户确认「18 域新增采集」方案）：① 18 `fred_collector.SERIES` 与 `scheduler.default_tasks` 新增 HOUST/BUSINV/ISRATIO（5+6 项测试通过）；② 云端用 `backfill_fred_series_to_dal.py --series HOUST BUSINV ISRATIO --apply` 幂等回填 19 DAL（写前 `.backup`，815/418/418 行）；③ 40 新增 [p1b_theory_cycle.py](../../40-周期神经网络系统/scripts/p1b_theory_cycle.py) + `config/theory_cycle_params.json` + 12 项测试（CF 带通、Bry-Boschan、频率自适应、端点低置信、契约 fail-open、原子写、direction 恒 null、投影只给时间窗）；④ 产物 `theory_cycle.json` 接入日更链（fail-open 不阻塞）；⑤ 前端 `/api/cycle/theory` + 曲线 Tab 三行实线（基钦双线 + 影子标注 + 嵌套一致性告警）；⑥ 契约升 v0.5.0 仅同步 data_requirements 采集状态。**遗留**：本地 19 DAL 全量镜像因磁盘余量不足（需 1.3×+10G，当时可用 8.9G）未同步，本地首版产物用云端只读导出的 4 序列临时库生成；本地日更 P1b 会降级到 `data_not_collected`，需扩容或等镜像同步后重跑 |
+| R16 | P4 相位投影 + 43 字段消歧义 | **完成**（2026-12-18）：① P1b 产物每层新增 `projection`（`method=historical_mean_half_cycle` / kitchin `phase_duration_quarter`，`window=[start,end]`、`counts_weight=false`、`basis=history_only`，只给月份区间不给数值）；② 前端右端淡紫带 + 投影 chip，图例明示「不计权、非价格」；③ 43 `cycle4y_t_rel` 在 [macro_evidence_sources.json](../../43-战略承接推演层/config/macro_evidence_sources.json) 补 `proxy_domain=price_position_1460d` 与 note（不改字段名、不改计算） |
 
 ## 5. 与 40 域文档的关系
 
 - `40/docs/RESEARCH-周期理论应用-v0.1.md` 是**工程视角快照**（含数据实测、引擎设计、前端设计），不是口径 SSoT。
 - 二者冲突时以本 registry + 契约为准；40 侧相关段落应在 R6 时改为引用本域契约版本号。
+- 该文 §8 原计划「在既有 `/dashboard/cycle` 内加理论周期页签」，实际按用户决策落为**独立一级入口** `/dashboard/cycle-theory`（62 契约只读展示，不做相位计算），以本 registry 与前端实现为准。
+- 2026-12-18 新增 [RESEARCH-周期曲线与页面重构-v0.1.md](./docs/RESEARCH-周期曲线与页面重构-v0.1.md) 与 [设计稿](./docs/assets/DESIGN-周期视图-v0.1.html)：提议把 `/dashboard/cycle` 与 `/dashboard/cycle-theory` 合并为单一入口四 Tab，并新增 40 `P1b` 产物 `theory_cycle.json`（含减半周期）。**该提议待评审，通过前 R7 现状不变。**
 
 ## 6. 参考文献
 
@@ -130,6 +160,9 @@
 | S23 | [29/docs/RESEARCH-周期regime与三底leadlag-v0.1.md](../29-事件驱动策略系统/docs/RESEARCH-周期regime与三底leadlag-v0.1.md) | C（实测） | 云端 FRED 深度（部分数字与 2026-12-16 实测不符，以实测为准） |
 | S24 | [42/docs/INTEGRATION-50-v0.1.md](../42-神经网络交易协调层/docs/INTEGRATION-50-v0.1.md) | 契约 | `40-cycle` 已不作方向票来源 |
 | S25 | [3.1-FRONTEND/src/app/dashboard/cycle/page.tsx](../3.1-FRONTEND/src/app/dashboard/cycle/page.tsx) | 本仓实现 | 前端周期研究页现状 |
+| S26 | [Morningstar: What is Bitcoin's scarcity worth（S2F 样本外失效）](https://www.morningstar.com.au/insights/personal-finance/236029/what-is-bitcoins-scarcity-worth) | C | 固定阈值/目标价不可外推 |
+| S27 | [腾讯新闻：比特币的老指标，还剩几个能用](http://news.qq.com/rain/a/20261123A0CUKK00) | C | 对齐减半日叠加；顶部时间重合、涨幅逐轮收窄 |
+| S28 | [11-易经推理系统 bcrm2/morph_cycle_predictor.py](../11-易经推理系统/scripts/memory_l4/bcrm2/morph_cycle_predictor.py) | 本仓实现 | 减半周期唯一计算源：`cycle4y_theory` / `/api/morph/cycle` / `/api/morph/metrics` |
 | U1 | [「周期天王」周金涛专访（每经/新浪转载 2016-03-23）](http://finance.sina.cn/2016-03-23/detail-ifxqnnkr9885746.d.html) | C（公开媒体） | 四阶段长度 10/20/10/10；1:3:6:18 原话；大周期制约次级；三次机会 1999/2009/2019 |
 | U2 | [康波中的价格波动（中信建投研报 PDF 2015-09-16）](https://xqdoc.imedao.com/15fa624a63c4d53fd0fddfec.pdf) | C（券商研报） | 康波=价格波动；商品双头；2016–2018 转换点；第三库存周期波段 |
 | U3 | [康波体系下的黄金价格（中信建投策略深度 PDF 2016-08-16）](http://pdf.dfcfw.com/pdf/H3_AP201608170017131284_1.pdf) | C（券商研报） | 黄金三层逻辑；五轮康波分期表（第五波为周金涛划分） |

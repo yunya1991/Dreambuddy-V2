@@ -1,9 +1,29 @@
 {
   "schema": "theory_contract.v1",
-  "version": "0.2.0",
+  "version": "0.5.0",
   "reviewed_by": "zhangjiangtao",
-  "reviewed_at": "2026-12-16",
+  "reviewed_at": "2026-12-18",
   "changelog": [
+    {
+      "version": "0.5.0",
+      "date": "2026-12-18",
+      "change": "P3 数据接入落地：18 域 FRED 采集新增 HOUST/BUSINV/ISRATIO 并回填 19 DAL（815/418/418 行，云端权威库已写入）；kuznets/kitchin 的 data_requirements.status 由 available-not-collected 改为 collected；40 侧新增 P1b 引擎（theory_cycle.json）按本契约 compute_policy 输出相位标签，direction 恒为 null。契约口径与允许用法未变（无新增/删除条目）"
+    },
+    {
+      "version": "0.4.0",
+      "date": "2026-12-18",
+      "change": "归类调整（用户决策）：halving 不再作为独立第五周期，改为 kitchin 分支（parent_cycle=kitchin / is_branch=true），原因是 4 年减半与基钦 3–5 年同属短周期族，且作为供给侧时间锚只做分支研究；对象仍保留在 cycles.halving（非破坏性），kitchin 增 branches 指针；nesting.note 同步"
+    },
+    {
+      "version": "0.3.1",
+      "date": "2026-12-18",
+      "change": "halving 计算源确权：11-易经推理系统 bcrm2/cycle4y_theory + /api/morph/cycle 为唯一计算源（62 只定口径、40 不重复实现）；修正实证天数 525/546/534 → 369/525/548（以 11 真实顶部日期为准）；consumer_rules 增 scope_note 限定约束仅覆盖 62→40 链路"
+    },
+    {
+      "version": "0.3.0",
+      "date": "2026-12-18",
+      "change": "新增 halving（BTC 4 年减半）条目：evidence C，allowed=background_label+shadow_record_only，forbidden 四项全含；依据为事后识别的历史时间聚类（顶部 525/546/534 天、底部 364–406 天）与幅度逐轮递减，禁止价格目标与已否证指标（S2F/彩虹带/Pi Cycle）"
+    },
     {
       "version": "0.2.0",
       "date": "2026-12-16",
@@ -31,7 +51,7 @@
     "ratio_meaning": "1 康波 : 3 地产周期 : 6 中周期 : 18 库存周期",
     "consistency_rule": "各层独立计得的周期数与该比例的相对偏差 > 40% 记为违例（violation），只告警不推断",
     "evidence_level": "C",
-    "note": "另有 9 次投资周期口径（见 kondratieff.disputes），比例仅作一致性校验"
+    "note": "另有 9 次投资周期口径（见 kondratieff.disputes），比例仅作一致性校验；halving 为 kitchin 分支（parent_cycle=kitchin），不参与 1:3:6:18 嵌套校验"
   },
   "cycles": {
     "kondratieff": {
@@ -108,7 +128,7 @@
         }
       ],
       "data_requirements": [
-        { "series": "HOUST", "span": "1959-01→2026-10", "rows": 814, "cycles_est": 3.3, "status": "available-not-collected" },
+        { "series": "HOUST", "span": "1959-01→2026-10", "rows": 815, "cycles_est": 3.3, "status": "collected" },
         { "series": "CSUSHPINSA", "span": "1987-01→2026-09", "rows": 477, "cycles_est": 2.0, "status": "available-not-collected" },
         { "series": "PERMIT", "status": "unverified" }
       ],
@@ -138,6 +158,7 @@
       "empirical": { "date": "2026-12-16", "verdict": "未检验" }
     },
     "kitchin": {
+      "branches": ["halving"],
       "definition": { "length_years": [3, 5], "driver": "库存/需求错配（梅茨勒）" },
       "evidence_level": "B",
       "primary_source": "S8/S9/S10",
@@ -169,8 +190,8 @@
         }
       ],
       "data_requirements": [
-        { "series": "BUSINV", "span": "1992-01→2026-09", "rows": 417, "status": "available-not-collected" },
-        { "series": "ISRATIO", "span": "1992-01→2026-09", "rows": 417, "status": "available-not-collected" },
+        { "series": "BUSINV", "span": "1992-01→2026-10", "rows": 418, "status": "collected" },
+        { "series": "ISRATIO", "span": "1992-01→2026-10", "rows": 418, "status": "collected" },
         { "item": "CN 工业产成品存货同比 / 营业收入同比", "status": "unavailable" }
       ],
       "empirical": {
@@ -178,6 +199,73 @@
         "verdict": "未通过增量检验",
         "detail": "控制美林象限后：SPX 20d/F p=0.226，SPX 60d/F p=0.162，BTC 20d/F p=0.333，BTC 60d/F p=0.0499（4 组合多重检验后不显著）；BTC 60d 走前样本外符号准确率 60.8% vs 纯美林 54.6%，但 MAE 0.259 vs 0.245 更差，有效样本约 51",
         "consequence": "仅允许 background_label + shadow_record_only，禁止 modulator/phase_prior"
+      }
+    },
+    "halving": {
+      "parent_cycle": "kitchin",
+      "is_branch": true,
+      "branch_reason": "4 年减半与基钦 3–5 年同属短周期族；减半只是供给侧时间锚，作为库存周期下的分支研究，不独立成第五周期",
+      "definition": {
+        "length_years": [3.8, 4.2],
+        "driver": "协议减半（每 210,000 块≈4 年）使新增供给收缩，叠加周期叙事；属外生时间锚，不由宏观变量驱动"
+      },
+      "evidence_level": "C",
+      "primary_source": "S22/S26/S27",
+      "canonical_source": {
+        "domain": "11-易经推理系统",
+        "module": "scripts/memory_l4/bcrm2/morph_cycle_predictor.py::cycle4y_theory",
+        "api": "/api/morph/cycle",
+        "metrics_api": "/api/morph/metrics",
+        "note": "11 为减半周期唯一计算源；62 只定口径，40 不重复实现；前端只读透传，不重算"
+      },
+      "disputes": [
+        {
+          "item": "时间聚类 vs 幅度可外推",
+          "alternatives": [
+            { "value": "时间聚类：三轮回撤前高在减半后 525/546/534 天，已完成底部在顶部后 364–406 天（预印本口径，与 11 域实测顶部日期不符）", "source": "S22" },
+            { "value": "幅度递减：对齐减半后涨幅逐轮收窄，固定阈值与目标价不可外推", "source": "S27/S26" }
+          ],
+          "resolution": "两者并存：只允许使用时间窗，禁止使用价格幅度或目标位"
+        },
+        {
+          "item": "拐点识别方式",
+          "alternatives": [
+            { "value": "事后机械规则识别（历史新高 + ≥45% 回撤）", "source": "S22" },
+            { "value": "实时可交易信号（无公开实时前瞻记录）", "source": "本仓核查" }
+          ],
+          "resolution": "按事后识别处理：仅 shadow_record_only，不得作为实时预测使用"
+        }
+      ],
+      "compute_policy": {
+        "allowed": ["background_label", "shadow_record_only"],
+        "forbidden": ["direction_vote", "phase_prior", "modulator", "macro_constraint"],
+        "unlock_condition": "三条同时满足才允许升级：存在 ≥1 个完整样本外的实时前瞻记录（非事后识别）+ 多重检验校正后时间窗显著性成立 + 与美林象限 max|corr|<0.7；在此之前永久 shadow_record_only"
+      },
+      "methods": [
+        {
+          "name": "halving_aligned_normalized_price",
+          "params": { "anchor": "halving_date", "normalize": "price_at_halving=1.0", "max_days": 1400 },
+          "note": "4 轮对齐叠加，只展示形态与时间窗",
+          "trap": "样本仅 3 轮；归一化后纵轴无量纲，不能读作收益率或目标价"
+        },
+        {
+          "name": "halving_time_window",
+          "params": { "top_window_days": [500, 560], "bottom_window_days_after_top": [350, 420] },
+          "note": "时间窗仅作背景标带，不参与计权",
+          "trap": "窗口来自 3 个事后识别样本，不得外推为下一轮必达"
+        }
+      ],
+      "data_requirements": [
+        { "series": "BTC/USDT 日线（OKX）", "span": "2011-08→", "status": "collected" },
+        { "item": "减半日期（协议决定）", "status": "collected", "impact": "时间锚，A 级事实" },
+        { "series": "已实现价格 / MVRV（链上）", "status": "unverified", "impact": "缺失时仅用价格，不补链上口径" }
+      ],
+      "empirical": {
+        "date": "2026-12-18",
+        "verdict": "未通过实时预测验证（时间聚类为事后识别）",
+        "basis": "S22 自述拐点由「历史新高 + ≥45% 回撤」机械规则事后识别，非实时预测记录；S26 记录 Stock-to-Flow 样本外预测缺口持续扩大",
+        "detail": "对齐减半日归一化后：三轮回撤前高 369/525/548 天（2013-12-01 / 2017-12-17 / 2021-11-10），已完成底部在顶部后 413/363/382 天；涨幅逐轮收窄。以 11 域真实日期为准，预印本 S22 的 525/546/534 与之不符",
+        "consequence": "仅允许 background_label + shadow_record_only；禁止价格目标，禁止 S2F/彩虹带/Pi Cycle 作为当前判据"
       }
     }
   },
@@ -227,6 +315,7 @@
   "consumer_rules": {
     "allowed_consumers": ["40-周期神经网络系统"],
     "read_only": true,
+    "scope_note": "本契约约束仅覆盖 62→40 理论周期链路；11 域既有减半策略（halving_top_exit_strategy）与 43 域 cycle4y_t_rel（近 1460 日价格区间位置）属域内口径，不在本契约约束范围，且不得被 40 引用为方向来源",
     "fail_open": "契约缺失 / schema 不符 / reviewed_at 超过 180 天 → 下游忽略本契约，行为与未接入前完全一致",
     "must_not": [
       "产生方向票",

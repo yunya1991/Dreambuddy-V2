@@ -99,13 +99,14 @@ const SUB_TABS: { id: SubTab; title: string; sub: string }[] = [
   { id: 'disputes', title: '冲突与缺口', sub: '争议 · 数据门槛' },
 ];
 
-const CYCLE_ORDER = ['kondratieff', 'kuznets', 'juglar', 'kitchin'] as const;
+const CYCLE_ORDER = ['kondratieff', 'kuznets', 'juglar', 'kitchin', 'halving'] as const;
 
 const CYCLE_LABEL: Record<string, string> = {
   kondratieff: '康波（长波）',
   kuznets: '库兹涅茨 / 地产',
   juglar: '朱格拉（中周期）',
   kitchin: '基钦 / 库存',
+  halving: 'BTC 减半（4 年）',
 };
 
 const PHASE_LABEL: Record<string, string> = {

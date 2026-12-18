@@ -1,0 +1,52 @@
+{
+  "version": "theory_cycle_params.v1",
+  "frozen_at": "2026-12-18",
+  "note": "P1b 理论周期引擎参数（预注册，代码不得硬编码带通/门禁数值）。口径来源：62-周期理论研究/theory_contract.v1.json；引擎设计见 docs/RESEARCH-周期理论应用-v0.1.md §7。只读数据、不含任何方向量。",
+  "data": {
+    "dal_db": "19-数据访问层/data/dreambuddy_core.db",
+    "metric_name": "value",
+    "months_per_period": 12
+  },
+  "contract": {
+    "path": "62-周期理论研究/theory_contract.v1.json",
+    "max_age_days": 180
+  },
+  "kondratieff": {
+    "method": "literature_phase_table",
+    "note": "只读契约 phase_table；禁止任何滤波/FFT 自算长波相位（样本约 2 轮）"
+  },
+  "kuznets": {
+    "series": "HOUST",
+    "band_years": [15, 25],
+    "min_phase_ratio": 0.5,
+    "gate_n_cycles": 2.5
+  },
+  "juglar": {
+    "series": "GPDI",
+    "band_years": [7, 11],
+    "min_phase_ratio": 0.5,
+    "gate_n_cycles": 3.0
+  },
+  "kitchin": {
+    "inventory_series": "BUSINV",
+    "ratio_series": "ISRATIO",
+    "yoy_months": 12,
+    "min_phase_months": 6,
+    "phase_confirm_n": 2,
+    "data_lag_months": 2,
+    "structural_break": ["2020-03"],
+    "gate_n_cycles": 4
+  },
+  "nesting": {
+    "ratio": "1:3:6:18",
+    "expected_cycle_years": {
+      "kuznets": 20.0,
+      "juglar": 10.0,
+      "kitchin": 3.33
+    },
+    "deviation_limit": 0.4
+  },
+  "endpoint_low_conf_periods": 6,
+  "series_max_points": 480,
+  "enable_modulator": false
+}

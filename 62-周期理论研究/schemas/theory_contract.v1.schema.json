@@ -40,13 +40,14 @@
     },
     "cycles": {
       "type": "object",
-      "required": ["kondratieff", "kuznets", "juglar", "kitchin"],
+      "required": ["kondratieff", "kuznets", "juglar", "kitchin", "halving"],
       "additionalProperties": false,
       "properties": {
         "kondratieff": { "$ref": "#/$defs/cycle" },
         "kuznets": { "$ref": "#/$defs/cycle" },
         "juglar": { "$ref": "#/$defs/cycle" },
-        "kitchin": { "$ref": "#/$defs/cycle" }
+        "kitchin": { "$ref": "#/$defs/cycle" },
+        "halving": { "$ref": "#/$defs/cycle" }
       }
     },
     "asset_mapping": {
