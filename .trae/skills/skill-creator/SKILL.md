@@ -3,17 +3,17 @@ name: skill-creator
 description: Guide for creating effective skills with mandatory multi-domain research.
 version: 2.0.0
 created: 2026-09-21
-updated: 2026-11-11
+updated: 2026-12-10
 license: Complete terms in LICENSE.txt
 status: active
 category: tooling
 triggers: null
 depends_on: null
 provides: null
-cognitive_links: [VM-1791807819130-48141c2d, VM-1794071266057-786d89c9, VM-1794412045752-afda8546]
-apply_count: 3
-confidence: 0.7599
-last_verified: 2026-11-11T15:47:36.144419+00:00
+cognitive_links: [VM-1791807819130-48141c2d, VM-1794071266057-786d89c9, VM-1794412045752-afda8546, VM-1796916715882-febed521]
+apply_count: 4
+confidence: 0.8319
+last_verified: 2026-12-10T15:33:50.957434+00:00
 ---
 ## Autonomy Boundary
 

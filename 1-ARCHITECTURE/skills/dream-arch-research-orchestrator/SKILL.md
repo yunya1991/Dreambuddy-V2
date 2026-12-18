@@ -36,8 +36,8 @@ cognitive_links: [VM-1791451681907-97a41b26]
 # Dream Arch Research Orchestrator — 架构调研编排元 SKILL
 
 > **双位置存储**：本 SKILL 同时存在于：
-> - `.trae/skills/dream-arch-research-orchestrator/SKILL.md`（TRAE 调用入口）
-> - `1-ARCHITECTURE/skills/dream-arch-research-orchestrator/SKILL.md`（项目级索引发现，本文件）
+> - `.trae/skills/dream-arch-research-orchestrator/SKILL.md`（TRAE 调用入口，本文件）
+> - `1-ARCHITECTURE/skills/dream-arch-research-orchestrator/SKILL.md`（项目级索引发现）
 
 > **默认名：开工SKILL**（方便记忆，对应"调研→SPEC→评审→PLAN"流程）。与"收尾SKILL"（dream-completion-evolution-workflow）对称：开工负责项目启动闭环，收尾负责项目完成闭环。
 

@@ -83,8 +83,8 @@ cognitive_links:
 
 # Dreambuddy OS — AI 驱动操作系统内核 SKILL (v1.1)
 
-> ⚠️ **DEPRECATED（2026-11-12）**：开工入口已收敛到 `dreamos-dev`（薄提示 + `contracts/` + `scripts/` 机器门禁），
-> 本 SKILL 仅保留作历史参考，不再作为新任务入口。见 `skill.override.yaml` → `lifecycle.status: deprecated`。
+> ✅ **已正式启用（2026-12-18）**：作为系统级调度内核入口，与 `dreamos-dev`（开工门禁薄入口）并存——
+> 本 SKILL 负责系统全景与调度编排，`dreamos-dev` 负责 G0-G5 机器门禁与 run 绑定。
 
 > 本 SKILL 是 Dreambuddy V2 的系统级调度核心，通过调用已有能力实现完整协作，不重复建设。
 

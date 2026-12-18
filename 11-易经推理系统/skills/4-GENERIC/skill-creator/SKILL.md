@@ -1,34 +1,20 @@
 ---
 name: skill-creator
 description: Guide for creating effective skills with mandatory multi-domain research.
-  Use when users want to create a new skill or update an existing skill that extends
-  Claude's capabilities with specialized knowledge, workflows, or tool integrations.
-  Enforces 5-domain research (AI/finance/product/engineering/GitHub) before skill
-  formation per project hard constraint VM-1790765308904.
 version: 2.0.0
 created: 2026-09-21
-updated: 2026-10-01
+updated: 2026-12-10
 license: Complete terms in LICENSE.txt
 status: active
 category: tooling
-triggers:
-- 创建 skill
-- 新建 skill
-- 生成 skill
-- 更新 skill
-- skill-creator
-- 创建技能
-depends_on:
-- dream-skill-index-governance
-provides:
-- skill-creation
-- skill-iteration
-- multi-domain-research
-cognitive_links:
-- VM-1790765308904-4f460e48
-- VM-1790864180936-faa44e02
+triggers: null
+depends_on: null
+provides: null
+cognitive_links: [VM-1791807819130-48141c2d, VM-1794071266057-786d89c9, VM-1794412045752-afda8546, VM-1796916715882-febed521]
+apply_count: 4
+confidence: 0.8319
+last_verified: 2026-12-10T15:33:50.957434+00:00
 ---
-
 ## Autonomy Boundary
 
 可自主执行：
@@ -180,9 +166,9 @@ Extract text with pdfplumber:
 
 ## Advanced features
 
-- **Form filling**: See [FORMS.md](FORMS.md) for complete guide
-- **API reference**: See [REFERENCE.md](REFERENCE.md) for all methods
-- **Examples**: See [EXAMPLES.md](EXAMPLES.md) for common patterns
+- **Form filling**: See `FORMS.md` for complete guide
+- **API reference**: See `REFERENCE.md` for all methods
+- **Examples**: See `EXAMPLES.md` for common patterns
 ```
 
 Claude loads FORMS.md, REFERENCE.md, or EXAMPLES.md only when needed.
@@ -225,14 +211,14 @@ Show basic content, link to advanced content:
 
 ## Creating documents
 
-Use docx-js for new documents. See [DOCX-JS.md](DOCX-JS.md).
+Use docx-js for new documents. See `DOCX-JS.md`.
 
 ## Editing documents
 
 For simple edits, modify the XML directly.
 
-**For tracked changes**: See [REDLINING.md](REDLINING.md)
-**For OOXML details**: See [OOXML.md](OOXML.md)
+**For tracked changes**: See `REDLINING.md`
+**For OOXML details**: See `OOXML.md`
 ```
 
 Claude reads REDLINING.md or OOXML.md only when the user needs those features.

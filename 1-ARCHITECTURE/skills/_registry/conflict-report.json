@@ -1,5 +1,20 @@
 {
   "schema_version": "1.0",
-  "total_conflicts": 0,
-  "conflicts": []
+  "total_conflicts": 2,
+  "conflicts": [
+    {
+      "trigger": "开工",
+      "skills": [
+        "dream-arch-research-orchestrator",
+        "dreamos-dev"
+      ]
+    },
+    {
+      "trigger": "文档同步",
+      "skills": [
+        "dream-doc-sync-workflow",
+        "dream-three-tier-collab"
+      ]
+    }
+  ]
 }

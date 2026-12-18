@@ -1,6 +1,9 @@
 ---
 name: dream-signal-chain-diagnosis
 description: 23 交易链路出现「恒定值/不生效」症状（ri 恒 0.5、tier 恒 probe、d_star 恒 WAIT、confidence_mult 恒 1、某节点恒 skip）时的标准诊断与逐项修复流程。Invoke when a chain signal is stuck at a constant, a node never takes effect, or user reports 恒值/不生效/未触发.
+version: 1.0.0
+status: active
+category: tooling
 ---
 
 # 信号链路恒定值诊断与逐项修复

@@ -1,5 +1,4 @@
 ---
-version: 0.1.0
 name: dream-classic-pipeline-tdd-migration
 description: 'Orchestrates Classic Pipeline C0-C8 nine-node TDD migration: RED test
   (assert real business logic) → GREEN impl (simplified extraction from ml_trade_service.py)
@@ -12,19 +11,18 @@ category: orchestration
 ## Autonomy Boundary
 
 可自主执行：
-- 治理规则检查与合规报告
-- SKILL 索引与生命周期管理
-- 架构同步校验
-- 代码审查与合并建议
+- 工具调用与数据转换
+- 文档格式转换（Markdown/JSON/CSV）
+- 通用查询与搜索操作
+- 代码生成与重构建议
 
 需用户确认：
-- 执行代码合并（merge 到主分支）
-- 修改治理规则本身
-- 执行系统级重启或部署
+- 执行破坏性操作（删除/覆盖重要文件）
+- 修改系统核心配置
 
 禁止：
-- 未经审查直接合并到主分支
-- 修改核心治理规则而不经过审批
+- 未经授权执行不可逆操作
+- 访问未授权的外部资源
 
 
 # Dream Classic Pipeline C0-C8 TDD Migration

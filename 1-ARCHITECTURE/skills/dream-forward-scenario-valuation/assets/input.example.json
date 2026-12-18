@@ -1,0 +1,70 @@
+{
+  "schema": "forward_scenario_valuation.v1",
+  "asset": "XMP_HYPOTHETICAL",
+  "as_of": "2026-12-18",
+  "target_date": "2027-12-31",
+  "currency": "USD",
+  "supply_basis": "circulating",
+  "market_snapshot": {
+    "price": 100,
+    "market_cap": 10000,
+    "circulating_supply": 100,
+    "source_ids": ["example-only"]
+  },
+  "sources": [
+    {
+      "id": "example-only",
+      "title": "Synthetic schema example, not market data",
+      "url": null,
+      "published_at": null
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "bear",
+      "probability": 0.3,
+      "driver_chain_status": "subjective",
+      "drivers": [],
+      "target_market_cap": {"low": 6000, "mid": 8000, "high": 10000},
+      "future_supply": {"low": 102, "mid": 105, "high": 110},
+      "source_ids": ["example-only"]
+    },
+    {
+      "name": "base",
+      "probability": 0.5,
+      "driver_chain_status": "recomputed",
+      "drivers": [
+        {
+          "name": "normalized_holder_revenue",
+          "formula_id": "holder_revenue_multiple.v1",
+          "formula": "target_market_cap = normalized_holder_revenue * target_multiple at each envelope point",
+          "inputs": {
+            "normalized_holder_revenue": {"low": 80, "mid": 100, "high": 120},
+            "target_multiple": {"low": 150, "mid": 150, "high": 150}
+          }
+        }
+      ],
+      "target_market_cap": {"low": 12000, "mid": 15000, "high": 18000},
+      "future_supply": {"low": 102, "mid": 105, "high": 110},
+      "source_ids": ["example-only"]
+    },
+    {
+      "name": "bull",
+      "probability": 0.2,
+      "driver_chain_status": "subjective",
+      "drivers": [],
+      "target_market_cap": {"low": 20000, "mid": 25000, "high": 30000},
+      "future_supply": {"low": 102, "mid": 105, "high": 110},
+      "source_ids": ["example-only"]
+    }
+  ],
+  "falsification_triggers": [
+    {
+      "metric": "normalized_holder_revenue",
+      "threshold": "Example only: two consecutive periods below the registered bear path",
+      "review_action": "review_scenario_not_trade"
+    }
+  ],
+  "review_at": ["2027-06-30"],
+  "calibration": {"sample_count": 0}
+}

@@ -1,6 +1,6 @@
 ---
 name: dream-external-source-pipeline
-description: Orchestrates 8-step external source sediment pipeline: extract URLs from research docs → dedup by location → cloud verify (exists/license/Q2) → value scoring & category → knowledge archive → JSON upsert → cloud sync → cognitive record. Local only emits inbox；cloud is the single writer of external_sources.json. Invoke when research SKILL completes, or user says 外部源归档/同步外部源/更新外部源清单/外部源注入.
+description: "Orchestrates 8-step external source sediment pipeline: extract URLs from research docs → dedup by location → cloud verify (exists/license/Q2) → value scoring & category → knowledge archive → JSON upsert → cloud sync → cognitive record. Local only emits inbox；cloud is the single writer of external_sources.json. Invoke when research SKILL completes, or user says 外部源归档/同步外部源/更新外部源清单/外部源注入."
 version: 1.0.0
 created: 2026-11-01
 updated: 2026-11-01

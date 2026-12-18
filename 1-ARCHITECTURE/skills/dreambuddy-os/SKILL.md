@@ -47,28 +47,44 @@ version: 1.1.0
 created: 2026-06-27
 updated: 2026-07-01
 license: Internal
+status: active
 category: orchestration
+triggers:
+- Dreambuddy OS
+- SACG架构
+- 系统调度
+- 操作系统内核
+depends_on:
+- A0-A9系列
+- graph-compressor
+- chain_guard
+provides:
+- os-kernel
+- sacg-orchestration
+cognitive_links:
+- VM-1790001702811-24bffe86
 ---
 
 ## Autonomy Boundary
 
 可自主执行：
-- 治理规则检查与合规报告
-- SKILL 索引与生命周期管理
-- 架构同步校验
-- 代码审查与合并建议
+- 系统状态监控与健康检查
+- 性能指标采集与告警
+- 内核模块自检与日志
 
 需用户确认：
-- 执行代码合并（merge 到主分支）
-- 修改治理规则本身
-- 执行系统级重启或部署
+- 修改系统核心配置
+- 执行内核级热重启
 
 禁止：
-- 未经审查直接合并到主分支
-- 修改核心治理规则而不经过审批
+- 未经授权修改系统内核参数
+- 执行可能导致系统不可用的操作
 
 
 # Dreambuddy OS — AI 驱动操作系统内核 SKILL (v1.1)
+
+> ✅ **已正式启用（2026-12-18）**：作为系统级调度内核入口，与 `dreamos-dev`（开工门禁薄入口）并存——
+> 本 SKILL 负责系统全景与调度编排，`dreamos-dev` 负责 G0-G5 机器门禁与 run 绑定。
 
 > 本 SKILL 是 Dreambuddy V2 的系统级调度核心，通过调用已有能力实现完整协作，不重复建设。
 
@@ -142,7 +158,7 @@ category: orchestration
 | 系统阶段 | SKILL / 能力 | 调用方式 | 状态 |
 |---------|-------------|---------|------|
 | **A0 矛盾识别** | `dream-contradiction-theory` | 读取 `6-TRADING/skills/dream-contradiction-theory/SKILL.md` | ✅ |
-| **A1 深度调研** | `dream-strategy-research` | 读本地 A1 研报目录 `experiments/ab-trading/A系列研报/A1研报/` | ✅ |
+| **A1 深度调研** | `dream-strategy-research` | 读 A1 Feed：`http://49.233.123.96:3456/feed` | ✅ |
 | **A2 第一性原理** | `dream-first-principles` | 读取 `6-TRADING/skills/dream-first-principles/SKILL.md` | ✅ |
 | **A3 沙盘推演** | `master-seminar` | 读取 `6-TRADING/skills/master-seminar/SKILL.md` | ✅ |
 | **A4 战术验证** | `dream-tactical-validator` | 读取 `6-TRADING/skills/dream-tactical-validator/SKILL.md` | ✅ |
@@ -161,6 +177,8 @@ category: orchestration
 | 域 | 基础路径 | 主要端点 |
 |---|---------|---------|
 | **经典指标系统** | `http://127.0.0.1:8092` | 14 指标 + 7 策略 + 回测 + 评估 |
+| **基本面分析** | `http://49.233.123.96:3456` | 情绪/信号/资金流/新闻/宏观 |
+| **A1 产物中心** | `http://49.233.123.96:3456/feed` | 调研报告输入 |
 
 ---
 
@@ -208,13 +226,12 @@ plan = orchestrator.plan(intent, mkt, memory)
 # plan.plan_rationale  : 规划理由
 ```
 
-**蓝图构建（蓝图阶段）**：读本地 A1 研报作为核心输入
+**蓝图构建（蓝图阶段）**：读 A1 Feed 作为核心输入
 ```python
-import glob, json
+import requests
 
-reports = sorted(glob.glob("experiments/ab-trading/A系列研报/A1研报/a1_regime_*.json"))
-latest = json.load(open(reports[-1], encoding="utf-8")) if reports else {}
-# 解析 A1 调研报告内容 → 市场判断 + 策略方向
+feed = requests.get("http://49.233.123.96:3456/feed", timeout=10).json()
+# 解析 feed 中的 A1 调研报告内容 → 市场判断 + 策略方向
 ```
 
 **结合**：
@@ -688,6 +705,7 @@ log = {
 
 | 接口 | 用途 | 密钥 |
 |------|------|------|
+| `http://49.233.123.96:3456/feed` | A1 产物中心 | 无 |
 | `http://127.0.0.1:8092` | 经典指标系统 | 无 |
 
 ---

@@ -1,6 +1,6 @@
 ---
 name: dream-doc-sync-workflow
-description: Orchestrates 8-step doc index sync: change parse → 0-系统文档管理/INDEX update → 2-KNOWLEDGE index update → doc_lint+link_checker validate → doc_coverage → feishu base sync → cognitive record → verify closure. Invoke when docs are added/deleted/modified, or cognitive record tags contain 'doc-sync'.
+description: "Orchestrates 8-step doc index sync: change parse → 0-系统文档管理/INDEX update → 2-KNOWLEDGE index update → doc_lint+link_checker validate → doc_coverage → feishu base sync → cognitive record → verify closure. Invoke when docs are added/deleted/modified, or cognitive record tags contain 'doc-sync'."
 version: 1.1.0
 created: 2026-09-24
 updated: 2026-11-08

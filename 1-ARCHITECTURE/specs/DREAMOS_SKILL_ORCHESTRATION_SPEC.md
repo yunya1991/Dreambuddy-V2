@@ -565,7 +565,7 @@ interface IndexEntry {
 
 **索引来源**：
 - `0-系统文档管理/INDEX.md`（文档索引）
-- `1-ARCHITECTURE/工作索引/skill_registry_output/registry.json`（SKILL 索引）
+- `1-ARCHITECTURE/skills/_registry/registry.json`（SKILL 索引唯一权威副本）
 - `2-KNOWLEDGE/INDEX.md` + 各子目录 INDEX.md（知识库索引）
 - `4-MEMORY/0-元记忆/MEMORY_TYPES.md`（认知记忆索引）
 

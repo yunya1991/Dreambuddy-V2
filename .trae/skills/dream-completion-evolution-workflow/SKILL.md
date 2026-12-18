@@ -1,18 +1,18 @@
 ---
 name: dream-completion-evolution-workflow
-description: 收尾SKILL(默认名，方便记忆) — SPEC任务完成后的自动收尾编排器: 验收门禁→代码提交→文档同步→SKILL治理→认知闭环→最终报告。智能路由按变更类型决定执行哪些步骤，验收是硬门禁其余FAIL-OPEN。与开工SKILL对称：开工负责启动闭环(调研→SPEC→评审→PLAN)，收尾负责完成闭环(验收→commit→文档→治理→认知→报告)。Invoke when a SPEC task/feature/bugfix is dev-complete and needs wrap-up, or when user says '收尾/wrap up/finish up/complete'. 默认名: 收尾SKILL/wrapup。
+description: "收尾SKILL(默认名，方便记忆) — SPEC任务完成后的自动收尾编排器: 验收门禁→代码提交→文档同步→SKILL治理→认知闭环→最终报告。智能路由按变更类型决定执行哪些步骤，验收是硬门禁其余FAIL-OPEN。与开工SKILL对称：开工负责启动闭环(调研→SPEC→评审→PLAN)，收尾负责完成闭环(验收→commit→文档→治理→认知→报告)。Invoke when a SPEC task/feature/bugfix is dev-complete and needs wrap-up, or when user says '收尾/wrap up/finish up/complete'. 默认名: 收尾SKILL/wrapup。"
 version: 1.0.0
 created: 2026-10-09
-updated: 2026-10-13
+updated: 2026-10-09
 license: Internal
 status: active
 category: orchestration
 triggers: [收尾, 收尾SKILL, wrapup, wrap up, finish up, 项目收尾, 完成闭环, 任务收尾, completion evolution, wrap-up, 收尾编排]
 depends_on: [dream-acceptance-verify, dream-code-commit-sync-workflow, dream-doc-sync-workflow, dream-skill-index-governance, mcp_cognitive]
 provides: [completion-orchestration, wrapup-workflow, post-dev-closure, smart-routing-gates]
-cognitive_links: [VM-1791537826150-c8b4d95a, VM-1791818914665-75fef026, VM-1791890210482-408f8645, VM-1791892050097-09ad8161]
-apply_count: 3
+cognitive_links: [VM-1791537826150-c8b4d95a]
 ---
+
 ## Autonomy Boundary
 
 可自主执行：

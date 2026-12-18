@@ -3,16 +3,16 @@ name: knowledge-ingest
 description: "知识沉淀 SKILL: SKILL 执行完成后将产出的知识/案例分类入库 + RAG 向量化 + 认知记录 + 索引更新。Invoke when research-type SKILLs complete, cognitive record tags contain 'knowledge-ingest', or explicit knowledge ingestion needed."
 version: 1.0.0
 created: 2026-10-08
-updated: 2026-10-08
+updated: 2026-10-11
 license: Internal
 status: active
 category: knowledge
 triggers: [知识沉淀, 知识入库, knowledge ingest, 调研入库, 知识归档]
 depends_on: [build_index.py, cognitive_adapter.py, index_query_adapter.py]
 provides: [knowledge-ingestion, rag-indexing, cognitive-knowledge-bridge]
-cognitive_links: []
+cognitive_links: [VM-ACCEPTANCE-TEST, VM-KI-TEST]
+apply_count: 2
 ---
-
 ## Autonomy Boundary
 
 可自主执行：

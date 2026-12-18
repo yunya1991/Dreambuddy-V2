@@ -1,17 +1,17 @@
 ---
 name: dream-doc-sync-workflow
-description: Orchestrates 8-step doc index sync: change parse → 0-系统文档管理/INDEX update → 2-KNOWLEDGE index update → doc_lint+link_checker validate → doc_coverage → feishu base sync → cognitive record → verify closure. Invoke when docs are added/deleted/modified, or cognitive record tags contain 'doc-sync'.
+description: "Orchestrates 8-step doc index sync: change parse → 0-系统文档管理/INDEX update → 2-KNOWLEDGE index update → doc_lint+link_checker validate → doc_coverage → feishu base sync → cognitive record → verify closure. Invoke when docs are added/deleted/modified, or cognitive record tags contain 'doc-sync'."
 version: 1.1.0
 created: 2026-09-24
-updated: 2026-11-16
+updated: 2026-11-08
 license: Internal
 status: active
 category: orchestration
 triggers: [文档同步, 更新索引, 文档索引治理, 同步知识库, doc sync, 更新文档索引]
 depends_on: [doc_lint.py, doc_coverage.py, index_generator.py, link_checker.py, index-ops]
 provides: [doc-index-sync, knowledge-base-sync, doc-index-governance]
-cognitive_links: [VM-1790001702811-24bffe86, VM-1790003285544-0df90409, VM-integration-test, VM-1792164513315-ac74bd2e, VM-1793337551462-40eba2d1, VM-1793719124127-a03a837b, VM-1794077768221-1e2572ad, VM-1794391837308-091b3b3e, VM-1794507079408-93811f83, VM-1794572384840-7965b813, VM-1794635339499-4b114643, VM-1794635341164-fafab35a, VM-1794673768622-85878b4b]
-apply_count: 33
+cognitive_links: [VM-1790001702811-24bffe86, VM-1790003285544-0df90409, VM-integration-test]
+apply_count: 21
 ---
 ## Autonomy Boundary
 

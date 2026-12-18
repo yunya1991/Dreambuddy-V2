@@ -1,5 +1,4 @@
 ---
-version: 0.1.0
 name: polling-trader-reload
 description: 'Reload polling_trader after code changes: kill old → wait flock release
   → start new with same config → verify pidfile + main loop. Invoke when polling_trader.py
@@ -57,16 +56,31 @@ git commit -m "fix(11-易经推理系统): <改动描述>"
 
 ### 步骤 3：kill 旧进程 + 等待 flock 释放
 
+> ⚠️ **pidfile 格式坑（2026-10-12 修复）**：`/tmp/polling_trader.pid` 是 JSON 格式
+> `{"pid": <PID>, "pgid": <PGID>, "start_time": <ts>}`，**不是纯数字 PID**。
+> 直接 `kill -9 $(cat pidfile)` 会因为参数被解析为整段 JSON 而静默失败（进程未死、flock 不释放）。
+> 必须先用 `python3 -c` 或 `jq` 提取 `.pid` 字段，或用 `grep -oE '"pid": [0-9]+'` 提取。
+
 ```bash
-# 从 pidfile 读旧 PID 并 kill
-kill -9 $(cat /tmp/polling_trader.pid 2>/dev/null) 2>/dev/null
+# 从 pidfile 提取旧 PID（JSON 格式，需解析 .pid 字段）
+OLD_PID=$(python3 -c "import json;print(json.load(open('/tmp/polling_trader.pid'))['pid'])" 2>/dev/null \
+          || grep -oE '\"pid\": [0-9]+' /tmp/polling_trader.pid 2>/dev/null | grep -oE '[0-9]+')
+
+if [ -z "$OLD_PID" ]; then
+  echo "[warn] pidfile 为空或不存在，旧进程已异常退出，flock 已释放"
+else
+  echo "[info] 旧 PID=$OLD_PID, kill -9 中..."
+  kill -9 $OLD_PID 2>/dev/null
+  sleep 2
+  ps -p $OLD_PID > /dev/null 2>&1 && echo "[error] 旧进程仍存活" || echo "[ok] 旧进程已死"
+fi
 
 # 等待 2 秒确保 fd 关闭 + flock 释放（关键：步间隔不能省）
 sleep 2
 
-# 验证旧进程已死
-ps -p $(cat /tmp/polling_trader.pid 2>/dev/null) 2>&1 | tail -2
-# 预期：无该 PID 输出
+# 验证 flock 已释放（lsof 应为空）
+lsof /tmp/polling_trader.pid 2>/dev/null | wc -l | xargs echo "pidfile 占用 fd 数:"
+# 预期：0（flock 已释放）
 ```
 
 ### 步骤 4：启动新进程（保持原配置）
@@ -125,7 +139,8 @@ wait $TEST_PID 2>/dev/null
 ### 卡死进程仍持锁
 
 如果旧进程死锁/IO hang 但仍持有 fd（flock 不释放）：
-- `kill -9 $(cat /tmp/polling_trader.pid)` 强制杀 → fd 关闭 → flock 自动释放
+- 提取 PID（JSON 格式，见步骤 3 坑说明）：`OLD_PID=$(python3 -c "import json;print(json.load(open('/tmp/polling_trader.pid'))['pid'])" 2>/dev/null || grep -oE '"pid": [0-9]+' /tmp/polling_trader.pid | grep -oE '[0-9]+')`
+- `kill -9 $OLD_PID` 强制杀 → fd 关闭 → flock 自动释放
 - **不要**用 `rm /tmp/polling_trader.pid` 解锁（锁在 fd 上不在文件上）
 - 杀掉后 sleep 2 再启动新进程
 
@@ -133,7 +148,7 @@ wait $TEST_PID 2>/dev/null
 
 排查顺序：
 1. 看 stderr 日志：`tail -20 "11-易经推理系统/logs/trading_stderr.log"`
-2. 确认旧进程已死：`ps -p $(cat /tmp/polling_trader.pid)`
+2. 确认旧进程已死：`OLD_PID=$(python3 -c "import json;print(json.load(open('/tmp/polling_trader.pid'))['pid'])" 2>/dev/null || grep -oE '"pid": [0-9]+' /tmp/polling_trader.pid | grep -oE '[0-9]+'); ps -p $OLD_PID`
 3. 确认 flock 已释放：`lsof /tmp/polling_trader.pid` 应为空
 4. 语法检查：`python3 -m py_compile "11-易经推理系统/scripts/memory_l4/polling_trader.py"`
 5. PID 复用风险：如果新进程 PID 与 pidfile 中旧 PID 相同（OS 复用），flock 仍可能冲突 — sleep 2 后再启动
@@ -161,6 +176,7 @@ wait $TEST_PID 2>/dev/null
 
 - 记忆 VM-1791380913941: polling_trader 单例锁根因修复经验（fcntl.flock + a+ 模式 + 持锁后才 truncate）
 - 记忆 VM-1791369371282: 双进程并发问题（已修复，置信度 0.5）
+- 记忆 VM-1791805721600: pidfile JSON 格式坑（kill -9 $(cat pidfile) 静默失败，必须解析 .pid 字段）
 - commit 13855c8c29: 加 fcntl.flock 单例硬锁
 - commit d79dd6e247: 修复 "w" 截断 PID 报告 bug
 

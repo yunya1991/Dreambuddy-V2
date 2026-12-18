@@ -1,18 +1,18 @@
 ---
 name: dream-code-commit-sync-workflow
-description: Orchestrates code-change auto-commit: change parse → precise stage → validate (tsc/tests) → conventional commit message → commit → orphan-scan → cognitive record. Invoke when code changes are complete and need committing, or when user says 'commit/sync code'.
+description: "Orchestrates code-change auto-commit: change parse → precise stage → validate (tsc/tests) → conventional commit message → commit → orphan-scan → cognitive record. Invoke when code changes are complete and need committing, or when user says 'commit/sync code'."
 version: 1.0.0
 created: 2026-10-04
-updated: 2026-11-14
+updated: 2026-10-04
 license: Internal
 status: active
 category: orchestration
 triggers: [提交代码, 代码同步, commit, 代码提交, 同步代码, code commit, 提交变更]
 depends_on: [git, tsc, dream-code-sync-orphan-scan-workflow, auto_sync_dispatcher.py, dream-doc-sync-workflow, knowledge-ingest, dream-skill-index-governance]
 provides: [code-commit-sync, commit-orchestration, post-commit-scan, post-commit-sync-dispatch]
-cognitive_links: [VM-1791126204667-1d31ec21, VM-1792163844944-6b165bf1, VM-1794240120987-91b14c57, VM-1794304237270-9885c7ca, VM-1794336441332-c61d2f19, VM-1794456338408-db86a064, VM-1794503144161-10542b99, VM-1794505500048-8301c136, VM-1794540090416-228f5a90, VM-1794690954681-85e8d64e, VM-1794694832973-1d0d5b31]
-apply_count: 10
+cognitive_links: [VM-1791126204667-1d31ec21]
 ---
+
 ## Autonomy Boundary
 
 可自主执行：

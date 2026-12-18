@@ -5,7 +5,7 @@ version: 1.0.0
 created: 2026-11-18
 updated: 2026-11-18
 status: active
-category: observability
+category: tooling
 role: template
 triggers:
 - 监控方案
