@@ -1,6 +1,6 @@
 # THEORY-REGISTRY — 周期理论条目登记
 
-> 版本：v0.6（2026-12-18，R15 P3 数据与引擎落地）　权威性：本文件与 `theory_contract.v1.json` 为周期理论口径的 SSoT
+> 版本：v0.7（2026-12-18，R18 端点缺陷修复：首尾对称端点保护 + 端点相位降级 + 半周期硬校验）　权威性：本文件与 `theory_contract.v1.json` 为周期理论口径的 SSoT
 > 规则：每条理论必须三栏齐备（可计算 / 仅叙 / 明确拒绝），缺一不入契约（SPEC §4.2）
 > 证据分级：**A** 同行评审/官方一手；**B** 央行/机构/券商；**C** 研报/媒体/本仓；**D** 待核实
 
@@ -36,7 +36,7 @@
 - **文献基座**：Kuznets(1930) 15–25 年平均约 20 年，以建筑业兴衰为标志（亦称建筑/房地产周期）
 - **反例 / 证伪线索**：人口迁移与城镇化阶段差异导致跨国外推不可比；房价序列短（1987→）易把单轮上行误判为"周期"
 - **证据**：B
-- **状态**：已接入（2026-12-18 R15）：HOUST 采集并回填 19 DAL；40 P1b 实测 4 轮、均长 15.75y、当前 phase=expansion（`gate=ok`，末端低置信）；仍只作 `phase_prior`
+- **状态**：已接入（2026-12-18 R15，R18 修正）：HOUST 采集并回填 19 DAL；40 P1b 实测 3 轮、均长 16.08y、当前 phase=**contraction**（`gate=ok`、`confidence=medium`，自 2021-05 峰后 66 个月）；仍只作 `phase_prior`
 
 ### 1.3 朱格拉（中周期，7–11 年）
 
@@ -47,7 +47,7 @@
 - **文献基座**：Juglar(1862)《法国、英国、美国的商业恐慌与其周期的再现》，以固定资产更新/设备投资解释 7–11 年波动
 - **反例 / 证伪线索**：投资周期受利率与信贷条件调制，"长度"并不稳定；用 GPDI 总量代理会混入住宅分项
 - **证据**：B
-- **状态**：已接入（2026-12-18 R15）：GPDI 为季频，引擎按观测频率推断通带（7–11y → 28–44 观测）；实测 10 轮、均长 7.99y、当前 phase=expansion（`gate=ok`）；`CAPUT` 免 key 不可达，产能利用率缺失时置信度降一档
+- **状态**：已接入（2026-12-18 R15，R18 修正）：GPDI 为季频，引擎按观测频率推断通带（7–11y → 28–44 观测）；实测 8 轮、均长 8.38y、当前 phase=**contraction**（`gate=ok`，自 2024-10 峰后 26 个月）；`CAPUT` 免 key 不可达，产能利用率缺失时置信度降一档
 
 ### 1.4 基钦 / 库存（3–5 年）
 
@@ -124,6 +124,7 @@
 | R15 | P3 宏观三周期数据 + 引擎 + 前端曲线 | **完成**（2026-12-18，用户确认「18 域新增采集」方案）：① 18 `fred_collector.SERIES` 与 `scheduler.default_tasks` 新增 HOUST/BUSINV/ISRATIO（5+6 项测试通过）；② 云端用 `backfill_fred_series_to_dal.py --series HOUST BUSINV ISRATIO --apply` 幂等回填 19 DAL（写前 `.backup`，815/418/418 行）；③ 40 新增 [p1b_theory_cycle.py](../../40-周期神经网络系统/scripts/p1b_theory_cycle.py) + `config/theory_cycle_params.json` + 12 项测试（CF 带通、Bry-Boschan、频率自适应、端点低置信、契约 fail-open、原子写、direction 恒 null、投影只给时间窗）；④ 产物 `theory_cycle.json` 接入日更链（fail-open 不阻塞）；⑤ 前端 `/api/cycle/theory` + 曲线 Tab 三行实线（基钦双线 + 影子标注 + 嵌套一致性告警）；⑥ 契约升 v0.5.0 仅同步 data_requirements 采集状态。**遗留**：本地 19 DAL 全量镜像因磁盘余量不足（需 1.3×+10G，当时可用 8.9G）未同步，本地首版产物用云端只读导出的 4 序列临时库生成；本地日更 P1b 会降级到 `data_not_collected`，需扩容或等镜像同步后重跑 |
 | R16 | P4 相位投影 + 43 字段消歧义 | **完成**（2026-12-18）：① P1b 产物每层新增 `projection`（`method=historical_mean_half_cycle` / kitchin `phase_duration_quarter`，`window=[start,end]`、`counts_weight=false`、`basis=history_only`，只给月份区间不给数值）；② 前端右端淡紫带 + 投影 chip，图例明示「不计权、非价格」；③ 43 `cycle4y_t_rel` 在 [macro_evidence_sources.json](../../43-战略承接推演层/config/macro_evidence_sources.json) 补 `proxy_domain=price_position_1460d` 与 note（不改字段名、不改计算） |
 | R17 | 总览接入 P1b + FRED 序列日更 | **完成**（2026-12-18）：① 总览四卡与分层时间轴改读 `/api/cycle/theory`（相位 / 轮次 / 均长 / 投影窗 / 一致性校验 / 数据截止），新增 `useTheoryCycle` 共享 hook；② 新增 [fred_dal_refresh.sh](../../18-数据获取中心/scripts/fred_dal_refresh.sh)（mkdir 锁 + 幂等 upsert + CLI 自动 .backup），云端 crontab 每日 23:20 刷新 HOUST/BUSINV/ISRATIO/GPDI → 19 DAL（40 日更 00:02 之前完成）；实跑 1970 行、before/after 一致（幂等），P1b 重跑仍 `degraded=false` |
+| R18 | 端点缺陷修复（方案 1–3） | **完成**（2026-12-18，用户确认「先修端点缺陷，按方案1-3执行」）：① **端点保护首尾对称**——首尾各 `guard_obs = min_phase_obs/2` 个观测不参与极值识别（原实现只保护末端，且首点「恰好是窗口最大」同样会造峰：库兹涅茨 1959-01 峰即此类伪信号）；② **端点相位降级**——`obs_since < confirm_obs`（`max(endpoint_low_conf_periods, guard_obs+1)`）时相位改写 `undetermined_endpoint`，并保留 `last_confirmed_phase` / `last_confirmed_turning_point`；③ **最短相位修正**——`min_phase_obs = 周期中值 × 0.25`（原为 `band[0] × 0.5 / 2`，朱格拉 7–11y 只折算成 1.75y，过松）；另加 `min_half_obs = band[0] × 0.4` 半周期硬校验（峰谷距短于半周期且振幅未扩大 → 判为同一相位内噪声）；`months_since_turn` 改真实日历月差（原为观测数，季频下错标）。**修复前后实测（HOUST/GPDI）**：库兹涅茨 扩张/4 轮/15.75y → **收缩/3 轮/16.08y**；朱格拉 扩张/10 轮/7.99y → **收缩/8 轮/8.38y**（原末端伪谷 `2026-11`/`2026-12` 已消失）；测试 12 → 15 项全通过；`direction` 仍恒 null，未改任何门禁阈值与红线 |
 
 ## 5. 与 40 域文档的关系
 

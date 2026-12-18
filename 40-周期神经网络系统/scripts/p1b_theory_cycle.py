@@ -163,21 +163,39 @@ def bandpass(
     return {k: float(v) for k, v in zip(keys, np.asarray(cyc, dtype=float), strict=False)}
 
 
-def turning_points(cyc: dict[str, float], min_phase_months: int) -> list[dict]:
-    """简化 Bry-Boschan：窗口极值 → 峰谷交替 → 最短相位约束。
+def turning_points(
+    cyc: dict[str, float],
+    min_phase_obs: int,
+    min_half_obs: int | None = None,
+    endpoint_guard_obs: int | None = None,
+) -> list[dict]:
+    """简化 Bry-Boschan：窗口极值 → 峰谷交替 → 最短相位 + 半周期硬校验 + 端点保护。
 
-    只做「峰/谷交替 + 最短相位」两条 NBER 基础规则，不做振幅/持续期复杂度量。
+    三条 2026-12-18 修复（端点伪信号）：
+      1. 端点保护（**首尾对称**）：首尾各 `endpoint_guard_obs` 个观测不参与极值识别——
+         否则末端单调下行时最后一个点必然是窗口最小值，被误判成「谷」，相位假翻转为
+         「扩张」；序列首点同理会把「数据起点恰好是本窗口最大」判成峰；
+      2. 半周期硬校验：峰↔谷间隔 < 半周期且振幅未扩大 → 视为同一相位内噪声，丢弃；
+      3. 最短相位 = 周期中值 × min_phase_ratio，同类连续只保留更极端者。
     """
     keys = sorted(cyc)
-    if len(keys) < min_phase_months * 4:
+    half = max(1, min_phase_obs // 2)
+    guard = max(1, endpoint_guard_obs if endpoint_guard_obs is not None else half)
+    half_period = max(min_phase_obs, min_half_obs or min_phase_obs)
+    if len(keys) < max(min_phase_obs * 4, guard * 2 + half * 2):
         return []
     values = [cyc[k] for k in keys]
     index_of = {k: i for i, k in enumerate(keys)}
-    half = max(1, min_phase_months // 2)
+    first_evaluable = guard
+    last_evaluable = len(values) - 1 - guard
 
     # 窗口极值（不要求穿越零轴：CF 分量非严格零均值，穿越判据会漏掉整段谷）
     candidates: list[tuple[int, str]] = []
     for i, v in enumerate(values):
+        if i < first_evaluable:
+            continue
+        if i > last_evaluable:
+            break
         lo = max(0, i - half)
         hi = min(len(values), i + half + 1)
         window = values[lo:hi]
@@ -198,14 +216,16 @@ def turning_points(cyc: dict[str, float], min_phase_months: int) -> list[dict]:
             if better:
                 out[-1] = {"t": keys[i], "type": typ}
             continue
-        if i - last_i < min_phase_months:
-            # 最短相位不足：与前一极值比较，保留振幅更大者（Bry-Boschan 规则）
-            if len(out) >= 2:
-                prev_i = index_of[out[-2]["t"]]
-                keep_new = abs(values[i] - values[prev_i]) > abs(values[last_i] - values[prev_i])
-                if keep_new:
-                    out[-1] = {"t": keys[i], "type": typ}
+        gap = i - last_i
+        if gap < min_phase_obs:
             continue
+        if gap < half_period:
+            # 半周期硬校验：振幅必须显著大于前一极值才允许翻转，否则视为噪声
+            if len(out) < 2:
+                continue
+            prev_i = index_of[out[-2]["t"]]
+            if abs(values[i] - values[prev_i]) <= abs(values[last_i] - values[prev_i]):
+                continue
         out.append({"t": keys[i], "type": typ})
     return out
 
@@ -273,7 +293,16 @@ def bandpass_layer(name: str, series: dict[str, float], cfg: dict, params: dict)
     band = cfg["band_years"]
     # 通带与最短相位一律按「观测数」表达：先按数据实际频率推断每年观测数
     ppy = periods_per_year(sorted(series), months_per_period) if series else months_per_period
-    min_phase_obs = max(1, int(band[0] * ppy * cfg["min_phase_ratio"] / 2))
+    # 最短相位 / 半周期 / 端点保护均以「观测数」折算，不再用 band[0]/2 的过松口径：
+    #   最短相位 = 周期中值 × min_phase_ratio（方案3，juglar 9y×0.25=2.25y）
+    #   半周期下限 = 通带下沿 × min_half_phase_ratio（峰谷距短于此且振幅未扩大 → 噪声）
+    #   端点保护 = 最短相位的一半（首尾对称）
+    center_years = (float(band[0]) + float(band[1])) / 2.0
+    min_phase_obs = max(1, int(round(center_years * ppy * cfg["min_phase_ratio"])))
+    min_half_obs = max(
+        min_phase_obs, int(round(float(band[0]) * ppy * cfg.get("min_half_phase_ratio", 0.4)))
+    )
+    guard_obs = max(1, min_phase_obs // 2)
 
     block: dict = {
         "method": "bry_boschan_bandpass",
@@ -282,6 +311,8 @@ def bandpass_layer(name: str, series: dict[str, float], cfg: dict, params: dict)
         "periods_per_year": ppy,
         "mode": "phase_prior",
         "phase": None,
+        "last_confirmed_phase": None,
+        "last_confirmed_turning_point": None,
         "turning_point": None,
         "months_since_turn": None,
         "n_cycles": 0,
@@ -290,6 +321,9 @@ def bandpass_layer(name: str, series: dict[str, float], cfg: dict, params: dict)
         "gate": "degraded",
         "endpoint_low_conf_periods": endpoint_n,
         "endpoint_low_conf": True,
+        "min_phase_obs": min_phase_obs,
+        "min_half_phase_obs": min_half_obs,
+        "endpoint_guard_obs": guard_obs,
         "series": [],
         "turning_points": [],
         "direction": None,
@@ -305,7 +339,7 @@ def bandpass_layer(name: str, series: dict[str, float], cfg: dict, params: dict)
         block["degraded"] = "insufficient_span"
         return block
 
-    tps = turning_points(cyc, min_phase_obs)
+    tps = turning_points(cyc, min_phase_obs, min_half_obs, guard_obs)
     counts = cycles_from_turning_points(tps)
     keys = sorted(cyc)
 
@@ -323,29 +357,47 @@ def bandpass_layer(name: str, series: dict[str, float], cfg: dict, params: dict)
     )
 
     gate_ok = counts["n_cycles"] >= cfg["gate_n_cycles"]
+    # 相位确认窗口 = max(配置的末端低置信观测数, 极值识别禁区+1)。转折点至少要比识别
+    # 边界再早一个观测才算「已确认」；否则（刚好落在边界上＝刚发生）相位一律写未定。
+    confirm_obs = max(endpoint_n, guard_obs + 1)
+    phase = None
+    months_since = None
+    last_confirmed_phase = None
+    last_confirmed_tp = None
     if tps:
         last_tp = tps[-1]
         idx_last = keys.index(last_tp["t"])
-        months_since = len(keys) - 1 - idx_last
-        block.update(
-            {
-                "phase": "expansion" if last_tp["type"] == "trough" else "contraction",
-                "turning_point": last_tp["t"],
-                "months_since_turn": months_since,
-            }
-        )
-        endpoint_low_conf = months_since < endpoint_n
+        obs_since = len(keys) - 1 - idx_last
+        # months_since_turn 必须是「日历月」：季频/年频下观测数会被误标为月份
+        mi_now = _month_index(keys[-1])
+        mi_tp = _month_index(last_tp["t"])
+        months_since = (mi_now - mi_tp) if (mi_now is not None and mi_tp is not None) else obs_since
+        last_confirmed_tp = last_tp["t"]
+        last_confirmed_phase = "expansion" if last_tp["type"] == "trough" else "contraction"
+        # 端点降级：转折点落在末端低置信区时不得宣称扩张/收缩
+        endpoint_low_conf = obs_since < confirm_obs
+        phase = "undetermined_endpoint" if endpoint_low_conf else last_confirmed_phase
     else:
         endpoint_low_conf = True
+    block.update(
+        {
+            "phase": phase,
+            "last_confirmed_phase": last_confirmed_phase,
+            "last_confirmed_turning_point": last_confirmed_tp,
+            "turning_point": last_confirmed_tp,
+            "months_since_turn": months_since,
+        }
+    )
 
     block["endpoint_low_conf"] = endpoint_low_conf
     block["gate"] = "ok" if gate_ok else "degraded"
     if not gate_ok:
         block["degraded"] = "insufficient_cycles"
-    block["confidence"] = "medium" if gate_ok and not endpoint_low_conf else "low"
+    if tps:
+        block["confidence"] = "medium" if gate_ok and not endpoint_low_conf else "low"
     block["projection"] = _projection_from_mean(
         counts["mean_cycle_years"],
-        tps[-1]["t"] if tps else None,
+        last_confirmed_tp,
         "historical_mean_half_cycle",
         "仅时间窗口（前缀转折点 + 均长/2 ± 均长/4），不含价格、不计权",
     )
@@ -676,7 +728,11 @@ def build_artifact(
             "degraded": degraded,
             "contract_degraded": contract_degraded,
             "endpoint_low_conf_periods": params["endpoint_low_conf_periods"],
-            "endpoint_low_conf": True,
+            "endpoint_low_conf": any(
+                bool(b.get("endpoint_low_conf"))
+                for b in layers.values()
+                if "endpoint_low_conf" in b
+            ),
         },
         "degraded": bool(degraded),
     }

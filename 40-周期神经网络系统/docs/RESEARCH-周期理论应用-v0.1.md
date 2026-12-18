@@ -211,9 +211,11 @@ kitchin     : n_cycles >= 4   且 span >= 20y 否则 degraded
 | `kuznets.band` | 15–25 年 | 带通通带 |
 | `juglar.band` | 7–11 年 | 带通通带 |
 | `kitchin.band` | 3–5 年 | 带通通带（与四阶段规则互为校验） |
-| `bry_boschan.min_phase` | 层长度的 50% | 最小相位长度 |
+| `bry_boschan.min_phase` | 层长度中值 × 0.25 | 最小相位长度（R18 由「层长度的 50%」修正，原口径对朱格拉只折算 1.75y 过松） |
+| `bry_boschan.min_half_phase` | 通带下沿 × 0.4 | 半周期硬校验：峰谷距短于此且振幅未扩大 → 判为同一相位内噪声（R18 新增） |
+| `bry_boschan.endpoint_guard` | `min_phase_obs / 2` | 首尾对称端点保护：首尾各若干观测不参与极值识别（R18 新增；仅防末端会把「数据起点恰好是窗口最大」误判成峰） |
 | `bry_boschan.min_cycle` | 层长度下限 | 最小整周期 |
-| `endpoint_low_conf_periods` | 6 | 末端低置信期数（对齐 SPEC §七-3b） |
+| `endpoint_low_conf_periods` | 6 | 末端低置信期数（对齐 SPEC §七-3b）；实际相位确认窗口 = `max(该值, endpoint_guard+1)`，未达则相位写 `undetermined_endpoint`（R18） |
 | `gate.n_cycles` | `{kuznets:2.5, juglar:3, kitchin:4}` | 门禁 |
 | `enable_modulator` | `false` | 第二阶段开关，默认关 |
 | `kondratieff.table_file` | `config/kondratieff_phase_table.v1.json` | 人工版本化资产，仅 PR 升级，禁止代码内硬编码年份 |

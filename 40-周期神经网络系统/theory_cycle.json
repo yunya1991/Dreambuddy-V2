@@ -1,6 +1,6 @@
 {
   "schema": "theory_cycle.v1",
-  "generated_at": "2026-12-18T04:58:23.967017+00:00",
+  "generated_at": "2026-12-18T06:32:18.805062+00:00",
   "params_version": "theory_cycle_params.v1",
   "contract_version": "0.5.0",
   "contract_reviewed_at": "2026-12-18",
@@ -34,15 +34,20 @@
       ],
       "periods_per_year": 12,
       "mode": "phase_prior",
-      "phase": "expansion",
-      "turning_point": "2026-11",
-      "months_since_turn": 0,
-      "n_cycles": 4,
-      "mean_cycle_years": 15.75,
-      "confidence": "low",
+      "phase": "contraction",
+      "last_confirmed_phase": "contraction",
+      "last_confirmed_turning_point": "2021-05",
+      "turning_point": "2021-05",
+      "months_since_turn": 66,
+      "n_cycles": 3,
+      "mean_cycle_years": 16.08,
+      "confidence": "medium",
       "gate": "ok",
       "endpoint_low_conf_periods": 6,
-      "endpoint_low_conf": true,
+      "endpoint_low_conf": false,
+      "min_phase_obs": 60,
+      "min_half_phase_obs": 72,
+      "endpoint_guard_obs": 30,
       "series": [
         {
           "t": "1959-01",
@@ -1967,6 +1972,10 @@
       ],
       "turning_points": [
         {
+          "t": "1993-12",
+          "type": "trough"
+        },
+        {
           "t": "2002-12",
           "type": "peak"
         },
@@ -1977,19 +1986,15 @@
         {
           "t": "2021-05",
           "type": "peak"
-        },
-        {
-          "t": "2026-11",
-          "type": "trough"
         }
       ],
       "direction": null,
       "projection": {
         "method": "historical_mean_half_cycle",
-        "anchor": "2026-11",
+        "anchor": "2021-05",
         "window": [
-          "2030-10",
-          "2038-09"
+          "2025-05",
+          "2033-06"
         ],
         "counts_weight": false,
         "basis": "history_only",
@@ -2007,15 +2012,20 @@
       ],
       "periods_per_year": 4,
       "mode": "phase_prior",
-      "phase": "expansion",
-      "turning_point": "2026-12",
-      "months_since_turn": 0,
-      "n_cycles": 10,
-      "mean_cycle_years": 7.99,
-      "confidence": "low",
+      "phase": "contraction",
+      "last_confirmed_phase": "contraction",
+      "last_confirmed_turning_point": "2024-10",
+      "turning_point": "2024-10",
+      "months_since_turn": 26,
+      "n_cycles": 8,
+      "mean_cycle_years": 8.38,
+      "confidence": "medium",
       "gate": "ok",
       "endpoint_low_conf_periods": 6,
-      "endpoint_low_conf": true,
+      "endpoint_low_conf": false,
+      "min_phase_obs": 9,
+      "min_half_phase_obs": 11,
+      "endpoint_guard_obs": 4,
       "series": [
         {
           "t": "1947-01",
@@ -3300,6 +3310,10 @@
       ],
       "turning_points": [
         {
+          "t": "2010-10",
+          "type": "trough"
+        },
+        {
           "t": "2015-04",
           "type": "peak"
         },
@@ -3310,19 +3324,15 @@
         {
           "t": "2024-10",
           "type": "peak"
-        },
-        {
-          "t": "2026-12",
-          "type": "trough"
         }
       ],
       "direction": null,
       "projection": {
         "method": "historical_mean_half_cycle",
-        "anchor": "2026-12",
+        "anchor": "2024-10",
         "window": [
-          "2028-12",
-          "2032-12"
+          "2026-11",
+          "2031-01"
         ],
         "counts_weight": false,
         "basis": "history_only",
@@ -5415,8 +5425,8 @@
   "nesting": {
     "ratio": "1:3:6:18",
     "implied_cycle_years": {
-      "kuznets": 15.75,
-      "juglar": 7.99,
+      "kuznets": 16.08,
+      "juglar": 8.38,
       "kitchin": 5.62
     },
     "violations": [
@@ -5461,7 +5471,7 @@
     "degraded": [],
     "contract_degraded": null,
     "endpoint_low_conf_periods": 6,
-    "endpoint_low_conf": true
+    "endpoint_low_conf": false
   },
   "degraded": false
 }
