@@ -31,6 +31,14 @@ from collections import Counter
 from pathlib import Path
 
 REGISTRY = Path(__file__).with_name("registry.json")
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def resolve_path(raw: str) -> Path:
+    """registry 的 path 为仓库相对路径；兼容历史绝对路径。"""
+    candidate = Path(raw)
+    return candidate if candidate.is_absolute() else REPO_ROOT / candidate
+
 
 ROLE_ENUM = {"researcher", "trader", "risk", "operator", "coordinator"}
 TIER_ENUM = {"local", "github", "cloud"}
@@ -174,15 +182,17 @@ def main() -> int:
     for cycle in cycles:
         errors.append("E7 依赖环: " + " -> ".join(cycle + [cycle[0]]))
 
-    # W1 duplicate name
+    # W1 duplicate name（折叠后仍多条的即内容不同的真同名冲突）
     name_counts = Counter(s.get("name") for s in skills)
     for name, count in name_counts.items():
         if count > 1:
             paths = [s.get("path", "") for s in skills if s.get("name") == name]
-            warnings.append(f"W1 重复 name {name} x{count}: {paths}")
+            warnings.append(f"W1 同名冲突（内容不同，需改名）{name} x{count}: {paths}")
 
     # W2 path missing locally
-    missing = [s.get("path", "") for s in skills if not Path(s.get("path", "")).is_file()]
+    missing = [
+        s.get("path", "") for s in skills if not resolve_path(str(s.get("path", ""))).is_file()
+    ]
     if missing:
         warnings.append(f"W2 {len(missing)}/{len(skills)} 条 path 在本机不存在（历史绝对路径漂移）")
 

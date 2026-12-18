@@ -1,5 +1,4 @@
 ---
-version: 0.1.0
 name: dream-scattered-file-cleanup
 description: 散落文件治理工作流（金融级+盆景式）：双维度分类→状态机判断→索引登记→三态决策→认知闭环5步流程。Invoke when 处理散落文件、隐藏目录排查、标号目录根层文件清理、或需统一文档管理时。
 category: orchestration
@@ -8,25 +7,24 @@ category: orchestration
 ## Autonomy Boundary
 
 可自主执行：
-- 治理规则检查与合规报告
-- SKILL 索引与生命周期管理
-- 架构同步校验
-- 代码审查与合并建议
+- 工具调用与数据转换
+- 文档格式转换（Markdown/JSON/CSV）
+- 通用查询与搜索操作
+- 代码生成与重构建议
 
 需用户确认：
-- 执行代码合并（merge 到主分支）
-- 修改治理规则本身
-- 执行系统级重启或部署
+- 执行破坏性操作（删除/覆盖重要文件）
+- 修改系统核心配置
 
 禁止：
-- 未经审查直接合并到主分支
-- 修改核心治理规则而不经过审批
+- 未经授权执行不可逆操作
+- 访问未授权的外部资源
 
 
 # 散落文件治理工作流（金融级+盆景式）
 
-> **位置**：`.trae/skills/dream-scattered-file-cleanup/SKILL.md`（TRAE 调用入口）
-> **双副本**：`1-ARCHITECTURE/skills/dream-scattered-file-cleanup/SKILL.md`（项目级索引发现，本文件）
+> **位置**：`.trae/skills/dream-scattered-file-cleanup/SKILL.md`（TRAE 调用入口，本文件）
+> **双副本**：`1-ARCHITECTURE/skills/dream-scattered-file-cleanup/SKILL.md`（项目级索引发现）
 > **调研基础**：传统金融（Bloomberg/Goldman/SOX/Basel III）+ 科技公司（Google/Amazon/Linux Kernel/K8s Diátaxis/Microsoft Purview）
 
 ## 核心原则

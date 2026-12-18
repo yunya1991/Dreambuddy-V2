@@ -1,6 +1,9 @@
 ---
 name: dreambuddy-cloud-ops
 description: Connect to and operate the DreamBuddy cloud host 43.160.201.117 over SSH — deploy frontend builds, restart systemd services, verify health endpoints, and diagnose degraded APIs. Use when syncing code to cloud, deploying or restarting cloud services, or checking cloud runtime state. Do not use for local-only changes.
+version: 1.0.0
+status: active
+category: tooling
 ---
 
 # DreamBuddy Cloud Ops — 云端连接与运维

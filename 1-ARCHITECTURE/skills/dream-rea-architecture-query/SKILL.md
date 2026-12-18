@@ -90,6 +90,26 @@ recall（查历史经验）→ rea analyze（拿结构事实）→ 读关键文�
 
 ---
 
+### 2.1 假设生成 → 送审 → 只采纳 pass（SPEC-33-E T-E10 硬流程）
+
+```text
+1) 假设生成（宿主 LLM）：每条必含 falsifier + target_refs + expected_effect + level
+2) 送审：submit_rea_audit { target, hypotheses } → 两段式 poll 取 gate/reasons
+   → gate=pass 才可作为开发依据；review 只当 C 级线索；reject 直接丢弃
+3) 改造方案：submit_rea_adapt_plan { target, plans, hypotheses }
+   → 缺 evidence_ref / rollback / acceptance 的方案被丢弃并计入 known_gaps
+   → 只采纳 gate=pass 的方案进入任务编排
+4) 需要写认知时：S33_rea_writeback 产出 record+verify 载荷
+   → COGNITIVE_MCP_WRITE_ENABLED 未开启时状态为 suspended，禁止宣称已写入
+```
+
+铁律：
+- 无 `falsifier` 的假设**禁止**送审依赖（必被 `reject`；不可证伪 = 不可评审）。
+- `review` 结论**禁止**直接落地改代码，必须补证据后重审。
+- `adapt_plan` 只出方案，不含 diff / 补丁；执行权在人。
+
+---
+
 ## 3. Token 纪律（硬约束）
 
 实测基线（3.1-FRONTEND，518 文件 / 101,276 行）：全量 JSON **303,827 B**，摘要 **8,089 B**，比值 **37×**。

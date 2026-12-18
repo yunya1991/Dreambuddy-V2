@@ -12,6 +12,7 @@ import hashlib
 import json
 import re
 import sys
+from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -60,6 +61,18 @@ ALL_SKILL_ROOTS: list[Path] = [
     _REPO_ROOT / "AGENT协作工具" / "SKILLS",
     _REPO_ROOT / "24-图结构上下文压缩" / "skills",
 ]
+
+
+def repo_relative(path: Path | str) -> str:
+    """把仓库内路径转成相对仓库根的 POSIX 字符串；仓库外路径原样返回。
+
+    registry 落盘统一用相对路径，避免本地/云端绝对路径漂移（/home/luke/... 之类）。
+    """
+    try:
+        candidate = Path(path)
+        return candidate.relative_to(_REPO_ROOT).as_posix()
+    except Exception:
+        return str(path)
 
 
 @dataclass(frozen=True)
@@ -284,12 +297,89 @@ def _parse_one(skill_md: Path) -> SkillEntry:
 # ─────────────────────────────── build_registry ───────────────────────────────
 
 
-def _entry_to_dict(e: SkillEntry) -> dict[str, Any]:
-    return {
+_STATUS_PRIORITY = {"active": 0, "shadow": 1, "proposed": 2, "deprecated": 3, "archived": 4}
+_LOCATION_PRIORITY = {"project-index": 0, "trae-entry": 1, "unknown": 2}
+
+
+def _canonical_key(e: SkillEntry) -> tuple[int, int, int, str]:
+    """同内容副本的保留优先级：主索引目录优先（权威副本）→ active 优先 → 路径更浅优先。"""
+    return (
+        _LOCATION_PRIORITY.get(e.location_role, 9),
+        _STATUS_PRIORITY.get(e.status, 9),
+        len(Path(e.path).parts),
+        str(e.path),
+    )
+
+
+def dedupe_entries(entries: list[SkillEntry]) -> tuple[list[SkillEntry], dict[str, Any]]:
+    """按 name 归并重复登记（一个 name 一条记录）。
+
+    - 主索引目录（1-ARCHITECTURE/skills）存在同名条目 → 视为权威，其余位置
+      （.trae 宿主入口副本、research/ 等历史子目录）折叠为 alternate_paths；
+      若副本内容与权威不一致，标记 content_diverged（副本已分叉，需同步或废弃）。
+    - 无主索引条目且内容哈希一致 → 纯副本折叠；
+    - 无主索引条目且内容不同（跨域同名，如 6-TRADING 与 11-易经）→ 全部保留并
+      标记 name_collision，等待改名/废弃决策。
+    幂等：对已折叠的结果再调用不会变化。
+    """
+    by_name: dict[str, list[SkillEntry]] = defaultdict(list)
+    for e in entries:
+        by_name[e.name].append(e)
+
+    kept: list[SkillEntry] = []
+    aliases: dict[int, list[str]] = {}
+    diverged: dict[int, list[str]] = {}
+    collisions: dict[int, list[str]] = {}
+    collapsed = 0
+    collision_groups = 0
+    for group in by_name.values():
+        if len(group) == 1:
+            kept.append(group[0])
+            continue
+        ordered = sorted(group, key=_canonical_key)
+        canonical = ordered[0]
+        hashes = {g.content_hash for g in group if not g.parse_error}
+        if canonical.location_role == "project-index" or len(hashes) <= 1:
+            kept.append(canonical)
+            aliases[id(canonical)] = [repo_relative(g.path) for g in ordered[1:]]
+            diverged[id(canonical)] = [
+                repo_relative(g.path)
+                for g in ordered[1:]
+                if g.content_hash and g.content_hash != canonical.content_hash
+            ]
+            collapsed += len(ordered) - 1
+        else:
+            collision_groups += 1
+            paths = [repo_relative(g.path) for g in ordered]
+            for g in group:
+                kept.append(g)
+                collisions[id(g)] = paths
+
+    meta = {
+        "stats": {
+            "collapsed_entries": collapsed,
+            "alias_groups": len(aliases),
+            "diverged_entries": sum(1 for v in diverged.values() if v),
+            "collision_groups": collision_groups,
+        },
+        "aliases": aliases,
+        "diverged": diverged,
+        "collisions": collisions,
+    }
+    return kept, meta
+
+
+def _entry_to_dict(
+    e: SkillEntry,
+    alternate_paths: list[str] | None = None,
+    diverged_paths: list[str] | None = None,
+    collision_paths: list[str] | None = None,
+) -> dict[str, Any]:
+    data = {
         "name": e.name,
         "description": e.description,
         "version": e.version,
-        "path": str(e.path),
+        "path": repo_relative(e.path),
         "location_role": e.location_role,
         "status": e.status,
         "category": e.category,
@@ -307,13 +397,32 @@ def _entry_to_dict(e: SkillEntry) -> dict[str, Any]:
         "execution_history": e.execution_history,
         "evolution_log": e.evolution_log,
     }
+    if alternate_paths:
+        data["alternate_paths"] = alternate_paths
+    if diverged_paths:
+        data["content_diverged"] = True
+        data["diverged_paths"] = diverged_paths
+    if collision_paths:
+        data["name_collision"] = True
+        data["collision_paths"] = collision_paths
+    return data
 
 
 def build_registry(entries: list[SkillEntry]) -> dict[str, Any]:
+    deduped, meta = dedupe_entries(entries)
     return {
         "schema_version": SCHEMA_VERSION,
-        "total_count": len(entries),
-        "skills": [_entry_to_dict(e) for e in entries],
+        "total_count": len(deduped),
+        "dedupe": meta["stats"],
+        "skills": [
+            _entry_to_dict(
+                e,
+                alternate_paths=meta["aliases"].get(id(e)),
+                diverged_paths=meta["diverged"].get(id(e)),
+                collision_paths=meta["collisions"].get(id(e)),
+            )
+            for e in deduped
+        ],
     }
 
 
@@ -468,9 +577,10 @@ def build(root_paths: list[Path], output_dir: Path) -> dict[str, Any]:
         pass  # FAIL-OPEN
 
     entries = scan_skills(root_paths)
+    deduped, _meta = dedupe_entries(entries)
     registry = build_registry(entries)
-    dep_graph = build_dep_graph(entries)
-    drift = detect_drift(entries)
+    dep_graph = build_dep_graph(deduped)
+    drift = detect_drift(entries)  # 漂移检测需要保留双位置原始条目
     conflicts = detect_conflicts(entries)
 
     try:

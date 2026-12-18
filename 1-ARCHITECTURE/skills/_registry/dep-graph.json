@@ -2,72 +2,47 @@
   "schema_version": "1.0",
   "nodes": [
     {
+      "id": "dream-three-tier-collab",
+      "category": "collaboration",
+      "status": "active"
+    },
+    {
+      "id": "dream-signal-chain-diagnosis",
+      "category": "tooling",
+      "status": "active"
+    },
+    {
       "id": "polling-trader-reload",
       "category": "tooling",
       "status": "active"
     },
     {
-      "id": "dream-arch-research-orchestrator",
+      "id": "dream-arch-collaboration-workflow",
       "category": "orchestration",
       "status": "active"
     },
     {
-      "id": "dream-research-workflow",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "dream-science-framework-research",
-      "category": "research",
-      "status": "proposed"
-    },
-    {
-      "id": "dream-scattered-file-cleanup",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "dream-genome-factor-workflow",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "dream-skill-index-governance",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "nature-shared",
+      "id": "dream-lint-risk-fix-verify",
       "category": "tooling",
       "status": "active"
     },
     {
-      "id": "dream-science-uncertainty-reasoning",
-      "category": "research",
-      "status": "proposed"
+      "id": "dream-backtest-verify",
+      "category": "orchestration",
+      "status": "active"
     },
     {
-      "id": "dream-science-peer-review",
-      "category": "research",
-      "status": "proposed"
-    },
-    {
-      "id": "debate-reflection-methodology",
+      "id": "debate-con-side",
       "category": "cognition",
       "status": "active"
     },
     {
-      "id": "dream-science-cross-disciplinary",
-      "category": "research",
-      "status": "proposed"
-    },
-    {
-      "id": "debate-classic-methodology-—-oxford-式经典辩论赛制",
-      "category": "meta",
+      "id": "dream-code-commit-sync-workflow",
+      "category": "orchestration",
       "status": "active"
     },
     {
-      "id": "dream-doc-sync-workflow",
+      "id": "dream-classic-pipeline-tdd-migration",
       "category": "orchestration",
       "status": "active"
     },
@@ -77,98 +52,18 @@
       "status": "active"
     },
     {
-      "id": "nature-figure",
-      "category": "tooling",
-      "status": "active"
-    },
-    {
-      "id": "dream-code-commit-sync-workflow",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "data-troubleshoot",
-      "category": "tooling",
-      "status": "active"
-    },
-    {
-      "id": "dream-feature-landing-workflow",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "dream-completion-evolution-workflow",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "dream-subagent-tdd-workflow",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "dream-qwen-eval-collab",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "dream-eng-mgmt-workflow",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "knowledge-ingest",
-      "category": "knowledge",
-      "status": "active"
-    },
-    {
-      "id": "dream-self-iteration-workflow",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "dream-science-statistics-check",
-      "category": "research",
-      "status": "proposed"
-    },
-    {
-      "id": "dream-bugfix-workflow",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
       "id": "safe-service-restart",
       "category": "tooling",
       "status": "active"
     },
     {
-      "id": "dream-code-sync-orphan-scan-workflow",
+      "id": "dream-science-peer-review",
+      "category": "research",
+      "status": "proposed"
+    },
+    {
+      "id": "dream-scattered-file-cleanup",
       "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "tee-red-green-progress",
-      "category": "tooling",
-      "status": "active"
-    },
-    {
-      "id": "dream-science-paper-writing",
-      "category": "research",
-      "status": "proposed"
-    },
-    {
-      "id": "dream-science-experiment-design",
-      "category": "research",
-      "status": "proposed"
-    },
-    {
-      "id": "drawio",
-      "category": "tooling",
-      "status": "active"
-    },
-    {
-      "id": "evolution-case-ingest",
-      "category": "trading",
       "status": "active"
     },
     {
@@ -182,27 +77,32 @@
       "status": "active"
     },
     {
-      "id": "dream-arch-gap-analysis-workflow",
+      "id": "dream-eng-mgmt-workflow",
       "category": "orchestration",
       "status": "active"
     },
     {
-      "id": "debate-con-side",
-      "category": "cognition",
-      "status": "active"
-    },
-    {
-      "id": "dream-backtest-verify",
+      "id": "dream-qwen-eval-collab",
       "category": "orchestration",
+      "status": "deprecated"
+    },
+    {
+      "id": "wiki-ingest-trigger",
+      "category": "trigger",
       "status": "active"
     },
     {
-      "id": "skill-creator",
-      "category": "tooling",
+      "id": "knowledge-ingest",
+      "category": "knowledge",
       "status": "active"
     },
     {
-      "id": "dream-arch-collaboration-workflow",
+      "id": "dream-forward-scenario-valuation",
+      "category": "trading",
+      "status": "active"
+    },
+    {
+      "id": "dream-arch-research-orchestrator",
       "category": "orchestration",
       "status": "active"
     },
@@ -212,34 +112,34 @@
       "status": "active"
     },
     {
-      "id": "wiki-ingest-trigger",
-      "category": "trigger",
+      "id": "evolution-case-ingest",
+      "category": "trading",
       "status": "active"
     },
     {
-      "id": "dream-tdd-dev-workflow",
+      "id": "dream-code-sync-orphan-scan-workflow",
       "category": "orchestration",
       "status": "active"
     },
     {
-      "id": "dream-classic-pipeline-tdd-migration",
+      "id": "dreambuddy-hotfix-forward-merge",
       "category": "orchestration",
       "status": "active"
     },
     {
-      "id": "debate-pro-side",
-      "category": "cognition",
+      "id": "dream-capability-enhancement-workflow",
+      "category": "orchestration",
       "status": "active"
     },
     {
-      "id": "dream-science-hypothesis-verification",
-      "category": "research",
-      "status": "shadow"
+      "id": "dream-subagent-tdd-workflow",
+      "category": "orchestration",
+      "status": "active"
     },
     {
-      "id": "dream-science-literature-review",
-      "category": "research",
-      "status": "shadow"
+      "id": "dream-completion-evolution-workflow",
+      "category": "orchestration",
+      "status": "active"
     },
     {
       "id": "dream-acceptance-verify",
@@ -247,27 +147,77 @@
       "status": "active"
     },
     {
+      "id": "dream-science-statistics-check",
+      "category": "research",
+      "status": "proposed"
+    },
+    {
+      "id": "dream-science-hypothesis-verification",
+      "category": "research",
+      "status": "shadow"
+    },
+    {
       "id": "dreambuddy-os",
       "category": "orchestration",
       "status": "active"
     },
     {
-      "id": "debate-adjudication-methodology",
-      "category": "cognition",
+      "id": "dream-bugfix-workflow",
+      "category": "orchestration",
       "status": "active"
     },
     {
-      "id": "dream-science-framework-research",
-      "category": "research",
-      "status": "proposed"
+      "id": "skill-creator",
+      "category": "tooling",
+      "status": "active"
+    },
+    {
+      "id": "debate-classic-methodology",
+      "category": "meta",
+      "status": "active"
+    },
+    {
+      "id": "drawio",
+      "category": "tooling",
+      "status": "active"
+    },
+    {
+      "id": "dream-arch-gap-analysis-workflow",
+      "category": "orchestration",
+      "status": "active"
+    },
+    {
+      "id": "dreamos-dev",
+      "category": "orchestration",
+      "status": "active"
+    },
+    {
+      "id": "dream-trading-chain-monitoring",
+      "category": "tooling",
+      "status": "active"
+    },
+    {
+      "id": "agent-service-optimization",
+      "category": "meta",
+      "status": "active"
+    },
+    {
+      "id": "dream-feature-landing-workflow",
+      "category": "orchestration",
+      "status": "active"
+    },
+    {
+      "id": "dream-rea-architecture-query",
+      "category": "tooling",
+      "status": "active"
+    },
+    {
+      "id": "data-troubleshoot",
+      "category": "tooling",
+      "status": "active"
     },
     {
       "id": "dream-science-uncertainty-reasoning",
-      "category": "research",
-      "status": "proposed"
-    },
-    {
-      "id": "dream-science-peer-review",
       "category": "research",
       "status": "proposed"
     },
@@ -277,19 +227,19 @@
       "status": "proposed"
     },
     {
-      "id": "nature-figure",
+      "id": "debate-pro-side",
+      "category": "cognition",
+      "status": "active"
+    },
+    {
+      "id": "nature-shared",
       "category": "tooling",
       "status": "active"
     },
     {
-      "id": "dream-science-statistics-check",
-      "category": "research",
-      "status": "proposed"
-    },
-    {
-      "id": "dream-science-paper-writing",
-      "category": "research",
-      "status": "proposed"
+      "id": "debate-reflection-methodology",
+      "category": "cognition",
+      "status": "active"
     },
     {
       "id": "dream-science-experiment-design",
@@ -297,19 +247,9 @@
       "status": "proposed"
     },
     {
-      "id": "drawio",
-      "category": "tooling",
-      "status": "active"
-    },
-    {
-      "id": "dream-science-orchestrator",
+      "id": "dream-tdd-dev-workflow",
       "category": "orchestration",
-      "status": "shadow"
-    },
-    {
-      "id": "dream-science-hypothesis-verification",
-      "category": "research",
-      "status": "shadow"
+      "status": "active"
     },
     {
       "id": "dream-science-literature-review",
@@ -317,43 +257,63 @@
       "status": "shadow"
     },
     {
-      "id": "dream-screen1-first",
-      "category": "trading",
+      "id": "dreambuddy-cloud-ops",
+      "category": "tooling",
       "status": "active"
     },
     {
-      "id": "dream-knowledge",
+      "id": "dream-self-iteration-workflow",
+      "category": "orchestration",
+      "status": "active"
+    },
+    {
+      "id": "dream-genome-factor-workflow",
+      "category": "orchestration",
+      "status": "active"
+    },
+    {
+      "id": "dream-science-framework-research",
       "category": "research",
+      "status": "proposed"
+    },
+    {
+      "id": "tee-red-green-progress",
+      "category": "tooling",
       "status": "active"
     },
     {
-      "id": "dream-strategy-research",
-      "category": "trading",
-      "status": "active"
-    },
-    {
-      "id": "dream-screen3-third",
-      "category": "trading",
-      "status": "active"
-    },
-    {
-      "id": "dream-data-analysis",
+      "id": "dream-research-workflow",
       "category": "orchestration",
       "status": "active"
     },
     {
-      "id": "dream-doc-sync-gate",
+      "id": "dream-science-paper-writing",
+      "category": "research",
+      "status": "proposed"
+    },
+    {
+      "id": "dream-doc-sync-workflow",
       "category": "orchestration",
       "status": "active"
     },
     {
-      "id": "A7-practice-theory",
-      "category": "trading",
+      "id": "dream-skill-index-governance",
+      "category": "orchestration",
       "status": "active"
     },
     {
-      "id": "dream-strategy-designer",
-      "category": "trading",
+      "id": "debate-adjudication-methodology",
+      "category": "cognition",
+      "status": "active"
+    },
+    {
+      "id": "nature-figure",
+      "category": "tooling",
+      "status": "active"
+    },
+    {
+      "id": "dream-external-source-pipeline",
+      "category": "orchestration",
       "status": "active"
     },
     {
@@ -362,32 +322,17 @@
       "status": "active"
     },
     {
-      "id": "dream-tactical-executor",
+      "id": "dream-strategy-parser",
       "category": "trading",
       "status": "active"
     },
     {
-      "id": "dream-bayesian-opt",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "dream-signal-scoring-spec",
+      "id": "dream-strategy-research",
       "category": "trading",
       "status": "active"
     },
     {
-      "id": "dream-attention-radar",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "A8-theory-practice-verification",
-      "category": "research",
-      "status": "active"
-    },
-    {
-      "id": "dream-backtest",
+      "id": "dream-systematic-trading",
       "category": "trading",
       "status": "active"
     },
@@ -397,23 +342,8 @@
       "status": "active"
     },
     {
-      "id": "master-seminar",
+      "id": "dual-agent-conflict-gate",
       "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "dream-risk-position-sizing",
-      "category": "trading",
-      "status": "active"
-    },
-    {
-      "id": "learning-episode-writer",
-      "category": "cognition",
-      "status": "active"
-    },
-    {
-      "id": "dream-first-principles",
-      "category": "research",
       "status": "active"
     },
     {
@@ -427,37 +357,52 @@
       "status": "active"
     },
     {
+      "id": "dream-data-analysis",
+      "category": "orchestration",
+      "status": "active"
+    },
+    {
+      "id": "dream-bayesian-opt",
+      "category": "orchestration",
+      "status": "active"
+    },
+    {
+      "id": "dream-knowledge",
+      "category": "research",
+      "status": "active"
+    },
+    {
+      "id": "dream-risk-position-sizing",
+      "category": "trading",
+      "status": "active"
+    },
+    {
+      "id": "A7-practice-theory",
+      "category": "trading",
+      "status": "active"
+    },
+    {
       "id": "dream-screen2-second",
       "category": "trading",
       "status": "active"
     },
     {
-      "id": "dream-bailian-integration",
+      "id": "dream-tactical-executor",
+      "category": "trading",
+      "status": "active"
+    },
+    {
+      "id": "A8-theory-practice-verification",
       "category": "research",
       "status": "active"
     },
     {
-      "id": "asset-research",
-      "category": "trading",
+      "id": "dream-first-principles",
+      "category": "research",
       "status": "active"
     },
     {
-      "id": "dual-agent-conflict-gate",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "dream-regime-detector",
-      "category": "trading",
-      "status": "active"
-    },
-    {
-      "id": "dream-pretrade-gatekeeper",
-      "category": "trading",
-      "status": "active"
-    },
-    {
-      "id": "dream-strategy-parser",
+      "id": "dream-exit-skill-v2",
       "category": "trading",
       "status": "active"
     },
@@ -467,18 +412,68 @@
       "status": "active"
     },
     {
-      "id": "dream-systematic-trading",
+      "id": "dream-screen3-third",
       "category": "trading",
       "status": "active"
     },
     {
-      "id": "dream-exit-skill-v2",
+      "id": "dream-strategy-designer",
       "category": "trading",
       "status": "active"
     },
     {
-      "id": "dream-knowledge",
+      "id": "dream-screen1-first",
+      "category": "trading",
+      "status": "active"
+    },
+    {
+      "id": "dream-signal-scoring-spec",
+      "category": "trading",
+      "status": "active"
+    },
+    {
+      "id": "master-seminar",
+      "category": "orchestration",
+      "status": "active"
+    },
+    {
+      "id": "dream-pretrade-gatekeeper",
+      "category": "trading",
+      "status": "active"
+    },
+    {
+      "id": "dream-bailian-integration",
       "category": "research",
+      "status": "active"
+    },
+    {
+      "id": "dream-regime-detector",
+      "category": "trading",
+      "status": "active"
+    },
+    {
+      "id": "learning-episode-writer",
+      "category": "cognition",
+      "status": "active"
+    },
+    {
+      "id": "dream-doc-sync-gate",
+      "category": "orchestration",
+      "status": "active"
+    },
+    {
+      "id": "dream-attention-radar",
+      "category": "orchestration",
+      "status": "active"
+    },
+    {
+      "id": "dream-backtest",
+      "category": "trading",
+      "status": "active"
+    },
+    {
+      "id": "asset-research",
+      "category": "trading",
       "status": "active"
     },
     {
@@ -492,8 +487,18 @@
       "status": "active"
     },
     {
-      "id": "artifact-alignment-manager",
-      "category": "core",
+      "id": "learning-lesson-distiller",
+      "category": "cognition",
+      "status": "active"
+    },
+    {
+      "id": "safe-main-merge",
+      "category": "tooling",
+      "status": "active"
+    },
+    {
+      "id": "dream-constitution",
+      "category": "research",
       "status": "active"
     },
     {
@@ -507,137 +512,22 @@
       "status": "active"
     },
     {
-      "id": "architecture-sync-guard",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "safe-main-merge",
-      "category": "tooling",
-      "status": "active"
-    },
-    {
       "id": "code-review-merge-assistant",
       "category": "tooling",
       "status": "active"
     },
     {
-      "id": "learning-lesson-distiller",
-      "category": "cognition",
+      "id": "architecture-sync-guard",
+      "category": "orchestration",
       "status": "active"
     },
     {
-      "id": "learning-episode-writer",
-      "category": "cognition",
-      "status": "active"
-    },
-    {
-      "id": "dream-constitution",
-      "category": "research",
-      "status": "active"
-    },
-    {
-      "id": "dream-strategy-research",
-      "category": "trading",
-      "status": "active"
-    },
-    {
-      "id": "A7-practice-theory",
-      "category": "trading",
-      "status": "active"
-    },
-    {
-      "id": "dream-strategy-designer",
-      "category": "trading",
-      "status": "active"
-    },
-    {
-      "id": "dream-tactical-executor",
-      "category": "trading",
-      "status": "active"
-    },
-    {
-      "id": "dream-signal-scoring-spec",
-      "category": "trading",
-      "status": "active"
-    },
-    {
-      "id": "A8-theory-practice-verification",
-      "category": "research",
+      "id": "artifact-alignment-manager",
+      "category": "core",
       "status": "active"
     },
     {
       "id": "dream-execution-cost-model",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "dream-tactical-validator",
-      "category": "trading",
-      "status": "active"
-    },
-    {
-      "id": "dream-risk-position-sizing",
-      "category": "trading",
-      "status": "active"
-    },
-    {
-      "id": "dream-first-principles",
-      "category": "research",
-      "status": "active"
-    },
-    {
-      "id": "dream-contradiction-theory",
-      "category": "research",
-      "status": "active"
-    },
-    {
-      "id": "dream-regime-detector",
-      "category": "trading",
-      "status": "active"
-    },
-    {
-      "id": "dream-pretrade-gatekeeper",
-      "category": "trading",
-      "status": "active"
-    },
-    {
-      "id": "dream-strategy-parser",
-      "category": "trading",
-      "status": "active"
-    },
-    {
-      "id": "dream-intelligence-monitor",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "dream-exit-skill-v2",
-      "category": "trading",
-      "status": "active"
-    },
-    {
-      "id": "dream-knowledge",
-      "category": "research",
-      "status": "active"
-    },
-    {
-      "id": "dream-data-analysis",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "dream-oneirology",
-      "category": "research",
-      "status": "active"
-    },
-    {
-      "id": "dream-archive-center",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "master-seminar",
       "category": "orchestration",
       "status": "active"
     },
@@ -647,42 +537,7 @@
       "status": "active"
     },
     {
-      "id": "dream-bailian-integration",
-      "category": "research",
-      "status": "active"
-    },
-    {
-      "id": "ai-trading-compliance",
-      "category": "trading",
-      "status": "active"
-    },
-    {
-      "id": "dream-product-hub-maintenance",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "dream-operation-director",
-      "category": "governance",
-      "status": "active"
-    },
-    {
-      "id": "dream-cost-control",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "auto-repair",
-      "category": "tooling",
-      "status": "active"
-    },
-    {
-      "id": "dream-hr-recruitment",
-      "category": "governance",
-      "status": "active"
-    },
-    {
-      "id": "boss-secretary",
+      "id": "dream-archive-center",
       "category": "orchestration",
       "status": "active"
     },
@@ -692,8 +547,43 @@
       "status": "active"
     },
     {
+      "id": "boss-secretary",
+      "category": "orchestration",
+      "status": "active"
+    },
+    {
       "id": "resource-efficiency-analyst",
       "category": "support",
+      "status": "active"
+    },
+    {
+      "id": "ai-trading-compliance",
+      "category": "trading",
+      "status": "active"
+    },
+    {
+      "id": "dream-hr-recruitment",
+      "category": "governance",
+      "status": "active"
+    },
+    {
+      "id": "dream-product-hub-maintenance",
+      "category": "orchestration",
+      "status": "active"
+    },
+    {
+      "id": "dream-cost-control",
+      "category": "orchestration",
+      "status": "active"
+    },
+    {
+      "id": "dream-operation-director",
+      "category": "governance",
+      "status": "active"
+    },
+    {
+      "id": "auto-repair",
+      "category": "tooling",
       "status": "active"
     },
     {
@@ -707,12 +597,7 @@
       "status": "active"
     },
     {
-      "id": "tavily",
-      "category": "tooling",
-      "status": "active"
-    },
-    {
-      "id": "skill-creator",
+      "id": "markdown-new",
       "category": "tooling",
       "status": "active"
     },
@@ -722,57 +607,7 @@
       "status": "active"
     },
     {
-      "id": "markdown-new",
-      "category": "tooling",
-      "status": "active"
-    },
-    {
-      "id": "skill-creator",
-      "category": "tooling",
-      "status": "active"
-    },
-    {
-      "id": "finishing-a-development-branch",
-      "category": "tooling",
-      "status": "active"
-    },
-    {
-      "id": "cognitive-cli",
-      "category": "memory",
-      "status": "active"
-    },
-    {
-      "id": "test-driven-development",
-      "category": "tooling",
-      "status": "active"
-    },
-    {
-      "id": "verification-before-completion",
-      "category": "tooling",
-      "status": "active"
-    },
-    {
-      "id": "writing-skills",
-      "category": "tooling",
-      "status": "active"
-    },
-    {
-      "id": "requesting-code-review",
-      "category": "tooling",
-      "status": "active"
-    },
-    {
-      "id": "dispatching-parallel-agents",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
-      "id": "writing-plans",
-      "category": "tooling",
-      "status": "active"
-    },
-    {
-      "id": "systematic-debugging",
+      "id": "tavily",
       "category": "tooling",
       "status": "active"
     },
@@ -782,12 +617,12 @@
       "status": "active"
     },
     {
-      "id": "executing-plans",
-      "category": "meta",
+      "id": "test-driven-development",
+      "category": "tooling",
       "status": "active"
     },
     {
-      "id": "receiving-code-review",
+      "id": "systematic-debugging",
       "category": "tooling",
       "status": "active"
     },
@@ -797,13 +632,58 @@
       "status": "active"
     },
     {
-      "id": "subagent-driven-development",
+      "id": "dispatching-parallel-agents",
+      "category": "orchestration",
+      "status": "active"
+    },
+    {
+      "id": "cognitive-cli",
+      "category": "memory",
+      "status": "active"
+    },
+    {
+      "id": "executing-plans",
+      "category": "meta",
+      "status": "active"
+    },
+    {
+      "id": "finishing-a-development-branch",
       "category": "tooling",
       "status": "active"
     },
     {
       "id": "brainstorming",
       "category": "meta",
+      "status": "active"
+    },
+    {
+      "id": "writing-plans",
+      "category": "tooling",
+      "status": "active"
+    },
+    {
+      "id": "requesting-code-review",
+      "category": "tooling",
+      "status": "active"
+    },
+    {
+      "id": "receiving-code-review",
+      "category": "tooling",
+      "status": "active"
+    },
+    {
+      "id": "writing-skills",
+      "category": "tooling",
+      "status": "active"
+    },
+    {
+      "id": "verification-before-completion",
+      "category": "tooling",
+      "status": "active"
+    },
+    {
+      "id": "subagent-driven-development",
+      "category": "tooling",
       "status": "active"
     },
     {
@@ -827,22 +707,17 @@
       "status": "active"
     },
     {
-      "id": "intelligence-radar",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
       "id": "meta-reflection",
       "category": "cognition",
       "status": "active"
     },
     {
-      "id": "agent-collab-screen1",
-      "category": "trading",
+      "id": "intelligence-radar",
+      "category": "orchestration",
       "status": "active"
     },
     {
-      "id": "screen2-trigger",
+      "id": "agent-collab-screen1",
       "category": "trading",
       "status": "active"
     },
@@ -852,37 +727,7 @@
       "status": "active"
     },
     {
-      "id": "evolution-system-sync",
-      "category": "orchestration",
-      "status": "active"
-    },
-    {
       "id": "agent-collab-gatec",
-      "category": "trading",
-      "status": "active"
-    },
-    {
-      "id": "hermes-feishu-bot-debug",
-      "category": "tooling",
-      "status": "active"
-    },
-    {
-      "id": "feishu-hermes-debug",
-      "category": "trading",
-      "status": "active"
-    },
-    {
-      "id": "6-trading-screen1-framework",
-      "category": "trading",
-      "status": "active"
-    },
-    {
-      "id": "screen1-trigger",
-      "category": "trading",
-      "status": "active"
-    },
-    {
-      "id": "a6-monitor-trigger",
       "category": "trading",
       "status": "active"
     },
@@ -892,7 +737,17 @@
       "status": "active"
     },
     {
-      "id": "screen3-trigger",
+      "id": "6-trading-screen1-framework",
+      "category": "trading",
+      "status": "active"
+    },
+    {
+      "id": "feishu-hermes-debug",
+      "category": "trading",
+      "status": "active"
+    },
+    {
+      "id": "screen1-trigger",
       "category": "trading",
       "status": "active"
     },
@@ -902,17 +757,42 @@
       "status": "active"
     },
     {
+      "id": "screen2-trigger",
+      "category": "trading",
+      "status": "active"
+    },
+    {
+      "id": "evolution-system-sync",
+      "category": "orchestration",
+      "status": "active"
+    },
+    {
+      "id": "a6-monitor-trigger",
+      "category": "trading",
+      "status": "active"
+    },
+    {
+      "id": "hermes-feishu-bot-debug",
+      "category": "tooling",
+      "status": "active"
+    },
+    {
+      "id": "screen3-trigger",
+      "category": "trading",
+      "status": "active"
+    },
+    {
       "id": "process-d-trigger",
       "category": "trading",
       "status": "active"
     },
     {
-      "id": "screen-martin-trading",
+      "id": "agent-a-trading",
       "category": "trading",
       "status": "active"
     },
     {
-      "id": "agent-a-trading",
+      "id": "screen-martin-trading",
       "category": "trading",
       "status": "active"
     },
@@ -929,144 +809,89 @@
   ],
   "edges": [
     {
-      "from": "dream-arch-research-orchestrator",
-      "to": "dream-contradiction-theory",
-      "resolved": true
-    },
-    {
-      "from": "dream-arch-research-orchestrator",
-      "to": "dream-research-workflow",
-      "resolved": true
-    },
-    {
-      "from": "dream-arch-research-orchestrator",
-      "to": "dream-qwen-eval-collab",
-      "resolved": true
-    },
-    {
-      "from": "dream-arch-research-orchestrator",
-      "to": "dream-science-peer-review",
-      "resolved": true
-    },
-    {
-      "from": "dream-arch-research-orchestrator",
-      "to": "dream-eng-mgmt-workflow",
-      "resolved": true
-    },
-    {
-      "from": "dream-research-workflow",
-      "to": "dream-contradiction-theory",
-      "resolved": true
-    },
-    {
-      "from": "dream-research-workflow",
-      "to": "dream-strategy-research",
-      "resolved": true
-    },
-    {
-      "from": "dream-research-workflow",
-      "to": "tavily",
-      "resolved": true
-    },
-    {
-      "from": "dream-research-workflow",
-      "to": "deep-research-pro",
+      "from": "dream-three-tier-collab",
+      "to": "cloud-review.sh",
       "resolved": false
     },
     {
-      "from": "dream-research-workflow",
-      "to": "baidu-scholar-search-skill",
+      "from": "dream-three-tier-collab",
+      "to": "cloud-logs.sh",
       "resolved": false
     },
     {
-      "from": "dream-research-workflow",
-      "to": "bsk",
+      "from": "dream-three-tier-collab",
+      "to": "g4-volatility-gate.py",
       "resolved": false
     },
     {
-      "from": "dream-science-framework-research",
-      "to": "dream-science-cross-disciplinary",
+      "from": "dream-three-tier-collab",
+      "to": "lease.py",
+      "resolved": false
+    },
+    {
+      "from": "dream-three-tier-collab",
+      "to": "docs_sync.sh",
+      "resolved": false
+    },
+    {
+      "from": "dream-three-tier-collab",
+      "to": "lease-guard.yml",
+      "resolved": false
+    },
+    {
+      "from": "dream-three-tier-collab",
+      "to": "dream-code-commit-sync-workflow",
       "resolved": true
     },
     {
-      "from": "dream-genome-factor-workflow",
-      "to": "dream-tdd-dev-workflow",
+      "from": "dream-three-tier-collab",
+      "to": "dream-code-deploy-pipeline",
       "resolved": true
     },
     {
-      "from": "dream-genome-factor-workflow",
-      "to": "dream-contradiction-theory",
+      "from": "dream-three-tier-collab",
+      "to": "dream-bugfix-workflow",
       "resolved": true
     },
     {
-      "from": "dream-genome-factor-workflow",
-      "to": "tee-red-green-progress",
+      "from": "dream-three-tier-collab",
+      "to": "dream-acceptance-verify",
       "resolved": true
     },
     {
-      "from": "dream-genome-factor-workflow",
-      "to": "test-driven-development",
+      "from": "dream-three-tier-collab",
+      "to": "dream-skill-index-governance",
       "resolved": true
     },
     {
-      "from": "dream-skill-index-governance",
-      "to": "hermes-skill-governance",
-      "resolved": false
-    },
-    {
-      "from": "dream-skill-index-governance",
-      "to": "hermes-shadow-verification-gate",
-      "resolved": false
-    },
-    {
-      "from": "dream-skill-index-governance",
-      "to": "hermes-rollback-actuator",
-      "resolved": false
-    },
-    {
-      "from": "dream-science-uncertainty-reasoning",
-      "to": "dream-science-hypothesis-verification",
+      "from": "dream-lint-risk-fix-verify",
+      "to": "dream-acceptance-verify",
       "resolved": true
     },
     {
-      "from": "dream-doc-sync-workflow",
-      "to": "doc_lint.py",
-      "resolved": false
-    },
-    {
-      "from": "dream-doc-sync-workflow",
-      "to": "doc_coverage.py",
-      "resolved": false
-    },
-    {
-      "from": "dream-doc-sync-workflow",
-      "to": "index_generator.py",
-      "resolved": false
-    },
-    {
-      "from": "dream-doc-sync-workflow",
-      "to": "link_checker.py",
-      "resolved": false
-    },
-    {
-      "from": "dream-doc-sync-workflow",
-      "to": "index-ops",
-      "resolved": false
-    },
-    {
-      "from": "dream-module-post-dev-verify-workflow",
-      "to": "dream-doc-sync-workflow",
+      "from": "dream-lint-risk-fix-verify",
+      "to": "dream-code-commit-sync-workflow",
       "resolved": true
     },
     {
-      "from": "dream-module-post-dev-verify-workflow",
-      "to": "dream-code-sync-orphan-scan-workflow",
+      "from": "dream-lint-risk-fix-verify",
+      "to": "safe-service-restart",
       "resolved": true
     },
     {
-      "from": "nature-figure",
-      "to": "nature-shared",
-      "resolved": true
+      "from": "dream-backtest-verify",
+      "to": "bcrm2.data_fetcher",
+      "resolved": false
+    },
+    {
+      "from": "dream-backtest-verify",
+      "to": "washout_trigger_gate",
+      "resolved": false
+    },
+    {
+      "from": "dream-backtest-verify",
+      "to": "washout_detector",
+      "resolved": false
     },
     {
       "from": "dream-code-commit-sync-workflow",
@@ -1104,173 +929,13 @@
       "resolved": true
     },
     {
-      "from": "dream-feature-landing-workflow",
-      "to": "dream-tdd-dev-workflow",
-      "resolved": true
-    },
-    {
-      "from": "dream-feature-landing-workflow",
-      "to": "dream-bugfix-workflow",
-      "resolved": true
-    },
-    {
-      "from": "dream-completion-evolution-workflow",
-      "to": "dream-acceptance-verify",
-      "resolved": true
-    },
-    {
-      "from": "dream-completion-evolution-workflow",
-      "to": "dream-code-commit-sync-workflow",
-      "resolved": true
-    },
-    {
-      "from": "dream-completion-evolution-workflow",
+      "from": "dream-module-post-dev-verify-workflow",
       "to": "dream-doc-sync-workflow",
       "resolved": true
     },
     {
-      "from": "dream-completion-evolution-workflow",
-      "to": "dream-skill-index-governance",
-      "resolved": true
-    },
-    {
-      "from": "dream-completion-evolution-workflow",
-      "to": "mcp_cognitive",
-      "resolved": false
-    },
-    {
-      "from": "dream-subagent-tdd-workflow",
-      "to": "dream-tdd-dev-workflow",
-      "resolved": true
-    },
-    {
-      "from": "dream-subagent-tdd-workflow",
-      "to": "tee-red-green-progress",
-      "resolved": true
-    },
-    {
-      "from": "dream-subagent-tdd-workflow",
-      "to": "test-driven-development",
-      "resolved": true
-    },
-    {
-      "from": "dream-qwen-eval-collab",
-      "to": "bsk",
-      "resolved": false
-    },
-    {
-      "from": "dream-qwen-eval-collab",
-      "to": "skill-creator",
-      "resolved": true
-    },
-    {
-      "from": "dream-eng-mgmt-workflow",
-      "to": "dream-strategy-research",
-      "resolved": true
-    },
-    {
-      "from": "dream-eng-mgmt-workflow",
-      "to": "dream-operation-director",
-      "resolved": true
-    },
-    {
-      "from": "dream-eng-mgmt-workflow",
-      "to": "dream-cost-control",
-      "resolved": true
-    },
-    {
-      "from": "dream-eng-mgmt-workflow",
-      "to": "dream-task-creator",
-      "resolved": false
-    },
-    {
-      "from": "knowledge-ingest",
-      "to": "build_index.py",
-      "resolved": false
-    },
-    {
-      "from": "knowledge-ingest",
-      "to": "cognitive_adapter.py",
-      "resolved": false
-    },
-    {
-      "from": "knowledge-ingest",
-      "to": "index_query_adapter.py",
-      "resolved": false
-    },
-    {
-      "from": "dream-bugfix-workflow",
-      "to": "dream-contradiction-theory",
-      "resolved": true
-    },
-    {
-      "from": "dream-bugfix-workflow",
-      "to": "auto-repair",
-      "resolved": true
-    },
-    {
-      "from": "dream-bugfix-workflow",
-      "to": "test-driven-development",
-      "resolved": true
-    },
-    {
-      "from": "dream-bugfix-workflow",
-      "to": "tee-red-green-progress",
-      "resolved": true
-    },
-    {
-      "from": "dream-code-sync-orphan-scan-workflow",
-      "to": "dream-doc-sync-workflow",
-      "resolved": true
-    },
-    {
-      "from": "dream-code-sync-orphan-scan-workflow",
-      "to": "dream-scattered-file-cleanup",
-      "resolved": true
-    },
-    {
-      "from": "tee-red-green-progress",
-      "to": "recall",
-      "resolved": false
-    },
-    {
-      "from": "tee-red-green-progress",
-      "to": "pytest",
-      "resolved": false
-    },
-    {
-      "from": "dream-science-paper-writing",
-      "to": "dream-science-literature-review",
-      "resolved": true
-    },
-    {
-      "from": "dream-science-paper-writing",
-      "to": "dream-science-hypothesis-verification",
-      "resolved": true
-    },
-    {
-      "from": "dream-science-paper-writing",
-      "to": "dream-science-statistics-check",
-      "resolved": true
-    },
-    {
-      "from": "dream-science-paper-writing",
-      "to": "nature-figure",
-      "resolved": true
-    },
-    {
-      "from": "dream-science-experiment-design",
-      "to": "dream-science-hypothesis-verification",
-      "resolved": true
-    },
-    {
-      "from": "dream-science-experiment-design",
-      "to": "dream-science-statistics-check",
-      "resolved": true
-    },
-    {
-      "from": "dream-science-experiment-design",
-      "to": "dream-backtest",
+      "from": "dream-module-post-dev-verify-workflow",
+      "to": "dream-code-sync-orphan-scan-workflow",
       "resolved": true
     },
     {
@@ -1349,6 +1014,221 @@
       "resolved": false
     },
     {
+      "from": "dream-eng-mgmt-workflow",
+      "to": "dream-strategy-research",
+      "resolved": true
+    },
+    {
+      "from": "dream-eng-mgmt-workflow",
+      "to": "dream-operation-director",
+      "resolved": true
+    },
+    {
+      "from": "dream-eng-mgmt-workflow",
+      "to": "dream-cost-control",
+      "resolved": true
+    },
+    {
+      "from": "dream-eng-mgmt-workflow",
+      "to": "dream-task-creator",
+      "resolved": false
+    },
+    {
+      "from": "dream-qwen-eval-collab",
+      "to": "bailian-api",
+      "resolved": false
+    },
+    {
+      "from": "dream-qwen-eval-collab",
+      "to": "bsk",
+      "resolved": false
+    },
+    {
+      "from": "dream-qwen-eval-collab",
+      "to": "skill-creator",
+      "resolved": true
+    },
+    {
+      "from": "wiki-ingest-trigger",
+      "to": "cognitive_mcp_server.py",
+      "resolved": false
+    },
+    {
+      "from": "wiki-ingest-trigger",
+      "to": "wiki_compiler.py",
+      "resolved": false
+    },
+    {
+      "from": "wiki-ingest-trigger",
+      "to": "cordis-plugin-knowledge-wiki",
+      "resolved": false
+    },
+    {
+      "from": "knowledge-ingest",
+      "to": "build_index.py",
+      "resolved": false
+    },
+    {
+      "from": "knowledge-ingest",
+      "to": "cognitive_adapter.py",
+      "resolved": false
+    },
+    {
+      "from": "knowledge-ingest",
+      "to": "index_query_adapter.py",
+      "resolved": false
+    },
+    {
+      "from": "dream-arch-research-orchestrator",
+      "to": "dream-contradiction-theory",
+      "resolved": true
+    },
+    {
+      "from": "dream-arch-research-orchestrator",
+      "to": "dream-research-workflow",
+      "resolved": true
+    },
+    {
+      "from": "dream-arch-research-orchestrator",
+      "to": "dream-qwen-eval-collab",
+      "resolved": true
+    },
+    {
+      "from": "dream-arch-research-orchestrator",
+      "to": "dream-science-peer-review",
+      "resolved": true
+    },
+    {
+      "from": "dream-arch-research-orchestrator",
+      "to": "dream-eng-mgmt-workflow",
+      "resolved": true
+    },
+    {
+      "from": "debate-topic-selector",
+      "to": "dream-research-workflow",
+      "resolved": true
+    },
+    {
+      "from": "dream-code-sync-orphan-scan-workflow",
+      "to": "dream-doc-sync-workflow",
+      "resolved": true
+    },
+    {
+      "from": "dream-code-sync-orphan-scan-workflow",
+      "to": "dream-scattered-file-cleanup",
+      "resolved": true
+    },
+    {
+      "from": "dreambuddy-hotfix-forward-merge",
+      "to": "git",
+      "resolved": false
+    },
+    {
+      "from": "dreambuddy-hotfix-forward-merge",
+      "to": "dreambuddy-cloud-ops",
+      "resolved": true
+    },
+    {
+      "from": "dreambuddy-hotfix-forward-merge",
+      "to": "safe-service-restart",
+      "resolved": true
+    },
+    {
+      "from": "dreambuddy-hotfix-forward-merge",
+      "to": "dream-code-deploy-pipeline",
+      "resolved": true
+    },
+    {
+      "from": "dream-subagent-tdd-workflow",
+      "to": "dream-tdd-dev-workflow",
+      "resolved": true
+    },
+    {
+      "from": "dream-subagent-tdd-workflow",
+      "to": "tee-red-green-progress",
+      "resolved": true
+    },
+    {
+      "from": "dream-subagent-tdd-workflow",
+      "to": "test-driven-development",
+      "resolved": true
+    },
+    {
+      "from": "dream-completion-evolution-workflow",
+      "to": "dream-acceptance-verify",
+      "resolved": true
+    },
+    {
+      "from": "dream-completion-evolution-workflow",
+      "to": "dream-code-commit-sync-workflow",
+      "resolved": true
+    },
+    {
+      "from": "dream-completion-evolution-workflow",
+      "to": "dream-doc-sync-workflow",
+      "resolved": true
+    },
+    {
+      "from": "dream-completion-evolution-workflow",
+      "to": "dream-skill-index-governance",
+      "resolved": true
+    },
+    {
+      "from": "dream-completion-evolution-workflow",
+      "to": "mcp_cognitive",
+      "resolved": false
+    },
+    {
+      "from": "dream-acceptance-verify",
+      "to": "verification-before-completion",
+      "resolved": true
+    },
+    {
+      "from": "dream-acceptance-verify",
+      "to": "dream-bugfix-workflow",
+      "resolved": true
+    },
+    {
+      "from": "dream-acceptance-verify",
+      "to": "dream-tdd-dev-workflow",
+      "resolved": true
+    },
+    {
+      "from": "dreambuddy-os",
+      "to": "A0-A9系列",
+      "resolved": false
+    },
+    {
+      "from": "dreambuddy-os",
+      "to": "graph-compressor",
+      "resolved": false
+    },
+    {
+      "from": "dreambuddy-os",
+      "to": "chain_guard",
+      "resolved": false
+    },
+    {
+      "from": "dream-bugfix-workflow",
+      "to": "dream-contradiction-theory",
+      "resolved": true
+    },
+    {
+      "from": "dream-bugfix-workflow",
+      "to": "auto-repair",
+      "resolved": true
+    },
+    {
+      "from": "dream-bugfix-workflow",
+      "to": "test-driven-development",
+      "resolved": true
+    },
+    {
+      "from": "dream-bugfix-workflow",
+      "to": "tee-red-green-progress",
+      "resolved": true
+    },
+    {
       "from": "dream-arch-gap-analysis-workflow",
       "to": "dream-research-workflow",
       "resolved": true
@@ -1399,44 +1279,89 @@
       "resolved": true
     },
     {
-      "from": "dream-backtest-verify",
-      "to": "bcrm2.data_fetcher",
-      "resolved": false
-    },
-    {
-      "from": "dream-backtest-verify",
-      "to": "washout_trigger_gate",
-      "resolved": false
-    },
-    {
-      "from": "dream-backtest-verify",
-      "to": "washout_detector",
-      "resolved": false
-    },
-    {
-      "from": "skill-creator",
-      "to": "dream-skill-index-governance",
+      "from": "dreamos-dev",
+      "to": "dream-rea-architecture-query",
       "resolved": true
     },
     {
-      "from": "debate-topic-selector",
-      "to": "dream-research-workflow",
+      "from": "dreamos-dev",
+      "to": "dream-arch-research-orchestrator",
       "resolved": true
     },
     {
-      "from": "wiki-ingest-trigger",
-      "to": "cognitive_mcp_server.py",
+      "from": "dreamos-dev",
+      "to": "dream-tdd-dev-workflow",
+      "resolved": true
+    },
+    {
+      "from": "dreamos-dev",
+      "to": "dream-acceptance-verify",
+      "resolved": true
+    },
+    {
+      "from": "dreamos-dev",
+      "to": "dream-completion-evolution-workflow",
+      "resolved": true
+    },
+    {
+      "from": "dream-trading-chain-monitoring",
+      "to": "15-监控告警系统",
       "resolved": false
     },
     {
-      "from": "wiki-ingest-trigger",
-      "to": "wiki_compiler.py",
+      "from": "dream-trading-chain-monitoring",
+      "to": "23-四层闭环自进化交易架构",
       "resolved": false
     },
     {
-      "from": "wiki-ingest-trigger",
-      "to": "cordis-plugin-knowledge-wiki",
+      "from": "dream-trading-chain-monitoring",
+      "to": "dream-module-post-dev-verify-workflow",
+      "resolved": true
+    },
+    {
+      "from": "dream-trading-chain-monitoring",
+      "to": "dream-bugfix-workflow",
+      "resolved": true
+    },
+    {
+      "from": "dream-feature-landing-workflow",
+      "to": "dream-tdd-dev-workflow",
+      "resolved": true
+    },
+    {
+      "from": "dream-feature-landing-workflow",
+      "to": "dream-bugfix-workflow",
+      "resolved": true
+    },
+    {
+      "from": "dream-rea-architecture-query",
+      "to": "cognitive_mcp",
       "resolved": false
+    },
+    {
+      "from": "dream-rea-architecture-query",
+      "to": "l0_gateway",
+      "resolved": false
+    },
+    {
+      "from": "dream-science-uncertainty-reasoning",
+      "to": "dream-science-hypothesis-verification",
+      "resolved": true
+    },
+    {
+      "from": "dream-science-experiment-design",
+      "to": "dream-science-hypothesis-verification",
+      "resolved": true
+    },
+    {
+      "from": "dream-science-experiment-design",
+      "to": "dream-science-statistics-check",
+      "resolved": true
+    },
+    {
+      "from": "dream-science-experiment-design",
+      "to": "dream-backtest",
+      "resolved": true
     },
     {
       "from": "dream-tdd-dev-workflow",
@@ -1459,18 +1384,23 @@
       "resolved": true
     },
     {
-      "from": "dream-acceptance-verify",
-      "to": "verification-before-completion",
-      "resolved": true
-    },
-    {
-      "from": "dream-acceptance-verify",
-      "to": "dream-bugfix-workflow",
-      "resolved": true
-    },
-    {
-      "from": "dream-acceptance-verify",
+      "from": "dream-genome-factor-workflow",
       "to": "dream-tdd-dev-workflow",
+      "resolved": true
+    },
+    {
+      "from": "dream-genome-factor-workflow",
+      "to": "dream-contradiction-theory",
+      "resolved": true
+    },
+    {
+      "from": "dream-genome-factor-workflow",
+      "to": "tee-red-green-progress",
+      "resolved": true
+    },
+    {
+      "from": "dream-genome-factor-workflow",
+      "to": "test-driven-development",
       "resolved": true
     },
     {
@@ -1479,9 +1409,104 @@
       "resolved": true
     },
     {
-      "from": "dream-science-uncertainty-reasoning",
+      "from": "tee-red-green-progress",
+      "to": "recall",
+      "resolved": false
+    },
+    {
+      "from": "tee-red-green-progress",
+      "to": "pytest",
+      "resolved": false
+    },
+    {
+      "from": "dream-research-workflow",
+      "to": "dream-contradiction-theory",
+      "resolved": true
+    },
+    {
+      "from": "dream-research-workflow",
+      "to": "dream-strategy-research",
+      "resolved": true
+    },
+    {
+      "from": "dream-research-workflow",
+      "to": "tavily",
+      "resolved": true
+    },
+    {
+      "from": "dream-research-workflow",
+      "to": "deep-research-pro",
+      "resolved": false
+    },
+    {
+      "from": "dream-research-workflow",
+      "to": "baidu-scholar-search-skill",
+      "resolved": false
+    },
+    {
+      "from": "dream-research-workflow",
+      "to": "bsk",
+      "resolved": false
+    },
+    {
+      "from": "dream-science-paper-writing",
+      "to": "dream-science-literature-review",
+      "resolved": true
+    },
+    {
+      "from": "dream-science-paper-writing",
       "to": "dream-science-hypothesis-verification",
       "resolved": true
+    },
+    {
+      "from": "dream-science-paper-writing",
+      "to": "dream-science-statistics-check",
+      "resolved": true
+    },
+    {
+      "from": "dream-science-paper-writing",
+      "to": "nature-figure",
+      "resolved": true
+    },
+    {
+      "from": "dream-doc-sync-workflow",
+      "to": "doc_lint.py",
+      "resolved": false
+    },
+    {
+      "from": "dream-doc-sync-workflow",
+      "to": "doc_coverage.py",
+      "resolved": false
+    },
+    {
+      "from": "dream-doc-sync-workflow",
+      "to": "index_generator.py",
+      "resolved": false
+    },
+    {
+      "from": "dream-doc-sync-workflow",
+      "to": "link_checker.py",
+      "resolved": false
+    },
+    {
+      "from": "dream-doc-sync-workflow",
+      "to": "index-ops",
+      "resolved": false
+    },
+    {
+      "from": "dream-skill-index-governance",
+      "to": "hermes-skill-governance",
+      "resolved": false
+    },
+    {
+      "from": "dream-skill-index-governance",
+      "to": "hermes-shadow-verification-gate",
+      "resolved": false
+    },
+    {
+      "from": "dream-skill-index-governance",
+      "to": "hermes-rollback-actuator",
+      "resolved": false
     },
     {
       "from": "nature-figure",
@@ -1489,94 +1514,29 @@
       "resolved": true
     },
     {
-      "from": "dream-science-paper-writing",
-      "to": "dream-science-literature-review",
-      "resolved": true
+      "from": "dream-external-source-pipeline",
+      "to": "sync_external_sources.py",
+      "resolved": false
     },
     {
-      "from": "dream-science-paper-writing",
-      "to": "dream-science-hypothesis-verification",
-      "resolved": true
+      "from": "dream-external-source-pipeline",
+      "to": "merge_external_inbox.py",
+      "resolved": false
     },
     {
-      "from": "dream-science-paper-writing",
-      "to": "dream-science-statistics-check",
-      "resolved": true
+      "from": "dream-external-source-pipeline",
+      "to": "verify_external_sources.py",
+      "resolved": false
     },
     {
-      "from": "dream-science-paper-writing",
-      "to": "nature-figure",
-      "resolved": true
+      "from": "dream-external-source-pipeline",
+      "to": "external_source_weekly.py",
+      "resolved": false
     },
     {
-      "from": "dream-science-experiment-design",
-      "to": "dream-science-hypothesis-verification",
-      "resolved": true
-    },
-    {
-      "from": "dream-science-experiment-design",
-      "to": "dream-science-statistics-check",
-      "resolved": true
-    },
-    {
-      "from": "dream-science-experiment-design",
-      "to": "dream-backtest",
-      "resolved": true
-    },
-    {
-      "from": "dream-science-orchestrator",
-      "to": "dream-research-workflow",
-      "resolved": true
-    },
-    {
-      "from": "dream-science-orchestrator",
-      "to": "dream-science-literature-review",
-      "resolved": true
-    },
-    {
-      "from": "dream-science-orchestrator",
-      "to": "dream-science-cross-disciplinary",
-      "resolved": true
-    },
-    {
-      "from": "dream-science-orchestrator",
-      "to": "dream-science-hypothesis-verification",
-      "resolved": true
-    },
-    {
-      "from": "dream-science-orchestrator",
-      "to": "dream-science-uncertainty-reasoning",
-      "resolved": true
-    },
-    {
-      "from": "dream-science-orchestrator",
-      "to": "dream-science-framework-research",
-      "resolved": true
-    },
-    {
-      "from": "dream-science-orchestrator",
-      "to": "dream-science-statistics-check",
-      "resolved": true
-    },
-    {
-      "from": "dream-science-orchestrator",
-      "to": "dream-science-peer-review",
-      "resolved": true
-    },
-    {
-      "from": "dream-science-orchestrator",
-      "to": "drawio",
-      "resolved": true
-    },
-    {
-      "from": "dream-science-orchestrator",
-      "to": "nature-figure",
-      "resolved": true
-    },
-    {
-      "from": "dream-science-literature-review",
-      "to": "dream-research-workflow",
-      "resolved": true
+      "from": "dream-external-source-pipeline",
+      "to": "core/reflection/harvest.py",
+      "resolved": false
     }
   ]
 }

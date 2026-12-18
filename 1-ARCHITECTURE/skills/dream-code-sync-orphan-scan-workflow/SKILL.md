@@ -1,18 +1,20 @@
 ---
 name: dream-code-sync-orphan-scan-workflow
-description: "Orchestrates 6-step post-commit orphan-component scan + integration + commit lock for frontend src/. Invoke when git commit/push completes, to detect untracked/modified files and orphan .tsx components that should have been wired up but weren't. Catches 'claimed done but not committed' regressions."
+description: Orchestrates 6-step post-commit orphan-component scan + integration + commit lock for frontend src/. Invoke when git commit/push completes, to detect untracked/modified files and orphan .tsx components that should have been wired up but weren't. Catches 'claimed done but not committed' regressions.
 version: 1.0.0
 created: 2026-10-04
-updated: 2026-10-04
+updated: 2026-11-13
 license: Internal
 status: active
 category: orchestration
 triggers: [git commit 完成, git push 完成, 代码同步完成, 孤儿组件扫描, orphan scan, commit 锁定, untracked 检查]
 depends_on: [dream-doc-sync-workflow, dream-scattered-file-cleanup]
 provides: [orphan-component-scan, commit-lock-verification, untracked-file-detection]
-cognitive_links: [VM-1791105132530-a174481c]
+cognitive_links: [VM-1791105132530-a174481c, VM-1794540090416-228f5a90]
+apply_count: 1
+confidence: 0.51
+last_verified: 2026-11-13T03:21:47.339467+00:00
 ---
-
 ## Autonomy Boundary
 
 可自主执行：

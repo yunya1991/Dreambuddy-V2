@@ -26,7 +26,14 @@ from pathlib import Path
 
 REGISTRY = Path(__file__).with_name("registry.json")
 REPORT = Path(__file__).with_name("audit-report.json")
+REPO_ROOT = Path(__file__).resolve().parents[3]
 SAMPLE_LIMIT = 10
+
+
+def resolve_path(raw: str) -> Path:
+    """registry 的 path 为仓库相对路径；兼容历史绝对路径。"""
+    candidate = Path(raw)
+    return candidate if candidate.is_absolute() else REPO_ROOT / candidate
 
 
 def sorted_counts(counter: Counter) -> dict[str, int]:
@@ -46,18 +53,32 @@ def collect(data: dict) -> dict:
         for s in skills
     )
 
-    # 重复同名（跨路径）：只统计指向 ≥2 个不同 path 的 name
-    paths_by_name: dict[str, list[str]] = {}
+    # 同名分两类：alias_folded（同内容副本已折叠，保留 alternate_paths）
+    # 与 name_collision（内容不同，真冲突，需改名决策）
+    records_by_name: dict[str, int] = Counter()
+    alias_entries = []
+    diverged_entries = []
     for s in skills:
         name = s.get("name")
-        if not isinstance(name, str) or not name:
-            continue
-        paths_by_name.setdefault(name, []).append(str(s.get("path", "")))
+        if isinstance(name, str) and name:
+            records_by_name[name] += 1
+        alts = s.get("alternate_paths") or []
+        if alts:
+            alias_entries.append({"name": name, "kept": str(s.get("path", "")), "aliases": alts})
+        if s.get("content_diverged"):
+            diverged_entries.append(
+                {
+                    "name": name,
+                    "kept": str(s.get("path", "")),
+                    "diverged": s.get("diverged_paths") or [],
+                }
+            )
+
     duplicate_names = []
-    for name, paths in paths_by_name.items():
-        distinct = sorted(set(paths))
-        if len(distinct) > 1:
-            duplicate_names.append({"name": name, "path_count": len(distinct), "paths": distinct})
+    for name, count in records_by_name.items():
+        if count > 1:
+            paths = sorted({str(s.get("path", "")) for s in skills if s.get("name") == name})
+            duplicate_names.append({"name": name, "path_count": count, "paths": paths})
     duplicate_names.sort(key=lambda item: item["name"])
     dup_set = {item["name"] for item in duplicate_names}
     duplicate_entries = sum(1 for s in skills if s.get("name") in dup_set)
@@ -67,7 +88,7 @@ def collect(data: dict) -> dict:
     for s in skills:
         path = str(s.get("path", ""))
         try:
-            exists = bool(path) and Path(path).is_file()
+            exists = bool(path) and resolve_path(path).is_file()
         except OSError:
             exists = False  # FAIL-OPEN：异常路径按不存在处理
         if not exists:
@@ -104,6 +125,15 @@ def collect(data: dict) -> dict:
             "count": len(duplicate_names),
             "entry_count": duplicate_entries,
             "entries": duplicate_names,
+        },
+        "alias_folded": {
+            "count": len(alias_entries),
+            "alias_paths": sum(len(item["aliases"]) for item in alias_entries),
+            "entries": alias_entries,
+        },
+        "content_diverged": {
+            "count": len(diverged_entries),
+            "entries": diverged_entries,
         },
         "missing_path": {
             "count": len(missing_paths),
@@ -143,7 +173,12 @@ def print_summary(report: dict) -> None:
     print("category:", report["category_counts"])
     print("role:", report["role_counts"])
     print("tier:", report["tier_counts"])
-    print(f"重复同名(跨路径): {dup['count']} 组 / 涉及 {dup['entry_count']} 条")
+    print(f"同名冲突(内容不同，需改名): {dup['count']} 组 / 涉及 {dup['entry_count']} 条")
+    alias = report.get("alias_folded", {})
+    print(
+        f"同内容副本已折叠: {alias.get('count', 0)} 条（吸收别名路径 {alias.get('alias_paths', 0)} 条）"
+    )
+    print(f"副本内容已分叉（需同步/废弃）: {report.get('content_diverged', {}).get('count', 0)} 条")
     print(f"path 指向不存在: {missing_path['count']} / {report['total']}")
     if missing_path["samples"]:
         print("  样例:", missing_path["samples"][0])

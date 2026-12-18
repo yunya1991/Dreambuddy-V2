@@ -1,18 +1,18 @@
 ---
 name: dream-module-post-dev-verify-workflow
-description: Orchestrates 7-step post-dev module verification: boundary identify → public API list → integration point grep → test run → artifact log check → doc alignment → cognitive closure. Invoke when a module is 'dev complete' to catch 'coded but not wired' regressions before commit.
+description: "Orchestrates 7-step post-dev module verification: boundary identify → public API list → integration point grep → test run → artifact log check → doc alignment → cognitive closure. Invoke when a module is 'dev complete' to catch 'coded but not wired' regressions before commit."
 version: 1.0.0
 created: 2026-10-07
-updated: 2026-10-12
+updated: 2026-10-07
 license: Internal
 status: active
 category: orchestration
 triggers: [模块开发完成, 模块验证, 接入检查, 文档对齐, dev complete, post-dev verify, 模块验收]
 depends_on: [dream-doc-sync-workflow, dream-code-sync-orphan-scan-workflow]
 provides: [module-post-dev-verify, integration-audit, doc-alignment-check]
-cognitive_links: [VM-1791824152250-bc9645da]
-apply_count: 1
+cognitive_links: []
 ---
+
 ## Autonomy Boundary
 
 可自主执行：

@@ -234,6 +234,14 @@ policy:
 }
 ```
 
+### 3.3.1 去重与路径口径（2026-12-18 起）
+
+- `path` 一律写**仓库相对路径**（如 `1-ARCHITECTURE/skills/xxx/SKILL.md`），不再写 `/home/luke/...` 这类绝对路径；本地/云端共用同一份 registry。
+- **一个 name 一条记录**：主索引目录（`1-ARCHITECTURE/skills`）存在同名条目时以其为权威，其余位置（`.trae/skills` 宿主入口副本、`research/` 历史子目录）折叠进 `alternate_paths`。
+- 副本内容与权威不一致 → 该条打 `content_diverged: true` + `diverged_paths`，表示镜像已分叉，需同步或废弃。
+- 无主索引条目且内容不同（跨域同名，如 `6-TRADING` 与 `11-易经推理系统`）→ 全部保留并打 `name_collision: true`，交人工改名。
+- 顶层 `dedupe` 记录折叠统计（`collapsed_entries` / `alias_groups` / `diverged_entries` / `collision_groups`）。
+
 ### 3.4 dep-graph.json 结构
 
 ```json

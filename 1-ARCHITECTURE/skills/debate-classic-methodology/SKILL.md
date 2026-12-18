@@ -1,6 +1,6 @@
 ---
 version: 0.1.0
-name: debate-classic-methodology-—-oxford-式经典辩论赛制
+name: debate-classic-methodology
 category: meta
 status: active
 ---

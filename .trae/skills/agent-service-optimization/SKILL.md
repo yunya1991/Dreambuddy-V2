@@ -1,6 +1,9 @@
 ---
 name: agent-service-optimization
 description: Improve how agents discover and choose DreamBuddy skills and MCP tools. Use when tuning skill descriptions, tool names, SkillHub listings, or routing benchmarks. Not for tool implementation.
+version: 1.0.0
+status: active
+category: meta
 ---
 
 # Agent 服务优化

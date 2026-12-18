@@ -1,5 +1,4 @@
 ---
-version: 0.1.0
 name: evolution-case-ingest
 description: 为自进化系统案例库（washout/washout_reversal/pump_dump_reversal）新增闭环训练案例。Invoke
   when 用户要求为自进化系统增加训练案例、入库市场行情样本、或补充 CBR/KNN 案例库。
@@ -9,19 +8,18 @@ category: trading
 ## Autonomy Boundary
 
 可自主执行：
-- 治理规则检查与合规报告
-- SKILL 索引与生命周期管理
-- 架构同步校验
-- 代码审查与合并建议
+- 工具调用与数据转换
+- 文档格式转换（Markdown/JSON/CSV）
+- 通用查询与搜索操作
+- 代码生成与重构建议
 
 需用户确认：
-- 执行代码合并（merge 到主分支）
-- 修改治理规则本身
-- 执行系统级重启或部署
+- 执行破坏性操作（删除/覆盖重要文件）
+- 修改系统核心配置
 
 禁止：
-- 未经审查直接合并到主分支
-- 修改核心治理规则而不经过审批
+- 未经授权执行不可逆操作
+- 访问未授权的外部资源
 
 
 # 自进化训练案例入库

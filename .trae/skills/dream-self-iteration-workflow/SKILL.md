@@ -1,26 +1,30 @@
 ---
+version: 0.1.0
 name: dream-self-iteration-workflow
-description: Orchestrates L4 self-iteration: hermes reflection (trace analysis →
+description: 'Orchestrates L4 self-iteration: hermes reflection (trace analysis →
+  skill-creator) + param optimization (Bayesian + walk-forward) + case ingest gate
+  (4-dim value assessment) + doc sync (checksum → dream-doc-sync). Invoke for L4 self-iteration,
+  hermes auto-reflection, parameter auto-optimization, case library ingest, or document
+  auto-sync.'
 category: orchestration
-cognitive_links: [VM-1793848990565-ea02feea, VM-1794424979680-fa0ed7d1, VM-1794425319515-89c16dc6, VM-1794708437582-a4d73cd8]
-updated: 2026-11-15
-apply_count: 4
 ---
+
 ## Autonomy Boundary
 
 可自主执行：
-- 工具调用与数据转换
-- 文档格式转换（Markdown/JSON/CSV）
-- 通用查询与搜索操作
-- 代码生成与重构建议
+- 治理规则检查与合规报告
+- SKILL 索引与生命周期管理
+- 架构同步校验
+- 代码审查与合并建议
 
 需用户确认：
-- 执行破坏性操作（删除/覆盖重要文件）
-- 修改系统核心配置
+- 执行代码合并（merge 到主分支）
+- 修改治理规则本身
+- 执行系统级重启或部署
 
 禁止：
-- 未经授权执行不可逆操作
-- 访问未授权的外部资源
+- 未经审查直接合并到主分支
+- 修改核心治理规则而不经过审批
 
 
 # Dream Self-Iteration Workflow
@@ -62,6 +66,20 @@ report = reflector.reflect(hours=24)
 - 涉及 bsk 自动化 ≥ 1 步 → CREATE_SKILL
 - 错误-修复循环 ≥ 2 次 → CREATE_SKILL
 - 否则 → RECORD_ONLY
+
+#### 2.1 SKILL 候选挖掘（前置建议）
+
+在决策树判定前，调用 `skill_candidate_miner` 从认知记忆库挖掘可复用为 SKILL 的候选模式：
+
+```
+from skill_candidate_miner import mine_candidates
+candidates = mine_candidates(min_occurrences=3)
+# candidates: [{pattern, occurrences, sample_memories, suggestion}, ...]
+```
+
+- 出现 ≥ 3 次的模式自动标记为候选
+- 候选列表作为决策树的输入参考（辅助判断是否值得 CREATE_SKILL）
+- FAIL-OPEN：挖掘失败不阻塞主流程
 
 ### 3. 参数自优化（L4.2）
 
