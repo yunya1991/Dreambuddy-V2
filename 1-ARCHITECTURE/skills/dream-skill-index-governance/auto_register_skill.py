@@ -28,7 +28,9 @@ from typing import Any
 # 复用 skill_indexer 的核心函数
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
-    sys.path.insert(0, str(_HERE))
+    sys.path.insert(
+        0, str(_HERE)
+    )  # noqa: guard-sys-path — 技能脚本按目录自举导入（无包结构），存量沿用
 
 from skill_indexer import (  # noqa: E402
     ALL_SKILL_ROOTS,
@@ -39,13 +41,46 @@ from skill_indexer import (  # noqa: E402
 _REGISTRY_DIR = _HERE.parent / "_registry"
 _REPO_ROOT = _HERE.parents[2]  # .../dreambuddy-v2
 
+
+def _finalize_registry() -> None:
+    """build 之后补跑 schema 1.1 迁移并重生成 SKILL_INDEX（FAIL-OPEN）。
+
+    skill_indexer.build 只产 schema 1.0（无 role/tier），直接落盘会让
+    validate_registry 报 E1/E4/E5；因此自动登记必须补这一步。
+    """
+    import subprocess
+
+    try:
+        subprocess.run(
+            [sys.executable, str(_REGISTRY_DIR / "migrate_schema_1_1.py")],
+            cwd=str(_HERE),
+            timeout=120,
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        pass
+    try:
+        from skill_index_generator import generate_skill_index
+
+        generate_skill_index(
+            _REGISTRY_DIR / "registry.json",
+            _REPO_ROOT / "1-ARCHITECTURE" / "工作索引" / "SKILL_INDEX.md",
+        )
+    except Exception:
+        pass
+
+
 # ─────────────────────────────── 认知系统接入 ───────────────────────────────
 # P1-3: 注册成功后通过 record(tags="doc-sync") 触发 dream-doc-sync-workflow
 # FAIL-OPEN：认知系统不可用时主流程不中断
 _COGNITIVE_DIR = _REPO_ROOT / "4-MEMORY" / "9-工具与接口"
 _HAS_COGNITIVE = False
 if _COGNITIVE_DIR.exists() and str(_COGNITIVE_DIR) not in sys.path:
-    sys.path.insert(0, str(_COGNITIVE_DIR))
+    sys.path.insert(
+        0, str(_COGNITIVE_DIR)
+    )  # noqa: guard-sys-path — 技能脚本按目录自举导入（无包结构），存量沿用
 try:
     from cognitive_loop_entry import get_cle  # type: ignore[import-not-found]
 
@@ -263,6 +298,10 @@ def register_skills(
 
             after_registry = build_result.get("registry", {})
             report["registry_count_after"] = after_registry.get("total_count")
+
+            # 3b. build 只产 schema 1.0：补跑 1.1 迁移 + 重生成 SKILL_INDEX，
+            #     否则每次自动登记都会把 role/tier 抹掉（validate E1/E4/E5 失败）。
+            _finalize_registry()
 
             # 4. 检查新 SKILL 是否引入冲突/漂移
             new_names = {d.name for d in unique_targets}

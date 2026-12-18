@@ -106,6 +106,19 @@ verify(memory_id="VM-xxx", success=true)
 
 - ✗ 等"之后有空再写"（事后遗忘率 70%+）
 
+### 4. 任务收尾 — SKILL 自动沉淀（对话时）
+
+任务完成/收尾时执行一次增量沉淀，把本次沉淀的可复用经验转成 `proposed` 草稿（不会自动生效）：
+
+```bash
+python3 1-ARCHITECTURE/skills/dream-skill-index-governance/skill_autosediment.py
+```
+
+- 只生成 `status: proposed` 草稿（双位置落盘：`1-ARCHITECTURE/skills` + `.trae/skills`），正文留 TODO，复核后才改 active；
+- 与 registry 现有 name、与 `_registry/autosediment_rejected.json` 否决清单双向去重，避免重复生成垃圾草稿；
+- `--dry-run` 只看候选；`--reject <name>` 把某个候选永久加入否决清单；
+- 提交时由 `.git/hooks/post-commit` 后台自动跑同一链路（`auto_register_skill` + `skill_autosediment`，FAIL-OPEN 不阻塞提交）。
+
 ## 🎯 质量等级说明
 
 | 等级 | 含义       | 置信度范围 |
