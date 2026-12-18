@@ -380,3 +380,6 @@ scheduler_data/
 
 # 34 前端训练 worker 运行期快照（可重建）
 34-前端应用训练系统/.worker_launcher/
+
+# 2026-12-18 工作区收口：滚动快照不入库（已入库的是 *archive.jsonl.gz 冷备）
+18-数据获取中心/backfill/newsflash_history.jsonl.gz
