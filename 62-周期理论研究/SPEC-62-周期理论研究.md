@@ -87,9 +87,10 @@
 | 层 | 证据 | 允许用法 | 现状 |
 |---|---|---|---|
 | 康波（45–60y） | A（争议）/C（分期） | 仅 `background_label` | 相位表人工维护；两套起止口径并存，标 `disputed` |
-| 库兹涅茨/地产（15–25y） | B | `phase_prior`（条件） | 代理 `HOUST` 1959→814 obs（约 3.3 轮）；房价仅 1987→ |
-| 朱格拉（7–11y） | B | `phase_prior`（条件） | 主代理 `GPDI` 1947→；辅助 `NEWORDER` 1992→417 obs |
-| 基钦/库存（3–5y） | B | `background_label` + `shadow_record_only` | 四阶段口径中美分立；`BUSINV`/`ISRATIO` 1992→417 obs；**2026-12-16 增量检验未通过 → 暂禁 `modulator`** |
+| 库兹涅茨/地产（15–25y） | B | `phase_prior`（条件） | 代理 `HOUST` 1959→815 obs（约 3.3 轮，2026-12-18 已采集并回填 19 DAL）；房价仅 1987→ |
+| 朱格拉（7–11y） | B | `phase_prior`（条件） | 主代理 `GPDI` 1947→（季频，已采集）；辅助 `NEWORDER` 1992→417 obs（未采集） |
+| 基钦/库存（3–5y） | B | `background_label` + `shadow_record_only` | 四阶段口径中美分立；`BUSINV`/`ISRATIO` 1992→418 obs（2026-12-18 已采集并回填 19 DAL）；**2026-12-16 增量检验未通过 → 暂禁 `modulator`** |
+| 基钦分支 · BTC 减半（3.8–4.2y） | C | `background_label` + `shadow_record_only` | 契约 v0.4.0（`parent_cycle=kitchin`，非独立第五周期）；**计算源=11 域 `/api/morph/cycle`（唯一，40 不重复实现）**；拐点为事后识别（新高 + ≥45% 回撤），禁止价格目标；作为基钦分支不参与 1:3:6:18 嵌套 |
 
 > `modulator` 解禁条件：控制美林象限后增量显著（多重检验后仍显著）+ 走前样本外不劣化 + 与美林相关系数 < 0.7。三项同时满足才允许升 `compute_policy.allowed`。
 
@@ -107,6 +108,27 @@
 42 → 43 → 50（链路不变；theory_contract 永不被它们直接读取）
 ```
 
+### 6.1 消费端现状（2026-12-18 复测）
+
+| 消费端 | 引用方式 | 现状 |
+|---|---|---|
+| 40-周期神经网络系统 | 只读 `theory_contract.v1.json`（`scripts/p1b_theory_cycle.py`） | ✅ P1b 已落地（2026-12-18）：读契约相位表与 `compute_policy`，产出 `theory_cycle.json`；契约缺失/schema 不符/`reviewed_at` 超 180 天 → 全层降级、不输出相位、退出 0；产物**不被** P1–P4/P4b 读取（第一阶段零耦合） |
+| 3.1-FRONTEND | `GET /api/theory/contract` + `GET /api/cycle/theory` | ✅ 只读展示：证据 Tab 呈现契约原文，曲线 Tab 呈现宏观三周期（P1b 产物）+ 减半分支（11 域）；两接口均 fail-open 灰显 |
+| 42 / 43 / 50 | 无 | 按 §二 红线永不直读 |
+
+**结论（2026-12-18 更新）**：40 侧已落 P1b 引擎（`scripts/p1b_theory_cycle.py` → `theory_cycle.json`），但**仍不向交易链输出任何周期信号**——产物不被 P1–P4b 读取，且 `direction` 恒为 `null`。可输出上限仍被 `compute_policy` 锁死：康波仅 `background_label`、基钦 `background_label + shadow_record_only`、库兹涅茨/朱格拉 `phase_prior`；四周期 `forbidden` 恒含 `direction_vote`。
+P3 数据已就位（HOUST 815 / BUSINV 418 / ISRATIO 418 行，云端 19 DAL 权威库写入 + 本地只读镜像待空间充足后同步），2026-12-18 首版产物实测（R18 端点修复后口径）：库兹涅茨收缩（3 轮，均长 16.08y，自 2021-05 峰后 66 个月）、朱格拉收缩（8 轮，均长 8.38y，自 2024-10 峰后 26 个月）、基钦主动补库（6 轮，均长 5.62y，影子不计权）；嵌套一致性 1 处告警（基钦 5.62y vs 期望 3.33y，偏差 68.8%，只告警不推断）。
+
+### 6.2 前端只读展示通道（2026-12-17 落地）
+
+- 入口（2026-12-18 起）：侧栏一级「周期」→ `/dashboard/cycle`，四 Tab（总览 / 曲线 / 证据 / 研究建议）；证据 Tab 仍为契约原文，旧 `/dashboard/cycle-theory` 重定向到 `?tab=evidence`
+- 曲线 Tab（2026-12-18 P3）：康波相位带（契约）+ 宏观三周期（`GET /api/cycle/theory` → `theory_cycle.json`）+ 基钦分支减半（11 域）
+- 原入口（2026-12-17 落地，已合并）：`/dashboard/cycle-theory`（`3.1-FRONTEND/src/lib/navigation.ts`）
+- 接口：`GET /api/theory/contract`，只返回契约原文 + `version` / `reviewed_by` / `modified_at`，不返回任何派生量
+- 页面：四周期 / 康波相位 / 资产映射 / 冲突与缺口 四个子 Tab；前端零统计重算，缺失即灰显
+- 边界：只呈现 `compute_policy` 与 `apply_scope` 原文；资产映射一律 `display_only`
+- 待签署：契约 `consumer_rules.allowed_consumers` 当前只列 40，前端作为展示层未进白名单；按 §4.3 契约只能人工 PR 修改，留待人工签署时补齐（不阻塞展示）
+
 ## 七 · 研究计划（独立研究范围：四周期全量）
 
 | 阶段 | 内容 | 交付 |
@@ -117,6 +139,7 @@
 | R4 | 资产映射证据强度分级：哪些只配 `display_only` | `asset_mapping[]` 完整填充 |
 | R5 | 契约定稿 + schema 校验 | `theory_contract.v1.json` 过 schema + 人工评审 |
 | R6 | 移交 40：40 的 P1b 若落地，只读本契约 | 40 侧 fail-open 测试通过 |
+| R15 | P3 数据与引擎：18 采集 HOUST/BUSINV/ISRATIO → 19 DAL；40 P1b 引擎 + 前端曲线 | 见 registry R15（2026-12-18 完成） |
 
 ## 八 · 验收标准
 
@@ -126,6 +149,7 @@
 - **AC4** 40 在契约缺失/schema 不符/过期时，产物与今日完全一致（回归）。
 - **AC5** 62 无任何 `.py` 运行时产物、无定时任务、不写其它域文件。
 - **AC6** 契约改动 100% 经人工 PR，`reviewed_by`/`changelog` 完整。
+- **AC7** 展示端只读：前端只呈现契约字段，零统计重算、不补造相位；契约缺失或解析失败时 fail-open 灰显（不报错、不推断）。
 
 ## 八-B · 验收自查（2026-12-16，契约 v0.2.0）
 
@@ -134,9 +158,10 @@
 | AC1 | 契约过 JSON Schema 且 `forbidden` 恒含 `direction_vote` | ✅ 通过 | Draft2020-12 校验 0 违规；四周期 `forbidden` 均含 `direction_vote` |
 | AC2 | 每条目三栏齐备，无「只叙当可算」 | ✅ 通过 | registry §1 四层均有三栏；黄金/地产映射全部 `display_only`，未进 `allowed` |
 | AC3 | 争议有 `alternatives` + 来源 | ✅ 通过 | 契约 `disputes` 2 条 + registry §3 共 7 条（新增四阶段长度、三次机会节点） |
-| AC4 | 契约缺失/过期时 40 产物不变 | ⚠️ 未触发 | 40 当前**无任何** `theory_contract` 引用（无消费端），fail-open 回归无对象；40 P1b 接入时必须补 |
+| AC4 | 契约缺失/过期时 40 产物不变 | ⚠️ 未触发 | 2026-12-17 复测：全仓 `theory_contract` 引用仅 62/63/前端，40 `scripts/` 无 `theory_cycle`/P1b → 无消费端，fail-open 回归无对象；40 P1b 接入时必须补 |
 | AC5 | 62 无 `.py`、无定时任务、不写他域 | ✅ 通过 | 目录内仅 `.md/.json`；无 cron/launchd；对 63 卡片仅只读引用 |
 | AC6 | 契约改动经人工 PR + changelog 完整 | ✅ 通过 | v0.2.0 已写 `changelog`；`reviewed_by=zhangjiangtao`（2026-12-16 人工签署，方案 A），契约定稿 |
+| AC7 | 展示端只读、零重算、fail-open | ✅ 通过 | `GET /api/theory/contract` 只返回契约原文；`/dashboard/cycle-theory` 四子 Tab 只渲染契约字段；契约不可用时返回 `fail_open=true` 且页面灰显（本地与云端 `c1626fb86` 均实测） |
 
 校验命令（无脚本落地，符合 AC5）：
 
@@ -161,3 +186,13 @@ python3 -c "import json,jsonschema;c=json.load(open('theory_contract.v1.json'));
 | v0.1 | 2026-12-16 | 初稿：定位、SSoT 切分、红线、契约 v1 字段、四周期现状、研究计划 R1–R6、验收 AC1–AC6、退出机制 |
 | v0.2 | 2026-12-16 | 落地：契约升至 v0.2.0（资产映射 5 条、distill 源切到 63）；registry R3/R4/R5 定稿；新增 §八-B 验收自查（AC1/2/3/5 通过，AC4 未触发，AC6 待人工签署） |
 | v0.3 | 2026-12-16 | 契约人工签署：`reviewed_by=zhangjiangtao`，AC6 由 🟡 转 ✅；剩余唯一未闭环项为 AC4/R6（40 无消费端，未触发） |
+| v0.4 | 2026-12-17 | 新增 §6.1 消费端现状（40 零引用、理论周期未接运行时、**当前不能输出周期信号**）与 §6.2 前端只读展示通道（`/dashboard/cycle-theory` + `/api/theory/contract`）；新增 AC7（展示端只读/fail-open）；AC4 证据补 2026-12-17 复测 |
+| v0.5 | 2026-12-18 | 契约升 v0.3.0：新增 `halving`（BTC 4 年减半）条目，schema `cycles` 同步 required；§五 增行；R8 调研+设计稿、R9 条目落地 |
+| v0.6 | 2026-12-18 | 契约升 v0.3.1：减半计算源确权为 11 域 `/api/morph/cycle`（62 只定口径、40 不重复实现）；修正实证天数 369/525/548；`consumer_rules.scope_note` 限定约束仅覆盖 62→40 链路；R10 完成 |
+| v0.7 | 2026-12-18 | 前端 P1 落地：`/dashboard/cycle` 单入口四 Tab（总览/曲线/证据/研究建议），`/dashboard/cycle-theory` 重定向 `?tab=evidence`；零计算、零推断，缺数据灰显「未接入」；R11 完成 |
+| v0.8 | 2026-12-18 | 契约 v0.4.0：减半归入基钦分支（`parent_cycle=kitchin` / `is_branch=true` / `kitchin.branches`）；P2 落地代理 `/api/cycle/halving`（fail-open、剔除 `price_hist`）与基钦分支曲线组件；R12 完成 |
+| v0.9 | 2026-12-18 | 11 侧取窗修复 + 轨迹回填（R13）：删除二次反转、hist 取最新窗口，新增 T_A6；拉 OKX 300 根 + pipeline 回填 300 frame（DB max 2026-12-17）；API 由 731d/深度衰退修正为 971d/66.51%/恐慌 |
+| v1.0 | 2026-12-18 | P3 落地（R15）：18 域 FRED 新增 HOUST/BUSINV/ISRATIO 并回填云端 19 DAL（815/418/418 行）；40 新增 `p1b_theory_cycle.py` + `config/theory_cycle_params.json` + 11 项测试，产物 `theory_cycle.json`（CF 带通 + Bry-Boschan + 端点低置信 + fail-open，direction 恒 null）；前端新增 `/api/cycle/theory` 与曲线 Tab 三行实线；契约升 v0.5.0 仅同步 data_requirements 采集状态；§6.1 消费端现状更新 |
+| v1.1 | 2026-12-18 | P4 落地（R16）：P1b 产物新增 `projection`（仅时间窗口：锚点 + 均长/2 ± 均长/4，`counts_weight=false`，不含价格）；前端右端淡紫带 + 「投影 YYYY-MM ~ YYYY-MM（时间窗·不计权）」chip；43 `cycle4y_t_rel` 补 `proxy_domain=price_position_1460d` 消歧义（不改名、不动逻辑） |
+| v1.2 | 2026-12-18 | 数据消费面补齐（R17）：总览四卡与分层时间轴接入 `/api/cycle/theory`（相位/轮次/均长/投影窗/一致性/数据截止）；新增 18 域 `scripts/fred_dal_refresh.sh`（幂等 + 锁 + 自动 `.backup`），云端 crontab 每日 23:20 刷新 HOUST/BUSINV/ISRATIO/GPDI → 19 DAL，P1b 次日 00:02 读到的即当日数据 |
+| v1.3 | 2026-12-18 | 端点缺陷修复（R18，用户批准方案 1–3）：① 端点保护首尾对称（`guard_obs = min_phase_obs/2`），首尾各 `guard_obs` 个观测不参与极值识别——原实现只在末端防伪谷，但序列首点「恰好是窗口最大」同样会造伪峰（库兹涅茨 1959-01）；② 端点相位降级：`obs_since < confirm_obs`（`max(endpoint_low_conf_periods, guard_obs+1)`）时相位写 `undetermined_endpoint`，保留 `last_confirmed_phase` / `last_confirmed_turning_point`，前端灰显「端点未定」；③ 最短相位 = 周期中值 × 0.25（原 `band[0]×0.5/2` 对朱格拉只折算 1.75y，过松），并加 `min_half_obs = band[0]×0.4` 半周期硬校验（峰谷距过短且振幅未扩大 → 噪声）；`months_since_turn` 改真实日历月。实测相位由「扩张」纠正为「收缩」（库兹涅茨 3 轮/16.08y、朱格拉 8 轮/8.38y），测试 12→15 项全通过，`direction` 仍恒 null，门禁阈值与 §二 红线未改 |

@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>周期视图 · 设计稿 v0.1</title>
+<style>
+  :root{
+    --bg:#0b1220; --panel:#0f1a2b; --panel2:#111c2e; --line:#1e293b;
+    --text:#e2e8f0; --muted:#94a3b8; --dim:#64748b;
+    --accent:#6366f1; --green:#34d399; --amber:#fbbf24; --red:#f87171; --sky:#38bdf8;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+    font-size:12px;line-height:1.5}
+  .wrap{max-width:1180px;margin:0 auto;padding:24px 20px 40px}
+  .num{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums}
+  header h1{font-size:16px;margin:0 0 4px;font-weight:600}
+  .sub{font-size:11px;color:var(--dim)}
+  .warn{margin:12px 0 16px;padding:7px 12px;border:1px solid rgba(251,191,36,.35);
+    background:rgba(251,191,36,.07);color:#fcd34d;border-radius:8px;font-size:11px}
+  .tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+  .tab{padding:7px 14px;border:1px solid var(--line);background:var(--panel);
+    color:var(--muted);border-radius:8px;cursor:pointer;font-size:12px}
+  .tab.on{border-color:rgba(99,102,241,.55);background:linear-gradient(180deg,rgba(99,102,241,.16),rgba(99,102,241,.04));color:#c7d2fe}
+  .panel{border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:14px}
+  .panel h2{font-size:12px;margin:0 0 10px;color:var(--muted);font-weight:600;letter-spacing:.04em}
+  .chips{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:12px}
+  .chip{border:1px solid var(--line);background:var(--panel2);border-radius:10px;padding:9px 10px}
+  .chip .name{font-size:12px;font-weight:600}
+  .chip .meta{font-size:10px;color:var(--dim);margin-top:2px}
+  .tag{display:inline-block;font-size:9px;padding:1px 5px;border-radius:4px;border:1px solid var(--line);
+    color:var(--dim);margin-top:5px}
+  .tag.disputed{border-color:rgba(251,191,36,.4);background:rgba(251,191,36,.08);color:#fcd34d}
+  .tag.shadow{border-style:dashed;border-color:var(--muted);color:var(--muted)}
+  .tag.gray{opacity:.55}
+  .tl{position:relative;margin-top:6px}
+  .tlrow{display:grid;grid-template-columns:74px 1fr;align-items:center;gap:8px;margin-bottom:7px}
+  .tlrow .lbl{font-size:11px;color:var(--muted);text-align:right}
+  .track{position:relative;height:26px;border-radius:5px;background:#0a1526;border:1px solid #16233a;overflow:hidden}
+  .band{position:absolute;top:0;bottom:0;display:flex;align-items:center;justify-content:center;
+    font-size:9.5px;color:#dbeafe;border-right:1px dashed rgba(148,163,184,.25)}
+  .b-rec{background:rgba(52,211,153,.14)}
+  .b-pro{background:rgba(251,191,36,.13)}
+  .b-dow{background:rgba(248,113,113,.13)}
+  .b-dep{background:repeating-linear-gradient(45deg,rgba(148,163,184,.12) 0 6px,rgba(148,163,184,.04) 6px 12px)}
+  .placeholder{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    color:var(--dim);font-size:10px;background:repeating-linear-gradient(90deg,#0d1727 0 14px,#0b1422 14px 28px)}
+  .halving-dot{position:absolute;top:-4px;bottom:-4px;width:2px;background:rgba(56,189,248,.75)}
+  .halving-dot span{position:absolute;top:-15px;left:-14px;font-size:9px;color:var(--sky);white-space:nowrap}
+  .cursor{position:absolute;top:-6px;bottom:-6px;width:1px;background:#f8fafc;opacity:.85}
+  .cursor span{position:absolute;bottom:-16px;left:-10px;font-size:9px;color:#f8fafc}
+  .grid2{display:grid;grid-template-columns:1.55fr 1fr;gap:12px}
+  .kv{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #16233a;font-size:11px}
+  .kv:last-child{border-bottom:0}
+  .kv .k{color:var(--dim)}
+  .chartbox{border:1px solid var(--line);background:var(--panel2);border-radius:10px;padding:10px 10px 6px;margin-bottom:10px}
+  .chartbox .hd{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px}
+  .chartbox .ttl{font-size:11.5px;font-weight:600}
+  .chartbox .note{font-size:9.5px;color:var(--dim)}
+  .legend{display:flex;gap:12px;font-size:9.5px;color:var(--muted);margin-top:2px;flex-wrap:wrap}
+  .sw{display:inline-block;width:14px;height:0;border-top:2px solid #cbd5e1;vertical-align:middle;margin-right:4px}
+  .sw.dash{border-top-style:dashed;border-color:#818cf8}
+  .sw.fade{border-color:rgba(203,213,225,.35)}
+  table{width:100%;border-collapse:collapse;font-size:11px}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #16233a}
+  th{color:var(--dim);font-weight:500;font-size:10px}
+  .ev{font-size:9.5px;padding:1px 5px;border-radius:4px;border:1px solid}
+  .evA{border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.08);color:#6ee7b7}
+  .evB{border-color:rgba(56,189,248,.4);background:rgba(56,189,248,.08);color:#7dd3fc}
+  .evC{border-color:rgba(251,191,36,.4);background:rgba(251,191,36,.08);color:#fcd34d}
+  .cards{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .card{border:1px solid var(--line);background:var(--panel2);border-radius:10px;padding:10px 12px}
+  .card .ct{font-size:11.5px;font-weight:600;margin-bottom:6px}
+  .card .row{display:flex;justify-content:space-between;padding:3px 0;font-size:10.5px}
+  .card .row .k{color:var(--dim)}
+  .foot{margin-top:14px;font-size:9.5px;color:var(--dim)}
+  .hidden{display:none}
+  .badge{font-size:9px;border:1px solid var(--line);border-radius:4px;padding:1px 5px;color:var(--dim)}
+  @media (max-width:900px){.chips{grid-template-columns:repeat(2,1fr)}.grid2{grid-template-columns:1fr}.cards{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>周期视图 · 统一入口设计稿</h1>
+    <div class="sub">62-周期理论研究 口径 × 40-周期神经网络系统 运行时 · 深色体系对齐现有 dashboard</div>
+  </header>
+
+  <div class="warn">
+    设计稿·示意数据（非真实产物）。红线：本视图不产方向票、不写 macro_constraint caps；投影仅表示相位/时间窗口，不表示价格。
+    <span class="num">契约 v0.4.0</span> · 数据截止 <span class="num">2026-12-17</span>
+  </div>
+
+  <div class="tabs">
+    <button class="tab on" data-tab="overview">总览</button>
+    <button class="tab" data-tab="curves">曲线</button>
+    <button class="tab" data-tab="evidence">证据</button>
+    <button class="tab" data-tab="research">研究建议（40）</button>
+  </div>
+
+  <!-- 总览 -->
+  <section id="overview">
+    <div class="chips">
+      <div class="chip"><div class="name">康波</div><div class="meta num">萧条 2019 → 2030</div><span class="tag disputed">口径存争议</span></div>
+      <div class="chip"><div class="name">库兹涅茨 / 地产</div><div class="meta">待接入</div><span class="tag gray">phase_prior（条件）</span></div>
+      <div class="chip"><div class="name">朱格拉</div><div class="meta">待接入</div><span class="tag gray">phase_prior（条件）</span></div>
+      <div class="chip"><div class="name">基钦 / 库存</div><div class="meta">影子 · 含减半分支</div><span class="tag shadow">不计权</span></div>
+      <div class="chip"><div class="name">└ 减半 4y</div><div class="meta num">基钦分支 · 第 4 轮</div><span class="tag shadow">shadow_record_only</span></div>
+    </div>
+
+    <div class="grid2">
+      <div class="panel">
+        <h2>多周期分层时间轴</h2>
+        <div class="tl">
+          <div class="tlrow">
+            <div class="lbl">康波 45–60y</div>
+            <div class="track">
+              <div class="band b-rec" style="left:0;width:22%">回升</div>
+              <div class="band b-pro" style="left:22%;width:29%">繁荣</div>
+              <div class="band b-dow" style="left:51%;width:26%">衰退</div>
+              <div class="band b-dep" style="left:77%;width:23%">萧条 · disputed</div>
+              <div class="cursor" style="left:88%"><span>now</span></div>
+            </div>
+          </div>
+          <div class="tlrow">
+            <div class="lbl">库兹涅茨 15–25y</div>
+            <div class="track"><div class="placeholder">未接入（数据未采集，不补造）</div></div>
+          </div>
+          <div class="tlrow">
+            <div class="lbl">朱格拉 7–11y</div>
+            <div class="track"><div class="placeholder">未接入（数据未采集，不补造）</div></div>
+          </div>
+          <div class="tlrow">
+            <div class="lbl">基钦 3–5y</div>
+            <div class="track">
+              <div class="band b-dep" style="left:0;width:100%">影子记录 · 不计权（斜纹=未进入计权）</div>
+              <div class="cursor" style="left:88%"></div>
+            </div>
+          </div>
+          <div class="tlrow">
+            <div class="lbl">└ 减半 4y</div>
+            <div class="track">
+              <div class="halving-dot" style="left:12%"><span>2012</span></div>
+              <div class="halving-dot" style="left:38%"><span>2016</span></div>
+              <div class="halving-dot" style="left:65%"><span>2020</span></div>
+              <div class="halving-dot" style="left:85%"><span>2024</span></div>
+              <div class="halving-dot" style="left:97%"><span>2028e</span></div>
+              <div class="cursor" style="left:88%"><span>now</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="foot">横轴 1982 → 2035，线性；相位带为文献/产物口径，虚线边界=相位切换，斜纹=不入计权或存争议。</div>
+      </div>
+
+      <div class="panel">
+        <h2>相位组合与印证</h2>
+        <div class="kv"><span class="k">嵌套一致性 1:3:6:18</span><span>无违例</span></div>
+        <div class="kv"><span class="k">可计权周期</span><span>库兹涅茨 / 朱格拉（未就绪）</span></div>
+        <div class="kv"><span class="k">仅展示/影子</span><span>康波 / 基钦 / 减半</span></div>
+        <div class="kv"><span class="k">美林象限（40）</span><span>复苏 · confidence medium</span></div>
+        <div class="kv"><span class="k">理论 vs 真实背离</span><span class="num">0 次（近 90 天）</span></div>
+        <div class="kv"><span class="k">背离处置</span><span>只降置信度，不改方向</span></div>
+        <div class="foot" style="margin-top:8px">理论=预期，FEDFUNDS=真实；背离记录写入产物，供研究复盘，不参与下单。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 曲线 -->
+  <section id="curves" class="hidden">
+    <div class="panel">
+      <h2>实际与投影（实线=实际，虚线=投影，浅带=置信区间）</h2>
+
+      <div class="chartbox">
+        <div class="hd"><div class="ttl">康波 · 长波背景线</div><div class="note">仅背景线 + 人工相位带；禁止滤波自算、禁止统计投影</div></div>
+        <svg viewBox="0 0 900 96" width="100%" height="96">
+          <rect x="0" y="0" width="900" height="96" fill="#0a1526"/>
+          <rect x="0" y="0" width="198" height="96" fill="rgba(52,211,153,.10)"/>
+          <rect x="198" y="0" width="261" height="96" fill="rgba(251,191,36,.09)"/>
+          <rect x="459" y="0" width="234" height="96" fill="rgba(248,113,113,.09)"/>
+          <rect x="693" y="0" width="207" height="96" fill="rgba(148,163,184,.10)" stroke="rgba(148,163,184,.25)" stroke-dasharray="4 3"/>
+          <polyline fill="none" stroke="#cbd5e1" stroke-width="1.6"
+            points="0,70 60,62 110,44 170,30 230,34 290,22 350,30 410,18 470,26 530,40 590,34 650,52 710,62 770,58 830,68 900,60"/>
+          <line x1="0" y1="48" x2="900" y2="48" stroke="rgba(148,163,184,.25)" stroke-dasharray="3 4"/>
+          <text x="8" y="12" fill="#94a3b8" font-size="9">log 长期商品/批发物价（文献序列，示意）</text>
+        </svg>
+        <div class="legend"><span><i class="sw"></i>历史</span><span>相位带：回升 / 繁荣 / 衰退 / 萧条（斜纹=disputed）</span><span>下一相位窗口：2030（文献，非统计）</span></div>
+      </div>
+
+      <div class="chartbox">
+        <div class="hd"><div class="ttl">朱格拉 / 库兹涅茨 · 归一化周期分量</div><div class="note">数据未采集 → 灰显占位，不画任何点</div></div>
+        <svg viewBox="0 0 900 96" width="100%" height="96">
+          <rect x="0" y="0" width="900" height="96" fill="#0b1422"/>
+          <text x="450" y="50" fill="#475569" font-size="10" text-anchor="middle">待接入：GPDI / HOUST → 带通 + Bry-Boschan 转折点</text>
+        </svg>
+        <div class="legend"><span>数据门槛未满足时保留占位，避免「看起来有曲线」的假确定性</span></div>
+      </div>
+
+      <div class="chartbox">
+        <div class="hd"><div class="ttl">基钦 · 库存周期四象限（影子）</div><div class="note">投影段为 shadow_record_only：只记录、不计权</div></div>
+        <svg viewBox="0 0 900 120" width="100%" height="120">
+          <rect x="0" y="0" width="900" height="120" fill="#0a1526"/>
+          <line x1="0" y1="60" x2="900" y2="60" stroke="rgba(148,163,184,.22)" stroke-dasharray="3 4"/>
+          <polyline fill="none" stroke="#cbd5e1" stroke-width="1.5"
+            points="0,74 60,52 120,38 180,44 240,58 300,70 360,62 420,48 480,40 540,52 600,66 660,58 720,44 780,50"/>
+          <polyline fill="none" stroke="#7dd3fc" stroke-width="1.3" stroke-dasharray="5 3"
+            points="0,82 60,66 120,54 180,58 240,68 300,78 360,72 420,62 480,54 540,64 600,74 660,68 720,58 780,62"/>
+          <path d="M780,50 L900,34 L900,58 L780,50 Z" fill="rgba(129,140,248,.18)" stroke="none"/>
+          <line x1="780" y1="0" x2="780" y2="120" stroke="rgba(148,163,184,.35)" stroke-dasharray="3 3"/>
+          <polyline fill="none" stroke="#818cf8" stroke-width="1.5" stroke-dasharray="5 3" points="780,50 900,38"/>
+          <text x="790" y="14" fill="#a5b4fc" font-size="9">投影：相位窗口（不计权）</text>
+          <text x="8" y="14" fill="#94a3b8" font-size="9">实线=库存同比 · 虚线=营收同比 · 右侧虚线=投影</text>
+        </svg>
+        <div class="legend"><span><i class="sw"></i>实际</span><span><i class="sw dash"></i>投影</span><span>右端阴影=置信区间</span></div>
+      </div>
+
+      <div class="chartbox">
+        <div class="hd"><div class="ttl">BTC 减半 · 形态曲线（11 域计算）</div><div class="note">source=11 /api/morph/cycle；纵轴为归一化形态 level，非价格；只画时间窗，不画价格目标</div></div>
+        <svg viewBox="0 0 900 130" width="100%" height="130">
+          <rect x="0" y="0" width="900" height="130" fill="#0a1526"/>
+          <rect x="480" y="0" width="70" height="130" fill="rgba(56,189,248,.08)"/>
+          <rect x="640" y="0" width="60" height="130" fill="rgba(248,113,113,.08)"/>
+          <text x="486" y="12" fill="#7dd3fc" font-size="9">历史顶部窗 369/525/548d</text>
+          <text x="646" y="12" fill="#fca5a5" font-size="9">历史底部窗 ~363–413d</text>
+          <polyline fill="none" stroke="rgba(148,163,184,.85)" stroke-width="1.3"
+            points="0,108 80,96 160,70 240,54 320,40 400,30 480,22 520,34 600,56 660,82 720,96 800,104 900,100"/>
+          <polyline fill="none" stroke="rgba(251,191,36,.8)" stroke-width="1.2"
+            points="0,110 80,100 160,78 240,62 320,50 400,42 480,36 520,44 600,64 660,86 720,98 800,106 900,102"/>
+          <polyline fill="none" stroke="rgba(52,211,153,.8)" stroke-width="1.2"
+            points="0,112 80,104 160,84 240,68 320,56 400,48 480,42 520,50 600,70 660,90 720,100 800,108 900,104"/>
+          <polyline fill="none" stroke="rgba(113,113,122,.75)" stroke-width="1.2"
+            points="0,114 80,108 160,92 240,76 320,64 400,56 480,50 520,58 600,76 660,94 720,102 800,110 900,106"/>
+          <text x="8" y="14" fill="#94a3b8" font-size="9">历史 3 轮参考 + 当前理论曲线（level，非价格）</text>
+        </svg>
+        <div class="legend"><span>只展示「时间聚类 + 幅度递减」；S2F / 彩虹带 / Pi Cycle 已失效，禁止作为当前判据</span></div>
+      </div>
+
+      <div class="foot">端点规则：末端 6 期统一 opacity 40% + 「低置信（端点）」；投影段起点必标数据截止；任何图不出现目标价、目标区间。</div>
+    </div>
+  </section>
+
+  <!-- 证据 -->
+  <section id="evidence" class="hidden">
+    <div class="panel">
+      <h2>证据等级与用法上限</h2>
+      <table>
+        <thead><tr><th>周期</th><th>证据</th><th>允许用法</th><th>禁止</th><th>数据状态</th></tr></thead>
+        <tbody>
+          <tr><td>康波</td><td><span class="ev evA">A/C</span></td><td>background_label</td><td>direction_vote / phase_prior / modulator / macro_constraint</td><td>相位表人工维护 · disputed</td></tr>
+          <tr><td>库兹涅茨</td><td><span class="ev evB">B</span></td><td>phase_prior（条件）/ background_label</td><td>direction_vote / macro_constraint</td><td>HOUST 可得未采集</td></tr>
+          <tr><td>朱格拉</td><td><span class="ev evB">B</span></td><td>phase_prior（条件）/ background_label</td><td>direction_vote / macro_constraint</td><td>GPDI collected（链路未接）</td></tr>
+          <tr><td>基钦</td><td><span class="ev evB">B</span></td><td>background_label / shadow_record_only</td><td>四项全禁（增量检验未过）</td><td>BUSINV/ISRATIO 可得未采集</td></tr>
+          <tr><td>基钦分支 · BTC 减半</td><td><span class="ev evC">C</span></td><td>background_label / shadow_record_only</td><td>四项全禁（事后识别，非实时记录）</td><td>11 域 /api/morph/cycle</td></tr>
+        </tbody>
+      </table>
+      <div class="foot">用法上限直接来自 62 契约 compute_policy；前端只渲染，不推断、不改写。BTC 减半已入契约 v0.4.0（R12），归入基钦分支，计算源=11 `/api/morph/cycle`。</div>
+    </div>
+
+    <div class="panel" style="margin-top:12px">
+      <h2>数据门槛 · 新鲜度 · 解禁条件</h2>
+      <table>
+        <thead><tr><th>序列</th><th>区间</th><th>状态</th><th>阻塞</th></tr></thead>
+        <tbody>
+          <tr><td class="num">HOUST</td><td class="num">1959-01 → 2026-10</td><td>可得未采集</td><td>库兹涅茨曲线</td></tr>
+          <tr><td class="num">GPDI</td><td class="num">1947-01 → 2026-07</td><td>已采集</td><td>日更链未读</td></tr>
+          <tr><td class="num">BUSINV / ISRATIO</td><td class="num">1992-01 → 2026-09</td><td>可得未采集</td><td>基钦 US 口径</td></tr>
+          <tr><td>CN 产成品存货 / 营收同比</td><td>—</td><td>不可得</td><td>基钦 CN 口径降级</td></tr>
+        </tbody>
+      </table>
+      <div class="foot">基钦解禁三条：控制美林象限后增量显著（多重检验）+ 走前样本外不劣化 + 与美林 max|corr|&lt;0.7，同时满足才允许升 modulator。</div>
+    </div>
+  </section>
+
+  <!-- 研究建议 -->
+  <section id="research" class="hidden">
+    <div class="panel">
+      <h2>40 现有内容整体平移到本 Tab（不删除、不改语义）</h2>
+      <div class="cards">
+        <div class="card">
+          <div class="ct">真实周期（美林时钟锚）</div>
+          <div class="row"><span class="k">锚指标</span><span>FEDFUNDS</span></div>
+          <div class="row"><span class="k">周期状态</span><span>复苏</span></div>
+          <div class="row"><span class="k">原始置信度</span><span>medium</span></div>
+        </div>
+        <div class="card">
+          <div class="ct">技术锚（MA200）</div>
+          <div class="row"><span class="k">BTC</span><span style="color:var(--green)">▲ 站上</span></div>
+          <div class="row"><span class="k">ETH</span><span style="color:var(--red)">▼ 跌破</span></div>
+        </div>
+        <div class="card">
+          <div class="ct">P4 策略映射（研究建议）</div>
+          <div class="row"><span class="k">建议姿态</span><span>中性偏多</span></div>
+          <div class="row"><span class="k">仓位区间</span><span class="num">30% - 50%</span></div>
+        </div>
+        <div class="card">
+          <div class="ct">X0 执行层 / 产物清单</div>
+          <div class="row"><span class="k">X1 门槛</span><span class="num">42 / 60 样本</span></div>
+          <div class="row"><span class="k">产物</span><span class="num">cycle_state.json 等</span></div>
+        </div>
+      </div>
+      <div class="foot">研究建议与交易 UI 隔离；理论周期不进入本条建议链，避免「研究口径」与「可执行口径」混在一起。</div>
+    </div>
+  </section>
+
+  <div class="foot">
+    设计稿 v0.1 · 2026-12-18 · 配套文档：62-周期理论研究/docs/RESEARCH-周期曲线与页面重构-v0.1.md
+  </div>
+</div>
+
+<script>
+  const tabs = document.querySelectorAll('.tab');
+  const sections = { overview: document.getElementById('overview'), curves: document.getElementById('curves'), evidence: document.getElementById('evidence'), research: document.getElementById('research') };
+  tabs.forEach(t => t.addEventListener('click', () => {
+    tabs.forEach(x => x.classList.remove('on'));
+    t.classList.add('on');
+    Object.entries(sections).forEach(([k, el]) => el.classList.toggle('hidden', k !== t.dataset.tab));
+  }));
+</script>
+</body>
+</html>
