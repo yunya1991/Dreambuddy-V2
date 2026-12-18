@@ -122,7 +122,9 @@ P3 数据已就位（HOUST 815 / BUSINV 418 / ISRATIO 418 行，云端 19 DAL �
 ### 6.2 前端只读展示通道（2026-12-17 落地）
 
 - 入口（2026-12-18 起）：侧栏一级「周期」→ `/dashboard/cycle`，四 Tab（总览 / 曲线 / 证据 / 研究建议）；证据 Tab 仍为契约原文，旧 `/dashboard/cycle-theory` 重定向到 `?tab=evidence`
-- 曲线 Tab（2026-12-18 P3）：康波相位带（契约）+ 宏观三周期（`GET /api/cycle/theory` → `theory_cycle.json`）+ 基钦分支减半（11 域）
+- 曲线 Tab（2026-12-18 P3/P4/P5）：康波相位带（契约）+ 宏观三周期（`GET /api/cycle/theory` → `theory_cycle.json`）+ 基钦分支减半（11 域）
+- 曲线 Tab 重点节点（2026-12-18 P5，R19）：三周期卡的算法转折点（峰/谷）、结构性断点、投影时间窗、端点低置信区、数据截止点，以及康波相位块、减半分支的历史/预测分界与理论里程碑，均为可点对象（原生 `button`，键盘可达，×/Esc 关闭），点击在**卡片内**展开详情条；详情只复述产物已有字段（类型 / 时间 / 判定口径 / 该层相位 / 数据截止 / 计权状态），不做任何重算与推断。节点锚定按「最近采样点（±3 月）」对齐——库兹涅茨/朱格拉序列为降采样月份（间隔 1–3 月），按月份字符串精确匹配会静默丢节点
+- `GET /api/cycle/theory` 白名单字段（P5 补）：`last_confirmed_phase` / `last_confirmed_turning_point` / `phase_months` / `confirmed` / `endpoint_low_conf_periods`，均只读透传，不新增派生量
 - 原入口（2026-12-17 落地，已合并）：`/dashboard/cycle-theory`（`3.1-FRONTEND/src/lib/navigation.ts`）
 - 接口：`GET /api/theory/contract`，只返回契约原文 + `version` / `reviewed_by` / `modified_at`，不返回任何派生量
 - 页面：四周期 / 康波相位 / 资产映射 / 冲突与缺口 四个子 Tab；前端零统计重算，缺失即灰显
@@ -138,8 +140,9 @@ P3 数据已就位（HOUST 815 / BUSINV 418 / ISRATIO 418 行，云端 19 DAL �
 | R3 | 口径冲突裁决：中周期 6 vs 9、第五次康波起止、库存中美口径 | registry 冲突表 + 契约 `disputes[]` 定稿 |
 | R4 | 资产映射证据强度分级：哪些只配 `display_only` | `asset_mapping[]` 完整填充 |
 | R5 | 契约定稿 + schema 校验 | `theory_contract.v1.json` 过 schema + 人工评审 |
-| R6 | 移交 40：40 的 P1b 若落地，只读本契约 | 40 侧 fail-open 测试通过 |
+| R6 | 移交 40：40 的 P1b 若落地，只读本契约 | ✅ 完成（2026-12-18）：40 `scripts/p1b_theory_cycle.py` 只读 `theory_contract.v1.json`（`reviewed_at` 超 180 天/缺失/schema 不符 → 全层降级、不输出相位、退出 0），fail-open 已由 40 侧 15 项测试覆盖 |
 | R15 | P3 数据与引擎：18 采集 HOUST/BUSINV/ISRATIO → 19 DAL；40 P1b 引擎 + 前端曲线 | 见 registry R15（2026-12-18 完成） |
+| R19 | P5 曲线重点节点交互 + 丢节点修复 | 见 registry R19（2026-12-18 完成） |
 
 ## 八 · 验收标准
 
@@ -158,7 +161,7 @@ P3 数据已就位（HOUST 815 / BUSINV 418 / ISRATIO 418 行，云端 19 DAL �
 | AC1 | 契约过 JSON Schema 且 `forbidden` 恒含 `direction_vote` | ✅ 通过 | Draft2020-12 校验 0 违规；四周期 `forbidden` 均含 `direction_vote` |
 | AC2 | 每条目三栏齐备，无「只叙当可算」 | ✅ 通过 | registry §1 四层均有三栏；黄金/地产映射全部 `display_only`，未进 `allowed` |
 | AC3 | 争议有 `alternatives` + 来源 | ✅ 通过 | 契约 `disputes` 2 条 + registry §3 共 7 条（新增四阶段长度、三次机会节点） |
-| AC4 | 契约缺失/过期时 40 产物不变 | ⚠️ 未触发 | 2026-12-17 复测：全仓 `theory_contract` 引用仅 62/63/前端，40 `scripts/` 无 `theory_cycle`/P1b → 无消费端，fail-open 回归无对象；40 P1b 接入时必须补 |
+| AC4 | 契约缺失/过期时 40 产物不变 | ✅ 通过（2026-12-18 复测） | 40 P1b 已消费契约；`reviewed_at` 超 180 天 / 缺失 / schema 不符 → 全层降级、不输出相位、`exit 0`，不阻塞日更；40 侧 15 项测试覆盖 fail-open |
 | AC5 | 62 无 `.py`、无定时任务、不写他域 | ✅ 通过 | 目录内仅 `.md/.json`；无 cron/launchd；对 63 卡片仅只读引用 |
 | AC6 | 契约改动经人工 PR + changelog 完整 | ✅ 通过 | v0.2.0 已写 `changelog`；`reviewed_by=zhangjiangtao`（2026-12-16 人工签署，方案 A），契约定稿 |
 | AC7 | 展示端只读、零重算、fail-open | ✅ 通过 | `GET /api/theory/contract` 只返回契约原文；`/dashboard/cycle-theory` 四子 Tab 只渲染契约字段；契约不可用时返回 `fail_open=true` 且页面灰显（本地与云端 `c1626fb86` 均实测） |
@@ -196,3 +199,4 @@ python3 -c "import json,jsonschema;c=json.load(open('theory_contract.v1.json'));
 | v1.1 | 2026-12-18 | P4 落地（R16）：P1b 产物新增 `projection`（仅时间窗口：锚点 + 均长/2 ± 均长/4，`counts_weight=false`，不含价格）；前端右端淡紫带 + 「投影 YYYY-MM ~ YYYY-MM（时间窗·不计权）」chip；43 `cycle4y_t_rel` 补 `proxy_domain=price_position_1460d` 消歧义（不改名、不动逻辑） |
 | v1.2 | 2026-12-18 | 数据消费面补齐（R17）：总览四卡与分层时间轴接入 `/api/cycle/theory`（相位/轮次/均长/投影窗/一致性/数据截止）；新增 18 域 `scripts/fred_dal_refresh.sh`（幂等 + 锁 + 自动 `.backup`），云端 crontab 每日 23:20 刷新 HOUST/BUSINV/ISRATIO/GPDI → 19 DAL，P1b 次日 00:02 读到的即当日数据 |
 | v1.3 | 2026-12-18 | 端点缺陷修复（R18，用户批准方案 1–3）：① 端点保护首尾对称（`guard_obs = min_phase_obs/2`），首尾各 `guard_obs` 个观测不参与极值识别——原实现只在末端防伪谷，但序列首点「恰好是窗口最大」同样会造伪峰（库兹涅茨 1959-01）；② 端点相位降级：`obs_since < confirm_obs`（`max(endpoint_low_conf_periods, guard_obs+1)`）时相位写 `undetermined_endpoint`，保留 `last_confirmed_phase` / `last_confirmed_turning_point`，前端灰显「端点未定」；③ 最短相位 = 周期中值 × 0.25（原 `band[0]×0.5/2` 对朱格拉只折算 1.75y，过松），并加 `min_half_obs = band[0]×0.4` 半周期硬校验（峰谷距过短且振幅未扩大 → 噪声）；`months_since_turn` 改真实日历月。实测相位由「扩张」纠正为「收缩」（库兹涅茨 3 轮/16.08y、朱格拉 8 轮/8.38y），测试 12→15 项全通过，`direction` 仍恒 null，门禁阈值与 §二 红线未改 |
+| v1.4 | 2026-12-18 | 曲线重点节点交互（R19，P5+）：三周期卡新增可点节点（算法转折点/结构性断点/投影窗/端点低置信区/数据截止）、康波相位块与减半分支（历史-预测分界、`cycle4y.milestones` chip），点击在卡内展开详情条（只复述产物字段：类型/时间/判定口径/该层相位/数据截止/计权），原生 `button` 可键盘操作、×/Esc 关闭；修复静默丢节点（降采样月份按最近点 ±3 月对齐，库兹涅茨节点 4→6）；`/api/cycle/theory` 白名单补 `last_confirmed_phase` / `last_confirmed_turning_point` / `phase_months` / `confirmed` / `endpoint_low_conf_periods`（只读透传）；新增前端 `cycle-nodes.test.tsx` 5 例。契约未改（仍 v0.5.0），`direction` 仍恒 null |

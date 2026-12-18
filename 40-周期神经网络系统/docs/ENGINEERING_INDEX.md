@@ -12,7 +12,7 @@
 | [docs/SPEC_encoder_trend_classifier.md](./SPEC_encoder_trend_classifier.md) | P6 Encoder 趋势判别模型（三屏 token → UP/DOWN/NEUTRAL） |
 | [docs/SPEC_execution_layer.md](./SPEC_execution_layer.md) | 独立执行层（路 3 验证场） |
 | [docs/PROPOSAL-E2-PREREG-CHANGE-v0.1.md](./PROPOSAL-E2-PREREG-CHANGE-v0.1.md) | E2 预注册变更（重训后通过同口径基线） |
-| [docs/RESEARCH-周期理论应用-v0.1.md](./RESEARCH-周期理论应用-v0.1.md) | 康波/中周期/短周期调研（**工程视角快照**）：口径表、可算代理与数据门槛、应用矩阵、P1b 设计。口径 SSoT 已迁 [62-周期理论研究](../../62-周期理论研究/SPEC-62-周期理论研究.md) 契约 v0.5.0；**P1b 已实现**（[scripts/p1b_theory_cycle.py](../scripts/p1b_theory_cycle.py) → `theory_cycle.json`，日更链 fail-open 挂载、不被 P1–P4b 读取，`direction` 恒 null）；前端入口 `/dashboard/cycle?tab=curves`（只读展示） |
+| [docs/RESEARCH-周期理论应用-v0.1.md](./RESEARCH-周期理论应用-v0.1.md) | 康波/中周期/短周期调研（**工程视角快照**）：口径表、可算代理与数据门槛、应用矩阵、P1b 设计。口径 SSoT 已迁 [62-周期理论研究](../../62-周期理论研究/SPEC-62-周期理论研究.md) 契约 v0.5.0；**P1b 已实现**（[scripts/p1b_theory_cycle.py](../scripts/p1b_theory_cycle.py) → `theory_cycle.json`，日更链 fail-open 挂载、不被 P1–P4b 读取，`direction` 恒 null；R18 起端点保护首尾对称 + 端点相位降级 `undetermined_endpoint`）；前端入口 `/dashboard/cycle?tab=curves`（只读展示；R19 起重点节点可点，卡内详情只复述产物字段） |
 | [docs/REVIEW-周期理论应用-v0.1.md](./REVIEW-周期理论应用-v0.1.md) | 同行评审：4 角色 + Devil's Advocate（4/5 让步）+ 7 模式清单；7 Major / 5 Minor，决议「修改后接受」，前置 P0.5 增量门禁 |
 | [ASSET-CLASS-MAP.md](../ASSET-CLASS-MAP.md) | 资产类别映射 |
 
