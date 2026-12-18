@@ -62,6 +62,8 @@ const PHASE_LABEL: Record<string, string> = {
   prosperity: '繁荣',
   recession: '衰退',
   depression: '萧条',
+  expansion: '扩张',
+  contraction: '收缩',
   passive_destock: '被动去库',
   active_restock: '主动补库',
   passive_restock: '被动补库',
