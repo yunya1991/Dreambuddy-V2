@@ -3835,7 +3835,18 @@ class PollingTrader:
                         )
                         # 实际下发正确的止损挂单到交易所
                         try:
-                            if self.okx_client and hasattr(
+                            if self._shadow_exit_decision(
+                                symbol=inst_id,
+                                action="sync_repair_bad_sl",
+                                reason=(
+                                    f"持仓同步发现不合理止损 间距{_old_pct*100:.2f}% → "
+                                    f"拟修复 SL={_new_sl:.6f}"
+                                ),
+                                pos_side=pos_side,
+                                source="position_sync",
+                            ):
+                                pass  # shadow：只记录不写交易所
+                            elif self.okx_client and hasattr(
                                 self.okx_client, "place_stop_loss_take_profit"
                             ):
                                 _r = self.okx_client.place_stop_loss_take_profit(
@@ -4006,6 +4017,15 @@ class PollingTrader:
             return True
 
         # 缺失 SL 或 TP → 重试下发
+        # ★ 信号层硬约束：shadow 下重试下发属写路径 → 只落 shadow 信号并由 22 兜底
+        if self._shadow_exit_decision(
+            symbol=inst_id,
+            action="verify_retry_sltp",
+            reason=f"algo校验缺失 SL/TP → 拟重试下发 SL={expected_sl_px} TP={expected_tp_px}",
+            pos_side=pos_side,
+            source="algo_verify",
+        ):
+            return True
         for attempt in range(max_retries):
             try:
                 if hasattr(okx_client, "cancel_algo_orders"):
@@ -4053,6 +4073,16 @@ class PollingTrader:
         ③ SL/TP 双通道门禁校验+修复（之前只修SL）
         ④ FAIL-OPEN：异常中性兜底不阻塞交易
         """
+        # ★ 信号层硬约束：shadow 下持仓同步修复属写路径 → 只落 shadow 信号，
+        #   真实 SL/TP 由 22 sltp_reconcile 兜底，11 不写交易所。
+        if self._shadow_exit_decision(
+            symbol=inst_id,
+            action="sync_repair_sltp",
+            reason=f"持仓同步SLTP修复 coin={coin} entry={float(pos.get('avg_px', 0) or 0):.6f}",
+            pos_side=str(pos.get("pos_side", "") or ""),
+            source="position_sync",
+        ):
+            return
         try:
             entry_px = float(pos.get("avg_px", 0))
             pos_side = pos.get("pos_side", "long")
@@ -6069,6 +6099,84 @@ class PollingTrader:
             except Exception:
                 pass
 
+    # ── shadow 离场决策统一出口（硬约束 2026-12-18：11 只产离场信号、不执行）──
+    SHADOW_EXIT_LOG_THROTTLE_SEC: int = 300
+
+    def _shadow_exit_dir(self) -> Path:
+        """shadow 离场日志目录（默认 11-易经推理系统/runtime，已在 .gitignore）。"""
+        _env = os.environ.get("YIJING_SHADOW_EXIT_DIR", "").strip()
+        if _env:
+            return Path(_env)
+        return Path(__file__).resolve().parents[2] / "runtime"
+
+    def _shadow_exit_decision(
+        self,
+        *,
+        symbol: str,
+        action: str,
+        reason: str,
+        qty: Optional[float] = None,
+        pos_side: Optional[str] = None,
+        source: str = "11-yijing",
+        extra: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        """离场写路径统一 shadow 闸门（FAIL-OPEN，但绝不因异常回退成真执行）。
+
+        返回 True ⇒ 当前处于 shadow：调用方**必须**立即 return / 跳过交易所写调用；
+        返回 False ⇒ 非 shadow：调用方按原逻辑真实执行（能力不降级）。
+
+        落盘：``<runtime>/exit_shadow_decisions-YYYYMMDD.jsonl``（供 23 离场链路 / 13 风控消费）
+          {ts, kind, shadow, symbol, pos_side, action, qty, reason, source, cycle, authority, extra}
+        同一 (symbol, action, reason) 在 SHADOW_EXIT_LOG_THROTTLE_SEC 内只记一条，避免每轮刷屏。
+        """
+        if not getattr(self, "shadow_mode", False):
+            return False
+        _rec: Dict[str, Any] = {
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "kind": "shadow_exit",
+            "shadow": True,
+            "symbol": str(symbol or ""),
+            "pos_side": pos_side,
+            "action": str(action or ""),
+            "qty": qty,
+            "reason": str(reason or "")[:300],
+            "source": str(source or "11-yijing"),
+            "cycle": int(getattr(self, "_cycle_idx", 0) or 0),
+            "authority": str(getattr(self, "execution_authority", "evolution_only")),
+        }
+        if extra:
+            _rec["extra"] = extra
+        try:
+            _key = (_rec["symbol"], _rec["action"], _rec["reason"][:120])
+            _seen = getattr(self, "_shadow_exit_seen", None)
+            if not isinstance(_seen, dict):
+                _seen = {}
+                self._shadow_exit_seen = _seen
+            _now = time.time()
+            _throttle = float(getattr(self, "SHADOW_EXIT_LOG_THROTTLE_SEC", 300) or 300)
+            _last = float(_seen.get(_key, 0.0) or 0.0)
+            if _last and (_now - _last) < _throttle:
+                return True
+            if len(_seen) > 500:
+                _seen.clear()
+            _seen[_key] = _now
+            _dir = self._shadow_exit_dir()
+            _dir.mkdir(parents=True, exist_ok=True)
+            _path = _dir / f"exit_shadow_decisions-{datetime.now().strftime('%Y%m%d')}.jsonl"
+            with _path.open("a", encoding="utf-8") as _f:
+                _f.write(json.dumps(_rec, ensure_ascii=False) + "\n")
+            try:
+                self._log(
+                    f"[SHADOW-EXIT] {_rec['action']} {_rec['symbol']} "
+                    f"{pos_side or '-'} | {_rec['reason'][:120]}",
+                    "INFO",
+                )
+            except Exception:
+                pass
+        except Exception:
+            pass  # FAIL-OPEN：日志失败也不放行写操作
+        return True
+
     def _write_subpool_state(
         self, source_tag: str, inference: dict, publish_bus: bool = True
     ) -> None:
@@ -7306,6 +7414,18 @@ class PollingTrader:
                             "WARN",
                         )
                         # 执行强制平仓
+                        # ★ 信号层硬约束：shadow 下只落离场信号，不真实平仓
+                        if self._shadow_exit_decision(
+                            symbol=_inst_id,
+                            action="soft_stop_loss_close",
+                            reason=(
+                                f"软止损触发 pnl={_pnl_pct*100:.2f}% < -{_sl_trigger*100:.1f}% "
+                                f"entry={_entry_px} mark={_mark_px}"
+                            ),
+                            pos_side=_direction,
+                            source="soft_stop_loss",
+                        ):
+                            continue
                         _close_method = (
                             okx_client.market_close_long
                             if _direction == "long"
@@ -7423,6 +7543,15 @@ class PollingTrader:
             # ── 5. 执行 SL 更新（取消旧 algo → 下新 SL/TP）──────
             okx_client = getattr(self, "okx_client", None)
             if okx_client is None:
+                return False
+            # ★ 信号层硬约束：shadow 下 trailing/保本 SL 更新属写路径 → 只落 shadow 信号
+            if self._shadow_exit_decision(
+                symbol=inst_id,
+                action="bdsm_trailing_sltp",
+                reason=f"BDSM trailing/保本 拟撤旧algo并改 SL→{new_sl_px:.6f} | {reason}",
+                pos_side=pos_side,
+                source="bdsm_trailing",
+            ):
                 return False
             try:
                 if hasattr(okx_client, "cancel_algo_orders"):
@@ -9140,6 +9269,26 @@ class PollingTrader:
             if confirmed:
                 self._clear_exit_confirm(coin, self.EXIT_ACT_EV_FORCE_CLOSE)
                 reason = f"ev_force_close|ev={ev:.3f}<{force_below:.2f}|cnt={cnt}"
+                # ★ 信号层硬约束：shadow 下只落离场信号，不真实平仓
+                if self._shadow_exit_decision(
+                    symbol=inst_id,
+                    action="ev_force_close",
+                    reason=reason,
+                    pos_side=pos_side,
+                    source="ev_radar",
+                    extra={
+                        "ev": round(float(ev), 4),
+                        "upl": float(upl),
+                        "upl_ratio": float(upl_ratio),
+                    },
+                ):
+                    return {
+                        "tier": "FORCE_CLOSE",
+                        "ev": ev,
+                        "subs": subs,
+                        "action": f"shadow_exit|{reason}",
+                        "shadow": True,
+                    }
                 # 幽灵仓位修复：先真实市价平仓，成交确认后才记账（对齐 yijing FORCE_CLOSE 范式）
                 if pos_side == "long":
                     _r = self.okx_client.market_close_long(inst_id, reason=reason)
@@ -9331,12 +9480,31 @@ class PollingTrader:
                 f" | price SL={new_sl_px:.3f}, TP={new_tp_px:.3f} (entry={entry_price:.3f})",
                 "INFO",
             )
+            # ★ 信号层硬约束：shadow 下 撤旧algo + 重挂 SL/TP 属写路径 → 只落 shadow 信号
+            _shadow_here = self._shadow_exit_decision(
+                symbol=inst_id,
+                action=f"ev_adjust_sltp:{mode}",
+                reason=(
+                    f"S2调整SLTP 拟撤旧algo并重挂 SL={new_sl_px:.6f} TP={new_tp_px:.6f} "
+                    f"mode={mode}"
+                ),
+                pos_side=pos_side,
+                source="s2_ev_radar",
+            )
             try:
-                if self.okx_client and hasattr(self.okx_client, "cancel_algo_orders"):
+                if (
+                    not _shadow_here
+                    and self.okx_client
+                    and hasattr(self.okx_client, "cancel_algo_orders")
+                ):
                     self.okx_client.cancel_algo_orders(inst_id=inst_id)
             except Exception as ce:
                 self._log(f"[S2调整SLTP] 取消旧algo（可能无）：{ce}", "DEBUG")
-            if self.okx_client and hasattr(self.okx_client, "place_stop_loss_take_profit"):
+            if (
+                not _shadow_here
+                and self.okx_client
+                and hasattr(self.okx_client, "place_stop_loss_take_profit")
+            ):
                 self.okx_client.place_stop_loss_take_profit(
                     inst_id=inst_id,
                     pos_side=pos_side,
@@ -9749,6 +9917,30 @@ class PollingTrader:
         exit_price = float(top1.get("mark_price") or top1.get("inference", {}).get("price") or 0.0)
         upl_ratio = float(top1.get("upl_ratio", 0.0))
         reason = f"ranked_tp|gap={gap_ratio:.2f}≥{gap_threshold:.2f}|top1={coin}|cnt={cnt}"
+
+        # ★ 信号层硬约束：shadow 下只落离场信号（供 23/13 消费），不真实平仓
+        if self._shadow_exit_decision(
+            symbol=inst_id,
+            action="ranked_tp_close",
+            reason=reason,
+            pos_side=pos_side,
+            source="s4_ranked_tp",
+            extra={
+                "gap_ratio": round(gap_ratio, 4),
+                "gap_threshold": gap_threshold,
+                "tier": "A",
+                "cnt": cnt,
+            },
+        ):
+            return {
+                "triggered": False,
+                "reason": f"SHADOW_ONLY|{reason}",
+                "gap_ratio": gap_ratio,
+                "top1_idx": top1_idx,
+                "coin": coin,
+                "tier": "A",
+                "shadow": True,
+            }
 
         # 幽灵仓位修复：先真实市价平仓，成交确认后才记账（对齐 yijing FORCE_CLOSE 范式）
         if pos_side == "long":
@@ -10660,9 +10852,14 @@ class PollingTrader:
         - 补挂前检查是否已有 OCO 单，避免重复挂
         - 只设止损或止盈其中一个也允许（OKX 支持 sl-only 或 tp-only）
         """
-        # ★ 信号层硬约束：shadow_mode 下 11 不写交易所，SL/TP 补挂统一由
-        #   22 sltp_reconcile（exit23 每轮调用）负责，此处直接跳过避免无效写。
-        if getattr(self, "shadow_mode", False):
+        # ★ 信号层硬约束：shadow 下 11 不写交易所，SL/TP 补挂统一由
+        #   22 sltp_reconcile（exit23 每轮调用）负责，此处只落 shadow 信号避免无效写。
+        if self._shadow_exit_decision(
+            symbol="*",
+            action="sltp_reconcile",
+            reason="shadow_mode：SL/TP 补挂巡检不写交易所，统一由 22 sltp_reconcile（exit23）兜底",
+            source="sltp_reconcile",
+        ):
             return
         if not (self.okx_client and hasattr(self.okx_client, "get_positions")):
             return
@@ -13011,7 +13208,15 @@ class PollingTrader:
                         "INFO",
                     )
 
-                    if _trial_action == "reverse":
+                    if _trial_action == "reverse" and self._shadow_exit_decision(
+                        symbol=inst_id,
+                        action="trial_trend_reverse",
+                        reason=f"试错评估趋势逆转 → 拟市价平仓 盈亏={upl:.2f}({upl_ratio:.2%})",
+                        pos_side=pos_side,
+                        source="trial_eval",
+                    ):
+                        _trial_closed = False
+                    elif _trial_action == "reverse":
                         # 趋势逆转 → 平仓
                         self._log(
                             f"[{coin}] 试错评估:趋势逆转 → 平仓 | "
@@ -13047,7 +13252,20 @@ class PollingTrader:
                         )
                     else:
                         # F4: 超时无趋势 → 强制平仓（4h 未确认趋势 = 趋势不明 = 应离场）
-                        if self._should_trial_timeout_close(position_age_sec):
+                        if self._should_trial_timeout_close(
+                            position_age_sec
+                        ) and self._shadow_exit_decision(
+                            symbol=inst_id,
+                            action="trial_max_hold_timeout",
+                            reason=(
+                                f"试错评估超时无趋势 → 拟市价平仓 "
+                                f"持仓={position_age_sec/3600:.1f}h 盈亏={upl:.2f}({upl_ratio:.2%})"
+                            ),
+                            pos_side=pos_side,
+                            source="trial_eval",
+                        ):
+                            _trial_closed = False
+                        elif self._should_trial_timeout_close(position_age_sec):
                             self._log(
                                 f"[{coin}] 试错评估:超时无趋势 → 平仓 | "
                                 f"持仓={position_age_sec/3600:.1f}h ≥ {self.TRIAL_MAX_HOLD_SEC/3600:.0f}h "
@@ -13108,6 +13326,26 @@ class PollingTrader:
             _sname = _exit_decision.strategy_name or "exit_manager"
             _ev_str = f"{_ev:.3f}" if _ev is not None else "N/A"
 
+            if _act == "force_close" and self._shadow_exit_decision(
+                symbol=inst_id,
+                action=f"exit_manager:{_sname}",
+                reason=_exit_decision.reason or _sname,
+                pos_side=pos_side,
+                source="exit_manager",
+                extra={"ev": _ev, "confidence": confidence},
+            ):
+                # shadow：仍记录离场策略日志（pnl/win 留空），但不写交易所
+                self._save_exit_strategy_decision(
+                    coin=coin,
+                    decision=_exit_decision,
+                    age_hours=position_age_sec / 3600.0,
+                    in_protection=in_protection,
+                    ev=_ev,
+                    confidence=confidence,
+                    pnl=None,
+                    win=None,
+                )
+                return
             if _act == "force_close":
                 # 执行平仓（P3/SignalReverse/EvForceClose/TimeoutProfitSwitch）
                 _exit_price = pos_info.get("mark_px", inference["price"])
@@ -13298,6 +13536,16 @@ class PollingTrader:
                                     f"{n_prep}/{n}={rate:.2f}≥{prep_rate:.2f} → 执行离场",
                                     "WARN",
                                 )
+                                # ★ 信号层硬约束：shadow 下只落离场信号，不平仓、不撤单
+                                if self._shadow_exit_decision(
+                                    symbol=inst_id,
+                                    action="s3_prep_exit",
+                                    reason=reason,
+                                    pos_side=pos_side,
+                                    source="s3_horizon",
+                                    extra={"best_k": best_k, "rate": round(rate, 4)},
+                                ):
+                                    return
                                 # 幽灵仓位修复：先真实市价平仓，成交确认后才记账（对齐 yijing FORCE_CLOSE 范式）
                                 if pos_side == "long":
                                     _r = self.okx_client.market_close_long(inst_id, reason=reason)
@@ -13423,6 +13671,39 @@ class PollingTrader:
                     f"risk={float(getattr(yijing_decision, 'yijing_risk_score', 0.0) or 0.0):.2f}):"
                     f"{getattr(yijing_decision, 'reason', '')}"
                 )
+
+            # ★ 信号层硬约束（2026-12-18 口径收口）：shadow 下易经的离场/调仓动作
+            #   一律只落 shadow 离场信号（供 23/13 消费），不写交易所，动作降级 NO_INTERVENE。
+            _YIJING_WRITE_ACTIONS = {
+                YijingExitAction.FORCE_CLOSE,
+                YijingExitAction.RAISE_TP,
+                YijingExitAction.LOWER_SL,
+                YijingExitAction.LOWER_TP,
+                YijingExitAction.TIGHTEN_SL,
+            }
+            if (
+                yijing_decision
+                and getattr(yijing_decision, "action", None) in _YIJING_WRITE_ACTIONS
+                and self._shadow_exit_decision(
+                    symbol=inst_id,
+                    action=f"yijing_{str(yijing_decision.action).split('.')[-1].lower()}",
+                    reason=str(getattr(yijing_decision, "reason", "") or ""),
+                    pos_side=pos_side,
+                    source="yijing_exit_system",
+                    extra={
+                        "hexagram": getattr(yijing_decision, "hexagram_name", "") or "",
+                        "risk": round(
+                            float(getattr(yijing_decision, "yijing_risk_score", 0.0) or 0.0), 4
+                        ),
+                        "value": round(
+                            float(getattr(yijing_decision, "yijing_value_score", 0.0) or 0.0), 4
+                        ),
+                        "price_change_pct": round(float(_price_change_pct), 6),
+                    },
+                )
+            ):
+                yijing_decision.action = YijingExitAction.NO_INTERVENE
+                yijing_decision.reason = "shadow_only:" + str(yijing_decision.reason or "")
 
             # 1) 易经强制平仓：卦象风险极高 + 方向冲突 → 离场确认后执行
             if yijing_decision and yijing_decision.action == YijingExitAction.FORCE_CLOSE:
