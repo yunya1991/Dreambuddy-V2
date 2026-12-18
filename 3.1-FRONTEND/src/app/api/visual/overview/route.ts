@@ -6,6 +6,9 @@ import path from 'path';
 
 const execFileAsync = promisify(execFile);
 
+// 总览 payload 由 scripts/visual_overview.py 产出，schema 随版本演进；route 层只透传，不在此约束结构
+type OverviewPayload = { [key: string]: unknown; ok?: boolean };
+
 export const runtime = 'nodejs';
 export const revalidate = 60;
 
@@ -24,7 +27,7 @@ async function runOverview(
   history: number,
   research: boolean,
   page: EightPage,
-): Promise<any> {
+): Promise<OverviewPayload> {
   const scriptPath = path.join(process.cwd(), 'scripts', 'visual_overview.py');
   const args = [scriptPath];
   if (symbols.length > 0) args.push('--symbols', symbols.join(','));
@@ -90,8 +93,8 @@ function pageCacheKey(page: EightPage): string {
 
 // 进程内 60s 缓存（按资产池分键）+ 同 key 进行中请求合并；失败结果不缓存。
 const CACHE_TTL_MS = 60_000;
-const cache = new Map<string, { at: number; data: any }>();
-const inFlight = new Map<string, Promise<any>>();
+const cache = new Map<string, { at: number; data: OverviewPayload }>();
+const inFlight = new Map<string, Promise<OverviewPayload>>();
 export async function GET(request: NextRequest) {
   const symbols = normalizeSymbols(request.nextUrl.searchParams.get('symbols'));
   // 点亮影带期数（T9-2）：0 = 不回溯（保持旧 payload）；上限 45 期，避免超时
@@ -102,7 +105,7 @@ export async function GET(request: NextRequest) {
   const page = parseEightPage(request);
   const cacheKey = `${symbols.join(',')}|h${history}|r${research ? 1 : 0}|${pageCacheKey(page)}`;
 
-  const enqueue = (): Promise<any> => {
+  const enqueue = (): Promise<OverviewPayload> => {
     const existing = inFlight.get(cacheKey);
     if (existing) return existing;
     const pending = runOverview(symbols, history, research, page)
@@ -136,7 +139,7 @@ export async function GET(request: NextRequest) {
 
   try {
     return NextResponse.json(await enqueue());
-  } catch (err: any) {
+  } catch (err: unknown) {
     // FAIL-OPEN：无缓存时显式降级，不伪造图
     return NextResponse.json(
       {
@@ -144,7 +147,7 @@ export async function GET(request: NextRequest) {
         visuals: [],
         recommended: [],
         degraded: true,
-        error: err?.message || String(err),
+        error: err instanceof Error ? err.message : String(err),
       },
       { status: 503 },
     );
