@@ -9,12 +9,15 @@
   5. 磁盘根分区使用率 <90%，且可用空间足够下一次 DAL 全量备份（主库 ×1.2）
   6. 新闻链路：datacenter-scheduler 是否 active、hot_news.json 是否 1h 内刷新、
      news_digest.json / events.jsonl 是否 26h 内有产出（2026-11-30 停摆事故补齐）
+  7. exit23 自愈：inactive/failed 且已停机 >10min → 自动 systemctl start
+     （2026-12-16 人工 stop 后忘记 start，平仓停摆 79min 触发 Exit23Down P0）
 异常经本机 receiver 发飞书；同一检查项 30min 内只发一次。
 """
 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import time
@@ -41,6 +44,14 @@ EVENTS_SRC = REPO / "18-数据获取中心/data_center/events/events.jsonl"
 HOT_NEWS_TTL = 3600  # 30min 生成节奏，超 1h 未刷新即异常
 NEWS_DIGEST_TTL = 93600  # 26h
 EVENTS_SRC_TTL = 93600  # 26h
+
+# ---- exit23 自愈：inactive 超过 10min 自动 start ----
+# 只允许 start，不含 stop/restart；sudo 白名单见 deploy/ops/sudoers-dreambuddy-watchdog
+AUTOSTART_UNITS = ("dreambuddy-exit23",)
+AUTOSTART_MIN_DOWNTIME_SEC = 600
+AUTOSTART_DISABLE_ENV = "DREAMBUDDY_WATCHDOG_AUTOSTART"
+# 计划内长时间停机（人工排查/演练）先 touch 该文件，避免 watchdog 抢着拉起
+AUTOSTART_SKIP_FILE = Path.home() / ".cache/dreambuddy-watchdog-autostart.skip"
 
 
 def _age(path: Path) -> float:
@@ -77,6 +88,117 @@ def _active(unit: str) -> bool:
         ["systemctl", "is-active", unit], capture_output=True, text=True, check=False
     ).stdout.strip()
     return out == "active"
+
+
+def _unit_props(unit: str) -> dict:
+    """读取 ActiveState 与状态变更时间（unix epoch，`@<ts>` 格式）。"""
+    out = subprocess.run(
+        [
+            "systemctl",
+            "show",
+            unit,
+            "-p",
+            "ActiveState",
+            "-p",
+            "StateChangeTimestamp",
+            "--timestamp=unix",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    props: dict[str, str] = {}
+    for line in out.splitlines():
+        key, _, value = line.partition("=")
+        if key:
+            props[key.strip()] = value.strip()
+    return props
+
+
+def _epoch(value: str) -> float:
+    """systemctl `@<epoch>` / ISO → 秒；无法解析返回 0。"""
+    text = str(value or "").strip()
+    if not text:
+        return 0.0
+    if text.startswith("@"):
+        try:
+            return float(text[1:])
+        except ValueError:
+            return 0.0
+    return _parse_iso(text)
+
+
+def autostart(unit: str, now: float | None = None) -> dict | None:
+    """单元非 active 且停机超过阈值 → `sudo -n systemctl start` 拉起。
+
+    返回待通知条目（成功/失败各一条）；未触发返回 None。
+    只做 start：不 stop、不 restart，避免与人工排查互相打断。
+    """
+    if str(os.getenv(AUTOSTART_DISABLE_ENV, "")).strip().lower() in (
+        "0",
+        "off",
+        "false",
+        "no",
+    ):
+        return None
+    if AUTOSTART_SKIP_FILE.exists():
+        print(f"[watchdog] autostart skipped by {AUTOSTART_SKIP_FILE}", flush=True)
+        return None
+
+    current = time.time() if now is None else now
+    props = _unit_props(unit)
+    state = str(props.get("ActiveState") or "")
+    if state in ("active", "activating", "reloading"):
+        return None
+    changed = _epoch(str(props.get("StateChangeTimestamp") or ""))
+    down = max(0.0, current - changed) if 0 < changed <= current else 0.0
+    if down < AUTOSTART_MIN_DOWNTIME_SEC:
+        return None
+
+    result = subprocess.run(
+        ["sudo", "-n", "systemctl", "start", unit],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    minutes = int(down / 60)
+    if result.returncode == 0 and _active(unit):
+        print(f"[watchdog] autostart {unit} ok after {minutes}min down", flush=True)
+        return {
+            "key": f"autostart:{unit}",
+            "level": "P1",
+            "text": (
+                f"**已自动拉起**: `{unit}` 停机 {minutes}min"
+                f"（阈值 {AUTOSTART_MIN_DOWNTIME_SEC // 60}min），watchdog 已 systemctl start，"
+                "平仓与账本对账恢复"
+            ),
+        }
+
+    detail = (result.stderr or result.stdout or "").strip().splitlines()
+    print(f"[watchdog] autostart {unit} FAILED rc={result.returncode}", flush=True)
+    return {
+        "key": f"autostart:{unit}",
+        "level": "P1",
+        "text": (
+            f"**自动拉起失败**: `{unit}` 停机 {minutes}min，"
+            f"systemctl start 返回 {result.returncode}"
+            + (f": {detail[0][:200]}" if detail else "")
+            + "（需人工处理）"
+        ),
+    }
+
+
+def autostart_units(now: float | None = None) -> list[dict]:
+    items: list[dict] = []
+    for unit in AUTOSTART_UNITS:
+        try:
+            item = autostart(unit, now=now)
+        except Exception as exc:  # noqa: BLE001 — 自愈失败不能拖垮其余检查
+            print(f"[watchdog] autostart {unit} error: {exc}", flush=True)
+            continue
+        if item is not None:
+            items.append(item)
+    return items
 
 
 def check() -> list[dict]:
@@ -228,7 +350,8 @@ def main() -> int:
     state = _load_state()
     now = time.time()
     sent = 0
-    for item in check():
+    # 先自愈再检查：拉起成功后 check() 不再报「服务停止」，避免同一事件双报
+    for item in autostart_units(now=now) + check():
         if now - float(state.get(item["key"], 0)) < COOLDOWN:
             continue
         if _notify(item["text"], item.get("level", "P1")):

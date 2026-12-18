@@ -1327,6 +1327,15 @@ python -m pytest tests/test_chain_events_and_signal_params.py tests/test_decisio
 |---|---|---|
 | `exit23.log` 新鲜度 | >600s | P1 |
 | `22/runtime/position_ledger.db` 写入 | >86400s 且 exit23 active | P2 |
+| exit23 自愈 | `ActiveState ∉ {active,activating,reloading}` 且 `StateChangeTimestamp` 距今 >600s | P1（拉起成功=「已自动拉起」通知；失败=「自动拉起失败」需人工） |
+
+自愈实现（v2.36，2026-12-18）：watchdog 每 5min 运行一次，先自愈再检查（拉起成功后不再重复报「服务停止」）。
+只执行 `sudo -n systemctl start dreambuddy-exit23`——**不含 stop/restart**，sudo 白名单见
+[deploy/ops/sudoers-dreambuddy-watchdog](../../deploy/ops/sudoers-dreambuddy-watchdog)（仅 `luke` 可 start 该单元）。
+计划内长时间停机（人工排查/演练）先 `touch ~/.cache/dreambuddy-watchdog-autostart.skip` 或
+`DREAMBUDDY_WATCHDOG_AUTOSTART=off`，避免自愈与人工操作互相打断。
+动机：2026-12-16 17:13 为排查 NG 部分平仓人工 `stop` exit23，18:32 才 `start`，
+平仓与对账停摆 79min，`Exit23Down` P0（真停机，非崩溃）。
 
 SL/TP 补挂新鲜度不进 watchdog（无持仓时本就不写审计），由 Prometheus 规则
 `SltpReconcileStale` 配合 `ledger_positions>0` 守卫判定。全部 FAIL-OPEN：任一文件缺失只跳过该项，不阻断其余检查。
@@ -1917,6 +1926,7 @@ promtool check rules 15-监控告警系统/deploy/prometheus/rules/dreambuddy-mo
 | v2.38 | 2026-12-14 | 修正 MainNNShadowWashoutCoverageLow 口径：40 全池 R0 非 unknown 覆盖率仅观察；新增决策层与全池分类计数、数据完整率、error/缺 verdict 分离及 `washout_data_unavailable` 降级。P2 仅报统计异常或决策层数据不可用，信号稀疏与全池历史缺口降为 `channel=meta` 的 P3，并补 Runbook |
 | v2.37 | 2026-11-30 | 新增 §15.7「29 事件门禁监控」：`monitoring.yaml` 增加 `event_veto_state`(300s/P1)、`event_gate_audit`(1h/P2)、`event_gate_closes`(24h/P2)；激活通知与平仓通知接线位置 |
 | v2.36 | 2026-11-30 | 新增第 15 章「新闻链路监控」：修复 2026-11-28 `datacenter-scheduler` `TimeoutStartSec=90s` 自杀循环导致 `hot_news.json` 冻结 2.3 天且零告警的事故。补齐三层判据（artifacts 新鲜度 `hot_news_39/1h/P1` + units `datacenter-scheduler/P1` + `news_metrics` 空榜检测）、`news_chain` 告警组 3 条规则、watchdog 本机兜底、5 项单测；明确 scheduler timeout 硬约束与出口被拦时的本地 failover 口径 |
+| v2.36 | 2026-12-18 | §13.8.6 watchdog 新增 exit23 自愈：inactive/failed 停机 >10min 自动 `sudo -n systemctl start`（不含 stop/restart），优先级「先自愈再检查」避免双报；新增 sudo 白名单 `deploy/ops/sudoers-dreambuddy-watchdog`、跳过开关（skip 文件 / `DREAMBUDDY_WATCHDOG_AUTOSTART`）与 7 项单测；动机为 12-16 人工 stop 后忘记 start 的 79min P0 |
 | v2.35 | 2026-11-26 | 成交回溯全集补入 `x1_live_processed`（执行器台账，6542 条保留全部历史 `decision_id`），解决 outbox 仅存 500 行导致的存量成交不可回溯；实测当日 join 由 30.77% 收敛至 100% |
 | v2.34 | 2026-11-26 | P2 链路口径补强：`run_live` 在每标的 M6 生成 `trace_id` 并贯穿 M6→M13（此前 M6 无 id、M12 另生成 trace，M6∩M12=0）；`make_decision` 新增 `trace_id` 入参并在落盘前写入 payload；完整率分母改为「已出箱 M12 的 live 决策链」（WAIT/未出箱不再被误计为断链）；成交回溯 live 全集改为 `decisions.jsonl(live) ∪ outbox(live)` |
 | v2.33 | 2026-11-26 | P3 复盘脚本落地：`scripts/main_nn_daily_report.py` 按日聚合 6 项 SLO + 链路/执行证据，Prometheus `query_range` 统计 MainNN* firing 段数（fail-open），误报台账 `fp_ledger.json`（`--mark-fp/--list-fp`）；新增 `dreambuddy-main-nn-report.{service,timer}`（每日 08:10 Asia/Shanghai）与 4 项单测 |
