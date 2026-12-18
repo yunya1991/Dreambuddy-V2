@@ -265,6 +265,23 @@ function LayerCard({
         </div>
       )}
 
+      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[9px] text-slate-500">
+        {layer.series_name === 'BUSINV' ? (
+          <>
+            <span>实线=库存同比</span>
+            <span>虚线=销售同比（BUSINV/ISRATIO，≈营收）</span>
+            <span>右端淡紫带=相位窗口（不计权）</span>
+          </>
+        ) : (
+          <>
+            <span>实线=周期分量（CF 带通）</span>
+            <span>竖虚线=算法转折点</span>
+            <span>右端淡紫带=下一转折时间窗（不计权）</span>
+          </>
+        )}
+        {layer.endpoint_low_conf && <span>末端灰底=低置信（端点）</span>}
+      </div>
+
       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[9.5px] text-slate-600">
         {layer.n_cycles !== null && <span className="font-mono">轮次 {layer.n_cycles}</span>}
         {layer.mean_cycle_years !== null && (
