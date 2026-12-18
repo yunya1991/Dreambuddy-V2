@@ -2,10 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import path from 'path';
-import {
-  loadOverviewDiskCache,
-  saveOverviewDiskCache,
-} from '@/lib/visual/overview-disk-cache';
+import fs from 'fs/promises';
+import crypto from 'crypto';
 
 const execFileAsync = promisify(execFile);
 
@@ -22,39 +20,15 @@ function normalizeSymbols(raw: string | null): string[] {
     .slice(0, 16);
 }
 
-// 八维资产类别（SPEC-20261216 P0-C）：类别 → 类内标的；只做格式约束，
-// 类别/标的合法性由后端 asset_definitions 判定（未知类别不回退，显式灰显）。
-function normalizeCategory(raw: string | null): string {
-  if (!raw) return '';
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z_]/g, '')
-    .slice(0, 32);
-}
-
-function normalizeAsset(raw: string | null): string {
-  if (!raw) return '';
-  return raw
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9^.-]/g, '')
-    .slice(0, 16);
-}
-
 async function runOverview(
   symbols: string[],
   history: number,
   research: boolean,
   page: EightPage,
-  category: string,
-  asset: string,
 ): Promise<any> {
   const scriptPath = path.join(process.cwd(), 'scripts', 'visual_overview.py');
   const args = [scriptPath];
   if (symbols.length > 0) args.push('--symbols', symbols.join(','));
-  if (category) args.push('--category', category);
-  if (asset) args.push('--asset', asset);
   if (history > 0) args.push('--history', String(history));
   if (research) args.push('--research');
   // 八维完整时序分页（WP-R3）：只切 eight_dim 展示序列，不影响 visuals/matrix。
@@ -119,6 +93,31 @@ function pageCacheKey(page: EightPage): string {
 const CACHE_TTL_MS = 60_000;
 const cache = new Map<string, { at: number; data: any }>();
 const inFlight = new Map<string, Promise<any>>();
+const DISK_CACHE_DIR = path.join(process.cwd(), '.cache', 'visual-overview');
+
+function diskCachePath(cacheKey: string): string {
+  const hash = crypto.createHash('sha1').update(cacheKey).digest('hex');
+  return path.join(DISK_CACHE_DIR, `${hash}.json`);
+}
+
+async function saveDiskCache(cacheKey: string, data: any): Promise<void> {
+  try {
+    await fs.mkdir(DISK_CACHE_DIR, { recursive: true });
+    await fs.writeFile(diskCachePath(cacheKey), JSON.stringify(data), 'utf8');
+  } catch {
+    // 缓存写失败不影响主链路
+  }
+}
+
+async function loadDiskCache(cacheKey: string): Promise<any | null> {
+  try {
+    const raw = await fs.readFile(diskCachePath(cacheKey), 'utf8');
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
 export async function GET(request: NextRequest) {
   const symbols = normalizeSymbols(request.nextUrl.searchParams.get('symbols'));
   // 点亮影带期数（T9-2）：0 = 不回溯（保持旧 payload）；上限 45 期，避免超时
@@ -127,22 +126,16 @@ export async function GET(request: NextRequest) {
   const research = request.nextUrl.searchParams.get('research') === '1';
   // 八维分页：后续页须回传首次 as_of/snapshot_id，保证固定快照。
   const page = parseEightPage(request);
-  // 八维资产类别：category:asset 分键，不同类别/标的不共用缓存。
-  const category = normalizeCategory(request.nextUrl.searchParams.get('category'));
-  const asset = normalizeAsset(request.nextUrl.searchParams.get('asset'));
-  const scope = `${category}:${asset}`;
-  const cacheKey = `${symbols.join(',')}|h${history}|r${
-    research ? 1 : 0
-  }|c${scope}|${pageCacheKey(page)}`;
+  const cacheKey = `${symbols.join(',')}|h${history}|r${research ? 1 : 0}|${pageCacheKey(page)}`;
 
   const enqueue = (): Promise<any> => {
     const existing = inFlight.get(cacheKey);
     if (existing) return existing;
-    const pending = runOverview(symbols, history, research, page, category, asset)
+    const pending = runOverview(symbols, history, research, page)
       .then((data) => {
         if (data?.ok) {
           cache.set(cacheKey, { at: Date.now(), data });
-          void saveOverviewDiskCache(cacheKey, data);
+          void saveDiskCache(cacheKey, data);
         }
         return data;
       })
@@ -159,7 +152,7 @@ export async function GET(request: NextRequest) {
   }
 
   // SWR：有上一份成功快照就立即返回（stale），后台刷新；避免外部行情源抖动时整页空白/长等待。
-  const disk = hit ? null : await loadOverviewDiskCache(cacheKey);
+  const disk = hit ? null : await loadDiskCache(cacheKey);
   const fallback = hit?.data ?? (disk?.ok ? disk : null);
   if (fallback?.ok) {
     cache.set(cacheKey, { at: hit?.at ?? 0, data: fallback });

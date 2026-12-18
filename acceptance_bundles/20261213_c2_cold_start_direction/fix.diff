@@ -1,0 +1,230 @@
+diff --git a/23-四层闭环自进化交易架构/dreambuddy_evolution/feature_layer/dimension_relations.py b/23-四层闭环自进化交易架构/dreambuddy_evolution/feature_layer/dimension_relations.py
+index f68ef54e1f..be093d03ea 100644
+--- a/23-四层闭环自进化交易架构/dreambuddy_evolution/feature_layer/dimension_relations.py
++++ b/23-四层闭环自进化交易架构/dreambuddy_evolution/feature_layer/dimension_relations.py
+@@ -36,6 +36,39 @@ def _robust_z(values: np.ndarray) -> np.ndarray:
+     return (v - med) / scale
+ 
+ 
++def _with_cold_start_level(
++    values: np.ndarray,
++    timestamps: np.ndarray,
++    semantics: S.FactorSemantics,
++    signals: dict[int, float],
++) -> dict[int, float]:
++    """统计信号尚未形成时，仅按已声明的经济零轴补方向，不补历史强度。"""
++    center = semantics.cold_start_center
++    if center is None:
++        return signals
++    if semantics.force_axis == S.AXIS_POSITIONAL:
++        if semantics.level_polarity == S.LEVEL_SAME:
++            polarity = 1.0
++        elif semantics.level_polarity == S.LEVEL_INVERSE:
++            polarity = -1.0
++        else:
++            return signals
++    elif semantics.direction_polarity in {S.POLARITY_SAME, S.POLARITY_CONDITIONAL}:
++        polarity = 1.0
++    elif semantics.direction_polarity == S.POLARITY_OPPOSITE:
++        polarity = -1.0
++    else:
++        return signals
++    for day, value in zip(timestamps // PR.PC.DAY_SECONDS, values, strict=True):
++        key = int(day)
++        if key in signals or not np.isfinite(value):
++            continue
++        deviation = float(value) - float(center)
++        # 固定最小幅度只承载方向；统计信号出现后仍优先使用历史校准结果。
++        signals[key] = 0.0 if deviation == 0.0 else 0.1 * float(np.sign(deviation)) * polarity
++    return signals
++
++
+ def factor_signal_by_day(
+     values,
+     timestamps,
+@@ -50,13 +83,19 @@ def factor_signal_by_day(
+       - extreme_reversal_change（清算）：按变化量符号，尾部反向（衰竭）；
+       - oi_price_quadrant（OI）：方向随 t-1 日价格，强度按增/减仓调制。
+     """
+-    if semantics.force_axis == S.AXIS_NON_DIRECTIONAL:
+-        return {}
+     vals = np.asarray(values, dtype=float)
+     ts = np.asarray(timestamps, dtype=np.int64)
++    if semantics.force_axis == S.AXIS_NON_DIRECTIONAL:
++        return {
++            int(day): 0.0
++            for day, value in zip(ts // PR.PC.DAY_SECONDS, vals, strict=True)
++            if np.isfinite(value)
++        }
+ 
+     if semantics.conditional_rule == S.CONDITIONAL_EXTREME_REVERSAL:
+-        return _extreme_reversal_signal(vals, ts, semantics)
++        return _with_cold_start_level(
++            vals, ts, semantics, _extreme_reversal_signal(vals, ts, semantics)
++        )
+     if semantics.conditional_rule == S.CONDITIONAL_EXTREME_REVERSAL_CHANGE:
+         return _extreme_reversal_change_signal(vals, ts, semantics)
+     if semantics.conditional_rule == S.CONDITIONAL_OI_PRICE_QUADRANT:
+@@ -74,7 +113,7 @@ def factor_signal_by_day(
+         for day, v in zip(ts // PR.PC.DAY_SECONDS, z, strict=True):
+             if np.isfinite(v):
+                 out[int(day)] = float(v) * sign
+-        return out
++        return _with_cold_start_level(vals, ts, semantics, out)
+ 
+     if semantics.direction_polarity == S.POLARITY_SAME:
+         sign = 1.0
+@@ -84,7 +123,7 @@ def factor_signal_by_day(
+         return {}
+     change = PR._factor_day_series(vals, ts, semantics)
+     if not change:
+-        return {}
++        return _with_cold_start_level(vals, ts, semantics, {})
+     days = sorted(change)
+     z = _expanding_robust_z(np.array([change[d] for d in days]))
+     out: dict[int, float] = {}
+@@ -95,7 +134,7 @@ def factor_signal_by_day(
+         # 方向由水平/变化量符号决定（语义），强度用 z；z 退化时给最小权重，避免方向丢失。
+         magnitude = min(abs(c), 3.0) if np.isfinite(c) else 0.0
+         out[int(day)] = float(np.sign(level) * max(magnitude, 0.1) * sign)
+-    return out
++    return _with_cold_start_level(vals, ts, semantics, out)
+ 
+ 
+ def dimension_strength_by_day(
+diff --git a/23-四层闭环自进化交易架构/dreambuddy_evolution/feature_layer/factor_semantics.py b/23-四层闭环自进化交易架构/dreambuddy_evolution/feature_layer/factor_semantics.py
+index 7aee107e4a..807641d1a0 100644
+--- a/23-四层闭环自进化交易架构/dreambuddy_evolution/feature_layer/factor_semantics.py
++++ b/23-四层闭环自进化交易架构/dreambuddy_evolution/feature_layer/factor_semantics.py
+@@ -139,6 +139,8 @@ class FactorSemantics:
+     conditional_quantile: float = 0.9  # 尾部阈值（双侧：>=q 或 <=1-q 触发反转）
+     # extreme_reversal_change 的常态符号：清算额上升对多空力量的符号（liq_long=-1）
+     conditional_normal_sign: float = 1.0
++    # 有明确零轴/均衡轴时，统计历史不足也可先给方向；不生成强度或权重。
++    cold_start_center: float | None = None
+ 
+     def __post_init__(self) -> None:
+         if self.force_axis not in FORCE_AXES:
+@@ -226,6 +228,7 @@ def _sem(
+     conditional_center: float = 0.0,
+     conditional_quantile: float = 0.9,
+     conditional_normal_sign: float = 1.0,
++    cold_start_center: float | None = None,
+ ) -> FactorSemantics:
+     return FactorSemantics(
+         factor_name=factor_name,
+@@ -252,6 +255,7 @@ def _sem(
+         conditional_center=conditional_center,
+         conditional_quantile=conditional_quantile,
+         conditional_normal_sign=conditional_normal_sign,
++        cold_start_center=cold_start_center,
+     )
+ 
+ 
+@@ -1219,6 +1223,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
+         DATA_STOCK,
+         competition_group="vol_fear",
+         level_polarity=LEVEL_INVERSE,
++        cold_start_center=1.0,
+         level_direction_rule="水平逆向：PCR 极高（高分位）= 下行保护拥挤、恐慌已定价、"
+         "潜在买盘（d=+1）；极低（低分位）= 保护缺失、自满（d=-1）；越极端力量越强。",
+     ),
+@@ -1247,6 +1252,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
+         DATA_STOCK,
+         requires_pairing=("fear_greed",),
+         competition_group="social_tone",
++        cold_start_center=0.0,
+     ),
+     "social_sentiment_breadth": _sem(
+         "social_sentiment_breadth",
+@@ -1273,6 +1279,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
+         DATA_STOCK,
+         requires_pairing=("fear_greed",),
+         competition_group="social_tone",
++        cold_start_center=0.5,
+     ),
+     "search_attention": _sem(
+         "search_attention",
+@@ -1350,6 +1357,7 @@ FACTOR_SEMANTICS: dict[str, FactorSemantics] = {
+         conditional_rule=CONDITIONAL_EXTREME_REVERSAL,
+         conditional_center=0.5,
+         conditional_quantile=0.9,
++        cold_start_center=0.5,
+     ),
+     "smart_holder_pct": _sem(
+         "smart_holder_pct",
+diff --git a/23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_c2_extra_factors.py b/23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_c2_extra_factors.py
+index d83c69276e..f401df9ba4 100644
+--- a/23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_c2_extra_factors.py
++++ b/23-四层闭环自进化交易架构/dreambuddy_evolution/tests/feature_layer/test_c2_extra_factors.py
+@@ -5,9 +5,12 @@ from __future__ import annotations
+ import sqlite3
+ from pathlib import Path
+ 
++import numpy as np
+ import pytest
+ 
+ from dreambuddy_evolution.feature_layer import day_agg_registry as D
++from dreambuddy_evolution.feature_layer import factor_semantics as S
++from dreambuddy_evolution.feature_layer import force_layer as F
+ from dreambuddy_evolution.feature_layer import materializer as M
+ from dreambuddy_evolution.feature_layer import panel_extra_factors as E
+ from dreambuddy_evolution.feature_layer import processing_registry as PR
+@@ -98,3 +101,57 @@ def test_dvol_keeps_250_day_threshold(tmp_path):
+     assert meta["min_calendar_days"] == M.DEFAULT_MIN_CALENDAR_DAYS
+     assert meta["status"] == "unavailable"
+     assert meta["unavailable_reason"] == "insufficient_calendar_days"
++
++
++def _single_value_force(factor_name: str, values: list[float]) -> F.FactorForce:
++    timestamps = [DAY0 + i * DAY + DAY - 1 for i in range(len(values))]
++    return F.evaluate_factor_force(
++        values,
++        timestamps,
++        semantics=S.get_semantics(factor_name),
++        native_frequency="1d",
++        agg_semantic="stock",
++        metadata={
++            "status": "available",
++            "pit_unsafe": False,
++            "degenerate_ratio": 0.0,
++            "n_points": len(values),
++            "coverage_ratio": 1.0,
++        },
++    )
++
++
++@pytest.mark.parametrize(
++    ("factor_name", "value", "expected"),
++    [
++        ("social_sentiment_btc", -1.0, -1.0),
++        ("social_sentiment_breadth", 0.384615, -1.0),
++        ("smart_buy_tx_ratio", 0.724704, 1.0),
++        ("opt_put_call_oi_ratio", 0.791591, 1.0),
++    ],
++)
++def test_single_observation_uses_semantic_level_direction(factor_name, value, expected):
++    ff = _single_value_force(factor_name, [value])
++    assert ff.direction[-1] == expected
++    # 首值只给金融语义方向；统计强度和力量不得随之伪造。
++    assert np.isnan(ff.strength[-1])
++    assert np.isnan(ff.force[-1])
++
++
++def test_non_directional_single_observation_is_explicitly_neutral():
++    ff = _single_value_force("search_attention", [30.0])
++    assert ff.direction[-1] == 0.0
++    assert np.isnan(ff.force[-1])
++
++
++@pytest.mark.parametrize("factor_name", ["smart_money_participation", "smart_holder_pct"])
++def test_unanchored_single_observation_does_not_fabricate_direction(factor_name):
++    ff = _single_value_force(factor_name, [100.0])
++    assert np.isnan(ff.direction[-1])
++    assert np.isnan(ff.force[-1])
++
++
++def test_cold_start_direction_keeps_history_prefix_invariant():
++    one = _single_value_force("social_sentiment_breadth", [0.6])
++    two = _single_value_force("social_sentiment_breadth", [0.6, 0.7])
++    assert one.direction[0] == two.direction[0] == 1.0

@@ -1,6 +1,6 @@
 # 全项目文档索引 — INDEX
 
-> **版本**: v2.30 | **更新日期**: 2026-12-05
+> **版本**: v2.32 | **更新日期**: 2026-12-17
 > **定位（视角 B）**: **文档导航中枢，不是架构内容本身**。由 0-系统文档管理 维护，告诉你「到哪里找什么文档」。
 > **架构唯一事实源（SSoT）**: 所有架构争议以 [1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md](../1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md) **v4.5** 为准（L0/L1/L2 三层 + L2 内部新 SACG + 认知 C1-C4 + 置信度门控）。被取代的旧架构文档已加「已归档」横幅，禁止作为实现依据。
 > **维护**: 每次新增/删除文档时同步更新；由 `4-工具与自动化/doc_coverage.py` 自动校验（已建成）
@@ -52,6 +52,7 @@
 | ★ **三大业务闭环链 评审** | [1-ARCHITECTURE/REVIEW-20261113-THREE-BUSINESS-CLOSED-LOOPS.md](../1-ARCHITECTURE/REVIEW-20261113-THREE-BUSINESS-CLOSED-LOOPS.md) **v1.0** | 条件通过；4 项 P0 阻断、10 项 P1、4 项 P2；DEC-BCL-01—05 裁决建议（3 接受 / 2 有条件接受） | 🔍 需复评 |
 | ★ **三大业务闭环链 施工计划** | [1-ARCHITECTURE/PLAN-20261113-THREE-BUSINESS-CLOSED-LOOPS.md](../1-ARCHITECTURE/PLAN-20261113-THREE-BUSINESS-CLOSED-LOOPS.md) **v0.4.0** | Phase 0—6、16 个任务卡、5 个放行检查点、8 项风险；Phase 0 完成，Phase 1 契约已打通（B+C），G-BCL-1 仍 FAIL（执行层停在 X0 无成交） | 🟡 施工中 |
 | **3+3 架构模块映射** | [1-ARCHITECTURE/3+3架构模块映射.md](../1-ARCHITECTURE/3+3架构模块映射.md) **v1.1** | L0/L1/L2 × 三大能力链模块归属，并链接三大业务闭环链编排 SPEC | 🟡 持续维护 |
+| **五层工程护栏体系** | [1-ARCHITECTURE/ENGINEERING_GUARDRAIL_SYSTEM.md](../1-ARCHITECTURE/ENGINEERING_GUARDRAIL_SYSTEM.md) **v1.1** | Agent/人类协作产出代码的五层信任金字塔（代码库→静态分析→验证→prose→人工review），投入权重递减；L2 拆为 CI 快检 + 45 评测系统终审（终审口径采用 45 SPEC E-H1~E-H5）；含 §0.3 实测基线、§3 架构层验收测试集 A1–A6、P0-地基 前置门与规则台账；对齐 ASSESSMENT-20261126 的 M1–M3 | 📝 待评审 |
 | **Rust 热点评估与试点 SPEC** | [1-ARCHITECTURE/v2/SPEC-20261129-RUST-热点评估与试点-v0.1.md](../1-ARCHITECTURE/v2/SPEC-20261129-RUST-热点评估与试点-v0.1.md) **v0.1** | Python 大脑 + Rust 肌肉 + 语言无关契约；首个试点=54 MERS 统计核(PyO3)；含实测基线(N=100k：rolling_volatility 184.8ms)、候选热点 P0/P1/P2、前置条件(G-LANG/Arrow IPC)、迁移纪律；规划已确认未改生产码 | 🟡 规划（试点 S2） |
 | （历史归档）旧模块化架构 | [1-ARCHITECTURE/WORKBUDDY_OS_MODULAR_ARCHITECTURE.md](../1-ARCHITECTURE/WORKBUDDY_OS_MODULAR_ARCHITECTURE.md) v1.1 | TS 视角早期设计，仅作迁移参考，**所有决策以 v4.5 为准** | 📦 已归档（已加横幅） |
 | （历史归档）旧总览 | [1-ARCHITECTURE/README.md](../1-ARCHITECTURE/README.md) | 描述旧"六大核心系统"，与实际子系统目录 10-16 不匹配 | 📦 已被 v4.2 取代（已加横幅） |
@@ -327,6 +328,7 @@
 | 35-广义认知系统协作模块 | [35-广义认知系统协作模块/README.md](../35-广义认知系统协作模块/README.md) · [INDEX.md](../35-广义认知系统协作模块/INDEX.md) | ✅ 文档齐全（认知进化SPEC v0.2+统一PoE框架v2.0+协作契约v1.6） | 跨系统协作设计SSoT：SPEC收敛+协作接口契约+PoE统一框架（纯文档统筹层） |
 | 41-文件索引系统 · 新闻意图检索 | [41-文件索引系统/SPEC-41-L1-新闻意图检索-v1.0.md](../41-文件索引系统/SPEC-41-L1-新闻意图检索-v1.0.md) **v1.0** | ✅ **P0–P5 全部完成并云端验收**（T1–T7 全绿，逐项证据见 §13） | L1 `event_listing` 升级方案 A：标签契约（39 的 11 topic/13 event_type 为 canonical，`od_event_type` 单向降级）、罗列 vs 演变划界规则、窗口三级（默认 168h / 上限 720h）、`exec_news_search` + 39 侧 `news_digest.json`、30 条 golden 探针 |
 | **★ 62-周期理论研究** | [62-周期理论研究/SPEC-62-周期理论研究.md](../62-周期理论研究/SPEC-62-周期理论研究.md) **v1.4** | ✅ 契约 v0.5.0 人工签署；P1–P5 落地（单入口四 Tab / 减半基钦分支 / 宏观三周期 / 相位投影 / 曲线重点节点） | 周期理论口径 SSoT（康波/库兹涅茨/朱格拉/基钦四条主线 + BTC 减半基钦分支；证据分级、相位表、争议登记）；**不产方向票、不做相位计算**；下游 40 只读 fail-open；减半计算复用 11 `/api/morph/cycle`（前端代理 `/api/cycle/halving`）；前端单入口 `/dashboard/cycle` 四 Tab，曲线重点节点可点（转折点/断点/投影窗/端点区/截止/相位块/里程碑，卡内详情只复述产物字段） |
+| **★ 63-金融书籍蒸馏** | [63-金融书籍蒸馏/INDEX.md](../63-金融书籍蒸馏/INDEX.md) | 🟡 14 张公开研报卡（原书未到手，证据上限锁 C） | 书 → 章 → 可审计卡片蒸馏域；正文全文不入 git（`tools/purge_private.py` 守卫）；理论口径裁决权仍在 62 |
 | **55-AI大模型研究报告** | [55-AI大模型研究报告/认知系统研究/01-主论文-残差记忆与按需重建-开题报告.md](../55-AI大模型研究报告/认知系统研究/01-主论文-残差记忆与按需重建-开题报告.md) | 🟡 4 篇开题报告（v0.1；04 增补 Trae 工程案例 v0.2） | AI 大模型方向的**研究文档域**（非代码模块）：认知记忆系统四篇论文开题——残差记忆与按需重建（主论文）/ 使用驱动的记忆巩固与分级遗忘 / 任务—成本联合基准 / 从记忆失败到能力获取；04 §1.4 增补「REA 从记忆转向能力」Trae 工程案例；研究对象为 DreamBuddy 认知记忆系统，配套口径见 [35-广义认知系统协作模块/SPEC-ResidualMemory-Admission.md](../35-广义认知系统协作模块/SPEC-ResidualMemory-Admission.md) |
 | 1-ARCHITECTURE/dreamos | [1-ARCHITECTURE/dreamos/docs/ENGINEERING_INDEX.md](../1-ARCHITECTURE/dreamos/docs/ENGINEERING_INDEX.md) | ⚠️ 部分完整 | DreamOS CLI |
 | **0-系统文档管理/4-工具与自动化** | [4-工具与自动化/README.md](./4-工具与自动化/README.md) | ✅ 已建成 4 脚本 | doc_lint/doc_coverage/index_generator/link_checker |
@@ -335,6 +337,9 @@
 | **辩论系统（dream-harness-bridge）** | `.trae/documents/debate-engine-v2-spec.md`（本地草稿，`.trae/` 不入库） · `.trae/documents/debate-adjudication-training-spec.md`（本地草稿） | ✅ v2.0 + v1.2 | 对抗性辩论引擎：6维评审+5步反思+Bayesian/Elo/CBR训练 |
 | **★ Jev 决策模型接入辩论** | `.trae/documents/debate-jev-integration-spec.md`（本地草稿） **v1.1** | ✅ 已落地 | C质量门控+B评审校验+A补充评分+D DPO偏好，43 tests GREEN |
 | **★ 44-三端协作架构系统** | [44-三端协作架构系统/README.md](../44-三端协作架构系统/README.md) | ✅ README + docs/tech 8 份 SPEC | 本地评审 / GitHub 存证 / 云端运行三端协同；L0 契约测试在 `shared/tests/` |
+| **★ 外部 AI 调研工具与全流程闭环评估** | [46-DSH架构/docs/tech/ASSESSMENT-20261211-外部AI调研工具与全流程闭环-v0.1.md](../46-DSH架构/docs/tech/ASSESSMENT-20261211-外部AI调研工具与全流程闭环-v0.1.md) **v0.1** | 🟡 评估完成（未落码） | 把千问/元宝/DeepSeek 网页版降级为“可开关、只读、可复核”的研究员工具；复用 D3D 闭环 + 45 评测，新增能力开关/证据契约/停止条件；结论：API 优先，网页版仅单用户实验旁路 |
+| **★ P0 外部研究员工具 SPEC** | [46-DSH架构/docs/tech/SPEC-P0-EXTERNAL-RESEARCH-TOOL-v0.1.md](../46-DSH架构/docs/tech/SPEC-P0-EXTERNAL-RESEARCH-TOOL-v0.1.md) **v0.1** | 🟡 草案（待评审） | 三层 gate 能力开关 + ResearchResult/证据账本 + 最小闭环 + 云端多用户授权模式；P0 仅官方 API |
+| **★ 云端-本地协同（Local Research Bridge）评估** | [46-DSH架构/docs/tech/ASSESSMENT-20261211-云端本地协同-外部AI本地执行-v0.1.md](../46-DSH架构/docs/tech/ASSESSMENT-20261211-云端本地协同-外部AI本地执行-v0.1.md) **v0.1** | 🟡 评估完成（未落码） | 云端不登录、用户本地登录并授权；设备配对 + 逐次授权 + 出站长连接 + 本地 Playwright；技术可行、合规有条件、建议 P2；§14 评估通用插件方案（协议通用 + 桌面 Agent 主力 / 浏览器扩展辅助） |
 | **★ 47-MCP管理系统** | [47-MCP管理系统/README.md](../47-MCP管理系统/README.md) · [docs/tech/](../47-MCP管理系统/docs/tech/) | ✅ README + docs/tech 18 份（7 SPEC + TECH v0.1.5 + ROADMAP + PLAN + REVIEW + SHADOW + ALIGNMENT + **ASSESSMENT 通用性 v0.1** + **SPEC 网关 v0.1** + **SPEC 能力发现 v0.1**） | L0 六域 MCP 封装 + 训练基座（TB1-TB5，48/48 TDD）+ 域内 agent 路线；契约注册表在 `registry/`，壳在 `mcp_shells/`；2026-11-08 P0-P3b 已落地（漂移门禁/`mcpctl`/网关/8 壳运行时/install/new-shell/协议协商/Agent Card/Docker）；G1-b 全局软上限 80 |
 | **★ 48-涌现架构** | [48-涌现架构/README.md](../48-涌现架构/README.md) | ✅ README + **FULL-CHAIN-SSOT v1.0-r9** + 四泳道 drawio + D2-D3 v0.1 + EVOLUTION v0.6 + 3D SPEC v0.4 + FINANCIAL-ENV v2.8 + GAP-REGISTRY + reviews/ + baselines/ | 智能涌现研究/度量/实验域：E1-E5 可证伪判据 + Phase E0-E6；全链路 48→40→43→49→50→执行器 SSOT（44 核查点 38✅/6🟡/0⬜，G13 已关闭）；三维涌现（D1/D2/D3）；不动 35/46/47 既有定义与门禁 |
 | **★ L0 三层目标架构（SPEC-C）** | [44-三端协作架构系统/docs/tech/SPEC-L0-three-layer-architecture.md](../44-三端协作架构系统/docs/tech/SPEC-L0-three-layer-architecture.md) **v0.4** | ✅ C1-C13 已落地（G0 全关闭） | L0-P 封装 / L0-I 互联 / L0-S 调度；C10 gated、C11 检索触发、C12 health 聚合、C13 只读旁路；契约测试入 `l0-contracts` 阻断 job |

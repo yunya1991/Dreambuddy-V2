@@ -188,12 +188,12 @@ testpaths = [
     "12-三屏趋势系统/tests",
     "11-易经推理系统/tests",
     "10-经典指标系统",
-    "1-ARCHITECTURE/dreamos/dreamos-tests",
+    "1-ARCHITECTURE/dreamos-tests",
 ]
 python_files = ["test_*.py", "*_test.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
-addopts = "-ra -q --strict-markers"
+addopts = "-ra -q --strict-markers --import-mode=importlib"
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "integration: marks tests as integration tests",

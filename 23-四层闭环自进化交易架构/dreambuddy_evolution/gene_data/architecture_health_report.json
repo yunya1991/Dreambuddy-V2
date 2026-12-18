@@ -3,7 +3,7 @@
   "dimension_scores": {
     "file_size": 1.0,
     "known_gaps": 0.5,
-    "git_evolution": 0.5575
+    "git_evolution": 0.5536
   },
   "triggered_windows": [
     "refactor:file_size:core/neural_sde_model.py",

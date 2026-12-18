@@ -1,0 +1,47 @@
+name: book-distiller
+display_name: 书籍蒸馏管线
+version: 0.1.0
+family: knowledge-ingest
+lifecycle: active
+summary: 把合法取得的书稿解析为章节与知识卡骨架，全文只落仓外，仓库只收卡片；内置合规闸门（全文不入库、摘录≤120 字）。
+entrypoints:
+  - skill/scripts/distiller.py
+kernel_deps: []
+output_contract: corpus.card.v1
+products: []
+tests:
+  dir: tests
+  entry: python3 -m unittest discover -s tests -v
+actions:
+  - name: parse
+    description: "解析 PDF/EPUB 为逐页文本（仅写入仓外目录）"
+    when_to_use: "拿到合法电子版后，第一步抽文本"
+    not_for: "不得输出到仓库目录；不处理扫描件 OCR"
+    script: skill/scripts/distiller.py
+    args: ["parse"]
+    safety: read
+    output: jsonl
+  - name: split
+    description: "按目录或标题正则切章"
+    when_to_use: "文本抽取完成后切分章节"
+    not_for: "不做语义摘要"
+    script: skill/scripts/distiller.py
+    args: ["split"]
+    safety: read
+    output: json
+  - name: cards-init
+    description: "为每章生成知识卡骨架（claim/quote 留空，待人工或 Agent 填写）"
+    when_to_use: "切章完成后初始化卡片目录"
+    not_for: "不生成内容，不猜原文"
+    script: skill/scripts/distiller.py
+    args: ["cards-init"]
+    safety: write
+    output: json
+  - name: validate
+    description: "校验卡片合规（摘录长度、三栏、契约映射）与覆盖率，违规退出码 1"
+    when_to_use: "提交前/评审前门禁"
+    not_for: "不校验证据真实性"
+    script: skill/scripts/distiller.py
+    args: ["validate"]
+    safety: read
+    output: json

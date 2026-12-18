@@ -79,6 +79,8 @@ import {
 } from "@/lib/task-board/spec-builder";
 import type { ComplexityLevel, IntentType } from "@/lib/planner/planner-types";
 import type { DecomposeResult } from "@/lib/task-board/decompose";
+import { isResearchQuestion } from "@/lib/research/spec-builder";
+import { runResearchDualTrack } from "@/lib/research/dual-track";
 import { randomUUID } from "crypto";
 
 export const runtime = "nodejs";
@@ -920,6 +922,60 @@ export async function POST(request: NextRequest) {
   }
 
   let l1: L1Attempt | null = null;
+  // 研究双轨：研究类提问先出确定性底座（零 token 可交付），Agent 开启时再补 A 轨增强。
+  // 放在 L1 之前：底座比单点行情直答信息量大，且覆盖「分析类问题 L1 必回退」的场景。
+  if (userText && isResearchQuestion(userText)) {
+    const endResearch = trace.start("C2", "研究双轨：D 轨底座");
+    try {
+      const researchModel = agentEnabled
+        ? resolveAgentModel({ provider: body.provider, model: body.model })
+        : null;
+      const result = await runResearchDualTrack({
+        text: userText,
+        taskId: boardTaskId,
+        deps: researchModel
+          ? {
+              generate: async ({ system, prompt }) => {
+                const { text: generated } = await generateText({
+                  model: researchModel,
+                  system,
+                  prompt,
+                  temperature: 0.3,
+                  maxOutputTokens: 1800,
+                });
+                return generated;
+              },
+            }
+          : undefined,
+      });
+      endResearch("done", `${result.mode} missing=${result.coverage.missing.join(",") || "none"}`);
+      if (result.gate) {
+        trace.start("A1", "数字一致性门")(
+          result.gate.ok ? "done" : "failed",
+          result.gate.ok
+            ? "增强段数值均可回溯"
+            : `未回溯数字：${result.gate.unverified.join(",")}`,
+        );
+      }
+      await emitIntentEvent(
+        boardTaskId,
+        userText,
+        `研究双轨：${result.mode}`,
+        result.coverage.missing.length > 0
+          ? `缺数：${result.coverage.missing.join(",")}`
+          : "底座数据已覆盖",
+      );
+      return textUiResponse(
+        result.answer,
+        undefined,
+        trace.history,
+        preTaskEvents,
+      );
+    } catch (e) {
+      // FAIL-OPEN：研究分支异常继续走 L1/L2，不阻断对话
+      endResearch("failed", e instanceof Error ? e.message : "unknown");
+    }
+  }
   if (userText) {
     const endS1 = trace.start("S1", "意图识别与 L1 试探");
     const l1Asked = Array.isArray(body.asked) ? body.asked : [];

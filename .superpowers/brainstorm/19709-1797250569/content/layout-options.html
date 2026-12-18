@@ -1,0 +1,198 @@
+<style>
+  .valuation-head { margin-bottom: 18px; }
+  .valuation-head h2 { margin: 0 0 6px; }
+  .valuation-head p { margin: 0; color: #8290a3; font-size: 13px; line-height: 1.7; }
+  .layout-grid { display: grid; grid-template-columns: repeat(3, minmax(280px, 1fr)); gap: 16px; align-items: stretch; }
+  .layout-choice { position: relative; border: 1px solid #263244; border-radius: 14px; padding: 10px; background: #0d1420; cursor: pointer; transition: .18s ease; }
+  .layout-choice:hover { border-color: #4f6bed; transform: translateY(-2px); }
+  .layout-choice.selected { border-color: #7c93ff; box-shadow: 0 0 0 2px rgba(99,102,241,.25); }
+  .layout-choice .pick { position: absolute; right: 14px; top: 14px; z-index: 2; font-size: 11px; color: #a5b4fc; background: #1e2645; border: 1px solid #374580; border-radius: 999px; padding: 3px 8px; }
+  .browser { border: 1px solid #202b3b; border-radius: 10px; overflow: hidden; background: #111827; min-height: 330px; }
+  .topbar { height: 30px; display: flex; align-items: center; gap: 5px; padding: 0 10px; background: #0b111b; border-bottom: 1px solid #1f2937; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: #334155; }
+  .address { margin-left: 8px; font-size: 7px; color: #526176; }
+  .appnav { display: flex; gap: 10px; padding: 9px 11px; background: #0f172a; border-bottom: 1px solid #1e293b; font-size: 8px; color: #64748b; white-space: nowrap; }
+  .appnav .active { color: #a5b4fc; font-weight: 700; }
+  .page { padding: 10px; }
+  .page-title { font-size: 11px; font-weight: 700; color: #dbe4f0; margin-bottom: 3px; }
+  .page-sub { font-size: 6px; color: #64748b; margin-bottom: 9px; }
+  .subtabs { display: flex; gap: 5px; margin-bottom: 9px; }
+  .subtab { font-size: 6px; color: #7c8ba1; padding: 3px 6px; border-radius: 4px; background: #172033; }
+  .subtab.on { color: #c7d2fe; background: #293460; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-bottom: 8px; }
+  .kpi { background: #151f2e; border: 1px solid #223047; border-radius: 5px; padding: 6px; }
+  .kpi .l { font-size: 5.5px; color: #718096; margin-bottom: 3px; }
+  .kpi .v { font-size: 10px; color: #e2e8f0; font-weight: 700; }
+  .kpi .s { font-size: 5px; color: #64748b; margin-top: 2px; }
+  .columns { display: grid; gap: 7px; }
+  .cols-2 { grid-template-columns: 1.35fr .85fr; }
+  .cols-equal { grid-template-columns: 1fr 1fr; }
+  .panel { background: #151f2e; border: 1px solid #243149; border-radius: 6px; padding: 7px; min-width: 0; }
+  .panel-h { display: flex; justify-content: space-between; align-items: center; font-size: 7px; color: #b7c3d4; font-weight: 600; margin-bottom: 6px; }
+  .chip { font-size: 5px; font-weight: 400; color: #fbbf24; background: #332813; padding: 2px 4px; border-radius: 3px; }
+  .chip.ok { color: #6ee7b7; background: #123126; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 5.5px; color: #64748b; font-weight: 500; padding: 4px 3px; border-bottom: 1px solid #26334a; }
+  td { font-size: 6.5px; color: #a9b7ca; padding: 5px 3px; border-bottom: 1px solid #1d293b; }
+  tr.sel td { background: #1b2542; color: #dbe4ff; }
+  .score { color: #6ee7b7; font-weight: 700; }
+  .score.warn { color: #fbbf24; }
+  .bar { height: 4px; border-radius: 4px; background: #26334a; overflow: hidden; margin-top: 3px; }
+  .bar > i { display: block; height: 100%; background: linear-gradient(90deg,#34d399,#818cf8,#f87171); }
+  .gauge { height: 8px; border-radius: 6px; background: linear-gradient(90deg,#065f46,#334155,#7f1d1d); position: relative; margin: 13px 3px 7px; }
+  .gauge:after { content: ''; position: absolute; width: 2px; height: 13px; background: #e2e8f0; top: -3px; left: 28%; }
+  .center-num { font-size: 23px; font-weight: 750; color: #a5b4fc; line-height: 1.1; }
+  .center-label { font-size: 6px; color: #64748b; }
+  .method { display: grid; grid-template-columns: 1fr auto; gap: 5px; align-items: center; margin: 7px 0; font-size: 6px; color: #9aa8bc; }
+  .method .track { grid-column: 1 / -1; height: 3px; background: #26334a; border-radius: 3px; }
+  .method .track i { display: block; height: 100%; background: #6366f1; border-radius: 3px; }
+  .chart { height: 80px; display: flex; align-items: end; gap: 4px; padding-top: 8px; }
+  .chart i { flex: 1; background: linear-gradient(180deg,#6366f1,#312e81); border-radius: 2px 2px 0 0; opacity: .8; }
+  .cards-mini { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .asset-card { background: #151f2e; border: 1px solid #26334a; border-radius: 7px; padding: 8px; }
+  .asset-top { display: flex; justify-content: space-between; font-size: 8px; color: #dbe4f0; font-weight: 700; }
+  .asset-meta { font-size: 5.5px; color: #64748b; margin: 3px 0 8px; }
+  .asset-score { font-size: 15px; color: #a5b4fc; font-weight: 700; }
+  .asset-foot { display: flex; justify-content: space-between; font-size: 5.5px; color: #7c8ba1; margin-top: 6px; }
+  .flow { display: flex; align-items: center; gap: 4px; margin: 8px 0; font-size: 6px; color: #94a3b8; }
+  .flow .node { flex: 1; text-align: center; padding: 5px 2px; background: #1a2436; border: 1px solid #2b3a52; border-radius: 4px; }
+  .caption { padding: 12px 5px 3px; }
+  .caption h3 { margin: 0 0 5px; font-size: 14px; color: #e2e8f0; }
+  .caption p { margin: 0; font-size: 12px; line-height: 1.65; color: #8997aa; }
+  .caption .fit { margin-top: 9px; font-size: 11px; color: #a5b4fc; }
+  .note { margin-top: 18px; padding: 11px 13px; border: 1px solid #2a3548; border-radius: 9px; color: #7f8da1; font-size: 12px; line-height: 1.6; background: #101826; }
+  @media (max-width: 1050px) { .layout-grid { grid-template-columns: 1fr; } .browser { min-height: 0; } }
+</style>
+
+<div class="valuation-head">
+  <div class="label">ASSET VALUATION · LAYOUT 01</div>
+  <h2>“资产估值”主页面采用哪种信息架构？</h2>
+  <p>三种方案都保留一级导航「资产估值」，并建议子 Tab：估值总览 · 覆盖与质量 · 假设检验 · 方法口径。点击卡片选择；以下数字仅为布局示意。</p>
+</div>
+
+<div class="layout-grid">
+  <div class="layout-choice" data-choice="a-list-detail" onclick="toggleSelect(this)">
+    <div class="pick">推荐 A</div>
+    <div class="browser">
+      <div class="topbar"><i class="dot"></i><i class="dot"></i><i class="dot"></i><span class="address">dreambuddy / valuation</span></div>
+      <div class="appnav"><span>基本面</span><span>经济日历与预测市场</span><span class="active">资产估值</span><span>AI 交易</span></div>
+      <div class="page">
+        <div class="page-title">资产估值</div>
+        <div class="page-sub">跨资产贵便宜、证据质量与区间 · 不直接输出买卖点</div>
+        <div class="subtabs"><span class="subtab on">估值总览</span><span class="subtab">覆盖与质量</span><span class="subtab">假设检验</span><span class="subtab">方法口径</span></div>
+        <div class="kpis">
+          <div class="kpi"><div class="l">已准入资产</div><div class="v">--</div><div class="s">真实方法权重≥50%</div></div>
+          <div class="kpi"><div class="l">数据覆盖率</div><div class="v">--</div><div class="s">按注册方法计</div></div>
+          <div class="kpi"><div class="l">待补历史</div><div class="v">--</div><div class="s">180 周 / 5 peer</div></div>
+          <div class="kpi"><div class="l">假设状态</div><div class="v">未检验</div><div class="s">P1-06 blocked</div></div>
+        </div>
+        <div class="columns cols-2">
+          <div class="panel">
+            <div class="panel-h">资产估值榜 <span class="chip">仅看可合成</span></div>
+            <table>
+              <thead><tr><th>资产 / 组</th><th>低估分</th><th>估值分位</th><th>区间</th><th>质量</th></tr></thead>
+              <tbody>
+                <tr class="sel"><td>UNI · DeFi</td><td class="score">+0.60</td><td>20.0</td><td>12–31</td><td>partial</td></tr>
+                <tr><td>AIVE · 示例</td><td class="score warn">--</td><td>--</td><td>--</td><td>历史不足</td></tr>
+                <tr><td>BTC · L1</td><td class="score warn">--</td><td>--</td><td>--</td><td>待数据</td></tr>
+                <tr><td>ETH · L1</td><td class="score warn">--</td><td>--</td><td>--</td><td>待数据</td></tr>
+                <tr><td>XAU · 贵金属</td><td class="score warn">--</td><td>--</td><td>--</td><td>未接入</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="panel">
+            <div class="panel-h">UNI · 估值详情 <span class="chip">shadow</span></div>
+            <div class="center-num">20.0</div><div class="center-label">加权估值分位 · 越低越便宜</div>
+            <div class="gauge"></div>
+            <div style="display:flex;justify-content:space-between;font-size:5px;color:#64748b"><span>低估</span><span>中性</span><span>高估</span></div>
+            <div style="margin-top:9px">
+              <div class="method"><span>持有人 P/F</span><b>0.35</b><div class="track"><i style="width:72%"></i></div></div>
+              <div class="method"><span>MC/TVL</span><b>--</b><div class="track"><i style="width:18%"></i></div></div>
+              <div class="method"><span>NVT</span><b>--</b><div class="track"><i style="width:8%"></i></div></div>
+              <div class="method"><span>纵向市值</span><b>--</b><div class="track"><i style="width:12%"></i></div></div>
+            </div>
+            <div class="flow"><span class="node">peer center</span><span class="node">macro 0</span><span class="node">quality 0.7</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="caption">
+      <h3>A. 列表 + 右侧资产详情</h3>
+      <p>先跨资产扫描，再下钻方法、区间、peer 与降级原因。适合每日巡检和后续扩到股票、商品。</p>
+      <div class="fit">推荐理由：信息密度高，列表与详情不跳页，缺失状态可逐行解释。</div>
+    </div>
+  </div>
+
+  <div class="layout-choice" data-choice="b-overview-cards" onclick="toggleSelect(this)">
+    <div class="pick">B</div>
+    <div class="browser">
+      <div class="topbar"><i class="dot"></i><i class="dot"></i><i class="dot"></i><span class="address">dreambuddy / valuation</span></div>
+      <div class="appnav"><span>基本面</span><span>经济日历与预测市场</span><span class="active">资产估值</span><span>AI 交易</span></div>
+      <div class="page">
+        <div class="page-title">资产估值总览</div>
+        <div class="page-sub">市场温度 · 机会卡片 · 数据健康</div>
+        <div class="subtabs"><span class="subtab on">市场总览</span><span class="subtab">资产</span><span class="subtab">数据质量</span></div>
+        <div class="kpis">
+          <div class="kpi"><div class="l">低估候选</div><div class="v">--</div><div class="s">需通过证据门</div></div>
+          <div class="kpi"><div class="l">中性</div><div class="v">--</div><div class="s">不构成建议</div></div>
+          <div class="kpi"><div class="l">高估</div><div class="v">--</div><div class="s">仅风险提示</div></div>
+          <div class="kpi"><div class="l">宏观状态</div><div class="v">未知</div><div class="s">support = 0</div></div>
+        </div>
+        <div class="panel" style="margin-bottom:7px">
+          <div class="panel-h">跨资产估值温度 <span class="chip ok">示意分布</span></div>
+          <div class="chart"><i style="height:35%"></i><i style="height:52%"></i><i style="height:44%"></i><i style="height:70%"></i><i style="height:61%"></i><i style="height:82%"></i><i style="height:48%"></i><i style="height:30%"></i><i style="height:58%"></i><i style="height:73%"></i></div>
+        </div>
+        <div class="cards-mini">
+          <div class="asset-card"><div class="asset-top"><span>UNI</span><span class="score">+0.60</span></div><div class="asset-meta">DeFi · 示意卡片</div><div class="asset-score">20<span style="font-size:7px;color:#64748b"> /100</span></div><div class="bar"><i style="width:20%"></i></div><div class="asset-foot"><span>区间 --</span><span>partial</span></div></div>
+          <div class="asset-card"><div class="asset-top"><span>BTC</span><span class="score warn">--</span></div><div class="asset-meta">L1 龙头</div><div class="asset-score">--</div><div class="bar"><i style="width:0%"></i></div><div class="asset-foot"><span>历史不足</span><span>0 方法</span></div></div>
+          <div class="asset-card"><div class="asset-top"><span>ETH</span><span class="score warn">--</span></div><div class="asset-meta">L1 主流</div><div class="asset-score">--</div><div class="bar"><i style="width:0%"></i></div><div class="asset-foot"><span>待回填</span><span>0 方法</span></div></div>
+          <div class="asset-card"><div class="asset-top"><span>XAU</span><span class="score warn">--</span></div><div class="asset-meta">贵金属锚</div><div class="asset-score">--</div><div class="bar"><i style="width:0%"></i></div><div class="asset-foot"><span>Phase 3</span><span>未接入</span></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="caption">
+      <h3>B. 市场总览 + 卡片网格</h3>
+      <p>强调估值温度和资产卡片，视觉更轻，适合快速浏览；多资产横向比较和单方法诊断需要二次点击。</p>
+      <div class="fit">适合：首页式总览、演示汇报、非密集研究。</div>
+    </div>
+  </div>
+
+  <div class="layout-choice" data-choice="c-single-research" onclick="toggleSelect(this)">
+    <div class="pick">C</div>
+    <div class="browser">
+      <div class="topbar"><i class="dot"></i><i class="dot"></i><i class="dot"></i><span class="address">dreambuddy / valuation / UNI</span></div>
+      <div class="appnav"><span>基本面</span><span>经济日历与预测市场</span><span class="active">资产估值</span><span>AI 交易</span></div>
+      <div class="page">
+        <div class="page-title">UNI · 估值研究</div>
+        <div class="page-sub">Uniswap · crypto.defi · leader UNI · as_of --</div>
+        <div class="subtabs"><span class="subtab on">方法与分位</span><span class="subtab">历史区间</span><span class="subtab">Peer 回归</span><span class="subtab">宏观</span></div>
+        <div class="columns cols-equal" style="margin-bottom:7px">
+          <div class="panel"><div class="panel-h">综合低估分</div><div class="center-num">--</div><div class="center-label">未通过门控时不显示分数</div><div class="gauge"></div></div>
+          <div class="panel"><div class="panel-h">证据置信度</div><div class="center-num" style="font-size:17px">--</div><div class="center-label">method × quality × freshness</div><div class="flow"><span class="node">真实权重 --</span><span class="node">补维 --</span></div></div>
+        </div>
+        <div class="panel" style="margin-bottom:7px">
+          <div class="panel-h">估值方法瀑布 <span class="chip">raw ≠ percentile</span></div>
+          <table><thead><tr><th>方法</th><th>原值</th><th>纵向</th><th>横向</th><th>残差</th><th>权重</th></tr></thead><tbody>
+            <tr><td>Token P/F</td><td>--</td><td>--</td><td>--</td><td>--</td><td>0.35</td></tr>
+            <tr><td>MC/TVL</td><td>--</td><td>--</td><td>--</td><td>--</td><td>0.20</td></tr>
+            <tr><td>NVT</td><td>--</td><td>--</td><td>--</td><td>--</td><td>--</td></tr>
+            <tr><td>Quality</td><td>--</td><td colspan="3">仅门控，不作便宜分位</td><td>--</td></tr>
+          </tbody></table>
+        </div>
+        <div class="columns cols-2">
+          <div class="panel"><div class="panel-h">历史分位与置信带</div><div class="chart"><i style="height:30%"></i><i style="height:48%"></i><i style="height:42%"></i><i style="height:65%"></i><i style="height:55%"></i><i style="height:72%"></i><i style="height:60%"></i><i style="height:78%"></i></div></div>
+          <div class="panel"><div class="panel-h">降级原因</div><div style="font-size:6px;line-height:2;color:#fbbf24">insufficient_history<br>insufficient_peers<br>quality_missing<br>interval_unavailable<br>regime_unknown</div></div>
+        </div>
+      </div>
+    </div>
+    <div class="caption">
+      <h3>C. 单资产深度研究页</h3>
+      <p>默认围绕一个资产展开，完整呈现方法、原值、分位、残差、区间和宏观；跨资产榜作为另一入口。</p>
+      <div class="fit">适合：深度复盘、研究审计；不适合快速比较大量资产。</div>
+    </div>
+  </div>
+</div>
+
+<div class="note">
+  我的建议：<b>A 为主页面</b>，点击列表资产后右侧详情支持“展开为 C 的深度研究视图”。这样第一期可先交付榜单 + 方法证据，后续再补历史图表、pooled 回归和假设检验，不需要推翻信息架构。
+</div>

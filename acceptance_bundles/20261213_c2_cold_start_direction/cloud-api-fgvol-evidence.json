@@ -1,0 +1,251 @@
+{
+  "cloud_head": "7ae08d411d38159522619345c81237cafe8b99c2",
+  "ports": {
+    "3001": {
+      "http": 200,
+      "sha256": "7536a9905adf60e8c394cfc5ebfe13365dc20a628b0a2f4ce1be4bb559db4193",
+      "bytes": 5837784,
+      "stale": true,
+      "c2_total": 11,
+      "c2_available": 11,
+      "directions": "11/11 pass",
+      "relation_labels": "4/4 updated",
+      "dimension_price": {
+        "n_factors": 11,
+        "n_directional": 9,
+        "n_endogenous": 0
+      },
+      "factors": {
+        "fear_greed": {
+          "status": "available",
+          "direction": 1,
+          "display_name": "恐慌贪婪指数",
+          "parent_factor": null,
+          "role": "primary",
+          "weight": 0.25,
+          "weighted_force": 0
+        },
+        "fg_momentum": {
+          "status": "available",
+          "direction": 1,
+          "display_name": "情绪动量分量",
+          "parent_factor": null,
+          "role": "primary",
+          "weight": 0.25,
+          "weighted_force": 0.25031798245614034
+        },
+        "fg_volatility": {
+          "status": "available",
+          "direction": 0,
+          "display_name": "隐含波动情绪分（DVOL 反向分位）",
+          "parent_factor": "dvol_btc",
+          "role": "derivative",
+          "weight": 0,
+          "weighted_force": 0
+        },
+        "fg_capital_flow": {
+          "status": "available",
+          "direction": 1,
+          "display_name": "情绪资金流分量",
+          "parent_factor": null,
+          "role": "primary",
+          "weight": 0.25,
+          "weighted_force": 0.12390350877192982
+        },
+        "fg_funding": {
+          "status": "available",
+          "direction": 1,
+          "display_name": "情绪资金费率分量",
+          "parent_factor": null,
+          "role": "primary",
+          "weight": 0.25,
+          "weighted_force": 0.019342105263157893
+        },
+        "dvol_btc": {
+          "status": "available",
+          "direction": 1,
+          "display_name": "BTC 隐含波动率指数 DVOL",
+          "parent_factor": null,
+          "role": "primary",
+          "weight": 0.3333333333333333,
+          "weighted_force": 0
+        },
+        "opt_put_call_oi_ratio": {
+          "status": "available",
+          "direction": 1,
+          "display_name": "期权看跌看涨持仓比（OI 加权）",
+          "parent_factor": null,
+          "role": "primary",
+          "weight": 0.3333333333333333,
+          "weighted_force": null
+        },
+        "social_sentiment_btc": {
+          "status": "available",
+          "direction": -1,
+          "display_name": "BTC 社媒情绪得分",
+          "parent_factor": null,
+          "role": "primary",
+          "weight": 0.5,
+          "weighted_force": null
+        },
+        "social_sentiment_breadth": {
+          "status": "available",
+          "direction": -1,
+          "display_name": "社媒情绪宽度",
+          "parent_factor": null,
+          "role": "primary",
+          "weight": 0.5,
+          "weighted_force": null
+        },
+        "search_attention": {
+          "status": "available",
+          "direction": 0,
+          "display_name": "链上搜索注意力中位数",
+          "parent_factor": null,
+          "role": "primary",
+          "weight": 0.5,
+          "weighted_force": null
+        },
+        "smart_buy_tx_ratio": {
+          "status": "available",
+          "direction": 1,
+          "display_name": "聪明钱买入笔数占比",
+          "parent_factor": null,
+          "role": null,
+          "weight": null,
+          "weighted_force": null
+        }
+      }
+    },
+    "3002": {
+      "http": 200,
+      "sha256": "dfcf1e356343e67bf0bc62b7d75dd8dca3fdb559dc3003d3358bf899aa9505dc",
+      "bytes": 5837784,
+      "stale": true,
+      "c2_total": 11,
+      "c2_available": 11,
+      "directions": "11/11 pass",
+      "relation_labels": "4/4 updated",
+      "dimension_price": {
+        "n_factors": 11,
+        "n_directional": 9,
+        "n_endogenous": 0
+      },
+      "factors": {
+        "fear_greed": {
+          "status": "available",
+          "direction": 1,
+          "display_name": "恐慌贪婪指数",
+          "parent_factor": null,
+          "role": "primary",
+          "weight": 0.25,
+          "weighted_force": 0
+        },
+        "fg_momentum": {
+          "status": "available",
+          "direction": 1,
+          "display_name": "情绪动量分量",
+          "parent_factor": null,
+          "role": "primary",
+          "weight": 0.25,
+          "weighted_force": 0.25031798245614034
+        },
+        "fg_volatility": {
+          "status": "available",
+          "direction": 0,
+          "display_name": "隐含波动情绪分（DVOL 反向分位）",
+          "parent_factor": "dvol_btc",
+          "role": "derivative",
+          "weight": 0,
+          "weighted_force": 0
+        },
+        "fg_capital_flow": {
+          "status": "available",
+          "direction": 1,
+          "display_name": "情绪资金流分量",
+          "parent_factor": null,
+          "role": "primary",
+          "weight": 0.25,
+          "weighted_force": 0.12390350877192982
+        },
+        "fg_funding": {
+          "status": "available",
+          "direction": 1,
+          "display_name": "情绪资金费率分量",
+          "parent_factor": null,
+          "role": "primary",
+          "weight": 0.25,
+          "weighted_force": 0.019342105263157893
+        },
+        "dvol_btc": {
+          "status": "available",
+          "direction": 1,
+          "display_name": "BTC 隐含波动率指数 DVOL",
+          "parent_factor": null,
+          "role": "primary",
+          "weight": 0.3333333333333333,
+          "weighted_force": 0
+        },
+        "opt_put_call_oi_ratio": {
+          "status": "available",
+          "direction": 1,
+          "display_name": "期权看跌看涨持仓比（OI 加权）",
+          "parent_factor": null,
+          "role": "primary",
+          "weight": 0.3333333333333333,
+          "weighted_force": null
+        },
+        "social_sentiment_btc": {
+          "status": "available",
+          "direction": -1,
+          "display_name": "BTC 社媒情绪得分",
+          "parent_factor": null,
+          "role": "primary",
+          "weight": 0.5,
+          "weighted_force": null
+        },
+        "social_sentiment_breadth": {
+          "status": "available",
+          "direction": -1,
+          "display_name": "社媒情绪宽度",
+          "parent_factor": null,
+          "role": "primary",
+          "weight": 0.5,
+          "weighted_force": null
+        },
+        "search_attention": {
+          "status": "available",
+          "direction": 0,
+          "display_name": "链上搜索注意力中位数",
+          "parent_factor": null,
+          "role": "primary",
+          "weight": 0.5,
+          "weighted_force": null
+        },
+        "smart_buy_tx_ratio": {
+          "status": "available",
+          "direction": 1,
+          "display_name": "聪明钱买入笔数占比",
+          "parent_factor": null,
+          "role": null,
+          "weight": null,
+          "weighted_force": null
+        }
+      }
+    }
+  },
+  "assertions": [
+    "API_ASSERT_PASS port=3001 c2=11/11 directions=11/11 derivative_weight=0 dvol_weight=0.3333333333333333 dimension_directional=9",
+    "API_ASSERT_PASS port=3002 c2=11/11 directions=11/11 derivative_weight=0 dvol_weight=0.3333333333333333 dimension_directional=9",
+    "FRESH_COMPUTATION_PASS port=3001 cache_key=limit=5000"
+  ],
+  "fresh_computation": {
+    "http": 200,
+    "sha256": "f7b58b03b9bb34363de98754ae4df52caf97a8392fad0f410a709c12a34005e4",
+    "bytes": 17160060,
+    "stale": null,
+    "fg_volatility_parent": "dvol_btc",
+    "role": "derivative",
+    "weight": 0
+  }
+}

@@ -1622,7 +1622,6 @@ class OKXSimulatedClient:
         fills = [
             {
                 "trade_id": d.get("tradeId"),
-                "ord_id": d.get("ordId"),
                 "side": d.get("side"),
                 "pos_side": d.get("posSide"),
                 "fill_px": float(d.get("fillPx", 0) or 0),
@@ -1649,7 +1648,7 @@ class OKXSimulatedClient:
             "state": d["state"],
             "side": d.get("side"),
             "pos_side": d.get("posSide"),
-            "filled_sz": float(d.get("accFillSz", d.get("fillSz", 0)) or 0),
+            "filled_sz": float(d.get("fillSz", 0) or 0),
             "avg_px": float(d.get("avgPx", 0) or 0),
             "fee": float(d.get("fee", 0) or 0),
             "pnl": float(d.get("pnl", 0) or 0),

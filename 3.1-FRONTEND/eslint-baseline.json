@@ -1,0 +1,6 @@
+{
+  "_comment": "ESLint ratchet 基线（只降不升）。新代码不得增加 error 数；清零或下降后请下调本值。依据《五层工程护栏体系》v1.1 §6 P0③。",
+  "errors": 583,
+  "warnings": 252,
+  "updated": "2026-12-10"
+}

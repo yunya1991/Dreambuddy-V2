@@ -1,20 +1,20 @@
 {
   "schema_version": "1.0",
-  "version": 1,
-  "generated_at": "2026-11-24T22:55:17+08:00",
+  "version": 2,
+  "generated_at": "2026-12-10T10:35:09+08:00",
   "gate_status": "no_signal",
   "verdict": "No-Go",
   "source": {
-    "rows": 175,
-    "deduped": 137,
+    "rows": 179,
+    "deduped": 141,
     "by_platform": {
-      "xiaohongshu": 34,
-      "douyin": 103
+      "xiaohongshu": 36,
+      "douyin": 105
     }
   },
   "platforms": {
     "xiaohongshu": {
-      "n": 34,
+      "n": 36,
       "features": [
         {
           "name": "title_len",
@@ -123,7 +123,7 @@
       ]
     },
     "douyin": {
-      "n": 103,
+      "n": 105,
       "features": [
         {
           "name": "title_len",

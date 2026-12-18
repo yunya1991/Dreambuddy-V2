@@ -1,0 +1,40 @@
+{
+  "signal_id": "23-evolution|BTC-USDT-SWAP|2026-11-27T00:00:00Z|open",
+  "source": "23-evolution",
+  "ts": "2026-11-27T00:00:00Z",
+  "symbol": "BTC-USDT-SWAP",
+  "direction": "long",
+  "confidence": 0.82,
+  "horizon": "hours",
+  "risk_exposure_hint": 0.4,
+  "expires_at": "2026-11-27T04:00:00Z",
+  "mode": "paper",
+  "shadow": true,
+  "decision_id": "dec-demo-001",
+  "action": "open",
+  "pos_side": "long",
+  "tier": "standard",
+  "reason": "entry: structure long",
+  "payload": {
+    "action": "open",
+    "position_tier": "standard",
+    "position_mult": 0.8,
+    "d_star": "path-42",
+    "ri": 0.6,
+    "l4_v": 0.12,
+    "regime": "trend",
+    "primary_contradiction": {
+      "dimension": "structure",
+      "direction": "long",
+      "strength": 0.7,
+      "confidence": 0.6
+    },
+    "contradiction_shift": {},
+    "elastic_result": {},
+    "cross_validation": {},
+    "path": {
+      "optimal_path": "path-42",
+      "path_score": 0.9
+    }
+  }
+}

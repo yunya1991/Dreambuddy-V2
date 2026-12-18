@@ -67,9 +67,7 @@ export function AssetDetail({
   const macro = data.macro || {};
   const methods = data.methods || [];
   const allowed = data.status === 'allowed';
-  const onDemand = data.status === 'computed_on_demand';
-  const showValues = allowed || (onDemand && composite.composite_allowed === true);
-  const percentile = showValues ? data.weighted_percentile : null;
+  const percentile = allowed ? data.weighted_percentile : null;
 
   return (
     <div data-testid="asset-detail" className="space-y-3">
@@ -77,34 +75,24 @@ export function AssetDetail({
         <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500">
           <span>{data.asset_class}</span>
           <span>leader: {data.leader}</span>
-          <span>{onDemand ? '数据截至' : '快照'}: {formatTime(data.as_of)}</span>
+          <span>快照: {formatTime(data.as_of)}</span>
           <span>质量: {data.data_quality || '—'}</span>
-          <span className={allowed ? 'text-emerald-400' : onDemand ? 'text-sky-300' : 'text-amber-400'}>
-            {allowed || onDemand
-              ? STATUS_LABELS[data.status]
+          <span className={allowed ? 'text-emerald-400' : 'text-amber-400'}>
+            {allowed
+              ? STATUS_LABELS.allowed
               : data.primary_blocker
                 ? blockerText(data.primary_blocker)
                 : STATUS_LABELS[data.status]}
           </span>
         </div>
-        {onDemand && (
-          <p className="mt-3 rounded border border-sky-900/60 bg-sky-950/20 p-2 text-[11px] text-sky-300">
-            按需只读试算，未写入 BDSM 快照，不计入快照 allowed 榜单或交易信号。
-          </p>
-        )}
-        {!allowed && !onDemand && <p className="mt-3 rounded bg-amber-950/20 p-2 text-[11px] text-amber-300">未准入，不参与正式排名；以下中间结果仅供诊断。</p>}
-        {onDemand && composite.composite_allowed !== true && (
-          <p className="mt-2 rounded bg-amber-950/20 p-2 text-[11px] text-amber-300">
-            试算合成未准入：以下仅展示方法诊断，不生成正式低估分。
-          </p>
-        )}
+        {!allowed && <p className="mt-3 rounded bg-amber-950/20 p-2 text-[11px] text-amber-300">未准入，不参与正式排名；以下中间结果仅供诊断。</p>}
       </Section>
 
       <Section title="合成估值">
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <Metric label="加权估值分位" value={formatNumber(percentile, 1)} hint="0=相对便宜，100=相对昂贵" />
-          <Metric label="低估分" value={formatNumber(showValues ? data.undervalued_score : null, 2)} />
-          <Metric label="80% 区间（低估分）" value={formatInterval(showValues ? data.interval : null)} hint={showValues ? data.interval_basis || '—' : onDemand ? '试算未准入或未生成区间' : '仅正式 allowed 展示'} />
+          <Metric label="低估分" value={formatNumber(allowed ? data.undervalued_score : null, 2)} />
+          <Metric label="80% 区间（低估分）" value={formatInterval(allowed ? data.interval : null)} hint={data.interval_basis || '—'} />
           <Metric label="Quality gate" value={formatNumber(composite.quality_gate, 2)} />
         </div>
         <div className="mt-4">

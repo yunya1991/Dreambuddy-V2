@@ -11,7 +11,8 @@
     "test:watch": "jest --watch",
     "test:intent": "tsx src/lib/intent/intent-multiround.test.ts",
     "check:contracts": "jest src/lib/contracts --runInBand",
-    "check:boundary": "node scripts/check-route-boundary.mjs"
+    "check:boundary": "node scripts/check-route-boundary.mjs",
+    "lint:ratchet": "node scripts/eslint-ratchet.mjs"
   },
   "dependencies": {
     "@ai-sdk/openai": "^2.0.141",
