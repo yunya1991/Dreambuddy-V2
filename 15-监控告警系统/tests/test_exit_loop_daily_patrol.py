@@ -1,8 +1,8 @@
 """13 域离场闭环每日巡检（exit_loop_daily_patrol）单测。
 
-覆盖：首次真实执行告警且幂等、params_source=snapshot 首次消费告警、
-active 晋升告警、每日汇总恒发、--dry-run 不写水位。
-全部走 tmp 路径 + 捕获 _alert，不联网、不碰真实文件。
+覆盖：水位缺失时只建基线（存量不报 P1）、建基线后按增量告警且幂等、
+params_source=snapshot 首次消费告警、active 晋升告警、每日汇总恒发、
+--dry-run 不写水位。全部走 tmp 路径 + 捕获 _alert，不联网、不碰真实文件。
 """
 
 from __future__ import annotations
@@ -65,6 +65,25 @@ def _seed_ledger(path, n_13=0):
     conn.close()
 
 
+def _append_fill(path, row_id):
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "INSERT INTO fills VALUES (?,?,?,?,?,?,?,?)",
+        (
+            row_id,
+            "2026-12-03T00:00:00Z",
+            "BNB-USDT-SWAP",
+            "short",
+            "close",
+            1.0,
+            100.0,
+            "13-exit-authority",
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+
 def _seed_train(path, closed=10, ctx="50-nn|BNB-USDT-SWAP|short|trend"):
     path.write_text(
         json.dumps(
@@ -79,32 +98,55 @@ def _seed_train(path, closed=10, ctx="50-nn|BNB-USDT-SWAP|short|trend"):
     )
 
 
-def test_first_execution_alerts_once(tmp_path):
+def test_first_run_establishes_baseline(tmp_path):
     mod = _mod()
     captured = _setup(tmp_path, mod)
     _seed_ledger(mod.LEDGER, n_13=2)
     _seed_train(mod.TRAIN_SUMMARY)
 
-    mod.run(dry_run=False)
+    report = mod.run(dry_run=False)
+    assert report["state_rebuilt"] is True
+    assert not [a for a in captured if "真实执行新增" in a["message"]], "水位缺失时存量不得报新增"
+    summary = [a for a in captured if "离场闭环日巡" in a["message"]]
+    assert summary, "每日汇总应恒发"
+    assert "水位重建" in summary[0]["message"]
+    assert json.loads(mod.PATROL_STATE.read_text(encoding="utf-8"))["exec_count"] == 2
+
+
+def test_increment_after_baseline_alerts_once(tmp_path):
+    mod = _mod()
+    captured = _setup(tmp_path, mod)
+    _seed_ledger(mod.LEDGER, n_13=2)
+    _seed_train(mod.TRAIN_SUMMARY)
+    mod.run(dry_run=False)  # 建基线（2 笔存量）
+
+    _append_fill(mod.LEDGER, row_id=2)
+    captured.clear()
+    report = mod.run(dry_run=False)
+    assert report["state_rebuilt"] is False
     exec_alerts = [a for a in captured if "真实执行新增" in a["message"]]
-    assert exec_alerts, "首次真实执行应报警"
+    assert exec_alerts, "基线之后真实新增应报警"
     assert exec_alerts[0]["level"] == "P1"
+    assert "2→3" in exec_alerts[0]["message"]
 
     captured.clear()
     mod.run(dry_run=False)
-    assert not [a for a in captured if "真实执行新增" in a["message"]], "第二次不应重复报警"
+    assert not [a for a in captured if "真实执行新增" in a["message"]], "同一水位不应重复报警"
 
 
 def test_params_snapshot_alert_once(tmp_path):
     mod = _mod()
     captured = _setup(tmp_path, mod)
     _seed_train(mod.TRAIN_SUMMARY)
+    mod.run(dry_run=False)  # 首次建基线（审计为空）
+
     mod.EXIT_AUDIT.write_text(
         json.dumps({"event": "decision", "params_source": "snapshot", "ts": "2026-12-02T00:00:00Z"})
         + "\n",
         encoding="utf-8",
     )
 
+    captured.clear()
     mod.run(dry_run=False)
     assert [a for a in captured if "首次被实盘消费" in a["message"]]
 
@@ -117,6 +159,8 @@ def test_promoted_and_daily_summary(tmp_path):
     mod = _mod()
     captured = _setup(tmp_path, mod)
     _seed_train(mod.TRAIN_SUMMARY)
+    mod.run(dry_run=False)  # 首次建基线（active 为空）
+
     mod.SNAP_STATE.write_text(
         json.dumps(
             {"active": {"50-nn|BNB-USDT-SWAP|short|trend": {"snapshot_id": "x"}}, "shadow": {}}
@@ -124,6 +168,7 @@ def test_promoted_and_daily_summary(tmp_path):
         encoding="utf-8",
     )
 
+    captured.clear()
     mod.run(dry_run=False)
     assert [a for a in captured if "active 快照" in a["message"]]
     assert [a for a in captured if "离场闭环日巡" in a["message"]], "每日汇总应恒发"

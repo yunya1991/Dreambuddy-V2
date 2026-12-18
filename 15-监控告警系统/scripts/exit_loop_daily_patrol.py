@@ -10,8 +10,8 @@
   4. ``22/runtime/position_ledger.db`` —— ``source='13-exit-authority'`` 的 close/reduce
      （离场模块**首次/新增真实执行**）。
 
-告警策略（按水位去重，只报**新事件**）：
-  - P1：离场模块真实执行新增（first / count 增长）
+告警策略（按水位去重，只报**新事件**；水位缺失时只建基线，不发里程碑告警）：
+  - P1：离场模块真实执行新增（count 增长）
   - P2：首次出现 params_source=snapshot（训练成果开始生效）
   - P2：新的 active 快照（晋升）
   - P3：新进入 shadow（候选）
@@ -19,6 +19,8 @@
 
 飞书通道复用 ``15/feishu_alert.send_alert``（未配置凭证则打印 WARN，不失败）。
 水位存 ``15/runtime/exit_loop_patrol_state.json``，幂等可重复跑。
+水位缺失（首次部署 / runtime 目录被清理）时本轮只建基线：不发 P1/P2/P3 里程碑告警，
+仅在日汇总里标注 ``state_rebuilt``，避免把存量累计值误报成「新增」（2026-12-18 0→125 事件）。
 
 用法::
 
@@ -176,7 +178,12 @@ def _alert(level: str, message: str, details: Dict[str, Any], dry_run: bool) -> 
 
 
 def run(*, dry_run: bool = False) -> Dict[str, Any]:
-    prev = _load_json(PATROL_STATE, {}) if not dry_run else {}
+    prev = _load_json(PATROL_STATE, {})
+    # 水位缺失（首次部署 / runtime 目录被清理）时只能「建基线」：
+    # 拿不到历史水位就无法区分「新增」与「累计」，此时报 P1 会把存量当新增
+    # （2026-12-18 误报 0→125 即此因）。水位存在与否以 last_run_ts 为准。
+    state_rebuilt = not prev.get("last_run_ts")
+
     prog = train_progress()
     snap = snapshots()
     params = params_source_counts()
@@ -189,7 +196,7 @@ def run(*, dry_run: bool = False) -> Dict[str, Any]:
 
     alerts: List[Dict[str, Any]] = []
 
-    if execs["count"] > prev_exec:
+    if not state_rebuilt and execs["count"] > prev_exec:
         alerts.append(
             {
                 "level": "P1",
@@ -198,7 +205,7 @@ def run(*, dry_run: bool = False) -> Dict[str, Any]:
                 "details": execs,
             }
         )
-    if params["snapshot"] > 0 and not prev_snap_seen:
+    if not state_rebuilt and params["snapshot"] > 0 and not prev_snap_seen:
         alerts.append(
             {
                 "level": "P2",
@@ -207,7 +214,7 @@ def run(*, dry_run: bool = False) -> Dict[str, Any]:
                 "details": params,
             }
         )
-    new_active = sorted(set(snap["active"]) - prev_active)
+    new_active = sorted(set(snap["active"]) - prev_active) if not state_rebuilt else []
     if new_active:
         alerts.append(
             {
@@ -217,7 +224,7 @@ def run(*, dry_run: bool = False) -> Dict[str, Any]:
                 "details": {"contexts": new_active},
             }
         )
-    new_shadow = sorted(set(snap["shadow"]) - prev_shadow)
+    new_shadow = sorted(set(snap["shadow"]) - prev_shadow) if not state_rebuilt else []
     if new_shadow:
         alerts.append(
             {
@@ -236,12 +243,20 @@ def run(*, dry_run: bool = False) -> Dict[str, Any]:
         f"params snapshot={params['snapshot']} baseline={params['baseline']}；"
         f"真实执行={execs['count']}"
     )
+    if state_rebuilt:
+        summary_msg += "（水位重建：本次仅建基线，存量不计为新增，下轮起恢复正常告警）"
     alerts.append(
         {
             "level": "P3",
             "event": "daily_summary",
             "message": summary_msg,
-            "details": {"progress": prog, "snapshots": snap, "params": params, "executions": execs},
+            "details": {
+                "progress": prog,
+                "snapshots": snap,
+                "params": params,
+                "executions": execs,
+                "state_rebuilt": state_rebuilt,
+            },
         }
     )
 
@@ -254,6 +269,7 @@ def run(*, dry_run: bool = False) -> Dict[str, Any]:
         "snapshots": snap,
         "params_source": params,
         "executions": execs,
+        "state_rebuilt": state_rebuilt,
         "alerts": alerts,
         "dry_run": dry_run,
     }
