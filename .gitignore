@@ -205,6 +205,7 @@ tests/archive/
 *.gif
 *.pptx
 .coverage
+45-评测系统/coverage.json
 unpacked_pptx/
 screenshot*.png
 add_usage_slides.py
@@ -369,6 +370,9 @@ scheduler_data/
 
 # 18 运行期产物（PM watchlist 等，运行时重建，禁止入库与 stash -u 搬运）
 18-数据获取中心/runtime/
+
+# 15 运行期产物（巡检水位 exit_loop_patrol_state / 日报 reports，重建即可，禁止入库与 git clean 误删）
+15-监控告警系统/runtime/
 
 # 34 前端训练 worker 运行期快照（可重建）
 34-前端应用训练系统/.worker_launcher/
