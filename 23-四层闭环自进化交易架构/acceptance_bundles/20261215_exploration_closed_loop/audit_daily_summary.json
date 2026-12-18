@@ -1,0 +1,19 @@
+{
+  "day": "all",
+  "decisions": 2,
+  "shadow_below_threshold": 1,
+  "live_explore": 1,
+  "normal": 0,
+  "disabled": 0,
+  "finalized": 2,
+  "learned_cases": 1,
+  "realized_pnl": 7.0,
+  "admission_explore_decisions": 2,
+  "ftc_explore_selections": 2,
+  "explore_candidate_empty": 0,
+  "attribution_unavailable": 1,
+  "unresolved_attribution_pending": 1,
+  "settlement_pending": 0,
+  "learning_unconfirmed": 1,
+  "ftc_epsilon_update_failed": 0
+}

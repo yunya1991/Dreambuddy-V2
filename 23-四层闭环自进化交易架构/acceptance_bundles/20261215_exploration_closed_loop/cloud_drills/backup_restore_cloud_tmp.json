@@ -1,0 +1,67 @@
+{
+  "observed": "CLOUD_TMP_BACKUP_RESTORE_REOPEN_PASS_NO_PRODUCTION_WRITE",
+  "workdir": "/tmp/explore-cloud-restore-a028c57943eb",
+  "source": "/home/luke/dreambuddy/19-数据访问层/data/backups/exploration_loop_20261215_231554/position_ledger.db",
+  "source_sha256_before": "0e9a4ba4b0606b0c110513c482ffdf15b81c48ae2a90bdaedd1d8c4469037635",
+  "source_sha256_after": "0e9a4ba4b0606b0c110513c482ffdf15b81c48ae2a90bdaedd1d8c4469037635",
+  "source_unchanged": true,
+  "restored_first_open": {
+    "quick_check": "ok",
+    "counts": {
+      "fills": 1235,
+      "position_lots": 548,
+      "positions": 54,
+      "domain_positions": 91
+    },
+    "migrations": [
+      "20261130_ct_val_pnl",
+      "p0-001",
+      "p1-001"
+    ],
+    "fills_has_upstream_decision_id": false,
+    "fill_lot_allocations_table": false
+  },
+  "restored_reopen": {
+    "quick_check": "ok",
+    "counts": {
+      "fills": 1235,
+      "position_lots": 548,
+      "positions": 54,
+      "domain_positions": 91
+    },
+    "migrations": [
+      "20261130_ct_val_pnl",
+      "p0-001",
+      "p1-001"
+    ],
+    "fills_has_upstream_decision_id": false,
+    "fill_lot_allocations_table": false
+  },
+  "second_online_backup_restore": {
+    "quick_check": "ok",
+    "counts": {
+      "fills": 1235,
+      "position_lots": 548,
+      "positions": 54,
+      "domain_positions": 91
+    },
+    "migrations": [
+      "20261130_ct_val_pnl",
+      "p0-001",
+      "p1-001"
+    ],
+    "fills_has_upstream_decision_id": false,
+    "fill_lot_allocations_table": false
+  },
+  "restored_sha256": "0e9a4ba4b0606b0c110513c482ffdf15b81c48ae2a90bdaedd1d8c4469037635",
+  "second_sha256": "0e9a4ba4b0606b0c110513c482ffdf15b81c48ae2a90bdaedd1d8c4469037635",
+  "production_original_replaced": false,
+  "production_service_restarted": false,
+  "code_synced": false,
+  "cloud_head_at_check": "6ac93e2a23ea559f1ea3855f9a0eb0ee6365de5c",
+  "services_at_check": {
+    "dreambuddy-entry23": "active",
+    "dreambuddy-exit23": "active"
+  },
+  "scope": "Cloud /tmp only; SQLite online backup/restore and repeated reads. Latest-code migration was separately tested on a local copy; cloud production was not migrated and no production original-DB restore was performed."
+}

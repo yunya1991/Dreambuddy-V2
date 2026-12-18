@@ -21,7 +21,6 @@ from typing import Optional
 import numpy as np
 
 from ..core.dimension_mapping import DIM_SPEC, EIGHT_DIMS  # torch-free 模块
-from . import asset_definitions as AD
 from . import contracts as C
 from . import dimension_relations as DR
 from . import factor_semantics as S
@@ -401,8 +400,6 @@ def build_eight_dim_payload(
     start: Optional[int] = None,
     end: Optional[int] = None,
     limit: Optional[int] = DEFAULT_SERIES_PAGE_LIMIT,
-    asset_class: str = AD.DEFAULT_ASSET_CLASS,
-    asset: Optional[str] = None,
 ) -> dict:
     """构建八维面板 payload（供 visual_overview 追加到响应，前端 EightDimBoard 消费）。
 
@@ -416,67 +413,29 @@ def build_eight_dim_payload(
     ``force=null``；``None`` 表示全维度（兼容旧调用）。``research=True`` 才附加未来收益，
     live 固定不返回。
 
-    多资产类别（SPEC-20261216 P0-C）：``asset_class``/``asset`` 选定「资产类别 → 类内
-    标的」，只物化该类的定义；``asset_scope=f"{asset_class}:{asset}"``，矩阵列=该标的。
-    每维带 ``source``（own/proxy/public）与 ``unavailable_reason``；``lighting`` 给出
-    「own 可用维 ≥2」点亮门禁的判定，未达标类别由前端灰显。
-
     分页（WP-R3）：``before/start/end/limit`` 只切展示序列，物化仍全量；返回
     ``series_meta`` 与顶层 ``series_page``。跨页须回传首次 ``as_of/snapshot_id``，
     保证固定快照；``limit=None`` 返回完整序列（内部审计）。
     """
-    if not AD.is_supported(asset_class):
-        raise ValueError(f"unsupported asset_class: {asset_class}")
-    requested_asset = (asset or "").strip().upper() or None
-    # 首期只有龙头有 own 序列：类内其他成员回退龙头，并显式标注 requested ≠ asset，
-    # 禁止「换名不换数」（如 XAG 面板显示 XAU 数据却标成 XAG）。
-    asset_label = AD.realized_asset(asset_class, requested_asset)
-    asset_fallback_reason = (
-        ""
-        if not requested_asset or requested_asset == asset_label
-        else f"{requested_asset} 本类暂无 own 序列，已回退龙头 {asset_label}"
-    )
     if not snapshot_id:
         snapshot_id = f"eight_dim_{int(time.time())}"
     as_of = int(as_of) if as_of is not None else _panel_latest_timestamp(db_path)
     force_dims = set(EIGHT_DIMS) if force_dimensions is None else set(force_dimensions)
-    price_series = AD.price_series_for(asset_label)
 
     price_ctx = None
     leader_close: dict[int, float] = {}
     if force_dims:
         try:
-            if price_series is not None:
-                price_ctx = PC.load_price_context(
-                    db_path,
-                    as_of=as_of,
-                    leader=price_series.sub_category,
-                    metric_close=price_series.close_metric,
-                    metric_open=price_series.open_metric or None,
-                    metric_high=price_series.high_metric or None,
-                    metric_low=price_series.low_metric or None,
-                )
-            if price_ctx is not None:
-                leader_close = {
-                    int(t) // PC.DAY_SECONDS: float(c)
-                    for t, c in zip(price_ctx.timestamps, price_ctx.close, strict=True)
-                    if np.isfinite(c) and float(c) > 0.0
-                }
+            price_ctx = PC.load_price_context(db_path, as_of=as_of)
+            leader_close = {
+                int(t) // PC.DAY_SECONDS: float(c)
+                for t, c in zip(price_ctx.timestamps, price_ctx.close, strict=True)
+                if np.isfinite(c) and float(c) > 0.0
+            }
         except Exception:
             price_ctx = None
 
-    # 敏感度端点必须与被估因子同类：无该资产价格时返回空，禁止用 BTC 收益代填。
-    leader_returns = (
-        F.load_leader_forward_returns(
-            db_path,
-            as_of=as_of,
-            sub_category=price_series.sub_category,
-            metric_name=price_series.close_metric,
-            fallback=None,
-        )
-        if force_dims and price_series is not None
-        else {}
-    )
+    leader_returns = F.load_leader_forward_returns(db_path, as_of=as_of) if force_dims else {}
     # 条件定向只看过去收益；前瞻标签仅用于敏感度，禁止混用（否则偷看未来）。
     leader_past_returns = PR._log_return_by_day(leader_close) if leader_close else {}
 
@@ -485,9 +444,8 @@ def build_eight_dim_payload(
     factor_by_name: dict[str, dict] = {}
     force_by_name: dict[str, F.FactorForce] = {}
     dim_items: dict[str, list[tuple[str, str, object, object, object]]] = {}
-    own_available_dims: list[str] = []
     for dim in EIGHT_DIMS:
-        dim_defs = R.list_definitions(dimension=dim, asset_class=asset_class)
+        dim_defs = R.list_definitions(dimension=dim)
         factors = []
         seen: set[tuple[str, str]] = set()
         for fd in dim_defs:
@@ -496,15 +454,12 @@ def build_eight_dim_payload(
                 continue
             seen.add(key)
             factor_name = fd.input_schema.get("factor_name", fd.metric_name)
-            source_kind = fd.input_schema.get("source_kind", AD.SOURCE_OWN)
             sem = S.FACTOR_SEMANTICS.get(factor_name)
-            all_fds = R.definitions_for_factor(key[0], key[1], asset_class=asset_class)
+            all_fds = R.definitions_for_factor(key[0], key[1])
             primary = _select_primary(all_fds)
             if primary is None:
                 factor = {
                     "factor_name": factor_name,
-                    "display_name": sem.display_name if sem else factor_name,
-                    "source_kind": source_kind,
                     "feature_definition_id": None,
                     "anchor": None,
                     "n": 0,
@@ -569,8 +524,6 @@ def build_eight_dim_payload(
                     current_assessment = None
             factor = {
                 "factor_name": factor_name,
-                "display_name": sem.display_name if sem else factor_name,
-                "source_kind": source_kind,
                 "feature_definition_id": primary.feature_definition_id,
                 "anchor": {"type": primary.anchor.anchor_type, "id": primary.anchor.anchor_id},
                 "n": result.metadata["n_points"],
@@ -630,36 +583,13 @@ def build_eight_dim_payload(
                     factor["price_relation"] = _relation_payload(vals, ts, sem, leader_close)
         avail = [f for f in factors if f["status"] in DISPLAYABLE_STATUSES]
         dim_status = "available" if avail else "unavailable"
-        source_mix: dict[str, int] = {}
-        for f in factors:
-            kind = f.get("source_kind") or AD.SOURCE_OWN
-            source_mix[kind] = source_mix.get(kind, 0) + 1
-        # 维度来源优先反映「当前真正有数据」的等级（own→proxy→public）；
-        # 全部不可用时回退到声明等级，让缺失原因与来源同时可读。
-        avail_sources = {f.get("source_kind") or AD.SOURCE_OWN for f in avail}
-        dim_source = next((k for k in AD.SOURCE_KINDS if k in avail_sources), "") or next(
-            (k for k in AD.SOURCE_KINDS if source_mix.get(k)), ""
-        )
-        gap_reason = AD.dimension_gap(asset_class, dim)
-        unavailable_reason = ""
         if dim_status == "unavailable":
-            unavailable_reason = gap_reason or (
-                "全部因子样本不足或无数据" if factors else "本类该维未注册因子"
-            )
-            unavailable_notes.append(f"{dim} {DIM_SPEC[dim]['semantic']}：{unavailable_reason}")
-        if any(
-            f["status"] in DISPLAYABLE_STATUSES and f.get("source_kind") != AD.SOURCE_PUBLIC
-            for f in factors
-        ):
-            own_available_dims.append(dim)
+            unavailable_notes.append(f"{dim} {DIM_SPEC[dim]['semantic']}：全部因子样本不足或无数据")
         dimensions.append(
             {
                 "dimension": dim,
                 "label": DIM_SPEC[dim]["semantic"],
                 "status": dim_status,
-                "source": dim_source,
-                "source_mix": source_mix,
-                "unavailable_reason": unavailable_reason,
                 "factors": factors,
             }
         )
@@ -671,10 +601,7 @@ def build_eight_dim_payload(
             leader_close, (factor.get("latest") or {}).get("t"), research
         )
 
-    class_label = AD.asset_class_spec(asset_class).label
-    matrix = _build_matrix(
-        dimensions, asset_class=asset_class, asset=asset_label, label=class_label
-    )
+    matrix = _build_matrix(dimensions)
     table = _build_table(dimensions)
     intra_relations = {
         dim: DR.intra_dimension_relations(items)
@@ -682,8 +609,6 @@ def build_eight_dim_payload(
         if len(items) >= 2
     }
     dimension_price = DR.dimension_price_relations(dim_items, leader_close)
-    required_own_dims = 2
-    lit = len(own_available_dims) >= required_own_dims
     payload = {
         "as_of": as_of,
         "snapshot_id": snapshot_id,
@@ -695,25 +620,8 @@ def build_eight_dim_payload(
             "end": None if end is None else int(end),
             "limit": None if limit is None else int(limit),
         },
-        # 资产类别是一等公民：面板按 (类别, 标的) 分键，禁止跨类代填。
-        "asset_class": asset_class,
-        "asset": asset_label,
-        "requested_asset": requested_asset or asset_label,
-        "asset_fallback_reason": asset_fallback_reason,
-        "asset_label": class_label,
-        "asset_scope": f"{asset_class}:{asset_label}",
-        "asset_classes": AD.asset_class_payload(),
-        "lighting": {
-            "lit": lit,
-            "own_available_dimensions": own_available_dims,
-            "required": required_own_dims,
-            "reason": (
-                ""
-                if lit
-                else f"本类 own 可用维 {len(own_available_dims)} < {required_own_dims}：回填中/源未接"
-            ),
-        },
-        "symbols": [asset_label] if asset_label else (symbols or ["BTC"]),
+        "asset_scope": "crypto_market_level",  # 首期：市场级代理，不分 symbol
+        "symbols": symbols or ["BTC"],
         "availability_basis": C.AVAILABILITY_BASIS_TIMESTAMP_EOD,
         "dimensions": dimensions,
         "matrix": matrix,
@@ -751,13 +659,7 @@ def _latest_direction(factor: dict) -> int | None:
     return MC.latest_direction(factor)
 
 
-def _build_matrix(
-    dimensions: list[dict],
-    *,
-    asset_class: str = AD.DEFAULT_ASSET_CLASS,
-    asset: str = "BTC",
-    label: str = "加密",
-) -> dict:
+def _build_matrix(dimensions: list[dict]) -> dict:
     rows = [d["dimension"] for d in dimensions]
     row_labels = [d["label"] for d in dimensions]
     values = []
@@ -778,18 +680,16 @@ def _build_matrix(
         avail = [f for f in d["factors"] if f["status"] in DISPLAYABLE_STATUSES]
         row_directions.append(_latest_direction(avail[0]) if avail else None)
     return {
-        "title": f"八维偏离热力（{label} · {asset}）",
+        "title": "八维偏离热力（crypto 市场级代理）",
         "rows": rows,
         "row_labels": row_labels,
         "row_directions": row_directions,
-        "row_sources": [d.get("source", "") for d in dimensions],
-        "cols": [asset],
-        "col_labels": [f"{label} {asset}"],
+        "cols": ["crypto"],
+        "col_labels": ["crypto 市场"],
         "values": values,
         "status": statuses,
         "value_unit": "robust_z_deviation",
-        # crypto 仍为市场级代理（BTC 全市场口径）；其他类别是龙头自身的 own 序列。
-        "market_level_proxy": asset_class == AD.DEFAULT_ASSET_CLASS,
+        "market_level_proxy": True,
     }
 
 

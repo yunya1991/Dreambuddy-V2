@@ -1,0 +1,165 @@
+{
+  "version": 1,
+  "trained": true,
+  "reason": "ok",
+  "label_horizon": "24h",
+  "n_events": 1263,
+  "n_samples": 5011,
+  "feature_names": [
+    "matrix_score",
+    "stat_score",
+    "stat_usable",
+    "zscore",
+    "event_type_code",
+    "asset_class_code",
+    "sub_type_code",
+    "vol20",
+    "mom20",
+    "ma_dist",
+    "dd60",
+    "xs_dispersion",
+    "event_importance",
+    "event_is_important",
+    "event_surprise",
+    "ev_zscore",
+    "ev_percentile",
+    "ev_drawdown",
+    "ev_cycle_power",
+    "ev_car",
+    "ev_cond_pct",
+    "ev_vol_scale",
+    "ev_usable_n",
+    "ev_x_corr",
+    "ev_x_best_corr",
+    "ev_x_breadth",
+    "ev_x_ret60",
+    "ev_x_matrix_corr",
+    "ev_x_dir_score",
+    "ev_x_core_mom20",
+    "mv_volume_ratio",
+    "mv_atr_compress",
+    "mv_cycle_pos",
+    "mv_rebound_5d",
+    "mv_ma200_dist",
+    "mv_rsi14",
+    "mv_funding_z",
+    "mv_oi_change",
+    "mv_long_short",
+    "mv_vol_regime",
+    "mv_trend_regime",
+    "mv_event_decay",
+    "mv_available_n"
+  ],
+  "categorical_features": [
+    "event_type_code",
+    "asset_class_code",
+    "sub_type_code"
+  ],
+  "data_window": {
+    "first_day": "2025-12-02",
+    "last_day": "2026-12-01",
+    "n_train": 3596,
+    "n_valid": 771,
+    "n_test": 419
+  },
+  "metrics": {
+    "brier_m0": 0.354266,
+    "brier_m1_raw": 0.24005,
+    "brier_m1_cal": 0.253781,
+    "brier_base": 0.246296,
+    "improvement": 0.283642,
+    "edge_vs_base": -0.03039,
+    "hit_rate": 0.565632,
+    "balanced_accuracy": 0.531973,
+    "decision_threshold": 0.55
+  },
+  "metrics_valid": {
+    "brier_m0": 0.418207,
+    "brier_m1_raw": 0.261769,
+    "brier_m1_cal": 0.240604,
+    "brier_base": 0.24788,
+    "hit_rate": 0.523995,
+    "decision_threshold": 0.55
+  },
+  "label_balance": {
+    "train_up_rate": 0.506118,
+    "valid_up_rate": 0.546044,
+    "test_up_rate": 0.439141
+  },
+  "class_weight": {
+    "down": 1.012387,
+    "up": 0.987912
+  },
+  "decision_threshold": 0.55,
+  "threshold_policy": "balanced_accuracy_on_valid",
+  "gate": {
+    "min_events": 500,
+    "embargo_days": 5,
+    "shadow_brier_gain": 0.05,
+    "hit_rate_min": 0.55,
+    "require_base_rate_edge": true,
+    "decision_threshold": 0.55,
+    "shadow_allowed": false,
+    "live_allowed": false,
+    "brier_gate_test": false,
+    "brier_gate_valid": false,
+    "valid_gate": {
+      "evaluated": true,
+      "passed": false,
+      "checks": {
+        "brier_cal_lt_base": true,
+        "hit_rate_gt_min": false,
+        "improvement_ge_min": true
+      },
+      "brier_m1_cal": 0.240604,
+      "brier_base": 0.24788,
+      "brier_m0": 0.418207,
+      "hit_rate": 0.523995,
+      "improvement": 0.42467725313062665
+    },
+    "brier_gate": false,
+    "g2_mode": "none",
+    "veto_gate": {
+      "evaluated": true,
+      "passed": false,
+      "checks": {
+        "model_block_n_ge_30": true,
+        "model_block_hit_ge_0.55": false,
+        "model_block_false_le_0.45": false,
+        "model_block_net_positive": true,
+        "model_block_beats_rule_net": false
+      },
+      "hit_beats_rule_informational": false,
+      "close_evaluated": true,
+      "close_shadow_only": true,
+      "close_passed": true,
+      "close_checks": {
+        "model_close_hit_ge_0.55": true,
+        "model_close_false_le_0.45": true,
+        "model_close_net_positive": true
+      },
+      "model_block": {
+        "n": 113,
+        "hit_rate": 0.530973,
+        "false_block_rate": 0.469027,
+        "net_after_cost": 0.12832441
+      },
+      "rule_block": {
+        "n": 322,
+        "hit_rate": 0.549689,
+        "false_block_rate": 0.450311,
+        "net_after_cost": 0.59438172
+      },
+      "model_close": {
+        "n": 23,
+        "hit_rate": 0.652174,
+        "false_block_rate": 0.347826,
+        "net_after_cost": 0.0887882
+      }
+    },
+    "opening_gate": "fail",
+    "closing_gate": "shadow_only"
+  },
+  "policy_version": "79cd8100c94e",
+  "manifest_hash": "sha256:01a7747521ae052c"
+}

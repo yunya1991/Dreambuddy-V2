@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "trained": true,
+  "reason": "ok",
+  "label_horizon": "24h",
+  "n_events": 1244,
+  "n_samples": 7066,
+  "feature_names": [
+    "matrix_score",
+    "stat_score",
+    "stat_usable",
+    "zscore",
+    "event_type_code",
+    "asset_class_code",
+    "sub_type_code",
+    "vol20",
+    "mom20",
+    "ma_dist",
+    "dd60",
+    "xs_dispersion",
+    "ev_zscore",
+    "ev_percentile",
+    "ev_drawdown",
+    "ev_cycle_power",
+    "ev_car",
+    "ev_cond_pct",
+    "ev_vol_scale",
+    "ev_usable_n"
+  ],
+  "categorical_features": [
+    "event_type_code",
+    "asset_class_code",
+    "sub_type_code"
+  ],
+  "data_window": {
+    "first_day": "2024-11-17",
+    "last_day": "2025-11-13",
+    "n_train": 4863,
+    "n_valid": 1017,
+    "n_test": 993
+  },
+  "metrics": {
+    "brier_m0": 0.44285,
+    "brier_m1_raw": 0.259073,
+    "brier_m1_cal": 0.278891,
+    "brier_base": 0.249724,
+    "improvement": 0.370235,
+    "edge_vs_base": -0.116799,
+    "hit_rate": 0.521652
+  },
+  "gate": {
+    "min_events": 500,
+    "embargo_days": 5,
+    "shadow_brier_gain": 0.05,
+    "hit_rate_min": 0.55,
+    "require_base_rate_edge": true,
+    "shadow_allowed": false,
+    "live_allowed": false
+  },
+  "manifest_hash": "sha256:3b232197745c2f7a"
+}

@@ -1,0 +1,141 @@
+{
+  "version": 1,
+  "trained": true,
+  "reason": "ok",
+  "label_horizon": "24h",
+  "n_events": 927,
+  "n_samples": 3419,
+  "feature_names": [
+    "matrix_score",
+    "stat_score",
+    "stat_usable",
+    "zscore",
+    "event_type_code",
+    "asset_class_code",
+    "sub_type_code",
+    "vol20",
+    "mom20",
+    "ma_dist",
+    "dd60",
+    "xs_dispersion",
+    "event_importance",
+    "event_is_important",
+    "event_surprise",
+    "ev_zscore",
+    "ev_percentile",
+    "ev_drawdown",
+    "ev_cycle_power",
+    "ev_car",
+    "ev_cond_pct",
+    "ev_vol_scale",
+    "ev_usable_n",
+    "ev_x_corr",
+    "ev_x_best_corr",
+    "ev_x_breadth",
+    "ev_x_ret60",
+    "ev_x_matrix_corr",
+    "ev_x_dir_score",
+    "ev_x_core_mom20",
+    "mv_volume_ratio",
+    "mv_atr_compress",
+    "mv_cycle_pos",
+    "mv_rebound_5d",
+    "mv_ma200_dist",
+    "mv_rsi14",
+    "mv_funding_z",
+    "mv_oi_change",
+    "mv_long_short",
+    "mv_vol_regime",
+    "mv_trend_regime",
+    "mv_event_decay",
+    "mv_available_n"
+  ],
+  "categorical_features": [
+    "event_type_code",
+    "asset_class_code",
+    "sub_type_code"
+  ],
+  "data_window": {
+    "first_day": "2025-12-02",
+    "last_day": "2026-11-30",
+    "n_train": 2487,
+    "n_valid": 416,
+    "n_test": 368
+  },
+  "metrics": {
+    "brier_m0": 0.341712,
+    "brier_m1_raw": 0.261877,
+    "brier_m1_cal": 0.302406,
+    "brier_base": 0.244617,
+    "improvement": 0.115028,
+    "edge_vs_base": -0.236242,
+    "hit_rate": 0.546196,
+    "balanced_accuracy": 0.507275,
+    "decision_threshold": 0.51
+  },
+  "metrics_valid": {
+    "brier_m0": 0.40024,
+    "brier_m1_raw": 0.224379,
+    "brier_m1_cal": 0.197953,
+    "brier_base": 0.24514,
+    "hit_rate": 0.675481,
+    "decision_threshold": 0.51
+  },
+  "label_balance": {
+    "train_up_rate": 0.503418,
+    "valid_up_rate": 0.569712,
+    "test_up_rate": 0.42663
+  },
+  "class_weight": {
+    "down": 1.006883,
+    "up": 0.993211
+  },
+  "decision_threshold": 0.51,
+  "threshold_policy": "balanced_accuracy_on_valid",
+  "gate": {
+    "min_events": 500,
+    "embargo_days": 5,
+    "shadow_brier_gain": 0.05,
+    "hit_rate_min": 0.55,
+    "require_base_rate_edge": true,
+    "decision_threshold": 0.51,
+    "shadow_allowed": false,
+    "live_allowed": false,
+    "brier_gate": false,
+    "veto_gate": {
+      "evaluated": true,
+      "passed": false,
+      "checks": {
+        "model_block_n_ge_30": true,
+        "model_block_hit_ge_0.55": true,
+        "model_block_beats_rule": false,
+        "model_block_false_le_0.45": true,
+        "model_block_net_positive": true,
+        "model_close_hit_ge_0.55": false,
+        "model_close_false_le_0.45": false,
+        "model_close_net_positive": false
+      },
+      "close_evaluated": true,
+      "model_block": {
+        "n": 337,
+        "hit_rate": 0.554896,
+        "false_block_rate": 0.445104,
+        "net_after_cost": 0.79831026
+      },
+      "rule_block": {
+        "n": 282,
+        "hit_rate": 0.567376,
+        "false_block_rate": 0.432624,
+        "net_after_cost": 0.52952811
+      },
+      "model_close": {
+        "n": 117,
+        "hit_rate": 0.452991,
+        "false_block_rate": 0.547009,
+        "net_after_cost": -0.14498843
+      }
+    }
+  },
+  "manifest_hash": "sha256:7c7157e331043e1b",
+  "policy_version": "79cd8100c94e"
+}

@@ -1,0 +1,16 @@
+{
+  "observed": "FTC_LIFECYCLE_REVIEW_CLI_SOURCE_UNCHANGED_PASS",
+  "source_sha256_before": "f538a1ac4d956b756bf2ac237371061d754225a3a497d99a2cfbb7b6af3ba599",
+  "source_sha256_after": "f538a1ac4d956b756bf2ac237371061d754225a3a497d99a2cfbb7b6af3ba599",
+  "source_bytes_unchanged": true,
+  "policy_version": "candidate-online-shadow-v1",
+  "stats": {
+    "promoted": 0,
+    "demoted": 0,
+    "unchanged": 0,
+    "would_promoted": 0,
+    "would_demoted": 0
+  },
+  "decision_count": 0,
+  "scope": "temporary source DB; no production policy installation or transition"
+}

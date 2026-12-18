@@ -1,0 +1,26 @@
+{
+  "created_at": "2026-12-15T15:15:54.488099+00:00",
+  "items": [
+    {
+      "source": "/home/luke/dreambuddy/22-执行引擎中心/runtime/position_ledger.db",
+      "backup": "/home/luke/dreambuddy/19-数据访问层/data/backups/exploration_loop_20261215_231554/position_ledger.db",
+      "bytes": 512000,
+      "sha256": "0e9a4ba4b0606b0c110513c482ffdf15b81c48ae2a90bdaedd1d8c4469037635",
+      "kind": "sqlite"
+    },
+    {
+      "source": "/home/luke/dreambuddy/23-四层闭环自进化交易架构/dreambuddy_evolution/gene_data/strategy_combinations/library.json",
+      "backup": "/home/luke/dreambuddy/19-数据访问层/data/backups/exploration_loop_20261215_231554/ess_library.json",
+      "bytes": 291188,
+      "sha256": "59039180045569e15c80f4259279144d2567d3e227caacb6b11b93b0b249ee46",
+      "kind": "json"
+    },
+    {
+      "source": "/home/luke/dreambuddy/23-四层闭环自进化交易架构/dreambuddy_evolution/gene_data/evolution_snapshots.json",
+      "backup": "/home/luke/dreambuddy/19-数据访问层/data/backups/exploration_loop_20261215_231554/evolution_snapshots.json",
+      "bytes": 87315,
+      "sha256": "1cae4ae5f486d66824f693cfcc32280b054769fcf34cd42427eb86e123a9a65b",
+      "kind": "json"
+    }
+  ]
+}

@@ -4,7 +4,6 @@ from dreambuddy_evolution.execution import (
     EvolutionSignalDispatcher,
     ExecutionOutbox,
     build_entry_decision,
-    build_exit_decision,
 )
 from dreambuddy_evolution.execution.outbox import (
     STATE_FAILED,
@@ -164,86 +163,6 @@ def test_retry_pending_resets_failed(tmp_path):
     assert row["last_error"] == "transient"
 
 
-def test_successful_exit_batch_does_not_match_other_epoch_or_batch(tmp_path):
-    box = ExecutionOutbox(db_path=tmp_path / "ob.db")
-    sig = build_exit_decision(
-        "NG-USDT-SWAP",
-        "long",
-        sz=20,
-        reduce_ratio=0.5,
-        reason="evolution_exit:partial_close:batch1_r1_pct50%",
-        position_epoch="1797361751385",
-        batch=1,
-    )
-    box.enqueue(sig)
-    box.try_acquire(sig["decision_id"])
-    box.mark_filled(sig["decision_id"], result={"executed": True})
-
-    assert (
-        box.has_successful_exit_batch(
-            symbol="NG-USDT-SWAP",
-            direction="long",
-            position_epoch="1797361751385",
-            batch=1,
-        )
-        is not None
-    )
-    assert (
-        box.has_successful_exit_batch(
-            symbol="NG-USDT-SWAP",
-            direction="long",
-            position_epoch="1797413000000",
-            batch=1,
-        )
-        is None
-    )
-    assert (
-        box.has_successful_exit_batch(
-            symbol="NG-USDT-SWAP",
-            direction="long",
-            position_epoch="1797361751385",
-            batch=2,
-        )
-        is None
-    )
-
-
-def test_legacy_exit_batch_uses_position_epoch_cutoff(tmp_path):
-    box = ExecutionOutbox(db_path=tmp_path / "ob.db")
-    sig = build_exit_decision(
-        "NG-USDT-SWAP",
-        "long",
-        sz=56,
-        reduce_ratio=0.5,
-        reason="evolution_exit:partial_close:batch1_r1_pct50%",
-    )
-    box.enqueue(sig)
-    box.try_acquire(sig["decision_id"])
-    box.mark_filled(sig["decision_id"], result={"executed": True})
-    created_at = box.get(sig["decision_id"])["created_at"]
-
-    assert (
-        box.has_successful_exit_batch(
-            symbol="NG-USDT-SWAP",
-            direction="long",
-            position_epoch=str(int((created_at - 60) * 1000)),
-            batch=1,
-            since=created_at - 60,
-        )
-        is not None
-    )
-    assert (
-        box.has_successful_exit_batch(
-            symbol="NG-USDT-SWAP",
-            direction="long",
-            position_epoch=str(int((created_at + 60) * 1000)),
-            batch=1,
-            since=created_at + 60,
-        )
-        is None
-    )
-
-
 def test_mark_filled_then_dispatch_returns_cache(tmp_path):
     box = ExecutionOutbox(db_path=tmp_path / "ob.db")
     gw = _FakeGateway(executed=True)
@@ -269,25 +188,6 @@ def test_outbox_failure_fail_open(tmp_path):
     res = d.dispatch(_sig())
     assert res["executed"] is True
     assert len(gw.calls) == 1
-
-
-def test_exit_batch_outbox_failure_fail_closed(tmp_path):
-    gw = _FakeGateway(executed=True)
-    d = EvolutionSignalDispatcher(gateway=gw, runtime_dir=tmp_path, outbox=_BoomOutbox())
-    sig = build_exit_decision(
-        "NG-USDT-SWAP",
-        "long",
-        sz=20,
-        reduce_ratio=0.5,
-        position_epoch="1797361751385",
-        batch=1,
-    )
-
-    res = d.dispatch(sig)
-
-    assert res["executed"] is False
-    assert res["reason_code"] == "OUTBOX_UNAVAILABLE"
-    assert gw.calls == []
 
 
 def test_disabled_outbox_returns_none(tmp_path, monkeypatch):

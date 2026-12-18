@@ -25,6 +25,7 @@ if str(BASE_DIR) not in sys.path:
 from core.exit_engine import ExitEngine  # noqa: E402
 from core.exit_optimization import (  # noqa: E402
     bayesian_search,
+    cscv_pbo,
     dataset_fingerprint,
     run_walk_forward,
 )
@@ -249,6 +250,103 @@ def evaluate_config(
     return summarize_results([replay(item) for item in rounds])
 
 
+def _params_fingerprint(params: Dict[str, Any]) -> str:
+    payload = json.dumps(params, sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:8]
+
+
+def _gr_f6_decision(
+    usable: Sequence[LedgerRound],
+    bars_by_round: Dict[str, Sequence[Dict[str, Any]]],
+    config_for: Callable[[Dict[str, Any]], Dict[str, Any]],
+    report: Dict[str, Any],
+    search_result: Optional[Dict[str, Any]],
+    *,
+    n_trials: int,
+    eval_root: Optional[str],
+    fee_rate: float,
+) -> Dict[str, Any]:
+    """从搜索试次 × walk-forward 各折 OOS 构建 GR-F6 证据并送 45 裁决。
+
+    - PBO：以“搜索试次”为策略、以各折 OOS 指标为分块，调用 ``cscv_pbo`` 计算；
+    - 样本内/外：IS 取搜索目标分，OOS 取各折均值（同一参数集天然对齐，供
+      GR-F6 的“IS 最优 OOS 是否塌陷”判定）；
+    - 完整 5 折、真实 PBO ⇒ GR-F6 具备 pass 的充分条件（数据有利时即 pass）。
+    fail-closed：门禁不可用或证据缺失一律非 pass。
+    """
+    try:
+        from core.gr_f6_adapter import build_journal, evaluate_gr_f6
+
+        history = (search_result or {}).get("history") or []
+        trials: List[Dict[str, Any]] = []
+        seen: set = set()
+        for row in history:
+            params = row.get("params") or {}
+            fingerprint = _params_fingerprint(params)
+            if fingerprint in seen:
+                continue
+            seen.add(fingerprint)
+            trials.append({"params": params, "target": float(row.get("target", 0.0))})
+            if len(trials) >= 20:
+                break
+        if not trials:
+            return {
+                "allowed": False,
+                "verdict": "insufficient-evidence",
+                "reason": "no_search_trials",
+            }
+
+        by_id = {item.round_id: item for item in usable}
+        fold_oos: List[Sequence[LedgerRound]] = []
+        for row in report.get("history") or []:
+            oos = [by_id[rid] for rid in (row.get("oos_round_ids") or []) if rid in by_id]
+            if oos:
+                fold_oos.append(oos)
+
+        matrix: List[List[float]] = []
+        oos_metric: List[float] = []
+        for trial in trials:
+            config = config_for(trial["params"])
+            scores = [
+                float(
+                    evaluate_config(config, oos, bars_by_round, fee_rate=fee_rate).get(
+                        "calmar", 0.0
+                    )
+                )
+                for oos in fold_oos
+            ]
+            matrix.append(scores)
+            oos_metric.append(sum(scores) / len(scores) if scores else 0.0)
+
+        pbo: Optional[float] = None
+        if len(matrix) >= 2 and all(len(row) >= 2 for row in matrix):
+            try:
+                pbo = cscv_pbo(matrix)
+            except ValueError:
+                pbo = None
+
+        journal = build_journal(
+            strategy_id=str(usable[0].strategy_id),
+            run_id=f"EXITWF-{usable[0].context_key}",
+            n_trials=max(int(n_trials), len(trials)),
+            is_trials=[{"params": trial["params"], "metric": trial["target"]} for trial in trials],
+            oos_trials=[
+                {"params": trials[i]["params"], "metric": oos_metric[i]} for i in range(len(trials))
+            ],
+            pbo=pbo,
+            selection_split="is",
+            walk_forward_folds=int(report.get("folds") or len(fold_oos)),
+        )
+        return evaluate_gr_f6(journal, eval_root=eval_root)
+    except Exception as exc:  # noqa: BLE001 - 门禁不可用必须 fail-closed
+        return {
+            "allowed": False,
+            "verdict": "error",
+            "reason": "gr_f6_error",
+            "detail": str(exc)[:500],
+        }
+
+
 def run_pipeline(
     rounds: Sequence[LedgerRound],
     bars_by_round: Dict[str, Sequence[Dict[str, Any]]],
@@ -262,6 +360,8 @@ def run_pipeline(
     fee_rate: float = 0.001,
     walk_forward_runner: Optional[Callable[..., Dict[str, Any]]] = None,
     search_fn: Callable[..., Dict[str, Any]] = bayesian_search,
+    gr_f6_mode: str = "off",
+    eval_root: Optional[str] = None,
 ) -> Dict[str, Any]:
     """真实训练入口；WF 失败零写入，成功仅启动 shadow，由 promote 自动晋升。"""
     usable = [item for item in closed_rounds(rounds) if bars_by_round.get(item.round_id)]
@@ -274,6 +374,8 @@ def run_pipeline(
 
     def config_for(params: Dict[str, Any]) -> Dict[str, Any]:
         return _merge(base_config, params_to_overrides(regime, params))
+
+    state: Dict[str, Any] = {}
 
     def fit(
         train: Sequence[LedgerRound], fold: int, dataset_hash: Optional[str] = None
@@ -296,6 +398,7 @@ def run_pipeline(
             dataset_hash=fingerprint,
             checkpoint_path=store.root / "checkpoints" / f"{checkpoint_tag}_{fold}.json",
         )
+        state["search"] = result
         return dict(result["best_params"])
 
     runner = walk_forward_runner or run_walk_forward
@@ -321,13 +424,33 @@ def run_pipeline(
         ),
         evaluate_active,
         evaluate_oco,
-        folds=4,
+        folds=5,
         min_samples=50,
     )
     if not report.get("pass", False):
         return {"status": "rejected", "pass": False, "walk_forward": report}
 
     final_params = fit(usable, 99, dataset_hash=str(report["dataset_hash"]))
+
+    gr_f6 = None
+    if gr_f6_mode not in ("off", "", None):
+        gr_f6 = _gr_f6_decision(
+            usable,
+            bars_by_round,
+            config_for,
+            report,
+            state.get("search"),
+            n_trials=n_trials,
+            eval_root=eval_root,
+            fee_rate=fee_rate,
+        )
+        if gr_f6_mode == "enforce" and gr_f6.get("verdict") != "pass":
+            return {
+                "status": "rejected",
+                "pass": False,
+                "gr_f6": gr_f6,
+                "walk_forward": report,
+            }
     context = {
         "strategy_id": usable[0].strategy_id,
         "symbol": usable[0].symbol,
@@ -355,7 +478,7 @@ def run_pipeline(
     )
     store.put_candidate(candidate)
     store.start_shadow(candidate["snapshot_id"], now)
-    return {
+    result = {
         "status": "shadow",
         "pass": True,
         "snapshot_id": candidate["snapshot_id"],
@@ -363,6 +486,9 @@ def run_pipeline(
         "walk_forward": report,
         "final_params": final_params,
     }
+    if gr_f6 is not None:
+        result["gr_f6"] = gr_f6
+    return result
 
 
 def _default_klines_loader(symbol: str, timeframe: str) -> Any:
@@ -415,6 +541,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     train.add_argument("--trials", type=int, default=30)
     train.add_argument("--seed", type=int, default=42)
     train.add_argument("--fee-rate", type=float, default=0.001)
+    train.add_argument(
+        "--gr-f6",
+        dest="gr_f6_mode",
+        choices=["off", "advisory", "enforce"],
+        default="off",
+        help="GR-F6 优化防过拟合门禁模式（默认 off；advisory 记录不阻断，enforce 非 pass 拒绝）",
+    )
+    train.add_argument("--eval-root", default="", help="45 评测系统目录（GR-F6 用，默认自动定位）")
 
     promote = sub.add_parser("promote", help="影子达到24h/10独立闭合回合后自动晋升")
     for command in (promote,):
@@ -456,9 +590,19 @@ def main(argv: Optional[List[str]] = None) -> int:
             n_trials=args.trials,
             seed=args.seed,
             fee_rate=args.fee_rate,
+            gr_f6_mode=args.gr_f6_mode,
+            eval_root=(args.eval_root or None),
         )
         _atomic_json(store.root / "last_training.json", result)
-        print(json.dumps({"status": result["status"], "snapshot_id": result.get("snapshot_id")}))
+        print(
+            json.dumps(
+                {
+                    "status": result["status"],
+                    "snapshot_id": result.get("snapshot_id"),
+                    "gr_f6": (result.get("gr_f6") or {}).get("verdict"),
+                }
+            )
+        )
         return 0 if result["status"] == "shadow" else 2
 
     store = _base_and_store(args)

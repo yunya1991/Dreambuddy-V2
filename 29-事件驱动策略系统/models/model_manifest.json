@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "trained": true,
+  "reason": "ok",
+  "label_horizon": "24h",
+  "n_events": 1263,
+  "n_samples": 5011,
+  "feature_names": [
+    "matrix_score",
+    "stat_score",
+    "stat_usable",
+    "zscore",
+    "event_type_code",
+    "asset_class_code",
+    "sub_type_code",
+    "vol20",
+    "mom20",
+    "ma_dist",
+    "dd60",
+    "xs_dispersion",
+    "ev_zscore",
+    "ev_percentile",
+    "ev_drawdown",
+    "ev_cycle_power",
+    "ev_car",
+    "ev_cond_pct",
+    "ev_vol_scale",
+    "ev_usable_n",
+    "ev_x_corr",
+    "ev_x_best_corr",
+    "ev_x_breadth",
+    "ev_x_ret60",
+    "ev_x_matrix_corr",
+    "ev_x_dir_score",
+    "ev_x_core_mom20",
+    "mv_volume_ratio",
+    "mv_atr_compress",
+    "mv_cycle_pos",
+    "mv_rebound_5d",
+    "mv_ma200_dist",
+    "mv_rsi14",
+    "mv_funding_z",
+    "mv_oi_change",
+    "mv_long_short",
+    "mv_vol_regime",
+    "mv_trend_regime",
+    "mv_event_decay",
+    "mv_available_n"
+  ],
+  "categorical_features": [
+    "event_type_code",
+    "asset_class_code",
+    "sub_type_code"
+  ],
+  "data_window": {
+    "first_day": "2025-12-02",
+    "last_day": "2026-12-01",
+    "n_train": 3596,
+    "n_valid": 771,
+    "n_test": 419
+  },
+  "metrics": {
+    "brier_m0": 0.354266,
+    "brier_m1_raw": 0.244517,
+    "brier_m1_cal": 0.253649,
+    "brier_base": 0.246296,
+    "improvement": 0.284015,
+    "edge_vs_base": -0.029855,
+    "hit_rate": 0.484487,
+    "balanced_accuracy": 0.515657,
+    "decision_threshold": 0.51
+  },
+  "metrics_valid": {
+    "brier_m0": 0.418207,
+    "brier_m1_raw": 0.255939,
+    "brier_m1_cal": 0.234419,
+    "brier_base": 0.24788,
+    "hit_rate": 0.583658,
+    "decision_threshold": 0.51
+  },
+  "label_balance": {
+    "train_up_rate": 0.506118,
+    "valid_up_rate": 0.546044,
+    "test_up_rate": 0.439141
+  },
+  "class_weight": {
+    "down": 1.012387,
+    "up": 0.987912
+  },
+  "decision_threshold": 0.51,
+  "threshold_policy": "balanced_accuracy_on_valid",
+  "gate": {
+    "min_events": 500,
+    "embargo_days": 5,
+    "shadow_brier_gain": 0.05,
+    "hit_rate_min": 0.55,
+    "require_base_rate_edge": true,
+    "decision_threshold": 0.51,
+    "shadow_allowed": false,
+    "live_allowed": false
+  },
+  "manifest_hash": "sha256:78b022c6b3efb34a"
+}

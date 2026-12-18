@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -146,6 +147,44 @@ def _empty_gates(sample_count: int = 0) -> Dict[str, bool]:
     }
 
 
+def cscv_pbo(matrix: Sequence[Sequence[float]], s_blocks: Optional[int] = None) -> float:
+    """基于分块指标矩阵的 CSCV 过拟合概率（PBO），口径对齐 45 评测的 pbo_cscv。
+
+    ``matrix``：行=参数/策略，列=时间分块（如 walk-forward 各折 OOS 指标）。
+    每个 CSCV 组合把 S 个分块均分为 IS / OOS 两半，取 IS 最优策略，若其 OOS 分位
+    ≤0.5（即样本内最优在样本外落到后 50%）计入过拟合。PBO = 过拟合组合占比。
+
+    分块数须为偶数；若传入奇数块则自动截断为最大的偶数字块。策略数或分块不足
+    2 时抛 ``ValueError``（证据不足以计算，交由调用方判 insufficient-evidence）。
+    """
+    rows = [list(row) for row in matrix]
+    if len(rows) < 2:
+        raise ValueError("CSCV 至少需要 2 个策略/参数集")
+    n_blocks = len(rows[0])
+    if n_blocks < 2 or any(len(row) != n_blocks for row in rows):
+        raise ValueError("CSCV 分块维度不一致或不足 2")
+    s = s_blocks if s_blocks is not None else (n_blocks if n_blocks % 2 == 0 else n_blocks - 1)
+    if s < 2 or s % 2 != 0 or s > n_blocks:
+        raise ValueError("CSCV 分块数必须为不超过总块数的偶数")
+
+    data = [row[:s] for row in rows]
+    half = s // 2
+    overfit = 0
+    total = 0
+    for is_blocks in itertools.combinations(range(s), half):
+        oos_blocks = [b for b in range(s) if b not in is_blocks]
+        is_scores = [sum(row[b] for b in is_blocks) / half for row in data]
+        best = max(range(len(data)), key=lambda i: is_scores[i])
+        oos_scores = [sum(row[b] for b in oos_blocks) / half for row in data]
+        best_oos = oos_scores[best]
+        # 相对分位：IS 最优策略在 OOS 中的排名占比（1=最好，1/N=最差）
+        rank = sum(1 for score in oos_scores if score <= best_oos) / len(oos_scores)
+        if rank <= 0.5:
+            overfit += 1
+        total += 1
+    return overfit / total
+
+
 def promotion_gates(
     candidate: Dict[str, float],
     active: Dict[str, float],
@@ -226,8 +265,8 @@ def run_walk_forward(
     if len(keys) != 1:
         return _failed_report(rounds, "mixed_context")
     folds = int(folds)
-    if folds != 4:
-        raise ValueError("production gate requires exactly 4 OOS folds")
+    if folds < 4:
+        raise ValueError("production gate requires at least 4 OOS folds")
     if len(ordered) < folds + 1:
         return _failed_report(rounds, "insufficient_folds")
 

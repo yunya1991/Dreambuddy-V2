@@ -1,0 +1,963 @@
+{
+  "kind": "matrix",
+  "spec_version": "1.0",
+  "title": "43 五维点阵（资产 × 道天地将法）",
+  "source_capability": "43-strategic",
+  "n_scope": "per_cell",
+  "dataset": {
+    "row_labels": [
+      "AMZN",
+      "ARB",
+      "BMNR",
+      "BNB",
+      "BTC",
+      "COIN",
+      "CRCL",
+      "ETH",
+      "GOOGL",
+      "HYPE",
+      "LINK",
+      "MSTR",
+      "MU",
+      "NVDA",
+      "OKB",
+      "PUMP",
+      "SNDK",
+      "SOL",
+      "SPCX",
+      "UNI",
+      "XAG",
+      "XAU",
+      "ZEC"
+    ],
+    "col_labels": [
+      "道",
+      "天",
+      "地",
+      "将",
+      "法"
+    ],
+    "values": [
+      [
+        0.48,
+        0.58,
+        0.59,
+        0.51,
+        0.61
+      ],
+      [
+        0.57,
+        0.54,
+        0.4,
+        0.51,
+        0.61
+      ],
+      [
+        0.54,
+        0.58,
+        0.38,
+        0.51,
+        0.61
+      ],
+      [
+        0.54,
+        0.56,
+        0.37,
+        0.51,
+        0.61
+      ],
+      [
+        0.54,
+        0.58,
+        0.37,
+        0.51,
+        0.61
+      ],
+      [
+        0.54,
+        0.57,
+        0.39,
+        0.51,
+        0.61
+      ],
+      [
+        0.54,
+        0.57,
+        0.43,
+        0.51,
+        0.61
+      ],
+      [
+        0.54,
+        0.57,
+        0.37,
+        0.51,
+        0.61
+      ],
+      [
+        0.57,
+        0.58,
+        0.51,
+        0.51,
+        0.61
+      ],
+      [
+        0.51,
+        0.55,
+        0.4,
+        0.51,
+        0.61
+      ],
+      [
+        0.57,
+        0.55,
+        0.4,
+        0.51,
+        0.61
+      ],
+      [
+        0.54,
+        0.58,
+        0.39,
+        0.51,
+        0.61
+      ],
+      [
+        0.51,
+        0.57,
+        0.47,
+        0.51,
+        0.61
+      ],
+      [
+        0.54,
+        0.58,
+        0.46,
+        0.51,
+        0.61
+      ],
+      [
+        0.57,
+        0.55,
+        0.4,
+        0.51,
+        0.61
+      ],
+      [
+        0.57,
+        0.53,
+        0.4,
+        0.51,
+        0.61
+      ],
+      [
+        0.54,
+        0.58,
+        0.45,
+        0.51,
+        0.61
+      ],
+      [
+        0.57,
+        0.53,
+        0.41,
+        0.51,
+        0.61
+      ],
+      [
+        0.54,
+        0.53,
+        0.51,
+        0.51,
+        0.61
+      ],
+      [
+        0.57,
+        0.56,
+        0.4,
+        0.51,
+        0.61
+      ],
+      [
+        0.54,
+        0.57,
+        0.39,
+        0.51,
+        0.61
+      ],
+      [
+        0.57,
+        0.58,
+        0.37,
+        0.51,
+        0.61
+      ],
+      [
+        0.54,
+        0.57,
+        0.4,
+        0.51,
+        0.61
+      ]
+    ]
+  },
+  "encodings": {
+    "row": "symbol",
+    "col": "domain",
+    "value": "score/100",
+    "state": "state",
+    "defaulted": "defaulted"
+  },
+  "annotations": {
+    "columns": [
+      {
+        "key": "dao",
+        "label": "道"
+      },
+      {
+        "key": "tian",
+        "label": "天"
+      },
+      {
+        "key": "di",
+        "label": "地"
+      },
+      {
+        "key": "jiang",
+        "label": "将"
+      },
+      {
+        "key": "fa",
+        "label": "法"
+      }
+    ],
+    "cells": {
+      "AMZN|dao": {
+        "score": 48.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "AMZN|tian": {
+        "score": 58.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "AMZN|di": {
+        "score": 59.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "AMZN|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "AMZN|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "ARB|dao": {
+        "score": 57.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "ARB|tian": {
+        "score": 54.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "ARB|di": {
+        "score": 40.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "ARB|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "ARB|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "BMNR|dao": {
+        "score": 54.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "BMNR|tian": {
+        "score": 58.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "BMNR|di": {
+        "score": 38.0,
+        "state": "cold",
+        "defaulted": false
+      },
+      "BMNR|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "BMNR|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "BNB|dao": {
+        "score": 54.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "BNB|tian": {
+        "score": 56.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "BNB|di": {
+        "score": 37.0,
+        "state": "cold",
+        "defaulted": false
+      },
+      "BNB|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "BNB|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "BTC|dao": {
+        "score": 54.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "BTC|tian": {
+        "score": 58.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "BTC|di": {
+        "score": 37.0,
+        "state": "cold",
+        "defaulted": false
+      },
+      "BTC|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "BTC|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "COIN|dao": {
+        "score": 54.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "COIN|tian": {
+        "score": 57.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "COIN|di": {
+        "score": 39.0,
+        "state": "cold",
+        "defaulted": false
+      },
+      "COIN|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "COIN|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "CRCL|dao": {
+        "score": 54.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "CRCL|tian": {
+        "score": 57.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "CRCL|di": {
+        "score": 43.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "CRCL|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "CRCL|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "ETH|dao": {
+        "score": 54.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "ETH|tian": {
+        "score": 57.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "ETH|di": {
+        "score": 37.0,
+        "state": "cold",
+        "defaulted": false
+      },
+      "ETH|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "ETH|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "GOOGL|dao": {
+        "score": 57.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "GOOGL|tian": {
+        "score": 58.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "GOOGL|di": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "GOOGL|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "GOOGL|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "HYPE|dao": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "HYPE|tian": {
+        "score": 55.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "HYPE|di": {
+        "score": 40.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "HYPE|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "HYPE|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "LINK|dao": {
+        "score": 57.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "LINK|tian": {
+        "score": 55.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "LINK|di": {
+        "score": 40.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "LINK|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "LINK|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "MSTR|dao": {
+        "score": 54.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "MSTR|tian": {
+        "score": 58.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "MSTR|di": {
+        "score": 39.0,
+        "state": "cold",
+        "defaulted": false
+      },
+      "MSTR|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "MSTR|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "MU|dao": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "MU|tian": {
+        "score": 57.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "MU|di": {
+        "score": 47.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "MU|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "MU|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "NVDA|dao": {
+        "score": 54.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "NVDA|tian": {
+        "score": 58.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "NVDA|di": {
+        "score": 46.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "NVDA|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "NVDA|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "OKB|dao": {
+        "score": 57.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "OKB|tian": {
+        "score": 55.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "OKB|di": {
+        "score": 40.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "OKB|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "OKB|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "PUMP|dao": {
+        "score": 57.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "PUMP|tian": {
+        "score": 53.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "PUMP|di": {
+        "score": 40.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "PUMP|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "PUMP|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "SNDK|dao": {
+        "score": 54.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "SNDK|tian": {
+        "score": 58.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "SNDK|di": {
+        "score": 45.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "SNDK|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "SNDK|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "SOL|dao": {
+        "score": 57.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "SOL|tian": {
+        "score": 53.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "SOL|di": {
+        "score": 41.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "SOL|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "SOL|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "SPCX|dao": {
+        "score": 54.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "SPCX|tian": {
+        "score": 53.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "SPCX|di": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "SPCX|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "SPCX|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "UNI|dao": {
+        "score": 57.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "UNI|tian": {
+        "score": 56.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "UNI|di": {
+        "score": 40.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "UNI|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "UNI|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "XAG|dao": {
+        "score": 54.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "XAG|tian": {
+        "score": 57.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "XAG|di": {
+        "score": 39.0,
+        "state": "cold",
+        "defaulted": false
+      },
+      "XAG|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "XAG|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "XAU|dao": {
+        "score": 57.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "XAU|tian": {
+        "score": 58.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "XAU|di": {
+        "score": 37.0,
+        "state": "cold",
+        "defaulted": false
+      },
+      "XAU|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "XAU|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      },
+      "ZEC|dao": {
+        "score": 54.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "ZEC|tian": {
+        "score": 57.0,
+        "state": "warm",
+        "defaulted": false
+      },
+      "ZEC|di": {
+        "score": 40.0,
+        "state": "cool",
+        "defaulted": false
+      },
+      "ZEC|jiang": {
+        "score": 51.0,
+        "state": "cool",
+        "defaulted": true
+      },
+      "ZEC|fa": {
+        "score": 61.0,
+        "state": "warm",
+        "defaulted": true
+      }
+    },
+    "rows": {
+      "AMZN": {
+        "asset_class": "us_stock",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "ARB": {
+        "asset_class": "crypto_usdt",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "BMNR": {
+        "asset_class": "us_stock",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "BNB": {
+        "asset_class": "crypto_usdt",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "BTC": {
+        "asset_class": "crypto_usdt",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "COIN": {
+        "asset_class": "us_stock",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "CRCL": {
+        "asset_class": "us_stock",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "ETH": {
+        "asset_class": "crypto_usdt",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "GOOGL": {
+        "asset_class": "us_stock",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "HYPE": {
+        "asset_class": "crypto_usdt",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "LINK": {
+        "asset_class": "crypto_usdt",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "MSTR": {
+        "asset_class": "us_stock",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "MU": {
+        "asset_class": "us_stock",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "NVDA": {
+        "asset_class": "us_stock",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "OKB": {
+        "asset_class": "crypto_usdt",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "PUMP": {
+        "asset_class": "crypto_usdt",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "SNDK": {
+        "asset_class": "us_stock",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "SOL": {
+        "asset_class": "crypto_usdt",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "SPCX": {
+        "asset_class": "us_stock",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "UNI": {
+        "asset_class": "crypto_usdt",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "XAG": {
+        "asset_class": "precious_metal",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "XAU": {
+        "asset_class": "precious_metal",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      },
+      "ZEC": {
+        "asset_class": "crypto_usdt",
+        "default_ratio": 0.12,
+        "direction": null,
+        "as_of": "2026-12-02T05:13:33.714080+00:00"
+      }
+    }
+  },
+  "quality_ref": "quality",
+  "quality": {
+    "status": "good",
+    "sample_n": 23,
+    "as_of": "2026-12-02T05:13:33.730750+00:00",
+    "degraded_reason": null,
+    "params_version": "43-matrix-v1"
+  },
+  "params_version": "43-matrix-v1",
+  "caveat": "43 五维分位评分（历史统计），不构成交易建议",
+  "truncated": false
+}

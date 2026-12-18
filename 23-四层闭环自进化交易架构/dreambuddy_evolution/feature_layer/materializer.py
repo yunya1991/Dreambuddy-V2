@@ -17,7 +17,6 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
 
 import numpy as np
 
@@ -118,7 +117,7 @@ def _f(v):
 
 def _base_metadata(
     definition: FeatureDefinition,
-    spec: Optional[D.DayAggregationSpec],
+    spec: D.DayAggregationSpec | None,
     *,
     display_mode: bool = False,
 ) -> dict:
@@ -176,7 +175,7 @@ def _build_metadata(
     spec: D.DayAggregationSpec,
     raw: RawSeries,
     daily: RawSeries,
-    as_of: Optional[int],
+    as_of: int | None,
     min_calendar_days: int,
     *,
     display_mode: bool = False,
@@ -223,7 +222,7 @@ def _build_metadata(
 def materialize_with_metadata(
     db_path: Path,
     definition: FeatureDefinition,
-    as_of: Optional[int] = None,
+    as_of: int | None = None,
     min_visual_samples: int = DEFAULT_MIN_VISUAL_SAMPLES,
     snapshot_id: str = "",
     display_mode: bool = False,
@@ -271,10 +270,10 @@ def materialize_with_metadata(
 def materialize_metadata_only(
     db_path: Path,
     definition: FeatureDefinition,
-    as_of: Optional[int] = None,
+    as_of: int | None = None,
     min_visual_samples: int = DEFAULT_MIN_VISUAL_SAMPLES,
     snapshot_id: str = "",
-    raw: Optional[RawSeries] = None,
+    raw: RawSeries | None = None,
     display_mode: bool = False,
 ) -> MaterializationResult:
     """健康端点专用：仅计算元数据 + 退化统计，跳过 _materialize_series 的点列表构造。
@@ -339,7 +338,7 @@ def materialize_metadata_only(
 def materialize(
     db_path: Path,
     definition: FeatureDefinition,
-    as_of: Optional[int] = None,
+    as_of: int | None = None,
     min_visual_samples: int = DEFAULT_MIN_VISUAL_SAMPLES,
     snapshot_id: str = "",
 ) -> list[MaterializedPoint]:
@@ -600,7 +599,7 @@ def _materialize_series(
 def materialize_all(
     db_path: Path,
     definitions: list[FeatureDefinition],
-    as_of: Optional[int] = None,
+    as_of: int | None = None,
     min_visual_samples: int = DEFAULT_MIN_VISUAL_SAMPLES,
     snapshot_id: str = "",
 ) -> dict[str, list[MaterializedPoint]]:

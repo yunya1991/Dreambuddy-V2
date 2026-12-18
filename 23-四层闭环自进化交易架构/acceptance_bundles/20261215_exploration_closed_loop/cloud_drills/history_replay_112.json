@@ -1,0 +1,47 @@
+{
+  "observed": "CLOUD_HISTORY_REPLAY_NO_GUESS_PASS",
+  "events": 112,
+  "first": {
+    "events": 112,
+    "accepted_allocations": 0,
+    "duplicates": 0,
+    "finalized": [],
+    "learned": [],
+    "failed": 0,
+    "reason_codes": [
+      "attribution_unavailable"
+    ]
+  },
+  "second": {
+    "events": 112,
+    "accepted_allocations": 0,
+    "duplicates": 0,
+    "finalized": [],
+    "learned": [],
+    "failed": 0
+  },
+  "pending_unique": 112,
+  "decisions": 0,
+  "allocations": 0,
+  "finalizes": 0,
+  "summary": {
+    "day": "all",
+    "decisions": 0,
+    "shadow_below_threshold": 0,
+    "live_explore": 0,
+    "normal": 0,
+    "disabled": 0,
+    "finalized": 0,
+    "learned_cases": 0,
+    "realized_pnl": 0.0,
+    "admission_explore_decisions": 0,
+    "ftc_explore_selections": 0,
+    "explore_candidate_empty": 0,
+    "attribution_unavailable": 112,
+    "unresolved_attribution_pending": 112,
+    "settlement_pending": 0,
+    "learning_unconfirmed": 0,
+    "ftc_epsilon_update_failed": 0
+  },
+  "scope": "cloud backup copied locally; no orders, no ESS/FTC writes"
+}

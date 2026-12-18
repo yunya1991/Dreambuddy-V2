@@ -228,5 +228,32 @@ class TestWalkForward(OptimizationTestCase):
         )
 
 
+class TestCSCVPBO(OptimizationTestCase):
+    def test_dominant_strategy_has_zero_pbo(self):
+        matrix = [[3.0, 3.0, 3.0, 3.0], [1.0, 1.0, 1.0, 1.0]]
+        self.assertEqual(self.opt.cscv_pbo(matrix), 0.0)
+
+    def test_anti_correlated_is_best_oos_worst_is_full_overfit(self):
+        # A 样本内最优但样本外最差，两个分块 → 每个组合都过拟合
+        self.assertEqual(self.opt.cscv_pbo([[5.0, 1.0], [1.0, 5.0]]), 1.0)
+
+    def test_pbo_in_unit_range(self):
+        pbo = self.opt.cscv_pbo([[3, 3, 1, 1], [1, 1, 3, 3]])
+        self.assertGreaterEqual(pbo, 0.0)
+        self.assertLessEqual(pbo, 1.0)
+
+    def test_odd_blocks_truncated_to_even(self):
+        matrix = [[3, 3, 3, 3, 3], [1, 1, 1, 1, 1]]
+        self.assertEqual(self.opt.cscv_pbo(matrix), 0.0)
+
+    def test_requires_at_least_two_strategies(self):
+        with self.assertRaises(ValueError):
+            self.opt.cscv_pbo([[1.0, 2.0]])
+
+    def test_rejects_odd_s_blocks(self):
+        with self.assertRaises(ValueError):
+            self.opt.cscv_pbo([[1, 2, 3, 4], [4, 3, 2, 1]], s_blocks=3)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

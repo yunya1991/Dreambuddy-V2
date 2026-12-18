@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-11-12T19:38:35.583330+00:00",
+  "generated_at": "2026-12-08T17:24:56.728051+00:00",
   "signal_count": 1,
   "rejected_count": 0,
   "source_counts": {
-    "11-washout": 1
+    "11-event-arbitrage": 1
   },
   "rejected_reasons": [],
   "expiring_within_1h": 0,

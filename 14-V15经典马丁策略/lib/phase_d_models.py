@@ -6,19 +6,40 @@ v15-ab-fix: SSOT = ai_trainers/phase_d_models.py；本文件仅转发 + 工厂�
 
 from __future__ import annotations
 
-import importlib
+import importlib.util
 import sys
 from pathlib import Path
 from typing import Optional
 
 _THIS_DIR = Path(__file__).resolve().parent
 _V15_ROOT = _THIS_DIR.parent
-_AI_TRAINERS_DIR = str(_V15_ROOT / "ai_trainers")
+_AI_TRAINERS_DIR = _V15_ROOT / "ai_trainers"
+_SSOT_FILE = _AI_TRAINERS_DIR / "phase_d_models.py"
 
-if _AI_TRAINERS_DIR not in sys.path:
-    sys.path.insert(0, _AI_TRAINERS_DIR)
+if str(_AI_TRAINERS_DIR) not in sys.path:
+    sys.path.insert(0, str(_AI_TRAINERS_DIR))
 
-_phase_d_trainer_module = importlib.import_module("phase_d_models")
+
+def _load_ssot_module():
+    """加载 SSOT ai_trainers/phase_d_models.py（按文件路径，绕开裸名自引用循环）。
+
+    历史 bug：原实现用 ``importlib.import_module("phase_d_models")`` 裸名加载，
+    当 ``lib/`` 位于 sys.path 且优先于 ``ai_trainers/`` 时，裸名解析回本文件
+    自身，触发 ``partially initialized module`` 循环导入（全量测试收集顺序
+    下必现，单测因 path 顺序不同而侥幸通过）。改为按文件路径加载，并用
+    sys.modules 缓存保证全局单例（模型类身份不分裂）。
+    """
+    cached = sys.modules.get("phase_d_models")
+    if cached is not None and Path(getattr(cached, "__file__", "") or "") == _SSOT_FILE:
+        return cached
+    spec = importlib.util.spec_from_file_location("phase_d_models", _SSOT_FILE)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["phase_d_models"] = module  # 先注册，exec 期间防重入
+    spec.loader.exec_module(module)
+    return module
+
+
+_phase_d_trainer_module = _load_ssot_module()
 
 BiLSTMAttentionBust = _phase_d_trainer_module.BiLSTMAttentionBust
 PatchTSTForDrawdown = _phase_d_trainer_module.PatchTSTForDrawdown

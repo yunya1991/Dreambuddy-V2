@@ -1,0 +1,98 @@
+[
+  {
+    "label": "final",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_infer_regime_macro_ext.py",
+    "rc": 0,
+    "seconds": 5.75,
+    "tail": "\n===== OLD-EQ — 旧签名（完全不传新参数）→ 输出完全等价旧推断 =====\n  [✅ PASS]  乾为天 + 非横盘 + 向上 → TREND_UP_STRONG\n  [✅ PASS]  艮为山（纯艮）→ CONSOLIDATION\n  [✅ PASS]  震为雷 + is_ranging=True → 降级 RANGE_BOUND\n  [✅ PASS]  无卦 + DOWN → VOLATILE_DROP\n\n===== S5-OFF — enable_macro_correction=False → 即便强 macro 信号也不覆盖 =====\n  [✅ PASS]  enable=False + 强 macro → 仍 TREND_UP_STRONG (不覆盖)\n  [✅ PASS]  enable=False → 完全等价不传任何参数\n\n===== S5-ON — enable_macro_correction=True（默认） + 强 macro → 覆盖 =====\n  [✅ PASS]  enable=True + panic=0.80 → VOLATILE_DROP（R1 覆盖）\n  [✅ PASS]  弱 macro → 仍 TREND_UP_STRONG（不覆盖）\n  [✅ PASS]  震(BREAKOUT) + FOMO hint+panic=0.55 → FOMO_RALLY（R3 覆盖）\n  [✅ PASS]  上涨卦象 + FEAR_TAIL → REVERSAL（R4 覆盖）\n\n===== GRACEFUL — FreeMarketFeed 全字段 None → 零错误，不覆盖 =====\n  [✅ PASS]  全 None 不抛异常 → 返回坎=VOLATILE_DROP（不覆盖）\n\n===== 📊 汇总 =====\n全部测试 PASS ✅",
+    "log": "/tmp/explore-full-logs/11-ab/script-final__11-易经推理系统__scripts__memory_l4__tests__test_infer_regime_macro_ext.py.log"
+  },
+  {
+    "label": "head",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_infer_regime_macro_ext.py",
+    "rc": 0,
+    "seconds": 4.38,
+    "tail": "\n===== OLD-EQ — 旧签名（完全不传新参数）→ 输出完全等价旧推断 =====\n  [✅ PASS]  乾为天 + 非横盘 + 向上 → TREND_UP_STRONG\n  [✅ PASS]  艮为山（纯艮）→ CONSOLIDATION\n  [✅ PASS]  震为雷 + is_ranging=True → 降级 RANGE_BOUND\n  [✅ PASS]  无卦 + DOWN → VOLATILE_DROP\n\n===== S5-OFF — enable_macro_correction=False → 即便强 macro 信号也不覆盖 =====\n  [✅ PASS]  enable=False + 强 macro → 仍 TREND_UP_STRONG (不覆盖)\n  [✅ PASS]  enable=False → 完全等价不传任何参数\n\n===== S5-ON — enable_macro_correction=True（默认） + 强 macro → 覆盖 =====\n  [✅ PASS]  enable=True + panic=0.80 → VOLATILE_DROP（R1 覆盖）\n  [✅ PASS]  弱 macro → 仍 TREND_UP_STRONG（不覆盖）\n  [✅ PASS]  震(BREAKOUT) + FOMO hint+panic=0.55 → FOMO_RALLY（R3 覆盖）\n  [✅ PASS]  上涨卦象 + FEAR_TAIL → REVERSAL（R4 覆盖）\n\n===== GRACEFUL — FreeMarketFeed 全字段 None → 零错误，不覆盖 =====\n  [✅ PASS]  全 None 不抛异常 → 返回坎=VOLATILE_DROP（不覆盖）\n\n===== 📊 汇总 =====\n全部测试 PASS ✅",
+    "log": "/tmp/explore-full-logs/11-ab/script-head__11-易经推理系统__scripts__memory_l4__tests__test_infer_regime_macro_ext.py.log"
+  },
+  {
+    "label": "final",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_macro_and_multipliers.py",
+    "rc": 0,
+    "seconds": 32.05,
+    "tail": "===== P2-04 T5 — enable=False → 全 1.0（字节等价旧路径） =====\n  [✅ PASS]  S5=False 全 1.0\n\n===== P2-04 T6 — VOLATILE_DROP（暴跌） → 砍仓位 + 紧止损 + 松止盈 + 严入场 =====\n  [✅ PASS]  VOLATILE_DROP position_mult ≤ 0.40\n  [✅ PASS]  VOLATILE_DROP sl_mult ≤ 0.75（紧止损）\n  [✅ PASS]  VOLATILE_DROP tp_mult ≤ 0.80（落袋为安）\n  [✅ PASS]  VOLATILE_DROP threshold_mult ≥ 1.25（严入场）\n\n===== P2-04 T7 — FOMO_RALLY → 小幅仓位 + 极紧止盈（过热兑现） =====\n  [✅ PASS]  FOMO_RALLY tp_mult ≤ 0.70（极紧止盈，见好就收）\n  [✅ PASS]  FOMO_RALLY sl_mult ≤ 0.80（紧止损）\n  [✅ PASS]  FOMO_RALLY threshold_mult ≥ 1.10（严入场）\n\n===== P2-04 T8 — TREND_UP_STRONG（强趋势） → 加仓 + 放止盈 + 松止损 + 宽门槛 =====\n  [✅ PASS]  TREND_UP_STRONG position_mult ≥ 1.10\n  [✅ PASS]  TREND_UP_STRONG tp_mult ≥ 1.20（让利润奔跑）\n  [✅ PASS]  TREND_UP_STRONG sl_mult ≥ 1.10（松止损，留空间）\n  [✅ PASS]  TREND_UP_STRONG threshold_mult ≤ 0.85（宽门槛，顺势多入场）\n\n===== P2-04 T9 — 非法 regime 字符串 → 全 1.0 fallback 不报错 =====\n  [✅ PASS]  非法 regime → 全 1.0 fallback\n\n===== 📊 汇总 =====\n全部测试 PASS ✅",
+    "log": "/tmp/explore-full-logs/11-ab/script-final__11-易经推理系统__scripts__memory_l4__tests__test_macro_and_multipliers.py.log"
+  },
+  {
+    "label": "head",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_macro_and_multipliers.py",
+    "rc": 0,
+    "seconds": 32.82,
+    "tail": "===== P2-04 T5 — enable=False → 全 1.0（字节等价旧路径） =====\n  [✅ PASS]  S5=False 全 1.0\n\n===== P2-04 T6 — VOLATILE_DROP（暴跌） → 砍仓位 + 紧止损 + 松止盈 + 严入场 =====\n  [✅ PASS]  VOLATILE_DROP position_mult ≤ 0.40\n  [✅ PASS]  VOLATILE_DROP sl_mult ≤ 0.75（紧止损）\n  [✅ PASS]  VOLATILE_DROP tp_mult ≤ 0.80（落袋为安）\n  [✅ PASS]  VOLATILE_DROP threshold_mult ≥ 1.25（严入场）\n\n===== P2-04 T7 — FOMO_RALLY → 小幅仓位 + 极紧止盈（过热兑现） =====\n  [✅ PASS]  FOMO_RALLY tp_mult ≤ 0.70（极紧止盈，见好就收）\n  [✅ PASS]  FOMO_RALLY sl_mult ≤ 0.80（紧止损）\n  [✅ PASS]  FOMO_RALLY threshold_mult ≥ 1.10（严入场）\n\n===== P2-04 T8 — TREND_UP_STRONG（强趋势） → 加仓 + 放止盈 + 松止损 + 宽门槛 =====\n  [✅ PASS]  TREND_UP_STRONG position_mult ≥ 1.10\n  [✅ PASS]  TREND_UP_STRONG tp_mult ≥ 1.20（让利润奔跑）\n  [✅ PASS]  TREND_UP_STRONG sl_mult ≥ 1.10（松止损，留空间）\n  [✅ PASS]  TREND_UP_STRONG threshold_mult ≤ 0.85（宽门槛，顺势多入场）\n\n===== P2-04 T9 — 非法 regime 字符串 → 全 1.0 fallback 不报错 =====\n  [✅ PASS]  非法 regime → 全 1.0 fallback\n\n===== 📊 汇总 =====\n全部测试 PASS ✅",
+    "log": "/tmp/explore-full-logs/11-ab/script-head__11-易经推理系统__scripts__memory_l4__tests__test_macro_and_multipliers.py.log"
+  },
+  {
+    "label": "final",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_macro_regime_correction.py",
+    "rc": 0,
+    "seconds": 5.32,
+    "tail": "  [✅ PASS]  FOMO hint 但 panic=0.30<0.4 → 不触发 R3\n\n===== R4 — Skew=FEAR_TAIL_PROTECTION + base 是 TREND_UP* → REVERSAL（反转警示） =====\n  [✅ PASS]  skew=FEAR_TAIL + base=TREND_UP_STRONG → REVERSAL\n  [✅ PASS]  skew=FEAR_TAIL + base=TREND_UP_MILD → REVERSAL\n  [✅ PASS]  skew=FEAR_TAIL + base=RANGE → 不触发 R4\n\n===== R5 — Skew=FOMO_RALLY_CALL_BINGE + IV≥NORMAL → FOMO_RALLY =====\n  [✅ PASS]  CALL_BINGE + IV=NORMAL → FOMO_RALLY\n  [✅ PASS]  CALL_BINGE 但 IV=LOW → 不触发 R5\n\n===== R6 — strength=1.0 vs strength=0.0 的灵敏度对比 =====\n  [✅ PASS]  strength=1.0 → 命中覆盖\n  [✅ PASS]  strength=0.0 → 100% passthrough\n  [✅ PASS]  strength=0.6 (默认) + panic=0.41 → 因 < 门槛 0.5 不触发 R3\n\n===== R7 — 优先级排序验证（R1 > R3：即便 FOMO hint，极高恐慌仍赢） =====\n  [✅ PASS]  R1 优先级高于 R3 → VOLATILE_DROP 胜出（更高优先级的极端风险）\n\n===== R8 — 缺失字段 / None 值 graceful：全 None → 不修正 =====\n  [✅ PASS]  全 None → 保持 base=VOLATILE_DROP 不变\n  [✅ PASS]  空 dict → 不修正\n\n===== 📊 汇总 =====\n全部测试 PASS ✅",
+    "log": "/tmp/explore-full-logs/11-ab/script-final__11-易经推理系统__scripts__memory_l4__tests__test_macro_regime_correction.py.log"
+  },
+  {
+    "label": "head",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_macro_regime_correction.py",
+    "rc": 0,
+    "seconds": 5.68,
+    "tail": "  [✅ PASS]  FOMO hint 但 panic=0.30<0.4 → 不触发 R3\n\n===== R4 — Skew=FEAR_TAIL_PROTECTION + base 是 TREND_UP* → REVERSAL（反转警示） =====\n  [✅ PASS]  skew=FEAR_TAIL + base=TREND_UP_STRONG → REVERSAL\n  [✅ PASS]  skew=FEAR_TAIL + base=TREND_UP_MILD → REVERSAL\n  [✅ PASS]  skew=FEAR_TAIL + base=RANGE → 不触发 R4\n\n===== R5 — Skew=FOMO_RALLY_CALL_BINGE + IV≥NORMAL → FOMO_RALLY =====\n  [✅ PASS]  CALL_BINGE + IV=NORMAL → FOMO_RALLY\n  [✅ PASS]  CALL_BINGE 但 IV=LOW → 不触发 R5\n\n===== R6 — strength=1.0 vs strength=0.0 的灵敏度对比 =====\n  [✅ PASS]  strength=1.0 → 命中覆盖\n  [✅ PASS]  strength=0.0 → 100% passthrough\n  [✅ PASS]  strength=0.6 (默认) + panic=0.41 → 因 < 门槛 0.5 不触发 R3\n\n===== R7 — 优先级排序验证（R1 > R3：即便 FOMO hint，极高恐慌仍赢） =====\n  [✅ PASS]  R1 优先级高于 R3 → VOLATILE_DROP 胜出（更高优先级的极端风险）\n\n===== R8 — 缺失字段 / None 值 graceful：全 None → 不修正 =====\n  [✅ PASS]  全 None → 保持 base=VOLATILE_DROP 不变\n  [✅ PASS]  空 dict → 不修正\n\n===== 📊 汇总 =====\n全部测试 PASS ✅",
+    "log": "/tmp/explore-full-logs/11-ab/script-head__11-易经推理系统__scripts__memory_l4__tests__test_macro_regime_correction.py.log"
+  },
+  {
+    "label": "final",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_p3_e2e_wfb_macro_proxy.py",
+    "rc": 1,
+    "seconds": 4.12,
+    "tail": "Traceback (most recent call last):\n  File \"/private/tmp/explore-release-final/11-易经推理系统/scripts/memory_l4/tests/test_p3_e2e_wfb_macro_proxy.py\", line 33, in <module>\n    from scripts.memory_l4.bcrm2.market_regime import (  # noqa: E402\nModuleNotFoundError: No module named 'scripts.memory_l4'",
+    "log": "/tmp/explore-full-logs/11-ab/script-final__11-易经推理系统__scripts__memory_l4__tests__test_p3_e2e_wfb_macro_proxy.py.log"
+  },
+  {
+    "label": "head",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_p3_e2e_wfb_macro_proxy.py",
+    "rc": 1,
+    "seconds": 4.02,
+    "tail": "Traceback (most recent call last):\n  File \"/private/tmp/explore-head-full/11-易经推理系统/scripts/memory_l4/tests/test_p3_e2e_wfb_macro_proxy.py\", line 33, in <module>\n    from scripts.memory_l4.bcrm2.market_regime import (  # noqa: E402\nModuleNotFoundError: No module named 'scripts.memory_l4'",
+    "log": "/tmp/explore-full-logs/11-ab/script-head__11-易经推理系统__scripts__memory_l4__tests__test_p3_e2e_wfb_macro_proxy.py.log"
+  },
+  {
+    "label": "final",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_p3_macro_proxy_synthesizer.py",
+    "rc": 0,
+    "seconds": 4.8,
+    "tail": "\n===== RED T2 — D1 级联爆仓场景：连续 5 根 20σ 放量 + 大跌实体 → panic 应高 =====\n  [✅ PASS]  D1 级联爆仓 → liq_panic_score ≥ 0.60\n  [✅ PASS]  liq_regime_hint 应为 VOLATILE_DROP / 非空\n\n===== RED T3 — FOMO 轧空场景：6 根大阳线 + 成交量放 10× → FOMO hint + 偏度为负（call 拥挤） =====\n  [✅ PASS]  D2 Taker FOMO → liq_regime_hint = FOMO_RALLY\n  [✅ PASS]  D2 CALL 拥挤 → pc_skew_25d ≤ -0.30（负偏度）\n  [✅ PASS]  interpret 应是 FOMO_RALLY_CALL_BINGE\n\n===== RED T4 — D3 波动率簇 → ATM IV：高波动 period 后 IV proxy 高 =====\n  [✅ PASS]  D3 低波动 → btc_atm_iv_pct ≤ 0.40\n  [✅ PASS]  D3 高波动 → btc_atm_iv_pct ≥ 0.60\n  [✅ PASS]  D4 高波动跌破 MA → top_ls_ratio ≤ 0.40（偏空头占优）\n\n===== RED T5 — 不足 20bar → graceful 返回（无 crash，可空字段但 8 键齐全） =====\n  [✅ PASS]  短序列 → 8 键齐全 + 无 crash\n  [✅ PASS]  短序列 → panic 0（无足够历史）\n\n===== RED T6 — proxy 字段可直接喂给 apply_macro_regime_correction，不改结构 =====\n  [✅ PASS]  T6a 爆仓 proxy → 把 RANGE → VOLATILE_DROP（R1 覆盖规则）\n  [✅ PASS]  T6b FOMO proxy → 把 RANGE → FOMO_RALLY（R3 覆盖）\n\n===== 📊 汇总 =====\n全部 PASS ✅",
+    "log": "/tmp/explore-full-logs/11-ab/script-final__11-易经推理系统__scripts__memory_l4__tests__test_p3_macro_proxy_synthesizer.py.log"
+  },
+  {
+    "label": "head",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_p3_macro_proxy_synthesizer.py",
+    "rc": 0,
+    "seconds": 4.68,
+    "tail": "\n===== RED T2 — D1 级联爆仓场景：连续 5 根 20σ 放量 + 大跌实体 → panic 应高 =====\n  [✅ PASS]  D1 级联爆仓 → liq_panic_score ≥ 0.60\n  [✅ PASS]  liq_regime_hint 应为 VOLATILE_DROP / 非空\n\n===== RED T3 — FOMO 轧空场景：6 根大阳线 + 成交量放 10× → FOMO hint + 偏度为负（call 拥挤） =====\n  [✅ PASS]  D2 Taker FOMO → liq_regime_hint = FOMO_RALLY\n  [✅ PASS]  D2 CALL 拥挤 → pc_skew_25d ≤ -0.30（负偏度）\n  [✅ PASS]  interpret 应是 FOMO_RALLY_CALL_BINGE\n\n===== RED T4 — D3 波动率簇 → ATM IV：高波动 period 后 IV proxy 高 =====\n  [✅ PASS]  D3 低波动 → btc_atm_iv_pct ≤ 0.40\n  [✅ PASS]  D3 高波动 → btc_atm_iv_pct ≥ 0.60\n  [✅ PASS]  D4 高波动跌破 MA → top_ls_ratio ≤ 0.40（偏空头占优）\n\n===== RED T5 — 不足 20bar → graceful 返回（无 crash，可空字段但 8 键齐全） =====\n  [✅ PASS]  短序列 → 8 键齐全 + 无 crash\n  [✅ PASS]  短序列 → panic 0（无足够历史）\n\n===== RED T6 — proxy 字段可直接喂给 apply_macro_regime_correction，不改结构 =====\n  [✅ PASS]  T6a 爆仓 proxy → 把 RANGE → VOLATILE_DROP（R1 覆盖规则）\n  [✅ PASS]  T6b FOMO proxy → 把 RANGE → FOMO_RALLY（R3 覆盖）\n\n===== 📊 汇总 =====\n全部 PASS ✅",
+    "log": "/tmp/explore-full-logs/11-ab/script-head__11-易经推理系统__scripts__memory_l4__tests__test_p3_macro_proxy_synthesizer.py.log"
+  },
+  {
+    "label": "final",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_p5_integration.py",
+    "rc": 1,
+    "seconds": 5.91,
+    "tail": "\n===== P2-07 — TradeRecord 新增 regime_pred + regime_multipliers Optional 字段 =====\n  [✅ PASS]  TradeRecord 默认值 regime_pred=None\n  [✅ PASS]  TradeRecord 默认值 regime_multipliers=None\n  [✅ PASS]  指定 regime_pred 可写入\n  [✅ PASS]  指定 regime_multipliers 可写入\n\n===== P2-05 — _get_regime_pred_multipliers 作用到 effective_threshold 乘积（纯数学验证） =====\n  [❌ FAIL]  VOLATILE_DROP → 阈值×1.30（收紧）   0.875\n  [✅ PASS]  TREND_UP_STRONG → 阈值×0.80（放宽）\n  [✅ PASS]  S5=False → 阈值×1.0（字节等价旧路径）\n  [✅ PASS]  VOLATILE_DROP position ×0.35（砍仓）\n  [✅ PASS]  TREND_UP_STRONG position ×1.20（加仓）\n  [✅ PASS]  VOLATILE_DROP sl×0.65 → 12% SL → 7.8%（紧止损）\n  [✅ PASS]  TREND_UP_STRONG tp×1.30 → 50% TP → 65%（放止盈）\n\n===== P2-06 — 源代码静态检查：两处 _infer_regime 调用点 + 签名宏参数 =====\n  [✅ PASS]  签名扩展有 macro_features + enable_macro_correction\n  [✅ PASS]  _infer_regime 调用点数量≥2（两处 call site）\n\n===== 📊 汇总 =====\n存在失败 ❌",
+    "log": "/tmp/explore-full-logs/11-ab/script-final__11-易经推理系统__scripts__memory_l4__tests__test_p5_integration.py.log"
+  },
+  {
+    "label": "head",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_p5_integration.py",
+    "rc": 1,
+    "seconds": 5.46,
+    "tail": "\n===== P2-07 — TradeRecord 新增 regime_pred + regime_multipliers Optional 字段 =====\n  [✅ PASS]  TradeRecord 默认值 regime_pred=None\n  [✅ PASS]  TradeRecord 默认值 regime_multipliers=None\n  [✅ PASS]  指定 regime_pred 可写入\n  [✅ PASS]  指定 regime_multipliers 可写入\n\n===== P2-05 — _get_regime_pred_multipliers 作用到 effective_threshold 乘积（纯数学验证） =====\n  [❌ FAIL]  VOLATILE_DROP → 阈值×1.30（收紧）   0.875\n  [✅ PASS]  TREND_UP_STRONG → 阈值×0.80（放宽）\n  [✅ PASS]  S5=False → 阈值×1.0（字节等价旧路径）\n  [✅ PASS]  VOLATILE_DROP position ×0.35（砍仓）\n  [✅ PASS]  TREND_UP_STRONG position ×1.20（加仓）\n  [✅ PASS]  VOLATILE_DROP sl×0.65 → 12% SL → 7.8%（紧止损）\n  [✅ PASS]  TREND_UP_STRONG tp×1.30 → 50% TP → 65%（放止盈）\n\n===== P2-06 — 源代码静态检查：两处 _infer_regime 调用点 + 签名宏参数 =====\n  [✅ PASS]  签名扩展有 macro_features + enable_macro_correction\n  [✅ PASS]  _infer_regime 调用点数量≥2（两处 call site）\n\n===== 📊 汇总 =====\n存在失败 ❌",
+    "log": "/tmp/explore-full-logs/11-ab/script-head__11-易经推理系统__scripts__memory_l4__tests__test_p5_integration.py.log"
+  }
+]

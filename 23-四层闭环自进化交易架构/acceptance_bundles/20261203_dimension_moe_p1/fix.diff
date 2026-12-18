@@ -1,0 +1,1337 @@
+diff --git a/23-四层闭环自进化交易架构/docs/FIXLIST-cross-validation-mult-degraded-20261202.md b/23-四层闭环自进化交易架构/docs/FIXLIST-cross-validation-mult-degraded-20261202.md
+index c44be646d6..74d20d46f3 100644
+--- a/23-四层闭环自进化交易架构/docs/FIXLIST-cross-validation-mult-degraded-20261202.md
++++ b/23-四层闭环自进化交易架构/docs/FIXLIST-cross-validation-mult-degraded-20261202.md
+@@ -317,3 +317,34 @@ def test_moe_drift_forwards_head_multipliers_to_experts():
+ - 开关运行时复核：`enable_attention_a_dim=True`、`enable_a_dim_factor_level=True`、`enable_moe_soft_routing=True`。
+ - **月度自检自动触发实证**：服务首轮巡检（约 5 分钟）结束后，钩子自动拉起后台回测，17:37 产出 `data/model_governance_state.json` + `data/monthly_regression_report.json`；本次 `regressed=false`（online 与冻结基准同源，符合预期）。
+ - 仍待补：评测数据滚动到最新（接云端 live kline，如 `11-易经推理系统/scripts/data/klines/BTC_1H.csv` 或 19-DAL 行情表），否则月度退化检测对"市场漂移"不敏感。
++
++---
++
++## 9. Dimension-MoE P1 本地实现与首轮对赌（2026-12-03）
++
++**实现范围（仅本地代码与 `/tmp` 候选，未改生产 ckpt）**：
++- 新增 `_DimensionMoEDriftNet`：原 soft MoE 作为 shared，C1/C2/C3/C6/C7/news 六个小专家只读取本维因子列，输出以 `shared + Σg_k·Δd_k` 残差叠加；专家最后一层 zero-init，支持 availability mask 与逐维禁用消融。
++- 新门控输入为 regime one-hot + 各维因子强度 + availability；辅助损失含 balance / diversity / sparse。checkpoint 增加 `use_dimension_moe` 与 `dimension_factor_indices`，旧 ckpt 加载行为不变。
++- P1 微调只优化 specialists + 新 gate，冻结 shared/diffusion，并保留生产价格与 log-signature 归一化；训练/OOS 共用 `normalize_cross_attention_factors`，消除原始值 vs z-score 的口径差异。
++- OOS 新增 `shared-only` / `shared+equal` / `shared+learned`、专家两两相关、逐维消融与 P1 复合门禁。每个 origin 跨 arm 固定共同随机数；此前未对齐 Monte Carlo 噪声会给 zero-init 模型制造虚假 ΔSharpe，已修复并用 zero-init 冒烟验证四 arm 指标逐项一致、六项消融全为 0。
++
++**候选训练**：生产 ckpt 出发，`lr=1e-5`、`epochs=1`、3000 windows；shared/diffusion 权重最大差 0，价格/log-signature 归一化逐项相等，六个残差最后一层已非零。候选：`/tmp/neural_sde_dimension_moe_p1.pt`。
++
++**完整门禁（60 origins，n_paths=200，horizon=20，共同随机数）**：
++
++| arm | MAE mean | Sharpe/step | 累计收益 | 最大回撤 | 换手 |
++| --- | --- | --- | --- | --- | --- |
++| benchmark soft | 224.5703 | 2.0396 | 7.8285% | -1.5662% | 0.3051 |
++| online/prod soft | 224.5703 | 2.0396 | 7.8285% | -1.5662% | 0.3051 |
++| candidate shared-only | 224.5703 | 2.0396 | 7.8285% | -1.5662% | 0.3051 |
++| candidate shared+equal | 235.5405 | 1.5708 | 6.0422% | -1.5662% | 0.1695 |
++| candidate shared+learned | 235.4648 | 1.5708 | 6.0422% | -1.5662% | 0.1695 |
++
++- shared-only 与生产 soft 全指标一致，证明基线冻结和评测对齐有效。
++- `shared+learned` 未胜过 prod/shared-only/shared+equal；专家两两相关最大绝对值 **0.99999**，远高于 `<0.9` 验收门。
++- C1/C2/C3/C6/C7/news 逐项禁用后的 **ΔSharpe 全为 0**，六维均未证明正贡献。
++- 完整报告：`/tmp/oos_dimension_moe_p1/report.json`。
++
++**结论**：`promote=False`。不同输入子集在本轮训练后仍未产生可用的低相关专家增量，不能上线；保留当前 soft 等权与生产 ckpt，不重启服务，P2 不启动。后续若重开 P1，应先解决专家输出共线性和逐维消融零贡献，而不是直接进入 regime gating。
++
++**验证**：`test_dimension_moe_p1.py` 覆盖 zero-init、因子隔离、availability、消融、辅助损失、checkpoint、冻结基线、共同随机数与治理透传；相关 P0/P1/MoE/训练/预测回归通过，ruff/black 通过。
+diff --git a/23-四层闭环自进化交易架构/dreambuddy_evolution/core/exogenous_data_bridge.py b/23-四层闭环自进化交易架构/dreambuddy_evolution/core/exogenous_data_bridge.py
+index 5537663254..24cf9d8be9 100644
+--- a/23-四层闭环自进化交易架构/dreambuddy_evolution/core/exogenous_data_bridge.py
++++ b/23-四层闭环自进化交易架构/dreambuddy_evolution/core/exogenous_data_bridge.py
+@@ -820,6 +820,15 @@ def _days_to_next_event(meetings: list, timestamps: list) -> np.ndarray:
+     return col
+ 
+ 
++def normalize_cross_attention_factors(factors: np.ndarray) -> np.ndarray:
++    """训练与推理共用的全样本 z-score；常量列保持 0（缺失不可被放大）."""
++    values = np.asarray(factors, dtype=np.float64)
++    mean = values.mean(axis=0)
++    std = values.std(axis=0)
++    std[std < 1e-8] = 1.0
++    return (values - mean) / std
++
++
+ def build_exogenous_factors_for_cross_attention(
+     timestamps: list,
+     bridge: Optional["ExogenousDataBridge"] = None,
+diff --git a/23-四层闭环自进化交易架构/dreambuddy_evolution/core/model_governance.py b/23-四层闭环自进化交易架构/dreambuddy_evolution/core/model_governance.py
+index ec082a1267..546e9fe3e8 100644
+--- a/23-四层闭环自进化交易架构/dreambuddy_evolution/core/model_governance.py
++++ b/23-四层闭环自进化交易架构/dreambuddy_evolution/core/model_governance.py
+@@ -59,7 +59,9 @@ def monthly_check_due(now: Optional[float] = None, state: Optional[dict] = None)
+     return (now - last) >= MONTH_SECONDS
+ 
+ 
+-def _build_args(online_ckpt, candidate_ckpt, max_origins, out) -> argparse.Namespace:
++def _build_args(
++    online_ckpt, candidate_ckpt, max_origins, out, ablate: bool = False
++) -> argparse.Namespace:
+     return argparse.Namespace(
+         arms="hard,soft",
+         ckpt=None,
+@@ -70,6 +72,7 @@ def _build_args(online_ckpt, candidate_ckpt, max_origins, out) -> argparse.Names
+         n_paths=200,
+         test_frac=0.3,
+         max_origins=max_origins,
++        ablate=ablate,
+         out=out,
+     )
+ 
+@@ -133,6 +136,7 @@ def gate_candidate(
+     candidate_ckpt: str,
+     online_ckpt: Optional[str] = None,
+     max_origins: int = 60,
++    ablate: bool = False,
+ ) -> dict:
+     """上线门禁：候选必须同时优于基准与在线。FAIL-OPEN 默认**不**通过（保守）."""
+     try:
+@@ -140,7 +144,7 @@ def gate_candidate(
+ 
+         online = online_ckpt or DEFAULT_ONLINE_CKPT
+         out = str(_DATA_DIR / "promotion_gate_report.json")
+-        args = _build_args(online, candidate_ckpt, max_origins, out)
++        args = _build_args(online, candidate_ckpt, max_origins, out, ablate=ablate)
+         report = oos_router_ab.run(args)
+         promotion = report.get("promotion", {})
+         logger.info(
+diff --git a/23-四层闭环自进化交易架构/dreambuddy_evolution/core/neural_sde_model.py b/23-四层闭环自进化交易架构/dreambuddy_evolution/core/neural_sde_model.py
+index 71e833d5b7..839c046bc7 100644
+--- a/23-四层闭环自进化交易架构/dreambuddy_evolution/core/neural_sde_model.py
++++ b/23-四层闭环自进化交易架构/dreambuddy_evolution/core/neural_sde_model.py
+@@ -564,6 +564,263 @@ class _MoEDriftNet(nn.Module if _TORCH_AVAILABLE else object):
+         return torch.tanh(drift) * self.clip
+ 
+ 
++def dimension_moe_auxiliary_losses(
++    weights: "torch.Tensor", expert_drifts: "torch.Tensor"
++) -> dict[str, "torch.Tensor"]:
++    """P1 辅助损失：负载均衡、专家输出去相关、门控稀疏."""
++    n_experts = weights.size(-1)
++    mean_weights = weights.mean(dim=0)
++    balance = (mean_weights * mean_weights).sum() * n_experts
++    sparse = weights.abs().mean()
++
++    centered = expert_drifts - expert_drifts.mean(dim=0, keepdim=True)
++    std = centered.pow(2).mean(dim=0).sqrt()
++    normalized = centered / (std + 1e-8)
++    corr = normalized.transpose(0, 1) @ normalized / max(expert_drifts.size(0), 1)
++    pairs = [
++        corr[i, j].pow(2)
++        for i in range(n_experts)
++        for j in range(i + 1, n_experts)
++        if std[i] > 1e-8 and std[j] > 1e-8
++    ]
++    diversity = torch.stack(pairs).mean() if pairs else expert_drifts.sum() * 0.0
++    return {"balance": balance, "diversity": diversity, "sparse": sparse}
++
++
++class _DimensionMoEDriftNet(nn.Module if _TORCH_AVAILABLE else object):
++    """Shared + Specialists 残差 MoE（P1）.
++
++    shared_net 保留原 MoE 的全部输入与预测能力；第 k 个 specialist 只读取
++    dimension_factors[k] 指定的因子列。残差最后一层 zero-init，训练起点与
++    shared-only 完全一致。availability=0 的维度被硬屏蔽，全部不可用时回退 shared。
++    """
++
++    def __init__(
++        self,
++        shared_net: _MoEDriftNet,
++        dimension_factors: dict[str, list[int]],
++        n_regimes: int,
++        hidden_dim: int,
++        cross_attn_dim: int,
++        cross_attn_heads: int,
++        routing: str = "shared+learned",
++    ):
++        if not _TORCH_AVAILABLE:
++            return
++        super().__init__()
++        self.shared_net = shared_net
++        self.dimension_factors = {
++            str(dim): [int(index) for index in indices]
++            for dim, indices in dimension_factors.items()
++        }
++        self.dimensions = tuple(self.dimension_factors)
++        self.n_regimes = int(n_regimes)
++        self.n_transition = shared_net.n_transition
++        self.sig_dim = shared_net.sig_dim
++        self.clip = shared_net.clip
++        self.exogenous_dim = shared_net.exogenous_dim
++        self.use_cross_attention = shared_net.use_cross_attention
++        self.exogenous_factor_dim = shared_net.exogenous_factor_dim
++        self.routing = routing
++        self.disabled_dimensions: set[str] = set()
++
++        self.specialists = nn.ModuleList(
++            [
++                _PathSignatureDriftNet(
++                    hidden_dim=hidden_dim,
++                    sig_dim=self.sig_dim,
++                    clip=self.clip,
++                    n_regimes=0,
++                    n_transition=self.n_transition,
++                    dropout=getattr(shared_net.experts[0], "dropout", 0.0),
++                    exogenous_dim=self.exogenous_dim,
++                    use_cross_attention=self.use_cross_attention,
++                    exogenous_factor_dim=len(self.dimension_factors[dim]),
++                    cross_attn_dim=cross_attn_dim,
++                    cross_attn_heads=cross_attn_heads,
++                )
++                for dim in self.dimensions
++            ]
++        )
++        for specialist in self.specialists:
++            nn.init.zeros_(specialist.net[-1].weight)
++            nn.init.zeros_(specialist.net[-1].bias)
++
++        n_specialists = len(self.specialists)
++        self.gate = nn.Sequential(
++            nn.Linear(self.n_regimes + 2 * n_specialists, hidden_dim),
++            nn.Tanh(),
++            nn.Linear(hidden_dim, n_specialists),
++        )
++        self._last_specialist_drifts = None
++        self._last_dimension_weights = None
++        self._last_dimension_strength = None
++        self._last_dimension_availability = None
++        self._last_gate_logits = None
++
++    def _align_regime(self, regime, batch_size: int, device) -> "torch.Tensor":
++        if regime is None:
++            return torch.zeros(batch_size, self.n_regimes, device=device)
++        regime_t = regime.to(device=device)
++        if regime_t.dim() == 1:
++            regime_t = regime_t.unsqueeze(0)
++        if regime_t.size(0) == 1 and batch_size > 1:
++            regime_t = regime_t.expand(batch_size, -1)
++        if regime_t.size(-1) < self.n_regimes:
++            pad = torch.zeros(batch_size, self.n_regimes - regime_t.size(-1), device=device)
++            regime_t = torch.cat([regime_t, pad], dim=-1)
++        return regime_t[:, : self.n_regimes]
++
++    def _factor_context(self, exogenous_factors, batch_size: int, device):
++        n_specialists = len(self.specialists)
++        if exogenous_factors is None:
++            zeros = torch.zeros(batch_size, n_specialists, device=device)
++            return zeros, zeros
++        factors = exogenous_factors.to(device=device)
++        if factors.dim() == 3:
++            factors = factors.squeeze(-1)
++        if factors.dim() == 1:
++            factors = factors.unsqueeze(0)
++        if factors.size(0) == 1 and batch_size > 1:
++            factors = factors.expand(batch_size, -1)
++        strengths = []
++        availability = []
++        for dim in self.dimensions:
++            valid = [i for i in self.dimension_factors[dim] if i < factors.size(-1)]
++            if not valid:
++                strengths.append(torch.zeros(batch_size, device=device))
++                availability.append(torch.zeros(batch_size, device=device))
++                continue
++            values = factors[:, valid]
++            strengths.append(values.abs().mean(dim=-1))
++            availability.append((values.abs() > 1e-12).any(dim=-1).float())
++        return torch.stack(strengths, dim=-1), torch.stack(availability, dim=-1)
++
++    def _align_dimension_input(self, value, batch_size: int, device, default):
++        n_specialists = len(self.specialists)
++        if value is None:
++            return default
++        value_t = value.to(device=device, dtype=default.dtype)
++        if value_t.dim() == 1:
++            value_t = value_t.unsqueeze(0)
++        if value_t.size(0) == 1 and batch_size > 1:
++            value_t = value_t.expand(batch_size, -1)
++        return value_t[:, :n_specialists]
++
++    def _compute_dimension_weights(
++        self,
++        regime,
++        exogenous_factors,
++        batch_size: int,
++        device,
++        dimension_strength=None,
++        dimension_availability=None,
++    ):
++        strength, availability = self._factor_context(exogenous_factors, batch_size, device)
++        strength = self._align_dimension_input(dimension_strength, batch_size, device, strength)
++        availability = self._align_dimension_input(
++            dimension_availability, batch_size, device, availability
++        )
++        availability = availability.clamp(0.0, 1.0)
++        if self.disabled_dimensions:
++            disabled = torch.tensor(
++                [dim in self.disabled_dimensions for dim in self.dimensions],
++                device=device,
++                dtype=availability.dtype,
++            )
++            availability = availability * (1.0 - disabled).unsqueeze(0)
++
++        if self.routing == "shared+equal":
++            weights = availability
++        else:
++            regime_t = self._align_regime(regime, batch_size, device)
++            gate_input = torch.cat([regime_t, strength, availability], dim=-1)
++            logits = self.gate(gate_input)
++            self._last_gate_logits = logits
++            weights = torch.softmax(logits, dim=-1) * availability
++        normalizer = weights.sum(dim=-1, keepdim=True)
++        weights = torch.where(
++            normalizer > 1e-12,
++            weights / normalizer.clamp_min(1e-12),
++            torch.zeros_like(weights),
++        )
++        self._last_dimension_strength = strength
++        self._last_dimension_availability = availability
++        self._last_dimension_weights = weights
++        return weights
++
++    def _specialist_factors(self, exogenous_factors, dim: str):
++        if exogenous_factors is None:
++            return None
++        valid = [i for i in self.dimension_factors[dim] if i < exogenous_factors.size(-2)]
++        if not valid:
++            return None
++        return exogenous_factors[:, valid, :]
++
++    def forward(
++        self,
++        t: "torch.Tensor",
++        y: "torch.Tensor",
++        log_sig: Optional["torch.Tensor"] = None,
++        regime: Optional["torch.Tensor"] = None,
++        transition: Optional["torch.Tensor"] = None,
++        exogenous: Optional["torch.Tensor"] = None,
++        exogenous_factors: Optional["torch.Tensor"] = None,
++        head_multipliers: Optional["torch.Tensor"] = None,
++        dimension_strength: Optional["torch.Tensor"] = None,
++        dimension_availability: Optional["torch.Tensor"] = None,
++    ) -> "torch.Tensor":
++        if not _TORCH_AVAILABLE:
++            return torch.zeros(y.size(0), 1)
++        shared_drift = self.shared_net(
++            t,
++            y,
++            log_sig,
++            regime,
++            transition,
++            exogenous,
++            exogenous_factors,
++            head_multipliers,
++        )
++        if self.routing in ("shared-only", "soft", "hard"):
++            self._last_specialist_drifts = None
++            self._last_dimension_weights = None
++            return shared_drift
++
++        weights = self._compute_dimension_weights(
++            regime,
++            exogenous_factors,
++            y.size(0),
++            y.device,
++            dimension_strength,
++            dimension_availability,
++        )
++        specialist_drifts = []
++        for dim, specialist in zip(self.dimensions, self.specialists, strict=True):
++            specialist_drifts.append(
++                specialist(
++                    t,
++                    y,
++                    log_sig,
++                    None,
++                    transition,
++                    exogenous,
++                    self._specialist_factors(exogenous_factors, dim),
++                )
++            )
++        specialist_drifts = torch.cat(specialist_drifts, dim=-1)
++        self._last_specialist_drifts = specialist_drifts
++        residual = (specialist_drifts * weights).sum(dim=-1, keepdim=True)
++        return torch.clamp(shared_drift + residual, -self.clip, self.clip)
++
++    def auxiliary_losses(self) -> dict[str, "torch.Tensor"]:
++        if self._last_dimension_weights is None or self._last_specialist_drifts is None:
++            raise RuntimeError("dimension MoE forward 必须先于 auxiliary_losses")
++        return dimension_moe_auxiliary_losses(
++            self._last_dimension_weights, self._last_specialist_drifts
++        )
++
++
+ class _DiffusionNet(nn.Module if _TORCH_AVAILABLE else object):
+     """Diffusion 网络 gφ(S_t, t) → 正标量波动率."""
+ 
+@@ -617,6 +874,8 @@ class NeuralSDEModel:
+         dropout: float = 0.0,
+         use_moe: bool = False,
+         moe_routing: str = "soft",
++        use_dimension_moe: bool = False,
++        dimension_factor_indices: Optional[dict[str, list[int]]] = None,
+         use_exogenous: bool = False,
+         exogenous_dim: int = 9,
+         use_cross_attention: bool = False,
+@@ -648,7 +907,9 @@ class NeuralSDEModel:
+         self.dropout = float(dropout)
+         # P2.1: MoE-SDE 开关, 默认 False (向后兼容)
+         self.use_moe = bool(use_moe)
+-        self.moe_routing = moe_routing  # "soft" or "hard"
++        self.moe_routing = moe_routing  # soft/hard 或 P1 shared-only/shared+equal/shared+learned
++        self.use_dimension_moe = bool(use_dimension_moe)
++        self.dimension_factor_indices = dimension_factor_indices
+         # P1: 外生力量接入 drift_net 开关, 默认 False (向后兼容)
+         # use_exogenous=True 时 drift_net 输入追加 exogenous_dim 维外生向量
+         self.use_exogenous = bool(use_exogenous)
+@@ -734,6 +995,8 @@ class NeuralSDEModel:
+                     factor_head_mask=self.factor_head_mask,
+                 ).to(device)
+             self.diffusion_net = _DiffusionNet(diffusion_hidden, diffusion_floor).to(device)
++            if self.use_dimension_moe:
++                self.enable_dimension_moe(self.dimension_factor_indices or {})
+         else:
+             self._torch = None
+             self.drift_net = None
+@@ -1336,6 +1599,38 @@ class NeuralSDEModel:
+             logger.warning("[FO-AGI-03] EM 积分失败: %s", e)
+             return None
+ 
++    # ------------------------------------------------------------------
++    # P1 Shared + Specialists
++    # ------------------------------------------------------------------
++    def enable_dimension_moe(
++        self,
++        dimension_factors: dict[str, list[int]],
++        routing: str = "shared+learned",
++    ) -> None:
++        """在已加载的旧 MoE 外包残差专家；shared 权重原样保留."""
++        if not self._available or not isinstance(self.drift_net, _MoEDriftNet):
++            raise ValueError("Dimension MoE 需要可用的 _MoEDriftNet")
++        if not dimension_factors or any(not indices for indices in dimension_factors.values()):
++            raise ValueError("dimension_factors 至少包含一个非空维度")
++        max_index = max(i for indices in dimension_factors.values() for i in indices)
++        if max_index >= self.exogenous_factor_dim:
++            raise ValueError("dimension_factors 包含超出 exogenous_factor_dim 的列")
++        self.dimension_factor_indices = {
++            str(dim): [int(index) for index in indices]
++            for dim, indices in dimension_factors.items()
++        }
++        self.drift_net = _DimensionMoEDriftNet(
++            shared_net=self.drift_net,
++            dimension_factors=self.dimension_factor_indices,
++            n_regimes=self.n_regimes,
++            hidden_dim=self.hidden_dim,
++            cross_attn_dim=self.cross_attn_dim,
++            cross_attn_heads=self.cross_attn_heads,
++            routing=routing,
++        ).to(self.device)
++        self.use_dimension_moe = True
++        self.moe_routing = routing
++
+     # ------------------------------------------------------------------
+     # 持久化
+     # ------------------------------------------------------------------
+@@ -1364,7 +1659,9 @@ class NeuralSDEModel:
+                 "use_transition": self.use_transition,  # P0.2: transition-aware SDE
+                 "dropout": self.dropout,  # P3: drift_net dropout
+                 "use_moe": self.use_moe,  # P2.1: MoE-SDE
+-                "moe_routing": self.moe_routing,  # P2.1: soft/hard routing
++                "moe_routing": self.moe_routing,  # P2.1/P1: routing 口径
++                "use_dimension_moe": self.use_dimension_moe,
++                "dimension_factor_indices": self.dimension_factor_indices,
+                 "use_exogenous": self.use_exogenous,  # P1: exogenous drift 输入
+                 "exogenous_dim": self.exogenous_dim,  # P1: 维度 (0 = 关闭)
+                 "use_cross_attention": self.use_cross_attention,  # P1+: Cross-Attention
+@@ -1402,6 +1699,8 @@ class NeuralSDEModel:
+             # P2.1: 读取 use_moe / moe_routing
+             ckpt_use_moe = bool(ckpt.get("use_moe", False))
+             ckpt_moe_routing = ckpt.get("moe_routing", "soft")
++            ckpt_use_dimension_moe = bool(ckpt.get("use_dimension_moe", False))
++            ckpt_dimension_factor_indices = ckpt.get("dimension_factor_indices")
+             # P1: 读取 use_exogenous / exogenous_dim (旧 ckpt 默认 False/0)
+             ckpt_use_exogenous = bool(ckpt.get("use_exogenous", False))
+             ckpt_exogenous_dim = int(ckpt.get("exogenous_dim", 0))
+@@ -1427,6 +1726,8 @@ class NeuralSDEModel:
+                 or ckpt_dropout != self.dropout
+                 or ckpt_use_moe != self.use_moe
+                 or ckpt_moe_routing != self.moe_routing
++                or ckpt_use_dimension_moe != self.use_dimension_moe
++                or ckpt_dimension_factor_indices != self.dimension_factor_indices
+                 or ckpt_use_exogenous != self.use_exogenous
+                 or ckpt_exogenous_dim != self.exogenous_dim
+                 or ckpt_use_cross_attn != self.use_cross_attention
+@@ -1452,6 +1753,8 @@ class NeuralSDEModel:
+                 self.dropout = ckpt_dropout
+                 self.use_moe = ckpt_use_moe
+                 self.moe_routing = ckpt_moe_routing
++                self.use_dimension_moe = ckpt_use_dimension_moe
++                self.dimension_factor_indices = ckpt_dimension_factor_indices
+                 self.use_exogenous = ckpt_use_exogenous
+                 self.exogenous_dim = ckpt_exogenous_dim if self.use_exogenous else 0
+                 self.use_cross_attention = ckpt_use_cross_attn
+@@ -1477,11 +1780,23 @@ class NeuralSDEModel:
+                             factor_head_mask=self.factor_head_mask,
+                         )
+                     if self.use_moe and self.n_regimes > 0:
+-                        self.drift_net = _MoEDriftNet(
++                        shared_net = _MoEDriftNet(
+                             n_experts=self.n_regimes,
+-                            routing=self.moe_routing,
++                            routing=("soft" if self.use_dimension_moe else self.moe_routing),
+                             **base_kwargs,
+                         ).to(self.device)
++                        if self.use_dimension_moe:
++                            self.drift_net = _DimensionMoEDriftNet(
++                                shared_net=shared_net,
++                                dimension_factors=self.dimension_factor_indices or {},
++                                n_regimes=self.n_regimes,
++                                hidden_dim=self.hidden_dim,
++                                cross_attn_dim=self.cross_attn_dim,
++                                cross_attn_heads=self.cross_attn_heads,
++                                routing=self.moe_routing,
++                            ).to(self.device)
++                        else:
++                            self.drift_net = shared_net
+                     else:
+                         self.drift_net = _PathSignatureDriftNet(
+                             n_regimes=self.n_regimes,
+@@ -1643,8 +1958,10 @@ class NeuralSDETrainer:
+         if n_closes < self.seq_len + self.horizon:
+             return []
+ 
+-        # 价格归一化
+-        self.model.set_normalization(closes)
++        # 价格归一化（P1 残差微调冻结 shared 基线的归一化口径）
++        preserve_shared = bool(getattr(self.model, "use_dimension_moe", False))
++        if not preserve_shared:
++            self.model.set_normalization(closes)
+         normed = (closes - self.model._price_mean) / max(self.model._price_std, 1e-8)
+ 
+         # P1: 外生时序预处理 (None → 空数组, 后续按零向量兜底)
+@@ -1740,8 +2057,8 @@ class NeuralSDETrainer:
+             raw_log_sig = self.model._compute_log_sig_raw(raw_window)
+             raw_log_sigs.append(raw_log_sig)
+ 
+-        # 拟合 z-score 归一化参数
+-        if raw_log_sigs:
++        # 拟合 z-score 归一化参数（P1 保留生产 shared 的归一化）
++        if raw_log_sigs and not preserve_shared:
+             self.model._fit_log_sig_normalization(np.array(raw_log_sigs))
+ 
+         # 第二阶段: 生成归一化 windows (5-tuple 含 regime_label + exo_vec)
+diff --git a/23-四层闭环自进化交易架构/dreambuddy_evolution/core/online_trainer.py b/23-四层闭环自进化交易架构/dreambuddy_evolution/core/online_trainer.py
+index 9704191e34..a221d3b045 100644
+--- a/23-四层闭环自进化交易架构/dreambuddy_evolution/core/online_trainer.py
++++ b/23-四层闭环自进化交易架构/dreambuddy_evolution/core/online_trainer.py
+@@ -45,6 +45,9 @@ class NeuralSDEOnlineTrainer:
+         ewc_lambda: float = 1000.0,
+         retrain_interval_days: int = 90,
+         gating_loss_weight: float = 0.0,
++        balance_loss_weight: float = 0.0,
++        diversity_loss_weight: float = 0.0,
++        sparsity_loss_weight: float = 0.0,
+     ):
+         self.model = base_model
+         self.fine_tune_lr = float(fine_tune_lr)
+@@ -53,6 +56,10 @@ class NeuralSDEOnlineTrainer:
+         self.retrain_interval_days = int(retrain_interval_days)
+         # 路线②：增量微调时的门控监督损失权重（CE router→regime，默认 0 向后兼容）
+         self.gating_loss_weight = float(gating_loss_weight)
++        self.balance_loss_weight = float(balance_loss_weight)
++        self.diversity_loss_weight = float(diversity_loss_weight)
++        self.sparsity_loss_weight = float(sparsity_loss_weight)
++        self._last_dimension_moe_losses: dict[str, float] = {}
+ 
+         # EWC 状态: Fisher 信息和最优参数 (full retrain 后更新)
+         self._fisher: dict[str, Any] = {}
+@@ -211,6 +218,39 @@ class NeuralSDEOnlineTrainer:
+                     p.copy_(self._last_full_retrain_state[name])
+         logger.warning("[NeuralSDE-Online] FAIL-OPEN: 回退到上次 full retrain 权重")
+ 
++    # ------------------------------------------------------------------
++    # P1 Dimension-MoE 辅助损失
++    # ------------------------------------------------------------------
++    def _fine_tune_parameters(self):
++        if getattr(self.model, "use_dimension_moe", False):
++            return list(self.model.drift_net.specialists.parameters()) + list(
++                self.model.drift_net.gate.parameters()
++            )
++        return list(self.model.drift_net.parameters()) + list(self.model.diffusion_net.parameters())
++
++    def _dimension_moe_regularization(self):
++        drift_net = self.model.drift_net
++        zero = next(drift_net.parameters()).new_tensor(0.0)
++        total_weight = (
++            self.balance_loss_weight + self.diversity_loss_weight + self.sparsity_loss_weight
++        )
++        if total_weight <= 0 or not hasattr(drift_net, "auxiliary_losses"):
++            return zero
++        if (
++            getattr(drift_net, "_last_dimension_weights", None) is None
++            or getattr(drift_net, "_last_specialist_drifts", None) is None
++        ):
++            return zero
++        losses = drift_net.auxiliary_losses()
++        self._last_dimension_moe_losses = {
++            name: float(value.detach()) for name, value in losses.items()
++        }
++        return (
++            self.balance_loss_weight * losses["balance"]
++            + self.diversity_loss_weight * losses["diversity"]
++            + self.sparsity_loss_weight * losses["sparse"]
++        )
++
+     # ------------------------------------------------------------------
+     # 在线 fine-tune
+     # ------------------------------------------------------------------
+@@ -242,6 +282,8 @@ class NeuralSDEOnlineTrainer:
+ 
+         # 路线②：router 微调用 soft（让所有 expert 得梯度，学 regime 判别、防塌缩）
+         if routing and getattr(self.model, "drift_net", None) is not None:
++            if getattr(self.model, "use_dimension_moe", False):
++                self.model.drift_net.shared_net.routing = "soft"
+             self.model.drift_net.routing = routing
+             self.model.moe_routing = routing
+ 
+@@ -279,7 +321,7 @@ class NeuralSDEOnlineTrainer:
+ 
+         # EWC fine-tune 循环
+         optimizer = torch.optim.Adam(
+-            list(self.model.drift_net.parameters()) + list(self.model.diffusion_net.parameters()),
++            self._fine_tune_parameters(),
+             lr=self.fine_tune_lr,
+         )
+ 
+@@ -367,6 +409,9 @@ class NeuralSDEOnlineTrainer:
+                             logits, reg_target
+                         )
+ 
++                if getattr(self.model, "use_dimension_moe", False):
++                    loss = loss + self._dimension_moe_regularization()
++
+                 optimizer.zero_grad()
+                 loss.backward()
+                 optimizer.step()
+@@ -381,6 +426,7 @@ class NeuralSDEOnlineTrainer:
+             "final_loss": avg_loss,
+             "epochs": epochs,
+             "ewc_lambda": self.ewc_lambda,
++            "dimension_moe_losses": self._last_dimension_moe_losses,
+         }
+ 
+     # ------------------------------------------------------------------
+diff --git a/23-四层闭环自进化交易架构/dreambuddy_evolution/scripts/finetune_gating.py b/23-四层闭环自进化交易架构/dreambuddy_evolution/scripts/finetune_gating.py
+index 7c5e8f2b9b..07d4c70013 100644
+--- a/23-四层闭环自进化交易架构/dreambuddy_evolution/scripts/finetune_gating.py
++++ b/23-四层闭环自进化交易架构/dreambuddy_evolution/scripts/finetune_gating.py
+@@ -2,12 +2,15 @@
+ 
+ 与从头重训（train_neural_sde）的区别：
+   - 从【生产 ckpt】出发，低 lr(1e-5) + 少 epochs + EWC 防遗忘，不破坏已有预测能力；
+-  - 仅通过门控监督损失（CE router→regime）让 router 学 regime 判别、专家特化；
++  - 默认路径仅通过门控监督损失（CE router→regime）微调旧 router；
++  - --dimension-moe 路径冻结 shared/diffusion 与其归一化口径，只训练残差专家和新门控；
+   - 产出候选 ckpt 后自动过上线门禁（候选 vs 基准 soft vs 在线），--promote 才写主 ckpt。
+ 
+ 用法：
+   python3 -m dreambuddy_evolution.scripts.finetune_gating \
+       --gating-loss-weight 0.1 --epochs 10 --output /tmp/neural_sde_gating.pt
++  python3 -m dreambuddy_evolution.scripts.finetune_gating \
++      --dimension-moe --epochs 1 --output /tmp/neural_sde_dimension_moe.pt
+ """
+ 
+ from __future__ import annotations
+@@ -17,8 +20,6 @@ import os
+ import sys
+ from pathlib import Path
+ 
+-import numpy as np
+-
+ # P0 口径：增量微调必须使用真实 C4/C8 因子绑定（生产默认关闭，门禁通过后再开）
+ os.environ.setdefault("EVO_FACTOR_REBIND_P0", "1")
+ 
+@@ -45,12 +46,19 @@ def main():
+     p.add_argument("--ewc-lambda", type=float, default=1000.0)
+     p.add_argument("--epochs", type=int, default=10)
+     p.add_argument("--routing", default="soft")
++    p.add_argument("--dimension-moe", action="store_true", help="启用 P1 shared+specialists")
++    p.add_argument("--dims", default="C1,C2,C3,C6,C7,news", help="首批残差专家维度")
++    p.add_argument("--balance-loss-weight", type=float, default=0.01)
++    p.add_argument("--diversity-loss-weight", type=float, default=0.01)
++    p.add_argument("--sparsity-loss-weight", type=float, default=0.001)
++    p.add_argument("--ablate", action="store_true", help="P1 自动门禁包含逐维度消融")
+     p.add_argument("--promote", action="store_true", default=False)
+     args = p.parse_args()
+ 
+     from dreambuddy_evolution.core.btc_regime_detector import BTCRegimeDetector
+     from dreambuddy_evolution.core.exogenous_data_bridge import (
+         build_exogenous_factors_for_cross_attention,
++        normalize_cross_attention_factors,
+     )
+     from dreambuddy_evolution.core.neural_sde_model import NeuralSDEModel
+     from dreambuddy_evolution.core.online_trainer import NeuralSDEOnlineTrainer
+@@ -59,13 +67,31 @@ def main():
+     if not model.load(args.ckpt):
+         raise RuntimeError(f"ckpt 加载失败: {args.ckpt}")
+     model._activated = True
+-    print(f"[finetune] base ckpt={args.ckpt} moe={model.use_moe} routing={model.moe_routing}")
++    routing = args.routing
++    if args.dimension_moe:
++        from dreambuddy_evolution.core.dimension_mapping import dim_factor_indices
++
++        selected_dims = [dim.strip() for dim in args.dims.split(",") if dim.strip()]
++        available = dim_factor_indices() or {}
++        missing = [dim for dim in selected_dims if not available.get(dim)]
++        if missing:
++            raise ValueError(f"未知或空维度: {missing}")
++        # P0 对赌已证明 soft 为生产基线；P1 shared-only 必须严格复用该口径。
++        model.drift_net.routing = "soft"
++        model.enable_dimension_moe(
++            {dim: available[dim] for dim in selected_dims}, routing="shared+learned"
++        )
++        routing = "shared+learned"
++    print(
++        f"[finetune] base ckpt={args.ckpt} moe={model.use_moe} "
++        f"dimension_moe={model.use_dimension_moe} routing={model.moe_routing}"
++    )
+ 
+     closes = _load_closes(_DOMAIN / "data" / "btc_closes_1h.json")
+     n = len(closes)
+     ts = _build_timestamps(n)
+     factors, _ = build_exogenous_factors_for_cross_attention(timestamps=ts, factor_names=None)
+-    factors = np.asarray(factors, dtype=np.float64)  # prepare_data 内部归一化
++    factors = normalize_cross_attention_factors(factors)  # 与 OOS/推理共用 z-score 口径
+     regimes = BTCRegimeDetector().detect(closes)
+     print(f"[finetune] closes={n} factors={factors.shape}")
+ 
+@@ -74,13 +100,16 @@ def main():
+         fine_tune_lr=args.lr,
+         ewc_lambda=args.ewc_lambda,
+         gating_loss_weight=args.gating_loss_weight,
++        balance_loss_weight=args.balance_loss_weight,
++        diversity_loss_weight=args.diversity_loss_weight,
++        sparsity_loss_weight=args.sparsity_loss_weight,
+     )
+     report = trainer.fine_tune(
+         closes,
+         regime_labels=regimes,
+         epochs=args.epochs,
+         exogenous_factors=factors,
+-        routing=args.routing,
++        routing=routing,
+     )
+     print(f"[finetune] report={report}")
+     if report.get("status") != "ok":
+@@ -93,7 +122,7 @@ def main():
+     # 上线门禁：候选 vs 基准 soft vs 在线
+     from dreambuddy_evolution.core import model_governance
+ 
+-    gate = model_governance.gate_candidate(args.output, online_ckpt=PROD_CKPT)
++    gate = model_governance.gate_candidate(args.output, online_ckpt=PROD_CKPT, ablate=args.ablate)
+     print(f"[gate] promote={gate.get('promote')} reasons={gate.get('reasons')}")
+ 
+     if args.promote and gate.get("promote"):
+diff --git a/23-四层闭环自进化交易架构/dreambuddy_evolution/scripts/oos_router_ab.py b/23-四层闭环自进化交易架构/dreambuddy_evolution/scripts/oos_router_ab.py
+index 288b898b02..8b34620aaa 100644
+--- a/23-四层闭环自进化交易架构/dreambuddy_evolution/scripts/oos_router_ab.py
++++ b/23-四层闭环自进化交易架构/dreambuddy_evolution/scripts/oos_router_ab.py
+@@ -119,8 +119,63 @@ def _prepare_context(args) -> dict:
+     }
+ 
+ 
+-def _eval_arm(ckpt: str, routing: str, ctx: dict, args) -> dict:
++def _configure_routing(model, routing: str) -> None:
++    """配置旧 MoE 或 P1 残差 MoE；P1 shared 对赌基线固定为 soft."""
++    drift_net = model.drift_net
++    if hasattr(drift_net, "shared_net"):
++        drift_net.shared_net.routing = "hard" if routing == "hard" else "soft"
++        drift_net.routing = "shared-only" if routing in ("hard", "soft") else routing
++    else:
++        drift_net.routing = "soft" if routing.startswith("shared") else routing
++    model.moe_routing = routing
++
++
++def _set_forecast_seed(base_seed: int, origin: int) -> None:
++    """同一 origin 跨 arm 使用共同随机数，消除 Monte Carlo 噪声造成的假差异."""
++    import torch
++
++    seed = (int(base_seed) + int(origin)) % (2**32)
++    np.random.seed(seed)
++    torch.manual_seed(seed)
++
++
++def _specialist_correlations(records: list[dict], dimensions: list[str]) -> dict:
++    vectors = [r["specialist_drifts"] for r in records if r.get("specialist_drifts") is not None]
++    base = {"dimensions": list(dimensions), "n_samples": len(vectors), "pass": False}
++    if len(vectors) < 3:
++        return {**base, "available": False, "reason": "insufficient_samples"}
++    values = np.asarray(vectors, dtype=np.float64)
++    if values.ndim != 2 or values.shape[1] != len(dimensions):
++        return {**base, "available": False, "reason": "shape_mismatch"}
++    if np.any(values.std(axis=0) < 1e-12):
++        return {**base, "available": False, "reason": "constant_expert_output"}
++    corr = np.corrcoef(values, rowvar=False)
++    offdiag = [
++        abs(float(corr[i, j]))
++        for i in range(len(dimensions))
++        for j in range(i + 1, len(dimensions))
++    ]
++    max_offdiag = max(offdiag, default=0.0)
++    return {
++        **base,
++        "available": True,
++        "matrix": np.round(corr, 6).tolist(),
++        "max_abs_offdiag": round(max_offdiag, 6),
++        "pass": max_offdiag < 0.9,
++    }
++
++
++def _eval_arm(
++    ckpt: str,
++    routing: str,
++    ctx: dict,
++    args,
++    disabled_dimension: str | None = None,
++) -> dict:
+     from dreambuddy_evolution.core.btc_regime_detector import BTCRegimeDetector
++    from dreambuddy_evolution.core.exogenous_data_bridge import (
++        normalize_cross_attention_factors,
++    )
+     from dreambuddy_evolution.core.neural_sde_model import NeuralSDEModel
+ 
+     model = NeuralSDEModel(device="cpu")
+@@ -129,14 +184,14 @@ def _eval_arm(ckpt: str, routing: str, ctx: dict, args) -> dict:
+     model._activated = True
+     factor_dim = int(getattr(model, "exogenous_factor_dim", 0))
+     factors = _align_factor_dim(ctx["factors_raw"], factor_dim)
+-    mean = factors.mean(axis=0)
+-    std = factors.std(axis=0)
+-    std[std < 1e-8] = 1.0
+-    factors = (factors - mean) / std
++    factors = normalize_cross_attention_factors(factors)
+ 
+-    if routing in ("hard", "soft") and getattr(model, "drift_net", None) is not None:
+-        model.drift_net.routing = routing
+-        model.moe_routing = routing
++    if getattr(model, "drift_net", None) is not None:
++        _configure_routing(model, routing)
++        if hasattr(model.drift_net, "disabled_dimensions"):
++            model.drift_net.disabled_dimensions = (
++                {disabled_dimension} if disabled_dimension else set()
++            )
+ 
+     closes = ctx["closes"]
+     regimes = ctx["regimes"]
+@@ -154,6 +209,7 @@ def _eval_arm(ckpt: str, routing: str, ctx: dict, args) -> dict:
+             q_prefix = detector.estimate_transition_matrix(regimes[: ts + 1])
+             transition = q_prefix[cur_regime]
+         try:
++            _set_forecast_seed(int(getattr(args, "seed", 20261203)), ts)
+             paths = model.forecast(
+                 history,
+                 horizon,
+@@ -174,8 +230,30 @@ def _eval_arm(ckpt: str, routing: str, ctx: dict, args) -> dict:
+         mae = float(np.mean(np.abs(pred - actual)))
+         signal = 1.0 if pred[-1] > closes[ts] else -1.0
+         ret = signal * (float(actual[-1]) / float(closes[ts]) - 1.0)
+-        records.append({"mae": mae, "signal": signal, "ret": ret})
+-    return _arm_metrics(records)
++        record = {"mae": mae, "signal": signal, "ret": ret}
++        specialist_drifts = getattr(model.drift_net, "_last_specialist_drifts", None)
++        if specialist_drifts is not None:
++            record["specialist_drifts"] = (
++                specialist_drifts.detach().mean(dim=0).cpu().numpy().tolist()
++            )
++        dimension_weights = getattr(model.drift_net, "_last_dimension_weights", None)
++        if dimension_weights is not None:
++            record["dimension_weights"] = (
++                dimension_weights.detach().mean(dim=0).cpu().numpy().tolist()
++            )
++        records.append(record)
++    metrics = _arm_metrics(records)
++    dimensions = list(getattr(model.drift_net, "dimensions", ()))
++    if dimensions:
++        diagnostics = _specialist_correlations(records, dimensions)
++        weights = [r["dimension_weights"] for r in records if r.get("dimension_weights")]
++        diagnostics["mean_weights"] = (
++            np.asarray(weights, dtype=np.float64).mean(axis=0).round(6).tolist()
++            if weights
++            else None
++        )
++        metrics["dimension_diagnostics"] = diagnostics
++    return metrics
+ 
+ 
+ def run(args) -> dict:
+@@ -193,7 +271,13 @@ def run(args) -> dict:
+         if args.gate_online:
+             jobs.append(("online", args.gate_online, "soft"))
+         if args.gate_candidate:
+-            jobs.append(("candidate", args.gate_candidate, "soft"))
++            jobs.extend(
++                [
++                    ("candidate_shared_only", args.gate_candidate, "shared-only"),
++                    ("candidate_shared_equal", args.gate_candidate, "shared+equal"),
++                    ("candidate", args.gate_candidate, "shared+learned"),
++                ]
++            )
+     else:
+         jobs = [
+             (a.strip(), args.ckpt or DEFAULT_CKPT, a.strip())
+@@ -205,15 +289,39 @@ def run(args) -> dict:
+         results[name] = _eval_arm(ckpt, routing, ctx, args)
+         print(f"[ab] {name}({routing}): {results[name]}")
+ 
++    ablation: dict[str, dict] = {}
++    candidate_metrics = results.get("candidate", {})
++    dimensions = candidate_metrics.get("dimension_diagnostics", {}).get("dimensions", [])
++    if gate_mode and args.gate_candidate and getattr(args, "ablate", False):
++        base_sharpe = float(candidate_metrics.get("sharpe_per_step", 0.0))
++        for dim in dimensions:
++            name = f"candidate_without_{dim}"
++            results[name] = _eval_arm(
++                args.gate_candidate,
++                "shared+learned",
++                ctx,
++                args,
++                disabled_dimension=dim,
++            )
++            ablated_sharpe = float(results[name].get("sharpe_per_step", 0.0))
++            ablation[dim] = {
++                "delta_sharpe": round(base_sharpe - ablated_sharpe, 6),
++                "pass": base_sharpe > ablated_sharpe,
++                "arm": name,
++            }
++            print(f"[ab] ablation {dim}: {ablation[dim]}")
++
+     report: dict = {
+         "arms": results,
++        "ablation": ablation,
+         "meta": {
+             "test_frac": float(args.test_frac),
+             "step": int(args.step),
+             "horizon": ctx["horizon"],
+             "n_paths": int(args.n_paths),
+             "n_origins": len(ctx["origins"]),
+-            "note": "arm 间相对比较；因子/regime 参数全样本估计，对各 arm 一致",
++            "seed": int(getattr(args, "seed", 20261203)),
++            "note": "arm 间相对比较；因子/regime 参数全样本估计，对各 arm 一致；origin 内共同随机数",
+         },
+     }
+ 
+@@ -230,6 +338,28 @@ def run(args) -> dict:
+         elif candidate:
+             # 无在线 ckpt 时退化为只对比基准
+             report["promotion"] = assess_candidate(candidate, benchmark, benchmark)
++        if candidate and "dimension_diagnostics" in candidate and "promotion" in report:
++            promotion = report["promotion"]
++            p1_checks: dict[str, dict] = {}
++            for arm_name in ("candidate_shared_only", "candidate_shared_equal"):
++                other = results.get(arm_name, {})
++                p1_checks[arm_name] = assess_candidate(candidate, other, other)
++            diagnostics = candidate["dimension_diagnostics"]
++            p1_checks["expert_correlation"] = {
++                "pass": bool(diagnostics.get("pass")),
++                "max_abs_offdiag": diagnostics.get("max_abs_offdiag"),
++                "reason": diagnostics.get("reason"),
++            }
++            p1_checks["ablation"] = {
++                "pass": bool(ablation) and all(v["pass"] for v in ablation.values()),
++                "dimensions": ablation,
++            }
++            promotion["p1_checks"] = p1_checks
++            for name, check in p1_checks.items():
++                passed = check.get("promote", check.get("pass", False))
++                if not passed:
++                    promotion["promote"] = False
++                    promotion["reasons"].append(f"P1.{name} 未通过")
+         if "promotion" in report:
+             print(
+                 f"[gate] promote={report['promotion']['promote']} :: {report['promotion']['reasons']}"
+@@ -248,7 +378,11 @@ def run(args) -> dict:
+ 
+ def main():
+     p = argparse.ArgumentParser(description="OOS walk-forward router A/B 评测台 + 上线门禁")
+-    p.add_argument("--arms", default="hard,soft", help="逗号分隔 arm：hard/soft（可扩展）")
++    p.add_argument(
++        "--arms",
++        default="hard,soft",
++        help="逗号分隔 arm：hard/soft/shared-only/shared+equal/shared+learned",
++    )
+     p.add_argument("--ckpt", default=None, help="模型 ckpt 路径（默认生产 neural_sde_v1.pt）")
+     p.add_argument("--gate-online", default=None, help="在线模型 ckpt（门禁/月度对比）")
+     p.add_argument("--gate-candidate", default=None, help="候选模型 ckpt（上线门禁）")
+@@ -260,6 +394,8 @@ def main():
+     p.add_argument("--n-paths", type=int, default=200)
+     p.add_argument("--test-frac", type=float, default=0.3)
+     p.add_argument("--max-origins", type=int, default=150)
++    p.add_argument("--seed", type=int, default=20261203, help="origin 内跨 arm 共同随机数种子")
++    p.add_argument("--ablate", action="store_true", help="P1 候选逐维度消融并纳入上线门禁")
+     p.add_argument("--out", default="/tmp/oos_router_ab/report.json")
+     args = p.parse_args()
+     run(args)
+diff --git a/23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_oos_router_ab.py b/23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_oos_router_ab.py
+index 4a1a14d264..46d703925c 100644
+--- a/23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_oos_router_ab.py
++++ b/23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_oos_router_ab.py
+@@ -4,7 +4,11 @@ from __future__ import annotations
+ 
+ import numpy as np
+ 
+-from dreambuddy_evolution.scripts.oos_router_ab import _arm_metrics, _max_drawdown
++from dreambuddy_evolution.scripts.oos_router_ab import (
++    _arm_metrics,
++    _max_drawdown,
++    _specialist_correlations,
++)
+ 
+ 
+ def test_max_drawdown_basic():
+@@ -46,3 +50,24 @@ def test_arm_metrics_turnover_and_sharpe_sign():
+ 
+ def test_arm_metrics_empty():
+     assert _arm_metrics([]) == {"n": 0}
++
++
++def test_specialist_correlations_reports_pairwise_matrix_and_gate():
++    records = [
++        {"specialist_drifts": [0.0, 3.0]},
++        {"specialist_drifts": [1.0, 2.0]},
++        {"specialist_drifts": [2.0, 1.0]},
++        {"specialist_drifts": [3.0, 0.0]},
++    ]
++    result = _specialist_correlations(records, ["C1", "C2"])
++    assert result["available"] is True
++    assert result["max_abs_offdiag"] == 1.0
++    assert result["pass"] is False
++    assert result["matrix"][0][1] == -1.0
++
++
++def test_specialist_correlations_rejects_constant_outputs():
++    records = [{"specialist_drifts": [1.0, 2.0]} for _ in range(4)]
++    result = _specialist_correlations(records, ["C1", "C2"])
++    assert result["available"] is False
++    assert result["pass"] is False
+diff --git a/23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_dimension_moe_p1.py b/23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_dimension_moe_p1.py
+new file mode 100644
+index 0000000000..62d80df27a
+--- /dev/null
++++ b/23-四层闭环自进化交易架构/dreambuddy_evolution/tests/test_dimension_moe_p1.py
+@@ -0,0 +1,315 @@
++"""P1 RED: Shared + Specialists 残差 MoE（SPEC-DimensionMoE-20261203 §3）."""
++
++from __future__ import annotations
++
++import numpy as np
++import pytest
++
++torch = pytest.importorskip("torch")
++
++
++DIMS = {"C1": [0, 1, 2], "C2": [3, 4], "news": [5]}
++
++
++def _build(routing="shared+learned"):
++    from dreambuddy_evolution.core.neural_sde_model import (
++        _DimensionMoEDriftNet,
++        _MoEDriftNet,
++    )
++
++    shared = _MoEDriftNet(
++        n_experts=3,
++        hidden_dim=16,
++        sig_dim=5,
++        routing="soft",
++        use_cross_attention=True,
++        exogenous_factor_dim=6,
++        cross_attn_dim=16,
++        cross_attn_heads=4,
++    )
++    net = _DimensionMoEDriftNet(
++        shared_net=shared,
++        dimension_factors=DIMS,
++        n_regimes=3,
++        hidden_dim=16,
++        cross_attn_dim=16,
++        cross_attn_heads=4,
++        routing=routing,
++    )
++    net.eval()
++    return net
++
++
++def _activate_specialists(net):
++    with torch.no_grad():
++        for specialist in net.specialists:
++            torch.nn.init.normal_(specialist.net[-1].weight, mean=0.0, std=0.1)
++            torch.nn.init.normal_(specialist.net[-1].bias, mean=0.0, std=0.1)
++
++
++def _inputs(batch=4):
++    torch.manual_seed(7)
++    y = torch.randn(batch, 1)
++    log_sig = torch.randn(batch, 5)
++    regime = torch.zeros(batch, 3)
++    regime[:, 1] = 1.0
++    factors = torch.randn(batch, 6, 1)
++    return y, log_sig, regime, factors
++
++
++def test_zero_init_is_exactly_shared_only():
++    net = _build()
++    y, log_sig, regime, factors = _inputs()
++    with torch.no_grad():
++        expected = net.shared_net(torch.tensor(0.0), y, log_sig, regime, None, None, factors)
++        actual = net(torch.tensor(0.0), y, log_sig, regime, None, None, factors)
++    assert torch.equal(actual, expected)
++    for specialist in net.specialists:
++        assert torch.count_nonzero(specialist.net[-1].weight) == 0
++        assert torch.count_nonzero(specialist.net[-1].bias) == 0
++
++
++def test_specialist_receives_only_its_dimension_factors():
++    net = _build(routing="shared+equal")
++    _activate_specialists(net)
++    y, log_sig, regime, factors = _inputs()
++    with torch.no_grad():
++        net(torch.tensor(0.0), y, log_sig, regime, None, None, factors)
++        before = net._last_specialist_drifts.detach().clone()
++        changed = factors.clone()
++        changed[:, 3:] = 100.0  # C1 只读 [0,1,2]，其他维度变化不得影响 C1
++        net(torch.tensor(0.0), y, log_sig, regime, None, None, changed)
++        after = net._last_specialist_drifts.detach().clone()
++    assert net.specialists[0].cross_attn.last_attn_weights.shape[-1] == len(DIMS["C1"])
++    assert torch.allclose(before[:, 0], after[:, 0], atol=1e-6)
++    assert not torch.allclose(before[:, 1], after[:, 1], atol=1e-6)
++
++
++def test_availability_mask_and_total_fallback():
++    net = _build(routing="shared+equal")
++    _activate_specialists(net)
++    y, log_sig, regime, factors = _inputs()
++    availability = torch.tensor(
++        [[1.0, 0.0, 1.0], [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], [0.0, 1.0, 0.0]]
++    )
++    with torch.no_grad():
++        expected = net.shared_net(torch.tensor(0.0), y, log_sig, regime, None, None, factors)
++        actual = net(
++            torch.tensor(0.0),
++            y,
++            log_sig,
++            regime,
++            None,
++            None,
++            factors,
++            dimension_availability=availability,
++        )
++    weights = net._last_dimension_weights
++    assert weights[0, 1] == 0
++    assert torch.allclose(weights[0], torch.tensor([0.5, 0.0, 0.5]))
++    assert torch.count_nonzero(weights[1]) == 0
++    assert torch.equal(actual[1], expected[1])
++
++
++def test_disabled_dimension_supports_ablation():
++    net = _build(routing="shared+equal")
++    net.disabled_dimensions = {"C2"}
++    y, log_sig, regime, factors = _inputs()
++    with torch.no_grad():
++        net(torch.tensor(0.0), y, log_sig, regime, None, None, factors)
++    assert torch.count_nonzero(net._last_dimension_weights[:, 1]) == 0
++    assert torch.allclose(net._last_dimension_weights.sum(dim=-1), torch.ones(4))
++
++
++def test_auxiliary_losses_are_finite_nonnegative_and_differentiable():
++    from dreambuddy_evolution.core.neural_sde_model import (
++        dimension_moe_auxiliary_losses,
++    )
++
++    weights = torch.tensor([[0.5, 0.5], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]], requires_grad=True)
++    # 两专家完全相关，diversity 应接近 1；其余损失非负。
++    drifts = torch.tensor([[0.0, 0.0], [1.0, 1.0], [2.0, 2.0], [3.0, 3.0]], requires_grad=True)
++    losses = dimension_moe_auxiliary_losses(weights, drifts)
++    assert set(losses) == {"balance", "diversity", "sparse"}
++    assert all(torch.isfinite(v) and v.item() >= 0 for v in losses.values())
++    assert losses["diversity"].item() == pytest.approx(1.0, abs=1e-4)
++    sum(losses.values()).backward()
++    assert weights.grad is not None
++    assert drifts.grad is not None
++
++
++def test_shared_only_ignores_nonzero_residuals():
++    net = _build(routing="shared-only")
++    _activate_specialists(net)
++    y, log_sig, regime, factors = _inputs()
++    with torch.no_grad():
++        expected = net.shared_net(torch.tensor(0.0), y, log_sig, regime, None, None, factors)
++        actual = net(torch.tensor(0.0), y, log_sig, regime, None, None, factors)
++    assert torch.equal(actual, expected)
++
++
++def test_checkpoint_round_trip_restores_dimension_moe(tmp_path):
++    from dreambuddy_evolution.core.neural_sde_model import (
++        NeuralSDEModel,
++        _DimensionMoEDriftNet,
++    )
++
++    kwargs = {
++        "device": "cpu",
++        "n_regimes": 3,
++        "use_moe": True,
++        "moe_routing": "soft",
++        "sig_dim": 5,
++        "hidden_dim": 16,
++        "use_cross_attention": True,
++        "exogenous_factor_dim": 6,
++        "cross_attn_dim": 16,
++        "cross_attn_heads": 4,
++    }
++    model = NeuralSDEModel(**kwargs)
++    model.enable_dimension_moe(DIMS)
++    model._activated = True
++    path = tmp_path / "dimension_moe.pt"
++    model.save(str(path))
++
++    loaded = NeuralSDEModel(**kwargs)
++    assert loaded.load(str(path))
++    assert loaded.use_dimension_moe is True
++    assert loaded.dimension_factor_indices == DIMS
++    assert isinstance(loaded.drift_net, _DimensionMoEDriftNet)
++    y, log_sig, regime, factors = _inputs()
++    model.drift_net.eval()
++    with torch.no_grad():
++        expected = model.drift_net(torch.tensor(0.0), y, log_sig, regime, None, None, factors)
++        actual = loaded.drift_net(torch.tensor(0.0), y, log_sig, regime, None, None, factors)
++    assert torch.allclose(actual, expected)
++
++
++def test_online_trainer_combines_dimension_auxiliary_losses():
++    from types import SimpleNamespace
++
++    from dreambuddy_evolution.core.neural_sde_model import (
++        dimension_moe_auxiliary_losses,
++    )
++    from dreambuddy_evolution.core.online_trainer import NeuralSDEOnlineTrainer
++
++    net = _build()
++    weights = torch.tensor([[0.7, 0.2, 0.1], [0.2, 0.5, 0.3]], requires_grad=True)
++    drifts = torch.tensor([[0.0, 1.0, 2.0], [1.0, 0.0, -1.0]], requires_grad=True)
++    net._last_dimension_weights = weights
++    net._last_specialist_drifts = drifts
++    trainer = NeuralSDEOnlineTrainer.__new__(NeuralSDEOnlineTrainer)
++    trainer.model = SimpleNamespace(drift_net=net)
++    trainer.balance_loss_weight = 0.1
++    trainer.diversity_loss_weight = 0.2
++    trainer.sparsity_loss_weight = 0.3
++
++    loss = trainer._dimension_moe_regularization()
++    raw = dimension_moe_auxiliary_losses(weights, drifts)
++    expected = 0.1 * raw["balance"] + 0.2 * raw["diversity"] + 0.3 * raw["sparse"]
++    assert torch.allclose(loss, expected)
++    assert set(trainer._last_dimension_moe_losses) == {"balance", "diversity", "sparse"}
++
++
++def test_oos_dimension_routing_preserves_soft_shared_baseline():
++    from types import SimpleNamespace
++
++    from dreambuddy_evolution.scripts.oos_router_ab import _configure_routing
++
++    model = SimpleNamespace(drift_net=_build(), moe_routing="shared+learned")
++    _configure_routing(model, "shared+learned")
++    assert model.drift_net.routing == "shared+learned"
++    assert model.drift_net.shared_net.routing == "soft"
++    _configure_routing(model, "shared-only")
++    assert model.drift_net.routing == "shared-only"
++    assert model.drift_net.shared_net.routing == "soft"
++
++
++def test_oos_common_random_numbers_reproduce_per_origin_noise():
++    from dreambuddy_evolution.scripts.oos_router_ab import _set_forecast_seed
++
++    _set_forecast_seed(123, 41)
++    first = torch.randn(4)
++    _set_forecast_seed(123, 41)
++    second = torch.randn(4)
++    _set_forecast_seed(123, 42)
++    other_origin = torch.randn(4)
++    assert torch.equal(first, second)
++    assert not torch.equal(first, other_origin)
++
++
++def _small_dimension_model():
++    from dreambuddy_evolution.core.neural_sde_model import NeuralSDEModel
++
++    model = NeuralSDEModel(
++        device="cpu",
++        n_regimes=3,
++        use_moe=True,
++        moe_routing="soft",
++        sig_dim=5,
++        hidden_dim=16,
++        use_cross_attention=True,
++        exogenous_factor_dim=6,
++        cross_attn_dim=16,
++        cross_attn_heads=4,
++    )
++    model.enable_dimension_moe(DIMS)
++    return model
++
++
++def test_p1_prepare_data_preserves_shared_normalization():
++    from dreambuddy_evolution.core.neural_sde_model import NeuralSDETrainer
++
++    model = _small_dimension_model()
++    model._price_mean = 123.0
++    model._price_std = 4.5
++    model._log_sig_mean = np.linspace(-0.5, 0.5, 5)
++    model._log_sig_std = np.linspace(1.0, 2.0, 5)
++    expected_mean = model._log_sig_mean.copy()
++    expected_std = model._log_sig_std.copy()
++    trainer = NeuralSDETrainer(model, seq_len=16, horizon=5)
++    closes = np.linspace(100.0, 200.0, 100)
++    factors = np.random.default_rng(7).normal(size=(100, 6))
++    windows = trainer.prepare_data(
++        closes, max_windows=10, regime_balance="natural", exogenous_factors=factors
++    )
++    assert len(windows) == 10
++    assert model._price_mean == 123.0
++    assert model._price_std == 4.5
++    np.testing.assert_array_equal(model._log_sig_mean, expected_mean)
++    np.testing.assert_array_equal(model._log_sig_std, expected_std)
++
++
++def test_p1_optimizer_excludes_shared_and_diffusion_parameters():
++    from dreambuddy_evolution.core.online_trainer import NeuralSDEOnlineTrainer
++
++    model = _small_dimension_model()
++    trainer = NeuralSDEOnlineTrainer(model)
++    params = trainer._fine_tune_parameters()
++    expected = list(model.drift_net.specialists.parameters()) + list(
++        model.drift_net.gate.parameters()
++    )
++    assert {id(p) for p in params} == {id(p) for p in expected}
++    shared = {id(p) for p in model.drift_net.shared_net.parameters()}
++    diffusion = {id(p) for p in model.diffusion_net.parameters()}
++    assert not ({id(p) for p in params} & (shared | diffusion))
++
++
++def test_factor_normalization_is_shared_and_constant_safe():
++    from dreambuddy_evolution.core.exogenous_data_bridge import (
++        normalize_cross_attention_factors,
++    )
++
++    raw = np.array([[1.0, 10.0, 7.0], [3.0, 20.0, 7.0], [5.0, 30.0, 7.0]])
++    normalized = normalize_cross_attention_factors(raw)
++    np.testing.assert_allclose(normalized.mean(axis=0), np.zeros(3), atol=1e-12)
++    np.testing.assert_allclose(normalized[:, 0], [-np.sqrt(1.5), 0.0, np.sqrt(1.5)])
++    np.testing.assert_array_equal(normalized[:, 2], np.zeros(3))
++
++
++def test_governance_can_forward_full_p1_ablation_gate():
++    from dreambuddy_evolution.core.model_governance import _build_args
++
++    args = _build_args("online.pt", "candidate.pt", 60, "/tmp/report.json", ablate=True)
++    assert args.ablate is True
++    assert args.gate_candidate == "candidate.pt"

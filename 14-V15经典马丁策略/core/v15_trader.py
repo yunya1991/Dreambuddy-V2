@@ -2733,6 +2733,13 @@ def _place_addon_grid_orders(client, coin, pos):
     if not AUTO_EXECUTE:
         return
 
+    # 币种守卫：V15 与其它策略共用实盘账户，外部策略（如 11-易经 BCRM2.0）开的
+    # 非 V15 币种持仓会被 capital_manager 误识别为自有持仓并挂加仓网格单，
+    # 因此只允许 V15 币种池内的币种挂网格（大小写不敏感）。
+    if coin.upper() not in {c.upper() for c in _RAW_COINS}:
+        _log(f"[{coin}] 非 V15 币种池，跳过加仓网格挂单")
+        return
+
     inst_id = pos["inst_id"]
 
     # 挂新单前，撤掉该币种遗留的加仓网格限价单（防止重复挂单）

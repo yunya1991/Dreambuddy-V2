@@ -1,0 +1,90 @@
+{
+  "observed": "FINAL_PATCH_FRESH_CLEAN_TREE_VALIDATED",
+  "head": "6ac93e2a23ea559f1ea3855f9a0eb0ee6365de5c",
+  "patch": "fix.diff",
+  "patch_bytes": 624219,
+  "patch_sha256": "e7a9ade657470fa67a32dab1c9338e64c2f87b8ab5c7a05e2f592e8234e7c020",
+  "declared_task_files": 47,
+  "patch_file_set_matches_declared": true,
+  "clean_tree": "/tmp/explore-release-final-v2",
+  "clean_tree_method": "git archive HEAD + git apply fix.diff",
+  "workspace_vs_clean_tree_mismatches": [],
+  "real_git_index_staged_files": 0,
+  "python_compile": {
+    "files": 44,
+    "exit": 0
+  },
+  "tests": {
+    "clean_release_v2_138.log": {
+      "sha256": "e387d6acd175d88363b3bf3972304c40962a646e55d2d75af3f3b29c254b96f3",
+      "last_lines": [
+        "..................................................................       [100%]",
+        "138 passed in 42.09s",
+        "clean_release_v2_138_exit=0"
+      ]
+    },
+    "clean_release_v2_73.log": {
+      "sha256": "07c37c05ad8d9d783b97041d1fb265d4c141cc6104b1d3350ee5d72039d2b1df",
+      "last_lines": [
+        ".                                                                        [100%]",
+        "73 passed in 6.17s",
+        "clean_release_v2_73_exit=0"
+      ]
+    },
+    "clean_release_v2_compat.log": {
+      "sha256": "c969c973dfd9c4b7681e0585bd059920ad28eb9122f5171d354a0043d072cfbd",
+      "last_lines": [
+        "............................                                             [100%]",
+        "28 passed in 10.21s",
+        "clean_release_v2_compat_exit=0"
+      ]
+    },
+    "clean_release_v2_b001.log": {
+      "sha256": "471ab4120ee292c8c94bf97173ea8f51340a72b75b78fa3d28ed1fb88b9d2006",
+      "last_lines": [
+        "B-001 ratchet 通过：白名单外无新增跨域 import。",
+        "b001_exit=0"
+      ]
+    },
+    "clean_release_v2_b003.log": {
+      "sha256": "a7717233cc8519211ff470b124499f1ef476b17054958b76bd250311024e1a68",
+      "last_lines": [
+        "B-003 ratchet 通过：白名单外无新增 sys.path.insert。",
+        "b003_exit=0"
+      ]
+    }
+  },
+  "not_done": [
+    "commit/push/PR",
+    "cloud pull/canary/restart",
+    "production original-DB migration or restore",
+    "new production upstream ID coverage",
+    "post-deploy order baseline and kill-switch",
+    "FTC real threshold approval",
+    "overall AC signoff"
+  ],
+  "g4": {
+    "symbol": "BTC",
+    "volatility": {
+      "status": "ok",
+      "verified": true,
+      "symbol": "BTC",
+      "atr20": 3868.0,
+      "percentile": 91.62,
+      "threshold": 90.0,
+      "samples": 382,
+      "detail": "ATR20=3868.0000，分位 91.62%（阈值 90.0%）"
+    },
+    "funding": {
+      "status": "not_provided",
+      "detail": "资金费率未提供，跳过（FAIL-OPEN）"
+    },
+    "decision": "blocked",
+    "detail": "禁部署：进入 pending 队列，推迟到下一个低波动窗口",
+    "checked_at": "2026-12-16 01:29:40",
+    "g4_exit": 4,
+    "allow_stale_used": false,
+    "hotfix_used": false
+  },
+  "tr10_4": "FINAL_CLOSED_FOR_THIS_ITEM_ONLY"
+}

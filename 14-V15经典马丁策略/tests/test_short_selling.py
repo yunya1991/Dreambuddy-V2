@@ -279,6 +279,12 @@ class TestShortPositionExecution(unittest.TestCase):
             "addon1_usd": 80,
             "addon2_usd": 60,
             "addon3_usd": 40,
+            # V15 动态预算池字段（生产 execute_open_position 会格式化打印，缺失会触发 TypeError）
+            "budget_pool_gross": 500.0,
+            "budget_pool_net": 500.0,
+            "effective_min_margin": 30.0,
+            "v15_used_deducted": 0.0,
+            "pool_size_usdt": 200.0,
             "adjustments": {
                 "strength_mult": 1.0,
                 "conf_mult": 1.0,
@@ -572,6 +578,12 @@ class TestLongBackwardCompatibility(unittest.TestCase):
             "addon1_usd": 80,
             "addon2_usd": 60,
             "addon3_usd": 40,
+            # V15 动态预算池字段（生产 execute_open_position 会格式化打印，缺失会触发 TypeError）
+            "budget_pool_gross": 500.0,
+            "budget_pool_net": 500.0,
+            "effective_min_margin": 30.0,
+            "v15_used_deducted": 0.0,
+            "pool_size_usdt": 200.0,
             "adjustments": {
                 "strength_mult": 1.0,
                 "conf_mult": 1.0,

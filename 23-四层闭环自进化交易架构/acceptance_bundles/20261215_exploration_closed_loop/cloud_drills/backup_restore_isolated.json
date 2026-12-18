@@ -1,0 +1,35 @@
+{
+  "observed": "CLOUD_BACKUP_ISOLATED_MIGRATION_RESTORE_PASS",
+  "before": {
+    "fills": 1235,
+    "position_lots": 548,
+    "positions": 54,
+    "domain_positions": 91,
+    "upstream_nonempty": null,
+    "integrity": "ok"
+  },
+  "after": {
+    "fills": 1235,
+    "position_lots": 548,
+    "positions": 54,
+    "domain_positions": 91,
+    "upstream_nonempty": 0,
+    "integrity": "ok"
+  },
+  "restored": {
+    "fills": 1235,
+    "position_lots": 548,
+    "positions": 54,
+    "domain_positions": 91,
+    "upstream_nonempty": 0,
+    "integrity": "ok"
+  },
+  "migration_reopens": 2,
+  "restore_reopens": 2,
+  "note": "Production source untouched; migration executed only on local copy of cloud backup. Cloud-side restore still requires approved code-sync window if explicitly required.",
+  "wal_checkpoint": "TRUNCATE completed for migrated and restored DBs; hashes below are post-checkpoint",
+  "migrated_sha256_post_checkpoint": "374434329316deb5e3d2c3ba8c962d411058688bdbfcba63c094d5ae5580ac0c",
+  "restored_sha256_post_checkpoint": "6bea9bfb2346ec85a497a41164e2b90403fdc9acf74fc5da1037c193b490b9ea",
+  "original_sha256": "0e9a4ba4b0606b0c110513c482ffdf15b81c48ae2a90bdaedd1d8c4469037635",
+  "migrated_sha256_before_checkpoint": "0e9a4ba4b0606b0c110513c482ffdf15b81c48ae2a90bdaedd1d8c4469037635"
+}

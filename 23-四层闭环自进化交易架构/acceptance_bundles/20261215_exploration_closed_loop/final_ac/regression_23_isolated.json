@@ -1,0 +1,51 @@
+{
+  "scope": "23 domain, 283 test files executed in separate pytest processes from clean HEAD+47 task files; not a single pytest run",
+  "files_total": 283,
+  "files_exit_0": 278,
+  "files_exit_nonzero": 5,
+  "passed_sum": 3171,
+  "failed_sum": 10,
+  "skipped_sum": 1,
+  "failures": [
+    {
+      "file": "dreambuddy_evolution/tests/test_kline_event_handler.py",
+      "summary": "4 failed, 66 passed, 180 warnings in 316.95s (0:05:16)",
+      "classification": "preexisting_HEAD_reproduced",
+      "evidence": "4 failed on clean HEAD: phase2 auto + macro None/shadow/live",
+      "log": "/tmp/explore-full-logs/23-files/dreambuddy_evolution__tests__test_kline_event_handler.py.log"
+    },
+    {
+      "file": "dreambuddy_evolution/tests/test_event_arbitrage_breakpoint_fixes.py",
+      "summary": "2 failed, 12 passed in 44.25s",
+      "classification": "preexisting_HEAD_reproduced",
+      "evidence": "2 failed on clean HEAD: RI switch and probe->standard method",
+      "log": "/tmp/explore-full-logs/23-files/dreambuddy_evolution__tests__test_event_arbitrage_breakpoint_fixes.py.log"
+    },
+    {
+      "file": "dreambuddy_evolution/tests/test_except_pass_convergence.py",
+      "summary": "2 failed, 3 passed in 3.73s",
+      "classification": "preexisting_HEAD_reproduced",
+      "evidence": "2 failed on clean HEAD: total31>15 and evolution_pipeline6>0; task-original +1 removed, final task delta0",
+      "log": "/tmp/explore-full-logs/23-files/dreambuddy_evolution__tests__test_except_pass_convergence.py.log"
+    },
+    {
+      "file": "dreambuddy_evolution/tests/test_p1_weight_adjustment.py",
+      "summary": "1 failed, 4 passed in 2.23s",
+      "classification": "missing_untracked_runtime_fixture",
+      "evidence": "CD-KNOW-HEAD-SHOULDERS.json exists in working tree but not in clean git archive",
+      "log": "/tmp/explore-full-logs/23-files/dreambuddy_evolution__tests__test_p1_weight_adjustment.py.log"
+    },
+    {
+      "file": "tests/test_evolution_exit_loop.py",
+      "summary": "1 failed, 9 passed in 0.28s",
+      "classification": "preexisting_HEAD_reproduced",
+      "evidence": "1 failed on clean HEAD; second test in file passes",
+      "log": "/tmp/explore-full-logs/23-files/tests__test_evolution_exit_loop.py.log"
+    }
+  ],
+  "late_fixes_not_in_aggregate": [
+    "AC9 RI diagnosis and empty ESS reason codes",
+    "FTC sizing default fail-closed",
+    "except-pass incremental removal"
+  ]
+}

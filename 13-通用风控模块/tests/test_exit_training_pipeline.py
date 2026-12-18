@@ -35,6 +35,23 @@ BASE = {
 }
 NOW = datetime(2026, 2, 1, tzinfo=timezone.utc)
 
+_PASS_STUB = """\
+import argparse, json, sys
+p = argparse.ArgumentParser()
+p.add_argument("cmd"); p.add_argument("--journal", required=True); p.add_argument("--out", required=True)
+a = p.parse_args()
+json.dump({"verdict": "pass", "allowed": True}, open(a.out, "w", encoding="utf-8"))
+sys.exit(0)
+"""
+_REJECT_STUB = """\
+import argparse, json, sys
+p = argparse.ArgumentParser()
+p.add_argument("cmd"); p.add_argument("--journal", required=True); p.add_argument("--out", required=True)
+a = p.parse_args()
+json.dump({"verdict": "reject", "allowed": False}, open(a.out, "w", encoding="utf-8"))
+sys.exit(2)
+"""
+
 
 class PipelineTestCase(unittest.TestCase):
     def setUp(self):
@@ -286,6 +303,61 @@ class PipelineTestCase(unittest.TestCase):
             self.store.active(context_key(candidate["context"]))["snapshot_id"],
             candidate["snapshot_id"],
         )
+
+    def _grf6_root(self, stub: str) -> Path:
+        root = Path(self.tmp.name) / f"fake45_{abs(hash(stub))}"
+        (root / "api").mkdir(parents=True)
+        (root / "api" / "__init__.py").write_text("", encoding="utf-8")
+        (root / "api" / "cli.py").write_text(stub, encoding="utf-8")
+        return root
+
+    def _grf6_search(self):
+        return {
+            "best_params": {"chandelier_N": 22, "chandelier_k": 3.0, "trailing_arm_pct": 0.02},
+            "history": [
+                {"i": 0, "params": {"chandelier_N": 20}, "target": 1.5},
+                {"i": 1, "params": {"chandelier_N": 22}, "target": 1.2},
+            ],
+        }
+
+    def _grf6_report(self):
+        report = self._wf_report(True)
+        report["folds"] = 5
+        return report
+
+    def test_gr_f6_enforce_passes_when_gate_allows(self):
+        result = self.mod.run_pipeline(
+            self.rounds,
+            self.bars,
+            BASE,
+            self.store,
+            code_sha="code-real",
+            now=NOW,
+            walk_forward_runner=lambda *a, **k: self._grf6_report(),
+            search_fn=lambda *a, **k: self._grf6_search(),
+            gr_f6_mode="enforce",
+            eval_root=str(self._grf6_root(_PASS_STUB)),
+        )
+        self.assertEqual(result["status"], "shadow")
+        self.assertTrue(result["gr_f6"]["allowed"])
+        self.assertEqual(result["gr_f6"]["verdict"], "pass")
+
+    def test_gr_f6_enforce_rejects_when_gate_rejects(self):
+        result = self.mod.run_pipeline(
+            self.rounds,
+            self.bars,
+            BASE,
+            self.store,
+            code_sha="code-real",
+            now=NOW,
+            walk_forward_runner=lambda *a, **k: self._grf6_report(),
+            search_fn=lambda *a, **k: self._grf6_search(),
+            gr_f6_mode="enforce",
+            eval_root=str(self._grf6_root(_REJECT_STUB)),
+        )
+        self.assertEqual(result["status"], "rejected")
+        self.assertEqual(result["gr_f6"]["verdict"], "reject")
+        self.assertIsNone(self.store.active(context_key(self.rounds[0].__dict__)))
 
 
 if __name__ == "__main__":

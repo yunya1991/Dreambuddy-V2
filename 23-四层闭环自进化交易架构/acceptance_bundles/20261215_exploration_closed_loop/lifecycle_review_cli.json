@@ -1,0 +1,14 @@
+{
+  "source_state": "/tmp/ftc-review-cli-4cH8iK/ftc_state.sqlite3",
+  "source_modified": false,
+  "policy_version": "candidate-online-shadow-v1",
+  "mode": "shadow_review",
+  "stats": {
+    "promoted": 0,
+    "demoted": 0,
+    "unchanged": 0,
+    "would_promoted": 0,
+    "would_demoted": 0
+  },
+  "decisions": []
+}

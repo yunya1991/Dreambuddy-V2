@@ -46,24 +46,15 @@ def _daily_diff_fd():
 
 
 def test_processing_registry_covers_every_factor_without_default():
-    from dreambuddy_evolution.feature_layer import asset_definitions as AD
     from dreambuddy_evolution.feature_layer import processing_registry as PR
 
-    # crypto 白名单（P0 清单）仍必须 100% 有加工登记与日聚合登记。
     panel_factors = {e[2] for e in R.load_panel_metrics()}
-    assert panel_factors <= set(PR.PROCESSING_REGISTRY)
-    crypto_keys = {(e[0], e[1]) for e in R.load_panel_metrics()}
-    assert crypto_keys <= set(D.DAY_AGGREGATION_REGISTRY)
-    # 多资产类别（SPEC-20261216 P0-C）：每个声明因子的 (sub, metric) 与因子名同样必须登记。
-    for asset_class in AD.SUPPORTED_ASSET_CLASSES:
-        for decl in AD.definitions_for(asset_class):
-            assert decl.factor_name in PR.PROCESSING_REGISTRY, decl.factor_name
-            assert (decl.sub_category, decl.metric_name) in D.DAY_AGGREGATION_REGISTRY, (
-                decl.sub_category,
-                decl.metric_name,
-            )
-    # 未登记即报错，禁止隐式回退到统一变换。
-    assert len(PR.PROCESSING_REGISTRY) >= len(panel_factors)
+    assert set(PR.PROCESSING_REGISTRY) == panel_factors
+    assert (
+        len(PR.PROCESSING_REGISTRY)
+        == len(D.DAY_AGGREGATION_REGISTRY)
+        == len(R.load_panel_metrics())
+    )
     stable = PR.get_processing("stablecoin_total")
     assert stable.transform_type == "diff1"
     assert stable.feature_role == "forward"

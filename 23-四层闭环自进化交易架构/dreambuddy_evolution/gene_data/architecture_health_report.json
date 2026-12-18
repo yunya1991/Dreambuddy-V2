@@ -1,23 +1,95 @@
 {
-  "overall_score": 0.2016,
+  "overall_score": 0.6667,
   "dimension_scores": {
     "file_size": 1.0,
     "known_gaps": 0.5,
-    "git_evolution": 0.8953
+    "git_evolution": 0.5575
   },
   "triggered_windows": [
-    "refactor:file_size:/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/23-四层闭环自进化交易架构/dreambuddy_evolution"
+    "refactor:file_size:core/neural_sde_model.py",
+    "refactor:file_size:evolution_pipeline.py",
+    "refactor:file_size:tests/test_kline_event_handler.py",
+    "refactor:file_size:execution/exploration_decision_store.py",
+    "refactor:file_size:engines/kline_event_handler.py",
+    "refactor:file_size:core/exogenous_data_bridge.py",
+    "refactor:file_size:feature_layer/factor_semantics.py",
+    "refactor:file_size:tests/test_ftc_exploration_state.py",
+    "refactor:file_size:adapters/ftc_orchestrator.py",
+    "refactor:file_size:tests/test_evolution_pipeline.py"
   ],
   "refactor_plan": [
     {
       "dimension": "file_size",
-      "target": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/23-四层闭环自进化交易架构/dreambuddy_evolution",
-      "score": 1.0,
+      "target": "core/neural_sde_model.py",
+      "score": 3.2988,
+      "action": "拆分",
+      "priority": "P0"
+    },
+    {
+      "dimension": "file_size",
+      "target": "evolution_pipeline.py",
+      "score": 3.2388,
+      "action": "拆分",
+      "priority": "P0"
+    },
+    {
+      "dimension": "file_size",
+      "target": "tests/test_kline_event_handler.py",
+      "score": 2.2763,
+      "action": "拆分",
+      "priority": "P0"
+    },
+    {
+      "dimension": "file_size",
+      "target": "execution/exploration_decision_store.py",
+      "score": 1.945,
+      "action": "拆分",
+      "priority": "P0"
+    },
+    {
+      "dimension": "file_size",
+      "target": "engines/kline_event_handler.py",
+      "score": 1.85,
+      "action": "拆分",
+      "priority": "P0"
+    },
+    {
+      "dimension": "file_size",
+      "target": "core/exogenous_data_bridge.py",
+      "score": 1.75,
+      "action": "拆分",
+      "priority": "P0"
+    },
+    {
+      "dimension": "file_size",
+      "target": "feature_layer/factor_semantics.py",
+      "score": 1.745,
+      "action": "拆分",
+      "priority": "P0"
+    },
+    {
+      "dimension": "file_size",
+      "target": "tests/test_ftc_exploration_state.py",
+      "score": 1.66,
+      "action": "拆分",
+      "priority": "P0"
+    },
+    {
+      "dimension": "file_size",
+      "target": "adapters/ftc_orchestrator.py",
+      "score": 1.5575,
+      "action": "拆分",
+      "priority": "P0"
+    },
+    {
+      "dimension": "file_size",
+      "target": "tests/test_evolution_pipeline.py",
+      "score": 1.5425,
       "action": "拆分",
       "priority": "P0"
     }
   ],
-  "health_level": "critical",
+  "health_level": "warning",
   "confidence": 0.75,
   "known_gaps": []
 }

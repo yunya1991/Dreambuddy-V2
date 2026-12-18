@@ -1,0 +1,17 @@
+{
+  "snapshot_time": "2026-12-07T13:01:37.532405",
+  "source_files": [
+    "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/23-四层闭环自进化交易架构/diagnostics/2026-12-07/chain_events-20261206.snapshot.jsonl",
+    "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/23-四层闭环自进化交易架构/diagnostics/2026-12-07/chain_events-20261207.snapshot.jsonl"
+  ],
+  "combined_sha256": "5ab8299f147f14d1c9f961b601fc93ca93cace5d358bf680a3d2c3584931cd4b",
+  "counts": {
+    "n8_d_star_wait": 833,
+    "n8_all": 1350,
+    "n9_ripple": 1350,
+    "n11_gate": 230,
+    "n5_direction": 1350,
+    "n10_signal": 230,
+    "n6_attention": 0
+  }
+}

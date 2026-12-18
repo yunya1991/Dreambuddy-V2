@@ -247,7 +247,7 @@ def test_timeout_profit_signal_strong_raises_tp(monkeypatch):
     monkeypatch.setattr(
         v15_trader,
         "_sync_tp_sl_orders",
-        lambda c, coin, p, ep, tp, sl: sync_called.append((coin, tp)),
+        lambda c, coin, p, ep, tp, sl, **kwargs: sync_called.append((coin, tp)),
     )
 
     result = v15_trader.check_time_exit(MagicMock(), "SKHYNIX", pos, state)
@@ -313,7 +313,9 @@ def test_tp_cap_never_exceeds_original_x2(monkeypatch):
 
     sync_calls = []
     monkeypatch.setattr(
-        v15_trader, "_sync_tp_sl_orders", lambda c, coin, p, ep, tp, sl: sync_calls.append(tp)
+        v15_trader,
+        "_sync_tp_sl_orders",
+        lambda c, coin, p, ep, tp, sl, **kwargs: sync_calls.append(tp),
     )
 
     v15_trader.check_time_exit(MagicMock(), "SKHYNIX", pos, state)

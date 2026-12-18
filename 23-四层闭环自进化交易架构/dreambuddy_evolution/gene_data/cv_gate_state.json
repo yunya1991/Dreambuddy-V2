@@ -1,0 +1,65 @@
+{
+  "baseline_dim": "fundamental",
+  "head_multipliers": {
+    "1": 0.810889,
+    "5": 0.810889,
+    "7": 0.810889,
+    "0": 1.984001,
+    "2": 1.984001,
+    "4": 1.984001,
+    "3": 0.765651,
+    "6": 0.765651
+  },
+  "divergence_count": 3,
+  "last_reestimate_time": 1797469361.6790104,
+  "sample_count_since_last_reestimate": 984,
+  "pending_reestimate": "fundamental",
+  "sprt": {
+    "n": 1,
+    "k": 1,
+    "log_lambda": -0.2623642644674911
+  },
+  "schema_version": 2,
+  "symbols": {
+    "BTC": {
+      "baseline_dim": "fundamental",
+      "head_multipliers": {},
+      "divergence_count": 0,
+      "last_reestimate_time": 0.0,
+      "sample_count_since_last_reestimate": 46,
+      "pending_reestimate": null,
+      "sprt": {
+        "n": 0,
+        "k": 0,
+        "log_lambda": 0.0
+      }
+    },
+    "ETH": {
+      "baseline_dim": "fundamental",
+      "head_multipliers": {},
+      "divergence_count": 0,
+      "last_reestimate_time": 0.0,
+      "sample_count_since_last_reestimate": 12,
+      "pending_reestimate": null,
+      "sprt": {
+        "n": 0,
+        "k": 0,
+        "log_lambda": 0.0
+      }
+    },
+    "SOL": {
+      "baseline_dim": "fundamental",
+      "head_multipliers": {},
+      "divergence_count": 0,
+      "last_reestimate_time": 0.0,
+      "sample_count_since_last_reestimate": 12,
+      "pending_reestimate": null,
+      "sprt": {
+        "n": 0,
+        "k": 0,
+        "log_lambda": 0.0
+      }
+    }
+  },
+  "updated_at": 1797560551.4541779
+}

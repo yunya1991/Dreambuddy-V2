@@ -1,0 +1,23 @@
+Third focused review — final follow-up (2026-12-15)
+
+Original review result:
+- P0/P1=0; P2=1.
+- NaN execution_h/direction_h could bypass max gates in ftc_orchestrator.py.
+- ALTER/legacy terminal rows, dict/float callbacks, unclosed-candle gate,
+  review_on_copy source-zero-write, shadow no-transition behavior, legacy
+  statistics, and main-entry event-time chain: no new defects substantiated.
+- Reviewer also ran 18-domain tests: 902 passed, 1 skipped.
+
+Fix verification result from the same independent reviewer:
+- Original P2 CLOSED.
+- New P0/P1/P2=0.
+- _lifecycle_rule_block_reason rejects non-finite thresholds and normalizes
+  NaN/+Inf/-Inf actual evidence to unavailable; neither min nor max can pass.
+- Finite comparisons and shadow/real transition call branches unchanged.
+- Reviewer independently ran 10 new focused tests: passed.
+- Reviewer did not rerun the entire FTC test file; the 55-passed result and
+  later 247-passed core result are from the main execution session.
+
+Scope gaps:
+- No full 23/22/11 regression; no cloud deployment.
+- This is focused code review closure, not TR10.4 final AC sign-off.

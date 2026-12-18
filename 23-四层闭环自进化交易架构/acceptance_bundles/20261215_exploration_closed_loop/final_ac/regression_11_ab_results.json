@@ -1,0 +1,686 @@
+[
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_evolution_upgrade.py",
+    "rc": 0,
+    "seconds": 5.03,
+    "summary": "24 passed in 1.66s",
+    "failures": [],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__scripts__memory_l4__tests__test_evolution_upgrade.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_evolution_upgrade.py",
+    "rc": 0,
+    "seconds": 5.05,
+    "summary": "24 passed in 1.60s",
+    "failures": [],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__scripts__memory_l4__tests__test_evolution_upgrade.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_infer_regime_macro_ext.py",
+    "rc": 5,
+    "seconds": 6.41,
+    "summary": "no tests ran in 3.39s",
+    "failures": [],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__scripts__memory_l4__tests__test_infer_regime_macro_ext.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_infer_regime_macro_ext.py",
+    "rc": 5,
+    "seconds": 6.07,
+    "summary": "no tests ran in 3.34s",
+    "failures": [],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__scripts__memory_l4__tests__test_infer_regime_macro_ext.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_macro_and_multipliers.py",
+    "rc": 5,
+    "seconds": 32.56,
+    "summary": "no tests ran in 29.35s",
+    "failures": [],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__scripts__memory_l4__tests__test_macro_and_multipliers.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_macro_and_multipliers.py",
+    "rc": 5,
+    "seconds": 29.98,
+    "summary": "no tests ran in 26.38s",
+    "failures": [],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__scripts__memory_l4__tests__test_macro_and_multipliers.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_macro_regime_correction.py",
+    "rc": 5,
+    "seconds": 6.26,
+    "summary": "no tests ran in 3.24s",
+    "failures": [],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__scripts__memory_l4__tests__test_macro_regime_correction.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_macro_regime_correction.py",
+    "rc": 5,
+    "seconds": 5.64,
+    "summary": "no tests ran in 2.98s",
+    "failures": [],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__scripts__memory_l4__tests__test_macro_regime_correction.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_p2_s4b_sl_floor.py",
+    "rc": 1,
+    "seconds": 6.99,
+    "summary": "9 failed in 4.10s",
+    "failures": [
+      "FAILED 11-易经推理系统/scripts/memory_l4/tests/test_p2_s4b_sl_floor.py::TestP2S4bSLFloorEnforced::test_probe_tier_sl_floor_8pct - AttributeError: 'PollingTrader' object has no attribute '_p2_s4b_compute_sltp'",
+      "FAILED 11-易经推理系统/scripts/memory_l4/tests/test_p2_s4b_sl_floor.py::TestP2S4bSLFloorEnforced::test_standard_tier_sl_floor_8pct - AttributeError: 'PollingTrader' object has no attribute '_p2_s4b_compute_sltp'",
+      "FAILED 11-易经推理系统/scripts/memory_l4/tests/test_p2_s4b_sl_floor.py::TestP2S4bSLFloorEnforced::test_trend_tier_sl_floor_8pct - AttributeError: 'PollingTrader' object has no attribute '_p2_s4b_compute_sltp'",
+      "FAILED 11-易经推理系统/scripts/memory_l4/tests/test_p2_s4b_sl_floor.py::TestP2S4bSLFloorEnforced::test_low_atr_still_meets_8pct_floor - AttributeError: 'PollingTrader' object has no attribute '_p2_s4b_compute_sltp'",
+      "FAILED 11-易经推理系统/scripts/memory_l4/tests/test_p2_s4b_sl_floor.py::TestP2S4bSLFloorEnforced::test_enforce_sl_price_floor_called - AttributeError: 'PollingTrader' object has no attribute '_p2_s4b_compute_sltp'",
+      "FAILED 11-易经推理系统/scripts/memory_l4/tests/test_p2_s4b_sl_floor.py::TestP2S4bSLFloorEnforced::test_enforce_tp_price_floor_called - AttributeError: 'PollingTrader' object has no attribute '_p2_s4b_compute_sltp'",
+      "FAILED 11-易经推理系统/scripts/memory_l4/tests/test_p2_s4b_sl_floor.py::TestP2S4bSLFloorEnforced::test_event_arbitrage_sl_floor_5pct - AttributeError: 'PollingTrader' object has no attribute '_p2_s4b_compute_sltp'",
+      "FAILED 11-易经推理系统/scripts/memory_l4/tests/test_p2_s4b_sl_floor.py::TestP2S4bSLFloorEnforced::test_short_side_sl_clamped - AttributeError: 'PollingTrader' object has no attribute '_p2_s4b_compute_sltp'",
+      "FAILED 11-易经推理系统/scripts/memory_l4/tests/test_p2_s4b_sl_floor.py::TestP2S4bSLFloorEnforced::test_returns_4_tuple - AttributeError: 'PollingTrader' object has no attribute '_p2_s4b_compute_sltp'"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__scripts__memory_l4__tests__test_p2_s4b_sl_floor.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_p2_s4b_sl_floor.py",
+    "rc": 1,
+    "seconds": 6.23,
+    "summary": "9 failed in 3.24s",
+    "failures": [
+      "FAILED 11-易经推理系统/scripts/memory_l4/tests/test_p2_s4b_sl_floor.py::TestP2S4bSLFloorEnforced::test_probe_tier_sl_floor_8pct - AttributeError: 'PollingTrader' object has no attribute '_p2_s4b_compute_sltp'",
+      "FAILED 11-易经推理系统/scripts/memory_l4/tests/test_p2_s4b_sl_floor.py::TestP2S4bSLFloorEnforced::test_standard_tier_sl_floor_8pct - AttributeError: 'PollingTrader' object has no attribute '_p2_s4b_compute_sltp'",
+      "FAILED 11-易经推理系统/scripts/memory_l4/tests/test_p2_s4b_sl_floor.py::TestP2S4bSLFloorEnforced::test_trend_tier_sl_floor_8pct - AttributeError: 'PollingTrader' object has no attribute '_p2_s4b_compute_sltp'",
+      "FAILED 11-易经推理系统/scripts/memory_l4/tests/test_p2_s4b_sl_floor.py::TestP2S4bSLFloorEnforced::test_low_atr_still_meets_8pct_floor - AttributeError: 'PollingTrader' object has no attribute '_p2_s4b_compute_sltp'",
+      "FAILED 11-易经推理系统/scripts/memory_l4/tests/test_p2_s4b_sl_floor.py::TestP2S4bSLFloorEnforced::test_enforce_sl_price_floor_called - AttributeError: 'PollingTrader' object has no attribute '_p2_s4b_compute_sltp'",
+      "FAILED 11-易经推理系统/scripts/memory_l4/tests/test_p2_s4b_sl_floor.py::TestP2S4bSLFloorEnforced::test_enforce_tp_price_floor_called - AttributeError: 'PollingTrader' object has no attribute '_p2_s4b_compute_sltp'",
+      "FAILED 11-易经推理系统/scripts/memory_l4/tests/test_p2_s4b_sl_floor.py::TestP2S4bSLFloorEnforced::test_event_arbitrage_sl_floor_5pct - AttributeError: 'PollingTrader' object has no attribute '_p2_s4b_compute_sltp'",
+      "FAILED 11-易经推理系统/scripts/memory_l4/tests/test_p2_s4b_sl_floor.py::TestP2S4bSLFloorEnforced::test_short_side_sl_clamped - AttributeError: 'PollingTrader' object has no attribute '_p2_s4b_compute_sltp'",
+      "FAILED 11-易经推理系统/scripts/memory_l4/tests/test_p2_s4b_sl_floor.py::TestP2S4bSLFloorEnforced::test_returns_4_tuple - AttributeError: 'PollingTrader' object has no attribute '_p2_s4b_compute_sltp'"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__scripts__memory_l4__tests__test_p2_s4b_sl_floor.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_p3_e2e_wfb_macro_proxy.py",
+    "rc": 2,
+    "seconds": 6.28,
+    "summary": "1 error in 3.35s",
+    "failures": [
+      "ERROR 11-易经推理系统/scripts/memory_l4/tests/test_p3_e2e_wfb_macro_proxy.py"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__scripts__memory_l4__tests__test_p3_e2e_wfb_macro_proxy.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_p3_e2e_wfb_macro_proxy.py",
+    "rc": 2,
+    "seconds": 6.99,
+    "summary": "1 error in 3.95s",
+    "failures": [
+      "ERROR 11-易经推理系统/scripts/memory_l4/tests/test_p3_e2e_wfb_macro_proxy.py"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__scripts__memory_l4__tests__test_p3_e2e_wfb_macro_proxy.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_p3_macro_proxy_synthesizer.py",
+    "rc": 5,
+    "seconds": 6.24,
+    "summary": "no tests ran in 3.33s",
+    "failures": [],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__scripts__memory_l4__tests__test_p3_macro_proxy_synthesizer.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_p3_macro_proxy_synthesizer.py",
+    "rc": 5,
+    "seconds": 6.06,
+    "summary": "no tests ran in 3.08s",
+    "failures": [],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__scripts__memory_l4__tests__test_p3_macro_proxy_synthesizer.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_p5_integration.py",
+    "rc": 5,
+    "seconds": 7.78,
+    "summary": "no tests ran in 4.68s",
+    "failures": [],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__scripts__memory_l4__tests__test_p5_integration.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_p5_integration.py",
+    "rc": 5,
+    "seconds": 6.4,
+    "summary": "no tests ran in 3.55s",
+    "failures": [],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__scripts__memory_l4__tests__test_p5_integration.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_rag_hotpath_integration.py",
+    "rc": 1,
+    "seconds": 41.53,
+    "summary": "1 failed, 9 passed in 33.84s",
+    "failures": [
+      "FAILED 11-易经推理系统/scripts/memory_l4/tests/test_rag_hotpath_integration.py::TestCaseDistillToKnowledge::test_distill_generates_md - AssertionError: 0 != 1"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__scripts__memory_l4__tests__test_rag_hotpath_integration.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/scripts/memory_l4/tests/test_rag_hotpath_integration.py",
+    "rc": 1,
+    "seconds": 41.99,
+    "summary": "1 failed, 9 passed in 34.39s",
+    "failures": [
+      "FAILED 11-易经推理系统/scripts/memory_l4/tests/test_rag_hotpath_integration.py::TestCaseDistillToKnowledge::test_distill_generates_md - AssertionError: 0 != 1"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__scripts__memory_l4__tests__test_rag_hotpath_integration.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/tests/test_bdsm_phase0_snapshot.py",
+    "rc": 1,
+    "seconds": 40.78,
+    "summary": "17 failed, 19 passed in 37.60s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSMPoolIsolationTests::test_count_subpool_mock_bcrm5_vs_bdsm3 - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSMPoolIsolationTests::test_legacy_positions_without_tag_fallback_by_coin - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap1_long_only_drops_short_open_and_returns_none - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap1_neutral_or_non_bdsm_not_dropped - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap2_cap_multiplier_0175_scales_position_usdt - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap2_cap_zero_blocks_open - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap2_insufficient_cap_degrades_to_1_0 - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap2_non_bdsm_or_missing_cap_defaults_1 - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap2_partial_cap_degrades_to_1_0 - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap2_sufficient_cap_applies_normally - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap3_close_all_calls_okx_full_close_and_handle_close - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap3_execution_authority_denies_bdsm_skips_exit_write - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap3_no_bdsm_coin_or_none_no_action - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap3_shadow_mode_skips_exit_write - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSMBrotherPackageEnvTests::test_brother_subpkg_load_today_snapshot_correct_caps - AssertionError: 1.0 == 1.0 : 币=UNI cap_mult=1.0 → BUG-D 回归：中性兜底未修复（实际=1.0）",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::OKXSetLeverageTests::test_open_position_calls_set_leverage_before_place_order - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::OKXSetLeverageTests::test_set_leverage_calls_okx_rest_endpoint - ModuleNotFoundError: No module named 'scripts.memory_l4'"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__tests__test_bdsm_phase0_snapshot.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/tests/test_bdsm_phase0_snapshot.py",
+    "rc": 1,
+    "seconds": 43.89,
+    "summary": "17 failed, 19 passed in 40.06s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSMPoolIsolationTests::test_count_subpool_mock_bcrm5_vs_bdsm3 - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSMPoolIsolationTests::test_legacy_positions_without_tag_fallback_by_coin - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap1_long_only_drops_short_open_and_returns_none - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap1_neutral_or_non_bdsm_not_dropped - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap2_cap_multiplier_0175_scales_position_usdt - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap2_cap_zero_blocks_open - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap2_insufficient_cap_degrades_to_1_0 - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap2_non_bdsm_or_missing_cap_defaults_1 - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap2_partial_cap_degrades_to_1_0 - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap2_sufficient_cap_applies_normally - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap3_close_all_calls_okx_full_close_and_handle_close - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap3_execution_authority_denies_bdsm_skips_exit_write - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap3_no_bdsm_coin_or_none_no_action - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSPPhase2CouplingTests::test_gap3_shadow_mode_skips_exit_write - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::BDSMBrotherPackageEnvTests::test_brother_subpkg_load_today_snapshot_correct_caps - AssertionError: 1.0 == 1.0 : 币=UNI cap_mult=1.0 → BUG-D 回归：中性兜底未修复（实际=1.0）",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::OKXSetLeverageTests::test_open_position_calls_set_leverage_before_place_order - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_phase0_snapshot.py::OKXSetLeverageTests::test_set_leverage_calls_okx_rest_endpoint - ModuleNotFoundError: No module named 'scripts.memory_l4'"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__tests__test_bdsm_phase0_snapshot.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/tests/test_bdsm_value_scaling.py",
+    "rc": 1,
+    "seconds": 17.74,
+    "summary": "15 failed, 51 passed in 13.98s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestApplyBdsmScaling::test_accumulated_deducted - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestApplyBdsmScaling::test_bdsm_budget_per_coin_none_uses_plan - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestApplyBdsmScaling::test_bdsm_budget_per_coin_overrides_remaining_plan - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestApplyBdsmScaling::test_cvs_below_0_3_fallback_cap - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestApplyBdsmScaling::test_cvs_high_all_in - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestApplyBdsmScaling::test_cvs_medium_batch_50pct - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestApplyBdsmScaling::test_missing_plan_fallback_cap - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestApplyBdsmScaling::test_non_bdsm_fallback_cap - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestApplyBdsmScaling::test_remaining_zero_completed - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestBdsmTrendStopValueExit::test_both_none_no_action - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestBdsmTrendStopValueExit::test_both_trend_stop_and_value_exit_take_higher_priority - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestBdsmTrendStopValueExit::test_exit_action_still_takes_precedence_over_trend_stop - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestBdsmTrendStopValueExit::test_trend_stop_full_exit_triggers_close_all - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestBdsmTrendStopValueExit::test_trend_stop_reduce50_triggers_partial_reduce - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestBdsmTrendStopValueExit::test_value_exit_reduce30_triggers_partial_reduce - ModuleNotFoundError: No module named 'scripts.memory_l4'"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__tests__test_bdsm_value_scaling.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/tests/test_bdsm_value_scaling.py",
+    "rc": 1,
+    "seconds": 18.17,
+    "summary": "15 failed, 51 passed in 13.70s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestApplyBdsmScaling::test_accumulated_deducted - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestApplyBdsmScaling::test_bdsm_budget_per_coin_none_uses_plan - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestApplyBdsmScaling::test_bdsm_budget_per_coin_overrides_remaining_plan - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestApplyBdsmScaling::test_cvs_below_0_3_fallback_cap - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestApplyBdsmScaling::test_cvs_high_all_in - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestApplyBdsmScaling::test_cvs_medium_batch_50pct - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestApplyBdsmScaling::test_missing_plan_fallback_cap - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestApplyBdsmScaling::test_non_bdsm_fallback_cap - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestApplyBdsmScaling::test_remaining_zero_completed - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestBdsmTrendStopValueExit::test_both_none_no_action - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestBdsmTrendStopValueExit::test_both_trend_stop_and_value_exit_take_higher_priority - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestBdsmTrendStopValueExit::test_exit_action_still_takes_precedence_over_trend_stop - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestBdsmTrendStopValueExit::test_trend_stop_full_exit_triggers_close_all - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestBdsmTrendStopValueExit::test_trend_stop_reduce50_triggers_partial_reduce - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_bdsm_value_scaling.py::TestBdsmTrendStopValueExit::test_value_exit_reduce30_triggers_partial_reduce - ModuleNotFoundError: No module named 'scripts.memory_l4'"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__tests__test_bdsm_value_scaling.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/tests/test_bocpd_hmm_integration.py",
+    "rc": 1,
+    "seconds": 25.53,
+    "summary": "12 failed, 2 passed in 21.73s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestBOCPD::test_bocpd_detects_trend_change - ModuleNotFoundError: No module named 'features'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestBOCPD::test_bocpd_detects_multiple_changes - ModuleNotFoundError: No module named 'features'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestBOCPD::test_bocpd_stable_no_false_alarm - ModuleNotFoundError: No module named 'features'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestBOCPD::test_bocpd_output_shape - ModuleNotFoundError: No module named 'features'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestBOCPD::test_bocpd_online_update - ModuleNotFoundError: No module named 'features'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestHMMRegime::test_hmm_transition_matrix - ModuleNotFoundError: No module named 'models'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestHMMRegime::test_hmm_predict_proba_shape - ModuleNotFoundError: No module named 'models'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestHMMRegime::test_hmm_predict_proba_nonneg - ModuleNotFoundError: No module named 'models'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestHMMRegime::test_hmm_plot_transition_matrix - ModuleNotFoundError: No module named 'models'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestEnsembleIntegration::test_ensemble_predict_shape - ModuleNotFoundError: No module named 'models'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestEnsembleIntegration::test_ensemble_macro_f1 - ModuleNotFoundError: No module named 'models'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestEnsembleIntegration::test_ensemble_uses_hmm_when_enabled - ModuleNotFoundError: No module named 'models'"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__tests__test_bocpd_hmm_integration.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/tests/test_bocpd_hmm_integration.py",
+    "rc": 1,
+    "seconds": 24.64,
+    "summary": "12 failed, 2 passed in 21.29s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestBOCPD::test_bocpd_detects_trend_change - ModuleNotFoundError: No module named 'features'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestBOCPD::test_bocpd_detects_multiple_changes - ModuleNotFoundError: No module named 'features'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestBOCPD::test_bocpd_stable_no_false_alarm - ModuleNotFoundError: No module named 'features'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestBOCPD::test_bocpd_output_shape - ModuleNotFoundError: No module named 'features'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestBOCPD::test_bocpd_online_update - ModuleNotFoundError: No module named 'features'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestHMMRegime::test_hmm_transition_matrix - ModuleNotFoundError: No module named 'models'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestHMMRegime::test_hmm_predict_proba_shape - ModuleNotFoundError: No module named 'models'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestHMMRegime::test_hmm_predict_proba_nonneg - ModuleNotFoundError: No module named 'models'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestHMMRegime::test_hmm_plot_transition_matrix - ModuleNotFoundError: No module named 'models'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestEnsembleIntegration::test_ensemble_predict_shape - ModuleNotFoundError: No module named 'models'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestEnsembleIntegration::test_ensemble_macro_f1 - ModuleNotFoundError: No module named 'models'",
+      "FAILED 11-易经推理系统/tests/test_bocpd_hmm_integration.py::TestEnsembleIntegration::test_ensemble_uses_hmm_when_enabled - ModuleNotFoundError: No module named 'models'"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__tests__test_bocpd_hmm_integration.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/tests/test_evolution_data_accessor.py",
+    "rc": 1,
+    "seconds": 5.32,
+    "summary": "3 failed, 7 passed in 2.26s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_evolution_data_accessor.py::test_get_evolution_timeline_cumulative_daily - assert -1.5e-05 == 0.7 ± 7.0e-07",
+      "FAILED 11-易经推理系统/tests/test_evolution_data_accessor.py::test_get_evolution_evidence_cs_distribution - AssertionError: assert False is True",
+      "FAILED 11-易经推理系统/tests/test_evolution_data_accessor.py::test_get_evolution_evidence_degraded - assert False is True"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__tests__test_evolution_data_accessor.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/tests/test_evolution_data_accessor.py",
+    "rc": 1,
+    "seconds": 5.24,
+    "summary": "3 failed, 7 passed in 1.96s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_evolution_data_accessor.py::test_get_evolution_timeline_cumulative_daily - assert -1.5e-05 == 0.7 ± 7.0e-07",
+      "FAILED 11-易经推理系统/tests/test_evolution_data_accessor.py::test_get_evolution_evidence_cs_distribution - AssertionError: assert False is True",
+      "FAILED 11-易经推理系统/tests/test_evolution_data_accessor.py::test_get_evolution_evidence_degraded - assert False is True"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__tests__test_evolution_data_accessor.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/tests/test_evolution_domain_tag.py",
+    "rc": 1,
+    "seconds": 6.07,
+    "summary": "5 failed in 3.62s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_evolution_domain_tag.py::test_domain_23_routes_to_evo_and_tags - AttributeError: module 'scripts.memory_l4.polling_trader' has no attribute '_DomainTaggedOkxClient'",
+      "FAILED 11-易经推理系统/tests/test_evolution_domain_tag.py::test_neural_order_still_routed_to_gateway_client - AttributeError: module 'scripts.memory_l4.polling_trader' has no attribute '_DomainRoutedOkxClient'",
+      "FAILED 11-易经推理系统/tests/test_evolution_domain_tag.py::test_evolution_position_routes_without_explicit_domain - AttributeError: module 'scripts.memory_l4.polling_trader' has no attribute '_DomainRoutedOkxClient'",
+      "FAILED 11-易经推理系统/tests/test_evolution_domain_tag.py::test_evo_client_runs_shadow_check_but_always_orders - AttributeError: module 'scripts.memory_l4.polling_trader' has no attribute '_DomainTaggedOkxClient'",
+      "FAILED 11-易经推理系统/tests/test_evolution_domain_tag.py::test_tag_reason_is_idempotent - AttributeError: module 'scripts.memory_l4.polling_trader' has no attribute '_tag_reason'"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__tests__test_evolution_domain_tag.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/tests/test_evolution_domain_tag.py",
+    "rc": 1,
+    "seconds": 6.67,
+    "summary": "5 failed in 3.63s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_evolution_domain_tag.py::test_domain_23_routes_to_evo_and_tags - AttributeError: module 'scripts.memory_l4.polling_trader' has no attribute '_DomainTaggedOkxClient'",
+      "FAILED 11-易经推理系统/tests/test_evolution_domain_tag.py::test_neural_order_still_routed_to_gateway_client - AttributeError: module 'scripts.memory_l4.polling_trader' has no attribute '_DomainRoutedOkxClient'",
+      "FAILED 11-易经推理系统/tests/test_evolution_domain_tag.py::test_evolution_position_routes_without_explicit_domain - AttributeError: module 'scripts.memory_l4.polling_trader' has no attribute '_DomainRoutedOkxClient'",
+      "FAILED 11-易经推理系统/tests/test_evolution_domain_tag.py::test_evo_client_runs_shadow_check_but_always_orders - AttributeError: module 'scripts.memory_l4.polling_trader' has no attribute '_DomainTaggedOkxClient'",
+      "FAILED 11-易经推理系统/tests/test_evolution_domain_tag.py::test_tag_reason_is_idempotent - AttributeError: module 'scripts.memory_l4.polling_trader' has no attribute '_tag_reason'"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__tests__test_evolution_domain_tag.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/tests/test_external_feeds.py",
+    "rc": 1,
+    "seconds": 24.81,
+    "summary": "8 failed, 3 passed in 20.48s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_external_feeds.py::TestCoinGeckoFeed::test_coingecko_api - ModuleNotFoundError: No module named 'datafeeds'",
+      "FAILED 11-易经推理系统/tests/test_external_feeds.py::TestCoinGeckoFeed::test_coingecko_btc_dominance - ModuleNotFoundError: No module named 'datafeeds'",
+      "FAILED 11-易经推理系统/tests/test_external_feeds.py::TestCoinGeckoFeed::test_coingecko_fetch_all - ModuleNotFoundError: No module named 'datafeeds'",
+      "FAILED 11-易经推理系统/tests/test_external_feeds.py::TestCoinGeckoFeed::test_coingecko_cache - ModuleNotFoundError: No module named 'datafeeds'",
+      "FAILED 11-易经推理系统/tests/test_external_feeds.py::TestMacroFeed::test_vix_fetch - ModuleNotFoundError: No module named 'datafeeds'",
+      "FAILED 11-易经推理系统/tests/test_external_feeds.py::TestMacroFeed::test_fear_greed_index - ModuleNotFoundError: No module named 'datafeeds'",
+      "FAILED 11-易经推理系统/tests/test_external_feeds.py::TestMacroFeed::test_advance_decline_line_not_implemented - ModuleNotFoundError: No module named 'datafeeds'",
+      "FAILED 11-易经推理系统/tests/test_external_feeds.py::TestMacroFeed::test_macro_fetch_all - ModuleNotFoundError: No module named 'datafeeds'"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__tests__test_external_feeds.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/tests/test_external_feeds.py",
+    "rc": 1,
+    "seconds": 30.68,
+    "summary": "8 failed, 3 passed in 25.90s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_external_feeds.py::TestCoinGeckoFeed::test_coingecko_api - ModuleNotFoundError: No module named 'datafeeds'",
+      "FAILED 11-易经推理系统/tests/test_external_feeds.py::TestCoinGeckoFeed::test_coingecko_btc_dominance - ModuleNotFoundError: No module named 'datafeeds'",
+      "FAILED 11-易经推理系统/tests/test_external_feeds.py::TestCoinGeckoFeed::test_coingecko_fetch_all - ModuleNotFoundError: No module named 'datafeeds'",
+      "FAILED 11-易经推理系统/tests/test_external_feeds.py::TestCoinGeckoFeed::test_coingecko_cache - ModuleNotFoundError: No module named 'datafeeds'",
+      "FAILED 11-易经推理系统/tests/test_external_feeds.py::TestMacroFeed::test_vix_fetch - ModuleNotFoundError: No module named 'datafeeds'",
+      "FAILED 11-易经推理系统/tests/test_external_feeds.py::TestMacroFeed::test_fear_greed_index - ModuleNotFoundError: No module named 'datafeeds'",
+      "FAILED 11-易经推理系统/tests/test_external_feeds.py::TestMacroFeed::test_advance_decline_line_not_implemented - ModuleNotFoundError: No module named 'datafeeds'",
+      "FAILED 11-易经推理系统/tests/test_external_feeds.py::TestMacroFeed::test_macro_fetch_all - ModuleNotFoundError: No module named 'datafeeds'"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__tests__test_external_feeds.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/tests/test_loss_prevention_fixes.py",
+    "rc": 1,
+    "seconds": 6.97,
+    "summary": "7 failed, 3 passed in 4.14s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_loss_prevention_fixes.py::test_sync_position_skipped_in_observe_period - AttributeError: 'PollingTrader' object has no attribute '_is_sync_pos_in_observe_period'",
+      "FAILED 11-易经推理系统/tests/test_loss_prevention_fixes.py::test_sync_position_outside_observe_period_not_skipped - AttributeError: 'PollingTrader' object has no attribute '_is_sync_pos_in_observe_period'",
+      "FAILED 11-易经推理系统/tests/test_loss_prevention_fixes.py::test_non_sync_position_not_skipped - AttributeError: 'PollingTrader' object has no attribute '_is_sync_pos_in_observe_period'",
+      "FAILED 11-易经推理系统/tests/test_loss_prevention_fixes.py::test_s3_prep_exit_blocked_when_loss - AttributeError: 'PollingTrader' object has no attribute '_should_run_s3_prep_exit'",
+      "FAILED 11-易经推理系统/tests/test_loss_prevention_fixes.py::test_s3_prep_exit_allowed_when_profit - AttributeError: 'PollingTrader' object has no attribute '_should_run_s3_prep_exit'",
+      "FAILED 11-易经推理系统/tests/test_loss_prevention_fixes.py::test_s3_prep_exit_blocked_during_protection - AttributeError: 'PollingTrader' object has no attribute '_should_run_s3_prep_exit'",
+      "FAILED 11-易经推理系统/tests/test_loss_prevention_fixes.py::test_s3_prep_exit_ignored_when_not_prep - AttributeError: 'PollingTrader' object has no attribute '_should_run_s3_prep_exit'"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__tests__test_loss_prevention_fixes.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/tests/test_loss_prevention_fixes.py",
+    "rc": 1,
+    "seconds": 10.32,
+    "summary": "7 failed, 3 passed in 6.10s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_loss_prevention_fixes.py::test_sync_position_skipped_in_observe_period - AttributeError: 'PollingTrader' object has no attribute '_is_sync_pos_in_observe_period'",
+      "FAILED 11-易经推理系统/tests/test_loss_prevention_fixes.py::test_sync_position_outside_observe_period_not_skipped - AttributeError: 'PollingTrader' object has no attribute '_is_sync_pos_in_observe_period'",
+      "FAILED 11-易经推理系统/tests/test_loss_prevention_fixes.py::test_non_sync_position_not_skipped - AttributeError: 'PollingTrader' object has no attribute '_is_sync_pos_in_observe_period'",
+      "FAILED 11-易经推理系统/tests/test_loss_prevention_fixes.py::test_s3_prep_exit_blocked_when_loss - AttributeError: 'PollingTrader' object has no attribute '_should_run_s3_prep_exit'",
+      "FAILED 11-易经推理系统/tests/test_loss_prevention_fixes.py::test_s3_prep_exit_allowed_when_profit - AttributeError: 'PollingTrader' object has no attribute '_should_run_s3_prep_exit'",
+      "FAILED 11-易经推理系统/tests/test_loss_prevention_fixes.py::test_s3_prep_exit_blocked_during_protection - AttributeError: 'PollingTrader' object has no attribute '_should_run_s3_prep_exit'",
+      "FAILED 11-易经推理系统/tests/test_loss_prevention_fixes.py::test_s3_prep_exit_ignored_when_not_prep - AttributeError: 'PollingTrader' object has no attribute '_should_run_s3_prep_exit'"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__tests__test_loss_prevention_fixes.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/tests/test_macro_features.py",
+    "rc": 1,
+    "seconds": 13.2,
+    "summary": "3 failed, 10 passed in 7.44s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_macro_features.py::TestMacroFeatures::test_full_macro_data - AssertionError: assert 23 == 25",
+      "FAILED 11-易经推理系统/tests/test_macro_features.py::TestMacroFeatures::test_partial_macro_data - AssertionError: assert 8 == 25",
+      "FAILED 11-易经推理系统/tests/test_macro_features.py::TestMacroRegistryIntegration::test_compute_all_with_macro - AssertionError: assert 23 == 25"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__tests__test_macro_features.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/tests/test_macro_features.py",
+    "rc": 1,
+    "seconds": 15.64,
+    "summary": "3 failed, 10 passed in 8.57s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_macro_features.py::TestMacroFeatures::test_full_macro_data - AssertionError: assert 23 == 25",
+      "FAILED 11-易经推理系统/tests/test_macro_features.py::TestMacroFeatures::test_partial_macro_data - AssertionError: assert 8 == 25",
+      "FAILED 11-易经推理系统/tests/test_macro_features.py::TestMacroRegistryIntegration::test_compute_all_with_macro - AssertionError: assert 23 == 25"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__tests__test_macro_features.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/tests/test_memory_l4_stats_builder.py",
+    "rc": 1,
+    "seconds": 6.44,
+    "summary": "1 failed, 1 passed in 0.94s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_memory_l4_stats_builder.py::test_build_stats_snapshot - assert 0 > 0"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__tests__test_memory_l4_stats_builder.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/tests/test_memory_l4_stats_builder.py",
+    "rc": 1,
+    "seconds": 4.35,
+    "summary": "1 failed, 1 passed in 0.68s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_memory_l4_stats_builder.py::test_build_stats_snapshot - assert 0 > 0"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__tests__test_memory_l4_stats_builder.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/tests/test_p1_c14_three_guards.py",
+    "rc": 2,
+    "seconds": 6.14,
+    "summary": "1 error in 3.37s",
+    "failures": [
+      "ERROR 11-易经推理系统/tests/test_p1_c14_three_guards.py"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__tests__test_p1_c14_three_guards.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/tests/test_p1_c14_three_guards.py",
+    "rc": 2,
+    "seconds": 7.75,
+    "summary": "1 error in 4.55s",
+    "failures": [
+      "ERROR 11-易经推理系统/tests/test_p1_c14_three_guards.py"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__tests__test_p1_c14_three_guards.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/tests/test_regime_pred_integration.py",
+    "rc": 1,
+    "seconds": 4.5,
+    "summary": "3 failed, 25 passed in 0.42s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_regime_pred_integration.py::TestTradeRecordRegimeSnapshot::test_trade_record_has_regime_fields - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_regime_pred_integration.py::TestTradeRecordRegimeSnapshot::test_trade_record_stores_regime_snapshot - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_regime_pred_integration.py::TestTradeRecordRegimeSnapshot::test_trade_record_backward_compatible - ModuleNotFoundError: No module named 'scripts.memory_l4'"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__tests__test_regime_pred_integration.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/tests/test_regime_pred_integration.py",
+    "rc": 1,
+    "seconds": 4.58,
+    "summary": "3 failed, 25 passed in 0.54s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_regime_pred_integration.py::TestTradeRecordRegimeSnapshot::test_trade_record_has_regime_fields - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_regime_pred_integration.py::TestTradeRecordRegimeSnapshot::test_trade_record_stores_regime_snapshot - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_regime_pred_integration.py::TestTradeRecordRegimeSnapshot::test_trade_record_backward_compatible - ModuleNotFoundError: No module named 'scripts.memory_l4'"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__tests__test_regime_pred_integration.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/tests/test_trailing_tp_p35.py",
+    "rc": 1,
+    "seconds": 9.66,
+    "summary": "5 failed, 5 passed in 5.48s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_trailing_tp_p35.py::test_live_triggers_close_when_all_conditions_met - AssertionError: expected CLOSE got ExitAction.HOLD ()",
+      "FAILED 11-易经推理系统/tests/test_trailing_tp_p35.py::test_live_leverage_applied - AssertionError: leverage path should CLOSE, got ExitAction.HOLD ()",
+      "FAILED 11-易经推理系统/tests/test_trailing_tp_p35.py::test_backtest_trailing_tp_triggers - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_trailing_tp_p35.py::test_backtest_trailing_tp_no_trigger_when_mfe_below_arm - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_trailing_tp_p35.py::test_backtest_mfe_updated_inplace - ModuleNotFoundError: No module named 'scripts.memory_l4'"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__tests__test_trailing_tp_p35.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/tests/test_trailing_tp_p35.py",
+    "rc": 1,
+    "seconds": 7.98,
+    "summary": "5 failed, 5 passed in 3.94s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_trailing_tp_p35.py::test_live_triggers_close_when_all_conditions_met - AssertionError: expected CLOSE got ExitAction.HOLD ()",
+      "FAILED 11-易经推理系统/tests/test_trailing_tp_p35.py::test_live_leverage_applied - AssertionError: leverage path should CLOSE, got ExitAction.HOLD ()",
+      "FAILED 11-易经推理系统/tests/test_trailing_tp_p35.py::test_backtest_trailing_tp_triggers - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_trailing_tp_p35.py::test_backtest_trailing_tp_no_trigger_when_mfe_below_arm - ModuleNotFoundError: No module named 'scripts.memory_l4'",
+      "FAILED 11-易经推理系统/tests/test_trailing_tp_p35.py::test_backtest_mfe_updated_inplace - ModuleNotFoundError: No module named 'scripts.memory_l4'"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__tests__test_trailing_tp_p35.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/tests/test_workflows_memory_engine_consistency_health.py",
+    "rc": 1,
+    "seconds": 3.49,
+    "summary": "1 failed, 2 passed in 0.19s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_workflows_memory_engine_consistency_health.py::test_memory_engine_check_consistency_validates_full_chain_schema - AssertionError: assert 'CASE_SCHEMA_INVALID' in {'DISTILL_SCHEMA_INVALID', 'INDEX_SCHEMA_INVALID', 'STATS_SCHEMA_INVALID'}"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__tests__test_workflows_memory_engine_consistency_health.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/tests/test_workflows_memory_engine_consistency_health.py",
+    "rc": 1,
+    "seconds": 2.55,
+    "summary": "1 failed, 2 passed in 0.19s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_workflows_memory_engine_consistency_health.py::test_memory_engine_check_consistency_validates_full_chain_schema - AssertionError: assert 'CASE_SCHEMA_INVALID' in {'DISTILL_SCHEMA_INVALID', 'INDEX_SCHEMA_INVALID', 'STATS_SCHEMA_INVALID'}"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__tests__test_workflows_memory_engine_consistency_health.py.log"
+  },
+  {
+    "label": "final",
+    "root": "/tmp/explore-release-final",
+    "file": "11-易经推理系统/tests/test_yijing_joint_force_close.py",
+    "rc": 1,
+    "seconds": 7.35,
+    "summary": "3 failed in 3.79s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_yijing_joint_force_close.py::test_joint_force_close_triggers_when_loss_and_high_risk - TypeError: PollingTrader._should_joint_force_close() got an unexpected keyword argument 'upl_ratio'",
+      "FAILED 11-易经推理系统/tests/test_yijing_joint_force_close.py::test_joint_force_close_needs_both_conditions - TypeError: PollingTrader._should_joint_force_close() got an unexpected keyword argument 'upl_ratio'",
+      "FAILED 11-易经推理系统/tests/test_yijing_joint_force_close.py::test_joint_force_close_boundary - TypeError: PollingTrader._should_joint_force_close() got an unexpected keyword argument 'upl_ratio'"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/final__11-易经推理系统__tests__test_yijing_joint_force_close.py.log"
+  },
+  {
+    "label": "head",
+    "root": "/tmp/explore-head-full",
+    "file": "11-易经推理系统/tests/test_yijing_joint_force_close.py",
+    "rc": 1,
+    "seconds": 5.81,
+    "summary": "3 failed in 3.09s",
+    "failures": [
+      "FAILED 11-易经推理系统/tests/test_yijing_joint_force_close.py::test_joint_force_close_triggers_when_loss_and_high_risk - TypeError: PollingTrader._should_joint_force_close() got an unexpected keyword argument 'upl_ratio'",
+      "FAILED 11-易经推理系统/tests/test_yijing_joint_force_close.py::test_joint_force_close_needs_both_conditions - TypeError: PollingTrader._should_joint_force_close() got an unexpected keyword argument 'upl_ratio'",
+      "FAILED 11-易经推理系统/tests/test_yijing_joint_force_close.py::test_joint_force_close_boundary - TypeError: PollingTrader._should_joint_force_close() got an unexpected keyword argument 'upl_ratio'"
+    ],
+    "log": "/tmp/explore-full-logs/11-ab/head__11-易经推理系统__tests__test_yijing_joint_force_close.py.log"
+  }
+]

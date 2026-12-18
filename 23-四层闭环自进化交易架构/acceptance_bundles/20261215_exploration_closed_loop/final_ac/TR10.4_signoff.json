@@ -1,0 +1,62 @@
+{
+  "task": "TR10.4",
+  "scope": "AC-8 and AC-9 evidence rubric only; not overall SPEC release approval",
+  "independent_reviewer": "general-purpose-agent final read-only review; later independent patch-refresh review",
+  "reviewed_at": "2026-12-15",
+  "patch_refresh_reviewed_at": "2026-12-16",
+  "ac8_score": 2,
+  "ac9_score": 2,
+  "tr10_4": "FINAL_CLOSED_FOR_THIS_ITEM_ONLY",
+  "final_closure_confirmation": "Independent reviewer confirmed all conditional requirements satisfied; AC8/9=2; final legacy snapshot RI fix preserved AC9; no new AC8/9 P0/P1.",
+  "patch_refresh_confirmation": "Independent read-only reviewer PASS: regenerated 47-file fix.diff contains snapshot.signal_ri fallback and daily_summary snapshot hydration; v2 clean-tree logs show 138/73/28 passed exit0 and B001/B003 exit0; no new AC8/9 P0/P1. Reviewer did not rerun tests or independently verify byte-identical tree; those comparisons were executed separately and recorded in final_release_manifest.json.",
+  "current_patch_sha256": "e7a9ade657470fa67a32dab1c9338e64c2f87b8ab5c7a05e2f592e8234e7c020",
+  "superseded_patch_sha256": "a9ebaac627c87192da7ebf1f1205f003a984eaa184c915f58f225eff5b5322b2",
+  "superseded_reason": "Earlier patch/clean tree omitted the last two AC9 decision-store edits; regenerated and fully revalidated. The source files were not changed by this refresh.",
+  "new_p0_p1": 0,
+  "evidence": [
+    "final_ac/final-138.log: 138 passed after AC8/AC9 fixes",
+    "final_ac/final-73.log: 73 passed after legacy snapshot RI summary consistency fix",
+    "final_ac/clean_release_v2_138.log: final SHA patch on fresh clean HEAD tree, 138 passed exit0",
+    "final_ac/clean_release_v2_73.log: final SHA patch on fresh clean HEAD tree, 73 passed exit0",
+    "final_ac/clean_release_v2_compat.log: final SHA patch on fresh clean HEAD tree, 28 passed exit0",
+    "final_ac/clean_release_v2_b001.log: B001 exit0",
+    "final_ac/clean_release_v2_b003.log: B003 exit0",
+    "final_ac/final_release_manifest.json: patch SHA, 47-file byte comparison and release blockers",
+    "final_ac/ac8_ac9_evidence.json: current-code chain evidence; earlier diagnosis fields superseded by latest review and store rerun",
+    "final_ac/regression_23_isolated.json",
+    "final_ac/regression_11_isolated.json",
+    "cloud_drills/history_replay_112.json",
+    "cloud_drills/cloud_backup_manifest.json",
+    "cloud_drills/backup_restore_isolated.json",
+    "cloud_drills/backup_restore_latest_isolated.json",
+    "cloud_drills/backup_restore_cloud_tmp.json",
+    "final_ac/g4_final_latest.json",
+    "final_ac/guard_b001.log: earlier workspace guard evidence",
+    "final_ac/guard_b003.log: earlier workspace guard evidence"
+  ],
+  "known_gaps": [
+    "No GitHub commit/push or cloud deployment; production remains 6ac93e2a2.",
+    "Latest G4 recheck blocks deployment: BTC ATR20=3868.0, percentile 91.62 > 90, exit 4; no stale or hotfix bypass.",
+    "No cloud shadow canary, new-entry upstream ID coverage, production order-baseline comparison or post-deploy kill-switch drill.",
+    "FTC cloud state DB absent: zero new online direction/execution evidence; candidate-online-shadow-v1 remains enabled=false and unapproved for real transition.",
+    "112 historical close fills replayed twice as unattributed; this does not prove new production ID coverage or valid-event idempotency.",
+    "Cloud backup restored and reread in cloud /tmp; latest-code migration/restore passed on a local copy. No production original-DB restore, no cloud production migration and no service restart.",
+    "23 isolated-file aggregate: 3171 passed, 10 failed, 1 skipped across 283 files; 9 failures reproduced on clean HEAD, one is a missing untracked runtime fixture. Late AC8/AC9 fixes are covered separately by focused tests.",
+    "22 full: 486 passed, 3 failed, 1 skipped; all 3 reproduced on clean HEAD. 18 full: 902 passed, 1 skipped, exit 0.",
+    "11 initial isolated sweep: 2451 passed, 94 failed, 2 errors, 2 skipped in summary lines across 256 files plus one skip-only file. In corrected HEAD A/B, 23 initially nonzero files showed zero failure-signature differences; 22 remained nonzero on both sides and evolution_upgrade passed on both. 11 is not all-green and TR10.1 is not closed.",
+    "Real SQLite lock contention/disk-full injection and cloud runtime trace/alert verification remain outside the local temp-DB drills."
+  ],
+  "not_a_substitute_for": [
+    "TR10.1 zero-new-regression release gate or all-green preexisting failure remediation",
+    "TR10.2 new production ID coverage",
+    "TR10.3 cloud shadow canary and kill-switch acceptance",
+    "AC-6 real FTC formula/threshold/observation-period approval",
+    "user approval for commit, deployment, real sizing or AC waiver",
+    "overall SPEC final AC signoff"
+  ],
+  "independent_review_verdict": {
+    "ac8": "2/2: shadow counted=0; sized valid-track sizing counted=1; direction evidence independent",
+    "ac9": "2/2: order expectation from immutable RI with snapshot fallback; missing RI unknown; empty ESS learning gap and pending/failed epsilon are diagnosable; next actions present",
+    "remaining": "Overall release blocked by G4/cloud canary/new-ID coverage/real FTC sample/production restore; no user waiver implied."
+  }
+}

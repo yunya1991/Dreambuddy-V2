@@ -1,0 +1,150 @@
+{
+  "C1": {
+    "factors": 7,
+    "factors_with_observation": 7,
+    "factors_usable_for_training": 7,
+    "unavailable_factors": [],
+    "zero_placeholder_risk_factors": [],
+    "invalid_timestamp_rows": 0,
+    "best_coverage": {
+      "factor": "funding_rate",
+      "coverage_ratio": 0.9835
+    },
+    "worst_coverage": {
+      "factor": "etf_total_flow",
+      "coverage_ratio": 0.6934
+    },
+    "scope": "market_proxy",
+    "symbol_specific_verified": false
+  },
+  "C2": {
+    "factors": 5,
+    "factors_with_observation": 5,
+    "factors_usable_for_training": 5,
+    "unavailable_factors": [],
+    "zero_placeholder_risk_factors": [],
+    "invalid_timestamp_rows": 0,
+    "best_coverage": {
+      "factor": "fear_greed",
+      "coverage_ratio": 0.998
+    },
+    "worst_coverage": {
+      "factor": "fg_capital_flow",
+      "coverage_ratio": 0.651
+    },
+    "scope": "market_proxy",
+    "symbol_specific_verified": false
+  },
+  "C3": {
+    "factors": 6,
+    "factors_with_observation": 6,
+    "factors_usable_for_training": 6,
+    "unavailable_factors": [],
+    "zero_placeholder_risk_factors": [],
+    "invalid_timestamp_rows": 0,
+    "best_coverage": {
+      "factor": "tx_count_24h",
+      "coverage_ratio": 0.9776
+    },
+    "worst_coverage": {
+      "factor": "profit_supply_pct",
+      "coverage_ratio": 0.919
+    },
+    "scope": "market_proxy",
+    "symbol_specific_verified": false
+  },
+  "C4": {
+    "factors": 6,
+    "factors_with_observation": 6,
+    "factors_usable_for_training": 5,
+    "unavailable_factors": [],
+    "zero_placeholder_risk_factors": [
+      "fed_hold_prob"
+    ],
+    "invalid_timestamp_rows": 1158,
+    "best_coverage": {
+      "factor": "fed_hike_prob",
+      "coverage_ratio": 0.8651
+    },
+    "worst_coverage": {
+      "factor": "days_to_fomc",
+      "coverage_ratio": 0.0209
+    },
+    "scope": "market_proxy",
+    "symbol_specific_verified": false
+  },
+  "C6": {
+    "factors": 4,
+    "factors_with_observation": 4,
+    "factors_usable_for_training": 4,
+    "unavailable_factors": [],
+    "zero_placeholder_risk_factors": [],
+    "invalid_timestamp_rows": 0,
+    "best_coverage": {
+      "factor": "mvrv",
+      "coverage_ratio": 0.9332
+    },
+    "worst_coverage": {
+      "factor": "mvrv",
+      "coverage_ratio": 0.9332
+    },
+    "scope": "market_proxy",
+    "symbol_specific_verified": false
+  },
+  "C7": {
+    "factors": 3,
+    "factors_with_observation": 2,
+    "factors_usable_for_training": 2,
+    "unavailable_factors": [
+      "stablecoin_total"
+    ],
+    "zero_placeholder_risk_factors": [],
+    "invalid_timestamp_rows": 0,
+    "best_coverage": {
+      "factor": "btc_dominance",
+      "coverage_ratio": 0.9332
+    },
+    "worst_coverage": {
+      "factor": "stablecoin_total",
+      "coverage_ratio": 0.0
+    },
+    "scope": "market_proxy",
+    "symbol_specific_verified": false
+  },
+  "C8": {
+    "factors": 3,
+    "factors_with_observation": 3,
+    "factors_usable_for_training": 3,
+    "unavailable_factors": [],
+    "zero_placeholder_risk_factors": [],
+    "invalid_timestamp_rows": 1994,
+    "best_coverage": {
+      "factor": "vix",
+      "coverage_ratio": 0.6924
+    },
+    "worst_coverage": {
+      "factor": "us10y",
+      "coverage_ratio": 0.6844
+    },
+    "scope": "market_proxy",
+    "symbol_specific_verified": false
+  },
+  "news": {
+    "factors": 2,
+    "factors_with_observation": 2,
+    "factors_usable_for_training": 2,
+    "unavailable_factors": [],
+    "zero_placeholder_risk_factors": [],
+    "invalid_timestamp_rows": 0,
+    "best_coverage": {
+      "factor": "total_news_records",
+      "coverage_ratio": 0.9183
+    },
+    "worst_coverage": {
+      "factor": "news_count_24h",
+      "coverage_ratio": 0.9069
+    },
+    "scope": "market_proxy",
+    "symbol_specific_verified": false
+  }
+}
