@@ -30,7 +30,7 @@ class C3VolatilityNode(BaseNode):
     name = "波动率分析"
     description = "多维度波动率分析（ATR/布林带/历史对比/波动率挤压）"
     chain = "C"
-    tags = ["volatility", "classic", "atr", "bollinger"]
+    tags = ["volatility", "classic", "atr", "bollinger", "internal"]
     estimated_tokens = 0
     estimated_latency_ms = 100
 

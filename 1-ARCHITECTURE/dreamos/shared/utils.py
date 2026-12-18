@@ -8,7 +8,7 @@ import hashlib
 import json
 import time
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, T, TypeVar
+from typing import Any, Callable, Dict, List, Optional, TypeVar
 
 T = TypeVar("T")  # noqa: F811
 

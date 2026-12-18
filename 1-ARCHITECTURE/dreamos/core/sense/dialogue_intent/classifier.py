@@ -163,7 +163,7 @@ def _rule_classify(text: str) -> Optional[str]:
         return None
 
     # 返回加权分最高的意图
-    return max(scores, key=scores.get)
+    return max(scores, key=lambda k: scores[k])
 
 
 def _is_in_scope(secondary: str) -> bool:

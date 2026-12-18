@@ -1302,6 +1302,8 @@ G层历史数据
 
 通过 YAML 配置节点元数据、依赖关系、优先级等，支持动态加载。
 
+金融/进化硬门禁节点 `G3_promotion_gate`（chain G）调用 45 `evalctl promotion advance|rollback`（子进程，不跨域 import）。`state.extra["promotion"]` 传参：`action`（advance/rollback）、`state_path` 或 `proposal_id`、`target`、`evidence_path`、`confirmed_by`、`out_path`、`reason`/`to`（回退）。结果：rc=0 SUCCESS；缺人确认 PARKED/waiting_for_human；证据不足 PARKED/async_tool；reject/rc=4 FAILED 且 `outputs.hard_gate_blocked=true`。`GraphExecutor` 对该标记在反射前直接 `stop_reason=error` 终止，禁止跳过；`GATE_NODES` 已包含该节点（额外检查点 + tripwire 评估）。规划侧新增 `EVOLUTION_PROMOTION` 标准链（`core/arrange/types.py`，仅含该节点）：显式传 `recommended_chain="EVOLUTION_PROMOTION"` 即可由 `GraphPlanner` 构图，不改变 A/C/F/G 既有链路；意图识别自动路由待接。
+
 ### 6.4 意图路由配置
 
 **文件**: `config/intent_routing.yaml`

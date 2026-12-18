@@ -48,6 +48,8 @@ class IntentType(str, Enum):
     BREAKOUT = "BREAKOUT"  # 突破
     KNOWLEDGE_MATCH = "KNOWLEDGE_MATCH"  # 知识库匹配
     DEEP_ANALYSIS = "DEEP_ANALYSIS"  # A系列深度分析
+    CLASSIC_PIPELINE = "CLASSIC_PIPELINE"  # 经典交易流水线 C0-C8
+    EVOLUTION_PROMOTION = "EVOLUTION_PROMOTION"  # 进化提案晋级（治理环，G0→G4 门禁链）
     UNCERTAIN = "UNCERTAIN"  # 不确定/需要澄清
 
     @classmethod
@@ -286,6 +288,39 @@ def get_intent_definition(intent_type: str) -> Dict[str, Any]:
                 "主要矛盾",
                 "第一性原理",
                 "六因子",
+            ],
+        },
+        "CLASSIC_PIPELINE": {
+            "name": "经典交易流水线",
+            "description": "C0-C8 八阶段经典交易流水线：环境扫描→品种筛选→信号识别→回测验证→风险评估→参数优化→计划生成→执行监控→绩效归因",
+            "chain": "C_CLASSIC",
+            "priority": 1,
+            "keywords": [
+                "经典流水线",
+                "classic pipeline",
+                "c0-c8",
+                "c0c8",
+                "八阶段流水线",
+                "八阶段",
+                "经典交易",
+                "经典管线",
+            ],
+        },
+        "EVOLUTION_PROMOTION": {
+            "name": "进化提案晋级",
+            "description": "进化提案 G0→G4 晋级门禁链：G3_promotion_gate 调 45 evalctl promotion（不可跳级、G2 起人确认）",
+            "chain": "EVOLUTION_PROMOTION",
+            "priority": 1,
+            "keywords": [
+                "晋级",
+                "晋级申请",
+                "晋级评估",
+                "晋级提案",
+                "提案晋级",
+                "晋级门禁",
+                "进化提案",
+                "晋级到",
+                "promotion gate",
             ],
         },
         "UNCERTAIN": {

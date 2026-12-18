@@ -28,9 +28,10 @@ import traceback
 from datetime import datetime, timezone
 from typing import Dict, Optional
 
+from .case_admission import build_case_admission
 from .exploration_policy import ExplorationPolicy
 from .washout_bayesian_updater import BayesianUpdater
-from .washout_case_library import WashoutCase, WashoutCaseLibrary
+from .washout_case_library import AdmissionDenied, WashoutCase, WashoutCaseLibrary
 
 __all__ = ["WashoutClassifier"]
 
@@ -205,14 +206,37 @@ class WashoutClassifier:
     # ============================================================
     # 闭环后案例入库 (自进化训练)
     # ============================================================
-    def record_case(self, case: WashoutCase) -> None:
+    def record_case(
+        self,
+        case: WashoutCase,
+        admission: dict | None = None,
+        *,
+        realized_pnl_pct: float | None = None,
+        fill_ref: str | None = None,
+    ) -> None:
         """闭环后记录案例 (用于自进化训练).
 
         Args:
             case: WashoutCase 闭环案例
+            admission: 显式 GR-F5 准入记录；为 None 时由
+                :func:`build_case_admission` 基于本库查重 + 案例事实自动生成。
+            realized_pnl_pct: 可选，交易所/券商已实现盈亏（成交回执）；
+                提供后正确性按外部核对评分。
+            fill_ref: 可选成交回执 id（仅写入证据文本）。
+
+        非 pass / 证据不足抛 AdmissionDenied，不被 FAIL-OPEN 吞掉。
         """
         try:
-            self.case_library.add(case)
+            if admission is None:
+                admission = build_case_admission(
+                    case,
+                    self.case_library,
+                    realized_pnl_pct=realized_pnl_pct,
+                    fill_ref=fill_ref,
+                )
+            self.case_library.add(case, admission=admission)
+        except AdmissionDenied:
+            raise
         except Exception as e:
             logger.warning("WashoutClassifier.record_case FAIL-OPEN: %s", e)
 

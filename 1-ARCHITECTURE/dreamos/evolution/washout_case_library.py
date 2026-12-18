@@ -27,7 +27,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-__all__ = ["WashoutCase", "WashoutCaseLibrary"]
+from .case_admission import AdmissionDenied, audit_path_for, verify_admission
+
+__all__ = ["WashoutCase", "WashoutCaseLibrary", "AdmissionDenied"]
 
 logger = logging.getLogger(__name__)
 
@@ -117,11 +119,20 @@ class WashoutCaseLibrary:
         if self.persist_path:
             self.load(self.persist_path)
 
-    def add(self, case: WashoutCase) -> None:
-        """案例入库. case_id 重复时覆盖旧案例. 自动 save 如果 persist_path 设置."""
+    def add(self, case: WashoutCase, admission: dict | None = None) -> None:
+        """案例入库. case_id 重复时覆盖旧案例. 自动 save 如果 persist_path 设置.
+
+        GR-F5：``admission`` 为 45 case-admission-gate 的准入记录；缺失/非 pass
+        抛 :class:`AdmissionDenied`，内存与磁盘均不改变。
+        """
         if not isinstance(case, WashoutCase):
             logger.warning("WashoutCaseLibrary.add: 非 WashoutCase 类型, 忽略")
             return
+        verify_admission(
+            admission,
+            case_id=case.case_id,
+            audit_path=audit_path_for(self.persist_path),
+        )
         # 移除旧 case (如果 case_id 已存在)
         if case.case_id in self._index:
             old = self._index[case.case_id]

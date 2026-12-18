@@ -204,9 +204,14 @@ class State:
         return node_id in self.results
 
     def is_all_success(self, node_ids: Optional[List[str]] = None) -> bool:
-        """指定节点是否全部成功"""
-        ids = node_ids or list(self.results.keys())
-        return all(self.results[i].success for i in ids if i in self.results)
+        """指定节点是否全部成功
+
+        显式传入 node_ids 时，要求每个节点都已执行且成功；
+        未执行的节点视为失败，避免静默跳过造成误判。
+        """
+        if node_ids is None:
+            return all(r.success for r in self.results.values())
+        return all(nid in self.results and self.results[nid].success for nid in node_ids)
 
     # ──────────────────────────────────────────────────
     # 序列化（用于 checkpoint 和回放）
@@ -247,6 +252,8 @@ class State:
         s.final_confidence = data.get("final_confidence", 0.0)
         s.cycle_id = data.get("cycle_id", "")
         s.session_id = data.get("session_id", "")
+        s.started_at = _parse_dt(data.get("started_at"))
+        s.updated_at = _parse_dt(data.get("updated_at"))
         s.extra = data.get("extra", {})
         # results 反序列化
         for nid, r in (data.get("results") or {}).items():
@@ -274,6 +281,16 @@ class State:
 # ============================================================
 # 工厂函数
 # ============================================================
+
+
+def _parse_dt(value: Any) -> Optional[datetime]:
+    """解析 ISO 时间字符串，失败返回 None"""
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def new_state(cycle_id: str = "", **kwargs) -> State:

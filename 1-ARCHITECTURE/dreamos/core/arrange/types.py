@@ -166,6 +166,13 @@ STANDARD_CHAINS: Dict[str, ChainSpec] = {
             "NEUTRAL_*": ["C_MARTIN_V15"],
         },
     ),
+    # 经典交易流水线 C0-C8 (八阶段)
+    "C_CLASSIC": ChainSpec(
+        chain_id="C_CLASSIC",
+        name="经典交易流水线",
+        description="C0环境扫描→C1品种筛选→C2信号识别→C3回测验证→C4风险评估→C5参数优化→C6计划生成→C7执行监控→C8绩效归因",
+        node_ids=["C0", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8"],
+    ),
     # F 链 (基本面)
     "F": ChainSpec(
         chain_id="F",
@@ -191,6 +198,16 @@ STANDARD_CHAINS: Dict[str, ChainSpec] = {
         description="做梦部: 弗洛伊德潜意识分析, 连败≥3/置信度55-64%时触发, 独立维度",
         node_ids=["ONEIROLOGY"],
     ),
+    # 🟣 进化治理 — 提案晋级 G0→G4（显式触发，不串入交易执行链）
+    "EVOLUTION_PROMOTION": ChainSpec(
+        chain_id="EVOLUTION_PROMOTION",
+        name="进化提案·G0→G4 晋级",
+        description=(
+            "G3_promotion_gate 调用 45 evalctl promotion：不可跳级、G2 起人确认、"
+            "证据不足 parked、reject/跳级硬停机"
+        ),
+        node_ids=["G3_promotion_gate"],
+    ),
     # 🟠 情报环 — I 链 (独立调度, 每小时运行)
     "I": ChainSpec(
         chain_id="I",
@@ -212,6 +229,8 @@ INTENT_CHAIN_MAP: Dict[str, str] = {
     "FUNDAMENTAL_PLAY": "F",  # A1→F1→F5→A2→A4 (基本面驱动, 走F链)
     "BREAKOUT": "C",  # C1→A2→C3→A4 (突破, 走C链)
     "KNOWLEDGE_MATCH": "C",  # C3→A4 (知识库快捷路径)
+    "CLASSIC_PIPELINE": "C_CLASSIC",  # C0-C8 (经典交易流水线)
+    "EVOLUTION_PROMOTION": "EVOLUTION_PROMOTION",  # G3_promotion_gate (进化提案晋级, 治理环)
     "UNCERTAIN": "A",  # C1→A1→A2→A4 (不确定, 走A链完整)
 }
 

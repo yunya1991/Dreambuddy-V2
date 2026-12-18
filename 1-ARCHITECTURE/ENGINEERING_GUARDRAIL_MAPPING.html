@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>五层护栏 × 系统模块 关联图</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; padding:20px; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background:#fafafa; color:#1f2937; }
+  h1 { font-size:20px; text-align:center; margin:0 0 6px; }
+  .sub { text-align:center; color:#6b7280; font-size:13px; margin-bottom:18px; }
+  .layout { display:flex; gap:16px; align-items:stretch; max-width:1400px; margin:0 auto; }
+  .col { flex:1; display:flex; flex-direction:column; gap:10px; }
+  .col h2 { font-size:15px; text-align:center; margin:0 0 2px; padding:6px; background:#1f2937; color:#fff; border-radius:6px; }
+  .layer { border-radius:8px; padding:10px 12px; border:1px solid #d1d5db; box-shadow:0 1px 2px rgba(0,0,0,.05); }
+  .layer .t { font-weight:bold; font-size:14px; margin-bottom:4px; }
+  .layer .d { font-size:12px; color:#374151; line-height:1.5; }
+  .layer .tag { display:inline-block; font-size:11px; padding:1px 7px; border-radius:10px; background:#fff; color:#374151; margin-right:4px; border:1px solid #d1d5db; }
+  /* 左栏系统层 */
+  .sys-app { background:#eff6ff; }
+  .sys-cap { background:#f0fdf4; }
+  .sys-l2  { background:#fefce8; }
+  .sys-l1  { background:#f5f3ff; }
+  .sys-l0  { background:#ecfeff; }
+  .sys-inf { background:#f8fafc; }
+  /* 右栏护栏层 */
+  .g-l4 { background:#fee2e2; }
+  .g-l3 { background:#f3e8ff; }
+  .g-l2 { background:#fef3c7; }
+  .g-l1 { background:#dbeafe; }
+  .g-l0 { background:#dcfce7; }
+  .arrow { text-align:center; color:#9ca3af; font-size:11px; padding:2px 0; }
+  .legend { max-width:1400px; margin:16px auto 0; font-size:12px; color:#4b5563; background:#fffbeb; border:1px solid #fcd34d; border-radius:6px; padding:10px 14px; line-height:1.6; }
+  .map { max-width:1400px; margin:14px auto 0; }
+  .map table { width:100%; border-collapse:collapse; font-size:12px; background:#fff; }
+  .map th, .map td { border:1px solid #e5e7eb; padding:7px 9px; text-align:left; vertical-align:top; }
+  .map th { background:#f3f4f6; font-size:12px; }
+  .st-ok { color:#16a34a; font-weight:bold; }
+  .st-warn { color:#d97706; font-weight:bold; }
+  .st-red { color:#dc2626; font-weight:bold; }
+</style>
+</head>
+<body>
+
+<h1>五层工程护栏 × DreamBuddy-V2 系统模块 关联图</h1>
+<div class="sub">左 = 被保护的系统（按系统架构分层）　|　右 = 五层护栏（投入权重从下到上递减）　|　下方表格 = 每条护栏的具体落点</div>
+
+<div class="layout">
+  <!-- 左栏：系统 -->
+  <div class="col">
+    <h2>被保护的系统</h2>
+    <div class="layer sys-app"><div class="t">应用层</div><div class="d">3.1-FRONTEND 交易前端 · dreamos/apps (TradingAgent/API/CLI) · 8-FEISHU</div></div>
+    <div class="layer sys-cap"><div class="t">能力层</div><div class="d">6-TRADING skills (A1–A9) · 10-经典指标 · 9-基本面 · 59-通用组件</div></div>
+    <div class="layer sys-l2"><div class="t">L2 大模型内核（新 SACG）</div><div class="d">1-ARCHITECTURE/dreamos/：core/sense(S) · arrange(A) · compute(C) · graph_store(G) · registry/evolution/budget/shared</div></div>
+    <div class="layer sys-l1"><div class="t">L1 基础智能（零 token）</div><div class="d">意图注册表 + 十意图 · 54-L1 聚合 · 23-四层闭环自进化</div></div>
+    <div class="layer sys-l0"><div class="t">L0 基础能力</div><div class="d">18-数据/19-DAL/20-清洗/21-特征 · 35-认知/4-MEMORY · 33-REA/41-索引</div></div>
+    <div class="layer sys-inf"><div class="t">工程基础设施</div><div class="d">45-评测系统 · 44-三端协作（L0 契约/C10 棘轮）· 46-DSH · 53-插件白名单 · deploy/</div></div>
+  </div>
+
+  <!-- 右栏：护栏 -->
+  <div class="col">
+    <h2>五层工程护栏</h2>
+    <div class="layer g-l4"><div class="t">L4 人工 Review <span style="font-size:11px;color:#991b1b">投入最少</span></div><div class="d">只审不可逆决策：DB schema / 资金链路 / 公共 API / 多仓改动<br><span class="tag">验收 SKILL</span><span class="tag">三端评审</span><span class="tag">drift-guard</span><span class="tag">PR 模板</span></div></div>
+    <div class="layer g-l3"><div class="t">L3 Prose 规则</div><div class="d">只留不可机器判定的判断类内容<br><span class="tag">CLAUDE.md 硬约束</span><span class="tag">SPEC/SKILL</span>（每条标可机器化? + 迁移到期日）</div></div>
+    <div class="layer g-l2"><div class="t">L2 验证（CI 快检 + 45 终审）</div><div class="d">L2a: ci.yml 核心白名单 blocking · L2b: 45-verify.yml 终审 (E-H1~H5) · 架构层 A1–A6 全绿=可发布</div></div>
+    <div class="layer g-l1"><div class="t">L1 静态分析</div><div class="d">零 token 前置拦截<br><span class="tag">ruff</span><span class="tag">black</span><span class="tag">mypy</span><span class="tag">bandit</span><span class="tag">eslint</span> → 单一入口 make guard</div></div>
+    <div class="layer g-l0"><div class="t">L0 代码库 <span style="font-size:11px;color:#166534">投入最大</span></div><div class="d">让错误写不出来：模块边界契约 · 强类型入口 · 单一实现副本<br><span class="tag">import-linter</span><span class="tag">C10 棘轮</span><span class="tag">engine_similarity_check</span></div></div>
+  </div>
+</div>
+
+<!-- 映射表 -->
+<div class="map">
+  <table>
+    <thead><tr><th style="width:90px">护栏层</th><th>载体（真实文件）</th><th>落点：保护系统哪些模块</th><th style="width:70px">状态</th></tr></thead>
+    <tbody>
+      <tr><td><b>L0 代码库</b></td><td>59 域 check_boundaries · 前端 check-route-boundary · 44 L0 契约 test_l0_ports_contracts · C10 棘轮 test_c10_direct_gate + db_direct_whitelist.tsv · engine_similarity_check · dreambuddy_l0/envelope.py</td><td>L0 数据底座 (18/19/20/21) · 能力层 (59 域/前端) · L2 内核 (防跨层 import)</td><td class="st-warn">部分</td></tr>
+      <tr><td><b>L1 静态分析</b></td><td>pyproject.toml (ruff/black/mypy) · bandit · 3.1-FRONTEND/eslint.config.mjs · make guard</td><td>全仓 py/ts，重点 dreamos 核心 + 14/13/12/11</td><td class="st-warn">部分</td></tr>
+      <tr><td><b>L2 验证</b></td><td>L2a: ci.yml 核心白名单 · L2b: 45-verify.yml + 45-评测系统 · l0-contracts.yml · 59-verify.yml · 架构层 A1–A6</td><td>核心白名单：14-V15 · 13-风控 · 12-三屏 · L0 契约 · 59 域 · dreamos-tests(A3) · 44 契约(A1) · 45(A5) · 前端(A6)</td><td class="st-red">红灯</td></tr>
+      <tr><td><b>L3 Prose</b></td><td>CLAUDE.md 硬约束 + 各域 SPEC/SKILL</td><td>全仓（Agent 入口约束所有产出）</td><td class="st-warn">待迁移</td></tr>
+      <tr><td><b>L4 Review</b></td><td>验收 SKILL · 三端评审 · drift-guard.yml · PR 模板(待建)</td><td>高 blast radius：DB schema · 资金链路 (22 执行引擎/6-TRADING) · 公共 API · 多仓改动</td><td class="st-warn">待补</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="legend">
+  <b>同名异义提醒（勿混淆）：</b>系统的 <b>L0/L1/L2</b> = 三层能力架构（数据/智能/大模型）；护栏的 <b>L0–L4</b> = 五层信任金字塔（代码库/静态/验证/Prose/Review）。<br>
+  <b>投入逻辑：</b>L0/L1 护栏用机器零成本覆盖全仓，拦截大多数错误 → L2 聚焦核心白名单做行为验证 → L3/L4 只兜底机器判不了的判断。人工注意力从"逐行看所有代码"压缩到"只看不可逆决策"。
+</div>
+
+</body>
+</html>

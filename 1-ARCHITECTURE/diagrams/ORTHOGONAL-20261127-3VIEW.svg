@@ -1,0 +1,161 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900">
+<rect width="1200" height="900" fill="#ffffff"/>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker><marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0284c7"/></marker><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/></marker><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#16a34a"/></marker></defs>
+<text x="40" y="38" font-size="22" fill="#0f172a" font-weight="700" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">DreamBuddy V2 · 工程级架构三视图（三层 × 三能力链 × 三业务闭环）</text>
+<text x="40" y="64" font-size="12.5" fill="#475569" font-weight="400" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">结构 / 资产 / 运行三轴正交：模块只归一层；链只做装配；闭环只存在于运行态与事件</text>
+<rect x="40" y="96" width="342" height="730" rx="12" fill="#f1f5f9" stroke="#64748b" stroke-width="1.4"/>
+<text x="56" y="122" font-size="14" fill="#0f172a" font-weight="700" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">① 三层（静态结构 · 归属）</text>
+<rect x="54" y="136" width="314" height="178" rx="10" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.4"/>
+<text x="68" y="160" font-size="12.5" fill="#0284c7" font-weight="700" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">L2 大模型驱动层（token）</text>
+<text x="68" y="184" font-size="10.8" fill="#0f172a" font-weight="400" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">· 56 边界路由 + L2Envelope 0.1</text>
+<text x="68" y="208" font-size="10.8" fill="#0f172a" font-weight="400" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">· L2-K 新 SACG（S/A/C/G）</text>
+<text x="68" y="232" font-size="10.8" fill="#0f172a" font-weight="400" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">· L2-E 46 DSH Router/Worker</text>
+<text x="68" y="256" font-size="10.8" fill="#0f172a" font-weight="400" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">· L2-G 34/48/32/25 · L2-P 52/53/24</text>
+<text x="68" y="280" font-size="10.8" fill="#0f172a" font-weight="400" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">· L2-A 3.1/6 · 横切 57 提示词</text>
+<rect x="54" y="326" width="314" height="300" rx="10" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.4"/>
+<text x="68" y="350" font-size="12.5" fill="#16a34a" font-weight="700" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">L1 基础智能层（零 token · 秒级）</text>
+<text x="68" y="376" font-size="10.8" fill="#0f172a" font-weight="400" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">· L1-A 54 能力清单 → 意图/执行器</text>
+<text x="68" y="402" font-size="10.8" fill="#0f172a" font-weight="400" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">· L1-B 输入 9/10 · 宏观 40/43（只约束）</text>
+<text x="68" y="428" font-size="10.8" fill="#0f172a" font-weight="400" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">        协调 42 · 子系统 10/11/12/14/17/29</text>
+<text x="68" y="454" font-size="10.8" fill="#0f172a" font-weight="400" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">        决策 50（NN 出口）｜23（对照）</text>
+<text x="68" y="480" font-size="10.8" fill="#0f172a" font-weight="400" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">        执行 13→16→22→51/11（in-process）</text>
+<text x="68" y="506" font-size="10.8" fill="#0f172a" font-weight="400" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">L1-C 服务 15/36/26-28/7/8</text>
+<rect x="68" y="540" width="286" height="66" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.2"/>
+<text x="211.0" y="562" font-size="10.6" fill="#0f172a" font-weight="600" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">准入闸门：13 风控 Fail-Closed 优先</text><text x="211.0" y="579" font-size="10.6" fill="#0f172a" font-weight="600" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">live = 22 ∧ 47 ∧ Mandate ∧ kill-switch</text>
+<rect x="54" y="638" width="314" height="172" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1.4"/>
+<text x="68" y="662" font-size="12.5" fill="#d97706" font-weight="700" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">L0 基础能力层（事实 · 经验 · 证据）</text>
+<text x="68" y="688" font-size="10.8" fill="#0f172a" font-weight="400" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">· 数据面：18→19→20→21→38</text>
+<text x="68" y="712" font-size="10.8" fill="#0f172a" font-weight="400" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">· 认知面：4 MEMORY（C1-C4）/ 2-KNOWLEDGE</text>
+<text x="68" y="736" font-size="10.8" fill="#0f172a" font-weight="400" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">· 证据面：45 评测 / 48 度量 / 33 REA / 41 索引</text>
+<text x="68" y="760" font-size="10.8" fill="#0f172a" font-weight="400" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">· 契约面：47 registry（只读）/ execution_rights</text>
+<text x="68" y="784" font-size="10.8" fill="#0f172a" font-weight="400" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">· 不对外路由；fetchContext ⇄ settle</text>
+<rect x="402" y="96" width="382" height="730" rx="12" fill="#f1f5f9" stroke="#64748b" stroke-width="1.4"/>
+<text x="418" y="122" font-size="14" fill="#0f172a" font-weight="700" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">② 三能力链（资产 · 只在 composition 装配）</text>
+<text x="474.0" y="152" font-size="11.8" fill="#0284c7" font-weight="700" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">交易框架链</text>
+<rect x="418" y="166" width="112" height="42" rx="7" fill="#ffffff" stroke="#0284c7" stroke-width="1.1"/>
+<text x="474.0" y="183" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">49 契约（非节点）</text>
+<line x1="474.0" y1="208" x2="474.0" y2="216" stroke="#0284c7" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="418" y="218" width="112" height="42" rx="7" fill="#ffffff" stroke="#0284c7" stroke-width="1.1"/>
+<text x="474.0" y="235" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">18→19→20→21→38</text>
+<line x1="474.0" y1="260" x2="474.0" y2="268" stroke="#0284c7" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="418" y="270" width="112" height="42" rx="7" fill="#ffffff" stroke="#0284c7" stroke-width="1.1"/>
+<text x="474.0" y="287" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">9 / 39 输入</text>
+<line x1="474.0" y1="312" x2="474.0" y2="320" stroke="#0284c7" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="418" y="322" width="112" height="42" rx="7" fill="#ffffff" stroke="#0284c7" stroke-width="1.1"/>
+<text x="474.0" y="339" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">40 / 43 宏观</text>
+<line x1="474.0" y1="364" x2="474.0" y2="372" stroke="#0284c7" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="418" y="374" width="112" height="42" rx="7" fill="#ffffff" stroke="#0284c7" stroke-width="1.1"/>
+<text x="474.0" y="391" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">42 协调总线</text>
+<line x1="474.0" y1="416" x2="474.0" y2="424" stroke="#0284c7" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="418" y="426" width="112" height="42" rx="7" fill="#ffffff" stroke="#0284c7" stroke-width="1.1"/>
+<text x="474.0" y="443" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">10/11/12/14/17/29</text>
+<line x1="474.0" y1="468" x2="474.0" y2="476" stroke="#0284c7" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="418" y="478" width="112" height="42" rx="7" fill="#ffffff" stroke="#0284c7" stroke-width="1.1"/>
+<text x="474.0" y="495" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">50 出口｜23 对照</text>
+<line x1="474.0" y1="520" x2="474.0" y2="528" stroke="#0284c7" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="418" y="530" width="112" height="42" rx="7" fill="#ffffff" stroke="#0284c7" stroke-width="1.1"/>
+<text x="474.0" y="547" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">13→16→22→51</text>
+<text x="597.0" y="152" font-size="11.8" fill="#16a34a" font-weight="700" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">模型训练链</text>
+<rect x="541" y="166" width="112" height="42" rx="7" fill="#ffffff" stroke="#16a34a" stroke-width="1.1"/>
+<text x="597.0" y="183" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">34 训练执行</text>
+<line x1="597.0" y1="208" x2="597.0" y2="216" stroke="#16a34a" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="541" y="218" width="112" height="42" rx="7" fill="#ffffff" stroke="#16a34a" stroke-width="1.1"/>
+<text x="597.0" y="235" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">48 D1/D2/D3 度量</text>
+<line x1="597.0" y1="260" x2="597.0" y2="268" stroke="#16a34a" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="541" y="270" width="112" height="42" rx="7" fill="#ffffff" stroke="#16a34a" stroke-width="1.1"/>
+<text x="597.0" y="287" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">45 评测 + 人工复核</text>
+<line x1="597.0" y1="312" x2="597.0" y2="320" stroke="#16a34a" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="541" y="322" width="112" height="42" rx="7" fill="#ffffff" stroke="#16a34a" stroke-width="1.1"/>
+<text x="597.0" y="339" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">训练建议</text>
+<line x1="597.0" y1="364" x2="597.0" y2="372" stroke="#16a34a" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="541" y="374" width="112" height="42" rx="7" fill="#ffffff" stroke="#16a34a" stroke-width="1.1"/>
+<text x="597.0" y="391" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">40 / 50 各自门禁</text>
+<line x1="597.0" y1="416" x2="597.0" y2="424" stroke="#16a34a" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="541" y="426" width="112" height="42" rx="7" fill="#ffffff" stroke="#16a34a" stroke-width="1.1"/>
+<text x="597.0" y="443" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">版本化发布</text>
+<line x1="597.0" y1="468" x2="597.0" y2="476" stroke="#16a34a" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="541" y="478" width="112" height="42" rx="7" fill="#ffffff" stroke="#16a34a" stroke-width="1.1"/>
+<text x="597.0" y="495" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">回滚 / 退役</text>
+<text x="720.0" y="152" font-size="11.8" fill="#d97706" font-weight="700" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">产品能力链</text>
+<rect x="664" y="166" width="112" height="42" rx="7" fill="#ffffff" stroke="#d97706" stroke-width="1.1"/>
+<text x="720.0" y="183" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">3.1 主前端</text>
+<line x1="720.0" y1="208" x2="720.0" y2="216" stroke="#d97706" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="664" y="218" width="112" height="42" rx="7" fill="#ffffff" stroke="#d97706" stroke-width="1.1"/>
+<text x="720.0" y="235" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">52 LobeHub</text>
+<line x1="720.0" y1="260" x2="720.0" y2="268" stroke="#d97706" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="664" y="270" width="112" height="42" rx="7" fill="#ffffff" stroke="#d97706" stroke-width="1.1"/>
+<text x="720.0" y="287" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">6 交易中台（研究）</text>
+<line x1="720.0" y1="312" x2="720.0" y2="320" stroke="#d97706" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="664" y="322" width="112" height="42" rx="7" fill="#ffffff" stroke="#d97706" stroke-width="1.1"/>
+<text x="720.0" y="339" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">7 产物中台</text>
+<line x1="720.0" y1="364" x2="720.0" y2="372" stroke="#d97706" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="664" y="374" width="112" height="42" rx="7" fill="#ffffff" stroke="#d97706" stroke-width="1.1"/>
+<text x="720.0" y="391" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">8 飞书</text>
+<line x1="720.0" y1="416" x2="720.0" y2="424" stroke="#d97706" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="664" y="426" width="112" height="42" rx="7" fill="#ffffff" stroke="#d97706" stroke-width="1.1"/>
+<text x="720.0" y="443" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">53 Cordis 插件</text>
+<line x1="720.0" y1="468" x2="720.0" y2="476" stroke="#d97706" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="664" y="478" width="112" height="42" rx="7" fill="#ffffff" stroke="#d97706" stroke-width="1.1"/>
+<text x="720.0" y="495" font-size="10.2" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">46 + 47 底座</text>
+<rect x="418" y="590" width="350" height="96" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.2"/>
+<text x="593.0" y="612" font-size="10.5" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">能力包 capability_packages.yaml</text><text x="593.0" y="630" font-size="10.5" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">entry / nodes / contracts / authority</text><text x="593.0" y="648" font-size="10.5" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">gates / observability / exposure / rollback</text>
+<rect x="418" y="700" width="350" height="108" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.2"/>
+<text x="593.0" y="722" font-size="10.6" fill="#0f172a" font-weight="600" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">铁律：链不产生模块副本</text><text x="593.0" y="741" font-size="10.6" fill="#0f172a" font-weight="600" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">同一模块只归一层（主体唯一）</text><text x="593.0" y="760" font-size="10.6" fill="#0f172a" font-weight="600" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">链 = 接线 + 契约注入 + 运行时开关</text>
+<rect x="796" y="96" width="364" height="730" rx="12" fill="#f1f5f9" stroke="#64748b" stroke-width="1.4"/>
+<text x="812" y="122" font-size="14" fill="#0f172a" font-weight="700" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">③ 三业务闭环（运行 · 状态机 + 事件 + 门禁）</text>
+<text x="863.0" y="152" font-size="11.8" fill="#0284c7" font-weight="700" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">交易链</text>
+<rect x="810" y="166" width="106" height="46" rx="7" fill="#ffffff" stroke="#0284c7" stroke-width="1.1"/>
+<text x="863.0" y="184" font-size="10" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">决策 decision</text>
+<line x1="863.0" y1="212" x2="863.0" y2="234" stroke="#0284c7" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="810" y="236" width="106" height="46" rx="7" fill="#ffffff" stroke="#0284c7" stroke-width="1.1"/>
+<text x="863.0" y="254" font-size="10" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">风控 / 拒单</text>
+<line x1="863.0" y1="282" x2="863.0" y2="304" stroke="#0284c7" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="810" y="306" width="106" height="46" rx="7" fill="#ffffff" stroke="#0284c7" stroke-width="1.1"/>
+<text x="863.0" y="324" font-size="10" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">委托 order</text>
+<line x1="863.0" y1="352" x2="863.0" y2="374" stroke="#0284c7" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="810" y="376" width="106" height="46" rx="7" fill="#ffffff" stroke="#0284c7" stroke-width="1.1"/>
+<text x="863.0" y="394" font-size="10" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">成交 fill / PnL</text>
+<line x1="863.0" y1="422" x2="863.0" y2="444" stroke="#0284c7" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="810" y="446" width="106" height="46" rx="7" fill="#ffffff" stroke="#0284c7" stroke-width="1.1"/>
+<text x="863.0" y="464" font-size="10" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">TrainingEvent</text>
+<path d="M 916 512 L 920 512 L 920 176 L 916 176" fill="none" stroke="#0284c7" stroke-width="1.2" marker-end="url(#ah)" stroke-dasharray="4 3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="979.0" y="152" font-size="11.8" fill="#16a34a" font-weight="700" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">涌现链</text>
+<rect x="926" y="166" width="106" height="46" rx="7" fill="#ffffff" stroke="#16a34a" stroke-width="1.1"/>
+<text x="979.0" y="184" font-size="10" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">observed</text>
+<line x1="979.0" y1="212" x2="979.0" y2="234" stroke="#16a34a" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="926" y="236" width="106" height="46" rx="7" fill="#ffffff" stroke="#16a34a" stroke-width="1.1"/>
+<text x="979.0" y="254" font-size="10" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">candidate</text>
+<line x1="979.0" y1="282" x2="979.0" y2="304" stroke="#16a34a" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="926" y="306" width="106" height="46" rx="7" fill="#ffffff" stroke="#16a34a" stroke-width="1.1"/>
+<text x="979.0" y="324" font-size="10" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">verified</text>
+<line x1="979.0" y1="352" x2="979.0" y2="374" stroke="#16a34a" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="926" y="376" width="106" height="46" rx="7" fill="#ffffff" stroke="#16a34a" stroke-width="1.1"/>
+<text x="979.0" y="394" font-size="10" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">approved</text>
+<line x1="979.0" y1="422" x2="979.0" y2="444" stroke="#16a34a" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="926" y="446" width="106" height="46" rx="7" fill="#ffffff" stroke="#16a34a" stroke-width="1.1"/>
+<text x="979.0" y="464" font-size="10" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">published / 回滚</text>
+<path d="M 1032 512 L 1036 512 L 1036 176 L 1032 176" fill="none" stroke="#16a34a" stroke-width="1.2" marker-end="url(#ah)" stroke-dasharray="4 3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1095.0" y="152" font-size="11.8" fill="#d97706" font-weight="700" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">执行链</text>
+<rect x="1042" y="166" width="106" height="46" rx="7" fill="#ffffff" stroke="#d97706" stroke-width="1.1"/>
+<text x="1095.0" y="184" font-size="10" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">created</text>
+<line x1="1095.0" y1="212" x2="1095.0" y2="234" stroke="#d97706" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="1042" y="236" width="106" height="46" rx="7" fill="#ffffff" stroke="#d97706" stroke-width="1.1"/>
+<text x="1095.0" y="254" font-size="10" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">route</text>
+<line x1="1095.0" y1="282" x2="1095.0" y2="304" stroke="#d97706" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="1042" y="306" width="106" height="46" rx="7" fill="#ffffff" stroke="#d97706" stroke-width="1.1"/>
+<text x="1095.0" y="324" font-size="10" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">execute</text>
+<line x1="1095.0" y1="352" x2="1095.0" y2="374" stroke="#d97706" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="1042" y="376" width="106" height="46" rx="7" fill="#ffffff" stroke="#d97706" stroke-width="1.1"/>
+<text x="1095.0" y="394" font-size="10" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">accept</text>
+<line x1="1095.0" y1="422" x2="1095.0" y2="444" stroke="#d97706" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="1042" y="446" width="106" height="46" rx="7" fill="#ffffff" stroke="#d97706" stroke-width="1.1"/>
+<text x="1095.0" y="464" font-size="10" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">settle</text>
+<path d="M 1148 512 L 1152 512 L 1152 176 L 1148 176" fill="none" stroke="#d97706" stroke-width="1.2" marker-end="url(#ah)" stroke-dasharray="4 3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="978.0" y="530" font-size="10.4" fill="#475569" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">↺ 回流 = 结果/证据/版本，不是箭头；</text><text x="978.0" y="546" font-size="10.4" fill="#475569" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">闭环验收看 join 覆盖率与回放成功率</text>
+<rect x="810" y="570" width="336" height="116" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.2"/>
+<text x="978.0" y="592" font-size="10.5" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">链间只允许三种耦合：</text><text x="978.0" y="610" font-size="10.5" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">① 同步只读调用 ② 异步事件 ③ 版本化发布</text><text x="978.0" y="628" font-size="10.5" fill="#0f172a" font-weight="400" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">禁止：实验直接改生产权重（伪闭环）</text>
+<rect x="810" y="700" width="336" height="108" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.2"/>
+<text x="978.0" y="722" font-size="10.6" fill="#7f1d1d" font-weight="600" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">红线：L2 对 L1 只读</text><text x="978.0" y="741" font-size="10.6" fill="#7f1d1d" font-weight="600" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">实盘永不 MCP · 一标的一出口</text><text x="978.0" y="760" font-size="10.6" fill="#7f1d1d" font-weight="600" text-anchor="middle" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">trace_id 入口生成一次，禁止 task_id 冒充</text>
+<rect x="40" y="842" width="1120" height="42" rx="8" fill="#0f172a" stroke="#0f172a" stroke-width="1"/>
+<text x="58" y="869" font-size="12" fill="#f8fafc" font-weight="600" text-anchor="start" opacity="1" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif">消歧：能力链 ≠ 业务闭环链 ≠ 思维链 S/C/F；全局 SYS.L0/L1/L2 与 11 域 L0–L6 必须带命名空间前缀</text>
+</svg>

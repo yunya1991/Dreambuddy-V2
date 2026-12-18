@@ -1,0 +1,153 @@
+name: P0 Architecture
+
+# 《五层工程护栏体系》v1.1 §6 P0-地基 的架构层门禁（blocking，无 continue-on-error）：
+#   A1 44 shared 契约 + C10 直连 ratchet
+#   A2 mcp_shells 壳契约
+#   A3 DreamOS 内核（S/A/C/G 多层）与经典流水线 C0-C8
+# 红灯必须修代码/断言，禁止靠 continue-on-error 或删测试掩盖。
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  PYTHON_VERSION: "3.12"
+
+concurrency:
+  group: p0-arch-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dreamos-tests:
+    name: DreamOS kernel (S/A/C/G + classic pipeline)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache pip dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-arch-pip-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-arch-pip-
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest pytest-asyncio pandas numpy scipy requests python-dotenv pydantic pyyaml jsonschema
+
+      - name: DreamOS kernel + trading node tests
+        working-directory: 1-ARCHITECTURE
+        run: python -m pytest dreamos-tests dreamos/capabilities/trading/nodes/tests -q --tb=short
+
+  shared-contracts:
+    name: Shared contracts + C10 direct-DB gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache pip dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-arch-pip-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-arch-pip-
+
+      - name: Install pytest
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest
+
+      - name: 44 shared contract tests (includes C10 ratchet)
+        run: python -m pytest '44-三端协作架构系统/shared/tests' -q --tb=short
+
+  mcp-shells-contracts:
+    name: MCP shell contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache pip dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-arch-pip-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-arch-pip-
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest pydantic pyyaml
+
+      - name: MCP shell tests
+        run: python -m pytest mcp_shells -q --tb=short
+
+  gr-f1-data-semantics:
+    name: GR-F1 data semantics contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install pytest
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest
+
+      - name: DataRecord semantics + atomic sink rejection
+        working-directory: 18-数据获取中心
+        run: python -m pytest tests/test_contract.py tests/test_sink_sqlite.py -q --tb=short
+
+  architecture-gate:
+    name: Architecture Gate
+    runs-on: ubuntu-latest
+    needs: [dreamos-tests, shared-contracts, mcp-shells-contracts, gr-f1-data-semantics]
+    if: always()
+    steps:
+      - name: Check results
+        run: |
+          echo "=== P0 Architecture Gate ==="
+          echo "DreamOS kernel : ${{ needs.dreamos-tests.result }}"
+          echo "Shared + C10   : ${{ needs.shared-contracts.result }}"
+          echo "MCP shells     : ${{ needs.mcp-shells-contracts.result }}"
+          echo "GR-F1 semantics: ${{ needs.gr-f1-data-semantics.result }}"
+          echo ""
+          if [ "${{ needs.dreamos-tests.result }}" != "success" ]; then
+            echo "❌ DreamOS kernel tests failed"; exit 1
+          fi
+          if [ "${{ needs.shared-contracts.result }}" != "success" ]; then
+            echo "❌ Shared contracts / C10 gate failed"; exit 1
+          fi
+          if [ "${{ needs.mcp-shells-contracts.result }}" != "success" ]; then
+            echo "❌ MCP shell contracts failed"; exit 1
+          fi
+          if [ "${{ needs.gr-f1-data-semantics.result }}" != "success" ]; then
+            echo "GR-F1 data semantics contract failed"; exit 1
+          fi
+          echo "✅ Architecture gate passed"
