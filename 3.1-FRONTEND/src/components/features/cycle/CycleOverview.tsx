@@ -8,6 +8,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { queryKey, queryStaleTime } from '@/lib/query-keys';
 import { useHalvingCycle } from './useHalvingCycle';
+import { useTheoryCycle, type MacroLayer } from './useTheoryCycle';
 
 interface PhaseRow {
   phase?: string;
@@ -85,6 +86,58 @@ function pct(year: number): number {
 function phaseAt(phases: PhaseRow[] | undefined, year: number): PhaseRow | null {
   if (!phases) return null;
   return phases.find((p) => Number(p.from) <= year && year < Number(p.to)) ?? null;
+}
+
+function yearOf(month?: string | null): number | null {
+  if (!month) return null;
+  const year = Number(String(month).slice(0, 4));
+  return Number.isFinite(year) ? year : null;
+}
+
+function MacroBands({
+  layer,
+  currentYear,
+  tone,
+}: {
+  layer?: MacroLayer | null;
+  currentYear: number;
+  tone: 'normal' | 'shadow';
+}) {
+  if (!layer || !layer.phase) {
+    return (
+      <div className="absolute inset-0 flex items-center justify-center bg-slate-800/20 text-[10px] text-slate-600">
+        未接入（fail-open，不补造）
+      </div>
+    );
+  }
+  const startYear = yearOf(layer.phase_since ?? layer.turning_point);
+  const endYear = yearOf(layer.as_of_period) ?? currentYear;
+  const proj = layer.projection?.window;
+  const projFrom = proj && proj.length === 2 ? yearOf(proj[0]) : null;
+  const projTo = proj && proj.length === 2 ? yearOf(proj[1]) : null;
+  const fill = tone === 'shadow' ? 'bg-sky-500/10' : 'bg-emerald-500/12';
+  return (
+    <>
+      {startYear !== null && (
+        <div
+          className={`absolute inset-y-0 flex items-center justify-center text-[9.5px] text-slate-200 ${
+            layer.phase === 'contraction' ? 'bg-orange-500/15' : fill
+          }`}
+          style={{ left: `${pct(startYear)}%`, width: `${Math.max(0, pct(endYear) - pct(startYear))}%` }}
+        >
+          {PHASE_LABEL[layer.phase] ?? layer.phase}
+          {layer.counts_weight === false ? ' · 不计权' : ''}
+        </div>
+      )}
+      {projFrom !== null && projTo !== null && (
+        <div
+          className="absolute inset-y-0 border border-dashed border-indigo-400/40 bg-indigo-500/10"
+          style={{ left: `${pct(projFrom)}%`, width: `${Math.max(0.6, pct(projTo) - pct(projFrom))}%` }}
+          title={`投影时间窗 ${proj?.[0]} ~ ${proj?.[1]}（历史均长外推，不计权）`}
+        />
+      )}
+    </>
+  );
 }
 
 function Chip({
@@ -165,6 +218,12 @@ export function CycleOverview({ currentYear }: { currentYear: number }) {
   const halvingProgress = typeof halving4y?.progress === 'number' ? halving4y.progress : null;
   const halvingDays = typeof halving4y?.t_rel_current === 'number' ? halving4y.t_rel_current : null;
 
+  const macroQuery = useTheoryCycle();
+  const macro = macroQuery.data?.success ? macroQuery.data.data : undefined;
+  const kuznets = macro?.cycles?.kuznets;
+  const juglar = macro?.cycles?.juglar;
+  const kitchin = macro?.cycles?.kitchin;
+
   const contract = theoryQuery.data?.contract;
   const kondratieff = contract?.cycles?.kondratieff;
   const phases = kondratieff?.phase_table?.phases ?? [];
@@ -199,14 +258,40 @@ export function CycleOverview({ currentYear }: { currentYear: number }) {
           tag={kondratieff?.phase_table?.disputed ? '口径存争议' : 'background_label'}
           tone={kondratieff?.phase_table?.disputed ? 'disputed' : 'normal'}
         />
-        <Chip name="库兹涅茨 / 地产" meta="未接入" tag="数据未采集" tone="pending" />
-        <Chip name="朱格拉" meta="未接入" tag="数据未采集" tone="pending" />
+        <Chip
+          name="库兹涅茨 / 地产"
+          meta={
+            kuznets?.phase
+              ? `${PHASE_LABEL[kuznets.phase] ?? kuznets.phase} · ${kuznets.n_cycles ?? '—'} 轮 / ${kuznets.mean_cycle_years ?? '—'}y`
+              : macroQuery.isError
+                ? '40 产物不可用（fail-open）'
+                : '未接入'
+          }
+          tag={kuznets?.gate === 'ok' ? 'phase_prior（条件）' : '降级'}
+          tone={kuznets?.gate === 'ok' ? 'normal' : 'pending'}
+        />
+        <Chip
+          name="朱格拉"
+          meta={
+            juglar?.phase
+              ? `${PHASE_LABEL[juglar.phase] ?? juglar.phase} · ${juglar.n_cycles ?? '—'} 轮 / ${juglar.mean_cycle_years ?? '—'}y`
+              : macroQuery.isError
+                ? '40 产物不可用（fail-open）'
+                : '未接入'
+          }
+          tag={juglar?.gate === 'ok' ? 'phase_prior（条件）' : '降级'}
+          tone={juglar?.gate === 'ok' ? 'normal' : 'pending'}
+        />
         <Chip
           name="基钦 / 库存"
           meta={
-            halvingProgress !== null
-              ? `影子 · 减半分支 ${(halvingProgress * 100).toFixed(0)}%`
-              : '影子记录 · 含减半分支'
+            kitchin?.phase
+              ? `${PHASE_LABEL[kitchin.phase] ?? kitchin.phase} · ${kitchin.n_cycles ?? '—'} 轮 / ${kitchin.mean_cycle_years ?? '—'}y${
+                  halvingProgress !== null ? ` · 减半 ${(halvingProgress * 100).toFixed(0)}%` : ''
+                }`
+              : halvingProgress !== null
+                ? `影子 · 减半分支 ${(halvingProgress * 100).toFixed(0)}%`
+                : '影子记录 · 含减半分支'
           }
           tag="不计权（shadow_record_only）"
           tone="shadow"
@@ -248,21 +333,15 @@ export function CycleOverview({ currentYear }: { currentYear: number }) {
             </TimelineRow>
 
             <TimelineRow label="库兹涅茨 15–25y" cursor={-1}>
-              <div className="absolute inset-0 flex items-center justify-center bg-slate-800/20 text-[10px] text-slate-600">
-                未接入（数据未采集，不补造）
-              </div>
+              <MacroBands layer={kuznets} currentYear={currentYear} tone="normal" />
             </TimelineRow>
 
             <TimelineRow label="朱格拉 7–11y" cursor={-1}>
-              <div className="absolute inset-0 flex items-center justify-center bg-slate-800/20 text-[10px] text-slate-600">
-                未接入（数据未采集，不补造）
-              </div>
+              <MacroBands layer={juglar} currentYear={currentYear} tone="normal" />
             </TimelineRow>
 
             <TimelineRow label="基钦 3–5y" cursor={-1}>
-              <div className="absolute inset-0 flex items-center justify-center bg-slate-800/25 text-[10px] text-slate-500">
-                影子记录 · 不计权
-              </div>
+              <MacroBands layer={kitchin} currentYear={currentYear} tone="shadow" />
             </TimelineRow>
 
             <TimelineRow label="└ 减半 4y" cursor={-1}>
@@ -304,7 +383,21 @@ export function CycleOverview({ currentYear }: { currentYear: number }) {
             </div>
             <div className="flex items-center justify-between border-b border-slate-800/70 py-1 text-[11px] last:border-0">
               <span className="text-slate-500">一致性校验</span>
-              <span className="text-slate-400">未校验（三层相位未接入）</span>
+              {macro?.nesting?.consistent === false ? (
+                <span className="text-amber-300">
+                  {(macro.nesting.violations ?? [])
+                    .map((v) => `${v.layer} ${v.mean_cycle_years}y/期望${v.expected_cycle_years}y`)
+                    .join('；') || '违例'}
+                </span>
+              ) : macro?.nesting?.consistent ? (
+                <span className="text-emerald-300">无违例</span>
+              ) : (
+                <span className="text-slate-400">未校验（40 产物未接入）</span>
+              )}
+            </div>
+            <div className="flex items-center justify-between border-b border-slate-800/70 py-1 text-[11px] last:border-0">
+              <span className="text-slate-500">理论周期数据截止</span>
+              <span className="font-mono text-slate-300">{macro?.data_cutoff ?? '—'}</span>
             </div>
             <div className="flex items-center justify-between border-b border-slate-800/70 py-1 text-[11px] last:border-0">
               <span className="text-slate-500">契约版本</span>
