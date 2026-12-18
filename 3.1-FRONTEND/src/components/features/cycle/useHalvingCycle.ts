@@ -9,7 +9,7 @@ import { queryKey } from '@/lib/query-keys';
 export interface HalvingCycle4y {
   total_days?: number;
   anchor?: { halving_date?: string; method?: string; historical_cycles?: unknown[] };
-  milestones?: { name?: string; date?: string }[];
+  milestones?: { name?: string; label?: string; date?: string; t_rel?: number }[];
   param_ranges?: Record<string, unknown>;
   t_rel_current?: number;
   progress?: number;

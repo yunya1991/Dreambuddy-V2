@@ -17,7 +17,12 @@ export interface MacroLayer {
   months_since_turn: number | null;
   turning_point: string | null;
   turning_points: Array<{ t?: string; type?: string }>;
+  last_confirmed_phase: string | null;
+  last_confirmed_turning_point: string | null;
+  phase_months: number | null;
+  confirmed: boolean | null;
   endpoint_low_conf: boolean;
+  endpoint_low_conf_periods: number | null;
   counts_weight: boolean | null;
   as_of_period: string | null;
   phase_since: string | null;
