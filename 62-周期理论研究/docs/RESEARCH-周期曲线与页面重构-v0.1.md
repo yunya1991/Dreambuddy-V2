@@ -257,9 +257,10 @@ Christiano-Fitzgerald 带通滤波在两端用单边权重近似，端点估计�
 | P0 | 本设计稿 + 线框评审 | 否 | 本文档 |
 | P1 | 合并入口 + 4 Tab；康波相位带 + 游标；5 联 chip；证据/研究建议迁移 | 已完成（2026-12-18，R11：`/dashboard/cycle` 单入口，`/dashboard/cycle-theory` 重定向） | 契约现有字段 |
 | P2 | 前端接 11 减半曲线（`/api/morph/cycle` + `/api/morph/metrics`，只读透传）+ 康波背景线；40 P1b 只做宏观三周期 | 已完成（2026-12-18，R12：代理 `/api/cycle/halving` + `CycleHalvingBranch`，归入基钦分支；11 模块实测 972d/66.58%/恐慌） | 11 服务重启到当前代码后自动出数 |
-| P3 | 采集 BUSINV/ISRATIO/GPDI/HOUST → 带通 + Bry-Boschan → 实际曲线 + 端点降级 | 是 | 18/19 数据层 |
-| P4 | 投影层（仅相位窗口/概率 + fan band），影子标注 | 是 | P3 + 增量检验 |
+| P3 | 采集 BUSINV/ISRATIO/GPDI/HOUST → 带通 + Bry-Boschan → 实际曲线 + 端点降级 | 已完成（2026-12-18，R15：18 域新增采集 + 40 `p1b_theory_cycle.py` + 曲线 Tab 三行；R18 补端点首尾对称保护与相位降级） | 18/19 数据层 |
+| P4 | 投影层（仅相位窗口/概率 + fan band），影子标注 | 已完成（2026-12-18，R16：产物 `projection` 只给时间窗 + 前端淡紫带/chip，`counts_weight=false`） | P3 + 增量检验 |
 | P5 | 契约新增 `halving` 条目（v0.3） | 已完成（2026-12-18，契约 v0.3.0，R9） | 用户确认 |
+| P6 | 曲线重点节点交互（转折点/断点/投影窗/端点区/截止/相位块/里程碑，点击卡内详情） | 已完成（2026-12-18，R19：调研 FRED/NBER、TradingView、AnyChart/ApexCharts 惯例后落地；顺带修复降采样序列静默丢节点） | P3+P4 |
 
 ---
 
