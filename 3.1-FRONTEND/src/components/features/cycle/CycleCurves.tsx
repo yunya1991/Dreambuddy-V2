@@ -125,6 +125,9 @@ export function CycleCurves({ currentYear }: { currentYear: number }) {
         </div>
       </div>
 
+      <div className="text-[10.5px] font-semibold text-slate-300">
+        实际与投影（实线=实际，右端淡紫带=下一转折时间窗口，不计权、非价格）
+      </div>
       <CycleMacroRows />
 
       <div className="border-l-2 border-slate-800 pl-3">
