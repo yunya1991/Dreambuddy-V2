@@ -29,6 +29,13 @@ from core.regime_adapter import resolve_exit_regime  # noqa: E402
 from core.registry import RuleRegistry  # noqa: E402
 from rules.exit_rules import register_default_exit_rules  # noqa: E402
 
+try:  # 11 域 shadow 离场信号只读旁证（FAIL-OPEN：缺文件/异常不阻塞影子巡检）
+    from core.yijing_shadow_exit import latest_by_symbol as _ying_latest  # noqa: E402
+    from core.yijing_shadow_exit import load_shadow_exits as _ying_load  # noqa: E402
+except Exception:  # pragma: no cover
+    _ying_latest = None
+    _ying_load = None
+
 # 标定得到的保守参数（2026-12-01 回测，详见 docs/TECHNICAL_DESIGN.md）
 # 注意：50/23 域是波段持仓（实盘常见 12~17 天），max_hold_time 需按域标定，
 # 此处放宽到 30 天仅供影子观察，避免 P0 误判全部强制平仓。
@@ -155,8 +162,22 @@ def run_once(
     register_default_exit_rules(reg, {})
     engine = ExitEngine(registry=reg, config=config)
 
+    # 11 域「建议离场但未执行」的只读旁证（不参与 13 决策，仅随审计落盘）
+    ying_shadow = {}
+    if _ying_load is not None:
+        try:
+            ying_shadow = _ying_latest(_ying_load(days=2, max_age_sec=86400))
+        except Exception:
+            ying_shadow = {}
+
     now_ts = time.time()
-    summary = {"ts": _now(), "positions": len(positions), "actions": {}, "decisions": []}
+    summary = {
+        "ts": _now(),
+        "positions": len(positions),
+        "actions": {},
+        "decisions": [],
+        "yijing_shadow_symbols": len(ying_shadow),
+    }
     audit_path.parent.mkdir(parents=True, exist_ok=True)
 
     with audit_path.open("a") as fh:
@@ -233,6 +254,8 @@ def run_once(
                 "fee_total": None,
                 "shadow": True,
                 "executed": False,
+                # 11 域 shadow 离场旁证（只读；无信号为 None）
+                "yijing_shadow_exit": ying_shadow.get(p["inst_id"]),
             }
             summary["decisions"].append(rec)
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
