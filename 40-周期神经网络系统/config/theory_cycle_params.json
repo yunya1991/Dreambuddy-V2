@@ -18,13 +18,15 @@
   "kuznets": {
     "series": "HOUST",
     "band_years": [15, 25],
-    "min_phase_ratio": 0.5,
+    "min_phase_ratio": 0.25,
+    "min_half_phase_ratio": 0.4,
     "gate_n_cycles": 2.5
   },
   "juglar": {
     "series": "GPDI",
     "band_years": [7, 11],
-    "min_phase_ratio": 0.5,
+    "min_phase_ratio": 0.25,
+    "min_half_phase_ratio": 0.4,
     "gate_n_cycles": 3.0
   },
   "kitchin": {

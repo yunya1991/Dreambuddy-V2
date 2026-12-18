@@ -10,6 +10,7 @@ import { queryKey, queryStaleTime } from '@/lib/query-keys';
 const PHASE_LABEL: Record<string, string> = {
   expansion: '扩张',
   contraction: '收缩',
+  undetermined_endpoint: '端点未定',
   active_restock: '主动补库',
   passive_restock: '被动补库',
   passive_destock: '被动去库',
@@ -25,6 +26,7 @@ const GATE_LABEL: Record<string, string> = {
 const PHASE_STYLE: Record<string, string> = {
   expansion: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300',
   contraction: 'border-orange-500/35 bg-orange-500/10 text-orange-300',
+  undetermined_endpoint: 'border-slate-600 bg-slate-800/60 text-slate-400',
   active_restock: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300',
   passive_restock: 'border-amber-500/35 bg-amber-500/10 text-amber-300',
   passive_destock: 'border-sky-500/35 bg-sky-500/10 text-sky-300',

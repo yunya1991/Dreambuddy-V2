@@ -139,9 +139,56 @@ def test_bandpass_detects_cycles_and_phase(p1b, params):
     assert block["gate"] == "ok"
     assert block["n_cycles"] >= params["juglar"]["gate_n_cycles"]
     assert block["phase"] in ("expansion", "contraction")
+    assert block["last_confirmed_phase"] == block["phase"]
     assert block["mean_cycle_years"] == pytest.approx(10.0, abs=1.0)
-    assert block["endpoint_low_conf"] is True  # 末端必为端点低置信
+    assert block["endpoint_low_conf"] is False  # 末段转折点已被端点保护挡在识别区外
     assert block["series"]
+
+
+def test_turning_points_endpoint_guard_both_ends(p1b):
+    """端点伪信号：首点必为窗口最大 / 末点必为窗口最小，两者都不得成为转折点。"""
+    keys = [f"{2000 + i // 12:04d}-{i % 12 + 1:02d}" for i in range(240)]
+    cyc = {k: math.cos(2 * math.pi * i / 40) for i, k in enumerate(keys)}
+    for i in range(0, 20):  # 首端单调下行：首点必然是窗口最大值
+        cyc[keys[i]] = 5.0 - 0.1 * i
+    for i in range(200, 240):  # 末端单调下行至全局最小：末点必然是窗口最小值
+        cyc[keys[i]] = 1.0 - 0.05 * (i - 200)
+
+    tps = p1b.turning_points(cyc, 9, 11, 4)
+    months = [tp["t"] for tp in tps]
+    assert months, "合成序列必须仍有转折点"
+    assert keys[0] not in months
+    assert keys[-1] not in months
+    # 末端伪谷被挡住后，最后一个确认转折点是 200 的峰 → 相位只能是收缩
+    assert tps[-1] == {"t": keys[200], "type": "peak"}
+
+
+def test_endpoint_phase_degrades_when_turn_in_guard_zone(p1b, params, monkeypatch):
+    """方案2：转折点落在末端低置信区时，相位不得写 expansion/contraction。"""
+    keys = [f"{2000 + i // 12:04d}-{i % 12 + 1:02d}" for i in range(120)]
+    # 峰在 i=46、谷在 i=106（距末端 13 个观测 = guard，落在相位确认窗口内）
+    cyc = {k: math.cos(2 * math.pi * (i - 46) / 120) for i, k in enumerate(keys)}
+    monkeypatch.setattr(p1b, "bandpass", lambda *_a, **_kw: cyc)
+
+    block = p1b.bandpass_layer("juglar", dict.fromkeys(keys, 1.0), params["juglar"], params)
+    assert block["last_confirmed_turning_point"] == keys[106]
+    assert block["phase"] == "undetermined_endpoint"
+    assert block["last_confirmed_phase"] == "expansion"
+    assert block["last_confirmed_turning_point"] == block["turning_point"]
+    assert block["endpoint_low_conf"] is True
+    assert block["confidence"] == "low"
+
+
+def test_turning_points_rejects_sub_half_period_reversal(p1b):
+    """方案3：峰谷距短于半周期且振幅未扩大 → 视为同一相位内噪声，拒绝该转折。"""
+    keys = [f"{2000 + i // 12:04d}-{i % 12 + 1:02d}" for i in range(120)]
+    cyc = {k: math.cos(2 * math.pi * i / 40) for i, k in enumerate(keys)}
+    # 在峰 40 之后插入 50 的浅坑：峰谷距 10 < min_half=11，振幅 0.05 远小于前一轮 2.0
+    cyc[keys[50]] = cyc[keys[20]] + 0.05
+    tps = p1b.turning_points(cyc, 9, 11, 4)
+    months = [tp["t"] for tp in tps]
+    assert keys[50] not in months
+    assert months == [keys[i] for i in (20, 40, 60, 80, 100)]
 
 
 def test_kitchin_layer_shadow_without_weight(p1b, params):
