@@ -347,6 +347,10 @@ scheduler_data/
 40-周期神经网络系统/execution_state.json
 40-周期神经网络系统/factor_contradiction_priors.json
 40-周期神经网络系统/fund_flow.json
+# 2026-11-22 收口遗漏的两项（p3_leader_resonance / p4b_macro_constraint 产物）：
+# 未忽略即成 stash -u / git clean -fd 的攻击面，2026-12-17 部署曾把 macro_constraint 收走致 P1
+40-周期神经网络系统/leader_resonance.json
+40-周期神经网络系统/macro_constraint.json
 40-周期神经网络系统/meme_platform.json
 40-周期神经网络系统/nn_feedback_consumption.json
 40-周期神经网络系统/resonance_matrix.json
