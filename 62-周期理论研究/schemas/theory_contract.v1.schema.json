@@ -1,0 +1,197 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dreambuddy.local/schemas/theory_contract.v1.schema.json",
+  "title": "theory_contract.v1",
+  "description": "62-周期理论研究 理论契约：周期理论的定义与口径来源，只读，不含方向判断",
+  "type": "object",
+  "required": ["schema", "version", "reviewed_by", "reviewed_at", "nesting", "cycles", "asset_mapping", "consumer_rules"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "theory_contract.v1" },
+    "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
+    "reviewed_by": {
+      "type": "string",
+      "description": "人工评审签署者；禁止脚本自动写入；pending-human-review 视为未定稿"
+    },
+    "reviewed_at": { "type": "string", "format": "date" },
+    "changelog": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["version", "date", "change"],
+        "properties": {
+          "version": { "type": "string" },
+          "date": { "type": "string", "format": "date" },
+          "change": { "type": "string" }
+        }
+      }
+    },
+    "disclaimer": { "type": "string" },
+    "nesting": {
+      "type": "object",
+      "required": ["ratio", "consistency_rule", "evidence_level"],
+      "properties": {
+        "ratio": { "type": "string" },
+        "ratio_meaning": { "type": "string" },
+        "consistency_rule": { "type": "string" },
+        "evidence_level": { "$ref": "#/$defs/evidence" },
+        "note": { "type": "string" }
+      }
+    },
+    "cycles": {
+      "type": "object",
+      "required": ["kondratieff", "kuznets", "juglar", "kitchin", "halving"],
+      "additionalProperties": false,
+      "properties": {
+        "kondratieff": { "$ref": "#/$defs/cycle" },
+        "kuznets": { "$ref": "#/$defs/cycle" },
+        "juglar": { "$ref": "#/$defs/cycle" },
+        "kitchin": { "$ref": "#/$defs/cycle" },
+        "halving": { "$ref": "#/$defs/cycle" }
+      }
+    },
+    "asset_mapping": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["cycle", "phase", "claim", "evidence_level", "apply_scope"],
+        "properties": {
+          "cycle": { "enum": ["kondratieff", "kuznets", "juglar", "kitchin"] },
+          "phase": { "type": "string" },
+          "claim": { "type": "string" },
+          "evidence_level": { "$ref": "#/$defs/evidence" },
+          "apply_scope": { "enum": ["display_only", "prior", "modulator"] },
+          "note": { "type": "string" }
+        }
+      }
+    },
+    "consumer_rules": {
+      "type": "object",
+      "required": ["read_only", "fail_open", "must_not"],
+      "properties": {
+        "allowed_consumers": { "type": "array", "items": { "type": "string" } },
+        "read_only": { "const": true },
+        "fail_open": { "type": "string" },
+        "must_not": {
+          "type": "array",
+          "items": { "type": "string" },
+          "contains": { "const": "产生方向票" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "evidence": { "enum": ["A", "B", "C", "D"] },
+    "cycle": {
+      "type": "object",
+      "required": ["definition", "evidence_level", "compute_policy", "methods", "data_requirements", "empirical"],
+      "properties": {
+        "definition": {
+          "type": "object",
+          "required": ["length_years", "driver"],
+          "properties": {
+            "length_years": {
+              "type": "array",
+              "items": { "type": "number" },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "driver": { "type": "string" }
+          }
+        },
+        "evidence_level": { "$ref": "#/$defs/evidence" },
+        "primary_source": { "type": "string" },
+        "disputes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["item", "alternatives", "resolution"],
+            "properties": {
+              "item": { "type": "string" },
+              "alternatives": {
+                "type": "array",
+                "minItems": 2,
+                "items": {
+                  "type": "object",
+                  "required": ["value"],
+                  "properties": {
+                    "value": { "type": "string" },
+                    "source": { "type": "string" }
+                  }
+                }
+              },
+              "resolution": { "type": "string" }
+            }
+          }
+        },
+        "phase_table_version": { "type": "string" },
+        "phase_table": { "type": "object" },
+        "compute_policy": {
+          "type": "object",
+          "required": ["allowed", "forbidden"],
+          "properties": {
+            "allowed": {
+              "type": "array",
+              "items": {
+                "enum": ["background_label", "phase_prior", "modulator", "shadow_record_only", "none"]
+              }
+            },
+            "forbidden": {
+              "type": "array",
+              "items": { "type": "string" },
+              "contains": { "const": "direction_vote" }
+            },
+            "unlock_condition": { "type": "string" }
+          }
+        },
+        "methods": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string" },
+              "params": { "type": "object" },
+              "note": { "type": "string" },
+              "trap": { "type": "string" }
+            }
+          }
+        },
+        "data_requirements": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "series": { "type": "string" },
+              "item": { "type": "string" },
+              "span": { "type": "string" },
+              "rows": { "type": "number" },
+              "cycles_est": { "type": "number" },
+              "status": {
+                "enum": [
+                  "collected",
+                  "available-not-collected",
+                  "unavailable",
+                  "unavailable-without-api-key",
+                  "unverified"
+                ]
+              },
+              "impact": { "type": "string" }
+            }
+          }
+        },
+        "empirical": {
+          "type": "object",
+          "required": ["date", "verdict"],
+          "properties": {
+            "date": { "type": "string", "format": "date" },
+            "verdict": { "type": "string" },
+            "basis": { "type": "string" },
+            "detail": { "type": "string" },
+            "consequence": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}

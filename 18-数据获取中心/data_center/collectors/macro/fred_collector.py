@@ -58,6 +58,10 @@ class FredCollector(BaseCollector):
         "ECBDFR",  # ECB 存款便利利率
         "ECBMLFR",  # ECB 主要再融资利率
         "IRSTCI01JPM156N",  # 日本央行政策目标利率
+        # 62 理论周期 P3（SPEC-62 R15）：库兹涅茨 / 基钦 代理序列，月频全历史
+        "HOUST",  # 新屋开工（千套，1959-01→）库兹涅茨主代理，约 3.3 轮
+        "BUSINV",  # 企业库存总额（百万美元，1992-01→）基钦库存侧
+        "ISRATIO",  # 库存/销售比（1992-01→）基钦销售侧（销售 = BUSINV / ISRATIO）
     )
 
     def __init__(self, config: dict | None = None):

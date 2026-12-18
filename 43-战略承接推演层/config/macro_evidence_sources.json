@@ -45,7 +45,9 @@
       "field": "cycle4y_t_rel",
       "ttl_seconds": 86400,
       "min_samples": 200,
-      "missing": "default"
+      "missing": "default",
+      "proxy_domain": "price_position_1460d",
+      "note": "本字段是近 1460 日价格区间位置（0=区间底 / 1=区间顶），不是减半相位；减半周期唯一计算源为 11-易经推理系统 /api/morph/cycle（62 契约 v0.5.0 halving.canonical_source）。二者同名不同义，禁止互相替代或混算"
     },
     {
       "id": "ma200_distance_percentile",

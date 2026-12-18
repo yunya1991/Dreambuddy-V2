@@ -46,6 +46,8 @@ const ALL_NAV_ITEMS: NavItem[] = [
     section: 'platform',
     matchPaths: ['/dashboard/visual/technical'],
   },
+  // 62 理论口径 × 40 运行时：单入口「周期」（总览/曲线/证据/研究建议），不产方向票
+  { id: 'cycle', label: '周期', href: '/dashboard/cycle', icon: '🌀', section: 'platform', matchPaths: ['/dashboard/cycle-theory'] },
   { id: 'ranking', label: '今日热门资产', href: '/dashboard/ranking', icon: '🔥', section: 'platform' },
   // 三屏系统：2026-11-15 暂不在前端展示（代码/路由保留），恢复时把 hidden 改为 false
   { id: 'three-screens', label: '三屏系统', href: '/dashboard/three-screens', icon: '🖥', section: 'platform', hidden: true },

@@ -21,6 +21,7 @@ def test_series_registered_matches_flow_collector_plus_five_domain():
     # 原有 4 序列 + 易经五维 6 个 + PAYEMS + B 阶段 gap 数据 4 个（ICSA/WTREGEN/JTSQUR/JTSJOL）
     # + 劳动力市场分项 2 个（UNRATE 失业率 / CIVPART 参与率，支撑 nfp.unemployment_participation）
     # + B 方案 batch-2 扩源 11 个（零售/GDP分项/海外央行，SPEC-29 §7.1）
+    # + 62 理论周期 P3 代理 3 个（HOUST 库兹涅茨 / BUSINV+ISRATIO 基钦，SPEC-62 R15）
     assert set(FredCollector.SERIES) == {
         "FEDFUNDS",
         "RRPONTSYD",
@@ -50,6 +51,9 @@ def test_series_registered_matches_flow_collector_plus_five_domain():
         "ECBDFR",
         "ECBMLFR",
         "IRSTCI01JPM156N",
+        "HOUST",
+        "BUSINV",
+        "ISRATIO",
     }
 
 
@@ -86,13 +90,30 @@ def test_fetch_returns_datarecord(mocker):
     assert r.raw["series_id"] == "FEDFUNDS"
 
 
-def test_no_api_key_returns_empty(mocker, monkeypatch):
+def test_no_api_key_falls_back_to_fredgraph_csv(mocker, monkeypatch):
+    """无 Key 时走 fredgraph.csv 免 Key 端点降级（2026-11-06 修复静默失败）。"""
     mocker.patch(FRED_MOD)
     monkeypatch.delenv("FRED_API_KEY", raising=False)
+    csv_resp = mocker.Mock(
+        status_code=200,
+        text="observation_date,FEDFUNDS\n2026-07-01,5.0\n2026-08-01,5.25\n",
+    )
+    http_get = mocker.patch(
+        "data_center.collectors.macro.fred_collector.requests.get", return_value=csv_resp
+    )
 
     c = FredCollector()  # 无 config 且无环境变量
-    assert c.is_available() is False
-    assert c.fetch({"series": "FEDFUNDS"}) == []  # 无 Key 降级，不抛异常
+    assert c.is_available() is True  # CSV 端点始终可用
+    recs = c.fetch({"series": "FEDFUNDS"})
+
+    assert len(recs) == 1
+    assert recs[0].metrics["value"] == 5.25  # 默认模式只取最新值
+    assert recs[0].raw["via"] == "fredgraph_csv"
+    assert http_get.call_args.kwargs["params"] == {"id": "FEDFUNDS"}
+
+    # CSV 端点无数据时降级为空列表，不抛异常
+    http_get.return_value = mocker.Mock(status_code=200, text="observation_date,FEDFUNDS\n")
+    assert c.fetch({"series": "FEDFUNDS"}) == []
 
 
 def test_rate_limit_raises(mocker):
