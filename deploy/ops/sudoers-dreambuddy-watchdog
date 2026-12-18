@@ -1,0 +1,5 @@
+# 15-监控告警系统 watchdog 自愈白名单（dreambuddy-watchdog.service 以 luke 运行）
+# 仅允许 start exit23：不含 stop / restart / 其他单元，避免自愈脚本获得超范围权限。
+# 安装：sudo install -o root -g root -m 0440 deploy/ops/sudoers-dreambuddy-watchdog \
+#        /etc/sudoers.d/dreambuddy-watchdog && sudo visudo -c
+luke ALL=(root) NOPASSWD: /usr/bin/systemctl start dreambuddy-exit23
