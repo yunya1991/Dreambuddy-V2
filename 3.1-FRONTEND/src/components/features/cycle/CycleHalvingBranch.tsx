@@ -179,6 +179,10 @@ export function CycleHalvingBranch() {
 
       <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 sm:grid-cols-4">
         <div className="flex items-baseline justify-between border-b border-slate-800/60 pb-0.5 text-[10.5px]">
+          <span className="text-slate-500">锚定减半日</span>
+          <span className="font-mono text-slate-300">{halvingDate}</span>
+        </div>
+        <div className="flex items-baseline justify-between border-b border-slate-800/60 pb-0.5 text-[10.5px]">
           <span className="text-slate-500">当前阶段</span>
           <span className="text-slate-300">{stageName}</span>
         </div>
@@ -192,10 +196,6 @@ export function CycleHalvingBranch() {
         <div className="flex items-baseline justify-between border-b border-slate-800/60 pb-0.5 text-[10.5px]">
           <span className="text-slate-500">进度</span>
           <span className="font-mono text-slate-300">{progress !== null ? `${(progress * 100).toFixed(1)}%` : '—'}</span>
-        </div>
-        <div className="flex items-baseline justify-between border-b border-slate-800/60 pb-0.5 text-[10.5px]">
-          <span className="text-slate-500">锚定减半日</span>
-          <span className="font-mono text-slate-300">{halvingDate}</span>
         </div>
       </div>
 

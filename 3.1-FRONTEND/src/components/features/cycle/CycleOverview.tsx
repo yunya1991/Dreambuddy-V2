@@ -364,7 +364,7 @@ export function CycleOverview({ currentYear }: { currentYear: number }) {
                 </>
               ) : (
                 <div className="absolute inset-0 flex items-center justify-center bg-slate-800/20 text-[10px] text-slate-600">
-                  11 域未就绪（fail-open，不补造）
+                  40 产物未就绪（fail-open，不补造）
                 </div>
               )}
             </TimelineRow>

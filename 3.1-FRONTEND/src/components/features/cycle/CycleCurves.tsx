@@ -1,7 +1,7 @@
 'use client';
 
 // 周期曲线（P3：零计算）
-// 康波相位带读契约；宏观三周期读 40 P1b 产物（theory_cycle.json）；减半分支读 11 域
+// 康波相位带读契约；宏观三周期与减半分支都读 40 P1b 产物（theory_cycle.json）
 // 红线：不画价格目标、不做滤波自算、不做统计投影
 
 import { useEffect, useState } from 'react';
@@ -86,7 +86,7 @@ export function CycleCurves({ currentYear }: { currentYear: number }) {
   return (
     <div className="space-y-3">
       <div className="rounded-lg border border-amber-700/40 bg-amber-950/25 px-3 py-2 text-[11px] text-amber-300/90">
-        P1 康波相位带来自契约人工相位表；P2 已接入 11 域减半分支；P3
+        P1 康波相位带来自契约人工相位表；P2 减半分支已改读 40 产物（2026-12-19 起不再读 11）；P3
         已接入宏观三周期（库兹涅茨 / 朱格拉 / 基钦，40 P1b 产物）；P4 已接入相位投影（右端浅带 =
         下一转折时间窗，历史均长外推、不计权）；P5 重点节点可点（相位块 / 转折点 / 结构性断点 /
         投影窗 / 端点区 / 数据截止 / 减半里程碑），点开看阶段与判定口径。任何图都不表示价格。
@@ -208,7 +208,7 @@ export function CycleCurves({ currentYear }: { currentYear: number }) {
       <CycleMacroRows />
 
       <div className="border-l-2 border-slate-800 pl-3">
-        <div className="mb-1.5 text-[10px] text-slate-500">└ 基钦分支 · 4 年减半（供给侧时间锚，P2 已接入 11 域）</div>
+        <div className="mb-1.5 text-[10px] text-slate-500">└ 基钦分支 · 4 年减半（供给侧时间锚，只读 40 产物）</div>
         <CycleHalvingBranch />
       </div>
 
