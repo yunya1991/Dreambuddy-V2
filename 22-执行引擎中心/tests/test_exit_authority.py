@@ -413,6 +413,34 @@ def test_same_entry_price_new_round_resets_trailing_state(tmp_path):
     assert abs(saved["positions"]["BTC-USDT-SWAP|long"]["opened_at"] - float(opened_ms)) < 2000
 
 
+def test_legacy_state_without_opened_at_is_reset(tmp_path):
+    """升级前写入的老状态没有 opened_at → 必须按陈旧状态作废。
+
+    否则老 key（如 ARB-USDT-SWAP|long 的残留）在下一次开仓时
+    带着 trailing_stop_price=入场价 复活，新仓一开就被平掉。
+    """
+    stale = {
+        "positions": {
+            "BTC-USDT-SWAP|long": {
+                "entry_price": 100.0,
+                "mfe_pnl_pct": 0.02,
+                "trailing_armed": True,
+                "trailing_stop_price": 100.0,
+                "px_window": [100.0, 130.0],
+            }
+        }
+    }
+    (tmp_path / "state.json").write_text(json.dumps(stale), encoding="utf-8")
+    authority, _gateway, engine, _okx = _authority(tmp_path, action="hold")
+
+    authority.run_once()
+
+    position = engine.calls[0]["position"]
+    assert position.trailing_armed is False
+    assert position.trailing_stop_price == 0.0
+    assert position.mfe_pnl_pct == 0.0
+
+
 def test_same_round_keeps_trailing_state(tmp_path):
     """同一持仓轮次（cTime 不变）不得误清跟踪状态。"""
     opened_ms = _positions()[0]["cTime"]
@@ -561,6 +589,8 @@ def test_real_13_p3_trailing_close_reaches_gateway(tmp_path):
         "positions": {
             "BTC-USDT-SWAP|long": {
                 "entry_price": 100.0,
+                # 同一持仓轮次（cTime 一致）才允许沿用跟踪状态
+                "opened_at": float(positions[0]["cTime"]),
                 "exit_regime": "trend",
                 "mfe_pnl_pct": 0.10,
                 "trailing_armed": True,

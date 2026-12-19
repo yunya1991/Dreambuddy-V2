@@ -773,8 +773,10 @@ class ExitAuthority:
         # 上一轮 trailing_armed/trailing_stop_price 残留会让新仓一开就"已武装"，
         # 价格微动即触发跟踪止损（2026-12-18 ARB 两次 2.8min 内平仓的根因）。
         # 用交易所持仓开仓时间 cTime 作为「持仓轮次」身份，轮次变化即作废跟踪状态。
+        # 老状态文件没有 opened_at（升级前写入）→ 一律视为陈旧：宁可丢掉一次
+        # mfe 重建，也不能让上一轮的 trailing_stop_price（可能等于入场价）继续生效。
         st_opened = float(st.get("opened_at") or 0)
-        if ctime_ms > 0 and st_opened > 0 and abs(ctime_ms - st_opened) > 1000:
+        if ctime_ms > 0 and (st_opened <= 0 or abs(ctime_ms - st_opened) > 1000):
             st = {}
 
         # 真实 ATR 注入（开关 on 才启用，FAIL-OPEN 回退常量 0.02）
