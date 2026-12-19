@@ -269,7 +269,9 @@ class EvolutionExitLoop:
                 current_price, position_usdt = _gone
                 if current_price <= 0:
                     if on_ghost is not None:
-                        _ghost_px, _ghost_reason = self._resolve_ghost_exit(inst_id, entry_price)
+                        _ghost_px, _ghost_reason = self._resolve_ghost_exit(
+                            inst_id, entry_price, pos_side
+                        )
                         on_ghost(pos, _ghost_px, _ghost_reason)
                     self._cleanup_engine_state(pos)
                     return {"status": "skipped", "reason": "ghost_position"}
@@ -371,17 +373,19 @@ class EvolutionExitLoop:
         return {"status": "skipped", "reason": f"unsupported_action:{decision.action}"}
 
     # ── 子步骤 ────────────────────────────────────────────────────
-    def _resolve_ghost_exit(self, inst_id: str, entry_price: float) -> tuple[float, str]:
-        """幽灵仓落账价与归因。
+    def _resolve_ghost_exit(
+        self, inst_id: str, entry_price: float, pos_side: str = ""
+    ) -> tuple[float, str]:
+        """幽灵仓落账价与归因（粗判，最终归因由 22 网关按成交/条件单证据裁定）。
 
         返回 ``(px, exit_reason)``：
 
-        - 取到交易所真实成交价 → ``exchange_sltp``：交易所侧 SL/TP/外部平仓的
-          正常成交回填，属预期行为，只做账本对齐，不应当作异常告警；
+        - 取到交易所真实成交价 → ``exchange_sltp``：交易所侧平仓成交回填，
+          属预期行为，只做账本对齐，不应当作异常告警；
         - 无成交或成交价失真 → ``ghost_exchange_flat``：无法解释的账本残留，
           需要人工核对成交回填。
 
-        原实现直接用 entry_price，导致所有被交易所 SL/TP 成交的仓位
+        原实现直接用 entry_price，导致所有被交易所平仓的仓位
         在账本上记为"平进平出"，已实现盈亏与反思样本失真。
         """
         if not inst_id or self._okx is None or entry_price <= 0:
@@ -392,6 +396,20 @@ class EvolutionExitLoop:
         try:
             _r = fn(inst_id, limit=10)
             _fills = (_r or {}).get("fills") or []
+            # 只认「平仓方向」的成交：pos_side 一致 + side 为平仓侧，
+            # 否则会把开仓成交/反向成交当成平仓价；字段缺失（老桩/精简返回）
+            # 视为「无法判断」而非「不匹配」，保持向后兼容。
+            _side = "" if not pos_side else ("sell" if pos_side.lower() == "long" else "buy")
+            _fills = [
+                f
+                for f in _fills
+                if str(f.get("pos_side") or "").lower() in ("", str(pos_side).lower())
+                and (
+                    not _side
+                    or not str(f.get("side") or "").strip()
+                    or str(f.get("side") or "").lower() == _side
+                )
+            ]
             if not _fills:
                 return entry_price, "ghost_exchange_flat"
             _px = float(_fills[0].get("fill_px") or 0)

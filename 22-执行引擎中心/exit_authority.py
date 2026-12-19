@@ -514,6 +514,8 @@ class ExitAuthority:
             latches = [str(x) for x in (st.get("reduce_latched") or [])]
             state["positions"][key] = {
                 "entry_price": position.entry_price,
+                # 持仓轮次身份（交易所 cTime）：均价相同但换了仓也必须重置跟踪状态
+                "opened_at": position.metadata.get("_opened_at", 0.0),
                 "mfe_pnl_pct": position.mfe_pnl_pct,
                 "trailing_armed": position.trailing_armed,
                 "trailing_stop_price": position.trailing_stop_price,
@@ -767,6 +769,14 @@ class ExitAuthority:
             ctime_ms = 0.0
         age = max(0.0, now_ts - ctime_ms / 1000.0) if ctime_ms > 0 else 0.0
 
+        # 均价几乎相同（如 ARB 0.11→0.11 反复开）时上面的均价漂移检测会漏判，
+        # 上一轮 trailing_armed/trailing_stop_price 残留会让新仓一开就"已武装"，
+        # 价格微动即触发跟踪止损（2026-12-18 ARB 两次 2.8min 内平仓的根因）。
+        # 用交易所持仓开仓时间 cTime 作为「持仓轮次」身份，轮次变化即作废跟踪状态。
+        st_opened = float(st.get("opened_at") or 0)
+        if ctime_ms > 0 and st_opened > 0 and abs(ctime_ms - st_opened) > 1000:
+            st = {}
+
         # 真实 ATR 注入（开关 on 才启用，FAIL-OPEN 回退常量 0.02）
         atr_source = "default_constant_2pct"
         atr_updated_at: Optional[float] = None
@@ -818,6 +828,8 @@ class ExitAuthority:
                 # 新鲜度时间戳（_build_position 返回值无 state 直接写回，
                 # 持久化在 run_once 的 state["positions"][key] 里）
                 "_atr_updated_at": atr_updated_at,
+                # 持仓轮次身份：下一 tick 用它与交易所 cTime 比对，变化即重置
+                "_opened_at": ctime_ms,
             },
         )
 

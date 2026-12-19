@@ -67,10 +67,19 @@ class LedgerGuards:
 
     def cooldown(self, inst_id: str, direction: str = "") -> tuple[bool, str]:
         fn = getattr(self._gateway, "is_in_cooldown", None)
-        if not callable(fn) or not fn(str(inst_id), self._cooldown_sec):
-            return False, ""
-        row = self._gateway.get_cooldown(str(inst_id)) or {}
-        return True, str(row.get("exit_reason") or "in_cooldown")
+        if callable(fn) and fn(str(inst_id), self._cooldown_sec):
+            row = self._gateway.get_cooldown(str(inst_id)) or {}
+            return True, str(row.get("exit_reason") or "in_cooldown")
+        # 连亏禁开：同一标的连续亏损平仓后长期禁开（闸门同源 22 账本 fills），
+        # 避免「冷静期到期→重开→再止损」在 23 域继续发生。
+        ban = getattr(self._gateway, "loss_streak_ban_remaining", None)
+        if callable(ban):
+            try:
+                if float(ban(str(inst_id))) > 0:
+                    return True, "loss_streak_ban"
+            except (TypeError, ValueError):
+                pass
+        return False, ""
 
     def subpool(self) -> dict[str, int]:
         rows = self._open_positions()

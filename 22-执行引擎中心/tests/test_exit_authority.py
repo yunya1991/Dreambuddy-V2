@@ -378,6 +378,67 @@ def test_entry_change_resets_tracking_state(tmp_path):
     assert saved["positions"]["BTC-USDT-SWAP|long"]["reduce_latched"] == []
 
 
+def test_same_entry_price_new_round_resets_trailing_state(tmp_path):
+    """均价相同但换了持仓轮次（cTime 变化）→ 旧 trailing 状态必须作废。
+
+    2026-12-18 ARB：平仓后 8h 冷却到期重开，均价同为 0.11，旧的
+    trailing_armed/trailing_stop_price（≈入场价）残留，新仓一开即"已武装"，
+    价格微动就被 13 域跟踪止损平掉。
+    """
+    opened_ms = _positions()[0]["cTime"]
+    stale = {
+        "positions": {
+            "BTC-USDT-SWAP|long": {
+                "entry_price": 100.0,
+                "opened_at": float(opened_ms) - 8 * 3600 * 1000,
+                "mfe_pnl_pct": 0.5,
+                "trailing_armed": True,
+                "trailing_stop_price": 110.0,
+                "px_window": [100.0, 130.0],
+                "reduce_latched": ["reduce:take_profit_barrier"],
+            }
+        }
+    }
+    (tmp_path / "state.json").write_text(json.dumps(stale), encoding="utf-8")
+    authority, _gateway, engine, _okx = _authority(tmp_path, action="hold")
+
+    authority.run_once()
+
+    position = engine.calls[0]["position"]
+    assert position.trailing_armed is False
+    assert position.trailing_stop_price == 0.0
+    assert position.mfe_pnl_pct == 0.0
+    assert position.metadata.get("_px_window") == []
+    saved = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))
+    assert abs(saved["positions"]["BTC-USDT-SWAP|long"]["opened_at"] - float(opened_ms)) < 2000
+
+
+def test_same_round_keeps_trailing_state(tmp_path):
+    """同一持仓轮次（cTime 不变）不得误清跟踪状态。"""
+    opened_ms = _positions()[0]["cTime"]
+    state = {
+        "positions": {
+            "BTC-USDT-SWAP|long": {
+                "entry_price": 100.0,
+                "opened_at": float(opened_ms),
+                "mfe_pnl_pct": 0.5,
+                "trailing_armed": True,
+                "trailing_stop_price": 105.0,
+                "px_window": [100.0, 130.0],
+            }
+        }
+    }
+    (tmp_path / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    authority, _gateway, engine, _okx = _authority(tmp_path, action="hold")
+
+    authority.run_once()
+
+    position = engine.calls[0]["position"]
+    assert position.trailing_armed is True
+    assert position.trailing_stop_price == 105.0
+    assert position.mfe_pnl_pct == 0.5
+
+
 def test_open_lot_strategy_is_unique_and_read_only(tmp_path):
     db_path = tmp_path / "ledger.db"
     conn = sqlite3.connect(db_path)

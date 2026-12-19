@@ -344,6 +344,54 @@ def test_gateway_is_in_cooldown_reads_ledger(tmp_path, monkeypatch):
     assert gw.is_in_cooldown("BTC-USDT-SWAP", 0) is False
 
 
+def test_loss_streak_ban_after_two_consecutive_loss_closes(tmp_path):
+    """连续 2 次全平都亏损 → 从最近一次平仓起禁开 24h（防反复割肉）。"""
+    led = _ledger(tmp_path)
+    for _ in range(2):
+        led.record_open("ARB-USDT-SWAP", "short", 10, 0.11)
+        led.apply_partial_close("ARB-USDT-SWAP", "short", 10, 0.112)
+
+    remain = led.loss_streak_ban_remaining("ARB-USDT-SWAP", max_losses=2, ban_hours=24)
+    assert remain > 23 * 3600
+    # 其他标的互不影响
+    assert led.loss_streak_ban_remaining("BTC-USDT-SWAP", max_losses=2, ban_hours=24) == 0.0
+
+
+def test_loss_streak_resets_after_profit_close(tmp_path):
+    """中间夹一次盈利平仓即中断连亏，不再禁开。"""
+    led = _ledger(tmp_path)
+    led.record_open("ARB-USDT-SWAP", "short", 10, 0.11)
+    led.apply_partial_close("ARB-USDT-SWAP", "short", 10, 0.112)  # 亏损
+    led.record_open("ARB-USDT-SWAP", "short", 10, 0.11)
+    led.apply_partial_close("ARB-USDT-SWAP", "short", 10, 0.108)  # 盈利
+    led.record_open("ARB-USDT-SWAP", "short", 10, 0.11)
+    led.apply_partial_close("ARB-USDT-SWAP", "short", 10, 0.112)  # 亏损
+
+    assert led.loss_streak_ban_remaining("ARB-USDT-SWAP", max_losses=2, ban_hours=24) == 0.0
+
+
+def test_loss_streak_ban_requires_enough_history(tmp_path):
+    """只有 1 次亏损平仓时不得禁开（阈值未达）。"""
+    led = _ledger(tmp_path)
+    led.record_open("ARB-USDT-SWAP", "short", 10, 0.11)
+    led.apply_partial_close("ARB-USDT-SWAP", "short", 10, 0.112)
+
+    assert led.loss_streak_ban_remaining("ARB-USDT-SWAP", max_losses=2, ban_hours=24) == 0.0
+
+
+def test_gateway_loss_streak_ban_reads_ledger(tmp_path, monkeypatch):
+    monkeypatch.setenv("POSITION_LEDGER_PATH", str(tmp_path / "ls.db"))
+    gw = TradeExecutionGateway(okx_client=_OkxWithPositions(), audit_path=tmp_path / "a.jsonl")
+    assert gw.loss_streak_ban_remaining("BTC-USDT-SWAP") == 0.0
+
+    led = gw._get_ledger()
+    for _ in range(2):
+        led.record_open("BTC-USDT-SWAP", "long", 10, 100.0)
+        led.apply_partial_close("BTC-USDT-SWAP", "long", 10, 99.0)
+
+    assert gw.loss_streak_ban_remaining("BTC-USDT-SWAP") > 0.0
+
+
 def test_reconcile_ghost_close_uses_real_fill_price(tmp_path):
     """交易所侧平仓（SL/TP/外部）不再按均价落账，改为真实成交价 + 已实现盈亏。"""
     led = _ledger(tmp_path)

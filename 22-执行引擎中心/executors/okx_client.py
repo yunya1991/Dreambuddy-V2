@@ -610,7 +610,7 @@ class OKXSimulatedClient:
                 "px": px,
                 "estimated_price": estimated_price,
                 "reason": reason,
-                "ord_id": f"dry_run_{int(time.time()*1000)}",
+                "ord_id": f"dry_run_{int(time.time() * 1000)}",
             }
             self._audit_log(
                 "place_order_dry", body, {"code": "0", "msg": "dry_run", "data": [dry_result]}
@@ -838,7 +838,7 @@ class OKXSimulatedClient:
                 "sz": sz_s,
                 "side": side,
                 "reduceOnly": "true",
-                "algoClOrdId": f"UTP_{ts+1}",
+                "algoClOrdId": f"UTP_{ts + 1}",
                 "triggerPx": f"{float(take_profit_px):g}",
                 "triggerPxType": "last",
                 "orderPx": "-1",
@@ -1160,7 +1160,7 @@ class OKXSimulatedClient:
                     "take_profit_px": take_profit_px,
                     "sz": sz,
                     "side": side,
-                    "algo_id": f"dry_oco_{int(time.time()*1000)}",
+                    "algo_id": f"dry_oco_{int(time.time() * 1000)}",
                 }
             else:
                 r = self._post("/api/v5/trade/order-algo", body)
@@ -1227,7 +1227,7 @@ class OKXSimulatedClient:
                     "trigger_px": stop_loss_px,
                     "sz": sz,
                     "side": sl_side,
-                    "algo_id": f"dry_sl_{int(time.time()*1000)}",
+                    "algo_id": f"dry_sl_{int(time.time() * 1000)}",
                 }
             else:
                 r = self._post("/api/v5/trade/order-algo", body)
@@ -1304,7 +1304,7 @@ class OKXSimulatedClient:
                 "trigger_px": take_profit_px,
                 "sz": sz,
                 "side": tp_side,
-                "algo_id": f"dry_tp_{int(time.time()*1000)}",
+                "algo_id": f"dry_tp_{int(time.time() * 1000)}",
             }
         else:
             r = self._post("/api/v5/trade/order-algo", body)
@@ -1402,7 +1402,7 @@ class OKXSimulatedClient:
             sz=reduce_sz,
             pos_side=pos_side,
             tag=tag,
-            reason=reason or f"bcrm_reduce_{int(reduce_ratio*100)}pct",
+            reason=reason or f"bcrm_reduce_{int(reduce_ratio * 100)}pct",
         )
         result["reduce_ratio"] = reduce_ratio
         result["original_pos"] = full_sz
@@ -1629,6 +1629,10 @@ class OKXSimulatedClient:
                 "fee": float(d.get("fee", 0) or 0),
                 "pnl": float(d.get("pnl", 0) or 0),
                 "ts": int(d.get("ts", 0) or 0),
+                # 平仓来源归因证据：系统单带 tag，人工单 tag 为空
+                "tag": str(d.get("tag", "") or ""),
+                "ord_type": str(d.get("ordType", "") or ""),
+                "cl_ord_id": str(d.get("clOrdId", "") or ""),
             }
             for d in r.get("data", [])
         ]
@@ -1678,7 +1682,7 @@ class OKXSimulatedClient:
 
         action = bcrm_result.get("action", "hold")
         reason = (
-            f"卦象:{bcrm_result.get('hexagram','?')} 两仪:{bcrm_result.get('two_yi_state','?')}"
+            f"卦象:{bcrm_result.get('hexagram', '?')} 两仪:{bcrm_result.get('two_yi_state', '?')}"
         )
         stop_loss_px = bcrm_result.get("stop_loss_px", 0)
         take_profit_px = bcrm_result.get("take_profit_px", 0)
@@ -1797,13 +1801,11 @@ class OKXSimulatedClient:
     def get_performance_summary(self) -> Dict:
         """模拟交易绩效汇总"""
         logs = self.get_audit_logs(limit=1000)
-        trade_logs = [
-            l for l in logs if l.get("action", "").startswith("place_order")  # noqa: E741
-        ]  # noqa: E741
+        trade_logs = [row for row in logs if row.get("action", "").startswith("place_order")]
 
         total_orders = len(trade_logs)
-        dry_run_count = sum(1 for l in trade_logs if l.get("dry_run"))  # noqa: E741
-        sim_count = sum(1 for l in trade_logs if l.get("simulated"))  # noqa: E741
+        dry_run_count = sum(1 for row in trade_logs if row.get("dry_run"))
+        sim_count = sum(1 for row in trade_logs if row.get("simulated"))
 
         return {
             "total_orders": total_orders,

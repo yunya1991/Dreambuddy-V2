@@ -77,6 +77,9 @@ DEFAULT_TP_PCT = 3.0
 COOLDOWN_HOURS = float(os.environ.get("22_LIVE_COOLDOWN_HOURS", "8"))
 # 平仓冷静期：同标的距 22 账本最近一次全平不足该秒数则禁止再开（与 23 域同口径）
 CLOSE_COOLDOWN_SEC = float(os.environ.get("22_LIVE_CLOSE_COOLDOWN_SEC", "1800"))
+# 连亏禁开：同标的连续 N 次全平都亏损则禁开 H 小时（与 22 网关同口径，共用 env）
+LOSS_STREAK_MAX = int(os.environ.get("22_LOSS_STREAK_MAX", "2"))
+LOSS_STREAK_BAN_HOURS = float(os.environ.get("22_LOSS_STREAK_BAN_HOURS", "24"))
 
 # SL/TP 间距按标的类别/标的配置（live_symbols.json sl_tp），避免固定 1.5% 被日内噪音扫损
 _SL_TP_CFG = _REGISTRY.get("sl_tp") or {}
@@ -416,6 +419,26 @@ def _close_cooldown_remaining(symbol: str) -> float:
     return max(_close_ts + sec - time.time(), 0.0)
 
 
+def _loss_streak_ban_remaining(symbol: str) -> float:
+    """返回该标的连亏禁开剩余秒数（0 表示可开仓）。
+
+    连续 LOSS_STREAK_MAX 次全平都亏损 → 从最近一次平仓起禁开
+    LOSS_STREAK_BAN_HOURS。数据源同为 22 PositionLedger.fills，
+    与平仓冷静期互补：后者只盯时间窗，前者盯「这只票最近一直在亏」。
+    """
+    if LOSS_STREAK_MAX <= 0 or LOSS_STREAK_BAN_HOURS <= 0:
+        return 0.0
+    ledger = _get_close_cooldown_ledger()
+    fn = getattr(ledger, "loss_streak_ban_remaining", None) if ledger is not None else None
+    if not callable(fn):
+        return 0.0
+    try:
+        return float(fn(str(symbol), LOSS_STREAK_MAX, LOSS_STREAK_BAN_HOURS))
+    except (TypeError, ValueError) as exc:
+        print(f"[x1] 连亏禁开查询失败(FAIL-OPEN): {exc}", file=sys.stderr)
+        return 0.0
+
+
 def _position_guard(decision: dict[str, Any], status: dict[str, Any]) -> str | None:
     """同标的已有仓位则跳过，避免每轮重复开仓（status 复用本轮持仓快照）。"""
     if not status.get("ok"):
@@ -547,6 +570,27 @@ def run(outbox: Path, dry_run: bool, limit: int) -> dict[str, Any]:
                 "skip",
                 reason_category="wait_trigger_not_fired",
                 data={"reason": "close_cooldown", "remaining_sec": int(close_remain)},
+            )
+            continue
+
+        # 连亏禁开：同标的连续 N 次全平都亏损 → 禁开 H 小时（阻断反复割肉）
+        ban_remain = _loss_streak_ban_remaining(symbol)
+        if ban_remain > 0:
+            processed[decision_id] = {
+                "status": "loss_streak_ban",
+                "ts": _now(),
+                "remaining_sec": int(ban_remain),
+            }
+            result["skipped"] += 1
+            result.setdefault("loss_streak_ban_rejected", []).append(
+                {"decision_id": decision_id, "symbol": symbol, "remaining_sec": int(ban_remain)}
+            )
+            _emit(
+                "M13",
+                decision,
+                "skip",
+                reason_category="wait_trigger_not_fired",
+                data={"reason": "loss_streak_ban", "remaining_sec": int(ban_remain)},
             )
             continue
 

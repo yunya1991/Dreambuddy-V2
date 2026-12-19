@@ -319,8 +319,7 @@ class PositionLedger:
                  WHERE qty > 1e-9 AND status = 'open' AND verified_at IS NULL;
                 """)
             conn.execute(
-                "INSERT OR REPLACE INTO schema_migrations(version, applied_at)"
-                " VALUES('p0-001', ?)",
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) VALUES('p0-001', ?)",
                 (_utc_now(),),
             )
 
@@ -495,8 +494,7 @@ class PositionLedger:
                  WHERE qty <= 1e-9 AND closed_at IS NOT NULL;
             """)
             conn.execute(
-                "INSERT OR REPLACE INTO schema_migrations(version, applied_at)"
-                " VALUES('p1-001', ?)",
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) VALUES('p1-001', ?)",
                 (_utc_now(),),
             )
 
@@ -1471,7 +1469,9 @@ class PositionLedger:
         - 已存在但数量与交易所不一致 → 以交易所为准校正数量（真实流水保留原均价）；
         - 账本有、交易所已无 → 仅关闭本对账源（source）写入的陈旧行，避免每轮重复报幽灵仓；
           传 fill_lookup 时按交易所真实平仓成交价落账（否则回退均价，realized_pnl 记 0）；
-          查到真实成交时按 exchange_sltp 落账并保留原归属 source/domain（OCO 止损/止盈回写）；
+          查到真实成交时按调用方给出的归因落账（``fill["attribution"]``：manual_close /
+          exchange_sltp / system_close / external_unknown），缺省回退 exchange_sltp，
+          并保留原归属 source/domain；查不到成交记 ghost_stale（系统故障/账本残留）；
         - 无开仓流水时 realized_pnl 保持 0，不臆造盈亏；
         - 每次校正/关闭都写一条 fills 审计，便于追溯。
         """
@@ -1632,11 +1632,15 @@ class PositionLedger:
                     )
                 except (OSError, OverflowError, ValueError):
                     _exit_ts = ts
-            # OCO（SL/TP）成交回写：查到真实平仓成交时按「交易所止损/止盈」落账，
+            # 外部平仓回写：查到真实成交时按调用方给出的归因落账（人工/条件单/系统单），
             # 并保留原归属 source/domain（50-nn 等），避免误判为幽灵仓/对账清理。
             _row_src = str(row["source"] or "")
             _has_fill = _fill_px > _EPS
             _attr_source = _row_src if (_has_fill and is_managed_source(_row_src)) else source
+            # 归因优先级：fill_lookup 给出的证据 > 旧口径（有成交即 exchange_sltp）
+            _exit_attr = "ghost_stale"
+            if _has_fill:
+                _exit_attr = str(_fill.get("attribution") or "").strip().lower() or "exchange_sltp"
             self.apply_partial_close(
                 inst_id=row["inst_id"],
                 pos_side=row["pos_side"],
@@ -1646,7 +1650,7 @@ class PositionLedger:
                 source=_attr_source,
                 fee=float(_fill.get("fee") or 0.0),
                 ts=_exit_ts,
-                exit_reason="exchange_sltp" if _has_fill else "ghost_stale",
+                exit_reason=_exit_attr,
                 exchange_fill_id=str(_fill.get("trade_id") or _fill.get("exchange_fill_id") or ""),
                 external_attribution=not _has_fill,
             )
@@ -1666,7 +1670,7 @@ class PositionLedger:
                     source=_attr_source,
                     fee=0.0,
                     ts=_exit_ts,
-                    exit_reason="exchange_sltp" if _has_fill else "ghost_stale",
+                    exit_reason=_exit_attr,
                     exchange_fill_id="",
                     # 该分支是旧 efid 冲突后的账务强平，并非新的真实成交事实。
                     external_attribution=True,
@@ -1848,7 +1852,7 @@ class PositionLedger:
         """域内当前持仓名义（张数 × 均价 × ctVal），用于限额判定。"""
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                "SELECT inst_id, qty, avg_entry FROM domain_positions" " WHERE domain=? AND qty>?",
+                "SELECT inst_id, qty, avg_entry FROM domain_positions WHERE domain=? AND qty>?",
                 (str(domain), _EPS),
             ).fetchall()
         return sum(notional_usdt(r["inst_id"], r["qty"], r["avg_entry"]) for r in rows)
@@ -2354,6 +2358,48 @@ class PositionLedger:
                 (max(1, int(limit)),),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def loss_streak_ban_remaining(
+        self,
+        inst_id: str,
+        max_losses: int = 2,
+        ban_hours: float = 24.0,
+    ) -> float:
+        """同标的连续亏损禁开：最近 ``max_losses`` 次全平全部亏损时返回剩余秒数。
+
+        「连续」以 fills 的 close 行按 id 倒序判定，遇到首个 >=0 即中断；只认
+        真实亏损（realized_pnl < 0，已扣费），0/未知盈亏不计数。数据源=same fills，
+        与 cooldowns（单行覆盖）互补——后者只能表达「最近一次」，无法表达连续。
+        FAIL-OPEN：任何异常返回 0（不阻断开仓）。
+        """
+        if max_losses <= 0 or ban_hours <= 0:
+            return 0.0
+        try:
+            with self._lock, self._connect() as conn:
+                rows = conn.execute(
+                    "SELECT ts, realized_pnl FROM fills"
+                    " WHERE inst_id=? AND action='close' AND realized_pnl IS NOT NULL"
+                    " ORDER BY id DESC LIMIT ?",
+                    (str(inst_id), max(1, int(max_losses))),
+                ).fetchall()
+        except (OSError, sqlite3.Error):
+            return 0.0
+        if len(rows) < int(max_losses):
+            return 0.0
+        losses = 0
+        for row in rows:
+            if float(row["realized_pnl"] or 0.0) >= 0:
+                break
+            losses += 1
+        if losses < int(max_losses):
+            return 0.0
+        last_ts = _parse_ts(rows[0]["ts"])
+        if last_ts is None:
+            return 0.0
+        remain = (
+            last_ts.timestamp() + float(ban_hours) * 3600 - datetime.now(timezone.utc).timestamp()
+        )
+        return max(remain, 0.0)
 
     def summary(self) -> Dict[str, Any]:
         with self._lock, self._connect() as conn:

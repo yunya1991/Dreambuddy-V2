@@ -527,6 +527,16 @@ def run_once(
     def _on_ghost(pos, px, exit_reason: str = "ghost_exchange_flat") -> None:
         inst_id = str(pos.get("inst_id") or "")
         pos_side = str(pos.get("pos_side") or "")
+        # 最终归因由 22 网关按证据裁定：系统单 tag / 条件单触达 / 人工市价 / 无成交残留
+        try:
+            _attr = gateway.attribute_external_close(inst_id, pos_side, fill_px=float(px or 0))
+        except Exception as exc:  # noqa: BLE001 — 归因失败保留粗判，不阻断平仓落账
+            logger.debug("[ghost] 归因失败(FAIL-OPEN): %s", exc)
+            _attr = ""
+        # ghost_stale 是 22 对账口径的「无成交残留」，与 23 的 ghost_exchange_flat 同义，
+        # 不覆盖，避免两套指标口径互串。
+        if _attr and _attr != "ghost_stale":
+            exit_reason = _attr
         logger.warning(
             "幽灵仓 %s %s 落账价 %.6f（交易所已无持仓，关闭账本残留）",
             inst_id,

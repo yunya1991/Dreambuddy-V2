@@ -294,6 +294,30 @@ def test_close_cooldown_blocks_reentry_after_close(monkeypatch, tmp_path):
     assert state["processed"]["50-nn|AVAX-USDT-SWAP|1"]["status"] == "close_cooldown"
 
 
+def test_loss_streak_ban_blocks_reentry(monkeypatch, tmp_path):
+    """连亏禁开窗口内同标的开仓必须被拒，且不触发下单。"""
+    monkeypatch.setattr(ex, "_LEDGER", tmp_path / "fills.jsonl")
+    monkeypatch.setattr(ex, "_LEDGER_DIR", tmp_path)
+    monkeypatch.setattr(ex, "_STATE", tmp_path / "processed.json")
+    monkeypatch.setattr(ex, "precheck", lambda decision, **kw: _stub_pass_risk())
+    monkeypatch.setattr(ex, "_close_cooldown_remaining", lambda symbol: 0.0)
+    monkeypatch.setattr(ex, "_loss_streak_ban_remaining", lambda symbol: 86400.0)
+    (tmp_path / "processed.json").write_text(
+        json.dumps({"processed": {}, "last_entry": {}}), encoding="utf-8"
+    )
+    outbox = tmp_path / "outbox.jsonl"
+    outbox.write_text(json.dumps(_live_decision(), ensure_ascii=False) + "\n", encoding="utf-8")
+
+    result = ex.run(outbox, dry_run=False, limit=10)
+    assert result["executed"] == 0
+    assert result["skipped"] == 1
+    assert result["loss_streak_ban_rejected"][0]["symbol"] == "AVAX-USDT-SWAP"
+    assert result["loss_streak_ban_rejected"][0]["remaining_sec"] == 86400
+    assert not (tmp_path / "fills.jsonl").exists()
+    state = json.loads((tmp_path / "processed.json").read_text(encoding="utf-8"))
+    assert state["processed"]["50-nn|AVAX-USDT-SWAP|1"]["status"] == "loss_streak_ban"
+
+
 def test_check_uses_class_notional_cap():
     """方案A：单笔上限 500U、类别下限 200U（=40U 保证金 × 3x 与 200U 名义地板取大）。"""
     assert ex._notional_cap("US500-USDT-SWAP") == 500

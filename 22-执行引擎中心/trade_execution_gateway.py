@@ -47,6 +47,14 @@ _CLOSE_ACTIONS = {"close", "reduce", "reduce_only", "take_profit", "stop_loss"}
 # 硬前置来源：decision_id 必填 + expires_at 过期即拒（23 自进化 / 54-L1 统计方向同为内部出口）
 _PRECHECK_SOURCES = ("23-evolution", "l1-chart")
 
+# 连亏禁开：同标的连续 N 次全平都亏损 → 禁开 H 小时（阻断反复割肉）
+LOSS_STREAK_MAX = int(os.environ.get("22_LOSS_STREAK_MAX", "2"))
+LOSS_STREAK_BAN_HOURS = float(os.environ.get("22_LOSS_STREAK_BAN_HOURS", "24"))
+
+# 本系统下单价会带 tag（50nn / evo23 / payload.tag）；外部平仓带这些 tag
+# 说明是系统自己发的平仓单，不是人工操作。
+_SYSTEM_CLOSE_TAGS = ("50nn", "evo23", "11-", "22-", "23-", "50-", "6-", "sltp", "dreambuddy")
+
 
 @dataclass
 class FinalDecisionSignal:
@@ -819,8 +827,7 @@ class TradeExecutionGateway:
             _others = sorted({h["domain"] for h in _holders if h.get("domain") != _my_domain})
             if _others:
                 return (
-                    f"symbol_held_by_other_domain symbol={sig.symbol}"
-                    f" holders={','.join(_others)}"
+                    f"symbol_held_by_other_domain symbol={sig.symbol} holders={','.join(_others)}"
                 )
             if _my_side:
                 _opp = sorted(
@@ -1302,9 +1309,105 @@ class TradeExecutionGateway:
         return None
 
     def _latest_close_fill(self, inst_id: str, pos_side: str) -> Optional[Dict[str, Any]]:
-        """Ghost 平仓落账：取该方向最近一笔真实平仓成交（不限时效）。"""
+        """Ghost 平仓落账：取该方向最近一笔真实平仓成交（不限时效）+ 来源归因。"""
         _expect_side = "sell" if str(pos_side).lower() == "long" else "buy"
-        return self._latest_fill(inst_id, pos_side, side=_expect_side, max_age_sec=None)
+        fill = self._latest_fill(inst_id, pos_side, side=_expect_side, max_age_sec=None)
+        if not isinstance(fill, dict):
+            return fill
+        fill = dict(fill)
+        try:
+            fill["attribution"] = self.attribute_external_close(
+                inst_id, pos_side, fill=fill, fill_px=float(fill.get("fill_px") or 0.0)
+            )
+        except Exception as exc:  # noqa: BLE001 — 归因失败不阻断对账
+            logger.warning("[Gateway] 外部平仓归因失败(FAIL-OPEN): %s", exc)
+        return fill
+
+    def attribute_external_close(
+        self,
+        inst_id: str,
+        pos_side: str,
+        fill: Optional[Dict[str, Any]] = None,
+        fill_px: float = 0.0,
+    ) -> str:
+        """外部平仓（账本仍有仓、交易所已无仓）的来源归因。
+
+        取值与证据：
+
+        - ``system_close``：成交带本系统订单 tag（50nn/evo23/…）→ 系统自己下的平仓单；
+        - ``exchange_sltp``：条件单（OCO/SL/TP）历史里有同时段、同价位的触达记录；
+        - ``manual_close``：有真实成交，但无任何系统侧证据 → 人工在市价平仓；
+        - ``ghost_stale``：查不到任何平仓成交 → 系统故障/账本残留，需人工核对；
+        - ``external_unknown``：有成交但条件单历史查询失败，无法区分人工与条件单。
+
+        归因只影响「记录口径 + 是否计入反复割肉统计」，不改变平仓事实本身；
+        任何一项证据查询失败都退到更保守的取值（不外抛）。
+        """
+        _side = str(pos_side or "").lower()
+        _fill = fill
+        if not isinstance(_fill, dict) or not _fill:
+            _fill = self._latest_fill(
+                inst_id,
+                _side,
+                side=("sell" if _side == "long" else "buy"),
+                max_age_sec=None,
+            )
+        if not isinstance(_fill, dict) or not _fill:
+            return "ghost_stale"
+        _px = float(fill_px or _fill.get("fill_px") or 0.0)
+        _tag = str(_fill.get("tag") or "").strip().lower()
+        if _tag and any(_tag.startswith(t) for t in _SYSTEM_CLOSE_TAGS):
+            return "system_close"
+        _algo = self._algo_close_triggered(inst_id, _side, _px, int(_fill.get("ts") or 0))
+        if _algo is True:
+            return "exchange_sltp"
+        if _algo is None:
+            return "external_unknown"
+        return "manual_close"
+
+    def _algo_close_triggered(
+        self,
+        inst_id: str,
+        pos_side: str,
+        fill_px: float,
+        fill_ts: int = 0,
+    ) -> Optional[bool]:
+        """条件单历史里是否有与这笔成交对应的触达记录。
+
+        返回 True=命中、False=确认未命中、None=无法判断（接口缺失/查询失败）。
+        """
+        fn = getattr(self._okx, "get_algo_order_history", None)
+        if not callable(fn):
+            return None
+        try:
+            data = fn(inst_id) or {}
+        except Exception:  # noqa: BLE001 — 查询失败按「无法判断」处理
+            return None
+        if not isinstance(data, dict) or not data.get("ok", True):
+            return None
+        _side = str(pos_side or "").lower()
+        _expect_side = "sell" if _side == "long" else "buy"
+        for order in data.get("orders") or []:
+            if not isinstance(order, dict):
+                continue
+            if str(order.get("state") or "").lower() not in (
+                "filled",
+                "triggered",
+                "partially_filled",
+            ):
+                continue
+            if str(order.get("pos_side") or "").lower() not in ("", _side):
+                continue
+            if str(order.get("side") or "").lower() not in ("", _expect_side):
+                continue
+            _actual = float(order.get("actual_px") or 0.0)
+            if fill_px > 0 and _actual > 0 and abs(_actual - fill_px) / fill_px > 0.005:
+                continue
+            _ts = int(order.get("updated_at") or 0)
+            if fill_ts > 0 and _ts > 0 and abs(_ts - fill_ts) > 15 * 60 * 1000:
+                continue
+            return True
+        return False
 
     def _last_price(self, inst_id: str) -> float:
         """最新价兜底（成交索引 lag 时用于开仓落账，查询失败返回 0）。"""
@@ -1386,6 +1489,24 @@ class TradeExecutionGateway:
             return False
         return (datetime.now(timezone.utc).timestamp() - _close_ts) < float(cooldown_sec)
 
+    def loss_streak_ban_remaining(self, inst_id: str) -> float:
+        """同标的连亏禁开剩余秒数（0=可开）。
+
+        连续 ``LOSS_STREAK_MAX`` 次全平都亏损 → 从最近一次平仓起禁开
+        ``LOSS_STREAK_BAN_HOURS``。用于阻断「止损→冷却到期→再开→再止损」的
+        反复割肉循环（2026-12 ARB 8h 节拍反复开仓即此形态）。
+        只读 22 账本 fills；账本不可用时 FAIL-OPEN 返回 0。
+        """
+        ledger = self._get_ledger()
+        fn = getattr(ledger, "loss_streak_ban_remaining", None)
+        if not callable(fn):
+            return 0.0
+        try:
+            return float(fn(inst_id, LOSS_STREAK_MAX, LOSS_STREAK_BAN_HOURS))
+        except Exception as exc:  # noqa: BLE001 — 闸门查询失败不阻断开仓
+            logger.warning("[Gateway] 连亏禁开查询失败(FAIL-OPEN): %s", exc)
+            return 0.0
+
     def close_ghost_position(
         self,
         inst_id: str,
@@ -1397,9 +1518,12 @@ class TradeExecutionGateway:
     ) -> Dict[str, Any]:
         """交易所已无持仓但账本仍开着：按幽灵价全平，避免每轮重复告警。
 
-        exit_reason 区分归因：
-        - ``exchange_sltp``：取到交易所真实成交价，属 SL/TP 正常回填；
-        - ``ghost_exchange_flat``：无成交可回填，需人工核对。
+        exit_reason 区分归因（由 ``attribute_external_close`` 裁定）：
+        - ``exchange_sltp``：条件单（OCO/SL/TP）触达成交，属正常回填；
+        - ``system_close``：成交带本系统订单 tag，系统自己下的平仓单；
+        - ``manual_close``：有真实成交但无系统证据 → 人工平仓；
+        - ``ghost_exchange_flat`` / ``ghost_stale``：无成交可回填，需人工核对（系统故障）。
+        全部归因都写 cooldowns，人工平仓同样进入开仓冷静期，不允许立即重开。
         仅在 operand 所属域份额内平仓（P1 一标的一域）；旧库无域子账时回退全账平仓。
         """
         ledger = self._get_ledger()
