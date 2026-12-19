@@ -106,18 +106,19 @@ verify(memory_id="VM-xxx", success=true)
 
 - ✗ 等"之后有空再写"（事后遗忘率 70%+）
 
-### 4. 任务收尾 — SKILL 自动沉淀（对话时）
+### 4. 任务收尾 — 三合一沉淀（对话时）
 
-任务完成/收尾时执行一次增量沉淀，把本次沉淀的可复用经验转成 `proposed` 草稿（不会自动生效）：
+任务完成/收尾时执行一次，把「经验 → SKILL → 文档」三层一起收口：
 
 ```bash
-python3 1-ARCHITECTURE/skills/dream-skill-index-governance/skill_autosediment.py
+python3 1-ARCHITECTURE/scripts/dream_wrapup.py --write-index
 ```
 
-- 只生成 `status: proposed` 草稿（双位置落盘：`1-ARCHITECTURE/skills` + `.trae/skills`），正文留 TODO，复核后才改 active；
-- 与 registry 现有 name、与 `_registry/autosediment_rejected.json` 否决清单双向去重，避免重复生成垃圾草稿；
-- `--dry-run` 只看候选；`--reject <name>` 把某个候选永久加入否决清单；
-- 提交时由 `.git/hooks/post-commit` 后台自动跑同一链路（`auto_register_skill` + `skill_autosediment`，FAIL-OPEN 不阻塞提交）。
+- **经验层**：统计窗口内新增记忆的来源/质量；若没有主动写入会直接告警，提示该补哪些 record（不伪造记录）；
+- **SKILL 层**：内部调 `skill_autosediment`（挖掘 → `proposed` 草稿双位置落盘 → 重建 registry → 重生成 SKILL_INDEX）；与 registry name、`_registry/autosediment_rejected.json` 否决清单双向去重；草稿复核后才改 active；
+- **文档层**：找出本次变更但 INDEX 未提及的文档，`--write-index` 时写入 INDEX「自动收尾登记」小节（幂等，人工归位后删除该小节）；`doc_lint` 只报相对上次基线的**新增**违规，不要求历史债清零；
+- 其它开关：`--dry-run` 只看不动、`--since-hours N` 调记忆窗口、`--no-skill` / `--no-docs` 只跑单层；
+- 提交时由 `.git/hooks/post-commit` → `1-ARCHITECTURE/scripts/git-hooks/post-commit-skill-sediment.sh` 后台自动跑同一条链路（含 `auto_register_skill`），FAIL-OPEN 不阻塞提交。
 
 ## 🎯 质量等级说明
 

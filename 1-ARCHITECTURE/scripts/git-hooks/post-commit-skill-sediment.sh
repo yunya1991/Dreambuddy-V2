@@ -20,6 +20,9 @@ if [ -f "$GOV/auto_register_skill.py" ]; then
     --log-file 4-MEMORY/logs/skill_autoregister.log >/dev/null 2>&1 || true
 fi
 
-if [ -f "$GOV/skill_autosediment.py" ]; then
+if [ -f "1-ARCHITECTURE/scripts/dream_wrapup.py" ]; then
+  # dream-wrapup = 经验层统计 + SKILL 沉淀(内部调 skill_autosediment) + 文档未登记检测/增量 lint
+  "$PY" 1-ARCHITECTURE/scripts/dream_wrapup.py --write-index >/dev/null 2>&1 || true
+elif [ -f "$GOV/skill_autosediment.py" ]; then
   "$PY" "$GOV/skill_autosediment.py" >/dev/null 2>&1 || true
 fi
