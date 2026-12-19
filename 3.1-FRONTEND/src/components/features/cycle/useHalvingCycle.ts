@@ -12,6 +12,52 @@ export interface HalvingMilestone {
   date: string | null;
 }
 
+export interface HalvingPoint {
+  t_rel: number | null;
+  date: string | null;
+  close: number | null;
+}
+
+export interface HalvingActual {
+  source?: string | null;
+  as_of?: string | null;
+  n_days?: number | null;
+  base_close?: number | null;
+  last_close?: number | null;
+  peak?: HalvingPoint | null;
+  trough?: HalvingPoint | null;
+  drawdown_from_peak_pct?: number | null;
+  current_drawdown_pct?: number | null;
+  degraded?: string | null;
+  series?: { t_rel?: number[]; close?: number[]; norm?: number[] };
+}
+
+export interface HalvingDeviation {
+  align?: string | null;
+  series?: { t_rel?: number[]; theory?: number[]; actual?: number[]; gap?: number[] };
+  current_gap?: number | null;
+  mae?: number | null;
+  max_abs_gap?: number | null;
+}
+
+export interface HalvingCalibration {
+  method?: string | null;
+  window_days?: number | null;
+  phase_shift_days?: number | null;
+  level_offset?: number | null;
+  mae_raw?: number | null;
+  mae_calibrated?: number | null;
+  improvement_pct?: number | null;
+  applied?: boolean;
+  at_bound?: boolean;
+  credibility?: string | null;
+  theory_trough?: HalvingPoint | null;
+  actual_trough?: HalvingPoint | null;
+  phase_lag_days?: number | null;
+  calibrated_series?: { t_rel?: number[]; level?: number[] } | null;
+  note?: string | null;
+}
+
 export interface HalvingTheoryData {
   generated_at?: string | null;
   contract_version?: string | null;
@@ -30,6 +76,9 @@ export interface HalvingTheoryData {
   current_stage_name?: string | null;
   as_of?: string | null;
   series?: { t_rel?: number[]; level?: number[] };
+  actual?: HalvingActual | null;
+  deviation?: HalvingDeviation | null;
+  calibration?: HalvingCalibration | null;
   note?: string | null;
 }
 

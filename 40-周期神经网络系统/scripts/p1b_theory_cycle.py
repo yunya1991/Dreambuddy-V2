@@ -24,7 +24,12 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-from halving_theory import cycle4y_theory
+from halving_theory import (
+    cycle4y_theory,
+    load_daily_closes,
+    market_alignment,
+)
+from halving_theory import load_params as load_halving_params
 
 SCHEMA = "theory_cycle.v1"
 
@@ -589,7 +594,12 @@ def kondratieff_layer(contract: dict | None) -> dict:
     return block
 
 
-def halving_layer(contract: dict | None, contract_degraded: str | None = None) -> dict:
+def halving_layer(
+    contract: dict | None,
+    contract_degraded: str | None = None,
+    params: dict | None = None,
+    dal_path=None,
+) -> dict:
     """减半（kitchin 分支）：40 计算纯时间锚理论曲线，契约不可用时降级不输出曲线。"""
     halving = ((contract or {}).get("cycles") or {}).get("halving") or {}
     source = halving.get("canonical_source") or {}
@@ -641,6 +651,21 @@ def halving_layer(contract: dict | None, contract_degraded: str | None = None) -
         block[key] = theory[key]
     block["computed_by_40"] = True
     block["degraded"] = None
+
+    # 实际曲线 / 偏差 / 有界校准（只读 19 DAL 日线；失败不影响理论曲线）
+    try:
+        hp = load_halving_params()
+        market_cfg = hp.get("market") or {}
+        closes = load_daily_closes(
+            dal_path or DEFAULT_DAL,
+            market_cfg.get("dal_sub_category", "BTC/USDT"),
+            market_cfg.get("metric_name", "close_1d"),
+        )
+        block.update(market_alignment(block, closes, hp))
+    except Exception as exc:  # noqa: BLE001 — 校准失败降级，不拖垮理论曲线
+        block["actual"] = {"degraded": f"market_alignment_error:{type(exc).__name__}"}
+        block["deviation"] = None
+        block["calibration"] = None
     return block
 
 
@@ -684,6 +709,7 @@ def build_artifact(
     series_map: dict,
     contract_degraded: str | None = None,
     coverage_map: dict | None = None,
+    dal_path=None,
 ) -> dict:
     now = datetime.now(timezone.utc)
     degraded: list[str] = []
@@ -739,7 +765,7 @@ def build_artifact(
             degraded.append(f"{block.get('series_name') or 'layer'}:{block['degraded']}")
         block.setdefault("direction", None)
 
-    halving = halving_layer(contract, contract_degraded)
+    halving = halving_layer(contract, contract_degraded, params, dal_path)
     if halving.get("degraded"):
         degraded.append(f"halving:{halving['degraded']}")
 
@@ -810,7 +836,9 @@ def run(dal_path=None, out_path=None, params_path=None, contract_path=None) -> i
             params["kitchin"]["inventory_series"]: coverage(businv),
             params["kitchin"]["ratio_series"]: coverage(isratio),
         }
-    artifact = build_artifact(params, contract, series_map, contract_degraded, cov)
+    artifact = build_artifact(
+        params, contract, series_map, contract_degraded, cov, dal_path=dal_path
+    )
     atomic_write_json(out_path or DEFAULT_OUT, artifact)
     print(
         f"[p1b_theory_cycle] contract_ok={artifact['contract_ok']} degraded={artifact['degraded']} "

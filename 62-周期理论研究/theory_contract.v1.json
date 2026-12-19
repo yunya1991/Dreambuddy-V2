@@ -1,9 +1,14 @@
 {
   "schema": "theory_contract.v1",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "reviewed_by": "zhangjiangtao",
   "reviewed_at": "2026-12-19",
   "changelog": [
+    {
+      "version": "0.7.0",
+      "date": "2026-12-19",
+      "change": "halving 增实际/偏差/校准口径（用户决策）：40 只读 19 DAL BTC/USDT close_1d，按减半后窗口做 min-max 形态对齐，输出理论/实际/偏差三线；校准采用有界部分调整（相位 ±120 天、幅度 ±0.15，改进 ≥10% 且重叠 ≥120 天才生效，触界标记 at_bound），仅 shadow 展示，不外推、不给目标价。理论曲线（预注册 PCHIP）保持不动，校准另列 calibrated_series。依据 Fed SEP 点阵图/市场定价的『条件预测而非承诺 + 部分渐进收敛』机制（Chicago Fed 2026 / NY Fed SR1204 / Fed FEDS 2026-026）"
+    },
     {
       "version": "0.6.0",
       "date": "2026-12-19",
@@ -252,6 +257,20 @@
           "params": { "anchor_date": "2024-04-20", "total_days": 1460, "anchors": 16, "samples": 365 },
           "note": "40 scripts/halving_theory.py 实现：PCHIP 过 3 次历史周期均值锚点，只输出形态 level 与时间位置",
           "trap": "纵轴为无量纲形态 level，不是价格/收益率；参数表版本化在 40 config/halving_params.json，代码不得硬编码"
+        },
+        {
+          "name": "actual_deviation_calibration",
+          "params": {
+            "align": "minmax_log_norm_0_1",
+            "price_source": "19 DAL mm_metrics BTC/USDT close_1d",
+            "calibration_window_days": 180,
+            "max_phase_shift_days": 120,
+            "max_level_offset": 0.15,
+            "min_improvement_ratio": 0.10,
+            "min_overlap_days": 120
+          },
+          "note": "理论（预注册 PCHIP）保持不动；实际=历史收盘对数 min-max 形态；偏差=实际−理论；校准=有界部分调整（相位平移 + 幅度偏移），触界标 at_bound",
+          "trap": "实际曲线是历史价格归一化，仅形态对齐，不是价格目标；校准不外推、不预测未来，credibility=low 时只作偏差披露"
         },
         {
           "name": "halving_aligned_normalized_price",

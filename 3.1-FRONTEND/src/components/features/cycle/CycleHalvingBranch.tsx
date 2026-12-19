@@ -112,25 +112,78 @@ export function CycleHalvingBranch() {
       ? Math.floor((Date.now() - Date.parse(asOf)) / 86400000)
       : null;
 
+  // 实际 / 偏差 / 校准（40 产物透传，前端零重算）
+  const actual = data.actual && !data.actual.degraded ? data.actual : null;
+  const deviation = data.deviation ?? null;
+  const calibration = data.calibration ?? null;
+  const devT = deviation?.series?.t_rel ?? [];
+  const devTheory = deviation?.series?.theory ?? [];
+  const devActual = deviation?.series?.actual ?? [];
+  const devGap = deviation?.series?.gap ?? [];
+  const devN = Math.min(devT.length, devTheory.length, devActual.length, devGap.length);
+  const devX = devT.slice(0, devN).map((t) => t / totalDays);
+  const calT = calibration?.calibrated_series?.t_rel ?? [];
+  const calL = calibration?.calibrated_series?.level ?? [];
+  const calN = Math.min(calT.length, calL.length);
+  const calX = calT.slice(0, calN).map((t) => t / totalDays);
+  const signed = (v: number | null | undefined, suffix = '') =>
+    typeof v === 'number' && Number.isFinite(v) ? `${v >= 0 ? '+' : ''}${v}${suffix}` : '—';
+
   // 曲线内可点节点：当前定位 + 数据截止（同一位置，合并为一个节点）
   const chartNodes: HNode[] = [];
   if (daysSince !== null) {
+    const rows: Array<[string, string]> = [
+      ['当前阶段', stageName],
+      ['减半后', `${Math.round(daysSince)}d / ${Math.round(totalDays)}d`],
+      ['进度', progress !== null ? `${(progress * 100).toFixed(1)}%` : '—'],
+      ['形态 level', fmt(currentLevel, 3)],
+      ['数据截止', asOf ?? '—'],
+      ['轨迹滞后', staleDays !== null ? `${staleDays}d` : '—'],
+      ['锚定减半日', halvingDate],
+      ['曲线方法', method],
+    ];
+    if (actual) {
+      rows.push([
+        '实际收盘',
+        actual.last_close != null ? `$${actual.last_close.toLocaleString()}` : '—',
+      ]);
+      rows.push([
+        '峰值→谷底',
+        actual.drawdown_from_peak_pct != null
+          ? `${actual.drawdown_from_peak_pct.toFixed(1)}%`
+          : '—',
+      ]);
+    }
+    if (deviation) {
+      rows.push([
+        '当前偏差',
+        deviation.current_gap != null
+          ? `${(deviation.current_gap * 100).toFixed(1)}pp（正=实际强于理论）`
+          : '—',
+      ]);
+    }
+    if (calibration) {
+      rows.push([
+        '相位滞后',
+        calibration.phase_lag_days != null ? `${signed(calibration.phase_lag_days)}d` : '—',
+      ]);
+      rows.push([
+        '有界校准',
+        calibration.applied
+          ? `δ${signed(calibration.phase_shift_days)}d / β${signed(calibration.level_offset)}${
+              calibration.at_bound ? '（触界）' : ''
+            }`
+          : '未生效（改善不足 10%）',
+      ]);
+      rows.push(['可信度', calibration.credibility === 'ok' ? '可接受' : '低（偏差大）']);
+    }
     chartNodes.push({
       id: 'current',
       label: '当前定位 / 数据截止',
       date: asOf ?? '—',
       leftPct: (daysSince / totalDays) * 100,
-      rows: [
-        ['当前阶段', stageName],
-        ['减半后', `${Math.round(daysSince)}d / ${Math.round(totalDays)}d`],
-        ['进度', progress !== null ? `${(progress * 100).toFixed(1)}%` : '—'],
-        ['形态 level', fmt(currentLevel, 3)],
-        ['数据截止', asOf ?? '—'],
-        ['轨迹滞后', staleDays !== null ? `${staleDays}d` : '—'],
-        ['锚定减半日', halvingDate],
-        ['曲线方法', method],
-      ],
-      note: '形态 level 为无量纲理论值，非价格、非收益率；当前定位按产物 as_of 计算，不补造。',
+      rows,
+      note: '形态 level 为无量纲理论值，非价格、非收益率；实际/偏差/校准均为只读透传，不补造。',
     });
   }
 
@@ -198,6 +251,27 @@ export function CycleHalvingBranch() {
           <span className="font-mono text-slate-300">{progress !== null ? `${(progress * 100).toFixed(1)}%` : '—'}</span>
         </div>
       </div>
+
+      {(calibration || actual) && (
+        <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 sm:grid-cols-4">
+          <div className="flex items-baseline justify-between border-b border-slate-800/60 pb-0.5 text-[10.5px]">
+            <span className="text-slate-500">理论底</span>
+            <span className="font-mono text-slate-300">{calibration?.theory_trough?.date ?? '—'}</span>
+          </div>
+          <div className="flex items-baseline justify-between border-b border-slate-800/60 pb-0.5 text-[10.5px]">
+            <span className="text-slate-500">实际区间低</span>
+            <span className="font-mono text-slate-300">{actual?.trough?.date ?? '—'}</span>
+          </div>
+          <div className="flex items-baseline justify-between border-b border-slate-800/60 pb-0.5 text-[10.5px]">
+            <span className="text-slate-500">相位滞后</span>
+            <span className="font-mono text-slate-300">{signed(calibration?.phase_lag_days, 'd')}</span>
+          </div>
+          <div className="flex items-baseline justify-between border-b border-slate-800/60 pb-0.5 text-[10.5px]">
+            <span className="text-slate-500">偏差 MAE</span>
+            <span className="font-mono text-slate-300">{fmt(deviation?.mae)}</span>
+          </div>
+        </div>
+      )}
 
       {progress !== null && (
         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-800">
@@ -270,6 +344,125 @@ export function CycleHalvingBranch() {
         </span>
         <span className="font-mono">生成 {data.generated_at?.slice(0, 10) ?? '—'}</span>
       </div>
+
+      {devN > 1 && (
+        <div className="mt-3 rounded border border-slate-800 bg-slate-900/30 p-2">
+          <div className="flex flex-wrap items-center justify-between gap-1 text-[9.5px]">
+            <span className="text-slate-500">理论与实际（窗口内 min-max 形态对齐）</span>
+            <span className="text-slate-600">偏差 = 实际 − 理论（正=实际强于理论）</span>
+          </div>
+          <div className="relative mt-1 rounded border border-slate-800 bg-[#0a1526]">
+            <svg
+              viewBox={`0 0 ${W} ${H}`}
+              width="100%"
+              height="130"
+              preserveAspectRatio="none"
+              role="img"
+              aria-label="减半理论、实际与偏差、有界校准"
+            >
+              <line
+                x1={0}
+                x2={W}
+                y1={H / 2}
+                y2={H / 2}
+                stroke="rgba(148,163,184,0.25)"
+                strokeDasharray="3 4"
+              />
+              <path
+                d={`M0,${H / 2} ${toPath(devX, devGap.slice(0, devN), -1, 1).replace(/^M/, 'L')} L${W},${H / 2} Z`}
+                fill="rgba(244,63,94,0.14)"
+                stroke="none"
+              />
+              <path
+                d={toPath(devX, devTheory.slice(0, devN), 0, 1)}
+                fill="none"
+                stroke="#94a3b8"
+                strokeWidth={1.2}
+                strokeDasharray="4 3"
+                vectorEffect="non-scaling-stroke"
+              />
+              <path
+                d={toPath(devX, devActual.slice(0, devN), 0, 1)}
+                fill="none"
+                stroke="#38bdf8"
+                strokeWidth={1.4}
+                vectorEffect="non-scaling-stroke"
+              />
+              {calN > 1 && (
+                <path
+                  d={toPath(calX, calL.slice(0, calN), 0, 1)}
+                  fill="none"
+                  stroke="#f59e0b"
+                  strokeWidth={1.2}
+                  strokeDasharray="1 3"
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+              <path
+                d={toPath(devX, devGap.slice(0, devN), -1, 1)}
+                fill="none"
+                stroke="rgba(244,63,94,0.75)"
+                strokeWidth={0.9}
+                vectorEffect="non-scaling-stroke"
+              />
+            </svg>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-3 text-[9px] text-slate-600">
+            <span className="flex items-center gap-1">
+              <i className="inline-block h-0 w-3.5 border-t-2 border-dashed border-slate-400" />
+              理论（预注册）
+            </span>
+            <span className="flex items-center gap-1">
+              <i className="inline-block h-0 w-3.5 border-t-2 border-sky-400" />
+              实际（收盘归一化）
+            </span>
+            <span className="flex items-center gap-1">
+              <i className="inline-block h-0 w-3.5 border-t-2 border-dotted border-amber-500" />
+              有界校准
+            </span>
+            <span className="flex items-center gap-1">
+              <i className="inline-block h-2 w-3.5 bg-rose-500/20" />
+              偏差面积（中线=0）
+            </span>
+          </div>
+          {calibration && (
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[9.5px]">
+              <span className={calibration.applied ? 'text-emerald-300' : 'text-slate-400'}>
+                校准 {calibration.applied ? '已生效' : '未生效（改善不足）'}
+              </span>
+              {calibration.applied && (
+                <span className="text-slate-400">
+                  δ{signed(calibration.phase_shift_days)}d / β{signed(calibration.level_offset)}
+                  {calibration.at_bound ? '（触界）' : ''}
+                </span>
+              )}
+              <span className="text-slate-500">
+                MAE {fmt(calibration.mae_raw)} → {fmt(calibration.mae_calibrated)}
+              </span>
+              {calibration.improvement_pct != null && (
+                <span className="text-slate-500">改善 {calibration.improvement_pct}%</span>
+              )}
+              <span
+                className={
+                  calibration.credibility === 'ok' ? 'text-slate-400' : 'text-amber-300/80'
+                }
+              >
+                可信度 {calibration.credibility === 'ok' ? '可接受' : '低（偏差大）'}
+              </span>
+              <span className="text-slate-600">窗口 {calibration.window_days}d</span>
+            </div>
+          )}
+          {calibration?.note && (
+            <p className="mt-1 text-[9px] leading-relaxed text-slate-600">{calibration.note}</p>
+          )}
+        </div>
+      )}
+
+      {data.actual?.degraded && (
+        <p className="mt-1.5 text-[9.5px] text-amber-300/80">
+          实际曲线不可用：{data.actual.degraded}（理论曲线不受影响，不补造）
+        </p>
+      )}
 
       {milestoneNodes.length > 0 && (
         <div className="mt-1.5">

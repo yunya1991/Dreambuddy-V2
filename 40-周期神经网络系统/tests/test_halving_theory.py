@@ -110,7 +110,7 @@ def test_stage_of_level_boundaries(halving):
 def test_p1b_halving_layer_computes_and_has_no_direction(p1b, tmp_path):
     contract, reason = p1b.load_contract(_contract(tmp_path), 180)
     assert reason is None
-    block = p1b.halving_layer(contract)
+    block = p1b.halving_layer(contract, dal_path=tmp_path / "missing.db")
     assert block["computed_by_40"] is True
     assert block["mode"] == "shadow_record_only"
     assert block["counts_weight"] is False
@@ -127,6 +127,71 @@ def test_p1b_halving_layer_fail_open_without_contract(p1b):
     assert block["degraded"] == "contract_missing"
     assert block["series"] == {"t_rel": [], "level": []}
     assert block["direction"] is None
+
+
+def _shifted_closes(halving, theory, shift_days=100, n=970):
+    """按理论形态平移 shift_days 构造收盘价，用于验证偏差/校准机制。"""
+    import math
+    from datetime import datetime, timedelta
+
+    start = datetime.strptime(halving, "%Y-%m-%d")
+    closes = {}
+    for t in range(n + 1):
+        lv = halving_module_level(theory, t - shift_days)
+        day = (start + timedelta(days=t)).strftime("%Y-%m-%d")
+        closes[day] = 100.0 * math.exp(0.5 * lv)
+    return closes
+
+
+def halving_module_level(theory, t_rel):
+    """理论 level 的插值（复用已算好的 param_ranges，避免依赖模块内部函数）。"""
+    import numpy as np
+    from scipy.interpolate import PchipInterpolator
+
+    rows = sorted(theory["param_ranges"], key=lambda r: r["t_rel_mean"])
+    xs = [float(r["t_rel_mean"]) for r in rows]
+    ys = [float(r["level_mean"]) for r in rows]
+    for i in range(1, len(xs)):
+        if xs[i] <= xs[i - 1]:
+            xs[i] = xs[i - 1] + 0.01
+    return float(np.clip(PchipInterpolator(xs, ys)(float(t_rel)), -4.0, 4.0))
+
+
+def test_market_alignment_detects_phase_lag_and_calibrates(halving):
+    theory = halving.cycle4y_theory(today="2026-12-19")
+    closes = _shifted_closes(theory["anchor"]["halving_date"], theory, shift_days=100)
+    out = halving.market_alignment(theory, closes)
+
+    assert out["actual"]["degraded"] is None
+    assert out["actual"]["trough"]["t_rel"] == 966  # 理论底 866 + 100d
+    assert out["calibration"]["theory_trough"]["t_rel"] == 866
+    assert out["calibration"]["phase_lag_days"] == 100
+    assert out["calibration"]["applied"] is True
+    assert abs(out["calibration"]["phase_shift_days"] - 100) <= 5
+    assert abs(out["calibration"]["level_offset"]) <= 0.15
+    assert out["calibration"]["mae_calibrated"] < out["calibration"]["mae_raw"]
+    assert out["calibration"]["calibrated_series"]["t_rel"]
+    assert len(out["deviation"]["series"]["gap"]) == len(out["deviation"]["series"]["t_rel"])
+    assert out["deviation"]["max_abs_gap"] >= abs(out["deviation"]["current_gap"])
+    assert out["actual"]["series"]["close"][0] > 0
+
+
+def test_market_alignment_bounds_are_capped(halving):
+    theory = halving.cycle4y_theory(today="2026-12-19")
+    closes = _shifted_closes(theory["anchor"]["halving_date"], theory, shift_days=400)
+    out = halving.market_alignment(theory, closes)
+    cal = out["calibration"]
+    assert abs(cal["phase_shift_days"]) <= 120
+    assert abs(cal["level_offset"]) <= 0.15
+    assert cal["at_bound"] is True
+
+
+def test_market_alignment_fail_open_without_prices(halving):
+    theory = halving.cycle4y_theory(today="2026-12-19")
+    out = halving.market_alignment(theory, {})
+    assert out["actual"]["degraded"] == "insufficient_price_history"
+    assert out["deviation"] is None
+    assert out["calibration"] is None
 
 
 def test_p1b_artifact_degrades_halving_when_contract_missing(p1b):

@@ -77,6 +77,22 @@
     [1375, "蓄力加速", -0.5],
     [1420, "下一轮减半（新起点）", 0.0]
   ],
+  "market": {
+    "note": "实际曲线只读 19 DAL 日线收盘（BTC/USDT close_1d），仅做形态对齐与偏差/校准展示；不含价格目标，不外推。",
+    "dal_sub_category": "BTC/USDT",
+    "metric_name": "close_1d",
+    "min_days": 120,
+    "sample_days": 7,
+    "calibration": {
+      "window_days": 180,
+      "max_phase_shift_days": 120,
+      "phase_step_days": 5,
+      "max_level_offset": 0.15,
+      "min_improvement_ratio": 0.10,
+      "min_overlap_days": 120,
+      "credibility_mae_threshold": 0.15
+    }
+  },
   "regime_stages": [
     [-10.0, "恐慌"],
     [-2.5, "深度衰退"],

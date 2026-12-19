@@ -156,6 +156,48 @@ const halvingPayload = {
     current_stage_name: '稳健扩张',
     as_of: '2025-07-02',
     series: { t_rel: [0, 365, 730, 1460], level: [0, 2.2, 0, 0] },
+    actual: {
+      source: '19 DAL mm_metrics BTC/USDT close_1d',
+      as_of: '2025-07-02',
+      n_days: 438,
+      base_close: 100,
+      last_close: 80,
+      peak: { t_rel: 200, date: '2024-11-06', close: 120 },
+      trough: { t_rel: 438, date: '2025-07-02', close: 80 },
+      drawdown_from_peak_pct: -33.3,
+      current_drawdown_pct: -33.3,
+      degraded: null,
+      series: { t_rel: [0, 365, 438], close: [100, 90, 80], norm: [1, 0.5, 0] },
+    },
+    deviation: {
+      align: 'minmax_log_norm_0_1',
+      series: {
+        t_rel: [0, 365, 438],
+        theory: [0.2, 0.9, 0.4],
+        actual: [1, 0.5, 0],
+        gap: [0.8, -0.4, -0.4],
+      },
+      current_gap: -0.4,
+      mae: 0.53,
+      max_abs_gap: 0.8,
+    },
+    calibration: {
+      method: 'bounded_partial_adjustment',
+      window_days: 180,
+      phase_shift_days: 60,
+      level_offset: 0.1,
+      mae_raw: 0.4,
+      mae_calibrated: 0.2,
+      improvement_pct: 50,
+      applied: true,
+      at_bound: false,
+      credibility: 'low',
+      theory_trough: { t_rel: 365, date: '2025-04-20', close: null },
+      actual_trough: { t_rel: 438, date: '2025-07-02', close: 80 },
+      phase_lag_days: 73,
+      calibrated_series: { t_rel: [0, 365, 438], level: [0.1, 0.8, 0.3] },
+      note: '校准只做相位/幅度有界平移，形状保持；不外推、不构成目标价',
+    },
     note: '仅背景/影子用途，不计权',
   },
 };
@@ -212,6 +254,12 @@ describe('CycleHalvingBranch 重点节点', () => {
   it('当前定位可点，并渲染理论里程碑 chip', async () => {
     mockFetch({ '/api/cycle/halving': halvingPayload });
     renderWithQuery(<CycleHalvingBranch />);
+
+    expect(
+      await screen.findByText('理论与实际（窗口内 min-max 形态对齐）'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('校准 已生效')).toBeInTheDocument();
+    expect(screen.getByText('相位滞后')).toBeInTheDocument();
 
     fireEvent.click(await screen.findByRole('button', { name: '当前定位 / 数据截止 2025-07-02' }));
     expect(screen.getAllByText('438d / 1460d').length).toBeGreaterThan(0);

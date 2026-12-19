@@ -15,8 +15,12 @@
 from __future__ import annotations
 
 import json
+import math
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import numpy as np
 
 SCHEMA = "halving_theory.v1"
 
@@ -152,6 +156,209 @@ def cycle4y_theory(today=None, samples: int | None = None, params: dict | None =
         "series": {"t_rel": sample_ts, "level": levels},
         "degraded": None,
         "note": "仅背景/影子用途，不计权；不含价格目标与方向票（62 契约 cycles.halving）",
+    }
+
+
+# ── 实际曲线 / 偏差 / 有界校准（Fed 预期管理口径） ─────────────────
+#
+# 参考美联储 SEP 点阵图与市场定价的关系（Chicago Fed 2026 / NY Fed SR1204）：
+#   - 理论路径是"条件预测/参考点"，不是承诺；
+#   - 市场只部分、渐进地向理论靠拢，偏差本身是信息；
+#   - 因此保留预注册理论曲线不动，另列实际曲线、偏差曲线，
+#     再用"有界部分调整"给出一条校准曲线（只平移相位/幅度，不外推、不给目标价）。
+
+
+def load_daily_closes(dal_path, sub_category: str, metric_name: str) -> dict[str, float]:
+    """只读 19 DAL mm_metrics → {"YYYY-MM-DD": close}（同一天多条取最后一条）。"""
+    from pathlib import Path as _Path
+
+    path = _Path(dal_path)
+    if not path.exists():
+        return {}
+    try:
+        conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=10)
+    except sqlite3.Error:
+        return {}
+    try:
+        rows = conn.execute(
+            "SELECT timestamp, metric_value FROM mm_metrics "
+            "WHERE sub_category = ? AND metric_name = ? ORDER BY timestamp ASC",
+            (sub_category, metric_name),
+        ).fetchall()
+    except sqlite3.Error:
+        return {}
+    finally:
+        conn.close()
+    out: dict[str, float] = {}
+    for ts, value in rows:
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            continue
+        if value <= 0:
+            continue
+        try:
+            day = datetime.fromtimestamp(float(ts), tz=timezone.utc).strftime("%Y-%m-%d")
+        except (TypeError, ValueError, OSError):
+            continue
+        out[day] = value
+    return out
+
+
+def _minmax(values: list[float]) -> list[float]:
+    lo, hi = min(values), max(values)
+    span = (hi - lo) or 1.0
+    return [(v - lo) / span for v in values]
+
+
+def market_alignment(theory: dict, closes: dict[str, float], params: dict | None = None) -> dict:
+    """理论 vs 实际（窗口内 min-max 形态对齐）+ 偏差 + 有界校准。
+
+    theory: cycle4y_theory() 的产物（需要 anchor.halving_date / total_days）
+    closes: {"YYYY-MM-DD": close}
+    返回 {actual, deviation, calibration}；数据不足时 actual.degraded 说明原因，
+    理论曲线不受影响（fail-open）。
+    """
+    p = params or load_params()
+    cfg = p.get("market") or {}
+    cal = cfg.get("calibration") or {}
+    halving_date = theory["anchor"]["halving_date"]
+    min_days = int(cfg.get("min_days", 120))
+
+    uniq: dict[int, tuple[str, float]] = {}
+    for day, close in closes.items():
+        if day < halving_date or not close or float(close) <= 0:
+            continue
+        t_rel = _days_between(halving_date, day)
+        if t_rel < 0:
+            continue
+        uniq[t_rel] = (day, float(close))
+    if len(uniq) < min_days:
+        return {
+            "actual": {"degraded": "insufficient_price_history", "n_days": len(uniq)},
+            "deviation": None,
+            "calibration": None,
+        }
+
+    ts = sorted(uniq)
+    dates = [uniq[t][0] for t in ts]
+    px = [uniq[t][1] for t in ts]
+    t_now = ts[-1]
+
+    level_fn = _pchip_of(p["param_ranges"])
+    levels = [level_fn(float(t)) for t in ts]
+    u_theory = _minmax(levels)
+    u_actual = _minmax([math.log(c) for c in px])
+    gap = [a - b for a, b in zip(u_actual, u_theory, strict=True)]
+
+    peak_i = max(range(len(px)), key=lambda i: px[i])
+    trough_i = min(range(len(px)), key=lambda i: px[i])
+    theory_trough_i = min(range(len(levels)), key=lambda i: levels[i])
+    base_close = px[ts.index(0)] if 0 in uniq else px[0]
+    last_close = px[-1]
+    drawdown_from_peak_pct = (px[trough_i] / px[peak_i] - 1.0) * 100.0
+    current_drawdown_pct = (last_close / px[peak_i] - 1.0) * 100.0
+
+    step_days = max(1, int(cfg.get("sample_days", 7)))
+    keep = [i for i, t in enumerate(ts) if t % step_days == 0 or i == len(ts) - 1]
+
+    # ── 有界校准：在最近 window 内网格搜索相位 δ 与幅度 β ──
+    win = int(cal.get("window_days", 180))
+    max_shift = int(cal.get("max_phase_shift_days", 120))
+    step = max(1, int(cal.get("phase_step_days", 5)))
+    max_off = float(cal.get("max_level_offset", 0.15))
+    min_improve = float(cal.get("min_improvement_ratio", 0.10))
+    min_overlap = int(cal.get("min_overlap_days", 120))
+    mae_threshold = float(cal.get("credibility_mae_threshold", 0.15))
+
+    sel = [i for i, t in enumerate(ts) if t >= t_now - win]
+    raw_mae = (
+        sum(abs(gap[i]) for i in sel) / len(sel) if sel else sum(abs(g) for g in gap) / len(gap)
+    )
+    best: tuple[int, float, float, int] | None = None
+    if sel:
+        arr_t = np.asarray(ts, dtype=float)
+        arr_th = np.asarray(u_theory, dtype=float)
+        arr_ac = np.asarray(u_actual, dtype=float)
+        sel_t = arr_t[sel]
+        sel_ac = arr_ac[sel]
+        for delta in range(-max_shift, max_shift + 1, step):
+            shifted = np.interp(sel_t - delta, arr_t, arr_th, left=np.nan, right=np.nan)
+            mask = ~np.isnan(shifted)
+            n_overlap = int(mask.sum())
+            if n_overlap < min_overlap:
+                continue
+            beta = float(np.clip((sel_ac[mask] - shifted[mask]).mean(), -max_off, max_off))
+            mae = float(np.abs(sel_ac[mask] - (shifted[mask] + beta)).mean())
+            if best is None or mae < best[2]:
+                best = (delta, beta, mae, n_overlap)
+
+    calibration = {
+        "method": "bounded_partial_adjustment",
+        "window_days": win,
+        "phase_shift_days": best[0] if best else None,
+        "level_offset": round(best[1], 4) if best else None,
+        "mae_raw": round(raw_mae, 4),
+        "mae_calibrated": round(best[2], 4) if best else None,
+        "improvement_pct": (
+            round((1 - best[2] / raw_mae) * 100.0, 1) if best and raw_mae > 0 else None
+        ),
+        "applied": bool(best and best[2] <= raw_mae * (1 - min_improve)),
+        "at_bound": bool(best and (abs(best[0]) >= max_shift or abs(best[1]) >= max_off - 1e-9)),
+        "credibility": "ok" if raw_mae <= mae_threshold else "low",
+        "theory_trough": {"t_rel": ts[theory_trough_i], "date": dates[theory_trough_i]},
+        "actual_trough": {"t_rel": ts[trough_i], "date": dates[trough_i]},
+        "phase_lag_days": ts[trough_i] - ts[theory_trough_i],
+        "calibrated_series": None,
+        "note": "校准只做相位/幅度有界平移，形状保持；不外推、不构成目标价（shadow_record_only）",
+    }
+    if calibration["applied"]:
+        arr_t = np.asarray(ts, dtype=float)
+        arr_th = np.asarray(u_theory, dtype=float)
+        shifted_full = np.interp(arr_t - best[0], arr_t, arr_th, left=np.nan, right=np.nan)
+        shifted_full = np.where(np.isnan(shifted_full), arr_th, shifted_full)
+        calibrated = np.clip(shifted_full + best[1], -0.2, 1.2)
+        calibration["calibrated_series"] = {
+            "t_rel": [ts[i] for i in keep],
+            "level": [round(float(calibrated[i]), 4) for i in keep],
+        }
+
+    return {
+        "actual": {
+            "source": f"19 DAL mm_metrics {cfg.get('dal_sub_category', 'BTC/USDT')}"
+            f" {cfg.get('metric_name', 'close_1d')}",
+            "as_of": dates[-1],
+            "n_days": t_now,
+            "base_close": round(base_close, 2),
+            "last_close": round(last_close, 2),
+            "peak": {"t_rel": ts[peak_i], "date": dates[peak_i], "close": round(px[peak_i], 2)},
+            "trough": {
+                "t_rel": ts[trough_i],
+                "date": dates[trough_i],
+                "close": round(px[trough_i], 2),
+            },
+            "drawdown_from_peak_pct": round(drawdown_from_peak_pct, 2),
+            "current_drawdown_pct": round(current_drawdown_pct, 2),
+            "degraded": None,
+            "series": {
+                "t_rel": [ts[i] for i in keep],
+                "close": [round(px[i], 2) for i in keep],
+                "norm": [round(u_actual[i], 4) for i in keep],
+            },
+        },
+        "deviation": {
+            "align": "minmax_log_norm_0_1",
+            "series": {
+                "t_rel": [ts[i] for i in keep],
+                "theory": [round(u_theory[i], 4) for i in keep],
+                "actual": [round(u_actual[i], 4) for i in keep],
+                "gap": [round(gap[i], 4) for i in keep],
+            },
+            "current_gap": round(gap[-1], 4),
+            "mae": round(sum(abs(g) for g in gap) / len(gap), 4),
+            "max_abs_gap": round(max(abs(g) for g in gap), 4),
+        },
+        "calibration": calibration,
     }
 
 
