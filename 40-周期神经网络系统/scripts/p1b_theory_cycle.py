@@ -7,7 +7,7 @@
   - 康波只读契约人工相位表（禁止滤波/FFT 自算长波相位）；
   - 库兹涅茨 / 朱格拉 = CF 带通 + Bry-Boschan 转折点；
   - 基钦 = 库存/销售四阶段（销售由 BUSINV / ISRATIO 派生），shadow_record_only；
-  - 减半（kitchin 分支）由 11 域计算，40 只写指针，不重复实现；
+  - 减半（kitchin 分支）= halving_theory.cycle4y_theory（纯时间锚，40 为唯一计算源）；
   - 契约缺失 / schema 不符 / reviewed_at 过期 → fail-open：不输出任何相位，退出 0。
 
 数据：只读 19-数据访问层 mm_metrics（本地为只读镜像、云端为权威），不写任何表。
@@ -23,6 +23,8 @@ import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
+
+from halving_theory import cycle4y_theory
 
 SCHEMA = "theory_cycle.v1"
 
@@ -587,24 +589,59 @@ def kondratieff_layer(contract: dict | None) -> dict:
     return block
 
 
-def halving_pointer(contract: dict | None) -> dict:
-    """减半（kitchin 分支）：40 不计算，只写唯一计算源指针。"""
+def halving_layer(contract: dict | None, contract_degraded: str | None = None) -> dict:
+    """减半（kitchin 分支）：40 计算纯时间锚理论曲线，契约不可用时降级不输出曲线。"""
     halving = ((contract or {}).get("cycles") or {}).get("halving") or {}
     source = halving.get("canonical_source") or {}
-    return {
+    block: dict = {
         "parent_cycle": halving.get("parent_cycle", "kitchin"),
         "is_branch": bool(halving.get("is_branch", True)),
         "mode": "shadow_record_only",
         "counts_weight": False,
         "computed_by_40": False,
+        "method": "halving_aligned_pchip",
         "canonical_source": {
-            "domain": source.get("domain", "11-易经推理系统"),
-            "api": source.get("api", "/api/morph/cycle"),
-            "metrics_api": source.get("metrics_api", "/api/morph/metrics"),
+            "domain": source.get("domain", "40-周期神经网络系统"),
+            "module": source.get("module", "scripts/halving_theory.py::cycle4y_theory"),
+            "artifact": source.get("artifact", "40-周期神经网络系统/theory_cycle.json#halving"),
+            "note": source.get("note", "40 为唯一计算源；62 只定口径；前端/43 只读透传，不重算"),
         },
-        "note": "40 不重复实现；前端只读透传 11 域产物（契约 v0.4.0 §halving.canonical_source）",
+        "total_days": None,
+        "anchor": {},
+        "milestones": [],
+        "param_ranges": [],
+        "t_rel_current": None,
+        "progress": None,
+        "current_level": None,
+        "current_stage_name": None,
+        "series": {"t_rel": [], "level": []},
         "direction": None,
+        "degraded": contract_degraded,
+        "note": "仅背景/影子用途，不计权；不含价格目标与方向票（62 契约 cycles.halving）",
     }
+    if contract is None:
+        return block
+    try:
+        theory = cycle4y_theory()
+    except Exception as exc:  # noqa: BLE001 — 单层失败不得拖垮整份产物
+        block["degraded"] = f"halving_error:{type(exc).__name__}"
+        return block
+    for key in (
+        "as_of",
+        "total_days",
+        "anchor",
+        "milestones",
+        "param_ranges",
+        "t_rel_current",
+        "progress",
+        "current_level",
+        "current_stage_name",
+        "series",
+    ):
+        block[key] = theory[key]
+    block["computed_by_40"] = True
+    block["degraded"] = None
+    return block
 
 
 # ── 一致性 ──────────────────────────────────────────────────────
@@ -702,6 +739,10 @@ def build_artifact(
             degraded.append(f"{block.get('series_name') or 'layer'}:{block['degraded']}")
         block.setdefault("direction", None)
 
+    halving = halving_layer(contract, contract_degraded)
+    if halving.get("degraded"):
+        degraded.append(f"halving:{halving['degraded']}")
+
     data_cutoffs = [c.get("last") for c in (coverage_map or {}).values() if c.get("last")]
     cutoff = max(data_cutoffs) if data_cutoffs else None
 
@@ -716,7 +757,7 @@ def build_artifact(
         "disclaimer": "周期理论为背景与先验，不构成方向判断；康波样本不足两轮，禁止统计推断；基钦/减半只做影子记录、不计权。",
         "direction_policy": "62 契约红线：本产物不含任何方向量，direction 恒为 null",
         "cycles": layers,
-        "halving": halving_pointer(contract),
+        "halving": halving,
         "nesting": check_nesting(layers, params),
         "divergence": {
             "vs_real_cycle": "not_computed",
@@ -801,7 +842,12 @@ def main(argv=None) -> int:
                 "disclaimer": "引擎异常降级产物；不输出任何相位",
                 "direction_policy": "direction 恒为 null",
                 "cycles": {},
-                "halving": {},
+                "halving": {
+                    "computed_by_40": False,
+                    "counts_weight": False,
+                    "direction": None,
+                    "degraded": f"engine_error:{type(exc).__name__}",
+                },
                 "nesting": {},
                 "divergence": {},
                 "data_quality": {

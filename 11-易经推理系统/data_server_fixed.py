@@ -2708,26 +2708,6 @@ def trigger_morph_correct(symbol: str = "BTCUSDT", min_samples: int = 3):
         return {"ok": False, "error": str(e), "traceback": traceback.format_exc()}
 
 
-def get_cycle_bounds(symbol: str = "BTCUSDT"):
-    """返回大周期对小周期的弹性边界参数（Spec §3bis.7）。"""
-    try:
-        from bcrm2.morph_cycle_predictor import cycle4y_theory
-
-        predictor = _get_predictor()
-        if predictor is None:
-            return {"ok": False, "error": "无法构造 MorphCyclePredictor"}
-        storage = predictor.storage
-        anchor_state = storage.get_anchor_state(symbol)
-        anchor_overrides = anchor_state["anchor_overrides"] if anchor_state else {}
-        cycle_4y = cycle4y_theory(today=None, samples=365, anchor_overrides=anchor_overrides)
-        bounds = predictor._interp_cycle_bounds(cycle_4y["t_rel_current"])
-        return {"ok": True, "symbol": symbol, "cycle_4y": cycle_4y, "bounds": bounds}
-    except Exception as e:
-        import traceback
-
-        return {"ok": False, "error": str(e), "traceback": traceback.format_exc()}
-
-
 def _get_shadow_logger():
     """构造 ShadowLogger 实例（用于 /api/shadow/report）。
 
@@ -4717,10 +4697,6 @@ class Handler(BaseHTTPRequestHandler):
             symbol = (self._get_query_param("symbol") or "BTCUSDT").upper()
             min_samples = int(self._get_query_param("min") or "3")
             self._json(trigger_morph_correct(symbol, min_samples))
-
-        elif path == "/api/morph/cycle_bounds":
-            symbol = (self._get_query_param("symbol") or "BTCUSDT").upper()
-            self._json(get_cycle_bounds(symbol))
 
         # ── API: Shadow 影子模式评估报告 ──────────────────────────────
         elif path == "/api/shadow/report":

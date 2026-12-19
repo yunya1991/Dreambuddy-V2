@@ -28,6 +28,8 @@ def _load(name: str, path: Path):
 
 @pytest.fixture(scope="module")
 def p1b():
+    # p1b 以文件方式加载时，同目录 halving_theory 需先进 sys.modules 供其 import
+    _load("halving_theory", _SCRIPTS / "halving_theory.py")
     return _load("p1b_theory_cycle", _SCRIPTS / "p1b_theory_cycle.py")
 
 
@@ -62,9 +64,9 @@ def _contract_file(tmp_path: Path, reviewed_at: str = "2026-12-18") -> Path:
                 "parent_cycle": "kitchin",
                 "is_branch": True,
                 "canonical_source": {
-                    "domain": "11-易经推理系统",
-                    "api": "/api/morph/cycle",
-                    "metrics_api": "/api/morph/metrics",
+                    "domain": "40-周期神经网络系统",
+                    "module": "scripts/halving_theory.py::cycle4y_theory",
+                    "artifact": "40-周期神经网络系统/theory_cycle.json#halving",
                 },
             },
         },

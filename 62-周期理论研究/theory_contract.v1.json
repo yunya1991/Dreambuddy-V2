@@ -1,9 +1,14 @@
 {
   "schema": "theory_contract.v1",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "reviewed_by": "zhangjiangtao",
-  "reviewed_at": "2026-12-18",
+  "reviewed_at": "2026-12-19",
   "changelog": [
+    {
+      "version": "0.6.0",
+      "date": "2026-12-19",
+      "change": "halving 计算源改确权到 40：canonical_source 由 11 bcrm2/cycle4y_theory + /api/morph/cycle 改为 40 scripts/halving_theory.py::cycle4y_theory + theory_cycle.json#halving（用户决策「彻底删除」11 侧 4y 曲线与轨道三弹性边界/锚点大调整）；methods 增 halving_aligned_pchip_theory；empirical/disputes 措辞去掉 11 域归属；口径与允许用法未变（仍 background_label + shadow_record_only，direction_vote/modulator 永久禁止）"
+    },
     {
       "version": "0.5.0",
       "date": "2026-12-18",
@@ -212,17 +217,17 @@
       "evidence_level": "C",
       "primary_source": "S22/S26/S27",
       "canonical_source": {
-        "domain": "11-易经推理系统",
-        "module": "scripts/memory_l4/bcrm2/morph_cycle_predictor.py::cycle4y_theory",
-        "api": "/api/morph/cycle",
-        "metrics_api": "/api/morph/metrics",
-        "note": "11 为减半周期唯一计算源；62 只定口径，40 不重复实现；前端只读透传，不重算"
+        "domain": "40-周期神经网络系统",
+        "module": "scripts/halving_theory.py::cycle4y_theory",
+        "params": "config/halving_params.json",
+        "artifact": "40-周期神经网络系统/theory_cycle.json#halving",
+        "note": "40 为减半周期唯一计算源（纯时间锚，不依赖 K 线/在线学习）；62 只定口径；前端与 43 只读透传，不重算；11 已删除 4y 计算与出口"
       },
       "disputes": [
         {
           "item": "时间聚类 vs 幅度可外推",
           "alternatives": [
-            { "value": "时间聚类：三轮回撤前高在减半后 525/546/534 天，已完成底部在顶部后 364–406 天（预印本口径，与 11 域实测顶部日期不符）", "source": "S22" },
+            { "value": "时间聚类：三轮回撤前高在减半后 525/546/534 天，已完成底部在顶部后 364–406 天（预印本口径，与本仓实测顶部日期不符）", "source": "S22" },
             { "value": "幅度递减：对齐减半后涨幅逐轮收窄，固定阈值与目标价不可外推", "source": "S27/S26" }
           ],
           "resolution": "两者并存：只允许使用时间窗，禁止使用价格幅度或目标位"
@@ -242,6 +247,12 @@
         "unlock_condition": "三条同时满足才允许升级：存在 ≥1 个完整样本外的实时前瞻记录（非事后识别）+ 多重检验校正后时间窗显著性成立 + 与美林象限 max|corr|<0.7；在此之前永久 shadow_record_only"
       },
       "methods": [
+        {
+          "name": "halving_aligned_pchip_theory",
+          "params": { "anchor_date": "2024-04-20", "total_days": 1460, "anchors": 16, "samples": 365 },
+          "note": "40 scripts/halving_theory.py 实现：PCHIP 过 3 次历史周期均值锚点，只输出形态 level 与时间位置",
+          "trap": "纵轴为无量纲形态 level，不是价格/收益率；参数表版本化在 40 config/halving_params.json，代码不得硬编码"
+        },
         {
           "name": "halving_aligned_normalized_price",
           "params": { "anchor": "halving_date", "normalize": "price_at_halving=1.0", "max_days": 1400 },
@@ -264,7 +275,7 @@
         "date": "2026-12-18",
         "verdict": "未通过实时预测验证（时间聚类为事后识别）",
         "basis": "S22 自述拐点由「历史新高 + ≥45% 回撤」机械规则事后识别，非实时预测记录；S26 记录 Stock-to-Flow 样本外预测缺口持续扩大",
-        "detail": "对齐减半日归一化后：三轮回撤前高 369/525/548 天（2013-12-01 / 2017-12-17 / 2021-11-10），已完成底部在顶部后 413/363/382 天；涨幅逐轮收窄。以 11 域真实日期为准，预印本 S22 的 525/546/534 与之不符",
+        "detail": "对齐减半日归一化后：三轮回撤前高 369/525/548 天（2013-12-01 / 2017-12-17 / 2021-11-10），已完成底部在顶部后 413/363/382 天；涨幅逐轮收窄。以历史真实顶部/底部日期为准，预印本 S22 的 525/546/534 与之不符",
         "consequence": "仅允许 background_label + shadow_record_only；禁止价格目标，禁止 S2F/彩虹带/Pi Cycle 作为当前判据"
       }
     }

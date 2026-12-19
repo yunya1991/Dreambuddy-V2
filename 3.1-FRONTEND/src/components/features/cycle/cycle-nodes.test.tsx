@@ -133,27 +133,30 @@ const theoryPayload = {
 const halvingPayload = {
   success: true,
   degraded: false,
-  fetched_at: '2026-12-18T00:00:00Z',
+  source: '40-周期神经网络系统/theory_cycle.json#halving',
+  modified_at: '2026-12-19T00:00:00Z',
   data: {
-    symbol: 'BTCUSDT',
-    dates: ['2024-01-01', '2024-01-02', '2024-01-03', '2024-01-04', '2024-01-05', '2024-01-06'],
-    classic_cycle: [1, 2, 3, 2, 1, 2],
-    current_stage: [],
-    forecast: [2.5, 3],
-    forecast_points: [],
-    correction_applied: false,
-    cycle4y: {
-      total_days: 1460,
-      anchor: { halving_date: '2024-04-20', method: 'PCHIP + 历史锚点均值' },
-      milestones: [
-        { t_rel: 0, label: '减半复苏', date: '2024-04-20' },
-        { t_rel: 180, label: '主升浪加速', date: '2024-10-17' },
-      ],
-      t_rel_current: 438,
-      progress: 0.3,
-      current_stage_name: '稳健扩张',
-    },
-    metrics: null,
+    generated_at: '2026-12-19T00:00:00Z',
+    contract_version: '0.6.0',
+    parent_cycle: 'kitchin',
+    is_branch: true,
+    mode: 'shadow_record_only',
+    counts_weight: false,
+    computed_by_40: true,
+    method: 'halving_aligned_pchip',
+    total_days: 1460,
+    anchor: { halving_date: '2024-04-20', method: 'PCHIP + 历史锚点均值', historical_cycles: [] },
+    milestones: [
+      { t_rel: 0, label: '减半复苏', date: '2024-04-20' },
+      { t_rel: 180, label: '主升浪加速', date: '2024-10-17' },
+    ],
+    t_rel_current: 438,
+    progress: 0.3,
+    current_level: 1.1,
+    current_stage_name: '稳健扩张',
+    as_of: '2025-07-02',
+    series: { t_rel: [0, 365, 730, 1460], level: [0, 2.2, 0, 0] },
+    note: '仅背景/影子用途，不计权',
   },
 };
 
@@ -206,12 +209,13 @@ describe('CycleHalvingBranch 重点节点', () => {
     jest.restoreAllMocks();
   });
 
-  it('历史/预测分界可点，并渲染理论里程碑 chip', async () => {
+  it('当前定位可点，并渲染理论里程碑 chip', async () => {
     mockFetch({ '/api/cycle/halving': halvingPayload });
     renderWithQuery(<CycleHalvingBranch />);
 
-    fireEvent.click(await screen.findByRole('button', { name: '历史 / 预测分界 第 4 / 6 点' }));
-    expect(screen.getByText('在线预测（虚线，2 点，不计权）')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: '当前定位 / 数据截止 2025-07-02' }));
+    expect(screen.getAllByText('438d / 1460d').length).toBeGreaterThan(0);
+    expect(screen.getByText('形态 level')).toBeInTheDocument();
 
     expect(screen.getByRole('button', { name: '减半复苏 2024-04-20' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '主升浪加速 2024-10-17' })).toBeInTheDocument();
@@ -221,11 +225,11 @@ describe('CycleHalvingBranch 重点节点', () => {
     expect(screen.getByText('理论形态锚点（4y 教科书曲线，PCHIP），非实际价格预测，不构成目标位。')).toBeInTheDocument();
   });
 
-  it('11 域不可用时 fail-open，不补造节点', async () => {
-    mockFetch({ '/api/cycle/halving': { success: false, reason: 'fetch failed' } });
+  it('40 产物不可用时 fail-open，不补造节点', async () => {
+    mockFetch({ '/api/cycle/halving': { success: false, reason: 'artifact unreadable' } });
     renderWithQuery(<CycleHalvingBranch />);
 
-    expect(await screen.findByText(/11 域数据未就绪/)).toBeInTheDocument();
+    expect(await screen.findByText(/40 产物未就绪/)).toBeInTheDocument();
     expect(screen.queryByText('理论里程碑（4y 形态锚点 · 点击查看，非价格预测）')).toBeNull();
   });
 });

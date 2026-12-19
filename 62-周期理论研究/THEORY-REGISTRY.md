@@ -78,7 +78,7 @@
 - **文献基座**：减半供给时间表（协议层）；S22 事后识别的时间聚类；S27 对齐减半叠加形态；S26 S2F 样本外失效记录
 - **反例 / 证伪线索**：①样本仅 3 轮；②拐点由「历史新高 + ≥45% 回撤」事后识别，无实时前瞻记录；③对齐后涨幅逐轮收窄，固定阈值在波动率压缩后失效
 - **证据**：C（预印本 + 媒体复盘 + 机构研究）
-- **状态**：允许 `background_label` + `shadow_record_only`（只记录、不计权）；解禁需实时前瞻记录 + 多重检验显著 + 与美林 max|corr|<0.7；**计算源=11 域 `bcrm2/cycle4y_theory` + `/api/morph/cycle`（唯一，40 不重复实现）**
+- **状态**：允许 `background_label` + `shadow_record_only`（只记录、不计权）；解禁需实时前瞻记录 + 多重检验显著 + 与美林 max|corr|<0.7；**计算源=40 `scripts/halving_theory.py`（唯一，产物 `theory_cycle.json#halving`；参数 `config/halving_params.json`）**；11 已于 2026-12-19 删除 4y 曲线与弹性边界/锚点大调整
 
 ## 2. 实证登记（含否证）
 
@@ -100,8 +100,8 @@
 | 库存阶段判据 | CN 双同比增速 | US 库存销售比 | 分 method + proxy_domain |
 | 康波四阶段长度 | 回升 10 / 繁荣 20 / 衰退 10 / 萧条 10（U1，tot-004） | 回升 20 年（S18 转述） | 并存，待原书；两版和值均在 45–60 年内，不影响长度区间 |
 | 三次财富机会节点 | 1999 / 2009 / 2019（U1，tot-013） | 2008 / 2019 / 2030（S19，tot-003） | 两条均为单点预言，**均拒绝作规则**；仅登记不裁决 |
-| 减半周期计算归属 | 11 域 `cycle4y_theory`（减半锚点 PCHIP，形态 level） | 43 域 `cycle4y_t_rel`（近 1460 日价格区间位置） | 11 为减半唯一源；43 字段是价格位置代理，**禁止混用**，建议改名或加 `proxy_domain` |
-| 减半能否定方向 | 11 域 `halving_top_exit_strategy` 用于定方向（域内既有） | 62 契约 `halving` 四项全禁（仅约束 62→40 链路） | 范围分离：契约 `consumer_rules.scope_note` 已限定；11 用法不改，但不得被 40 引用为方向来源 |
+| 减半周期计算归属 | 40 `halving_theory.py`（减半锚点 PCHIP，形态 level） | 43 域 `cycle4y_t_rel`（近 1460 日价格区间位置） | 40 为减半唯一源；43 字段是价格位置代理（`proxy_domain=price_position_1460d`），**禁止混用** |
+| 减半能否定方向 | 62 契约 `halving` 四项全禁（`direction_vote/phase_prior/modulator/macro_constraint`） | 无 | 11 的 4y 出口与弹性边界已删除（2026-12-19），不存在交易域内 4y 用法；40 产物 `direction` 恒 null |
 
 ## 4. 待研究（R1–R6，见 SPEC §七）
 
@@ -126,6 +126,7 @@
 | R17 | 总览接入 P1b + FRED 序列日更 | **完成**（2026-12-18）：① 总览四卡与分层时间轴改读 `/api/cycle/theory`（相位 / 轮次 / 均长 / 投影窗 / 一致性校验 / 数据截止），新增 `useTheoryCycle` 共享 hook；② 新增 [fred_dal_refresh.sh](../../18-数据获取中心/scripts/fred_dal_refresh.sh)（mkdir 锁 + 幂等 upsert + CLI 自动 .backup），云端 crontab 每日 23:20 刷新 HOUST/BUSINV/ISRATIO/GPDI → 19 DAL（40 日更 00:02 之前完成）；实跑 1970 行、before/after 一致（幂等），P1b 重跑仍 `degraded=false` |
 | R18 | 端点缺陷修复（方案 1–3） | **完成**（2026-12-18，用户确认「先修端点缺陷，按方案1-3执行」）：① **端点保护首尾对称**——首尾各 `guard_obs = min_phase_obs/2` 个观测不参与极值识别（原实现只保护末端，且首点「恰好是窗口最大」同样会造峰：库兹涅茨 1959-01 峰即此类伪信号）；② **端点相位降级**——`obs_since < confirm_obs`（`max(endpoint_low_conf_periods, guard_obs+1)`）时相位改写 `undetermined_endpoint`，并保留 `last_confirmed_phase` / `last_confirmed_turning_point`；③ **最短相位修正**——`min_phase_obs = 周期中值 × 0.25`（原为 `band[0] × 0.5 / 2`，朱格拉 7–11y 只折算成 1.75y，过松）；另加 `min_half_obs = band[0] × 0.4` 半周期硬校验（峰谷距短于半周期且振幅未扩大 → 判为同一相位内噪声）；`months_since_turn` 改真实日历月差（原为观测数，季频下错标）。**修复前后实测（HOUST/GPDI）**：库兹涅茨 扩张/4 轮/15.75y → **收缩/3 轮/16.08y**；朱格拉 扩张/10 轮/7.99y → **收缩/8 轮/8.38y**（原末端伪谷 `2026-11`/`2026-12` 已消失）；测试 12 → 15 项全通过；`direction` 仍恒 null，未改任何门禁阈值与红线 |
 | R19 | P5 曲线重点节点交互 + 丢节点修复 | **完成**（2026-12-18，用户选「卡内详情条」+ 全量节点）：① 三周期卡新增节点层——算法转折点（峰/谷）、结构性断点（`structural_break`，原未上图）、投影时间窗、端点低置信区、数据截止点，均原生 `button` 可点可键盘操作；② 康波相位块可点（时长/判定口径/契约版本/争议标记/证据等级）；③ 减半分支：历史-预测分界与数据截止可点，`cycle4y.milestones` 以卡内 chip 呈现（4y 形态轴与历史价格轴不同源，不硬贴曲线）；④ 点击在卡内展开详情条，只复述产物字段，×/Esc 关闭；⑤ **修复静默丢节点**——库兹涅茨/朱格拉序列为降采样月份（间隔 1–3 月），原按月份字符串精确匹配丢掉 `2002-12`/`2012-02`，改 `year*12+month` 最近点对齐（容差 ±3 月），线上库兹涅茨节点 4→6；⑥ `/api/cycle/theory` 白名单补 `last_confirmed_phase`/`last_confirmed_turning_point`/`phase_months`/`confirmed`/`endpoint_low_conf_periods`；⑦ 新增 [cycle-nodes.test.tsx](../../3.1-FRONTEND/src/components/features/cycle/cycle-nodes.test.tsx) 5 例（对齐回归/点击详情/投影窗与断点/里程碑 chip/11 域 fail-open）。交互惯例对齐 FRED/NBER（区域带+参考日期表、事后定年标注）、TradingView（事件竖线+点开详情）、AnyChart/ApexCharts（click 非 hover-only、键盘可达）；无方向量、无价格目标 |
+| R20 | 减半宏观迁出 11 域 | **完成**（2026-12-19，用户确认 P4「彻底删除」）：① 40 新增 [halving_theory.py](../../40-周期神经网络系统/scripts/halving_theory.py) + [halving_params.json](../../40-周期神经网络系统/config/halving_params.json)（PCHIP + 16 锚点 + 11 里程碑，参数外置），P1b 产物 `theory_cycle.json.halving` 升级为完整块（`computed_by_40=true`/`counts_weight=false`/`direction=null`/series/milestones/t_rel_current）；② 契约升 v0.6.0，`canonical_source` 改源 40，`methods` 增 `halving_aligned_pchip_theory`；③ 前端 `/api/cycle/halving` 改读 40 产物并拆卡（不再混画 11 FFT 预测/MAE）；④ 11 删除 `cycle4y_theory`、轨道三弹性边界、锚点大调整、`/api/morph/cycle_bounds` 与 11 个边界测试文件（predictor 1719→707 行），`morph_anchor_state` 表不再创建；⑤ 文档同步 11 TECHNICAL_DESIGN、62 SPEC/registry；23/43 零改动 |
 
 ## 5. 与 40 域文档的关系
 

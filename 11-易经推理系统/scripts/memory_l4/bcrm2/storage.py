@@ -313,26 +313,6 @@ def _init_sqlite_schema(conn: sqlite3.Connection) -> None:
         )
     """)
 
-    # 形态切换大调整：锚点修正状态（周期参数 t_rel_mean / level_mean 的在线调整）
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS morph_anchor_state (
-            symbol              TEXT PRIMARY KEY,
-            anchor_overrides    TEXT NOT NULL,       -- JSON: {label: {t_rel: float, level: float}}
-            switch_count        INTEGER NOT NULL DEFAULT 0,
-            last_switch_from    TEXT,
-            last_switch_to      TEXT,
-            last_switch_date    TEXT,
-            last_corrected_at   TEXT,
-            first_corrected_at  TEXT,
-            overshoot_hint      TEXT                  -- JSON: {reason, streak, need_anchor_correct, detected_at}
-        )
-    """)
-    # 已有数据库的迁移：添加 overshoot_hint 列（如果不存在）
-    try:
-        cur.execute("ALTER TABLE morph_anchor_state ADD COLUMN overshoot_hint TEXT")
-    except sqlite3.OperationalError:
-        pass  # 列已存在
-
     # Phase B/C ShadowLogger：reactive + forecast + 三值（baseline/ai/effective）对比日志
     cur.execute("""
         CREATE TABLE IF NOT EXISTS shadow_param_log (
@@ -1112,106 +1092,6 @@ class EvolutionStorageSQLite:
                 SELECT first_corrected_at FROM morph_correction_state WHERE symbol = ?
             ) WHERE symbol = ? AND correction_count > 1
         """, (symbol, symbol))
-        self._conn.commit()
-
-    # ================================================================
-    # 形态切换大调整：锚点修正状态
-    # ================================================================
-    def get_anchor_state(self, symbol: str) -> Optional[Dict[str, Any]]:
-        """读取锚点大调整状态。"""
-        symbol = symbol or "BTCUSDT"
-        cur = self._conn.cursor()
-        r = cur.execute("""
-            SELECT anchor_overrides, switch_count, last_switch_from, last_switch_to,
-                   last_switch_date, last_corrected_at, first_corrected_at, overshoot_hint
-            FROM morph_anchor_state WHERE symbol = ?
-        """, (symbol,)).fetchone()
-        if not r:
-            return None
-        hint_raw = r["overshoot_hint"] if "overshoot_hint" in r.keys() else None
-        return {
-            "symbol": symbol,
-            "anchor_overrides": json.loads(r["anchor_overrides"]),
-            "switch_count": int(r["switch_count"]),
-            "last_switch_from": r["last_switch_from"],
-            "last_switch_to": r["last_switch_to"],
-            "last_switch_date": r["last_switch_date"],
-            "last_corrected_at": self._normalize_utc_iso(r["last_corrected_at"]),
-            "first_corrected_at": self._normalize_utc_iso(r["first_corrected_at"]),
-            "overshoot_hint": json.loads(hint_raw) if hint_raw else None,
-        }
-
-    def save_anchor_state(self, symbol: str,
-                          anchor_overrides: Dict[str, Dict[str, float]],
-                          switch_from: Optional[str], switch_to: str,
-                          switch_date: str) -> None:
-        """保存锚点大调整状态（upsert）。"""
-        symbol = symbol or "BTCUSDT"
-        cur = self._conn.cursor()
-        from datetime import datetime, timezone
-        now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        cur.execute("""
-            INSERT INTO morph_anchor_state
-                (symbol, anchor_overrides, switch_count, last_switch_from,
-                 last_switch_to, last_switch_date, last_corrected_at, first_corrected_at)
-            VALUES (?, ?, 1, ?, ?, ?, ?, ?)
-            ON CONFLICT(symbol) DO UPDATE SET
-                anchor_overrides = excluded.anchor_overrides,
-                switch_count = morph_anchor_state.switch_count + 1,
-                last_switch_from = excluded.last_switch_from,
-                last_switch_to = excluded.last_switch_to,
-                last_switch_date = excluded.last_switch_date,
-                last_corrected_at = excluded.last_corrected_at
-        """, (
-            symbol,
-            json.dumps(anchor_overrides, ensure_ascii=False),
-            switch_from, switch_to, switch_date,
-            now_iso, now_iso,
-        ))
-        cur.execute("""
-            UPDATE morph_anchor_state
-            SET first_corrected_at = (
-                SELECT first_corrected_at FROM morph_anchor_state WHERE symbol = ?
-            ) WHERE symbol = ? AND switch_count > 1
-        """, (symbol, symbol))
-        self._conn.commit()
-
-    # ================================================================
-    # 大周期弹性边界：越界信号存储
-    # ================================================================
-    def save_overshoot_hint(self, symbol: str, hint: Dict[str, Any]) -> None:
-        """保存越界信号提示（upsert：若 symbol 不存在则插入空 anchor_state 行再更新）。"""
-        symbol = symbol or "BTCUSDT"
-        cur = self._conn.cursor()
-        hint_json = json.dumps(hint, ensure_ascii=False)
-        # 确保 symbol 行存在
-        cur.execute("""
-            INSERT INTO morph_anchor_state (symbol, anchor_overrides, overshoot_hint)
-            VALUES (?, '{}', ?)
-            ON CONFLICT(symbol) DO UPDATE SET overshoot_hint = excluded.overshoot_hint
-        """, (symbol, hint_json))
-        self._conn.commit()
-
-    def get_overshoot_hint(self, symbol: str) -> Optional[Dict[str, Any]]:
-        """读取越界信号提示。"""
-        symbol = symbol or "BTCUSDT"
-        cur = self._conn.cursor()
-        r = cur.execute(
-            "SELECT overshoot_hint FROM morph_anchor_state WHERE symbol = ?",
-            (symbol,)
-        ).fetchone()
-        if not r or not r["overshoot_hint"]:
-            return None
-        return json.loads(r["overshoot_hint"])
-
-    def clear_overshoot_hint(self, symbol: str) -> None:
-        """清除越界信号提示。"""
-        symbol = symbol or "BTCUSDT"
-        cur = self._conn.cursor()
-        cur.execute(
-            "UPDATE morph_anchor_state SET overshoot_hint = NULL WHERE symbol = ?",
-            (symbol,)
-        )
         self._conn.commit()
 
     # ================================================================

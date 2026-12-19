@@ -2575,9 +2575,8 @@ class PollingTrader:
     def _log_morph_cycle_for_coin(self, coin: str, inst_id: str) -> None:
         """对单个币种运行大小周期预测并打 INFO 日志（只读，不影响交易逻辑）。
 
-        日志覆盖：大周期 4y t_rel/阶段 + 小周期主周期/振幅/L/T +
-        FFT 权重修正 + Hermite 切线修正 + 大周期边界约束(phase/level/amp_cap/decay)。
-        与 data_server tab-morph 的 /cycle + /cycle_bounds 输出对齐，
+        日志覆盖：小周期主周期/振幅/L/T + FFT 权重修正 + Hermite 切线修正。
+        与 data_server tab-morph 的 /cycle 输出对齐（4y 减半宏观已迁至 40 域，不在此日志），
         用于「大小周期 → 市场形态 → 六维参数」传递链的闭环审计。
 
         异常直接被吞，不影响主流程。
@@ -2598,24 +2597,10 @@ class PollingTrader:
                 )
                 return
             params = mp.get("params") or {}
-            # 大周期 4 年：tab-morph 的 cycle4y + bounds（如果 predictor 内部附了）
-            c4y = mp.get("cycle_4y") or {}
-            bounds = mp.get("bounds") or {}
-            t_rel = c4y.get("t_rel_current") or (
-                bounds.get("t_rel_current") if isinstance(bounds, dict) else None
-            )
-            phase = (bounds.get("phase_hint") if isinstance(bounds, dict) else None) or c4y.get(
-                "stage"
-            )
             # 权重修正 / 切线修正
             corr = mp.get("correction_applied") or {}
             wc_pre = corr.get("weight_correction_pre") or {}
             tc_pre = corr.get("tangent_correction_pre") or {}
-            # 边界约束三类动作（predictor 返回）
-            fft_scale = mp.get("fft_scale_result") or {}
-            pullback = mp.get("pullback_result") or {}
-            overshoot = mp.get("overshoot_events") or []
-            anchor = mp.get("anchor_correction_result")
             auto = mp.get("auto_correction_result")
             # 小周期主周期/振幅
             top3 = mp.get("top3_components") or []
@@ -2629,32 +2614,15 @@ class PollingTrader:
                 if tc_pre
                 else "n/a"
             )
-            fft_a = (
-                f"amp×{float(fft_scale.get('scale_factor',1.0)):.3f}(orig={float(fft_scale.get('original_amp',0)):.3f})"
-                if isinstance(fft_scale, dict) and fft_scale.get("applied")
-                else "未触发"
-            )
-            pb = (
-                f"回拉{int(pullback.get('overshoot_count',0))}次"
-                if isinstance(pullback, dict) and pullback.get("applied")
-                else "未越界"
-            )
-            anchor_note = ""
-            if isinstance(anchor, dict):
-                tag = "OK" if anchor.get("ok") or anchor.get("applied") else "冷却"
-                anchor_note = f" | 锚定大修正={tag}"
             auto_note = ""
             if isinstance(auto, dict):
                 if auto.get("ok") or auto.get("reason"):
                     auto_note = f" | 在线小修正={auto.get('reason') or 'OK'}"
-            overshoot_n = len(overshoot) if isinstance(overshoot, list) else 0
 
             self._log(
                 f"[{coin}] 大小周期预测(只读) | "
-                f"大周期 t_rel={t_rel} phase={phase or '-'} | "
                 f"小周期 主周期={main_p}d amp={main_a} L={params.get('current_L','-')} T={params.get('current_T','-')} | "
-                f"权重修正={wc_keys_n}键 | 切线修正=[{tc_str}] | "
-                f"边界约束[FFT {fft_a} | 预测{pb} | 越界事件={overshoot_n}]{anchor_note}{auto_note}",
+                f"权重修正={wc_keys_n}键 | 切线修正=[{tc_str}]{auto_note}",
                 "INFO",
             )
         except Exception:
@@ -2817,17 +2785,6 @@ class PollingTrader:
                 # 段①：大小周期预测（tab-morph 同源）
                 _p = mc.get("params") or {}
                 _t3 = mc.get("top3_components") or []
-                _t4y = mc.get("cycle_4y") or {}
-                _trel = _t4y.get("t_rel_current") or (
-                    (mc.get("bounds") or {}).get("t_rel_current")
-                    if isinstance(mc.get("bounds"), dict)
-                    else None
-                )
-                _ph = (
-                    (mc.get("bounds") or {}).get("phase_hint")
-                    if isinstance(mc.get("bounds"), dict)
-                    else None
-                ) or _t4y.get("stage")
                 _corr = mc.get("correction_applied") or {}
                 _wc_n = len(_corr.get("weight_correction_pre") or {})
                 _tct = _corr.get("tangent_correction_pre") or {}
@@ -2837,20 +2794,14 @@ class PollingTrader:
                     if _tct
                     else "n/a"
                 )
-                _fs = mc.get("fft_scale_result") or {}
-                _pb = mc.get("pullback_result") or {}
-                _oa = len(mc.get("overshoot_events") or [])
                 _t3s = (
                     [(round(c["period"], 1), round(c["amplitude"], 4)) for c in _t3] if _t3 else []
                 )
                 self._log(
                     f"[BTC] 大小周期预测(锚定tab-morph同源) | "
-                    f"大周期 t_rel={_trel} phase={_ph or '-'} halving_days_left={_t4y.get('halving_days_left')} | "
                     f"小周期 top3={_t3s} main={(_t3[0]['period'] if _t3 else '-')}d amp={(_t3[0]['amplitude'] if _t3 else '-')} | "
                     f"形态三维 L={_p.get('current_L','-')} T={_p.get('current_T','-')} | "
                     f"权重修正={_wc_n}键 | 切线修正=[{_tcs}] | "
-                    f"边界约束[FFT amp×{_fs.get('scale_factor',1.0):.3f} applied={_fs.get('applied')} | "
-                    f"预测pullback applied={_pb.get('applied')} | 越界事件={_oa}] | "
                     f"fallback={mc.get('fallback_used')} final_sym={mc.get('final_symbol')}",
                     "INFO",
                 )

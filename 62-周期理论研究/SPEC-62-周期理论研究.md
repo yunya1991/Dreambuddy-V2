@@ -90,7 +90,7 @@
 | 库兹涅茨/地产（15–25y） | B | `phase_prior`（条件） | 代理 `HOUST` 1959→815 obs（约 3.3 轮，2026-12-18 已采集并回填 19 DAL）；房价仅 1987→ |
 | 朱格拉（7–11y） | B | `phase_prior`（条件） | 主代理 `GPDI` 1947→（季频，已采集）；辅助 `NEWORDER` 1992→417 obs（未采集） |
 | 基钦/库存（3–5y） | B | `background_label` + `shadow_record_only` | 四阶段口径中美分立；`BUSINV`/`ISRATIO` 1992→418 obs（2026-12-18 已采集并回填 19 DAL）；**2026-12-16 增量检验未通过 → 暂禁 `modulator`** |
-| 基钦分支 · BTC 减半（3.8–4.2y） | C | `background_label` + `shadow_record_only` | 契约 v0.4.0（`parent_cycle=kitchin`，非独立第五周期）；**计算源=11 域 `/api/morph/cycle`（唯一，40 不重复实现）**；拐点为事后识别（新高 + ≥45% 回撤），禁止价格目标；作为基钦分支不参与 1:3:6:18 嵌套 |
+| 基钦分支 · BTC 减半（3.8–4.2y） | C | `background_label` + `shadow_record_only` | 契约 v0.6.0（`parent_cycle=kitchin`，非独立第五周期）；**计算源=40 `scripts/halving_theory.py`（唯一，产物 `theory_cycle.json#halving`）**；11 已删除 4y 曲线与弹性边界/锚点大调整；拐点为事后识别（新高 + ≥45% 回撤），禁止价格目标；作为基钦分支不参与 1:3:6:18 嵌套 |
 
 > `modulator` 解禁条件：控制美林象限后增量显著（多重检验后仍显著）+ 走前样本外不劣化 + 与美林相关系数 < 0.7。三项同时满足才允许升 `compute_policy.allowed`。
 
@@ -113,7 +113,7 @@
 | 消费端 | 引用方式 | 现状 |
 |---|---|---|
 | 40-周期神经网络系统 | 只读 `theory_contract.v1.json`（`scripts/p1b_theory_cycle.py`） | ✅ P1b 已落地（2026-12-18）：读契约相位表与 `compute_policy`，产出 `theory_cycle.json`；契约缺失/schema 不符/`reviewed_at` 超 180 天 → 全层降级、不输出相位、退出 0；产物**不被** P1–P4/P4b 读取（第一阶段零耦合） |
-| 3.1-FRONTEND | `GET /api/theory/contract` + `GET /api/cycle/theory` | ✅ 只读展示：证据 Tab 呈现契约原文，曲线 Tab 呈现宏观三周期（P1b 产物）+ 减半分支（11 域）；两接口均 fail-open 灰显 |
+| 3.1-FRONTEND | `GET /api/theory/contract` + `GET /api/cycle/theory` + `GET /api/cycle/halving` | ✅ 只读展示：证据 Tab 呈现契约原文，曲线 Tab 呈现宏观三周期（P1b 产物）+ 减半分支（同源 `theory_cycle.json#halving`，2026-12-19 起不再读 11）；三接口均 fail-open 灰显 |
 | 42 / 43 / 50 | 无 | 按 §二 红线永不直读 |
 
 **结论（2026-12-18 更新）**：40 侧已落 P1b 引擎（`scripts/p1b_theory_cycle.py` → `theory_cycle.json`），但**仍不向交易链输出任何周期信号**——产物不被 P1–P4b 读取，且 `direction` 恒为 `null`。可输出上限仍被 `compute_policy` 锁死：康波仅 `background_label`、基钦 `background_label + shadow_record_only`、库兹涅茨/朱格拉 `phase_prior`；四周期 `forbidden` 恒含 `direction_vote`。
@@ -122,7 +122,7 @@ P3 数据已就位（HOUST 815 / BUSINV 418 / ISRATIO 418 行，云端 19 DAL �
 ### 6.2 前端只读展示通道（2026-12-17 落地）
 
 - 入口（2026-12-18 起）：侧栏一级「周期」→ `/dashboard/cycle`，四 Tab（总览 / 曲线 / 证据 / 研究建议）；证据 Tab 仍为契约原文，旧 `/dashboard/cycle-theory` 重定向到 `?tab=evidence`
-- 曲线 Tab（2026-12-18 P3/P4/P5）：康波相位带（契约）+ 宏观三周期（`GET /api/cycle/theory` → `theory_cycle.json`）+ 基钦分支减半（11 域）
+- 曲线 Tab（2026-12-18 P3/P4/P5；2026-12-19 减半改源）：康波相位带（契约）+ 宏观三周期（`GET /api/cycle/theory` → `theory_cycle.json`）+ 基钦分支减半（同源 `theory_cycle.json#halving`，独立卡片，不再与 11 FFT 预测混画）
 - 曲线 Tab 重点节点（2026-12-18 P5，R19）：三周期卡的算法转折点（峰/谷）、结构性断点、投影时间窗、端点低置信区、数据截止点，以及康波相位块、减半分支的历史/预测分界与理论里程碑，均为可点对象（原生 `button`，键盘可达，×/Esc 关闭），点击在**卡片内**展开详情条；详情只复述产物已有字段（类型 / 时间 / 判定口径 / 该层相位 / 数据截止 / 计权状态），不做任何重算与推断。节点锚定按「最近采样点（±3 月）」对齐——库兹涅茨/朱格拉序列为降采样月份（间隔 1–3 月），按月份字符串精确匹配会静默丢节点
 - `GET /api/cycle/theory` 白名单字段（P5 补）：`last_confirmed_phase` / `last_confirmed_turning_point` / `phase_months` / `confirmed` / `endpoint_low_conf_periods`，均只读透传，不新增派生量
 - 原入口（2026-12-17 落地，已合并）：`/dashboard/cycle-theory`（`3.1-FRONTEND/src/lib/navigation.ts`）
@@ -200,3 +200,4 @@ python3 -c "import json,jsonschema;c=json.load(open('theory_contract.v1.json'));
 | v1.2 | 2026-12-18 | 数据消费面补齐（R17）：总览四卡与分层时间轴接入 `/api/cycle/theory`（相位/轮次/均长/投影窗/一致性/数据截止）；新增 18 域 `scripts/fred_dal_refresh.sh`（幂等 + 锁 + 自动 `.backup`），云端 crontab 每日 23:20 刷新 HOUST/BUSINV/ISRATIO/GPDI → 19 DAL，P1b 次日 00:02 读到的即当日数据 |
 | v1.3 | 2026-12-18 | 端点缺陷修复（R18，用户批准方案 1–3）：① 端点保护首尾对称（`guard_obs = min_phase_obs/2`），首尾各 `guard_obs` 个观测不参与极值识别——原实现只在末端防伪谷，但序列首点「恰好是窗口最大」同样会造伪峰（库兹涅茨 1959-01）；② 端点相位降级：`obs_since < confirm_obs`（`max(endpoint_low_conf_periods, guard_obs+1)`）时相位写 `undetermined_endpoint`，保留 `last_confirmed_phase` / `last_confirmed_turning_point`，前端灰显「端点未定」；③ 最短相位 = 周期中值 × 0.25（原 `band[0]×0.5/2` 对朱格拉只折算 1.75y，过松），并加 `min_half_obs = band[0]×0.4` 半周期硬校验（峰谷距过短且振幅未扩大 → 噪声）；`months_since_turn` 改真实日历月。实测相位由「扩张」纠正为「收缩」（库兹涅茨 3 轮/16.08y、朱格拉 8 轮/8.38y），测试 12→15 项全通过，`direction` 仍恒 null，门禁阈值与 §二 红线未改 |
 | v1.4 | 2026-12-18 | 曲线重点节点交互（R19，P5+）：三周期卡新增可点节点（算法转折点/结构性断点/投影窗/端点低置信区/数据截止）、康波相位块与减半分支（历史-预测分界、`cycle4y.milestones` chip），点击在卡内展开详情条（只复述产物字段：类型/时间/判定口径/该层相位/数据截止/计权），原生 `button` 可键盘操作、×/Esc 关闭；修复静默丢节点（降采样月份按最近点 ±3 月对齐，库兹涅茨节点 4→6）；`/api/cycle/theory` 白名单补 `last_confirmed_phase` / `last_confirmed_turning_point` / `phase_months` / `confirmed` / `endpoint_low_conf_periods`（只读透传）；新增前端 `cycle-nodes.test.tsx` 5 例。契约未改（仍 v0.5.0），`direction` 仍恒 null |
+| v1.5 | 2026-12-19 | 减半宏观迁出 11（R20，见 [SPEC-62-减半宏观迁移-40域-v0.1.md](./SPEC-62-减半宏观迁移-40域-v0.1.md)）：契约 v0.6.0，`canonical_source` 改源 40 `scripts/halving_theory.py`（参数外置 `config/halving_params.json`，PCHIP + 16 锚点），`methods` 增 `halving_aligned_pchip_theory`；40 P1b 产物 `theory_cycle.json.halving` 从指针升级为完整块（`computed_by_40=true`、`counts_weight=false`、`direction=null`、含 series/milestones/t_rel_current）；前端 `/api/cycle/halving` 改读 40 产物并拆卡（不再混画 11 FFT 预测）；11 删除 4y 曲线、轨道三弹性边界、锚点大调整及 11 个测试文件，`/api/morph/cycle_bounds` 下线；23 零改动 |

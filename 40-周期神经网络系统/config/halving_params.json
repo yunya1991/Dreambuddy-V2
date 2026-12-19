@@ -1,0 +1,89 @@
+{
+  "version": "halving_params.v1",
+  "frozen_at": "2026-12-19",
+  "note": "BTC 四年减半理论曲线参数（预注册）。口径来源：62-周期理论研究/theory_contract.v1.json cycles.halving（kitchin 分支，evidence C，shadow_record_only）。锚点来自 3 次历史减半周期真实回测均值；禁止价格目标与方向量。",
+  "anchor": {
+    "halving_date": "2024-04-20",
+    "total_days": 1460,
+    "method": "PCHIP + 3 次历史周期真实回测锚点均值"
+  },
+  "series_samples": 365,
+  "historical_cycles": [
+    {
+      "id": 1,
+      "halving_date": "2012-11-28",
+      "peak_date": "2013-12-01",
+      "peak_after_days": 369,
+      "bottom_date": "2015-01-14",
+      "bottom_after_days": 782,
+      "next_halving_date": "2016-07-10",
+      "cycle_total_days": 590,
+      "peak_gain_pct": 8700,
+      "bottom_drawdown_pct": -78
+    },
+    {
+      "id": 2,
+      "halving_date": "2016-07-10",
+      "peak_date": "2017-12-17",
+      "peak_after_days": 525,
+      "bottom_date": "2018-12-15",
+      "bottom_after_days": 888,
+      "next_halving_date": "2020-05-11",
+      "cycle_total_days": 1401,
+      "peak_gain_pct": 2940,
+      "bottom_drawdown_pct": -84
+    },
+    {
+      "id": 3,
+      "halving_date": "2020-05-11",
+      "peak_date": "2021-11-10",
+      "peak_after_days": 548,
+      "bottom_date": "2022-11-21",
+      "bottom_after_days": 930,
+      "next_halving_date": "2024-04-20",
+      "cycle_total_days": 1440,
+      "peak_gain_pct": 650,
+      "bottom_drawdown_pct": -77
+    }
+  ],
+  "param_ranges": [
+    { "label": "减半复苏", "t_rel_range": [0, 0], "t_rel_mean": 0, "level_range": [-0.4, 0.4], "level_mean": 0.0 },
+    { "label": "稳健扩张启动", "t_rel_range": [60, 120], "t_rel_mean": 90, "level_range": [0.4, 0.8], "level_mean": 0.6 },
+    { "label": "主升浪加速", "t_rel_range": [150, 210], "t_rel_mean": 180, "level_range": [0.8, 1.6], "level_mean": 1.2 },
+    { "label": "繁荣过热中段", "t_rel_range": [330, 400], "t_rel_mean": 365, "level_range": [1.6, 2.8], "level_mean": 2.2 },
+    { "label": "繁荣过热上限", "t_rel_range": [309, 528], "t_rel_mean": 440, "level_range": [2.5, 3.5], "level_mean": 3.0 },
+    { "label": "极端狂热顶（见顶）", "t_rel_range": [369, 548], "t_rel_mean": 480, "level_range": [3.5, 4.0], "level_mean": 3.8 },
+    { "label": "见顶后快速下跌", "t_rel_range": [389, 583], "t_rel_mean": 505, "level_range": [1.5, 2.5], "level_mean": 2.0 },
+    { "label": "快速下跌完成", "t_rel_range": [429, 633], "t_rel_mean": 552, "level_range": [-0.5, 0.5], "level_mean": 0.0 },
+    { "label": "阴跌中段", "t_rel_range": [549, 768], "t_rel_mean": 680, "level_range": [-2.0, -1.0], "level_mean": -1.5 },
+    { "label": "深度衰退", "t_rel_range": [639, 868], "t_rel_mean": 775, "level_range": [-3.0, -2.0], "level_mean": -2.5 },
+    { "label": "恐慌底（见底）", "t_rel_range": [782, 930], "t_rel_mean": 866, "level_range": [-4.0, -3.5], "level_mean": -3.8 },
+    { "label": "磨底期1（恐慌后反弹）", "t_rel_range": [862, 1050], "t_rel_mean": 966, "level_range": [-3.5, -3.0], "level_mean": -3.2 },
+    { "label": "磨底期2（底部震荡）", "t_rel_range": [1032, 1280], "t_rel_mean": 1166, "level_range": [-3.2, -2.8], "level_mean": -3.0 },
+    { "label": "蓄力启动", "t_rel_range": [1281, 1360], "t_rel_mean": 1320, "level_range": [-2.0, -1.0], "level_mean": -1.5 },
+    { "label": "蓄力加速", "t_rel_range": [1341, 1410], "t_rel_mean": 1375, "level_range": [-0.8, -0.2], "level_mean": -0.5 },
+    { "label": "下一轮减半（新起点）", "t_rel_range": [1401, 1440], "t_rel_mean": 1420, "level_range": [-0.4, 0.4], "level_mean": 0.0 }
+  ],
+  "milestones": [
+    [0, "减半复苏", 0.0],
+    [90, "稳健扩张启动", 0.6],
+    [180, "主升浪加速", 1.2],
+    [365, "繁荣过热中段", 2.2],
+    [480, "极端狂热顶（见顶）", 3.8],
+    [552, "快速下跌完成", 0.0],
+    [775, "深度衰退", -2.5],
+    [866, "恐慌底（见底）", -3.8],
+    [1166, "磨底期2（底部震荡）", -3.0],
+    [1375, "蓄力加速", -0.5],
+    [1420, "下一轮减半（新起点）", 0.0]
+  ],
+  "regime_stages": [
+    [-10.0, "恐慌"],
+    [-2.5, "深度衰退"],
+    [-1.25, "温和衰退"],
+    [-0.4, "均衡（蓄力）"],
+    [0.4, "稳健扩张"],
+    [1.25, "繁荣过热"],
+    [2.5, "极端狂热"]
+  ]
+}

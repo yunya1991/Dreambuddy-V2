@@ -217,7 +217,7 @@ export function CycleOverview({ currentYear }: { currentYear: number }) {
   });
 
   const halvingQuery = useHalvingCycle();
-  const halving4y = halvingQuery.data?.success ? halvingQuery.data.data?.cycle4y : null;
+  const halving4y = halvingQuery.data?.success ? halvingQuery.data.data : null;
   const halvingProgress = typeof halving4y?.progress === 'number' ? halving4y.progress : null;
   const halvingDays = typeof halving4y?.t_rel_current === 'number' ? halving4y.t_rel_current : null;
 

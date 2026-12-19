@@ -118,7 +118,7 @@
 ┌───────────────────────────▼─────────────────────────────────┐
 │              前置层 (Pre-Decision Layer) ✅ v4.3 新增        │
 │  市场形态演化引擎 (6 层流水线) / MorphCyclePredictor        │
-│  大小周期弹性边界约束 / Shadow 模式 / Phase C α blend        │
+│  Shadow 模式 / Phase C α blend                              │
 │  → 输出 6 全局参数 + 5 板块权重 + (L_forecast, T_forecast)   │
 └───────────────────────────┬─────────────────────────────────┘
                             │ 前瞻参数 + 反应式参数
@@ -738,47 +738,29 @@ class MorphCyclePredictor:
         """返回误差修正指标。"""
 ```
 
-**输出四条曲线**：
-- ① `cycle_4y`：四年大周期理论曲线（PCHIP + 16 历史锚点）
-- ② `classic_cycle`：小周期理论拟合曲线（FFT top-3 叠加）
-- ③ `current_stage`：小周期现实曲线（60 天历史实际值）
-- ④ `forecast`：小周期预测曲线（Hermite 样条，20 天未来）
+**输出三条曲线**：
+- ① `classic_cycle`：小周期理论拟合曲线（FFT top-3 叠加）
+- ② `current_stage`：小周期现实曲线（60 天历史实际值）
+- ③ `forecast`：小周期预测曲线（Hermite 样条，20 天未来）
 
-**三轨修正机制**（在线学习）：
+> 四年减半（4y）宏观曲线与「轨道二·锚点大调整」「轨道三·弹性边界」已于
+> 2026-12-19 整体迁出 11 域：计算归 40 `scripts/halving_theory.py`，口径归 62 契约
+> `cycles.halving`，前端只读 40 产物。11 不再持有 4y 参数表，也不再用 4y 约束小周期。
+
+**单轨修正机制**（在线学习，仅保留轨道一）：
 
 | 轨道 | 修正对象 | 触发条件 | 冷却 | 持久化表 |
 |---|---|---|---|---|
 | **轨道一·小修正** | FFT 权重 + Hermite 切线 | 预测误差回填 ≥ 3 | 23h | `morph_correction_state` |
-| **轨道二·大调整** | 四年周期锚点 t_rel/level | 市场形态确认切换（3天） | 72h | `morph_anchor_state` |
-| **轨道三·边界约束** | FFT 振幅 + 预测回拉 | 每次预测前（无冷却） | - | 不持久化（纯计算） |
 
 **关键超参**：
 ```python
 # 小修正
 FFT_LEARNING_RATE = 0.15          # FFT 权重 Bayesian 更新步长
 FFT_WEIGHT_CLIP = (0.5, 2.0)      # 单分量权重乘数范围
-# 大调整
-ANCHOR_T_REL_ADJUST_RATE = 0.15   # t_rel_mean 单次调整幅度上限
-ANCHOR_LEVEL_ADJUST_RATE = 0.20  # level_mean 单次调整幅度上限
-# 边界约束
-CYCLE_BOUNDS_ENABLED = False     # 总开关（默认关闭，保持 CLI 字节等价）
-CYCLE_BOUNDS_DECAY_BY_PHASE = {"蓄力": 0.15, "上升": 0.20, "顶部": 0.25, "顶点": 0.30, ...}
 ```
 
-#### 3.5.4 大小周期弹性边界约束
-
-大周期（4年）为小周期（120天）提供弹性边界，小周期可短暂越界但受回拉力约束。
-
-**三类调整动作**：
-- **动作 A（FFT 振幅缩放）**：tanh 软缩放 + 硬保底，确保振幅 ≤ amplitude_cap
-- **动作 B（预测曲线回拉）**：越界部分保留 decay 比例（0.15~0.30）
-- **动作 C（越界信号检测）**：现实曲线不调整，连续越界 ≥5 天触发锚点大调整
-
-**16 锚点参数范围**：从 3 次完整 BTC 减半周期（2012/2016/2020）真实回测数据推导，硬约束大调整的修正幅度。例如：
-- 锚点 6「极端狂热顶」: t_rel_range [369, 548], level_range [3.5, 4.0]
-- 锚点 11「恐慌底」: t_rel_range [782, 930], level_range [-4.0, -3.5]
-
-#### 3.5.5 ParameterMapper 参数映射
+#### 3.5.4 ParameterMapper 参数映射
 
 **位置**：`bcrm2/parameter_mapper.py`
 
@@ -799,7 +781,7 @@ ALPHA_BLEND_STEP: float = 0.1      # 渐进步长
 
 无偏不变量：`alpha_blend=0.0` 或 `forecast=None` 时不改变 L/T，字节等价 Phase 0。
 
-#### 3.5.6 Shadow 模式集成
+#### 3.5.5 Shadow 模式集成
 
 **位置**：`bcrm2/shadow_logger.py` + `polling_trader.py`
 
@@ -905,7 +887,7 @@ def record_polling(self, symbol: str, inference: dict,
 - `GET /api/shadow/report?symbol=BTC&days=7`
 - `GET /api/shadow/strategy-layer?limit=50`：返回战略层/策略层影子数据，供前端"五计庙算"Tab 展示（含 `direction_state`、`direction_bias`、三类资产 war_state/total_score）
 
-#### 3.5.7 Phase C 渐进上线
+#### 3.5.6 Phase C 渐进上线
 
 **位置**：`bcrm2/scripts/phase_c_rollout_manager.py`
 
@@ -926,7 +908,7 @@ def record_polling(self, symbol: str, inference: dict,
 - `GET /api/alpha/promote`：提升 α
 - `GET /api/alpha/rollback`：降低 α
 
-#### 3.5.8 前置层与核心层的集成
+#### 3.5.7 前置层与核心层的集成
 
 **集成位置**：`polling_trader.py`（L2160 前置层注入 / L5394-5510 T4 融合层 / L7803+L7941 ShadowLogger 记录）
 
@@ -2358,7 +2340,7 @@ export OKX_TD_MODE=isolated
 
 ✅ **本系统负责：**
 - 易经哲学框架下的交易决策推理
-- 前置层市场形态演化引擎（6层流水线 + MorphCyclePredictor + 大小周期弹性边界约束 + Shadow 模式 + Phase C α blend 渐进上线）— v4.3 新增
+- 前置层市场形态演化引擎（6层流水线 + MorphCyclePredictor + Shadow 模式 + Phase C α blend 渐进上线）— v4.3 新增；4y 减半宏观与弹性边界已于 2026-12-19 迁出至 40/62 域
 - 持仓与离场管理层（ExitManager 策略链 + 6 个 ExitStrategy 子类 + exit_strategy_log 贡献值追踪）— v4.4 新增
 - BCRM 1.0/2.0 双引擎的开发与维护
 - QMM量化记忆模型的开发与维护
@@ -2422,8 +2404,8 @@ export OKX_TD_MODE=isolated
 - [ ] 配置中心化
 
 ### 15.5 Phase 5 ✅ 前置层 — 市场形态演化引擎（v4.3 新增）
-- [x] **Phase A: MorphCyclePredictor 动态修正** ✅ 已实现 — FFT top-3 周期检测 + Hermite 样条预测 + 双轨修正（小修正 23h 冷却 + 大调整 72h 冷却），11 个测试文件 72 个测试用例通过
-- [x] **Phase A: 大小周期弹性边界约束** ✅ 已实现 — 三轨修正机制（FFT 振幅缩放 + 预测回拉 + 越界检测），16 锚点参数范围从 3 次 BTC 减半周期推导
+- [x] **Phase A: MorphCyclePredictor 动态修正** ✅ 已实现 — FFT top-3 周期检测 + Hermite 样条预测 + 小修正（23h 冷却），测试通过
+- [x] ~~Phase A: 大小周期弹性边界约束~~ 已移除（2026-12-19）— 4y 减半宏观迁至 40/62 域，11 不再用 4y 约束小周期，锚点大调整与边界约束代码/测试一并删除
 - [x] **Phase B: Shadow 模式集成** ✅ 已实现 — ShadowLogger 记录 reactive vs forecast 参数对比，6 个测试文件 36 个测试用例通过
 - [x] **Phase C: ParameterMapper α blend 增强** ✅ 已实现 — `L_effective = (1-α)·L_reactive + α·L_forecast`，无偏不变量保持
 - [x] **Phase C: WalkForward 回测脚本** ✅ 已实现 — `run_alpha_blend_comparison()` 5 折回测，避免 look-ahead bias
