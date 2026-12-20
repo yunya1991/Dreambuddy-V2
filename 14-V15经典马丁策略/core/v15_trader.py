@@ -401,6 +401,244 @@ def refresh_coin_pool(held_coins=None):
         pass
 
 
+# ═══════════════════════════════════════════════════════════════════════════
+# 周期/估值选币接入（SPEC-V15-周期资产配比与估值选币 §5.2 / I4 / I6 / I7）
+#   V15_SELECT_MODE 是唯一总开关：
+#     off    → 完全不读上游，COINS 原序 + 预算乘数恒 1.0（字节等价基线）
+#     shadow → 读上游、算系数与排序，只记日志，不改下单
+#     on     → 按 *_ENABLED 子开关施加系数与排序
+#   off 时两个子开关取值被忽略（不是"与"关系，避免四态混淆）
+# ═══════════════════════════════════════════════════════════════════════════
+_SELECT_MODE_RAW = str(get_config("V15_SELECT_MODE", "off")).strip().lower()
+V15_SELECT_MODE = _SELECT_MODE_RAW if _SELECT_MODE_RAW in ("off", "shadow", "on") else "off"
+
+V15_CYCLE_ALLOC_ENABLED = get_config_bool("V15_CYCLE_ALLOC_ENABLED", False)
+V15_VALUATION_RANK_ENABLED = get_config_bool("V15_VALUATION_RANK_ENABLED", False)
+V15_OVERALL_EXPENSIVE_GUARD = get_config_bool("V15_OVERALL_EXPENSIVE_GUARD", True)
+V15_VALUATION_BUDGET_RHO = get_config_float("V15_VALUATION_BUDGET_RHO", 0.2)
+V15_CLASS_BOUND_MIN = get_config_float("V15_CLASS_BOUND_MIN", 0.7)
+V15_CLASS_BOUND_MAX = get_config_float("V15_CLASS_BOUND_MAX", 1.3)
+V15_ALLOC_MAX_AGE_DAYS = get_config_int("V15_ALLOC_MAX_AGE_DAYS", 100)
+V15_VALUATION_MAX_AGE_DAYS = get_config_int("V15_VALUATION_MAX_AGE_DAYS", 3)
+
+_ALLOC_PLAN_PATH_CFG = str(get_config("V15_ALLOC_PLAN_PATH", "") or "").strip()
+V15_ALLOC_PLAN_PATH = (
+    Path(_ALLOC_PLAN_PATH_CFG)
+    if _ALLOC_PLAN_PATH_CFG
+    else BASE_DIR.parent / "40-周期神经网络系统" / "allocation_plan.json"
+)
+_SNAPSHOT_DIR_CFG = str(get_config("V15_VALUATION_SNAPSHOT_DIR", "") or "").strip()
+V15_VALUATION_SNAPSHOT_DIR = (
+    Path(_SNAPSHOT_DIR_CFG)
+    if _SNAPSHOT_DIR_CFG
+    else BASE_DIR.parent / "11-易经推理系统" / ".workbuddy" / "bdsm"
+)
+# 影子日志落盘目录（SPEC §8：data/shadow/select_<YYYYMMDD>.jsonl，每轮 poll 一行）
+V15_SHADOW_DIR = BASE_DIR / "data" / "shadow"
+
+# 每轮 poll 重建一次上游视图（避免同一轮内按币重复读文件）
+_select_ctx = None
+_select_warned = False
+# 本轮已算出的技术决策：供影子日志 tech_* 字段复用，绝不为此额外拉 K 线
+_poll_decisions = {}
+
+
+def _reset_select_context():
+    """新一轮 poll 开始前清空上游视图与技术决策缓存。"""
+    global _select_ctx
+    _select_ctx = None
+    _poll_decisions.clear()
+
+
+def _build_select_context():
+    """读一次上游，产出 类别系数 / 每币估值 / 排序结果（mode=off 时绝不调用）。"""
+    from allocation_reader import read_allocation
+    from coin_ranker import budget_multiplier as _coin_budget_multiplier
+    from coin_ranker import mean_v as _coin_mean_v
+    from coin_ranker import overall_guard, rank_coins
+    from valuation_reader import read_valuation
+
+    alloc = read_allocation(V15_ALLOC_PLAN_PATH, max_age_days=V15_ALLOC_MAX_AGE_DAYS)
+    val = read_valuation(
+        V15_VALUATION_SNAPSHOT_DIR, list(COINS), max_age_days=V15_VALUATION_MAX_AGE_DAYS
+    )
+
+    use_class = V15_CYCLE_ALLOC_ENABLED
+    use_rank = V15_VALUATION_RANK_ENABLED
+
+    k_class = float(alloc.k_class) if use_class else 1.0
+    k_class = min(max(k_class, V15_CLASS_BOUND_MIN), V15_CLASS_BOUND_MAX)
+
+    v_map = val.v_map() if use_rank else dict.fromkeys(COINS)
+    tiers = val.tier_map() if use_rank else dict.fromkeys(COINS)
+
+    k_global, guard_degraded = 1.0, []
+    if use_rank and V15_OVERALL_EXPENSIVE_GUARD:
+        k_global, guard_degraded = overall_guard(v_map)
+
+    k_by_coin = {
+        c: _coin_budget_multiplier(
+            v_map.get(c), k_class=k_class, k_global=k_global, rho=V15_VALUATION_BUDGET_RHO
+        )
+        for c in COINS
+    }
+    ranked = rank_coins(COINS, v_map, tiers) if use_rank else list(COINS)
+
+    return {
+        "k_class": k_class,
+        "k_global": k_global,
+        "mean_v": _coin_mean_v(v_map) if use_rank else None,
+        "v_map": v_map,
+        "tiers": tiers,
+        "k_by_coin": k_by_coin,
+        "ranked": ranked,
+        "alloc": alloc,
+        "val": val,
+        "degraded": tuple(alloc.degraded) + tuple(val.degraded) + tuple(guard_degraded),
+    }
+
+
+def _get_select_context():
+    global _select_ctx
+    if _select_ctx is None:
+        _select_ctx = _build_select_context()
+    return _select_ctx
+
+
+def _iterate_coins():
+    """开仓遍历顺序（I4）。off / 排序子开关关闭 / 上游异常 → 原书写序。"""
+    if V15_SELECT_MODE != "on" or not V15_VALUATION_RANK_ENABLED:
+        return list(COINS)
+    try:
+        return list(_get_select_context()["ranked"]) or list(COINS)
+    except Exception as e:
+        _log(f"[选币] 排序读取异常(回落原序): {e}")
+        return list(COINS)
+
+
+def _select_budget_multiplier(coin):
+    """开仓预算乘数 = k_class × k_coin × k_global（SPEC §5.2 / I6）。
+
+    mode=off 恒 1.0 且不读任何上游（AC-A1 字节等价）；shadow 只算不用。
+    """
+    if V15_SELECT_MODE == "off":
+        return 1.0
+    try:
+        k = float(_get_select_context()["k_by_coin"].get(coin, 1.0))
+    except Exception as e:
+        _log(f"[选币] 系数读取异常(降级基线): {e}")
+        return 1.0
+    if V15_SELECT_MODE == "shadow":
+        _log(f"[选币-shadow][{coin}] k={k:.4f}（仅记录，不改变下单）")
+        return 1.0
+    return k
+
+
+def _select_shadow_record(ctx):
+    """组装 SPEC §8 的一行影子记录（字段只透传，零统计重算）。"""
+    alloc = ctx["alloc"]
+    val = ctx["val"]
+    orig_idx = {c: i for i, c in enumerate(COINS)}
+    ranked_idx = {c: i for i, c in enumerate(ctx["ranked"])}
+
+    coins = []
+    for c in COINS:
+        tier = ctx["tiers"].get(c)
+        v = ctx["v_map"].get(c)
+        rec = {
+            "c": c,
+            "tier": tier,
+            "V": None if v is None else round(float(v), 6),
+            "k": round(float(ctx["k_by_coin"].get(c, 1.0)), 6),
+            "orig_idx": orig_idx[c],
+            "ranked_idx": ranked_idx.get(c, orig_idx[c]),
+        }
+        if v is None:
+            cv = val.coins.get(c)
+            if cv is not None and cv.reason:
+                rec["reason"] = cv.reason
+        # I13：技术指标字段只供 P4 展示，不回流排序与预算（AC-A22）
+        decision = _poll_decisions.get(c)
+        if isinstance(decision, dict):
+            conf = decision.get("confidence")
+            tier = decision.get("tier")
+            rec["tech_conf"] = int(conf) if isinstance(conf, (int, float)) else None
+            rec["tech_tier"] = (
+                f"Tier{int(tier)}" if isinstance(tier, int) and 1 <= tier <= 16 else None
+            )
+            rec["tech_action"] = decision.get("action")
+            rec["tech_main"] = (
+                decision.get("trend_signal")
+                or decision.get("fib_zone")
+                or decision.get("boll_signal")
+            )
+        else:
+            # 持仓币本轮不算技术信号，不额外拉 K 线
+            rec["tech_conf"] = None
+            rec["tech_tier"] = None
+            rec["tech_reason"] = "no_decision_this_poll"
+        coins.append(rec)
+
+    tier_groups = {"L1": [], "L0.5": [], "L2": [], "L3": [], "none": []}
+    for c in ctx["ranked"]:
+        tier = ctx["tiers"].get(c)
+        tier_groups["none" if tier is None else tier].append(c)
+
+    mean_v = ctx.get("mean_v")
+    return {
+        "ts": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
+        "quarter": alloc.as_of_quarter,
+        "band": alloc.band_status,
+        "k_class": round(float(ctx["k_class"]), 6),
+        "k_global": ctx["k_global"],
+        "mean_V": None if mean_v is None else round(float(mean_v), 6),
+        "alloc_as_of": alloc.generated_at,
+        "val_as_of": val.as_of,
+        "tier_groups": tier_groups,
+        "coins": coins,
+        "degraded": list(ctx["degraded"]),
+        "mode": V15_SELECT_MODE,
+    }
+
+
+def _write_select_shadow_log(ctx):
+    """追加一行 NDJSON 到 data/shadow/select_<YYYYMMDD>.jsonl。
+
+    新产物键，仅 mode != off 时写入（SPEC §5.2 / §8）。
+    """
+    day = datetime.now().strftime("%Y%m%d")
+    path = Path(V15_SHADOW_DIR) / f"select_{day}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line = json.dumps(_select_shadow_record(ctx), ensure_ascii=False, separators=(",", ":"))
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+    return path
+
+
+def _emit_select_shadow_log():
+    """每轮 poll 落一行影子日志；off 跳过，任何异常都不影响交易主流程。"""
+    if V15_SELECT_MODE == "off":
+        return None
+    try:
+        return _write_select_shadow_log(_get_select_context())
+    except Exception as e:
+        _log(f"[选币-shadow] 影子日志写入失败(降级不影响交易): {e}")
+        return None
+
+
+def _warn_select_config_once():
+    """启动后首次轮询校验：mode=off 时子开关被忽略（SPEC §5.2）。"""
+    global _select_warned
+    if _select_warned:
+        return
+    _select_warned = True
+    if V15_SELECT_MODE == "off" and (V15_CYCLE_ALLOC_ENABLED or V15_VALUATION_RANK_ENABLED):
+        _log(
+            "⚠️ [选币] V15_SELECT_MODE=off，子开关被忽略"
+            "（V15_CYCLE_ALLOC_ENABLED / V15_VALUATION_RANK_ENABLED 仅在 mode=shadow|on 生效）"
+        )
+
+
 V15_MAX_ADDONS = get_config_int("MAX_ADDONS_PER_POSITION", 4)  # 4档加仓=总5单（实盘测试版本）
 MAX_ADDONS = V15_MAX_ADDONS
 BASE_TP_PCT = get_config_float("BASE_TP_PCT", 0.04)
@@ -2243,6 +2481,8 @@ def execute_open_position(client, coin, decision, state):
             pos_count_override=_v15_active_pos,
             v15_used_usd=_v15_used_usd,
             v15_state_positions=_v15_positions,
+            # I6：周期类别 × 币种估值 × 整体高估收缩；mode=off 恒 1.0（字节等价）
+            budget_multiplier=_select_budget_multiplier(coin),
         )
 
         # 日志：预算池来源gross/net/有效MIN（§1/§2/§3）
@@ -4281,6 +4521,8 @@ def run_poll_cycle():
     state = load_state()
     # 8h 刷新公共代币池（保留持仓币种，不从池中移除有仓位的币）
     refresh_coin_pool(held_coins=list(state.get("positions", {}).keys()))
+    _warn_select_config_once()
+    _reset_select_context()
     client = _get_okx_client()
 
     if not client:
@@ -4319,7 +4561,7 @@ def run_poll_cycle():
             _log(f"信号监控异常: {e}")
         _log("--- 监控结束 ---")
 
-    for coin in COINS:
+    for coin in _iterate_coins():
         try:
             if coin in state["positions"]:
                 pos = state["positions"][coin]
@@ -4340,6 +4582,7 @@ def run_poll_cycle():
                             _update_tp_sl_dynamic(client, coin, pos)
             else:
                 decision = get_v15_decision(coin)
+                _poll_decisions[coin] = decision
                 action = decision.get("action", "WAIT")
                 conf = decision.get("confidence", 0)
 
@@ -4417,6 +4660,9 @@ def run_poll_cycle():
         f"=== 轮询完成 | 持仓:{len(state['positions'])} 总交易:{state['total_trades']} 胜率:{win_rate:.1f}% ==="
     )
     save_state(state)
+
+    # 影子日志：本轮技术决策已全部产生，此时落盘一次（SPEC §8 / I13）
+    _emit_select_shadow_log()
 
     # ── 增量在线学习：主循环末尾自动检查 ──
     if V15_INCREMENTAL_LEARNING:

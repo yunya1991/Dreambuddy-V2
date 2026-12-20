@@ -1,0 +1,193 @@
+{
+  "contract_id": "valuation_ranking_view",
+  "contract_version": "1.0.0-draft",
+  "status": "draft_pending_owner_signoff",
+  "owner": "11-易经推理系统",
+  "derived_from": "bdsm_snapshot.consumer@1.0.0-draft",
+  "purpose": "把 BDSM 快照里易歧义的估值百分位，规范成下游可直接排序的 (tier, V) 视图。解决 50.0 双语义（真中位 / 无数据 FAIL-OPEN）与跨级不可比两个问题。",
+  "consumer_needs": {
+    "14-V15经典马丁策略": "币池排序 + 单币预算系数",
+    "3.1-FRONTEND": "Tab2 估值排名 Top5 展示"
+  },
+  "tiers": {
+    "L1": {
+      "name": "基本面估值（v2 百分位）",
+      "source": "coins.{SYM}.valuation_v2.fundamental_valuation_percentile",
+      "precondition": [
+        "valuation_v2.schema == 'valuation_v2.snapshot.v1'",
+        "valuation_v2.status in ['shadow','active']",
+        "valuation_v2.degraded 不含 'v2_not_enabled'",
+        "fundamental_valuation_percentile is number"
+      ],
+      "transform": "V = clamp((50 - percentile)/50, -1, +1)",
+      "semantics": "同 peer_group 内的基本面相对高低；大=V 表示更便宜",
+      "comparable_within": "peer_group",
+      "priority": 0
+    },
+    "L0.5": {
+      "name": "市值分位",
+      "source": "market_cap_percentile.items[{symbol,percentile,samples,window_days}]",
+      "precondition": [
+        "顶层存在 market_cap_percentile 且 schema == 'market_cap_percentile.v1'",
+        "percentile is number",
+        "window_days >= 90",
+        "samples >= window_days（密度至少日均 1 点，防稀疏）"
+      ],
+      "window_policy": {
+        "mode": "unified_target_with_floor",
+        "target_window_days": 365,
+        "floor_window_days": 90,
+        "rule": "统一按 365 天算分位；历史不足 365 但 >=90 按实际可用天数算，并标 short_window；不足 90 判 null",
+        "upstream_requirement": "11 域写入 items[].window_days 必须为实际参与计算的天数，禁止填名义值 365 而实际用更短序列",
+        "degraded_code_when_short": "short_window:{SYM,...}"
+      },
+      "data_sources_verified": {
+        "chart_*": "小时级，31 币，2026-08-16 起约 125 天（V15 七币全覆盖，HYPE 仅 48 天）",
+        "mcap_hist_*": "日级长历史，仅 BTC/ETH/UNI/AAVE（BTC 16 年、ETH 11 年、UNI 6 年）",
+        "verified_at": "2026-12-21",
+        "implication": "365 天窗口下 BTC/ETH/UNI 用 mcap_hist 可满窗；SOL/LINK/ZEC 用 chart_* 仅约 125 天并标 short_window；HYPE 48 天判 null"
+      },
+      "transform": "V = clamp((50 - percentile)/50, -1, +1)",
+      "semantics": "相对自身历史市值分位；大=V 表示比自身历史更便宜",
+      "comparable_within": "self_history",
+      "priority": 1,
+      "status": "blocked",
+      "blocked_reason": "market_cap_percentile 顶层键尚未实现（11 域工单未开始）"
+    },
+    "L2": {
+      "name": "赛道估值（sector waterlines）",
+      "source": "sector_valuation_summary.waterlines / top_opportunities",
+      "precondition": [
+        "waterlines 非空",
+        "该币所属赛道出现在 waterlines"
+      ],
+      "transform": "未定义（需 11 域给出赛道→币映射与分数口径）",
+      "comparable_within": "sector",
+      "priority": 2,
+      "status": "not_defined",
+      "blocked_reason": "缺赛道→币映射与分数口径，且诸 v2 关闭时 waterlines 为空"
+    },
+    "L3": {
+      "name": "基本面等级（S/A/B/C）",
+      "source": "coin_fundamental_ranker 影子里程碑产物",
+      "precondition": ["产物存在且当日更新"],
+      "transform": "未定义",
+      "comparable_within": "global",
+      "priority": 3,
+      "status": "not_wired",
+      "blocked_reason": "全仓无任何调度调用该 ranker，产物从未生成"
+    }
+  },
+  "ambiguity_rules": [
+    {
+      "rule": "percentile_midpoint_is_ambiguous",
+      "condition": "percentile == 50.0",
+      "action": "若同时 status=disabled 或 degraded 含 v2_not_enabled 或 samples<180 或 window_days<90 → V=null，reason='neutral_ambiguous'",
+      "rationale": "旧接口在无数据时 FAIL-OPEN 写 50.0，与真中位不可区分；直接当 0 等于把缺失伪装成中性"
+    },
+    {
+      "rule": "midpoint_allowed_only_with_coverage",
+      "condition": "percentile == 50.0 且 coverage 充分（samples>=180 且 window_days>=90，或 v2 status=active 且 degraded 为空）",
+      "action": "允许 V=0.0，reason=null"
+    },
+    {
+      "rule": "null_percentile_is_no_series",
+      "condition": "percentile is null",
+      "action": "V=null，reason='no_series'"
+    },
+    {
+      "rule": "insufficient_coverage",
+      "condition": "samples<180 或 window_days<90（且 percentile != 50.0）",
+      "action": "V=null，reason='insufficient_window'"
+    }
+  ],
+  "output_shape": {
+    "schema": "valuation_ranking_view.v1",
+    "fields": {
+      "as_of": { "type": "string", "source": "bdsm_snapshot.snapshot_date" },
+      "coins": {
+        "type": "object",
+        "value": {
+          "tier": { "type": "string|null", "enum": ["L1", "L0.5", "L2", "L3", null] },
+          "v": { "type": "number|null", "range": [-1, 1] },
+          "reason": { "type": "string|null", "enum": ["no_series", "neutral_ambiguous", "insufficient_window", null] }
+        }
+      },
+      "degraded": { "type": "array<string>" },
+      "upstream_health": { "type": "object", "source": "bdsm_snapshot.valuation_health" }
+    }
+  },
+  "ranking_rule": {
+    "mode": "tier_grouped",
+    "key_order": [
+      "tier_priority_asc（L1=0 < L0.5=1 < L2=2 < L3=3 < null=4）",
+      "v_desc（仅同组内比较）",
+      "input_order（同分或缺失时保持调用方原序）"
+    ],
+    "rationale": "四个级测的不是同一件事（自身历史 / 同业 / 赛道 / 质量），跨级比较无统计意义",
+    "forbidden": ["跨级比较 V 大小", "将不同 tier 的 V 放入同一排序键"]
+  },
+  "budget_rule": {
+    "k_coin": "clamp(1 + rho * V, 0.8, 1.2)，V=null 时 1.0",
+    "rho_default": 0.2,
+    "applies_to": "per_coin_budget 的开仓额度",
+    "scope": "只影响新开仓，不收缩已持仓"
+  },
+  "overall_guard": {
+    "condition": "有值币数 >= 3 且 mean(V) < -0.3",
+    "action": "k_global = 0.7",
+    "otherwise": "k_global = 1.0；有值币 < 3 记 insufficient_for_mean"
+  },
+  "access": [
+    { "consumer": "11-易经推理系统", "mode": "owner", "allowed": true, "purpose": "定义与维护" },
+    {
+      "consumer": "14-V15经典马丁策略",
+      "mode": "file_read",
+      "allowed": true,
+      "signoff_required": true,
+      "signoff_status": "pending_owner_approval",
+      "purpose": "排序与预算系数"
+    },
+    {
+      "consumer": "3.1-FRONTEND",
+      "mode": "http",
+      "endpoint": "/api/trading-ranking/cycle-valuation",
+      "allowed": true,
+      "signoff_required": true,
+      "signoff_status": "pending_owner_approval",
+      "purpose": "只展示"
+    },
+    { "consumer": "other", "mode": "any", "allowed": false, "reason": "需向 11 域登记" }
+  ],
+  "invariants": [
+    "每个币最多命中一个 tier",
+    "tier=null 时 v 必为 null",
+    "v 非 null 时必在 [-1,1]",
+    "同输入重复计算结果完全一致（纯函数）",
+    "tier 组序固定为 L1 < L0.5 < L2 < L3 < null"
+  ],
+  "forbidden": [
+    "把 tier=null 的币纳入 TopN 排行",
+    "在 status=disabled 时输出非 null 的 v",
+    "跨 tier 比较 V",
+    "用估值结果推导价格目标或预期收益",
+    "用估值结果触发已持仓减仓或止损"
+  ],
+  "known_gaps": [
+    {
+      "gap": "L0.5 被 blocked",
+      "impact": "只剩 L1 一级可用；L1 在 v2 关闭时也整级失效 → 当前实际可用级数为 0",
+      "unblock": "11 域实现 market_cap_percentile 顶层键"
+    },
+    {
+      "gap": "L1 依赖 v2 status != disabled",
+      "impact": "v2 未启用时 L1 全空",
+      "unblock": "11 域将 ENABLE_VALUATION_V2 置真（需其 owner 决策）"
+    },
+    {
+      "gap": "L2/L3 口径未定义",
+      "impact": "契约仅登记占位，不得实现",
+      "unblock": "11 域给出映射与分数口径后再升版"
+    }
+  ]
+}

@@ -82,6 +82,8 @@ ASSET_CLASSES: dict[str, dict] = {
             "AAVE",
             "NEAR",
             "HYPE",
+            # 2026-12-21 纳入：V15 马丁实盘在交易 ZEC，补入研究覆盖（避免交易标的越界）
+            "ZEC",
         ],
         "layers": {
             "L1_anchor": ["BTC"],

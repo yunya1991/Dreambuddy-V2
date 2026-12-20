@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DESIGN-V15-周期估值选币-frontend v0.3（Tab2 四块 Top5）</title>
+<style>
+  :root{
+    --bg:#0f172a; --panel:#111c31; --panel-2:#16233b; --line:#233046;
+    --ink:#e2e8f0; --ink-2:#94a3b8; --ink-3:#64748b;
+    --brand:#818cf8; --brand-soft:#1e2a4a;
+    --ok:#34d399; --warn:#fbbf24; --bad:#f87171; --note:#7c8ba1;
+    --r:8px; --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}
+  .wrap{max-width:1180px;margin:0 auto;padding:24px 20px 64px}
+  header.top{border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:18px}
+  h1{font-size:19px;margin:0 0 6px}
+  .sub{color:var(--ink-2);font-size:12.5px}
+  .redline{display:inline-flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;padding:7px 11px;
+    background:#2a1f0f;border:1px solid #6b4a13;border-radius:var(--r);color:#fcd34d;font-size:12.5px}
+  .redline b{font-family:var(--mono)}
+  .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:16px}
+  .tabs button{font:inherit;font-size:13px;padding:8px 14px;border:none;background:transparent;color:var(--ink-2);
+    cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+  .tabs button[aria-selected="true"]{color:var(--brand);border-bottom-color:var(--brand);font-weight:600}
+  .pane{display:none}
+  .pane.on{display:block}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;margin-bottom:14px}
+  .sec-h{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+  .pid{font-family:var(--mono);font-size:11.5px;font-weight:700;color:var(--brand);
+    background:var(--brand-soft);border-radius:4px;padding:2px 7px}
+  .sec-h h2{font-size:14.5px;margin:0;font-weight:650}
+  .sec-h .tag{margin-left:auto;font-size:11.5px;color:var(--ink-3)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{font-size:11.5px;color:var(--ink-2);font-weight:600;background:var(--panel-2)}
+  td.num,th.num{text-align:right;font-family:var(--mono);font-size:12.5px}
+  tr:last-child td{border-bottom:none}
+  .cards{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  .card{background:var(--panel-2);border:1px solid var(--line);border-radius:var(--r);padding:12px}
+  .card .nm{font-size:11.5px;color:var(--ink-2);letter-spacing:.3px}
+  .card .ph{font-size:17px;font-weight:650;margin:5px 0 2px}
+  .card .dg{font-family:var(--mono);font-size:12px;color:var(--ink-2)}
+  .card .hf{font-size:11px;color:var(--ink-3);margin-top:6px}
+  .badge{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;border:1px solid transparent;white-space:nowrap}
+  .b-ok{background:#052e22;border-color:#0f5132;color:var(--ok)}
+  .b-warn{background:#2a1f0f;border-color:#6b4a13;color:var(--warn)}
+  .b-bad{background:#2d1416;border-color:#7f1d1d;color:var(--bad)}
+  .b-mute{background:#1a2233;border-color:#2b3850;color:var(--note)}
+  .b-brand{background:var(--brand-soft);border-color:#31417a;color:var(--brand)}
+  .src{font-size:10.5px;color:var(--ink-3);border:1px dashed var(--line);border-radius:4px;padding:0 4px;margin-left:6px}
+  .src.ex{color:#fbbf24;border-color:#6b4a13}
+  .muted{color:var(--ink-3)}
+  .mono{font-family:var(--mono);font-size:12.5px}
+  .note{font-size:12px;color:var(--ink-2);margin-top:9px}
+  .switch{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+  .switch button{font:inherit;font-size:12.5px;padding:6px 12px;border-radius:6px;cursor:pointer;
+    border:1px solid var(--line);background:var(--panel-2);color:var(--ink-2)}
+  .switch button[aria-pressed="true"]{background:#312e81;border-color:var(--brand);color:#fff}
+  .empty{border:1px dashed var(--line);border-radius:var(--r);padding:18px;text-align:center;
+    color:var(--ink-3);font-size:12.5px;background:var(--panel-2)}
+  .disclaimer{margin-top:18px;border-left:3px solid var(--brand);background:var(--panel-2);
+    border-radius:0 var(--r) var(--r) 0;padding:12px 14px;font-size:12.5px;color:var(--ink-2)}
+  .disclaimer b{color:var(--ink)}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:11.5px;color:var(--ink-3);margin-top:10px}
+  code{font-family:var(--mono);font-size:12px;background:var(--panel-2);padding:1px 5px;border-radius:4px}
+  .skeleton{height:40px;border-radius:6px;background:linear-gradient(90deg,#16233b,#1d2c47,#16233b);
+    background-size:200% 100%;animation:sk 1.6s linear infinite;margin-bottom:8px}
+  @keyframes sk{0%{background-position:200% 0}100%{background-position:-200% 0}}
+  @media (prefers-reduced-motion: reduce){.skeleton{animation:none}}
+  @media (max-width:900px){.cards{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <h1>DESIGN-V15-周期估值选币 · 前端设计图 v0.3</h1>
+    <div class="sub">落点 <code>/dashboard/ranking</code>（今日热门资产）· SPEC §6.1 · 2026-12-21</div>
+    <div class="redline">v0.3 变更（用户决策 2026-12-21）：Tab2 只展示<b>四块核心数据各前五</b> ——
+      四周期结果 / 资产类别推荐 / 估值模块排名 / 技术指标排名。原 M1–M4（系数、对账）<b>退出 Tab2</b></div>
+  </header>
+
+  <div class="tabs" role="tablist" aria-label="今日热门资产页内 Tab">
+    <button role="tab" data-tab="ranking" aria-selected="true">今日热门资产</button>
+    <button role="tab" data-tab="cycle-valuation" aria-selected="false">周期估值策略</button>
+  </div>
+
+  <!-- ================= Tab1（原样） ================= -->
+  <div class="pane on" id="pane-ranking">
+    <section>
+      <div class="sec-h"><span class="pid">T1</span><h2>Tab1 · 今日热门资产（原样搬入）</h2>
+        <span class="tag">数据源 /api/trading-ranking/today</span></div>
+      <table>
+        <thead><tr><th style="width:160px">要素</th><th>现状</th><th style="width:150px">本次处理</th></tr></thead>
+        <tbody>
+          <tr><td>标题 + 副标题</td><td>「今日热门资产」+ 三组信号对比</td><td><span class="badge b-mute">原样</span></td></tr>
+          <tr><td>RankingMonitor 指标条</td><td>回测指标看板</td><td><span class="badge b-mute">原样</span></td></tr>
+          <tr><td>品类筛选</td><td>全部 / 加密货币 / 大宗商品 / 美股指数</td><td><span class="badge b-mute">原样</span></td></tr>
+          <tr><td>Top10 RankingCard</td><td>含一键入场 PrefillOrderBanner</td><td><span class="badge b-mute">原样</span></td></tr>
+        </tbody>
+      </table>
+      <div style="margin-top:10px">
+        <div class="skeleton" style="width:100%"></div>
+        <div class="skeleton" style="width:96%"></div>
+      </div>
+      <div class="note">验收口径（AC-A12）：文案集合、数据源、请求频率、交互行为等价；<b>允许外层容器包裹</b>，不要求 DOM 逐字节相同。</div>
+    </section>
+  </div>
+
+  <!-- ================= Tab2（四块 Top5） ================= -->
+  <div class="pane" id="pane-cycle-valuation">
+
+    <section>
+      <div class="sec-h"><span class="pid">STATE</span><h2>状态切换</h2>
+        <span class="tag">设计稿演示控件，线上不实现</span></div>
+      <div class="switch" role="group" aria-label="状态切换">
+        <button data-state="live" aria-pressed="true">当期实测（2026-12-21）</button>
+        <button data-state="partial" aria-pressed="false">有数据（示例版式）</button>
+      </div>
+      <div class="legend">
+        <span><span class="src">实测</span> 真实产物</span>
+        <span><span class="src ex">示例</span> 仅演示版式</span>
+      </div>
+    </section>
+
+    <!-- P1 四周期 -->
+    <section>
+      <div class="sec-h"><span class="pid">P1</span><h2>四周期结果</h2>
+        <span class="tag">复用 /api/cycle/theory · nesting_view.layers</span></div>
+      <div class="cards" id="p1-cards"></div>
+      <div class="empty" id="p1-empty" style="display:none"></div>
+      <div class="note">四周期＝<b>康波 / 库兹涅茨 / 朱格拉 / 基钦</b>，各给 <code>phase</code> + <code>phase_deg</code> + <code>phase_half</code>。
+        <b>不展示方向</b>：62 域契约规定 <code>direction</code> 恒 <code>null</code>（AC-A20/§6.1 约束 4）。</div>
+    </section>
+
+    <!-- P2 类别推荐 -->
+    <section>
+      <div class="sec-h"><span class="pid">P2</span><h2>资产类别推荐 · Top5</h2>
+        <span class="tag">allocation_plan.json · 按 rel_delta 降序</span></div>
+      <table>
+        <thead><tr>
+          <th style="width:62px">序</th><th style="width:110px">类别</th>
+          <th class="num" style="width:110px">SAA（pp）</th><th class="num" style="width:110px">目标（pp）</th>
+          <th class="num" style="width:110px">rel_delta</th><th>带宽触发</th>
+        </tr></thead>
+        <tbody id="p2-rows"></tbody>
+      </table>
+      <div class="note">取 <code>rel_delta</code> 降序前 5（共 8 类含 CASH）。<code>band.status=inside_band</code> 时全部标"未触发"——
+        当前无任何类别偏离 ≥5pp，因此这些只是<b>参考配额</b>，不构成调仓指令。</div>
+    </section>
+
+    <!-- P3 估值排名 -->
+    <section>
+      <div class="sec-h"><span class="pid">P3</span><h2>估值模块排名 · Top5</h2>
+        <span class="tag">分级分组后取前 5（§4.3）</span></div>
+      <table>
+        <thead><tr>
+          <th style="width:62px">序</th><th style="width:90px">币种</th><th style="width:96px">层级</th>
+          <th class="num" style="width:100px">V</th><th class="num" style="width:110px">分位</th><th>依据</th>
+        </tr></thead>
+        <tbody id="p3-rows"></tbody>
+      </table>
+      <div id="p3-empty" class="empty" style="display:none"></div>
+      <div class="note">级序 <code>L1 → L0.5 → L2 → L3</code>，组间只比级序不比分数；<code>tier=None</code> 不进入 Top5（无值不排行）。</div>
+    </section>
+
+    <!-- P4 技术排名 -->
+    <section>
+      <div class="sec-h"><span class="pid">P4</span><h2>技术指标排名 · Top5</h2>
+        <span class="tag">select_*.jsonl · 按 tech_conf 降序</span></div>
+      <table>
+        <thead><tr>
+          <th style="width:62px">序</th><th style="width:90px">币种</th>
+          <th class="num" style="width:100px">tech_conf</th><th style="width:100px">Tier</th><th>主命中指标</th>
+        </tr></thead>
+        <tbody id="p4-rows"></tbody>
+      </table>
+      <div id="p4-empty" class="empty" style="display:none"></div>
+      <div class="note"><b>只展示，不参与决策</b>（AC-A22）：<code>tech_conf</code> 不进入排序键与预算公式；
+        排序口径仍是 §5.3 分级分组 + 原序兜底。要让它参与决策必须另开决策。</div>
+    </section>
+
+  </div>
+
+  <div class="disclaimer">
+    <b>免责：</b>本页是设计稿，不产生任何交易指令。<br>
+    ① 周期配比为<b>参考配额</b>：<code>prior_level=P1</code>（人工先验未检验）、<code>acknowledged_by=null</code>（未签署）、
+       <code>direction</code> 恒 <code>null</code>；<br>
+    ② 估值分位是<b>相对贵便宜</b>，不是买卖信号；L0.5（市值分位）只回答"贵/便宜"，不含质量与置信度；<br>
+    ③ 技术指标排名仅为信号强度展示，<b>不代表建议买入</b>；<br>
+    ④ 本方案<b>不接止损</b>：不加 OCO、不做波动率 SL；且周期系数<b>只影响新开仓，不收缩已持仓</b>（评审 P0-2）；<br>
+    ⑤ 单位：份额 = pp，相对变动 = %，分位 = [0,100]，<code>V</code> = [−1,+1] 无量纲，<code>tech_conf</code> = 分值；<br>
+    ⑥ V15 仅云端下单，本地只做回测与影子。
+  </div>
+
+  <section style="margin-top:18px">
+    <div class="sec-h"><span class="pid">CHECK</span><h2>前端图 ↔ SPEC 自检</h2><span class="tag">逐项打勾</span></div>
+    <table>
+      <thead><tr><th style="width:290px">检查项</th><th style="width:130px">SPEC 条款</th><th>结论</th></tr></thead>
+      <tbody>
+        <tr><td>Tab2 恰 4 区块，顺序固定</td><td>AC-A20</td><td>✅ P1→P2→P3→P4</td></tr>
+        <tr><td>P2/P3/P4 ≤5 行；P1 恰 4 层</td><td>AC-A20</td><td>✅</td></tr>
+        <tr><td>P1 复用既有 API，不重读产物</td><td>AC-A21 / §6.1 约束 1</td><td>✅ 标 <code>/api/cycle/theory</code></td></tr>
+        <tr><td>不展示方向</td><td>§6.1 约束 4</td><td>✅ 卡片无箭头，注明 direction 恒 null</td></tr>
+        <tr><td>P4 不回流决策</td><td>AC-A22</td><td>✅ 区块注明"只展示"</td></tr>
+        <tr><td>缺失区块仍渲染</td><td>AC-A23</td><td>✅ 四块均有独立空态，不折叠</td></tr>
+        <tr><td>无值不排行</td><td>§6.1 约束 3</td><td>✅ tier=None 不进 P3 Top5</td></tr>
+        <tr><td>单位标注</td><td>§4 单位约定</td><td>✅ pp / % / [0,100] / [−1,+1]</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  /* Tab 切换 */
+  var btns = Array.prototype.slice.call(document.querySelectorAll('.tabs button'));
+  btns.forEach(function(b){
+    b.addEventListener('click', function(){
+      btns.forEach(function(x){ x.setAttribute('aria-selected', x===b?'true':'false'); });
+      document.querySelectorAll('.pane').forEach(function(p){ p.classList.remove('on'); });
+      document.getElementById('pane-' + b.dataset.tab).classList.add('on');
+    });
+  });
+
+  /* ── 实测：P2 真实值（allocation_plan.json 2026-Q4）；P1/P3/P4 均不可用 ── */
+  var LIVE = {
+    state:'live',
+    band:{ status:'inside_band', hit:[] },
+    cycles:null,                      /* theory_cycle.json 无 nesting_view */
+    cyclesReason:'nesting_view_missing（仓库内 theory_cycle.json 为旧产物）',
+    classes:[
+      {k:'COMM',   saa:4,  target:5.61625,  rel:0.4040625},
+      {k:'GOLD',   saa:12, target:13.71625, rel:0.14302083},
+      {k:'CASH',   saa:17, target:18.29625, rel:0.07625},
+      {k:'BOND',   saa:5,  target:4.88625,  rel:-0.02275},
+      {k:'CN_EQ',  saa:9,  target:8.49625,  rel:-0.05597222},
+      {k:'CRYPTO', saa:12, target:10.97625, rel:-0.0853125},
+      {k:'US_SEC', saa:21, target:19.50625, rel:-0.07113095},
+      {k:'US_EQ',  saa:20, target:18.50625, rel:-0.0746875}
+    ],
+    val:null,                         /* L1 全 disabled + market_cap_percentile 未落地 */
+    valReason:'val_all_disabled + market_cap_percentile 键未落地（P0a）',
+    tech:null,
+    techReason:'select_*.jsonl 尚无 tech_conf 字段（P0c）'
+  };
+
+  /* ── 示例：版式演示（四块都有值） ── */
+  var PARTIAL = {
+    state:'partial',
+    band:{ status:'inside_band', hit:[] },
+    cycles:[
+      {nm:'康波',     ph:'萧条', deg:214, half:'half_down'},
+      {nm:'库兹涅茨', ph:'下行', deg:302, half:'half_down'},
+      {nm:'朱格拉',   ph:'回暖', deg:47,  half:'half_up'},
+      {nm:'基钦',     ph:'上行', deg:88,  half:'half_up'}
+    ],
+    classes:LIVE.classes,
+    val:[
+      {c:'BTC', tier:'L1',   v:0.10,  pct:null},
+      {c:'SOL', tier:'L0.5', v:0.746, pct:12.700},
+      {c:'ETH', tier:'L0.5', v:0.618, pct:19.116},
+      {c:'UNI', tier:'L0.5', v:0.555, pct:22.245},
+      {c:'ZEC', tier:'L0.5', v:0.945, pct:2.771}
+    ],
+    tech:[
+      {c:'SOL',  conf:78, tier:'Tier4',  hit:'ABOVE_ALL + 波浪3浪'},
+      {c:'BTC',  conf:74, tier:'Tier6',  hit:'IN_ZONE + Fib0.618'},
+      {c:'ETH',  conf:71, tier:'Tier7',  hit:'IN_ZONE + 缩量'},
+      {c:'LINK', conf:66, tier:'Tier11', hit:'BELOW_ALL + 背离'},
+      {c:'ZEC',  conf:62, tier:'Tier14', hit:'IN_ZONE'}
+    ]
+  };
+
+  function fmt(v,n){ return (v===null||v===undefined)?'—':Number(v).toFixed(n===undefined?2:n); }
+  function pct(v){ if(v===null||v===undefined) return '—'; var s=(v*100).toFixed(2); return (s>0?'+':'')+s+'%'; }
+  function badge(t,c){ return '<span class="badge '+c+'">'+t+'</span>'; }
+  function tag(kind){ return '<span class="src'+(kind==='live'?'':' ex')+'">'+(kind==='live'?'实测':'示例')+'</span>'; }
+
+  function render(d){
+    var tk = d.state==='live' ? 'live' : 'ex';
+
+    /* P1 */
+    var pc = document.getElementById('p1-cards'), pe = document.getElementById('p1-empty');
+    if(d.cycles){
+      pc.style.display='grid'; pe.style.display='none';
+      pc.innerHTML = d.cycles.map(function(x){
+        return '<div class="card"><div class="nm">'+x.nm+tag(tk)+'</div>'
+          +'<div class="ph">'+x.ph+'</div>'
+          +'<div class="dg">phase_deg '+x.deg+'°</div>'
+          +'<div class="hf">'+x.half+'</div></div>';
+      }).join('');
+    }else{
+      pc.style.display='none'; pe.style.display='block';
+      pe.innerHTML='<b>未生成</b>：'+d.cyclesReason+'<br><span class="muted">区块保留，不折叠；未补造任何相位值</span>';
+    }
+
+    /* P2 */
+    var rows = d.classes.slice().sort(function(a,b){ return b.rel-a.rel; }).slice(0,5);
+    document.getElementById('p2-rows').innerHTML = rows.map(function(x,i){
+      var hit = d.band.hit.indexOf(x.k)>=0;
+      return '<tr><td class="num">'+(i+1)+'</td><td class="mono">'+x.k+'</td>'
+        +'<td class="num">'+fmt(x.saa,2)+tag(tk)+'</td>'
+        +'<td class="num">'+fmt(x.target,2)+'</td>'
+        +'<td class="num">'+pct(x.rel)+'</td>'
+        +'<td>'+(hit?badge('触发','b-warn'):badge('未触发','b-mute'))+'</td></tr>';
+    }).join('');
+
+    /* P3 */
+    var p3 = document.getElementById('p3-rows'), p3e = document.getElementById('p3-empty');
+    if(d.val && d.val.length){
+      p3e.style.display='none';
+      document.getElementById('p3-rows').parentNode.style.display='table';
+      p3.innerHTML = d.val.slice(0,5).map(function(x,i){
+        return '<tr><td class="num">'+(i+1)+'</td><td class="mono">'+x.c+'</td>'
+          +'<td>'+badge(x.tier,'b-brand')+'</td>'
+          +'<td class="num">'+(x.v>0?'+':'')+fmt(x.v,3)+tag(tk)+'</td>'
+          +'<td class="num">'+(x.pct===null?'<span class="muted">无数据</span>':fmt(x.pct,2))+'</td>'
+          +'<td class="muted">'+(x.tier==='L1'?'v2 合成榜':'市值历史分位')+'</td></tr>';
+      }).join('');
+    }else{
+      p3.innerHTML=''; p3e.style.display='block';
+      document.getElementById('p3-rows').parentNode.style.display='none';
+      p3e.innerHTML='<b>无数据</b>：'+d.valReason+'<br><span class="muted">上游"有产物但无值"，不是接口故障；不补造 0 或 50</span>';
+    }
+
+    /* P4 */
+    var p4 = document.getElementById('p4-rows'), p4e = document.getElementById('p4-empty');
+    if(d.tech && d.tech.length){
+      p4e.style.display='none';
+      document.getElementById('p4-rows').parentNode.style.display='table';
+      p4.innerHTML = d.tech.slice(0,5).map(function(x,i){
+        return '<tr><td class="num">'+(i+1)+'</td><td class="mono">'+x.c+'</td>'
+          +'<td class="num">'+x.conf+tag(tk)+'</td>'
+          +'<td class="mono">'+x.tier+'</td><td class="muted">'+x.hit+'</td></tr>';
+      }).join('');
+    }else{
+      p4.innerHTML=''; p4e.style.display='block';
+      document.getElementById('p4-rows').parentNode.style.display='none';
+      p4e.innerHTML='<b>未接入</b>：'+d.techReason+'<br><span class="muted">字段接好后自动出现，不改本页结构</span>';
+    }
+  }
+
+  document.querySelectorAll('.switch button').forEach(function(b){
+    b.addEventListener('click', function(){
+      document.querySelectorAll('.switch button').forEach(function(x){
+        x.setAttribute('aria-pressed', x===b?'true':'false');
+      });
+      render(b.dataset.state==='live' ? LIVE : PARTIAL);
+    });
+  });
+
+  render(LIVE);
+})();
+</script>
+</body>
+</html>

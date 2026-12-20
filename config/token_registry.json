@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated_at": "2026-08-20T21:00:00+08:00",
+  "updated_at": "2026-12-21T02:55:00+08:00",
   "source": "manual",
   "description": "公共代币池 - 单一数据源，各子系统启动时读取，8h自动刷新内存。env/命令行参数仅作override",
   "refresh_interval_hours": 8,
@@ -16,6 +16,8 @@
     {"symbol": "ZEC", "name": "Zcash", "category": "crypto", "enabled": true},
     {"symbol": "ARB", "name": "Arbitrum", "category": "crypto", "enabled": true},
     {"symbol": "LINK", "name": "Chainlink", "category": "crypto", "enabled": true},
+    {"symbol": "AVAX", "name": "Avalanche", "category": "crypto", "enabled": true},
+    {"symbol": "ADA", "name": "Cardano", "category": "crypto", "enabled": true},
     {"symbol": "XAU", "name": "Gold", "category": "metal", "enabled": true},
     {"symbol": "XAG", "name": "Silver", "category": "metal", "enabled": true},
     {"symbol": "MU", "name": "Micron", "category": "stock", "enabled": true},

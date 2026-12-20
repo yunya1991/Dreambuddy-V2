@@ -195,10 +195,11 @@ class TestS2DeductUsed:
 # ==========================================================================
 class TestS3DynamicMinMargin:
     def test_baseline_net_120_min_is_MIN(self):
-        """net=$120, DYNAMIC=true → min(实际MIN_MARGIN_USD=$10, 120×10%=12) → max($5,10)=$10。"""
+        """net=$120, DYNAMIC=true → min(配置 MIN_MARGIN_USD, 120×10%=12)。"""
         cm = _reload_cm()
         pool = cm._resolve_v15_budget_pool(_baseline_cap(), v15_used_usd=80)
-        EXPECTED = min(10.0, 12.0)  # 实际MIN_MARGIN_USD==10 (配置值), 比$12更小
+        # 从配置读，不硬编码：MIN_MARGIN_USD 已由 10 调整为 30（.env.common:16）
+        EXPECTED = min(cm.MIN_MARGIN_USD, 12.0)
         assert abs(pool["effective_min_margin"] - EXPECTED) < 0.05, pool
         assert pool["dynamic_min_applied"] is True
 
@@ -233,11 +234,23 @@ class TestS4FailOpenConfig:
         assert abs(pool["pool_size_usdt"] - 200.0) < 0.01, pool
         assert abs(pool["budget_pool_gross"] - 200.0) < 0.01, pool
 
-    def test_garbage_ratio_cap_defaults_0_5(self):
-        """V15_MAX_RATIO_CAP='abc'或负数→回退→CAP=50%。avail大时被eq×0.5钳制。"""
+    def test_garbage_ratio_cap_defaults_0_5(self, monkeypatch):
+        """V15_MAX_RATIO_CAP 非法 → _safe_cfg_float 回退 0.5；并验证 0.5 下的权益钳制。"""
         cm = _reload_cm({"V15_MAX_RATIO_CAP": "abc", "V15_POOL_SIZE_USDT": "200"})
+
+        # ① 回退路径：直接喂非法值，绕开 .env.v15（其 V15_MAX_RATIO_CAP=0.8 会覆盖注入值，
+        #    导致本用例原先测到的是 .env 的取值，而非回退逻辑）
+        monkeypatch.setattr(
+            cm,
+            "get_config",
+            lambda k, d=None: "abc" if k == "V15_MAX_RATIO_CAP" else d,
+        )
+        assert cm._safe_cfg_float("V15_MAX_RATIO_CAP", 0.5) == 0.5
+        monkeypatch.undo()
+
+        # ② 钳制语义：CAP=0.5 → gross = min(max(200,9999)×1.0, 400×0.5) = 200
+        monkeypatch.setattr(cm, "V15_MAX_RATIO_CAP", 0.5)
         pool = cm._resolve_v15_budget_pool(_baseline_cap(avail=9999, eq=400))
-        # gross = min(max(200,9999)×1.0, 400×0.5=200) → 200
         assert abs(pool["budget_pool_gross"] - 200.0) < 0.01, pool
 
     def test_bool_typos_accepted(self):

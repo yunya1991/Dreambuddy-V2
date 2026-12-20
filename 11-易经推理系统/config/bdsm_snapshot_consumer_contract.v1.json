@@ -1,0 +1,180 @@
+{
+  "contract_id": "bdsm_snapshot.consumer",
+  "contract_version": "1.0.0-draft",
+  "status": "draft_pending_owner_signoff",
+  "owner": "11-易经推理系统",
+  "producer": "11-易经推理系统/scripts/memory_l4/force_vector/bdsm_snapshot_writer.py",
+  "artifact_schema": "bdsm_snapshot.v1",
+  "artifact_path": "11-易经推理系统/.workbuddy/bdsm/bdsm_snapshot_{YYYYMMDD}.json",
+  "purpose": "BDSM 每日快照的只读消费契约。供下游（14-V15 经典马丁策略 / 3.1-FRONTEND）按白名单字段消费评分、相位与估值视图，禁止反向写入或推导交易方向。",
+  "generation": {
+    "cadence": "daily",
+    "trigger": "11 域 polling_trader 在当日快照不存在时调用 write_snapshot；已存在则跳过",
+    "idempotent": true,
+    "file_name_pattern": "bdsm_snapshot_YYYYMMDD.json",
+    "latest_resolution": "按文件名日期字典序取最大者；不得取 mtime 最大者"
+  },
+  "freshness": {
+    "max_age_days": 3,
+    "stale_signal_field": "generated_at",
+    "on_stale": "consumer_action=reject_all_values，记 val_stale，禁止回退到更早快照"
+  },
+  "sources_verified_at": "2026-12-21",
+  "top_level_fields": {
+    "snapshot_date": { "type": "string", "format": "YYYY-MM-DD", "stability": "stable" },
+    "generated_at": { "type": "string", "format": "date-time", "stability": "stable" },
+    "version": { "type": "string", "const": "1.0", "stability": "stable" },
+    "neutral_fallback_reason": { "type": "string|null", "stability": "stable" },
+    "coins": { "type": "object", "stability": "stable", "note": "键为内部 coin 名（BTC/ETH/...），值为币级对象" },
+    "sector_valuation_summary": { "type": "object", "stability": "stable" },
+    "valuation_inputs": { "type": "object", "stability": "experimental", "note": "经验证在 v2 关闭时为空对象 {}，不得据此判断\"赛道无机会\"" },
+    "valuation_health": { "type": "object", "stability": "stable" }
+  },
+  "fields": {
+    "coins.{SYM}.available": { "type": "boolean", "stability": "stable" },
+    "coins.{SYM}.score": { "type": "number", "stability": "stable" },
+    "coins.{SYM}.score_raw": { "type": "number", "stability": "internal" },
+    "coins.{SYM}.rank": { "type": "integer", "stability": "stable" },
+    "coins.{SYM}.phase": { "type": "string", "stability": "stable" },
+    "coins.{SYM}.phase_confidence": { "type": "number", "stability": "stable" },
+    "coins.{SYM}.data_quality": { "type": "object", "stability": "stable" },
+    "coins.{SYM}.valuation_percentile": { "type": "number|null", "stability": "deprecated", "note": "旧口径；50.0 既可能是真中位也可能是无数据 FAIL-OPEN。禁止直接当估值分使用" },
+    "coins.{SYM}.fundamental_valuation_percentile": { "type": "number|null", "stability": "deprecated", "note": "与上一字段同源，同样存在 50.0 歧义" },
+    "coins.{SYM}.valuation_v2.schema": { "type": "string", "const": "valuation_v2.snapshot.v1", "stability": "stable" },
+    "coins.{SYM}.valuation_v2.status": { "type": "string", "enum": ["disabled", "shadow", "active"], "stability": "stable" },
+    "coins.{SYM}.valuation_v2.peer_group": { "type": "string", "stability": "stable" },
+    "coins.{SYM}.valuation_v2.leader": { "type": "string", "stability": "stable" },
+    "coins.{SYM}.valuation_v2.fundamental_valuation_percentile": { "type": "number|null", "stability": "stable_but_ambiguous", "note": "v2 关闭时为 50.0 占位；必须结合 status 与 degraded 判定，不得单独使用" },
+    "coins.{SYM}.valuation_v2.technical_extension_percentile": { "type": "number|null", "stability": "stable_but_ambiguous" },
+    "coins.{SYM}.valuation_v2.evidence_confidence": { "type": "number", "stability": "stable" },
+    "coins.{SYM}.valuation_v2.normalized_revenue": { "type": "object", "stability": "experimental", "note": "v2 关闭时为空对象 {}，亦为 sector 行列的输入源" },
+    "coins.{SYM}.valuation_v2.degraded": { "type": "array<string>", "stability": "stable", "note": "v2 关闭时含 v2_not_enabled" },
+    "coins.{SYM}.bds_score": { "type": "number", "stability": "stable" },
+    "coins.{SYM}.cap_multiplier": { "type": "number", "stability": "stable" },
+    "coins.{SYM}.direction_constraint": { "type": "object", "stability": "stable", "note": "11 域内部风控，14 域不得据此下单" },
+    "coins.{SYM}.exit_action": { "type": "string", "stability": "stable", "note": "仅 11 域语义，14 域禁止消费" },
+    "coins.{SYM}.exit_triggers": { "type": "array", "stability": "stable", "note": "同上，禁止消费" },
+    "valuation_health.status": { "type": "string", "enum": ["ok", "degraded"], "stability": "stable" },
+    "valuation_health.total_coins": { "type": "integer", "stability": "stable" },
+    "valuation_health.available_coins": { "type": "integer", "stability": "stable" },
+    "valuation_health.neutral_coins": { "type": "integer", "stability": "stable" },
+    "valuation_health.non_neutral_coins": { "type": "integer", "stability": "stable" },
+    "valuation_health.coverage_ratio": { "type": "number", "range": [0, 1], "stability": "stable" },
+    "valuation_health.neutral_all": { "type": "boolean", "stability": "stable" },
+    "valuation_health.stale": { "type": "boolean", "stability": "stable" },
+    "valuation_health.age_hours": { "type": "number", "stability": "stable" },
+    "sector_valuation_summary.generated_at": { "type": "string|null", "stability": "stable" },
+    "sector_valuation_summary.waterlines": { "type": "array", "stability": "stable", "note": "空数组语义为 not_emitted，不是\"无低估机会\"" },
+    "sector_valuation_summary.top_opportunities": { "type": "array", "stability": "stable", "note": "同上" },
+    "sector_valuation_summary.overheat_sectors": { "type": "array", "stability": "stable" }
+  },
+  "required_top_level": ["snapshot_date", "generated_at", "version", "coins", "valuation_health"],
+  "required_coin_fields": ["available", "score", "rank", "phase", "valuation_v2"],
+  "units": {
+    "score": "无量纲 [0,1]",
+    "valuation_percentile": "[0,100]，0=便宜 100=贵；50.0 存在无数据歧义",
+    "valuation_v2.*_percentile": "[0,100]，语义同上",
+    "evidence_confidence": "[0,1]",
+    "coverage_ratio": "[0,1]",
+    "age_hours": "小时"
+  },
+  "enums": {
+    "valuation_v2.status": {
+      "disabled": "v2 未启用；所有 percentile 为占位 50.0，degraded 含 v2_not_enabled",
+      "shadow": "影子产出，可读但不得作为唯一决策依据",
+      "active": "正式产出"
+    }
+  },
+  "states": {
+    "ok": {
+      "trigger": ["文件存在", "schema 匹配", "age_days <= 3"],
+      "consumer_action": "按白名单字段只读渲染"
+    },
+    "degraded": {
+      "trigger": ["valuation_health.status=degraded", "coverage_ratio=0", "neutral_all=true"],
+      "consumer_action": "渲染但必须显式标注上游降级原因，不得把 50.0 当有效值"
+    },
+    "stale": {
+      "trigger": ["age_days > 3"],
+      "consumer_action": "全部估值字段失效，记 val_stale；禁止回退旧快照"
+    },
+    "not_ready": {
+      "trigger": ["文件缺失", "JSON 解析失败", "schema 不匹配"],
+      "consumer_action": "视为未接入（fail-open），消费方回落自身基线行为"
+    }
+  },
+  "access": [
+    {
+      "consumer": "11-易经推理系统",
+      "mode": "file_write",
+      "allowed": true,
+      "purpose": "唯一生产者"
+    },
+    {
+      "consumer": "14-V15经典马丁策略",
+      "mode": "file_read",
+      "allowed": true,
+      "signoff_required": true,
+      "signoff_status": "pending_owner_approval",
+      "purpose": "只读 coins.*.valuation_v2 与 valuation_health，用于估值排名（L1）与降级判定",
+      "forbidden_fields": [
+        "coins.*.exit_action",
+        "coins.*.exit_triggers",
+        "coins.*.direction_constraint",
+        "coins.*.score_raw",
+        "valuation_inputs"
+      ]
+    },
+    {
+      "consumer": "3.1-FRONTEND",
+      "mode": "http",
+      "endpoint": "/api/trading-ranking/cycle-valuation",
+      "allowed": true,
+      "signoff_required": true,
+      "signoff_status": "pending_owner_approval",
+      "fail_open": true,
+      "purpose": "经 BFF 只读展示估值排名，不回写"
+    },
+    {
+      "consumer": "other",
+      "mode": "any",
+      "allowed": false,
+      "reason": "需先向 11 域登记消费者与用途，由 11 域提供只读适配"
+    }
+  ],
+  "invariants": [
+    "文件名为 bdsm_snapshot_YYYYMMDD.json，每日最多一份",
+    "valuation_v2.status=disabled 时，所有 *_percentile 为 50.0 占位，不得视为有效估值",
+    "valuation_health.neutral_all=true 时，non_neutral_coins 必为 0",
+    "sector_valuation_summary 三个数组为空表示 not_emitted，不等于\"无机会\"",
+    "同一天重复生成内容一致（幂等）"
+  ],
+  "forbidden": [
+    "下游写入或修补快照文件",
+    "下游 import 11 域 Python 模块（跨域代码依赖）",
+    "把 valuation_percentile=50.0 直接当\"估值居中\"参与排序",
+    "把 exit_action / exit_triggers / direction_constraint 用于 14 域下单决策",
+    "由 valuation_v2 字段推导价格目标或预期收益",
+    "在 valuation_v2.status=disabled 时声称\"已接入估值\""
+  ],
+  "compatibility": {
+    "backward": "新增字段不改变既有字段语义；consumer 必须忽略未知字段",
+    "forward": "字段删除需 major 版本递增；enum 值新增视为 minor",
+    "deprecation_window": "deprecated 字段保留至少 2 个小版本并在本契约标注"
+  },
+  "known_gaps": [
+    {
+      "gap": "缺 market_cap_percentile 扩展位",
+      "impact": "14 域 L0.5（市值分位）无法从快照读取，只能等 11 域新增顶层键",
+      "proposed": "顶层新增 market_cap_percentile{schema,generated_at,source,items[{symbol,percentile,samples,window_days,as_of}]}",
+      "status": "proposed_not_implemented",
+      "owner_action": "11 域 owner 决定是否纳入快照产物"
+    },
+    {
+      "gap": "valuation_v2 无合成分字段",
+      "impact": "14 域 SPEC 原假设的 composite.undervalued_score 不存在；L1 只能取 fundamental_valuation_percentile",
+      "proposed": "若要合成分，需 valuation_v2 schema 升级并在契约登记",
+      "status": "documented"
+    }
+  ]
+}

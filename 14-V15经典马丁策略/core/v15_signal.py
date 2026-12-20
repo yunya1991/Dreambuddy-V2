@@ -664,6 +664,7 @@ def v15_decision(
         return {
             "action": "WAIT",
             "confidence": 0,
+            "tier": None,
             "reasons": ["无法获取K线数据"],
             "mode": "v15",
             "vol_mult": 1.0,
@@ -679,6 +680,7 @@ def v15_decision(
         return {
             "action": "WAIT",
             "confidence": 0,
+            "tier": None,
             "reasons": ["价格数据异常"],
             "mode": "v15",
             "vol_mult": 1.0,
@@ -710,6 +712,9 @@ def v15_decision(
     fib_zone = None
     boll_signal = None
     trend_signal = None
+    # 命中的 16 层技术指标编号（Tier1-16）；未命中任何层为 None。
+    # 纯记录字段：不参与以下任何判定，也不改变 confidence 门槛。
+    tier = None
 
     if position == "BELOW_ALL":
         reasons.append("价格在所有均线下方(BELOW_ALL)")
@@ -747,6 +752,7 @@ def v15_decision(
                 and rsi > 45
                 and (boll_near_mid_s or boll_touch_upper)
             ):
+                tier = 1
                 fib_zone = "golden"
                 boll_signal = "touch_upper" if boll_touch_upper else "near_mid"
                 action = "OPEN_BEAR"
@@ -758,6 +764,7 @@ def v15_decision(
 
             # Tier 2: Fib黄金区
             elif in_zone_short and current_price >= f500_short and rsi > 45:
+                tier = 2
                 fib_zone = "golden"
                 action = "OPEN_BEAR"
                 confidence = 75
@@ -766,6 +773,7 @@ def v15_decision(
 
             # Tier 3: Fib浅区
             elif in_zone_short and current_price < f500_short and rsi > 45:
+                tier = 3
                 fib_zone = "shallow"
                 action = "OPEN_BEAR"
                 confidence = 60
@@ -774,6 +782,7 @@ def v15_decision(
 
             # Tier 4: Fib区外 + 布林中轨反弹（趋势中继做空）
             elif not in_zone_short and boll_near_mid_s and rsi > 50:
+                tier = 4
                 boll_signal = "near_mid"
                 action = "OPEN_BEAR"
                 confidence = 65
@@ -782,6 +791,7 @@ def v15_decision(
 
             # Tier 5: RSI偏高（动能仍在空头侧）
             elif rsi > 55 and not in_zone_short:
+                tier = 5
                 boll_signal = "rsi_extreme"
                 action = "OPEN_BEAR"
                 confidence = 60
@@ -790,6 +800,7 @@ def v15_decision(
 
             # Tier 6: MACD空头柱扩张 = 顺势做空信号
             elif macd and macd["bearish"] and macd["expanding"] and rsi > 45:
+                tier = 6
                 trend_signal = "macd_bear"
                 action = "OPEN_BEAR"
                 confidence = 68
@@ -798,6 +809,7 @@ def v15_decision(
 
             # Tier 7: ADX强趋势 + -DI > +DI = 空头趋势确认
             elif adx and adx["strong"] and adx["di_minus"] > adx["di_plus"] and rsi > 45:
+                tier = 7
                 trend_signal = "adx_bear"
                 action = "OPEN_BEAR"
                 confidence = 70
@@ -808,6 +820,7 @@ def v15_decision(
 
             # Tier 8: Pivot Points 压力区 + RSI中性
             elif pivot and pivot["resistance_zone"] and 35 < rsi < 60:
+                tier = 8
                 trend_signal = "pivot_resistance"
                 action = "OPEN_BEAR"
                 confidence = 62
@@ -816,6 +829,7 @@ def v15_decision(
 
             # Tier 9: OBV空头趋势 + 量能加速
             elif obv and not obv["bullish"] and obv["accelerating"] and rsi > 40:
+                tier = 9
                 trend_signal = "obv_bear"
                 action = "OPEN_BEAR"
                 confidence = 66
@@ -824,6 +838,7 @@ def v15_decision(
 
             # Tier 10: SuperTrend空头
             elif supertrend and not supertrend["bullish"] and rsi > 40:
+                tier = 10
                 trend_signal = "supertrend_bear"
                 action = "OPEN_BEAR"
                 confidence = 64
@@ -832,6 +847,7 @@ def v15_decision(
 
             # Tier 11: Keltner Channel 上沿/中线
             elif keltner and (keltner["near_upper"] or keltner["near_middle"]) and rsi > 40:
+                tier = 11
                 trend_signal = "keltner_bear"
                 action = "OPEN_BEAR"
                 confidence = 61
@@ -842,6 +858,7 @@ def v15_decision(
 
             # Tier 12: StochRSI死叉/超买
             elif stochrsi and stochrsi.get("overbought") and rsi > 40:
+                tier = 12
                 trend_signal = "stochrsi_bear"
                 action = "OPEN_BEAR"
                 confidence = 63
@@ -850,6 +867,7 @@ def v15_decision(
 
             # Tier 13: Vortex空头反转
             elif vortex and not vortex["bullish"] and vortex["reversal"] and rsi > 35:
+                tier = 13
                 trend_signal = "vortex_bear"
                 action = "OPEN_BEAR"
                 confidence = 65
@@ -860,6 +878,7 @@ def v15_decision(
 
             # Tier 14: TEMA空头趋势
             elif tema and not tema["bullish"] and tema["slope"] < 0 and rsi > 35:
+                tier = 14
                 trend_signal = "tema_bear"
                 action = "OPEN_BEAR"
                 confidence = 64
@@ -870,6 +889,7 @@ def v15_decision(
 
             # Tier 15: GoldenCross死叉
             elif golden_cross and not golden_cross["bullish"] and rsi > 35:
+                tier = 15
                 trend_signal = "goldencross_bear"
                 action = "OPEN_BEAR"
                 confidence = 72
@@ -885,6 +905,7 @@ def v15_decision(
                 and ema_align["aligned"]
                 and rsi > 35
             ):
+                tier = 16
                 trend_signal = "ema_align_bear"
                 action = "OPEN_BEAR"
                 confidence = 75
@@ -930,6 +951,7 @@ def v15_decision(
             and rsi < 55
             and (boll_near_mid or boll_touch_lower)
         ):
+            tier = 1
             fib_zone = "golden"
             boll_signal = "touch_lower" if boll_touch_lower else "near_mid"
             action = "OPEN_BULL"
@@ -941,6 +963,7 @@ def v15_decision(
 
         # Tier 2: Fib黄金区
         elif in_zone and current_price <= f500_long and rsi < 55:
+            tier = 2
             fib_zone = "golden"
             action = "OPEN_BULL"
             confidence = 75
@@ -949,6 +972,7 @@ def v15_decision(
 
         # Tier 3: Fib浅区
         elif in_zone and current_price > f500_long and rsi < 55:
+            tier = 3
             fib_zone = "shallow"
             action = "OPEN_BULL"
             confidence = 60
@@ -957,6 +981,7 @@ def v15_decision(
 
         # Tier 4: Fib区外 + 布林中轨回调（趋势中继入场）
         elif not in_zone and boll_near_mid and rsi < 50:
+            tier = 4
             boll_signal = "near_mid"
             action = "OPEN_BULL"
             confidence = 65
@@ -965,6 +990,7 @@ def v15_decision(
 
         # Tier 5: RSI偏低（动能仍在多头侧）
         elif rsi < 45 and not in_zone:
+            tier = 5
             boll_signal = "rsi_extreme"
             action = "OPEN_BULL"
             confidence = 60
@@ -973,6 +999,7 @@ def v15_decision(
 
         # Tier 6: MACD金叉 + hist扩张 = 顺势做多信号
         elif macd and macd["bullish"] and macd["expanding"] and rsi < 55:
+            tier = 6
             trend_signal = "macd_bull"
             action = "OPEN_BULL"
             confidence = 68
@@ -981,6 +1008,7 @@ def v15_decision(
 
         # Tier 7: ADX强趋势 + +DI > -DI = 多头趋势确认
         elif adx and adx["strong"] and adx["di_plus"] > adx["di_minus"] and rsi < 55:
+            tier = 7
             trend_signal = "adx_bull"
             action = "OPEN_BULL"
             confidence = 70
@@ -991,6 +1019,7 @@ def v15_decision(
 
         # Tier 8: Pivot Points 支撑区 + RSI中性 = 支撑位做多
         elif pivot and pivot["support_zone"] and 40 < rsi < 65:
+            tier = 8
             trend_signal = "pivot_support"
             action = "OPEN_BULL"
             confidence = 62
@@ -999,6 +1028,7 @@ def v15_decision(
 
         # Tier 9: OBV多头趋势 + 量能加速 = 资金流入确认
         elif obv and obv["bullish"] and obv["accelerating"] and rsi < 60:
+            tier = 9
             trend_signal = "obv_bull"
             action = "OPEN_BULL"
             confidence = 66
@@ -1009,6 +1039,7 @@ def v15_decision(
 
         # Tier 10: SuperTrend多头 = 趋势顺势信号
         elif supertrend and supertrend["bullish"] and rsi < 60:
+            tier = 10
             trend_signal = "supertrend_bull"
             action = "OPEN_BULL"
             confidence = 64
@@ -1017,6 +1048,7 @@ def v15_decision(
 
         # Tier 11: Keltner Channel 下沿/中线 = 均值回归机会
         elif keltner and (keltner["near_lower"] or keltner["near_middle"]) and rsi < 60:
+            tier = 11
             trend_signal = "keltner_bull"
             action = "OPEN_BULL"
             confidence = 61
@@ -1027,6 +1059,7 @@ def v15_decision(
 
         # Tier 12: StochRSI金叉/超卖 = 动量反转信号
         elif stochrsi and stochrsi["bullish"] and rsi < 60:
+            tier = 12
             trend_signal = "stochrsi_bull"
             action = "OPEN_BULL"
             confidence = 63
@@ -1037,6 +1070,7 @@ def v15_decision(
 
         # Tier 13: Vortex多头反转 = 趋势反转确认
         elif vortex and vortex["bullish"] and vortex["reversal"] and rsi < 65:
+            tier = 13
             trend_signal = "vortex_bull"
             action = "OPEN_BULL"
             confidence = 65
@@ -1047,6 +1081,7 @@ def v15_decision(
 
         # Tier 14: TEMA多头趋势 = 三重EMA确认
         elif tema and tema["bullish"] and tema["slope"] > 0 and rsi < 65:
+            tier = 14
             trend_signal = "tema_bull"
             action = "OPEN_BULL"
             confidence = 64
@@ -1057,6 +1092,7 @@ def v15_decision(
 
         # Tier 15: GoldenCross金叉 = 长期趋势启动信号
         elif golden_cross and golden_cross["bullish"] and rsi < 65:
+            tier = 15
             trend_signal = "goldencross_bull"
             action = "OPEN_BULL"
             confidence = 72
@@ -1067,6 +1103,7 @@ def v15_decision(
 
         # Tier 16: EMA排列多头 = 均线完美对齐
         elif ema_align and ema_align["bullish"] and ema_align["aligned"] and rsi < 65:
+            tier = 16
             trend_signal = "ema_align_bull"
             action = "OPEN_BULL"
             confidence = 75
@@ -1270,6 +1307,7 @@ def v15_decision(
     result = {
         "action": action,
         "confidence": confidence,
+        "tier": tier,
         "reasons": reasons,
         "mode": "v15",
         "vol_mult": vol_mult,

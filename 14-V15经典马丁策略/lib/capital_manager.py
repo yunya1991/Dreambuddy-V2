@@ -355,6 +355,7 @@ def calculate_per_coin_allocation(
     pos_count_override=None,
     v15_used_usd=None,
     v15_state_positions=None,
+    budget_multiplier=1.0,
 ):
     """基于趋势强度+置信度+波动率的智能资金分配
 
@@ -507,7 +508,10 @@ def calculate_per_coin_allocation(
 
     # ── 每币种预算 ──
     base_per_coin = available_budget / remaining_slots
-    per_coin_budget = base_per_coin * combined_mult
+    # 周期/估值乘数（SPEC §5.2）：k_class × k_coin × k_global，默认 1.0 时字节等价。
+    # 刻意放在 combined_mult 夹紧之外——它有自己的夹紧区间，不应被 0.2~2.0 二次截断。
+    _budget_mult = float(budget_multiplier)
+    per_coin_budget = base_per_coin * combined_mult * _budget_mult
 
     # 不超过可用资金的 MAX_POSITION_PCT (60%)
     max_per_coin = available_budget * MAX_POSITION_PCT

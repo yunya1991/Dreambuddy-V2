@@ -1,0 +1,92 @@
+"""T2.1：calculate_per_coin_allocation 的 budget_multiplier 等价性与缩放单测。
+
+门禁：
+- AC-A9：默认 budget_multiplier=1.0 时结果与不传参完全一致
+- AC-A3：乘数线性作用于 per_coin_budget（k_class × k_coin × k_global）
+"""
+
+from __future__ import annotations
+
+import importlib
+
+import pytest
+
+POOL = {
+    "pool_size_usdt": 200.0,
+    "budget_pool_gross": 200.0,
+    "v15_used_deducted": 0.0,
+    "budget_pool_net": 200.0,
+    "effective_min_margin": 10.0,
+    "dynamic_min_applied": True,
+    "pool_size": 200.0,
+    "budget_source": "test",
+    "fallback_used": False,
+}
+
+
+def _cm(monkeypatch):
+    import capital_manager
+
+    cm = importlib.reload(capital_manager)
+    monkeypatch.setattr(cm, "_resolve_v15_budget_pool", lambda *a, **k: dict(POOL))
+    return cm
+
+
+def _call(cm, **kw):
+    return cm.calculate_per_coin_allocation(
+        "BTC",
+        confidence=70,
+        available_budget=1000,
+        pos_count_override=0,
+        **kw,
+    )
+
+
+def test_default_multiplier_byte_equivalent(monkeypatch):
+    """AC-A9：不传参 == 传 1.0，全字段逐项相等。"""
+    cm = _cm(monkeypatch)
+    a = _call(cm)
+    b = _call(cm, budget_multiplier=1.0)
+    assert a == b
+
+
+def test_multiplier_halves_budget(monkeypatch):
+    cm = _cm(monkeypatch)
+    base = _call(cm)["per_coin_budget"]
+    half = _call(cm, budget_multiplier=0.5)["per_coin_budget"]
+    assert abs(half - base * 0.5) <= 0.02, f"base={base} half={half}"
+
+
+@pytest.mark.parametrize("mult", [0.8, 1.2, 0.392, 1.56])
+def test_multiplier_linear_range(monkeypatch, mult):
+    """k_coin∈[0.8,1.2] × k_class∈[0.7,1.3] × k_global∈{0.7,1.0} 的边界组合。"""
+    cm = _cm(monkeypatch)
+    base = _call(cm)["per_coin_budget"]
+    got = _call(cm, budget_multiplier=mult)["per_coin_budget"]
+    assert abs(got - base * mult) <= 0.02
+
+
+def test_multiplier_does_not_touch_control_fields(monkeypatch):
+    """乘数只作用于金额，不得改动控制类字段（准入、持仓计数、风控、降级标记）。
+
+    注：``total_usd`` 等派生金额会随乘数等比缩放，属预期，不在此断言范围。
+    """
+    cm = _cm(monkeypatch)
+    a = _call(cm)
+    b = _call(cm, budget_multiplier=1.56)
+    for k in (
+        "allowed",
+        "reason",
+        "current_positions",
+        "remaining_slots",
+        "capital_mode",
+        "budget_source",
+        "fallback_used",
+        "dynamic_min_applied",
+        "effective_min_margin",
+        "v15_used_deducted",
+        "max_addons",
+        "addon_count",
+    ):
+        if k in a:
+            assert a[k] == b[k], f"{k} 不应受 budget_multiplier 影响：{a[k]} vs {b[k]}"

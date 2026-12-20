@@ -1,19 +1,23 @@
 'use client';
 
 // ============================================
-// 今日热门资产 — 固定专题页
-// Top10 列表 + 决策卡 + 品类筛选 + 一键入场
-// REFACTOR: 通过 /api/trading-ranking/today 获取真实数据，API 不可用时降级到 mock
+// 今日热门资产 / 周期估值策略 — 固定专题页（双 Tab）
+// Tab1 Top10 列表 + 决策卡 + 品类筛选 + 一键入场（原内容，行为不变）
+// Tab2 周期估值策略：P1 四周期相位 / P2 资产类别 / P3 估值排名 / P4 技术排名
+// 切 Tab 走 router.replace 并保留 symbol / entry 等既有 query（一键入场依赖）
 // ============================================
 
-import { useState, Suspense } from 'react';
+import { Suspense, useState } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { RankingCard } from '@/components/features/ranking/RankingCard';
 import { PrefillOrderBanner } from '@/components/features/ranking/PrefillOrderBanner';
 import { RankingMonitor } from '@/components/features/ranking/RankingMonitor';
+import { CycleValuationPanel } from '@/components/features/ranking/CycleValuationPanel';
 import { mockRankingItems, mockBacktestMetrics, type CategoryType, type TradingRankingItem, type RankingBacktestMetrics } from '@/components/features/ranking/types';
 import { fetchTradingRanking } from '@/lib/v3/api/ranking';
 import { queryKey, queryStaleTime } from '@/lib/query-keys';
+import { TABS, buildTabSearch, resolveTab, type TabKey } from './tabs';
 
 const filters: { key: 'all' | CategoryType; label: string }[] = [
   { key: 'all', label: '全部' },
@@ -23,6 +27,51 @@ const filters: { key: 'all' | CategoryType; label: string }[] = [
 ];
 
 export default function RankingPage() {
+  return (
+    <Suspense fallback={<div className="p-4 text-xs text-slate-500">加载中...</div>}>
+      <RankingPageInner />
+    </Suspense>
+  );
+}
+
+export function RankingPageInner() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const tab = resolveTab(searchParams.get('tab'));
+
+  const switchTab = (next: TabKey) => {
+    const qs = buildTabSearch(searchParams.toString(), next);
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  };
+
+  return (
+    <div className="p-4 max-w-4xl mx-auto">
+      {/* Tab 导航（2 项，Tab1 为默认） */}
+      <div className="mb-4 flex gap-1 rounded-xl bg-slate-900/60 p-1" role="tablist">
+        {TABS.map(t => (
+          <button
+            key={t.key}
+            role="tab"
+            aria-selected={tab === t.key}
+            onClick={() => switchTab(t.key)}
+            className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+              tab === t.key
+                ? 'bg-indigo-600/30 text-indigo-300'
+                : 'text-slate-400 hover:text-slate-300'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'today' ? <TodayRankingTab /> : <CycleValuationPanel />}
+    </div>
+  );
+}
+
+function TodayRankingTab() {
   const [filter, setFilter] = useState<'all' | CategoryType>('all');
 
   // 接口不可用/返回空时保持 mock 降级（queryFn 返回 null）
@@ -47,7 +96,7 @@ export default function RankingPage() {
     : items.filter(item => item.category === filter);
 
   return (
-    <div className="p-4 max-w-4xl mx-auto">
+    <div>
       {/* 标题 */}
       <div className="mb-4">
         <h1 className="text-lg font-bold text-slate-200">今日热门资产</h1>

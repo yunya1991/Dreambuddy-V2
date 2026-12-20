@@ -315,14 +315,23 @@ class TestV15Integration(unittest.TestCase):
         self.assertGreaterEqual(len(v15_trader.COINS), 4)
 
     def test_v15_trader_has_us_stock(self):
-        """币种池应包含美股个股永续（强势代币候选）"""
-        import v15_trader
+        """美股代币能力就绪（P4 未落地前不进币池，但映射层必须支持）。
 
-        self.assertIn("MU", v15_trader.COINS)
-        self.assertIn("SKHYNIX", v15_trader.COINS)
-        self.assertIn("GOOGL", v15_trader.COINS)
-        self.assertIn("NVDA", v15_trader.COINS)
-        self.assertIn("AMZN", v15_trader.COINS)
+        当前 V15_COINS 仅 crypto（2026-09-29 收缩为 BTC/ETH/SOL/UNI/LINK/ZEC/HYPE）；
+        此处只断言**能力**，不断言**配置**——币池构成属产品决策，不应由单测锁死。
+        """
+        import v15_trader
+        from symbol_mapper import AssetCategory, SymbolMapper
+
+        mapper = SymbolMapper()
+        for sym in ("MU", "SKHYNIX", "GOOGL", "NVDA", "AMZN"):
+            self.assertEqual(mapper.get_category(sym), AssetCategory.STOCK, sym)
+            self.assertTrue(mapper.is_supported(sym, "okx"), f"{sym} 应被映射层判定为可交易")
+
+        # 若配置确实含美股，则必须与映射层一致（防止配了却不可交易）
+        for sym in v15_trader.COINS:
+            if mapper.get_category(sym) == AssetCategory.STOCK:
+                self.assertTrue(mapper.is_supported(sym, "okx"), f"{sym} 在池内但不可交易")
 
     def test_capital_manager_coins_filtered(self):
         """capital_manager 币种应通过 SymbolMapper 过滤（若有 V15_COINS 属性）"""
