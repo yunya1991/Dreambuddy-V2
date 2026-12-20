@@ -33,10 +33,10 @@ flowchart LR
   end
 
   %% ========== M2 已实现 / M3 后置（虚线） ==========
-  subgraph LATER["M2 已实现（18/19）· M3 后置"]
-    COL["18 域长期采集<br/>yfinance period=max / FRED"]
-    MM[("19 mm_metrics<br/>source=yahoo_long / fred")]
-    BT["walk-forward 回测（M3）<br/>季度滚动"]
+  subgraph LATER["M2 已核验复用（54/19）· M3 后置"]
+    COL["54 域 OKX 回填<br/>1D bar · TradFi · 日更 04:41"]
+    MM[("19 mm_metrics<br/>source=okx · close_usd")]
+    BT["8 类 9 个月描述性对比（M3）<br/>不寻优"]
   end
 
   %% ========== 正常链路 ==========
@@ -106,7 +106,7 @@ flowchart LR
 5. `run_hash` 未变（与台账最近一次相同）→ 全部幂等跳过。
 6. 飞书失败 → 退出码 2，台账不写，可次日重发。
 
-## 后置链（M2 已实现，M3 虚线）
+## 后置链（M2 已核验，M3 待做）
 
-- **M2（已实现）**：`18/data_center/cli/backfill_yahoo_series_to_dal.py` → `19 mm_metrics`（`source=yahoo_long`、`metric=close`、日频 UTC 午夜、`period=max`、幂等）；云端 `18/scripts/yahoo_dal_refresh.sh` + cron 23:25。实测覆盖：SPY 1993 / QQQ 1999 / GLD 2004 / FXI 2004 / IEF·TLT 2002 / CPER 2011 / MCHI 2011，合计 46,686 行。
-- **M3（待立 SPEC）**：月末聚合 → walk-forward 回测 → 参数候选；仅离线产出，不写 40 产物、不改表 B。门禁见 SPEC §8.2。
+- **M2（已核验，零新增采集）**：复用 54 域 `backfill_okx_prices.py`（1D bar、years=3、含 TradFi）→ `19 mm_metrics`（`source=okx`、`metric=close_usd`）；云端每日 04:41 `dreambuddy-daily-ohlc-backfill.timer` 更新。实测：CRYPTO/GOLD 3 年，COMM/US_EQ 7–10 个月，CN_EQ 1–5 个月，BOND/US_SEC 无对应。Yahoo 备用脚本保留未启用。
+- **M3（待做）**：8 类 9 个月描述性对比（波动/同向性/配额 vs SAA 累计差/换手），不寻优、不显著性；只离线出报告，不写 40 产物、不改表 B。门禁见 SPEC §8.2。

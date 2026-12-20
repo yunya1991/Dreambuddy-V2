@@ -112,26 +112,36 @@
 
 ## §8 回测线（M3，后置，本 SPEC 只定义前置条件）
 
-### 8.1 数据补齐（18 域，M2 · 已实现）
-- 实现：`18/data_center/cli/backfill_yahoo_series_to_dal.py`（`source=yahoo_long`、`metric_name=close`、日频、UTC 午夜、`period=max`、幂等 `INSERT OR REPLACE`）；云端 `18/scripts/yahoo_dal_refresh.sh` + cron 23:25。
-- 标的：`SPY/QQQ`（US_EQ）、`GLD`（GOLD）、`CPER`（COMM）、`FXI/MCHI`（CN_EQ）、`IEF/TLT`（US_SEC/BOND 总回报）。
-- 覆盖实测（2026-12-20）：SPY 1993-01、QQQ 1999-03、GLD 2004-11、FXI 2004-10、IEF/TLT 2002-07、CPER 2011-11、MCHI 2011-03；日频合计 46,686 行。回测按月取月末聚合，不做前视。
-- 辅助 FRED 序列：`SP500 / NASDAQCOM / DGS10 / INDPRO / CPIAUCSL`（相位与贴现率）。
-- 采集只写 `mm_metrics`，不改 40 产物，不进入任何计权。
+### 8.1 数据补齐（M2 · 复用 OKX，已核验）
+- 数据源：OKX 公开行情（54 域 `scripts/backfill_okx_prices.py`，1D bar、`years=3`、含 TradFi 代币化资产），按日回填 `mm_metrics`（`source=okx`、`metric=close_usd`），云端每日 04:41 由 `dreambuddy-daily-ohlc-backfill.timer` 更新（2026-12-20 运行成功，最新日线 12-19）。
+- 8 类映射与实测覆盖（云端 2026-12-20）：
 
-### 8.2 回测门禁（未达标不得输出「最佳配比」）
-| 门禁 | 阈值 |
-|---|---|
-| 8 类中可回测类数 | ≥ 6 类（否则只出子集结论并标注）；**实测 8/8** |
-| 月频历史长度 | ≥ 15 年；**实测最短 CPER/MCHI ≈ 15 年** |
-| 缺失率 | < 2% |
-| 相位序列 | 季度、只用当期已确认相位（禁前视） |
+| 类别 | OKX 锚定品种 | 起始 | 点数 | 可用性 |
+|---|---|---|---|---|
+| CRYPTO | BTC / ETH / SOL | 2023-11 | ~1,148 | 3 年 |
+| GOLD | XAU | 2023-11 | 1,129 | 3 年 |
+| COMM | XCU（辅 XAG / XPT / XPD） | 2026-01~03 | 274~321 | 9–10 个月 |
+| US_EQ | AMD / SPCX / SKHYNIX | 2026-03~06 | 193~281 | 7–9 个月 |
+| CN_EQ | TENCENT / MEITUAN / XIAOMI / KUAISHOU / POPMART / KR200 | 2026-07~11 | 22~143 | 1–5 个月 |
+| BOND / US_SEC | OKX 无对应品种 | — | — | **不可比**（诚实标注） |
+| CASH | 无行情（定义为零波动） | — | — | 作为 0 收益参照 |
 
-### 8.3 优化对象与方法
-- 可优化：TAA delta 表（14 相位 × 8 类）、`band.trigger_pp/destination_pp`、`turnover.limit_pct`、`constraints.*`、各周期 λ。
-- **SAA 保持文献先验不动**（避免把先验当过拟合自由参数）。
-- 方法：季度 walk-forward（样本内 10y → 样本外 2y 滚动），目标 `max Sharpe`；约束 `MaxDD ≤ 25%`、年换手 ≤ 20%、单类 ≤ cap。
-- 输出：候选参数组 + 样本外指标 + 敏感性表；标注「回测≠未来」。
+- Yahoo 备用：`18/data_center/cli/backfill_yahoo_series_to_dal.py` 已提交但**未启用**（云端 IP 限流 429），保留待日后补非加密长历史；不挂 cron。
+
+### 8.2 回测门禁（实测结论）
+| 门禁 | 阈值 | 实测 |
+|---|---|---|
+| 8 类同时有数据的重叠窗口 | ≥ 15 年月频 | **≈ 9 个月**（2026-03-10 ~ 2026-12-15）→ 不满足 |
+| 长样本类别 | — | 仅 CRYPTO/GOLD 3 年 |
+| BOND / US_SEC、CASH | 需价格序列 | 缺失 / 零波动 |
+| 相位序列 | 季度、只用当期已确认相位 | 可得（62 契约） |
+
+结论：**不做参数寻优、不做显著性检验**；M3 降级为「8 类 9 个月描述性对比」，结论不得表述为「最佳份额配比」。
+
+### 8.3 M3 方法（描述性对比）
+- 窗口：2026-03-10 ~ 2026-12-15（日频，8 类重叠；BOND/US_SEC 缺价格→仅以 FRED DGS10 方向作注记，不构造价格；CASH 记 0 收益）。
+- 指标：年化波动、与 XAU/BTC 的同向性（日收益相关）、当前配额 vs SAA 的累计收益差、实际换手。
+- 禁止：参数寻优、walk-forward 拟合、把描述性结论写成「最优配比」；回测不写 40 产物、不改表 B、不进任何计权。
 
 ## §9 验收标准（M1）
 
@@ -176,5 +186,5 @@
 | 阶段 | 内容 | 出口 |
 |---|---|---|
 | M1 | 告警脚本 + 台账 + systemd + 测试 + 云端真发 | AC1–AC8 全过 |
-| M2 | 18 域长期行情采集 + 覆盖率报告 | 8.2 门禁达标 |
-| M3 | walk-forward 回测 + 参数候选 + 敏感性 | 评审通过后另立 SPEC |
+| M2 | 复用 OKX 行情（54 域日更，含 TradFi）+ 覆盖核验 | 已核验：CRYPTO/GOLD 3 年，其余 1–10 个月，BOND/US_SEC 无对应 |
+| M3 | 8 类 9 个月**描述性对比**（不寻优、不显著性） | 输出描述性报告，明确「非最优配比」 |
