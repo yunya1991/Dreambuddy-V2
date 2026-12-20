@@ -1,0 +1,182 @@
+{
+  "solar": {
+    "schema": "solar_cycle.v1",
+    "data_source": "noaa_swpc",
+    "source_url": "https://services.swpc.noaa.gov/json/solar-cycle/observed-solar-cycle-indices.json",
+    "license": "public_domain_us_gov",
+    "attribution": "Source: WDC-SILSO, Royal Observatory of Belgium, Brussels, DOI: 10.24414/qnza-ac80 (via NOAA SWPC)",
+    "series_version": "silsov2_swpc",
+    "retrieved_at": null,
+    "snapshot_path": null,
+    "data_cutoff": null,
+    "stale_days": null,
+    "preliminary_months": 6,
+    "preliminary": {
+      "from": null,
+      "to": null
+    },
+    "current_cycle": null,
+    "series": {
+      "monthly": [],
+      "smoothed": [],
+      "f107": [],
+      "downsample": {
+        "target_points": null,
+        "method": null
+      }
+    },
+    "cycles": [],
+    "grand_minima": [
+      {
+        "name": "Spörer",
+        "from": 1420,
+        "to": 1540
+      },
+      {
+        "name": "Maunder",
+        "from": 1645,
+        "to": 1715
+      },
+      {
+        "name": "Dalton",
+        "from": 1790,
+        "to": 1830
+      }
+    ],
+    "forecast_check": null,
+    "comparison": {
+      "method": {
+        "alignment": "calendar",
+        "fdr": "benjamini_hochberg",
+        "fdr_family_size": 16,
+        "alpha": 0.05,
+        "preregistered": true,
+        "prereg_id": "SOLAR-ECON-2026-12",
+        "prereg_sha256": "24100b47bff49007fcd160ad7e41dbfad958c8f93fc0599a2eb58d00f4a07693"
+      },
+      "mappings": [
+        {
+          "id": "M1",
+          "economic_layer": "kondratieff",
+          "economic_years": 52.5,
+          "astro_cycle": "solar_long_period",
+          "period_option_groups": [
+            [
+              55.0,
+              60.0
+            ],
+            [
+              80.0,
+              90.0
+            ]
+          ],
+          "period_options": [
+            {
+              "option": "p55_60",
+              "period_years": [
+                55.0,
+                60.0
+              ],
+              "length_ratio": [
+                0.88,
+                0.96
+              ]
+            },
+            {
+              "option": "p80_90",
+              "period_years": [
+                80.0,
+                90.0
+              ],
+              "length_ratio": [
+                0.58,
+                0.66
+              ]
+            }
+          ],
+          "disputed": true,
+          "data_source": "solar_activity_centennial_reconstruction",
+          "data_source_status": "pending",
+          "sample_cycles": 2,
+          "sample_cycles_basis": "economic",
+          "counts_weight": false
+        },
+        {
+          "id": "M2",
+          "economic_layer": "kuznets",
+          "economic_years": 16.08,
+          "astro_cycle": "hale_polarity",
+          "period_years": 22.0,
+          "length_ratio": [
+            0.73,
+            0.73
+          ],
+          "encoding": "polarity_sign",
+          "data_source": "wso_noaa_polarity",
+          "data_source_status": "pending",
+          "disputed": false,
+          "sample_cycles": 3,
+          "sample_cycles_basis": "hale",
+          "counts_weight": false
+        },
+        {
+          "id": "M3",
+          "economic_layer": "juglar",
+          "economic_years": 8.38,
+          "astro_cycle": "schwabe",
+          "period_years": 11.06,
+          "length_ratio": [
+            0.76,
+            0.76
+          ],
+          "encoding": "ssn_smoothed",
+          "data_source": "noaa_swpc_ssn",
+          "data_source_status": "ready",
+          "disputed": false,
+          "sample_cycles": 25,
+          "sample_cycles_basis": "schwabe",
+          "counts_weight": false
+        },
+        {
+          "id": "M4",
+          "economic_layer": "kitchin",
+          "economic_years": 5.62,
+          "astro_cycle": "enso_oni",
+          "period_range": [
+            3.0,
+            7.0
+          ],
+          "length_ratio": [
+            0.8,
+            1.87
+          ],
+          "encoding": "oni_celsius",
+          "data_source": "noaa_cpc_oni",
+          "data_source_status": "pending",
+          "disputed": false,
+          "sample_cycles": 9,
+          "sample_cycles_basis": "enso_event",
+          "counts_weight": false
+        }
+      ],
+      "results": [],
+      "overall": {
+        "candidates": 0,
+        "verdict": "not_run",
+        "excluded_mappings": [],
+        "fdr_family_kept": 16
+      },
+      "verdict_levels": [
+        "candidate",
+        "no_robust_evidence",
+        "insufficient_n",
+        "not_run"
+      ],
+      "verdict_rules": {},
+      "limitations": []
+    },
+    "direction": null,
+    "counts_weight": false,
+    "degraded": "data_not_collected"
+  }
+}

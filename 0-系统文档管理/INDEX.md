@@ -386,3 +386,19 @@
 ## 脚本索引
 
 - [doc_coverage_checker.py](doc_coverage_checker.py) — 文档覆盖率与断链检查。
+
+## 自动收尾登记（dream-wrapup）
+
+| 状态 | 文档 |
+|---|---|
+| [待归位] | [DESIGN-交易执行-双链路放量-arch.md](../1-ARCHITECTURE/v2/DESIGN-交易执行-双链路放量-arch.md) |
+| [待归位] | [DESIGN-交易执行-双链路放量-data.md](../1-ARCHITECTURE/v2/DESIGN-交易执行-双链路放量-data.md) |
+| [待归位] | [PLAN-20261220-双链路放量阶段0配置化-v0.1.md](../1-ARCHITECTURE/v2/PLAN-20261220-双链路放量阶段0配置化-v0.1.md) |
+| [待归位] | [REVIEW-SPEC-20261220-双链路放量参数统一放大-v0.1.md](../1-ARCHITECTURE/v2/REVIEW-SPEC-20261220-双链路放量参数统一放大-v0.1.md) |
+| [待归位] | [SPEC-20261220-双链路放量参数统一放大-v0.1.md](../1-ARCHITECTURE/v2/SPEC-20261220-双链路放量参数统一放大-v0.1.md) |
+| [待归位] | [SPEC-20261220-双链路放量参数统一放大-v0.2.md](../1-ARCHITECTURE/v2/SPEC-20261220-双链路放量参数统一放大-v0.2.md) |
+| [待归位] | [SPEC-20261220-双链路放量参数统一放大-v0.3.md](../1-ARCHITECTURE/v2/SPEC-20261220-双链路放量参数统一放大-v0.3.md) |
+| [待归位] | [DESIGN-V15-账户隔离-arch.md](../14-V15经典马丁策略/docs/DESIGN-V15-账户隔离-arch.md) |
+| [待归位] | [DESIGN-V15-账户隔离-data.md](../14-V15经典马丁策略/docs/DESIGN-V15-账户隔离-data.md) |
+| [待归位] | [PLAN-V15-账户隔离与波动率止盈.md](../14-V15经典马丁策略/docs/PLAN-V15-账户隔离与波动率止盈.md) |
+| [待归位] | [REVIEW-V15-账户隔离-三图.md](../14-V15经典马丁策略/docs/REVIEW-V15-账户隔离-三图.md) |

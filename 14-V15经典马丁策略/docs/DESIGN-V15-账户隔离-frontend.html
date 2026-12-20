@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>V15 账户隔离核对面板 · 设计稿</title>
+<style>
+  :root{
+    --bg:#0f1216; --panel:#161b22; --line:#232b36; --text:#e6edf3;
+    --muted:#8b949e; --ok:#3fb950; --warn:#d29922; --bad:#f85149; --accent:#58a6ff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:14px/1.5 -apple-system,"PingFang SC","Helvetica Neue",Arial,sans-serif}
+  header{padding:18px 24px;border-bottom:1px solid var(--line);display:flex;
+    align-items:baseline;gap:12px;flex-wrap:wrap}
+  h1{font-size:17px;margin:0;font-weight:600}
+  .sub{color:var(--muted);font-size:12px}
+  main{padding:20px 24px;display:grid;gap:16px;
+    grid-template-columns:repeat(auto-fit,minmax(360px,1fr))}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+  .hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+  .hd h2{font-size:14px;margin:0;font-weight:600}
+  .no{color:var(--muted);font-size:11px;border:1px solid var(--line);
+    border-radius:4px;padding:1px 6px;margin-right:6px}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-weight:500}
+  td.num{text-align:right;font-variant-numeric:tabular-nums}
+  .pill{font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid}
+  .ok{color:var(--ok);border-color:rgba(63,185,80,.4);background:rgba(63,185,80,.1)}
+  .warn{color:var(--warn);border-color:rgba(210,153,34,.4);background:rgba(210,153,34,.1)}
+  .bad{color:var(--bad);border-color:rgba(248,81,73,.4);background:rgba(248,81,73,.1)}
+  .muted{color:var(--muted)}
+  .demo{font-size:10.5px;color:var(--accent);border:1px dashed rgba(88,166,255,.5);
+    border-radius:4px;padding:0 5px;margin-left:4px}
+  .state{border:1px dashed var(--line);border-radius:8px;padding:18px;
+    text-align:center;color:var(--muted);font-size:12.5px}
+  .state strong{color:var(--text);display:block;margin-bottom:6px;font-size:13px}
+  .bar{height:6px;background:#0b0f14;border-radius:99px;overflow:hidden;margin-top:6px}
+  .bar > i{display:block;height:100%;background:var(--accent)}
+  footer{padding:16px 24px 28px;color:var(--muted);font-size:11.5px;
+    border-top:1px solid var(--line);margin-top:8px}
+  .disc{color:var(--warn)}
+</style>
+</head>
+<body>
+<header>
+  <h1>V15 账户隔离核对面板</h1>
+  <span class="sub">只读设计稿 · 数据来源 /api/v15-ct/status · /api/v15-ct/account-overview</span>
+</header>
+
+<main>
+  <!-- M1 -->
+  <section>
+    <div class="hd"><h2><span class="no">M1</span>账户与隔离核对</h2>
+      <span class="pill ok">已切换</span></div>
+    <table>
+      <tr><th>项目</th><th>值</th></tr>
+      <tr><td>OKX profile</td><td>v15martin<span class="demo">示例</span></td></tr>
+      <tr><td>API Key 指纹</td><td class="muted">5af406…（后 6 位脱敏）<span class="demo">示例</span></td></tr>
+      <tr><td>子账户 USDT 余额</td><td class="num">1,240.50 USDT<span class="demo">示例</span></td></tr>
+      <tr><td>持仓隔离</td><td><span class="pill ok">主账户不可见</span></td></tr>
+      <tr><td>与其它系统共用 key</td><td><span class="pill ok">否</span></td></tr>
+    </table>
+    <div class="state" style="margin-top:12px">
+      <strong>空态：尚未创建 V15 子账户</strong>
+      显示「未切换」+ 操作指引：创建子账户 → 生成 API Key → 划转预算 →
+      空仓切换。此状态下 M2/M4 只展示主账户混合数据，禁止据此验收。
+    </div>
+  </section>
+
+  <!-- M2 -->
+  <section>
+    <div class="hd"><h2><span class="no">M2</span>订单标签核对</h2>
+      <span class="pill ok">全部合规</span></div>
+    <table>
+      <tr><th>tag</th><th>含义</th><th class="num">24h 笔数</th></tr>
+      <tr><td>v15martin</td><td>市价开仓</td><td class="num">12<span class="demo">示例</span></td></tr>
+      <tr><td>v15addongrid</td><td>加仓限价网格</td><td class="num">28<span class="demo">示例</span></td></tr>
+      <tr><td>v15martintp</td><td>OCO 止盈</td><td class="num">5<span class="demo">示例</span></td></tr>
+      <tr><td>CLI / yijingsim / 空</td><td>非本系统</td><td class="num" style="color:var(--bad)">0</td></tr>
+    </table>
+    <div class="state" style="margin-top:12px">
+      <strong>警示态：检测到非本系统 tag 平仓</strong>
+      红色计数并列出 ordId / instId / 时间，提示「账户可能仍与其它系统共用」。
+    </div>
+  </section>
+
+  <!-- M3 -->
+  <section>
+    <div class="hd"><h2><span class="no">M3</span>止盈档位与时间衰减</h2>
+      <span class="pill warn">C 组观察中</span></div>
+    <table>
+      <tr><th>币种</th><th class="num">当前 TP</th><th class="num">持仓</th><th>衰减阶段</th></tr>
+      <tr><td>ETH</td><td class="num">6.49%</td><td class="num">16.2h</td><td>保持初值（0–24h）</td></tr>
+      <tr><td>SOL</td><td class="num">5.31%</td><td class="num">40.5h</td><td>线性衰减中（24–72h）</td></tr>
+      <tr><td>LINK</td><td class="num">4.00%</td><td class="num">78.1h</td><td>地板（≥72h）</td></tr>
+    </table>
+    <div class="bar"><i style="width:62%"></i></div>
+    <div class="sub" style="margin-top:6px">衰减进度（示例）：24h → 72h 线性由初值降至 4% 地板</div>
+  </section>
+
+  <!-- M4 -->
+  <section>
+    <div class="hd"><h2><span class="no">M4</span>外部平仓计数</h2>
+      <span class="pill ok">72h = 0</span></div>
+    <table>
+      <tr><th>窗口</th><th class="num">笔数</th><th>来源 tag</th></tr>
+      <tr><td>近 24h</td><td class="num">0</td><td class="muted">—</td></tr>
+      <tr><td>近 72h</td><td class="num">0</td><td class="muted">—</td></tr>
+      <tr><td>近 7d</td><td class="num">37<span class="demo">示例</span></td><td>CLI（切换前）</td></tr>
+    </table>
+    <div class="state" style="margin-top:12px">
+      <strong>降级态：API 不可用</strong>
+      显示 state 文件最后写入时间与「数据可能滞后」提示，
+      不做任何外部平仓判定（沿用 v15_light_poll 的防误删保护）。
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="disc">免责：本面板仅用于核对账户隔离与止盈档位，不触发任何下单/撤单；
+    数据为交易所与本地 state 快照，存在 ≤5 分钟延迟。</div>
+  <div style="margin-top:6px">单位：金额 USDT · 比例 %（state 内为小数）· 时长 小时；
+    所有标注「示例」的数值均为设计示意，非真实持仓。</div>
+</footer>
+</body>
+</html>
