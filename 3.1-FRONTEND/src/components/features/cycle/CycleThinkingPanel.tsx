@@ -3,6 +3,14 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { queryKey, queryStaleTime } from '@/lib/query-keys';
+import { useForecast } from './useForecast';
+import {
+  FORECAST_CYCLE_LABEL,
+  PHASE_LABEL,
+  WINDOW_STATUS_LABEL,
+  type CycleForecastView,
+  type ForecastWindow,
+} from '@/lib/cycle-forecast';
 
 /**
  * 40-周期神经网络系统 周期思考卡片面板
@@ -139,7 +147,109 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
   );
 }
 
-export function CycleThinkingPanel() {
+const ENGINE_STATUS_STYLE: Record<string, string> = {
+  ok: 'border-emerald-500/30 bg-emerald-500/15 text-emerald-400',
+  stale: 'border-amber-500/30 bg-amber-500/15 text-amber-400',
+  not_ready: 'border-slate-600 bg-slate-700/30 text-slate-400',
+};
+
+/** 选窗只按引擎状态取首个持续窗口，不做日期排序或重算 */
+function pickNextWindow(windows: ForecastWindow[]): ForecastWindow | null {
+  return (
+    windows.find((w) => w.kind === 'duration_window' && w.status === 'open') ??
+    windows.find((w) => w.kind === 'duration_window') ??
+    null
+  );
+}
+
+function windowText(w: ForecastWindow): string {
+  const layer = w.cycle ? FORECAST_CYCLE_LABEL[w.cycle] ?? w.cycle : '—';
+  const range = w.from && w.to ? `${w.from} → ${w.to}` : '—';
+  const status = w.status ? WINDOW_STATUS_LABEL[w.status] ?? w.status : '—';
+  const remain = w.months_remaining === null ? '—' : `${w.months_remaining} 个月`;
+  return `${layer} ${range}（${status} · 剩余 ${remain}）`;
+}
+
+function phaseText(view: CycleForecastView): string {
+  const parts = ['kondratieff', 'juglar', 'kitchin']
+    .map((cycle) => {
+      const phase = view.phases.find((p) => p.cycle === cycle)?.phase;
+      if (!phase) return null;
+      return `${FORECAST_CYCLE_LABEL[cycle] ?? cycle} ${PHASE_LABEL[phase] ?? phase}`;
+    })
+    .filter((item): item is string => Boolean(item));
+  return parts.length > 0 ? parts.join(' · ') : '—';
+}
+
+/** 研究建议页的引擎入口卡：只做状态与导航，不复刻 M1–M5 */
+function EngineEntryCard({ onOpenEngine }: { onOpenEngine?: () => void }) {
+  const { data, isLoading } = useForecast();
+  const view = data?.success ? data.data : undefined;
+  const status = view?.status ?? data?.status ?? 'not_ready';
+  const win = view ? pickNextWindow(view.windows) : null;
+
+  return (
+    <div data-testid="engine-entry" className="rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-sm font-semibold text-slate-200">🗓️ 周期预测引擎（季度产物）</span>
+        <span
+          className={`rounded-md border px-2 py-0.5 text-[10px] ${
+            ENGINE_STATUS_STYLE[status] ?? ENGINE_STATUS_STYLE.not_ready
+          }`}
+        >
+          {status}
+        </span>
+      </div>
+
+      {isLoading ? (
+        <div className="mt-2 text-xs text-slate-500">加载中…</div>
+      ) : !view ? (
+        <div className="mt-2 text-xs text-amber-400">
+          引擎未就绪：{data?.reason ?? '产物缺失'}（不补造、不回退旧值）
+        </div>
+      ) : (
+        <>
+          <div className="mt-1 text-[10px] text-slate-500">
+            生成 {view.generated_at ?? '—'} · {view.as_of_quarter ?? '—'} · as_of_month{' '}
+            {view.as_of_month ?? '—'}
+          </div>
+          <div className="mt-2">
+            <Row label="当前相位" value={phaseText(view)} />
+            <Row label="最近窗口" value={win ? windowText(win) : '无持续窗口（不补造）'} />
+            <Row
+              label="配比状态"
+              value={
+                view.allocation.status === 'available'
+                  ? `可用（工具口径 ${view.allocation.as_of_quarter ?? '—'}）`
+                  : `不可用（${view.allocation.status ?? 'unavailable'}）`
+              }
+            />
+          </div>
+          {view.stale_reasons.length > 0 ? (
+            <div className="mt-1 text-[10px] text-rose-300">stale：{view.stale_reasons.join(', ')}</div>
+          ) : null}
+          <div className="mt-2 text-[10px] leading-relaxed text-slate-500">
+            配比为季度 SAA/有界 TAA 规则产物，与下方 P4 运行时建议不同源；不含方向判断与交易指令。
+          </div>
+        </>
+      )}
+
+      {onOpenEngine ? (
+        <button
+          type="button"
+          onClick={onOpenEngine}
+          className="mt-2 rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[11px] text-sky-200 hover:border-sky-400"
+        >
+          查看完整能力 / 窗口 / 映射 / 配比 →
+        </button>
+      ) : (
+        <div className="mt-2 text-[10px] text-slate-500">完整内容见「四周期嵌套理论 → 引擎输出」</div>
+      )}
+    </div>
+  );
+}
+
+export function CycleThinkingPanel({ onOpenEngine }: { onOpenEngine?: () => void } = {}) {
   const cycleQuery = useQuery({
     queryKey: queryKey('cycle', 'research'),
     queryFn: async (): Promise<CycleApiResponse> => {
@@ -200,6 +310,9 @@ export function CycleThinkingPanel() {
           <span className="rounded-md border border-red-500/30 bg-red-500/15 px-2 py-0.5 text-[10px] text-red-400">时钟降级</span>
         )}
       </div>
+
+      {/* 引擎入口卡：季度产物，只做状态与导航 */}
+      <EngineEntryCard onOpenEngine={onOpenEngine} />
 
       {/* 卡片 1：真实周期（美林时钟锚） */}
       <Card title="真实周期（美林时钟锚）" icon="🕰️" defaultOpen>

@@ -78,7 +78,7 @@
     <div class="tab"><b>资产配额</b><span>SAA · 有界 TAA</span></div>
     <div class="tab"><b>太阳黑子</b><span>SSN · 官方预测对照</span></div>
     <div class="tab"><b>证据</b><span>等级 · 门槛 · 争议</span></div>
-    <div class="tab"><b>研究建议</b><span>40 运行时</span></div>
+    <div class="tab"><b>研究建议</b><span>40 运行时 · 引擎入口</span></div>
   </div>
   <div class="subtabs">
     <div class="subtab">四周期曲线</div>
@@ -242,11 +242,45 @@
     </section>
   </div>
 
+  <!-- 研究建议页入口卡（不复刻 M1–M5） -->
+  <section class="card" style="margin-top:14px">
+    <h2>R0 · 研究建议页 · 引擎入口卡</h2>
+    <div class="sub">位置：一级 Tab「研究建议」顶部（实时象限摘要之下）· 只做状态与导航，不复制 M1–M5</div>
+    <div class="grid g2">
+      <div>
+        <div class="cap">
+          <span class="pill ok">状态 ok</span>
+          <span class="pill tag">2026-Q4</span>
+          <span class="pill tag">as_of_month 2026-12</span>
+        </div>
+        <table style="margin-top:10px">
+          <tbody>
+            <tr><th>当前相位</th><td>康波 萧条 · 朱格拉 收缩 · 基钦 主动补库</td></tr>
+            <tr><th>最近窗口</th><td>基钦 2028-03 → 2031-01（未开始 · 剩余 49 个月）</td></tr>
+            <tr><th>配比状态</th><td>可用（工具口径 2026-Q4）</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div>
+        <div class="note">
+          配比为季度 SAA / 有界 TAA 规则产物，与下方 P4 运行时建议<b>不同源</b>；不含方向判断与交易指令。
+        </div>
+        <div class="empty" style="margin-top:8px">
+          <b>not_ready</b>：显示「引擎未就绪：原因」，不显示相位/窗口行。<br>
+          <b>stale</b>：状态徽标转黄，追加 stale 原因码。
+        </div>
+        <div class="note" style="margin-top:8px">
+          按钮「查看完整能力 / 窗口 / 映射 / 配比 →」切到 <code>curves → 引擎输出</code>；未传回调时显示文字位置提示。
+        </div>
+      </div>
+    </div>
+  </section>
+
   <div class="disc">
     免责：本页为周期定位与规则化参考，不含方向判断、价格目标或交易指令；窗口为历史典型区间，不是拐点预测；
     康波证据等级 C，样本不足两轮；资产映射仅为文献主张，未经验证。
   </div>
-  <div class="foot">设计稿 v0.2 · 2026-12-21 · 归属 62 定义 / 40 实现 / 3.1 展示 · 数据标「实测」者为 2026-Q4 产物，其余为布局示例</div>
+  <div class="foot">设计稿 v0.3 · 2026-12-21 · 归属 62 定义 / 40 实现 / 3.1 展示 · 数据标「实测」者为 2026-Q4 产物，其余为布局示例</div>
 </div>
 </body>
 </html>

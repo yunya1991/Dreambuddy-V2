@@ -68,6 +68,21 @@ export const FORECAST_CYCLE_LABEL: Record<string, string> = {
   halving: '减半（分支）',
 };
 
+export const PHASE_LABEL: Record<string, string> = {
+  recovery: '回升',
+  prosperity: '繁荣',
+  recession: '衰退',
+  depression: '萧条',
+  expansion: '扩张',
+  contraction: '收缩',
+  active_restock: '主动补库',
+  passive_restock: '被动补库',
+  active_destock: '主动去库',
+  passive_destock: '被动去库',
+  stagflation: '滞胀',
+  reflation: '再通胀',
+};
+
 export interface ForecastCapability {
   phase_position: string | null;
   nesting: string | null;

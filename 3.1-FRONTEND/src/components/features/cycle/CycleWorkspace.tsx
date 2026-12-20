@@ -153,7 +153,14 @@ export function CycleWorkspace({ initialTab, currentYear }: { initialTab: CycleT
       {tab === 'overview' && <CycleOverview currentYear={currentYear} />}
       {tab === 'allocation' && <CycleAllocation />}
       {tab === 'evidence' && <TheoryContractPanel />}
-      {tab === 'research' && <CycleThinkingPanel />}
+      {tab === 'research' && (
+        <CycleThinkingPanel
+          onOpenEngine={() => {
+            setTab('curves');
+            setSub('engine');
+          }}
+        />
+      )}
     </div>
   );
 }

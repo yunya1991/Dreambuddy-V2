@@ -10,6 +10,7 @@ import { ALLOC_CLASSES } from '@/lib/cycle-allocation';
 import {
   FORECAST_CYCLE_LABEL,
   FORECAST_DISCLAIMER_TEXT,
+  PHASE_LABEL,
   WINDOW_KIND_LABEL,
   WINDOW_STATUS_LABEL,
   type CycleForecastView,
@@ -49,21 +50,6 @@ const CLASS_LABEL: Record<string, string> = {
   CN_EQ: 'CN_EQ A股',
   BOND: 'BOND 债券',
   COMM: 'COMM 商品',
-};
-
-const PHASE_TEXT: Record<string, string> = {
-  recovery: '回升',
-  prosperity: '繁荣',
-  recession: '衰退',
-  depression: '萧条',
-  expansion: '扩张',
-  contraction: '收缩',
-  active_restock: '主动补库',
-  passive_restock: '被动补库',
-  active_destock: '主动去库',
-  passive_destock: '被动去库',
-  stagflation: '滞胀',
-  reflation: '再通胀',
 };
 
 function capTone(value: string | null): string {
@@ -214,7 +200,7 @@ function M2({ view }: { view: CycleForecastView }) {
                     {w.cycle ? FORECAST_CYCLE_LABEL[w.cycle] ?? w.cycle : '—'}
                   </td>
                   <td className="py-1.5 pr-3 text-slate-400">
-                    {w.phase ? PHASE_TEXT[w.phase] ?? w.phase : '—'}
+                    {w.phase ? PHASE_LABEL[w.phase] ?? w.phase : '—'}
                   </td>
                   <td className="py-1.5 pr-3 font-mono text-slate-300">{windowRange(w)}</td>
                   <td className="py-1.5 pr-3 text-slate-500">
@@ -278,7 +264,7 @@ function M3({ view }: { view: CycleForecastView }) {
                     {row.cycle ? FORECAST_CYCLE_LABEL[row.cycle] ?? row.cycle : '—'}
                   </td>
                   <td className="py-1.5 pr-3 text-slate-400">
-                    {row.phase ? PHASE_TEXT[row.phase] ?? row.phase : '—'}
+                    {row.phase ? PHASE_LABEL[row.phase] ?? row.phase : '—'}
                   </td>
                   <td className="py-1.5 pr-3 font-mono text-slate-400">{row.asset ?? '—'}</td>
                   <td className="py-1.5 pr-3 text-slate-300">
