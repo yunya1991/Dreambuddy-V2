@@ -112,16 +112,18 @@
 
 ## §8 回测线（M3，后置，本 SPEC 只定义前置条件）
 
-### 8.1 数据补齐（18 域，M2）
-- 新增长期行情采集（幂等 `INSERT OR REPLACE`，落 `19/mm_metrics`，云端 cron 日更）：`SPY/QQQ`（US_EQ）、`GLD`（GOLD）、`CPER`（COMM）、`FXI/MCHI`（CN_EQ）、`IEF/TLT`（US_SEC/BOND 总回报），Yahoo `range=10y|max`，月频为主。
+### 8.1 数据补齐（18 域，M2 · 已实现）
+- 实现：`18/data_center/cli/backfill_yahoo_series_to_dal.py`（`source=yahoo_long`、`metric_name=close`、日频、UTC 午夜、`period=max`、幂等 `INSERT OR REPLACE`）；云端 `18/scripts/yahoo_dal_refresh.sh` + cron 23:25。
+- 标的：`SPY/QQQ`（US_EQ）、`GLD`（GOLD）、`CPER`（COMM）、`FXI/MCHI`（CN_EQ）、`IEF/TLT`（US_SEC/BOND 总回报）。
+- 覆盖实测（2026-12-20）：SPY 1993-01、QQQ 1999-03、GLD 2004-11、FXI 2004-10、IEF/TLT 2002-07、CPER 2011-11、MCHI 2011-03；日频合计 46,686 行。回测按月取月末聚合，不做前视。
 - 辅助 FRED 序列：`SP500 / NASDAQCOM / DGS10 / INDPRO / CPIAUCSL`（相位与贴现率）。
 - 采集只写 `mm_metrics`，不改 40 产物，不进入任何计权。
 
 ### 8.2 回测门禁（未达标不得输出「最佳配比」）
 | 门禁 | 阈值 |
 |---|---|
-| 8 类中可回测类数 | ≥ 6 类（否则只出子集结论并标注） |
-| 月频历史长度 | ≥ 15 年 |
+| 8 类中可回测类数 | ≥ 6 类（否则只出子集结论并标注）；**实测 8/8** |
+| 月频历史长度 | ≥ 15 年；**实测最短 CPER/MCHI ≈ 15 年** |
 | 缺失率 | < 2% |
 | 相位序列 | 季度、只用当期已确认相位（禁前视） |
 

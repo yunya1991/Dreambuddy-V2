@@ -32,11 +32,11 @@ flowchart LR
     TB["表 B 当期快照（8 类）<br/>零重算"]
   end
 
-  %% ========== 后置（M2/M3，虚线） ==========
-  subgraph LATER["M2/M3（后置，本 SPEC 只定门禁）"]
-    COL["18 域长期采集<br/>Yahoo 10y|max / FRED"]
-    MM[("19 mm_metrics<br/>source=yfinance_long / fred")]
-    BT["walk-forward 回测<br/>季度滚动"]
+  %% ========== M2 已实现 / M3 后置（虚线） ==========
+  subgraph LATER["M2 已实现（18/19）· M3 后置"]
+    COL["18 域长期采集<br/>yfinance period=max / FRED"]
+    MM[("19 mm_metrics<br/>source=yahoo_long / fred")]
+    BT["walk-forward 回测（M3）<br/>季度滚动"]
   end
 
   %% ========== 正常链路 ==========
@@ -68,9 +68,9 @@ flowchart LR
   classDef store fill:#1e1b4b,stroke:#818cf8,color:#e0e7ff
   classDef later fill:#2a1f0b,stroke:#f59e0b,stroke-dasharray:4 3,color:#fde68a
   class A,P1,P2,API,TB nochange
-  class SCAN,FA proc
-  class LED,PAY store
-  class COL,MM,BT later
+  class SCAN,FA,COL proc
+  class LED,PAY,MM store
+  class BT later
 ```
 
 ## 字段契约（consumer 侧只读，不重算）
@@ -106,6 +106,7 @@ flowchart LR
 5. `run_hash` 未变（与台账最近一次相同）→ 全部幂等跳过。
 6. 飞书失败 → 退出码 2，台账不写，可次日重发。
 
-## 后置链（M2/M3，虚线，未实现）
+## 后置链（M2 已实现，M3 虚线）
 
-`18 域长期采集 → 19 mm_metrics → walk-forward 回测 → 参数候选`；回测仅离线产出候选，不写 40 产物，不改表 B。门禁见 SPEC §8.2。
+- **M2（已实现）**：`18/data_center/cli/backfill_yahoo_series_to_dal.py` → `19 mm_metrics`（`source=yahoo_long`、`metric=close`、日频 UTC 午夜、`period=max`、幂等）；云端 `18/scripts/yahoo_dal_refresh.sh` + cron 23:25。实测覆盖：SPY 1993 / QQQ 1999 / GLD 2004 / FXI 2004 / IEF·TLT 2002 / CPER 2011 / MCHI 2011，合计 46,686 行。
+- **M3（待立 SPEC）**：月末聚合 → walk-forward 回测 → 参数候选；仅离线产出，不写 40 产物、不改表 B。门禁见 SPEC §8.2。
