@@ -559,14 +559,13 @@ function ComparePage({ solar }: { solar: SolarView }) {
 
   return (
     <div className="space-y-3">
-      <Card title="对比前提 · 四组固定配对" hint="预注册 + BH-FDR · 不进计权">
-        <p className="text-[10.5px] leading-relaxed text-slate-400">
-          研究对象固定为 <b>康波 × 太阳活动长周期</b>、<b>库兹涅茨 × 海尔（Hale）磁周期</b>、
-          <b>朱格拉 × 施瓦贝（Schwabe）黑子周期</b>、<b>库存 × 厄尔尼诺（ENSO）</b>。
-          全部走预注册 + BH-FDR 的证伪流程，不写因果、不进计权。样本门槛取 <b>独立周期 ≥ 8 且 n_eff ≥ 120</b>：
-          M1 / M2 因此直接判「样本不足」，不跑回归。
-        </p>
-      </Card>
+      <div className="rounded-lg border border-amber-700/40 bg-amber-950/25 px-3 py-2 text-[11px] leading-relaxed text-amber-300/90">
+        本子页的研究对象是四组经典配对：<b className="text-amber-200">康波 × 太阳活动长周期</b>、
+        <b className="text-amber-200">库兹涅茨 × 海尔（Hale）磁周期</b>、
+        <b className="text-amber-200">朱格拉 × 施瓦贝（Schwabe）黑子周期</b>、
+        <b className="text-amber-200">库存 × 厄尔尼诺（ENSO）</b>。全部走预注册 + BH-FDR 的证伪流程，不写因果、不进计权。
+        样本门槛取<b className="text-amber-200">独立周期 ≥ 8 且 n_eff ≥ 120</b>：M1 / M2 因此直接判「样本不足」，不跑回归。
+      </div>
 
       <Card title="叠加总览 · SSN 周期 vs 经济四层相位" hint="日历轴对齐 · 不做归一化">
         <OverlayChart
