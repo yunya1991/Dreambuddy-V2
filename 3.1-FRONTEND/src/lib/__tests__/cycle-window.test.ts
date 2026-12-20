@@ -94,6 +94,11 @@ describe('cycle-window · buildWindowBullets', () => {
     ]);
   });
 
+  it('已开启且未结束的转折窗标「进行中」，不再漏报', () => {
+    const bullets = buildWindowBullets(12, [layer({ window: ['2026-11', '2031-01'] })], [], '2026-12');
+    expect(bullets[0].text).toBe('朱格拉 2026-11 起已入窗（窗止 2031-01，进行中 · 当前 收缩）');
+  });
+
   it('约 N 个完整段按均长推算并显式标注（10 年窗口）', () => {
     const bullets = buildWindowBullets(120, [layer({ window: ['2027-01', '2031-01'] })], [], '2026-12');
     expect(bullets[1].text).toBe('朱格拉 窗口内约 1.2 个完整段（按均长 8.60y 推算）');

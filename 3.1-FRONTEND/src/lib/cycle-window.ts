@@ -186,10 +186,17 @@ export function buildWindowBullets(
     const layer = layers.find((l) => l.key === key);
     if (!layer || !layer.window) continue;
     const [ws, we] = layer.window;
-    const offset = monthDiff(ws, nowMonth);
-    if (offset < 0 || offset > horizon) continue;
+    const startOffset = monthDiff(ws, nowMonth);
+    const endOffset = monthDiff(we, nowMonth);
+    const ongoing = startOffset < 0 && endOffset >= 0;
+    if (!ongoing && (startOffset < 0 || startOffset > horizon)) continue;
     const phaseText = PHASE_LABEL[layer.phase ?? ''] ?? layer.phase ?? '—';
-    bullets.push({ text: `${LANE_LABEL[key]} ${ws} ~ ${we} 转折窗（当前 ${phaseText}）`, tone: 'win' });
+    bullets.push({
+      text: ongoing
+        ? `${LANE_LABEL[key]} ${ws} 起已入窗（窗止 ${we}，进行中 · 当前 ${phaseText}）`
+        : `${LANE_LABEL[key]} ${ws} ~ ${we} 转折窗（当前 ${phaseText}）`,
+      tone: 'win',
+    });
     if (layer.meanCycleYears && layer.meanCycleYears > 0) {
       const cycles = Math.round(((horizon / 12) / layer.meanCycleYears) * 10) / 10;
       bullets.push({
