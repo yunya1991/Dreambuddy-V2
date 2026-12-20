@@ -26,6 +26,7 @@ import json
 import os
 import sqlite3
 import sys
+import time
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
@@ -153,13 +154,24 @@ def run(
     only=None,
     force: bool = False,
     dry_run=False,
+    budget_seconds: float = 0,
+    venue_fail_limit: int = 3,
 ) -> dict:
+    """按 token_registry 回填。
+
+    budget_seconds>0：总采集预算，超时后剩余标的标记 skip_budget（已写数据保留）。
+    venue_fail_limit>0：同一 venue 连续失败达上限即跳过剩余该 venue 标的（熔断），
+    避免不可达数据源把日更窗口耗尽；0 表示关闭熔断。
+    """
     wanted = {s.strip().upper() for s in (only or []) if s.strip()}
     if recent_days > 0:
         start = datetime.date.today() - datetime.timedelta(days=recent_days)
     else:
         start = datetime.date.today() - datetime.timedelta(days=365 * years)
     results = []
+    deadline = time.monotonic() + budget_seconds if budget_seconds > 0 else None
+    fail_streak: dict[str, int] = {}
+    budget_exhausted = False
     for token in _load_tokens(_REGISTRY_PATH):
         symbol = token["symbol"]
         if wanted and symbol not in wanted:
@@ -179,17 +191,29 @@ def run(
             continue
         target = _resolve(token)
         rec.update({"venue": target["venue"], "inst": target["inst"]})
+        venue = target["venue"]
+        if deadline is not None and time.monotonic() >= deadline:
+            budget_exhausted = True
+            rec["status"] = "skip_budget"
+            results.append(rec)
+            continue
+        if venue_fail_limit > 0 and fail_streak.get(venue, 0) >= venue_fail_limit:
+            rec["status"] = f"skip_circuit(consecutive_fail={fail_streak[venue]})"
+            results.append(rec)
+            continue
         try:
-            if target["venue"] == "okx":
+            if venue == "okx":
                 rows = fetch_okx(target["inst"], start)
             else:
                 rows = fetch_nasdaq(
                     target["inst"], target["assetclass"], start, datetime.date.today()
                 )
         except Exception as exc:  # noqa: BLE001 - 单标的失败不阻塞其余
+            fail_streak[venue] = fail_streak.get(venue, 0) + 1
             rec["status"] = f"error:{type(exc).__name__}: {exc}"
             results.append(rec)
             continue
+        fail_streak[venue] = 0
         rec["fetched"] = len(rows)
         if not dry_run and rows:
             source = "okx" if target["venue"] == "okx" else "nasdaq"
@@ -204,6 +228,10 @@ def run(
         "start": start.isoformat(),
         "targets": results,
         "total_written": sum(r["written"] for r in results),
+        "budget_exhausted": budget_exhausted,
+        "circuit_open_venues": sorted(
+            v for v, n in fail_streak.items() if venue_fail_limit > 0 and n >= venue_fail_limit
+        ),
     }
 
 
@@ -216,6 +244,18 @@ def main(argv=None) -> int:
     parser.add_argument("--force", action="store_true", help="已有 ≥250 天也重刷")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--budget-seconds",
+        type=float,
+        default=0,
+        help="总采集预算（秒），超时停止并保留已写数据；0=不限",
+    )
+    parser.add_argument(
+        "--venue-fail-limit",
+        type=int,
+        default=3,
+        help="同一 venue 连续失败次数上限，达到后跳过剩余该类标的；0=关闭熔断",
+    )
     args = parser.parse_args(argv)
 
     result = run(
@@ -225,6 +265,8 @@ def main(argv=None) -> int:
         only=[s for s in args.only.split(",") if s.strip()],
         force=args.force,
         dry_run=args.dry_run,
+        budget_seconds=args.budget_seconds,
+        venue_fail_limit=args.venue_fail_limit,
     )
     if args.json:
         print(json.dumps(result, ensure_ascii=False))
@@ -237,6 +279,13 @@ def main(argv=None) -> int:
                 f"  {rec['symbol']:9s} {rec.get('venue') or '-':7s} {rec['status']:28s} "
                 f"n={rec['fetched']:5d} written={rec['written']:5d}"
             )
+        if result["circuit_open_venues"]:
+            print(
+                f"  [熔断] venue={','.join(result['circuit_open_venues'])} "
+                f"连续失败达 {args.venue_fail_limit} 次，已跳过剩余该类标的"
+            )
+        if result["budget_exhausted"]:
+            print(f"  [预算] 已达 {args.budget_seconds:g}s 预算，剩余标的未执行")
         print(f"  total_written={result['total_written']}")
     return 0 if result["ok"] else 1
 

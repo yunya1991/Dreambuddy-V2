@@ -362,10 +362,15 @@ def run(
     dry_run: bool = False,
     only=None,
     today=None,
+    budget_seconds: float = 0,
+    venue_fail_limit: int = 3,
 ) -> dict:
     """按 TARGETS 回填。fetchers = {venue: callable(target, start) -> rows}。
 
     recent_days>0 时只回填最近 N 天（增量调度用），否则按 years 全量。
+    budget_seconds>0：总采集预算，超时后剩余标的标记 budget_exhausted（已写数据保留）。
+    venue_fail_limit>0：同一 venue 连续失败达上限即跳过剩余该 venue 标的（熔断），
+    避免单个不可达数据源（如云端 Nasdaq）把日更窗口耗尽；0 表示关闭熔断。
     """
     today = today or datetime.date.today()
     start = (
@@ -375,6 +380,9 @@ def run(
     )
     wanted = {s.strip().upper() for s in (only or []) if s.strip()}
     results = []
+    deadline = time.monotonic() + budget_seconds if budget_seconds > 0 else None
+    fail_streak: dict[str, int] = {}
+    budget_exhausted = False
     for target in TARGETS:
         if wanted and target["symbol"] not in wanted:
             continue
@@ -396,12 +404,25 @@ def run(
             rec["errors"].append(f"no fetcher for venue={venue}")
             results.append(rec)
             continue
+        if deadline is not None and time.monotonic() >= deadline:
+            budget_exhausted = True
+            rec["errors"].append("budget_exhausted")
+            results.append(rec)
+            continue
+        if venue_fail_limit > 0 and fail_streak.get(venue, 0) >= venue_fail_limit:
+            rec["errors"].append(
+                f"circuit_open(venue={venue},consecutive_fail={fail_streak[venue]})"
+            )
+            results.append(rec)
+            continue
         try:
             rows = fetcher(target, start)
         except Exception as exc:  # noqa: BLE001 - 采集类异常记录后继续下一个标的
+            fail_streak[venue] = fail_streak.get(venue, 0) + 1
             rec["errors"].append(f"fetch: {type(exc).__name__}: {exc}")
             results.append(rec)
             continue
+        fail_streak[venue] = 0
         rec["fetched"] = len(rows)
         if rows:
             rec["first"] = rows[0]["date"].isoformat()
@@ -434,6 +455,10 @@ def run(
         "targets": results,
         "total_written": sum(r["written"] for r in results),
         "total_volume_written": sum(r["volume_written"] for r in results),
+        "budget_exhausted": budget_exhausted,
+        "circuit_open_venues": sorted(
+            v for v, n in fail_streak.items() if venue_fail_limit > 0 and n >= venue_fail_limit
+        ),
     }
 
 
@@ -465,6 +490,18 @@ def main(argv=None) -> int:
     )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--budget-seconds",
+        type=float,
+        default=0,
+        help="总采集预算（秒），超时停止并保留已写数据；0=不限",
+    )
+    parser.add_argument(
+        "--venue-fail-limit",
+        type=int,
+        default=3,
+        help="同一 venue 连续失败次数上限，达到后跳过剩余该类标的；0=关闭熔断",
+    )
     args = parser.parse_args(argv)
 
     from dreambuddy_dal.implementations.sqlite_unified.market_macro_impl import (
@@ -479,6 +516,8 @@ def main(argv=None) -> int:
         recent_days=args.recent_days,
         dry_run=args.dry_run,
         only=[s for s in args.only.split(",") if s.strip()],
+        budget_seconds=args.budget_seconds,
+        venue_fail_limit=args.venue_fail_limit,
     )
     if args.json:
         print(json.dumps(result, ensure_ascii=False))
@@ -494,6 +533,13 @@ def main(argv=None) -> int:
             )
             for err in r["errors"]:
                 print(f"    ! {err}")
+        if result["circuit_open_venues"]:
+            print(
+                f"  [熔断] venue={','.join(result['circuit_open_venues'])} "
+                f"连续失败达 {args.venue_fail_limit} 次，已跳过剩余该类标的"
+            )
+        if result["budget_exhausted"]:
+            print(f"  [预算] 已达 {args.budget_seconds:g}s 预算，剩余标的未执行")
         print(f"  total_written={result['total_written']}")
     return 0 if result["ok"] else 1
 

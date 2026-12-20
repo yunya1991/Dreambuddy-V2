@@ -190,6 +190,44 @@ def test_fetch_fred_prefers_api_when_key(monkeypatch):
     assert [r["close"] for r in rows] == [67.2, 63.5]
 
 
+def test_run_circuit_opens_after_consecutive_venue_failures():
+    """同一 venue 连续失败达阈值后跳过剩余标的，其它 venue 不受影响（2026-12-20 Nasdaq 不可达）。"""
+    calls = []
+
+    def _boom(target, start):
+        calls.append(target["symbol"])
+        raise TimeoutError("The read operation timed out")
+
+    ok = lambda target, start: _rows(2)  # noqa: E731 - 测试内联 fetcher
+    rec = Recorder()
+    stats = run(
+        {"nasdaq": _boom, "okx": ok, "fred": ok},
+        rec,
+        only=["NVDA", "AAPL", "MSFT", "TSLA", "XAG"],
+        today=_TODAY,
+        venue_fail_limit=2,
+    )
+    assert calls == ["NVDA", "AAPL"]  # 熔断后不再发起 nasdaq 请求
+    assert "circuit_open" in stats["targets"][2]["errors"][0]
+    assert stats["circuit_open_venues"] == ["nasdaq"]
+    assert any(c[0] == "okx" for c in rec.calls)
+
+
+def test_run_stops_when_budget_exhausted():
+    """预算耗尽后剩余标的标记 budget_exhausted 且不写库（已写数据保留语义）。"""
+    rec = Recorder()
+    stats = run(
+        _fake_fetchers(1),
+        rec,
+        only=["NVDA", "XAG"],
+        today=_TODAY,
+        budget_seconds=1e-9,
+    )
+    assert stats["budget_exhausted"] is True
+    assert all("budget_exhausted" in r["errors"] for r in stats["targets"])
+    assert rec.calls == []
+
+
 def test_run_idempotent_against_sqlite(tmp_path):
     from dreambuddy_dal.implementations.sqlite_unified.market_macro_impl import (
         SqliteMarketMacroRepository,
