@@ -27,8 +27,8 @@ def test_defaults_are_100():
     [("1000", 1000.0), ("400", 400.0), ("0.5", 0.5), ("abc", 100.0), ("0", 100.0), ("-3", 100.0)],
 )
 def test_env_override(monkeypatch, raw, expected):
-    monkeypatch.setenv("22_MAX_NOTIONAL_USDT", raw)
-    assert risk_bridge._env_positive_float("22_MAX_NOTIONAL_USDT", 100.0) == expected
+    monkeypatch.setenv("EXEC_MAX_NOTIONAL_USDT", raw)
+    assert risk_bridge._env_positive_float("EXEC_MAX_NOTIONAL_USDT", 100.0) == expected
 
 
 def test_import_honors_env_and_restores():
@@ -36,11 +36,11 @@ def test_import_honors_env_and_restores():
     code = (
         "import risk_bridge; " "print(risk_bridge.MAX_NOTIONAL_USDT, risk_bridge.MIN_NOTIONAL_USDT)"
     )
-    base_env = {k: v for k, v in os.environ.items() if not k.startswith("22_")}
+    base_env = {k: v for k, v in os.environ.items() if not k.startswith("EXEC_")}
     on = subprocess.run(
         [sys.executable, "-c", code],
         cwd=str(_22_DIR),
-        env={**base_env, "22_MAX_NOTIONAL_USDT": "1000", "22_MIN_NOTIONAL_USDT": "200"},
+        env={**base_env, "EXEC_MAX_NOTIONAL_USDT": "1000", "EXEC_MIN_NOTIONAL_USDT": "200"},
         capture_output=True,
         text=True,
         timeout=90,

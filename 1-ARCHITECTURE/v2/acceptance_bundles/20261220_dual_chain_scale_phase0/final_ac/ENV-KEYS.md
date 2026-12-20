@@ -6,9 +6,9 @@
 
 | env | 默认 | 作用 | 生效点 |
 |---|---|---|---|
-| `22_MAX_LEVERAGE` | 3 | 杠杆硬上限（1~7 夹紧，非法回 3） | risk_bridge / x1_live_executor / live_order_bridge |
-| `22_MAX_NOTIONAL_USDT` | 100 | 未给名义时的回退上限 | `risk_bridge._place_order` 预检 |
-| `22_MIN_NOTIONAL_USDT` | 100 | OKX 最低名义地板 | 同上（**必须 ≤ MAX，否则全量拒单**） |
+| `EXEC_MAX_LEVERAGE` | 3 | 杠杆硬上限（1~7 夹紧，非法回 3） | risk_bridge / x1_live_executor / live_order_bridge |
+| `EXEC_MAX_NOTIONAL_USDT` | 100 | 未给名义时的回退上限 | `risk_bridge._place_order` 预检 |
+| `EXEC_MIN_NOTIONAL_USDT` | 100 | OKX 最低名义地板 | 同上（**必须 ≤ MAX，否则全量拒单**） |
 | `EVOLUTION_SET_LEVERAGE` | 未设（off） | 23 开仓前是否向交易所下发杠杆 | `trade_execution_gateway._place_order` |
 | `EXECUTION_MARGIN_LEVERAGE` | 5 | 无回读值/无 payload 时的保证金折算杠杆 | `_required_margin_usdt` |
 

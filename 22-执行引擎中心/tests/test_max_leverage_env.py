@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T0.3：三处 MAX_LEVERAGE 支持 env `22_MAX_LEVERAGE` 覆盖，默认仍为 3。"""
+"""T0.3：三处 MAX_LEVERAGE 支持 env `EXEC_MAX_LEVERAGE` 覆盖，默认仍为 3。"""
 
 from __future__ import annotations
 
@@ -32,17 +32,17 @@ def test_default_is_3(mod):
     [("7", 7), ("5", 5), ("1", 1), ("99", 7), ("0", 1), ("abc", 3), ("", 3)],
 )
 def test_env_override(mod, monkeypatch, raw, expected):
-    monkeypatch.setenv("22_MAX_LEVERAGE", raw)
+    monkeypatch.setenv("EXEC_MAX_LEVERAGE", raw)
     assert mod._resolve_max_leverage() == expected
 
 
 def test_import_honors_env_and_restores():
     """用子进程验证模块导入期读数，避免全量套件内 reload 污染。"""
-    base_env = {k: v for k, v in os.environ.items() if not k.startswith("22_")}
+    base_env = {k: v for k, v in os.environ.items() if not k.startswith("EXEC_")}
     on = subprocess.run(
         [sys.executable, "-c", "import risk_bridge; print(risk_bridge.MAX_LEVERAGE)"],
         cwd=str(_22_DIR),
-        env={**base_env, "22_MAX_LEVERAGE": "7"},
+        env={**base_env, "EXEC_MAX_LEVERAGE": "7"},
         capture_output=True,
         text=True,
         timeout=90,

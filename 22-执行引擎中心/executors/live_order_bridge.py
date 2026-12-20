@@ -86,8 +86,8 @@ MAX_NOTIONAL_USDT = _load_max_notional()
 
 
 def _resolve_max_leverage(default: int = 3) -> int:
-    """杠杆硬上限：env `22_MAX_LEVERAGE` 可覆盖（1~7），非法值回默认 3。"""
-    raw = os.environ.get("22_MAX_LEVERAGE", "").strip()
+    """杠杆硬上限：env `EXEC_MAX_LEVERAGE` 可覆盖（1~7），非法值回默认 3。"""
+    raw = os.environ.get("EXEC_MAX_LEVERAGE", "").strip()
     try:
         value = int(raw)
     except (TypeError, ValueError):

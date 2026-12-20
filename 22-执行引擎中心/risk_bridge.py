@@ -37,8 +37,8 @@ def _env_positive_float(name: str, default: float) -> float:
 
 
 def _resolve_max_leverage(default: int = 3) -> int:
-    """杠杆硬上限：env `22_MAX_LEVERAGE` 可覆盖（1~7），非法值回默认 3。"""
-    raw = os.environ.get("22_MAX_LEVERAGE", "").strip()
+    """杠杆硬上限：env `EXEC_MAX_LEVERAGE` 可覆盖（1~7），非法值回默认 3。"""
+    raw = os.environ.get("EXEC_MAX_LEVERAGE", "").strip()
     try:
         value = int(raw)
     except (TypeError, ValueError):
@@ -46,10 +46,10 @@ def _resolve_max_leverage(default: int = 3) -> int:
     return max(1, min(7, value))
 
 
-MAX_NOTIONAL_USDT = _env_positive_float("22_MAX_NOTIONAL_USDT", 100.0)
+MAX_NOTIONAL_USDT = _env_positive_float("EXEC_MAX_NOTIONAL_USDT", 100.0)
 MAX_LEVERAGE = _resolve_max_leverage()
 # OKX 实盘最低名义金额（硬约束 VM-1796197782058）
-MIN_NOTIONAL_USDT = _env_positive_float("22_MIN_NOTIONAL_USDT", 100.0)
+MIN_NOTIONAL_USDT = _env_positive_float("EXEC_MIN_NOTIONAL_USDT", 100.0)
 DEFAULT_EQUITY = float(os.environ.get("22_RISK_EQUITY_DEFAULT", "10000"))
 
 # 22 注册表 asset_class → 40 宏观约束 asset_class 命名归一化（仅列不一致项；

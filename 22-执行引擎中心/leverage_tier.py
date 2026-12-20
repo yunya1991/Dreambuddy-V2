@@ -27,7 +27,7 @@ _CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 def _resolve_path(config_path: str | Path | None) -> Path:
     if config_path is not None:
         return Path(config_path)
-    env_path = os.environ.get("22_LEVERAGE_TIER_MAP", "").strip()
+    env_path = os.environ.get("EXEC_LEVERAGE_TIER_MAP", "").strip()
     return Path(env_path) if env_path else DEFAULT_CONFIG_PATH
 
 
