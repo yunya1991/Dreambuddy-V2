@@ -6,6 +6,8 @@
 // 红线：只展示科学观测与官方预测对照；不叠加资产价格/经济数值序列；方向恒 null、不计权
 
 import type { ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { queryKey, queryStaleTime } from '@/lib/query-keys';
 import { useSolarCycle } from './useSolarCycle';
 import { useTheoryCycle } from './useTheoryCycle';
 import type { SolarCycleRow, SolarPoint, SolarResult, SolarView } from '@/lib/cycle-solar';
@@ -351,13 +353,209 @@ function worstVerdict(rows: SolarResult[]): string | null {
   return worst >= 0 ? order[worst] : null;
 }
 
+interface ContractPhase {
+  phase?: string;
+  from?: string;
+  to?: string;
+}
+
+interface ContractResponse {
+  success?: boolean;
+  contract?: {
+    cycles?: { kondratieff?: { phase_table?: { phases?: ContractPhase[] } } };
+  };
+}
+
+interface WaveLayer {
+  mean_cycle_years: number | null;
+  as_of_period: string | null;
+  turning_points: Array<{ t?: string; type?: string }>;
+}
+
+const KD_FILL: Record<string, string> = {
+  recovery: 'rgba(52,211,153,.32)',
+  prosperity: 'rgba(245,158,11,.32)',
+  recession: 'rgba(251,146,60,.32)',
+  depression: 'rgba(99,102,241,.48)',
+};
+
+const KD_TEXT: Record<string, string> = {
+  recovery: '回升',
+  prosperity: '繁荣',
+  recession: '衰退',
+  depression: '萧条',
+};
+
+const WAVE_RGB: Record<string, string> = {
+  kuznets: '56,189,248',
+  juglar: '167,139,250',
+  kitchin: '251,113,133',
+};
+
+/** C1 叠加图（DESIGN-62 L644-699）：同一日历轴，SSN 曲线 + 经济四层相位色块带，禁止周期长度归一化 */
+function OverlayChart({
+  points,
+  cycles,
+  kdPhases,
+  layers,
+}: {
+  points: SolarPoint[];
+  cycles: SolarCycleRow[];
+  kdPhases: ContractPhase[];
+  layers: Array<{ key: 'kuznets' | 'juglar' | 'kitchin'; layer: WaveLayer | undefined }>;
+}) {
+  const width = 1000;
+  const height = 306;
+  const left = 60;
+  const right = 960;
+  const axisY = 162;
+  const year0 = 1960;
+  const valid = points.filter((p) => Number.isFinite(p.v) && p.v >= 0 && yearOf(p.t) >= year0);
+  if (valid.length < 2) return <p className="text-[11px] text-slate-500">SSN 序列未就绪（不补造）</p>;
+
+  const year1 = Math.max(2026, Math.ceil(yearOf(valid[valid.length - 1].t)));
+  const x = (year: number) => left + ((year - year0) / (year1 - year0)) * (right - left);
+  const y = (v: number) => axisY - (Math.min(Math.max(v, 0), 200) / 200) * 116;
+  const ssn = valid.map((p) => `${x(yearOf(p.t)).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ');
+
+  const kdBlocks = kdPhases
+    .map((p) => ({ phase: p.phase ?? '', from: Number(p.from), to: Number(p.to) }))
+    .filter((b) => Number.isFinite(b.from) && Number.isFinite(b.to) && b.to > b.from);
+
+  /** 相位段 = 产物转折点两两之间（末段延到数据截止），只做渲染，不推相位 */
+  const waveBlocks = (layer: WaveLayer | undefined) => {
+    const tps = (layer?.turning_points ?? [])
+      .map((tp) => (tp.t ? yearOf(tp.t) : NaN))
+      .filter((v): v is number => Number.isFinite(v))
+      .sort((a, b) => a - b);
+    if (tps.length < 2) return [];
+    const end = layer?.as_of_period ? Math.min(year1, yearOf(layer.as_of_period)) : tps[tps.length - 1];
+    const bounds = [...tps, Math.max(end, tps[tps.length - 1])];
+    const blocks: Array<{ from: number; to: number; strong: boolean }> = [];
+    for (let i = 0; i < bounds.length - 1; i += 1) {
+      const from = Math.max(year0, bounds[i]);
+      const to = Math.min(year1, bounds[i + 1]);
+      if (to > from) blocks.push({ from, to, strong: i % 2 === 0 });
+    }
+    return blocks;
+  };
+
+  const rows: Array<{ key: string; label: string; yTop: number }> = [
+    { key: 'kd', label: '康波（契约分期）', yTop: 186 },
+    ...layers.map(({ key, layer }, index) => ({
+      key,
+      label: `${LAYER_LABEL[key]}（${layer?.mean_cycle_years != null ? `${layer.mean_cycle_years.toFixed(2)}y` : '—'}）`,
+      yTop: 212 + index * 26,
+    })),
+  ];
+  const rowTop = (key: string) => rows.find((row) => row.key === key)?.yTop ?? 0;
+
+  return (
+    <svg viewBox={`0 0 ${width} ${height}`} className="w-full" role="img" aria-label="SSN 周期与经济四层相位叠加对比">
+      <text x={left} y={14} fontSize="9" fill="#64748b">
+        SSN（13 月平滑）
+      </text>
+      <text x={2} y={30} fontSize="9" fill="#64748b">
+        200
+      </text>
+      <text x={6} y={axisY} fontSize="9" fill="#64748b">
+        0
+      </text>
+      <line x1={left} y1={axisY} x2={right} y2={axisY} stroke="#334155" strokeWidth="1" />
+      <polyline points={ssn} fill="none" stroke="#f59e0b" strokeWidth="1.4" strokeLinejoin="round" />
+      {cycles.map((c) => {
+        if (!c.peak || c.number === null) return null;
+        const yr = yearOf(c.peak);
+        if (yr < year0 || yr > year1) return null;
+        const weak = typeof c.peak_ssn === 'number' && c.peak_ssn < 130;
+        return (
+          <text key={`sc-${c.number}`} x={x(yr)} y={24} fontSize="9" fill="#64748b" textAnchor="middle">
+            {`SC${c.number}${weak ? `（${Math.round(c.peak_ssn as number)}）` : ''}`}
+          </text>
+        );
+      })}
+
+      {rows.map((row) => (
+        <text key={`label-${row.key}`} x={64} y={row.yTop + 9} fontSize="9" fill="#64748b">
+          {row.label}
+        </text>
+      ))}
+
+      {kdBlocks.map((b) => {
+        const x1 = Math.max(left, x(Math.max(year0, b.from)));
+        const x2 = Math.min(right, x(Math.min(year1, b.to)));
+        if (x2 <= x1) return null;
+        return (
+          <g key={`kd-${b.phase}-${b.from}`}>
+            <rect x={x1} y={rowTop('kd')} width={x2 - x1} height={12} rx={3} fill={KD_FILL[b.phase] ?? 'rgba(148,163,184,.20)'} />
+            {x2 - x1 > 26 ? (
+              <text x={x1 + 6} y={rowTop('kd') + 9} fontSize="9" fill="#cbd5e1">
+                {KD_TEXT[b.phase] ?? b.phase}
+              </text>
+            ) : null}
+          </g>
+        );
+      })}
+      {kdBlocks.length === 0 ? (
+        <text x={200} y={rowTop('kd') + 9} fontSize="9" fill="#475569">
+          契约相位表未就绪（不补造）
+        </text>
+      ) : null}
+
+      {layers.map(({ key, layer }) => {
+        const blocks = waveBlocks(layer);
+        return (
+          <g key={`row-${key}`}>
+            {blocks.map((b, index) => {
+              const x1 = Math.max(left, x(b.from));
+              const x2 = Math.min(right, x(b.to));
+              if (x2 <= x1) return null;
+              return (
+                <rect
+                  key={`${key}-${index}`}
+                  x={x1}
+                  y={rowTop(key)}
+                  width={x2 - x1}
+                  height={12}
+                  rx={3}
+                  fill={`rgba(${WAVE_RGB[key]},${b.strong ? '.28' : '.12'})`}
+                />
+              );
+            })}
+            {blocks.length === 0 ? (
+              <text x={200} y={rowTop(key) + 9} fontSize="9" fill="#475569">
+                相位段未就绪（产物缺转折点）
+              </text>
+            ) : null}
+          </g>
+        );
+      })}
+
+      {[year0, 1980, 2000, year1].map((tick, index, arr) => (
+        <text key={`tick-${tick}`} x={x(tick)} y={296} fontSize="9" fill="#64748b" textAnchor={index === arr.length - 1 ? 'end' : 'middle'}>
+          {tick}
+        </text>
+      ))}
+    </svg>
+  );
+}
+
 function ComparePage({ solar }: { solar: SolarView }) {
   const { data: theory } = useTheoryCycle();
-  const theoryLayers = theory?.success ? theory.data?.nesting_view?.layers ?? [] : [];
+  const theoryCycles = theory?.success ? theory.data?.cycles : undefined;
+  const contract = useQuery<ContractResponse>({
+    queryKey: queryKey('theory', 'contract'),
+    queryFn: async () => {
+      const res = await fetch('/api/theory/contract', { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return (await res.json()) as ContractResponse;
+    },
+    staleTime: queryStaleTime('theory'),
+    retry: false,
+  });
+  const kdPhases = contract.data?.contract?.cycles?.kondratieff?.phase_table?.phases ?? [];
   const results = solar.comparison.results;
   const lagZero = results.filter((r) => r.lag_months === 0);
-  const lastCycleStart = solar.cycles.length ? solar.cycles[Math.max(0, solar.cycles.length - 8)].start : null;
-  const chartPoints = lastCycleStart ? solar.series.smoothed.filter((p) => p.t >= lastCycleStart) : solar.series.smoothed;
 
   return (
     <div className="space-y-3">
@@ -370,26 +568,24 @@ function ComparePage({ solar }: { solar: SolarView }) {
         </p>
       </Card>
 
-      <Card title="C1 叠加总览 · SSN 周期 vs 经济四层当前相位" hint="日历轴对齐 · 不做归一化">
-        <SsnChart points={chartPoints} minima={[]} prelimFrom={solar.preliminary.from} />
-        <div className="mt-2 grid gap-1.5 sm:grid-cols-4">
-          {(['kondratieff', 'kuznets', 'juglar', 'kitchin'] as const).map((key) => {
-            const layer = theoryLayers.find((item) => item.cycle === key);
-            return (
-              <div key={key} className="rounded-lg border border-slate-800 bg-slate-950/40 px-2.5 py-1.5">
-                <div className="text-[9.5px] text-slate-500">{LAYER_LABEL[key]}</div>
-                <div className="font-mono text-[11px] text-slate-300">{layer?.phase ?? '—'}</div>
-              </div>
-            );
-          })}
-        </div>
-        <p className="mt-1.5 text-[10px] text-slate-500">
-          对齐规则：同一日历轴，不做周期长度归一化（SSN ≈ 11y vs 康波 52.5y，换算为同一角度无意义）。经济层相位取自
-          /api/cycle/theory（当前段），色块仅示意相位，不表示涨跌。
+      <Card title="叠加总览 · SSN 周期 vs 经济四层相位" hint="日历轴对齐 · 不做归一化">
+        <OverlayChart
+          points={solar.series.smoothed}
+          cycles={solar.cycles}
+          kdPhases={kdPhases}
+          layers={[
+            { key: 'kuznets', layer: theoryCycles?.kuznets },
+            { key: 'juglar', layer: theoryCycles?.juglar },
+            { key: 'kitchin', layer: theoryCycles?.kitchin },
+          ]}
+        />
+        <p className="mt-1.5 text-[10px] leading-relaxed text-slate-500">
+          对齐规则：同一日历轴，不做周期长度归一化（SSN ≈ 11y vs 康波 52.5y，换算为同一角度无意义）。经济层相位为契约 /
+          带通口径；色块为相位段示意，不表示涨跌。
         </p>
       </Card>
 
-      <Card title="C2 四组映射 · 周期长度与数据源" hint="长度比是「是否可比」的第一道闸门">
+      <Card title="四组映射 · 周期长度与数据源" hint="长度比是「是否可比」的第一道闸门">
         {solar.comparison.mappings.length === 0 ? (
           <p className="text-[11px] text-slate-500">映射未就绪</p>
         ) : (
@@ -426,7 +622,7 @@ function ComparePage({ solar }: { solar: SolarView }) {
         )}
       </Card>
 
-      <Card title="C3 相关性结果表 · 当期滞后阶（0）" hint="数值全部来自产物 · 前端零重算">
+      <Card title="相关性结果表 · 4 组 × 滞后阶" hint="数值全部来自产物 · 前端零重算">
         {lagZero.length === 0 ? (
           <p className="text-[11px] text-slate-500">未运行：{solar.comparison.overall.verdict ?? 'not_run'}（产物缺 comparison.results）</p>
         ) : (
@@ -477,7 +673,7 @@ function ComparePage({ solar }: { solar: SolarView }) {
         </p>
       </Card>
 
-      <Card title="C4 证伪设计 · 为什么「样本不足」是最可能的结论" hint="先验判断，非结论">
+      <Card title="证伪设计 · 为什么「样本不足」是最可能的结论" hint="先验判断，非结论">
         <div className="rounded-lg border-l-2 border-slate-600 bg-slate-800/20 p-3 text-[10.5px] leading-relaxed text-slate-400">
           <div className="mb-1 font-semibold text-slate-300">四道闸门的现实约束</div>
           <p>
