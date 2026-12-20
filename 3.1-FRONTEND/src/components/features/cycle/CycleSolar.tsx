@@ -398,11 +398,13 @@ function OverlayChart({
   cycles,
   kdPhases,
   layers,
+  current,
 }: {
   points: SolarPoint[];
   cycles: SolarCycleRow[];
   kdPhases: ContractPhase[];
   layers: Array<{ key: 'kuznets' | 'juglar' | 'kitchin'; layer: WaveLayer | undefined }>;
+  current?: { number: number | null; peak_month: string | null; peak_ssn_smoothed: number | null } | null;
 }) {
   const width = 1000;
   const height = 306;
@@ -463,14 +465,20 @@ function OverlayChart({
       </text>
       <line x1={left} y1={axisY} x2={right} y2={axisY} stroke="#334155" strokeWidth="1" />
       <polyline points={ssn} fill="none" stroke="#f59e0b" strokeWidth="1.4" strokeLinejoin="round" />
-      {cycles.map((c) => {
+      {[
+        ...cycles.map((c) => ({ number: c.number, peak: c.peak ?? null, ssn: c.peak_ssn ?? null })),
+        // 进行中的周次不在 cycles（未收谷），但峰已出现，必须标注，否则末周编号消失
+        ...(current?.peak_month
+          ? [{ number: current.number, peak: current.peak_month, ssn: current.peak_ssn_smoothed ?? null }]
+          : []),
+      ].map((c) => {
         if (!c.peak || c.number === null) return null;
         const yr = yearOf(c.peak);
         if (yr < year0 || yr > year1) return null;
-        const weak = typeof c.peak_ssn === 'number' && c.peak_ssn < 130;
+        const weak = typeof c.ssn === 'number' && c.ssn < 130;
         return (
           <text key={`sc-${c.number}`} x={x(yr)} y={24} fontSize="9" fill="#64748b" textAnchor="middle">
-            {`SC${c.number}${weak ? `（${Math.round(c.peak_ssn as number)}）` : ''}`}
+            {`SC${c.number}${weak ? `（${Math.round(c.ssn as number)}）` : ''}`}
           </text>
         );
       })}
@@ -572,6 +580,7 @@ function ComparePage({ solar }: { solar: SolarView }) {
           points={solar.series.smoothed}
           cycles={solar.cycles}
           kdPhases={kdPhases}
+          current={solar.current_cycle}
           layers={[
             { key: 'kuznets', layer: theoryCycles?.kuznets },
             { key: 'juglar', layer: theoryCycles?.juglar },

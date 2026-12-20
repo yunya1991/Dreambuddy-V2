@@ -308,6 +308,14 @@ def test_load_oni_snapshot(solar, tmp_path):
     assert solar.load_oni(str(oni_dir)) == {"2026-08": 0.4, "2026-09": 0.2}
 
 
+def test_verdict_tiny_eff_n_is_insufficient(solar, params):
+    """n_eff 过小导致 p 不可计算时判「样本不足」，不得落成 not_run。"""
+    cfg = params["comparison"]
+    assert solar.verdict_of(-0.27, None, 2, 25, cfg) == "insufficient_n"
+    assert solar.verdict_of(None, None, 500, 25, cfg) == "not_run"
+    assert solar.verdict_of(0.5, 0.01, 500, 25, cfg) == "candidate"
+
+
 def test_collect_oni_parse_centers_season():
     """ONI ascii：季节落中心月（DJF→1 月），非数字行跳过。"""
     collector = _load(

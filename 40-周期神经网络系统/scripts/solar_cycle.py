@@ -435,8 +435,14 @@ def bh_fdr(p_values: list[float | None], family_size: int) -> list[float | None]
 
 
 def verdict_of(r: float | None, p_fdr: float | None, n_eff: int, cycles: int, cfg: dict) -> str:
-    """判定：独立周期 < 8 → insufficient_n；n_eff < 120 封顶（不得 candidate）。"""
+    """判定：独立周期 < 8 → insufficient_n；n_eff < 120 封顶（不得 candidate）。
+
+    n_eff 过小（AR(1) 校正后不足 4）时 p 无法计算，但仍属「有效样本不足」，
+    不得落成 not_run（not_run 只表示数据源缺失 / 未跑批）。
+    """
     if cycles < int(cfg.get("min_independent_cycles", 8)):
+        return "insufficient_n"
+    if n_eff < int(cfg.get("min_eff_n", 120)):
         return "insufficient_n"
     if r is None or p_fdr is None:
         return "not_run"
@@ -447,8 +453,6 @@ def verdict_of(r: float | None, p_fdr: float | None, n_eff: int, cycles: int, cf
         and cycles >= int(cfg.get("min_independent_cycles", 8))
     ):
         return "candidate"
-    if n_eff < int(cfg.get("min_eff_n", 120)):
-        return "insufficient_n"
     return "no_robust_evidence"
 
 
@@ -563,6 +567,9 @@ def build_comparison(
     adjusted = bh_fdr([r["p_raw"] for r in results], int(cfg.get("fdr_family_size", 16)))
     for row, p_fdr in zip(results, adjusted, strict=False):
         row["p_fdr"] = p_fdr
+        if row["r_spearman"] is None and row["n"] == 0:
+            # 数据源缺失 / 未跑批：保持 not_run，不得被「有效样本不足」覆盖
+            continue
         row["verdict"] = verdict_of(
             row["r_spearman"], p_fdr, row["n_eff"], row["independent_cycles"], cfg
         )
