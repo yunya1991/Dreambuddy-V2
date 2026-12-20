@@ -32,7 +32,6 @@ ENTRY23_UNIT = "dreambuddy-entry23.service"
 # 阈值：超出即 WARN
 LEVER7_RATIO_WARN = 0.30
 REJECT_RATE_WARN = 0.20
-OPEN_MIN_FOR_LEVERAGE_CHECK = 10
 
 
 def run(cmd: list[str]) -> str:
@@ -120,8 +119,11 @@ def collect_metrics(days: int, actual_env: dict[str, str]) -> tuple[dict, list[s
     warns: list[str] = []
     lever = Counter()
     reasons = Counter()
+    open_codes = Counter()
     opens_23: list[float] = []
+    opens_23_24h = 0
     lever_rows = 0
+    now = dt.datetime.now(dt.timezone.utc)
     for d in iter_jsonl(GATEWAY_LOG, days):
         if d.get("type") == "set_leverage":
             lever_rows += 1
@@ -129,10 +131,18 @@ def collect_metrics(days: int, actual_env: dict[str, str]) -> tuple[dict, list[s
         code = d.get("reason_code")
         if code:
             reasons[str(code)] += 1
-        if d.get("action") == "open" and d.get("notional_usdt"):
+        if d.get("action") == "open":
+            open_codes[str(code or "UNKNOWN")] += 1
+            if d.get("notional_usdt"):
+                try:
+                    opens_23.append(float(d["notional_usdt"]))
+                except (TypeError, ValueError):
+                    pass
             try:
-                opens_23.append(float(d["notional_usdt"]))
-            except (TypeError, ValueError):
+                t = dt.datetime.fromisoformat(str(d.get("ts", "")).replace("Z", "+00:00"))
+                if (now - t).days == 0:
+                    opens_23_24h += 1
+            except ValueError:
                 pass
 
     events = Counter()
@@ -153,16 +163,19 @@ def collect_metrics(days: int, actual_env: dict[str, str]) -> tuple[dict, list[s
         warns.append(f"7x 占比 {ratio7:.0%} > 阈值 {LEVER7_RATIO_WARN:.0%}，建议上调 p75")
 
     enable = actual_env.get("EVOLUTION_SET_LEVERAGE", "0")
-    if enable == "1" and lever_rows == 0 and len(opens_23) >= OPEN_MIN_FOR_LEVERAGE_CHECK:
+    if enable == "1" and lever_rows == 0 and opens_23_24h >= 3:
         warns.append(
-            f"开关已开且 7 天 {len(opens_23)} 笔开仓，但无 set_leverage 记录，杠杆可能未下发"
+            f"开关已开且 24h 内 {opens_23_24h} 笔开仓，但无 set_leverage 记录，杠杆可能未下发"
         )
 
-    total_gw = sum(reasons.values())
-    fail_codes = sum(v for k, v in reasons.items() if k not in ("PASS",))
-    reject_rate = fail_codes / total_gw if total_gw else 0.0
-    if total_gw and reject_rate > REJECT_RATE_WARN:
-        warns.append(f"网关非 PASS 占比 {reject_rate:.0%} > {REJECT_RATE_WARN:.0%}，看拒单原因 Top")
+    # 只看开仓的拒单率：13 的 reduce 低于最小手数（SZ_BELOW_LOT_SIZE）不算交易失败
+    open_total = sum(open_codes.values())
+    open_fail = sum(v for k, v in open_codes.items() if k not in ("PASS", "SZ_BELOW_LOT_SIZE"))
+    reject_rate = open_fail / open_total if open_total else 0.0
+    if open_total and reject_rate > REJECT_RATE_WARN:
+        warns.append(
+            f"开仓非 PASS 占比 {reject_rate:.0%} > {REJECT_RATE_WARN:.0%}（{dict(open_codes.most_common(5))}）"
+        )
 
     metrics = {
         "window_days": days,
@@ -170,7 +183,9 @@ def collect_metrics(days: int, actual_env: dict[str, str]) -> tuple[dict, list[s
         "leverage_target_dist": dict(lever.most_common()),
         "lever7_ratio": round(ratio7, 3),
         "gateway_reason_top": reasons.most_common(6),
+        "open_reason_top": open_codes.most_common(6),
         "opens_23_notional": quantiles(opens_23),
+        "opens_23_24h": opens_23_24h,
         "chain50_events": dict(events),
         "chain50_rejects": rejects.most_common(5),
         "git_head": run(["git", "-C", str(BASE), "rev-parse", "--short", "HEAD"]),
@@ -222,8 +237,9 @@ def main() -> int:
         "",
         "## 行为指标（近 %d 天）" % args.days,
         f"- set_leverage 记录：{metrics['leverage_set_rows']} 条，分布 {metrics['leverage_target_dist']}，7x 占比 {metrics['lever7_ratio']:.1%}",
-        f"- 23 开仓名义：{metrics['opens_23_notional']}",
-        f"- 网关 reason_code Top：{metrics['gateway_reason_top']}",
+        f"- 23 开仓名义：{metrics['opens_23_notional']}（24h 开仓 {metrics['opens_23_24h']} 笔）",
+        f"- 开仓 reason_code Top：{metrics['open_reason_top']}",
+        f"- 网关 reason_code Top（含平仓）：{metrics['gateway_reason_top']}",
         f"- 50 链事件：{metrics['chain50_events']}",
         f"- 50 链拒单 Top：{metrics['chain50_rejects']}",
         "",
@@ -240,7 +256,8 @@ def main() -> int:
             f"【参数哨兵 {status}】{today}",
             [f"- {x}" for x in env_problems] + [f"- {w}" for w in warns],
         )
-    return 0 if status == "OK" else 1
+    # WARN 不算失败（否则每日 timer 都会显示 failed）；只有 env 未生效才返回非 0
+    return 1 if env_problems else 0
 
 
 if __name__ == "__main__":
