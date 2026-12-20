@@ -26,7 +26,7 @@ BASE = Path(os.environ.get("PARAM_SENTINEL_BASE", "/home/luke/dreambuddy"))
 STAGE1_ENV = BASE / "23-四层闭环自进化交易架构/deploy/stage1.env"
 GATEWAY_LOG = BASE / "22-执行引擎中心/audit/gateway.jsonl"
 LIVE_AUDIT = BASE / "22-执行引擎中心/runtime/live_order_audit.jsonl"
-REPORT_DIR = BASE / "22-执行引擎中心/audit/param_sentinel"
+REPORT_DIR = Path(os.environ.get("PARAM_SENTINEL_OUT", "/home/luke/logs/param_sentinel"))
 ENTRY23_UNIT = "dreambuddy-entry23.service"
 
 # 阈值：超出即 WARN
