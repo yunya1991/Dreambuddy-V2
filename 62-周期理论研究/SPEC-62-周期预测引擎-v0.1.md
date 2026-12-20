@@ -385,6 +385,8 @@ L7 输出契约层        40/cycle_forecast.json（schema=cycle_forecast.v1）�
 
 ## 五 · 下游消费规则（只读契约）
 
+> **独立输出契约**：其他域接入以 [CONTRACT-62-cycle_forecast-consumer-v1.md](./CONTRACT-62-cycle_forecast-consumer-v1.md) 为准（机器可读 [JSON](./config/cycle_forecast_consumer_contract.v1.json)，自检 `tests/test_forecast_consumer_contract.py`）。本节为摘要；如有冲突，以契约文件为准。
+
 | 消费方 | 允许读取 | 用途 | 禁止 |
 |---|---|---|---|
 | 3.1-FRONTEND | 全量（白名单 `/api/cycle/forecast`） | 只读渲染，零重算 | 前端重算窗口/配比；本地缓存冒充产物 |

@@ -1,0 +1,225 @@
+{
+  "contract_id": "cycle_forecast.consumer",
+  "contract_version": "1.0.0",
+  "artifact_schema": "cycle_forecast.v1",
+  "artifact_path": "40-周期神经网络系统/cycle_forecast.json",
+  "artifact_schema_path": "62-周期理论研究/schemas/cycle_forecast.v1.schema.json",
+  "owner": "62-周期理论研究",
+  "producer": "40-周期神经网络系统/scripts/cycle_forecast.py",
+  "generation": {
+    "mode": "systemd-timer",
+    "unit": "dreambuddy-cycle-forecast.timer",
+    "service": "dreambuddy-cycle-forecast.service",
+    "schedule": "quarterly: *-01,04,07,10-01 08:40:00",
+    "idempotent": true
+  },
+  "freshness": {
+    "max_age_days": 180,
+    "anchor": "generated_at",
+    "expired_reason": "artifact_expired"
+  },
+  "states": {
+    "ok": {
+      "meaning": "产物完整且未过期",
+      "consumer_action": "正常只读渲染"
+    },
+    "stale": {
+      "trigger": ["allocation_hash_mismatch", "artifact_expired", "stale_inputs 非空"],
+      "consumer_action": "灰显并显示 stale_reasons，不补造、不回退旧值"
+    },
+    "not_ready": {
+      "trigger": ["产物缺失", "schema 不符", "JSON 解析失败"],
+      "consumer_action": "视为未接入（fail-open），行为与接入前一致"
+    }
+  },
+  "access": [
+    {
+      "consumer": "3.1-FRONTEND",
+      "mode": "http",
+      "endpoint": "/api/cycle/forecast",
+      "allowed": true,
+      "file_read": false,
+      "fail_open": true
+    },
+    {
+      "consumer": "62-周期理论研究",
+      "mode": "file_read",
+      "allowed": true,
+      "file_read": true,
+      "purpose": "定义、核对与测试"
+    },
+    {
+      "consumer": "40-周期神经网络系统",
+      "mode": "file_write",
+      "allowed": true,
+      "file_read": true,
+      "purpose": "唯一生产者"
+    },
+    {
+      "consumer": "15-监控告警系统",
+      "mode": "any",
+      "allowed": false,
+      "file_read": false,
+      "reason": "不接入；继续直读 allocation_plan.json"
+    },
+    {
+      "consumer": "23-",
+      "mode": "any",
+      "allowed": false,
+      "file_read": false,
+      "reason": "禁止 import / 读文件 / 经 API 间接消费"
+    },
+    {
+      "consumer": "11-",
+      "mode": "any",
+      "allowed": false,
+      "file_read": false,
+      "reason": "禁止 import / 读文件 / 经 API 间接消费"
+    },
+    {
+      "consumer": "6-TRADING",
+      "mode": "any",
+      "allowed": false,
+      "file_read": false,
+      "reason": "禁止 import / 读文件 / 经 API 间接消费"
+    },
+    {
+      "consumer": "42-",
+      "mode": "any",
+      "allowed": false,
+      "file_read": false,
+      "reason": "禁止直读；如需叙事只能由 62 出报告"
+    },
+    {
+      "consumer": "43-",
+      "mode": "any",
+      "allowed": false,
+      "file_read": false,
+      "reason": "禁止直读；如需叙事只能由 62 出报告"
+    },
+    {
+      "consumer": "50-",
+      "mode": "any",
+      "allowed": false,
+      "file_read": false,
+      "reason": "禁止直读；如需叙事只能由 62 出报告"
+    },
+    {
+      "consumer": "other",
+      "mode": "http|adapter",
+      "allowed": false,
+      "file_read": false,
+      "reason": "需先向 62 登记消费者与用途，再由 62/40 提供只读适配"
+    }
+  ],
+  "fields": {
+    "schema": { "type": "string", "const": "cycle_forecast.v1", "stability": "stable" },
+    "engine_version": { "type": "string", "stability": "stable" },
+    "rule_set_version": { "type": "string", "stability": "stable" },
+    "generated_at": { "type": "string", "format": "date-time", "stability": "stable" },
+    "as_of_quarter": { "type": "string", "format": "YYYY-Qn", "stability": "stable" },
+    "as_of_month": { "type": "string", "format": "YYYY-MM", "stability": "stable" },
+    "data_cutoff": { "type": "string", "format": "YYYY-MM", "stability": "stable" },
+    "status": { "type": "string", "enum": ["ok", "degraded", "stale"], "stability": "stable" },
+    "not_a_forecast": { "type": "boolean", "const": true, "stability": "stable" },
+    "degraded": { "type": "array<string>", "stability": "stable" },
+    "stale_inputs": { "type": "array<string>", "stability": "stable" },
+    "stale_reasons": { "type": "array<string>", "stability": "stable" },
+    "capability": { "type": "object", "stability": "stable" },
+    "phases": { "type": "array<object>", "stability": "stable" },
+    "nesting": { "type": "object", "stability": "stable" },
+    "clock": { "type": "object", "stability": "stable" },
+    "windows": { "type": "array<object>", "stability": "stable" },
+    "preregistered_available": { "type": "boolean", "stability": "stable" },
+    "asset_map": { "type": "array<object>", "stability": "stable" },
+    "gaps": { "type": "array<object>", "stability": "stable" },
+    "rules": { "type": "object", "stability": "stable" },
+    "allocation": { "type": "object", "stability": "stable" },
+    "disclaimer": { "type": "string", "stability": "stable" }
+  },
+  "required": [
+    "schema",
+    "engine_version",
+    "rule_set_version",
+    "generated_at",
+    "as_of_quarter",
+    "as_of_month",
+    "data_cutoff",
+    "status",
+    "not_a_forecast",
+    "degraded",
+    "stale_inputs",
+    "stale_reasons",
+    "capability",
+    "phases",
+    "nesting",
+    "clock",
+    "windows",
+    "preregistered_available",
+    "asset_map",
+    "gaps",
+    "rules",
+    "allocation",
+    "disclaimer"
+  ],
+  "units": {
+    "allocation.saa": "percent_0_100",
+    "allocation.target": "percent_0_100",
+    "allocation.deltas": "percentage_point",
+    "allocation.band.trigger_pp": "percentage_point",
+    "allocation.band.destination_pp": "percentage_point",
+    "allocation.turnover.est_annual_pct": "percent_0_100",
+    "allocation.turnover.limit_pct": "percent_0_100",
+    "windows[].from": "YYYY-MM",
+    "windows[].to": "YYYY-MM",
+    "windows[].horizon_months": "month",
+    "windows[].months_remaining": "month",
+    "windows[].offset_days": "day_offset",
+    "phases[].data_lag_months": "month",
+    "nesting.implied_cycle_years": "year"
+  },
+  "enums": {
+    "api.status": ["ok", "stale", "not_ready"],
+    "windows[].status": ["scheduled", "open", "expired", "pending", "hit", "miss", "not_scored"],
+    "windows[].kind": ["phase_calendar", "duration_window", "historical_cluster", "preregistered"],
+    "windows[].unit": ["month", "day_offset"],
+    "windows[].window_quality": ["calendar_only", "duration_frequency", "historical_cluster", "preregistered"],
+    "allocation.status": ["available", "unavailable", "stale"],
+    "phases[].cycle": ["kondratieff", "kuznets", "juglar", "kitchin"],
+    "capability.*": [
+      "available",
+      "available_proxy",
+      "partial",
+      "display_only",
+      "unavailable",
+      "not_implemented",
+      "forbidden"
+    ]
+  },
+  "invariants": [
+    { "id": "I1", "rule": "phases[].direction 恒 null", "why": "禁止方向票" },
+    { "id": "I2", "rule": "windows[].counts_weight=false 的窗口不得进入计权或配比", "why": "窗口不计权" },
+    { "id": "I3", "rule": "allocation.kondratieff_constraint 恒 null", "why": "康波不约束配比" },
+    { "id": "I4", "rule": "not_a_forecast 恒 true", "why": "产物不是预测" },
+    { "id": "I5", "rule": "不得出现 point_date / next_turn / target_price / expected_return", "why": "禁止点预测与价格目标" },
+    { "id": "I6", "rule": "allocation.run_hash 与 allocation_plan.json#run_hash 一致，否则 stale", "why": "防跨产物漂移" },
+    { "id": "I7", "rule": "generated_at 超 180 天 → stale:artifact_expired", "why": "强制新鲜度" },
+    { "id": "I8", "rule": "asset_map[].apply_scope 恒 display_only，不进入配比", "why": "文献主张与配比不互推" }
+  ],
+  "forbidden": [
+    "direction!=null",
+    "price_target",
+    "expected_return",
+    "point_turn_prediction",
+    "macro_constraint.caps write",
+    "asset_map -> allocation 因果推导",
+    "窗口 counts_weight=true"
+  ],
+  "compatibility": {
+    "policy": "additive_only",
+    "breaking_requires": "cycle_forecast.v2",
+    "consumer_must_ignore_unknown_fields": true,
+    "consumer_min_checks": ["status", "as_of_month", "generated_at"],
+    "removal_or_rename": "禁止在 v1 内删除/改名；只能新增可选字段并保持默认行为"
+  }
+}
