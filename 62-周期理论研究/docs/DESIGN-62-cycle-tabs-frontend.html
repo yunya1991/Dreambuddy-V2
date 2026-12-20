@@ -701,36 +701,15 @@
 
       <div class="card">
         <div class="card-h"><h2>四组映射 · 周期长度与数据源</h2><span class="hint">长度比是"是否可比"的第一道闸门</span></div>
-        <div class="map-grid">
-          <div class="mapcard">
-            <div class="mh">康波 × 太阳活动长周期</div>
-            <div class="ml"><span>经济 52.5y</span><span>天体 55–60y（另一口径 80–90y）</span></div>
-            <div class="mr">长度比 0.88–0.96（55–60y）/ 0.58–0.66（80–90y）</div>
-            <div class="ms">数据：太阳活动百年重建序列（SSN 长周期调制）；两口径并存不裁决，判定取最差版本。</div>
-            <div class="mf"><span class="tag off">样本不足</span><span class="pill">样本 2 轮</span><span class="pill disputed">口径存争议</span><span class="pill">数据源待接入</span></div>
-          </div>
-          <div class="mapcard">
-            <div class="mh">库兹涅茨 × 海尔（Hale）磁周期</div>
-            <div class="ml"><span>经济 16.08y</span><span>天体 22y</span></div>
-            <div class="mr">长度比 0.73</div>
-            <div class="ms">数据：黑子磁极性符号翻转（WSO / NOAA）；Hale 周期 = 2 个 Schwabe。</div>
-            <div class="mf"><span class="tag off">样本不足</span><span class="pill">样本约 3 轮</span><span class="pill">数据源待接入</span></div>
-          </div>
-          <div class="mapcard">
-            <div class="mh">朱格拉 × 施瓦贝（Schwabe）黑子周期</div>
-            <div class="ml"><span>经济 8.38y</span><span>天体 11.06y</span></div>
-            <div class="mr">长度比 0.76</div>
-            <div class="ms">数据：SSN 周编号 SC1–SC25（1755– ）；样本最长，是四组里唯一 n 可能达标的。</div>
-            <div class="mf"><span class="tag off">无稳健证据</span><span class="pill">25 轮</span></div>
-          </div>
-          <div class="mapcard">
-            <div class="mh">库存 × 厄尔尼诺（ENSO）</div>
-            <div class="ml"><span>经济 5.62y</span><span>气候 3–7y</span></div>
-            <div class="mr">长度比 0.80–1.87（区间重叠）</div>
-            <div class="ms">数据：ONI 3 月滑动指数（NOAA CPC）；经济侧基钦约 1992– 起，重叠期最短。</div>
-            <div class="mf"><span class="tag off">无稳健证据</span><span class="pill">约 9 轮</span></div>
-          </div>
-        </div>
+        <table>
+          <thead><tr><th>映射</th><th>经济</th><th>天体 / 气候周期</th><th>周期长度</th><th>长度比</th><th>数据源</th><th>样本上限</th><th>判定</th></tr></thead>
+          <tbody>
+            <tr><td class="name">M1</td><td>康波</td><td>太阳活动长周期</td><td>52.5 ↔ 55–60 / 80–90y</td><td>0.88–0.96 / 0.58–0.66</td><td>太阳活动百年重建（待接入）</td><td>2 轮</td><td><span class="tag off">样本不足</span> <span class="pill disputed">口径存争议</span></td></tr>
+            <tr><td class="name">M2</td><td>库兹涅茨</td><td>Hale（22y）</td><td>16.08 ↔ 22y</td><td>0.73</td><td>黑子磁极性（WSO / NOAA，待接入）</td><td>3 轮</td><td><span class="tag off">样本不足</span></td></tr>
+            <tr><td class="name">M3</td><td>朱格拉</td><td>Schwabe（11y）</td><td>8.38 ↔ 11.06y</td><td>0.76</td><td>NOAA SWPC SSN（就绪）</td><td>25 轮</td><td><span class="tag off">样本不足</span></td></tr>
+            <tr><td class="name">M4</td><td>基钦</td><td>ENSO（ONI）</td><td>5.62 ↔ 3–7y</td><td>0.80–1.87</td><td>NOAA CPC ONI（就绪）+ BUSINV</td><td>9 轮</td><td><span class="tag off">样本不足</span></td></tr>
+          </tbody>
+        </table>
       </div>
 
       <div class="card">
