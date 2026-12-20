@@ -313,10 +313,14 @@ export function CycleAllocation() {
         {!acknowledged ? (
           <p className="mt-2 text-[10px] text-slate-500">未签署参考值：目标只显示整数位（18% 而非 18.44%）。</p>
         ) : null}
-      </Card>
 
-      <Card title="表 B · 当期快照（8 类）" hint={`as_of ${plan.as_of_quarter ?? '—'} · 带宽 ${plan.band.status ?? '—'}`}>
-        <div className="overflow-x-auto">
+        <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2 border-t border-slate-800 pt-2.5">
+          <span className="text-[11.5px] font-semibold text-slate-200">表 B · 当期快照（8 类）</span>
+          <span className="text-[9.5px] text-slate-600">
+            as_of {plan.as_of_quarter ?? '—'} · 带宽 {plan.band.status ?? '—'}
+          </span>
+        </div>
+        <div className="mt-1.5 overflow-x-auto">
           <table className="w-full min-w-[720px] text-left text-[11.5px]">
             <thead className="text-[10px] uppercase tracking-wide text-slate-500">
               <tr>
