@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DESIGN-15 · 资产配额份额变化告警 · 消息卡片设计稿 v0.1</title>
+<style>
+  :root{
+    --bg:#070b14; --panel:#0f172a; --line:#1e293b; --text:#cbd5e1; --strong:#e2e8f0;
+    --muted:#64748b; --muted2:#475569; --amber:#f59e0b; --sky:#38bdf8; --emerald:#34d399;
+    --rose:#fb7185; --indigo:#818cf8;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(1200px 480px at 20% -10%, rgba(99,102,241,.10), transparent 60%), var(--bg);
+       color:var(--text);font:14px/1.55 "SF Pro Text","PingFang SC",system-ui,-apple-system,sans-serif}
+  .shell{max-width:1080px;margin:0 auto;padding:24px}
+  h1{font-size:19px;margin:0 0 4px;color:var(--strong);font-weight:600}
+  .sub{font-size:12px;color:var(--muted)}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 18px}
+  .chip{font-size:11px;color:#94a3b8;border:1px solid var(--line);border-radius:999px;padding:3px 10px;background:rgba(2,6,23,.5)}
+  .chip.warn{color:#fcd34d;border-color:rgba(245,158,11,.35);background:rgba(245,158,11,.08)}
+  h2{font-size:13px;margin:22px 0 10px;color:var(--strong);font-weight:600}
+  .hint{font-size:11px;color:var(--muted);margin:-4px 0 10px}
+  .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+  @media (max-width:860px){.grid{grid-template-columns:1fr}}
+  /* 飞书卡片 */
+  .card{border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow:hidden}
+  .card .hd{display:flex;align-items:center;gap:8px;padding:11px 14px;font-size:13px;font-weight:600}
+  .hd.warning{background:rgba(245,158,11,.16);color:#fcd34d;border-bottom:1px solid rgba(245,158,11,.28)}
+  .hd.info{background:rgba(56,189,248,.14);color:#7dd3fc;border-bottom:1px solid rgba(56,189,248,.26)}
+  .hd.mute{background:rgba(148,163,184,.10);color:#94a3b8;border-bottom:1px solid var(--line)}
+  .hd .tag{margin-left:auto;font-size:9.5px;font-weight:500;color:#94a3b8;border:1px solid var(--line);
+           border-radius:999px;padding:1px 7px;background:rgba(2,6,23,.4)}
+  .bd{padding:12px 14px;font-size:12px;color:var(--text)}
+  .kv{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:11px;color:var(--muted);margin-bottom:8px}
+  .kv b{color:#94a3b8;font-weight:500}
+  table{width:100%;border-collapse:collapse;font-size:11.5px;margin:6px 0 4px}
+  th{font-size:10px;color:var(--muted);font-weight:500;text-align:left;padding:4px 6px;border-bottom:1px solid var(--line)}
+  td{padding:4px 6px;border-bottom:1px solid rgba(30,41,59,.7);color:#cbd5e1}
+  td.num{font-family:ui-monospace,monospace;font-variant-numeric:tabular-nums;text-align:right}
+  .up{color:#fbbf24}.down{color:#7dd3fc}.flat{color:var(--muted2)}
+  .pill{display:inline-block;font-size:9.5px;border:1px solid var(--line);border-radius:999px;padding:1px 7px;color:#94a3b8}
+  .pill.w{border-color:rgba(245,158,11,.4);color:#fbbf24}
+  .pill.i{border-color:rgba(56,189,248,.35);color:#7dd3fc}
+  .dis{margin-top:10px;padding:8px 10px;border:1px dashed var(--line);border-radius:8px;
+        font-size:10px;line-height:1.7;color:var(--muted2)}
+  .dis b{color:#94a3b8}
+  .ex{font-size:9.5px;color:#fbbf24;border:1px solid rgba(245,158,11,.3);border-radius:999px;padding:0 6px;margin-left:6px}
+  .empty{border:1px dashed var(--line);border-radius:10px;padding:16px;text-align:center;font-size:11.5px;color:var(--muted)}
+  .note{font-size:11px;color:var(--muted);line-height:1.8;margin-top:8px}
+  .warnbar{border:1px solid rgba(245,158,11,.3);background:rgba(245,158,11,.07);border-radius:10px;
+           padding:9px 12px;font-size:11px;color:#fcd34d;line-height:1.7;margin-bottom:14px}
+  code{font-family:ui-monospace,monospace;color:#cbd5e1;background:rgba(2,6,23,.5);border:1px solid var(--line);
+       border-radius:4px;padding:0 4px;font-size:10.5px}
+</style>
+</head>
+<body>
+<div class="shell">
+  <h1>资产配额 · 份额变化告警（飞书消息卡片）设计稿 v0.1</h1>
+  <div class="sub">配套 SPEC：15-监控告警系统/docs/SPEC-ALLOC-DRIFT-ALERT-v0.1.md · 图中数值全部为「示例」，非产物实测</div>
+
+  <div class="chips">
+    <span class="chip">Tab 总数不变：周期工作台 6 Tab（本次不新增 Tab / 子页 / API）</span>
+    <span class="chip warn">只读 40 产物 · 零重算 · 不产方向</span>
+    <span class="chip">单位：份额 %（Σ=100）· 变化 pp · 换手 %</span>
+  </div>
+
+  <div class="warnbar">
+    本页仅为「消息卡片设计稿」，用于审核文案/字段/降级态；告警由 15 域脚本发送，不进入前端页面，不改变任何计权或推荐。
+  </div>
+
+  <h2>M1 · D1 跨期份额变化（warning → trading 群）</h2>
+  <div class="hint">触发：单类 |Δtarget| ≥ 1.0pp 或 Σ|Δ| ≥ 5.0pp；历史不足 2 期时该卡片不发送（见 M5）。</div>
+  <div class="card">
+    <div class="hd warning">🟡 资产配额份额变化 · 2026-Q4 → 2027-Q1 <span class="tag">warning · trading</span></div>
+    <div class="bd">
+      <div class="kv">
+        <span><b>产物</b> allocation_plan.v1</span>
+        <span><b>run_hash</b> <code>24cb484b</code></span>
+        <span><b>口径</b> D1 跨期变化</span>
+        <span><b>阈值</b> 单类 ≥1.0pp / 合计 ≥5.0pp</span>
+        <span><b>历史序号</b> #2 → #3</span>
+      </div>
+      <table>
+        <thead>
+          <tr><th>类别</th><th style="text-align:right">上期 %</th><th style="text-align:right">本期 %</th><th style="text-align:right">Δ pp</th><th>原因</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>黄金 GOLD</td><td class="num">13.72</td><td class="num">15.90</td><td class="num up">+2.18</td><td><span class="pill w">超单类阈值</span></td></tr>
+          <tr><td>美股 US_EQ</td><td class="num">18.51</td><td class="num">16.30</td><td class="num down">−2.21</td><td><span class="pill w">超单类阈值</span></td></tr>
+          <tr><td>加密 CRYPTO</td><td class="num">10.98</td><td class="num">9.80</td><td class="num down">−1.18</td><td><span class="pill w">超单类阈值</span></td></tr>
+          <tr><td>其余 5 类</td><td class="num">—</td><td class="num">—</td><td class="num flat">+0.40</td><td>带宽内</td></tr>
+        </tbody>
+      </table>
+      <div class="kv" style="margin-top:6px">
+        <span><b>合计变化</b> Σ|Δ| = 6.57pp（示例）</span>
+        <span><b>相位摘要</b> 康波 萧条 · 朱格拉 收缩 · 基钦 主动补库（λ 略）</span>
+      </div>
+      <div class="dis">
+        <b>免责</b>：参考配额，非投资建议；SAA=战略基准，TAA=有界战术偏离；数值为先验规则（P1，未检验），非最优解。告警仅提示份额变化，不含任何买卖动作。
+      </div>
+    </div>
+  </div>
+
+  <h2>M2 · D2 换手超限（warning → trading 群）</h2>
+  <div class="hint">触发：turnover.est_annual_pct &gt; limit_pct（当前 20%）。</div>
+  <div class="grid">
+    <div class="card">
+      <div class="hd warning">🟡 配额换手超限 · 2026-Q4 <span class="tag">warning · trading</span></div>
+      <div class="bd">
+        <div class="kv">
+          <span><b>折年换手</b> 24.6%</span>
+          <span><b>上限</b> 20.0%</span>
+          <span><b>超限</b> +4.6pp</span>
+        </div>
+        <table>
+          <thead><tr><th>类别</th><th style="text-align:right">偏离 SAA（pp）</th></tr></thead>
+          <tbody>
+            <tr><td>GOLD</td><td class="num up">+4.2</td></tr>
+            <tr><td>US_EQ</td><td class="num down">−3.6</td></tr>
+            <tr><td>CRYPTO</td><td class="num down">−3.1</td></tr>
+            <tr><td>CASH</td><td class="num up">+2.4</td></tr>
+          </tbody>
+        </table>
+        <div class="dis"><b>提示</b>：本期调整幅度超过年度换手上限，建议人工复核后再参考（本告警不构成调整建议）。</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="hd info">🔵 配额带宽 / 约束触发 · 2026-Q4 <span class="tag">info · management</span></div>
+      <div class="bd">
+        <div class="kv">
+          <span><b>口径</b> D3 带宽/约束</span>
+          <span><b>带宽阈值</b> 5.0pp</span>
+          <span><b>状态</b> triggered</span>
+        </div>
+        <table>
+          <thead><tr><th>类别</th><th>命中原因</th></tr></thead>
+          <tbody>
+            <tr><td>GOLD</td><td><span class="pill i">偏离 ≥ 5pp</span></td></tr>
+            <tr><td>COMM</td><td><span class="pill i">受硬顶约束（cap 5pp）</span></td></tr>
+            <tr><td>CASH</td><td><span class="pill i">现金下限 8%</span></td></tr>
+          </tbody>
+        </table>
+        <div class="dis"><b>说明</b>：仅提示产物已触发的带宽/约束字段，不做份额变化判断。</div>
+      </div>
+    </div>
+  </div>
+
+  <h2>M3 · 无变化（不发送）</h2>
+  <div class="grid">
+    <div class="card"><div class="hd mute">🔕 本期无份额变化（不发送）</div>
+      <div class="bd"><div class="empty">D1 单类 |Δ| &lt; 1.0pp 且 Σ|Δ| &lt; 5.0pp；D2 未超限；D3 无命中<br/>→ 仅写台账，不发飞书</div></div>
+    </div>
+    <div class="card"><div class="hd mute">🔁 同一 run_hash 重复运行（幂等跳过）</div>
+      <div class="bd"><div class="empty">去重键已存在 → 直接退出，不重复发送<br/><code>sha1(quarter | run_hash | kind | class)</code></div></div>
+    </div>
+  </div>
+
+  <h2>M4 · 降级态（degraded / 产物缺失）</h2>
+  <div class="grid">
+    <div class="card">
+      <div class="hd warning">🟡 配额产物降级 · 2026-Q4 <span class="tag">info · management</span></div>
+      <div class="bd">
+        <div class="kv"><span><b>degraded</b> true</span><span><b>原因</b> theory_cycle 相位缺失（示例）</span></div>
+        <div class="empty">本期不做份额变化判定；仅提示产物降级，数值区不补造</div>
+        <div class="dis"><b>缺失即显「—」</b>，不补 0、不推断。</div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="hd mute">⛔ 产物缺失 / 解析失败（不发送）</div>
+      <div class="bd"><div class="empty">退出码 0 · 日志 <code>not_ready:artifact_missing</code><br/>不发飞书（避免误报）</div></div>
+    </div>
+  </div>
+
+  <h2>M5 · 历史不足 / 历史冲突（D1 not_run）</h2>
+  <div class="grid">
+    <div class="card"><div class="hd mute">📭 历史不足 2 期（D1 not_run）</div>
+      <div class="bd"><div class="empty">weights_history.entries = 1 → 记 <code>not_run(history_lt_2)</code><br/>D2/D3 照常判定；首期不产生「0 变化」假结论</div></div>
+    </div>
+    <div class="card"><div class="hd info">🔵 历史冲突 <span class="tag">info · management</span></div>
+      <div class="bd"><div class="empty">history_conflict = true → D1 not_run(history_conflict)<br/>仅发本提示；D2/D3 照常</div></div>
+    </div>
+  </div>
+
+  <h2>M6 · 展示约束（评审检查项）</h2>
+  <div class="note">
+    1. 文案禁用词：买 / 卖 / 加仓 / 减仓 / 目标价 / 看多 / 看空 / 建议仓位；<br/>
+    2. 每张卡片必须含固定免责块（与 SPEC §5.2 逐字一致）；<br/>
+    3. 单位标注：份额 <code>%</code>、变化 <code>pp</code>、换手 <code>%</code>；<br/>
+    4. 单次运行最多 3 张卡片（D1/D2/D3 各 1），超出只写台账；<br/>
+    5. 所有示例值均带「示例」标注，不得伪装为产物实测；<br/>
+    6. Tab 总数保持 6，不新增子页、不改表 B 列。
+  </div>
+</div>
+</body>
+</html>

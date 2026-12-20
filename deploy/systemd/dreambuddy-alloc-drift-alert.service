@@ -1,0 +1,17 @@
+[Unit]
+Description=Dreambuddy alloc drift alert (40 allocation_plan / weights_history -> 15 feishu)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=luke
+Group=luke
+WorkingDirectory=/home/luke/dreambuddy/15-监控告警系统
+Environment="HOME=/home/luke"
+Environment="REPO_ROOT=/home/luke/dreambuddy"
+ExecStart=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/15-监控告警系统/scripts/alloc_drift_alert.py
+TimeoutStartSec=300
+Nice=10
+IOSchedulingClass=idle
+StandardOutput=append:/home/luke/logs/datacenter/alloc-drift-alert.log
+StandardError=append:/home/luke/logs/datacenter/alloc-drift-alert.err.log

@@ -40,6 +40,7 @@
   "alert": {
     "enabled": true,
     "feishu_enabled": true,
+    "alloc_drift_enabled": true,
     "alert_on_warning": true,
     "alert_on_critical": true,
     "summary_interval_minutes": 180,
