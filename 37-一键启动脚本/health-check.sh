@@ -40,7 +40,7 @@ ok()   { DETAILS="${DETAILS}{\"check\":\"$1\",\"result\":\"OK\",\"detail\":\"$2\
 skip() { SKIPS=$((SKIPS + 1)); DETAILS="${DETAILS}{\"check\":\"$1\",\"result\":\"SKIP\",\"detail\":\"$2\"},"; }
 
 # ── 1. 关键 unit 存活 ──
-for unit in v15-api dreambuddy-frontend@3001 dreambuddy-frontend@3002 yijing-data-server yijing-polling-trader hermes-gateway trailing-stop-runner; do
+for unit in v15-api dreambuddy-frontend@3001 dreambuddy-frontend@3002 yijing-data-server yijing-polling-trader hermes-gateway; do
     CHECKS=$((CHECKS + 1))
     if systemctl is-active --quiet "${unit}.service" 2>/dev/null; then
         ok "unit:${unit}" active
