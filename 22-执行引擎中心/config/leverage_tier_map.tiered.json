@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "description": "阶段1 灰度启用档位：mode=tiered，probe 恒 3x，按 23 域 confidence 分位 p40/p75 分档 3/5/7，高波动降一档。启用方式：云端设 22_LEVERAGE_TIER_MAP=/path/to/leverage_tier_map.tiered.json 并同时设 EVOLUTION_SET_LEVERAGE=1。",
+  "mode": "tiered",
+  "fixed": 3,
+  "tiers": {
+    "probe": 3,
+    "low": 3,
+    "mid": 5,
+    "high": 7
+  },
+  "p40": 0.55,
+  "p75": 0.7,
+  "high_vol_downgrade": true,
+  "min_leverage": 1,
+  "max_leverage": 7
+}
