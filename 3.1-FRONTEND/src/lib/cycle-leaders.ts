@@ -1,10 +1,13 @@
 // 验证区 V1 · 龙头资产统计（只读旁证 · 不计权 · 不写任何产物）
-// 数据源：Yahoo Finance chart v8（range=1y / interval=1d），与 /api/market/yahoo 同源同口径
-// 红线：只做白名单裁剪与读数换算（近 1y 收益、距 52 周高），不产方向、不给评分、不参与任何推荐；
-//       单标的失败 → 该行 degraded 且读数为 null（前端显示「—」，不补造）。
+// 数据源：scripts/cycle_leader_stats.py（只读 19 数据访问层 mm_metrics，经 54/L1 龙头注册表统一取数）
+//         与「数据研究 · 技术图表 › 核心资产走势」同源
+// 红线：只做白名单裁剪与单位归一，不产方向、不给评分、不参与任何推荐；
+//       单标的不在 payload 中 → degraded 且读数为 null（前端显示「—」，不补造）。
+
+export type LeaderUnit = 'pct' | 'pp';
 
 export interface LeaderAssetSpec {
-  /** Yahoo symbol（白名单，禁止把 URL/参数透传出去） */
+  /** 54/L1 龙头注册表 symbol */
   symbol: string;
   /** 展示短名 */
   key: string;
@@ -12,15 +15,17 @@ export interface LeaderAssetSpec {
   label: string;
   /** 对应层（设计稿 V1「对应层」列，静态对照，不参与计权） */
   layer: string;
+  /** pct = 价格相对变化（%）；pp = 收益率点位变化（百分点） */
+  unit: LeaderUnit;
 }
 
-/** 层 → 代表资产（设计稿 v0.5 V1 表；可替换，但须同步层标签） */
+/** 层 → 代表资产（设计稿 v0.5 V1 表；顺序即表格行序） */
 export const LEADER_ASSETS: readonly LeaderAssetSpec[] = [
-  { symbol: 'BTC-USD', key: 'BTC', label: 'BTC', layer: '基钦 · 流动性' },
-  { symbol: 'NVDA', key: 'NVDA', label: 'NVDA', layer: '康波 · 技术簇' },
-  { symbol: 'GC=F', key: 'GOLD', label: '黄金', layer: '康波 · 萧条' },
-  { symbol: 'HG=F', key: 'COPPER', label: '铜', layer: '朱格拉 · 设备' },
-  { symbol: 'TLT', key: 'TLT', label: '长端美债', layer: '库兹涅茨 · 利率' },
+  { symbol: 'BTC', key: 'BTC', label: 'BTC', layer: '基钦 · 流动性', unit: 'pct' },
+  { symbol: 'NVDA', key: 'NVDA', label: 'NVDA', layer: '康波 · 技术簇', unit: 'pct' },
+  { symbol: 'XAU', key: 'XAU', label: '黄金', layer: '康波 · 萧条', unit: 'pct' },
+  { symbol: 'XCU', key: 'XCU', label: '铜', layer: '朱格拉 · 设备', unit: 'pct' },
+  { symbol: 'US10Y', key: 'US10Y', label: '10Y 美债', layer: '库兹涅茨 · 利率', unit: 'pp' },
 ] as const;
 
 export interface LeaderRow {
@@ -28,110 +33,106 @@ export interface LeaderRow {
   label: string;
   symbol: string;
   layer: string;
-  /** 近 1y 收益（%，首尾收盘价比）；缺失为 null */
+  unit: LeaderUnit;
+  /** 近 1y：pct = %；pp = 百分点。缺失为 null */
   ret_1y: number | null;
-  /** 距 52 周最高价（%，收盘/区间最高 − 1）；缺失为 null */
+  /** 距 52 周高：pct = %；pp = 百分点。缺失为 null */
   dist_52w: number | null;
-  /** 最新收盘价 */
   last: number | null;
   /** 数据截止日（YYYY-MM-DD） */
   as_of: string | null;
-  /** 有效收盘点数 */
+  /** 窗口首日（短历史标的用于披露实际跨度） */
+  since: string | null;
+  /** 首末实际跨度（天） */
+  span_days: number | null;
+  /** 实际跨度不足 1y（不补齐、不前向填充） */
+  partial: boolean;
+  /** 有效点数 */
   points: number;
-  /** 口径标签（披露单位与来源） */
-  basis: string;
   /** 失败原因（null = 正常） */
   degraded: string | null;
 }
-
-const MIN_POINTS = 20;
 
 function asRecord(v: unknown): Record<string, unknown> {
   return typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {};
 }
 
-function numArray(v: unknown): number[] {
-  if (!Array.isArray(v)) return [];
-  return v.filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
+function strOrNull(v: unknown): string | null {
+  return typeof v === 'string' && v.trim() ? v.trim() : null;
 }
 
-function round2(v: number): number {
-  return Math.round(v * 100) / 100;
+function numOrNull(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
 
-function isoDateFromSeconds(v: unknown): string | null {
-  if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) return null;
-  const d = new Date(v * 1000);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
-}
-
-/**
- * 单标的裁剪：Yahoo chart v8 payload → 一行读数。
- * fail-open：payload 畸形、无 result、点数不足均返回 null 读数并标注 degraded。
- */
-export function pickLeaderRow(spec: LeaderAssetSpec, raw: unknown): LeaderRow {
-  const base: LeaderRow = {
+function baseRow(spec: LeaderAssetSpec): LeaderRow {
+  return {
     key: spec.key,
     label: spec.label,
     symbol: spec.symbol,
     layer: spec.layer,
+    unit: spec.unit,
     ret_1y: null,
     dist_52w: null,
     last: null,
     as_of: null,
+    since: null,
+    span_days: null,
+    partial: false,
     points: 0,
-    basis: 'Yahoo 日线 · 1y 区间',
     degraded: null,
   };
+}
 
+/**
+ * payload（cycle_leader_stats/v1）→ 行数组。
+ * fail-open：payload 畸形、标的缺失均占位为 degraded 行，顺序恒定 = LEADER_ASSETS。
+ */
+export function pickLeaderRows(raw: unknown): LeaderRow[] {
   try {
-    const chart = asRecord(asRecord(raw).chart);
-    const results = Array.isArray(chart.result) ? chart.result : [];
-    const result = asRecord(results[0]);
-    if (!Object.keys(result).length) {
-      const err = asRecord(chart.error);
-      const code = typeof err.code === 'string' && err.code ? err.code : 'no_result';
-      return { ...base, degraded: code };
+    const payload = asRecord(raw);
+    const rawRows = Array.isArray(payload.rows) ? payload.rows : [];
+    const bySymbol = new Map<string, Record<string, unknown>>();
+    for (const item of rawRows) {
+      const row = asRecord(item);
+      const symbol = strOrNull(row.symbol);
+      if (symbol) bySymbol.set(symbol, row);
     }
 
-    const indicators = asRecord(result.indicators);
-    const quotes = Array.isArray(indicators.quote) ? indicators.quote : [];
-    const quote = asRecord(quotes[0]);
-    const closes = numArray(quote.close);
-    const highs = numArray(quote.high);
-    const meta = asRecord(result.meta);
-    const ts = numArray(result.timestamp);
-    const asOf =
-      isoDateFromSeconds(meta.regularMarketTime) ??
-      isoDateFromSeconds(ts.length ? ts[ts.length - 1] : null);
-
-    if (closes.length < MIN_POINTS) {
-      return { ...base, as_of: asOf, points: closes.length, degraded: 'insufficient_points' };
-    }
-
-    const last = closes[closes.length - 1];
-    const first = closes[0];
-    const maxHigh = highs.reduce((acc, v) => (v > acc ? v : acc), -Infinity);
-
-    const ret = first > 0 ? round2((last / first - 1) * 100) : null;
-    const dist = Number.isFinite(maxHigh) && maxHigh > 0 ? round2((last / maxHigh - 1) * 100) : null;
-
-    return {
-      ...base,
-      ret_1y: ret,
-      dist_52w: dist,
-      last: round2(last),
-      as_of: asOf,
-      points: closes.length,
-      basis: `Yahoo 日线 · 1y/${closes.length} 点`,
-      degraded: null,
-    };
+    return LEADER_ASSETS.map((spec) => {
+      const row = bySymbol.get(spec.symbol);
+      if (!row) return { ...baseRow(spec), degraded: 'missing_row' };
+      const unit: LeaderUnit = row.unit === 'pp' ? 'pp' : spec.unit;
+      const degraded = strOrNull(row.degraded);
+      return {
+        ...baseRow(spec),
+        unit,
+        ret_1y: degraded ? null : numOrNull(row.ret_1y),
+        dist_52w: degraded ? null : numOrNull(row.dist_52w),
+        last: numOrNull(row.last),
+        as_of: strOrNull(row.as_of),
+        since: strOrNull(row.since),
+        span_days: numOrNull(row.span_days),
+        partial: row.partial === true,
+        points: numOrNull(row.points) ?? 0,
+        degraded,
+      };
+    });
   } catch {
-    return { ...base, degraded: 'malformed_payload' };
+    return LEADER_ASSETS.map((spec) => ({ ...baseRow(spec), degraded: 'malformed_payload' }));
   }
 }
 
-/** 批量裁剪（顺序稳定，缺失标的也占位为 degraded 行，不静默丢弃） */
-export function pickLeaderRows(raws: unknown[]): LeaderRow[] {
-  return LEADER_ASSETS.map((spec, i) => pickLeaderRow(spec, raws[i]));
+/** 口径列文案：不足 1y 标实际月数，否则标有效点数 */
+export function leaderBasisLabel(row: LeaderRow): string {
+  if (row.degraded) return '降级';
+  if (row.partial && typeof row.span_days === 'number') return `${Math.max(1, Math.round(row.span_days / 30))}m`;
+  return `${row.points}`;
+}
+
+/** 单位格式化：pct → +12.3% ；pp → +0.82pp */
+export function formatLeaderValue(v: number | null, unit: LeaderUnit, digits = 1): string {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
+  const sign = v > 0 ? '+' : '';
+  return `${sign}${v.toFixed(digits)}${unit === 'pp' ? 'pp' : '%'}`;
 }

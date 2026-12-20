@@ -5,6 +5,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { CYCLE_NEWS_WINDOWS, type CycleNewsWindow } from '@/lib/cycle-news';
+import { formatLeaderValue, leaderBasisLabel } from '@/lib/cycle-leaders';
 import { useCycleNews, useLeaderStats } from './useNestingEvidence';
 
 const WINDOW_LABEL: Record<CycleNewsWindow, string> = {
@@ -12,11 +13,6 @@ const WINDOW_LABEL: Record<CycleNewsWindow, string> = {
   '7d': '7 天',
   '30d': '30 天',
 };
-
-function fmtPct(v: number | null): string {
-  if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
-  return `${v > 0 ? '+' : ''}${v.toFixed(1)}%`;
-}
 
 function pctClass(v: number | null): string {
   if (typeof v !== 'number' || !Number.isFinite(v)) return 'text-slate-600';
@@ -88,17 +84,17 @@ function LeaderStats() {
             </thead>
             <tbody>
               {rows.map((row) => (
-                <tr key={row.key} title={row.degraded ? `降级：${row.degraded}（不补造）` : `截至 ${row.as_of ?? '—'}`}>
+                <tr key={row.key} title={row.degraded ? `降级：${row.degraded}（不补造）` : `${row.since ?? '—'} ~ ${row.as_of ?? '—'}`}>
                   <td className="border-b border-slate-800/60 px-1 py-1 text-slate-200">{row.label}</td>
                   <td className="border-b border-slate-800/60 px-1 py-1 text-slate-500">{row.layer}</td>
                   <td className={`border-b border-slate-800/60 px-1 py-1 text-right font-mono ${pctClass(row.ret_1y)}`}>
-                    {fmtPct(row.ret_1y)}
+                    {formatLeaderValue(row.ret_1y, row.unit)}
                   </td>
                   <td className={`border-b border-slate-800/60 px-1 py-1 text-right font-mono ${pctClass(row.dist_52w)}`}>
-                    {fmtPct(row.dist_52w)}
+                    {formatLeaderValue(row.dist_52w, row.unit)}
                   </td>
-                  <td className="border-b border-slate-800/60 px-1 py-1 text-right font-mono text-[9px] text-slate-600">
-                    {row.degraded ? '降级' : row.points}
+                  <td className={`border-b border-slate-800/60 px-1 py-1 text-right font-mono text-[9px] ${row.partial ? 'text-amber-400/80' : 'text-slate-600'}`}>
+                    {leaderBasisLabel(row)}
                   </td>
                 </tr>
               ))}
@@ -107,10 +103,10 @@ function LeaderStats() {
         </div>
       )}
       <div className="mt-1.5 text-[9px] leading-relaxed text-slate-600">
-        近 1y = 首尾收盘价比 · 距 52 周高 = 收盘/区间最高 − 1（单位 %）。
-        {query.data?.generated_at ? ` 拉取 ${query.data.generated_at.slice(0, 16).replace('T', ' ')}` : ''}
-        {query.data?.stale ? ' · 缓存（外部源抖动）' : ''}
-        层 → 代表资产只做对照读数，不产生信号、不计权、不改变任何推荐。
+        近 1y = 首尾收盘相对变化 · 距 52 周高 = 最新/窗口最高 − 1（价格类 %、利率类 pp，口径列数字 = 有效点数，不足 1y 标实际月数）。
+        {query.data?.generated_at ? ` 生成 ${query.data.generated_at.slice(0, 16).replace('T', ' ')}` : ''}
+        {query.data?.stale ? ' · 缓存' : ''}
+        源：19 数据访问层 mm_metrics（经 54/L1 龙头注册表），与技术图表「核心资产走势」同源；层 → 代表资产只做对照读数，不产生信号、不计权、不改变任何推荐。
       </div>
     </CardShell>
   );
