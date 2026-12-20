@@ -1,0 +1,13 @@
+[Unit]
+Description=Dreambuddy 参数生效哨兵（只读核对 env 与链路行为）
+After=dreambuddy-entry23.service
+Wants=dreambuddy-entry23.service
+
+[Service]
+Type=oneshot
+# 需 root 读取 entry23 的 /proc/<pid>/environ
+User=root
+# 可选：PARAM_SENTINEL_FEISHU_WEBHOOK=...（不写入仓库）
+EnvironmentFile=-/etc/dreambuddy/param-sentinel.env
+ExecStart=/usr/bin/python3 /home/luke/dreambuddy/22-执行引擎中心/scripts/param_sentinel.py --days 7
+Nice=10

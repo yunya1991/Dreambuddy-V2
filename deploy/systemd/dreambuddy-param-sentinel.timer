@@ -1,0 +1,11 @@
+[Unit]
+Description=每日参数生效哨兵（08:00 Asia/Shanghai）
+
+[Timer]
+OnCalendar=*-*-* 08:00:00
+Persistent=true
+RandomizedDelaySec=120
+Unit=dreambuddy-param-sentinel.service
+
+[Install]
+WantedBy=timers.target
