@@ -53,8 +53,8 @@ def test_resolve_sl_tp_uses_class_floor_when_atr_low():
 
 def test_resolve_sl_tp_scales_with_atr_and_keeps_1_2_ratio():
     out = resolve_sl_tp_pct("crypto", 2.5)
-    assert out["sl_pct"] == round(SL_ATR_MULT * 2.5, 2) == 5.0
-    assert out["tp_pct"] == round(TP_SL_RATIO * 5.0, 2) == 10.0
+    assert out["sl_pct"] == round(SL_ATR_MULT * 2.5, 2) == 6.25
+    assert out["tp_pct"] == round(TP_SL_RATIO * 6.25, 2) == 12.5
 
 
 def test_resolve_sl_tp_caps_stay_inside_22_bounds():

@@ -293,9 +293,9 @@ def test_x1_floors_to_22_min_when_40_room_below_threshold(monkeypatch, tmp_path)
 
     result = ex.run(outbox, dry_run=False, limit=10)
     assert result["executed"] == 1
-    # 冲不足 22 门槛：按 100U 保证金 × 2x = 200U 下单
-    assert captured["notional_usdt"] == 200.0
-    assert captured["margin_usdt"] == 100.0
+    # 冲不足 22 门槛：按 200U 保证金 × 2x = 400U 下单（阶段2 地板翻倍）
+    assert captured["notional_usdt"] == 400.0
+    assert captured["margin_usdt"] == 200.0
     assert captured["leverage"] == 2
 
 

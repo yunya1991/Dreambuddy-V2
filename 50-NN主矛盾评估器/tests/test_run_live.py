@@ -328,8 +328,8 @@ def test_decision_declares_volatility_sltp(monkeypatch, tmp_path):
         (tmp_path / "out" / "outbox.jsonl").read_text(encoding="utf-8").splitlines()[0]
     )
     # crypto：sl=max(3, 2×2.5)=5.0，tp=2×5=10.0
-    assert row["sl_pct"] == 5.0
-    assert row["tp_pct"] == 10.0
+    assert row["sl_pct"] == 6.25
+    assert row["tp_pct"] == 12.5
     assert row["payload"]["sl_tp"]["source"] == "atr"
     assert row["payload"]["sl_tp"]["atr_pct"] == 2.5
 

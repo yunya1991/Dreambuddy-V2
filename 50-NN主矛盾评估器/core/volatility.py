@@ -6,18 +6,18 @@
 # 22 无需改动（22 仍是唯一真实下单方）。
 #
 # 硬边界（22 `live_order_bridge._place_live_order`）：0 < sl_pct < 10、0 < tp_pct < 20；
-# 本模块上限 SL 8 / TP 16，留安全余量，避免高波动时被 22 直接拒单。
+# 本模块上限 SL 9.5 / TP 19（阶段2 由 8/16 放大），仍留 0.5/1.0 余量，避免浮点或四舍五入越界被 22 拒单。
 from __future__ import annotations
 
 from typing import Any, Iterable
 
 ATR_PERIOD = 14
-# SL = 2×ATR%：约覆盖 1.5 个持有周期的正常噪音，避免被日内扫损
-SL_ATR_MULT = 2.0
+# SL = 2.5×ATR%（阶段2 由 2.0 放大）：放宽日内噪音容忍，匹配放量后的持有周期
+SL_ATR_MULT = 2.5
 # 盈亏比 1:2（与 22 注册表 asset_class 配置的 sl:tp 比例一致）
 TP_SL_RATIO = 2.0
-SL_CAP_PCT = 8.0
-TP_CAP_PCT = 16.0
+SL_CAP_PCT = 9.5
+TP_CAP_PCT = 19.0
 
 # 类别 SL 下限（%）：与 22 `config/live_symbols.json` 的 sl_tp.asset_class 对齐；
 # ATR 缺失/低波动时退回该值，保证决策始终携带合法 SL/TP

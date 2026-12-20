@@ -28,9 +28,9 @@ class KellySizer:
     def __init__(
         self,
         kelly_fraction: float = 0.5,
-        min_pct: float = 0.03,
-        max_pct: float = 0.25,
-        default_pct: float = 0.10,
+        min_pct: float = 0.06,
+        max_pct: float = 0.50,
+        default_pct: float = 0.20,
         cold_start_min_trades: int = 5,
         risk_per_trade: float = 0.02,
     ):
