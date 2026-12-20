@@ -106,6 +106,9 @@ interface TheoryCycleResponse {
       note?: string;
     };
     data_quality: { degraded: string[]; endpoint_low_conf_periods: number | null };
+    nesting_view?: {
+      layers?: Array<{ cycle?: string | null; phase_deg?: number | null; phase_half?: 'first' | 'second' | null }>;
+    } | null;
   };
 }
 
@@ -474,6 +477,16 @@ function MacroChart({
   );
 }
 
+/** 曲线卡 4 格指标（实测/期望/偏差/相位位置）；缺失一律「—」，不补造 */
+export function DevCell({ k, v, warm }: { k: string; v: string; warm?: boolean }) {
+  return (
+    <div className="rounded border border-slate-800 bg-slate-900/60 px-2 py-1">
+      <div className="text-[9px] text-slate-500">{k}</div>
+      <div className={`mt-0.5 font-mono text-[11px] ${warm ? 'text-amber-300' : 'text-slate-200'}`}>{v}</div>
+    </div>
+  );
+}
+
 function NodeDetail({ node, onClose }: { node: ChartNode; onClose: () => void }) {
   return (
     <div className="mt-1.5 rounded border border-sky-500/30 bg-sky-500/5 px-2.5 py-1.5">
@@ -508,12 +521,22 @@ function LayerCard({
   title,
   subtitle,
   layer,
+  expectedYears,
+  deviationPct,
+  phaseDeg,
+  phaseHalf,
   footnote,
   children,
 }: {
   title: string;
   subtitle: string;
   layer: Layer;
+  /** nesting.violations 匹配本层（未违例 → null，「—」不补造） */
+  expectedYears: number | null;
+  deviationPct: number | null;
+  /** nesting_view.layers[].phase_deg（缺失 → null） */
+  phaseDeg: number | null;
+  phaseHalf: 'first' | 'second' | null;
   footnote?: string;
   children?: ReactNode;
 }) {
@@ -579,6 +602,20 @@ function LayerCard({
             {missing ? '未接入' : '相位未定'}
           </span>
         )}
+        <span
+          className={`rounded border px-1.5 py-0.5 text-[9.5px] ${
+            phaseHalf === 'second'
+              ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+              : phaseHalf === 'first'
+                ? 'border-indigo-400/40 bg-indigo-500/10 text-indigo-300'
+                : 'border-slate-700 bg-slate-800/60 text-slate-500'
+          }`}
+        >
+          {phaseHalf === 'second' ? '后半' : phaseHalf === 'first' ? '前半' : '半段未定'}
+        </span>
+        <span className="ml-auto rounded border border-slate-600/60 bg-slate-700/30 px-1.5 py-0.5 text-[9.5px] text-slate-400">
+          方向恒 null · 不计权
+        </span>
         <span
           className={`rounded border px-1.5 py-0.5 text-[9.5px] ${
             layer.gate === 'ok'
@@ -649,6 +686,20 @@ function LayerCard({
         {layer.endpoint_low_conf && <span>末端灰底=低置信（端点）</span>}
       </div>
 
+      <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+        <DevCell
+          k="实测均长"
+          v={layer.mean_cycle_years !== null ? `${layer.mean_cycle_years.toFixed(2)} 年` : '—'}
+        />
+        <DevCell k="期望均长" v={expectedYears !== null ? `${expectedYears.toFixed(2)} 年` : '—'} />
+        <DevCell
+          k="偏差"
+          v={deviationPct !== null ? `${deviationPct >= 0 ? '+' : ''}${deviationPct.toFixed(1)}%` : '—'}
+          warm={deviationPct !== null && Math.abs(deviationPct) > 20}
+        />
+        <DevCell k="相位位置" v={phaseDeg !== null ? `${phaseDeg.toFixed(1)}°` : '—'} />
+      </div>
+
       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[9.5px] text-slate-600">
         {layer.n_cycles !== null && <span className="font-mono">轮次 {layer.n_cycles}</span>}
         {layer.mean_cycle_years !== null && (
@@ -709,24 +760,41 @@ export function CycleMacroRows({ kitchinExtra }: { kitchinExtra?: ReactNode } = 
     );
   }
 
+  const violations = data.nesting.violations ?? [];
+  const nestingLayers = data.nesting_view?.layers ?? [];
+  // 期望均长 / 偏差只在违例层有值（产物口径），其余层显「—」；相位位置来自 nesting_view，缺失同样显「—」
+  const meta = (key: 'kuznets' | 'juglar' | 'kitchin') => {
+    const violated = violations.find((item) => item.layer === key);
+    const nested = nestingLayers.find((item) => item.cycle === key);
+    return {
+      expectedYears: typeof violated?.expected_cycle_years === 'number' ? violated.expected_cycle_years : null,
+      deviationPct: typeof violated?.deviation_pct === 'number' ? violated.deviation_pct : null,
+      phaseDeg: typeof nested?.phase_deg === 'number' ? nested.phase_deg : null,
+      phaseHalf: nested?.phase_half ?? null,
+    };
+  };
+
   return (
     <div className="space-y-2.5">
       <LayerCard
         title="库兹涅茨 / 地产（15–25y）"
         subtitle="HOUST 新屋开工 · CF 带通 + Bry-Boschan"
         layer={data.cycles.kuznets}
+        {...meta('kuznets')}
         footnote="phase_prior（条件）"
       />
       <LayerCard
         title="朱格拉（7–11y）"
         subtitle="GPDI 私人国内投资 · CF 带通 + Bry-Boschan"
         layer={data.cycles.juglar}
+        {...meta('juglar')}
         footnote="GPDI 为总量代理"
       />
       <LayerCard
         title="基钦 / 库存（3–5y）"
         subtitle="BUSINV 库存同比（实线）vs 销售同比（虚线，销售 = BUSINV/ISRATIO）"
         layer={data.cycles.kitchin}
+        {...meta('kitchin')}
         footnote="四阶段仅影子记录；解禁需增量检验三项同时满足"
       >
         {kitchinExtra && (

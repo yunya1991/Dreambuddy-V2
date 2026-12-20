@@ -8,7 +8,8 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { queryKey, queryStaleTime } from '@/lib/query-keys';
 import { CycleHalvingBranch } from './CycleHalvingBranch';
-import { CycleMacroRows } from './CycleMacroRows';
+import { CycleMacroRows, DevCell } from './CycleMacroRows';
+import { useTheoryCycle } from './useTheoryCycle';
 
 interface PhaseRow {
   phase?: string;
@@ -83,27 +84,58 @@ export function CycleCurves({ currentYear }: { currentYear: number }) {
   const selectedFrom = selectedPhase ? Number(selectedPhase.from) : NaN;
   const selectedTo = selectedPhase ? Number(selectedPhase.to) : NaN;
 
+  // 康波 4 格：相位位置/半段读 nesting_view（/api/cycle/theory），当前段/距段末读契约相位表；缺失一律「—」
+  const theory = useTheoryCycle();
+  const kdLayer = theory.data?.data?.nesting_view?.layers?.find((layer) => layer.cycle === 'kondratieff');
+  const kdDeg = typeof kdLayer?.phase_deg === 'number' ? kdLayer.phase_deg : null;
+  const kdHalf = kdLayer?.phase_half ?? null;
+  const activePhase = phases.find((p) => {
+    const from = Number(p.from);
+    const to = Number(p.to);
+    return Number.isFinite(from) && Number.isFinite(to) && currentYear >= from && currentYear < to;
+  });
+  const activeTo = activePhase ? Number(activePhase.to) : NaN;
+  const yearsToEnd = Number.isFinite(activeTo) ? activeTo - currentYear : null;
+
   return (
     <div className="space-y-3">
       <div className="rounded-lg border border-amber-700/40 bg-amber-950/25 px-3 py-2 text-[11px] text-amber-300/90">
-        P1 康波相位带来自契约人工相位表；P2 减半分支已改读 40 产物（2026-12-19 起不再读 11）；P3
-        已接入宏观三周期（库兹涅茨 / 朱格拉 / 基钦，40 P1b 产物）；P4 已接入相位投影（右端浅带 =
-        下一转折时间窗，历史均长外推、不计权）；P5 重点节点可点（相位块 / 转折点 / 结构性断点 /
-        投影窗 / 端点区 / 数据截止 / 减半里程碑），点开看阶段与判定口径。任何图都不表示价格。
+        理论 = 历史均长归一形态（时间锚，非价格）；实际 = 带通/库存销售实测；阴影 = 端点低置信区；右端紫带 =
+        下一转折时间窗。任何一条线都不是价格预测，不产生买卖方向。
       </div>
 
       <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5">
         <div className="mb-2 flex flex-wrap items-center gap-2">
-          <span className="text-[11.5px] font-semibold text-slate-200">康波 · 长波相位带（52.5y · 人工分期）</span>
-          <span className="rounded border border-slate-700 bg-slate-800/60 px-1.5 py-0.5 font-mono text-[9.5px] text-slate-400">
-            {kondratieff?.phase_table_version ?? 'kd.v1'}
+          <span className="text-[11.5px] font-semibold text-slate-200">康波</span>
+          <span className="font-mono text-[9.5px] text-slate-600">契约 phase_table · 52.5y</span>
+          <span
+            className={`rounded border px-1.5 py-0.5 text-[9.5px] ${
+              kdHalf === 'second'
+                ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                : kdHalf === 'first'
+                  ? 'border-indigo-400/40 bg-indigo-500/10 text-indigo-300'
+                  : 'border-slate-700 bg-slate-800/60 text-slate-500'
+            }`}
+          >
+            {kdHalf === 'second' ? '后半' : kdHalf === 'first' ? '前半' : '半段未定'}
+          </span>
+          <span
+            className={`rounded border px-1.5 py-0.5 text-[9.5px] ${
+              activePhase
+                ? (PHASE_STYLE[activePhase.phase ?? ''] ?? 'border-slate-700 bg-slate-800/60 text-slate-300')
+                : 'border-slate-700 bg-slate-800/60 text-slate-500'
+            }`}
+          >
+            {activePhase ? (PHASE_LABEL[activePhase.phase ?? ''] ?? activePhase.phase ?? '相位未定') : '相位未定'}
           </span>
           {kondratieff?.phase_table?.disputed && (
             <span className="rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[9.5px] text-amber-300">
               口径存争议（disputed）
             </span>
           )}
-          <span className="text-[9.5px] text-slate-600">禁止滤波/FFT 自算长波相位（样本约 2 轮）</span>
+          <span className="ml-auto rounded border border-slate-600/60 bg-slate-700/30 px-1.5 py-0.5 text-[9.5px] text-slate-400">
+            方向恒 null · 不计权
+          </span>
         </div>
 
         <div className="relative h-16 overflow-hidden rounded border border-slate-800 bg-[#0a1526]">
@@ -145,6 +177,23 @@ export function CycleCurves({ currentYear }: { currentYear: number }) {
           <span>{START}</span>
           <span>竖线 = 当前年份（{currentYear}）· 点相位块查看阶段说明 · 无统计投影</span>
           <span>{END}</span>
+        </div>
+
+        <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+          <DevCell k="相位位置" v={kdDeg !== null ? `${kdDeg.toFixed(1)}°` : '—'} />
+          <DevCell
+            k="当前段"
+            v={
+              activePhase
+                ? `${PHASE_LABEL[activePhase.phase ?? ''] ?? activePhase.phase ?? '—'} ${activePhase.from}–${activePhase.to}`
+                : '—'
+            }
+          />
+          <DevCell k="距段末（契约）" v={yearsToEnd !== null ? `${yearsToEnd.toFixed(1)} 年` : '—'} />
+          <DevCell
+            k="口径"
+            v={`${kondratieff?.phase_table_version ?? '—'} · ${kondratieff?.phase_table?.disputed ? '争议' : '无争议'}`}
+          />
         </div>
 
         {selectedPhase && (
@@ -208,8 +257,10 @@ export function CycleCurves({ currentYear }: { currentYear: number }) {
       <CycleMacroRows kitchinExtra={<CycleHalvingBranch />} />
 
       <div className="text-[9.5px] leading-relaxed text-slate-600">
-        端点规则：末端 6 期灰底为端点低置信（CF 滤波器端点必然偏差）；投影规则：右端淡紫带 =
-        下一转折时间窗（锚点 + 均长/2 ± 均长/4），只给月份区间、不给数值、不计权；任何图不出现目标价。
+        口径：康波只读契约人工相位表（样本约 2 轮，禁止滤波/FFT 自算）；库兹涅茨 / 朱格拉 = CF 带通 +
+        Bry-Boschan 转折点；基钦 = 库存/销售四阶段。偏差 = 实测均长 vs 期望均长，连续 2 期同向且 &gt; 20%
+        才升级展示。端点规则：末端 6 期灰底为端点低置信（CF 滤波器端点必然偏差）；投影窗 = 锚点 + 均长/2 ±
+        均长/4，只给月份区间、不给数值、不计权；任何图都不出现目标价。
       </div>
     </div>
   );

@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CycleMacroRows } from './CycleMacroRows';
 import { CycleHalvingBranch } from './CycleHalvingBranch';
+import { CycleCurves } from './CycleCurves';
 
 // 曲线重点节点（P5）：节点对齐 + 点击详情
 // 回归点：库兹涅茨/朱格拉序列是降采样月份（有 1–3 月空档），节点日期须按最近点对齐，否则静默丢节点
@@ -243,6 +244,115 @@ describe('CycleMacroRows 重点节点', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '结构性断点 2021-04' }));
     expect(screen.getByText('结构性断点（产物标注）')).toBeInTheDocument();
+  });
+});
+
+describe('CycleMacroRows 曲线卡 4 格（DESIGN-62 L936-948）', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('缺 nesting_view / 违例时显「—」，不补造期望均长、偏差与相位位置', async () => {
+    mockFetch({ '/api/cycle/theory': theoryPayload });
+    renderWithQuery(<CycleMacroRows />);
+
+    expect(await screen.findByText('3 个节点 · 点击查看')).toBeInTheDocument();
+    expect(screen.getAllByText('半段未定').length).toBe(3);
+    expect(screen.getAllByText('方向恒 null · 不计权').length).toBe(3);
+    // 3 层 ×（期望均长/偏差/相位位置）+ 基钦实测均长缺失 = 10 个「—」，全部取自产物缺省
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(6);
+  });
+
+  it('有违例与 nesting_view 时按层取值，偏差 >20% 高亮', async () => {
+    mockFetch({
+      '/api/cycle/theory': {
+        ...theoryPayload,
+        data: {
+          ...theoryPayload.data,
+          nesting: {
+            ratio: '1:3:6:18',
+            consistent: false,
+            violations: [
+              { layer: 'kitchin', mean_cycle_years: 5.62, expected_cycle_years: 3.33, deviation_pct: 68.8 },
+            ],
+          },
+          nesting_view: {
+            layers: [
+              { cycle: 'kuznets', phase_deg: 303.1, phase_half: 'second' },
+              { cycle: 'juglar', phase_deg: 273.1, phase_half: 'second' },
+              { cycle: 'kitchin', phase_deg: 89.9, phase_half: 'first' },
+            ],
+          },
+        },
+      },
+    });
+    renderWithQuery(<CycleMacroRows />);
+
+    expect(await screen.findByText('+68.8%')).toBeInTheDocument();
+    expect(screen.getByText('3.33 年')).toBeInTheDocument();
+    expect(screen.getByText('303.1°')).toBeInTheDocument();
+    expect(screen.getAllByText('后半').length).toBe(2);
+    expect(screen.getByText('前半')).toBeInTheDocument();
+    expect(screen.getByText('+68.8%')).toHaveClass('text-amber-300');
+  });
+});
+
+describe('CycleCurves 康波卡 4 格（DESIGN-62 L937-941）', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  const contractPayload = {
+    success: true,
+    contract: {
+      cycles: {
+        kondratieff: {
+          phase_table: {
+            disputed: true,
+            phases: [
+              { phase: 'recovery', from: '1982', to: '1991' },
+              { phase: 'prosperity', from: '1991', to: '2005' },
+              { phase: 'recession', from: '2005', to: '2019' },
+              { phase: 'depression', from: '2019', to: '2030' },
+            ],
+          },
+          phase_table_version: 'kd.v1',
+          evidence_level: 'B',
+        },
+      },
+    },
+  };
+
+  it('当前段/距段末/口径读契约，相位位置与半段读 nesting_view', async () => {
+    mockFetch({
+      '/api/theory/contract': contractPayload,
+      '/api/cycle/theory': {
+        ...theoryPayload,
+        data: {
+          ...theoryPayload.data,
+          nesting_view: {
+            layers: [{ cycle: 'kondratieff', phase_deg: 334.8, phase_half: 'second' }],
+          },
+        },
+      },
+    });
+    renderWithQuery(<CycleCurves currentYear={2025} />);
+
+    expect(await screen.findByText('萧条 2019–2030')).toBeInTheDocument();
+    expect(screen.getByText('334.8°')).toBeInTheDocument();
+    expect(screen.getByText('5.0 年')).toBeInTheDocument();
+    expect(screen.getByText('kd.v1 · 争议')).toBeInTheDocument();
+    expect(screen.getByText('后半')).toBeInTheDocument();
+    expect(screen.queryByText(/^目标价/)).toBeNull();
+  });
+
+  it('nesting_view 缺失时相位位置显「—」、半段显未定，不补造', async () => {
+    mockFetch({ '/api/theory/contract': contractPayload, '/api/cycle/theory': theoryPayload });
+    renderWithQuery(<CycleCurves currentYear={2025} />);
+
+    expect(await screen.findByText('萧条 2019–2030')).toBeInTheDocument();
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('半段未定').length).toBeGreaterThanOrEqual(1);
   });
 });
 
