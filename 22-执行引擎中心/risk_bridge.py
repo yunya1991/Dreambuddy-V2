@@ -25,9 +25,31 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 _RISK_DIR = _REPO_ROOT / "13-通用风控模块"
 _RISK_CAPITAL_DIR = _RISK_DIR / "risk_capital"
 
-MAX_NOTIONAL_USDT = 100.0
-MAX_LEVERAGE = 3
-MIN_NOTIONAL_USDT = 100.0  # OKX 实盘最低名义金额（硬约束 VM-1796197782058）
+
+def _env_positive_float(name: str, default: float) -> float:
+    """金额类上限/下限：env 可覆盖；非数字或非正数回默认（默认等于现值）。"""
+    raw = os.environ.get(name, "").strip()
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
+def _resolve_max_leverage(default: int = 3) -> int:
+    """杠杆硬上限：env `22_MAX_LEVERAGE` 可覆盖（1~7），非法值回默认 3。"""
+    raw = os.environ.get("22_MAX_LEVERAGE", "").strip()
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return max(1, min(7, value))
+
+
+MAX_NOTIONAL_USDT = _env_positive_float("22_MAX_NOTIONAL_USDT", 100.0)
+MAX_LEVERAGE = _resolve_max_leverage()
+# OKX 实盘最低名义金额（硬约束 VM-1796197782058）
+MIN_NOTIONAL_USDT = _env_positive_float("22_MIN_NOTIONAL_USDT", 100.0)
 DEFAULT_EQUITY = float(os.environ.get("22_RISK_EQUITY_DEFAULT", "10000"))
 
 # 22 注册表 asset_class → 40 宏观约束 asset_class 命名归一化（仅列不一致项；

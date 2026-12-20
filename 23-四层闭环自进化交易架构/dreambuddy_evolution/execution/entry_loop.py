@@ -26,11 +26,10 @@ from .decision_signal import (
 
 _DEFAULT_CONFIG: dict[str, Any] = {
     "budget_per_coin": 2000.0,
-    # 名义地板 200U = 40U 保证金 × 5x：单笔保证金严格不低于 40U
-    # （本地 10U 级测试可显式传 config 覆盖 min_notional）
+    # 名义地板 200U（杠杆 3x 时约 67U 保证金）；本地 10U 级测试可显式传 config 覆盖
     "min_notional": 200.0,
     "min_notional_probe": 200.0,
-    # 名义上限 750U = 150U 保证金 × 5x：单笔下单保证金控制在 80-150U 区间上界
+    # 名义上限 750U（杠杆 3x 时约 250U 保证金）；阶段 2 可按类覆盖
     "max_notional": 750.0,
     # 杠杆与 40 leverage_cap / 22 MAX_LEVERAGE 对齐（2026-12-12 方案A：2→3）
     "leverage": 3,
@@ -44,6 +43,51 @@ _DEFAULT_CONFIG: dict[str, Any] = {
     "sl_floor_pct": 0.04,
     "tp_floor_pct": 0.12,
 }
+
+# 按类名义上限 env（阶段 1/2 用；未设置时回落 config["max_notional"]）
+_MAX_NOTIONAL_ENV_BY_CLASS: dict[str, str] = {
+    "crypto_usdt": "EVOLUTION_MAX_NOTIONAL_CRYPTO_USDT",
+    "us_stock": "EVOLUTION_MAX_NOTIONAL_US_STOCK",
+    "precious_metal": "EVOLUTION_MAX_NOTIONAL_PRECIOUS_METAL",
+}
+
+
+def _env_positive_float(name: str, default: float) -> float:
+    """env 金额读数；非数字或非正数回默认（阶段 0 默认等于现值）。"""
+    raw = str(os.getenv(name, "")).strip()
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
+def _env_config_overrides() -> dict[str, Any]:
+    """定容五参数 env 覆盖（未设置时逐项等于现值）。"""
+    return {
+        "budget_per_coin": _env_positive_float(
+            "EVOLUTION_BUDGET_PER_COIN", _DEFAULT_CONFIG["budget_per_coin"]
+        ),
+        "min_notional": _env_positive_float(
+            "EVOLUTION_MIN_NOTIONAL", _DEFAULT_CONFIG["min_notional"]
+        ),
+        "min_notional_probe": _env_positive_float(
+            "EVOLUTION_MIN_NOTIONAL_PROBE", _DEFAULT_CONFIG["min_notional_probe"]
+        ),
+        "max_notional": _env_positive_float(
+            "EVOLUTION_MAX_NOTIONAL", _DEFAULT_CONFIG["max_notional"]
+        ),
+        "explore_margin_cap": _env_positive_float(
+            "EVOLUTION_EXPLORE_MARGIN_CAP", _DEFAULT_CONFIG["explore_margin_cap"]
+        ),
+        "sl_floor_pct": _env_positive_float(
+            "EVOLUTION_SL_FLOOR_PCT", _DEFAULT_CONFIG["sl_floor_pct"]
+        ),
+        "tp_floor_pct": _env_positive_float(
+            "EVOLUTION_TP_FLOOR_PCT", _DEFAULT_CONFIG["tp_floor_pct"]
+        ),
+    }
+
 
 _LONG_ALIASES = {"long", "buy", "up", "open_long", "light_long"}
 _SHORT_ALIASES = {"short", "sell", "down", "open_short", "light_short"}
@@ -114,6 +158,7 @@ class EvolutionEntryLoop:
             )
 
         self._cfg = dict(_DEFAULT_CONFIG)
+        self._cfg.update(_env_config_overrides())
         if config:
             self._cfg.update(config)
 
@@ -464,6 +509,15 @@ class EvolutionEntryLoop:
         return False, ""
 
     # ── 定容 ──────────────────────────────────────────────────────
+    def _max_notional_for(self, coin_cls: str) -> float:
+        """按类名义上限：该类 env > 配置 `max_notional`（默认 750）。"""
+        env_name = _MAX_NOTIONAL_ENV_BY_CLASS.get(str(coin_cls))
+        if env_name:
+            override = _env_positive_float(env_name, 0.0)
+            if override > 0:
+                return override
+        return float(self._cfg["max_notional"])
+
     def _size(self, ctx: dict[str, Any]) -> dict[str, Any]:
         _sym = ctx["symbol"]
         _inst = ctx["inst_id"]
@@ -545,7 +599,7 @@ class EvolutionEntryLoop:
                 )
         _notional *= _cap_mode
 
-        _max_notional = float(self._cfg["max_notional"])
+        _max_notional = self._max_notional_for(_coin_cls)
         if _notional > _max_notional:
             self._log(
                 f"[P2-S4b] {_sym} 仓位 {_notional:.1f}U > 最大 {_max_notional}U，钳位至上限",

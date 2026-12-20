@@ -1,0 +1,21 @@
+    "budget_per_coin": 2000.0,
+    # 名义地板 200U = 40U 保证金 × 5x：单笔保证金严格不低于 40U
+    # （本地 10U 级测试可显式传 config 覆盖 min_notional）
+    "min_notional": 200.0,
+    "min_notional_probe": 200.0,
+    # 名义上限 750U = 150U 保证金 × 5x：单笔下单保证金控制在 80-150U 区间上界
+    "max_notional": 750.0,
+    # 杠杆与 40 leverage_cap / 22 MAX_LEVERAGE 对齐（2026-12-12 方案A：2→3）
+    "leverage": 3,
+    # 探索币种（Quantum 档小币）单币保证金上限，避免小币名义过大放大风险
+    "explore_margin_cap": 300.0,
+    "subpool_max": 5,
+    "probe_max": 2,
+    "max_direction_ratio": 0.70,
+    "direction_ratio_min_positions": 3,
+    "probe_min_sz_buffer": 1.2,
+    "sl_floor_pct": 0.04,
+68:        1H 对数收益 std × sqrt(24) → 日波动率；threshold = clamp(1.20 + 25σ_d, 1.30, 2.50)。
+80:            return float(max(1.30, min(2.50, 1.20 + 25.0 * sigma_day)))
+30:_RIPPLE_CALIB_BASE = _env_positive_float("EVOLUTION_RIPPLE_CAL_BASE", 1.20)
+103:            raw = _RIPPLE_CALIB_BASE + _RIPPLE_CALIB_K * sigma_day

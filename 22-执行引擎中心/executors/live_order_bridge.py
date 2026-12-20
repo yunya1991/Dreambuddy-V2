@@ -83,7 +83,19 @@ def _load_max_notional() -> float:
 
 
 MAX_NOTIONAL_USDT = _load_max_notional()
-MAX_LEVERAGE = 3
+
+
+def _resolve_max_leverage(default: int = 3) -> int:
+    """杠杆硬上限：env `22_MAX_LEVERAGE` 可覆盖（1~7），非法值回默认 3。"""
+    raw = os.environ.get("22_MAX_LEVERAGE", "").strip()
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return max(1, min(7, value))
+
+
+MAX_LEVERAGE = _resolve_max_leverage()
 MAX_POSITIONS = _load_max_positions()
 MAX_NOTIONAL_BY_CLASS: dict[str, float] = {
     str(k): float(v) for k, v in (_REGISTRY.get("max_notional_by_class") or {}).items()

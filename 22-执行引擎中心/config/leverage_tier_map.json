@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "description": "双链路杠杆档位映射（22 单点定义）。阶段0只允许 mode=fixed；阶段2改 tiered 并按分链分位数标定 p40/p75。",
+  "mode": "fixed",
+  "fixed": 3,
+  "tiers": {
+    "probe": 3,
+    "low": 3,
+    "mid": 5,
+    "high": 7
+  },
+  "p40": 0.55,
+  "p75": 0.7,
+  "high_vol_downgrade": true,
+  "min_leverage": 1,
+  "max_leverage": 7
+}

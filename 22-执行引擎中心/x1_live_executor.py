@@ -68,7 +68,19 @@ MAX_NOTIONAL_BY_CLASS: dict[str, float] = {
 NOTIONAL_FLOOR_BY_CLASS: dict[str, float] = {
     str(k): float(v) for k, v in (_REGISTRY.get("notional_floor_by_class") or {}).items()
 }
-MAX_LEVERAGE = 3
+
+
+def _resolve_max_leverage(default: int = 3) -> int:
+    """杠杆硬上限：env `22_MAX_LEVERAGE` 可覆盖（1~7），非法值回默认 3。"""
+    raw = os.environ.get("22_MAX_LEVERAGE", "").strip()
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return max(1, min(7, value))
+
+
+MAX_LEVERAGE = _resolve_max_leverage()
 # 单笔最低保证金（USDT）：名义 = 保证金 × 杠杆。0 表示不启用。
 MIN_MARGIN_USDT = float(_REGISTRY.get("min_margin_usdt") or 0)
 # SL/TP 最终兜底：仅当注册表 sl_tp 配置缺失时生效。

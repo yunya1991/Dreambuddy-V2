@@ -1,0 +1,626 @@
+diff --git a/22-执行引擎中心/executors/live_order_bridge.py b/22-执行引擎中心/executors/live_order_bridge.py
+index 4fa25fb55a..8d2760dc33 100644
+--- a/22-执行引擎中心/executors/live_order_bridge.py
++++ b/22-执行引擎中心/executors/live_order_bridge.py
+@@ -83,7 +83,17 @@ def _load_max_notional() -> float:
+ 
+ 
+ MAX_NOTIONAL_USDT = _load_max_notional()
+-MAX_LEVERAGE = 3
++def _resolve_max_leverage(default: int = 3) -> int:
++    """杠杆硬上限：env `22_MAX_LEVERAGE` 可覆盖（1~7），非法值回默认 3。"""
++    raw = os.environ.get("22_MAX_LEVERAGE", "").strip()
++    try:
++        value = int(raw)
++    except (TypeError, ValueError):
++        return default
++    return max(1, min(7, value))
++
++
++MAX_LEVERAGE = _resolve_max_leverage()
+ MAX_POSITIONS = _load_max_positions()
+ MAX_NOTIONAL_BY_CLASS: dict[str, float] = {
+     str(k): float(v) for k, v in (_REGISTRY.get("max_notional_by_class") or {}).items()
+diff --git a/22-执行引擎中心/risk_bridge.py b/22-执行引擎中心/risk_bridge.py
+index cca4181657..d4b2f5c228 100644
+--- a/22-执行引擎中心/risk_bridge.py
++++ b/22-执行引擎中心/risk_bridge.py
+@@ -25,9 +25,30 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
+ _RISK_DIR = _REPO_ROOT / "13-通用风控模块"
+ _RISK_CAPITAL_DIR = _RISK_DIR / "risk_capital"
+ 
+-MAX_NOTIONAL_USDT = 100.0
+-MAX_LEVERAGE = 3
+-MIN_NOTIONAL_USDT = 100.0  # OKX 实盘最低名义金额（硬约束 VM-1796197782058）
++def _env_positive_float(name: str, default: float) -> float:
++    """金额类上限/下限：env 可覆盖；非数字或非正数回默认（默认等于现值）。"""
++    raw = os.environ.get(name, "").strip()
++    try:
++        value = float(raw)
++    except (TypeError, ValueError):
++        return default
++    return value if value > 0 else default
++
++
++def _resolve_max_leverage(default: int = 3) -> int:
++    """杠杆硬上限：env `22_MAX_LEVERAGE` 可覆盖（1~7），非法值回默认 3。"""
++    raw = os.environ.get("22_MAX_LEVERAGE", "").strip()
++    try:
++        value = int(raw)
++    except (TypeError, ValueError):
++        return default
++    return max(1, min(7, value))
++
++
++MAX_NOTIONAL_USDT = _env_positive_float("22_MAX_NOTIONAL_USDT", 100.0)
++MAX_LEVERAGE = _resolve_max_leverage()
++# OKX 实盘最低名义金额（硬约束 VM-1796197782058）
++MIN_NOTIONAL_USDT = _env_positive_float("22_MIN_NOTIONAL_USDT", 100.0)
+ DEFAULT_EQUITY = float(os.environ.get("22_RISK_EQUITY_DEFAULT", "10000"))
+ 
+ # 22 注册表 asset_class → 40 宏观约束 asset_class 命名归一化（仅列不一致项；
+diff --git a/22-执行引擎中心/trade_execution_gateway.py b/22-执行引擎中心/trade_execution_gateway.py
+index 894d15e372..b555fe682e 100644
+--- a/22-执行引擎中心/trade_execution_gateway.py
++++ b/22-执行引擎中心/trade_execution_gateway.py
+@@ -1080,7 +1080,10 @@ class TradeExecutionGateway:
+         return avail
+ 
+     def _required_margin_usdt(self, sig: FinalDecisionSignal, sz: Any) -> Optional[float]:
+-        """估算本单所需保证金：notional / leverage（缺省 5×，与 23 entry_loop 一致）。"""
++        """估算本单所需保证金：notional / 杠杆。
++
++        杠杆优先级（T0.6）：set_leverage 回读值 > payload.leverage > env 默认 5。
++        """
+         payload = sig.payload if isinstance(sig.payload, dict) else {}
+         notional = float(payload.get("notional_usdt") or 0.0)
+         if notional <= 0 and sz is not None:
+@@ -1092,14 +1095,40 @@ class TradeExecutionGateway:
+                 notional = abs(float(sz)) * _px * ct_val(sig.symbol)
+         if notional <= 0:
+             return None
+-        try:
+-            leverage = float(payload.get("leverage") or os.getenv("EXECUTION_MARGIN_LEVERAGE", "5"))
+-        except (TypeError, ValueError):
+-            leverage = 5.0
++        leverage = self._effective_leverage(sig, payload)
+         if leverage <= 0:
+             leverage = 1.0
+         return notional / leverage
+ 
++    def _effective_leverage(
++        self, sig: FinalDecisionSignal, payload: Dict[str, Any]
++    ) -> float:
++        """本单保证金口径杠杆：回读值 > payload > env 默认 5。"""
++        cache = getattr(self, "_evolution_leverage_cache", None)
++        key = str(
++            getattr(sig, "decision_id", None) or getattr(sig, "signal_id", None) or ""
++        )
++        if isinstance(cache, dict) and key:
++            entry = cache.get(key)
++            if isinstance(entry, dict):
++                try:
++                    readback = float(entry.get("leverage") or 0)
++                except (TypeError, ValueError):
++                    readback = 0.0
++                if readback > 0:
++                    return readback
++        try:
++            declared = float(payload.get("leverage") or 0)
++        except (TypeError, ValueError):
++            declared = 0.0
++        if declared > 0:
++            return declared
++        try:
++            default = float(os.getenv("EXECUTION_MARGIN_LEVERAGE", "5"))
++        except (TypeError, ValueError):
++            default = 5.0
++        return default if default > 0 else 5.0
++
+     def _precheck_margin(self, sig: FinalDecisionSignal, sz: Any) -> Optional[ExecutionResult]:
+         """开仓前可用保证金校验：不足则本地拒单，不下发交易所（避免连败与无效重试）。"""
+         if str(os.getenv("EXECUTION_MARGIN_PRECHECK", "on")).strip().lower() in (
+@@ -1980,6 +2009,9 @@ class TradeExecutionGateway:
+ 
+             sig_for_exec = _dc.replace(sig, sz=final_sz, sl_px=_sl_px, tp_px=_tp_px)
+ 
++        # T0.6：预检前先拿杠杆（回读值优先），保证金按实际杠杆估算
++        self._apply_evolution_leverage(sig_for_exec)
++
+         _margin_deny = self._precheck_margin(sig_for_exec, final_sz)
+         if _margin_deny is not None:
+             self._audit(sig, _margin_deny)
+@@ -2317,6 +2349,9 @@ class TradeExecutionGateway:
+         - 其他 → place_order（side：long→buy, short→sell；平仓时反向）
+         sz 按 position_modifier 缩放。
+         """
++        # 23 域开仓前同步交易所杠杆（T0.5：EVOLUTION_SET_LEVERAGE 默认关，FAIL-OPEN）
++        self._apply_evolution_leverage(sig)
++
+         sz = sig.sz
+         if sz is not None and position_modifier != 1.0:
+             sz = float(sz) * position_modifier
+@@ -2432,6 +2467,179 @@ class TradeExecutionGateway:
+             pass
+         return "px"
+ 
++    # ── 23 域杠杆下发（T0.5）────────────────────────────────────────
++    def _evolution_set_leverage_enabled(self) -> bool:
++        raw = str(os.environ.get("EVOLUTION_SET_LEVERAGE", "")).strip().lower()
++        return raw in {"1", "true", "on", "yes"}
++
++    def _open_position_row(self, sig: FinalDecisionSignal) -> Optional[Dict[str, Any]]:
++        """查同标的同方向已有持仓；查询失败返回 None（FAIL-OPEN）。"""
++        fn = getattr(self._okx, "get_positions", None)
++        if not callable(fn):
++            return None
++        try:
++            data = fn() or {}
++        except Exception as exc:  # noqa: BLE001 — 查询失败不阻断下单
++            logger.warning("[Gateway] 杠杆持仓查询失败(FAIL-OPEN): %s", exc)
++            return None
++        if not data.get("ok"):
++            return None
++        want_side = str(sig.pos_side or ("long" if sig.direction == "long" else "short"))
++        for row in data.get("positions") or []:
++            inst = str(row.get("inst_id") or row.get("instId") or "")
++            if inst and inst != str(sig.symbol):
++                continue
++            try:
++                qty = abs(float(row.get("pos") if "pos" in row else row.get("qty") or 0))
++            except (TypeError, ValueError):
++                continue
++            side = str(row.get("pos_side") or row.get("posSide") or "")
++            if qty > 1e-12 and (not side or side == want_side):
++                return row
++        return None
++
++    def _apply_evolution_leverage(self, sig: FinalDecisionSignal) -> Optional[Dict[str, Any]]:
++        """23 开仓前同步交易所杠杆；开关默认关，任何异常都不阻断下单。"""
++        if sig.source != "23-evolution":
++            return None
++        if str(sig.action or "").lower() in _CLOSE_ACTIONS:
++            return None
++        if not self._evolution_set_leverage_enabled():
++            return None
++
++        key = str(
++            getattr(sig, "decision_id", None)
++            or getattr(sig, "signal_id", None)
++            or id(sig)
++        )
++        cache = getattr(self, "_evolution_leverage_cache", None)
++        if isinstance(cache, dict) and key in cache:
++            return cache[key]
++
++        payload = sig.payload if isinstance(sig.payload, dict) else {}
++        tier = payload.get("tier")
++        vol_regime = payload.get("vol_regime")
++        try:
++            from leverage_tier import resolve_leverage
++
++            target = int(resolve_leverage(tier, sig.confidence, vol_regime))
++        except Exception as exc:  # noqa: BLE001 — 档位解析失败按 3x
++            logger.warning("[Gateway] 杠杆档位解析失败，按 3x: %s", exc)
++            target = 3
++
++        # 跨域冲突裁决：同标的同方向已有持仓 → 沿用现有杠杆，禁止覆盖
++        held = self._open_position_row(sig)
++        if held is not None:
++            try:
++                before = int(held.get("lever") or 0) or None
++            except (TypeError, ValueError):
++                before = None
++            self._audit_set_leverage(
++                sig, tier, before, target, before, "skipped", "existing_position"
++            )
++            return self._remember_evolution_leverage(
++                key,
++                {
++                    "leverage": before or target,
++                    "skipped": True,
++                    "reason": "existing_position",
++                },
++            )
++
++        fn = getattr(self._okx, "set_leverage", None)
++        if not callable(fn):
++            self._audit_set_leverage(
++                sig, tier, None, target, None, "skipped", "okx_set_leverage_missing"
++            )
++            return self._remember_evolution_leverage(
++                key,
++                {
++                    "leverage": min(target, 3),
++                    "skipped": True,
++                    "reason": "okx_set_leverage_missing",
++                },
++            )
++
++        pos_side = str(sig.pos_side or ("long" if sig.direction == "long" else "short"))
++        try:
++            res = fn(inst_id=sig.symbol, lever=target, pos_side=pos_side)
++        except Exception as exc:  # noqa: BLE001 — 杠杆设置失败不阻断下单
++            self._audit_set_leverage(
++                sig, tier, None, target, None, "error", f"exception:{exc}"[:200]
++            )
++            # 回读失败：按 min(声明, 3) 保守预检，避免高估杠杆导致保证金低估
++            return self._remember_evolution_leverage(
++                key,
++                {
++                    "leverage": min(target, 3),
++                    "skipped": True,
++                    "reason": "set_leverage_exception",
++                },
++            )
++
++        after = None
++        if isinstance(res, dict):
++            try:
++                after = int(res.get("lever") or 0) or None
++            except (TypeError, ValueError):
++                after = None
++        ok = bool(isinstance(res, dict) and res.get("ok"))
++        reason = "" if ok else str((res or {}).get("error") or (res or {}).get("msg") or "")
++        self._audit_set_leverage(
++            sig, tier, None, target, after, "ok" if ok else "error", reason[:200]
++        )
++        return self._remember_evolution_leverage(
++            key,
++            {
++                "leverage": after or target,
++                "skipped": False,
++                "result": "ok" if ok else "error",
++            },
++        )
++
++    def _remember_evolution_leverage(self, key: str, value: Dict[str, Any]) -> Dict[str, Any]:
++        """缓存本单有效杠杆（预检同口径）；上限 512 条，防长跑泄漏。"""
++        cache = getattr(self, "_evolution_leverage_cache", None)
++        if not isinstance(cache, dict):
++            cache = {}
++            self._evolution_leverage_cache = cache
++        if len(cache) > 512:
++            cache.clear()
++        cache[key] = value
++        return value
++
++    def _audit_set_leverage(
++        self,
++        sig: FinalDecisionSignal,
++        tier: Any,
++        before: Optional[int],
++        target: int,
++        after: Optional[int],
++        result: str,
++        reason: str,
++    ) -> None:
++        record = {
++            "ts": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
++            "type": "set_leverage",
++            "domain": "23",
++            "source": sig.source,
++            "decision_id": getattr(sig, "decision_id", None),
++            "symbol": sig.symbol,
++            "pos_side": sig.pos_side or ("long" if sig.direction == "long" else "short"),
++            "tier": tier,
++            "confidence": sig.confidence,
++            "before_lever": before,
++            "target_lever": target,
++            "after_lever": after,
++            "result": result,
++            "reason": reason,
++        }
++        try:
++            with open(self._audit_path, "a", encoding="utf-8") as f:
++                f.write(json.dumps(record, ensure_ascii=False) + "\n")
++        except OSError as exc:
++            logger.warning("set_leverage audit write failed: %s", exc)
++
+     def _audit(
+         self,
+         sig: FinalDecisionSignal,
+diff --git a/22-执行引擎中心/x1_live_executor.py b/22-执行引擎中心/x1_live_executor.py
+index 9c683e0f90..925b84e55f 100644
+--- a/22-执行引擎中心/x1_live_executor.py
++++ b/22-执行引擎中心/x1_live_executor.py
+@@ -68,7 +68,17 @@ MAX_NOTIONAL_BY_CLASS: dict[str, float] = {
+ NOTIONAL_FLOOR_BY_CLASS: dict[str, float] = {
+     str(k): float(v) for k, v in (_REGISTRY.get("notional_floor_by_class") or {}).items()
+ }
+-MAX_LEVERAGE = 3
++def _resolve_max_leverage(default: int = 3) -> int:
++    """杠杆硬上限：env `22_MAX_LEVERAGE` 可覆盖（1~7），非法值回默认 3。"""
++    raw = os.environ.get("22_MAX_LEVERAGE", "").strip()
++    try:
++        value = int(raw)
++    except (TypeError, ValueError):
++        return default
++    return max(1, min(7, value))
++
++
++MAX_LEVERAGE = _resolve_max_leverage()
+ # 单笔最低保证金（USDT）：名义 = 保证金 × 杠杆。0 表示不启用。
+ MIN_MARGIN_USDT = float(_REGISTRY.get("min_margin_usdt") or 0)
+ # SL/TP 最终兜底：仅当注册表 sl_tp 配置缺失时生效。
+diff --git a/23-四层闭环自进化交易架构/dreambuddy_evolution/engines/ripple_engine.py b/23-四层闭环自进化交易架构/dreambuddy_evolution/engines/ripple_engine.py
+index e19bc5c9a1..13efa31fcb 100644
+--- a/23-四层闭环自进化交易架构/dreambuddy_evolution/engines/ripple_engine.py
++++ b/23-四层闭环自进化交易架构/dreambuddy_evolution/engines/ripple_engine.py
+@@ -16,6 +16,23 @@ import numpy as np
+ logger = logging.getLogger(__name__)
+ 
+ 
++def _env_positive_float(name: str, default: float) -> float:
++    """env 数值读数；非数字或非正数回默认（阶段 0 默认等于现值）。"""
++    raw = str(os.getenv(name, "")).strip()
++    try:
++        value = float(raw)
++    except (TypeError, ValueError):
++        return default
++    return value if value > 0 else default
++
++
++# 放量门槛动态校准：threshold = clamp(BASE + K×σ_d, MIN, MAX)
++_RIPPLE_CALIB_BASE = _env_positive_float("EVOLUTION_RIPPLE_CAL_BASE", 1.20)
++_RIPPLE_CALIB_K = _env_positive_float("EVOLUTION_RIPPLE_CAL_SIGMA_K", 25.0)
++_RIPPLE_CALIB_MIN = _env_positive_float("EVOLUTION_RIPPLE_CAL_CLAMP_MIN", 1.30)
++_RIPPLE_CALIB_MAX = _env_positive_float("EVOLUTION_RIPPLE_CAL_CLAMP_MAX", 2.50)
++
++
+ class RippleEngine:
+     """涟漪扩散引擎 — 外察式先验扫描，每K线触发"""
+ 
+@@ -65,7 +82,8 @@ class RippleEngine:
+     def calibrate_vol_threshold(self, close: Any, lookback_days: int = 20) -> float:
+         """按 20 日已实现波动率动态校准放量门槛。
+ 
+-        1H 对数收益 std × sqrt(24) → 日波动率；threshold = clamp(1.20 + 25σ_d, 1.30, 2.50)。
++        1H 对数收益 std × sqrt(24) → 日波动率；
++        threshold = clamp(BASE + K×σ_d, MIN, MAX)，默认 clamp(1.20 + 25σ_d, 1.30, 2.50)。
+         低波动品种降低门槛（放量 2 倍本就更罕见），高波动品种提高门槛，避免误触发。
+         数据不足 48 根 → 返回实例/环境默认值。
+         """
+@@ -77,7 +95,13 @@ class RippleEngine:
+             window = lr[-min(lr.size, 24 * lookback_days) :]
+             sigma_1h = float(np.std(window))
+             sigma_day = sigma_1h * math.sqrt(24.0)
+-            return float(max(1.30, min(2.50, 1.20 + 25.0 * sigma_day)))
++            # MIN > MAX 视为配置损坏，FAIL-CLOSED 回仓库默认区间
++            if _RIPPLE_CALIB_MIN <= _RIPPLE_CALIB_MAX:
++                lo, hi = _RIPPLE_CALIB_MIN, _RIPPLE_CALIB_MAX
++            else:
++                lo, hi = 1.30, 2.50
++            raw = _RIPPLE_CALIB_BASE + _RIPPLE_CALIB_K * sigma_day
++            return float(max(lo, min(hi, raw)))
+         except Exception as e:
+             logger.debug("[FO] calibrate_vol_threshold fail: %s", e)
+             return self._vol_ratio_threshold
+diff --git a/23-四层闭环自进化交易架构/dreambuddy_evolution/execution/decision_signal.py b/23-四层闭环自进化交易架构/dreambuddy_evolution/execution/decision_signal.py
+index 5783ba3509..f6acbb964e 100644
+--- a/23-四层闭环自进化交易架构/dreambuddy_evolution/execution/decision_signal.py
++++ b/23-四层闭环自进化交易架构/dreambuddy_evolution/execution/decision_signal.py
+@@ -28,11 +28,29 @@ SOURCE = "23-evolution"
+ _RUNTIME_DIR = Path(__file__).resolve().parents[2] / "runtime"
+ _TTL_MIN = float(os.getenv("EVOLUTION_SIGNAL_TTL_MIN", "15"))
+ 
+-# tier 分层 SL/TP（与 11 执行侧原逻辑对齐：ATR 倍数 + 硬下限）
+-_TIER_SL_ATR_MULT = {"probe": 4.0, "standard": 4.5, "trend": 5.0}
+-_TIER_TP_PCT = {"probe": 0.12, "standard": 0.135, "trend": 0.15}
+-_SL_FLOOR_PCT = 0.04
+-_TP_FLOOR_PCT = 0.12
++def _env_positive_float(name: str, default: float) -> float:
++    """env 数值读数；非数字或非正数回默认（阶段 0 默认等于现值）。"""
++    raw = str(os.getenv(name, "")).strip()
++    try:
++        value = float(raw)
++    except (TypeError, ValueError):
++        return default
++    return value if value > 0 else default
++
++
++# tier 分层 SL/TP（与 11 执行侧原逻辑对齐：ATR 倍数 + 硬下限）；env 可覆盖
++_TIER_SL_ATR_MULT = {
++    "probe": _env_positive_float("EVOLUTION_SL_ATR_MULT_PROBE", 4.0),
++    "standard": _env_positive_float("EVOLUTION_SL_ATR_MULT_STANDARD", 4.5),
++    "trend": _env_positive_float("EVOLUTION_SL_ATR_MULT_TREND", 5.0),
++}
++_TIER_TP_PCT = {
++    "probe": _env_positive_float("EVOLUTION_TP_PCT_PROBE", 0.12),
++    "standard": _env_positive_float("EVOLUTION_TP_PCT_STANDARD", 0.135),
++    "trend": _env_positive_float("EVOLUTION_TP_PCT_TREND", 0.15),
++}
++_SL_FLOOR_PCT = _env_positive_float("EVOLUTION_SL_FLOOR_PCT", 0.04)
++_TP_FLOOR_PCT = _env_positive_float("EVOLUTION_TP_FLOOR_PCT", 0.12)
+ 
+ _VALID_MODES = {"live", "paper", "shadow"}
+ _VALID_HORIZONS = {"minutes", "hours", "days", "weeks"}
+@@ -177,6 +195,7 @@ def build_entry_decision(
+     trace_id: str | None = None,
+     now: datetime | None = None,
+     decision_id: str | None = None,
++    leverage: float | None = None,
+ ) -> dict[str, Any]:
+     """构造 23 域开仓 FinalDecisionSignal。
+ 
+@@ -191,6 +210,10 @@ def build_entry_decision(
+     _sl = float(sl_pct) if sl_pct is not None else _sl_pct_calc
+     _tp = float(tp_pct) if tp_pct is not None else _tp_pct_calc
+     _px = float(price or 0.0)
++    try:
++        _lev = float(leverage) if leverage is not None and float(leverage) > 0 else None
++    except (TypeError, ValueError):
++        _lev = None
+ 
+     sl_px: float | None = None
+     tp_px: float | None = None
+@@ -229,6 +252,7 @@ def build_entry_decision(
+             "tag": "evo23",
+             "notional_usdt": float(notional_usdt or 0.0),
+             "tier": str(tier),
++            "leverage": _lev,
+             "sl_pct": _sl,
+             "tp_pct": _tp,
+             "atr_pct": float(atr_pct or 0.0),
+diff --git a/23-四层闭环自进化交易架构/dreambuddy_evolution/execution/entry_loop.py b/23-四层闭环自进化交易架构/dreambuddy_evolution/execution/entry_loop.py
+index 2044ad019f..dca1c96a60 100644
+--- a/23-四层闭环自进化交易架构/dreambuddy_evolution/execution/entry_loop.py
++++ b/23-四层闭环自进化交易架构/dreambuddy_evolution/execution/entry_loop.py
+@@ -26,11 +26,10 @@ from .decision_signal import (
+ 
+ _DEFAULT_CONFIG: dict[str, Any] = {
+     "budget_per_coin": 2000.0,
+-    # 名义地板 200U = 40U 保证金 × 5x：单笔保证金严格不低于 40U
+-    # （本地 10U 级测试可显式传 config 覆盖 min_notional）
++    # 名义地板 200U（杠杆 3x 时约 67U 保证金）；本地 10U 级测试可显式传 config 覆盖
+     "min_notional": 200.0,
+     "min_notional_probe": 200.0,
+-    # 名义上限 750U = 150U 保证金 × 5x：单笔下单保证金控制在 80-150U 区间上界
++    # 名义上限 750U（杠杆 3x 时约 250U 保证金）；阶段 2 可按类覆盖
+     "max_notional": 750.0,
+     # 杠杆与 40 leverage_cap / 22 MAX_LEVERAGE 对齐（2026-12-12 方案A：2→3）
+     "leverage": 3,
+@@ -45,6 +44,50 @@ _DEFAULT_CONFIG: dict[str, Any] = {
+     "tp_floor_pct": 0.12,
+ }
+ 
++# 按类名义上限 env（阶段 1/2 用；未设置时回落 config["max_notional"]）
++_MAX_NOTIONAL_ENV_BY_CLASS: dict[str, str] = {
++    "crypto_usdt": "EVOLUTION_MAX_NOTIONAL_CRYPTO_USDT",
++    "us_stock": "EVOLUTION_MAX_NOTIONAL_US_STOCK",
++    "precious_metal": "EVOLUTION_MAX_NOTIONAL_PRECIOUS_METAL",
++}
++
++
++def _env_positive_float(name: str, default: float) -> float:
++    """env 金额读数；非数字或非正数回默认（阶段 0 默认等于现值）。"""
++    raw = str(os.getenv(name, "")).strip()
++    try:
++        value = float(raw)
++    except (TypeError, ValueError):
++        return default
++    return value if value > 0 else default
++
++
++def _env_config_overrides() -> dict[str, Any]:
++    """定容五参数 env 覆盖（未设置时逐项等于现值）。"""
++    return {
++        "budget_per_coin": _env_positive_float(
++            "EVOLUTION_BUDGET_PER_COIN", _DEFAULT_CONFIG["budget_per_coin"]
++        ),
++        "min_notional": _env_positive_float(
++            "EVOLUTION_MIN_NOTIONAL", _DEFAULT_CONFIG["min_notional"]
++        ),
++        "min_notional_probe": _env_positive_float(
++            "EVOLUTION_MIN_NOTIONAL_PROBE", _DEFAULT_CONFIG["min_notional_probe"]
++        ),
++        "max_notional": _env_positive_float(
++            "EVOLUTION_MAX_NOTIONAL", _DEFAULT_CONFIG["max_notional"]
++        ),
++        "explore_margin_cap": _env_positive_float(
++            "EVOLUTION_EXPLORE_MARGIN_CAP", _DEFAULT_CONFIG["explore_margin_cap"]
++        ),
++        "sl_floor_pct": _env_positive_float(
++            "EVOLUTION_SL_FLOOR_PCT", _DEFAULT_CONFIG["sl_floor_pct"]
++        ),
++        "tp_floor_pct": _env_positive_float(
++            "EVOLUTION_TP_FLOOR_PCT", _DEFAULT_CONFIG["tp_floor_pct"]
++        ),
++    }
++
+ _LONG_ALIASES = {"long", "buy", "up", "open_long", "light_long"}
+ _SHORT_ALIASES = {"short", "sell", "down", "open_short", "light_short"}
+ _SHORT_ONLY = "SHORT_ONLY"
+@@ -114,6 +157,7 @@ class EvolutionEntryLoop:
+             )
+ 
+         self._cfg = dict(_DEFAULT_CONFIG)
++        self._cfg.update(_env_config_overrides())
+         if config:
+             self._cfg.update(config)
+ 
+@@ -464,6 +508,15 @@ class EvolutionEntryLoop:
+         return False, ""
+ 
+     # ── 定容 ──────────────────────────────────────────────────────
++    def _max_notional_for(self, coin_cls: str) -> float:
++        """按类名义上限：该类 env > 配置 `max_notional`（默认 750）。"""
++        env_name = _MAX_NOTIONAL_ENV_BY_CLASS.get(str(coin_cls))
++        if env_name:
++            override = _env_positive_float(env_name, 0.0)
++            if override > 0:
++                return override
++        return float(self._cfg["max_notional"])
++
+     def _size(self, ctx: dict[str, Any]) -> dict[str, Any]:
+         _sym = ctx["symbol"]
+         _inst = ctx["inst_id"]
+@@ -545,7 +598,7 @@ class EvolutionEntryLoop:
+                 )
+         _notional *= _cap_mode
+ 
+-        _max_notional = float(self._cfg["max_notional"])
++        _max_notional = self._max_notional_for(_coin_cls)
+         if _notional > _max_notional:
+             self._log(
+                 f"[P2-S4b] {_sym} 仓位 {_notional:.1f}U > 最大 {_max_notional}U，钳位至上限",
+diff --git a/23-四层闭环自进化交易架构/dreambuddy_evolution/gene_data/cv_gate_state.json b/23-四层闭环自进化交易架构/dreambuddy_evolution/gene_data/cv_gate_state.json
+index fdf0d4ddb2..e01d5df1d3 100644
+--- a/23-四层闭环自进化交易架构/dreambuddy_evolution/gene_data/cv_gate_state.json
++++ b/23-四层闭环自进化交易架构/dreambuddy_evolution/gene_data/cv_gate_state.json
+@@ -1,23 +1,23 @@
+ {
+   "baseline_dim": "fundamental",
+   "head_multipliers": {
+-    "1": 0.810889,
+-    "5": 0.810889,
+-    "7": 0.810889,
+-    "0": 1.984001,
+-    "2": 1.984001,
+-    "4": 1.984001,
+-    "3": 0.765651,
+-    "6": 0.765651
++    "1": 0.1,
++    "5": 0.1,
++    "7": 0.1,
++    "0": 2.0,
++    "2": 2.0,
++    "4": 2.0,
++    "3": 0.1,
++    "6": 0.1
+   },
+-  "divergence_count": 3,
+-  "last_reestimate_time": 1797469361.6790104,
+-  "sample_count_since_last_reestimate": 984,
++  "divergence_count": 20,
++  "last_reestimate_time": 1797585801.9745865,
++  "sample_count_since_last_reestimate": 1331,
+   "pending_reestimate": "fundamental",
+   "sprt": {
+-    "n": 1,
+-    "k": 1,
+-    "log_lambda": -0.2623642644674911
++    "n": 17,
++    "k": 17,
++    "log_lambda": -4.46019249594735
+   },
+   "schema_version": 2,
+   "symbols": {
+@@ -61,5 +61,5 @@
+       }
+     }
+   },
+-  "updated_at": 1797560551.4541779
++  "updated_at": 1797713382.3784814
+ }
+\ No newline at end of file
+diff --git a/23-四层闭环自进化交易架构/dreambuddy_evolution/gene_data/factor_head_mask_override.json b/23-四层闭环自进化交易架构/dreambuddy_evolution/gene_data/factor_head_mask_override.json
+index 205d1f796d..ed7e23cb7b 100644
+--- a/23-四层闭环自进化交易架构/dreambuddy_evolution/gene_data/factor_head_mask_override.json
++++ b/23-四层闭环自进化交易架构/dreambuddy_evolution/gene_data/factor_head_mask_override.json
+@@ -1,3 +1,3 @@
+ {
+-  "C1": 0.64
++  "C1": 0.1
+ }
+\ No newline at end of file

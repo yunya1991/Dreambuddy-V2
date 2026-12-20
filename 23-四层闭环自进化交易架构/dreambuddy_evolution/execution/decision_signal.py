@@ -28,11 +28,30 @@ SOURCE = "23-evolution"
 _RUNTIME_DIR = Path(__file__).resolve().parents[2] / "runtime"
 _TTL_MIN = float(os.getenv("EVOLUTION_SIGNAL_TTL_MIN", "15"))
 
-# tier 分层 SL/TP（与 11 执行侧原逻辑对齐：ATR 倍数 + 硬下限）
-_TIER_SL_ATR_MULT = {"probe": 4.0, "standard": 4.5, "trend": 5.0}
-_TIER_TP_PCT = {"probe": 0.12, "standard": 0.135, "trend": 0.15}
-_SL_FLOOR_PCT = 0.04
-_TP_FLOOR_PCT = 0.12
+
+def _env_positive_float(name: str, default: float) -> float:
+    """env 数值读数；非数字或非正数回默认（阶段 0 默认等于现值）。"""
+    raw = str(os.getenv(name, "")).strip()
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
+# tier 分层 SL/TP（与 11 执行侧原逻辑对齐：ATR 倍数 + 硬下限）；env 可覆盖
+_TIER_SL_ATR_MULT = {
+    "probe": _env_positive_float("EVOLUTION_SL_ATR_MULT_PROBE", 4.0),
+    "standard": _env_positive_float("EVOLUTION_SL_ATR_MULT_STANDARD", 4.5),
+    "trend": _env_positive_float("EVOLUTION_SL_ATR_MULT_TREND", 5.0),
+}
+_TIER_TP_PCT = {
+    "probe": _env_positive_float("EVOLUTION_TP_PCT_PROBE", 0.12),
+    "standard": _env_positive_float("EVOLUTION_TP_PCT_STANDARD", 0.135),
+    "trend": _env_positive_float("EVOLUTION_TP_PCT_TREND", 0.15),
+}
+_SL_FLOOR_PCT = _env_positive_float("EVOLUTION_SL_FLOOR_PCT", 0.04)
+_TP_FLOOR_PCT = _env_positive_float("EVOLUTION_TP_FLOOR_PCT", 0.12)
 
 _VALID_MODES = {"live", "paper", "shadow"}
 _VALID_HORIZONS = {"minutes", "hours", "days", "weeks"}
@@ -177,6 +196,7 @@ def build_entry_decision(
     trace_id: str | None = None,
     now: datetime | None = None,
     decision_id: str | None = None,
+    leverage: float | None = None,
 ) -> dict[str, Any]:
     """构造 23 域开仓 FinalDecisionSignal。
 
@@ -191,6 +211,10 @@ def build_entry_decision(
     _sl = float(sl_pct) if sl_pct is not None else _sl_pct_calc
     _tp = float(tp_pct) if tp_pct is not None else _tp_pct_calc
     _px = float(price or 0.0)
+    try:
+        _lev = float(leverage) if leverage is not None and float(leverage) > 0 else None
+    except (TypeError, ValueError):
+        _lev = None
 
     sl_px: float | None = None
     tp_px: float | None = None
@@ -229,6 +253,7 @@ def build_entry_decision(
             "tag": "evo23",
             "notional_usdt": float(notional_usdt or 0.0),
             "tier": str(tier),
+            "leverage": _lev,
             "sl_pct": _sl,
             "tp_pct": _tp,
             "atr_pct": float(atr_pct or 0.0),

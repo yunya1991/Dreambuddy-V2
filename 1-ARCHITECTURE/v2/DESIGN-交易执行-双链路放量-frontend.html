@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>双链路放量参数对照（示例）</title>
+<style>
+  :root{
+    --bg:#f7f8fa; --card:#fff; --line:#e5e7eb; --text:#1f2328; --muted:#6b7280;
+    --up:#0f766e; --down:#b45309; --hold:#6b7280;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+  header{padding:28px 32px 8px}
+  h1{margin:0 0 6px;font-size:20px;font-weight:600}
+  .sub{color:var(--muted);font-size:13px}
+  .wrap{padding:16px 32px 40px;display:grid;gap:20px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px 20px}
+  .card h2{margin:0 0 4px;font-size:15px;font-weight:600;display:flex;align-items:center;gap:8px}
+  .badge{font-size:11px;font-weight:500;padding:2px 8px;border-radius:999px;background:#eef2ff;color:#4338ca}
+  .badge.demo{background:#fff7ed;color:#9a3412}
+  .note{color:var(--muted);font-size:12px;margin:0 0 12px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-weight:500;font-size:12px;background:#fafafa}
+  td.num{font-variant-numeric:tabular-nums}
+  .tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:6px;border:1px solid var(--line);color:var(--muted)}
+  .up{color:var(--up);font-weight:600}
+  .hold{color:var(--hold)}
+  .tiers{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:8px}
+  .tier{border:1px solid var(--line);border-radius:8px;padding:12px;background:#fcfcfd}
+  .tier b{display:block;font-size:13px;margin-bottom:4px}
+  .tier span{font-size:12px;color:var(--muted)}
+  .tier .lev{font-size:22px;font-weight:700;color:var(--up);font-variant-numeric:tabular-nums}
+  footer{padding:0 32px 32px;color:var(--muted);font-size:12px;line-height:1.8}
+  code{background:#f3f4f6;padding:0 4px;border-radius:4px;font-size:12px}
+  @media (max-width:760px){.tiers{grid-template-columns:1fr}header,.wrap,footer{padding-left:16px;padding-right:16px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>双链路放量参数对照</h1>
+  <div class="sub">23-四层闭环自进化交易架构 · 50→13→22 主神经网络链｜SPEC v0.2 · 2026-12-20</div>
+</header>
+
+<div class="wrap">
+
+  <section class="card">
+    <h2>杠杆档位映射 <span class="badge">本次新增</span><span class="badge demo">示例规则</span></h2>
+    <p class="note">单位：倍。probe 档固定 3x；高波动制度（20 日 σ 超阈值或 vol_ratio ≥ 2.0）降一档。</p>
+    <div class="tiers">
+      <div class="tier"><b>probe / conf &lt; 0.55</b><span class="lev">3x</span><span>探索与弱信号</span></div>
+      <div class="tier"><b>0.55 ≤ conf &lt; 0.70</b><span class="lev">5x</span><span>标准信号</span></div>
+      <div class="tier"><b>conf ≥ 0.70</b><span class="lev">7x</span><span>强信号</span></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>23 域 · 阶段 1 灰度 <span class="badge demo">示例</span></h2>
+    <p class="note">金额单位：USDT 名义。当前值取自 <code>entry_loop._DEFAULT_CONFIG</code>。上限 1500 是主约束，预算 4000 仅在 u_open &lt; 0.375 时生效。</p>
+    <table>
+      <thead><tr><th>参数</th><th>当前</th><th>目标</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>budget_per_coin</td><td class="num">2,000</td><td class="num up">4,000</td><td>单币预算上限</td></tr>
+        <tr><td>min_notional</td><td class="num">200</td><td class="num up">400</td><td>开仓地板</td></tr>
+        <tr><td>max_notional</td><td class="num">750</td><td class="num up">1,500</td><td>单笔名义上限（实际卡点）</td></tr>
+        <tr><td>explore_margin_cap</td><td class="num">300</td><td class="num hold">保持 300</td><td>300×3=900 &gt; 750，现状已恒冗余，翻倍无意义</td></tr>
+        <tr><td>leverage</td><td class="num">3</td><td class="num up">3 / 5 / 7</td><td>网关侧新增 set_leverage + payload.leverage</td></tr>
+        <tr><td>SL ATR 倍数</td><td class="num">4.0 / 4.5 / 5.0</td><td class="num up">4.5 / 5.0 / 5.5</td><td>硬顶 0.45 ÷ 杠杆，7x 实际约 6.4%</td></tr>
+        <tr><td>SL / TP 地板</td><td class="num">4% / 12%</td><td class="num up">5% / 15%</td><td>低波不被扫损</td></tr>
+        <tr><td>ripple 放量门槛</td><td class="num">1.30 ~ 2.50</td><td class="num up">1.10 ~ 2.00</td><td>允许更高波动入场</td></tr>
+        <tr><td>subpool_max / probe_max</td><td class="num">5 / 2</td><td class="num hold">不变</td><td>并发不放大</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>50 链 · 阶段 2 <span class="badge demo">示例</span></h2>
+    <p class="note">金额单位：USDT 名义 / 权益比例。当前值取自 <code>capital_allocator.json</code>、<code>live_symbols.json</code>、22 常量。default_pct 仅冷启动生效，缓存币走 Kelly（6%~50%）。</p>
+    <table>
+      <thead><tr><th>参数</th><th>当前</th><th>目标</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>PACA default_pct</td><td class="num">10%</td><td class="num up">20%</td><td>实际单笔金额来源</td></tr>
+        <tr><td>min / max_position_pct</td><td class="num">3% / 25%</td><td class="num up">6% / 50%</td><td>单笔区间</td></tr>
+        <tr><td>max_total_exposure</td><td class="num">80%</td><td class="num hold">80%</td><td>总敞口天棚不翻倍</td></tr>
+        <tr><td>max_notional</td><td class="num">500</td><td class="num up">1,000</td><td>类别上限同调</td></tr>
+        <tr><td>notional_floor</td><td class="num">200</td><td class="num up">400</td><td>高价标的取整地板</td></tr>
+        <tr><td>min_margin_usdt</td><td class="num">40</td><td class="num up">80</td><td>最低保证金</td></tr>
+        <tr><td>MAX_LEVERAGE（3 处）</td><td class="num">3</td><td class="num up">7（env 可覆盖）</td><td>便于免部署回滚</td></tr>
+        <tr><td>40 leverage_cap</td><td class="num">3.0 / risk_off 2.0</td><td class="num up">7.0 / 4.0</td><td>包络值，随 ENFORCE 生效</td></tr>
+        <tr><td>40 per_symbol_pct</td><td class="num">18%</td><td class="num up">30%</td><td>不取 36%：3 笔同类已超 per_class</td></tr>
+        <tr><td>40 per_class / gross</td><td class="num">crypto 45%~25%<br/>gross 65%~50%</td><td class="num hold">不翻倍</td><td>总敞口天棚，启用 40 后 per_class 是新卡点</td></tr>
+        <tr><td>SL ATR 倍数 / 上限</td><td class="num">2× / 8% / 16%</td><td class="num up">2.5× / 9.5% / 19%</td><td>严守 22 的 &lt;10 / &lt;20，SL 硬顶 0.45 ÷ 杠杆</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>阶段 1 → 阶段 2 放行门禁</h2>
+    <p class="note">对比窗口：灰度前后各 7 天。任一硬门禁不达标即回滚。</p>
+    <table>
+      <thead><tr><th>指标</th><th>门槛</th><th>类型</th></tr></thead>
+      <tbody>
+        <tr><td>强平 / 爆仓</td><td class="num">0 次</td><td><span class="tag">硬门禁</span></td></tr>
+        <tr><td>最大回撤</td><td class="num">≤ 基线 × 1.25</td><td><span class="tag">硬门禁</span></td></tr>
+        <tr><td>单笔最大亏损</td><td class="num">≤ 权益 × 8%</td><td><span class="tag">硬门禁</span></td></tr>
+        <tr><td>保证金占用峰值</td><td class="num">&lt; 70%</td><td><span class="tag">硬门禁</span></td></tr>
+        <tr><td>实际杠杆回读命中率</td><td class="num">100%</td><td><span class="tag">硬门禁</span></td></tr>
+        <tr><td>跨域杠杆覆盖次数</td><td class="num">0 次</td><td><span class="tag">硬门禁</span></td></tr>
+        <tr><td>floor_rejected 占比</td><td class="num">≤ 基线 × 1.5</td><td><span class="tag">软门禁</span></td></tr>
+        <tr><td>按币 final_position_pct</td><td class="num">P50 达基线 1.6~2.0 倍</td><td><span class="tag">软门禁</span></td></tr>
+        <tr><td>13 volatility_modifier</td><td class="num">与基线一致</td><td><span class="tag">软门禁</span></td></tr>
+        <tr><td>成交率 / 滑点</td><td class="num">≥ 基线 95% / 不劣化 20%</td><td><span class="tag">软门禁</span></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+</div>
+
+<footer>
+  免责：本页所有数值为方案示例与代码现状对照（SPEC v0.2），非实时仓位、非收益承诺；实际执行以 SPEC 定稿与云端配置为准。
+  金额单位 USDT，比例单位为账户权益百分比，杠杆单位为倍。本页为验收对照看板，不是产品页面，不含交易操作入口。
+</footer>
+</body>
+</html>

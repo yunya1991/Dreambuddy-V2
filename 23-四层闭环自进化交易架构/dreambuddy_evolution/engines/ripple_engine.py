@@ -16,6 +16,23 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 
+def _env_positive_float(name: str, default: float) -> float:
+    """env 数值读数；非数字或非正数回默认（阶段 0 默认等于现值）。"""
+    raw = str(os.getenv(name, "")).strip()
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
+# 放量门槛动态校准：threshold = clamp(BASE + K×σ_d, MIN, MAX)
+_RIPPLE_CALIB_BASE = _env_positive_float("EVOLUTION_RIPPLE_CAL_BASE", 1.20)
+_RIPPLE_CALIB_K = _env_positive_float("EVOLUTION_RIPPLE_CAL_SIGMA_K", 25.0)
+_RIPPLE_CALIB_MIN = _env_positive_float("EVOLUTION_RIPPLE_CAL_CLAMP_MIN", 1.30)
+_RIPPLE_CALIB_MAX = _env_positive_float("EVOLUTION_RIPPLE_CAL_CLAMP_MAX", 2.50)
+
+
 class RippleEngine:
     """涟漪扩散引擎 — 外察式先验扫描，每K线触发"""
 
@@ -65,7 +82,8 @@ class RippleEngine:
     def calibrate_vol_threshold(self, close: Any, lookback_days: int = 20) -> float:
         """按 20 日已实现波动率动态校准放量门槛。
 
-        1H 对数收益 std × sqrt(24) → 日波动率；threshold = clamp(1.20 + 25σ_d, 1.30, 2.50)。
+        1H 对数收益 std × sqrt(24) → 日波动率；
+        threshold = clamp(BASE + K×σ_d, MIN, MAX)，默认 clamp(1.20 + 25σ_d, 1.30, 2.50)。
         低波动品种降低门槛（放量 2 倍本就更罕见），高波动品种提高门槛，避免误触发。
         数据不足 48 根 → 返回实例/环境默认值。
         """
@@ -77,7 +95,13 @@ class RippleEngine:
             window = lr[-min(lr.size, 24 * lookback_days) :]
             sigma_1h = float(np.std(window))
             sigma_day = sigma_1h * math.sqrt(24.0)
-            return float(max(1.30, min(2.50, 1.20 + 25.0 * sigma_day)))
+            # MIN > MAX 视为配置损坏，FAIL-CLOSED 回仓库默认区间
+            if _RIPPLE_CALIB_MIN <= _RIPPLE_CALIB_MAX:
+                lo, hi = _RIPPLE_CALIB_MIN, _RIPPLE_CALIB_MAX
+            else:
+                lo, hi = 1.30, 2.50
+            raw = _RIPPLE_CALIB_BASE + _RIPPLE_CALIB_K * sigma_day
+            return float(max(lo, min(hi, raw)))
         except Exception as e:
             logger.debug("[FO] calibrate_vol_threshold fail: %s", e)
             return self._vol_ratio_threshold

@@ -1080,7 +1080,10 @@ class TradeExecutionGateway:
         return avail
 
     def _required_margin_usdt(self, sig: FinalDecisionSignal, sz: Any) -> Optional[float]:
-        """估算本单所需保证金：notional / leverage（缺省 5×，与 23 entry_loop 一致）。"""
+        """估算本单所需保证金：notional / 杠杆。
+
+        杠杆优先级（T0.6）：set_leverage 回读值 > payload.leverage > env 默认 5。
+        """
         payload = sig.payload if isinstance(sig.payload, dict) else {}
         notional = float(payload.get("notional_usdt") or 0.0)
         if notional <= 0 and sz is not None:
@@ -1092,13 +1095,35 @@ class TradeExecutionGateway:
                 notional = abs(float(sz)) * _px * ct_val(sig.symbol)
         if notional <= 0:
             return None
-        try:
-            leverage = float(payload.get("leverage") or os.getenv("EXECUTION_MARGIN_LEVERAGE", "5"))
-        except (TypeError, ValueError):
-            leverage = 5.0
+        leverage = self._effective_leverage(sig, payload)
         if leverage <= 0:
             leverage = 1.0
         return notional / leverage
+
+    def _effective_leverage(self, sig: FinalDecisionSignal, payload: Dict[str, Any]) -> float:
+        """本单保证金口径杠杆：回读值 > payload > env 默认 5。"""
+        cache = getattr(self, "_evolution_leverage_cache", None)
+        key = str(getattr(sig, "decision_id", None) or getattr(sig, "signal_id", None) or "")
+        if isinstance(cache, dict) and key:
+            entry = cache.get(key)
+            if isinstance(entry, dict):
+                try:
+                    readback = float(entry.get("leverage") or 0)
+                except (TypeError, ValueError):
+                    readback = 0.0
+                if readback > 0:
+                    return readback
+        try:
+            declared = float(payload.get("leverage") or 0)
+        except (TypeError, ValueError):
+            declared = 0.0
+        if declared > 0:
+            return declared
+        try:
+            default = float(os.getenv("EXECUTION_MARGIN_LEVERAGE", "5"))
+        except (TypeError, ValueError):
+            default = 5.0
+        return default if default > 0 else 5.0
 
     def _precheck_margin(self, sig: FinalDecisionSignal, sz: Any) -> Optional[ExecutionResult]:
         """开仓前可用保证金校验：不足则本地拒单，不下发交易所（避免连败与无效重试）。"""
@@ -1980,6 +2005,9 @@ class TradeExecutionGateway:
 
             sig_for_exec = _dc.replace(sig, sz=final_sz, sl_px=_sl_px, tp_px=_tp_px)
 
+        # T0.6：预检前先拿杠杆（回读值优先），保证金按实际杠杆估算
+        self._apply_evolution_leverage(sig_for_exec)
+
         _margin_deny = self._precheck_margin(sig_for_exec, final_sz)
         if _margin_deny is not None:
             self._audit(sig, _margin_deny)
@@ -2317,6 +2345,9 @@ class TradeExecutionGateway:
         - 其他 → place_order（side：long→buy, short→sell；平仓时反向）
         sz 按 position_modifier 缩放。
         """
+        # 23 域开仓前同步交易所杠杆（T0.5：EVOLUTION_SET_LEVERAGE 默认关，FAIL-OPEN）
+        self._apply_evolution_leverage(sig)
+
         sz = sig.sz
         if sz is not None and position_modifier != 1.0:
             sz = float(sz) * position_modifier
@@ -2431,6 +2462,175 @@ class TradeExecutionGateway:
         except (TypeError, ValueError):
             pass
         return "px"
+
+    # ── 23 域杠杆下发（T0.5）────────────────────────────────────────
+    def _evolution_set_leverage_enabled(self) -> bool:
+        raw = str(os.environ.get("EVOLUTION_SET_LEVERAGE", "")).strip().lower()
+        return raw in {"1", "true", "on", "yes"}
+
+    def _open_position_row(self, sig: FinalDecisionSignal) -> Optional[Dict[str, Any]]:
+        """查同标的同方向已有持仓；查询失败返回 None（FAIL-OPEN）。"""
+        fn = getattr(self._okx, "get_positions", None)
+        if not callable(fn):
+            return None
+        try:
+            data = fn() or {}
+        except Exception as exc:  # noqa: BLE001 — 查询失败不阻断下单
+            logger.warning("[Gateway] 杠杆持仓查询失败(FAIL-OPEN): %s", exc)
+            return None
+        if not data.get("ok"):
+            return None
+        want_side = str(sig.pos_side or ("long" if sig.direction == "long" else "short"))
+        for row in data.get("positions") or []:
+            inst = str(row.get("inst_id") or row.get("instId") or "")
+            if inst and inst != str(sig.symbol):
+                continue
+            try:
+                qty = abs(float(row.get("pos") if "pos" in row else row.get("qty") or 0))
+            except (TypeError, ValueError):
+                continue
+            side = str(row.get("pos_side") or row.get("posSide") or "")
+            if qty > 1e-12 and (not side or side == want_side):
+                return row
+        return None
+
+    def _apply_evolution_leverage(self, sig: FinalDecisionSignal) -> Optional[Dict[str, Any]]:
+        """23 开仓前同步交易所杠杆；开关默认关，任何异常都不阻断下单。"""
+        if sig.source != "23-evolution":
+            return None
+        if str(sig.action or "").lower() in _CLOSE_ACTIONS:
+            return None
+        if not self._evolution_set_leverage_enabled():
+            return None
+
+        key = str(getattr(sig, "decision_id", None) or getattr(sig, "signal_id", None) or id(sig))
+        cache = getattr(self, "_evolution_leverage_cache", None)
+        if isinstance(cache, dict) and key in cache:
+            return cache[key]
+
+        payload = sig.payload if isinstance(sig.payload, dict) else {}
+        tier = payload.get("tier")
+        vol_regime = payload.get("vol_regime")
+        try:
+            from leverage_tier import resolve_leverage
+
+            target = int(resolve_leverage(tier, sig.confidence, vol_regime))
+        except Exception as exc:  # noqa: BLE001 — 档位解析失败按 3x
+            logger.warning("[Gateway] 杠杆档位解析失败，按 3x: %s", exc)
+            target = 3
+
+        # 跨域冲突裁决：同标的同方向已有持仓 → 沿用现有杠杆，禁止覆盖
+        held = self._open_position_row(sig)
+        if held is not None:
+            try:
+                before = int(held.get("lever") or 0) or None
+            except (TypeError, ValueError):
+                before = None
+            self._audit_set_leverage(
+                sig, tier, before, target, before, "skipped", "existing_position"
+            )
+            return self._remember_evolution_leverage(
+                key,
+                {
+                    "leverage": before or target,
+                    "skipped": True,
+                    "reason": "existing_position",
+                },
+            )
+
+        fn = getattr(self._okx, "set_leverage", None)
+        if not callable(fn):
+            self._audit_set_leverage(
+                sig, tier, None, target, None, "skipped", "okx_set_leverage_missing"
+            )
+            return self._remember_evolution_leverage(
+                key,
+                {
+                    "leverage": min(target, 3),
+                    "skipped": True,
+                    "reason": "okx_set_leverage_missing",
+                },
+            )
+
+        pos_side = str(sig.pos_side or ("long" if sig.direction == "long" else "short"))
+        try:
+            res = fn(inst_id=sig.symbol, lever=target, pos_side=pos_side)
+        except Exception as exc:  # noqa: BLE001 — 杠杆设置失败不阻断下单
+            self._audit_set_leverage(
+                sig, tier, None, target, None, "error", f"exception:{exc}"[:200]
+            )
+            # 回读失败：按 min(声明, 3) 保守预检，避免高估杠杆导致保证金低估
+            return self._remember_evolution_leverage(
+                key,
+                {
+                    "leverage": min(target, 3),
+                    "skipped": True,
+                    "reason": "set_leverage_exception",
+                },
+            )
+
+        after = None
+        if isinstance(res, dict):
+            try:
+                after = int(res.get("lever") or 0) or None
+            except (TypeError, ValueError):
+                after = None
+        ok = bool(isinstance(res, dict) and res.get("ok"))
+        reason = "" if ok else str((res or {}).get("error") or (res or {}).get("msg") or "")
+        self._audit_set_leverage(
+            sig, tier, None, target, after, "ok" if ok else "error", reason[:200]
+        )
+        return self._remember_evolution_leverage(
+            key,
+            {
+                "leverage": after or target,
+                "skipped": False,
+                "result": "ok" if ok else "error",
+            },
+        )
+
+    def _remember_evolution_leverage(self, key: str, value: Dict[str, Any]) -> Dict[str, Any]:
+        """缓存本单有效杠杆（预检同口径）；上限 512 条，防长跑泄漏。"""
+        cache = getattr(self, "_evolution_leverage_cache", None)
+        if not isinstance(cache, dict):
+            cache = {}
+            self._evolution_leverage_cache = cache
+        if len(cache) > 512:
+            cache.clear()
+        cache[key] = value
+        return value
+
+    def _audit_set_leverage(
+        self,
+        sig: FinalDecisionSignal,
+        tier: Any,
+        before: Optional[int],
+        target: int,
+        after: Optional[int],
+        result: str,
+        reason: str,
+    ) -> None:
+        record = {
+            "ts": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "type": "set_leverage",
+            "domain": "23",
+            "source": sig.source,
+            "decision_id": getattr(sig, "decision_id", None),
+            "symbol": sig.symbol,
+            "pos_side": sig.pos_side or ("long" if sig.direction == "long" else "short"),
+            "tier": tier,
+            "confidence": sig.confidence,
+            "before_lever": before,
+            "target_lever": target,
+            "after_lever": after,
+            "result": result,
+            "reason": reason,
+        }
+        try:
+            with open(self._audit_path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except OSError as exc:
+            logger.warning("set_leverage audit write failed: %s", exc)
 
     def _audit(
         self,
