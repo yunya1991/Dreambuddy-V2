@@ -20,8 +20,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from adapters.constraint_loader import _record_degraded
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SIGNAL_PATH = (
@@ -37,6 +40,31 @@ _BUS_SOURCES = ("43-strategic", "strategic_extension")
 _CLASS_ALIASES = {"crypto": "crypto_usdt"}
 
 _CAP_FIELDS = ("short_count_cap", "long_count_cap", "asset_count_cap")
+
+
+def _parse_ts(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _signal_ignore_reason(data: dict[str, Any]) -> str:
+    """43 信号准入校验（与 13 constraint_envelope 同口径）。
+
+    shadow=true → 影子信号不具备实盘约束权；role=constraint → 非方向源；
+    已过期 → 不得继续钳位。返回空串表示可用。
+    """
+    if data.get("shadow") is True:
+        return "strategic_shadow_ignored"
+    if data.get("role") == "constraint":
+        return "strategic_role_constraint_ignored"
+    expires = _parse_ts(data.get("expires_at"))
+    if expires is not None and datetime.now(timezone.utc) > expires:
+        return "strategic_expired"
+    return ""
 
 
 def _canonical_class(asset_class: object) -> str:
@@ -71,62 +99,83 @@ def _extract_envelope(group: object) -> dict[str, Any] | None:
     return envelope
 
 
-def _read_signal_file(path: Path, asset_class: str) -> dict[str, Any] | None:
+def _read_signal_file(path: Path, asset_class: str) -> tuple[dict[str, Any] | None, str]:
     try:
         if not path.exists():
-            return None
+            return None, ""
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None
+        return None, ""
     if not isinstance(data, dict):
-        return None
+        return None, ""
+    reason = _signal_ignore_reason(data)
+    if reason:
+        return None, reason
     payload = data.get("payload") if isinstance(data.get("payload"), dict) else {}
     per_class = payload.get("per_asset_class") or data.get("per_asset_class") or {}
-    return _extract_envelope(per_class.get(asset_class))
+    return _extract_envelope(per_class.get(asset_class)), ""
 
 
-def _read_bus_envelope(path: Path, asset_class: str) -> dict[str, Any] | None:
+def _read_bus_envelope(path: Path, asset_class: str) -> tuple[dict[str, Any] | None, str]:
     try:
         if not path.exists():
-            return None
+            return None, ""
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None
+        return None, ""
     signals = data.get("signals") if isinstance(data, dict) else None
     if not isinstance(signals, list):
-        return None
+        return None, ""
+    reason = ""
     for sig in signals:
         if not isinstance(sig, dict) or sig.get("source") not in _BUS_SOURCES:
+            continue
+        ignore = _signal_ignore_reason(sig)
+        if ignore:
+            reason = reason or ignore
             continue
         payload = sig.get("payload") if isinstance(sig.get("payload"), dict) else {}
         per_class = payload.get("per_asset_class") or sig.get("per_asset_class") or {}
         envelope = _extract_envelope(per_class.get(asset_class))
         if envelope is not None:
-            return envelope
-    return None
+            return envelope, ""
+    return None, reason
 
 
 def load_envelope(
     asset_class: str,
     signal_path: str | Path | None = None,
     bus_path: str | Path | None = None,
-) -> dict[str, Any] | None:
-    """读取 43 约束包络；文件损坏/缺失时回退 42 总线；均不可用返回 None。"""
+    return_reason: bool = False,
+) -> dict[str, Any] | None | tuple[dict[str, Any] | None, str]:
+    """读取 43 约束包络；文件损坏/缺失时回退 42 总线；均不可用返回 None。
+
+    43 信号准入校验与 13 域 constraint_envelope 同口径：shadow=true、role=constraint、
+    已过期的一律不作为约束来源（40 才是唯一宏观权威）。return_reason=True 时返回
+    (envelope, reason)，供上层把“为什么忽略”写进审计。
+    """
     signal = Path(signal_path) if signal_path else DEFAULT_SIGNAL_PATH
     bus = Path(bus_path) if bus_path else DEFAULT_BUS_PATH
     candidates = [asset_class]
     canonical = _canonical_class(asset_class)
     if canonical != asset_class:
         candidates.insert(0, canonical)
+    reason = ""
     for name in candidates:
-        envelope = _read_signal_file(signal, name)
+        envelope, why = _read_signal_file(signal, name)
         if envelope is not None:
-            return envelope
+            return (envelope, "") if return_reason else envelope
+        reason = reason or why
     for name in candidates:
-        envelope = _read_bus_envelope(bus, name)
+        envelope, why = _read_bus_envelope(bus, name)
         if envelope is not None:
-            return envelope
-    return None
+            return (envelope, "") if return_reason else envelope
+        reason = reason or why
+    if reason:
+        _record_degraded(
+            "50", "direction_gate", reason, f"asset_class={asset_class} signal ignored"
+        )
+    return (None, reason) if return_reason else None
 
 
 def load_open_positions(
@@ -174,6 +223,7 @@ def evaluate(
     envelope: dict[str, Any] | None,
     positions: list[dict[str, Any]] | None,
     inst_to_class: dict[str, str] | None = None,
+    envelope_reason: str = "",
 ) -> dict[str, Any]:
     """判断该标的当前方向能否新增。
 
@@ -197,7 +247,10 @@ def evaluate(
     if side not in ("long", "short"):
         return {"allowed": True, "reason": "not_directional", "degraded": "", "stats": stats}
     if envelope is None or positions is None:
-        missing = "envelope_missing" if envelope is None else "ledger_unavailable"
+        if envelope is None:
+            missing = envelope_reason or "envelope_missing"
+        else:
+            missing = "ledger_unavailable"
         return {"allowed": True, "reason": "fail_open", "degraded": missing, "stats": stats}
 
     stats.update(

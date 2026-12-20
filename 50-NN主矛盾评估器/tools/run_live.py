@@ -409,14 +409,17 @@ def run(
         # 方向敞口闸门（止血）：读 43 包络 short/long/asset 计数上限 + net_bias，
         # 结合 22 账本本域持仓，拦截超限方向；只拦新增，不翻转、不平仓。
         if asset_class not in envelope_cache:
-            envelope_cache[asset_class] = load_envelope(asset_class)
+            # 方案 A：43 shadow / role=constraint / 过期信号不得作为实盘约束源（与 13 同口径）
+            envelope_cache[asset_class] = load_envelope(asset_class, return_reason=True)
+        envelope, envelope_reason = envelope_cache[asset_class]
         gate = evaluate_direction_gate(
             inst_id,
             asset_class,
             str(decision.get("direction") or ""),
-            envelope_cache[asset_class],
+            envelope,
             open_positions,
             inst_to_class=_INST_TO_CLASS,
+            envelope_reason=envelope_reason,
         )
         if not gate["allowed"]:
             result["skipped"].append(

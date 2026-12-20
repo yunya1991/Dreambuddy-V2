@@ -433,14 +433,17 @@ def test_direction_gate_blocks_over_cap_short(monkeypatch, tmp_path):
     monkeypatch.setattr(
         run_live,
         "load_envelope",
-        lambda *_a, **_k: {
-            "direction": "long",
-            "short_count_cap": 1,
-            "long_count_cap": 2,
-            "asset_count_cap": 3,
-            "net_bias": -0.2,
-            "tier": "light_defense",
-        },
+        lambda *_a, **_k: (
+            {
+                "direction": "long",
+                "short_count_cap": 1,
+                "long_count_cap": 2,
+                "asset_count_cap": 3,
+                "net_bias": -0.2,
+                "tier": "light_defense",
+            },
+            "",
+        ),
     )
 
     result = run_live.run(tmp_path / "bus.json", tmp_path / "out", ("ARB-USDT-SWAP",), "m-1")
@@ -469,14 +472,17 @@ def test_direction_gate_allows_and_records_audit(monkeypatch, tmp_path):
     monkeypatch.setattr(
         run_live,
         "load_envelope",
-        lambda *_a, **_k: {
-            "direction": "long",
-            "short_count_cap": 1,
-            "long_count_cap": 2,
-            "asset_count_cap": 3,
-            "net_bias": -0.2,
-            "tier": "light_defense",
-        },
+        lambda *_a, **_k: (
+            {
+                "direction": "long",
+                "short_count_cap": 1,
+                "long_count_cap": 2,
+                "asset_count_cap": 3,
+                "net_bias": -0.2,
+                "tier": "light_defense",
+            },
+            "",
+        ),
     )
 
     result = run_live.run(tmp_path / "bus.json", tmp_path / "out", ("ARB-USDT-SWAP",), "m-1")

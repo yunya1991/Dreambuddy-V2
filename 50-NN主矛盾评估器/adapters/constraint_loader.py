@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -85,6 +86,30 @@ def _load_macro_constraint(path: str | Path | None, degraded: list[str]) -> dict
     }
 
 
+def _parse_ts(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _strategic_ignore_reason(data: dict[str, Any]) -> str:
+    """43 信号准入校验（与 13 constraint_envelope 同口径）。
+
+    shadow=true / role=constraint / 已过期 → 不得作为约束来源，权威回落 40。
+    """
+    if data.get("shadow") is True:
+        return "strategic_shadow_ignored"
+    if data.get("role") == "constraint":
+        return "strategic_role_constraint_ignored"
+    expires = _parse_ts(data.get("expires_at"))
+    if expires is not None and datetime.now(timezone.utc) > expires:
+        return "strategic_expired"
+    return ""
+
+
 def load_constraints(
     strategy_mapping_path: str | Path | None = None,
     strategic_extension_path: str | Path | None = None,
@@ -93,6 +118,16 @@ def load_constraints(
     degraded: list[str] = []
     strategy = _load_json(strategy_mapping_path, DEFAULT_STRATEGY_PATH)
     strategic = _load_json(strategic_extension_path, DEFAULT_STRATEGIC_PATH)
+    strategic_ignored = _strategic_ignore_reason(strategic) if strategic else ""
+    if strategic_ignored:
+        degraded.append(strategic_ignored)
+        _record_degraded(
+            "50",
+            "constraint_loader",
+            strategic_ignored,
+            "43 signal ignored, authority falls back to 40 macro constraint",
+        )
+        strategic = {}
     macro_constraint = _load_macro_constraint(macro_constraint_path, degraded)
 
     if not strategy:
@@ -103,7 +138,7 @@ def load_constraints(
             "bridge_closed_using_defaults",
             "strategy_mapping.json missing, using DEFAULT_BAND",
         )
-    if not strategic:
+    if not strategic and not strategic_ignored:
         degraded.append("strategic_extension_missing")
         _record_degraded(
             "50",

@@ -52,3 +52,34 @@ def test_missing_macro_constraint_fails_open(tmp_path):
     )
     assert clamp_position(c, 80, "crypto_usdt") == 80.0
     assert "macro_constraint_missing" in c["degraded"]
+
+
+def test_strategic_shadow_ignored_falls_back_to_40(tmp_path):
+    """方案 A：43 shadow 时其 position_band/caps 不生效，权威回落 40。"""
+    sig = tmp_path / "strategic_extension_signal.json"
+    sig.write_text(
+        json.dumps(
+            {
+                "shadow": True,
+                "payload": {
+                    "per_asset_class": {
+                        "crypto_usdt": {"position_band": [0, 0], "short_count_cap": 0}
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    macro = _macro(
+        tmp_path,
+        {"gross_exposure_pct": 0.65, "per_class_pct": {"crypto_usdt": 0.55}},
+    )
+    c = load_constraints(
+        strategy_mapping_path=_strategy(tmp_path, band=(10, 80)),
+        strategic_extension_path=str(sig),
+        macro_constraint_path=macro,
+    )
+    assert c["position_band"] == [10, 80]
+    assert c["per_asset_class"] == {}
+    assert "strategic_shadow_ignored" in c["degraded"]
+    assert round(clamp_position(c, 70, "crypto_usdt"), 6) == 55.0

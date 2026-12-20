@@ -291,6 +291,65 @@ def test_load_envelope_bus_fallback(tmp_path):
     assert env["direction"] == "long"
 
 
+def _write_signal(tmp_path, **extra):
+    payload = {
+        "per_asset_class": {
+            "crypto_usdt": {
+                "direction": "long",
+                "short_count_cap": 0,
+                "long_count_cap": 0,
+                "asset_count_cap": 0,
+                "net_bias": 0.0,
+            }
+        }
+    }
+    p = tmp_path / "strategic_extension_signal.json"
+    p.write_text(json.dumps({"payload": payload, **extra}), encoding="utf-8")
+    return p
+
+
+def test_load_envelope_ignores_shadow_signal(tmp_path):
+    """方案 A：43 shadow=true 的影子信号不得作为实盘约束源。"""
+    p = _write_signal(tmp_path, shadow=True)
+    env, reason = load_envelope(
+        "crypto_usdt", signal_path=p, bus_path=tmp_path / "none.json", return_reason=True
+    )
+    assert env is None
+    assert reason == "strategic_shadow_ignored"
+
+
+def test_load_envelope_ignores_expired_signal(tmp_path):
+    p = _write_signal(tmp_path, shadow=False, expires_at="2020-01-01T00:00:00+00:00")
+    env, reason = load_envelope(
+        "crypto_usdt", signal_path=p, bus_path=tmp_path / "none.json", return_reason=True
+    )
+    assert env is None
+    assert reason == "strategic_expired"
+
+
+def test_load_envelope_accepts_live_unexpired_signal(tmp_path):
+    future = (datetime.now(timezone.utc) + timedelta(hours=6)).isoformat()
+    p = _write_signal(tmp_path, shadow=False, expires_at=future)
+    env, reason = load_envelope(
+        "crypto_usdt", signal_path=p, bus_path=tmp_path / "none.json", return_reason=True
+    )
+    assert env is not None and reason == ""
+    assert env["short_count_cap"] == 0
+
+
+def test_evaluate_fail_open_reports_shadow_reason():
+    gate = evaluate(
+        "BTC-USDT-SWAP",
+        "crypto_usdt",
+        "long",
+        None,
+        [],
+        envelope_reason="strategic_shadow_ignored",
+    )
+    assert gate["allowed"] is True
+    assert gate["degraded"] == "strategic_shadow_ignored"
+
+
 def test_class_alias_crypto_reads_crypto_usdt_envelope(tmp_path):
     """22 注册表用 crypto，43 包络用 crypto_usdt，读取需归一。"""
     p = tmp_path / "strategic_extension_signal.json"
