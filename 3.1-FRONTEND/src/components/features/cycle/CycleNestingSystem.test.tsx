@@ -18,6 +18,12 @@ jest.mock('./useTheoryCycle', () => ({
   }),
 }));
 
+// 验证区（V1/V2）自带 react-query 请求，本文件只验证嵌套主视图口径，故隔离
+jest.mock('./CycleNestingEvidence', () => ({
+  CycleNestingEvidence: () => null,
+  default: () => null,
+}));
+
 import { CycleNestingSystem } from './CycleNestingSystem';
 
 function makeNv(overrides: Partial<NestingView> = {}): NestingView {

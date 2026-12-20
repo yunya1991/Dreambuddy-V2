@@ -6,6 +6,7 @@
 
 import { useTheoryCycle } from './useTheoryCycle';
 import type { NestingView, ResonancePair } from './useTheoryCycle';
+import { CycleNestingEvidence } from './CycleNestingEvidence';
 
 const CYCLE_LABEL: Record<string, string> = {
   kondratieff: '康波',
@@ -98,15 +99,24 @@ export function CycleNestingSystem() {
   const data = query.data?.success ? query.data.data : undefined;
   const nv = data?.nesting_view ?? null;
 
+  // 嵌套主视图缺失时只灰显本块；验证区（V1/V2）与 nesting_view 无关，照常渲染
   if (!data) {
-    return <GrayCard title="周期嵌套系统" reason="40 P1b 产物不可用（fail-open，不补造）" />;
+    return (
+      <div className="space-y-2.5">
+        <GrayCard title="周期嵌套系统" reason="40 P1b 产物不可用（fail-open，不补造）" />
+        <CycleNestingEvidence />
+      </div>
+    );
   }
   if (!nv) {
     return (
-      <GrayCard
-        title="周期嵌套系统"
-        reason="产物未包含 nesting_view（旧产物或生成失败）；请重跑 40/scripts/p1b_theory_cycle.py，本页不补造"
-      />
+      <div className="space-y-2.5">
+        <GrayCard
+          title="周期嵌套系统"
+          reason="产物未包含 nesting_view（旧产物或生成失败）；请重跑 40/scripts/p1b_theory_cycle.py，本页不补造"
+        />
+        <CycleNestingEvidence />
+      </div>
     );
   }
 
@@ -299,25 +309,10 @@ export function CycleNestingSystem() {
       </div>
 
       {/* 验证区（只读旁证 · 不计权 · 不写任何产物） */}
-      <div className="grid gap-2 sm:grid-cols-2">
-        <div className="rounded-lg border border-dashed border-slate-700 bg-slate-900/25 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="text-[11px] font-semibold text-slate-300">V1 · 龙头资产统计</div>
-            <span className="rounded-full border border-slate-700 px-1.5 py-0.5 text-[9px] text-slate-500">未接入</span>
-          </div>
-          <div className="mt-1 text-[9.5px] leading-relaxed text-slate-500">
-            依赖「数据研究 · 技术图表 › 核心资产走势」只读路由（当前未接入）。层 → 代表资产只做对照读数，不产生信号、不计权、不改变任何推荐。
-          </div>
-        </div>
-        <div className="rounded-lg border border-dashed border-slate-700 bg-slate-900/25 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="text-[11px] font-semibold text-slate-300">V2 · 新闻聚合</div>
-            <span className="rounded-full border border-slate-700 px-1.5 py-0.5 text-[9px] text-slate-500">未接入</span>
-          </div>
-          <div className="mt-1 text-[9.5px] leading-relaxed text-slate-500">
-            「新闻 › 关键词 / 时间窗」需本地令牌（`/api/news/items` 强制 X-Dreambuddy-Local-Token），浏览器侧不可直连；只作叙事旁证，不进入任何产物、不计权、不触发配置变动。
-          </div>
-        </div>
+      <CycleNestingEvidence />
+
+      <div className="text-[9px] leading-relaxed text-slate-600">
+        验证区只读既有能力（V1 行情 / V2 新闻明细）：两侧均为旁证读数，不写入 40 产物、不参与任何计权、不改变方向与推荐；任一侧缺失时逐行显示「—」，绝不补造。
       </div>
 
       {nv.tech_regime.current && (
