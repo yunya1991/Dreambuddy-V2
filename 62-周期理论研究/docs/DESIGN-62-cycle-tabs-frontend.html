@@ -426,7 +426,8 @@
           <div class="dom">主导层：康波 · 倾向：先防御后技术簇，档位降为 medium</div>
         </div>
       </div>
-      <div class="note">推演只回答"窗口内谁在转段"，不回答"涨多少"；倾向为<b style="color:#e2e8f0">带宽内方向</b>，具体数值由下表 TAA 矩阵给出。</div>
+      <div class="note">推演只回答"窗口内谁在转段"，不回答"涨多少"；倾向为<b style="color:#e2e8f0">带宽内方向</b>，具体数值由下表 TAA 矩阵给出。<br/>
+        实现注（2026-12-20 用户授权）：倾向句由前端按主导层当期相位<b style="color:#e2e8f0">查表 A 取最大正/负两类</b>生成，数值与表 A 完全一致，不插值、不新增方向判断；主导层无表 A 行（如库兹涅茨）时回退 nesting 背景档位并显式标注「背景档位 … 不补造」。康波 lane 用 62 契约 phase_table 人工分期绘制，契约止处不补造。</div>
     </div>
 
     <div class="card">

@@ -5,9 +5,23 @@
 // 红线：前端零统计重算；未签署时目标值只显示整数位；降级不显示替代数值
 
 import type { ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useAllocation } from './useAllocation';
-import { useTheoryCycle } from './useTheoryCycle';
-import { ALLOC_CLASSES } from '@/lib/cycle-allocation';
+import { useTheoryCycle, type MacroLayer } from './useTheoryCycle';
+import { ALLOC_CLASSES, type AllocationPlanView } from '@/lib/cycle-allocation';
+import { queryKey, queryStaleTime } from '@/lib/query-keys';
+import {
+  LANE_LABEL,
+  buildTendency,
+  buildTimeline,
+  buildWindowBullets,
+  monthToYear,
+  type KondratieffPhase,
+  type LaneKey,
+  type LayerInput,
+  type MatrixRow,
+  type PhaseEntry,
+} from '@/lib/cycle-window';
 
 const LABELS: Record<string, string> = {
   CASH: 'CASH 现金',
@@ -45,26 +59,9 @@ function fmtWeight(v: number | null | undefined, acknowledged: boolean): string 
   return acknowledged ? `${v.toFixed(2)}%` : `${Math.round(v)}%`;
 }
 
-function fmtWindow(window: unknown): string {
-  if (!Array.isArray(window) || window.length < 2) return '—';
-  return `${String(window[0])} → ${String(window[1])}`;
-}
-
 function toneClass(v: number | null | undefined): string {
   if (typeof v !== 'number' || !Number.isFinite(v) || v === 0) return 'text-slate-400';
   return v > 0 ? 'text-amber-300' : 'text-sky-300';
-}
-
-function monthDiff(from: Date, to: Date): number {
-  return (to.getFullYear() - from.getFullYear()) * 12 + (to.getMonth() - from.getMonth());
-}
-
-function parseMonth(value: unknown): Date | null {
-  if (typeof value !== 'string' || value.length < 7) return null;
-  const year = Number(value.slice(0, 4));
-  const month = Number(value.slice(5, 7));
-  if (!Number.isFinite(year) || !Number.isFinite(month)) return null;
-  return new Date(year, month - 1, 1);
 }
 
 function Card({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
@@ -79,63 +76,179 @@ function Card({ title, hint, children }: { title: string; hint?: string; childre
   );
 }
 
-/** 窗口推演：只读 theory 投影窗 + nesting_view 主导层，不做任何推断 */
-function WindowCard() {
+/** 窗口推演：只读 theory 投影窗 + 62 契约康波分期 + 表 A（查表取极值），不做价格推断 */
+function WindowCard({ plan }: { plan?: AllocationPlanView }) {
   const { data } = useTheoryCycle();
   const theory = data?.success ? data.data : undefined;
-  const layers = theory?.cycles;
-  const dominance = theory?.nesting_view?.dominance_by_horizon;
-  const now = new Date();
+  const contractQuery = useQuery({
+    queryKey: queryKey('theory', 'contract'),
+    queryFn: async () => {
+      const res = await fetch('/api/theory/contract', { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return (await res.json()) as {
+        contract?: {
+          cycles?: {
+            kondratieff?: {
+              phase_table?: { phases?: Array<{ phase?: string; from?: string; to?: string }>; disputed?: boolean };
+            };
+          };
+        };
+      };
+    },
+    staleTime: queryStaleTime('theory'),
+    retry: false,
+  });
+
+  const kdTable = contractQuery.data?.contract?.cycles?.kondratieff?.phase_table;
+  const kdPhases: KondratieffPhase[] = (kdTable?.phases ?? []).filter(
+    (p): p is KondratieffPhase => Boolean(p?.phase && p?.from && p?.to),
+  );
+  const kdDisputed = kdTable?.disputed === true;
+
+  const nowMonth = new Date().toISOString().slice(0, 7);
+  const cycles = theory?.cycles;
+  const kdMacro = (cycles as unknown as Record<string, MacroLayer | undefined> | undefined)?.kondratieff;
+  const kdNesting = theory?.nesting_view?.layers.find((l) => l.cycle === 'kondratieff');
+
+  const layers: LayerInput[] = (['kondratieff', 'kuznets', 'juglar', 'kitchin'] as LaneKey[]).map((key) => {
+    if (key === 'kondratieff') {
+      return {
+        key,
+        phase: kdMacro?.phase ?? kdNesting?.phase ?? null,
+        meanCycleYears: kdNesting?.period_years ?? null,
+        window: null,
+        phaseSince: null,
+      };
+    }
+    const layer = cycles?.[key];
+    const win = layer?.projection?.window;
+    return {
+      key,
+      phase: layer?.phase ?? null,
+      meanCycleYears: layer?.mean_cycle_years ?? null,
+      window: Array.isArray(win) && win.length >= 2 ? [String(win[0]), String(win[1])] : null,
+      phaseSince: layer?.phase_since ?? null,
+    };
+  });
+
+  const phaseEntries: PhaseEntry[] = (plan?.phases ?? [])
+    .filter((p) => p.cycle && p.phase)
+    .map((p) => ({
+      cycle: p.cycle as string,
+      phase: p.phase as string,
+      lambda: p.lambda,
+      counts_weight: p.counts_weight === true,
+      row_index: p.row_index,
+    }));
+  const matrixRows: MatrixRow[] = (plan?.matrix.rows ?? [])
+    .filter((r) => r.key && r.group && r.phase)
+    .map((r) => ({
+      key: r.key as string,
+      group: r.group as string,
+      phase: r.phase as string,
+      name: r.name ?? (r.key as string),
+      counts_weight: r.counts_weight === true,
+      delta: r.delta,
+    }));
+
+  const lanes = buildTimeline(layers, kdPhases, nowMonth, 10);
+  const nowYear = monthToYear(nowMonth) ?? 2026;
+  const viewYears = 10;
+  const pct = (v: number): number => ((v - nowYear) / viewYears) * 100;
+  const yearTicks = Array.from({ length: 6 }, (_, i) => Math.floor(nowYear) + i * 2);
+
   const horizons = [
     { label: '12 个月窗口', months: 12, dom: '1y' as const },
     { label: '36 个月窗口', months: 36, dom: '3y' as const },
     { label: '10 年窗口', months: 120, dom: '10y' as const },
   ];
-  const rows = (['kuznets', 'juglar', 'kitchin'] as const).map((key) => ({
-    key,
-    phase: layers?.[key]?.phase ?? null,
-    window: layers?.[key]?.projection?.window ?? null,
-  }));
+  const dominance = theory?.nesting_view?.dominance_by_horizon;
+  const fallbackCycle = theory?.nesting_view?.constraint.source_cycle ?? null;
 
   return (
-    <Card title="窗口推演 · 从转折窗到配置倾向" hint="依据上层投影窗，不引入新数据">
+    <Card title="窗口推演 · 从转折窗到配置倾向" hint="依据上层投影窗 + 契约分期，不引入新数据">
       <p className="mb-3 text-[11px] text-slate-500">
-        各层下一转折时间窗（历史均长外推，只给月份区间）；主导层取 nesting_view.dominance_by_horizon，缺失则显示「—」。
+        紫带 = 各层下一转折时间窗（历史均长外推，只给月份区间）；康波带 = 62 契约人工分期
+        {kdDisputed ? '（口径存争议）' : ''}。主导层取 nesting_view.dominance_by_horizon，缺失显示「—」。
       </p>
+
+      {/* 四层时间轴 */}
+      <div className="relative mb-3 h-[118px] rounded-lg border border-slate-800 bg-[#0a1526]">
+        <div className="absolute inset-y-0 left-[64px] right-2">
+          {yearTicks.map((year) => (
+            <span key={year} className="absolute inset-y-0 w-px bg-slate-500/20" style={{ left: `${pct(year)}%` }}>
+              <span className="absolute bottom-1 left-0 -translate-x-1/2 font-mono text-[9px] text-slate-500">{year}</span>
+            </span>
+          ))}
+          <span className="absolute inset-y-0 left-0 w-px bg-slate-200/70" title={`当前 ${nowMonth}`} />
+          {lanes.map((lane, i) => (
+            <div key={lane.key} className="absolute left-0 right-0 h-4" style={{ top: 14 + i * 22 }}>
+              <span className="absolute -left-[58px] w-[56px] text-right text-[9.5px] text-slate-400">{lane.label}</span>
+              {lane.segments.map((seg) => {
+                const a = monthToYear(seg.start);
+                const b = monthToYear(seg.end);
+                if (a === null || b === null || b <= a) return null;
+                const left = pct(a);
+                const width = pct(b) - pct(a);
+                const cls =
+                  seg.kind === 'win'
+                    ? 'bg-violet-400/65 text-[#0b1120] font-semibold'
+                    : seg.kind === 'cur'
+                      ? 'bg-indigo-500/20 border border-indigo-400/40 text-indigo-200'
+                      : 'bg-slate-500/20 text-slate-400';
+                return (
+                  <div
+                    key={`${lane.key}-${seg.start}-${seg.kind}`}
+                    className={`absolute top-0 flex h-4 items-center justify-center overflow-hidden rounded ${cls}`}
+                    style={{ left: `${left}%`, width: `${Math.max(width, 0.4)}%` }}
+                    title={seg.title}
+                  >
+                    {seg.label && width >= 12 ? <span className="truncate px-1 text-[9px]">{seg.label}</span> : null}
+                  </div>
+                );
+              })}
+              {lane.note ? (
+                <span className="absolute right-0 -top-0.5 font-mono text-[8.5px] text-slate-600">{lane.note}</span>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      </div>
+
       <div className="mb-3 grid gap-2 sm:grid-cols-3">
         {horizons.map((h) => {
-          const end = new Date(now.getFullYear(), now.getMonth() + h.months, 1);
-          const inside = rows.filter((row) => {
-            const start = parseMonth(Array.isArray(row.window) ? row.window[0] : null);
-            return start ? monthDiff(now, start) >= 0 && monthDiff(now, start) <= h.months && start <= end : false;
-          });
+          const bullets = buildWindowBullets(h.months, layers, kdPhases, nowMonth);
+          const domKey = dominance?.[h.dom] ?? null;
+          const tendency = buildTendency(domKey, phaseEntries, matrixRows, LABELS, fallbackCycle);
           return (
             <div key={h.label} className="rounded-lg border border-slate-800 bg-slate-950/40 p-3">
-              <div className="text-[11px] font-semibold text-slate-300">{h.label}</div>
-              <div className="mt-1 font-mono text-[10px] text-slate-500">
-                {now.toISOString().slice(0, 7)} → {end.toISOString().slice(0, 7)}
+              <div className="text-[11px] font-semibold text-indigo-200">{h.label}</div>
+              <div className="mt-1 font-mono text-[9.5px] text-slate-500">
+                {nowMonth} → {`${Math.floor((nowYear * 12 + h.months) / 12)}-${String(((nowYear * 12 + h.months) % 12) + 1).padStart(2, '0')}`}
               </div>
-              <ul className="mt-2 space-y-1 text-[11px] text-slate-400">
-                {inside.length === 0 ? (
+              <ul className="mt-2 space-y-1 text-[10.5px] leading-relaxed text-slate-400">
+                {bullets.length === 0 ? (
                   <li className="text-slate-600">窗口内无转折窗（或投影未就绪）</li>
                 ) : (
-                  inside.map((row) => (
-                    <li key={row.key}>
-                      {LAYER_LABEL[row.key]} {fmtWindow(row.window)} 转折窗
-                      {row.phase ? `（当前 ${row.phase}）` : ''}
+                  bullets.map((b) => (
+                    <li key={b.text} className={b.tone === 'kd' ? 'text-amber-200/85' : b.tone === 'win' ? 'text-slate-300' : 'text-slate-500'}>
+                      {b.text}
                     </li>
                   ))
                 )}
               </ul>
-              <div className="mt-2 text-[10px] text-slate-500">
-                主导层：{dominance?.[h.dom] ? LAYER_LABEL[dominance[h.dom] as string] ?? dominance[h.dom] : '—'}
+              <div className="mt-2 text-[10px] text-amber-300/90">
+                主导层：{domKey ? LANE_LABEL[domKey as LaneKey] ?? domKey : '—'}
+                {tendency ? ` · 倾向：${tendency.action}` : ' · 倾向：—（相位缺失）'}
               </div>
+              {tendency ? <div className="mt-0.5 font-mono text-[9px] text-slate-600">{tendency.meta}</div> : null}
             </div>
           );
         })}
       </div>
       <p className="text-[10px] text-slate-500">
-        推演只回答「窗口内谁在转段」，不回答「涨多少」；具体数值由下方表 A / 表 B 给出。
+        推演只回答「窗口内谁在转段」，不回答「涨多少」；倾向句＝按主导层当期相位查表 A 取最大正/负两类（数值与表 A 完全一致，
+        2026-12-20 用户授权的前端查表例外），不是新增方向判断。
       </p>
     </Card>
   );
@@ -176,7 +289,7 @@ export function CycleAllocation() {
 
   return (
     <div className="space-y-3">
-      <WindowCard />
+      <WindowCard plan={plan} />
 
       <Card title="资产配额（SAA · 有界 TAA）" hint={`allocation_plan.json · ${plan.as_of_quarter ?? '—'}`}>
         <p className="text-[11.5px] leading-relaxed text-slate-300">{FIXED_DISCLAIMER}</p>
