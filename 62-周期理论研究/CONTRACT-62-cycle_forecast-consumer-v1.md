@@ -147,6 +147,8 @@ if not data or data.get("schema") != "cycle_forecast.v1" or data.get("status") !
 | `allocation.band.*_pp` | number | pp | 触发/目的地带宽 |
 | `allocation.turnover.*_pct` | number | % | 估算/上限换手 |
 | `allocation.run_hash` | string | — | 与 `allocation_plan.json#run_hash` 对齐 |
+| `allocation.acknowledged_by/at` | string \| null | — | null = 未签署；**只影响标签，不影响精度** |
+| `allocation.rel_delta` | object | 比率 | `target/saa − 1`；**不是 %**，展示需 ×100 |
 | `allocation.kondratieff_constraint` | null | — | **恒 null** |
 
 ### 5.3 能力枚举
@@ -189,7 +191,8 @@ if not data or data.get("schema") != "cycle_forecast.v1" or data.get("status") !
 - [ ] 读取前校验 `schema === "cycle_forecast.v1"`
 - [ ] 非 `ok` 时不渲染数值、不补造、不回退旧值
 - [ ] 展示窗口/剩余月时同时展示 `as_of_month`
-- [ ] 配比按 %、偏离按 pp、窗口按月解析，未做单位换算
+- [ ] 配比按 %、偏离按 pp、相对偏离按比率（×100 展示）、窗口按月解析，未做单位换算
+- [ ] 未签署态只用标签提示，未截断精度（截断会使 8 类合计显示 101%）
 - [ ] 未把 `asset_map` 用于配比或因果解释
 - [ ] 未写 `macro_constraint.caps`
 - [ ] 未在 v1 内依赖「未来可能新增」的字段

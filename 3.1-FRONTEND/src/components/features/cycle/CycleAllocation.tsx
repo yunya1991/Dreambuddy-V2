@@ -2,14 +2,14 @@
 
 // 周期工作台 · 资产配额（N3）
 // 数据源：/api/cycle/allocation（allocation_plan.json 白名单透传）+ /api/cycle/forecast（窗口唯一 SOT）
-// 红线：前端零统计重算；未签署时目标值只显示整数位；降级不显示替代数值
+// 红线：前端零统计重算；未签署只做标签提示、不改精度（与引擎 M4 同口径）；降级不显示替代数值
 
 import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAllocation } from './useAllocation';
 import { useForecast } from './useForecast';
 import { useTheoryCycle, type MacroLayer } from './useTheoryCycle';
-import { ALLOC_CLASSES, type AllocationPlanView } from '@/lib/cycle-allocation';
+import { ALLOC_CLASSES, formatWeightPct, type AllocationPlanView } from '@/lib/cycle-allocation';
 import { queryKey, queryStaleTime } from '@/lib/query-keys';
 import {
   LANE_LABEL,
@@ -53,11 +53,6 @@ function fmtPp(v: number | null | undefined): string {
 function fmtRel(v: number | null | undefined): string {
   if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
   return `${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}%`;
-}
-
-function fmtWeight(v: number | null | undefined, acknowledged: boolean): string {
-  if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
-  return acknowledged ? `${v.toFixed(2)}%` : `${Math.round(v)}%`;
 }
 
 function toneClass(v: number | null | undefined): string {
@@ -291,15 +286,20 @@ export function CycleAllocation() {
     );
   }
 
-  const acknowledged = Boolean(plan.acknowledged_by);
-  const classes = ALLOC_CLASSES.filter((cls) => plan.target?.[cls] !== undefined || plan.saa?.[cls] !== undefined);
+  // 表 B 数值唯一 SOT：cycle_forecast.allocation（引擎产物）；未就绪不回退 allocation_plan
+  const { data: forecastData } = useForecast();
+  const engine = forecastData?.success ? forecastData.data?.allocation : undefined;
+  const engineReady = Boolean(engine?.saa && engine?.target && engine?.deltas);
+  const engineStale = forecastData?.status === 'stale';
+
+  const acknowledged = Boolean(engine?.acknowledged_by);
+  const classes = engineReady ? ALLOC_CLASSES.filter((cls) => engine?.target?.[cls] !== undefined) : [];
   const hitRows = new Set(plan.phases.map((p) => p.row_index).filter((v): v is number => typeof v === 'number'));
-  const sortedB = [...classes].sort((a, b) => (plan.target?.[b] ?? 0) - (plan.target?.[a] ?? 0));
 
   const statusOf = (cls: string): { label: string; cls: string } => {
-    if (plan.band.hit.includes(cls)) return { label: '触发调整', cls: 'border-amber-500/40 bg-amber-500/10 text-amber-300' };
-    if (plan.constraints.clamped.includes(cls)) return { label: '受硬顶约束', cls: 'border-rose-500/40 bg-rose-500/10 text-rose-300' };
-    if (plan.constraints.clamped_rel.includes(cls)) return { label: '受相对上限约束', cls: 'border-rose-500/40 bg-rose-500/10 text-rose-300' };
+    if ((engine?.band.hit ?? []).includes(cls)) return { label: '触发调整', cls: 'border-amber-500/40 bg-amber-500/10 text-amber-300' };
+    if ((engine?.constraints.clamped ?? []).includes(cls)) return { label: '受硬顶约束', cls: 'border-rose-500/40 bg-rose-500/10 text-rose-300' };
+    if ((engine?.constraints.clamped_rel ?? []).includes(cls)) return { label: '受相对上限约束', cls: 'border-rose-500/40 bg-rose-500/10 text-rose-300' };
     return { label: '带宽内', cls: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300' };
   };
 
@@ -307,7 +307,7 @@ export function CycleAllocation() {
     <div className="space-y-3">
       <WindowCard plan={plan} />
 
-      <Card title="资产配额（SAA · 有界 TAA）" hint={`allocation_plan.json · ${plan.as_of_quarter ?? '—'}`}>
+      <Card title="资产配额（SAA · 有界 TAA）" hint={`cycle_forecast.json · ${engine?.as_of_quarter ?? '—'}`}>
         <p className="text-[11.5px] leading-relaxed text-slate-300">{FIXED_DISCLAIMER}</p>
         <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px]">
           <span
@@ -320,55 +320,76 @@ export function CycleAllocation() {
             {acknowledged ? '已确认参考' : '未签署参考值'}
           </span>
           <span className="text-slate-500">
-            {acknowledged ? `签署人 ${plan.acknowledged_by}` : 'acknowledged_by == null → 目标值只显示整数位'}
+            {acknowledged ? `签署人 ${engine?.acknowledged_by}` : '参考值未签署 · 仅供研究，禁止照抄执行'}
           </span>
           <span className="text-slate-600">·</span>
-          <span className="text-slate-500">先验 {plan.prior_level ?? '—'} · 文献 {plan.literature_evidence ?? '—'}</span>
+          <span className="text-slate-500">先验 {engine?.prior_level ?? '—'} · 文献 {engine?.literature_evidence ?? '—'}</span>
           {plan.degraded ? <span className="text-rose-300">degraded：{plan.degraded_reasons.join(', ')}</span> : null}
         </div>
         {!acknowledged ? (
-          <p className="mt-2 text-[10px] text-slate-500">未签署参考值：目标只显示整数位（18% 而非 18.44%）。</p>
+          <p className="mt-2 text-[10px] text-slate-500">
+            未签署参考值：精度与引擎输出一致（两位小数），但仅供研究；禁止照抄为执行指令。
+          </p>
         ) : null}
 
         <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2 border-t border-slate-800 pt-2.5">
           <span className="text-[11.5px] font-semibold text-slate-200">表 B · 当期快照（8 类）</span>
           <span className="text-[9.5px] text-slate-600">
-            as_of {plan.as_of_quarter ?? '—'} · 带宽 {plan.band.status ?? '—'}
+            as_of {engine?.as_of_quarter ?? '—'} · 带宽 {engine?.band.status ?? '—'}
           </span>
         </div>
-        <div className="mt-1.5 overflow-x-auto">
-          <table className="w-full min-w-[720px] text-left text-[11.5px]">
-            <thead className="text-[10px] uppercase tracking-wide text-slate-500">
-              <tr>
-                <th className="py-1.5 pr-3 font-medium">大类</th>
-                <th className="py-1.5 pr-3 font-medium">SAA</th>
-                <th className="py-1.5 pr-3 font-medium">偏离</th>
-                <th className="py-1.5 pr-3 font-medium">相对</th>
-                <th className="py-1.5 pr-3 font-medium">目标</th>
-                <th className="py-1.5 pr-3 font-medium">状态</th>
-                <th className="py-1.5 font-medium">先验</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/70">
-              {sortedB.map((cls) => {
-                const status = statusOf(cls);
-                return (
-                  <tr key={cls}>
-                    <td className="py-1.5 pr-3 text-slate-300">{LABELS[cls] ?? cls}</td>
-                    <td className="py-1.5 pr-3 font-mono text-slate-400">{plan.saa?.[cls] ?? '—'}</td>
-                    <td className={`py-1.5 pr-3 font-mono ${toneClass(plan.deltas?.[cls])}`}>{fmtPp(plan.deltas?.[cls])}</td>
-                    <td className={`py-1.5 pr-3 font-mono ${toneClass(plan.rel_delta?.[cls])}`}>{fmtRel(plan.rel_delta?.[cls])}</td>
-                    <td className="py-1.5 pr-3 font-mono text-slate-200">{fmtWeight(plan.target?.[cls], acknowledged)}</td>
-                    <td className="py-1.5 pr-3">
-                      <span className={`rounded-full border px-1.5 py-0.5 text-[9.5px] ${status.cls}`}>{status.label}</span>
-                    </td>
-                    <td className="py-1.5 font-mono text-[10px] text-slate-500">{plan.prior_level ?? 'P1'}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        {engineStale ? (
+          <p className="mt-1.5 text-[10px] text-amber-300">
+            引擎产物与当前 allocation_plan 的 run_hash 不一致或已过期：数值为引擎最后一次输出，禁止当作当期结论。
+          </p>
+        ) : null}
+        {!engineReady ? (
+          <p className="mt-2 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10.5px] text-amber-300">
+            引擎配比未就绪：表 B 不显示数值，也不回退 allocation_plan；请检查 cycle_forecast.json 与季度任务。
+          </p>
+        ) : null}
+        {engineReady ? (
+          <div className="mt-1.5 overflow-x-auto">
+            <table className="w-full min-w-[720px] text-left text-[11.5px]">
+              <thead className="text-[10px] uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="py-1.5 pr-3 font-medium">大类</th>
+                  <th className="py-1.5 pr-3 font-medium">SAA</th>
+                  <th className="py-1.5 pr-3 font-medium">偏离</th>
+                  <th className="py-1.5 pr-3 font-medium">相对</th>
+                  <th className="py-1.5 pr-3 font-medium">目标</th>
+                  <th className="py-1.5 pr-3 font-medium">状态</th>
+                  <th className="py-1.5 font-medium">先验</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {classes.map((cls) => {
+                  const status = statusOf(cls);
+                  return (
+                    <tr key={cls}>
+                      <td className="py-1.5 pr-3 text-slate-300">{LABELS[cls] ?? cls}</td>
+                      <td className="py-1.5 pr-3 font-mono text-slate-400">{formatWeightPct(engine?.saa?.[cls])}</td>
+                      <td className={`py-1.5 pr-3 font-mono ${toneClass(engine?.deltas?.[cls])}`}>
+                        {fmtPp(engine?.deltas?.[cls])}
+                      </td>
+                      <td className={`py-1.5 pr-3 font-mono ${toneClass(engine?.rel_delta?.[cls])}`}>
+                        {fmtRel(engine?.rel_delta?.[cls])}
+                      </td>
+                      <td className="py-1.5 pr-3 font-mono text-slate-200">{formatWeightPct(engine?.target?.[cls])}</td>
+                      <td className="py-1.5 pr-3">
+                        <span className={`rounded-full border px-1.5 py-0.5 text-[9.5px] ${status.cls}`}>{status.label}</span>
+                      </td>
+                      <td className="py-1.5 font-mono text-[10px] text-slate-500">{engine?.prior_level ?? 'P1'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+        <p className="mt-1.5 text-[10px] text-slate-500">
+          各单元格独立四舍五入至两位小数，合计可能与 100% 有 ±0.0x 差异；引擎原值保留 5 位小数。
+        </p>
         <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
           本期合成 = SAA + Σλ·Δ（绝对 pp 零和）。相位来源：康波/朱格拉/基钦＝62 契约口径，美林＝40 双跑（代理口径
           {' '}

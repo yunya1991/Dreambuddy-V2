@@ -156,6 +156,9 @@ def make_root(
             "constraints": {"cap": 5.0, "rel_cap": 0.5, "iterations": 2},
             "band": {"trigger_pp": 5.0, "status": "inside_band"},
             "turnover": {"limit_pct": 20.0, "alarm": False},
+            "acknowledged_by": None,
+            "acknowledged_at": None,
+            "rel_delta": {"CASH": 0.0, "GOLD": 0.14},
             "run_hash": "sha256:test",
             "idempotency_key": "2026-Q4|alloc_params.v2|saa.v2",
         },
@@ -202,6 +205,14 @@ def test_allocation_fields_identical(tmp_path):
     assert payload["allocation"]["deltas"] == plan["deltas"]
     assert payload["allocation"]["constraints"] == plan["constraints"]
     assert payload["allocation"]["run_hash"] == plan["run_hash"]
+
+
+def test_allocation_governance_fields_passthrough(tmp_path):
+    payload = build(make_root(tmp_path))
+    alloc = payload["allocation"]
+    assert alloc["acknowledged_by"] is None
+    assert alloc["acknowledged_at"] is None
+    assert alloc["rel_delta"] == {"CASH": 0.0, "GOLD": 0.14}
 
 
 def test_no_forbidden_keys(tmp_path):

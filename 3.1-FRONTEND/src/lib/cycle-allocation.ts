@@ -3,6 +3,12 @@
 
 export const ALLOC_CLASSES = ['CASH', 'CRYPTO', 'GOLD', 'US_EQ', 'US_SEC', 'CN_EQ', 'BOND', 'COMM'] as const;
 
+/** 权重展示唯一口径：两位小数 + %（资产配额表 B 与引擎 M4 共用，避免两处漂移） */
+export function formatWeightPct(v: number | null | undefined): string {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
+  return `${v.toFixed(2)}%`;
+}
+
 export interface AllocPhaseRow {
   cycle: string | null;
   phase: string | null;

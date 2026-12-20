@@ -6,7 +6,7 @@
 
 import type { ReactNode } from 'react';
 import { useForecast } from './useForecast';
-import { ALLOC_CLASSES } from '@/lib/cycle-allocation';
+import { ALLOC_CLASSES, formatWeightPct } from '@/lib/cycle-allocation';
 import {
   FORECAST_CYCLE_LABEL,
   FORECAST_DISCLAIMER_TEXT,
@@ -338,8 +338,8 @@ function M4({ view }: { view: CycleForecastView }) {
               <thead className="text-[10px] uppercase tracking-wide text-slate-500">
                 <tr>
                   <th className="py-1.5 pr-3 font-medium">资产类</th>
-                  <th className="py-1.5 pr-3 font-medium">SAA %</th>
-                  <th className="py-1.5 pr-3 font-medium">Target %</th>
+                  <th className="py-1.5 pr-3 font-medium">SAA</th>
+                  <th className="py-1.5 pr-3 font-medium">Target</th>
                   <th className="py-1.5 font-medium">偏离 pp</th>
                 </tr>
               </thead>
@@ -349,8 +349,8 @@ function M4({ view }: { view: CycleForecastView }) {
                   return (
                     <tr key={cls}>
                       <td className="py-1.5 pr-3 text-slate-300">{CLASS_LABEL[cls] ?? cls}</td>
-                      <td className="py-1.5 pr-3 font-mono text-slate-400">{fmtNum(alloc.saa?.[cls])}</td>
-                      <td className="py-1.5 pr-3 font-mono text-slate-200">{fmtNum(alloc.target?.[cls])}</td>
+                      <td className="py-1.5 pr-3 font-mono text-slate-400">{formatWeightPct(alloc.saa?.[cls])}</td>
+                      <td className="py-1.5 pr-3 font-mono text-slate-200">{formatWeightPct(alloc.target?.[cls])}</td>
                       <td
                         className={`py-1.5 font-mono ${
                           typeof delta !== 'number' || delta === 0
@@ -372,7 +372,8 @@ function M4({ view }: { view: CycleForecastView }) {
       )}
       <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
         偏离为规则化参考（params {alloc.params_version ?? '—'} / SAA {alloc.saa_version ?? '—'}），不是回测最优解、
-        不是投资建议；数值与「资产配额」Tab 同源，不重算。
+        不是投资建议；数值与「资产配额」Tab 同源，不重算。各单元格独立四舍五入至两位小数，
+        合计可能与 100% 有 ±0.0x 差异（引擎原值保留 5 位小数）。
       </p>
     </Card>
   );

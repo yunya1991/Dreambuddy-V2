@@ -225,6 +225,11 @@ export interface ForecastAllocation {
   prior_level: string | null;
   literature_evidence: string | null;
   source_generated_at: string | null;
+  /** 签署闸门：null = 未签署（仅标签提示，不改精度） */
+  acknowledged_by: string | null;
+  acknowledged_at: string | null;
+  /** 相对偏离（target/saa − 1），比率不带 % */
+  rel_delta: Record<string, number | null> | null;
   saa: Record<string, number> | null;
   target: Record<string, number> | null;
   deltas: Record<string, number> | null;
@@ -321,6 +326,18 @@ function pickCapability(v: unknown): ForecastCapability {
     allocation: strOrNull(c.allocation),
     direction_vote: strOrNull(c.direction_vote),
   };
+}
+
+/** 允许单类缺失的相对偏离映射（缺一不视为整体缺失，缺失位为 null） */
+function pickNullableMap(v: unknown): Record<string, number | null> | null {
+  if (!v || typeof v !== 'object') return null;
+  const raw = v as Record<string, unknown>;
+  const out: Record<string, number | null> = {};
+  for (const cls of ALLOC_CLASSES) {
+    const value = raw[cls];
+    out[cls] = typeof value === 'number' && Number.isFinite(value) ? value : null;
+  }
+  return out;
 }
 
 function pickPhase(v: unknown): ForecastPhase {
@@ -498,6 +515,9 @@ function pickAllocation(v: unknown): ForecastAllocation {
     prior_level: strOrNull(a.prior_level),
     literature_evidence: strOrNull(a.literature_evidence),
     source_generated_at: strOrNull(a.source_generated_at),
+    acknowledged_by: strOrNull(a.acknowledged_by),
+    acknowledged_at: strOrNull(a.acknowledged_at),
+    rel_delta: pickNullableMap(a.rel_delta),
     saa: pickWeights(a.saa),
     target: pickWeights(a.target),
     deltas: pickWeights(a.deltas),

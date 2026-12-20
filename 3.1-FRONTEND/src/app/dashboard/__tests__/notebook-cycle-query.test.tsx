@@ -80,7 +80,9 @@ describe('notebook / cycle 组件 Query 迁移（T-C4 逐页 批次 23）', () =
 
     await waitFor(() => expect(screen.getByText(/周期象限：Q2-复苏/)).toBeInTheDocument());
     expect(global.fetch).toHaveBeenCalledWith('/api/cycle', { cache: 'no-store' });
-    expect(global.fetch).toHaveBeenCalledTimes(1);
+    // 首屏另有引擎入口卡的 /api/cycle/forecast，只断言 /api/cycle 不被重复请求
+    const cycleCalls = (global.fetch as jest.Mock).mock.calls.filter(([url]) => url === '/api/cycle');
+    expect(cycleCalls).toHaveLength(1);
   });
 
   it('CycleThinkingPanel success=false 时展示错误提示', async () => {

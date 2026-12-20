@@ -2,7 +2,7 @@
   "schema": "cycle_forecast.v1",
   "engine_version": "cycle_forecast.v1.0",
   "rule_set_version": "jwz_rules.v1",
-  "generated_at": "2026-12-20T16:27:30+00:00",
+  "generated_at": "2026-12-20T17:42:05+00:00",
   "as_of_quarter": "2026-Q4",
   "as_of_month": "2026-12",
   "data_cutoff": "2026-10",
@@ -460,6 +460,18 @@
     "prior_level": "P1",
     "literature_evidence": "B",
     "source_generated_at": "2026-12-20T10:43:56.516442+00:00",
+    "acknowledged_by": null,
+    "acknowledged_at": null,
+    "rel_delta": {
+      "CASH": 0.07625000000000004,
+      "CRYPTO": -0.08531249999999997,
+      "GOLD": 0.14302083333333337,
+      "US_EQ": -0.07468749999999993,
+      "US_SEC": -0.07113095238095231,
+      "CN_EQ": -0.055972222222222236,
+      "BOND": -0.022749999999999916,
+      "COMM": 0.4040625
+    },
     "saa": {
       "CASH": 17.0,
       "CRYPTO": 12.0,

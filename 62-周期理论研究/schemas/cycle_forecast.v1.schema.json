@@ -406,6 +406,12 @@
         "prior_level": { "enum": ["P1", "P2", "P3", null] },
         "literature_evidence": { "enum": ["A", "B", "C", null] },
         "source_generated_at": { "type": ["string", "null"] },
+        "acknowledged_by": { "type": ["string", "null"] },
+        "acknowledged_at": { "type": ["string", "null"] },
+        "rel_delta": {
+          "type": ["object", "null"],
+          "additionalProperties": { "type": ["number", "null"] }
+        },
         "saa": { "type": "object", "additionalProperties": { "type": "number" } },
         "target": { "type": "object", "additionalProperties": { "type": "number" } },
         "deltas": { "type": "object", "additionalProperties": { "type": "number" } },

@@ -166,6 +166,7 @@
     "allocation.saa": "percent_0_100",
     "allocation.target": "percent_0_100",
     "allocation.deltas": "percentage_point",
+    "allocation.rel_delta": "ratio_vs_saa_target_over_saa_minus_1",
     "allocation.band.trigger_pp": "percentage_point",
     "allocation.band.destination_pp": "percentage_point",
     "allocation.turnover.est_annual_pct": "percent_0_100",

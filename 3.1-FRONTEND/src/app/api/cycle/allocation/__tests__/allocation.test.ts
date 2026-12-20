@@ -93,7 +93,7 @@ describe('pickAllocationPlan', () => {
     expect(view.constraints).not.toHaveProperty('factor');
   });
 
-  it('未签署时 acknowledged_by 为 null（前端据此只显示整数位）', () => {
+  it('未签署时 acknowledged_by 为 null（前端据此显示未签署标签，不改精度）', () => {
     const view = pickAllocationPlan(rawPlan())!;
     expect(view.acknowledged_by).toBeNull();
     expect(view.prior_level).toBe('P1');
