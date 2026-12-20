@@ -649,7 +649,9 @@ def build_hot_news(
         in_window = []
         for member in cluster["members"]:
             row = member["row"]
-            sentiment = row.get("sentiment")
+            sentiment = _apply_sentiment_prior(
+                member["title"], row.get("sentiment"), member["type"]
+            )
             member["importance"], member["parts"] = importance(
                 published_at=row.get("timestamp"),
                 etype=member["type"],
@@ -683,6 +685,7 @@ def build_hot_news(
         rep = max(ranked, key=lambda m: (m["importance"], m["ts"].timestamp()))
         row = rep["row"]
         topic = rep["display_topic"]
+        sentiment = _apply_sentiment_prior(rep["title"], row.get("sentiment"), rep["type"])
 
         # 旧语义行（改造前生成）没有 tags/entities：榜单侧现场补打，避免出现「榜单无标签」
         linker = _get_entity_linker()
@@ -715,7 +718,7 @@ def build_hot_news(
                 "entities": row_entities,
                 "symbols": sorted(row_symbols),
                 "scope": row.get("scope") or linker.scope_of(row_entities),
-                "sentiment": _sentiment_block(row.get("sentiment")),
+                "sentiment": _sentiment_block(sentiment),
                 "importance": rep["importance"],
                 "parts": rep["parts"],
                 "published_at": row.get("timestamp"),
@@ -963,6 +966,8 @@ def _normalize_model(raw):
     if not raw:
         return "unavailable"
     low = str(raw).lower()
+    if "cryptograph" in low:
+        return "cryptography_rule"
     if "rule" in low:
         return "rule_fallback"
     if _ZH_MODEL_RE.search(low):
@@ -985,6 +990,32 @@ def _score_text(text, half_life_h=24):
         "confidence": res.get("confidence"),
         "model": _normalize_model(res.get("model")),
         "half_life_h": half_life_h,
+    }
+
+
+CRYPTO_RULE_CONFIDENCE = 0.80
+
+
+def _apply_sentiment_prior(title, sentiment, etype=None):
+    """读取期方向修正：密码学/量子安全事件按标题先验覆盖旧行模型打分。
+
+    修复 2026-12-20 以太坊后量子升级被旧 FinBERT 判成 -0.98 利空的问题：
+    存量 semantic_events 行不重写（保留模型原始输出审计），榜单/摘要读取时
+    用同一确定性先验得到当前口径；新行在打分阶段已应用同一先验，故幂等。
+    """
+    if not isinstance(sentiment, dict):
+        return sentiment
+    try:
+        prior = _load_scorer().cryptography_event_polarity(str(title or ""))
+    except Exception:
+        return sentiment
+    if prior is None:
+        return sentiment
+    return {
+        "score": round(float(prior), 4),
+        "confidence": CRYPTO_RULE_CONFIDENCE,
+        "model": "cryptography_rule",
+        "half_life_h": sentiment.get("half_life_h") or HALF_LIFE_H.get(etype or "", 24),
     }
 
 

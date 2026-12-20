@@ -31,6 +31,7 @@ if _THIS_DIR not in sys.path:
 
 from entity_linker import get_default as _get_entity_linker  # noqa: E402
 from gen_semantic_events import (  # noqa: E402
+    _apply_sentiment_prior,
     _parse_ts,
     _row_event_type,
     _row_title,
@@ -125,8 +126,8 @@ def build_news_digest(rows, now=None, window_days=DEFAULT_WINDOW_DAYS):
         rep = min(members, key=lambda e: e["ts"])
         row = rep["row"]
         origins = {str(m["row"].get("origin") or "unknown") for m in members}
-        sentiment = row.get("sentiment")
         etype = _row_event_type(row)
+        sentiment = _apply_sentiment_prior(rep["title"], row.get("sentiment"), etype)
         topic, tags = news_metadata_of(row, rep["title"])
         score, parts = importance(
             published_at=row.get("timestamp"),

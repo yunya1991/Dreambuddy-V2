@@ -63,6 +63,28 @@ def test_topic_priority_first_rule_wins():
     assert mod.topic_of("某公司发布一般性公告") == "other"
 
 
+def test_crypto_adoption_headline_overrides_legacy_model_sentiment():
+    """存量行 -0.978 利空在读取期按标题先验纠正为利好（2026-12-20 修复）。"""
+    mod = load_module()
+    rows = [
+        row(
+            "t-eth-quantum",
+            "以太坊计划2027年推进后量子升级，用户有望无需转移资产即可切换抗量子密钥",
+            minutes_ago=60,
+            origin="odaily_newsflash",
+            etype="market.movers.crypto",
+            symbol="ETH",
+            score=-0.9783,
+            confidence=0.9783,
+        )
+    ]
+    payload = mod.build_hot_news(rows, now=NOW)
+
+    item = payload["top"][0]
+    assert item["sentiment"]["score"] == 0.55
+    assert item["sentiment"]["label"] == "利好"
+
+
 def test_corroboration_curve_matches_spec():
     mod = load_module()
     assert mod.corroboration_from_source_count(1) == 0.5
