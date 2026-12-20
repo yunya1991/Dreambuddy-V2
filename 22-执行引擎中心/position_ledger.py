@@ -433,7 +433,7 @@ class PositionLedger:
             INSERT OR IGNORE INTO domain_registry(domain, enabled, limits_json, created_at, updated_at)
             VALUES
               ('11', 1, '{"max_positions":6,"max_notional":2000}', datetime('now'), datetime('now')),
-              ('23', 1, '{"subpool_max":5,"probe_max":2,"max_direction_ratio":0.70}',
+              ('23', 1, '{"subpool_max":5,"probe_max":2,"max_direction_ratio":0.85}',
                datetime('now'), datetime('now')),
               ('50', 1, '{"max_positions":12,"position_scope":"registry"}',
                datetime('now'), datetime('now')),

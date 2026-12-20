@@ -37,7 +37,7 @@ _DEFAULT_CONFIG: dict[str, Any] = {
     "explore_margin_cap": 300.0,
     "subpool_max": 5,
     "probe_max": 2,
-    "max_direction_ratio": 0.70,
+    "max_direction_ratio": 0.85,
     "direction_ratio_min_positions": 3,
     "probe_min_sz_buffer": 1.2,
     "sl_floor_pct": 0.04,
@@ -79,6 +79,9 @@ def _env_config_overrides() -> dict[str, Any]:
         ),
         "explore_margin_cap": _env_positive_float(
             "EVOLUTION_EXPLORE_MARGIN_CAP", _DEFAULT_CONFIG["explore_margin_cap"]
+        ),
+        "max_direction_ratio": _env_positive_float(
+            "EVOLUTION_MAX_DIRECTION_RATIO", _DEFAULT_CONFIG["max_direction_ratio"]
         ),
         "sl_floor_pct": _env_positive_float(
             "EVOLUTION_SL_FLOOR_PCT", _DEFAULT_CONFIG["sl_floor_pct"]

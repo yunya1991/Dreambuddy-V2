@@ -21,6 +21,7 @@ def _clean_env(monkeypatch):
         "EVOLUTION_MAX_NOTIONAL_PRECIOUS_METAL",
         "EVOLUTION_SL_FLOOR_PCT",
         "EVOLUTION_TP_FLOOR_PCT",
+        "EVOLUTION_MAX_DIRECTION_RATIO",
     ]:
         monkeypatch.delenv(name, raising=False)
 
@@ -77,3 +78,9 @@ def test_sl_tp_floor_env(monkeypatch):
     cfg = EvolutionEntryLoop()._cfg
     assert cfg["sl_floor_pct"] == 0.05
     assert cfg["tp_floor_pct"] == 0.16
+
+
+def test_direction_ratio_default_and_env(monkeypatch):
+    assert EvolutionEntryLoop()._cfg["max_direction_ratio"] == 0.85
+    monkeypatch.setenv("EVOLUTION_MAX_DIRECTION_RATIO", "0.70")
+    assert EvolutionEntryLoop()._cfg["max_direction_ratio"] == 0.70

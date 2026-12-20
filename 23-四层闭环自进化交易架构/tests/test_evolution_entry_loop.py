@@ -161,7 +161,16 @@ def test_subpool_full_blocks(tmp_path):
 
 
 def test_direction_concentration_blocks_long(tmp_path):
+    # 阶段1 起阈值 0.85：5/6=83% 放行，6/6=100% 拦截
     loop = _loop(tmp_path, subpool_fn=lambda: {"count": 4, "long": 3, "short": 1, "probe_count": 0})
+    out = _run(loop, action="long")
+    assert out["status"] == "opened"
+
+    loop = _loop(
+        tmp_path,
+        config={"subpool_max": 8},
+        subpool_fn=lambda: {"count": 6, "long": 6, "short": 0, "probe_count": 0},
+    )
     out = _run(loop, action="long")
     assert out["gate"] == "direction_concentration"
 
