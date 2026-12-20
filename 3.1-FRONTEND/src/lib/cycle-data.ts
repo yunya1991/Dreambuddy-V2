@@ -31,6 +31,8 @@ export const CYCLE_ARTIFACT_FILES = [
   "washout_verdicts.json",
   "x1_metrics_status.json",
   "theory_cycle.json",
+  "allocation_plan.json",
+  "solar_cycle.json",
 ] as const;
 
 export type CycleArtifactFile = (typeof CYCLE_ARTIFACT_FILES)[number];

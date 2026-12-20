@@ -94,7 +94,7 @@ export function CycleCurves({ currentYear }: { currentYear: number }) {
 
       <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5">
         <div className="mb-2 flex flex-wrap items-center gap-2">
-          <span className="text-[11.5px] font-semibold text-slate-200">康波 · 长波相位带</span>
+          <span className="text-[11.5px] font-semibold text-slate-200">康波 · 长波相位带（52.5y · 人工分期）</span>
           <span className="rounded border border-slate-700 bg-slate-800/60 px-1.5 py-0.5 font-mono text-[9.5px] text-slate-400">
             {kondratieff?.phase_table_version ?? 'kd.v1'}
           </span>
@@ -203,14 +203,9 @@ export function CycleCurves({ currentYear }: { currentYear: number }) {
       </div>
 
       <div className="text-[10.5px] font-semibold text-slate-300">
-        实际与投影（实线=实际，右端淡紫带=下一转折时间窗口，不计权、非价格）
+        四周期曲线（实线=实际，右端淡紫带=下一转折时间窗口，不计权、非价格）
       </div>
-      <CycleMacroRows />
-
-      <div className="border-l-2 border-slate-800 pl-3">
-        <div className="mb-1.5 text-[10px] text-slate-500">└ 基钦分支 · 4 年减半（供给侧时间锚，只读 40 产物）</div>
-        <CycleHalvingBranch />
-      </div>
+      <CycleMacroRows kitchinExtra={<CycleHalvingBranch />} />
 
       <div className="text-[9.5px] leading-relaxed text-slate-600">
         端点规则：末端 6 期灰底为端点低置信（CF 滤波器端点必然偏差）；投影规则：右端淡紫带 =

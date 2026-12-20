@@ -1,0 +1,167 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "allocation_plan.v1.schema.json",
+  "title": "allocation_plan.v1",
+  "description": "62 SPEC-62-周期资产配置表 v0.1.2：SAA + 有界 TAA 季度产物。direction 恒 null；不写 macro_constraint.caps。",
+  "type": "object",
+  "required": [
+    "schema",
+    "generated_at",
+    "params_version",
+    "saa_version",
+    "method",
+    "direction",
+    "source",
+    "phases",
+    "matrix",
+    "saa",
+    "taa_raw",
+    "constraints",
+    "band",
+    "turnover",
+    "run_hash",
+    "idempotency_key"
+  ],
+  "properties": {
+    "schema": { "const": "allocation_plan.v1" },
+    "generated_at": { "type": "string" },
+    "as_of_quarter": { "type": ["string", "null"], "pattern": "^[0-9]{4}-Q[1-4]$" },
+    "params_version": { "type": "string" },
+    "saa_version": { "type": "string" },
+    "method": { "const": "saa_plus_bounded_taa" },
+    "prior_level": { "enum": ["P1", "P2", "P3"] },
+    "literature_evidence": { "enum": ["A", "B", "C"] },
+    "acknowledged_by": { "type": ["string", "null"] },
+    "acknowledged_at": { "type": ["string", "null"] },
+    "disclaimer": { "type": "string" },
+    "direction": { "type": "null" },
+    "source": {
+      "type": "object",
+      "properties": {
+        "theory_cycle": {
+          "type": "object",
+          "properties": {
+            "path": { "type": ["string", "null"] },
+            "generated_at": { "type": ["string", "null"] },
+            "contract_version": { "type": ["string", "null"] }
+          }
+        },
+        "merrill": {
+          "type": "object",
+          "properties": {
+            "path": { "type": ["string", "null"] },
+            "quadrant": { "enum": ["reflation", "recovery", "overheat", "stagflation", null] },
+            "quadrant_method": { "type": ["string", "null"] },
+            "proxy": { "type": ["boolean", "null"] },
+            "dual_run_agree": { "type": ["boolean", "null"] }
+          }
+        },
+        "snapshot": { "type": ["string", "null"] }
+      }
+    },
+    "phases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["cycle", "phase", "lambda", "counts_weight", "row_index"],
+        "properties": {
+          "cycle": { "enum": ["kondratieff", "merrill", "juglar", "kitchin"] },
+          "phase": { "type": ["string", "null"] },
+          "lambda": { "type": "number", "minimum": 0 },
+          "counts_weight": { "type": "boolean" },
+          "literature_evidence": { "enum": ["A", "B", "C", null] },
+          "row_index": { "type": ["integer", "null"] }
+        }
+      }
+    },
+    "matrix": {
+      "type": "object",
+      "required": ["cell_cap", "rows"],
+      "properties": {
+        "cell_cap": { "const": 4 },
+        "rows": {
+          "type": "array",
+          "minItems": 14,
+          "maxItems": 14,
+          "items": {
+            "type": "object",
+            "required": ["key", "group", "name", "delta"],
+            "properties": {
+              "key": { "type": "string" },
+              "group": { "enum": ["kondratieff", "merrill", "juglar", "kitchin"] },
+              "phase": { "type": "string" },
+              "name": { "type": "string" },
+              "counts_weight": { "type": "boolean" },
+              "delta": {
+                "type": "object",
+                "minProperties": 8,
+                "maxProperties": 8,
+                "additionalProperties": { "type": "number", "minimum": -4, "maximum": 4 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "saa": { "$ref": "#/definitions/weights" },
+    "taa_raw": { "$ref": "#/definitions/weights" },
+    "taa_neutral": { "oneOf": [{ "$ref": "#/definitions/weights" }, { "type": "null" }] },
+    "target": { "oneOf": [{ "$ref": "#/definitions/weights" }, { "type": "null" }] },
+    "deltas": { "oneOf": [{ "$ref": "#/definitions/weights" }, { "type": "null" }] },
+    "rel_delta": { "oneOf": [{ "$ref": "#/definitions/weights" }, { "type": "null" }] },
+    "constraints": {
+      "type": "object",
+      "required": ["cap", "rel_cap", "invariant", "budget_neutral"],
+      "properties": {
+        "cap": { "const": 5 },
+        "rel_cap": { "const": 0.5 },
+        "invariant": { "const": 8 },
+        "crypto_cap": { "type": "number" },
+        "cash_floor": { "type": "number" },
+        "budget_neutral": { "const": "absolute_pp" },
+        "iterations": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "clamped": { "type": "array", "items": { "type": "string" } },
+        "clamped_rel": { "type": "array", "items": { "type": "string" } },
+        "scale_factor": { "type": ["number", "null"] }
+      }
+    },
+    "band": {
+      "type": "object",
+      "required": ["trigger_pp", "destination_pp", "hit", "status"],
+      "properties": {
+        "trigger_pp": { "type": "number" },
+        "destination_pp": { "type": "number" },
+        "hit": { "type": "array", "items": { "type": "string" } },
+        "status": { "enum": ["inside_band", "triggered", "no_target"] }
+      }
+    },
+    "turnover": {
+      "type": "object",
+      "properties": {
+        "est_annual_pct": { "type": ["number", "null"] },
+        "limit_pct": { "type": "number" },
+        "alarm": { "type": ["boolean", "null"] }
+      }
+    },
+    "diagnostics": {
+      "type": "object",
+      "properties": {
+        "max_abs_delta": { "type": ["number", "null"] },
+        "max_abs_rel_delta": { "type": ["number", "null"] },
+        "corr_us_eq_us_sec": { "type": ["number", "null"] },
+        "corr_window": { "type": ["string", "null"] }
+      }
+    },
+    "run_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "idempotency_key": { "type": "string" },
+    "degraded": { "type": "boolean" },
+    "degraded_reasons": { "type": "array", "items": { "type": "string" } }
+  },
+  "definitions": {
+    "weights": {
+      "type": "object",
+      "required": ["CASH", "CRYPTO", "GOLD", "US_EQ", "US_SEC", "CN_EQ", "BOND", "COMM"],
+      "additionalProperties": { "type": "number" }
+    }
+  }
+}

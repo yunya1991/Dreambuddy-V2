@@ -1,0 +1,119 @@
+{
+  "version": "solar_params.v1",
+  "frozen_at": "2026-12-20",
+  "note": "太阳黑子板块参数（62 SPEC-62-太阳黑子周期板块 v0.5）。只消费 NOAA SWPC 公共领域镜像；前端不直连上游端点；本板块不计权、不进任何门禁、不产方向。",
+  "data": {
+    "series_version": "silsov2_swpc",
+    "data_source": "noaa_swpc",
+    "source_url": "https://services.swpc.noaa.gov/json/solar-cycle/observed-solar-cycle-indices.json",
+    "license": "public_domain_us_gov",
+    "attribution": "Source: WDC-SILSO, Royal Observatory of Belgium, Brussels, DOI: 10.24414/qnza-ac80 (via NOAA SWPC)",
+    "raw_dir": "18-数据获取中心/data/raw/solar",
+    "raw_keep_months": 24
+  },
+  "smoothing_months": 13,
+  "downsample_target": 600,
+  "preliminary_months": 6,
+  "stale_days": 45,
+  "minima_window_months": 7,
+  "disputed_offset_months": 2,
+  "mean_cycle_years": 11.06,
+  "first_cycle": { "number": 1, "start": "1755-03" },
+  "grand_minima": [
+    { "name": "Spörer", "from": 1420, "to": 1540 },
+    { "name": "Maunder", "from": 1645, "to": 1715 },
+    { "name": "Dalton", "from": 1790, "to": 1830 }
+  ],
+  "forecast_panel": {
+    "panel": "NOAA/NASA/ISES Solar Cycle 25 Prediction Panel (2019)",
+    "predicted_peak": 115.0,
+    "predicted_range": [105.0, 125.0],
+    "predicted_peak_window": ["2024-11", "2026-03"]
+  },
+  "comparison": {
+    "alignment": "calendar",
+    "normalization": "none",
+    "metrics": ["pearson", "spearman"],
+    "primary_metric": "spearman",
+    "lag_months": [-12, 0, 12, 24],
+    "fdr": "benjamini_hochberg",
+    "fdr_family_size": 16,
+    "alpha": 0.05,
+    "r_threshold": 0.3,
+    "min_eff_n": 120,
+    "min_independent_cycles": 8,
+    "n_eff_method": "ar1_adjusted",
+    "preregistered": true,
+    "prereg_id": "SOLAR-ECON-2026-12",
+    "prereg_canonicalization": "sha256(json.dumps(hypotheses, sort_keys=True, ensure_ascii=False, separators=(',',':')))"
+  },
+  "mappings": [
+    {
+      "id": "M1",
+      "economic_layer": "kondratieff",
+      "economic_years": 52.5,
+      "astro_cycle": "solar_long_period",
+      "period_option_groups": [[55.0, 60.0], [80.0, 90.0]],
+      "period_options": [
+        { "option": "p55_60", "period_years": [55.0, 60.0], "length_ratio": [0.88, 0.96] },
+        { "option": "p80_90", "period_years": [80.0, 90.0], "length_ratio": [0.58, 0.66] }
+      ],
+      "disputed": true,
+      "data_source": "solar_activity_centennial_reconstruction",
+      "data_source_status": "pending",
+      "sample_cycles": 2,
+      "sample_cycles_basis": "economic",
+      "counts_weight": false
+    },
+    {
+      "id": "M2",
+      "economic_layer": "kuznets",
+      "economic_years": 16.08,
+      "astro_cycle": "hale_polarity",
+      "period_years": 22.0,
+      "length_ratio": [0.73, 0.73],
+      "encoding": "polarity_sign",
+      "data_source": "wso_noaa_polarity",
+      "data_source_status": "pending",
+      "disputed": false,
+      "sample_cycles": 3,
+      "sample_cycles_basis": "hale",
+      "counts_weight": false
+    },
+    {
+      "id": "M3",
+      "economic_layer": "juglar",
+      "economic_years": 8.38,
+      "astro_cycle": "schwabe",
+      "period_years": 11.06,
+      "length_ratio": [0.76, 0.76],
+      "encoding": "ssn_smoothed",
+      "data_source": "noaa_swpc_ssn",
+      "data_source_status": "ready",
+      "disputed": false,
+      "sample_cycles": 25,
+      "sample_cycles_basis": "schwabe",
+      "counts_weight": false
+    },
+    {
+      "id": "M4",
+      "economic_layer": "kitchin",
+      "economic_years": 5.62,
+      "astro_cycle": "enso_oni",
+      "period_range": [3.0, 7.0],
+      "length_ratio": [0.8, 1.87],
+      "encoding": "oni_celsius",
+      "data_source": "noaa_cpc_oni",
+      "data_source_status": "pending",
+      "disputed": false,
+      "sample_cycles": 9,
+      "sample_cycles_basis": "enso_event",
+      "counts_weight": false
+    }
+  ],
+  "economic_series": {
+    "juglar": "GPDI",
+    "kitchin": "BUSINV"
+  },
+  "out": "40-周期神经网络系统/solar_cycle.json"
+}

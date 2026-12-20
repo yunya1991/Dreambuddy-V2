@@ -1,6 +1,6 @@
 import { CycleWorkspace, type CycleTab } from '@/components/features/cycle/CycleWorkspace';
 
-const VALID_TABS: CycleTab[] = ['overview', 'curves', 'evidence', 'research'];
+const VALID_TABS: CycleTab[] = ['overview', 'curves', 'allocation', 'solar', 'evidence', 'research'];
 
 /**
  * 周期（单入口）

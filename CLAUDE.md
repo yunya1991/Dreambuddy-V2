@@ -152,6 +152,24 @@ python3 1-ARCHITECTURE/scripts/dream_wrapup.py --write-index
 
 **自动拦截已接好，无需手动触发**：`git commit` 时 pre-commit（`g61-sys-path` / `g61-cross-domain`，只查暂存文件）拦截；push/PR 时 CI `l0-contracts.yml` 全仓 ratchet 兜底。本地手动全量校验：`pre-commit run g61-ratchet-all`；规则台账与证据见 `61-工程护栏工程/GUARDRAIL_REGISTRY.md`。
 
+## 🎨 设计门禁（SPEC 三图，硬约束）
+
+**任何 SPEC 定稿后、评审前，必须先出三张图，再围绕「SPEC + 三图」做评审，然后才进 Plan。** 图是评审输入，不是附件。
+
+| 图 | 形式 | 必含 |
+|---|---|---|
+| 架构链路图 | Mermaid `flowchart` | 入口 → 模块 → 调用方向 → 域边界 → 写盘产物；标"本次不改"与越界点 |
+| 数据消费图 | Mermaid `flowchart LR` | 数据源 → 采集 → 存储 → 产物键 → API → 前端；producer/consumer、字段与单位、降级分支 |
+| 前端设计图 | 单文件 HTML | Tab/子页/模块编号、空态与降级态、免责块、单位；示例值必须标"示例" |
+
+**强制清单（命中任一即不可跳过）**：新产物键 / 新 API 路由 / 新 Tab 或子页 / 跨域调用 / 新外部数据源 / 改契约或计权 / 新定时任务或进程。
+
+**未命中 → 先问用户**，得到明确同意才可跳过，并在提交信息写 `diagrams: skipped (user-approved)`。禁止自行判断"改动很小"。
+
+落盘：与 SPEC 同目录 `docs/DESIGN-<域>-<主题>-{arch,data}.md` + `-frontend.html`；Plan 必须引用其路径；评审报告必须逐图给 P0/P1/P2 并单列「图 ↔ SPEC 不一致」。
+
+顺序固定：**SPEC → 链路图 → 数据图 → 前端图 → 评审 → Plan**。执行 SKILL：`.trae/skills/dream-spec-three-diagrams/SKILL.md`（开工SKILL Stage 3.5 调用）。章程层依据：[GOVERNANCE_CHARTER.md](./2-GOVERNANCE/GOVERNANCE_CHARTER.md)「设计门禁（SPEC 三图）」。
+
 ## ⚠️ 注意事项
 
 1. **recall 是免费的** — 检索不会修改任何数据，放心调用

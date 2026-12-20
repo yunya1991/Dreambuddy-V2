@@ -1,10 +1,10 @@
 {
   "schema_version": "1.1",
-  "total_count": 161,
+  "total_count": 162,
   "dedupe": {
-    "collapsed_entries": 110,
-    "alias_groups": 84,
-    "diverged_entries": 0,
+    "collapsed_entries": 111,
+    "alias_groups": 85,
+    "diverged_entries": 1,
     "collision_groups": 0
   },
   "skills": [
@@ -687,6 +687,10 @@
       "execution_history": [],
       "evolution_log": [],
       "alternate_paths": [
+        ".trae/skills/dream-arch-collaboration-workflow/SKILL.md"
+      ],
+      "content_diverged": true,
+      "diverged_paths": [
         ".trae/skills/dream-arch-collaboration-workflow/SKILL.md"
       ],
       "role": "coordinator",
@@ -1541,7 +1545,8 @@
         "dream-research-workflow",
         "dream-qwen-eval-collab",
         "dream-science-peer-review",
-        "dream-eng-mgmt-workflow"
+        "dream-eng-mgmt-workflow",
+        "dream-spec-three-diagrams"
       ],
       "provides": [
         "research-orchestration",
@@ -1551,7 +1556,7 @@
       "cognitive_links": [
         "VM-1791451681907-97a41b26"
       ],
-      "content_hash": "4bd16ddddb1aff4b49a2e0fcce493547695609ca68e0b5024ad662b16fea2666",
+      "content_hash": "b733fb1bc3ed6aba017b692b17ad90e5f2b7ba91c9abf377a4b3255a15567bdb",
       "parse_error": null,
       "override_fields": null,
       "facets": {
@@ -3190,6 +3195,54 @@
       "evolution_log": [],
       "alternate_paths": [
         ".trae/skills/dream-self-iteration-workflow/SKILL.md"
+      ],
+      "role": "coordinator",
+      "tier": [
+        "local",
+        "github",
+        "cloud"
+      ]
+    },
+    {
+      "name": "dream-spec-three-diagrams",
+      "description": "SPEC 三图门禁 SKILL：任何 SPEC 定稿后、评审前，必须产出架构链路图（Mermaid）+ 数据消费图（Mermaid）+ 前端设计图（单文件 HTML），并围绕三图与 SPEC 做评审；命中强制清单即不可跳过，未命中须先询问用户。触发词独占：仅「三图 / three-diagrams」（以及开工SKILL Stage 3.5 调度调用），不响应 设计图/架构图/前端图 等泛词。默认名: 三图SKILL。",
+      "version": "1.0.1",
+      "path": "1-ARCHITECTURE/skills/dream-spec-three-diagrams/SKILL.md",
+      "location_role": "project-index",
+      "status": "active",
+      "category": "orchestration",
+      "triggers": [
+        "三图",
+        "three-diagrams"
+      ],
+      "depends_on": [
+        "dream-arch-research-orchestrator",
+        "dream-science-peer-review"
+      ],
+      "provides": [
+        "spec-diagram-gate",
+        "arch-link-diagram",
+        "data-consumption-diagram",
+        "frontend-design-prototype"
+      ],
+      "cognitive_links": [],
+      "content_hash": "791ef65e62d452b8f46a1ea6d477fbe57cb46daaac2ff54d907989cec62be8a4",
+      "parse_error": null,
+      "override_fields": null,
+      "facets": {
+        "domain": "architecture",
+        "task_type": "general",
+        "potency": "unipotent",
+        "resource_cost": "medium",
+        "execution_mode": "auto"
+      },
+      "confidence": 0.3,
+      "apply_count": 0,
+      "last_verified": null,
+      "execution_history": [],
+      "evolution_log": [],
+      "alternate_paths": [
+        ".trae/skills/dream-spec-three-diagrams/SKILL.md"
       ],
       "role": "coordinator",
       "tier": [

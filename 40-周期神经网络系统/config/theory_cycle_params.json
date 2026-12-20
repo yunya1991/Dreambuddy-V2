@@ -50,5 +50,14 @@
   },
   "endpoint_low_conf_periods": 6,
   "series_max_points": 480,
-  "enable_modulator": false
+  "enable_modulator": false,
+  "nesting_view": {
+    "enabled": true,
+    "note": "62 SPEC-62-四周期嵌套融合 v0.7 §3.2：display_only 几何共位视图；阈值均为本仓约定（threshold_source=convention），改动须新开 ratio_check.v2",
+    "pos_gap_strong": 0.15,
+    "ratio_tolerance": 0.4,
+    "sensitivity_step_years": 0.1,
+    "selfcheck_tolerance": 0.35,
+    "selfcheck_near_threshold": 0.3
+  }
 }

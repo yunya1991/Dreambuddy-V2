@@ -1,0 +1,225 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "solar_cycle.v1.schema.json",
+  "title": "solar_cycle.v1",
+  "description": "62 SPEC-62-太阳黑子周期板块 v0.5：文件顶层键为 solar。禁止资产价格/经济数值序列；comparison 只含标量统计量与枚举。",
+  "type": "object",
+  "required": ["solar"],
+  "additionalProperties": false,
+  "properties": {
+    "solar": {
+      "type": "object",
+      "required": [
+        "schema",
+        "data_source",
+        "license",
+        "attribution",
+        "retrieved_at",
+        "direction",
+        "counts_weight",
+        "series",
+        "cycles",
+        "comparison"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "schema": { "const": "solar_cycle.v1" },
+        "data_source": { "type": "string" },
+        "source_url": { "type": ["string", "null"] },
+        "license": { "type": "string" },
+        "attribution": {
+          "type": "string",
+          "const": "Source: WDC-SILSO, Royal Observatory of Belgium, Brussels, DOI: 10.24414/qnza-ac80 (via NOAA SWPC)"
+        },
+        "series_version": { "type": ["string", "null"] },
+        "retrieved_at": { "type": ["string", "null"] },
+        "snapshot_path": { "type": ["string", "null"] },
+        "data_cutoff": { "type": ["string", "null"] },
+        "stale_days": { "type": ["integer", "null"], "minimum": 0 },
+        "preliminary_months": { "type": "integer" },
+        "preliminary": {
+          "type": "object",
+          "required": ["from", "to"],
+          "properties": { "from": { "type": ["string", "null"] }, "to": { "type": ["string", "null"] } }
+        },
+        "current_cycle": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["number", "start", "status", "peak_month", "latest_smoothed_ssn"],
+              "properties": {
+                "number": { "type": "integer" },
+                "start": { "type": "string" },
+                "status": { "enum": ["ascending", "declining"] },
+                "peak_month": { "type": "string" },
+                "peak_ssn_smoothed": { "type": "number" },
+                "months_since_peak": { "type": "integer" },
+                "cycle_elapsed_ratio": { "type": "number" },
+                "latest_smoothed_ssn": { "type": "number" },
+                "latest_month": { "type": "string" }
+              }
+            }
+          ]
+        },
+        "series": {
+          "type": "object",
+          "required": ["monthly", "smoothed", "f107", "downsample"],
+          "properties": {
+            "monthly": { "$ref": "#/definitions/points" },
+            "smoothed": { "$ref": "#/definitions/points" },
+            "f107": { "$ref": "#/definitions/points" },
+            "downsample": {
+              "type": "object",
+              "properties": {
+                "target_points": { "type": ["integer", "null"] },
+                "method": { "type": ["string", "null"] }
+              }
+            }
+          }
+        },
+        "cycles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["number", "start", "peak", "end", "length_years", "disputed"],
+            "properties": {
+              "number": { "type": "integer" },
+              "start": { "type": "string" },
+              "peak": { "type": "string" },
+              "peak_ssn": { "type": "number" },
+              "end": { "type": "string" },
+              "length_years": { "type": "number" },
+              "rise_years": { "type": "number" },
+              "decline_years": { "type": "number" },
+              "disputed": { "type": "boolean" }
+            }
+          }
+        },
+        "grand_minima": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "from", "to"],
+            "properties": { "name": { "type": "string" }, "from": { "type": "integer" }, "to": { "type": "integer" } }
+          }
+        },
+        "forecast_check": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["predicted_peak", "predicted_range", "observed_peak", "deviation_pct", "outside_range", "verdict"],
+              "properties": {
+                "panel": { "type": ["string", "null"] },
+                "predicted_peak": { "type": "number" },
+                "predicted_range": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+                "predicted_peak_window": { "type": "array", "items": { "type": "string" } },
+                "observed_peak": { "type": "number" },
+                "observed_peak_month": { "type": ["string", "null"] },
+                "deviation_pct": { "type": "number" },
+                "above_range_pct": { "type": "number" },
+                "outside_range": { "type": "boolean" },
+                "verdict": { "type": "string" }
+              }
+            }
+          ]
+        },
+        "comparison": {
+          "type": "object",
+          "required": ["method", "mappings", "results", "overall"],
+          "properties": {
+            "method": {
+              "type": "object",
+              "required": ["fdr_family_size", "alpha", "preregistered", "prereg_id", "prereg_sha256"],
+              "properties": {
+                "alignment": { "type": ["string", "null"] },
+                "normalization": { "type": ["string", "null"] },
+                "metrics": { "type": "array", "items": { "type": "string" } },
+                "primary_metric": { "type": ["string", "null"] },
+                "lag_months": { "type": "array", "items": { "type": "integer" } },
+                "fdr": { "type": ["string", "null"] },
+                "fdr_family_size": { "const": 16 },
+                "alpha": { "type": "number" },
+                "r_threshold": { "type": ["number", "null"] },
+                "min_eff_n": { "type": ["integer", "null"] },
+                "min_independent_cycles": { "type": ["integer", "null"] },
+                "n_eff_method": { "type": ["string", "null"] },
+                "p_method": { "type": ["string", "null"] },
+                "preregistered": { "type": "boolean" },
+                "prereg_id": { "type": "string" },
+                "prereg_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                "prereg_canonicalization": { "type": ["string", "null"] }
+              }
+            },
+            "mappings": { "type": "array", "minItems": 4, "maxItems": 4 },
+            "results": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "mapping_id",
+                  "period_option",
+                  "layer",
+                  "lag_months",
+                  "n",
+                  "n_eff",
+                  "independent_cycles",
+                  "r_pearson",
+                  "r_spearman",
+                  "p_raw",
+                  "p_fdr",
+                  "verdict"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "mapping_id": { "enum": ["M1", "M2", "M3", "M4"] },
+                  "period_option": { "type": ["string", "null"] },
+                  "layer": { "type": "string" },
+                  "lag_months": { "type": "integer" },
+                  "n": { "type": "integer" },
+                  "n_eff": { "type": "integer" },
+                  "independent_cycles": { "type": "integer" },
+                  "r_pearson": { "type": ["number", "null"] },
+                  "r_spearman": { "type": ["number", "null"] },
+                  "p_raw": { "type": ["number", "null"] },
+                  "p_fdr": { "type": ["number", "null"] },
+                  "verdict": { "enum": ["candidate", "no_robust_evidence", "insufficient_n", "not_run"] }
+                }
+              }
+            },
+            "overall": {
+              "type": "object",
+              "required": ["candidates", "verdict"],
+              "properties": {
+                "candidates": { "type": "integer" },
+                "verdict": { "enum": ["candidate", "no_robust_evidence", "insufficient_n", "not_run"] },
+                "excluded_mappings": { "type": "array", "items": { "type": "string" } },
+                "fdr_family_kept": { "type": ["integer", "null"] },
+                "note": { "type": ["string", "null"] }
+              }
+            },
+            "verdict_levels": { "type": "array", "items": { "type": "string" } },
+            "verdict_rules": { "type": "object" },
+            "limitations": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "direction": { "type": "null" },
+        "counts_weight": { "const": false },
+        "degraded": { "type": ["string", "null"] }
+      }
+    }
+  },
+  "definitions": {
+    "points": {
+      "type": "array",
+      "maxItems": 600,
+      "items": {
+        "type": "object",
+        "required": ["t", "v"],
+        "additionalProperties": false,
+        "properties": { "t": { "type": "string" }, "v": { "type": "number" } }
+      }
+    }
+  }
+}

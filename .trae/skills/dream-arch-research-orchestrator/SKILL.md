@@ -8,7 +8,7 @@ license: Internal
 status: active
 category: orchestration
 triggers: [开工, 开工SKILL, kickoff, 项目启动, 架构调研编排, 研究编排, 调研到计划, 架构闭环, research orchestrator]
-depends_on: [dream-contradiction-theory, dream-research-workflow, dream-qwen-eval-collab, dream-science-peer-review, dream-eng-mgmt-workflow]
+depends_on: [dream-contradiction-theory, dream-research-workflow, dream-qwen-eval-collab, dream-science-peer-review, dream-eng-mgmt-workflow, dream-spec-three-diagrams]
 provides: [research-orchestration, spec-workflow, arch-closed-loop]
 cognitive_links: [VM-1791451681907-97a41b26]
 ---
@@ -66,7 +66,8 @@ cognitive_links: [VM-1791451681907-97a41b26]
 | **1. 问题定义** | `dream-contradiction-theory`（矛盾论拆解） | 用户原始问题 | 问题定义包（问题陈述 + 主要矛盾 + 约束 + 调研域） | ✅ 确认问题定义 |
 | **2. 调研** | `dream-research-workflow`（多源调研）或 `dream-qwen-eval-collab`（千问二轮） | 问题定义包 | 调研报告（含4维交叉验证） | ✅ 确认调研结论 |
 | **3. SPEC 形成** | `dream-qwen-eval-collab` 步骤4（spec合成） | 调研报告 | SPEC 文档（含接口/数据/验收） | ✅ 确认 SPEC |
-| **4. 评审** | `dream-science-peer-review`（同行评审）或 `dream-qwen-eval-collab` 评估 | SPEC 文档 | 评审报告（含通过/修改建议/P0-P2） | ✅ 确认评审结论 |
+| **3.5 三图** | `dream-spec-three-diagrams`（三图门禁） | SPEC 文档 | 架构链路图 + 数据消费图（Mermaid）+ 前端设计图（HTML），落 `docs/DESIGN-*-arch/data/frontend` | ✅ 确认三图（或确认豁免） |
+| **4. 评审** | `dream-science-peer-review`（同行评审）或 `dream-qwen-eval-collab` 评估 | SPEC 文档 + **三图** | 评审报告（含通过/修改建议/P0-P2，**逐图**列问题 + 图↔SPEC 不一致清单） | ✅ 确认评审结论 |
 | **5. Plan** | `dream-eng-mgmt-workflow`（工程管理） | 评审通过的 SPEC | 执行计划（里程碑/依赖/调度/风险） | ✅ 确认 Plan，进入执行 |
 
 ---
@@ -84,10 +85,12 @@ cognitive_links: [VM-1791451681907-97a41b26]
     ↓ rollback                                     ↓
     ←←←←←←←←←←←←←←←←←←←←←←←←←←←←←←←←←←←←←←←←← [REVIEW]
     ↓                                               ↓
-[SPEC] → dream-qwen-eval-collab → confirm → [REVIEW]
+[SPEC] → dream-qwen-eval-collab → confirm → [DIAGRAM]
     ↓                                      ↓
-    ←←←←←←←←←←←←←←←←←←←←←←←←←←←←←←←←←← [PLAN]
+    ←←←←←←←←←←←←←←←←←←←←←←←←←←←←←←←← [REVIEW]
     ↓                                        ↓
+[DIAGRAM] → dream-spec-three-diagrams → confirm → [REVIEW]
+    ↓ rollback                                   ↓
 [REVIEW] → dream-science-peer-review → confirm → [PLAN]
     ↓ rollback                                  ↓
 [PLAN] → dream-eng-mgmt-workflow → confirm → [DONE]
@@ -98,7 +101,8 @@ cognitive_links: [VM-1791451681907-97a41b26]
 - `PROBLEM`: 问题定义阶段
 - `RESEARCH`: 调研阶段
 - `SPEC`: SPEC 形成阶段
-- `REVIEW`: 评审阶段
+- `DIAGRAM`: 三图阶段（架构链路图 / 数据消费图 / 前端设计图；豁免须用户显式同意）
+- `REVIEW`: 评审阶段（输入 = SPEC + 三图）
 - `PLAN`: Plan 阶段
 - `DONE`: 完成
 

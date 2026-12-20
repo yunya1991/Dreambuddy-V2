@@ -1,0 +1,193 @@
+{
+  "version": "alloc_params.v2",
+  "saa_version": "saa.v2",
+  "frozen_at": "2026-12-20",
+  "note": "资产配额引擎参数（62 SPEC-62-周期资产配置表 v0.1.2）。SAA 季度冻结；TAA 为有界偏离；矩阵/λ 均为人工先验 P1，不是回测最优解。康波 λ=0（不计权，仅文本背景与矩阵展示）。",
+  "method": "saa_plus_bounded_taa",
+  "prior_level": "P1",
+  "literature_evidence": "B",
+  "classes": ["CASH", "CRYPTO", "GOLD", "US_EQ", "US_SEC", "CN_EQ", "BOND", "COMM"],
+  "class_labels": {
+    "CASH": "现金/稳定币",
+    "CRYPTO": "加密（BTC/ETH）",
+    "GOLD": "黄金（XAUT）",
+    "US_EQ": "美股宽基（SPY/QQQ）",
+    "US_SEC": "美股行业/主题",
+    "CN_EQ": "A 股",
+    "BOND": "长债（TLT，非杠杆）",
+    "COMM": "大宗商品（PDBC）"
+  },
+  "saa": {
+    "CASH": 17,
+    "CRYPTO": 12,
+    "GOLD": 12,
+    "US_EQ": 20,
+    "US_SEC": 21,
+    "CN_EQ": 9,
+    "BOND": 5,
+    "COMM": 4
+  },
+  "lambda": {
+    "kondratieff": 0.0,
+    "merrill": 0.47,
+    "juglar": 0.29,
+    "kitchin": 0.24
+  },
+  "literature_evidence_by_cycle": {
+    "kondratieff": "C",
+    "merrill": "B",
+    "juglar": "B",
+    "kitchin": "B"
+  },
+  "matrix": {
+    "cell_cap": 4,
+    "rows": [
+      {
+        "key": "kondratieff.prosperity",
+        "group": "kondratieff",
+        "phase": "prosperity",
+        "name": "康波·繁荣（技术扩散）",
+        "counts_weight": false,
+        "delta": { "CASH": -2, "CRYPTO": 2, "GOLD": -2, "US_EQ": 3, "US_SEC": 3, "CN_EQ": 1, "BOND": -2, "COMM": 1 }
+      },
+      {
+        "key": "kondratieff.recession",
+        "group": "kondratieff",
+        "phase": "recession",
+        "name": "康波·衰退（债务爆发）",
+        "counts_weight": false,
+        "delta": { "CASH": 3, "CRYPTO": -3, "GOLD": 3, "US_EQ": -3, "US_SEC": -3, "CN_EQ": -1, "BOND": 1, "COMM": 0 }
+      },
+      {
+        "key": "kondratieff.depression",
+        "group": "kondratieff",
+        "phase": "depression",
+        "name": "康波·萧条（通缩出清）",
+        "counts_weight": false,
+        "delta": { "CASH": 2, "CRYPTO": -2, "GOLD": 3, "US_EQ": -2, "US_SEC": -3, "CN_EQ": -2, "BOND": 4, "COMM": -1 }
+      },
+      {
+        "key": "kondratieff.recovery",
+        "group": "kondratieff",
+        "phase": "recovery",
+        "name": "康波·回升（创新萌芽）",
+        "counts_weight": false,
+        "delta": { "CASH": -2, "CRYPTO": 2, "GOLD": 0, "US_EQ": 2, "US_SEC": 2, "CN_EQ": 1, "BOND": -3, "COMM": 3 }
+      },
+      {
+        "key": "merrill.recovery",
+        "group": "merrill",
+        "phase": "recovery",
+        "name": "美林·复苏（↑G↓I）",
+        "counts_weight": true,
+        "delta": { "CASH": -2, "CRYPTO": 3, "GOLD": -1, "US_EQ": 3, "US_SEC": 3, "CN_EQ": 1, "BOND": -2, "COMM": 1 }
+      },
+      {
+        "key": "merrill.overheat",
+        "group": "merrill",
+        "phase": "overheat",
+        "name": "美林·过热（↑G↑I）",
+        "counts_weight": true,
+        "delta": { "CASH": -1, "CRYPTO": 2, "GOLD": 2, "US_EQ": 1, "US_SEC": 1, "CN_EQ": 1, "BOND": -2, "COMM": 3 }
+      },
+      {
+        "key": "merrill.stagflation",
+        "group": "merrill",
+        "phase": "stagflation",
+        "name": "美林·滞胀（↓G↑I）",
+        "counts_weight": true,
+        "delta": { "CASH": 2, "CRYPTO": -2, "GOLD": 3, "US_EQ": -3, "US_SEC": -3, "CN_EQ": -1, "BOND": -1, "COMM": 3 }
+      },
+      {
+        "key": "merrill.reflation",
+        "group": "merrill",
+        "phase": "reflation",
+        "name": "美林·衰退/再通胀（↓G↓I）",
+        "counts_weight": true,
+        "delta": { "CASH": 1, "CRYPTO": -2, "GOLD": 1, "US_EQ": -2, "US_SEC": -2, "CN_EQ": -1, "BOND": 4, "COMM": -2 }
+      },
+      {
+        "key": "juglar.expansion",
+        "group": "juglar",
+        "phase": "expansion",
+        "name": "朱格拉·扩张",
+        "counts_weight": true,
+        "delta": { "CASH": -1, "CRYPTO": 2, "GOLD": -1, "US_EQ": 2, "US_SEC": 2, "CN_EQ": 1, "BOND": -1, "COMM": 1 }
+      },
+      {
+        "key": "juglar.contraction",
+        "group": "juglar",
+        "phase": "contraction",
+        "name": "朱格拉·收缩",
+        "counts_weight": true,
+        "delta": { "CASH": 2, "CRYPTO": -2, "GOLD": 1, "US_EQ": -2, "US_SEC": -2, "CN_EQ": -1, "BOND": 2, "COMM": -1 }
+      },
+      {
+        "key": "kitchin.passive_destock",
+        "group": "kitchin",
+        "phase": "passive_destock",
+        "name": "基钦·被动去库",
+        "counts_weight": true,
+        "delta": { "CASH": -2, "CRYPTO": 3, "GOLD": -1, "US_EQ": 2, "US_SEC": 2, "CN_EQ": 1, "BOND": -1, "COMM": 2 }
+      },
+      {
+        "key": "kitchin.active_restock",
+        "group": "kitchin",
+        "phase": "active_restock",
+        "name": "基钦·主动补库",
+        "counts_weight": true,
+        "delta": { "CASH": -1, "CRYPTO": 2, "GOLD": 0, "US_EQ": 2, "US_SEC": 2, "CN_EQ": 1, "BOND": -1, "COMM": 2 }
+      },
+      {
+        "key": "kitchin.passive_restock",
+        "group": "kitchin",
+        "phase": "passive_restock",
+        "name": "基钦·被动补库",
+        "counts_weight": true,
+        "delta": { "CASH": 1, "CRYPTO": -1, "GOLD": 1, "US_EQ": 0, "US_SEC": -1, "CN_EQ": 0, "BOND": 1, "COMM": 0 }
+      },
+      {
+        "key": "kitchin.active_destock",
+        "group": "kitchin",
+        "phase": "active_destock",
+        "name": "基钦·主动去库",
+        "counts_weight": true,
+        "delta": { "CASH": 3, "CRYPTO": -3, "GOLD": 1, "US_EQ": -3, "US_SEC": -3, "CN_EQ": -1, "BOND": 2, "COMM": -2 }
+      }
+    ]
+  },
+  "constraints": {
+    "cap": 5.0,
+    "rel_cap": 0.5,
+    "invariant": 8.0,
+    "crypto_cap": 20.0,
+    "cash_floor": 8.0,
+    "iterations": 3,
+    "convergence_tol": 1e-09,
+    "renorm_heavy_tol": 0.005,
+    "budget_neutral": "absolute_pp"
+  },
+  "band": {
+    "trigger_pp": 5.0,
+    "destination_pp": 3.0
+  },
+  "turnover": {
+    "limit_pct": 20.0
+  },
+  "degradation_schedule": {
+    "kitchin_lambda_zero_if": "no_diff_after_12q",
+    "after_kitchin": "juglar",
+    "note": "影子期 12 季度后 S0 与 S1 未检出差异则基钦 λ 归零，退化为两层（美林/朱格拉）驱动"
+  },
+  "sources": {
+    "theory_cycle": "40-周期神经网络系统/theory_cycle.json",
+    "merrill_runtime_glob": "40-周期神经网络系统/runtime/merrill_dual_run_*.json",
+    "snapshot_dir": "40-周期神经网络系统/snapshots/alloc",
+    "history": "40-周期神经网络系统/weights_history.json",
+    "out": "40-周期神经网络系统/allocation_plan.json"
+  },
+  "diagnostics": {
+    "corr_window": "3y_weekly"
+  },
+  "disclaimer": "参考配额，非投资建议；SAA=战略基准，TAA=有界战术偏离；数值为先验规则（P1，未检验），非最优解"
+}

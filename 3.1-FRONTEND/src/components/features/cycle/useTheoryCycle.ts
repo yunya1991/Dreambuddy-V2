@@ -40,6 +40,99 @@ export interface MacroLayer {
   } | null;
 }
 
+export interface NestingLayer {
+  cycle: string | null;
+  phase: string | null;
+  phase_deg: number | null;
+  phase_half: 'first' | 'second' | null;
+  /** N-AC2：恒 null，永不表示方向 */
+  direction: null;
+  period_years: number | null;
+  source: string | null;
+  credibility: string | null;
+  disputed: boolean | null;
+}
+
+export interface ResonancePair {
+  a: string | null;
+  b: string | null;
+  same_half: boolean | null;
+  pos_gap: number | null;
+  label: string | null;
+}
+
+export interface SelfcheckEntry {
+  counts: number | null;
+  implied_years: number | null;
+  span_years: number | null;
+  dev: number | null;
+  margin: number | null;
+  near_threshold: boolean | null;
+}
+
+/** nesting_view.v1（N1 产物 → /api/cycle/theory 白名单透传） */
+export interface NestingView {
+  schema: string | null;
+  generated_at: string | null;
+  display_only: boolean;
+  not_for_execution: boolean;
+  degraded: string | null;
+  layers: NestingLayer[];
+  resonance: {
+    metric_kind: string | null;
+    threshold_source: string | null;
+    /** N-AC3：恰 6 条；异常时为 null（不补造） */
+    pairs: ResonancePair[] | null;
+  };
+  dominance_by_horizon: {
+    '1y': string | null;
+    '3y': string | null;
+    '10y': string | null;
+    '30y': string | null;
+  };
+  constraint: {
+    tier: 'strong' | 'medium' | 'weak' | null;
+    source_cycle: string | null;
+    source_phase: string | null;
+    note: string | null;
+    historical_n: number | null;
+    evidence_level: string | null;
+  };
+  ratio_check: {
+    ratio_contract: string | null;
+    ratio_kondratieff_variant: string | null;
+    basis: string | null;
+    mean_period_years: {
+      data_derived: { juglar: number | null; kuznets: number | null; kitchin: number | null };
+      prior: { kondratieff: number | null };
+    };
+    ratio_observed: number | null;
+    expected_by_6: number | null;
+    expected_by_9: number | null;
+    tolerance: number | null;
+    verdict_by_6: string | null;
+    verdict_by_9: string | null;
+    ratio_verdict: 'inconclusive' | 'supports_6' | 'supports_9' | 'both_violation' | null;
+    ratio_verdict_raw: string | null;
+    sensitivity: {
+      denominator_range: number[];
+      r_range: number[];
+      verdict_stable: boolean | null;
+      flip_at_years: number | null;
+      note: string | null;
+    };
+    selfcheck_tolerance: number | null;
+    selfcheck: Record<'kuznets' | 'juglar' | 'kitchin', SelfcheckEntry>;
+  };
+  windows: Array<Record<string, unknown>>;
+  tech_regime: {
+    current: string | null;
+    cluster: string[];
+    next_candidate: string | null;
+    evidence_level: string | null;
+  };
+}
+
 export interface TheoryCycleData {
   generated_at: string | null;
   contract_version: string | null;
@@ -56,6 +149,7 @@ export interface TheoryCycleData {
     note?: string;
   };
   data_quality: { degraded: string[]; endpoint_low_conf_periods: number | null };
+  nesting_view: NestingView | null;
 }
 
 export interface TheoryCycleResponse {

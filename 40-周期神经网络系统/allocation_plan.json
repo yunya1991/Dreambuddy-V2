@@ -1,0 +1,405 @@
+{
+  "schema": "allocation_plan.v1",
+  "generated_at": "2026-12-20T10:43:56.516442+00:00",
+  "as_of_quarter": "2026-Q4",
+  "params_version": "alloc_params.v2",
+  "saa_version": "saa.v2",
+  "method": "saa_plus_bounded_taa",
+  "prior_level": "P1",
+  "literature_evidence": "B",
+  "acknowledged_by": null,
+  "acknowledged_at": null,
+  "disclaimer": "参考配额，非投资建议；SAA=战略基准，TAA=有界战术偏离；数值为先验规则（P1，未检验），非最优解",
+  "direction": null,
+  "source": {
+    "theory_cycle": {
+      "path": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/40-周期神经网络系统/theory_cycle.json",
+      "generated_at": "2026-12-19T14:59:21.821992+00:00",
+      "contract_version": "0.7.0"
+    },
+    "merrill": {
+      "path": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/40-周期神经网络系统/runtime/merrill_dual_run_20261213.json",
+      "quadrant": "stagflation",
+      "quadrant_method": "indpro_cpi_proxy",
+      "proxy": true,
+      "dual_run_agree": false
+    },
+    "snapshot": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/40-周期神经网络系统/snapshots/alloc/2026-Q4.json"
+  },
+  "phases": [
+    {
+      "cycle": "kondratieff",
+      "phase": "depression",
+      "lambda": 0.0,
+      "counts_weight": false,
+      "literature_evidence": "C",
+      "row_index": 2
+    },
+    {
+      "cycle": "merrill",
+      "phase": "stagflation",
+      "lambda": 0.47,
+      "counts_weight": true,
+      "literature_evidence": "B",
+      "row_index": 6
+    },
+    {
+      "cycle": "juglar",
+      "phase": "contraction",
+      "lambda": 0.29,
+      "counts_weight": true,
+      "literature_evidence": "B",
+      "row_index": 9
+    },
+    {
+      "cycle": "kitchin",
+      "phase": "active_restock",
+      "lambda": 0.24,
+      "counts_weight": true,
+      "literature_evidence": "B",
+      "row_index": 11
+    }
+  ],
+  "matrix": {
+    "cell_cap": 4,
+    "rows": [
+      {
+        "key": "kondratieff.prosperity",
+        "group": "kondratieff",
+        "phase": "prosperity",
+        "name": "康波·繁荣（技术扩散）",
+        "counts_weight": false,
+        "delta": {
+          "CASH": -2,
+          "CRYPTO": 2,
+          "GOLD": -2,
+          "US_EQ": 3,
+          "US_SEC": 3,
+          "CN_EQ": 1,
+          "BOND": -2,
+          "COMM": 1
+        }
+      },
+      {
+        "key": "kondratieff.recession",
+        "group": "kondratieff",
+        "phase": "recession",
+        "name": "康波·衰退（债务爆发）",
+        "counts_weight": false,
+        "delta": {
+          "CASH": 3,
+          "CRYPTO": -3,
+          "GOLD": 3,
+          "US_EQ": -3,
+          "US_SEC": -3,
+          "CN_EQ": -1,
+          "BOND": 1,
+          "COMM": 0
+        }
+      },
+      {
+        "key": "kondratieff.depression",
+        "group": "kondratieff",
+        "phase": "depression",
+        "name": "康波·萧条（通缩出清）",
+        "counts_weight": false,
+        "delta": {
+          "CASH": 2,
+          "CRYPTO": -2,
+          "GOLD": 3,
+          "US_EQ": -2,
+          "US_SEC": -3,
+          "CN_EQ": -2,
+          "BOND": 4,
+          "COMM": -1
+        }
+      },
+      {
+        "key": "kondratieff.recovery",
+        "group": "kondratieff",
+        "phase": "recovery",
+        "name": "康波·回升（创新萌芽）",
+        "counts_weight": false,
+        "delta": {
+          "CASH": -2,
+          "CRYPTO": 2,
+          "GOLD": 0,
+          "US_EQ": 2,
+          "US_SEC": 2,
+          "CN_EQ": 1,
+          "BOND": -3,
+          "COMM": 3
+        }
+      },
+      {
+        "key": "merrill.recovery",
+        "group": "merrill",
+        "phase": "recovery",
+        "name": "美林·复苏（↑G↓I）",
+        "counts_weight": true,
+        "delta": {
+          "CASH": -2,
+          "CRYPTO": 3,
+          "GOLD": -1,
+          "US_EQ": 3,
+          "US_SEC": 3,
+          "CN_EQ": 1,
+          "BOND": -2,
+          "COMM": 1
+        }
+      },
+      {
+        "key": "merrill.overheat",
+        "group": "merrill",
+        "phase": "overheat",
+        "name": "美林·过热（↑G↑I）",
+        "counts_weight": true,
+        "delta": {
+          "CASH": -1,
+          "CRYPTO": 2,
+          "GOLD": 2,
+          "US_EQ": 1,
+          "US_SEC": 1,
+          "CN_EQ": 1,
+          "BOND": -2,
+          "COMM": 3
+        }
+      },
+      {
+        "key": "merrill.stagflation",
+        "group": "merrill",
+        "phase": "stagflation",
+        "name": "美林·滞胀（↓G↑I）",
+        "counts_weight": true,
+        "delta": {
+          "CASH": 2,
+          "CRYPTO": -2,
+          "GOLD": 3,
+          "US_EQ": -3,
+          "US_SEC": -3,
+          "CN_EQ": -1,
+          "BOND": -1,
+          "COMM": 3
+        }
+      },
+      {
+        "key": "merrill.reflation",
+        "group": "merrill",
+        "phase": "reflation",
+        "name": "美林·衰退/再通胀（↓G↓I）",
+        "counts_weight": true,
+        "delta": {
+          "CASH": 1,
+          "CRYPTO": -2,
+          "GOLD": 1,
+          "US_EQ": -2,
+          "US_SEC": -2,
+          "CN_EQ": -1,
+          "BOND": 4,
+          "COMM": -2
+        }
+      },
+      {
+        "key": "juglar.expansion",
+        "group": "juglar",
+        "phase": "expansion",
+        "name": "朱格拉·扩张",
+        "counts_weight": true,
+        "delta": {
+          "CASH": -1,
+          "CRYPTO": 2,
+          "GOLD": -1,
+          "US_EQ": 2,
+          "US_SEC": 2,
+          "CN_EQ": 1,
+          "BOND": -1,
+          "COMM": 1
+        }
+      },
+      {
+        "key": "juglar.contraction",
+        "group": "juglar",
+        "phase": "contraction",
+        "name": "朱格拉·收缩",
+        "counts_weight": true,
+        "delta": {
+          "CASH": 2,
+          "CRYPTO": -2,
+          "GOLD": 1,
+          "US_EQ": -2,
+          "US_SEC": -2,
+          "CN_EQ": -1,
+          "BOND": 2,
+          "COMM": -1
+        }
+      },
+      {
+        "key": "kitchin.passive_destock",
+        "group": "kitchin",
+        "phase": "passive_destock",
+        "name": "基钦·被动去库",
+        "counts_weight": true,
+        "delta": {
+          "CASH": -2,
+          "CRYPTO": 3,
+          "GOLD": -1,
+          "US_EQ": 2,
+          "US_SEC": 2,
+          "CN_EQ": 1,
+          "BOND": -1,
+          "COMM": 2
+        }
+      },
+      {
+        "key": "kitchin.active_restock",
+        "group": "kitchin",
+        "phase": "active_restock",
+        "name": "基钦·主动补库",
+        "counts_weight": true,
+        "delta": {
+          "CASH": -1,
+          "CRYPTO": 2,
+          "GOLD": 0,
+          "US_EQ": 2,
+          "US_SEC": 2,
+          "CN_EQ": 1,
+          "BOND": -1,
+          "COMM": 2
+        }
+      },
+      {
+        "key": "kitchin.passive_restock",
+        "group": "kitchin",
+        "phase": "passive_restock",
+        "name": "基钦·被动补库",
+        "counts_weight": true,
+        "delta": {
+          "CASH": 1,
+          "CRYPTO": -1,
+          "GOLD": 1,
+          "US_EQ": 0,
+          "US_SEC": -1,
+          "CN_EQ": 0,
+          "BOND": 1,
+          "COMM": 0
+        }
+      },
+      {
+        "key": "kitchin.active_destock",
+        "group": "kitchin",
+        "phase": "active_destock",
+        "name": "基钦·主动去库",
+        "counts_weight": true,
+        "delta": {
+          "CASH": 3,
+          "CRYPTO": -3,
+          "GOLD": 1,
+          "US_EQ": -3,
+          "US_SEC": -3,
+          "CN_EQ": -1,
+          "BOND": 2,
+          "COMM": -2
+        }
+      }
+    ]
+  },
+  "saa": {
+    "CASH": 17.0,
+    "CRYPTO": 12.0,
+    "GOLD": 12.0,
+    "US_EQ": 20.0,
+    "US_SEC": 21.0,
+    "CN_EQ": 9.0,
+    "BOND": 5.0,
+    "COMM": 4.0
+  },
+  "taa_raw": {
+    "CASH": 1.28,
+    "CRYPTO": -1.04,
+    "GOLD": 1.7,
+    "US_EQ": -1.5099999999999998,
+    "US_SEC": -1.5099999999999998,
+    "CN_EQ": -0.52,
+    "BOND": -0.13,
+    "COMM": 1.5999999999999999
+  },
+  "taa_neutral": {
+    "CASH": 1.29625,
+    "CRYPTO": -1.0237500000000002,
+    "GOLD": 1.7162499999999998,
+    "US_EQ": -1.49375,
+    "US_SEC": -1.49375,
+    "CN_EQ": -0.5037499999999999,
+    "BOND": -0.11374999999999996,
+    "COMM": 1.6162499999999997
+  },
+  "target": {
+    "CASH": 18.29625,
+    "CRYPTO": 10.97625,
+    "GOLD": 13.71625,
+    "US_EQ": 18.50625,
+    "US_SEC": 19.50625,
+    "CN_EQ": 8.49625,
+    "BOND": 4.88625,
+    "COMM": 5.61625
+  },
+  "deltas": {
+    "CASH": 1.2962500000000006,
+    "CRYPTO": -1.0237499999999997,
+    "GOLD": 1.7162500000000005,
+    "US_EQ": -1.4937499999999986,
+    "US_SEC": -1.4937499999999986,
+    "CN_EQ": -0.5037500000000001,
+    "BOND": -0.11374999999999957,
+    "COMM": 1.61625
+  },
+  "rel_delta": {
+    "CASH": 0.07625000000000004,
+    "CRYPTO": -0.08531249999999997,
+    "GOLD": 0.14302083333333337,
+    "US_EQ": -0.07468749999999993,
+    "US_SEC": -0.07113095238095231,
+    "CN_EQ": -0.055972222222222236,
+    "BOND": -0.022749999999999916,
+    "COMM": 0.4040625
+  },
+  "constraints": {
+    "cap": 5.0,
+    "rel_cap": 0.5,
+    "invariant": 8.0,
+    "crypto_cap": 20.0,
+    "cash_floor": 8.0,
+    "budget_neutral": "absolute_pp",
+    "iterations": 2,
+    "clamped": [],
+    "clamped_rel": [],
+    "scale_factor": 1.0,
+    "hard_clipped": []
+  },
+  "band": {
+    "trigger_pp": 5.0,
+    "destination_pp": 3.0,
+    "hit": [],
+    "status": "inside_band"
+  },
+  "turnover": {
+    "est_annual_pct": 0.0,
+    "limit_pct": 20.0,
+    "alarm": false
+  },
+  "degradation_schedule": {
+    "kitchin_lambda_zero_if": "no_diff_after_12q",
+    "after_kitchin": "juglar",
+    "note": "影子期 12 季度后 S0 与 S1 未检出差异则基钦 λ 归零，退化为两层（美林/朱格拉）驱动"
+  },
+  "diagnostics": {
+    "max_abs_delta": 1.71625,
+    "max_abs_rel_delta": 0.404062,
+    "corr_us_eq_us_sec": null,
+    "corr_window": "3y_weekly"
+  },
+  "run_hash": "sha256:24cb484b39d07fa812ff7d985c0f958e24386e246a570131254576b32c312da6",
+  "idempotency_key": "2026-Q4|alloc_params.v2|saa.v2",
+  "degraded": false,
+  "degraded_reasons": []
+}

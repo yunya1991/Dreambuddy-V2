@@ -70,6 +70,15 @@ Dream-MultiSkill采用多层治理架构，确保系统运行合规、透明、�
 
 ## 📋 合规审查标准
 
+### 设计门禁（SPEC 三图）
+
+任何 SPEC 在进入评审前，必须产出三图：**架构链路图**、**数据消费图**、**前端设计图**；评审以「SPEC + 三图」为输入，Plan 必须引用三图路径。
+
+- **强制**：命中以下任一即不可跳过 —— 新产物键 / 新 API 路由 / 新 Tab 或子页 / 跨域调用 / 新外部数据源 / 改契约或计权 / 新定时任务或进程。
+- **豁免**：未命中上述清单时，须经用户显式同意方可跳过，并在提交信息留痕 `diagrams: skipped (user-approved)`。
+- **禁止**：以图替代 SPEC；图与 SPEC 冲突时以 SPEC 为准并记为 P0；图内写实现细节（文件:行只属于 Plan）。
+- 执行载体：`dream-spec-three-diagrams` SKILL（开工SKILL Stage 3.5 调用）；评审须逐图给出 P0/P1/P2 与"图 ↔ SPEC 不一致"清单。
+
 ### AI交易合规
 - 策略需通过`ai-trading-compliance`审查
 - 输出: PASS / WARN / FAIL

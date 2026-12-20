@@ -1,0 +1,54 @@
+{
+  "schema": "alloc_snapshot.v1",
+  "as_of_quarter": "2026-Q4",
+  "run_hash": "sha256:24cb484b39d07fa812ff7d985c0f958e24386e246a570131254576b32c312da6",
+  "captured_at": "2026-12-20T10:43:56.516442+00:00",
+  "source": {
+    "theory_cycle": {
+      "path": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/40-周期神经网络系统/theory_cycle.json",
+      "generated_at": "2026-12-19T14:59:21.821992+00:00",
+      "contract_version": "0.7.0"
+    },
+    "merrill": {
+      "path": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/40-周期神经网络系统/runtime/merrill_dual_run_20261213.json",
+      "quadrant": "stagflation",
+      "quadrant_method": "indpro_cpi_proxy",
+      "proxy": true,
+      "dual_run_agree": false
+    }
+  },
+  "phases": [
+    {
+      "cycle": "kondratieff",
+      "phase": "depression",
+      "lambda": 0.0,
+      "counts_weight": false,
+      "literature_evidence": "C",
+      "row_index": 2
+    },
+    {
+      "cycle": "merrill",
+      "phase": "stagflation",
+      "lambda": 0.47,
+      "counts_weight": true,
+      "literature_evidence": "B",
+      "row_index": 6
+    },
+    {
+      "cycle": "juglar",
+      "phase": "contraction",
+      "lambda": 0.29,
+      "counts_weight": true,
+      "literature_evidence": "B",
+      "row_index": 9
+    },
+    {
+      "cycle": "kitchin",
+      "phase": "active_restock",
+      "lambda": 0.24,
+      "counts_weight": true,
+      "literature_evidence": "B",
+      "row_index": 11
+    }
+  ]
+}

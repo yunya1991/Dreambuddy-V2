@@ -9,6 +9,7 @@
 //   · AnyChart/ApexCharts Event Markers：marker 是可点对象，click 而非 hover-only，键盘可达
 
 import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { queryKey, queryStaleTime } from '@/lib/query-keys';
 
@@ -508,11 +509,13 @@ function LayerCard({
   subtitle,
   layer,
   footnote,
+  children,
 }: {
   title: string;
   subtitle: string;
   layer: Layer;
   footnote?: string;
+  children?: ReactNode;
 }) {
   const [selected, setSelected] = useState<ChartNode | null>(null);
 
@@ -664,6 +667,7 @@ function LayerCard({
         )}
         {footnote && <span>{footnote}</span>}
       </div>
+      {children}
     </div>
   );
 }
@@ -682,7 +686,7 @@ function GrayCard({ title, reason }: { title: string; reason: string }) {
   );
 }
 
-export function CycleMacroRows() {
+export function CycleMacroRows({ kitchinExtra }: { kitchinExtra?: ReactNode } = {}) {
   const query = useQuery({
     queryKey: queryKey('theory', 'cycle'),
     queryFn: async (): Promise<TheoryCycleResponse> => {
@@ -724,7 +728,14 @@ export function CycleMacroRows() {
         subtitle="BUSINV 库存同比（实线）vs 销售同比（虚线，销售 = BUSINV/ISRATIO）"
         layer={data.cycles.kitchin}
         footnote="四阶段仅影子记录；解禁需增量检验三项同时满足"
-      />
+      >
+        {kitchinExtra && (
+          <div className="mt-2.5 border-l-2 border-slate-700 pl-2.5">
+            <div className="mb-1 text-[9px] text-slate-500">└ 基钦分支 · 4 年减半（子分支，不独立成卡）</div>
+            {kitchinExtra}
+          </div>
+        )}
+      </LayerCard>
       <div className="rounded border border-slate-800 bg-slate-900/30 px-2.5 py-1.5 text-[9.5px] text-slate-500">
         <span className="font-mono">{data.nesting.ratio ?? '1:3:6:18'}</span> 一致性：
         {data.nesting.consistent === false ? (

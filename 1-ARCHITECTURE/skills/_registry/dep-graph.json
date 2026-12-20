@@ -267,6 +267,11 @@
       "status": "active"
     },
     {
+      "id": "dream-spec-three-diagrams",
+      "category": "orchestration",
+      "status": "active"
+    },
+    {
       "id": "dream-genome-factor-workflow",
       "category": "orchestration",
       "status": "active"
@@ -1104,6 +1109,11 @@
       "resolved": true
     },
     {
+      "from": "dream-arch-research-orchestrator",
+      "to": "dream-spec-three-diagrams",
+      "resolved": true
+    },
+    {
       "from": "debate-topic-selector",
       "to": "dream-research-workflow",
       "resolved": true
@@ -1381,6 +1391,16 @@
     {
       "from": "dream-science-literature-review",
       "to": "dream-research-workflow",
+      "resolved": true
+    },
+    {
+      "from": "dream-spec-three-diagrams",
+      "to": "dream-arch-research-orchestrator",
+      "resolved": true
+    },
+    {
+      "from": "dream-spec-three-diagrams",
+      "to": "dream-science-peer-review",
       "resolved": true
     },
     {

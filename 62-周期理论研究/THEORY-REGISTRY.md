@@ -128,6 +128,11 @@
 | R19 | P5 曲线重点节点交互 + 丢节点修复 | **完成**（2026-12-18，用户选「卡内详情条」+ 全量节点）：① 三周期卡新增节点层——算法转折点（峰/谷）、结构性断点（`structural_break`，原未上图）、投影时间窗、端点低置信区、数据截止点，均原生 `button` 可点可键盘操作；② 康波相位块可点（时长/判定口径/契约版本/争议标记/证据等级）；③ 减半分支：历史-预测分界与数据截止可点，`cycle4y.milestones` 以卡内 chip 呈现（4y 形态轴与历史价格轴不同源，不硬贴曲线）；④ 点击在卡内展开详情条，只复述产物字段，×/Esc 关闭；⑤ **修复静默丢节点**——库兹涅茨/朱格拉序列为降采样月份（间隔 1–3 月），原按月份字符串精确匹配丢掉 `2002-12`/`2012-02`，改 `year*12+month` 最近点对齐（容差 ±3 月），线上库兹涅茨节点 4→6；⑥ `/api/cycle/theory` 白名单补 `last_confirmed_phase`/`last_confirmed_turning_point`/`phase_months`/`confirmed`/`endpoint_low_conf_periods`；⑦ 新增 [cycle-nodes.test.tsx](../../3.1-FRONTEND/src/components/features/cycle/cycle-nodes.test.tsx) 5 例（对齐回归/点击详情/投影窗与断点/里程碑 chip/11 域 fail-open）。交互惯例对齐 FRED/NBER（区域带+参考日期表、事后定年标注）、TradingView（事件竖线+点开详情）、AnyChart/ApexCharts（click 非 hover-only、键盘可达）；无方向量、无价格目标 |
 | R20 | 减半宏观迁出 11 域 | **完成**（2026-12-19，用户确认 P4「彻底删除」）：① 40 新增 [halving_theory.py](../../40-周期神经网络系统/scripts/halving_theory.py) + [halving_params.json](../../40-周期神经网络系统/config/halving_params.json)（PCHIP + 16 锚点 + 11 里程碑，参数外置），P1b 产物 `theory_cycle.json.halving` 升级为完整块（`computed_by_40=true`/`counts_weight=false`/`direction=null`/series/milestones/t_rel_current）；② 契约升 v0.6.0，`canonical_source` 改源 40，`methods` 增 `halving_aligned_pchip_theory`；③ 前端 `/api/cycle/halving` 改读 40 产物并拆卡（不再混画 11 FFT 预测/MAE）；④ 11 删除 `cycle4y_theory`、轨道三弹性边界、锚点大调整、`/api/morph/cycle_bounds` 与 11 个边界测试文件（predictor 1719→707 行），`morph_anchor_state` 表不再创建；⑤ 文档同步 11 TECHNICAL_DESIGN、62 SPEC/registry；23/43 零改动 |
 | R21 | 减半实际/偏差/有界校准 | **完成**（2026-12-19，Fed 预期管理口径）：40 `market_alignment` 只读 19 DAL `BTC/USDT close_1d`，按减半后窗口 min-max 对齐输出理论/实际/偏差，校准用有界部分调整（δ±120d、β±0.15、改善≥10%、重叠≥120d、触界 `at_bound`）；契约 v0.7.0 增 `actual_deviation_calibration`；前端新增对齐图与校准条；实际曲线为历史收盘归一化，不含价格目标/方向票，理论曲线不变 |
+| R22 | 三线视图（理论/实际/校正）定稿 | **完成**（2026-12-19，三轮评审通过）：[SPEC-62-理论实际校正三线-v0.4.md](./SPEC-62-理论实际校正三线-v0.4.md)（v0.4.3）。冻结台账 K=3、滚动 origin 评估、覆盖率/Clark-West 门禁、三态禁 forecast；v0.4.3 补"p1b 改造归属"与 AC24（三线位于 `curves` 内） |
+| R23 | 太阳黑子周期板块 | **已落地**（2026-12-20，v0.5，[REVIEW-SOLAR-v0.4](./docs/REVIEW-SOLAR-v0.4.md) P0×4/P1×7/P2×5 已闭环）：[SPEC-62-太阳黑子周期板块-v0.1.md](./SPEC-62-太阳黑子周期板块-v0.1.md)。独立产物 `solar_cycle.json`（顶层键 `solar`）+ `p1c_solar.py` + `/api/cycle/solar`；前端**双子页**（真实数据 / 天体周期对比）；对比为**四组映射** M1 康波×太阳活动长周期 / M2 库兹涅茨×Hale / M3 朱格拉×Schwabe / M4 库存×ENSO，判定用 `n_eff`（AR1）+ `independent_cycles ≥ 8` 双门槛，`results[].period_option` 承载 M1 双口径；预注册 + BH-FDR（族固定 16）；`candidate` 亦不计权 |
+| R24 | 周期资产配置参考表（SAA + 有界 TAA） | **已落地**（2026-12-20，v0.1.2；R1/R2 引擎 + API + 前端 Tab）：[SPEC-62-周期资产配置表-v0.1.md](./SPEC-62-周期资产配置表-v0.1.md)。8 类 SAA（CASH 17 / CRYPTO 12 / GOLD 12 / US_EQ 20 / US_SEC 21 / CN_EQ 9 / BOND 5 TLT / COMM 4 PDBC）；λ 美林 0.47 / 朱格拉 0.29 / 基钦 0.24，**康波 λ=0 不计权**（[AUDIT](./docs/AUDIT-62-三线-黑子-配置-对齐评估-v0.1.md) D1）；独立产物 `allocation_plan.json`；带宽 5pp/3pp；不接 11 域 |
+| R25 | 四周期嵌套融合（内部三线 × 外部关联） | **N2 已落地**（2026-12-20）：SPEC v0.7 三轮通过（43 条闭环）→ N1 输出 `nesting_view`（15 项测试）→ N2 API 白名单（[cycle-nesting.ts](../../3.1-FRONTEND/src/lib/cycle-nesting.ts)）+「四周期嵌套理论」双子页（[PLAN-62-N2](./PLAN-62-N2-四周期嵌套前端-v0.1.md)，Jest 16 项全绿）。三图：[arch](./docs/DESIGN-62-N2-arch.md) / [data](./docs/DESIGN-62-N2-data.md) / [frontend](./docs/DESIGN-62-cycle-tabs-frontend.html)。遗留：仓库产物待重跑 p1b 以脱降级 |
+| R26 | 周期工作台六 Tab 收口（N3 资产配额 / N4 太阳黑子 / N5 验证区） | **完成**（2026-12-20）：N3 `asset_alloc.py`（SAA + 有界 TAA，康波 λ=0，cap 5pp / rel 50% / 3 次迭代）→ `allocation_plan.json` + `/api/cycle/allocation` + [cycle-allocation.ts](../../3.1-FRONTEND/src/lib/cycle-allocation.ts) + `CycleAllocation.tsx`；N4 `solar_cycle.py`（独立产物 `solar_cycle.json`，许可四字段、13 月平滑、周次峰谷、SC25 预测对照、预注册 BH-FDR 四组映射）→ `/api/cycle/solar` + [cycle-solar.ts](../../3.1-FRONTEND/src/lib/cycle-solar.ts) + `CycleSolar.tsx` 双子页；N5 嵌套子页验证区 V1/V2 保持「未接入」占位（技术图表路由未接、新闻 API 需本地令牌），不计权、不写产物。测试：40 pytest 新增 27 项、前端 Jest 新增 10 项、`tsc --noEmit` 通过 |
 
 ## 5. 与 40 域文档的关系
 
@@ -135,6 +140,15 @@
 - 二者冲突时以本 registry + 契约为准；40 侧相关段落应在 R6 时改为引用本域契约版本号。
 - 该文 §8 原计划「在既有 `/dashboard/cycle` 内加理论周期页签」，实际按用户决策落为**独立一级入口** `/dashboard/cycle-theory`（62 契约只读展示，不做相位计算），以本 registry 与前端实现为准。
 - 2026-12-18 新增 [RESEARCH-周期曲线与页面重构-v0.1.md](./docs/RESEARCH-周期曲线与页面重构-v0.1.md) 与 [设计稿](./docs/assets/DESIGN-周期视图-v0.1.html)：提议把 `/dashboard/cycle` 与 `/dashboard/cycle-theory` 合并为单一入口四 Tab，并新增 40 `P1b` 产物 `theory_cycle.json`（含减半周期）。**该提议待评审，通过前 R7 现状不变。**
+
+### 5.1 三份子 SPEC 的统一约定（2026-12-20，[AUDIT](./docs/AUDIT-62-三线-黑子-配置-对齐评估-v0.1.md)）
+
+| 项 | 约定 |
+|---|---|
+| **Tab 统一清单** | `/dashboard/cycle` 固定 **6 个**：`overview / curves / allocation / solar / evidence / research`。**三线属 `curves` 内，不单独占 Tab**；新增 Tab 必须先改本表 |
+| **产物挂载三规则** | ① 与周期同源、同日更 → 嵌 `cycles.<layer>` 或 `theory_cycle.json` 顶层键；② 节拍不同（月/季） → **独立文件 + 独立 route**（`solar_cycle.json`、`allocation_plan.json`）；③ 需 schema 隔离 → 顶层新键 + 自带 `schema` 字段 |
+| **p1b 改造归属** | `p1b_theory_cycle.py` **只由三线 SPEC 改造**；黑子走 `p1c_solar.py`，配置走 `asset_alloc.py` |
+| **证据术语** | `literature_evidence`（A/B/C，文献）｜`prior_level`（P1/P2/P3，本仓先验）｜`data_quality`（high/medium/low，运行态）。**注意**：本 registry 旧文中的 `D` 与认知体系 `D=已证伪` 同形不同义，新文一律改用 `P1` 表示"待核实/自拟先验" |
 
 ## 6. 参考文献
 
@@ -168,6 +182,18 @@
 | S26 | [Morningstar: What is Bitcoin's scarcity worth（S2F 样本外失效）](https://www.morningstar.com.au/insights/personal-finance/236029/what-is-bitcoins-scarcity-worth) | C | 固定阈值/目标价不可外推 |
 | S27 | [腾讯新闻：比特币的老指标，还剩几个能用](http://news.qq.com/rain/a/20261123A0CUKK00) | C | 对齐减半日叠加；顶部时间重合、涨幅逐轮收窄 |
 | S28 | [11-易经推理系统 bcrm2/morph_cycle_predictor.py](../11-易经推理系统/scripts/memory_l4/bcrm2/morph_cycle_predictor.py) | 本仓实现 | 减半周期唯一计算源：`cycle4y_theory` / `/api/morph/cycle` / `/api/morph/metrics` |
+| S29 | [CXO Advisory: Calendar Effects Research Guide — Sunspot Cycle and Stock Market Returns](https://www.cxoadvisory.com/guides/calendar-effects/) | B（机构描述性） | 黑子 vs S&P500：1871–2018 月度 r=−0.02（R²=0.00）、年度 r=−0.07（R²=0.01）；支撑"禁止叠加" |
+| S30 | [Stock returns and investors' mood: Good day sunshine or spurious correlation?](https://isiarticles.com/bundles/Article/pre/pdf/94468.pdf) | A（期刊） | 大样本下太阳黑子"统计显著但经济影响可忽略"，属 Type I 误差 |
+| S31 | [Investigation of the Sunspots and GDP Nexus: The Case of Balkan Countries](http://www.ekof.bg.ac.rs/wp-content/uploads/2015/12/237-03.pdf) | C（小样本、未校正） | 对立证据：11 国 8 国显著负相关、高纬更强；**不构成因果** |
+| S32 | [IMF WP/00/203: El Niño and World Primary Commodity Prices — Warm Water or Hot Air?](https://www.elibrary.imf.org/downloadpdf/view/journals/001/2000/203/article-A001-en.pdf) | A/B（IMF） | ENSO 1σ → 商品实际价格 +3.5~4pp（2 季后）；解释约 20% 商品价格波动；**只能当状态变量/短领先指标** |
+| S33 | [IMF WP/15/78: Fair Weather or Foul? The Macroeconomic Effects of El Niño](https://www.elibrary.imf.org/doc/IMF001/22476-9781475535495/22476-9781475535495/Other_formats/Source_PDF/22476-9781484345504.pdf) | A/B（IMF） | 国别异质：澳/智/印尼/印度/日/新西兰/南非产出降，美/欧增长增强，普遍短期通胀 |
+| S34 | [Solomou, Phases of Economic Growth 1850–1973 — Conclusions](https://www.cambridge.org/core/books/abs/phases-of-economic-growth-1850-1973/conclusions/E31845FD217E1401DD45B2FE1D7D2CE6) | A（专著） | 明确"拒绝 1850 后的康波分期"，支撑康波 λ=0 |
+| S35 | [《涛动周期论》对投资的启示（上海证券报，2019-12-02）](https://paper.cnstock.com/html/2019-12/02/content_1253798.htm) | C | 熊彼特三周期口径：1 康波 ≈ **6** 朱格拉 + 18 基钦（与周金涛 9 次投资周期不同源） |
+| S36 | [世间再无周金涛（36氪）](https://36kr.com/p/3579473486068864) | C | 周金涛四周期口径：3 地产 / **9** 投资 / 18 库存；反证"技术革命提前 8 年爆发" |
+| S37 | [周金涛"康波理论及宏观对冲框架"学术报告（南开，2015）](https://nkiie.nankai.edu.cn/2015/0415/c11876a127309/page.htm) | C | 康波四阶段定义与五轮技术特征 |
+| S38 | [Perez, Technological Revolutions and the Role of Government](https://carlotaperez.org/wp-content/downloads/media/articles-and-blogs/Perez-Kondratieff-medalpaper.pdf) | A | 技术革命 Installation / Turning Point / Deployment 机制（"量变质变"外部支撑） |
+| S39 | [Deep Transitions（Perez 五阶段转述）](https://www.tipconsortium.net/wp-content/uploads/2018/03/Deep_transition_2016.pdf) | A | Irruption / Frenzy / Turning Point / Synergy / Maturity 命名 |
+| S40 | [康波2019：一个段子引发的讨论（腾讯新闻，2019）](https://view.inews.qq.com/a/20191210A0MHJR00) | C | 正面评价：2019-01 沪指 2440 点为阶段大底 |
 | U1 | [「周期天王」周金涛专访（每经/新浪转载 2016-03-23）](http://finance.sina.cn/2016-03-23/detail-ifxqnnkr9885746.d.html) | C（公开媒体） | 四阶段长度 10/20/10/10；1:3:6:18 原话；大周期制约次级；三次机会 1999/2009/2019 |
 | U2 | [康波中的价格波动（中信建投研报 PDF 2015-09-16）](https://xqdoc.imedao.com/15fa624a63c4d53fd0fddfec.pdf) | C（券商研报） | 康波=价格波动；商品双头；2016–2018 转换点；第三库存周期波段 |
 | U3 | [康波体系下的黄金价格（中信建投策略深度 PDF 2016-08-16）](http://pdf.dfcfw.com/pdf/H3_AP201608170017131284_1.pdf) | C（券商研报） | 黄金三层逻辑；五轮康波分期表（第五波为周金涛划分） |

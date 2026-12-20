@@ -1,7 +1,7 @@
 # SKILL Index
 
-> 自动生成于 2026-12-18 22:49
-> 总数量: 161 SKILL
+> 自动生成于 2026-12-20 18:18
+> 总数量: 162 SKILL
 
 ## 概览
 
@@ -14,7 +14,7 @@
 | knowledge | 1 |
 | memory | 1 |
 | meta | 4 |
-| orchestration | 50 |
+| orchestration | 51 |
 | research | 17 |
 | support | 1 |
 | tooling | 34 |
@@ -25,7 +25,7 @@
 
 | 状态 | 数量 |
 |------|------|
-| active | 150 |
+| active | 151 |
 | deprecated | 1 |
 | proposed | 7 |
 | shadow | 3 |
@@ -145,6 +145,7 @@
 | dream-science-orchestrator | 1.0.0 | shadow | 科研引擎统一入口。根据任务类型路由到具体科研 SKILL，复用 dream-research-workflow 的 5 维交叉验证和 hermes 反思，输出可执行开发任务打通调研→开发衔接。触发词：科研编排、研究引擎、调研开发、科研任务 |
 | dream-self-iteration-workflow | 0.1.0 | active | Orchestrates L4 self-iteration: hermes reflection (trace analysis → skill-creator) + param optimization (Bayesian + walk-forward) + case ingest gate (4-dim value assessment) + doc sync (checksum → dream-doc-sync). Invoke for L4 self-iteration, hermes auto-reflection, parameter auto-optimization, case library ingest, or document auto-sync. |
 | dream-skill-index-governance | 1.0.0 | active | Meta-SKILL: governs SKILL index/version/dependency/lifecycle/conflict/drift. Invoke for SKILL registry build, lifecycle transition, conflict detection, or drift monitoring. |
+| dream-spec-three-diagrams | 1.0.1 | active | SPEC 三图门禁 SKILL：任何 SPEC 定稿后、评审前，必须产出架构链路图（Mermaid）+ 数据消费图（Mermaid）+ 前端设计图（单文件 HTML），并围绕三图与 SPEC 做评审；命中强制清单即不可跳过，未命中须先询问用户。触发词独占：仅「三图 / three-diagrams」（以及开工SKILL Stage 3.5 调度调用），不响应 设计图/架构图/前端图 等泛词。默认名: 三图SKILL。 |
 | dream-subagent-tdd-workflow | 1.0.0 | active | Orchestrates DSH subagent TDD: RED test (ModuleNotFoundError) → GREEN impl (subagent_types.py shared contract) → IPC handler registration → cognitive closure. Invoke for subagent dev, macro/flow/onchain/valuation/risk/portfolio agent. |
 | dream-tdd-dev-workflow | 1.0.0 | active | Orchestrates TDD cycle: need analysis → RED (failing test) → GREEN (minimal impl) → REFACTOR → hermes reflection. Invoke for TDD dev, red-green-refactor. |
 | dreambuddy-hotfix-forward-merge | 1.0.0 | active | 云端热修硬门禁：hotfix 只进 release/cloud，24h 内单向 forward merge 到 main，验证祖先关系并登记台账。 Invoke when a bug must be fixed on the cloud release branch, when the user says hotfix/热修/紧急修复/云端修复, or when main and release/cloud have diverged. |

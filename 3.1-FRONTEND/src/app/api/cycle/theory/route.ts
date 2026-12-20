@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { readCycleArtifact } from '@/lib/cycle-data';
+import { pickNestingView } from '@/lib/cycle-nesting';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -92,6 +93,7 @@ export async function GET() {
         kitchin: pickLayer(cycles.kitchin),
       },
       nesting: asRecord(artifact.nesting),
+      nesting_view: pickNestingView(artifact.nesting_view),
       halving: asRecord(artifact.halving),
       data_quality: {
         degraded: Array.isArray(dataQuality.degraded) ? dataQuality.degraded : [],

@@ -700,6 +700,415 @@ def check_nesting(layers: dict, params: dict) -> dict:
     }
 
 
+# ── 嵌套视图（62 SPEC-62-四周期嵌套融合 v0.7 §3.2） ──────────────
+
+NESTING_SCHEMA = "nesting_view.v1"
+NESTING_CYCLES = ("kondratieff", "kuznets", "juglar", "kitchin")
+NESTING_DATA_DERIVED = ("kuznets", "juglar", "kitchin")
+KONDRATIEFF_QUADRANT = {"recovery": 0, "prosperity": 1, "recession": 2, "depression": 3}
+KITCHIN_QUADRANT = {
+    "active_restock": 0,
+    "passive_restock": 1,
+    "active_destock": 2,
+    "passive_destock": 3,
+}
+CONSTRAINT_TIER = {
+    "depression": "strong",
+    "recession": "strong",
+    "recovery": "medium",
+    "prosperity": "weak",
+}
+KONDRATIEFF_PHASE_CN = {
+    "recovery": "复苏",
+    "prosperity": "繁荣",
+    "recession": "衰退",
+    "depression": "萧条",
+}
+TIER_NOTE = {
+    "strong": "文献口径认为上行高度受抑（本仓未验证）",
+    "medium": "文献口径认为上行幅度有限（本仓未验证）",
+    "weak": "文献未见明显抑制（本仓未验证）",
+}
+# 固定文案模板（SPEC §4.4，不得改写）
+CONSTRAINT_NOTE = (
+    "当前康波{phase}期。按周金涛口径「大周期制约次一级周期的高度与形态」，"
+    "本段小周期上行应视为{tier_note}；历史上同相位样本仅 n={n}，证据 C。"
+    "若出现超预期上行，优先归因于技术节奏提前，而非周期规律。"
+)
+DOMINANCE_BY_HORIZON = {
+    "1y": "kitchin",
+    "3y": "juglar",
+    "10y": "kuznets",
+    "30y": "kondratieff",
+}
+TECH_REGIME = {
+    "current": "information",
+    "cluster": ["半导体", "互联网", "移动通信"],
+    "next_candidate": "AI / 算力（推定，无原书依据）",
+    "evidence_level": "C",
+}
+
+
+def _asymmetry_boundary(contract: dict | None) -> float:
+    """半段分界 = r/(1+r)（SPEC §4.1 前瞻约束）；契约无该字段 → r=1.0 → 0.5。"""
+    raw = (contract or {}).get("asymmetry_prior")
+    try:
+        ratio = float(raw)
+    except (TypeError, ValueError):
+        ratio = 1.0
+    if ratio <= 0:
+        ratio = 1.0
+    return ratio / (1.0 + ratio)
+
+
+def _kondratieff_length_years(contract: dict | None) -> tuple[float, float]:
+    """康波长度区间（契约人工分期口径），缺省 45–60 年。"""
+    kd = ((contract or {}).get("cycles") or {}).get("kondratieff") or {}
+    years = (kd.get("definition") or {}).get("length_years") or []
+    try:
+        low, high = float(years[0]), float(years[1])
+    except (TypeError, ValueError, IndexError):
+        return 45.0, 60.0
+    if high <= low:
+        return 45.0, 60.0
+    return low, high
+
+
+def _year_month(value) -> int | None:
+    text = str(value or "")[:7]
+    if len(text) == 4:
+        text = f"{text}-01"
+    return _month_index(text)
+
+
+def _kondratieff_phase_deg(block: dict) -> float | None:
+    """康波：相位表象限（复苏 0 / 繁荣 90 / 衰退 180 / 萧条 270）+ 段内进度。"""
+    quadrant = KONDRATIEFF_QUADRANT.get(block.get("phase"))
+    if quadrant is None:
+        return None
+    start = _year_month(block.get("phase_from"))
+    end = _year_month(block.get("phase_to"))
+    progress = 0.0
+    if start is not None and end is not None and end > start:
+        now = datetime.now(timezone.utc)
+        current = now.year * 12 + now.month - 1
+        progress = min(max((current - start) / float(end - start), 0.0), 0.999)
+    return quadrant * 90.0 + 90.0 * progress
+
+
+def _bandpass_phase_deg(block: dict) -> float | None:
+    """库兹涅茨 / 朱格拉：扩张 0–180（谷起）/ 收缩 180–360（峰起），段内按半周期进度。"""
+    phase = block.get("last_confirmed_phase") or block.get("phase")
+    if phase not in ("expansion", "contraction"):
+        return None
+    base = 0.0 if phase == "expansion" else 180.0
+    mean = block.get("mean_cycle_years")
+    since = block.get("months_since_turn")
+    try:
+        half_months = float(mean) * 6.0
+        frac = min(max(float(since) / half_months, 0.0), 0.999)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return base
+    return base + 180.0 * frac
+
+
+def _kitchin_phase_deg(block: dict) -> float | None:
+    """基钦：主动补库 0 / 被动补库 90 / 主动去库 180 / 被动去库 270。"""
+    quadrant = KITCHIN_QUADRANT.get(block.get("phase"))
+    if quadrant is None:
+        return None
+    base = quadrant * 90.0
+    try:
+        quarter_months = float(block.get("mean_cycle_years")) * 3.0
+        frac = min(max(float(block.get("phase_months")) / quarter_months, 0.0), 0.999)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return base
+    return base + 90.0 * frac
+
+
+def _span_years(block: dict) -> float | None:
+    series = block.get("series") or []
+    if not series:
+        return None
+    start = (series[0] or {}).get("t")
+    end = block.get("as_of_period") or (series[-1] or {}).get("t")
+    first, last = _month_index(start), _month_index(end)
+    if first is None or last is None or last <= first:
+        return None
+    return (last - first) / 12.0
+
+
+def _nesting_layer(cycle: str, block: dict, boundary: float, kd_period) -> dict:
+    if cycle == "kondratieff":
+        deg = _kondratieff_phase_deg(block)
+        period = kd_period
+        source = "phase_table"
+    elif cycle == "kitchin":
+        deg = _kitchin_phase_deg(block)
+        period = block.get("mean_cycle_years")
+        source = "inventory_sales"
+    else:
+        deg = _bandpass_phase_deg(block)
+        period = block.get("mean_cycle_years")
+        source = "bandpass"
+    layer = {
+        "cycle": cycle,
+        "phase": block.get("phase"),
+        "phase_deg": round(deg, 1) if deg is not None else None,
+        # 半段只表示"走到自身周期前半/后半"，不表示涨跌（红线：direction 恒 null）
+        "phase_half": (
+            ("first" if deg / 360.0 < boundary else "second") if deg is not None else None
+        ),
+        "direction": None,
+        "period_years": period,
+        "source": source,
+        "credibility": block.get("confidence"),
+    }
+    if cycle == "kondratieff":
+        layer["disputed"] = bool(block.get("disputed", True))
+    if block.get("degraded"):
+        layer["degraded"] = block["degraded"]
+    return layer
+
+
+def _resonance_pairs(layers_out: list[dict], cfg: dict) -> list[dict]:
+    """恰 6 对几何共位；不输出汇总分（6 对共享节点，平均无统计含义）。"""
+    strong_gap = float(cfg.get("pos_gap_strong", 0.15))
+    available = [item for item in layers_out if item.get("phase_deg") is not None]
+    pairs: list[dict] = []
+    for i, first in enumerate(available):
+        for second in available[i + 1 :]:
+            gap = round(abs(first["phase_deg"] / 360.0 - second["phase_deg"] / 360.0), 3)
+            same_half = first["phase_half"] == second["phase_half"]
+            if not same_half:
+                label = "异段"
+            elif gap < strong_gap:
+                label = "强共位"
+            else:
+                label = "同段"
+            pairs.append(
+                {
+                    "a": first["cycle"],
+                    "b": second["cycle"],
+                    "same_half": same_half,
+                    "pos_gap": gap,
+                    "label": label,
+                }
+            )
+    return pairs
+
+
+def _same_phase_history(contract: dict | None, phase: str) -> int:
+    """历史同相位样本数：相位表中同名且已走完的段数（第五次康波只有当前一段 → 0）。"""
+    table = (((contract or {}).get("cycles") or {}).get("kondratieff") or {}).get(
+        "phase_table"
+    ) or {}
+    year = datetime.now(timezone.utc).year
+    count = 0
+    for item in table.get("phases") or []:
+        if item.get("phase") != phase:
+            continue
+        try:
+            end_year = int(str(item.get("to"))[:4])
+        except (TypeError, ValueError):
+            continue
+        if end_year <= year:
+            count += 1
+    return count
+
+
+def _constraint_block(kondratieff: dict, contract: dict | None) -> dict | None:
+    phase = kondratieff.get("phase")
+    tier = CONSTRAINT_TIER.get(phase)
+    if tier is None:
+        return None
+    history_n = _same_phase_history(contract, phase)
+    return {
+        "tier": tier,
+        "source_cycle": "kondratieff",
+        "source_phase": phase,
+        "note": CONSTRAINT_NOTE.format(
+            phase=KONDRATIEFF_PHASE_CN.get(phase, phase),
+            tier_note=TIER_NOTE[tier],
+            n=history_n,
+        ),
+        "historical_n": history_n,
+        "evidence_level": "C",
+    }
+
+
+def _ratio_verdicts(ratio: float, tolerance: float) -> tuple[str, str, str]:
+    """均长比四态：两版都 pass=inconclusive / 6 pass=supports_6 / 9 pass=supports_9 / 皆违例告警。"""
+    epsilon = 1e-9
+    by_6 = "pass" if abs(ratio * 6.0 - 1.0) <= tolerance + epsilon else "violation"
+    by_9 = "pass" if abs(ratio * 9.0 - 1.0) <= tolerance + epsilon else "violation"
+    if by_6 == "pass" and by_9 == "pass":
+        verdict = "inconclusive"
+    elif by_6 == "pass":
+        verdict = "supports_6"
+    elif by_9 == "pass":
+        verdict = "supports_9"
+    else:
+        verdict = "both_violation"
+    return by_6, by_9, verdict
+
+
+def _ratio_sensitivity(
+    juglar_mean: float, low: float, high: float, step: float, tolerance: float, point_verdict: str
+) -> dict:
+    """分母（康波长度）敏感性扫描：结论不一致 → 不稳定，调用方强制降为 inconclusive。"""
+    steps = max(1, int(round((high - low) / step)))
+    denominators = [round(low + i * (high - low) / steps, 4) for i in range(steps + 1)]
+    verdicts = [(d, _ratio_verdicts(juglar_mean / d, tolerance)[2]) for d in denominators]
+    stable = len({verdict for _, verdict in verdicts}) == 1
+    flip_at = None
+    flip_verdict = None
+    for denominator, verdict in verdicts:
+        if verdict != point_verdict:
+            flip_at, flip_verdict = round(denominator, 1), verdict
+            break
+    ratios = [juglar_mean / d for d in denominators]
+    block = {
+        "denominator_range": [low, high],
+        "r_range": [round(min(ratios), 4), round(max(ratios), 4)],
+        "verdict_stable": stable,
+        "flip_at_years": flip_at,
+    }
+    if stable:
+        block["note"] = f"分母 {low:g}–{high:g} 年扫描内结论一致（{point_verdict}）"
+    else:
+        block["note"] = (
+            f"分母 {low:g}–{high:g} 年扫描：{point_verdict} 在 {flip_at:g} 年起翻转为 "
+            f"{flip_verdict}；结论依赖康波分期口径，强制降为 inconclusive"
+        )
+    return block
+
+
+def _selfcheck(layers: dict, tolerance: float, near_threshold: float) -> dict:
+    """层内自洽：counts × 均长 vs 实测跨度（与 6/9 口径无关）。"""
+    out: dict = {}
+    for name in NESTING_DATA_DERIVED:
+        block = layers.get(name) or {}
+        counts = block.get("n_cycles")
+        mean = block.get("mean_cycle_years")
+        span = _span_years(block)
+        if not counts or not mean or not span:
+            continue
+        implied = float(counts) * float(mean)
+        deviation = abs(implied - span) / span
+        out[name] = {
+            "counts": counts,
+            "implied_years": round(implied, 2),
+            "span_years": round(span, 2),
+            "dev": round(deviation, 3),
+            "margin": round(tolerance - deviation, 3),
+            "near_threshold": bool(near_threshold < deviation <= tolerance),
+            "suspicious": bool(deviation > tolerance),
+        }
+    return out
+
+
+def _ratio_check(layers: dict, kd_range: tuple[float, float], cfg: dict) -> dict:
+    low, high = kd_range
+    prior = round((low + high) / 2.0, 2)
+    tolerance = float(cfg.get("ratio_tolerance", 0.40))
+    step = float(cfg.get("sensitivity_step_years", 0.1))
+    selfcheck_tolerance = float(cfg.get("selfcheck_tolerance", 0.35))
+    near_threshold = float(cfg.get("selfcheck_near_threshold", 0.30))
+    periods = {
+        name: (layers.get(name) or {}).get("mean_cycle_years") for name in NESTING_DATA_DERIVED
+    }
+    block = {
+        "ratio_contract": "1:3:6:18",
+        "ratio_kondratieff_variant": "1:3:9:18",
+        "basis": "mean_period_ratio",
+        "threshold_source": "convention",
+        "mean_period_years": {
+            "data_derived": {k: v for k, v in periods.items() if v is not None},
+            "prior": {"kondratieff": prior},
+        },
+        "ratio_observed": None,
+        "expected_by_6": 0.1667,
+        "expected_by_9": 0.1111,
+        "tolerance": tolerance,
+        "verdict_by_6": None,
+        "verdict_by_9": None,
+        "ratio_verdict": None,
+        "ratio_verdict_raw": None,
+        "sensitivity": None,
+        "selfcheck_tolerance": selfcheck_tolerance,
+        "selfcheck": _selfcheck(layers, selfcheck_tolerance, near_threshold),
+    }
+    juglar_mean = periods.get("juglar")
+    if not juglar_mean:
+        block["degraded"] = "insufficient_means"
+        return block
+    ratio = float(juglar_mean) / prior
+    by_6, by_9, verdict = _ratio_verdicts(ratio, tolerance)
+    block.update(
+        {
+            "ratio_observed": round(ratio, 4),
+            "verdict_by_6": by_6,
+            "verdict_by_9": by_9,
+            "ratio_verdict_raw": verdict,
+            "ratio_verdict": verdict,
+        }
+    )
+    block["sensitivity"] = _ratio_sensitivity(juglar_mean, low, high, step, tolerance, verdict)
+    if not block["sensitivity"]["verdict_stable"]:
+        # 结论不稳时不许给结论（SPEC §4.5）
+        block["ratio_verdict"] = "inconclusive"
+    return block
+
+
+def build_nesting_view(
+    layers: dict,
+    contract: dict | None = None,
+    params: dict | None = None,
+    generated_at: str | None = None,
+) -> dict:
+    """四周期嵌套融合视图（display_only）：几何共位 + 约束档 + 双口径，无系数、无方向量。
+
+    fail-open：任何异常都降级返回，不抛出（不得阻塞日更）。
+    """
+    cfg = (params or {}).get("nesting_view") or {}
+    view: dict = {
+        "schema": NESTING_SCHEMA,
+        "generated_at": generated_at or datetime.now(timezone.utc).isoformat(),
+        "display_only": True,
+        "not_for_execution": True,
+        "degraded": None,
+        "layers": [],
+        "resonance": {
+            "metric_kind": "geometric",
+            "threshold_source": "convention",
+            "pairs": [],
+        },
+        "dominance_by_horizon": dict(DOMINANCE_BY_HORIZON),
+        "constraint": None,
+        "ratio_check": None,
+        "windows": [],
+        "tech_regime": dict(TECH_REGIME),
+    }
+    try:
+        boundary = _asymmetry_boundary(contract)
+        kd_range = _kondratieff_length_years(contract)
+        kd_period = round((kd_range[0] + kd_range[1]) / 2.0, 2)
+        for cycle in NESTING_CYCLES:
+            view["layers"].append(
+                _nesting_layer(cycle, (layers or {}).get(cycle) or {}, boundary, kd_period)
+            )
+        view["resonance"]["pairs"] = _resonance_pairs(view["layers"], cfg)
+        view["constraint"] = _constraint_block((layers or {}).get("kondratieff") or {}, contract)
+        view["ratio_check"] = _ratio_check(layers or {}, kd_range, cfg)
+        missing = [item["cycle"] for item in view["layers"] if item["phase_deg"] is None]
+        if missing:
+            view["degraded"] = "insufficient_layers:" + ",".join(missing)
+    except Exception as exc:  # noqa: BLE001 — display_only 视图失败只降级，不得拖垮产物
+        view["degraded"] = f"nesting_view_error:{type(exc).__name__}"
+    return view
+
+
 # ── 组装产物 ────────────────────────────────────────────────────
 
 
@@ -803,6 +1212,11 @@ def build_artifact(
         },
         "degraded": bool(degraded),
     }
+    # 嵌套视图：display_only；关闭时本键整体缺席（其余键逐字节不变，N-AC5）
+    if (params.get("nesting_view") or {}).get("enabled", True):
+        artifact["nesting_view"] = build_nesting_view(
+            layers, contract, params, generated_at=artifact["generated_at"]
+        )
     return artifact
 
 

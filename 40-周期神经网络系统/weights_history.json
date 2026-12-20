@@ -1,0 +1,35 @@
+{
+  "schema": "weights_history.v1",
+  "entries": [
+    {
+      "seq": 1,
+      "as_of_quarter": "2026-Q4",
+      "target": {
+        "CASH": 18.2963,
+        "CRYPTO": 10.9763,
+        "GOLD": 13.7163,
+        "US_EQ": 18.5063,
+        "US_SEC": 19.5063,
+        "CN_EQ": 8.4962,
+        "BOND": 4.8863,
+        "COMM": 5.6162
+      },
+      "deltas": {
+        "CASH": 1.2963,
+        "CRYPTO": -1.0237,
+        "GOLD": 1.7163,
+        "US_EQ": -1.4937,
+        "US_SEC": -1.4937,
+        "CN_EQ": -0.5038,
+        "BOND": -0.1137,
+        "COMM": 1.6162
+      },
+      "hit": [],
+      "run_hash": "sha256:24cb484b39d07fa812ff7d985c0f958e24386e246a570131254576b32c312da6",
+      "params_version": "alloc_params.v2",
+      "saa_version": "saa.v2",
+      "recorded_at": "2026-12-20T10:43:56.516442+00:00"
+    }
+  ],
+  "history_conflict": false
+}
