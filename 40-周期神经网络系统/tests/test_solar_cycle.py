@@ -226,3 +226,101 @@ def test_run_isolation_and_fail_open(solar, tmp_path, params):
     assert solar.run(raw_dir=str(empty), out_path=str(out2), params_path=str(params_path)) == 0
     doc2 = json.loads(out2.read_text(encoding="utf-8"))
     assert doc2["solar"]["degraded"] == "data_not_collected"
+
+
+def test_negative_sentinel_is_missing(solar):
+    """NOAA 以 -1 表示缺失：SSN/平滑/F10.7 负值必须丢弃；ONI 负值合法保留。"""
+    monthly = solar.normalize_observations(
+        [
+            {"time-tag": "2026-11", "ssn": 67.0, "smoothed_ssn": -1.0, "f10.7": -1.0, "oni": -1.4},
+            {"time-tag": "2026-12", "ssn": -1.0, "smoothed_ssn": -1.0},
+        ]
+    )
+    assert monthly["2026-11"]["ssn"] == 67.0
+    assert "smoothed" not in monthly["2026-11"]
+    assert "f107" not in monthly["2026-11"]
+    assert monthly["2026-11"]["oni"] == -1.4
+    assert "ssn" not in monthly["2026-12"]
+
+
+def _paired_series(months: int = 240, start_year: int = 2000):
+    """确定性伪随机序列（低自相关，确保 AR(1) 校正后 n_eff 足够算 p 值）。"""
+    rows = []
+    for i in range(months):
+        value = 50 + 30 * (((i * 37) % 23) / 23.0)
+        rows.append(
+            {
+                "time-tag": _month(start_year * 12 + i),
+                "ssn": round(value, 1),
+                "smoothed_ssn": round(value, 1),
+            }
+        )
+    return rows
+
+
+def test_comparison_m3_runs_on_clean_ssn(solar, params):
+    """M3：13 月平滑序列 + GPDI 经济序列齐全时应出 r（不再 not_run）。"""
+    rows = _paired_series()
+    monthly = solar.normalize_observations(rows)
+    economic = {"juglar": {r["time-tag"]: r["ssn"] for r in rows}}
+    comparison = solar.build_comparison(params, monthly, economic)
+    m3 = [r for r in comparison["results"] if r["mapping_id"] == "M3" and r["lag_months"] == 0]
+    assert m3, "M3 lag=0 结果缺失"
+    assert m3[0]["r_spearman"] is not None
+    assert m3[0]["n"] >= 12
+    assert m3[0]["verdict"] != "not_run"
+
+
+def test_comparison_m4_runs_with_oni(solar, params):
+    """M4：ONI 序列由独立快照提供时应出 r（不再 not_run）。"""
+    rows = _paired_series()
+    monthly = solar.normalize_observations(rows)
+    oni = {r["time-tag"]: round(float(r["ssn"]) / 20, 2) for r in rows}
+    economic = {"kitchin": {r["time-tag"]: r["ssn"] for r in rows}}
+    comparison = solar.build_comparison(params, monthly, economic, oni)
+    m4 = [r for r in comparison["results"] if r["mapping_id"] == "M4" and r["lag_months"] == 0]
+    assert m4, "M4 lag=0 结果缺失"
+    assert m4[0]["r_spearman"] is not None
+    assert m4[0]["verdict"] != "not_run"
+    # 未提供 ONI 时保持 not_run（fail-open，不补造）
+    without = solar.build_comparison(params, monthly, economic)
+    m4_without = [r for r in without["results"] if r["mapping_id"] == "M4" and r["lag_months"] == 0]
+    assert m4_without[0]["verdict"] == "not_run"
+
+
+def test_load_oni_snapshot(solar, tmp_path):
+    """ONI 快照独立目录读取；无文件返回空 dict。"""
+    assert solar.load_oni(str(tmp_path / "none")) == {}
+    oni_dir = tmp_path / "solar_oni"
+    oni_dir.mkdir()
+    (oni_dir / "20261220.json").write_text(
+        json.dumps(
+            {
+                "source": "noaa_cpc_oni",
+                "observations": [
+                    {"time-tag": "2026-08", "oni": 0.4},
+                    {"time-tag": "2026-09", "oni": 0.2},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert solar.load_oni(str(oni_dir)) == {"2026-08": 0.4, "2026-09": 0.2}
+
+
+def test_collect_oni_parse_centers_season():
+    """ONI ascii：季节落中心月（DJF→1 月），非数字行跳过。"""
+    collector = _load(
+        "collect_solar_oni",
+        Path(__file__).resolve().parents[2]
+        / "18-数据获取中心"
+        / "scripts"
+        / "collect_solar_oni.py",
+    )
+    payload = b"SEAS YR TOTAL ANOM\nDJF 2026 26.1 -0.5\nJFM 2026 26.4 -0.3\nNDJ 2025 25.9 -1.2\nbad-line\n"
+    rows = collector.parse_oni(payload)
+    assert rows == [
+        {"time-tag": "2025-12", "oni": -1.2},
+        {"time-tag": "2026-01", "oni": -0.5},
+        {"time-tag": "2026-02", "oni": -0.3},
+    ]

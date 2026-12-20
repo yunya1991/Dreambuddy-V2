@@ -31,7 +31,7 @@ const SUBS: Record<'curves' | 'solar', { id: CycleSub; title: string; sub: strin
     { id: 'nesting', title: '周期嵌套系统', sub: '相位 · 共位 · 约束 · 双口径' },
   ],
   solar: [
-    { id: 'real', title: '真实数据 · 周期与预测', sub: 'A0 · M1–M4' },
+    { id: 'real', title: '真实数据 · 周期与预测', sub: 'A0 · A1–A4' },
     { id: 'compare', title: '与经济四周期对比', sub: 'C1–C4 · 预注册证伪' },
   ],
 };

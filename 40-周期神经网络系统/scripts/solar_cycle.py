@@ -28,6 +28,7 @@ REPO_ROOT = BASE.parent
 DEFAULT_PARAMS = BASE / "config" / "solar_params.json"
 DEFAULT_OUT = BASE / "solar_cycle.json"
 DEFAULT_RAW_DIR = REPO_ROOT / "18-数据获取中心" / "data" / "raw" / "solar"
+DEFAULT_ONI_DIR = REPO_ROOT / "18-数据获取中心" / "data" / "raw" / "solar_oni"
 DEFAULT_DAL = REPO_ROOT / "19-数据访问层" / "data" / "dreambuddy_core.db"
 
 VERDICT_LEVELS = ("candidate", "no_robust_evidence", "insufficient_n", "not_run")
@@ -113,6 +114,27 @@ def load_snapshot(raw_dir=None) -> tuple[dict | None, str | None]:
     return None, None
 
 
+def load_oni(raw_dir=None) -> dict[str, float]:
+    """ONI 快照（NOAA CPC，3 月滑动）→ {"YYYY-MM": anom}。
+
+    文件与太阳快照同构（observations + meta），放在独立目录避免被 load_snapshot 误当 SSN 快照。
+    失败/缺失返回空 dict（M4 保持 not_run，不补造）。
+    """
+    directory = Path(raw_dir or DEFAULT_ONI_DIR)
+    if not directory.exists():
+        return {}
+    for path in sorted(directory.glob("*.json"), reverse=True):
+        doc = load_json(path)
+        observations = extract_observations(doc)
+        if not observations:
+            continue
+        monthly = normalize_observations(observations)
+        oni = {m: v["oni"] for m, v in monthly.items() if v.get("oni") is not None}
+        if oni:
+            return oni
+    return {}
+
+
 def _pick(row: dict, *keys):
     for key in keys:
         if key in row and row[key] not in (None, ""):
@@ -130,7 +152,11 @@ def _to_float(value):
 
 
 def normalize_observations(observations: list) -> dict[str, dict]:
-    """NOAA 行 → {"YYYY-MM": {"ssn","smoothed","f107","oni"}}（同月后者覆盖前者）。"""
+    """NOAA 行 → {"YYYY-MM": {"ssn","smoothed","f107","oni"}}（同月后者覆盖前者）。
+
+    NOAA 以 -1 表示缺失（如 smoothed_ssn 尾部未平滑月份），SSN/F10.7 不可能为负，
+    负值一律视为缺失丢弃；ONI 可为负，不做该过滤。
+    """
     out: dict[str, dict] = {}
     for row in observations:
         month = _pick(row, "time-tag", "time_tag", "date", "month", "season")
@@ -141,14 +167,14 @@ def normalize_observations(observations: list) -> dict[str, dict]:
             continue
         entry = out.setdefault(key, {})
         ssn = _to_float(_pick(row, "ssn", "SSN", "total"))
-        smoothed = _to_float(_pick(row, "smoothed_ssn", "smoothed-ssn"))
+        smoothed = _to_float(_pick(row, "smoothed_ssn", "smoothed-ssn", "smoothed"))
         f107 = _to_float(_pick(row, "f10.7", "f107", "smoothed_f10.7"))
         oni = _to_float(_pick(row, "oni", "anom", "ONI"))
-        if ssn is not None:
+        if ssn is not None and ssn >= 0:
             entry["ssn"] = ssn
-        if smoothed is not None:
+        if smoothed is not None and smoothed >= 0:
             entry["smoothed"] = smoothed
-        if f107 is not None:
+        if f107 is not None and f107 >= 0:
             entry["f107"] = f107
         if oni is not None:
             entry["oni"] = oni
@@ -465,12 +491,18 @@ def _lagged_pairs(
 
 
 def build_comparison(
-    params: dict, monthly: dict[str, dict], economic: dict[str, dict] | None
+    params: dict,
+    monthly: dict[str, dict],
+    economic: dict[str, dict] | None,
+    oni: dict[str, float] | None = None,
 ) -> dict:
     cfg = params["comparison"]
     economic = economic or {}
-    astro_ssn = {m: v["smoothed"] for m, v in monthly.items() if v.get("smoothed") is not None}
-    astro_oni = {m: v["oni"] for m, v in monthly.items() if v.get("oni") is not None}
+    # 13 月平滑：优先 NOAA smoothed_ssn（已滤 -1），缺失月份用 ssn 居中滑窗补算（不插值、不填洞）
+    astro_ssn = smooth13(monthly, int(params.get("smoothing_months", 13)))
+    astro_oni = dict(oni or {})
+    if not astro_oni:
+        astro_oni = {m: v["oni"] for m, v in monthly.items() if v.get("oni") is not None}
 
     results: list[dict] = []
     for mapping in params["mappings"]:
@@ -609,6 +641,7 @@ def build_solar_block(
     snapshot_path: str | None = None,
     economic: dict[str, dict] | None = None,
     now: datetime | None = None,
+    oni: dict[str, float] | None = None,
 ) -> dict:
     now = now or datetime.now(timezone.utc)
     data = params.get("data") or {}
@@ -668,7 +701,7 @@ def build_solar_block(
         "cycles": cycles,
         "grand_minima": params.get("grand_minima") or [],
         "forecast_check": forecast,
-        "comparison": build_comparison(params, monthly, economic),
+        "comparison": build_comparison(params, monthly, economic, oni),
         "direction": None,
         "counts_weight": False,
         "degraded": None,
@@ -770,14 +803,15 @@ def load_economic(params: dict, dal_path=None) -> dict[str, dict]:
     return out
 
 
-def run(raw_dir=None, out_path=None, params_path=None, dal_path=None) -> int:
+def run(raw_dir=None, out_path=None, params_path=None, dal_path=None, oni_dir=None) -> int:
     params = load_params(params_path)
     snapshot, snapshot_path = load_snapshot(raw_dir)
     if not snapshot:
         block = degrade_block(params, "data_not_collected")
     else:
         economic = load_economic(params, dal_path)
-        block = build_solar_block(params, snapshot, snapshot_path, economic)
+        oni = load_oni(oni_dir)
+        block = build_solar_block(params, snapshot, snapshot_path, economic, oni=oni)
     atomic_write_json(out_path or DEFAULT_OUT, {"solar": block})
     print(
         f"[p1c_solar] degraded={block.get('degraded')} cutoff={block.get('data_cutoff')} "
@@ -793,9 +827,10 @@ def main(argv=None) -> int:
     parser.add_argument("--out", default=None, help="产物路径")
     parser.add_argument("--params", default=None, help="参数文件")
     parser.add_argument("--dal", default=None, help="mm_metrics SQLite 路径（只读）")
+    parser.add_argument("--oni-dir", default=None, help="ONI 快照目录（NOAA CPC）")
     args = parser.parse_args(argv)
     try:
-        return run(args.raw_dir, args.out, args.params, args.dal)
+        return run(args.raw_dir, args.out, args.params, args.dal, args.oni_dir)
     except Exception as exc:  # noqa: BLE001 — fail-open：黑子失败不得影响三线
         print(f"[p1c_solar] fail-open: {type(exc).__name__}: {exc}", flush=True)
         try:

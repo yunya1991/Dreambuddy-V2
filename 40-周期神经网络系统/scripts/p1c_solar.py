@@ -20,6 +20,7 @@ def main(argv=None) -> int:
     parser.add_argument("--out", default=None, help="产物路径")
     parser.add_argument("--params", default=None, help="参数文件")
     parser.add_argument("--dal", default=None, help="mm_metrics SQLite 路径（只读）")
+    parser.add_argument("--oni-dir", default=None, help="ONI 快照目录（NOAA CPC）")
     args = parser.parse_args(argv)
     forwarded: list[str] = []
     if args.raw_dir:
@@ -30,6 +31,8 @@ def main(argv=None) -> int:
         forwarded += ["--params", args.params]
     if args.dal:
         forwarded += ["--dal", args.dal]
+    if args.oni_dir:
+        forwarded += ["--oni-dir", args.oni_dir]
     return solar_cycle.main(forwarded)
 
 

@@ -1,7 +1,7 @@
 'use client';
 
 // 周期工作台 · 太阳黑子（N4）
-// 子页 A：真实数据 · 周期与预测（A0 / M1–M4）
+// 子页 A：真实数据 · 周期与预测（A0 / A1–A4）
 // 子页 B：与经济四周期对比（C1–C4）
 // 红线：只展示科学观测与官方预测对照；不叠加资产价格/经济数值序列；方向恒 null、不计权
 
@@ -271,7 +271,7 @@ function RealPage({ solar }: { solar: SolarView }) {
         <SourceCards solar={solar} />
       </Card>
 
-      <Card title="M1 当前相位卡" hint="solar_cycle.json · direction=null · counts_weight=false">
+      <Card title="A1 当前相位卡" hint="solar_cycle.json · direction=null · counts_weight=false">
         {cc ? (
           <>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
@@ -303,16 +303,16 @@ function RealPage({ solar }: { solar: SolarView }) {
         )}
       </Card>
 
-      <Card title="M2 真实长序列" hint="13 月平滑月均 SSN · 极小期灰带 · preliminary 底纹">
+      <Card title="A2 真实长序列" hint="13 月平滑月均 SSN · 极小期灰带 · preliminary 底纹">
         <SsnChart points={solar.series.smoothed} minima={solar.grand_minima} prelimFrom={solar.preliminary.from} />
         <p className="mt-1 text-[10px] text-slate-500">真实观测值，非拟合；降采样 ≤600 点且保留极值，不做插值填充。</p>
       </Card>
 
-      <Card title="M3 周次峰谷表" hint="以与 ASWFC 官方比对后的产物为准">
+      <Card title="A3 周次峰谷表" hint="以与 ASWFC 官方比对后的产物为准">
         <CyclesTable cycles={solar.cycles} />
       </Card>
 
-      <Card title="M4 科学预测 vs 实况" hint="2019 面板预测带 105–125 · 点估计 115">
+      <Card title="A4 科学预测 vs 实况" hint="2019 面板预测带 105–125 · 点估计 115">
         <ForecastPanel solar={solar} />
       </Card>
     </div>
@@ -588,35 +588,56 @@ function ComparePage({ solar }: { solar: SolarView }) {
         {solar.comparison.mappings.length === 0 ? (
           <p className="text-[11px] text-slate-500">映射未就绪</p>
         ) : (
-          <div className="grid gap-2 sm:grid-cols-2">
-            {solar.comparison.mappings.map((mapping) => {
-              const rows = lagsFor(results, mapping.id);
-              return (
-                <div key={mapping.id ?? 'm'} className="rounded-lg border border-slate-800 bg-slate-950/40 p-3">
-                  <div className="text-[11.5px] font-semibold text-slate-200">
-                    {mapping.id} · {LAYER_LABEL[mapping.economic_layer ?? ''] ?? mapping.economic_layer ?? '—'} ×{' '}
-                    {ASTRO_LABEL[mapping.astro_cycle ?? ''] ?? mapping.astro_cycle ?? '—'}
-                  </div>
-                  <div className="mt-1 text-[10px] text-slate-400">{mappingLength(mapping)}</div>
-                  <div className="text-[10px] text-slate-500">长度比 {mappingRatio(mapping)}</div>
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                    <Badge verdict={worstVerdict(rows)} />
-                    <span className="rounded-full border border-slate-700 px-1.5 py-0.5 text-[9px] text-slate-400">
-                      样本 {mapping.sample_cycles ?? '—'} 轮
-                    </span>
-                    {mapping.disputed ? (
-                      <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[9px] text-amber-300">
-                        口径存争议
-                      </span>
-                    ) : null}
-                    {mapping.data_source_status === 'pending' ? (
-                      <span className="rounded-full border border-slate-700 px-1.5 py-0.5 text-[9px] text-slate-500">数据源待接入</span>
-                    ) : null}
-                  </div>
-                  <div className="mt-1 text-[9.5px] text-slate-500">数据：{mapping.data_source ?? '—'}</div>
-                </div>
-              );
-            })}
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[900px] text-left text-[11px]">
+              <thead className="text-[10px] uppercase tracking-wide text-slate-500">
+                <tr>
+                  {['映射', '经济', '天体 / 气候周期', '周期长度', '长度比', '数据源', '样本上限', '判定'].map((h) => (
+                    <th key={h} className="py-1.5 pr-3 font-medium">
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {solar.comparison.mappings.map((mapping) => {
+                  const rows = lagsFor(results, mapping.id);
+                  const belowFloor = (mapping.sample_cycles ?? 0) < 8;
+                  return (
+                    <tr key={mapping.id ?? 'm'} className="align-top">
+                      <td className="py-1.5 pr-3 font-mono text-slate-300">{mapping.id ?? '—'}</td>
+                      <td className="py-1.5 pr-3 text-slate-300">
+                        {LAYER_LABEL[mapping.economic_layer ?? ''] ?? mapping.economic_layer ?? '—'}
+                      </td>
+                      <td className="py-1.5 pr-3 text-slate-400">
+                        {ASTRO_LABEL[mapping.astro_cycle ?? ''] ?? mapping.astro_cycle ?? '—'}
+                      </td>
+                      <td className="py-1.5 pr-3 font-mono text-slate-300">{mappingLength(mapping)}</td>
+                      <td className="py-1.5 pr-3 font-mono text-slate-400">{mappingRatio(mapping)}</td>
+                      <td className="py-1.5 pr-3 text-slate-500">
+                        {mapping.data_source ?? '—'}
+                        {mapping.data_source_status === 'pending' ? (
+                          <span className="ml-1 text-[9px] text-amber-400/80">（待接入）</span>
+                        ) : null}
+                      </td>
+                      <td className="py-1.5 pr-3 font-mono text-slate-400">
+                        {mapping.sample_cycles != null ? `${mapping.sample_cycles} 轮` : '—'}
+                      </td>
+                      <td className="py-1.5 pr-3">
+                        <span className="inline-flex flex-wrap items-center gap-1">
+                          <Badge verdict={belowFloor ? 'insufficient_n' : worstVerdict(rows)} />
+                          {mapping.disputed ? (
+                            <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[9px] text-amber-300">
+                              口径存争议
+                            </span>
+                          ) : null}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </Card>
