@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>前端设计图 · 康波约束层（40）</title>
+<style>
+  :root{
+    --bg:#070b14; --panel:rgba(15,23,42,.45); --line:#1e293b; --line-soft:#1e293b99;
+    --text:#cbd5e1; --strong:#e2e8f0; --muted:#64748b; --muted2:#475569;
+    --emerald:#34d399; --amber:#f59e0b; --sky:#38bdf8; --indigo:#818cf8; --rose:#fb7185;
+    --radius:12px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(1200px 480px at 20% -10%, rgba(99,102,241,.10), transparent 60%), var(--bg);
+       color:var(--text);font:14px/1.55 "SF Pro Text","PingFang SC",system-ui,-apple-system,sans-serif}
+  .shell{max-width:1100px;margin:0 auto;padding:24px 24px 48px}
+  h1{font-size:19px;margin:0 0 4px;color:var(--strong);font-weight:600}
+  .sub{font-size:12px;color:var(--muted);margin-bottom:16px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;margin-bottom:12px}
+  .card-h{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap}
+  .card-h h2{font-size:14px;margin:0;color:var(--strong);font-weight:600}
+  .hint{font-size:11px;color:var(--muted)}
+  .note{font-size:11px;color:var(--muted);margin-top:10px;line-height:1.7}
+  .rule{height:1px;background:var(--line);margin:12px 0}
+
+  .tabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-bottom:14px}
+  @media (max-width:900px){.tabs{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .tab{border:1px solid var(--line);background:rgba(15,23,42,.4);border-radius:var(--radius);padding:9px 12px}
+  .tab .t{font-size:12.5px;font-weight:600;color:#cbd5e1}
+  .tab .s{font-size:10px;color:var(--muted);margin-top:2px;display:block}
+  .tab.focus{border-color:rgba(52,211,153,.55);background:linear-gradient(180deg,rgba(16,185,129,.14),rgba(16,185,129,.03))}
+  .tab.focus .t{color:#a7f3d0}
+  .tab .tag{font-size:9px;padding:1px 6px;border-radius:999px;border:1px solid var(--line);color:var(--muted2);margin-left:6px}
+  .tab.focus .tag{border-color:rgba(52,211,153,.45);color:#6ee7b7}
+
+  .line{font-size:11.5px;color:#94a3b8;margin:2px 0}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums}
+
+  table{width:100%;border-collapse:collapse;font-size:10.5px;margin-top:8px}
+  th,td{border:1px solid var(--line);padding:5px 7px;text-align:right}
+  th{color:var(--muted);font-weight:500;background:rgba(2,6,23,.35)}
+  td.l,th.l{text-align:left}
+  tr.hit td{background:rgba(16,185,129,.07)}
+  .kmark{font-size:9px;color:#6ee7b7;border:1px solid rgba(52,211,153,.4);border-radius:999px;padding:0 5px;margin-left:5px}
+
+  .state{border:1px solid var(--line);border-radius:10px;padding:11px 13px;margin-bottom:10px;background:rgba(2,6,23,.32)}
+  .state h3{font-size:12px;margin:0 0 6px;color:var(--strong);font-weight:600}
+  .badge{display:inline-block;font-size:9.5px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted);margin-left:6px}
+  .badge.ok{color:#6ee7b7;border-color:rgba(52,211,153,.45);background:rgba(16,185,129,.08)}
+  .badge.warn{color:#fcd34d;border-color:rgba(245,158,11,.4);background:rgba(245,158,11,.08)}
+  .badge.off{color:#94a3b8;border-color:#334155}
+  .grey{color:var(--muted2)}
+  .banner{border:1px solid rgba(245,158,11,.3);background:rgba(245,158,11,.07);border-radius:10px;
+          padding:9px 12px;font-size:11px;color:#fcd34d;line-height:1.7;margin-top:10px}
+  .chg{font-size:11px;color:#94a3b8;line-height:1.8}
+  .chg b{color:#cbd5e1}
+  .ex{font-size:9.5px;color:var(--muted2);margin-left:6px}
+</style>
+</head>
+<body>
+<div class="shell">
+  <h1>前端设计图 · 康波约束层（DESIGN-40-kondratieff-constraint-frontend）</h1>
+  <div class="sub">对应 SPEC `SPEC-KONDRATIEFF-CONSTRAINT-v0.1.md` · 所有数值均为<b>示例</b>，非真实产物 · 单位：份额 % / 偏移 pp</div>
+
+  <div class="card">
+    <div class="card-h">
+      <h2>周期工作台 · Tab 清单（总数 6，本次不变）</h2>
+      <span class="hint">display_only · 不新增 Tab · 不新增子页</span>
+    </div>
+    <div class="tabs">
+      <div class="tab"><div class="t">四周期曲线<span class="tag">不改</span></div><span class="s">theory · 曲线</span></div>
+      <div class="tab"><div class="t">四周期嵌套<span class="tag">不改</span></div><span class="s">theory · 嵌套</span></div>
+      <div class="tab"><div class="t">太阳黑子<span class="tag">不改</span></div><span class="s">solar</span></div>
+      <div class="tab focus"><div class="t">资产配额<span class="tag">仅注记</span></div><span class="s">allocation · 本图范围</span></div>
+      <div class="tab"><div class="t">理论依据<span class="tag">不改</span></div><span class="s">theory · 依据</span></div>
+      <div class="tab"><div class="t">周期对比<span class="tag">不改</span></div><span class="s">solar · 对比</span></div>
+    </div>
+    <div class="note">Tab 总数保持 6；本次只在「资产配额」内追加一条说明行、表 B 一处注记与免责一句，不动布局与列结构。</div>
+  </div>
+
+  <div class="card">
+    <div class="card-h">
+      <h2>资产配额卡 · 说明行（三种状态）</h2>
+      <span class="hint">M1 说明行 · 单位 pp · 数值示例</span>
+    </div>
+
+    <div class="state">
+      <h3>状态 A：已启用、无命中 <span class="badge ok">status = applied</span></h3>
+      <div class="line">口径 — SAA 文献先验（P1）· <b>康波约束：萧条（文献 C）· 命中 0 项</b> <span class="ex">示例</span></div>
+      <div class="line grey">风险预算 观察 1.73pp / 上限 4.00pp，未触发 <span class="ex">示例</span></div>
+    </div>
+
+    <div class="state">
+      <h3>状态 B：已启用、有命中 <span class="badge ok">status = applied</span></h3>
+      <div class="line">口径 — SAA 文献先验（P1）· <b>康波约束：萧条（文献 C）· 命中 1 项</b> <span class="ex">示例</span></div>
+      <table>
+        <thead>
+          <tr><th class="l">类别</th><th>SAA</th><th>target</th><th>Δ</th><th class="l">康波约束</th></tr>
+        </thead>
+        <tbody>
+          <tr class="hit">
+            <td class="l">加密 CRYPTO <span class="kmark">· 康波</span></td>
+            <td class="mono">10.0%</td><td class="mono">12.0%</td><td class="mono">+2.0pp</td>
+            <td class="l">cap SAA+2.0 → 12.0%</td>
+          </tr>
+          <tr><td class="l">黄金 GOLD</td><td class="mono">10.0%</td><td class="mono">13.7%</td><td class="mono">+3.7pp</td><td class="l grey">不约束</td></tr>
+          <tr><td class="l">美股 US_EQ</td><td class="mono">18.0%</td><td class="mono">18.5%</td><td class="mono">+0.5pp</td><td class="l grey">未越界</td></tr>
+          <tr><td class="l">现金 CASH</td><td class="mono">12.0%</td><td class="mono">18.3%</td><td class="mono">+6.3pp</td><td class="l grey">floor SAA−4.0 未触发</td></tr>
+        </tbody>
+      </table>
+      <div class="note">表 B 只在 <span class="mono">hit=true</span> 的类别旁加「· 康波」，不新增列、不改排序；约束前后值可悬停查看。</div>
+    </div>
+
+    <div class="state">
+      <h3>状态 C：未启用 / 降级 / 旧产物 <span class="badge warn">status = degraded</span><span class="badge off">config_missing</span><span class="badge off">旧产物</span></h3>
+      <div class="line grey">康波约束：未生效（相位缺失 / 配置缺失 / 归一化漂移 1.4pp &gt; 1.0pp）· target 按未约束结果展示</div>
+      <div class="line grey">康波约束：未启用（该产物版本不含 kondratieff_constraint 字段，不补造）</div>
+      <div class="note">降级只用灰字说明原因，不做红色告警样式，不遮挡原有份额与 Δ 展示。</div>
+    </div>
+
+    <div class="banner">
+      免责（固定文案）：本页份额为文献先验驱动的有界偏离，<b>非最优解、非投资建议</b>；康波约束为文献先验（C 级），仅限制偏移上限，<b>不构成配置推荐或方向判断</b>。
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-h"><h2>本次前端变更清单</h2><span class="hint">仅 3 处，均为文本</span></div>
+    <div class="chg">
+      1. <b>说明行追加</b>：`康波约束：{相位}（文献 C）· 命中 N 项`，第 3 种状态改灰字原因。<br/>
+      2. <b>表 B 注记</b>：命中类别的名称后追加「· 康波」小标；不新增列、不改列宽。<br/>
+      3. <b>免责块追加一句</b>：康波约束为文献先验（C 级），仅限制偏移上限，不构成配置推荐。
+    </div>
+    <div class="note">不改 Tab 数、不改子页、不改接口、不做前端计权；`policy` 与 `literature_evidence` 均来自产物原值。</div>
+  </div>
+
+  <div class="card">
+    <div class="card-h"><h2>空态与可访问性</h2><span class="hint">与 SPEC §7 / §8 对应</span></div>
+    <div class="chg">
+      · 产物缺失 → 既有灰卡「资产配额产物不可用（fail-open，不补造）」，本功能不额外提示。<br/>
+      · 康波相位缺失 → 说明行灰字「相位缺失，未施加约束」。<br/>
+      · 表 B 无命中 → 不加任何小标，说明行显示「命中 0 项」。<br/>
+      · 单位：份额 %、偏移 pp、漂移 pp，均在表头与说明行标注。
+    </div>
+  </div>
+</div>
+</body>
+</html>
