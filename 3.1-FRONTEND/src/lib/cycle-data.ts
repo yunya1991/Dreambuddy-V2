@@ -32,6 +32,7 @@ export const CYCLE_ARTIFACT_FILES = [
   "x1_metrics_status.json",
   "theory_cycle.json",
   "allocation_plan.json",
+  "cycle_forecast.json",
   "solar_cycle.json",
 ] as const;
 

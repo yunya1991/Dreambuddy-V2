@@ -1,0 +1,548 @@
+{
+  "schema": "cycle_forecast.v1",
+  "engine_version": "cycle_forecast.v1.0",
+  "rule_set_version": "jwz_rules.v1",
+  "generated_at": "2026-12-20T16:27:30+00:00",
+  "as_of_quarter": "2026-Q4",
+  "as_of_month": "2026-12",
+  "data_cutoff": "2026-10",
+  "status": "ok",
+  "not_a_forecast": true,
+  "degraded": [],
+  "stale_inputs": [],
+  "stale_reasons": [],
+  "capability": {
+    "phase_position": "available",
+    "nesting": "available",
+    "clock": "available_proxy",
+    "modified_merrill": "unavailable",
+    "window": "partial",
+    "preregistered_window": "not_implemented",
+    "point_turn": "unavailable",
+    "asset_map": "partial",
+    "allocation": "available",
+    "direction_vote": "forbidden"
+  },
+  "phases": [
+    {
+      "cycle": "kondratieff",
+      "phase": "depression",
+      "phase_from": "2019",
+      "phase_to": "2030",
+      "phase_since": null,
+      "turning_point": null,
+      "as_of_period": null,
+      "data_lag_months": null,
+      "method": "literature_phase_table",
+      "mode": "background_label",
+      "confidence": "background_only",
+      "disputed": true,
+      "evidence_level": "C",
+      "counts_weight": false,
+      "direction": null,
+      "source": "theory_cycle.json#/cycles/kondratieff"
+    },
+    {
+      "cycle": "kuznets",
+      "phase": "contraction",
+      "phase_from": null,
+      "phase_to": null,
+      "phase_since": null,
+      "turning_point": "2021-05",
+      "as_of_period": "2026-11",
+      "data_lag_months": null,
+      "method": "bry_boschan_bandpass",
+      "mode": "phase_prior",
+      "confidence": "medium",
+      "disputed": null,
+      "evidence_level": "B",
+      "counts_weight": false,
+      "direction": null,
+      "source": "theory_cycle.json#/cycles/kuznets"
+    },
+    {
+      "cycle": "juglar",
+      "phase": "contraction",
+      "phase_from": null,
+      "phase_to": null,
+      "phase_since": null,
+      "turning_point": "2024-10",
+      "as_of_period": "2026-12",
+      "data_lag_months": null,
+      "method": "bry_boschan_bandpass",
+      "mode": "phase_prior",
+      "confidence": "medium",
+      "disputed": null,
+      "evidence_level": "B",
+      "counts_weight": false,
+      "direction": null,
+      "source": "theory_cycle.json#/cycles/juglar"
+    },
+    {
+      "cycle": "kitchin",
+      "phase": "active_restock",
+      "phase_from": null,
+      "phase_to": null,
+      "phase_since": "2024-09",
+      "turning_point": null,
+      "as_of_period": "2026-10",
+      "data_lag_months": 2,
+      "method": "inventory_sales_ratio_4phase_us",
+      "mode": "shadow_record_only",
+      "confidence": "medium",
+      "disputed": null,
+      "evidence_level": "B",
+      "counts_weight": false,
+      "direction": null,
+      "source": "theory_cycle.json#/cycles/kitchin"
+    }
+  ],
+  "nesting": {
+    "schema": "nesting_summary.v1",
+    "ratio": "1:3:6:18",
+    "implied_cycle_years": {
+      "kuznets": 16.08,
+      "juglar": 8.38,
+      "kitchin": 5.62
+    },
+    "violations": [
+      {
+        "layer": "kitchin",
+        "mean_cycle_years": 5.62,
+        "expected_cycle_years": 3.33,
+        "deviation_pct": 68.8
+      }
+    ],
+    "consistent": false,
+    "note": "比例仅作一致性校验，不作相位推断",
+    "constraint_tier": null,
+    "ratio_verdict": "violated",
+    "dominance_by_horizon": {
+      "1y": "kitchin",
+      "3y": "juglar",
+      "10y": "kuznets",
+      "30y": "kondratieff"
+    },
+    "status": "available",
+    "source": "theory_cycle.json#/nesting",
+    "source_generated_at": "2026-12-19T14:59:21.821992+00:00"
+  },
+  "clock": {
+    "merrill": {
+      "quadrant": "stagflation",
+      "method": "indpro_cpi_proxy",
+      "proxy": true,
+      "dual_run_agree": false,
+      "as_of": "2026-12-13"
+    },
+    "phase_tag": {
+      "tier": null,
+      "source_cycle": "kondratieff",
+      "source_phase": "depression",
+      "effect": "tag_only"
+    },
+    "modified_merrill": {
+      "status": "unresolved",
+      "implemented_as": "baseline_quadrant_plus_phase_tag",
+      "reason": "DISTILL §三 #4：改造规则未取得原书；不得臆造",
+      "missing_evidence": "改造美林时钟专章正文"
+    }
+  },
+  "windows": [
+    {
+      "id": "W-KD-DEPRESSION",
+      "kind": "phase_calendar",
+      "cycle": "kondratieff",
+      "phase": "depression",
+      "from": "2019-01",
+      "to": "2030-12",
+      "unit": "month",
+      "granularity": "year_to_month",
+      "horizon_months": 143,
+      "months_remaining": 48,
+      "asset_classes": [
+        "GOLD",
+        "BOND",
+        "CASH"
+      ],
+      "asset_class_origin": "本仓映射",
+      "basis": "contract.phase_table(kd.v1)",
+      "method_source": "原文",
+      "inferred_by_us": false,
+      "evidence_level": "C",
+      "confidence": "low",
+      "disputed": true,
+      "counts_weight": false,
+      "window_quality": "calendar_only",
+      "status": "open",
+      "judge": null,
+      "note": "文献分期区间，非本仓预测；月起止为本仓按年换算；两版分期并存",
+      "citation": "theory_contract.v1.json#/cycles/kondratieff/phase_table"
+    },
+    {
+      "id": "W-KUZNETS-DUR",
+      "kind": "duration_window",
+      "cycle": "kuznets",
+      "phase": "contraction",
+      "from": "2025-05",
+      "to": "2033-06",
+      "unit": "month",
+      "granularity": "month",
+      "horizon_months": 97,
+      "months_remaining": 78,
+      "asset_classes": [],
+      "asset_class_origin": "本仓映射",
+      "basis": "theory_cycle.projection.window",
+      "method_source": "本仓推断",
+      "inferred_by_us": true,
+      "evidence_level": "B",
+      "confidence": "medium",
+      "disputed": false,
+      "counts_weight": false,
+      "window_quality": "duration_frequency",
+      "status": "open",
+      "judge": null,
+      "note": "历史均长/2 ± 均长/4 的典型持续期，非拐点预言",
+      "citation": "theory_cycle.json#/cycles/kuznets/projection/window"
+    },
+    {
+      "id": "W-JUGLAR-DUR",
+      "kind": "duration_window",
+      "cycle": "juglar",
+      "phase": "contraction",
+      "from": "2026-11",
+      "to": "2031-01",
+      "unit": "month",
+      "granularity": "month",
+      "horizon_months": 50,
+      "months_remaining": 49,
+      "asset_classes": [],
+      "asset_class_origin": "本仓映射",
+      "basis": "theory_cycle.projection.window",
+      "method_source": "本仓推断",
+      "inferred_by_us": true,
+      "evidence_level": "B",
+      "confidence": "medium",
+      "disputed": false,
+      "counts_weight": false,
+      "window_quality": "duration_frequency",
+      "status": "open",
+      "judge": null,
+      "note": "历史均长/2 ± 均长/4 的典型持续期，非拐点预言",
+      "citation": "theory_cycle.json#/cycles/juglar/projection/window"
+    },
+    {
+      "id": "W-KITCHIN-DUR",
+      "kind": "duration_window",
+      "cycle": "kitchin",
+      "phase": "active_restock",
+      "from": "2028-03",
+      "to": "2031-01",
+      "unit": "month",
+      "granularity": "month",
+      "horizon_months": 34,
+      "months_remaining": 49,
+      "asset_classes": [],
+      "asset_class_origin": "本仓映射",
+      "basis": "theory_cycle.projection.window",
+      "method_source": "本仓推断",
+      "inferred_by_us": true,
+      "evidence_level": "B",
+      "confidence": "medium",
+      "disputed": false,
+      "counts_weight": false,
+      "window_quality": "duration_frequency",
+      "status": "scheduled",
+      "judge": null,
+      "note": "历史均长/2 ± 均长/4 的典型持续期，非拐点预言",
+      "citation": "theory_cycle.json#/cycles/kitchin/projection/window"
+    },
+    {
+      "id": "W-HALV-TOP",
+      "kind": "historical_cluster",
+      "cycle": "halving",
+      "phase": null,
+      "from": null,
+      "to": null,
+      "unit": "day_offset",
+      "granularity": "day",
+      "horizon_months": null,
+      "months_remaining": null,
+      "asset_classes": [],
+      "asset_class_origin": "本仓映射",
+      "basis": "theory_cycle.halving.anchor.historical_cycles[*].peak_after_days",
+      "method_source": "本仓推断",
+      "inferred_by_us": true,
+      "evidence_level": "C",
+      "confidence": "low",
+      "disputed": false,
+      "counts_weight": false,
+      "window_quality": "historical_cluster",
+      "status": "not_scored",
+      "judge": null,
+      "note": "减半后顶部时间聚类（样本 3 轮）；日偏移，非拐点预测",
+      "citation": "theory_cycle.json#/halving/anchor/historical_cycles",
+      "offset_days": [
+        369,
+        548
+      ]
+    },
+    {
+      "id": "W-HALV-BOTTOM",
+      "kind": "historical_cluster",
+      "cycle": "halving",
+      "phase": null,
+      "from": null,
+      "to": null,
+      "unit": "day_offset",
+      "granularity": "day",
+      "horizon_months": null,
+      "months_remaining": null,
+      "asset_classes": [],
+      "asset_class_origin": "本仓映射",
+      "basis": "theory_cycle.halving.anchor.historical_cycles[*].bottom_after_days",
+      "method_source": "本仓推断",
+      "inferred_by_us": true,
+      "evidence_level": "C",
+      "confidence": "low",
+      "disputed": false,
+      "counts_weight": false,
+      "window_quality": "historical_cluster",
+      "status": "not_scored",
+      "judge": null,
+      "note": "减半后底部时间聚类（样本 3 轮）；日偏移，非拐点预测",
+      "citation": "theory_cycle.json#/halving/anchor/historical_cycles",
+      "offset_days": [
+        782,
+        930
+      ]
+    }
+  ],
+  "preregistered_available": false,
+  "asset_map": [
+    {
+      "cycle": "kondratieff",
+      "phase": "recession",
+      "asset": "COMM",
+      "label": "大宗商品",
+      "claim": "大宗商品牛市",
+      "claim_origin": "本仓推断",
+      "class_mapping_origin": "本仓映射",
+      "evidence_level": "C",
+      "apply_scope": "display_only",
+      "source_ref": "theory_contract.v1.json#/asset_mapping/0"
+    },
+    {
+      "cycle": "kondratieff",
+      "phase": "recession",
+      "asset": "GOLD",
+      "label": "黄金",
+      "claim": "黄金资产进入长期牛市，相对收益优于股票",
+      "claim_origin": "原文",
+      "class_mapping_origin": "本仓映射",
+      "evidence_level": "C",
+      "apply_scope": "display_only",
+      "source_ref": "theory_contract.v1.json#/asset_mapping/1"
+    },
+    {
+      "cycle": "kondratieff",
+      "phase": "depression",
+      "asset": "GOLD",
+      "label": "黄金",
+      "claim": "黄金的相对投资价值更高",
+      "claim_origin": "原文",
+      "class_mapping_origin": "本仓映射",
+      "evidence_level": "C",
+      "apply_scope": "display_only",
+      "source_ref": "theory_contract.v1.json#/asset_mapping/2"
+    },
+    {
+      "cycle": "kondratieff",
+      "phase": "depression",
+      "asset": "CASH",
+      "label": "现金/稳定币",
+      "claim": "现金/债券占优",
+      "claim_origin": "本仓推断",
+      "class_mapping_origin": "本仓映射",
+      "evidence_level": "C",
+      "apply_scope": "display_only",
+      "source_ref": "theory_contract.v1.json#/asset_mapping/3"
+    },
+    {
+      "cycle": "kondratieff",
+      "phase": "depression",
+      "asset": "BOND",
+      "label": "债券",
+      "claim": "现金/债券占优",
+      "claim_origin": "本仓推断",
+      "class_mapping_origin": "本仓映射",
+      "evidence_level": "C",
+      "apply_scope": "display_only",
+      "source_ref": "theory_contract.v1.json#/asset_mapping/3"
+    },
+    {
+      "cycle": "kitchin",
+      "phase": "passive_destock",
+      "asset": "RISK_ASSET",
+      "label": "风险资产（未细分）",
+      "claim": "需求回暖、风险资产相对占优",
+      "claim_origin": "本仓推断",
+      "class_mapping_origin": "本仓映射",
+      "evidence_level": "B",
+      "apply_scope": "display_only",
+      "source_ref": "theory_contract.v1.json#/asset_mapping/4"
+    }
+  ],
+  "gaps": [
+    {
+      "item": "房地产（REITs）",
+      "status": "class_missing",
+      "impact": "库兹涅茨层无法映射到可配资产"
+    },
+    {
+      "item": "美元指数（DXY）",
+      "status": "class_missing",
+      "impact": "R10 仅能叙事"
+    },
+    {
+      "item": "中国商品",
+      "status": "class_missing",
+      "impact": "无对应资产类，不映射"
+    },
+    {
+      "item": "人民币资产",
+      "status": "class_missing",
+      "impact": "无对应资产类，不映射"
+    },
+    {
+      "item": "改造美林时钟规则",
+      "status": "evidence_missing",
+      "impact": "clock.modified_merrill 恒 unresolved"
+    },
+    {
+      "item": "预注册窗口",
+      "status": "not_implemented",
+      "impact": "无到期评分，window_quality 最高只到 duration_frequency"
+    }
+  ],
+  "rules": {
+    "version": "jwz_rules.v1",
+    "effective": [
+      "R01",
+      "R02",
+      "R03",
+      "R08",
+      "R09",
+      "R13",
+      "R14"
+    ],
+    "unresolved": [
+      "R05"
+    ],
+    "rejected": [
+      "R04",
+      "R06",
+      "R07",
+      "R11",
+      "R12"
+    ],
+    "not_triggered": [],
+    "gap_only": [
+      "R10"
+    ]
+  },
+  "allocation": {
+    "status": "available",
+    "as_of_quarter": "2026-Q4",
+    "saa_version": "saa.v2",
+    "params_version": "alloc_params.v2",
+    "method": "saa_plus_bounded_taa",
+    "prior_level": "P1",
+    "literature_evidence": "B",
+    "source_generated_at": "2026-12-20T10:43:56.516442+00:00",
+    "saa": {
+      "CASH": 17.0,
+      "CRYPTO": 12.0,
+      "GOLD": 12.0,
+      "US_EQ": 20.0,
+      "US_SEC": 21.0,
+      "CN_EQ": 9.0,
+      "BOND": 5.0,
+      "COMM": 4.0
+    },
+    "target": {
+      "CASH": 18.29625,
+      "CRYPTO": 10.97625,
+      "GOLD": 13.71625,
+      "US_EQ": 18.50625,
+      "US_SEC": 19.50625,
+      "CN_EQ": 8.49625,
+      "BOND": 4.88625,
+      "COMM": 5.61625
+    },
+    "deltas": {
+      "CASH": 1.2962500000000006,
+      "CRYPTO": -1.0237499999999997,
+      "GOLD": 1.7162500000000005,
+      "US_EQ": -1.4937499999999986,
+      "US_SEC": -1.4937499999999986,
+      "CN_EQ": -0.5037500000000001,
+      "BOND": -0.11374999999999957,
+      "COMM": 1.61625
+    },
+    "taa_raw": {
+      "CASH": 1.28,
+      "CRYPTO": -1.04,
+      "GOLD": 1.7,
+      "US_EQ": -1.5099999999999998,
+      "US_SEC": -1.5099999999999998,
+      "CN_EQ": -0.52,
+      "BOND": -0.13,
+      "COMM": 1.5999999999999999
+    },
+    "taa_neutral": {
+      "CASH": 1.29625,
+      "CRYPTO": -1.0237500000000002,
+      "GOLD": 1.7162499999999998,
+      "US_EQ": -1.49375,
+      "US_SEC": -1.49375,
+      "CN_EQ": -0.5037499999999999,
+      "BOND": -0.11374999999999996,
+      "COMM": 1.6162499999999997
+    },
+    "constraints": {
+      "cap": 5.0,
+      "rel_cap": 0.5,
+      "invariant": 8.0,
+      "crypto_cap": 20.0,
+      "cash_floor": 8.0,
+      "budget_neutral": "absolute_pp",
+      "iterations": 2,
+      "clamped": [],
+      "clamped_rel": [],
+      "scale_factor": 1.0,
+      "hard_clipped": []
+    },
+    "band": {
+      "trigger_pp": 5.0,
+      "destination_pp": 3.0,
+      "hit": [],
+      "status": "inside_band"
+    },
+    "turnover": {
+      "est_annual_pct": 0.0,
+      "limit_pct": 20.0,
+      "alarm": false
+    },
+    "kondratieff_constraint": null,
+    "kondratieff_constraint_status": "not_implemented",
+    "run_hash": "sha256:24cb484b39d07fa812ff7d985c0f958e24386e246a570131254576b32c312da6",
+    "idempotency_key": "2026-Q4|alloc_params.v2|saa.v2",
+    "degradation_schedule": {
+      "kitchin_lambda_zero_if": "no_diff_after_12q",
+      "after_kitchin": "juglar",
+      "note": "影子期 12 季度后 S0 与 S1 未检出差异则基钦 λ 归零，退化为两层（美林/朱格拉）驱动"
+    }
+  },
+  "disclaimer": "本产物为周期定位与规则化参考，不含方向判断、价格目标或交易指令；窗口为历史典型区间，不是拐点预测；康波证据等级 C，样本不足两轮。"
+}

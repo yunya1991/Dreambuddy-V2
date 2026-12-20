@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>周期引擎输出 · 前端设计稿 v0.1</title>
+<style>
+  :root{
+    --bg:#0b1120; --panel:#111a2e; --panel2:#0f172a; --line:#243042;
+    --text:#e2e8f0; --muted:#94a3b8; --dim:#64748b;
+    --indigo:#818cf8; --indigo-bg:rgba(99,102,241,.14);
+    --amber:#fbbf24; --amber-bg:rgba(251,191,36,.12);
+    --green:#34d399; --green-bg:rgba(52,211,153,.12);
+    --red:#f87171; --red-bg:rgba(248,113,113,.12);
+    --blue:#60a5fa; --blue-bg:rgba(96,165,250,.12);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif}
+  .wrap{max-width:1180px;margin:0 auto;padding:24px 20px 64px}
+  h1{font-size:18px;margin:0 0 4px}
+  h2{font-size:14px;margin:0 0 10px;color:var(--indigo)}
+  .sub{color:var(--muted);font-size:12px}
+  .note{color:var(--dim);font-size:11.5px;margin-top:6px}
+  .banner{border:1px solid var(--amber);background:var(--amber-bg);color:#fde68a;
+          border-radius:10px;padding:10px 12px;font-size:12px;margin:16px 0}
+  .tabs{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin:16px 0 10px}
+  .tab{border:1px solid var(--line);background:var(--panel2);border-radius:10px;padding:9px 10px}
+  .tab b{display:block;font-size:12.5px;color:var(--muted)}
+  .tab span{display:block;font-size:10px;color:var(--dim);margin-top:2px}
+  .tab.on{border-color:rgba(99,102,241,.6);background:linear-gradient(180deg,var(--indigo-bg),transparent)}
+  .tab.on b{color:#c7d2fe}
+  .subtabs{display:flex;gap:8px;margin:6px 0 18px;flex-wrap:wrap}
+  .subtab{border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:12px;color:var(--muted)}
+  .subtab.on{border-color:rgba(99,102,241,.6);color:#c7d2fe;background:var(--indigo-bg)}
+  .grid{display:grid;gap:14px}
+  .g2{grid-template-columns:1.05fr .95fr}
+  .card{border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:14px}
+  .cap{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+  .pill{font-size:11px;border-radius:999px;padding:3px 8px;border:1px solid var(--line);color:var(--muted)}
+  .pill.ok{color:#86efac;border-color:rgba(52,211,153,.4);background:var(--green-bg)}
+  .pill.part{color:#fcd34d;border-color:rgba(251,191,36,.4);background:var(--amber-bg)}
+  .pill.no{color:#fca5a5;border-color:rgba(248,113,113,.4);background:var(--red-bg)}
+  .pill.tag{color:#93c5fd;border-color:rgba(96,165,250,.4);background:var(--blue-bg)}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th{color:var(--dim);font-weight:500;text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+  td{padding:7px 8px;border-bottom:1px solid rgba(36,48,66,.6);vertical-align:top}
+  td.num{text-align:right;font-variant-numeric:tabular-nums}
+  .muted{color:var(--muted)}
+  .dim{color:var(--dim)}
+  .pos{color:var(--green)}
+  .neg{color:var(--red)}
+  .badge{font-size:10px;padding:1px 6px;border-radius:5px;border:1px solid var(--line);color:var(--muted)}
+  .badge.c{color:#fcd34d;border-color:rgba(251,191,36,.35)}
+  .badge.b{color:#93c5fd;border-color:rgba(96,165,250,.35)}
+  .badge.warn{color:#fca5a5;border-color:rgba(248,113,113,.35)}
+  .empty{border:1px dashed var(--line);border-radius:8px;padding:10px;color:var(--dim);font-size:12px}
+  .disc{border:1px solid var(--line);background:var(--panel2);border-radius:10px;padding:12px;
+        color:var(--muted);font-size:11.5px;margin-top:16px}
+  .foot{color:var(--dim);font-size:11px;margin-top:18px}
+  @media(max-width:860px){.g2{grid-template-columns:1fr}.tabs{grid-template-columns:repeat(3,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>周期引擎输出 · 前端设计稿</h1>
+  <div class="sub">对应 SPEC-62-周期预测引擎 v0.1 · D2 期视觉稿 · 数据为 2026-Q4 实测产物，布局为设计示意</div>
+
+  <div class="banner">
+    红线：Tab 总数保持 <b>6</b>（不新增一级 Tab）；「引擎输出」是「四周期嵌套理论」下的第 <b>3</b> 个子页。
+    本页零重算，只渲染 <code>/api/cycle/forecast</code> 白名单字段。
+  </div>
+
+  <!-- 一级 Tab：6 个，保持现状 -->
+  <div class="tabs">
+    <div class="tab"><b>总览</b><span>相位 · 时间轴</span></div>
+    <div class="tab on"><b>四周期嵌套理论</b><span>四周期 · 嵌套 · 引擎</span></div>
+    <div class="tab"><b>资产配额</b><span>SAA · 有界 TAA</span></div>
+    <div class="tab"><b>太阳黑子</b><span>SSN · 官方预测对照</span></div>
+    <div class="tab"><b>证据</b><span>等级 · 门槛 · 争议</span></div>
+    <div class="tab"><b>研究建议</b><span>40 运行时</span></div>
+  </div>
+  <div class="subtabs">
+    <div class="subtab">四周期曲线</div>
+    <div class="subtab">周期嵌套系统</div>
+    <div class="subtab on">引擎输出（新增）</div>
+  </div>
+
+  <!-- M1 -->
+  <section class="card">
+    <h2>M1 · 能力与状态条</h2>
+    <div class="sub">状态：<span class="pos">ok</span> · 生成时间 2026-12-21 10:10（示例） · 数据截止 2026-12 · 过期输入：无</div>
+    <div class="cap">
+      <span class="pill ok">相位定位 可用</span>
+      <span class="pill ok">嵌套 可用</span>
+      <span class="pill part">美林时钟 代理口径</span>
+      <span class="pill no">改造美林 不可用</span>
+      <span class="pill part">时间窗口 部分</span>
+      <span class="pill no">拐点预测 不可用</span>
+      <span class="pill part">资产映射 部分</span>
+      <span class="pill ok">资产配比 可用</span>
+      <span class="pill no">方向票 禁止</span>
+    </div>
+    <div class="note">「拐点预测 不可用」为固定展示，不得隐藏；「改造美林」状态见 M5。</div>
+  </section>
+
+  <div class="grid g2" style="margin-top:14px">
+    <!-- M2 -->
+    <section class="card">
+      <h2>M2 · 窗口总表</h2>
+      <div class="sub">单位：起止为月（YYYY-MM），持续期为个月；全部 <b>不计权</b>，不构成拐点预测。</div>
+      <table>
+        <thead>
+          <tr><th>层</th><th>相位</th><th>窗口</th><th>类型</th><th>质量</th><th>状态</th><th>剩余</th><th>证据</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>康波</td><td>萧条</td><td>2019-01 → 2030-12</td>
+            <td class="muted">日历</td><td class="dim">calendar_only</td>
+            <td class="muted">进行中</td><td class="num">48</td><td><span class="badge c">C</span></td>
+          </tr>
+          <tr>
+            <td>库兹涅茨</td><td>收缩</td><td>2025-05 → 2033-06</td>
+            <td class="muted">持续期</td><td class="dim">duration_frequency</td>
+            <td class="muted">进行中</td><td class="num">78</td><td><span class="badge b">B</span></td>
+          </tr>
+          <tr>
+            <td>朱格拉</td><td>收缩</td><td>2026-11 → 2031-01</td>
+            <td class="muted">持续期</td><td class="dim">duration_frequency</td>
+            <td class="muted">进行中</td><td class="num">49</td><td><span class="badge b">B</span></td>
+          </tr>
+          <tr>
+            <td>基钦</td><td>主动补库</td><td>2028-03 → 2031-01</td>
+            <td class="muted">持续期</td><td class="dim">duration_frequency</td>
+            <td class="muted">未开始</td><td class="num">49</td><td><span class="badge b">B</span></td>
+          </tr>
+          <tr>
+            <td>减半（分支）</td><td class="muted">—</td><td>顶部窗 369–548 天<br>底部窗 782–930 天（减半后）</td>
+            <td class="muted">历史聚类</td><td class="dim">historical_cluster</td>
+            <td class="muted">未评分</td><td class="num">—</td><td><span class="badge c">C</span></td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="empty" style="margin-top:10px">预注册窗口：0 条（N5/N7 未落地）· 到期评分不可用</div>
+      <div class="note">「持续期」= 最近转折点 + 历史均长/2 ± 均长/4，只描述典型区间，不是拐点预言。</div>
+    </section>
+
+    <!-- M3 -->
+    <section class="card">
+      <h2>M3 · 资产映射（文献主张 · 仅展示）</h2>
+      <div class="sub">证据等级随行；<b>不进入配比计算</b>，与 M4 的偏离无因果推导关系。</div>
+      <table>
+        <thead>
+          <tr><th>周期</th><th>相位</th><th>资产类</th><th>文献主张</th><th>类归属</th><th>证据</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>康波</td><td>衰退</td><td>COMM</td><td>大宗商品牛市</td><td class="dim">本仓映射</td><td><span class="badge c">C</span></td></tr>
+          <tr><td>康波</td><td>衰退</td><td>GOLD</td><td>黄金进入长期牛市，相对收益优于股票</td><td class="dim">本仓映射</td><td><span class="badge c">C</span></td></tr>
+          <tr><td>康波</td><td>萧条</td><td>GOLD</td><td>黄金相对投资价值更高</td><td class="dim">本仓映射</td><td><span class="badge c">C</span></td></tr>
+          <tr><td>康波</td><td>萧条</td><td>CASH / BOND</td><td>现金/债券占优（待原书核实）</td><td class="dim">本仓映射</td><td><span class="badge c">C</span></td></tr>
+          <tr><td>基钦</td><td>被动去库</td><td>风险资产</td><td>需求回暖、风险资产相对占优（未过增量门禁）</td><td class="dim">本仓映射</td><td><span class="badge b">B</span></td></tr>
+        </tbody>
+      </table>
+      <div class="empty" style="margin-top:10px">asset_map=[] 空态：显示「暂无文献映射」，不补造。</div>
+      <div class="cap" style="margin-top:10px">
+        <span class="pill no">缺口：房地产（无 REITs 类）</span>
+        <span class="pill no">缺口：美元（无 DXY 类）</span>
+        <span class="pill no">缺口：改造美林规则未复原</span>
+      </div>
+    </section>
+  </div>
+
+  <!-- M4 -->
+  <section class="card" style="margin-top:14px">
+    <h2>M4 · 配比摘要（只读透传 · 2026-Q4 实测）</h2>
+    <div class="sub">口径：SAA + 有界 TAA，P1 先验未检验；单位 % / pp。与「资产配额」Tab 同源，不重算。</div>
+    <table>
+      <thead>
+        <tr><th>资产类</th><th>SAA %</th><th>Target %</th><th>偏离 pp</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>CASH</td><td class="num">17.00</td><td class="num">18.30</td><td class="num pos">+1.30</td><td class="dim">现金/稳定币</td></tr>
+        <tr><td>CRYPTO</td><td class="num">12.00</td><td class="num">10.98</td><td class="num neg">−1.02</td><td class="dim">BTC/ETH</td></tr>
+        <tr><td>GOLD</td><td class="num">12.00</td><td class="num">13.72</td><td class="num pos">+1.72</td><td class="dim">XAUT</td></tr>
+        <tr><td>US_EQ</td><td class="num">20.00</td><td class="num">18.51</td><td class="num neg">−1.49</td><td class="dim">SPY/QQQ</td></tr>
+        <tr><td>US_SEC</td><td class="num">21.00</td><td class="num">19.51</td><td class="num neg">−1.49</td><td class="dim">行业/主题</td></tr>
+        <tr><td>CN_EQ</td><td class="num">9.00</td><td class="num">8.50</td><td class="num neg">−0.50</td><td class="dim">A 股</td></tr>
+        <tr><td>BOND</td><td class="num">5.00</td><td class="num">4.89</td><td class="num neg">−0.11</td><td class="dim">TLT 非杠杆</td></tr>
+        <tr><td>COMM</td><td class="num">4.00</td><td class="num">5.62</td><td class="num pos">+1.62</td><td class="dim">PDBC</td></tr>
+      </tbody>
+    </table>
+    <div class="cap" style="margin-top:10px">
+      <span class="pill tag">带宽触发 5pp / 目的地 3pp</span>
+      <span class="pill ok">状态：inside_band</span>
+      <span class="pill tag">换手上限 20% / 估算 0%</span>
+      <span class="pill part">kondratieff_constraint：not_implemented</span>
+    </div>
+    <div class="note">M4 不得出现「建议买入/卖出」「目标价」「最优配比」措辞；偏离为规则化参考，不是投资建议。</div>
+  </section>
+
+  <div class="grid g2" style="margin-top:14px">
+    <!-- M5 -->
+    <section class="card">
+      <h2>M5 · 规则与缺口</h2>
+      <div class="sub">规则台账 <code>jwz_rules.v1</code> · 本次生效 8 条</div>
+      <div class="cap">
+        <span class="pill tag">R01 嵌套比例</span>
+        <span class="pill tag">R02 约束档位</span>
+        <span class="pill tag">R03 康波资产偏好</span>
+        <span class="pill tag">R05 改造美林（未复原）</span>
+        <span class="pill tag">R08 地产周期</span>
+        <span class="pill tag">R09 黄金三层</span>
+        <span class="pill tag">R13 库存四阶段</span>
+        <span class="pill tag">R14 主导层</span>
+      </div>
+      <table style="margin-top:10px">
+        <thead><tr><th>规则</th><th>状态</th><th>影响</th></tr></thead>
+        <tbody>
+          <tr><td>R05 改造美林时钟</td><td><span class="badge warn">未复原</span></td><td class="dim">时钟仅「基线象限 + 相位标签」</td></tr>
+          <tr><td>R06 拐点判据</td><td><span class="badge warn">拒绝</span></td><td class="dim">只能人工预注册窗口</td></tr>
+          <tr><td>R11 / R12 精确预言</td><td><span class="badge warn">拒绝</span></td><td class="dim">仅入台账叙事，不作规则</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- 降级态 -->
+    <section class="card">
+      <h2>状态稿 · 降级 / 未就绪</h2>
+      <div class="sub">以下为设计示意，不是当前实况。</div>
+      <div class="empty" style="margin-bottom:8px">
+        <b>degraded</b> · 原因：<code>allocation_missing</code><br>
+        M4 显示「配比未就绪」，其余模块正常；不补造历史配比。
+      </div>
+      <div class="empty" style="margin-bottom:8px">
+        <b>stale</b> · <code>theory_cycle</code> 已 62 天未更新<br>
+        M2 灰显并标注「输入过期」；15 告警不消费。
+      </div>
+      <div class="empty">
+        <b>not_ready</b> · 产物缺失或 schema 不符<br>
+        整页「引擎未就绪」，不显示空表冒充正常。
+      </div>
+    </section>
+  </div>
+
+  <div class="disc">
+    免责：本页为周期定位与规则化参考，不含方向判断、价格目标或交易指令；窗口为历史典型区间，不是拐点预测；
+    康波证据等级 C，样本不足两轮；资产映射仅为文献主张，未经验证。
+  </div>
+  <div class="foot">设计稿 v0.2 · 2026-12-21 · 归属 62 定义 / 40 实现 / 3.1 展示 · 数据标「实测」者为 2026-Q4 产物，其余为布局示例</div>
+</div>
+</body>
+</html>

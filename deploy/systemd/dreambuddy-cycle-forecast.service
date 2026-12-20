@@ -1,0 +1,17 @@
+[Unit]
+Description=Dreambuddy cycle forecast artifact (40 theory_cycle/nesting/merrill/allocation -> cycle_forecast.json)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=luke
+Group=luke
+WorkingDirectory=/home/luke/dreambuddy/40-周期神经网络系统
+Environment="HOME=/home/luke"
+Environment="REPO_ROOT=/home/luke/dreambuddy"
+ExecStart=/home/luke/venv-trading/bin/python /home/luke/dreambuddy/40-周期神经网络系统/scripts/cycle_forecast.py --write
+TimeoutStartSec=300
+Nice=10
+IOSchedulingClass=idle
+StandardOutput=append:/home/luke/logs/datacenter/cycle-forecast.log
+StandardError=append:/home/luke/logs/datacenter/cycle-forecast.err.log

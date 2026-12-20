@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import {
   buildTendency,
   buildTimeline,
@@ -62,7 +64,7 @@ describe('cycle-window · buildTimeline', () => {
   it('无投影窗 → 空段 + 明确 note，不补造', () => {
     const lanes = buildTimeline([layer({ window: null })], [], '2026-12', 10);
     expect(lanes.find((l) => l.key === 'juglar')?.segments).toHaveLength(0);
-    expect(lanes.find((l) => l.key === 'juglar')?.note).toContain('无投影窗');
+    expect(lanes.find((l) => l.key === 'juglar')?.note).toContain('无引擎窗口');
   });
 
   it('康波用契约分期：当前段标 cur，后续段标 now，末尾提示不补造', () => {
@@ -180,5 +182,13 @@ describe('cycle-window · buildTendency', () => {
     expect(t?.action).toBe('加 商品 +6 · 减 美债 -3');
     expect(t?.meta).toContain('背景档位');
     expect(t?.meta).toContain('主导层无表 A 行，不补造');
+  });
+});
+
+describe('cycle-window · 窗口 SOT（E2-T9）', () => {
+  it('布局适配器不再从原始投影字段推导窗口', () => {
+    const src = fs.readFileSync(path.join(process.cwd(), 'src/lib/cycle-window.ts'), 'utf-8');
+    expect(src).not.toContain('projection');
+    expect(src).not.toContain('.projection');
   });
 });

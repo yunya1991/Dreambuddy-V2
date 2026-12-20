@@ -1,0 +1,209 @@
+{
+  "schema": "cycle_engine_rules.v1",
+  "rule_set_version": "jwz_rules.v1",
+  "source": "DISTILL-涛动周期论-v1 + DISTILL-v2（63 书籍蒸馏证据层）",
+  "evidence_ceiling": "C",
+  "generated_at": "2026-12-21",
+  "rules": [
+    {
+      "id": "R01",
+      "statement": "四周期嵌套比例约为 1 康波 : 3 地产 : 6 中周期 : 18 库存；仅用于均长比与层内自洽校验。",
+      "source_ref": "tot-002 / DISTILL §二",
+      "evidence_level": "C",
+      "engineering_status": "computable",
+      "landing_layer": "L2",
+      "surrogate": null,
+      "forbidden_uses": [
+        "不得由比例反推相位",
+        "不得由比例反推周期时长"
+      ],
+      "note": "比例只作一致性校验，不作为推断依据。"
+    },
+    {
+      "id": "R02",
+      "statement": "大周期制约次一级周期的表现高度与形态（原话无系数）。",
+      "source_ref": "tot-001 / DISTILL §四.1",
+      "evidence_level": "C",
+      "engineering_status": "display_only",
+      "landing_layer": "L2",
+      "surrogate": null,
+      "forbidden_uses": [
+        "不得转成 multiplier",
+        "不得转成 cap_pct",
+        "不得转成振幅系数"
+      ],
+      "note": "只输出定性档位 tier 与固定文案。"
+    },
+    {
+      "id": "R03",
+      "statement": "康波四阶段的资产偏好：回升偏新技术股权，繁荣偏风险资产，衰退偏商品，萧条偏现金/债券。",
+      "source_ref": "DISTILL §三；tot-004/006",
+      "evidence_level": "C",
+      "engineering_status": "display_only",
+      "landing_layer": "L5",
+      "surrogate": null,
+      "forbidden_uses": [
+        "不得进入 λ",
+        "不得进入 target",
+        "不得产出方向票"
+      ],
+      "note": "只作 asset_map 文献主张；类归属为本仓映射。"
+    },
+    {
+      "id": "R04",
+      "statement": "每一次萧条都是滞胀的展开，滞胀之后是消灭通胀。",
+      "source_ref": "DISTILL §三",
+      "evidence_level": "C",
+      "engineering_status": "rejected",
+      "landing_layer": null,
+      "surrogate": null,
+      "forbidden_uses": [
+        "不得作为规则",
+        "不得作为状态机"
+      ],
+      "note": "仅叙事，不入引擎。"
+    },
+    {
+      "id": "R05",
+      "statement": "改造美林时钟：在增长×通胀四象限上叠加康波/中周期相位约束（原书专章规则未取得）。",
+      "source_ref": "DISTILL §三 #4（未解）",
+      "evidence_level": "C",
+      "engineering_status": "unresolved",
+      "landing_layer": "L3",
+      "surrogate": null,
+      "forbidden_uses": [
+        "不得臆造改造规则",
+        "不得臆造权重或阈值",
+        "不得把 phase_tag 当作象限判定"
+      ],
+      "note": "只实现基线象限 + phase_tag(tag_only)；状态恒 unresolved。"
+    },
+    {
+      "id": "R06",
+      "statement": "拐点判据为商品价格低点、库存周期开启、政策与流动性三者交叉。",
+      "source_ref": "DISTILL §四.3",
+      "evidence_level": "C",
+      "engineering_status": "rejected",
+      "landing_layer": null,
+      "surrogate": "L4.preregistered",
+      "forbidden_uses": [
+        "不得自动判定拐点",
+        "不得输出具体日期",
+        "不得生成 point_date 或 next_turn"
+      ],
+      "note": "只允许人工预注册窗口 + 到期评分；surrogate 不是预测路径。"
+    },
+    {
+      "id": "R07",
+      "statement": "用历史类比法逐品种比对过去 50 年案例，推断开启顺序与幅度。",
+      "source_ref": "DISTILL §四.2",
+      "evidence_level": "C",
+      "engineering_status": "rejected",
+      "landing_layer": null,
+      "surrogate": null,
+      "forbidden_uses": [
+        "不得作为自动化规则",
+        "不得用自动选样冒充历史类比"
+      ],
+      "note": "类比对象选择本身主观，不入引擎。"
+    },
+    {
+      "id": "R08",
+      "statement": "康波中的房地产周期（库兹涅茨，约 20 年）用于长周期定位。",
+      "source_ref": "tot-012 / DISTILL §二",
+      "evidence_level": "C",
+      "engineering_status": "partial",
+      "landing_layer": "L1/L5",
+      "surrogate": null,
+      "forbidden_uses": [
+        "不得用房价分项冒充",
+        "不得在无 REITs 资产类时造类"
+      ],
+      "note": "相位可由 HOUST 带通得到；资产映射缺 REITs 类，登记 gap。"
+    },
+    {
+      "id": "R09",
+      "statement": "黄金三层逻辑：长期信用对冲、中期产能周期、短期风险偏好。",
+      "source_ref": "tot-009/010/011",
+      "evidence_level": "C",
+      "engineering_status": "display_only",
+      "landing_layer": "L5",
+      "surrogate": null,
+      "forbidden_uses": [
+        "不得转成黄金择时",
+        "不得输出目标价"
+      ],
+      "note": "只作文本 claim，证据 C。"
+    },
+    {
+      "id": "R10",
+      "statement": "美元破百对全球资产配置的影响。",
+      "source_ref": "DISTILL §一 章名",
+      "evidence_level": "C",
+      "engineering_status": "display_only",
+      "landing_layer": "L5",
+      "surrogate": null,
+      "forbidden_uses": [
+        "不得造 DXY 权重",
+        "不得产出币种方向"
+      ],
+      "note": "8 类无美元，登记 class_missing。"
+    },
+    {
+      "id": "R11",
+      "statement": "精确到年的拐点预言（如 2018 至暗、2019 起点、2030 机会）。",
+      "source_ref": "DISTILL §五.3",
+      "evidence_level": "C",
+      "engineering_status": "rejected",
+      "landing_layer": null,
+      "surrogate": null,
+      "forbidden_uses": [
+        "不得作为规则",
+        "不得作为回测标签"
+      ],
+      "note": "仅入人工预注册台账。"
+    },
+    {
+      "id": "R12",
+      "statement": "人生三次机会：2008、2019、2030 附近（另有 1999/2009/2019 版）。",
+      "source_ref": "tot-013 / S19",
+      "evidence_level": "C",
+      "engineering_status": "rejected",
+      "landing_layer": null,
+      "surrogate": null,
+      "forbidden_uses": [
+        "不得作为规则",
+        "不得把两版并存说法合并成单一时点"
+      ],
+      "note": "仅叙事。"
+    },
+    {
+      "id": "R13",
+      "statement": "库存四阶段：主动补库、被动补库、主动去库、被动去库。",
+      "source_ref": "tot-007/008",
+      "evidence_level": "B",
+      "engineering_status": "shadow_only",
+      "landing_layer": "L1",
+      "surrogate": null,
+      "forbidden_uses": [
+        "不得作为 modulator",
+        "不得作为 phase_prior",
+        "不得计权"
+      ],
+      "note": "已实证否证，只保留 shadow_record_only 相位标签。"
+    },
+    {
+      "id": "R14",
+      "statement": "主导层随观察窗口变化：1 年基钦、3 年朱格拉、10 年库兹涅茨、30 年康波。",
+      "source_ref": "RESEARCH-62-四周期嵌套",
+      "evidence_level": "B",
+      "engineering_status": "computable",
+      "landing_layer": "L2",
+      "surrogate": null,
+      "forbidden_uses": [
+        "不得输出单一主导层"
+      ],
+      "note": "本仓约定，四档并列展示。"
+    }
+  ]
+}

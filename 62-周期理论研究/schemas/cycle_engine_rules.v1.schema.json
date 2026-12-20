@@ -1,0 +1,98 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "cycle_engine_rules.v1.schema.json",
+  "title": "cycle_engine_rules.v1",
+  "description": "62 SPEC-62-周期预测引擎 v0.2 §1：周金涛理论规则台账。14 条规则、6 值工程状态；rejected 必须无落层，允许 surrogate。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "rule_set_version",
+    "source",
+    "evidence_ceiling",
+    "generated_at",
+    "rules"
+  ],
+  "properties": {
+    "schema": { "const": "cycle_engine_rules.v1" },
+    "rule_set_version": { "type": "string", "pattern": "^jwz_rules\\.v[0-9]+$" },
+    "source": { "type": "string", "minLength": 1 },
+    "evidence_ceiling": { "enum": ["A", "B", "C"] },
+    "generated_at": { "type": "string", "minLength": 10 },
+    "rules": {
+      "type": "array",
+      "minItems": 14,
+      "maxItems": 14,
+      "items": { "$ref": "#/definitions/rule" }
+    }
+  },
+  "definitions": {
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "statement",
+        "source_ref",
+        "evidence_level",
+        "engineering_status",
+        "landing_layer",
+        "surrogate",
+        "forbidden_uses",
+        "note"
+      ],
+      "properties": {
+        "id": { "type": "string", "pattern": "^R(0[1-9]|1[0-4])$" },
+        "statement": { "type": "string", "minLength": 8, "maxLength": 300 },
+        "source_ref": { "type": "string", "minLength": 1 },
+        "evidence_level": { "enum": ["A", "B", "C"] },
+        "engineering_status": {
+          "enum": [
+            "computable",
+            "partial",
+            "shadow_only",
+            "display_only",
+            "unresolved",
+            "rejected"
+          ]
+        },
+        "landing_layer": {
+          "type": ["string", "null"],
+          "pattern": "^L[1-7](/L[1-7])?$"
+        },
+        "surrogate": {
+          "type": ["string", "null"],
+          "pattern": "^L[1-7](\\.[a-z_]+)?$"
+        },
+        "forbidden_uses": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 4 }
+        },
+        "note": { "type": "string", "minLength": 2 }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "engineering_status": { "const": "rejected" } },
+            "required": ["engineering_status"]
+          },
+          "then": {
+            "properties": { "landing_layer": { "type": "null" } }
+          }
+        },
+        {
+          "if": {
+            "properties": { "engineering_status": { "enum": ["computable", "partial", "shadow_only", "display_only"] } },
+            "required": ["engineering_status"]
+          },
+          "then": {
+            "properties": {
+              "landing_layer": { "type": "string", "pattern": "^L[1-7](/L[1-7])?$" }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

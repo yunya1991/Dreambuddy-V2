@@ -1,6 +1,6 @@
 // 窗口推演 · 纯函数（无 React/Next 依赖，便于单测）
-// 来源：40 theory_cycle.projection.window（三层转折窗）+ 62 契约康波 phase_table + allocation_plan 表 A
-// 红线：只做裁剪 / 均长算术 / 查表 A 取极值；不引入新数据、不新造评分、不产价格判断
+// 来源：40 cycle_forecast.windows（唯一 SOT，已标准化）+ 62 契约康波 phase_table + allocation_plan 表 A
+// 红线：只做布局裁剪 / 均长算术 / 查表 A 取极值；不读原始投影字段、不引入新数据、不新造评分、不产价格判断
 
 export type LaneKey = 'kondratieff' | 'kuznets' | 'juglar' | 'kitchin';
 
@@ -36,7 +36,7 @@ export interface LayerInput {
   key: LaneKey;
   phase: string | null;
   meanCycleYears: number | null;
-  /** projection.window（[起, 止] 月份） */
+  /** 引擎窗口（cycle_forecast.windows[].from/to，[起, 止] 月份），此处仅做布局裁剪 */
   window: [string, string] | null;
   phaseSince: string | null;
 }
@@ -80,8 +80,8 @@ function clampRange(start: number, end: number, lo: number, hi: number): [number
 }
 
 /**
- * 四层时间轴：康波用契约分期（历史相位段），其余三层用 projection.window。
- * 视窗 [nowMonth, nowMonth + years]，超出部分裁掉；无投影窗的层给 note，不补造。
+ * 四层时间轴：康波用契约分期（历史相位段），其余三层用引擎窗口（cycle_forecast.windows）。
+ * 视窗 [nowMonth, nowMonth + years]，超出部分裁掉；无引擎窗口的层给 note，不补造。
  */
 export function buildTimeline(
   layers: LayerInput[],
@@ -127,13 +127,13 @@ export function buildTimeline(
 
     const layer = layers.find((l) => l.key === key);
     if (!layer || !layer.window) {
-      return { key, label, segments: [], note: '无投影窗（产物未提供，不补造）' };
+      return { key, label, segments: [], note: '无引擎窗口（产物未提供，不补造）' };
     }
     const [ws, we] = layer.window;
     const winStart = monthToYear(ws);
     const winEnd = monthToYear(we);
     if (winStart === null || winEnd === null) {
-      return { key, label, segments: [], note: '投影窗畸形（不补造）' };
+      return { key, label, segments: [], note: '引擎窗口畸形（不补造）' };
     }
     const segments: TimelineSegment[] = [];
     const curRange = clampRange(lo, winStart, lo, hi);
@@ -143,7 +143,7 @@ export function buildTimeline(
         end: ws,
         kind: 'cur',
         label: `当前 ${PHASE_LABEL[layer.phase ?? ''] ?? layer.phase ?? '—'}`,
-        title: `${label} 当前相位 ${layer.phase ?? '—'}（投影窗开启前）`,
+        title: `${label} 当前相位 ${layer.phase ?? '—'}（引擎窗口开启前）`,
       });
     }
     const winRange = clampRange(winStart, winEnd, lo, hi);

@@ -1,24 +1,25 @@
 'use client';
 
 // 周期工作台（单入口六 Tab）
-// 总览 / 四周期嵌套理论（双子页：四周期曲线 · 周期嵌套系统）/ 资产配额 / 太阳黑子（双子页）/ 证据 / 研究建议
+// 总览 / 四周期嵌套理论（三子页：四周期曲线 · 周期嵌套系统 · 引擎输出）/ 资产配额 / 太阳黑子（双子页）/ 证据 / 研究建议
 // 红线：零推断、零重算，不产方向票；资产配额与太阳黑子均为独立产物 + 独立路由
 
 import { useEffect, useState } from 'react';
 import { CycleOverview } from './CycleOverview';
 import { CycleCurves } from './CycleCurves';
 import { CycleNestingSystem } from './CycleNestingSystem';
+import { CycleForecast } from './CycleForecast';
 import { CycleAllocation } from './CycleAllocation';
 import { CycleSolar } from './CycleSolar';
 import { CycleThinkingPanel } from './CycleThinkingPanel';
 import { TheoryContractPanel } from '@/components/features/cycle-theory/TheoryContractPanel';
 
 export type CycleTab = 'overview' | 'curves' | 'allocation' | 'solar' | 'evidence' | 'research';
-export type CycleSub = 'curves' | 'nesting' | 'real' | 'compare';
+export type CycleSub = 'curves' | 'nesting' | 'engine' | 'real' | 'compare';
 
 const TABS: { id: CycleTab; title: string; sub: string }[] = [
   { id: 'overview', title: '总览', sub: '相位 · 时间轴' },
-  { id: 'curves', title: '四周期嵌套理论', sub: '四周期 · 嵌套' },
+  { id: 'curves', title: '四周期嵌套理论', sub: '四周期 · 嵌套 · 引擎' },
   { id: 'allocation', title: '资产配额', sub: 'SAA · 有界 TAA' },
   { id: 'solar', title: '太阳黑子', sub: 'SSN · 官方预测对照' },
   { id: 'evidence', title: '证据', sub: '等级 · 门槛 · 争议' },
@@ -29,6 +30,7 @@ const SUBS: Record<'curves' | 'solar', { id: CycleSub; title: string; sub: strin
   curves: [
     { id: 'curves', title: '四周期曲线', sub: '理论 · 实际 · 偏差 · 预期窗口' },
     { id: 'nesting', title: '周期嵌套系统', sub: '相位 · 共位 · 约束 · 双口径' },
+    { id: 'engine', title: '引擎输出', sub: '能力 · 窗口 · 映射 · 配比' },
   ],
   solar: [
     { id: 'real', title: '真实数据 · 周期与预测', sub: 'A0 · A1–A4' },
@@ -59,7 +61,7 @@ export function CycleWorkspace({ initialTab, currentYear }: { initialTab: CycleT
     window.history.replaceState(null, '', url.toString());
   }, [tab, sub]);
 
-  // 深链：?tab=solar&sub=compare / ?sub=nesting / #compare / #nesting
+  // 深链：?tab=solar&sub=compare / ?sub=nesting|engine / #compare / #nesting / #engine
   useEffect(() => {
     const url = new URL(window.location.href);
     const hash = window.location.hash.replace('#', '');
@@ -67,6 +69,9 @@ export function CycleWorkspace({ initialTab, currentYear }: { initialTab: CycleT
     if (querySub === 'nesting' || hash === 'nesting') {
       setTab('curves');
       setSub('nesting');
+    } else if (querySub === 'engine' || hash === 'engine') {
+      setTab('curves');
+      setSub('engine');
     } else if (querySub === 'compare' || hash === 'compare') {
       setTab('solar');
       setSub('compare');
@@ -134,6 +139,8 @@ export function CycleWorkspace({ initialTab, currentYear }: { initialTab: CycleT
           {tab === 'curves' ? (
             sub === 'nesting' ? (
               <CycleNestingSystem />
+            ) : sub === 'engine' ? (
+              <CycleForecast />
             ) : (
               <CycleCurves currentYear={currentYear} />
             )

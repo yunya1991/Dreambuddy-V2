@@ -1,0 +1,10 @@
+[Unit]
+Description=Dreambuddy cycle forecast timer (quarterly 08:40 Asia/Shanghai)
+
+[Timer]
+OnCalendar=*-01,04,07,10-01 08:40:00
+Persistent=true
+Unit=dreambuddy-cycle-forecast.service
+
+[Install]
+WantedBy=timers.target

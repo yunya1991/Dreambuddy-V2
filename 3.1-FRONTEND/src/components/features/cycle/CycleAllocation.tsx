@@ -1,12 +1,13 @@
 'use client';
 
 // 周期工作台 · 资产配额（N3）
-// 数据源：/api/cycle/allocation（40/allocation_plan.json 白名单透传）+ /api/cycle/theory（投影窗）
+// 数据源：/api/cycle/allocation（allocation_plan.json 白名单透传）+ /api/cycle/forecast（窗口唯一 SOT）
 // 红线：前端零统计重算；未签署时目标值只显示整数位；降级不显示替代数值
 
 import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAllocation } from './useAllocation';
+import { useForecast } from './useForecast';
 import { useTheoryCycle, type MacroLayer } from './useTheoryCycle';
 import { ALLOC_CLASSES, type AllocationPlanView } from '@/lib/cycle-allocation';
 import { queryKey, queryStaleTime } from '@/lib/query-keys';
@@ -76,10 +77,12 @@ function Card({ title, hint, children }: { title: string; hint?: string; childre
   );
 }
 
-/** 窗口推演：只读 theory 投影窗 + 62 契约康波分期 + 表 A（查表取极值），不做价格推断 */
+/** 窗口推演：只读引擎窗口（cycle_forecast.windows）+ 62 契约康波分期 + 表 A（查表取极值），不做价格推断 */
 function WindowCard({ plan }: { plan?: AllocationPlanView }) {
   const { data } = useTheoryCycle();
   const theory = data?.success ? data.data : undefined;
+  const { data: forecastData } = useForecast();
+  const forecast = forecastData?.success ? forecastData.data : undefined;
   const contractQuery = useQuery({
     queryKey: queryKey('theory', 'contract'),
     queryFn: async () => {
@@ -110,23 +113,31 @@ function WindowCard({ plan }: { plan?: AllocationPlanView }) {
   const kdMacro = (cycles as unknown as Record<string, MacroLayer | undefined> | undefined)?.kondratieff;
   const kdNesting = theory?.nesting_view?.layers.find((l) => l.cycle === 'kondratieff');
 
+  // 窗口唯一 SOT：cycle_forecast.windows（duration_window 层窗口）；此处只做布局裁剪，不再读原始投影字段
+  const phaseOf = (cycle: string): string | null =>
+    forecast?.phases.find((p) => p.cycle === cycle)?.phase ?? null;
+  const engineWindow = (cycle: LaneKey): [string, string] | null => {
+    const win = forecast?.windows.find((w) => w.kind === 'duration_window' && w.cycle === cycle);
+    return win?.from && win?.to ? [win.from, win.to] : null;
+  };
+  const impliedYears = forecast?.nesting.implied_cycle_years ?? {};
+
   const layers: LayerInput[] = (['kondratieff', 'kuznets', 'juglar', 'kitchin'] as LaneKey[]).map((key) => {
     if (key === 'kondratieff') {
       return {
         key,
-        phase: kdMacro?.phase ?? kdNesting?.phase ?? null,
+        phase: phaseOf(key) ?? kdMacro?.phase ?? kdNesting?.phase ?? null,
         meanCycleYears: kdNesting?.period_years ?? null,
         window: null,
         phaseSince: null,
       };
     }
     const layer = cycles?.[key];
-    const win = layer?.projection?.window;
     return {
       key,
-      phase: layer?.phase ?? null,
-      meanCycleYears: layer?.mean_cycle_years ?? null,
-      window: Array.isArray(win) && win.length >= 2 ? [String(win[0]), String(win[1])] : null,
+      phase: phaseOf(key) ?? layer?.phase ?? null,
+      meanCycleYears: impliedYears[key] ?? layer?.mean_cycle_years ?? null,
+      window: engineWindow(key),
       phaseSince: layer?.phase_since ?? null,
     };
   });
@@ -162,15 +173,20 @@ function WindowCard({ plan }: { plan?: AllocationPlanView }) {
     { label: '36 个月窗口', months: 36, dom: '3y' as const },
     { label: '10 年窗口', months: 120, dom: '10y' as const },
   ];
-  const dominance = theory?.nesting_view?.dominance_by_horizon;
+  const dominance = forecast?.nesting.dominance_by_horizon ?? theory?.nesting_view?.dominance_by_horizon;
   const fallbackCycle = theory?.nesting_view?.constraint.source_cycle ?? null;
 
   return (
-    <Card title="窗口推演 · 从转折窗到配置倾向" hint="依据上层投影窗 + 契约分期，不引入新数据">
+    <Card title="窗口推演 · 从转折窗到配置倾向" hint="窗口唯一 SOT：cycle_forecast.windows · 不引入新数据">
       <p className="mb-3 text-[11px] text-slate-500">
-        紫带 = 各层下一转折时间窗（历史均长外推，只给月份区间）；康波带 = 62 契约人工分期
-        {kdDisputed ? '（口径存争议）' : ''}。主导层取 nesting_view.dominance_by_horizon，缺失显示「—」。
+        紫带 = 引擎产物的各层持续窗口（历史均长外推，只给月份区间）；康波带 = 62 契约人工分期
+        {kdDisputed ? '（口径存争议）' : ''}。主导层取引擎 nesting.dominance_by_horizon，缺失显示「—」。
       </p>
+      {forecast ? null : (
+        <p className="mb-3 text-[10.5px] text-amber-300">
+          引擎窗口未就绪（{forecastData?.reason ?? '产物缺失'}）：时间轴不画转折窗，不回退旧投影、不补造。
+        </p>
+      )}
 
       {/* 四层时间轴 */}
       <div className="relative mb-3 h-[118px] rounded-lg border border-slate-800 bg-[#0a1526]">
