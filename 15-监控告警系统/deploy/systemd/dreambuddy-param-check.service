@@ -1,0 +1,15 @@
+[Unit]
+Description=Dreambuddy 参数生效巡检（env 一致性 + 放量链路行为，只读）
+After=dreambuddy-entry23.service
+Wants=dreambuddy-entry23.service
+
+[Service]
+Type=oneshot
+# 与 entry23 同为 luke，才能读其 /proc/<pid>/environ
+User=luke
+Group=luke
+WorkingDirectory=/home/luke/dreambuddy/15-监控告警系统
+EnvironmentFile=-/etc/dreambuddy-monitoring/monitoring.env
+Environment=DREAMBUDDY_REPO_ROOT=/home/luke/dreambuddy
+ExecStart=/usr/bin/python3 scripts/param_config_check.py --push
+Nice=10

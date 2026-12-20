@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "stage1_env": "23-四层闭环自进化交易架构/deploy/stage1.env",
+  "entry_unit": "dreambuddy-entry23.service",
+  "gateway_log": "22-执行引擎中心/audit/gateway.jsonl",
+  "chain50_log": "22-执行引擎中心/runtime/live_order_audit.jsonl",
+  "window_days": 7,
+  "thresholds": {
+    "lever7_ratio_warn": 0.30,
+    "open_reject_warn": 0.20,
+    "opens_24h_min_for_leverage": 3
+  },
+  "output_dir": "logs/param-check"
+}
