@@ -144,12 +144,13 @@ describe('CycleNestingSystem', () => {
     expect(screen.getByText(/产物未包含 nesting_view/)).toBeInTheDocument();
   });
 
-  it('敏感性不稳 → 「结论不稳」覆盖四态，并显示点估计原判', () => {
+  it('敏感性不稳 → 「结论不稳」覆盖四态，并保留原始口径与翻转阈值', () => {
     mockState.hasData = true;
     mockState.nv = makeNv();
-    render(<CycleNestingSystem />);
+    const { container } = render(<CycleNestingSystem />);
     expect(screen.getByText(/结论不稳/)).toBeInTheDocument();
-    expect(screen.getByText(/点估计原判/)).toBeInTheDocument();
+    expect(container.textContent).toMatch(/原始\s*supports_6/);
+    expect(container.textContent).toMatch(/分母 ≥ 53\.9y 翻转/);
     expect(screen.queryByText('数据不可判定')).not.toBeInTheDocument();
   });
 

@@ -3,9 +3,10 @@
 // 周期嵌套系统（N2 · 子页 B）
 // 来源：/api/cycle/theory → data.nesting_view（N1 产物，白名单透传）
 // 红线：只渲染、零重算；不含方向量（direction 恒 null）；无汇总分；不进入任何计权
+// 版式对齐 DESIGN-62 L259-334：单卡内 M1 相位条 / M2 共位矩阵 / M3 约束提示条 / M4 双口径徽标
 
 import { useTheoryCycle } from './useTheoryCycle';
-import type { NestingView, ResonancePair } from './useTheoryCycle';
+import type { NestingLayer, NestingView, ResonancePair } from './useTheoryCycle';
 import { CycleNestingEvidence } from './CycleNestingEvidence';
 
 const CYCLE_LABEL: Record<string, string> = {
@@ -16,29 +17,17 @@ const CYCLE_LABEL: Record<string, string> = {
 };
 
 const HALF_LABEL: Record<string, string> = {
-  first: '前半段',
-  second: '后半段',
+  first: '前半',
+  second: '后半',
 };
 
-const TIER_STYLE: Record<string, { border: string; bg: string; text: string; label: string }> = {
-  strong: {
-    border: 'border-amber-600/45',
-    bg: 'bg-amber-600/10',
-    text: 'text-amber-200',
-    label: '强约束档',
-  },
-  medium: {
-    border: 'border-sky-600/45',
-    bg: 'bg-sky-600/10',
-    text: 'text-sky-200',
-    label: '中约束档',
-  },
-  weak: {
-    border: 'border-slate-600/60',
-    bg: 'bg-slate-700/20',
-    text: 'text-slate-300',
-    label: '弱约束档',
-  },
+const PHASE_LABEL: Record<string, string> = {
+  depression: '萧条',
+  recession: '衰退',
+  recovery: '复苏',
+  prosperity: '繁荣',
+  expansion: '扩张',
+  contraction: '收缩',
 };
 
 const VERDICT_LABEL: Record<string, string> = {
@@ -48,14 +37,24 @@ const VERDICT_LABEL: Record<string, string> = {
   both_violation: '双口径皆违例',
 };
 
+const TIER_LABEL: Record<string, string> = {
+  strong: 'strong',
+  medium: 'medium',
+  weak: 'weak',
+};
+
 const PAIR_STYLE: Record<string, string> = {
-  强共位: 'bg-sky-500/25 text-sky-100 border-sky-400/45',
-  同段: 'bg-slate-600/25 text-slate-200 border-slate-500/40',
-  异段: 'bg-slate-800/50 text-slate-400 border-slate-700/60',
+  强共位: 'border-emerald-500/45 bg-emerald-500/10 text-emerald-300',
+  同段: 'border-slate-800 bg-slate-900/50 text-slate-200',
+  异段: 'border-slate-800 bg-slate-900/50 text-slate-500',
 };
 
 function fmt(v: number | null, digits = 2): string {
   return typeof v === 'number' && Number.isFinite(v) ? v.toFixed(digits) : '—';
+}
+
+function Code({ children }: { children: React.ReactNode }) {
+  return <code className="font-mono text-slate-300">{children}</code>;
 }
 
 function GrayCard({ title, reason }: { title: string; reason: string }) {
@@ -71,24 +70,45 @@ function pairOf(pairs: ResonancePair[], a: string, b: string): ResonancePair | u
   return pairs.find((p) => (p.a === a && p.b === b) || (p.a === b && p.b === a));
 }
 
-function PhaseBar({ layer }: { layer: NestingView['layers'][number] }) {
+/** M1 轨道：25/50/75 三刻度 + 后半段底纹 + 当前相位圆点（不换算角度、不给方向） */
+function Track({ layer }: { layer: NestingLayer }) {
   const deg = layer.phase_deg;
   const pos = typeof deg === 'number' ? Math.max(0, Math.min(1, deg / 360)) : null;
+  const half = layer.phase_half;
   return (
-    <div className="flex items-center gap-2">
-      <div className="w-16 shrink-0 text-[10px] text-slate-400">{CYCLE_LABEL[layer.cycle ?? ''] ?? layer.cycle ?? '—'}</div>
-      <div className="relative h-3 flex-1 overflow-hidden rounded-full border border-slate-800 bg-[#0a1526]">
-        <div className="absolute inset-y-0 left-0 bg-slate-600/25" style={{ width: '50%' }} />
-        <div className="absolute inset-y-0 left-1/2 w-px bg-slate-500/50" />
+    <div className="grid grid-cols-[150px_1fr_118px] items-center gap-3 border-t border-dashed border-slate-800/60 py-1.5 first:border-t-0">
+      <div className="text-[11.5px] text-slate-200">
+        {CYCLE_LABEL[layer.cycle ?? ''] ?? layer.cycle ?? '—'}
+        <small className="block text-[9.5px] font-normal text-slate-500">
+          {layer.source ?? '—'} · {fmt(layer.period_years, 2)}y
+          {layer.disputed ? ' · 存争议' : ''}
+        </small>
+      </div>
+      <div className="relative h-3.5 rounded-full border border-slate-800 bg-slate-500/10">
+        <span className="absolute inset-y-0 left-1/2 right-0 rounded-r-full border-l border-dashed border-slate-500/25 bg-slate-500/[0.07]" />
+        {[25, 50, 75].map((tick) => (
+          <span key={tick} className="absolute inset-y-0.5 w-px bg-slate-500/30" style={{ left: `${tick}%` }} />
+        ))}
         {pos !== null && (
-          <div className="absolute -top-0.5 bottom-0 w-0.5 bg-sky-300" style={{ left: `calc(${(pos * 100).toFixed(2)}% - 1px)` }} />
+          <span
+            className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#0b1120] bg-indigo-400 shadow-[0_0_0_1px_rgba(129,140,248,0.6)]"
+            style={{ left: `${(pos * 100).toFixed(2)}%` }}
+          />
         )}
       </div>
-      <div className="w-24 shrink-0 text-right font-mono text-[9.5px] text-slate-500">
-        {layer.phase ?? '—'} · {HALF_LABEL[layer.phase_half ?? ''] ?? '—'}
-      </div>
-      <div className="w-12 shrink-0 text-right font-mono text-[9.5px] text-slate-500">
-        {fmt(deg, 1)}°
+      <div className="text-right text-[10.5px] text-slate-400">
+        <span className="font-mono">{fmt(deg, 1)}°</span>
+        <span
+          className={`ml-1.5 inline-block rounded-full border px-1.5 py-px text-[9px] ${
+            half === 'second'
+              ? 'border-amber-500/40 text-amber-300'
+              : half === 'first'
+                ? 'border-indigo-400/40 text-indigo-300'
+                : 'border-slate-700 text-slate-500'
+          }`}
+        >
+          {HALF_LABEL[half ?? ''] ?? '半段未定'}
+        </span>
       </div>
     </div>
   );
@@ -122,69 +142,59 @@ export function CycleNestingSystem() {
 
   const pairs = nv.resonance.pairs;
   const order = nv.layers.map((l) => l.cycle ?? '').filter((c) => c.length > 0);
+  const layerOf = (key: string) => nv.layers.find((l) => l.cycle === key);
   const rc = nv.ratio_check;
   const unstable = rc.sensitivity.verdict_stable === false;
-  const tier = nv.constraint.tier ? TIER_STYLE[nv.constraint.tier] : undefined;
+  const flip = rc.sensitivity.flip_at_years;
+  const tier = nv.constraint.tier;
+  const kondratieff = layerOf('kondratieff');
+  const juglar = layerOf('juglar');
+  const sourceCycle = CYCLE_LABEL[nv.constraint.source_cycle ?? ''] ?? nv.constraint.source_cycle ?? '—';
+  const sourcePhase = PHASE_LABEL[nv.constraint.source_phase ?? ''] ?? nv.constraint.source_phase ?? '—';
 
   return (
     <div className="space-y-2.5">
-      <div className="rounded border border-slate-800 bg-slate-900/40 px-2.5 py-1.5 text-[9.5px] text-slate-500">
-        {nv.schema ?? 'nesting_view.v1'} · 生成 {nv.generated_at?.slice(0, 19).replace('T', ' ') ?? '—'} ·
-        「共振」仅指几何共位（各自在自身周期的第几段），<span className="text-slate-300">不表示方向、不表示统计相关、不预示走势</span>
-      </div>
-
-      {nv.degraded && (
-        <div className="rounded border border-amber-600/40 bg-amber-950/25 px-2.5 py-1.5 text-[10px] text-amber-300">
-          降级：{nv.degraded}（数值区已隐藏，其余相位照常展示）
+      <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5">
+        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-[13px] font-semibold text-slate-200">四周期嵌套（{nv.schema ?? 'nesting_view.v1'}）</h2>
+          <span className="text-[9.5px] text-slate-600">display_only · 不新增 Tab · 不计权</span>
         </div>
-      )}
+        <p className="mb-3 text-[10px] leading-relaxed text-slate-500">
+          四层相位并列展示，<b className="text-slate-200">不构成调制关系</b>；约束仅作预期管理提示。
+        </p>
 
-      {/* M1 相位条 */}
-      <div className="rounded-lg border border-slate-800 bg-slate-900/40 p-3">
-        <div className="mb-2 flex flex-wrap items-center gap-2">
-          <span className="text-[11.5px] font-semibold text-slate-200">M1 · 四层相位位置</span>
-          <span className="rounded border border-slate-700 bg-slate-800/60 px-1.5 py-0.5 text-[9.5px] text-slate-400">
-            位置 = phase_deg / 360
-          </span>
-          <span className="text-[9.5px] text-slate-600">竖线 = 当前在自身周期的位置；不换算角度、不给方向</span>
-        </div>
-        <div className="space-y-1.5">
+        {nv.degraded && (
+          <div className="mb-2 rounded border border-amber-600/40 bg-amber-950/25 px-2.5 py-1.5 text-[10px] text-amber-300">
+            降级：{nv.degraded}（数值区已隐藏，其余相位照常展示）
+          </div>
+        )}
+
+        {/* M1 相位条 */}
+        <div className="mb-1 text-[11px] text-slate-500">M1 相位条 · 各层在自身周期的位置</div>
+        <div>
           {nv.layers.length ? (
-            nv.layers.map((l, i) => <PhaseBar key={l.cycle ?? `layer-${i}`} layer={l} />)
+            nv.layers.map((l, i) => <Track key={l.cycle ?? `layer-${i}`} layer={l} />)
           ) : (
             <div className="text-[10px] text-slate-600">产物未提供 layers（不补造）</div>
           )}
         </div>
-        {!nv.degraded && (
-          <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[9.5px] text-slate-600">
-            {nv.layers.map((l) => (
-              <span key={`meta-${l.cycle ?? ''}`} className="font-mono">
-                {CYCLE_LABEL[l.cycle ?? ''] ?? l.cycle}: {fmt(l.period_years, 2)}y
-                {l.disputed ? ' · 存争议' : ''}
-                {l.credibility ? ` · 证据 ${l.credibility}` : ''}
-              </span>
-            ))}
-          </div>
-        )}
-      </div>
+        <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
+          半段标记表示「走到自身周期的前半/后半」，<b className="text-slate-200">不表示涨跌方向</b>
+          （direction 恒 null）。
+        </p>
 
-      {/* M2 共位矩阵 */}
-      <div className="rounded-lg border border-slate-800 bg-slate-900/40 p-3">
-        <div className="mb-2 flex flex-wrap items-center gap-2">
-          <span className="text-[11.5px] font-semibold text-slate-200">M2 · 共位矩阵（4×4，恰 6 对）</span>
-          <span className="rounded border border-slate-700 bg-slate-800/60 px-1.5 py-0.5 text-[9.5px] text-slate-400">
-            {nv.resonance.metric_kind ?? 'geometric'} · 阈值来源 {nv.resonance.threshold_source ?? 'convention'}
-          </span>
-          <span className="text-[9.5px] text-slate-600">强共位 = 同段且 pos_gap &lt; 0.15；不给总分</span>
-        </div>
+        <div className="my-3 h-px bg-slate-800" />
+
+        {/* M2 共位矩阵 */}
+        <div className="mb-2 text-[11px] text-slate-500">M2 共位矩阵 · 悬停看 pos_gap（几何量，不表示统计相关性）</div>
         {pairs ? (
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-[9.5px]">
+            <table className="w-full border-separate border-spacing-1.5 text-[11px]">
               <thead>
                 <tr>
-                  <th className="border border-slate-800 px-1.5 py-1 text-left text-slate-500">—</th>
+                  <th className="w-[132px]" />
                   {order.map((c) => (
-                    <th key={`h-${c}`} className="border border-slate-800 px-1.5 py-1 text-slate-400">
+                    <th key={`h-${c}`} className="pb-0.5 text-center text-[10px] font-normal text-slate-500">
                       {CYCLE_LABEL[c] ?? c}
                     </th>
                   ))}
@@ -193,20 +203,38 @@ export function CycleNestingSystem() {
               <tbody>
                 {order.map((row) => (
                   <tr key={`r-${row}`}>
-                    <td className="border border-slate-800 px-1.5 py-1 text-slate-400">{CYCLE_LABEL[row] ?? row}</td>
+                    <td className="w-[132px] text-[11px] text-slate-400">{CYCLE_LABEL[row] ?? row}</td>
                     {order.map((col) => {
                       if (row === col) {
                         return (
-                          <td key={`c-${row}-${col}`} className="border border-slate-800 bg-slate-800/30 px-1.5 py-1 text-center text-slate-700">
-                            ·
+                          <td
+                            key={`c-${row}-${col}`}
+                            className="rounded-lg border border-dashed border-slate-800 bg-slate-500/5 px-1.5 py-2 text-center text-slate-600"
+                          >
+                            —
                           </td>
                         );
                       }
                       const p = pairOf(pairs, row, col);
-                      const cls = p?.label ? PAIR_STYLE[p.label] ?? '' : 'text-slate-600';
+                      const cls = p?.label
+                        ? PAIR_STYLE[p.label] ?? 'border-slate-800 bg-slate-900/50 text-slate-300'
+                        : 'border-slate-800 bg-slate-900/50 text-slate-600';
                       return (
-                        <td key={`c-${row}-${col}`} className={`border border-slate-800 px-1.5 py-1 text-center ${cls}`}>
-                          {p ? `${p.label ?? '—'} ${fmt(p.pos_gap, 3)}` : '—'}
+                        <td
+                          key={`c-${row}-${col}`}
+                          title={p ? `pos_gap ${fmt(p.pos_gap, 3)}` : undefined}
+                          className={`rounded-lg border px-1.5 py-2 text-center ${cls}`}
+                        >
+                          {p ? (
+                            <>
+                              <b className="block text-[11px] font-semibold">{p.label ?? '—'}</b>
+                              <s className="mt-0.5 block text-[9px] font-normal no-underline opacity-80">
+                                {fmt(p.pos_gap, 3)}
+                              </s>
+                            </>
+                          ) : (
+                            '—'
+                          )}
                         </td>
                       );
                     })}
@@ -218,101 +246,81 @@ export function CycleNestingSystem() {
         ) : (
           <div className="text-[10px] text-amber-300">产物共位对异常（非 6 条），矩阵整块灰显、不补造</div>
         )}
-        <div className="mt-1.5 text-[9px] text-slate-600">
-          主导层（按视角）：1y → {CYCLE_LABEL[nv.dominance_by_horizon['1y'] ?? ''] ?? nv.dominance_by_horizon['1y'] ?? '—'} · 3y →{' '}
-          {CYCLE_LABEL[nv.dominance_by_horizon['3y'] ?? ''] ?? nv.dominance_by_horizon['3y'] ?? '—'} · 10y →{' '}
-          {CYCLE_LABEL[nv.dominance_by_horizon['10y'] ?? ''] ?? nv.dominance_by_horizon['10y'] ?? '—'} · 30y →{' '}
-          {CYCLE_LABEL[nv.dominance_by_horizon['30y'] ?? ''] ?? nv.dominance_by_horizon['30y'] ?? '—'}
-        </div>
-      </div>
+        <p className="mt-1.5 text-[10px] leading-relaxed text-slate-500">
+          共位为几何量：各层 0 点由各自台账定义，不共享日历锚。
+        </p>
 
-      {/* M3 约束档 */}
-      <div className={`rounded-lg border p-3 ${tier ? `${tier.border} ${tier.bg}` : 'border-slate-800 bg-slate-900/40'}`}>
-        <div className="mb-1.5 flex flex-wrap items-center gap-2">
-          <span className="text-[11.5px] font-semibold text-slate-200">M3 · 大周期约束（定性档位，无系数）</span>
-          {tier ? (
-            <span className={`rounded border px-1.5 py-0.5 text-[9.5px] ${tier.border} ${tier.text}`}>{tier.label}</span>
-          ) : (
-            <span className="rounded border border-slate-700 bg-slate-800/60 px-1.5 py-0.5 text-[9.5px] text-slate-500">未生成</span>
-          )}
-          <span className="font-mono text-[9.5px] text-slate-500">
-            {nv.constraint.source_cycle ?? '—'} · {nv.constraint.source_phase ?? '—'}
-          </span>
-        </div>
-        <p className="text-[10px] leading-relaxed text-slate-300">{nv.constraint.note ?? '产物未提供说明文案（不生成）'}</p>
-        <div className="mt-1 font-mono text-[9px] text-slate-500">
-          历史同相位样本 n={nv.constraint.historical_n ?? '—'} · 证据 {nv.constraint.evidence_level ?? '—'} · 档位仅决定配色与文案，不参与任何计算
-        </div>
-      </div>
+        <div className="my-3 h-px bg-slate-800" />
 
-      {/* M4 双口径一致性 */}
-      <div className="rounded-lg border border-slate-800 bg-slate-900/40 p-3">
-        <div className="mb-2 flex flex-wrap items-center gap-2">
-          <span className="text-[11.5px] font-semibold text-slate-200">M4 · 双口径一致性（{rc.ratio_contract ?? '1:3:6:18'} vs {rc.ratio_kondratieff_variant ?? '1:3:9:18'}）</span>
-          <span className="rounded border border-slate-700 bg-slate-800/60 px-1.5 py-0.5 text-[9.5px] text-slate-400">
-            basis {rc.basis ?? 'mean_period_ratio'}
-          </span>
+        {/* M3 约束提示条 */}
+        <div className="mb-2 text-[11px] text-slate-500">M3 约束提示条</div>
+        <div
+          className={`rounded-lg border-l-[3px] px-3.5 py-3 ${
+            tier === 'strong'
+              ? 'border-amber-500 bg-amber-500/10'
+              : tier === 'medium'
+                ? 'border-sky-500 bg-sky-500/10'
+                : 'border-slate-600 bg-slate-800/20'
+          }`}
+        >
+          <div
+            className={`flex flex-wrap items-center gap-2 text-[11.5px] font-semibold ${
+              tier === 'strong' ? 'text-amber-200' : tier === 'medium' ? 'text-sky-200' : 'text-slate-300'
+            }`}
+          >
+            <span>
+              档位 {TIER_LABEL[tier ?? ''] ?? '未生成'} · 来源 {sourceCycle}
+              {sourcePhase}
+            </span>
+            <span className="ml-auto rounded border border-slate-700 bg-slate-900/60 px-1.5 py-0.5 font-mono text-[9px] font-normal text-slate-400">
+              historical_n = {nv.constraint.historical_n ?? '—'} · 证据 {nv.constraint.evidence_level ?? '—'}
+            </span>
+          </div>
+          <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
+            {nv.constraint.note ?? '产物未提供说明文案（不生成）'}
+          </p>
         </div>
+
+        <div className="my-3 h-px bg-slate-800" />
+
+        {/* M4 双口径徽标 */}
+        <div className="mb-2 text-[11px] text-slate-500">M4 双口径徽标（6 / 9）</div>
         {nv.degraded ? (
           <div className="text-[10px] text-slate-600">降级中：比值与结论暂不展示</div>
         ) : (
-          <>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[10px] text-slate-400">实测比值</span>
-              <span className="font-mono text-[13px] text-slate-100">{fmt(rc.ratio_observed, 4)}</span>
-              <span className="font-mono text-[9.5px] text-slate-500">
-                6 → {fmt(rc.expected_by_6, 4)}（{rc.verdict_by_6 ?? '—'}） · 9 → {fmt(rc.expected_by_9, 4)}（{rc.verdict_by_9 ?? '—'}）
-              </span>
-            </div>
-            <div className="mt-1.5 flex flex-wrap items-center gap-2">
-              <span
-                className={`rounded border px-2 py-0.5 text-[10px] ${
-                  unstable
-                    ? 'border-amber-500/45 bg-amber-500/10 text-amber-200'
-                    : 'border-slate-600/60 bg-slate-700/25 text-slate-200'
-                }`}
-              >
-                {unstable ? '结论不稳（敏感性翻转）' : VERDICT_LABEL[rc.ratio_verdict ?? ''] ?? rc.ratio_verdict ?? '未计算'}
-              </span>
-              {unstable && rc.ratio_verdict_raw && (
-                <span className="font-mono text-[9.5px] text-slate-500">
-                  点估计原判：{VERDICT_LABEL[rc.ratio_verdict_raw] ?? rc.ratio_verdict_raw}
-                </span>
-              )}
-              {unstable && rc.sensitivity.flip_at_years !== null && (
-                <span className="font-mono text-[9.5px] text-slate-500">
-                  翻转点 {fmt(rc.sensitivity.flip_at_years, 1)}y · 扫描 {fmt(rc.sensitivity.denominator_range[0] ?? null, 0)}–{fmt(rc.sensitivity.denominator_range[1] ?? null, 0)}y
-                </span>
-              )}
-            </div>
-            <div className="mt-2 grid gap-1 sm:grid-cols-3">
-              {(['kuznets', 'juglar', 'kitchin'] as const).map((k) => {
-                const s = rc.selfcheck[k];
-                return (
-                  <div key={k} className="rounded border border-slate-800 bg-slate-950/40 px-2 py-1 text-[9.5px]">
-                    <div className="text-slate-400">{CYCLE_LABEL[k]}</div>
-                    <div className="font-mono text-slate-300">
-                      dev {fmt(s.dev, 3)} · margin {fmt(s.margin, 3)}
-                    </div>
-                    <div className="text-slate-600">
-                      {s.near_threshold ? '近阈值' : '正常'} · counts {s.counts ?? '—'} · span {fmt(s.span_years, 1)}y
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="mt-1.5 text-[9px] text-slate-600">
-              自洽口径：dev = |counts × mean − span| / span，容差 {fmt(rc.selfcheck_tolerance, 2)}；0.30–0.35 记「近阈值」。比值不裁决两版（55–60y 与 80–90y 永久并存）。
-            </div>
-          </>
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-800 bg-slate-900/55 px-3.5 py-3">
+            <span
+              className={`rounded border px-2.5 py-1 text-[11.5px] font-semibold ${
+                unstable
+                  ? 'border-amber-500/45 bg-amber-500/10 text-amber-300'
+                  : 'border-slate-600/60 bg-slate-700/25 text-slate-200'
+              }`}
+            >
+              {unstable ? '结论不稳（依赖康波分期口径）' : (VERDICT_LABEL[rc.ratio_verdict ?? ''] ?? rc.ratio_verdict ?? '未计算')}
+            </span>
+            <span className="text-[10.5px] leading-relaxed text-slate-500">
+              r = juglar <Code>{fmt(juglar?.period_years ?? null, 2)}</Code> ÷{' '}
+              <Code>{fmt(kondratieff?.period_years ?? null, 1)}</Code> = <Code>{fmt(rc.ratio_observed, 4)}</Code> · 按 6{' '}
+              <Code>{rc.verdict_by_6 ?? '—'}</Code> / 按 9 <Code>{rc.verdict_by_9 ?? '—'}</Code> · 原始{' '}
+              <Code>{rc.ratio_verdict_raw ?? '—'}</Code>
+              {unstable && flip !== null ? (
+                <>
+                  {' '}
+                  · 分母 ≥ <Code>{fmt(flip, 1)}y</Code> 翻转 → <Code>verdict_stable=false</Code> 覆盖四态文案
+                </>
+              ) : null}
+            </span>
+          </div>
         )}
       </div>
 
       {/* 验证区（只读旁证 · 不计权 · 不写任何产物） */}
-      <CycleNestingEvidence />
-
-      <div className="text-[9px] leading-relaxed text-slate-600">
-        验证区只读既有能力（V1 行情 / V2 新闻明细）：两侧均为旁证读数，不写入 40 产物、不参与任何计权、不改变方向与推荐；任一侧缺失时逐行显示「—」，绝不补造。
+      <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5">
+        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-[13px] font-semibold text-slate-200">验证区 · 旁证不计权</h2>
+          <span className="text-[9.5px] text-slate-600">只读既有能力，不写任何产物</span>
+        </div>
+        <CycleNestingEvidence />
       </div>
 
       {nv.tech_regime.current && (
