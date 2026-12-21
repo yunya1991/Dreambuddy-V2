@@ -2,7 +2,7 @@
 
 // ============================================
 // 今日热门资产 / 周期估值策略 — 固定专题页（双 Tab）
-// Tab1 Top10 列表 + 决策卡 + 品类筛选 + 一键入场（原内容，行为不变）
+// Tab1 Top10 列表 + 决策卡 + 品类筛选 + 一键入场 + 底部回测数据（原内容，行为不变）
 // Tab2 周期估值策略：P1 四周期相位 / P2 资产类别 / P3 估值排名 / P4 技术排名
 // 切 Tab 走 router.replace 并保留 symbol / entry 等既有 query（一键入场依赖）
 // ============================================
@@ -115,11 +115,6 @@ function TodayRankingTab() {
         </Suspense>
       </div>
 
-      {/* 监控指标看板 */}
-      <div className="mb-4">
-        <RankingMonitor metrics={metrics} />
-      </div>
-
       {/* 品类筛选 */}
       <div className="flex gap-2 mb-3">
         {filters.map(f => (
@@ -148,6 +143,11 @@ function TodayRankingTab() {
             <RankingCard key={`${item.rank}-${item.symbol}`} item={item} />
           ))
         )}
+      </div>
+
+      {/* 回测数据看板（底部） */}
+      <div className="mt-6 pt-4 border-t border-slate-800">
+        <RankingMonitor metrics={metrics} />
       </div>
 
       {/* 底部说明 */}
