@@ -258,3 +258,48 @@ test('产物缺失：整体灰显并给出原因', () => {
   expect(degraded.textContent).toContain('file not found');
   expect(degraded.textContent).toContain('不补造');
 });
+
+test('四态图例：命中计数来自产物字段（截面 = 板块+龙头条数）', () => {
+  render(<CycleAnalog />);
+  const legend = screen.getByTestId('analog-state-legend');
+  expect(legend.textContent).toContain('双确认一致');
+  expect(legend.textContent).toContain('截面模式');
+  expect(legend.textContent).toContain('样本不足');
+  // 夹具：2 条截面（1 板块 + 1 龙头）、2 条样本不足（CRYPTO no_proxy）、0 双确认、0 冲突
+  const text = legend.textContent ?? '';
+  expect(text).toMatch(/截面模式\s*2/);
+  expect(text).toMatch(/样本不足\s*1/);
+});
+
+test('A3a 尾部：板块/龙头池以截面行呈现，明确不给档位', () => {
+  render(<CycleAnalog />);
+  expect(screen.getByTestId('analog-pool-sector').textContent).toContain('XLE');
+  expect(screen.getByTestId('analog-pool-sector').textContent).toContain('不给方向与档位');
+  expect(screen.getByTestId('analog-pool-leader').textContent).toContain('ANET');
+});
+
+test('A3b2 大周期制约：产物缺失即灰显，不补造约束系数', () => {
+  render(<CycleAnalog />);
+  const block = screen.getByTestId('analog-layer-effect-empty');
+  expect(block.textContent).toContain('layer_effect');
+  expect(block.textContent).toContain('不补造约束系数');
+  expect(block.textContent).toContain('authored_coefficient=false');
+});
+
+test('案例年代跨度与审计案例明细可见', () => {
+  render(<CycleAnalog />);
+  expect(screen.getByTestId('analog-era').textContent).toContain('2004-01 – 2007-01');
+  const audit = screen.getByTestId('analog-audit-cases');
+  expect(audit.textContent).toContain('同年同资产只留 sim 最高');
+  expect(audit.textContent).toContain('bias_disclosure');
+});
+
+test('相似度结构退化：不出方向、不显示 pred', () => {
+  const raw = rawPredict();
+  raw.case_library.sim_variance_ok = false;
+  mockState.body = buildAnalogResponse({ ok: true, data: raw }, { ok: true, data: rawBacktest() });
+  render(<CycleAnalog />);
+  expect(screen.getByTestId('analog-sim-fail').textContent).toContain('不出方向');
+  expect(screen.getByTestId('analog-row-US_EQ').textContent).toContain('相似度结构退化');
+  expect(screen.getByTestId('analog-row-US_EQ').textContent).not.toContain('+5.94%');
+});

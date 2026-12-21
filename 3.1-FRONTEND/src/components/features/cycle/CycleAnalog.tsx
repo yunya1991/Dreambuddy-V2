@@ -4,7 +4,7 @@
 // 数据源：/api/cycle/analog（40/cycle_predict.json + cycle_analog_backtest.json 白名单透传）
 // 红线：① V5 回测 verdict=no_edge → 类比档位只作「历史比较描述」，不作配置信号；
 //      ② 只显示相对基准的 pp 偏离，不出现绝对仓位/买卖动作/目标价；
-//      ③ 缺失即灰显，禁止补造；前端零重算（百分比仅为十进制→% 单位换算）
+//      ③ 缺失即灰显，禁止补造；④ 前端零重算（百分比/条形仅为展示换算）
 
 import type { ReactNode } from 'react';
 import { useAnalog } from './useAnalog';
@@ -35,6 +35,11 @@ const CLASS_LABEL: Record<string, string> = {
   COMM: '商品',
 };
 
+/** 条形满格 pp：与 allocation_tilt.constraints.max_single_tilt_pp 同源（3pp） */
+const PP_SCALE = 3;
+/** 截面条形满格：6M 收益 ±60%，固定刻度，不做数据自适应 */
+const RET_SCALE = 0.6;
+
 function pct(v: number | null | undefined, digits = 2): string {
   if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
   return `${v > 0 ? '+' : ''}${(v * 100).toFixed(digits)}%`;
@@ -49,6 +54,41 @@ function ppPair(range: [number, number] | null): string {
 function num(v: number | null | undefined, digits = 2): string {
   if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
   return v.toFixed(digits);
+}
+
+function barPct(v: number, scale: number): number {
+  return Math.min((Math.abs(v) / scale) * 50, 50);
+}
+
+/** 倾斜条：以中线为 0，向右绿（偏增）/向左红（偏减）；0 显灰平条 */
+function TiltBar({ range }: { range: [number, number] | null }) {
+  const mag = range ? Math.max(Math.abs(range[0]), Math.abs(range[1])) : 0;
+  const positive = range ? range[1] > 0 : false;
+  if (mag <= 0) {
+    return (
+      <div className="relative h-[9px] w-full rounded bg-slate-800/70">
+        <span className="absolute left-1/2 top-[-3px] h-[15px] w-px bg-slate-600" />
+        <span className="absolute left-1/2 top-0 h-full w-[3px] -translate-x-1/2 rounded bg-slate-600" />
+      </div>
+    );
+  }
+  const width = `${barPct(mag, PP_SCALE)}%`;
+  return (
+    <div className="relative h-[9px] w-full rounded bg-slate-800/70">
+      <span className="absolute left-1/2 top-[-3px] h-[15px] w-px bg-slate-600" />
+      {positive ? (
+        <span
+          className="absolute top-0 h-full rounded bg-gradient-to-r from-emerald-700 to-emerald-400"
+          style={{ left: '50%', width }}
+        />
+      ) : (
+        <span
+          className="absolute top-0 h-full rounded bg-gradient-to-l from-rose-700 to-rose-400"
+          style={{ right: '50%', width }}
+        />
+      )}
+    </div>
+  );
 }
 
 function Card({ title, hint, testId, children }: { title: string; hint?: string; testId?: string; children: ReactNode }) {
@@ -81,56 +121,68 @@ function tierTone(tier: string | null | undefined): string {
   return 'border-amber-500/45 bg-amber-500/10 text-amber-300';
 }
 
-/** A3a · 倾斜条单行：档位（相对基准 pp）+ 类比强度描述（并列但不构成建议） */
-function TiltRow({ row }: { row: AnalogAssetRow }) {
+/** A3a 单行：档位条 + 类比描述徽标；点击 summary 展开对应 A3b 类比卡 */
+function TiltRow({ row, horizon, showPred }: { row: AnalogAssetRow; horizon: number | null; showPred: boolean }) {
   const grade = row.grade ?? 0;
   const maintain = grade === 0;
   const label = row.label ?? '无方向';
   return (
-    <div
-      data-testid={`analog-row-${row.asset}`}
-      className="grid grid-cols-1 gap-1 border-b border-dotted border-slate-800 py-2.5 last:border-0 sm:grid-cols-[132px_1fr_168px_132px] sm:items-center sm:gap-3"
-    >
-      <div className="text-[12.5px] font-semibold text-slate-200">
-        {row.asset}
-        <span className="block text-[10px] font-normal text-slate-500">{CLASS_LABEL[row.asset] ?? '—'}</span>
-      </div>
-
-      <div className="text-[11.5px] text-slate-400">
-        <span className={maintain ? 'text-slate-400' : grade > 0 ? 'text-emerald-300' : 'text-rose-300'}>
-          {maintain ? '维持基准配置' : `${ANALOG_GRADE_LABEL[String(grade)] ?? '—'} ${ppPair(row.ppRange)}`}
+    <details data-testid={`analog-row-${row.asset}`} className="group border-b border-dotted border-slate-800 py-2.5 last:border-0">
+      <summary className="grid cursor-pointer list-none grid-cols-1 items-center gap-1.5 sm:grid-cols-[120px_1fr_180px_136px] sm:gap-3">
+        <span className="text-[12.5px] font-semibold text-slate-200">
+          {row.asset}
+          <span className="block text-[10px] font-normal text-slate-500">{CLASS_LABEL[row.asset] ?? '—'}</span>
         </span>
-        {row.composeReason ? (
-          <span className="ml-1.5 text-[10px] text-slate-500">
-            （{ANALOG_COMPOSE_LABEL[row.composeReason] ?? row.composeReason}）
+
+        <TiltBar range={maintain ? null : row.ppRange} />
+
+        <span className="text-[11.5px] text-slate-400">
+          <span className={maintain ? 'text-slate-400' : grade > 0 ? 'text-emerald-300' : 'text-rose-300'}>
+            {maintain ? '维持基准配置' : `${ANALOG_GRADE_LABEL[String(grade)] ?? '—'} ${ppPair(row.ppRange)}`}
           </span>
-        ) : null}
-        <span className="mt-0.5 block text-[10.5px] text-slate-500">
-          类比描述：pred {pct(row.predSelected)}（对数收益）· n={row.n ?? '—'} · n_eff {num(row.nEff, 1)} · 胜率{' '}
-          {row.wWin === null ? '—' : `${(row.wWin * 100).toFixed(0)}%`}
-          {row.reason ? ` · ${ANALOG_REASON_LABEL[row.reason] ?? row.reason}` : ''}
+          {row.composeReason ? (
+            <span className="ml-1 text-[10px] text-slate-500">
+              （{ANALOG_COMPOSE_LABEL[row.composeReason] ?? row.composeReason}）
+            </span>
+          ) : null}
+          <span className="mt-0.5 block text-[10.5px] text-slate-500">
+            类比描述：pred {showPred ? pct(row.predSelected) : '—（相似度结构退化）'}（对数收益）· n={row.n ?? '—'} · n_eff{' '}
+            {num(row.nEff, 1)} · 胜率 {row.wWin === null ? '—' : `${(row.wWin * 100).toFixed(0)}%`}
+            {row.reason ? ` · ${ANALOG_REASON_LABEL[row.reason] ?? row.reason}` : ''}
+          </span>
         </span>
-      </div>
 
-      <div className="text-[10.5px] text-slate-500 sm:text-right">
-        {row.gradeAnalog === null ? '类比档位 —' : `类比档位 ${ANALOG_GRADE_LABEL[String(row.gradeAnalog)] ?? '—'}`}
-        <span className="block">相位档位 {row.gradePhase === null ? '—' : row.gradePhase}</span>
+        <span className="flex flex-wrap gap-1 sm:justify-end">
+          <Badge text={label} tone={ANALOG_LABEL_TONE[label]} />
+          <Badge text={ANALOG_TIER_LABEL[row.tier ?? ''] ?? '未评估'} tone={tierTone(row.tier)} />
+          {row.composeReason === 'signal_conflict' ? (
+            <Badge text="冲突" tone="border-sky-500/45 bg-sky-500/10 text-sky-300" />
+          ) : null}
+          {row.singleSource ? <Badge text="单源" tone="border-sky-500/45 bg-sky-500/10 text-sky-300" /> : null}
+        </span>
+      </summary>
+      <div className="mt-2 sm:pl-1">
+        <AnalogCard row={row} horizon={horizon} showPred={showPred} testIdPrefix="analog-row-case" />
       </div>
-
-      <div className="flex flex-wrap gap-1 sm:justify-end">
-        <Badge text={label} tone={ANALOG_LABEL_TONE[label]} />
-        <Badge text={ANALOG_TIER_LABEL[row.tier ?? ''] ?? '未评估'} tone={tierTone(row.tier)} />
-        {row.singleSource ? <Badge text="单源" tone="border-sky-500/45 bg-sky-500/10 text-sky-300" /> : null}
-      </div>
-    </div>
+    </details>
   );
 }
 
-/** A3b · 历史类比卡：案例月份 + 强度推导 + 分散度（不展示单案相似度：产物未落盘，不补造） */
-function AnalogCard({ row, horizon }: { row: AnalogAssetRow; horizon: number | null }) {
+/** A3b 历史类比卡：案例月份 + 强度推导 + 案例分散度（逐案相似度未落盘 → 不展示，不补造） */
+function AnalogCard({
+  row,
+  horizon,
+  showPred,
+  testIdPrefix = 'analog-case',
+}: {
+  row: AnalogAssetRow;
+  horizon: number | null;
+  showPred: boolean;
+  testIdPrefix?: string;
+}) {
   if (!row.n || row.n <= 0) {
     return (
-      <div data-testid={`analog-case-${row.asset}`} className="rounded-lg border border-slate-800 bg-slate-950/40 p-2.5">
+      <div data-testid={`${testIdPrefix}-${row.asset}`} className="rounded-lg border border-slate-800 bg-slate-950/40 p-2.5">
         <div className="text-[12px] font-semibold text-slate-300">
           {row.asset} <span className="ml-1 text-[10px] text-slate-500">{CLASS_LABEL[row.asset] ?? '—'}</span>
         </div>
@@ -141,7 +193,7 @@ function AnalogCard({ row, horizon }: { row: AnalogAssetRow; horizon: number | n
     );
   }
   return (
-    <div data-testid={`analog-case-${row.asset}`} className="rounded-lg border border-slate-800 bg-slate-950/40 p-2.5">
+    <div data-testid={`${testIdPrefix}-${row.asset}`} className="rounded-lg border border-slate-800 bg-slate-950/40 p-2.5">
       <div className="flex flex-wrap items-baseline justify-between gap-1.5">
         <div className="text-[12px] font-semibold text-slate-200">
           {row.asset} <span className="ml-1 text-[10px] font-normal text-slate-500">{CLASS_LABEL[row.asset] ?? '—'}</span>
@@ -163,16 +215,16 @@ function AnalogCard({ row, horizon }: { row: AnalogAssetRow; horizon: number | n
 
       <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[10.5px] text-slate-500 sm:grid-cols-3">
         <div>
-          <dt className="inline">pred（核加权/选中轨）</dt>
-          <dd className="inline font-mono text-slate-300"> {pct(row.predSelected)}</dd>
+          <dt className="inline">pred（选中轨）</dt>
+          <dd className="inline font-mono text-slate-300"> {showPred ? pct(row.predSelected) : '—'}</dd>
         </div>
         <div>
           <dt className="inline">等权轨 pred_equal</dt>
-          <dd className="inline font-mono text-slate-300"> {pct(row.predEqual)}</dd>
+          <dd className="inline font-mono text-slate-300"> {showPred ? pct(row.predEqual) : '—'}</dd>
         </div>
         <div>
           <dt className="inline">核加权轨 pred_kernel</dt>
-          <dd className="inline font-mono text-slate-300"> {pct(row.predKernel)}</dd>
+          <dd className="inline font-mono text-slate-300"> {showPred ? pct(row.predKernel) : '—'}</dd>
         </div>
         <div>
           <dt className="inline">胜率 w_win</dt>
@@ -210,9 +262,7 @@ function AnalogCard({ row, horizon }: { row: AnalogAssetRow; horizon: number | n
           （{row.band80?.interpretation ?? '案例分散度，非预测置信区间'}；样本 {row.n} 个、H={horizon ?? row.horizonMonths ?? '—'} 月）
         </span>
       </div>
-      <div className="mt-1 text-[10px] text-slate-600">
-        逐案相似度与逐案后验收益未落盘 → 不展示单案明细（不补造）
-      </div>
+      <div className="mt-1 text-[10px] text-slate-600">逐案相似度与逐案后验收益未落盘 → 不展示单案明细（不补造）</div>
     </div>
   );
 }
@@ -257,6 +307,79 @@ function CrossSectionTable({ section, testId }: { section: AnalogCrossSection; t
   );
 }
 
+/** A3a 尾部：同类资产池（板块 / 龙头）截面行 —— 只给相对强弱，不给档位 */
+function PoolSection({ title, tag, section, testId }: { title: string; tag: string; section: AnalogCrossSection; testId: string }) {
+  const rows = [...section.items].sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999)).slice(0, 3);
+  return (
+    <div data-testid={testId} className="mt-2 rounded-lg border border-dashed border-slate-800 bg-slate-950/30 p-2.5">
+      <div className="mb-1 flex flex-wrap items-baseline gap-1.5">
+        <span className="text-[11.5px] font-semibold text-slate-300">{title}</span>
+        <Badge text={tag} tone="border-violet-500/45 bg-violet-500/10 text-violet-300" />
+        <span className="text-[10px] text-slate-500">
+          同池截面排序（{section.rankBy ?? '—'}）· 覆盖 {section.nScored ?? '—'}/{section.n ?? '—'} · 不给方向与档位
+        </span>
+      </div>
+      {rows.length === 0 ? (
+        <div className="text-[10.5px] text-slate-500">截面产物缺失，灰显不补造</div>
+      ) : (
+        rows.map((it) => (
+          <div key={`${it.ticker}-${it.rank}`} className="grid grid-cols-[64px_1fr_96px] items-center gap-2 py-1">
+            <span className="font-mono text-[11.5px] text-slate-200">{it.ticker ?? '—'}</span>
+            <span className="relative h-[7px] w-full rounded bg-slate-800/70">
+              <span className="absolute left-1/2 top-[-2px] h-[11px] w-px bg-slate-600" />
+              {it.ret6m !== null ? (
+                <span
+                  className={`absolute top-0 h-full rounded ${
+                    it.ret6m >= 0 ? 'bg-gradient-to-r from-emerald-700 to-emerald-400' : 'bg-gradient-to-l from-rose-700 to-rose-400'
+                  }`}
+                  style={
+                    it.ret6m >= 0
+                      ? { left: '50%', width: `${barPct(it.ret6m, RET_SCALE)}%` }
+                      : { right: '50%', width: `${barPct(it.ret6m, RET_SCALE)}%` }
+                  }
+                />
+              ) : null}
+            </span>
+            <span className="text-right font-mono text-[10.5px] text-slate-400">
+              #{it.rank ?? '—'} · 6M {pct(it.ret6m, 1)}
+            </span>
+          </div>
+        ))
+      )}
+      <div className="mt-1 text-[10px] text-slate-600">
+        {section.note ?? '截面排序只表示相对强弱，不构成方向预测'}
+        ；引擎未输出「截面档位」，前端不代算。
+      </div>
+    </div>
+  );
+}
+
+/** A3d 四态：判定依据全部来自产物字段，不新增阈值 */
+function StateLegend({ counts }: { counts: { dual: number; conflict: number; cross: number; insufficient: number } }) {
+  const items = [
+    { key: 'dual', label: '① 双确认一致', count: counts.dual, desc: '相位档与类比档同向 → grade_final=min(|相位|,|类比|)', tone: 'border-emerald-500/40 bg-emerald-500/5 text-emerald-200' },
+    { key: 'conflict', label: '② 信号冲突', count: counts.conflict, desc: '反向 → 强制归零，reason=signal_conflict', tone: 'border-sky-500/40 bg-sky-500/5 text-sky-200' },
+    { key: 'cross', label: '③ 截面模式', count: counts.cross, desc: '历史不足 → 只做同池截面排序，不给方向', tone: 'border-violet-500/40 bg-violet-500/5 text-violet-200' },
+    { key: 'insufficient', label: '④ 样本不足', count: counts.insufficient, desc: 'n_eff<5 或无代理序列 → 不出方向与档位', tone: 'border-slate-700 bg-slate-800/30 text-slate-400' },
+  ];
+  return (
+    <div data-testid="analog-state-legend" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+      {items.map((it) => {
+        const active = it.count > 0;
+        return (
+          <div key={it.key} className={`rounded-lg border p-2 text-[10.5px] ${active ? it.tone : 'border-slate-800 bg-slate-950/30 text-slate-600'}`}>
+            <div className="flex items-baseline justify-between gap-1">
+              <span className="font-semibold">{it.label}</span>
+              <span className="font-mono">{it.count}</span>
+            </div>
+            <div className={`mt-0.5 ${active ? 'opacity-80' : 'opacity-60'}`}>{it.desc}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function CycleAnalog() {
   const { data, isLoading, isError } = useAnalog();
 
@@ -283,8 +406,23 @@ export function CycleAnalog() {
   const noEdge = bt?.verdict === 'no_edge';
   const horizon = view.caseLibrary.horizonMonths;
   const withCases = view.assets.filter((a) => (a.n ?? 0) > 0);
+  const withoutCases = view.assets.filter((a) => (a.n ?? 0) <= 0);
   const maintainAll = view.assets.every((a) => (a.grade ?? 0) === 0);
   const breakdown = view.caseLibrary.simBreakdown;
+  const simVarianceFailed = view.caseLibrary.simVarianceOk === false;
+  const showPred = !simVarianceFailed;
+
+  const allMonths = view.assets.flatMap((a) => a.sampleMonths).sort();
+  const era = allMonths.length > 0 ? `${allMonths[0]} – ${allMonths[allMonths.length - 1]}` : null;
+
+  const stateCounts = {
+    dual: view.assets.filter((a) => a.composeReason === 'dual_confirmed').length,
+    conflict: view.assets.filter((a) => a.composeReason === 'signal_conflict').length,
+    cross: view.sectors.items.length + view.leaders.items.length,
+    insufficient: view.assets.filter(
+      (a) => a.reason === 'n_eff_lt_5' || a.reason === 'no_proxy' || a.reason === 'metadata_unavailable',
+    ).length,
+  };
 
   return (
     <div data-testid="analog-root" className="space-y-3">
@@ -299,11 +437,15 @@ export function CycleAnalog() {
         </div>
         <div className="mt-1.5 grid gap-1 text-[10.5px] text-slate-500 sm:grid-cols-2">
           <span>相位口径：引擎实测（非外部推演时间轴）</span>
+          <span data-testid="analog-era">
+            案例年代跨度：{era ?? '未落盘'}（由产物案例月份取首尾，非推断）
+          </span>
           <span>
             相似度模式：{SYNTHESIS_MODE_LABEL[view.similarityMode ?? ''] ?? view.similarityMode ?? '—'} · 案例库{' '}
             {view.caseLibrary.nCases ?? '—'} 条（原始 {view.caseLibrary.nRaw ?? '—'}，反向剔除{' '}
             {view.caseLibrary.excludedOppositeDirection ?? '—'}）· H={horizon ?? '—'} 月
           </span>
+          <span>案例周期长度 {num(view.caseLibrary.periodMonths, 2)} 月（实测）· 当前相位年龄 {view.caseLibrary.nowAgeMonths ?? '—'} 月</span>
         </div>
       </div>
 
@@ -315,8 +457,8 @@ export function CycleAnalog() {
           <div className="font-semibold">回测结论：无增量预测力（verdict = no_edge）→ 类比档位不得作为配置信号</div>
           <div className="mt-1 text-[11px] text-rose-200/85">
             命中率 {bt?.hitRate === null || bt?.hitRate === undefined ? '—' : `${(bt.hitRate * 100).toFixed(2)}%`} ＝ 恒定看多{' '}
-            {bt?.alwaysLongRate === null || bt?.alwaysLongRate === undefined ? '—' : `${(bt.alwaysLongRate * 100).toFixed(2)}%`} ｜
-            edge {pct(bt?.edgeOverAlwaysLong)} ｜ Spearman IC {num(bt?.spearmanIc, 3)} ｜ MAE {num(bt?.maePred, 3)} vs 零基准{' '}
+            {bt?.alwaysLongRate === null || bt?.alwaysLongRate === undefined ? '—' : `${(bt.alwaysLongRate * 100).toFixed(2)}%`} ｜ edge{' '}
+            {pct(bt?.edgeOverAlwaysLong)} ｜ Spearman IC {num(bt?.spearmanIc, 3)} ｜ MAE {num(bt?.maePred, 3)} vs 零基准{' '}
             {num(bt?.maeZeroBaseline, 3)} ｜ 样本 {bt?.nSamples ?? '—'}（有向 {bt?.nDirectional ?? '—'}）。
             <br />
             本页只展示「历史相似案例在当时之后发生了什么」，属于历史比较描述；配置档位仍以「维持基准」为准。
@@ -324,29 +466,68 @@ export function CycleAnalog() {
         </div>
       ) : null}
 
+      {simVarianceFailed ? (
+        <div data-testid="analog-sim-fail" className="rounded-xl border border-rose-600/40 bg-rose-500/10 p-3 text-[11.5px] text-rose-200">
+          相似度结构退化（某项标准差 ≤0.01）→ 本期不出方向、不显示 pred，选中轨强制为等权。
+        </div>
+      ) : null}
+
       <Card
-        title="A3a · 资产倾斜条（相对基准 pp）"
+        title="A3a · 资产倾斜条（8 大类 / 板块 / 龙头 / 加密）"
         hint={`基准 ${view.tilt.baseRef ?? '—'}（${view.tilt.baseAsOf ?? '—'}）`}
         testId="analog-tilt"
       >
-        <div data-testid="analog-tilt-mode" className="mb-2 rounded-lg border border-slate-800 bg-slate-950/40 px-2.5 py-1.5 text-[11px] text-slate-400">
+        <div
+          data-testid="analog-tilt-mode"
+          className="mb-2 rounded-lg border border-slate-800 bg-slate-950/40 px-2.5 py-1.5 text-[11px] text-slate-400"
+        >
           {maintainAll ? '本期维持基准配置（相位权重不可用）' : '本期存在档位偏离'}
           <span className="ml-1.5 text-[10px] text-slate-500">
             w_eff = {view.tilt.wEff === null ? 'null' : num(view.tilt.wEff, 3)} · 原因 {view.tilt.wEffReason ?? '—'} · applied=
             {String(view.tilt.applied)} · 合成规则 {view.tilt.composeRule ?? '—'}
           </span>
         </div>
+
         {view.assets.map((row) => (
-          <TiltRow key={row.asset} row={row} />
+          <TiltRow key={row.asset} row={row} horizon={horizon} showPred={showPred} />
         ))}
-        <div className="mt-1.5 text-[10px] text-slate-600">
-          档位 = min(|相位档|, |类比档|) 同向取小、反向或缺失归零；pp 区间为相对基准的百分点偏离，不含绝对仓位与买卖动作。
+
+        <PoolSection
+          title="美股板块池（11 只行业 ETF）"
+          tag="截面"
+          section={view.sectors}
+          testId="analog-pool-sector"
+        />
+        <PoolSection
+          title="龙头池（20 只）"
+          tag="截面"
+          section={view.leaders}
+          testId="analog-pool-leader"
+        />
+        <div className="mt-1.5 rounded-lg border border-slate-800 bg-slate-950/40 px-2.5 py-1.5 text-[10px] text-slate-500">
+          <b className="text-slate-400">标注口径</b>：
+          <Badge text="单源" tone="border-sky-500/45 bg-sky-500/10 text-sky-300" /> = 该资产不在 8 类加权矩阵内，
+          grade_final 直接取 grade_analog，<b>没有相位项参与合成</b>，不得显示「相位 × 类比一致」类文案；
+          <Badge text="冲突" tone="border-sky-500/45 bg-sky-500/10 text-sky-300" /> = 相位与类比反向，档位归零；
+          <Badge text="负" tone="border-rose-500/45 bg-rose-500/10 text-rose-300" /> = grade_analog=−1（≤−1.0σ 且胜率≤30%），
+          文案统一为「偏减」。
+        </div>
+        <div className="mt-1 text-[10px] text-slate-600">
+          档位 = min(|相位档|, |类比档|) 同向取小、反向或缺失归零；pp 区间为相对基准的百分点偏离，条形满格 = ±
+          {PP_SCALE} pp（与产物 constraints.max_single_tilt_pp 同源）。点击任一行展开该资产的类比卡。
         </div>
       </Card>
 
-      <Card title="A3b · 历史类比卡（为什么是「强 / 中 / 弱 / 负」）" hint={`案例库 ${view.caseLibrary.nCases ?? '—'} 条 · H=${horizon ?? '—'} 月`} testId="analog-cases">
+      <Card title="A3d · 四种信号态（当期命中情况）" hint="判定依据全部来自产物字段" testId="analog-states">
+        <StateLegend counts={stateCounts} />
+      </Card>
+
+      <Card
+        title="A3b · 历史类比卡（为什么是「强 / 中 / 弱 / 负」）"
+        hint={`案例库 ${view.caseLibrary.nCases ?? '—'} 条 · H=${horizon ?? '—'} 月`}
+        testId="analog-cases"
+      >
         <div className="mb-2 text-[10.5px] text-slate-500">
-          案例周期长度 {num(view.caseLibrary.periodMonths, 2)} 月（实测）· 当前相位年龄 {view.caseLibrary.nowAgeMonths ?? '—'} 月 ·
           去重规则 {view.caseLibrary.dedupRule ?? '—'}
           {view.caseLibrary.assetsWithoutProxy.length > 0
             ? ` · 无代理序列：${view.caseLibrary.assetsWithoutProxy.join(' / ')}`
@@ -354,16 +535,14 @@ export function CycleAnalog() {
         </div>
         <div className="grid gap-2 lg:grid-cols-2">
           {withCases.map((row) => (
-            <AnalogCard key={row.asset} row={row} horizon={horizon} />
+            <AnalogCard key={row.asset} row={row} horizon={horizon} showPred={showPred} />
           ))}
         </div>
-        {view.assets.some((a) => (a.n ?? 0) <= 0) ? (
+        {withoutCases.length > 0 ? (
           <div className="mt-2 grid gap-2 lg:grid-cols-2">
-            {view.assets
-              .filter((a) => (a.n ?? 0) <= 0)
-              .map((row) => (
-                <AnalogCard key={row.asset} row={row} horizon={horizon} />
-              ))}
+            {withoutCases.map((row) => (
+              <AnalogCard key={row.asset} row={row} horizon={horizon} showPred={showPred} />
+            ))}
           </div>
         ) : null}
         <div className="mt-2 text-[10px] text-slate-600">
@@ -372,27 +551,34 @@ export function CycleAnalog() {
         </div>
       </Card>
 
-      <Card title="板块 / 龙头截面排序（相对强弱，非方向）" hint="同池截面 · 不做跨周期类比" testId="analog-cross-section">
-        <div className="grid gap-4 lg:grid-cols-2">
-          <CrossSectionTable section={view.sectors} testId="analog-sector-table" />
-          <CrossSectionTable section={view.leaders} testId="analog-leader-table" />
-        </div>
-        <div className="mt-2 text-[10px] text-slate-600">
-          加密（CRYPTO）与现金（CASH）无案例代理序列，本期不进入类比与截面。
+      <Card title="A3b2 · 大周期制约（实测，不是规则）" hint="constraint_ratio = A.pred ÷ B.pred" testId="analog-layer-effect">
+        <div
+          data-testid="analog-layer-effect-empty"
+          className="rounded-lg border border-dashed border-slate-800 bg-slate-950/40 px-2.5 py-2 text-[11px] text-slate-500"
+        >
+          产物未输出层强度分组对照（<span className="font-mono">layer_effect</span> /{' '}
+          <span className="font-mono">constraint_ratio</span>）→ 本节灰显，不补造约束系数。
+          <span className="mt-0.5 block text-[10px] text-slate-600">
+            口径约定：即使产出，也只显示 <span className="font-mono">A.pred ÷ B.pred</span> 的实测比值，
+            <span className="font-mono">authored_coefficient=false</span>，样本不足（n_eff&lt;5）显示「—」、不补默认值。
+          </span>
         </div>
       </Card>
 
       <Card title="A3c · 季度配额时间线" hint="随时间推进的配额演进" testId="analog-timeline">
-        <div data-testid="analog-timeline-empty" className="rounded-lg border border-dashed border-slate-800 bg-slate-950/40 px-2.5 py-2 text-[11px] text-slate-500">
+        <div
+          data-testid="analog-timeline-empty"
+          className="rounded-lg border border-dashed border-slate-800 bg-slate-950/40 px-2.5 py-2 text-[11px] text-slate-500"
+        >
           产物 <span className="font-mono">allocation_timeline.json</span> 未生成 → 灰显，不补造季度档位。
           <span className="mt-0.5 block text-[10px] text-slate-600">
-            生成后按 append-only 展示（同季度只取 max(rev)，历史行不回写）。
+            生成后按 append-only 展示（同季度只取 max(rev)，历史行不回写；rev 与 params_version 必须同时变）。
           </span>
         </div>
       </Card>
 
       <details className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
-        <summary className="cursor-pointer text-[12px] font-semibold text-slate-300">审计 · 五维分项 / 权重 / 相似度构成 / h 标定</summary>
+        <summary className="cursor-pointer text-[12px] font-semibold text-slate-300">审计 · 五维分项 / 相似度构成 / 案例明细 / h 标定</summary>
         <div className="mt-2 space-y-3">
           <div data-testid="analog-audit-factors">
             <div className="mb-1 text-[11px] font-semibold text-slate-400">
@@ -469,7 +655,36 @@ export function CycleAnalog() {
             </table>
             <div className="mt-1 text-[10px] text-slate-600">
               sim_variance_ok = {String(view.caseLibrary.simVarianceOk)}
-              {view.caseLibrary.simVarianceOk === false ? ' → 相似度结构退化，本期不出方向' : ''}
+              {simVarianceFailed ? ' → 相似度结构退化，本期不出方向' : ''}
+            </div>
+          </div>
+
+          <div data-testid="analog-audit-cases">
+            <div className="mb-1 text-[11px] font-semibold text-slate-400">案例检索明细（每资产 top-N 命中月 / 同年去重）</div>
+            <table className="w-full text-[10.5px]">
+              <thead>
+                <tr className="text-slate-500">
+                  <th className="py-1 pr-2 text-left font-normal">资产</th>
+                  <th className="py-1 pr-2 text-left font-normal">命中月份</th>
+                  <th className="py-1 text-right font-normal">条数</th>
+                </tr>
+              </thead>
+              <tbody>
+                {view.assets.map((a) => (
+                  <tr key={a.asset} className="border-t border-slate-800/70">
+                    <td className="py-1 pr-2 font-mono text-slate-300">{a.asset}</td>
+                    <td className="py-1 pr-2 font-mono text-slate-400">{a.sampleMonths.length > 0 ? a.sampleMonths.join(' / ') : '—'}</td>
+                    <td className="py-1 text-right font-mono text-slate-400">{a.sampleMonths.length}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="mt-1 text-[10px] text-slate-600">
+              去重规则 {view.caseLibrary.dedupRule ?? '—'} ｜ 排除反向案例 {view.caseLibrary.excludedOppositeDirection ?? '—'} 条 ｜
+              案例年代跨度 {era ?? '未落盘'}
+              <span className="mt-0.5 block text-slate-600">
+                偏差声明 bias_disclosure（幸存者偏差 / 案例库窗口 / holdout 泄漏检查）产物未落盘 → 本节不展示，不代拟。
+              </span>
             </div>
           </div>
 
@@ -527,6 +742,9 @@ export function CycleAnalog() {
                   />
                 ))}
               </div>
+              <div className="mt-1 text-[10px] text-slate-600">
+                强度单调性 strength_monotonic：产物未输出 → 未评估（不补造）｜ 信号冲突率 {pct(view.tilt.signalConflictRate, 1)}
+              </div>
             </div>
           ) : (
             <div data-testid="analog-audit-backtest" className="text-[10.5px] text-slate-500">
@@ -538,8 +756,7 @@ export function CycleAnalog() {
             <div className="font-semibold text-slate-400">约束与缺口</div>
             <div className="mt-0.5">
               单笔最大倾斜 {String(view.tilt.constraints.max_single_tilt_pp ?? '—')} pp · 总换手上限{' '}
-              {String(view.tilt.constraints.max_total_turnover_pp ?? '—')} pp · 现金地板 {String(view.tilt.constraints.cash_floor_pp ?? '—')} pp ·
-              冲突率 {pct(view.tilt.signalConflictRate, 1)}
+              {String(view.tilt.constraints.max_total_turnover_pp ?? '—')} pp · 现金地板 {String(view.tilt.constraints.cash_floor_pp ?? '—')} pp
             </div>
             {view.warnings.length > 0 ? <div className="mt-0.5">质量告警：{view.warnings.join(' / ')}</div> : null}
             {view.dataGaps.length > 0 ? (
