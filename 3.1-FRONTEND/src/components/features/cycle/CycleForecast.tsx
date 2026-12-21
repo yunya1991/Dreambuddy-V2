@@ -531,7 +531,7 @@ function M4({ view }: { view: CycleForecastView }) {
       )}
       <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
         偏离为规则化参考（params {alloc.params_version ?? '—'} / SAA {alloc.saa_version ?? '—'}），不是回测最优解、
-        不是投资建议；数值与「资产配额」Tab 同源，不重算。各单元格独立四舍五入至两位小数，
+        不是投资建议；数值与总览的配额表同源（allocation_plan.json），不重算。各单元格独立四舍五入至两位小数，
         合计可能与 100% 有 ±0.0x 差异（引擎原值保留 5 位小数）。
       </p>
     </Card>
