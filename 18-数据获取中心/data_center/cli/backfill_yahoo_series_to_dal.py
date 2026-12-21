@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import sqlite3
 import sys
@@ -251,6 +252,10 @@ def main(argv: list[str] | None = None) -> int:
         default="yahoo,sina,okx",
         help="源顺序，逗号分隔：yahoo → sina → okx（实测 Yahoo 会对云端 IP 整段 429）",
     )
+    parser.add_argument("--dump-json", default=None, help="抓取结果落成 gz JSON 制品（不写库）")
+    parser.add_argument(
+        "--import-json", default=None, help="从制品导入（不抓取）：云端到 sina 不通时用"
+    )
     args = parser.parse_args(argv)
 
     dst = Path(args.dst)
@@ -258,7 +263,22 @@ def main(argv: list[str] | None = None) -> int:
     rows_by_symbol: dict[str, list[tuple[int, float]]] = {}
     source_by_symbol: dict[str, str] = {}
     failed: list[str] = []
-    for symbol in args.symbols:
+
+    if args.import_json:
+        with gzip.open(args.import_json, "rt", encoding="utf-8") as fh:
+            artifact = json.load(fh)
+        for symbol, rows in (artifact.get("series") or {}).items():
+            rows_by_symbol[symbol] = [(int(ts), float(v)) for ts, v in rows]
+            source_by_symbol[symbol] = (artifact.get("sources") or {}).get(symbol) or SOURCE
+        failed = list(artifact.get("failed") or [])
+        print(
+            f"[backfill] import {args.import_json}: "
+            f"{len(rows_by_symbol)} symbols / {sum(len(v) for v in rows_by_symbol.values())} rows",
+            flush=True,
+        )
+        args.symbols = list(rows_by_symbol)
+
+    for symbol in args.symbols if not args.import_json else []:
         rows, used = _fetch_chain(symbol, args.range, sources)
         rows_by_symbol[symbol] = rows
         if used:
@@ -271,6 +291,23 @@ def main(argv: list[str] | None = None) -> int:
             failed.append(symbol)
         if args.sleep:
             time.sleep(args.sleep)
+
+    if args.dump_json:
+        Path(args.dump_json).parent.mkdir(parents=True, exist_ok=True)
+        artifact = {
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "sources": source_by_symbol,
+            "failed": failed,
+            "series": {
+                s: [[ts, v] for ts, v in rows] for s, rows in rows_by_symbol.items() if rows
+            },
+        }
+        with gzip.open(args.dump_json, "wt", encoding="utf-8") as fh:
+            json.dump(artifact, fh, ensure_ascii=False)
+        size_mb = Path(args.dump_json).stat().st_size / 1024 / 1024
+        print(f"[backfill] dump -> {args.dump_json} ({size_mb:.2f} MB)", flush=True)
+        if not args.apply:
+            return 0
 
     total = sum(len(v) for v in rows_by_symbol.values())
     print(
