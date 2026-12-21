@@ -410,6 +410,14 @@ def attach_predictions(windows: list[dict], predict: dict | None, as_of: str) ->
 
         lo_bound, hi_bound = w.get("from"), w.get("to")
 
+        # 月数残差是「自 as_of 起的剩余月数」（cycle_predict.turn.residual_basis），
+        # 故日历换算 = phase_since + elapsed_months + 残差；缺 elapsed 时按 as_of 与 anchor 之差补。
+        elapsed_raw = block.get("elapsed_months")
+        if isinstance(elapsed_raw, (int, float)):
+            base_elapsed = int(elapsed_raw)
+        else:
+            base_elapsed = max(0, month_index(as_of) - month_index(anchor))
+
         def clamp(
             month: str, lo: str | None = lo_bound, hi: str | None = hi_bound
         ) -> tuple[str, bool]:
@@ -419,11 +427,11 @@ def attach_predictions(windows: list[dict], predict: dict | None, as_of: str) ->
                 return hi, True
             return month, False
 
-        point, clipped = clamp(month_add(anchor, int(residual["p50"])))
-        c50_lo, clip50a = clamp(month_add(anchor, int(residual["p25"])))
-        c50_hi, clip50b = clamp(month_add(anchor, int(residual["p75"])))
-        c90_lo, clip90a = clamp(month_add(anchor, int(residual["p05"])))
-        c90_hi, clip90b = clamp(month_add(anchor, int(residual["p95"])))
+        point, clipped = clamp(month_add(anchor, int(residual["p50"]) + base_elapsed))
+        c50_lo, clip50a = clamp(month_add(anchor, int(residual["p25"]) + base_elapsed))
+        c50_hi, clip50b = clamp(month_add(anchor, int(residual["p75"]) + base_elapsed))
+        c90_lo, clip90a = clamp(month_add(anchor, int(residual["p05"]) + base_elapsed))
+        c90_hi, clip90b = clamp(month_add(anchor, int(residual["p95"]) + base_elapsed))
         clipped = clipped or clip50a or clip50b or clip90a or clip90b
 
         status = "scheduled"
@@ -441,7 +449,7 @@ def attach_predictions(windows: list[dict], predict: dict | None, as_of: str) ->
         w["p_turn_in_12m"] = prob.get("p_turn_in_12m")
         w["quarter_table"] = [
             {
-                "quarter": _calendar_quarter(anchor, 3 * (int(row["q"]) + 1)),
+                "quarter": _calendar_quarter(anchor, base_elapsed + 3 * (int(row["q"]) + 1)),
                 "p_turn": row.get("p_turn"),
                 "cum_p_turn": row.get("cum_p_turn"),
             }
@@ -450,6 +458,19 @@ def attach_predictions(windows: list[dict], predict: dict | None, as_of: str) ->
         w["prediction_tier"] = tier
         w["prediction_status"] = status
         w["prediction_ref"] = ref
+        w["prediction_tier_reason"] = turn.get("tier_reason")
+        w["prediction_n_durations"] = turn.get("n_durations")
+        w["prediction_disagreement"] = turn.get("disagreement")
+        val = ((predict.get("validation") or {}).get("metrics") or {}).get(w.get("cycle")) or {}
+        w["prediction_metrics"] = {
+            "coverage_50": val.get("coverage_50"),
+            "coverage_90": val.get("coverage_90"),
+            "brier_skill": val.get("brier_skill"),
+            "mae_months": val.get("mae_months"),
+            "n_episodes": val.get("n_episodes"),
+            "n_month_obs": val.get("n_month_obs"),
+            "evaluated_at": (predict.get("validation") or {}).get("evaluated_at"),
+        }
     return windows
 
 
@@ -841,7 +862,14 @@ def build_forecast(
         "modified_merrill": "unavailable",
         "window": "partial" if windows else "unavailable",
         "preregistered_window": "available" if preregistered_available else "not_implemented",
-        "point_turn": "unavailable",
+        "point_turn": (
+            "partial"
+            if any(
+                w.get("point_est") or w.get("prediction_status") == "pending_confirmation"
+                for w in windows
+            )
+            else "unavailable"
+        ),
         "asset_map": "partial" if asset_map else "unavailable",
         "allocation": (
             allocation.get("status")

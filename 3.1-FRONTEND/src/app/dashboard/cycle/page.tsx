@@ -1,6 +1,9 @@
 import { CycleWorkspace, type CycleTab } from '@/components/features/cycle/CycleWorkspace';
 
-const VALID_TABS: CycleTab[] = ['overview', 'curves', 'allocation', 'solar', 'evidence', 'research'];
+// 「资产配额」Tab 已下线（信息被总览 + 引擎输出覆盖）；旧深链 ?tab=allocation 回退到总览
+const RETIRED_TABS: Record<string, CycleTab> = { allocation: 'overview' };
+
+const VALID_TABS: CycleTab[] = ['overview', 'curves', 'solar', 'evidence', 'research'];
 
 /**
  * 周期（单入口）
@@ -16,7 +19,10 @@ const VALID_TABS: CycleTab[] = ['overview', 'curves', 'allocation', 'solar', 'ev
  */
 export default async function CyclePage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const sp = await searchParams;
-  const initialTab: CycleTab = VALID_TABS.includes(sp.tab as CycleTab) ? (sp.tab as CycleTab) : 'overview';
+  const requested = sp.tab ?? '';
+  const initialTab: CycleTab = VALID_TABS.includes(requested as CycleTab)
+    ? (requested as CycleTab)
+    : (RETIRED_TABS[requested] ?? 'overview');
 
   return (
     <div className="space-y-4 p-6">

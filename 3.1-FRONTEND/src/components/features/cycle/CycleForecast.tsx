@@ -11,6 +11,9 @@ import {
   FORECAST_CYCLE_LABEL,
   FORECAST_DISCLAIMER_TEXT,
   PHASE_LABEL,
+  PREDICTION_STATUS_LABEL,
+  PREDICTION_TIER_LABEL,
+  PREDICTION_TIER_REASON_LABEL,
   WINDOW_KIND_LABEL,
   WINDOW_STATUS_LABEL,
   type CycleForecastView,
@@ -112,6 +115,162 @@ function Disclaimer() {
     <p data-testid="forecast-disclaimer" className="text-[10px] leading-relaxed text-slate-500">
       {FORECAST_DISCLAIMER_TEXT}
     </p>
+  );
+}
+
+function M0({ view }: { view: CycleForecastView }) {
+  const rows = view.windows.filter(
+    (w) => w.cycle && (w.point_est || w.prediction_status || w.quarter_table.length > 0),
+  );
+  const primary = rows.find((w) => w.quarter_table.length > 0) ?? rows[0];
+  const metrics = primary?.prediction_metrics ?? null;
+  const disagreement = primary?.prediction_disagreement ?? null;
+
+  const tierTone = (tier: string | null): string => {
+    if (tier === 'validated') return 'border-emerald-500/45 bg-emerald-500/10 text-emerald-300';
+    if (tier === 'experimental') return 'border-amber-500/45 bg-amber-500/10 text-amber-300';
+    if (tier === 'insufficient') return 'border-rose-500/45 bg-rose-500/10 text-rose-300';
+    return 'border-slate-700 bg-slate-800/40 text-slate-400';
+  };
+
+  const fmtPct = (v: number | null): string =>
+    typeof v === 'number' && Number.isFinite(v) ? `${(v * 100).toFixed(1)}%` : '—';
+
+  const fmtBand = (band: string[] | null): string =>
+    band && band.length >= 2 ? `${band[0]} → ${band[band.length - 1]}` : '—';
+
+  return (
+    <Card
+      title="M0 · 什么时候转（转折时点 · 引擎实测）"
+      hint="日期唯一出口：cycle_forecast.windows[]；月数分布来自 cycle_predict（条件生存）"
+      testId="forecast-m0"
+    >
+      {rows.length === 0 ? (
+        <p className="text-[11px] text-amber-300">
+          本期未组装出转折日期：样本不足或当前段超出历史支撑（不外推、不补造）。
+        </p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[860px] text-left text-[11.5px]">
+            <thead className="text-[10px] uppercase tracking-wide text-slate-500">
+              <tr>
+                <th className="py-1.5 pr-3 font-medium">层</th>
+                <th className="py-1.5 pr-3 font-medium">当前相位</th>
+                <th className="py-1.5 pr-3 font-medium">点估</th>
+                <th className="py-1.5 pr-3 font-medium">50% 带</th>
+                <th className="py-1.5 pr-3 font-medium">90% 带</th>
+                <th className="py-1.5 pr-3 font-medium">12 月内转折占比</th>
+                <th className="py-1.5 pr-3 font-medium">状态</th>
+                <th className="py-1.5 font-medium">定档</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/70">
+              {rows.map((w) => (
+                <tr key={`turn-${w.id ?? w.cycle}`}>
+                  <td className="py-1.5 pr-3 text-slate-300">
+                    {w.cycle ? FORECAST_CYCLE_LABEL[w.cycle] ?? w.cycle : '—'}
+                  </td>
+                  <td className="py-1.5 pr-3 text-slate-400">
+                    {w.phase ? PHASE_LABEL[w.phase] ?? w.phase : '—'}
+                  </td>
+                  <td className="py-1.5 pr-3 font-mono text-slate-100">
+                    {w.prediction_status === 'pending_confirmation'
+                      ? '待确认'
+                      : (w.point_est ?? '—')}
+                  </td>
+                  <td className="py-1.5 pr-3 font-mono text-slate-300">{fmtBand(w.ci50)}</td>
+                  <td className="py-1.5 pr-3 font-mono text-slate-400">{fmtBand(w.ci90)}</td>
+                  <td className="py-1.5 pr-3 font-mono text-slate-300">
+                    {fmtPct(w.p_turn_in_12m)}
+                    <span className="ml-1 text-[9.5px] text-slate-600">
+                      n={w.prediction_n_durations ?? '—'}
+                    </span>
+                  </td>
+                  <td className="py-1.5 pr-3 text-[10.5px] text-slate-400">
+                    {w.prediction_status
+                      ? PREDICTION_STATUS_LABEL[w.prediction_status] ?? w.prediction_status
+                      : '—'}
+                  </td>
+                  <td className="py-1.5">
+                    <span className={`rounded-full border px-1.5 py-0.5 text-[9.5px] ${tierTone(w.prediction_tier)}`}>
+                      {w.prediction_tier
+                        ? PREDICTION_TIER_LABEL[w.prediction_tier] ?? w.prediction_tier
+                        : '—'}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {primary && primary.quarter_table.length > 0 ? (
+        <>
+          <h3 className="mt-3 text-[11px] font-semibold text-slate-300">分季度转折占比</h3>
+          <div className="mt-1 overflow-x-auto">
+            <table className="w-full min-w-[720px] text-left text-[11px]">
+              <thead className="text-[10px] uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="py-1 pr-3 font-medium">季度</th>
+                  <th className="py-1 pr-3 font-medium">本季占比</th>
+                  <th className="py-1 font-medium">累计占比</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {primary.quarter_table.map((row) => (
+                  <tr key={`q-${row.quarter}`}>
+                    <td className="py-1 pr-3 font-mono text-slate-300">{row.quarter ?? '—'}</td>
+                    <td className="py-1 pr-3 font-mono text-slate-400">{fmtPct(row.p_turn)}</td>
+                    <td className="py-1 font-mono text-slate-300">{fmtPct(row.cum_p_turn)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      ) : null}
+
+      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+        <div className="rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-2 text-[10.5px] leading-relaxed text-slate-400">
+          <b className="text-slate-300">定档依据</b>
+          <div className="mt-1">
+            {primary?.prediction_tier_reason
+              ? PREDICTION_TIER_REASON_LABEL[primary.prediction_tier_reason] ??
+                primary.prediction_tier_reason
+              : '—'}
+          </div>
+          <div className="mt-1 font-mono text-[10px] text-slate-500">
+            coverage50 {fmtPct(metrics?.coverage_50 ?? null)} · coverage90{' '}
+            {fmtPct(metrics?.coverage_90 ?? null)} · MAE {fmtNum(metrics?.mae_months, 1)} 月 · Brier
+            skill {fmtNum(metrics?.brier_skill, 3)}
+          </div>
+          <div className="mt-1 text-slate-500">
+            有效 episode {metrics?.n_episodes ?? '—'} · 逐月观测 {metrics?.n_month_obs ?? '—'} ·
+            评估 {metrics?.evaluated_at ?? '—'}
+          </div>
+        </div>
+        <div className="rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-2 text-[10.5px] leading-relaxed text-slate-400">
+          <b className="text-slate-300">三口径分歧</b>
+          <div className="mt-1 font-mono text-[10px] text-slate-500">
+            KM {disagreement?.variants?.km ?? '—'} 月 · 圆周残余{' '}
+            {disagreement?.variants?.circular_residual ?? '—'} 月 · 三跑起点跨度{' '}
+            {disagreement?.variants?.sensitivity_span ?? '—'} 月 → 分歧{' '}
+            {disagreement?.disagreement_months ?? '—'} 月
+          </div>
+          <div className="mt-1 text-slate-500">
+            相位口径：引擎实测（非外部推演）；三跑起点不一致时以 B 跑为锚，分歧超阈只降档不删数字。
+          </div>
+        </div>
+      </div>
+
+      <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
+        区间为<b>条件生存</b>分位（历史「已确认转折」的间隔），<b>不是置信区间</b>；
+        p05/p25 可能相等、p75/p95 可能相等，是离散事件格点所致，不是精度。
+        「12 月内转折占比」是历史同类段落在 12 月内转折的占比（n&lt;15 时不得读作概率）。
+        本页零重算：日期、区间、占比、回测指标全部由 40 引擎写入。
+      </p>
+    </Card>
   );
 }
 
@@ -464,6 +623,7 @@ export function CycleForecast() {
           不阻断、不补造。
         </div>
       ) : null}
+      <M0 view={view} />
       <M1 view={view} />
       <M2 view={view} />
       <M3 view={view} />

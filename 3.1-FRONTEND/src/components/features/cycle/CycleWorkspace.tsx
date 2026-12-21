@@ -1,26 +1,25 @@
 'use client';
 
-// 周期工作台（单入口六 Tab）
-// 总览 / 四周期嵌套理论（三子页：四周期曲线 · 周期嵌套系统 · 引擎输出）/ 资产配额 / 太阳黑子（双子页）/ 证据 / 研究建议
-// 红线：零推断、零重算，不产方向票；资产配额与太阳黑子均为独立产物 + 独立路由
+// 周期工作台（单入口五 Tab）
+// 总览 / 四周期嵌套理论（三子页：四周期曲线 · 周期嵌套系统 · 引擎输出）/ 太阳黑子（双子页）/ 证据 / 研究建议
+// 红线：零推断、零重算，不产方向票；太阳黑子为独立产物 + 独立路由
+// 2026-12-21：「资产配额」Tab 点击无内容且信息已被总览 + 引擎输出覆盖，从导航移除（组件保留不删）
 
 import { useEffect, useState } from 'react';
 import { CycleOverview } from './CycleOverview';
 import { CycleCurves } from './CycleCurves';
 import { CycleNestingSystem } from './CycleNestingSystem';
 import { CycleForecast } from './CycleForecast';
-import { CycleAllocation } from './CycleAllocation';
 import { CycleSolar } from './CycleSolar';
 import { CycleThinkingPanel } from './CycleThinkingPanel';
 import { TheoryContractPanel } from '@/components/features/cycle-theory/TheoryContractPanel';
 
-export type CycleTab = 'overview' | 'curves' | 'allocation' | 'solar' | 'evidence' | 'research';
+export type CycleTab = 'overview' | 'curves' | 'solar' | 'evidence' | 'research';
 export type CycleSub = 'curves' | 'nesting' | 'engine' | 'real' | 'compare';
 
 const TABS: { id: CycleTab; title: string; sub: string }[] = [
   { id: 'overview', title: '总览', sub: '相位 · 时间轴' },
   { id: 'curves', title: '四周期嵌套理论', sub: '四周期 · 嵌套 · 引擎' },
-  { id: 'allocation', title: '资产配额', sub: 'SAA · 有界 TAA' },
   { id: 'solar', title: '太阳黑子', sub: 'SSN · 官方预测对照' },
   { id: 'evidence', title: '证据', sub: '等级 · 门槛 · 争议' },
   { id: 'research', title: '研究建议', sub: '40 运行时' },
@@ -87,7 +86,7 @@ export function CycleWorkspace({ initialTab, currentYear }: { initialTab: CycleT
 
   return (
     <div className="space-y-3">
-      <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-5">
         {TABS.map((item) => {
           const active = tab === item.id;
           return (
@@ -151,7 +150,6 @@ export function CycleWorkspace({ initialTab, currentYear }: { initialTab: CycleT
       ) : null}
 
       {tab === 'overview' && <CycleOverview currentYear={currentYear} />}
-      {tab === 'allocation' && <CycleAllocation />}
       {tab === 'evidence' && <TheoryContractPanel />}
       {tab === 'research' && (
         <CycleThinkingPanel

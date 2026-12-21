@@ -142,7 +142,69 @@ export interface ForecastWindow {
   note: string | null;
   citation: string | null;
   offset_days: number[] | null;
+  /** SPEC-63 §4.2 转折时点（日期唯一出口）；null = 未组装/不可用，不补造 */
+  point_est: string | null;
+  ci50: string[] | null;
+  ci90: string[] | null;
+  p_turn_in_12m: number | null;
+  prediction_tier: string | null;
+  prediction_status: string | null;
+  prediction_ref: string | null;
+  prediction_tier_reason: string | null;
+  prediction_n_durations: number | null;
+  prediction_metrics: ForecastPredictionMetrics | null;
+  prediction_disagreement: ForecastPredictionDisagreement | null;
+  quarter_table: ForecastQuarterRow[];
 }
+
+/** 回测指标（引擎写入，前端只渲染） */
+export interface ForecastPredictionMetrics {
+  coverage_50: number | null;
+  coverage_90: number | null;
+  brier_skill: number | null;
+  mae_months: number | null;
+  n_episodes: number | null;
+  n_month_obs: number | null;
+  evaluated_at: string | null;
+}
+
+/** 三口径分歧（KM / 圆周残余 / 三跑相位起点跨度），单位月 */
+export interface ForecastPredictionDisagreement {
+  variants: Record<string, number>;
+  disagreement_months: number | null;
+  threshold_ratio: number | null;
+}
+
+export interface ForecastQuarterRow {
+  quarter: string | null;
+  p_turn: number | null;
+  cum_p_turn: number | null;
+}
+
+export const PREDICTION_TIER_LABEL: Record<string, string> = {
+  validated: '已验证',
+  experimental: '未验证',
+  insufficient: '未达标',
+};
+
+export const PREDICTION_STATUS_LABEL: Record<string, string> = {
+  scheduled: '已排期',
+  pending_confirmation: '待确认',
+  consistency_violation: '区间越界·已夹值',
+  unavailable: '不可用',
+};
+
+export const PREDICTION_TIER_REASON_LABEL: Record<string, string> = {
+  backtest_not_run: '回测未跑（上限「未验证」）',
+  backtest_meets_validated: '回测达 validated 门槛',
+  backtest_meets_experimental: '回测达 experimental 门槛',
+  episode_count_caps_at_experimental: 'episode 数 < 8，最高只能「未验证」',
+  coverage_50_out_of_band: '50% 区间覆盖率不在 0.30–0.70',
+  coverage_90_out_of_band: '90% 区间覆盖率不在 0.70–0.99',
+  brier_skill_negative: '12 月转折概率 Brier skill < 0（劣于基率）',
+  backtest_below_threshold: '回测未过 experimental 门槛',
+  no_scored_observations: '无可评分观测',
+};
 
 export interface ForecastNesting {
   ratio: string | null;
@@ -299,6 +361,13 @@ function numArray(v: unknown): number[] | null {
   return out.length === v.length ? out : null;
 }
 
+/** 缺失保持 null（灰显），不折叠成空数组，避免「有但为空」与「没有」混淆 */
+function strArrayOrNull(v: unknown): string[] | null {
+  if (!Array.isArray(v)) return null;
+  const out = v.filter((x): x is string => typeof x === 'string');
+  return out.length > 0 ? out : null;
+}
+
 /** 8 类权重齐全才返回（缺一即视为不完整，不补 0） */
 function pickWeights(v: unknown): Record<string, number> | null {
   const raw = asRecord(v);
@@ -390,6 +459,56 @@ function pickWindow(v: unknown): ForecastWindow {
     note: strOrNull(w.note),
     citation: strOrNull(w.citation),
     offset_days: numArray(w.offset_days),
+    point_est: strOrNull(w.point_est),
+    ci50: strArrayOrNull(w.ci50),
+    ci90: strArrayOrNull(w.ci90),
+    p_turn_in_12m: numOrNull(w.p_turn_in_12m),
+    prediction_tier: strOrNull(w.prediction_tier),
+    prediction_status: strOrNull(w.prediction_status),
+    prediction_ref: strOrNull(w.prediction_ref),
+    prediction_tier_reason: strOrNull(w.prediction_tier_reason),
+    prediction_n_durations: numOrNull(w.prediction_n_durations),
+    prediction_metrics: pickPredictionMetrics(w.prediction_metrics),
+    prediction_disagreement: pickPredictionDisagreement(w.prediction_disagreement),
+    quarter_table: Array.isArray(w.quarter_table)
+      ? w.quarter_table.map((item) => {
+          const row = asRecord(item);
+          return {
+            quarter: strOrNull(row.quarter),
+            p_turn: numOrNull(row.p_turn),
+            cum_p_turn: numOrNull(row.cum_p_turn),
+          };
+        })
+      : [],
+  };
+}
+
+function pickPredictionMetrics(v: unknown): ForecastPredictionMetrics | null {
+  if (v === null || v === undefined || typeof v !== 'object') return null;
+  const m = asRecord(v);
+  return {
+    coverage_50: numOrNull(m.coverage_50),
+    coverage_90: numOrNull(m.coverage_90),
+    brier_skill: numOrNull(m.brier_skill),
+    mae_months: numOrNull(m.mae_months),
+    n_episodes: numOrNull(m.n_episodes),
+    n_month_obs: numOrNull(m.n_month_obs),
+    evaluated_at: strOrNull(m.evaluated_at),
+  };
+}
+
+function pickPredictionDisagreement(v: unknown): ForecastPredictionDisagreement | null {
+  if (v === null || v === undefined || typeof v !== 'object') return null;
+  const d = asRecord(v);
+  const rawVariants = asRecord(d.variants);
+  const variants: Record<string, number> = {};
+  for (const [key, value] of Object.entries(rawVariants)) {
+    if (typeof value === 'number' && Number.isFinite(value)) variants[key] = value;
+  }
+  return {
+    variants,
+    disagreement_months: numOrNull(d.disagreement_months),
+    threshold_ratio: numOrNull(d.threshold_ratio),
   };
 }
 

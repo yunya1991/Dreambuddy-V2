@@ -1,5 +1,12 @@
 # SPEC：周期预测与配置（Cycle Predict & Allocation）v0.2
 
+> **v0.4 实测修正（2026-12-21，转折链跑通 + 回测后回填；改的是口径实现，不改用户已签决策 P1–P4）**
+> 1. **§3.1 事件定义改为「确认转折事件间隔」**：`phase_path` 里 2–5 月的四象限抖动段是噪音（`confirmed=false`），若按「段长」取样本，噪音月被整体丢弃 → 时长短、样本少（实测 in_sample 只剩 10 段、上限 21 月，而当前段已 31 月 → `km_beyond_support`，日期出不来）。改口径：**事件 = confirmed 段起点；时长 = 相邻事件起点之差**（噪音月仍计入时长），与回测同一目标量。
+> 2. **§2.3 估计窗口**：holdout 由滚动回测一次性评估后，生产端用**全历史**已观测事件间隔估计（回测每月只用 ≤t 数据，故评估本身无前视）。实测 n=18，支撑上限 64 月，当前 e=31 落在支撑内。
+> 3. **§3.2 `residual_months` 语义固定为「自 as_of 起的剩余月数」**，故 §4.2 的组装式修正为 `point_est = phase_since + elapsed_months + residual.p50`（原式漏加 elapsed，会让日期整体提前 elapsed 个月）；季度表同理 `anchor + elapsed + 3(q+1)`。
+> 4. **§5.3 降级下限偏离**：`insufficient` 只保留给「样本不足 / 超支撑」这类**无数字可出**的情形；`disagreement_high` 等质量降级只把 `validated` 压到 `experimental`（下限），**不删数字**（依据用户决策 P3「未验证仍可展示但必须标注」；否则 F3 会让口径分歧直接吞掉日期）。
+> 5. **§5.1 回测已执行**（`40/docs/BACKTEST-63-cycle-predict-holdout.{json,md}`）：holdout 2015-01→2026-12，逐月 112 观测 / 6 个有效 episode → `coverage_50=0.455`、`coverage_90=0.714`、`MAE=12.27 月`、`brier_skill=−0.586`。结论：**区间可用（50% 带校准良好），12 月转折概率不可用（劣于无条件基率）** → `tier_by_layer.kitchin=insufficient`（`tier_reason=brier_skill_negative`），数字仍展示并强制标注。
+
 > 状态：**draft v0.3**（v0.1 经 [REVIEW-63](./docs/REVIEW-63-周期预测与配置-v0.1.md) 自查 P0×6 / P1×5 / P2×3，v0.2 已全修，判决 CONDITIONAL PASS；**v0.3 修正三处与实测产物不符的设计：①§3.1 拐点来源——`quadrant_path` 是 `cycle_realtime.py:302` 的函数，其 `switches` 当前被丢弃、未落盘（`path, since_idx, _`），本版改为「由 realtime 落盘 `phase_path[]`，predict 只读」；②§3.6 tilt 由「单层」泛化为「merrill/juglar/kitchin 三组共 10 行 `counts_weight=true`」；③新增 BBQ 月度确认参数与小样本措辞纪律（依据 [RESEARCH-64c](./docs/RESEARCH-64c-analog-ensemble成熟做法-v0.1.md)）**）
 > 日期：2026-12-21　**定义**：62-周期理论研究　**实现**：40-周期神经网络系统　**展示**：3.1-FRONTEND　**调度**：deploy/systemd
 > 上游：[SPEC-62-周期实时引擎 v0.3.2](./SPEC-62-周期实时引擎-v0.1.md)（相位原料）、[SPEC-62-周期预测引擎 v0.2](./SPEC-62-周期预测引擎-v0.1.md)（窗口 SOT）、[SPEC-62-周期资产配置表 v0.1.2](./SPEC-62-周期资产配置表-v0.1.md)（相位→delta 矩阵）

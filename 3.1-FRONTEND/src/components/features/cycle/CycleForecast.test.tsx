@@ -194,6 +194,76 @@ describe('CycleForecast · M1–M5', () => {
   });
 });
 
+describe('CycleForecast · M0 转折时点（什么时候转）', () => {
+  function withPrediction(overrides: Record<string, unknown> = {}) {
+    const view = raw();
+    const windows = [
+      {
+        ...view.windows[0],
+        point_est: '2028-12',
+        ci50: ['2028-03', '2029-09'],
+        ci90: ['2028-03', '2029-09'],
+        p_turn_in_12m: 0.3333,
+        prediction_tier: 'insufficient',
+        prediction_tier_reason: 'brier_skill_negative',
+        prediction_status: 'consistency_violation',
+        prediction_n_durations: 18,
+        quarter_table: [
+          { quarter: '2027-Q1', p_turn: 0, cum_p_turn: 0 },
+          { quarter: '2027-Q2', p_turn: 0.3333, cum_p_turn: 0.3333 },
+        ],
+        prediction_metrics: {
+          coverage_50: 0.4554,
+          coverage_90: 0.7143,
+          brier_skill: -0.586,
+          mae_months: 12.2679,
+          n_episodes: 6,
+          n_month_obs: 112,
+          evaluated_at: '2026-12-21T15:14:31+08:00',
+        },
+        prediction_disagreement: {
+          variants: { km: 24, circular_residual: 24, sensitivity_span: 50 },
+          disagreement_months: 26,
+          threshold_ratio: 0.5,
+        },
+        ...overrides,
+      },
+      view.windows[1],
+    ];
+    mockState.body = body({ windows });
+  }
+
+  it('渲染点估 / 50% 带 / 12 月占比 / 定档与回测指标', () => {
+    withPrediction();
+    render(<CycleForecast />);
+    const m0 = screen.getByTestId('forecast-m0');
+    expect(m0.textContent).toContain('2028-12');
+    expect(m0.textContent).toContain('2028-03 → 2029-09');
+    expect(m0.textContent).toContain('33.3%');
+    expect(m0.textContent).toContain('n=18');
+    expect(m0.textContent).toContain('未达标');
+    expect(m0.textContent).toContain('区间越界·已夹值');
+    expect(m0.textContent).toContain('Brier skill < 0');
+    expect(m0.textContent).toContain('45.5%');
+    expect(m0.textContent).toContain('分歧 26 月');
+    expect(m0.textContent).toContain('2027-Q2');
+  });
+
+  it('pending_confirmation 只显示「待确认」，不显示日期', () => {
+    withPrediction({ prediction_status: 'pending_confirmation' });
+    render(<CycleForecast />);
+    const m0 = screen.getByTestId('forecast-m0');
+    expect(m0.textContent).toContain('待确认');
+    expect(m0.textContent).not.toContain('2028-12');
+  });
+
+  it('无预测字段时灰显空态，不补造', () => {
+    render(<CycleForecast />);
+    const m0 = screen.getByTestId('forecast-m0');
+    expect(m0.textContent).toContain('本期未组装出转折日期');
+  });
+});
+
 describe('CycleForecast · 空态与降级', () => {
   it('windows=[] → 「无窗口」，不补造', () => {
     mockState.body = body({ windows: [] });

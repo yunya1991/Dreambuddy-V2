@@ -30,8 +30,11 @@ DEFAULT_REALTIME = ROOT / "cycle_realtime.json"
 DEFAULT_ALLOC = ROOT / "allocation_plan.json"
 DEFAULT_OUTPUT = ROOT / "cycle_predict.json"
 DEFAULT_DAL = ROOT.parent / "19-数据访问层" / "data" / "dreambuddy_core.db"
+DEFAULT_BACKTEST = ROOT / "docs" / "BACKTEST-63-cycle-predict-holdout.json"
 
 IN_SAMPLE = ("2000-01", "2014-12")
+MIN_PHASE_MONTHS = 6
+TIER_ORDER = {"insufficient": 0, "experimental": 1, "validated": 2}
 ASSET_PROXY = {
     "US_EQ": ("fred", "NASDAQCOM"),
     "COMM": ("fred", "DCOILWTICO"),
@@ -538,6 +541,131 @@ def kitchin_episodes(realtime: dict, min_months: int = 6) -> tuple[list[dict], d
     }
 
 
+def kitchin_turns(realtime: dict) -> dict:
+    """转折事件池（全历史 confirmed 段起点）+ 事件间隔（PLAN-63 V3 修正）。
+
+    为什么用「事件间隔」而不是「段长」：
+    - `phase_path` 里 2–5 月的四象限抖动段是噪音（`confirmed=false`），不是转折。
+    - 一个 confirmed 段结束到下一个 confirmed 段开始之间可能夹着若干抖动段，
+      若用段长，噪音月会被整体丢掉 → 时长期系统性偏短（实测 in_sample 只有 10 段、上限 21 月，
+      当前段 31 月直接 beyond_support）。
+    - 事件间隔 = 相邻 confirmed 段起点之差，噪音月仍计入时长 → 与「下一次确认转折」同一目标量，
+      且与回测（cycle_predict_backtest.py）用的是同一个量。
+
+    估计窗口口径：holdout（2015-01..2026-06）由回测一次性评估后，生产端用**全历史**已观测的
+    事件间隔估计（滚动回测里每月只用 ≤t 数据，故评估本身无前视）。
+    """
+    layer = realtime["layers"]["kitchin"]
+    path = layer.get("phase_path") or []
+    confirmed = [s for s in path if s.get("confirmed")]
+    starts = [month_index(s["from_month"]) for s in confirmed]
+    gaps = [b - a for a, b in zip(starts, starts[1:], strict=False)]
+    in_sample_gaps = [
+        b - a
+        for a, b in zip(starts, starts[1:], strict=False)
+        if in_range(month_str(b), IN_SAMPLE) and in_range(month_str(a), IN_SAMPLE)
+    ]
+    return {
+        "starts": starts,
+        "durations": gaps,
+        "in_sample_durations": in_sample_gaps,
+        "segments_total": len(path),
+        "segments_confirmed": len(confirmed),
+        "last_turn_index": starts[-1] if starts else None,
+        "closed_confirmed": sum(1 for s in confirmed if s.get("closed")),
+    }
+
+
+def three_way_disagreement(layer: dict, residual: dict | None, elapsed: int) -> dict:
+    """SPEC-63 §3.2 三口径分歧：KM / 圆周残余 / 三跑相位起点跨度。
+
+    注意：C 口径（sensitivity.span）是「phase_since 三跑跨度」，不是残差点估计；
+    它衡量的是相位锚点本身有多不确定，故与 A/B 的量纲不完全相同，只作分歧披露，不参与定值。
+    """
+    variants: dict[str, int] = {}
+    if residual:
+        variants["km"] = int(residual["p50"])
+    composed = (layer.get("turn_window") or {}).get("composed") or {}
+    w50 = composed.get("w50")
+    if isinstance(w50, (int, float)):
+        variants["circular_residual"] = int(round(float(w50) - elapsed))
+    span = (layer.get("sensitivity") or {}).get("span")
+    if isinstance(span, (int, float)):
+        variants["sensitivity_span"] = int(span)
+    vals = list(variants.values())
+    return {
+        "variants": variants,
+        "disagreement_months": (max(vals) - min(vals)) if len(vals) > 1 else None,
+        "threshold_ratio": 0.5,
+    }
+
+
+def tier_of_metrics(metrics: dict | None) -> str:
+    """SPEC-63 §5.2 门槛：coverage_50/90 + brier_skill，且 n_episodes 上限压档。"""
+    if not metrics:
+        return "experimental"  # 回测未跑：上限 experimental（SPEC §7）
+    n = metrics.get("n_episodes") or 0
+    c50 = metrics.get("coverage_50")
+    c90 = metrics.get("coverage_90")
+    bs = metrics.get("brier_skill")
+    if n < 4 or c50 is None:
+        return "insufficient"
+    tier = "insufficient"
+    if 0.30 <= c50 <= 0.70 and (c90 is None or 0.70 <= c90 <= 0.99) and (bs is None or bs >= 0):
+        tier = "experimental"
+    if (
+        0.40 <= c50 <= 0.60
+        and (c90 is None or 0.80 <= c90 <= 0.97)
+        and (bs is not None and bs >= 0.05)
+    ):
+        tier = "validated"
+    if n < 8 and tier == "validated":
+        tier = "experimental"  # n_episodes<8 只允许到 experimental
+    return tier
+
+
+def downgrade_tier(tier: str, reasons: list[str]) -> tuple[str, list[str]]:
+    """降级口径（对 SPEC §5.3 的显式偏离，必须披露）。
+
+    SPEC §5.3 的 min() 会让 experimental 降为 insufficient，而 F3 又要求
+    tier=insufficient → residual=null，等于「三跑口径分歧大」就彻底不出日期。
+    用户 2026-12-21 决策 P3「未验证仍可展示但必须标注」优先：
+    - `insufficient` 只保留给「样本不足 / 超出支撑」这类**无数字可出**的情形；
+    - 口径分歧等质量问题只把 `validated` 压到 `experimental`（下限），并在 warnings 里明示。
+    """
+    if not reasons:
+        return tier, []
+    if tier == "validated":
+        return "experimental", []
+    if tier == "insufficient":
+        return tier, []
+    return tier, ["downgrade_applied_at_floor"]
+
+
+def tier_reason_of_metrics(metrics: dict | None, tier: str) -> str:
+    """定档依据的可读披露（前端必须显示，避免只给一个徽标）。"""
+    if not metrics:
+        return "backtest_not_run"
+    if tier == "validated":
+        return "backtest_meets_validated"
+    if tier == "experimental":
+        if (metrics.get("n_episodes") or 0) < 8:
+            return "episode_count_caps_at_experimental"
+        return "backtest_meets_experimental"
+    c50 = metrics.get("coverage_50")
+    bs = metrics.get("brier_skill")
+    if c50 is None:
+        return "no_scored_observations"
+    if not (0.30 <= c50 <= 0.70):
+        return "coverage_50_out_of_band"
+    c90 = metrics.get("coverage_90")
+    if c90 is not None and not (0.70 <= c90 <= 0.99):
+        return "coverage_90_out_of_band"
+    if bs is not None and bs < 0:
+        return "brier_skill_negative"
+    return "backtest_below_threshold"
+
+
 def phase_sequence(path: list[dict]) -> list[str]:
     return [s["phase"] for s in path]
 
@@ -751,7 +879,7 @@ def build_tilt(
         "base_as_of": alloc.get("as_of_quarter"),
         "excluded_rows": excluded,
         "w_eff": w_eff,
-        "w_eff_reason": "km_beyond_support",
+        "w_eff_reason": "tilt_pending_analog_decision",
         "tilt": tilt_out,
         "conditional_view": conditional,
         "constraints": {
@@ -769,11 +897,12 @@ def build_tilt(
 # ── 主流程 ───────────────────────────────────────────────────────
 
 
-def build_predict(realtime: dict, alloc: dict, dal: Path) -> dict:
+def build_predict(realtime: dict, alloc: dict, dal: Path, backtest: dict | None = None) -> dict:
     as_of = realtime["as_of_month"]
     layer = realtime["layers"]["kitchin"]
     episodes, meta = kitchin_episodes(realtime)
-    durations = [e["months"] for e in episodes]
+    turns = kitchin_turns(realtime)
+    durations = turns["durations"]
     km = core.km_fit(durations)
     elapsed = int(layer.get("elapsed_months") or 0)
     residual = core.km_conditional(km, elapsed)
@@ -782,6 +911,25 @@ def build_predict(realtime: dict, alloc: dict, dal: Path) -> dict:
         warnings.append("km_beyond_support")
     quarters = core.p_turn_by_quarter(km, elapsed) if residual else []
     p12 = core.p_turn_in_12m(km, elapsed) if residual else None
+
+    # 验证分级：回测跑过就以回测门槛定档，否则上限 experimental（SPEC-63 §7）
+    bt_agg = ((backtest or {}).get("aggregates") or {}).get("holdout") or {}
+    bt_metrics = bt_agg or None
+    tier = tier_of_metrics(bt_metrics) if residual else "insufficient"
+    if residual is None:
+        tier = "insufficient"
+
+    disagreement = three_way_disagreement(layer, residual, elapsed)
+    downgrade_reasons: list[str] = []
+    if (
+        residual
+        and disagreement["disagreement_months"] is not None
+        and disagreement["disagreement_months"] > disagreement["threshold_ratio"] * residual["p50"]
+    ):
+        warnings.append("disagreement_high")
+        downgrade_reasons.append("disagreement_high")
+    tier, blocked = downgrade_tier(tier, downgrade_reasons)
+    warnings.extend(blocked)
 
     asset_view = build_asset_view(dal, episodes)
     nodes, tm = build_switch_nodes(layer.get("phase_path") or [], asset_view)
@@ -824,19 +972,24 @@ def build_predict(realtime: dict, alloc: dict, dal: Path) -> dict:
         "validation": {
             "holdout_start_year": 2015,
             "holdout_end_year": 2026,
-            "evaluated_at": None,
+            "evaluated_at": (backtest or {}).get("generated_at"),
+            "source": "docs/BACKTEST-63-cycle-predict-holdout.json" if bt_metrics else None,
             "metrics": {
                 "kitchin": {
-                    "coverage_50": None,
-                    "coverage_90": None,
-                    "brier_skill": None,
-                    "mae_months": None,
-                    "n_episodes": len(episodes),
-                    "censored_count": 0,
+                    "coverage_50": bt_metrics.get("coverage_50") if bt_metrics else None,
+                    "coverage_90": bt_metrics.get("coverage_90") if bt_metrics else None,
+                    "brier_skill": bt_metrics.get("brier_skill") if bt_metrics else None,
+                    "mae_months": bt_metrics.get("mae_months") if bt_metrics else None,
+                    "n_episodes": bt_metrics.get("n_episodes") if bt_metrics else None,
+                    "n_month_obs": bt_metrics.get("n_month_obs") if bt_metrics else None,
+                    "censored_count": bt_metrics.get("n_censored") if bt_metrics else None,
+                    "n_skipped_beyond_support": (
+                        bt_metrics.get("n_skipped_beyond_support") if bt_metrics else None
+                    ),
                 }
             },
             "tier_by_layer": {
-                "kitchin": "experimental",
+                "kitchin": tier,
                 "juglar": "insufficient",
                 "kuznets": "insufficient",
                 "kondratieff": "insufficient",
@@ -848,42 +1001,50 @@ def build_predict(realtime: dict, alloc: dict, dal: Path) -> dict:
                 "phase_since": layer.get("phase_since"),
                 "elapsed_months": elapsed,
                 "episode_pool": {
+                    "estimation_window": "full_history_confirmed_turns",
                     "in_sample_start_year": int(IN_SAMPLE[0][:4]),
                     "in_sample_end_year": int(IN_SAMPLE[1][:4]),
-                    "n": len(episodes),
+                    "n_durations": len(durations),
+                    "n_in_sample_durations": len(turns["in_sample_durations"]),
                     "durations_months": durations,
                     "max_observed_months": max(durations) if durations else None,
-                    "segments_total": meta["all_segments"],
-                    "segments_confirmed": meta["confirmed_closed"],
+                    "segments_total": turns["segments_total"],
+                    "segments_confirmed": turns["segments_confirmed"],
+                    "closed_confirmed": turns["closed_confirmed"],
+                    "last_turn_offset_months": (
+                        month_index(as_of) - turns["last_turn_index"]
+                        if turns["last_turn_index"] is not None
+                        else None
+                    ),
+                    "duration_definition": "相邻 confirmed 段起点之差（噪音抖动段计入时长，不单列事件）",
                 },
-                "turn": (
-                    {
-                        "next_phase": next_phase,
-                        "residual_months": residual,
-                        "method": "km_conditional",
-                        "n_episodes": len(episodes),
-                        "tier": "experimental",
-                        "warnings": warnings,
-                    }
-                    if residual
-                    else {
-                        "next_phase": next_phase,
-                        "residual_months": None,
-                        "method": "km_conditional",
-                        "n_episodes": len(episodes),
-                        "tier": "insufficient",
-                        "warnings": warnings,
-                        "beyond_support": {
-                            "elapsed_months": elapsed,
-                            "support_max_months": max(durations) if durations else None,
-                            "statement": "当前段已超过 in_sample 内所有已确认段的最长值，KM 无法给出剩余时间（不外推）",
-                        },
-                    }
-                ),
+                "turn": {
+                    "next_phase": next_phase,
+                    "residual_months": residual,
+                    "residual_basis": "months_beyond_elapsed",
+                    "method": "km_conditional",
+                    "n_durations": len(durations),
+                    "elapsed_months": elapsed,
+                    "tier": tier,
+                    "tier_reason": tier_reason_of_metrics(bt_metrics, tier),
+                    "disagreement": disagreement,
+                    "warnings": warnings,
+                    **(
+                        {}
+                        if residual
+                        else {
+                            "beyond_support": {
+                                "elapsed_months": elapsed,
+                                "support_max_months": max(durations) if durations else None,
+                                "statement": "当前段已超过全部已确认事件间隔的最长值，KM 无法给出剩余时间（不外推）",
+                            }
+                        }
+                    ),
+                },
                 "probability": {
                     "quarter_offset": quarters,
                     "p_turn_in_12m": p12,
-                    "wording_guard": "share" if len(episodes) < 15 else "probability",
+                    "wording_guard": "share" if len(durations) < 15 else "probability",
                 },
             }
         },
@@ -898,10 +1059,15 @@ def build_predict(realtime: dict, alloc: dict, dal: Path) -> dict:
         "transition_matrix": tm,
         "allocation_tilt": tilt,
         "quality": {
-            "episodes_by_layer": {"kitchin": len(episodes)},
+            "episodes_by_layer": {"kitchin": len(durations)},
+            "turn_chain": {
+                "events": turns["segments_confirmed"],
+                "durations": len(durations),
+                "backtest": "done" if bt_metrics else "not_run",
+            },
             "warnings": warnings,
             "similarity_mode": "phase_pool_only",
-            "note": "五维相似度与核加权（PLAN-64 V1/V2）尚未实现，本版只做同相位等权池，故 pred_kernel=null、variant_selected=equal",
+            "note": "转折时点链：realtime.phase_path → 事件间隔 → KM → 月数残差（无日历）；日期由 cycle_forecast 组装",
         },
         "data_gaps": [
             "产能利用率（CAPUTL/TCU）与订单（NEWORDER）在 mm_metrics 中不存在，朱格拉层强度暂只能用 GPDI+INDPRO+油价",
@@ -917,21 +1083,27 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--alloc", default=str(DEFAULT_ALLOC))
     ap.add_argument("--dal", default=str(DEFAULT_DAL))
     ap.add_argument("--output", default=str(DEFAULT_OUTPUT))
+    ap.add_argument("--backtest", default=str(DEFAULT_BACKTEST))
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args(argv)
 
+    bt_path = Path(args.backtest)
+    backtest = load_json(bt_path) if bt_path.exists() else None
     payload = build_predict(
-        load_json(Path(args.realtime)), load_json(Path(args.alloc)), Path(args.dal)
+        load_json(Path(args.realtime)), load_json(Path(args.alloc)), Path(args.dal), backtest
     )
+    turn = payload["predictions"]["kitchin"]["turn"]
     summary = {
         "status": payload["status"],
         "phase": payload["predictions"]["kitchin"]["phase_now"],
         "elapsed": payload["predictions"]["kitchin"]["elapsed_months"],
-        "n_episodes": payload["predictions"]["kitchin"]["episode_pool"]["n"],
+        "n_durations": payload["predictions"]["kitchin"]["episode_pool"]["n_durations"],
         "max_observed": payload["predictions"]["kitchin"]["episode_pool"]["max_observed_months"],
-        "residual": payload["predictions"]["kitchin"]["turn"]["residual_months"],
-        "next_phase": payload["predictions"]["kitchin"]["turn"]["next_phase"],
+        "residual": turn["residual_months"],
+        "next_phase": turn["next_phase"],
+        "tier": turn["tier"],
+        "disagreement_months": turn["disagreement"]["disagreement_months"],
         "warnings": payload["quality"]["warnings"],
     }
     print(json.dumps(summary, ensure_ascii=False, indent=2))
