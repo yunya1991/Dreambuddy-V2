@@ -292,63 +292,180 @@ def build_factors_now(dal: Path, realtime: dict, hist: dict | None = None) -> di
     }
 
 
-def build_h_calibration(dal: Path, realtime: dict, assets: list[str], *, horizon: int = 6) -> dict:
-    """用 in_sample 已结束段建案例库并标定核带宽 h（SPEC-64 §5.3.1）。"""
-    hist = build_dim_history(dal)
-    episodes, _ = kitchin_episodes(realtime)
-    if len(episodes) < 6:
+def calibrate_h_pooled(cases: list[dict], *, horizon: int = 6) -> dict:
+    """用多资产案例库标定 h：按 episode 月份分折，train 取 sim 最高 M=8（SPEC-64 §5.3.0/5.3.1）。"""
+    if not cases:
         return {
             "h_used": 0.35,
             "h_calibrated": False,
-            "reason": "case_library_too_small",
-            "n_cases": len(episodes),
+            "reason": "case_library_empty",
+            "n_cases": 0,
             "candidates_evaluated": [],
         }
-    asset = assets[0]
-    proxy = ASSET_PROXY.get(asset) or ("fred", "NASDAQCOM")
-    series = load_series(dal, proxy[0], proxy[1])
-    cases = []
-    for ep in episodes:
-        start = ep["from_month"]
-        ret = forward_return(series, start, horizon)
-        if ret is None:
-            continue
-        dims = {k: v["score"] for k, v in dims_at(hist, start).items()}
-        if all(v is None for v in dims.values()):
-            continue
-        cases.append({"month": start, "dims": dims, "return": ret, "dir": ep.get("direction")})
-    if len(cases) < 6:
+    months = sorted({c["month"] for c in cases})
+    if len(months) < 6:
         return {
             "h_used": 0.35,
             "h_calibrated": False,
-            "reason": "case_forward_return_missing",
+            "reason": "too_few_episode_months",
             "n_cases": len(cases),
             "candidates_evaluated": [],
         }
-    span = max(month_index(c["month"]) for c in cases) - min(month_index(c["month"]) for c in cases)
-    now_dims = {k: v["score"] for k, v in build_factors_now(dal, realtime, hist)["dims"].items()}
-    for case in cases:
-        case["sim"] = score.similarity(
-            now_dims,
-            case["dims"],
-            now_age=0.0,
-            case_age=0.0,
-            dir_match=True,
-            now_t=0.0,
-            case_t=float(month_index(case["month"])),
-            span=float(span) if span else 0.0,
-        )
-    usable = [c for c in cases if c.get("sim") is not None]
-    usable.sort(key=lambda c: c["month"])
     folds = []
-    for i in range(len(usable)):
-        train = [c for j, c in enumerate(usable) if j != i]
-        folds.append({"train": train, "test": usable[i]})
-    got = score.calibrate_h(folds)
-    got["n_cases"] = len(usable)
-    got["assets_used"] = [asset]
+    for m in months:
+        train = [c for c in cases if c["month"] != m]
+        for test in (c for c in cases if c["month"] == m):
+            folds.append({"train": train, "test": test})
+    got = score.calibrate_h(folds, top_m=8)
+    got["n_cases"] = len(cases)
+    got["n_episode_months"] = len(months)
+    got["folds"] = len(folds)
     got["horizon_months"] = horizon
+    got["assets"] = sorted({c["asset"] for c in cases})
     return got
+
+
+# 案例库资产（V2）：必须覆盖 in_sample 2000–2014，否则该资产无案例。
+# CRYPTO/CASH 在 2014 前无可比序列 → 恒 null，不得用别的东西顶替。
+CASE_ASSETS = {
+    "US_EQ": ("yahoo_long", "SPY"),
+    "US_SEC": ("yahoo_long", "XLF"),
+    "COMM": ("fred", "DCOILWTICO"),
+    "GOLD": ("yahoo_long", "GLD"),
+    "BOND": ("yahoo_long", "IEF"),
+    "CN_EQ": ("yahoo_long", "FXI"),
+    "CRYPTO": None,
+    "CASH": None,
+}
+
+
+def rolling_sigma(series: dict[str, float], horizon: int, months: int = 60) -> float | None:
+    """当期 60 期滚动的 H 月 log 收益标准差（禁止全样本，SPEC-64 §5.3）。"""
+    keys = sorted(series)
+    if len(keys) < horizon + 5:
+        return None
+    rets = []
+    for i in range(len(keys) - horizon):
+        a, b = series[keys[i]], series[keys[i + horizon]]
+        if a > 0 and b > 0:
+            rets.append(math.log(b / a))
+    tail = rets[-months:]
+    if len(tail) < 12:
+        return None
+    mean = sum(tail) / len(tail)
+    return math.sqrt(sum((r - mean) ** 2 for r in tail) / (len(tail) - 1))
+
+
+def build_case_library(
+    dal: Path, realtime: dict, hist: dict, *, horizon: int = 6
+) -> tuple[list[dict], dict]:
+    """多资产案例库：episode × asset。"""
+    episodes, _ = kitchin_episodes(realtime)
+    now_dims = {k: v["score"] for k, v in build_factors_now(dal, realtime, hist)["dims"].items()}
+    months = [ep["from_month"] for ep in episodes]
+    span = (
+        (max(month_index(m) for m in months) - min(month_index(m) for m in months)) if months else 0
+    )
+    cases: list[dict] = []
+    missing: list[str] = []
+    for asset, proxy in CASE_ASSETS.items():
+        if proxy is None:
+            missing.append(asset)
+            continue
+        series = load_series(dal, proxy[0], proxy[1])
+        if not series:
+            missing.append(asset)
+            continue
+        sigma = rolling_sigma(series, horizon)
+        for ep in episodes:
+            start = ep["from_month"]
+            ret = forward_return(series, start, horizon)
+            if ret is None:
+                continue
+            dims = {k: v["score"] for k, v in dims_at(hist, start).items()}
+            if all(v is None for v in dims.values()):
+                continue
+            sim = score.similarity(
+                now_dims,
+                dims,
+                now_age=0.0,
+                case_age=0.0,
+                dir_match=True,
+                now_t=0.0,
+                case_t=float(month_index(start)),
+                span=float(span) if span else 0.0,
+            )
+            if sim is None:
+                continue
+            cases.append(
+                {
+                    "asset": asset,
+                    "year": start[:4],
+                    "month": start,
+                    "sim": sim,
+                    "return": ret,
+                    "sigma_h": sigma,
+                    "proxy": f"{proxy[0]}:{proxy[1]}",
+                }
+            )
+    # 同一年只保留 sim 最高的 1 个案例（SPEC-64 §5.2 去重），按资产分别去重
+    deduped: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for case in sorted(cases, key=lambda c: c["sim"], reverse=True):
+        key = (case["asset"], case["year"])
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(case)
+    return deduped, {
+        "n_cases": len(deduped),
+        "n_raw": len(cases),
+        "assets_without_proxy": missing,
+        "horizon_months": horizon,
+        "dedup_rule": "同年同资产只留 sim 最高",
+    }
+
+
+def build_analog_assets(cases: list[dict], h: float, *, horizon: int = 6) -> dict:
+    """逐资产类比预测 + 强度分档 + strength_adjust（SPEC-64 §5.3）。"""
+    out: dict[str, dict] = {}
+    for asset, proxy in CASE_ASSETS.items():
+        rows = [c for c in cases if c["asset"] == asset]
+        if not rows:
+            out[asset] = {
+                "grade_analog": 0,
+                "label": "无方向",
+                "reason": "no_proxy" if proxy is None else "insufficient_case",
+                "n": 0,
+                "n_eff": 0.0,
+                "pred_equal": None,
+                "pred_kernel": None,
+                "pred_selected": None,
+                "variant_selected": "equal",
+                "h_used": h,
+                "w_win": None,
+                "pool_equal_median": None,
+                "strength_adjust": None,
+                "band80": None,
+                "sigma_h": None,
+                "single_source": proxy is None,
+            }
+            continue
+        pol = score.analog_predict([{"sim": c["sim"], "return": c["return"]} for c in rows], h=h)
+        sigma = next((c["sigma_h"] for c in rows if c.get("sigma_h")), None)
+        graded = score.strength_grade(pol["pred_selected"], sigma, pol["w_win"], pol["n_eff"])
+        out[asset] = {
+            **pol,
+            "grade_analog": graded["grade"],
+            "label": graded["label"],
+            "direction": graded["direction"],
+            "reason": graded["reason"],
+            "sigma_h": None if sigma is None else round(sigma, 6),
+            "horizon_months": horizon,
+            "single_source": False,
+            "sample_months": sorted({c["month"] for c in rows}),
+        }
+    return out
 
 
 # ── 段落与会话 ───────────────────────────────────────────────────
@@ -552,8 +669,11 @@ def build_predict(realtime: dict, alloc: dict, dal: Path) -> dict:
     tilt = build_tilt(alloc, next_phase, assets)
 
     status = "ok" if residual else "degraded"
-    factors_now = build_factors_now(dal, realtime)
-    h_calibration = build_h_calibration(dal, realtime, assets)
+    hist = build_dim_history(dal)
+    factors_now = build_factors_now(dal, realtime, hist)
+    cases, case_meta = build_case_library(dal, realtime, hist)
+    h_calibration = calibrate_h_pooled(cases)
+    analog_assets = build_analog_assets(cases, h_calibration["h_used"])
     if layer.get("state") in ("provisional",):
         warnings.append("phase_state_provisional")
 
@@ -649,6 +769,8 @@ def build_predict(realtime: dict, alloc: dict, dal: Path) -> dict:
         "leader_cross_section": build_cross_section(dal, LEADER_PROXIES, "leader"),
         "factors_now": factors_now,
         "h_calibration": h_calibration,
+        "case_library": case_meta,
+        "analog_assets": analog_assets,
         "switch_nodes": nodes,
         "transition_matrix": tm,
         "allocation_tilt": tilt,

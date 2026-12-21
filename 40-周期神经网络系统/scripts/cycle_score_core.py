@@ -250,6 +250,7 @@ def calibrate_h(
     candidates: Sequence[float] = H_CANDIDATES,
     n_eff_bounds: tuple[float, float] = (4.0, 6.0),
     fallback_h: float = 0.35,
+    top_m: int = 8,
 ) -> dict:
     """blocked 5-fold 标定 h（SPEC-64 §5.3.1）。
 
@@ -267,6 +268,8 @@ def calibrate_h(
             if not train or test.get("return") is None:
                 continue
             usable = [c for c in train if c.get("sim") is not None and c.get("return") is not None]
+            usable.sort(key=lambda c: c["sim"], reverse=True)
+            usable = usable[:top_m]  # 与 §5.3.0 的 M=8 对齐，否则 n_eff 恒等于全库规模
             if not usable:
                 continue
             weights = kernel_weights([float(c["sim"]) for c in usable], h)

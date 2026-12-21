@@ -628,47 +628,228 @@
     "candidates_evaluated": [
       {
         "h": 0.1,
-        "folds_used": 10,
-        "mae": 0.077992,
-        "n_eff_median": 6.731
+        "folds_used": 9,
+        "mae": 0.123728,
+        "n_eff_median": 6.235
       },
       {
         "h": 0.15,
-        "folds_used": 10,
-        "mae": 0.077677,
-        "n_eff_median": 7.655
+        "folds_used": 9,
+        "mae": 0.122329,
+        "n_eff_median": 6.93
       },
       {
         "h": 0.2,
-        "folds_used": 10,
-        "mae": 0.077484,
-        "n_eff_median": 8.128
+        "folds_used": 9,
+        "mae": 0.121652,
+        "n_eff_median": 7.285
       },
       {
         "h": 0.25,
-        "folds_used": 10,
-        "mae": 0.077353,
-        "n_eff_median": 8.395
+        "folds_used": 9,
+        "mae": 0.121263,
+        "n_eff_median": 7.492
       },
       {
         "h": 0.35,
-        "folds_used": 10,
-        "mae": 0.07719,
-        "n_eff_median": 8.663
+        "folds_used": 9,
+        "mae": 0.120844,
+        "n_eff_median": 7.709
       },
       {
         "h": 0.5,
-        "folds_used": 10,
-        "mae": 0.077056,
-        "n_eff_median": 8.826
+        "folds_used": 9,
+        "mae": 0.120553,
+        "n_eff_median": 7.845
       }
     ],
     "reason": "no_candidate_met_n_eff_band",
-    "n_cases": 10,
-    "assets_used": [
+    "n_cases": 9,
+    "n_episode_months": 9,
+    "folds": 9,
+    "horizon_months": 6,
+    "assets": [
+      "COMM"
+    ]
+  },
+  "case_library": {
+    "n_cases": 9,
+    "n_raw": 10,
+    "assets_without_proxy": [
+      "US_EQ",
+      "US_SEC",
+      "GOLD",
+      "BOND",
+      "CN_EQ",
+      "CRYPTO",
       "CASH"
     ],
-    "horizon_months": 6
+    "horizon_months": 6,
+    "dedup_rule": "同年同资产只留 sim 最高"
+  },
+  "analog_assets": {
+    "US_EQ": {
+      "grade_analog": 0,
+      "label": "无方向",
+      "reason": "insufficient_case",
+      "n": 0,
+      "n_eff": 0.0,
+      "pred_equal": null,
+      "pred_kernel": null,
+      "pred_selected": null,
+      "variant_selected": "equal",
+      "h_used": 0.35,
+      "w_win": null,
+      "pool_equal_median": null,
+      "strength_adjust": null,
+      "band80": null,
+      "sigma_h": null,
+      "single_source": false
+    },
+    "US_SEC": {
+      "grade_analog": 0,
+      "label": "无方向",
+      "reason": "insufficient_case",
+      "n": 0,
+      "n_eff": 0.0,
+      "pred_equal": null,
+      "pred_kernel": null,
+      "pred_selected": null,
+      "variant_selected": "equal",
+      "h_used": 0.35,
+      "w_win": null,
+      "pool_equal_median": null,
+      "strength_adjust": null,
+      "band80": null,
+      "sigma_h": null,
+      "single_source": false
+    },
+    "COMM": {
+      "n": 8,
+      "n_eff": 7.85,
+      "pred_equal": 0.162427,
+      "pred_kernel": 0.154463,
+      "pred_selected": 0.162427,
+      "variant_selected": "equal",
+      "h_used": 0.35,
+      "w_win": 0.8538,
+      "pool_equal_median": 0.193891,
+      "strength_adjust": -0.031464,
+      "band80": {
+        "q10": -0.07454721081378515,
+        "q90": 0.2958998896285953,
+        "interpretation": "案例分散度，非预测置信区间"
+      },
+      "tier": "experimental",
+      "grade_analog": 1,
+      "label": "中",
+      "direction": "long",
+      "reason": "mid",
+      "sigma_h": 0.204073,
+      "horizon_months": 6,
+      "single_source": false,
+      "sample_months": [
+        "2003-06",
+        "2004-01",
+        "2005-12",
+        "2007-01",
+        "2008-11",
+        "2009-07",
+        "2010-09",
+        "2012-09",
+        "2013-07"
+      ]
+    },
+    "GOLD": {
+      "grade_analog": 0,
+      "label": "无方向",
+      "reason": "insufficient_case",
+      "n": 0,
+      "n_eff": 0.0,
+      "pred_equal": null,
+      "pred_kernel": null,
+      "pred_selected": null,
+      "variant_selected": "equal",
+      "h_used": 0.35,
+      "w_win": null,
+      "pool_equal_median": null,
+      "strength_adjust": null,
+      "band80": null,
+      "sigma_h": null,
+      "single_source": false
+    },
+    "BOND": {
+      "grade_analog": 0,
+      "label": "无方向",
+      "reason": "insufficient_case",
+      "n": 0,
+      "n_eff": 0.0,
+      "pred_equal": null,
+      "pred_kernel": null,
+      "pred_selected": null,
+      "variant_selected": "equal",
+      "h_used": 0.35,
+      "w_win": null,
+      "pool_equal_median": null,
+      "strength_adjust": null,
+      "band80": null,
+      "sigma_h": null,
+      "single_source": false
+    },
+    "CN_EQ": {
+      "grade_analog": 0,
+      "label": "无方向",
+      "reason": "insufficient_case",
+      "n": 0,
+      "n_eff": 0.0,
+      "pred_equal": null,
+      "pred_kernel": null,
+      "pred_selected": null,
+      "variant_selected": "equal",
+      "h_used": 0.35,
+      "w_win": null,
+      "pool_equal_median": null,
+      "strength_adjust": null,
+      "band80": null,
+      "sigma_h": null,
+      "single_source": false
+    },
+    "CRYPTO": {
+      "grade_analog": 0,
+      "label": "无方向",
+      "reason": "no_proxy",
+      "n": 0,
+      "n_eff": 0.0,
+      "pred_equal": null,
+      "pred_kernel": null,
+      "pred_selected": null,
+      "variant_selected": "equal",
+      "h_used": 0.35,
+      "w_win": null,
+      "pool_equal_median": null,
+      "strength_adjust": null,
+      "band80": null,
+      "sigma_h": null,
+      "single_source": true
+    },
+    "CASH": {
+      "grade_analog": 0,
+      "label": "无方向",
+      "reason": "no_proxy",
+      "n": 0,
+      "n_eff": 0.0,
+      "pred_equal": null,
+      "pred_kernel": null,
+      "pred_selected": null,
+      "variant_selected": "equal",
+      "h_used": 0.35,
+      "w_win": null,
+      "pool_equal_median": null,
+      "strength_adjust": null,
+      "band80": null,
+      "sigma_h": null,
+      "single_source": true
+    }
   },
   "switch_nodes": [
     {
