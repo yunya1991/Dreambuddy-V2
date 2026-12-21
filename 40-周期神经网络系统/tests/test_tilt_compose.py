@@ -42,3 +42,11 @@ def test_compose_phase_missing_marked_not_conflict():
 
 def test_compose_both_zero_is_single_signal_missing():
     assert cp.compose_grade(0, 0)["reason"] == "single_signal_missing"
+
+
+@pytest.mark.parametrize(
+    "grade,expected",
+    [(0, [0.0, 0.0]), (1, [1.0, 2.0]), (2, [2.0, 3.0]), (-1, [-2.0, -1.0]), (-2, [-3.0, -2.0])],
+)
+def test_pp_range_from_grade_not_a_point(grade, expected):
+    assert cp.pp_range_from_grade(grade) == expected

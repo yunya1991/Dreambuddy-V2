@@ -653,6 +653,19 @@ def grade_from_pp(tilt_pp: float | None) -> int:
     return grade if tilt_pp > 0 else -grade
 
 
+def pp_range_from_grade(grade: int) -> list[float]:
+    """档位 → 百分点区间：±1 档 = [1,2]pp，±2 档 = [2,3]pp（上限 3pp，SPEC-63 §3.6）。
+
+    不能写成 ``[g, g]``：那会把「区间」退化成点，丢失 SPEC 明确要求的 1–2pp / >2pp 语义。
+    """
+    if grade == 0:
+        return [0.0, 0.0]
+    lo, hi = (1.0, 2.0) if abs(grade) == 1 else (2.0, 3.0)
+    sign = 1.0 if grade > 0 else -1.0
+    a, b = sign * lo, sign * hi
+    return [round(min(a, b), 2), round(max(a, b), 2)]  # 区间必须升序，负档也一样
+
+
 def compose_grade(grade_phase: int, grade_analog: int) -> dict:
     """SPEC-64 §6.3 合成：同向取小，反向或缺一归零。"""
     if grade_phase == 0 or grade_analog == 0:
@@ -710,7 +723,7 @@ def build_tilt(
                 "asset": a,
                 "action": action,
                 "grade": gf,
-                "pp_range": [float(gf), float(gf)],
+                "pp_range": pp_range_from_grade(gf),
                 "tilt_pp": tilt_pp,
                 "grade_phase": grade_phase,
                 "grade_analog": grade_analog,
