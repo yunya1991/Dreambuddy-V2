@@ -23,18 +23,15 @@ _spec.loader.exec_module(cv)
 POOL = ["BTC", "ETH", "SOL"]
 
 
-def _write_pool(path: Path, pool=None, schema="v15_coin_pool.v1") -> Path:
-    path.write_text(
-        json.dumps(
-            {
-                "schema": schema,
-                "as_of_quarter": "2026Q4",
-                "pool": list(POOL if pool is None else pool),
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
+def _write_pool(path: Path, pool=None, schema="v15_coin_pool.v1", watchlist=None) -> Path:
+    payload = {
+        "schema": schema,
+        "as_of_quarter": "2026Q4",
+        "pool": list(POOL if pool is None else pool),
+    }
+    if watchlist is not None:
+        payload["watchlist"] = list(watchlist)
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     return path
 
 
@@ -51,21 +48,36 @@ def _write_shadow(shadow_dir: Path, coins) -> Path:
 # ── 池读取 ─────────────────────────────────────────────────────────────
 def test_load_pool_coins_ok(tmp_path):
     path = _write_pool(tmp_path / "pool.json")
-    coins, reason = cv.load_pool_coins(path)
+    coins, watchlist, reason = cv.load_pool_coins(path)
     assert coins == POOL
+    assert watchlist == []
+    assert reason is None
+
+
+def test_load_pool_coins_reads_watchlist(tmp_path):
+    """A28：观察池与交易池分离，P4 用并集；观察池元素可为 dict。"""
+    path = _write_pool(
+        tmp_path / "pool.json",
+        watchlist=[{"coin": "NVDA", "asset_class": "us_stock"}, "AMD"],
+    )
+    coins, watchlist, reason = cv.load_pool_coins(path)
+    assert coins == POOL
+    assert watchlist == ["NVDA", "AMD"]
     assert reason is None
 
 
 def test_load_pool_coins_schema_mismatch(tmp_path):
     path = _write_pool(tmp_path / "pool.json", schema="v15_coin_pool.v0")
-    coins, reason = cv.load_pool_coins(path)
+    coins, watchlist, reason = cv.load_pool_coins(path)
     assert coins == []
+    assert watchlist == []
     assert reason == "pool_schema_mismatch"
 
 
 def test_load_pool_coins_missing(tmp_path):
-    coins, reason = cv.load_pool_coins(tmp_path / "nope.json")
+    coins, watchlist, reason = cv.load_pool_coins(tmp_path / "nope.json")
     assert coins == []
+    assert watchlist == []
     assert reason == "pool_missing"
 
 
@@ -117,6 +129,19 @@ def test_build_technical_falls_back_to_decisions(tmp_path, monkeypatch):
         "tech_tier": "A",
         "tech_main": "adx_bull",
     }
+
+
+def test_rows_from_decisions_passes_asset_class():
+    """A28：美股徽标靠 v15-api 透传的 ``asset_class``，前端零重算。"""
+    rows = cv._rows_from_decisions(
+        [{"symbol": "NVDA", "confidence": 70, "asset_class": "us_stock"}], ["NVDA"]
+    )
+    assert rows[0]["asset_class"] == "us_stock"
+
+
+def test_rows_from_decisions_omits_asset_class_when_absent():
+    rows = cv._rows_from_decisions([{"symbol": "BTC", "confidence": 70}], ["BTC"])
+    assert "asset_class" not in rows[0]
 
 
 def test_build_technical_decisions_uses_action_when_no_trend(tmp_path, monkeypatch):

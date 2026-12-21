@@ -104,6 +104,18 @@ function TechRow({ coin }: { coin: CycleValuationTechRow }) {
   return (
     <div data-testid="cv-row" className="flex items-center justify-between gap-2 py-1 text-[11px]">
       <span className="w-14 shrink-0 text-slate-200">{coin.symbol}</span>
+      {coin.asset_class && (
+        <span
+          data-testid="cv-asset-class"
+          className={
+            coin.asset_class === 'us_stock'
+              ? 'rounded bg-emerald-600/20 px-1.5 py-0.5 text-[10px] text-emerald-300'
+              : 'rounded bg-indigo-600/20 px-1.5 py-0.5 text-[10px] text-indigo-300'
+          }
+        >
+          {coin.asset_class === 'us_stock' ? '美股' : '币'}
+        </span>
+      )}
       <span className="text-slate-300">conf {coin.tech_conf}</span>
       <span className="rounded bg-slate-700/50 px-1.5 py-0.5 text-[10px] text-slate-300">
         {coin.tech_tier ?? '—'}

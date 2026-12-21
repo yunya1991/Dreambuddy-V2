@@ -38,11 +38,13 @@
 </head>
 <body>
   <h1>V15 动态币池 · 前端设计</h1>
-  <div class="sub">规格 v0.1 · 2026-12-21 · 模块 M-POOL-1 只读状态卡（<b>本期不实施</b>，仅作后续接入预留）</div>
+  <div class="sub">规格 v0.5 · 2026-12-21 · M-POOL-1a…1d 为预留只读卡（<b>本期不实施</b>）；M-POOL-1e（美股观察池）已在 Tab2 P4 以徽标形式落地</div>
 
   <div class="banner">
-    本期不新增任何 UI。SPEC 的非目标第 3 条：动态币池只影响后端 COINS，前端不展示、不交互。
-    本页仅用于说明"若将来开放只读展示，应长什么样"，示例值均为<b>示例</b>，非真实数据。
+    v0.5 只新增一处已实施的前端改动：Tab2 <b>P4 技术排名</b> 每行加资产类别徽标
+    （<span class="ok">美股</span> = <span class="code">us_stock</span>，<span class="code">crypto</span> = 币），
+    数据由 v15-api <span class="code">/api/v15-ct/decisions</span> 透传 <span class="code">asset_class</span>，前端零重算。
+    其余卡片仍为"若将来开放只读展示"的预留设计，示例值均为<b>示例</b>，非真实数据。
   </div>
 
   <div class="grid">
@@ -69,10 +71,27 @@
         <tr><td>R2 估值（V≥0.2 且 L1/L0.5）</td><td class="mono">7</td></tr>
         <tr><td>R3 技术否决（conf≥60）</td><td class="mono">7</td></tr>
         <tr><td>R4 容量（≤20）</td><td class="mono">7</td></tr>
+        <tr><td>R4-stock 配额（≤5，tier 无估值不施加）</td><td class="mono">5</td></tr>
         <tr><td>R5 持仓并入</td><td class="mono">9</td></tr>
       </table>
       <div class="unit" style="margin-top:8px">
         R5 为<b>增量</b>并入（持仓币即便未入选也保留），输出可大于 R4，非计算错误
+      </div>
+    </div>
+
+    <!-- M-POOL-1e 美股观察池（已实施：P4 徽标） -->
+    <div class="card">
+      <h2>美股观察池 <span class="tag">M-POOL-1e</span><span class="tag">已实施 · P4 徽标</span><span class="tag">示例</span></h2>
+      <div class="big mono">5 <span class="unit">只（quota.stock）</span></div>
+      <div class="unit">按 <span class="mono">tech_conf</span> 降序；<b>仅展示/排名，不进 V15 下单</b></div>
+      <table>
+        <tr><th>标的</th><th>资产</th><th class="mono">conf</th><th>tier</th></tr>
+        <tr><td>NVDA</td><td><span class="ok">美股</span></td><td class="mono">88</td><td>—</td></tr>
+        <tr><td>AMD</td><td><span class="ok">美股</span></td><td class="mono">61</td><td>—</td></tr>
+        <tr><td>BTC</td><td><span class="code">币</span></td><td class="mono">75</td><td>B</td></tr>
+      </table>
+      <div class="unit" style="margin-top:8px">
+        P3 估值块仍只含加密（美股无估值覆盖 → <span class="code">val_uncovered</span>）
       </div>
     </div>
 
@@ -116,7 +135,8 @@
     <span class="mono">tech_conf</span> 0–100；
     <span class="mono">rel_delta</span> 为比率（0.2167 = +21.67%），<b>不是</b>百分点；
     <span class="mono">k_class / k_coin / k_global</span> 无量纲系数。<br />
-    <b>免责</b>：本图为预留设计，本期不实施；池只决定"哪些币可作为开仓候选"，
+    <b>免责</b>：M-POOL-1a…1d 为预留设计，本期不实施；M-POOL-1e 仅以 P4 徽标形式落地。
+    池只决定"哪些币可作为开仓候选"，<b>美股观察池不参与下单</b>；
     不改变单仓资金口径（<span class="mono">per_coin_budget = 可用预算 / 剩余仓位槽</span>，与币数无关），
     也不收缩已持仓；已持仓币恒在池内。示例数值仅用于说明版式，不代表真实筛选结果。
   </div>

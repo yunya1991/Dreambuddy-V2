@@ -170,3 +170,23 @@ def test_coin_pool_object_has_no_rank_field():
     from lib.coin_pool_loader import CoinPool
 
     assert not any("rank" in f for f in CoinPool.__dataclass_fields__)
+
+
+# ── A28：美股观察池禁止进入下单链路 ────────────────────────────────────
+def _pool_file_with_watchlist(tmp_path: Path) -> Path:
+    p = _pool_file(tmp_path, ["BTC", "ETH", "SOL"])
+    raw = json.loads(p.read_text(encoding="utf-8"))
+    raw["watchlist"] = [
+        {"coin": "NVDA", "asset_class": "us_stock", "rank": 1},
+        {"coin": "AMD", "asset_class": "us_stock", "rank": 2},
+    ]
+    p.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+    return p
+
+
+def test_watchlist_never_enters_trading_coins(tmp_path, monkeypatch):
+    from lib.token_pool_loader import load_coins_with_override
+
+    monkeypatch.setenv("V15_ASSET_UNIVERSE_PATH", str(_universe(tmp_path)))
+    p = _pool_file_with_watchlist(tmp_path)
+    assert load_coins_with_override("V15_COINS", ["X"], pool_path=p) == ["BTC", "ETH", "SOL"]

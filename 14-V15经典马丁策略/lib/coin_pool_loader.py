@@ -44,6 +44,7 @@ class CoinPool:
     generated_at: Optional[str] = None
     selected: Tuple[str, ...] = ()
     carried_over: Tuple[str, ...] = ()
+    watchlist: Tuple[str, ...] = ()
     degraded: Tuple[str, ...] = ()
     reason: Optional[str] = None
 
@@ -184,6 +185,7 @@ def inspect_coin_pool(
         generated_at=raw.get("generated_at") if isinstance(raw.get("generated_at"), str) else None,
         selected=_coin_names(raw.get("selected")),
         carried_over=_coin_names(raw.get("carried_over")),
+        watchlist=_coin_names(raw.get("watchlist")),
         degraded=merged,
         reason=None,
     )

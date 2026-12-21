@@ -223,3 +223,32 @@ v0.2 写「`universe.declared` ≠ `member_counts.crypto` → `universe_drift` �
 
 N4/N5 可在 Plan 里一并处理，N6 随 N2 定案。
 
+
+---
+
+## 9 · v0.5 复审（美股代币观察池）
+
+> 输入：SPEC v0.5 §0（A25–A28）、§3 `watchlist`/`quota`、§4 美股支线；三图已同步（arch S1/S3、data S6/U5/U6、frontend M-POOL-1e）
+
+### 9.1 逐图意见
+
+| 图 | 级别 | 意见 | 处置 |
+|---|---|---|---|
+| 架构链路图 | P0 | `watchlist` 若无明确"禁止进入下单"标注，易被后续开发者当交易池消费 | 已在 S1/S3 与 §4 红线处双标注，并在 `token_pool_loader` 侧加接线测试 |
+| 架构链路图 | P1 | 美股技术分来自 v15-api，而 v15-api 又读 watchlist → 存在首轮"鸡生蛋" | 用 `?symbols=` 显式传候选集打破环（不依赖池内容），已验证 |
+| 数据消费图 | P1 | `us_stock` 若误入 R2 会被 `tier=None` 全剔 | 明确 R2-stock 不施加 + `val_uncovered`，并加 A26 断言 |
+| 数据消费图 | P2 | `quota` 与 `pool_max_size` 两个上限易冲突 | 写入侧钳制 `crypto+stock ≤ pool_max_size`（crypto 优先），已实现 |
+| 前端设计图 | P2 | 徽标缺省时不应渲染空格子 | 仅当 `asset_class` 存在才渲染，已加用例 |
+
+### 9.2 图 ↔ SPEC 一致性
+
+| # | 一致性 | 说明 |
+|---|---|---|
+| 1 | ✅ | 三图均以 `pool=加密 / watchlist=美股` 双产物表达，与 §3 契约一致 |
+| 2 | ✅ | 漏斗图新增 R2-stock/R4-stock 两节点，与 §4 支线顺序一致（R1→R2(stock 不施加)→R4-stock） |
+| 3 | ✅ | 前端图 M-POOL-1e 的"5 只 / tech_conf 降序 / 不进下单"与 A27/A28 一致 |
+
+### 9.3 结论
+
+**有条件通过**：条件 = ①A27 交集为空由测试守住；②`tech_api` 不可用必须 fail-open（已实现 `tech_api_unavailable`）；
+③美股进入下单需另开 SPEC（已写进 §10 第 5 条）。

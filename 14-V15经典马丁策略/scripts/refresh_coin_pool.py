@@ -54,6 +54,11 @@ DEFAULT_MIN_CONF = 60
 DEFAULT_WINDOW_DAYS = 20
 DEFAULT_POOL_MAX_SIZE = 20
 MIN_POOL_SIZE = 3
+# 独立配额（合计 = DEFAULT_POOL_MAX_SIZE）：美股仅展示/排名，不进 `pool`（A25–A28）
+DEFAULT_CRYPTO_QUOTA = 15
+DEFAULT_STOCK_QUOTA = 5
+DEFAULT_TECH_API = "http://127.0.0.1:8771"
+DEFAULT_TECH_TIMEOUT = 120.0
 
 TIER_ORDER: Dict[Optional[str], int] = {"L1": 0, "L0.5": 1}
 ALLOWED_TIERS = ("L1", "L0.5")
@@ -73,13 +78,27 @@ def _load_lib(name: str):
 
 @dataclass(frozen=True)
 class Universe:
-    """40 域宽池读取结果。``members`` 为空表示不可用。"""
+    """40 域宽池读取结果。``members`` 为空表示不可用。
+
+    ``members`` = ``classes.crypto.members``（加密交易池候选）；
+    ``stocks`` = ``classes.us_stock.members``（美股观察池候选，仅展示/排名）。
+    """
 
     members: Tuple[str, ...] = ()
+    stocks: Tuple[str, ...] = ()
     generated_at: Optional[str] = None
     source_sha256: Optional[str] = None
     source_mtime: Optional[str] = None
     degraded: Tuple[str, ...] = ()
+
+
+def _class_members(classes: object, key: str) -> Tuple[str, ...]:
+    """读 ``classes.<key>.members`` 并统一为大写去空；结构不符返回 ``()``。"""
+    block = classes.get(key) if isinstance(classes, dict) else None
+    raw = block.get("members") if isinstance(block, dict) else None
+    if not isinstance(raw, list):
+        return ()
+    return tuple(str(c).strip().upper() for c in raw if isinstance(c, str) and c.strip())
 
 
 # ── T2.1 宽池读取 + 漂移校验（N1 / P13）─────────────────────────────────
@@ -107,6 +126,7 @@ def load_universe(
     members = tuple(str(c).strip().upper() for c in members_raw if isinstance(c, str) and c.strip())
     if not members:
         return Universe(degraded=("universe_stale",))
+    stocks = _class_members(classes, "us_stock")
 
     degraded: List[str] = []
     try:
@@ -118,6 +138,7 @@ def load_universe(
 
     return Universe(
         members=members,
+        stocks=stocks,
         generated_at=raw.get("generated_at") if isinstance(raw.get("generated_at"), str) else None,
         source_sha256=(
             raw.get("source_sha256") if isinstance(raw.get("source_sha256"), str) else None
@@ -201,6 +222,16 @@ def apply_r2(
     return tuple(kept), dropped, degraded
 
 
+# ── T2.3b R2-stock：美股无估值覆盖，R2 不施加（A26）────────────────────
+def apply_r2_stock(coins: Sequence[str]) -> Tuple[Tuple[str, ...], Dict[str, str], Tuple[str, ...]]:
+    """美股代币没有 11 域估值覆盖 → R2 不施加，仅记 ``val_uncovered``。
+
+    估值筛选只对加密生效；把美股塞进 R2 会因 ``tier=None`` 被整体剔空。
+    """
+    coins = tuple(coins)
+    return coins, {}, ("val_uncovered",) if coins else ()
+
+
 # ── T2.4 R3：技术层阶段化（N2 / P17）────────────────────────────────────
 def _median(values: Sequence[float]) -> float:
     ordered = sorted(values)
@@ -280,6 +311,56 @@ def apply_r4(
     return [{**e, "rank": i + 1} for i, e in enumerate(ordered)]
 
 
+# ── T2.5b R4：独立配额（crypto `selected` / us_stock `watchlist`）────────
+def _tech_order_key(tech_scores: Optional[Dict[str, float]]):
+    """技术分降序；无分标的排末尾（保持 members 声明序，稳定排序）。"""
+    scores = tech_scores or {}
+
+    def _key(entry: dict):
+        conf = scores.get(str(entry.get("coin", "")).upper())
+        if isinstance(conf, (int, float)):
+            return float(conf)
+        return float("-inf")
+
+    return _key
+
+
+def apply_r4_quota(
+    crypto_entries: Sequence[dict],
+    stock_entries: Sequence[dict],
+    crypto_quota: int = DEFAULT_CRYPTO_QUOTA,
+    stock_quota: int = DEFAULT_STOCK_QUOTA,
+    by_tier: bool = True,
+    tech_scores: Optional[Dict[str, float]] = None,
+) -> Tuple[List[dict], List[dict]]:
+    """R4 双配额：加密走 (tier 组序, V 降序)，美股走 tech_conf 降序。
+
+    任一类不满配额时，由另一类的溢出项补位，总量上限 = ``crypto_quota + stock_quota``。
+    返回 ``(selected, watchlist)``：前者进交易池，后者**仅展示/排名**。
+    """
+    ordered_c = (
+        apply_r4(crypto_entries, max_size=len(crypto_entries), by_tier=by_tier)
+        if crypto_entries
+        else []
+    )
+    ordered_s = sorted(stock_entries, key=_tech_order_key(tech_scores), reverse=True)
+
+    sel_c = list(ordered_c[:crypto_quota])
+    sel_s = list(ordered_s[:stock_quota])
+
+    room = int(crypto_quota) + int(stock_quota) - len(sel_c) - len(sel_s)
+    if room > 0:
+        extra_s = list(ordered_s[stock_quota:][:room])
+        sel_s.extend(extra_s)
+        room -= len(extra_s)
+    if room > 0:
+        sel_c.extend(list(ordered_c[crypto_quota:][:room]))
+
+    selected = [{**e, "asset_class": "crypto", "rank": i + 1} for i, e in enumerate(sel_c)]
+    watchlist = [{**e, "asset_class": "us_stock", "rank": i + 1} for i, e in enumerate(sel_s)]
+    return selected, watchlist
+
+
 # ── T2.6 R5：持仓并入 + 稳定序（P4 / P16）───────────────────────────────
 def apply_r5(
     selected: Sequence[str],
@@ -332,6 +413,49 @@ def read_positions(state_path: Optional[Path] = None) -> Tuple[str, ...]:
     if not isinstance(positions, dict):
         return ()
     return tuple(str(c).strip().upper() for c in positions if isinstance(c, str) and c.strip())
+
+
+# ── T2.8 技术分来源：14 域 v15-api（HTTP 只读，fail-open）────────────────
+def fetch_tech_scores(
+    coins: Sequence[str],
+    api_base: Optional[str] = None,
+    timeout: float = DEFAULT_TECH_TIMEOUT,
+) -> Tuple[Dict[str, float], Tuple[str, ...]]:
+    """拉 ``/api/v15-ct/decisions?symbols=...`` 的 ``confidence`` 作为技术分。
+
+    用于美股观察池排序（R4-stock）。不可用一律 fail-open：返回空表 + 降级码，
+    绝不因技术分缺失而阻断刷池。
+    """
+    coins = tuple(str(c).strip().upper() for c in coins if str(c).strip())
+    if not coins:
+        return {}, ()
+
+    import urllib.parse
+    import urllib.request
+
+    base = (api_base or os.environ.get("V15_API_BASE") or DEFAULT_TECH_API).rstrip("/")
+    query = urllib.parse.urlencode({"symbols": ",".join(coins)})
+    try:
+        with urllib.request.urlopen(
+            f"{base}/api/v15-ct/decisions?{query}", timeout=timeout
+        ) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except (OSError, ValueError):
+        return {}, ("tech_api_unavailable",)
+
+    decisions = body.get("decisions") if isinstance(body, dict) else None
+    if not isinstance(decisions, list):
+        return {}, ("tech_api_bad_json",)
+
+    scores: Dict[str, float] = {}
+    for item in decisions:
+        if not isinstance(item, dict):
+            continue
+        symbol = item.get("symbol")
+        conf = item.get("confidence")
+        if isinstance(symbol, str) and isinstance(conf, (int, float)):
+            scores[symbol.strip().upper()] = float(conf)
+    return scores, (() if scores else ("tech_api_empty",))
 
 
 # ── T3 写盘闸门 ─────────────────────────────────────────────────────────
@@ -391,6 +515,8 @@ def build_pool_payload(
     approved_by: Optional[str],
     approved_commit: Optional[str],
     environment: dict,
+    watchlist: Sequence[dict] = (),
+    quota: Optional[dict] = None,
     now: Optional[datetime] = None,
 ) -> dict:
     now = now or datetime.now(timezone.utc).astimezone()
@@ -402,7 +528,9 @@ def build_pool_payload(
         "approved_commit": approved_commit,
         "universe": universe_block,
         "filters": filters,
+        "quota": dict(quota or {"crypto": DEFAULT_CRYPTO_QUOTA, "stock": DEFAULT_STOCK_QUOTA}),
         "selected": list(selected),
+        "watchlist": list(watchlist),
         "carried_over": list(carried_over),
         "pool": list(pool),
         "previous_pool": list(previous_pool),
@@ -456,6 +584,9 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p.add_argument("--min-conf", type=float, default=DEFAULT_MIN_CONF)
     p.add_argument("--window-days", type=int, default=DEFAULT_WINDOW_DAYS)
     p.add_argument("--pool-max-size", type=int, default=DEFAULT_POOL_MAX_SIZE)
+    p.add_argument("--crypto-quota", type=int, default=DEFAULT_CRYPTO_QUOTA)
+    p.add_argument("--stock-quota", type=int, default=DEFAULT_STOCK_QUOTA)
+    p.add_argument("--tech-api", default=None, help="技术分 API（默认 127.0.0.1:8771）")
     p.add_argument("--min-pool-size", type=int, default=MIN_POOL_SIZE)
     p.add_argument("--json", action="store_true", help="以 JSON 打印摘要")
     return p.parse_args(list(argv) if argv is not None else None)
@@ -466,6 +597,8 @@ def _emit(summary: dict, as_json: bool) -> None:
         print(json.dumps(summary, ensure_ascii=False, indent=2))
         return
     print(f"[币池] 季度={summary['as_of_quarter']} pool={','.join(summary['pool'])}")
+    watch = summary.get("watchlist") or []
+    print(f"[币池] 观察池（美股·仅展示/排名）={','.join(watch) if watch else '空'}")
     diff = summary["diff"]
     print(f"[币池] 新增={diff['added']} 剔除={diff['removed']} 持仓保护={diff['protected']}")
     if summary["degraded"]:
@@ -494,6 +627,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return EXIT_GATE
 
     r1_kept, r1_dropped = apply_r1(universe.members)
+    # 美股观察池：同 R1（OKX 支持 ∩ 马丁风控），但无估值覆盖 → R2 不施加
+    stocks_kept, stocks_dropped = apply_r1(universe.stocks)
+    stocks_kept, stock_r2_dropped, stock_val_degraded = apply_r2_stock(stocks_kept)
 
     val = _load_lib("valuation_reader").read_valuation(
         args.snapshot_dir or DEFAULT_SNAPSHOT_DIR, list(r1_kept)
@@ -502,6 +638,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     r3_kept, tech_info = apply_r3(
         r2_kept, args.shadow_dir, min_conf=args.min_conf, window_days=args.window_days
     )
+
+    # 技术分（美股排序专用）：v15-api 只读，失败 fail-open
+    tech_scores, tech_api_degraded = fetch_tech_scores(stocks_kept, args.tech_api)
 
     entries = []
     for coin in r3_kept:
@@ -513,11 +652,25 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "V": None if getattr(cv, "v", None) is None else round(float(cv.v), 6),
             }
         )
+    stock_entries = [
+        {"coin": coin, "tier": None, "V": None, "tech_conf": tech_scores.get(coin)}
+        for coin in stocks_kept
+    ]
     # 估值不可用（含中性兜底占位）时，不做估值排序：占位值不得决定名额归属（N6）
     val_unavailable = any(
         code in val_degraded for code in VAL_UNAVAILABLE_CODES + ("val_neutral_all",)
     )
-    selected_entries = apply_r4(entries, max_size=args.pool_max_size, by_tier=not val_unavailable)
+    # 总量上限仍是 --pool-max-size：两类配额之和不得超过它（超额按 crypto 优先钳制）
+    crypto_quota = max(0, min(args.crypto_quota, args.pool_max_size))
+    stock_quota = max(0, min(args.stock_quota, max(0, args.pool_max_size - crypto_quota)))
+    selected_entries, watchlist_entries = apply_r4_quota(
+        entries,
+        stock_entries,
+        crypto_quota=crypto_quota,
+        stock_quota=stock_quota,
+        by_tier=not val_unavailable,
+        tech_scores=tech_scores,
+    )
     selected = [e["coin"] for e in selected_entries]
 
     held = read_positions(args.state_path)
@@ -530,7 +683,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     diff = build_diff(previous_pool, pool, carried_over)
     degraded = (
-        tuple(universe.degraded) + tuple(val_degraded) + tuple(tech_info["degraded"]) + r5_degraded
+        tuple(universe.degraded)
+        + tuple(val_degraded)
+        + tuple(stock_val_degraded)
+        + tuple(tech_info["degraded"])
+        + tuple(tech_api_degraded)
+        + r5_degraded
     )
     host = _hostname()
     quarter = quarter_of()
@@ -539,12 +697,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "as_of_quarter": quarter,
         "pool": list(pool),
         "selected": selected_entries,
+        "watchlist": [e["coin"] for e in watchlist_entries],
+        "watchlist_detail": watchlist_entries,
         "carried_over": list(carried_over),
+        "quota": {"crypto": crypto_quota, "stock": stock_quota},
         "diff": diff,
         "degraded": list(dict.fromkeys(degraded)),
         "r1_dropped": r1_dropped,
         "r2_dropped": r2_dropped,
+        "stock_dropped": {**stocks_dropped, **stock_r2_dropped},
         "tech": {"phase": tech_info["phase"], "vetoed": tech_info["vetoed"]},
+        "tech_api": {"scores": tech_scores, "degraded": list(tech_api_degraded)},
         "environment": {
             "capital_mode": os.environ.get("V15_CAPITAL_MODE", "dynamic"),
             "host": host,
@@ -597,6 +760,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "declared": len(universe.members),
             "tradable": list(r1_kept),
             "dropped": r1_dropped,
+            "stocks_declared": len(universe.stocks),
+            "stocks_tradable": list(stocks_kept),
+            "stocks_dropped": {**stocks_dropped, **stock_r2_dropped},
         },
         filters={
             "valuation": {
@@ -610,8 +776,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "role": "veto_only",
                 "phase": "B" if tech_info["phase"] == "B" else "A_skip",
             },
+            "stock": {
+                "valuation": "not_applied",
+                "order": "tech_conf_desc",
+                "tech_source": "v15-api:/api/v15-ct/decisions",
+                "degraded": list(tech_api_degraded),
+            },
         },
         selected=selected_entries,
+        watchlist=watchlist_entries,
+        quota={"crypto": crypto_quota, "stock": stock_quota},
         carried_over=carried_over,
         pool=pool,
         previous_pool=recorded_previous,
@@ -639,10 +813,13 @@ __all__ = [
     "Universe",
     "apply_r1",
     "apply_r2",
+    "apply_r2_stock",
     "apply_r3",
     "apply_r4",
+    "apply_r4_quota",
     "apply_r5",
     "build_diff",
+    "fetch_tech_scores",
     "load_universe",
     "read_positions",
 ]

@@ -276,21 +276,33 @@ def build_valuation(snapshot_dir, coins):
 
 
 def load_pool_coins(pool_path=None):
-    """读 14 域动态币池 ``pool``（只读 JSON，不 import 14 域代码）。
+    """读 14 域动态币池：``pool``（交易池）+ ``watchlist``（美股观察池）。
 
-    池文件缺失/损坏 → ``([], reason)``，调用方回落 ``V15_COINS`` env。
+    返回 ``(coins, watchlist, reason)``；池文件缺失/损坏 → ``([], [], reason)``。
+    ``watchlist`` 只用于 P4 展示，**不进入** ``pool``（下单侧不读它）。
     """
     path = Path(pool_path or os.environ.get("V15_COIN_POOL_PATH") or DEFAULT_POOL_PATH)
     raw, err = _read_json(path)
     if raw is None:
-        return [], f"pool_{err}"
+        return [], [], f"pool_{err}"
     if not isinstance(raw, dict) or raw.get("schema") != POOL_SCHEMA:
-        return [], "pool_schema_mismatch"
+        return [], [], "pool_schema_mismatch"
     pool = raw.get("pool")
     if not isinstance(pool, list) or not pool:
-        return [], "pool_malformed"
+        return [], [], "pool_malformed"
     coins = [c.strip().upper() for c in pool if isinstance(c, str) and c.strip()]
-    return coins, None
+    watchlist = _coin_names(raw.get("watchlist"))
+    return coins, [c for c in watchlist if c not in set(coins)], None
+
+
+def _coin_names(raw):
+    """``watchlist`` 宽松解析：元素可为字符串或 ``{"coin": ...}`` 字典。"""
+    if not isinstance(raw, list):
+        return []
+    items = [it.get("coin") if isinstance(it, dict) else it for it in raw]
+    return list(
+        dict.fromkeys(str(c).strip().upper() for c in items if isinstance(c, str) and c.strip())
+    )
 
 
 def _latest_shadow_line(shadow_dir):
@@ -363,14 +375,15 @@ def _rows_from_decisions(decisions, coins):
         conf = item.get("confidence")
         if not isinstance(conf, (int, float)):
             continue
-        rows.append(
-            {
-                "symbol": symbol,
-                "tech_conf": int(conf),
-                "tech_tier": item.get("tier"),
-                "tech_main": item.get("trend_signal") or item.get("action"),
-            }
-        )
+        row = {
+            "symbol": symbol,
+            "tech_conf": int(conf),
+            "tech_tier": item.get("tier"),
+            "tech_main": item.get("trend_signal") or item.get("action"),
+        }
+        if isinstance(item.get("asset_class"), str):
+            row["asset_class"] = item["asset_class"]
+        rows.append(row)
     return rows
 
 
@@ -415,13 +428,15 @@ def build_payload():
     allocation = build_allocation(alloc_path)
 
     # 币集合：14 域动态币池为 SSoT；池不可用时回落 V15_COINS env（本地无池常态）
-    coins, _pool_err = load_pool_coins()
+    coins, watchlist, _pool_err = load_pool_coins()
     if not coins:
         coins_env = os.environ.get("V15_COINS", "BTC,ETH,SOL,UNI,LINK,ZEC,HYPE,AVAX,ADA")
         coins = [c.strip().upper() for c in coins_env.split(",") if c.strip()]
+        watchlist = []
 
     valuation = build_valuation(snapshot_dir, coins)
-    technical = build_technical(shadow_dir, coins=coins)
+    # P4 技术排名：交易池 + 美股观察池（观察池仅展示，不影响下单）
+    technical = build_technical(shadow_dir, coins=list(coins) + list(watchlist))
 
     reasons = []
     for _block, code in (

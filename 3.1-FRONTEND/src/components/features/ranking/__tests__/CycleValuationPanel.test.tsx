@@ -216,4 +216,40 @@ describe('CycleValuationPanel', () => {
     expect(screen.getByTestId('cv-reason-p2')).toHaveTextContent('alloc_missing');
     expect(screen.getByText(ALLOC_NOTE)).toBeInTheDocument();
   });
+
+  it('P4 渲染资产类别徽标（美股/币），缺省时不渲染', async () => {
+    viewMock.mockResolvedValue(
+      view({
+        technical: {
+          status: 'ok',
+          reason: null,
+          as_of: null,
+          coins: [
+            {
+              symbol: 'NVDA',
+              tech_conf: 88,
+              tech_tier: 'A',
+              tech_main: 'macd_bull',
+              asset_class: 'us_stock',
+            },
+            {
+              symbol: 'BTC',
+              tech_conf: 70,
+              tech_tier: 'B',
+              tech_main: 'rsi_neutral',
+              asset_class: 'crypto',
+            },
+            { symbol: 'ETH', tech_conf: 60, tech_tier: 'C', tech_main: 'x' },
+          ],
+          total_ranked: 3,
+        },
+      }),
+    );
+    phasesMock.mockResolvedValue(PHASES);
+    wrap();
+
+    await waitFor(() => expect(screen.getByText('NVDA')).toBeInTheDocument());
+    const badges = screen.getAllByTestId('cv-asset-class').map(el => el.textContent);
+    expect(badges).toEqual(['美股', '币']); // ETH 无 asset_class → 不渲染徽标
+  });
 });

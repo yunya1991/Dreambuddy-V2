@@ -172,3 +172,27 @@ def test_passthrough_fields(tmp_path):
     assert pool.selected == ("SOL", "BTC", "ETH")
     assert pool.carried_over == ("ZEC",)
     assert pool.generated_at == "2026-12-21T11:00:00+08:00"
+
+
+# ⑨ 美股观察池：只解析、不入 pool（A27/A28）
+def test_watchlist_parsed_but_never_enters_pool(tmp_path):
+    from lib.coin_pool_loader import load_coin_pool
+
+    p = _pool_file(
+        tmp_path,
+        watchlist=[
+            {"coin": "NVDA", "asset_class": "us_stock", "rank": 1, "tech_conf": 78},
+            {"coin": "AMD", "asset_class": "us_stock", "rank": 2, "tech_conf": 61},
+        ],
+    )
+    pool = load_coin_pool(p, _universe(tmp_path), now=NOW)
+    assert pool.watchlist == ("NVDA", "AMD")
+    assert "NVDA" not in pool.pool
+    assert "AMD" not in pool.pool
+
+
+def test_watchlist_defaults_empty(tmp_path):
+    from lib.coin_pool_loader import load_coin_pool
+
+    pool = load_coin_pool(_pool_file(tmp_path), _universe(tmp_path), now=NOW)
+    assert pool.watchlist == ()

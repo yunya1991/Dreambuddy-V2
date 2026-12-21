@@ -26,6 +26,7 @@ BASE_DIR = Path(__file__).parent.parent
 sys.path.insert(0, str(BASE_DIR / "core"))
 sys.path.insert(0, str(BASE_DIR / "lib"))
 
+import symbol_mapper  # noqa: E402
 from capital_manager import (  # noqa: E402
     calculate_capital_allocation,
     calculate_single_position_cost,
@@ -50,25 +51,49 @@ _decisions_cache = {"ts": 0.0, "coins": (), "payload": None}
 
 
 def _decisions_coins():
-    """返回 ``(coins, source)``：动态币池优先（SSoT），池不可用回落内置 8 币。"""
+    """返回 ``(coins, source)``：交易池 + 美股观察池（去重，池在前）。
+
+    观察池（``watchlist``）只做展示/排名，**不进入下单链路**
+    （下单侧 ``COINS`` 只读 ``pool``，见 ``token_pool_loader``）。
+    """
     try:
         pool = load_coin_pool()
         if pool is not None and pool.pool:
-            return list(pool.pool), "pool"
+            coins = list(pool.pool)
+            coins.extend(c for c in pool.watchlist if c not in set(coins))
+            return coins, "pool"
     except Exception:
         pass
     return list(DEFAULT_DECISION_COINS), "default"
 
 
+def _is_stock(coin):
+    """美股代币判定（symbol_mapper 为唯一口径，未知币种按加密处理）。"""
+    try:
+        return symbol_mapper.get_category(coin) == symbol_mapper.AssetCategory.STOCK
+    except Exception:
+        return False
+
+
+def _asset_class(coin):
+    return "us_stock" if _is_stock(coin) else "crypto"
+
+
+def _inst_id(coin):
+    """决策用交易对：美股只有永续（``-USDT-SWAP``），加密沿用现货（``-USDT``）。"""
+    return f"{coin}-USDT-SWAP" if _is_stock(coin) else f"{coin}-USDT"
+
+
 def _compute_decision(coin):
     """单币决策（异常一律降级为 WAIT，不抛给 HTTP 层）。"""
     try:
-        result = v15_decision(f"{coin}-USDT")
+        result = v15_decision(_inst_id(coin))
         coin_params = get_coin_strategy_params(coin, "LONG")
         stop_loss = coin_params.get("stop_loss", {})
         vol_params = coin_params.get("vol_params", {})
         return {
             "symbol": coin,
+            "asset_class": _asset_class(coin),
             "action": result.get("action", "WAIT"),
             "confidence": result.get("confidence", 0),
             "tier": result.get("tier"),
@@ -85,6 +110,7 @@ def _compute_decision(coin):
     except Exception:
         return {
             "symbol": coin,
+            "asset_class": _asset_class(coin),
             "action": "WAIT",
             "confidence": 0,
             "tier": None,
@@ -198,7 +224,10 @@ class V15APIHandler(BaseHTTPRequestHandler):
                 self._handle_backtest(coin)
 
             elif path == "/api/v15-ct/decisions":
-                self._handle_decisions()
+                # 可选 ?symbols=A,B,C（刷池脚本按候选集取技术分，与池内容解耦）
+                raw_symbols = (params.get("symbols") or [""])[0]
+                symbols = [s.strip().upper() for s in raw_symbols.split(",") if s.strip()]
+                self._handle_decisions(symbols or None)
 
             elif path == "/api/v15-ct/account-overview":
                 self._handle_account_overview()
@@ -504,8 +533,11 @@ class V15APIHandler(BaseHTTPRequestHandler):
         except Exception as e:
             self._send_json({"error": str(e)})
 
-    def _handle_decisions(self):
-        coins, coins_source = _decisions_coins()
+    def _handle_decisions(self, symbols=None):
+        if symbols:
+            coins, coins_source = list(symbols), "query"
+        else:
+            coins, coins_source = _decisions_coins()
         now = time.time()
         cached = _decisions_cache
         if (

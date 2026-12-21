@@ -265,6 +265,28 @@ class SymbolMapper:
                 1.0,
                 "2025-06-05",
             ),  # Bitmine (BTC矿企, 微型股市值~$15M)
+            # ── 40 域 asset_universe.json 的 us_stock 宽池补齐（28 只）──
+            ("AMD", "Advanced Micro Devices", 0.01, 0.01, 1.0, "1972-09-27"),
+            ("AVGO", "Broadcom", 0.01, 0.01, 1.0, "2009-08-06"),
+            ("TSM", "Taiwan Semiconductor", 0.01, 0.01, 1.0, "1997-10-08"),
+            ("ASML", "ASML Holding", 0.01, 0.01, 1.0, "1995-03-14"),
+            ("ARM", "Arm Holdings", 0.01, 0.01, 1.0, "2023-09-14"),
+            ("AAPL", "Apple", 0.01, 0.01, 1.0, "1980-12-12"),
+            ("MSFT", "Microsoft", 0.01, 0.01, 1.0, "1986-03-13"),
+            ("META", "Meta Platforms", 0.01, 0.01, 1.0, "2012-05-18"),
+            ("NFLX", "Netflix", 0.01, 0.01, 1.0, "2002-05-23"),
+            ("TSLA", "Tesla", 0.01, 0.01, 1.0, "2010-06-29"),
+            ("GS", "Goldman Sachs", 0.01, 0.01, 1.0, "1999-05-04"),
+            ("JPM", "JPMorgan Chase", 0.01, 0.01, 1.0, "1969-03-05"),
+            ("V", "Visa", 0.01, 0.01, 1.0, "2008-03-19"),
+            ("BRKB", "Berkshire Hathaway B", 0.01, 0.01, 1.0, "1996-05-09"),
+            ("IBKR", "Interactive Brokers", 0.01, 0.01, 1.0, "2007-05-04"),
+            ("HOOD", "Robinhood", 0.01, 0.01, 1.0, "2021-07-29"),
+            ("XOM", "Exxon Mobil", 0.01, 0.01, 1.0, "1970-01-02"),
+            ("CVX", "Chevron", 0.01, 0.01, 1.0, "1970-01-02"),
+            ("OXY", "Occidental Petroleum", 0.01, 0.01, 1.0, "1970-01-02"),
+            ("GE", "General Electric", 0.01, 0.01, 1.0, "1970-01-02"),
+            ("DELL", "Dell Technologies", 0.01, 0.01, 1.0, "2018-12-28"),
         ]
         for sym, name, lot, tick, ctval, ld in us_stocks:
             self.register(

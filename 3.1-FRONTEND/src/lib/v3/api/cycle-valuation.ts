@@ -48,6 +48,8 @@ export interface CycleValuationTechRow {
   tech_conf: number | null;
   tech_tier: string | null;
   tech_main: string | null;
+  /** 资产类别：`us_stock`＝美股代币（仅展示，不进 V15 下单）；`crypto`＝加密 */
+  asset_class?: string | null;
 }
 
 export interface CycleValuationTechBlock {

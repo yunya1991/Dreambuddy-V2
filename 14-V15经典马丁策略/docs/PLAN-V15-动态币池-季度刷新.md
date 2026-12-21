@@ -155,3 +155,18 @@ T1 ──┬── T2 ── T3 ── T6
 | 影子期未开始导致 R3 永远阶段 A | 属预期；影子覆盖满 20 交易日后自动切 B |
 
 **回退**：`--rollback <quarter>` 或直接删除池文件（loader 自动回落 env，行为回到今天）。
+
+---
+
+## 六 · T7 美股代币观察池（v0.5 增补）
+
+| 任务 | 内容 | 验收 | 状态 |
+|---|---|---|---|
+| T7.1 | `symbol_mapper` 补齐 `us_stock` 28 只（21 只新增，LARGE + 股票本体上市日 + lot/tick 0.01） | `is_supported(okx)` 28/28 | 完成 |
+| T7.2 | `refresh_coin_pool`：`Universe.stocks`、`apply_r2_stock`（`val_uncovered`）、`fetch_tech_scores`（fail-open） | A25/A26/A28 | 完成 |
+| T7.3 | `apply_r4_quota`：crypto 15 / stock 5，溢出互相补位，总量 ≤ `pool_max_size`；`watchlist` 只写美股 | A27/P4 无关（不动资金口径） | 完成 |
+| T7.4 | `coin_pool_loader` 解析 `watchlist`（只读）；`v15_api_server._decisions_coins` 并集 + `asset_class` + 股票走 `-USDT-SWAP` + `?symbols=` | watchlist 不进 `COINS`（回归） | 完成 |
+| T7.5 | `v15_cycle_valuation`：`load_pool_coins` 返回 `(pool, watchlist, reason)`，P3 只加密、P4 并集；前端 P4 徽标 | 前端 6 例 + tsc | 完成 |
+| T7.6 | 云端 `--dry-run` 比对 → `--apply` → 重启 v15-api → 前端 P4 出现美股 | 云端验收 | 待执行 |
+
+**回退**：`--stock-quota 0` 重跑即清空 `watchlist`（不必改代码）；`--rollback <quarter>` 恢复旧池。
