@@ -81,7 +81,8 @@ def load_series(dal: Path, source: str, ticker: str) -> dict[str, float]:
     try:
         rows = conn.execute(
             "select timestamp, metric_value from mm_metrics "
-            "where source in ('yahoo_long','yfinance','fred','okx') and sub_category=? "
+            "where source in ('yahoo_long','yfinance','fred','okx','sina_us','okx_tokenized') "
+            "and sub_category=? "
             "and metric_name in ('value','close_usd','price','close') "
             "and metric_value is not null order by timestamp",
             (ticker,),

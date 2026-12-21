@@ -101,13 +101,15 @@ L1 多维数据层（推演基础）        L2 周期框架层（推演框架）
 
 | 项 | 内容 |
 |---|---|
-| 新数据源 | yfinance（经 `yahoo_long` 回填）：板块 ETF 11 + 龙头 20 |
-| 采集位置 | `18-数据获取中心/data_center/cli/backfill_yahoo_series_to_dal.py` 的 `DEFAULT_SYMBOLS`（不改采集框架，只加标的） |
+| 新数据源 | 三源兜底链：`yahoo`（yfinance）→ `sina`（新浪美股日 K）→ `okx`（代币化美股） |
+| 采集位置 | `18-数据获取中心/data_center/cli/backfill_yahoo_series_to_dal.py`（`--sources yahoo,sina,okx`） |
 | 频率 | 日频收盘；`period="max"` 首次全量 |
-| 落库 | `mm_metrics(source='yahoo_long', sub_category=<ticker>, metric_name='close')`（**不是** `yfinance/close_usd`，后者是 5 日快照，二者互不覆盖） |
-| 回填 | 幂等 `INSERT OR REPLACE`，主键 `(source, sub_category, metric_name, timestamp)` |
+| 落库（按源留痕，**不混写**） | `yahoo_long` / `sina_us` / `okx_tokenized`，均 `metric_name='close'`，`INSERT OR REPLACE` 幂等 |
+| **为什么必须三源** | 2026-12-21 实测：Yahoo 对云端出口 IP 整段 `429 Too Many Requests`，39 标的全部 0 行；单源方案在云端不可用 |
+| sina 实测覆盖 | XLK 5525 行（2005→今）、XLE 6529（2001）、COPX 4193（2010）、NVDA 5831（1999）、CAT 11779（1980）、CEG 1225（2022） |
+| okx 实测覆盖 | 仅 `XAAPL/XMSFT/XNVDA/XTSLA` 四个现货对，历史自 2025-12 起 → 只作最后兜底，**不可用于回测** |
 | 执行位置 | **仅云端** `sudo -n -u luke`，写前自动 `.backup`；本地只 `--dry-run` |
-| 风险 | yfinance 非官方、限频、可能断供 → 必须 `degraded` 不阻塞主链 |
+| 风险 | 三源都可能限频/改版 → 单标的失败必须 `degraded` 不阻塞其他标的 |
 
 ---
 

@@ -96,7 +96,10 @@ def test_main_all_failed_returns_nonzero(tmp_path, monkeypatch):
     def boom(*_a, **_k):
         raise RuntimeError("network down")
 
+    # 三源兜底链全部打挂（只看 yahoo 已不足以表达「全失败」）
     monkeypatch.setattr(mod, "_fetch", boom)
+    monkeypatch.setattr(mod, "_fetch_sina", boom)
+    monkeypatch.setattr(mod, "_fetch_okx", boom)
     dst = make_db(tmp_path)
     rc = mod.main(
         ["--symbols", "SPY", "GLD", "--apply", "--no-backup", "--dst", str(dst), "--sleep", "0"]
