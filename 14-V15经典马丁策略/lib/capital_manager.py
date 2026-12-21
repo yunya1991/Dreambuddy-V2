@@ -568,8 +568,10 @@ def calculate_per_coin_allocation(
     if V15_MAX_POSITION_USD > 0:
         _cap_margin = V15_MAX_POSITION_USD / LEVERAGE if LEVERAGE > 0 else V15_MAX_POSITION_USD
     if V15_MAX_TOTAL_NOTIONAL_USD > 0:
-        # 已用名义为近似口径：V15 已扣保证金 × 杠杆（不含浮盈亏、不含外部策略仓位）
-        _used_notional = float(pool_info["v15_used_deducted"]) * LEVERAGE
+        # 已用名义优先按 state 里实际开仓保证金估算；无 state 时退回预算扣减口径
+        _used_notional = _calc_v15_open_notional(v15_state_positions)
+        if _used_notional <= 0:
+            _used_notional = float(pool_info["v15_used_deducted"]) * LEVERAGE
         _rest_notional = V15_MAX_TOTAL_NOTIONAL_USD - _used_notional
         if _rest_notional <= 0:
             _cap_msg = (
@@ -765,6 +767,36 @@ def _calc_v15_used_from_state(v15_state_positions) -> float:
                     total += float(v)
             except Exception:
                 continue
+        return max(0.0, total)
+    except Exception:
+        return 0.0
+
+
+def _calc_v15_open_notional(v15_state_positions) -> float:
+    """T9 总名义闸用「已用名义」：按实际开仓保证金 × LEVERAGE 估算。
+
+    与 `_calc_v15_used_from_state`（用 per_coin_budget，口径为预算扣减）刻意分离：
+    per_coin_budget 是钳制前的预算值，直接乘杠杆会把已用名义放大数倍，
+    导致设了总额上限后其它币永远 skip（云端 2026-12-21 实测）。缺失时回退 0。
+    """
+    if not v15_state_positions:
+        return 0.0
+    try:
+        total = 0.0
+        iterator = (
+            v15_state_positions.values()
+            if isinstance(v15_state_positions, dict)
+            else iter(v15_state_positions)
+        )
+        for pos in iterator:
+            if not isinstance(pos, dict):
+                continue
+            _base = float(pos.get("base_usd", 0) or 0)
+            if _base > 0:
+                total += _base * LEVERAGE
+                continue
+            if float(pos.get("sz", 0) or 0) > 0:
+                total += float(pos.get("per_coin_budget", 0) or 0) * LEVERAGE
         return max(0.0, total)
     except Exception:
         return 0.0

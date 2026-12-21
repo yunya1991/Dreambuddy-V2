@@ -157,6 +157,25 @@ class TestT9PositionCap:
         for k in _ALLOC_NUMERIC_KEYS:
             assert off[k] == huge[k], f"未设上限与上限不生效应等价: {k} {off[k]} != {huge[k]}"
 
+    def test_t9_4b_total_notional_uses_actual_open_margin(self):
+        """T9-4b: 已用名义按实际开仓保证金算，不能用钳制前的 per_coin_budget（云端踩坑）。"""
+        cm = _reload_cm({"V15_MAX_POSITION_USD": "20", "V15_MAX_TOTAL_NOTIONAL_USD": "100"})
+        cm._resolve_capital_budget = lambda: _cap()
+        # ETH 实际 4 保证金(=20 名义) 但 per_coin_budget 是钳制前 303.46
+        state = {"ETH": {"base_usd": 4.0, "sz": 0.09, "per_coin_budget": 303.46}}
+        alloc = cm.calculate_per_coin_allocation(
+            "SOL",
+            confidence=65,
+            elder_ray=None,
+            pos_count_override=1,
+            v15_used_usd=303.46,
+            v15_state_positions=state,
+        )
+        assert (
+            alloc["allowed"] is True
+        ), f"已用名义应按 4×5=20 计（剩余 80），实际 reason={alloc.get('reason')}"
+        assert alloc["degraded"] == ["capped_by_max_position"], alloc.get("degraded")
+
     def test_t9_4_total_notional_exhausted_skips(self):
         """T9-4: 总名义被其他持仓占满 → allowed=False + capped_by_total_notional。"""
         cm = _reload_cm({"V15_MAX_POSITION_USD": "0", "V15_MAX_TOTAL_NOTIONAL_USD": "100"})
