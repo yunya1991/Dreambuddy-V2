@@ -23,6 +23,7 @@ sys.path.insert(
 )  # noqa: guard-sys-path — 同域 scripts 内导入，非跨域
 
 import cycle_predict_core as core
+import cycle_score_core as score
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_REALTIME = ROOT / "cycle_realtime.json"
@@ -194,6 +195,160 @@ def build_cross_section(dal: Path, tickers: list[str], pool: str) -> dict:
         "items": items,
         "note": "截面排序只表示相对强弱，不构成方向预测（同相位样本不足，禁止给 pred）",
     }
+
+
+# ── 五维评分（PLAN-64 V1）────────────────────────────────────────
+
+# SPEC-64 §3.3 相位动态计权（冻结在代码里，改必须升 params_version）
+DIM_WEIGHTS_BY_PHASE = {
+    "active_restock": {"cycle": 0.30, "fund": 0.25, "tech": 0.15, "senti": 0.15, "macro": 0.15},
+    "passive_restock": {"cycle": 0.30, "fund": 0.15, "tech": 0.20, "senti": 0.20, "macro": 0.15},
+    "active_destock": {"cycle": 0.30, "fund": 0.20, "tech": 0.15, "senti": 0.20, "macro": 0.15},
+    "passive_destock": {"cycle": 0.25, "fund": 0.15, "tech": 0.15, "senti": 0.20, "macro": 0.25},
+}
+# 维度 → (源, 标的, 是否反转)。反转=「数值越高越差」（利率、信用利差）。
+FACTOR_INPUTS = {
+    "fund": [("fred", "BUSINV", False), ("fred", "ISRATIO", False), ("fred", "INDPRO", False)],
+    "tech": [("fred", "NASDAQCOM", False), ("fred", "DCOILWTICO", False)],
+    "macro": [
+        ("fred", "T10Y2Y", False),
+        ("fred", "DFII10", True),
+        ("fred", "WALCL", False),
+        ("fred", "BAMLH0A0HYM2", True),
+    ],
+}
+
+
+def _monthly_series(dal: Path, source: str, ticker: str) -> list[tuple[str, float]]:
+    series = load_series(dal, source, ticker)
+    return sorted(series.items())
+
+
+def _indicator_z_history(dal: Path, source: str, ticker: str, *, momentum: bool) -> dict:
+    rows = _monthly_series(dal, source, ticker)
+    if len(rows) < 12:
+        return {}
+    months = [m for m, _ in rows]
+    values = [v for _, v in rows]
+    if momentum:  # 技术维度用 12 月动量，而非价格水平
+        values = [
+            math.log(values[i] / values[i - 12]) if i >= 12 and values[i - 12] > 0 else values[i]
+            for i in range(len(values))
+        ]
+    z = score.rolling_robust_z(values)
+    return {m: zv for m, zv in zip(months, z, strict=True) if zv is not None}
+
+
+def build_dim_history(dal: Path) -> dict:
+    """一次性把各维指标的历史稳健 z 算出来，供当期打分与案例检索共用。"""
+    hist: dict[str, dict[str, dict[str, float]]] = {}
+    for dim, items in FACTOR_INPUTS.items():
+        per_ticker = {}
+        for source, ticker, invert in items:
+            z = _indicator_z_history(dal, source, ticker, momentum=(dim == "tech"))
+            if z:
+                per_ticker[ticker] = {m: (-v if invert else v) for m, v in z.items()}
+        hist[dim] = per_ticker
+    return hist
+
+
+def dims_at(hist: dict, month: str) -> dict:
+    """给定月份，合成五维分数（维内加权中位数）；周期位置维由相位角给出。"""
+    out: dict[str, dict] = {}
+    for dim in ("fund", "tech", "macro"):
+        per_ticker = hist.get(dim) or {}
+        scores = {tk: score.tanh_score(series.get(month)) for tk, series in per_ticker.items()}
+        out[dim] = score.dimension_score(scores, {})
+    out["senti"] = {"score": None, "coverage_ratio": 0.0}
+    return out
+
+
+def build_factors_now(dal: Path, realtime: dict, hist: dict | None = None) -> dict:
+    """当期五维评分 + 综合分。周期位置维来自相位角（cos 映射，非拟合系数）。"""
+    kitchin = realtime["layers"]["kitchin"]
+    angle = kitchin.get("phase_angle_deg")
+    hist = hist if hist is not None else build_dim_history(dal)
+    as_of = kitchin.get("phase_since") or realtime.get("data_cutoff", "")[:7]
+    dims = dims_at(hist, as_of)
+    if angle is not None:
+        dims["cycle"] = {
+            "score": round(math.cos(math.radians(angle)), 4),
+            "coverage_ratio": 1.0,
+            "source": "phase_angle_deg",
+        }
+    else:
+        dims["cycle"] = {"score": None, "coverage_ratio": 0.0}
+    weights = DIM_WEIGHTS_BY_PHASE.get(kitchin.get("phase"), DIM_WEIGHTS_BY_PHASE["active_restock"])
+    live = {k: v["score"] for k, v in dims.items() if v.get("score") is not None}
+    wsum = sum(weights[k] for k in live)
+    composite = None if not wsum else round(sum(live[k] * weights[k] for k in live) / wsum, 4)
+    return {
+        "as_of_month": as_of,
+        "dims": dims,
+        "weights_used": {k: weights[k] for k in live},
+        "weights_renormalized": round(wsum, 4) < 1.0,
+        "composite": composite,
+        "note": "周期位置维由 phase_angle_deg 的 cos 映射；情绪维当前无 mm_metrics 序列，记 null 不插值",
+    }
+
+
+def build_h_calibration(dal: Path, realtime: dict, assets: list[str], *, horizon: int = 6) -> dict:
+    """用 in_sample 已结束段建案例库并标定核带宽 h（SPEC-64 §5.3.1）。"""
+    hist = build_dim_history(dal)
+    episodes, _ = kitchin_episodes(realtime)
+    if len(episodes) < 6:
+        return {
+            "h_used": 0.35,
+            "h_calibrated": False,
+            "reason": "case_library_too_small",
+            "n_cases": len(episodes),
+            "candidates_evaluated": [],
+        }
+    asset = assets[0]
+    proxy = ASSET_PROXY.get(asset) or ("fred", "NASDAQCOM")
+    series = load_series(dal, proxy[0], proxy[1])
+    cases = []
+    for ep in episodes:
+        start = ep["from_month"]
+        ret = forward_return(series, start, horizon)
+        if ret is None:
+            continue
+        dims = {k: v["score"] for k, v in dims_at(hist, start).items()}
+        if all(v is None for v in dims.values()):
+            continue
+        cases.append({"month": start, "dims": dims, "return": ret, "dir": ep.get("direction")})
+    if len(cases) < 6:
+        return {
+            "h_used": 0.35,
+            "h_calibrated": False,
+            "reason": "case_forward_return_missing",
+            "n_cases": len(cases),
+            "candidates_evaluated": [],
+        }
+    span = max(month_index(c["month"]) for c in cases) - min(month_index(c["month"]) for c in cases)
+    now_dims = {k: v["score"] for k, v in build_factors_now(dal, realtime, hist)["dims"].items()}
+    for case in cases:
+        case["sim"] = score.similarity(
+            now_dims,
+            case["dims"],
+            now_age=0.0,
+            case_age=0.0,
+            dir_match=True,
+            now_t=0.0,
+            case_t=float(month_index(case["month"])),
+            span=float(span) if span else 0.0,
+        )
+    usable = [c for c in cases if c.get("sim") is not None]
+    usable.sort(key=lambda c: c["month"])
+    folds = []
+    for i in range(len(usable)):
+        train = [c for j, c in enumerate(usable) if j != i]
+        folds.append({"train": train, "test": usable[i]})
+    got = score.calibrate_h(folds)
+    got["n_cases"] = len(usable)
+    got["assets_used"] = [asset]
+    got["horizon_months"] = horizon
+    return got
 
 
 # ── 段落与会话 ───────────────────────────────────────────────────
@@ -397,6 +552,8 @@ def build_predict(realtime: dict, alloc: dict, dal: Path) -> dict:
     tilt = build_tilt(alloc, next_phase, assets)
 
     status = "ok" if residual else "degraded"
+    factors_now = build_factors_now(dal, realtime)
+    h_calibration = build_h_calibration(dal, realtime, assets)
     if layer.get("state") in ("provisional",):
         warnings.append("phase_state_provisional")
 
@@ -490,6 +647,8 @@ def build_predict(realtime: dict, alloc: dict, dal: Path) -> dict:
         "asset_view": asset_view,
         "sector_cross_section": build_cross_section(dal, SECTOR_PROXIES, "sector"),
         "leader_cross_section": build_cross_section(dal, LEADER_PROXIES, "leader"),
+        "factors_now": factors_now,
+        "h_calibration": h_calibration,
         "switch_nodes": nodes,
         "transition_matrix": tm,
         "allocation_tilt": tilt,

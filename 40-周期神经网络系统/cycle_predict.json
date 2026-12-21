@@ -255,6 +255,421 @@
       "tier": "insufficient"
     }
   },
+  "sector_cross_section": {
+    "pool": "sector",
+    "method": "cross_section",
+    "rank_by": "ret_6m",
+    "n": 11,
+    "n_scored": 0,
+    "items": [
+      {
+        "ticker": "XLK",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "XLE",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "XLB",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "XLI",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "XLV",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "XLF",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "XLU",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "XLP",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "XLY",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "XLC",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "COPX",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      }
+    ],
+    "note": "截面排序只表示相对强弱，不构成方向预测（同相位样本不足，禁止给 pred）"
+  },
+  "leader_cross_section": {
+    "pool": "leader",
+    "method": "cross_section",
+    "rank_by": "ret_6m",
+    "n": 20,
+    "n_scored": 1,
+    "items": [
+      {
+        "ticker": "AMD",
+        "source": "yahoo_long",
+        "months": 10,
+        "ret_3m": -0.1869,
+        "ret_6m": -0.081,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": 1
+      },
+      {
+        "ticker": "NVDA",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "MSFT",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "AAPL",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "GOOGL",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "AMZN",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "META",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "TSLA",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "AVGO",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "MU",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "ANET",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "FCX",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "AA",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "NEM",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "VST",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "CEG",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "LLY",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "XOM",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "CVX",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      },
+      {
+        "ticker": "CAT",
+        "source": null,
+        "months": 0,
+        "ret_3m": null,
+        "ret_6m": null,
+        "ret_12m": null,
+        "tier": "insufficient",
+        "rank": null
+      }
+    ],
+    "note": "截面排序只表示相对强弱，不构成方向预测（同相位样本不足，禁止给 pred）"
+  },
+  "factors_now": {
+    "as_of_month": "2024-05",
+    "dims": {
+      "fund": {
+        "score": 0.325,
+        "coverage_ratio": 1.0
+      },
+      "tech": {
+        "score": 0.1296,
+        "coverage_ratio": 1.0
+      },
+      "macro": {
+        "score": -0.3305,
+        "coverage_ratio": 1.0
+      },
+      "senti": {
+        "score": null,
+        "coverage_ratio": 0.0
+      },
+      "cycle": {
+        "score": 0.8064,
+        "coverage_ratio": 1.0,
+        "source": "phase_angle_deg"
+      }
+    },
+    "weights_used": {
+      "fund": 0.25,
+      "tech": 0.15,
+      "macro": 0.15,
+      "cycle": 0.3
+    },
+    "weights_renormalized": true,
+    "composite": 0.3447,
+    "note": "周期位置维由 phase_angle_deg 的 cos 映射；情绪维当前无 mm_metrics 序列，记 null 不插值"
+  },
+  "h_calibration": {
+    "h_used": 0.35,
+    "h_calibrated": false,
+    "n_eff_median": null,
+    "cv_mae": null,
+    "candidates_evaluated": [
+      {
+        "h": 0.1,
+        "folds_used": 10,
+        "mae": 0.077992,
+        "n_eff_median": 6.731
+      },
+      {
+        "h": 0.15,
+        "folds_used": 10,
+        "mae": 0.077677,
+        "n_eff_median": 7.655
+      },
+      {
+        "h": 0.2,
+        "folds_used": 10,
+        "mae": 0.077484,
+        "n_eff_median": 8.128
+      },
+      {
+        "h": 0.25,
+        "folds_used": 10,
+        "mae": 0.077353,
+        "n_eff_median": 8.395
+      },
+      {
+        "h": 0.35,
+        "folds_used": 10,
+        "mae": 0.07719,
+        "n_eff_median": 8.663
+      },
+      {
+        "h": 0.5,
+        "folds_used": 10,
+        "mae": 0.077056,
+        "n_eff_median": 8.826
+      }
+    ],
+    "reason": "no_candidate_met_n_eff_band",
+    "n_cases": 10,
+    "assets_used": [
+      "CASH"
+    ],
+    "horizon_months": 6
+  },
   "switch_nodes": [
     {
       "cycle": "kitchin",

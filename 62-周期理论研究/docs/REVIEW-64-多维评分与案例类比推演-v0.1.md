@@ -218,3 +218,40 @@
 
 
 
+
+---
+
+## 10. V1 实施记录与两处规范冲突（2026-12-21）
+
+### 10.1 落地内容
+
+| 项 | 位置 | 状态 |
+|---|---|---|
+| 五维评分核心（滚动稳健 z → tanh → 维内加权中位数） | `40/scripts/cycle_score_core.py` | ✅ 18 项单测 |
+| 相似度（0.70/0.15/0.10/0.05） | 同上 `similarity()` | ✅ |
+| 核加权 + 双轨（equal / kernel）+ `n_eff` + `band80` | 同上 `analog_predict()` | ✅ |
+| `h` 标定（blocked，`n_eff` 中位数 ∈[4,6]，MAE 最小，兜底 0.35） | 同上 `calibrate_h()` | ✅ |
+| 当期五维打分 + 综合分 | `cycle_predict.build_factors_now()` | ✅ 产物 `factors_now` |
+| h 标定（真实 in_sample 案例） | `cycle_predict.build_h_calibration()` | ✅ 产物 `h_calibration` |
+
+### 10.2 冲突一：0.5σ 地板与「中档 0.3σ」重叠
+
+SPEC §5.3 同时给出「中档 ≥0.3σ」与「无方向 |pred|<0.5σ」，在 `[0.3σ, 0.5σ)` 冲突。
+**取保守解**：0.5σ 地板优先，该区间判「无方向」，理由是不在噪声带给方向。已写入 `strength_grade()` docstring 与单测。
+
+### 10.3 冲突二：`n_eff ∈[4,6]` 在 n=10 的案例库上结构性不可达
+
+实跑：`n_cases=10`，六个候选 h 的 `n_eff_median` 全在 **6.73–8.83**，无一落入 [4,6]，故 `h_calibrated=false`、回退 `h=0.35`。
+
+原因不是标定失败，而是**样本密度不够**：leave-one-out 的 train=9，而相似度被「相位年龄 0.15 + 方向二值 0.10」两项拉平（同相位段年龄恒等），`sim` 分布过窄 → 核权重几乎均匀 → `n_eff≈n`。
+
+**结论**：`variant_selected` 恒为 `equal`，与 SPEC §5.3.0「默认等权、仅 holdout 证优才切 kernel」一致；`[4,6]` 这个带宽约束要等案例库扩到 ≥30 段（多资产、多相位）才有意义。**不调低带宽去凑通过**。
+
+### 10.4 当期实跑结果（2026-12）
+
+```
+fund +0.325(cov 1.0) | tech +0.130(cov 1.0) | macro −0.331(cov 1.0)
+senti  null(cov 0.0)  | cycle +0.806(phase_angle 36.25°)
+composite 0.3447（权重按相位 active_restock 归一化，w_sum=0.85）
+```
+情绪维为 null 是因为 `fear_greed` / `etf_flow` 不在 `mm_metrics`，`load_series` 取不到；**按 SPEC 不插值**，权重自动重归一化并标 `weights_renormalized=true`。
