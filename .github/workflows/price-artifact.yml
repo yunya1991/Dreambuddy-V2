@@ -43,7 +43,9 @@ jobs:
         run: |
           git config user.name "price-artifact-bot"
           git config user.email "noreply@users.noreply.github.com"
-          git add 18-数据获取中心/backfill/price_artifacts
+          # 保留 30 天制品，防止仓库无限膨胀（历史数据已在云端库里）
+          find 18-数据获取中心/backfill/price_artifacts -name "us_prices_adj_*.json.gz" -mtime +30 -delete
+          git add -A 18-数据获取中心/backfill/price_artifacts
           if git diff --cached --quiet; then
             echo "no change"
           else
