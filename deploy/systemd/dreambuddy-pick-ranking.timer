@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily DreamBuddy pick ranking generation
+
+[Timer]
+OnCalendar=*-*-* 08:10:00 Asia/Shanghai
+Persistent=true
+
+[Install]
+WantedBy=timers.target

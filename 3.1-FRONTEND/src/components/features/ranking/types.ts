@@ -89,6 +89,17 @@ export interface DecisionCardData {
   };
 }
 
+export type FiveDimKey = 'macro' | 'event' | 'sector' | 'earnings' | 'tech';
+
+/** 荐币三组件五维分数（null = 该维无源，不参与归一） */
+export interface FiveDimScores {
+  macro: number | null;
+  event: number | null;
+  sector: number | null;
+  earnings: number | null;
+  tech: number | null;
+}
+
 export interface TradingRankingItem {
   rank: number;
   symbol: string;
@@ -98,6 +109,13 @@ export interface TradingRankingItem {
   confidence: number;
   decisionCard: DecisionCardData;
   date: string;
+  // ── 荐币三组件增量字段（可选，缺省时不渲染） ──
+  fiveDim?: FiveDimScores;
+  stars?: number | null;
+  signalStrength?: number;
+  missingDims?: string[];
+  dimReasons?: Record<string, string>;
+  conflict?: boolean;
 }
 
 export interface RankingBacktestMetrics {

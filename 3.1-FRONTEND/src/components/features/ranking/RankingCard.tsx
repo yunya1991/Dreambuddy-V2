@@ -48,6 +48,23 @@ export function RankingCard({ item }: RankingCardProps) {
             <span className="text-[10px] text-slate-600">|</span>
             <span className="text-[10px] text-slate-500">置信度 {confPct}%</span>
           </div>
+          {/* 增量：星级 / 强度 / 财报状态（五维字段缺省时整行不渲染） */}
+          {(typeof item.stars === 'number' || typeof item.signalStrength === 'number') && (
+            <div className="flex items-center gap-2 mt-0.5">
+              {typeof item.stars === 'number' && (
+                <span className="text-[10px] text-amber-300">{'★'.repeat(Math.round(item.stars))}</span>
+              )}
+              {typeof item.signalStrength === 'number' && (
+                <span className="text-[10px] text-slate-500">强度 {item.signalStrength}%</span>
+              )}
+              <span className="text-[10px] text-slate-600">|</span>
+              <span className="text-[10px] text-slate-500">
+                {(item.missingDims ?? []).includes('earnings')
+                  ? '财报无源'
+                  : item.dimReasons?.earnings ?? '财报无源'}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* 信号 badge */}
@@ -64,7 +81,18 @@ export function RankingCard({ item }: RankingCardProps) {
       {/* 展开决策卡 */}
       {expanded && (
         <div className="border-t border-slate-700/30 px-3 pb-3">
-          <DecisionCard data={item.decisionCard} symbol={item.symbol} />
+          <DecisionCard
+            data={item.decisionCard}
+            symbol={item.symbol}
+            evidence={{
+              fiveDim: item.fiveDim,
+              dimReasons: item.dimReasons,
+              missingDims: item.missingDims,
+              stars: item.stars,
+              signalStrength: item.signalStrength,
+              conflict: item.conflict,
+            }}
+          />
           {/* 一键入场：入场价/止损未就绪时禁用，避免 null 参数带进下单页 */}
           {canPrefill ? (
             <Link

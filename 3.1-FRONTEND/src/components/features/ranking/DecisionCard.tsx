@@ -20,6 +20,7 @@ import {
 } from 'recharts';
 import { V3Card, V3Badge } from '@/components';
 import { AnalogyInsight, DecisionCardData, DecisionInsight, RiskInsight, riskConfig } from './types';
+import { FiveDimEvidence, FiveDimEvidenceProps } from './FiveDimEvidence';
 
 // 后端在行情/ATR 数据缺失时会返回 null，渲染必须空值安全（否则整页崩溃）
 const fmtPrice = (v: number | null | undefined) =>
@@ -30,9 +31,11 @@ const hasPrice = (v: number | null | undefined): v is number =>
 interface DecisionCardProps {
   data: DecisionCardData;
   symbol: string;
+  /** 增量：五维证据（缺省时不渲染，原有 7 个 Tab 完全不变） */
+  evidence?: FiveDimEvidenceProps;
 }
 
-export function DecisionCard({ data, symbol }: DecisionCardProps) {
+export function DecisionCard({ data, symbol, evidence }: DecisionCardProps) {
   const [activeTab, setActiveTab] = useState<'entry' | 'sl-tp' | 'events' | 'chart' | 'risk' | 'history' | 'logic'>('entry');
 
   const tabs = [
@@ -74,7 +77,13 @@ export function DecisionCard({ data, symbol }: DecisionCardProps) {
         {activeTab === 'chart' && <ChartModule data={data} symbol={symbol} />}
         {activeTab === 'risk' && <RiskModule risk={risk} insight={data.insight} />}
         {activeTab === 'history' && <HistoryModule text={data.historicalAnalogy} analogy={data.insight?.analogy} />}
-        {activeTab === 'logic' && <LogicModule data={data} />}
+        {activeTab === 'logic' && (
+          <>
+            <LogicModule data={data} />
+            {/* 增量：五维证据追加在「推演」之后 */}
+            <FiveDimEvidence {...(evidence ?? {})} />
+          </>
+        )}
       </div>
     </div>
   );

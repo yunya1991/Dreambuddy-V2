@@ -1,0 +1,13 @@
+[Unit]
+Description=DreamBuddy pick ranking (scanner / evaluator / decider, five-dim)
+After=local-fs.target network-online.target
+
+[Service]
+Type=oneshot
+User=luke
+Group=luke
+WorkingDirectory=/home/luke/dreambuddy
+Environment="HOME=/home/luke"
+ExecStart=/home/luke/venv-trading/bin/python "1-ARCHITECTURE/dreamos/cli/pick_ranking.py"
+Nice=10
+TimeoutStartSec=600

@@ -817,6 +817,74 @@ def _orchestrator_to_items(orch_data: dict, decision_cards: dict | None = None) 
     return items
 
 
+_PICK_RANKING_MAX_AGE_HOURS = 24
+
+
+def _pick_ranking_path() -> str:
+    return os.path.join(
+        _resolve_repo_root(),
+        "1-ARCHITECTURE",
+        "dreamos",
+        "cli",
+        "scheduler_data",
+        "pick_ranking.json",
+    )
+
+
+def _pick_ranking_enabled() -> bool:
+    """P0 影子开关：默认关闭，行为与今日完全一致。"""
+    return os.environ.get("PICK_RANKING_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _load_pick_ranking() -> dict | None:
+    """读荐币三组件产物；开关关闭、产物缺失/过期/空榜一律返回 None（回退原逻辑）。"""
+    if not _pick_ranking_enabled():
+        return None
+    try:
+        path = _pick_ranking_path()
+        if not os.path.isfile(path):
+            return None
+        with open(path, encoding="utf-8") as fh:
+            payload = json.load(fh)
+        generated = datetime.fromisoformat(payload.get("generated_at", ""))
+        if datetime.now(timezone.utc) - generated > timedelta(hours=_PICK_RANKING_MAX_AGE_HOURS):
+            return None
+        items = payload.get("items") or []
+        return payload if items else None
+    except Exception:
+        return None
+
+
+def _pick_items_to_items(payload: dict) -> list:
+    """pick_ranking 产物 → 前端榜单契约（旧字段含义不变，新字段可选）。"""
+    items = []
+    for entry in payload.get("items") or []:
+        card = entry.get("decisionCard") or {}
+        score = entry.get("score")
+        items.append(
+            {
+                "rank": entry.get("rank"),
+                "symbol": entry.get("symbol"),
+                "category": entry.get("category"),
+                "score": score,
+                "confidence": (
+                    round(float(score) / 10.0, 2) if isinstance(score, (int, float)) else None
+                ),
+                "signal": entry.get("signal"),
+                "direction": entry.get("direction"),
+                "decisionCard": card,
+                "fiveDim": entry.get("fiveDim"),
+                "stars": entry.get("stars"),
+                "signalStrength": entry.get("signalStrength"),
+                "missingDims": entry.get("missingDims"),
+                "dimReasons": entry.get("dimReasons"),
+                "conflict": entry.get("conflict"),
+                "source": "pick_ranking",
+            }
+        )
+    return items
+
+
 def _load_frontend_cache() -> dict | None:
     """读榜单 API 1h 缓存，过期、损坏或上游数据已更新时返回 None。"""
     try:
@@ -876,20 +944,26 @@ def main():
     # (它们会污染 execFileAsync 捕获的 JSON 输出)
     _real_stdout = sys.stdout
     sys.stdout = sys.stderr
+    pick_payload = _load_pick_ranking()
     try:
         from dsh_frontend_bridge import call_handler
 
         items = []
         orch_ok = False
-        # P0：加载预计算决策卡（BCRM2 / ATR / CBR），FAIL-OPEN 空 dict
-        decision_cards = _load_decision_cards()
-        try:
-            r = call_handler("orchestrator", {"node_output": {"symbol": "BTC"}})
-            if r.get("ok") and r.get("output"):
-                orch_ok = True
-                items = _orchestrator_to_items(r["output"], decision_cards=decision_cards)
-        except Exception:
-            pass
+        if pick_payload:
+            # 荐币三组件产物可用：直接采用其排名与五维证据
+            items = _pick_items_to_items(pick_payload)
+            orch_ok = bool(items)
+        else:
+            # P0：加载预计算决策卡（BCRM2 / ATR / CBR），FAIL-OPEN 空 dict
+            decision_cards = _load_decision_cards()
+            try:
+                r = call_handler("orchestrator", {"node_output": {"symbol": "BTC"}})
+                if r.get("ok") and r.get("output"):
+                    orch_ok = True
+                    items = _orchestrator_to_items(r["output"], decision_cards=decision_cards)
+            except Exception:
+                pass
     finally:
         sys.stdout = _real_stdout
 
