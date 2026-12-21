@@ -32,7 +32,14 @@ from typing import Any, Dict, List, Optional, Tuple
 CATEGORY_QUOTA: Tuple[Tuple[str, int], ...] = (("index", 6), ("crypto", 2), ("commodity", 2))
 TOP_N = 10
 MIN_SCORE = 6.0  # 归一后入榜门槛
-STAR_CUTS: Tuple[Tuple[float, float], ...] = ((9.0, 5.0), (8.0, 4.5), (7.0, 4.0), (6.0, 3.0))
+SHORT_MIN_SCORE = 5.0  # 空头门槛更低：需同时满足宏观逆风+赛道垫底+破位，天然更难达标
+STAR_CUTS: Tuple[Tuple[float, float], ...] = (
+    (9.0, 5.0),
+    (8.0, 4.5),
+    (7.0, 4.0),
+    (6.0, 3.0),
+    (5.0, 2.5),
+)
 
 BUS_MAX_AGE_HOURS = 48
 SCAN_MAX_AGE_HOURS = 48
@@ -964,6 +971,11 @@ def load_contexts(*, offline: bool = False) -> dict:
     }
 
 
+def min_score_for(item: dict) -> float:
+    """空头用更低门槛（5.0），多头维持 6.0。"""
+    return SHORT_MIN_SCORE if item.get("direction_hint") == "short" else MIN_SCORE
+
+
 def build(*, offline: bool = False) -> dict:
     candidates = scan(offline=offline)
     contexts = load_contexts(offline=offline)
@@ -979,7 +991,7 @@ def build(*, offline: bool = False) -> dict:
         for symbol, values in crypto_tech.items():
             contexts["matrix"].setdefault(symbol, {})["momentum_3m_pct"] = values.get("mom90_pct")
     scored = evaluate(candidates, contexts)
-    qualified = [item for item in scored["items"] if item["norm_score"] >= MIN_SCORE]
+    qualified = [item for item in scored["items"] if item["norm_score"] >= min_score_for(item)]
     ranked = apply_quota(qualified)
     final = decide(ranked, offline=offline)
     return {"candidates": candidates, "scored": scored, "ranked": ranked, "final": final}

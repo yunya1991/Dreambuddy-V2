@@ -172,7 +172,7 @@ def test_insufficient_when_less_than_two_dims():
 
 @pytest.mark.parametrize(
     "score,expected",
-    [(9.0, 5.0), (8.1, 4.5), (8.0, 4.5), (7.9, 4.0), (6.0, 3.0), (5.99, None)],
+    [(9.0, 5.0), (8.1, 4.5), (8.0, 4.5), (7.9, 4.0), (6.0, 3.0), (5.99, 2.5), (4.99, None)],
 )
 def test_star_cuts(score, expected):
     assert pr.stars_for(score) == expected
@@ -255,6 +255,18 @@ def test_infer_direction_from_hint_and_tech():
     assert pr.infer_direction({"symbol": "ETH", "direction_hint": "long"}, tech) == "long"
     assert pr.infer_direction({"symbol": "ETH"}, tech) == "short"
     assert pr.infer_direction({"symbol": "AMD"}, {}) == "long"
+
+
+def test_short_threshold_is_five():
+    assert pr.SHORT_MIN_SCORE == 5.0
+    assert pr.min_score_for({"direction_hint": "short"}) == 5.0
+    assert pr.min_score_for({"direction_hint": "long"}) == 6.0
+    assert pr.min_score_for({}) == 6.0
+
+
+def test_short_five_score_passes_long_does_not():
+    assert pr.stars_for(5.0) == 2.5
+    assert pr.stars_for(4.99) is None
 
 
 def test_short_candidate_gets_short_signal(tmp_path, monkeypatch):
