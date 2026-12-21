@@ -151,6 +151,12 @@ V15_TIMING_INTRADAY_SWING_WINDOW = int(get_config("V15_TIMING_INTRADAY_SWING_WIN
 # 软调控下仓位缩到极小就跳过（避免无意义挂单）
 V15_TIMING_SKIP_MULT = float(get_config("V15_TIMING_SKIP_MULT", "0.02"))
 
+# ── T8: 加仓网格下单节流 ──
+# OKX 单合约下单频率上限约 10 req/2s，逐档串行无间隔会在第 4 档触发 sCode=50011。
+# 档间最小间隔（毫秒）+ 仅对 50011/429 退避重试（最多 2 次，退避 0.5s / 1.5s）。
+V15_ADDON_GRID_INTERVAL_MS = int(get_config("V15_ADDON_GRID_INTERVAL_MS", "350"))
+V15_ADDON_GRID_RETRY_BACKOFF_S = (0.5, 1.5)
+
 STATE_FILE = BASE_DIR / "data" / "v15_state.json"
 REGIME_STATE_FILE = BASE_DIR / "data" / "regime_state.json"
 LOG_DIR = BASE_DIR / "logs" / "v15"
@@ -2498,6 +2504,15 @@ def execute_open_position(client, coin, decision, state):
             _log(f"[{coin}] 资金分配不允许: {alloc.get('reason', '资金不足')}")
             return False
 
+        # T9: 上限钳制 / 总名义降级可见
+        if alloc.get("degraded"):
+            _log(
+                f"[{coin}] 资金分配降级: {','.join(alloc['degraded'])} "
+                f"base ${alloc.get('base_usd_before_cap', 0):.2f} → ${alloc.get('base_usd', 0):.2f} "
+                f"max_position_usd={alloc.get('max_position_usd')} "
+                f"max_total_notional_usd={alloc.get('max_total_notional_usd')}"
+            )
+
         # ── Phase D: G-D2 缩减加仓档（裁剪多余 addon*_usd 预算） ──
         # V15_AI_SHADOW=True 时不修改预算值，仅打印日志
         _pd_original_addons = {f"addon{k}_usd": alloc.get(f"addon{k}_usd", 0) for k in [1, 2, 3, 4]}
@@ -2610,10 +2625,24 @@ def execute_open_position(client, coin, decision, state):
         order_margin = base_margin * vol_mult * timing_mult
         order_notional = order_margin * LEVERAGE
 
+        # ── T9: 单笔名义硬闸（capital_manager 钳制后的第二道保险）──
+        # vol_mult/timing_mult > 1 时可能把名义放大回上限之上，故此处按名义再钳一次。
+        _max_position_usd = alloc.get("max_position_usd")
+        if _max_position_usd and float(_max_position_usd) > 0:
+            _max_position_usd = float(_max_position_usd)
+            if order_notional > _max_position_usd:
+                _log(
+                    f"[{coin}] 单笔名义硬闸: 名义 ${order_notional:.2f} → ${_max_position_usd:.2f} "
+                    f"(V15_MAX_POSITION_USD, capped_by_max_position)"
+                )
+                order_notional = _max_position_usd
+                order_margin = order_notional / LEVERAGE
+
         lot_sz, ct_val = get_contract_info(client, inst_id)
         sz = calc_lot_sz(order_notional, price, lot_sz, ct_val)
         if sz < lot_sz:
-            _log(f"[{coin}] 下单数量({sz}张)小于最小单位({lot_sz}张), 跳过")
+            # 钳制后可能低于交易所最小下单量：跳过，禁止放大到最小量
+            _log(f"[{coin}] 下单数量({sz}张)小于最小单位({lot_sz}张), 跳过 below_min_notional")
             return False
 
         actual_notional = sz * ct_val * price
@@ -2676,6 +2705,7 @@ def execute_open_position(client, coin, decision, state):
                     "vol_mult": vol_mult,
                     "per_coin_budget": alloc.get("per_coin_budget", 0),
                     "base_usd": alloc.get("base_usd", 0),
+                    "degraded": alloc.get("degraded", []),
                     "addon1_usd": alloc.get("addon1_usd", 0),
                     "addon2_usd": alloc.get("addon2_usd", 0),
                     "addon3_usd": alloc.get("addon3_usd", 0),
@@ -2956,6 +2986,50 @@ def _get_dynamic_params(client, coin, direction="LONG", *, _apply_phase_e: bool 
     }
 
 
+def _is_rate_limit_error(resp) -> bool:
+    """判断 place_order 响应是否为限流类错误（OKX sCode=50011 / HTTP 429）。
+
+    兼容两种返回结构：客户端把 sCode 放在 raw.data[0]，或直接放在 error 字段。
+    """
+    try:
+        text = json.dumps(resp, default=str).lower()
+    except Exception:
+        text = str(resp).lower()
+    return ("50011" in text) or ("rate limit" in text) or ("429" in text)
+
+
+def _submit_addon_grid_order(client, coin, tier, *, inst_id, side, sz, px, pos_side):
+    """提交单档加仓网格限价单（T8：仅 50011/429 退避重试，最多 2 次）。
+
+    Returns:
+        (place_order 响应, 已重试次数)
+    """
+    kwargs = {
+        "inst_id": inst_id,
+        "side": side,
+        "ord_type": "limit",
+        "sz": sz,
+        "px": px,
+        "td_mode": "isolated",
+        "pos_side": pos_side,
+        "tag": "v15addongrid",
+        "reason": f"v15_martin_addon_grid_{tier}",
+    }
+    r = client.place_order(**kwargs)
+    retries = 0
+    while (
+        not (r.get("ok") or r.get("ord_id"))
+        and _is_rate_limit_error(r)
+        and retries < len(V15_ADDON_GRID_RETRY_BACKOFF_S)
+    ):
+        backoff_s = V15_ADDON_GRID_RETRY_BACKOFF_S[retries]
+        retries += 1
+        _log(f"[{coin}] 加仓网格#{tier} 限流(sCode=50011), {backoff_s}s 后第 {retries} 次重试")
+        time.sleep(backoff_s)
+        r = client.place_order(**kwargs)
+    return r, retries
+
+
 def _place_addon_grid_orders(client, coin, pos):
     """开仓时预挂4档加仓限价单（马丁网格，1首单+4加仓=总5单）
 
@@ -3048,16 +3122,18 @@ def _place_addon_grid_orders(client, coin, pos):
                 f"[{coin}] 加仓网格#{i+1} 数量({sz}张)<最小单位({lot_sz}张), 跳过挂单 (timing_mult={timing_mult:.3f})"
             )
             continue
-        r = client.place_order(
+        # T8: 档间节流（OKX 单合约下单频率上限约 10req/2s），首档不等待
+        if i > 0:
+            time.sleep(V15_ADDON_GRID_INTERVAL_MS / 1000.0)
+        r, retries = _submit_addon_grid_order(
+            client,
+            coin,
+            i + 1,
             inst_id=inst_id,
             side=side,
-            ord_type="limit",
             sz=sz,
             px=grid_px,
-            td_mode="isolated",
             pos_side=pos_side,
-            tag="v15addongrid",
-            reason=f"v15_martin_addon_grid_{i+1}",
         )
         if r.get("ok") or r.get("ord_id"):
             ord_id = r.get("ord_id") or (r.get("raw") or {}).get("data", [{}])[0].get("ordId")
@@ -3070,15 +3146,19 @@ def _place_addon_grid_orders(client, coin, pos):
                     "addon_usd": addon_usd,
                     "trigger_pct": trigger_pct,
                     "status": "pending",
+                    "retries": retries,
                 }
             )
             _log(
                 f"[{coin}] 加仓网格#{i+1} 挂单成功 {direction} {side} "
                 f"sz={sz}张 px=${grid_px:.4f} ({trigger_pct*100:.0f}%档) "
-                f"预算=${addon_usd:.2f} ord_id={ord_id}"
+                f"预算=${addon_usd:.2f} ord_id={ord_id} 重试={retries}"
             )
         else:
-            _log(f"[{coin}] 加仓网格#{i+1} 挂单失败: {r.get('error', r)}")
+            _log(
+                f"[{coin}] 加仓网格#{i+1} 挂单失败(addon_grid_failed, 重试={retries}): "
+                f"{r.get('error', r)}"
+            )
             grid_orders.append(
                 {
                     "tier": i + 1,
@@ -3088,6 +3168,9 @@ def _place_addon_grid_orders(client, coin, pos):
                     "addon_usd": addon_usd,
                     "trigger_pct": trigger_pct,
                     "status": "failed",
+                    "retries": retries,
+                    "event": "addon_grid_failed",
+                    "error": str(r.get("error") or r.get("raw") or r),
                 }
             )
 

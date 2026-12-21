@@ -28,6 +28,12 @@ sys.path.insert(0, str(BASE_DIR / "lib"))
 
 import symbol_mapper  # noqa: E402
 from capital_manager import (  # noqa: E402
+    V15_MAX_POSITION_USD as _V15_MAX_POSITION_USD,
+)
+from capital_manager import (  # noqa: E402
+    V15_MAX_TOTAL_NOTIONAL_USD as _V15_MAX_TOTAL_NOTIONAL_USD,
+)
+from capital_manager import (  # noqa: E402
     calculate_capital_allocation,
     calculate_single_position_cost,
     get_account_balance,
@@ -599,6 +605,12 @@ class V15APIHandler(BaseHTTPRequestHandler):
                 },
                 "parameters": {
                     "max_concurrent_positions": params.get("max_concurrent_positions", 6),
+                },
+                # T9 规模上限（未设 → null；前端据此显示「上限生效/未设/未知」三态）
+                "position_caps": {
+                    "max_position_usd": _V15_MAX_POSITION_USD or None,
+                    "max_total_notional_usd": _V15_MAX_TOTAL_NOTIONAL_USD or None,
+                    "pool_size_usdt_is_floor": True,
                 },
             }
             self._send_json(response)

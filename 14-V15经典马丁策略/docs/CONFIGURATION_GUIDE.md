@@ -77,6 +77,17 @@
 
 > **注意**: `LEVERAGE` 在 `.env.common` 和 `.env.v15` 中都有定义，v15 的值（5.0）优先生效。两处值已对齐，均为 5.0。
 
+#### 规模上限类（T9，默认关闭=不钳制）
+
+| 配置项 | 默认值 | 说明 | 位置 |
+|--------|--------|------|------|
+| `V15_POOL_SIZE_USDT` | `200` | 动态预算池**下限保障（floor）**：`gross=max(POOL, avail)×UTIL`。**不是上限**——余额 4065 时预算仍是千级 | v15 |
+| `V15_MAX_POSITION_USD` | `0` | **单笔名义上限**（USDT，`0`=不钳制）。名义=保证金×杠杆；设 40 时底仓保证金 ≤ 40/5=8。触发记 `capped_by_max_position` | v15 / env |
+| `V15_MAX_TOTAL_NOTIONAL_USD` | `0` | **V15 全部持仓名义合计上限**（USDT，`0`=不钳制）。已用名义按 `v15_used_deducted×LEVERAGE` 近似；占满则本轮 skip 并记 `capped_by_total_notional` | v15 / env |
+
+> 两个 `V15_MAX_*` 未设时行为与历史逐字段等价。加仓网格档间节流由 `V15_ADDON_GRID_INTERVAL_MS`（默认 350ms）控制，仅对 OKX `50011`/429 退避重试 2 次。
+> 钳制后低于交易所最小下单量时**跳过**（日志 `below_min_notional`），不会放大到最小量。
+
 #### 马丁策略参数类
 
 | 配置项 | 默认值 | 说明 | 位置 |

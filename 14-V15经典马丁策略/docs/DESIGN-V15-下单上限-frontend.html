@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>V15 · 下单上限与降级码 · 前端设计图</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --line:#30363d; --txt:#e6edf3;
+    --dim:#8b949e; --accent:#3fb950; --warn:#d29922; --danger:#f85149; --info:#58a6ff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.6 -apple-system,"PingFang SC",sans-serif}
+  header{padding:18px 24px;border-bottom:1px solid var(--line)}
+  header h1{margin:0;font-size:16px;font-weight:600}
+  header .sub{color:var(--dim);font-size:12px;margin-top:4px}
+  main{padding:20px 24px;display:grid;gap:16px;max-width:1080px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px}
+  .card h2{margin:0 0 4px;font-size:13px;letter-spacing:.04em;color:var(--dim);font-weight:600}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
+  .kpi{flex:1 1 180px;background:#0d1117;border:1px solid var(--line);border-radius:6px;padding:10px 12px}
+  .kpi .label{font-size:11px;color:var(--dim)}
+  .kpi .val{font-size:18px;font-weight:600;margin-top:2px}
+  .unit{font-size:11px;color:var(--dim);margin-left:4px}
+  .chip{display:inline-block;border-radius:999px;padding:2px 9px;font-size:11px;border:1px solid var(--line)}
+  .ok{color:var(--accent);border-color:#1f6f3a;background:#0f2a1a}
+  .warn{color:var(--warn);border-color:#5c4409;background:#2a2110}
+  .bad{color:var(--danger);border-color:#6d1f1b;background:#2a1110}
+  .neutral{color:var(--dim)}
+  table{width:100%;border-collapse:collapse;margin-top:10px;font-size:12px}
+  th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
+  th{color:var(--dim);font-weight:500}
+  .empty{border:1px dashed var(--line);border-radius:6px;padding:18px;color:var(--dim);text-align:center;font-size:12px;margin-top:10px}
+  .disclaimer{margin-top:18px;border-top:1px solid var(--line);padding-top:12px;color:var(--dim);font-size:11px}
+  .tabs{display:flex;gap:8px;margin-top:12px}
+  .tab{padding:4px 10px;border:1px solid var(--line);border-radius:6px;font-size:12px;color:var(--dim)}
+  .tab.on{color:var(--txt);border-color:var(--info)}
+</style>
+</head>
+<body>
+<header>
+  <h1>V15 · 资金面板（上限徽标 + 降级码）— 前端设计图</h1>
+  <div class="sub">Tab2 / 资金与风险 · 数据源 <code>GET /api/v15-ct/capital-allocation</code>（本期仅扩展字段，不新增路由）</div>
+</header>
+<main>
+  <!-- M1 -->
+  <section class="card">
+    <h2>M1 · 上限生效态（V15_MAX_POSITION_USD=40 已设）</h2>
+    <div class="tabs"><span class="tab on">资金</span><span class="tab">决策</span><span class="tab">持仓</span></div>
+    <div class="row">
+      <div class="kpi"><div class="label">单笔名义上限</div><div class="val">40.00<span class="unit">USDT</span></div><span class="chip ok">生效中</span> <span class="unit">示例</span></div>
+      <div class="kpi"><div class="label">本单名义（钳制后）</div><div class="val">39.80<span class="unit">USDT</span></div><span class="chip warn">capped_by_max_position</span> <span class="unit">示例</span></div>
+      <div class="kpi"><div class="label">本单保证金（=名义 ÷ 5x）</div><div class="val">7.96<span class="unit">USDT</span></div><span class="unit">示例</span></div>
+      <div class="kpi"><div class="label">总名义上限</div><div class="val">200.00<span class="unit">USDT</span></div><span class="chip neutral">剩余 120.20</span> <span class="unit">示例</span></div>
+    </div>
+    <div class="row">
+      <span class="chip neutral">V15_POOL_SIZE_USDT = 40（floor，非上限）</span>
+      <span class="chip neutral">base_usd_before_cap = 40.58 → base_usd = 7.96</span>
+    </div>
+  </section>
+
+  <!-- M2 -->
+  <section class="card">
+    <h2>M2 · 降级码 chip 字典（只读展示，不可点击改写策略）</h2>
+    <table>
+      <thead><tr><th>degraded 码</th><th>含义</th><th>触发位置</th><th>示例值</th></tr></thead>
+      <tbody>
+        <tr><td><span class="chip warn">capped_by_max_position</span></td><td>单笔名义被上限收缩</td><td>capital_manager 钳制闸</td><td>40.58 → 8.00 保证金</td></tr>
+        <tr><td><span class="chip bad">capped_by_total_notional</span></td><td>V15 总名义已占满，本轮 skip</td><td>capital_manager 总名义闸</td><td>used 200 / cap 200</td></tr>
+        <tr><td><span class="chip bad">below_min_notional</span></td><td>钳制后低于交易所最小下单量，未下单</td><td>v15_trader 张数校验</td><td>sz 0.4 &lt; lot 1</td></tr>
+      </tbody>
+    </table>
+    <div class="row"><span class="unit">以上数值均为示例，不代表真实持仓</span></div>
+  </section>
+
+  <!-- M3 -->
+  <section class="card">
+    <h2>M3 · 空态（未配置上限）</h2>
+    <div class="empty">未设置 <code>V15_MAX_POSITION_USD</code> / <code>V15_MAX_TOTAL_NOTIONAL_USD</code>：不钳制，单笔规模由预算池决定。<br/>提示：<code>V15_POOL_SIZE_USDT</code> 是下限保障（floor），不能当上限用。</div>
+  </section>
+
+  <!-- M4 -->
+  <section class="card">
+    <h2>M4 · 降级态（API 不可达 / 字段缺失）</h2>
+    <div class="row"><span class="chip warn">capital_response_missing</span><span class="chip warn">capped_fields_absent</span></div>
+    <div class="empty">接口不可达或旧版后端（无 <code>position_caps</code>）→ 面板显示「上限状态未知」，不得回退成「未设上限」以免误导。</div>
+  </section>
+
+  <div class="disclaimer">
+    免责声明：本页面仅展示策略资金参数与降级码，不构成投资建议；模拟/回测数值不代表实盘收益。<br/>
+    单位说明：金额单位一律 USDT；<b>名义 = 保证金 × 杠杆(5x)</b>；<code>V15_POOL_SIZE_USDT</code> 是预算池下限（floor），单笔/总额限制请用 <code>V15_MAX_*</code>。
+  </div>
+</main>
+</body>
+</html>

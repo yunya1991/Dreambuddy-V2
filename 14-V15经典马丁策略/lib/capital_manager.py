@@ -146,9 +146,15 @@ def _safe_cfg_bool(key: str, default: bool) -> bool:
 
 
 # §1 预算分子：默认POOL=$200, UTIL=1.0, CAP=50%权益
+# ⚠️ V15_POOL_SIZE_USDT 是预算池的**下限保障（floor）**，不是单笔/总额上限：
+#    gross = max(POOL_SIZE_USDT, avail_balance) × UTIL，账户余额 4065 时预算仍是千级。
+#    要限制规模请用下面两个 V15_MAX_* 键（默认 0 = 不钳制，字节等价旧行为）。
 V15_POOL_SIZE_USDT = _safe_cfg_float("V15_POOL_SIZE_USDT", 200.0)
 V15_BUDGET_UTIL_PCT = _safe_cfg_float("V15_BUDGET_UTIL_PCT", 1.0)
 V15_MAX_RATIO_CAP = _safe_cfg_float("V15_MAX_RATIO_CAP", 0.5)
+# T9 规模上限（名义口径，USDT）：0/未设 → 不钳制
+V15_MAX_POSITION_USD = _safe_cfg_float("V15_MAX_POSITION_USD", 0.0)
+V15_MAX_TOTAL_NOTIONAL_USD = _safe_cfg_float("V15_MAX_TOTAL_NOTIONAL_USD", 0.0)
 # §2 已用扣减 & §3 MIN自适应
 V15_DEDUCT_V15_USED = _safe_cfg_bool("V15_DEDUCT_V15_USED", True)
 V15_DYNAMIC_MIN_MARGIN = _safe_cfg_bool("V15_DYNAMIC_MIN_MARGIN", True)
@@ -440,6 +446,9 @@ def calculate_per_coin_allocation(
             "current_positions": current_count,
             "remaining_slots": 0,
             "available_budget": round(available_budget, 2),
+            "degraded": [],
+            "max_position_usd": V15_MAX_POSITION_USD or None,
+            "max_total_notional_usd": V15_MAX_TOTAL_NOTIONAL_USD or None,
         }
 
     # 获取币种波动率
@@ -552,12 +561,73 @@ def calculate_per_coin_allocation(
     remaining_after = available_budget - total_needed - drawdown_margin
     allowed = remaining_after > _EFF_MIN and base_usd >= _EFF_MIN
 
+    # ── T9 单笔/总额名义上限（默认关闭：两键均未设 → 不钳制，数值与旧行为等价）──
+    base_usd_before_cap = base_usd
+    degraded: list = []
+    _cap_margin = None
+    if V15_MAX_POSITION_USD > 0:
+        _cap_margin = V15_MAX_POSITION_USD / LEVERAGE if LEVERAGE > 0 else V15_MAX_POSITION_USD
+    if V15_MAX_TOTAL_NOTIONAL_USD > 0:
+        # 已用名义为近似口径：V15 已扣保证金 × 杠杆（不含浮盈亏、不含外部策略仓位）
+        _used_notional = float(pool_info["v15_used_deducted"]) * LEVERAGE
+        _rest_notional = V15_MAX_TOTAL_NOTIONAL_USD - _used_notional
+        if _rest_notional <= 0:
+            _cap_msg = (
+                f"[{symbol}] V15 总名义已满(capped_by_total_notional): "
+                f"used=${_used_notional:.2f}/{V15_MAX_TOTAL_NOTIONAL_USD:.2f}"
+            )
+            return {
+                "allowed": False,
+                "reason": _cap_msg,
+                "symbol": symbol,
+                "capital_mode": cap["mode"],
+                "budget_source": cap["budget_source"],
+                "fallback_used": cap["fallback_used"],
+                "pool_size_usdt": pool_info["pool_size_usdt"],
+                "budget_pool_gross": pool_info["budget_pool_gross"],
+                "v15_used_deducted": pool_info["v15_used_deducted"],
+                "budget_pool_net": pool_info["budget_pool_net"],
+                "effective_min_margin": pool_info["effective_min_margin"],
+                "dynamic_min_applied": pool_info["dynamic_min_applied"],
+                "degraded": ["capped_by_total_notional"],
+                "max_position_usd": V15_MAX_POSITION_USD or None,
+                "max_total_notional_usd": V15_MAX_TOTAL_NOTIONAL_USD,
+                "base_usd_before_cap": round(base_usd_before_cap, 2),
+                "base_usd": round(base_usd, 2),
+                "available_budget": round(available_budget, 2),
+            }
+        _rest_margin = _rest_notional / LEVERAGE if LEVERAGE > 0 else _rest_notional
+        _cap_margin = _rest_margin if _cap_margin is None else min(_cap_margin, _rest_margin)
+
+    if _cap_margin is not None:
+        _cap_hit = False
+        if base_usd > _cap_margin:
+            base_usd = _cap_margin
+            _cap_hit = True
+        _addons = [addon1_usd, addon2_usd, addon3_usd, addon4_usd]
+        for _i, _v in enumerate(_addons):
+            if _v > _cap_margin:
+                _addons[_i] = _cap_margin
+                _cap_hit = True
+        addon1_usd, addon2_usd, addon3_usd, addon4_usd = _addons
+        if _cap_hit:
+            total_needed = base_usd + addon1_usd + addon2_usd + addon3_usd + addon4_usd
+            drawdown_margin = base_usd * 0.4
+            remaining_after = available_budget - total_needed - drawdown_margin
+            allowed = remaining_after > _EFF_MIN and base_usd >= _EFF_MIN
+            degraded.append("capped_by_max_position")
+
     return {
         "allowed": allowed,
         "symbol": symbol,
         "capital_mode": cap["mode"],
         "budget_source": cap["budget_source"],
         "fallback_used": cap["fallback_used"],
+        # ── T9 规模上限（未设 → None/[]，不改变既有数值字段）──
+        "degraded": degraded,
+        "max_position_usd": V15_MAX_POSITION_USD or None,
+        "max_total_notional_usd": V15_MAX_TOTAL_NOTIONAL_USD or None,
+        "base_usd_before_cap": round(base_usd_before_cap, 2),
         # ── 动态预算池6字段（spec §1/§2/§3）──
         "pool_size_usdt": pool_info["pool_size_usdt"],
         "budget_pool_gross": pool_info["budget_pool_gross"],
