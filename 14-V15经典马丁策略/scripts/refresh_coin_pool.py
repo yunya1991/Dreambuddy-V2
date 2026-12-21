@@ -264,8 +264,15 @@ def apply_r3(
 def apply_r4(
     entries: Sequence[dict],
     max_size: int = DEFAULT_POOL_MAX_SIZE,
+    by_tier: bool = True,
 ) -> List[dict]:
-    """R4：L1 组先、组内 V 降序，截断到 ``max_size`` 并写 ``rank``。"""
+    """R4：L1 组先、组内 V 降序，截断到 ``max_size`` 并写 ``rank``。
+
+    ``by_tier=False``（估值不可用）时不做估值排序——否则中性兜底的 ``tier=L1/V=0``
+    占位值会决定末尾名额归属（N6），改按传入序（= members 声明序）截断。
+    """
+    if not by_tier:
+        return [{**e, "rank": i + 1} for i, e in enumerate(list(entries)[:max_size])]
     ordered = sorted(
         entries,
         key=lambda e: (TIER_ORDER.get(e.get("tier"), len(TIER_ORDER)), -float(e.get("V") or 0.0)),
@@ -506,7 +513,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "V": None if getattr(cv, "v", None) is None else round(float(cv.v), 6),
             }
         )
-    selected_entries = apply_r4(entries, max_size=args.pool_max_size)
+    # 估值不可用（含中性兜底占位）时，不做估值排序：占位值不得决定名额归属（N6）
+    val_unavailable = any(
+        code in val_degraded for code in VAL_UNAVAILABLE_CODES + ("val_neutral_all",)
+    )
+    selected_entries = apply_r4(entries, max_size=args.pool_max_size, by_tier=not val_unavailable)
     selected = [e["coin"] for e in selected_entries]
 
     held = read_positions(args.state_path)

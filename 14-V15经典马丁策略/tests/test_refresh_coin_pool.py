@@ -215,6 +215,17 @@ def test_apply_r4_sort_and_truncate():
     assert [e["rank"] for e in out] == [1, 2, 3]
 
 
+def test_apply_r4_falls_back_to_input_order_without_valuation():
+    """估值不可用时不得用占位 tier 排序（N6）：按传入序截断。"""
+    entries = [
+        {"coin": "BTC", "tier": None, "V": None},
+        {"coin": "ETH", "tier": "L1", "V": 0.0},
+        {"coin": "SOL", "tier": "L1", "V": 0.0},
+    ]
+    out = rc.apply_r4(entries, max_size=2, by_tier=False)
+    assert [e["coin"] for e in out] == ["BTC", "ETH"]
+
+
 # ── T2.6 R5：持仓并入 + 稳定序（P4/P16）────────────────────────────────
 def test_apply_r5_carried_over_and_members_order():
     pool, degraded = rc.apply_r5(

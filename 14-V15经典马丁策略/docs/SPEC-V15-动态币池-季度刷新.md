@@ -25,7 +25,7 @@
 | **N3** environment 无字段 | 改为脚本侧指纹 `capital_mode` + `hostname`；`--apply` 要求 host 与 `--expect-host` 一致，本地主机一律拒绝写盘 |
 | **N4** members 顺序变更 | 定义为「口径变更」：顺序变而集合不变 → 池顺序跟随 members 并记 `universe_order_changed`，需人工复核 |
 | **N5** `rank` 双真相 | 明写"禁止消费"，并加 AST/签名断言（验收 P14） |
-| **N6** 中性兜底占位被当真值 | 云端 T6.2 实测：`valuation_health.neutral_all=true`、`coverage_ratio=0`，各币 `pct=50.0 → V=0.0` 是占位值；若照常施加 R2 会把池切空并触发 fail-closed。改为判"上游不可用"，R2 不施加并记 `val_neutral_all` |
+| **N6** 中性兜底占位被当真值 | 云端 T6.2 实测：`valuation_health.neutral_all=true`、`coverage_ratio=0`，各币 `pct=50.0 → V=0.0` 是占位值；若照常施加 R2 会把池切空并触发 fail-closed。改为判"上游不可用"，R2 不施加并记 `val_neutral_all`；同时 R4 在估值不可用时**不做估值排序**（按 members 声明序截断），避免占位 `tier=L1/V=0` 决定末尾名额 |
 
 ## 1 · 问题
 
