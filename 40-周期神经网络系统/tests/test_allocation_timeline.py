@@ -302,7 +302,7 @@ def test_forecast_does_not_fabricate_grades_actions_pp_or_tier(tmp_path: Path) -
         assert row["actions"] == current["actions"]
         assert row["pp_range"] == current["pp_range"]
         assert row["analog_included"] is False
-        assert "未乘权重" in row["note"]
+        assert "条件 delta" in row["note"]
     assert current["tier"] == "insufficient"
 
 

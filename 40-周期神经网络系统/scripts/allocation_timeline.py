@@ -8,7 +8,8 @@
 - 不回溯：类比项依赖当期五维快照，历史季度无法事后重算 → 只写当期一行，禁止伪造历史行。
 - 不补造：tilt 缺失或字段缺失输出 {} / 0 / null，不编默认档位。
 - forecast：未来 N 个季度的按季度推演，每次运行重建（不 append、不进 rows、不进 run_hash）；
-  w_eff=null 时档位照抄当期基准（grades/actions/pp_range），不把 conditional_pp 换算成档位。
+  w_eff 取 SPEC-63 §3.6：w_eff = p_turn_in_12m，低于 0.20 下限则档位全 0（维持）；
+  本脚本只透传当期 tilt 的 grades/actions/pp_range，不用 conditional_pp 现算档位。
 """
 
 from __future__ import annotations
@@ -45,8 +46,8 @@ SCENARIO_RULE = (
     "概率取自 kitchin.probability.quarter_offset"
 )
 FORECAST_NOTE = (
-    "w_eff=null → 档位保持基准；conditional_pp 为相位切换后的条件 delta（分），"
-    "未乘权重、不是 pp、不是档位"
+    "档位照抄当期 tilt 快照（grade_from_pp(w_eff×条件 delta)）；"
+    "conditional_pp 为相位切换后的条件 delta（分），不是 pp"
 )
 
 

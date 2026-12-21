@@ -531,7 +531,18 @@ function TimelineTable({
                       {row.cumPTurn === null ? '—' : `${(row.cumPTurn * 100).toFixed(0)}%`}
                     </td>
                     <td className="py-1 pr-2 text-right font-mono text-slate-400">{num(row.composite, 3)}</td>
-                    <td className="py-1 pr-2 text-slate-500">维持（w_eff=null）</td>
+                    <td className="py-1 pr-2">
+                      {Object.entries(row.grades).every(([, g]) => !g) ? (
+                        <span className="text-slate-500">维持</span>
+                      ) : (
+                        <span className="text-slate-300">
+                          {Object.entries(row.grades)
+                            .filter((e): e is [string, number] => typeof e[1] === 'number' && e[1] !== 0)
+                            .map(([asset, g]) => `${asset} ${g > 0 ? `+${g}` : g}`)
+                            .join(' · ')}
+                        </span>
+                      )}
+                    </td>
                     <td className="py-1 text-right font-mono text-slate-400">
                       {cond.length === 0
                         ? '—'
@@ -595,8 +606,8 @@ function CrossSectionTable({ section, testId }: { section: AnalogCrossSection; t
 /** A3d 四态：判定依据全部来自产物字段，不新增阈值 */
 function StateLegend({ counts }: { counts: { dual: number; conflict: number; cross: number; insufficient: number } }) {
   const items = [
-    { key: 'dual', label: '① 双确认一致', count: counts.dual, desc: '相位档与类比档同向 → grade_final=min(|相位|,|类比|)', tone: 'border-emerald-500/40 bg-emerald-500/5 text-emerald-200' },
-    { key: 'conflict', label: '② 信号冲突', count: counts.conflict, desc: '反向 → 强制归零，reason=signal_conflict', tone: 'border-sky-500/40 bg-sky-500/5 text-sky-200' },
+    { key: 'dual', label: '① 相位/类比同向', count: counts.dual, desc: '只作披露：档位仍取相位项（类比不参与合成，SPEC-64 A-1）', tone: 'border-emerald-500/40 bg-emerald-500/5 text-emerald-200' },
+    { key: 'conflict', label: '② 相位/类比反向', count: counts.conflict, desc: '反向只作披露（reason=signal_conflict），档位仍取相位项', tone: 'border-sky-500/40 bg-sky-500/5 text-sky-200' },
     { key: 'cross', label: '③ 截面模式', count: counts.cross, desc: '历史不足 → 只做同池截面排序，不给方向', tone: 'border-violet-500/40 bg-violet-500/5 text-violet-200' },
     { key: 'insufficient', label: '④ 样本不足', count: counts.insufficient, desc: 'n_eff<5 或无代理序列 → 不出方向与档位', tone: 'border-slate-700 bg-slate-800/30 text-slate-400' },
   ];
@@ -731,7 +742,9 @@ export function CycleAnalog() {
           data-testid="analog-tilt-mode"
           className="mb-2 rounded-lg border border-slate-800 bg-slate-950/40 px-2.5 py-1.5 text-[11px] text-slate-400"
         >
-          {maintainAll ? '本期维持基准配置（相位权重不可用）' : '本期存在档位偏离'}
+          {maintainAll
+            ? `本期维持基准配置（${view.tilt.wEff === null ? '相位权重不可用' : '各资产 pp 未达 1pp 档位门槛'}）`
+            : '本期存在档位偏离'}
           <span className="ml-1.5 text-[10px] text-slate-500">
             w_eff = {view.tilt.wEff === null ? 'null' : num(view.tilt.wEff, 3)} · 原因 {view.tilt.wEffReason ?? '—'} · applied=
             {String(view.tilt.applied)} · 合成规则 {view.tilt.composeRule ?? '—'}
@@ -750,7 +763,7 @@ export function CycleAnalog() {
           文案统一为「偏减」。
         </div>
         <div className="mt-1 text-[10px] text-slate-600">
-          本节只看 8 类资产类别：档位 = min(|相位档|, |类比档|) 同向取小、反向或缺失归零；pp 区间为相对基准的百分点偏离，条形满格 = ±
+          本节只看 8 类资产类别：档位 = grade_from_pp(w_eff × 条件 delta)，|pp|&lt;1 → 维持、1–2pp → ±1、&gt;2pp → ±2；pp 区间为相对基准的百分点偏离，条形满格 = ±
           {PP_SCALE} pp（与产物 constraints.max_single_tilt_pp 同源）。板块与龙头的同池截面排序在下方「审计 · 截面全表」，不混入资产类别。
           点击任一行展开该资产类比卡。
         </div>

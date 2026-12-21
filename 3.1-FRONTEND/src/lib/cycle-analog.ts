@@ -214,6 +214,8 @@ export interface AnalogForecastRow {
   pTurn: number | null;
   cumPTurn: number | null;
   composite: number | null;
+  grades: Record<string, number | null>;
+  actions: Record<string, string | null>;
   conditionalPp: Record<string, number | null>;
   note: string | null;
 }
@@ -470,6 +472,10 @@ export function pickTimeline(raw: unknown): AnalogTimeline | null {
               const r = asRecord(item);
               const conditionalPp: Record<string, number | null> = {};
               for (const [k, v] of Object.entries(asRecord(r.conditional_pp))) conditionalPp[k] = numOrNull(v);
+              const grades: Record<string, number | null> = {};
+              for (const [k, v] of Object.entries(asRecord(r.grades))) grades[k] = numOrNull(v);
+              const actions: Record<string, string | null> = {};
+              for (const [k, v] of Object.entries(asRecord(r.actions))) actions[k] = strOrNull(v);
               return {
                 quarter: strOrNull(r.quarter),
                 offset: numOrNull(r.offset),
@@ -478,6 +484,8 @@ export function pickTimeline(raw: unknown): AnalogTimeline | null {
                 pTurn: numOrNull(r.p_turn),
                 cumPTurn: numOrNull(r.cum_p_turn),
                 composite: numOrNull(r.composite),
+                grades,
+                actions,
                 conditionalPp,
                 note: strOrNull(r.note),
               };

@@ -284,13 +284,13 @@ function rawTimeline() {
           p_turn: 0.3333,
           cum_p_turn: 0.3333,
           composite: 0.3447,
-          grades: { US_EQ: 0 },
-          actions: { US_EQ: 'maintain' },
-          pp_range: { US_EQ: [0.0, 0.0] },
+          grades: { US_EQ: 0, CRYPTO: -1, US_SEC: -1 },
+          actions: { US_EQ: 'maintain', CRYPTO: 'reduce', US_SEC: 'reduce' },
+          pp_range: { US_EQ: [0.0, 0.0], CRYPTO: [-2.0, -1.0], US_SEC: [-2.0, -1.0] },
           conditional_pp: { US_EQ: 2, COMM: 1, CRYPTO: -1 },
           analog_included: false,
           tier: null,
-          note: 'w_eff=null → 档位保持基准；conditional_pp 为相位切换后的条件 delta（分）',
+          note: '档位照抄当期 tilt 快照（grade_from_pp(w_eff×条件 delta)）',
         },
         {
           quarter: '2027-Q2',
@@ -300,13 +300,13 @@ function rawTimeline() {
           p_turn: 0.0,
           cum_p_turn: 0.6667,
           composite: 0.3447,
-          grades: { US_EQ: 0 },
-          actions: { US_EQ: 'maintain' },
-          pp_range: { US_EQ: [0.0, 0.0] },
+          grades: { US_EQ: 0, CRYPTO: -1, US_SEC: -1 },
+          actions: { US_EQ: 'maintain', CRYPTO: 'reduce', US_SEC: 'reduce' },
+          pp_range: { US_EQ: [0.0, 0.0], CRYPTO: [-2.0, -1.0], US_SEC: [-2.0, -1.0] },
           conditional_pp: { US_EQ: 2, COMM: 1, CRYPTO: -1 },
           analog_included: false,
           tier: null,
-          note: 'w_eff=null → 档位保持基准；conditional_pp 为相位切换后的条件 delta（分）',
+          note: '档位照抄当期 tilt 快照（grade_from_pp(w_eff×条件 delta)）',
         },
       ],
     },
@@ -384,7 +384,7 @@ test('产物缺失：整体灰显并给出原因', () => {
 test('四态图例：命中计数来自产物字段（截面 = 板块+龙头条数）', () => {
   render(<CycleAnalog />);
   const legend = screen.getByTestId('analog-state-legend');
-  expect(legend.textContent).toContain('双确认一致');
+  expect(legend.textContent).toContain('相位/类比同向');
   expect(legend.textContent).toContain('截面模式');
   expect(legend.textContent).toContain('样本不足');
   // 夹具：2 条截面（1 板块 + 1 龙头）、2 条样本不足（CRYPTO no_proxy）、0 双确认、0 冲突
@@ -435,7 +435,7 @@ test('A3c 未来推演：按季度到一年，相位切换与累计概率可见�
   expect(fc.textContent).toContain('2027-Q2');
   expect(fc.textContent).toContain('切换');
   expect(fc.textContent).toContain('67%');
-  expect(fc.textContent).toContain('维持（w_eff=null）');
+  expect(fc.textContent).toContain('CRYPTO -1');
   expect(fc.textContent).toContain('US_EQ +2');
 });
 

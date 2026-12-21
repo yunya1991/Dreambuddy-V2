@@ -938,6 +938,10 @@ def build_switch_nodes(path: list[dict], asset_view: dict) -> tuple[list[dict], 
     return nodes, tm
 
 
+# SPEC-63 §3.6 / P-AC18：w_eff 概率下限，低于此值全部维持
+W_EFF_FLOOR = 0.20
+
+
 def grade_from_pp(tilt_pp: float | None) -> int:
     """SPEC-63 §3.6 档位：|tilt|<1pp→0；1–2pp→±1；>2pp→±2。"""
     if tilt_pp is None:
@@ -982,6 +986,7 @@ def build_tilt(
     next_phase: str | None,
     assets: list[str],
     analog_assets: dict | None = None,
+    p_turn_12m: float | None = None,
 ) -> dict:
     analog_assets = analog_assets or {}
     rows = [r for r in alloc["matrix"]["rows"] if r["counts_weight"]]
@@ -999,7 +1004,13 @@ def build_tilt(
     conditional = None
     if cur and tgt:
         conditional = {a: round(tgt.get(a, 0) - cur.get(a, 0), 2) for a in assets}
-    w_eff = None
+    # SPEC-63 §3.6 / P-AC18：w_eff = p_turn_in_12m，低于 0.20 下限则全部维持
+    if p_turn_12m is None:
+        w_eff, w_eff_reason = None, "p_turn_in_12m_missing"
+    elif p_turn_12m < W_EFF_FLOOR:
+        w_eff, w_eff_reason = None, f"p_turn_in_12m_below_floor_{W_EFF_FLOOR}"
+    else:
+        w_eff, w_eff_reason = round(float(p_turn_12m), 4), None
     tilt_out: list[dict] = []
     conflicts = 0
     for a in assets:
@@ -1007,10 +1018,22 @@ def build_tilt(
         tilt_pp = None if (w_eff is None or cond_pp is None) else round(w_eff * cond_pp, 3)
         grade_phase = grade_from_pp(tilt_pp)
         grade_analog = int((analog_assets.get(a) or {}).get("grade_analog") or 0)
-        composed = compose_grade(grade_phase, grade_analog)
-        gf = composed["grade_final"]
-        if composed["reason"] == "signal_conflict":
+        # SPEC-64 A-1：grade_analog 无预测力，禁止作为配置信号 → 档位只取相位项，
+        # 类比档仅作历史比较描述（同向/反向只用于披露，不参与 min 合成）
+        gf = grade_phase
+        if w_eff is None:
+            reason = (
+                "phase_weight_unavailable" if conditional is not None else "single_signal_missing"
+            )
+        elif grade_phase == 0:
+            reason = "phase_below_grade_threshold"
+        elif grade_analog != 0 and (grade_analog > 0) == (grade_phase > 0):
+            reason = "dual_confirmed"
+        elif grade_analog != 0:
+            reason = "signal_conflict"
             conflicts += 1
+        else:
+            reason = "phase_only_analog_not_used"
         action = "maintain" if gf == 0 else ("overweight" if gf > 0 else "underweight")
         tilt_out.append(
             {
@@ -1021,7 +1044,7 @@ def build_tilt(
                 "tilt_pp": tilt_pp,
                 "grade_phase": grade_phase,
                 "grade_analog": grade_analog,
-                "compose_reason": composed["reason"],
+                "compose_reason": reason,
                 "driver": [
                     {
                         "group": "kitchin",
@@ -1045,7 +1068,9 @@ def build_tilt(
         "base_as_of": alloc.get("as_of_quarter"),
         "excluded_rows": excluded,
         "w_eff": w_eff,
-        "w_eff_reason": "tilt_pending_analog_decision",
+        "w_eff_reason": w_eff_reason,
+        "p_turn_12m": p_turn_12m,
+        "w_eff_floor": W_EFF_FLOOR,
         "tilt": tilt_out,
         "conditional_view": conditional,
         "constraints": {
@@ -1055,7 +1080,8 @@ def build_tilt(
             "budget_neutral": alloc["constraints"]["budget_neutral"],
         },
         "signal_conflict_rate": round(conflicts / len(assets), 4) if assets else 0.0,
-        "compose_rule": "min(|grade_phase|,|grade_analog|)·sign；反向或缺失归零",
+        "compose_rule": "grade_final = grade_phase（相位项）；grade_analog 只作历史比较描述，按 SPEC-64 A-1 不参与合成",
+        "analog_used_in_compose": False,
         "applied": False,
     }
 
@@ -1110,7 +1136,7 @@ def build_predict(realtime: dict, alloc: dict, dal: Path, backtest: dict | None 
     analog_assets = build_analog_assets(
         cases, h_calibration["h_used"], variant=h_calibration.get("variant_selected", "equal")
     )
-    tilt = build_tilt(alloc, next_phase, assets, analog_assets)
+    tilt = build_tilt(alloc, next_phase, assets, analog_assets, p_turn_12m=p12)
     if layer.get("state") in ("provisional",):
         warnings.append("phase_state_provisional")
 
