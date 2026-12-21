@@ -286,7 +286,8 @@ def calibrate_h(
     candidates: Sequence[float] = H_CANDIDATES,
     n_eff_bounds: tuple[float, float] = (4.0, 6.0),
     fallback_h: float = 0.35,
-    top_m: int = 8,
+    top_m: int | None = 8,
+    compare_equal: bool = True,
 ) -> dict:
     """blocked 5-fold 标定 h（SPEC-64 §5.3.1）。
 
@@ -295,6 +296,7 @@ def calibrate_h(
     可行域内取 MAE 最小；全部不可行则回退 ``fallback_h`` 且 ``h_calibrated=false``。
     """
     table: list[dict] = []
+    equal_maes: list[float] = []
     for h in candidates:
         maes: list[float] = []
         effs: list[float] = []
@@ -305,14 +307,20 @@ def calibrate_h(
                 continue
             usable = [c for c in train if c.get("sim") is not None and c.get("return") is not None]
             usable.sort(key=lambda c: c["sim"], reverse=True)
-            usable = usable[:top_m]  # 与 §5.3.0 的 M=8 对齐，否则 n_eff 恒等于全库规模
+            if top_m:
+                usable = usable[:top_m]  # 与 §5.3.0 的 M=8 对齐；None 表示逐资产不截断
             if not usable:
                 continue
             weights = kernel_weights([float(c["sim"]) for c in usable], h)
-            pred = weighted_mean([float(c["return"]) for c in usable], weights)
+            rets = [float(c["return"]) for c in usable]
+            pred = weighted_mean(rets, weights)
             if pred is None:
                 continue
-            maes.append(abs(pred - float(test["return"])))
+            test_ret = float(test["return"])
+            maes.append(abs(pred - test_ret))
+            if compare_equal:
+                equal_pred = sum(rets) / len(rets)
+                equal_maes.append(abs(equal_pred - test_ret))
             effs.append(n_eff(weights))
         med_eff = median(effs)
         table.append(
@@ -330,13 +338,19 @@ def calibrate_h(
         and row["n_eff_median"] is not None
         and n_eff_bounds[0] <= row["n_eff_median"] <= n_eff_bounds[1]
     ]
+    equal_mae = None if not equal_maes else round(sum(equal_maes) / len(equal_maes), 6)
     if feasible:
         best = min(feasible, key=lambda r: r["mae"])
+        beats_equal = equal_mae is None or best["mae"] < equal_mae
         return {
             "h_used": best["h"],
             "h_calibrated": True,
             "n_eff_median": best["n_eff_median"],
             "cv_mae": best["mae"],
+            "equal_baseline_mae": equal_mae,
+            "kernel_admissible": bool(beats_equal),
+            "variant_selected": "kernel" if beats_equal else "equal",
+            "locked_reason": None if beats_equal else "kernel_mae_not_better_than_equal",
             "candidates_evaluated": table,
             "reason": "feasible_n_eff_band",
         }
@@ -345,6 +359,10 @@ def calibrate_h(
         "h_calibrated": False,
         "n_eff_median": None,
         "cv_mae": None,
+        "equal_baseline_mae": equal_mae,
+        "kernel_admissible": False,
+        "variant_selected": "equal",
+        "locked_reason": "no_candidate_met_n_eff_band",
         "candidates_evaluated": table,
         "reason": "no_candidate_met_n_eff_band",
     }

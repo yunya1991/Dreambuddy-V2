@@ -292,36 +292,46 @@ def build_factors_now(dal: Path, realtime: dict, hist: dict | None = None) -> di
     }
 
 
-def calibrate_h_pooled(cases: list[dict], *, horizon: int = 6) -> dict:
-    """用多资产案例库标定 h：按 episode 月份分折，train 取 sim 最高 M=8（SPEC-64 §5.3.0/5.3.1）。"""
-    if not cases:
+def calibrate_h_per_asset(cases: list[dict], *, horizon: int = 6) -> dict:
+    """逐资产分折标定 h（V4）：每资产自成一组、留一法、**不截断**。
+
+    理由（REVIEW-64 §13.3）：pooled 标定取 sim 最高的 8 个，截断本身压缩离散度 → n_eff 恒高。
+    逐资产不截断后 n_eff 才反映「同一资产内案例到底有多像」。
+    """
+    assets = sorted({c["asset"] for c in cases})
+    folds: list[dict] = []
+    used_assets: list[str] = []
+    for asset in assets:
+        rows = [c for c in cases if c["asset"] == asset]
+        if len(rows) < 4:
+            continue
+        used_assets.append(asset)
+        for i in range(len(rows)):
+            folds.append({"train": [c for j, c in enumerate(rows) if j != i], "test": rows[i]})
+    if len(folds) < 6:
         return {
             "h_used": 0.35,
             "h_calibrated": False,
-            "reason": "case_library_empty",
-            "n_cases": 0,
-            "candidates_evaluated": [],
-        }
-    months = sorted({c["month"] for c in cases})
-    if len(months) < 6:
-        return {
-            "h_used": 0.35,
-            "h_calibrated": False,
-            "reason": "too_few_episode_months",
+            "reason": "too_few_folds",
+            "mode": "per_asset",
             "n_cases": len(cases),
+            "folds": len(folds),
+            "kernel_admissible": False,
+            "variant_selected": "equal",
+            "locked_reason": "too_few_folds",
             "candidates_evaluated": [],
         }
-    folds = []
-    for m in months:
-        train = [c for c in cases if c["month"] != m]
-        for test in (c for c in cases if c["month"] == m):
-            folds.append({"train": train, "test": test})
-    got = score.calibrate_h(folds, top_m=8)
-    got["n_cases"] = len(cases)
-    got["n_episode_months"] = len(months)
-    got["folds"] = len(folds)
-    got["horizon_months"] = horizon
-    got["assets"] = sorted({c["asset"] for c in cases})
+    got = score.calibrate_h(folds, top_m=None, compare_equal=True)
+    got.update(
+        {
+            "mode": "per_asset",
+            "n_cases": len(cases),
+            "folds": len(folds),
+            "assets": used_assets,
+            "horizon_months": horizon,
+            "truncation": "none",
+        }
+    )
     return got
 
 
@@ -462,7 +472,9 @@ def build_case_library(
     }
 
 
-def build_analog_assets(cases: list[dict], h: float, *, horizon: int = 6) -> dict:
+def build_analog_assets(
+    cases: list[dict], h: float, *, horizon: int = 6, variant: str = "equal"
+) -> dict:
     """逐资产类比预测 + 强度分档 + strength_adjust（SPEC-64 §5.3）。"""
     out: dict[str, dict] = {}
     for asset, proxy in CASE_ASSETS.items():
@@ -477,7 +489,7 @@ def build_analog_assets(cases: list[dict], h: float, *, horizon: int = 6) -> dic
                 "pred_equal": None,
                 "pred_kernel": None,
                 "pred_selected": None,
-                "variant_selected": "equal",
+                "variant_selected": variant,
                 "h_used": h,
                 "w_win": None,
                 "pool_equal_median": None,
@@ -487,7 +499,9 @@ def build_analog_assets(cases: list[dict], h: float, *, horizon: int = 6) -> dic
                 "single_source": proxy is None,
             }
             continue
-        pol = score.analog_predict([{"sim": c["sim"], "return": c["return"]} for c in rows], h=h)
+        pol = score.analog_predict(
+            [{"sim": c["sim"], "return": c["return"]} for c in rows], h=h, variant=variant
+        )
         sigma = next((c["sigma_h"] for c in rows if c.get("sigma_h")), None)
         graded = score.strength_grade(pol["pred_selected"], sigma, pol["w_win"], pol["n_eff"])
         out[asset] = {
@@ -708,8 +722,10 @@ def build_predict(realtime: dict, alloc: dict, dal: Path) -> dict:
     hist = build_dim_history(dal)
     factors_now = build_factors_now(dal, realtime, hist)
     cases, case_meta = build_case_library(dal, realtime, hist)
-    h_calibration = calibrate_h_pooled(cases)
-    analog_assets = build_analog_assets(cases, h_calibration["h_used"])
+    h_calibration = calibrate_h_per_asset(cases)
+    analog_assets = build_analog_assets(
+        cases, h_calibration["h_used"], variant=h_calibration.get("variant_selected", "equal")
+    )
     if layer.get("state") in ("provisional",):
         warnings.append("phase_state_provisional")
 
