@@ -228,6 +228,22 @@ point_est < as_of → prediction_status="pending_confirmation"（前端不显示
 
 **出口判据**：P-AC5/6/10；同 `params_version` 重跑 no-op。
 
+### V5 执行结果（2026-12-21，已跑）
+
+产物 `40/docs/BACKTEST-63-cycle-predict-holdout.{json,md}`，提交 `dcaea14838`。
+
+| 指标 | holdout 实测 | validated | experimental | 判定 |
+|---|---|---|---|---|
+| `coverage_50` | **0.455**（112 观测 / 6 episode） | 0.40–0.60 | 0.30–0.70 | 达 validated 带 |
+| `coverage_90` | **0.714** | 0.80–0.97 | 0.70–0.99 | 仅 experimental |
+| `mae_months` | **12.27 月** | — | — | — |
+| `brier_skill` | **−0.586** | ≥0.05 | ≥0 | **不达** |
+
+→ `tier_by_layer.kitchin = insufficient`（`tier_reason = brier_skill_negative`），数字仍展示并强制标注（依据用户决策 P3）。
+
+**读法**：区间能说「大概什么时候转」（50% 带校准良好），但 12 月转折**占比**劣于无条件基率——`probability.quarter_offset` 表不可当作「未来 12 月会不会转」的预测用。
+**口径偏离**：`disagreement_high` 只把 validated 压到 experimental（下限），不删数字；`insufficient` 仅保留给「样本不足 / 超 KM 支撑」。见 SPEC-63 v0.4 修正 §4。
+
 ---
 
 ## 八 · V6 — 前端首屏三段
