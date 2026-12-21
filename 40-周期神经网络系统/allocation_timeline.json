@@ -1,0 +1,80 @@
+{
+  "schema": "allocation_timeline.v1",
+  "generated_at": "2026-12-21T16:17:49+00:00",
+  "as_of_quarter": "2026-Q4",
+  "params_version": "cycle_predict_params.v1",
+  "policy": {
+    "append_only": true,
+    "idempotent_key": "quarter+run_hash",
+    "rewrite_forbidden": true
+  },
+  "rows": [
+    {
+      "quarter": "2026-Q4",
+      "rev": 1,
+      "run_hash": "sha256:05d656bbe39aad1ff9235b0be2e1af6e9e122dad17dee49a8f6b314c5b922f62",
+      "params_version": "cycle_predict_params.v1",
+      "supersedes_rev": null,
+      "phase_key": "kitchin:active_restock / juglar:contraction",
+      "composite": 0.3447,
+      "grades": {
+        "CASH": 0,
+        "CRYPTO": 0,
+        "GOLD": 0,
+        "US_EQ": 0,
+        "US_SEC": 0,
+        "CN_EQ": 0,
+        "BOND": 0,
+        "COMM": 0
+      },
+      "actions": {
+        "CASH": "maintain",
+        "CRYPTO": "maintain",
+        "GOLD": "maintain",
+        "US_EQ": "maintain",
+        "US_SEC": "maintain",
+        "CN_EQ": "maintain",
+        "BOND": "maintain",
+        "COMM": "maintain"
+      },
+      "pp_range": {
+        "CASH": [
+          0.0,
+          0.0
+        ],
+        "CRYPTO": [
+          0.0,
+          0.0
+        ],
+        "GOLD": [
+          0.0,
+          0.0
+        ],
+        "US_EQ": [
+          0.0,
+          0.0
+        ],
+        "US_SEC": [
+          0.0,
+          0.0
+        ],
+        "CN_EQ": [
+          0.0,
+          0.0
+        ],
+        "BOND": [
+          0.0,
+          0.0
+        ],
+        "COMM": [
+          0.0,
+          0.0
+        ]
+      },
+      "tier": "insufficient",
+      "analog_included": true,
+      "note": "历史季度未回溯：类比项依赖当期五维快照，无法事后重算；本表 append-only，每季度运行一次累加",
+      "written_at": "2026-12-21T16:17:49+00:00"
+    }
+  ]
+}

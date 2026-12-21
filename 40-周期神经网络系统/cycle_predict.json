@@ -837,6 +837,176 @@
         "2010-09",
         "2012-09",
         "2013-07"
+      ],
+      "analogs": [
+        {
+          "t": "2013-07",
+          "sim": 0.832674,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.88045,
+            "phase_ring": 0.513804,
+            "dir_strength": 0.9334,
+            "cycle_gap": 0.918967
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.4582,
+            "tech": 0.2123,
+            "senti": null,
+            "macro": 0.1709
+          },
+          "fwd_h6": {
+            "US_EQ": 0.06489,
+            "US_SEC": 0.036066,
+            "COMM": -0.074547,
+            "GOLD": -0.063476,
+            "BOND": 0.011957,
+            "CN_EQ": 0.013842
+          },
+          "ret_h6": 0.06489,
+          "selected": true
+        },
+        {
+          "t": "2004-01",
+          "sim": 0.776736,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.798283,
+            "phase_ring": 0.548533,
+            "dir_strength": 0.8942,
+            "cycle_gap": 0.924755
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.1134,
+            "tech": -0.1879,
+            "senti": null,
+            "macro": 0.3507
+          },
+          "fwd_h6": {
+            "US_EQ": -0.016396,
+            "US_SEC": -0.02826,
+            "COMM": 0.262387,
+            "GOLD": null,
+            "BOND": -0.002328,
+            "CN_EQ": null
+          },
+          "ret_h6": -0.016396,
+          "selected": true
+        },
+        {
+          "t": "2005-12",
+          "sim": 0.774607,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.882983,
+            "phase_ring": 0.270707,
+            "dir_strength": 0.7199,
+            "cycle_gap": 0.878451
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.8852,
+            "tech": 0.0183,
+            "senti": null,
+            "macro": -0.3611
+          },
+          "fwd_h6": {
+            "US_EQ": 0.030382,
+            "US_SEC": 0.032106,
+            "COMM": 0.204585,
+            "GOLD": 0.171503,
+            "BOND": -0.02683,
+            "CN_EQ": 0.220218
+          },
+          "ret_h6": 0.030382,
+          "selected": true
+        },
+        {
+          "t": "2010-09",
+          "sim": 0.744485,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.7446,
+            "phase_ring": 0.617989,
+            "dir_strength": 0.8375,
+            "cycle_gap": 0.936332
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.0,
+            "tech": -0.0025,
+            "senti": null,
+            "macro": 0.7448
+          },
+          "fwd_h6": {
+            "US_EQ": 0.159504,
+            "US_SEC": 0.139155,
+            "COMM": 0.283829,
+            "GOLD": 0.089315,
+            "BOND": -0.047851,
+            "CN_EQ": 0.051631
+          },
+          "ret_h6": 0.159504,
+          "selected": true
+        },
+        {
+          "t": "2007-01",
+          "sim": 0.736364,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.7851,
+            "phase_ring": 0.374891,
+            "dir_strength": 0.8577,
+            "cycle_gap": 0.895815
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.6096,
+            "tech": -0.6783,
+            "senti": null,
+            "macro": -0.5274
+          },
+          "fwd_h6": {
+            "US_EQ": 0.02187,
+            "US_SEC": -0.109951,
+            "COMM": 0.2959,
+            "GOLD": 0.014699,
+            "BOND": 0.028603,
+            "CN_EQ": 0.29834
+          },
+          "ret_h6": 0.02187,
+          "selected": true
+        },
+        {
+          "t": "2012-09",
+          "sim": 0.726391,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.816433,
+            "phase_ring": 0.166522,
+            "dir_strength": 0.86855,
+            "cycle_gap": 0.861087
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.5879,
+            "tech": 0.0366,
+            "senti": null,
+            "macro": 0.415
+          },
+          "fwd_h6": {
+            "US_EQ": 0.096042,
+            "US_SEC": 0.164954,
+            "COMM": 0.053439,
+            "GOLD": -0.106984,
+            "BOND": -0.002563,
+            "CN_EQ": 0.067359
+          },
+          "ret_h6": 0.096042,
+          "selected": true
+        }
       ]
     },
     "US_SEC": {
@@ -870,6 +1040,176 @@
         "2010-09",
         "2012-09",
         "2013-07"
+      ],
+      "analogs": [
+        {
+          "t": "2013-07",
+          "sim": 0.832674,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.88045,
+            "phase_ring": 0.513804,
+            "dir_strength": 0.9334,
+            "cycle_gap": 0.918967
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.4582,
+            "tech": 0.2123,
+            "senti": null,
+            "macro": 0.1709
+          },
+          "fwd_h6": {
+            "US_EQ": 0.06489,
+            "US_SEC": 0.036066,
+            "COMM": -0.074547,
+            "GOLD": -0.063476,
+            "BOND": 0.011957,
+            "CN_EQ": 0.013842
+          },
+          "ret_h6": 0.036066,
+          "selected": true
+        },
+        {
+          "t": "2004-01",
+          "sim": 0.776736,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.798283,
+            "phase_ring": 0.548533,
+            "dir_strength": 0.8942,
+            "cycle_gap": 0.924755
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.1134,
+            "tech": -0.1879,
+            "senti": null,
+            "macro": 0.3507
+          },
+          "fwd_h6": {
+            "US_EQ": -0.016396,
+            "US_SEC": -0.02826,
+            "COMM": 0.262387,
+            "GOLD": null,
+            "BOND": -0.002328,
+            "CN_EQ": null
+          },
+          "ret_h6": -0.02826,
+          "selected": true
+        },
+        {
+          "t": "2005-12",
+          "sim": 0.774607,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.882983,
+            "phase_ring": 0.270707,
+            "dir_strength": 0.7199,
+            "cycle_gap": 0.878451
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.8852,
+            "tech": 0.0183,
+            "senti": null,
+            "macro": -0.3611
+          },
+          "fwd_h6": {
+            "US_EQ": 0.030382,
+            "US_SEC": 0.032106,
+            "COMM": 0.204585,
+            "GOLD": 0.171503,
+            "BOND": -0.02683,
+            "CN_EQ": 0.220218
+          },
+          "ret_h6": 0.032106,
+          "selected": true
+        },
+        {
+          "t": "2010-09",
+          "sim": 0.744485,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.7446,
+            "phase_ring": 0.617989,
+            "dir_strength": 0.8375,
+            "cycle_gap": 0.936332
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.0,
+            "tech": -0.0025,
+            "senti": null,
+            "macro": 0.7448
+          },
+          "fwd_h6": {
+            "US_EQ": 0.159504,
+            "US_SEC": 0.139155,
+            "COMM": 0.283829,
+            "GOLD": 0.089315,
+            "BOND": -0.047851,
+            "CN_EQ": 0.051631
+          },
+          "ret_h6": 0.139155,
+          "selected": true
+        },
+        {
+          "t": "2007-01",
+          "sim": 0.736364,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.7851,
+            "phase_ring": 0.374891,
+            "dir_strength": 0.8577,
+            "cycle_gap": 0.895815
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.6096,
+            "tech": -0.6783,
+            "senti": null,
+            "macro": -0.5274
+          },
+          "fwd_h6": {
+            "US_EQ": 0.02187,
+            "US_SEC": -0.109951,
+            "COMM": 0.2959,
+            "GOLD": 0.014699,
+            "BOND": 0.028603,
+            "CN_EQ": 0.29834
+          },
+          "ret_h6": -0.109951,
+          "selected": true
+        },
+        {
+          "t": "2012-09",
+          "sim": 0.726391,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.816433,
+            "phase_ring": 0.166522,
+            "dir_strength": 0.86855,
+            "cycle_gap": 0.861087
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.5879,
+            "tech": 0.0366,
+            "senti": null,
+            "macro": 0.415
+          },
+          "fwd_h6": {
+            "US_EQ": 0.096042,
+            "US_SEC": 0.164954,
+            "COMM": 0.053439,
+            "GOLD": -0.106984,
+            "BOND": -0.002563,
+            "CN_EQ": 0.067359
+          },
+          "ret_h6": 0.164954,
+          "selected": true
+        }
       ]
     },
     "COMM": {
@@ -903,6 +1243,176 @@
         "2010-09",
         "2012-09",
         "2013-07"
+      ],
+      "analogs": [
+        {
+          "t": "2013-07",
+          "sim": 0.832674,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.88045,
+            "phase_ring": 0.513804,
+            "dir_strength": 0.9334,
+            "cycle_gap": 0.918967
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.4582,
+            "tech": 0.2123,
+            "senti": null,
+            "macro": 0.1709
+          },
+          "fwd_h6": {
+            "US_EQ": 0.06489,
+            "US_SEC": 0.036066,
+            "COMM": -0.074547,
+            "GOLD": -0.063476,
+            "BOND": 0.011957,
+            "CN_EQ": 0.013842
+          },
+          "ret_h6": -0.074547,
+          "selected": true
+        },
+        {
+          "t": "2004-01",
+          "sim": 0.776736,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.798283,
+            "phase_ring": 0.548533,
+            "dir_strength": 0.8942,
+            "cycle_gap": 0.924755
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.1134,
+            "tech": -0.1879,
+            "senti": null,
+            "macro": 0.3507
+          },
+          "fwd_h6": {
+            "US_EQ": -0.016396,
+            "US_SEC": -0.02826,
+            "COMM": 0.262387,
+            "GOLD": null,
+            "BOND": -0.002328,
+            "CN_EQ": null
+          },
+          "ret_h6": 0.262387,
+          "selected": true
+        },
+        {
+          "t": "2005-12",
+          "sim": 0.774607,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.882983,
+            "phase_ring": 0.270707,
+            "dir_strength": 0.7199,
+            "cycle_gap": 0.878451
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.8852,
+            "tech": 0.0183,
+            "senti": null,
+            "macro": -0.3611
+          },
+          "fwd_h6": {
+            "US_EQ": 0.030382,
+            "US_SEC": 0.032106,
+            "COMM": 0.204585,
+            "GOLD": 0.171503,
+            "BOND": -0.02683,
+            "CN_EQ": 0.220218
+          },
+          "ret_h6": 0.204585,
+          "selected": true
+        },
+        {
+          "t": "2010-09",
+          "sim": 0.744485,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.7446,
+            "phase_ring": 0.617989,
+            "dir_strength": 0.8375,
+            "cycle_gap": 0.936332
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.0,
+            "tech": -0.0025,
+            "senti": null,
+            "macro": 0.7448
+          },
+          "fwd_h6": {
+            "US_EQ": 0.159504,
+            "US_SEC": 0.139155,
+            "COMM": 0.283829,
+            "GOLD": 0.089315,
+            "BOND": -0.047851,
+            "CN_EQ": 0.051631
+          },
+          "ret_h6": 0.283829,
+          "selected": true
+        },
+        {
+          "t": "2007-01",
+          "sim": 0.736364,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.7851,
+            "phase_ring": 0.374891,
+            "dir_strength": 0.8577,
+            "cycle_gap": 0.895815
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.6096,
+            "tech": -0.6783,
+            "senti": null,
+            "macro": -0.5274
+          },
+          "fwd_h6": {
+            "US_EQ": 0.02187,
+            "US_SEC": -0.109951,
+            "COMM": 0.2959,
+            "GOLD": 0.014699,
+            "BOND": 0.028603,
+            "CN_EQ": 0.29834
+          },
+          "ret_h6": 0.2959,
+          "selected": true
+        },
+        {
+          "t": "2012-09",
+          "sim": 0.726391,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.816433,
+            "phase_ring": 0.166522,
+            "dir_strength": 0.86855,
+            "cycle_gap": 0.861087
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.5879,
+            "tech": 0.0366,
+            "senti": null,
+            "macro": 0.415
+          },
+          "fwd_h6": {
+            "US_EQ": 0.096042,
+            "US_SEC": 0.164954,
+            "COMM": 0.053439,
+            "GOLD": -0.106984,
+            "BOND": -0.002563,
+            "CN_EQ": 0.067359
+          },
+          "ret_h6": 0.053439,
+          "selected": true
+        }
       ]
     },
     "GOLD": {
@@ -935,6 +1445,148 @@
         "2010-09",
         "2012-09",
         "2013-07"
+      ],
+      "analogs": [
+        {
+          "t": "2013-07",
+          "sim": 0.832674,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.88045,
+            "phase_ring": 0.513804,
+            "dir_strength": 0.9334,
+            "cycle_gap": 0.918967
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.4582,
+            "tech": 0.2123,
+            "senti": null,
+            "macro": 0.1709
+          },
+          "fwd_h6": {
+            "US_EQ": 0.06489,
+            "US_SEC": 0.036066,
+            "COMM": -0.074547,
+            "GOLD": -0.063476,
+            "BOND": 0.011957,
+            "CN_EQ": 0.013842
+          },
+          "ret_h6": -0.063476,
+          "selected": true
+        },
+        {
+          "t": "2005-12",
+          "sim": 0.774607,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.882983,
+            "phase_ring": 0.270707,
+            "dir_strength": 0.7199,
+            "cycle_gap": 0.878451
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.8852,
+            "tech": 0.0183,
+            "senti": null,
+            "macro": -0.3611
+          },
+          "fwd_h6": {
+            "US_EQ": 0.030382,
+            "US_SEC": 0.032106,
+            "COMM": 0.204585,
+            "GOLD": 0.171503,
+            "BOND": -0.02683,
+            "CN_EQ": 0.220218
+          },
+          "ret_h6": 0.171503,
+          "selected": true
+        },
+        {
+          "t": "2010-09",
+          "sim": 0.744485,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.7446,
+            "phase_ring": 0.617989,
+            "dir_strength": 0.8375,
+            "cycle_gap": 0.936332
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.0,
+            "tech": -0.0025,
+            "senti": null,
+            "macro": 0.7448
+          },
+          "fwd_h6": {
+            "US_EQ": 0.159504,
+            "US_SEC": 0.139155,
+            "COMM": 0.283829,
+            "GOLD": 0.089315,
+            "BOND": -0.047851,
+            "CN_EQ": 0.051631
+          },
+          "ret_h6": 0.089315,
+          "selected": true
+        },
+        {
+          "t": "2007-01",
+          "sim": 0.736364,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.7851,
+            "phase_ring": 0.374891,
+            "dir_strength": 0.8577,
+            "cycle_gap": 0.895815
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.6096,
+            "tech": -0.6783,
+            "senti": null,
+            "macro": -0.5274
+          },
+          "fwd_h6": {
+            "US_EQ": 0.02187,
+            "US_SEC": -0.109951,
+            "COMM": 0.2959,
+            "GOLD": 0.014699,
+            "BOND": 0.028603,
+            "CN_EQ": 0.29834
+          },
+          "ret_h6": 0.014699,
+          "selected": true
+        },
+        {
+          "t": "2012-09",
+          "sim": 0.726391,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.816433,
+            "phase_ring": 0.166522,
+            "dir_strength": 0.86855,
+            "cycle_gap": 0.861087
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.5879,
+            "tech": 0.0366,
+            "senti": null,
+            "macro": 0.415
+          },
+          "fwd_h6": {
+            "US_EQ": 0.096042,
+            "US_SEC": 0.164954,
+            "COMM": 0.053439,
+            "GOLD": -0.106984,
+            "BOND": -0.002563,
+            "CN_EQ": 0.067359
+          },
+          "ret_h6": -0.106984,
+          "selected": true
+        }
       ]
     },
     "BOND": {
@@ -968,6 +1620,176 @@
         "2010-09",
         "2012-09",
         "2013-07"
+      ],
+      "analogs": [
+        {
+          "t": "2013-07",
+          "sim": 0.832674,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.88045,
+            "phase_ring": 0.513804,
+            "dir_strength": 0.9334,
+            "cycle_gap": 0.918967
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.4582,
+            "tech": 0.2123,
+            "senti": null,
+            "macro": 0.1709
+          },
+          "fwd_h6": {
+            "US_EQ": 0.06489,
+            "US_SEC": 0.036066,
+            "COMM": -0.074547,
+            "GOLD": -0.063476,
+            "BOND": 0.011957,
+            "CN_EQ": 0.013842
+          },
+          "ret_h6": 0.011957,
+          "selected": true
+        },
+        {
+          "t": "2004-01",
+          "sim": 0.776736,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.798283,
+            "phase_ring": 0.548533,
+            "dir_strength": 0.8942,
+            "cycle_gap": 0.924755
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.1134,
+            "tech": -0.1879,
+            "senti": null,
+            "macro": 0.3507
+          },
+          "fwd_h6": {
+            "US_EQ": -0.016396,
+            "US_SEC": -0.02826,
+            "COMM": 0.262387,
+            "GOLD": null,
+            "BOND": -0.002328,
+            "CN_EQ": null
+          },
+          "ret_h6": -0.002328,
+          "selected": true
+        },
+        {
+          "t": "2005-12",
+          "sim": 0.774607,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.882983,
+            "phase_ring": 0.270707,
+            "dir_strength": 0.7199,
+            "cycle_gap": 0.878451
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.8852,
+            "tech": 0.0183,
+            "senti": null,
+            "macro": -0.3611
+          },
+          "fwd_h6": {
+            "US_EQ": 0.030382,
+            "US_SEC": 0.032106,
+            "COMM": 0.204585,
+            "GOLD": 0.171503,
+            "BOND": -0.02683,
+            "CN_EQ": 0.220218
+          },
+          "ret_h6": -0.02683,
+          "selected": true
+        },
+        {
+          "t": "2010-09",
+          "sim": 0.744485,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.7446,
+            "phase_ring": 0.617989,
+            "dir_strength": 0.8375,
+            "cycle_gap": 0.936332
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.0,
+            "tech": -0.0025,
+            "senti": null,
+            "macro": 0.7448
+          },
+          "fwd_h6": {
+            "US_EQ": 0.159504,
+            "US_SEC": 0.139155,
+            "COMM": 0.283829,
+            "GOLD": 0.089315,
+            "BOND": -0.047851,
+            "CN_EQ": 0.051631
+          },
+          "ret_h6": -0.047851,
+          "selected": true
+        },
+        {
+          "t": "2007-01",
+          "sim": 0.736364,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.7851,
+            "phase_ring": 0.374891,
+            "dir_strength": 0.8577,
+            "cycle_gap": 0.895815
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.6096,
+            "tech": -0.6783,
+            "senti": null,
+            "macro": -0.5274
+          },
+          "fwd_h6": {
+            "US_EQ": 0.02187,
+            "US_SEC": -0.109951,
+            "COMM": 0.2959,
+            "GOLD": 0.014699,
+            "BOND": 0.028603,
+            "CN_EQ": 0.29834
+          },
+          "ret_h6": 0.028603,
+          "selected": true
+        },
+        {
+          "t": "2012-09",
+          "sim": 0.726391,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.816433,
+            "phase_ring": 0.166522,
+            "dir_strength": 0.86855,
+            "cycle_gap": 0.861087
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.5879,
+            "tech": 0.0366,
+            "senti": null,
+            "macro": 0.415
+          },
+          "fwd_h6": {
+            "US_EQ": 0.096042,
+            "US_SEC": 0.164954,
+            "COMM": 0.053439,
+            "GOLD": -0.106984,
+            "BOND": -0.002563,
+            "CN_EQ": 0.067359
+          },
+          "ret_h6": -0.002563,
+          "selected": true
+        }
       ]
     },
     "CN_EQ": {
@@ -1000,6 +1822,148 @@
         "2010-09",
         "2012-09",
         "2013-07"
+      ],
+      "analogs": [
+        {
+          "t": "2013-07",
+          "sim": 0.832674,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.88045,
+            "phase_ring": 0.513804,
+            "dir_strength": 0.9334,
+            "cycle_gap": 0.918967
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.4582,
+            "tech": 0.2123,
+            "senti": null,
+            "macro": 0.1709
+          },
+          "fwd_h6": {
+            "US_EQ": 0.06489,
+            "US_SEC": 0.036066,
+            "COMM": -0.074547,
+            "GOLD": -0.063476,
+            "BOND": 0.011957,
+            "CN_EQ": 0.013842
+          },
+          "ret_h6": 0.013842,
+          "selected": true
+        },
+        {
+          "t": "2005-12",
+          "sim": 0.774607,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.882983,
+            "phase_ring": 0.270707,
+            "dir_strength": 0.7199,
+            "cycle_gap": 0.878451
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.8852,
+            "tech": 0.0183,
+            "senti": null,
+            "macro": -0.3611
+          },
+          "fwd_h6": {
+            "US_EQ": 0.030382,
+            "US_SEC": 0.032106,
+            "COMM": 0.204585,
+            "GOLD": 0.171503,
+            "BOND": -0.02683,
+            "CN_EQ": 0.220218
+          },
+          "ret_h6": 0.220218,
+          "selected": true
+        },
+        {
+          "t": "2010-09",
+          "sim": 0.744485,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.7446,
+            "phase_ring": 0.617989,
+            "dir_strength": 0.8375,
+            "cycle_gap": 0.936332
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.0,
+            "tech": -0.0025,
+            "senti": null,
+            "macro": 0.7448
+          },
+          "fwd_h6": {
+            "US_EQ": 0.159504,
+            "US_SEC": 0.139155,
+            "COMM": 0.283829,
+            "GOLD": 0.089315,
+            "BOND": -0.047851,
+            "CN_EQ": 0.051631
+          },
+          "ret_h6": 0.051631,
+          "selected": true
+        },
+        {
+          "t": "2007-01",
+          "sim": 0.736364,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.7851,
+            "phase_ring": 0.374891,
+            "dir_strength": 0.8577,
+            "cycle_gap": 0.895815
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.6096,
+            "tech": -0.6783,
+            "senti": null,
+            "macro": -0.5274
+          },
+          "fwd_h6": {
+            "US_EQ": 0.02187,
+            "US_SEC": -0.109951,
+            "COMM": 0.2959,
+            "GOLD": 0.014699,
+            "BOND": 0.028603,
+            "CN_EQ": 0.29834
+          },
+          "ret_h6": 0.29834,
+          "selected": true
+        },
+        {
+          "t": "2012-09",
+          "sim": 0.726391,
+          "phase": "active_restock",
+          "sim_detail": {
+            "dims": 0.816433,
+            "phase_ring": 0.166522,
+            "dir_strength": 0.86855,
+            "cycle_gap": 0.861087
+          },
+          "dims": {
+            "cycle": null,
+            "fund": 0.5879,
+            "tech": 0.0366,
+            "senti": null,
+            "macro": 0.415
+          },
+          "fwd_h6": {
+            "US_EQ": 0.096042,
+            "US_SEC": 0.164954,
+            "COMM": 0.053439,
+            "GOLD": -0.106984,
+            "BOND": -0.002563,
+            "CN_EQ": 0.067359
+          },
+          "ret_h6": 0.067359,
+          "selected": true
+        }
       ]
     },
     "CRYPTO": {
@@ -1018,7 +1982,8 @@
       "strength_adjust": null,
       "band80": null,
       "sigma_h": null,
-      "single_source": true
+      "single_source": true,
+      "analogs": []
     },
     "CASH": {
       "grade_analog": 0,
@@ -1036,9 +2001,48 @@
       "strength_adjust": null,
       "band80": null,
       "sigma_h": null,
-      "single_source": true
+      "single_source": true,
+      "analogs": []
     }
   },
+  "layer_effect": [
+    {
+      "layer": "structure",
+      "strength_source": "五维综合分（dims 加权 composite）",
+      "current_strength": 0.3447,
+      "tercile": "high",
+      "subset_A": {
+        "label": "同档（high）",
+        "n": 12,
+        "n_eff": 11.867,
+        "pred": 0.021748,
+        "median": 0.024954,
+        "win_rate": 0.6667,
+        "band80": [
+          -0.074547,
+          0.096042
+        ],
+        "band_width": 0.170589
+      },
+      "subset_B": {
+        "label": "全部候选",
+        "n": 34,
+        "n_eff": 33.81,
+        "pred": 0.068629,
+        "median": 0.034086,
+        "win_rate": 0.7059,
+        "band80": [
+          -0.063476,
+          0.262387
+        ],
+        "band_width": 0.325863
+      },
+      "constraint_ratio": 0.3169,
+      "band_width_ratio": 0.5235,
+      "authored_coefficient": false,
+      "note": "constraint_ratio=A.pred÷B.pred（实测比值，非作者系数）；A 样本 n_eff<5 时输出 null"
+    }
+  ],
   "switch_nodes": [
     {
       "cycle": "kitchin",
