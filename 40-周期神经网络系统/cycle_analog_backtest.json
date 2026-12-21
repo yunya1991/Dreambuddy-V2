@@ -1,0 +1,140 @@
+{
+  "spec": "SPEC-64 PLAN V5",
+  "horizon_months": 6,
+  "holdout_from": "2021-01",
+  "step_months": 6,
+  "train_episodes": 10,
+  "n_samples": 11,
+  "n_directional": 6,
+  "hit_rate": 0.5,
+  "always_long_rate": 0.5,
+  "edge_over_always_long": 0.0,
+  "mae_pred": 0.18276,
+  "mae_zero_baseline": 0.141366,
+  "spearman_ic": -0.2545,
+  "thresholds": {
+    "min_directional": 20,
+    "min_hit_rate": 0.55,
+    "min_edge_over_long": 0.05
+  },
+  "conditions": {
+    "enough_directional": false,
+    "hit_rate_ok": false,
+    "beats_always_long": false
+  },
+  "verdict": "no_edge",
+  "period_months_used": 57.59,
+  "no_lookahead": "sigma 逐时点只用过去 60 个 H 月收益；训练案例收益全部早于 holdout",
+  "samples": [
+    {
+      "asset": "COMM",
+      "month": "2021-01",
+      "pred": 0.11875,
+      "real": 0.3488027819506113,
+      "grade": 0,
+      "label": "无方向",
+      "n_eff": 7.799,
+      "sigma": 0.299471
+    },
+    {
+      "asset": "COMM",
+      "month": "2021-07",
+      "pred": 0.11875,
+      "real": 0.18731380894865926,
+      "grade": 0,
+      "label": "无方向",
+      "n_eff": 7.745,
+      "sigma": 0.315644
+    },
+    {
+      "asset": "COMM",
+      "month": "2022-01",
+      "pred": 0.162382,
+      "real": 0.12775261454791803,
+      "grade": 1,
+      "label": "中",
+      "n_eff": 7.878,
+      "sigma": 0.314509
+    },
+    {
+      "asset": "COMM",
+      "month": "2022-07",
+      "pred": 0.143171,
+      "real": -0.2493703823639349,
+      "grade": 0,
+      "label": "无方向",
+      "n_eff": 7.941,
+      "sigma": 0.325435
+    },
+    {
+      "asset": "COMM",
+      "month": "2023-01",
+      "pred": 0.143171,
+      "real": 0.03546250290705013,
+      "grade": 0,
+      "label": "无方向",
+      "n_eff": 7.84,
+      "sigma": 0.335765
+    },
+    {
+      "asset": "COMM",
+      "month": "2023-07",
+      "pred": 0.162427,
+      "real": -0.06986646287648299,
+      "grade": 0,
+      "label": "无方向",
+      "n_eff": 7.927,
+      "sigma": 0.333961
+    },
+    {
+      "asset": "COMM",
+      "month": "2024-01",
+      "pred": 0.162427,
+      "real": 0.0395836822443991,
+      "grade": 1,
+      "label": "中",
+      "n_eff": 7.877,
+      "sigma": 0.323304
+    },
+    {
+      "asset": "COMM",
+      "month": "2024-07",
+      "pred": 0.162427,
+      "real": -0.08572920811721015,
+      "grade": 1,
+      "label": "中",
+      "n_eff": 7.843,
+      "sigma": 0.319909
+    },
+    {
+      "asset": "COMM",
+      "month": "2025-01",
+      "pred": 0.162427,
+      "real": -0.034640334990049794,
+      "grade": 1,
+      "label": "中",
+      "n_eff": 7.853,
+      "sigma": 0.322071
+    },
+    {
+      "asset": "COMM",
+      "month": "2025-07",
+      "pred": 0.162427,
+      "real": -0.08695969606763063,
+      "grade": 1,
+      "label": "中",
+      "n_eff": 7.88,
+      "sigma": 0.237375
+    },
+    {
+      "asset": "COMM",
+      "month": "2026-01",
+      "pred": 0.162427,
+      "real": 0.2895408090464062,
+      "grade": 1,
+      "label": "中",
+      "n_eff": 7.892,
+      "sigma": 0.211576
+    }
+  ]
+}
