@@ -461,11 +461,22 @@ def _macro_context(offline: bool) -> dict:
 
 def _matrix_context(offline: bool) -> dict:
     payload = _read_json(CYCLE_DIR / "cross_asset_matrix.json")
-    if not payload or not (offline or _fresh(payload, days=CONTEXT_MAX_AGE_DAYS)):
-        return {}
-    return {
-        str(k).upper(): v for k, v in (payload.get("assets") or {}).items() if isinstance(v, dict)
-    }
+    out: Dict[str, dict] = {}
+    if payload and (offline or _fresh(payload, days=CONTEXT_MAX_AGE_DAYS)):
+        out = {
+            str(k).upper(): v
+            for k, v in (payload.get("assets") or {}).items()
+            if isinstance(v, dict)
+        }
+    # 40 域矩阵只维护少数锚点资产，构不成全品类截面；
+    # 用资产池 3 月动量补齐，否则赛道维对所有标的恒为无源。
+    asset_pool = _read_json(ASSET_POOL_FILE) or {}
+    for entry in asset_pool.get("items", []) or []:
+        sym = _normalize_symbol(entry.get("symbol") or "")
+        mom = (entry.get("metrics") or {}).get("mom90_pct")
+        if sym and isinstance(mom, (int, float)) and sym not in out:
+            out[sym] = {"momentum_3m_pct": mom}
+    return out
 
 
 def _news_context(offline: bool) -> dict:
@@ -909,7 +920,11 @@ def build(*, offline: bool = False) -> dict:
             for item in candidates["items"]
             if item["category"] == "crypto" and item["symbol"] not in contexts["tech"]
         ]
-        contexts["tech"].update(_crypto_tech(crypto_missing))
+        crypto_tech = _crypto_tech(crypto_missing)
+        contexts["tech"].update(crypto_tech)
+        # 加密赛道截面：用同一批日线的 3 月动量补齐（40 域矩阵不含这些币）
+        for symbol, values in crypto_tech.items():
+            contexts["matrix"].setdefault(symbol, {})["momentum_3m_pct"] = values.get("mom90_pct")
     scored = evaluate(candidates, contexts)
     qualified = [item for item in scored["items"] if item["norm_score"] >= MIN_SCORE]
     ranked = apply_quota(qualified)
