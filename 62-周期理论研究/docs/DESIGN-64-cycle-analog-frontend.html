@@ -374,5 +374,27 @@
   </div>
 
 </div>
+
+  <h2>类比卡 · 相似度构成（v0.5 补录）</h2>
+  <div class="card">
+    <div class="mod">
+      <div class="id">A3-SIM</div>
+      <div class="ttl">为什么「像」要可解释<span class="badge b-info">明细折叠</span></div>
+      <table>
+        <tr><th>项</th><th>权重</th><th>本次均值</th><th>案例池标准差</th><th>判据</th></tr>
+        <tr><td>五维强度接近度</td><td>0.70</td><td>0.72</td><td>0.11</td><td><span class="badge b-ok">有方差</span></td></tr>
+        <tr><td>环形相位接近度</td><td>0.15</td><td>0.41</td><td>0.23</td><td><span class="badge b-ok">有方差</span></td></tr>
+        <tr><td>方向强度接近度</td><td>0.10</td><td>0.58</td><td>0.17</td><td><span class="badge b-ok">有方差</span></td></tr>
+        <tr><td>完整周期数距离</td><td>0.05</td><td>0.33</td><td>0.29</td><td><span class="badge b-ok">有方差</span></td></tr>
+      </table>
+      <div class="kv" style="margin-top:8px">上表数值为<b>示例</b>；四项标准差须全部 &gt; 0.01，否则判重构失败。</div>
+    </div>
+    <div class="mod" style="margin-top:10px">
+      <div class="id">A3-SIM-FAIL</div>
+      <div class="ttl">失败态（<b>示例</b>）：某项恒定</div>
+      <div class="kv">「方向强度」标准差 = 0.00 → <span class="badge b-bad">重构失败</span>，页面显示
+        「相似度结构退化，本期不出方向」，并强制 `variant_selected=equal`，<b>不显示 pred</b>。</div>
+    </div>
+  </div>
 </body>
 </html>

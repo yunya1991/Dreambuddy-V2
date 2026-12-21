@@ -356,18 +356,42 @@ def rolling_sigma(series: dict[str, float], horizon: int, months: int = 60) -> f
     return math.sqrt(sum((r - mean) ** 2 for r in tail) / (len(tail) - 1))
 
 
+def _phase_sign(phase: str | None) -> int:
+    return 1 if (phase or "").endswith("restock") else -1
+
+
+def _seg_len(seg: dict) -> int:
+    try:
+        return month_index(seg["to_month"]) - month_index(seg["from_month"])
+    except (KeyError, TypeError):
+        return 0
+
+
+def _stats(values: list[float | None]) -> dict:
+    xs = [v for v in values if v is not None]
+    if len(xs) < 2:
+        return {"mean": None, "std": None}
+    mean = sum(xs) / len(xs)
+    var = sum((v - mean) ** 2 for v in xs) / (len(xs) - 1)
+    return {"mean": round(mean, 4), "std": round(math.sqrt(var), 4)}
+
+
 def build_case_library(
     dal: Path, realtime: dict, hist: dict, *, horizon: int = 6
 ) -> tuple[list[dict], dict]:
-    """多资产案例库：episode × asset。"""
+    """多资产案例库（v0.5 相似度）：四项全部有方差 + 方向符号硬排除。"""
+    kitchin = realtime["layers"]["kitchin"]
     episodes, _ = kitchin_episodes(realtime)
-    now_dims = {k: v["score"] for k, v in build_factors_now(dal, realtime, hist)["dims"].items()}
-    months = [ep["from_month"] for ep in episodes]
-    span = (
-        (max(month_index(m) for m in months) - min(month_index(m) for m in months)) if months else 0
-    )
+    factors = build_factors_now(dal, realtime, hist)
+    now_dims = {k: v["score"] for k, v in factors["dims"].items()}
+    now_age = kitchin.get("elapsed_months")
+    now_dir = factors["dims"].get("fund", {}).get("score")
+    period = kitchin.get("period_est_months") if kitchin.get("period_valid", True) else None
+    now_sign = _phase_sign(kitchin.get("phase"))
+
     cases: list[dict] = []
     missing: list[str] = []
+    excluded_dir = 0
     for asset, proxy in CASE_ASSETS.items():
         if proxy is None:
             missing.append(asset)
@@ -379,36 +403,38 @@ def build_case_library(
         sigma = rolling_sigma(series, horizon)
         for ep in episodes:
             start = ep["from_month"]
+            if _phase_sign(ep.get("phase")) != now_sign:
+                excluded_dir += 1
+                continue
             ret = forward_return(series, start, horizon)
             if ret is None:
                 continue
-            dims = {k: v["score"] for k, v in dims_at(hist, start).items()}
-            if all(v is None for v in dims.values()):
+            case_dims = {k: v["score"] for k, v in dims_at(hist, start).items()}
+            if all(v is None for v in case_dims.values()):
                 continue
-            sim = score.similarity(
+            detail = score.similarity(
                 now_dims,
-                dims,
-                now_age=0.0,
-                case_age=0.0,
-                dir_match=True,
-                now_t=0.0,
-                case_t=float(month_index(start)),
-                span=float(span) if span else 0.0,
+                case_dims,
+                now_age=float(now_age) if now_age is not None else None,
+                case_age=float(_seg_len(ep)),
+                period_months=float(period) if period else None,
+                now_dir=now_dir,
+                case_dir=case_dims.get("fund"),
             )
-            if sim is None:
+            if detail is None:
                 continue
             cases.append(
                 {
                     "asset": asset,
                     "year": start[:4],
                     "month": start,
-                    "sim": sim,
+                    "sim": detail["sim"],
+                    "sim_detail": detail,
                     "return": ret,
                     "sigma_h": sigma,
                     "proxy": f"{proxy[0]}:{proxy[1]}",
                 }
             )
-    # 同一年只保留 sim 最高的 1 个案例（SPEC-64 §5.2 去重），按资产分别去重
     deduped: list[dict] = []
     seen: set[tuple[str, str]] = set()
     for case in sorted(cases, key=lambda c: c["sim"], reverse=True):
@@ -417,12 +443,22 @@ def build_case_library(
             continue
         seen.add(key)
         deduped.append(case)
+    breakdown = {
+        item: _stats([c["sim_detail"].get(item) for c in deduped])
+        for item in ("dims", "phase_ring", "dir_strength", "cycle_gap")
+    }
+    variance_ok = all((v["std"] is not None and v["std"] > 0.01) for v in breakdown.values())
     return deduped, {
         "n_cases": len(deduped),
         "n_raw": len(cases),
         "assets_without_proxy": missing,
+        "excluded_opposite_direction": excluded_dir,
         "horizon_months": horizon,
+        "period_months": period,
+        "now_age_months": now_age,
         "dedup_rule": "同年同资产只留 sim 最高",
+        "sim_breakdown": breakdown,
+        "sim_variance_ok": variance_ok,
     }
 
 

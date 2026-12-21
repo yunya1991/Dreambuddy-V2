@@ -187,3 +187,19 @@ flowchart TD
 > **案例库只含 `in_sample`（2000-01—2014-12）的已结束相位段**。holdout（2015-01 起）虽在库内可读，但**禁止**进入检索候选池——否则「类比」会用到未来数据，`pred` 直接失效。
 
 `cycle_analog.json#quality` 必须报 `library_window`、`n_cases`、`holdout_leak_check="pass|fail"`；`fail` 时整个 `asset_signals` 置 `tier=insufficient`。 |
+
+---
+
+## 6. 相似度分解字段（v0.5，P1 补录）
+
+`cycle_predict.json#analog_assets.<asset>` 新增：
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `sim_breakdown` | object | 四项分项：`dims` / `phase_ring` / `dir_strength` / `cycle_gap`，各自均值与标准差 |
+| `sim_variance_ok` | bool | 四项标准差是否全部 `> 0.01`（S-1 判据） |
+| `period_months` | number | 本次实际使用的 `period_est_months`（实测，非设定） |
+| `n_eff` | number | 有效样本数；`<5` 一律无方向 |
+| `variant_selected` | enum | `equal` / `kernel` |
+
+**降级**：`period_est_months` 缺失时 `phase_ring` 与 `cycle_gap` 置 `null`，`sim_variance_ok=false`，`variant_selected` 强制 `equal`——**不得**用默认周期（如 42 个月）顶替。

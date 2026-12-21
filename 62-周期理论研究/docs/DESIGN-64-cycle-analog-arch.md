@@ -155,3 +155,35 @@ flowchart TD
 | D1 | 断供**不得**让 `cycle_predict.json` 失败——相位与日期链路与本图无依赖 |
 | D2 | 断供标的必须 `tier=insufficient` 且 `action=maintain`，**禁止**用上一次 `pred` 顶替（会变成静默前视） |
 | D3 | 降级事件写入 `cycle_analog.json#degraded_reasons[]`，前端必须可见，不允许只写日志 |
+
+---
+
+## 7. 相似度计算链路（v0.5 重构，2026-12-21）
+
+```mermaid
+flowchart TD
+    A[cycle_realtime.layers.kitchin] --> A1[period_est_months<br/>实测周期长度]
+    A --> A2[elapsed_months<br/>当期已走月数]
+    A --> A3[phase_path 已结束段]
+    B[18 域 mm_metrics] --> B1[五维指标序列]
+    B1 --> B2[滚动稳健 z → tanh]
+    B2 --> B3[S_d 五维分]
+    B1 --> B4[基钦方向强度 D]
+    A3 --> C[案例候选池]
+    B4 --> C
+    C -->|方向符号相反| X[直接排除<br/>不进权重]
+    C -->|方向同号| D[四项相似度]
+    B3 --> D
+    A1 --> D
+    A2 --> D
+    D --> E[0.70 五维 + 0.15 环形相位<br/>+ 0.10 方向强度 + 0.05 周期数]
+    E --> F[去重：同年同资产留 sim 最高]
+    F --> G[核加权 exp − 1−sim / h]
+    G --> H{四项标准差均 > 0.01}
+    H -->|否| H1[重构失败<br/>禁止调带宽绕过]
+    H -->|是| I[n_eff 中位数 ∈ 4,6]
+    I -->|是| J[variant=kernel]
+    I -->|否| K[variant=equal<br/>h_calibrated=false]
+```
+
+**门禁要点**：`H` 与 `I` 是两级串联——先证明四项有方差，再证明 `n_eff` 落带。跳过 `H` 只盯 `I`，就会出现 V2 那种「各项恒定、`n_eff` 恒等于 M」的假通过。

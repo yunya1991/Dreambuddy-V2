@@ -86,15 +86,18 @@ def similarity(
     now_dims: dict[str, float | None],
     case_dims: dict[str, float | None],
     *,
-    now_age: float | None,
-    case_age: float | None,
-    dir_match: bool,
-    now_t: float,
-    case_t: float,
-    span: float,
+    now_age: float | None = None,
+    case_age: float | None = None,
+    period_months: float | None = None,
+    now_dir: float | None = None,
+    case_dir: float | None = None,
     dim_weights: dict[str, float] | None = None,
-) -> float | None:
-    """SPEC-64 §5.2：五维强度接近度 0.70 主导，相位只二值粗筛 0.10。"""
+) -> dict | None:
+    """SPEC-64 §5.2.1（v0.5）：四项全部为有方差的连续量。
+
+    返回分项明细（``sim`` 为加权总分）。``period_months`` 缺失时环形相位与周期数
+    两项置 null，权重在剩余两项上重归一化，并标 ``degraded=True``——禁止拿默认周期顶替。
+    """
     w = dim_weights or {}
     common = [d for d in now_dims if now_dims.get(d) is not None and case_dims.get(d) is not None]
     if not common:
@@ -105,18 +108,51 @@ def similarity(
         num += wd * (1.0 - abs(now_dims[d] - case_dims[d]) / 2.0)
         den += wd
     dims_part = num / den
-    if now_age is None or case_age is None:
-        age_part = 0.0
+
+    ring: float | None = None
+    gap: float | None = None
+    degraded = False
+    if period_months and period_months > 0 and now_age is not None and case_age is not None:
+        cycles = abs(case_age - now_age) / period_months
+        dphi = (360.0 * cycles) % 360.0
+        dphi = min(dphi, 360.0 - dphi)
+        ring = 1.0 - dphi / 180.0
+        gap = 1.0 - min(cycles, 3.0) / 3.0
     else:
-        age_part = 1.0 - min(abs(case_age - now_age), 36.0) / 36.0
-    recency = 1.0 if not span else 1.0 - min(abs(case_t - now_t), span) / span
-    sim = (
-        SIM_WEIGHTS["dims"] * dims_part
-        + SIM_WEIGHTS["phase_age"] * age_part
-        + SIM_WEIGHTS["kitchin_dir"] * (1.0 if dir_match else 0.0)
-        + SIM_WEIGHTS["recency"] * recency
+        degraded = True
+
+    if now_dir is None or case_dir is None:
+        dir_part = 0.0
+        degraded = True
+    else:
+        dir_part = 1.0 - abs(now_dir - case_dir) / 2.0
+
+    parts = {"dims": SIM_WEIGHTS["dims"] * dims_part}
+    if ring is not None:
+        parts["phase_ring"] = SIM_WEIGHTS["phase_age"] * ring
+    if gap is not None:
+        parts["cycle_gap"] = SIM_WEIGHTS["recency"] * gap
+    parts["dir_strength"] = SIM_WEIGHTS["kitchin_dir"] * dir_part
+
+    total_w = sum(
+        {
+            "dims": SIM_WEIGHTS["dims"],
+            "phase_ring": SIM_WEIGHTS["phase_age"],
+            "cycle_gap": SIM_WEIGHTS["recency"],
+            "dir_strength": SIM_WEIGHTS["kitchin_dir"],
+        }[k]
+        for k in parts
     )
-    return round(sim, 6)
+    sim = sum(parts.values()) / total_w if total_w else 0.0
+    return {
+        "sim": round(sim, 6),
+        "dims": round(dims_part, 6),
+        "phase_ring": None if ring is None else round(ring, 6),
+        "cycle_gap": None if gap is None else round(gap, 6),
+        "dir_strength": None if dir_part is None else round(dir_part, 6),
+        "degraded": degraded,
+        "period_months": period_months,
+    }
 
 
 def kernel_weights(sims: Sequence[float], h: float) -> list[float]:

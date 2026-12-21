@@ -47,23 +47,63 @@ def test_dimension_score_uses_weighted_median():
 
 def test_similarity_identical_dims_is_high():
     dims = {"cycle": 0.2, "fund": -0.1}
-    sim = core.similarity(
-        dims, dims, now_age=10, case_age=10, dir_match=True, now_t=0, case_t=0, span=10
+    got = core.similarity(
+        dims,
+        dims,
+        now_age=10,
+        case_age=10,
+        period_months=48,
+        now_dir=0.5,
+        case_dir=0.5,
     )
-    assert sim == pytest.approx(1.0, abs=1e-6)
+    assert got["sim"] == pytest.approx(1.0, abs=1e-6)
+    assert got["degraded"] is False
 
 
-def test_similarity_direction_mismatch_costs_exactly_010():
+def test_similarity_direction_gap_costs_weighted_share():
     dims = {"cycle": 0.2}
-    common = {"now_age": 10, "case_age": 10, "now_t": 0, "case_t": 0, "span": 10}
-    hit = core.similarity(dims, dims, dir_match=True, **common)
-    miss = core.similarity(dims, dims, dir_match=False, **common)
-    assert hit - miss == pytest.approx(0.10, abs=1e-6)
+    common = {
+        "now_age": 10,
+        "case_age": 10,
+        "period_months": 48,
+        "now_dir": 1.0,
+    }
+    hit = core.similarity(dims, dims, case_dir=1.0, **common)
+    miss = core.similarity(dims, dims, case_dir=-1.0, **common)
+    assert (hit["sim"] - miss["sim"]) == pytest.approx(0.10, abs=1e-6)
+
+
+def test_similarity_phase_ring_varies_with_age_gap():
+    dims = {"cycle": 0.2}
+    near = core.similarity(
+        dims, dims, now_age=10, case_age=14, period_months=48, now_dir=0.0, case_dir=0.0
+    )
+    far = core.similarity(
+        dims, dims, now_age=10, case_age=34, period_months=48, now_dir=0.0, case_dir=0.0
+    )
+    assert near["phase_ring"] > far["phase_ring"]
+    assert far["phase_ring"] < 0.9
+
+
+def test_similarity_degrades_without_period():
+    dims = {"a": 0.1}
+    got = core.similarity(
+        dims, dims, now_age=5, case_age=20, period_months=None, now_dir=0.0, case_dir=0.0
+    )
+    assert got["degraded"] is True
+    assert got["phase_ring"] is None
+    assert got["cycle_gap"] is None
 
 
 def test_similarity_none_when_no_common_dimension():
     got = core.similarity(
-        {"a": 0.1}, {"b": 0.1}, now_age=1, case_age=1, dir_match=True, now_t=0, case_t=0, span=1
+        {"a": 0.1},
+        {"b": 0.1},
+        now_age=1,
+        case_age=1,
+        period_months=48,
+        now_dir=0.0,
+        case_dir=0.0,
     )
     assert got is None
 
