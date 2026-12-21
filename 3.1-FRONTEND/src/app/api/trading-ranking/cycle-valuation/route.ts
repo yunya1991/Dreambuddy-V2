@@ -18,7 +18,9 @@ export async function GET() {
   try {
     const { stdout } = await execFileAsync(pythonBin, [scriptPath], {
       maxBuffer: 10 * 1024 * 1024,
-      timeout: 10000, // 纯本地读 JSON，10s 足够；超时即判失败
+      // P4 回落走 14 域 v15-api 实时决策（池内币集合，云端 mode=off 无影子日志），
+      // 首次计算需拉 K 线，故超时放宽到 60s；v15-api 侧有 TTL 缓存
+      timeout: 60000,
     });
     // 防御性解析：只取最后一行 JSON（脚本前面可能有告警噪音）
     const lines = stdout

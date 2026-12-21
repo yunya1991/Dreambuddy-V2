@@ -17,6 +17,8 @@ flowchart LR
     D3["11 域 ranker 影子<br/>coin_fundamental_shadow.jsonl"]
     D4["OKX 4H K线<br/>（原有，未变）"]
     D5["既有 /api/cycle/theory<br/>nesting_view.layers（62 域白名单）"]
+    D6["14 域 v15-api<br/>GET /api/v15-ct/decisions<br/>池内币 confidence / tier / trend_signal"]
+    D7["14 域动态币池<br/>data/v15_coin_pool.json（pool）"]
   end
 
   subgraph 采集["采集 / 归一（14 域新增，只读）"]
@@ -82,6 +84,8 @@ flowchart LR
 
   D1 -.只读.-> P2
   D2 -.只读.-> P2
+  D7 -.只读（P4/P3 币集合）.-> P2
+  D6 -.只读 HTTP（影子日志缺失时 P4 回落）.-> P2
   P2 --> P1
   P1 --> F3
   P1 --> F4
@@ -120,6 +124,8 @@ flowchart LR
 | 四周期 | `nesting_view.layers[].name` / `phase` / `phase_deg` / `phase_half` | 枚举 / 字符串 / 度 / 半段 | 62 域 `p1b_theory_cycle.py` | F1（经 `/api/cycle/theory`） | 否 |
 | 四周期 | `layers[].direction` | **恒 null** | 62 域 | **不展示** | 否 |
 | 技术 | `tech_conf` / `tech_tier` | 60–80 / Tier1-16 | 14 域 `coin_ranker` 写影子日志 | F4（仅展示，AC-A22） | 否 |
+| 技术 | `tech_conf` / `tech_tier` / `tech_main` | 0–100 / `S/A/B` / `trend_signal` | **14 域 v15-api `/api/v15-ct/decisions`（回落源，TTL 300s）** | F4（仅展示，AC-A22） | 影子日志优先，缺失才读 |
+| 币集合 | `pool[]` | 大写币名数组（稳定序） | 14 域 `data/v15_coin_pool.json` | P2 脚本（P3 估值展示 / P4 过滤） | 池不可用回落 `V15_COINS` env |
 | 中间 | `tier` | `L1 / L0.5 / L2 / L3 / None` | C3 | M3 / S1（必填） | 否 |
 | 中间 | `V` | float [−1,+1]，大＝先买；**仅组内可比** | C3 | M3（组内排序）/ K2（预算系数） | 四级回落 |
 | 中间 | `k_class` / `k_coin` | 无量纲 | C3 | K2 | 否 |

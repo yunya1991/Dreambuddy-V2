@@ -53,6 +53,8 @@ export interface CycleValuationTechRow {
 export interface CycleValuationTechBlock {
   status: string;
   reason: string | null;
+  /** 数据来源：shadow＝影子日志；decisions＝14 域 v15-api 实时决策回落 */
+  source?: string | null;
   as_of: string | null;
   coins: CycleValuationTechRow[];
   total_ranked: number;

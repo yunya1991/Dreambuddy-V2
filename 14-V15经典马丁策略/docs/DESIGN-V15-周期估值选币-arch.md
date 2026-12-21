@@ -52,7 +52,8 @@ flowchart TB
 
   subgraph 前端["3.1 前端（本次新增 1 个页内 Tab）"]
     B1["BFF /api/trading-ranking/cycle-valuation<br/>FAIL-OPEN 503 + degraded"]
-    B2["scripts/v15_cycle_valuation.py<br/>只读两个 JSON，零重算"]
+    B2["scripts/v15_cycle_valuation.py<br/>P2/P3 只读 JSON，零重算<br/>P4 影子缺失回落 v15-api"]
+    B5["14 域 v15-api（既有 8771）<br/>GET /api/v15-ct/decisions<br/>池内币实时技术分，TTL 300s"]
     F1["/dashboard/ranking<br/>Tab1 今日热门资产（原样）+ Tab2 周期估值策略（新增）"]
     B3["既有 /api/cycle/theory（复用不改）<br/>pickNestingView 白名单<br/>供 Tab2 的 P1 四周期"]
     B4["既有 /api/trading-ranking/today（不改）<br/>供 Tab1 今日热门资产"]
@@ -99,6 +100,7 @@ flowchart TB
   B2 -.只读.-> U1
   B2 -.只读.-> U2
   N3 -.影子日志含 tech_conf.-> S1
+  B2 -.影子日志缺失（云端 mode=off）时回落 HTTP 只读.-> B5
 
   F1 --> V1
   F1 --> V2

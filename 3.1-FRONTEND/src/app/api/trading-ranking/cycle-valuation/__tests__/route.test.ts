@@ -131,12 +131,12 @@ describe('GET /api/trading-ranking/cycle-valuation', () => {
     expect(res.body.valuation).toBeNull();
   });
 
-  it('超时/缓冲参数：timeout=10000ms，maxBuffer=10MB', async () => {
+  it('超时/缓冲参数：timeout=60000ms（P4 首次回落需拉 K 线），maxBuffer=10MB', async () => {
     mockStdout(JSON.stringify(payload()));
     await call();
 
     const opts = execFileMock.mock.calls[0][2];
-    expect(opts.timeout).toBe(10000);
+    expect(opts.timeout).toBe(60000);
     expect(opts.maxBuffer).toBe(10 * 1024 * 1024);
   });
 

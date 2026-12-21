@@ -244,7 +244,8 @@ export function CycleValuationPanel() {
                   <TechRow key={coin.symbol ?? 'unknown'} coin={coin} />
                 ))}
                 <p className="mt-1 text-[10px] text-slate-600">
-                  共 {technical.total_ranked} 个币有信号 · as_of {technical.as_of ?? '—'}
+                  共 {technical.total_ranked} 个币有信号 · as_of {technical.as_of ?? '—'} · 来源{' '}
+                  {technical.source === 'shadow' ? '影子日志' : '实时决策'}
                 </p>
               </>
             ) : (

@@ -15,6 +15,7 @@ API接口:
 import json
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -32,12 +33,71 @@ from capital_manager import (  # noqa: E402
     get_current_positions,
 )
 from capital_manager_engine import CapitalManagerEngine  # noqa: E402
+from coin_pool_loader import load_coin_pool  # noqa: E402
 from strategy_params import get_coin_strategy_params  # noqa: E402
 from v15_backtest import run_backtest  # noqa: E402
 from v15_signal import v15_decision  # noqa: E402
 
 # 马丁策略固定初始资金（USDT）—— 小额观测实际表现
 V15_INITIAL_CAPITAL = 150.0
+
+# /decisions 币集合 = 动态币池（池不可用时回落内置 8 币）；结果做进程内 TTL 缓存，
+# 避免前端轮询反复触发全池 K 线拉取（P4 技术排名消费）。
+DEFAULT_DECISION_COINS = ["BTC", "ETH", "SOL", "ARB", "OP", "UNI", "HYPE", "OKB"]
+DECISIONS_CACHE_TTL = 300.0
+DECISIONS_MAX_WORKERS = 4
+_decisions_cache = {"ts": 0.0, "coins": (), "payload": None}
+
+
+def _decisions_coins():
+    """返回 ``(coins, source)``：动态币池优先（SSoT），池不可用回落内置 8 币。"""
+    try:
+        pool = load_coin_pool()
+        if pool is not None and pool.pool:
+            return list(pool.pool), "pool"
+    except Exception:
+        pass
+    return list(DEFAULT_DECISION_COINS), "default"
+
+
+def _compute_decision(coin):
+    """单币决策（异常一律降级为 WAIT，不抛给 HTTP 层）。"""
+    try:
+        result = v15_decision(f"{coin}-USDT")
+        coin_params = get_coin_strategy_params(coin, "LONG")
+        stop_loss = coin_params.get("stop_loss", {})
+        vol_params = coin_params.get("vol_params", {})
+        return {
+            "symbol": coin,
+            "action": result.get("action", "WAIT"),
+            "confidence": result.get("confidence", 0),
+            "tier": result.get("tier"),
+            "trend_signal": result.get("trend_signal"),
+            "fib_zone": result.get("fib_zone"),
+            "boll_signal": result.get("boll_signal"),
+            "stop_loss_triggered": stop_loss.get("is_triggered", False),
+            "stop_loss_type": stop_loss.get("stop_type", "--"),
+            "stop_loss_price": stop_loss.get("stop_loss_price"),
+            "take_profit_pct": vol_params.get("tp_pct", 4.0),
+            "addon_pct": vol_params.get("addon_pct", 8.0),
+            "vol_ratio": result.get("vol_mult", 1.0),
+        }
+    except Exception:
+        return {
+            "symbol": coin,
+            "action": "WAIT",
+            "confidence": 0,
+            "tier": None,
+            "trend_signal": None,
+            "fib_zone": None,
+            "boll_signal": None,
+            "stop_loss_triggered": False,
+            "stop_loss_type": "--",
+            "stop_loss_price": None,
+            "take_profit_pct": 4.0,
+            "addon_pct": 8.0,
+            "vol_ratio": 1.0,
+        }
 
 
 def _load_v15_baseline():
@@ -445,46 +505,28 @@ class V15APIHandler(BaseHTTPRequestHandler):
             self._send_json({"error": str(e)})
 
     def _handle_decisions(self):
-        coins = ["BTC", "ETH", "SOL", "ARB", "OP", "UNI", "HYPE", "OKB"]
-        decisions = []
+        coins, coins_source = _decisions_coins()
+        now = time.time()
+        cached = _decisions_cache
+        if (
+            cached["payload"] is not None
+            and list(cached["coins"]) == coins
+            and now - cached["ts"] < DECISIONS_CACHE_TTL
+        ):
+            self._send_json(cached["payload"])
+            return
 
-        for coin in coins:
-            try:
-                result = v15_decision(f"{coin}-USDT")
-                coin_params = get_coin_strategy_params(coin, "LONG")
+        workers = min(DECISIONS_MAX_WORKERS, max(1, len(coins)))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            decisions = list(pool.map(_compute_decision, coins))
 
-                stop_loss = coin_params.get("stop_loss", {})
-                vol_params = coin_params.get("vol_params", {})
-
-                decisions.append(
-                    {
-                        "symbol": coin,
-                        "action": result.get("action", "WAIT"),
-                        "confidence": result.get("confidence", 0),
-                        "stop_loss_triggered": stop_loss.get("is_triggered", False),
-                        "stop_loss_type": stop_loss.get("stop_type", "--"),
-                        "stop_loss_price": stop_loss.get("stop_loss_price"),
-                        "take_profit_pct": vol_params.get("tp_pct", 4.0),
-                        "addon_pct": vol_params.get("addon_pct", 8.0),
-                        "vol_ratio": result.get("vol_mult", 1.0),
-                    }
-                )
-            except Exception:
-                decisions.append(
-                    {
-                        "symbol": coin,
-                        "action": "WAIT",
-                        "confidence": 0,
-                        "stop_loss_triggered": False,
-                        "stop_loss_type": "--",
-                        "stop_loss_price": None,
-                        "take_profit_pct": 4.0,
-                        "addon_pct": 8.0,
-                        "vol_ratio": 1.0,
-                    }
-                )
-
-        self._send_json({"decisions": decisions})
+        payload = {
+            "decisions": decisions,
+            "as_of": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "coins_source": coins_source,
+        }
+        _decisions_cache.update({"ts": now, "coins": tuple(coins), "payload": payload})
+        self._send_json(payload)
 
     def _handle_capital_allocation(self):
         try:

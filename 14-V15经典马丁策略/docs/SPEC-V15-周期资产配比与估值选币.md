@@ -1,8 +1,10 @@
 # SPEC：V15 周期资产配比 + 估值排名选币
 
-> 版本：v0.1（草案）
+> 版本：v0.2（v0.1 草案 + 2026-12-21 补 P4 数据源回落：影子日志缺失时走 14 域 v15-api 实时决策）
 > 日期：2026-12-21
-> 状态：**未定稿，未写代码**。本文只描述设计，落地前需先出三图并评审。
+> 状态：v0.1 的 I1–I13 已落地；v0.2 只改 P4 数据源与币集合口径（见 §6.1 / A24），不改任何决策路径。
+> 三图：[arch](./DESIGN-V15-周期估值选币-arch.md) / [data](./DESIGN-V15-周期估值选币-data.md) / [frontend](./DESIGN-V15-周期估值选币-frontend.html)
+> （v0.2 已同步更新 arch / data 两图的 P4 数据源节点与边）
 > 上游只读依赖：
 > - [SPEC-62-周期资产配置表-v0.1.2](../62-周期理论研究/SPEC-62-周期资产配置表-v0.1.md) → 产物 `40-周期神经网络系统/allocation_plan.json`
 > - [资产估值一级模块设计 v1.0](../docs/superpowers/specs/2026-12-14-asset-valuation-dashboard-design.md) → 产物 `11-易经推理系统/.workbuddy/bdsm/bdsm_snapshot_YYYYMMDD.json`
@@ -440,6 +442,7 @@ final_multiplier = clamp(k_class, 0.7, 1.3) × k_coin × k_global
 | I11 | **外部依赖工单**（11 域 `bdsm_snapshot_writer.py`，**不属本 SPEC 分期**） | — | 快照顶层新增 `market_cap_percentile` 键（§4.3 契约）；本 SPEC 只声明依赖 + 提供缺失降级，**实施与验收由 11 域 owner 负责**（评审 P0-3） |
 | I12 | **复用** `3.1-FRONTEND/src/app/api/cycle/theory/route.ts`（不改） | — | Tab2 的 P1「四周期结果」直接调用该 API，不重读 62 域产物、不自建聚合 |
 | I13 | `data/shadow/select_*.jsonl` 新增 `tech_conf` / `tech_tier`（**不新增产物**） | — | 供 P4「技术指标排名」展示；字段只读不回流决策（§6.1 约束 2） |
+| **I14** | **扩展既有** `14-V15经典马丁策略/lib/v15_api_server.py` 的 `GET /api/v15-ct/decisions`（**不新增路由/产物**） | — | v0.2：币集合改读动态币池（`coin_pool_loader`），响应补 `tier` / `trend_signal` / `fib_zone` / `boll_signal`，进程内 TTL 缓存 300s、并发 4；供 P4 在影子日志缺失时回落（A24） |
 
 硬约束：I1/I2/I3 只读文件，**不 import 11 域或 40 域任何 Python 模块**（B-001）；不新增 `sys.path.insert`（B-003）。I9 同理——它只读 JSON，不复用 11/40 域代码。
 
@@ -464,7 +467,7 @@ final_multiplier = clamp(k_class, 0.7, 1.3) × k_coin × k_global
 | **四周期结果** | `P1` | 4 层周期 `cycle` / `phase` / `phase_from` / `phase_to` / `method` / `evidence_level` | **`GET /api/cycle/forecast`** 的 `phases[]` | 4（全量） | ✅ **已可用（2026-12-21 核实）**：`cycle_forecast.json` `status=ok`、`degraded=[]`，`phases` 四层齐备（`counts_weight=false`、`direction=null`） |
 | **资产类别推荐** | `P2` | `asset_map[]`（cycle×phase→asset/label/claim）+ `allocation` 摘要 | **`GET /api/cycle/forecast`** 的 `asset_map` + `allocation`；缺该 API 时回落 `allocation_plan.json` | **Top5**（按 `rel_delta` 降序） | ✅ 已可用：`asset_map` 有值（`evidence_level=C`、`apply_scope=display_only`）；`allocation` 含 `saa_version`/`prior_level` |
 | **估值模块排名** | `P3` | 币 / `tier` / `V` / `percentile` | 快照 `valuation_v2` + `market_cap_percentile`（方案 A） | **Top5**（分级分组后取前 5） | ❌ L1 全 disabled；`market_cap_percentile` 键未落地（P0a） |
-| **技术指标排名** | `P4` | 币 / `tech_conf` / `tech_tier` / 命中的主指标 | `data/shadow/select_*.jsonl` 新增 `tech_conf`/`tech_tier` 字段（**不新增产物**） | **Top5**（按 `tech_conf` 降序） | ❌ 该字段尚未接入（P0c） |
+| **技术指标排名** | `P4` | 币 / `tech_conf` / `tech_tier` / 命中的主指标 / `source` | **① 首选** `data/shadow/select_*.jsonl`（`tech_conf`/`tech_tier`）；**② 回落** 14 域 `GET /api/v15-ct/decisions`（HTTP 只读，池内币实时技术分，TTL 300s，映射 `confidence→tech_conf`、`tier→tech_tier`、`trend_signal｜action→tech_main`）；币集合取 `data/v15_coin_pool.json` 的 `pool` | **Top5**（按 `tech_conf` 降序） | ✅ **v0.2 可用**：云端正态 `V15_SELECT_MODE=off` 无影子日志 → 走 ②；两源都不可用则 `reason=tech_api_unavailable` 并显示原因码 |
 
 **四条硬约束**
 
@@ -589,7 +592,7 @@ final_multiplier = clamp(k_class, 0.7, 1.3) × k_coin × k_global
 |---|---|---|---|
 | **P0a** | **外部工单**：11 域快照新增 `market_cap_percentile` 键（方案 A 的唯一跨域前置，**不属本 SPEC 分期**） | 11 域 owner 同意 | A18 + 快照 schema 校验 |
 | **P0b** | `lib/allocation_reader.py` + `valuation_reader.py` + `coin_ranker.py` + 单测（含 9 条降级、L0.5 歧义判定、§5.6 高估收缩） | — | A1/A2/A3/A6/A7/A8 |
-| **P0c** | `select_*.jsonl` 新增 `tech_conf` / `tech_tier` 字段 | P0b | A22 |
+| **P0c** | `select_*.jsonl` 新增 `tech_conf` / `tech_tier` 字段（**v0.2：未接入前由 I14 的 v15-api 实时决策兜底**） | P0b | A22 / A24 |
 | **P1** | 前端 Tab2「周期估值策略」上线（**先只读展示 4 块 Top5**，含降级态；不改 V15 下单行为） | P0b（P0a/P0c 可缺，缺则对应区块走空态） | A12/A17/A19/A20/A21/A23 |
 | **P1b** | `V15_SELECT_MODE=shadow` 上线，影子日志跑 4 周 | P0b | A9 + §2.3 L-A |
 | **P2** | 本地回测 S0–S3（**须先过 PIT 序列前置门禁**） | P0b + PIT 门禁 | A11 + §2.3 L-B |
@@ -735,6 +738,7 @@ V   = clamp((50 - pct) / 50, -1, +1)            # 大 = 相对便宜
 | A21 | P1 调用的是既有 `/api/cycle/theory`，**新增 BFF 的 `git diff` 中不出现对 `theory_cycle.json` 的直接读取** |
 | A22 | P4 的 `tech_conf` 只出现在展示与影子日志中，不进入 §5.3 排序键与 §5.1 预算公式（单测断言排序结果与不含该字段时逐元素相等） |
 | A23 | 任一区块上游缺失时，区块**仍渲染**并显示"未生成"+ 原因码；不折叠、不空白、不补造数值 |
+| **A24** | P4 数据源回落链：影子日志有 `tech_conf` → 只读影子；影子缺失/为空 → 读 14 域 `GET /api/v15-ct/decisions`（**HTTP 只读，不 import 14 域模块**），只保留 `pool` 内币种，两源都不可用 → `status=unavailable` 且 `reason` 非空、退出码仍为 0；`tech_conf` 不进入 §5.3/§5.1（A22 不变） |
 
 ---
 

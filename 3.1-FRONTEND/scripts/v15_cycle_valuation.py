@@ -2,12 +2,15 @@
 """Tab2「周期估值策略」BFF 数据脚本（SPEC §6.1 的 P2 / P3 / P4）
 ================================================================
 
-只读三处产物，输出一个 JSON（stdout 最后一行），供
+只读四处产物，输出一个 JSON（stdout 最后一行），供
 ``/api/trading-ranking/cycle-valuation`` 透传：
 
 - ``allocation_plan.json``（40 域）→ P2 资产类别推荐（**仅作 /api/cycle/forecast 的回落**）
 - BDSM 快照 ``bdsm_snapshot_*.json``（11 域）→ P3 估值模块排名
-- ``data/shadow/select_*.jsonl``（14 域）→ P4 技术指标排名
+- ``data/shadow/select_*.jsonl``（14 域）→ P4 技术指标排名（首选）
+- ``data/v15_coin_pool.json``（14 域）→ P4 币集合（池为 SSoT）
+- ``GET http://127.0.0.1:8771/api/v15-ct/decisions``（14 域 v15-api，HTTP 只读）
+  → P4 技术指标排名（影子日志缺失时的回落，云端 ``V15_SELECT_MODE=off`` 常态）
 
 硬约束
 ------
@@ -18,7 +21,8 @@
 - **``direction`` 一律不出现**（契约 forbidden），也不输出价格目标/预期收益。
 - **FAIL-OPEN**：任一上游缺失 → 该区块 ``status=unavailable`` + 原因码，退出码仍为 0。
 
-可选环境变量：``V15_ALLOC_PLAN_PATH`` / ``V15_VALUATION_SNAPSHOT_DIR`` / ``V15_SHADOW_DIR``。
+可选环境变量：``V15_ALLOC_PLAN_PATH`` / ``V15_VALUATION_SNAPSHOT_DIR`` / ``V15_SHADOW_DIR`` /
+``V15_COIN_POOL_PATH`` / ``V15_API_BASE`` / ``V15_TECH_API_TIMEOUT``。
 """
 
 from __future__ import annotations
@@ -27,6 +31,8 @@ import glob
 import json
 import os
 import sys
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -35,11 +41,15 @@ ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ALLOC_PLAN = ROOT / "40-周期神经网络系统" / "allocation_plan.json"
 DEFAULT_SNAPSHOT_DIR = ROOT / "11-易经推理系统" / ".workbuddy" / "bdsm"
 DEFAULT_SHADOW_DIR = ROOT / "14-V15经典马丁策略" / "data" / "shadow"
+DEFAULT_POOL_PATH = ROOT / "14-V15经典马丁策略" / "data" / "v15_coin_pool.json"
+DEFAULT_API_BASE = "http://127.0.0.1:8771"
+DEFAULT_TECH_TIMEOUT = 45.0
 
 SCHEMA = "cycle_valuation_view.v1"
 ALLOC_SCHEMA = "allocation_plan.v1"
 V2_SCHEMA = "valuation_v2.snapshot.v1"
 MCP_SCHEMA = "market_cap_percentile.v1"
+POOL_SCHEMA = "v15_coin_pool.v1"
 
 TIER_PRIORITY = {"L1": 0, "L0.5": 1, "L2": 2, "L3": 3}
 MIDPOINT = 50.0
@@ -265,6 +275,24 @@ def build_valuation(snapshot_dir, coins):
 # ── P4：技术指标排名（只展示，不回流决策） ─────────────────────────────
 
 
+def load_pool_coins(pool_path=None):
+    """读 14 域动态币池 ``pool``（只读 JSON，不 import 14 域代码）。
+
+    池文件缺失/损坏 → ``([], reason)``，调用方回落 ``V15_COINS`` env。
+    """
+    path = Path(pool_path or os.environ.get("V15_COIN_POOL_PATH") or DEFAULT_POOL_PATH)
+    raw, err = _read_json(path)
+    if raw is None:
+        return [], f"pool_{err}"
+    if not isinstance(raw, dict) or raw.get("schema") != POOL_SCHEMA:
+        return [], "pool_schema_mismatch"
+    pool = raw.get("pool")
+    if not isinstance(pool, list) or not pool:
+        return [], "pool_malformed"
+    coins = [c.strip().upper() for c in pool if isinstance(c, str) and c.strip()]
+    return coins, None
+
+
 def _latest_shadow_line(shadow_dir):
     files = sorted(glob.glob(str(Path(shadow_dir) / "select_*.jsonl")))
     if not files:
@@ -282,17 +310,7 @@ def _latest_shadow_line(shadow_dir):
         return None, "shadow_bad_json"
 
 
-def build_technical(shadow_dir):
-    rec, err = _latest_shadow_line(shadow_dir)
-    if rec is None:
-        return {
-            "status": "unavailable",
-            "reason": err,
-            "as_of": None,
-            "coins": [],
-            "total_ranked": 0,
-        }
-
+def _rows_from_shadow(rec):
     rows = []
     for coin in rec.get("coins") or []:
         if not isinstance(coin, dict):
@@ -308,12 +326,79 @@ def build_technical(shadow_dir):
                 "tech_main": coin.get("tech_main"),
             }
         )
+    return rows
+
+
+def _fetch_decisions(api_base=None, timeout=None):
+    """读 14 域 v15-api 的实时决策（HTTP 只读）。失败返回 ``(None, reason)``。"""
+    base = (api_base or os.environ.get("V15_API_BASE") or DEFAULT_API_BASE).rstrip("/")
+    try:
+        timeout = float(timeout or os.environ.get("V15_TECH_API_TIMEOUT") or DEFAULT_TECH_TIMEOUT)
+    except (TypeError, ValueError):
+        timeout = DEFAULT_TECH_TIMEOUT
+    try:
+        with urllib.request.urlopen(f"{base}/api/v15-ct/decisions", timeout=timeout) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, OSError, ValueError):
+        return None, "tech_api_unavailable"
+    decisions = body.get("decisions") if isinstance(body, dict) else None
+    if not isinstance(decisions, list):
+        return None, "tech_api_bad_json"
+    return decisions, None
+
+
+def _rows_from_decisions(decisions, coins):
+    """把 v15-api 决策映射到 P4 契约字段（``tech_tier`` / ``tech_main`` 透传，零重算）。"""
+    allowed = {c.upper() for c in coins} if coins else None
+    rows = []
+    for item in decisions or []:
+        if not isinstance(item, dict):
+            continue
+        symbol = item.get("symbol")
+        if not isinstance(symbol, str) or not symbol.strip():
+            continue
+        symbol = symbol.strip().upper()
+        if allowed is not None and symbol not in allowed:
+            continue
+        conf = item.get("confidence")
+        if not isinstance(conf, (int, float)):
+            continue
+        rows.append(
+            {
+                "symbol": symbol,
+                "tech_conf": int(conf),
+                "tech_tier": item.get("tier"),
+                "tech_main": item.get("trend_signal") or item.get("action"),
+            }
+        )
+    return rows
+
+
+def build_technical(shadow_dir, coins=None, api_base=None):
+    """P4：影子日志优先；缺失时回落 14 域 v15-api 实时决策（云端 ``mode=off`` 常态）。
+
+    两条来源都不可用 → ``status=unavailable`` + 原因码，退出码仍为 0（FAIL-OPEN）。
+    """
+    rec, shadow_err = _latest_shadow_line(shadow_dir)
+    rows = _rows_from_shadow(rec) if isinstance(rec, dict) else []
+    source = "shadow"
+    as_of = rec.get("ts") if isinstance(rec, dict) else None
+    reason = None
+
+    if not rows:
+        decisions, api_err = _fetch_decisions(api_base)
+        rows = _rows_from_decisions(decisions, coins)
+        source = "decisions"
+        as_of = _now_iso() if rows else None
+        reason = None if rows else (api_err or shadow_err)
+
     rows.sort(key=lambda r: (-r["tech_conf"], str(r["symbol"])))
 
     return {
         "status": "ok" if rows else "unavailable",
-        "reason": None if rows else "no_tech_signal",
-        "as_of": rec.get("ts"),
+        "reason": reason,
+        "source": source,
+        "as_of": as_of,
         "coins": rows[:TOP_N],
         "total_ranked": len(rows),
     }
@@ -329,12 +414,14 @@ def build_payload():
 
     allocation = build_allocation(alloc_path)
 
-    # 币池：与 14 域 V15_COINS 同源（.env.common），此处只做展示用抽样
-    coins_env = os.environ.get("V15_COINS", "BTC,ETH,SOL,UNI,LINK,ZEC,HYPE,AVAX,ADA")
-    coins = [c.strip().upper() for c in coins_env.split(",") if c.strip()]
+    # 币集合：14 域动态币池为 SSoT；池不可用时回落 V15_COINS env（本地无池常态）
+    coins, _pool_err = load_pool_coins()
+    if not coins:
+        coins_env = os.environ.get("V15_COINS", "BTC,ETH,SOL,UNI,LINK,ZEC,HYPE,AVAX,ADA")
+        coins = [c.strip().upper() for c in coins_env.split(",") if c.strip()]
 
     valuation = build_valuation(snapshot_dir, coins)
-    technical = build_technical(shadow_dir)
+    technical = build_technical(shadow_dir, coins=coins)
 
     reasons = []
     for _block, code in (
