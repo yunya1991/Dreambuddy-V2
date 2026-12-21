@@ -132,6 +132,25 @@ def _count_positions(positions: dict[str, Any], scope: str) -> int:
     return count
 
 
+def _symbol_open_rows(positions: dict[str, Any], symbol: str) -> list[dict[str, Any]]:
+    """该标的所有非零持仓行（不区分多空）。
+
+    第二道同标的防重：上游 x1 守卫快照漏掉时，桥仍须拒绝在同一标的再开腿，
+    否则双向持仓模式（long_short_mode）下会凭空多出一条反向仓位。
+    """
+    rows: list[dict[str, Any]] = []
+    target = str(symbol or "").upper()
+    for row in positions.get("positions") or []:
+        if str(row.get("inst_id") or "").upper() != target:
+            continue
+        try:
+            if abs(float(row.get("pos") or 0)) > 0:
+                rows.append(row)
+        except (TypeError, ValueError):
+            continue
+    return rows
+
+
 def _audit(record: dict[str, Any]) -> None:
     try:
         AUDIT_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -219,6 +238,15 @@ def _order(client: OKXSimulatedClient, req: dict[str, Any]) -> dict[str, Any]:
     positions = client.get_positions()
     if not positions.get("ok"):
         return _reject("positions query failed (fail-closed)", "positions_unavailable")
+    # 同标的防重（第二道防线）：本标的已有任意方向持仓则拒绝再开，
+    # 阻断上游守卫快照漏报时在双向持仓模式下开出反向腿（多空并存）。
+    existing = _symbol_open_rows(positions, symbol)
+    if existing:
+        detail = ",".join(f"{row.get('pos_side')}:{row.get('pos')}" for row in existing)
+        return _reject(
+            f"symbol already open: {symbol} existing={detail}",
+            "symbol_already_open",
+        )
     scope = str(req.get("position_scope") or "all")
     pos_count = _count_positions(positions, scope)
     if pos_count >= MAX_POSITIONS:

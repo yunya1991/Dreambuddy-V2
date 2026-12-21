@@ -155,3 +155,59 @@ def test_position_scope_registry_excludes_other_domains():
     # BTC 为 23 独占，不计入 22 registry scope
     assert bridge._count_positions(positions, "registry") == 1
     assert bridge._count_positions({"ok": True, "positions": []}, "registry") == 0
+
+
+def test_symbol_open_rows_matches_any_side():
+    """同标的任意方向非零持仓都算占用；其他标的/零仓不算。"""
+    positions = {
+        "ok": True,
+        "positions": [
+            {"inst_id": "BNB-USDT-SWAP", "pos_side": "long", "pos": "68"},
+            {"inst_id": "AMZN-USDT-SWAP", "pos_side": "long", "pos": "1.12"},
+            {"inst_id": "BNB-USDT-SWAP", "pos_side": "short", "pos": "0"},
+        ],
+    }
+    rows = bridge._symbol_open_rows(positions, "BNB-USDT-SWAP")
+    assert [r["pos_side"] for r in rows] == ["long"]
+    assert bridge._symbol_open_rows(positions, "XAU-USDT-SWAP") == []
+
+
+class _FakeLiveClient:
+    """最小真实客户端替身：仅提供 _order 前置守卫所需接口。"""
+
+    simulated = False
+    dry_run = False
+
+    def __init__(self, positions: dict):
+        self._positions = positions
+
+    def get_positions(self) -> dict:
+        return self._positions
+
+
+def test_order_rejects_second_leg_same_symbol(monkeypatch):
+    """已有 BNB 多头时，再开 BNB 空头必须被桥拒绝（第二道防线）。"""
+    assert "BNB-USDT-SWAP" in bridge.ALLOWED_SYMBOLS
+    monkeypatch.setattr(bridge, "_guard_kill_switch", lambda: None)
+    client = _FakeLiveClient(
+        {
+            "ok": True,
+            "count": 1,
+            "positions": [{"inst_id": "BNB-USDT-SWAP", "pos_side": "long", "pos": 68.0}],
+        }
+    )
+    out = bridge._order(
+        client,
+        {
+            "action": "order",
+            "symbol": "BNB-USDT-SWAP",
+            "direction": "short",
+            "notional_usdt": 400,
+            "leverage": 3,
+            "sl_pct": 4.0,
+            "tp_pct": 8.0,
+            "position_scope": "registry",
+        },
+    )
+    assert out["ok"] is False
+    assert out["error_code"] == "symbol_already_open"
