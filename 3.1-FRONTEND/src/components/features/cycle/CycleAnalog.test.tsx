@@ -71,6 +71,38 @@ function rawPredict() {
       },
       sim_variance_ok: true,
     },
+    layer_effect: [
+      {
+        layer: 'structure',
+        strength_source: '五维综合分（dims 加权 composite）',
+        current_strength: 0.3447,
+        tercile: 'mid',
+        subset_A: {
+          label: '同档（mid）',
+          n: 12,
+          n_eff: 9.4,
+          pred: 0.089,
+          median: 0.089,
+          win_rate: 0.75,
+          band80: [-0.01, 0.16],
+          band_width: 0.17,
+        },
+        subset_B: {
+          label: '全部候选',
+          n: 34,
+          n_eff: 26.1,
+          pred: 0.061,
+          median: 0.05,
+          win_rate: 0.68,
+          band80: [-0.02, 0.15],
+          band_width: 0.17,
+        },
+        constraint_ratio: 1.46,
+        band_width_ratio: 1.0,
+        authored_coefficient: false,
+        note: 'constraint_ratio=A.pred÷B.pred（实测比值，非作者系数）',
+      },
+    ],
     h_calibration: {
       h_used: 0.5,
       h_calibrated: true,
@@ -104,6 +136,28 @@ function rawPredict() {
         horizon_months: 6,
         single_source: false,
         sample_months: ['2004-01', '2005-12', '2007-01'],
+        analogs: [
+          {
+            t: '2004-01',
+            sim: 0.8123,
+            phase: 'active_restock',
+            sim_detail: { dims: 0.82, phase_ring: 0.41, dir_strength: 0.85, cycle_gap: 0.9 },
+            dims: { cycle: 0.44, fund: 0.21, tech: 0.58, senti: null, macro: 0.08 },
+            fwd_h6: { US_EQ: 0.061, COMM: 0.089, GOLD: 0.042 },
+            ret_h6: 0.061,
+            selected: true,
+          },
+          {
+            t: '2005-12',
+            sim: 0.7311,
+            phase: 'passive_restock',
+            sim_detail: { dims: 0.74, phase_ring: 0.38, dir_strength: 0.8, cycle_gap: 0.88 },
+            dims: { cycle: 0.31, fund: 0.12, tech: 0.4, senti: null, macro: -0.05 },
+            fwd_h6: { US_EQ: -0.021, COMM: 0.03 },
+            ret_h6: -0.021,
+            selected: true,
+          },
+        ],
       },
       CRYPTO: {
         grade_analog: 0,
@@ -195,10 +249,35 @@ function rawBacktest() {
   };
 }
 
+function rawTimeline() {
+  return {
+    schema: 'allocation_timeline.v1',
+    as_of_quarter: '2026-Q4',
+    params_version: 'p64.v0.4',
+    rows: [
+      {
+        quarter: '2026-Q4',
+        rev: 2,
+        supersedes_rev: 1,
+        phase_key: 'kitchin:active_restock / juglar:contraction',
+        composite: 0.3447,
+        grades: { US_EQ: 1, COMM: 0, CRYPTO: -1 },
+        actions: { US_EQ: 'add', COMM: 'maintain', CRYPTO: 'reduce' },
+        pp_range: { US_EQ: [1.0, 2.0], COMM: [0.0, 0.0], CRYPTO: [-1.0, -0.5] },
+        tier: 'insufficient',
+        analog_included: true,
+        note: '历史季度未回溯：类比项依赖当期五维快照',
+        written_at: '2026-12-21T23:00:00+08:00',
+      },
+    ],
+  };
+}
+
 function body(): AnalogApiBody {
   return buildAnalogResponse(
     { ok: true, data: rawPredict(), modified_at: '2026-12-21T15:14:31+08:00' },
     { ok: true, data: rawBacktest() },
+    { ok: true, data: rawTimeline() },
   );
 }
 
@@ -242,11 +321,6 @@ test('类比卡：案例月份与强度推导数值只透传', () => {
   expect(crypto.textContent).toContain('无代理序列');
 });
 
-test('季度时间线缺失 → 灰显不补造', () => {
-  render(<CycleAnalog />);
-  expect(screen.getByTestId('analog-timeline-empty').textContent).toContain('allocation_timeline.json');
-});
-
 test('审计区：五维分项与相似度判据可见，且不出现买卖动作词', () => {
   render(<CycleAnalog />);
   expect(screen.getByTestId('analog-audit-factors').textContent).toContain('五维打分');
@@ -279,16 +353,39 @@ test('四态图例：命中计数来自产物字段（截面 = 板块+龙头条�
   expect(text).toMatch(/样本不足\s*1/);
 });
 
-test('A3a 单列表：板块/龙头与 8 大类同结构混排，截面行不给档位', () => {
+test('A3a 只列 8 类资产类别，板块/龙头不混入', () => {
   render(<CycleAnalog />);
-  const sector = screen.getByTestId('analog-pool-row-XLE');
-  expect(sector.textContent).toContain('美股板块');
-  expect(sector.textContent).toContain('截面');
-  expect(sector.textContent).toContain('不给方向与档位');
-  expect(screen.getByTestId('analog-pool-row-ANET').textContent).toContain('龙头池');
-  // 完整截面表在审计折叠内
-  expect(screen.getByTestId('analog-sector-table').textContent).toContain('XLE');
-  expect(screen.getByTestId('analog-leader-table').textContent).toContain('ANET');
+  expect(screen.getByTestId('analog-row-US_EQ')).toBeTruthy();
+  expect(screen.queryByTestId('analog-pool-row-XLE')).toBeNull();
+  expect(screen.getByTestId('analog-tilt')).not.toBeNull();
+});
+
+test('A3b 逐案卡：日期 / 相似度 / 当时相位与五维 / 后 6 月各资产', () => {
+  render(<CycleAnalog />);
+  const cases = screen.getByTestId('analog-case-US_EQ-cases');
+  expect(cases.textContent).toContain('2004-01');
+  expect(cases.textContent).toContain('相似度 0.812');
+  expect(cases.textContent).toContain('主动补库');
+  expect(cases.textContent).toContain('周期 0.44');
+  expect(cases.textContent).toContain('COMM +8.9%');
+});
+
+test('A3b2 大周期制约：有产物即出 A/B 对照与实测比值', () => {
+  render(<CycleAnalog />);
+  const table = screen.getByTestId('analog-layer-effect-table');
+  expect(table.textContent).toContain('五维综合分');
+  expect(table.textContent).toContain('同档（mid）');
+  expect(table.textContent).toContain('authored_coefficient=false');
+  expect(table.textContent).toContain('1.46');
+});
+
+test('A3c 季度时间线：同季度取 max(rev)，增/减/维持从档位派生', () => {
+  render(<CycleAnalog />);
+  const table = screen.getByTestId('analog-timeline-table');
+  expect(table.textContent).toContain('2026-Q4');
+  expect(table.textContent).toContain('US_EQ +1');
+  expect(table.textContent).toContain('CRYPTO -1');
+  expect(table.textContent).not.toContain('未生成');
 });
 
 test('顶部口径：基准 / 相位（引擎实测）/ 案例年代跨度', () => {
@@ -300,12 +397,23 @@ test('顶部口径：基准 / 相位（引擎实测）/ 案例年代跨度', () 
   expect(phase).toContain('已 31 月');
 });
 
-test('A3b2 大周期制约：产物缺失即灰显，不补造约束系数', () => {
+test('A3b2 产物缺失即灰显，不补造约束系数', () => {
+  const raw = rawPredict();
+  delete (raw as Record<string, unknown>).layer_effect;
+  mockState.body = buildAnalogResponse({ ok: true, data: raw }, { ok: true, data: rawBacktest() });
   render(<CycleAnalog />);
   const block = screen.getByTestId('analog-layer-effect-empty');
   expect(block.textContent).toContain('layer_effect');
   expect(block.textContent).toContain('不补造约束系数');
   expect(block.textContent).toContain('authored_coefficient=false');
+});
+
+test('A3c 产物缺失即灰显，不补造季度档位', () => {
+  mockState.body = buildAnalogResponse({ ok: true, data: rawPredict() }, { ok: true, data: rawBacktest() });
+  render(<CycleAnalog />);
+  const block = screen.getByTestId('analog-timeline-empty');
+  expect(block.textContent).toContain('allocation_timeline.json');
+  expect(block.textContent).toContain('不补造季度档位');
 });
 
 test('案例年代跨度取自 episode_pool.in_sample 窗口（2000–2014），非月份首尾', () => {

@@ -123,6 +123,17 @@ export interface AnalogCaseLibrary {
   simVarianceOk: boolean | null;
 }
 
+export interface AnalogCase {
+  t: string | null;
+  sim: number | null;
+  phase: string | null;
+  simDetail: Record<string, number | null>;
+  dims: Record<string, number | null>;
+  fwdH6: Record<string, number | null>;
+  retH6: number | null;
+  selected: boolean | null;
+}
+
 export interface AnalogAssetRow {
   asset: string;
   /** allocation_tilt.tilt[] */
@@ -152,7 +163,54 @@ export interface AnalogAssetRow {
   horizonMonths: number | null;
   singleSource: boolean | null;
   sampleMonths: string[];
+  analogs: AnalogCase[];
   tier: string | null;
+}
+
+export interface AnalogSubset {
+  label: string | null;
+  n: number | null;
+  nEff: number | null;
+  pred: number | null;
+  median: number | null;
+  winRate: number | null;
+  band80: [number, number] | null;
+  bandWidth: number | null;
+}
+
+export interface AnalogLayerEffect {
+  layer: string | null;
+  strengthSource: string | null;
+  currentStrength: number | null;
+  tercile: string | null;
+  subsetA: AnalogSubset;
+  subsetB: AnalogSubset;
+  constraintRatio: number | null;
+  bandWidthRatio: number | null;
+  authoredCoefficient: boolean | null;
+  note: string | null;
+}
+
+export interface AnalogTimelineRow {
+  quarter: string | null;
+  rev: number | null;
+  supersedesRev: number | null;
+  phaseKey: string | null;
+  composite: number | null;
+  grades: Record<string, number | null>;
+  actions: Record<string, string | null>;
+  ppRange: Record<string, [number, number] | null>;
+  tier: string | null;
+  analogIncluded: boolean | null;
+  note: string | null;
+  writtenAt: string | null;
+}
+
+export interface AnalogTimeline {
+  schema: string | null;
+  asOfQuarter: string | null;
+  paramsVersion: string | null;
+  rows: AnalogTimelineRow[];
 }
 
 export interface AnalogCrossSectionItem {
@@ -248,6 +306,8 @@ export interface AnalogData {
     note: string | null;
   };
   hCalibration: AnalogHCalibration;
+  layerEffect: AnalogLayerEffect[];
+  timeline: AnalogTimeline | null;
   sectors: AnalogCrossSection;
   leaders: AnalogCrossSection;
   backtest: AnalogBacktest | null;
@@ -277,6 +337,106 @@ function pickBand80(v: unknown): AnalogBand80 | null {
     q10: numOrNull(b.q10),
     q90: numOrNull(b.q90),
     interpretation: strOrNull(b.interpretation),
+  };
+}
+
+function pickCase(raw: unknown): AnalogCase | null {
+  const c = asRecord(raw);
+  if (Object.keys(c).length === 0) return null;
+  const detailRaw = asRecord(c.sim_detail);
+  const simDetail: Record<string, number | null> = {};
+  for (const key of SIM_PART_ORDER) simDetail[key] = numOrNull(detailRaw[key]);
+  return {
+    t: strOrNull(c.t),
+    sim: numOrNull(c.sim),
+    phase: strOrNull(c.phase),
+    simDetail,
+    dims: pickNumberMap(c.dims),
+    fwdH6: pickNumberMap(c.fwd_h6),
+    retH6: numOrNull(c.ret_h6),
+    selected: boolOrNull(c.selected),
+  };
+}
+
+function pickBand80Pair(v: unknown): [number, number] | null {
+  if (!Array.isArray(v) || v.length !== 2) return null;
+  const a = numOrNull(v[0]);
+  const b = numOrNull(v[1]);
+  return a === null || b === null ? null : [a, b];
+}
+
+function pickSubset(v: unknown): AnalogSubset {
+  const s = asRecord(v);
+  return {
+    label: strOrNull(s.label),
+    n: numOrNull(s.n),
+    nEff: numOrNull(s.n_eff),
+    pred: numOrNull(s.pred),
+    median: numOrNull(s.median),
+    winRate: numOrNull(s.win_rate),
+    band80: pickBand80Pair(s.band80),
+    bandWidth: numOrNull(s.band_width),
+  };
+}
+
+export function pickLayerEffect(raw: unknown): AnalogLayerEffect[] {
+  const list = Array.isArray(raw) ? raw : [];
+  return list.map((item) => {
+    const e = asRecord(item);
+    return {
+      layer: strOrNull(e.layer),
+      strengthSource: strOrNull(e.strength_source),
+      currentStrength: numOrNull(e.current_strength),
+      tercile: strOrNull(e.tercile),
+      subsetA: pickSubset(e.subset_A),
+      subsetB: pickSubset(e.subset_B),
+      constraintRatio: numOrNull(e.constraint_ratio),
+      bandWidthRatio: numOrNull(e.band_width_ratio),
+      authoredCoefficient: boolOrNull(e.authored_coefficient),
+      note: strOrNull(e.note),
+    };
+  });
+}
+
+export function pickTimeline(raw: unknown): AnalogTimeline | null {
+  const t = asRecord(raw);
+  const rowsRaw = Array.isArray(t.rows) ? t.rows : [];
+  if (Object.keys(t).length === 0 || rowsRaw.length === 0) return null;
+  const rows: AnalogTimelineRow[] = rowsRaw.map((item) => {
+    const r = asRecord(item);
+    const grades: Record<string, number | null> = {};
+    for (const [k, v] of Object.entries(asRecord(r.grades))) grades[k] = numOrNull(v);
+    const actions: Record<string, string | null> = {};
+    for (const [k, v] of Object.entries(asRecord(r.actions))) actions[k] = strOrNull(v);
+    const ppRange: Record<string, [number, number] | null> = {};
+    for (const [k, v] of Object.entries(asRecord(r.pp_range))) ppRange[k] = pickBand80Pair(v);
+    return {
+      quarter: strOrNull(r.quarter),
+      rev: numOrNull(r.rev),
+      supersedesRev: numOrNull(r.supersedes_rev),
+      phaseKey: strOrNull(r.phase_key),
+      composite: numOrNull(r.composite),
+      grades,
+      actions,
+      ppRange,
+      tier: strOrNull(r.tier),
+      analogIncluded: boolOrNull(r.analog_included),
+      note: strOrNull(r.note),
+      writtenAt: strOrNull(r.written_at),
+    };
+  });
+  // 只保留每个季度 max(rev) 的行（禁止混用不同 rev）
+  const latest = new Map<string, AnalogTimelineRow>();
+  for (const row of rows) {
+    const q = row.quarter ?? '';
+    const prev = latest.get(q);
+    if (!prev || (row.rev ?? 0) >= (prev.rev ?? 0)) latest.set(q, row);
+  }
+  return {
+    schema: strOrNull(t.schema),
+    asOfQuarter: strOrNull(t.as_of_quarter),
+    paramsVersion: strOrNull(t.params_version),
+    rows: [...latest.values()].sort((a, b) => String(a.quarter ?? '').localeCompare(String(b.quarter ?? ''))),
   };
 }
 
@@ -313,6 +473,9 @@ function pickRow(tilt: Record<string, unknown>, analog: Record<string, unknown>,
     horizonMonths: numOrNull(analog.horizon_months),
     singleSource: boolOrNull(analog.single_source),
     sampleMonths: strArray(analog.sample_months),
+    analogs: (Array.isArray(analog.analogs) ? analog.analogs : [])
+      .map(pickCase)
+      .filter((c): c is AnalogCase => c !== null),
     tier: strOrNull(analog.tier) ?? strOrNull(tilt.tier),
   };
 }
@@ -422,7 +585,7 @@ export function pickAnalogBacktest(raw: unknown): AnalogBacktest | null {
 }
 
 /** 裁剪 cycle_predict.json → 类比推演视图（白名单，不做任何计算） */
-export function pickAnalogData(raw: unknown, backtestRaw?: unknown): AnalogData | null {
+export function pickAnalogData(raw: unknown, backtestRaw?: unknown, timelineRaw?: unknown): AnalogData | null {
   const d = asRecord(raw);
   if (Object.keys(d).length === 0) return null;
 
@@ -515,6 +678,8 @@ export function pickAnalogData(raw: unknown, backtestRaw?: unknown): AnalogData 
       note: strOrNull(factorsRaw.note),
     },
     hCalibration: pickHCalibration(d.h_calibration),
+    layerEffect: pickLayerEffect(d.layer_effect),
+    timeline: pickTimeline(timelineRaw),
     sectors: pickCrossSection(d.sector_cross_section),
     leaders: pickCrossSection(d.leader_cross_section),
     backtest: pickAnalogBacktest(backtestRaw),
@@ -522,7 +687,7 @@ export function pickAnalogData(raw: unknown, backtestRaw?: unknown): AnalogData 
 }
 
 /** API 响应组装（缺产物 → degraded，不返回任何数值） */
-export function buildAnalogResponse(predict: ArtifactLike, backtest: ArtifactLike): AnalogApiBody {
+export function buildAnalogResponse(predict: ArtifactLike, backtest: ArtifactLike, timeline?: ArtifactLike): AnalogApiBody {
   if (!predict.ok) {
     return {
       success: false,
@@ -532,7 +697,11 @@ export function buildAnalogResponse(predict: ArtifactLike, backtest: ArtifactLik
       hint: '需先跑 40/scripts/cycle_predict.py 生成 cycle_predict.json；缺失时前端灰显，不补造类比数值',
     };
   }
-  const data = pickAnalogData(predict.data, backtest.ok ? backtest.data : undefined);
+  const data = pickAnalogData(
+    predict.data,
+    backtest.ok ? backtest.data : undefined,
+    timeline?.ok ? timeline.data : undefined,
+  );
   if (!data) {
     return {
       success: false,

@@ -141,6 +141,17 @@ def forward_return(series: dict[str, float], start: str, months: int) -> float |
     return math.log(b / a)
 
 
+def fwd_h_by_asset(
+    series_cache: dict[str, dict[str, float]], month: str, horizon: int
+) -> dict[str, float | None]:
+    """案例月份下各资产的前向 H 月 log 收益（端点缺失记 null，不补造）。"""
+    out: dict[str, float | None] = {}
+    for asset, series in series_cache.items():
+        ret = forward_return(series, month, horizon)
+        out[asset] = None if ret is None else round(ret, 6)
+    return out
+
+
 def trailing_return(series: dict[str, float], months: int) -> float | None:
     """最近月末相对 N 月前月末的 log 收益（截面排序用，不是预测）。"""
     if not series:
@@ -350,6 +361,10 @@ CASE_ASSETS = {
     "CRYPTO": None,
     "CASH": None,
 }
+# 类比明细条数：与 cycle_score_core.analog_predict 的 top_m 必须同一口径
+ANALOG_TOP_M = 8
+DIM_ORDER = ("cycle", "fund", "tech", "senti", "macro")
+SIM_PARTS = ("dims", "phase_ring", "dir_strength", "cycle_gap")
 
 
 def rolling_sigma(series: dict[str, float], horizon: int, months: int = 60) -> float | None:
@@ -405,6 +420,7 @@ def build_case_library(
     cases: list[dict] = []
     missing: list[str] = []
     excluded_dir = 0
+    series_cache: dict[str, dict[str, float]] = {}
     for asset, proxy in CASE_ASSETS.items():
         if proxy is None:
             missing.append(asset)
@@ -413,6 +429,7 @@ def build_case_library(
         if not series:
             missing.append(asset)
             continue
+        series_cache[asset] = series
         sigma = rolling_sigma(series, horizon)
         for ep in episodes:
             start = ep["from_month"]
@@ -441,8 +458,10 @@ def build_case_library(
                     "asset": asset,
                     "year": start[:4],
                     "month": start,
+                    "phase": ep.get("phase"),
                     "sim": detail["sim"],
                     "sim_detail": detail,
+                    "dims": case_dims,
                     "return": ret,
                     "sigma_h": sigma,
                     "proxy": f"{proxy[0]}:{proxy[1]}",
@@ -456,6 +475,9 @@ def build_case_library(
             continue
         seen.add(key)
         deduped.append(case)
+    # 前向收益只在案例月份算一次（34 个案例月 × 8 资产量级）
+    for case in deduped:
+        case["fwd_h6"] = fwd_h_by_asset(series_cache, case["month"], horizon)
     breakdown = {
         item: _stats([c["sim_detail"].get(item) for c in deduped])
         for item in ("dims", "phase_ring", "dir_strength", "cycle_gap")
@@ -473,6 +495,28 @@ def build_case_library(
         "sim_breakdown": breakdown,
         "sim_variance_ok": variance_ok,
     }
+
+
+def build_analog_cases(rows: list[dict], top_m: int = ANALOG_TOP_M) -> list[dict]:
+    """逐案类比明细（SPEC-64 §5.1/§6.1 的 analogs）：与 analog_predict 同一 top_m 截断。"""
+    ordered = sorted(rows, key=lambda c: c["sim"], reverse=True)[:top_m]
+    out: list[dict] = []
+    for idx, case in enumerate(ordered):
+        case_dims = case.get("dims") or {}
+        detail = case.get("sim_detail") or {}
+        out.append(
+            {
+                "t": case["month"],
+                "sim": round(case["sim"], 6),
+                "phase": case.get("phase"),
+                "sim_detail": {k: detail.get(k) for k in SIM_PARTS},
+                "dims": {k: case_dims.get(k) for k in DIM_ORDER},
+                "fwd_h6": case.get("fwd_h6") or {},
+                "ret_h6": None if case.get("return") is None else round(case["return"], 6),
+                "selected": idx < top_m,
+            }
+        )
+    return out
 
 
 def build_analog_assets(
@@ -500,10 +544,14 @@ def build_analog_assets(
                 "band80": None,
                 "sigma_h": None,
                 "single_source": proxy is None,
+                "analogs": [],
             }
             continue
         pol = score.analog_predict(
-            [{"sim": c["sim"], "return": c["return"]} for c in rows], h=h, variant=variant
+            [{"sim": c["sim"], "return": c["return"]} for c in rows],
+            h=h,
+            variant=variant,
+            top_m=ANALOG_TOP_M,
         )
         sigma = next((c["sigma_h"] for c in rows if c.get("sigma_h")), None)
         graded = score.strength_grade(pol["pred_selected"], sigma, pol["w_win"], pol["n_eff"])
@@ -517,8 +565,126 @@ def build_analog_assets(
             "horizon_months": horizon,
             "single_source": False,
             "sample_months": sorted({c["month"] for c in rows}),
+            "analogs": build_analog_cases(rows),
         }
     return out
+
+
+LAYER_STRENGTH_SOURCE = "五维综合分（dims 加权 composite）"
+LAYER_EFFECT_NOTE = (
+    "constraint_ratio=A.pred÷B.pred（实测比值，非作者系数）；A 样本 n_eff<5 时输出 null"
+)
+
+
+def _case_strength(case_dims: dict, weights: dict) -> float | None:
+    """案例月份的结构强度：按当期 weights_used 重归一后加权 dims。
+
+    历史月无相位角 → cycle 维缺失，权重在剩余维度上重归一（不拿默认值顶替）。
+    """
+    pairs = [(case_dims[k], w) for k, w in weights.items() if case_dims.get(k) is not None]
+    wsum = sum(w for _, w in pairs)
+    if not wsum:
+        return None
+    return sum(v * w for v, w in pairs) / wsum
+
+
+def _tercile_marks(values: list[float]) -> tuple[float | None, float | None]:
+    """全部案例结构强度的 1/3、2/3 分位（等权经验分位）。"""
+    xs = sorted(values)
+    ones = [1.0] * len(xs)
+    return (
+        score.weighted_quantile(xs, ones, 1 / 3),
+        score.weighted_quantile(xs, ones, 2 / 3),
+    )
+
+
+def _tercile_of(value: float | None, marks: tuple[float | None, float | None]) -> str | None:
+    q1, q2 = marks
+    if value is None or q1 is None or q2 is None:
+        return None
+    if value < q1:
+        return "low"
+    return "mid" if value < q2 else "high"
+
+
+def _subset_stats(rows: list[dict], h: float, label: str) -> dict:
+    """子集统计：复用 analog_predict（不截断、等权预测）+ 未加权中位/胜率。"""
+    if not rows:
+        return {
+            "label": label,
+            "n": 0,
+            "n_eff": 0.0,
+            "pred": None,
+            "median": None,
+            "win_rate": None,
+            "band80": None,
+            "band_width": None,
+        }
+    pol = score.analog_predict(
+        [{"sim": c["sim"], "return": c["return"]} for c in rows],
+        h=h,
+        variant="equal",
+        top_m=None,
+    )
+    rets = [float(c["return"]) for c in rows]
+    q10 = (pol.get("band80") or {}).get("q10")
+    q90 = (pol.get("band80") or {}).get("q90")
+    band = None if q10 is None or q90 is None else [round(q10, 6), round(q90, 6)]
+    med = score.median(rets)
+    return {
+        "label": label,
+        "n": pol["n"],
+        "n_eff": pol["n_eff"],
+        "pred": pol["pred_selected"],
+        "median": None if med is None else round(med, 6),
+        "win_rate": round(sum(1 for r in rets if r > 0) / len(rets), 4),
+        "band80": band,
+        "band_width": None if band is None else round(band[1] - band[0], 6),
+    }
+
+
+def build_layer_effect(cases: list[dict], factors_now: dict, *, h: float = 0.25) -> list[dict]:
+    """大周期制约（SPEC-64 §4.3）：按案例结构强度三分位取 A/B 子集，只披露不缩放档位。
+
+    层强度用「案例月份五维 dims 按当期权重重归一的加权 composite」，不用 amplitude_z
+    （历史不可得）；当期强度直接取 factors_now.composite，两者同一口径。
+    """
+    weights = factors_now.get("weights_used") or {}
+    scored = [
+        (c, _case_strength(c.get("dims") or {}, weights))
+        for c in cases
+        if c.get("return") is not None
+    ]
+    scored = [(c, s) for c, s in scored if s is not None]
+    marks = _tercile_marks([s for _, s in scored]) if scored else (None, None)
+    current = factors_now.get("composite")
+    tercile = _tercile_of(current, marks)
+    subset_a = [c for c, s in scored if tercile is not None and _tercile_of(s, marks) == tercile]
+    subset_b = [c for c, _ in scored]
+    a = _subset_stats(subset_a, h, f"同档（{tercile}）" if tercile else "同档（无法分层）")
+    b = _subset_stats(subset_b, h, "全部候选")
+    if a["n_eff"] < score.MIN_N_EFF:
+        a["pred"] = None
+    ratio = None
+    if a["pred"] is not None and b["pred"]:
+        ratio = round(a["pred"] / b["pred"], 4)
+    width_ratio = None
+    if a["band_width"] is not None and b["band_width"]:
+        width_ratio = round(a["band_width"] / b["band_width"], 4)
+    return [
+        {
+            "layer": "structure",
+            "strength_source": LAYER_STRENGTH_SOURCE,
+            "current_strength": None if current is None else round(current, 4),
+            "tercile": tercile,
+            "subset_A": a,
+            "subset_B": b,
+            "constraint_ratio": ratio,
+            "band_width_ratio": width_ratio,
+            "authored_coefficient": False,
+            "note": LAYER_EFFECT_NOTE,
+        }
+    ]
 
 
 # ── 段落与会话 ───────────────────────────────────────────────────
@@ -1055,6 +1221,7 @@ def build_predict(realtime: dict, alloc: dict, dal: Path, backtest: dict | None 
         "h_calibration": h_calibration,
         "case_library": case_meta,
         "analog_assets": analog_assets,
+        "layer_effect": build_layer_effect(cases, factors_now, h=h_calibration["h_used"]),
         "switch_nodes": nodes,
         "transition_matrix": tm,
         "allocation_tilt": tilt,

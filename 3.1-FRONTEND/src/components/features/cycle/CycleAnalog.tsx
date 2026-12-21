@@ -21,7 +21,10 @@ import {
   SIM_PART_WEIGHT,
   SYNTHESIS_MODE_LABEL,
   type AnalogAssetRow,
+  type AnalogCase,
   type AnalogCrossSection,
+  type AnalogLayerEffect,
+  type AnalogTimelineRow,
 } from '@/lib/cycle-analog';
 import { PHASE_LABEL } from '@/lib/cycle-forecast';
 
@@ -36,11 +39,16 @@ const CLASS_LABEL: Record<string, string> = {
   COMM: '商品',
 };
 
+const DIM_CN: Record<string, string> = {
+  cycle: '周期',
+  fund: '基本',
+  tech: '技术',
+  senti: '情绪',
+  macro: '宏观',
+};
+
 /** 条形满格 pp：与 allocation_tilt.constraints.max_single_tilt_pp 同源（3pp） */
 const PP_SCALE = 3;
-/** 截面条形满格：6M 收益 ±60%，固定刻度，不做数据自适应 */
-const RET_SCALE = 0.6;
-
 function pct(v: number | null | undefined, digits = 2): string {
   if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
   return `${v > 0 ? '+' : ''}${(v * 100).toFixed(digits)}%`;
@@ -205,14 +213,39 @@ function AnalogCard({
         </div>
       </div>
 
-      <div className="mt-1.5 flex flex-wrap gap-1">
-        {row.sampleMonths.map((m) => (
-          <span key={m} className="rounded border border-slate-700 bg-slate-800/50 px-1 py-[1px] font-mono text-[10px] text-slate-400">
-            {m}
-          </span>
-        ))}
-        {row.sampleMonths.length === 0 ? <span className="text-[10.5px] text-slate-500">案例月份未落盘</span> : null}
-      </div>
+      {row.analogs.length > 0 ? (
+        <div className="mt-2" data-testid={`${testIdPrefix}-${row.asset}-cases`}>
+          <div className="grid gap-1 pb-1 text-[9.5px] text-slate-600 sm:grid-cols-[86px_1fr_132px]">
+            <span>历史月 / 相似度</span>
+            <span>当时相位 · 五维</span>
+            <span className="text-right">后 {horizon ?? '—'} 月各资产</span>
+          </div>
+          {row.analogs.slice(0, 4).map((c) => (
+            <CaseRow key={`${row.asset}-${c.t}`} c={c} horizon={horizon} />
+          ))}
+          {row.analogs.length > 4 ? (
+            <details className="mt-1">
+              <summary className="cursor-pointer text-[10px] text-slate-500">
+                展开其余 {row.analogs.length - 4} 个案例（共 {row.analogs.length} 个，top-8 按相似度）
+              </summary>
+              <div className="mt-1">
+                {row.analogs.slice(4).map((c) => (
+                  <CaseRow key={`${row.asset}-${c.t}-x`} c={c} horizon={horizon} />
+                ))}
+              </div>
+            </details>
+          ) : null}
+        </div>
+      ) : (
+        <div className="mt-1.5 flex flex-wrap gap-1">
+          {row.sampleMonths.map((m) => (
+            <span key={m} className="rounded border border-slate-700 bg-slate-800/50 px-1 py-[1px] font-mono text-[10px] text-slate-400">
+              {m}
+            </span>
+          ))}
+          {row.sampleMonths.length === 0 ? <span className="text-[10.5px] text-slate-500">案例月份未落盘</span> : null}
+        </div>
+      )}
 
       <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[10.5px] text-slate-500 sm:grid-cols-3">
         <div>
@@ -263,7 +296,185 @@ function AnalogCard({
           （{row.band80?.interpretation ?? '案例分散度，非预测置信区间'}；样本 {row.n} 个、H={horizon ?? row.horizonMonths ?? '—'} 月）
         </span>
       </div>
-      <div className="mt-1 text-[10px] text-slate-600">逐案相似度与逐案后验收益未落盘 → 不展示单案明细（不补造）</div>
+      {row.analogs.length === 0 ? (
+        <div className="mt-1 text-[10px] text-slate-600">产物未输出逐案明细（analogs[]）→ 只展示池级统计，不补造单案</div>
+      ) : null}
+    </div>
+  );
+}
+
+/** A3b 逐案行：历史月 + 相似度 / 当时相位与五维 / 后 H 月各资产收益 */
+function CaseRow({ c, horizon }: { c: AnalogCase; horizon: number | null }) {
+  const dimEntries: Array<[string, number]> = [];
+  for (const key of ANALOG_DIM_ORDER) {
+    const v = c.dims[key];
+    if (typeof v === 'number') dimEntries.push([key, v]);
+  }
+  const fwdEntries = Object.entries(c.fwdH6).filter((entry): entry is [string, number] => entry[1] !== null);
+  const simWidth = Math.max(0, Math.min(1, c.sim ?? 0)) * 100;
+  return (
+    <div className="grid gap-x-2 gap-y-1 border-t border-slate-800/70 py-1.5 text-[10.5px] sm:grid-cols-[86px_1fr_132px]">
+      <div>
+        <div className="font-mono text-slate-300">{c.t ?? '—'}</div>
+        <div className="text-slate-500">相似度 {num(c.sim, 3)}</div>
+        <div className="mt-1 h-[5px] w-full rounded bg-slate-800">
+          <div className="h-full rounded bg-gradient-to-r from-sky-700 to-sky-400" style={{ width: `${simWidth}%` }} />
+        </div>
+      </div>
+      <div className="text-slate-500">
+        <div>
+          当时：基钦 <span className="text-slate-300">{PHASE_LABEL[c.phase ?? ''] ?? c.phase ?? '—'}</span>
+        </div>
+        <div className="mt-0.5 flex flex-wrap gap-x-2 font-mono text-[10px]">
+          {dimEntries.map(([k, v]) => (
+            <span key={k}>
+              {DIM_CN[k] ?? k} {num(v, 2)}
+            </span>
+          ))}
+          {dimEntries.length === 0 ? <span>五维未落盘</span> : null}
+        </div>
+      </div>
+      <div className="text-slate-500 sm:text-right">
+        <div>后 {horizon ?? '—'} 月</div>
+        <div className="font-mono text-[10px] text-slate-300">
+          {fwdEntries.slice(0, 4).map(([k, v]) => (
+            <span key={k} className="ml-0 sm:ml-1.5">
+              {k} {pct(v, 1)}
+            </span>
+          ))}
+          {fwdEntries.length === 0 ? <span>未落盘</span> : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const TERCILE_CN: Record<string, string> = { low: '低档', mid: '中档', high: '高档' };
+
+/** A3b2 层强度分组对照：A = 与当期同档的案例，B = 全部候选（实测比值，无作者系数） */
+function LayerEffectTable({ rows }: { rows: AnalogLayerEffect[] }) {
+  return (
+    <div data-testid="analog-layer-effect-table" className="space-y-3">
+      {rows.map((e, idx) => (
+        <div key={`${e.layer ?? 'layer'}-${idx}`}>
+          <div className="text-[10.5px] text-slate-500">
+            层 <span className="text-slate-300">{e.layer ?? '—'}</span> ｜ 层强度口径：{e.strengthSource ?? '未声明'} ｜ 当期{' '}
+            <span className="font-mono text-slate-300">{num(e.currentStrength, 3)}</span> →{' '}
+            <span className="text-slate-300">{TERCILE_CN[e.tercile ?? ''] ?? e.tercile ?? '—'}</span> ｜
+            constraint_ratio <span className="font-mono text-slate-300">{num(e.constraintRatio, 2)}</span> ｜
+            band_width_ratio <span className="font-mono text-slate-300">{num(e.bandWidthRatio, 2)}</span> ｜
+            authored_coefficient=<span className="font-mono">{String(e.authoredCoefficient)}</span>
+          </div>
+          <table className="mt-1 w-full text-[10.5px]">
+            <thead>
+              <tr className="text-slate-500">
+                <th className="py-1 pr-2 text-left font-normal">分组</th>
+                <th className="py-1 pr-2 text-left font-normal">口径</th>
+                <th className="py-1 pr-2 text-right font-normal">n</th>
+                <th className="py-1 pr-2 text-right font-normal">n_eff</th>
+                <th className="py-1 pr-2 text-right font-normal">pred</th>
+                <th className="py-1 pr-2 text-right font-normal">中位</th>
+                <th className="py-1 pr-2 text-right font-normal">胜率</th>
+                <th className="py-1 pr-2 text-right font-normal">band80</th>
+                <th className="py-1 text-right font-normal">宽度</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[e.subsetA, e.subsetB].map((s, i) => (
+                <tr key={i} className="border-t border-slate-800/70">
+                  <td className="py-1 pr-2 text-slate-300">{i === 0 ? 'A' : 'B'}</td>
+                  <td className="py-1 pr-2 text-slate-400">{s.label ?? '—'}</td>
+                  <td className="py-1 pr-2 text-right font-mono text-slate-400">{s.n ?? '—'}</td>
+                  <td className="py-1 pr-2 text-right font-mono text-slate-400">{num(s.nEff, 2)}</td>
+                  <td className="py-1 pr-2 text-right font-mono text-slate-300">{pct(s.pred, 2)}</td>
+                  <td className="py-1 pr-2 text-right font-mono text-slate-400">{pct(s.median, 2)}</td>
+                  <td className="py-1 pr-2 text-right font-mono text-slate-400">
+                    {s.winRate === null ? '—' : `${(s.winRate * 100).toFixed(0)}%`}
+                  </td>
+                  <td className="py-1 pr-2 text-right font-mono text-slate-400">
+                    {pct(s.band80?.[0], 1)} ~ {pct(s.band80?.[1], 1)}
+                  </td>
+                  <td className="py-1 text-right font-mono text-slate-400">{num(s.bandWidth, 3)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {e.note ? <div className="mt-0.5 text-[10px] text-slate-600">{e.note}</div> : null}
+        </div>
+      ))}
+      <div className="text-[10px] text-slate-600">
+        只展示 A÷B 的实测比值；样本不足（n_eff&lt;5）显示「—」，不补默认值，也不引入任何权重。
+      </div>
+    </div>
+  );
+}
+
+/** A3c 季度配额时间线：同季度只取 max(rev)，历史行不回写 */
+function TimelineTable({
+  rows,
+  asOfQuarter,
+  paramsVersion,
+}: {
+  rows: AnalogTimelineRow[];
+  asOfQuarter: string | null;
+  paramsVersion: string | null;
+}) {
+  const bump = (row: AnalogTimelineRow) => {
+    const add: string[] = [];
+    const cut: string[] = [];
+    const keep: string[] = [];
+    for (const [asset, grade] of Object.entries(row.grades)) {
+      const action = row.actions[asset] ?? null;
+      const g = grade ?? 0;
+      const text = `${asset} ${g > 0 ? `+${g}` : g}`;
+      if (g > 0 || action === 'add') add.push(text);
+      else if (g < 0 || action === 'reduce') cut.push(text);
+      else keep.push(asset);
+    }
+    return { add, cut, keep };
+  };
+  return (
+    <div data-testid="analog-timeline-table">
+      <div className="mb-1 text-[10.5px] text-slate-500">
+        截至季度 {asOfQuarter ?? '—'} ｜ params_version {paramsVersion ?? '—'} ｜ 每周季度运行一次累加，同季度只取 rev 最大行
+      </div>
+      <table className="w-full text-[10.5px]">
+        <thead>
+          <tr className="text-slate-500">
+            <th className="py-1 pr-2 text-left font-normal">季度</th>
+            <th className="py-1 pr-2 text-right font-normal">rev</th>
+            <th className="py-1 pr-2 text-left font-normal">相位组合</th>
+            <th className="py-1 pr-2 text-right font-normal">综合分</th>
+            <th className="py-1 pr-2 text-left font-normal">增</th>
+            <th className="py-1 pr-2 text-left font-normal">减</th>
+            <th className="py-1 pr-2 text-left font-normal">维持</th>
+            <th className="py-1 text-right font-normal">tier</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => {
+            const b = bump(row);
+            return (
+              <tr key={`${row.quarter}-${row.rev}`} className="border-t border-slate-800/70 align-top">
+                <td className="py-1 pr-2 font-mono text-slate-200">{row.quarter ?? '—'}</td>
+                <td className="py-1 pr-2 text-right font-mono text-slate-500">
+                  {row.rev ?? '—'}
+                  {row.supersedesRev !== null ? <span className="text-slate-600"> ←{row.supersedesRev}</span> : null}
+                </td>
+                <td className="py-1 pr-2 font-mono text-[10px] text-slate-400">{row.phaseKey ?? '—'}</td>
+                <td className="py-1 pr-2 text-right font-mono text-slate-300">{num(row.composite, 3)}</td>
+                <td className="py-1 pr-2 text-emerald-300">{b.add.length > 0 ? b.add.join(' · ') : '—'}</td>
+                <td className="py-1 pr-2 text-rose-300">{b.cut.length > 0 ? b.cut.join(' · ') : '—'}</td>
+                <td className="py-1 pr-2 text-slate-500">{b.keep.length > 0 ? b.keep.join(' · ') : '—'}</td>
+                <td className="py-1 text-right text-slate-500">{ANALOG_TIER_LABEL[row.tier ?? ''] ?? row.tier ?? '—'}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <div className="mt-1 text-[10px] text-slate-600">
+        {rows[rows.length - 1]?.note ?? '档位为相对基准的档，不含绝对仓位；缺失字段显示「—」，不补造。'}
+      </div>
     </div>
   );
 }
@@ -304,56 +515,6 @@ function CrossSectionTable({ section, testId }: { section: AnalogCrossSection; t
         </tbody>
       </table>
       <div className="mt-1 text-[10px] text-slate-600">{section.note ?? '截面只表示相对强弱，不构成方向预测'}</div>
-    </div>
-  );
-}
-
-/** A3a 板块/龙头行：与 8 大类同一行结构，但无档位（截面只给相对强弱） */
-function PoolRow({
-  item,
-  poolLabel,
-  poolSize,
-}: {
-  item: AnalogCrossSection['items'][number];
-  poolLabel: string;
-  poolSize: number | null;
-}) {
-  const ret = item.ret6m;
-  return (
-    <div
-      data-testid={`analog-pool-row-${item.ticker}`}
-      className="grid grid-cols-1 items-center gap-1.5 border-b border-dotted border-slate-800 py-2.5 last:border-0 sm:grid-cols-[120px_1fr_180px_136px] sm:gap-3"
-    >
-      <span className="text-[12.5px] font-semibold text-slate-200">
-        {item.ticker ?? '—'}
-        <span className="block text-[10px] font-normal text-slate-500">
-          {poolLabel} · 截面 #{item.rank ?? '—'}/{poolSize ?? '—'}
-        </span>
-      </span>
-
-      <span className="relative h-[9px] w-full rounded bg-slate-800/70">
-        <span className="absolute left-1/2 top-[-3px] h-[15px] w-px bg-slate-600" />
-        {ret !== null ? (
-          <span
-            className={`absolute top-0 h-full rounded ${
-              ret >= 0 ? 'bg-gradient-to-r from-emerald-700 to-emerald-400' : 'bg-gradient-to-l from-rose-700 to-rose-400'
-            }`}
-            style={ret >= 0 ? { left: '50%', width: `${barPct(ret, RET_SCALE)}%` } : { right: '50%', width: `${barPct(ret, RET_SCALE)}%` }}
-          />
-        ) : null}
-      </span>
-
-      <span className="text-[11.5px] text-slate-400">
-        <span className="text-slate-400">截面排序 #{item.rank ?? '—'}</span>
-        <span className="mt-0.5 block text-[10.5px] text-slate-500">
-          6M {pct(item.ret6m, 1)}（排序键）· 3M {pct(item.ret3m, 1)} · 12M {pct(item.ret12m, 1)} · 不给方向与档位
-        </span>
-      </span>
-
-      <span className="flex flex-wrap gap-1 sm:justify-end">
-        <Badge text="截面" tone="border-violet-500/45 bg-violet-500/10 text-violet-300" />
-        <Badge text={ANALOG_TIER_LABEL[item.tier ?? ''] ?? '未评估'} tone={tierTone(item.tier)} />
-      </span>
     </div>
   );
 }
@@ -424,11 +585,6 @@ export function CycleAnalog() {
       : allMonths.length > 0
         ? `${allMonths[0]} – ${allMonths[allMonths.length - 1]}（产物案例月份首尾）`
         : null;
-
-  const byRank = (a: AnalogCrossSection['items'][number], b: AnalogCrossSection['items'][number]) =>
-    (a.rank ?? 999) - (b.rank ?? 999);
-  const sectorTop3 = [...view.sectors.items].sort(byRank).slice(0, 3);
-  const leaderTop3 = [...view.leaders.items].sort(byRank).slice(0, 3);
 
   const stateCounts = {
     dual: view.assets.filter((a) => a.composeReason === 'dual_confirmed').length,
@@ -512,13 +668,6 @@ export function CycleAnalog() {
         {view.assets.map((row) => (
           <TiltRow key={row.asset} row={row} horizon={horizon} showPred={showPred} />
         ))}
-
-        {sectorTop3.map((it) => (
-          <PoolRow key={`sector-${it.ticker}`} item={it} poolLabel="美股板块" poolSize={view.sectors.n} />
-        ))}
-        {leaderTop3.map((it) => (
-          <PoolRow key={`leader-${it.ticker}`} item={it} poolLabel="龙头池" poolSize={view.leaders.n} />
-        ))}
         <div className="mt-1.5 rounded-lg border border-slate-800 bg-slate-950/40 px-2.5 py-1.5 text-[10px] text-slate-500">
           <b className="text-slate-400">标注口径</b>：
           <Badge text="单源" tone="border-sky-500/45 bg-sky-500/10 text-sky-300" /> = 该资产不在 8 类加权矩阵内，
@@ -528,9 +677,9 @@ export function CycleAnalog() {
           文案统一为「偏减」。
         </div>
         <div className="mt-1 text-[10px] text-slate-600">
-          档位 = min(|相位档|, |类比档|) 同向取小、反向或缺失归零；pp 区间为相对基准的百分点偏离，条形满格 = ±
-          {PP_SCALE} pp（与产物 constraints.max_single_tilt_pp 同源）。板块/龙头行为同池截面（条形 = 6M 收益，固定 ±
-          {Math.round(RET_SCALE * 100)}% 刻度），引擎未输出截面档位，故不给 pp 与档位。点击 8 类资产任一行展开该资产类比卡。
+          本节只看 8 类资产类别：档位 = min(|相位档|, |类比档|) 同向取小、反向或缺失归零；pp 区间为相对基准的百分点偏离，条形满格 = ±
+          {PP_SCALE} pp（与产物 constraints.max_single_tilt_pp 同源）。板块与龙头的同池截面排序在下方「审计 · 截面全表」，不混入资产类别。
+          点击任一行展开该资产类比卡。
         </div>
       </Card>
 
@@ -570,29 +719,41 @@ export function CycleAnalog() {
       </Card>
 
       <Card title="A3b2 · 大周期制约（实测，不是规则）" hint="constraint_ratio = A.pred ÷ B.pred" testId="analog-layer-effect">
-        <div
-          data-testid="analog-layer-effect-empty"
-          className="rounded-lg border border-dashed border-slate-800 bg-slate-950/40 px-2.5 py-2 text-[11px] text-slate-500"
-        >
-          产物未输出层强度分组对照（<span className="font-mono">layer_effect</span> /{' '}
-          <span className="font-mono">constraint_ratio</span>）→ 本节灰显，不补造约束系数。
-          <span className="mt-0.5 block text-[10px] text-slate-600">
-            口径约定：即使产出，也只显示 <span className="font-mono">A.pred ÷ B.pred</span> 的实测比值，
-            <span className="font-mono">authored_coefficient=false</span>，样本不足（n_eff&lt;5）显示「—」、不补默认值。
-          </span>
-        </div>
+        {view.layerEffect.length === 0 ? (
+          <div
+            data-testid="analog-layer-effect-empty"
+            className="rounded-lg border border-dashed border-slate-800 bg-slate-950/40 px-2.5 py-2 text-[11px] text-slate-500"
+          >
+            产物未输出层强度分组对照（<span className="font-mono">layer_effect</span> /{' '}
+            <span className="font-mono">constraint_ratio</span>）→ 本节灰显，不补造约束系数。
+            <span className="mt-0.5 block text-[10px] text-slate-600">
+              口径约定：即使产出，也只显示 <span className="font-mono">A.pred ÷ B.pred</span> 的实测比值，
+              <span className="font-mono">authored_coefficient=false</span>，样本不足（n_eff&lt;5）显示「—」、不补默认值。
+            </span>
+          </div>
+        ) : (
+          <LayerEffectTable rows={view.layerEffect} />
+        )}
       </Card>
 
-      <Card title="A3c · 季度配额时间线" hint="随时间推进的配额演进" testId="analog-timeline">
-        <div
-          data-testid="analog-timeline-empty"
-          className="rounded-lg border border-dashed border-slate-800 bg-slate-950/40 px-2.5 py-2 text-[11px] text-slate-500"
-        >
-          产物 <span className="font-mono">allocation_timeline.json</span> 未生成 → 灰显，不补造季度档位。
-          <span className="mt-0.5 block text-[10px] text-slate-600">
-            生成后按 append-only 展示（同季度只取 max(rev)，历史行不回写；rev 与 params_version 必须同时变）。
-          </span>
-        </div>
+      <Card title="A3c · 季度配额时间线" hint="随时间推进的配额演进（append-only）" testId="analog-timeline">
+        {view.timeline === null || view.timeline.rows.length === 0 ? (
+          <div
+            data-testid="analog-timeline-empty"
+            className="rounded-lg border border-dashed border-slate-800 bg-slate-950/40 px-2.5 py-2 text-[11px] text-slate-500"
+          >
+            产物 <span className="font-mono">allocation_timeline.json</span> 未生成 → 灰显，不补造季度档位。
+            <span className="mt-0.5 block text-[10px] text-slate-600">
+              生成后按 append-only 展示（同季度只取 max(rev)，历史行不回写；rev 与 params_version 必须同时变）。
+            </span>
+          </div>
+        ) : (
+          <TimelineTable
+            rows={view.timeline.rows}
+            asOfQuarter={view.timeline.asOfQuarter}
+            paramsVersion={view.timeline.paramsVersion}
+          />
+        )}
       </Card>
 
       <Card title="A3d · 四种信号态（必须实现）" hint="判定依据全部来自产物字段，不新增阈值" testId="analog-states">

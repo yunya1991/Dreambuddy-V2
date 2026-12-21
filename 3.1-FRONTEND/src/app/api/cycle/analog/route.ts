@@ -14,5 +14,6 @@ export const dynamic = 'force-dynamic';
 export async function GET() {
   const predict = readCycleArtifact('cycle_predict.json');
   const backtest = readCycleArtifact('cycle_analog_backtest.json');
-  return NextResponse.json(buildAnalogResponse(predict, backtest));
+  const timeline = readCycleArtifact('allocation_timeline.json');
+  return NextResponse.json(buildAnalogResponse(predict, backtest, timeline));
 }
