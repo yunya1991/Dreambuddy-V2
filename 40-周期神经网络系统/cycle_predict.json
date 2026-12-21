@@ -2106,8 +2106,10 @@
       "kondratieff.depression",
       "kondratieff.recovery"
     ],
-    "w_eff": null,
-    "w_eff_reason": "tilt_pending_analog_decision",
+    "w_eff": 0.3333,
+    "w_eff_reason": null,
+    "p_turn_12m": 0.3333,
+    "w_eff_floor": 0.2,
     "tilt": [
       {
         "asset": "CASH",
@@ -2117,16 +2119,16 @@
           0.0,
           0.0
         ],
-        "tilt_pp": null,
+        "tilt_pp": 0.667,
         "grade_phase": 0,
         "grade_analog": 0,
-        "compose_reason": "single_signal_missing",
+        "compose_reason": "phase_below_grade_threshold",
         "driver": [
           {
             "group": "kitchin",
             "from_phase": "active_restock",
             "to_phase": "passive_restock",
-            "weight": null,
+            "weight": 0.3333,
             "conditional_pp": 2
           },
           {
@@ -2136,26 +2138,26 @@
             "n_eff": 0.0
           }
         ],
-        "tier": "insufficient"
+        "tier": "experimental"
       },
       {
         "asset": "CRYPTO",
-        "action": "maintain",
-        "grade": 0,
+        "action": "underweight",
+        "grade": -1,
         "pp_range": [
-          0.0,
-          0.0
+          -2.0,
+          -1.0
         ],
-        "tilt_pp": null,
-        "grade_phase": 0,
+        "tilt_pp": -1.0,
+        "grade_phase": -1,
         "grade_analog": 0,
-        "compose_reason": "single_signal_missing",
+        "compose_reason": "phase_only_analog_not_used",
         "driver": [
           {
             "group": "kitchin",
             "from_phase": "active_restock",
             "to_phase": "passive_restock",
-            "weight": null,
+            "weight": 0.3333,
             "conditional_pp": -3
           },
           {
@@ -2165,7 +2167,7 @@
             "n_eff": 0.0
           }
         ],
-        "tier": "insufficient"
+        "tier": "experimental"
       },
       {
         "asset": "GOLD",
@@ -2175,16 +2177,16 @@
           0.0,
           0.0
         ],
-        "tilt_pp": null,
+        "tilt_pp": 0.333,
         "grade_phase": 0,
         "grade_analog": 0,
-        "compose_reason": "single_signal_missing",
+        "compose_reason": "phase_below_grade_threshold",
         "driver": [
           {
             "group": "kitchin",
             "from_phase": "active_restock",
             "to_phase": "passive_restock",
-            "weight": null,
+            "weight": 0.3333,
             "conditional_pp": 1
           },
           {
@@ -2194,7 +2196,7 @@
             "n_eff": 4.969
           }
         ],
-        "tier": "insufficient"
+        "tier": "experimental"
       },
       {
         "asset": "US_EQ",
@@ -2204,16 +2206,16 @@
           0.0,
           0.0
         ],
-        "tilt_pp": null,
+        "tilt_pp": -0.667,
         "grade_phase": 0,
         "grade_analog": 1,
-        "compose_reason": "phase_weight_unavailable",
+        "compose_reason": "phase_below_grade_threshold",
         "driver": [
           {
             "group": "kitchin",
             "from_phase": "active_restock",
             "to_phase": "passive_restock",
-            "weight": null,
+            "weight": 0.3333,
             "conditional_pp": -2
           },
           {
@@ -2223,26 +2225,26 @@
             "n_eff": 5.968
           }
         ],
-        "tier": "insufficient"
+        "tier": "experimental"
       },
       {
         "asset": "US_SEC",
-        "action": "maintain",
-        "grade": 0,
+        "action": "underweight",
+        "grade": -1,
         "pp_range": [
-          0.0,
-          0.0
+          -2.0,
+          -1.0
         ],
-        "tilt_pp": null,
-        "grade_phase": 0,
+        "tilt_pp": -1.0,
+        "grade_phase": -1,
         "grade_analog": 0,
-        "compose_reason": "single_signal_missing",
+        "compose_reason": "phase_only_analog_not_used",
         "driver": [
           {
             "group": "kitchin",
             "from_phase": "active_restock",
             "to_phase": "passive_restock",
-            "weight": null,
+            "weight": 0.3333,
             "conditional_pp": -3
           },
           {
@@ -2252,7 +2254,7 @@
             "n_eff": 5.968
           }
         ],
-        "tier": "insufficient"
+        "tier": "experimental"
       },
       {
         "asset": "CN_EQ",
@@ -2262,16 +2264,16 @@
           0.0,
           0.0
         ],
-        "tilt_pp": null,
+        "tilt_pp": -0.333,
         "grade_phase": 0,
         "grade_analog": 0,
-        "compose_reason": "single_signal_missing",
+        "compose_reason": "phase_below_grade_threshold",
         "driver": [
           {
             "group": "kitchin",
             "from_phase": "active_restock",
             "to_phase": "passive_restock",
-            "weight": null,
+            "weight": 0.3333,
             "conditional_pp": -1
           },
           {
@@ -2281,7 +2283,7 @@
             "n_eff": 4.969
           }
         ],
-        "tier": "insufficient"
+        "tier": "experimental"
       },
       {
         "asset": "BOND",
@@ -2291,16 +2293,16 @@
           0.0,
           0.0
         ],
-        "tilt_pp": null,
+        "tilt_pp": 0.667,
         "grade_phase": 0,
         "grade_analog": 0,
-        "compose_reason": "single_signal_missing",
+        "compose_reason": "phase_below_grade_threshold",
         "driver": [
           {
             "group": "kitchin",
             "from_phase": "active_restock",
             "to_phase": "passive_restock",
-            "weight": null,
+            "weight": 0.3333,
             "conditional_pp": 2
           },
           {
@@ -2310,7 +2312,7 @@
             "n_eff": 5.968
           }
         ],
-        "tier": "insufficient"
+        "tier": "experimental"
       },
       {
         "asset": "COMM",
@@ -2320,16 +2322,16 @@
           0.0,
           0.0
         ],
-        "tilt_pp": null,
+        "tilt_pp": -0.667,
         "grade_phase": 0,
         "grade_analog": 1,
-        "compose_reason": "phase_weight_unavailable",
+        "compose_reason": "phase_below_grade_threshold",
         "driver": [
           {
             "group": "kitchin",
             "from_phase": "active_restock",
             "to_phase": "passive_restock",
-            "weight": null,
+            "weight": 0.3333,
             "conditional_pp": -2
           },
           {
@@ -2339,7 +2341,7 @@
             "n_eff": 5.968
           }
         ],
-        "tier": "insufficient"
+        "tier": "experimental"
       }
     ],
     "conditional_view": {
@@ -2359,7 +2361,8 @@
       "budget_neutral": "absolute_pp"
     },
     "signal_conflict_rate": 0.0,
-    "compose_rule": "min(|grade_phase|,|grade_analog|)·sign；反向或缺失归零",
+    "compose_rule": "grade_final = grade_phase（相位项）；grade_analog 只作历史比较描述，按 SPEC-64 A-1 不参与合成",
+    "analog_used_in_compose": false,
     "applied": false
   },
   "quality": {

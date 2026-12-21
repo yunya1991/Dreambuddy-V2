@@ -1,6 +1,6 @@
 {
   "schema": "allocation_timeline.v1",
-  "generated_at": "2026-12-21T16:49:55+00:00",
+  "generated_at": "2026-12-21T16:58:56+00:00",
   "as_of_quarter": "2026-Q4",
   "params_version": "cycle_predict_params.v1",
   "policy": {
@@ -12,7 +12,7 @@
     "horizon_quarters": 4,
     "base_quarter": "2026-Q4",
     "scenario_rule": "cum_p_turn ≥ 0.5 当季切至 next_phase，否则维持 phase_now；概率取自 kitchin.probability.quarter_offset",
-    "w_eff": null,
+    "w_eff": 0.3333,
     "rows": [
       {
         "quarter": "2027-Q1",
@@ -24,20 +24,20 @@
         "composite": 0.3447,
         "grades": {
           "CASH": 0,
-          "CRYPTO": 0,
+          "CRYPTO": -1,
           "GOLD": 0,
           "US_EQ": 0,
-          "US_SEC": 0,
+          "US_SEC": -1,
           "CN_EQ": 0,
           "BOND": 0,
           "COMM": 0
         },
         "actions": {
           "CASH": "maintain",
-          "CRYPTO": "maintain",
+          "CRYPTO": "reduce",
           "GOLD": "maintain",
           "US_EQ": "maintain",
-          "US_SEC": "maintain",
+          "US_SEC": "reduce",
           "CN_EQ": "maintain",
           "BOND": "maintain",
           "COMM": "maintain"
@@ -48,8 +48,8 @@
             0.0
           ],
           "CRYPTO": [
-            0.0,
-            0.0
+            -2.0,
+            -1.0
           ],
           "GOLD": [
             0.0,
@@ -60,8 +60,8 @@
             0.0
           ],
           "US_SEC": [
-            0.0,
-            0.0
+            -2.0,
+            -1.0
           ],
           "CN_EQ": [
             0.0,
@@ -88,7 +88,7 @@
         },
         "analog_included": false,
         "tier": null,
-        "note": "w_eff=null → 档位保持基准；conditional_pp 为相位切换后的条件 delta（分），未乘权重、不是 pp、不是档位"
+        "note": "档位照抄当期 tilt 快照（grade_from_pp(w_eff×条件 delta)）；conditional_pp 为相位切换后的条件 delta（分），不是 pp"
       },
       {
         "quarter": "2027-Q2",
@@ -100,20 +100,20 @@
         "composite": 0.3447,
         "grades": {
           "CASH": 0,
-          "CRYPTO": 0,
+          "CRYPTO": -1,
           "GOLD": 0,
           "US_EQ": 0,
-          "US_SEC": 0,
+          "US_SEC": -1,
           "CN_EQ": 0,
           "BOND": 0,
           "COMM": 0
         },
         "actions": {
           "CASH": "maintain",
-          "CRYPTO": "maintain",
+          "CRYPTO": "reduce",
           "GOLD": "maintain",
           "US_EQ": "maintain",
-          "US_SEC": "maintain",
+          "US_SEC": "reduce",
           "CN_EQ": "maintain",
           "BOND": "maintain",
           "COMM": "maintain"
@@ -124,8 +124,8 @@
             0.0
           ],
           "CRYPTO": [
-            0.0,
-            0.0
+            -2.0,
+            -1.0
           ],
           "GOLD": [
             0.0,
@@ -136,8 +136,8 @@
             0.0
           ],
           "US_SEC": [
-            0.0,
-            0.0
+            -2.0,
+            -1.0
           ],
           "CN_EQ": [
             0.0,
@@ -164,7 +164,7 @@
         },
         "analog_included": false,
         "tier": null,
-        "note": "w_eff=null → 档位保持基准；conditional_pp 为相位切换后的条件 delta（分），未乘权重、不是 pp、不是档位"
+        "note": "档位照抄当期 tilt 快照（grade_from_pp(w_eff×条件 delta)）；conditional_pp 为相位切换后的条件 delta（分），不是 pp"
       },
       {
         "quarter": "2027-Q3",
@@ -176,20 +176,20 @@
         "composite": 0.3447,
         "grades": {
           "CASH": 0,
-          "CRYPTO": 0,
+          "CRYPTO": -1,
           "GOLD": 0,
           "US_EQ": 0,
-          "US_SEC": 0,
+          "US_SEC": -1,
           "CN_EQ": 0,
           "BOND": 0,
           "COMM": 0
         },
         "actions": {
           "CASH": "maintain",
-          "CRYPTO": "maintain",
+          "CRYPTO": "reduce",
           "GOLD": "maintain",
           "US_EQ": "maintain",
-          "US_SEC": "maintain",
+          "US_SEC": "reduce",
           "CN_EQ": "maintain",
           "BOND": "maintain",
           "COMM": "maintain"
@@ -200,8 +200,8 @@
             0.0
           ],
           "CRYPTO": [
-            0.0,
-            0.0
+            -2.0,
+            -1.0
           ],
           "GOLD": [
             0.0,
@@ -212,8 +212,8 @@
             0.0
           ],
           "US_SEC": [
-            0.0,
-            0.0
+            -2.0,
+            -1.0
           ],
           "CN_EQ": [
             0.0,
@@ -240,7 +240,7 @@
         },
         "analog_included": false,
         "tier": null,
-        "note": "w_eff=null → 档位保持基准；conditional_pp 为相位切换后的条件 delta（分），未乘权重、不是 pp、不是档位"
+        "note": "档位照抄当期 tilt 快照（grade_from_pp(w_eff×条件 delta)）；conditional_pp 为相位切换后的条件 delta（分），不是 pp"
       },
       {
         "quarter": "2027-Q4",
@@ -252,20 +252,20 @@
         "composite": 0.3447,
         "grades": {
           "CASH": 0,
-          "CRYPTO": 0,
+          "CRYPTO": -1,
           "GOLD": 0,
           "US_EQ": 0,
-          "US_SEC": 0,
+          "US_SEC": -1,
           "CN_EQ": 0,
           "BOND": 0,
           "COMM": 0
         },
         "actions": {
           "CASH": "maintain",
-          "CRYPTO": "maintain",
+          "CRYPTO": "reduce",
           "GOLD": "maintain",
           "US_EQ": "maintain",
-          "US_SEC": "maintain",
+          "US_SEC": "reduce",
           "CN_EQ": "maintain",
           "BOND": "maintain",
           "COMM": "maintain"
@@ -276,8 +276,8 @@
             0.0
           ],
           "CRYPTO": [
-            0.0,
-            0.0
+            -2.0,
+            -1.0
           ],
           "GOLD": [
             0.0,
@@ -288,8 +288,8 @@
             0.0
           ],
           "US_SEC": [
-            0.0,
-            0.0
+            -2.0,
+            -1.0
           ],
           "CN_EQ": [
             0.0,
@@ -316,7 +316,7 @@
         },
         "analog_included": false,
         "tier": null,
-        "note": "w_eff=null → 档位保持基准；conditional_pp 为相位切换后的条件 delta（分），未乘权重、不是 pp、不是档位"
+        "note": "档位照抄当期 tilt 快照（grade_from_pp(w_eff×条件 delta)）；conditional_pp 为相位切换后的条件 delta（分），不是 pp"
       }
     ]
   },
@@ -387,6 +387,73 @@
       "analog_included": true,
       "note": "历史季度未回溯：类比项依赖当期五维快照，无法事后重算；本表 append-only，每季度运行一次累加",
       "written_at": "2026-12-21T16:17:49+00:00"
+    },
+    {
+      "quarter": "2026-Q4",
+      "rev": 2,
+      "run_hash": "sha256:bdf8e17dcfb368434e5069be9dc88d6b687481eb030d70d6942ad45e866959ec",
+      "params_version": "cycle_predict_params.v1",
+      "supersedes_rev": 1,
+      "phase_key": "kitchin:active_restock / juglar:contraction",
+      "composite": 0.3447,
+      "grades": {
+        "CASH": 0,
+        "CRYPTO": -1,
+        "GOLD": 0,
+        "US_EQ": 0,
+        "US_SEC": -1,
+        "CN_EQ": 0,
+        "BOND": 0,
+        "COMM": 0
+      },
+      "actions": {
+        "CASH": "maintain",
+        "CRYPTO": "reduce",
+        "GOLD": "maintain",
+        "US_EQ": "maintain",
+        "US_SEC": "reduce",
+        "CN_EQ": "maintain",
+        "BOND": "maintain",
+        "COMM": "maintain"
+      },
+      "pp_range": {
+        "CASH": [
+          0.0,
+          0.0
+        ],
+        "CRYPTO": [
+          -2.0,
+          -1.0
+        ],
+        "GOLD": [
+          0.0,
+          0.0
+        ],
+        "US_EQ": [
+          0.0,
+          0.0
+        ],
+        "US_SEC": [
+          -2.0,
+          -1.0
+        ],
+        "CN_EQ": [
+          0.0,
+          0.0
+        ],
+        "BOND": [
+          0.0,
+          0.0
+        ],
+        "COMM": [
+          0.0,
+          0.0
+        ]
+      },
+      "tier": "experimental",
+      "analog_included": true,
+      "note": "历史季度未回溯：类比项依赖当期五维快照，无法事后重算；本表 append-only，每季度运行一次累加",
+      "written_at": "2026-12-21T16:58:56+00:00"
     }
   ]
 }
