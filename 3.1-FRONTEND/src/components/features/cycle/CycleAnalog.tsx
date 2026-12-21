@@ -1,0 +1,564 @@
+'use client';
+
+// 类比推演（SPEC-64 M0-A3）· cycles 工作台第 6 Tab
+// 数据源：/api/cycle/analog（40/cycle_predict.json + cycle_analog_backtest.json 白名单透传）
+// 红线：① V5 回测 verdict=no_edge → 类比档位只作「历史比较描述」，不作配置信号；
+//      ② 只显示相对基准的 pp 偏离，不出现绝对仓位/买卖动作/目标价；
+//      ③ 缺失即灰显，禁止补造；前端零重算（百分比仅为十进制→% 单位换算）
+
+import type { ReactNode } from 'react';
+import { useAnalog } from './useAnalog';
+import {
+  ANALOG_COMPOSE_LABEL,
+  ANALOG_DIM_ORDER,
+  ANALOG_DISCLAIMER_TEXT,
+  ANALOG_GRADE_LABEL,
+  ANALOG_LABEL_TONE,
+  ANALOG_REASON_LABEL,
+  ANALOG_TIER_LABEL,
+  SIM_PART_LABEL,
+  SIM_PART_ORDER,
+  SIM_PART_WEIGHT,
+  SYNTHESIS_MODE_LABEL,
+  type AnalogAssetRow,
+  type AnalogCrossSection,
+} from '@/lib/cycle-analog';
+
+const CLASS_LABEL: Record<string, string> = {
+  CASH: '现金',
+  CRYPTO: '加密',
+  GOLD: '黄金',
+  US_EQ: '美股全市场',
+  US_SEC: '美股科技',
+  CN_EQ: 'A股',
+  BOND: '债券',
+  COMM: '商品',
+};
+
+function pct(v: number | null | undefined, digits = 2): string {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
+  return `${v > 0 ? '+' : ''}${(v * 100).toFixed(digits)}%`;
+}
+
+function ppPair(range: [number, number] | null): string {
+  if (!range) return '—';
+  const sign = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(2)}`;
+  return `${sign(range[0])} ~ ${sign(range[1])} pp`;
+}
+
+function num(v: number | null | undefined, digits = 2): string {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
+  return v.toFixed(digits);
+}
+
+function Card({ title, hint, testId, children }: { title: string; hint?: string; testId?: string; children: ReactNode }) {
+  return (
+    <section data-testid={testId} className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-sm font-semibold text-slate-200">{title}</h2>
+        {hint ? <span className="text-[10px] text-slate-500">{hint}</span> : null}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Badge({ text, tone }: { text: string; tone?: string }) {
+  return (
+    <span
+      className={`inline-block whitespace-nowrap rounded-full border px-1.5 py-[1px] text-[9.5px] ${
+        tone ?? 'border-slate-700 bg-slate-800/40 text-slate-400'
+      }`}
+    >
+      {text}
+    </span>
+  );
+}
+
+function tierTone(tier: string | null | undefined): string {
+  if (tier === 'validated') return 'border-emerald-500/45 bg-emerald-500/10 text-emerald-300';
+  if (tier === 'insufficient') return 'border-slate-700 bg-slate-800/40 text-slate-500';
+  return 'border-amber-500/45 bg-amber-500/10 text-amber-300';
+}
+
+/** A3a · 倾斜条单行：档位（相对基准 pp）+ 类比强度描述（并列但不构成建议） */
+function TiltRow({ row }: { row: AnalogAssetRow }) {
+  const grade = row.grade ?? 0;
+  const maintain = grade === 0;
+  const label = row.label ?? '无方向';
+  return (
+    <div
+      data-testid={`analog-row-${row.asset}`}
+      className="grid grid-cols-1 gap-1 border-b border-dotted border-slate-800 py-2.5 last:border-0 sm:grid-cols-[132px_1fr_168px_132px] sm:items-center sm:gap-3"
+    >
+      <div className="text-[12.5px] font-semibold text-slate-200">
+        {row.asset}
+        <span className="block text-[10px] font-normal text-slate-500">{CLASS_LABEL[row.asset] ?? '—'}</span>
+      </div>
+
+      <div className="text-[11.5px] text-slate-400">
+        <span className={maintain ? 'text-slate-400' : grade > 0 ? 'text-emerald-300' : 'text-rose-300'}>
+          {maintain ? '维持基准配置' : `${ANALOG_GRADE_LABEL[String(grade)] ?? '—'} ${ppPair(row.ppRange)}`}
+        </span>
+        {row.composeReason ? (
+          <span className="ml-1.5 text-[10px] text-slate-500">
+            （{ANALOG_COMPOSE_LABEL[row.composeReason] ?? row.composeReason}）
+          </span>
+        ) : null}
+        <span className="mt-0.5 block text-[10.5px] text-slate-500">
+          类比描述：pred {pct(row.predSelected)}（对数收益）· n={row.n ?? '—'} · n_eff {num(row.nEff, 1)} · 胜率{' '}
+          {row.wWin === null ? '—' : `${(row.wWin * 100).toFixed(0)}%`}
+          {row.reason ? ` · ${ANALOG_REASON_LABEL[row.reason] ?? row.reason}` : ''}
+        </span>
+      </div>
+
+      <div className="text-[10.5px] text-slate-500 sm:text-right">
+        {row.gradeAnalog === null ? '类比档位 —' : `类比档位 ${ANALOG_GRADE_LABEL[String(row.gradeAnalog)] ?? '—'}`}
+        <span className="block">相位档位 {row.gradePhase === null ? '—' : row.gradePhase}</span>
+      </div>
+
+      <div className="flex flex-wrap gap-1 sm:justify-end">
+        <Badge text={label} tone={ANALOG_LABEL_TONE[label]} />
+        <Badge text={ANALOG_TIER_LABEL[row.tier ?? ''] ?? '未评估'} tone={tierTone(row.tier)} />
+        {row.singleSource ? <Badge text="单源" tone="border-sky-500/45 bg-sky-500/10 text-sky-300" /> : null}
+      </div>
+    </div>
+  );
+}
+
+/** A3b · 历史类比卡：案例月份 + 强度推导 + 分散度（不展示单案相似度：产物未落盘，不补造） */
+function AnalogCard({ row, horizon }: { row: AnalogAssetRow; horizon: number | null }) {
+  if (!row.n || row.n <= 0) {
+    return (
+      <div data-testid={`analog-case-${row.asset}`} className="rounded-lg border border-slate-800 bg-slate-950/40 p-2.5">
+        <div className="text-[12px] font-semibold text-slate-300">
+          {row.asset} <span className="ml-1 text-[10px] text-slate-500">{CLASS_LABEL[row.asset] ?? '—'}</span>
+        </div>
+        <div className="mt-1 text-[11px] text-slate-500">
+          未进入案例池：{ANALOG_REASON_LABEL[row.reason ?? ''] ?? row.reason ?? '无代理序列'} → 不出方向、不出档位
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div data-testid={`analog-case-${row.asset}`} className="rounded-lg border border-slate-800 bg-slate-950/40 p-2.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-1.5">
+        <div className="text-[12px] font-semibold text-slate-200">
+          {row.asset} <span className="ml-1 text-[10px] font-normal text-slate-500">{CLASS_LABEL[row.asset] ?? '—'}</span>
+        </div>
+        <div className="flex gap-1">
+          <Badge text={row.label ?? '无方向'} tone={ANALOG_LABEL_TONE[row.label ?? '无方向']} />
+          <Badge text={ANALOG_TIER_LABEL[row.tier ?? ''] ?? '未评估'} tone={tierTone(row.tier)} />
+        </div>
+      </div>
+
+      <div className="mt-1.5 flex flex-wrap gap-1">
+        {row.sampleMonths.map((m) => (
+          <span key={m} className="rounded border border-slate-700 bg-slate-800/50 px-1 py-[1px] font-mono text-[10px] text-slate-400">
+            {m}
+          </span>
+        ))}
+        {row.sampleMonths.length === 0 ? <span className="text-[10.5px] text-slate-500">案例月份未落盘</span> : null}
+      </div>
+
+      <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[10.5px] text-slate-500 sm:grid-cols-3">
+        <div>
+          <dt className="inline">pred（核加权/选中轨）</dt>
+          <dd className="inline font-mono text-slate-300"> {pct(row.predSelected)}</dd>
+        </div>
+        <div>
+          <dt className="inline">等权轨 pred_equal</dt>
+          <dd className="inline font-mono text-slate-300"> {pct(row.predEqual)}</dd>
+        </div>
+        <div>
+          <dt className="inline">核加权轨 pred_kernel</dt>
+          <dd className="inline font-mono text-slate-300"> {pct(row.predKernel)}</dd>
+        </div>
+        <div>
+          <dt className="inline">胜率 w_win</dt>
+          <dd className="inline font-mono text-slate-300"> {row.wWin === null ? '—' : `${(row.wWin * 100).toFixed(0)}%`}</dd>
+        </div>
+        <div>
+          <dt className="inline">σ（案例标准差）</dt>
+          <dd className="inline font-mono text-slate-300"> {num(row.sigmaH, 4)}</dd>
+        </div>
+        <div>
+          <dt className="inline">有效样本 n_eff</dt>
+          <dd className="inline font-mono text-slate-300"> {num(row.nEff, 2)}</dd>
+        </div>
+        <div>
+          <dt className="inline">历史等权中位</dt>
+          <dd className="inline font-mono text-slate-300"> {pct(row.poolEqualMedian)}</dd>
+        </div>
+        <div>
+          <dt className="inline">strength_adjust</dt>
+          <dd className="inline font-mono text-slate-300"> {pct(row.strengthAdjust)}</dd>
+        </div>
+        <div>
+          <dt className="inline">选中轨</dt>
+          <dd className="inline font-mono text-slate-300"> {row.variantSelected === 'kernel' ? '核加权' : '等权'}</dd>
+        </div>
+      </dl>
+
+      <div className="mt-1.5 text-[10.5px] text-slate-500">
+        案例分散度 band80：
+        <span className="font-mono text-slate-300">
+          {' '}
+          {pct(row.band80?.q10)} ~ {pct(row.band80?.q90)}
+        </span>
+        <span className="ml-1 text-slate-600">
+          （{row.band80?.interpretation ?? '案例分散度，非预测置信区间'}；样本 {row.n} 个、H={horizon ?? row.horizonMonths ?? '—'} 月）
+        </span>
+      </div>
+      <div className="mt-1 text-[10px] text-slate-600">
+        逐案相似度与逐案后验收益未落盘 → 不展示单案明细（不补造）
+      </div>
+    </div>
+  );
+}
+
+function CrossSectionTable({ section, testId }: { section: AnalogCrossSection; testId: string }) {
+  if (section.items.length === 0) {
+    return <div className="text-[11px] text-slate-500">截面排序产物缺失，灰显不补造</div>;
+  }
+  const rows = [...section.items].sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999)).slice(0, 6);
+  return (
+    <div data-testid={testId}>
+      <div className="mb-1 text-[10.5px] text-slate-500">
+        池 {section.pool ?? '—'} · 方法 {section.method ?? '—'} · 排序键 {section.rankBy ?? '—'} · 覆盖{' '}
+        {section.nScored ?? '—'}/{section.n ?? '—'}
+      </div>
+      <table className="w-full text-[11px]">
+        <thead>
+          <tr className="text-slate-500">
+            <th className="py-1 pr-2 text-left font-normal">#</th>
+            <th className="py-1 pr-2 text-left font-normal">标的</th>
+            <th className="py-1 pr-2 text-right font-normal">3M</th>
+            <th className="py-1 pr-2 text-right font-normal">6M（排序键）</th>
+            <th className="py-1 pr-2 text-right font-normal">12M</th>
+            <th className="py-1 text-right font-normal">月数</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((it) => (
+            <tr key={`${it.ticker}-${it.rank}`} className="border-t border-slate-800/70">
+              <td className="py-1 pr-2 font-mono text-slate-500">{it.rank ?? '—'}</td>
+              <td className="py-1 pr-2 font-mono text-slate-200">{it.ticker ?? '—'}</td>
+              <td className="py-1 pr-2 text-right font-mono text-slate-400">{pct(it.ret3m, 1)}</td>
+              <td className="py-1 pr-2 text-right font-mono text-slate-300">{pct(it.ret6m, 1)}</td>
+              <td className="py-1 pr-2 text-right font-mono text-slate-400">{pct(it.ret12m, 1)}</td>
+              <td className="py-1 text-right font-mono text-slate-500">{it.months ?? '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="mt-1 text-[10px] text-slate-600">{section.note ?? '截面只表示相对强弱，不构成方向预测'}</div>
+    </div>
+  );
+}
+
+export function CycleAnalog() {
+  const { data, isLoading, isError } = useAnalog();
+
+  if (isLoading) {
+    return <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-6 text-xs text-slate-500">加载中…</div>;
+  }
+
+  if (isError || !data?.success || !data.data) {
+    const reason = data?.reason ?? (isError ? '请求失败' : '产物缺失');
+    return (
+      <div data-testid="analog-degraded" className="rounded-xl border border-amber-600/35 bg-amber-500/5 p-4 text-xs text-amber-200">
+        <div className="font-semibold">类比推演数据不可用</div>
+        <div className="mt-1 text-[11px] text-amber-300/80">
+          原因：{reason}
+          {data?.hint ? ` ｜ ${data.hint}` : ''}
+        </div>
+        <div className="mt-1 text-[11px] text-amber-300/60">缺失即灰显，不补造任何类比数值。</div>
+      </div>
+    );
+  }
+
+  const view = data.data;
+  const bt = view.backtest;
+  const noEdge = bt?.verdict === 'no_edge';
+  const horizon = view.caseLibrary.horizonMonths;
+  const withCases = view.assets.filter((a) => (a.n ?? 0) > 0);
+  const maintainAll = view.assets.every((a) => (a.grade ?? 0) === 0);
+  const breakdown = view.caseLibrary.simBreakdown;
+
+  return (
+    <div data-testid="analog-root" className="space-y-3">
+      <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+        <div className="flex flex-wrap items-baseline gap-2 text-[11.5px] text-slate-400">
+          <span className="text-[13px] font-semibold text-slate-200">类比推演 · M0-A3</span>
+          <Badge text="历史比较描述，非预测" tone="border-sky-500/45 bg-sky-500/10 text-sky-300" />
+          <Badge text="不含绝对仓位" tone="border-slate-700 bg-slate-800/40 text-slate-400" />
+          <span className="ml-auto text-[10px] text-slate-500">
+            as_of {view.asOfMonth ?? '—'} · 数据截止 {view.dataCutoff ?? '—'} · 生成 {view.generatedAt ?? '—'}
+          </span>
+        </div>
+        <div className="mt-1.5 grid gap-1 text-[10.5px] text-slate-500 sm:grid-cols-2">
+          <span>相位口径：引擎实测（非外部推演时间轴）</span>
+          <span>
+            相似度模式：{SYNTHESIS_MODE_LABEL[view.similarityMode ?? ''] ?? view.similarityMode ?? '—'} · 案例库{' '}
+            {view.caseLibrary.nCases ?? '—'} 条（原始 {view.caseLibrary.nRaw ?? '—'}，反向剔除{' '}
+            {view.caseLibrary.excludedOppositeDirection ?? '—'}）· H={horizon ?? '—'} 月
+          </span>
+        </div>
+      </div>
+
+      {noEdge ? (
+        <div
+          data-testid="analog-backtest-banner"
+          className="rounded-xl border border-rose-600/40 bg-rose-500/10 p-3 text-[11.5px] text-rose-200"
+        >
+          <div className="font-semibold">回测结论：无增量预测力（verdict = no_edge）→ 类比档位不得作为配置信号</div>
+          <div className="mt-1 text-[11px] text-rose-200/85">
+            命中率 {bt?.hitRate === null || bt?.hitRate === undefined ? '—' : `${(bt.hitRate * 100).toFixed(2)}%`} ＝ 恒定看多{' '}
+            {bt?.alwaysLongRate === null || bt?.alwaysLongRate === undefined ? '—' : `${(bt.alwaysLongRate * 100).toFixed(2)}%`} ｜
+            edge {pct(bt?.edgeOverAlwaysLong)} ｜ Spearman IC {num(bt?.spearmanIc, 3)} ｜ MAE {num(bt?.maePred, 3)} vs 零基准{' '}
+            {num(bt?.maeZeroBaseline, 3)} ｜ 样本 {bt?.nSamples ?? '—'}（有向 {bt?.nDirectional ?? '—'}）。
+            <br />
+            本页只展示「历史相似案例在当时之后发生了什么」，属于历史比较描述；配置档位仍以「维持基准」为准。
+          </div>
+        </div>
+      ) : null}
+
+      <Card
+        title="A3a · 资产倾斜条（相对基准 pp）"
+        hint={`基准 ${view.tilt.baseRef ?? '—'}（${view.tilt.baseAsOf ?? '—'}）`}
+        testId="analog-tilt"
+      >
+        <div data-testid="analog-tilt-mode" className="mb-2 rounded-lg border border-slate-800 bg-slate-950/40 px-2.5 py-1.5 text-[11px] text-slate-400">
+          {maintainAll ? '本期维持基准配置（相位权重不可用）' : '本期存在档位偏离'}
+          <span className="ml-1.5 text-[10px] text-slate-500">
+            w_eff = {view.tilt.wEff === null ? 'null' : num(view.tilt.wEff, 3)} · 原因 {view.tilt.wEffReason ?? '—'} · applied=
+            {String(view.tilt.applied)} · 合成规则 {view.tilt.composeRule ?? '—'}
+          </span>
+        </div>
+        {view.assets.map((row) => (
+          <TiltRow key={row.asset} row={row} />
+        ))}
+        <div className="mt-1.5 text-[10px] text-slate-600">
+          档位 = min(|相位档|, |类比档|) 同向取小、反向或缺失归零；pp 区间为相对基准的百分点偏离，不含绝对仓位与买卖动作。
+        </div>
+      </Card>
+
+      <Card title="A3b · 历史类比卡（为什么是「强 / 中 / 弱 / 负」）" hint={`案例库 ${view.caseLibrary.nCases ?? '—'} 条 · H=${horizon ?? '—'} 月`} testId="analog-cases">
+        <div className="mb-2 text-[10.5px] text-slate-500">
+          案例周期长度 {num(view.caseLibrary.periodMonths, 2)} 月（实测）· 当前相位年龄 {view.caseLibrary.nowAgeMonths ?? '—'} 月 ·
+          去重规则 {view.caseLibrary.dedupRule ?? '—'}
+          {view.caseLibrary.assetsWithoutProxy.length > 0
+            ? ` · 无代理序列：${view.caseLibrary.assetsWithoutProxy.join(' / ')}`
+            : ''}
+        </div>
+        <div className="grid gap-2 lg:grid-cols-2">
+          {withCases.map((row) => (
+            <AnalogCard key={row.asset} row={row} horizon={horizon} />
+          ))}
+        </div>
+        {view.assets.some((a) => (a.n ?? 0) <= 0) ? (
+          <div className="mt-2 grid gap-2 lg:grid-cols-2">
+            {view.assets
+              .filter((a) => (a.n ?? 0) <= 0)
+              .map((row) => (
+                <AnalogCard key={row.asset} row={row} horizon={horizon} />
+              ))}
+          </div>
+        ) : null}
+        <div className="mt-2 text-[10px] text-slate-600">
+          强度判据（照抄引擎）：n_eff &lt; 5 → 无方向；|pred| &lt; 0.5σ → 无方向；≥1.0σ 且胜率≥70% → 强；≥0.3σ 且胜率≥55% →
+          中；≤−1.0σ 且胜率≤30% → 负（文案统一为「偏减」档）。
+        </div>
+      </Card>
+
+      <Card title="板块 / 龙头截面排序（相对强弱，非方向）" hint="同池截面 · 不做跨周期类比" testId="analog-cross-section">
+        <div className="grid gap-4 lg:grid-cols-2">
+          <CrossSectionTable section={view.sectors} testId="analog-sector-table" />
+          <CrossSectionTable section={view.leaders} testId="analog-leader-table" />
+        </div>
+        <div className="mt-2 text-[10px] text-slate-600">
+          加密（CRYPTO）与现金（CASH）无案例代理序列，本期不进入类比与截面。
+        </div>
+      </Card>
+
+      <Card title="A3c · 季度配额时间线" hint="随时间推进的配额演进" testId="analog-timeline">
+        <div data-testid="analog-timeline-empty" className="rounded-lg border border-dashed border-slate-800 bg-slate-950/40 px-2.5 py-2 text-[11px] text-slate-500">
+          产物 <span className="font-mono">allocation_timeline.json</span> 未生成 → 灰显，不补造季度档位。
+          <span className="mt-0.5 block text-[10px] text-slate-600">
+            生成后按 append-only 展示（同季度只取 max(rev)，历史行不回写）。
+          </span>
+        </div>
+      </Card>
+
+      <details className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+        <summary className="cursor-pointer text-[12px] font-semibold text-slate-300">审计 · 五维分项 / 权重 / 相似度构成 / h 标定</summary>
+        <div className="mt-2 space-y-3">
+          <div data-testid="analog-audit-factors">
+            <div className="mb-1 text-[11px] font-semibold text-slate-400">
+              五维打分（as_of {view.factors.asOfMonth ?? '—'}，综合分 {num(view.factors.composite, 4)}）
+            </div>
+            <table className="w-full text-[10.5px]">
+              <thead>
+                <tr className="text-slate-500">
+                  <th className="py-1 pr-2 text-left font-normal">维度</th>
+                  <th className="py-1 pr-2 text-right font-normal">分值 (−1…1)</th>
+                  <th className="py-1 pr-2 text-right font-normal">覆盖度</th>
+                  <th className="py-1 text-right font-normal">当期权重</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ANALOG_DIM_ORDER.map((key) => {
+                  const dim = view.factors.dims.find((d) => d.key === key);
+                  return (
+                    <tr key={key} className="border-t border-slate-800/70">
+                      <td className="py-1 pr-2 text-slate-300">{dim?.label ?? key}</td>
+                      <td className="py-1 pr-2 text-right font-mono text-slate-300">{num(dim?.score ?? null, 4)}</td>
+                      <td className="py-1 pr-2 text-right font-mono text-slate-400">{num(dim?.coverageRatio ?? null, 2)}</td>
+                      <td className="py-1 text-right font-mono text-slate-400">{num(view.factors.weightsUsed[key] ?? null, 2)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <div className="mt-1 text-[10px] text-slate-600">
+              权重已重归一：{String(view.factors.weightsRenormalized)} ｜ {view.factors.note ?? '—'}
+            </div>
+          </div>
+
+          <div data-testid="analog-audit-sim">
+            <div className="mb-1 text-[11px] font-semibold text-slate-400">
+              相似度构成（案例池均值/标准差；判据：标准差须全部 &gt; 0.01，否则判定重构失败）
+            </div>
+            <table className="w-full text-[10.5px]">
+              <thead>
+                <tr className="text-slate-500">
+                  <th className="py-1 pr-2 text-left font-normal">项</th>
+                  <th className="py-1 pr-2 text-right font-normal">权重</th>
+                  <th className="py-1 pr-2 text-right font-normal">均值</th>
+                  <th className="py-1 pr-2 text-right font-normal">标准差</th>
+                  <th className="py-1 text-right font-normal">判据</th>
+                </tr>
+              </thead>
+              <tbody>
+                {SIM_PART_ORDER.map((key) => {
+                  const part = breakdown[key];
+                  const std = part?.std ?? null;
+                  return (
+                    <tr key={key} className="border-t border-slate-800/70">
+                      <td className="py-1 pr-2 text-slate-300">{SIM_PART_LABEL[key] ?? key}</td>
+                      <td className="py-1 pr-2 text-right font-mono text-slate-400">{num(SIM_PART_WEIGHT[key], 2)}</td>
+                      <td className="py-1 pr-2 text-right font-mono text-slate-300">{num(part?.mean ?? null, 4)}</td>
+                      <td className="py-1 pr-2 text-right font-mono text-slate-300">{num(std, 4)}</td>
+                      <td className="py-1 text-right">
+                        <Badge
+                          text={std === null ? '缺' : std > 0.01 ? '有方差' : '重构失败'}
+                          tone={
+                            std === null
+                              ? undefined
+                              : std > 0.01
+                                ? 'border-emerald-500/45 bg-emerald-500/10 text-emerald-300'
+                                : 'border-rose-500/45 bg-rose-500/10 text-rose-300'
+                          }
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <div className="mt-1 text-[10px] text-slate-600">
+              sim_variance_ok = {String(view.caseLibrary.simVarianceOk)}
+              {view.caseLibrary.simVarianceOk === false ? ' → 相似度结构退化，本期不出方向' : ''}
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-1 text-[11px] font-semibold text-slate-400">h 标定（核带宽）</div>
+            <div className="text-[10.5px] text-slate-500">
+              h_used {num(view.hCalibration.hUsed, 2)} · h_calibrated {String(view.hCalibration.hCalibrated)} · 选中轨{' '}
+              {view.hCalibration.variantSelected === 'kernel' ? '核加权' : '等权'} · kernel_admissible{' '}
+              {String(view.hCalibration.kernelAdmissible)} · 锁定原因 {view.hCalibration.lockedReason ?? '—'} · CV MAE{' '}
+              {num(view.hCalibration.cvMae, 6)} vs 等权基准 {num(view.hCalibration.equalBaselineMae, 6)}
+            </div>
+            {view.hCalibration.candidates.length > 0 ? (
+              <table className="mt-1 w-full text-[10.5px]">
+                <thead>
+                  <tr className="text-slate-500">
+                    <th className="py-1 pr-2 text-left font-normal">h</th>
+                    <th className="py-1 pr-2 text-right font-normal">折数</th>
+                    <th className="py-1 pr-2 text-right font-normal">MAE</th>
+                    <th className="py-1 text-right font-normal">n_eff 中位</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {view.hCalibration.candidates.map((c) => (
+                    <tr key={String(c.h)} className="border-t border-slate-800/70">
+                      <td className="py-1 pr-2 font-mono text-slate-300">{num(c.h, 2)}</td>
+                      <td className="py-1 pr-2 text-right font-mono text-slate-400">{c.foldsUsed ?? '—'}</td>
+                      <td className="py-1 pr-2 text-right font-mono text-slate-300">{num(c.mae, 6)}</td>
+                      <td className="py-1 text-right font-mono text-slate-400">{num(c.nEffMedian, 3)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : null}
+          </div>
+
+          {bt ? (
+            <div data-testid="analog-audit-backtest">
+              <div className="mb-1 text-[11px] font-semibold text-slate-400">回测（{bt.spec ?? 'V5'} · holdout 自 {bt.holdoutFrom ?? '—'}）</div>
+              <div className="text-[10.5px] text-slate-500">
+                verdict {bt.verdict ?? '—'} · 样本 {bt.nSamples ?? '—'}（有向 {bt.nDirectional ?? '—'}）· 命中率{' '}
+                {bt.hitRate === null ? '—' : `${(bt.hitRate * 100).toFixed(2)}%`} · 恒定看多{' '}
+                {bt.alwaysLongRate === null ? '—' : `${(bt.alwaysLongRate * 100).toFixed(2)}%`} · edge {pct(bt.edgeOverAlwaysLong)} · IC{' '}
+                {num(bt.spearmanIc, 4)} · MAE {num(bt.maePred, 6)} vs 零基准 {num(bt.maeZeroBaseline, 6)}
+              </div>
+              <div className="mt-1 flex flex-wrap gap-1">
+                {Object.entries(bt.conditions).map(([k, v]) => (
+                  <Badge
+                    key={k}
+                    text={`${k}=${String(v)}`}
+                    tone={
+                      v
+                        ? 'border-emerald-500/45 bg-emerald-500/10 text-emerald-300'
+                        : 'border-rose-500/45 bg-rose-500/10 text-rose-300'
+                    }
+                  />
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div data-testid="analog-audit-backtest" className="text-[10.5px] text-slate-500">
+              回测产物缺失：未评估，不补默认值
+            </div>
+          )}
+
+          <div className="text-[10.5px] text-slate-500">
+            <div className="font-semibold text-slate-400">约束与缺口</div>
+            <div className="mt-0.5">
+              单笔最大倾斜 {String(view.tilt.constraints.max_single_tilt_pp ?? '—')} pp · 总换手上限{' '}
+              {String(view.tilt.constraints.max_total_turnover_pp ?? '—')} pp · 现金地板 {String(view.tilt.constraints.cash_floor_pp ?? '—')} pp ·
+              冲突率 {pct(view.tilt.signalConflictRate, 1)}
+            </div>
+            {view.warnings.length > 0 ? <div className="mt-0.5">质量告警：{view.warnings.join(' / ')}</div> : null}
+            {view.dataGaps.length > 0 ? (
+              <ul className="mt-0.5 list-disc pl-4">
+                {view.dataGaps.map((gap) => (
+                  <li key={gap}>{gap}</li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        </div>
+      </details>
+
+      <p data-testid="analog-disclaimer" className="text-[10px] leading-relaxed text-slate-500">
+        {ANALOG_DISCLAIMER_TEXT}
+        {view.disclaimer ? ` ｜ 引擎免责：${view.disclaimer}` : ''}
+      </p>
+    </div>
+  );
+}
+
+export default CycleAnalog;

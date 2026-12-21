@@ -3,7 +3,7 @@ import { CycleWorkspace, type CycleTab } from '@/components/features/cycle/Cycle
 // 「资产配额」Tab 已下线（信息被总览 + 引擎输出覆盖）；旧深链 ?tab=allocation 回退到总览
 const RETIRED_TABS: Record<string, CycleTab> = { allocation: 'overview' };
 
-const VALID_TABS: CycleTab[] = ['overview', 'curves', 'solar', 'evidence', 'research'];
+const VALID_TABS: CycleTab[] = ['overview', 'curves', 'analog', 'solar', 'evidence', 'research'];
 
 /**
  * 周期（单入口）
