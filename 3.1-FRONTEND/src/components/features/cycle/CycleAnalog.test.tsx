@@ -30,7 +30,14 @@ function rawPredict() {
     mode: 'live',
     status: 'ok',
     quality: { similarity_mode: 'phase_pool_only', warnings: ['disagreement_high'] },
-    predictions: { kitchin: { phase_now: 'active_restock', phase_since: '2024-05', elapsed_months: 31 } },
+    predictions: {
+      kitchin: {
+        phase_now: 'active_restock',
+        phase_since: '2024-05',
+        elapsed_months: 31,
+        episode_pool: { in_sample_start_year: 2000, in_sample_end_year: 2014 },
+      },
+    },
     data_gaps: ['yfinance 行业 ETF 与龙头尚未采集（PLAN-64 V0）'],
     disclaimer: '预测为概率陈述，非交易指令',
     factors_now: {
@@ -243,7 +250,7 @@ test('季度时间线缺失 → 灰显不补造', () => {
 test('审计区：五维分项与相似度判据可见，且不出现买卖动作词', () => {
   render(<CycleAnalog />);
   expect(screen.getByTestId('analog-audit-factors').textContent).toContain('五维打分');
-  expect(screen.getByTestId('analog-audit-sim').textContent).toContain('环形相位接近度');
+  expect(screen.getByTestId('analog-sim-card').textContent).toContain('环形相位接近度');
   expect(screen.getByTestId('analog-audit-backtest').textContent).toContain('no_edge');
   const all = screen.getByTestId('analog-root').textContent ?? '';
   for (const banned of ['看空', '清仓', '目标价', '买入', '卖出', '仓位比例']) {
@@ -301,9 +308,9 @@ test('A3b2 大周期制约：产物缺失即灰显，不补造约束系数', () 
   expect(block.textContent).toContain('authored_coefficient=false');
 });
 
-test('案例年代跨度与审计案例明细可见', () => {
+test('案例年代跨度取自 episode_pool.in_sample 窗口（2000–2014），非月份首尾', () => {
   render(<CycleAnalog />);
-  expect(screen.getByTestId('analog-era').textContent).toContain('2004-01 – 2007-01');
+  expect(screen.getByTestId('analog-era').textContent).toContain('2000-01 – 2014-12');
   const audit = screen.getByTestId('analog-audit-cases');
   expect(audit.textContent).toContain('同年同资产只留 sim 最高');
   expect(audit.textContent).toContain('bias_disclosure');

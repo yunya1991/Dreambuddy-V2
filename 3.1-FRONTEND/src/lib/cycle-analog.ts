@@ -231,6 +231,8 @@ export interface AnalogData {
   similarityMode: string | null;
   /** 相位口径：引擎实测（predictions.kitchin） */
   phase: { cycle: string; phase: string | null; since: string | null; elapsedMonths: number | null };
+  /** 案例库窗口（in_sample，禁止 holdout 泄漏）；来源 predictions.kitchin.episode_pool */
+  caseWindow: { startYear: number | null; endYear: number | null };
   warnings: string[];
   dataGaps: string[];
   disclaimer: string | null;
@@ -470,6 +472,7 @@ export function pickAnalogData(raw: unknown, backtestRaw?: unknown): AnalogData 
 
   const qualityRaw = asRecord(d.quality);
   const kitchinRaw = asRecord(asRecord(d.predictions).kitchin);
+  const episodePoolRaw = asRecord(kitchinRaw.episode_pool);
 
   return {
     asOfMonth: strOrNull(d.as_of_month),
@@ -483,6 +486,10 @@ export function pickAnalogData(raw: unknown, backtestRaw?: unknown): AnalogData 
       phase: strOrNull(kitchinRaw.phase_now),
       since: strOrNull(kitchinRaw.phase_since),
       elapsedMonths: numOrNull(kitchinRaw.elapsed_months),
+    },
+    caseWindow: {
+      startYear: numOrNull(episodePoolRaw.in_sample_start_year),
+      endYear: numOrNull(episodePoolRaw.in_sample_end_year),
     },
     warnings: strArray(qualityRaw.warnings),
     dataGaps: strArray(d.data_gaps),

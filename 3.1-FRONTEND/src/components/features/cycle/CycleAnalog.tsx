@@ -417,7 +417,13 @@ export function CycleAnalog() {
   const showPred = !simVarianceFailed;
 
   const allMonths = view.assets.flatMap((a) => a.sampleMonths).sort();
-  const era = allMonths.length > 0 ? `${allMonths[0]} – ${allMonths[allMonths.length - 1]}` : null;
+  const { startYear, endYear } = view.caseWindow;
+  const caseWindowLabel =
+    startYear !== null && endYear !== null
+      ? `${startYear}-01 – ${endYear}-12（in_sample）`
+      : allMonths.length > 0
+        ? `${allMonths[0]} – ${allMonths[allMonths.length - 1]}（产物案例月份首尾）`
+        : null;
 
   const byRank = (a: AnalogCrossSection['items'][number], b: AnalogCrossSection['items'][number]) =>
     (a.rank ?? 999) - (b.rank ?? 999);
@@ -450,10 +456,11 @@ export function CycleAnalog() {
           </span>
           <span data-testid="analog-phase">
             相位口径：引擎实测（{PHASE_LABEL[view.phase.cycle] ?? view.phase.cycle}{' '}
-            {PHASE_LABEL[view.phase.phase ?? ''] ?? view.phase.phase ?? '—'} since {view.phase.since ?? '—'}
+            {PHASE_LABEL[view.phase.phase ?? ''] ?? view.phase.phase ?? '—'}
+            {view.phase.phase ? `(${view.phase.phase})` : ''} since {view.phase.since ?? '—'}
             {view.phase.elapsedMonths === null ? '' : `，已 ${view.phase.elapsedMonths} 月`}）
           </span>
-          <span data-testid="analog-era">案例年代跨度：{era ?? '未落盘'}（产物案例月份取首尾）</span>
+          <span data-testid="analog-era">案例年代跨度：{caseWindowLabel ?? '未落盘'}</span>
           <span>
             相似度模式：{SYNTHESIS_MODE_LABEL[view.similarityMode ?? ''] ?? view.similarityMode ?? '—'} · 案例库{' '}
             {view.caseLibrary.nCases ?? '—'} 条（原始 {view.caseLibrary.nRaw ?? '—'}，反向剔除{' '}
@@ -527,15 +534,17 @@ export function CycleAnalog() {
         </div>
       </Card>
 
-      <Card title="A3d · 四种信号态（当期命中情况）" hint="判定依据全部来自产物字段" testId="analog-states">
-        <StateLegend counts={stateCounts} />
-      </Card>
-
       <Card
         title="A3b · 历史类比卡（为什么是「强 / 中 / 弱 / 负」）"
         hint={`案例库 ${view.caseLibrary.nCases ?? '—'} 条 · H=${horizon ?? '—'} 月`}
         testId="analog-cases"
       >
+        <div className="mb-2 rounded-lg border border-slate-800 bg-slate-950/40 px-2.5 py-1.5 text-[10.5px] text-slate-500">
+          当期状态 → 从 <b className="text-slate-400">{caseWindowLabel ?? '案例库'}</b> 案例库中检索历史月，比较它们之后{' '}
+          {horizon ?? '—'} 个月的表现。<b className="text-slate-400">相似度以多维数据强度为主（0.70）</b>：
+          <span className="font-mono"> 0.70·五维强度 + 0.15·相位环 + 0.10·方向强度 + 0.05·周期数距离</span>。
+          周期标签只做方向粗筛，不参与精确匹配。
+        </div>
         <div className="mb-2 text-[10.5px] text-slate-500">
           去重规则 {view.caseLibrary.dedupRule ?? '—'}
           {view.caseLibrary.assetsWithoutProxy.length > 0
@@ -586,8 +595,58 @@ export function CycleAnalog() {
         </div>
       </Card>
 
+      <Card title="A3d · 四种信号态（必须实现）" hint="判定依据全部来自产物字段，不新增阈值" testId="analog-states">
+        <StateLegend counts={stateCounts} />
+      </Card>
+
+      <Card title="A3-SIM · 类比卡相似度构成（为什么「像」要可解释）" hint="明细" testId="analog-sim-card">
+        <table className="w-full text-[10.5px]">
+          <thead>
+            <tr className="text-slate-500">
+              <th className="py-1 pr-2 text-left font-normal">项</th>
+              <th className="py-1 pr-2 text-right font-normal">权重</th>
+              <th className="py-1 pr-2 text-right font-normal">本次均值</th>
+              <th className="py-1 pr-2 text-right font-normal">案例池标准差</th>
+              <th className="py-1 text-right font-normal">判据</th>
+            </tr>
+          </thead>
+          <tbody>
+            {SIM_PART_ORDER.map((key) => {
+              const part = breakdown[key];
+              const std = part?.std ?? null;
+              return (
+                <tr key={key} className="border-t border-slate-800/70">
+                  <td className="py-1 pr-2 text-slate-300">{SIM_PART_LABEL[key] ?? key}</td>
+                  <td className="py-1 pr-2 text-right font-mono text-slate-400">{num(SIM_PART_WEIGHT[key], 2)}</td>
+                  <td className="py-1 pr-2 text-right font-mono text-slate-300">{num(part?.mean ?? null, 4)}</td>
+                  <td className="py-1 pr-2 text-right font-mono text-slate-300">{num(std, 4)}</td>
+                  <td className="py-1 text-right">
+                    <Badge
+                      text={std === null ? '缺' : std > 0.01 ? '有方差' : '重构失败'}
+                      tone={
+                        std === null
+                          ? undefined
+                          : std > 0.01
+                            ? 'border-emerald-500/45 bg-emerald-500/10 text-emerald-300'
+                            : 'border-rose-500/45 bg-rose-500/10 text-rose-300'
+                      }
+                    />
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        <div className="mt-1 text-[10px] text-slate-600">
+          sim_variance_ok = {String(view.caseLibrary.simVarianceOk)} ｜ 四项标准差须全部 &gt; 0.01，否则判重构失败
+          {simVarianceFailed ? '（本期退化：不出方向、不显示 pred、轨道强制等权）' : ''}
+        </div>
+      </Card>
+
       <details className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
-        <summary className="cursor-pointer text-[12px] font-semibold text-slate-300">审计 · 五维分项 / 相似度构成 / 案例明细 / h 标定</summary>
+        <summary className="cursor-pointer text-[12px] font-semibold text-slate-300">
+          审计 · ① 五维分项 ② 案例检索明细 ③ 回测指标 ④ 免责与口径（另含 h 标定 / 截面全表 / 约束与缺口）
+        </summary>
         <div className="mt-2 space-y-3">
           <div data-testid="analog-audit-factors">
             <div className="mb-1 text-[11px] font-semibold text-slate-400">
@@ -621,51 +680,8 @@ export function CycleAnalog() {
             </div>
           </div>
 
-          <div data-testid="analog-audit-sim">
-            <div className="mb-1 text-[11px] font-semibold text-slate-400">
-              相似度构成（案例池均值/标准差；判据：标准差须全部 &gt; 0.01，否则判定重构失败）
-            </div>
-            <table className="w-full text-[10.5px]">
-              <thead>
-                <tr className="text-slate-500">
-                  <th className="py-1 pr-2 text-left font-normal">项</th>
-                  <th className="py-1 pr-2 text-right font-normal">权重</th>
-                  <th className="py-1 pr-2 text-right font-normal">均值</th>
-                  <th className="py-1 pr-2 text-right font-normal">标准差</th>
-                  <th className="py-1 text-right font-normal">判据</th>
-                </tr>
-              </thead>
-              <tbody>
-                {SIM_PART_ORDER.map((key) => {
-                  const part = breakdown[key];
-                  const std = part?.std ?? null;
-                  return (
-                    <tr key={key} className="border-t border-slate-800/70">
-                      <td className="py-1 pr-2 text-slate-300">{SIM_PART_LABEL[key] ?? key}</td>
-                      <td className="py-1 pr-2 text-right font-mono text-slate-400">{num(SIM_PART_WEIGHT[key], 2)}</td>
-                      <td className="py-1 pr-2 text-right font-mono text-slate-300">{num(part?.mean ?? null, 4)}</td>
-                      <td className="py-1 pr-2 text-right font-mono text-slate-300">{num(std, 4)}</td>
-                      <td className="py-1 text-right">
-                        <Badge
-                          text={std === null ? '缺' : std > 0.01 ? '有方差' : '重构失败'}
-                          tone={
-                            std === null
-                              ? undefined
-                              : std > 0.01
-                                ? 'border-emerald-500/45 bg-emerald-500/10 text-emerald-300'
-                                : 'border-rose-500/45 bg-rose-500/10 text-rose-300'
-                          }
-                        />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            <div className="mt-1 text-[10px] text-slate-600">
-              sim_variance_ok = {String(view.caseLibrary.simVarianceOk)}
-              {simVarianceFailed ? ' → 相似度结构退化，本期不出方向' : ''}
-            </div>
+          <div data-testid="analog-audit-sim" className="text-[10.5px] text-slate-500">
+            相似度构成已上提为 A3-SIM 卡片（四项权重 / 本次均值 / 案例池标准差 / 判据见上方），此处不再重复表格。
           </div>
 
           <div data-testid="analog-audit-cross">
@@ -701,7 +717,7 @@ export function CycleAnalog() {
             </table>
             <div className="mt-1 text-[10px] text-slate-600">
               去重规则 {view.caseLibrary.dedupRule ?? '—'} ｜ 排除反向案例 {view.caseLibrary.excludedOppositeDirection ?? '—'} 条 ｜
-              案例年代跨度 {era ?? '未落盘'}
+              案例年代跨度 {caseWindowLabel ?? '未落盘'}
               <span className="mt-0.5 block text-slate-600">
                 偏差声明 bias_disclosure（幸存者偏差 / 案例库窗口 / holdout 泄漏检查）产物未落盘 → 本节不展示，不代拟。
               </span>
