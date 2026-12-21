@@ -1,0 +1,11 @@
+[Unit]
+Description=定时导入美股价格制品（每日 UTC 23:20，晚于 GH Actions 22:40 抓取）
+
+[Timer]
+OnCalendar=*-*-* 23:20:00 UTC
+RandomizedDelaySec=900
+Persistent=true
+Unit=dreambuddy-price-import.service
+
+[Install]
+WantedBy=timers.target

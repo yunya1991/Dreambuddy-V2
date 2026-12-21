@@ -1,0 +1,19 @@
+[Unit]
+Description=DreamBuddy 美股价格制品导入（拉取 + 幂等落库）
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=luke
+Group=luke
+WorkingDirectory=/home/luke/dreambuddy
+Environment=REPO=/home/luke/dreambuddy
+Environment=PY=/home/luke/venv-trading/bin/python
+ExecStart=/home/luke/dreambuddy/deploy/scripts/import_price_artifact.sh
+TimeoutStartSec=1800
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+StandardOutput=journal
+StandardError=journal

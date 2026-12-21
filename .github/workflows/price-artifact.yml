@@ -1,0 +1,52 @@
+name: price-artifact
+
+# 日更路径（2026-12-21 定）：云端服务器到 Yahoo / 新浪 / 东财全部不通（实测 Yahoo 429、
+# sina:000、东财 000），只有 OKX 可达。故把「抓取」前移到 GitHub Runner，
+# 产物落成 gz 制品提交回仓库；云端只负责 `--import-json` 落库。
+# 复权口径也由此解决：只有 yfinance(auto_adjust=True) 能给复权价。
+
+on:
+  schedule:
+    - cron: "40 22 * * 1-5" # UTC 22:40 ≈ 美东收盘后 1.5h
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: price-artifact
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install deps
+        run: pip install --quiet yfinance
+
+      - name: Fetch adjusted prices
+        working-directory: 18-数据获取中心
+        run: |
+          DATE=$(date -u +%Y%m%d)
+          python -m data_center.cli.backfill_yahoo_series_to_dal \
+            --sources yahoo,sina,okx --sleep 2 \
+            --dump-json "backfill/price_artifacts/us_prices_adj_${DATE}.json.gz"
+
+      - name: Commit artifact
+        run: |
+          git config user.name "price-artifact-bot"
+          git config user.email "noreply@users.noreply.github.com"
+          git add 18-数据获取中心/backfill/price_artifacts
+          if git diff --cached --quiet; then
+            echo "no change"
+          else
+            git commit -m "chore(data): 美股价格制品 $(date -u +%F)"
+            git push
+          fi

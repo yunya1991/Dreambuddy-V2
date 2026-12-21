@@ -47,3 +47,19 @@
 | 美股龙头 | `META` | 1137 | 2022-06-09 | 2026-12-18 | 4.5 | experimental（短史） |
 
 **合计：39 标的 / 210095 行**；覆盖 ≥25 年 15 个，10–25 年 19 个，<10 年 5 个。
+
+---
+
+## 附 · 复权升级（同日 2026-12-21 追加）
+
+上表基于**原始收盘**（`source=sina_us`, `metric_name=close`）。Yahoo 限频解除后已补抓复权版：
+
+| 制品 | 源 | metric | 行数 | 用途 |
+|---|---|---|---:|---|
+| `us_prices_20261221.json.gz` | sina_us | `close`（原始） | 210,095 | 审计对照 |
+| `us_prices_adj_20261221.json.gz` | yahoo_long | `close_adj`（复权） | **298,846** | **默认读取** |
+
+差异示例：AAPL 11,598 行（复权，1980-12-12 起）vs 10,099 行（原始，1984 起）；CAT 16,351 vs 11,779。
+`load_series` 按 `close_adj > value > close` 取末值，故复权版自动优先，无需改调用方。
+
+**日更路径**：云端到 Yahoo/新浪/东财全部不通 → 抓取放在 GitHub Actions，制品入库，云端 `dreambuddy-price-import.timer` 每日 `--import-json` 落库（写前自动 `.backup`）。

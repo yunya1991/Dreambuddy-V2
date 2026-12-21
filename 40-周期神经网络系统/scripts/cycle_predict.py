@@ -41,6 +41,31 @@ ASSET_PROXY = {
     "US_SEC": None,
     "CASH": None,
 }
+# 板块 ETF 与龙头（2026-12-21 已回填，source=sina_us/close 或 yahoo_long/close_adj）。
+# 用途：cross_section 截面排序（谁在本轮更强），不参与 tilt 档位——tilt 只认 allocation_plan 的 8 类。
+SECTOR_PROXIES = ["XLK", "XLE", "XLB", "XLI", "XLV", "XLF", "XLU", "XLP", "XLY", "XLC", "COPX"]
+LEADER_PROXIES = [
+    "NVDA",
+    "MSFT",
+    "AAPL",
+    "GOOGL",
+    "AMZN",
+    "META",
+    "TSLA",
+    "AVGO",
+    "AMD",
+    "MU",
+    "ANET",
+    "FCX",
+    "AA",
+    "NEM",
+    "VST",
+    "CEG",
+    "LLY",
+    "XOM",
+    "CVX",
+    "CAT",
+]
 GROUP_OF_LAYER = {"kitchin": "kitchin", "juglar": "juglar", "merrill": "merrill"}
 
 
@@ -83,8 +108,9 @@ def load_series(dal: Path, source: str, ticker: str) -> dict[str, float]:
             "select timestamp, metric_value from mm_metrics "
             "where source in ('yahoo_long','yfinance','fred','okx','sina_us','okx_tokenized') "
             "and sub_category=? "
-            "and metric_name in ('value','close_usd','price','close') "
-            "and metric_value is not null order by timestamp",
+            "and metric_name in ('value','close_adj','close','close_usd','price') "
+            "and metric_value is not null "
+            "order by case metric_name when 'close_adj' then 3 when 'value' then 2 else 1 end, timestamp",
             (ticker,),
         ).fetchall()
     finally:
@@ -109,6 +135,65 @@ def forward_return(series: dict[str, float], start: str, months: int) -> float |
     if a is None or b is None or a <= 0 or b <= 0:
         return None
     return math.log(b / a)
+
+
+def trailing_return(series: dict[str, float], months: int) -> float | None:
+    """最近月末相对 N 月前月末的 log 收益（截面排序用，不是预测）。"""
+    if not series:
+        return None
+    last = max(series)
+    a = series.get(month_str(month_index(last) - months))
+    b = series.get(last)
+    if a is None or b is None or a <= 0 or b <= 0:
+        return None
+    return math.log(b / a)
+
+
+def build_cross_section(dal: Path, tickers: list[str], pool: str) -> dict:
+    """板块/龙头截面排序（PLAN-64 cross_section 模式）。
+
+    只回答「谁相对更强」，**不给方向预测**：这 31 个标的的历史起于 2001–2018，
+    同相位样本远不足 5 个，硬给 pred 就是 SPEC-64 明令禁止的刻舟求剑。
+    """
+    items: list[dict] = []
+    for tk in tickers:
+        series: dict[str, float] = {}
+        used = None
+        for src in ("yahoo_long", "sina_us", "okx_tokenized"):
+            series = load_series(dal, src, tk)
+            if series:
+                used = src
+                break
+        r3 = trailing_return(series, 3)
+        r6 = trailing_return(series, 6)
+        r12 = trailing_return(series, 12)
+        items.append(
+            {
+                "ticker": tk,
+                "source": used,
+                "months": len(series),
+                "ret_3m": None if r3 is None else round(r3, 4),
+                "ret_6m": None if r6 is None else round(r6, 4),
+                "ret_12m": None if r12 is None else round(r12, 4),
+                "tier": "experimental" if len(series) >= 120 else "insufficient",
+            }
+        )
+    scored = [it for it in items if it["ret_6m"] is not None]
+    scored.sort(key=lambda it: it["ret_6m"], reverse=True)
+    for rank, it in enumerate(scored, 1):
+        it["rank"] = rank
+    for it in items:
+        it.setdefault("rank", None)
+    items.sort(key=lambda it: (it["rank"] is None, it["rank"] or 0))
+    return {
+        "pool": pool,
+        "method": "cross_section",
+        "rank_by": "ret_6m",
+        "n": len(items),
+        "n_scored": len(scored),
+        "items": items,
+        "note": "截面排序只表示相对强弱，不构成方向预测（同相位样本不足，禁止给 pred）",
+    }
 
 
 # ── 段落与会话 ───────────────────────────────────────────────────
@@ -403,6 +488,8 @@ def build_predict(realtime: dict, alloc: dict, dal: Path) -> dict:
             }
         },
         "asset_view": asset_view,
+        "sector_cross_section": build_cross_section(dal, SECTOR_PROXIES, "sector"),
+        "leader_cross_section": build_cross_section(dal, LEADER_PROXIES, "leader"),
         "switch_nodes": nodes,
         "transition_matrix": tm,
         "allocation_tilt": tilt,

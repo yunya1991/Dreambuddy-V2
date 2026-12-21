@@ -110,6 +110,9 @@ L1 多维数据层（推演基础）        L2 周期框架层（推演框架）
 | okx 实测覆盖 | 仅 `XAAPL/XMSFT/XNVDA/XTSLA` 四个现货对，历史自 2025-12 起 → 只作最后兜底，**不可用于回测** |
 | 执行位置 | **仅云端** `sudo -n -u luke`，写前自动 `.backup`；本地只 `--dry-run` |
 | 风险 | 三源都可能限频/改版 → 单标的失败必须 `degraded` 不阻塞其他标的 |
+| **复权口径** | `close_adj`（Yahoo `auto_adjust=True`）为主；`close`（sina/okx 原始收盘）仅兜底，**分列不同 metric，禁止合并**。混写会让 20 年幅度系统性低估 |
+| **日更路径** | 云端到 Yahoo / 新浪 / 东财**全不通**（实测 429 / `000` / `000`）→ 抓取前移到 GitHub Actions（`.github/workflows/price-artifact.yml`，UTC 22:40），制品入库；云端 `dreambuddy-price-import.timer`（UTC 23:20）只做 `--import-json` |
+| 读取优先级 | `load_series` 按 `close_adj > value > close` 排序，同月取最后一条（即复权优先） |
 
 ---
 

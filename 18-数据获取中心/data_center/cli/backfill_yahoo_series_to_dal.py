@@ -68,6 +68,10 @@ DEFAULT_SYMBOLS = ASSET_PROXIES + US_SECTORS + US_LEADERS
 # sina_us 实测覆盖良好：XLK 5525 行(2005→今)、XLE 6529(2001)、COPX 4193(2010)、NVDA 5831(1999)、CAT 11779(1980)。
 SINA_SOURCE = "sina_us"
 OKX_SOURCE = "okx_tokenized"
+# 复权口径（2026-12-21）：只有 Yahoo 能给复权价（auto_adjust），必须落成独立 metric，
+# 不能与原始收盘混在同一列——混写会让 20 年幅度对比系统性低估。
+SOURCE_METRIC = {SOURCE: "close_adj", SINA_SOURCE: "close", OKX_SOURCE: "close"}
+PRICE_TYPE = {SOURCE: "adjusted", SINA_SOURCE: "unadjusted", OKX_SOURCE: "unadjusted"}
 # OKX 代币化美股（21 个标的里仅 4 个有对应现货对），历史自 2025-12 起，只作最后兜底。
 OKX_STOCK_MAP = {"AAPL": "XAAPL", "MSFT": "XMSFT", "NVDA": "XNVDA", "TSLA": "XTSLA"}
 
@@ -153,13 +157,14 @@ def _fetch_chain(
 
 
 def _fetch(symbol: str, range_: str = "max", timeout: int = 20) -> list[tuple[int, float]]:
-    """拉取日频收盘价 → ``[(epoch_ts_midnight_utc, close), ...]``（按时间升序、同日去重）。
+    """拉取日频**复权**收盘价 → ``[(epoch_ts_midnight_utc, close_adj), ...]``。
 
-    数据源用 ``yfinance`` 库（18 域既有依赖，内部处理 cookie/crumb，避免裸 HTTP 429）。
+    ``auto_adjust=True`` 是关键：sina/okx 都只能给原始收盘，长周期个股（AAPL 跨 1984→今）
+    不复权会把 40 年收益低估数倍。复权价落 ``metric_name='close_adj'``，与原始 ``close`` 分开存。
     """
     import yfinance as yf
 
-    df = yf.download(symbol, period=range_, interval="1d", progress=False, auto_adjust=False)
+    df = yf.download(symbol, period=range_, interval="1d", progress=False, auto_adjust=True)
     if df is None or len(df) == 0:
         return []
     closes = df["Close"]
@@ -205,6 +210,7 @@ def apply_rows(
         stats: dict = {}
         for symbol in symbols:
             src = source_by_symbol.get(symbol, SOURCE)
+            metric = SOURCE_METRIC.get(src, METRIC)
             before = conn.execute(
                 "SELECT COUNT(*) FROM mm_metrics WHERE source=? AND sub_category=?",
                 (src, symbol),
@@ -213,7 +219,7 @@ def apply_rows(
                 "INSERT OR REPLACE INTO mm_metrics "
                 "(source, sub_category, metric_name, metric_value, timestamp) "
                 "VALUES (?,?,?,?,?)",
-                [(src, symbol, METRIC, val, ts) for ts, val in rows_by_symbol.get(symbol, [])],
+                [(src, symbol, metric, val, ts) for ts, val in rows_by_symbol.get(symbol, [])],
             )
             conn.commit()
             after = conn.execute(
@@ -227,6 +233,8 @@ def apply_rows(
             ).fetchone()
             stats[symbol] = {
                 "source": src,
+                "metric": metric,
+                "price_type": PRICE_TYPE.get(src, "unadjusted"),
                 "before": before,
                 "after": after,
                 "min_ts": span[0],
@@ -297,6 +305,10 @@ def main(argv: list[str] | None = None) -> int:
         artifact = {
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "sources": source_by_symbol,
+            "metrics": {s: SOURCE_METRIC.get(v, METRIC) for s, v in source_by_symbol.items()},
+            "price_types": {
+                s: PRICE_TYPE.get(v, "unadjusted") for s, v in source_by_symbol.items()
+            },
             "failed": failed,
             "series": {
                 s: [[ts, v] for ts, v in rows] for s, rows in rows_by_symbol.items() if rows

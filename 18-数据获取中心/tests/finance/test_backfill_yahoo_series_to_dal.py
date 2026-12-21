@@ -68,7 +68,7 @@ def test_apply_rows_idempotent_with_backup(tmp_path, monkeypatch):
         (mod.SOURCE, "SPY"),
     ).fetchone()
     conn.close()
-    assert row == ("close", 100.0)
+    assert row == ("close_adj", 100.0)
 
 
 def test_apply_rows_keeps_other_sources(tmp_path):
