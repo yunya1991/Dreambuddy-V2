@@ -644,7 +644,39 @@ def build_switch_nodes(path: list[dict], asset_view: dict) -> tuple[list[dict], 
     return nodes, tm
 
 
-def build_tilt(alloc: dict, next_phase: str | None, assets: list[str]) -> dict:
+def grade_from_pp(tilt_pp: float | None) -> int:
+    """SPEC-63 §3.6 档位：|tilt|<1pp→0；1–2pp→±1；>2pp→±2。"""
+    if tilt_pp is None:
+        return 0
+    mag = abs(tilt_pp)
+    grade = 0 if mag < 1.0 else (1 if mag <= 2.0 else 2)
+    return grade if tilt_pp > 0 else -grade
+
+
+def compose_grade(grade_phase: int, grade_analog: int) -> dict:
+    """SPEC-64 §6.3 合成：同向取小，反向或缺一归零。"""
+    if grade_phase == 0 or grade_analog == 0:
+        reason = "signal_conflict" if (grade_phase * grade_analog < 0) else "single_signal_missing"
+        if grade_phase == 0 and grade_analog != 0:
+            reason = "phase_weight_unavailable"
+        return {"grade_final": 0, "reason": reason, "sign_agree": False}
+    if (grade_phase > 0) != (grade_analog > 0):
+        return {"grade_final": 0, "reason": "signal_conflict", "sign_agree": False}
+    sign = 1 if grade_phase > 0 else -1
+    return {
+        "grade_final": min(abs(grade_phase), abs(grade_analog)) * sign,
+        "reason": "dual_confirmed",
+        "sign_agree": True,
+    }
+
+
+def build_tilt(
+    alloc: dict,
+    next_phase: str | None,
+    assets: list[str],
+    analog_assets: dict | None = None,
+) -> dict:
+    analog_assets = analog_assets or {}
     rows = [r for r in alloc["matrix"]["rows"] if r["counts_weight"]]
     excluded = [r["key"] for r in alloc["matrix"]["rows"] if not r["counts_weight"]]
     cur_rows = [
@@ -660,30 +692,54 @@ def build_tilt(alloc: dict, next_phase: str | None, assets: list[str]) -> dict:
     conditional = None
     if cur and tgt:
         conditional = {a: round(tgt.get(a, 0) - cur.get(a, 0), 2) for a in assets}
-    return {
-        "base_ref": "allocation_plan.json#target",
-        "base_as_of": alloc.get("as_of_quarter"),
-        "excluded_rows": excluded,
-        "w_eff": None,
-        "w_eff_reason": "km_beyond_support",
-        "tilt": [
+    w_eff = None
+    tilt_out: list[dict] = []
+    conflicts = 0
+    for a in assets:
+        cond_pp = None if conditional is None else conditional.get(a)
+        tilt_pp = None if (w_eff is None or cond_pp is None) else round(w_eff * cond_pp, 3)
+        grade_phase = grade_from_pp(tilt_pp)
+        grade_analog = int((analog_assets.get(a) or {}).get("grade_analog") or 0)
+        composed = compose_grade(grade_phase, grade_analog)
+        gf = composed["grade_final"]
+        if composed["reason"] == "signal_conflict":
+            conflicts += 1
+        action = "maintain" if gf == 0 else ("overweight" if gf > 0 else "underweight")
+        tilt_out.append(
             {
                 "asset": a,
-                "action": "maintain",
-                "grade": 0,
-                "pp_range": [0.0, 0.0],
+                "action": action,
+                "grade": gf,
+                "pp_range": [float(gf), float(gf)],
+                "tilt_pp": tilt_pp,
+                "grade_phase": grade_phase,
+                "grade_analog": grade_analog,
+                "compose_reason": composed["reason"],
                 "driver": [
                     {
                         "group": "kitchin",
                         "from_phase": cur_rows[0]["phase"] if cur_rows else None,
                         "to_phase": next_phase,
-                        "weight": None,
-                    }
+                        "weight": w_eff,
+                        "conditional_pp": cond_pp,
+                    },
+                    {
+                        "group": "analog",
+                        "horizon_months": (analog_assets.get(a) or {}).get("horizon_months"),
+                        "pred": (analog_assets.get(a) or {}).get("pred_selected"),
+                        "n_eff": (analog_assets.get(a) or {}).get("n_eff"),
+                    },
                 ],
-                "tier": "insufficient",
+                "tier": "insufficient" if w_eff is None else "experimental",
             }
-            for a in assets
-        ],
+        )
+    return {
+        "base_ref": "allocation_plan.json#target",
+        "base_as_of": alloc.get("as_of_quarter"),
+        "excluded_rows": excluded,
+        "w_eff": w_eff,
+        "w_eff_reason": "km_beyond_support",
+        "tilt": tilt_out,
         "conditional_view": conditional,
         "constraints": {
             "max_single_tilt_pp": 3.0,
@@ -691,6 +747,8 @@ def build_tilt(alloc: dict, next_phase: str | None, assets: list[str]) -> dict:
             "cash_floor_pp": alloc["constraints"]["cash_floor"],
             "budget_neutral": alloc["constraints"]["budget_neutral"],
         },
+        "signal_conflict_rate": round(conflicts / len(assets), 4) if assets else 0.0,
+        "compose_rule": "min(|grade_phase|,|grade_analog|)·sign；反向或缺失归零",
         "applied": False,
     }
 
@@ -716,7 +774,6 @@ def build_predict(realtime: dict, alloc: dict, dal: Path) -> dict:
     nodes, tm = build_switch_nodes(layer.get("phase_path") or [], asset_view)
     next_phase = nodes[0]["to_phase"] if nodes else None
     assets = list(alloc["target"].keys())
-    tilt = build_tilt(alloc, next_phase, assets)
 
     status = "ok" if residual else "degraded"
     hist = build_dim_history(dal)
@@ -726,6 +783,7 @@ def build_predict(realtime: dict, alloc: dict, dal: Path) -> dict:
     analog_assets = build_analog_assets(
         cases, h_calibration["h_used"], variant=h_calibration.get("variant_selected", "equal")
     )
+    tilt = build_tilt(alloc, next_phase, assets, analog_assets)
     if layer.get("state") in ("provisional",):
         warnings.append("phase_state_provisional")
 
