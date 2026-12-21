@@ -621,3 +621,51 @@ def test_quota_snapshot_only_counts_own_domain(monkeypatch, tmp_path):
     assert snap["gross"] == 300.0
     assert "BZ" not in snap["by_symbol"]
     assert snap["by_symbol"].get("ETH") == 300.0
+
+
+def test_position_guard_ledger_backstop_blocks_snapshot_miss(monkeypatch):
+    """交易所快照漏报（positions=[]）但 22 账本 domain=50 在持 → 仍须拦截。"""
+    monkeypatch.setattr(ex, "_domain_owned_keys", lambda domain="50": {("BNB-USDT-SWAP", "long")})
+    status = {"ok": True, "positions": []}
+    assert ex._position_guard({"symbol": "BNB-USDT-SWAP"}, status) == "symbol_already_open"
+
+
+def test_position_guard_ledger_failopen_when_unavailable(monkeypatch):
+    """账本不可读（_domain_owned_keys=None）且交易所无该标的 → FAIL-OPEN 放行。"""
+    monkeypatch.setattr(ex, "_domain_owned_keys", lambda domain="50": None)
+    status = {"ok": True, "positions": []}
+    assert ex._position_guard({"symbol": "BNB-USDT-SWAP"}, status) is None
+
+
+def test_position_guard_exchange_holds_takes_priority(monkeypatch):
+    """交易所有仓即拦截，且无需依赖账本。"""
+    monkeypatch.setattr(ex, "_domain_owned_keys", lambda domain="50": None)
+    status = {"ok": True, "positions": [{"inst_id": "BNB-USDT-SWAP", "pos": 89.0}]}
+    assert ex._position_guard({"symbol": "BNB-USDT-SWAP"}, status) == "symbol_already_open"
+
+
+def test_executed_record_carries_snapshot_diag(monkeypatch, tmp_path):
+    """开仓审计记录快照 count 与目标标的是否命中，便于诊断快照漏报。"""
+    monkeypatch.setattr(ex, "_LEDGER", tmp_path / "fills.jsonl")
+    monkeypatch.setattr(ex, "_LEDGER_DIR", tmp_path)
+    monkeypatch.setattr(ex, "_STATE", tmp_path / "processed.json")
+    monkeypatch.setattr(ex, "precheck", lambda decision, **kw: _stub_pass_risk())
+    monkeypatch.setattr(ex, "_domain_owned_keys", lambda domain="50": set())
+    monkeypatch.setattr(
+        ex,
+        "_bridge_call",
+        lambda payload, timeout=90: (
+            {"ok": True, "positions": []}
+            if payload.get("action") == "status"
+            else {"ok": True, "order_id": "ord-1", "reference_px": 100.0}
+        ),
+    )
+    outbox = tmp_path / "outbox.jsonl"
+    outbox.write_text(json.dumps(_live_decision(), ensure_ascii=False) + "\n", encoding="utf-8")
+
+    result = ex.run(outbox, dry_run=False, limit=10)
+    assert result["executed"] == 1
+    row = json.loads((tmp_path / "fills.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    diag = row["position_guard_diag"]
+    assert diag["snapshot_count"] == 0
+    assert diag["symbol_in_snapshot"] is False

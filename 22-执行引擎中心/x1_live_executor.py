@@ -452,10 +452,16 @@ def _loss_streak_ban_remaining(symbol: str) -> float:
 
 
 def _position_guard(decision: dict[str, Any], status: dict[str, Any]) -> str | None:
-    """同标的已有仓位则跳过，避免每轮重复开仓（status 复用本轮持仓快照）。"""
+    """同标的已有仓位则跳过，避免每轮重复开仓（status 复用本轮持仓快照）。
+
+    两道来源取并集：① 交易所实仓快照；② 22 PositionLedger(domain=50) 账本。
+    任一来源显示该标的在持即视为占用——交易所快照偶发漏项时由账本兜底，
+    并在漏项时打 WARN，便于观测数据完整性问题（2026-12-21 BNB 多空并存的根因防线）。
+    """
     if not status.get("ok"):
         return "position_query_failed"
     symbol = str(decision.get("symbol") or "").upper()
+    exchange_holds = False
     for pos in status.get("positions") or []:
         if str(pos.get("inst_id") or "").upper() != symbol:
             continue
@@ -464,7 +470,19 @@ def _position_guard(decision: dict[str, Any], status: dict[str, Any]) -> str | N
         except (TypeError, ValueError):
             return "position_query_failed"
         if size > 0:
-            return "symbol_already_open"
+            exchange_holds = True
+            break
+    if exchange_holds:
+        return "symbol_already_open"
+    # 账本交叉校验（兜住交易所快照漏项）；账本不可读返回 None → FAIL-OPEN 放行
+    owned = _domain_owned_keys(_EXEC_DOMAIN)
+    if owned is not None and any(inst == symbol for inst, _side in owned):
+        print(
+            f"[x1] 持仓快照漏报: 交易所无 {symbol}，但 22 账本 domain={_EXEC_DOMAIN} 在持，"
+            "按已占用拦截",
+            file=sys.stderr,
+        )
+        return "symbol_already_open"
     return None
 
 
@@ -609,6 +627,7 @@ def run(outbox: Path, dry_run: bool, limit: int) -> dict[str, Any]:
         # 实仓快照先行：同标的防重 + 40 弹性约束（per_class/gross/concentration）输入
         positions_snapshot: dict[str, Any] | None = None
         account_equity: float | None = None
+        status: dict[str, Any] | None = None
         if not dry_run:
             status = _bridge_call({"action": "status"}, timeout=30)
             guard = (
@@ -781,6 +800,15 @@ def run(outbox: Path, dry_run: bool, limit: int) -> dict[str, Any]:
             "risk": risk,
             "result": outcome,
         }
+        if status is not None:
+            _snap = status.get("positions") or []
+            _sym = str(decision.get("symbol") or "").upper()
+            record["position_guard_diag"] = {
+                "snapshot_count": len(_snap),
+                "symbol_in_snapshot": any(
+                    str(p.get("inst_id") or "").upper() == _sym for p in _snap
+                ),
+            }
         _append_ledger(record)
         _record_position_ledger(record)
         capacity_reject = _is_capacity_reject(outcome)
