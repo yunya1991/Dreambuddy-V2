@@ -351,6 +351,7 @@ def scan(*, offline: bool = False) -> dict:
         votes: Optional[List[dict]] = None,
         price: Optional[float] = None,
         category: Optional[str] = None,
+        direction: Optional[str] = None,
     ) -> None:
         sym = _normalize_symbol(symbol)
         if not sym:
@@ -363,6 +364,7 @@ def scan(*, offline: bool = False) -> dict:
                 "sources": [],
                 "subsystem_votes": [],
                 "price": None,
+                "direction_hint": None,
             },
         )
         if source not in item["sources"]:
@@ -371,6 +373,8 @@ def scan(*, offline: bool = False) -> dict:
             item["subsystem_votes"].extend(votes)
         if price is not None and item["price"] is None:
             item["price"] = price
+        if direction in ("long", "short") and not item.get("direction_hint"):
+            item["direction_hint"] = direction
 
     bus = _read_json(BUS_FILE)
     bus_ok = offline or _fresh(bus, hours=BUS_MAX_AGE_HOURS)
@@ -388,11 +392,12 @@ def scan(*, offline: bool = False) -> dict:
 
     coin_pool = _read_json(COIN_POOL_FILE)
     if coin_pool and (offline or _fresh(coin_pool, days=COIN_POOL_MAX_AGE_DAYS)):
-        for entry in (coin_pool.get("long_pool") or []) + (coin_pool.get("short_pool") or []):
-            sym = _normalize_symbol(entry.get("symbol") or "")
-            if sym:
-                _add(sym, "coin_pool")
-                breakdown["coin_pool"] += 1
+        for dir_key, hint in (("long_pool", "long"), ("short_pool", "short")):
+            for entry in coin_pool.get(dir_key) or []:
+                sym = _normalize_symbol(entry.get("symbol") or "")
+                if sym:
+                    _add(sym, "coin_pool", direction=hint)
+                    breakdown["coin_pool"] += 1
 
     asset_pool = _read_json(ASSET_POOL_FILE)
     if asset_pool and (offline or _fresh(asset_pool, days=ASSET_POOL_MAX_AGE_DAYS)):
@@ -417,11 +422,14 @@ def scan(*, offline: bool = False) -> dict:
             if not sym:
                 continue
             card_entry = (entry.get("decisionCard") or {}).get("entry") or {}
+            signal = str(entry.get("signal") or "")
+            hint = "short" if "SELL" in signal else ("long" if "BUY" in signal else None)
             _add(
                 sym,
                 "frontend_cache",
                 price=card_entry.get("price"),
                 category=entry.get("category"),
+                direction=hint,
             )
             breakdown["frontend_cache"] += 1
         items = list(candidates.values())
@@ -514,23 +522,31 @@ def _tech_context(asset_pool: dict) -> Dict[str, dict]:
     return tech
 
 
-def score_macro(category: str, macro: dict) -> Tuple[Optional[int], str]:
+def score_macro(category: str, macro: dict, direction: str = "long") -> Tuple[Optional[int], str]:
     quadrant, stance = macro.get("quadrant"), macro.get("stance")
     if not quadrant:
         return None, "40 域周期象限缺失"
     dxy = macro.get("dxy_change_pct")
     tail = f"，美元{'走弱' if (dxy or 0) < 0 else '走强'}" if isinstance(dxy, (int, float)) else ""
+
     if category == "commodity":
         if quadrant in {"stagflation", "reflation"}:
-            return 2, f"象限 {quadrant} 利好实物资产{tail}"
-        if quadrant in _RISK_OFF_QUADRANTS:
-            return 0, f"象限 {quadrant} 不利实物资产{tail}"
-        return 1, f"象限 {quadrant} 中性{tail}"
-    if quadrant in _RISK_ON_QUADRANTS:
-        return 2, f"象限 {quadrant} 风险资产顺风{('，' + stance) if stance else ''}{tail}"
-    if quadrant in {"deflation", "recession", "stagflation"}:
-        return 0, f"象限 {quadrant} 风险资产逆风{('，' + stance) if stance else ''}{tail}"
-    return 1, f"象限 {quadrant} 中性{tail}"
+            score, text = 2, f"象限 {quadrant} 利好实物资产{tail}"
+        elif quadrant in _RISK_OFF_QUADRANTS:
+            score, text = 0, f"象限 {quadrant} 不利实物资产{tail}"
+        else:
+            score, text = 1, f"象限 {quadrant} 中性{tail}"
+    elif quadrant in _RISK_ON_QUADRANTS:
+        score, text = 2, f"象限 {quadrant} 风险资产顺风{('，' + stance) if stance else ''}{tail}"
+    elif quadrant in {"deflation", "recession", "stagflation"}:
+        score, text = 0, f"象限 {quadrant} 风险资产逆风{('，' + stance) if stance else ''}{tail}"
+    else:
+        score, text = 1, f"象限 {quadrant} 中性{tail}"
+
+    # 做空视角：逆风即顺风
+    if direction == "short":
+        return {0: 2, 2: 0}.get(score, score), f"{text}（做空视角）"
+    return score, text
 
 
 def score_event(symbol: str, news: dict, calendar_high: bool) -> Tuple[Optional[int], str]:
@@ -546,7 +562,7 @@ def score_event(symbol: str, news: dict, calendar_high: bool) -> Tuple[Optional[
 
 
 def score_sector(
-    symbol: str, category: str, matrix: dict, universe: dict
+    symbol: str, category: str, matrix: dict, universe: dict, direction: str = "long"
 ) -> Tuple[Optional[int], str]:
     if not matrix:
         return None, "赛道截面数据缺失"
@@ -564,6 +580,13 @@ def score_sector(
     peers.sort(key=lambda pair: pair[1], reverse=True)
     order = [sym for sym, _ in peers]
     pct_rank = 1.0 - order.index(symbol) / (len(order) - 1)
+    if direction == "short":
+        # 做空视角：赛道垫底才是机会
+        if pct_rank <= 0.33:
+            return 2, f"{category} 截面动量后 1/3（3 月 {own:+.1f}%，做空视角）"
+        if pct_rank <= 0.67:
+            return 1, f"{category} 截面动量中段（3 月 {own:+.1f}%）"
+        return 0, f"{category} 截面动量前 1/3（3 月 {own:+.1f}%，做空逆风）"
     if pct_rank >= 0.67:
         return 2, f"{category} 截面动量前 1/3（3 月 {own:+.1f}%）"
     if pct_rank >= 0.33:
@@ -585,7 +608,7 @@ def score_earnings(
     return 1, f"财报窗口外（下次 {entry.get('next_date') or '待定'}）"
 
 
-def score_tech(symbol: str, tech: dict) -> Tuple[Optional[int], str]:
+def score_tech(symbol: str, tech: dict, direction: str = "long") -> Tuple[Optional[int], str]:
     entry = tech.get(symbol)
     if not entry:
         return None, "行情数据不足"
@@ -599,11 +622,37 @@ def score_tech(symbol: str, tech: dict) -> Tuple[Optional[int], str]:
     detail += "、站上 MA200" if above200 else "、未站上 MA200"
     if isinstance(mom30, (int, float)):
         detail += f"，30 日 {mom30:+.1f}%"
+    if direction == "short":
+        # 做空视角：破位、动量转负才是机会
+        bearish = sum(
+            [
+                above20 is False,
+                above200 is False,
+                isinstance(mom30, (int, float)) and mom30 < 0,
+            ]
+        )
+        if bearish == 3:
+            return 2, f"{detail}（做空顺风）"
+        if bearish == 2:
+            return 1, f"{detail}（做空）"
+        return 0, f"{detail}（做空逆风）"
     if hits == 3:
         return 2, detail
     if hits == 2:
         return 1, detail
     return 0, detail
+
+
+def infer_direction(item: dict, tech: dict) -> str:
+    """方向来源优先级：扫描期显式提示 → 技术面推断 → 默认多头。"""
+    hint = item.get("direction_hint")
+    if hint in ("long", "short"):
+        return hint
+    entry = tech.get(item.get("symbol") or "") or {}
+    mom30 = entry.get("mom30_pct")
+    if entry.get("above_ma20") is False and isinstance(mom30, (int, float)) and mom30 < 0:
+        return "short"
+    return "long"
 
 
 def stars_for(norm_score: float) -> Optional[float]:
@@ -629,11 +678,14 @@ def evaluate(candidates: dict, contexts: dict) -> dict:
         symbol, category = item["symbol"], item["category"]
         dims: Dict[str, Optional[int]] = {}
         reasons: Dict[str, str] = {}
-        dims["macro"], reasons["macro"] = score_macro(category, macro)
+        direction = infer_direction(item, tech)
+        dims["macro"], reasons["macro"] = score_macro(category, macro, direction)
         dims["event"], reasons["event"] = score_event(symbol, news, calendar_high)
-        dims["sector"], reasons["sector"] = score_sector(symbol, category, matrix, universe)
+        dims["sector"], reasons["sector"] = score_sector(
+            symbol, category, matrix, universe, direction
+        )
         dims["earnings"], reasons["earnings"] = score_earnings(symbol, category, universe, earnings)
-        dims["tech"], reasons["tech"] = score_tech(symbol, tech)
+        dims["tech"], reasons["tech"] = score_tech(symbol, tech, direction)
 
         available = {k: v for k, v in dims.items() if v is not None}
         missing = sorted(k for k, v in dims.items() if v is None)
@@ -664,6 +716,7 @@ def evaluate(candidates: dict, contexts: dict) -> dict:
                 "signal_strength": int(round(norm * 10)),
                 "sources": item.get("sources", []),
                 "subsystem_votes": item.get("subsystem_votes", []),
+                "direction_hint": direction,
                 "price": item.get("price"),
             }
         )
@@ -802,8 +855,8 @@ def decide(ranked: List[dict], *, offline: bool = False) -> dict:
         votes = item.get("subsystem_votes") or []
         direction, ratio, conflict = consensus_direction(votes)
         if direction == "hold" and not votes:
-            tech_score = (item.get("dims") or {}).get("tech") or 0
-            direction = "long" if tech_score >= 1 else "hold"
+            # 无子系统票时用扫描期方向提示；都没有才按多头观察
+            direction = item.get("direction_hint") or "long"
         decision = _card_from_pre(symbol, cards, direction, item.get("price"))
         events = news.get(symbol) or []
         decision["events"] = [

@@ -216,6 +216,70 @@ def test_sector_commodity_two_peers_is_enough():
     assert pr.score_sector("NG", "commodity", matrix, universe)[0] == 2
 
 
+# ── 做空方向 ────────────────────────────────────────────────────
+def test_macro_short_flips_risk_off_to_two():
+    assert pr.score_macro("index", {"quadrant": "stagflation"}, "short")[0] == 2
+    assert pr.score_macro("index", {"quadrant": "reflation"}, "short")[0] == 0
+
+
+def test_macro_long_unchanged():
+    assert pr.score_macro("index", {"quadrant": "reflation"}, "long")[0] == 2
+
+
+def test_tech_short_rewards_breakdown():
+    tech = {"XAG": {"above_ma20": False, "above_ma200": False, "mom30_pct": -8.0}}
+    score, reason = pr.score_tech("XAG", tech, "short")
+    assert score == 2 and "做空顺风" in reason
+    assert pr.score_tech("XAG", tech, "long")[0] == 0
+
+
+def test_sector_short_rewards_laggard():
+    universe = {
+        "commodity": [],
+        "index": ["AAA", "BBB", "CCC", "DDD"],
+        "us_stock": [],
+        "crypto": [],
+    }
+    matrix = {
+        "AAA": {"momentum_3m_pct": 30.0},
+        "BBB": {"momentum_3m_pct": 20.0},
+        "CCC": {"momentum_3m_pct": 10.0},
+        "DDD": {"momentum_3m_pct": -5.0},
+    }
+    assert pr.score_sector("DDD", "index", matrix, universe, "short")[0] == 2
+    assert pr.score_sector("AAA", "index", matrix, universe, "short")[0] == 0
+
+
+def test_infer_direction_from_hint_and_tech():
+    tech = {"ETH": {"above_ma20": False, "above_ma200": False, "mom30_pct": -9.0}}
+    assert pr.infer_direction({"symbol": "ETH", "direction_hint": "long"}, tech) == "long"
+    assert pr.infer_direction({"symbol": "ETH"}, tech) == "short"
+    assert pr.infer_direction({"symbol": "AMD"}, {}) == "long"
+
+
+def test_short_candidate_gets_short_signal(tmp_path, monkeypatch):
+    monkeypatch.setattr(pr, "DECISION_CARD_FILE", tmp_path / "none.json")
+    monkeypatch.setattr(pr, "NEWS_FILE", tmp_path / "none2.json")
+    ranked = [
+        {
+            "rank": 1,
+            "symbol": "ETH",
+            "category": "crypto",
+            "norm_score": 8.0,
+            "stars": 4.5,
+            "signal_strength": 80,
+            "dims": {"macro": 2, "event": 1, "sector": 2, "earnings": None, "tech": 2},
+            "missing_dims": ["earnings"],
+            "dimReasons": {"macro": "逆风（做空视角）", "tech": "做空顺风"},
+            "subsystem_votes": [],
+            "direction_hint": "short",
+            "price": 2800.0,
+        }
+    ]
+    item = pr.decide(ranked, offline=True)["items"][0]
+    assert item["direction"] == "short" and item["signal"] == "STRONG_SELL"
+
+
 def test_sector_index_two_peers_still_insufficient():
     universe = {"commodity": [], "index": ["AMD", "AAPL"], "us_stock": [], "crypto": []}
     matrix = {"AMD": {"momentum_3m_pct": 30.0}, "AAPL": {"momentum_3m_pct": 5.0}}

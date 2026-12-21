@@ -818,6 +818,7 @@ def _orchestrator_to_items(orch_data: dict, decision_cards: dict | None = None) 
 
 
 _PICK_RANKING_MAX_AGE_HOURS = 24
+_PICK_RANKING_MIN_ITEMS = 3  # 产物条数不足则回退现有榜单逻辑
 
 
 def _pick_ranking_path() -> str:
@@ -850,7 +851,7 @@ def _load_pick_ranking() -> dict | None:
         if datetime.now(timezone.utc) - generated > timedelta(hours=_PICK_RANKING_MAX_AGE_HOURS):
             return None
         items = payload.get("items") or []
-        return payload if items else None
+        return payload if len(items) >= _PICK_RANKING_MIN_ITEMS else None
     except Exception:
         return None
 
