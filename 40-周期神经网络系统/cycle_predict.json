@@ -621,53 +621,56 @@
     "note": "周期位置维由 phase_angle_deg 的 cos 映射；情绪维当前无 mm_metrics 序列，记 null 不插值"
   },
   "h_calibration": {
-    "h_used": 0.35,
-    "h_calibrated": false,
-    "n_eff_median": null,
-    "cv_mae": null,
+    "h_used": 0.5,
+    "h_calibrated": true,
+    "n_eff_median": 4.969,
+    "cv_mae": 0.091185,
+    "equal_baseline_mae": 0.091037,
+    "kernel_admissible": false,
+    "variant_selected": "equal",
+    "locked_reason": "kernel_mae_not_better_than_equal",
     "candidates_evaluated": [
       {
         "h": 0.1,
         "folds_used": 34,
-        "mae": 0.106203,
-        "n_eff_median": 7.669
+        "mae": 0.092645,
+        "n_eff_median": 4.174
       },
       {
         "h": 0.15,
         "folds_used": 34,
-        "mae": 0.106531,
-        "n_eff_median": 7.833
+        "mae": 0.09184,
+        "n_eff_median": 4.624
       },
       {
         "h": 0.2,
         "folds_used": 34,
-        "mae": 0.106709,
-        "n_eff_median": 7.9
+        "mae": 0.091526,
+        "n_eff_median": 4.791
       },
       {
         "h": 0.25,
         "folds_used": 34,
-        "mae": 0.10682,
-        "n_eff_median": 7.934
+        "mae": 0.091397,
+        "n_eff_median": 4.868
       },
       {
         "h": 0.35,
         "folds_used": 34,
-        "mae": 0.106952,
-        "n_eff_median": 7.965
+        "mae": 0.091268,
+        "n_eff_median": 4.934
       },
       {
         "h": 0.5,
         "folds_used": 34,
-        "mae": 0.107054,
-        "n_eff_median": 7.982
+        "mae": 0.091185,
+        "n_eff_median": 4.969
       }
     ],
-    "reason": "no_candidate_met_n_eff_band",
+    "reason": "feasible_n_eff_band",
+    "mode": "per_asset",
     "n_cases": 34,
-    "n_episode_months": 6,
     "folds": 34,
-    "horizon_months": 6,
     "assets": [
       "BOND",
       "CN_EQ",
@@ -675,7 +678,9 @@
       "GOLD",
       "US_EQ",
       "US_SEC"
-    ]
+    ],
+    "horizon_months": 6,
+    "truncation": "none"
   },
   "case_library": {
     "n_cases": 34,
@@ -712,13 +717,13 @@
   "analog_assets": {
     "US_EQ": {
       "n": 6,
-      "n_eff": 5.934,
+      "n_eff": 5.968,
       "pred_equal": 0.059382,
-      "pred_kernel": 0.057924,
+      "pred_kernel": 0.058347,
       "pred_selected": 0.059382,
       "variant_selected": "equal",
-      "h_used": 0.35,
-      "w_win": 0.8287,
+      "h_used": 0.5,
+      "w_win": 0.8299,
       "pool_equal_median": 0.047636,
       "strength_adjust": 0.011746,
       "band80": {
@@ -745,13 +750,13 @@
     },
     "US_SEC": {
       "n": 6,
-      "n_eff": 5.934,
+      "n_eff": 5.968,
       "pred_equal": 0.039011,
-      "pred_kernel": 0.03731,
+      "pred_kernel": 0.037806,
       "pred_selected": 0.039011,
       "variant_selected": "equal",
-      "h_used": 0.35,
-      "w_win": 0.676,
+      "h_used": 0.5,
+      "w_win": 0.673,
       "pool_equal_median": 0.034086,
       "strength_adjust": 0.004926,
       "band80": {
@@ -778,13 +783,13 @@
     },
     "COMM": {
       "n": 6,
-      "n_eff": 5.934,
+      "n_eff": 5.968,
       "pred_equal": 0.170932,
-      "pred_kernel": 0.162269,
+      "pred_kernel": 0.16503,
       "pred_selected": 0.170932,
       "variant_selected": "equal",
-      "h_used": 0.35,
-      "w_win": 0.799,
+      "h_used": 0.5,
+      "w_win": 0.8097,
       "pool_equal_median": 0.233486,
       "strength_adjust": -0.062554,
       "band80": {
@@ -811,13 +816,13 @@
     },
     "GOLD": {
       "n": 5,
-      "n_eff": 4.934,
+      "n_eff": 4.969,
       "pred_equal": 0.021011,
-      "pred_kernel": 0.02024,
+      "pred_kernel": 0.020569,
       "pred_selected": 0.021011,
       "variant_selected": "equal",
-      "h_used": 0.35,
-      "w_win": 0.5783,
+      "h_used": 0.5,
+      "w_win": 0.5854,
       "pool_equal_median": 0.014699,
       "strength_adjust": 0.006312,
       "band80": {
@@ -843,13 +848,13 @@
     },
     "BOND": {
       "n": 6,
-      "n_eff": 5.934,
+      "n_eff": 5.968,
       "pred_equal": -0.006502,
-      "pred_kernel": -0.006055,
+      "pred_kernel": -0.006204,
       "pred_selected": -0.006502,
       "variant_selected": "equal",
-      "h_used": 0.35,
-      "w_win": 0.3537,
+      "h_used": 0.5,
+      "w_win": 0.3472,
       "pool_equal_median": -0.002445,
       "strength_adjust": -0.004057,
       "band80": {
@@ -876,12 +881,12 @@
     },
     "CN_EQ": {
       "n": 5,
-      "n_eff": 4.934,
+      "n_eff": 4.969,
       "pred_equal": 0.130278,
-      "pred_kernel": 0.125382,
+      "pred_kernel": 0.126945,
       "pred_selected": 0.130278,
       "variant_selected": "equal",
-      "h_used": 0.35,
+      "h_used": 0.5,
       "w_win": 1.0,
       "pool_equal_median": 0.067359,
       "strength_adjust": 0.062919,
@@ -916,7 +921,7 @@
       "pred_kernel": null,
       "pred_selected": null,
       "variant_selected": "equal",
-      "h_used": 0.35,
+      "h_used": 0.5,
       "w_win": null,
       "pool_equal_median": null,
       "strength_adjust": null,
@@ -934,7 +939,7 @@
       "pred_kernel": null,
       "pred_selected": null,
       "variant_selected": "equal",
-      "h_used": 0.35,
+      "h_used": 0.5,
       "w_win": null,
       "pool_equal_median": null,
       "strength_adjust": null,

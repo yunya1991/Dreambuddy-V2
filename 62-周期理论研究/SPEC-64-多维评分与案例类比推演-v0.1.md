@@ -365,6 +365,30 @@ variant_selected = "equal" | "kernel"
 产物必报：pred_equal / pred_kernel / variant_selected / h_used（equal 轨也报 h 以留档）
 ```
 
+#### 5.3.3 终局裁定：核加权永久关闭（2026-12-21 实测，不再讨论）
+
+V4 逐资产分折（不截断）实测结果：
+
+```
+mode=per_asset  folds=34  truncation=none
+n_eff 中位数（h=0.10→0.50）= 4.174 / 4.624 / 4.791 / 4.868 / 4.934 / 4.969   ← 全部落 [4,6]，S-2 通过
+cv_mae（同序）              = 0.092645 / 0.091840 / 0.091526 / 0.091397 / 0.091268 / 0.091185
+equal 基线 MAE              = 0.091037
+→ kernel_admissible = false，variant_selected = equal，locked_reason = kernel_mae_not_better_than_equal
+```
+
+**关键证据不是「差一点」，而是单调性**：`h` 越大（权重越接近均匀）MAE 越小，且单调收敛到 equal 基线。
+即**核加权的最优解就是等权本身**——它在这批数据上没有提供任何等权之外的信息。
+
+**裁定（硬约束）**：
+
+| # | 规则 |
+|---|---|
+| L-1 | `variant_selected` 永久为 `equal`；`pred_kernel` 仅作留档字段，**不得**参与分档、方向、`strength_adjust` |
+| L-2 | `h_used` 仍报（当前 0.50），但语义是「标定得到的最优带宽」，**不代表已启用** |
+| L-3 | 重开条件（全部满足才允许复议）：① 单资产案例 ≥30 段；② 案例池 `sim` 标准差不小于 0.10；③ 三资产以上 kernel MAE 同时优于 equal ≥5% |
+| L-4 | 禁止通过「只对某几个资产开 kernel」「按资产挑 h」等方式局部启用——那是选择性报告 |
+
 **为什么默认等权**：我们单次检索只有 `n=6–12`，核加权会把「相似度排序」放大成近似 one-hot，`n_eff` 掉到 2–3，等于用两个案例下结论。AnEn 敢做邻域平滑是因为它有 30–60 个成员，我们没有这个密度。
 
 **两条硬约束（防刻舟求剑）**
