@@ -270,6 +270,46 @@ function rawTimeline() {
         written_at: '2026-12-21T23:00:00+08:00',
       },
     ],
+    forecast: {
+      horizon_quarters: 4,
+      base_quarter: '2026-Q4',
+      scenario_rule: 'cum_p_turn ≥ 0.5 当季切至 next_phase，否则维持 phase_now',
+      w_eff: null,
+      rows: [
+        {
+          quarter: '2027-Q1',
+          offset: 1,
+          phase: 'active_restock',
+          phase_switched: false,
+          p_turn: 0.3333,
+          cum_p_turn: 0.3333,
+          composite: 0.3447,
+          grades: { US_EQ: 0 },
+          actions: { US_EQ: 'maintain' },
+          pp_range: { US_EQ: [0.0, 0.0] },
+          conditional_pp: { US_EQ: 2, COMM: 1, CRYPTO: -1 },
+          analog_included: false,
+          tier: null,
+          note: 'w_eff=null → 档位保持基准；conditional_pp 为相位切换后的条件 delta（分）',
+        },
+        {
+          quarter: '2027-Q2',
+          offset: 2,
+          phase: 'passive_restock',
+          phase_switched: true,
+          p_turn: 0.0,
+          cum_p_turn: 0.6667,
+          composite: 0.3447,
+          grades: { US_EQ: 0 },
+          actions: { US_EQ: 'maintain' },
+          pp_range: { US_EQ: [0.0, 0.0] },
+          conditional_pp: { US_EQ: 2, COMM: 1, CRYPTO: -1 },
+          analog_included: false,
+          tier: null,
+          note: 'w_eff=null → 档位保持基准；conditional_pp 为相位切换后的条件 delta（分）',
+        },
+      ],
+    },
   };
 }
 
@@ -386,6 +426,24 @@ test('A3c 季度时间线：同季度取 max(rev)，增/减/维持从档位派�
   expect(table.textContent).toContain('US_EQ +1');
   expect(table.textContent).toContain('CRYPTO -1');
   expect(table.textContent).not.toContain('未生成');
+});
+
+test('A3c 未来推演：按季度到一年，相位切换与累计概率可见，档位仍守基准', () => {
+  render(<CycleAnalog />);
+  const fc = screen.getByTestId('analog-timeline-forecast');
+  expect(fc.textContent).toContain('2027-Q1');
+  expect(fc.textContent).toContain('2027-Q2');
+  expect(fc.textContent).toContain('切换');
+  expect(fc.textContent).toContain('67%');
+  expect(fc.textContent).toContain('维持（w_eff=null）');
+  expect(fc.textContent).toContain('US_EQ +2');
+});
+
+test('A3b 类比卡可折叠：summary 显示资产与案例数', () => {
+  render(<CycleAnalog />);
+  const card = screen.getByTestId('analog-case-US_EQ');
+  expect(card.tagName.toLowerCase()).toBe('details');
+  expect(card.querySelector('summary')?.textContent).toContain('2 个历史案例');
 });
 
 test('顶部口径：基准 / 相位（引擎实测）/ 案例年代跨度', () => {

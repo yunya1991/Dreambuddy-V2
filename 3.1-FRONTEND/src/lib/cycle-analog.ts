@@ -206,11 +206,31 @@ export interface AnalogTimelineRow {
   writtenAt: string | null;
 }
 
+export interface AnalogForecastRow {
+  quarter: string | null;
+  offset: number | null;
+  phase: string | null;
+  phaseSwitched: boolean | null;
+  pTurn: number | null;
+  cumPTurn: number | null;
+  composite: number | null;
+  conditionalPp: Record<string, number | null>;
+  note: string | null;
+}
+
+export interface AnalogForecast {
+  horizonQuarters: number | null;
+  baseQuarter: string | null;
+  scenarioRule: string | null;
+  rows: AnalogForecastRow[];
+}
+
 export interface AnalogTimeline {
   schema: string | null;
   asOfQuarter: string | null;
   paramsVersion: string | null;
   rows: AnalogTimelineRow[];
+  forecast: AnalogForecast | null;
 }
 
 export interface AnalogCrossSectionItem {
@@ -401,7 +421,9 @@ export function pickLayerEffect(raw: unknown): AnalogLayerEffect[] {
 export function pickTimeline(raw: unknown): AnalogTimeline | null {
   const t = asRecord(raw);
   const rowsRaw = Array.isArray(t.rows) ? t.rows : [];
-  if (Object.keys(t).length === 0 || rowsRaw.length === 0) return null;
+  const forecastRaw = asRecord(t.forecast);
+  const forecastRowsRaw = Array.isArray(forecastRaw.rows) ? forecastRaw.rows : [];
+  if (Object.keys(t).length === 0 || (rowsRaw.length === 0 && forecastRowsRaw.length === 0)) return null;
   const rows: AnalogTimelineRow[] = rowsRaw.map((item) => {
     const r = asRecord(item);
     const grades: Record<string, number | null> = {};
@@ -437,6 +459,30 @@ export function pickTimeline(raw: unknown): AnalogTimeline | null {
     asOfQuarter: strOrNull(t.as_of_quarter),
     paramsVersion: strOrNull(t.params_version),
     rows: [...latest.values()].sort((a, b) => String(a.quarter ?? '').localeCompare(String(b.quarter ?? ''))),
+    forecast:
+      forecastRowsRaw.length === 0
+        ? null
+        : {
+            horizonQuarters: numOrNull(forecastRaw.horizon_quarters),
+            baseQuarter: strOrNull(forecastRaw.base_quarter),
+            scenarioRule: strOrNull(forecastRaw.scenario_rule),
+            rows: forecastRowsRaw.map((item) => {
+              const r = asRecord(item);
+              const conditionalPp: Record<string, number | null> = {};
+              for (const [k, v] of Object.entries(asRecord(r.conditional_pp))) conditionalPp[k] = numOrNull(v);
+              return {
+                quarter: strOrNull(r.quarter),
+                offset: numOrNull(r.offset),
+                phase: strOrNull(r.phase),
+                phaseSwitched: boolOrNull(r.phase_switched),
+                pTurn: numOrNull(r.p_turn),
+                cumPTurn: numOrNull(r.cum_p_turn),
+                composite: numOrNull(r.composite),
+                conditionalPp,
+                note: strOrNull(r.note),
+              };
+            }),
+          },
   };
 }
 

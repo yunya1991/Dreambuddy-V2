@@ -7,6 +7,8 @@
 - 幂等：同 quarter + 同 run_hash 重跑整体 no-op，不写盘。
 - 不回溯：类比项依赖当期五维快照，历史季度无法事后重算 → 只写当期一行，禁止伪造历史行。
 - 不补造：tilt 缺失或字段缺失输出 {} / 0 / null，不编默认档位。
+- forecast：未来 N 个季度的按季度推演，每次运行重建（不 append、不进 rows、不进 run_hash）；
+  w_eff=null 时档位照抄当期基准（grades/actions/pp_range），不把 conditional_pp 换算成档位。
 """
 
 from __future__ import annotations
@@ -33,6 +35,19 @@ NOTE = (
 )
 NOTE_NO_TILT = "；allocation_tilt 缺失：grades/actions/pp_range 留空（不补造）"
 POLICY = {"append_only": True, "idempotent_key": "quarter+run_hash", "rewrite_forbidden": True}
+
+# forecast（未来季度推演）口径
+DEFAULT_HORIZON = 4
+MAX_HORIZON = 8
+TURN_THRESHOLD = 0.5
+SCENARIO_RULE = (
+    "cum_p_turn ≥ 0.5 当季切至 next_phase，否则维持 phase_now；"
+    "概率取自 kitchin.probability.quarter_offset"
+)
+FORECAST_NOTE = (
+    "w_eff=null → 档位保持基准；conditional_pp 为相位切换后的条件 delta（分），"
+    "未乘权重、不是 pp、不是档位"
+)
 
 
 def now_iso() -> str:
@@ -79,9 +94,8 @@ def pick_tier(items: list[dict]) -> str | None:
     return min((t for t in counts if counts[t] == top), key=lambda t: TIER_ORDER[t])
 
 
-def build_row(alloc: dict, predict: dict, *, written_at: str) -> dict:
-    """当期一行；rev/supersedes_rev 由 merge_rows 填。"""
-    items = tilt_items(predict)
+def tilt_snapshot(items: list[dict] | None) -> tuple[dict, dict, dict]:
+    """tilt 列表 → (grades, actions, pp_range)；缺字段输出 0 / None / [0,0]，不补造。"""
     grades: dict[str, int] = {}
     actions: dict[str, str | None] = {}
     pp_range: dict[str, list[float]] = {}
@@ -96,6 +110,13 @@ def build_row(alloc: dict, predict: dict, *, written_at: str) -> dict:
             if isinstance(pp, list) and len(pp) == 2
             else [0.0, 0.0]
         )
+    return grades, actions, pp_range
+
+
+def build_row(alloc: dict, predict: dict, *, written_at: str) -> dict:
+    """当期一行；rev/supersedes_rev 由 merge_rows 填。"""
+    items = tilt_items(predict)
+    grades, actions, pp_range = tilt_snapshot(items)
     row = {
         "quarter": alloc.get("as_of_quarter"),
         "rev": None,
@@ -145,12 +166,126 @@ def merge_rows(old_rows: list[dict], row: dict) -> tuple[list[dict], bool]:
     return [*old_rows, row], True
 
 
+def quarter_add(base: str | None, offset: int) -> str | None:
+    """季度递推：'2026-Q4' + 1 → '2027-Q1'（跨年正确）；无法解析返回 None。"""
+    if not isinstance(base, str):
+        return None
+    parts = base.strip().upper().split("-")
+    if len(parts) != 2:
+        return None
+    year_txt, q_txt = parts[0].strip(), parts[1].strip()
+    if len(q_txt) != 2 or q_txt[0] != "Q" or q_txt[1] not in "1234" or not year_txt.isdigit():
+        return None
+    idx = int(year_txt) * 4 + (int(q_txt[1]) - 1) + offset
+    return f"{idx // 4}-Q{idx % 4 + 1}"
+
+
+def kitchin_block(predict: dict) -> dict:
+    return (predict.get("predictions") or {}).get("kitchin") or {}
+
+
+def probability_by_offset(predict: dict) -> dict[int, dict]:
+    """kitchin.probability.quarter_offset → {q: 概率行}。"""
+    rows = (kitchin_block(predict).get("probability") or {}).get("quarter_offset")
+    if not isinstance(rows, list):
+        return {}
+    out: dict[int, dict] = {}
+    for it in rows:
+        if not isinstance(it, dict):
+            continue
+        q = it.get("q")
+        if isinstance(q, int) and not isinstance(q, bool):
+            out[q] = it
+    return out
+
+
+def conditional_pp_map(predict: dict) -> dict | None:
+    """allocation_tilt.conditional_view（asset→分）原样透传；缺失返回 None。"""
+    view = (predict.get("allocation_tilt") or {}).get("conditional_view")
+    if not isinstance(view, dict):
+        return None
+    keep = {
+        asset: val
+        for asset, val in view.items()
+        if isinstance(val, (int, float)) and not isinstance(val, bool)
+    }
+    return keep or None
+
+
+def num_or_none(val) -> float | None:
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return float(val)
+    return None
+
+
+def scenario_phase(
+    cum_p_turn: float | None, phase_now: str | None, next_phase: str | None
+) -> tuple[str | None, bool]:
+    """scenario_rule：cum_p_turn ≥ 0.5 切至 next_phase，否则维持 phase_now。"""
+    if cum_p_turn is not None and cum_p_turn >= TURN_THRESHOLD and next_phase:
+        return next_phase, True
+    return phase_now, False
+
+
+def build_forecast(alloc: dict, predict: dict, *, horizon: int) -> dict | None:
+    """未来 horizon 个季度推演；base_quarter 无法解析 → None（rows 逻辑不受影响）。"""
+    base_quarter = quarter_add(alloc.get("as_of_quarter"), 0)
+    if base_quarter is None:
+        return None
+    kitchin = kitchin_block(predict)
+    phase_now = kitchin.get("phase_now")
+    next_phase = (kitchin.get("turn") or {}).get("next_phase")
+    probs = probability_by_offset(predict)
+    grades, actions, pp_range = tilt_snapshot(tilt_items(predict))
+    conditional_pp = conditional_pp_map(predict)
+    composite = (predict.get("factors_now") or {}).get("composite")
+    rows: list[dict] = []
+    for offset in range(1, horizon + 1):
+        prob = probs.get(offset) or {}
+        p_turn = num_or_none(prob.get("p_turn"))
+        cum_p_turn = num_or_none(prob.get("cum_p_turn"))
+        phase, switched = scenario_phase(cum_p_turn, phase_now, next_phase)
+        note = FORECAST_NOTE
+        if not prob:
+            note = (
+                f"{FORECAST_NOTE}；q={offset} 概率缺失：phase 维持 phase_now，"
+                "p_turn/cum_p_turn 记 null"
+            )
+        rows.append(
+            {
+                "quarter": quarter_add(base_quarter, offset),
+                "offset": offset,
+                "phase": phase,
+                "phase_switched": switched,
+                "p_turn": p_turn,
+                "cum_p_turn": cum_p_turn,
+                "composite": composite,
+                "grades": dict(grades),
+                "actions": dict(actions),
+                "pp_range": {asset: list(rng) for asset, rng in pp_range.items()},
+                "conditional_pp": dict(conditional_pp) if conditional_pp else None,
+                "analog_included": False,
+                "tier": None,
+                "note": note,
+            }
+        )
+    return {
+        "horizon_quarters": horizon,
+        "base_quarter": base_quarter,
+        "scenario_rule": SCENARIO_RULE,
+        "w_eff": (predict.get("allocation_tilt") or {}).get("w_eff"),
+        "rows": rows,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--alloc", default=str(DEFAULT_ALLOC))
     ap.add_argument("--predict", default=str(DEFAULT_PREDICT))
     ap.add_argument("--out", default=str(DEFAULT_OUT))
+    ap.add_argument("--horizon-quarters", type=int, default=DEFAULT_HORIZON)
     args = ap.parse_args(argv)
+    horizon = max(0, min(int(args.horizon_quarters), MAX_HORIZON))
 
     alloc = load_json(Path(args.alloc))
     predict = load_json(Path(args.predict))
@@ -167,32 +302,53 @@ def main(argv: list[str] | None = None) -> int:
 
     row = build_row(alloc, predict, written_at=now_iso())
     rows, changed = merge_rows(old_rows, row)
+    forecast = build_forecast(alloc, predict, horizon=horizon)
+    payload = {
+        "schema": SCHEMA,
+        "generated_at": row["written_at"],
+        "as_of_quarter": alloc.get("as_of_quarter"),
+        "params_version": predict.get("params_version"),
+        "policy": POLICY,
+        "forecast": forecast,
+        "rows": rows,
+    }
     if not changed:
+        if old.get("forecast") == forecast:
+            print(
+                json.dumps(
+                    {
+                        "status": "noop",
+                        "quarter": row["quarter"],
+                        "reason": "same_quarter_same_run_hash",
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            return 0
+        # rows 无变化但 forecast 有变化（forecast 不进 run_hash）→ 只刷新 forecast 段
+        atomic_write_json(out_path, payload)
         print(
             json.dumps(
                 {
-                    "status": "noop",
+                    "status": "forecast_refreshed",
                     "quarter": row["quarter"],
-                    "reason": "same_quarter_same_run_hash",
+                    "rows": len(rows),
+                    "forecast_rows": len((forecast or {}).get("rows") or []),
                 },
                 ensure_ascii=False,
             )
         )
         return 0
-    atomic_write_json(
-        out_path,
-        {
-            "schema": SCHEMA,
-            "generated_at": row["written_at"],
-            "as_of_quarter": alloc.get("as_of_quarter"),
-            "params_version": predict.get("params_version"),
-            "policy": POLICY,
-            "rows": rows,
-        },
-    )
+    atomic_write_json(out_path, payload)
     print(
         json.dumps(
-            {"status": "written", "quarter": row["quarter"], "rev": row["rev"], "rows": len(rows)},
+            {
+                "status": "written",
+                "quarter": row["quarter"],
+                "rev": row["rev"],
+                "rows": len(rows),
+                "forecast_rows": len((forecast or {}).get("rows") or []),
+            },
             ensure_ascii=False,
         )
     )

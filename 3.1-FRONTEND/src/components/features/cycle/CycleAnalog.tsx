@@ -23,6 +23,7 @@ import {
   type AnalogAssetRow,
   type AnalogCase,
   type AnalogCrossSection,
+  type AnalogForecast,
   type AnalogLayerEffect,
   type AnalogTimelineRow,
 } from '@/lib/cycle-analog';
@@ -202,16 +203,24 @@ function AnalogCard({
     );
   }
   return (
-    <div data-testid={`${testIdPrefix}-${row.asset}`} className="rounded-lg border border-slate-800 bg-slate-950/40 p-2.5">
-      <div className="flex flex-wrap items-baseline justify-between gap-1.5">
-        <div className="text-[12px] font-semibold text-slate-200">
-          {row.asset} <span className="ml-1 text-[10px] font-normal text-slate-500">{CLASS_LABEL[row.asset] ?? '—'}</span>
-        </div>
-        <div className="flex gap-1">
+    <details
+      data-testid={`${testIdPrefix}-${row.asset}`}
+      className="rounded-lg border border-slate-800 bg-slate-950/40 p-2.5"
+    >
+      <summary className="flex cursor-pointer flex-wrap items-baseline justify-between gap-1.5">
+        <span className="text-[12px] font-semibold text-slate-200">
+          {row.asset}{' '}
+          <span className="ml-1 text-[10px] font-normal text-slate-500">{CLASS_LABEL[row.asset] ?? '—'}</span>
+        </span>
+        <span className="flex flex-wrap items-center gap-1">
           <Badge text={row.label ?? '无方向'} tone={ANALOG_LABEL_TONE[row.label ?? '无方向']} />
           <Badge text={ANALOG_TIER_LABEL[row.tier ?? ''] ?? '未评估'} tone={tierTone(row.tier)} />
-        </div>
-      </div>
+          <span className="text-[10px] text-slate-500">
+            {row.analogs.length > 0 ? `${row.analogs.length} 个历史案例` : '无逐案明细'} · 展开
+          </span>
+        </span>
+      </summary>
+      <div className="mt-1.5">
 
       {row.analogs.length > 0 ? (
         <div className="mt-2" data-testid={`${testIdPrefix}-${row.asset}-cases`}>
@@ -299,7 +308,8 @@ function AnalogCard({
       {row.analogs.length === 0 ? (
         <div className="mt-1 text-[10px] text-slate-600">产物未输出逐案明细（analogs[]）→ 只展示池级统计，不补造单案</div>
       ) : null}
-    </div>
+      </div>
+    </details>
   );
 }
 
@@ -412,10 +422,12 @@ function LayerEffectTable({ rows }: { rows: AnalogLayerEffect[] }) {
 /** A3c 季度配额时间线：同季度只取 max(rev)，历史行不回写 */
 function TimelineTable({
   rows,
+  forecast,
   asOfQuarter,
   paramsVersion,
 }: {
   rows: AnalogTimelineRow[];
+  forecast: AnalogForecast | null;
   asOfQuarter: string | null;
   paramsVersion: string | null;
 }) {
@@ -475,6 +487,67 @@ function TimelineTable({
       <div className="mt-1 text-[10px] text-slate-600">
         {rows[rows.length - 1]?.note ?? '档位为相对基准的档，不含绝对仓位；缺失字段显示「—」，不补造。'}
       </div>
+
+      {forecast && forecast.rows.length > 0 ? (
+        <div className="mt-3 border-t border-slate-800 pt-2" data-testid="analog-timeline-forecast">
+          <div className="text-[10.5px] text-slate-500">
+            未来 {forecast.horizonQuarters ?? forecast.rows.length} 个季度推演（基准 {forecast.baseQuarter ?? '—'}）｜
+            {forecast.scenarioRule ?? '相位按转向概率推进'}
+          </div>
+          <table className="mt-1 w-full text-[10.5px]">
+            <thead>
+              <tr className="text-slate-500">
+                <th className="py-1 pr-2 text-left font-normal">季度</th>
+                <th className="py-1 pr-2 text-left font-normal">相位（场景）</th>
+                <th className="py-1 pr-2 text-right font-normal">当季转向</th>
+                <th className="py-1 pr-2 text-right font-normal">累计</th>
+                <th className="py-1 pr-2 text-right font-normal">综合分</th>
+                <th className="py-1 pr-2 text-left font-normal">档位</th>
+                <th className="py-1 text-right font-normal">条件 delta（分）</th>
+              </tr>
+            </thead>
+            <tbody>
+              {forecast.rows.map((row) => {
+                const cond = Object.entries(row.conditionalPp)
+                  .filter((e): e is [string, number] => e[1] !== null)
+                  .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+                  .slice(0, 3);
+                return (
+                  <tr key={`fc-${row.quarter}`} className="border-t border-slate-800/70">
+                    <td className="py-1 pr-2 font-mono text-slate-300">
+                      {row.quarter ?? '—'}
+                      <span className="ml-1 rounded border border-sky-500/40 bg-sky-500/10 px-1 text-[9px] text-sky-300">
+                        推演
+                      </span>
+                    </td>
+                    <td className="py-1 pr-2 text-slate-400">
+                      {PHASE_LABEL[row.phase ?? ''] ?? row.phase ?? '—'}
+                      {row.phaseSwitched ? <span className="ml-1 text-[9.5px] text-amber-300">切换</span> : null}
+                    </td>
+                    <td className="py-1 pr-2 text-right font-mono text-slate-400">
+                      {row.pTurn === null ? '—' : `${(row.pTurn * 100).toFixed(0)}%`}
+                    </td>
+                    <td className="py-1 pr-2 text-right font-mono text-slate-400">
+                      {row.cumPTurn === null ? '—' : `${(row.cumPTurn * 100).toFixed(0)}%`}
+                    </td>
+                    <td className="py-1 pr-2 text-right font-mono text-slate-400">{num(row.composite, 3)}</td>
+                    <td className="py-1 pr-2 text-slate-500">维持（w_eff=null）</td>
+                    <td className="py-1 text-right font-mono text-slate-400">
+                      {cond.length === 0
+                        ? '—'
+                        : cond.map(([k, v]) => `${k} ${v > 0 ? '+' : ''}${v}`).join(' · ')}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <div className="mt-1 text-[10px] text-slate-600">
+            {forecast.rows[forecast.rows.length - 1]?.note ??
+              '推演行只推进相位场景与条件 delta，档位仍守基准；条件 delta 是相位切换后的分值差，不是 pp、不是档位。'}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -750,6 +823,7 @@ export function CycleAnalog() {
         ) : (
           <TimelineTable
             rows={view.timeline.rows}
+            forecast={view.timeline.forecast}
             asOfQuarter={view.timeline.asOfQuarter}
             paramsVersion={view.timeline.paramsVersion}
           />
