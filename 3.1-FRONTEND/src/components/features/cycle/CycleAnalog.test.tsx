@@ -30,6 +30,7 @@ function rawPredict() {
     mode: 'live',
     status: 'ok',
     quality: { similarity_mode: 'phase_pool_only', warnings: ['disagreement_high'] },
+    predictions: { kitchin: { phase_now: 'active_restock', phase_since: '2024-05', elapsed_months: 31 } },
     data_gaps: ['yfinance 行业 ETF 与龙头尚未采集（PLAN-64 V0）'],
     disclaimer: '预测为概率陈述，非交易指令',
     factors_now: {
@@ -271,11 +272,25 @@ test('四态图例：命中计数来自产物字段（截面 = 板块+龙头条�
   expect(text).toMatch(/样本不足\s*1/);
 });
 
-test('A3a 尾部：板块/龙头池以截面行呈现，明确不给档位', () => {
+test('A3a 单列表：板块/龙头与 8 大类同结构混排，截面行不给档位', () => {
   render(<CycleAnalog />);
-  expect(screen.getByTestId('analog-pool-sector').textContent).toContain('XLE');
-  expect(screen.getByTestId('analog-pool-sector').textContent).toContain('不给方向与档位');
-  expect(screen.getByTestId('analog-pool-leader').textContent).toContain('ANET');
+  const sector = screen.getByTestId('analog-pool-row-XLE');
+  expect(sector.textContent).toContain('美股板块');
+  expect(sector.textContent).toContain('截面');
+  expect(sector.textContent).toContain('不给方向与档位');
+  expect(screen.getByTestId('analog-pool-row-ANET').textContent).toContain('龙头池');
+  // 完整截面表在审计折叠内
+  expect(screen.getByTestId('analog-sector-table').textContent).toContain('XLE');
+  expect(screen.getByTestId('analog-leader-table').textContent).toContain('ANET');
+});
+
+test('顶部口径：基准 / 相位（引擎实测）/ 案例年代跨度', () => {
+  render(<CycleAnalog />);
+  const phase = screen.getByTestId('analog-phase').textContent ?? '';
+  expect(phase).toContain('引擎实测');
+  expect(phase).toContain('主动补库');
+  expect(phase).toContain('since 2024-05');
+  expect(phase).toContain('已 31 月');
 });
 
 test('A3b2 大周期制约：产物缺失即灰显，不补造约束系数', () => {
