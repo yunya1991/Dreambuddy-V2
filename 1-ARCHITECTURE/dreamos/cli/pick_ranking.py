@@ -757,14 +757,14 @@ def apply_quota(scored: List[dict]) -> List[dict]:
             picked.append(clone)
             seen.add(item["symbol"])
             taken += 1
-    # 补齐：跨品类按分数取，不足门槛的标 below_threshold
+    # 补齐：跨品类按分数取；只有分数不足门槛的才标 below_threshold（配额挤出不算）
     for item in ordered:
         if len(picked) >= TOP_N:
             break
         if item["symbol"] in seen:
             continue
         clone = dict(item)
-        clone["below_threshold"] = True
+        clone["below_threshold"] = item["norm_score"] < min_score_for(item)
         picked.append(clone)
         seen.add(item["symbol"])
     picked.sort(key=lambda x: x["norm_score"], reverse=True)

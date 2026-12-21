@@ -204,7 +204,8 @@ def test_quota_is_six_two_two():
     # 正式席 index6/crypto2/commodity1，空席由补齐位顶上（共 10 条）
     assert counts == {"index": 7, "crypto": 2, "commodity": 1}
     assert len(ranked) == 10
-    assert sum(1 for item in ranked if item["below_threshold"]) == 1
+    # 补齐位那条是 8.4 分（高于门槛），不应标 below_threshold
+    assert sum(1 for item in ranked if item["below_threshold"]) == 0
 
 
 def test_backfill_marks_low_scores():
