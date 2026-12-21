@@ -260,117 +260,117 @@
     "method": "cross_section",
     "rank_by": "ret_6m",
     "n": 11,
-    "n_scored": 0,
+    "n_scored": 11,
     "items": [
       {
-        "ticker": "XLK",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
         "ticker": "XLE",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
-        "ticker": "XLB",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
-        "ticker": "XLI",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
+        "source": "yahoo_long",
+        "months": 337,
+        "ret_3m": -0.0239,
+        "ret_6m": 0.1287,
+        "ret_12m": 0.3146,
+        "tier": "experimental",
+        "rank": 1
       },
       {
         "ticker": "XLV",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
-        "ticker": "XLF",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
-        "ticker": "XLU",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
+        "source": "yahoo_long",
+        "months": 337,
+        "ret_3m": 0.0555,
+        "ret_6m": 0.1191,
+        "ret_12m": 0.1522,
+        "tier": "experimental",
+        "rank": 2
       },
       {
         "ticker": "XLP",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
-        "ticker": "XLY",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
+        "source": "yahoo_long",
+        "months": 337,
+        "ret_3m": 0.1007,
+        "ret_6m": 0.0771,
+        "ret_12m": 0.1567,
+        "tier": "experimental",
+        "rank": 3
       },
       {
         "ticker": "XLC",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
+        "source": "yahoo_long",
+        "months": 103,
+        "ret_3m": 0.0269,
+        "ret_6m": 0.0654,
+        "ret_12m": -0.0231,
         "tier": "insufficient",
-        "rank": null
+        "rank": 4
+      },
+      {
+        "ticker": "XLF",
+        "source": "yahoo_long",
+        "months": 337,
+        "ret_3m": 0.0279,
+        "ret_6m": 0.0275,
+        "ret_12m": 0.0147,
+        "tier": "experimental",
+        "rank": 5
+      },
+      {
+        "ticker": "XLY",
+        "source": "yahoo_long",
+        "months": 337,
+        "ret_3m": 0.078,
+        "ret_6m": 0.0055,
+        "ret_12m": -0.0085,
+        "tier": "experimental",
+        "rank": 6
+      },
+      {
+        "ticker": "XLB",
+        "source": "yahoo_long",
+        "months": 337,
+        "ret_3m": 0.0053,
+        "ret_6m": -0.0329,
+        "ret_12m": 0.0894,
+        "tier": "experimental",
+        "rank": 7
+      },
+      {
+        "ticker": "XLU",
+        "source": "yahoo_long",
+        "months": 337,
+        "ret_3m": 0.0857,
+        "ret_6m": -0.0464,
+        "ret_12m": 0.0272,
+        "tier": "experimental",
+        "rank": 8
+      },
+      {
+        "ticker": "XLI",
+        "source": "yahoo_long",
+        "months": 337,
+        "ret_3m": -0.006,
+        "ret_6m": -0.107,
+        "ret_12m": 0.0756,
+        "tier": "experimental",
+        "rank": 9
+      },
+      {
+        "ticker": "XLK",
+        "source": "yahoo_long",
+        "months": 337,
+        "ret_3m": -0.1513,
+        "ret_6m": -0.123,
+        "ret_12m": 0.1596,
+        "tier": "experimental",
+        "rank": 10
       },
       {
         "ticker": "COPX",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
+        "source": "yahoo_long",
+        "months": 201,
+        "ret_3m": -0.3284,
+        "ret_6m": -0.2327,
+        "ret_12m": -0.1596,
+        "tier": "experimental",
+        "rank": 11
       }
     ],
     "note": "截面排序只表示相对强弱，不构成方向预测（同相位样本不足，禁止给 pred）"
@@ -380,207 +380,207 @@
     "method": "cross_section",
     "rank_by": "ret_6m",
     "n": 20,
-    "n_scored": 1,
+    "n_scored": 20,
     "items": [
       {
-        "ticker": "AMD",
+        "ticker": "ANET",
         "source": "yahoo_long",
-        "months": 10,
-        "ret_3m": -0.1869,
-        "ret_6m": -0.081,
-        "ret_12m": null,
-        "tier": "insufficient",
+        "months": 151,
+        "ret_3m": 0.1053,
+        "ret_6m": 0.2863,
+        "ret_12m": 0.546,
+        "tier": "experimental",
         "rank": 1
       },
       {
-        "ticker": "NVDA",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
-        "ticker": "MSFT",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
-        "ticker": "AAPL",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
-        "ticker": "GOOGL",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
-        "ticker": "AMZN",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
         "ticker": "META",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
-        "ticker": "TSLA",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
-        "ticker": "AVGO",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
-        "ticker": "MU",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
-        "ticker": "ANET",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
-        "ticker": "FCX",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
-        "ticker": "AA",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
-        "ticker": "NEM",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
-        "ticker": "VST",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
-        "ticker": "CEG",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
-        "ticker": "LLY",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
-      },
-      {
-        "ticker": "XOM",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
+        "source": "yahoo_long",
+        "months": 176,
+        "ret_3m": -0.0169,
+        "ret_6m": 0.2365,
+        "ret_12m": 0.0797,
+        "tier": "experimental",
+        "rank": 2
       },
       {
         "ticker": "CVX",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
+        "source": "yahoo_long",
+        "months": 780,
+        "ret_3m": -0.0097,
+        "ret_6m": 0.2076,
+        "ret_12m": 0.3104,
+        "tier": "experimental",
+        "rank": 3
+      },
+      {
+        "ticker": "MSFT",
+        "source": "yahoo_long",
+        "months": 490,
+        "ret_3m": -0.1241,
+        "ret_6m": 0.1962,
+        "ret_12m": -0.059,
+        "tier": "experimental",
+        "rank": 4
+      },
+      {
+        "ticker": "AAPL",
+        "source": "yahoo_long",
+        "months": 553,
+        "ret_3m": 0.0149,
+        "ret_6m": 0.1563,
+        "ret_12m": 0.2205,
+        "tier": "experimental",
+        "rank": 5
+      },
+      {
+        "ticker": "XOM",
+        "source": "yahoo_long",
+        "months": 780,
+        "ret_3m": -0.047,
+        "ret_6m": 0.1338,
+        "ret_12m": 0.2748,
+        "tier": "experimental",
+        "rank": 6
+      },
+      {
+        "ticker": "NEM",
+        "source": "yahoo_long",
+        "months": 562,
+        "ret_3m": -0.0807,
+        "ret_6m": 0.1324,
+        "ret_12m": 0.0699,
+        "tier": "experimental",
+        "rank": 7
+      },
+      {
+        "ticker": "AMZN",
+        "source": "yahoo_long",
+        "months": 356,
+        "ret_3m": 0.0593,
+        "ret_6m": 0.1037,
+        "ret_12m": 0.1357,
+        "tier": "experimental",
+        "rank": 8
+      },
+      {
+        "ticker": "CEG",
+        "source": "yahoo_long",
+        "months": 60,
+        "ret_3m": 0.076,
+        "ret_6m": 0.1001,
+        "ret_12m": -0.2494,
         "tier": "insufficient",
-        "rank": null
+        "rank": 9
+      },
+      {
+        "ticker": "LLY",
+        "source": "yahoo_long",
+        "months": 655,
+        "ret_3m": 0.1291,
+        "ret_6m": 0.0946,
+        "ret_12m": 0.2078,
+        "tier": "experimental",
+        "rank": 10
+      },
+      {
+        "ticker": "AVGO",
+        "source": "yahoo_long",
+        "months": 209,
+        "ret_3m": 0.1075,
+        "ret_6m": 0.0364,
+        "ret_12m": 0.1276,
+        "tier": "experimental",
+        "rank": 11
+      },
+      {
+        "ticker": "TSLA",
+        "source": "yahoo_long",
+        "months": 199,
+        "ret_3m": 0.1031,
+        "ret_6m": -0.067,
+        "ret_12m": -0.134,
+        "tier": "experimental",
+        "rank": 12
+      },
+      {
+        "ticker": "VST",
+        "source": "yahoo_long",
+        "months": 123,
+        "ret_3m": 0.0109,
+        "ret_6m": -0.1243,
+        "ret_12m": -0.1384,
+        "tier": "experimental",
+        "rank": 13
+      },
+      {
+        "ticker": "AMD",
+        "source": "yahoo_long",
+        "months": 562,
+        "ret_3m": -0.1764,
+        "ret_6m": -0.1246,
+        "ret_12m": 0.8732,
+        "tier": "experimental",
+        "rank": 14
+      },
+      {
+        "ticker": "FCX",
+        "source": "yahoo_long",
+        "months": 378,
+        "ret_3m": -0.3167,
+        "ret_6m": -0.2071,
+        "ret_12m": 0.0112,
+        "tier": "experimental",
+        "rank": 15
+      },
+      {
+        "ticker": "GOOGL",
+        "source": "yahoo_long",
+        "months": 269,
+        "ret_3m": -0.1965,
+        "ret_6m": -0.2337,
+        "ret_12m": -0.0998,
+        "tier": "experimental",
+        "rank": 16
+      },
+      {
+        "ticker": "NVDA",
+        "source": "yahoo_long",
+        "months": 336,
+        "ret_3m": -0.4791,
+        "ret_6m": -0.3457,
+        "ret_12m": -0.2742,
+        "tier": "experimental",
+        "rank": 17
+      },
+      {
+        "ticker": "MU",
+        "source": "yahoo_long",
+        "months": 511,
+        "ret_3m": -0.2781,
+        "ret_6m": -0.3584,
+        "ret_12m": 1.0393,
+        "tier": "experimental",
+        "rank": 18
+      },
+      {
+        "ticker": "AA",
+        "source": "yahoo_long",
+        "months": 780,
+        "ret_3m": -0.1482,
+        "ret_6m": -0.3626,
+        "ret_12m": -0.3783,
+        "tier": "experimental",
+        "rank": 19
       },
       {
         "ticker": "CAT",
-        "source": null,
-        "months": 0,
-        "ret_3m": null,
-        "ret_6m": null,
-        "ret_12m": null,
-        "tier": "insufficient",
-        "rank": null
+        "source": "yahoo_long",
+        "months": 780,
+        "ret_3m": -0.3481,
+        "ret_6m": -0.6188,
+        "ret_12m": 0.0054,
+        "tier": "experimental",
+        "rank": 20
       }
     ],
     "note": "截面排序只表示相对强弱，不构成方向预测（同相位样本不足，禁止给 pred）"
@@ -623,133 +623,163 @@
   "h_calibration": {
     "h_used": 0.5,
     "h_calibrated": true,
-    "n_eff_median": 4.972,
-    "cv_mae": 0.148208,
-    "equal_baseline_mae": 0.145189,
+    "n_eff_median": 4.969,
+    "cv_mae": 0.091185,
+    "equal_baseline_mae": 0.091037,
     "kernel_admissible": false,
     "variant_selected": "equal",
     "locked_reason": "kernel_mae_not_better_than_equal",
     "candidates_evaluated": [
       {
         "h": 0.1,
-        "folds_used": 6,
-        "mae": 0.164283,
-        "n_eff_median": 4.309
+        "folds_used": 34,
+        "mae": 0.092645,
+        "n_eff_median": 4.174
       },
       {
         "h": 0.15,
-        "folds_used": 6,
-        "mae": 0.156872,
-        "n_eff_median": 4.681
+        "folds_used": 34,
+        "mae": 0.09184,
+        "n_eff_median": 4.624
       },
       {
         "h": 0.2,
-        "folds_used": 6,
-        "mae": 0.153529,
-        "n_eff_median": 4.821
+        "folds_used": 34,
+        "mae": 0.091526,
+        "n_eff_median": 4.791
       },
       {
         "h": 0.25,
-        "folds_used": 6,
-        "mae": 0.151652,
-        "n_eff_median": 4.886
+        "folds_used": 34,
+        "mae": 0.091397,
+        "n_eff_median": 4.868
       },
       {
         "h": 0.35,
-        "folds_used": 6,
-        "mae": 0.149633,
-        "n_eff_median": 4.942
+        "folds_used": 34,
+        "mae": 0.091268,
+        "n_eff_median": 4.934
       },
       {
         "h": 0.5,
-        "folds_used": 6,
-        "mae": 0.148208,
-        "n_eff_median": 4.972
+        "folds_used": 34,
+        "mae": 0.091185,
+        "n_eff_median": 4.969
       }
     ],
     "reason": "feasible_n_eff_band",
     "mode": "per_asset",
-    "n_cases": 6,
-    "folds": 6,
+    "n_cases": 34,
+    "folds": 34,
     "assets": [
-      "COMM"
+      "BOND",
+      "CN_EQ",
+      "COMM",
+      "GOLD",
+      "US_EQ",
+      "US_SEC"
     ],
     "horizon_months": 6,
     "truncation": "none"
   },
   "case_library": {
-    "n_cases": 6,
-    "n_raw": 7,
+    "n_cases": 34,
+    "n_raw": 40,
     "assets_without_proxy": [
-      "US_EQ",
-      "US_SEC",
-      "GOLD",
-      "BOND",
-      "CN_EQ",
       "CRYPTO",
       "CASH"
     ],
-    "excluded_opposite_direction": 3,
+    "excluded_opposite_direction": 18,
     "horizon_months": 6,
     "period_months": 57.59,
     "now_age_months": 31,
     "dedup_rule": "同年同资产只留 sim 最高",
     "sim_breakdown": {
       "dims": {
-        "mean": 0.818,
-        "std": 0.0547
+        "mean": 0.8191,
+        "std": 0.052
       },
       "phase_ring": {
-        "mean": 0.4154,
-        "std": 0.1749
+        "mean": 0.4076,
+        "std": 0.1633
       },
       "dir_strength": {
-        "mean": 0.8519,
-        "std": 0.0726
+        "mean": 0.8494,
+        "std": 0.0684
       },
       "cycle_gap": {
-        "mean": 0.9026,
-        "std": 0.0292
+        "mean": 0.9013,
+        "std": 0.0272
       }
     },
     "sim_variance_ok": true
   },
   "analog_assets": {
     "US_EQ": {
-      "grade_analog": 0,
-      "label": "无方向",
-      "reason": "insufficient_case",
-      "n": 0,
-      "n_eff": 0.0,
-      "pred_equal": null,
-      "pred_kernel": null,
-      "pred_selected": null,
+      "n": 6,
+      "n_eff": 5.968,
+      "pred_equal": 0.059382,
+      "pred_kernel": 0.058347,
+      "pred_selected": 0.059382,
       "variant_selected": "equal",
       "h_used": 0.5,
-      "w_win": null,
-      "pool_equal_median": null,
-      "strength_adjust": null,
-      "band80": null,
-      "sigma_h": null,
-      "single_source": false
+      "w_win": 0.8299,
+      "pool_equal_median": 0.047636,
+      "strength_adjust": 0.011746,
+      "band80": {
+        "q10": -0.01639604055822628,
+        "q90": 0.1595035500543832,
+        "interpretation": "案例分散度，非预测置信区间"
+      },
+      "tier": "experimental",
+      "grade_analog": 1,
+      "label": "中",
+      "direction": "long",
+      "reason": "mid",
+      "sigma_h": 0.092818,
+      "horizon_months": 6,
+      "single_source": false,
+      "sample_months": [
+        "2004-01",
+        "2005-12",
+        "2007-01",
+        "2010-09",
+        "2012-09",
+        "2013-07"
+      ]
     },
     "US_SEC": {
-      "grade_analog": 0,
-      "label": "无方向",
-      "reason": "insufficient_case",
-      "n": 0,
-      "n_eff": 0.0,
-      "pred_equal": null,
-      "pred_kernel": null,
-      "pred_selected": null,
+      "n": 6,
+      "n_eff": 5.968,
+      "pred_equal": 0.039011,
+      "pred_kernel": 0.037806,
+      "pred_selected": 0.039011,
       "variant_selected": "equal",
       "h_used": 0.5,
-      "w_win": null,
-      "pool_equal_median": null,
-      "strength_adjust": null,
-      "band80": null,
-      "sigma_h": null,
-      "single_source": false
+      "w_win": 0.673,
+      "pool_equal_median": 0.034086,
+      "strength_adjust": 0.004926,
+      "band80": {
+        "q10": -0.10995138020110724,
+        "q90": 0.1649539694040207,
+        "interpretation": "案例分散度，非预测置信区间"
+      },
+      "tier": "experimental",
+      "grade_analog": 0,
+      "label": "无方向",
+      "direction": "none",
+      "reason": "signal_below_half_sigma",
+      "sigma_h": 0.099814,
+      "horizon_months": 6,
+      "single_source": false,
+      "sample_months": [
+        "2004-01",
+        "2005-12",
+        "2007-01",
+        "2010-09",
+        "2012-09",
+        "2013-07"
+      ]
     },
     "COMM": {
       "n": 6,
@@ -785,58 +815,101 @@
       ]
     },
     "GOLD": {
-      "grade_analog": 0,
-      "label": "无方向",
-      "reason": "insufficient_case",
-      "n": 0,
-      "n_eff": 0.0,
-      "pred_equal": null,
-      "pred_kernel": null,
-      "pred_selected": null,
+      "n": 5,
+      "n_eff": 4.969,
+      "pred_equal": 0.021011,
+      "pred_kernel": 0.020569,
+      "pred_selected": 0.021011,
       "variant_selected": "equal",
       "h_used": 0.5,
-      "w_win": null,
-      "pool_equal_median": null,
-      "strength_adjust": null,
-      "band80": null,
-      "sigma_h": null,
-      "single_source": false
+      "w_win": 0.5854,
+      "pool_equal_median": 0.014699,
+      "strength_adjust": 0.006312,
+      "band80": {
+        "q10": -0.10698433418352077,
+        "q90": 0.1715032220612158,
+        "interpretation": "案例分散度，非预测置信区间"
+      },
+      "tier": "experimental",
+      "grade_analog": 0,
+      "label": "无方向",
+      "direction": "none",
+      "reason": "n_eff_lt_5",
+      "sigma_h": 0.136808,
+      "horizon_months": 6,
+      "single_source": false,
+      "sample_months": [
+        "2005-12",
+        "2007-01",
+        "2010-09",
+        "2012-09",
+        "2013-07"
+      ]
     },
     "BOND": {
-      "grade_analog": 0,
-      "label": "无方向",
-      "reason": "insufficient_case",
-      "n": 0,
-      "n_eff": 0.0,
-      "pred_equal": null,
-      "pred_kernel": null,
-      "pred_selected": null,
+      "n": 6,
+      "n_eff": 5.968,
+      "pred_equal": -0.006502,
+      "pred_kernel": -0.006204,
+      "pred_selected": -0.006502,
       "variant_selected": "equal",
       "h_used": 0.5,
-      "w_win": null,
-      "pool_equal_median": null,
-      "strength_adjust": null,
-      "band80": null,
-      "sigma_h": null,
-      "single_source": false
+      "w_win": 0.3472,
+      "pool_equal_median": -0.002445,
+      "strength_adjust": -0.004057,
+      "band80": {
+        "q10": -0.047851171211368934,
+        "q90": 0.028602897690648117,
+        "interpretation": "案例分散度，非预测置信区间"
+      },
+      "tier": "experimental",
+      "grade_analog": 0,
+      "label": "无方向",
+      "direction": "none",
+      "reason": "signal_below_half_sigma",
+      "sigma_h": 0.047122,
+      "horizon_months": 6,
+      "single_source": false,
+      "sample_months": [
+        "2004-01",
+        "2005-12",
+        "2007-01",
+        "2010-09",
+        "2012-09",
+        "2013-07"
+      ]
     },
     "CN_EQ": {
-      "grade_analog": 0,
-      "label": "无方向",
-      "reason": "insufficient_case",
-      "n": 0,
-      "n_eff": 0.0,
-      "pred_equal": null,
-      "pred_kernel": null,
-      "pred_selected": null,
+      "n": 5,
+      "n_eff": 4.969,
+      "pred_equal": 0.130278,
+      "pred_kernel": 0.126945,
+      "pred_selected": 0.130278,
       "variant_selected": "equal",
       "h_used": 0.5,
-      "w_win": null,
-      "pool_equal_median": null,
-      "strength_adjust": null,
-      "band80": null,
-      "sigma_h": null,
-      "single_source": false
+      "w_win": 1.0,
+      "pool_equal_median": 0.067359,
+      "strength_adjust": 0.062919,
+      "band80": {
+        "q10": 0.013842116862815041,
+        "q90": 0.29834035695793426,
+        "interpretation": "案例分散度，非预测置信区间"
+      },
+      "tier": "experimental",
+      "grade_analog": 0,
+      "label": "无方向",
+      "direction": "none",
+      "reason": "n_eff_lt_5",
+      "sigma_h": 0.155751,
+      "horizon_months": 6,
+      "single_source": false,
+      "sample_months": [
+        "2005-12",
+        "2007-01",
+        "2010-09",
+        "2012-09",
+        "2013-07"
+      ]
     },
     "CRYPTO": {
       "grade_analog": 0,
@@ -1021,9 +1094,9 @@
           },
           {
             "group": "analog",
-            "horizon_months": null,
-            "pred": null,
-            "n_eff": 0.0
+            "horizon_months": 6,
+            "pred": 0.021011,
+            "n_eff": 4.969
           }
         ],
         "tier": "insufficient"
@@ -1038,8 +1111,8 @@
         ],
         "tilt_pp": null,
         "grade_phase": 0,
-        "grade_analog": 0,
-        "compose_reason": "single_signal_missing",
+        "grade_analog": 1,
+        "compose_reason": "phase_weight_unavailable",
         "driver": [
           {
             "group": "kitchin",
@@ -1050,9 +1123,9 @@
           },
           {
             "group": "analog",
-            "horizon_months": null,
-            "pred": null,
-            "n_eff": 0.0
+            "horizon_months": 6,
+            "pred": 0.059382,
+            "n_eff": 5.968
           }
         ],
         "tier": "insufficient"
@@ -1079,9 +1152,9 @@
           },
           {
             "group": "analog",
-            "horizon_months": null,
-            "pred": null,
-            "n_eff": 0.0
+            "horizon_months": 6,
+            "pred": 0.039011,
+            "n_eff": 5.968
           }
         ],
         "tier": "insufficient"
@@ -1108,9 +1181,9 @@
           },
           {
             "group": "analog",
-            "horizon_months": null,
-            "pred": null,
-            "n_eff": 0.0
+            "horizon_months": 6,
+            "pred": 0.130278,
+            "n_eff": 4.969
           }
         ],
         "tier": "insufficient"
@@ -1137,9 +1210,9 @@
           },
           {
             "group": "analog",
-            "horizon_months": null,
-            "pred": null,
-            "n_eff": 0.0
+            "horizon_months": 6,
+            "pred": -0.006502,
+            "n_eff": 5.968
           }
         ],
         "tier": "insufficient"

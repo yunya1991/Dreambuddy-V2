@@ -455,3 +455,43 @@ equal 基线 MAE          0.091037
 - `CRYPTO`/`CASH` 仍为 `null`（无 2014 前序列）。
 
 **没有任何一个资产因为锁 equal 而从「有方向」变成「无方向」**——这说明在这次数据上 kernel 本来就没改变结论，只是让数字看起来更精致。
+
+---
+
+## 15. 合成接线（SPEC-64 §6.3 → allocation_tilt）2026-12-21
+
+### 15.1 落地
+
+| 项 | 实现 |
+|---|---|
+| `grade_phase` | `grade_from_pp()`：`|tilt|<1pp→0；1–2pp→±1；>2pp→±2`（SPEC-63 §3.6） |
+| `grade_analog` | 直取 `analog_assets.<asset>.grade_analog`（强+2/中+1/弱0/负−1/无方向0） |
+| `grade_final` | 同向 `min(|a|,|b|)·sign`；反向或任一为 0 → 0 |
+| `compose_reason` | `dual_confirmed` / `signal_conflict` / `phase_weight_unavailable` / `single_signal_missing` |
+| `pp_range` | **真区间**：±1 档 `[1,2]pp`、±2 档 `[2,3]pp`、0 档 `[0,0]`，负档升序 |
+| 诊断 | 顶层 `signal_conflict_rate`、`compose_rule`；`applied` 恒 `false`（零写回不变） |
+| 单测 | 18 项（档位阈值 8、合成 5、区间 5） |
+
+**顺手修掉一个自己引入的缺陷**：初版把 `pp_range` 写成 `[g, g]`，等于把区间退化成点，
+丢掉了 SPEC 明确要求的「1–2pp / >2pp」语义。已改真区间并加回归测试。
+
+### 15.2 云端实跑：全部 `maintain`，原因是相位权重缺失
+
+```
+w_eff = null (km_beyond_support)  →  grade_phase 恒 0  →  按 §6.3 全部归零
+US_EQ  an=+1  phase_weight_unavailable
+COMM   an=+1  phase_weight_unavailable
+其余 6 类 an=0  single_signal_missing
+signal_conflict_rate = 0.0    applied = false    excluded_rows = 4
+```
+
+### 15.3 这一结果暴露的运行期事实（必须记住）
+
+**只要 KM 因「当前段超出历史支撑」给不出 `w_eff`，合成公式就永远输出 `maintain`。**
+当前基钦段已 31 个月、历史已结束段最长 21 个月，所以 `w_eff=null` 是新常态，不是偶发。
+
+这是**保守的正确行为**（相位无把握 → 不让类比单方面加仓），但也意味着：
+**周期引擎在配置上处于「沉默」状态**，直到 ① 出现更长的已结束段刷新支撑上限，或
+② 引入一个**不发明系数**的基线先验（如「该相位历史平均剩余月数」而非概率），并经评审。
+
+未做（也不该顺手做）：给 `w_eff` 补默认值。那正是 REVIEW-64 §7/§11 反复拦下的「为让结论成立而改判据」。
