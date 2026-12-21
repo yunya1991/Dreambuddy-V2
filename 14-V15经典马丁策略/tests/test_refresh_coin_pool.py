@@ -127,6 +127,40 @@ def test_apply_r2_not_applied_when_snapshot_missing():
     assert "val_no_snapshot" in degraded
 
 
+def test_apply_r2_not_applied_when_all_neutral(tmp_path):
+    """云端实况：快照存在但全是中性兜底占位（V=0.0），R2 必须不施加。"""
+    from lib.valuation_reader import CoinValuation, ValuationView
+
+    view = ValuationView(
+        coins={
+            "BTC": CoinValuation("BTC", "L1", 0.0, None),
+            "ETH": CoinValuation("ETH", "L1", 0.0, None),
+        },
+        degraded=("key_missing", "val_partial"),
+        upstream_health={"neutral_all": True, "coverage_ratio": 0.0, "available_coins": 10},
+    )
+    kept, dropped, degraded = rc.apply_r2(("BTC", "ETH"), view, min_v=0.2)
+    assert kept == ("BTC", "ETH")
+    assert dropped == {}
+    assert "val_neutral_all" in degraded
+
+
+def test_apply_r2_applies_when_coverage_real():
+    from lib.valuation_reader import CoinValuation, ValuationView
+
+    view = ValuationView(
+        coins={
+            "BTC": CoinValuation("BTC", "L1", 0.6, None),
+            "ETH": CoinValuation("ETH", "L1", 0.05, None),
+        },
+        upstream_health={"neutral_all": False, "coverage_ratio": 0.8},
+    )
+    kept, dropped, degraded = rc.apply_r2(("BTC", "ETH"), view, min_v=0.2)
+    assert kept == ("BTC",)
+    assert dropped == {"ETH": "v_below_min"}
+    assert degraded == ()
+
+
 def test_apply_r2_drops_non_l1_tiers():
     view = _val_view([("BTC", "L2", 0.9), ("ETH", "L3", 0.9), ("SOL", None, None)])
     kept, dropped, _ = rc.apply_r2(("BTC", "ETH", "SOL"), view, min_v=0.2)

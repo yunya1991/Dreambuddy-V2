@@ -164,10 +164,23 @@ def apply_r2(
     view,
     min_v: float = DEFAULT_MIN_V,
 ) -> Tuple[Tuple[str, ...], Dict[str, str], Tuple[str, ...]]:
-    """R2：tier ∈ {L1, L0.5} 且 V ≥ ``min_v``；上游全不可用则整层不施加。"""
+    """R2：tier ∈ {L1, L0.5} 且 V ≥ ``min_v``；上游全不可用则整层不施加。
+
+    上游"不可用"含四种码 + 中性兜底占位（``neutral_all`` / ``coverage_ratio=0``）：
+    后者的 ``V=0.0`` 是占位值而非真实估值，若照常施加会把池切空。
+    """
     degraded = tuple(view.degraded)
     if any(code in degraded for code in VAL_UNAVAILABLE_CODES):
         return tuple(coins), {}, degraded
+
+    health = getattr(view, "upstream_health", None)
+    if isinstance(health, dict) and health:
+        try:
+            coverage = float(health.get("coverage_ratio") or 0.0)
+        except (TypeError, ValueError):
+            coverage = 0.0
+        if health.get("neutral_all") is True or coverage <= 0.0:
+            return tuple(coins), {}, tuple(dict.fromkeys(degraded + ("val_neutral_all",)))
 
     kept: List[str] = []
     dropped: Dict[str, str] = {}

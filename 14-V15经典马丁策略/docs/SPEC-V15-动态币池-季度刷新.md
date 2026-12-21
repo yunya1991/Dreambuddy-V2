@@ -1,6 +1,6 @@
 # SPEC：V15 动态币池（季度刷新）
 
-> 状态：v0.3（v0.2 修 P0×3 / P1×7；v0.3 修复审核出的 N1/N2/N3，并收 N4/N5）
+> 状态：v0.4（v0.2 修 P0×3 / P1×7；v0.3 修复审核出的 N1/N2/N3，并收 N4/N5；v0.4 收云端演练暴露的 N6）
 > 日期：2026-12-21
 > 域：14-V15经典马丁策略
 > 上游：`SPEC-V15-周期资产配比与估值选币.md`（v0.3）、
@@ -25,6 +25,7 @@
 | **N3** environment 无字段 | 改为脚本侧指纹 `capital_mode` + `hostname`；`--apply` 要求 host 与 `--expect-host` 一致，本地主机一律拒绝写盘 |
 | **N4** members 顺序变更 | 定义为「口径变更」：顺序变而集合不变 → 池顺序跟随 members 并记 `universe_order_changed`，需人工复核 |
 | **N5** `rank` 双真相 | 明写"禁止消费"，并加 AST/签名断言（验收 P14） |
+| **N6** 中性兜底占位被当真值 | 云端 T6.2 实测：`valuation_health.neutral_all=true`、`coverage_ratio=0`，各币 `pct=50.0 → V=0.0` 是占位值；若照常施加 R2 会把池切空并触发 fail-closed。改为判"上游不可用"，R2 不施加并记 `val_neutral_all` |
 
 ## 1 · 问题
 
@@ -108,7 +109,10 @@ R4 容量   = 按 (tier 组序 L1 先, V 降序) 取前 V15_POOL_MAX_SIZE 个 �
 R5 持仓   = pool = sort_members_order(selected ∪ carried_over)
 ```
 
-- **R2 降级口径**：估值全不可用（`val_all_disabled`/`key_missing`）时 R2 不施加，绝不因上游空清空池
+- **R2 降级口径**：估值不可用时 R2 **整层不施加**，绝不因上游空清空池。判据两类：
+  ① 降级码 `val_all_disabled` / `val_no_snapshot` / `val_stale` / `val_bad_json` / `key_missing`；
+  ② **中性兜底占位**：快照 `valuation_health.neutral_all=true` 或 `coverage_ratio=0`（此时各币
+  `V=0.0` 是占位值而非真实估值），记 `val_neutral_all`（N6）
 - **R3 与 A22**：A22 只禁止技术分进入 `rank_coins` 排序键；本处仅否决入池，不改变池内相对序
 - **R3 采样**：用中位数而非单日值；当前无 `tech_conf` 历史落盘（`data/shadow/` 尚不存在），故默认走阶段 A 不施加，影子期覆盖满 20 个交易日后自动具备阶段 B 条件（N2）
 
@@ -151,7 +155,7 @@ v15_coin_pool.json（schema 有效）
 |---|---|---|
 | P1 | 池文件不存在 → 走 env，行为与今天一致 | 等价性 |
 | P2 | `schema` 错 → 忽略，`pool_schema_mismatch` | 降级 |
-| P3 | 估值全 disabled → R2 不施加，池不为空，`degraded` 含 `val_all_disabled` | 降级 |
+| P3 | 估值不可用（`val_all_disabled` 等码 / `key_missing` / 中性兜底 `neutral_all`）→ R2 不施加，池不为空，`degraded` 含对应码（中性兜底记 `val_neutral_all`） | 降级 |
 | P4 | 持仓币未入选 → 出现在 `carried_over` 且 `pool` 含它 | P0 风险 |
 | P5 | 同季度重跑两次 → 除 `generated_at` 外逐字节相同 | 幂等 |
 | P6 | 选出 <3 币 → 拒绝写入 exit=3，旧文件不变 | fail-closed |
