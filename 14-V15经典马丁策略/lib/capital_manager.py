@@ -614,7 +614,10 @@ def calculate_per_coin_allocation(
             total_needed = base_usd + addon1_usd + addon2_usd + addon3_usd + addon4_usd
             drawdown_margin = base_usd * 0.4
             remaining_after = available_budget - total_needed - drawdown_margin
-            allowed = remaining_after > _EFF_MIN and base_usd >= _EFF_MIN
+            # 上限是用户显式设置的硬约束：若上限保证金低于 MIN 门禁（如 cap=40 →
+            # 保证金 8 < eff_MIN 30），以下限放宽到 cap，否则「设了上限」永远开不出仓。
+            _eff_min_after_cap = min(_EFF_MIN, _cap_margin)
+            allowed = remaining_after > _eff_min_after_cap and base_usd >= _eff_min_after_cap
             degraded.append("capped_by_max_position")
 
     return {

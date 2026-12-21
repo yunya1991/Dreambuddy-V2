@@ -133,6 +133,13 @@ class TestT9PositionCap:
                 alloc[f"addon{k}_usd"] * cm.LEVERAGE <= notional_cap + 1e-6
             ), f"addon{k} 名义越界: {alloc[f'addon{k}_usd'] * cm.LEVERAGE:.2f}"
 
+    def test_cap_below_min_margin_still_allowed(self):
+        """cap=40 → 保证金 8 < eff_MIN(30)：上限优先，不得被 MIN 门禁判成「资金不足」。"""
+        cm = _reload_cm({"V15_MAX_POSITION_USD": "40", "V15_MAX_TOTAL_NOTIONAL_USD": "0"})
+        alloc = _alloc(cm)
+        assert alloc["effective_min_margin"] > alloc["base_usd"], "本用例前提：cap < eff_MIN"
+        assert alloc["allowed"] is True, alloc.get("reason")
+
     def test_t9_2_no_cap_is_equivalent(self):
         """T9-2: 未设上限 → 与「设 1e9（不生效）」逐字段相同，且 degraded 为空。"""
         cm_off = _reload_cm({"V15_MAX_POSITION_USD": "0", "V15_MAX_TOTAL_NOTIONAL_USD": "0"})
