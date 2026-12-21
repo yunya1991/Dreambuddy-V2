@@ -1,0 +1,445 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://dreambuddy.local/schemas/cycle_realtime.v1.schema.json",
+  "title": "cycle_realtime.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "engine_version",
+    "params_version",
+    "generated_at",
+    "as_of_month",
+    "data_cutoff",
+    "mode",
+    "input_fingerprint",
+    "capability",
+    "layers",
+    "agreement",
+    "nesting",
+    "roadmap",
+    "watchlist",
+    "crosscheck",
+    "backtest",
+    "quality",
+    "data_gaps",
+    "disclaimer"
+  ],
+  "properties": {
+    "schema": { "const": "cycle_realtime.v1" },
+    "engine_version": { "type": "string", "pattern": "^cycle_realtime\\.v1" },
+    "params_version": { "type": "string", "pattern": "^cycle_realtime_params\\.v1" },
+    "generated_at": { "type": "string", "format": "date-time" },
+    "as_of_month": { "$ref": "#/definitions/month" },
+    "data_cutoff": { "$ref": "#/definitions/month" },
+    "mode": { "enum": ["live", "degraded", "backtest"] },
+    "input_fingerprint": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["max_month", "n_obs", "sha256_tail24"],
+        "properties": {
+          "max_month": { "$ref": "#/definitions/month" },
+          "n_obs": { "type": "integer", "minimum": 1 },
+          "sha256_tail24": { "type": "string", "minLength": 8 }
+        }
+      }
+    },
+    "capability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "phase_estimation",
+        "point_turn",
+        "direction",
+        "kondratieff_selfcomputed",
+        "allocation_driven",
+        "window_dates",
+        "backtest_available"
+      ],
+      "properties": {
+        "phase_estimation": { "type": "string" },
+        "point_turn": { "const": "unavailable" },
+        "direction": { "const": "forbidden" },
+        "kondratieff_selfcomputed": { "const": "forbidden" },
+        "allocation_driven": { "const": "forbidden" },
+        "window_dates": { "const": "owned_by_cycle_forecast" },
+        "backtest_available": { "type": "boolean" }
+      }
+    },
+    "layers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kitchin", "juglar", "kuznets", "kondratieff"],
+      "properties": {
+        "kitchin": { "$ref": "#/definitions/layer" },
+        "juglar": { "$ref": "#/definitions/layer" },
+        "kuznets": { "$ref": "#/definitions/layer" },
+        "kondratieff": { "$ref": "#/definitions/layer" }
+      }
+    },
+    "agreement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["score", "verdict", "formula_version", "pairs"],
+      "properties": {
+        "score": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "verdict": { "enum": ["aligned", "partial", "conflict", "unavailable"] },
+        "formula_version": { "const": "agreement.v1" },
+        "pairs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["a", "b", "theta_a", "theta_b", "d", "w"],
+            "properties": {
+              "a": { "type": "string" },
+              "b": { "type": "string" },
+              "theta_a": { "type": ["number", "null"] },
+              "theta_b": { "type": ["number", "null"] },
+              "d": { "type": ["number", "null"] },
+              "w": { "type": "number" }
+            }
+          }
+        }
+      }
+    },
+    "nesting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["consistent", "violations", "ratio", "source"],
+      "properties": {
+        "consistent": { "type": ["boolean", "null"] },
+        "violations": { "type": "array", "items": { "type": "string" } },
+        "ratio": { "type": ["string", "null"] },
+        "source": { "const": "theory_cycle.json#nesting" }
+      }
+    },
+    "roadmap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["anchor_month", "segments"],
+      "properties": {
+        "anchor_month": { "$ref": "#/definitions/month" },
+        "segments": {
+          "type": "array",
+          "minItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "from_month",
+              "to_month",
+              "horizon_months",
+              "expected_phase",
+              "transition_confidence",
+              "confirm_observations",
+              "invalidate_observations",
+              "disputed"
+            ],
+            "properties": {
+              "id": { "enum": ["S0", "S1", "S2", "S3", "S4"] },
+              "from_month": { "$ref": "#/definitions/month" },
+              "to_month": { "$ref": "#/definitions/month" },
+              "horizon_months": { "type": "integer", "minimum": 0 },
+              "expected_phase": { "type": "object" },
+              "window_ref": { "type": ["string", "null"] },
+              "starts_in_sector": { "type": ["string", "null"] },
+              "transition_confidence": { "enum": ["high", "medium", "low", "none"] },
+              "confirm_observations": { "type": "array", "items": { "type": "string" } },
+              "invalidate_observations": { "type": "array", "items": { "type": "string" } },
+              "playbook": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["mode", "refs", "text"],
+                "properties": {
+                  "mode": { "const": "display_only" },
+                  "refs": { "type": "array", "items": { "type": "string" } },
+                  "text": { "type": "string" }
+                }
+              },
+              "disputed": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "watchlist": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "layer", "role", "series", "stat", "op", "value", "consecutive", "status", "template_version"],
+        "properties": {
+          "id": { "type": "string" },
+          "layer": { "type": "string" },
+          "role": { "enum": ["confirm", "invalidate"] },
+          "series": { "type": "string" },
+          "stat": { "type": "string" },
+          "op": { "enum": ["<", "<=", ">", ">=", "=="] },
+          "value": { "type": "number" },
+          "consecutive": { "type": "integer", "minimum": 1 },
+          "status": { "enum": ["not_triggered", "triggered", "unavailable"] },
+          "template_version": { "type": "string" }
+        }
+      }
+    },
+    "crosscheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["p1b", "match"],
+      "properties": {
+        "p1b": { "type": "object" },
+        "match": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^(agree|unavailable|disagree_by_[0-9]+m)$"
+          }
+        },
+        "window_anchor": { "enum": ["agree", "mismatch", "unavailable"] }
+      }
+    },
+    "backtest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["in_sample", "holdout", "status", "known_bias", "report_ref"],
+      "properties": {
+        "in_sample": { "$ref": "#/definitions/backtest_segment" },
+        "holdout": { "$ref": "#/definitions/backtest_segment" },
+        "status": { "enum": ["passed", "failed", "untested"] },
+        "known_bias": { "const": "no_true_vintage" },
+        "report_ref": { "type": ["string", "null"] }
+      }
+    },
+    "quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ingest_duplicates", "gaps", "all_calibrated", "degraded_layers"],
+      "properties": {
+        "ingest_duplicates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["series", "dropped_rows"],
+            "properties": {
+              "series": { "type": "string" },
+              "dropped_rows": { "type": "integer", "minimum": 0 },
+              "last_snapshot": { "type": ["string", "null"] }
+            }
+          }
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["series", "month"],
+            "properties": {
+              "series": { "type": "string" },
+              "month": { "$ref": "#/definitions/month" }
+            }
+          }
+        },
+        "all_calibrated": { "type": "boolean" },
+        "degraded_layers": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "data_gaps": { "type": "array", "items": { "type": "string" } },
+    "disclaimer": { "type": "string", "minLength": 40 }
+  },
+  "definitions": {
+    "month": { "type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$" },
+    "nullable_number": { "type": ["number", "null"] },
+    "layer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "phase",
+        "phase_method",
+        "window_method",
+        "phase_since",
+        "elapsed_months",
+        "phase_confidence",
+        "phase_angle_deg",
+        "phase_angle_state",
+        "phase_edge_trim_obs",
+        "amplitude_z",
+        "weak_band",
+        "period_est_months",
+        "period_valid",
+        "analyzed_band_obs",
+        "turn_window",
+        "state",
+        "state_reasons",
+        "vintage",
+        "data_lag_months",
+        "series_used",
+        "sensitivity",
+        "evidence_level",
+        "counts_weight",
+        "direction",
+        "guard_obs",
+        "guard_unit",
+        "guard_months",
+        "boundary_affected",
+        "classifier_sensitivity",
+        "threshold_calibrated",
+        "weak_band_threshold",
+        "degraded"
+      ],
+      "properties": {
+        "phase": { "type": ["string", "null"] },
+        "phase_method": { "enum": ["inventory_quadrant", "modwt_bb", "literature_phase_table", "display_only"] },
+        "window_method": { "enum": ["modwt_hilbert", "none"] },
+        "phase_since": { "oneOf": [{ "$ref": "#/definitions/month" }, { "type": "null" }] },
+        "phase_path": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["phase", "from_month", "to_month", "months", "confirmed", "closed"],
+            "properties": {
+              "phase": { "enum": ["active_restock", "passive_restock", "passive_destock", "active_destock"] },
+              "from_month": { "$ref": "#/definitions/month" },
+              "to_month": { "oneOf": [{ "$ref": "#/definitions/month" }, { "type": "null" }] },
+              "months": { "type": "integer", "minimum": 1 },
+              "confirmed": { "type": "boolean" },
+              "closed": { "type": "boolean" }
+            }
+          }
+        },
+        "elapsed_months": { "type": ["integer", "null"] },
+        "phase_confidence": { "enum": ["high", "medium", "low", "none"] },
+        "phase_angle_deg": { "type": ["number", "null"], "minimum": 0, "maximum": 360 },
+        "phase_angle_state": { "enum": ["stable", "unstable", "unavailable"] },
+        "phase_edge_trim_obs": { "type": ["integer", "null"] },
+        "retest_dphi_deg": { "type": ["number", "null"] },
+        "amplitude_z": { "$ref": "#/definitions/nullable_number" },
+        "band_share": { "$ref": "#/definitions/nullable_number" },
+        "weak_band": { "type": "boolean" },
+        "period_est_months": { "$ref": "#/definitions/nullable_number" },
+        "period_valid": { "type": "boolean" },
+        "analyzed_band_obs": {
+          "type": ["array", "null"],
+          "items": { "type": "number" },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "turn_window": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "anchor",
+                "elapsed_months",
+                "dist_raw",
+                "residual",
+                "composed",
+                "formula_version",
+                "guard_ok",
+                "note"
+              ],
+              "properties": {
+                "anchor": { "$ref": "#/definitions/month" },
+                "elapsed_months": { "type": "integer", "minimum": 0 },
+                "dist_raw": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["p25", "p50", "p75"],
+                  "properties": {
+                    "p25": { "$ref": "#/definitions/nullable_number" },
+                    "p50": { "$ref": "#/definitions/nullable_number" },
+                    "p75": { "$ref": "#/definitions/nullable_number" }
+                  }
+                },
+                "residual": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["point", "lo", "hi"],
+                  "properties": {
+                    "point": { "$ref": "#/definitions/nullable_number" },
+                    "lo": { "$ref": "#/definitions/nullable_number" },
+                    "hi": { "$ref": "#/definitions/nullable_number" }
+                  }
+                },
+                "composed": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["w25", "w50", "w75"],
+                  "properties": {
+                    "w25": { "type": "number" },
+                    "w50": { "type": "number" },
+                    "w75": { "type": "number" }
+                  }
+                },
+                "formula_version": { "const": "compose_window.v1" },
+                "guard_ok": { "type": "boolean" },
+                "note": { "type": "string" }
+              }
+            }
+          ]
+        },
+        "state": { "enum": ["confirmed", "provisional", "stale", "unavailable"] },
+        "state_reasons": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "edge_guard",
+              "wavelet_conflict",
+              "phase_unstable",
+              "weak_band",
+              "classifier_sensitivity_high",
+              "threshold_uncalibrated",
+              "label_source_self",
+              "backtest_failed",
+              "window_inconsistent",
+              "insufficient_n",
+              "too_many_gaps",
+              "dal_unavailable",
+              "display_only_insufficient_band",
+              "stale_vintage",
+              "evidence_c"
+            ]
+          }
+        },
+        "vintage": { "$ref": "#/definitions/month" },
+        "data_lag_months": { "type": "integer", "minimum": 0 },
+        "series_used": { "type": "array", "items": { "type": "string" } },
+        "sensitivity": { "type": ["object", "null"] },
+        "evidence_level": { "enum": ["B", "C"] },
+        "counts_weight": { "const": false },
+        "direction": { "type": "null" },
+        "guard_obs": { "type": ["integer", "null"] },
+        "guard_unit": { "enum": ["obs", null] },
+        "guard_months": { "type": ["integer", "null"] },
+        "boundary_affected": { "type": "boolean" },
+        "classifier_sensitivity": { "enum": ["high", "normal"] },
+        "threshold_calibrated": { "type": ["boolean", "null"] },
+        "weak_band_threshold": { "$ref": "#/definitions/nullable_number" },
+        "degraded": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "backtest_segment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["window"],
+      "properties": {
+        "window": { "type": ["string", "null"] },
+        "n_vintages": { "type": ["integer", "null"] },
+        "turn_recall": { "$ref": "#/definitions/nullable_number" },
+        "confirm_lag_months": { "$ref": "#/definitions/nullable_number" },
+        "coverage_w": { "$ref": "#/definitions/nullable_number" },
+        "coverage_p": { "$ref": "#/definitions/nullable_number" },
+        "flip_ratio": { "$ref": "#/definitions/nullable_number" },
+        "monotonic_p": { "$ref": "#/definitions/nullable_number" },
+        "label_source": { "enum": ["nber", "self", null] }
+      }
+    }
+  }
+}

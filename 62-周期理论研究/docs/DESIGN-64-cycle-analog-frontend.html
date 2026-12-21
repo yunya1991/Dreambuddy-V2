@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DESIGN · 多维评分与案例类比推演 · 前端设计图 v0.1</title>
+<style>
+  :root{
+    --bg:#0b0f14; --panel:#111823; --panel2:#0e141d; --line:#1e2a3a;
+    --text:#dbe4ef; --muted:#7f8ea3; --dim:#556579;
+    --accent:#4ea1ff; --ok:#35c088; --warn:#e0a72d; --bad:#e0564a;
+    --gold:#d8b45a; --purple:#9b7bf0;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:14px/1.6 -apple-system,"SF Pro SC","PingFang SC","Microsoft YaHei",sans-serif;}
+  .wrap{max-width:1120px;margin:0 auto;padding:26px 20px 60px}
+  h1{font-size:20px;margin:0 0 4px}
+  h2{font-size:15px;margin:30px 0 10px;padding-left:9px;border-left:3px solid var(--accent)}
+  h3{font-size:13px;margin:16px 0 8px;color:#b9cbe0;font-weight:600}
+  .sub{color:var(--muted);font-size:12.5px;margin-bottom:8px}
+  .align{color:#9fb6cf;font-size:12.5px;margin:0 0 14px;padding:8px 11px;
+    border:1px dashed rgba(78,161,255,.35);border-radius:7px;background:rgba(78,161,255,.05)}
+  .note{background:rgba(78,161,255,.07);border:1px solid rgba(78,161,255,.25);
+    border-radius:8px;padding:10px 13px;font-size:12.5px;color:#b9cbe0;margin:12px 0}
+  .warnbox{background:rgba(224,167,45,.07);border:1px solid rgba(224,167,45,.3);
+    border-radius:8px;padding:10px 13px;font-size:12.5px;color:#e3cf9f;margin:12px 0}
+  .demo{display:inline-block;font-size:10.5px;color:#0b0f14;background:var(--warn);
+    border-radius:3px;padding:1px 6px;margin-left:6px;vertical-align:2px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+  .badge{display:inline-block;font-size:10.5px;padding:1px 7px;border-radius:20px;
+    border:1px solid transparent;margin-left:5px;white-space:nowrap}
+  .b-ok{color:var(--ok);border-color:rgba(53,192,136,.45);background:rgba(53,192,136,.1)}
+  .b-warn{color:var(--warn);border-color:rgba(224,167,45,.45);background:rgba(224,167,45,.1)}
+  .b-bad{color:var(--bad);border-color:rgba(224,86,74,.45);background:rgba(224,86,74,.1)}
+  .b-dim{color:var(--dim);border-color:var(--line)}
+  .b-info{color:var(--accent);border-color:rgba(78,161,255,.45);background:rgba(78,161,255,.1)}
+  .b-pur{color:var(--purple);border-color:rgba(155,123,240,.45);background:rgba(155,123,240,.1)}
+  .kv{font-size:12px;color:var(--muted)}
+  .kv b{color:var(--text)}
+  code{background:#161f2b;border-radius:3px;padding:1px 4px;font-size:11.5px}
+  .cb{font-size:10.5px;color:var(--dim);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;margin-top:8px}
+
+  /* 倾斜条 */
+  .row{display:grid;grid-template-columns:120px 1fr 132px 108px;gap:10px;align-items:center;
+    padding:9px 0;border-bottom:1px dotted var(--line);font-size:12.5px}
+  .row:last-child{border-bottom:0}
+  .row .an{font-weight:600}
+  .row .an span{display:block;font-size:10.5px;color:var(--dim);font-weight:400}
+  .bar{position:relative;height:9px;background:#1a2432;border-radius:5px}
+  .bar .mid{position:absolute;left:50%;top:-3px;width:1px;height:15px;background:#33465c}
+  .bar i{position:absolute;top:0;height:100%;border-radius:4px}
+  .over{background:linear-gradient(90deg,#2f8f6a,#35c088)}
+  .under{background:linear-gradient(90deg,#b34a3f,#e0564a)}
+  .flat{background:#33465c}
+  .meta{font-size:11.5px;color:var(--muted);text-align:right}
+
+  /* 类比卡 */
+  .ac{display:grid;grid-template-columns:78px 1fr 150px;gap:12px;align-items:center;
+    padding:10px 0;border-bottom:1px dotted var(--line);font-size:12.5px}
+  .ac:last-child{border-bottom:0}
+  .sim{position:relative;height:6px;background:#1a2432;border-radius:3px;margin-top:5px}
+  .sim i{position:absolute;left:0;top:0;height:100%;border-radius:3px;background:linear-gradient(90deg,#2f6fb8,#4ea1ff)}
+  .fwd{font-size:11.5px;color:var(--muted);text-align:right;line-height:1.7}
+
+  /* 时间线 */
+  table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
+  th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
+  th{color:var(--muted);font-weight:500;background:#0f1621;font-size:11.5px}
+
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .state{border:1px dashed var(--line);border-radius:8px;padding:11px 12px;
+    font-size:12px;color:var(--muted);background:#0c1219}
+  .state b{display:block;color:var(--text);margin-bottom:4px;font-size:12.5px}
+  details{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:11px 14px;margin:12px 0}
+  summary{cursor:pointer;font-size:12.5px;color:#b9cbe0;font-weight:600}
+  details .body{font-size:12px;color:var(--muted);margin-top:10px;line-height:1.8}
+  .disc{margin-top:26px;border-top:1px solid var(--line);padding-top:12px;font-size:11.5px;color:var(--dim);line-height:1.75}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>多维评分与案例类比推演 · 前端设计图 <span style="color:var(--muted);font-size:13px">v0.1</span></h1>
+  <div class="sub">
+    对应 SPEC：<code>SPEC-64-多维评分与案例类比推演-v0.1</code> ｜ 位置：curves 页 <b>M0-A3 配置倾斜条</b>向下扩展 ｜
+    数据源：<code>/api/cycle/analog</code>【新增】+ <code>/api/cycle/predict</code>
+  </div>
+  <div class="align">
+    三段结构：<b>A3a 资产倾斜条（含板块/龙头/加密）</b> → <b>A3b 历史类比卡</b> → <b>A3c 季度配额时间线</b>。
+    所有数字为产物直读，前端零重算；<b>全部为相对 SAA 的 pp 偏离，不含绝对仓位</b>。
+  </div>
+
+  <div class="note">
+    <b>本图为设计稿，所有数字均为「示例」</b><span class="demo">示例</span>。
+    强度徽标（强/中/弱/负/无方向）来自 <code>asset_signals[].h*.strength</code>；
+    档位来自 <code>grade_analog</code> 与 SPEC-63 相位档位的<b>双确认取小</b>。
+  </div>
+
+  <!-- ═════════ A3a 倾斜条 ═════════ -->
+  <h2>M0-A3a · 资产倾斜条（8 大类 + 板块 + 龙头 + 加密）</h2>
+  <div class="card">
+    <div class="kv" style="margin-bottom:8px">
+      基准：<code>allocation_plan.json#target</code>（2026-Q4）｜相位口径：<b>引擎实测</b>（基钦 <code>active_restock</code> since 2024-05）｜
+      案例年代跨度：<b>2000–2014</b>
+    </div>
+
+    <div class="row">
+      <div class="an">COMM<span>商品 · DCOILWTICO</span></div>
+      <div class="bar"><div class="mid"></div><i class="over" style="left:50%;width:11%"></i></div>
+      <div class="kv">+2.0 ~ +3.0 pp<br><span style="color:var(--dim)">pred +10.4% · n_eff 6.2</span></div>
+      <div class="meta"><span class="badge b-ok">强</span><span class="badge b-ok">已验证</span></div>
+    </div>
+
+    <div class="row">
+      <div class="an">GOLD<span>黄金 · OKX XAU</span></div>
+      <div class="bar"><div class="mid"></div><i class="over" style="left:50%;width:7.4%"></i></div>
+      <div class="kv">+1.0 ~ +2.0 pp<br><span style="color:var(--dim)">n=6 · 胜率 60%</span></div>
+      <div class="meta"><span class="badge b-warn">中</span><span class="badge b-warn">未验证</span></div>
+    </div>
+
+    <div class="row">
+      <div class="an">XLB<span>美股板块 · 原材料</span></div>
+      <div class="bar"><div class="mid"></div><i class="over" style="left:50%;width:5.5%"></i></div>
+      <div class="kv">+0.5 ~ +1.5 pp<br><span style="color:var(--dim)">截面排序 #1 / 10</span></div>
+      <div class="meta"><span class="badge b-pur">截面</span><span class="badge b-warn">未验证</span></div>
+    </div>
+
+    <div class="row">
+      <div class="an">XLK<span>美股板块 · 科技</span></div>
+      <div class="bar"><div class="mid"></div><i class="flat" style="left:50%;width:0"></i></div>
+      <div class="kv">维持<br><span style="color:var(--dim)">截面排序 #4 / 10</span></div>
+      <div class="meta"><span class="badge b-dim">弱</span><span class="badge b-warn">未验证</span></div>
+    </div>
+
+    <div class="row">
+      <div class="an">FCX<span>龙头 · 铜矿（XLB）</span></div>
+      <div class="bar"><div class="mid"></div><i class="over" style="left:50%;width:4.1%"></i></div>
+      <div class="kv">+0.5 ~ +1.5 pp<br><span style="color:var(--dim)">龙头池 #2 / 20</span></div>
+      <div class="meta"><span class="badge b-pur">截面</span><span class="badge b-warn">未验证</span></div>
+    </div>
+
+    <div class="row">
+      <div class="an">CRYPTO<span>加密 · BTC/ETH/SOL</span></div>
+      <div class="bar"><div class="mid"></div><i class="under" style="right:50%;width:7.4%"></i></div>
+      <div class="kv">−2.0 ~ −1.0 pp<br><span style="color:var(--dim)">n=4 · 样本不足</span></div>
+      <div class="meta"><span class="badge b-dim">无方向</span><span class="badge b-dim">样本不足</span></div>
+    </div>
+
+    <div class="row">
+      <div class="an">US_EQ<span>美股宽基</span></div>
+      <div class="bar"><div class="mid"></div><i class="flat" style="left:50%;width:0"></i></div>
+      <div class="kv">维持<br><span style="color:var(--dim)">相位与类比冲突 → 归零</span></div>
+      <div class="meta"><span class="badge b-info">冲突</span><span class="badge b-warn">未验证</span></div>
+    </div>
+
+    <!-- P2 补录：强度「负」示例 + single_source 标注 -->
+    <div class="row">
+      <div class="an">US_SEC<span>美股金融（示例）</span></div>
+      <div class="bar"><div class="mid"></div><i class="under" style="right:50%;width:5.2%"></i></div>
+      <div class="kv">−1.5 ~ −0.5 pp<br><span style="color:var(--dim)">n=9 · n_eff=6.8</span></div>
+      <div class="meta"><span class="badge b-bad">负</span><span class="badge b-warn">未验证</span></div>
+    </div>
+
+    <div class="row">
+      <div class="an">COMM<span>商品（单源）</span></div>
+      <div class="bar"><div class="mid"></div><i class="over" style="left:50%;width:6.0%"></i></div>
+      <div class="kv">+1.0 ~ +2.0 pp<br><span style="color:var(--dim)">非 8 类资产 · 只看类比</span></div>
+      <div class="meta"><span class="badge b-info">单源</span><span class="badge b-warn">未验证</span></div>
+    </div>
+    <p class="kv" style="margin:6px 0 0">
+      <b>标注口径（P2 补录）</b>：<span class="badge b-info">单源</span> = `single_source=true`，
+      该资产不在 `matrix.rows` 的 8 类内，`grade_final` 直接取 `grade_analog`，**没有相位项参与合成**，
+      因此不得显示「相位 × 类比一致」类文案；<span class="badge b-bad">负</span> = `grade_analog=−1`，
+      条件为 `pred ≤ −1.0σ 且 w_win ≤ 0.30`，显示为「偏减」而非「看空」。
+    </p>
+
+    <div class="row">
+      <div class="an">BOND<span>债券</span></div>
+      <div class="bar"><div class="mid"></div><i class="flat" style="left:50%;width:0"></i></div>
+      <div class="kv">无代理序列<br><span style="color:var(--dim)">不得用收益率冒充总收益</span></div>
+      <div class="meta"><span class="badge b-dim">—</span><span class="badge b-dim">样本不足</span></div>
+    </div>
+
+    <div class="cb">computed_by：<code>asset_signals[].{strength,direction,pp_range,tier,n,win_rate}</code>；行内右侧徽标 = <code>grade_final</code> 与 <code>tier</code>。点击行展开 A3b 的类比卡。</div>
+  </div>
+
+  <!-- ═════════ A3b 类比卡 ═════════ -->
+  <h2>M0-A3b · 历史类比卡（为什么是「强 / 中 / 弱」）</h2>
+  <div class="card">
+    <div class="note" style="margin-top:0">
+      当期状态 → 从 <b>2000-01–2014-12</b> 案例库中检索 8 个历史月，比较它们之后 6 个月的表现。
+      <b>相似度以多维数据强度为主（0.70）</b>：<code>0.70·五维强度接近度 + 0.15·相位年龄 + 0.10·基钦方向二值 + 0.05·时间距离</code>。
+      周期标签只做方向粗筛，<b>不参与精确匹配</b>——否则就是刻舟求剑。
+    </div>
+
+    <div class="ac">
+      <div><b>2005-04</b><span class="kv" style="display:block">相似度 0.81</span><div class="sim"><i style="width:81%"></i></div></div>
+      <div class="kv">当时：基钦 <b>主动补库</b> / 朱格拉 <b>收缩</b><br>五维：周期 +0.44｜基本 +0.21｜技术 +0.58｜情绪 −0.12｜宏观 +0.08</div>
+      <div class="fwd">后 6 月<br>COMM <b style="color:var(--ok)">+8.9%</b>｜US_EQ +6.1%｜GOLD +4.2%</div>
+    </div>
+
+    <div class="ac">
+      <div><b>2009-08</b><span class="kv" style="display:block">相似度 0.74</span><div class="sim"><i style="width:74%"></i></div></div>
+      <div class="kv">当时：基钦 <b>主动补库</b> / 朱格拉 <b>扩张</b><br>五维：周期 +0.51｜基本 +0.33｜技术 +0.62｜情绪 +0.41｜宏观 +0.35</div>
+      <div class="fwd">后 6 月<br>COMM <b style="color:var(--ok)">+11.2%</b>｜US_EQ +9.4%｜GOLD +6.7%</div>
+    </div>
+
+    <div class="ac">
+      <div><b>2013-01</b><span class="kv" style="display:block">相似度 0.66</span><div class="sim"><i style="width:66%"></i></div></div>
+      <div class="kv">当时：基钦 <b>主动补库</b> / 朱格拉 <b>收缩</b><br>五维：周期 +0.38｜基本 +0.05｜技术 +0.49｜情绪 +0.22｜宏观 −0.10</div>
+      <div class="fwd">后 6 月<br>COMM <b style="color:var(--bad)">−2.1%</b>｜US_EQ +4.8%｜GOLD −7.3%</div>
+    </div>
+
+    <div class="note" style="margin-bottom:0">
+      <b>强度怎么来的</b>：8 个案例按相似度核加权 → <code>pred=+10.4%</code>（不是中位数），
+      加权胜率 <code>78%</code>，σ 倍数 <code>1.5σ</code>，有效样本 <code>n_eff=6.2</code>
+      → 判「<b>强</b>」→ <code>grade_analog=+2</code>。
+      历史等权中位是 <code>pool_equal=+8.9%</code>，差值就是 <code>strength_adjust=+1.5pp</code>。
+      <br><b>案例分散度 <code>pred_band80 = [−1.2%, +7.8%]</code></b>（加权经验分位）——
+      这是「相似案例之间分歧多大」，<b>不是预测置信区间</b>；分散度越大，`pred` 的参考价值越低。
+      <b>反例必须展示</b>：2013-01 是亏的——历史类比不是必涨。
+    </div>
+  </div>
+
+  <!-- ═════════ A3b2 大周期制约 ═════════ -->
+  <h2>M0-A3b2 · 大周期制约（实测，不是规则）</h2>
+  <div class="card">
+    <div class="note" style="margin-top:0">
+      周金涛原话只说「大周期制约**高度**与**表现形态**」，<b>没有给系数</b>。
+      所以这里既不打折、也不用「萧条」这类标签分组——而是按<b>该层指标算出的层强度</b>取三分位，
+      比较两组案例的<b>核加权预测值</b>。
+    </div>
+
+    <table>
+      <thead>
+        <tr><th>子集</th><th>条件</th><th>案例数</th><th>6 月中位收益</th><th>胜率</th><th>区间宽度</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b>A · 同层强度</b></td>
+          <td class="kv">结构层强度 = 低三分位（−0.62）</td>
+          <td>6 <span class="kv">(n_eff 5.1)</span></td>
+          <td><b>+3.4%</b></td>
+          <td>62%</td>
+          <td>9.0 pp</td>
+        </tr>
+        <tr>
+          <td><b>B · 全部候选</b></td>
+          <td class="kv">不分层强度（主动补库，方向二值粗筛）</td>
+          <td>12 <span class="kv">(n_eff 9.4)</span></td>
+          <td><b>+8.9%</b></td>
+          <td>75%</td>
+          <td>14.3 pp</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="note" style="margin-bottom:0">
+      <b>实测结论</b>：<code>constraint_ratio = 0.37</code> —— 结构层处在低三分位时，基钦补库的 6 月核加权预测
+      只有全部候选的 <b>37%</b>；区间宽度 <b>0.78 倍</b>（对应「反弹更短促」）；剩余月数中位差 <b>−4 月</b>。
+      <br><b>这个 0.37 不是我们定的系数</b>——它是 <code>A.pred ÷ B.pred</code> 算出来的，<code>authored_coefficient=false</code>；
+      样本不足（<code>n_eff&lt;5</code>）时显示 <code>—</code>，<b>绝不补默认值</b>。
+      <br><b>强度调整</b>：<code>strength_adjust = pred − pool_equal</code>（本次加权 − 历史等权）。
+      本次 +10.4% vs 历史 +8.9% → <b>+1.5pp</b>，说明当前五维强度高于历史平均水平，<b>不是靠任何理论系数</b>。
+    </div>
+  </div>
+
+  <!-- ═════════ A3c 季度时间线 ═════════ -->
+  <h2>M0-A3c · 季度配额时间线（随时间推进的配额演进）</h2>
+  <div class="card">
+    <table>
+      <thead>
+        <tr><th>季度</th><th>相位组合</th><th>综合分</th><th>增持</th><th>减持</th><th>维持</th><th>口径</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b>2026-Q2</b></td>
+          <td class="kv">K:主动补库 / J:收缩</td>
+          <td>+0.17</td>
+          <td class="kv">COMM +1｜GOLD +1</td>
+          <td class="kv">CRYPTO −1</td>
+          <td class="kv">US_EQ, XLK, BOND</td>
+          <td><span class="badge b-warn">未验证</span></td>
+        </tr>
+        <tr>
+          <td><b>2026-Q3</b></td>
+          <td class="kv">K:主动补库 / J:收缩</td>
+          <td>+0.19</td>
+          <td class="kv">COMM +1｜GOLD +1｜XLB +1</td>
+          <td class="kv">CRYPTO −1</td>
+          <td class="kv">US_EQ, XLK</td>
+          <td><span class="badge b-warn">未验证</span></td>
+        </tr>
+        <tr>
+          <td><b>2026-Q4</b><span class="badge b-info">当期</span></td>
+          <td class="kv">K:主动补库 / J:收缩</td>
+          <td>+0.24</td>
+          <td class="kv">COMM +2｜GOLD +1｜XLB +1｜FCX +1</td>
+          <td class="kv">CRYPTO −1</td>
+          <td class="kv">US_EQ（冲突归零）, XLK, BOND</td>
+          <td><span class="badge b-warn">未验证</span></td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="cb">computed_by：<code>allocation_timeline.rows[].{quarter,phase_key,composite,grades,tier}</code>。
+      <b>append-only</b>：历史季度不会被重写；口径升级时追加新 <code>rev</code> 行，旧行保留以便回看。</div>
+    <div class="warnbox" style="margin-bottom:0">
+      <b>配比边界</b>：本表只显示「增持 / 减持 / 维持」档位，<b>不显示任何绝对仓位数字</b>（无 40%、无减半、无清仓）。
+      用户 2026-12-21 裁决：保持相对倾斜，不接执行链。
+    </div>
+  </div>
+
+  <!-- ═════════ 四态 ═════════ -->
+  <h2>M0-A3d · 四种信号态（必须实现）</h2>
+  <div class="grid2">
+    <div class="state">
+      <b>① 双确认一致 <span class="badge b-ok">强/中</span></b>
+      相位档位与类比档位同向 → <code>grade_final = min(|phase|,|analog|)</code>，正常渲染 pp 区间。
+    </div>
+    <div class="state">
+      <b>② 信号冲突 <span class="badge b-info">冲突</span></b>
+      相位说加、类比说跌 → <b>强制归零</b>，显示「冲突 · 维持」，并写 <code>reason=signal_conflict</code>。
+    </div>
+    <div class="state">
+      <b>③ 截面模式 <span class="badge b-pur">截面</span></b>
+      板块/龙头历史 &lt; 5 年 → 不做跨周期类比，只做<b>同池截面排序</b>（前 2–3 名给 +1 档），
+      不给方向概率、不标「强」。
+    </div>
+    <div class="state">
+      <b>④ 样本不足 <span class="badge b-dim">样本不足</span></b>
+      同相位案例 &lt; 5 个 → <b>不渲染方向与档位</b>，只显示「样本不足 n=4」与已有维度的综合分。
+    </div>
+  </div>
+
+  <!-- ═════════ 折叠 ═════════ -->
+  <h2>M0-A3e · 审计折叠区</h2>
+
+  <details>
+    <summary>五维分项（分值 / 覆盖度 / 去重丢弃 / 动态权重）</summary>
+    <div class="body">
+      逐维展示 <code>state.dimensions.&lt;d&gt;.score</code>、<code>coverage_ratio</code>、<code>dedup_dropped</code>；
+      并显示当期权重表（周期 0.30 / 基本 0.25 / 技术 0.15 / 情绪 0.15 / 宏观 0.15）。
+      必须披露：<code>PPIACO</code> 因与 <code>DCOILWTICO</code> 相关 |ρ|&gt;0.80 被丢弃。
+    </div>
+  </details>
+
+  <details>
+    <summary>案例检索明细（top-8 / 同年去重 / 时间跨度 / 偏差声明）</summary>
+    <div class="body">
+      <code>analogs[]</code> 全量 8 条 + <code>bias_disclosure</code>（幸存者偏差、案例年代跨度 2000–2014、同年去重规则）。
+    </div>
+  </details>
+
+  <details>
+    <summary>回测指标（命中率 / 强度单调性 / IC / 冲突率）</summary>
+    <div class="body">
+      <code>validation</code>：<code>analog_hit_rate</code>、<code>strength_monotonic</code>、<code>signal_ic</code>、
+      <code>brier_skill</code>、<code>tilt_ir</code>、<code>signal_conflict_rate</code>。未跑时显示「未评估」。
+    </div>
+  </details>
+
+  <details>
+    <summary>免责与口径</summary>
+    <div class="body">
+      案例类比为<b>历史相似性推断，非因果预测，非交易指令</b>；<code>experimental</code> 表示样本不足；
+      所有比例为相对 SAA 的偏离，不构成投资建议；相位口径以引擎实测为准，不采用外部推演时间轴。
+    </div>
+  </details>
+
+  <div class="disc">
+    <b>实现约束</b>：① 不出现绝对仓位数字与买卖动作词；② 板块/龙头在 <code>insufficient</code> 时不出方向；
+    ③ 必须显示「相位口径：引擎实测」与「案例年代跨度」；④ 前端零重算；⑤ 同类资产池标签（商品/板块/龙头/加密）必须可见。
+  </div>
+
+</div>
+</body>
+</html>

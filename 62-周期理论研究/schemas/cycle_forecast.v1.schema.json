@@ -287,7 +287,27 @@
           "enum": ["scheduled", "open", "expired", "pending", "hit", "miss", "not_scored"]
         },
         "judge": { "type": ["string", "null"] },
-        "note": { "type": "string", "minLength": 4 }
+        "note": { "type": "string", "minLength": 4 },
+        "point_est": { "oneOf": [{ "$ref": "#/definitions/month" }, { "type": "null" }] },
+        "ci50": { "type": ["array", "null"], "items": { "$ref": "#/definitions/month" }, "minItems": 2, "maxItems": 2 },
+        "ci90": { "type": ["array", "null"], "items": { "$ref": "#/definitions/month" }, "minItems": 2, "maxItems": 2 },
+        "p_turn_in_12m": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "quarter_table": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["quarter", "p_turn", "cum_p_turn"],
+            "properties": {
+              "quarter": { "type": "string", "pattern": "^[0-9]{4}-Q[1-4]$" },
+              "p_turn": { "type": ["number", "null"] },
+              "cum_p_turn": { "type": ["number", "null"] }
+            }
+          }
+        },
+        "prediction_tier": { "enum": ["validated", "experimental", "insufficient"] },
+        "prediction_status": { "enum": ["scheduled", "pending_confirmation", "consistency_violation", "unavailable"] },
+        "prediction_ref": { "type": "string" }
       },
       "allOf": [
         {

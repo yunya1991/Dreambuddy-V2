@@ -2,7 +2,7 @@
   "schema": "cycle_forecast.v1",
   "engine_version": "cycle_forecast.v1.0",
   "rule_set_version": "jwz_rules.v1",
-  "generated_at": "2026-12-20T17:42:05+00:00",
+  "generated_at": "2026-12-21T07:24:08+00:00",
   "as_of_quarter": "2026-Q4",
   "as_of_month": "2026-12",
   "data_cutoff": "2026-10",
@@ -255,7 +255,10 @@
       "status": "scheduled",
       "judge": null,
       "note": "历史均长/2 ± 均长/4 的典型持续期，非拐点预言",
-      "citation": "theory_cycle.json#/cycles/kitchin/projection/window"
+      "citation": "theory_cycle.json#/cycles/kitchin/projection/window",
+      "prediction_tier": "insufficient",
+      "prediction_status": "unavailable",
+      "prediction_ref": "cycle_predict.json#predictions.kitchin.turn"
     },
     {
       "id": "W-HALV-TOP",

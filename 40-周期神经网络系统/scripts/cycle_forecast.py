@@ -372,6 +372,87 @@ def _base_window(
     return entry
 
 
+def month_add(value: str, months: int) -> str:
+    idx = month_index(value) + int(months)
+    return f"{idx // 12:04d}-{idx % 12 + 1:02d}"
+
+
+def _calendar_quarter(anchor: str, month_offset: int) -> str:
+    idx = month_index(anchor) + int(month_offset)
+    return f"{idx // 12:04d}-Q{idx % 12 // 3 + 1}"
+
+
+def attach_predictions(windows: list[dict], predict: dict | None, as_of: str) -> list[dict]:
+    """SPEC-63 §4.2：把 cycle_predict 的月数分布组装成日历日期（日期唯一出口，加性）。
+
+    缺 cycle_predict.json → 原样返回（退回 v1.1 行为）。
+    KM 超支撑（residual=null）→ 只标 prediction_tier=insufficient / status=unavailable，不出日期。
+    """
+    if not isinstance(predict, dict) or predict.get("schema") != "cycle_predict.v1":
+        return windows
+    preds = predict.get("predictions") or {}
+    for w in windows:
+        block = preds.get(w.get("cycle"))
+        if not isinstance(block, dict):
+            continue
+        anchor = block.get("phase_since")
+        if not anchor:
+            continue
+        turn = block.get("turn") or {}
+        residual = turn.get("residual_months")
+        tier = turn.get("tier") or "insufficient"
+        ref = f"cycle_predict.json#predictions.{w.get('cycle')}.turn"
+        if not residual or not residual.get("p50"):
+            w["prediction_tier"] = "insufficient"
+            w["prediction_status"] = "unavailable"
+            w["prediction_ref"] = ref
+            continue
+
+        lo_bound, hi_bound = w.get("from"), w.get("to")
+
+        def clamp(
+            month: str, lo: str | None = lo_bound, hi: str | None = hi_bound
+        ) -> tuple[str, bool]:
+            if lo and month_index(month) < month_index(lo):
+                return lo, True
+            if hi and month_index(month) > month_index(hi):
+                return hi, True
+            return month, False
+
+        point, clipped = clamp(month_add(anchor, int(residual["p50"])))
+        c50_lo, clip50a = clamp(month_add(anchor, int(residual["p25"])))
+        c50_hi, clip50b = clamp(month_add(anchor, int(residual["p75"])))
+        c90_lo, clip90a = clamp(month_add(anchor, int(residual["p05"])))
+        c90_hi, clip90b = clamp(month_add(anchor, int(residual["p95"])))
+        clipped = clipped or clip50a or clip50b or clip90a or clip90b
+
+        status = "scheduled"
+        if clipped:
+            status = "consistency_violation"
+            if tier == "experimental":
+                tier = "insufficient"
+        elif month_index(point) < month_index(as_of):
+            status = "pending_confirmation"
+
+        prob = block.get("probability") or {}
+        w["point_est"] = point
+        w["ci50"] = [c50_lo, c50_hi]
+        w["ci90"] = [c90_lo, c90_hi]
+        w["p_turn_in_12m"] = prob.get("p_turn_in_12m")
+        w["quarter_table"] = [
+            {
+                "quarter": _calendar_quarter(anchor, 3 * (int(row["q"]) + 1)),
+                "p_turn": row.get("p_turn"),
+                "cum_p_turn": row.get("cum_p_turn"),
+            }
+            for row in prob.get("quarter_offset") or []
+        ]
+        w["prediction_tier"] = tier
+        w["prediction_status"] = status
+        w["prediction_ref"] = ref
+    return windows
+
+
 def build_windows(
     base: Path,
     contract: dict,
@@ -724,6 +805,7 @@ def build_forecast(
     windows, preregistered_available = build_windows(
         base, contract, theory, asset_map, as_of_month, degraded
     )
+    windows = attach_predictions(windows, load_json(base / "cycle_predict.json"), as_of_month)
     rules, rule_set_version = build_rules(root, degraded)
 
     data_cutoffs = [p["as_of_period"] for p in phases if p.get("as_of_period")]

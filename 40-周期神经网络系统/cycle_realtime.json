@@ -1,0 +1,969 @@
+{
+  "schema": "cycle_realtime.v1",
+  "engine_version": "cycle_realtime.v1.0",
+  "params_version": "cycle_realtime_params.v1",
+  "generated_at": "2026-12-21T15:14:31+08:00",
+  "as_of_month": "2026-12",
+  "data_cutoff": "2026-07",
+  "mode": "live",
+  "input_fingerprint": {
+    "HOUST": {
+      "max_month": "2026-11",
+      "n_obs": 815,
+      "sha256_tail24": "63c4ad0e410fa5f820df72501af93a170f350da2fa5bcec2daeb967ef1602621"
+    },
+    "ISRATIO": {
+      "max_month": "2026-10",
+      "n_obs": 418,
+      "sha256_tail24": "f662950c5604056002b672b89d73ab7519cd8680f0c92b5b92c81f7c1c5c8e56"
+    },
+    "BUSINV": {
+      "max_month": "2026-10",
+      "n_obs": 418,
+      "sha256_tail24": "869addddec9845f0276a71a03b689ff276a33dd2880fd2444555b1695f2e47b8"
+    },
+    "INDPRO": {
+      "max_month": "2026-12",
+      "n_obs": 1296,
+      "sha256_tail24": "5615af9333e291d57e1551f6881baf13bd66d2dea87165ec3a3dcfb7d53493dd"
+    },
+    "RSAFS": {
+      "max_month": "2026-11",
+      "n_obs": 419,
+      "sha256_tail24": "6514e08ab8432cb8314bbfd2522ce1f2c7373034d0a15ff8bc0b5b8ae816f832"
+    },
+    "GPDI": {
+      "max_month": "2026-07",
+      "n_obs": 319,
+      "sha256_tail24": "e62f3969357602e0c36df59825eb01521de5c92f5e2a07b5c3ccbde338cc398f"
+    }
+  },
+  "capability": {
+    "phase_estimation": "modwt_hilbert+inventory_quadrant",
+    "point_turn": "unavailable",
+    "direction": "forbidden",
+    "kondratieff_selfcomputed": "forbidden",
+    "allocation_driven": "forbidden",
+    "window_dates": "owned_by_cycle_forecast",
+    "backtest_available": true
+  },
+  "layers": {
+    "kitchin": {
+      "phase": "active_restock",
+      "phase_method": "inventory_quadrant",
+      "window_method": "modwt_hilbert",
+      "phase_since": "2024-05",
+      "elapsed_months": 31,
+      "phase_confidence": "medium",
+      "phase_angle_deg": 36.25,
+      "phase_angle_state": "stable",
+      "phase_edge_trim_obs": 1,
+      "amplitude_z": 0.7659,
+      "band_share": 0.4338,
+      "weak_band": false,
+      "period_est_months": 57.59,
+      "period_valid": true,
+      "analyzed_band_obs": [
+        32,
+        64
+      ],
+      "turn_window": {
+        "anchor": "2024-05",
+        "elapsed_months": 31,
+        "dist_raw": {
+          "p25": 36,
+          "p50": 42,
+          "p75": 51
+        },
+        "residual": {
+          "point": 37,
+          "lo": 20,
+          "hi": 41
+        },
+        "composed": {
+          "w25": 51,
+          "w50": 55,
+          "w75": 72
+        },
+        "formula_version": "compose_window.v1",
+        "guard_ok": true,
+        "note": "全部为自 anchor 起的总月数；日历换算由 cycle_forecast 完成"
+      },
+      "state": "provisional",
+      "state_reasons": [
+        "classifier_sensitivity_high",
+        "edge_guard"
+      ],
+      "vintage": "2026-10",
+      "data_lag_months": 2,
+      "series_used": [
+        "BUSINV",
+        "RSAFS",
+        "ISRATIO"
+      ],
+      "sensitivity": {
+        "A": {
+          "phase": "active_restock",
+          "phase_since": "2021-05"
+        },
+        "B": {
+          "phase": "active_restock",
+          "phase_since": "2024-05"
+        },
+        "C": {
+          "phase": "active_restock",
+          "phase_since": "2025-07"
+        },
+        "span": 50
+      },
+      "evidence_level": "B",
+      "counts_weight": false,
+      "direction": null,
+      "guard_obs": 16,
+      "guard_unit": "obs",
+      "guard_months": 16,
+      "boundary_affected": true,
+      "classifier_sensitivity": "high",
+      "threshold_calibrated": true,
+      "weak_band_threshold": 0.0587,
+      "degraded": [],
+      "phase_path": [
+        {
+          "phase": "active_restock",
+          "from_month": "1992-04",
+          "to_month": "1997-04",
+          "months": 61,
+          "confirmed": true,
+          "closed": true
+        },
+        {
+          "phase": "passive_restock",
+          "from_month": "1997-05",
+          "to_month": "1997-07",
+          "months": 3,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_restock",
+          "from_month": "1997-08",
+          "to_month": "1998-08",
+          "months": 13,
+          "confirmed": true,
+          "closed": true
+        },
+        {
+          "phase": "passive_restock",
+          "from_month": "1998-09",
+          "to_month": "1998-10",
+          "months": 2,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_restock",
+          "from_month": "1998-11",
+          "to_month": "2001-02",
+          "months": 28,
+          "confirmed": true,
+          "closed": true
+        },
+        {
+          "phase": "passive_destock",
+          "from_month": "2001-03",
+          "to_month": "2001-07",
+          "months": 5,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_destock",
+          "from_month": "2001-08",
+          "to_month": "2001-10",
+          "months": 3,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "passive_destock",
+          "from_month": "2001-11",
+          "to_month": "2002-01",
+          "months": 3,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_destock",
+          "from_month": "2002-02",
+          "to_month": "2002-03",
+          "months": 2,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "passive_destock",
+          "from_month": "2002-04",
+          "to_month": "2002-06",
+          "months": 3,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_restock",
+          "from_month": "2002-07",
+          "to_month": "2002-10",
+          "months": 4,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "passive_restock",
+          "from_month": "2002-11",
+          "to_month": "2002-12",
+          "months": 2,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_restock",
+          "from_month": "2003-01",
+          "to_month": "2003-05",
+          "months": 5,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "passive_destock",
+          "from_month": "2003-06",
+          "to_month": "2003-12",
+          "months": 7,
+          "confirmed": true,
+          "closed": true
+        },
+        {
+          "phase": "active_restock",
+          "from_month": "2004-01",
+          "to_month": "2005-07",
+          "months": 19,
+          "confirmed": true,
+          "closed": true
+        },
+        {
+          "phase": "passive_destock",
+          "from_month": "2005-08",
+          "to_month": "2005-09",
+          "months": 2,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "passive_restock",
+          "from_month": "2005-10",
+          "to_month": "2005-11",
+          "months": 2,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_restock",
+          "from_month": "2005-12",
+          "to_month": "2006-10",
+          "months": 11,
+          "confirmed": true,
+          "closed": true
+        },
+        {
+          "phase": "passive_restock",
+          "from_month": "2006-11",
+          "to_month": "2006-12",
+          "months": 2,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_restock",
+          "from_month": "2007-01",
+          "to_month": "2008-02",
+          "months": 14,
+          "confirmed": true,
+          "closed": true
+        },
+        {
+          "phase": "passive_restock",
+          "from_month": "2008-03",
+          "to_month": "2008-05",
+          "months": 3,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_restock",
+          "from_month": "2008-06",
+          "to_month": "2008-08",
+          "months": 3,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "passive_restock",
+          "from_month": "2008-09",
+          "to_month": "2008-10",
+          "months": 2,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_destock",
+          "from_month": "2008-11",
+          "to_month": "2009-06",
+          "months": 8,
+          "confirmed": true,
+          "closed": true
+        },
+        {
+          "phase": "passive_destock",
+          "from_month": "2009-07",
+          "to_month": "2009-12",
+          "months": 6,
+          "confirmed": true,
+          "closed": true
+        },
+        {
+          "phase": "active_restock",
+          "from_month": "2010-01",
+          "to_month": "2010-06",
+          "months": 6,
+          "confirmed": true,
+          "closed": true
+        },
+        {
+          "phase": "passive_restock",
+          "from_month": "2010-07",
+          "to_month": "2010-08",
+          "months": 2,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_restock",
+          "from_month": "2010-09",
+          "to_month": "2012-05",
+          "months": 21,
+          "confirmed": true,
+          "closed": true
+        },
+        {
+          "phase": "passive_restock",
+          "from_month": "2012-06",
+          "to_month": "2012-08",
+          "months": 3,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_restock",
+          "from_month": "2012-09",
+          "to_month": "2013-04",
+          "months": 8,
+          "confirmed": true,
+          "closed": true
+        },
+        {
+          "phase": "passive_restock",
+          "from_month": "2013-05",
+          "to_month": "2013-06",
+          "months": 2,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_restock",
+          "from_month": "2013-07",
+          "to_month": "2014-12",
+          "months": 18,
+          "confirmed": true,
+          "closed": true
+        },
+        {
+          "phase": "passive_restock",
+          "from_month": "2015-01",
+          "to_month": "2015-03",
+          "months": 3,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_restock",
+          "from_month": "2015-04",
+          "to_month": "2015-10",
+          "months": 7,
+          "confirmed": true,
+          "closed": true
+        },
+        {
+          "phase": "passive_restock",
+          "from_month": "2015-11",
+          "to_month": "2015-12",
+          "months": 2,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "passive_destock",
+          "from_month": "2016-01",
+          "to_month": "2016-04",
+          "months": 4,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_restock",
+          "from_month": "2016-05",
+          "to_month": "2018-12",
+          "months": 32,
+          "confirmed": true,
+          "closed": true
+        },
+        {
+          "phase": "passive_restock",
+          "from_month": "2019-01",
+          "to_month": "2019-03",
+          "months": 3,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_restock",
+          "from_month": "2019-04",
+          "to_month": "2019-10",
+          "months": 7,
+          "confirmed": true,
+          "closed": true
+        },
+        {
+          "phase": "passive_destock",
+          "from_month": "2019-11",
+          "to_month": "2020-03",
+          "months": 5,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_destock",
+          "from_month": "2020-04",
+          "to_month": "2020-06",
+          "months": 3,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "passive_destock",
+          "from_month": "2020-07",
+          "to_month": "2020-09",
+          "months": 3,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_restock",
+          "from_month": "2020-10",
+          "to_month": "2021-07",
+          "months": 10,
+          "confirmed": true,
+          "closed": true
+        },
+        {
+          "phase": "passive_restock",
+          "from_month": "2021-08",
+          "to_month": "2021-10",
+          "months": 3,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_restock",
+          "from_month": "2021-11",
+          "to_month": "2022-11",
+          "months": 13,
+          "confirmed": true,
+          "closed": true
+        },
+        {
+          "phase": "passive_restock",
+          "from_month": "2022-12",
+          "to_month": "2023-01",
+          "months": 2,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_restock",
+          "from_month": "2023-02",
+          "to_month": "2023-04",
+          "months": 3,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "passive_restock",
+          "from_month": "2023-05",
+          "to_month": "2023-06",
+          "months": 2,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_restock",
+          "from_month": "2023-07",
+          "to_month": "2023-11",
+          "months": 5,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "passive_restock",
+          "from_month": "2023-12",
+          "to_month": "2024-04",
+          "months": 5,
+          "confirmed": false,
+          "closed": true
+        },
+        {
+          "phase": "active_restock",
+          "from_month": "2024-05",
+          "to_month": null,
+          "months": 30,
+          "confirmed": true,
+          "closed": false
+        }
+      ],
+      "retest_dphi_deg": 1.08
+    },
+    "juglar": {
+      "phase": "contraction",
+      "phase_method": "modwt_bb",
+      "window_method": "modwt_hilbert",
+      "phase_since": "2018-10",
+      "elapsed_months": 98,
+      "phase_confidence": "medium",
+      "phase_angle_deg": 256.94,
+      "phase_angle_state": "stable",
+      "phase_edge_trim_obs": 1,
+      "amplitude_z": 0.3608,
+      "band_share": 0.4917,
+      "weak_band": false,
+      "period_est_months": 115.26,
+      "period_valid": true,
+      "analyzed_band_obs": [
+        32,
+        64
+      ],
+      "turn_window": {
+        "anchor": "2018-10",
+        "elapsed_months": 98,
+        "dist_raw": {
+          "p25": 91,
+          "p50": 99,
+          "p75": 129
+        },
+        "residual": {
+          "point": 37,
+          "lo": 31,
+          "hi": 62
+        },
+        "composed": {
+          "w25": 129,
+          "w50": 129,
+          "w75": 160
+        },
+        "formula_version": "compose_window.v1",
+        "guard_ok": true,
+        "note": "全部为自 anchor 起的总月数；日历换算由 cycle_forecast 完成"
+      },
+      "state": "provisional",
+      "state_reasons": [
+        "edge_guard"
+      ],
+      "vintage": "2026-07",
+      "data_lag_months": 3,
+      "series_used": [
+        "GPDI",
+        "INDPRO"
+      ],
+      "sensitivity": null,
+      "evidence_level": "B",
+      "counts_weight": false,
+      "direction": null,
+      "guard_obs": 16,
+      "guard_unit": "obs",
+      "guard_months": 48,
+      "boundary_affected": true,
+      "classifier_sensitivity": "normal",
+      "threshold_calibrated": true,
+      "weak_band_threshold": 0.0523,
+      "degraded": [],
+      "retest_dphi_deg": 0.38
+    },
+    "kuznets": {
+      "phase": null,
+      "phase_method": "display_only",
+      "window_method": "none",
+      "phase_since": null,
+      "elapsed_months": null,
+      "phase_confidence": "none",
+      "phase_angle_deg": null,
+      "phase_angle_state": "unavailable",
+      "phase_edge_trim_obs": null,
+      "amplitude_z": 1.4108,
+      "band_share": 0.4297,
+      "weak_band": true,
+      "period_est_months": null,
+      "period_valid": false,
+      "analyzed_band_obs": [
+        128,
+        256
+      ],
+      "turn_window": null,
+      "state": "unavailable",
+      "state_reasons": [
+        "display_only_insufficient_band"
+      ],
+      "vintage": "2026-11",
+      "data_lag_months": 1,
+      "series_used": [
+        "HOUST"
+      ],
+      "sensitivity": null,
+      "evidence_level": "B",
+      "counts_weight": false,
+      "direction": null,
+      "guard_obs": 64,
+      "guard_unit": "obs",
+      "guard_months": 64,
+      "boundary_affected": false,
+      "classifier_sensitivity": "normal",
+      "threshold_calibrated": null,
+      "weak_band_threshold": null,
+      "degraded": []
+    },
+    "kondratieff": {
+      "phase": "depression",
+      "phase_method": "literature_phase_table",
+      "window_method": "none",
+      "phase_since": null,
+      "elapsed_months": null,
+      "phase_confidence": "low",
+      "phase_angle_deg": null,
+      "phase_angle_state": "unavailable",
+      "phase_edge_trim_obs": null,
+      "amplitude_z": null,
+      "band_share": null,
+      "weak_band": false,
+      "period_est_months": null,
+      "period_valid": false,
+      "analyzed_band_obs": null,
+      "turn_window": null,
+      "state": "provisional",
+      "state_reasons": [
+        "evidence_c"
+      ],
+      "vintage": "2026-12",
+      "data_lag_months": 0,
+      "series_used": [],
+      "sensitivity": null,
+      "evidence_level": "C",
+      "counts_weight": false,
+      "direction": null,
+      "guard_obs": null,
+      "guard_unit": "obs",
+      "guard_months": null,
+      "boundary_affected": false,
+      "classifier_sensitivity": "normal",
+      "threshold_calibrated": null,
+      "weak_band_threshold": null,
+      "degraded": []
+    }
+  },
+  "agreement": {
+    "score": 0.0,
+    "verdict": "conflict",
+    "formula_version": "agreement.v1",
+    "pairs": [
+      {
+        "a": "kitchin",
+        "b": "juglar",
+        "theta_a": 0.0,
+        "theta_b": 0.5,
+        "d": 0.0,
+        "w": 0.5
+      }
+    ]
+  },
+  "nesting": {
+    "consistent": false,
+    "violations": [
+      "kitchin:68.8%"
+    ],
+    "ratio": "1:3:6:18",
+    "source": "theory_cycle.json#nesting"
+  },
+  "roadmap": {
+    "anchor_month": "2026-12",
+    "segments": [
+      {
+        "id": "S0",
+        "from_month": "2026-12",
+        "to_month": "2027-03",
+        "horizon_months": 3,
+        "expected_phase": {
+          "kitchin": "active_restock",
+          "juglar": "contraction"
+        },
+        "transition_confidence": "medium",
+        "confirm_observations": [
+          "W1"
+        ],
+        "invalidate_observations": [
+          "W2"
+        ],
+        "disputed": false,
+        "playbook": {
+          "mode": "display_only",
+          "refs": [
+            "allocation_plan.json#taa_raw"
+          ],
+          "text": "近 3 个月：相位延续与观测项状态"
+        }
+      },
+      {
+        "id": "S1",
+        "from_month": "2027-03",
+        "to_month": "2027-12",
+        "horizon_months": 9,
+        "expected_phase": {
+          "kitchin": "active_restock"
+        },
+        "transition_confidence": "medium",
+        "confirm_observations": [
+          "W1"
+        ],
+        "invalidate_observations": [
+          "W2"
+        ],
+        "disputed": false,
+        "playbook": {
+          "mode": "display_only",
+          "refs": [
+            "allocation_plan.json#taa_raw"
+          ],
+          "text": "被动/主动补库的文献表述（证据 C，非交易指令）"
+        },
+        "window_ref": "W-KITCHIN-DUR",
+        "starts_in_sector": "S2"
+      },
+      {
+        "id": "S2",
+        "from_month": "2027-12",
+        "to_month": "2029-06",
+        "horizon_months": 18,
+        "expected_phase": {
+          "juglar": "contraction"
+        },
+        "transition_confidence": "medium",
+        "confirm_observations": [
+          "W1"
+        ],
+        "invalidate_observations": [
+          "W2"
+        ],
+        "disputed": false,
+        "playbook": {
+          "mode": "display_only",
+          "refs": [
+            "allocation_plan.json#taa_raw"
+          ],
+          "text": "设备投资周期的文献表述（证据 C，非交易指令）"
+        },
+        "window_ref": "W-JUGLAR-DUR"
+      },
+      {
+        "id": "S3",
+        "from_month": "2029-06",
+        "to_month": "2031-12",
+        "horizon_months": 30,
+        "expected_phase": {
+          "kuznets": null
+        },
+        "transition_confidence": "none",
+        "confirm_observations": [
+          "W1"
+        ],
+        "invalidate_observations": [
+          "W2"
+        ],
+        "disputed": true,
+        "playbook": {
+          "mode": "display_only",
+          "refs": [
+            "allocation_plan.json#taa_raw"
+          ],
+          "text": "库兹涅茨本轮 display_only，不出窗口"
+        }
+      },
+      {
+        "id": "S4",
+        "from_month": "2031-12",
+        "to_month": "2036-12",
+        "horizon_months": 60,
+        "expected_phase": {
+          "kondratieff": "depression"
+        },
+        "transition_confidence": "medium",
+        "confirm_observations": [
+          "W1"
+        ],
+        "invalidate_observations": [
+          "W2"
+        ],
+        "disputed": true,
+        "playbook": {
+          "mode": "display_only",
+          "refs": [
+            "allocation_plan.json#taa_raw"
+          ],
+          "text": "康波文献阶段（背景标签，不计权）"
+        }
+      }
+    ]
+  },
+  "watchlist": [
+    {
+      "id": "W1",
+      "layer": "kitchin",
+      "role": "confirm",
+      "series": "ISRATIO",
+      "stat": "yoy",
+      "op": "<",
+      "value": 0,
+      "consecutive": 2,
+      "status": "triggered",
+      "template_version": "watchlist.v1"
+    },
+    {
+      "id": "W2",
+      "layer": "kitchin",
+      "role": "invalidate",
+      "series": "BUSINV",
+      "stat": "mom3",
+      "op": ">",
+      "value": 0,
+      "consecutive": 3,
+      "status": "triggered",
+      "template_version": "watchlist.v1"
+    },
+    {
+      "id": "W3",
+      "layer": "juglar",
+      "role": "confirm",
+      "series": "GPDI",
+      "stat": "yoy",
+      "op": "<",
+      "value": 0,
+      "consecutive": 2,
+      "status": "not_triggered",
+      "template_version": "watchlist.v1"
+    }
+  ],
+  "crosscheck": {
+    "p1b": {
+      "kitchin": {
+        "phase": "active_restock",
+        "phase_since": "2024-09",
+        "generated_at": "2026-12-19T14:59:21.821992+00:00"
+      },
+      "juglar": {
+        "phase": "contraction",
+        "phase_since": null,
+        "generated_at": "2026-12-19T14:59:21.821992+00:00"
+      },
+      "kuznets": {
+        "phase": "contraction",
+        "phase_since": null,
+        "generated_at": "2026-12-19T14:59:21.821992+00:00"
+      },
+      "kondratieff": {
+        "phase": "depression",
+        "phase_since": null,
+        "generated_at": "2026-12-19T14:59:21.821992+00:00"
+      }
+    },
+    "match": {
+      "kitchin": "disagree_by_4m",
+      "juglar": "agree",
+      "kuznets": "unavailable",
+      "kondratieff": "agree"
+    },
+    "window_anchor": "unavailable"
+  },
+  "backtest": {
+    "in_sample": {
+      "window": "2000-01:2014-12",
+      "label_source": null
+    },
+    "holdout": {
+      "window": "2015-01:2026-06",
+      "label_source": null
+    },
+    "status": "untested",
+    "known_bias": "no_true_vintage",
+    "report_ref": null
+  },
+  "quality": {
+    "ingest_duplicates": [
+      {
+        "series": "HOUST",
+        "dropped_rows": 1,
+        "last_snapshot": "2026-12-20 05:00"
+      },
+      {
+        "series": "ISRATIO",
+        "dropped_rows": 1,
+        "last_snapshot": "2026-12-20 01:00"
+      },
+      {
+        "series": "BUSINV",
+        "dropped_rows": 1,
+        "last_snapshot": "2026-12-20 04:00"
+      },
+      {
+        "series": "INDPRO",
+        "dropped_rows": 879,
+        "last_snapshot": "2026-12-20 13:00"
+      },
+      {
+        "series": "RSAFS",
+        "dropped_rows": 234,
+        "last_snapshot": "2026-12-21 06:00"
+      },
+      {
+        "series": "GPDI",
+        "dropped_rows": 234,
+        "last_snapshot": "2026-12-18 21:00"
+      }
+    ],
+    "gaps": [],
+    "all_calibrated": true,
+    "degraded_layers": []
+  },
+  "data_gaps": [
+    "XAU",
+    "XCU",
+    "UMCSENT",
+    "NEWORDER",
+    "TCU",
+    "PERMIT",
+    "DGORDER",
+    "AWHAETP"
+  ],
+  "disclaimer": "周期定位与规则化参考，不含方向判断、价格目标或交易指令；窗口由 cycle_forecast 统一出口，为历史典型区间与残余相位估计，不是拐点预测；康波证据等级 C；回测使用伪 vintage，指标为上限估计。"
+}

@@ -1,0 +1,298 @@
+{
+  "classes": {
+    "apac_index": {
+      "g1_anchor": true,
+      "inst_id": "JP225-USDT-SWAP",
+      "leader": "JP225",
+      "members": [
+        "JP225",
+        "KR200",
+        "EWJ",
+        "EWY",
+        "EWT",
+        "EIDO"
+      ],
+      "session": "continuous_24h"
+    },
+    "cn_equity": {
+      "g1_anchor": false,
+      "inst_id": null,
+      "leader": "CSI300",
+      "member_sessions": {
+        "BIDU": "continuous_24h",
+        "BILI": "continuous_24h",
+        "JD": "continuous_24h",
+        "KUAISHOU": "continuous_24h",
+        "LI": "continuous_24h",
+        "MEITUAN": "continuous_24h",
+        "PDD": "continuous_24h",
+        "POPMART": "continuous_24h",
+        "TENCENT": "continuous_24h",
+        "XIAOMI": "continuous_24h"
+      },
+      "members": [
+        "CSI300",
+        "STAR50",
+        "CHINEXT",
+        "000300.SS",
+        "000688.SS",
+        "399006.SZ",
+        "TENCENT",
+        "MEITUAN",
+        "XIAOMI",
+        "KUAISHOU",
+        "POPMART",
+        "PDD",
+        "BIDU",
+        "BILI",
+        "JD",
+        "LI"
+      ],
+      "session": "cash_market"
+    },
+    "crypto": {
+      "g1_anchor": true,
+      "inst_id": "BTC-USDT-SWAP",
+      "layers": {
+        "L1_anchor": [
+          "BTC"
+        ],
+        "L2_major": [
+          "ETH",
+          "SOL"
+        ],
+        "L3_growth": [
+          "AVAX",
+          "LINK",
+          "ADA",
+          "HYPE"
+        ],
+        "L4_meme": [
+          "DOGE",
+          "PEPE",
+          "WIF"
+        ]
+      },
+      "leader": "BTC",
+      "members": [
+        "BTC",
+        "ETH",
+        "SOL",
+        "AVAX",
+        "LINK",
+        "ADA",
+        "DOGE",
+        "PEPE",
+        "WIF",
+        "BNB",
+        "XRP",
+        "SUI",
+        "APT",
+        "DOT",
+        "ATOM",
+        "LTC",
+        "ARB",
+        "OP",
+        "UNI",
+        "AAVE",
+        "NEAR",
+        "HYPE",
+        "ZEC"
+      ],
+      "session": "continuous_24h"
+    },
+    "energy": {
+      "g1_anchor": true,
+      "inst_id": "CL-USDT-SWAP",
+      "leader": "CL",
+      "members": [
+        "CL",
+        "BZ",
+        "NG",
+        "USO"
+      ],
+      "session": "continuous_24h"
+    },
+    "fx": {
+      "g1_anchor": false,
+      "inst_id": null,
+      "leader": "DXY",
+      "members": [
+        "DXY"
+      ],
+      "proxy_series": [
+        "DTWEXBGS",
+        "DX-Y.NYB"
+      ],
+      "session": "macro_series_only"
+    },
+    "industrial_metal": {
+      "g1_anchor": false,
+      "inst_id": "XCU-USDT-SWAP",
+      "leader": "XCU",
+      "members": [
+        "XCU"
+      ],
+      "session": "continuous_24h"
+    },
+    "precious_metal": {
+      "g1_anchor": true,
+      "inst_id": "XAU-USDT-SWAP",
+      "leader": "XAU",
+      "members": [
+        "XAU",
+        "XAG",
+        "XPT",
+        "XPD"
+      ],
+      "session": "continuous_24h"
+    },
+    "rates_credit": {
+      "g1_anchor": true,
+      "inst_id": "TLT-USDT-SWAP",
+      "leader": "TLT",
+      "macro_series": [
+        "DGS10",
+        "T10Y2Y",
+        "BAMLH0A0HYM2"
+      ],
+      "members": [
+        "TLT"
+      ],
+      "session": "continuous_24h"
+    },
+    "us_etf": {
+      "g1_anchor": false,
+      "inst_id": "SPY-USDT-SWAP",
+      "leader": "SPY",
+      "members": [
+        "SPY",
+        "QQQ",
+        "IWM",
+        "SMH",
+        "XLE",
+        "XLV",
+        "XBI",
+        "URNM",
+        "TLT",
+        "SOXX",
+        "XLF",
+        "DRAM",
+        "SHLD",
+        "IBIT"
+      ],
+      "session": "continuous_24h"
+    },
+    "us_index": {
+      "g1_anchor": true,
+      "inst_id": "US500-USDT-SWAP",
+      "leader": "US500",
+      "members": [
+        "US500",
+        "US100"
+      ],
+      "session": "continuous_24h"
+    },
+    "us_stock": {
+      "g1_anchor": false,
+      "inst_id": "NVDA-USDT-SWAP",
+      "leader": "NVDA",
+      "members": [
+        "NVDA",
+        "AMD",
+        "AVGO",
+        "TSM",
+        "ASML",
+        "MU",
+        "ARM",
+        "AAPL",
+        "MSFT",
+        "GOOGL",
+        "AMZN",
+        "META",
+        "NFLX",
+        "TSLA",
+        "GS",
+        "JPM",
+        "V",
+        "BRKB",
+        "IBKR",
+        "COIN",
+        "MSTR",
+        "HOOD",
+        "CRCL",
+        "XOM",
+        "CVX",
+        "OXY",
+        "GE",
+        "DELL"
+      ],
+      "session": "continuous_24h"
+    }
+  },
+  "g1_anchors": {
+    "BTC": {
+      "class": "crypto",
+      "inst_id": "BTC-USDT-SWAP",
+      "session": "continuous_24h"
+    },
+    "CL": {
+      "class": "energy",
+      "inst_id": "CL-USDT-SWAP",
+      "session": "continuous_24h"
+    },
+    "JP225": {
+      "class": "apac_index",
+      "inst_id": "JP225-USDT-SWAP",
+      "session": "continuous_24h"
+    },
+    "TLT": {
+      "class": "rates_credit",
+      "inst_id": "TLT-USDT-SWAP",
+      "session": "continuous_24h"
+    },
+    "US500": {
+      "class": "us_index",
+      "inst_id": "US500-USDT-SWAP",
+      "session": "continuous_24h"
+    },
+    "XAU": {
+      "class": "precious_metal",
+      "inst_id": "XAU-USDT-SWAP",
+      "session": "continuous_24h"
+    }
+  },
+  "generated_at": "2026-12-21T17:51:51+08:00",
+  "member_counts": {
+    "apac_index": 6,
+    "cn_equity": 16,
+    "crypto": 23,
+    "energy": 4,
+    "fx": 1,
+    "industrial_metal": 1,
+    "precious_metal": 4,
+    "rates_credit": 1,
+    "us_etf": 14,
+    "us_index": 2,
+    "us_stock": 28
+  },
+  "schema": "asset_universe.v1",
+  "source": "40-周期神经网络系统/asset_classes.py",
+  "source_sha256": "053a65e26e287c3ed85e215f5deb1ae82685612758a551edc710c39da69d4ca0",
+  "validation_universe": [
+    "BTC",
+    "ETH",
+    "SOL",
+    "XAU",
+    "XAG",
+    "XCU",
+    "CL",
+    "BZ",
+    "NG",
+    "US500",
+    "SPY",
+    "NVDA",
+    "JP225",
+    "TLT"
+  ]
+}

@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DESIGN · 周期预测与配置 · 前端设计图 v0.1</title>
+<style>
+  :root{
+    --bg:#0b0f14; --panel:#111823; --panel2:#0e141d; --line:#1e2a3a;
+    --text:#dbe4ef; --muted:#7f8ea3; --dim:#556579;
+    --accent:#4ea1ff; --ok:#35c088; --warn:#e0a72d; --bad:#e0564a;
+    --gold:#d8b45a; --purple:#9b7bf0; --cyan:#38bdf8;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:14px/1.6 -apple-system,"SF Pro SC","PingFang SC","Microsoft YaHei",sans-serif;}
+  .wrap{max-width:1120px;margin:0 auto;padding:26px 20px 60px}
+  h1{font-size:20px;margin:0 0 4px}
+  h2{font-size:15px;margin:32px 0 10px;padding-left:9px;border-left:3px solid var(--accent)}
+  h3{font-size:13px;margin:18px 0 8px;color:#b9cbe0;font-weight:600}
+  .sub{color:var(--muted);font-size:12.5px;margin-bottom:8px}
+  .align{color:#9fb6cf;font-size:12.5px;margin:0 0 14px;padding:8px 11px;
+    border:1px dashed rgba(78,161,255,.35);border-radius:7px;background:rgba(78,161,255,.05)}
+  .note{background:rgba(78,161,255,.07);border:1px solid rgba(78,161,255,.25);
+    border-radius:8px;padding:10px 13px;font-size:12.5px;color:#b9cbe0;margin:12px 0}
+  .warnbox{background:rgba(224,167,45,.07);border:1px solid rgba(224,167,45,.3);
+    border-radius:8px;padding:10px 13px;font-size:12.5px;color:#e3cf9f;margin:12px 0}
+  .demo{display:inline-block;font-size:10.5px;letter-spacing:.06em;color:#0b0f14;
+    background:var(--warn);border-radius:3px;padding:1px 6px;margin-left:6px;vertical-align:2px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+  .mod{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:13px 14px}
+  .mod .id{font-size:11px;color:var(--dim);letter-spacing:.08em}
+  .mod .ttl{font-size:13.5px;margin:2px 0 9px;font-weight:600}
+  .badge{display:inline-block;font-size:10.5px;padding:1px 7px;border-radius:20px;
+    border:1px solid transparent;margin-left:6px}
+  .b-ok{color:var(--ok);border-color:rgba(53,192,136,.45);background:rgba(53,192,136,.1)}
+  .b-warn{color:var(--warn);border-color:rgba(224,167,45,.45);background:rgba(224,167,45,.1)}
+  .b-bad{color:var(--bad);border-color:rgba(224,86,74,.45);background:rgba(224,86,74,.1)}
+  .b-dim{color:var(--dim);border-color:var(--line)}
+  .b-info{color:var(--accent);border-color:rgba(78,161,255,.45);background:rgba(78,161,255,.1)}
+  .kv{font-size:12px;color:var(--muted)}
+  .kv b{color:var(--text);font-weight:600}
+  code{background:#161f2b;border-radius:3px;padding:1px 4px;font-size:11.5px}
+  .cb{font-size:10.5px;color:var(--dim);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;margin-top:8px}
+
+  /* A1 位置带 */
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{text-align:left;padding:8px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+  th{color:var(--muted);font-weight:500;background:#0f1621;font-size:11.5px}
+  .posbar{height:5px;border-radius:4px;background:#1a2432;width:96px;position:relative;overflow:hidden}
+  .posbar i{display:block;height:100%;background:linear-gradient(90deg,#2f6fb8,#4ea1ff)}
+  .deg{font-size:11px;color:var(--dim);margin-left:6px}
+
+  /* A2 时间轴 */
+  .tl{position:relative;margin:26px 0 6px;padding-top:4px}
+  .tl-years{display:flex;font-size:11px;color:var(--dim);border-bottom:1px solid var(--line);padding-bottom:4px}
+  .tl-years span{flex:1;text-align:center}
+  .tl-row{display:grid;grid-template-columns:64px 1fr;align-items:center;gap:10px;
+    padding:7px 0;border-bottom:1px dotted var(--line)}
+  .tl-row .nm{font-size:12px;color:var(--muted)}
+  .tl-row .nm b{display:block;color:var(--text);font-size:12.5px;font-weight:600}
+  .track{position:relative;height:30px;background:#0c1219;border-radius:5px;
+    border:1px solid #16202c;overflow:hidden}
+  .grid{position:absolute;inset:0;
+    background-image:repeating-linear-gradient(to right,transparent 0,transparent calc(16.666% - 1px),#18222f calc(16.666% - 1px),#18222f 16.666%)}
+  .seg{position:absolute;top:0;height:100%}
+  .band90{background:rgba(78,161,255,.14)}
+  .band50{background:rgba(78,161,255,.34)}
+  .pt{position:absolute;top:2px;width:2px;height:26px;background:#eaf3ff;box-shadow:0 0 8px rgba(78,161,255,.9)}
+  .pt::after{content:"";position:absolute;top:-4px;left:-3px;width:8px;height:8px;border-radius:50%;
+    background:#eaf3ff;box-shadow:0 0 8px rgba(78,161,255,.9)}
+  .lbl{position:absolute;top:50%;transform:translateY(-50%);font-size:10.5px;
+    padding:0 6px;white-space:nowrap;color:#0b0f14;background:#9fd0ff;border-radius:3px;left:2px}
+  .lbl.j{background:#d9c6ff}
+  .na{font-size:11.5px;color:var(--dim);padding-left:4px}
+
+  /* A2 季度热力 */
+  .heat{display:grid;grid-template-columns:64px repeat(14,1fr);gap:3px;margin-top:10px;align-items:center}
+  .heat .h{font-size:10px;color:var(--dim);text-align:center}
+  .heat .rn{font-size:11.5px;color:var(--muted)}
+  .cell{height:22px;border-radius:3px;display:flex;align-items:center;justify-content:center;
+    font-size:10px;color:#dbe4ef;border:1px solid transparent}
+  .q0{background:#131c27;color:#3f4c5e}
+  .q1{background:rgba(78,161,255,.16)}
+  .q2{background:rgba(78,161,255,.30)}
+  .q3{background:rgba(78,161,255,.46)}
+  .q4{background:rgba(78,161,255,.66);color:#08111a;font-weight:600}
+  .q5{background:rgba(78,161,255,.85);color:#08111a;font-weight:600}
+
+  /* A3 倾斜 */
+  .tilt{display:grid;grid-template-columns:56px 1fr 120px 56px;gap:10px;align-items:center;
+    padding:8px 0;border-bottom:1px dotted var(--line);font-size:12.5px}
+  .tilt:last-child{border-bottom:0}
+  .tilt .an{font-weight:600}
+  .tbar{position:relative;height:8px;background:#1a2432;border-radius:4px}
+  .tbar .mid{position:absolute;left:50%;top:-3px;width:1px;height:14px;background:#33465c}
+  .tbar i{position:absolute;top:0;height:100%;border-radius:3px}
+  .over{background:linear-gradient(90deg,#2f8f6a,#35c088)}
+  .under{background:linear-gradient(90deg,#b34a3f,#e0564a)}
+  .grade{font-size:11.5px;text-align:right;color:var(--muted)}
+
+  details{background:var(--panel2);border:1px solid var(--line);border-radius:9px;
+    padding:11px 14px;margin:12px 0}
+  summary{cursor:pointer;font-size:12.5px;color:#b9cbe0;font-weight:600}
+  details .body{font-size:12px;color:var(--muted);margin-top:10px;line-height:1.8}
+  details table{margin-top:8px}
+  .disc{margin-top:26px;border-top:1px solid var(--line);padding-top:12px;
+    font-size:11.5px;color:var(--dim);line-height:1.75}
+  .stategrid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+  .state{border:1px dashed var(--line);border-radius:8px;padding:11px 12px;
+    font-size:12px;color:var(--muted);background:#0c1219}
+  .state b{display:block;color:var(--text);margin-bottom:4px;font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>周期预测与配置 · 前端设计图 <span style="color:var(--muted);font-size:13px">v0.1（简化版）</span></h1>
+  <div class="sub">
+    对应 SPEC：<code>SPEC-63-周期预测与配置-v0.1</code> ｜ 位置：周期工作台 → <b>curves 页首屏</b>（锚点 <code>#realtime</code>，<b>不新增子 Tab</b>）｜
+    数据源：<code>/api/cycle/realtime</code> + <code>/api/cycle/forecast</code> + <code>/api/cycle/predict</code>
+  </div>
+  <div class="align">
+    本版按用户 2026-12-21 指令重做：<b>首屏只留三段</b>（四周期位置 / 预测时间轴 / 配置倾斜），
+    M0-1…M0-9 明细矩阵与 M2 窗口总表<b>全部收进「审计」折叠区</b>，默认不展开。
+  </div>
+
+  <div class="note">
+    <b>本图为设计稿，页内所有数字均为「示例」</b><span class="demo">示例</span>，不代表真实运行结果。
+    实现时数值全部来自三份产物，前端<b>零重算</b>（不做日期加减、不做比例乘法、不做单位换算）。
+    任何预测数字旁必须带 <b>tier 徽标</b>（已验证 / 未验证 / 样本不足）。
+  </div>
+
+  <!-- ══════════ 首屏三段 ══════════ -->
+  <h2>M0-A1 · 四周期位置带（一行回答「我在哪」）</h2>
+  <div class="card">
+    <table>
+      <thead>
+        <tr><th>周期</th><th>相位</th><th>环位置</th><th>已持续</th><th>瞬时周期 / 强度</th><th>状态</th><th>下一次转折</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b>基钦</b><br><span class="kv">3–5y</span></td>
+          <td>主动补库</td>
+          <td><div class="posbar"><i style="width:10%"></i></div><span class="deg">36°</span></td>
+          <td>31 月</td>
+          <td>57.6 月 · 强</td>
+          <td><span class="badge b-warn">provisional</span></td>
+          <td><b>2028-09</b> <span class="badge b-warn">未验证</span></td>
+        </tr>
+        <tr>
+          <td><b>朱格拉</b><br><span class="kv">7–11y</span></td>
+          <td>收缩</td>
+          <td><div class="posbar"><i style="width:62%"></i></div><span class="deg">223°</span></td>
+          <td>72 月</td>
+          <td>115 月 · 中</td>
+          <td><span class="badge b-warn">provisional</span></td>
+          <td><b>待确认</b> <span class="badge b-info">pending_confirmation</span></td>
+        </tr>
+        <tr>
+          <td><b>库兹涅茨</b><br><span class="kv">15–25y</span></td>
+          <td colspan="2"><span style="color:var(--dim)">—（display_only）</span></td>
+          <td>—</td>
+          <td><span style="color:var(--dim)">能量不足</span></td>
+          <td><span class="badge b-dim">unavailable</span></td>
+          <td><span style="color:var(--dim)">不出预测</span></td>
+        </tr>
+        <tr>
+          <td><b>康波</b><br><span class="kv">50–60y</span></td>
+          <td>萧条（文献）</td>
+          <td><span style="color:var(--dim)">—</span></td>
+          <td>—</td>
+          <td><span style="color:var(--dim)">证据 C</span></td>
+          <td><span class="badge b-dim">insufficient</span></td>
+          <td><span style="color:var(--dim)">不出预测</span></td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="cb">computed_by：相位/已持续读 <code>cycle_realtime.layers.*.phase_since/elapsed_months</code>；「下一次转折」读 <code>cycle_forecast.windows[].point_est</code> + <code>prediction_status</code>（日期唯一出口，前端不做 anchor+月数 的加法）。</div>
+  </div>
+
+  <h2>M0-A2 · 预测时间轴（点日期 + 置信带 + 分季度概率）</h2>
+  <div class="card">
+    <div class="note" style="margin-top:0">
+      每一行：<b>浅色带 = ci90</b>，<b>深色带 = ci50</b>，<b>竖线 = 点估计</b>。
+      竖线位置来自 <code>point_est</code>，前后带宽来自 <code>ci50/ci90</code>，前端只做像素映射。
+    </div>
+
+    <div class="tl">
+      <div class="tl-years">
+        <span>2026</span><span>2027</span><span>2028</span><span>2029</span><span>2030</span><span>2031</span>
+      </div>
+
+      <div class="tl-row">
+        <div class="nm"><b>基钦</b>3–5y</div>
+        <div class="track">
+          <div class="grid"></div>
+          <div class="seg band90" style="left:30.6%;width:30.6%"></div>
+          <div class="seg band50" style="left:38.9%;width:11.1%"></div>
+          <div class="pt" style="left:44.4%"></div>
+          <div class="lbl" style="left:46%">2028-09</div>
+        </div>
+      </div>
+
+      <div class="tl-row">
+        <div class="nm"><b>朱格拉</b>7–11y</div>
+        <div class="track">
+          <div class="grid"></div>
+          <div class="seg band90" style="left:0%;width:30.6%"></div>
+          <div class="seg band50" style="left:5.6%;width:16.6%"></div>
+          <div class="pt" style="left:13.9%"></div>
+          <div class="lbl j" style="left:15.5%">待确认</div>
+        </div>
+      </div>
+
+      <div class="tl-row">
+        <div class="nm"><b>库兹涅茨</b></div>
+        <div class="track"><div class="grid"></div><div class="na" style="position:absolute;top:6px;left:8px">display_only：不出预测</div></div>
+      </div>
+      <div class="tl-row">
+        <div class="nm"><b>康波</b></div>
+        <div class="track"><div class="grid"></div><div class="na" style="position:absolute;top:6px;left:8px">文献阶段，无自算预测</div></div>
+      </div>
+    </div>
+
+    <h3>分季度转折概率<span class="demo">示例</span></h3>
+    <div class="heat" style="margin-bottom:2px">
+      <div class="rn"></div>
+      <div class="h" style="grid-column:span 1">2026</div>
+      <div class="h" style="grid-column:span 4">2027</div>
+      <div class="h" style="grid-column:span 4">2028</div>
+      <div class="h" style="grid-column:span 4">2029</div>
+      <div class="h" style="grid-column:span 1">2030</div>
+    </div>
+    <div class="heat" style="margin-top:0">
+      <div class="rn"></div>
+      <div class="h">Q4</div>
+      <div class="h">Q1</div><div class="h">Q2</div><div class="h">Q3</div><div class="h">Q4</div>
+      <div class="h">Q1</div><div class="h">Q2</div><div class="h">Q3</div><div class="h">Q4</div>
+      <div class="h">Q1</div><div class="h">Q2</div><div class="h">Q3</div><div class="h">Q4</div>
+      <div class="h">Q1</div>
+
+      <div class="rn">基钦</div>
+      <div class="cell q0">2</div>
+      <div class="cell q1">4</div><div class="cell q1">5</div><div class="cell q2">8</div><div class="cell q3">14</div>
+      <div class="cell q3">18</div><div class="cell q4">22</div><div class="cell q3">16</div><div class="cell q2">10</div>
+      <div class="cell q1">6</div><div class="cell q1">4</div><div class="cell q0">2</div><div class="cell q0">1</div>
+      <div class="cell q0">·</div>
+
+      <div class="rn">朱格拉</div>
+      <div class="cell q2">9</div>
+      <div class="cell q3">13</div><div class="cell q4">21</div><div class="cell q3">17</div><div class="cell q2">11</div>
+      <div class="cell q2">8</div><div class="cell q1">6</div><div class="cell q1">4</div><div class="cell q1">3</div>
+      <div class="cell q0">2</div><div class="cell q0">1</div><div class="cell q0">·</div><div class="cell q0">·</div>
+      <div class="cell q0">·</div>
+    </div>
+    <div class="cb">单位：%；格内为该季度内发生转折的概率（<code>quarter_table[].p_turn × 100</code>，前端不重算）。颜色深浅 = 概率档位。空态 <code>·</code> 表示 &lt;1%。<b>2027 四季度合计：基钦 31%、朱格拉 62%</b>，与 <code>p_turn_in_12m</code> 同源（P-AC19 断言差 ≤2pp）。</div>
+
+    <div class="warnbox">
+      <b>未验证提示</b>：当前两层均为 <code>tier=experimental</code>（holdout 未过门槛）。点日期保留展示但必须显示「未验证」徽标，且<b>不得</b>在首屏出现「预计涨跌」「目标价」字样。
+    </div>
+  </div>
+
+  <h2>M0-A3 · 配置倾斜条（相对 SAA 的偏离，非交易指令）</h2>
+  <div class="card">
+    <div class="kv" style="margin-bottom:10px">
+      基准：<code>allocation_plan.json#target</code>（2026-Q4，SAA+TAA 先验）。下图是<b>相对基准的偏离建议</b>，
+      单位 <b>百分点（pp）</b>，不是绝对仓位；<code>allocation_tilt.applied=false</code>，不写回配比产物。
+    </div>
+
+    <div class="tilt">
+      <div class="an">GOLD</div>
+      <div class="tbar"><div class="mid"></div><i class="over" style="left:50%;width:8.3%"></i></div>
+      <div class="kv">+1.0 ~ +2.5 pp</div>
+      <div class="grade">+1 档<span class="badge b-warn">未验证</span></div>
+    </div>
+    <div class="tilt">
+      <div class="an">CASH</div>
+      <div class="tbar"><div class="mid"></div><i class="over" style="left:50%;width:5.5%"></i></div>
+      <div class="kv">+0.5 ~ +1.6 pp</div>
+      <div class="grade">+1 档<span class="badge b-warn">未验证</span></div>
+    </div>
+    <div class="tilt">
+      <div class="an">CRYPTO</div>
+      <div class="tbar"><div class="mid"></div><i class="under" style="right:50%;width:6.9%"></i></div>
+      <div class="kv">−2.1 ~ −1.0 pp</div>
+      <div class="grade">−1 档<span class="badge b-warn">未验证</span></div>
+    </div>
+    <div class="tilt">
+      <div class="an">US_EQ</div>
+      <div class="tbar"><div class="mid"></div></div>
+      <div class="kv">维持（无方向信号）</div>
+      <div class="grade">0 档<span class="badge b-dim">无信号</span></div>
+    </div>
+    <div class="tilt">
+      <div class="an">BOND</div>
+      <div class="tbar"><div class="mid"></div></div>
+      <div class="kv">无代理序列，不出方向</div>
+      <div class="grade">—<span class="badge b-dim">insufficient</span></div>
+    </div>
+
+    <div class="note" style="margin-bottom:0">
+      每行 tooltip 展开：<code>driver</code>（哪层相位驱动）、<code>confirm_observations</code> / <code>invalidate_observations</code>（何种数据出现则建议成立/失效）、
+      <code>p_transition</code>（切换概率）。约束：单类 ≤ 3pp、总换手 ≤ 10pp/季、CASH 下限 8pp。
+    </div>
+    <div class="cb">computed_by：<code>allocation_tilt.tilt[].pp_range / grade / driver / confidence</code>，前端只渲染区间与档位，不做乘法。</div>
+  </div>
+
+  <!-- ══════════ 降级态 ══════════ -->
+  <h2>M0-D · 四类降级态（必须实现，不可只做正常态）</h2>
+  <div class="stategrid">
+    <div class="state">
+      <b>① 已验证 validated <span class="badge b-ok">已验证</span></b>
+      正常渲染点日期 + ci50/ci90 + 季度热力；徽标绿色；可进入折叠区看 holdout 指标（覆盖率 / Brier skill / n_episodes）。
+    </div>
+    <div class="state">
+      <b>② 未验证 experimental <span class="badge b-warn">未验证</span></b>
+      同样渲染，但时间轴用<b>虚线边框</b>、徽标黄色、首屏顶部固定一条「未通过 holdout 门槛」提示。
+    </div>
+    <div class="state">
+      <b>③ 样本不足 insufficient <span class="badge b-dim">样本不足</span></b>
+      <b>不渲染任何日期与概率</b>；只显示「已持续 N 月」+「历史样本 &lt; 4 段，无法估计」。
+    </div>
+    <div class="state">
+      <b>④ 产物缺失 / 过期</b>
+      第二段显示「预测不可用」占位；第一段位置带与第三段倾斜条仍可用；倾斜条回退读 <code>allocation_plan.json</code> 并标注「周期预测未参与」。
+    </div>
+    <div class="state" style="grid-column:1 / -1">
+      <b>⑤ 转折已过未确认 pending_confirmation <span class="badge b-info">待确认</span></b>
+      当 <code>point_est</code> 早于 <code>as_of</code>（如朱格拉示例 2026-11）：<b>不显示日期</b>，显示「转折已发生，待观测项确认」，
+      并列出 <code>confirm_observations</code>；确认后才转为正常日期态。
+    </div>
+  </div>
+
+  <!-- ══════════ 折叠审计区 ══════════ -->
+  <h2>M0-E · 审计折叠区（默认收起，<code>&lt;details&gt;</code>）</h2>
+
+  <details>
+    <summary>M0-1 ～ M0-4 · 四层相位明细（环位置 / 振幅 / 灵敏度三跑 / watchlist）</summary>
+    <div class="body">
+      逐层展示 <code>cycle_realtime.layers.*</code> 全字段：<code>phase_angle_deg / amplitude_z / band_share / period_est_months /
+      sensitivity.A|B|C / state_reasons / degraded</code>。含「三跑相位差 50 月」这类必须披露但不能上首屏的细节。
+    </div>
+  </details>
+
+  <details>
+    <summary>M2 · 窗口总表（逐层 from/to / horizon / months_remaining / 证据等级）</summary>
+    <div class="body">
+      原 M2 表格原样迁入此处，保留逐行数值以备核对。窗口日期仍是 <code>cycle_forecast.windows</code> 唯一出口。
+      <table>
+        <thead><tr><th>id</th><th>层</th><th>区间</th><th>剩余</th><th>质量</th><th>证据</th></tr></thead>
+        <tbody>
+          <tr><td><code>W-KITCHIN-DUR</code></td><td>基钦</td><td>2028-03 → 2031-01</td><td>49 月</td><td>duration_frequency</td><td>B</td></tr>
+          <tr><td><code>W-JUGLAR-DUR</code></td><td>朱格拉</td><td>2026-11 → 2031-01</td><td>49 月</td><td>duration_frequency</td><td>B</td></tr>
+          <tr><td><code>W-KUZNETS-DUR</code></td><td>库兹涅茨</td><td>2025-05 → 2033-06</td><td>78 月</td><td>duration_frequency</td><td>B</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </details>
+
+  <details>
+    <summary>M0-P · 预测证据（episode 清单 / KM 曲线 / 三口径分歧 / holdout 指标）</summary>
+    <div class="body">
+      表格列出该层每个历史 episode 的 <code>from_phase / to_phase / start / end / T（月）</code>，以及
+      <code>n_episodes / coverage_50 / coverage_90 / brier_skill / mae_months / disagreement_months</code>。
+      未跑 holdout 时显示「未评估」。
+    </div>
+  </details>
+
+  <details>
+    <summary>M0-X · 免责与口径</summary>
+    <div class="body">
+      预测为概率陈述，非交易指令；<code>experimental</code> 表示未通过 holdout 门槛；
+      <code>insufficient</code> 不出数字；所有比例为相对 SAA 的偏离建议，不构成投资建议。
+      康波相位来自文献契约（证据 C），非本仓自算。
+    </div>
+  </details>
+
+  <div class="disc">
+    <b>实现约束（对应 P-AC12 / P-AC13 / P-AC14）</b><br>
+    ① 首屏不得出现 M0-1…M0-9 明细字段，全部在 <code>&lt;details&gt;</code> 内；<br>
+    ② 前端零重算：源码 grep 不得出现日期加减、比例乘法、单位换算；<br>
+    ③ 每个预测数字必须带 tier 徽标，<code>insufficient</code> 不渲染数字；<br>
+    ④ 不新增子 Tab、不加新路由页；深链锚点固定 <code>#realtime</code>；<br>
+    ⑤ 首屏三段顺序固定：位置带 → 预测时间轴 → 配置倾斜条。
+  </div>
+
+</div>
+</body>
+</html>

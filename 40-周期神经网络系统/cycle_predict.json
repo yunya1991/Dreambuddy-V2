@@ -1,0 +1,503 @@
+{
+  "schema": "cycle_predict.v1",
+  "engine_version": "cycle_predict.v1.0",
+  "params_version": "cycle_predict_params.v1",
+  "generated_at": "2026-12-21T15:14:31+08:00",
+  "as_of_month": "2026-12",
+  "data_cutoff": "2026-07",
+  "mode": "live",
+  "status": "degraded",
+  "input_fingerprint": "sha256:e17035733c4a9b9f",
+  "capability": {
+    "point_turn_distribution": "insufficient",
+    "turn_probability": "insufficient",
+    "direction_probability": "partial",
+    "asset_switch": "available",
+    "allocation_tilt": "available",
+    "target_price": "forbidden",
+    "trade_instruction": "forbidden",
+    "kondratieff_selfcomputed": "forbidden"
+  },
+  "validation": {
+    "holdout_start_year": 2015,
+    "holdout_end_year": 2026,
+    "evaluated_at": null,
+    "metrics": {
+      "kitchin": {
+        "coverage_50": null,
+        "coverage_90": null,
+        "brier_skill": null,
+        "mae_months": null,
+        "n_episodes": 10,
+        "censored_count": 0
+      }
+    },
+    "tier_by_layer": {
+      "kitchin": "experimental",
+      "juglar": "insufficient",
+      "kuznets": "insufficient",
+      "kondratieff": "insufficient"
+    }
+  },
+  "predictions": {
+    "kitchin": {
+      "phase_now": "active_restock",
+      "phase_since": "2024-05",
+      "elapsed_months": 31,
+      "episode_pool": {
+        "in_sample_start_year": 2000,
+        "in_sample_end_year": 2014,
+        "n": 10,
+        "durations_months": [
+          7,
+          19,
+          11,
+          14,
+          8,
+          6,
+          6,
+          21,
+          8,
+          18
+        ],
+        "max_observed_months": 21,
+        "segments_total": 51,
+        "segments_confirmed": 18
+      },
+      "turn": {
+        "next_phase": "passive_restock",
+        "residual_months": null,
+        "method": "km_conditional",
+        "n_episodes": 10,
+        "tier": "insufficient",
+        "warnings": [
+          "km_beyond_support",
+          "phase_state_provisional"
+        ],
+        "beyond_support": {
+          "elapsed_months": 31,
+          "support_max_months": 21,
+          "statement": "当前段已超过 in_sample 内所有已确认段的最长值，KM 无法给出剩余时间（不外推）"
+        }
+      },
+      "probability": {
+        "quarter_offset": [],
+        "p_turn_in_12m": null,
+        "wording_guard": "share"
+      }
+    }
+  },
+  "asset_view": {
+    "US_EQ": {
+      "proxy_series": "NASDAQCOM",
+      "coverage_years": 55.8,
+      "sample_phase": "active_restock",
+      "similarity": "phase_pool_only",
+      "pred_equal": {
+        "h3": 0.0331,
+        "h6": 0.0488,
+        "h12": 0.1307
+      },
+      "pred_kernel": null,
+      "variant_selected": "equal",
+      "direction": {
+        "h3": {
+          "share": 0.6667,
+          "n": 10,
+          "k": 7,
+          "wording_guard": "share",
+          "interpretation": "案例占比（n=10），基于 10 个不重叠 episode，非频率派概率"
+        },
+        "h6": {
+          "share": 0.75,
+          "n": 10,
+          "k": 8,
+          "wording_guard": "share",
+          "interpretation": "案例占比（n=10），基于 10 个不重叠 episode，非频率派概率"
+        },
+        "h12": {
+          "share": 0.75,
+          "n": 10,
+          "k": 8,
+          "wording_guard": "share",
+          "interpretation": "案例占比（n=10），基于 10 个不重叠 episode，非频率派概率"
+        }
+      },
+      "magnitude": {
+        "h3": {
+          "p25": -0.0315,
+          "p50": 0.0331,
+          "p75": 0.106,
+          "n": 10
+        },
+        "h6": {
+          "p25": 0.0329,
+          "p50": 0.0488,
+          "p75": 0.1445,
+          "n": 10
+        },
+        "h12": {
+          "p25": 0.0196,
+          "p50": 0.1307,
+          "p75": 0.229,
+          "n": 10
+        }
+      },
+      "tier": "experimental"
+    },
+    "COMM": {
+      "proxy_series": "DCOILWTICO",
+      "coverage_years": 40.9,
+      "sample_phase": "active_restock",
+      "similarity": "phase_pool_only",
+      "pred_equal": {
+        "h3": 0.1015,
+        "h6": 0.0906,
+        "h12": 0.1297
+      },
+      "pred_kernel": null,
+      "variant_selected": "equal",
+      "direction": {
+        "h3": {
+          "share": 0.5833,
+          "n": 10,
+          "k": 6,
+          "wording_guard": "share",
+          "interpretation": "案例占比（n=10），基于 10 个不重叠 episode，非频率派概率"
+        },
+        "h6": {
+          "share": 0.8333,
+          "n": 10,
+          "k": 9,
+          "wording_guard": "share",
+          "interpretation": "案例占比（n=10），基于 10 个不重叠 episode，非频率派概率"
+        },
+        "h12": {
+          "share": 0.75,
+          "n": 10,
+          "k": 8,
+          "wording_guard": "share",
+          "interpretation": "案例占比（n=10），基于 10 个不重叠 episode，非频率派概率"
+        }
+      },
+      "magnitude": {
+        "h3": {
+          "p25": -0.0616,
+          "p50": 0.1015,
+          "p75": 0.1229,
+          "n": 10
+        },
+        "h6": {
+          "p25": 0.0534,
+          "p50": 0.0906,
+          "p75": 0.2624,
+          "n": 10
+        },
+        "h12": {
+          "p25": 0.0097,
+          "p50": 0.1297,
+          "p75": 0.3351,
+          "n": 10
+        }
+      },
+      "tier": "experimental"
+    },
+    "GOLD": {
+      "proxy_series": "XAU",
+      "coverage_years": 3.1,
+      "sample_phase": "active_restock",
+      "similarity": "phase_pool_only",
+      "pred_equal": {},
+      "pred_kernel": null,
+      "variant_selected": "equal",
+      "direction": null,
+      "magnitude": null,
+      "tier": "insufficient"
+    },
+    "CRYPTO": {
+      "proxy_series": null,
+      "coverage_years": 0,
+      "direction": null,
+      "magnitude": null,
+      "reason": "no_total_return_series",
+      "tier": "insufficient"
+    },
+    "BOND": {
+      "proxy_series": null,
+      "coverage_years": 0,
+      "direction": null,
+      "magnitude": null,
+      "reason": "no_total_return_series",
+      "tier": "insufficient"
+    },
+    "CN_EQ": {
+      "proxy_series": null,
+      "coverage_years": 0,
+      "direction": null,
+      "magnitude": null,
+      "reason": "no_total_return_series",
+      "tier": "insufficient"
+    },
+    "US_SEC": {
+      "proxy_series": null,
+      "coverage_years": 0,
+      "direction": null,
+      "magnitude": null,
+      "reason": "no_total_return_series",
+      "tier": "insufficient"
+    },
+    "CASH": {
+      "proxy_series": null,
+      "coverage_years": 0,
+      "direction": null,
+      "magnitude": null,
+      "reason": "no_total_return_series",
+      "tier": "insufficient"
+    }
+  },
+  "switch_nodes": [
+    {
+      "cycle": "kitchin",
+      "from_phase": "active_restock",
+      "to_phase": "passive_restock",
+      "p_transition": 0.7674,
+      "n_transitions": 50,
+      "off_sequence_rate": 0.6,
+      "residual_months": null,
+      "tier": "experimental",
+      "historically_favored": [
+        "US_EQ",
+        "COMM"
+      ],
+      "historically_hurt": []
+    }
+  ],
+  "transition_matrix": {
+    "states": [
+      "active_restock",
+      "passive_restock",
+      "passive_destock",
+      "active_destock"
+    ],
+    "matrix": [
+      [
+        0.0,
+        0.7674,
+        0.2093,
+        0.0233
+      ],
+      [
+        0.8378,
+        0.0,
+        0.0811,
+        0.0811
+      ],
+      [
+        0.5238,
+        0.1429,
+        0.0,
+        0.3333
+      ],
+      [
+        0.0909,
+        0.0909,
+        0.8182,
+        0.0
+      ]
+    ],
+    "n_transitions": 50,
+    "off_sequence_rate": 0.6,
+    "alpha": 0.5
+  },
+  "allocation_tilt": {
+    "base_ref": "allocation_plan.json#target",
+    "base_as_of": "2026-Q4",
+    "excluded_rows": [
+      "kondratieff.prosperity",
+      "kondratieff.recession",
+      "kondratieff.depression",
+      "kondratieff.recovery"
+    ],
+    "w_eff": null,
+    "w_eff_reason": "km_beyond_support",
+    "tilt": [
+      {
+        "asset": "CASH",
+        "action": "maintain",
+        "grade": 0,
+        "pp_range": [
+          0.0,
+          0.0
+        ],
+        "driver": [
+          {
+            "group": "kitchin",
+            "from_phase": "active_restock",
+            "to_phase": "passive_restock",
+            "weight": null
+          }
+        ],
+        "tier": "insufficient"
+      },
+      {
+        "asset": "CRYPTO",
+        "action": "maintain",
+        "grade": 0,
+        "pp_range": [
+          0.0,
+          0.0
+        ],
+        "driver": [
+          {
+            "group": "kitchin",
+            "from_phase": "active_restock",
+            "to_phase": "passive_restock",
+            "weight": null
+          }
+        ],
+        "tier": "insufficient"
+      },
+      {
+        "asset": "GOLD",
+        "action": "maintain",
+        "grade": 0,
+        "pp_range": [
+          0.0,
+          0.0
+        ],
+        "driver": [
+          {
+            "group": "kitchin",
+            "from_phase": "active_restock",
+            "to_phase": "passive_restock",
+            "weight": null
+          }
+        ],
+        "tier": "insufficient"
+      },
+      {
+        "asset": "US_EQ",
+        "action": "maintain",
+        "grade": 0,
+        "pp_range": [
+          0.0,
+          0.0
+        ],
+        "driver": [
+          {
+            "group": "kitchin",
+            "from_phase": "active_restock",
+            "to_phase": "passive_restock",
+            "weight": null
+          }
+        ],
+        "tier": "insufficient"
+      },
+      {
+        "asset": "US_SEC",
+        "action": "maintain",
+        "grade": 0,
+        "pp_range": [
+          0.0,
+          0.0
+        ],
+        "driver": [
+          {
+            "group": "kitchin",
+            "from_phase": "active_restock",
+            "to_phase": "passive_restock",
+            "weight": null
+          }
+        ],
+        "tier": "insufficient"
+      },
+      {
+        "asset": "CN_EQ",
+        "action": "maintain",
+        "grade": 0,
+        "pp_range": [
+          0.0,
+          0.0
+        ],
+        "driver": [
+          {
+            "group": "kitchin",
+            "from_phase": "active_restock",
+            "to_phase": "passive_restock",
+            "weight": null
+          }
+        ],
+        "tier": "insufficient"
+      },
+      {
+        "asset": "BOND",
+        "action": "maintain",
+        "grade": 0,
+        "pp_range": [
+          0.0,
+          0.0
+        ],
+        "driver": [
+          {
+            "group": "kitchin",
+            "from_phase": "active_restock",
+            "to_phase": "passive_restock",
+            "weight": null
+          }
+        ],
+        "tier": "insufficient"
+      },
+      {
+        "asset": "COMM",
+        "action": "maintain",
+        "grade": 0,
+        "pp_range": [
+          0.0,
+          0.0
+        ],
+        "driver": [
+          {
+            "group": "kitchin",
+            "from_phase": "active_restock",
+            "to_phase": "passive_restock",
+            "weight": null
+          }
+        ],
+        "tier": "insufficient"
+      }
+    ],
+    "conditional_view": {
+      "CASH": 2,
+      "CRYPTO": -3,
+      "GOLD": 1,
+      "US_EQ": -2,
+      "US_SEC": -3,
+      "CN_EQ": -1,
+      "BOND": 2,
+      "COMM": -2
+    },
+    "constraints": {
+      "max_single_tilt_pp": 3.0,
+      "max_total_turnover_pp": 10.0,
+      "cash_floor_pp": 8.0,
+      "budget_neutral": "absolute_pp"
+    },
+    "applied": false
+  },
+  "quality": {
+    "episodes_by_layer": {
+      "kitchin": 10
+    },
+    "warnings": [
+      "km_beyond_support",
+      "phase_state_provisional"
+    ],
+    "similarity_mode": "phase_pool_only",
+    "note": "五维相似度与核加权（PLAN-64 V1/V2）尚未实现，本版只做同相位等权池，故 pred_kernel=null、variant_selected=equal"
+  },
+  "data_gaps": [
+    "产能利用率（CAPUTL/TCU）与订单（NEWORDER）在 mm_metrics 中不存在，朱格拉层强度暂只能用 GPDI+INDPRO+油价",
+    "yfinance 行业 ETF 与龙头尚未采集（PLAN-64 V0）"
+  ],
+  "disclaimer": "预测为概率陈述，非交易指令；tier=experimental 表示未通过 holdout 门槛，仅供参考；案例占比基于 n<15 个不重叠 episode，非频率派概率；不构成投资建议"
+}

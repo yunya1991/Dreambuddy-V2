@@ -35,7 +35,33 @@ BACKUP_DIR = REPO_ROOT / "19-数据访问层" / "data" / "backups"
 
 SOURCE = "yahoo_long"
 METRIC = "close"
-DEFAULT_SYMBOLS = ["SPY", "QQQ", "GLD", "CPER", "FXI", "MCHI", "IEF", "TLT"]
+# 8 类资产代理 + 周期引擎（SPEC-64 §2.2）所需的板块 ETF 与龙头。
+# 板块 ETF / 龙头均有 20 年以上历史（XLK 1998-12 起），足以覆盖多个基钦周期。
+ASSET_PROXIES = ["SPY", "QQQ", "GLD", "CPER", "FXI", "MCHI", "IEF", "TLT"]
+US_SECTORS = ["XLK", "XLE", "XLB", "XLI", "XLV", "XLF", "XLU", "XLP", "XLY", "XLC", "COPX"]
+US_LEADERS = [
+    "NVDA",
+    "MSFT",
+    "AAPL",
+    "GOOGL",
+    "AMZN",
+    "META",
+    "TSLA",
+    "AVGO",
+    "AMD",
+    "MU",
+    "ANET",
+    "FCX",
+    "AA",
+    "NEM",
+    "VST",
+    "CEG",
+    "LLY",
+    "XOM",
+    "CVX",
+    "CAT",
+]
+DEFAULT_SYMBOLS = ASSET_PROXIES + US_SECTORS + US_LEADERS
 
 
 def _fetch(symbol: str, range_: str = "max", timeout: int = 20) -> list[tuple[int, float]]:

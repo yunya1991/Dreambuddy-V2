@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DESIGN · 周期实时状态引擎 · 前端设计图 v0.3</title>
+<style>
+  :root{
+    --bg:#0b0f14; --panel:#111823; --panel2:#0e141d; --line:#1e2a3a;
+    --text:#dbe4ef; --muted:#7f8ea3; --dim:#556579;
+    --accent:#4ea1ff; --ok:#35c088; --warn:#e0a72d; --bad:#e0564a;
+    --gold:#d8b45a; --purple:#9b7bf0;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:14px/1.6 -apple-system,"SF Pro SC","PingFang SC","Microsoft YaHei",sans-serif;}
+  .wrap{max-width:1180px;margin:0 auto;padding:28px 22px 60px}
+  h1{font-size:20px;margin:0 0 4px}
+  h2{font-size:15px;margin:34px 0 10px;padding-left:9px;border-left:3px solid var(--accent)}
+  .sub{color:var(--muted);font-size:12.5px;margin-bottom:8px}
+  .align{color:#9fb6cf;font-size:12.5px;margin:0 0 16px;padding:8px 11px;
+    border:1px dashed rgba(78,161,255,.35);border-radius:7px;background:rgba(78,161,255,.05)}
+  .note{background:rgba(78,161,255,.07);border:1px solid rgba(78,161,255,.25);
+    border-radius:8px;padding:10px 13px;font-size:12.5px;color:#b9cbe0;margin:14px 0}
+  .warnbox{background:rgba(224,167,45,.07);border:1px solid rgba(224,167,45,.3);
+    border-radius:8px;padding:10px 13px;font-size:12.5px;color:#e3cf9f;margin:14px 0}
+  .demo-tag{display:inline-block;font-size:11px;letter-spacing:.06em;color:#0b0f14;
+    background:var(--warn);border-radius:3px;padding:1px 6px;margin-left:6px;vertical-align:2px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+  .grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .mod{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:13px 14px}
+  .mod .id{font-size:11px;color:var(--dim);letter-spacing:.08em}
+  .mod .ttl{font-size:13.5px;margin:2px 0 9px;font-weight:600}
+  .ph{display:flex;align-items:center;gap:9px;margin:6px 0}
+  .ring{width:52px;height:52px;border-radius:50%;flex:0 0 auto;position:relative;
+    background:conic-gradient(var(--accent) 0 36deg, #1c2735 36deg 360deg)}
+  .ring::after{content:"";position:absolute;inset:7px;border-radius:50%;background:var(--panel2)}
+  .ring .deg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    font-size:11px;color:var(--text);z-index:2}
+  .ring.na{background:#1c2735}
+  .ring.na .deg{color:var(--dim)}
+  .kv{font-size:12px;color:var(--muted)}
+  .kv b{color:var(--text);font-weight:600}
+  .badge{display:inline-block;font-size:10.5px;padding:1px 7px;border-radius:20px;
+    border:1px solid transparent;margin-left:6px}
+  .b-ok{color:var(--ok);border-color:rgba(53,192,136,.45);background:rgba(53,192,136,.1)}
+  .b-warn{color:var(--warn);border-color:rgba(224,167,45,.45);background:rgba(224,167,45,.1)}
+  .b-bad{color:var(--bad);border-color:rgba(224,86,74,.45);background:rgba(224,86,74,.1)}
+  .b-dim{color:var(--dim);border-color:var(--line)}
+  .b-info{color:var(--accent);border-color:rgba(78,161,255,.45);background:rgba(78,161,255,.1)}
+  .bar{height:6px;border-radius:4px;background:#1a2432;overflow:hidden;margin-top:6px}
+  .bar i{display:block;height:100%;background:linear-gradient(90deg,#2f6fb8,#4ea1ff)}
+  .bar.weak i{background:linear-gradient(90deg,#7a6320,#e0a72d)}
+  .rr{display:grid;grid-template-columns:112px 1fr;gap:10px;align-items:start;
+    padding:11px 0;border-bottom:1px dashed var(--line)}
+  .rr:last-child{border-bottom:0}
+  .rr .seg{font-size:11.5px;color:var(--dim)}
+  .rr .seg b{display:block;color:var(--text);font-size:13px}
+  .wref{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;
+    color:var(--accent);background:rgba(78,161,255,.1);border:1px solid rgba(78,161,255,.3);
+    border-radius:4px;padding:1px 6px}
+  .wl{font-size:12px;display:flex;justify-content:space-between;gap:10px;
+    padding:6px 0;border-bottom:1px dotted var(--line)}
+  .wl:last-child{border-bottom:0}
+  .state{display:flex;gap:10px;flex-wrap:wrap}
+  .st{flex:1 1 210px;border:1px dashed var(--line);border-radius:8px;padding:11px 12px;
+    font-size:12px;color:var(--muted);background:#0c1219}
+  .st b{display:block;color:var(--text);margin-bottom:4px;font-size:12.5px}
+  .disc{margin-top:26px;border-top:1px solid var(--line);padding-top:12px;
+    font-size:11.5px;color:var(--dim);line-height:1.7}
+  table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-weight:500;background:#0f1621}
+  code{background:#161f2b;border-radius:3px;padding:1px 4px;font-size:11.5px}
+  .cb{font-size:10.5px;color:var(--dim);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>周期实时状态引擎 · 前端设计图 <span style="color:var(--muted);font-size:13px">v0.3.2</span></h1>
+  <div class="warnbox"><b>已被 v0.4 口径简化取代</b>（用户 2026-12-21：「前端不需要展示那么复杂」）。首屏最终形态见
+    <a href="./DESIGN-63-cycle-predict-frontend.html" style="color:var(--accent)">DESIGN-63-cycle-predict-frontend.html</a>：
+    只保留「四周期位置带 / 预测时间轴 / 配置倾斜条」三段，本图中的 M0-1…M0-9 明细与 M2 窗口总表<b>全部折叠进「审计」区</b>。
+    本文件保留作字段级参考，不再代表首屏布局。</div>
+  <div class="sub">对应 SPEC：<code>SPEC-62-周期实时引擎-v0.1</code>（文件名仍 v0.1，内容为 <b>v0.3.2</b>）｜ 位置：周期工作台 → <b>curves 页顶部主视图（M0-A 首屏 + M0-1…M0-9 明细）</b>，M1–M5「引擎输出」下移为明细；既有 M2 窗口总表降为「明细/审计」折叠区 ｜ 数据源：<code>/api/cycle/realtime</code></div>
+  <div class="align">v0.3.1 对齐：参考行规范化（month-start）/ 留一重估 / 库兹涅茨 overlap 0.633 / NBER 外部标签 / monotonic 用 NASDAQCOM</div>
+  <div class="align">v0.3.2（2026-12-21 用户决策）：①并入 curves 顶部做主视图（不再独立子 tab，S-AC14 改页面内锚点 <code>#realtime</code>）；②M2 窗口总表降为折叠明细；③「周期驱动资产配比」越出本 SPEC 边界，另开 <b>SPEC-63</b> 承接（签署后接入 M0-A 第三段，未签署前该段显示占位说明，不得先上线比例）</div>
+
+  <div class="note">
+    <b>本图为设计稿，页内所有数字均为「示例」</b>，不代表真实运行结果。每个示例值旁标 <span class="cb">computed_by</span> 给出可复算来源。实现时数值全部来自 <code>cycle_realtime.json</code>，前端<b>零重算</b>（不做日期加减、不做相位映射、不做单位换算）。
+  </div>
+
+  <h2>M0-A · 首屏主视图（三段式：四周期位置带 → 窗口时间轴 → 配置比例条）</h2>
+  <div class="note">
+    首屏只回答三个问题：<b>我在四个周期的什么位置</b>、<b>下一个转折窗口落在哪段时间</b>、<b>当下周期对应的配置比例是多少</b>。
+    前两段吃 <code>cycle_realtime.json</code> + <code>cycle_forecast.windows</code>；第三段由 <b>SPEC-63</b> 产出，未签署前显示灰色的「待 SPEC-63」占位，<b>不得渲染任何比例数字</b>。
+  </div>
+
+  <h3>M0-A1 · 四周期位置带（一行看完「我在哪」）</h3>
+  <table>
+    <thead>
+      <tr><th>周期</th><th>相位</th><th>相位环位置</th><th>已持续</th><th>强度 / 周期</th><th>状态</th><th>距窗口</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><b>基钦</b> 3–5y</td><td>主动补库</td>
+        <td><div class="bar"><i style="width:36%"></i></div><span class="kv">36°</span></td>
+        <td>27 月</td><td>64.4 月 · 强</td><td><span class="badge b-warn">provisional</span></td>
+        <td><b>约 2.5–4.5 年</b>（窗口 W-KITCHIN-DUR）</td>
+      </tr>
+      <tr>
+        <td><b>朱格拉</b> 7–11y</td><td>收缩</td>
+        <td><div class="bar"><i style="width:62%"></i></div><span class="kv">223°</span></td>
+        <td>98 月</td><td>115 月 · 中</td><td><span class="badge b-warn">provisional</span></td>
+        <td><b>约 2.5–5 年</b>（窗口 W-JUGLAR-DUR）</td>
+      </tr>
+      <tr>
+        <td><b>库兹涅茨</b> 15–25y</td><td>—（display_only）</td>
+        <td><div class="bar"><i style="width:0%"></i></div><span class="kv">—</span></td>
+        <td>—</td><td>能量不足</td><td><span class="badge b-off">unavailable</span></td>
+        <td>不出窗口</td>
+      </tr>
+      <tr>
+        <td><b>康波</b> 50–60y</td><td>萧条（文献）</td>
+        <td><div class="bar"><i style="width:75%"></i></div><span class="kv">—</span></td>
+        <td>—</td><td>证据 C</td><td><span class="badge b-warn">provisional</span></td>
+        <td>不出窗口</td>
+      </tr>
+    </tbody>
+  </table>
+  <div class="cb">computed_by：相位/elapsed 直读 <code>layers.*.phase / phase_since / elapsed_months</code>；「距窗口」由 <code>windows[].from/to</code> 与 <code>as_of</code> 的差值由<b>前端只读</b>展示（不重算窗口，只做字符串到年月的粗粒度区间展示，示例值）。</div>
+
+  <h3>M0-A2 · 窗口时间轴（把 M2 总表压成一条时间带）</h3>
+  <div class="note">
+    横轴为年月，四层各一行：实心段 = 既有 <code>cycle_forecast.windows</code> 的 <code>from→to</code>；空心段 = 更远的、只有段边界没有窗口的区间（S2–S4）。
+    <b>日期唯一出口仍是 cycle_forecast</b>；本图不新增日期字段。M2 总表降为下方「明细/审计」折叠区，保留逐行数值以备核对。
+  </div>
+  <table>
+    <thead><tr><th>层</th><th>2026</th><th>2027</th><th>2028</th><th>2029</th><th>2030</th><th>2031</th></tr></thead>
+    <tbody>
+      <tr><td>基钦</td><td></td><td></td><td style="background:rgba(56,189,248,.28)">▉ 2028-03 →</td><td style="background:rgba(56,189,248,.28)">→</td><td style="background:rgba(56,189,248,.28)">→ 2031-01</td><td></td></tr>
+      <tr><td>朱格拉</td><td></td><td style="background:rgba(168,85,247,.22)">▉ 2026-11 →</td><td style="background:rgba(168,85,247,.22)">→</td><td style="background:rgba(168,85,247,.22)">→</td><td style="background:rgba(168,85,247,.22)">→</td><td style="background:rgba(168,85,247,.22)">→ 2031-01</td></tr>
+      <tr><td>库兹涅茨</td><td colspan="6" style="color:var(--dim)">display_only：本轮不渲染窗口</td></tr>
+      <tr><td>康波</td><td colspan="6" style="color:var(--dim)">文献阶段（背景标签，不出年月）</td></tr>
+    </tbody>
+  </table>
+  <div class="cb">computed_by：段起止直读 <code>cycle_forecast.json#windows[].from/to</code>（示例值沿用现有产物）；时间轴只做像素映射，不做日期插值/外推。</div>
+
+  <h3>M0-A3 · 当下周期的配置比例（待 SPEC-63）</h3>
+  <div class="note">
+    用户 2026-12-21 决策：要「推演当下周期内的资产配置与比例」，这<b>越出本 SPEC 边界</b>（§一 明禁本轮驱动配比、<code>asset_alloc.py</code> 零改动）。
+    处理方式：<b>另开 SPEC-63（周期驱动配比）</b>，定稿 + 三图 + 评审 + 用户签署后，才在本段接入比例条；未签署前本段只显示置灰占位与现有 <code>allocation_plan.json</code> 的入口链接，<b>不得渲染任何比例数字</b>。
+  </div>
+  <div class="mod" style="border-style:dashed;opacity:.75">
+    <div class="id">M0-A3 · 占位（SPEC-63 未签署）</div>
+    <div class="kv">当前：<b>不展示比例</b>。可点击跳转到既有「资产配置」页查看 <code>allocation_plan.json#target</code>（由 asset_alloc 产出，周期引擎不参与计权）。</div>
+    <div class="kv" style="color:var(--dim);font-size:12px">SPEC-63 签署后此处替换为：8 类比例条 + 相位/窗口驱动的调整理由 + 「非交易指令」免责块。</div>
+  </div>
+
+
+  <h2>M0-1 ～ M0-4 · 四层相位矩阵（相位环 + 振幅强度 + state 徽标）</h2>
+  <div class="grid4">
+    <div class="mod">
+      <div class="id">M0-1 · KITCHIN</div>
+      <div class="ttl">基钦（库存）</div>
+      <div class="ph">
+        <div class="ring"><span class="deg">36°</span></div>
+        <div class="kv">相位 <b>主动补库</b>（active_restock）<br>已持续 <b>27 月</b></div>
+      </div>
+      <div class="kv">振幅 <b>5.21 σ</b>（强，未触弱带）</div>
+      <div class="bar"><i style="width:86%"></i></div>
+      <div class="kv" style="margin-top:8px">瞬时周期 <b>64.4 月</b> · <code>period_valid=true</code></div>
+      <div class="kv">
+        口径 <code>phase_method=inventory_quadrant</code> ｜ <code>window_method=modwt_hilbert</code>
+        <span class="badge b-warn">provisional</span>
+      </div>
+      <div class="kv" style="margin-top:2px;font-size:11px;color:var(--dim)"><code>state_reasons</code>：<b>classifier_sensitivity_high</b>（唯一原因；阈值已标定，不再出现 threshold_uncalibrated）</div>
+      <div class="kv" style="margin-top:4px">端点留一重估：<code>phase_edge_trim_obs=1</code> ｜ <code>retest_dphi_deg=3.2</code>（≤30°）｜ ΔT 相对差 1.4%（≤20%）→ <code>phase_angle_state=stable</code></div>
+      <div class="kv" style="margin-top:2px">窗口 <span class="wref">W-KITCHIN-DUR</span>（日期见下方「引擎输出」）｜ 阈值 <code>threshold_calibrated=true</code></div>
+      <div class="cb">computed_by：phase_since 2024-09 → 2026-12 差 = 27 月；span=50&gt;12 → classifier_sensitivity_high → state ≤ provisional（§3.3.1/§5.2）；retest_dphi_deg / phase_angle_deg 为产物字段直读。<b>φ 与 elapsed/T 不必相等</b>：<code>phase_angle_deg</code> 是 Hilbert 瞬时相位，<code>elapsed_months</code> 自 <code>phase_since</code>（含 2 月确认滞后）起算，本期 elapsed/T×360 = 151°，故两者分列、前端不做换算</div>
+    </div>
+
+    <div class="mod">
+      <div class="id">M0-2 · JUGLAR</div>
+      <div class="ttl">朱格拉（设备投资）</div>
+      <div class="ph">
+        <div class="ring" style="background:conic-gradient(var(--purple) 0 262deg,#1c2735 262deg 360deg)">
+          <span class="deg">262°</span></div>
+        <div class="kv">相位 <b>收缩</b>（contraction）<br>已持续 <b>26 月</b></div>
+      </div>
+      <div class="kv">振幅 <b>4.45 σ</b>（强）</div>
+      <div class="bar"><i style="width:74%"></i></div>
+      <div class="kv" style="margin-top:8px">瞬时周期 <b>116.4 月</b>（= 9.7 年）· <code>period_valid=true</code></div>
+      <div class="kv">
+        口径 <code>phase_method=modwt_bb</code> ｜ <code>window_method=modwt_hilbert</code> ｜ <code>phase_confidence=medium</code>
+        <span class="badge b-ok">confirmed</span>
+      </div>
+      <div class="kv" style="margin-top:2px;font-size:11px;color:var(--dim)"><code>state_reasons</code>：空 ｜ <code>backtest.holdout.label_source=nber</code>（NBER 峰谷）→ 可达 <b>confirmed</b></div>
+      <div class="kv" style="margin-top:2px">窗口 <span class="wref">W-JUGLAR-DUR</span>（示例 id）</div>
+      <div class="cb">computed_by：phase_since 2024-10 → 2026-12 差 = 26 月；116.4 / 12 = 9.7 年；analyzed_band_obs 32–64 季 宽于声明带 28–44 季 → <code>phase_confidence</code> 上限 medium（K7，不阻断 confirmed）</div>
+    </div>
+
+    <div class="mod">
+      <div class="id">M0-3 · KUZNETS</div>
+      <div class="ttl">库兹涅茨（地产）</div>
+      <div class="ph">
+        <div class="ring na"><span class="deg">—</span></div>
+        <div class="kv">相位 <b>null</b><br><b style="color:var(--warn)">本期 display_only，不出相位</b></div>
+      </div>
+      <div class="kv">不出强度条（<code>amplitude_z</code> 仅作能量证据展示，不是强弱条）</div>
+      <div class="kv" style="margin-top:8px">j=7 分析带 128–256 月，overlap = <b>0.633</b>（76/120，<b>≥0.60 合规</b>）</div>
+      <div class="kv" style="margin-top:2px">但 <code>amplitude_z=0.41</code> 低于 IAAFT 5% 分位 → <b style="color:var(--warn)">能量不达标</b>：带宽合规但能量不达标 → 本期 display_only</div>
+      <div class="kv" style="margin-top:4px">不出窗口 <span class="badge b-dim">unavailable</span> ｜ <code>phase_method=display_only</code> · <code>window_method=none</code></div>
+      <div class="cb">computed_by：76/120 = 0.633；state=unavailable（state_reasons=[display_only_insufficient_band]）；amp_z 为产物字段直读</div>
+    </div>
+
+    <div class="mod">
+      <div class="id">M0-4 · KONDRATIEFF</div>
+      <div class="ttl">康波（文献，不自算）</div>
+      <div class="ph">
+        <div class="ring na"><span class="deg">—</span></div>
+        <div class="kv">文献阶段 <b>萧条</b><br>分期取自 <code>phase_table</code>（只读，M0 不渲染具体年月）</div>
+      </div>
+      <div class="kv">无 <code>phase_angle_deg</code>（不自算）</div>
+      <div class="kv" style="margin-top:8px"><code>evidence_level=C</code> ｜ <code>counts_weight=false</code> ｜ <code>direction=null</code> ｜ <code>window_method=none</code></div>
+      <div class="kv" style="margin-top:4px">样本约 2 轮 ｜ state 最高 <span class="badge b-warn">provisional</span>（§5.2：C 级上限）</div>
+      <div class="cb">computed_by：字段直读；禁止对 kondratieff 调用任何滤波</div>
+    </div>
+  </div>
+
+  <h2>M0-5 · 转折窗口原料（M0 不出任何日期，只出 window_ref 徽标）</h2>
+  <div class="card">
+    <div class="rr">
+      <div class="seg"><b>基钦</b>窗口 <span class="wref">W-KITCHIN-DUR</span></div>
+      <div>
+        <div class="kv">
+          composed <b>w25 / w50 / w75 = 43 / 43 / 53 月</b>（自 anchor <b>2024-09</b> 起的总月数）｜
+          guard_ok=<b>true</b> ｜ <code>formula_version=compose_window.v1</code>
+        </div>
+        <div class="cb" style="margin-top:4px">computed_by：T2_lo=27+16=43、T2_hi=27+26=53 → w25=max(25,43,27)=43；w50=max(median(28,27+21=48)=38, w25=43)=43；w75=max(34,53,w50=43)=53</div>
+        <div class="kv" style="margin-top:4px">日期由既有「引擎输出」模块按 <code>cycle_forecast.windows</code> 渲染，本模块<b>不显示</b> from/to；主视图对应 M0-A2 时间轴</div>
+      </div>
+    </div>
+    <div class="rr">
+      <div class="seg"><b>朱格拉</b>窗口 <span class="wref">W-JUGLAR-DUR</span></div>
+      <div>
+        <div class="kv">
+          composed <b>w25 / w50 / w75 = 37 / 38 / 48 月</b>（自 anchor <b>2024-10</b>）｜ guard_ok=<b>true</b>
+        </div>
+        <div class="cb" style="margin-top:4px">computed_by：T2_lo=26+11=37、T2_hi=26+22=48 → w25=max(30,37,26)=37；w50=max(median(34,26+16=42)=38, w25=37)=38；w75=max(40,48,w50=38)=48</div>
+      </div>
+    </div>
+    <div class="rr">
+      <div class="seg"><b>库兹涅茨</b> 无窗口</div>
+      <div class="kv">本期 <code>display_only</code>：<code>turn_window=null</code>，不出窗口、不出强度条（<code>state=unavailable</code>）</div>
+    </div>
+    <div class="warnbox" style="margin-bottom:0">
+      <b>同屏两套日期禁令</b>：M0 只出 <code>window_ref</code> 徽标；<code>from/to</code> 只在「引擎输出」模块按 <code>cycle_forecast.windows</code> 渲染一次。窗口量纲一律是「<b>自 anchor 的总月数</b>」，不是「距 as_of 的剩余月数」。
+    </div>
+  </div>
+
+  <h2>M0-6 · 由近及远路线图（S0–S4；M0 只显示视界，不显示段日期）</h2>
+  <div class="card">
+    <div class="rr">
+      <div class="seg"><b>S0</b>0–3 月</div>
+      <div class="kv">四层相位延续 + 观测项状态 ｜ <span class="badge b-ok">观察中</span></div>
+    </div>
+    <div class="rr">
+      <div class="seg"><b>S1</b>3–12 月</div>
+      <div class="kv">
+        基钦：四相位延续（示例：主动补库 → 被动补库）｜ 窗口 <span class="wref">W-KITCHIN-DUR</span>
+        （若窗口起点晚于 12 月，段内标 <code>starts_in_sector="S2"</code>，不塞窗口本体）<br>
+        共振：朱格拉收缩 × 基钦补库 = 短周期反弹叠加长周期磨底（描述性，非交易结论）<br>
+        确认项 <code>W1</code> ｜ 失效项 <code>W2</code> ｜ <code>transition_confidence=medium</code> ｜ <code>disputed=true</code>
+      </div>
+    </div>
+    <div class="rr">
+      <div class="seg"><b>S2</b>12–30 月</div>
+      <div class="kv">基钦第二段 + 朱格拉窗口 <span class="wref">W-JUGLAR-DUR</span> ｜ <span class="badge b-warn">过渡期</span></div>
+    </div>
+    <div class="rr">
+      <div class="seg"><b>S3</b>30–60 月</div>
+      <div class="kv">库兹涅茨：<code>display_only</code> 只给说明，无窗口 ｜ <span class="badge b-dim">display_only</span></div>
+    </div>
+    <div class="rr">
+      <div class="seg"><b>S4</b>60 月+</div>
+      <div class="kv">康波文献阶段（<code>evidence_level=C</code>，禁止据此推拐点） ｜ <span class="badge b-dim">literature</span></div>
+    </div>
+    <div class="note" style="margin-bottom:0">
+      <code>roadmap.segments[].from_month / to_month</code> 属段边界，与 M0 窗口一样<b>不在本模块渲染</b>，统一由「引擎输出」模块显示（同屏只有一套日期）。
+    </div>
+  </div>
+
+  <h2>M0-7 · 观测项（watchlist，可机器校验，模板在 params）</h2>
+  <div class="card">
+    <div class="wl"><span><code>W1</code> 基钦 · confirm · ISRATIO yoy &lt; 0 连续 2 月</span><span class="badge b-warn">not_triggered</span></div>
+    <div class="wl"><span><code>W2</code> 基钦 · invalidate · RSAFS yoy &lt; 0 连续 2 月</span><span class="badge b-ok">not_triggered</span></div>
+    <div class="wl"><span><code>W3</code> 朱格拉 · confirm · INDPRO yoy &gt; 0 连续 3 月</span><span class="badge b-dim">not_triggered</span></div>
+    <div class="wl"><span><code>W4</code> 库兹涅茨 · confirm · HOUST · <b>本期不评</b>（display_only）</span><span class="badge b-dim">unavailable</span></div>
+    <div class="cb" style="margin-top:8px">computed_by：<code>template_version=watchlist.v1</code>；<code>value/op/consecutive</code> 全部来自 params 模板，前端不写死</div>
+  </div>
+
+  <h2>M0-8 · 口径敏感性 / 交叉校验 / 回测闸门</h2>
+  <div class="grid2">
+    <div class="mod">
+      <div class="id">M0-8a</div>
+      <div class="ttl">基钦三跑三点 + span（披露，不取单一值）</div>
+      <table>
+        <tr><th>口径</th><th>phase_since</th><th>已持续</th></tr>
+        <tr><td>A yoy12 + 平滑3</td><td>2021-04</td><td>68 月</td></tr>
+        <tr><td>B 动量3 年化</td><td>2024-04</td><td>32 月</td></tr>
+        <tr><td>C 动量1</td><td>2025-06</td><td>18 月</td></tr>
+      </table>
+      <div class="kv" style="margin-top:8px">
+        span = <b>50 月</b> &gt; 12 → <span class="badge b-bad">state_reasons = classifier_sensitivity_high</span>
+      </div>
+      <div class="kv">三跑相位同为 active_restock，仅 <code>phase_since</code> 分歧 → phase 取众数（平票取 B），<code>state ≤ provisional</code></div>
+      <div class="cb" style="margin-top:6px">computed_by：68 = 2026-12 − 2021-04；32 = 2026-12 − 2024-04；18 = 2026-12 − 2025-06；span = 68 − 18 = 50（= 2021-04 → 2025-06）</div>
+    </div>
+
+    <div class="mod">
+      <div class="id">M0-8b</div>
+      <div class="ttl">与 p1b 既有产物交叉校验（并列，不覆盖）</div>
+      <div class="kv" style="margin:6px 0">p1b（<code>crosscheck.p1b</code>）：<b>active_restock</b> · phase_since <b>2024-09</b></div>
+      <div class="kv">实时层（口径 B）：<b>active_restock</b> · phase_since <b>2024-04</b></div>
+      <div class="kv" style="margin-top:6px">
+        差值 <b>5 月</b> → <span class="badge b-warn">crosscheck.match.kitchin = disagree_by_5m</span>，两值同屏、不静默替换
+      </div>
+      <div class="cb" style="margin-top:4px">computed_by：|2024-09 − 2024-04| = 5 月</div>
+      <div class="note" style="margin:10px 0 0;font-size:11.5px">
+        回测闸门（holdout 单源 · 本期示例两自算层均 passed）：<code>turn_recall 0.58</code> · <code>confirm_lag_months 14</code> ·
+        <code>coverage_w 0.67</code> · <code>coverage_p 0.49</code> · <code>flip_ratio 1.21</code> ·
+        <code>monotonic_p 0.08</code>（标的 <b>NASDAQCOM</b>）→ <span class="badge b-ok">backtest.status = passed</span>
+      </div>
+      <div class="cb">computed_by：门槛 基钦 turn_recall ≥ 0.50、confirm_lag_months ≤ 15（= ceil(64/4)，上界越小越好）、coverage_w ≥ 0.60、coverage_p ≥ 0.45、flip_ratio ≤ 1.5、monotonic_p ≤ 0.10；<code>backtest.status ∈ passed / failed / untested</code>；外部标签 <code>label_source=nber</code>（NBER 峰谷，覆盖基钦+朱格拉）；<b>known_bias = no_true_vintage</b></div>
+    </div>
+  </div>
+
+  <h2>M0-9 · state 四值 / mode 三值 / 用户可见态映射</h2>
+  <div class="state">
+    <div class="st"><b>state = confirmed</b>无 <code>state_reasons</code> 且 <code>phase</code> 非空，且 holdout 已过门槛。<b>本期示例：朱格拉</b>（<code>label_source=nber</code> + 四项过门槛 + 无 reasons）；基钦因 <code>classifier_sensitivity_high</code> 恒 <code>provisional</code>（§5.2 明确，不是 bug）。</div>
+    <div class="st"><b>state = provisional</b><code>state_reasons</code> 非空，且值只能取 SPEC 14 个码值（如 <code>classifier_sensitivity_high</code>、<code>weak_band</code>、<code>phase_unstable</code>、<code>wavelet_conflict</code>、<code>backtest_failed</code>、<code>window_inconsistent</code>、<code>label_source_self</code>）。黄色徽标 + 原因 tooltip。</div>
+    <div class="st"><b>state = stale</b>判据 <b>不是天数</b>：<code>vintage</code> 落后 <code>as_of_month</code> 超过 <code>data_lag_months + 2</code>（上游停更）→ 该层 <code>stale</code> + <code>state_reasons=stale_vintage</code>；优先级高于 <code>provisional</code>、低于 <code>unavailable</code>。前端走 <b>API 态 stale</b>：顶部黄条，数值仍显示并附 <code>vintage</code>。</div>
+    <div class="st"><b>state = unavailable</b>库兹涅茨（<code>display_only_insufficient_band</code>）或 <code>degraded</code> 含 <code>insufficient_n / too_many_gaps / dal_unavailable</code>：<b>单卡</b>置灰，写明原因，<b>其余层正常</b>。</div>
+  </div>
+  <div class="note">
+    <b>两层态必须分清（否则会写出自相矛盾的空态）</b>：
+    ① <b>API 态</b> <code>ok / not_ready / stale</code> 决定<b>整块显隐</b>（与层态 <code>state</code> 同名不同义，SPEC §4.1 枚举汇总）；
+    ② <b>层态</b> <code>layers.*.state</code> 决定<b>单卡渲染</b>。
+    因此：<code>not_ready</code> 只发生在「产物不存在 / schema 不符」→ 整块「实时周期未就绪」，<b>不显示任何旧值</b>；
+    而 <code>mode=degraded</code>（如 <code>dal_unavailable</code>）或库兹涅茨 <code>display_only</code> 时<b>产物仍在</b> → 只把该<b>单卡</b>置灰，其余层照常渲染；
+    <code>stale</code> 走顶部黄条、数值仍显示。本设计<b>不设</b> <code>partial</code> / <code>failed</code> 等自造态（<code>backtest.status=failed</code> 只降级为 <code>provisional</code> + <code>state_reasons=backtest_failed</code>）。
+  </div>
+  <div class="card">
+    <div class="kv"><b>mode 三值（产物顶层）</b>：<code>live</code>（正常）｜ <code>degraded</code>（DAL/数据不可用，exit 0）｜ <code>backtest</code>（回测跑批产物，不进生产展示）</div>
+    <div class="kv" style="margin-top:6px"><b>state 四值（产物分层）</b>：<code>confirmed / provisional / stale / unavailable</code> —— 全站唯一枚举源，前端不新增态名</div>
+  </div>
+
+  <h2>既有「引擎输出」模块（下移为明细 · 日期唯一出口，仅示例）</h2>
+  <div class="card">
+    <div class="wl"><span><code>W-KITCHIN-DUR</code> · 基钦窗口（forecast 组装）· <code>source_kind=realtime_vintage</code></span><span><b>2028-04 → 2029-02</b>（示例）</span></div>
+    <div class="wl"><span><code>W-JUGLAR-DUR</code> · 朱格拉窗口 · <code>source_kind=realtime_vintage</code></span><span><b>2027-11 → 2028-10</b>（示例）</span></div>
+    <div class="cb" style="margin-top:8px">
+      computed_by：from = anchor + composed.w25、to = anchor + composed.w75 → 基钦 2024-09 + 43 = 2028-04 ／ + 53 = 2029-02；朱格拉 2024-10 + 37 = 2027-11 ／ + 48 = 2028-10。
+      消费链路：<code>cycle_realtime.json</code> 的 <code>layers.*.turn_window</code>（唯一原料键）→ <code>cycle_forecast.json#windows</code> → <code>cycle-window.ts</code>（零改动）。
+      v1.1 溯源三件套：<code>basis=cycle_realtime.json 的 layers.l.turn_window</code> ｜ <code>citation=compose_window.v1</code> ｜ <code>note</code> 固定模板；回退时 <code>source_kind=legacy_projection</code> 保持原 theory_contract 引用。
+    </div>
+  </div>
+
+  <details class="card" open>
+    <summary><b>明细 / 审计 · M2 窗口总表（降为折叠区，默认收起）</b></summary>
+    <div class="kv" style="margin-top:8px">
+      原 M2「窗口总表」逐行列出四层 <code>windows[]</code> 的 id / from / to / status / source_kind / basis，用于核对与审计；
+      <b>不再作为首屏主视图</b>——首屏由 M0-A1 位置带 + M0-A2 时间轴承载。默认收起，需要核对时展开。
+    </div>
+    <table style="margin-top:8px">
+      <thead><tr><th>窗口 id</th><th>层</th><th>from</th><th>to</th><th>status</th><th>source_kind</th></tr></thead>
+      <tbody>
+        <tr><td><code>W-KITCHIN-DUR</code></td><td>基钦</td><td>2028-04</td><td>2029-02</td><td>scheduled</td><td>realtime_vintage</td></tr>
+        <tr><td><code>W-JUGLAR-DUR</code></td><td>朱格拉</td><td>2027-11</td><td>2028-10</td><td>scheduled</td><td>realtime_vintage</td></tr>
+        <tr><td><code>W-KUZNETS-DUR</code></td><td>库兹涅茨</td><td colspan="4" style="color:var(--dim)">display_only，本轮不参与</td></tr>
+      </tbody>
+    </table>
+  </details>
+
+
+  <h2>示例值复算表（全部可验算）</h2>
+  <table>
+    <tr><th>展示值</th><th>示例</th><th>computed_by</th></tr>
+    <tr><td>基钦 <code>elapsed_months</code></td><td>27 月</td><td>2026-12 − 2024-09</td></tr>
+    <tr><td>朱格拉 <code>elapsed_months</code></td><td>26 月</td><td>2026-12 − 2024-10</td></tr>
+    <tr><td>基钦 <code>composed.w25 / w50 / w75</code></td><td>43 / 43 / 53 月</td><td>max(25, 27+16, 27) ／ max(median(28, 27+21)=38, w25=43) ／ max(34, 27+26, w50=43)</td></tr>
+    <tr><td>朱格拉 <code>composed.w25 / w50 / w75</code></td><td>37 / 38 / 48 月</td><td>max(30, 26+11, 26) ／ max(median(34, 26+16)=38, w25=37) ／ max(40, 26+22, w50=38)</td></tr>
+    <tr><td>基钦 <code>guard_ok</code></td><td>true</td><td>非严格单调：elapsed 27 ≤ w25 43 ≤ w50 43 ≤ w75 53（矛盾时才 false 且三者退回 elapsed）</td></tr>
+    <tr><td>库兹涅茨 overlap</td><td>0.633</td><td>76 / 120（j=7，分析带 128–256 月；≥0.60 合规，因 amp_z=0.41 能量不达标才 display_only）</td></tr>
+    <tr><td>基钦三跑 <code>span</code></td><td>50 月</td><td>68 − 18（2021-04 → 2025-06）</td></tr>
+    <tr><td><code>crosscheck.match.kitchin</code></td><td>disagree_by_5m</td><td>abs(2024-09 − 2024-04) = 5 月</td></tr>
+    <tr><td>基钦 <code>retest_dphi_deg</code></td><td>3.2°</td><td>留一重估：n−1 观测重跑，公共末点 t*=n−1 的 abs(Δφ)；≤30° 且 ΔT 相对差 1.4%≤20% → stable</td></tr>
+    <tr><td><code>quality.guard_obs</code>（基钦 j=5）</td><td>16 观测</td><td>ceil(0.25 × 2^(5+1)) = ceil(16) = 16</td></tr>
+    <tr><td><code>quality.guard_months</code>（基钦）</td><td>16 月</td><td>round(16 × 12 / 12)</td></tr>
+    <tr><td><code>guard_months</code>（朱格拉，季频 16 obs）</td><td>48 月</td><td>round(16 × 12 / 4)</td></tr>
+    <tr><td><code>analyzed_band_obs</code>（基钦 j=5）</td><td>32–64 月</td><td>2^5 至 2^6（半开区间）</td></tr>
+    <tr><td>朱格拉 <code>period_est_months</code></td><td>116.4 月</td><td>9.7 年 × 12</td></tr>
+  </table>
+
+  <h2>单位与措辞规范</h2>
+  <table>
+    <tr><th>项</th><th>单位</th><th>措辞红线</th></tr>
+    <tr><td>相位角 <code>phase_angle_deg</code> / <code>retest_dphi_deg</code></td><td>度 0–360 / 度</td><td>不写「上涨/下跌」，不映射涨跌色；stable 判据是留一重估 ≤30° 且 ΔT ≤20%，不是「看起来平滑」</td></tr>
+    <tr><td>振幅 <code>amplitude_z</code></td><td>倍标准差 σ（<code>A/std(D_j)</code>）</td><td>不写「强弱周期 → 加仓/减仓」</td></tr>
+    <tr><td>瞬时周期 <code>period_est_months</code></td><td>月（附 <code>period_valid</code>）</td><td>不写「必然见顶」</td></tr>
+    <tr><td>窗口 <code>turn_window.*</code></td><td>月，<b>自 anchor 起的总月数</b></td><td>不写「距 as_of 剩余月」，不渲染具体日期点，不写「目标日」</td></tr>
+    <tr><td><code>guard_obs</code> / <code>guard_months</code></td><td>观测数（<code>guard_unit=obs</code>）/ 月</td><td>不混用观测数与月数</td></tr>
+    <tr><td>原序列（BUSINV 等）</td><td>原序列单位，仅作背景，<b>不换算</b></td><td>前端不显示原序列量纲</td></tr>
+    <tr><td>playbook</td><td>—</td><td>只引用 <code>allocation_plan.json</code> 指针 + 文献表述，<b>禁止仓位百分比/买卖动作</b></td></tr>
+  </table>
+
+  <div class="disc">
+    <b>免责块（每个页面必显示）</b>：本模块为周期定位与规则化参考，不含方向判断、价格目标或交易指令（<code>direction</code> 恒 <code>null</code>）；转折窗口由 <code>cycle_forecast</code> 统一出口，为「历史典型区间 + 残余相位估计」，不是拐点预测；康波证据等级 <code>evidence_level=C</code>（样本不足两轮）→ state 最高 <code>provisional</code>；回测使用伪 vintage，<b><code>known_bias = no_true_vintage</code></b>，指标为上限估计；<code>monotonic_p</code> 标的为 <code>NASDAQCOM</code>（<code>SP500</code> 2016-11 起不覆盖 in_sample，禁用）；外部标签 <code>label_source=nber</code>（NBER 商业周期峰谷）；<b><code>threshold_calibrated = true</code></b>（弱带阈值已在 in_sample 2000-01..2014-12 用 1000 次 IAAFT 标定并冻结进 params，脚本哈希一致；未标定不得出闸）；数据缺口 <b><code>data_gaps</code></b>：XAU / XCU / UMCSENT / NEWORDER / TCU / PERMIT / DGORDER / AWHAETP；<code>quality.ingest_duplicates</code> 已剔除 ingest 快照（RSAFS/GPDI 各 234、INDPRO 921、其余各 1；参考行 = 当月 1 日 00:00），剔除后六条序列内部缺口 0，缺月不插值。
+  </div>
+</div>
+</body>
+</html>

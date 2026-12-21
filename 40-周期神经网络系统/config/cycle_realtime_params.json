@@ -1,0 +1,246 @@
+{
+  "params_version": "cycle_realtime_params.v1",
+  "schema_target": "cycle_realtime.v1",
+  "layers": {
+    "kitchin": {
+      "series": [
+        "BUSINV"
+      ],
+      "cross": "ISRATIO",
+      "quadrant_axes": [
+        "BUSINV",
+        "RSAFS"
+      ],
+      "log": true,
+      "band_years": [
+        3,
+        5
+      ],
+      "phase_method": "inventory_quadrant",
+      "window_method": "modwt_hilbert",
+      "phase_confirm_n": 2,
+      "sensitivity": {
+        "A": "yoy12_smooth3",
+        "B": "momentum3_annualized",
+        "C": "momentum1"
+      },
+      "span_high_months": 12,
+      "weak_band_threshold": 0.0587,
+      "threshold_calibrated": true,
+      "calibration": {
+        "status": "ok",
+        "script_sha256": "1532f9ae42b52bbd00f09d7e94eac9ec59ac09e7b4eec0e3c9d4bce4262513fe",
+        "calibrated_at": "2026-12-21T13:51:15+08:00",
+        "n_surrogate": 1000,
+        "in_sample": "2000-01:2014-12",
+        "amp_z_observed": 1.1447,
+        "weak_band": false,
+        "band_share_observed": 0.5354
+      }
+    },
+    "juglar": {
+      "series": [
+        "GPDI"
+      ],
+      "aux": [
+        "INDPRO"
+      ],
+      "log": true,
+      "band_years": [
+        7,
+        11
+      ],
+      "phase_method": "modwt_bb",
+      "window_method": "modwt_hilbert",
+      "weak_band_threshold": 0.0523,
+      "threshold_calibrated": true,
+      "calibration": {
+        "status": "ok",
+        "script_sha256": "1532f9ae42b52bbd00f09d7e94eac9ec59ac09e7b4eec0e3c9d4bce4262513fe",
+        "calibrated_at": "2026-12-21T13:51:15+08:00",
+        "n_surrogate": 1000,
+        "in_sample": "2000-01:2014-12",
+        "in_sample_override": "1947-01:2014-12",
+        "amp_z_observed": 0.3772,
+        "weak_band": false,
+        "band_share_observed": 0.3403
+      }
+    },
+    "kuznets": {
+      "series": [
+        "HOUST"
+      ],
+      "log": true,
+      "band_years": [
+        15,
+        25
+      ],
+      "phase_method": "display_only",
+      "window_method": "none",
+      "display_only": true,
+      "display_only_reason": "energy",
+      "weak_band_threshold": null,
+      "threshold_calibrated": null,
+      "calibration": {
+        "status": "not_applicable",
+        "script_sha256": null,
+        "calibrated_at": null,
+        "n_surrogate": 0,
+        "in_sample": null
+      }
+    },
+    "kondratieff": {
+      "source": "62-周期理论研究/theory_contract.v1.json#phase_table",
+      "phase_method": "literature_phase_table",
+      "window_method": "none",
+      "evidence_level": "C",
+      "counts_weight": false,
+      "weak_band_threshold": null,
+      "threshold_calibrated": null,
+      "calibration": {
+        "status": "not_applicable",
+        "script_sha256": null,
+        "calibrated_at": null,
+        "n_surrogate": 0,
+        "in_sample": null
+      }
+    }
+  },
+  "normalize": {
+    "reference_row": "month_start_midnight",
+    "gap_grid": "native_ppy",
+    "stale_tolerance_months": 2,
+    "suspect_snapshot_ratio": 0.5,
+    "max_publish_lag_months": 3
+  },
+  "level_rule": {
+    "overlap_min": 0.6,
+    "n_factor": 4,
+    "single_level_only": true
+  },
+  "guard": {
+    "fraction": 0.25,
+    "rounding": "half_up"
+  },
+  "wavelet": {
+    "main": "db4",
+    "control": "sym8",
+    "boundary": "periodization"
+  },
+  "thresholds": {
+    "retest_dphi_deg": 30,
+    "retest_period_rel": 0.2,
+    "selfconsistency_deg": 45,
+    "perturb_sigma": 1.0,
+    "perturb_dphi_deg": 30,
+    "wavelet_bias_deg": 45
+  },
+  "agreement": {
+    "formula": "agreement.v1",
+    "weights": {
+      "kitchin|juglar": 0.5,
+      "kitchin|kuznets": 0.2,
+      "juglar|kuznets": 0.3
+    },
+    "kondratieff_theta": {
+      "recovery": 0.0,
+      "prosperity": 0.25,
+      "recession": 0.5,
+      "depression": 0.75
+    },
+    "pairs_schema": [
+      "a",
+      "b",
+      "theta_a",
+      "theta_b",
+      "d",
+      "w"
+    ]
+  },
+  "backtest": {
+    "in_sample": "2000-01:2014-12",
+    "in_sample_overrides": {
+      "juglar": "1947-01:2014-12"
+    },
+    "holdout": "2015-01:2026-06",
+    "thresholds": {
+      "turn_recall": 0.5,
+      "confirm_lag_months": {
+        "kitchin": 15,
+        "juglar_quarters": 16
+      },
+      "coverage_w": {
+        "kitchin": 0.6,
+        "juglar": 0.55
+      },
+      "coverage_p": {
+        "kitchin": 0.45,
+        "juglar": 0.4
+      },
+      "flip_ratio": 1.5,
+      "monotonic_p": 0.1
+    },
+    "labels": {
+      "nber": [
+        "1990-07",
+        "1991-03",
+        "2001-03",
+        "2001-11",
+        "2007-12",
+        "2009-06",
+        "2020-02",
+        "2020-04"
+      ]
+    },
+    "monotonic_series": "NASDAQCOM",
+    "bootstrap": {
+      "block": 6
+    },
+    "fdr_q": 0.1
+  },
+  "data_gaps": [
+    "XAU",
+    "XCU",
+    "UMCSENT",
+    "NEWORDER",
+    "TCU",
+    "PERMIT",
+    "DGORDER",
+    "AWHAETP"
+  ],
+  "watchlist": [
+    {
+      "id": "W1",
+      "layer": "kitchin",
+      "role": "confirm",
+      "series": "ISRATIO",
+      "stat": "yoy",
+      "op": "<",
+      "value": 0,
+      "consecutive": 2,
+      "template_version": "watchlist.v1"
+    },
+    {
+      "id": "W2",
+      "layer": "kitchin",
+      "role": "invalidate",
+      "series": "BUSINV",
+      "stat": "mom3",
+      "op": ">",
+      "value": 0,
+      "consecutive": 3,
+      "template_version": "watchlist.v1"
+    },
+    {
+      "id": "W3",
+      "layer": "juglar",
+      "role": "confirm",
+      "series": "GPDI",
+      "stat": "yoy",
+      "op": "<",
+      "value": 0,
+      "consecutive": 2,
+      "template_version": "watchlist.v1"
+    }
+  ]
+}
