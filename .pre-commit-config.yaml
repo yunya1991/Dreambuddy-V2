@@ -58,6 +58,16 @@ repos:
         pass_filenames: true
         require_serial: true
 
+      # === 40 周期神经网络域：资产宇宙产物漂移（N1 源头治理）===
+      # members 变更后必须重跑导出并提交 config/asset_universe.json，否则拦截提交。
+      - id: g40-asset-universe
+        name: "40 asset_universe.json 与 asset_classes.py 一致（--check）"
+        entry: python3 "40-周期神经网络系统/scripts/export_asset_universe.py" --check
+        language: system
+        files: ^40-周期神经网络系统/asset_classes\.py$
+        pass_filenames: false
+        require_serial: true
+
       # === 以下为手动触发（stages: manual），不参与 commit ===
       - id: g61-self-check
         name: "61 guardrail self-check (rules+tests+metrics)"

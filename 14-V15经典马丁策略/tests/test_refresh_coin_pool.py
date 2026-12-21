@@ -1,0 +1,339 @@
+"""T2/T3 RED：scripts/refresh_coin_pool.py 漏斗与闸门单测。
+
+覆盖 PLAN T2（R1–R5 纯函数 + dry-run 差异）与部分 P3/P4/P16/P17。
+实现前必须全红（模块不存在）。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parents[1]
+SCRIPT = BASE_DIR / "scripts" / "refresh_coin_pool.py"
+
+_spec = importlib.util.spec_from_file_location("refresh_coin_pool", SCRIPT)
+rc = importlib.util.module_from_spec(_spec)
+sys.modules["refresh_coin_pool"] = rc  # dataclass 需要模块已注册
+_spec.loader.exec_module(rc)
+
+MEMBERS = ["BTC", "ETH", "SOL", "AVAX", "LINK", "ADA", "DOGE", "PEPE", "WIF", "ZEC"]
+
+
+def _universe(tmp_path: Path, members=None, schema="asset_universe.v1") -> Path:
+    p = tmp_path / "asset_universe.json"
+    p.write_text(
+        json.dumps(
+            {
+                "schema": schema,
+                "generated_at": "2026-12-21T10:55:00+08:00",
+                "source_sha256": "a" * 64,
+                "member_counts": {"crypto": len(members or MEMBERS)},
+                "classes": {"crypto": {"members": list(members or MEMBERS)}},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    return p
+
+
+def _val_view(rows):
+    """构造 valuation_reader.ValuationView（tier/V 映射）。"""
+    from lib.valuation_reader import CoinValuation, ValuationView
+
+    coins = {c: CoinValuation(c, t, v, None) for c, t, v in rows}
+    return ValuationView(coins=coins)
+
+
+# ── T2.1 宽池读取与漂移（P13）──────────────────────────────────────────
+def test_load_universe_ok(tmp_path):
+    u_path = _universe(tmp_path)
+    classes = tmp_path / "asset_classes.py"
+    classes.write_text("# exported from this\n", encoding="utf-8")
+    import os
+
+    os.utime(classes, (1_700_000_000, 1_700_000_000))
+    u = rc.load_universe(u_path, classes)
+    assert u.members == tuple(MEMBERS)
+    assert u.degraded == ()
+
+
+def test_load_universe_stale_when_source_newer(tmp_path):
+    classes = tmp_path / "asset_classes.py"
+    classes.write_text("# members edited after export\n", encoding="utf-8")
+    u_path = _universe(tmp_path)
+    # 让 asset_classes.py 明显新于导出产物
+    import os
+
+    os.utime(u_path, (1_700_000_000, 1_700_000_000))
+    os.utime(classes, (1_800_000_000, 1_800_000_000))
+    u = rc.load_universe(u_path, classes)
+    assert "universe_stale" in u.degraded
+
+
+def test_load_universe_missing(tmp_path):
+    u = rc.load_universe(tmp_path / "nope.json", tmp_path / "asset_classes.py")
+    assert u.members == ()
+    assert "universe_stale" in u.degraded
+
+
+# ── T2.2 R1：交易所支持 ∩ 马丁风控 ─────────────────────────────────────
+def test_apply_r1_filters_with_reasons():
+    members = ["BTC", "ETH", "PEPE"]
+    kept, dropped = rc.apply_r1(
+        members,
+        supported_fn=lambda c, ex="okx": c != "ETH",
+        safe_fn=lambda c: c != "PEPE",
+    )
+    assert kept == ("BTC",)
+    assert dropped == {"ETH": "not_supported_okx", "PEPE": "not_martin_safe"}
+
+
+# ── T2.3 R2：估值门槛，上游全空则不施加（P3）────────────────────────────
+def test_apply_r2_keeps_only_tier_and_v():
+    view = _val_view([("BTC", "L1", 0.6), ("ETH", "L0.5", 0.2), ("SOL", "L1", 0.1)])
+    kept, dropped, degraded = rc.apply_r2(("BTC", "ETH", "SOL"), view, min_v=0.2)
+    assert kept == ("BTC", "ETH")
+    assert dropped == {"SOL": "v_below_min"}
+    assert degraded == ()
+
+
+def test_apply_r2_not_applied_when_all_disabled():
+    from lib.valuation_reader import CoinValuation, ValuationView
+
+    view = ValuationView(
+        coins={c: CoinValuation(c) for c in ("BTC", "ETH")},
+        degraded=("val_all_disabled",),
+    )
+    kept, dropped, degraded = rc.apply_r2(("BTC", "ETH"), view, min_v=0.2)
+    assert kept == ("BTC", "ETH")  # 绝不因上游空清空池
+    assert dropped == {}
+    assert "val_all_disabled" in degraded
+
+
+def test_apply_r2_not_applied_when_snapshot_missing():
+    from lib.valuation_reader import CoinValuation, ValuationView
+
+    view = ValuationView(
+        coins={c: CoinValuation(c) for c in ("BTC", "ETH")},
+        degraded=("val_no_snapshot",),
+    )
+    kept, dropped, degraded = rc.apply_r2(("BTC", "ETH"), view, min_v=0.2)
+    assert kept == ("BTC", "ETH")
+    assert dropped == {}
+    assert "val_no_snapshot" in degraded
+
+
+def test_apply_r2_drops_non_l1_tiers():
+    view = _val_view([("BTC", "L2", 0.9), ("ETH", "L3", 0.9), ("SOL", None, None)])
+    kept, dropped, _ = rc.apply_r2(("BTC", "ETH", "SOL"), view, min_v=0.2)
+    assert kept == ()
+    assert set(dropped.values()) == {"tier_not_allowed"}
+
+
+# ── T2.4 R3：阶段 A 不施加 / 阶段 B 中位数否决（P17）────────────────────
+def _write_shadow(shadow_dir: Path, days: int, conf_by_coin):
+    shadow_dir.mkdir(parents=True, exist_ok=True)
+    for i in range(days):
+        rec = {
+            "coins": [
+                {"c": c, "tech_conf": vals[i % len(vals)]} for c, vals in conf_by_coin.items()
+            ]
+        }
+        (shadow_dir / f"select_202611{i + 1:02d}.jsonl").write_text(
+            json.dumps(rec) + "\n", encoding="utf-8"
+        )
+
+
+def test_apply_r3_phase_a_when_coverage_short(tmp_path):
+    shadow = tmp_path / "shadow"
+    _write_shadow(shadow, 5, {"BTC": [10]})
+    kept, info = rc.apply_r3(("BTC",), shadow)
+    assert kept == ("BTC",)
+    assert info["phase"] == "A_skip"
+    assert "tech_unavailable" in info["degraded"]
+    assert info["vetoed"] == {}
+
+
+def test_apply_r3_phase_b_median_veto(tmp_path):
+    shadow = tmp_path / "shadow"
+    # BTC 单日低分但中位数达标；SOL 持续低分 → 否决
+    _write_shadow(shadow, 20, {"BTC": [90] * 9 + [10], "SOL": [40] * 10})
+    kept, info = rc.apply_r3(("BTC", "SOL"), shadow, min_conf=60)
+    assert info["phase"] == "B"
+    assert kept == ("BTC",)
+    assert info["vetoed"] == {"SOL": "tech_conf_below_min"}
+
+
+# ── T2.5 R4：L1 先、组内 V 降序、截断 ──────────────────────────────────
+def test_apply_r4_sort_and_truncate():
+    entries = [
+        {"coin": "BTC", "tier": "L0.5", "V": 0.9},
+        {"coin": "ETH", "tier": "L1", "V": 0.3},
+        {"coin": "SOL", "tier": "L1", "V": 0.5},
+        {"coin": "ADA", "tier": "L0.5", "V": 0.95},
+    ]
+    out = rc.apply_r4(entries, max_size=3)
+    assert [e["coin"] for e in out] == ["SOL", "ETH", "ADA"]
+    assert [e["rank"] for e in out] == [1, 2, 3]
+
+
+# ── T2.6 R5：持仓并入 + 稳定序（P4/P16）────────────────────────────────
+def test_apply_r5_carried_over_and_members_order():
+    pool, degraded = rc.apply_r5(
+        selected=("SOL", "BTC"),
+        carried_over=("ZEC", "ETH"),
+        members=tuple(MEMBERS),
+    )
+    assert pool == ("BTC", "ETH", "SOL", "ZEC")
+    assert degraded == ()
+
+
+def test_apply_r5_unknown_carried_appended():
+    pool, degraded = rc.apply_r5(("BTC",), ("XYZ",), ("BTC", "ETH"))
+    assert pool == ("BTC", "XYZ")
+    assert "carried_over_unverified" in degraded
+
+
+# ── T2.7 dry-run 差异（新增/剔除/持仓保护）──────────────────────────────
+def test_build_diff_three_sections():
+    diff = rc.build_diff(
+        previous=("BTC", "ETH", "SOL"),
+        pool=("BTC", "SOL", "WIF", "ZEC"),
+        carried_over=("ZEC",),
+    )
+    assert diff["added"] == ["WIF"]
+    assert diff["removed"] == ["ETH"]
+    assert diff["protected"] == ["ZEC"]
+
+
+# ── T3 写盘闸门 ─────────────────────────────────────────────────────────
+CLOUD_HOST = "VM-0-5-ubuntu"
+GIT_EMAIL = "ops@example.com"
+FIVE = ["BTC", "ETH", "SOL", "ADA", "LINK"]
+
+
+def _repo(tmp_path: Path, members=None, monkeypatch=None, host=CLOUD_HOST, email=GIT_EMAIL):
+    """搭一个可跑的假仓库：universe / empty snapshot / shadow / state / 历史目录。"""
+    members = members or FIVE
+    u_path = _universe(tmp_path, members)
+    classes = tmp_path / "asset_classes.py"
+    classes.write_text("# source older than export\n", encoding="utf-8")
+    import os
+
+    os.utime(classes, (1_700_000_000, 1_700_000_000))
+    snap = tmp_path / "bdsm"
+    snap.mkdir(exist_ok=True)
+    shadow = tmp_path / "shadow"
+    history = tmp_path / "pool_history"
+    state = tmp_path / "v15_state.json"
+    state.write_text(json.dumps({"positions": {}}), encoding="utf-8")
+    pool = tmp_path / "v15_coin_pool.json"
+
+    monkeypatch.setattr(rc, "_hostname", lambda: host)
+    monkeypatch.setattr(rc, "_git_email", lambda: email)
+    monkeypatch.setenv("V15_POOL_CLOUD_HOSTS", CLOUD_HOST)
+
+    return {
+        "argv": [
+            "--universe-path",
+            str(u_path),
+            "--asset-classes-path",
+            str(classes),
+            "--pool-path",
+            str(pool),
+            "--history-dir",
+            str(history),
+            "--state-path",
+            str(state),
+            "--shadow-dir",
+            str(shadow),
+            "--snapshot-dir",
+            str(snap),
+        ],
+        "pool": pool,
+        "history": history,
+    }
+
+
+def _apply_args(ctx, **extra):
+    args = list(ctx["argv"]) + ["--apply", "--approved-by", GIT_EMAIL, "--expect-host", CLOUD_HOST]
+    for k, v in extra.items():
+        args += [f"--{k.replace('_', '-')}", v]
+    return args
+
+
+def test_dry_run_never_writes(tmp_path, monkeypatch):
+    ctx = _repo(tmp_path, monkeypatch=monkeypatch)
+    assert rc.main(ctx["argv"] + ["--dry-run"]) == 0
+    assert not ctx["pool"].exists()
+
+
+def test_apply_requires_approved_by(tmp_path, monkeypatch):
+    ctx = _repo(tmp_path, monkeypatch=monkeypatch)
+    assert rc.main(list(ctx["argv"]) + ["--apply", "--expect-host", CLOUD_HOST]) == 3
+    assert not ctx["pool"].exists()
+
+
+def test_apply_email_mismatch(tmp_path, monkeypatch):
+    ctx = _repo(tmp_path, monkeypatch=monkeypatch)
+    args = _apply_args(ctx)
+    idx = args.index("--approved-by") + 1
+    args[idx] = "someone@else.com"
+    assert rc.main(args) == 3
+    assert not ctx["pool"].exists()
+
+
+def test_apply_expect_host_mismatch(tmp_path, monkeypatch):
+    ctx = _repo(tmp_path, monkeypatch=monkeypatch)
+    args = _apply_args(ctx)
+    idx = args.index("--expect-host") + 1
+    args[idx] = "some-other-host"
+    assert rc.main(args) == 3
+
+
+def test_apply_local_host_rejected(tmp_path, monkeypatch):
+    ctx = _repo(tmp_path, monkeypatch=monkeypatch, host="MacBook-Pro.local")
+    args = _apply_args(ctx)
+    idx = args.index("--expect-host") + 1
+    args[idx] = "MacBook-Pro.local"
+    assert rc.main(args) == 3
+
+
+def test_apply_refuses_small_pool(tmp_path, monkeypatch):
+    ctx = _repo(tmp_path, members=["BTC", "ETH"], monkeypatch=monkeypatch)
+    ctx["pool"].write_text('{"schema":"legacy"}', encoding="utf-8")
+    assert rc.main(_apply_args(ctx)) == 3
+    assert ctx["pool"].read_text(encoding="utf-8") == '{"schema":"legacy"}'
+
+
+def test_apply_is_idempotent_within_quarter(tmp_path, monkeypatch):
+    ctx = _repo(tmp_path, monkeypatch=monkeypatch)
+    assert rc.main(_apply_args(ctx)) == 0
+    first = json.loads(ctx["pool"].read_text(encoding="utf-8"))
+    assert rc.main(_apply_args(ctx)) == 0
+    second = json.loads(ctx["pool"].read_text(encoding="utf-8"))
+    first.pop("generated_at")
+    second.pop("generated_at")
+    assert first == second
+    assert first["pool"] == FIVE
+
+
+def test_rollback_restores_archive(tmp_path, monkeypatch):
+    ctx = _repo(tmp_path, monkeypatch=monkeypatch)
+    assert rc.main(_apply_args(ctx)) == 0
+    quarter = json.loads(ctx["pool"].read_text(encoding="utf-8"))["as_of_quarter"]
+    archived = ctx["history"] / f"{quarter}.json"
+    assert archived.exists()
+
+    # 人为改坏当前池，再回滚
+    ctx["pool"].write_text(json.dumps({"schema": "broken"}), encoding="utf-8")
+    before = sorted(p.name for p in ctx["history"].glob("*.json"))
+    assert rc.main(list(ctx["argv"]) + ["--rollback", quarter]) == 0
+    assert json.loads(ctx["pool"].read_text(encoding="utf-8")) == json.loads(
+        archived.read_text(encoding="utf-8")
+    )
+    assert sorted(p.name for p in ctx["history"].glob("*.json")) == before

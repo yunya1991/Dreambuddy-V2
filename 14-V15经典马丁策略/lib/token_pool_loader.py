@@ -5,7 +5,7 @@
 子系统启动时读取，8h自动刷新内存中的币种列表。
 .env / 命令行参数仅作 override（测试/特定运行时覆盖公共池）。
 
-加载优先级: 环境变量(override) > token_registry.json > 硬编码默认
+加载优先级: data/v15_coin_pool.json（季度动态池） > 环境变量(override) > token_registry.json > 硬编码默认
 """
 
 from __future__ import annotations
@@ -79,16 +79,34 @@ def invalidate_cache() -> None:
 def load_coins_with_override(
     env_var: str,
     hardcoded_default: List[str],
+    use_pool: bool = True,
+    pool_path=None,
 ) -> List[str]:
-    """加载币种: 环境变量(override) > token_registry.json > 硬编码默认。
+    """加载币种: 动态池 > 环境变量(override) > token_registry.json > 硬编码默认。
 
     Args:
         env_var: 环境变量名（如 V15_COINS），值为逗号分隔的币种列表
         hardcoded_default: 公共池不存在时的兜底默认列表
+        use_pool: 是否优先读 ``data/v15_coin_pool.json``（季度动态池）
+        pool_path: 池文件路径（测试注入用）
 
     Returns:
         币种列表（大写）
     """
+    if use_pool:
+        try:
+            try:
+                from .coin_pool_loader import load_coin_pool
+            except ImportError:
+                from coin_pool_loader import load_coin_pool
+
+            pool = load_coin_pool(pool_path)
+        except Exception:
+            # 池读取异常一律回落下一级，绝不阻断启动
+            pool = None
+        if pool is not None:
+            return list(pool.pool)
+
     env_val = os.environ.get(env_var, "")
     if env_val:
         return [c.strip().upper() for c in env_val.split(",") if c.strip()]
