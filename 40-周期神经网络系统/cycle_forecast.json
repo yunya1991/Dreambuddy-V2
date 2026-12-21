@@ -2,7 +2,7 @@
   "schema": "cycle_forecast.v1",
   "engine_version": "cycle_forecast.v1.0",
   "rule_set_version": "jwz_rules.v1",
-  "generated_at": "2026-12-21T07:24:08+00:00",
+  "generated_at": "2026-12-21T14:30:05+00:00",
   "as_of_quarter": "2026-Q4",
   "as_of_month": "2026-12",
   "data_cutoff": "2026-10",
@@ -18,7 +18,7 @@
     "modified_merrill": "unavailable",
     "window": "partial",
     "preregistered_window": "not_implemented",
-    "point_turn": "unavailable",
+    "point_turn": "partial",
     "asset_map": "partial",
     "allocation": "available",
     "direction_vote": "forbidden"
@@ -98,34 +98,198 @@
     }
   ],
   "nesting": {
-    "schema": "nesting_summary.v1",
-    "ratio": "1:3:6:18",
-    "implied_cycle_years": {
-      "kuznets": 16.08,
-      "juglar": 8.38,
-      "kitchin": 5.62
-    },
-    "violations": [
+    "schema": "nesting_view.v1",
+    "generated_at": "2026-12-21T14:08:24.564459+00:00",
+    "display_only": true,
+    "not_for_execution": true,
+    "degraded": null,
+    "layers": [
       {
-        "layer": "kitchin",
-        "mean_cycle_years": 5.62,
-        "expected_cycle_years": 3.33,
-        "deviation_pct": 68.8
+        "cycle": "kondratieff",
+        "phase": "depression",
+        "phase_deg": 334.8,
+        "phase_half": "second",
+        "direction": null,
+        "period_years": 52.5,
+        "source": "phase_table",
+        "credibility": "background_only",
+        "disputed": true
+      },
+      {
+        "cycle": "kuznets",
+        "phase": "contraction",
+        "phase_deg": 303.1,
+        "phase_half": "second",
+        "direction": null,
+        "period_years": 16.08,
+        "source": "bandpass",
+        "credibility": "medium"
+      },
+      {
+        "cycle": "juglar",
+        "phase": "contraction",
+        "phase_deg": 273.1,
+        "phase_half": "second",
+        "direction": null,
+        "period_years": 8.38,
+        "source": "bandpass",
+        "credibility": "medium"
+      },
+      {
+        "cycle": "kitchin",
+        "phase": "active_restock",
+        "phase_deg": 89.9,
+        "phase_half": "first",
+        "direction": null,
+        "period_years": 5.62,
+        "source": "inventory_sales",
+        "credibility": "medium"
       }
     ],
-    "consistent": false,
-    "note": "比例仅作一致性校验，不作相位推断",
-    "constraint_tier": null,
-    "ratio_verdict": "violated",
+    "resonance": {
+      "metric_kind": "geometric",
+      "threshold_source": "convention",
+      "pairs": [
+        {
+          "a": "kondratieff",
+          "b": "kuznets",
+          "same_half": true,
+          "pos_gap": 0.088,
+          "label": "强共位"
+        },
+        {
+          "a": "kondratieff",
+          "b": "juglar",
+          "same_half": true,
+          "pos_gap": 0.171,
+          "label": "同段"
+        },
+        {
+          "a": "kondratieff",
+          "b": "kitchin",
+          "same_half": false,
+          "pos_gap": 0.68,
+          "label": "异段"
+        },
+        {
+          "a": "kuznets",
+          "b": "juglar",
+          "same_half": true,
+          "pos_gap": 0.083,
+          "label": "强共位"
+        },
+        {
+          "a": "kuznets",
+          "b": "kitchin",
+          "same_half": false,
+          "pos_gap": 0.592,
+          "label": "异段"
+        },
+        {
+          "a": "juglar",
+          "b": "kitchin",
+          "same_half": false,
+          "pos_gap": 0.509,
+          "label": "异段"
+        }
+      ]
+    },
     "dominance_by_horizon": {
       "1y": "kitchin",
       "3y": "juglar",
       "10y": "kuznets",
       "30y": "kondratieff"
     },
+    "constraint": {
+      "tier": "strong",
+      "source_cycle": "kondratieff",
+      "source_phase": "depression",
+      "note": "当前康波萧条期。按周金涛口径「大周期制约次一级周期的高度与形态」，本段小周期上行应视为文献口径认为上行高度受抑（本仓未验证）；历史上同相位样本仅 n=0，证据 C。若出现超预期上行，优先归因于技术节奏提前，而非周期规律。",
+      "historical_n": 0,
+      "evidence_level": "C"
+    },
+    "ratio_check": {
+      "ratio_contract": "1:3:6:18",
+      "ratio_kondratieff_variant": "1:3:9:18",
+      "basis": "mean_period_ratio",
+      "threshold_source": "convention",
+      "mean_period_years": {
+        "data_derived": {
+          "kuznets": 16.08,
+          "juglar": 8.38,
+          "kitchin": 5.62
+        },
+        "prior": {
+          "kondratieff": 52.5
+        }
+      },
+      "ratio_observed": 0.1596,
+      "expected_by_6": 0.1667,
+      "expected_by_9": 0.1111,
+      "tolerance": 0.4,
+      "verdict_by_6": "pass",
+      "verdict_by_9": "violation",
+      "ratio_verdict": "inconclusive",
+      "ratio_verdict_raw": "supports_6",
+      "sensitivity": {
+        "denominator_range": [
+          45.0,
+          60.0
+        ],
+        "r_range": [
+          0.1397,
+          0.1862
+        ],
+        "verdict_stable": false,
+        "flip_at_years": 53.9,
+        "note": "分母 45–60 年扫描：supports_6 在 53.9 年起翻转为 inconclusive；结论依赖康波分期口径，强制降为 inconclusive"
+      },
+      "selfcheck_tolerance": 0.35,
+      "selfcheck": {
+        "kuznets": {
+          "counts": 3,
+          "implied_years": 48.24,
+          "span_years": 67.83,
+          "dev": 0.289,
+          "margin": 0.061,
+          "near_threshold": false,
+          "suspicious": false
+        },
+        "juglar": {
+          "counts": 8,
+          "implied_years": 67.04,
+          "span_years": 79.92,
+          "dev": 0.161,
+          "margin": 0.189,
+          "near_threshold": false,
+          "suspicious": false
+        },
+        "kitchin": {
+          "counts": 6,
+          "implied_years": 33.72,
+          "span_years": 33.75,
+          "dev": 0.001,
+          "margin": 0.349,
+          "near_threshold": false,
+          "suspicious": false
+        }
+      }
+    },
+    "windows": [],
+    "tech_regime": {
+      "current": "information",
+      "cluster": [
+        "半导体",
+        "互联网",
+        "移动通信"
+      ],
+      "next_candidate": "AI / 算力（推定，无原书依据）",
+      "evidence_level": "C"
+    },
+    "constraint_tier": "strong",
     "status": "available",
-    "source": "theory_cycle.json#/nesting",
-    "source_generated_at": "2026-12-19T14:59:21.821992+00:00"
+    "source": "theory_cycle.json#/nesting_view",
+    "source_generated_at": "2026-12-21T14:08:24.564459+00:00"
   },
   "clock": {
     "merrill": {
@@ -136,7 +300,7 @@
       "as_of": "2026-12-13"
     },
     "phase_tag": {
-      "tier": null,
+      "tier": "strong",
       "source_cycle": "kondratieff",
       "source_phase": "depression",
       "effect": "tag_only"
@@ -256,9 +420,101 @@
       "judge": null,
       "note": "历史均长/2 ± 均长/4 的典型持续期，非拐点预言",
       "citation": "theory_cycle.json#/cycles/kitchin/projection/window",
+      "point_est": "2028-12",
+      "ci50": [
+        "2028-03",
+        "2029-09"
+      ],
+      "ci90": [
+        "2028-03",
+        "2029-09"
+      ],
+      "p_turn_in_12m": 0.3333,
+      "quarter_table": [
+        {
+          "quarter": "2027-Q1",
+          "p_turn": 0.0,
+          "cum_p_turn": 0.0
+        },
+        {
+          "quarter": "2027-Q2",
+          "p_turn": 0.3333,
+          "cum_p_turn": 0.3333
+        },
+        {
+          "quarter": "2027-Q3",
+          "p_turn": 0.0,
+          "cum_p_turn": 0.3333
+        },
+        {
+          "quarter": "2027-Q4",
+          "p_turn": 0.0,
+          "cum_p_turn": 0.3333
+        },
+        {
+          "quarter": "2028-Q1",
+          "p_turn": 0.0,
+          "cum_p_turn": 0.3333
+        },
+        {
+          "quarter": "2028-Q2",
+          "p_turn": 0.0,
+          "cum_p_turn": 0.3333
+        },
+        {
+          "quarter": "2028-Q3",
+          "p_turn": 0.0,
+          "cum_p_turn": 0.3333
+        },
+        {
+          "quarter": "2028-Q4",
+          "p_turn": 0.3333,
+          "cum_p_turn": 0.6667
+        },
+        {
+          "quarter": "2029-Q1",
+          "p_turn": 0.0,
+          "cum_p_turn": 0.6667
+        },
+        {
+          "quarter": "2029-Q2",
+          "p_turn": 0.0,
+          "cum_p_turn": 0.6667
+        },
+        {
+          "quarter": "2029-Q3",
+          "p_turn": 0.3333,
+          "cum_p_turn": 1.0
+        },
+        {
+          "quarter": "2029-Q4",
+          "p_turn": 0.0,
+          "cum_p_turn": 1.0
+        }
+      ],
       "prediction_tier": "insufficient",
-      "prediction_status": "unavailable",
-      "prediction_ref": "cycle_predict.json#predictions.kitchin.turn"
+      "prediction_status": "consistency_violation",
+      "prediction_ref": "cycle_predict.json#predictions.kitchin.turn",
+      "prediction_tier_reason": "brier_skill_negative",
+      "prediction_n_durations": 18,
+      "prediction_disagreement": {
+        "variants": {
+          "km": 24,
+          "circular_residual": 24,
+          "sensitivity_span": 50
+        },
+        "disagreement_months": 26,
+        "threshold_ratio": 0.5
+      },
+      "prediction_metrics": {
+        "coverage_50": 0.4554,
+        "coverage_90": 0.7143,
+        "brier_skill": -0.586,
+        "mae_months": 12.2679,
+        "n_episodes": 6,
+        "n_month_obs": 112,
+        "evaluated_at": "2026-12-21T15:14:31+08:00"
+      }
     },
     {
       "id": "W-HALV-TOP",

@@ -6,11 +6,11 @@
   "as_of_month": "2026-12",
   "data_cutoff": "2026-07",
   "mode": "live",
-  "status": "degraded",
-  "input_fingerprint": "sha256:e17035733c4a9b9f",
+  "status": "ok",
+  "input_fingerprint": "sha256:e08213ca44369c56",
   "capability": {
-    "point_turn_distribution": "insufficient",
-    "turn_probability": "insufficient",
+    "point_turn_distribution": "available",
+    "turn_probability": "available",
     "direction_probability": "partial",
     "asset_switch": "available",
     "allocation_tilt": "available",
@@ -21,19 +21,22 @@
   "validation": {
     "holdout_start_year": 2015,
     "holdout_end_year": 2026,
-    "evaluated_at": null,
+    "evaluated_at": "2026-12-21T15:14:31+08:00",
+    "source": "docs/BACKTEST-63-cycle-predict-holdout.json",
     "metrics": {
       "kitchin": {
-        "coverage_50": null,
-        "coverage_90": null,
-        "brier_skill": null,
-        "mae_months": null,
-        "n_episodes": 10,
-        "censored_count": 0
+        "coverage_50": 0.4554,
+        "coverage_90": 0.7143,
+        "brier_skill": -0.586,
+        "mae_months": 12.2679,
+        "n_episodes": 6,
+        "n_month_obs": 112,
+        "censored_count": 32,
+        "n_skipped_beyond_support": 0
       }
     },
     "tier_by_layer": {
-      "kitchin": "experimental",
+      "kitchin": "insufficient",
       "juglar": "insufficient",
       "kuznets": "insufficient",
       "kondratieff": "insufficient"
@@ -45,45 +48,133 @@
       "phase_since": "2024-05",
       "elapsed_months": 31,
       "episode_pool": {
+        "estimation_window": "full_history_confirmed_turns",
         "in_sample_start_year": 2000,
         "in_sample_end_year": 2014,
-        "n": 10,
+        "n_durations": 18,
+        "n_in_sample_durations": 9,
         "durations_months": [
+          64,
+          15,
+          55,
           7,
-          19,
-          11,
-          14,
+          23,
+          13,
+          22,
           8,
           6,
-          6,
+          8,
+          24,
+          10,
           21,
-          8,
-          18
+          13,
+          35,
+          18,
+          13,
+          30
         ],
-        "max_observed_months": 21,
+        "max_observed_months": 64,
         "segments_total": 51,
-        "segments_confirmed": 18
+        "segments_confirmed": 19,
+        "closed_confirmed": 18,
+        "last_turn_offset_months": 31,
+        "duration_definition": "相邻 confirmed 段起点之差（噪音抖动段计入时长，不单列事件）"
       },
       "turn": {
         "next_phase": "passive_restock",
-        "residual_months": null,
+        "residual_months": {
+          "p05": 4,
+          "p25": 4,
+          "p50": 24,
+          "p75": 33,
+          "p95": 33,
+          "support_max_months": 64
+        },
+        "residual_basis": "months_beyond_elapsed",
         "method": "km_conditional",
-        "n_episodes": 10,
+        "n_durations": 18,
+        "elapsed_months": 31,
         "tier": "insufficient",
+        "tier_reason": "brier_skill_negative",
+        "disagreement": {
+          "variants": {
+            "km": 24,
+            "circular_residual": 24,
+            "sensitivity_span": 50
+          },
+          "disagreement_months": 26,
+          "threshold_ratio": 0.5
+        },
         "warnings": [
-          "km_beyond_support",
+          "disagreement_high",
           "phase_state_provisional"
-        ],
-        "beyond_support": {
-          "elapsed_months": 31,
-          "support_max_months": 21,
-          "statement": "当前段已超过 in_sample 内所有已确认段的最长值，KM 无法给出剩余时间（不外推）"
-        }
+        ]
       },
       "probability": {
-        "quarter_offset": [],
-        "p_turn_in_12m": null,
-        "wording_guard": "share"
+        "quarter_offset": [
+          {
+            "q": 0,
+            "p_turn": 0.0,
+            "cum_p_turn": 0.0
+          },
+          {
+            "q": 1,
+            "p_turn": 0.3333,
+            "cum_p_turn": 0.3333
+          },
+          {
+            "q": 2,
+            "p_turn": 0.0,
+            "cum_p_turn": 0.3333
+          },
+          {
+            "q": 3,
+            "p_turn": 0.0,
+            "cum_p_turn": 0.3333
+          },
+          {
+            "q": 4,
+            "p_turn": 0.0,
+            "cum_p_turn": 0.3333
+          },
+          {
+            "q": 5,
+            "p_turn": 0.0,
+            "cum_p_turn": 0.3333
+          },
+          {
+            "q": 6,
+            "p_turn": 0.0,
+            "cum_p_turn": 0.3333
+          },
+          {
+            "q": 7,
+            "p_turn": 0.3333,
+            "cum_p_turn": 0.6667
+          },
+          {
+            "q": 8,
+            "p_turn": 0.0,
+            "cum_p_turn": 0.6667
+          },
+          {
+            "q": 9,
+            "p_turn": 0.0,
+            "cum_p_turn": 0.6667
+          },
+          {
+            "q": 10,
+            "p_turn": 0.3333,
+            "cum_p_turn": 1.0
+          },
+          {
+            "q": 11,
+            "p_turn": 0.0,
+            "cum_p_turn": 1.0
+          }
+        ],
+        "p_turn_in_12m": 0.3333,
+        "wording_guard": "probability"
       }
     }
   },
@@ -1012,7 +1103,7 @@
       "kondratieff.recovery"
     ],
     "w_eff": null,
-    "w_eff_reason": "km_beyond_support",
+    "w_eff_reason": "tilt_pending_analog_decision",
     "tilt": [
       {
         "asset": "CASH",
@@ -1269,14 +1360,19 @@
   },
   "quality": {
     "episodes_by_layer": {
-      "kitchin": 10
+      "kitchin": 18
+    },
+    "turn_chain": {
+      "events": 19,
+      "durations": 18,
+      "backtest": "done"
     },
     "warnings": [
-      "km_beyond_support",
+      "disagreement_high",
       "phase_state_provisional"
     ],
     "similarity_mode": "phase_pool_only",
-    "note": "五维相似度与核加权（PLAN-64 V1/V2）尚未实现，本版只做同相位等权池，故 pred_kernel=null、variant_selected=equal"
+    "note": "转折时点链：realtime.phase_path → 事件间隔 → KM → 月数残差（无日历）；日期由 cycle_forecast 组装"
   },
   "data_gaps": [
     "产能利用率（CAPUTL/TCU）与订单（NEWORDER）在 mm_metrics 中不存在，朱格拉层强度暂只能用 GPDI+INDPRO+油价",
