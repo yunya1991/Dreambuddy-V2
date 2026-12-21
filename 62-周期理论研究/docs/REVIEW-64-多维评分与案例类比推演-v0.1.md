@@ -255,3 +255,54 @@ senti  null(cov 0.0)  | cycle +0.806(phase_angle 36.25°)
 composite 0.3447（权重按相位 active_restock 归一化，w_sum=0.85）
 ```
 情绪维为 null 是因为 `fear_greed` / `etf_flow` 不在 `mm_metrics`，`load_series` 取不到；**按 SPEC 不插值**，权重自动重归一化并标 `weights_renormalized=true`。
+
+---
+
+## 11. V2 实施记录：多资产案例库与「核加权结构上不可用」的实测结论（2026-12-21）
+
+### 11.1 落地内容
+
+| 项 | 位置 | 说明 |
+|---|---|---|
+| `CASE_ASSETS` | `cycle_predict.py` | 6 类资产映射长序列：US_EQ→SPY、US_SEC→XLF、COMM→DCOILWTICO、GOLD→GLD、BOND→IEF、CN_EQ→FXI；CRYPTO/CASH **无 2014 前序列 → null，不顶替** |
+| `build_case_library` | 同上 | episode × asset，按「同年同资产」去重（保留 sim 最高），`n_raw` 与 `n_cases` 都报 |
+| `build_analog_assets` | 同上 | 逐资产 `pred_equal` / `pred_kernel` / `n_eff` / `w_win` / `band80` / `grade_analog` / `strength_adjust` |
+| `calibrate_h_pooled` | 同上 | 按 episode 月份分折；train 取 sim 最高 M=8 |
+| `rolling_sigma` | 同上 | 当期 60 期滚动 H 月 log 收益标准差（禁止全样本） |
+| `core.calibrate_h(top_m=8)` | `cycle_score_core.py` | 修复：原实现对全部 train 求 n_eff，导致 `n_eff≈n` 恒真 |
+
+### 11.2 云端实跑（2026-12，n_cases=50）
+
+```
+lib: n_cases=50  n_raw=56  assets_without_proxy=[CRYPTO, CASH]
+h:   0.35  h_calibrated=false  reason=no_candidate_met_n_eff_band  folds=50
+n_eff 中位数（h=0.10/0.15/0.20/0.25/0.35/0.50）: 8.0 / 8.0 / 8.0 / 8.0 / 8.0 / 8.0
+
+US_EQ   grade=+1 中      n=8  n_eff=7.85  pred=+6.72%  adj=+1.38pp
+US_SEC  grade= 0 无方向  n=8  n_eff=7.85  pred=+4.65%  adj=+1.24pp
+COMM    grade=+1 中      n=8  n_eff=7.85  pred=+16.24% adj=−3.15pp
+GOLD    grade= 0 无方向  n=7  n_eff=6.70  pred=+5.89%  adj=−3.04pp
+BOND    grade= 0 无方向  n=8  n_eff=7.85  pred=−0.53%  adj=−0.28pp
+CN_EQ   grade=+1 中      n=7  n_eff=6.70  pred=+13.09% adj=+6.36pp
+CRYPTO / CASH           n=0  → null
+```
+
+### 11.3 关键结论：`n_eff ∈ [4,6]` 在 M=8 下**结构性不可达**
+
+六个 h 的 `n_eff` 中位数全部等于 8.0（或 6.70，= 样本量本身），说明**核权重已退化为等权**：
+
+- `sim` 的四项里，`相位年龄 0.15`、`基钦方向 0.10`、`时间距离 0.05` 在同一批案例内几乎恒定，方差只来自五维接近度 0.70 中的一小部分；
+- 于是 `exp(−(1−sim)/h)` 的输入差异极小，`w_i` 趋同 → `n_eff → n`；
+- `M=8` 时 `n_eff` 上界就是 8，永远落不进 `[4,6]`。
+
+**因此不是「标定失败」，而是「核加权在本样本密度下无法与等权区分」。** 产物里 `variant_selected` 恒为 `equal`，与 SPEC §5.3.0「默认等权」一致，`h_used=0.35` 仅作留档。
+
+**不做的两件事**：① 不把带宽改成 `[6,8]` 去凑通过——那等于改判据让结论成立；② 不用「缩小 top_m 到 4」人为制造 n_eff——那会丢掉案例、且与 M=8 的文献口径冲突。
+
+**要真正启用 kernel，必须先让 `sim` 有区分度**：可行方向是把相似度从「恒定项 + 弱变量项」改成「全部由变量项驱动」（例如相位年龄改为按周期比例归一、时间距离改为按完整周期数），这属于 V3 的方法论改动，需重回 SPEC 评审。
+
+### 11.4 这次真正产出的东西
+
+`strength_adjust` 首次有真值（如 CN_EQ `+6.36pp`、COMM `−3.15pp`），它满足 SPEC 对「强度调整」的定义：**本次（按维度相似度加权）− 历史平均（等权）**，不是任何理论系数。
+
+CRYPTO/CASH 记 null 而非用别的东西近似——加密在 2014 前不存在，现金没有「收益」概念，任何填充都会让 `grade_analog` 失真。
