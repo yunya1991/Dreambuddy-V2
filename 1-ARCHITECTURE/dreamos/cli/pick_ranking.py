@@ -56,6 +56,8 @@ CYCLE_DIR = REPO / "40-周期神经网络系统"
 OUT_CANDIDATES = SCHED / "pick_candidates.json"
 OUT_SCORES = SCHED / "pick_scores.json"
 OUT_RANKING = SCHED / "pick_ranking.json"
+FRONTEND_CACHE_FILE = SCHED / "ranking_frontend_cache.json"
+FRONTEND_CACHE_MAX_AGE_HOURS = 24
 DECISION_CARD_FILE = SCHED / "ranking_decision_cards.json"
 DECISION_CARD_MAX_AGE_HOURS = 36
 NEWS_MAX_AGE_HOURS = 24
@@ -340,7 +342,7 @@ def _filter_crypto(items: List[dict], liquidity: dict) -> List[dict]:
 def scan(*, offline: bool = False) -> dict:
     """四源并集 → 候选（不做优先级判断，不补常量）。"""
     universe = load_universe()
-    breakdown = {"bus": 0, "scan": 0, "coin_pool": 0, "asset_pool": 0}
+    breakdown = {"bus": 0, "scan": 0, "coin_pool": 0, "asset_pool": 0, "frontend_cache": 0}
     candidates: Dict[str, dict] = {}
 
     def _add(
@@ -407,6 +409,23 @@ def scan(*, offline: bool = False) -> dict:
             breakdown["asset_pool"] += 1
 
     items = list(candidates.values())
+    # 第五源：现有榜单缓存（≤24h）。coin_pool/总线不产出时，靠它保住候选量不被腰斩
+    frontend_cache = _read_json(FRONTEND_CACHE_FILE)
+    if frontend_cache and (offline or _fresh(frontend_cache, hours=FRONTEND_CACHE_MAX_AGE_HOURS)):
+        for entry in (frontend_cache.get("result") or {}).get("items", []) or []:
+            sym = _normalize_symbol(entry.get("symbol") or "")
+            if not sym:
+                continue
+            card_entry = (entry.get("decisionCard") or {}).get("entry") or {}
+            _add(
+                sym,
+                "frontend_cache",
+                price=card_entry.get("price"),
+                category=entry.get("category"),
+            )
+            breakdown["frontend_cache"] += 1
+        items = list(candidates.values())
+
     liquidity = {"markets": {}, "degraded": True} if offline else _load_liquidity()
     items = _filter_crypto(items, liquidity)
     for item in items:
@@ -817,6 +836,57 @@ def decide(ranked: List[dict], *, offline: bool = False) -> dict:
     return {"generated_at": _now().isoformat(), "items": items, "source": "pick_ranking"}
 
 
+def _crypto_tech(symbols: List[str]) -> Dict[str, dict]:
+    """为加密候选拉 OKX 日线并算技术维指标（资产池不含 crypto）。"""
+    if not symbols:
+        return {}
+    try:
+        import ranking_asset_pool as rap  # 同目录模块，脚本运行时可用
+    except Exception:
+        return {}
+    try:
+        feed = rap.OkxFeed()
+    except Exception:
+        return {}
+    out: Dict[str, dict] = {}
+    for symbol in symbols:
+        try:
+            candles = feed.candles(f"{symbol}-USDT")
+        except Exception:
+            continue
+        rows: List[Tuple[int, float]] = []
+        for item in candles or []:
+            if isinstance(item, (list, tuple)) and len(item) >= 5:
+                try:
+                    rows.append((int(item[0]), float(item[4])))
+                except (TypeError, ValueError):
+                    continue
+        rows.sort()
+        closes = [close for _, close in rows if close > 0]
+        if len(closes) < 30:
+            continue
+        last = closes[-1]
+        ma20 = sum(closes[-20:]) / 20
+        tail200 = closes[-200:]
+        ma200 = sum(tail200) / len(tail200)
+        out[symbol] = {
+            "mom7_pct": _pct_change(closes, last, 7),
+            "mom30_pct": _pct_change(closes, last, 30),
+            "mom90_pct": _pct_change(closes, last, 90),
+            "above_ma20": last > ma20,
+            "above_ma200": last > ma200,
+            "atr_pct": None,
+        }
+    return out
+
+
+def _pct_change(closes: List[float], last: float, periods: int) -> Optional[float]:
+    if len(closes) <= periods:
+        return None
+    base = closes[-1 - periods]
+    return round((last / base - 1) * 100, 2) if base else None
+
+
 def load_contexts(*, offline: bool = False) -> dict:
     asset_pool = _read_json(ASSET_POOL_FILE) or {}
     return {
@@ -832,7 +902,15 @@ def load_contexts(*, offline: bool = False) -> dict:
 
 def build(*, offline: bool = False) -> dict:
     candidates = scan(offline=offline)
-    scored = evaluate(candidates, load_contexts(offline=offline))
+    contexts = load_contexts(offline=offline)
+    if not offline:
+        crypto_missing = [
+            item["symbol"]
+            for item in candidates["items"]
+            if item["category"] == "crypto" and item["symbol"] not in contexts["tech"]
+        ]
+        contexts["tech"].update(_crypto_tech(crypto_missing))
+    scored = evaluate(candidates, contexts)
     qualified = [item for item in scored["items"] if item["norm_score"] >= MIN_SCORE]
     ranked = apply_quota(qualified)
     final = decide(ranked, offline=offline)
