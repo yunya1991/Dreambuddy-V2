@@ -880,6 +880,7 @@ def _pick_items_to_items(payload: dict) -> list:
                 "missingDims": entry.get("missingDims"),
                 "dimReasons": entry.get("dimReasons"),
                 "conflict": entry.get("conflict"),
+                "belowThreshold": bool(entry.get("belowThreshold")),
                 "source": "pick_ranking",
             }
         )

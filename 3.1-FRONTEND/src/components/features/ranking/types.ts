@@ -116,6 +116,8 @@ export interface TradingRankingItem {
   missingDims?: string[];
   dimReasons?: Record<string, string>;
   conflict?: boolean;
+  /** 分数低于入榜门槛（补齐位），前端如实标注 */
+  belowThreshold?: boolean;
 }
 
 export interface RankingBacktestMetrics {

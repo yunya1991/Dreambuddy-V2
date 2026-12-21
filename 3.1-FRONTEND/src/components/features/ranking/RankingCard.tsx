@@ -63,6 +63,9 @@ export function RankingCard({ item }: RankingCardProps) {
                   ? '财报无源'
                   : item.dimReasons?.earnings ?? '财报无源'}
               </span>
+              {item.belowThreshold && (
+                <span className="text-[10px] text-amber-400">低于门槛</span>
+              )}
             </div>
           )}
         </div>

@@ -39,6 +39,10 @@ STAR_CUTS: Tuple[Tuple[float, float], ...] = (
     (7.0, 4.0),
     (6.0, 3.0),
     (5.0, 2.5),
+    (4.0, 2.0),
+    (3.0, 1.5),
+    (2.0, 1.0),
+    (0.0, 0.5),
 )
 
 BUS_MAX_AGE_HOURS = 48
@@ -732,9 +736,13 @@ def evaluate(candidates: dict, contexts: dict) -> dict:
 
 
 def apply_quota(scored: List[dict]) -> List[dict]:
-    """品类配额 2/2/6：品类内取高分，空席不补；最终按总分重排。"""
+    """品类配额 2/2/6 优先；不足 10 条时按分数补齐并标 below_threshold。
+
+    用户口径（2026-12-21）：榜单补齐十条，置信度不足如实标注，不美化分数。
+    """
     ordered = sorted(scored, key=lambda x: x["norm_score"], reverse=True)
-    picked, seen = [], set()
+    picked: List[dict] = []
+    seen: set = set()
     for category, quota in CATEGORY_QUOTA:
         taken = 0
         for item in ordered:
@@ -742,14 +750,27 @@ def apply_quota(scored: List[dict]) -> List[dict]:
                 break
             if item["symbol"] in seen or item["category"] != category:
                 continue
-            picked.append(item)
+            if item["norm_score"] < min_score_for(item):
+                continue
+            clone = dict(item)
+            clone["below_threshold"] = False
+            picked.append(clone)
             seen.add(item["symbol"])
             taken += 1
+    # 补齐：跨品类按分数取，不足门槛的标 below_threshold
+    for item in ordered:
+        if len(picked) >= TOP_N:
+            break
+        if item["symbol"] in seen:
+            continue
+        clone = dict(item)
+        clone["below_threshold"] = True
+        picked.append(clone)
+        seen.add(item["symbol"])
     picked.sort(key=lambda x: x["norm_score"], reverse=True)
-    picked = picked[:TOP_N]
     for index, item in enumerate(picked, start=1):
         item["rank"] = index
-    return picked
+    return picked[:TOP_N]
 
 
 # ── T5 决策器 ────────────────────────────────────────────────────
@@ -897,6 +918,7 @@ def decide(ranked: List[dict], *, offline: bool = False) -> dict:
                 "signal": _direction_signal(item["norm_score"], direction),
                 "direction": direction,
                 "conflict": conflict,
+                "belowThreshold": bool(item.get("below_threshold")),
                 "consensus": ratio,
                 "fiveDim": dims,
                 "missingDims": item.get("missing_dims"),
@@ -991,8 +1013,7 @@ def build(*, offline: bool = False) -> dict:
         for symbol, values in crypto_tech.items():
             contexts["matrix"].setdefault(symbol, {})["momentum_3m_pct"] = values.get("mom90_pct")
     scored = evaluate(candidates, contexts)
-    qualified = [item for item in scored["items"] if item["norm_score"] >= min_score_for(item)]
-    ranked = apply_quota(qualified)
+    ranked = apply_quota(scored["items"])
     final = decide(ranked, offline=offline)
     return {"candidates": candidates, "scored": scored, "ranked": ranked, "final": final}
 

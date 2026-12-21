@@ -172,7 +172,17 @@ def test_insufficient_when_less_than_two_dims():
 
 @pytest.mark.parametrize(
     "score,expected",
-    [(9.0, 5.0), (8.1, 4.5), (8.0, 4.5), (7.9, 4.0), (6.0, 3.0), (5.99, 2.5), (4.99, None)],
+    [
+        (9.0, 5.0),
+        (8.1, 4.5),
+        (8.0, 4.5),
+        (7.9, 4.0),
+        (6.0, 3.0),
+        (5.99, 2.5),
+        (4.99, 2.0),
+        (3.0, 1.5),
+        (1.0, 0.5),
+    ],
 )
 def test_star_cuts(score, expected):
     assert pr.stars_for(score) == expected
@@ -191,8 +201,24 @@ def test_quota_is_six_two_two():
     counts = {}
     for item in ranked:
         counts[item["category"]] = counts.get(item["category"], 0) + 1
-    assert counts == {"index": 6, "crypto": 2, "commodity": 1}
-    assert len(ranked) == 9  # 空席不补
+    # 正式席 index6/crypto2/commodity1，空席由补齐位顶上（共 10 条）
+    assert counts == {"index": 7, "crypto": 2, "commodity": 1}
+    assert len(ranked) == 10
+    assert sum(1 for item in ranked if item["below_threshold"]) == 1
+
+
+def test_backfill_marks_low_scores():
+    items = [_scored("A", "index", 7.0), _scored("B", "crypto", 6.5)]
+    items += [_scored(f"L{i}", "crypto", 2.0 - i * 0.1) for i in range(10)]
+    ranked = pr.apply_quota(items)
+    assert len(ranked) == 10
+    assert sum(1 for item in ranked if item["below_threshold"]) == 8
+    assert all(item["below_threshold"] for item in ranked[-8:])
+
+
+def test_backfill_never_invents_symbols():
+    items = [_scored("A", "index", 7.0), _scored("B", "crypto", 6.5)]
+    assert len(pr.apply_quota(items)) == 2
 
 
 def test_quota_ranked_by_norm_desc():
@@ -266,7 +292,8 @@ def test_short_threshold_is_five():
 
 def test_short_five_score_passes_long_does_not():
     assert pr.stars_for(5.0) == 2.5
-    assert pr.stars_for(4.99) is None
+    assert pr.stars_for(4.99) == 2.0
+    assert pr.stars_for(1.0) == 0.5
 
 
 def test_short_candidate_gets_short_signal(tmp_path, monkeypatch):
