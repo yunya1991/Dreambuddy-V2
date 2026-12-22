@@ -34,6 +34,7 @@ PROJECT_ROOT = BASE_DIR.parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
+from event_driven.abc_sample_builder import attach_excess_labels  # noqa: E402
 from event_driven.m1_challenger import evaluate_logreg_challenger  # noqa: E402
 from event_driven.m1_model import (  # noqa: E402
     EMBARGO_DAYS,
@@ -298,6 +299,9 @@ def _train_all(
     min_events: int,
     embargo_days: int,
     workdir: Path,
+    label_mode: str = "excess",
+    calibrator_kind: str = "platt",
+    calibrator_shrink: float = 0.7,
 ) -> dict[str, dict]:
     results: dict[str, dict] = {}
     for name, rows in rows_by_variant.items():
@@ -309,6 +313,9 @@ def _train_all(
                 min_events=min_events,
                 embargo_days=embargo_days,
                 label_horizon=horizon,
+                label_mode=label_mode,
+                calibrator_kind=calibrator_kind,
+                calibrator_shrink=calibrator_shrink,
             )
         except Exception as exc:  # noqa: BLE001 — 单变体失败不得拖垮整轮重训
             print(
@@ -661,6 +668,9 @@ def run(
     max_age_days: int,
     report_path: Path,
     dry_run: bool,
+    label_mode: str = "excess",
+    calibrator_kind: str = "platt",
+    calibrator_shrink: float = 0.7,
     policy_version: str | None = None,
     now: datetime | None = None,
 ) -> dict:
@@ -698,6 +708,9 @@ def run(
         return report
 
     rows_by_variant = _variant_rows(rows)
+    # P0：超额标签由样本内容决定，读缓存 jsonl 时也需补算（幂等，重复调用值相同）
+    for variant_rows in rows_by_variant.values():
+        attach_excess_labels(variant_rows)
     with tempfile.TemporaryDirectory(prefix="m1_retrain_") as tmp:
         workdir = Path(tmp)
         results = _train_all(
@@ -706,6 +719,9 @@ def run(
             min_events=min_events,
             embargo_days=embargo_days,
             workdir=workdir,
+            label_mode=label_mode,
+            calibrator_kind=calibrator_kind,
+            calibrator_shrink=calibrator_shrink,
         )
         # 注入 policy_version：任何过滤/分类口径变更都必须重跑 G2/G3；
         # 线上可据此校验模型与当前过滤策略是否匹配。
@@ -835,6 +851,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--samples", default=str(DEFAULT_SAMPLES))
     parser.add_argument("--out", default=str(DEFAULT_OUT))
     parser.add_argument("--horizon", default="24h", choices=["4h", "24h"])
+    parser.add_argument(
+        "--label-mode",
+        default="excess",
+        choices=["raw", "excess"],
+        help="excess=同期超额收益（默认，剥离行情漂移）；raw=旧绝对收益",
+    )
+    parser.add_argument(
+        "--calibrator",
+        default="platt",
+        choices=["isotonic", "platt", "shrink", "none"],
+        help="概率校准器；默认 platt（小样本优于等渗）",
+    )
+    parser.add_argument("--calibrator-shrink", type=float, default=0.7)
     parser.add_argument("--min-events", type=int, default=MIN_EVENTS)
     parser.add_argument("--embargo-days", type=int, default=EMBARGO_DAYS)
     parser.add_argument("--max-sample-age-days", type=int, default=DEFAULT_MAX_AGE_DAYS)
@@ -939,6 +968,9 @@ def main(argv: list[str] | None = None) -> int:
             max_age_days=int(args.max_sample_age_days),
             report_path=report_path,
             dry_run=bool(args.dry_run),
+            label_mode=args.label_mode,
+            calibrator_kind=args.calibrator,
+            calibrator_shrink=float(args.calibrator_shrink),
             policy_version=policy_version,
             now=now,
         )

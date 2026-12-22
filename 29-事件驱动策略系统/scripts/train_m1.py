@@ -55,6 +55,13 @@ def main(argv: list[str] | None = None) -> int:
         choices=["raw", "excess"],
         help="raw=绝对前瞻收益（现状）；excess=同期超额收益，剥离行情漂移",
     )
+    parser.add_argument(
+        "--calibrator",
+        default="platt",
+        choices=["isotonic", "platt", "shrink", "none"],
+        help="概率校准器；默认 platt（2 参数，小样本下优于等渗，见 DIAGNOSIS-29-M1 §6）",
+    )
+    parser.add_argument("--calibrator-shrink", type=float, default=0.7)
     parser.add_argument("--dry-run", action="store_true", help="不落盘模型与 manifest")
     args = parser.parse_args(argv)
 
@@ -73,6 +80,8 @@ def main(argv: list[str] | None = None) -> int:
         min_events=args.min_events,
         label_horizon=args.label_horizon,
         label_mode=args.label_mode,
+        calibrator_kind=args.calibrator,
+        calibrator_shrink=args.calibrator_shrink,
     )
     manifest = result["manifest"]
     print(
