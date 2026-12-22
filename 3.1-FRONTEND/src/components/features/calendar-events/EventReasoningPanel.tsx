@@ -666,31 +666,76 @@ function m1Tone(p: number): M1Tone {
   return 'mid';
 }
 
-function M1PredictionCard({ m1 }: { m1?: M1Summary | null }) {
+const RULE_BLOCK_LABEL: Record<string, string> = {
+  long: '空单',
+  short: '多单',
+  both: '双向',
+  none: '不拦',
+};
+
+function M1PredictionCard({
+  m1,
+  impacts,
+}: {
+  m1?: M1Summary | null;
+  impacts: AssetImpact[];
+}) {
   const horizon = m1?.label_horizon || '24h';
   const probabilities = m1?.probabilities || {};
-  const rows = Object.entries(probabilities)
+  const missingBuckets = m1?.missing_price_buckets || [];
+
+  const impactByBucket = new Map<string, AssetImpact>();
+  for (const impact of impacts) {
+    if (impact?.bucket) impactByBucket.set(impact.bucket, impact);
+  }
+
+  const modelRows = Object.entries(probabilities)
     .filter(
       ([, item]) => typeof item?.p_up === 'number' && Number.isFinite(item.p_up as number),
     )
-    .map(([bucket, item]) => ({ bucket, p: item.p_up as number, item }))
-    .sort((a, b) => b.p - a.p);
-  const missingBuckets = m1?.missing_price_buckets || [];
+    .map(([bucket, item]) => ({ bucket, p: item.p_up as number, item }));
+
+  const modelBuckets = new Set(modelRows.map((row) => row.bucket));
+  // 规则基准覆盖、但模型没有产出的桶：明确标注「模型不可用 → 回退规则」
+  // 只取规则层真正给出拦截侧的桶（block_side≠none），避免观察桶刷屏
+  const ruleActiveBuckets = new Set(
+    impacts
+      .filter((impact) => impact?.block_side && impact.block_side !== 'none')
+      .map((impact) => impact.bucket),
+  );
+  const ruleOnlyBuckets = Array.from(ruleActiveBuckets).filter(
+    (bucket) => !modelBuckets.has(bucket),
+  );
+
+  const rows = [
+    ...modelRows
+      .map((row) => ({ ...row, fallback: false }))
+      .sort((a, b) => b.p - a.p),
+    ...ruleOnlyBuckets.map((bucket) => ({
+      bucket,
+      p: null as number | null,
+      item: undefined,
+      fallback: true,
+    })),
+  ];
+
+  const modelAvailable = Boolean(m1?.available) && modelRows.length > 0;
+  const ruleCoverage = ruleActiveBuckets.size;
 
   return (
     <div className="rounded-lg border border-slate-700/50 bg-slate-800/20 p-3 space-y-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-semibold text-slate-200">
-          M1 影子预测 · {horizon} · 仅展示不参与准入
+          规则基准 + M1 影子预测 · {horizon}
+        </span>
+        <span className="text-[10px] px-1.5 py-0.5 rounded border border-sky-500/40 bg-sky-500/10 text-sky-300">
+          规则=基准·生效
         </span>
         <span className="text-[10px] px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-400">
-          影子
+          模型=影子
         </span>
         <span className="text-[10px] px-1.5 py-0.5 rounded border border-red-500/40 bg-red-500/10 text-red-400">
           未准入
-        </span>
-        <span className="text-[10px] px-1.5 py-0.5 rounded border border-slate-600/40 bg-slate-700/40 text-slate-400">
-          仅供参考
         </span>
         {m1?.calibrated && (
           <span className="text-[10px] px-1.5 py-0.5 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-400">
@@ -702,48 +747,95 @@ function M1PredictionCard({ m1 }: { m1?: M1Summary | null }) {
         )}
       </div>
 
-      {!m1 || !m1.available ? (
+      {rows.length === 0 ? (
         <div className="text-xs text-slate-500">
-          M1 影子模型未产出（未训练 / 未开启）
+          本次事件无受影响桶 · 规则与模型均未给出方向
           {m1?.reason ? ` · reason: ${m1.reason}` : ''}
         </div>
-      ) : rows.length === 0 ? (
-        <div className="text-xs text-slate-500">
-          本次事件无受影响桶 · 全局覆盖率 {fmtPct(m1.coverage)}
-        </div>
       ) : (
-        <div className="space-y-1.5">
-          {rows.map(({ bucket, p, item }) => {
-            const tone = m1Tone(p);
-            const missingCount = item.missing?.length ?? 0;
-            return (
-              <div key={bucket} className="flex items-center gap-2 text-[11px]">
-                <span className="w-28 shrink-0 truncate text-slate-300" title={bucket}>
-                  {BUCKET_LABELS[bucket] || bucket}
-                </span>
-                <div className="flex-1 h-1.5 rounded bg-slate-700/50 overflow-hidden">
-                  <div
-                    className={`h-full ${M1_TONE_BAR[tone]}`}
-                    style={{ width: `${Math.round(p * 100)}%` }}
-                  />
+        <>
+          {!modelAvailable && (
+            <div className="text-[11px] text-amber-400/90">
+              模型不可用（
+              {m1?.reason || (m1?.available ? '本次事件无模型覆盖桶' : '未产出')}
+              ）· 已回退规则基准
+            </div>
+          )}
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 text-[10px] text-slate-500">
+              <span className="w-28 shrink-0">资产桶</span>
+              <span className="flex-1">规则基准（方向 / 强度 / 拦截侧）</span>
+              <span className="w-32 text-right">模型 p_up</span>
+              <span className="w-16 text-right">生效来源</span>
+            </div>
+            {rows.map(({ bucket, p, item, fallback }) => {
+              const impact = impactByBucket.get(bucket);
+              const tone: M1Tone = typeof p === 'number' ? m1Tone(p) : 'mid';
+              const missingCount = item?.missing?.length ?? 0;
+              return (
+                <div key={bucket} className="flex items-center gap-2 text-[11px]">
+                  <span className="w-28 shrink-0 truncate text-slate-300" title={bucket}>
+                    {BUCKET_LABELS[bucket] || bucket}
+                  </span>
+                  <span className="flex-1 truncate text-slate-400">
+                    {impact ? (
+                      <>
+                        <span className={directionColor(impact.direction)}>
+                          {impact.direction === 'long'
+                            ? '多'
+                            : impact.direction === 'short'
+                              ? '空'
+                              : '中性'}
+                        </span>
+                        <span className="text-slate-500">
+                          {' · '}强度 {fmtNum(impact.strength)} · 拦
+                          {RULE_BLOCK_LABEL[impact.block_side || 'none'] || '不拦'}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-slate-600">无规则影响</span>
+                    )}
+                  </span>
+                  <span className="w-32 flex items-center justify-end gap-1.5">
+                    {typeof p === 'number' ? (
+                      <>
+                        <span className="w-12 h-1.5 rounded bg-slate-700/50 overflow-hidden">
+                          <span
+                            className={`block h-full ${M1_TONE_BAR[tone]}`}
+                            style={{ width: `${Math.round(p * 100)}%` }}
+                          />
+                        </span>
+                        <span className={`w-11 text-right font-mono ${M1_TONE_TEXT[tone]}`}>
+                          {fmtPct(p)}
+                        </span>
+                        <span className="w-9 text-right text-slate-600">缺{missingCount}</span>
+                      </>
+                    ) : (
+                      <span className="text-slate-600">不可用</span>
+                    )}
+                  </span>
+                  <span
+                    className={`w-16 text-right ${
+                      fallback ? 'text-amber-400/90' : 'text-sky-300/90'
+                    }`}
+                  >
+                    {fallback ? '规则(回退)' : '规则基准'}
+                  </span>
                 </div>
-                <span className={`w-14 text-right font-mono ${M1_TONE_TEXT[tone]}`}>
-                  {fmtPct(p)}
-                </span>
-                <span className="w-16 text-right text-slate-500">cov {fmtPct(item.coverage)}</span>
-                <span className="w-10 text-right text-slate-500">缺 {missingCount}</span>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        </>
       )}
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-500">
-        <span>全局覆盖率 {fmtPct(m1?.coverage)}</span>
+        <span>规则覆盖 {ruleCoverage} 桶</span>
+        <span>模型覆盖率 {fmtPct(m1?.coverage)}</span>
         {m1?.manifest_hash && <span>模型 {m1.manifest_hash.slice(0, 8)}</span>}
         {missingBuckets.length > 0 && <span>{missingBuckets.length} 个桶缺价格序列</span>}
         <span className="text-slate-600">
-          M1 为影子模型：预测已通过校准检验，但拦截命中率未达准入线，本节不产生开平仓决策。
+          规则为生效基准；M1 为影子模型（拦截命中率未达准入线），模型不可用时按规则基准执行，
+          本节不产生开平仓决策。
         </span>
       </div>
     </div>
@@ -872,7 +964,7 @@ export function EventReasoningPanel() {
           {current ? (
             <>
               <MacroCard macro={current.macro} label="当前推理（最新 VetoState）" />
-              <M1PredictionCard m1={current.m1} />
+              <M1PredictionCard m1={current.m1} impacts={current.asset_impacts || []} />
               <AssetImpactBoard
                 impacts={current.asset_impacts || []}
                 arbiter={current.arbiter}
