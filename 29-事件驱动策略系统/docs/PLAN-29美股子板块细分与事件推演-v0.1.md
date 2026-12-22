@@ -145,8 +145,15 @@ forward return），现有桶级样本无法回答。
 3. **全部桶的超额收益均值都 ≈ 0**（|mean| ≤ 0.0006），即地缘冲突对该族资产**没有可测量的超额方向影响**；
 4. 命中率在 34.8%–65.3% 间剧烈摆动，是弱信号下的噪声放大，不构成方向能力。
 
-**整族无预测力**。处置建议：将 `geopolitical_conflict` 收敛为「只收紧不产方向」（`tighten_only`），
-保留风险控制、去掉方向噪声。待用户确认后实施。
+**整族无预测力**。处置：将 `geopolitical_conflict` 收敛为「只收紧不产方向」（`tighten_only`），
+保留风险控制、去掉方向噪声。**2026-12-22 已实施**：
+
+- `event_asset_matrix._TIGHTEN_ONLY_EVENT_TYPES = {"geopolitical_conflict"}`，`is_tighten_only` 首行判定；
+- `regime_matrix` 移除已成死规则的「crisis 抛售黄金」（只作用于该族）；
+- 受影响测试改用同向的 `trade_policy.escalation` / `monetary_policy.tightening`，保住原测试意图；
+- 新增 `test_geopolitical_conflict_is_tighten_only` 固化语义；
+- 影响面：`class_directions` / `resolve_targets` / `news_insights` / `event_tag` / `event_signal` /
+  `regime_matrix` / 样本生成全线生效，29 域 2029 项测试通过（仅 SPX 既有用例失败）。
 
 ---
 

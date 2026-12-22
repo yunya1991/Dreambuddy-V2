@@ -116,7 +116,8 @@ def test_macro_broadcast_directions():
         assert 0.0 <= target.heat <= 1.0
 
 
-def test_war_escalation_class_directions():
+def test_geopolitical_is_tighten_only_without_direction():
+    """2026-12-22：geopolitical_conflict 整族只收紧不产方向（超额收益回放证明无信息）。"""
     war = _news(
         event_id="EV-WAR",
         title="中东爆发战争，空袭升级",
@@ -125,8 +126,20 @@ def test_war_escalation_class_directions():
         importance=88.0,
     )
     track = _aggregate([war])
+    assert track.targets == {}
+
+
+def test_trade_policy_escalation_class_directions():
+    tariff = _news(
+        event_id="EV-TARIFF",
+        title="美国宣布对华加征关税，贸易战升级",
+        event_type="trade.policy.tariff",
+        topic="trade_policy",
+        importance=88.0,
+    )
+    track = _aggregate([tariff])
     assert track.targets["precious_metal"].direction == "long"
-    assert track.targets["energy"].direction == "long"
+    assert track.targets["energy"].direction == "short"
     assert track.targets["crypto_l1l2"].direction == "short"
     assert track.targets["crypto_l3l4"].direction == "short"
 
@@ -223,9 +236,9 @@ def test_sentiment_writeback_in_unit_interval():
     war = src.aggregate(
         [
             _news(
-                title="中东爆发战争，空袭升级",
-                event_type="geo.conflict.war",
-                topic="geopolitics",
+                title="美国宣布对华加征关税，贸易战升级",
+                event_type="trade.policy.tariff",
+                topic="trade_policy",
             )
         ],
         now=NOW,

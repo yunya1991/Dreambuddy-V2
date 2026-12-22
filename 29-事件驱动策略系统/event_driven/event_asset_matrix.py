@@ -1271,8 +1271,16 @@ def class_directions(
     return {bucket: int(cells.get(bucket, 0)) for bucket in EXPOSURE_BUCKETS}
 
 
+# 整族「只收紧不产方向」：事件语义不足以确定资产方向，硬给方向即制造噪声。
+# geopolitical_conflict 依据 2026-12-22 回放：1581 样本，全部桶超额收益均值 |mean| <= 0.0006，
+# 命中率 34.8%-65.3% 剧烈摆动（scripts/recompute_excess_labels.py 可复现）。
+_TIGHTEN_ONLY_EVENT_TYPES: frozenset[str] = frozenset({"geopolitical_conflict"})
+
+
 def is_tighten_only(event_type: str, sub_type: str | None) -> bool:
-    """只收紧、不平仓：unclassified、sub_type 缺失或未登记。"""
+    """只收紧、不平仓：整族无方向、unclassified、sub_type 缺失或未登记。"""
+    if str(event_type or "") in _TIGHTEN_ONLY_EVENT_TYPES:
+        return True
     if str(event_type or "") == "unclassified":
         return True
     rows = EVENT_ASSET_MATRIX.get(str(event_type or ""))

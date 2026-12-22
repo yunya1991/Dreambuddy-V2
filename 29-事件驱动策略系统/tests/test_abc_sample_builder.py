@@ -148,8 +148,10 @@ def test_source_fields_propagate_to_samples():
     items = [
         {
             "ts": (start + timedelta(hours=2)).isoformat(),
-            "event_type": "geopolitical_conflict",
-            "title": "中东爆发全面战争",
+            # 2026-12-22：geopolitical_conflict 已改为只收紧、不产样本方向；
+            # 本用例只验证来源门字段透传，故换用宏观白名单内仍有方向的货币收紧。
+            "event_type": "macro.monetary.rate_decision",
+            "title": "美联储宣布加息50个基点并暗示继续收紧",
             "actor": "白宫",
             "credibility": 0.95,
             "source_count": 3,

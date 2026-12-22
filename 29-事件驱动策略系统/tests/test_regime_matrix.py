@@ -84,15 +84,16 @@ def test_easing_flips_equity_under_risk_off():
     assert risk_off["rates_credit"] == 2
 
 
-def test_crisis_flips_gold_but_not_energy():
-    m = _mod()
-    neutral = m.regime_class_directions("geopolitical_conflict", "escalation", _ctx("neutral"))
-    crisis = m.regime_class_directions("geopolitical_conflict", "escalation", _ctx("crisis"))
+def test_tighten_only_event_skips_regime_override():
+    """geopolitical_conflict 整族只收紧不产方向，regime 覆盖不再应用。
 
-    assert neutral["precious_metal"] == 2
-    assert crisis["precious_metal"] == -1  # 流动性危机中连黄金也被抛售
-    assert neutral["energy"] == 2
-    assert crisis["energy"] == 2
+    2026-12-22 起该族无方向（超额收益回放证明无信息），原「crisis 抛售黄金」
+    regime 规则随之移除，避免死规则。
+    """
+    m = _mod()
+    res = m.regime_resolution("geopolitical_conflict", "escalation", _ctx("crisis"))
+    assert res["available"] is False
+    assert res["overrides"] == []
 
 
 def test_risk_on_keeps_static_directions():

@@ -85,14 +85,6 @@ REGIME_OVERRIDES: tuple[RegimeOverride, ...] = (
     ),
     RegimeOverride(
         regime="crisis",
-        event_type="geopolitical_conflict",
-        sub_type="escalation",
-        policy_axis=None,
-        buckets={"precious_metal": -1},
-        reason="流动性危机中连黄金也被抛售换取流动性：避险买盘让位于去杠杆",
-    ),
-    RegimeOverride(
-        regime="crisis",
         event_type="monetary_policy",
         sub_type=None,
         policy_axis="easing",

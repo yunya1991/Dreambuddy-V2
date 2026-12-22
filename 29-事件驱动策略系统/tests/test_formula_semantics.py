@@ -629,8 +629,10 @@ REAL_CASES = [
         "name": "美伊冲突升级",
         "title": "土耳其外长：美伊冲突给多国造成的经济负担日益加重",
         "event_type": "geo.politics.diplomacy",
-        "expect": {"us_index": -1, "crypto_l1l2": -1, "precious_metal": 1},
+        "expect": {},
         "sub_type": "escalation",
+        # 2026-12-22：geopolitical_conflict 整族只收紧不产方向（超额收益回放证明无信息）
+        "tighten_only": True,
     },
     {
         "name": "核心CPI创最快升速",
@@ -651,6 +653,9 @@ class TestRealCases:
         st = infer_sub_type(et, case["title"])
         assert st == case["sub_type"], f"{case['name']} 子类型推断应为 {case['sub_type']}"
         dirs = class_directions(et, st)
+        if case.get("tighten_only"):
+            assert all(v == 0 for v in dirs.values()), "只收紧族不应产出方向"
+            return
         for bucket, expected_sign in case["expect"].items():
             actual = dirs[bucket]
             assert actual != 0, f"{bucket} 方向不应为中性"

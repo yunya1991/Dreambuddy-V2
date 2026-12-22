@@ -66,12 +66,17 @@ def _aggregate(items):
     return m.NewsEventSource().aggregate(items, now=NOW)
 
 
-def _war(event_id: str, **kwargs) -> dict:
+def _tariff(event_id: str, **kwargs) -> dict:
+    """有方向的贸易政策事件。
+
+    原场景用 geo 战争（crypto -2），2026-12-22 起 geopolitical_conflict 整族改为
+    只收紧不产方向，故换用同为 crypto -2 的 trade_policy.escalation 保持测试意图。
+    """
     return _news(
         event_id=event_id,
-        title="中东爆发战争，空袭升级",
-        event_type="geo.conflict.war",
-        topic="geopolitics",
+        title="美国宣布对华加征关税，贸易战升级",
+        event_type="trade.policy.tariff",
+        topic="trade_policy",
         importance=90.0,
         **kwargs,
     )
@@ -132,7 +137,7 @@ def test_actor_read_from_tags_dict():
 
 def test_four_dimension_adjusts_strength_not_direction(tmp_path):
     def _gate_target(tag: dict, prefix: str) -> dict:
-        track = _aggregate([_war(f"{prefix}{i}", **tag) for i in range(3)])
+        track = _aggregate([_tariff(f"{prefix}{i}", **tag) for i in range(3)])
         state = _gate(tmp_path, mode="shadow").update(track, now=NOW)
         return next(t for t in state["targets"] if t["asset_class"] == "crypto_l1l2")
 
@@ -165,7 +170,7 @@ def _close_intents(state_path):
 
 
 def test_gate_writes_event_tag_and_tighten_only_blocks_close(tmp_path):
-    track = _aggregate([_war("EV-W1"), _war("EV-W2"), _war("EV-W3")])
+    track = _aggregate([_tariff("EV-W1"), _tariff("EV-W2"), _tariff("EV-W3")])
     assert track.targets["crypto_l1l2"].tighten_only is True
 
     state = _gate(tmp_path).update(track, now=NOW)
@@ -182,9 +187,9 @@ def test_gate_writes_event_tag_and_tighten_only_blocks_close(tmp_path):
 def test_reliable_actor_allows_close(tmp_path):
     track = _aggregate(
         [
-            _war("EV-W1", actor="白宫", capacity=0.8),
-            _war("EV-W2", actor="白宫", capacity=0.8),
-            _war("EV-W3", actor="白宫", capacity=0.8),
+            _tariff("EV-W1", actor="白宫", capacity=0.8),
+            _tariff("EV-W2", actor="白宫", capacity=0.8),
+            _tariff("EV-W3", actor="白宫", capacity=0.8),
         ]
     )
     target = track.targets["crypto_l1l2"]

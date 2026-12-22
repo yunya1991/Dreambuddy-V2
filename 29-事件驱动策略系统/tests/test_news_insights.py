@@ -67,7 +67,9 @@ def test_low_corroboration_has_explicit_reason_and_no_fake_direction():
 
 def test_title_keyword_inference_is_marked_review_and_hides_targets():
     item = {
-        "title": "某地区发生军事冲突",
+        # 2026-12-22：原「某地区发生军事冲突」属 geopolitical_conflict，该族已改为
+        # 只收紧不产方向（targets 为空），改用仍产方向的贸易政策标题验证抑制逻辑。
+        "title": "美国宣布对华加征关税，贸易战升级",
         "event_type": "corporate.disclosure.filing",
         "topic": "other",
         "scope": "macro",
@@ -77,7 +79,7 @@ def test_title_keyword_inference_is_marked_review_and_hides_targets():
         "tags": {},
     }
     result = insights.annotate_item(item, now=NOW)
-    assert result["event_type_29"] == "geopolitical_conflict"
+    assert result["event_type_29"] == "trade_policy"
     assert result["mapping_source"] == "title_keyword"
     assert result["needs_review"] is True
     assert result["targets_visible"] is False

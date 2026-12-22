@@ -360,6 +360,20 @@ def test_low_confidence_subtype_is_tighten_only():
     assert m.is_tighten_only("trade_policy", None) is True
 
 
+def test_geopolitical_conflict_is_tighten_only():
+    """2026-12-22：地缘冲突整族只收紧不产方向。
+
+    依据 scripts/recompute_excess_labels.py 回放：1581 样本，全部桶超额收益
+    均值 |mean| <= 0.0006，命中率 34.8%-65.3% 摆动，无可测量方向能力。
+    """
+    m = _mod()
+    assert m.is_tighten_only("geopolitical_conflict", "escalation") is True
+    assert m.class_directions("geopolitical_conflict", "escalation") == dict.fromkeys(
+        EXPECTED_BUCKETS, 0
+    )
+    assert m.resolve_targets("geopolitical_conflict", "escalation", ["MACRO"], "macro") == {}
+
+
 # ================================================================
 # E. 标的 → 敞口桶
 # ================================================================

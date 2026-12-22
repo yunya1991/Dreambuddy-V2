@@ -67,13 +67,15 @@ def test_easing_writes_bullish_score_for_crypto():
 
 
 def test_war_writes_bearish_score_for_crypto():
+    # 2026-12-22：geopolitical_conflict 已改为只收紧不产方向，改用贸易政策升级
+    # （同样对 crypto 看空）验证写回链路。
     kline = {"symbol": "BTC"}
     out = _writer(
         [
             _news(
-                title="中东爆发战争，空袭升级",
-                event_type="geo.conflict.war",
-                topic="geopolitics",
+                title="美国宣布对华加征关税，贸易战升级",
+                event_type="trade.policy.tariff",
+                topic="trade_policy",
             )
         ]
     ).apply(kline)
