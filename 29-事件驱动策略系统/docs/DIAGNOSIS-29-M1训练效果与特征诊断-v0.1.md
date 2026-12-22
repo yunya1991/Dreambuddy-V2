@@ -108,6 +108,9 @@ vol20 7 | mom20 7
 **P0 完成判据**：`edge_vs_base > 0` 且 `hit_rate(test) ≥ 0.52`；
 未达标则维持 `live_allowed=false`，不进入 shadow。
 
+**执行状态（2026-12-22）**：P0、P3 已完成并生产生效；**P1 已实测关闭**（两组特征在本地与云端
+24h 通道 Δimprovement 均 ≤0，4h/entry 通道样本不足，详见 §8），下一步转 P2 降冗余。
+
 ## 6. P0 实验结果（2026-12-22，raw vs excess 对照）
 
 同批 8738 行样本、`horizon=24h`、`scripts/compare_label_modes.py` 实测：
@@ -207,23 +210,25 @@ vol20 7 | mom20 7
 embargo 5 天，`label_mode=excess`，`calibrator=platt`，逐窗口对比 base/source/shock/both）。
 产物：`ml_data/experiments/gain_p1_{24h,4h}_excess.json`。
 
-### 8.1 24h 通道（5161 行）
+### 8.1 24h 通道（云端重建 365d 样本，4568 行，1126 个有标签事件）
 
 | 组 | Δimprovement 均值 | Δedge_vs_base 均值 | 更优窗口 | 纳入 |
 |---|---|---|---|---|
-| `source`（四维） | +0.000248 | +0.000361 | 2/4 | ❌ |
-| `shock`（即时冲击） | -0.001705 | -0.002683 | 2/4 | ❌ |
-| `both` | +0.001738 | +0.002753 | 1/4 | ❌ |
+| `source`（四维） | -0.000363 | -0.002930 | 1/4 | ❌ |
+| `shock`（即时冲击） | -0.000148 | -0.000562 | 1/4 | ❌ |
+| `both` | -0.000252 | -0.001858 | 2/4 | ❌ |
 
-### 8.2 4h 通道
+本地同口径（5161 行、日线序列）复现一致：`source` +0.000248(2/4)、`shock` -0.001705(2/4)。
+两组特征在两个数据集上都不为正，结论不依赖数据版本。
 
-| 组 | Δimprovement 均值 | Δedge_vs_base 均值 | 更优窗口 | 纳入 |
-|---|---|---|---|---|
-| `source` | +0.002041 | +0.003398 | 3/4 | 规则过线但幅度仅 0.2% |
-| `shock` | -0.000658 | -0.000292 | 2/4 | ❌ |
-| `both` | -0.003445 | -0.004882 | 2/4 | ❌ |
+### 8.2 4h 通道：云端样本不足，无法评估
 
-`source` 在两个通道结论相反（24h 2/4 vs 4h 3/4），属不稳定信号，不构成纳入依据。
+云端 365d 重建样本里 24h 标签 4568 行，但 4h 标签只有 **425 行**、entry 起算标签只有
+**113 行**，都低于 `MIN_EVENTS=500` → `train_m1` 直接拒绝，Δ 全部 `n/a`。
+
+本地（5161 行、日线序列，4h 标签 2428 行）曾得到 `source` +0.002041 / 3 窗口更优、
+`shock` -0.000658，但幅度仅 0.2% 且与 24h 结论相反，属不稳定信号，**不作为纳入依据**。
+要评估 4h 与即时冲击，必须先解决 8.4 的数据层缺口。
 
 ### 8.3 为什么来源门四维没有增量（测出来的原因）
 
@@ -237,23 +242,27 @@ embargo 5 天，`label_mode=excess`，`calibrator=platt`，逐窗口对比 base/
 与 2026-12-01 的 `exp_gain_event_tag` 结论一致：**actor 系字段本质是 event_type 的影子**。
 来源门真正的新信息（importance）早已以 `event_importance` 入模，重复喂入只会稀释特征空间。
 
-### 8.4 即时冲击：方向性信号强，但当前不可部署
+### 8.4 即时冲击：方向性信号强，但数据层不支持评估，更不支持部署
 
 * **单变量预检**（2008 行）：事件后首根 bar 收盘涨跌 ≥+0.5% 的样本续涨率 67.2%，
   ≤-0.5% 仅 39.3%，横盘 53.5%（28pp 分离）。⚠️ 该口径下首根 bar 落在 24h 标签窗口内，
   含自我实现成分，**不能作为结论**，只说明值得在干净口径下复测。
-* **本地覆盖率只有 2.7%**：本地 klines 多为日线（BTC 1H 约 1 年、XAU/NVDA 1H 仅 3 个月），
-  首根 bar 距事件常 >2h，按 `shock_features.MAX_LAG_H=2h` 判定为不可用。
-  因此本地的 `shock` 组消融只在 139 行上生效，结论无效。
-* **三个部署前置（缺一不可）**：
-  1. **决策时点必须改到 entry bar 收盘**。现网 `run.py --interval 60` 每 60s 轮询，
+* **本地与云端覆盖率都只有 6%-7%**：`load_price_series` 取「结束最晚」的源，日线 DB
+  常赢过小时线 klines。云端 83 个 `_1H.csv` 里只有 BTC（2025-10 起）、XAU（2025-12 起）、
+  NVDA（2026-03 起）、DOGE（1 个月）覆盖到回放窗口，其余桶（us_index / us_etf / fx /
+  energy / industrial_metal / rates_credit / apac_index）没有任何小时线。
+* **entry 标签只有 113 行**：`forward_return_confirm_*` 要求事件后首根 bar 落在前瞻窗口内，
+  日线桶常直接越界 → 无法凑够 `MIN_EVENTS=500`，`excess_confirm` 通道**训练不起来**。
+  也就是说：即时冲击特征当前既没有足够样本评估，也没有可用的标签口径。
+* **三个前置条件（缺一不可）**：
+  1. **数据层**：19 DAL / klines 需提供覆盖全桶的小时线（当前最大缺口）；
+  2. **决策时点**：必须改到 entry bar 收盘。现网 `run.py --interval 60` 每 60s 轮询，
      新闻到达时首根 1H bar 尚未收盘，线上拿不到 `shk_*` → 训练/服务偏斜；
-  2. **标签必须切 entry 起算**（`forward_return_confirm_*`）。已新增
-     `attach_excess_labels(source_mode="confirm")` 与 `label_mode="excess_confirm"`，
-     否则「特征窗口 ⊂ 标签窗口」形成重叠；
-  3. 消融需在**有小时线序列的环境（云端）**重跑，本地日线数据无法评估。
+  3. **标签口径**：必须切 entry 起算（`label_mode=excess_confirm`，已实现）。
 * **量比未接入**：样本管线只携带收盘序列；有成交量的桶（BTC/DOGE/NVDA/SPY/XAU）
-  为日线口径，且与已有 `mv_volume_ratio` 语义重复，不新增同源特征。
+  为日线口径，且与已有 `mv_volume_ratio` 语义重复。
+* 另注：`shk_above_ma` 与已有 `zscore` 的 |r|=0.767，即便数据补齐也属半冗余，
+  复评时应只保留 `shk_bar_return` 与 `shk_entry_lag_h`。
 
 ### 8.5 已落地的代码（未入模）
 
@@ -282,4 +291,13 @@ python3 -c "import re,json; t=open('models/event_model_v1.txt').read(); print(t.
 # P1 特征消融（来源门四维 + 即时冲击）
 cd 29-事件驱动策略系统 && python3 scripts/experiments/exp_gain_p1_features.py \
   --label-horizon 24h --label-mode excess
+
+# 云端口径（须用 venv-trading，系统 python3 无 lightgbm）
+ssh ubuntu@43.160.201.117 'cd /home/luke/dreambuddy/29-事件驱动策略系统 && \
+  sudo -n -u luke -H nohup /home/luke/venv-trading/bin/python scripts/build_event_samples.py \
+  --days 365 --with-evidence --with-micro --with-dal --structured --derive-sources \
+  --out /tmp/p1_samples_365d.jsonl > /tmp/p1_build.log 2>&1 &'
+sudo -n -u luke -H /home/luke/venv-trading/bin/python scripts/experiments/exp_gain_p1_features.py \
+  --samples /tmp/p1_samples_365d.jsonl --label-horizon 24h --label-mode excess \
+  --out /tmp/p1_gain_24h_excess.json
 ```
