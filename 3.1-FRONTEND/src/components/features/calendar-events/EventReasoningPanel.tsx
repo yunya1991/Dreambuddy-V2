@@ -766,6 +766,13 @@ const RULE_BLOCK_LABEL: Record<string, string> = {
   none: "不拦",
 };
 
+/** 拦截侧文案：none 独立成「不拦」，避免出现「拦不拦」这类拼接病句 */
+function ruleBlockText(blockSide: string | null | undefined): string {
+  const side = blockSide || "none";
+  if (side === "none") return "不拦";
+  return `拦${RULE_BLOCK_LABEL[side] || ""}`;
+}
+
 function M1PredictionCard({
   m1,
   impacts,
@@ -893,11 +900,13 @@ function M1PredictionCard({
                   <span className="flex-1 flex items-center gap-1.5">
                     {typeof p === "number" ? (
                       <>
-                        <span className="flex-1 h-1.5 rounded bg-slate-700/50 overflow-hidden">
+                        <span className="relative flex-1 h-1.5 rounded bg-slate-700/50 overflow-hidden">
                           <span
                             className={`block h-full ${M1_TONE_BAR[tone]}`}
                             style={{ width: `${Math.round(p * 100)}%` }}
                           />
+                          {/* 50% 参考线：概率普遍低于 0.3 时避免「进度条几乎为空」的误读 */}
+                          <span className="absolute left-1/2 top-0 h-full w-px bg-slate-500/60" />
                         </span>
                         <span
                           className={`w-12 text-right font-mono ${M1_TONE_TEXT[tone]}`}
@@ -926,9 +935,8 @@ function M1PredictionCard({
                         </span>
                         <span className="text-slate-500">
                           {" · "}
-                          {fmtNum(impact.strength)} · 拦
-                          {RULE_BLOCK_LABEL[impact.block_side || "none"] ||
-                            "不拦"}
+                          {fmtNum(impact.strength)} ·{" "}
+                          {ruleBlockText(impact.block_side)}
                         </span>
                       </>
                     ) : (
