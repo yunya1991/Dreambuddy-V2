@@ -319,6 +319,16 @@ embargo 5 天，`label_mode=excess`，`calibrator=platt`，逐窗口对比 base/
 * **生产模型需重训后才生效**（旧 booster 特征数与新 FEATURE_NAMES 不一致会维度报错），
   因此按「pull → 重训 → 重启」顺序发布。
 
+### 9.4 云端发布结果（2026-12-23 00:36）
+
+* `retrain_m1_monthly.py --force` 24h / 4h 两通道均 `trained=True`；
+  `models/model_manifest.json` 的 `feature_names` = **39 维**，已确认不含删除的 4 列；
+* 4h：valid Brier 0.2269（baseline 0.2344）、hit 0.5756；24h：valid 0.1332 / hit 0.7464；
+* 两通道 `shadow_allowed=false`、`live_allowed=false`、`opening=fail` —— 仍是
+  「预测得准但拦不准」（`model_block_hit` / `model_block_false` 门槛），与 §7 结论一致；
+* `dreambuddy-event-gate.timer` 每分钟 oneshot，无长驻进程，下一 tick 自动加载新模型；
+  手动触发一次 exit=0 且日志正常，确认 39 维模型加载无维度报错。
+
 ## 10. 复现方式
 
 ```bash
