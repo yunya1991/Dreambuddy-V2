@@ -7,13 +7,18 @@
     本脚本量化这两组特征的真实增量，决定是否并入 ``FEATURE_NAMES``。
 
 做法
-    * 样本：``ml_data/event_samples_365d_ev_micro_xasset_2026.jsonl``（含
+    * 样本：``ml_data/event_samples_365d_ev_micro_xasset.jsonl``（需含
       ``importance`` / ``actor`` / ``credibility`` / ``source_count``）；
-    * 标签：``label_mode=excess``（P0 已确认口径），``horizon`` 可切 4h/24h；
+    * 标签：``excess``（t0 起算，P0 已确认口径）或 ``excess_confirm``
+      （entry bar 起算，评估即时冲击时**必须**用它，否则特征窗口落在标签窗口内）；
     * 校准：``platt``（P3 已确认口径）；
     * 4 个扩张窗口（55%/70%/85%/100%）+ embargo 5 天，逐窗口对比 4 组：
       ``base`` / ``source`` / ``shock`` / ``both``；
     * 统计每个候选列的取值分布（degenerate 检查）与对现有特征的最大 |Pearson r|。
+
+环境要求
+    ``shock`` 组需要**小时线**序列（事件后首根 bar 距事件 ≤2h）。本地 klines 多为
+    日线，覆盖率不足 3%，必须在云端（83 个 ``_1H.csv``）运行才有意义。
 
 判据
     某组在 **≥3/4 窗口** ``improvement`` 更优，且 Δimprovement 均值 > 0，
@@ -21,7 +26,7 @@
 
 用法
     cd 29-事件驱动策略系统 && python3 scripts/experiments/exp_gain_p1_features.py
-    python3 scripts/experiments/exp_gain_p1_features.py --horizon 4h
+    python3 scripts/experiments/exp_gain_p1_features.py --label-horizon 4h
 
 输出
     ``ml_data/experiments/gain_p1_features.json``（只读样本，不落盘模型）。
@@ -65,7 +70,7 @@ from event_driven.source_features import (
     SOURCE_FEATURE_NAMES,
     extract_source_features,
 )
-from shadow_replay import load_price_series  # noqa: E402
+from shadow_replay import BUCKET_LEADER, KLINE_DIR, _load_kline, load_price_series  # noqa: E402
 
 DEFAULT_SAMPLES = BASE_DIR / "ml_data" / "event_samples_365d_ev_micro_xasset_2026.jsonl"
 DEFAULT_OUT = BASE_DIR / "ml_data" / "experiments" / "gain_p1_features.json"
@@ -321,6 +326,32 @@ def _run(rows, enriched, fractions, embargo_days, label_horizon, label_mode="exc
     return {"windows": windows, "summary": summary}
 
 
+def _bar_hours(series: list) -> float:
+    if len(series) < 2:
+        return float("inf")
+    span = (series[-1][0] - series[0][0]).total_seconds() / 3600.0
+    return span / max(1, len(series) - 1)
+
+
+def _load_finest_series() -> tuple[dict[str, list], list[str]]:
+    """按桶取**最细**的价格序列（小时线优先），即时冲击特征才有意义。
+
+    默认的 ``load_price_series`` 取「结束最晚」的源，日线 DB 常赢过小时线 klines，
+    导致首根 bar 滞后 >2h 而整组中性。本函数在 klines 小时线确实更细时替换。
+    """
+    series_by_bucket, missing = load_price_series()
+    for bucket, leader in BUCKET_LEADER.items():
+        if not (KLINE_DIR / f"{leader}_1H.csv").exists():
+            continue
+        finer = _load_kline(leader)
+        if not finer:
+            continue
+        current = series_by_bucket.get(bucket) or []
+        if not current or _bar_hours(finer) < _bar_hours(current):
+            series_by_bucket[bucket] = finer
+    return series_by_bucket, missing
+
+
 def run(
     rows: list[dict],
     fractions: tuple[float, ...] = DEFAULT_FRACTIONS,
@@ -330,7 +361,7 @@ def run(
     label_mode: str = "excess",
 ) -> dict:
     if series_by_bucket is None:
-        series_by_bucket, missing = load_price_series()
+        series_by_bucket, missing = _load_finest_series()
     else:
         missing = []
     source_mode = "confirm" if label_mode == "excess_confirm" else "return"
@@ -387,6 +418,10 @@ def run(
     }
 
 
+def _fmt(value: float | None) -> str:
+    return f"{value:+.6f}" if isinstance(value, (int, float)) else "n/a"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="P1 来源门四维 + 即时冲击增益消融")
     parser.add_argument("--samples", default=str(DEFAULT_SAMPLES))
@@ -435,9 +470,10 @@ def main(argv: list[str] | None = None) -> int:
     for key, item in report["redundancy"].items():
         print(f"    redundancy {key:22s} |r|max={abs(item['max_abs_r']):.3f} vs {item['closest']}")
     for group, verdict in report["verdicts"].items():
+        delta_imp = verdict["delta_improvement_mean"]
+        delta_edge = verdict["delta_edge_vs_base_mean"]
         print(
-            f"  {group:7s} Δimp={verdict['delta_improvement_mean']:+.6f} "
-            f"Δedge={verdict['delta_edge_vs_base_mean']:+.6f} "
+            f"  {group:7s} Δimp={_fmt(delta_imp)} Δedge={_fmt(delta_edge)} "
             f"better={verdict['better_windows']}/{verdict['windows']} "
             f"include={verdict['recommend_include']}"
         )
