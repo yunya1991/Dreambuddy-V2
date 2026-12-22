@@ -154,6 +154,8 @@ python3 1-ARCHITECTURE/scripts/dream_wrapup.py --write-index
 
 ## 🎨 设计门禁（SPEC 三图，硬约束）
 
+> **前置**：先调查，后发言（[GOVERNANCE_CHARTER.md](./2-GOVERNANCE/GOVERNANCE_CHARTER.md) 第一原则）。未查清改动落点（哪个域/哪个配置/谁加载/何时生效）前，禁止输出 SPEC、三图或 Plan；配置级/单点改动直接给改动点+验证+回滚，不得套重流程。
+
 **任何 SPEC 定稿后、评审前，必须先出三张图，再围绕「SPEC + 三图」做评审，然后才进 Plan。** 图是评审输入，不是附件。
 
 | 图 | 形式 | 必含 |
