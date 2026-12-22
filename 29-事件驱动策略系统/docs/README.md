@@ -45,6 +45,7 @@
 | [CALIBRATION-news-threshold-v0.1.md](./CALIBRATION-news-threshold-v0.1.md) | 新闻阈值标定（0.815 生产 / 0.5 影子 / 0.0 训练） |
 | [SAMPLE_SURVEY-90d.md](./SAMPLE_SURVEY-90d.md) | 90 天宏观事件样本量摸底 |
 | [REVIEW-SPEC-29-v0.1.md](./REVIEW-SPEC-29-v0.1.md) | SPEC 评审记录 |
+| [DIAGNOSIS-29-M1训练效果与特征诊断-v0.1.md](./DIAGNOSIS-29-M1训练效果与特征诊断-v0.1.md) | 训练在跑但无增量（edge_vs_base<0）、特征四缺陷、标签口径根因、P0-P3 改进优先级 |
 
 ## 调研指引（议题 × 文档 × 落地）
 
