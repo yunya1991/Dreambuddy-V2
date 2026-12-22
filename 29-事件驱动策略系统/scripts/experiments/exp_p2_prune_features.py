@@ -84,9 +84,15 @@ def _drop(names: tuple[str, ...], drop: tuple[str, ...]) -> tuple[str, ...]:
 def _variants() -> dict[str, tuple[str, ...]]:
     merged = _drop(ORIG_FEATURE_NAMES, Z_MERGE_SOURCES)
     merged = merged + (Z_MERGE_TARGET,)
+    # 拆解 merge：分位重复项（|r|=0.974）与 z 双口径（|r|=0.551）分别验证，
+    # 避免「合并」整体被判负却掩盖其中某一项是无损的。
+    drop_pct = _drop(ORIG_FEATURE_NAMES, ("ev_percentile",))
+    merge_z = _drop(ORIG_FEATURE_NAMES, ("zscore", "ev_zscore")) + (Z_MERGE_TARGET,)
     return {
         "base": ORIG_FEATURE_NAMES,
         "drop4": _drop(ORIG_FEATURE_NAMES, ZERO_GAIN),
+        "drop_pct": drop_pct,
+        "merge_z": merge_z,
         "merge": merged,
         "both": _drop(merged, ZERO_GAIN),
     }
