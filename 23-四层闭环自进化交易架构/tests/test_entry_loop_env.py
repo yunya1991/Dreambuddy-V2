@@ -22,6 +22,7 @@ def _clean_env(monkeypatch):
         "EVOLUTION_SL_FLOOR_PCT",
         "EVOLUTION_TP_FLOOR_PCT",
         "EVOLUTION_MAX_DIRECTION_RATIO",
+        "EVOLUTION_SUBPOOL_MAX",
     ]:
         monkeypatch.delenv(name, raising=False)
 
@@ -84,3 +85,14 @@ def test_direction_ratio_default_and_env(monkeypatch):
     assert EvolutionEntryLoop()._cfg["max_direction_ratio"] == 0.85
     monkeypatch.setenv("EVOLUTION_MAX_DIRECTION_RATIO", "0.70")
     assert EvolutionEntryLoop()._cfg["max_direction_ratio"] == 0.70
+
+
+def test_subpool_max_default_and_env(monkeypatch):
+    assert EvolutionEntryLoop()._cfg["subpool_max"] == 5
+    monkeypatch.setenv("EVOLUTION_SUBPOOL_MAX", "3")
+    assert EvolutionEntryLoop()._cfg["subpool_max"] == 3
+
+
+def test_subpool_max_invalid_env_falls_back(monkeypatch):
+    monkeypatch.setenv("EVOLUTION_SUBPOOL_MAX", "abc")
+    assert EvolutionEntryLoop()._cfg["subpool_max"] == 5

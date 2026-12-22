@@ -63,7 +63,7 @@ def _env_positive_float(name: str, default: float) -> float:
 
 
 def _env_config_overrides() -> dict[str, Any]:
-    """定容五参数 env 覆盖（未设置时逐项等于现值）。"""
+    """定容与并发参数 env 覆盖（未设置时逐项等于现值）。"""
     return {
         "budget_per_coin": _env_positive_float(
             "EVOLUTION_BUDGET_PER_COIN", _DEFAULT_CONFIG["budget_per_coin"]
@@ -88,6 +88,9 @@ def _env_config_overrides() -> dict[str, Any]:
         ),
         "tp_floor_pct": _env_positive_float(
             "EVOLUTION_TP_FLOOR_PCT", _DEFAULT_CONFIG["tp_floor_pct"]
+        ),
+        "subpool_max": int(
+            _env_positive_float("EVOLUTION_SUBPOOL_MAX", _DEFAULT_CONFIG["subpool_max"])
         ),
     }
 
