@@ -725,14 +725,12 @@ function M1PredictionCard({
   return (
     <div className="rounded-lg border border-slate-700/50 bg-slate-800/20 p-3 space-y-2.5">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-semibold text-slate-200">
-          规则基准 + M1 影子预测 · {horizon}
+        <span className="text-xs font-semibold text-slate-200">M1 模型预测 · {horizon}</span>
+        <span className="text-[10px] px-1.5 py-0.5 rounded border border-violet-500/40 bg-violet-500/10 text-violet-300">
+          模型=展示
         </span>
         <span className="text-[10px] px-1.5 py-0.5 rounded border border-sky-500/40 bg-sky-500/10 text-sky-300">
-          规则=基准·生效
-        </span>
-        <span className="text-[10px] px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-400">
-          模型=影子
+          规则=实际生效拦截
         </span>
         <span className="text-[10px] px-1.5 py-0.5 rounded border border-red-500/40 bg-red-500/10 text-red-400">
           未准入
@@ -749,7 +747,7 @@ function M1PredictionCard({
 
       {rows.length === 0 ? (
         <div className="text-xs text-slate-500">
-          本次事件无受影响桶 · 规则与模型均未给出方向
+          本次事件无受影响桶 · 模型与规则均未给出方向
           {m1?.reason ? ` · reason: ${m1.reason}` : ''}
         </div>
       ) : (
@@ -758,26 +756,46 @@ function M1PredictionCard({
             <div className="text-[11px] text-amber-400/90">
               模型不可用（
               {m1?.reason || (m1?.available ? '本次事件无模型覆盖桶' : '未产出')}
-              ）· 已回退规则基准
+              ）· 拦截按规则基线执行
             </div>
           )}
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 text-[10px] text-slate-500">
               <span className="w-28 shrink-0">资产桶</span>
-              <span className="flex-1">规则基准（方向 / 强度 / 拦截侧）</span>
-              <span className="w-32 text-right">模型 p_up</span>
-              <span className="w-16 text-right">生效来源</span>
+              <span className="flex-1">模型预测 p_up（上行概率）</span>
+              <span className="w-40 text-right">规则基线（方向 / 强度 / 拦截侧）</span>
+              <span className="w-16 text-right">实际生效</span>
             </div>
             {rows.map(({ bucket, p, item, fallback }) => {
               const impact = impactByBucket.get(bucket);
               const tone: M1Tone = typeof p === 'number' ? m1Tone(p) : 'mid';
               const missingCount = item?.missing?.length ?? 0;
+              const ruleActive = Boolean(impact?.block_side && impact.block_side !== 'none');
+              const effect = ruleActive ? (fallback ? '规则(回退)' : '规则') : '仅展示';
               return (
                 <div key={bucket} className="flex items-center gap-2 text-[11px]">
                   <span className="w-28 shrink-0 truncate text-slate-300" title={bucket}>
                     {BUCKET_LABELS[bucket] || bucket}
                   </span>
-                  <span className="flex-1 truncate text-slate-400">
+                  <span className="flex-1 flex items-center gap-1.5">
+                    {typeof p === 'number' ? (
+                      <>
+                        <span className="flex-1 h-1.5 rounded bg-slate-700/50 overflow-hidden">
+                          <span
+                            className={`block h-full ${M1_TONE_BAR[tone]}`}
+                            style={{ width: `${Math.round(p * 100)}%` }}
+                          />
+                        </span>
+                        <span className={`w-12 text-right font-mono ${M1_TONE_TEXT[tone]}`}>
+                          {fmtPct(p)}
+                        </span>
+                        <span className="w-10 text-right text-slate-600">缺{missingCount}</span>
+                      </>
+                    ) : (
+                      <span className="w-full text-right text-slate-600">不可用</span>
+                    )}
+                  </span>
+                  <span className="w-40 text-right truncate">
                     {impact ? (
                       <>
                         <span className={directionColor(impact.direction)}>
@@ -788,7 +806,8 @@ function M1PredictionCard({
                               : '中性'}
                         </span>
                         <span className="text-slate-500">
-                          {' · '}强度 {fmtNum(impact.strength)} · 拦
+                          {' · '}
+                          {fmtNum(impact.strength)} · 拦
                           {RULE_BLOCK_LABEL[impact.block_side || 'none'] || '不拦'}
                         </span>
                       </>
@@ -796,30 +815,16 @@ function M1PredictionCard({
                       <span className="text-slate-600">无规则影响</span>
                     )}
                   </span>
-                  <span className="w-32 flex items-center justify-end gap-1.5">
-                    {typeof p === 'number' ? (
-                      <>
-                        <span className="w-12 h-1.5 rounded bg-slate-700/50 overflow-hidden">
-                          <span
-                            className={`block h-full ${M1_TONE_BAR[tone]}`}
-                            style={{ width: `${Math.round(p * 100)}%` }}
-                          />
-                        </span>
-                        <span className={`w-11 text-right font-mono ${M1_TONE_TEXT[tone]}`}>
-                          {fmtPct(p)}
-                        </span>
-                        <span className="w-9 text-right text-slate-600">缺{missingCount}</span>
-                      </>
-                    ) : (
-                      <span className="text-slate-600">不可用</span>
-                    )}
-                  </span>
                   <span
                     className={`w-16 text-right ${
-                      fallback ? 'text-amber-400/90' : 'text-sky-300/90'
+                      effect === '规则(回退)'
+                        ? 'text-amber-400/90'
+                        : effect === '规则'
+                          ? 'text-sky-300/90'
+                          : 'text-slate-600'
                     }`}
                   >
-                    {fallback ? '规则(回退)' : '规则基准'}
+                    {effect}
                   </span>
                 </div>
               );
@@ -829,13 +834,13 @@ function M1PredictionCard({
       )}
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-500">
-        <span>规则覆盖 {ruleCoverage} 桶</span>
         <span>模型覆盖率 {fmtPct(m1?.coverage)}</span>
+        <span>规则覆盖 {ruleCoverage} 桶</span>
         {m1?.manifest_hash && <span>模型 {m1.manifest_hash.slice(0, 8)}</span>}
         {missingBuckets.length > 0 && <span>{missingBuckets.length} 个桶缺价格序列</span>}
         <span className="text-slate-600">
-          规则为生效基准；M1 为影子模型（拦截命中率未达准入线），模型不可用时按规则基准执行，
-          本节不产生开平仓决策。
+          模型预测仅用于展示（拦截命中率未达准入线）；实际拦截仍由规则基线执行，
+          模型不可用时以规则基线为准。本节不产生开平仓决策。
         </span>
       </div>
     </div>
