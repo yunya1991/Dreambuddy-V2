@@ -54,7 +54,7 @@ def _labels(rows: list[dict], horizon: str, mode: str) -> list[int]:
     return [int(label) for label in m1._labels(rows, horizon, mode)]
 
 
-def _train_probs(rows: list[dict], horizon: str) -> dict:
+def _train_probs(rows: list[dict], horizon: str, label_mode: str = "excess") -> dict:
     """复刻 train_m1 的 split/训练/校准，额外返回逐行 valid/test 概率。"""
     import lightgbm as lgb  # noqa: PLC0415
     import numpy as np  # noqa: PLC0415
@@ -64,8 +64,8 @@ def _train_probs(rows: list[dict], horizon: str) -> dict:
     x_train = np.asarray(m1._matrix(m1.build_feature_rows(split["train"], vocab)), dtype=float)
     x_valid = np.asarray(m1._matrix(m1.build_feature_rows(split["valid"], vocab)), dtype=float)
     x_test = np.asarray(m1._matrix(m1.build_feature_rows(split["test"], vocab)), dtype=float)
-    y_train = _labels(split["train"], horizon, "excess")
-    y_valid = _labels(split["valid"], horizon, "excess")
+    y_train = _labels(split["train"], horizon, label_mode)
+    y_valid = _labels(split["valid"], horizon, label_mode)
 
     params = {
         "objective": "binary",
@@ -207,6 +207,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--samples", required=True)
     parser.add_argument("--horizon", default="24h", choices=["4h", "24h"])
     parser.add_argument("--json-out", default="")
+    parser.add_argument(
+        "--label-mode",
+        default="excess",
+        choices=["raw", "excess"],
+        help="训练标签口径；判对逻辑恒用绝对前瞻收益，便于跨口径对照",
+    )
     args = parser.parse_args(argv)
 
     path = Path(args.samples)
@@ -219,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     attach_excess_labels(rows)
 
-    trained = _train_probs(rows, args.horizon)
+    trained = _train_probs(rows, args.horizon, args.label_mode)
     valid = _records(trained["valid_rows"], trained["valid_probs"], args.horizon)
     test = _records(trained["test_rows"], trained["test_probs"], args.horizon)
     print(f"样本 {len(rows)} 行 → valid {len(valid)} / test {len(test)} 条 veto 记录")
