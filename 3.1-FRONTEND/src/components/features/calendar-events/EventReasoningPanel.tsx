@@ -1,6 +1,6 @@
-'use client';
+"use client";
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from "react";
 
 interface MacroSummary {
   available: boolean;
@@ -47,10 +47,10 @@ interface SubSectorImpact {
   sub_sector_id: string;
   name: string;
   parent_bucket: string;
-  direction: 'long' | 'short' | 'neutral' | string;
+  direction: "long" | "short" | "neutral" | string;
   value: number;
   sensitivity: number;
-  block_side: 'long' | 'short' | 'both' | 'none' | string;
+  block_side: "long" | "short" | "both" | "none" | string;
   blockable: boolean;
   inherit: boolean;
   tradable: boolean;
@@ -69,7 +69,11 @@ interface OpenBlockState {
   mode?: string | null;
   by_bucket?: Record<
     string,
-    { mode?: string | null; reason?: string | null; decision_id?: string | null }
+    {
+      mode?: string | null;
+      reason?: string | null;
+      decision_id?: string | null;
+    }
   > | null;
 }
 
@@ -146,164 +150,201 @@ interface EventReasoningData {
 }
 
 function fmtTime(v: string | null | undefined): string {
-  if (!v) return '—';
+  if (!v) return "—";
   const d = new Date(v);
-  return Number.isFinite(d.getTime()) ? d.toLocaleString('zh-CN', { hour12: false }) : v;
+  return Number.isFinite(d.getTime())
+    ? d.toLocaleString("zh-CN", { hour12: false })
+    : v;
 }
 
 function fmtNum(v: number | null | undefined, digits = 2): string {
-  return typeof v === 'number' && Number.isFinite(v) ? v.toFixed(digits) : '—';
+  return typeof v === "number" && Number.isFinite(v) ? v.toFixed(digits) : "—";
 }
 
 /** 0-1 浮点 → 百分比文本；缺省/null/非数值统一显示 — */
 function fmtPct(v: number | null | undefined, digits = 1): string {
-  return typeof v === 'number' && Number.isFinite(v) ? `${(v * 100).toFixed(digits)}%` : '—';
+  return typeof v === "number" && Number.isFinite(v)
+    ? `${(v * 100).toFixed(digits)}%`
+    : "—";
 }
 
 function directionColor(dir: string | null | undefined): string {
-  if (dir === 'short') return 'text-red-400';
-  if (dir === 'long') return 'text-emerald-400';
-  return 'text-slate-400';
+  if (dir === "short") return "text-red-400";
+  if (dir === "long") return "text-emerald-400";
+  return "text-slate-400";
 }
 
 function stateColor(s: string | null | undefined): string {
-  if (s === 'active') return 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30';
-  if (s === 'inactive') return 'bg-slate-700/40 text-slate-400 border-slate-600/40';
-  return 'bg-slate-700/40 text-slate-400 border-slate-600/40';
+  if (s === "active")
+    return "bg-emerald-500/15 text-emerald-400 border-emerald-500/30";
+  if (s === "inactive")
+    return "bg-slate-700/40 text-slate-400 border-slate-600/40";
+  return "bg-slate-700/40 text-slate-400 border-slate-600/40";
 }
 
 const BUCKET_LABELS: Record<string, string> = {
-  crypto_l1l2: 'Crypto L1/L2',
-  crypto_l3l4: 'Crypto L3/L4',
-  us_index: 'US 指数',
-  us_etf: 'US ETF',
-  us_stock: 'US 个股',
-  precious_metal: '贵金属',
-  energy: '能源',
-  industrial_metal: '工业金属',
-  rates_credit: '利率/信用',
-  fx: '外汇',
-  apac_index: '亚太指数',
-  cn_equity: '中国权益',
+  crypto_l1l2: "Crypto L1/L2",
+  crypto_l3l4: "Crypto L3/L4",
+  us_index: "US 指数",
+  us_etf: "US ETF",
+  us_stock: "US 个股",
+  precious_metal: "贵金属",
+  energy: "能源",
+  industrial_metal: "工业金属",
+  rates_credit: "利率/信用",
+  fx: "外汇",
+  apac_index: "亚太指数",
+  cn_equity: "中国权益",
 };
 
-const BUCKET_GROUPS: Array<{ key: string; label: string; buckets: string[] }> = [
-  { key: 'crypto', label: '加密资产', buckets: ['crypto_l1l2', 'crypto_l3l4'] },
-  { key: 'us_equity', label: '美股', buckets: ['us_index', 'us_etf', 'us_stock'] },
-  { key: 'commodity', label: '商品', buckets: ['precious_metal', 'energy', 'industrial_metal'] },
-  { key: 'rates_fx', label: '利率与外汇', buckets: ['rates_credit', 'fx'] },
-  { key: 'asia', label: '亚太 / 中国', buckets: ['apac_index', 'cn_equity'] },
-];
+const BUCKET_GROUPS: Array<{ key: string; label: string; buckets: string[] }> =
+  [
+    {
+      key: "crypto",
+      label: "加密资产",
+      buckets: ["crypto_l1l2", "crypto_l3l4"],
+    },
+    {
+      key: "us_equity",
+      label: "美股",
+      buckets: ["us_index", "us_etf", "us_stock"],
+    },
+    {
+      key: "commodity",
+      label: "商品",
+      buckets: ["precious_metal", "energy", "industrial_metal"],
+    },
+    { key: "rates_fx", label: "利率与外汇", buckets: ["rates_credit", "fx"] },
+    { key: "asia", label: "亚太 / 中国", buckets: ["apac_index", "cn_equity"] },
+  ];
 
 // 子板块两级视图：资产族 → 子板块（顺序与 SPEC §2 一致）
-const SUB_SECTOR_GROUPS: Array<{ key: string; label: string; ids: string[] }> = [
-  {
-    key: 'us_stock',
-    label: '美股 · 个股',
-    ids: [
-      'us_ai_compute',
-      'us_ai_platform',
-      'us_growth_theme',
-      'us_crypto_equity',
-      'us_financials',
-      'us_energy_equity',
-      'us_industrials',
-    ],
-  },
-  {
-    key: 'us_etf',
-    label: '美股 · ETF',
-    ids: [
-      'us_etf_broad',
-      'us_etf_semi',
-      'us_etf_energy',
-      'us_etf_health',
-      'us_etf_nuclear',
-      'us_etf_financials',
-      'us_etf_consumer',
-    ],
-  },
-  {
-    key: 'commodity',
-    label: '商品',
-    ids: [
-      'energy_crude',
-      'energy_gas',
-      'metal_gold',
-      'metal_silver',
-      'metal_pgm',
-      'metal_copper',
-      'metal_aluminum',
-      'metal_lithium',
-    ],
-  },
-  {
-    key: 'haven',
-    label: '避险',
-    ids: ['haven_gold', 'haven_treasury', 'haven_jpy', 'haven_usd'],
-  },
-];
+const SUB_SECTOR_GROUPS: Array<{ key: string; label: string; ids: string[] }> =
+  [
+    {
+      key: "us_stock",
+      label: "美股 · 个股",
+      ids: [
+        "us_ai_compute",
+        "us_ai_platform",
+        "us_growth_theme",
+        "us_crypto_equity",
+        "us_financials",
+        "us_energy_equity",
+        "us_industrials",
+      ],
+    },
+    {
+      key: "us_etf",
+      label: "美股 · ETF",
+      ids: [
+        "us_etf_broad",
+        "us_etf_semi",
+        "us_etf_energy",
+        "us_etf_health",
+        "us_etf_nuclear",
+        "us_etf_financials",
+        "us_etf_consumer",
+      ],
+    },
+    {
+      key: "commodity",
+      label: "商品",
+      ids: [
+        "energy_crude",
+        "energy_gas",
+        "metal_gold",
+        "metal_silver",
+        "metal_pgm",
+        "metal_copper",
+        "metal_aluminum",
+        "metal_lithium",
+      ],
+    },
+    {
+      key: "haven",
+      label: "避险",
+      ids: ["haven_gold", "haven_treasury", "haven_jpy", "haven_usd"],
+    },
+  ];
 
 // 空态原因码 → 文案（禁止统一显示「无影响」）
 const SUB_SECTOR_REASON_LABELS: Record<string, string> = {
-  registered: '显式登记',
-  inherit_parent: '继承父桶方向',
-  inherit_zero: '继承父桶中性',
-  registry_alias: '沿用同族赛道',
-  tighten_only: '仅收紧 · 不拦',
-  no_tradable_member: '无可交易标的 · 仅推演',
-  unregistered: '未登记 · 不拦不放',
-  layer_disabled: '子板块层未启用',
-  conflict: '双归属冲突 · 已放行',
+  registered: "显式登记",
+  inherit_parent: "继承父桶方向",
+  inherit_zero: "继承父桶中性",
+  registry_alias: "沿用同族赛道",
+  tighten_only: "仅收紧 · 不拦",
+  no_tradable_member: "无可交易标的 · 仅推演",
+  unregistered: "未登记 · 不拦不放",
+  layer_disabled: "子板块层未启用",
+  conflict: "双归属冲突 · 已放行",
 };
 
 function subSectorEmptyLabel(code: string | undefined): string {
-  return SUB_SECTOR_REASON_LABELS[code || ''] || '无活跃影响';
+  return SUB_SECTOR_REASON_LABELS[code || ""] || "无活跃影响";
 }
 
 function blockSideLabel(side: string | null | undefined): string {
-  if (side === 'long') return '拦多';
-  if (side === 'short') return '拦空';
-  if (side === 'both') return '双向禁开';
-  return '仅观察 / 收紧';
+  if (side === "long") return "拦多";
+  if (side === "short") return "拦空";
+  if (side === "both") return "双向禁开";
+  return "仅观察 / 收紧";
 }
 
 function blockSideClass(side: string | null | undefined): string {
-  if (side === 'both') return 'border-red-500/40 bg-red-500/10 text-red-300';
-  if (side === 'long' || side === 'short') return 'border-amber-500/40 bg-amber-500/10 text-amber-300';
-  return 'border-slate-600/40 bg-slate-700/40 text-slate-400';
+  if (side === "both") return "border-red-500/40 bg-red-500/10 text-red-300";
+  if (side === "long" || side === "short")
+    return "border-amber-500/40 bg-amber-500/10 text-amber-300";
+  return "border-slate-600/40 bg-slate-700/40 text-slate-400";
 }
 
 function blockSideBar(side: string | null | undefined): string {
-  if (side === 'both') return 'bg-red-400';
-  if (side === 'long' || side === 'short') return 'bg-amber-400';
-  return 'bg-slate-500';
+  if (side === "both") return "bg-red-400";
+  if (side === "long" || side === "short") return "bg-amber-400";
+  return "bg-slate-500";
 }
 
 // chain_trace 中与方向结论相关的步骤高亮
 function traceStepClass(step: string): string {
-  if (step.includes('→')) {
-    if (step.includes('short') || step.includes('block_both') || step.includes('tighten_only')) {
-      return 'border-red-500/30 bg-red-500/5';
+  if (step.includes("→")) {
+    if (
+      step.includes("short") ||
+      step.includes("block_both") ||
+      step.includes("tighten_only")
+    ) {
+      return "border-red-500/30 bg-red-500/5";
     }
-    if (step.includes('long')) return 'border-emerald-500/30 bg-emerald-500/5';
-    return 'border-indigo-500/30 bg-indigo-500/5';
+    if (step.includes("long")) return "border-emerald-500/30 bg-emerald-500/5";
+    return "border-indigo-500/30 bg-indigo-500/5";
   }
-  return 'border-slate-700 bg-slate-800/40';
+  return "border-slate-700 bg-slate-800/40";
 }
 
-function ChainTrace({ trace, compact = false }: { trace: string[]; compact?: boolean }) {
+function ChainTrace({
+  trace,
+  compact = false,
+}: {
+  trace: string[];
+  compact?: boolean;
+}) {
   if (!trace || trace.length === 0) {
-    return <div className="text-xs text-slate-500 italic">无推理链（chain_trace 为空）</div>;
+    return (
+      <div className="text-xs text-slate-500 italic">
+        无推理链（chain_trace 为空）
+      </div>
+    );
   }
   return (
-    <ol className={`space-y-1.5 ${compact ? '' : ''}`}>
+    <ol className={`space-y-1.5 ${compact ? "" : ""}`}>
       {trace.map((step, i) => (
         <li
           key={i}
           className={`flex gap-2 items-start rounded border px-2.5 py-1.5 text-xs ${traceStepClass(step)}`}
         >
-          <span className="shrink-0 w-5 text-right font-mono text-slate-500">{i + 1}</span>
+          <span className="shrink-0 w-5 text-right font-mono text-slate-500">
+            {i + 1}
+          </span>
           <span className="text-slate-200 break-all">{step}</span>
         </li>
       ))}
@@ -313,12 +354,16 @@ function ChainTrace({ trace, compact = false }: { trace: string[]; compact?: boo
 
 function AssetImpactCard({ impact }: { impact: AssetImpact }) {
   const sensitivity =
-    typeof impact.sensitivity === 'number' ? Math.max(0, Math.min(1, impact.sensitivity)) : 0;
+    typeof impact.sensitivity === "number"
+      ? Math.max(0, Math.min(1, impact.sensitivity))
+      : 0;
   const conflict = Boolean(impact.conflict);
   return (
     <div
       className={`rounded-lg border p-2.5 space-y-1.5 ${
-        conflict ? 'border-red-500/40 bg-red-500/5' : 'border-slate-700/50 bg-slate-800/30'
+        conflict
+          ? "border-red-500/40 bg-red-500/5"
+          : "border-slate-700/50 bg-slate-800/30"
       }`}
     >
       <div className="flex items-center justify-between gap-1">
@@ -329,12 +374,12 @@ function AssetImpactCard({ impact }: { impact: AssetImpact }) {
           {impact.event_class && (
             <span
               className={`text-[10px] px-1 py-0.5 rounded border ${
-                impact.event_class === 'A_calendar'
-                  ? 'border-indigo-500/40 bg-indigo-500/10 text-indigo-300'
-                  : 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300'
+                impact.event_class === "A_calendar"
+                  ? "border-indigo-500/40 bg-indigo-500/10 text-indigo-300"
+                  : "border-cyan-500/40 bg-cyan-500/10 text-cyan-300"
               }`}
             >
-              {impact.event_class === 'A_calendar' ? 'A' : 'B'}
+              {impact.event_class === "A_calendar" ? "A" : "B"}
             </span>
           )}
           {impact.tier && (
@@ -346,13 +391,15 @@ function AssetImpactCard({ impact }: { impact: AssetImpact }) {
       </div>
       <div className="flex items-center justify-between text-[11px]">
         <span className={`font-semibold ${directionColor(impact.direction)}`}>
-          {impact.direction || 'neutral'}
+          {impact.direction || "neutral"}
         </span>
-        <span className={`px-1.5 py-0.5 rounded border ${blockSideClass(impact.block_side)}`}>
+        <span
+          className={`px-1.5 py-0.5 rounded border ${blockSideClass(impact.block_side)}`}
+        >
           {blockSideLabel(impact.block_side)}
         </span>
       </div>
-      {typeof impact.confidence === 'number' && impact.confidence < 0.55 && (
+      {typeof impact.confidence === "number" && impact.confidence < 0.55 && (
         <div className="text-[10px] text-amber-400/80">
           方向为事件矩阵的预期影响方向；置信度偏低，门禁按低置信处理，仅供观察
         </div>
@@ -374,41 +421,59 @@ function AssetImpactCard({ impact }: { impact: AssetImpact }) {
           强度 <span className="text-slate-300">{fmtNum(impact.strength)}</span>
         </span>
         <span>
-          置信 <span className="text-slate-300">{fmtNum(impact.confidence)}</span>
+          置信{" "}
+          <span className="text-slate-300">{fmtNum(impact.confidence)}</span>
         </span>
       </div>
       {impact.expires_at && (
-        <div className="text-[10px] text-slate-500">到期 {fmtTime(impact.expires_at)}</div>
+        <div className="text-[10px] text-slate-500">
+          到期 {fmtTime(impact.expires_at)}
+        </div>
       )}
       {impact.reason && (
-        <div className="text-[10px] text-slate-500 break-all">{impact.reason}</div>
+        <div className="text-[10px] text-slate-500 break-all">
+          {impact.reason}
+        </div>
       )}
-      {conflict && <div className="text-[10px] text-red-400">A/B 冲突 → 该桶双边禁开</div>}
+      {conflict && (
+        <div className="text-[10px] text-red-400">A/B 冲突 → 该桶双边禁开</div>
+      )}
     </div>
   );
 }
 
 function SubSectorImpactCard({ impact }: { impact: SubSectorImpact }) {
   const sensitivity =
-    typeof impact.sensitivity === 'number' ? Math.max(0, Math.min(1, impact.sensitivity)) : 0;
-  const active = impact.block_side === 'long' || impact.block_side === 'short' || impact.block_side === 'both';
+    typeof impact.sensitivity === "number"
+      ? Math.max(0, Math.min(1, impact.sensitivity))
+      : 0;
+  const active =
+    impact.block_side === "long" ||
+    impact.block_side === "short" ||
+    impact.block_side === "both";
   return (
     <div
       className={`rounded-lg border p-2.5 space-y-1.5 ${
-        active ? 'border-amber-500/40 bg-amber-500/5' : 'border-slate-700/50 bg-slate-800/30'
+        active
+          ? "border-amber-500/40 bg-amber-500/5"
+          : "border-slate-700/50 bg-slate-800/30"
       }`}
     >
       <div className="flex items-center justify-between gap-1">
-        <span className="text-xs font-semibold text-slate-200">{impact.name}</span>
+        <span className="text-xs font-semibold text-slate-200">
+          {impact.name}
+        </span>
         <span className="text-[10px] px-1 py-0.5 rounded bg-slate-700/50 text-slate-400">
           {impact.members} 只
         </span>
       </div>
       <div className="flex items-center justify-between text-[11px]">
         <span className={`font-semibold ${directionColor(impact.direction)}`}>
-          {impact.direction || 'neutral'}
+          {impact.direction || "neutral"}
         </span>
-        <span className={`px-1.5 py-0.5 rounded border ${blockSideClass(impact.block_side)}`}>
+        <span
+          className={`px-1.5 py-0.5 rounded border ${blockSideClass(impact.block_side)}`}
+        >
           {blockSideLabel(impact.block_side)}
         </span>
       </div>
@@ -416,7 +481,7 @@ function SubSectorImpactCard({ impact }: { impact: SubSectorImpact }) {
         <div className="flex justify-between text-[10px] text-slate-500">
           <span>敏感度</span>
           <span>
-            {fmtNum(sensitivity, 2)} · value {impact.value > 0 ? '+' : ''}
+            {fmtNum(sensitivity, 2)} · value {impact.value > 0 ? "+" : ""}
             {impact.value}
           </span>
         </div>
@@ -429,15 +494,25 @@ function SubSectorImpactCard({ impact }: { impact: SubSectorImpact }) {
       </div>
       <div className="flex flex-wrap items-center gap-1 text-[10px] text-slate-500">
         <span className="px-1 rounded bg-slate-700/40">
-          {impact.inherit ? '继承' : '显式'}
+          {impact.inherit ? "继承" : "显式"}
         </span>
-        <span>{SUB_SECTOR_REASON_LABELS[impact.reason_code] || impact.reason_code}</span>
-        {!impact.tradable && <span className="text-amber-500/80">无可交易标的</span>}
+        <span>
+          {SUB_SECTOR_REASON_LABELS[impact.reason_code] || impact.reason_code}
+        </span>
+        {!impact.tradable && (
+          <span className="text-amber-500/80">无可交易标的</span>
+        )}
       </div>
       {impact.expires_at && (
-        <div className="text-[10px] text-slate-500">到期 {fmtTime(impact.expires_at)}</div>
+        <div className="text-[10px] text-slate-500">
+          到期 {fmtTime(impact.expires_at)}
+        </div>
       )}
-      {impact.reason && <div className="text-[10px] text-slate-500 break-all">{impact.reason}</div>}
+      {impact.reason && (
+        <div className="text-[10px] text-slate-500 break-all">
+          {impact.reason}
+        </div>
+      )}
     </div>
   );
 }
@@ -457,13 +532,15 @@ function AssetImpactBoard({
 }) {
   const byBucket = new Map(impacts.map((impact) => [impact.bucket, impact]));
   const subRows = subSectorImpacts || [];
-  const subEnabled = (subSectorMode || 'off') !== 'off' && subRows.length > 0;
+  const subEnabled = (subSectorMode || "off") !== "off" && subRows.length > 0;
   const bySub = new Map(subRows.map((row) => [row.sub_sector_id, row]));
-  const [view, setView] = useState<'sector' | 'bucket'>(subEnabled ? 'sector' : 'bucket');
+  const [view, setView] = useState<"sector" | "bucket">(
+    subEnabled ? "sector" : "bucket",
+  );
 
   useEffect(() => {
     // 子板块数据从无到有时自动进入两级视图；off 时自动回落到 12 桶兼容视图
-    setView(subEnabled ? 'sector' : 'bucket');
+    setView(subEnabled ? "sector" : "bucket");
   }, [subEnabled]);
 
   return (
@@ -471,42 +548,42 @@ function AssetImpactBoard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="text-xs font-semibold text-slate-200">
-            资产影响看板（{view === 'sector' ? '资产族 → 子板块' : '按资产族'}）
+            资产影响看板（{view === "sector" ? "资产族 → 子板块" : "按资产族"}）
           </div>
           <div className="text-[11px] text-slate-500">
-            同一事件对不同资产影响不同；仅风险桶拦截开仓，观察桶只展示。当前 open_block:{' '}
-            {openBlockGlobal?.mode || 'none'}
+            同一事件对不同资产影响不同；仅风险桶拦截开仓，观察桶只展示。当前
+            open_block: {openBlockGlobal?.mode || "none"}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1 text-[10px]">
           <button
             type="button"
-            onClick={() => setView('sector')}
+            onClick={() => setView("sector")}
             className={`px-1.5 py-0.5 rounded border ${
-              view === 'sector'
-                ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-300'
-                : 'border-slate-600/40 bg-slate-700/40 text-slate-400'
+              view === "sector"
+                ? "border-indigo-500/50 bg-indigo-500/15 text-indigo-300"
+                : "border-slate-600/40 bg-slate-700/40 text-slate-400"
             }`}
           >
             子板块
           </button>
           <button
             type="button"
-            onClick={() => setView('bucket')}
+            onClick={() => setView("bucket")}
             className={`px-1.5 py-0.5 rounded border ${
-              view === 'bucket'
-                ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-300'
-                : 'border-slate-600/40 bg-slate-700/40 text-slate-400'
+              view === "bucket"
+                ? "border-indigo-500/50 bg-indigo-500/15 text-indigo-300"
+                : "border-slate-600/40 bg-slate-700/40 text-slate-400"
             }`}
           >
             12 桶兼容
           </button>
-          {subSectorMode && subSectorMode !== 'off' && (
+          {subSectorMode && subSectorMode !== "off" && (
             <span
               className={`px-1.5 py-0.5 rounded border ${
-                subSectorMode === 'live'
-                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                  : 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300'
+                subSectorMode === "live"
+                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                  : "border-cyan-500/40 bg-cyan-500/10 text-cyan-300"
               }`}
             >
               子板块 {subSectorMode}
@@ -515,23 +592,25 @@ function AssetImpactBoard({
           {arbiter && (
             <>
               <span className="px-1.5 py-0.5 rounded border border-slate-600/40 bg-slate-700/40 text-slate-300">
-                {arbiter.mode || '—'}
+                {arbiter.mode || "—"}
               </span>
               <span
                 className={`px-1.5 py-0.5 rounded border ${
                   arbiter.applied
-                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                    : 'border-slate-600/40 bg-slate-700/40 text-slate-400'
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                    : "border-slate-600/40 bg-slate-700/40 text-slate-400"
                 }`}
               >
-                {arbiter.applied ? 'live' : 'shadow'}
+                {arbiter.applied ? "live" : "shadow"}
               </span>
               {arbiter.killed && (
                 <span className="px-1.5 py-0.5 rounded border border-red-500/40 bg-red-500/10 text-red-300">
                   KILL
                 </span>
               )}
-              {arbiter.reason && <span className="text-slate-500">{arbiter.reason}</span>}
+              {arbiter.reason && (
+                <span className="text-slate-500">{arbiter.reason}</span>
+              )}
             </>
           )}
         </div>
@@ -541,7 +620,7 @@ function AssetImpactBoard({
           当前无活跃事件影响；arbiter 每 60s 更新，页面每 30s 同步。
         </div>
       )}
-      {view === 'sector' ? (
+      {view === "sector" ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {SUB_SECTOR_GROUPS.map((group) => (
             <div key={group.key} className="space-y-2">
@@ -556,7 +635,7 @@ function AssetImpactBoard({
                     key={id}
                     className="rounded-lg border border-slate-700/30 bg-slate-800/10 p-2 text-[10px] text-slate-600"
                   >
-                    {id} · {subEnabled ? '无活跃影响' : '子板块层未启用'}
+                    {id} · {subEnabled ? "无活跃影响" : "子板块层未启用"}
                   </div>
                 );
               })}
@@ -588,8 +667,10 @@ function AssetImpactBoard({
         </div>
       )}
       <div className="rounded border border-amber-500/20 bg-amber-500/5 p-2 text-[10px] text-amber-400/80">
-        板块方向为事件矩阵的预期影响，非价格预测，不构成投资建议。方向取值 -2..+2（符号即方向，绝对值即强度档）；
-        敏感度 = |value|/2，范围 0–1。{subSectorMode === 'shadow' && ' 影子模式：门禁暂不消费本页子板块结论。'}
+        板块方向为事件矩阵的预期影响，非价格预测，不构成投资建议。方向取值
+        -2..+2（符号即方向，绝对值即强度档）； 敏感度 = |value|/2，范围 0–1。
+        {subSectorMode === "shadow" &&
+          " 影子模式：门禁暂不消费本页子板块结论。"}
       </div>
     </div>
   );
@@ -599,7 +680,9 @@ function MacroCard({ macro, label }: { macro: MacroSummary; label: string }) {
   if (!macro || !macro.available) {
     return (
       <div className="rounded-lg border border-slate-700/50 bg-slate-800/30 p-3">
-        <div className="text-xs text-slate-500">{label}：无活跃宏观事件推理（macro unavailable）</div>
+        <div className="text-xs text-slate-500">
+          {label}：无活跃宏观事件推理（macro unavailable）
+        </div>
       </div>
     );
   }
@@ -607,16 +690,24 @@ function MacroCard({ macro, label }: { macro: MacroSummary; label: string }) {
     <div className="rounded-lg border border-slate-700/50 bg-slate-800/30 p-3 space-y-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-semibold text-slate-300">{label}</span>
-        <span className="text-[10px] uppercase tracking-wide text-slate-500">{macro.event_type || '—'}</span>
-        <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-700/50 text-slate-300">{macro.phase || '—'}</span>
+        <span className="text-[10px] uppercase tracking-wide text-slate-500">
+          {macro.event_type || "—"}
+        </span>
+        <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-700/50 text-slate-300">
+          {macro.phase || "—"}
+        </span>
         {macro.regime && (
-          <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-700/50 text-slate-400">regime={macro.regime}</span>
+          <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-700/50 text-slate-400">
+            regime={macro.regime}
+          </span>
         )}
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
         <div>
           <div className="text-slate-500">方向</div>
-          <div className={`font-semibold ${directionColor(macro.direction)}`}>{macro.direction || 'neutral'}</div>
+          <div className={`font-semibold ${directionColor(macro.direction)}`}>
+            {macro.direction || "neutral"}
+          </div>
         </div>
         <div>
           <div className="text-slate-500">强度</div>
@@ -628,7 +719,7 @@ function MacroCard({ macro, label }: { macro: MacroSummary; label: string }) {
         </div>
         <div>
           <div className="text-slate-500">open_block</div>
-          <div className="text-slate-200">{macro.open_block || '—'}</div>
+          <div className="text-slate-200">{macro.open_block || "—"}</div>
         </div>
       </div>
       {macro.reason && (
@@ -638,39 +729,41 @@ function MacroCard({ macro, label }: { macro: MacroSummary; label: string }) {
         </div>
       )}
       <div>
-        <div className="text-[11px] text-slate-500 mb-1.5">推理链路 chain_trace</div>
+        <div className="text-[11px] text-slate-500 mb-1.5">
+          推理链路 chain_trace
+        </div>
         <ChainTrace trace={macro.chain_trace} />
       </div>
     </div>
   );
 }
 
-type M1Tone = 'long' | 'short' | 'mid';
+type M1Tone = "long" | "short" | "mid";
 
 const M1_TONE_TEXT: Record<M1Tone, string> = {
-  long: 'text-emerald-400',
-  short: 'text-red-400',
-  mid: 'text-slate-400',
+  long: "text-emerald-400",
+  short: "text-red-400",
+  mid: "text-slate-400",
 };
 
 const M1_TONE_BAR: Record<M1Tone, string> = {
-  long: 'bg-emerald-500/70',
-  short: 'bg-red-500/70',
-  mid: 'bg-slate-500/70',
+  long: "bg-emerald-500/70",
+  short: "bg-red-500/70",
+  mid: "bg-slate-500/70",
 };
 
 /** 与拦截阈值同口径的视觉分档（≥55% / ≤45%），只影响颜色，不产生任何动作 */
 function m1Tone(p: number): M1Tone {
-  if (p >= 0.55) return 'long';
-  if (p <= 0.45) return 'short';
-  return 'mid';
+  if (p >= 0.55) return "long";
+  if (p <= 0.45) return "short";
+  return "mid";
 }
 
 const RULE_BLOCK_LABEL: Record<string, string> = {
-  long: '空单',
-  short: '多单',
-  both: '双向',
-  none: '不拦',
+  long: "空单",
+  short: "多单",
+  both: "双向",
+  none: "不拦",
 };
 
 function M1PredictionCard({
@@ -680,7 +773,7 @@ function M1PredictionCard({
   m1?: M1Summary | null;
   impacts: AssetImpact[];
 }) {
-  const horizon = m1?.label_horizon || '24h';
+  const horizon = m1?.label_horizon || "24h";
   const probabilities = m1?.probabilities || {};
   const missingBuckets = m1?.missing_price_buckets || [];
 
@@ -691,7 +784,8 @@ function M1PredictionCard({
 
   const modelRows = Object.entries(probabilities)
     .filter(
-      ([, item]) => typeof item?.p_up === 'number' && Number.isFinite(item.p_up as number),
+      ([, item]) =>
+        typeof item?.p_up === "number" && Number.isFinite(item.p_up as number),
     )
     .map(([bucket, item]) => ({ bucket, p: item.p_up as number, item }));
 
@@ -700,7 +794,7 @@ function M1PredictionCard({
   // 只取规则层真正给出拦截侧的桶（block_side≠none），避免观察桶刷屏
   const ruleActiveBuckets = new Set(
     impacts
-      .filter((impact) => impact?.block_side && impact.block_side !== 'none')
+      .filter((impact) => impact?.block_side && impact.block_side !== "none")
       .map((impact) => impact.bucket),
   );
   const ruleOnlyBuckets = Array.from(ruleActiveBuckets).filter(
@@ -725,7 +819,9 @@ function M1PredictionCard({
   return (
     <div className="rounded-lg border border-slate-700/50 bg-slate-800/20 p-3 space-y-2.5">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-semibold text-slate-200">M1 模型预测 · {horizon}</span>
+        <span className="text-xs font-semibold text-slate-200">
+          M1 模型预测 · {horizon}
+        </span>
         <span className="text-[10px] px-1.5 py-0.5 rounded border border-violet-500/40 bg-violet-500/10 text-violet-300">
           模型=展示
         </span>
@@ -741,21 +837,24 @@ function M1PredictionCard({
           </span>
         )}
         {m1?.as_of && (
-          <span className="text-[11px] text-slate-500">推理 {fmtTime(m1.as_of)}</span>
+          <span className="text-[11px] text-slate-500">
+            推理 {fmtTime(m1.as_of)}
+          </span>
         )}
       </div>
 
       {rows.length === 0 ? (
         <div className="text-xs text-slate-500">
           本次事件无受影响桶 · 模型与规则均未给出方向
-          {m1?.reason ? ` · reason: ${m1.reason}` : ''}
+          {m1?.reason ? ` · reason: ${m1.reason}` : ""}
         </div>
       ) : (
         <>
           {!modelAvailable && (
             <div className="text-[11px] text-amber-400/90">
               模型不可用（
-              {m1?.reason || (m1?.available ? '本次事件无模型覆盖桶' : '未产出')}
+              {m1?.reason ||
+                (m1?.available ? "本次事件无模型覆盖桶" : "未产出")}
               ）· 拦截按规则基线执行
             </div>
           )}
@@ -763,22 +862,36 @@ function M1PredictionCard({
             <div className="flex items-center gap-2 text-[10px] text-slate-500">
               <span className="w-28 shrink-0">资产桶</span>
               <span className="flex-1">模型预测 p_up（上行概率）</span>
-              <span className="w-40 text-right">规则基线（方向 / 强度 / 拦截侧）</span>
+              <span className="w-40 text-right">
+                规则基线（方向 / 强度 / 拦截侧）
+              </span>
               <span className="w-16 text-right">实际生效</span>
             </div>
             {rows.map(({ bucket, p, item, fallback }) => {
               const impact = impactByBucket.get(bucket);
-              const tone: M1Tone = typeof p === 'number' ? m1Tone(p) : 'mid';
+              const tone: M1Tone = typeof p === "number" ? m1Tone(p) : "mid";
               const missingCount = item?.missing?.length ?? 0;
-              const ruleActive = Boolean(impact?.block_side && impact.block_side !== 'none');
-              const effect = ruleActive ? (fallback ? '规则(回退)' : '规则') : '仅展示';
+              const ruleActive = Boolean(
+                impact?.block_side && impact.block_side !== "none",
+              );
+              const effect = ruleActive
+                ? fallback
+                  ? "规则(回退)"
+                  : "规则"
+                : "仅展示";
               return (
-                <div key={bucket} className="flex items-center gap-2 text-[11px]">
-                  <span className="w-28 shrink-0 truncate text-slate-300" title={bucket}>
+                <div
+                  key={bucket}
+                  className="flex items-center gap-2 text-[11px]"
+                >
+                  <span
+                    className="w-28 shrink-0 truncate text-slate-300"
+                    title={bucket}
+                  >
                     {BUCKET_LABELS[bucket] || bucket}
                   </span>
                   <span className="flex-1 flex items-center gap-1.5">
-                    {typeof p === 'number' ? (
+                    {typeof p === "number" ? (
                       <>
                         <span className="flex-1 h-1.5 rounded bg-slate-700/50 overflow-hidden">
                           <span
@@ -786,29 +899,36 @@ function M1PredictionCard({
                             style={{ width: `${Math.round(p * 100)}%` }}
                           />
                         </span>
-                        <span className={`w-12 text-right font-mono ${M1_TONE_TEXT[tone]}`}>
+                        <span
+                          className={`w-12 text-right font-mono ${M1_TONE_TEXT[tone]}`}
+                        >
                           {fmtPct(p)}
                         </span>
-                        <span className="w-10 text-right text-slate-600">缺{missingCount}</span>
+                        <span className="w-10 text-right text-slate-600">
+                          缺{missingCount}
+                        </span>
                       </>
                     ) : (
-                      <span className="w-full text-right text-slate-600">不可用</span>
+                      <span className="w-full text-right text-slate-600">
+                        不可用
+                      </span>
                     )}
                   </span>
                   <span className="w-40 text-right truncate">
                     {impact ? (
                       <>
                         <span className={directionColor(impact.direction)}>
-                          {impact.direction === 'long'
-                            ? '多'
-                            : impact.direction === 'short'
-                              ? '空'
-                              : '中性'}
+                          {impact.direction === "long"
+                            ? "多"
+                            : impact.direction === "short"
+                              ? "空"
+                              : "中性"}
                         </span>
                         <span className="text-slate-500">
-                          {' · '}
+                          {" · "}
                           {fmtNum(impact.strength)} · 拦
-                          {RULE_BLOCK_LABEL[impact.block_side || 'none'] || '不拦'}
+                          {RULE_BLOCK_LABEL[impact.block_side || "none"] ||
+                            "不拦"}
                         </span>
                       </>
                     ) : (
@@ -817,11 +937,11 @@ function M1PredictionCard({
                   </span>
                   <span
                     className={`w-16 text-right ${
-                      effect === '规则(回退)'
-                        ? 'text-amber-400/90'
-                        : effect === '规则'
-                          ? 'text-sky-300/90'
-                          : 'text-slate-600'
+                      effect === "规则(回退)"
+                        ? "text-amber-400/90"
+                        : effect === "规则"
+                          ? "text-sky-300/90"
+                          : "text-slate-600"
                     }`}
                   >
                     {effect}
@@ -837,7 +957,9 @@ function M1PredictionCard({
         <span>模型覆盖率 {fmtPct(m1?.coverage)}</span>
         <span>规则覆盖 {ruleCoverage} 桶</span>
         {m1?.manifest_hash && <span>模型 {m1.manifest_hash.slice(0, 8)}</span>}
-        {missingBuckets.length > 0 && <span>{missingBuckets.length} 个桶缺价格序列</span>}
+        {missingBuckets.length > 0 && (
+          <span>{missingBuckets.length} 个桶缺价格序列</span>
+        )}
         <span className="text-slate-600">
           模型预测仅用于展示（拦截命中率未达准入线）；实际拦截仍由规则基线执行，
           模型不可用时以规则基线为准。本节不产生开平仓决策。
@@ -859,8 +981,8 @@ export function EventReasoningPanel() {
     if (!silent) setLoading(true);
     try {
       const res = await fetch(
-        `/api/fundamental/event-reasoning${force ? '?force=1' : ''}`,
-        { cache: 'no-store' },
+        `/api/fundamental/event-reasoning${force ? "?force=1" : ""}`,
+        { cache: "no-store" },
       );
       const d: EventReasoningData = await res.json();
       setData(d);
@@ -881,7 +1003,7 @@ export function EventReasoningPanel() {
   useEffect(() => {
     if (!autoRefresh) return;
     const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') load(false, true);
+      if (document.visibilityState === "visible") load(false, true);
     }, 30_000);
     return () => clearInterval(timer);
   }, [autoRefresh, load]);
@@ -889,15 +1011,18 @@ export function EventReasoningPanel() {
   const current = data?.current;
   const history = data?.history || [];
   const shadowCloses = data?.shadow_closes || [];
-  const isSample = (data?.meta?.source || []).includes('sample_dev');
+  const isSample = (data?.meta?.source || []).includes("sample_dev");
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-sm font-bold text-slate-200">29 域事件驱动推理链路</h2>
+          <h2 className="text-sm font-bold text-slate-200">
+            29 域事件驱动推理链路
+          </h2>
           <p className="text-xs text-slate-500">
-            展示宏观事件 → 政策预期 → 实际利率 → 风险资产方向的推理链（chain_trace），便于核查推理是否合理。
+            展示宏观事件 → 政策预期 → 实际利率 →
+            风险资产方向的推理链（chain_trace），便于核查推理是否合理。
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -931,27 +1056,32 @@ export function EventReasoningPanel() {
         <>
           {/* 状态条 */}
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className={`px-2 py-0.5 rounded border ${stateColor(current?.state)}`}>
-              state: {current?.state || 'unknown'}
+            <span
+              className={`px-2 py-0.5 rounded border ${stateColor(current?.state)}`}
+            >
+              state: {current?.state || "unknown"}
             </span>
             <span className="px-2 py-0.5 rounded border border-slate-600/40 bg-slate-700/40 text-slate-300">
-              mode: {current?.mode || '—'}
+              mode: {current?.mode || "—"}
             </span>
             {current?.arbiter && (
               <span
                 className={`px-2 py-0.5 rounded border ${
                   current.arbiter.applied
-                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                    : 'border-slate-600/40 bg-slate-700/40 text-slate-400'
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                    : "border-slate-600/40 bg-slate-700/40 text-slate-400"
                 }`}
               >
-                arbiter: {current.arbiter.mode || '—'} · {current.arbiter.applied ? 'live' : 'shadow'}
-                {current.arbiter.killed ? ' · KILL' : ''}
+                arbiter: {current.arbiter.mode || "—"} ·{" "}
+                {current.arbiter.applied ? "live" : "shadow"}
+                {current.arbiter.killed ? " · KILL" : ""}
               </span>
             )}
             <span className="text-slate-500">
               数据: {fmtTime(current?.updated_at || data?.meta?.last_update)}
-              {lastRefresh ? ` · UI ${new Date(lastRefresh).toLocaleTimeString()}` : ''}
+              {lastRefresh
+                ? ` · UI ${new Date(lastRefresh).toLocaleTimeString()}`
+                : ""}
             </span>
             {isSample && (
               <span className="px-2 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-400">
@@ -959,7 +1089,9 @@ export function EventReasoningPanel() {
               </span>
             )}
             {current?.active_direction && (
-              <span className={`font-semibold ${directionColor(current.active_direction)}`}>
+              <span
+                className={`font-semibold ${directionColor(current.active_direction)}`}
+              >
                 active_direction: {current.active_direction}
               </span>
             )}
@@ -968,19 +1100,26 @@ export function EventReasoningPanel() {
           {/* 当前推理 */}
           {current ? (
             <>
-              <MacroCard macro={current.macro} label="当前推理（最新 VetoState）" />
-              <M1PredictionCard m1={current.m1} impacts={current.asset_impacts || []} />
+              <MacroCard
+                macro={current.macro}
+                label="当前推理（最新 VetoState）"
+              />
+              <M1PredictionCard
+                m1={current.m1}
+                impacts={current.asset_impacts || []}
+              />
               <AssetImpactBoard
                 impacts={current.asset_impacts || []}
                 arbiter={current.arbiter}
                 openBlockGlobal={current.open_block_global}
                 subSectorImpacts={current.sub_sector_impacts || []}
-                subSectorMode={current.sub_sector_mode || 'off'}
+                subSectorMode={current.sub_sector_mode || "off"}
               />
             </>
           ) : (
             <div className="rounded-lg border border-slate-700/50 bg-slate-800/30 p-3 text-xs text-slate-500">
-              无 VetoState 数据（29 域 runtime/event_veto_state.json 缺失或未运行）
+              无 VetoState 数据（29 域 runtime/event_veto_state.json
+              缺失或未运行）
             </div>
           )}
 
@@ -1003,29 +1142,48 @@ export function EventReasoningPanel() {
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <span className="text-slate-500 font-mono">{h.audit_id || '—'}</span>
-                          <span className="text-slate-400">{fmtTime(h.updated_at)}</span>
-                          <span className={`px-1.5 py-0.5 rounded border ${stateColor(h.state)}`}>
+                          <span className="text-slate-500 font-mono">
+                            {h.audit_id || "—"}
+                          </span>
+                          <span className="text-slate-400">
+                            {fmtTime(h.updated_at)}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded border ${stateColor(h.state)}`}
+                          >
                             {h.state}
                           </span>
                           {h.macro?.available ? (
-                            <span className={`font-semibold ${directionColor(h.macro.direction)}`}>
-                              {h.macro.event_type} · {h.macro.direction} · conf={fmtNum(h.macro.confidence)}
+                            <span
+                              className={`font-semibold ${directionColor(h.macro.direction)}`}
+                            >
+                              {h.macro.event_type} · {h.macro.direction} · conf=
+                              {fmtNum(h.macro.confidence)}
                             </span>
                           ) : (
-                            <span className="text-slate-500">macro unavailable</span>
+                            <span className="text-slate-500">
+                              macro unavailable
+                            </span>
                           )}
                         </div>
                         {h.macro?.chain_trace?.length > 0 && (
                           <button
-                            onClick={() => setExpanded((p) => ({ ...p, [key]: !p[key] }))}
+                            onClick={() =>
+                              setExpanded((p) => ({ ...p, [key]: !p[key] }))
+                            }
                             className="text-[11px] text-indigo-400 hover:text-indigo-300 shrink-0"
                           >
-                            {open ? '收起链路' : `展开链路 (${h.macro.chain_trace.length})`}
+                            {open
+                              ? "收起链路"
+                              : `展开链路 (${h.macro.chain_trace.length})`}
                           </button>
                         )}
                       </div>
-                      {h.reason && <div className="text-[11px] text-slate-500 mt-1">{h.reason}</div>}
+                      {h.reason && (
+                        <div className="text-[11px] text-slate-500 mt-1">
+                          {h.reason}
+                        </div>
+                      )}
                       {open && h.macro?.chain_trace?.length > 0 && (
                         <div className="mt-2">
                           <ChainTrace trace={h.macro.chain_trace} compact />
@@ -1049,10 +1207,13 @@ export function EventReasoningPanel() {
               </span>
             </div>
             <div className="text-[11px] text-slate-500 mb-2">
-              影子模式只枚举“本会平”的逆向持仓、不下单；反事实 PnL 为平仓后收益（&gt;0 表示平仓方向正确），仅供参考。
+              影子模式只枚举“本会平”的逆向持仓、不下单；反事实 PnL
+              为平仓后收益（&gt;0 表示平仓方向正确），仅供参考。
             </div>
             {shadowCloses.length === 0 ? (
-              <div className="text-xs text-slate-500 italic">无影子平仓记录</div>
+              <div className="text-xs text-slate-500 italic">
+                无影子平仓记录
+              </div>
             ) : (
               <div className="space-y-1.5">
                 {shadowCloses
@@ -1069,40 +1230,62 @@ export function EventReasoningPanel() {
                           <span className="text-[10px] px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-400">
                             影子
                           </span>
-                          <span className="font-mono text-slate-200">{s.symbol || '—'}</span>
-                          <span className={`font-semibold ${directionColor(s.pos_side)}`}>
-                            {s.pos_side || '—'}
+                          <span className="font-mono text-slate-200">
+                            {s.symbol || "—"}
                           </span>
-                          <span className="text-slate-400">{fmtTime(s.ts)}</span>
-                          <span className="text-slate-500">强度 {fmtNum(s.veto_strength)}</span>
-                          <span className="text-slate-500">距事件 {fmtNum(s.elapsed_h, 1)}h</span>
-                          {s.asset_class && <span className="text-slate-500">{s.asset_class}</span>}
+                          <span
+                            className={`font-semibold ${directionColor(s.pos_side)}`}
+                          >
+                            {s.pos_side || "—"}
+                          </span>
+                          <span className="text-slate-400">
+                            {fmtTime(s.ts)}
+                          </span>
+                          <span className="text-slate-500">
+                            强度 {fmtNum(s.veto_strength)}
+                          </span>
+                          <span className="text-slate-500">
+                            距事件 {fmtNum(s.elapsed_h, 1)}h
+                          </span>
+                          {s.asset_class && (
+                            <span className="text-slate-500">
+                              {s.asset_class}
+                            </span>
+                          )}
                         </div>
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-1.5 text-[11px]">
                           <div>
                             <span className="text-slate-500">qty </span>
-                            <span className="text-slate-200">{fmtNum(s.qty, 4)}</span>
+                            <span className="text-slate-200">
+                              {fmtNum(s.qty, 4)}
+                            </span>
                           </div>
                           <div>
                             <span className="text-slate-500">entry </span>
-                            <span className="text-slate-200">{fmtNum(s.entry_px, 4)}</span>
+                            <span className="text-slate-200">
+                              {fmtNum(s.entry_px, 4)}
+                            </span>
                           </div>
                           <div>
                             <span className="text-slate-500">24h价 </span>
-                            <span className="text-slate-200">{fmtNum(s.px_24h_later, 4)}</span>
+                            <span className="text-slate-200">
+                              {fmtNum(s.px_24h_later, 4)}
+                            </span>
                           </div>
                           <div>
                             <span className="text-slate-500">反事实PnL </span>
                             <span
                               className={
                                 pnl == null
-                                  ? 'text-slate-400'
+                                  ? "text-slate-400"
                                   : pnl > 0
-                                    ? 'text-emerald-400'
-                                    : 'text-red-400'
+                                    ? "text-emerald-400"
+                                    : "text-red-400"
                               }
                             >
-                              {pnl == null ? '待回填' : `${(pnl * 100).toFixed(2)}%`}
+                              {pnl == null
+                                ? "待回填"
+                                : `${(pnl * 100).toFixed(2)}%`}
                             </span>
                           </div>
                         </div>
