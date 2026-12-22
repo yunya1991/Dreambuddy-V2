@@ -71,20 +71,29 @@
 
 **当前限制**：`EVENT_SUB_SECTOR_MODE=off` 时 `sub_sector_impacts` 为空数组，页面自动停在 12 桶视图；子板块卡片需 P4 开启 shadow 后才能看到真实数据。
 
-### P4 · 回放与标定（shadow ≥14 天）
+### P4 · 回放与标定 — ⏭️ 用户决策跳过（2026-12-22）
 
-| 任务 | 验收 |
-|---|---|
-| P4-1 近 90 天事件 × 子板块回放，输出「拦截胜率 / 误拦率」 | 报表落 `runtime/`，每日更新 |
-| P4-2 与 12 桶基线对照（同事件，粗 vs 细） | 细分不劣于粗粒度：误拦率下降或持平 |
-| P4-3 用户评审回放报表 | 用户书面确认 |
+用户明确指示「直接实盘」，跳过 shadow 14 天回放。风险自担，保留 KILL 开关作为唯一回滚手段。
 
-### P5 · live（需用户显式批准）
+**代价与缓解**：
 
-| 任务 | 验收 |
-|---|---|
-| P5-1 `EVENT_SUB_SECTOR_MODE=live` + `ALLOW_LIVE` | 首日人工盯盘，22 拦截记录可回溯到 sub_sector target |
-| P5-2 KILL 演练 | `EVENT_SUB_SECTOR_KILL=1` 立即回退，审计保留 |
+- 未积累「细分 vs 粗粒度」的误拦率对照数据；首次真实事件触发时需人工复核审计；
+- 已保留 `EVENT_SUB_SECTOR_KILL=1` 即时回退；
+- 非美股事件已实测产出 0 target（`unregistered=12`），避免跨族误拦。
+
+### P5 · live — ✅ 2026-12-22 已上线
+
+| 任务 | 结果 | 状态 |
+|---|---|---|
+| 代码同步（本地 → GitHub → 云端快进） | 云端 HEAD = `601f68c82` | ✅ |
+| systemd 配置 `EVENT_SUB_SECTOR_MODE=live` | drop-in `70-sub-sector-live.conf` | ✅ |
+| 云端 gate 实跑 | `Result=success`，state schema 1.5、`mode=live` | ✅ |
+| 子板块产出 | `sub_sector_impacts=26`，`sub_sector_targets=0`（当前为加密新闻，美股无方向） | ✅ |
+| 门禁语义实测 | `NVDA long → EVENT_SUB_SECTOR_VETO_29`；`JPM long → None` | ✅ |
+| API 透传 | 云端 `sub_sector_mode=live`、`sub_impacts=26`、`asset_impacts=3` 不变 | ✅ |
+| 前端重建 | `Compiled successfully`，3001/3002 active，BUILD_ID 已更新 | ✅ |
+
+**回滚方式**：`EVENT_SUB_SECTOR_KILL=1` → `daemon-reload`（保留审计），或改 `70-sub-sector-live.conf` 为 `shadow`。
 
 ---
 
