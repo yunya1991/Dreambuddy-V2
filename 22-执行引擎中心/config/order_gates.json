@@ -5,7 +5,7 @@
     "event_opening_veto": {
       "enabled": true,
       "mode": "enforce",
-      "sources": ["50-nn"],
+      "sources": ["50-nn", "23-evolution"],
       "actions": ["open"]
     },
     "event_closing_guard": {
