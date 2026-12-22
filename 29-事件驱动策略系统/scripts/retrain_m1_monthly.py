@@ -46,7 +46,7 @@ from event_driven.m1_model import (  # noqa: E402
     predict_proba,
     train_m1,
 )
-from event_driven.veto_shadow import compare  # noqa: E402
+from event_driven.veto_shadow import block_stability, compare  # noqa: E402
 
 DEFAULT_SAMPLES = BASE_DIR / "ml_data" / "event_samples_365d_ev_micro.jsonl"
 DEFAULT_OUT = BASE_DIR / "models"
@@ -370,9 +370,10 @@ def _veto_records(test_rows: list[dict], probabilities: list[float], *, horizon:
 def _veto_gate(veto: Mapping[str, Any]) -> dict[str, Any]:
     """veto 级经济准入：**开仓（block）**与**平仓（close）**分档判定。
 
-    2026-12-02 口径（用户确认 A+C）：
+    2026-12-02 口径（用户确认 A+C），2026-12-23 增补分块稳定性：
         * 开仓档（block）是准入项：拦截笔数 ≥30、命中 ≥55%、误拦 ≤45%、
-          净收益为正、且净收益**优于规则**（按 ``net_after_cost`` 比较，经济含义更直接）；
+          净收益为正、净收益**优于规则**，且**尾部连续 3 个时间块**各自达标
+          （DIAGNOSIS-29-M1 §15：单点区间会被样本期单边行情骗过）；
           ``hit_rate`` 是否高于规则仅记录、不再阻断。
         * 平仓档（close）降为 **shadow-only**：只记录不阻断。平仓是后处理优化，
           需要更强模型单独验证，不得拖累开仓放行。
@@ -381,6 +382,7 @@ def _veto_gate(veto: Mapping[str, Any]) -> dict[str, Any]:
     rule_block = (policies.get("rule") or {}).get("block") or {}
     model_block = (policies.get("model") or {}).get("block") or {}
     model_close = (policies.get("model") or {}).get("close") or {}
+    block_stab = veto.get("block_stability") or {}
     close_evaluated = int(model_close.get("n") or 0) >= 10
 
     def _number(value: Any, default: float = float("-inf")) -> float:
@@ -396,6 +398,8 @@ def _veto_gate(veto: Mapping[str, Any]) -> dict[str, Any]:
         "model_block_net_positive": _number(model_block.get("net_after_cost")) > 0.0,
         "model_block_beats_rule_net": _number(model_block.get("net_after_cost"))
         > _number(rule_block.get("net_after_cost")),
+        # 分块稳定性：缺字段视为不达标（宁可继续关闸，不放宽）
+        "model_block_consecutive_blocks_ge_3": bool(block_stab.get("passed")),
     }
     # 仅记录：命中率是否高于规则（不作为准入条件）。
     hit_beats_rule = _number(model_block.get("hit_rate")) > _number(rule_block.get("hit_rate"))
@@ -429,6 +433,7 @@ def _veto_gate(veto: Mapping[str, Any]) -> dict[str, Any]:
             key: model_close.get(key)
             for key in ("n", "hit_rate", "false_block_rate", "net_after_cost")
         },
+        "block_stability": block_stab,
     }
 
 
@@ -497,7 +502,23 @@ def _evaluate_variants(
         metrics = evaluate_m1.evaluate_subset(test_rows, result, horizon=horizon)
         probabilities = predict_proba(result, test_rows)
         records = _veto_records(test_rows, probabilities, horizon=horizon)
-        metrics["veto"] = compare(records) if records else {"n_rows": 0}
+        if records:
+            # 分块稳定性需要时间升序：按 ts 同步重排 rows 与 probs 后再生成记录
+            pairs = sorted(
+                zip(test_rows, probabilities, strict=False),
+                key=lambda pair: str((pair[0] or {}).get("ts") or ""),
+            )
+            ordered = _veto_records(
+                [row for row, _ in pairs],
+                [prob for _, prob in pairs],
+                horizon=horizon,
+            )
+            metrics["veto"] = {
+                **compare(records),
+                "block_stability": block_stability(ordered),
+            }
+        else:
+            metrics["veto"] = {"n_rows": 0}
         out[name] = metrics
     return out
 

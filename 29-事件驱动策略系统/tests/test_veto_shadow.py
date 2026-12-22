@@ -99,3 +99,59 @@ def test_compare_empty_rows_is_safe():
     for policy in ("rule", "model", "both", "either"):
         assert out["policies"][policy]["block"]["n"] == 0
         assert out["policies"][policy]["close"]["n"] == 0
+
+
+def _block_records(count: int, *, hit: float, block_size: int = 30) -> list[dict]:
+    """构造 count 条记录：**每 block_size 条**内 hit 比例「拦对」（预测多头 + 价格上涨）。"""
+    rows: list[dict] = []
+    for start in range(0, count, block_size):
+        size = min(block_size, count - start)
+        win = int(round(size * hit))
+        for index in range(size):
+            rows.append(
+                _record(
+                    rule_direction="long",
+                    rule_strength=0.80,
+                    p_up=0.60,
+                    forward_return=0.01 if index < win else -0.01,
+                )
+            )
+    return rows
+
+
+def test_block_stability_passes_on_consecutive_tail_blocks():
+    from event_driven.veto_shadow import block_stability
+
+    rows = _block_records(180, hit=0.65)  # 6 块 × 30 条，每块 n=30 达标
+    report = block_stability(rows, blocks=6)
+    assert report["passed"] is True
+    assert report["consecutive_passed"] == 6
+    assert all(item["passed"] for item in report["per_block"])
+
+
+def test_block_stability_fails_when_tail_block_breaks():
+    from event_driven.veto_shadow import block_stability
+
+    # 前 4 块达标，尾部 2 块崩掉 → 尾部连续只算 0
+    rows = _block_records(120, hit=0.70) + _block_records(60, hit=0.30)
+    report = block_stability(rows, blocks=6)
+    assert report["passed"] is False
+    assert report["consecutive_passed"] == 0
+
+
+def test_block_stability_requires_three_consecutive_blocks():
+    from event_driven.veto_shadow import block_stability
+
+    # 仅最后 2 块达标（前面崩）→ 不满足连续 3 块
+    rows = _block_records(60, hit=0.30) + _block_records(60, hit=0.70)
+    report = block_stability(rows, blocks=4)
+    assert report["consecutive_passed"] == 2
+    assert report["passed"] is False
+
+
+def test_block_stability_empty_records_fails_closed():
+    from event_driven.veto_shadow import block_stability
+
+    report = block_stability([], blocks=6)
+    assert report["passed"] is False
+    assert report["consecutive_passed"] == 0

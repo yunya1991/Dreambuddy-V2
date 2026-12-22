@@ -527,3 +527,37 @@ OR 进来只会把整体拉回规则水平；AND 也不占优（0.4996，且覆�
    walk-forward + 独立留出期，并要求「连续 ≥3 块达标」才允许过线。
 4. 判对逻辑本身无需改动（已是绝对前瞻收益口径），本次未改任何阈值与准入，
    `live_allowed` 保持 false。
+
+## 16. 落实：准入改为「尾部连续 3 个时间块达标」（2026-12-23）
+
+§15 证明单点区间（valid 或 test 整体）会被样本期单边行情骗过，故把开仓准入从
+「单区间达标」升级为「分块稳定性达标」。
+
+### 口径
+
+| 项 | 值 |
+|---|---|
+| 分块方式 | 评估窗口（test 段）按 `ts` 升序等分为 `BLOCK_COUNT=6` 块 |
+| 单块达标 | `n≥30` 且 `hit≥0.55` 且 `false≤0.45` |
+| 整体达标 | **尾部连续** `BLOCK_REQUIRED_RUN=3` 块全部达标 |
+| 缺字段处理 | fail-closed（无 `block_stability` 视为不达标，继续关闸） |
+
+### 落地位置
+
+- `event_driven/veto_shadow.py::block_stability`：分块统计 + 尾部连跑计数，返回
+  `passed / consecutive_passed / per_block`；
+- `scripts/retrain_m1_monthly.py::_evaluate_variants`：按 `ts` 同步重排 rows 与 probs
+  后生成记录，产出 `veto.block_stability`；
+- `scripts/retrain_m1_monthly.py::_veto_gate`：新增检查
+  `model_block_consecutive_blocks_ge_3`，与既有`n/hit/false/net/beats_rule` 同为必要条件；
+  manifest `gate.veto_gate.block_stability` 留全量分块明细，便于审计。
+
+### 现状影响
+
+生产的 24h 通道在首块即不达标（`hit 0.4822 < 0.55`），故 `opening_gate` 继续为 `fail`、
+`shadow_allowed=false`、`live_allowed=false`，**生产行为无变化**。新增门槛只会在未来
+模型真正达标时，额外要求它「连续稳 3 块」，避免再次出现 §15 那种 valid 假过线。
+
+回归：`tests/test_veto_shadow.py`（4 个分块用例）、`tests/test_retrain_veto_gate.py`
+（新增「连续块不足」「缺字段 fail-closed」两例）与全量 veto/retrain/light_model 相关
+用例 112 项全部通过。
