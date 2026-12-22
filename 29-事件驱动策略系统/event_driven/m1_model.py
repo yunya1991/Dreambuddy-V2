@@ -27,6 +27,10 @@ from typing import Any, Iterable, Mapping, Sequence
 from .evidence_features import EVIDENCE_FEATURE_NAMES
 from .micro_features import MICRO_FEATURE_NAMES
 from .micro_features import NEUTRAL_VALUES as MICRO_NEUTRAL_VALUES
+from .shock_features import NEUTRAL_VALUES as SHOCK_NEUTRAL_VALUES
+from .shock_features import SHOCK_FEATURE_NAMES
+from .source_features import NEUTRAL_VALUES as SOURCE_NEUTRAL_VALUES
+from .source_features import SOURCE_FEATURE_NAMES
 
 __all__ = [
     "CALIBRATOR_FILE",
@@ -35,6 +39,8 @@ __all__ = [
     "FEATURE_NAMES",
     "MIN_EVENTS",
     "SHADOW_BRIER_GAIN",
+    "SHOCK_FEATURE_NAMES",
+    "SOURCE_FEATURE_NAMES",
     "VOCAB_FILE",
     "IsotonicCalibrator",
     "build_feature_rows",
@@ -151,6 +157,10 @@ def build_feature_rows(
         evidence = raw_evidence if isinstance(raw_evidence, Mapping) else {}
         raw_micro = row.get("micro_features")
         micro = raw_micro if isinstance(raw_micro, Mapping) else {}
+        raw_source = row.get("source_features")
+        source = raw_source if isinstance(raw_source, Mapping) else {}
+        raw_shock = row.get("shock_features")
+        shock = raw_shock if isinstance(raw_shock, Mapping) else {}
         features.append(
             {
                 "matrix_score": _to_float(row.get("matrix_score")),
@@ -180,6 +190,16 @@ def build_feature_rows(
                 **{
                     name: _to_float(micro.get(name, MICRO_NEUTRAL_VALUES.get(name, 0.0)))
                     for name in MICRO_FEATURE_NAMES
+                },
+                # P1 候选特征：来源门四维 + 即时冲击。是否进 ``FEATURE_NAMES``
+                # 由 scripts/experiments/exp_gain_p1_features.py 消融决定。
+                **{
+                    name: _to_float(source.get(name, SOURCE_NEUTRAL_VALUES.get(name, 0.0)))
+                    for name in SOURCE_FEATURE_NAMES
+                },
+                **{
+                    name: _to_float(shock.get(name, SHOCK_NEUTRAL_VALUES.get(name, 0.0)))
+                    for name in SHOCK_FEATURE_NAMES
                 },
             }
         )
@@ -260,8 +280,20 @@ _EXCESS_LABEL_KEYS: dict[str, tuple[str, ...]] = {
 }
 
 
+_EXCESS_CONFIRM_LABEL_KEYS: dict[str, tuple[str, ...]] = {
+    "24h": ("forward_return_excess_confirm_24h",),
+    "4h": ("forward_return_excess_confirm_4h",),
+}
+_LABEL_TABLES: dict[str, dict[str, tuple[str, ...]]] = {
+    "raw": _LABEL_KEYS,
+    "excess": _EXCESS_LABEL_KEYS,
+    # 决策时点 = entry bar 收盘（G1 契约）时用；标签与即时冲击特征不重叠。
+    "excess_confirm": _EXCESS_CONFIRM_LABEL_KEYS,
+}
+
+
 def _label_keys(horizon: str = LABEL_HORIZON, label_mode: str = "raw") -> tuple[str, ...]:
-    table = _EXCESS_LABEL_KEYS if str(label_mode) == "excess" else _LABEL_KEYS
+    table = _LABEL_TABLES.get(str(label_mode)) or _LABEL_KEYS
     return table.get(horizon, table[LABEL_HORIZON])
 
 

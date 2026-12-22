@@ -40,6 +40,8 @@ from .event_consistency import (
     type_polarity_consistency,
 )
 from .event_tag import compute_credibility
+from .shock_features import extract_shock_features
+from .source_features import extract_source_features
 from .stat_baseline import compute_stat_score
 
 __all__ = [
@@ -444,12 +446,19 @@ _EXCESS_SOURCES: dict[str, tuple[str, ...]] = {
     "4h": ("forward_return_4h",),
     "24h": ("forward_return_24h", "forward_return"),
 }
+# 决策时点 = entry bar 收盘（G1 契约）时，标签必须从 entry_ts 起算，
+# 否则「即时冲击特征窗口」会落在「标签窗口」内，形成自我实现的重叠。
+_EXCESS_CONFIRM_SOURCES: dict[str, tuple[str, ...]] = {
+    "4h": ("forward_return_confirm_4h",),
+    "24h": ("forward_return_confirm_24h", "forward_return_confirm"),
+}
 
 
 def attach_excess_labels(
     samples: list[dict],
     *,
     min_group: int = 3,
+    source_mode: str = "return",
 ) -> dict[str, int]:
     """为样本附加同期 leave-one-out 超额收益标签。
 
@@ -462,13 +471,17 @@ def attach_excess_labels(
     * ``same_day``：同 ts 日期 + 同 asset_class，组内 n>=``min_group``+1；
     * ``all_period``：该 asset_class 全期均值（兜底）。
 
-    写出 ``forward_return_excess_{tag}``。只读 samples 并原地补充，返回各口径计数。
+    写出 ``forward_return_excess_{tag}``（``source_mode="confirm"`` 时写
+    ``forward_return_excess_confirm_{tag}``，标签从 entry bar 收盘起算）。
+    只读 samples 并原地补充，返回各口径计数。
     """
     import collections
     import statistics
 
     counts: dict[str, int] = collections.Counter()
-    for tag, keys in _EXCESS_SOURCES.items():
+    table = _EXCESS_CONFIRM_SOURCES if str(source_mode) == "confirm" else _EXCESS_SOURCES
+    suffix = "_confirm" if str(source_mode) == "confirm" else ""
+    for tag, keys in table.items():
         values: list[float | None] = []
         assets: list[str] = []
         hours: list[str] = []
@@ -511,8 +524,8 @@ def attach_excess_labels(
             else:
                 base = mean_all.get(assets[index], 0.0)
                 kind = "all_period"
-            row[f"forward_return_excess_{tag}"] = round(value - base, 8)
-            row[f"excess_base_kind_{tag}"] = kind
+            row[f"forward_return_excess{suffix}_{tag}"] = round(value - base, 8)
+            row[f"excess_base_kind{suffix}_{tag}"] = kind
             counts[kind] += 1
     return dict(counts)
 
@@ -644,6 +657,10 @@ def build_samples(
                 _tag(hours): entry_forward_return(series, t0, hours)[0] for hours in requested
             }
             price_features = trailing_features(series, t0)
+            # P1：来源门四维（事件自身字段）+ 即时冲击（t0 后首根 bar，决策时点=entry bar 收盘）。
+            # 成交量序列与收盘序列不同粒度，量比暂不接入（shk_vol_ratio 落中性 1.0）。
+            source_features = extract_source_features(event)
+            shock_features = extract_shock_features(series, t0)
 
             key = (event_type, bucket)
             prior = history.get(key, [])
@@ -698,6 +715,8 @@ def build_samples(
                 "title": title[:80],
                 "importance": event.get("importance"),
                 "features": price_features,
+                "source_features": source_features,
+                "shock_features": shock_features,
             }
             # 来源门字段透传（仅存在时写入，保持旧样本形状兼容）。
             for field in ("actor", "credibility", "source_count"):

@@ -71,8 +71,9 @@ def test_feature_rows_are_numeric_and_complete():
     assert rows
     names = _mod().FEATURE_NAMES
     for row in rows:
-        assert set(row) == set(names)
-        assert all(isinstance(row[name], (int, float)) for name in names)
+        # 入模特征必须齐备；P1 候选（来源门/即时冲击）也会一并产出，供消融按名取列。
+        assert set(names) <= set(row)
+        assert all(isinstance(row[name], (int, float)) for name in row)
 
 
 def test_event_level_split_has_no_leakage():

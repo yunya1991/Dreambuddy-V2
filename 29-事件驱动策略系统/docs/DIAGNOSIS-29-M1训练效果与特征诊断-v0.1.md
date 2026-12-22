@@ -201,7 +201,70 @@ vol20 7 | mom20 7
 
 生产行为未变：`live_allowed=false`，交易仍走 M0/规则层，无风险暴露。
 
-## 8. 复现方式
+## 8. P1 实验结果（2026-12-22，来源门四维 + 即时冲击）
+
+消融脚本：`scripts/experiments/exp_gain_p1_features.py`（4 个扩张窗口 55/70/85/100%，
+embargo 5 天，`label_mode=excess`，`calibrator=platt`，逐窗口对比 base/source/shock/both）。
+产物：`ml_data/experiments/gain_p1_{24h,4h}_excess.json`。
+
+### 8.1 24h 通道（5161 行）
+
+| 组 | Δimprovement 均值 | Δedge_vs_base 均值 | 更优窗口 | 纳入 |
+|---|---|---|---|---|
+| `source`（四维） | +0.000248 | +0.000361 | 2/4 | ❌ |
+| `shock`（即时冲击） | -0.001705 | -0.002683 | 2/4 | ❌ |
+| `both` | +0.001738 | +0.002753 | 1/4 | ❌ |
+
+### 8.2 4h 通道
+
+| 组 | Δimprovement 均值 | Δedge_vs_base 均值 | 更优窗口 | 纳入 |
+|---|---|---|---|---|
+| `source` | +0.002041 | +0.003398 | 3/4 | 规则过线但幅度仅 0.2% |
+| `shock` | -0.000658 | -0.000292 | 2/4 | ❌ |
+| `both` | -0.003445 | -0.004882 | 2/4 | ❌ |
+
+`source` 在两个通道结论相反（24h 2/4 vs 4h 3/4），属不稳定信号，不构成纳入依据。
+
+### 8.3 为什么来源门四维没有增量（测出来的原因）
+
+| 候选列 | 取值分布 | 与现有特征最大 \|r\| | 判断 |
+|---|---|---|---|
+| `src_importance` | 仅 40/80 两档 | **1.000 vs `event_importance`** | **完全重复**，已在 43 维内 |
+| `src_source_count_log` | 5139/5161 都是 1（std=0.031） | 0.054 | 近常量，无信息 |
+| `src_credibility` | 4 档，61.9% 覆盖 | 0.570 vs `event_type_code` | 与事件类型共线 |
+| `src_actor_known` | 61.9% 覆盖 | 0.595 vs `event_type_code` | 与事件类型共线 |
+
+与 2026-12-01 的 `exp_gain_event_tag` 结论一致：**actor 系字段本质是 event_type 的影子**。
+来源门真正的新信息（importance）早已以 `event_importance` 入模，重复喂入只会稀释特征空间。
+
+### 8.4 即时冲击：方向性信号强，但当前不可部署
+
+* **单变量预检**（2008 行）：事件后首根 bar 收盘涨跌 ≥+0.5% 的样本续涨率 67.2%，
+  ≤-0.5% 仅 39.3%，横盘 53.5%（28pp 分离）。⚠️ 该口径下首根 bar 落在 24h 标签窗口内，
+  含自我实现成分，**不能作为结论**，只说明值得在干净口径下复测。
+* **本地覆盖率只有 2.7%**：本地 klines 多为日线（BTC 1H 约 1 年、XAU/NVDA 1H 仅 3 个月），
+  首根 bar 距事件常 >2h，按 `shock_features.MAX_LAG_H=2h` 判定为不可用。
+  因此本地的 `shock` 组消融只在 139 行上生效，结论无效。
+* **三个部署前置（缺一不可）**：
+  1. **决策时点必须改到 entry bar 收盘**。现网 `run.py --interval 60` 每 60s 轮询，
+     新闻到达时首根 1H bar 尚未收盘，线上拿不到 `shk_*` → 训练/服务偏斜；
+  2. **标签必须切 entry 起算**（`forward_return_confirm_*`）。已新增
+     `attach_excess_labels(source_mode="confirm")` 与 `label_mode="excess_confirm"`，
+     否则「特征窗口 ⊂ 标签窗口」形成重叠；
+  3. 消融需在**有小时线序列的环境（云端）**重跑，本地日线数据无法评估。
+* **量比未接入**：样本管线只携带收盘序列；有成交量的桶（BTC/DOGE/NVDA/SPY/XAU）
+  为日线口径，且与已有 `mv_volume_ratio` 语义重复，不新增同源特征。
+
+### 8.5 已落地的代码（未入模）
+
+* `event_driven/source_features.py`：四维抽取 + 桶内聚合（线上 `track.event_meta` 侧可复用）；
+* `event_driven/shock_features.py`：`shk_bar_return` / `shk_above_ma` / `shk_entry_lag_h`，
+  超出 `max_lag_h` 即整组中性；
+* `abc_sample_builder.build_samples` 已把 `source_features` / `shock_features` 写进样本行；
+* `m1_model.build_feature_rows` 会产出这两组列，但**未进 `FEATURE_NAMES`**，
+  即当前模型口径不变（消融通过后再并入）。
+
+## 9. 复现方式
 
 ```bash
 # 训练指标（云端）
@@ -215,4 +278,8 @@ python3 29-事件驱动策略系统/scripts/recompute_excess_labels.py \
 
 # 特征重要度
 python3 -c "import re,json; t=open('models/event_model_v1.txt').read(); print(t.split('feature_importances:')[-1][:1200])"
+
+# P1 特征消融（来源门四维 + 即时冲击）
+cd 29-事件驱动策略系统 && python3 scripts/experiments/exp_gain_p1_features.py \
+  --label-horizon 24h --label-mode excess
 ```
