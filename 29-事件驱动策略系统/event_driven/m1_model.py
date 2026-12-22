@@ -203,6 +203,11 @@ def build_feature_rows(
                 },
             }
         )
+        # P2 候选派生列：z 分数三元（价格 z score / 周期 z score / 周期分位）合并为一维。
+        # 是否入模由 scripts/experiments/exp_p2_prune_features.py 消融决定。
+        features[-1]["z_consensus"] = round(
+            (features[-1]["zscore"] + features[-1]["ev_zscore"]) / 2.0, 6
+        )
     return features
 
 
