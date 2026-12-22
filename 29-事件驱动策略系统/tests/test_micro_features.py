@@ -32,11 +32,16 @@ def test_feature_names_are_stable_and_append_only():
     assert MICRO_FEATURE_NAMES[:4] == (
         "mv_volume_ratio",
         "mv_atr_compress",
-        "mv_cycle_pos",
         "mv_rebound_5d",
+        "mv_ma200_dist",
     )
     assert MICRO_FEATURE_NAMES[-1] == "mv_available_n"
     assert set(NEUTRAL_VALUES) == set(MICRO_FEATURE_NAMES)
+    # P2 已删除 4 个零增益维度（重要度长期为 0 且覆盖差），不得回流。
+    assert not (
+        {"mv_cycle_pos", "mv_oi_change", "mv_long_short", "mv_vol_regime"}
+        & set(MICRO_FEATURE_NAMES)
+    )
 
 
 def test_missing_bars_return_neutral_values():
@@ -44,7 +49,7 @@ def test_missing_bars_return_neutral_values():
     features = builder.features("crypto_l1l2", START)
     assert set(features) == set(MICRO_FEATURE_NAMES)
     assert features["mv_volume_ratio"] == 1.0
-    assert features["mv_cycle_pos"] == 0.5
+    assert features["mv_rebound_5d"] == 0.5
     assert features["mv_available_n"] == 0.0
 
 
@@ -80,9 +85,7 @@ def test_trend_regime_and_ma200_for_uptrend():
 
 def test_aux_series_only_applied_to_crypto_l1l2():
     funding = [(START + timedelta(days=index), float(index)) for index in range(40)]
-    oi = [(START + timedelta(days=index), 100.0 + index) for index in range(40)]
-    long_short = [(START + timedelta(days=index), 1.0 + index / 100.0) for index in range(120)]
-    aux = CryptoAuxSeries(funding=funding, open_interest=oi, long_short=long_short)
+    aux = CryptoAuxSeries(funding=funding)
     closes = [100.0 + index for index in range(260)]
     bars = _bars(closes, volumes=[100.0] * len(closes))
     builder = MicroFeatureBuilder({"crypto_l1l2": bars, "us_stock": bars}, aux=aux)
@@ -90,10 +93,9 @@ def test_aux_series_only_applied_to_crypto_l1l2():
 
     crypto = builder.features_with_provenance("crypto_l1l2", t0)
     stock = builder.features_with_provenance("us_stock", t0)
-    assert {"mv_funding_z", "mv_oi_change", "mv_long_short"} <= crypto[1]
-    assert not ({"mv_funding_z", "mv_oi_change", "mv_long_short"} & stock[1])
+    assert "mv_funding_z" in crypto[1]
+    assert "mv_funding_z" not in stock[1]
     assert stock[0]["mv_funding_z"] == 0.0
-    assert stock[0]["mv_long_short"] == 0.5
 
 
 def test_event_decay_from_prior_same_type_event():

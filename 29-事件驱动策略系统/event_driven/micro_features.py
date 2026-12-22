@@ -5,17 +5,18 @@
 
     mv_volume_ratio   当日量 / 20 日均量（缩量 <0.8 / 放量 >1.5）
     mv_atr_compress   ATR(5)/ATR(20)（<1 收窄=洗盘 / >1 放大=真弱势）
-    mv_cycle_pos      365d 区间位置 [0,1]（低位洗盘更可能）
     mv_rebound_5d     5d 反弹比例 [0,1]
     mv_ma200_dist     收盘 / MA200 - 1（日线趋势在长期均线上下）
     mv_rsi14          RSI(14)/100（日线趋势强弱）
     mv_funding_z      资金费率 30 期 zscore（仅 BTC 代理，其他桶中性 0）
-    mv_oi_change      持仓量 7 日变化率（仅 BTC 代理）
-    mv_long_short     多空比 90 期分位 [0,1]（仅 BTC 代理，中性 0.5）
-    mv_vol_regime     波动 regime：20d 波动在近 252d 的分位 [0,1]
     mv_trend_regime   趋势 regime：+1 多头排列 / -1 空头排列 / 0 过渡
     mv_event_decay    同类事件时间衰减 exp(-距上次同类事件天数/5)
     mv_available_n    本行实际可得的微观特征条数（缺失度信号）
+
+P2 降冗余（2026-12-23）删除 4 维，均因特征重要度长期为 0 且数据覆盖差：
+``mv_cycle_pos``（365d 区间位置）、``mv_oi_change`` / ``mv_long_short``（仅 BTC 代理）、
+``mv_vol_regime``（与 ``mv_atr_compress`` 共线）。云端对照消融 39 维 vs 43 维
+Δimprovement +0.000027（相对 +0.003%），即零损失（``exp_p2_prune_features.py``）。
 
 硬约束：
     * 严格 as_of：所有 bar/序列一律 ``ts <= t0``，事件后的数据不可见；
@@ -50,14 +51,10 @@ __all__ = [
 MICRO_FEATURE_NAMES: tuple[str, ...] = (
     "mv_volume_ratio",
     "mv_atr_compress",
-    "mv_cycle_pos",
     "mv_rebound_5d",
     "mv_ma200_dist",
     "mv_rsi14",
     "mv_funding_z",
-    "mv_oi_change",
-    "mv_long_short",
-    "mv_vol_regime",
     "mv_trend_regime",
     "mv_event_decay",
     "mv_available_n",
@@ -67,20 +64,16 @@ MICRO_FEATURE_NAMES: tuple[str, ...] = (
 NEUTRAL_VALUES: dict[str, float] = {
     "mv_volume_ratio": 1.0,
     "mv_atr_compress": 1.0,
-    "mv_cycle_pos": 0.5,
     "mv_rebound_5d": 0.5,
     "mv_ma200_dist": 0.0,
     "mv_rsi14": 0.5,
     "mv_funding_z": 0.0,
-    "mv_oi_change": 0.0,
-    "mv_long_short": 0.5,
-    "mv_vol_regime": 0.5,
     "mv_trend_regime": 0.0,
     "mv_event_decay": 0.0,
     "mv_available_n": 0.0,
 }
 
-# 资金费率 / 多空比 / 持仓量仅覆盖 BTCUSDT 聚合口径。
+# 资金费率仅覆盖 BTCUSDT 聚合口径（P2 后持仓量/多空比已删除）。
 AUX_BUCKET = "crypto_l1l2"
 
 _DB_PATH = Path(__file__).resolve().parents[2] / "19-数据访问层" / "data" / "dreambuddy_core.db"
@@ -90,7 +83,6 @@ Bar = tuple[datetime, float, float, float, float, float | None]
 
 ATR_WINDOW = 20
 RSI_WINDOW = 14
-REGIME_WINDOW = 252
 EVENT_DECAY_HALF_LIFE_D = 5.0
 
 
@@ -235,20 +227,18 @@ class _Prepared:
 
 
 class CryptoAuxSeries:
-    """BTCUSDT 聚合的资金费率 / 持仓量 / 多空比序列（严格 as_of 截断）。"""
+    """BTCUSDT 聚合的资金费率序列（严格 as_of 截断）。
+
+    P2 之后只保留 ``mv_funding_z`` 一个消费者；持仓量 / 多空比因覆盖仅 BTC 代理
+    且特征重要度为 0 已删除（对应序列不再加载，减少两次 DB 查询）。
+    """
 
     def __init__(
         self,
         funding: Sequence[tuple[datetime, float]] = (),
-        open_interest: Sequence[tuple[datetime, float]] = (),
-        long_short: Sequence[tuple[datetime, float]] = (),
     ) -> None:
         self._funding = sorted(funding, key=lambda item: item[0])
-        self._oi = sorted(open_interest, key=lambda item: item[0])
-        self._ls = sorted(long_short, key=lambda item: item[0])
         self._funding_times = [item[0] for item in self._funding]
-        self._oi_times = [item[0] for item in self._oi]
-        self._ls_times = [item[0] for item in self._ls]
 
     @staticmethod
     def _tail(
@@ -268,16 +258,6 @@ class CryptoAuxSeries:
             out["mv_funding_z"] = (
                 0.0 if std <= 1e-12 else _clamp((funding[-1] - mean) / std, -10.0, 10.0)
             )
-
-        oi = self._tail(self._oi, self._oi_times, t0)
-        if len(oi) >= 8 and oi[-8] > 0:
-            out["mv_oi_change"] = _clamp((oi[-1] - oi[-8]) / oi[-8], -1.0, 1.0)
-
-        long_short = self._tail(self._ls, self._ls_times, t0)[-90:]
-        if len(long_short) >= 20:
-            rank = _percentile_rank(long_short, long_short[-1])
-            if rank is not None:
-                out["mv_long_short"] = _clamp(rank, 0.0, 1.0)
         return out
 
 
@@ -319,8 +299,6 @@ def load_aux_series(db_path: str | Path | None = None) -> CryptoAuxSeries:
 
     return CryptoAuxSeries(
         funding=_read("funding_rate", "funding_rate_pct"),
-        open_interest=_read("open_interest", "open_interest_value_binance"),
-        long_short=_read("long_short_ratio", "long_short_ratio_top"),
     )
 
 
@@ -417,14 +395,6 @@ class MicroFeatureBuilder:
                 values["mv_atr_compress"] = float(atr5 / atr20)
                 provided.add("mv_atr_compress")
 
-        window = prepared.close[max(0, index - 364) : index + 1]
-        if window:
-            low = min(window)
-            high = max(window)
-            if high > low:
-                values["mv_cycle_pos"] = _clamp((close - low) / (high - low), 0.0, 1.0)
-                provided.add("mv_cycle_pos")
-
         recent = prepared.close[max(0, index - 4) : index + 1]
         if len(recent) >= 2:
             low = min(recent)
@@ -437,18 +407,6 @@ class MicroFeatureBuilder:
         if ma200:
             values["mv_ma200_dist"] = float(close / ma200 - 1.0)
             provided.add("mv_ma200_dist")
-
-        vol20 = prepared.vol20[index]
-        if vol20 is not None:
-            history = [
-                value
-                for value in prepared.vol20[max(0, index - REGIME_WINDOW + 1) : index + 1]
-                if value is not None
-            ]
-            rank = _percentile_rank(history, vol20)
-            if rank is not None and len(history) >= 60:
-                values["mv_vol_regime"] = _clamp(rank, 0.0, 1.0)
-                provided.add("mv_vol_regime")
 
         ma50 = prepared.ma50[index]
         if ma200 and ma50:

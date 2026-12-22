@@ -108,8 +108,9 @@ vol20 7 | mom20 7
 **P0 完成判据**：`edge_vs_base > 0` 且 `hit_rate(test) ≥ 0.52`；
 未达标则维持 `live_allowed=false`，不进入 shadow。
 
-**执行状态（2026-12-22）**：P0、P3 已完成并生产生效；**P1 已实测关闭**（两组特征在本地与云端
-24h 通道 Δimprovement 均 ≤0，4h/entry 通道样本不足，详见 §8），下一步转 P2 降冗余。
+**执行状态（2026-12-23）**：P0、P3 已完成并生产生效；**P1 已实测关闭**（两组特征在本地与
+云端 24h 通道 Δimprovement 均 ≤0，4h/entry 通道样本不足，详见 §8）；**P2 已落地 drop4**
+（43 → 39 维，零损失，详见 §9）。
 
 ## 6. P0 实验结果（2026-12-22，raw vs excess 对照）
 
@@ -273,7 +274,52 @@ embargo 5 天，`label_mode=excess`，`calibrator=platt`，逐窗口对比 base/
 * `m1_model.build_feature_rows` 会产出这两组列，但**未进 `FEATURE_NAMES`**，
   即当前模型口径不变（消融通过后再并入）。
 
-## 9. 复现方式
+## 9. P2 降冗余结果（2026-12-23，已落地 drop4）
+
+脚本：`scripts/experiments/exp_p2_prune_features.py`；云端 365d 4568 行 / 1126 事件，
+24h excess + platt，4 窗口。基准 `base`：improvement=0.8542、Brier(cal)=0.09162。
+
+| 变体 | 维数 | Δimprovement | 更优窗口 | 判断 |
+|---|---|---|---|---|
+| `drop4`（删 4 个零增益） | 39 | +0.000027 | 2/4 | **落地**（零损失） |
+| `drop_pct`（删 ev_percentile） | 42 | -0.000002 | 2/4 | 不落地 |
+| `merge_z`（z 双口径→z_consensus） | 42 | +0.000076 | 3/4 | 不落地（幅度仅 0.009%） |
+| `merge`（pct+z 全并） | 41 | -0.000531 | 2/4 | 不落地 |
+| `both`（全叠加） | 37 | -0.000414 | 2/4 | 不落地 |
+
+**判据口径**：新增特征要求 Δ>0（P1 口径）；**降维**要求「不显著变差」，因此 `drop4`
+的 +0.003%（相对）视为零损失并落地，其余变体均为负或收益不足以抵消风险，不落地。
+
+### 9.1 7 路「同源」实际只有一对真重复
+
+| 关系 | \|r\| | 结论 |
+|---|---|---|
+| `ev_zscore` ↔ `ev_percentile` | 0.974 | 同一变量两种刻度（z / 0-100 分位） |
+| `zscore` ↔ `ev_zscore` | 0.551 | 弱共线，不足以合并 |
+| `ev_x_matrix_corr` ↔ 其他 | ≤0.21 | 它是**相关性聚合**，不是方向量，与本组不同源 |
+
+因此「合并 7 路」在数据上不成立；`merge` 组的负增益就来自强行合并了本该独立的 z 双口径。
+
+### 9.2 单变量信号（云端 4568 行，24h excess）
+
+`ev_x_matrix_corr` +0.113 > `mv_vol_regime` +0.109 > `ev_x_dir_score` -0.086 >
+`ev_percentile` -0.081 > `ev_zscore` -0.077 > `matrix_score` -0.000 > `stat_score` -0.005。
+
+注意：被列为「零增益」的 `mv_vol_regime` 单变量 r 并不弱（+0.109），它的特征重要度为 0
+是被 `mv_atr_compress` 遮蔽；但删除后整体指标不降，说明这份信息已被覆盖，可以删。
+
+### 9.3 已落地改动
+
+* `micro_features.MICRO_FEATURE_NAMES` 13 → 9 维（删 `mv_cycle_pos` / `mv_oi_change` /
+  `mv_long_short` / `mv_vol_regime`），`FEATURE_NAMES` 43 → 39；
+* 同步删除持仓量 / 多空比序列加载（`CryptoAuxSeries` 只留资金费率，减少 2 次 DB 查询）
+  与 `REGIME_WINDOW` 常量；
+* `mv_available_n` 上限随之 13 → 9（按 `provided` 实际计数，语义不变）；
+* 单测：`test_micro_features` 更新为「P2 删除项不得回流」；
+* **生产模型需重训后才生效**（旧 booster 特征数与新 FEATURE_NAMES 不一致会维度报错），
+  因此按「pull → 重训 → 重启」顺序发布。
+
+## 10. 复现方式
 
 ```bash
 # 训练指标（云端）
@@ -291,6 +337,10 @@ python3 -c "import re,json; t=open('models/event_model_v1.txt').read(); print(t.
 # P1 特征消融（来源门四维 + 即时冲击）
 cd 29-事件驱动策略系统 && python3 scripts/experiments/exp_gain_p1_features.py \
   --label-horizon 24h --label-mode excess
+
+# P2 降冗余消融（删零增益 + 合并同源）
+python3 scripts/experiments/exp_p2_prune_features.py \
+  --samples /tmp/p1_samples_365d.jsonl --label-horizon 24h
 
 # 云端口径（须用 venv-trading，系统 python3 无 lightgbm）
 ssh ubuntu@43.160.201.117 'cd /home/luke/dreambuddy/29-事件驱动策略系统 && \
