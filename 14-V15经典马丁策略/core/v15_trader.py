@@ -4589,6 +4589,26 @@ def reconcile_positions_with_exchange(client, state, tag="trader"):
     for coin in state_positions & exchange_pos_keys:
         p = exchange_positions[coin]
         pos = state["positions"][coin]
+        # 持仓量/均价以交易所为准（外部平仓后遗留网格单成交会造成 state 与交易所漂移）
+        ex_sz = float(p.get("pos") or 0)
+        ex_avg = float(p.get("avg_px") or 0)
+        st_sz = float(pos.get("sz") or 0)
+        st_entry = float(pos.get("entry_price") or 0)
+        sz_drift = abs(ex_sz - st_sz) > max(1e-9, st_sz * 1e-6)
+        px_drift = st_entry > 0 and ex_avg > 0 and abs(ex_avg - st_entry) / st_entry > 0.001
+        if sz_drift or px_drift:
+            _log(
+                f"[{coin}] 持仓修正(对账-{tag}): state sz={st_sz} entry={st_entry:.4f} → "
+                f"交易所 sz={ex_sz} entry={ex_avg:.4f}"
+            )
+            pos["sz"] = ex_sz
+            if ex_avg > 0:
+                pos["entry_price"] = ex_avg
+                pos["open_price"] = ex_avg
+            pos["notional_usd"] = float(p.get("notional_usd") or 0) or (
+                ex_sz * float(pos.get("ct_val") or 1.0) * ex_avg
+            )
+            _NET_PNL_CACHE.pop(coin, None)
         pos["current_price"] = p.get("mark_px", 0)
         pos["unrealized_pnl"] = p.get("upl", 0)
         pos["upl_ratio"] = p.get("upl_ratio", 0)
