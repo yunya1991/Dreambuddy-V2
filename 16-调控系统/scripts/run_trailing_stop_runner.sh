@@ -38,7 +38,7 @@ fi
 
 # 核心模块 + 执行器依赖的 V15 lib（okx_client）
 export PYTHONPATH="${CTRL_DIR}/core:${CTRL_DIR}/scripts:${REPO_ROOT}/14-V15经典马丁策略/lib${PYTHONPATH:+:${PYTHONPATH}}"
-export EXIT_MODE="${EXIT_MODE:-real}"
+export EXIT_MODE="${EXIT_MODE:-dry_run}"
 
 PYTHON_BIN="${PYTHON_BIN:-$(command -v python3)}"
 if [ -z "${PYTHON_BIN}" ]; then
@@ -46,11 +46,12 @@ if [ -z "${PYTHON_BIN}" ]; then
     exit 1
 fi
 
-# 无参 → 常驻实盘；有参 → 原样透传（支持 --once --dry-run 冒烟）
+# 无参 → 常驻模拟（2026-12-22 用户决定：本机不再以 real 模式平 V15 仓位，
+#   以免 20% 有效盈利的移动止盈绕过 V15 自身的 4%~8% 净盈利止盈；有参 → 原样透传）
 if [ "$#" -gt 0 ]; then
     ARGS=("$@")
 else
-    ARGS=(--real --interval "${TRAILING_INTERVAL:-300}")
+    ARGS=(--dry-run --interval "${TRAILING_INTERVAL:-300}")
 fi
 
 exec "${PYTHON_BIN}" "${SCRIPT_DIR}/trailing_stop_runner.py" "${ARGS[@]}"
