@@ -561,3 +561,28 @@ OR 进来只会把整体拉回规则水平；AND 也不占优（0.4996，且覆�
 回归：`tests/test_veto_shadow.py`（4 个分块用例）、`tests/test_retrain_veto_gate.py`
 （新增「连续块不足」「缺字段 fail-closed」两例）与全量 veto/retrain/light_model 相关
 用例 112 项全部通过。
+
+### 16.1 云端 dry-run 实测（2026-12-23，24h，selected=micro）
+
+```
+gate: shadow_allowed=False live_allowed=False g2_mode=valid opening=fail closing=shadow_only
+veto_checks: n_ge_30=True hit_ge_0.55=False false_le_0.45=False net_positive=True
+             beats_rule_net=True consecutive_blocks_ge_3=False
+block_stability: passed=False consecutive=0/3 blocks=6
+  block0 n=185 hit=0.6000 false=0.4000 passed=True
+  block1 n=189 hit=0.5238 false=0.4762 passed=False
+  block2 n=219 hit=0.5936 false=0.4064 passed=True
+  block3 n=219 hit=0.3607 false=0.6393 passed=False
+  block4 n=218 hit=0.5183 false=0.4817 passed=False
+  block5 n=208 hit=0.3125 false=0.6875 passed=False
+```
+
+两个关键读数：
+
+1. **新门槛已生效且 fail-closed**：`model_block_consecutive_blocks_ge_3=False`，
+   尾部连续 0 块达标（block5 只有 hit 0.3125），开仓继续 `fail`。
+2. **拦截能力随时间单调衰减并被反转**：block0 0.60 → block5 0.31。
+   与 `valid hit=0.7464` 形成极端反差（valid 比 test 尾块高 43pp），
+   再次印证 §15：**valid 上的漂亮指标完全不具外推性**，分块稳定性是必要门槛。
+3. 净收益两项仍为 True（`net_positive`/`beats_rule_net`），说明「经济上偶尔占优」
+   与「逐块稳定拦得对」是两件事，前者不足以证明后者——这正是新增门槛要分开看的原因。
