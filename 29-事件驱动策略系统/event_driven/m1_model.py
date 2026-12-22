@@ -19,6 +19,7 @@ from __future__ import annotations
 import bisect
 import hashlib
 import json
+import math
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -374,12 +375,48 @@ def _write_json(target: Path, payload: Any) -> None:
 
 
 def _calibrator_payload(calibrator: Any) -> dict[str, Any]:
-    """等渗校准器参数（sklearn 阈值），供推理期无 sklearn 复现。"""
+    """校准器参数，供推理期无 sklearn/numpy 复现。
+
+    支持 isotonic（阈值表）/ platt（系数）/ shrink（阈值表+基准率+权重）/ none。
+    """
+    if isinstance(calibrator, _PlattCalibrator):
+        return {
+            "type": "platt",
+            "coef": calibrator.coef,
+            "intercept": calibrator.intercept,
+        }
+    if isinstance(calibrator, _ShrinkCalibrator):
+        inner = _calibrator_payload(calibrator._inner)
+        inner.update({"type": "shrink", "base": calibrator.base, "weight": calibrator.weight})
+        return inner
+    if isinstance(calibrator, _IdentityCalibrator):
+        return {"type": "none"}
     return {
         "type": "isotonic",
         "x_thresholds": [float(v) for v in getattr(calibrator, "X_thresholds_", ())],
         "y_thresholds": [float(v) for v in getattr(calibrator, "y_thresholds_", ())],
     }
+
+
+def _load_calibrator(payload: Mapping[str, Any]) -> Any:
+    """按 payload 的 type 重建校准器；参数不完整时返回 None（调用方用 raw）。"""
+    kind = str(payload.get("type") or "isotonic")
+    if kind == "platt":
+        if "coef" not in payload or "intercept" not in payload:
+            return None
+        return _PlattCalibrator(float(payload["coef"]), float(payload["intercept"]))
+    if kind == "none":
+        return _IdentityCalibrator()
+    xs = payload.get("x_thresholds") or []
+    ys = payload.get("y_thresholds") or []
+    if not xs or len(xs) != len(ys):
+        return None
+    inner = IsotonicCalibrator(xs, ys)
+    if kind == "shrink":
+        return _ShrinkCalibrator(
+            inner, float(payload.get("base") or 0.5), float(payload.get("weight") or 0.7)
+        )
+    return inner
 
 
 class IsotonicCalibrator:
@@ -415,6 +452,82 @@ def _clamp01(value: float) -> float:
     return max(0.0, min(1.0, float(value)))
 
 
+# 校准器可选类型。默认 isotonic 保持既有行为；platt（2 参数）与 shrink（向基准率
+# 收缩）用于小样本下抑制等渗的阶梯过拟合（见 DIAGNOSIS-29-M1 §3.4、§6）。
+CALIBRATOR_KINDS: tuple[str, ...] = ("isotonic", "platt", "shrink", "none")
+
+
+class _PlattCalibrator:
+    """Platt scaling：对 raw 概率做 1 维逻辑回归，推理期零依赖。"""
+
+    __slots__ = ("coef", "intercept")
+
+    def __init__(self, coef: float, intercept: float) -> None:
+        self.coef = float(coef)
+        self.intercept = float(intercept)
+
+    def predict(self, values: Iterable[float]) -> list[float]:
+        out: list[float] = []
+        for value in values if values is not None else ():
+            z = self.coef * float(value) + self.intercept
+            z = max(-30.0, min(30.0, z))
+            out.append(1.0 / (1.0 + math.exp(-z)))
+        return out
+
+
+class _ShrinkCalibrator:
+    """向验证集基准率收缩：p = w*isotonic + (1-w)*base，降低极端概率的过拟合。"""
+
+    __slots__ = ("_inner", "base", "weight")
+
+    def __init__(self, inner: Any, base: float, weight: float = 0.7) -> None:
+        self._inner = inner
+        self.base = float(base)
+        self.weight = float(weight)
+
+    def predict(self, values: Iterable[float]) -> list[float]:
+        vals = list(values if values is not None else ())
+        raw = self._inner.predict(vals)
+        w = self.weight
+        return [w * float(v) + (1.0 - w) * self.base for v in raw]
+
+
+class _IdentityCalibrator:
+    """不校准：直接返回 raw（对照基线）。"""
+
+    __slots__ = ()
+
+    def predict(self, values: Iterable[float]) -> list[float]:
+        return [float(v) for v in (values if values is not None else ())]
+
+
+def _fit_calibrator(
+    raw_valid: Iterable[float],
+    y_valid: Iterable[int],
+    kind: str = "isotonic",
+    *,
+    shrink_weight: float = 0.7,
+) -> Any:
+    """在验证集上拟合校准器；样本单一类别时回退恒等（不臆造校准）。"""
+    labels = [int(v) for v in (y_valid if y_valid is not None else [])]
+    scores = [float(v) for v in (raw_valid if raw_valid is not None else [])]
+    if str(kind) == "none" or len(set(labels)) < 2 or not scores:
+        return _IdentityCalibrator()
+    if str(kind) == "platt":
+        from sklearn.linear_model import LogisticRegression  # noqa: PLC0415
+
+        model = LogisticRegression(C=1.0, max_iter=1000)
+        model.fit([[value] for value in scores], labels)
+        return _PlattCalibrator(float(model.coef_[0][0]), float(model.intercept_[0]))
+    from sklearn.isotonic import IsotonicRegression  # noqa: PLC0415
+
+    iso = IsotonicRegression(out_of_bounds="clip").fit(scores, labels)
+    if str(kind) == "shrink":
+        base = float(sum(labels) / len(labels))
+        return _ShrinkCalibrator(iso, base, shrink_weight)
+    return iso
+
+
 def load_m1(model_dir: str | Path | None = None) -> dict | None:
     """加载训练产物（booster + manifest + vocab + 校准器）。
 
@@ -446,7 +559,7 @@ def load_m1(model_dir: str | Path | None = None) -> dict | None:
         if isinstance(raw, dict):
             vocab = raw
 
-    calibrator: IsotonicCalibrator | None = None
+    calibrator: Any = None
     calibrator_path = target / CALIBRATOR_FILE
     if calibrator_path.is_file():
         try:
@@ -454,10 +567,7 @@ def load_m1(model_dir: str | Path | None = None) -> dict | None:
         except ValueError:
             payload = None
         if isinstance(payload, dict):
-            xs = payload.get("x_thresholds") or []
-            ys = payload.get("y_thresholds") or []
-            if xs and len(xs) == len(ys):
-                calibrator = IsotonicCalibrator(xs, ys)
+            calibrator = _load_calibrator(payload)
 
     return {
         "model_dir": str(target),
@@ -526,6 +636,8 @@ def train_m1(
     embargo_days: int = EMBARGO_DAYS,
     label_horizon: str = LABEL_HORIZON,
     label_mode: str = "raw",
+    calibrator_kind: str = "isotonic",
+    calibrator_shrink: float = 0.7,
     sample_weight_key: str | None = None,
 ) -> dict:
     """训练入口；样本不足直接拒绝（不训练、不写模型）。
@@ -567,7 +679,7 @@ def train_m1(
     try:
         import lightgbm as lgb  # noqa: PLC0415 — 仅训练路径需要
         import numpy as np  # noqa: PLC0415
-        from sklearn.isotonic import IsotonicRegression  # noqa: PLC0415
+        from sklearn.isotonic import IsotonicRegression  # noqa: PLC0415,F401
     except ImportError:
         reason = "lightgbm_or_sklearn_unavailable"
         manifest = _gate_manifest(reason=reason, n_events=n_events, n_samples=len(rows))
@@ -626,8 +738,9 @@ def train_m1(
 
     raw_valid = list(booster.predict(x_valid))
     raw_test = list(booster.predict(x_test))
-    calibrator = IsotonicRegression(out_of_bounds="clip")
-    calibrator.fit(raw_valid, y_valid)
+    calibrator = _fit_calibrator(
+        raw_valid, y_valid, calibrator_kind, shrink_weight=calibrator_shrink
+    )
     calibrated_valid = [float(max(0.0, min(1.0, value))) for value in calibrator.predict(raw_valid)]
     calibrated = [float(max(0.0, min(1.0, value))) for value in calibrator.predict(raw_test)]
     # 阈值在验证集上按平衡准确率选取，避免「恒涨」在 0.5 阈值下虚高命中率。
@@ -681,6 +794,7 @@ def train_m1(
         "reason": "ok",
         "label_horizon": label_horizon,
         "label_mode": label_mode,
+        "calibrator_kind": calibrator_kind,
         "n_events": n_events,
         "n_samples": len(rows),
         "feature_names": list(FEATURE_NAMES),
