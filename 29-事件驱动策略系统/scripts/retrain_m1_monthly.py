@@ -1034,6 +1034,22 @@ def main(argv: list[str] | None = None) -> int:
             f"g2_mode={gate.get('g2_mode')} "
             f"opening={gate.get('opening_gate')} closing={gate.get('closing_gate')}"
         )
+        veto_gate = gate.get("veto_gate") or {}
+        if veto_gate.get("checks"):
+            print(f"  veto_checks: {veto_gate['checks']}")
+        stability = veto_gate.get("block_stability") or {}
+        if stability:
+            print(
+                f"  block_stability: passed={stability.get('passed')} "
+                f"consecutive={stability.get('consecutive_passed')}/"
+                f"{stability.get('required_run')} blocks={stability.get('blocks')}"
+            )
+            for item in stability.get("per_block") or []:
+                print(
+                    f"    block{item.get('block')} n={item.get('n')} "
+                    f"hit={item.get('hit_rate')} false={item.get('false_block_rate')} "
+                    f"passed={item.get('passed')}"
+                )
     if report.get("wrote"):
         print(f"  wrote: {', '.join(report['wrote'])} → {args.out}")
     if not args.dry_run:
