@@ -4609,6 +4609,16 @@ def reconcile_positions_with_exchange(client, state, tag="trader"):
                 ex_sz * float(pos.get("ct_val") or 1.0) * ex_avg
             )
             _NET_PNL_CACHE.pop(coin, None)
+        # 存量持仓的止盈统一收敛到 [4%,8%] 硬边界（历史值可能是 2.9% / 12.6% 等越界值）
+        raw_tp = pos.get("take_profit_pct")
+        if raw_tp is not None and float(raw_tp) != _clamp_tp_pct(raw_tp):
+            fixed = _clamp_tp_pct(raw_tp)
+            _log(
+                f"[{coin}] 止盈修正(对账-{tag}): {float(raw_tp):.4f} → {fixed:.4f} ([4%,8%] 硬边界)"
+            )
+            pos["take_profit_pct"] = fixed
+        if pos.get("original_tp_pct") is not None:
+            pos["original_tp_pct"] = _clamp_tp_pct(pos["original_tp_pct"])
         pos["current_price"] = p.get("mark_px", 0)
         pos["unrealized_pnl"] = p.get("upl", 0)
         pos["upl_ratio"] = p.get("upl_ratio", 0)
