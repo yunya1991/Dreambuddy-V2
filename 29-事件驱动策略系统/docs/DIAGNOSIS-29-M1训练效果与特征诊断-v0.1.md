@@ -319,15 +319,27 @@ embargo 5 天，`label_mode=excess`，`calibrator=platt`，逐窗口对比 base/
 * **生产模型需重训后才生效**（旧 booster 特征数与新 FEATURE_NAMES 不一致会维度报错），
   因此按「pull → 重训 → 重启」顺序发布。
 
-### 9.4 云端发布结果（2026-12-23 00:36）
+### 9.4 云端发布结果（2026-12-23，已修正目录口径）
 
-* `retrain_m1_monthly.py --force` 24h / 4h 两通道均 `trained=True`；
-  `models/model_manifest.json` 的 `feature_names` = **39 维**，已确认不含删除的 4 列；
-* 4h：valid Brier 0.2269（baseline 0.2344）、hit 0.5756；24h：valid 0.1332 / hit 0.7464；
-* 两通道 `shadow_allowed=false`、`live_allowed=false`、`opening=fail` —— 仍是
-  「预测得准但拦不准」（`model_block_hit` / `model_block_false` 门槛），与 §7 结论一致；
-* `dreambuddy-event-gate.timer` 每分钟 oneshot，无长驻进程，下一 tick 自动加载新模型；
-  手动触发一次 exit=0 且日志正常，确认 39 维模型加载无维度报错。
+**目录约定**（由两个 systemd unit 的 `--out` 决定，别混）：
+24h → `models/`，4h → `models_4h/`；gate 通过 `EVENT_GATE_M1_HORIZON=24h` 读 `models/`。
+首次手动 `--force` 未带 `--out`，4h 结果误写进 `models/`（覆盖 24h 槽），已按正确目录
+重跑并校验 `label_horizon` 与目录一致。
+
+**最终状态：两通道均 39 维 / excess / platt，`opening=fail`、`live_allowed=false`。**
+
+| 通道 | test brier_cal | base | edge_vs_base | hit | improvement | 拦截 n | 拦对率 | 误拦率 | 净收益 |
+|---|---|---|---|---|---|---|---|---|---|
+| 24h | 0.1987 | 0.1953 | **-0.0175** | 0.628 | 0.3557 | 1238 | **0.4822** | **0.5178** | +8.10 |
+| 4h | 0.2273 | 0.2356 | **+0.0355** | 0.465 | 0.4222 | 612 | **0.3954** | **0.6046** | +0.96 |
+
+准入失败项（两通道相同）：`model_block_hit_ge_0.55=False`、`model_block_false_le_0.45=False`；
+已过项：`n_ge_30=True`、`net_positive=True`、`beats_rule_net=True`。
+
+**结论**：预测层确有改善（24h 命中 62.8%、相对 M0 提升 35.6%），但**拦截层不达标**——
+模型判「该拦」的样本里只有 48% 真该拦，近一半是误拦；4h 更差（拦对率 39.5%）。
+另外 24h 的 `edge_vs_base` 在本轮变成 -0.0175（P3 实验时为 +0.0257），说明该 edge 不稳定，
+需在准入层而不是继续加特征上找出路。
 
 ## 10. 复现方式
 
