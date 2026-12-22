@@ -373,3 +373,24 @@ sudo -n -u luke -H /home/luke/venv-trading/bin/python scripts/experiments/exp_ga
   --samples /tmp/p1_samples_365d.jsonl --label-horizon 24h --label-mode excess \
   --out /tmp/p1_gain_24h_excess.json
 ```
+
+## 11. 24h 预测能力的当前出口：前端只读展示（2026-12-23）
+
+用户决策：**「既然预测准，24h 的预测能力可以先在前端先展示；拦得准这个能力我们后面再继续优化」**。
+
+据此把「预测」与「拦截」两条能力拆开处置：
+
+| 能力 | 现状 | 出口 |
+|---|---|---|
+| 24h 概率预测（排序/校准） | 已过校准门槛（`edge_vs_base` 曾 +0.026，本轮 -0.018 波动） | **前端只读展示**，`EventReasoningPanel` 新增 `M1PredictionCard` |
+| 拦截动作（veto） | 未达标（拦对率 48.2% / 误拦 51.8%） | 维持 `live_allowed=false`，交易仍走 M0/规则层，**不因展示而放开** |
+
+展示口径（见 SPEC/DESIGN/REVIEW/PLAN `*-M1影子预测前端只读展示-v0.1` 与 `DESIGN-29-M1-display-{arch,data}.md`、`-frontend.html`）：
+
+- 快照 `event-reasoning.current.m1` 白名单透传 12 字段 + `probabilities`，不新增 API 路由、不新增 Tab；
+- 前端固定标注「影子 / 未准入 / 仅供参考」+ 免责块，**不提供任何开平仓入口**；
+- `current.m1` 缺失或 `available=false` 时按空态降级，不影响宏观推理与资产影响板；
+- 4h 通道不展示（`hit_rate=0.5056` 未过方向门槛）。
+
+后续「拦得准」的优化路径不变：`model_block_hit_ge_0.55` / `model_block_false_le_0.45` 两条门槛
+在预测质量稳定（`edge_vs_base` 连续多轮 >0）后再评估，**不得为过线而下调阈值**。
