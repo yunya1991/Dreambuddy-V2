@@ -49,6 +49,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", default=str(DEFAULT_OUT))
     parser.add_argument("--min-events", type=int, default=MIN_EVENTS)
     parser.add_argument("--label-horizon", default="24h", choices=["4h", "24h"])
+    parser.add_argument(
+        "--label-mode",
+        default="raw",
+        choices=["raw", "excess"],
+        help="raw=绝对前瞻收益（现状）；excess=同期超额收益，剥离行情漂移",
+    )
     parser.add_argument("--dry-run", action="store_true", help="不落盘模型与 manifest")
     args = parser.parse_args(argv)
 
@@ -66,6 +72,7 @@ def main(argv: list[str] | None = None) -> int:
         model_dir=None if args.dry_run else args.out,
         min_events=args.min_events,
         label_horizon=args.label_horizon,
+        label_mode=args.label_mode,
     )
     manifest = result["manifest"]
     print(

@@ -252,19 +252,33 @@ _LABEL_KEYS: dict[str, tuple[str, ...]] = {
     "24h": ("forward_return_24h", "forward_return"),
     "4h": ("forward_return_4h",),
 }
+# P0：以超额收益为训练目标，剥离样本期单边行情漂移（见 DIAGNOSIS-29-M1 诊断 §4）
+_EXCESS_LABEL_KEYS: dict[str, tuple[str, ...]] = {
+    "24h": ("forward_return_excess_24h",),
+    "4h": ("forward_return_excess_4h",),
+}
 
 
-def _forward(row: Mapping[str, Any], horizon: str = LABEL_HORIZON) -> float:
+def _label_keys(horizon: str = LABEL_HORIZON, label_mode: str = "raw") -> tuple[str, ...]:
+    table = _EXCESS_LABEL_KEYS if str(label_mode) == "excess" else _LABEL_KEYS
+    return table.get(horizon, table[LABEL_HORIZON])
+
+
+def _forward(
+    row: Mapping[str, Any], horizon: str = LABEL_HORIZON, label_mode: str = "raw"
+) -> float:
     """按标签周期取前瞻收益；缺失回退旧字段（仅 24h）。"""
-    for key in _LABEL_KEYS.get(horizon, _LABEL_KEYS[LABEL_HORIZON]):
+    for key in _label_keys(horizon, label_mode):
         value = row.get(key)
         if value is not None:
             return _to_float(value)
     return 0.0
 
 
-def _labels(rows: Iterable[Mapping[str, Any]], horizon: str = LABEL_HORIZON) -> list[int]:
-    return [1 if _forward(row, horizon) > 0 else 0 for row in rows]
+def _labels(
+    rows: Iterable[Mapping[str, Any]], horizon: str = LABEL_HORIZON, label_mode: str = "raw"
+) -> list[int]:
+    return [1 if _forward(row, horizon, label_mode) > 0 else 0 for row in rows]
 
 
 def _matrix(features: list[dict[str, float]]) -> list[list[float]]:
@@ -511,15 +525,19 @@ def train_m1(
     min_events: int = MIN_EVENTS,
     embargo_days: int = EMBARGO_DAYS,
     label_horizon: str = LABEL_HORIZON,
+    label_mode: str = "raw",
     sample_weight_key: str | None = None,
 ) -> dict:
     """训练入口；样本不足直接拒绝（不训练、不写模型）。
+
+    ``label_mode``（默认 ``raw``，不改变现有行为）：``excess`` 改用
+    ``forward_return_excess_{horizon}`` 作训练目标，剥离样本期行情漂移。
 
     ``sample_weight_key``（默认 None，不改变现有行为）：按样本行的该字段值
     （0..1）对平衡后的训练权重再缩放，用于事件作用域权重的**消融实验**；
     缺字段/非法值按 1.0 处理，不臆造、不丢弃样本。
     """
-    label_keys = _LABEL_KEYS.get(label_horizon, _LABEL_KEYS[LABEL_HORIZON])
+    label_keys = _label_keys(label_horizon, label_mode)
     rows = [
         row
         for row in samples or []
@@ -560,9 +578,9 @@ def train_m1(
     x_train = np.asarray(_matrix(build_feature_rows(split["train"], vocab)), dtype=float)
     x_valid = np.asarray(_matrix(build_feature_rows(split["valid"], vocab)), dtype=float)
     x_test = np.asarray(_matrix(build_feature_rows(split["test"], vocab)), dtype=float)
-    y_train = np.asarray(_labels(split["train"], label_horizon), dtype=int)
-    y_valid = np.asarray(_labels(split["valid"], label_horizon), dtype=int)
-    y_test = np.asarray(_labels(split["test"], label_horizon), dtype=int)
+    y_train = np.asarray(_labels(split["train"], label_horizon, label_mode), dtype=int)
+    y_valid = np.asarray(_labels(split["valid"], label_horizon, label_mode), dtype=int)
+    y_test = np.asarray(_labels(split["test"], label_horizon, label_mode), dtype=int)
 
     categorical_index = [FEATURE_NAMES.index(name) for name in CATEGORICAL_FEATURES]
     weights_train, class_weight = _balanced_weights(y_train)
@@ -662,6 +680,7 @@ def train_m1(
         "trained": True,
         "reason": "ok",
         "label_horizon": label_horizon,
+        "label_mode": label_mode,
         "n_events": n_events,
         "n_samples": len(rows),
         "feature_names": list(FEATURE_NAMES),

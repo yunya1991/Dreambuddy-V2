@@ -439,6 +439,84 @@ def trailing_features(
     }
 
 
+# 超额标签来源：tag → 候选字段（前者优先，后者为兼容旧样本的回退）
+_EXCESS_SOURCES: dict[str, tuple[str, ...]] = {
+    "4h": ("forward_return_4h",),
+    "24h": ("forward_return_24h", "forward_return"),
+}
+
+
+def attach_excess_labels(
+    samples: list[dict],
+    *,
+    min_group: int = 3,
+) -> dict[str, int]:
+    """为样本附加同期 leave-one-out 超额收益标签。
+
+    动机：绝对收益标签混入样本期单边行情（如测试期上涨率 43.9%），模型会把
+    行情漂移学成事件信号。超额收益扣掉同期其他事件的同桶收益均值，剥离该漂移。
+
+    基准口径（逐级回退，写在 ``excess_base_kind_{tag}``）：
+
+    * ``same_hour``：同 ts 小时 + 同 asset_class，组内 n>=``min_group``；
+    * ``same_day``：同 ts 日期 + 同 asset_class，组内 n>=``min_group``+1；
+    * ``all_period``：该 asset_class 全期均值（兜底）。
+
+    写出 ``forward_return_excess_{tag}``。只读 samples 并原地补充，返回各口径计数。
+    """
+    import collections
+    import statistics
+
+    counts: dict[str, int] = collections.Counter()
+    for tag, keys in _EXCESS_SOURCES.items():
+        values: list[float | None] = []
+        assets: list[str] = []
+        hours: list[str] = []
+        days: list[str] = []
+        for row in samples:
+            value = None
+            for key in keys:
+                if row.get(key) is not None:
+                    value = float(row.get(key) or 0.0)
+                    break
+            values.append(value)
+            assets.append(str(row.get("asset_class") or ""))
+            ts = str(row.get("ts") or "")
+            hours.append(ts[:13])
+            days.append(ts[:10])
+
+        by_hour: dict[tuple[str, str], list[float]] = collections.defaultdict(list)
+        by_day: dict[tuple[str, str], list[float]] = collections.defaultdict(list)
+        by_all: dict[str, list[float]] = collections.defaultdict(list)
+        for index, value in enumerate(values):
+            if value is None:
+                continue
+            by_hour[(hours[index], assets[index])].append(value)
+            by_day[(days[index], assets[index])].append(value)
+            by_all[assets[index]].append(value)
+        mean_all = {key: statistics.mean(seq) for key, seq in by_all.items() if seq}
+
+        for index, value in enumerate(values):
+            row = samples[index]
+            if value is None:
+                continue
+            hour_group = by_hour.get((hours[index], assets[index])) or []
+            day_group = by_day.get((days[index], assets[index])) or []
+            if len(hour_group) >= min_group:
+                base = (sum(hour_group) - value) / (len(hour_group) - 1)
+                kind = "same_hour"
+            elif len(day_group) >= min_group + 1:
+                base = (sum(day_group) - value) / (len(day_group) - 1)
+                kind = "same_day"
+            else:
+                base = mean_all.get(assets[index], 0.0)
+                kind = "all_period"
+            row[f"forward_return_excess_{tag}"] = round(value - base, 8)
+            row[f"excess_base_kind_{tag}"] = kind
+            counts[kind] += 1
+    return dict(counts)
+
+
 def build_samples(
     events: Iterable[Mapping[str, Any]],
     series_by_bucket: Mapping[str, Sequence[tuple[datetime, float]]],
@@ -657,6 +735,8 @@ def build_samples(
             for row in event_rows:
                 row["features"]["xs_dispersion"] = round(dispersion, 6)
 
+    # P0：样本落地即带同期超额标签，供 M1 以「超额收益」为训练目标（剥离行情漂移）。
+    attach_excess_labels(samples)
     coverage = {
         "events_input": len(parsed),
         "events_targeted": events_targeted,
