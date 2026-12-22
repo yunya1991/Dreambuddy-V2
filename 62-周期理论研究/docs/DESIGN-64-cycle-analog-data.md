@@ -130,6 +130,12 @@ flowchart LR
 | `allocation_timeline.rows[].grades` | map | int | cycle_analog | 季度时间线 |
 | `allocation_timeline.rows[].quarter` | string | `YYYY-Qn` | cycle_analog | 季度时间线 |
 | `allocation_tilt.tilt[].grade` | int | −2…+2 | cycle_predict（合成） | 倾斜条 |
+| `allocation_plan.target.<asset>` | number | **%（8 类合计 100）** | asset_alloc（季度产物） | A3a 配比「基准」列 |
+| `allocation_plan.as_of_quarter` | string | `YYYY-Qn` | asset_alloc | A3a 配比口径标注 |
+| `tilt.baseWeights.<asset>` | number \| null | % | **API 层裁剪（只读直读）** | A3a 配比 |
+| `tilt.afterWeights.<asset>` | number \| null | % | **API 层：base + tilt_pp** | A3a 配比「倾斜后」 |
+| `tilt.baseTotal` / `afterTotal` | number \| null | % | API 层求和 | A3a 合计校验 |
+| `tilt.unallocatedPp` | number \| null | **pp**（after − 100） | API 层 | A3a「未分配」提示 |
 
 ---
 
@@ -203,3 +209,26 @@ flowchart TD
 | `variant_selected` | enum | `equal` / `kernel` |
 
 **降级**：`period_est_months` 缺失时 `phase_ring` 与 `cycle_gap` 置 `null`，`sim_variance_ok=false`，`variant_selected` 强制 `equal`——**不得**用默认周期（如 42 个月）顶替。
+
+---
+
+## 7. A3a 配比透传（v0.3，2026-12-22 契约变更）
+
+原 `/api/cycle/analog` 只透 `allocation_tilt.base_ref` 字符串，A3a 结构上取不到任何配比 → 本次补 `allocation_plan.json#target` 只读透传。
+
+```mermaid
+flowchart LR
+    P1[("allocation_plan.json<br/>target / as_of_quarter")] --> R1["/api/cycle/analog<br/>readCycleArtifact"]
+    P2[("cycle_predict.json<br/>allocation_tilt.tilt[].tilt_pp")] --> R1
+    R1 --> L1["cycle-analog.pickAllocationWeights<br/>baseWeights = target<br/>afterWeights = target + tilt_pp<br/>baseTotal / afterTotal / unallocatedPp"]
+    L1 --> F1["A3a：基准% → 倾斜后% + pp<br/>Top3 直显 / 其余折叠<br/>合计校验 + 未分配提示"]
+```
+
+| 规则 | 口径 |
+|---|---|
+| 相加位置 | **只在 API 层做一次**（`base + tilt_pp`）；前端只格式化（`toFixed(2)` + 百分号），不重算、不归一 |
+| 预算中性 | `tilt_pp` 未做投影，合计可能 ≠100%；`unallocatedPp = afterTotal − 100` 照实显示「未分配」，**禁止**前端摊平补齐 |
+| 排序 | 档位 ↓ → `tilt_pp` ↓ → `baseWeights` ↓，只直显前 3 |
+| 折叠 | 其余资产进 `<details>`；表头**必须**点名 `grade<0` 的偏减资产及其配比变化 |
+| 缺失 | `allocation_plan.json` 缺失 → `baseWeights={}`、合计 `null`，A3a 显示「基准配比缺失 → 不补造」 |
+| 边界 | 配比只作参考配额，`applied` 恒 `false`，不接执行链；禁止买卖动作词与目标价 |

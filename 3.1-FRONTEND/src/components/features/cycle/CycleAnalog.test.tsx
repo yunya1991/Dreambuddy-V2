@@ -400,6 +400,40 @@ test('A3a 只列 8 类资产类别，板块/龙头不混入', () => {
   expect(screen.getByTestId('analog-tilt')).not.toBeNull();
 });
 
+test('A3a 配比：基准 → 倾斜后；Top3 直显，偏减资产折叠并在表头点名', () => {
+  const predict = rawPredict();
+  (predict as unknown as { allocation_tilt: Record<string, unknown> }).allocation_tilt = {
+    base_ref: 'allocation_plan.json#target',
+    base_as_of: '2026-Q4',
+    applied: false,
+    compose_rule: 'grade_final = grade_phase',
+    signal_conflict_rate: 0,
+    tilt: [
+      { asset: 'US_EQ', action: 'maintain', grade: 0, pp_range: [0, 0], tilt_pp: 0, tier: 'experimental' },
+      { asset: 'CRYPTO', action: 'underweight', grade: -1, pp_range: [-2, -1], tilt_pp: -1.0, tier: 'experimental' },
+      { asset: 'GOLD', action: 'maintain', grade: 0, pp_range: [0, 0], tilt_pp: 1.0, tier: 'experimental' },
+      { asset: 'BOND', action: 'maintain', grade: 0, pp_range: [0, 0], tilt_pp: 0.5, tier: 'experimental' },
+    ],
+  };
+  const plan = {
+    ok: true,
+    data: { as_of_quarter: '2026-Q4', target: { GOLD: 13.72, BOND: 4.89, US_EQ: 18.51, CRYPTO: 10.98 } },
+  };
+  mockState.body = buildAnalogResponse({ ok: true, data: predict }, { ok: false }, undefined, plan);
+  render(<CycleAnalog />);
+
+  const gold = screen.getByTestId('analog-row-GOLD');
+  expect(gold.textContent).toContain('13.72%');
+  expect(gold.textContent).toContain('14.72%');
+  expect(gold.textContent).toContain('+1.00 pp');
+
+  const more = screen.getByTestId('analog-tilt-more');
+  expect(more.textContent).toContain('偏减');
+  expect(more.textContent).toContain('CRYPTO 10.98%→9.98%');
+
+  expect(screen.getByTestId('analog-tilt-sum').textContent).toContain('48.10%');
+});
+
 test('A3b 逐案卡：日期 / 相似度 / 当时相位与五维 / 后 6 月各资产', () => {
   render(<CycleAnalog />);
   const cases = screen.getByTestId('analog-case-US_EQ-cases');

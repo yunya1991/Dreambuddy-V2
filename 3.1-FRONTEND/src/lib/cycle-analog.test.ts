@@ -76,12 +76,39 @@ test('资产顺序以 allocation_tilt.tilt 为准，analog-only 资产追加在�
   expect(view!.assets.map((a) => a.asset)).toEqual(['CASH', 'GOLD', 'CRYPTO', 'EXTRA']);
 });
 
-test('只透传：不夹带 saa / target 等绝对仓位字段', () => {
-  const body = buildAnalogResponse({ ok: true, data: raw() }, { ok: false });
+test('配比：不夹带 saa 等无关仓位字段，只按 target 与 tilt_pp 出参考配比', () => {
+  const plan = { as_of_quarter: '2026-Q4', target: { CASH: 18.29625, GOLD: 13.71625 }, saa: { US_EQ: 40 } };
+  const body = buildAnalogResponse({ ok: true, data: raw() }, { ok: false }, undefined, { ok: true, data: plan });
   const text = JSON.stringify(body);
   expect(text).not.toContain('"saa"');
-  expect(text).not.toContain('"target"');
-  expect(text).toContain('allocation_plan.json#target'); // base_ref 只是产物引用，不是权重
+  expect(text).toContain('allocation_plan.json#target');
+  expect(body.data!.tilt.baseWeights.CASH).toBeCloseTo(18.29625, 4);
+  expect(body.data!.tilt.baseQuarter).toBe('2026-Q4');
+});
+
+test('倾斜后配比 = 基准 + tilt_pp，合计与未分配差额照实输出（前端不归一）', () => {
+  const plan = { as_of_quarter: '2026-Q4', target: { US_EQ: 18.50625, US_SEC: 19.50625 } };
+  const predict = raw();
+  // 给两个资产各 −1.0pp 倾斜 → 倾斜后合计比基准少 2pp
+  (predict.allocation_tilt as { tilt: unknown[] }).tilt = [
+    { asset: 'US_EQ', grade: -1, tilt_pp: -1.0, pp_range: [-2, -1], tier: 'experimental' },
+    { asset: 'US_SEC', grade: -1, tilt_pp: -1.0, pp_range: [-2, -1], tier: 'experimental' },
+  ];
+  const view = pickAnalogData(predict, undefined, undefined, plan)!;
+  expect(view.tilt.afterWeights.US_EQ).toBeCloseTo(17.50625, 4);
+  expect(view.tilt.baseTotal).toBeCloseTo(38.0125, 4);
+  expect(view.tilt.afterTotal).toBeCloseTo(36.0125, 4);
+  expect(view.tilt.unallocatedPp).toBeCloseTo(-2, 4);
+});
+
+test('基准配比产物缺失 → 配比字段为空/ null，不补造', () => {
+  const view = pickAnalogData(raw())!;
+  expect(view.tilt.baseWeights).toEqual({});
+  expect(view.tilt.afterWeights).toEqual({});
+  expect(view.tilt.baseTotal).toBeNull();
+  expect(view.tilt.afterTotal).toBeNull();
+  expect(view.tilt.unallocatedPp).toBeNull();
+  expect(view.tilt.baseQuarter).toBeNull();
 });
 
 test('缺失字段一律 null / 空数组，不补造', () => {

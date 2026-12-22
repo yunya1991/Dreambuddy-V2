@@ -104,6 +104,12 @@ function strArray(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
 }
 
+/** 定点小数（只用于消掉浮点尾差，不做业务截断） */
+function round(v: number, digits: number): number {
+  const f = 10 ** digits;
+  return Math.round(v * f) / f;
+}
+
 export interface AnalogBand80 {
   q10: number | null;
   q90: number | null;
@@ -300,6 +306,18 @@ export interface AnalogTiltView {
   composeRule: string | null;
   signalConflictRate: number | null;
   constraints: Record<string, number | string | null>;
+  /** allocation_plan.json#target 基准配比（%），按资产直读；产物缺失 → 空对象 */
+  baseWeights: Record<string, number | null>;
+  /** 基准 + tilt_pp 的参考配比（%），服务端一次算好，前端不重算 */
+  afterWeights: Record<string, number | null>;
+  /** 基准合计（%） */
+  baseTotal: number | null;
+  /** 倾斜后合计（%） */
+  afterTotal: number | null;
+  /** 倾斜后 − 100（pp）；≠0 表示 tilt 未做预算中性投影，显示「未分配」 */
+  unallocatedPp: number | null;
+  /** 配比所属季度（allocation_plan.as_of_quarter） */
+  baseQuarter: string | null;
 }
 
 export interface AnalogData {
@@ -638,8 +656,53 @@ export function pickAnalogBacktest(raw: unknown): AnalogBacktest | null {
   };
 }
 
+/** 基准配比 → 参考配比（基准 + tilt_pp）；只做一次加法，缺失保持 null，不补 0 */
+function pickAllocationWeights(
+  planRaw: unknown,
+  tiltByAsset: Map<string, Record<string, unknown>>,
+): Pick<AnalogTiltView, 'baseWeights' | 'afterWeights' | 'baseTotal' | 'afterTotal' | 'unallocatedPp' | 'baseQuarter'> {
+  const plan = asRecord(planRaw);
+  const targetRaw = asRecord(plan.target);
+  const baseWeights: Record<string, number | null> = {};
+  const afterWeights: Record<string, number | null> = {};
+  let baseSum = 0;
+  let afterSum = 0;
+  let hasBase = false;
+  let hasAfter = false;
+  for (const [asset, v] of Object.entries(targetRaw)) {
+    const w = numOrNull(v);
+    baseWeights[asset] = w;
+    const tp = numOrNull(tiltByAsset.get(asset)?.tilt_pp);
+    const after = w === null ? null : w + (tp ?? 0);
+    afterWeights[asset] = after;
+    if (w !== null) {
+      baseSum += w;
+      hasBase = true;
+    }
+    if (after !== null) {
+      afterSum += after;
+      hasAfter = true;
+    }
+  }
+  const baseTotal = hasBase ? round(baseSum, 4) : null;
+  const afterTotal = hasAfter ? round(afterSum, 4) : null;
+  return {
+    baseWeights,
+    afterWeights,
+    baseTotal,
+    afterTotal,
+    unallocatedPp: baseTotal === null || afterTotal === null ? null : round(afterTotal - baseTotal, 4),
+    baseQuarter: strOrNull(plan.as_of_quarter),
+  };
+}
+
 /** 裁剪 cycle_predict.json → 类比推演视图（白名单，不做任何计算） */
-export function pickAnalogData(raw: unknown, backtestRaw?: unknown, timelineRaw?: unknown): AnalogData | null {
+export function pickAnalogData(
+  raw: unknown,
+  backtestRaw?: unknown,
+  timelineRaw?: unknown,
+  planRaw?: unknown,
+): AnalogData | null {
   const d = asRecord(raw);
   if (Object.keys(d).length === 0) return null;
 
@@ -720,6 +783,7 @@ export function pickAnalogData(raw: unknown, backtestRaw?: unknown, timelineRaw?
       composeRule: strOrNull(tiltRaw.compose_rule),
       signalConflictRate: numOrNull(tiltRaw.signal_conflict_rate),
       constraints,
+      ...pickAllocationWeights(planRaw, tiltByAsset),
     },
     assets,
     caseLibrary: pickCaseLibrary(d.case_library),
@@ -741,7 +805,12 @@ export function pickAnalogData(raw: unknown, backtestRaw?: unknown, timelineRaw?
 }
 
 /** API 响应组装（缺产物 → degraded，不返回任何数值） */
-export function buildAnalogResponse(predict: ArtifactLike, backtest: ArtifactLike, timeline?: ArtifactLike): AnalogApiBody {
+export function buildAnalogResponse(
+  predict: ArtifactLike,
+  backtest: ArtifactLike,
+  timeline?: ArtifactLike,
+  plan?: ArtifactLike,
+): AnalogApiBody {
   if (!predict.ok) {
     return {
       success: false,
@@ -755,6 +824,7 @@ export function buildAnalogResponse(predict: ArtifactLike, backtest: ArtifactLik
     predict.data,
     backtest.ok ? backtest.data : undefined,
     timeline?.ok ? timeline.data : undefined,
+    plan?.ok ? plan.data : undefined,
   );
   if (!data) {
     return {

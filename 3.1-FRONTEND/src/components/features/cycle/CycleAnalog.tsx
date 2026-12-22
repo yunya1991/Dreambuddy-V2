@@ -70,6 +70,30 @@ function barPct(v: number, scale: number): number {
   return Math.min((Math.abs(v) / scale) * 50, 50);
 }
 
+/** 配比（%）：产物直读，只做百分号格式化 */
+function weightPct(v: number | null | undefined): string {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
+  return `${v.toFixed(2)}%`;
+}
+
+function ppSigned(v: number | null | undefined): string {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
+  return `${v > 0 ? '+' : ''}${v.toFixed(2)} pp`;
+}
+
+/** A3a 排序：档位 ↓ → tilt_pp ↓ → 基准配比 ↓（同档正倾斜优先，再比权重） */
+function sortForTilt(rows: AnalogAssetRow[], baseWeights: Record<string, number | null>): AnalogAssetRow[] {
+  return [...rows].sort((a, b) => {
+    const ga = a.grade ?? 0;
+    const gb = b.grade ?? 0;
+    if (gb !== ga) return gb - ga;
+    const ta = a.tiltPp ?? 0;
+    const tb = b.tiltPp ?? 0;
+    if (tb !== ta) return tb - ta;
+    return (baseWeights[b.asset] ?? -1) - (baseWeights[a.asset] ?? -1);
+  });
+}
+
 /** 倾斜条：以中线为 0，向右绿（偏增）/向左红（偏减）；0 显灰平条 */
 function TiltBar({ range }: { range: [number, number] | null }) {
   const mag = range ? Math.max(Math.abs(range[0]), Math.abs(range[1])) : 0;
@@ -131,14 +155,27 @@ function tierTone(tier: string | null | undefined): string {
   return 'border-amber-500/45 bg-amber-500/10 text-amber-300';
 }
 
-/** A3a 单行：档位条 + 类比描述徽标；点击 summary 展开对应 A3b 类比卡 */
-function TiltRow({ row, horizon, showPred }: { row: AnalogAssetRow; horizon: number | null; showPred: boolean }) {
+/** A3a 单行：配比（基准 → 倾斜后）/ 档位条 / 类比描述徽标；点击 summary 展开对应 A3b 类比卡 */
+function TiltRow({
+  row,
+  horizon,
+  showPred,
+  basePct,
+  afterPct,
+}: {
+  row: AnalogAssetRow;
+  horizon: number | null;
+  showPred: boolean;
+  basePct: number | null;
+  afterPct: number | null;
+}) {
   const grade = row.grade ?? 0;
   const maintain = grade === 0;
   const label = row.label ?? '无方向';
+  const hasWeight = basePct !== null;
   return (
     <details data-testid={`analog-row-${row.asset}`} className="group border-b border-dotted border-slate-800 py-2.5 last:border-0">
-      <summary className="grid cursor-pointer list-none grid-cols-1 items-center gap-1.5 sm:grid-cols-[120px_1fr_180px_136px] sm:gap-3">
+      <summary className="grid cursor-pointer list-none grid-cols-1 items-center gap-1.5 sm:grid-cols-[112px_1fr_210px_132px] sm:gap-3">
         <span className="text-[12.5px] font-semibold text-slate-200">
           {row.asset}
           <span className="block text-[10px] font-normal text-slate-500">{CLASS_LABEL[row.asset] ?? '—'}</span>
@@ -147,6 +184,24 @@ function TiltRow({ row, horizon, showPred }: { row: AnalogAssetRow; horizon: num
         <TiltBar range={maintain ? null : row.ppRange} />
 
         <span className="text-[11.5px] text-slate-400">
+          <span className="block whitespace-nowrap font-mono text-[11.5px]">
+            {hasWeight ? (
+              <>
+                <span className="text-slate-500">{weightPct(basePct)}</span>
+                <span className="mx-1 text-slate-600">→</span>
+                <span className="text-slate-200">{weightPct(afterPct)}</span>
+                <span
+                  className={`ml-1.5 ${
+                    (row.tiltPp ?? 0) > 0 ? 'text-emerald-300' : (row.tiltPp ?? 0) < 0 ? 'text-rose-300' : 'text-slate-500'
+                  }`}
+                >
+                  {ppSigned(row.tiltPp)}
+                </span>
+              </>
+            ) : (
+              <span className="text-slate-600">无基准配比（非 8 类资产）</span>
+            )}
+          </span>
           <span className={maintain ? 'text-slate-400' : grade > 0 ? 'text-emerald-300' : 'text-rose-300'}>
             {maintain ? '维持基准配置' : `${ANALOG_GRADE_LABEL[String(grade)] ?? '—'} ${ppPair(row.ppRange)}`}
           </span>
@@ -679,13 +734,23 @@ export function CycleAnalog() {
     ).length,
   };
 
+  // A3a：只直显 Top3（当下最看好），其余折叠；折叠表头必须点名偏减资产
+  const tiltBase = view.tilt.baseWeights ?? {};
+  const tiltAfter = view.tilt.afterWeights ?? {};
+  const sortedAssets = sortForTilt(view.assets, tiltBase);
+  const topAssets = sortedAssets.slice(0, 3);
+  const restAssets = sortedAssets.slice(3);
+  const cutAssets = restAssets.filter((a) => (a.grade ?? 0) < 0);
+  const hasAnyWeight = Object.keys(tiltBase).length > 0;
+  const unallocated = view.tilt.unallocatedPp;
+
   return (
     <div data-testid="analog-root" className="space-y-3">
       <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
         <div className="flex flex-wrap items-baseline gap-2 text-[11.5px] text-slate-400">
           <span className="text-[13px] font-semibold text-slate-200">类比推演 · M0-A3</span>
           <Badge text="历史比较描述，非预测" tone="border-sky-500/45 bg-sky-500/10 text-sky-300" />
-          <Badge text="不含绝对仓位" tone="border-slate-700 bg-slate-800/40 text-slate-400" />
+          <Badge text="参考配额 · 非执行指令" tone="border-slate-700 bg-slate-800/40 text-slate-400" />
           <span className="ml-auto text-[10px] text-slate-500">
             as_of {view.asOfMonth ?? '—'} · 数据截止 {view.dataCutoff ?? '—'} · 生成 {view.generatedAt ?? '—'}
           </span>
@@ -734,8 +799,10 @@ export function CycleAnalog() {
       ) : null}
 
       <Card
-        title="A3a · 资产倾斜条（8 大类 / 板块 / 龙头 / 加密）"
-        hint={`基准 ${view.tilt.baseRef ?? '—'}（${view.tilt.baseAsOf ?? '—'}）`}
+        title="A3a · 资产倾斜条（Top3 · 其余折叠 · 8 大类）"
+        hint={`基准 ${view.tilt.baseRef ?? '—'}（${view.tilt.baseAsOf ?? '—'}）· 合计 ${weightPct(view.tilt.baseTotal)} → ${weightPct(
+          view.tilt.afterTotal,
+        )}`}
         testId="analog-tilt"
       >
         <div
@@ -751,9 +818,81 @@ export function CycleAnalog() {
           </span>
         </div>
 
-        {view.assets.map((row) => (
-          <TiltRow key={row.asset} row={row} horizon={horizon} showPred={showPred} />
+        {hasAnyWeight ? (
+          <div data-testid="analog-tilt-order" className="mb-1.5 text-[10px] text-slate-500">
+            配比口径：<span className="font-mono">基准（allocation_plan.json#target {view.tilt.baseQuarter ?? ''}）→ 倾斜后（基准 + tilt_pp）</span>；
+            只作参考配额，非执行指令。排序：档位 ↓ → tilt_pp ↓ → 基准配比 ↓，只直显前 3。
+          </div>
+        ) : (
+          <div data-testid="analog-tilt-no-weight" className="mb-1.5 text-[10px] text-amber-300/80">
+            基准配比缺失（<span className="font-mono">allocation_plan.json#target</span> 未透传）→ 本节不出配比，不补造。
+          </div>
+        )}
+
+        {topAssets.map((row) => (
+          <TiltRow
+            key={row.asset}
+            row={row}
+            horizon={horizon}
+            showPred={showPred}
+            basePct={tiltBase[row.asset] ?? null}
+            afterPct={tiltAfter[row.asset] ?? null}
+          />
         ))}
+
+        {restAssets.length > 0 ? (
+          <details data-testid="analog-tilt-more" className="border-b border-dotted border-slate-800 py-2">
+            <summary className="cursor-pointer text-[11px] text-slate-400">
+              其余 {restAssets.length} 类（折叠）
+              {cutAssets.length > 0 ? (
+                <>
+                  {' '}
+                  · 其中 <span className="text-rose-300">{cutAssets.length} 类偏减</span>：
+                  {cutAssets
+                    .map(
+                      (a) =>
+                        `${a.asset} ${weightPct(tiltBase[a.asset] ?? null)}→${weightPct(tiltAfter[a.asset] ?? null)}（${ppSigned(
+                          a.tiltPp,
+                        )} / 档位 ${a.grade ?? 0}）`,
+                    )
+                    .join('、')}
+                </>
+              ) : (
+                ' · 无偏减档'
+              )}
+            </summary>
+            <div className="mt-1">
+              {restAssets.map((row) => (
+                <TiltRow
+                  key={row.asset}
+                  row={row}
+                  horizon={horizon}
+                  showPred={showPred}
+                  basePct={tiltBase[row.asset] ?? null}
+                  afterPct={tiltAfter[row.asset] ?? null}
+                />
+              ))}
+            </div>
+          </details>
+        ) : null}
+
+        <div data-testid="analog-tilt-sum" className="mt-2 border-t border-dashed border-slate-800 pt-1.5 text-[10px] text-slate-500">
+          合计校验：基准{' '}
+          <span className="font-mono text-slate-300">{weightPct(view.tilt.baseTotal)}</span> → 倾斜后{' '}
+          <span className="font-mono text-slate-300">{weightPct(view.tilt.afterTotal)}</span>
+          {unallocated !== null && Math.abs(unallocated) > 0.005 ? (
+            <>
+              ，差额{' '}
+              <span className={`font-mono ${unallocated < 0 ? 'text-rose-300' : 'text-emerald-300'}`}>
+                {ppSigned(unallocated)} 未分配
+              </span>
+            </>
+          ) : null}
+          <span className="ml-1 text-slate-600">
+            <code>tilt_pp = w_eff × 条件 delta</code>（未做预算中性投影，<code>budget_neutral</code> 仅声明未执行）；
+            前端不归一、不摊平，差额照实显示。
+          </span>
+        </div>
         <div className="mt-1.5 rounded-lg border border-slate-800 bg-slate-950/40 px-2.5 py-1.5 text-[10px] text-slate-500">
           <b className="text-slate-400">标注口径</b>：
           <Badge text="单源" tone="border-sky-500/45 bg-sky-500/10 text-sky-300" /> = 该资产不在 8 类加权矩阵内，
@@ -763,8 +902,10 @@ export function CycleAnalog() {
           文案统一为「偏减」。
         </div>
         <div className="mt-1 text-[10px] text-slate-600">
-          本节只看 8 类资产类别：档位 = grade_from_pp(w_eff × 条件 delta)，|pp|&lt;1 → 维持、1–2pp → ±1、&gt;2pp → ±2；pp 区间为相对基准的百分点偏离，条形满格 = ±
-          {PP_SCALE} pp（与产物 constraints.max_single_tilt_pp 同源）。板块与龙头的同池截面排序在下方「审计 · 截面全表」，不混入资产类别。
+          本节只看 8 类资产类别：档位 = grade_from_pp(w_eff × 条件 delta)，|pp|&lt;1 → 维持、1–2pp → ±1、&gt;2pp → ±2；配比为
+          <b className="text-slate-500">参考配额</b>（基准 → 基准 + tilt_pp），pp 区间为相对基准的百分点偏离，条形满格 = ±
+          {PP_SCALE} pp（与产物 constraints.max_single_tilt_pp 同源）。只直显「档位最高 → tilt_pp 最大 → 配比最重」的前 3
+          类，其余折叠且表头点名偏减资产；板块与龙头的同池截面排序在下方「审计 · 截面全表」，不混入资产类别。
           点击任一行展开该资产类比卡。
         </div>
       </Card>
