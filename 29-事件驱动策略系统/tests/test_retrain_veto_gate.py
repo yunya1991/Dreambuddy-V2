@@ -15,7 +15,7 @@ from pathlib import Path
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "retrain_m1_monthly.py"
 
 # 分块稳定性默认桩：老用例只关心单区间指标，稳定性另由专门用例覆盖
-_PASS_STABILITY = {"passed": True, "consecutive_passed": 3, "required_run": 3, "per_block": []}
+_PASS_STABILITY = {"passed": True, "consecutive_passed": 2, "required_run": 2, "per_block": []}
 
 
 def _load_module():
@@ -112,20 +112,20 @@ def test_veto_gate_rejects_thin_opening_coverage():
 
 
 def test_veto_gate_requires_consecutive_block_stability():
-    """单区间全过但尾部连续块不足 3 块 → 仍不放行。"""
+    """单区间全过但尾部连续块不足 2 块 → 仍不放行。"""
     mod = _load_module()
     veto = _veto(
         _block(337, 0.5549, 0.4451, 0.7983),
         _block(282, 0.5674, 0.4326, 0.5295),
         block_stability={
             "passed": False,
-            "consecutive_passed": 2,
-            "required_run": 3,
+            "consecutive_passed": 1,
+            "required_run": 2,
             "per_block": [],
         },
     )
     report = mod._veto_gate(veto)
-    assert report["checks"]["model_block_consecutive_blocks_ge_3"] is False
+    assert report["checks"]["model_block_consecutive_blocks_ge_2"] is False
     assert report["passed"] is False
 
 
@@ -139,5 +139,5 @@ def test_veto_gate_fails_closed_without_block_stability():
         }
     }
     report = mod._veto_gate(veto)
-    assert report["checks"]["model_block_consecutive_blocks_ge_3"] is False
+    assert report["checks"]["model_block_consecutive_blocks_ge_2"] is False
     assert report["passed"] is False

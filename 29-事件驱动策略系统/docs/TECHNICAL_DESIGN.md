@@ -429,7 +429,7 @@ sector_strength = clamp(decay(t) · sector_raw, 0, 1)
 - **训练**：purged walk-forward + embargo ≥5 交易日；事件级切分；等渗校准；`<500` 有标签事件拒绝训练。
 - **变体与选择（预注册）**：baseline = 去掉微观特征（缺字段按中性值），micro = 全量特征；**按 valid Brier 选择**（达标者优先，并列 baseline），**test 只用于一次性门禁**，避免周度反复看 test 造成选择泄漏；`live_allowed` 永远 false。
 - **固定挑战者（预注册）**：`logreg_l1`（StandardScaler + L1 LogisticRegression，C=0.2，class_weight=balanced，等渗校准）只与 LightGBM baseline 在 **valid Brier** 比较并写入重训报告；test 指标仅记录一次，不参与选型/晋升。模型族对照（`scripts/experiments/exp_29_model_zoo.py`，expanding walk-forward）显示 24h XGBoost 略优、4h ExtraTrees 略优，但所有模型（含 LightGBM）均未跑赢常数基准率 → 保留 LightGBM 作为预注册基线，不因单月波动换族。
-- **准入（双门禁）**：Brier 门禁（相对 M0 改善 ≥5% **且**赢过常数基准率 **且**命中率 >55%）**与** veto 经济门禁同时通过才 `shadow_allowed=true`。veto 门禁（模型拦截档）：`n≥30`、命中率 ≥55% 且高于规则、误拦率 ≤45%、扣除成本后净收益 >0；**2026-12-23 增补分块稳定性**：把评估窗口按时间等分成 6 块，要求**尾部连续 3 块**各自满足 `n≥30`/`hit≥0.55`/`false≤0.45`（`model_block_consecutive_blocks_ge_3`，缺字段即不达标）；平仓档样本 `n≥10` 时才参与，同样要求命中率 ≥55%、误拦率 ≤45%、净收益 >0。shadow 30 天后人工审核才可 live。
+- **准入（双门禁）**：Brier 门禁（相对 M0 改善 ≥5% **且**赢过常数基准率 **且**命中率 >55%）**与** veto 经济门禁同时通过才 `shadow_allowed=true`。veto 门禁（模型拦截档）：`n≥30`、命中率 ≥55% 且高于规则、误拦率 ≤45%、扣除成本后净收益 >0；**2026-12-23 增补分块稳定性**：把评估窗口按时间等分成 6 块，要求**尾部连续 2 块**各自满足 `n≥30`/`hit≥0.55`/`false≤0.45`（`model_block_consecutive_blocks_ge_2`，缺字段即不达标；初版 3 块，2026-12-23 下调为 2）；平仓档样本 `n≥10` 时才参与，同样要求命中率 ≥55%、误拦率 ≤45%、净收益 >0。shadow 30 天后人工审核才可 live。
 - **当前指标（2026-12-02 本地非 dry-run 重训，365d 样本 1,263 事件）**：
   - 24h valid：baseline Brier 0.244605（命中 49.81%）、micro 0.240604（命中 52.40%）→ 按 valid 选 micro；
   - 24h test：baseline 0.252929、micro 0.253781；`brier_gate=false`；

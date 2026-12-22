@@ -372,7 +372,7 @@ def _veto_gate(veto: Mapping[str, Any]) -> dict[str, Any]:
 
     2026-12-02 口径（用户确认 A+C），2026-12-23 增补分块稳定性：
         * 开仓档（block）是准入项：拦截笔数 ≥30、命中 ≥55%、误拦 ≤45%、
-          净收益为正、净收益**优于规则**，且**尾部连续 3 个时间块**各自达标
+          净收益为正、净收益**优于规则**，且**尾部连续 2 个时间块**各自达标
           （DIAGNOSIS-29-M1 §15：单点区间会被样本期单边行情骗过）；
           ``hit_rate`` 是否高于规则仅记录、不再阻断。
         * 平仓档（close）降为 **shadow-only**：只记录不阻断。平仓是后处理优化，
@@ -399,7 +399,7 @@ def _veto_gate(veto: Mapping[str, Any]) -> dict[str, Any]:
         "model_block_beats_rule_net": _number(model_block.get("net_after_cost"))
         > _number(rule_block.get("net_after_cost")),
         # 分块稳定性：缺字段视为不达标（宁可继续关闸，不放宽）
-        "model_block_consecutive_blocks_ge_3": bool(block_stab.get("passed")),
+        "model_block_consecutive_blocks_ge_2": bool(block_stab.get("passed")),
     }
     # 仅记录：命中率是否高于规则（不作为准入条件）。
     hit_beats_rule = _number(model_block.get("hit_rate")) > _number(rule_block.get("hit_rate"))

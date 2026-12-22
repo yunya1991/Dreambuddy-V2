@@ -7,7 +7,7 @@
 ### M1 影子预测前端只读展示 + 准入增补分块稳定性
 
 - **前端（只读）**：`fundamental_snapshot._build_event_reasoning` 白名单透传 `components.m1` 为 `current.m1`；`EventReasoningPanel.tsx` 增「M1 影子预测 · 24h」卡片，固定标注影子/未准入/仅供参考，不提供任何交易入口。准入与交易链路未改动。
-- **准入口径（2026-12-23 增补）**：`veto_shadow.block_stability` 把评估窗口按时间等分成 6 块，`_veto_gate` 新增检查 `model_block_consecutive_blocks_ge_3`——要求**尾部连续 3 块**各自满足 `n≥30`、`hit≥0.55`、`false≤0.45`；缺字段或不达标一律关闸（fail-closed）。动因：raw 标签口径下 valid hit 0.5756 四门全过、test 仅 0.3970（DIAGNOSIS §15）。
+- **准入口径（2026-12-23 增补）**：`veto_shadow.block_stability` 把评估窗口按时间等分成 6 块，`_veto_gate` 新增检查 `model_block_consecutive_blocks_ge_2`——要求**尾部连续 2 块**各自满足 `n≥30`、`hit≥0.55`、`false≤0.45`（初版为 3 块，同用户要求下调为 2 块）；缺字段或不达标一律关闸（fail-closed）。动因：raw 标签口径下 valid hit 0.5756 四门全过、test 仅 0.3970（DIAGNOSIS §15）。
 - **实验结论（负向，均不入准入）**：条件组合提覆盖使精确率单调下降（cov 6.5%/29.5%/76.8% → hit 0.5371/0.4902/0.4713）；训练标签保持 `excess`，不改 `raw`。
 - `live_allowed` 恒 false，`shadow_allowed` 仍为 false。
 

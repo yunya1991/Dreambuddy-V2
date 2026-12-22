@@ -586,3 +586,31 @@ block_stability: passed=False consecutive=0/3 blocks=6
    再次印证 §15：**valid 上的漂亮指标完全不具外推性**，分块稳定性是必要门槛。
 3. 净收益两项仍为 True（`net_positive`/`beats_rule_net`），说明「经济上偶尔占优」
    与「逐块稳定拦得对」是两件事，前者不足以证明后者——这正是新增门槛要分开看的原因。
+
+## 17. 门槛下调：尾部连续 2 块（2026-12-23，用户确认）
+
+§16 落地时门槛为「连续 3 块」，同日按用户要求下调为 **2 块**：
+`BLOCK_REQUIRED_RUN=3 → 2`，gate 检查项同步更名
+`model_block_consecutive_blocks_ge_3 → model_block_consecutive_blocks_ge_2`。
+单块达标线不变（`n≥30`、`hit≥0.55`、`false≤0.45`），分块数仍为 6，缺字段仍 fail-closed。
+
+### 重新评估结果（云端 dry-run，24h，selected=micro）
+
+| 检查项 | 结论 |
+|---|---|
+| `model_block_n_ge_30` | ✅ |
+| `model_block_hit_ge_0.55` | ❌（整体 test hit 0.4822） |
+| `model_block_false_le_0.45` | ❌（0.5178） |
+| `model_block_net_positive` | ✅ |
+| `model_block_beats_rule_net` | ✅ |
+| `model_block_consecutive_blocks_ge_2` | ❌ |
+
+分块命中率：0.6000 / 0.5238 / 0.5936 / 0.3607 / 0.5183 / 0.3125，
+尾部连续达标块数为 **0**（最后两块 0.5183 与 0.3125 均不达标）。
+
+**结论：门槛降到 2 块不改变准入结果**，`opening_gate=fail`、`shadow_allowed=false`、
+`live_allowed=false` 全部保持。原因是尾部两块本身就不达标，而非「连续块数要求过严」——
+降门槛只在「最后 2 块达标但倒数第 3 块不达标」这种情形下才会改变判定，当前模型并未落到该情形。
+
+同时说明：整体 `hit 0.4822` 与 `false 0.5178` 两条主门槛本来就未过，
+即使把连续块要求完全去掉（`required_run=0`）也依旧不能开闸。

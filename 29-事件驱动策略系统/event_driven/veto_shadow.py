@@ -33,11 +33,11 @@ RULE_CLOSE_ON = 0.85
 MODEL_BLOCK_MARGIN = 0.05
 MODEL_CLOSE_MARGIN = 0.15
 
-# 分块稳定性准入（DIAGNOSIS-29-M1 §15/§16）：把评估窗口按时间等分成 BLOCK_COUNT 块，
+# 分块稳定性准入（DIAGNOSIS-29-M1 §15/§16、§17）：把评估窗口按时间等分成 BLOCK_COUNT 块，
 # 要求尾部连续 BLOCK_REQUIRED_RUN 块各自满足 n/hit/false 门槛，避免单点区间被
-# 样本期单边行情骗过。
+# 样本期单边行情骗过。2026-12-23 用户确认：连续门槛由 3 块降为 2 块。
 BLOCK_COUNT = 6
-BLOCK_REQUIRED_RUN = 3
+BLOCK_REQUIRED_RUN = 2
 BLOCK_MIN_N = 30
 BLOCK_TARGET_HIT = 0.55
 BLOCK_TARGET_FALSE = 0.45

@@ -139,13 +139,23 @@ def test_block_stability_fails_when_tail_block_breaks():
     assert report["consecutive_passed"] == 0
 
 
-def test_block_stability_requires_three_consecutive_blocks():
+def test_block_stability_passes_on_two_consecutive_blocks():
     from event_driven.veto_shadow import block_stability
 
-    # 仅最后 2 块达标（前面崩）→ 不满足连续 3 块
+    # 2026-12-23 门槛降为 2：最后 2 块达标（前面崩）即可放行
     rows = _block_records(60, hit=0.30) + _block_records(60, hit=0.70)
     report = block_stability(rows, blocks=4)
     assert report["consecutive_passed"] == 2
+    assert report["passed"] is True
+
+
+def test_block_stability_fails_with_single_tail_block():
+    from event_driven.veto_shadow import block_stability
+
+    # 仅最后 1 块达标 → 连续 1 < 2，不放行
+    rows = _block_records(90, hit=0.30) + _block_records(30, hit=0.70)
+    report = block_stability(rows, blocks=4)
+    assert report["consecutive_passed"] == 1
     assert report["passed"] is False
 
 
