@@ -227,7 +227,8 @@ flowchart LR
 | 规则 | 口径 |
 |---|---|
 | 相加位置 | **只在 API 层做一次**（`base + tilt_pp`）；前端只格式化（`toFixed(2)` + 百分号），不重算、不归一 |
-| 预算中性 | `tilt_pp` 未做投影，合计可能 ≠100%；`unallocatedPp = afterTotal − 100` 照实显示「未分配」，**禁止**前端摊平补齐 |
+| 预算中性 | `tilt_pp` 已由引擎做 **CASH 吸收式投影**（`budget_neutral_method=cash_absorb`），`Σtilt_pp = 0`；`unallocatedPp` 正常为 0，只有上游异常时才非 0，前端照实显示「未分配」且**禁止**摊平补齐 |
+| 硬顶 | 单类 `|tilt_pp| ≤ 3pp`（`clamp_tilt_cash` 超顶回填 CASH）；`Σ|tilt_pp| ≤ 10pp` |
 | 排序 | 档位 ↓ → `tilt_pp` ↓ → `baseWeights` ↓，只直显前 3 |
 | 折叠 | 其余资产进 `<details>`；表头**必须**点名 `grade<0` 的偏减资产及其配比变化 |
 | 缺失 | `allocation_plan.json` 缺失 → `baseWeights={}`、合计 `null`，A3a 显示「基准配比缺失 → 不补造」 |

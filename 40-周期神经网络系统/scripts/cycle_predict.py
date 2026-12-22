@@ -981,6 +981,66 @@ def compose_grade(grade_phase: int, grade_analog: int) -> dict:
     }
 
 
+TILT_CASH_ASSET = "CASH"
+MAX_SINGLE_TILT_PP = 3.0
+
+
+def project_tilt_cash(conditional: dict[str, float]) -> dict[str, float]:
+    """预算中性投影：ΣΔ = 0，差额落在残差资产 CASH。
+
+    SPEC-63 §3.6 声明 budget_neutral=absolute_pp。但 matrix 行的 delta 本身不是零和
+    （kitchin 当前行合计 +1、目标行合计 +7，差 −6pp），直接乘 w_eff 会让 tilt 系统性偏离 0，
+    倾斜后配置合计 ≠ 100%。差额必须落到残差资产 CASH，而不是均摊给全部资产（均摊会把
+    轮动信号稀释成噪声）。CASH 不在资产集时退化为等额分摊，不静默丢差额。
+    """
+    d = {k: float(v) for k, v in conditional.items()}
+    if not d:
+        return d
+    residual = sum(d.values())
+    if TILT_CASH_ASSET in d:
+        d[TILT_CASH_ASSET] -= residual
+    else:
+        mean = residual / len(d)
+        d = {k: v - mean for k, v in d.items()}
+    out = {k: round(v, 4) for k, v in d.items()}
+    # 舍入尾差收回到 CASH（无 CASH 时收到绝对值最大的类），保证输出严格零和
+    drift = round(sum(out.values()), 4)
+    if drift:
+        anchor = TILT_CASH_ASSET if TILT_CASH_ASSET in out else max(out, key=lambda k: abs(out[k]))
+        out[anchor] = round(out[anchor] - drift, 4)
+    return out
+
+
+def clamp_tilt_cash(
+    tilt: dict[str, float], max_single_pp: float = MAX_SINGLE_TILT_PP
+) -> dict[str, float]:
+    """单类 |tilt| ≤ 3pp 硬顶：超顶部分回填 CASH，CASH 触顶则均摊给其余类，保持 Σtilt = 0。"""
+    d = {k: float(v) for k, v in tilt.items()}
+    if not d:
+        return d
+    for key in list(d):
+        if key == TILT_CASH_ASSET or abs(d[key]) <= max_single_pp:
+            continue
+        overflow = d[key] - math.copysign(max_single_pp, d[key])
+        d[key] = math.copysign(max_single_pp, d[key])
+        if TILT_CASH_ASSET in d:
+            d[TILT_CASH_ASSET] += overflow
+        else:
+            others = [k for k in d if k != key]
+            for other in others:
+                d[other] += overflow / len(others)
+    if TILT_CASH_ASSET in d and abs(d[TILT_CASH_ASSET]) > max_single_pp:
+        overflow = d[TILT_CASH_ASSET] - math.copysign(max_single_pp, d[TILT_CASH_ASSET])
+        d[TILT_CASH_ASSET] = math.copysign(max_single_pp, d[TILT_CASH_ASSET])
+        others = [k for k in d if k != TILT_CASH_ASSET]
+        for other in others:
+            d[other] += overflow / len(others)
+    # 只收浮点尾差，不改变已成立的零和
+    if TILT_CASH_ASSET in d:
+        d[TILT_CASH_ASSET] -= sum(d.values())
+    return d
+
+
 def build_tilt(
     alloc: dict,
     next_phase: str | None,
@@ -1002,8 +1062,11 @@ def build_tilt(
     tgt_rows = [r for r in rows if r["group"] == "kitchin" and r["phase"] == next_phase]
     tgt = tgt_rows[0]["delta"] if tgt_rows else None
     conditional = None
+    conditional_raw = None
     if cur and tgt:
-        conditional = {a: round(tgt.get(a, 0) - cur.get(a, 0), 2) for a in assets}
+        conditional_raw = {a: round(tgt.get(a, 0) - cur.get(a, 0), 2) for a in assets}
+        # SPEC-63 §3.6 budget_neutral=absolute_pp：先做零和投影（CASH 吸收差额），再乘 w_eff
+        conditional = project_tilt_cash(conditional_raw)
     # SPEC-63 §3.6 / P-AC18：w_eff = p_turn_in_12m，低于 0.20 下限则全部维持
     if p_turn_12m is None:
         w_eff, w_eff_reason = None, "p_turn_in_12m_missing"
@@ -1011,11 +1074,20 @@ def build_tilt(
         w_eff, w_eff_reason = None, f"p_turn_in_12m_below_floor_{W_EFF_FLOOR}"
     else:
         w_eff, w_eff_reason = round(float(p_turn_12m), 4), None
+    tilt_values: dict[str, float] | None = None
+    if conditional is not None and w_eff is not None:
+        # 硬顶在 pp 空间（w_eff 乘完之后），超顶回填 CASH，Σtilt 保持 0
+        raw_tilt = clamp_tilt_cash({a: w_eff * conditional[a] for a in assets})
+        # 先按 3 位小数定稿，再把舍入尾差收回 CASH，保证输出 Σtilt 精确为 0
+        tilt_values = {a: round(raw_tilt[a], 3) for a in assets}
+        drift = round(sum(tilt_values.values()), 3)
+        if drift and TILT_CASH_ASSET in tilt_values:
+            tilt_values[TILT_CASH_ASSET] = round(tilt_values[TILT_CASH_ASSET] - drift, 3)
     tilt_out: list[dict] = []
     conflicts = 0
     for a in assets:
         cond_pp = None if conditional is None else conditional.get(a)
-        tilt_pp = None if (w_eff is None or cond_pp is None) else round(w_eff * cond_pp, 3)
+        tilt_pp = None if tilt_values is None else tilt_values[a]
         grade_phase = grade_from_pp(tilt_pp)
         grade_analog = int((analog_assets.get(a) or {}).get("grade_analog") or 0)
         # SPEC-64 A-1：grade_analog 无预测力，禁止作为配置信号 → 档位只取相位项，
@@ -1073,8 +1145,11 @@ def build_tilt(
         "w_eff_floor": W_EFF_FLOOR,
         "tilt": tilt_out,
         "conditional_view": conditional,
+        "conditional_raw": conditional_raw,
+        "budget_neutral_method": "cash_absorb",
+        "tilt_sum_pp": round(sum((r["tilt_pp"] or 0.0) for r in tilt_out), 4) + 0.0,
         "constraints": {
-            "max_single_tilt_pp": 3.0,
+            "max_single_tilt_pp": MAX_SINGLE_TILT_PP,
             "max_total_turnover_pp": 10.0,
             "cash_floor_pp": alloc["constraints"]["cash_floor"],
             "budget_neutral": alloc["constraints"]["budget_neutral"],

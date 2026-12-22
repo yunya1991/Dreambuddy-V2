@@ -1,6 +1,6 @@
 {
   "schema": "allocation_timeline.v1",
-  "generated_at": "2026-12-21T16:58:56+00:00",
+  "generated_at": "2026-12-22T02:11:19+00:00",
   "as_of_quarter": "2026-Q4",
   "params_version": "cycle_predict_params.v1",
   "policy": {
@@ -23,7 +23,7 @@
         "cum_p_turn": 0.3333,
         "composite": 0.3447,
         "grades": {
-          "CASH": 0,
+          "CASH": 2,
           "CRYPTO": -1,
           "GOLD": 0,
           "US_EQ": 0,
@@ -33,7 +33,7 @@
           "COMM": 0
         },
         "actions": {
-          "CASH": "maintain",
+          "CASH": "add",
           "CRYPTO": "reduce",
           "GOLD": "maintain",
           "US_EQ": "maintain",
@@ -44,8 +44,8 @@
         },
         "pp_range": {
           "CASH": [
-            0.0,
-            0.0
+            2.0,
+            3.0
           ],
           "CRYPTO": [
             -2.0,
@@ -77,14 +77,14 @@
           ]
         },
         "conditional_pp": {
-          "CASH": 2,
-          "CRYPTO": -3,
-          "GOLD": 1,
-          "US_EQ": -2,
-          "US_SEC": -3,
-          "CN_EQ": -1,
-          "BOND": 2,
-          "COMM": -2
+          "CASH": 8.0,
+          "CRYPTO": -3.0,
+          "GOLD": 1.0,
+          "US_EQ": -2.0,
+          "US_SEC": -3.0,
+          "CN_EQ": -1.0,
+          "BOND": 2.0,
+          "COMM": -2.0
         },
         "analog_included": false,
         "tier": null,
@@ -99,7 +99,7 @@
         "cum_p_turn": 0.3333,
         "composite": 0.3447,
         "grades": {
-          "CASH": 0,
+          "CASH": 2,
           "CRYPTO": -1,
           "GOLD": 0,
           "US_EQ": 0,
@@ -109,7 +109,7 @@
           "COMM": 0
         },
         "actions": {
-          "CASH": "maintain",
+          "CASH": "add",
           "CRYPTO": "reduce",
           "GOLD": "maintain",
           "US_EQ": "maintain",
@@ -120,8 +120,8 @@
         },
         "pp_range": {
           "CASH": [
-            0.0,
-            0.0
+            2.0,
+            3.0
           ],
           "CRYPTO": [
             -2.0,
@@ -153,14 +153,14 @@
           ]
         },
         "conditional_pp": {
-          "CASH": 2,
-          "CRYPTO": -3,
-          "GOLD": 1,
-          "US_EQ": -2,
-          "US_SEC": -3,
-          "CN_EQ": -1,
-          "BOND": 2,
-          "COMM": -2
+          "CASH": 8.0,
+          "CRYPTO": -3.0,
+          "GOLD": 1.0,
+          "US_EQ": -2.0,
+          "US_SEC": -3.0,
+          "CN_EQ": -1.0,
+          "BOND": 2.0,
+          "COMM": -2.0
         },
         "analog_included": false,
         "tier": null,
@@ -175,7 +175,7 @@
         "cum_p_turn": 0.3333,
         "composite": 0.3447,
         "grades": {
-          "CASH": 0,
+          "CASH": 2,
           "CRYPTO": -1,
           "GOLD": 0,
           "US_EQ": 0,
@@ -185,7 +185,7 @@
           "COMM": 0
         },
         "actions": {
-          "CASH": "maintain",
+          "CASH": "add",
           "CRYPTO": "reduce",
           "GOLD": "maintain",
           "US_EQ": "maintain",
@@ -196,8 +196,8 @@
         },
         "pp_range": {
           "CASH": [
-            0.0,
-            0.0
+            2.0,
+            3.0
           ],
           "CRYPTO": [
             -2.0,
@@ -229,14 +229,14 @@
           ]
         },
         "conditional_pp": {
-          "CASH": 2,
-          "CRYPTO": -3,
-          "GOLD": 1,
-          "US_EQ": -2,
-          "US_SEC": -3,
-          "CN_EQ": -1,
-          "BOND": 2,
-          "COMM": -2
+          "CASH": 8.0,
+          "CRYPTO": -3.0,
+          "GOLD": 1.0,
+          "US_EQ": -2.0,
+          "US_SEC": -3.0,
+          "CN_EQ": -1.0,
+          "BOND": 2.0,
+          "COMM": -2.0
         },
         "analog_included": false,
         "tier": null,
@@ -251,7 +251,7 @@
         "cum_p_turn": 0.3333,
         "composite": 0.3447,
         "grades": {
-          "CASH": 0,
+          "CASH": 2,
           "CRYPTO": -1,
           "GOLD": 0,
           "US_EQ": 0,
@@ -261,7 +261,7 @@
           "COMM": 0
         },
         "actions": {
-          "CASH": "maintain",
+          "CASH": "add",
           "CRYPTO": "reduce",
           "GOLD": "maintain",
           "US_EQ": "maintain",
@@ -272,8 +272,8 @@
         },
         "pp_range": {
           "CASH": [
-            0.0,
-            0.0
+            2.0,
+            3.0
           ],
           "CRYPTO": [
             -2.0,
@@ -305,14 +305,14 @@
           ]
         },
         "conditional_pp": {
-          "CASH": 2,
-          "CRYPTO": -3,
-          "GOLD": 1,
-          "US_EQ": -2,
-          "US_SEC": -3,
-          "CN_EQ": -1,
-          "BOND": 2,
-          "COMM": -2
+          "CASH": 8.0,
+          "CRYPTO": -3.0,
+          "GOLD": 1.0,
+          "US_EQ": -2.0,
+          "US_SEC": -3.0,
+          "CN_EQ": -1.0,
+          "BOND": 2.0,
+          "COMM": -2.0
         },
         "analog_included": false,
         "tier": null,
@@ -454,6 +454,73 @@
       "analog_included": true,
       "note": "历史季度未回溯：类比项依赖当期五维快照，无法事后重算；本表 append-only，每季度运行一次累加",
       "written_at": "2026-12-21T16:58:56+00:00"
+    },
+    {
+      "quarter": "2026-Q4",
+      "rev": 3,
+      "run_hash": "sha256:7ef079dbf50a9992466dbe7f9f6146ac4fcda053f71de148caf01f319bfac952",
+      "params_version": "cycle_predict_params.v1",
+      "supersedes_rev": 2,
+      "phase_key": "kitchin:active_restock / juglar:contraction",
+      "composite": 0.3447,
+      "grades": {
+        "CASH": 2,
+        "CRYPTO": -1,
+        "GOLD": 0,
+        "US_EQ": 0,
+        "US_SEC": -1,
+        "CN_EQ": 0,
+        "BOND": 0,
+        "COMM": 0
+      },
+      "actions": {
+        "CASH": "add",
+        "CRYPTO": "reduce",
+        "GOLD": "maintain",
+        "US_EQ": "maintain",
+        "US_SEC": "reduce",
+        "CN_EQ": "maintain",
+        "BOND": "maintain",
+        "COMM": "maintain"
+      },
+      "pp_range": {
+        "CASH": [
+          2.0,
+          3.0
+        ],
+        "CRYPTO": [
+          -2.0,
+          -1.0
+        ],
+        "GOLD": [
+          0.0,
+          0.0
+        ],
+        "US_EQ": [
+          0.0,
+          0.0
+        ],
+        "US_SEC": [
+          -2.0,
+          -1.0
+        ],
+        "CN_EQ": [
+          0.0,
+          0.0
+        ],
+        "BOND": [
+          0.0,
+          0.0
+        ],
+        "COMM": [
+          0.0,
+          0.0
+        ]
+      },
+      "tier": "experimental",
+      "analog_included": true,
+      "note": "历史季度未回溯：类比项依赖当期五维快照，无法事后重算；本表 append-only，每季度运行一次累加",
+      "written_at": "2026-12-22T02:11:19+00:00"
     }
   ]
 }

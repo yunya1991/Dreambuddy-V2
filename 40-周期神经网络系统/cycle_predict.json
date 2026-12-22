@@ -2113,23 +2113,23 @@
     "tilt": [
       {
         "asset": "CASH",
-        "action": "maintain",
-        "grade": 0,
+        "action": "overweight",
+        "grade": 2,
         "pp_range": [
-          0.0,
-          0.0
+          2.0,
+          3.0
         ],
-        "tilt_pp": 0.667,
-        "grade_phase": 0,
+        "tilt_pp": 2.667,
+        "grade_phase": 2,
         "grade_analog": 0,
-        "compose_reason": "phase_below_grade_threshold",
+        "compose_reason": "phase_only_analog_not_used",
         "driver": [
           {
             "group": "kitchin",
             "from_phase": "active_restock",
             "to_phase": "passive_restock",
             "weight": 0.3333,
-            "conditional_pp": 2
+            "conditional_pp": 8.0
           },
           {
             "group": "analog",
@@ -2158,7 +2158,7 @@
             "from_phase": "active_restock",
             "to_phase": "passive_restock",
             "weight": 0.3333,
-            "conditional_pp": -3
+            "conditional_pp": -3.0
           },
           {
             "group": "analog",
@@ -2187,7 +2187,7 @@
             "from_phase": "active_restock",
             "to_phase": "passive_restock",
             "weight": 0.3333,
-            "conditional_pp": 1
+            "conditional_pp": 1.0
           },
           {
             "group": "analog",
@@ -2216,7 +2216,7 @@
             "from_phase": "active_restock",
             "to_phase": "passive_restock",
             "weight": 0.3333,
-            "conditional_pp": -2
+            "conditional_pp": -2.0
           },
           {
             "group": "analog",
@@ -2245,7 +2245,7 @@
             "from_phase": "active_restock",
             "to_phase": "passive_restock",
             "weight": 0.3333,
-            "conditional_pp": -3
+            "conditional_pp": -3.0
           },
           {
             "group": "analog",
@@ -2274,7 +2274,7 @@
             "from_phase": "active_restock",
             "to_phase": "passive_restock",
             "weight": 0.3333,
-            "conditional_pp": -1
+            "conditional_pp": -1.0
           },
           {
             "group": "analog",
@@ -2303,7 +2303,7 @@
             "from_phase": "active_restock",
             "to_phase": "passive_restock",
             "weight": 0.3333,
-            "conditional_pp": 2
+            "conditional_pp": 2.0
           },
           {
             "group": "analog",
@@ -2332,7 +2332,7 @@
             "from_phase": "active_restock",
             "to_phase": "passive_restock",
             "weight": 0.3333,
-            "conditional_pp": -2
+            "conditional_pp": -2.0
           },
           {
             "group": "analog",
@@ -2345,6 +2345,16 @@
       }
     ],
     "conditional_view": {
+      "CASH": 8.0,
+      "CRYPTO": -3.0,
+      "GOLD": 1.0,
+      "US_EQ": -2.0,
+      "US_SEC": -3.0,
+      "CN_EQ": -1.0,
+      "BOND": 2.0,
+      "COMM": -2.0
+    },
+    "conditional_raw": {
       "CASH": 2,
       "CRYPTO": -3,
       "GOLD": 1,
@@ -2354,6 +2364,8 @@
       "BOND": 2,
       "COMM": -2
     },
+    "budget_neutral_method": "cash_absorb",
+    "tilt_sum_pp": 0.0,
     "constraints": {
       "max_single_tilt_pp": 3.0,
       "max_total_turnover_pp": 10.0,

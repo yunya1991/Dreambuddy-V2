@@ -236,6 +236,28 @@ tilt(asset) = Σ_g tilt_g(asset)                 ← 三组叠加（组间不加
 排除：rows 中 counts_weight=false（kondratieff.*，evidence C）→ 写 excluded_rows（必须 4 行全覆盖）
 档位：|tilt| < 1pp → 维持；1–2pp → ±1 档；> 2pp → ±2 档
 约束：单类 |tilt| ≤ 3pp；总换手 ≤ 10pp/季；CASH 下限 8pp；budget_neutral=absolute_pp
+```
+
+**预算中性投影（v0.4 补齐，2026-12-22 用户裁决：CASH 吸收差额）**
+
+matrix 行的 `delta` 本身不是零和（kitchin 当前行合计 +1、目标行合计 +7，条件差 −6pp），
+若直接 `tilt = w_eff × 条件差`，则 `Σtilt` 系统性偏离 0，倾斜后配置合计 ≠ 100%。因此定稿顺序为：
+
+```
+① conditional_raw = delta_tgt − delta_cur
+② conditional     = project_tilt_cash(conditional_raw)   # CASH -= Σconditional_raw → Σconditional = 0
+③ tilt            = w_eff × conditional
+④ tilt            = clamp_tilt_cash(tilt)                # 单类 |tilt| ≤ 3pp，超顶回填 CASH
+⑤ 舍入到 3 位小数，再把舍入尾差收回 CASH → 输出 Σtilt 精确为 0
+```
+
+- **为什么是 CASH 吸收而不是等额分摊**：等额分摊（`Δ − mean(Δ)`）会把「降风险资产、加现金」的轮动信号
+  按 8 类均摊稀释（实测 w_eff=0.3333 时最大 |tilt| 从 2.67pp 掉到 0.92pp，全部跌破 1pp 档位阈值 → 全表维持，
+  信号被抹平）。CASH 是残差/融资资产，差额与超顶都应由它承接；CASH 不在资产集时才退化为等额分摊。
+- 产物新增 `allocation_tilt.budget_neutral_method="cash_absorb"`、`tilt_sum_pp`、`conditional_raw`（投影前，
+  供审计）；`conditional_view` 改为**投影后**口径（即实际参与 tilt 的值）。
+- 验收：`abs(Σ tilt_pp) < 1e-9`（3 位小数定稿后精确为 0）；`Σ|tilt_pp| ≤ 10`；单类 `|tilt_pp| ≤ 3`；
+  `target.CASH + tilt_pp(CASH) ≥ cash_floor`。单测 `tests/test_cycle_predict_tilt_budget.py`。
 输出：action / grade / pp_range / driver[]（**必须逐组列出三组各自贡献**）/ confirm_obs / invalidate_obs
 ```
 

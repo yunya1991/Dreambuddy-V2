@@ -889,8 +889,8 @@ export function CycleAnalog() {
             </>
           ) : null}
           <span className="ml-1 text-slate-600">
-            <code>tilt_pp = w_eff × 条件 delta</code>（未做预算中性投影，<code>budget_neutral</code> 仅声明未执行）；
-            前端不归一、不摊平，差额照实显示。
+            <code>tilt_pp = w_eff × 条件 delta</code>（引擎已做 CASH 吸收式预算中性投影，Σtilt = 0）；
+            前端不归一、不摊平，只有上游异常导致合计 ≠ 100% 时才显示差额。
           </span>
         </div>
         <div className="mt-1.5 rounded-lg border border-slate-800 bg-slate-950/40 px-2.5 py-1.5 text-[10px] text-slate-500">
