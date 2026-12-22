@@ -172,6 +172,35 @@ vol20 7 | mom20 7
 4. 生产默认已切换：`train_m1.py` 与 `retrain_m1_monthly.py` 的 `--calibrator` 默认 `platt`，
    `--label-mode` 默认 `excess`；4h/24h 两条 timer 无需改配置即生效。
 
+### 生产重训落地（2026-12-22 实测）
+
+两通道强制重训后 manifest 确认 `label_mode=excess`、`calibrator_kind=platt`：
+
+| 通道 | `test_brier_cal` | `brier_base` | `edge_vs_base` | `hit_rate` | 准入 |
+|---|---|---|---|---|---|
+| 24h | 0.190267 | 0.195296 | **+0.025747** | 0.6778 | `shadow=false live=false` |
+| 4h | 0.227723 | 0.235642 | **+0.033608** | 0.5056 | `shadow=false live=false` |
+
+**否决点在 `veto_gate`，不在 brier**：
+
+| 检查项 | 24h | 4h |
+|---|---|---|
+| `model_block_n_ge_30` | ✅ | ✅ |
+| `model_block_net_positive` | ✅ | ✅ |
+| `model_block_beats_rule_net` | ✅ **（质变）** | ❌ |
+| `model_block_hit_ge_0.55` | ❌ | ❌ |
+| `model_block_false_le_0.45` | ❌ | ❌ |
+
+`veto_block_reason=opening_veto_gate_failed`，`opening_gate=fail`、`closing_gate=shadow_only`。
+
+**这是本诊断最重要的分层结论**：概率校准已达标（brier 赢过常数基准率），
+24h 的模型拦截净收益**已超过规则拦截**（`beats_rule_net=true`），
+但**拦截动作的命中率（<55%）与误拦率（>45%）仍不达标**。
+即「预测得准」不等于「拦得准」，后者才是开仓侧准入的真正门槛。
+不应为过线而下调 0.55/0.45 门槛。
+
+生产行为未变：`live_allowed=false`，交易仍走 M0/规则层，无风险暴露。
+
 ## 8. 复现方式
 
 ```bash
