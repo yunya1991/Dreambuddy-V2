@@ -34,7 +34,7 @@ from .technical_confirm import confirm_event
 
 __all__ = ["EventGateRunner", "default_state_path"]
 
-SCHEMA_VERSION = "1.4"
+SCHEMA_VERSION = "1.5"
 ARBITER_VERSION = "v0.2"
 DEFAULT_ON = 0.75
 DEFAULT_OFF = 0.55
@@ -388,6 +388,7 @@ class EventGateRunner:
             "targets": targets,
             "symbol_targets": symbol_targets,
             "sector_targets": sector_targets,
+            "sub_sector_targets": (components.get("arbiter") or {}).get("sub_sector_targets") or [],
             "open_block": open_block,
             "components": components,
             "reason": "; ".join(reason_parts),
@@ -1050,8 +1051,48 @@ class EventGateRunner:
                 "legacy_guarded": guarded,
             }
         )
+        # 子板块层（默认 off）：只增字段，12 桶 asset_impacts 不变
+        self._attach_sub_sector(component, macro_payload, track, scaled_targets, moment)
         self._write_arbiter_labels(component, moment, audit_id=audit_id, applied=live)
         return {"applied": live, "open_block": new_block, "component": component}
+
+    def _attach_sub_sector(
+        self,
+        component: dict,
+        macro_payload: dict,
+        track: NewsTrack,
+        scaled_targets: dict,
+        moment: datetime,
+    ) -> None:
+        """计算并挂载子板块影响/目标；off 时不写任何键（字节级兼容）。FAIL-OPEN。"""
+        from .sub_sector_wiring import (
+            sub_sector_impacts_if_enabled,
+            sub_sector_mode,
+            sub_sector_targets_from_impacts,
+        )
+
+        mode = sub_sector_mode()
+        if mode == "off":
+            return
+        impacts = sub_sector_impacts_if_enabled(macro_payload, track, scaled_targets, moment)
+        targets = sub_sector_targets_from_impacts(impacts)
+        inherited = sum(1 for row in impacts if row.get("inherit"))
+        component["sub_sector_impacts"] = impacts
+        component["sub_sector_targets"] = targets
+        component["sub_sector"] = {
+            "mode": mode,
+            "schema_version": "1.5",
+            "impacts": len(impacts),
+            "targets": len(targets),
+            "inherit": inherited,
+            "registered": sum(1 for row in impacts if row.get("reason_code") == "registered"),
+            "no_tradable_member": sum(
+                1 for row in impacts if row.get("reason_code") == "no_tradable_member"
+            ),
+            "unregistered": sum(1 for row in impacts if row.get("reason_code") == "unregistered"),
+            "conflict": False,
+            "degraded": not bool(impacts),
+        }
 
     def _guard_legacy_block(
         self, new_block: dict, legacy: dict, audit_id: str = ""

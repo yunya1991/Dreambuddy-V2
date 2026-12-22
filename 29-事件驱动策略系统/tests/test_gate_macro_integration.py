@@ -51,7 +51,7 @@ def _run(tmp_path, source):
 class TestDirectionalVeto:
     def test_hike_expectation_blocks_long_only(self, tmp_path):
         state = _run(tmp_path, _macro_source())
-        assert state["schema_version"] == "1.4"
+        assert state["schema_version"] == "1.5"
         assert state["state"] == "active"
         assert state["open_block"]["mode"] == "none"
         assert state["components"]["macro"]["direction"] == "short"

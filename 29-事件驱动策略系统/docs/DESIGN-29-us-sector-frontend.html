@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DESIGN · 29 事件推演看板（子板块两级）v0.1</title>
+<style>
+  :root{
+    --bg:#0b1220; --panel:#111a2b; --panel2:#16233a; --line:#24334d;
+    --text:#e2e8f0; --muted:#94a3b8; --dim:#64748b;
+    --long:#34d399; --short:#f87171; --warn:#fbbf24; --info:#60a5fa; --purple:#a78bfa;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:13px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}
+  .wrap{max-width:1180px;margin:0 auto;padding:20px}
+  header{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;border-bottom:1px solid var(--line);padding-bottom:12px}
+  h1{font-size:15px;margin:0;font-weight:700}
+  .sub{color:var(--muted);font-size:11px;margin-top:4px}
+  .badge{font-size:10px;padding:2px 7px;border-radius:4px;border:1px solid var(--line);color:var(--muted)}
+  .tabs{display:flex;gap:6px;margin:14px 0}
+  .tab{padding:5px 12px;border-radius:6px;border:1px solid var(--line);color:var(--muted);cursor:default;font-size:11px}
+  .tab.on{background:#1d2c47;color:var(--text);border-color:#3b6ea5}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
+  .panel h2{font-size:12px;margin:0 0 4px;font-weight:600}
+  .panel .note{color:var(--dim);font-size:10.5px;margin-bottom:10px}
+  .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:11px;color:var(--muted)}
+  .pill{padding:1px 7px;border-radius:4px;border:1px solid var(--line);background:var(--panel2);font-size:10px}
+  .pill.long{color:var(--long);border-color:#1f6b4f;background:#0f2a21}
+  .pill.short{color:var(--short);border-color:#7f2b2b;background:#2a1515}
+  .pill.warn{color:var(--warn);border-color:#6b521a;background:#2a2210}
+  .pill.info{color:var(--info);border-color:#274a6b;background:#0f1e2a}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+  .grp{border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--panel2)}
+  .grp .gh{display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:600;border-bottom:1px solid var(--line);padding-bottom:6px;margin-bottom:8px}
+  .card{border:1px solid var(--line);border-radius:7px;padding:8px;margin-bottom:8px;background:#0e1728}
+  .card.hit{border-color:#3b6ea5}
+  .card.conflict{border-color:#7f2b2b;background:#1e1113}
+  .ct{display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:600}
+  .cm{display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);margin-top:5px}
+  .bar{height:5px;border-radius:3px;background:#1c2942;overflow:hidden;margin-top:6px}
+  .bar>i{display:block;height:100%}
+  .empty{border:1px dashed var(--line);border-radius:7px;padding:8px;color:var(--dim);font-size:10.5px;background:#0b1322}
+  .legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;margin-top:10px}
+  .legend div{font-size:10.5px;color:var(--muted)}
+  .disclaimer{border:1px solid #6b521a;background:#221c0d;color:#e8c67a;border-radius:8px;padding:9px 11px;font-size:10.5px;margin-top:14px}
+  table{width:100%;border-collapse:collapse;font-size:10.5px}
+  th,td{border-bottom:1px solid var(--line);padding:5px 6px;text-align:left;color:var(--muted)}
+  th{color:var(--dim);font-weight:600}
+  .tag{font-size:9px;padding:0 4px;border-radius:3px;border:1px solid var(--line);color:var(--dim)}
+  .tag.ex{color:#d8b4fe;border-color:#5b3f8c}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>29 域事件推演看板 · 子板块两级（设计稿 v0.1）</h1>
+      <div class="sub">对应 SPEC-29美股子板块细分与事件推演-v0.1 · 本页为设计示意，非实盘页面</div>
+    </div>
+    <div class="row">
+      <span class="badge">示例数据</span>
+      <span class="badge">mode: shadow</span>
+    </div>
+  </header>
+
+  <div class="tabs">
+    <span class="tab on">M1 事件推演总览</span>
+    <span class="tab">M2 子板块明细</span>
+    <span class="tab">M3 审计历史（保留）</span>
+    <span class="tab">兼容：12 桶视图</span>
+  </div>
+
+  <!-- M1 -->
+  <section class="panel">
+    <h2>M1 · 当前事件与族级汇总</h2>
+    <div class="note">模块编号 M1 · 数据键 current.macro + current.sub_sector_impacts · 每 30s 同步（gate 每 60s）</div>
+    <div class="row" style="margin-bottom:10px">
+      <span class="pill info">event_type: trade_policy</span>
+      <span class="pill info">sub_type: escalation</span>
+      <span class="pill warn">state: shadow</span>
+      <span class="pill">来源: 华尔街见闻 · 深度头条 <span class="tag ex">示例</span></span>
+      <span class="pill">到期: 2026-12-23 10:00 <span class="tag ex">示例</span></span>
+    </div>
+    <div class="row">
+      <span class="pill">美股：2/7 板块命中</span>
+      <span class="pill">商品：1/8 板块命中</span>
+      <span class="pill">避险：1/4 板块命中</span>
+      <span class="pill">继承中性：11</span>
+      <span class="pill">无可交易标的：4</span>
+    </div>
+  </section>
+
+  <!-- M2 -->
+  <section class="panel">
+    <h2>M2 · 子板块影响（资产族 → 子板块）</h2>
+    <div class="note">每张卡片：子板块名 · 方向 · 拦哪侧 · 继承标记 · 成员数 · 敏感度条（abs(value)/2）</div>
+    <div class="grid">
+
+      <div class="grp">
+        <div class="gh"><span>美股 · 个股（us_stock）</span><span class="pill">7 板块</span></div>
+
+        <div class="card hit">
+          <div class="ct"><span>AI 算力与半导体</span><span class="pill short">short</span></div>
+          <div class="cm"><span>拦多 · 显式登记</span><span>成员 7</span></div>
+          <div class="bar"><i style="width:100%;background:var(--short)"></i></div>
+          <div class="cm"><span>value -2 · sensitivity 1.00</span><span class="tag ex">示例</span></div>
+          <div class="cm"><span>trade_policy.escalation → 出口管制压制 AI 芯片</span></div>
+        </div>
+
+        <div class="card">
+          <div class="ct"><span>AI 云与平台</span><span class="pill short">short</span></div>
+          <div class="cm"><span>拦多 · 显式登记</span><span>成员 6</span></div>
+          <div class="bar"><i style="width:50%;background:var(--short)"></i></div>
+          <div class="cm"><span>value -1 · sensitivity 0.50</span><span class="tag ex">示例</span></div>
+        </div>
+
+        <div class="card">
+          <div class="ct"><span>银行与资管</span><span class="pill">neutral</span></div>
+          <div class="cm"><span>不拦 · 显式 0</span><span>成员 5</span></div>
+          <div class="bar"><i style="width:0%"></i></div>
+          <div class="cm"><span>value 0 · 芯片管制不外溢到银行</span></div>
+        </div>
+
+        <div class="card">
+          <div class="ct"><span>能源股</span><span class="pill">neutral</span></div>
+          <div class="cm"><span>不拦 · 显式 0</span><span>成员 3</span></div>
+          <div class="bar"><i style="width:0%"></i></div>
+        </div>
+
+        <div class="empty">高 β 主题成长 · 继承父桶中性（原因：inherit_zero）</div>
+        <div class="empty">加密权益代理 · 继承父桶拦多（原因：inherit_parent）</div>
+        <div class="empty">工业 · 继承父桶中性（原因：inherit_zero）</div>
+      </div>
+
+      <div class="grp">
+        <div class="gh"><span>美股 · ETF（us_etf）</span><span class="pill">7 板块</span></div>
+        <div class="card hit">
+          <div class="ct"><span>半导体 ETF</span><span class="pill short">short</span></div>
+          <div class="cm"><span>拦多 · 继承 us_ai_compute</span><span>成员 1</span></div>
+          <div class="bar"><i style="width:100%;background:var(--short)"></i></div>
+        </div>
+        <div class="empty">宽基 ETF · 继承父桶拦多（inherit_parent）</div>
+        <div class="empty">能源 ETF · 继承 us_energy_equity 中性（inherit_zero）</div>
+        <div class="empty">医疗 ETF · 继承父桶命中（inherit_parent）</div>
+        <div class="empty">核能/铀 ETF · 继承父桶中性（inherit_zero）</div>
+        <div class="empty">金融 ETF · 无可交易标的 · 仅推演（no_tradable_member）</div>
+        <div class="empty">消费 ETF · 无可交易标的 · 仅推演（no_tradable_member）</div>
+      </div>
+
+      <div class="grp">
+        <div class="gh"><span>商品（energy / metals）</span><span class="pill">8 板块</span></div>
+        <div class="card">
+          <div class="ct"><span>原油</span><span class="pill short">short</span></div>
+          <div class="cm"><span>观察 · 父桶不可拦</span><span>成员 3</span></div>
+          <div class="bar"><i style="width:50%;background:var(--warn)"></i></div>
+        </div>
+        <div class="empty">天然气 · 继承父桶中性（inherit_zero）</div>
+        <div class="card">
+          <div class="ct"><span>黄金</span><span class="pill long">long</span></div>
+          <div class="cm"><span>拦空 · 可拦</span><span>成员 1</span></div>
+          <div class="bar"><i style="width:50%;background:var(--long)"></i></div>
+        </div>
+        <div class="empty">白银 · 继承父桶中性（inherit_zero）</div>
+        <div class="empty">铂/钯 · 继承父桶中性（inherit_zero）</div>
+        <div class="card">
+          <div class="ct"><span>铜</span><span class="pill short">short</span></div>
+          <div class="cm"><span>观察 · 需求受损</span><span>成员 1</span></div>
+          <div class="bar"><i style="width:50%;background:var(--warn)"></i></div>
+        </div>
+        <div class="empty">铝 · 无可交易标的（no_tradable_member）</div>
+        <div class="empty">锂 · 无可交易标的（no_tradable_member）</div>
+      </div>
+
+      <div class="grp">
+        <div class="gh"><span>避险（haven）</span><span class="pill">4 板块</span></div>
+        <div class="card">
+          <div class="ct"><span>黄金避险</span><span class="pill long">long</span></div>
+          <div class="cm"><span>拦空 · 与黄金双归属</span><span>成员 1</span></div>
+          <div class="bar"><i style="width:50%;background:var(--long)"></i></div>
+        </div>
+        <div class="empty">美债避险 · 观察（父桶 rates_credit 不可拦）</div>
+        <div class="empty">日元避险 · 无可交易标的（no_tradable_member）</div>
+        <div class="empty">美元避险 · 无可交易标的（no_tradable_member）</div>
+      </div>
+
+    </div>
+
+    <div class="legend">
+      <div><b>方向</b>：short=预期下跌（拦多）；long=预期上涨（拦空）；neutral=不拦</div>
+      <div><b>敏感度</b>：|value|/2，0–1；条形长度即敏感度</div>
+      <div><b>继承标记</b>：显式登记 / 继承父桶 / 双归属</div>
+      <div><b>可拦</b>：父桶在 RISK_BUCKETS 且成员 ≥1</div>
+    </div>
+  </section>
+
+  <!-- 空态与降级 -->
+  <section class="panel">
+    <h2>空态与降级态（5 类，禁止统一显示「无影响」）</h2>
+    <div class="note">模块编号 M2-Empty · 原因码必须透出到 UI</div>
+    <table>
+      <thead><tr><th>原因码</th><th>展示文案</th><th>触发条件</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">no_active_event</td><td>无活跃事件</td><td>24h 窗口内无通过过滤的事件</td></tr>
+        <tr><td class="mono">inherit_zero</td><td>继承父桶中性</td><td>子板块未登记且父桶方向为 0</td></tr>
+        <tr><td class="mono">tighten_only</td><td>仅收紧 · 不拦</td><td>sub_type 缺失或事件类型 unclassified</td></tr>
+        <tr><td class="mono">no_tradable_member</td><td>无可交易标的 · 仅推演</td><td>子板块在 live 池无成员</td></tr>
+        <tr><td class="mono">layer_disabled</td><td>子板块层未启用（off）</td><td>EVENT_SUB_SECTOR_MODE=off</td></tr>
+        <tr><td class="mono">conflict</td><td>双归属方向冲突 · 已放行</td><td>同一标的两子板块方向相反</td></tr>
+        <tr><td class="mono">unregistered</td><td>未登记 · 不拦不放</td><td>美股子板块未显式登记该事件族</td></tr>
+      </tbody>
+    </table>
+    <div class="note" style="margin-top:8px">v0.2：美股子板块强制显式登记（禁止继承），未登记即「不拦不放」，避免芯片管制误拦 COIN/MSTR；`mode=off` 时自动展开「12 桶视图」并隐藏子板块 Tab。</div>
+  </section>
+
+  <!-- M3 -->
+  <section class="panel">
+    <h2>M3 · 审计历史（保留现有结构，增加 sub_sector 段）</h2>
+    <div class="note">数据源 event_gate_audit.jsonl · 每行含 layer / would_block / sub_sector.mode</div>
+    <table>
+      <thead><tr><th>audit_id</th><th>时间</th><th>event</th><th>layer</th><th>would_block</th><th>conflicts</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">EG-20261222-…</td><td>2026-12-22 09:31</td><td>trade_policy.escalation</td><td>sub_sector</td><td class="mono">NVDA:long, AMD:long</td><td>0</td></tr>
+        <tr><td class="mono">EG-20261222-…</td><td>2026-12-22 08:31</td><td>—</td><td>none</td><td class="mono">—</td><td>0</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- 12 桶兼容 -->
+  <section class="panel">
+    <h2>兼容：12 桶视图（默认折叠）</h2>
+    <div class="note">保留原 AssetImpactBoard 结构，字段与当前线上一致；子板块层关闭时这是唯一视图</div>
+    <div class="grid">
+      <div class="grp"><div class="gh"><span>加密资产</span></div>
+        <div class="empty">Crypto L1/L2 · 无活跃影响</div>
+        <div class="empty">Crypto L3/L4 · 无活跃影响</div>
+      </div>
+      <div class="grp"><div class="gh"><span>美股</span></div>
+        <div class="card"><div class="ct"><span>US 指数</span><span class="pill short">short</span></div><div class="cm"><span>拦多 · sensitivity 1.00</span></div></div>
+        <div class="card"><div class="ct"><span>US ETF</span><span class="pill short">short</span></div><div class="cm"><span>拦多 · sensitivity 0.50</span></div></div>
+        <div class="card"><div class="ct"><span>US 个股</span><span class="pill short">short</span></div><div class="cm"><span>拦多 · sensitivity 1.00</span></div></div>
+      </div>
+      <div class="grp"><div class="gh"><span>商品</span></div>
+        <div class="card"><div class="ct"><span>贵金属</span><span class="pill long">long</span></div><div class="cm"><span>拦空 · sensitivity 0.50</span></div></div>
+        <div class="empty">能源 · 无活跃影响</div>
+        <div class="empty">工业金属 · 无活跃影响</div>
+      </div>
+      <div class="grp"><div class="gh"><span>利率与外汇</span></div>
+        <div class="empty">利率/信用 · 观察</div>
+        <div class="empty">外汇 · 观察</div>
+      </div>
+      <div class="grp"><div class="gh"><span>亚太 / 中国</span></div>
+        <div class="empty">亚太指数 · 无活跃影响</div>
+        <div class="empty">中国权益 · 无活跃影响</div>
+      </div>
+    </div>
+  </section>
+
+  <div class="disclaimer">
+    <b>免责说明</b>：本页板块方向为事件矩阵的预期影响，不是价格预测，不构成投资建议。
+    方向取值 -2..+2（符号即方向，绝对值即强度档）；敏感度 = |value|/2，范围 0–1；强度与置信度范围 0–1。
+    影子模式下门禁不消费本页结论。全部数值为设计示例，已标注「示例」。
+  </div>
+</div>
+</body>
+</html>

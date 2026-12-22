@@ -42,6 +42,29 @@ interface AssetImpact {
   sources?: Array<Record<string, unknown>>;
 }
 
+/** 子板块层（SPEC-29 美股子板块细分 §5.1） */
+interface SubSectorImpact {
+  sub_sector_id: string;
+  name: string;
+  parent_bucket: string;
+  direction: 'long' | 'short' | 'neutral' | string;
+  value: number;
+  sensitivity: number;
+  block_side: 'long' | 'short' | 'both' | 'none' | string;
+  blockable: boolean;
+  inherit: boolean;
+  tradable: boolean;
+  members: number;
+  reason_code: string;
+  event_class?: string | null;
+  event_type?: string | null;
+  tier?: string | null;
+  strength?: number | null;
+  confidence?: number | null;
+  expires_at?: string | null;
+  reason?: string | null;
+}
+
 interface OpenBlockState {
   mode?: string | null;
   by_bucket?: Record<
@@ -62,6 +85,9 @@ interface CurrentState {
   macro: MacroSummary;
   arbiter?: ArbiterSummary | null;
   asset_impacts?: AssetImpact[];
+  sub_sector_impacts?: SubSectorImpact[];
+  sub_sector_mode?: string | null;
+  sub_sector_meta?: Record<string, unknown> | null;
 }
 
 interface HistoryItem {
@@ -140,6 +166,72 @@ const BUCKET_GROUPS: Array<{ key: string; label: string; buckets: string[] }> = 
   { key: 'rates_fx', label: '利率与外汇', buckets: ['rates_credit', 'fx'] },
   { key: 'asia', label: '亚太 / 中国', buckets: ['apac_index', 'cn_equity'] },
 ];
+
+// 子板块两级视图：资产族 → 子板块（顺序与 SPEC §2 一致）
+const SUB_SECTOR_GROUPS: Array<{ key: string; label: string; ids: string[] }> = [
+  {
+    key: 'us_stock',
+    label: '美股 · 个股',
+    ids: [
+      'us_ai_compute',
+      'us_ai_platform',
+      'us_growth_theme',
+      'us_crypto_equity',
+      'us_financials',
+      'us_energy_equity',
+      'us_industrials',
+    ],
+  },
+  {
+    key: 'us_etf',
+    label: '美股 · ETF',
+    ids: [
+      'us_etf_broad',
+      'us_etf_semi',
+      'us_etf_energy',
+      'us_etf_health',
+      'us_etf_nuclear',
+      'us_etf_financials',
+      'us_etf_consumer',
+    ],
+  },
+  {
+    key: 'commodity',
+    label: '商品',
+    ids: [
+      'energy_crude',
+      'energy_gas',
+      'metal_gold',
+      'metal_silver',
+      'metal_pgm',
+      'metal_copper',
+      'metal_aluminum',
+      'metal_lithium',
+    ],
+  },
+  {
+    key: 'haven',
+    label: '避险',
+    ids: ['haven_gold', 'haven_treasury', 'haven_jpy', 'haven_usd'],
+  },
+];
+
+// 空态原因码 → 文案（禁止统一显示「无影响」）
+const SUB_SECTOR_REASON_LABELS: Record<string, string> = {
+  registered: '显式登记',
+  inherit_parent: '继承父桶方向',
+  inherit_zero: '继承父桶中性',
+  registry_alias: '沿用同族赛道',
+  tighten_only: '仅收紧 · 不拦',
+  no_tradable_member: '无可交易标的 · 仅推演',
+  unregistered: '未登记 · 不拦不放',
+  layer_disabled: '子板块层未启用',
+  conflict: '双归属冲突 · 已放行',
+};
+
+function subSectorEmptyLabel(code: string | undefined): string {
+  return SUB_SECTOR_REASON_LABELS[code || ''] || '无活跃影响';
+}
 
 function blockSideLabel(side: string | null | undefined): string {
   if (side === 'long') return '拦多';
@@ -268,75 +360,208 @@ function AssetImpactCard({ impact }: { impact: AssetImpact }) {
   );
 }
 
+function SubSectorImpactCard({ impact }: { impact: SubSectorImpact }) {
+  const sensitivity =
+    typeof impact.sensitivity === 'number' ? Math.max(0, Math.min(1, impact.sensitivity)) : 0;
+  const active = impact.block_side === 'long' || impact.block_side === 'short' || impact.block_side === 'both';
+  return (
+    <div
+      className={`rounded-lg border p-2.5 space-y-1.5 ${
+        active ? 'border-amber-500/40 bg-amber-500/5' : 'border-slate-700/50 bg-slate-800/30'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-1">
+        <span className="text-xs font-semibold text-slate-200">{impact.name}</span>
+        <span className="text-[10px] px-1 py-0.5 rounded bg-slate-700/50 text-slate-400">
+          {impact.members} 只
+        </span>
+      </div>
+      <div className="flex items-center justify-between text-[11px]">
+        <span className={`font-semibold ${directionColor(impact.direction)}`}>
+          {impact.direction || 'neutral'}
+        </span>
+        <span className={`px-1.5 py-0.5 rounded border ${blockSideClass(impact.block_side)}`}>
+          {blockSideLabel(impact.block_side)}
+        </span>
+      </div>
+      <div>
+        <div className="flex justify-between text-[10px] text-slate-500">
+          <span>敏感度</span>
+          <span>
+            {fmtNum(sensitivity, 2)} · value {impact.value > 0 ? '+' : ''}
+            {impact.value}
+          </span>
+        </div>
+        <div className="h-1.5 rounded bg-slate-700/50 overflow-hidden">
+          <div
+            className={`h-full ${blockSideBar(impact.block_side)}`}
+            style={{ width: `${Math.round(sensitivity * 100)}%` }}
+          />
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-1 text-[10px] text-slate-500">
+        <span className="px-1 rounded bg-slate-700/40">
+          {impact.inherit ? '继承' : '显式'}
+        </span>
+        <span>{SUB_SECTOR_REASON_LABELS[impact.reason_code] || impact.reason_code}</span>
+        {!impact.tradable && <span className="text-amber-500/80">无可交易标的</span>}
+      </div>
+      {impact.expires_at && (
+        <div className="text-[10px] text-slate-500">到期 {fmtTime(impact.expires_at)}</div>
+      )}
+      {impact.reason && <div className="text-[10px] text-slate-500 break-all">{impact.reason}</div>}
+    </div>
+  );
+}
+
 function AssetImpactBoard({
   impacts,
   arbiter,
   openBlockGlobal,
+  subSectorImpacts,
+  subSectorMode,
 }: {
   impacts: AssetImpact[];
   arbiter?: ArbiterSummary | null;
   openBlockGlobal?: OpenBlockState | null;
+  subSectorImpacts?: SubSectorImpact[];
+  subSectorMode?: string | null;
 }) {
   const byBucket = new Map(impacts.map((impact) => [impact.bucket, impact]));
+  const subRows = subSectorImpacts || [];
+  const subEnabled = (subSectorMode || 'off') !== 'off' && subRows.length > 0;
+  const bySub = new Map(subRows.map((row) => [row.sub_sector_id, row]));
+  const [view, setView] = useState<'sector' | 'bucket'>(subEnabled ? 'sector' : 'bucket');
+
+  useEffect(() => {
+    // 子板块数据从无到有时自动进入两级视图；off 时自动回落到 12 桶兼容视图
+    setView(subEnabled ? 'sector' : 'bucket');
+  }, [subEnabled]);
+
   return (
     <div className="rounded-lg border border-slate-700/50 bg-slate-900/20 p-3 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <div className="text-xs font-semibold text-slate-200">资产影响看板（按资产族）</div>
+          <div className="text-xs font-semibold text-slate-200">
+            资产影响看板（{view === 'sector' ? '资产族 → 子板块' : '按资产族'}）
+          </div>
           <div className="text-[11px] text-slate-500">
             同一事件对不同资产影响不同；仅风险桶拦截开仓，观察桶只展示。当前 open_block:{' '}
             {openBlockGlobal?.mode || 'none'}
           </div>
         </div>
-        {arbiter && (
-          <div className="flex flex-wrap items-center gap-1 text-[10px]">
-            <span className="px-1.5 py-0.5 rounded border border-slate-600/40 bg-slate-700/40 text-slate-300">
-              {arbiter.mode || '—'}
-            </span>
+        <div className="flex flex-wrap items-center gap-1 text-[10px]">
+          <button
+            type="button"
+            onClick={() => setView('sector')}
+            className={`px-1.5 py-0.5 rounded border ${
+              view === 'sector'
+                ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-300'
+                : 'border-slate-600/40 bg-slate-700/40 text-slate-400'
+            }`}
+          >
+            子板块
+          </button>
+          <button
+            type="button"
+            onClick={() => setView('bucket')}
+            className={`px-1.5 py-0.5 rounded border ${
+              view === 'bucket'
+                ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-300'
+                : 'border-slate-600/40 bg-slate-700/40 text-slate-400'
+            }`}
+          >
+            12 桶兼容
+          </button>
+          {subSectorMode && subSectorMode !== 'off' && (
             <span
               className={`px-1.5 py-0.5 rounded border ${
-                arbiter.applied
+                subSectorMode === 'live'
                   ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                  : 'border-slate-600/40 bg-slate-700/40 text-slate-400'
+                  : 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300'
               }`}
             >
-              {arbiter.applied ? 'live' : 'shadow'}
+              子板块 {subSectorMode}
             </span>
-            {arbiter.killed && (
-              <span className="px-1.5 py-0.5 rounded border border-red-500/40 bg-red-500/10 text-red-300">
-                KILL
+          )}
+          {arbiter && (
+            <>
+              <span className="px-1.5 py-0.5 rounded border border-slate-600/40 bg-slate-700/40 text-slate-300">
+                {arbiter.mode || '—'}
               </span>
-            )}
-            {arbiter.reason && <span className="text-slate-500">{arbiter.reason}</span>}
-          </div>
-        )}
+              <span
+                className={`px-1.5 py-0.5 rounded border ${
+                  arbiter.applied
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                    : 'border-slate-600/40 bg-slate-700/40 text-slate-400'
+                }`}
+              >
+                {arbiter.applied ? 'live' : 'shadow'}
+              </span>
+              {arbiter.killed && (
+                <span className="px-1.5 py-0.5 rounded border border-red-500/40 bg-red-500/10 text-red-300">
+                  KILL
+                </span>
+              )}
+              {arbiter.reason && <span className="text-slate-500">{arbiter.reason}</span>}
+            </>
+          )}
+        </div>
       </div>
-      {impacts.length === 0 && (
+      {impacts.length === 0 && !subEnabled && (
         <div className="rounded border border-amber-500/30 bg-amber-500/5 p-2 text-[11px] text-amber-400/90">
           当前无活跃事件影响；arbiter 每 60s 更新，页面每 30s 同步。
         </div>
       )}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-        {BUCKET_GROUPS.map((group) => (
-          <div key={group.key} className="space-y-2">
-            <div className="text-[11px] font-semibold text-slate-400 border-b border-slate-700/50 pb-1">
-              {group.label}
+      {view === 'sector' ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {SUB_SECTOR_GROUPS.map((group) => (
+            <div key={group.key} className="space-y-2">
+              <div className="text-[11px] font-semibold text-slate-400 border-b border-slate-700/50 pb-1">
+                {group.label}
+              </div>
+              {group.ids.map((id) => {
+                const row = bySub.get(id);
+                if (row) return <SubSectorImpactCard key={id} impact={row} />;
+                return (
+                  <div
+                    key={id}
+                    className="rounded-lg border border-slate-700/30 bg-slate-800/10 p-2 text-[10px] text-slate-600"
+                  >
+                    {id} · {subEnabled ? '无活跃影响' : '子板块层未启用'}
+                  </div>
+                );
+              })}
             </div>
-            {group.buckets.map((bucket) => {
-              const impact = byBucket.get(bucket);
-              return impact ? (
-                <AssetImpactCard key={bucket} impact={impact} />
-              ) : (
-                <div
-                  key={bucket}
-                  className="rounded-lg border border-slate-700/30 bg-slate-800/10 p-2 text-[10px] text-slate-600"
-                >
-                  {BUCKET_LABELS[bucket] || bucket} · 无影响
-                </div>
-              );
-            })}
-          </div>
-        ))}
+          ))}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          {BUCKET_GROUPS.map((group) => (
+            <div key={group.key} className="space-y-2">
+              <div className="text-[11px] font-semibold text-slate-400 border-b border-slate-700/50 pb-1">
+                {group.label}
+              </div>
+              {group.buckets.map((bucket) => {
+                const impact = byBucket.get(bucket);
+                return impact ? (
+                  <AssetImpactCard key={bucket} impact={impact} />
+                ) : (
+                  <div
+                    key={bucket}
+                    className="rounded-lg border border-slate-700/30 bg-slate-800/10 p-2 text-[10px] text-slate-600"
+                  >
+                    {BUCKET_LABELS[bucket] || bucket} · 无影响
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="rounded border border-amber-500/20 bg-amber-500/5 p-2 text-[10px] text-amber-400/80">
+        板块方向为事件矩阵的预期影响，非价格预测，不构成投资建议。方向取值 -2..+2（符号即方向，绝对值即强度档）；
+        敏感度 = |value|/2，范围 0–1。{subSectorMode === 'shadow' && ' 影子模式：门禁暂不消费本页子板块结论。'}
       </div>
     </div>
   );
@@ -518,6 +743,8 @@ export function EventReasoningPanel() {
                 impacts={current.asset_impacts || []}
                 arbiter={current.arbiter}
                 openBlockGlobal={current.open_block_global}
+                subSectorImpacts={current.sub_sector_impacts || []}
+                subSectorMode={current.sub_sector_mode || 'off'}
               />
             </>
           ) : (

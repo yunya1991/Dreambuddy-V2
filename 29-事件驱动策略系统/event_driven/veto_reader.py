@@ -145,6 +145,11 @@ def load_veto_state(
         "targets": [],
         "symbol_targets": [],
         "sector_targets": [],
+        "sub_sector_targets": [],
+        "sub_sector_mode": "",
+        "sub_sector_enforce": False,
+        "sub_sector_conflict": False,
+        "sub_sector_threshold_on": DEFAULT_THRESHOLD,
         "sector_threshold_on": DEFAULT_SECTOR_THRESHOLD_ON,
         "sector_conflict": False,
         "audit_id": "",
@@ -213,7 +218,17 @@ def load_veto_state(
     )
     sector_targets = [t for t in sector_targets if _target_not_expired(t, moment)]
     symbol_targets = [t for t in symbol_targets if _target_not_expired(t, moment)]
+    sub_sector_targets = (
+        payload.get("sub_sector_targets")
+        if isinstance(payload.get("sub_sector_targets"), list)
+        else []
+    )
+    sub_sector_targets = [t for t in sub_sector_targets if _target_not_expired(t, moment)]
     components = payload.get("components") if isinstance(payload.get("components"), dict) else {}
+    sub_sector_component = (
+        components.get("sub_sector") if isinstance(components.get("sub_sector"), dict) else {}
+    )
+    sub_sector_mode = str(sub_sector_component.get("mode") or "off").lower()
     sector_component = (
         components.get("sector") if isinstance(components.get("sector"), dict) else {}
     )
@@ -237,6 +252,16 @@ def load_veto_state(
             "targets": targets,
             "symbol_targets": symbol_targets,
             "sector_targets": sector_targets,
+            "sub_sector_targets": sub_sector_targets,
+            "sub_sector_mode": sub_sector_mode,
+            "sub_sector_conflict": bool(sub_sector_component.get("conflict")),
+            "sub_sector_threshold_on": threshold_on,
+            "sub_sector_enforce": bool(
+                available
+                and sub_sector_mode == "live"
+                and state in _ENFORCE_STATES
+                and not bool(sub_sector_component.get("conflict"))
+            ),
             "sector_threshold_on": sector_threshold_on,
             "sector_conflict": bool(sector_component.get("conflict")),
             "audit_id": str(payload.get("audit_id") or ""),
@@ -412,6 +437,69 @@ def check_sector_veto(
     return None
 
 
+def check_sub_sector_veto(
+    view: dict,
+    symbol: str,
+    direction: str,
+    *,
+    threshold: float | None = None,
+) -> dict | None:
+    """子板块层拦截（SPEC-29 美股子板块细分 §4.3）。
+
+    只在 ``sub_sector_enforce`` 为真时生效（= 全局 live + 子板块 live + 时效内 + 无冲突）。
+    未登记的板块不产生 target，因此天然不参与本层判定。
+    """
+    if not isinstance(view, dict) or not view.get("sub_sector_enforce"):
+        return None
+    if not view.get("enforce"):  # 全局未生效时任何层都不拦
+        return None
+    order_dir = str(direction or "").lower()
+    if order_dir not in _VALID_DIRS:
+        return None
+    try:
+        from .sub_sector_matrix import normalize_symbol
+
+        base = normalize_symbol(symbol)
+        limit = (
+            float(threshold)
+            if threshold is not None
+            else float(view.get("sub_sector_threshold_on") or DEFAULT_THRESHOLD)
+        )
+    except Exception:  # noqa: BLE001
+        return None
+    if not base:
+        return None
+
+    for target in view.get("sub_sector_targets") or []:
+        if not isinstance(target, dict):
+            continue
+        target_dir = str(target.get("direction") or "").lower()
+        if target_dir not in _VALID_DIRS or target_dir == order_dir:
+            continue
+        if not any(normalize_symbol(str(s)) == base for s in (target.get("symbols") or [])):
+            continue
+        try:
+            strength = float(target.get("strength") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if strength < limit:
+            continue
+        return {
+            "layer": "sub_sector",
+            "reason_code": "EVENT_SUB_SECTOR_VETO_29",
+            "sub_sector_id": str(target.get("sub_sector_id") or ""),
+            "symbol": base,
+            "asset_class": bucket_of(symbol),
+            "direction": target_dir,
+            "strength": round(strength, 4),
+            "audit_id": view.get("audit_id") or "",
+            "state": view.get("state"),
+            "degraded": bool(view.get("degraded")),
+            "age_s": view.get("age_s"),
+        }
+    return None
+
+
 def check_open_block(
     view: dict,
     symbol: str,
@@ -498,6 +586,9 @@ def evaluate_symbol_veto(
     match = check_open_block(view, symbol, direction, asset_class=asset_class)
     if match is None:
         match = check_sector_veto(view, symbol, direction, threshold=threshold)
+    if match is None:
+        # 子板块层（美股 AI 链 / 银行分化）；仅 live 且写入了 targets 时生效
+        match = check_sub_sector_veto(view, symbol, direction, threshold=threshold)
     if match is None:
         class_match = check_veto(view, asset_class, direction, threshold=threshold)
         if class_match is not None:

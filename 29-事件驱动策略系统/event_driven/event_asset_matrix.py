@@ -157,6 +157,25 @@ _DOTTED_EVENT_TYPES: dict[str, str] = {
     "policy.crackdown": "policy_tightening",
 }
 
+# 贸易政策强术语：标题命中即判 trade_policy，并**覆盖**上游 raw 的误标
+# （回放 2026-12-22：raw 映射优先级高于标题关键词，导致「众议院通过芯片出口管制法案」
+#  被 raw=product/regulatory 定型为产品/监管事件 → sub_type=None → tighten_only → 全桶 0）
+_TRADE_POLICY_TERMS: tuple[str, ...] = (
+    "关税",
+    "贸易战",
+    "出口管制",
+    "实体清单",
+    "反倾销",
+    "贸易协议",
+    "芯片管制",
+    "半导体管制",
+    "技术管制",
+    "管制法案",
+    "出口限制",
+    "技术封锁",
+    "芯片禁令",
+)
+
 # 关键词兜底（顺序即优先级：政策 > 制裁 > 贸易 > 地缘 > 财政 > 金融稳定 > 加密 > 货币 > 数据 > 财报 > 监管 > 资本 > 产品）
 _KEYWORD_EVENT_TYPES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
@@ -181,7 +200,7 @@ _KEYWORD_EVENT_TYPES: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     ("sanctions", ("制裁", "禁运", "swift", "资产冻结", "冻结资产")),
-    ("trade_policy", ("关税", "贸易战", "出口管制", "实体清单", "反倾销", "贸易协议")),
+    ("trade_policy", _TRADE_POLICY_TERMS),
     (
         "geopolitical_conflict",
         ("战争", "军事冲突", "空袭", "导弹", "入侵", "封锁", "停火", "袭击", "地缘"),
@@ -894,6 +913,10 @@ def canonical_event_type(raw: str, *, topic: str | None = None, title: str | Non
     # 密码学安全优先于上游原始类型：39 常把它标成 other.other / corporate.operations.product
     if is_cryptography_risk(title):
         return "crypto_specific"
+    # 贸易政策强术语优先于上游原始类型（2026-12-22 P0）：
+    # raw 常把「芯片出口管制法案」标成 product/regulatory，若先走 raw 映射会永久丢失贸易政策语义
+    if _is_trade_policy_strong(title):
+        return "trade_policy"
     key = str(raw or "").strip().lower()
     if key:
         # 监管政策类 news 需按标题区分"放宽/收紧"，不能一律当监管执法
@@ -923,6 +946,9 @@ def canonical_event_type(raw: str, *, topic: str | None = None, title: str | Non
                 return "unclassified"
             return resolved
 
+    # 问卷/调查类标题在 raw 无法归一化时不产方向（SPEC v0.4 §2 sentiment_only 拒绝）
+    if _is_survey_news(title):
+        return "unclassified"
     keyword_hit = _keyword_event_type(str(title or ""), topic)
     return keyword_hit or "unclassified"
 
@@ -976,6 +1002,16 @@ def _is_survey_news(title: str | None) -> bool:
     return any(phrase in text for phrase in _SURVEY_PHRASES)
 
 
+def _is_trade_policy_strong(title: str | None) -> bool:
+    """标题命中贸易政策强术语且非问卷语境 → trade_policy（覆盖上游 raw 误标）。"""
+    if _is_survey_news(title):
+        return False
+    text = _strip_survey(str(title or "").lower())
+    if not text:
+        return False
+    return any(term in text for term in _TRADE_POLICY_TERMS)
+
+
 def _is_liquidity_relief(title: str | None) -> bool:
     text = str(title or "").lower()
     return _contains(text, _LEVERAGE_TERMS) and _contains(text, _POLICY_RELIEF_WORDS)
@@ -1023,7 +1059,27 @@ def infer_sub_type(event_type: str, title: str) -> str | None:
     if event_type == "trade_policy":
         if _contains(text, ("取消", "下调", "豁免", "达成协议", "缓和", "休战")):
             return "relief"
-        if _contains(text, ("关税", "贸易战", "出口管制", "实体清单")):
+        # 2026-12-22 P0：管制/限制/禁令/封锁类 → 升级（「芯片管制法案」等）
+        # 反倾销/终裁/贸易协议停滞同样属升级（回放 5806 条中 6 类原为 None → tighten_only）
+        if _contains(
+            text,
+            (
+                "关税",
+                "贸易战",
+                "出口管制",
+                "实体清单",
+                "管制",
+                "限制",
+                "禁令",
+                "封锁",
+                "反倾销",
+                "反补贴",
+                "终裁",
+                "日落复审",
+                "停滞",
+                "破裂",
+            ),
+        ):
             return "escalation"
         return None
 

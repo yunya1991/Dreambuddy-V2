@@ -20,6 +20,7 @@ from .event_arbiter import DEFAULT_ON, EventActionProposal
 from .event_asset_matrix import (
     EXPOSURE_BUCKETS,
     canonical_event_type,
+    infer_sub_type,
     sign,
 )
 from .news_event_source import NewsTarget, NewsTrack
@@ -31,6 +32,7 @@ __all__ = [
     "build_news_proposals",
     "build_proposals",
     "build_asset_impacts",
+    "build_sub_sector_impacts",
 ]
 
 MACRO_HALF_LIFE_H = 24.0
@@ -468,3 +470,207 @@ def build_asset_impacts(
 
     order = {bucket: i for i, bucket in enumerate(EXPOSURE_BUCKETS)}
     return sorted(merged.values(), key=lambda item: order.get(item["bucket"], 99))
+
+
+# ── 子板块层（SPEC-29 美股子板块细分 §4）────────────────────────────
+
+# A 类宏观事件的方向 → 子板块矩阵的 sub_type（_macro_scenario 未覆盖的族在此兜底）
+_SUB_SCENARIO_BY_DIRECTION: dict[str, dict[str, str]] = {
+    "trade_policy": {"short": "escalation", "long": "relief"},
+    "sanctions": {"short": "new", "long": "new"},
+    "financial_stability": {"short": "distress", "long": "improve"},
+    "regulation_enforcement": {"short": "restrictive", "long": "easing"},
+}
+
+
+def _sub_scenario(family: str, scenario: str | None, direction: str) -> str | None:
+    if scenario:
+        return scenario
+    table = _SUB_SCENARIO_BY_DIRECTION.get(str(family or "").lower())
+    if not table:
+        return None
+    return table.get("long" if str(direction).lower() == "long" else "short")
+
+
+def _sub_parent_directions(family: str, scenario: str | None) -> dict[str, int]:
+    """子板块继承用的父桶方向（复用 12 桶矩阵）。"""
+    return {
+        bucket: (sign(family, scenario, bucket) if scenario else 0) for bucket in EXPOSURE_BUCKETS
+    }
+
+
+# 政策/制裁/金融稳定/监管属「事件驱动」，不受宏观日历 tier3 降级；
+# 否则 trade_policy 会被 _effective_impact_action 一律降成 tighten，子板块层无法拦截。
+_SUB_TIER1_FAMILIES = frozenset(
+    {"trade_policy", "sanctions", "financial_stability", "regulation_enforcement"}
+)
+
+
+def _sub_tier(family: str, event_type: str) -> str:
+    if str(family or "").lower() in _SUB_TIER1_FAMILIES:
+        return "tier1"
+    return macro_tier(event_type)
+
+
+def _sub_row(
+    item: Mapping[str, Any],
+    *,
+    action: str,
+    event_class: str,
+    event_type: str,
+    tier: str,
+    strength: float,
+    confidence: float,
+    expires_at: datetime | None,
+    reason: str,
+) -> dict[str, Any]:
+    value = int(item.get("value") or 0)
+    block_side = {
+        "block_long": "long",
+        "block_short": "short",
+        "block_both": "both",
+    }.get(action, "none")
+    return {
+        "sub_sector_id": str(item.get("sub_sector_id")),
+        "name": str(item.get("name") or ""),
+        "parent_bucket": str(item.get("parent_bucket") or ""),
+        "direction": "long" if value > 0 else "short" if value < 0 else "neutral",
+        "value": value,
+        "sensitivity": round(abs(value) / 2.0, 4),
+        "block_side": block_side,
+        "blockable": bool(item.get("blockable")) and block_side != "none",
+        "inherit": bool(item.get("inherit")),
+        "tradable": bool(item.get("tradable")),
+        "members": int(item.get("members") or 0),
+        "reason_code": str(item.get("reason_code") or ""),
+        "event_class": event_class,
+        "event_type": event_type,
+        "tier": tier,
+        "strength": round(float(strength), 4),
+        "confidence": round(float(confidence), 4),
+        "expires_at": expires_at.isoformat() if expires_at else None,
+        "reason": reason,
+    }
+
+
+def build_sub_sector_impacts(
+    macro_payload: Mapping[str, Any] | None,
+    track: NewsTrack | None,
+    targets: Mapping[str, NewsTarget] | None,
+    moment: datetime,
+) -> list[dict[str, Any]]:
+    """子板块影响（26 行，含不可交易与未登记；前端两级看板用）。
+
+    - A 类宏观事件优先写入；
+    - B 类新闻补充 A 未覆盖或更强的子板块；
+    - 无 canonical event_type / sub_type → 返回空（不猜方向）。
+    """
+    from . import sub_sector_matrix as ssm
+
+    now = _utc(moment)
+    merged: dict[str, dict[str, Any]] = {}
+
+    payload = macro_payload or {}
+    component = payload.get("component") or {}
+    block = payload.get("open_block") or {}
+    mode = str(block.get("mode") or "none")
+    event_type = str(component.get("event_type") or "")
+    if event_type and event_type != "none" and mode in _MODE_TO_ACTION:
+        t0 = _parse_ts(component.get("release_at")) or now
+        expires = _parse_ts(component.get("expires_at")) or (
+            t0 + timedelta(hours=MACRO_TIME_STOP_H)
+        )
+        direction = str(component.get("direction") or "neutral")
+        family, scenario = _macro_scenario(event_type, direction)
+        scenario = _sub_scenario(family, scenario, direction)
+        if family and scenario:
+            tier = _sub_tier(family, event_type)
+            strength = float(component.get("strength") or 0.0)
+            confidence = float(component.get("confidence") or 0.0)
+            parent = _sub_parent_directions(family, scenario)
+            for sid, item in ssm.sub_sector_directions(family, scenario, parent).items():
+                value = int(item["value"])
+                sensitivity = abs(value) / 2.0
+                strength_eff = strength * sensitivity if mode != "both" else strength
+                implied = "block_long" if value < 0 else "block_short" if value > 0 else "tighten"
+                action = (
+                    _effective_impact_action(
+                        implied,
+                        tier=tier,
+                        event_class="A_calendar",
+                        strength=strength_eff,
+                        confidence=confidence,
+                    )
+                    if value
+                    else "tighten"
+                )
+                merged[sid] = _sub_row(
+                    item,
+                    action=action,
+                    event_class="A_calendar",
+                    event_type=f"{family}.{scenario}",
+                    tier=tier,
+                    strength=strength_eff,
+                    confidence=confidence,
+                    expires_at=expires,
+                    reason=f"{family}.{scenario}: {sid}={value:+d}",
+                )
+
+    for target in (targets or {}).values():
+        direction = str(getattr(target, "direction", "") or "").lower()
+        if direction not in ("long", "short"):
+            continue
+        meta = _primary_meta(track, target) if track is not None else {}
+        raw_ev = str(meta.get("sub_type") or meta.get("event_type") or "")
+        title = str(meta.get("title") or "")
+        family = canonical_event_type(raw_ev, topic=meta.get("topic"), title=title)
+        if not family or family == "unclassified":
+            continue
+        scenario = infer_sub_type(family, title) or _sub_scenario(family, None, direction)
+        if not scenario:
+            continue
+        try:
+            importance = float(meta.get("importance") or 0.0)
+            source_count = int(meta.get("source_count") or 0)
+        except (TypeError, ValueError):
+            importance, source_count = 0.0, 0
+        strength = max(0.0, min(1.0, float(getattr(target, "strength", 0.0))))
+        confidence = importance / 100.0 if importance > 0 else strength
+        tier = _b_tier(importance, raw_ev or family, source_count, strength)
+        t0 = _event_t0(track, target, now) if track is not None else now
+        expires = t0 + timedelta(hours=NEWS_TIME_STOP_H)
+        parent = _sub_parent_directions(family, scenario)
+        for sid, item in ssm.sub_sector_directions(family, scenario, parent).items():
+            value = int(item["value"])
+            prev = merged.get(sid)
+            if prev is not None and abs(int(prev.get("value") or 0)) >= abs(value):
+                continue
+            implied = "block_long" if value < 0 else "block_short" if value > 0 else "tighten"
+            action = (
+                _effective_impact_action(
+                    implied,
+                    tier=tier,
+                    event_class="B_news",
+                    strength=strength,
+                    confidence=confidence,
+                )
+                if value
+                else "tighten"
+            )
+            merged[sid] = _sub_row(
+                item,
+                action=action,
+                event_class="B_news",
+                event_type=f"{family}.{scenario}",
+                tier=tier,
+                strength=strength,
+                confidence=confidence,
+                expires_at=expires,
+                reason=f"{family}.{scenario}: {sid}={value:+d}",
+            )
+
+    return [
+        {**merged[sid], "symbols": list(ssm.SUB_SECTOR_DEFS[sid].members)}
+        for sid in ssm.SUB_SECTOR_DEFS
+        if sid in merged
+    ]

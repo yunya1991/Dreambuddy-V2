@@ -1586,6 +1586,10 @@ def _build_event_reasoning(ts: str) -> dict:
                 "error": arbiter.get("error"),
             },
             "asset_impacts": list(arbiter.get("asset_impacts") or []),
+            # 子板块层（SPEC-29 美股子板块细分 §5.3）：缺字段时前端按「未启用」降级
+            "sub_sector_impacts": list(arbiter.get("sub_sector_impacts") or []),
+            "sub_sector_mode": str((arbiter.get("sub_sector") or {}).get("mode") or "off"),
+            "sub_sector_meta": dict(arbiter.get("sub_sector") or {}),
         }
 
     history = []
