@@ -198,10 +198,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  block{index} 训练块精确条件 top3: {precise_names}")
 
     print("\n=== walk-forward 汇总（各策略）===")
+    # 覆盖率分母必须是**同期**规则拦截笔数（walk-forward 的 4 个测试块），
+    # 不能用全样本 rule_only 数，否则会把测试块覆盖率系统性地算小。
+    rule_wf = len(collected["rule_only"])
     table = []
     for name in names:
         stats = _summary(collected[name])
-        coverage = round(stats["n"] / rule_all["n"], 4) if rule_all["n"] else None
+        coverage = round(stats["n"] / rule_wf, 4) if rule_wf else None
         passed = bool(
             stats["n"] >= MIN_N
             and (stats["hit_rate"] or 0) >= TARGET_HIT
