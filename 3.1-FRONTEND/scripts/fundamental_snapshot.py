@@ -1563,6 +1563,38 @@ def _build_event_reasoning(ts: str) -> dict:
             "chain_trace": list(macro.get("chain_trace") or []),
         }
 
+    def _m1_summary(m1: dict | None) -> dict | None:
+        """M1 影子模型摘要：只读展示字段白名单，不参与准入判定（SPEC-29 M1 只读展示）。"""
+        if not isinstance(m1, dict) or not m1:
+            return None
+        probs = {}
+        raw_probs = m1.get("probabilities")
+        if isinstance(raw_probs, dict):
+            for bucket, item in raw_probs.items():
+                if not isinstance(item, dict):
+                    continue
+                probs[str(bucket)] = {
+                    "p_up": item.get("p_up"),
+                    "coverage": item.get("coverage"),
+                    "missing": [str(name) for name in (item.get("missing") or [])],
+                }
+        coverage = m1.get("coverage")
+        return {
+            "available": bool(m1.get("available")),
+            "reason": m1.get("reason"),
+            "label_horizon": m1.get("label_horizon"),
+            "model_dir": m1.get("model_dir"),
+            "manifest_hash": m1.get("manifest_hash"),
+            "shadow_allowed": bool(m1.get("shadow_allowed")),
+            "live_allowed": bool(m1.get("live_allowed")),
+            "calibrated": bool(m1.get("calibrated")),
+            "as_of": m1.get("as_of"),
+            # gate 在无受影响桶时早退不写 coverage → 允许缺省（前端按 — 降级）
+            "coverage": coverage if isinstance(coverage, (int, float)) else None,
+            "missing_price_buckets": [str(b) for b in (m1.get("missing_price_buckets") or [])],
+            "probabilities": probs,
+        }
+
     current = None
     if state:
         comps = state.get("components") or {}
@@ -1590,6 +1622,8 @@ def _build_event_reasoning(ts: str) -> dict:
             "sub_sector_impacts": list(arbiter.get("sub_sector_impacts") or []),
             "sub_sector_mode": str((arbiter.get("sub_sector") or {}).get("mode") or "off"),
             "sub_sector_meta": dict(arbiter.get("sub_sector") or {}),
+            # M1 影子预测（SPEC-29 M1 影子预测前端只读展示）：无该键 → None，前端按空态降级
+            "m1": _m1_summary(comps.get("m1")),
         }
 
     history = []

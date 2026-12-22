@@ -73,6 +73,28 @@ interface OpenBlockState {
   > | null;
 }
 
+/** M1 影子预测（SPEC-29 M1 影子预测前端只读展示）：只读，不参与准入 */
+interface M1BucketProbability {
+  p_up?: number | null;
+  coverage?: number | null;
+  missing?: string[] | null;
+}
+
+interface M1Summary {
+  available?: boolean | null;
+  reason?: string | null;
+  label_horizon?: string | null;
+  model_dir?: string | null;
+  manifest_hash?: string | null;
+  shadow_allowed?: boolean | null;
+  live_allowed?: boolean | null;
+  calibrated?: boolean | null;
+  as_of?: string | null;
+  coverage?: number | null;
+  missing_price_buckets?: string[] | null;
+  probabilities?: Record<string, M1BucketProbability> | null;
+}
+
 interface CurrentState {
   updated_at: string | null;
   state: string | null;
@@ -88,6 +110,7 @@ interface CurrentState {
   sub_sector_impacts?: SubSectorImpact[];
   sub_sector_mode?: string | null;
   sub_sector_meta?: Record<string, unknown> | null;
+  m1?: M1Summary | null;
 }
 
 interface HistoryItem {
@@ -130,6 +153,11 @@ function fmtTime(v: string | null | undefined): string {
 
 function fmtNum(v: number | null | undefined, digits = 2): string {
   return typeof v === 'number' && Number.isFinite(v) ? v.toFixed(digits) : '—';
+}
+
+/** 0-1 浮点 → 百分比文本；缺省/null/非数值统一显示 — */
+function fmtPct(v: number | null | undefined, digits = 1): string {
+  return typeof v === 'number' && Number.isFinite(v) ? `${(v * 100).toFixed(digits)}%` : '—';
 }
 
 function directionColor(dir: string | null | undefined): string {
@@ -617,6 +645,111 @@ function MacroCard({ macro, label }: { macro: MacroSummary; label: string }) {
   );
 }
 
+type M1Tone = 'long' | 'short' | 'mid';
+
+const M1_TONE_TEXT: Record<M1Tone, string> = {
+  long: 'text-emerald-400',
+  short: 'text-red-400',
+  mid: 'text-slate-400',
+};
+
+const M1_TONE_BAR: Record<M1Tone, string> = {
+  long: 'bg-emerald-500/70',
+  short: 'bg-red-500/70',
+  mid: 'bg-slate-500/70',
+};
+
+/** 与拦截阈值同口径的视觉分档（≥55% / ≤45%），只影响颜色，不产生任何动作 */
+function m1Tone(p: number): M1Tone {
+  if (p >= 0.55) return 'long';
+  if (p <= 0.45) return 'short';
+  return 'mid';
+}
+
+function M1PredictionCard({ m1 }: { m1?: M1Summary | null }) {
+  const horizon = m1?.label_horizon || '24h';
+  const probabilities = m1?.probabilities || {};
+  const rows = Object.entries(probabilities)
+    .filter(
+      ([, item]) => typeof item?.p_up === 'number' && Number.isFinite(item.p_up as number),
+    )
+    .map(([bucket, item]) => ({ bucket, p: item.p_up as number, item }))
+    .sort((a, b) => b.p - a.p);
+  const missingBuckets = m1?.missing_price_buckets || [];
+
+  return (
+    <div className="rounded-lg border border-slate-700/50 bg-slate-800/20 p-3 space-y-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold text-slate-200">
+          M1 影子预测 · {horizon} · 仅展示不参与准入
+        </span>
+        <span className="text-[10px] px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-400">
+          影子
+        </span>
+        <span className="text-[10px] px-1.5 py-0.5 rounded border border-red-500/40 bg-red-500/10 text-red-400">
+          未准入
+        </span>
+        <span className="text-[10px] px-1.5 py-0.5 rounded border border-slate-600/40 bg-slate-700/40 text-slate-400">
+          仅供参考
+        </span>
+        {m1?.calibrated && (
+          <span className="text-[10px] px-1.5 py-0.5 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-400">
+            已校准
+          </span>
+        )}
+        {m1?.as_of && (
+          <span className="text-[11px] text-slate-500">推理 {fmtTime(m1.as_of)}</span>
+        )}
+      </div>
+
+      {!m1 || !m1.available ? (
+        <div className="text-xs text-slate-500">
+          M1 影子模型未产出（未训练 / 未开启）
+          {m1?.reason ? ` · reason: ${m1.reason}` : ''}
+        </div>
+      ) : rows.length === 0 ? (
+        <div className="text-xs text-slate-500">
+          本次事件无受影响桶 · 全局覆盖率 {fmtPct(m1.coverage)}
+        </div>
+      ) : (
+        <div className="space-y-1.5">
+          {rows.map(({ bucket, p, item }) => {
+            const tone = m1Tone(p);
+            const missingCount = item.missing?.length ?? 0;
+            return (
+              <div key={bucket} className="flex items-center gap-2 text-[11px]">
+                <span className="w-28 shrink-0 truncate text-slate-300" title={bucket}>
+                  {BUCKET_LABELS[bucket] || bucket}
+                </span>
+                <div className="flex-1 h-1.5 rounded bg-slate-700/50 overflow-hidden">
+                  <div
+                    className={`h-full ${M1_TONE_BAR[tone]}`}
+                    style={{ width: `${Math.round(p * 100)}%` }}
+                  />
+                </div>
+                <span className={`w-14 text-right font-mono ${M1_TONE_TEXT[tone]}`}>
+                  {fmtPct(p)}
+                </span>
+                <span className="w-16 text-right text-slate-500">cov {fmtPct(item.coverage)}</span>
+                <span className="w-10 text-right text-slate-500">缺 {missingCount}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-500">
+        <span>全局覆盖率 {fmtPct(m1?.coverage)}</span>
+        {m1?.manifest_hash && <span>模型 {m1.manifest_hash.slice(0, 8)}</span>}
+        {missingBuckets.length > 0 && <span>{missingBuckets.length} 个桶缺价格序列</span>}
+        <span className="text-slate-600">
+          M1 为影子模型：预测已通过校准检验，但拦截命中率未达准入线，本节不产生开平仓决策。
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export function EventReasoningPanel() {
   const [data, setData] = useState<EventReasoningData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -739,6 +872,7 @@ export function EventReasoningPanel() {
           {current ? (
             <>
               <MacroCard macro={current.macro} label="当前推理（最新 VetoState）" />
+              <M1PredictionCard m1={current.m1} />
               <AssetImpactBoard
                 impacts={current.asset_impacts || []}
                 arbiter={current.arbiter}

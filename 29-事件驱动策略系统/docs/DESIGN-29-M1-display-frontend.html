@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>DESIGN — 29 M1 影子预测前端只读展示 · 前端设计图（v0.1）</title>
+<style>
+  :root{
+    --bg:#0b1220; --panel:#111a2b; --panel2:#0f1728; --line:#1f2c40;
+    --txt:#e2e8f0; --muted:#94a3b8; --dim:#64748b;
+    --green:#34d399; --red:#f87171; --amber:#fbbf24; --indigo:#818cf8; --blue:#60a5fa;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+       font-family:-apple-system,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+       font-size:13px;line-height:1.6;padding:28px 32px 60px}
+  h1{font-size:16px;margin:0 0 4px}
+  .sub{color:var(--muted);font-size:12px;margin-bottom:22px}
+  .annot{color:var(--dim);font-size:11px;margin:6px 0 18px}
+  .annot b{color:var(--blue);font-weight:600}
+  section{border:1px solid var(--line);border-radius:10px;background:var(--panel);
+          padding:16px 18px;margin-bottom:22px}
+  .sechead{display:flex;align-items:baseline;gap:10px;margin-bottom:12px}
+  .badge{font-size:11px;padding:1px 7px;border-radius:5px;border:1px solid var(--line);
+         color:var(--muted);background:#16213300}
+  .badge.num{border-color:#334155;background:#1e293b;color:#cbd5e1;font-family:ui-monospace,Menlo,monospace}
+  .badge.risk{border-color:#7f1d1d;background:#2a1414;color:#fca5a5}
+  .sechead h2{font-size:13px;margin:0;font-weight:600}
+  .sechead .path{color:var(--dim);font-size:11px;font-family:ui-monospace,Menlo,monospace}
+
+  /* ── 面板容器 ── */
+  .card{border:1px solid var(--line);border-radius:10px;background:var(--panel2);padding:14px 16px;margin-bottom:12px}
+  .cardtitle{font-size:12px;font-weight:600;color:#cbd5e1;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .pills{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+  .pill{font-size:10px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+  .pill.shadow{border-color:#6b4b00;background:#2a1f05;color:var(--amber)}
+  .pill.noLive{border-color:#7f1d1d;background:#2a1414;color:#fca5a5}
+  .pill.ref{border-color:#334155;background:#1e293b;color:#94a3b8}
+  .pill.ok{border-color:#065f46;background:#062d22;color:var(--green)}
+
+  /* ── 桶行 ── */
+  .rows{margin-top:10px}
+  .row{display:grid;grid-template-columns:120px 1fr 62px 58px 62px;gap:10px;
+       align-items:center;padding:7px 0;border-top:1px solid #172032}
+  .row:first-child{border-top:none}
+  .bname{font-size:12px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .bar{height:6px;border-radius:4px;background:#1b2638;overflow:hidden}
+  .bar>i{display:block;height:100%;border-radius:4px}
+  .bar.long>i{background:linear-gradient(90deg,#0f766e,#34d399)}
+  .bar.short>i{background:linear-gradient(90deg,#7f1d1d,#f87171)}
+  .bar.mid>i{background:linear-gradient(90deg,#334155,#64748b)}
+  .p{font-family:ui-monospace,Menlo,monospace;font-size:12px;text-align:right}
+  .p.long{color:var(--green)} .p.short{color:var(--red)} .p.mid{color:var(--muted)}
+  .cov{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:var(--muted);text-align:right}
+  .miss{font-size:11px;color:var(--dim);text-align:right}
+  .unit{color:var(--dim);font-size:10px}
+
+  .foot{margin-top:10px;padding-top:9px;border-top:1px dashed #243149;color:var(--dim);font-size:10.5px}
+  .foot b{color:#94a3b8;font-weight:600}
+
+  .empty{border:1px dashed #2b3a52;border-radius:8px;padding:12px 14px;color:var(--dim);font-size:12px;background:#0d1523}
+  .warn{border:1px dashed #6b4b00;border-radius:8px;padding:10px 14px;color:#e0b64a;font-size:11.5px;background:#1c1706}
+
+  .legend{display:flex;gap:16px;flex-wrap:wrap;color:var(--dim);font-size:11px;margin-top:10px}
+  .legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:middle}
+
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:900px){.grid2{grid-template-columns:1fr}}
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:11.5px}
+  .kv dt{color:var(--dim);white-space:nowrap}
+  .kv dd{margin:0;color:#cbd5e1;font-family:ui-monospace,Menlo,monospace;font-size:11px}
+
+  table{border-collapse:collapse;width:100%;font-size:11.5px}
+  th,td{border-bottom:1px solid #1b2638;padding:6px 8px;text-align:left;vertical-align:top}
+  th{color:var(--muted);font-weight:600;font-size:11px}
+  td code{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#93c5fd}
+  .tag{font-size:10px;padding:0 5px;border-radius:4px;border:1px solid #334155;color:#94a3b8}
+</style>
+</head>
+<body>
+
+<h1>DESIGN — 29 M1 影子预测·前端只读展示（v0.1）</h1>
+<div class="sub">单文件设计图 · 模块编号 M1-card / M1-empty / M1-degraded · 颜色与间距对齐 <code>EventReasoningPanel</code> 既有样式（slate 深色）</div>
+<div class="annot">
+  所有数值均为 <b>示例</b>，非线上真实数据；单位：概率/覆盖率均为 <b>0-1 浮点，展示时 ×100 保留 1 位小数</b>。
+</div>
+
+<!-- ───────────────────────── 模块 1：正常态 ───────────────────────── -->
+<section>
+  <div class="sechead">
+    <span class="badge num">M1-card</span>
+    <h2>正常态：M1 影子预测区块（插在 MacroCard 之后 / AssetImpactBoard 之前）</h2>
+    <span class="path">EventReasoningPanel.tsx → &lt;M1PredictionCard /&gt;</span>
+  </div>
+
+  <div class="card">
+    <div class="cardtitle">
+      M1 影子预测 · 24h · 仅展示不参与准入
+      <span class="pills">
+        <span class="pill shadow">影子</span>
+        <span class="pill noLive">未准入</span>
+        <span class="pill ref">仅供参考</span>
+        <span class="pill ok">已校准</span>
+      </span>
+    </div>
+
+    <div class="legend">
+      <span><i style="background:#34d399"></i>p_up ≥ 55%</span>
+      <span><i style="background:#f87171"></i>p_up ≤ 45%</span>
+      <span><i style="background:#64748b"></i>中间区间</span>
+      <span>分档仅视觉，不产生任何动作</span>
+    </div>
+
+    <div class="rows">
+      <div class="row">
+        <div class="bname">Crypto L1/L2</div>
+        <div class="bar long"><i style="width:72%"></i></div>
+        <div class="p long">72.4<span class="unit">%</span></div>
+        <div class="cov">cov 95%</div>
+        <div class="miss">缺 2</div>
+      </div>
+      <div class="row">
+        <div class="bname">贵金属</div>
+        <div class="bar long"><i style="width:63%"></i></div>
+        <div class="p long">63.1<span class="unit">%</span></div>
+        <div class="cov">cov 92%</div>
+        <div class="miss">缺 3</div>
+      </div>
+      <div class="row">
+        <div class="bname">US 指数</div>
+        <div class="bar mid"><i style="width:52%"></i></div>
+        <div class="p mid">52.0<span class="unit">%</span></div>
+        <div class="cov">cov 87%</div>
+        <div class="miss">缺 5</div>
+      </div>
+      <div class="row">
+        <div class="bname">能源</div>
+        <div class="bar short"><i style="width:39%"></i></div>
+        <div class="p short">38.6<span class="unit">%</span></div>
+        <div class="cov">cov 79%</div>
+        <div class="miss">缺 8</div>
+      </div>
+      <div class="row">
+        <div class="bname">利率/信用</div>
+        <div class="bar short"><i style="width:31%"></i></div>
+        <div class="p short">31.2<span class="unit">%</span></div>
+        <div class="cov">cov 74%</div>
+        <div class="miss">缺 10</div>
+      </div>
+    </div>
+
+    <div class="foot">
+      <b>M1 为影子模型</b>：24h 方向预测已通过校准检验（edge vs base +2.6%），
+      但拦截命中率 48.2% 未达 55% 准入线，本节<b>不产生开平仓决策</b>，交易仍走 M0/规则层。
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <div class="cardtitle" style="margin-bottom:8px">折叠区「模型信息」（默认收起）</div>
+      <dl class="kv">
+        <dt>label_horizon</dt><dd>24h</dd>
+        <dt>manifest_hash</dt><dd>8f3a91c2 <span class="unit">（截断 8 位）</span></dd>
+        <dt>as_of</dt><dd>2026-12-23 10:05:00 UTC <span class="unit">示例</span></dd>
+        <dt>coverage</dt><dd>0.874 <span class="unit">→ 87.4%</span></dd>
+        <dt>missing_price_buckets</dt><dd>us_etf, energy <span class="unit">（2 桶取价缺失）</span></dd>
+        <dt>shadow_allowed</dt><dd>false</dd>
+        <dt>live_allowed</dt><dd>false</dd>
+        <dt>model_dir</dt><dd>…/29-事件驱动策略系统/models</dd>
+      </dl>
+    </div>
+    <div class="card">
+      <div class="cardtitle" style="margin-bottom:8px">排序与截断规则</div>
+      <table>
+        <tr><th>规则</th><th>值</th></tr>
+        <tr><td>排序</td><td><code>p_up</code> 降序</td></tr>
+        <tr><td>展示上限</td><td>12 桶全展示（本次无截断）</td></tr>
+        <tr><td>空桶</td><td><code>probabilities</code> 缺该桶 → 不渲染</td></tr>
+        <tr><td>数值缺失</td><td><code>coverage</code>/<code>missing</code> 缺 → 显示 <code>—</code></td></tr>
+        <tr><td>刷新</td><td>随面板 30s 自动同步（不新增轮询）</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ───────────────────────── 模块 2：空态 ───────────────────────── -->
+<section>
+  <div class="sechead">
+    <span class="badge num">M1-empty</span>
+    <h2>空态：M1 未产出（gate 未开 / 模型未训练 / state 无该键）</h2>
+    <span class="path">current.m1 === null ‖ available === false</span>
+  </div>
+
+  <div class="card">
+    <div class="cardtitle">
+      M1 影子预测 · 24h · 仅展示不参与准入
+      <span class="pills">
+        <span class="pill shadow">影子</span>
+        <span class="pill noLive">未准入</span>
+        <span class="pill ref">仅供参考</span>
+      </span>
+    </div>
+    <div style="margin-top:10px">
+      <div class="empty">M1 影子模型未产出（未训练 / 未开启）· reason: model_unavailable</div>
+    </div>
+    <div class="foot">
+      该区块<b>不影响</b>上方宏观推理与下方资产影响板；gate 开启 M1 后自动出现数据。
+    </div>
+  </div>
+</section>
+
+<!-- ───────────────────────── 模块 3：降级态 ───────────────────────── -->
+<section>
+  <div class="sechead">
+    <span class="badge num">M1-degraded</span>
+    <h2>降级态：可用但无受影响桶 / 字段部分缺失</h2>
+    <span class="path">available=true &amp;&amp; Object.keys(probabilities).length === 0</span>
+  </div>
+
+  <div class="card">
+    <div class="cardtitle">
+      M1 影子预测 · 24h · 仅展示不参与准入
+      <span class="pills">
+        <span class="pill shadow">影子</span>
+        <span class="pill noLive">未准入</span>
+        <span class="pill ref">仅供参考</span>
+        <span class="pill ok">已校准</span>
+      </span>
+    </div>
+    <div style="margin-top:10px">
+      <div class="warn">本次事件无受影响桶（probabilities 为空）· 全局覆盖率 0.874</div>
+    </div>
+    <div class="annot" style="margin:10px 0 2px">
+      子状态 <b>M1-degraded-b</b>：可用且有桶，但个别字段缺失（<code>coverage</code>/<code>missing</code> 为 null）——
+      与上面的「无受影响桶」互斥，此处并列只为展示缺字段样式。
+    </div>
+    <div class="rows" style="margin-top:6px">
+      <div class="row">
+        <div class="bname">US ETF</div>
+        <div class="bar mid"><i style="width:48%"></i></div>
+        <div class="p mid">48.0<span class="unit">%</span></div>
+        <div class="cov">—</div>
+        <div class="miss">—</div>
+      </div>
+      <div class="row">
+        <div class="bname">外汇</div>
+        <div class="bar mid"><i style="width:50%"></i></div>
+        <div class="p mid">50.0<span class="unit">%</span></div>
+        <div class="cov">—</div>
+        <div class="miss">—</div>
+      </div>
+    </div>
+    <div class="foot">字段缺失统一显示 <b>—</b>，不猜值、不补 0。</div>
+  </div>
+</section>
+
+<!-- ───────────────────────── 模块 4：位置与免责 ───────────────────────── -->
+<section>
+  <div class="sechead">
+    <span class="badge num">M1-layout</span>
+    <h2>面板内位置与信息层级</h2>
+    <span class="path">EventReasoningPanel 渲染顺序</span>
+  </div>
+  <table>
+    <tr><th>#</th><th>区块</th><th>本次</th></tr>
+    <tr><td>1</td><td>状态条（state / mode / arbiter / 数据时间 / sample_dev）</td><td class="tag">不变</td></tr>
+    <tr><td>2</td><td><code>MacroCard</code> 当前推理 + chain_trace</td><td class="tag">不变</td></tr>
+    <tr><td>3</td><td><b>M1 影子预测（本设计）</b></td><td class="tag" style="border-color:#1d4ed8;color:#93c5fd">新增</td></tr>
+    <tr><td>4</td><td><code>AssetImpactBoard</code>（12 桶 / 子板块切换）</td><td class="tag">不变</td></tr>
+    <tr><td>5</td><td>最近审计历史</td><td class="tag">不变</td></tr>
+    <tr><td>6</td><td>影子平仓留痕</td><td class="tag">不变</td></tr>
+  </table>
+  <div class="annot" style="margin-top:14px">
+    <b>免责块</b>（固定文案，不可关闭）：
+    「M1 为影子模型：预测已通过校准检验，但拦截命中率未达准入线，本节不产生开平仓决策。」
+  </div>
+  <div class="annot">
+    <b>禁止</b>：把该区块做成可点击下单/开平仓入口；<b>禁止</b>把 p_up 写回 VetoState 或参与 veto 判定。
+  </div>
+</section>
+
+</body>
+</html>
