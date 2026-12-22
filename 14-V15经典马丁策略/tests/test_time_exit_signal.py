@@ -231,7 +231,7 @@ def test_timeout_profit_signal_strong_raises_tp(monkeypatch):
     import v15_trader
 
     pos = _make_pos(
-        entry_price=1200, open_time_hours_ago=50, take_profit_pct=0.0985, original_tp_pct=0.0985
+        entry_price=1200, open_time_hours_ago=50, take_profit_pct=0.06, original_tp_pct=0.06
     )
     state = {"positions": {"SKHYNIX": pos}}
 
@@ -254,9 +254,9 @@ def test_timeout_profit_signal_strong_raises_tp(monkeypatch):
     assert result is False, "信号仍强时不应触发平仓"
     assert len(sync_called) == 1, "应调用 _sync_tp_sl_orders 更新止盈"
     # 止盈应被提高
-    assert sync_called[0][1] > 0.0985, "止盈应被提高"
-    # 但不超过原始 × 2
-    assert sync_called[0][1] <= 0.0985 * 2.0, "止盈不应超过原始 × 2"
+    assert sync_called[0][1] > 0.06, "止盈应被提高"
+    # 但不超过 8% 硬顶（2026-12-22 用户硬约束）
+    assert sync_called[0][1] <= 0.08, "止盈不应超过 8% 硬顶"
 
 
 def test_timeout_loss_continues_holding(monkeypatch):

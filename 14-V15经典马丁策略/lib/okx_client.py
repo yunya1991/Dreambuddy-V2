@@ -631,6 +631,11 @@ class OKXSimulatedClient:
                 "lever": d.get("lever"),
                 "liq_px": float(d.get("liqPx", 0) or 0),
                 "mark_px": float(d.get("markPx", 0) or 0),
+                # 净盈亏口径字段（2026-12-22）：净额 = upl + realizedPnl + fee + fundingFee
+                "notional_usd": float(d.get("notionalUsd", 0) or 0),
+                "realized_pnl": float(d.get("realizedPnl", 0) or 0),
+                "fee": float(d.get("fee", 0) or 0),
+                "funding_fee": float(d.get("fundingFee", 0) or 0),
             }
             if pos["pos"] != 0:
                 positions.append(pos)
@@ -665,6 +670,11 @@ class OKXSimulatedClient:
                 "lever": d.get("lever"),
                 "liq_px": float(d.get("liqPx", 0) or 0),
                 "mark_px": float(d.get("markPx", 0) or 0),
+                # 净盈亏口径字段（2026-12-22）：净额 = upl + realizedPnl + fee + fundingFee
+                "notional_usd": float(d.get("notionalUsd", 0) or 0),
+                "realized_pnl": float(d.get("realizedPnl", 0) or 0),
+                "fee": float(d.get("fee", 0) or 0),
+                "funding_fee": float(d.get("fundingFee", 0) or 0),
             }
         return {"ok": True, "positions": positions_by_coin, "count": len(positions_by_coin)}
 

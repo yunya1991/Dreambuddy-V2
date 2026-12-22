@@ -2581,7 +2581,7 @@ def execute_open_position(client, coin, decision, state):
                 _log(f"[{coin}] Phase C 易经插值失败: {e}，降级为仅子形态")
 
         if tp_mult != 1.0:
-            tp_pct = tp_pct * tp_mult
+            tp_pct = _clamp_tp_pct(tp_pct * tp_mult)  # 子形态系数不得突破 [4%,8%] 硬边界
             log_parts = [f"PhaseB+ 子形态={subregime}"]
             if yiji_hex:
                 log_parts.append(f"卦={yiji_hex} risk={yiji_risk:.2f} value={yiji_value:.2f}")
@@ -2691,9 +2691,12 @@ def execute_open_position(client, coin, decision, state):
                 state["positions"][coin] = {
                     "inst_id": inst_id,
                     "direction": direction,
+                    "pos_side": pos_side,
                     "entry_price": price,
                     "open_price": price,
                     "sz": sz,
+                    "ct_val": ct_val,
+                    "notional_usd": actual_notional,
                     "addons": 0,
                     "confidence": conf,
                     "open_time": datetime.now(timezone.utc).isoformat(),
@@ -2881,6 +2884,11 @@ def execute_addon(client, coin, pos, state):
                 )
                 pos["sz"] += sz
                 pos["last_addon_time"] = datetime.now(timezone.utc).isoformat()
+                # 名义敞口随加仓更新（净盈亏口径的分母）
+                pos["notional_usd"] = (
+                    pos["sz"] * float(pos.get("ct_val") or ct_val) * pos["entry_price"]
+                )
+                _NET_PNL_CACHE.pop(coin, None)
                 _log(f"[{coin}] 加仓成功, 总仓位={pos['sz']} 均价=${pos['entry_price']:.2f}")
                 tp_pct = pos.get("take_profit_pct", addon_pct)
                 sl_price = pos.get("stop_loss_price", params.get("stop_loss_price"))
@@ -3235,6 +3243,10 @@ def _check_addon_grid_status(client, coin, pos):
                     )
                     pos["sz"] += filled_sz
                     pos["last_addon_time"] = datetime.now(timezone.utc).isoformat()
+                    pos["notional_usd"] = (
+                        pos["sz"] * float(pos.get("ct_val") or 1.0) * pos["entry_price"]
+                    )
+                    _NET_PNL_CACHE.pop(coin, None)
                     entry["status"] = "filled"
                     entry["fill_px"] = avg_px
                     new_filled += 1
@@ -3446,7 +3458,11 @@ def _update_tp_sl_dynamic(client, coin, pos):
     try:
         params = _get_dynamic_params(client, coin, direction)
         current_price = params["current_price"]
-        tp_pct = pos.get("take_profit_pct", params["take_profit_pct"])
+        # 挂单 TP 与判定口径一致：硬边界 [4%,8%] + 时间衰减（只降不升）
+        tp_pct = _tp_decay_pct(
+            _clamp_tp_pct(pos.get("take_profit_pct", params["take_profit_pct"])),
+            _pos_hold_hours(pos),
+        )
         sl_price = params["stop_loss_price"]
         # ── SL回退保护（2026-09-01补丁）：当params算不出SL（如MA200历史不足），
         #    但pos中已有有效非风向标SL（如手动设置的日MA128），则保留现有SL不撤销。─
@@ -3518,6 +3534,159 @@ def _update_tp_sl_dynamic(client, coin, pos):
         _log(f"[{coin}] 动态更新止盈止损异常: {e}")
 
 
+# ══════════════════════════════════════════════════════════════════════════
+# 净盈利止盈口径（2026-12-22 用户硬约束）
+#   1) 平仓门槛用净盈亏 USDT = upl + 已实现 + 手续费 + 资金费，不用名义涨幅
+#   2) 止盈上限 8%、地板 4%，24–72h 线性衰减到 4%（只降不升）
+#   3) 必须净盈利 > 0 才允许平仓（止盈/移动止盈/风向标/分层超时/FIX-B/13域钩子）
+# ══════════════════════════════════════════════════════════════════════════
+TP_CAP_PCT = 0.08
+TP_FLOOR_PCT = 0.04
+TP_DECAY_START_HOURS = 24.0
+TP_DECAY_END_HOURS = 72.0
+_TAKER_FEE_PCT = 0.0005  # 交易所无手续费字段时的估算值（双边各一次）
+_FUNDING_PCT_PER_8H = 0.0001  # 资金费估算值（每 8h）
+_NET_PNL_CACHE = {}
+
+
+def _clamp_tp_pct(tp_pct):
+    """止盈硬边界 [4%, 8%]"""
+    try:
+        return max(TP_FLOOR_PCT, min(TP_CAP_PCT, float(tp_pct)))
+    except (TypeError, ValueError):
+        return TP_FLOOR_PCT
+
+
+def _pos_hold_hours(pos):
+    """持仓时长（小时）：有加仓从最后一次加仓计时，否则从开仓计时。"""
+    key = "last_addon_time" if pos.get("last_addon_time") else "open_time"
+    raw = pos.get(key)
+    if not raw:
+        return 0.0
+    try:
+        base = datetime.fromisoformat(raw)
+        if base.tzinfo is None:
+            base = base.replace(tzinfo=timezone.utc)
+        return max(0.0, (datetime.now(timezone.utc) - base).total_seconds() / 3600.0)
+    except Exception:
+        return 0.0
+
+
+def _tp_decay_pct(tp_pct, hold_hours):
+    """8% → 4% 时间衰减：0–24h 保持；24–72h 线性降到 4%；>72h 固定 4%。只降不升。"""
+    base = _clamp_tp_pct(tp_pct)
+    if hold_hours <= TP_DECAY_START_HOURS:
+        return base
+    if hold_hours >= TP_DECAY_END_HOURS:
+        return TP_FLOOR_PCT
+    ratio = (hold_hours - TP_DECAY_START_HOURS) / (TP_DECAY_END_HOURS - TP_DECAY_START_HOURS)
+    return max(TP_FLOOR_PCT, base - (base - TP_FLOOR_PCT) * ratio)
+
+
+def _effective_tp_pct(pos):
+    """持仓当前生效止盈门槛（含时间衰减）"""
+    return _tp_decay_pct(pos.get("take_profit_pct", TP_FLOOR_PCT), _pos_hold_hours(pos))
+
+
+def _net_pnl(client, coin, pos, current_price=None, use_cache=True):
+    """净盈亏快照（USDT）。
+
+    净额 = upl（浮盈）+ realizedPnl（已实现）+ fee（累计手续费，付出为负）
+           + fundingFee（资金费，付出为负）。
+    交易所字段取不到时（paper/dry-run）按「名义 × 价格涨幅 − 双边手续费 − 资金费」估算。
+    """
+    if use_cache and coin in _NET_PNL_CACHE:
+        return _NET_PNL_CACHE[coin]
+
+    # 缓存键含价格/仓位，避免跨轮次复用陈旧快照
+    cache_key = (
+        coin,
+        round(float(pos.get("entry_price") or 0), 8),
+        round(float(pos.get("sz") or 0), 8),
+        round(float(current_price or 0), 8),
+    )
+    if use_cache and cache_key in _NET_PNL_CACHE:
+        return _NET_PNL_CACHE[cache_key]
+
+    entry_price = float(pos.get("entry_price") or 0)
+    is_short = pos.get("direction", "LONG") == "SHORT"
+    sz = float(pos.get("sz") or 0)
+    ct_val = float(pos.get("ct_val") or 1.0)
+    notional = float(pos.get("notional_usd") or 0) or entry_price * sz * ct_val
+    snap = {
+        "net_usdt": 0.0,
+        "gross_usdt": 0.0,
+        "fee_usdt": 0.0,
+        "funding_usdt": 0.0,
+        "notional_usd": notional,
+        "source": "estimate",
+    }
+
+    try:
+        r = client.get_positions(pos.get("inst_id"))
+        if r.get("ok"):
+            want_side = pos.get("pos_side") or ("short" if is_short else "long")
+            for p in r.get("positions", []):
+                if p.get("pos_side") != want_side or float(p.get("pos") or 0) <= 0:
+                    continue
+                notional = float(p.get("notional_usd") or notional)
+                gross = float(p.get("upl") or 0)
+                realized = float(p.get("realized_pnl") or 0)
+                fee = float(p.get("fee") or 0)
+                funding = float(p.get("funding_fee") or 0)
+                snap.update(
+                    {
+                        "net_usdt": gross + realized + fee + funding,
+                        "gross_usdt": gross + realized,
+                        "fee_usdt": fee,
+                        "funding_usdt": funding,
+                        "notional_usd": notional,
+                        "source": "exchange",
+                    }
+                )
+                break
+    except Exception as e:
+        _log(f"[{coin}] 净盈亏取数失败(走估算): {e}")
+
+    if snap["source"] != "exchange":
+        price = float(current_price or pos.get("current_price") or entry_price)
+        if entry_price > 0 and price > 0 and notional > 0:
+            move = (entry_price - price) if is_short else (price - entry_price)
+            gross = move / entry_price * notional
+        else:
+            gross = 0.0
+        fee = notional * _TAKER_FEE_PCT * 2
+        funding = notional * _FUNDING_PCT_PER_8H * max(1.0, math.ceil(_pos_hold_hours(pos) / 8))
+        snap.update(
+            {
+                "net_usdt": gross - fee - funding,
+                "gross_usdt": gross,
+                "fee_usdt": -fee,
+                "funding_usdt": -funding,
+            }
+        )
+
+    if use_cache:
+        _NET_PNL_CACHE[cache_key] = snap
+    return snap
+
+
+def _profit_only_gate(client, coin, pos, path, current_price=None):
+    """「必须盈利才平仓」闸门：净盈亏 <= 0 时拦截本次平仓。
+
+    返回 (allowed, snap)。
+    """
+    snap = _net_pnl(client, coin, pos, current_price)
+    if snap["net_usdt"] > 0:
+        return True, snap
+    _log(
+        f"[{coin}] 盈利闸拦截({path}): 净盈亏={snap['net_usdt']:+.4f}USDT<=0 "
+        f"(毛盈亏={snap['gross_usdt']:+.4f} 手续费={snap['fee_usdt']:+.4f} "
+        f"资金费={snap['funding_usdt']:+.4f} 名义=${snap['notional_usd']:.2f}) → 继续持有"
+    )
+    return False, snap
+
+
 def check_take_profit(client, coin, pos, state):
     """检查止盈（含移动止盈）和动态止损（支持多空方向）
 
@@ -3543,13 +3712,19 @@ def check_take_profit(client, coin, pos, state):
         else:
             profit_pct = (current_price - entry_price) / entry_price
 
+        # 净盈亏快照（USDT，扣双边手续费与资金费）——所有离场判定的唯一盈亏口径
+        net = _net_pnl(client, coin, pos, current_price)
+        pos["net_pnl_usdt"] = round(net["net_usdt"], 6)
+        net_pct = net["net_usdt"] / net["notional_usd"] if net["notional_usd"] > 0 else profit_pct
+
         # ── 13 域离场评估：默认影子只记录；仅当实盘开关开启且无 kill 文件才执行平仓 ──
         _exit_res = _shadow_check_exit(coin, pos, current_price, state)
         if _apply_live_exit(client, coin, pos, state, current_price, _exit_res):
             return True
 
-        # 使用 pos 中保存的 tp_pct（RAISE_TP 提高后的值），回退到动态计算值
-        tp_pct = pos.get("take_profit_pct", params["take_profit_pct"])
+        # 使用 pos 中保存的 tp_pct（RAISE_TP 提高后的值），回退到动态计算值；硬边界 [4%,8%]
+        tp_pct = _clamp_tp_pct(pos.get("take_profit_pct", params["take_profit_pct"]))
+        tp_eff = _tp_decay_pct(tp_pct, _pos_hold_hours(pos))  # 时间衰减后的生效门槛
         sl_price = params["stop_loss_price"]
         sl_type = params["stop_loss_type"]
         sl_triggered = params["stop_loss_triggered"]
@@ -3613,7 +3788,8 @@ def check_take_profit(client, coin, pos, state):
                 sl_type = "BTC_WINDVANE_BACK_TO_LONG"
 
         # ── 移动止盈检查（在固定止盈之前）──
-        if _TRAILING["enabled"] and profit_pct > 0:
+        # 2026-12-22：触发平仓必须净盈利 > 0（名义浮盈但扣费后亏 → 不平）
+        if _TRAILING["enabled"] and profit_pct > 0 and net["net_usdt"] > 0:
             klines_4h = params.get("klines_4h")
             atr_pct = None
             if klines_4h:
@@ -3712,9 +3888,13 @@ def check_take_profit(client, coin, pos, state):
                                 _log(f"[{coin}] 移动止盈平仓失败: {r.get('error', r)}")
                         return False
 
-        # ── 固定止盈检查 ──
-        if profit_pct >= tp_pct:
-            _log(f"[{coin}] {direction} 止盈触发 profit={profit_pct:.2%} >= {tp_pct:.2%}")
+        # ── 固定止盈检查（净盈利口径 + 时间衰减门槛 + 硬边界 4%~8%）──
+        if net["net_usdt"] > 0 and net_pct >= tp_eff:
+            _log(
+                f"[{coin}] {direction} 止盈触发 净利={net_pct:.2%}({net['net_usdt']:+.4f}USDT) "
+                f">= 门槛={tp_eff:.2%} (原始TP={tp_pct:.2%}, 持仓={_pos_hold_hours(pos):.1f}h, "
+                f"手续费={net['fee_usdt']:+.4f} 资金费={net['funding_usdt']:+.4f})"
+            )
 
             if AUTO_EXECUTE:
                 _cancel_addon_grid_orders(client, coin, pos)
@@ -3751,6 +3931,12 @@ def check_take_profit(client, coin, pos, state):
             return False
 
         if sl_triggered:
+            # 2026-12-22 用户硬约束：必须盈利才平仓 → 亏损的止损/风向标离场一律拦下
+            _allowed, _snap = _profit_only_gate(
+                client, coin, pos, f"止损离场({sl_type})", current_price
+            )
+            if not _allowed:
+                return False
             if is_short:
                 if sl_price is not None:
                     _log(
@@ -3963,6 +4149,10 @@ def check_time_exit(client, coin, pos, state):
             f"盈亏={profit_pct:+.2%}"
         )
 
+        # 净盈亏快照（USDT，扣手续费与资金费）——离场决策口径
+        net = _net_pnl(client, coin, pos, current_price)
+        pos["net_pnl_usdt"] = round(net["net_usdt"], 6)
+
         # ═══════════════════════════════════════════════════════════════
         # FIX-B: 两层超时硬闸——防止"僵尸仓"（SKHYNIX式11天+0.95%复现）
         # ═══════════════════════════════════════════════════════════════
@@ -3971,11 +4161,13 @@ def check_time_exit(client, coin, pos, state):
         micro_profit_cap = get_config_float("V15_TIMEOUT_MICRO_PROFIT_CAP", 0.02)  # 微盈阈值 <2%
 
         # FIX-B 闸1：硬闸——持超max_hours×3（如36×3=108h=4.5天）不问盈亏强制止盈/止损
+        # 2026-12-22 用户硬约束：必须净盈利 > 0 才平仓（亏损硬闸一律不平，继续持有等反弹）
         if hold_hours >= max_hours * hard_gate_mult:
-            if profit_pct >= 0:
+            _allowed, _snap = _profit_only_gate(client, coin, pos, "FIX-B硬闸", current_price)
+            if _allowed:
                 _log(
                     f"[{coin}] FIX-B硬闸触发: hold={hold_hours:.0f}h>={max_hours*hard_gate_mult:.0f}h, "
-                    f"盈利{profit_pct:+.2%}, 不问信号强制止盈离场(释放名额)"
+                    f"净盈利{_snap['net_usdt']:+.4f}USDT, 不问信号强制止盈离场(释放名额)"
                 )
                 _execute_close_position(
                     client,
@@ -3987,45 +4179,31 @@ def check_time_exit(client, coin, pos, state):
                 )
                 return True
             else:
-                # 硬闸亏损：给一次最后SL保护，或用户设置了V15_HARD_GATE_LOSS_CLOSE=true才强平
-                if get_config("V15_HARD_GATE_LOSS_CLOSE", "false").lower() == "true":
-                    _log(
-                        f"[{coin}] FIX-B硬闸亏损强平: hold={hold_hours:.0f}h>={max_hours*hard_gate_mult:.0f}h, "
-                        f"亏损{profit_pct:+.2%}, V15_HARD_GATE_LOSS_CLOSE=true → 强制平仓"
-                    )
-                    _execute_close_position(
-                        client,
-                        coin,
-                        pos,
-                        state,
-                        reason=f"FIX-B_timeout_hard_gate_loss_force:{hold_hours:.0f}h",
-                        exit_price=current_price,
-                    )
-                    return True
-                else:
-                    # 默认：硬闸亏损不强制平，只打日志+后续靠SL保护
-                    _log(
-                        f"[{coin}] FIX-B硬闸触发(亏损): hold={hold_hours:.0f}h>={max_hours*hard_gate_mult:.0f}h, "
-                        f"亏损{profit_pct:+.2%}, 维持持仓(依赖SL触发)。如需强制止损，设V15_HARD_GATE_LOSS_CLOSE=true"
-                    )
+                _log(
+                    f"[{coin}] FIX-B硬闸触发(亏损): hold={hold_hours:.0f}h>={max_hours*hard_gate_mult:.0f}h, "
+                    f"净盈亏{_snap['net_usdt']:+.4f}USDT<=0 → 维持持仓(盈利才平仓)"
+                )
 
-        # FIX-B 闸2：微盈强止——持超max×2且盈利0<profit<2% → 证明价格横盘无起色，止盈释放名额
+        # FIX-B 闸2：微盈强止——持超max×2且名义微盈<2% → 仅当净盈利仍 > 0 才离场
         if 0 < profit_pct < micro_profit_cap and hold_hours >= max_hours * micro_profit_mult:
-            elder_ray = params.get("elder_ray")
-            signal = _evaluate_signal_strength(elder_ray, direction)
-            _log(
-                f"[{coin}] FIX-B微盈强止触发: hold={hold_hours:.0f}h>={max_hours*micro_profit_mult:.0f}h, "
-                f"微盈{profit_pct:+.2%}<{micro_profit_cap*100:.1f}%, 信号强度={signal['score']:.0f} → 止盈离场换强势币"
-            )
-            _execute_close_position(
-                client,
-                coin,
-                pos,
-                state,
-                reason=f"FIX-B_timeout_microprofit_gate:hold={hold_hours:.0f}h,pf={profit_pct*100:.2f}%",
-                exit_price=current_price,
-            )
-            return True
+            _allowed, _snap = _profit_only_gate(client, coin, pos, "FIX-B微盈强止", current_price)
+            if _allowed:
+                elder_ray = params.get("elder_ray")
+                signal = _evaluate_signal_strength(elder_ray, direction)
+                _log(
+                    f"[{coin}] FIX-B微盈强止触发: hold={hold_hours:.0f}h>={max_hours*micro_profit_mult:.0f}h, "
+                    f"净盈利{_snap['net_usdt']:+.4f}USDT (名义{profit_pct:+.2%}), "
+                    f"信号强度={signal['score']:.0f} → 止盈离场换强势币"
+                )
+                _execute_close_position(
+                    client,
+                    coin,
+                    pos,
+                    state,
+                    reason=f"FIX-B_timeout_microprofit_gate:hold={hold_hours:.0f}h,pf={profit_pct*100:.2f}%",
+                    exit_price=current_price,
+                )
+                return True
 
         if profit_pct > 0:
             # ── 盈利超时：先评估信号强度，再决定止盈还是提高 ──
@@ -4033,26 +4211,33 @@ def check_time_exit(client, coin, pos, state):
             signal = _evaluate_signal_strength(elder_ray, direction)
 
             if signal["signal_weak"]:
-                # 信号已弱化 → 直接止盈平仓，不让利润回吐
-                _log(
-                    f"[{coin}] 超时盈利 {profit_pct:+.2%}, 信号弱化(强度={signal['score']:.0f}, "
-                    f"原因={signal['reason']}), 止盈平仓"
+                # 信号已弱化 → 仅在净盈利 > 0 时止盈平仓，否则继续持有
+                _allowed, _snap = _profit_only_gate(
+                    client, coin, pos, "超时盈利-信号弱化", current_price
                 )
-                _execute_close_position(
-                    client,
-                    coin,
-                    pos,
-                    state,
-                    reason=f"timeout_profit_signal_weak:{signal['reason']}",
-                    exit_price=current_price,
-                )
-                return True
+                if _allowed:
+                    _log(
+                        f"[{coin}] 超时盈利 净利{_snap['net_usdt']:+.4f}USDT (名义{profit_pct:+.2%}), "
+                        f"信号弱化(强度={signal['score']:.0f}, 原因={signal['reason']}), 止盈平仓"
+                    )
+                    _execute_close_position(
+                        client,
+                        coin,
+                        pos,
+                        state,
+                        reason=f"timeout_profit_signal_weak:{signal['reason']}",
+                        exit_price=current_price,
+                    )
+                    return True
             else:
-                # 信号仍强 → 提高止盈价让利润奔跑（上限 = 原始止盈 × 2.0）
-                original_tp = pos.get("original_tp_pct") or pos.get("take_profit_pct", BASE_TP_PCT)
-                current_tp = pos.get("take_profit_pct", original_tp)
+                # 信号仍强 → 提高止盈价让利润奔跑（上限 = 原始止盈 × 2.0，且不超过 8% 硬顶）
+                original_tp = _clamp_tp_pct(
+                    pos.get("original_tp_pct") or pos.get("take_profit_pct", BASE_TP_PCT)
+                )
+                current_tp = _clamp_tp_pct(pos.get("take_profit_pct", original_tp))
+                tp_hard_cap = min(original_tp * 2.0, TP_CAP_PCT)
                 new_tp = current_tp * 1.5
-                capped_tp = min(new_tp, original_tp * 2.0)
+                capped_tp = min(new_tp, tp_hard_cap)
                 if capped_tp > current_tp:
                     pos["take_profit_pct"] = capped_tp
                     sl_price = params.get("stop_loss_price")
@@ -4068,13 +4253,13 @@ def check_time_exit(client, coin, pos, state):
                     _log(
                         f"[{coin}] 超时盈利, 信号仍强(强度={signal['score']:.0f}), "
                         f"提高止盈 {current_tp:.2%} → {capped_tp:.2%}"
-                        f" (原始={original_tp:.2%}, 上限={original_tp*2.0:.2%}), OCO挂单已同步"
+                        f" (原始={original_tp:.2%}, 硬顶={tp_hard_cap:.2%}), OCO挂单已同步"
                     )
                 else:
-                    pos["take_profit_pct"] = original_tp * 2.0
+                    pos["take_profit_pct"] = tp_hard_cap
                     _log(
                         f"[{coin}] 超时盈利, 信号仍强(强度={signal['score']:.0f}), "
-                        f"止盈已达上限 {original_tp*2.0:.2%} (原始={original_tp:.2%}), 继续持有"
+                        f"止盈已达上限 {tp_hard_cap:.2%} (原始={original_tp:.2%}), 继续持有"
                     )
         else:
             # 亏损超时：未触发止损线则继续持有（马丁策略允许较长持仓等反弹）
@@ -4092,14 +4277,24 @@ def check_time_exit(client, coin, pos, state):
         return False
 
 
-def _execute_close_position(client, coin, pos, state, reason="", exit_price=None):
-    """平仓（支持多空方向）- 平仓前取消所有条件单 + 按实际PnL判定胜负"""
+def _execute_close_position(client, coin, pos, state, reason="", exit_price=None, force=False):
+    """平仓（支持多空方向）- 平仓前取消所有条件单 + 按实际PnL判定胜负
+
+    2026-12-22 用户硬约束：默认必须净盈利 > 0 才允许平仓（force=True 仅限人工/异常清理）。
+    """
     inst_id = pos["inst_id"]
     direction = pos.get("direction", "LONG")
     is_short = direction == "SHORT"
     try:
         entry_price = pos.get("entry_price", 0)
         final_exit_price = exit_price or pos.get("current_price", entry_price)
+
+        if not force:
+            allowed, _snap = _profit_only_gate(
+                client, coin, pos, f"平仓({reason or 'unspecified'})", final_exit_price
+            )
+            if not allowed:
+                return False
 
         # 计算盈亏百分比
         if entry_price > 0 and final_exit_price > 0:
@@ -4315,6 +4510,113 @@ def calc_lot_sz(notional_usd, price, lot_sz, ct_val):
     return round(sz_adj, decimals)
 
 
+def reconcile_positions_with_exchange(client, state, tag="trader"):
+    """把 state 持仓与交易所实际持仓对齐（2026-12-22 要求）。
+
+    - state 有、交易所有 → 更新 mark/upl/净盈亏
+    - state 有、交易所无 → 外部平仓（手动/强平/OCO/其它系统 reduceOnly）→ 清理残留仓、释放名额
+    - 交易所有、state 无 → 外部开仓（仅记录，不接管）
+    防误删：只有交易所返回 ok 且明确无该持仓时才判定外部平仓。
+
+    返回 (externally_closed:set, externally_opened:set, api_ok:bool)
+    """
+    all_resp = client.get_all_positions()
+    if not all_resp.get("ok"):
+        _log(
+            f"[对账-{tag}] ⚠️ 持仓查询失败: {all_resp.get('error', 'unknown')} — 保留 state 原状，不删除任何持仓"
+        )
+        return set(), set(), False
+
+    exchange_positions = all_resp.get("positions", {}) or {}
+    state_positions = set(state.get("positions", {}).keys())
+    exchange_pos_keys = set(exchange_positions.keys())
+
+    # 1. state 有、交易所无 → 外部平仓
+    externally_closed = state_positions - exchange_pos_keys
+    for coin in list(externally_closed):
+        pos = state["positions"][coin]
+        direction = pos.get("direction", "LONG")
+        is_short = direction == "SHORT"
+        entry_price = pos.get("entry_price", 0)
+        current_price = pos.get("current_price", entry_price)
+
+        if entry_price > 0 and current_price > 0:
+            profit_pct = (
+                (entry_price - current_price) / entry_price
+                if is_short
+                else (current_price - entry_price) / entry_price
+            )
+        else:
+            profit_pct = 0.0
+
+        is_profit = profit_pct >= 0
+        pnl_label = f"盈利 {profit_pct:+.2%}" if is_profit else f"亏损 {profit_pct:+.2%}"
+        _log(
+            f"[{coin}] ⚠️ 检测到外部平仓(对账-{tag}): entry={entry_price:.4f} sz={pos['sz']} | {pnl_label}"
+        )
+
+        if is_profit:
+            _on_win_trade(state, coin, reason=f"外部平仓(external_close) {pnl_label}")
+        else:
+            _on_loss_trade(state, coin, reason=f"外部平仓(external_close) {pnl_label}")
+
+        _register_martin_trade_to_l4(
+            coin=coin,
+            pos=pos,
+            exit_price=current_price,
+            exit_reason="external_close",
+        )
+        try:
+            _cancel_addon_grid_orders(client, coin, pos)
+        except Exception as _e:
+            _log(f"[{coin}] 外部平仓撤加仓网格单异常: {_e}")
+        try:
+            _save_trade_to_history(coin, pos, current_price, "external_close", profit_pct)
+        except Exception:
+            pass
+        if coin in state["positions"]:
+            del state["positions"][coin]
+
+    # 2. 交易所中有但 state 中没有 → 外部开仓（策略不负责，仅记录）
+    externally_opened = exchange_pos_keys - state_positions
+    for coin in externally_opened:
+        p = exchange_positions[coin]
+        _log(
+            f"[{coin}] ⚠️ 检测到外部开仓(对账-{tag}): avg_px={p['avg_px']:.4f} pos={p['pos']} upl={p['upl']:.2f}"
+        )
+
+    # 3. 两边都有 → 更新盈亏信息（含净盈亏口径）
+    for coin in state_positions & exchange_pos_keys:
+        p = exchange_positions[coin]
+        pos = state["positions"][coin]
+        pos["current_price"] = p.get("mark_px", 0)
+        pos["unrealized_pnl"] = p.get("upl", 0)
+        pos["upl_ratio"] = p.get("upl_ratio", 0)
+        pos["notional_usd"] = p.get("notional_usd", pos.get("notional_usd", 0))
+        pos["net_pnl_usdt"] = round(
+            float(p.get("upl", 0) or 0)
+            + float(p.get("realized_pnl", 0) or 0)
+            + float(p.get("fee", 0) or 0)
+            + float(p.get("funding_fee", 0) or 0),
+            6,
+        )
+
+        entry = pos.get("entry_price", 0)
+        mark = p.get("mark_px", 0)
+        if entry > 0 and mark > 0:
+            direction = pos.get("direction", "LONG")
+            pos["profit_pct"] = (
+                (entry - mark) / entry if direction == "SHORT" else (mark - entry) / entry
+            )
+
+    if externally_closed:
+        _log(
+            f"[对账-{tag}] 清理残留仓位 {len(externally_closed)} 个: {sorted(externally_closed)} → "
+            f"当前持仓 {len(state.get('positions', {}))}/{MAX_CONCURRENT_POSITIONS}"
+        )
+    return externally_closed, externally_opened, True
+
+
 def run_light_poll_cycle():
     """轻量轮询：只同步持仓状态+盈亏，不做交易决策
 
@@ -4343,16 +4645,12 @@ def run_light_poll_cycle():
 
     _log("=== 轻量轮询开始 ===")
 
-    # 单次 API 拉取账户所有持仓（避免 30 次循环触发 OKX 限流）
-    all_resp = client.get_all_positions()
-    api_ok = all_resp.get("ok", False)
-    exchange_positions = all_resp.get("positions", {}) if api_ok else {}
+    externally_closed, externally_opened, api_ok = reconcile_positions_with_exchange(
+        client, state, tag="poll_light"
+    )
 
     if not api_ok:
         # API 失败 — 保留 state 原状，只更新 last_poll
-        _log(
-            f"[轻量轮询] ⚠️ 持仓查询失败: {all_resp.get('error', 'unknown')} — 保留 state 原状，不删除任何持仓"
-        )
         state["last_poll"] = datetime.now(timezone.utc).isoformat()
         save_state(state)
         remaining = list(state.get("positions", {}).keys())
@@ -4365,83 +4663,6 @@ def run_light_poll_cycle():
                 f"  [{coin}] mark=${pos.get('current_price', 0):.4f} pnl=${pnl:.2f} ({pnl_pct:+.2%}) [stale]"
             )
         return
-
-    state_positions = set(state.get("positions", {}).keys())
-    exchange_pos_keys = set(exchange_positions.keys())
-
-    # 1. state中有但交易所没有 → 外部平仓（手动操作、强平、OCO自动止盈止损等）
-    externally_closed = state_positions - exchange_pos_keys
-    for coin in externally_closed:
-        pos = state["positions"][coin]
-        direction = pos.get("direction", "LONG")
-        is_short = direction == "SHORT"
-        entry_price = pos.get("entry_price", 0)
-        current_price = pos.get("current_price", entry_price)
-
-        # 估算盈亏百分比
-        if entry_price > 0 and current_price > 0:
-            if is_short:
-                profit_pct = (entry_price - current_price) / entry_price
-            else:
-                profit_pct = (current_price - entry_price) / entry_price
-        else:
-            profit_pct = 0.0
-
-        is_profit = profit_pct >= 0
-        pnl_label = f"盈利 {profit_pct:+.2%}" if is_profit else f"亏损 {profit_pct:+.2%}"
-        _log(f"[{coin}] ⚠️ 检测到外部平仓: entry={entry_price:.4f} sz={pos['sz']} | {pnl_label}")
-
-        # 按实际盈亏更新统计
-        if is_profit:
-            _on_win_trade(state, coin, reason=f"外部平仓(external_close) {pnl_label}")
-        else:
-            _on_loss_trade(state, coin, reason=f"外部平仓(external_close) {pnl_label}")
-
-        # 注册外部平仓到 L4
-        _register_martin_trade_to_l4(
-            coin=coin,
-            pos=pos,
-            exit_price=current_price,
-            exit_reason="external_close",
-        )
-        # 撤掉遗留的加仓网格限价单（与内部平仓路径一致）
-        try:
-            _cancel_addon_grid_orders(client, coin, pos)
-        except Exception as _e:
-            _log(f"[{coin}] 外部平仓撤加仓网格单异常: {_e}")
-        try:
-            _save_trade_to_history(coin, pos, current_price, "external_close", profit_pct)
-        except Exception:
-            pass
-        if coin in state["positions"]:
-            del state["positions"][coin]
-
-    # 2. 交易所中有但state中没有 → 外部开仓（策略不负责，仅记录）
-    externally_opened = exchange_pos_keys - state_positions
-    for coin in externally_opened:
-        p = exchange_positions[coin]
-        _log(
-            f"[{coin}] ⚠️ 检测到外部开仓: avg_px={p['avg_px']:.4f} pos={p['pos']} upl={p['upl']:.2f}"
-        )
-
-    # 3. 两边都有 → 更新盈亏信息
-    for coin in state_positions & exchange_pos_keys:
-        p = exchange_positions[coin]
-        pos = state["positions"][coin]
-        pos["current_price"] = p.get("mark_px", 0)
-        pos["unrealized_pnl"] = p.get("upl", 0)
-        pos["upl_ratio"] = p.get("upl_ratio", 0)
-
-        # 计算盈亏百分比
-        entry = pos.get("entry_price", 0)
-        mark = p.get("mark_px", 0)
-        if entry > 0 and mark > 0:
-            direction = pos.get("direction", "LONG")
-            if direction == "SHORT":
-                profit_pct = (entry - mark) / entry
-            else:
-                profit_pct = (mark - entry) / entry
-            pos["profit_pct"] = profit_pct
 
     state["last_poll"] = datetime.now(timezone.utc).isoformat()
     save_state(state)
@@ -4501,6 +4722,14 @@ def manage_all_positions(client):
             "cooldown_active": False,
             "details": [],
         }
+
+    # ── 与交易所对账：清理已被外部平掉的幽灵仓，释放持仓名额（2026-12-22）──
+    _NET_PNL_CACHE.clear()
+    try:
+        reconcile_positions_with_exchange(client, state, tag="manage")
+        save_state(state)
+    except Exception as _e:
+        _log(f"[对账-manage] 异常(忽略，不阻断本轮): {_e}")
 
     # ── 冷却状态检查（每轮必检）──
     exit_cooldown_if_expired(state)
@@ -4602,8 +4831,6 @@ def manage_all_positions(client):
 def run_poll_cycle():
     """执行一次完整轮询（信号计算+交易执行）"""
     state = load_state()
-    # 8h 刷新公共代币池（保留持仓币种，不从池中移除有仓位的币）
-    refresh_coin_pool(held_coins=list(state.get("positions", {}).keys()))
     _warn_select_config_once()
     _reset_select_context()
     client = _get_okx_client()
@@ -4612,6 +4839,17 @@ def run_poll_cycle():
         _log("OKX客户端不可用, 跳过本轮")
         save_state(state)
         return
+
+    # ── 与交易所对账：清理幽灵仓、释放名额，再进入决策（2026-12-22）──
+    _NET_PNL_CACHE.clear()
+    try:
+        reconcile_positions_with_exchange(client, state, tag="trader")
+        save_state(state)
+    except Exception as _e:
+        _log(f"[对账-trader] 异常(忽略，不阻断本轮): {_e}")
+
+    # 8h 刷新公共代币池（对账后再刷新，幽灵仓不再占用币池保留名额）
+    refresh_coin_pool(held_coins=list(state.get("positions", {}).keys()))
 
     # ── 冷却状态检查（每轮必检）──
     exit_cooldown_if_expired(state)

@@ -15,6 +15,10 @@ from typing import Any, Dict, List, Optional
 BASE_DIR = Path(__file__).parent.parent
 sys.path.insert(0, str(BASE_DIR / "lib"))
 
+# 止盈硬边界（2026-12-22 用户硬约束：上限 8%、地板 4%）
+TP_CAP_PCT = 0.08
+TP_FLOOR_PCT = 0.04
+
 try:
     from config_loader import (
         get_config,
@@ -527,6 +531,8 @@ def get_vol_adjusted_params(
         atr_factor = max(0.7, min(1.5, atr_factor))
 
     tp_pct = base_tp_pct * ratio * atr_factor
+    # 2026-12-22 用户硬约束：止盈上限 8%、地板 4%（时间衰减在 v15_trader 中叠加）
+    tp_pct = max(TP_FLOOR_PCT, min(TP_CAP_PCT, tp_pct))
     addon_pct = base_addon_pct * ratio * atr_factor
 
     # ── 杠杆感知上限：防止加仓单落在爆仓价之下 ──

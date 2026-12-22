@@ -479,8 +479,8 @@ class TestShortPositionExecution(unittest.TestCase):
     @patch("v15_trader._get_dynamic_params")
     @patch("v15_trader.AUTO_EXECUTE", True)
     @patch("v15_trader.get_contract_info", return_value=(1, 0.01))
-    def test_stop_loss_short_uses_buy_side(self, mock_info, mock_params):
-        """做空止损：止损触发，用 buy+short 平仓"""
+    def test_stop_loss_short_blocked_when_loss(self, mock_info, mock_params):
+        """做空止损：亏损状态下被「必须盈利才平仓」闸门拦下，不平仓"""
         import v15_trader
 
         mock_params.return_value = {
@@ -518,11 +518,10 @@ class TestShortPositionExecution(unittest.TestCase):
 
         result = v15_trader.check_take_profit(self.mock_client, "BTC", pos, self.state)
 
-        self.assertTrue(result)
-        call_kwargs = self.mock_client.place_order.call_args
-        self.assertEqual(call_kwargs[1]["side"], "buy")
-        self.assertEqual(call_kwargs[1]["pos_side"], "short")
-        self.assertEqual(self.state["consecutive_losses"], 1)
+        # 2026-12-22 用户硬约束：净盈亏<=0 一律不平仓
+        self.assertFalse(result)
+        self.mock_client.place_order.assert_not_called()
+        self.assertIn("BTC", self.state["positions"])
 
 
 class TestLongBackwardCompatibility(unittest.TestCase):
