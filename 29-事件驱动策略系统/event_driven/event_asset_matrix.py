@@ -174,7 +174,15 @@ _TRADE_POLICY_TERMS: tuple[str, ...] = (
     "出口限制",
     "技术封锁",
     "芯片禁令",
+    "芯片安全法案",
+    "芯片法案",
+    "半导体法案",
 )
+
+# 组合判定：芯片类主语 + 政策动作（覆盖《芯片安全法案》等未枚举写法）。
+# 刻意不含「出口」「审查」单字，避免「芯片出口数据」「芯片并购审查」被误判为贸易政策。
+_CHIP_SUBJECTS: tuple[str, ...] = ("芯片", "半导体", "晶圆", "光刻")
+_POLICY_ACTIONS: tuple[str, ...] = ("法案", "管制", "禁令", "封锁", "反倾销", "反补贴")
 
 # 关键词兜底（顺序即优先级：政策 > 制裁 > 贸易 > 地缘 > 财政 > 金融稳定 > 加密 > 货币 > 数据 > 财报 > 监管 > 资本 > 产品）
 _KEYWORD_EVENT_TYPES: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -1009,7 +1017,10 @@ def _is_trade_policy_strong(title: str | None) -> bool:
     text = _strip_survey(str(title or "").lower())
     if not text:
         return False
-    return any(term in text for term in _TRADE_POLICY_TERMS)
+    if any(term in text for term in _TRADE_POLICY_TERMS):
+        return True
+    # 组合判定：芯片类主语 + 政策动作（如《芯片安全法案》）
+    return any(s in text for s in _CHIP_SUBJECTS) and any(a in text for a in _POLICY_ACTIONS)
 
 
 def _is_liquidity_relief(title: str | None) -> bool:
@@ -1078,6 +1089,7 @@ def infer_sub_type(event_type: str, title: str) -> str | None:
                 "日落复审",
                 "停滞",
                 "破裂",
+                "法案",
             ),
         ):
             return "escalation"
