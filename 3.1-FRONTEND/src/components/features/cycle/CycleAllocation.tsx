@@ -267,6 +267,8 @@ function WindowCard({ plan }: { plan?: AllocationPlanView }) {
 
 export function CycleAllocation() {
   const { data, isLoading, isError } = useAllocation();
+  // Hooks 必须无条件按同序调用：follow useForecast 提前到早退之前（rules-of-hooks）
+  const { data: forecastData } = useForecast();
   const plan = data?.success ? data.data : undefined;
 
   if (isLoading) {
@@ -287,7 +289,6 @@ export function CycleAllocation() {
   }
 
   // 表 B 数值唯一 SOT：cycle_forecast.allocation（引擎产物）；未就绪不回退 allocation_plan
-  const { data: forecastData } = useForecast();
   const engine = forecastData?.success ? forecastData.data?.allocation : undefined;
   const engineReady = Boolean(engine?.saa && engine?.target && engine?.deltas);
   const engineStale = forecastData?.status === 'stale';
