@@ -22,6 +22,12 @@
 | `adapter_base.py` | 域内 adapter 契约（Protocol + `requires_context` 校验） | 64 只做胶水，不参与调参（C14） |
 | `loop.py` | 闭环：负向查重 → 准入判定（改善/成本/成对胜率/多重比较校正）→ 台账 → 负向索引 → 候选登记 | 只产判定输入，不置 `live_allowed`、不动 `champion`；45 gate 非 PASS 时不登记 |
 
+## adapters/
+
+| 文件 | 职责 | 能力声明 |
+|---|---|---|
+| `domain29.py` | 29 事件驱动 M1 薄适配器：调 `scripts/retrain_m1_monthly.py`（子进程，禁 import 应用域） | `requires_context=()`；缺 `predict`（29 无推理 CLI，已显式登记） |
+
 ## registry/
 
 | 文件 | 职责 |
@@ -51,6 +57,7 @@
 | `test_register_backfill.py` | 四维覆盖、缺口不臆造、dry-run 不写、只读快照 |
 | `test_pull_cloud_23.py` | 清单解析（含横幅过滤）、稳定性比对、落盘 hash 校验 |
 | `test_loop.py` | 负向查重、准入四判据、n_trials 校正、台账只追加、端到端闭环 |
+| `test_adapter_29.py` | 契约合规、spec→CLI 参数映射、校准器/ horizon 越界拒绝、失败不静默、能力缺口显式 |
 | `conftest.py` | 按路径加载模块（规避中文目录名，守 B-003） |
 
 ## docs/
@@ -80,4 +87,5 @@
 | T7 域登记与文档 | ✅ |
 | T5b 23 域云端只读拉取 | ✅ 4 文件 sha256 全验证、9 ckpt 锚点、远端稳定 |
 | 闭环（查重→判定→台账→登记） | ✅ P1.5 本地部分：CLI 可跑通，45 gate 走入参预留 |
+| 29 薄 adapter（S1–S4 真实执行） | 🟡 train/evaluate 就绪；`predict` 缺口卡住成对比较（待 29 暴露推理入口） |
 | T4b 29 反向依赖通用实现 | ⬜ P1（需共享包骨架） |

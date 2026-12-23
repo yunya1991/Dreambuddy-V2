@@ -66,3 +66,8 @@ def pull_mod():
 @pytest.fixture(scope="session")
 def loop_mod():
     return load_module("db64_loop", "pipeline/loop.py")
+
+
+@pytest.fixture(scope="session")
+def domain29_mod():
+    return load_module("db64_adapter29", "adapters/domain29.py")
