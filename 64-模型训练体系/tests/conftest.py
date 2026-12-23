@@ -56,3 +56,8 @@ def registry_mod():
 @pytest.fixture(scope="session")
 def backfill_mod():
     return load_module("db64_backfill", "scripts/register_backfill.py")
+
+
+@pytest.fixture(scope="session")
+def pull_mod():
+    return load_module("db64_pull_cloud", "scripts/pull_cloud_23.py")
