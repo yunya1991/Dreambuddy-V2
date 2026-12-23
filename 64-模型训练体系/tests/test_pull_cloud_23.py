@@ -1,4 +1,4 @@
-"""T5b 离线可测部分：清单解析、稳定性比对、本地校验。
+"""T5b 离线可测部分：清单解析、稳定性比对、落盘校验。
 
 远端调用不做单测（依赖网络与凭据），但所有"决定成败的判定逻辑"都在这里覆盖。
 """
@@ -6,13 +6,11 @@
 from __future__ import annotations
 
 import hashlib
-from pathlib import Path
 
 
 def test_parse_manifest_lines(pull_mod):
     text = (
         "23-x/dreambuddy_evolution/data/promotion_gate_report.json|abc123|1700000000 512\n"
-        "\n"
         "23-x/dreambuddy_evolution/data/b.training_report.json|def456|1700000100 256\n"
     )
     parsed = pull_mod.parse_manifest(text)
@@ -24,8 +22,15 @@ def test_parse_manifest_lines(pull_mod):
     }
 
 
-def test_parse_manifest_skips_malformed(pull_mod):
-    assert pull_mod.parse_manifest("garbage-line\n\n") == {}
+def test_parse_manifest_skips_banner_and_malformed(pull_mod):
+    text = (
+        "██████ 登录欢迎横幅 ██████\n"
+        "请扫码 https://up.yd.qcloud.com/qr/?m=1&n=abc\n"
+        "garbage-line\n"
+        "\n"
+        "not-23-domain/file.json|abc|1 2\n"
+    )
+    assert pull_mod.parse_manifest(text) == {}
 
 
 def test_diff_manifests_detects_change(pull_mod):
@@ -49,27 +54,20 @@ def test_diff_manifests_stable(pull_mod):
     assert pull_mod.diff_manifests(same, dict(same))["stable"] is True
 
 
-def test_fetch_files_verifies_hash(pull_mod, tmp_path, monkeypatch):
-    """用本地 cp 冒充 scp，验证"本地 hash 与远端清单不一致即 verified=False"。"""
-    source = tmp_path / "remote.json"
-    source.write_text('{"ok": true}', encoding="utf-8")
-    real_sha = hashlib.sha256(source.read_bytes()).hexdigest()
-
-    def fake_run(args, **kwargs):
-        class Result:
-            returncode = 0
-            stderr = ""
-
-        Path(args[-1]).write_bytes(source.read_bytes())
-        return Result()
-
-    monkeypatch.setattr(pull_mod.subprocess, "run", fake_run)
-    manifest = {
-        "23-x/data/a.json": {"sha256": real_sha, "mtime": 1, "size": 11},
-        "23-x/data/b.json": {"sha256": "0" * 64, "mtime": 1, "size": 11},
+def test_store_payload_verifies_match(pull_mod, tmp_path):
+    payload = b'{"ok": true}'
+    meta = {
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "mtime": 1,
+        "size": len(payload),
     }
-    records = pull_mod.fetch_files("host", "/root", manifest, tmp_path / "local")
+    record = pull_mod.store_payload(payload, meta, "23-x/data/a.json", tmp_path)
+    assert record["verified"] is True
+    assert (tmp_path / "23-x" / "data" / "a.json").read_bytes() == payload
 
-    first, second = records
-    assert first["verified"] is True
-    assert second["verified"] is False
+
+def test_store_payload_flags_hash_mismatch(pull_mod, tmp_path):
+    payload = b'{"ok": false}'
+    meta = {"sha256": "0" * 64, "mtime": 1, "size": len(payload)}
+    record = pull_mod.store_payload(payload, meta, "23-x/data/a.json", tmp_path)
+    assert record["verified"] is False

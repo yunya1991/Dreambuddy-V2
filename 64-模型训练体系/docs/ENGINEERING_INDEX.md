@@ -35,6 +35,7 @@
 |---|---|---|
 | `register_backfill.py` | 7 域产物扫描 → registry 登记 + coverage 报告 | 扫描前后 sha256+mtime 快照对比，不一致即失败 |
 | `verify_29_parity.py` | 29 域切分/指标对拍 → `parity_29_report.json` | 只读 29 产物；路径参数化（C26） |
+| `pull_cloud_23.py` | 云端 23 域产物只读拉取 → `cloud_23_manifest.json` | 仅按清单取精确文件（禁 rsync）；拉取前/后远端清单二次比对；ckpt 只登记不拉本体 |
 
 ## tests/
 
@@ -60,6 +61,7 @@
 | `RESEARCH-64-外部经验借鉴-v0.1.md` | 外部经验与取舍 |
 | `reports/coverage_report.json` | 7 域四维覆盖率与缺口 |
 | `reports/parity_29_report.json` | 29 对拍结果（max_diff=0.0） |
+| `reports/cloud_23_manifest.json` | 云端 23 域只读拉取证据（4 文件 sha256 全验证 + 9 个 ckpt 锚点 + 稳定性比对） |
 
 ## 阶段状态
 
@@ -72,5 +74,5 @@
 | T5 7 域只读登记 | ✅ |
 | T6 registry 别名 | ✅ |
 | T7 域登记与文档 | ✅ |
-| T5b 23 域云端只读拉取 | ⬜ 待做（需远程权限） |
+| T5b 23 域云端只读拉取 | ✅ 4 文件 sha256 全验证、9 ckpt 锚点、远端稳定 |
 | T4b 29 反向依赖通用实现 | ⬜ P1（需共享包骨架） |

@@ -1,14 +1,18 @@
 """T5b 云端 23 域产物只读拉取。
 
 纪律（CLAUDE.md 代码同步硬约束 + Plan T5b）：
-- 只 `scp` 精确文件，**禁止** rsync 整目录；
-- 只读：不写云端、不 pull 云端代码、不重启服务；
+- 只按清单取精确文件，**禁止** rsync 整目录；
+- 只读：远端仅 `cat`/`sha256sum`/`stat`/`find`，不写不改不重启；
 - 三重校验：拉取前远端清单 → 拉取后本地 sha256 校验 → 拉取后远端清单二次比对；
 - 权重/ckpt 只登记「文件名 + sha256 + mtime」，不拉本体。
 
+连接口径以 `deploy/CLOUD-OPS.md` 为准：
+- 别名 `dreambuddy-remote`（用户 `ubuntu`，有免密 sudo），仓库属主 `luke`；
+- 必须禁用 ControlMaster 复用，并带 ConnectTimeout / ServerAliveInterval。
+
 用法：
-    python3 64-模型训练体系/scripts/pull_cloud_23.py            # 正式执行
     python3 64-模型训练体系/scripts/pull_cloud_23.py --dry-run  # 只看远端清单
+    python3 64-模型训练体系/scripts/pull_cloud_23.py            # 正式拉取
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import shlex
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,44 +30,64 @@ BASE = Path(__file__).resolve().parents[1]
 REPO_ROOT = BASE.parent
 RUNTIME_DIR = BASE / "runtime" / "cloud_23"
 DEFAULT_REPORT = BASE / "docs" / "reports" / "cloud_23_manifest.json"
-DEFAULT_HOST = "dreambuddy-luke"
+DEFAULT_HOST = "dreambuddy-remote"
 DEFAULT_REMOTE_ROOT = "/home/luke/dreambuddy"
+RUN_AS = "luke"
+
+SSH_OPTS = (
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=15",
+    "-o",
+    "ServerAliveInterval=5",
+    "-o",
+    "ControlMaster=no",
+    "-o",
+    "ControlPath=none",
+)
 
 FILE_PATTERNS = (
     "23-*/dreambuddy_evolution/data/promotion_gate_report.json",
     "23-*/dreambuddy_evolution/data/*.training_report.json",
-    "23-*/dreambuddy_evolution/data/*gate*.json",
+    "23-*/dreambuddy_evolution/data/model_governance_state.json",
+    "23-*/dreambuddy_evolution/data/monthly_regression_report.json",
 )
 CKPT_FIND = "find . -maxdepth 7 -path './23-*' -name '*.pt' -type f"
 
 
-def _ssh(host: str, command: str, timeout: int = 60) -> str:
+def _ssh(host: str, command: str, timeout: int = 120, binary: bool = False):
+    remote = f"sudo -n -u {RUN_AS} bash -c {shlex.quote(command)}"
     proc = subprocess.run(
-        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host, command],
+        ["ssh", *SSH_OPTS, host, remote],
         capture_output=True,
-        text=True,
         timeout=timeout,
+        text=not binary,
     )
     if proc.returncode != 0:
-        raise RuntimeError(f"ssh 失败({proc.returncode}): {proc.stderr.strip()[:300]}")
+        stderr = proc.stderr.decode() if binary else proc.stderr
+        raise RuntimeError(f"ssh 失败({proc.returncode}): {stderr.strip()[:300]}")
     return proc.stdout
 
 
 def parse_manifest(text: str) -> dict[str, dict]:
-    """解析远端清单行：`path|sha256|mtime size`。"""
+    """解析远端清单行：`path|sha256|mtime size`；非该格式的横幅行自动跳过。"""
     result: dict[str, dict] = {}
     for line in text.splitlines():
         line = line.strip()
-        if not line or "|" not in line:
+        if line.count("|") != 2:
             continue
-        path, sha, meta = line.split("|", 2)
-        mtime, size = (meta.split() + ["0", "0"])[:2]
-        result[path] = {"sha256": sha, "mtime": int(mtime), "size": int(size)}
+        path, sha, meta = line.split("|")
+        parts = meta.split()
+        if len(parts) != 2 or not path.startswith("23-"):
+            continue
+        result[path] = {"sha256": sha, "mtime": int(parts[0]), "size": int(parts[1])}
     return result
 
 
 def remote_manifest(host: str, remote_root: str, patterns: Sequence[str] = FILE_PATTERNS) -> dict:
-    globs = " ".join(f'"{item}"' for item in patterns)
+    # 不能加引号：引号会让 shell 按字面处理，通配符不展开
+    globs = " ".join(patterns)
     command = (
         f'cd "{remote_root}" || exit 3; '
         f"for f in {globs}; do "
@@ -82,7 +107,11 @@ def remote_ckpt_inventory(host: str, remote_root: str) -> dict[str, dict]:
         "meta=$(stat -c '%Y %s' \"$f\"); "
         'echo "${f#./}|$sha|$meta"; done'
     )
-    return parse_manifest(_ssh(host, command, timeout=180))
+    return parse_manifest(_ssh(host, command, timeout=300))
+
+
+def _sha256_bytes(payload: bytes) -> str:
+    return hashlib.sha256(payload).hexdigest()
 
 
 def _sha256_local(path: Path) -> str:
@@ -111,44 +140,32 @@ def diff_manifests(before: dict, after: dict) -> dict:
     }
 
 
+def store_payload(payload: bytes, meta: dict, relpath: str, local_root: Path) -> dict:
+    target = local_root / relpath
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(payload)
+    actual = _sha256_local(target)
+    try:
+        local_ref = str(target.relative_to(REPO_ROOT))
+    except ValueError:
+        local_ref = str(target)
+    return {
+        "path": relpath,
+        "local_path": local_ref,
+        "remote_sha256": meta["sha256"],
+        "local_sha256": actual,
+        "verified": actual == meta["sha256"] == _sha256_bytes(payload),
+        "bytes": len(payload),
+        "mtime": meta["mtime"],
+        "size": meta["size"],
+    }
+
+
 def fetch_files(host: str, remote_root: str, manifest: dict, local_root: Path) -> list[dict]:
     records: list[dict] = []
     for relpath, meta in sorted(manifest.items()):
-        target = local_root / relpath
-        target.parent.mkdir(parents=True, exist_ok=True)
-        proc = subprocess.run(
-            [
-                "scp",
-                "-q",
-                "-p",
-                "-o",
-                "BatchMode=yes",
-                f"{host}:{remote_root}/{relpath}",
-                str(target),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        if proc.returncode != 0:
-            raise RuntimeError(f"scp 失败 {relpath}: {proc.stderr.strip()[:200]}")
-        actual = _sha256_local(target)
-        try:
-            local_ref = str(target.relative_to(REPO_ROOT))
-        except ValueError:
-            # 允许把产物落到仓库外（测试或临时目录），此时记绝对路径
-            local_ref = str(target)
-        records.append(
-            {
-                "path": relpath,
-                "local_path": local_ref,
-                "remote_sha256": meta["sha256"],
-                "local_sha256": actual,
-                "verified": actual == meta["sha256"],
-                "mtime": meta["mtime"],
-                "size": meta["size"],
-            }
-        )
+        payload = _ssh(host, f'cat "{remote_root}/{relpath}"', binary=True)
+        records.append(store_payload(payload, meta, relpath, local_root))
     return records
 
 
@@ -182,7 +199,8 @@ def run(
         "all_verified": all(item["verified"] for item in records) if records else None,
         "notes": [
             "ckpt 只登记清单，不拉本体（体积大且 P0 只需可追溯锚点）",
-            "禁止 rsync 整目录；本脚本仅精确 scp 清单内文件",
+            "禁止 rsync 整目录；本脚本仅按清单取精确文件",
+            "远端只执行 cat/sha256sum/stat/find，均为只读",
         ],
     }
 

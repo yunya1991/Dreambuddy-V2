@@ -1,0 +1,117 @@
+{
+  "generated_at": "2026-12-23T05:38:42.409120+00:00",
+  "host": "dreambuddy-remote",
+  "remote_root": "/home/luke/dreambuddy",
+  "dry_run": false,
+  "file_count": 4,
+  "files": [
+    {
+      "path": "23-四层闭环自进化交易架构/dreambuddy_evolution/data/model_governance_state.json",
+      "local_path": "64-模型训练体系/runtime/cloud_23/23-四层闭环自进化交易架构/dreambuddy_evolution/data/model_governance_state.json",
+      "remote_sha256": "1615086cf4980a22040ee991b69b40a031bccb311e0766b240fcf746145a51dc",
+      "local_sha256": "1615086cf4980a22040ee991b69b40a031bccb311e0766b240fcf746145a51dc",
+      "verified": true,
+      "bytes": 177,
+      "mtime": 1796290620,
+      "size": 177
+    },
+    {
+      "path": "23-四层闭环自进化交易架构/dreambuddy_evolution/data/monthly_regression_report.json",
+      "local_path": "64-模型训练体系/runtime/cloud_23/23-四层闭环自进化交易架构/dreambuddy_evolution/data/monthly_regression_report.json",
+      "remote_sha256": "1450715f0bb6b37d2f725a9d1871cf548c55c53686f07c8a71a0c1b4e413975d",
+      "local_sha256": "1450715f0bb6b37d2f725a9d1871cf548c55c53686f07c8a71a0c1b4e413975d",
+      "verified": true,
+      "bytes": 955,
+      "mtime": 1796290620,
+      "size": 955
+    },
+    {
+      "path": "23-四层闭环自进化交易架构/dreambuddy_evolution/data/neural_sde_v1.training_report.json",
+      "local_path": "64-模型训练体系/runtime/cloud_23/23-四层闭环自进化交易架构/dreambuddy_evolution/data/neural_sde_v1.training_report.json",
+      "remote_sha256": "4f50b18ee0224d17065e995b119fdaaf95a9b533b4e0d2c88ed228141abbe435",
+      "local_sha256": "4f50b18ee0224d17065e995b119fdaaf95a9b533b4e0d2c88ed228141abbe435",
+      "verified": true,
+      "bytes": 5819,
+      "mtime": 1793867561,
+      "size": 5819
+    },
+    {
+      "path": "23-四层闭环自进化交易架构/dreambuddy_evolution/data/promotion_gate_report.json",
+      "local_path": "64-模型训练体系/runtime/cloud_23/23-四层闭环自进化交易架构/dreambuddy_evolution/data/promotion_gate_report.json",
+      "remote_sha256": "fd79f62e1a0d85f238c8798fa19d86316a412a5de121d8df990e7a9144d9ddeb",
+      "local_sha256": "fd79f62e1a0d85f238c8798fa19d86316a412a5de121d8df990e7a9144d9ddeb",
+      "verified": true,
+      "bytes": 18771,
+      "mtime": 1796365303,
+      "size": 18771
+    }
+  ],
+  "ckpt_inventory": [
+    {
+      "path": "23-四层闭环自进化交易架构/data/neural_sde_v1.pt",
+      "sha256": "a023719e4e983421195485a857aba98c563fcb4f76642bb5afcc0a3009426ba5",
+      "mtime": 1794304085,
+      "size": 346511
+    },
+    {
+      "path": "23-四层闭环自进化交易架构/data/neural_sde_v1_dim64.pt",
+      "sha256": "a023719e4e983421195485a857aba98c563fcb4f76642bb5afcc0a3009426ba5",
+      "mtime": 1793867561,
+      "size": 346511
+    },
+    {
+      "path": "23-四层闭环自进化交易架构/dreambuddy_evolution/data/candidates/dimension_moe_20261204_c3_entropy.pt",
+      "sha256": "b5e40a9d3c903b6af4051c07f568f209ce99b43db4c85ef9e6ff24f6ea2fa44b",
+      "mtime": 1796364558,
+      "size": 917991
+    },
+    {
+      "path": "23-四层闭环自进化交易架构/dreambuddy_evolution/data/candidates/dimension_moe_20261204_first.pt",
+      "sha256": "ee5ab1c5fe4b01091f98df2868f4fd0033b92858c038ee7b407641a06e112b07",
+      "mtime": 1796357741,
+      "size": 917991
+    },
+    {
+      "path": "23-四层闭环自进化交易架构/dreambuddy_evolution/data/candidates/dimension_moe_20261204_second_noc3.pt",
+      "sha256": "0341b1cd159a694d054598968d208e0639cc1e529d0025c3c0e6cec6340523ab",
+      "mtime": 1796359189,
+      "size": 804175
+    },
+    {
+      "path": "23-四层闭环自进化交易架构/dreambuddy_evolution/data/neural_sde_v1.pt",
+      "sha256": "a023719e4e983421195485a857aba98c563fcb4f76642bb5afcc0a3009426ba5",
+      "mtime": 1793867561,
+      "size": 346511
+    },
+    {
+      "path": "23-四层闭环自进化交易架构/dreambuddy_evolution/data/neural_sde_v1_benchmark.pt",
+      "sha256": "a023719e4e983421195485a857aba98c563fcb4f76642bb5afcc0a3009426ba5",
+      "mtime": 1793867561,
+      "size": 346511
+    },
+    {
+      "path": "23-四层闭环自进化交易架构/dreambuddy_evolution/data/neural_sde_v1_path_sig.pt",
+      "sha256": "a7ce9e1e6f4f603e42ecada9547997da4c69ec735a31e9bf41159c3d94f441fe",
+      "mtime": 1793680764,
+      "size": 24437
+    },
+    {
+      "path": "23-四层闭环自进化交易架构/dreambuddy_evolution/data/neural_sde_v1_path_sig_v2.pt",
+      "sha256": "6a796d5f77f885fe63aad0a7ec5e53acc626069ee3fedef4a612dab64a98edf0",
+      "mtime": 1793680764,
+      "size": 27013
+    }
+  ],
+  "remote_stability": {
+    "stable": true,
+    "added": [],
+    "removed": [],
+    "changed": []
+  },
+  "all_verified": true,
+  "notes": [
+    "ckpt 只登记清单，不拉本体（体积大且 P0 只需可追溯锚点）",
+    "禁止 rsync 整目录；本脚本仅按清单取精确文件",
+    "远端只执行 cat/sha256sum/stat/find，均为只读"
+  ]
+}
