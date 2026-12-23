@@ -1,0 +1,55 @@
+{
+  "spec_id": "spec-29-m1-event-v4",
+  "domain": "29",
+  "task_type": "classification",
+  "adapter_id": "adapter.29.event",
+  "objective": "事件后 20 日超额收益方向命中提升，且误平成本不上升",
+  "dataset": {
+    "dataset_id": "event_samples_365d_excess",
+    "snapshot_hash": "sha256:9f2c1b7e0000000000000000000000000000000000000000000000000000abcd",
+    "time_range": {
+      "start": "2024-01-01",
+      "end": "2026-11-30",
+      "boundary": "inclusive"
+    },
+    "sample_count": 8421,
+    "n_events": 3100,
+    "filter": "excess_return_365d"
+  },
+  "features": {
+    "feature_list": ["earnings_surprise", "turnover_z", "sector_ret_5d"],
+    "feature_set_version": "feat-29-v7"
+  },
+  "split": {
+    "protocol": "event_purged",
+    "n_windows": 5,
+    "embargo_bars": 5,
+    "embargo_unit": "days",
+    "min_train_size": 500,
+    "purge_label_horizon": "20d"
+  },
+  "calibration": {
+    "method": "platt",
+    "params": {
+      "decision_threshold": 0.55,
+      "threshold_policy": "weak_band"
+    }
+  },
+  "metrics": {
+    "primary": "brier",
+    "secondary": ["auc", "direction_hit"],
+    "evaluator_id": "evaluator.binary_calibrated",
+    "paired_baseline": "29-event-M1-v3"
+  },
+  "admission": {
+    "min_improvement": 0.05,
+    "require_paired_win_rate": 0.55,
+    "alpha": 0.05,
+    "multiple_comparison": "benjamini_hochberg"
+  },
+  "holdout_set_id": "holdout-29-2026H2",
+  "requires_context": [],
+  "created_at": "2026-12-23",
+  "created_by": "human:zhangjiangtao",
+  "notes": "29 域原 manifest 用 embargo_days=5，此处按天显式声明，禁止隐式换算。示例值，非生产口径。"
+}
