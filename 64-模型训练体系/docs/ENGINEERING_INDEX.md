@@ -1,0 +1,76 @@
+# ENGINEERING_INDEX — 64-模型训练体系
+
+> 文件级索引。每个文件的职责、状态、对应 SPEC 章节。
+> 更新日期：2026-12-23 · 分支：`feat/64-training-system`
+
+## contracts/
+
+| 文件 | 职责 | SPEC |
+|---|---|---|
+| `training_spec.v1.json` | 训练口径契约：数据/切分/校准/指标/准入/requires_context | §5.1、§13 G1–G5 |
+| `model_manifest.v1.json` | 模型注册契约（model card）：tier/held_out/promotion_state/live_allowed | §5.2、§15.2 |
+| `run_record.v1.json` | 单次运行留痕；`failed` 强制 `blocking_reason`；`program_id` 为 P2 预留 | §5.3、§17.6 |
+| `examples/*.example.json` | 三份最小样例，供契约自检与新人参考 | — |
+
+## pipeline/
+
+| 文件 | 职责 | 关键约束 |
+|---|---|---|
+| `split.py` | purge + embargo walk-forward 切分 | 事件级按天用**时间戳**隔离；K 线级按天必须给 `bar_seconds`；`origin_rolling` 留 `NotImplementedError` |
+| `metrics.py` | brier（含权重）/ auc / direction_hit / balanced_accuracy / reliability_bins / paired_win_rate | 与 29 域 `_brier`、`_balanced_accuracy` 逐位一致（≤1e-9） |
+| `registry.py` | 别名解析、切换历史、回退、审计告警、原子落盘 | 晋升只认别名；别名指向未登记模型直接报错 |
+| `adapter_base.py` | 域内 adapter 契约（Protocol + `requires_context` 校验） | 64 只做胶水，不参与调参（C14） |
+
+## registry/
+
+| 文件 | 职责 |
+|---|---|
+| `model_registry.json` | 模型登记 + `champion`/`challenger` 别名（唯一晋升依据） |
+| `experiment_ledger.jsonl` | 实验台账（只增不删，含被拒提案） |
+| `negative_index.json` | 负向结论索引（跨域共享"试过不行"） |
+
+## scripts/
+
+| 文件 | 职责 | 只读保证 |
+|---|---|---|
+| `register_backfill.py` | 7 域产物扫描 → registry 登记 + coverage 报告 | 扫描前后 sha256+mtime 快照对比，不一致即失败 |
+| `verify_29_parity.py` | 29 域切分/指标对拍 → `parity_29_report.json` | 只读 29 产物；路径参数化（C26） |
+
+## tests/
+
+| 文件 | 覆盖 |
+|---|---|
+| `test_contracts.py` | 三 Schema 必填/枚举/缺口字面量/29 只读映射可行性 |
+| `test_split.py` | 隔离带、时间单调、embargo 单位、事件同日剔除 |
+| `test_metrics.py` | 与 29 源码 AST 抽取比对 + 退化输入 |
+| `test_parity_29.py` | 对拍报告结构、指标容差、隔离带、adapter 契约 |
+| `test_registry_alias.py` | 别名解析/历史/回退/冲突告警/落盘往返 |
+| `test_register_backfill.py` | 四维覆盖、缺口不臆造、dry-run 不写、只读快照 |
+| `conftest.py` | 按路径加载模块（规避中文目录名，守 B-003） |
+
+## docs/
+
+| 文件 | 类型 |
+|---|---|
+| `SPEC-64-训练体系-v0.1.md` | 规范（v0.6，C1–C26） |
+| `DESIGN-64-training-arch.md` | 架构链路图（Mermaid） |
+| `DESIGN-64-training-data.md` | 数据消费图（Mermaid） |
+| `DESIGN-64-training-frontend.html` | 前端设计稿（P0 不实装） |
+| `REVIEW-20261223-SPEC-64-三图评审.md` | 三图评审（R1–R3） |
+| `RESEARCH-64-外部经验借鉴-v0.1.md` | 外部经验与取舍 |
+| `reports/coverage_report.json` | 7 域四维覆盖率与缺口 |
+| `reports/parity_29_report.json` | 29 对拍结果（max_diff=0.0） |
+
+## 阶段状态
+
+| 任务 | 状态 |
+|---|---|
+| T1 三契约 Schema | ✅ |
+| T2 切分器 | ✅ |
+| T3 指标 | ✅ |
+| T4 29 对拍 + adapter 契约 | ✅ |
+| T5 7 域只读登记 | ✅ |
+| T6 registry 别名 | ✅ |
+| T7 域登记与文档 | ✅ |
+| T5b 23 域云端只读拉取 | ⬜ 待做（需远程权限） |
+| T4b 29 反向依赖通用实现 | ⬜ P1（需共享包骨架） |
