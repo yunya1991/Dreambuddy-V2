@@ -71,3 +71,8 @@ def loop_mod():
 @pytest.fixture(scope="session")
 def domain29_mod():
     return load_module("db64_adapter29", "adapters/domain29.py")
+
+
+@pytest.fixture(scope="session")
+def gate45_mod():
+    return load_module("db64_gate45", "pipeline/gate45.py")

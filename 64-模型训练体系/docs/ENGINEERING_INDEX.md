@@ -21,6 +21,7 @@
 | `registry.py` | 别名解析、切换历史、回退、审计告警、原子落盘 | 晋升只认别名；别名指向未登记模型直接报错 |
 | `adapter_base.py` | 域内 adapter 契约（Protocol + `requires_context` 校验） | 64 只做胶水，不参与调参（C14） |
 | `loop.py` | 闭环：负向查重 → 准入判定（改善/成本/成对胜率/多重比较校正）→ 台账 → 负向索引 → 候选登记 | 只产判定输入，不置 `live_allowed`、不动 `champion`；45 gate 非 PASS 时不登记 |
+| `gate45.py` | 接 45 门禁：子进程调 `python -m api.cli gate --eval-id` | **退出码即契约**，与输出 verdict 冲突判 ERROR（fail-closed）；绝不解析日志 |
 
 ## adapters/
 
@@ -58,6 +59,7 @@
 | `test_pull_cloud_23.py` | 清单解析（含横幅过滤）、稳定性比对、落盘 hash 校验 |
 | `test_loop.py` | 负向查重、准入四判据、n_trials 校正、台账只追加、端到端闭环 |
 | `test_adapter_29.py` | 契约合规、spec→CLI 参数映射、校准器/ horizon 越界拒绝、失败不静默、能力缺口显式 |
+| `test_gate45.py` | 退出码权威性、冲突 fail-closed、wait 参数、闭环按 gate 结果决定是否登记 |
 | `conftest.py` | 按路径加载模块（规避中文目录名，守 B-003） |
 
 ## docs/
@@ -88,4 +90,5 @@
 | T5b 23 域云端只读拉取 | ✅ 4 文件 sha256 全验证、9 ckpt 锚点、远端稳定 |
 | 闭环（查重→判定→台账→登记） | ✅ P1.5 本地部分：CLI 可跑通，45 gate 走入参预留 |
 | 29 薄 adapter（S1–S4 真实执行） | 🟡 train/evaluate/predict 三件就绪；本地产物维度漂移导致真实推理 rc=5（29 域待重训对齐） |
+| 45 门禁通道 | ✅ 链路已验证：真实调用未知 eval_id 返回 ERROR/exit 4 并阻断登记 |
 | T4b 29 反向依赖通用实现 | ⬜ P1（需共享包骨架） |

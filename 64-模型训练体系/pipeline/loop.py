@@ -228,6 +228,9 @@ def close_loop(
     negative_path: Path | str,
     dry_run: bool = False,
     registry_module=None,
+    gate_eval_id: str | None = None,
+    gate_module=None,
+    gate_runner=None,
 ) -> dict:
     """一次闭环：负向查重 → 判定 → 台账 → 负向索引 → 候选登记。
 
@@ -286,6 +289,22 @@ def close_loop(
     )
 
     gate_verdict = bundle.get("gate_verdict")
+    gate_detail = None
+    if gate_eval_id:
+        gate_module = gate_module or _load_local("db64_gate45", "pipeline/gate45.py")
+        gate_result = gate_module.run_gate(
+            gate_eval_id,
+            runner=gate_runner,
+            wait=bool(bundle.get("gate_wait")),
+            timeout=int(bundle.get("gate_timeout", 60)),
+        )
+        gate_verdict = gate_result["verdict"]
+        gate_detail = {
+            "eval_id": gate_result["eval_id"],
+            "exit_code": gate_result["exit_code"],
+            "conflict": gate_result["conflict"],
+        }
+
     entry = {
         "exp_id": bundle["exp_id"],
         "run_id": bundle["run_id"],
@@ -332,6 +351,8 @@ def close_loop(
             "admission": verdict,
             "conclusion": entry["conclusion"],
             "registered": registered,
+            "gate_verdict": gate_verdict or "not_run",
+            "gate_detail": gate_detail,
         }
     )
 
