@@ -1,18 +1,19 @@
 # 64-模型训练体系（通用域）
 
 > **定位**：系统内模型训练的**口径层**——契约、切分、指标、台账、编排。不实现任何业务模型。
-> **状态**：P0 进行中（T1–T6 已完成，T5b 云端拉取待做，T7 收尾）
-> **分支**：`feat/64-training-system`
+> **状态**：P0–P2 主体完成（三契约 / 共用件 / 台账 / 闭环 / 45 门禁 / L3 编排 / 三层监控；212 测试绿）；P3 逐域推广未启动，29 域已在域内训练、不在 64 范围
+> **分支**：`main`
 
 ## 一句话定位
 
 各域（29/23/40/11/14/34/48）各自训练模型，但**口径各不相同**：切分方式、隔离带单位、指标定义、校准方法、门禁判据互不统一，导致「改善」常常只是口径差异，且同一个坑被不同域反复踩。
 
-64 只做三件事：
+64 只做四件事：
 
 1. **契约**：`training_spec` / `model_manifest` / `run_record` 三份 JSON Schema；
 2. **共用件**：切分器、指标、registry 别名解析；
-3. **台账**：experiment_ledger / negative_index / coverage_report。
+3. **台账**：experiment_ledger / negative_index / coverage_report；
+4. **编排与监控**：四类触发判定 + 同 spec 冷却 + system/data/model 三层监控（阈值版本化）。
 
 **不做**：不训练模型、不实现 agent 运行时（归 59）、不做判定（归 45）、不碰各域数据。
 
@@ -32,10 +33,10 @@
 ```
 64-模型训练体系/
 ├── contracts/          三份 v1 JSON Schema + examples（口径 SSoT）
-├── pipeline/           split.py / metrics.py / registry.py / adapter_base.py
-├── registry/           model_registry.json（别名）/ experiment_ledger / negative_index
-├── scripts/            register_backfill.py（7 域只读登记）/ verify_29_parity.py（对拍）
-├── tests/              108 项，全部只读
+├── pipeline/           split / metrics / registry / adapter_base / loop / gate45 / orchestrator / monitor
+├── registry/           model_registry（别名）/ experiment_ledger / negative_index / criteria.lock（阈值版本源）
+├── scripts/            登记 / 对拍 / 云端只读拉取 / 闭环 / 编排决策 / 三层监控
+├── tests/              212 项，全部只读
 ├── docs/               SPEC / 三图 / 评审 / 调研 / coverage_report
 └── runtime/            中间产物（不入库）
 ```
@@ -52,6 +53,15 @@ python3 64-模型训练体系/scripts/register_backfill.py --all
 
 # 29 域切分/指标对拍（只读，输出 parity_29_report.json）
 python3 64-模型训练体系/scripts/verify_29_parity.py
+
+# 闭环：实验包 JSON → 查重/判定/台账/登记（退出码 0/3/4）
+python3 64-模型训练体系/scripts/close_loop.py --bundle /tmp/exp.json
+
+# L3 编排：状态快照 → 该不该重训（退出码 0=跑 2=不跑 1=输入错）
+python3 64-模型训练体系/scripts/orchestrate.py --state /tmp/orch_state.json
+
+# 三层监控：指标快照 → 分层判定 + 工单（退出码 0=全绿 2=有工单）
+python3 64-模型训练体系/scripts/monitor_check.py --metrics /tmp/monitor_metrics.json
 ```
 
 ## 关键文档

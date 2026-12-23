@@ -1,8 +1,8 @@
 # SPEC — 64 域 系统内模型训练体系（v0.1）
 
-> **状态**：草案 v0.5，三图已评审，待用户确认后进 Plan
+> **状态**：草案 v0.7，三图已评审；P0–P2 主体已落地（实现状态见 ENGINEERING_INDEX）
 > **日期**：2026-12-23
-> **变更记录**：v0.1 初稿 → v0.2 §13 异构性 + §14 分支隔离 + C11–C13 → v0.3 §15 外部经验借鉴 + C14–C17 → v0.4 §16 多智能体协作 + C18–C21 → v0.5 §17 召唤入口与研发闭环（三档权限/七角色/SKILL 串接）+ C22–C24
+> **变更记录**：v0.1 初稿 → v0.2 §13 异构性 + §14 分支隔离 + C11–C13 → v0.3 §15 外部经验借鉴 + C14–C17 → v0.4 §16 多智能体协作 + C18–C21 → v0.5 §17 召唤入口与研发闭环（三档权限/七角色/SKILL 串接）+ C22–C24 → v0.6 §18 通用设施归属 + C25–C26 → v0.7 §8/§15.6 落地实现指针（orchestrator/monitor/criteria.lock）+ C27–C28
 > **定位**：系统内**所有小模型训练的口径层**——契约 + 流水线共用件 + 台账 + 编排。不实现业务模型。
 > **上游客口**：19 数据访问层 / 21 特征工程中心（数据与特征）、45 评测系统（判定与证据链）、61 工程护栏（代码门禁）
 > **下游消费**：29 事件驱动、23 四层闭环进化、40 周期神经网络、11 易经（BCRM2.0 / BDSM）、14 经典马丁、34 前端意图
@@ -103,34 +103,40 @@
 ```
 64-模型训练体系/
 ├── README.md
-├── docs/                        # SPEC / 三图 / 评审 / 工程索引
+├── docs/                        # SPEC / 三图 / 评审 / 工程索引 / reports
 ├── contracts/                   # L0 契约（JSON Schema，版本化不可变）
 │   ├── training_spec.v1.json
 │   ├── model_manifest.v1.json
-│   └── run_record.v1.json
+│   ├── run_record.v1.json
+│   └── examples/*.example.json
 ├── pipeline/                    # L1 共用件（域无关）
-│   ├── snapshot.py              # S1 数据快照 + 血缘哈希
-│   ├── split.py                 # S2 purged walk-forward + embargo
-│   ├── calibrate.py             # S4 platt / isotonic / temperature
-│   ├── metrics.py               # S4 brier / auc / direction_hit / cost
-│   ├── admission.py             # S5 基线对比 + 门槛判定
-│   └── domain_adapter.py        # 域适配器接口定义（不实现业务）
+│   ├── split.py                 # S2 purged walk-forward + embargo（已落地）
+│   ├── metrics.py               # S4 brier / auc / direction_hit / 分箱 / 成对胜率（已落地）
+│   ├── adapter_base.py          # 域适配器接口契约（已落地；对应原 domain_adapter.py）
+│   ├── registry.py              # 模型登记 + champion/challenger 别名（已落地）
+│   ├── loop.py                  # S5 准入判定 + 台账 + 负向索引（已落地；对应原 admission.py）
+│   ├── gate45.py                # 45 门禁调用（退出码即契约，已落地）
+│   ├── orchestrator.py          # L3 编排：四类触发 + 同 spec 冷却（已落地）
+│   └── monitor.py               # 三层监控 + PSI（已落地）
 ├── adapters/                    # 每域一个薄适配器（调用域内训练入口）
-│   ├── adapter_29.py
-│   ├── adapter_34.py
-│   ├── adapter_40.py
-│   ├── adapter_11.py
-│   ├── adapter_14.py
-│   └── adapter_23.py
+│   └── domain29.py              # 29 事件驱动 M1（已落地；其余域按 P3 逐域补）
 ├── registry/                    # L2 台账
 │   ├── model_registry.json      # 指针型索引（manifest 路径 + 状态）
 │   ├── experiment_ledger.jsonl  # 每次实验一行（含 negative）
-│   └── negative_index.json      # 负向结果检索索引
-├── orchestration/               # L3 编排
-│   └── trigger.py               # 样本增量 / 漂移 / 定时 三类触发
+│   ├── negative_index.json      # 负向结果检索索引
+│   └── criteria.lock.json       # 编排/监控阈值唯一版本源（C27）
+├── scripts/                     # CLI 入口（应用域只经 CLI+JSON 交互）
+│   ├── register_backfill.py     # 7 域只读登记 + 缺口报告
+│   ├── verify_29_parity.py      # 29 域切分/指标对拍
+│   ├── pull_cloud_23.py         # 云端 23 域产物只读拉取
+│   ├── close_loop.py            # 闭环判定并落台账
+│   ├── orchestrate.py           # 编排决策（该不该重训）
+│   └── monitor_check.py         # 三层监控检查
 ├── runtime/                     # 运行期产物（不提交）
 └── tests/
 ```
+
+> 未落地项（`snapshot.py` 数据快照血缘、`calibrate.py` 独立校准件、其余域 adapter）属 P3 预留：当前校准在域内完成并以 manifest `calibration` 字段留痕；快照血缘用 `dataset.snapshot_hash` 契约字段承载。
 
 ---
 
@@ -257,6 +263,8 @@ S1 快照  →  S2 切分  →  S3 训练（域适配器）  →  S4 校准+指�
 
 编排只负责"该不该跑"，不负责"跑什么"——跑什么由 `TrainingSpec` 决定。
 
+**实现落点（v0.7）**：判定在 `pipeline/orchestrator.py`（纯函数 `should_run`），CLI 为 `scripts/orchestrate.py`（退出码 0=应跑 / 2=不跑 / 1=输入错），全部阈值取自 `registry/criteria.lock.json` 的 `orchestrator` 段。漂移触发额外要求 `drift_confirmed=true`（验证单已人工确认），否则只记录提示、不重训——与 §15.6 "触发即开验证单" 一致。
+
 ---
 
 ## 9. 准入与晋升
@@ -297,6 +305,8 @@ S1 快照  →  S2 切分  →  S3 训练（域适配器）  →  S4 校准+指�
 | **P1.5** | 评估门禁前移：接 45（HTTP）+ 成对比较判据 + held-out 封存 | 门禁可独立跑通；候选 vs `champion` 成对结果可复算 |
 | **P2** | L3 编排 + 台账闭环 + 三层监控；把 29 专用的自动迭代闭环抽象为域无关 | 一次定时重训全链路可复算；负向结果可阻断重复实验 |
 | **P3** | 逐域推广：29 → 34 → 40 → 11/14 → 23（23 先只做度量对齐） | 每域迁移前后"同数据同指标"对拍通过 |
+
+> **当前实现状态（2026-12-23，v0.7）**：P0 ✅、P1 ✅（切分/指标/校准口径件 + 29 对拍）、P1.5 ✅（45 门禁通道 + 闭环判定）、P2 主体 ✅（L3 编排 + 三层监控 + 台账闭环；定时器部署未做）、P3 ⬜ 未启动。29 域已在域内训练，**不在 64 的 P3 推广范围**（用户 2026-12-23 明确）。逐文件状态见 [ENGINEERING_INDEX.md](./ENGINEERING_INDEX.md) 阶段状态表。
 
 ---
 
@@ -435,6 +445,8 @@ S1 快照  →  S2 切分  →  S3 训练（域适配器）  →  S4 校准+指�
 | model | 主指标滚动值、校准曲线偏移、分群（regime）退化 | 开验证单 → 人工确认后再重训 |
 
 阈值必须**版本化**（与 `criteria.lock` 同源），禁止运行时动态调。
+
+**实现落点（v0.7）**：`pipeline/monitor.py`（`evaluate` + `population_stability_index`），CLI 为 `scripts/monitor_check.py`（退出码 0=全绿 / 2=有工单 / 1=输入错）；阈值取自 `registry/criteria.lock.json` 的 `monitor` 段。system 工单动作为 `fallback`，data/model 工单为 `open_ticket`（model 层强制 `requires_human_confirmation=true`）。
 
 ### 15.7 晋升产物（借自 release manifest + 回滚演练）
 
@@ -671,3 +683,5 @@ S1 快照  →  S2 切分  →  S3 训练（域适配器）  →  S4 校准+指�
 | C24 | 一次召唤**必须**产一个 `program_id`，其下 run/proposal/verdict/PR 全部挂靠；散落对话不入账视为未发生 |
 | C25 | 通用能力（切分/指标/契约/台账/调度/adapter 契约）**必须**在 64 实现；应用域**禁止**各自复制同类实现 |
 | C26 | 64 **禁止** import 应用域、**禁止**以应用域产物为运行前提；对应用域的引用**只允许**存在于测试与对拍脚本，且路径**必须**参数化 |
+| C27 | 编排与监控阈值**必须**来自 `registry/criteria.lock.json` 并带 `version`；**禁止**运行时动态调、**禁止**硬编码散落在脚本里 |
+| C28 | 漂移/模型退化的监控工单**禁止**直接触发重训；**必须**先开验证单并经人工确认（`drift_confirmed=true`）才允许编排放行 |

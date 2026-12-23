@@ -1,7 +1,7 @@
 # ENGINEERING_INDEX — 64-模型训练体系
 
 > 文件级索引。每个文件的职责、状态、对应 SPEC 章节。
-> 更新日期：2026-12-23 · 分支：`feat/64-training-system`
+> 更新日期：2026-12-23 · 分支：`main`
 
 ## contracts/
 
@@ -22,6 +22,8 @@
 | `adapter_base.py` | 域内 adapter 契约（Protocol + `requires_context` 校验） | 64 只做胶水，不参与调参（C14） |
 | `loop.py` | 闭环：负向查重 → 准入判定（改善/成本/成对胜率/多重比较校正）→ 台账 → 负向索引 → 候选登记 | 只产判定输入，不置 `live_allowed`、不动 `champion`；45 gate 非 PASS 时不登记 |
 | `gate45.py` | 接 45 门禁：子进程调 `python -m api.cli gate --eval-id` | **退出码即契约**，与输出 verdict 冲突判 ERROR（fail-closed）；绝不解析日志 |
+| `orchestrator.py` | L3 编排判定：样本增量 / 时间 / 漂移 / 人工四类触发 + 同 spec 24h 冷却 | 纯函数、不跑训练；漂移必须 `drift_confirmed=true` 才触发（未确认只提示"开验证单"，§15.6）；阈值只从 `criteria.lock.json` 读 |
+| `monitor.py` | 三层监控：system→fallback、data→open_ticket、model→open_ticket+人工确认；含 PSI 原语 | 阈值版本化（criteria.lock 同源）；漂移不直接重训；未提供的指标视为无遥测跳过 |
 
 ## adapters/
 
@@ -36,6 +38,7 @@
 | `model_registry.json` | 模型登记 + `champion`/`challenger` 别名（唯一晋升依据） |
 | `experiment_ledger.jsonl` | 实验台账（只增不删，含被拒提案） |
 | `negative_index.json` | 负向结论索引（跨域共享"试过不行"） |
+| `criteria.lock.json` | 编排/监控阈值唯一版本源（`orchestrator` / `monitor` 两段 + 文件级 `version`）；改动必须升 version |
 
 ## scripts/
 
@@ -45,6 +48,8 @@
 | `verify_29_parity.py` | 29 域切分/指标对拍 → `parity_29_report.json` | 只读 29 产物；路径参数化（C26） |
 | `pull_cloud_23.py` | 云端 23 域产物只读拉取 → `cloud_23_manifest.json` | 仅按清单取精确文件（禁 rsync）；拉取前/后远端清单二次比对；ckpt 只登记不拉本体 |
 | `close_loop.py` | 闭环 CLI：读实验包 JSON → 判定并落台账 | 应用域只通过 CLI+JSON 交互（C25/C26）；退出码 0/3/4 区分 PASS/BLOCK/INCONCLUSIVE |
+| `orchestrate.py` | 编排决策 CLI：读状态快照 → 输出 `should_run`/触发原因/冷却 | 纯决策不执行训练；退出码 0=应跑、2=不跑、1=输入错误 |
+| `monitor_check.py` | 三层监控 CLI：读指标快照 → 分层判定 + 工单 | 退出码 0=全绿、2=有工单、1=输入错误；不重训、不外发告警 |
 
 ## tests/
 
@@ -60,6 +65,9 @@
 | `test_loop.py` | 负向查重、准入四判据、n_trials 校正、台账只追加、端到端闭环 |
 | `test_adapter_29.py` | 契约合规、spec→CLI 参数映射、校准器/ horizon 越界拒绝、失败不静默、能力缺口显式 |
 | `test_gate45.py` | 退出码权威性、冲突 fail-closed、wait 参数、闭环按 gate 结果决定是否登记 |
+| `test_orchestrator.py` | 四类触发边界、24h 冷却与换 spec 放行、漂移需人工确认、非法输入拒绝、决策可复算、criteria.lock 版本透传 |
+| `test_monitor.py` | 三层各自工单与动作、PSI 原语（同分布=0/偏移>0.25/非法输入）、阈值覆写生效、多层不互相吞 |
+| `test_orchestration_cli.py` | 编排/监控 CLI 退出码契约（0/2/1）与 `--json` 输出 |
 | `conftest.py` | 按路径加载模块（规避中文目录名，守 B-003） |
 
 ## docs/
@@ -91,4 +99,8 @@
 | 闭环（查重→判定→台账→登记） | ✅ P1.5 本地部分：CLI 可跑通，45 gate 走入参预留 |
 | 29 薄 adapter（S1–S4 真实执行） | 🟡 train/evaluate/predict 三件就绪；本地产物维度漂移导致真实推理 rc=5（29 域待重训对齐） |
 | 45 门禁通道 | ✅ 链路已验证：真实调用未知 eval_id 返回 ERROR/exit 4 并阻断登记 |
+| P2 L3 编排（四类触发 + 24h 冷却） | ✅ `orchestrator.py` + `orchestrate.py`；阈值 `criteria.lock.json` 版本化；离线可复算 |
+| P2 三层监控（system/data/model） | ✅ `monitor.py` + `monitor_check.py`；漂移只开验证单，model 工单要求人工确认后才重训 |
+| P2 定时重训全链路 | 🟡 判定→训练→判定→台账→负向阻断已可串（CLI+JSON）；**定时器未注册**（部署动作需用户批准） |
+| P3 逐域推广 | ⬜ 未启动；29 域已在域内训练，不在 64 推广范围内（用户 2026-12-23 明确） |
 | T4b 29 反向依赖通用实现 | ⬜ P1（需共享包骨架） |
