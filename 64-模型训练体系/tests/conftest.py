@@ -76,3 +76,23 @@ def domain29_mod():
 @pytest.fixture(scope="session")
 def gate45_mod():
     return load_module("db64_gate45", "pipeline/gate45.py")
+
+
+@pytest.fixture(scope="session")
+def orch_mod():
+    return load_module("db64_orchestrator", "pipeline/orchestrator.py")
+
+
+@pytest.fixture(scope="session")
+def mon_mod():
+    return load_module("db64_monitor", "pipeline/monitor.py")
+
+
+@pytest.fixture(scope="session")
+def orch_cli_mod():
+    return load_module("db64_orchestrate_cli", "scripts/orchestrate.py")
+
+
+@pytest.fixture(scope="session")
+def mon_cli_mod():
+    return load_module("db64_monitor_cli", "scripts/monitor_check.py")

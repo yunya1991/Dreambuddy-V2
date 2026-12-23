@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "updated_at": "2026-12-23",
+  "note": "编排与监控阈值的唯一版本源（SPEC §8 / §15.6）。改动必须升 version；禁止运行时动态调参。",
+  "orchestrator": {
+    "version": 1,
+    "min_sample_delta": 100,
+    "max_days_since_train": 35,
+    "psi_threshold": 0.25,
+    "cooldown_hours": 24
+  },
+  "monitor": {
+    "version": 1,
+    "system": {
+      "max_load_ms": 2000,
+      "max_latency_p95_ms": 500,
+      "max_error_rate": 0.01
+    },
+    "data": {
+      "max_missing_rate": 0.05,
+      "psi_warn": 0.1,
+      "psi_block": 0.25
+    },
+    "model": {
+      "max_primary_degradation": 0.1,
+      "max_calibration_drift": 0.05,
+      "max_regime_degradation": 0.15
+    }
+  }
+}
