@@ -96,3 +96,18 @@ def orch_cli_mod():
 @pytest.fixture(scope="session")
 def mon_cli_mod():
     return load_module("db64_monitor_cli", "scripts/monitor_check.py")
+
+
+@pytest.fixture(scope="session")
+def snapshot_mod():
+    return load_module("db64_snapshot", "pipeline/snapshot.py")
+
+
+@pytest.fixture(scope="session")
+def calibrate_mod():
+    return load_module("db64_calibrate", "pipeline/calibrate.py")
+
+
+@pytest.fixture(scope="session")
+def collab_mod():
+    return load_module("db64_collab", "pipeline/collab.py")
