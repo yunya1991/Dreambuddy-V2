@@ -6,8 +6,8 @@
   直接复用它是「不重复造轮子」的正确做法。
 
 能力缺口（显式登记，不臆造实现）：
-- ``predict``：29 无独立推理 CLI（推理在域内 run.py 中完成），P1 只支持 train/evaluate；
-  成对比较所需的候选分数待 29 暴露推理入口后再接。
+- 本地 `models/` 产物存在「booster 期望 40 维 vs 当前特征构造 39/47 维」的漂移，
+  predict 会把这类错误转成退出码 5 并提示"需用与训练同源的样本/产物"，不输出假分数。
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ import hashlib
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -24,6 +25,7 @@ REPO_ROOT = BASE.parent
 
 DOMAIN_DIR = "29-事件驱动策略系统"
 TRAIN_SCRIPT = "scripts/retrain_m1_monthly.py"
+PREDICT_SCRIPT = "predict_m1.py"
 DEFAULT_ARTIFACT_DIR = BASE / "runtime" / "artifacts" / "29"
 
 # 29 CLI 支持的校准器（与 64 契约 7 种枚举的交集，不做隐式换算）
@@ -56,7 +58,8 @@ class Domain29Adapter:
     adapter_id = "29-event-m1"
     requires_context: tuple[str, ...] = ()
     capability_gaps = (
-        "predict: 29 无独立推理 CLI，推理在域内 run.py 完成；P1 仅支持 train/evaluate",
+        "本地 models/ 产物存在特征维度漂移（booster 40 维 vs 特征构造 39/47 维）；"
+        "predict 遇此情况以退出码 5 失败而非输出假分数",
     )
 
     def __init__(
@@ -170,7 +173,46 @@ class Domain29Adapter:
     # ---------------------------------------------------------------- predict
 
     def predict(self, artifact: Mapping[str, Any], rows: Sequence[Mapping]) -> Sequence[float]:
-        raise NotImplementedError("29 adapter 暂不提供 predict：" + self.capability_gaps[0])
+        """调 29 的 predict_m1.py 取分数；顺序与入参 rows 严格对齐。"""
+        artifact_dir = artifact.get("artifact_uri")
+        if not artifact_dir:
+            raise ValueError("artifact 缺 artifact_uri，无法定位 29 产物目录")
+        if not rows:
+            raise ValueError("rows 为空，拒绝推理")
+
+        with tempfile.TemporaryDirectory(prefix="db64-predict29-") as workdir:
+            samples_path = Path(workdir) / "rows.jsonl"
+            samples_path.write_text(
+                "\n".join(json.dumps(dict(row), ensure_ascii=False) for row in rows) + "\n",
+                encoding="utf-8",
+            )
+            scores_path = Path(workdir) / "scores.jsonl"
+            argv = [
+                self.python_bin,
+                str(self.domain_root / PREDICT_SCRIPT),
+                "--artifact-dir",
+                str(artifact_dir),
+                "--samples",
+                str(samples_path),
+                "--out",
+                str(scores_path),
+            ]
+            proc = self._runner(argv, cwd=str(self.domain_root), timeout=self.timeout)
+            if getattr(proc, "returncode", 1) != 0:
+                stderr = (getattr(proc, "stderr", "") or "").strip()[:400]
+                raise RuntimeError(f"29 推理失败(rc={proc.returncode}): {stderr}")
+            if not scores_path.is_file():
+                raise RuntimeError("29 推理未产出分数文件")
+            scored = [
+                json.loads(line)
+                for line in scores_path.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+
+        if len(scored) != len(rows):
+            raise RuntimeError(f"29 分数数量与样本不一致: {len(scored)} != {len(rows)}")
+        ordered = sorted(scored, key=lambda item: item["index"])
+        return [float(item["score"]) for item in ordered]
 
     # ---------------------------------------------------------------- evaluate
 

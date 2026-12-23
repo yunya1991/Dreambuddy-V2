@@ -74,12 +74,99 @@ def test_adapter_satisfies_contract(adapter_mod, domain29_mod):
     adapter_mod.validate_adapter(adapter)  # 不合规会直接抛 ValueError
 
 
-def test_adapter_declares_capability_gap(domain29_mod):
+def test_adapter_declares_no_context_and_known_gap(domain29_mod):
     adapter = domain29_mod.Domain29Adapter()
     assert adapter.requires_context == ()
-    assert adapter.capability_gaps
-    with pytest.raises(NotImplementedError, match="无独立推理 CLI"):
-        adapter.predict({"artifact_uri": "x"}, [])
+    assert adapter.capability_gaps  # 已知漂移必须显式登记，不藏实现里
+
+
+def test_predict_requires_artifact_uri(domain29_mod):
+    adapter = domain29_mod.Domain29Adapter()
+    with pytest.raises(ValueError, match="artifact_uri"):
+        adapter.predict({}, [{"event_id": "e1"}])
+
+
+def test_predict_rejects_empty_rows(domain29_mod):
+    adapter = domain29_mod.Domain29Adapter()
+    with pytest.raises(ValueError, match="rows 为空"):
+        adapter.predict({"artifact_uri": "/tmp/a"}, [])
+
+
+def test_predict_returns_scores_in_row_order(domain29_mod, tmp_path):
+    def run(argv, **kwargs):
+        out = Path(argv[argv.index("--out") + 1])
+        out.write_text(
+            "\n".join(
+                [
+                    json.dumps({"index": 1, "event_id": "e2", "score": 0.8}),
+                    json.dumps({"index": 0, "event_id": "e1", "score": 0.2}),
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        return _FakeProc()
+
+    adapter = domain29_mod.Domain29Adapter(repo_root=tmp_path, runner=run)
+    scores = adapter.predict(
+        {"artifact_uri": str(tmp_path / "artifact")},
+        [{"event_id": "e1"}, {"event_id": "e2"}],
+    )
+    assert scores == [0.2, 0.8]  # 按 index 还原顺序，不依赖输出顺序
+
+
+def test_predict_propagates_feature_drift(domain29_mod, tmp_path):
+    def run(argv, **kwargs):
+        return _FakeProc(returncode=5, stderr="booster 40 vs data 39")
+
+    adapter = domain29_mod.Domain29Adapter(repo_root=tmp_path, runner=run)
+    with pytest.raises(RuntimeError, match="特征|rc=5"):
+        adapter.predict({"artifact_uri": "x"}, [{"event_id": "e1"}])
+
+
+def test_predict_rejects_score_count_mismatch(domain29_mod, tmp_path):
+    def run(argv, **kwargs):
+        out = Path(argv[argv.index("--out") + 1])
+        out.write_text(json.dumps({"index": 0, "score": 0.5}) + "\n", encoding="utf-8")
+        return _FakeProc()
+
+    adapter = domain29_mod.Domain29Adapter(repo_root=tmp_path, runner=run)
+    with pytest.raises(RuntimeError, match="不一致"):
+        adapter.predict({"artifact_uri": "x"}, [{"event_id": "e1"}, {"event_id": "e2"}])
+
+
+def test_predict_cli_contract_exit_codes(tmp_path):
+    """29 侧 CLI 契约：缺样本=2、缺产物=3，绝不输出假分数。"""
+    import subprocess
+    import sys
+
+    script = Path(__file__).resolve().parents[2] / "29-事件驱动策略系统" / "predict_m1.py"
+    if not script.is_file():
+        pytest.skip("29 域不在当前工作区")
+
+    missing_samples = subprocess.run(
+        [sys.executable, str(script), "--samples", str(tmp_path / "nope.jsonl")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert missing_samples.returncode == 2
+
+    samples = _samples(tmp_path)
+    missing_artifact = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--artifact-dir",
+            str(tmp_path / "no-model"),
+            "--samples",
+            str(samples),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert missing_artifact.returncode == 3
 
 
 # ---------------------------------------------------------------- prepare

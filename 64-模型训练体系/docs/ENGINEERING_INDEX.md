@@ -26,7 +26,7 @@
 
 | 文件 | 职责 | 能力声明 |
 |---|---|---|
-| `domain29.py` | 29 事件驱动 M1 薄适配器：调 `scripts/retrain_m1_monthly.py`（子进程，禁 import 应用域） | `requires_context=()`；缺 `predict`（29 无推理 CLI，已显式登记） |
+| `domain29.py` | 29 事件驱动 M1 薄适配器：训练调 `scripts/retrain_m1_monthly.py`，推理调域根 `predict_m1.py`（全程子进程，禁 import 应用域） | `requires_context=()`；已知漂移：本地 booster 40 维 vs 特征构造 39/47 维，predict 以 rc=5 失败不产假分数 |
 
 ## registry/
 
@@ -87,5 +87,5 @@
 | T7 域登记与文档 | ✅ |
 | T5b 23 域云端只读拉取 | ✅ 4 文件 sha256 全验证、9 ckpt 锚点、远端稳定 |
 | 闭环（查重→判定→台账→登记） | ✅ P1.5 本地部分：CLI 可跑通，45 gate 走入参预留 |
-| 29 薄 adapter（S1–S4 真实执行） | 🟡 train/evaluate 就绪；`predict` 缺口卡住成对比较（待 29 暴露推理入口） |
+| 29 薄 adapter（S1–S4 真实执行） | 🟡 train/evaluate/predict 三件就绪；本地产物维度漂移导致真实推理 rc=5（29 域待重训对齐） |
 | T4b 29 反向依赖通用实现 | ⬜ P1（需共享包骨架） |
