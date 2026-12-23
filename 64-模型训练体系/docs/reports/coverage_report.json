@@ -1,0 +1,368 @@
+{
+  "generated_at": "2026-12-23T05:07:59.450565+00:00",
+  "root": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2",
+  "dry_run": false,
+  "domains": {
+    "29": {
+      "domain": "29",
+      "tier": 1,
+      "artifact_count": 8,
+      "artifacts": [
+        {
+          "kind": "manifest",
+          "path": "29-事件驱动策略系统/models/g2_baseline/model_manifest.json",
+          "size": 3918,
+          "mtime": 1796541360.0837135,
+          "sha256": "614b32df00cc5b63974ac11e6276871037cdbde5cda7d7aa621fd9a9e2388590"
+        },
+        {
+          "kind": "manifest",
+          "path": "29-事件驱动策略系统/models/g2_filtered/model_manifest.json",
+          "size": 3914,
+          "mtime": 1796541360.085871,
+          "sha256": "dca866eca0e94b497eee8c3fc7f84d7bfc00e60491b3176221b46953654eb318"
+        },
+        {
+          "kind": "manifest",
+          "path": "29-事件驱动策略系统/models/g2_filtered_pvtest/model_manifest.json",
+          "size": 3232,
+          "mtime": 1796541360.087534,
+          "sha256": "171e1374453ce30262c4919df2fffc6f3495672258323da6c532cb821726cba0"
+        },
+        {
+          "kind": "manifest",
+          "path": "29-事件驱动策略系统/models/g2_filtered_pvtest2/model_manifest.json",
+          "size": 3268,
+          "mtime": 1796541360.089302,
+          "sha256": "46e293de2e1c4087f2be7430df9576b44abdf1d85f58dc7d9a3aff54b9c1d50b"
+        },
+        {
+          "kind": "manifest",
+          "path": "29-事件驱动策略系统/models/model_manifest.json",
+          "size": 2210,
+          "mtime": 1796541360.0904112,
+          "sha256": "55e1f238f1f9797d4aec65ab8082221e1b86adc472987a8b93e995d32fbe1fd9"
+        },
+        {
+          "kind": "manifest",
+          "path": "29-事件驱动策略系统/models_4h/model_manifest.json",
+          "size": 2208,
+          "mtime": 1796541360.092349,
+          "sha256": "bb16c897d93e6dac7c047b55e51bbefd4fb40e6c9fc23c6caa016c6ad43c92f6"
+        },
+        {
+          "kind": "manifest",
+          "path": "29-事件驱动策略系统/models_ev/model_manifest.json",
+          "size": 1231,
+          "mtime": 1796541360.09363,
+          "sha256": "59500cfadcba7a367922054379f18486335c8736299fc7c4c66c3fde5525a6ba"
+        },
+        {
+          "kind": "manifest",
+          "path": "29-事件驱动策略系统/models_ev_4h/model_manifest.json",
+          "size": 1228,
+          "mtime": 1796541360.094622,
+          "sha256": "c910be44a60814e22ef6a9e358fcfbbd7d41322ea6fca1621f02c248b20583dd"
+        }
+      ],
+      "coverage": {
+        "manifest": true,
+        "split": true,
+        "calibration": true,
+        "gate": true
+      },
+      "gaps": []
+    },
+    "23": {
+      "domain": "23",
+      "tier": 1,
+      "artifact_count": 3,
+      "artifacts": [
+        {
+          "kind": "gate",
+          "path": "23-四层闭环自进化交易架构/dreambuddy_evolution/data/promotion_gate_report.json",
+          "size": 3039,
+          "mtime": 1796316715.3510516,
+          "sha256": "79a5676edf1be226c36af4ba2327ca35649f4040d3c4ed6fee01371552587bcf"
+        },
+        {
+          "kind": "manifest",
+          "path": "23-四层闭环自进化交易架构/dreambuddy_evolution/data/neural_sde_v1.training_report.json",
+          "size": 5819,
+          "mtime": 1795317825.3298159,
+          "sha256": "4f50b18ee0224d17065e995b119fdaaf95a9b533b4e0d2c88ed228141abbe435"
+        },
+        {
+          "kind": "manifest",
+          "path": "23-四层闭环自进化交易架构/dreambuddy_evolution/data/neural_sde_v1_benchmark.training_report.json",
+          "size": 5819,
+          "mtime": 1796275341.4092815,
+          "sha256": "4f50b18ee0224d17065e995b119fdaaf95a9b533b4e0d2c88ed228141abbe435"
+        }
+      ],
+      "coverage": {
+        "manifest": true,
+        "split": true,
+        "calibration": false,
+        "gate": true
+      },
+      "gaps": [
+        "缺少 calibration 证据"
+      ]
+    },
+    "40": {
+      "domain": "40",
+      "tier": 3,
+      "artifact_count": 1,
+      "artifacts": [
+        {
+          "kind": "manifest",
+          "path": "40-周期神经网络系统/p5_model_status.json",
+          "size": 2000,
+          "mtime": 1795317827.1045377,
+          "sha256": "184b48d899590b0e7d970c3ffa9b67fff77fc8148fe22d894862767c8765ec27"
+        }
+      ],
+      "coverage": {
+        "manifest": true,
+        "split": true,
+        "calibration": false,
+        "gate": true
+      },
+      "gaps": [
+        "缺少 calibration 证据"
+      ]
+    },
+    "11": {
+      "domain": "11",
+      "tier": 2,
+      "artifact_count": 2,
+      "artifacts": [
+        {
+          "kind": "manifest",
+          "path": "11-易经推理系统/scripts/memory_l4/bcrm2/ablation_results.json",
+          "size": 12652,
+          "mtime": 1795317824.3333201,
+          "sha256": "0557b5d405812de9648acd70db65958b00b2abc75f2c595547aa0af88f9c0e85"
+        },
+        {
+          "kind": "manifest",
+          "path": "11-易经推理系统/scripts/memory_l4/bcrm2/regime_predictor_config.json",
+          "size": 1904,
+          "mtime": 1795317824.3425407,
+          "sha256": "f560c8bc9c23ee1a01e81b93120ec89f590f4e7ada9fcc397dc1ce9ed386d0a1"
+        }
+      ],
+      "coverage": {
+        "manifest": true,
+        "split": true,
+        "calibration": false,
+        "gate": false
+      },
+      "gaps": [
+        "缺少 calibration 证据",
+        "缺少 gate 证据"
+      ]
+    },
+    "14": {
+      "domain": "14",
+      "tier": 2,
+      "artifact_count": 6,
+      "artifacts": [
+        {
+          "kind": "manifest",
+          "path": "14-V15经典马丁策略/data/phase_d_models_v1/training_report.json",
+          "size": 3311,
+          "mtime": 1795317824.7259614,
+          "sha256": "56368b5469bc84fe31291c19c9f2840cf7a316a7e9995047fdc8132b027c1875"
+        },
+        {
+          "kind": "artifact",
+          "path": "14-V15经典马丁策略/data/ai_models/phase_d_bilstm_v1.pt",
+          "size": 375744,
+          "mtime": 1795317824.6799076
+        },
+        {
+          "kind": "artifact",
+          "path": "14-V15经典马丁策略/data/ai_models/phase_d_patchtst_v1.pt",
+          "size": 92509,
+          "mtime": 1795317824.6810963
+        },
+        {
+          "kind": "artifact",
+          "path": "14-V15经典马丁策略/data/phase_d_models_v1/bilstm.pt",
+          "size": 174558,
+          "mtime": 1795317824.7255428
+        },
+        {
+          "kind": "artifact",
+          "path": "14-V15经典马丁策略/data/phase_d_models_v1/patchtst.pt",
+          "size": 91517,
+          "mtime": 1795317824.725862
+        },
+        {
+          "kind": "artifact",
+          "path": "14-V15经典马丁策略/data/phase_e_models_v1/ppo_lstm.pt",
+          "size": 344572,
+          "mtime": 1795317824.727236
+        }
+      ],
+      "coverage": {
+        "manifest": true,
+        "split": false,
+        "calibration": true,
+        "gate": false
+      },
+      "gaps": [
+        "缺少 split 证据",
+        "缺少 gate 证据"
+      ]
+    },
+    "34": {
+      "domain": "34",
+      "tier": 3,
+      "artifact_count": 1,
+      "artifacts": [
+        {
+          "kind": "artifact",
+          "path": "34-前端应用训练系统/l1_case_store.jsonl",
+          "size": 1361404,
+          "mtime": 1798000762.738232,
+          "sha256": "ba7e7bde363816a3b41674b63f3ba048a58fa3b16186b4716b6341a83ad48adf"
+        }
+      ],
+      "coverage": {
+        "manifest": false,
+        "split": false,
+        "calibration": false,
+        "gate": true
+      },
+      "gaps": [
+        "缺少 manifest 证据",
+        "缺少 split 证据",
+        "缺少 calibration 证据"
+      ]
+    },
+    "48": {
+      "domain": "48",
+      "tier": 3,
+      "artifact_count": 12,
+      "artifacts": [
+        {
+          "kind": "manifest",
+          "path": "48-涌现架构/experiments/e2_hypothesis/e2_batch_result.json",
+          "size": 51103,
+          "mtime": 1795317827.8110154,
+          "sha256": "8262800a688b0ee30aba9bfb9e2b10ceaec8696570e2e3ee402bc2216dea5c17"
+        },
+        {
+          "kind": "manifest",
+          "path": "48-涌现架构/experiments/e2_hypothesis/e2_batch_result_evaluated.json",
+          "size": 50898,
+          "mtime": 1795317827.811146,
+          "sha256": "668e6f9e9157c03d767446e9018c6ba4ba88e82f1d24b3bbbe9db21e81b1667a"
+        },
+        {
+          "kind": "manifest",
+          "path": "48-涌现架构/experiments/e3_coupling/counterfactual_result.json",
+          "size": 552,
+          "mtime": 1795317827.8115413,
+          "sha256": "65edcc00dcbd4107aac544d98fb6aa09b401e6c34cb7f2ea5810552f1a2f2d07"
+        },
+        {
+          "kind": "manifest",
+          "path": "48-涌现架构/experiments/e3_coupling/counterfactual_result_windowed.json",
+          "size": 553,
+          "mtime": 1795317827.811674,
+          "sha256": "1e87b7d5a7fd4528a1190d28657e04f02475f10bc172aab6778f69bb8a6b0ae2"
+        },
+        {
+          "kind": "manifest",
+          "path": "48-涌现架构/experiments/e3_coupling/coupling_reeval_result.json",
+          "size": 2410,
+          "mtime": 1795317827.8120277,
+          "sha256": "600a055257ad502fa7353d4e786a851635d409b1f57c69b3d5bda2a5d1dbd06e"
+        },
+        {
+          "kind": "manifest",
+          "path": "48-涌现架构/experiments/e3_coupling/rolling_retest_result.json",
+          "size": 1188,
+          "mtime": 1795317827.8123286,
+          "sha256": "9cb476b2cdc8f089dbad1189d5f2309ef4ce0872cd1212319870baf1a95b6c09"
+        },
+        {
+          "kind": "manifest",
+          "path": "48-涌现架构/experiments/e5_cbr_holdout/e5_holdout_result.json",
+          "size": 2168,
+          "mtime": 1795317827.8132274,
+          "sha256": "32b679c076a2573702bbaa06739b1cc10f83d441e14f7265113a0452eead6005"
+        },
+        {
+          "kind": "manifest",
+          "path": "48-涌现架构/experiments/e5_cbr_holdout/e5_holdout_shadow_rl_band_labels.json",
+          "size": 3179,
+          "mtime": 1795317827.8133614,
+          "sha256": "64ec389c4fd1f9e3934bcabdb8dc3122a642d17f0cadd311624d884e438d9495"
+        },
+        {
+          "kind": "manifest",
+          "path": "48-涌现架构/experiments/e5_cbr_holdout/e5_holdout_shadow_rl_extended_band.json",
+          "size": 3216,
+          "mtime": 1795317827.8134677,
+          "sha256": "f9b44c5759c0412273eb60e6249f28791c7e27e35ccb3340f876dda136113b1c"
+        },
+        {
+          "kind": "manifest",
+          "path": "48-涌现架构/experiments/e5_cbr_holdout/e5_holdout_shadow_rl_extended_primitives.json",
+          "size": 3106,
+          "mtime": 1795317827.8135786,
+          "sha256": "656245e8285e0856524a037ecab3b183b49147f6ba97ae7e14e494b24fc84f84"
+        },
+        {
+          "kind": "manifest",
+          "path": "48-涌现架构/experiments/e5_cbr_holdout/e5_holdout_shadow_rl_result.json",
+          "size": 3256,
+          "mtime": 1795317827.8136725,
+          "sha256": "8910b06a9397e412d36836307e55669c4c9bf110707728630044ca2a5f25aa50"
+        },
+        {
+          "kind": "manifest",
+          "path": "48-涌现架构/experiments/e5_cbr_holdout/e5_strong_primitives_result.json",
+          "size": 2872,
+          "mtime": 1795317827.8139002,
+          "sha256": "bcea0e979cf3e9d87772b70527a90f1a7ccad3b8a16be8477bc1ae5d4b01515e"
+        }
+      ],
+      "coverage": {
+        "manifest": true,
+        "split": false,
+        "calibration": true,
+        "gate": true
+      },
+      "gaps": [
+        "缺少 split 证据"
+      ]
+    }
+  },
+  "registered_model_ids": [
+    "29-models_ev_4h",
+    "23-data",
+    "40-root",
+    "11-bcrm2",
+    "14-phase_e_models_v1",
+    "34-root",
+    "48-e5_cbr_holdout"
+  ],
+  "registry_warnings": [],
+  "summary": {
+    "selected_domains": 7,
+    "covered_domains": 7,
+    "full_coverage_domains": 1,
+    "gap_count": 10,
+    "files_scanned": 33
+  },
+  "readonly": {
+    "unchanged": true,
+    "files_checked": 33
+  }
+}

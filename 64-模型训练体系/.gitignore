@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+runtime/
+.runtime/
+# 根 .gitignore 的 *.jsonl 会吞掉台账，这里显式放行（台账必须入库）
+!registry/experiment_ledger.jsonl

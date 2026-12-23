@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dreambuddy.local/contracts/training_spec.v1.json",
+  "title": "TrainingSpec v1",
+  "description": "64 域训练口径契约：描述一次训练应有的数据/切分/校准/指标/准入。只描述口径，不描述实现（实现归各域 adapter）。缺失信息写字面量 unknown，禁止 null 与臆造。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "spec_id",
+    "domain",
+    "task_type",
+    "adapter_id",
+    "dataset",
+    "split",
+    "calibration",
+    "metrics",
+    "admission",
+    "created_at"
+  ],
+  "properties": {
+    "spec_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "domain": {
+      "type": "string",
+      "pattern": "^[0-9]{2}$"
+    },
+    "task_type": {
+      "description": "学习范式。rule_calibration/threshold_tuning 为非梯度；case_ingest 为案例库入库；path_rollout 为路径积分在线增量；factor_search 为因子搜索。",
+      "enum": [
+        "classification",
+        "regression",
+        "ranking",
+        "rule_calibration",
+        "path_rollout",
+        "case_ingest",
+        "threshold_tuning",
+        "factor_search"
+      ]
+    },
+    "adapter_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "objective": {
+      "type": "string",
+      "minLength": 1
+    },
+    "dataset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dataset_id", "snapshot_hash", "time_range"],
+      "properties": {
+        "dataset_id": { "type": "string", "minLength": 1 },
+        "snapshot_hash": { "type": "string", "minLength": 1 },
+        "time_range": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["start", "end", "boundary"],
+          "properties": {
+            "start": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+            "end": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+            "boundary": {
+              "description": "区间包含性必须显式声明，避免端点样本归属争议。",
+              "enum": ["inclusive", "exclusive-start"]
+            }
+          }
+        },
+        "sample_count": { "type": "integer", "minimum": 0 },
+        "n_events": { "type": "integer", "minimum": 0 },
+        "filter": { "type": "string" }
+      }
+    },
+    "features": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "feature_list": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "feature_set_version": { "type": "string" }
+      }
+    },
+    "split": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "n_windows", "embargo_bars", "embargo_unit"],
+      "properties": {
+        "protocol": {
+          "enum": [
+            "purged_walk_forward",
+            "event_purged",
+            "bar_purged",
+            "corpus_time",
+            "origin_rolling"
+          ]
+        },
+        "n_windows": { "type": "integer", "minimum": 1 },
+        "embargo_bars": {
+          "description": "隔离带长度。字段名沿用 bars 历史口径，实际单位见 embargo_unit；禁止隐式换算。",
+          "type": "integer",
+          "minimum": 0
+        },
+        "embargo_unit": { "enum": ["bars", "days"] },
+        "min_train_size": { "type": "integer", "minimum": 1 },
+        "origins": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "purge_label_horizon": { "type": "string" }
+      }
+    },
+    "calibration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method"],
+      "properties": {
+        "method": {
+          "enum": [
+            "none",
+            "platt",
+            "isotonic",
+            "temperature",
+            "window_threshold",
+            "weak_band",
+            "platt_per_regime"
+          ]
+        },
+        "params": { "type": "object" }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["primary"],
+      "properties": {
+        "primary": { "type": "string", "minLength": 1 },
+        "secondary": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "evaluator_id": {
+          "description": "评估器可插拔：分类器/生产链回放器/混淆成本器/uplift 器。禁止把所有范式压成同一指标。",
+          "type": "string"
+        },
+        "paired_baseline": {
+          "description": "成对比较的对照模型 id（champion）。",
+          "type": "string"
+        }
+      }
+    },
+    "admission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min_improvement", "require_paired_win_rate"],
+      "properties": {
+        "min_improvement": { "type": "number" },
+        "require_paired_win_rate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "alpha": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "multiple_comparison": {
+          "description": "多 agent 并行探索必然抬高选择偏差，必须声明校正方式。",
+          "enum": ["none", "bonferroni", "benjamini_hochberg"]
+        }
+      }
+    },
+    "holdout_set_id": { "type": "string" },
+    "requires_context": {
+      "description": "adapter 能力声明：训练/评估时必须提供的运行时上下文（history/regime/transition/availability 等），防止评测喂、生产不喂。",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "created_at": { "type": "string", "minLength": 1 },
+    "created_by": { "type": "string" },
+    "notes": { "type": "string" }
+  }
+}

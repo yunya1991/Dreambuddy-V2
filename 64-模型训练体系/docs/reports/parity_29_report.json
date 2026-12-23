@@ -1,0 +1,83 @@
+{
+  "generated_at": "2026-12-23T05:02:11.605944+00:00",
+  "sample_path": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/29-事件驱动策略系统/ml_data/event_samples_365d_excess.jsonl",
+  "sample_count": 5007,
+  "n_events": 1262,
+  "embargo_days": 5,
+  "n_windows": 3,
+  "probability_source": "probe:sigmoid(stat.zscore)",
+  "metric_parity": {
+    "train": {
+      "n": 3580,
+      "brier_29": 0.3590512712836712,
+      "brier_64": 0.3590512712836712,
+      "brier_diff": 0.0,
+      "balanced_accuracy_29": 0.45495089187703486,
+      "balanced_accuracy_64": 0.45495089187703486,
+      "balanced_accuracy_diff": 0.0
+    },
+    "valid": {
+      "n": 766,
+      "brier_29": 0.3575035161653857,
+      "brier_64": 0.3575035161653857,
+      "brier_diff": 0.0,
+      "balanced_accuracy_29": 0.4675011474446207,
+      "balanced_accuracy_64": 0.4675011474446207,
+      "balanced_accuracy_diff": 0.0
+    },
+    "test": {
+      "n": 411,
+      "brier_29": 0.3590643440412704,
+      "brier_64": 0.3590643440412704,
+      "brier_diff": 0.0,
+      "balanced_accuracy_29": 0.3980447735292416,
+      "balanced_accuracy_64": 0.3980447735292416,
+      "balanced_accuracy_diff": 0.0
+    }
+  },
+  "metric_max_abs_diff": 0.0,
+  "tolerance": 1e-06,
+  "split_29": {
+    "n_train": 3580,
+    "n_valid": 766,
+    "n_test": 411,
+    "train_last_ts": "2026-07-15T12:58:06+00:00",
+    "valid_first_ts": "2026-07-21T07:49:52+00:00",
+    "valid_last_ts": "2026-09-13T13:23:08+00:00",
+    "test_first_ts": "2026-09-18T13:48:38+00:00"
+  },
+  "split_64_folds": [
+    {
+      "index": 0,
+      "n_train": 862,
+      "n_test": 126,
+      "train_end_time": "2026-07-10T12:15:31+00:00",
+      "test_start_time": "2026-07-16T00:50:38+00:00",
+      "gap_days": 5
+    },
+    {
+      "index": 1,
+      "n_train": 1002,
+      "n_test": 126,
+      "train_end_time": "2026-08-21T00:05:22+00:00",
+      "test_start_time": "2026-08-26T13:10:21+00:00",
+      "gap_days": 5
+    },
+    {
+      "index": 2,
+      "n_train": 1132,
+      "n_test": 127,
+      "train_end_time": "2026-09-24T14:13:47+00:00",
+      "test_start_time": "2026-09-29T16:48:08+00:00",
+      "gap_days": 5
+    }
+  ],
+  "leakage": {
+    "29_train_valid_gap": true,
+    "29_valid_test_gap": true,
+    "64_fold_gap": true
+  },
+  "protocol_note": "29=70/15/15 holdout，64=walk-forward；索引不对齐属预期，只校验隔离带与指标口径",
+  "conclusion": "aligned",
+  "root_cause": null
+}

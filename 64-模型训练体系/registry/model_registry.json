@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "aliases": {
+    "champion": null,
+    "challenger": null
+  },
+  "alias_history": {
+    "champion": [],
+    "challenger": []
+  },
+  "models": {
+    "29-g2_baseline": {
+      "manifest_path": "29-事件驱动策略系统/models/g2_baseline/model_manifest.json",
+      "domain": "29",
+      "tier": 1,
+      "promotion_state": "candidate",
+      "registered_at": "2026-12-23T05:07:38.829976+00:00"
+    },
+    "23-data": {
+      "manifest_path": "23-四层闭环自进化交易架构/dreambuddy_evolution/data/promotion_gate_report.json",
+      "domain": "23",
+      "tier": 1,
+      "promotion_state": "candidate",
+      "registered_at": "2026-12-23T05:07:59.445946+00:00"
+    },
+    "40-40-周期神经网络系统": {
+      "manifest_path": "40-周期神经网络系统/p5_model_status.json",
+      "domain": "40",
+      "tier": 3,
+      "promotion_state": "candidate",
+      "registered_at": "2026-12-23T05:07:38.830206+00:00"
+    },
+    "11-bcrm2": {
+      "manifest_path": "11-易经推理系统/scripts/memory_l4/bcrm2/regime_predictor_config.json",
+      "domain": "11",
+      "tier": 2,
+      "promotion_state": "candidate",
+      "registered_at": "2026-12-23T05:07:59.445960+00:00"
+    },
+    "34-34-前端应用训练系统": {
+      "manifest_path": "34-前端应用训练系统/l1_case_store.jsonl",
+      "domain": "34",
+      "tier": 3,
+      "promotion_state": "candidate",
+      "registered_at": "2026-12-23T05:07:38.830218+00:00"
+    },
+    "48-e2_hypothesis": {
+      "manifest_path": "48-涌现架构/experiments/e2_hypothesis/e2_batch_result.json",
+      "domain": "48",
+      "tier": 3,
+      "promotion_state": "candidate",
+      "registered_at": "2026-12-23T05:07:38.830223+00:00"
+    },
+    "29-models_ev_4h": {
+      "manifest_path": "29-事件驱动策略系统/models_ev_4h/model_manifest.json",
+      "domain": "29",
+      "tier": 1,
+      "promotion_state": "candidate",
+      "registered_at": "2026-12-23T05:07:59.445766+00:00"
+    },
+    "40-root": {
+      "manifest_path": "40-周期神经网络系统/p5_model_status.json",
+      "domain": "40",
+      "tier": 3,
+      "promotion_state": "candidate",
+      "registered_at": "2026-12-23T05:07:59.445953+00:00"
+    },
+    "14-phase_e_models_v1": {
+      "manifest_path": "14-V15经典马丁策略/data/phase_e_models_v1/ppo_lstm.pt",
+      "domain": "14",
+      "tier": 2,
+      "promotion_state": "candidate",
+      "registered_at": "2026-12-23T05:07:59.445966+00:00"
+    },
+    "34-root": {
+      "manifest_path": "34-前端应用训练系统/l1_case_store.jsonl",
+      "domain": "34",
+      "tier": 3,
+      "promotion_state": "candidate",
+      "registered_at": "2026-12-23T05:07:59.445971+00:00"
+    },
+    "48-e5_cbr_holdout": {
+      "manifest_path": "48-涌现架构/experiments/e5_cbr_holdout/e5_strong_primitives_result.json",
+      "domain": "48",
+      "tier": 3,
+      "promotion_state": "candidate",
+      "registered_at": "2026-12-23T05:07:59.445977+00:00"
+    }
+  }
+}

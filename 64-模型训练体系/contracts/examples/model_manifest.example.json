@@ -1,0 +1,49 @@
+{
+  "model_id": "29-event-M1-v4",
+  "version": "v4",
+  "domain": "29",
+  "created_at": "2026-12-23",
+  "trained_at": "2026-12-23T10:42:00+08:00",
+  "artifact_uri": "29-事件驱动策略系统/models/event_m1_v4.txt",
+  "artifact_format": "lgbm_txt",
+  "artifact_sha256": "sha256:4d8a0c150000000000000000000000000000000000000000000000000000beef",
+  "code_commit": "6d6134c",
+  "data_snapshot_hash": "sha256:9f2c1b7e0000000000000000000000000000000000000000000000000000abcd",
+  "training_spec_ref": "spec-29-m1-event-v4",
+  "tier": 1,
+  "intended_use": ["29 域事件级方向预判，供给离场与仓位决策"],
+  "out_of_scope": ["不得作为交易唯一依据", "不用于日内高频场景"],
+  "limitations": ["样本集中于 2024-2026", "regime 切换期需重校准", "对缺失财报事件敏感"],
+  "owner": "unknown",
+  "materiality": "high",
+  "last_validated_at": "2026-12-23",
+  "next_review_due": "2027-03-23",
+  "held_out": {
+    "set_id": "holdout-29-2026H2",
+    "sealed": true,
+    "sealed_at": "2026-12-20"
+  },
+  "promotion_state": "candidate",
+  "live_allowed": false,
+  "metrics": {
+    "valid": {
+      "primary": "brier",
+      "primary_value": 0.2134,
+      "n_samples": 1200,
+      "n_trials": 7
+    },
+    "test": {
+      "primary": "brier",
+      "primary_value": 0.2211,
+      "n_samples": 800,
+      "n_trials": 7
+    }
+  },
+  "gate": {
+    "live_allowed": false,
+    "min_n_events": 800,
+    "embargo_days": 5
+  },
+  "alias": "challenger",
+  "notes": "示例值，非生产口径；用于契约自检。"
+}

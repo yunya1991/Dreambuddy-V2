@@ -1,6 +1,6 @@
 # 全项目文档索引 — INDEX
 
-> **版本**: v2.32 | **更新日期**: 2026-12-17
+> **版本**: v2.33 | **更新日期**: 2026-12-23
 > **定位（视角 B）**: **文档导航中枢，不是架构内容本身**。由 0-系统文档管理 维护，告诉你「到哪里找什么文档」。
 > **架构唯一事实源（SSoT）**: 所有架构争议以 [1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md](../1-ARCHITECTURE/SYSTEM_ARCHITECTURE_OVERVIEW.md) **v4.5** 为准（L0/L1/L2 三层 + L2 内部新 SACG + 认知 C1-C4 + 置信度门控）。被取代的旧架构文档已加「已归档」横幅，禁止作为实现依据。
 > **维护**: 每次新增/删除文档时同步更新；由 `4-工具与自动化/doc_coverage.py` 自动校验（已建成）
@@ -329,6 +329,7 @@
 | 41-文件索引系统 · 新闻意图检索 | [41-文件索引系统/SPEC-41-L1-新闻意图检索-v1.0.md](../41-文件索引系统/SPEC-41-L1-新闻意图检索-v1.0.md) **v1.0** | ✅ **P0–P5 全部完成并云端验收**（T1–T7 全绿，逐项证据见 §13） | L1 `event_listing` 升级方案 A：标签契约（39 的 11 topic/13 event_type 为 canonical，`od_event_type` 单向降级）、罗列 vs 演变划界规则、窗口三级（默认 168h / 上限 720h）、`exec_news_search` + 39 侧 `news_digest.json`、30 条 golden 探针 |
 | **★ 62-周期理论研究** | [62-周期理论研究/SPEC-62-周期理论研究.md](../62-周期理论研究/SPEC-62-周期理论研究.md) **v1.4** | ✅ 契约 v0.5.0 人工签署；P1–P5 落地（单入口四 Tab / 减半基钦分支 / 宏观三周期 / 相位投影 / 曲线重点节点） | 周期理论口径 SSoT（康波/库兹涅茨/朱格拉/基钦四条主线 + BTC 减半基钦分支；证据分级、相位表、争议登记）；**不产方向票、不做相位计算**；下游 40 只读 fail-open；减半计算复用 11 `/api/morph/cycle`（前端代理 `/api/cycle/halving`）；前端单入口 `/dashboard/cycle` 四 Tab，曲线重点节点可点（转折点/断点/投影窗/端点区/截止/相位块/里程碑，卡内详情只复述产物字段） |
 | **★ 63-金融书籍蒸馏** | [63-金融书籍蒸馏/INDEX.md](../63-金融书籍蒸馏/INDEX.md) | 🟡 14 张公开研报卡（原书未到手，证据上限锁 C） | 书 → 章 → 可审计卡片蒸馏域；正文全文不入 git（`tools/purge_private.py` 守卫）；理论口径裁决权仍在 62 |
+| **★ 64-模型训练体系** | [64-模型训练体系/README.md](../64-模型训练体系/README.md) · [SPEC](../64-模型训练体系/docs/SPEC-64-训练体系-v0.1.md) **v0.6** · [ENGINEERING_INDEX](../64-模型训练体系/docs/ENGINEERING_INDEX.md) | 🟡 P0 进行中（T1–T7 完成，108 测试绿；29 对拍 max_diff=0.0；7 域覆盖率 7/7、四维齐全仅 1 域；T5b 云端拉取待做） | **通用域**：系统内模型训练的口径层——三契约 Schema（training_spec/model_manifest/run_record）+ 切分器/指标/registry 别名 + 台账；**不训练任何业务模型、不做判定（归 45）、不实现 agent 运行时（归 59）**；依赖单向（应用域→64），禁止 import 应用域（C25/C26）；与业务域通过 CLI + JSON 交互 |
 | **55-AI大模型研究报告** | [55-AI大模型研究报告/认知系统研究/01-主论文-残差记忆与按需重建-开题报告.md](../55-AI大模型研究报告/认知系统研究/01-主论文-残差记忆与按需重建-开题报告.md) | 🟡 4 篇开题报告（v0.1；04 增补 Trae 工程案例 v0.2） | AI 大模型方向的**研究文档域**（非代码模块）：认知记忆系统四篇论文开题——残差记忆与按需重建（主论文）/ 使用驱动的记忆巩固与分级遗忘 / 任务—成本联合基准 / 从记忆失败到能力获取；04 §1.4 增补「REA 从记忆转向能力」Trae 工程案例；研究对象为 DreamBuddy 认知记忆系统，配套口径见 [35-广义认知系统协作模块/SPEC-ResidualMemory-Admission.md](../35-广义认知系统协作模块/SPEC-ResidualMemory-Admission.md) |
 | 1-ARCHITECTURE/dreamos | [1-ARCHITECTURE/dreamos/docs/ENGINEERING_INDEX.md](../1-ARCHITECTURE/dreamos/docs/ENGINEERING_INDEX.md) | ⚠️ 部分完整 | DreamOS CLI |
 | **0-系统文档管理/4-工具与自动化** | [4-工具与自动化/README.md](./4-工具与自动化/README.md) | ✅ 已建成 4 脚本 | doc_lint/doc_coverage/index_generator/link_checker |
@@ -410,3 +411,10 @@
 | [待归位] | [PLAN-V15-周期资产配比与估值选币.md](../14-V15经典马丁策略/docs/PLAN-V15-周期资产配比与估值选币.md) |
 | [待归位] | [REVIEW-V15-周期估值选币-三图.md](../14-V15经典马丁策略/docs/REVIEW-V15-周期估值选币-三图.md) |
 | [待归位] | [SPEC-V15-周期资产配比与估值选币.md](../14-V15经典马丁策略/docs/SPEC-V15-周期资产配比与估值选币.md) |
+| [待归位] | [REVIEW-64-多维评分与案例类比推演-v0.1.md](../62-周期理论研究/docs/REVIEW-64-多维评分与案例类比推演-v0.1.md) |
+| [待归位] | [SPEC-20261221-荐币三组件-v0.1.md](../1-ARCHITECTURE/docs/SPEC-20261221-荐币三组件-v0.1.md) |
+| [待归位] | [SPEC-64-多维评分与案例类比推演-v0.1.md](../62-周期理论研究/SPEC-64-多维评分与案例类比推演-v0.1.md) |
+| [待归位] | [PLAN-V15-下单链路修复-T8T9.md](../14-V15经典马丁策略/docs/PLAN-V15-下单链路修复-T8T9.md) |
+| [待归位] | [PLAN-63-周期预测与配置.md](../62-周期理论研究/PLAN-63-周期预测与配置.md) |
+| [待归位] | [PLAN-29美股子板块细分与事件推演-v0.1.md](../29-事件驱动策略系统/docs/PLAN-29美股子板块细分与事件推演-v0.1.md) |
+| [待归位] | [DIAGNOSIS-29-M1训练效果与特征诊断-v0.1.md](../29-事件驱动策略系统/docs/DIAGNOSIS-29-M1训练效果与特征诊断-v0.1.md) |

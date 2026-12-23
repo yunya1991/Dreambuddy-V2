@@ -1,0 +1,27 @@
+{
+  "run_id": "run-20261223-29-m1-001",
+  "program_id": "prog-20261223-29-diag",
+  "domain": "29",
+  "spec_ref": "spec-29-m1-event-v4",
+  "model_id": "29-event-M1-v4",
+  "status": "succeeded",
+  "started_at": "2026-12-23T10:00:00+08:00",
+  "finished_at": "2026-12-23T10:42:00+08:00",
+  "env": {
+    "code_commit": "6d6134c",
+    "data_snapshot_hash": "sha256:9f2c1b7e0000000000000000000000000000000000000000000000000000abcd",
+    "python_version": "3.12.4",
+    "host": "local"
+  },
+  "metrics": {
+    "primary": "brier",
+    "primary_value": 0.2134,
+    "n_samples": 1200,
+    "n_trials": 7
+  },
+  "artifacts": [
+    "64-模型训练体系/runtime/runs/run-20261223-29-m1-001/run_record.json"
+  ],
+  "evidence_ref": "64-模型训练体系/docs/reports/parity_29_report.json",
+  "n_trials": 7
+}
