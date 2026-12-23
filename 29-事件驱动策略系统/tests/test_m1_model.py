@@ -66,6 +66,43 @@ def test_gate_refuses_training_below_500_events(tmp_path):
     assert not (tmp_path / "event_model_v1.txt").exists()
 
 
+def _mag_samples(n_events: int = 520) -> list[dict]:
+    """幅度标签样本：|24h 收益| 在 1–10 bp 间均匀铺开（正例率 ≈30%）。"""
+    rows = _samples(n_events)
+    for index, row in enumerate(rows):
+        sign = 1.0 if row["matrix_score"] >= 0 else -1.0
+        row["forward_return"] = sign * 0.001 * (1 + index % 10)
+    return rows
+
+
+def test_mag_label_threshold_comes_from_train_split_only():
+    """幅度标签：阈值 = 训练集 p70，且只在 train 估计（无泄漏），写 manifest。"""
+    result = _mod().train_m1(_mag_samples(), model_dir=None, label_mode="mag")
+    derivation = result["manifest"]["label_derivation"]
+    assert derivation["mode"] == "mag"
+    assert derivation["threshold_source"] == "train_split_p70"
+    assert 0.004 < derivation["threshold"] < 0.011
+    assert 0.2 <= derivation["train_positive_rate"] <= 0.4
+
+
+def test_non_direction_labels_never_pass_shadow_gate():
+    """幅度/元标记与方向闸门不同源：必须硬性 shadow_allowed=False，禁止被当方向信号。"""
+    for mode in ("mag", "meta"):
+        result = _mod().train_m1(_mag_samples(), model_dir=None, label_mode=mode)
+        gate = result["manifest"]["gate"]
+        assert gate["shadow_allowed"] is False
+        assert gate["live_allowed"] is False
+        assert gate["note"] == "label_semantics_not_direction"
+
+
+def test_meta_label_is_net_of_close_cost():
+    meta = _mod().meta_label_for
+    assert meta({"matrix_score": 1.0, "forward_return": 0.01, "close_cost": 0.02}) == 0
+    assert meta({"matrix_score": 1.0, "forward_return": 0.01, "close_cost": 0.001}) == 1
+    assert meta({"matrix_score": -1.0, "forward_return": -0.01, "close_cost": 0.001}) == 1
+    assert meta({"matrix_score": -0.5, "forward_return": 0.01, "close_cost": 0.001}) == 0
+
+
 def test_feature_rows_are_numeric_and_complete():
     rows = _mod().build_feature_rows(_samples(10))
     assert rows

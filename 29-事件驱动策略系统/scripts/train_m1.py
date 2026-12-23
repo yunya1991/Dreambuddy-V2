@@ -52,8 +52,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--label-mode",
         default="raw",
-        choices=["raw", "excess"],
-        help="raw=绝对前瞻收益（现状）；excess=同期超额收益，剥离行情漂移",
+        choices=["raw", "excess", "meta", "mag"],
+        help=(
+            "raw=绝对前瞻收益（现状）；excess=同期超额收益，剥离行情漂移；"
+            "meta=成本感知元标记（该不该出手，已证否）；"
+            "mag=幅度标签 |24h 收益| > p70(训练集)（已过判据，用途限波动/仓位分层）"
+        ),
     )
     parser.add_argument(
         "--calibrator",

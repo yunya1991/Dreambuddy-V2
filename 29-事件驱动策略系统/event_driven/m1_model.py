@@ -46,6 +46,7 @@ __all__ = [
     "build_feature_rows",
     "event_level_split",
     "load_m1",
+    "meta_label_for",
     "predict_matrix",
     "predict_proba",
     "train_m1",
@@ -77,6 +78,11 @@ FEATURE_NAMES: tuple[str, ...] = (
         "event_importance",
         "event_is_important",
         "event_surprise",
+        # 两段式元标记的主信号强度/方向（仅由 matrix_score 派生，无未来信息）：
+        # matrix_score 值域 -1..1（= raw_sign/2），故强度取 |score|、方向取 sign(score)，
+        # 不能写成 |score-0.5|*2（那是假定值域 0..1 的错误归约）。
+        "signal_dir",
+        "signal_strength",
     )
     + EVIDENCE_FEATURE_NAMES
     + MICRO_FEATURE_NAMES
@@ -164,6 +170,8 @@ def build_feature_rows(
         features.append(
             {
                 "matrix_score": _to_float(row.get("matrix_score")),
+                "signal_dir": 1.0 if _to_float(row.get("matrix_score")) >= 0.0 else -1.0,
+                "signal_strength": abs(_to_float(row.get("matrix_score"))),
                 "stat_score": _to_float(stat.get("score")),
                 "stat_usable": 1.0 if stat.get("usable") else 0.0,
                 "zscore": _to_float(stat.get("zscore")),
@@ -317,6 +325,35 @@ def _labels(
     rows: Iterable[Mapping[str, Any]], horizon: str = LABEL_HORIZON, label_mode: str = "raw"
 ) -> list[int]:
     return [1 if _forward(row, horizon, label_mode) > 0 else 0 for row in rows]
+
+
+def meta_label_for(row: Mapping[str, Any], horizon: str = LABEL_HORIZON) -> int:
+    """两段式元标记：主信号出手是否**扣成本后净赚**。
+
+    主信号方向 = ``sign(matrix_score)``（值域 -1..1，>=0 记 +1）；成本逐行取
+    ``close_cost``（比例）。标签不是行内既有字段，必须派生，派生口径写 manifest。
+    """
+    direction = 1.0 if _to_float(row.get("matrix_score")) >= 0.0 else -1.0
+    net = direction * _forward(row, horizon, "raw") - _to_float(row.get("close_cost"))
+    return 1 if net > 0 else 0
+
+
+def _derive_labels(
+    rows: Iterable[Mapping[str, Any]], horizon: str = LABEL_HORIZON, label_mode: str = "raw"
+) -> list[int]:
+    """标签入口：``meta`` 走成本感知派生，其余沿用行内前瞻收益符号。"""
+    if label_mode == "meta":
+        return [meta_label_for(row, horizon) for row in rows]
+    return _labels(rows, horizon, label_mode)
+
+
+def _percentile(values: Sequence[float], quantile: float) -> float:
+    """最近秩分位（无需 numpy，够用且可复算）。"""
+    ordered = sorted(float(value) for value in values)
+    if not ordered:
+        return 0.0
+    index = min(len(ordered) - 1, max(0, int(round(quantile * (len(ordered) - 1)))))
+    return float(ordered[index])
 
 
 def _matrix(features: list[dict[str, float]]) -> list[list[float]]:
@@ -676,11 +713,14 @@ def train_m1(
     calibrator_kind: str = "isotonic",
     calibrator_shrink: float = 0.7,
     sample_weight_key: str | None = None,
+    return_predictions: bool = False,
 ) -> dict:
     """训练入口；样本不足直接拒绝（不训练、不写模型）。
 
     ``label_mode``（默认 ``raw``，不改变现有行为）：``excess`` 改用
-    ``forward_return_excess_{horizon}`` 作训练目标，剥离样本期行情漂移。
+    ``forward_return_excess_{horizon}`` 作训练目标，剥离样本期行情漂移；
+    ``meta`` 改用两段式元标记 ``1{sign(matrix_score)·forward_return − close_cost > 0}``，
+    由 ``_derive_labels`` 现算，派生口径写入 manifest ``label_derivation``。
 
     ``sample_weight_key``（默认 None，不改变现有行为）：按样本行的该字段值
     （0..1）对平衡后的训练权重再缩放，用于事件作用域权重的**消融实验**；
@@ -727,9 +767,44 @@ def train_m1(
     x_train = np.asarray(_matrix(build_feature_rows(split["train"], vocab)), dtype=float)
     x_valid = np.asarray(_matrix(build_feature_rows(split["valid"], vocab)), dtype=float)
     x_test = np.asarray(_matrix(build_feature_rows(split["test"], vocab)), dtype=float)
-    y_train = np.asarray(_labels(split["train"], label_horizon, label_mode), dtype=int)
-    y_valid = np.asarray(_labels(split["valid"], label_horizon, label_mode), dtype=int)
-    y_test = np.asarray(_labels(split["test"], label_horizon, label_mode), dtype=int)
+    label_derivation: dict[str, Any] | None = None
+    if label_mode == "mag":
+        # 幅度标签：|24h 收益| 是否超过**训练集** p70。阈值只在 train 上估计，
+        # 禁止用 valid/test 定阈值（泄漏）。不重跑 build_samples，口径等价且幂等。
+        train_abs = [abs(_forward(row, label_horizon, "raw")) for row in split["train"]]
+        abs_threshold = _percentile(train_abs, 0.70)
+        y_train = np.asarray([1 if value > abs_threshold else 0 for value in train_abs], dtype=int)
+        y_valid = np.asarray(
+            [
+                1 if abs(_forward(row, label_horizon, "raw")) > abs_threshold else 0
+                for row in split["valid"]
+            ],
+            dtype=int,
+        )
+        y_test = np.asarray(
+            [
+                1 if abs(_forward(row, label_horizon, "raw")) > abs_threshold else 0
+                for row in split["test"]
+            ],
+            dtype=int,
+        )
+        label_derivation = {
+            "mode": "mag",
+            "target": f"|forward_return_{label_horizon}| > p70(train)",
+            "threshold": round(abs_threshold, 8),
+            "threshold_source": "train_split_p70",
+        }
+    else:
+        y_train = np.asarray(_derive_labels(split["train"], label_horizon, label_mode), dtype=int)
+        y_valid = np.asarray(_derive_labels(split["valid"], label_horizon, label_mode), dtype=int)
+        y_test = np.asarray(_derive_labels(split["test"], label_horizon, label_mode), dtype=int)
+        if label_mode == "meta":
+            label_derivation = {
+                "mode": "meta",
+                "main_signal": "sign(matrix_score)",
+                "cost_key": "close_cost",
+                "formula": "1{sign(matrix_score)*forward_return - close_cost > 0}",
+            }
 
     categorical_index = [FEATURE_NAMES.index(name) for name in CATEGORICAL_FEATURES]
     weights_train, class_weight = _balanced_weights(y_train)
@@ -822,6 +897,13 @@ def train_m1(
     shadow_allowed = bool(
         improvement >= SHADOW_BRIER_GAIN and brier_cal < brier_base and hit_rate > HIT_RATE_MIN
     )
+    gate_note = "ok"
+    if label_mode not in ("raw", "excess"):
+        # 非方向语义标签（meta/mag）的 Brier/命中率与方向闸门不同源：幅度标签正例率
+        # 仅 ~30%，improvement 是相对基准率被抬高出来的假象。必须硬性关掉 shadow，
+        # 否则幅度模型会被下游误当方向信号使用。
+        shadow_allowed = False
+        gate_note = "label_semantics_not_direction"
 
     first_day = min(times.values()).date().isoformat()
     last_day = max(times.values()).date().isoformat()
@@ -879,10 +961,20 @@ def train_m1(
             "decision_threshold": decision_threshold,
             "shadow_allowed": shadow_allowed,
             "live_allowed": False,  # shadow 30 天后人工审核才可打开
+            "note": gate_note,
         },
     }
     if weight_meta is not None:
         manifest["sample_weighting"] = weight_meta
+    if label_derivation is not None:
+        # 派生标签必须让下游知道它怎么来的（可复算/可审计）。
+        manifest["label_derivation"] = {
+            **label_derivation,
+            "horizon": label_horizon,
+            "train_positive_rate": round(sum(int(v) for v in y_train) / len(y_train), 6),
+            "valid_positive_rate": round(sum(int(v) for v in y_valid) / len(y_valid), 6),
+            "test_positive_rate": round(base_rate, 6),
+        }
     manifest["manifest_hash"] = _hash(dict(manifest))
 
     target_dir = Path(model_dir) if model_dir else None
@@ -893,7 +985,7 @@ def train_m1(
         _write_json(target_dir / CALIBRATOR_FILE, _calibrator_payload(calibrator))
     _write_manifest(target_dir, manifest)
 
-    return {
+    result = {
         "trained": True,
         "reason": "ok",
         "manifest": manifest,
@@ -901,6 +993,15 @@ def train_m1(
         "calibrator": calibrator,
         "vocab": vocab,
     }
+    if return_predictions:
+        # 逐行概率（与 event_level_split 同序）：供经济口径评估脚本复算净期望/覆盖率。
+        result["predictions"] = {
+            "valid": list(calibrated_valid),
+            "test": list(calibrated),
+            "labels_valid": [int(v) for v in y_valid],
+            "labels_test": [int(v) for v in y_test],
+        }
+    return result
 
 
 def predict_proba(result: Mapping[str, Any], samples: Iterable[Mapping[str, Any]]) -> list[float]:
