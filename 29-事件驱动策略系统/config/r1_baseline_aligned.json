@@ -1,0 +1,99 @@
+{
+  "schema": "r1_baseline.v1",
+  "aligned_to": "A0 test rows; dropped_no_pmag excluded",
+  "source_run_id": "20261223T132906Z-r3-ablation-6g-4w-none",
+  "created_at": "2026-12-23T13:29:22Z",
+  "harness": "event_driven.three_ring.run_ablation 的 R1REF 组（特征只用 m1_model.FEATURE_NAMES；train/valid/test 行集合与 A0 同一份 mask，即整行剔除 dropped_no_pmag 之后的行；训练/校准/τ 与 A0–A4 完全同协议：LightGBM 30 轮 lr 0.1 + isotonic(valid) + τ 覆盖≥20%）",
+  "cmd": "cd 29-事件驱动策略系统 && python3 -m event_driven.three_ring --ablation R1REF,A0,A1,A2,A3,A4 --windows 4 --dir-source none --samples ml_data/event_samples_365d_ev_micro_structured_v2.jsonl --supports ml_data/aux_supports_365d_ev_micro_structured_v2_rank.jsonl",
+  "samples": "ml_data/event_samples_365d_ev_micro_structured_v2.jsonl",
+  "calibrator": "isotonic",
+  "label_mode": "mag",
+  "label_horizon": "24h",
+  "embargo_days": 5,
+  "fractions": [
+    0.55,
+    0.7,
+    0.85,
+    1.0
+  ],
+  "rows": 5007,
+  "events": 1262,
+  "code": {
+    "git_head": "8cb1a69220eb05cf173978fd6828059529ece805",
+    "caveat": "R1REF 由工作树 event_driven/three_ring.py 产出；其 _bss/_auc/_quintile_spearman 与 m1_model.train_m1 同口径，train_m1 未改动"
+  },
+  "by_window": [
+    {
+      "window": 1,
+      "fraction": 0.55,
+      "cutoff_ts": "2026-05-20T18:15:14+00:00",
+      "threshold": 0.01551048,
+      "bss": 0.065467,
+      "q_spearman": 0.6,
+      "auc": 0.744259,
+      "n_test": 403,
+      "positive_rate": 0.230769,
+      "brier": 0.165894,
+      "brier_base": 0.177515,
+      "coverage": 0.2134
+    },
+    {
+      "window": 2,
+      "fraction": 0.7,
+      "cutoff_ts": "2026-07-15T12:58:06+00:00",
+      "threshold": 0.01485356,
+      "bss": 0.099302,
+      "q_spearman": 0.2,
+      "auc": 0.633478,
+      "n_test": 688,
+      "positive_rate": 0.305233,
+      "brier": 0.191007,
+      "brier_base": 0.212066,
+      "coverage": 0.332849
+    },
+    {
+      "window": 3,
+      "fraction": 0.85,
+      "cutoff_ts": "2026-09-13T13:51:41+00:00",
+      "threshold": 0.01497147,
+      "bss": -0.102531,
+      "q_spearman": 0.9,
+      "auc": 0.708245,
+      "n_test": 561,
+      "positive_rate": 0.156863,
+      "brier": 0.145817,
+      "brier_base": 0.132257,
+      "coverage": 0.631016
+    },
+    {
+      "window": 4,
+      "fraction": 1.0,
+      "cutoff_ts": "2026-11-30T13:35:40+00:00",
+      "threshold": 0.01511573,
+      "bss": 0.114357,
+      "q_spearman": 0.8,
+      "auc": 0.740318,
+      "n_test": 411,
+      "positive_rate": 0.238443,
+      "brier": 0.160822,
+      "brier_base": 0.181588,
+      "coverage": 0.639903
+    }
+  ],
+  "summary": {
+    "bss_mean": 0.044149,
+    "bss_min": -0.102531,
+    "windows_bss_ge_15pct": 0,
+    "q_spearman_mean": 0.625,
+    "windows_q_spearman_ge_0_8": 2
+  },
+  "gate": {
+    "bss": "≥15% 且 ≥3/4 窗 → 0/4，不满足",
+    "q_spearman": "≥0.8 且 4/4 窗 → 2/4，不满足"
+  },
+  "raw_output": "runtime/runs/r3_ablation_20261223T132906Z-r3-ablation-6g-4w-none.json",
+  "elapsed_s": 13.11,
+  "status": "aligned_on_small_sample_only",
+  "note": "仅用于 365d_v2 轮次的 sanity 对齐，不是 R1 基准。R1 基准 = 1400d + platt，见 config/r1_baseline.json（本文件 4 窗 bss 6.5467/9.9302/-10.2531/11.4357% 即该基准的 superseded 组，仅供小样本敏感性参考，禁止与基准混比）。",
+  "note_legacy": "对齐后的 R1 基线：与 config/r1_baseline.json（train_m1 直跑、全量行）逐窗 bss/brier/auc/n_test 完全一致（delta_pp 全 0.0000），说明 dropped_no_pmag 只落在 embargo 隔离带（不进任何段），A0 与原基线的差距来自 A0 协议本身（多一列 p_mag_oof + train 段 vocab），不是基线数值。本文件不改动 config/r1_baseline.json；sanity 主判据仍读 r1_baseline.json。"
+}

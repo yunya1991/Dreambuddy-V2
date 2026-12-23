@@ -1,0 +1,318 @@
+{
+  "schema": "r1_gate.v2",
+  "created_at": "2026-12-23T13:55:21Z",
+  "samples": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/29-事件驱动策略系统/ml_data/experiments/event_samples_1400d_ev_micro.jsonl",
+  "samples_rel": "ml_data/experiments/event_samples_1400d_ev_micro.jsonl",
+  "rows": 22087,
+  "events": 3506,
+  "label_mode": "mag",
+  "label_horizon": "24h",
+  "embargo_days": 5,
+  "window_fractions": [
+    0.55,
+    0.7,
+    0.85,
+    1.0
+  ],
+  "calibrator": "platt",
+  "calibrator_selection": {
+    "chosen": "platt",
+    "reason": "4 窗平均 BSS 更高者胜（领先 isotonic 3.4442pp）",
+    "candidates": {
+      "platt": {
+        "bss_by_window": [
+          0.195237,
+          0.329449,
+          0.13818,
+          0.182401
+        ],
+        "bss_mean": 0.211317,
+        "bss_min": 0.13818,
+        "vetoed": false,
+        "n_windows": 4
+      },
+      "isotonic": {
+        "bss_by_window": [
+          0.166399,
+          0.32154,
+          0.048969,
+          0.170594
+        ],
+        "bss_mean": 0.176875,
+        "bss_min": 0.048969,
+        "vetoed": false,
+        "n_windows": 4
+      }
+    },
+    "degraded": []
+  },
+  "calibrator_comparison": {
+    "platt": {
+      "bss_by_window": [
+        0.195237,
+        0.329449,
+        0.13818,
+        0.182401
+      ],
+      "brier_by_window": [
+        0.182268,
+        0.120504,
+        0.176764,
+        0.158595
+      ],
+      "auc_by_window": [
+        0.777474,
+        0.870189,
+        0.754196,
+        0.781118
+      ],
+      "q_spearman_by_window": [
+        1.0,
+        1.0,
+        0.9,
+        1.0
+      ],
+      "mean_p_by_window": [
+        0.35621,
+        0.246509,
+        0.308461,
+        0.282184
+      ],
+      "positive_rate_by_window": [
+        0.34666,
+        0.234874,
+        0.288117,
+        0.263306
+      ],
+      "n_test_by_window": [
+        1901,
+        2380,
+        2794,
+        3551
+      ]
+    },
+    "isotonic": {
+      "bss_by_window": [
+        0.166399,
+        0.32154,
+        0.048969,
+        0.170594
+      ],
+      "brier_by_window": [
+        0.1888,
+        0.121925,
+        0.195062,
+        0.160885
+      ],
+      "auc_by_window": [
+        0.77502,
+        0.86922,
+        0.747979,
+        0.776281
+      ],
+      "q_spearman_by_window": [
+        1.0,
+        0.9,
+        0.9,
+        1.0
+      ],
+      "mean_p_by_window": [
+        0.364974,
+        0.232998,
+        0.314941,
+        0.289257
+      ],
+      "positive_rate_by_window": [
+        0.34666,
+        0.234874,
+        0.288117,
+        0.263306
+      ],
+      "n_test_by_window": [
+        1901,
+        2380,
+        2794,
+        3551
+      ]
+    }
+  },
+  "gate_mode": "two_state",
+  "note": "2026-12-23 用户裁决：接受两态",
+  "tau_hi": 0.455865,
+  "tau_lo": null,
+  "global": {
+    "tau_hi": 0.455865,
+    "tau_lo": null,
+    "gate_mode": "two_state",
+    "tau_source": "median_of_windows",
+    "usage": "生产用 global，评估用逐窗"
+  },
+  "by_window": [
+    {
+      "window": 1,
+      "fraction": 0.55,
+      "cutoff_ts": "2025-05-12T13:59:10+00:00",
+      "threshold": 0.01586494,
+      "n_valid": 1724,
+      "n_test": 1901,
+      "tau_hi": 0.423116,
+      "tau_lo": null,
+      "valid": {
+        "n_test": 1724,
+        "coverage_high": 0.367169,
+        "precision_high": 0.603476,
+        "recall_high": 0.737452,
+        "coverage_rest": 0.632831,
+        "precision_rest": 0.875344
+      },
+      "degraded": [],
+      "test": {
+        "n_test": 1901,
+        "coverage_high": 0.468175,
+        "precision_high": 0.548315,
+        "recall_high": 0.740516,
+        "coverage_rest": 0.531825,
+        "precision_rest": 0.830861
+      },
+      "test_at_global": {
+        "n_test": 1901,
+        "coverage_high": 0.454498,
+        "precision_high": 0.553241,
+        "recall_high": 0.725341,
+        "coverage_rest": 0.545502,
+        "precision_rest": 0.825458
+      }
+    },
+    {
+      "window": 2,
+      "fraction": 0.7,
+      "cutoff_ts": "2025-10-11T10:46:18+00:00",
+      "threshold": 0.01585624,
+      "n_valid": 2257,
+      "n_test": 2380,
+      "tau_hi": 0.488613,
+      "tau_lo": null,
+      "valid": {
+        "n_test": 2257,
+        "coverage_high": 0.29331,
+        "precision_high": 0.602719,
+        "recall_high": 0.558824,
+        "coverage_rest": 0.70669,
+        "precision_rest": 0.802508
+      },
+      "degraded": [],
+      "test": {
+        "n_test": 2380,
+        "coverage_high": 0.17521,
+        "precision_high": 0.741007,
+        "recall_high": 0.552773,
+        "coverage_rest": 0.82479,
+        "precision_rest": 0.872644
+      },
+      "test_at_global": {
+        "n_test": 2380,
+        "coverage_high": 0.205882,
+        "precision_high": 0.659184,
+        "recall_high": 0.577818,
+        "coverage_rest": 0.794118,
+        "precision_rest": 0.875132
+      }
+    },
+    {
+      "window": 3,
+      "fraction": 0.85,
+      "cutoff_ts": "2026-04-15T04:56:23+00:00",
+      "threshold": 0.01586494,
+      "n_valid": 2939,
+      "n_test": 2794,
+      "tau_hi": 0.419163,
+      "tau_lo": null,
+      "valid": {
+        "n_test": 2939,
+        "coverage_high": 0.239537,
+        "precision_high": 0.603693,
+        "recall_high": 0.593575,
+        "coverage_rest": 0.760463,
+        "precision_rest": 0.869799
+      },
+      "degraded": [],
+      "test": {
+        "n_test": 2794,
+        "coverage_high": 0.385469,
+        "precision_high": 0.485608,
+        "recall_high": 0.649689,
+        "coverage_rest": 0.614531,
+        "precision_rest": 0.83576
+      },
+      "test_at_global": {
+        "n_test": 2794,
+        "coverage_high": 0.341088,
+        "precision_high": 0.503673,
+        "recall_high": 0.596273,
+        "coverage_rest": 0.658912,
+        "precision_rest": 0.823466
+      }
+    },
+    {
+      "window": 4,
+      "fraction": 1.0,
+      "cutoff_ts": "2026-11-26T14:30:53+00:00",
+      "threshold": 0.01513794,
+      "n_valid": 3333,
+      "n_test": 3551,
+      "tau_hi": 0.602161,
+      "tau_lo": null,
+      "valid": {
+        "n_test": 3333,
+        "coverage_high": 0.116712,
+        "precision_high": 0.604113,
+        "recall_high": 0.222327,
+        "coverage_rest": 0.883288,
+        "precision_rest": 0.720788
+      },
+      "degraded": [],
+      "test": {
+        "n_test": 3551,
+        "coverage_high": 0.060265,
+        "precision_high": 0.64486,
+        "recall_high": 0.147594,
+        "coverage_rest": 0.939735,
+        "precision_rest": 0.761163
+      },
+      "test_at_global": {
+        "n_test": 3551,
+        "coverage_high": 0.232611,
+        "precision_high": 0.549637,
+        "recall_high": 0.485561,
+        "coverage_rest": 0.767389,
+        "precision_rest": 0.823486
+      }
+    }
+  ],
+  "summary": {
+    "coverage_high_mean": 0.27228,
+    "precision_high_mean": 0.604947,
+    "recall_high_mean": 0.522643,
+    "coverage_rest_mean": 0.72772,
+    "precision_rest_mean": 0.825107,
+    "windows": 4
+  },
+  "rule": {
+    "calibrator": "取 4 窗平均 BSS 更高者；若任一窗 BSS < −5% 则一票否决该校准器；若两者都过且均值差 <1pp，取 platt（参数少、方差低）",
+    "tau_hi": "最小的 τ 使 valid 上 precision(|ret|>p70) ≥ 0.60；达不到则取 valid 最大 F1 的 τ，产物 degraded=[\"tau_hi_precision_unmet\"]",
+    "gate_mode": "two_state：vol_high（p ≥ tau_hi）/ rest（p < tau_hi）",
+    "tau_lo": "已删除（2026-12-23 用户裁决：接受两态）；字段保留但恒为 null，calm 态不再产出",
+    "candidates": "valid 概率去重升序值；并列取更小 τ",
+    "tau_data": "τ 只在 valid 选，禁止用 test 选",
+    "production": "生产用 global（4 窗 τ 的中位数），评估用逐窗 τ",
+    "scope": "R1 只做波动门控、不产方向"
+  },
+  "degraded": [],
+  "code": {
+    "git_head": "8cb1a69220eb05cf173978fd6828059529ece805",
+    "code_hash": "ca0ef4191bed25ad21badb58bf8c8df1",
+    "files": 96
+  },
+  "read_only": true,
+  "elapsed_s": 12.63
+}

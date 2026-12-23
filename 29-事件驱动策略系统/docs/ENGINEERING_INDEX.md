@@ -178,3 +178,9 @@
 
 2026-10-04：从 `23-四层闭环自进化交易架构/dreambuddy_evolution/engines/` 迁出至本目录，成为独立子交易系统。
 2026-11-30：v2.0 二层门禁改造；落地 `event_asset_matrix` / `news_event_source` / `news_writeback` / `event_gate_runner`，v1.0 `EventDrivenTrader` 开仓链路废弃（仅保留只读评估）。
+
+## 8. 三环训练与四维辅证（2026-12-23 起）
+
+- 契约：[SPEC-29-三环训练与四维辅证契约-v0.1.md](./SPEC-29-三环训练与四维辅证契约-v0.1.md)；三图 `DESIGN-29-three-ring-aux-{arch,data}.md` / `-frontend.html`；PLAN `PLAN-20261223-三环训练与四维辅证-P0-v0.1.md`。
+- **T1 对拍结论（2026-12-23）**：`64-模型训练体系/scripts/close_loop.py --bundle` 与 `ring_output.v1` **不兼容**。实测退出码 1、报 `bundle 缺字段: exp_id`；`64/pipeline/loop.py::close_loop` 必填 `exp_id / run_id / hypothesis / change_type / domain / model_id / tier`，且需 `win_rate`（数值）与 `pairs`（非空）；台账必填 `exp_id / run_id / hypothesis / change_type / verdict / conclusion`（`LEDGER_REQUIRED`）。
+- 处置：29 侧写 `to_bundle(ring_output) -> dict` 纯函数做字段翻译（`exp_id`←`run_id`、`model_id`←`artifact_uri` 的模型名、`tier`←固定 `2`、`win_rate`←`metrics.paired_win_rate`、`pairs`←`metrics.by_window` 成对结果、`candidate/baseline`←`metrics`），**不新增第二套契约、不修改 64**。

@@ -1,0 +1,125 @@
+{
+  "schema": "r1_baseline.v1",
+  "created_at": "2026-12-23T12:59:20Z",
+  "corrected_at": "2026-12-23T13:40:41Z",
+  "status": "baseline",
+  "harness": "m1_model.train_m1(label_mode='mag', return_predictions=True) + three_ring._bss/_auc/_quintile_spearman（read-only，model_dir=None）",
+  "cmd": "复算口径（非新增 CLI）：当前 HEAD 的 m1_model.train_m1(label_mode='mag', return_predictions=True) + platt 校准，样本 ml_data/experiments/event_samples_1400d_ev_micro.jsonl，4 窗 55/70/85/100%、embargo 5d；原始记录见 59-通用组件管理/components/qwen-train-loop/runtime/runs/p03_mag.json",
+  "samples": "ml_data/experiments/event_samples_1400d_ev_micro.jsonl",
+  "samples_abs_path": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/29-事件驱动策略系统/ml_data/experiments/event_samples_1400d_ev_micro.jsonl",
+  "samples_span": "2023-01-29 → 2026-11-26",
+  "calibrator": "platt",
+  "label_mode": "mag",
+  "label_horizon": "24h",
+  "embargo_days": 5,
+  "fractions": [0.55, 0.7, 0.85, 1.0],
+  "rows": 22087,
+  "events": 3506,
+  "code": {
+    "git_head": "8cb1a69220eb05cf173978fd6828059529ece805",
+    "recompute": "当前 HEAD 代码 + 1400d 样本 + platt 逐窗复算，4 位小数与公布值吻合",
+    "p03_fingerprint_head": "bc57688926c99089a89fc4b2badb2b44f973e53c",
+    "p03_code_hash": "ba9b468c486f127b92400228a4cae467"
+  },
+  "by_window": [
+    {
+      "window": 1,
+      "fraction": 0.55,
+      "cutoff_ts": "2025-05-12T13:59:10+00:00",
+      "threshold": 0.01586494,
+      "bss": 0.195237,
+      "p03_mag_bss": 0.195238,
+      "q_spearman": 1.0,
+      "rows": 11483,
+      "n_valid": 1724,
+      "n_test": 1901,
+      "positive_rate": 0.34666,
+      "brier": 0.182268,
+      "brier_base": 0.226487
+    },
+    {
+      "window": 2,
+      "fraction": 0.7,
+      "cutoff_ts": "2025-10-11T10:46:18+00:00",
+      "threshold": 0.01585624,
+      "bss": 0.329449,
+      "p03_mag_bss": 0.329446,
+      "q_spearman": 1.0,
+      "rows": 15006,
+      "n_valid": 2257,
+      "n_test": 2380,
+      "positive_rate": 0.234874,
+      "brier": 0.120504,
+      "brier_base": 0.179708
+    },
+    {
+      "window": 3,
+      "fraction": 0.85,
+      "cutoff_ts": "2026-04-15T04:56:23+00:00",
+      "threshold": 0.01586494,
+      "bss": 0.13818,
+      "p03_mag_bss": 0.138181,
+      "q_spearman": 0.9,
+      "rows": 18499,
+      "n_valid": 2939,
+      "n_test": 2794,
+      "positive_rate": 0.288117,
+      "brier": 0.176764,
+      "brier_base": 0.205106
+    },
+    {
+      "window": 4,
+      "fraction": 1.0,
+      "cutoff_ts": "2026-11-26T14:30:53+00:00",
+      "threshold": 0.01513794,
+      "bss": 0.182401,
+      "p03_mag_bss": 0.182399,
+      "q_spearman": 1.0,
+      "rows": 22087,
+      "n_valid": 3333,
+      "n_test": 3551,
+      "positive_rate": 0.263306,
+      "brier": 0.158595,
+      "brier_base": 0.193976
+    }
+  ],
+  "summary": {
+    "bss_mean": 0.211317,
+    "bss_min": 0.13818,
+    "windows_bss_ge_15pct": 3,
+    "q_spearman_mean": 0.975,
+    "windows_q_spearman_ge_0_8": 4
+  },
+  "gate": {
+    "bss": "≥15% 且 ≥3/4 窗 → 3/4，满足",
+    "q_spearman": "≥0.8 且 4/4 窗 → 4/4，满足"
+  },
+  "threshold_note": "threshold 取自 p03_mag.json 各窗 label_derivation.threshold（train_split_p70，逐窗）；positive_rate 取自同文件 label_derivation.test_positive_rate（test 段正例率）",
+  "raw_output": "59-通用组件管理/components/qwen-train-loop/runtime/runs/p03_mag.json",
+  "superseded": {
+    "samples": "ml_data/event_samples_365d_ev_micro_structured_v2.jsonl",
+    "calibrator": "isotonic",
+    "by_window": [6.5467, 9.9302, -10.2531, 11.4357],
+    "q_spearman": [0.6, 0.2, 0.9, 0.8],
+    "positive_rate": [0.230769, 0.305233, 0.156863, 0.238443],
+    "threshold": [0.01551048, 0.01485356, 0.01497147, 0.01511573],
+    "rows": 5007,
+    "events": 1262,
+    "n_test": [403, 688, 561, 411],
+    "summary": {
+      "bss_mean": 0.044149,
+      "bss_min": -0.102531,
+      "windows_bss_ge_15pct": 0,
+      "q_spearman_mean": 0.625,
+      "windows_q_spearman_ge_0_8": 2
+    },
+    "platt_cross_check_on_small_sample": {
+      "bss": [0.13118, 0.022635, -0.042493, 0.097797],
+      "q_spearman": [0.8, 0.0, 0.8, 0.9]
+    },
+    "raw_output": "runtime/runs/r1_baseline_20261223T125907Z.json",
+    "status": "small_sample_reference_only",
+    "note": "365d_v2 小样本 + isotonic 的旧登记值，已被 1400d + platt 取代；保留仅作小样本敏感性参考，禁止当基准"
+  },
+  "note": "基准 = 1400d + platt；任何用 365d_v2 得到的结论不得与基准混比。旧登记（365d_v2 + isotonic）已降级至 superseded，仅作小样本敏感性参考。差异只来自「样本快照（1400d vs 365d_v2）+ 校准器（platt vs isotonic）」，不是标签列/切分/特征，也不涉及 forward_abs_return_24h（三份样本该列均 0 行）。"
+}

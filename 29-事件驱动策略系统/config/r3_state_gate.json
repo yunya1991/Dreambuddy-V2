@@ -1,0 +1,1593 @@
+{
+  "schema": "r3_state_gate.v1",
+  "created_at": "2026-12-23T16:00:30Z",
+  "samples": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/29-事件驱动策略系统/ml_data/experiments/event_samples_1400d_ev_micro.jsonl",
+  "supports": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/29-事件驱动策略系统/ml_data/aux_supports_1400d_ev_micro.jsonl",
+  "rows": 22087,
+  "label_mode": "mag",
+  "label_horizon": "24h",
+  "embargo_days": 5,
+  "window_fractions": [
+    0.55,
+    0.7,
+    0.85,
+    1.0
+  ],
+  "r1_calibrator": "platt",
+  "r1_global_tau": 0.455865,
+  "r1_global_tau_source": "config/r1_gate.json:global.tau_hi",
+  "min_state_valid_rows": 150,
+  "design": {
+    "version": "v2",
+    "why": "§7.1 已证明「加特征」形态零增量（support 与 R1 特征同源）；v2 不再加特征、不重训 R3 头，改为把 R1 概率条件化：support 分档 → 档内重校准 → 每档单独定阈值。",
+    "items": [
+      "composite_support = mean(available dims 的 support)，仅用 available=true 的维度；全不可用 → state=\"unknown\"（归入 global 校准，不单独分档）",
+      "state 由 train+valid 段的 composite_support 三分位切点（q33/q67）决定，state ∈ {low, mid, high}；切点只在 train+valid 上算，test 绝不参与",
+      "每个 state 上：用 valid 段（该 state 内的样本）拟合 platt 把 p_mag（R1 原概率，不动模型）映射为 p_state；valid 行数 <150 的 state 回退到 global platt 并标 degraded",
+      "分档阈值 tau_s：沿用 R1 规则「该 state valid 上最小的 τ 使 precision(|ret|>p70) ≥ 0.60；达不到取 valid 最大 F1 的 τ，标 degraded」",
+      "对照基线 = R1 单阈值门控（global τ 0.4559 与逐窗 τ 各一版），同一批 test 行、同一 platt 概率",
+      "预注册成功判据：满足其一才算 v2 有效——(a) precision_high 4 窗中 ≥3 窗 ≥0.60 且均值较基线提升 ≥2pp；(b) BSS 均值提升 ≥1pp 且 4 窗无单窗下降 >2pp；且两者都要求 coverage_high 相对基线下降 ≤5pp。未达标即判否决，不许放宽"
+    ],
+    "preregistered": {
+      "P1_baseline": "逐项取两版基线中更强的一版：bss / precision_high 取 max；coverage_high 也取 max 作覆盖率参照（最严），不挑软柿子",
+      "P2_coverage_per_window": "4 窗每窗都要满足 coverage_high(v2) − coverage_high(base) ≥ −5pp；任一窗跌破则 (a)/(b) 均不成立",
+      "P3_units": "「pp」= 百分点；比较式一律 (v2 − base) × 100；bss 本身是比例（0.1952 = 19.52%）",
+      "P4_state_rule": "composite < q33 → low；q33 ≤ composite < q67 → mid；composite ≥ q67 → high；composite is None → unknown（用 global 校准与 global τ，不单独分档）；切点用线性插值分位（确定性，不引 numpy）",
+      "P5_p_state": "p_mag = R1 现有 platt 输出；p_state = 档内 platt 对 p_mag 的二次映射；v2 的 BSS 用 p_state 算，基线 BSS 用 p_mag 算，两者同一批 test 行",
+      "P6_hard_fail": "windows < 4、任一窗训练失败、任一窗关键指标为 None → 直接 fail",
+      "P7_verdict": "verdict = (a ∨ b) ∧ coverage；hit 记录命中哪条；两条都没命中即 fail"
+    }
+  },
+  "states": {
+    "by_state": {
+      "low": {
+        "valid_rows_by_window": [
+          333,
+          778,
+          807,
+          1270
+        ],
+        "valid_rows_mean": 797.0,
+        "tau_by_window": [
+          0.196216,
+          0.504337,
+          0.374218,
+          0.521477
+        ],
+        "tau_mean": 0.399062,
+        "platt_by_window": [
+          {
+            "kind": "platt",
+            "coef": 2.20429283,
+            "intercept": -1.78093045
+          },
+          {
+            "kind": "platt",
+            "coef": 4.72885826,
+            "intercept": -2.43839405
+          },
+          {
+            "kind": "platt",
+            "coef": 4.8320734,
+            "intercept": -2.55403822
+          },
+          {
+            "kind": "platt",
+            "coef": 5.84775543,
+            "intercept": -2.57900347
+          }
+        ],
+        "fallback_windows": []
+      },
+      "mid": {
+        "valid_rows_by_window": [
+          575,
+          761,
+          1189,
+          958
+        ],
+        "valid_rows_mean": 870.75,
+        "tau_by_window": [
+          0.445149,
+          0.401534,
+          0.417119,
+          0.449443
+        ],
+        "tau_mean": 0.428311,
+        "platt_by_window": [
+          {
+            "kind": "platt",
+            "coef": 4.65147017,
+            "intercept": -2.38423171
+          },
+          {
+            "kind": "platt",
+            "coef": 4.38726181,
+            "intercept": -2.31744541
+          },
+          {
+            "kind": "platt",
+            "coef": 6.08818666,
+            "intercept": -2.88655624
+          },
+          {
+            "kind": "platt",
+            "coef": 4.58501682,
+            "intercept": -2.21836884
+          }
+        ],
+        "fallback_windows": []
+      },
+      "high": {
+        "valid_rows_by_window": [
+          816,
+          718,
+          943,
+          1105
+        ],
+        "valid_rows_mean": 895.5,
+        "tau_by_window": [
+          0.166357,
+          0.457121,
+          0.392775,
+          0.564238
+        ],
+        "tau_mean": 0.395123,
+        "platt_by_window": [
+          {
+            "kind": "platt",
+            "coef": 6.56658198,
+            "intercept": -3.50902583
+          },
+          {
+            "kind": "platt",
+            "coef": 5.02490058,
+            "intercept": -2.58534917
+          },
+          {
+            "kind": "platt",
+            "coef": 5.4895576,
+            "intercept": -3.08336257
+          },
+          {
+            "kind": "platt",
+            "coef": 4.54435267,
+            "intercept": -2.64691624
+          }
+        ],
+        "fallback_windows": []
+      }
+    },
+    "cutpoints": {
+      "q33": [
+        0.3125,
+        0.316667,
+        0.329167,
+        0.320478
+      ],
+      "q67": [
+        0.541667,
+        0.5375,
+        0.533334,
+        0.529166
+      ],
+      "q33_mean": 0.319703,
+      "q67_mean": 0.535417
+    },
+    "unknown": {
+      "valid_rows_by_window": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "uses": "global platt + global tau（不单独分档）"
+    }
+  },
+  "by_window": [
+    {
+      "window": 1,
+      "fraction": 0.55,
+      "cutoff_ts": "2025-05-12T13:59:10+00:00",
+      "trained": true,
+      "reason": "ok",
+      "events": 1928,
+      "rows": 11483,
+      "threshold": 0.01586494,
+      "n_train": 7683,
+      "n_valid": 1724,
+      "n_test": 1901,
+      "positive_rate_test": 0.34666,
+      "composite_stats": {
+        "train": {
+          "rows": 7683,
+          "unknown_rows": 0,
+          "unknown_rate": 0.0,
+          "mean": 0.417052,
+          "min": 0.0,
+          "max": 1.0
+        },
+        "valid": {
+          "rows": 1724,
+          "unknown_rows": 0,
+          "unknown_rate": 0.0,
+          "mean": 0.491232,
+          "min": 0.025,
+          "max": 1.0
+        },
+        "test": {
+          "rows": 1901,
+          "unknown_rows": 0,
+          "unknown_rate": 0.0,
+          "mean": 0.413721,
+          "min": 0.004167,
+          "max": 0.875
+        }
+      },
+      "states": {
+        "cutpoints": {
+          "q33": 0.3125,
+          "q67": 0.541667
+        },
+        "n_fit_values": 9407,
+        "n_fit_unknown": 0,
+        "counts_fit": {
+          "low": 3128,
+          "mid": 3141,
+          "high": 3138,
+          "unknown": 0
+        },
+        "global": {
+          "platt": {
+            "kind": "platt",
+            "coef": 5.63123334,
+            "intercept": -2.89640452
+          },
+          "valid_rows": 1724,
+          "tau": 0.311738
+        },
+        "unknown": {
+          "valid_rows": 0,
+          "test_rows": 0,
+          "platt": "global",
+          "tau": "global"
+        },
+        "by_state": {
+          "low": {
+            "valid_rows": 333,
+            "test_rows": 642,
+            "platt": {
+              "kind": "platt",
+              "coef": 2.20429283,
+              "intercept": -1.78093045
+            },
+            "tau": 0.196216,
+            "fallback": null,
+            "degraded": [],
+            "test": {
+              "n": 642,
+              "high": 369,
+              "high_hits": 185,
+              "positives": 197,
+              "tau": 0.196216,
+              "coverage_high": 0.574766,
+              "precision_high": 0.501355
+            }
+          },
+          "mid": {
+            "valid_rows": 575,
+            "test_rows": 751,
+            "platt": {
+              "kind": "platt",
+              "coef": 4.65147017,
+              "intercept": -2.38423171
+            },
+            "tau": 0.445149,
+            "fallback": null,
+            "degraded": [],
+            "test": {
+              "n": 751,
+              "high": 338,
+              "high_hits": 169,
+              "positives": 242,
+              "tau": 0.445149,
+              "coverage_high": 0.450067,
+              "precision_high": 0.5
+            }
+          },
+          "high": {
+            "valid_rows": 816,
+            "test_rows": 508,
+            "platt": {
+              "kind": "platt",
+              "coef": 6.56658198,
+              "intercept": -3.50902583
+            },
+            "tau": 0.166357,
+            "fallback": null,
+            "degraded": [],
+            "test": {
+              "n": 508,
+              "high": 338,
+              "high_hits": 204,
+              "positives": 220,
+              "tau": 0.166357,
+              "coverage_high": 0.665354,
+              "precision_high": 0.60355
+            }
+          }
+        }
+      },
+      "calibrators": {
+        "global": {
+          "kind": "platt",
+          "coef": 5.63123334,
+          "intercept": -2.89640452,
+          "valid_rows": 1724
+        },
+        "states": {
+          "low": {
+            "valid_rows": 333,
+            "platt": {
+              "kind": "platt",
+              "coef": 2.20429283,
+              "intercept": -1.78093045
+            },
+            "fallback": null,
+            "degraded": []
+          },
+          "mid": {
+            "valid_rows": 575,
+            "platt": {
+              "kind": "platt",
+              "coef": 4.65147017,
+              "intercept": -2.38423171
+            },
+            "fallback": null,
+            "degraded": []
+          },
+          "high": {
+            "valid_rows": 816,
+            "platt": {
+              "kind": "platt",
+              "coef": 6.56658198,
+              "intercept": -3.50902583
+            },
+            "fallback": null,
+            "degraded": []
+          }
+        },
+        "fallback_states": [],
+        "unknown_uses": "global",
+        "min_rows": 150,
+        "degraded": []
+      },
+      "thresholds": {
+        "global": {
+          "tau": 0.311738,
+          "valid_rows": 1724
+        },
+        "by_state": {
+          "low": {
+            "valid_rows": 333,
+            "fallback": null,
+            "degraded": [
+              "tau_precision_unmet"
+            ],
+            "tau": 0.196216
+          },
+          "mid": {
+            "valid_rows": 575,
+            "fallback": null,
+            "degraded": [],
+            "tau": 0.445149
+          },
+          "high": {
+            "valid_rows": 816,
+            "fallback": null,
+            "degraded": [],
+            "tau": 0.166357
+          }
+        },
+        "precision_min": 0.6,
+        "degraded": [
+          "low:tau_precision_unmet"
+        ]
+      },
+      "v2": {
+        "bss": 0.174148,
+        "brier": 0.187044,
+        "auc": 0.766006,
+        "q_spearman": 1.0,
+        "coverage_high": 0.549711,
+        "precision_high": 0.533971,
+        "recall_high": 0.846737,
+        "coverage_rest": 0.450289,
+        "precision_rest": 0.882009,
+        "n": 1901,
+        "by_state": {
+          "mid": {
+            "n": 751,
+            "high": 338,
+            "high_hits": 169,
+            "positives": 242,
+            "tau": 0.445149,
+            "coverage_high": 0.450067,
+            "precision_high": 0.5
+          },
+          "high": {
+            "n": 508,
+            "high": 338,
+            "high_hits": 204,
+            "positives": 220,
+            "tau": 0.166357,
+            "coverage_high": 0.665354,
+            "precision_high": 0.60355
+          },
+          "low": {
+            "n": 642,
+            "high": 369,
+            "high_hits": 185,
+            "positives": 197,
+            "tau": 0.196216,
+            "coverage_high": 0.574766,
+            "precision_high": 0.501355
+          }
+        }
+      },
+      "baselines": {
+        "window_tau": {
+          "tau": 0.423116,
+          "tau_lo": null,
+          "gate_mode": "two_state",
+          "degraded": [],
+          "valid_rows": 1724,
+          "bss": 0.195237,
+          "brier": 0.182268,
+          "positive_rate": 0.34666,
+          "valid": {
+            "n_test": 1724,
+            "coverage_high": 0.367169,
+            "precision_high": 0.603476,
+            "recall_high": 0.737452,
+            "coverage_rest": 0.632831,
+            "precision_rest": 0.875344
+          },
+          "test": {
+            "n_test": 1901,
+            "coverage_high": 0.468175,
+            "precision_high": 0.548315,
+            "recall_high": 0.740516,
+            "coverage_rest": 0.531825,
+            "precision_rest": 0.830861
+          }
+        },
+        "global_tau": {
+          "tau": 0.455865,
+          "tau_source": "config/r1_gate.json:global.tau_hi",
+          "bss": 0.195237,
+          "test": {
+            "n_test": 1901,
+            "coverage_high": 0.454498,
+            "precision_high": 0.553241,
+            "recall_high": 0.725341,
+            "coverage_rest": 0.545502,
+            "precision_rest": 0.825458
+          }
+        }
+      },
+      "isolation": {
+        "cutpoints_recomputed_without_test": true,
+        "thresholds_recomputed_from_valid_only": true,
+        "cutpoint_source": "train+valid_only",
+        "tau_source": "valid_only",
+        "n_fit_rows": 9407,
+        "n_test_rows_excluded_from_fit": 1901,
+        "fit_mask_true_on_test": 0,
+        "test_distribution": {
+          "rows": 1901,
+          "unknown_rows": 0,
+          "unknown_rate": 0.0,
+          "mean": 0.413721,
+          "min": 0.004167,
+          "max": 0.875
+        },
+        "fit_distribution": {
+          "rows": 9407,
+          "unknown_rows": 0,
+          "unknown_rate": 0.0,
+          "mean": 0.430647,
+          "min": 0.0,
+          "max": 1.0
+        }
+      },
+      "degraded": [
+        "thresholds:low:tau_precision_unmet"
+      ]
+    },
+    {
+      "window": 2,
+      "fraction": 0.7,
+      "cutoff_ts": "2025-10-11T10:46:18+00:00",
+      "trained": true,
+      "reason": "ok",
+      "events": 2454,
+      "rows": 15006,
+      "threshold": 0.01585624,
+      "n_train": 10039,
+      "n_valid": 2257,
+      "n_test": 2380,
+      "positive_rate_test": 0.234874,
+      "composite_stats": {
+        "train": {
+          "rows": 10039,
+          "unknown_rows": 0,
+          "unknown_rate": 0.0,
+          "mean": 0.432915,
+          "min": 0.0,
+          "max": 1.0
+        },
+        "valid": {
+          "rows": 2257,
+          "unknown_rows": 0,
+          "unknown_rate": 0.0,
+          "mean": 0.426999,
+          "min": 0.004167,
+          "max": 0.875
+        },
+        "test": {
+          "rows": 2380,
+          "unknown_rows": 0,
+          "unknown_rate": 0.0,
+          "mean": 0.444062,
+          "min": 0.004167,
+          "max": 0.875
+        }
+      },
+      "states": {
+        "cutpoints": {
+          "q33": 0.316667,
+          "q67": 0.5375
+        },
+        "n_fit_values": 12296,
+        "n_fit_unknown": 0,
+        "counts_fit": {
+          "low": 4092,
+          "mid": 4055,
+          "high": 4149,
+          "unknown": 0
+        },
+        "global": {
+          "platt": {
+            "kind": "platt",
+            "coef": 5.33854979,
+            "intercept": -2.69138435
+          },
+          "valid_rows": 2257,
+          "tau": 0.46572
+        },
+        "unknown": {
+          "valid_rows": 0,
+          "test_rows": 0,
+          "platt": "global",
+          "tau": "global"
+        },
+        "by_state": {
+          "low": {
+            "valid_rows": 778,
+            "test_rows": 564,
+            "platt": {
+              "kind": "platt",
+              "coef": 4.72885826,
+              "intercept": -2.43839405
+            },
+            "tau": 0.504337,
+            "fallback": null,
+            "degraded": [],
+            "test": {
+              "n": 564,
+              "high": 90,
+              "high_hits": 67,
+              "positives": 141,
+              "tau": 0.504337,
+              "coverage_high": 0.159574,
+              "precision_high": 0.744444
+            }
+          },
+          "mid": {
+            "valid_rows": 761,
+            "test_rows": 1085,
+            "platt": {
+              "kind": "platt",
+              "coef": 4.38726181,
+              "intercept": -2.31744541
+            },
+            "tau": 0.401534,
+            "fallback": null,
+            "degraded": [],
+            "test": {
+              "n": 1085,
+              "high": 175,
+              "high_hits": 106,
+              "positives": 227,
+              "tau": 0.401534,
+              "coverage_high": 0.16129,
+              "precision_high": 0.605714
+            }
+          },
+          "high": {
+            "valid_rows": 718,
+            "test_rows": 731,
+            "platt": {
+              "kind": "platt",
+              "coef": 5.02490058,
+              "intercept": -2.58534917
+            },
+            "tau": 0.457121,
+            "fallback": null,
+            "degraded": [],
+            "test": {
+              "n": 731,
+              "high": 201,
+              "high_hits": 144,
+              "positives": 191,
+              "tau": 0.457121,
+              "coverage_high": 0.274966,
+              "precision_high": 0.716418
+            }
+          }
+        }
+      },
+      "calibrators": {
+        "global": {
+          "kind": "platt",
+          "coef": 5.33854979,
+          "intercept": -2.69138435,
+          "valid_rows": 2257
+        },
+        "states": {
+          "low": {
+            "valid_rows": 778,
+            "platt": {
+              "kind": "platt",
+              "coef": 4.72885826,
+              "intercept": -2.43839405
+            },
+            "fallback": null,
+            "degraded": []
+          },
+          "mid": {
+            "valid_rows": 761,
+            "platt": {
+              "kind": "platt",
+              "coef": 4.38726181,
+              "intercept": -2.31744541
+            },
+            "fallback": null,
+            "degraded": []
+          },
+          "high": {
+            "valid_rows": 718,
+            "platt": {
+              "kind": "platt",
+              "coef": 5.02490058,
+              "intercept": -2.58534917
+            },
+            "fallback": null,
+            "degraded": []
+          }
+        },
+        "fallback_states": [],
+        "unknown_uses": "global",
+        "min_rows": 150,
+        "degraded": []
+      },
+      "thresholds": {
+        "global": {
+          "tau": 0.46572,
+          "valid_rows": 2257
+        },
+        "by_state": {
+          "low": {
+            "valid_rows": 778,
+            "fallback": null,
+            "degraded": [],
+            "tau": 0.504337
+          },
+          "mid": {
+            "valid_rows": 761,
+            "fallback": null,
+            "degraded": [],
+            "tau": 0.401534
+          },
+          "high": {
+            "valid_rows": 718,
+            "fallback": null,
+            "degraded": [],
+            "tau": 0.457121
+          }
+        },
+        "precision_min": 0.6,
+        "degraded": []
+      },
+      "v2": {
+        "bss": 0.318016,
+        "brier": 0.122558,
+        "auc": 0.870807,
+        "q_spearman": 1.0,
+        "coverage_high": 0.195798,
+        "precision_high": 0.680258,
+        "recall_high": 0.567084,
+        "coverage_rest": 0.804202,
+        "precision_rest": 0.873563,
+        "n": 2380,
+        "by_state": {
+          "mid": {
+            "n": 1085,
+            "high": 175,
+            "high_hits": 106,
+            "positives": 227,
+            "tau": 0.401534,
+            "coverage_high": 0.16129,
+            "precision_high": 0.605714
+          },
+          "high": {
+            "n": 731,
+            "high": 201,
+            "high_hits": 144,
+            "positives": 191,
+            "tau": 0.457121,
+            "coverage_high": 0.274966,
+            "precision_high": 0.716418
+          },
+          "low": {
+            "n": 564,
+            "high": 90,
+            "high_hits": 67,
+            "positives": 141,
+            "tau": 0.504337,
+            "coverage_high": 0.159574,
+            "precision_high": 0.744444
+          }
+        }
+      },
+      "baselines": {
+        "window_tau": {
+          "tau": 0.488613,
+          "tau_lo": null,
+          "gate_mode": "two_state",
+          "degraded": [],
+          "valid_rows": 2257,
+          "bss": 0.329449,
+          "brier": 0.120504,
+          "positive_rate": 0.234874,
+          "valid": {
+            "n_test": 2257,
+            "coverage_high": 0.29331,
+            "precision_high": 0.602719,
+            "recall_high": 0.558824,
+            "coverage_rest": 0.70669,
+            "precision_rest": 0.802508
+          },
+          "test": {
+            "n_test": 2380,
+            "coverage_high": 0.17521,
+            "precision_high": 0.741007,
+            "recall_high": 0.552773,
+            "coverage_rest": 0.82479,
+            "precision_rest": 0.872644
+          }
+        },
+        "global_tau": {
+          "tau": 0.455865,
+          "tau_source": "config/r1_gate.json:global.tau_hi",
+          "bss": 0.329449,
+          "test": {
+            "n_test": 2380,
+            "coverage_high": 0.205882,
+            "precision_high": 0.659184,
+            "recall_high": 0.577818,
+            "coverage_rest": 0.794118,
+            "precision_rest": 0.875132
+          }
+        }
+      },
+      "isolation": {
+        "cutpoints_recomputed_without_test": true,
+        "thresholds_recomputed_from_valid_only": true,
+        "cutpoint_source": "train+valid_only",
+        "tau_source": "valid_only",
+        "n_fit_rows": 12296,
+        "n_test_rows_excluded_from_fit": 2380,
+        "fit_mask_true_on_test": 0,
+        "test_distribution": {
+          "rows": 2380,
+          "unknown_rows": 0,
+          "unknown_rate": 0.0,
+          "mean": 0.444062,
+          "min": 0.004167,
+          "max": 0.875
+        },
+        "fit_distribution": {
+          "rows": 12296,
+          "unknown_rows": 0,
+          "unknown_rate": 0.0,
+          "mean": 0.431829,
+          "min": 0.0,
+          "max": 1.0
+        }
+      },
+      "degraded": []
+    },
+    {
+      "window": 3,
+      "fraction": 0.85,
+      "cutoff_ts": "2026-04-15T04:56:23+00:00",
+      "trained": true,
+      "reason": "ok",
+      "events": 2980,
+      "rows": 18499,
+      "threshold": 0.01586494,
+      "n_train": 12473,
+      "n_valid": 2939,
+      "n_test": 2794,
+      "positive_rate_test": 0.288117,
+      "composite_stats": {
+        "train": {
+          "rows": 12473,
+          "unknown_rows": 0,
+          "unknown_rate": 0.0,
+          "mean": 0.430832,
+          "min": 0.0,
+          "max": 1.0
+        },
+        "valid": {
+          "rows": 2939,
+          "unknown_rows": 0,
+          "unknown_rate": 0.0,
+          "mean": 0.441857,
+          "min": 0.004167,
+          "max": 0.875
+        },
+        "test": {
+          "rows": 2794,
+          "unknown_rows": 0,
+          "unknown_rate": 0.0,
+          "mean": 0.402501,
+          "min": 0.004167,
+          "max": 1.0
+        }
+      },
+      "states": {
+        "cutpoints": {
+          "q33": 0.329167,
+          "q67": 0.533334
+        },
+        "n_fit_values": 15412,
+        "n_fit_unknown": 0,
+        "counts_fit": {
+          "low": 5129,
+          "mid": 5130,
+          "high": 5153,
+          "unknown": 0
+        },
+        "global": {
+          "platt": {
+            "kind": "platt",
+            "coef": 5.92924853,
+            "intercept": -3.00998946
+          },
+          "valid_rows": 2939,
+          "tau": 0.372203
+        },
+        "unknown": {
+          "valid_rows": 0,
+          "test_rows": 0,
+          "platt": "global",
+          "tau": "global"
+        },
+        "by_state": {
+          "low": {
+            "valid_rows": 807,
+            "test_rows": 1102,
+            "platt": {
+              "kind": "platt",
+              "coef": 4.8320734,
+              "intercept": -2.55403822
+            },
+            "tau": 0.374218,
+            "fallback": null,
+            "degraded": [],
+            "test": {
+              "n": 1102,
+              "high": 290,
+              "high_hits": 125,
+              "positives": 257,
+              "tau": 0.374218,
+              "coverage_high": 0.263158,
+              "precision_high": 0.431034
+            }
+          },
+          "mid": {
+            "valid_rows": 1189,
+            "test_rows": 801,
+            "platt": {
+              "kind": "platt",
+              "coef": 6.08818666,
+              "intercept": -2.88655624
+            },
+            "tau": 0.417119,
+            "fallback": null,
+            "degraded": [],
+            "test": {
+              "n": 801,
+              "high": 243,
+              "high_hits": 133,
+              "positives": 225,
+              "tau": 0.417119,
+              "coverage_high": 0.303371,
+              "precision_high": 0.547325
+            }
+          },
+          "high": {
+            "valid_rows": 943,
+            "test_rows": 891,
+            "platt": {
+              "kind": "platt",
+              "coef": 5.4895576,
+              "intercept": -3.08336257
+            },
+            "tau": 0.392775,
+            "fallback": null,
+            "degraded": [],
+            "test": {
+              "n": 891,
+              "high": 482,
+              "high_hits": 240,
+              "positives": 323,
+              "tau": 0.392775,
+              "coverage_high": 0.540965,
+              "precision_high": 0.497925
+            }
+          }
+        }
+      },
+      "calibrators": {
+        "global": {
+          "kind": "platt",
+          "coef": 5.92924853,
+          "intercept": -3.00998946,
+          "valid_rows": 2939
+        },
+        "states": {
+          "low": {
+            "valid_rows": 807,
+            "platt": {
+              "kind": "platt",
+              "coef": 4.8320734,
+              "intercept": -2.55403822
+            },
+            "fallback": null,
+            "degraded": []
+          },
+          "mid": {
+            "valid_rows": 1189,
+            "platt": {
+              "kind": "platt",
+              "coef": 6.08818666,
+              "intercept": -2.88655624
+            },
+            "fallback": null,
+            "degraded": []
+          },
+          "high": {
+            "valid_rows": 943,
+            "platt": {
+              "kind": "platt",
+              "coef": 5.4895576,
+              "intercept": -3.08336257
+            },
+            "fallback": null,
+            "degraded": []
+          }
+        },
+        "fallback_states": [],
+        "unknown_uses": "global",
+        "min_rows": 150,
+        "degraded": []
+      },
+      "thresholds": {
+        "global": {
+          "tau": 0.372203,
+          "valid_rows": 2939
+        },
+        "by_state": {
+          "low": {
+            "valid_rows": 807,
+            "fallback": null,
+            "degraded": [],
+            "tau": 0.374218
+          },
+          "mid": {
+            "valid_rows": 1189,
+            "fallback": null,
+            "degraded": [],
+            "tau": 0.417119
+          },
+          "high": {
+            "valid_rows": 943,
+            "fallback": null,
+            "degraded": [],
+            "tau": 0.392775
+          }
+        },
+        "precision_min": 0.6,
+        "degraded": []
+      },
+      "v2": {
+        "bss": 0.123669,
+        "brier": 0.179741,
+        "auc": 0.751094,
+        "q_spearman": 0.9,
+        "coverage_high": 0.363278,
+        "precision_high": 0.49064,
+        "recall_high": 0.618634,
+        "coverage_rest": 0.636722,
+        "precision_rest": 0.827431,
+        "n": 2794,
+        "by_state": {
+          "low": {
+            "n": 1102,
+            "high": 290,
+            "high_hits": 125,
+            "positives": 257,
+            "tau": 0.374218,
+            "coverage_high": 0.263158,
+            "precision_high": 0.431034
+          },
+          "high": {
+            "n": 891,
+            "high": 482,
+            "high_hits": 240,
+            "positives": 323,
+            "tau": 0.392775,
+            "coverage_high": 0.540965,
+            "precision_high": 0.497925
+          },
+          "mid": {
+            "n": 801,
+            "high": 243,
+            "high_hits": 133,
+            "positives": 225,
+            "tau": 0.417119,
+            "coverage_high": 0.303371,
+            "precision_high": 0.547325
+          }
+        }
+      },
+      "baselines": {
+        "window_tau": {
+          "tau": 0.419163,
+          "tau_lo": null,
+          "gate_mode": "two_state",
+          "degraded": [],
+          "valid_rows": 2939,
+          "bss": 0.13818,
+          "brier": 0.176764,
+          "positive_rate": 0.288117,
+          "valid": {
+            "n_test": 2939,
+            "coverage_high": 0.239537,
+            "precision_high": 0.603693,
+            "recall_high": 0.593575,
+            "coverage_rest": 0.760463,
+            "precision_rest": 0.869799
+          },
+          "test": {
+            "n_test": 2794,
+            "coverage_high": 0.385469,
+            "precision_high": 0.485608,
+            "recall_high": 0.649689,
+            "coverage_rest": 0.614531,
+            "precision_rest": 0.83576
+          }
+        },
+        "global_tau": {
+          "tau": 0.455865,
+          "tau_source": "config/r1_gate.json:global.tau_hi",
+          "bss": 0.13818,
+          "test": {
+            "n_test": 2794,
+            "coverage_high": 0.341088,
+            "precision_high": 0.503673,
+            "recall_high": 0.596273,
+            "coverage_rest": 0.658912,
+            "precision_rest": 0.823466
+          }
+        }
+      },
+      "isolation": {
+        "cutpoints_recomputed_without_test": true,
+        "thresholds_recomputed_from_valid_only": true,
+        "cutpoint_source": "train+valid_only",
+        "tau_source": "valid_only",
+        "n_fit_rows": 15412,
+        "n_test_rows_excluded_from_fit": 2794,
+        "fit_mask_true_on_test": 0,
+        "test_distribution": {
+          "rows": 2794,
+          "unknown_rows": 0,
+          "unknown_rate": 0.0,
+          "mean": 0.402501,
+          "min": 0.004167,
+          "max": 1.0
+        },
+        "fit_distribution": {
+          "rows": 15412,
+          "unknown_rows": 0,
+          "unknown_rate": 0.0,
+          "mean": 0.432934,
+          "min": 0.0,
+          "max": 1.0
+        }
+      },
+      "degraded": []
+    },
+    {
+      "window": 4,
+      "fraction": 1.0,
+      "cutoff_ts": "2026-11-26T14:30:53+00:00",
+      "trained": true,
+      "reason": "ok",
+      "events": 3506,
+      "rows": 22087,
+      "threshold": 0.01513794,
+      "n_train": 15006,
+      "n_valid": 3333,
+      "n_test": 3551,
+      "positive_rate_test": 0.263306,
+      "composite_stats": {
+        "train": {
+          "rows": 15006,
+          "unknown_rows": 0,
+          "unknown_rate": 0.0,
+          "mean": 0.432576,
+          "min": 0.0,
+          "max": 1.0
+        },
+        "valid": {
+          "rows": 3333,
+          "unknown_rows": 0,
+          "unknown_rate": 0.0,
+          "mean": 0.406506,
+          "min": 0.004167,
+          "max": 1.0
+        },
+        "test": {
+          "rows": 3551,
+          "unknown_rows": 0,
+          "unknown_rate": 0.0,
+          "mean": 0.410196,
+          "min": 0.059722,
+          "max": 1.0
+        }
+      },
+      "states": {
+        "cutpoints": {
+          "q33": 0.320478,
+          "q67": 0.529166
+        },
+        "n_fit_values": 18339,
+        "n_fit_unknown": 0,
+        "counts_fit": {
+          "low": 6113,
+          "mid": 6077,
+          "high": 6149,
+          "unknown": 0
+        },
+        "global": {
+          "platt": {
+            "kind": "platt",
+            "coef": 4.93397452,
+            "intercept": -2.50096071
+          },
+          "valid_rows": 3333,
+          "tau": 0.514399
+        },
+        "unknown": {
+          "valid_rows": 0,
+          "test_rows": 0,
+          "platt": "global",
+          "tau": "global"
+        },
+        "by_state": {
+          "low": {
+            "valid_rows": 1270,
+            "test_rows": 1237,
+            "platt": {
+              "kind": "platt",
+              "coef": 5.84775543,
+              "intercept": -2.57900347
+            },
+            "tau": 0.521477,
+            "fallback": null,
+            "degraded": [],
+            "test": {
+              "n": 1237,
+              "high": 236,
+              "high_hits": 154,
+              "positives": 309,
+              "tau": 0.521477,
+              "coverage_high": 0.190784,
+              "precision_high": 0.652542
+            }
+          },
+          "mid": {
+            "valid_rows": 958,
+            "test_rows": 1173,
+            "platt": {
+              "kind": "platt",
+              "coef": 4.58501682,
+              "intercept": -2.21836884
+            },
+            "tau": 0.449443,
+            "fallback": null,
+            "degraded": [],
+            "test": {
+              "n": 1173,
+              "high": 159,
+              "high_hits": 61,
+              "positives": 234,
+              "tau": 0.449443,
+              "coverage_high": 0.13555,
+              "precision_high": 0.383648
+            }
+          },
+          "high": {
+            "valid_rows": 1105,
+            "test_rows": 1141,
+            "platt": {
+              "kind": "platt",
+              "coef": 4.54435267,
+              "intercept": -2.64691624
+            },
+            "tau": 0.564238,
+            "fallback": null,
+            "degraded": [],
+            "test": {
+              "n": 1141,
+              "high": 38,
+              "high_hits": 34,
+              "positives": 392,
+              "tau": 0.564238,
+              "coverage_high": 0.033304,
+              "precision_high": 0.894737
+            }
+          }
+        }
+      },
+      "calibrators": {
+        "global": {
+          "kind": "platt",
+          "coef": 4.93397452,
+          "intercept": -2.50096071,
+          "valid_rows": 3333
+        },
+        "states": {
+          "low": {
+            "valid_rows": 1270,
+            "platt": {
+              "kind": "platt",
+              "coef": 5.84775543,
+              "intercept": -2.57900347
+            },
+            "fallback": null,
+            "degraded": []
+          },
+          "mid": {
+            "valid_rows": 958,
+            "platt": {
+              "kind": "platt",
+              "coef": 4.58501682,
+              "intercept": -2.21836884
+            },
+            "fallback": null,
+            "degraded": []
+          },
+          "high": {
+            "valid_rows": 1105,
+            "platt": {
+              "kind": "platt",
+              "coef": 4.54435267,
+              "intercept": -2.64691624
+            },
+            "fallback": null,
+            "degraded": []
+          }
+        },
+        "fallback_states": [],
+        "unknown_uses": "global",
+        "min_rows": 150,
+        "degraded": []
+      },
+      "thresholds": {
+        "global": {
+          "tau": 0.514399,
+          "valid_rows": 3333
+        },
+        "by_state": {
+          "low": {
+            "valid_rows": 1270,
+            "fallback": null,
+            "degraded": [],
+            "tau": 0.521477
+          },
+          "mid": {
+            "valid_rows": 958,
+            "fallback": null,
+            "degraded": [],
+            "tau": 0.449443
+          },
+          "high": {
+            "valid_rows": 1105,
+            "fallback": null,
+            "degraded": [],
+            "tau": 0.564238
+          }
+        },
+        "precision_min": 0.6,
+        "degraded": []
+      },
+      "v2": {
+        "bss": 0.170335,
+        "brier": 0.160935,
+        "auc": 0.765047,
+        "q_spearman": 1.0,
+        "coverage_high": 0.121937,
+        "precision_high": 0.575058,
+        "recall_high": 0.26631,
+        "coverage_rest": 0.878063,
+        "precision_rest": 0.779987,
+        "n": 3551,
+        "by_state": {
+          "low": {
+            "n": 1237,
+            "high": 236,
+            "high_hits": 154,
+            "positives": 309,
+            "tau": 0.521477,
+            "coverage_high": 0.190784,
+            "precision_high": 0.652542
+          },
+          "high": {
+            "n": 1141,
+            "high": 38,
+            "high_hits": 34,
+            "positives": 392,
+            "tau": 0.564238,
+            "coverage_high": 0.033304,
+            "precision_high": 0.894737
+          },
+          "mid": {
+            "n": 1173,
+            "high": 159,
+            "high_hits": 61,
+            "positives": 234,
+            "tau": 0.449443,
+            "coverage_high": 0.13555,
+            "precision_high": 0.383648
+          }
+        }
+      },
+      "baselines": {
+        "window_tau": {
+          "tau": 0.602161,
+          "tau_lo": null,
+          "gate_mode": "two_state",
+          "degraded": [],
+          "valid_rows": 3333,
+          "bss": 0.182401,
+          "brier": 0.158595,
+          "positive_rate": 0.263306,
+          "valid": {
+            "n_test": 3333,
+            "coverage_high": 0.116712,
+            "precision_high": 0.604113,
+            "recall_high": 0.222327,
+            "coverage_rest": 0.883288,
+            "precision_rest": 0.720788
+          },
+          "test": {
+            "n_test": 3551,
+            "coverage_high": 0.060265,
+            "precision_high": 0.64486,
+            "recall_high": 0.147594,
+            "coverage_rest": 0.939735,
+            "precision_rest": 0.761163
+          }
+        },
+        "global_tau": {
+          "tau": 0.455865,
+          "tau_source": "config/r1_gate.json:global.tau_hi",
+          "bss": 0.182401,
+          "test": {
+            "n_test": 3551,
+            "coverage_high": 0.232611,
+            "precision_high": 0.549637,
+            "recall_high": 0.485561,
+            "coverage_rest": 0.767389,
+            "precision_rest": 0.823486
+          }
+        }
+      },
+      "isolation": {
+        "cutpoints_recomputed_without_test": true,
+        "thresholds_recomputed_from_valid_only": true,
+        "cutpoint_source": "train+valid_only",
+        "tau_source": "valid_only",
+        "n_fit_rows": 18339,
+        "n_test_rows_excluded_from_fit": 3551,
+        "fit_mask_true_on_test": 0,
+        "test_distribution": {
+          "rows": 3551,
+          "unknown_rows": 0,
+          "unknown_rate": 0.0,
+          "mean": 0.410196,
+          "min": 0.059722,
+          "max": 1.0
+        },
+        "fit_distribution": {
+          "rows": 18339,
+          "unknown_rows": 0,
+          "unknown_rate": 0.0,
+          "mean": 0.427838,
+          "min": 0.0,
+          "max": 1.0
+        }
+      },
+      "degraded": []
+    }
+  ],
+  "verdict": {
+    "verdict": "fail",
+    "hit": [],
+    "reasons": [
+      "coverage_drop_exceeds_tolerance",
+      "neither_a_nor_b"
+    ],
+    "n_windows": 4,
+    "criteria": {
+      "a": {
+        "windows_precision_ge_target": 1,
+        "windows_required": 3,
+        "precision_target": 0.6,
+        "precision_gain_mean_pp": -4.0713,
+        "precision_gain_required_pp": 2.0,
+        "pass": false
+      },
+      "b": {
+        "bss_gain_mean_pp": -1.4775,
+        "bss_gain_required_pp": 1.0,
+        "bss_gain_min_pp": -2.1089,
+        "bss_drop_tolerance_pp": -2.0,
+        "pass": false
+      },
+      "coverage": {
+        "coverage_gain_min_pp": -11.0674,
+        "coverage_drop_tolerance_pp": -5.0,
+        "pass": false
+      }
+    },
+    "by_window": [
+      {
+        "window": 1,
+        "v2": {
+          "bss": 0.174148,
+          "precision_high": 0.533971,
+          "coverage_high": 0.549711
+        },
+        "reference": {
+          "bss": 0.195237,
+          "bss_from": "global_tau",
+          "precision_high": 0.553241,
+          "precision_high_from": "global_tau",
+          "coverage_high": 0.468175,
+          "coverage_high_from": "window_tau",
+          "name": "global_tau"
+        },
+        "precision_gain_pp": -1.927,
+        "bss_gain_pp": -2.1089,
+        "coverage_gain_pp": 8.1536
+      },
+      {
+        "window": 2,
+        "v2": {
+          "bss": 0.318016,
+          "precision_high": 0.680258,
+          "coverage_high": 0.195798
+        },
+        "reference": {
+          "bss": 0.329449,
+          "bss_from": "global_tau",
+          "precision_high": 0.741007,
+          "precision_high_from": "window_tau",
+          "coverage_high": 0.205882,
+          "coverage_high_from": "global_tau",
+          "name": "global_tau"
+        },
+        "precision_gain_pp": -6.0749,
+        "bss_gain_pp": -1.1433,
+        "coverage_gain_pp": -1.0084
+      },
+      {
+        "window": 3,
+        "v2": {
+          "bss": 0.123669,
+          "precision_high": 0.49064,
+          "coverage_high": 0.363278
+        },
+        "reference": {
+          "bss": 0.13818,
+          "bss_from": "global_tau",
+          "precision_high": 0.503673,
+          "precision_high_from": "global_tau",
+          "coverage_high": 0.385469,
+          "coverage_high_from": "window_tau",
+          "name": "global_tau"
+        },
+        "precision_gain_pp": -1.3033,
+        "bss_gain_pp": -1.4511,
+        "coverage_gain_pp": -2.2191
+      },
+      {
+        "window": 4,
+        "v2": {
+          "bss": 0.170335,
+          "precision_high": 0.575058,
+          "coverage_high": 0.121937
+        },
+        "reference": {
+          "bss": 0.182401,
+          "bss_from": "global_tau",
+          "precision_high": 0.64486,
+          "precision_high_from": "window_tau",
+          "coverage_high": 0.232611,
+          "coverage_high_from": "global_tau",
+          "name": "global_tau"
+        },
+        "precision_gain_pp": -6.9802,
+        "bss_gain_pp": -1.2066,
+        "coverage_gain_pp": -11.0674
+      }
+    ]
+  },
+  "summary": {
+    "v2": {
+      "bss": 0.196542,
+      "precision_high": 0.569982,
+      "coverage_high": 0.307681,
+      "recall_high": 0.574691
+    },
+    "baseline_global_tau": {
+      "bss": 0.211317,
+      "precision_high": 0.566434,
+      "coverage_high": 0.30852
+    },
+    "baseline_window_tau": {
+      "bss": 0.211317,
+      "precision_high": 0.604947,
+      "coverage_high": 0.27228
+    },
+    "windows": 4
+  },
+  "degraded": [
+    "w1:thresholds:low:tau_precision_unmet"
+  ],
+  "code": {
+    "git_head": "8cb1a69220eb05cf173978fd6828059529ece805",
+    "code_hash": "808bc24f148cf04f4d11f5e9e4358435",
+    "files": 97
+  },
+  "read_only": true,
+  "elapsed_s": 12.32
+}
