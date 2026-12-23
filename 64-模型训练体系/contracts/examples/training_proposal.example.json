@@ -1,0 +1,11 @@
+{
+  "proposal_id": "prop-29-m1-20261223-01",
+  "program_id": "prog-29-diagnose-20261223",
+  "domain": "29",
+  "hypothesis": "把宏观 surprise 纳入 M1 特征可提升方向命中且误平成本不升",
+  "change_type": "feature",
+  "expected_direction": "increase",
+  "falsify_condition": "valid 集方向命中提升 <5% 或误平成本上升，即判否证",
+  "budget": { "max_iters": 20, "max_cpu_min": 180 },
+  "pre_registered": true
+}

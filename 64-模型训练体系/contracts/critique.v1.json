@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dreambuddy.local/contracts/critique.v1.json",
+  "title": "Critique v1",
+  "description": "多智能体协作：审查者意见契约（SPEC §16.3）。只提漏洞，不改判据、不替代裁判。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["target_proposal", "concerns", "severity"],
+  "properties": {
+    "target_proposal": { "type": "string", "minLength": 1 },
+    "concerns": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "severity"],
+        "properties": {
+          "text": { "type": "string", "minLength": 1 },
+          "severity": { "enum": ["low", "medium", "high"] }
+        }
+      }
+    },
+    "severity": { "enum": ["low", "medium", "high"] }
+  }
+}

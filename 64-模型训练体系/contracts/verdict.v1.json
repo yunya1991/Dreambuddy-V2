@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dreambuddy.local/contracts/verdict.v1.json",
+  "title": "Verdict v1",
+  "description": "多智能体协作：裁判结论契约（SPEC §16.3 / §16.4）。n_trials 必须登记并做多重比较校正。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "criteria_version",
+    "n_trials",
+    "metrics",
+    "paired_win_rate",
+    "conclusion",
+    "reason"
+  ],
+  "properties": {
+    "verdict_id": { "type": "string", "minLength": 1 },
+    "criteria_version": { "type": "string", "minLength": 1 },
+    "proposal_id": { "type": "string", "minLength": 1 },
+    "run_id": { "type": "string", "minLength": 1 },
+    "n_trials": { "type": "integer", "minimum": 1 },
+    "metrics": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "type": "number" }
+    },
+    "paired_win_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+    "conclusion": { "enum": ["positive", "negative", "inconclusive"] },
+    "reason": { "type": "string", "minLength": 1 }
+  }
+}

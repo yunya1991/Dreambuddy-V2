@@ -1,0 +1,11 @@
+{
+  "verdict_id": "vd-29-m1-20261223-01",
+  "criteria_version": "1",
+  "proposal_id": "prop-29-m1-20261223-01",
+  "run_id": "run-29-m1-20261223-01",
+  "n_trials": 1,
+  "metrics": { "direction_hit": 0.61, "brier": 0.182 },
+  "paired_win_rate": 0.58,
+  "conclusion": "positive",
+  "reason": "valid 集方向命中 +6.1%，成本未恶化，成对胜率 0.58"
+}

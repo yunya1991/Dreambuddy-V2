@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dreambuddy.local/contracts/research_program.v1.json",
+  "title": "ResearchProgram v1",
+  "description": "研发程序契约（SPEC §17.6）：一次召唤一个 program_id，目标必须可判定，其下 proposal/run/verdict/PR 全部挂靠。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "program_id",
+    "domain_scope",
+    "level",
+    "objective",
+    "budget",
+    "role_cast",
+    "stage_plan",
+    "exit_criteria",
+    "status",
+    "created_by"
+  ],
+  "properties": {
+    "program_id": { "type": "string", "minLength": 1 },
+    "domain_scope": {
+      "oneOf": [
+        { "type": "string", "minLength": 1 },
+        { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+      ]
+    },
+    "level": { "enum": ["L0", "L1", "L2"] },
+    "objective": {
+      "description": "目标必须可判定：指标 + 目标值 + 方向；不可判定禁止启动。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["statement", "metric", "target", "direction"],
+      "properties": {
+        "statement": { "type": "string", "minLength": 1 },
+        "metric": { "type": "string", "minLength": 1 },
+        "target": { "type": "number" },
+        "direction": { "enum": ["increase", "decrease"] }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_iters", "max_cpu_min"],
+      "properties": {
+        "max_iters": { "type": "integer", "minimum": 1 },
+        "max_cpu_min": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "role_cast": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    },
+    "stage_plan": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+    "exit_criteria": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+    "status": { "enum": ["planned", "running", "blocked", "done", "aborted"] },
+    "linked_runs": { "type": "array", "items": { "type": "string" } },
+    "created_by": { "type": "string", "minLength": 1 }
+  }
+}

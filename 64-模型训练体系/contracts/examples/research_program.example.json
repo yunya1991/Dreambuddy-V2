@@ -1,0 +1,24 @@
+{
+  "program_id": "prog-29-diagnose-20261223",
+  "domain_scope": ["29"],
+  "level": "L1",
+  "objective": {
+    "statement": "验证宏观 surprise 入模能否提升 M1 方向命中且不抬升误平成本",
+    "metric": "direction_hit",
+    "target": 0.6,
+    "direction": "increase"
+  },
+  "budget": { "max_iters": 20, "max_cpu_min": 180 },
+  "role_cast": {
+    "scout": "dream-research-workflow",
+    "architect": "dream-spec-three-diagrams",
+    "trainer": "adapter-29",
+    "evaluator": "45-gate",
+    "critic": "lark-critic-agent"
+  },
+  "stage_plan": ["R1 调研", "R2 方案与预注册", "R3 数据快照", "R4 沙箱训练", "R5 裁决", "R7 台账"],
+  "exit_criteria": ["valid 集对拍可复算", "verdict 落台账", "负向结论进 negative_index"],
+  "status": "planned",
+  "linked_runs": [],
+  "created_by": "user"
+}

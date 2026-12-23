@@ -1,0 +1,8 @@
+{
+  "target_proposal": "prop-29-m1-20261223-01",
+  "concerns": [
+    { "text": "宏观 surprise 与事件窗口存在同期重叠，可能泄漏未来信息", "severity": "high" },
+    { "text": "样本仅覆盖单一 regime，结论外推性不足", "severity": "medium" }
+  ],
+  "severity": "high"
+}

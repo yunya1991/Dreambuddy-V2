@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dreambuddy.local/contracts/sandbox_run.v1.json",
+  "title": "SandboxRun v1",
+  "description": "多智能体协作：执行器沙箱运行留痕（SPEC §16.3）。禁止写主工作区。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "run_id",
+    "proposal_id",
+    "patch_hash",
+    "worktree_ref",
+    "exit_code",
+    "duration_min",
+    "artifacts"
+  ],
+  "properties": {
+    "run_id": { "type": "string", "minLength": 1 },
+    "proposal_id": { "type": "string", "minLength": 1 },
+    "patch_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "worktree_ref": { "type": "string", "minLength": 1 },
+    "exit_code": { "type": "integer" },
+    "duration_min": { "type": "number", "minimum": 0 },
+    "artifacts": { "type": "array", "items": { "type": "string" } }
+  }
+}
