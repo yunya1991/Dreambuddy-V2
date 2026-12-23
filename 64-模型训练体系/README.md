@@ -1,7 +1,7 @@
 # 64-模型训练体系（通用域）
 
 > **定位**：系统内模型训练的**口径层**——契约、切分、指标、台账、编排。不实现任何业务模型。
-> **状态**：P0–P2 主体完成（三契约 / 共用件 / 台账 / 闭环 / 45 门禁 / L3 编排 / 三层监控；212 测试绿）；P3 逐域推广未启动，29 域已在域内训练、不在 64 范围
+> **状态**：P0–P2 主体完成（三契约 + 协作产物契约 / 快照 / 切分 / 校准 / 指标 / 台账 / 闭环 / 45 门禁 / L3 编排 / 三层监控；259 测试绿）；P3 逐域 adapter 未启动，29 域已在域内训练、不在 64 范围
 > **分支**：`main`
 
 ## 一句话定位
@@ -10,9 +10,9 @@
 
 64 只做四件事：
 
-1. **契约**：`training_spec` / `model_manifest` / `run_record` 三份 JSON Schema；
-2. **共用件**：切分器、指标、registry 别名解析；
-3. **台账**：experiment_ledger / negative_index / coverage_report；
+1. **契约**：`training_spec` / `model_manifest` / `run_record` 三份主契约 + `training_proposal` / `sandbox_run` / `verdict` / `critique` / `research_program` 协作产物契约；
+2. **共用件**：数据快照与血缘哈希、切分器、校准件（platt/isotonic/temperature）、指标、registry 别名解析；
+3. **台账**：experiment_ledger / negative_index / proposal_ledger / program_ledger / coverage_report；
 4. **编排与监控**：四类触发判定 + 同 spec 冷却 + system/data/model 三层监控（阈值版本化）。
 
 **不做**：不训练模型、不实现 agent 运行时（归 59）、不做判定（归 45）、不碰各域数据。
@@ -32,11 +32,11 @@
 
 ```
 64-模型训练体系/
-├── contracts/          三份 v1 JSON Schema + examples（口径 SSoT）
-├── pipeline/           split / metrics / registry / adapter_base / loop / gate45 / orchestrator / monitor
+├── contracts/          主契约 3 份 + 协作产物契约 5 份 + examples（口径 SSoT）
+├── pipeline/           snapshot / split / calibrate / metrics / registry / adapter_base / loop / gate45 / orchestrator / monitor / collab
 ├── registry/           model_registry（别名）/ experiment_ledger / negative_index / criteria.lock（阈值版本源）
 ├── scripts/            登记 / 对拍 / 云端只读拉取 / 闭环 / 编排决策 / 三层监控
-├── tests/              212 项，全部只读
+├── tests/              259 项，全部只读
 ├── docs/               SPEC / 三图 / 评审 / 调研 / coverage_report
 └── runtime/            中间产物（不入库）
 ```
@@ -62,6 +62,16 @@ python3 64-模型训练体系/scripts/orchestrate.py --state /tmp/orch_state.jso
 
 # 三层监控：指标快照 → 分层判定 + 工单（退出码 0=全绿 2=有工单）
 python3 64-模型训练体系/scripts/monitor_check.py --metrics /tmp/monitor_metrics.json
+```
+
+Python 侧共用件（64 目录名非法包名，按路径加载模块，见 `tests/conftest.py`）：
+
+```python
+# S1 数据快照 + 血缘哈希；空样本/无标签直接抛错（C7）
+snapshot = snapshot_mod.build_snapshot(records, dataset_id="29-events")
+# S4 校准：只允许 train 段拟合（C5），platt / isotonic / temperature
+calibration = calibrate_mod.fit("platt", train_probs, train_labels)
+calibrated = calibrate_mod.apply(calibration, valid_probs)
 ```
 
 ## 关键文档

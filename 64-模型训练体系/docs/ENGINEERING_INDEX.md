@@ -10,7 +10,12 @@
 | `training_spec.v1.json` | 训练口径契约：数据/切分/校准/指标/准入/requires_context | §5.1、§13 G1–G5 |
 | `model_manifest.v1.json` | 模型注册契约（model card）：tier/held_out/promotion_state/live_allowed | §5.2、§15.2 |
 | `run_record.v1.json` | 单次运行留痕；`failed` 强制 `blocking_reason`；`program_id` 为 P2 预留 | §5.3、§17.6 |
-| `examples/*.example.json` | 三份最小样例，供契约自检与新人参考 | — |
+| `training_proposal.v1.json` | 提案契约：`falsify_condition` + `expected_direction` + `pre_registered=true` 强制 | §16.3 |
+| `sandbox_run.v1.json` | 沙箱执行留痕：patch_hash / worktree_ref / exit_code / duration_min | §16.3 |
+| `verdict.v1.json` | 裁判结论：`n_trials≥1`、成对胜率、conclusion 三值、reason 必填 | §16.3、§16.4 |
+| `critique.v1.json` | 审查意见：concerns[] 必须带 severity（low/medium/high） | §16.3 |
+| `research_program.v1.json` | 研发程序：目标必须可判定（metric/target/direction）+ 预算 + 角色分派 + exit_criteria | §17.6 |
+| `examples/*.example.json` | 八份最小样例，供契约自检与新人参考 | — |
 
 ## pipeline/
 
@@ -24,6 +29,9 @@
 | `gate45.py` | 接 45 门禁：子进程调 `python -m api.cli gate --eval-id` | **退出码即契约**，与输出 verdict 冲突判 ERROR（fail-closed）；绝不解析日志 |
 | `orchestrator.py` | L3 编排判定：样本增量 / 时间 / 漂移 / 人工四类触发 + 同 spec 24h 冷却 | 纯函数、不跑训练；漂移必须 `drift_confirmed=true` 才触发（未确认只提示"开验证单"，§15.6）；阈值只从 `criteria.lock.json` 读 |
 | `monitor.py` | 三层监控：system→fallback、data→open_ticket、model→open_ticket+人工确认；含 PSI 原语 | 阈值版本化（criteria.lock 同源）；漂移不直接重训；未提供的指标视为无遥测跳过 |
+| `snapshot.py` | S1 数据快照：内容哈希（顺序无关）+ 样本数/时间窗 + 与 spec 对拍 | 空样本/无标签/缺时间字段一律拒绝（C7 禁止造数据）；strict 下 `available_at < as_of` 直接拒 |
+| `calibrate.py` | S4 通用校准：platt / isotonic(PAVA) / temperature + log_loss | 只允许 `fit_on=train_only`（C5）；单类样本拒绝；纯 Python 确定性，参数 JSON 可序列化 |
+| `collab.py` | §16.3/§17.6 协作产物：proposal / sandbox_run / verdict / critique / program 语义校验 + proposal/program 台账（只增） | 预注册字段禁改（`prereg_guard`）；`n_trials≥1`；被拒提案必须写 `reject_reason`；目标不可判定拒启动 |
 
 ## adapters/
 
@@ -68,6 +76,9 @@
 | `test_orchestrator.py` | 四类触发边界、24h 冷却与换 spec 放行、漂移需人工确认、非法输入拒绝、决策可复算、criteria.lock 版本透传 |
 | `test_monitor.py` | 三层各自工单与动作、PSI 原语（同分布=0/偏移>0.25/非法输入）、阈值覆写生效、多层不互相吞 |
 | `test_orchestration_cli.py` | 编排/监控 CLI 退出码契约（0/2/1）与 `--json` 输出 |
+| `test_snapshot.py` | 空样本/无标签/缺时间拒绝、strict 防未来数据、哈希顺序无关与内容敏感、spec 对拍漂移检测 |
+| `test_calibrate.py` | train_only 强制、单类拒绝、platt/isotonic/temperature 单调与有界、log_loss 改善、参数可序列化 |
+| `test_collab.py` | 五份新 Schema 的 Draft2020 与样例校验、预注册禁改、n_trials/胜率/结论校验、program 目标可判定、台账只增与拒绝原因 |
 | `conftest.py` | 按路径加载模块（规避中文目录名，守 B-003） |
 
 ## docs/
@@ -102,5 +113,9 @@
 | P2 L3 编排（四类触发 + 24h 冷却） | ✅ `orchestrator.py` + `orchestrate.py`；阈值 `criteria.lock.json` 版本化；离线可复算 |
 | P2 三层监控（system/data/model） | ✅ `monitor.py` + `monitor_check.py`；漂移只开验证单，model 工单要求人工确认后才重训 |
 | P2 定时重训全链路 | 🟡 判定→训练→判定→台账→负向阻断已可串（CLI+JSON）；**定时器未注册**（部署动作需用户批准） |
-| P3 逐域推广 | ⬜ 未启动；29 域已在域内训练，不在 64 推广范围内（用户 2026-12-23 明确） |
+| S1 数据快照与血缘 | ✅ `snapshot.py`（哈希顺序无关、C7 拒空、strict 防未来数据、与 spec 对拍） |
+| S4 通用校准件 | ✅ `calibrate.py`（platt/isotonic/temperature，仅 train_only；域内特定方法不代实现） |
+| §16.3 协作产物契约 | ✅ 4 份 Schema + `collab.py` 语义校验 + proposal 台账（预注册禁改、n_trials 必登、被拒留因） |
+| §17.6 ResearchProgram 契约 | ✅ `research_program.v1.json` + `validate_program` + `append_program_ledger`（目标不可判定拒启动） |
+| P3 逐域推广（34/40/11/14/23 adapter） | ⬜ 唯一剩余项：需逐域定位训练入口；29 域不在范围内（用户 2026-12-23 明确） |
 | T4b 29 反向依赖通用实现 | ⬜ P1（需共享包骨架） |

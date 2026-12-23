@@ -1,8 +1,8 @@
 # SPEC — 64 域 系统内模型训练体系（v0.1）
 
-> **状态**：草案 v0.7，三图已评审；P0–P2 主体已落地（实现状态见 ENGINEERING_INDEX）
+> **状态**：草案 v0.8，三图已评审；P0–P2 主体已落地（实现状态见 ENGINEERING_INDEX）
 > **日期**：2026-12-23
-> **变更记录**：v0.1 初稿 → v0.2 §13 异构性 + §14 分支隔离 + C11–C13 → v0.3 §15 外部经验借鉴 + C14–C17 → v0.4 §16 多智能体协作 + C18–C21 → v0.5 §17 召唤入口与研发闭环（三档权限/七角色/SKILL 串接）+ C22–C24 → v0.6 §18 通用设施归属 + C25–C26 → v0.7 §8/§15.6 落地实现指针（orchestrator/monitor/criteria.lock）+ C27–C28
+> **变更记录**：v0.1 初稿 → v0.2 §13 异构性 + §14 分支隔离 + C11–C13 → v0.3 §15 外部经验借鉴 + C14–C17 → v0.4 §16 多智能体协作 + C18–C21 → v0.5 §17 召唤入口与研发闭环（三档权限/七角色/SKILL 串接）+ C22–C24 → v0.6 §18 通用设施归属 + C25–C26 → v0.7 §8/§15.6 落地实现指针（orchestrator/monitor/criteria.lock）+ C27–C28 → v0.8 S1 快照件 / S4 校准件 / §16.3+§17.6 协作产物契约落地
 > **定位**：系统内**所有小模型训练的口径层**——契约 + 流水线共用件 + 台账 + 编排。不实现业务模型。
 > **上游客口**：19 数据访问层 / 21 特征工程中心（数据与特征）、45 评测系统（判定与证据链）、61 工程护栏（代码门禁）
 > **下游消费**：29 事件驱动、23 四层闭环进化、40 周期神经网络、11 易经（BCRM2.0 / BDSM）、14 经典马丁、34 前端意图
@@ -108,16 +108,24 @@
 │   ├── training_spec.v1.json
 │   ├── model_manifest.v1.json
 │   ├── run_record.v1.json
+│   ├── training_proposal.v1.json # §16.3 提案（预注册）
+│   ├── sandbox_run.v1.json      # §16.3 沙箱执行
+│   ├── verdict.v1.json          # §16.3 裁判结论（n_trials 必登）
+│   ├── critique.v1.json         # §16.3 审查意见
+│   ├── research_program.v1.json # §17.6 研发程序（program_id 串联）
 │   └── examples/*.example.json
 ├── pipeline/                    # L1 共用件（域无关）
+│   ├── snapshot.py              # S1 数据快照 + 血缘哈希（C7 拒空，已落地）
 │   ├── split.py                 # S2 purged walk-forward + embargo（已落地）
+│   ├── calibrate.py             # S4 platt / isotonic / temperature（train_only，已落地）
 │   ├── metrics.py               # S4 brier / auc / direction_hit / 分箱 / 成对胜率（已落地）
 │   ├── adapter_base.py          # 域适配器接口契约（已落地；对应原 domain_adapter.py）
 │   ├── registry.py              # 模型登记 + champion/challenger 别名（已落地）
 │   ├── loop.py                  # S5 准入判定 + 台账 + 负向索引（已落地；对应原 admission.py）
 │   ├── gate45.py                # 45 门禁调用（退出码即契约，已落地）
 │   ├── orchestrator.py          # L3 编排：四类触发 + 同 spec 冷却（已落地）
-│   └── monitor.py               # 三层监控 + PSI（已落地）
+│   ├── monitor.py               # 三层监控 + PSI（已落地）
+│   └── collab.py                # §16.3/§17.6 协作产物语义校验 + proposal/program 台账（已落地）
 ├── adapters/                    # 每域一个薄适配器（调用域内训练入口）
 │   └── domain29.py              # 29 事件驱动 M1（已落地；其余域按 P3 逐域补）
 ├── registry/                    # L2 台账
@@ -136,7 +144,7 @@
 └── tests/
 ```
 
-> 未落地项（`snapshot.py` 数据快照血缘、`calibrate.py` 独立校准件、其余域 adapter）属 P3 预留：当前校准在域内完成并以 manifest `calibration` 字段留痕；快照血缘用 `dataset.snapshot_hash` 契约字段承载。
+> 未落地项只剩「其余域 adapter」（34/40/11/14/23）：属 P3 逐域推广，需要逐域定位训练入口后再写薄胶水；29 域按用户口径不在 64 推广范围。S1 快照与 S4 校准已由 `pipeline/snapshot.py` / `pipeline/calibrate.py` 落地。
 
 ---
 
@@ -306,7 +314,7 @@ S1 快照  →  S2 切分  →  S3 训练（域适配器）  →  S4 校准+指�
 | **P2** | L3 编排 + 台账闭环 + 三层监控；把 29 专用的自动迭代闭环抽象为域无关 | 一次定时重训全链路可复算；负向结果可阻断重复实验 |
 | **P3** | 逐域推广：29 → 34 → 40 → 11/14 → 23（23 先只做度量对齐） | 每域迁移前后"同数据同指标"对拍通过 |
 
-> **当前实现状态（2026-12-23，v0.7）**：P0 ✅、P1 ✅（切分/指标/校准口径件 + 29 对拍）、P1.5 ✅（45 门禁通道 + 闭环判定）、P2 主体 ✅（L3 编排 + 三层监控 + 台账闭环；定时器部署未做）、P3 ⬜ 未启动。29 域已在域内训练，**不在 64 的 P3 推广范围**（用户 2026-12-23 明确）。逐文件状态见 [ENGINEERING_INDEX.md](./ENGINEERING_INDEX.md) 阶段状态表。
+> **当前实现状态（2026-12-23，v0.8）**：P0 ✅、P1 ✅（切分/指标/**校准件**/快照口径件 + 29 对拍）、P1.5 ✅（45 门禁通道 + 闭环判定）、P2 主体 ✅（L3 编排 + 三层监控 + 台账闭环 + §16.3/§17.6 协作产物契约；定时器部署未做）、P3 ⬜ 未启动。29 域已在域内训练，**不在 64 的 P3 推广范围**（用户 2026-12-23 明确）。逐文件状态见 [ENGINEERING_INDEX.md](./ENGINEERING_INDEX.md) 阶段状态表。
 
 ---
 
@@ -504,6 +512,8 @@ S1 快照  →  S2 切分  →  S3 训练（域适配器）  →  S4 校准+指�
 
 **预注册（pre-registration）**：提案必须在跑之前写下 `falsify_condition`（什么结果算否证）与 `expected_direction`，跑完不得改。这是治"事后讲故事"的唯一办法，也是外部 eval-driven development 的共同做法。
 
+**实现落点（v0.8）**：四份 Schema 见 `contracts/{training_proposal,sandbox_run,verdict,critique}.v1.json`；语义校验与只增台账见 `pipeline/collab.py`（`validate_proposal` / `prereg_guard` / `validate_verdict` / `validate_critique` / `append_proposal_ledger`）。预注册字段变更由 `prereg_guard` 直接拒绝（ValueError），不做告警放行。
+
 ### 16.4 反串谋与统计纪律
 
 1. **判据锁定**：`criteria.lock` 由人维护，变体不得修改；若变体改判据 → 直接拒，转人工。
@@ -605,6 +615,8 @@ S1 快照  →  S2 切分  →  S3 训练（域适配器）  →  S4 校准+指�
 `research_program.v1`：`program_id` / `domain_scope` / `level`(L0/L1/L2) / `objective`（可判定指标）/ `budget` / `role_cast` / `stage_plan` / `exit_criteria` / `status` / `linked_runs[]` / `created_by`（人或 agent）。
 
 落 `registry/program_ledger.jsonl`；**一次召唤 = 一个 `program_id`**，其下所有 proposal / run / verdict / PR 全部挂靠。
+
+**实现落点（v0.8）**：Schema 见 `contracts/research_program.v1.json`；`pipeline/collab.py#validate_program` 强制目标可判定（`objective` 必须含 metric / target / direction，缺一即拒启动），`append_program_ledger` 只增不删。
 
 ### 17.7 停止与失败
 
