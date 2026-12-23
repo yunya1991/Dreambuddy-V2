@@ -61,3 +61,8 @@ def backfill_mod():
 @pytest.fixture(scope="session")
 def pull_mod():
     return load_module("db64_pull_cloud", "scripts/pull_cloud_23.py")
+
+
+@pytest.fixture(scope="session")
+def loop_mod():
+    return load_module("db64_loop", "pipeline/loop.py")

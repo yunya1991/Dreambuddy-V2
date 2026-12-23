@@ -20,6 +20,7 @@
 | `metrics.py` | brier（含权重）/ auc / direction_hit / balanced_accuracy / reliability_bins / paired_win_rate | 与 29 域 `_brier`、`_balanced_accuracy` 逐位一致（≤1e-9） |
 | `registry.py` | 别名解析、切换历史、回退、审计告警、原子落盘 | 晋升只认别名；别名指向未登记模型直接报错 |
 | `adapter_base.py` | 域内 adapter 契约（Protocol + `requires_context` 校验） | 64 只做胶水，不参与调参（C14） |
+| `loop.py` | 闭环：负向查重 → 准入判定（改善/成本/成对胜率/多重比较校正）→ 台账 → 负向索引 → 候选登记 | 只产判定输入，不置 `live_allowed`、不动 `champion`；45 gate 非 PASS 时不登记 |
 
 ## registry/
 
@@ -36,6 +37,7 @@
 | `register_backfill.py` | 7 域产物扫描 → registry 登记 + coverage 报告 | 扫描前后 sha256+mtime 快照对比，不一致即失败 |
 | `verify_29_parity.py` | 29 域切分/指标对拍 → `parity_29_report.json` | 只读 29 产物；路径参数化（C26） |
 | `pull_cloud_23.py` | 云端 23 域产物只读拉取 → `cloud_23_manifest.json` | 仅按清单取精确文件（禁 rsync）；拉取前/后远端清单二次比对；ckpt 只登记不拉本体 |
+| `close_loop.py` | 闭环 CLI：读实验包 JSON → 判定并落台账 | 应用域只通过 CLI+JSON 交互（C25/C26）；退出码 0/3/4 区分 PASS/BLOCK/INCONCLUSIVE |
 
 ## tests/
 
@@ -47,6 +49,8 @@
 | `test_parity_29.py` | 对拍报告结构、指标容差、隔离带、adapter 契约 |
 | `test_registry_alias.py` | 别名解析/历史/回退/冲突告警/落盘往返 |
 | `test_register_backfill.py` | 四维覆盖、缺口不臆造、dry-run 不写、只读快照 |
+| `test_pull_cloud_23.py` | 清单解析（含横幅过滤）、稳定性比对、落盘 hash 校验 |
+| `test_loop.py` | 负向查重、准入四判据、n_trials 校正、台账只追加、端到端闭环 |
 | `conftest.py` | 按路径加载模块（规避中文目录名，守 B-003） |
 
 ## docs/
@@ -75,4 +79,5 @@
 | T6 registry 别名 | ✅ |
 | T7 域登记与文档 | ✅ |
 | T5b 23 域云端只读拉取 | ✅ 4 文件 sha256 全验证、9 ckpt 锚点、远端稳定 |
+| 闭环（查重→判定→台账→登记） | ✅ P1.5 本地部分：CLI 可跑通，45 gate 走入参预留 |
 | T4b 29 反向依赖通用实现 | ⬜ P1（需共享包骨架） |
