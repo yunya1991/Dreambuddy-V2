@@ -1,0 +1,230 @@
+{
+  "schema": "r2_finbert.v1",
+  "model": "yiyanghkust/finbert-tone-chinese",
+  "note": "探索性 Step 1（SPEC §7.9），不改 R2 结论、不写 gate",
+  "close_cost": 0.001,
+  "n_rows": 22087,
+  "n_titles": 3492,
+  "variants": {
+    "direct": {
+      "variant": "direct",
+      "trained": true,
+      "by_window": [
+        {
+          "window": 1,
+          "n_test": 1514,
+          "n_directional": 500,
+          "coverage": 0.330251,
+          "accuracy": 0.508,
+          "baseline_same_rows": 0.528,
+          "auc": 0.512912,
+          "signed": {
+            "n_rows": 500,
+            "n_events": 111,
+            "mean_bps": -5.544,
+            "net_bps": -15.544,
+            "t": -0.2909,
+            "p": 0.771654,
+            "t_net": -0.8157,
+            "p_net": 0.41644,
+            "hit_rate": 0.508,
+            "row_mean_bps": -10.9519,
+            "row_t": -0.7911,
+            "mean_abs_ret_bps": 216.217
+          }
+        },
+        {
+          "window": 2,
+          "n_test": 1771,
+          "n_directional": 660,
+          "coverage": 0.372671,
+          "accuracy": 0.468182,
+          "baseline_same_rows": 0.590909,
+          "auc": 0.497751,
+          "signed": {
+            "n_rows": 660,
+            "n_events": 141,
+            "mean_bps": 1.0921,
+            "net_bps": -8.9079,
+            "t": 0.0595,
+            "p": 0.952674,
+            "t_net": -0.485,
+            "p_net": 0.628466,
+            "hit_rate": 0.468182,
+            "row_mean_bps": -16.7702,
+            "row_t": -1.5492,
+            "mean_abs_ret_bps": 177.5821
+          }
+        },
+        {
+          "window": 3,
+          "n_test": 1916,
+          "n_directional": 758,
+          "coverage": 0.395616,
+          "accuracy": 0.522427,
+          "baseline_same_rows": 0.494723,
+          "auc": 0.557226,
+          "signed": {
+            "n_rows": 758,
+            "n_events": 177,
+            "mean_bps": 6.8681,
+            "net_bps": -3.1319,
+            "t": 0.58,
+            "p": 0.562631,
+            "t_net": -0.2645,
+            "p_net": 0.791703,
+            "hit_rate": 0.522427,
+            "row_mean_bps": 4.9213,
+            "row_t": 0.4988,
+            "mean_abs_ret_bps": 197.9882
+          }
+        },
+        {
+          "window": 4,
+          "n_test": 2205,
+          "n_directional": 771,
+          "coverage": 0.34966,
+          "accuracy": 0.505837,
+          "baseline_same_rows": 0.552529,
+          "auc": 0.485016,
+          "signed": {
+            "n_rows": 771,
+            "n_events": 207,
+            "mean_bps": -0.8489,
+            "net_bps": -10.8489,
+            "t": -0.0924,
+            "p": 0.926485,
+            "t_net": -1.1806,
+            "p_net": 0.239123,
+            "hit_rate": 0.505837,
+            "row_mean_bps": 0.5229,
+            "row_t": 0.0615,
+            "mean_abs_ret_bps": 176.5432
+          }
+        }
+      ],
+      "summary": {
+        "mean_accuracy": 0.501111,
+        "mean_baseline": 0.54154,
+        "delta_pp": -4.0429,
+        "mean_auc": 0.5132,
+        "mean_net_bps": -9.6082,
+        "mean_t_net": -0.6865,
+        "windows_positive": 1,
+        "n_windows": 4,
+        "mean_coverage": 0.36205,
+        "promising": false
+      }
+    },
+    "macro_invert": {
+      "variant": "macro_invert",
+      "trained": true,
+      "by_window": [
+        {
+          "window": 1,
+          "n_test": 1514,
+          "n_directional": 500,
+          "coverage": 0.330251,
+          "accuracy": 0.508,
+          "baseline_same_rows": 0.528,
+          "auc": 0.512912,
+          "signed": {
+            "n_rows": 500,
+            "n_events": 111,
+            "mean_bps": -5.544,
+            "net_bps": -15.544,
+            "t": -0.2909,
+            "p": 0.771654,
+            "t_net": -0.8157,
+            "p_net": 0.41644,
+            "hit_rate": 0.508,
+            "row_mean_bps": -10.9519,
+            "row_t": -0.7911,
+            "mean_abs_ret_bps": 216.217
+          }
+        },
+        {
+          "window": 2,
+          "n_test": 1771,
+          "n_directional": 660,
+          "coverage": 0.372671,
+          "accuracy": 0.468182,
+          "baseline_same_rows": 0.590909,
+          "auc": 0.497751,
+          "signed": {
+            "n_rows": 660,
+            "n_events": 141,
+            "mean_bps": 1.0921,
+            "net_bps": -8.9079,
+            "t": 0.0595,
+            "p": 0.952674,
+            "t_net": -0.485,
+            "p_net": 0.628466,
+            "hit_rate": 0.468182,
+            "row_mean_bps": -16.7702,
+            "row_t": -1.5492,
+            "mean_abs_ret_bps": 177.5821
+          }
+        },
+        {
+          "window": 3,
+          "n_test": 1916,
+          "n_directional": 758,
+          "coverage": 0.395616,
+          "accuracy": 0.522427,
+          "baseline_same_rows": 0.494723,
+          "auc": 0.557226,
+          "signed": {
+            "n_rows": 758,
+            "n_events": 177,
+            "mean_bps": 6.8681,
+            "net_bps": -3.1319,
+            "t": 0.58,
+            "p": 0.562631,
+            "t_net": -0.2645,
+            "p_net": 0.791703,
+            "hit_rate": 0.522427,
+            "row_mean_bps": 4.9213,
+            "row_t": 0.4988,
+            "mean_abs_ret_bps": 197.9882
+          }
+        },
+        {
+          "window": 4,
+          "n_test": 2205,
+          "n_directional": 771,
+          "coverage": 0.34966,
+          "accuracy": 0.505837,
+          "baseline_same_rows": 0.552529,
+          "auc": 0.485016,
+          "signed": {
+            "n_rows": 771,
+            "n_events": 207,
+            "mean_bps": -0.8489,
+            "net_bps": -10.8489,
+            "t": -0.0924,
+            "p": 0.926485,
+            "t_net": -1.1806,
+            "p_net": 0.239123,
+            "hit_rate": 0.505837,
+            "row_mean_bps": 0.5229,
+            "row_t": 0.0615,
+            "mean_abs_ret_bps": 176.5432
+          }
+        }
+      ],
+      "summary": {
+        "mean_accuracy": 0.501111,
+        "mean_baseline": 0.54154,
+        "delta_pp": -4.0429,
+        "mean_auc": 0.5132,
+        "mean_net_bps": -9.6082,
+        "mean_t_net": -0.6865,
+        "windows_positive": 1,
+        "n_windows": 4,
+        "mean_coverage": 0.36205,
+        "promising": false
+      }
+    }
+  }
+}

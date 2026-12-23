@@ -1,0 +1,219 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dreambuddy.local/contracts/label_schema.v1.json",
+  "title": "LabelSchema v1",
+  "description": "64 域标签口径契约：定义一组标签的名称/类型/取值域/判定规则/单位/as_of 策略与质量门槛。这是标签定义的唯一事实源，任何域（含 39/29/65）不得自建或派生第二套。只描述口径，不描述标注流程与实现。缺失信息写字面量 unknown，禁止 null 与臆造。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_id",
+    "schema_version",
+    "domain",
+    "task_type",
+    "labels",
+    "as_of_policy",
+    "quality_gate",
+    "owner",
+    "created_at"
+  ],
+  "properties": {
+    "schema_id": {
+      "description": "标签体系标识，全局唯一，版本升级不改 id。",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{2,63}$"
+    },
+    "schema_version": {
+      "description": "语义化版本。版本号参与训练数据血缘，跨版本禁止混训。",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "supersedes": {
+      "description": "被本版替代的 <schema_id>@<version>；首版留空不写。",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{2,63}@[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "domain": {
+      "description": "标签口径所属业务域（两位域号）。允许跨域共用同一 schema，共用方以只读方式消费。",
+      "type": "string",
+      "pattern": "^[0-9]{2}$"
+    },
+    "task_type": {
+      "description": "该标签体系服务的学习范式，与 training_spec.task_type 保持同源枚举。",
+      "enum": [
+        "classification",
+        "regression",
+        "ranking",
+        "extraction",
+        "span_tagging",
+        "rule_calibration",
+        "threshold_tuning"
+      ]
+    },
+    "as_of_policy": {
+      "description": "strict = 只能使用 as_of 时刻之前可见的信息；relaxed = 允许披露后修订。默认 strict。",
+      "enum": ["strict", "relaxed"]
+    },
+    "labels": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "kind", "values", "decision_rule", "allow_unknown"],
+        "properties": {
+          "name": {
+            "description": "标签名。下游（65 标注台 / 训练集列名）以此为准，禁止各域自造同义字段名。",
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{1,63}$"
+          },
+          "kind": {
+            "description": "标签形态。numeric/ordinal 必须声明 unit；span 用于抽取类。",
+            "enum": ["categorical", "binary", "ordinal", "numeric", "span"]
+          },
+          "values": {
+            "description": "取值域。categorical/binary 必须是完整枚举；ordinal/numeric 也要列出合法档位或整数集合，禁止隐式区间。",
+            "type": "array",
+            "minItems": 2,
+            "items": { "type": "string", "minLength": 1 },
+            "uniqueItems": true
+          },
+          "multi": {
+            "description": "是否允许多选。默认单选。",
+            "type": "boolean"
+          },
+          "mandatory": {
+            "description": "是否每条样本都必须给出该标签。选 false 时允许留空并计入覆盖率统计。",
+            "type": "boolean"
+          },
+          "allow_unknown": {
+            "description": "是否允许 unknown/abstain。禁止用 unknown 掩盖判定规则缺失。",
+            "type": "boolean"
+          },
+          "unit": {
+            "description": "物理单位或计分口径，如 ratio（0.0276=+2.76%）、score_1_5、ms、days。numeric/ordinal 必填。",
+            "type": "string",
+            "minLength": 1
+          },
+          "range": {
+            "description": "数值型取值边界（含端点）。用于校验，不替代 values 的档位声明。",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["min", "max"],
+            "properties": {
+              "min": { "type": "number" },
+              "max": { "type": "number" }
+            }
+          },
+          "decision_rule": {
+            "description": "判定规则文本：什么情况打哪个标签。必须可被人独立执行，且必须进标注手册。",
+            "type": "string",
+            "minLength": 10
+          },
+          "boundary_cases": {
+            "description": "已验证的边界案例（越具体越好），用于降低标注分歧、提升 κ。",
+            "type": "array",
+            "items": { "type": "string", "minLength": 4 }
+          },
+          "label_source_allowed": {
+            "description": "允许产生该标签的来源。llm_coldstart 仅限冷启动弱标注，不得作为真值（对齐 C10）。",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "enum": [
+                "human_double",
+                "human_single",
+                "arbitrated",
+                "llm_coldstart",
+                "rule",
+                "market_outcome"
+              ]
+            },
+            "uniqueItems": true
+          },
+          "deprecated": {
+            "description": "标签废弃标记。废弃标签仍保留取值定义，便于历史数据复算。",
+            "type": "boolean"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": { "kind": { "enum": ["numeric", "ordinal"] } },
+              "required": ["kind"]
+            },
+            "then": { "required": ["unit"] }
+          }
+        ]
+      }
+    },
+    "units": {
+      "description": "该 schema 涉及的全局单位表（字段名 → 单位），供下游做一致性校验，禁止隐式换算。",
+      "type": "object",
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    },
+    "quality_gate": {
+      "description": "进入训练集前必须满足的质量门槛。64 定义门槛，65 执行校验，45 消费结论。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min_alpha",
+        "min_agreement_vs_auto",
+        "min_samples_per_label",
+        "min_samples_per_value",
+        "leakage_policy"
+      ],
+      "properties": {
+        "min_alpha": {
+          "description": "双标 Krippendorff's α 下限（非 Cohen's κ；α 支持多标注者与缺失）。低于此值退回改标注手册，禁止下调门槛。",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "min_agreement_vs_auto": {
+          "description": "自动/存量弱标签与金标的一致率下限。不达标则该来源不得进训练集。",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "min_samples_per_label": {
+          "description": "单个标签（该标签所有取值合计）的最小有效样本数。",
+          "type": "integer",
+          "minimum": 1
+        },
+        "min_samples_per_value": {
+          "description": "单个标签单个取值的最小有效样本数。与 min_samples_per_label 分两级，避免 N 个取值 × 标签级门槛导致总量爆炸。",
+          "type": "integer",
+          "minimum": 1
+        },
+        "leakage_policy": {
+          "description": "泄漏检查策略。time_split_strict = 按时间切分且禁止同一事件跨集。",
+          "enum": ["time_split_strict", "time_split_relaxed"]
+        }
+      }
+    },
+    "source_preference": {
+      "description": "待标样本来源的优先顺序（有重叠时优先保留前者）。双源重叠率必须显式统计，不得静默合并。",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    },
+    "owner": {
+      "description": "口径责任人。无人认领写 unknown，禁止编造人名。",
+      "type": "string",
+      "minLength": 1
+    },
+    "review_due": {
+      "description": "下次复核日期。标签体系变更会污染历史数据，必须有复核节律。",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "created_at": {
+      "type": "string",
+      "minLength": 10
+    },
+    "notes": {
+      "description": "口径说明与已知局限（known_gaps）。禁止在此写实现细节。",
+      "type": "string"
+    }
+  }
+}

@@ -23,6 +23,7 @@ EXAMPLES = CONTRACTS / "examples"
 SPEC_SCHEMA = CONTRACTS / "training_spec.v1.json"
 MANIFEST_SCHEMA = CONTRACTS / "model_manifest.v1.json"
 RUN_SCHEMA = CONTRACTS / "run_record.v1.json"
+LABEL_SCHEMA = CONTRACTS / "label_schema.v1.json"
 
 # 29 域真实产物（只读）
 SAMPLE_29_MANIFEST = BASE.parent / "29-事件驱动策略系统" / "models" / "model_manifest.json"
@@ -31,6 +32,7 @@ SCHEMAS = [
     ("training_spec", SPEC_SCHEMA),
     ("model_manifest", MANIFEST_SCHEMA),
     ("run_record", RUN_SCHEMA),
+    ("label_schema", LABEL_SCHEMA),
 ]
 
 
@@ -275,3 +277,59 @@ def test_29_manifest_can_fill_required_contract_fields():
     assert payload["n_samples"] > 0
     assert payload["metrics_valid"]  # valid 指标用于选型
     assert payload["gate"]["live_allowed"] is False  # 29 纪律：不自动晋升
+
+
+# ---------------------------------------------------------------- LabelSchema（64 标签口径，65 消费）
+
+
+def test_label_schema_numeric_or_ordinal_requires_unit():
+    """numeric/ordinal 标签必须带 unit，避免单位靠隐式约定（对齐 embargo_unit 口径）。"""
+    example = _example("label_schema")
+    idx = [i for i, item in enumerate(example["labels"]) if item["kind"] in {"numeric", "ordinal"}]
+    assert idx, "label_schema 示例必须含至少一个 numeric/ordinal 标签，否则本用例空转"
+
+    patched = copy.deepcopy(example)
+    patched["labels"][idx[0]].pop("unit", None)
+    with pytest.raises(ValidationError):
+        _validate(LABEL_SCHEMA, patched)
+
+
+def test_label_schema_quality_gate_has_two_level_quota():
+    """配额必须两级：标签级总量 + 取值级下限，否则 N 个取值 × 标签门槛导致总量爆炸。"""
+    props = _load(LABEL_SCHEMA)["properties"]["quality_gate"]
+    assert set(props["properties"]) == {
+        "min_alpha",
+        "min_agreement_vs_auto",
+        "min_samples_per_label",
+        "min_samples_per_value",
+        "leakage_policy",
+    }
+    assert set(props["required"]) == set(props["properties"])
+
+
+def test_label_schema_uses_alpha_not_kappa():
+    """双标统计量口径是 Krippendorff's α；禁止出现 min_kappa（κ 与 α 不可混用）。"""
+    gate = _load(LABEL_SCHEMA)["properties"]["quality_gate"]["properties"]
+    assert "min_alpha" in gate
+    assert "min_kappa" not in gate
+
+
+def test_label_schema_rejects_second_definition_of_same_label_name():
+    """同一 schema 内标签名必须唯一（在 JSON Schema 层用 uniqueItems 表达不了，由语义校验兜住）。"""
+    example = _example("label_schema")
+    names = [item["name"] for item in example["labels"]]
+    assert len(names) == len(set(names)), f"标签名重复: {names}"
+
+
+def test_label_schema_source_enum_matches_64_c10():
+    """来源枚举必须覆盖打通全链路的六种，llm_coldstart 单列（C10：只做冷启动弱标注）。"""
+    labels = _load(LABEL_SCHEMA)["properties"]["labels"]["items"]["properties"]
+    enum = set(labels["label_source_allowed"]["items"]["enum"])
+    assert enum == {
+        "human_double",
+        "human_single",
+        "arbitrated",
+        "llm_coldstart",
+        "rule",
+        "market_outcome",
+    }

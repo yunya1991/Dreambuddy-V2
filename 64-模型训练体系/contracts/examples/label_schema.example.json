@@ -1,0 +1,80 @@
+{
+  "schema_id": "news_event_v1",
+  "schema_version": "1.0.0",
+  "domain": "29",
+  "task_type": "classification",
+  "labels": [
+    {
+      "name": "event_type",
+      "kind": "categorical",
+      "values": [
+        "monetary_policy",
+        "fiscal_policy",
+        "regulation",
+        "product",
+        "security",
+        "macro_data",
+        "geopolitics",
+        "capital_flow",
+        "unknown"
+      ],
+      "multi": false,
+      "mandatory": true,
+      "allow_unknown": true,
+      "decision_rule": "按事件的政策/产品/安全/宏观属性判定主类型；一条事件只允许一个主类型，跨类时取对价格传导更直接的一类。",
+      "boundary_cases": [
+        "监管处罚归 regulation，不归 security（security 仅指安全事件如被盗、漏洞）",
+        "同时含政策表述与数据发布时，以数据发布为 macro_data，政策表述作为 sub_type"
+      ],
+      "label_source_allowed": ["human_double", "arbitrated", "rule", "llm_coldstart"]
+    },
+    {
+      "name": "direction",
+      "kind": "categorical",
+      "values": ["positive", "negative", "neutral"],
+      "multi": false,
+      "mandatory": true,
+      "allow_unknown": true,
+      "decision_rule": "以事件对标的的预期影响方向判定，不看已实现涨跌；无法判断或影响可忽略时标 neutral。",
+      "boundary_cases": [
+        "利空出尽后的反弹预期仍按事件本身标 negative",
+        "同一事件对不同标的方向相反时，按任务给定的标的判定"
+      ],
+      "label_source_allowed": ["human_double", "arbitrated", "market_outcome", "llm_coldstart"]
+    },
+    {
+      "name": "importance",
+      "kind": "ordinal",
+      "values": ["1", "2", "3", "4", "5"],
+      "multi": false,
+      "mandatory": true,
+      "allow_unknown": false,
+      "unit": "score_1_5",
+      "range": { "min": 1, "max": 5 },
+      "decision_rule": "5=全市场级冲击，4=板块级，3=单标的显著，2=单标的轻微，1=可忽略；先判影响范围再判强度。",
+      "boundary_cases": [
+        "头部交易所宕机按 5（全市场流动性冲击）",
+        "单一项目方常规公告按 2"
+      ],
+      "label_source_allowed": ["human_double", "arbitrated", "rule"]
+    }
+  ],
+  "units": {
+    "forward_return_4h": "ratio",
+    "forward_return_24h": "ratio",
+    "importance": "score_1_5"
+  },
+  "as_of_policy": "strict",
+  "quality_gate": {
+    "min_alpha": 0.75,
+    "min_agreement_vs_auto": 0.85,
+    "min_samples_per_label": 200,
+    "min_samples_per_value": 50,
+    "leakage_policy": "time_split_strict"
+  },
+  "source_preference": ["29.event_samples", "39.semantic_events"],
+  "owner": "unknown",
+  "review_due": "2026-06-30",
+  "created_at": "2026-12-24T00:00:00+08:00",
+  "notes": "示例口径，仅用于契约验收。known_gaps：event_type 的 sub_type 细分未纳入本版；importance 的 5 档定义待与 29/39 的既有 importance 公式对齐。"
+}

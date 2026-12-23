@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>65 标注系统 · 前端设计图（评审用）</title>
+<style>
+  :root {
+    --bg: #f7f8fa;
+    --panel: #ffffff;
+    --line: #e3e6ec;
+    --text: #1f2329;
+    --sub: #6b7280;
+    --accent: #2f6feb;
+    --ok: #1a9c5b;
+    --warn: #c8860d;
+    --fail: #c0392b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  header {
+    background: var(--panel); border-bottom: 1px solid var(--line);
+    padding: 14px 24px; display: flex; align-items: baseline; gap: 16px;
+  }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  header .meta { color: var(--sub); font-size: 12px; }
+  .tabs {
+    display: flex; gap: 4px; padding: 0 24px; background: var(--panel);
+    border-bottom: 1px solid var(--line);
+  }
+  .tab {
+    padding: 10px 16px; cursor: pointer; border-bottom: 2px solid transparent;
+    color: var(--sub); font-size: 13px; user-select: none;
+  }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+  .tab .mod { font-family: var(--mono); font-size: 11px; color: var(--sub); margin-right: 6px; }
+  main { padding: 20px 24px 40px; max-width: 1180px; }
+  .panel {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    padding: 16px 18px; margin-bottom: 16px;
+  }
+  .panel h2 { font-size: 14px; margin: 0 0 10px; font-weight: 600; }
+  .panel h2 .mod { font-family: var(--mono); font-size: 11px; color: var(--accent); margin-right: 8px; }
+  .hint { color: var(--sub); font-size: 12px; margin: 0 0 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--sub); font-weight: 500; font-size: 12px; background: #fafbfc; }
+  .pill {
+    display: inline-block; padding: 1px 8px; border-radius: 10px;
+    font-size: 11px; border: 1px solid var(--line); color: var(--sub);
+  }
+  .pill.ok { color: var(--ok); border-color: #bfe3cf; background: #f2fbf6; }
+  .pill.warn { color: var(--warn); border-color: #f0e0bd; background: #fdf9ef; }
+  .pill.fail { color: var(--fail); border-color: #f0c8c3; background: #fdf3f2; }
+  .ex {
+    font-size: 10px; color: var(--warn); border: 1px dashed #e0c99a;
+    border-radius: 4px; padding: 0 4px; margin-left: 4px; vertical-align: 1px;
+  }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .kv { display: grid; grid-template-columns: 120px 1fr; gap: 6px 12px; font-size: 13px; }
+  .kv .k { color: var(--sub); }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .card-item {
+    border: 1px solid var(--line); border-radius: 8px; padding: 16px;
+    background: #fcfcfd;
+  }
+  .card-item .text { font-size: 15px; line-height: 1.7; margin-bottom: 14px; }
+  .labels { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; }
+  .opt {
+    border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px;
+    font-size: 13px; background: #fff; cursor: pointer;
+  }
+  .opt.sel { border-color: var(--accent); color: var(--accent); background: #f0f5ff; }
+  .key {
+    font-family: var(--mono); font-size: 11px; border: 1px solid var(--line);
+    border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: #fff;
+  }
+  .bar { height: 8px; background: #eef0f4; border-radius: 4px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--accent); }
+  .empty {
+    text-align: center; padding: 36px 16px; color: var(--sub); font-size: 13px;
+    border: 1px dashed var(--line); border-radius: 8px; background: #fcfcfd;
+  }
+  .degrade {
+    border: 1px solid #f0c8c3; background: #fdf3f2; color: #8c2f22;
+    border-radius: 8px; padding: 12px 14px; font-size: 13px; margin-bottom: 12px;
+  }
+  .footnote {
+    margin-top: 8px; color: var(--sub); font-size: 12px;
+  }
+  .redline {
+    font-size: 12px; color: var(--fail); border: 1px solid #f0c8c3;
+    background: #fdf3f2; border-radius: 6px; padding: 6px 10px; display: inline-block;
+  }
+  .disclaimer {
+    background: #fbfbfc; border: 1px solid var(--line); border-left: 3px solid var(--sub);
+    border-radius: 4px; padding: 12px 14px; font-size: 12px; color: var(--sub);
+    margin-top: 8px;
+  }
+  .btn {
+    display: inline-block; padding: 7px 16px; border-radius: 6px; font-size: 13px;
+    border: 1px solid var(--accent); color: #fff; background: var(--accent); cursor: pointer;
+  }
+  .btn.ghost { background: #fff; color: var(--accent); }
+  .btn.disabled { background: #e9ecf1; border-color: #e9ecf1; color: #9aa1ad; cursor: not-allowed; }
+  .view { display: none; }
+  .view.active { display: block; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>65 标注系统</h1>
+  <span class="meta">定位：标注执行层 · 只读 64 标签口径 · 不训练模型 · 127.0.0.1:8098</span>
+  <span class="meta" style="margin-left:auto">设计稿 v0.1 · 评审用</span>
+</header>
+
+<div class="tabs" id="tabs">
+  <div class="tab active" data-view="m1"><span class="mod">M1</span>任务队列</div>
+  <div class="tab" data-view="m2"><span class="mod">M2</span>标注台</div>
+  <div class="tab" data-view="m3"><span class="mod">M3</span>仲裁台</div>
+  <div class="tab" data-view="m4"><span class="mod">M4</span>看板</div>
+  <div class="tab" data-view="m5"><span class="mod">M5</span>导出</div>
+</div>
+
+<main>
+  <div style="margin-bottom:14px">
+    <span class="redline">红线：Tab 总数固定 5 个（M1–M5），增删需改 SPEC 并通过评审</span>
+  </div>
+
+  <!-- ===================== M1 任务队列 ===================== -->
+  <section class="view active" id="view-m1">
+    <div class="panel">
+      <h2><span class="mod">M1</span>任务队列</h2>
+      <p class="hint">按 schema 版本与状态筛选；双盲指派时标注员只见自己的队列。默认按「重要性降序 + 时间升序」。</p>
+      <div class="kv" style="margin-bottom:14px">
+        <div class="k">schema</div><div class="mono">news_event_v1 · v1.0.0</div>
+        <div class="k">待标 / 总数</div><div><span class="mono">312</span><span class="ex">示例</span> / <span class="mono">1500</span><span class="ex">示例</span></div>
+        <div class="k">当前标注员</div><div class="mono">A</div>
+      </div>
+      <table>
+        <thead>
+          <tr><th>任务 ID</th><th>来源</th><th>文本摘要</th><th>弱标签提示</th><th>状态</th><th>操作</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="mono">T-20261224-000001</td>
+            <td>29.event_samples</td>
+            <td>MakerDAO 发布新提议，提高 Compound D3M 债务上限</td>
+            <td class="mono">fiscal_policy / 40</td>
+            <td><span class="pill warn">pending</span></td>
+            <td><span class="btn ghost" style="padding:3px 10px">开始标注</span></td>
+          </tr>
+          <tr>
+            <td class="mono">T-20261224-000002</td>
+            <td>39.semantic_events</td>
+            <td>某交易所将上线新品种永续合约</td>
+            <td class="mono">product / 50.5</td>
+            <td><span class="pill">assigned</span></td>
+            <td><span class="btn ghost" style="padding:3px 10px">继续</span></td>
+          </tr>
+          <tr>
+            <td class="mono">T-20261224-000003</td>
+            <td>29.event_samples</td>
+            <td>央行公开市场净投放 3000 亿元</td>
+            <td class="mono">monetary_policy / 70</td>
+            <td><span class="pill ok">labeled</span></td>
+            <td><span class="btn ghost" style="padding:3px 10px">查看</span></td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="footnote">以上数值均为<b>示例</b>，非真实产物。弱标签提示来自 29/39 的规则与 finbert 输出，仅作参考，不作为真值。</p>
+    </div>
+
+    <div class="panel">
+      <h2><span class="mod">M1-空态</span>队列为空</h2>
+      <div class="empty">
+        当前没有待标注任务。<br />
+        请先在终端执行：<span class="mono">python3 65-标注系统工程/scripts/annotate.py task-gen --schema news_event_v1</span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2><span class="mod">M1-降级</span>数据源不可用</h2>
+      <div class="degrade">
+        29 事件样本文件不可读：<span class="mono">event_samples_1400d_ev_micro_1h_labels.jsonl</span><br />
+        已降级为 <b>39 单源抽样</b>，任务将标记 <span class="mono">source=39.semantic_events</span>，并在导出 manifest 中记录 <span class="mono">degraded=single_source</span>。
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== M2 标注台 ===================== -->
+  <section class="view" id="view-m2">
+    <div class="panel">
+      <h2><span class="mod">M2</span>标注台 · 单条卡片</h2>
+      <p class="hint">盲标模式：不展示 forward_return（避免锚定）。所有标签取值来自 64 的 label_schema，前端不做任何派生。</p>
+      <div class="card-item">
+        <div class="kv" style="margin-bottom:12px">
+          <div class="k">任务</div><div class="mono">T-20261224-000001</div>
+          <div class="k">来源 / as_of</div><div class="mono">29.event_samples · 2023-01-29T00:53:34+00:00</div>
+          <div class="k">上下文</div><div class="mono">symbol=MACRO · 弱标签 event_type=fiscal_policy</div>
+        </div>
+
+        <div class="text">MakerDAO 发布新提议，以提高 Compound D3M 债务上限</div>
+
+        <div style="font-size:12px;color:var(--sub);margin-bottom:6px">event_type（单选 · 13 个取值 · 来自 64 schema）</div>
+        <div class="labels">
+          <span class="opt sel">fiscal_policy</span>
+          <span class="opt">monetary_policy</span>
+          <span class="opt">regulation</span>
+          <span class="opt">product</span>
+          <span class="opt">security</span>
+          <span class="opt">macro_data</span>
+          <span class="opt">unknown</span>
+        </div>
+
+        <div style="font-size:12px;color:var(--sub);margin-bottom:6px">direction（单选 · 3 个取值）</div>
+        <div class="labels">
+          <span class="opt">positive</span>
+          <span class="opt sel">neutral</span>
+          <span class="opt">negative</span>
+        </div>
+
+        <div style="font-size:12px;color:var(--sub);margin-bottom:6px">importance（1–5 分，整数）</div>
+        <div class="labels">
+          <span class="opt">1</span><span class="opt">2</span><span class="opt sel">3</span><span class="opt">4</span><span class="opt">5</span>
+        </div>
+
+        <div style="display:flex;gap:10px;align-items:center;margin-top:16px">
+          <span class="btn">提交</span>
+          <span class="btn ghost">存疑跳过</span>
+          <span class="footnote" style="margin:0">
+            快捷键：<span class="key">1–7</span> 选类型 · <span class="key">←/→</span> 正负中 · <span class="key">Enter</span> 提交 · <span class="key">S</span> 跳过
+          </span>
+        </div>
+        <p class="footnote">
+          单条目标耗时 ≤ <span class="mono">20</span> 秒（单位：秒）<span class="ex">示例阈值</span>；
+          实时耗时显示在右上角，超 300 秒自动存草稿。
+        </p>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2><span class="mod">M2-降级</span>schema 不可用</h2>
+      <div class="degrade">
+        未找到 <span class="mono">64-模型训练体系/contracts/label_schema.v1.json</span>：服务已按 SPEC §5.1 拒绝启动（exit 2）。<br />
+        <b>不提供</b>「临时自建标签」的降级路径——防止出现第二套口径。
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== M3 仲裁台 ===================== -->
+  <section class="view" id="view-m3">
+    <div class="panel">
+      <h2><span class="mod">M3</span>仲裁台 · 并排对比</h2>
+      <p class="hint">仅展示双标分歧任务。仲裁人不得与双标人完全重合（SPEC C5）。此处可展示 objective_hint 作为客观参考。</p>
+      <div class="kv" style="margin-bottom:14px">
+        <div class="k">任务</div><div class="mono">T-20261224-000007</div>
+        <div class="k">原文</div><div>某稳定币发行方披露储备审计结果</div>
+        <div class="k">客观参考</div><div class="mono">forward_return_4h = 0.0050（ratio，+0.50%）<span class="ex">示例</span></div>
+      </div>
+      <div class="grid2">
+        <div class="card-item">
+          <div style="font-size:12px;color:var(--sub);margin-bottom:8px">标注员 A</div>
+          <div class="kv">
+            <div class="k">event_type</div><div class="mono">regulation</div>
+            <div class="k">direction</div><div class="mono">positive</div>
+            <div class="k">importance</div><div class="mono">4</div>
+            <div class="k">confidence</div><div class="mono">0.80</div>
+            <div class="k">耗时</div><div class="mono">12,400 ms</div>
+          </div>
+        </div>
+        <div class="card-item">
+          <div style="font-size:12px;color:var(--sub);margin-bottom:8px">标注员 B</div>
+          <div class="kv">
+            <div class="k">event_type</div><div class="mono">regulation</div>
+            <div class="k">direction</div><div class="mono">neutral</div>
+            <div class="k">importance</div><div class="mono">3</div>
+            <div class="k">confidence</div><div class="mono">0.60</div>
+            <div class="k">耗时</div><div class="mono">18,900 ms</div>
+          </div>
+        </div>
+      </div>
+      <div style="margin-top:14px;display:flex;gap:10px">
+        <span class="btn ghost">采用 A</span>
+        <span class="btn ghost">采用 B</span>
+        <span class="btn ghost">都不对（自定义）</span>
+        <span class="btn">提交仲裁</span>
+      </div>
+      <p class="footnote">分歧标签：direction（positive vs neutral）。仲裁结果写入 <span class="mono">label_source=arbitrated</span>。</p>
+    </div>
+
+    <div class="panel">
+      <h2><span class="mod">M3-空态</span>无分歧任务</h2>
+      <div class="empty">
+        当前没有待仲裁任务。<br />
+        双标完成率不足或一致率已达阈值（α ≥ <span class="mono">0.75</span><span class="ex">示例</span>）时不产生仲裁队列。
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== M4 看板 ===================== -->
+  <section class="view" id="view-m4">
+    <div class="panel">
+      <h2><span class="mod">M4</span>看板 · 全部数值由后端计算（前端零重算）</h2>
+      <p class="hint">四组指标：进度、一致率、配额、耗时。单位已标注；带「示例」标记的数字为设计稿占位，非实际产物。</p>
+      <div class="grid2">
+        <div>
+          <div class="kv">
+            <div class="k">标注进度</div>
+            <div><span class="mono">312 / 1500</span><span class="ex">示例</span></div>
+            <div class="k"></div>
+            <div class="bar"><i style="width:21%"></i></div>
+            <div class="k">Krippendorff α</div><div><span class="mono">0.81</span><span class="ex">示例</span> <span class="pill ok">≥ 0.75 通过</span></div>
+            <div class="k">自动标签一致率</div><div><span class="mono">0.87</span><span class="ex">示例</span> <span class="pill ok">≥ 0.85 通过</span></div>
+            <div class="k">泄漏检查</div><div><span class="pill ok">pass</span><span class="ex">示例</span></div>
+          </div>
+        </div>
+        <div>
+          <table>
+            <thead><tr><th>标签</th><th>已标</th><th>配额</th><th>状态</th></tr></thead>
+            <tbody>
+              <tr><td>event_type</td><td class="mono">312</td><td class="mono">1500</td><td><span class="pill warn">进行中</span></td></tr>
+              <tr><td>direction</td><td class="mono">312</td><td class="mono">1500</td><td><span class="pill warn">进行中</span></td></tr>
+              <tr><td>importance</td><td class="mono">0</td><td class="mono">1500</td><td><span class="pill fail">未开始</span></td></tr>
+            </tbody>
+          </table>
+          <p class="footnote">全部为<b>示例</b>数值。配额列 = <b>标签级样本数</b>（1 条任务承载全部 mandatory 标签，故 P0 数值上与任务数相等，语义不同）；取值级下限 50 在 G-quota 内校验，不在此表显示。单条耗时中位数 <span class="mono">16.2 s</span><span class="ex">示例</span>（单位：秒）。</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2><span class="mod">M4-空态</span>尚无标注记录</h2>
+      <div class="empty">尚未产生任何标注记录，全部指标显示为 <span class="mono">—</span>，不显示 0 以避免误判为"已统计"。</div>
+    </div>
+  </section>
+
+  <!-- ===================== M5 导出 ===================== -->
+  <section class="view" id="view-m5">
+    <div class="panel">
+      <h2><span class="mod">M5</span>导出 · 门禁前置</h2>
+      <p class="hint">四条门禁全部通过才写 <span class="mono">gold_*.jsonl</span>；任一失败则只写 <span class="mono">label_manifest.json</span>（gate=fail），CLI 退出码 3。</p>
+      <table>
+        <thead><tr><th>门禁</th><th>判据</th><th>当前值</th><th>结果</th></tr></thead>
+        <tbody>
+          <tr><td>G-α 双标一致</td><td>Krippendorff α ≥ 0.75</td><td class="mono">0.81</td><td><span class="pill ok">pass</span></td></tr>
+          <tr><td>G-agree 自动标签</td><td>一致率 ≥ 0.85</td><td class="mono">0.87</td><td><span class="pill ok">pass</span></td></tr>
+          <tr><td>G-quota 每标签样本</td><td>≥ 200 且全覆盖</td><td class="mono">1500 / 1500 / 0</td><td><span class="pill fail">fail</span></td></tr>
+          <tr><td>G-leak 时间泄漏</td><td>按时间切分 + 去重</td><td class="mono">pass / removed 37</td><td><span class="pill ok">pass</span></td></tr>
+        </tbody>
+      </table>
+      <p class="footnote">以上数值均为<b>示例</b>。当前示例处于 fail 态，因此下方按钮应为禁用 —— 这正是「门禁不过禁止导出」的可视化。</p>
+      <div style="margin-top:14px;display:flex;gap:10px;align-items:center">
+        <span class="btn disabled">导出 gold + manifest（门禁未全通过）</span>
+        <span class="btn ghost">下载 manifest（排查用）</span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2><span class="mod">M5-降级</span>not_run</h2>
+      <div class="degrade">
+        导出未执行：<span class="mono">gate=fail</span>（G-quota：importance 标签暂无有效样本）。<br />
+        已写出 <span class="mono">out/label_manifest.json</span> 供排查，<b>未生成</b> gold 集。补齐样本后重新触发。
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== 免责块 ===================== -->
+  <div class="disclaimer">
+    <b>免责与口径</b>：本工具仅用于构建模型训练数据，标注结果<b>不构成任何投资建议</b>，不直接参与交易决策。
+    价格类字段单位为 ratio（<span class="mono">0.0276</span> 表示 +2.76%），时间类字段单位为毫秒或秒并在字段名/标签处显式标注。
+    标签取值域与判定规则<b>唯一来源</b>为 64 域 <span class="mono">contracts/label_schema.v1.json</span>，本前端不定义、不派生任何标签。
+    本页所有带<span class="ex">示例</span>标记的数字为设计稿占位，不得作为实际产物引用。
+  </div>
+</main>
+
+<script>
+  // 仅用于设计稿切换预览；真实实现随 P0 落地。
+  const tabs = document.querySelectorAll('.tab');
+  const views = document.querySelectorAll('.view');
+  tabs.forEach(t => {
+    t.addEventListener('click', () => {
+      tabs.forEach(x => x.classList.remove('active'));
+      views.forEach(v => v.classList.remove('active'));
+      t.classList.add('active');
+      document.getElementById('view-' + t.dataset.view).classList.add('active');
+    });
+  });
+  // 标签选项点击切换（预览交互）
+  document.querySelectorAll('.labels').forEach(group => {
+    const single = group.dataset.multi !== 'true';
+    group.querySelectorAll('.opt').forEach(opt => {
+      opt.addEventListener('click', () => {
+        if (single) group.querySelectorAll('.opt').forEach(o => o.classList.remove('sel'));
+        opt.classList.toggle('sel');
+      });
+    });
+  });
+</script>
+</body>
+</html>

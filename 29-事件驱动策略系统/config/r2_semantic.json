@@ -1,0 +1,513 @@
+{
+  "schema": "r2_semantic.v1",
+  "created_at": "2026-12-23T16:40:14Z",
+  "run_id": "20261223T164014Z-r2",
+  "samples": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/29-事件驱动策略系统/ml_data/experiments/event_samples_1400d_ev_micro.jsonl",
+  "rows": 22087,
+  "events": 3506,
+  "label_horizon": "24h",
+  "dead_zone_q": 0.25,
+  "embargo_days": 5,
+  "windows": 4,
+  "folds": 4,
+  "baselines": {
+    "b0d_multi_majority": 0.539,
+    "b0a_always_up": 0.5119,
+    "b0b_matrix": 0.4984
+  },
+  "summary": {
+    "windows": 4,
+    "accuracy_mean": 0.526181,
+    "b0d_multi_majority_mean": 0.526619,
+    "b0a_always_up_mean": 0.521108,
+    "b0b_matrix_mean": 0.522118,
+    "coverage_mean": 0.711812,
+    "auc_mean": 0.523821,
+    "gain_vs_b0d_pp": -0.0438,
+    "gain_vs_always_up_pp": 1.4281,
+    "gain_vs_matrix_pp": 2.7781
+  },
+  "oof": {
+    "n": 16100,
+    "n_all": 22087,
+    "coverage": 0.728936,
+    "accuracy": 0.516398,
+    "auc": 0.516337,
+    "long_hit": 0.550237,
+    "short_hit": 0.477117,
+    "n_long": 8649,
+    "n_short": 7451,
+    "dropped_no_label": 0
+  },
+  "r1_stratified": {
+    "tau_hi": 0.455865,
+    "source": "r1_gate.global.tau_hi × p_mag_oof（事件级 OOF）",
+    "vol_high": {
+      "n": 316,
+      "accuracy": 0.563291,
+      "auc": 0.564115,
+      "long_hit": 0.596591,
+      "short_hit": 0.521429,
+      "n_long": 176,
+      "n_short": 140,
+      "b0d_within": 0.588608,
+      "matrix_within": 0.512658,
+      "p_vs_half": 0.014041024951868132,
+      "p_vs_b0d": 0.834448675552653
+    },
+    "rest": {
+      "n": 15784,
+      "accuracy": 0.515459,
+      "auc": 0.51536,
+      "long_hit": 0.549274,
+      "short_hit": 0.476269,
+      "n_long": 8473,
+      "n_short": 7311,
+      "b0d_within": 0.539724,
+      "matrix_within": 0.526989,
+      "p_vs_half": 5.29600285970647e-05,
+      "p_vs_b0d": 0.9999999995257759
+    },
+    "missing_p_mag_rows": 0,
+    "delta_high_minus_rest_pp": 4.7832,
+    "vol_high_qmatch": {
+      "skipped": false,
+      "coverage_target": 0.27228,
+      "tau_q": 0.325784,
+      "coverage_actual": 0.278261,
+      "vol_high": {
+        "n": 4480,
+        "accuracy": 0.515179,
+        "auc": 0.516769,
+        "long_hit": 0.524557,
+        "short_hit": 0.503507,
+        "n_long": 2484,
+        "n_short": 1996,
+        "b0d_within": 0.555804,
+        "matrix_within": 0.518304,
+        "p_vs_half": 0.021844447954336224,
+        "p_vs_b0d": 0.999999978035247
+      },
+      "rest": {
+        "n": 11620,
+        "accuracy": 0.516867,
+        "auc": 0.516795,
+        "long_hit": 0.560584,
+        "short_hit": 0.467461,
+        "n_long": 6165,
+        "n_short": 5455,
+        "b0d_within": 0.547418,
+        "matrix_within": 0.529948,
+        "p_vs_half": 0.0001430701898197584,
+        "p_vs_b0d": 0.9999999999814336
+      },
+      "delta_high_minus_rest_pp": -0.1688,
+      "gain_high_vs_b0d_pp": -4.0625,
+      "answers": {
+        "q1_direction_decidable_in_vol_high": true,
+        "q2_high_better_than_rest": false,
+        "q3_high_beats_b0d": false
+      }
+    },
+    "gain_high_vs_b0d_pp": -2.5317,
+    "answers": {
+      "q1_direction_decidable_in_vol_high": true,
+      "q2_high_better_than_rest": true,
+      "q3_high_beats_b0d": false
+    }
+  },
+  "interception": {
+    "close_cost": 0.001,
+    "source": "R2 OOF 方向 × R1 门控分层；事件级聚合后 t 检验（SPEC §7.5.2）",
+    "strata": {
+      "tau_hi": {
+        "coverage": 0.019695,
+        "n_rows": 435,
+        "strategies": {
+          "r2": {
+            "passed": {
+              "n_rows": 435,
+              "n_events": 155,
+              "mean_bps": 13.1585,
+              "net_bps": 3.1585,
+              "t": 1.0137,
+              "p": 0.312319,
+              "t_net": 0.2433,
+              "p_net": 0.808081,
+              "hit_rate": 0.524138,
+              "row_mean_bps": 33.902,
+              "row_t": 2.3436,
+              "mean_abs_ret_bps": 193.6414
+            },
+            "blocked": {
+              "n_rows": 435,
+              "n_events": 155,
+              "mean_bps": -13.1585,
+              "net_bps": -23.1585,
+              "t": -1.0137,
+              "p": 0.312319,
+              "t_net": -1.7841,
+              "p_net": 0.076382,
+              "hit_rate": 0.475862,
+              "row_mean_bps": -33.902,
+              "row_t": -2.3436,
+              "mean_abs_ret_bps": 193.6414
+            }
+          },
+          "random": {
+            "passed": {
+              "n_rows": 435,
+              "n_events": 155,
+              "mean_bps": 19.1393,
+              "net_bps": 9.1393,
+              "t": 1.4514,
+              "p": 0.148706,
+              "t_net": 0.6931,
+              "p_net": 0.489317,
+              "hit_rate": 0.521839,
+              "row_mean_bps": 31.5695,
+              "row_t": 2.1805,
+              "mean_abs_ret_bps": 193.6414
+            },
+            "blocked": {
+              "n_rows": 435,
+              "n_events": 155,
+              "mean_bps": -19.1393,
+              "net_bps": -29.1393,
+              "t": -1.4514,
+              "p": 0.148706,
+              "t_net": -2.2097,
+              "p_net": 0.028601,
+              "hit_rate": 0.478161,
+              "row_mean_bps": -31.5695,
+              "row_t": -2.1805,
+              "mean_abs_ret_bps": 193.6414
+            }
+          },
+          "matrix": {
+            "passed": {
+              "n_rows": 435,
+              "n_events": 155,
+              "mean_bps": -16.7569,
+              "net_bps": -26.7569,
+              "t": -1.133,
+              "p": 0.258993,
+              "t_net": -1.8091,
+              "p_net": 0.072391,
+              "hit_rate": 0.517241,
+              "row_mean_bps": 2.0747,
+              "row_t": 0.1425,
+              "mean_abs_ret_bps": 193.6414
+            },
+            "blocked": {
+              "n_rows": 435,
+              "n_events": 155,
+              "mean_bps": 16.7569,
+              "net_bps": 6.7569,
+              "t": 1.133,
+              "p": 0.258993,
+              "t_net": 0.4568,
+              "p_net": 0.648426,
+              "hit_rate": 0.482759,
+              "row_mean_bps": -2.0747,
+              "row_t": -0.1425,
+              "mean_abs_ret_bps": 193.6414
+            }
+          },
+          "always_long": {
+            "passed": {
+              "n_rows": 435,
+              "n_events": 155,
+              "mean_bps": 4.9231,
+              "net_bps": -5.0769,
+              "t": 0.3277,
+              "p": 0.743582,
+              "t_net": -0.3379,
+              "p_net": 0.735868,
+              "hit_rate": 0.528736,
+              "row_mean_bps": 26.985,
+              "row_t": 1.8611,
+              "mean_abs_ret_bps": 193.6414
+            },
+            "blocked": {
+              "n_rows": 435,
+              "n_events": 155,
+              "mean_bps": -4.9231,
+              "net_bps": -14.9231,
+              "t": -0.3277,
+              "p": 0.743582,
+              "t_net": -0.9933,
+              "p_net": 0.3221,
+              "hit_rate": 0.471264,
+              "row_mean_bps": -26.985,
+              "row_t": -1.8611,
+              "mean_abs_ret_bps": 193.6414
+            }
+          }
+        },
+        "answers": {
+          "i1_net_positive_significant": false,
+          "i2_blocked_side_negative": true,
+          "i3_beats_random": false,
+          "value_over_plain_r1": false
+        }
+      },
+      "qmatch": {
+        "tau_q": 0.326568,
+        "coverage": 0.273872,
+        "n_rows": 6049,
+        "strategies": {
+          "r2": {
+            "passed": {
+              "n_rows": 6049,
+              "n_events": 1252,
+              "mean_bps": -0.6766,
+              "net_bps": -10.6766,
+              "t": -0.1965,
+              "p": 0.844235,
+              "t_net": -3.1012,
+              "p_net": 0.001971,
+              "hit_rate": 0.503885,
+              "row_mean_bps": 1.2103,
+              "row_t": 0.3778,
+              "mean_abs_ret_bps": 153.1297
+            },
+            "blocked": {
+              "n_rows": 6049,
+              "n_events": 1252,
+              "mean_bps": 0.6766,
+              "net_bps": -9.3234,
+              "t": 0.1965,
+              "p": 0.844235,
+              "t_net": -2.7082,
+              "p_net": 0.006858,
+              "hit_rate": 0.492974,
+              "row_mean_bps": -1.2103,
+              "row_t": -0.3778,
+              "mean_abs_ret_bps": 153.1297
+            }
+          },
+          "random": {
+            "passed": {
+              "n_rows": 6049,
+              "n_events": 1252,
+              "mean_bps": 0.1642,
+              "net_bps": -9.8358,
+              "t": 0.0484,
+              "p": 0.961437,
+              "t_net": -2.8964,
+              "p_net": 0.00384,
+              "hit_rate": 0.50653,
+              "row_mean_bps": -0.0879,
+              "row_t": -0.0274,
+              "mean_abs_ret_bps": 153.1297
+            },
+            "blocked": {
+              "n_rows": 6049,
+              "n_events": 1252,
+              "mean_bps": -0.1642,
+              "net_bps": -10.1642,
+              "t": -0.0484,
+              "p": 0.961437,
+              "t_net": -2.9931,
+              "p_net": 0.002815,
+              "hit_rate": 0.490329,
+              "row_mean_bps": 0.0879,
+              "row_t": 0.0274,
+              "mean_abs_ret_bps": 153.1297
+            }
+          },
+          "matrix": {
+            "passed": {
+              "n_rows": 6049,
+              "n_events": 1252,
+              "mean_bps": -9.6199,
+              "net_bps": -19.6199,
+              "t": -2.3579,
+              "p": 0.018531,
+              "t_net": -4.809,
+              "p_net": 2e-06,
+              "hit_rate": 0.513804,
+              "row_mean_bps": -1.8527,
+              "row_t": -0.5783,
+              "mean_abs_ret_bps": 153.1297
+            },
+            "blocked": {
+              "n_rows": 6049,
+              "n_events": 1252,
+              "mean_bps": 9.6199,
+              "net_bps": -0.3801,
+              "t": 2.3579,
+              "p": 0.018531,
+              "t_net": -0.0932,
+              "p_net": 0.925784,
+              "hit_rate": 0.483055,
+              "row_mean_bps": 1.8527,
+              "row_t": 0.5783,
+              "mean_abs_ret_bps": 153.1297
+            }
+          },
+          "always_long": {
+            "passed": {
+              "n_rows": 6049,
+              "n_events": 1252,
+              "mean_bps": -4.4704,
+              "net_bps": -14.4704,
+              "t": -1.0953,
+              "p": 0.273574,
+              "t_net": -3.5456,
+              "p_net": 0.000406,
+              "hit_rate": 0.514135,
+              "row_mean_bps": 4.0876,
+              "row_t": 1.2761,
+              "mean_abs_ret_bps": 153.1297
+            },
+            "blocked": {
+              "n_rows": 6049,
+              "n_events": 1252,
+              "mean_bps": 4.4704,
+              "net_bps": -5.5296,
+              "t": 1.0953,
+              "p": 0.273574,
+              "t_net": -1.3549,
+              "p_net": 0.175706,
+              "hit_rate": 0.482724,
+              "row_mean_bps": -4.0876,
+              "row_t": -1.2761,
+              "mean_abs_ret_bps": 153.1297
+            }
+          }
+        },
+        "answers": {
+          "i1_net_positive_significant": false,
+          "i2_blocked_side_negative": false,
+          "i3_beats_random": false,
+          "value_over_plain_r1": false
+        }
+      }
+    },
+    "answers": {
+      "tau_hi": {
+        "i1_net_positive_significant": false,
+        "i2_blocked_side_negative": true,
+        "i3_beats_random": false,
+        "value_over_plain_r1": false
+      },
+      "qmatch": {
+        "i1_net_positive_significant": false,
+        "i2_blocked_side_negative": false,
+        "i3_beats_random": false,
+        "value_over_plain_r1": false
+      }
+    }
+  },
+  "verdict": {
+    "verdict": "fail",
+    "baseline": 0.539,
+    "n_windows": 4,
+    "flags": {
+      "g1_mean_gain": {
+        "threshold_pp": 2.0,
+        "value_pp": -0.0438,
+        "mean_acc": 0.5261815,
+        "mean_baseline": 0.52661925,
+        "pass": false
+      },
+      "g1_abs_acc": {
+        "threshold": 0.559,
+        "value": 0.5261815,
+        "pass": false
+      },
+      "g2_window_count": {
+        "need": 3,
+        "hit": 1,
+        "gains_pp": [
+          -3.5667,
+          -1.0728,
+          5.6889,
+          -1.2245
+        ],
+        "pass": false
+      },
+      "g3_binomial": {
+        "h0": 0.539,
+        "hits": 8314,
+        "n": 16100,
+        "p_value": 0.999999995684753,
+        "pass": false
+      },
+      "g4_auc": {
+        "threshold": 0.55,
+        "value": 0.516337,
+        "pass": false
+      },
+      "g5_legs": {
+        "long_hit": 0.550237,
+        "short_hit": 0.477117,
+        "pass": false
+      },
+      "g6_abstain": {
+        "threshold": 0.3,
+        "value": 0.288188,
+        "pass": true
+      },
+      "g7_time_confound": {
+        "n_top_features": 28,
+        "single_window_features": [
+          "10",
+          "12",
+          "25基",
+          "2月降",
+          "5基",
+          "5基点",
+          "cpi",
+          "pc",
+          "pce",
+          "pi",
+          "储12",
+          "国银行",
+          "将在",
+          "息押",
+          "息押注",
+          "息的",
+          "月份",
+          "降息押",
+          "预期"
+        ],
+        "suspect": true,
+        "note": "仅在 1 窗进 top-10 的特征；G2 不成立时据此判为时间代理",
+        "pass": true
+      }
+    },
+    "reasons": [
+      "g1_mean_gain",
+      "g1_abs_acc",
+      "g2_window_count",
+      "g3_binomial",
+      "g4_auc",
+      "g5_legs",
+      "g7_time_confound"
+    ]
+  },
+  "rule": {
+    "label": "逐资产逐行；y=sign(fwd24h)，死区 θ_a = p25(abs(ret))，逐资产、只在 train 段估计",
+    "dead_zone": "q=0.25；|ret| ≤ θ_a 记为弃权（y=0），不进训练与主指标分母",
+    "model": "9 个逐资产 LogisticRegression(C=1.0, class_weight=balanced, solver=liblinear)，共享一个 char_wb(2,3)/min_df=3/sublinear_tf/L2 的 TF-IDF 词表（只在 train 拟合）",
+    "fallback": "某资产 train 非弃权行 <200 或单类 → 用该资产 train 多数方向的常数概率并标 degraded",
+    "split": "4 窗前缀 55/70/85/100% + event_level_split(70/15/15) + embargo 5d，事件级 cutoff",
+    "gate": "G1 mean(acc_w) − 当窗逐资产多数基线 ≥2.0pp 且 mean(acc_w) ≥0.5590；G2 ≥3/4 窗为正；G3 合并 OOF 二项检验 p<0.05（H0=0.5390）；G4 AUC ≥0.55；G5 双腿均 ≥0.50；G6 弃权率 ≤30%；G7 时间混淆只作诊断（G2 不成立时才否决）",
+    "scope": "R2 只产方向候选与置信，不产幅度、不改矩阵、不改任何 gate 字段"
+  },
+  "degraded": [],
+  "code": {
+    "git_head": "9e271e9d45a65814ed2981a3e3bc4a168f033017",
+    "code_hash": "b252c1c30249cd11b43136c49aab233c",
+    "files": 98
+  },
+  "read_only": true,
+  "elapsed_s": 12.63,
+  "artifacts": {
+    "oof": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/29-事件驱动策略系统/ml_data/sem_dir_oof_1400d_ev_micro.jsonl",
+    "run": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/29-事件驱动策略系统/runtime/runs/r2_semantic_20261223T164014Z-r2.json"
+  }
+}
