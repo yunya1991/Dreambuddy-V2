@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>64 域 · 训练治理视图（设计稿）</title>
+<style>
+  :root{
+    --bg:#F7F7F8; --surface:#FFFFFF; --muted:#EFEFF2; --text:#171717; --dim:#6B7280;
+    --border:rgba(23,23,23,.12); --brand:#0F7A46; --brand-soft:#E5FFF2;
+    --ok:#0F7A46; --warn:#B45309; --bad:#B42318;
+    --r:8px; --rc:12px;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#171717; --surface:#1F1F1F; --muted:#262626; --text:#E5E5E5; --dim:#A1A1AA;
+      --border:rgba(229,229,229,.14); --brand:#32F08C; --brand-soft:#004D26;
+      --ok:#32F08C; --warn:#EFAA17; --bad:#F97066;
+    }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font:400 14px/20px "PingFang SC","SF Pro Text",system-ui,-apple-system,sans-serif;
+       padding:24px;}
+  .wrap{max-width:1120px;margin:0 auto}
+  header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:4px}
+  h1{font-size:16px;line-height:24px;font-weight:600;margin:0}
+  .badge{font-size:12px;line-height:18px;padding:2px 8px;border-radius:999px;
+         border:1px solid var(--border);color:var(--dim);background:var(--surface)}
+  .badge.warn{color:var(--warn);border-color:var(--warn)}
+  .sub{font-size:12px;line-height:18px;color:var(--dim);margin:6px 0 16px}
+  .tabs{display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--border);padding-bottom:8px;margin-bottom:16px}
+  .tab{border:1px solid var(--border);background:var(--surface);border-radius:var(--r);
+       padding:6px 12px;font-size:14px;cursor:pointer;color:var(--text)}
+  .tab .n{font-size:12px;color:var(--dim);margin-left:6px}
+  .tab[aria-selected="true"]{border-color:var(--brand);color:var(--brand);font-weight:500}
+  .panel{display:none}
+  .panel.on{display:block}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--rc);
+        padding:16px;margin-bottom:16px}
+  .card h2{font-size:14px;line-height:20px;font-weight:600;margin:0 0 4px}
+  .card .desc{font-size:12px;line-height:18px;color:var(--dim);margin:0 0 12px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:8px;border-bottom:1px solid var(--border);vertical-align:top}
+  th{font-size:12px;color:var(--dim);font-weight:500;white-space:nowrap}
+  td.num{font-variant-numeric:tabular-nums}
+  .unit{color:var(--dim);font-weight:400}
+  .tag{font-size:12px;padding:1px 6px;border-radius:999px;border:1px solid var(--border);white-space:nowrap}
+  .tag.live{color:var(--ok);border-color:var(--ok)}
+  .tag.cand{color:var(--warn);border-color:var(--warn)}
+  .tag.block{color:var(--bad);border-color:var(--bad)}
+  .bar{height:6px;background:var(--muted);border-radius:999px;overflow:hidden;min-width:80px}
+  .bar > i{display:block;height:100%;background:var(--brand)}
+  .empty{border:1px dashed var(--border);border-radius:var(--r);padding:16px;
+         color:var(--dim);font-size:13px;background:var(--bg)}
+  .note{border-left:3px solid var(--warn);background:var(--bg);padding:8px 12px;
+        font-size:12px;line-height:18px;color:var(--dim);border-radius:0 var(--r) var(--r) 0;margin-top:12px}
+  footer{margin-top:8px;padding-top:12px;border-top:1px solid var(--border);
+         font-size:12px;line-height:18px;color:var(--dim)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+  .kpi{border:1px solid var(--border);border-radius:var(--r);padding:12px}
+  .kpi .k{font-size:12px;color:var(--dim)}
+  .kpi .v{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>64 域 · 训练治理视图</h1>
+    <span class="badge warn">设计稿</span>
+    <span class="badge">数值均为示例</span>
+  </header>
+  <p class="sub">Tab 总数固定 6（红线不得变）：P0 只交付 M2 模型注册 + M3 实验台账，其余为 P1 规划。</p>
+
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" data-tab="t1" aria-selected="false">M1 总览<span class="n">P1</span></button>
+    <button class="tab" role="tab" data-tab="t2" aria-selected="true">M2 模型注册<span class="n">P0</span></button>
+    <button class="tab" role="tab" data-tab="t3" aria-selected="false">M3 实验台账<span class="n">P0</span></button>
+    <button class="tab" role="tab" data-tab="t4" aria-selected="false">M4 负向结果<span class="n">P1</span></button>
+    <button class="tab" role="tab" data-tab="t5" aria-selected="false">M5 训练运行<span class="n">P1</span></button>
+    <button class="tab" role="tab" data-tab="t6" aria-selected="false">M6 数据快照<span class="n">P1</span></button>
+  </div>
+
+  <!-- M1 总览 -->
+  <section class="panel" id="t1">
+    <div class="card">
+      <h2>M1 · 四维覆盖率（P1 规划 · 下方数值为编造占位，非实测）</h2>
+      <p class="desc">判据：有切分协议 / 有概率校准 / 有统一 manifest / 有准入门禁。数值为 7 域反向登记后的示例统计。</p>
+      <table>
+        <thead><tr><th>域</th><th>切分</th><th>校准</th><th>manifest</th><th>门禁</th><th>覆盖率 <span class="unit">%</span></th></tr></thead>
+        <tbody>
+          <tr><td>29 事件驱动</td><td>有</td><td>有</td><td>有</td><td>有</td><td class="num">100</td></tr>
+          <tr><td>23 进化</td><td>有</td><td>无</td><td>部分</td><td>有</td><td class="num">75</td></tr>
+          <tr><td>40 周期</td><td>有</td><td>部分</td><td>部分</td><td>有</td><td class="num">75</td></tr>
+          <tr><td>11 易经</td><td>有</td><td>有</td><td>无</td><td>有</td><td class="num">75</td></tr>
+          <tr><td>14 马丁</td><td>有</td><td>无</td><td>部分</td><td>无</td><td class="num">50</td></tr>
+          <tr><td>34 意图</td><td>部分</td><td>有</td><td>部分</td><td>无</td><td class="num">50</td></tr>
+          <tr><td>48 涌现</td><td>部分</td><td>无</td><td>无</td><td>有</td><td class="num">25</td></tr>
+        </tbody>
+      </table>
+      <div class="note">示例数据，非实测。P0 完成后替换为反向登记的实测覆盖率，并保留差异说明。</div>
+    </div>
+  </section>
+
+  <!-- M2 模型注册 -->
+  <section class="panel on" id="t2">
+    <div class="card">
+      <h2>M2 · 模型注册表（示例）</h2>
+      <p class="desc">数据源：model_registry.json + manifest/&lt;model_id&gt;.json。前端零重算。</p>
+      <table>
+        <thead><tr><th>model_id</th><th>域</th><th>任务</th><th>状态</th><th>gate</th><th>brier <span class="unit">0–1</span></th><th>shadow <span class="unit">天</span></th><th>code_commit</th></tr></thead>
+        <tbody>
+          <tr><td>29-event-M1-v7</td><td>29</td><td>分类</td><td><span class="tag live">live</span></td><td>PASS</td><td class="num">0.1821</td><td class="num">31</td><td>f35ee0f</td></tr>
+          <tr><td>29-event-M2-v1</td><td>29</td><td>分类</td><td><span class="tag cand">candidate</span></td><td>PASS</td><td class="num">0.1794</td><td class="num">3</td><td>a71c2d9</td></tr>
+          <tr><td>23-evo-sde-v1.32</td><td>23</td><td>回归</td><td><span class="tag block">blocked</span></td><td>INCONCLUSIVE</td><td class="num">—</td><td class="num">0</td><td>c062f46</td></tr>
+          <tr><td>40-cycle-enc-v3</td><td>40</td><td>分类</td><td><span class="tag live">live</span></td><td>PASS</td><td class="num">0.2410</td><td class="num">60</td><td>5fb9cba</td></tr>
+        </tbody>
+      </table>
+      <div class="note">回滚只切 registry 指针，不改 artifact；manifest 不可变。</div>
+    </div>
+    <div class="card">
+      <h2>空态（示例）</h2>
+      <div class="empty">该筛选条件下没有模型记录。请先执行 <code>64 register</code> 做反向登记。</div>
+    </div>
+  </section>
+
+  <!-- M3 实验台账 -->
+  <section class="panel" id="t3">
+    <div class="card">
+      <h2>M3 · 实验台账（示例）</h2>
+      <p class="desc">数据源：experiment_ledger.jsonl。每次 run 一行，失败与负向结论同样入库。</p>
+      <table>
+        <thead><tr><th>run_id</th><th>假设</th><th>变更类型</th><th>Δ 主指标 <span class="unit">%</span></th><th>结论</th><th>结束时间 <span class="unit">+08:00</span></th></tr></thead>
+        <tbody>
+          <tr><td>R-0007</td><td>加入微观 13 维</td><td>feature</td><td class="num">+1.2</td><td><span class="tag">inconclusive</span></td><td class="num">2026-11-28 14:02</td></tr>
+          <tr><td>R-0011</td><td>事件四要素拆解</td><td>feature</td><td class="num">-3.4</td><td><span class="tag block">negative</span></td><td class="num">2026-12-02 09:41</td></tr>
+          <tr><td>R-0015</td><td>切分 embargo 5→10 根</td><td>split</td><td class="num">+0.3</td><td><span class="tag">inconclusive</span></td><td class="num">2026-12-18 21:10</td></tr>
+        </tbody>
+      </table>
+      <div class="note">结论为空的实验视为未完成，不允许开启下一个实验（SPEC C3）。</div>
+    </div>
+  </section>
+
+  <!-- M4 负向结果 -->
+  <section class="panel" id="t4">
+    <div class="card">
+      <h2>M4 · 负向结果（示例）</h2>
+      <p class="desc">训练前必查。命中即提示"此假设已试过"，并给出当时的切分/样本条件。</p>
+      <table>
+        <thead><tr><th>假设</th><th>域</th><th>失败原因</th><th>样本数 <span class="unit">条</span></th><th>复现条件</th></tr></thead>
+        <tbody>
+          <tr><td>宏观 surprise 入模</td><td>29</td><td>Brier 恶化且按 regime 分解不稳定</td><td class="num">2,140</td><td>365d / 24h / excess</td></tr>
+          <tr><td>P1 来源门四维</td><td>29</td><td>valid 改善、test 不显著</td><td class="num">3,006</td><td>365d / 4h / raw</td></tr>
+        </tbody>
+      </table>
+      <div class="note">负向结论不得删除；条件变化后允许重试，但需在台账标注"条件变更"。</div>
+    </div>
+  </section>
+
+  <!-- M5 训练运行 -->
+  <section class="panel" id="t5">
+    <div class="card">
+      <h2>M5 · 训练运行（示例）</h2>
+      <p class="desc">数据源：run_record.jsonl。失败必须写 blocking_reason。</p>
+      <table>
+        <thead><tr><th>run_id</th><th>域</th><th>状态</th><th>耗时 <span class="unit">min</span></th><th>阻塞原因</th><th>45 evidence</th></tr></thead>
+        <tbody>
+          <tr><td>R-0021</td><td>29</td><td><span class="tag live">ok</span></td><td class="num">6.4</td><td>—</td><td>E-4471</td></tr>
+          <tr><td>R-0022</td><td>14</td><td><span class="tag block">blocked</span></td><td class="num">0.0</td><td>有标签样本 &lt; 门槛 500</td><td>—</td></tr>
+          <tr><td>R-0023</td><td>23</td><td><span class="tag cand">failed</span></td><td class="num">12.8</td><td>长历史价格缺 12 根</td><td>—</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- M6 数据快照 -->
+  <section class="panel" id="t6">
+    <div class="card">
+      <h2>M6 · 数据快照（示例）</h2>
+      <p class="desc">数据源：dataset_snapshot.json。哈希用于复算，as_of 策略用于防泄漏。</p>
+      <table>
+        <thead><tr><th>dataset_id</th><th>样本数 <span class="unit">条</span></th><th>窗口</th><th>as_of</th><th>hash（前 10 位）</th></tr></thead>
+        <tbody>
+          <tr><td>29-event-365d-excess</td><td class="num">3,006</td><td>2025-12-20 → 2026-12-19</td><td>strict</td><td>8f2c41a90e</td></tr>
+          <tr><td>34-intent-golden</td><td class="num">412</td><td>2026-06-01 → 2026-12-01</td><td>strict</td><td>1b7de0c334</td></tr>
+        </tbody>
+      </table>
+      <div class="note">哈希不一致即标记 stale，不参与晋升（数据图降级分支 E）。</div>
+    </div>
+  </section>
+
+  <div class="card">
+    <h2>降级态（示例）</h2>
+    <div class="grid">
+      <div class="kpi"><div class="k">45 评测不可用</div><div class="v">INCONCLUSIVE</div>
+        <p class="desc" style="margin:6px 0 0">候选停在 candidate，不阻塞训练，阻塞晋升。</p></div>
+      <div class="kpi"><div class="k">快照缺失 / 样本为空</div><div class="v">拒绝训练</div>
+        <p class="desc" style="margin:6px 0 0">保持基线 M0，不造数据（SPEC C7）。</p></div>
+      <div class="kpi"><div class="k">manifest 加载失败</div><div class="v">rule_baseline</div>
+        <p class="desc" style="margin:6px 0 0">推理侧 FAIL-OPEN，不影响实盘链路。</p></div>
+    </div>
+  </div>
+
+  <footer>
+    <strong>免责：</strong>本页为 64 域训练治理视图的设计稿，仅用于训练口径与台账审计，不构成任何交易决策依据。页面所有数值、模型 ID、哈希均为<b>示例</b>，不代表真实产物。单位：brier 无量纲（0–1）、比例类 0–1、百分比已乘 100、时间为 Asia/Shanghai（+08:00）。
+  </footer>
+</div>
+
+<script>
+  (function () {
+    var tabs = document.querySelectorAll('.tab');
+    tabs.forEach(function (tab) {
+      tab.addEventListener('click', function () {
+        tabs.forEach(function (t) { t.setAttribute('aria-selected', 'false'); });
+        tab.setAttribute('aria-selected', 'true');
+        document.querySelectorAll('.panel').forEach(function (p) { p.classList.remove('on'); });
+        var target = document.getElementById(tab.dataset.tab);
+        if (target) { target.classList.add('on'); }
+      });
+    });
+  })();
+</script>
+</body>
+</html>
