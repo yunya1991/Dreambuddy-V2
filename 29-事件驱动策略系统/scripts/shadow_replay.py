@@ -158,11 +158,57 @@ def _load_db_series(sub_category: str, metric_name: str) -> list[tuple[datetime,
     return rows
 
 
+def _load_kline_at(symbol: str, suffix: str) -> list[tuple[datetime, float]]:
+    """读**指定分辨率**的 klines 收盘价序列（不跨分辨率回退）。"""
+    path = KLINE_DIR / f"{symbol}{suffix}"
+    if not path.exists():
+        return []
+    rows: list[tuple[datetime, float]] = []
+    with path.open(encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            moment = _parse_dt(row.get("timestamp"))
+            try:
+                close = float(row["close"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if moment is not None:
+                rows.append((moment, close))
+    rows.sort(key=lambda x: x[0])
+    return rows
+
+
+def _stitch(base: list[tuple[datetime, float]], others: list[list]) -> list[tuple[datetime, float]]:
+    """头段（早于 base 起点）+ base + 尾段（晚于 base 终点）；重叠区一律以 base 为准。"""
+    if not base:
+        return base
+    start, end = base[0][0], base[-1][0]
+    head: dict[datetime, float] = {}
+    tail: dict[datetime, float] = {}
+    for series in others:
+        if series is base:
+            continue
+        for moment, close in series:
+            if moment < start:
+                head[moment] = close
+            elif moment > end:
+                tail[moment] = close
+    prefix = sorted(head.items())
+    suffix = sorted(tail.items())
+    return prefix + base + suffix if (prefix or suffix) else base
+
+
+# 尾段取「结束更晚」的源时允许的落后窗口：细粒度源只要落后不超过该窗口，
+# 仍以它为尾段（分辨率优先），窗口外才退回粗粒度源，避免用陈旧小时线冒充最新。
+FRESH_TOL = timedelta(days=3)
+
+
 def load_price_series() -> tuple[dict[str, list], list[str]]:
     """返回 ({bucket: series}, [缺价桶])。
 
-    每个桶在 klines 与 19 DB 之间取「结束更晚」的源（本地 klines 可能陈旧到数月前）；
-    两者同等新鲜时优先 klines（粒度更细）。
+    尾段选择：在「结束时间不落后最新源超过 FRESH_TOL」的候选里，**分辨率优先**
+    （1H > 日线 klines / 19 DB）；落后超窗才退回最新粗粒度源，防止陈旧小时线冒充
+    最新。其余更早/更晚的点分别拼成头段与尾段 —— 回填 1H 后桶内拿到小时级分辨率，
+    同时不把 1H 覆盖起点之前的早期样本变成「无价」而丢弃（头部更粗、尾部更细）。
     """
     series: dict[str, list] = {}
     missing: list[str] = []
@@ -170,17 +216,25 @@ def load_price_series() -> tuple[dict[str, list], list[str]]:
         if bucket in NO_PRICE_BUCKETS:
             missing.append(bucket)
             continue
-        candidates = [_load_kline(leader)]
+        candidates: list[tuple[list[tuple[datetime, float]], int]] = []
+        hourly = _load_kline_at(leader, "_1H.csv")
+        if hourly:
+            candidates.append((hourly, 2))
+        daily = _load_kline_at(leader, "_1D.csv")
+        if daily:
+            candidates.append((daily, 1))
         if bucket in BUCKET_DB_SOURCES:
             sub, metric = BUCKET_DB_SOURCES[bucket]
-            candidates.append(_load_db_series(sub, metric))
-        candidates = [c for c in candidates if c]
+            db_series = _load_db_series(sub, metric)
+            if db_series:
+                candidates.append((db_series, 1))
         if not candidates:
             missing.append(bucket)
             continue
-        # 取结束最晚的源；klines 在前，故并列时优先 klines
-        best = max(candidates, key=lambda c: c[-1][0])
-        series[bucket] = best
+        latest = max(item[0][-1][0] for item in candidates)
+        fresh = [item for item in candidates if item[0][-1][0] >= latest - FRESH_TOL]
+        best, _ = max(fresh, key=lambda item: (item[1], item[0][-1][0]))
+        series[bucket] = _stitch(best, [item[0] for item in candidates])
     return series, missing
 
 
