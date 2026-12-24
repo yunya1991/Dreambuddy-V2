@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dreambuddy.local/contracts/annotation_record.v1.json",
+  "title": "AnnotationRecord v1",
+  "description": "65 域标注结果契约：一条记录的标签值、置信度、耗时与来源。label_source 必须与 64 label_schema 的 label_source_allowed 六值枚举完全一致；llm_coldstart 不得进入 gold 集。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record_id",
+    "task_id",
+    "annotator",
+    "labels",
+    "confidence",
+    "elapsed_ms",
+    "label_source",
+    "created_at"
+  ],
+  "properties": {
+    "record_id": {
+      "type": "string",
+      "pattern": "^R-[0-9]{8}-[0-9]{6}$"
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^T-[0-9]{8}-[0-9]{6}$"
+    },
+    "annotator": {
+      "description": "标注员代号。仲裁记录的 annotator 是仲裁人。",
+      "enum": ["A", "B", "C", "D"]
+    },
+    "labels": {
+      "description": "标签名 → 标签值。标签名必须在 64 label_schema.labels[].name 内，取值必须在对应 values 内（由服务层校验，JSON Schema 只保证形态）。",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "string", "minLength": 1 },
+          { "type": "number" },
+          { "type": "boolean" },
+          { "type": "array", "items": { "type": "string", "minLength": 1 } }
+        ]
+      }
+    },
+    "confidence": {
+      "description": "标注员自评置信度，0–1。低于 0.5 进入复核队列。",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "elapsed_ms": {
+      "description": "单条耗时，单位毫秒，非负整数。",
+      "type": "integer",
+      "minimum": 0
+    },
+    "label_source": {
+      "description": "标签来源，六值枚举，与 64 label_schema.label_source_allowed 完全一致。human_double/human_single/arbitrated 可进 gold；llm_coldstart 只能进待审队列；rule/market_outcome 由各域产出、65 只读对照。",
+      "enum": [
+        "human_double",
+        "human_single",
+        "arbitrated",
+        "llm_coldstart",
+        "rule",
+        "market_outcome"
+      ]
+    },
+    "arbiter": {
+      "description": "仲裁人。仅 label_source=arbitrated 时出现，且不得与双标人完全重合（SPEC C5）。",
+      "enum": ["A", "B", "C", "D"]
+    },
+    "reason": {
+      "description": "仲裁理由或跳过原因。仲裁记录必填，由服务层校验。",
+      "type": "string",
+      "minLength": 2
+    },
+    "created_at": { "type": "string", "minLength": 10 }
+  }
+}

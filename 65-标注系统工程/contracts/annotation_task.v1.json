@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dreambuddy.local/contracts/annotation_task.v1.json",
+  "title": "AnnotationTask v1",
+  "description": "65 域标注任务契约：一条待标样本 + 双盲指派 + 状态机。标签取值域不在此定义（唯一来源是 64 label_schema）。blind=true 时服务端必须剥离 item.objective_hint。缺失信息写字面量 unknown，禁止 null。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "task_id",
+    "schema_id",
+    "schema_version",
+    "item",
+    "assignments",
+    "blind",
+    "status",
+    "created_at"
+  ],
+  "properties": {
+    "task_id": {
+      "description": "任务标识，格式 T-YYYYMMDD-NNNNNN，按创建日生成。",
+      "type": "string",
+      "pattern": "^T-[0-9]{8}-[0-9]{6}$"
+    },
+    "schema_id": {
+      "description": "引用 64 标签口径的 schema_id，必须与 schema_version 成对出现。",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{2,63}$"
+    },
+    "schema_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item_id", "source", "text", "context"],
+      "properties": {
+        "item_id": {
+          "description": "样本在原域的标识（如 29 的 event_id / 39 的 cluster_id）。",
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "description": "来源，形如 <域号>.<数据集名>，如 29.event_samples。",
+          "type": "string",
+          "minLength": 3
+        },
+        "text": {
+          "description": "待标原文。不允许空串。",
+          "type": "string",
+          "minLength": 1
+        },
+        "context": {
+          "description": "展示用上下文（标的/时间/弱标签提示等）。不得含答案。",
+          "type": "object"
+        },
+        "objective_hint": {
+          "description": "客观参考（如 forward_return_4h，单位 ratio）。blind=true 时服务端必须剥离，仅仲裁视图可见。",
+          "type": "object"
+        }
+      }
+    },
+    "assignments": {
+      "description": "指派给哪些标注员。双盲双标时至少 2 个，且互不可见。",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": { "enum": ["A", "B", "C", "D"] }
+    },
+    "blind": {
+      "description": "盲标开关。true 时 API 响应不得包含 item.objective_hint（SPEC C4）。",
+      "type": "boolean"
+    },
+    "status": {
+      "description": "状态机：pending → assigned → labeled → arbitrated → exported；分歧走 arbitrated，配额不足走 blocked，存疑走 skipped。",
+      "enum": [
+        "pending",
+        "assigned",
+        "labeled",
+        "arbitrated",
+        "skipped",
+        "blocked",
+        "exported"
+      ]
+    },
+    "created_at": { "type": "string", "minLength": 10 }
+  }
+}

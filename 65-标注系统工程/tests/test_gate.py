@@ -1,0 +1,262 @@
+"""T7 RED — 门禁与 gold 导出验收用例（先红后绿）。
+
+覆盖：四条门禁各自的失败分支、全通过分支、gold 准入（排除 llm_coldstart 与未仲裁分歧）、
+导出时 gate fail 只写 manifest 不写 gold（exit 3）。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+CONTRACT = Path(__file__).resolve().parents[1] / "contracts" / "label_manifest.v1.json"
+
+
+def _schema(min_alpha=0.75, min_label=2, min_value=1, min_agree=0.85):
+    return {
+        "schema_id": "news_event_v1",
+        "schema_version": "1.0.0",
+        "labels": [
+            {
+                "name": "event_type",
+                "values": ["monetary_policy", "fiscal_policy"],
+                "mandatory": True,
+            },
+            {"name": "direction", "values": ["positive", "negative", "neutral"], "mandatory": True},
+            {"name": "importance", "values": ["1", "2", "3", "4", "5"], "mandatory": True},
+        ],
+        "quality_gate": {
+            "min_alpha": min_alpha,
+            "min_agreement_vs_auto": min_agree,
+            "min_samples_per_label": min_label,
+            "min_samples_per_value": min_value,
+            "leakage_policy": "time_split_strict",
+        },
+    }
+
+
+def _task(store, idx, hint="monetary_policy", split="train"):
+    task_id = f"T-20261224-{idx:06d}"
+    store.create_task(
+        {
+            "task_id": task_id,
+            "schema_id": "news_event_v1",
+            "schema_version": "1.0.0",
+            "item": {
+                "item_id": f"e{idx}",
+                "source": "29.event_samples",
+                "text": f"事件{idx}",
+                "context": {
+                    "event_type_hint": hint,
+                    "split": split,
+                    "as_of": "2024-05-01T00:00:00",
+                },
+            },
+            "assignments": ["A"],
+            "blind": True,
+            "status": "pending",
+            "created_at": "2026-12-24T00:00:00+08:00",
+        }
+    )
+    return task_id
+
+
+def _record(store, task_id, annotator, event_type="monetary_policy", source="human_single"):
+    store.add_record(
+        {
+            "record_id": f"R-{task_id[-9:]}-{annotator}",
+            "task_id": task_id,
+            "annotator": annotator,
+            "labels": {"event_type": event_type, "direction": "positive", "importance": "3"},
+            "confidence": 0.8,
+            "elapsed_ms": 1000,
+            "label_source": source,
+        }
+    )
+
+
+# ---------------------------------------------------------------- gold 准入
+
+
+def test_llm_coldstart_excluded_from_gold(gate_mod, store_mod, tmp_path):
+    store = store_mod.Store(str(tmp_path / "a.db"))
+    t1 = _task(store, 1)
+    _record(store, t1, "A", source="llm_coldstart")
+    t2 = _task(store, 2)
+    _record(store, t2, "A", source="human_single")
+
+    gold, skipped = gate_mod.gold_records(store)
+    assert [item["task_id"] for item in gold] == [t2]
+    assert skipped and "llm_coldstart" in skipped[0]["reason"]
+    store.close()
+
+
+def test_unarbitrated_disagreement_excluded(gate_mod, store_mod, tmp_path):
+    store = store_mod.Store(str(tmp_path / "b.db"))
+    t1 = _task(store, 1)
+    _record(store, t1, "A", "monetary_policy")
+    _record(store, t1, "B", "fiscal_policy")
+
+    gold, skipped = gate_mod.gold_records(store)
+    assert gold == []
+    assert any("未仲裁" in item["reason"] for item in skipped)
+    store.close()
+
+
+def test_arbitrated_overrides_disagreement(gate_mod, store_mod, tmp_path):
+    store = store_mod.Store(str(tmp_path / "c.db"))
+    t1 = _task(store, 1)
+    _record(store, t1, "A", "monetary_policy")
+    _record(store, t1, "B", "fiscal_policy")
+    _record(store, t1, "C", "fiscal_policy", source="arbitrated")
+
+    gold, _ = gate_mod.gold_records(store)
+    assert len(gold) == 1
+    assert gold[0]["label_source"] == "arbitrated"
+    assert gold[0]["labels"]["event_type"] == "fiscal_policy"
+    store.close()
+
+
+# ---------------------------------------------------------------- 四条门禁
+
+
+def test_quota_fails_when_label_below_threshold(gate_mod, store_mod, tmp_path):
+    store = store_mod.Store(str(tmp_path / "d.db"))
+    _record(store, _task(store, 1), "A")
+    result = gate_mod.evaluate(store, _schema(min_label=5))
+    quota = next(check for check in result["checks"] if check["name"] == "G-quota")
+    assert quota["pass"] is False
+    assert result["pass"] is False
+    store.close()
+
+
+def test_quota_fails_when_value_below_threshold(gate_mod, store_mod, tmp_path):
+    store = store_mod.Store(str(tmp_path / "e.db"))
+    for idx in range(1, 4):
+        _record(store, _task(store, idx), "A", "monetary_policy")
+    result = gate_mod.evaluate(store, _schema(min_label=2, min_value=5))
+    quota = next(check for check in result["checks"] if check["name"] == "G-quota")
+    assert quota["pass"] is False
+    assert "monetary_policy" in quota["detail"]
+    store.close()
+
+
+def test_leak_fails_when_test_split_present(gate_mod, store_mod, tmp_path):
+    store = store_mod.Store(str(tmp_path / "f.db"))
+    _record(store, _task(store, 1, split="train"), "A")
+    _record(store, _task(store, 2, split="test"), "A")
+    result = gate_mod.evaluate(store, _schema())
+    leak = next(check for check in result["checks"] if check["name"] == "G-leak")
+    assert leak["pass"] is False
+    store.close()
+
+
+def test_alpha_fails_below_threshold(gate_mod, store_mod, tmp_path):
+    store = store_mod.Store(str(tmp_path / "g.db"))
+    _record(store, _task(store, 1), "A")
+    alpha_summary = {"overall": 0.4, "per_label": {}, "insufficient": []}
+    result = gate_mod.evaluate(store, _schema(min_alpha=0.75), alpha_summary)
+    check = next(item for item in result["checks"] if item["name"] == "G-alpha")
+    assert check["pass"] is False
+    assert result["pass"] is False
+    store.close()
+
+
+def test_single_annotator_alpha_not_applicable(gate_mod, store_mod, tmp_path):
+    """单标注者时 α 不可算，G-alpha 记 not_applicable 且不阻塞（degraded）。"""
+    store = store_mod.Store(str(tmp_path / "h.db"))
+    for idx in range(1, 4):
+        _record(store, _task(store, idx), "A")
+    result = gate_mod.evaluate(store, _schema(), alpha_summary=None)
+    check = next(item for item in result["checks"] if item["name"] == "G-alpha")
+    assert check["applicable"] is False
+    assert check["pass"] is True
+    assert result["degraded"] == "single_annotator"
+    store.close()
+
+
+def test_agree_not_applicable_without_hint(gate_mod, store_mod, tmp_path):
+    store = store_mod.Store(str(tmp_path / "i.db"))
+    task_id = _task(store, 1)
+    store._conn.execute(
+        "UPDATE tasks SET item_json = ? WHERE task_id = ?",
+        (
+            json.dumps(
+                {"item_id": "e1", "source": "29", "text": "x", "context": {"split": "train"}}
+            ),
+            task_id,
+        ),
+    )
+    store._conn.commit()
+    _record(store, task_id, "A")
+    result = gate_mod.evaluate(store, _schema())
+    check = next(item for item in result["checks"] if item["name"] == "G-agree")
+    assert check["applicable"] is False
+    assert check["pass"] is True
+    store.close()
+
+
+# ---------------------------------------------------------------- 导出
+
+
+def _passing_setup(store_mod, tmp_path, split="train"):
+    store = store_mod.Store(str(tmp_path / "out.db"))
+    for idx in range(1, 4):
+        _record(store, _task(store, idx, split=split), "A")
+    return store
+
+
+def test_export_pass_writes_gold_and_manifest(gate_mod, export_mod, store_mod, tmp_path):
+    store = _passing_setup(store_mod, tmp_path)
+    schema = _schema(min_label=2, min_value=1)
+    result = gate_mod.evaluate(store, schema)
+    assert result["pass"] is True
+
+    out = tmp_path / "out"
+    written = export_mod.export(
+        store, schema, "sha256:abcd1234", result, result["gold"], out, today="20261224"
+    )
+    assert written["exit_code"] == 0
+    assert Path(written["gold_path"]).is_file()
+    manifest = json.loads(Path(written["manifest_path"]).read_text(encoding="utf-8"))
+    assert manifest["gate"] == "pass"
+    assert manifest["dataset"]["sample_count"] == 3
+    assert manifest["quality"]["leakage_check"] == "pass"
+    store.close()
+
+
+def test_manifest_matches_contract(gate_mod, export_mod, store_mod, tmp_path):
+    from jsonschema import Draft202012Validator
+
+    store = _passing_setup(store_mod, tmp_path)
+    schema = _schema(min_label=2, min_value=1)
+    result = gate_mod.evaluate(store, schema)
+    out = tmp_path / "out2"
+    written = export_mod.export(
+        store, schema, "sha256:abcd1234", result, result["gold"], out, today="20261224"
+    )
+
+    contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
+    Draft202012Validator(contract).validate(
+        json.loads(Path(written["manifest_path"]).read_text(encoding="utf-8"))
+    )
+    store.close()
+
+
+def test_export_gate_fail_writes_manifest_only(gate_mod, export_mod, store_mod, tmp_path):
+    store = _passing_setup(store_mod, tmp_path, split="test")
+    schema = _schema(min_label=2, min_value=1)
+    result = gate_mod.evaluate(store, schema)
+    assert result["pass"] is False
+
+    out = tmp_path / "out3"
+    written = export_mod.export(
+        store, schema, "sha256:abcd1234", result, result["gold"], out, today="20261224"
+    )
+    assert written["exit_code"] == 3
+    assert written["gold_path"] is None
+    manifest = json.loads(Path(written["manifest_path"]).read_text(encoding="utf-8"))
+    assert manifest["gate"] == "fail"
+    assert manifest["quality"]["leakage_check"] == "fail"
+    assert not list(out.glob("gold-*.jsonl"))
+    store.close()

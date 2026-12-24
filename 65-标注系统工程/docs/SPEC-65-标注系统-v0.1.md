@@ -123,7 +123,9 @@
 
 ### 5.1 LabelSchema（**由 64 定义，65 只读**）
 
-65 **不定义**标签 schema。启动时必须读取 `64-模型训练体系/contracts/label_schema.v1.json`，校验通过才允许生成任务；文件缺失 → 服务拒绝启动（`exit 2`），不提供"临时自建 schema"的降级。
+65 **不定义**标签 schema。启动时必须读取 64 的**生效口径实例** `registry/label_schema_active.json`，并以其 schema 定义 `contracts/label_schema.v1.json` 校验；两者任一缺失 → 服务拒绝启动（`exit 2`），实例不符合 schema → 同样 `exit 2`，不提供"临时自建 schema"的降级。
+
+> 实现澄清（2026-12-24）：64 的 `contracts/label_schema.v1.json` 是 **schema 定义**（`$id`/`properties`），本身不含口径取值；生效口径实例按 64 既有约定落在 `registry/`（台账目录），文件为 `label_schema_active.json`。65 同时读这两个文件，缺一不可。
 
 必需字段（对 64 的接口要求）：
 
@@ -212,7 +214,7 @@
 
 | 段 | 输入 | 处理 | 输出 | 失败行为 |
 |---|---|---|---|---|
-| S1 任务生成 | 64 `label_schema` + 只读样本源 | 分层抽样 + 配额（每标签 ≥200）+ 时间切分 + MinHash 去重 | `annotation.db::tasks` | 配额不足 → `blocked`，不造数据（沿用 64 S1 纪律） |
+| S1 任务生成 | 64 `label_schema` + 只读样本源 | **事件级聚合**（`title` 精确去重，取最早 `ts`）+ 分层配额 + 只取 train 池 + 时间切分校验 | `annotation.db::tasks` | 配额不足 → `blocked`，不造数据（沿用 64 S1 纪律） |
 | S2 标注 | `tasks` | 标注台单条卡片；双盲下发 | `annotation.db::records` | 超时 5 分钟自动存草稿 |
 | S3 双标比对 | A/B 两份 records | 自动算 α 与逐标签一致率 | `annotation.db::agreements` | 任一方缺失 → `pending_pair`，不进统计 |
 | S4 仲裁 | 分歧任务 | 并排对比 + 四选一 | `records(label_source=arbitrated)` | 仲裁人 = 双标人之一 → 拒绝提交 |
@@ -271,7 +273,18 @@ API 路由（白名单，仅本机）：
 | G-quota | **两级**：标签级 `min_samples_per_label ≥ 200` **且** 取值级 `min_samples_per_value ≥ 50`，并覆盖全部取值 | 长尾类补标或标注合并，不导出 |
 | G-leak | 时间切分（train ≤ 2025-06 / test ≥ 2025-07）+ MinHash 去重 + `as_of` 严格 | 有泄漏 → 整批重生成任务 |
 
-**配额自洽算式**（P0 目标 1,500 条）：`event_type` 9–13 个取值 × 50 = 450–650 ≤ 1,500 ✅；标签级 200 × 3 个标签 = 600 ≤ 1,500 ✅。若改成"每取值 200"则需 1,800–2,600 条，与 P0 目标冲突，故不采用。
+**配额自洽算式（2026-12-24 按实测数据重算）**：29 事件样本 21,688 条经 `title` 精确聚合后为 **3,492 个唯一事件**（平均每事件 6.2 个资产变体）；按最早 `ts` 归属，train(<2025-07) **2,036** / test **1,456**。P0 的 1,500 条**全部取自 train 池**，分配：
+
+| event_type | train 池 | P0 配额 | 占池比 | 依据 |
+|---|---|---|---|---|
+| monetary_policy | 1,783 | 1,275 | 71% | 按比例分配的主体 |
+| macro_data | 175 | 175 | 100% | 全取（池仅 175，需保住稀缺类） |
+| fiscal_policy | 78 | 50 | 64% | 取下限 50，满足 `min_samples_per_value` |
+| **合计** | **2,036** | **1,500** | 74% | 每取值均 ≥50 ✅，标签级 1,500 ≥ 200 ✅ |
+
+**test 集（1,456 事件）在 P0 不标注**，仅作为留出集防泄漏：G-leak 校验它未被抽入任务。P1 再补 test 标注。
+
+**标注单位是事件，不是样本**：同一 `title` 的 6.2 个资产变体合并为 1 条任务，`item.context.asset_classes` 列出该事件覆盖的资产类。这是防泄漏的硬口径——按样本切分会让同一新闻同时出现在 train 与 test。
 
 **任务数与标签样本数的换算**：1 条任务承载全部 `mandatory` 标签（当前 3 个），因此 `任务数 = 每个 mandatory 标签的样本数`；`non-mandatory` 标签单独计数，不摊入任务数。前端 M4 的配额列显示的是标签级样本数，不是任务数，两者在 P0 数值相等但语义不同，需在界面上标注清楚。
 
@@ -327,7 +340,7 @@ API 路由（白名单，仅本机）：
 
 | 编号 | 约束 |
 |---|---|
-| C1 | 标签定义唯一源是 `64/contracts/label_schema.v1.json`；**禁止** 65 自建或派生第二套 |
+| C1 | 标签定义唯一源是 `64/contracts/label_schema.v1.json`（schema）+ `64/registry/label_schema_active.json`（生效实例）；**禁止** 65 自建或派生第二套 |
 | C2 | **禁止**写 19 生产库与 29/23/39 任何文件；只读消费 |
 | C3 | `label_source` 必须真实；LLM 结果**禁止**标记为 `human_*` |
 | C4 | 双标必须**盲标**：A/B 互不可见，`blind=true` 时不下发 `objective_hint` |

@@ -9,22 +9,17 @@
       "kind": "categorical",
       "values": [
         "monetary_policy",
-        "fiscal_policy",
-        "regulation",
-        "product",
-        "security",
         "macro_data",
-        "geopolitics",
-        "capital_flow",
+        "fiscal_policy",
         "unknown"
       ],
       "multi": false,
       "mandatory": true,
       "allow_unknown": true,
-      "decision_rule": "按事件的政策/产品/安全/宏观属性判定主类型；一条事件只允许一个主类型，跨类时取对价格传导更直接的一类。",
+      "decision_rule": "按事件主体归属判定：央行/货币当局操作归 monetary_policy；经济数据发布（NFP/CPI/GDP 等）归 macro_data；财政/债务/预算/税收归 fiscal_policy。",
       "boundary_cases": [
-        "监管处罚归 regulation，不归 security（security 仅指安全事件如被盗、漏洞）",
-        "同时含政策表述与数据发布时，以数据发布为 macro_data，政策表述作为 sub_type"
+        "财政与货币联合声明（如财政部与央行协同）按主导工具归口，主导工具不明标 unknown",
+        "债务上限谈判归 fiscal_policy，不归 macro_data"
       ],
       "label_source_allowed": ["human_double", "arbitrated", "rule", "llm_coldstart"]
     },
@@ -35,10 +30,10 @@
       "multi": false,
       "mandatory": true,
       "allow_unknown": true,
-      "decision_rule": "以事件对标的的预期影响方向判定，不看已实现涨跌；无法判断或影响可忽略时标 neutral。",
+      "decision_rule": "以事件对风险资产的预期影响方向判定，不看已实现涨跌；影响可忽略或方向不明时标 neutral。现有数据中 event_polarity 全为 unknown，本标签只接受人工判定。",
       "boundary_cases": [
         "利空出尽后的反弹预期仍按事件本身标 negative",
-        "同一事件对不同标的方向相反时，按任务给定的标的判定"
+        "同一事件对不同资产方向相反时，以 crypto_l1l2 为主标的判定"
       ],
       "label_source_allowed": ["human_double", "arbitrated", "market_outcome", "llm_coldstart"]
     },
@@ -51,10 +46,10 @@
       "allow_unknown": false,
       "unit": "score_1_5",
       "range": { "min": 1, "max": 5 },
-      "decision_rule": "5=全市场级冲击，4=板块级，3=单标的显著，2=单标的轻微，1=可忽略；先判影响范围再判强度。",
+      "decision_rule": "5=全市场级冲击，4=多资产类显著，3=单资产类显著，2=单资产轻微，1=可忽略；先判影响范围再判强度。现有 importance 字段为旧公式产出（仅 >=80 与 40-60 两桶），不得作为本标签的参照。",
       "boundary_cases": [
-        "头部交易所宕机按 5（全市场流动性冲击）",
-        "单一项目方常规公告按 2"
+        "美联储意外加息 50bp 按 5",
+        "单一资产类常规数据发布按 2"
       ],
       "label_source_allowed": ["human_double", "arbitrated", "rule"]
     }
@@ -76,5 +71,5 @@
   "owner": "unknown",
   "review_due": "2026-06-30",
   "created_at": "2026-12-24T00:00:00+08:00",
-  "notes": "示例口径，仅用于契约验收。known_gaps：event_type 的 sub_type 细分未纳入本版；importance 的 5 档定义待与 29/39 的既有 importance 公式对齐。"
+  "notes": "2026-12-24 按实测数据修正：event_type 取值域由臆造的 9 类收敛为真实 3 类 + unknown（29 事件样本 21,688 条中只有 monetary_policy/macro_data/fiscal_policy 三类）。known_gaps：sub_type 长尾严重（easing/tightening 占 87%），P0 不纳入标签集；direction 无自动弱标签可对照。"
 }

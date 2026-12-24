@@ -1,0 +1,14 @@
+{
+  "record_id": "R-20261224-000001",
+  "task_id": "T-20261224-000001",
+  "annotator": "A",
+  "labels": {
+    "event_type": "fiscal_policy",
+    "direction": "neutral",
+    "importance": "3"
+  },
+  "confidence": 0.8,
+  "elapsed_ms": 12400,
+  "label_source": "human_double",
+  "created_at": "2026-12-24T10:01:00+08:00"
+}

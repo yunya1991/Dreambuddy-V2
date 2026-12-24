@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dreambuddy.local/contracts/label_manifest.v1.json",
+  "title": "LabelManifest v1",
+  "description": "65 域金标数据血缘契约：这份 gold 集由哪版标签口径、哪个快照、什么质量水平产出。统计量口径为 Krippendorff's α（非 Cohen's κ）；配额为两级（标签级 + 取值级）。gate=fail 时只写 manifest，不写 gold。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "manifest_id",
+    "schema_id",
+    "schema_version",
+    "schema_hash",
+    "dataset",
+    "quality",
+    "gate",
+    "rejected_sources",
+    "created_at"
+  ],
+  "properties": {
+    "manifest_id": {
+      "type": "string",
+      "pattern": "^LM-[0-9]{8}-[0-9]{2}$"
+    },
+    "schema_id": { "type": "string", "minLength": 3 },
+    "schema_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "schema_hash": {
+      "description": "64 label_schema 文件内容哈希，保证口径可追溯。",
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{8,64}$"
+    },
+    "dataset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dataset_id", "sample_count", "snapshot_hash", "time_range"],
+      "properties": {
+        "dataset_id": { "type": "string", "minLength": 1 },
+        "sample_count": { "type": "integer", "minimum": 0 },
+        "snapshot_hash": {
+          "description": "样本快照内容哈希，保证训练集可复算。",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{8,64}$"
+        },
+        "time_range": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["start", "end", "boundary"],
+          "properties": {
+            "start": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+            "end": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+            "boundary": { "enum": ["inclusive", "exclusive-start"] }
+          }
+        }
+      }
+    },
+    "quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "alpha",
+        "agreement_vs_auto",
+        "per_label_counts",
+        "per_value_counts",
+        "leakage_check",
+        "dedup_removed"
+      ],
+      "properties": {
+        "alpha": {
+          "description": "Krippendorff's α（nominal，支持多标注者与 missing）。不是 Cohen's κ。",
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "agreement_vs_auto": {
+          "description": "自动/存量弱标签与金标的一致率，0–1。",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "per_label_counts": {
+          "description": "标签级有效样本数：标签名 → 条数。用于 G-quota 的标签级门槛。",
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        },
+        "per_value_counts": {
+          "description": "取值级有效样本数：标签名 → {取值 → 条数}。用于 G-quota 的取值级门槛。",
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "leakage_check": {
+          "description": "时间切分与事件级去重检查结果。fail 时整批不许导出。",
+          "enum": ["pass", "fail"]
+        },
+        "dedup_removed": {
+          "description": "MinHash 去重移除的样本数，单位条。",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "gate": {
+      "description": "四条门禁总体结论。fail 时 export 只写 manifest，不写 gold，CLI 退出码 3。",
+      "enum": ["pass", "fail"]
+    },
+    "rejected_sources": {
+      "description": "被拒来源清单。每个来源必须写原因，禁止静默丢弃。",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source", "reason"],
+        "properties": {
+          "source": { "type": "string", "minLength": 3 },
+          "reason": { "type": "string", "minLength": 4 },
+          "measured_agreement": {
+            "description": "实测一致率，若因不达标被拒则必须填。",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        }
+      }
+    },
+    "degraded": {
+      "description": "降级标记，如单源抽样 single_source；无降级不写。",
+      "type": "string",
+      "minLength": 1
+    },
+    "created_at": { "type": "string", "minLength": 10 }
+  }
+}

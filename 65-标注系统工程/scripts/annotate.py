@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""65 标注台 CLI：init / gen / serve / status。
+
+用法：
+    python3 65-标注系统工程/scripts/annotate.py init
+    python3 65-标注系统工程/scripts/annotate.py gen --quota 1500
+    python3 65-标注系统工程/scripts/annotate.py serve --port 8098
+    python3 65-标注系统工程/scripts/annotate.py status
+
+退出码：0 成功 / 1 输入错误 / 2 口径缺失或非法 / 3 配额门禁失败
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import sys
+from collections import Counter
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parents[1]
+DEFAULT_DB = BASE / "runtime" / "annotation.db"
+
+
+def _load(name: str, rel: str):
+    spec = importlib.util.spec_from_file_location(name, BASE / rel)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _open(db_path: Path):
+    store_mod = _load("db65_store_cli", "core/store.py")
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    return store_mod, store_mod.Store(str(db_path))
+
+
+def cmd_init(args) -> int:
+    store_mod, store = _open(Path(args.db))
+    print(f"[init] 库就绪: {args.db}")
+    print(f"[init] 表: {sorted(store.table_names())}")
+    print(f"[init] journal_mode: {store.journal_mode()}")
+    store.close()
+    return 0
+
+
+def cmd_gen(args) -> int:
+    guard = _load("db65_guard_cli", "core/schema_guard.py")
+    sampler = _load("db65_sampler_cli", "core/sampler.py")
+    taskgen = _load("db65_taskgen_cli", "core/taskgen.py")
+
+    try:
+        schema, digest = guard.load_label_schema()
+    except (guard.SchemaMissing, guard.SchemaInvalid) as exc:
+        print(f"[gen] 口径不可用: {exc}", file=sys.stderr)
+        return 2
+
+    events = sampler.aggregate()
+    train = sampler.filter_split(events, "train")
+    print(f"[gen] 事件 {len(events)}  train {len(train)}  test {len(events) - len(train)}")
+    print(f"[gen] 口径 {schema['schema_id']} v{schema['schema_version']}  {digest[:20]}…")
+
+    result = taskgen.build_tasks(events, schema, quota_total=args.quota, today=args.today)
+    if result["blocked"]:
+        print("[gen] 门禁未过，不生成任务：", file=sys.stderr)
+        for reason in result["reasons"]:
+            print(f"  - {reason}", file=sys.stderr)
+        return 3
+
+    store_mod, store = _open(Path(args.db))
+    existing = store.list_tasks(limit=10000)
+    if existing and not args.force:
+        print(
+            f"[gen] 库中已有 {len(existing)} 条任务，未重复写入（加 --force 可强制追加）",
+            file=sys.stderr,
+        )
+        store.close()
+        return 1
+
+    for task in result["tasks"]:
+        try:
+            store.create_task(task)
+        except Exception as exc:  # 主键冲突说明已生成过
+            print(f"[gen] 跳过已存在任务 {task['task_id']}: {exc}", file=sys.stderr)
+
+    print(f"[gen] 写入任务 {len(result['tasks'])} 条  shortfall={result['shortfall']}")
+    print(f"[gen] 配额分配: {result['allocation']}")
+    print(f"[gen] train 池: {result['pool']}")
+    store.close()
+    return 0
+
+
+def cmd_audit(args) -> int:
+    guard = _load("db65_guard_audit", "core/schema_guard.py")
+    agree = _load("db65_agree_audit", "core/agree.py")
+    gate = _load("db65_gate_audit", "core/gate.py")
+
+    try:
+        schema, digest = guard.load_label_schema()
+    except (guard.SchemaMissing, guard.SchemaInvalid) as exc:
+        print(f"[audit] 口径不可用: {exc}", file=sys.stderr)
+        return 2
+
+    _, store = _open(Path(args.db))
+    label_names = [label["name"] for label in schema["labels"]]
+    summary = agree.summarize(store, label_names)
+    result = gate.evaluate(store, schema, summary)
+
+    print(f"[audit] 口径 {schema['schema_id']} v{schema['schema_version']}  {digest[:20]}…")
+    print(
+        f"[audit] 任务 {summary['n_units']}  多标注任务 {summary['n_multi_annotator_units']}  记录 {summary['n_records']}"
+    )
+    print("[audit] α:")
+    for label, value in summary["per_label"].items():
+        shown = "不可算" if value is None else f"{value:.3f}"
+        print(f"  {label:<14}{shown}")
+    if summary["insufficient"]:
+        print(f"[audit] 不可算标签: {', '.join(summary['insufficient'])}")
+    print(f"[audit] 金标条数 {result['gold_count']}  未入金标 {len(result['skipped'])}")
+    print("[audit] 门禁:")
+    for check in result["checks"]:
+        flag = "PASS" if check["pass"] else "FAIL"
+        if not check["applicable"]:
+            flag = "N/A "
+        print(f"  [{flag}] {check['name']:<9} {check['detail']}")
+    print(f"[audit] 总判定: {'PASS' if result['pass'] else 'FAIL'}")
+    store.close()
+    return 0
+
+
+def cmd_export(args) -> int:
+    guard = _load("db65_guard_export", "core/schema_guard.py")
+    agree = _load("db65_agree_export", "core/agree.py")
+    gate = _load("db65_gate_export", "core/gate.py")
+    exporter = _load("db65_export_export", "core/export.py")
+
+    try:
+        schema, digest = guard.load_label_schema()
+    except (guard.SchemaMissing, guard.SchemaInvalid) as exc:
+        print(f"[export] 口径不可用: {exc}", file=sys.stderr)
+        return 2
+
+    _, store = _open(Path(args.db))
+    summary = agree.summarize(store, [label["name"] for label in schema["labels"]])
+    result = gate.evaluate(store, schema, summary)
+    written = exporter.export(
+        store,
+        schema,
+        digest,
+        result,
+        result["gold"],
+        args.out,
+        dataset_id=args.dataset_id,
+    )
+
+    print(f"[export] 金标 {result['gold_count']} 条  门禁 {'PASS' if result['pass'] else 'FAIL'}")
+    if written["gold_path"]:
+        print(f"[export] gold: {written['gold_path']}")
+    else:
+        print("[export] 门禁未过，仅写 manifest，不产出 gold", file=sys.stderr)
+    print(f"[export] manifest: {written['manifest_path']}")
+    store.close()
+    return int(written["exit_code"])
+
+
+def cmd_status(args) -> int:
+    store_mod, store = _open(Path(args.db))
+    tasks = store.list_tasks(limit=100000)
+    if not tasks:
+        print("[status] 库中暂无任务，先执行 gen")
+        store.close()
+        return 0
+    by_status = Counter(task["status"] for task in tasks)
+    print(f"[status] 任务总数 {len(tasks)}")
+    for status, count in sorted(by_status.items()):
+        print(f"  {status}: {count}")
+    for annotator in ("A", "B", "C", "D"):
+        stats = store.stats_for_annotator(annotator)
+        if stats["total"]:
+            print(
+                f"  {annotator}: 指派 {stats['total']}  已完成 {stats['done']}  "
+                f"平均耗时 {stats['avg_elapsed_ms'] / 1000:.1f}s"
+            )
+    store.close()
+    return 0
+
+
+def cmd_serve(args) -> int:
+    api_mod = _load("db65_api_cli", "api/server.py")
+    db_path = Path(args.db)
+    try:
+        _, store = _open(db_path)
+        store.close()
+    except Exception as exc:
+        print(f"[serve] 无法打开库: {exc}", file=sys.stderr)
+        return 2
+    try:
+        app = api_mod.create_app(db_path=str(db_path))
+    except Exception as exc:
+        print(f"[serve] 口径不可用，拒绝启动（exit 2）: {exc}", file=sys.stderr)
+        return 2
+
+    import uvicorn
+
+    print(f"[serve] http://127.0.0.1:{args.port}  库: {db_path}")
+    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="65 标注台")
+    parser.add_argument("--db", default=str(DEFAULT_DB), help="SQLite 路径")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("init", help="初始化库").set_defaults(func=cmd_init)
+
+    gen = sub.add_parser("gen", help="生成标注任务")
+    gen.add_argument("--quota", type=int, default=1500)
+    gen.add_argument("--today", default="20261224")
+    gen.add_argument("--force", action="store_true")
+    gen.set_defaults(func=cmd_gen)
+
+    serve = sub.add_parser("serve", help="启动标注台")
+    serve.add_argument("--port", type=int, default=8098)
+    serve.set_defaults(func=cmd_serve)
+
+    sub.add_parser("status", help="查看进度").set_defaults(func=cmd_status)
+    sub.add_parser("audit", help="一致性 + 门禁体检").set_defaults(func=cmd_audit)
+
+    exp = sub.add_parser("export", help="过门禁并导出 gold")
+    exp.add_argument("--out", default=str(BASE / "out"))
+    exp.add_argument("--dataset-id", default="gold_news_event")
+    exp.set_defaults(func=cmd_export)
+
+    args = parser.parse_args()
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

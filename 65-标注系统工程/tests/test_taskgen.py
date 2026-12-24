@@ -1,0 +1,173 @@
+"""T3 RED — 事件级聚合与配额生成验收用例（先红后绿）。
+
+口径来源：SPEC-65 §9 配额算式（2026-12-24 实测重算）+ C7（配额不足不造数据）。
+关键约束：标注单位是**事件**（title 聚合），不是「事件 × 资产」样本。
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+
+def _rec(title, event_type, ts, asset="crypto_l1l2", event_id="311248", ret24=0.01):
+    return {
+        "event_id": event_id,
+        "title": title,
+        "event_type": event_type,
+        "sub_type": "easing",
+        "ts": ts,
+        "asset_class": asset,
+        "forward_return_24h": ret24,
+        "market_direction": 0,
+    }
+
+
+@pytest.fixture()
+def mini_jsonl(tmp_path):
+    rows = [
+        _rec("A事件", "monetary_policy", "2024-01-01T00:00:00", "crypto_l1l2", "e1"),
+        _rec("A事件", "monetary_policy", "2024-01-01T00:00:00", "us_index", "e1"),
+        _rec("A事件", "monetary_policy", "2024-01-02T00:00:00", "fx", "e1"),
+        _rec("B事件", "macro_data", "2025-08-01T00:00:00", "crypto_l1l2", "e2"),
+        _rec("C事件", "fiscal_policy", "2024-03-01T00:00:00", "energy", "e3"),
+    ]
+    path = tmp_path / "samples.jsonl"
+    path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
+    return path
+
+
+# ---------------------------------------------------------------- 事件级聚合
+
+
+def test_aggregate_merges_same_title(sampler_mod, mini_jsonl):
+    events = sampler_mod.aggregate(mini_jsonl)
+    assert len(events) == 3, "同 title 的三条样本必须合并为一个事件"
+    a = next(e for e in events if e.title == "A事件")
+    assert set(a.asset_classes) == {"crypto_l1l2", "us_index", "fx"}
+    assert a.sample_count == 3
+
+
+def test_aggregate_keeps_earliest_ts(sampler_mod, mini_jsonl):
+    events = sampler_mod.aggregate(mini_jsonl)
+    a = next(e for e in events if e.title == "A事件")
+    assert a.ts == "2024-01-01T00:00:00", "跨期事件必须以最早 ts 归属，否则泄漏到 test"
+
+
+def test_split_boundary(sampler_mod, mini_jsonl):
+    events = sampler_mod.aggregate(mini_jsonl)
+    a = next(e for e in events if e.title == "A事件")
+    b = next(e for e in events if e.title == "B事件")
+    assert sampler_mod.split_of(a) == "train"
+    assert sampler_mod.split_of(b) == "test"
+
+
+# ---------------------------------------------------------------- 配额生成
+
+
+def test_tasks_match_contract(taskgen_mod, sampler_mod, mini_jsonl, schema_guard_mod):
+    from pathlib import Path
+
+    from jsonschema import Draft202012Validator
+
+    schema, _ = schema_guard_mod.load_label_schema()
+    events = sampler_mod.aggregate(mini_jsonl)
+    result = taskgen_mod.build_tasks(
+        events, schema, quota_total=2, today="20261224", min_per_value=1
+    )
+
+    contract_path = Path(__file__).resolve().parents[1] / "contracts" / "annotation_task.v1.json"
+    validator = Draft202012Validator(json.loads(contract_path.read_text(encoding="utf-8")))
+    for task in result["tasks"]:
+        validator.validate(task)
+
+
+def test_total_equals_quota(taskgen_mod, sampler_mod, mini_jsonl, schema_guard_mod):
+    schema, _ = schema_guard_mod.load_label_schema()
+    events = sampler_mod.aggregate(mini_jsonl)
+    result = taskgen_mod.build_tasks(
+        events, schema, quota_total=2, today="20261224", min_per_value=1
+    )
+    assert len(result["tasks"]) == 2
+    assert result["blocked"] is False
+
+
+def test_only_train_split_selected(taskgen_mod, sampler_mod, mini_jsonl, schema_guard_mod):
+    schema, _ = schema_guard_mod.load_label_schema()
+    events = sampler_mod.aggregate(mini_jsonl)
+    result = taskgen_mod.build_tasks(
+        events, schema, quota_total=2, today="20261224", min_per_value=1
+    )
+    titles = {t["item"]["text"] for t in result["tasks"]}
+    assert "B事件" not in titles, "test 集事件不得进入 P0 任务"
+
+
+def test_blocked_when_pool_below_min_per_value(
+    taskgen_mod, sampler_mod, mini_jsonl, schema_guard_mod
+):
+    """fiscal_policy train 只有 1 条 < 50，必须 blocked 且不造数据。"""
+    schema, _ = schema_guard_mod.load_label_schema()
+    events = sampler_mod.aggregate(mini_jsonl)
+    result = taskgen_mod.build_tasks(
+        events, schema, quota_total=2, today="20261224", min_per_value=50
+    )
+    assert result["blocked"] is True
+    assert result["tasks"] == []
+    assert any("fiscal_policy" in item for item in result["reasons"])
+
+
+def test_allocation_is_deterministic(taskgen_mod, sampler_mod, tmp_path, schema_guard_mod):
+    rows = [
+        _rec(
+            f"事件{i}",
+            "monetary_policy",
+            f"2024-01-{(i % 28) + 1:02d}T00:00:00",
+            "crypto_l1l2",
+            f"e{i}",
+        )
+        for i in range(120)
+    ]
+    path = tmp_path / "many.jsonl"
+    path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
+
+    schema, _ = schema_guard_mod.load_label_schema()
+    events = sampler_mod.aggregate(path)
+    r1 = taskgen_mod.build_tasks(events, schema, quota_total=60, today="20261224", min_per_value=1)
+    r2 = taskgen_mod.build_tasks(events, schema, quota_total=60, today="20261224", min_per_value=1)
+    assert r1["blocked"] is False
+    assert [t["item"]["text"] for t in r1["tasks"]] == [t["item"]["text"] for t in r2["tasks"]]
+
+
+def test_quota_never_exceeds_pool(taskgen_mod, sampler_mod, tmp_path, schema_guard_mod):
+    rows = [
+        _rec(
+            f"事件{i}",
+            "monetary_policy",
+            f"2024-01-{(i % 28) + 1:02d}T00:00:00",
+            "crypto_l1l2",
+            f"e{i}",
+        )
+        for i in range(80)
+    ]
+    path = tmp_path / "eighty.jsonl"
+    path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
+    schema, _ = schema_guard_mod.load_label_schema()
+    events = sampler_mod.aggregate(path)
+    result = taskgen_mod.build_tasks(
+        events, schema, quota_total=500, today="20261224", min_per_value=1
+    )
+    assert result["blocked"] is False
+    assert len(result["tasks"]) == 80, "池只有 80 时不得虚报 500 条任务"
+    assert result["shortfall"] == 420
+
+
+def test_objective_hint_uses_ratio_unit(taskgen_mod, sampler_mod, mini_jsonl, schema_guard_mod):
+    schema, _ = schema_guard_mod.load_label_schema()
+    events = sampler_mod.aggregate(mini_jsonl)
+    result = taskgen_mod.build_tasks(
+        events, schema, quota_total=2, today="20261224", min_per_value=1
+    )
+    hint = result["tasks"][0]["item"]["objective_hint"]
+    assert hint["unit"] == "ratio"
+    assert "forward_return_24h" in hint

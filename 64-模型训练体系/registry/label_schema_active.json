@@ -1,0 +1,75 @@
+{
+  "schema_id": "news_event_v1",
+  "schema_version": "1.0.0",
+  "domain": "29",
+  "task_type": "classification",
+  "labels": [
+    {
+      "name": "event_type",
+      "kind": "categorical",
+      "values": [
+        "monetary_policy",
+        "macro_data",
+        "fiscal_policy",
+        "unknown"
+      ],
+      "multi": false,
+      "mandatory": true,
+      "allow_unknown": true,
+      "decision_rule": "按事件主体归属判定：央行/货币当局操作归 monetary_policy；经济数据发布（NFP/CPI/GDP 等）归 macro_data；财政/债务/预算/税收归 fiscal_policy。",
+      "boundary_cases": [
+        "财政与货币联合声明（如财政部与央行协同）按主导工具归口，主导工具不明标 unknown",
+        "债务上限谈判归 fiscal_policy，不归 macro_data"
+      ],
+      "label_source_allowed": ["human_double", "arbitrated", "rule", "llm_coldstart"]
+    },
+    {
+      "name": "direction",
+      "kind": "categorical",
+      "values": ["positive", "negative", "neutral"],
+      "multi": false,
+      "mandatory": true,
+      "allow_unknown": true,
+      "decision_rule": "以事件对风险资产的预期影响方向判定，不看已实现涨跌；影响可忽略或方向不明时标 neutral。现有数据中 event_polarity 全为 unknown，本标签只接受人工判定。",
+      "boundary_cases": [
+        "利空出尽后的反弹预期仍按事件本身标 negative",
+        "同一事件对不同资产方向相反时，以 crypto_l1l2 为主标的判定"
+      ],
+      "label_source_allowed": ["human_double", "arbitrated", "market_outcome", "llm_coldstart"]
+    },
+    {
+      "name": "importance",
+      "kind": "ordinal",
+      "values": ["1", "2", "3", "4", "5"],
+      "multi": false,
+      "mandatory": true,
+      "allow_unknown": false,
+      "unit": "score_1_5",
+      "range": { "min": 1, "max": 5 },
+      "decision_rule": "5=全市场级冲击，4=多资产类显著，3=单资产类显著，2=单资产轻微，1=可忽略；先判影响范围再判强度。现有 importance 字段为旧公式产出（仅 >=80 与 40-60 两桶），不得作为本标签的参照。",
+      "boundary_cases": [
+        "美联储意外加息 50bp 按 5",
+        "单一资产类常规数据发布按 2"
+      ],
+      "label_source_allowed": ["human_double", "arbitrated", "rule"]
+    }
+  ],
+  "units": {
+    "forward_return_4h": "ratio",
+    "forward_return_24h": "ratio",
+    "importance": "score_1_5"
+  },
+  "as_of_policy": "strict",
+  "quality_gate": {
+    "min_alpha": 0.75,
+    "min_agreement_vs_auto": 0.85,
+    "min_samples_per_label": 200,
+    "min_samples_per_value": 50,
+    "leakage_policy": "time_split_strict"
+  },
+  "source_preference": ["29.event_samples", "39.semantic_events"],
+  "owner": "unknown",
+  "review_due": "2026-06-30",
+  "created_at": "2026-12-24T00:00:00+08:00",
+  "notes": "2026-12-24 按实测数据修正：event_type 取值域由臆造的 9 类收敛为真实 3 类 + unknown（29 事件样本 21,688 条中只有 monetary_policy/macro_data/fiscal_policy 三类）。known_gaps：sub_type 长尾严重（easing/tightening 占 87%），P0 不纳入标签集；direction 无自动弱标签可对照。"
+}

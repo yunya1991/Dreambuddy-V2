@@ -1,0 +1,61 @@
+{
+  "manifest_id": "LM-20261224-01",
+  "schema_id": "news_event_v1",
+  "schema_version": "1.0.0",
+  "schema_hash": "sha256:9f2c1b7e4d5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c",
+  "dataset": {
+    "dataset_id": "gold_news_event_1500",
+    "sample_count": 1500,
+    "snapshot_hash": "sha256:1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b",
+    "time_range": {
+      "start": "2023-01-01",
+      "end": "2025-06-30",
+      "boundary": "exclusive-start"
+    }
+  },
+  "quality": {
+    "alpha": 0.81,
+    "agreement_vs_auto": 0.87,
+    "per_label_counts": {
+      "event_type": 1500,
+      "direction": 1500,
+      "importance": 1500
+    },
+    "per_value_counts": {
+      "event_type": {
+        "monetary_policy": 210,
+        "fiscal_policy": 96,
+        "regulation": 305,
+        "product": 188,
+        "security": 72,
+        "macro_data": 264,
+        "geopolitics": 141,
+        "capital_flow": 58,
+        "unknown": 166
+      },
+      "direction": {
+        "positive": 611,
+        "negative": 548,
+        "neutral": 341
+      },
+      "importance": {
+        "1": 302,
+        "2": 468,
+        "3": 455,
+        "4": 219,
+        "5": 56
+      }
+    },
+    "leakage_check": "pass",
+    "dedup_removed": 37
+  },
+  "gate": "pass",
+  "rejected_sources": [
+    {
+      "source": "39.semantic_events",
+      "reason": "finbert 弱标签与金标一致率未达 0.85 门槛，不得进入训练集",
+      "measured_agreement": 0.78
+    }
+  ],
+  "created_at": "2026-12-24T18:00:00+08:00"
+}

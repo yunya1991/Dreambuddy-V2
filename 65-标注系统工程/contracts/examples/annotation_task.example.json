@@ -1,0 +1,25 @@
+{
+  "task_id": "T-20261224-000001",
+  "schema_id": "news_event_v1",
+  "schema_version": "1.0.0",
+  "item": {
+    "item_id": "311248",
+    "source": "29.event_samples",
+    "text": "MakerDAO发布新提议，以提高Compound D3M债务上限",
+    "context": {
+      "symbol": "MACRO",
+      "as_of": "2023-01-29T00:53:34+00:00",
+      "event_type_hint": "fiscal_policy",
+      "importance_hint": 40.0
+    },
+    "objective_hint": {
+      "forward_return_4h": 0.005016,
+      "forward_return_24h": 0.027624,
+      "unit": "ratio"
+    }
+  },
+  "assignments": ["A", "B"],
+  "blind": true,
+  "status": "pending",
+  "created_at": "2026-12-24T10:00:00+08:00"
+}

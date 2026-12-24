@@ -15,7 +15,7 @@ flowchart LR
 
   subgraph COL["采集（producer: 65 core）"]
     C1["taskgen<br/>分层抽样 + 配额"]
-    C2["sampler<br/>MinHash 去重 + 时间切分"]
+    C2["sampler<br/>事件级聚合：title 精确去重<br/>取最早 ts 定 train/test"]
     C3["schema 校验器<br/>启动即校验"]
   end
 
@@ -128,7 +128,7 @@ flowchart LR
 
 29 与 39 存在**事件重叠**（同一新闻可能两边都有）。处理口径：
 
-1. 以 `event_id` / `cluster_id` 做交叉去重，优先保留 29（有 `forward_return` 客观对照）；
+1. 以 `title` 做**事件级精确聚合**（实测 21,688 样本 → 3,492 事件），取最早 `ts` 决定 train/test 归属；跨源按 `event_id`/`cluster_id` 交叉去重，优先保留 29（有 `forward_return` 客观对照）；
 2. 39 独有的事件（`cluster_id` 不在 29 中）作为补充样本，`source=39.semantic_events`；
 3. 重叠样本在 M4 看板单列"双源重叠率"，不静默合并。
 

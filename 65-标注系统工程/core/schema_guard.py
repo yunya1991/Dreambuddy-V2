@@ -1,0 +1,162 @@
+"""65 标注系统 · 标签口径守卫。
+
+职责：只读加载 64 域的 `label_schema.v1.json`，做三件事：
+1. 文件缺失 → SchemaMissing（CLI 映射 exit 2，**不降级自建**，防第二套口径）；
+2. 结构/类型非法 → SchemaInvalid（同样 exit 2）；
+3. 对外暴露 gate 门槛、标签名/取值域与标注值校验。
+
+禁止：本模块不得定义任何标签取值域，也不得缓存落盘——口径唯一来源是 64 契约。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import ValidationError
+
+# core/schema_guard.py → parents[2] 是仓库根
+REPO_ROOT = Path(__file__).resolve().parents[2]
+# 生效口径实例（64 registry，允许写台账）
+DEFAULT_INSTANCE = REPO_ROOT / "64-模型训练体系" / "registry" / "label_schema_active.json"
+# 口径 schema 定义（64 contracts，只读）
+DEFAULT_SCHEMA = REPO_ROOT / "64-模型训练体系" / "contracts" / "label_schema.v1.json"
+
+REQUIRED_TOP = {
+    "schema_id",
+    "schema_version",
+    "domain",
+    "task_type",
+    "labels",
+    "as_of_policy",
+    "quality_gate",
+    "owner",
+    "created_at",
+}
+
+REQUIRED_GATE = {
+    "min_alpha",
+    "min_agreement_vs_auto",
+    "min_samples_per_label",
+    "min_samples_per_value",
+    "leakage_policy",
+}
+
+
+class SchemaMissing(Exception):
+    """64 契约缺失。CLI 必须映射为 exit 2，不得回退到内置默认口径。"""
+
+
+class SchemaInvalid(Exception):
+    """64 契约存在但结构/类型非法。"""
+
+
+def _digest(payload: dict[str, Any]) -> str:
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def load_label_schema(
+    path: str | Path | None = None, schema_path: str | Path | None = None
+) -> tuple[dict[str, Any], str]:
+    """加载并校验生效标签口径实例，返回 (payload, schema_hash)。
+
+    两文件分工：
+    - instance（默认 64/registry/label_schema_active.json）：当前生效的标签口径；
+    - schema（默认 64/contracts/label_schema.v1.json）：口径的 schema 定义。
+    任一缺失即 SchemaMissing；实例不符合 schema 即 SchemaInvalid。
+    """
+    instance_path = Path(path) if path is not None else DEFAULT_INSTANCE
+    contract_path = Path(schema_path) if schema_path is not None else DEFAULT_SCHEMA
+
+    if not contract_path.is_file():
+        raise SchemaMissing(f"未找到 64 标签口径 schema: {contract_path}")
+    if not instance_path.is_file():
+        raise SchemaMissing(
+            f"未找到 64 生效标签口径: {instance_path}；65 不提供自建 schema 的降级路径"
+        )
+
+    try:
+        payload = json.loads(instance_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise SchemaInvalid(f"生效口径不是合法 JSON: {instance_path} ({exc})") from exc
+
+    if not isinstance(payload, dict):
+        raise SchemaInvalid(f"生效口径顶层必须是 object: {instance_path}")
+
+    missing_top = REQUIRED_TOP - set(payload)
+    if missing_top:
+        raise SchemaInvalid(f"生效口径缺顶层字段: {sorted(missing_top)}")
+
+    gate = payload.get("quality_gate")
+    if not isinstance(gate, dict):
+        raise SchemaInvalid("quality_gate 必须是 object")
+    missing_gate = REQUIRED_GATE - set(gate)
+    if missing_gate:
+        raise SchemaInvalid(f"quality_gate 缺字段（口径未按评审更新）: {sorted(missing_gate)}")
+
+    # 用 64 契约（schema 定义）校验实例，覆盖类型、枚举与 numeric/ordinal 的 unit 条件必填
+    try:
+        schema_def = json.loads(contract_path.read_text(encoding="utf-8"))
+        Draft202012Validator(schema_def).validate(payload)
+    except json.JSONDecodeError as exc:
+        raise SchemaInvalid(f"契约 schema 不是合法 JSON: {contract_path} ({exc})") from exc
+    except ValidationError as exc:
+        raise SchemaInvalid(f"生效口径不符合契约 schema: {exc.message}") from exc
+
+    return payload, _digest(payload)
+
+
+def gate_params(schema: dict[str, Any]) -> dict[str, Any]:
+    """导出质量门槛，供 gate 模块直接消费（禁止调用方硬编码阈值）。"""
+    return dict(schema["quality_gate"])
+
+
+def label_names(schema: dict[str, Any]) -> list[str]:
+    return [item["name"] for item in schema["labels"]]
+
+
+def label_values(schema: dict[str, Any]) -> dict[str, set[str]]:
+    return {item["name"]: set(item["values"]) for item in schema["labels"]}
+
+
+def _label_index(schema: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {item["name"]: item for item in schema["labels"]}
+
+
+def validate_labels(schema: dict[str, Any], labels: dict[str, Any]) -> list[str]:
+    """校验一组标注值是否合法，返回错误列表（空列表表示通过）。"""
+    index = _label_index(schema)
+    errors: list[str] = []
+
+    for name, spec in index.items():
+        if spec.get("mandatory") and name not in labels:
+            errors.append(f"缺少必填标签: {name}")
+
+    for name, value in labels.items():
+        spec = index.get(name)
+        if spec is None:
+            errors.append(f"未在 64 契约中定义的标签: {name}")
+            continue
+
+        allowed = set(spec["values"])
+        if spec.get("multi"):
+            if not isinstance(value, list):
+                errors.append(f"{name} 多选标签必须是数组")
+                continue
+            for one in value:
+                if one not in allowed:
+                    errors.append(f"{name} 取值非法: {one}")
+        else:
+            if isinstance(value, list):
+                errors.append(f"{name} 单选标签不允许数组")
+                continue
+            if value not in allowed:
+                errors.append(f"{name} 取值非法: {value}")
+            if value in {"unknown", "abstain"} and not spec.get("allow_unknown"):
+                errors.append(f"{name} 不允许取 unknown/abstain")
+
+    return errors
