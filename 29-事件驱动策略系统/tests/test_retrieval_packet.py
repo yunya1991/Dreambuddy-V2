@@ -139,6 +139,8 @@ def test_text_evidence_body_layering(tmp_path):
     assert hits[1]["body_available"] is False
     assert hits[1]["body"] is None
     assert hits[1]["body_status"] == "no_body_source"
+    # AC-9：报告可按 body_available 拆两行
+    assert packet["text_evidence"]["bodies_available"] == 1
 
 
 def test_text_search_unavailable_degrades_without_scan():

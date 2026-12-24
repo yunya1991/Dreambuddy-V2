@@ -249,6 +249,7 @@ def _text_evidence(
         "top_k": top_k,
         "hits": hits,
         "n": len(hits),
+        "bodies_available": sum(1 for hit in hits if hit["body_available"]),
         "degraded": sorted(set(got.get("degraded") or [])),
     }
 

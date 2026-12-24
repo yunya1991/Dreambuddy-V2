@@ -129,6 +129,38 @@ def test_frame_dim_keys_and_byte_stability(tmp_path):
     assert json.dumps(first, sort_keys=True) == json.dumps(second, sort_keys=True)
 
 
+def test_same_day_events_share_frame_id_and_cache(tmp_path):
+    """AC-7：同一事件日（UTC+8）20 个时点 → 同一 frame_id，且第二次命中缓存。"""
+    _make_panel(tmp_path)
+    service = _service(tmp_path)
+    cn = timezone(timedelta(hours=8))
+    day = datetime(2026, 12, 1, tzinfo=cn)
+    frame_ids = set()
+    last = None
+    for hour in range(20):
+        last = build_asset_frame(
+            "BTC",
+            day + timedelta(hours=hour),
+            bucket="crypto",
+            service=service,
+            cache_dir=tmp_path / "frames",
+        )
+        frame_ids.add(last["frame_id"])
+    assert frame_ids == {"BTC@2026-12-01"}
+    assert last is not None and last["lineage"]["cache_hit"] is True
+
+
+def test_leader_layer_within_row_budget():
+    """AC-6：龙头层（每桶 1 个 leader）行数 ÷ 理论全量 ≤ 0.15。"""
+    import asset_classes
+
+    classes = asset_classes.ASSET_CLASSES
+    total = sum(len(info.get("members") or {}) for info in classes.values())
+    leaders = sum(1 for info in classes.values() if info.get("leader"))
+    assert total > 0
+    assert leaders / total <= 0.15
+
+
 def test_future_rows_are_truncated_and_do_not_change_output(tmp_path):
     db = _make_panel(tmp_path)
     service = _service(tmp_path)

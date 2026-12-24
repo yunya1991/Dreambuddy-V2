@@ -139,6 +139,7 @@ def main(argv: list[str] | None = None) -> int:
                 "n_pool": packet["analog"]["n_pool"],
                 "baseline": packet["analog"]["baseline"],
                 "text_hits": packet["text_evidence"]["n"],
+                "bodies_available": packet["text_evidence"].get("bodies_available", 0),
                 "frames": packet["asset_frames"]["n"],
                 "degraded": packet["degraded"],
             }
@@ -151,6 +152,11 @@ def main(argv: list[str] | None = None) -> int:
         "n_failed": len(failures),
         "failures": failures,
         "degraded_counts": dict(sorted(degraded_counts.items())),
+        # AC-9：正文分层可报告（有正文 / 无正文 两行）
+        "text_body_split": {
+            "with_body": sum(1 for item in built if item["bodies_available"] > 0),
+            "without_body": sum(1 for item in built if item["bodies_available"] == 0),
+        },
         "out_dir": str(args.out_dir or default_packet_dir()),
     }
     print(json.dumps(report, ensure_ascii=False))
