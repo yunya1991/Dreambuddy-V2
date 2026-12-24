@@ -1,14 +1,19 @@
-"""llm_client 单测：provider 解析、降级语义、超时与空回复。"""
+"""llm_client 单测：provider 解析、降级语义、超时与空回复、本机 MLX 分支。"""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
-from event_driven.llm_client import LLMClient, is_available, resolve_provider
+from event_driven.llm_client import LLMClient, cached_mlx_model, is_available, resolve_provider
 
 _KEYS = (
     "DEEPSEEK_API_KEY",
     "OPENAI_API_KEY",
     "OLLAMA_MODEL",
+    "DREAMBUDDY_LLM_MLX_MODEL",
+    "DREAMBUDDY_LLM_MLX_AUTO",
     "DEEPSEEK_BASE_URL",
     "DREAMBUDDY_LLM_DISABLE",
 )
@@ -18,6 +23,8 @@ _KEYS = (
 def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in _KEYS:
         monkeypatch.delenv(key, raising=False)
+    # 隔离本机 HF 缓存：默认关自动探测，避免「恰好缓存了模型」污染用例
+    monkeypatch.setenv("DREAMBUDDY_LLM_MLX_AUTO", "0")
 
 
 def test_unavailable_without_key() -> None:
@@ -99,3 +106,55 @@ def test_transport_empty_content() -> None:
         transport=transport,
     )
     assert client.complete("s", "u")["reason"] == "llm_empty"
+
+
+def test_mlx_explicit_model_uses_local_generator(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DREAMBUDDY_LLM_MLX_MODEL", "mlx-community/Qwen3.5-4B-MLX-4bit")
+    seen: dict[str, object] = {}
+
+    def local(model: str, system: str, user: str, max_tokens: int, temperature: float) -> str:
+        seen.update(model=model, system=system, max_tokens=max_tokens)
+        return "  本地回答 [EV-ANALOG]  "
+
+    provider = resolve_provider()
+    assert provider is not None and provider["name"] == "mlx"
+    result = LLMClient(local=local).complete("sys", "user")
+    assert result["ok"] is True
+    assert result["text"] == "本地回答 [EV-ANALOG]"
+    assert result["provider"] == "mlx"
+    assert seen["model"] == "mlx-community/Qwen3.5-4B-MLX-4bit"
+    assert seen["max_tokens"] == 420
+
+
+def test_mlx_local_failure_degrades() -> None:
+    def local(model: str, system: str, user: str, max_tokens: int, temperature: float) -> str:
+        raise RuntimeError("weights missing")
+
+    client = LLMClient(
+        provider={"name": "mlx", "api_key": "", "base_url": "", "model": "m"},
+        local=local,
+    )
+    assert client.complete("s", "u")["reason"] == "llm_error:RuntimeError"
+
+
+def test_cached_mlx_model_requires_complete_weights(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    model_id = "mlx-community/Qwen3.5-4B-MLX-4bit"
+    snapshot = (
+        tmp_path / ".cache" / "huggingface" / "hub" / "models--mlx-community--Qwen3.5-4B-MLX-4bit"
+        "/snapshots" / "abc"
+    )
+    snapshot.mkdir(parents=True)
+    (snapshot / "model.safetensors.index.json").write_text(
+        json.dumps({"weight_map": {"a": "model-00001.safetensors"}}), encoding="utf-8"
+    )
+    assert cached_mlx_model(model_id) is None  # 只有 index，权重没下完
+
+    (snapshot / "model-00001.safetensors").write_bytes(b"w")
+    assert cached_mlx_model(model_id) == str(snapshot)
+
+    monkeypatch.setenv("DREAMBUDDY_LLM_MLX_AUTO", "1")
+    provider = resolve_provider()
+    assert provider is not None and provider["name"] == "mlx"

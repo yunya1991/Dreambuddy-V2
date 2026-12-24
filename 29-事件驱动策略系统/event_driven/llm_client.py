@@ -11,8 +11,10 @@
 
 调用方永远拿到 dict，异常不外溢——上层据此回退到确定性证据摘要。
 
-provider 顺序：DeepSeek → OpenAI → 本机 Ollama（可选，需显式给 ``OLLAMA_MODEL``）。
-都在 OpenAI 兼容的 ``/chat/completions`` 协议下，换 provider 不改调用代码。
+provider 顺序：DeepSeek → OpenAI → 本机 Ollama（需显式 ``OLLAMA_MODEL``）→ 本机 MLX
+（``DREAMBUDDY_LLM_MLX_MODEL``，或自动探测已完整缓存的 ``mlx-community/Qwen3.5-*``）。
+前三者都走 OpenAI 兼容的 ``/chat/completions``；MLX 直接在本进程内 ``mlx_lm`` 生成
+（冷启动需加载权重，超时由上层 route 的 60s 兜底，不在此处硬切）。
 """
 
 from __future__ import annotations
@@ -22,18 +24,28 @@ import os
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 from typing import Any, Callable, Mapping
 
 __all__ = [
     "DEFAULT_TIMEOUT_S",
     "PROVIDERS",
     "LLMClient",
+    "cached_mlx_model",
     "is_available",
     "resolve_provider",
 ]
 
 DEFAULT_TIMEOUT_S = 45.0
+MLX_MAX_TOKENS = 420
 _DISABLE_ENV = "DREAMBUDDY_LLM_DISABLE"
+_MLX_MODEL_ENV = "DREAMBUDDY_LLM_MLX_MODEL"
+_MLX_AUTO_ENV = "DREAMBUDDY_LLM_MLX_AUTO"
+_MLX_CANDIDATES = (
+    "mlx-community/Qwen3.5-4B-MLX-4bit",
+    "mlx-community/Qwen3.5-2B-MLX-4bit",
+)
+_MLX_CACHE: dict[str, tuple[Any, Any]] = {}
 
 #: 环境变量约定：``*_API_KEY`` 存在即视为可用；``*_BASE_URL`` / ``*_MODEL`` 可覆盖默认。
 PROVIDERS: tuple[dict[str, str], ...] = (
@@ -73,6 +85,32 @@ def _disabled() -> bool:
     return _env(_DISABLE_ENV).lower() in {"1", "true", "yes", "on"}
 
 
+def _mlx_auto_enabled() -> bool:
+    return _env(_MLX_AUTO_ENV).lower() not in {"0", "false", "off", "no"}
+
+
+def cached_mlx_model(model_id: str) -> str | None:
+    """HF 缓存里**权重齐全**的快照路径；下载未完成（只有 index/tokenizer）返回 ``None``。"""
+    hub = Path.home() / ".cache" / "huggingface" / "hub" / f"models--{model_id.replace('/', '--')}"
+    snapshots = hub / "snapshots"
+    if not snapshots.is_dir():
+        return None
+    for snapshot in sorted((item for item in snapshots.iterdir() if item.is_dir()), reverse=True):
+        index = snapshot / "model.safetensors.index.json"
+        if index.is_file():
+            try:
+                weight_map = json.loads(index.read_text(encoding="utf-8")).get("weight_map") or {}
+            except ValueError:
+                continue
+            shards = {str(name) for name in weight_map.values()}
+            if shards and all((snapshot / name).exists() for name in shards):
+                return str(snapshot)
+            continue
+        if any(snapshot.glob("*.safetensors")):
+            return str(snapshot)
+    return None
+
+
 def resolve_provider() -> dict[str, str] | None:
     """返回首个可用 provider 的 ``{name, api_key, base_url, model}``；无则 ``None``。"""
     if _disabled():
@@ -90,6 +128,13 @@ def resolve_provider() -> dict[str, str] | None:
             "base_url": _env(spec["base_url"]) or spec["default_base_url"],
             "model": model,
         }
+    explicit = _env(_MLX_MODEL_ENV)
+    if explicit:
+        return {"name": "mlx", "api_key": "", "base_url": "", "model": explicit}
+    if _mlx_auto_enabled():
+        for candidate in _MLX_CANDIDATES:
+            if cached_mlx_model(candidate):
+                return {"name": "mlx", "api_key": "", "base_url": "", "model": candidate}
     return None
 
 
@@ -122,8 +167,32 @@ def _post_json(
         return json.loads(response.read().decode("utf-8"))
 
 
+def _mlx_generate(
+    model_id: str, system: str, user: str, max_tokens: int, temperature: float
+) -> str:
+    """本机 MLX 生成；模型在进程内缓存，同一次 CLI 调用内不重复加载。"""
+    from mlx_lm import generate, load  # noqa: PLC0415 — 只有走 MLX 时才需要这个重依赖
+
+    if model_id not in _MLX_CACHE:
+        _MLX_CACHE[model_id] = load(model_id)
+    model, tokenizer = _MLX_CACHE[model_id]
+    prompt = tokenizer.apply_chat_template(
+        [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        tokenize=False,
+        add_generation_prompt=True,
+    )
+    return str(
+        generate(
+            model, tokenizer, prompt=prompt, max_tokens=max_tokens, verbose=False, temp=temperature
+        )
+    )
+
+
 class LLMClient:
-    """可注入 transport / provider 的薄客户端；默认按环境变量自动选 provider。"""
+    """可注入 transport / provider / 本地生成器的薄客户端；默认按环境变量自动选 provider。"""
 
     def __init__(
         self,
@@ -131,10 +200,12 @@ class LLMClient:
         timeout_s: float | None = None,
         provider: Mapping[str, str] | None = None,
         transport: Callable[[str, Mapping[str, str], Mapping[str, Any], float], dict] | None = None,
+        local: Callable[[str, str, str, int, float], str] | None = None,
     ) -> None:
         self.timeout_s = float(timeout_s) if timeout_s else default_timeout()
         self._provider = dict(provider) if provider else None
         self._transport = transport or _post_json
+        self._local = local or _mlx_generate
 
     def provider(self) -> dict[str, str] | None:
         return self._provider if self._provider is not None else resolve_provider()
@@ -151,6 +222,8 @@ class LLMClient:
         provider = self.provider()
         if provider is None:
             return {"ok": False, "reason": "llm_unavailable", "provider": None, "model": None}
+        if provider.get("name") == "mlx":
+            return self._complete_local(provider, system, user, temperature, max_tokens)
         url = f"{str(provider.get('base_url') or '').rstrip('/')}/chat/completions"
         payload = {
             "model": provider.get("model"),
@@ -206,6 +279,50 @@ class LLMClient:
         return {
             "ok": True,
             "text": text.strip(),
+            "provider": provider.get("name"),
+            "model": provider.get("model"),
+            "latency_s": latency,
+        }
+
+    def _complete_local(
+        self,
+        provider: Mapping[str, str],
+        system: str,
+        user: str,
+        temperature: float,
+        max_tokens: int,
+    ) -> dict[str, Any]:
+        """本机 MLX 分支：无 HTTP、无 key；异常同样只降级。"""
+        started = time.time()
+        tokens = min(int(max_tokens), MLX_MAX_TOKENS)
+        try:
+            text = self._local(str(provider.get("model")), system, user, tokens, temperature)
+        except TimeoutError:
+            return {
+                "ok": False,
+                "reason": "llm_timeout",
+                "provider": provider.get("name"),
+                "model": provider.get("model"),
+            }
+        except Exception as exc:  # noqa: BLE001 — 模型加载失败/生成失败都只降级
+            return {
+                "ok": False,
+                "reason": f"llm_error:{type(exc).__name__}",
+                "provider": provider.get("name"),
+                "model": provider.get("model"),
+            }
+        latency = round(time.time() - started, 3)
+        if not str(text or "").strip():
+            return {
+                "ok": False,
+                "reason": "llm_empty",
+                "provider": provider.get("name"),
+                "model": provider.get("model"),
+                "latency_s": latency,
+            }
+        return {
+            "ok": True,
+            "text": str(text).strip(),
             "provider": provider.get("name"),
             "model": provider.get("model"),
             "latency_s": latency,
