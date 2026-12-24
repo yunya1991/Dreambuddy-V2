@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS chunks (
     file_id       BIGINT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
     heading       TEXT,                        -- 所属标题（可空）
     position      INTEGER NOT NULL,            -- 块序号
+    start_line    INTEGER NOT NULL DEFAULT 1,  -- 块首行物理行号（1 起，供按行回读原文）
     boundary_kind TEXT NOT NULL CHECK (boundary_kind IN ('heading','paragraph','window','code')),
     content       TEXT NOT NULL                -- 块原文（snippet 生成）
 );

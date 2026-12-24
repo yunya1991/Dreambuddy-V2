@@ -164,8 +164,8 @@ class Searcher:
         # 避免高频词挤占单一总窗口导致其他查询词的行被截断（如『意图』3460 行
         # 挤掉『注册表』623 行，新写入的意图注册表文档单词得分进不了精排前列）
         sql = (
-            "SELECT path, ftype, indexed_at, heading, position, content, tf FROM ("
-            "SELECT f.path, f.type AS ftype, f.indexed_at, c.heading, c.position, c.content, t.tf, "
+            "SELECT path, ftype, indexed_at, heading, position, start_line, content, tf FROM ("
+            "SELECT f.path, f.type AS ftype, f.indexed_at, c.heading, c.position, c.start_line, c.content, t.tf, "
             "row_number() OVER (PARTITION BY t.token ORDER BY t.tf DESC) AS rn "
             "FROM tokens t JOIN chunks c ON c.id = t.chunk_id "
             "JOIN files f ON f.id = c.file_id WHERE t.token = ANY(%s)"
@@ -182,11 +182,11 @@ class Searcher:
         # BM25 式打分：tf 饱和 + 多词命中加成
         chunk_scores: Dict[tuple, float] = {}
         chunk_meta: Dict[tuple, tuple] = {}
-        for path, ftype, indexed_at, heading, position, content, tf in rows:
+        for path, ftype, indexed_at, heading, position, start_line, content, tf in rows:
             key = (path, position)
             s = (tf / (tf + 1.2)) * (1.0 / len(terms))  # tf 饱和项
             chunk_scores[key] = chunk_scores.get(key, 0.0) + s
-            chunk_meta[key] = (ftype, indexed_at, heading, content)
+            chunk_meta[key] = (ftype, indexed_at, heading, content, start_line)
         # 标题命中加成：heading 包含查询词的块优先（对齐 L1 层『文件名命中优先』原则，
         # 使意图注册表等标题精确命中的元数据文档不被纯词频竞争挤出结果）
         for key, meta in chunk_meta.items():
@@ -195,11 +195,11 @@ class Searcher:
                 chunk_scores[key] = chunk_scores.get(key, 0.0) * 1.5
         hits: List[Hit] = []
         for (path, position), score in sorted(chunk_scores.items(), key=lambda x: -x[1])[:limit]:
-            ftype, indexed_at, heading, content = chunk_meta[(path, position)]
+            ftype, indexed_at, heading, content, start_line = chunk_meta[(path, position)]
             snippet = (heading + " — " if heading else "") + content[:120].replace("\n", " ")
             hits.append(
                 Hit(
-                    source={"path": path, "line": position},
+                    source={"path": path, "line": start_line or position},
                     score=round(min(score, 1.0), 4),
                     snippet=snippet,
                     type=ftype,

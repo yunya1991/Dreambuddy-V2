@@ -41,7 +41,7 @@ _TOKEN_INSERT_SQL = "INSERT INTO tokens (token, chunk_id, positions, tf) VALUES 
 def _tokenize_file(abs_path: Path) -> List[tuple]:
     """读取单个文件并完成分块 + 分词（纯计算，无数据库访问）。
 
-    返回 [(heading, position, boundary_kind, content, tf), ...]，
+    返回 [(heading, position, start_line, boundary_kind, content, tf), ...]，
     tf 为 {token: [出现位置]}。
     """
     text = abs_path.read_text(encoding="utf-8", errors="replace").replace("\x00", "")
@@ -52,7 +52,16 @@ def _tokenize_file(abs_path: Path) -> List[tuple]:
         tf: Dict[str, List[int]] = {}
         for i, tok in enumerate(tokenize(chunk.content)):
             tf.setdefault(tok, []).append(i)
-        payload.append((chunk.heading, chunk.position, chunk.boundary_kind, chunk.content, tf))
+        payload.append(
+            (
+                chunk.heading,
+                chunk.position,
+                chunk.start_line,
+                chunk.boundary_kind,
+                chunk.content,
+                tf,
+            )
+        )
     return payload
 
 
@@ -156,21 +165,19 @@ class L2Indexer:
         """chunks 单语句多行插入（一次往返取回 chunk id），tokens 暂存待批量插入。"""
         for start in range(0, len(payload), self._CHUNK_SLICE):
             part = payload[start : start + self._CHUNK_SLICE]
-            values_sql = ",".join(["(%s, %s, %s, %s, %s)"] * len(part))
+            values_sql = ",".join(["(%s, %s, %s, %s, %s, %s)"] * len(part))
             params: list = []
-            for heading, position, boundary_kind, content, _tf in part:
-                params.extend([fid, heading or None, position, boundary_kind, content])
+            for heading, position, start_line, boundary_kind, content, _tf in part:
+                params.extend([fid, heading or None, position, start_line, boundary_kind, content])
             cids = [
                 r[0]
                 for r in conn.execute(
-                    "INSERT INTO chunks (file_id, heading, position, boundary_kind, content) "
+                    "INSERT INTO chunks (file_id, heading, position, start_line, boundary_kind, content) "
                     f"VALUES {values_sql} RETURNING id",
                     params,
                 ).fetchall()
             ]
-            for cid, (_heading, _position, _boundary_kind, _content, tf) in zip(  # noqa: B905
-                cids, part
-            ):  # noqa: B905
+            for cid, (_h, _p, _s, _b, _c, tf) in zip(cids, part):  # noqa: B905
                 for tok, positions in tf.items():
                     pending_tokens.append((tok, cid, positions, len(positions)))
 
@@ -186,8 +193,8 @@ class L2Indexer:
     @staticmethod
     def _write_document(conn, fid: int, payload: list) -> None:
         """documents 摘要（标题取首个标题块，摘要取首块前 200 字符）。"""
-        title = next((h for h, _p, _b, _c, _t in payload if h), "")
-        summary = payload[0][3][:200] if payload else ""
+        title = next((h for h, _p, _s, _b, _c, _t in payload if h), "")
+        summary = payload[0][4][:200] if payload else ""
         conn.execute(
             "INSERT INTO documents (file_id, title, summary, lang) VALUES (%s, %s, %s, %s)",
             (fid, title or None, summary or None, None),

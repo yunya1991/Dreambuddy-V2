@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import html
+import json
 import logging
 import re
 from datetime import datetime, timezone
@@ -182,16 +183,29 @@ def _body_for(
     newsflash_path: Path,
     cache: dict[str, list[str]],
 ) -> tuple[str | None, str]:
-    """命中正文取自 FIS 片段。
+    """命中正文优先按**物理行号**回读 JSONL 的 ``description``，失败再退回 FIS 片段。
 
-    41 的 ``line`` 是 chunk 序号（``chunks.position``），**不是** JSONL 物理行号，
-    拿它回读文件会张冠李戴；因此这里只用检索器返回的 snippet（原文窗口），
-    并显式标注来源，等 41 补齐 ``start_line`` 后再切回按行读全文。
+    41 自 2026-12-24 起在 ``chunks.start_line`` 里给出块首物理行号，检索结果
+    ``line`` 即该行号；此前只有块序号，按行回读会张冠李戴，故保留 snippet 兜底。
     """
     path_text = str(hit.get("path") or "")
     name = Path(path_text).name if path_text else ""
     if not name or "newsflash" not in name:
         return None, "no_body_source"
+    line = hit.get("line")
+    target = Path(path_text) if path_text and Path(path_text).is_absolute() else newsflash_path
+    if not target.exists():
+        target = newsflash_path
+    if isinstance(line, int) and not isinstance(line, bool) and line > 0:
+        lines = _file_lines(str(target), cache)
+        if lines and line <= len(lines):
+            try:
+                record = json.loads(lines[line - 1])
+            except ValueError:
+                record = None
+            body = _clean_body(record.get("description")) if isinstance(record, dict) else None
+            if body is not None:
+                return body[:BODY_LIMIT], "fis_line"
     body = _clean_body(hit.get("snippet"))
     if body is None:
         return None, "body_empty"

@@ -50,6 +50,7 @@ class Chunk:
     position: int  # 块序号（从 0 起）
     boundary_kind: str  # heading / paragraph / window / code
     content: str  # 块原文
+    start_line: int = 1  # 块首行的**物理行号**（1 起；供下游按行回读原文）
 
 
 class Chunker:
@@ -79,6 +80,7 @@ class Chunker:
         chunks: List[Chunk] = []
         current_heading = ""
         buf: List[str] = []
+        buf_start = 1
 
         def flush() -> None:
             content = "\n".join(buf).strip()
@@ -89,17 +91,21 @@ class Chunker:
                         position=len(chunks),
                         boundary_kind="heading",
                         content=content,
+                        start_line=buf_start,
                     )
                 )
             buf.clear()
 
-        for line in text.splitlines():
+        for line_no, line in enumerate(text.splitlines(), start=1):
             m = _HEADING_RE.match(line)
             if m:
                 flush()
                 current_heading = m.group(2).strip()
+                buf_start = line_no
                 buf.append(line)
             else:
+                if not buf:
+                    buf_start = line_no
                 buf.append(line)
         flush()
         return chunks
@@ -113,11 +119,29 @@ class Chunker:
         return len(paragraphs) >= 2
 
     def _chunk_by_paragraph(self, text: str) -> List[Chunk]:
-        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
-        return [
-            Chunk(heading="", position=i, boundary_kind="paragraph", content=p)
-            for i, p in enumerate(paragraphs)
-        ]
+        chunks: List[Chunk] = []
+        cursor = 0
+        spans: List[tuple] = []
+        for m in re.finditer(r"\n\s*\n", text):
+            spans.append((cursor, m.start()))
+            cursor = m.end()
+        spans.append((cursor, len(text)))
+        for start, end in spans:
+            part = text[start:end]
+            stripped = part.strip()
+            if not stripped:
+                continue
+            lead = len(part) - len(part.lstrip())
+            chunks.append(
+                Chunk(
+                    heading="",
+                    position=len(chunks),
+                    boundary_kind="paragraph",
+                    content=stripped,
+                    start_line=text.count("\n", 0, start + lead) + 1,
+                )
+            )
+        return chunks
 
     # ---------- 三级：固定行数窗口（兜底） ----------
 
@@ -134,6 +158,7 @@ class Chunker:
                     position=len(chunks),
                     boundary_kind="window",
                     content="\n".join(lines[start:end]),
+                    start_line=start + 1,
                 )
             )
             if end >= len(lines):
@@ -147,8 +172,10 @@ class Chunker:
         lines = text.splitlines()
         chunks: List[Chunk] = []
         buf: List[str] = []
+        buf_start = 1
 
         def flush() -> None:
+            nonlocal buf_start
             content = "\n".join(buf)
             if content.strip():
                 if len(buf) > MAX_CODE_CHUNK:  # 超 512 行二次切分
@@ -159,6 +186,7 @@ class Chunker:
                                 position=len(chunks),
                                 boundary_kind="code",
                                 content=w.content,
+                                start_line=buf_start + w.start_line - 1,
                             )
                         )
                 else:
@@ -168,13 +196,16 @@ class Chunker:
                             position=len(chunks),
                             boundary_kind="code",
                             content=content,
+                            start_line=buf_start,
                         )
                     )
             buf.clear()
 
-        for line in lines:
+        for line_no, line in enumerate(lines, start=1):
             if _CODE_DEF_RE.match(line) and buf:
                 flush()
+            if not buf:
+                buf_start = line_no
             buf.append(line)
         flush()
         return chunks
