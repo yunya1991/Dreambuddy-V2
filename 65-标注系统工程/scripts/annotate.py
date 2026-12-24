@@ -253,14 +253,18 @@ def cmd_serve(args) -> int:
         print(f"[serve] 无法打开库: {exc}", file=sys.stderr)
         return 2
     try:
-        app = api_mod.create_app(db_path=str(db_path))
+        app = api_mod.create_app(db_path=str(db_path), auth_path=args.auth)
+    except FileNotFoundError as exc:
+        print(f"[serve] auth 文件不存在: {exc}", file=sys.stderr)
+        return 2
     except Exception as exc:
         print(f"[serve] 口径不可用，拒绝启动（exit 2）: {exc}", file=sys.stderr)
         return 2
 
     import uvicorn
 
-    print(f"[serve] http://127.0.0.1:{args.port}  库: {db_path}")
+    auth_note = f"  鉴权: {args.auth}" if args.auth else "  鉴权: 关闭（开发模式，勿用于真实开标）"
+    print(f"[serve] http://127.0.0.1:{args.port}  库: {db_path}{auth_note}")
     uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
     return 0
 
@@ -284,6 +288,11 @@ def main() -> int:
 
     serve = sub.add_parser("serve", help="启动标注台")
     serve.add_argument("--port", type=int, default=8098)
+    serve.add_argument(
+        "--auth",
+        default=None,
+        help="annotators.json 路径；给出即对写操作校验 token（真实开标必须传）",
+    )
     serve.set_defaults(func=cmd_serve)
 
     sub.add_parser("status", help="查看进度").set_defaults(func=cmd_status)

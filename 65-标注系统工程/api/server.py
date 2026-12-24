@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 BASE = Path(__file__).resolve().parents[1]
@@ -115,6 +115,28 @@ def create_app(
     index_html = BASE / "web" / "index.html"
 
     auth = load_auth(auth_path) if auth_path else None
+
+    if auth is not None:
+
+        @app.middleware("http")
+        async def _auth_gate(request: Request, call_next):
+            """写操作先验 token，再进端点。
+
+            为什么用 middleware：FastAPI 的请求体校验发生在端点函数之前，若只在校验里
+            判 token，无 token 的空请求会先返回 422（参数错误）而不是 401（未认证），
+            既误导运维，也把字段结构暴露给未认证调用方。
+            """
+            if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.url.path.startswith(
+                "/api/"
+            ):
+                token = (request.headers.get("X-Annotator-Token") or "").strip()
+                arbiter = (request.headers.get("X-Arbiter-Token") or "").strip()
+                if token not in auth["annotators"] and arbiter not in auth["arbiters"]:
+                    return JSONResponse(
+                        {"detail": "缺少或无效的 token（X-Annotator-Token / X-Arbiter-Token）"},
+                        status_code=401,
+                    )
+            return await call_next(request)
 
     def _require_annotator(annotator: str, request: Request | None = None) -> None:
         """名单校验 + （auth 启用且传入 request 时）token 校验。

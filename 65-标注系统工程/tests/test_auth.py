@@ -170,6 +170,15 @@ def test_arbitration_requires_arbiter_token(api_mod, store_mod, tmp_path):
     assert ok.json()["task_status"] == "arbitrated"
 
 
+def test_missing_token_returns_401_before_body_validation(api_mod, store_mod, tmp_path):
+    """鉴权必须先于请求体校验：否则无 token 会先返回 422（误导运维 + 暴露字段结构）。"""
+    client, _ = _client(api_mod, store_mod, tmp_path, idx=7)
+    response = client.post("/api/tasks/T-20261225-000007/records", json={"annotator": "A"})
+
+    assert response.status_code == 401
+    assert "token" in response.json()["detail"]
+
+
 def test_health_reports_auth_required(api_mod, store_mod, tmp_path):
     client, _ = _client(api_mod, store_mod, tmp_path, auth=True, idx=9)
     assert client.get("/api/health").json()["auth_required"] is True
