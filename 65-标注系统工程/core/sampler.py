@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -34,6 +35,12 @@ SPLIT_BOUNDARY = "2025-07-01"
 
 #: I-05：train/test 之间的隔离窗口（小时），覆盖 24h 前瞻收益，防止标签窗口跨边界泄漏。
 EMBARGO_HOURS = 48
+
+#: I-07：近重复判定阈值（MinHash 估计的 Jaccard）与置换数。
+#: 0.9 只合并「几乎同一标题」的转载差异（空格/标点/全半角），不合并改写稿。
+NEAR_DUP_THRESHOLD = 0.9
+MINHASH_PERMUTATIONS = 64
+SHINGLE_SIZE = 2
 
 
 @dataclass
@@ -82,11 +89,92 @@ def _load_p_mag(path: str | Path | None) -> dict[str, float]:
     return table
 
 
+def _normalize_title(title: str) -> str:
+    """归一化标题：只保留中文/字母/数字，消解空白、标点与全半角差异。"""
+    return "".join(char.lower() for char in title if char.isalnum())
+
+
+def title_shingles(title: str, size: int = SHINGLE_SIZE) -> set[str]:
+    """字符级 n-gram 集合（中文无空格，必须按字符切片而非分词）。"""
+    text = _normalize_title(title)
+    if not text:
+        return set()
+    if len(text) < size:
+        return {text}
+    return {text[index : index + size] for index in range(len(text) - size + 1)}
+
+
+def _stable_hash(value: str, salt: int) -> int:
+    """确定性哈希：不能用内置 hash()（受 PYTHONHASHSEED 影响，结果不可复算）。"""
+    digest = hashlib.blake2b(f"{salt}\x00{value}".encode("utf-8"), digest_size=8).digest()
+    return int.from_bytes(digest, "big")
+
+
+def minhash_signature(shingles: set[str], num_perm: int = MINHASH_PERMUTATIONS) -> tuple[int, ...]:
+    """MinHash 签名：第 i 位 = 第 i 个置换下所有 shingle 哈希的最小值。"""
+    if not shingles:
+        return tuple(0 for _ in range(num_perm))
+    return tuple(
+        min(_stable_hash(shingle, salt) for shingle in shingles) for salt in range(num_perm)
+    )
+
+
+def jaccard_estimate(left: tuple[int, ...], right: tuple[int, ...]) -> float:
+    """由 MinHash 签名估计 Jaccard 相似度（位置相同比例）。"""
+    if not left or len(left) != len(right):
+        return 0.0
+    return sum(1 for a, b in zip(left, right, strict=True) if a == b) / len(left)
+
+
+def _absorb(target: Event, extra: Event) -> None:
+    """把近重复事件并入代表事件：标签取代表者，计数与集合类字段累加。"""
+    target.sample_count += extra.sample_count
+    target.asset_classes |= extra.asset_classes
+    target.event_ids |= extra.event_ids
+    if target.forward_return_24h is None:
+        target.forward_return_24h = extra.forward_return_24h
+    if target.p_mag_oof is None:
+        target.p_mag_oof = extra.p_mag_oof
+    if target.body_available is None:
+        target.body_available = extra.body_available
+
+
+def dedupe_near_duplicates(
+    events: Iterable[Event],
+    threshold: float = NEAR_DUP_THRESHOLD,
+    num_perm: int = MINHASH_PERMUTATIONS,
+) -> list[Event]:
+    """MinHash 近重复聚类；**簇内只保留最早一条**（ts 最早，空 ts 视为最晚）。
+
+    返回顺序按代表事件的首次出现顺序，保证与精确聚合的输出顺序口径一致。
+    """
+    if not 0.0 < threshold <= 1.0:
+        raise ValueError(f"threshold 必须在 (0, 1] 内，收到 {threshold}")
+
+    ordered = sorted(
+        enumerate(events),
+        key=lambda pair: (0, pair[1].ts, pair[0]) if pair[1].ts else (1, "", pair[0]),
+    )
+    clusters: list[tuple[int, Event, tuple[int, ...]]] = []
+    for first_seen, event in ordered:
+        signature = minhash_signature(title_shingles(event.title), num_perm)
+        for _, representative, rep_signature in clusters:
+            if jaccard_estimate(signature, rep_signature) >= threshold:
+                _absorb(representative, event)
+                break
+        else:
+            clusters.append((first_seen, event, signature))
+
+    return [event for _, event, _ in sorted(clusters, key=lambda item: item[0])]
+
+
 def aggregate(
     path: str | Path = DEFAULT_SOURCE,
     p_mag_path: str | Path | None = DEFAULT_P_MAG,
+    near_dup_threshold: float = NEAR_DUP_THRESHOLD,
+    num_perm: int = MINHASH_PERMUTATIONS,
 ) -> list[Event]:
-    """按 title 聚合为事件列表，保持首次出现顺序；并按 ``event_id`` join ``p_mag_oof``。"""
+    """按 title 精确聚合为事件，再做 MinHash 近重复合并；并按 ``event_id`` join ``p_mag_oof``。"""
     events: dict[str, Event] = {}
     for row in _iter_rows(path):
         title = (row.get("title") or "").strip()
@@ -118,7 +206,7 @@ def aggregate(
                 if event_id in p_mag:
                     event.p_mag_oof = p_mag[event_id]
                     break
-    return list(events.values())
+    return dedupe_near_duplicates(events.values(), near_dup_threshold, num_perm)
 
 
 def split_of(

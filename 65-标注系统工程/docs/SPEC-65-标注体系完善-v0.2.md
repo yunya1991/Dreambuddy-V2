@@ -270,7 +270,7 @@
 | I-04 | fiscal 维持四分类 + 长尾标记 | `pytest 65/tests/test_gate.py -k long_tail` | ✅ 已落地（gate.long_tail_values + manifest degraded 聚合） |
 | I-05 | embargo 切分 | `pytest 65/tests/test_sampler.py 65/tests/test_taskgen.py -k embargo` | ✅ 已落地（48h 窗口，sampler/taskgen 双处同口径） |
 | I-06 | suggestion 解耦 | `pytest 65/tests -k suggestion` | ✅ 已落地（tasks.suggestions_json + record.provenance，label_source 不变） |
-| I-07 | near-dup | `pytest 65/tests/test_sampler.py -k minhash` | ⬜ |
+| I-07 | near-dup | `pytest 65/tests/test_sampler.py -k "minhash or near_duplicate"` | ✅ 已落地（字符 2-gram + MinHash 64 置换 + 阈值 0.9 聚类，簇内保留最早；实测 3,492→3,486 事件/16.8s） |
 | I-08 | 评测协议 | `test -f 65/docs/EVAL-65-模型评测协议.md` | ⬜ |
 | I-09 | DPO pair | `pytest 65/tests/test_dpo.py` | ⬜ |
 | I-10 | 29 域 event_type 偏差审计 | `test -f 65/docs/AUDIT-29-event-type-bias.md` | ✅ 已产出（误判率 0.8%，阈值 15%，hint 可信） |

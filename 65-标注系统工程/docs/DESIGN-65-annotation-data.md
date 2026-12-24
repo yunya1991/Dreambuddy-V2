@@ -174,7 +174,7 @@ flowchart LR
   end
 
   subgraph GEN["采集/切分"]
-    G1["sampler.aggregate<br/>事件聚合"]
+    G1["sampler.aggregate<br/>事件聚合（精确 + **MinHash 近重复 0.9**）"]
     G2["sampler.split_of<br/>train / **embargo(48h)** / test"]
     G3["taskgen.build_tasks<br/>+ **suggestions**(rule:29.event_type_hint)"]
   end

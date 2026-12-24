@@ -6,7 +6,10 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
+
+import pytest
 
 BOUNDARY = "2025-07-01"
 EMBARGO_HOURS = 48
@@ -67,3 +70,111 @@ def test_embargo_hours_configurable(sampler_mod):
     event = _event(sampler_mod, "x", "2025-06-28T00:00:00")
     assert sampler_mod.split_of(event, embargo_hours=0) == "train"
     assert sampler_mod.split_of(event, embargo_hours=120) == "embargo"
+
+
+# ---------------------------------------------------------------- I-07 MinHash 近重复
+
+
+def _row(title, ts, event_id, asset_class="crypto_l1l2"):
+    return {
+        "title": title,
+        "ts": ts,
+        "event_type": "macro_data",
+        "sub_type": "cpi_up",
+        "asset_class": asset_class,
+        "event_id": event_id,
+    }
+
+
+def _write(tmp_path, rows, name="near.jsonl"):
+    path = tmp_path / name
+    path.write_text(
+        "\n".join(json.dumps(row, ensure_ascii=False) for row in rows), encoding="utf-8"
+    )
+    return path
+
+
+def test_near_duplicate_titles_cluster_into_three_events(sampler_mod, tmp_path):
+    """5 条近似标题（两组转载差异 + 一条独立）应聚成 3 个事件。"""
+    path = _write(
+        tmp_path,
+        [
+            _row("美联储宣布降息50个基点", "2024-01-01T00:00:00", "e1"),
+            _row("美联储宣布降息 50 个基点。", "2024-01-01T01:00:00", "e2"),
+            _row("非农就业数据大超预期", "2024-02-01T00:00:00", "e3"),
+            _row("非农就业数据大超预期！", "2024-02-01T02:00:00", "e4"),
+            _row("比特币现货ETF获批上市", "2024-03-01T00:00:00", "e5"),
+        ],
+    )
+    events = sampler_mod.aggregate(path, p_mag_path=None)
+
+    assert len(events) == 3
+    assert [event.title for event in events] == [
+        "美联储宣布降息50个基点",
+        "非农就业数据大超预期",
+        "比特币现货ETF获批上市",
+    ]
+    assert events[0].sample_count == 2
+    assert events[0].event_ids == {"e1", "e2"}
+
+
+def test_representative_is_earliest_ts(sampler_mod, tmp_path):
+    """簇内保留最早一条——即使它首次出现的顺序更靠后。"""
+    path = _write(
+        tmp_path,
+        [
+            _row("美联储宣布降息50个基点。", "2024-01-03T00:00:00", "late"),
+            _row("美联储宣布降息50个基点", "2024-01-01T00:00:00", "early"),
+        ],
+    )
+    events = sampler_mod.aggregate(path, p_mag_path=None)
+
+    assert len(events) == 1
+    assert events[0].ts == "2024-01-01T00:00:00"
+    assert events[0].main_event_id == "early"
+    assert events[0].sample_count == 2
+
+
+def test_unrelated_titles_are_not_merged(sampler_mod, tmp_path):
+    path = _write(
+        tmp_path,
+        [
+            _row("美联储宣布降息50个基点", "2024-01-01T00:00:00", "e1"),
+            _row("SEC 起诉某交易所违反证券法", "2024-01-02T00:00:00", "e2"),
+        ],
+    )
+    assert len(sampler_mod.aggregate(path, p_mag_path=None)) == 2
+
+
+def test_minhash_signature_is_deterministic(sampler_mod):
+    """签名必须与 PYTHONHASHSEED 无关，同一标题两次计算结果完全一致。"""
+    shingles = sampler_mod.title_shingles("美联储宣布降息50个基点")
+    first = sampler_mod.minhash_signature(shingles)
+    second = sampler_mod.minhash_signature(sampler_mod.title_shingles("美联储宣布降息50个基点"))
+
+    assert first == second
+    assert len(first) == sampler_mod.MINHASH_PERMUTATIONS
+    assert sampler_mod.jaccard_estimate(first, second) == 1.0
+
+
+def test_chinese_shingles_are_two_grams(sampler_mod):
+    """中文标题不能按空格分词，必须是字符 2-gram。"""
+    assert sampler_mod.title_shingles("美联储") == {"美联", "联储"}
+
+
+def test_invalid_threshold_rejected(sampler_mod):
+    with pytest.raises(ValueError):
+        sampler_mod.dedupe_near_duplicates([], threshold=1.5)
+
+
+def test_merged_event_accumulates_asset_classes(sampler_mod, tmp_path):
+    path = _write(
+        tmp_path,
+        [
+            _row("美联储宣布降息50个基点", "2024-01-01T00:00:00", "e1", "crypto_l1l2"),
+            _row("美联储宣布降息50个基点。", "2024-01-01T01:00:00", "e2", "us_equity"),
+        ],
+    )
+    events = sampler_mod.aggregate(path, p_mag_path=None)
+    assert len(events) == 1
+    assert events[0].asset_classes == {"crypto_l1l2", "us_equity"}
