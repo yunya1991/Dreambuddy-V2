@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import replace
 
 from dreambuddy_dal.models.dataset_registry import DatasetEntry
 from dreambuddy_dal.services.dataset_query import DatasetQueryService
@@ -313,3 +314,82 @@ def test_series_is_ascending_pit_truncated_and_templated(tmp_path):
     empty = service.series("px.daily_close", as_of=250, params={"symbol": "XAU"})
     assert empty["series"] == []
     assert empty["degraded"] == ["missing_at_as_of"]
+
+
+# ---------------- T6：注册表探活 / PIT 列校验 / 41 探活 ----------------
+
+
+def test_probe_reachable_entry_has_no_drift(tmp_path):
+    _make_table(tmp_path / "panel.db", [(1000, 1.5)])
+    service = DatasetQueryService(_StubRepo([_metrics_entry()]), root=tmp_path)
+
+    probe = service.probe("mm.macro.us10y")
+
+    assert probe["reachable"] is True
+    assert probe["checks"]["file"] == "ok"
+    assert probe["checks"]["table"] == "ok"
+    assert probe["checks"]["pit_column"] == "ok"
+    assert probe["drift"] == []
+    assert probe["coverage_status_observed"] == "available"
+
+
+def test_probe_flags_declared_available_but_missing(tmp_path):
+    entry = replace(_metrics_entry(), locator="absent.db#mm_metrics")
+    service = DatasetQueryService(_StubRepo([entry]), root=tmp_path)
+
+    probe = service.probe("mm.macro.us10y")
+
+    assert probe["reachable"] is False
+    assert probe["coverage_status_observed"] == "no_source"
+    assert "declared_available_but_missing" in probe["drift"]
+
+
+def test_probe_flags_pit_column_missing(tmp_path):
+    con = sqlite3.connect(tmp_path / "panel.db")
+    try:
+        con.execute("CREATE TABLE mm_metrics (timestamp INTEGER, metric_value REAL)")
+        con.commit()
+    finally:
+        con.close()
+    entry = replace(_metrics_entry(), pit_column="event_time")
+    service = DatasetQueryService(_StubRepo([entry]), root=tmp_path)
+
+    probe = service.probe("mm.macro.us10y")
+
+    assert probe["checks"]["table"] == "ok"
+    assert probe["checks"]["pit_column"] == "missing"
+    assert "pit_column_missing" in probe["drift"]
+
+
+def test_check_registry_covers_all_registered_entries():
+    service = DatasetQueryService()
+
+    report = service.check_registry()
+
+    assert {item["dataset_id"] for item in report["entries"]} == set(service.entries())
+    assert report["n_entries"] == len(service.entries())
+    assert isinstance(report["drift"], list)
+
+
+def test_text_search_can_be_disabled_by_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("DREAMBUDDY_FIS_DISABLE", "1")
+    service = DatasetQueryService(
+        _StubRepo([_metrics_entry()]),
+        root=tmp_path,
+        fis_cli=str(tmp_path / "search_cli.py"),
+    )
+
+    assert service.text_search("btc etf") == {"hits": [], "degraded": ["text_search_disabled"]}
+
+
+def test_status_exposes_fis_probe(tmp_path):
+    service = DatasetQueryService(
+        _StubRepo([_metrics_entry()]),
+        root=tmp_path,
+        fis_cli=str(tmp_path / "missing_cli.py"),
+    )
+
+    status = service.status("mm.macro.us10y")
+
+    assert status["fis"]["exists"] is False
+    assert status["fis"]["disabled"] is False

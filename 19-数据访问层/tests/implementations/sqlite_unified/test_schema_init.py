@@ -20,6 +20,8 @@ EXPECTED_TABLES = {
     "ma_schema_version",
     "ma_migration_audit",
     "ma_integrity_log",
+    # 19 域数据集注册表 1 张（DatasetRegistryRepo 持久化）
+    "dm_dataset_registry",
     # tr_* 交易 3 张
     "tr_trades",
     "tr_daily_stats",
@@ -57,7 +59,7 @@ EXPECTED_TABLES = {
     "pm_market_resolutions",
     "pm_proposition_link",
 }
-assert len(EXPECTED_TABLES) == 32, f"设计应为 32 表，当前 {len(EXPECTED_TABLES)}"
+assert len(EXPECTED_TABLES) == 33, f"设计应为 33 表，当前 {len(EXPECTED_TABLES)}"
 
 
 # --- T2: 5 核心表关键列类型校验（抽样核心列，覆盖 PK/类型约束） ---

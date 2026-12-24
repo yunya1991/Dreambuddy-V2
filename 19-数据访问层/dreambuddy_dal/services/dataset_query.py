@@ -29,6 +29,13 @@ from dreambuddy_dal.models.dataset_registry import DatasetEntry
 _IDENT_OK = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
 _DEFAULT_REGISTRY = "19-数据访问层/registry/datasets.json"
 _DEFAULT_FIS_CLI = "41-文件索引系统/scripts/search_cli.py"
+_FIS_DISABLE_ENV = "DREAMBUDDY_FIS_DISABLE"
+_FIS_TIMEOUT_ENV = "DREAMBUDDY_FIS_TIMEOUT"
+
+
+def _fis_disabled() -> bool:
+    """41 检索显式停用（离线环境免去每包等超时）；默认不停用。"""
+    return os.environ.get(_FIS_DISABLE_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def repo_root() -> Path:
@@ -569,6 +576,8 @@ class DatasetQueryService:
         top_k: int = 20,
         filters: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        if _fis_disabled():
+            return {"hits": [], "degraded": ["text_search_disabled"]}
         cli = Path(self._fis_cli)
         if not cli.is_file():
             return {"hits": [], "degraded": ["text_search_unavailable"]}
@@ -583,7 +592,7 @@ class DatasetQueryService:
                 input=request,
                 capture_output=True,
                 text=True,
-                timeout=self._timeout_s,
+                timeout=self._fis_timeout(),
                 cwd=str(cli.parent.parent),
             )
         except (subprocess.TimeoutExpired, OSError):
@@ -601,6 +610,122 @@ class DatasetQueryService:
 
     # ---------------- 状态 ----------------
 
+    def _fis_timeout(self) -> float:
+        raw = os.environ.get(_FIS_TIMEOUT_ENV)
+        try:
+            value = float(raw) if raw else self._timeout_s
+        except ValueError:
+            return self._timeout_s
+        return value if value > 0 else self._timeout_s
+
+    def fis_status(self) -> dict[str, Any]:
+        """41 门面探活：只报告「CLI 在不在、是否被显式停用」，不做 import 探测。"""
+        cli = Path(self._fis_cli)
+        return {
+            "cli": str(cli),
+            "exists": cli.is_file(),
+            "disabled": _fis_disabled(),
+            "timeout_s": self._fis_timeout(),
+        }
+
+    @staticmethod
+    def _table_columns(file_path: Path, table: str) -> set[str]:
+        if not table.isidentifier():
+            return set()
+        try:
+            con = sqlite3.connect(f"file:{file_path}?mode=ro", uri=True, timeout=5)
+            try:
+                return {row[1] for row in con.execute(f"PRAGMA table_info({table})")}
+            finally:
+                con.close()
+        except sqlite3.Error:
+            return set()
+
+    def probe(self, dataset_id: str) -> dict[str, Any]:
+        """注册表探活：locator 可达性 + `pit/time/value` 列存在性 + 自报状态漂移。
+
+        只读；不修注册表、不回退到别的数据源。漂移码：
+        `file_missing` / `table_missing` / `pit_column_missing` /
+        `time_column_missing` / `value_column_missing` /
+        `declared_available_but_missing` / `declared_missing_but_reachable` / `unregistered`。
+        """
+        entry = self.entries().get(dataset_id)
+        if entry is None:
+            return {
+                "dataset_id": dataset_id,
+                "registered": False,
+                "reachable": False,
+                "checks": {},
+                "drift": ["unregistered"],
+                "coverage_status_declared": None,
+                "coverage_status_observed": "no_source",
+            }
+        locator = str(entry.locator or "")
+        path_text, _, table = locator.partition("#")
+        file_path = (self._root / path_text) if path_text else None
+        file_ok = bool(file_path and file_path.is_file())
+        checks = {
+            "file": "ok" if file_ok else "missing",
+            "table": "n/a",
+            "pit_column": "n/a",
+            "time_column": "n/a",
+            "value_column": "n/a",
+        }
+        drift: list[str] = []
+        if table:
+            columns = self._table_columns(file_path, table) if file_ok else set()
+            if columns:
+                checks["table"] = "ok"
+                extra = entry.extra or {}
+                for key, column in (
+                    ("pit_column", entry.pit_column),
+                    ("time_column", extra.get("time_column")),
+                    ("value_column", extra.get("value_column")),
+                ):
+                    if not column:
+                        continue
+                    checks[key] = "ok" if str(column) in columns else "missing"
+                    if checks[key] == "missing":
+                        drift.append(f"{key}_missing")
+            else:
+                checks["table"] = "missing"
+                drift.append("table_missing")
+        elif not file_ok:
+            drift.append("file_missing")
+        reachable = file_ok and checks["table"] != "missing"
+        observed = "available" if reachable else "no_source"
+        declared = entry.coverage_status
+        if declared in {"available", "partial"} and observed == "no_source":
+            drift.append("declared_available_but_missing")
+        elif declared in {"missing", "no_source"} and observed == "available":
+            drift.append("declared_missing_but_reachable")
+        return {
+            "dataset_id": dataset_id,
+            "registered": True,
+            "locator": locator,
+            "storage": entry.storage,
+            "reachable": reachable,
+            "checks": checks,
+            "drift": sorted(set(drift)),
+            "coverage_status_declared": declared,
+            "coverage_status_observed": observed,
+        }
+
+    def check_registry(self) -> dict[str, Any]:
+        """全量探活：返回逐条结果与漂移清单（供 cron/人工核对，不自动改注册表）。"""
+        items = [self.probe(dataset_id) for dataset_id in sorted(self.entries())]
+        drift = [
+            {"dataset_id": item["dataset_id"], "drift": item["drift"]}
+            for item in items
+            if item["drift"]
+        ]
+        return {
+            "n_entries": len(items),
+            "entries": items,
+            "drift": drift,
+            "n_drift": len(drift),
+        }
+
     def status(self, dataset_id: str) -> dict[str, Any]:
         entry = self.entries().get(dataset_id)
         if entry is None:
@@ -617,6 +742,7 @@ class DatasetQueryService:
             "last_updated": entry.last_updated,
             "lag_days": entry.lag_days,
             "doc_anchor": entry.doc_anchor,
+            "fis": self.fis_status(),
         }
 
     @staticmethod
