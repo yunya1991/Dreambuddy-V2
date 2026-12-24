@@ -303,6 +303,7 @@ def test_label_schema_quality_gate_has_two_level_quota():
         "min_samples_per_label",
         "min_samples_per_value",
         "leakage_policy",
+        "report_kappa",
     }
     assert set(props["required"]) == set(props["properties"])
 

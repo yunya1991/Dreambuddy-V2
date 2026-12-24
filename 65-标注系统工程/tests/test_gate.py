@@ -151,6 +151,40 @@ def test_leak_fails_when_test_split_present(gate_mod, store_mod, tmp_path):
     store.close()
 
 
+def test_alpha_passes_at_070_under_new_threshold(gate_mod, store_mod, tmp_path):
+    """I-03：阈值对齐 48 域先例后，α=0.70 在 0.67 门槛下 PASS，在旧 0.75 下 FAIL。"""
+    store = store_mod.Store(str(tmp_path / "g2.db"))
+    _record(store, _task(store, 1), "A")
+    alpha_summary = {"overall": 0.70, "per_label": {}, "insufficient": [], "kappa": None}
+
+    new_result = gate_mod.evaluate(store, _schema(min_alpha=0.67), alpha_summary)
+    new_check = next(item for item in new_result["checks"] if item["name"] == "G-alpha")
+    assert new_check["pass"] is True
+    assert new_check["threshold"] == 0.67
+
+    old_result = gate_mod.evaluate(store, _schema(min_alpha=0.75), alpha_summary)
+    old_check = next(item for item in old_result["checks"] if item["name"] == "G-alpha")
+    assert old_check["pass"] is False
+    store.close()
+
+
+def test_kappa_is_reference_only(gate_mod, store_mod, tmp_path):
+    """κ 低于 α 也不影响门禁结论：G-alpha 只看 α（I-03）。"""
+    store = store_mod.Store(str(tmp_path / "g3.db"))
+    _record(store, _task(store, 1), "A")
+    alpha_summary = {
+        "overall": 0.70,
+        "per_label": {},
+        "insufficient": [],
+        "kappa": {"per_label": {}, "overall": 0.40},
+    }
+    result = gate_mod.evaluate(store, _schema(min_alpha=0.67), alpha_summary)
+    assert result["kappa"]["overall"] == 0.40
+    check = next(item for item in result["checks"] if item["name"] == "G-alpha")
+    assert check["pass"] is True
+    store.close()
+
+
 def test_alpha_fails_below_threshold(gate_mod, store_mod, tmp_path):
     store = store_mod.Store(str(tmp_path / "g.db"))
     _record(store, _task(store, 1), "A")
@@ -222,6 +256,10 @@ def test_export_pass_writes_gold_and_manifest(gate_mod, export_mod, store_mod, t
     assert manifest["gate"] == "pass"
     assert manifest["dataset"]["sample_count"] == 3
     assert manifest["quality"]["leakage_check"] == "pass"
+    # I-03：manifest 必须带 κ 参考值与 α 口径；单标注者时 κ 为 null
+    assert "kappa" in manifest["quality"]
+    assert manifest["quality"]["kappa"] is None
+    assert manifest["quality"]["alpha_metric"] == "nominal"
     store.close()
 
 

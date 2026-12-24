@@ -7,6 +7,11 @@
     "direction": "neutral",
     "importance": "3"
   },
+  "rationale": {
+    "event_type": "主体为财政部，工具为预算与税收，属财政政策",
+    "direction": "预算规模符合预期，对风险资产方向影响可忽略",
+    "importance": "单资产类显著，未达多资产级冲击"
+  },
   "confidence": 0.8,
   "elapsed_ms": 12400,
   "label_source": "human_double",

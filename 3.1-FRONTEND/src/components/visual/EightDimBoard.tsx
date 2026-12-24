@@ -1060,6 +1060,162 @@ function mergeOlderSeries(prev: EightDimPayload, next: EightDimPayload | null): 
   };
 }
 
+type CrossSectionFrame = {
+  frame_id?: string;
+  symbol?: string;
+  bucket?: string;
+  as_of?: string;
+  dims?: Record<string, Record<string, number | null>>;
+  mask?: Record<string, number>;
+  dim_reasons?: Record<string, string>;
+  degraded?: string[];
+  lineage?: { truncated_future_rows?: number };
+};
+
+// M2.1 事件横切面抽屉：只读透传 /api/visual/frame，mask=0 灰显；404 走空态而非白屏/自算。
+function CrossSectionDrawer({ symbol, asOfEpoch }: { symbol?: string; asOfEpoch?: number | null }) {
+  const [open, setOpen] = useState(false);
+  const [frame, setFrame] = useState<CrossSectionFrame | null>(null);
+  const [state, setState] = useState<'idle' | 'loading' | 'empty' | 'error' | 'ready'>('idle');
+  const [detail, setDetail] = useState('');
+
+  const load = useCallback(async () => {
+    if (!symbol || !asOfEpoch) {
+      setState('empty');
+      setDetail('缺少标的或数据截至时间，横切面不可取');
+      return;
+    }
+    setState('loading');
+    setDetail('');
+    try {
+      const qs = new URLSearchParams({ symbol, as_of: String(asOfEpoch) });
+      const response = await fetch(`/api/visual/frame?${qs.toString()}`, { cache: 'no-store' });
+      const payload = await response.json().catch(() => ({}));
+      if (response.status === 404) {
+        setFrame(null);
+        setState('empty');
+        setDetail('该标的该日未构建横切面（frame_not_built），不重算');
+        return;
+      }
+      if (!response.ok || payload?.ok === false) {
+        setFrame(null);
+        setState('error');
+        setDetail(payload?.error ?? `HTTP ${response.status}`);
+        return;
+      }
+      setFrame(payload.frame ?? null);
+      setState('ready');
+    } catch (err: unknown) {
+      setFrame(null);
+      setState('error');
+      setDetail(err instanceof Error ? err.message : 'fetch_failed');
+    }
+  }, [symbol, asOfEpoch]);
+
+  useEffect(() => {
+    if (open && state === 'idle') void load();
+  }, [open, state, load]);
+
+  const dims = Object.entries(frame?.dims ?? {});
+  return (
+    <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-3.5">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-[12.5px] font-medium text-slate-200">M2.1 事件横切面</h2>
+          <p className="text-[10px] text-slate-500">
+            只读透传 29 域 AssetFrame；mask=0 灰显，缺失不补 0、不插值
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="rounded-lg border border-slate-700 bg-slate-900/50 px-2.5 py-1 text-[10.5px] text-slate-300 hover:border-slate-600"
+        >
+          {open ? '收起' : '展开'}
+        </button>
+      </header>
+      {open ? (
+        <div className="mt-2 space-y-2">
+          {state === 'loading' ? <p className="text-[11px] text-slate-500">加载中…</p> : null}
+          {state === 'empty' || state === 'error' ? (
+            <p className="rounded-lg border border-slate-800 px-3 py-4 text-center text-[11px] text-slate-500">
+              {state === 'empty' ? detail : `横切面不可用：${detail}`}
+            </p>
+          ) : null}
+          {state === 'ready' && frame ? (
+            <>
+              <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
+                <span className="font-mono">{frame.frame_id ?? '—'}</span>
+                <span>{frame.bucket ?? '—'}</span>
+                <span>{frame.as_of ?? '—'}</span>
+                {(frame.degraded ?? []).map((item) => (
+                  <span
+                    key={item}
+                    className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-amber-200"
+                  >
+                    {item}
+                  </span>
+                ))}
+                {frame.lineage?.truncated_future_rows ? (
+                  <span className="text-rose-300">
+                    truncated_future_rows={frame.lineage.truncated_future_rows}
+                  </span>
+                ) : null}
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                {dims.map(([dim, factors]) => {
+                  const mask = frame.mask?.[dim] ?? 0;
+                  return (
+                    <div
+                      key={dim}
+                      className={`rounded-lg border px-3 py-2 ${
+                        mask
+                          ? 'border-slate-700 bg-slate-950/40'
+                          : 'border-slate-800 bg-slate-900/20 opacity-60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-slate-200">{dim}</span>
+                        <span
+                          className={`text-[10px] ${mask ? 'text-emerald-300' : 'text-slate-500'}`}
+                        >
+                          {mask ? '有值' : '缺失'}
+                        </span>
+                      </div>
+                      <dl className="mt-1 space-y-0.5">
+                        {Object.entries(factors).map(([name, value]) => (
+                          <div
+                            key={name}
+                            className="flex items-center justify-between gap-2 text-[10px]"
+                          >
+                            <dt className="truncate text-slate-500">{name}</dt>
+                            <dd
+                              className={`font-mono ${
+                                value === null || value === undefined
+                                  ? 'text-slate-600'
+                                  : 'text-slate-300'
+                              }`}
+                            >
+                              {value === null || value === undefined ? '—' : String(value)}
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                      {!mask && frame.dim_reasons?.[dim] ? (
+                        <p className="mt-1 text-[9px] text-slate-500">{frame.dim_reasons[dim]}</p>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
   const [eight, setEight] = useState<EightDimPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1489,6 +1645,7 @@ export function EightDimBoard({ embedded = false }: { embedded?: boolean }) {
           </section>
         </>
       )}
+      <CrossSectionDrawer symbol={eight?.symbols?.[0]} asOfEpoch={eight?.as_of ?? null} />
     </div>
   );
 }

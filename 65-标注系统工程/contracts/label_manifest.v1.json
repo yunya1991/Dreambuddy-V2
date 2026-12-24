@@ -103,6 +103,16 @@
           "description": "MinHash 去重移除的样本数，单位条。",
           "type": "integer",
           "minimum": 0
+        },
+        "kappa": {
+          "description": "Cohen's κ 参考值（仅双标注者场景可算，否则 null）。**只作参考、非门禁项**；门禁判定始终以 alpha 为准。",
+          "type": ["number", "null"],
+          "minimum": -1,
+          "maximum": 1
+        },
+        "alpha_metric": {
+          "description": "α 计算所用距离函数。所有标签同口径时为 nominal/ordinal；混用时为 mixed（逐标签口径见 schema 的 label.metric）。",
+          "enum": ["nominal", "ordinal", "mixed"]
         }
       }
     },

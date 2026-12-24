@@ -36,11 +36,12 @@ def _good_payload() -> dict:
             }
         ],
         "quality_gate": {
-            "min_alpha": 0.75,
+            "min_alpha": 0.67,
             "min_agreement_vs_auto": 0.85,
             "min_samples_per_label": 200,
             "min_samples_per_value": 50,
             "leakage_policy": "time_split_strict",
+            "report_kappa": True,
         },
         "owner": "unknown",
         "created_at": "2026-12-24T00:00:00+08:00",
@@ -53,12 +54,12 @@ def _good_payload() -> dict:
 def test_loads_default_64_contract(schema_guard_mod):
     schema, digest = _load_default(schema_guard_mod)
     assert schema["schema_id"] == "news_event_v1"
-    assert schema["schema_version"] == "1.0.0"
+    assert schema["schema_version"] == "1.1.0"
     assert digest.startswith("sha256:")
     assert len(digest) > 20
 
 
-def test_gate_params_exposes_five_keys(schema_guard_mod):
+def test_gate_params_exposes_six_keys(schema_guard_mod):
     schema, _ = _load_default(schema_guard_mod)
     params = schema_guard_mod.gate_params(schema)
     assert set(params) == {
@@ -67,8 +68,11 @@ def test_gate_params_exposes_five_keys(schema_guard_mod):
         "min_samples_per_label",
         "min_samples_per_value",
         "leakage_policy",
+        "report_kappa",
     }
-    assert params["min_alpha"] == 0.75
+    # v1.1.0：阈值对齐 48 域先例 0.67，并开启 κ 参考值输出
+    assert params["min_alpha"] == 0.67
+    assert params["report_kappa"] is True
     assert params["min_samples_per_value"] == 50
 
 
@@ -171,3 +175,39 @@ def test_validate_labels_requires_mandatory(schema_guard_mod):
     schema, _ = _load_default(schema_guard_mod)
     errors = schema_guard_mod.validate_labels(schema, {"direction": "neutral"})
     assert any("event_type" in e for e in errors)
+
+
+# ---------------------------------------------------------------- 理由校验（I-01）
+
+
+def test_validate_rationale_requires_all_flagged_labels(schema_guard_mod):
+    schema, _ = _load_default(schema_guard_mod)
+    labels = {"event_type": "monetary_policy", "direction": "positive", "importance": "4"}
+    errors = schema_guard_mod.validate_rationale(schema, labels, {"event_type": "主体为美联储"})
+    assert any("direction" in e and "理由" in e for e in errors)
+    assert any("importance" in e and "理由" in e for e in errors)
+
+
+def test_validate_rationale_accepts_complete_map(schema_guard_mod):
+    schema, _ = _load_default(schema_guard_mod)
+    labels = {"event_type": "monetary_policy", "direction": "positive", "importance": "4"}
+    rationale = {
+        "event_type": "主体为美联储，工具为利率",
+        "direction": "降息改善流动性预期",
+        "importance": "50bp 属常规幅度",
+    }
+    assert schema_guard_mod.validate_rationale(schema, labels, rationale) == []
+
+
+def test_validate_rationale_rejects_unknown_label_and_overlong(schema_guard_mod):
+    schema, _ = _load_default(schema_guard_mod)
+    labels = {"event_type": "monetary_policy", "direction": "positive", "importance": "4"}
+    rationale = {
+        "event_type": "主" * 121,
+        "direction": "降息改善流动性预期",
+        "importance": "50bp 属常规幅度",
+        "not_a_label": "不该出现",
+    }
+    errors = schema_guard_mod.validate_rationale(schema, labels, rationale)
+    assert any("120" in e for e in errors)
+    assert any("not_a_label" in e for e in errors)

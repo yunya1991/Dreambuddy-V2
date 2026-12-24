@@ -169,3 +169,51 @@ def test_status_change_is_audited(store_mod, tmp_path):
     actions = [row["action"] for row in store.list_audit()]
     assert "update_status" in actions
     store.close()
+
+
+# ---------------------------------------------------------------- rationale（I-01）
+
+
+def test_rationale_roundtrip(store_mod, tmp_path):
+    store = _new(store_mod, tmp_path)
+    store.create_task(_sample_task())
+    rationale = {"event_type": "主体为美联储", "importance": "50bp 属常规幅度"}
+    store.add_record(
+        {
+            "record_id": "R-20261224-000001",
+            "task_id": "T-20261224-000001",
+            "annotator": "A",
+            "labels": {"event_type": "monetary_policy", "direction": "positive", "importance": "4"},
+            "rationale": rationale,
+            "confidence": 0.9,
+            "elapsed_ms": 1000,
+            "label_source": "human_double",
+        }
+    )
+    records = store.list_records("T-20261224-000001")
+    assert records[0]["rationale"] == rationale
+    assert store.list_all_records()[0]["rationale"] == rationale
+    store.close()
+
+
+def test_rationale_column_migrated_for_old_db(store_mod, tmp_path):
+    """旧库（records 无 rationale_json 列）打开时必须自动 ALTER 补列，不能报错。"""
+    db_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(db_path)
+    conn.executescript("""
+        CREATE TABLE tasks (task_id TEXT PRIMARY KEY, schema_id TEXT NOT NULL,
+            schema_version TEXT NOT NULL, item_json TEXT NOT NULL,
+            assignments_json TEXT NOT NULL, blind INTEGER NOT NULL,
+            status TEXT NOT NULL, created_at TEXT NOT NULL);
+        CREATE TABLE records (record_id TEXT PRIMARY KEY, task_id TEXT NOT NULL,
+            annotator TEXT NOT NULL, labels_json TEXT NOT NULL, confidence REAL NOT NULL,
+            elapsed_ms INTEGER NOT NULL, label_source TEXT NOT NULL, arbiter TEXT,
+            reason TEXT, created_at TEXT NOT NULL);
+        """)
+    conn.commit()
+    conn.close()
+
+    store = store_mod.Store(str(db_path))
+    columns = {row["name"] for row in store._conn.execute("PRAGMA table_info(records)").fetchall()}
+    assert "rationale_json" in columns
+    store.close()

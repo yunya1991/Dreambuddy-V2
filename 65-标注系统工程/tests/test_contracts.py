@@ -136,11 +136,37 @@ def test_record_rejects_null_labels():
 # ---------------------------------------------------------------- LabelManifest（SPEC §5.4）
 
 
-def test_manifest_quality_uses_alpha_not_kappa():
-    """统计量口径必须是 Krippendorff's α，禁止出现 kappa（REVIEW P0-1）。"""
+def test_manifest_quality_uses_alpha_as_gate_metric():
+    """门禁统计量必须是 Krippendorff's α；κ 只能作为参考值出现（I-03）。"""
     quality = _load(MANIFEST_SCHEMA)["properties"]["quality"]
     assert "alpha" in quality["properties"]
-    assert "kappa" not in quality["properties"]
+    assert "min_kappa" not in quality["properties"]
+    # v0.2 起允许附带 κ 参考值，但契约必须明确它不是门禁项
+    assert "kappa" in quality["properties"]
+    assert "非门禁" in quality["properties"]["kappa"]["description"]
+
+
+def test_manifest_quality_declares_alpha_metric():
+    """α 距离函数口径必须显式声明（I-02：importance 走 ordinal）。"""
+    quality = _load(MANIFEST_SCHEMA)["properties"]["quality"]
+    assert set(quality["properties"]["alpha_metric"]["enum"]) == {"nominal", "ordinal", "mixed"}
+
+
+def test_record_rationale_rejects_overlong_text():
+    """I-01：理由超 120 字必须被契约拒绝（与 API 校验同口径）。"""
+    example = _example("annotation_record")
+    patched = copy.deepcopy(example)
+    patched["rationale"] = {"event_type": "长" * 121}
+    with pytest.raises(ValidationError):
+        _validate(RECORD_SCHEMA, patched)
+
+
+def test_record_rationale_is_per_label_string_map():
+    example = _example("annotation_record")
+    patched = copy.deepcopy(example)
+    patched["rationale"] = {"event_type": {"why": "结构不是字符串"}}
+    with pytest.raises(ValidationError):
+        _validate(RECORD_SCHEMA, patched)
 
 
 def test_manifest_quality_requires_two_level_quota():
@@ -167,3 +193,22 @@ def test_manifest_rejected_sources_explains_reason():
     patched["rejected_sources"] = [{"source": "39.semantic_events"}]
     with pytest.raises(ValidationError):
         _validate(MANIFEST_SCHEMA, patched)
+
+
+# ---------------------------------------------------------------- 64 生效口径同步（v1.1.0）
+
+
+def test_active_label_schema_is_v11_with_rationale_and_ordinal():
+    """65 依赖的 64 生效口径必须是 v1.1.0：三标签要理由、importance 走 ordinal。"""
+    active = _load(BASE.parent / "64-模型训练体系" / "registry" / "label_schema_active.json")
+    assert active["schema_version"] == "1.1.0"
+    assert active.get("supersedes") == "news_event_v1@1.0.0"
+
+    labels = {label["name"]: label for label in active["labels"]}
+    assert all(labels[name].get("rationale_required") is True for name in labels)
+    assert labels["importance"]["metric"] == "ordinal"
+    assert labels["event_type"]["metric"] == "nominal"
+
+    gate = active["quality_gate"]
+    assert gate["min_alpha"] == pytest.approx(0.67)
+    assert gate["report_kappa"] is True

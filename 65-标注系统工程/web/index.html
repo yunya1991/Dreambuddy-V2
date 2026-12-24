@@ -118,11 +118,13 @@ const state = {
   tasks: [],
   current: null,
   labels: {},
+  rationale: {},
   startedAt: 0,
   alpha: null,
   disagreements: [],
   arb: null,          // 当前仲裁题
   arbLabels: {},
+  arbRationale: {},
 };
 
 const $ = (s) => document.querySelector(s);
@@ -213,17 +215,32 @@ function renderTaskList() {
 async function openTask(taskId) {
   try {
     state.current = await api(`/api/tasks/${taskId}?annotator=${encodeURIComponent(who())}`);
-    state.labels = {}; state.startedAt = Date.now();
+    state.labels = {}; state.rationale = {}; state.startedAt = Date.now();
     renderAnnotatePane(); renderTaskList();
   } catch (e) { toast("打开任务失败：" + e.message, "err"); }
 }
 
-function labelField(label, name = "labels") {
+function labelField(label) {
+  const why = label.rationale_required
+    ? `<textarea class="why" rows="2" maxlength="120" data-why="${esc(label.name)}"
+         placeholder="理由（必填，≤120 字）：说明依据哪条判定规则"></textarea>`
+    : "";
   return `<div class="field">
-    <label>${esc(label.name)}${label.mandatory ? " *" : ""} <span style="opacity:.6">${esc(label.decision_rule || "")}</span></label>
+    <label>${esc(label.name)}${label.mandatory ? " *" : ""}${label.metric === "ordinal" ? ` <span class="chip" style="margin-left:6px">ordinal</span>` : ""}
+      <span style="opacity:.6">${esc(label.decision_rule || "")}</span></label>
     <div class="opts">${label.values.map((v) =>
       `<button class="opt" data-name="${esc(label.name)}" data-value="${esc(v)}">${esc(v)}</button>`).join("")}
-    </div></div>`;
+    </div>${why}</div>`;
+}
+
+function bindWhyTextareas(bucket) {
+  document.querySelectorAll("textarea.why").forEach((el) => {
+    el.value = bucket[el.dataset.why] || "";
+    el.oninput = () => {
+      bucket[el.dataset.why] = el.value.slice(0, 120);
+      updateWarnFor();
+    };
+  });
 }
 
 function renderAnnotatePane() {
@@ -259,7 +276,8 @@ function renderAnnotatePane() {
   $("#conf").oninput = (e) => ($("#confVal").textContent = Number(e.target.value).toFixed(2));
   $("#submitBtn").onclick = submitRecord;
   $("#skipBtn").onclick = skipTask;
-  updateWarn();
+  bindWhyTextareas(state.rationale);
+  updateWarnFor();
 }
 
 function pick(name, value, bucket = state.labels) {
@@ -267,13 +285,25 @@ function pick(name, value, bucket = state.labels) {
   document.querySelectorAll(`.opt[data-name="${name}"]`).forEach((el) => {
     el.classList.toggle("on", el.dataset.value === value);
   });
-  if (bucket === state.labels) updateWarn();
+  if (bucket === state.labels || bucket === state.arbLabels) updateWarnFor();
 }
 
-function updateWarn() {
-  const missing = state.schema.labels.filter((l) => l.mandatory && !(l.name in state.labels)).map((l) => l.name);
-  if ($("#warn")) $("#warn").textContent = missing.length ? `待选：${missing.join("、")}` : "可提交";
-  if ($("#submitBtn")) $("#submitBtn").disabled = missing.length > 0;
+function updateWarn(bucket, rationale, warnSel, btnSel) {
+  const labels = state.schema.labels;
+  const missing = labels.filter((l) => l.mandatory && !(l.name in bucket)).map((l) => l.name);
+  const needWhy = labels
+    .filter((l) => l.rationale_required && (l.name in bucket) && !(rationale[l.name] || "").trim())
+    .map((l) => l.name);
+  const warn = $(warnSel), btn = $(btnSel);
+  if (missing.length) { if (warn) warn.textContent = `待选：${missing.join("、")}`; }
+  else if (needWhy.length) { if (warn) warn.textContent = `待填理由：${needWhy.join("、")}`; }
+  else if (warn) warn.textContent = "可提交";
+  if (btn) btn.disabled = missing.length > 0 || needWhy.length > 0;
+}
+
+function updateWarnFor() {
+  if (state.tab === "arb") return updateWarn(state.arbLabels, state.arbRationale, "#arbWarn", "#arbSubmit");
+  return updateWarn(state.labels, state.rationale, "#warn", "#submitBtn");
 }
 
 async function submitRecord() {
@@ -283,7 +313,7 @@ async function submitRecord() {
     const res = await api(`/api/tasks/${t.task_id}/records`, {
       method: "POST",
       body: JSON.stringify({
-        annotator: who(), labels: state.labels,
+        annotator: who(), labels: state.labels, rationale: state.rationale,
         confidence: Number($("#conf").value),
         elapsed_ms: Date.now() - state.startedAt,
         label_source: "human_double",
@@ -327,10 +357,12 @@ async function refreshAlpha() {
 function renderAlphaSide() {
   const a = state.alpha;
   if (!a) return;
+  const metrics = a.per_label_metric || {};
   $("#sideCount").textContent = `${a.n_units} 题`;
   $("#sideList").innerHTML = Object.entries(a.per_label).map(([label, value]) => {
     const ok = value === null;
-    return `<div class="item"><div class="t">${esc(label)}</div>
+    const metric = metrics[label] || "nominal";
+    return `<div class="item"><div class="t">${esc(label)} <span class="chip">${esc(metric)}</span></div>
       <div class="m">${ok ? "不可算（样本不足）" : `α = ${value.toFixed(3)}`}</div></div>`;
   }).join("") || `<div class="empty">暂无标签</div>`;
 }
@@ -342,20 +374,28 @@ function renderAlphaPane() {
     $("#pane").innerHTML = `<div class="empty"><b>还没有标注记录</b>先去「标注」页标几题，回到这里就能看到双标一致率</div>`;
     return;
   }
+  const threshold = state.schema?.quality_gate?.min_alpha ?? 0.67;
   const overall = a.overall === null
     ? `<div class="big">—<small>不可算</small></div>`
     : `<div class="big">${a.overall.toFixed(3)}<small>Krippendorff's α（可算标签均值）</small></div>`;
 
+  const metrics = a.per_label_metric || {};
   const rows = Object.entries(a.per_label).map(([label, value]) => {
     let pill = `<span class="pill na">不可算</span>`;
     let shown = "—";
     if (value !== null) {
-      const cls = value >= 0.75 ? "ok" : "bad";
-      pill = `<span class="pill ${cls}">${value >= 0.75 ? "达标" : "偏低"}</span>`;
+      const cls = value >= threshold ? "ok" : "bad";
+      pill = `<span class="pill ${cls}">${value >= threshold ? "达标" : "偏低"}</span>`;
       shown = value.toFixed(3);
     }
-    return `<tr><td>${esc(label)}</td><td class="num">${shown}</td><td>${pill}</td></tr>`;
+    return `<tr><td>${esc(label)}</td><td>${esc(metrics[label] || "nominal")}</td><td class="num">${shown}</td><td>${pill}</td></tr>`;
   }).join("");
+
+  const kappa = a.kappa || {};
+  const kappaOverall = kappa.overall;
+  const kappaLine = kappaOverall === null || kappaOverall === undefined
+    ? `<span class="chip">Cohen's κ：不可算（需双标注者）</span>`
+    : `<span class="chip ok">Cohen's κ 参考 ${Number(kappaOverall).toFixed(3)}（非门禁项）</span>`;
 
   const warn = a.n_multi_annotator_units === 0
     ? `<div class="deg">当前没有"同一题被标 ≥2 次"的记录，α 无法计算。请用不同标注员（或多轮重标）标同一批题。</div>`
@@ -370,10 +410,11 @@ function renderAlphaPane() {
       <span class="chip">任务 ${a.n_units}</span>
       <span class="chip">可算双标任务 ${a.n_multi_annotator_units}</span>
       <span class="chip">记录 ${a.n_records}</span>
-      <span class="chip">门禁阈值 α ≥ 0.75</span>
+      <span class="chip">门禁阈值 α ≥ ${Number(threshold).toFixed(2)}</span>
+      ${kappaLine}
     </div>
-    <table><thead><tr><th>标签</th><th>α</th><th>判定</th></tr></thead><tbody>${rows}</tbody></table>
-    <div class="note">α 采用名义型 Krippendorff's α，支持多标注者与 missing；单标注者时不可算并在此显式标注。</div>
+    <table><thead><tr><th>标签</th><th>度量</th><th>α</th><th>判定</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="note">α 采用 Krippendorff's α：importance 为有序标签（ordinal，按档位距离加权），其余为名义标签（nominal）。单标注者时不可算并在此显式标注。κ 仅双标注者场景可算，作参考值展示，门禁结论只看 α。</div>
   </div>`;
 }
 
@@ -410,6 +451,7 @@ function renderArbSide() {
 function openArb(taskId) {
   state.arb = state.disagreements.find((d) => d.task_id === taskId) || null;
   state.arbLabels = {};
+  state.arbRationale = {};
   renderArbSide();
   renderArbPane();
 }
@@ -432,7 +474,9 @@ function renderArbPane() {
   const cmp = d.records.map((r) => {
     const lines = Object.entries(r.labels).map(([label, value]) => {
       const diff = (d.conflict_labels || []).includes(label);
-      return `<div class="v ${diff ? "diff" : "same"}">${esc(label)}：<b>${esc(value)}</b>${diff ? " ⚠" : ""}</div>`;
+      const why = (r.rationale || {})[label];
+      return `<div class="v ${diff ? "diff" : "same"}">${esc(label)}：<b>${esc(value)}</b>${diff ? " ⚠" : ""}
+        ${why ? `<div class="why">${esc(why)}</div>` : `<div class="why">（未填理由）</div>`}</div>`;
     }).join("");
     return `<div class="cmpbox"><h4>${esc(r.annotator)} · ${esc(r.label_source)} · 置信 ${Number(r.confidence).toFixed(2)}</h4>${lines}</div>`;
   }).join("");
@@ -447,7 +491,7 @@ function renderArbPane() {
     <div class="quote">${esc(d.text)}</div>
     <div class="meta">${hintChips}<span class="chip">任务 ${esc(d.task_id)}</span></div>
     <div class="cmp">${cmp}</div>
-    ${state.schema.labels.map((l) => labelField(l, "arb")).join("")}
+    ${state.schema.labels.map((l) => labelField(l)).join("")}
     <div class="field"><label>仲裁理由（必填，写入审计）</label>
       <textarea id="arbReason" rows="3" style="width:100%" placeholder="说明依据哪条判定规则"></textarea></div>
     <div class="field"><label class="row" style="gap:8px;cursor:pointer">
@@ -460,16 +504,10 @@ function renderArbPane() {
 
   document.querySelectorAll(".opt").forEach((el) => (el.onclick = () => {
     pick(el.dataset.name, el.dataset.value, state.arbLabels);
-    updateArbWarn();
   }));
   $("#arbSubmit").onclick = submitArb;
-  updateArbWarn();
-}
-
-function updateArbWarn() {
-  const missing = state.schema.labels.filter((l) => l.mandatory && !(l.name in state.arbLabels)).map((l) => l.name);
-  if ($("#arbWarn")) $("#arbWarn").textContent = missing.length ? `待选：${missing.join("、")}` : "可提交";
-  if ($("#arbSubmit")) $("#arbSubmit").disabled = missing.length > 0;
+  bindWhyTextareas(state.arbRationale);
+  updateWarnFor();
 }
 
 async function submitArb() {
@@ -483,6 +521,7 @@ async function submitArb() {
       body: JSON.stringify({
         arbiter: who(),
         final_labels: state.arbLabels,
+        rationale: state.arbRationale,
         reason,
         conflict_of_interest: !!$("#arbCoi")?.checked,
       }),

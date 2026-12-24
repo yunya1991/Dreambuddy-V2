@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>DESIGN-65-v02 前端设计图（I-01/I-02/I-03）</title>
+<style>
+:root{--bg:#0f1115;--panel:#171a21;--line:#252a34;--fg:#e6e8ec;--dim:#8b93a7;--acc:#4f8cff;--ok:#3fb950;--warn:#d29922;--err:#f85149}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding:18px 22px}
+h1{font-size:15px;margin:0 0 4px}
+.sub{color:var(--dim);font-size:12px;margin-bottom:16px}
+h2{font-size:13px;color:var(--dim);font-weight:600;margin:22px 0 8px;border-top:1px solid var(--line);padding-top:12px}
+.wrap{display:flex;gap:16px;flex-wrap:wrap}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px;min-width:280px;flex:1}
+.tag{display:inline-block;font-size:11px;padding:1px 7px;border:1px solid var(--line);border-radius:9px;color:var(--dim);margin-left:6px}
+.tag.new{color:var(--ok);border-color:#1e3a24}
+.field{margin-bottom:12px}
+.field label{display:block;font-size:12px;color:var(--dim);margin-bottom:6px}
+.opts{display:flex;gap:6px;flex-wrap:wrap}
+.opt{padding:5px 11px;border:1px solid var(--line);border-radius:6px;background:#12151b;font-size:12px}
+.opt.on{background:#1b2c4a;border-color:var(--acc);color:#cfe0ff}
+textarea{width:100%;background:#12151b;border:1px solid var(--line);border-radius:6px;color:var(--fg);font:12px/1.5 inherit;padding:6px 8px}
+button{font:12px inherit;color:var(--fg);background:#12151b;border:1px solid var(--line);border-radius:6px;padding:5px 12px}
+button.primary{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+button:disabled{opacity:.45}
+.chip{font-size:11px;padding:2px 8px;border:1px solid var(--line);border-radius:10px;color:var(--dim)}
+.chip.ok{color:var(--ok);border-color:#1e3a24}
+.chip.warn{color:var(--warn);border-color:#3a3320}
+.deg{background:#2a1f14;border:1px solid #4a3a1a;color:#e8c877;padding:8px 11px;border-radius:6px;font-size:12px;margin-bottom:10px}
+.empty{padding:26px 12px;text-align:center;color:var(--dim);border:1px dashed var(--line);border-radius:6px;font-size:12px}
+.empty b{display:block;color:var(--fg);margin-bottom:4px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+th{color:var(--dim);font-weight:500}
+.big{font-size:30px;font-weight:600}
+.big small{font-size:11px;color:var(--dim);font-weight:400;margin-left:6px}
+.note{font-size:11px;color:var(--dim);margin-top:8px;line-height:1.7}
+.cmp{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cmpbox{border:1px solid var(--line);border-radius:6px;padding:9px 11px;background:#12151b}
+.cmpbox h4{margin:0 0 6px;font-size:11px;color:var(--dim);font-weight:500}
+.why{font-size:11px;color:var(--dim);margin-top:4px}
+.diff b{color:var(--warn)}
+.example{color:var(--warn);font-size:10px;margin-left:4px}
+</style>
+</head>
+<body>
+
+<h1>65 标注台 · v0.2 前端设计图</h1>
+<div class="sub">Tab 数不变（标注 / 一致性 / 仲裁，3 个）。本次新增内容以 <span class="tag new">新增</span> 标注；示例值均标「示例」，不构成投资建议。</div>
+
+<h2>T1 标注 Tab</h2>
+<div class="wrap">
+  <div class="box" style="max-width:250px">
+    <div style="font-size:11px;color:var(--dim);margin-bottom:6px">M1.1 任务列表（本次不改）</div>
+    <div class="opt on" style="display:block;margin-bottom:6px">美联储宣布降息 50 个基点<div class="why">monetary_policy · 2026-11-20 · 2 类资产</div></div>
+    <div class="opt" style="display:block">非农就业数据超预期<div class="why">macro_data · 2026-11-19 · 1 类资产</div></div>
+  </div>
+
+  <div class="box">
+    <div style="font-size:11px;color:var(--dim);margin-bottom:6px">M1.2 原文卡 + M1.3 标签</div>
+    <div class="opt" style="display:block;margin-bottom:8px">美联储宣布降息 50 个基点<span class="example">示例</span></div>
+    <div style="margin-bottom:10px"><span class="chip">monetary_policy</span> <span class="chip">easing</span> <span class="chip">2026-11-20T20:00</span> <span class="chip warn">盲标：客观参考已隐藏</span></div>
+
+    <div class="field">
+      <label>event_type * <span class="tag">nominal</span> <span style="opacity:.6">按事件主体归属判定</span></label>
+      <div class="opts"><span class="opt on">monetary_policy</span><span class="opt">macro_data</span><span class="opt">fiscal_policy</span><span class="opt">unknown</span></div>
+      <textarea rows="2" maxlength="120">主体为美联储，工具为利率，属货币政策<span class="example">示例</span></textarea>
+    </div>
+
+    <div class="field">
+      <label>direction * <span class="tag">nominal</span></label>
+      <div class="opts"><span class="opt on">positive</span><span class="opt">negative</span><span class="opt">neutral</span></div>
+      <textarea rows="2" maxlength="120">降息改善流动性预期，风险资产偏多<span class="example">示例</span></textarea>
+    </div>
+
+    <div class="field">
+      <label>importance * <span class="tag">ordinal</span> <span style="opacity:.6">score_1_5，1 最弱 5 最强</span></label>
+      <div class="opts"><span class="opt">1</span><span class="opt">2</span><span class="opt">3</span><span class="opt">4</span><span class="opt on">5</span></div>
+      <textarea rows="2" maxlength="120">50bp 超常规幅度，且为全球定价锚<span class="example">示例</span></textarea>
+    </div>
+
+    <div style="display:flex;gap:8px;align-items:center">
+      <button class="primary" disabled>提交 (Enter)</button>
+      <button>跳过 (S)</button>
+      <span class="chip">待填理由：direction</span>
+    </div>
+  </div>
+</div>
+<div class="note">M1.4 理由输入<span class="tag new">新增</span>：每标签下方 <code>&lt;textarea rows=2 maxlength=120&gt;</code>；<b>只要存在未填理由的必填标签，提交按钮禁用</b>，并提示「待填理由：xxx」。理由随 <code>POST /records.rationale</code> 提交，缺失由服务端 422 二次拦截。</div>
+
+<h2>T2 一致性 Tab</h2>
+<div class="wrap">
+  <div class="box">
+    <div style="font-size:11px;color:var(--dim);margin-bottom:6px">M2.2 α 大数</div>
+    <div class="big">0.837<small>Krippendorff's α（可算标签均值）<span class="example">示例</span></small></div>
+    <div style="margin-top:8px">
+      <span class="chip">任务 240</span>
+      <span class="chip">可算双标任务 240</span>
+      <span class="chip">门禁阈值 α ≥ 0.67</span>
+      <span class="chip ok">Cohen's κ 参考 0.730（非门禁项）</span>
+    </div>
+    <div class="note">M2.3 κ 参考行<span class="tag new">新增</span>：仅双标注者且标注员组合唯一时显示数值，否则显示「不可算（需双标注者）」。</div>
+  </div>
+  <div class="box">
+    <div style="font-size:11px;color:var(--dim);margin-bottom:6px">M2.4 逐标签表</div>
+    <table>
+      <thead><tr><th>标签</th><th>度量</th><th>α</th><th>判定</th></tr></thead>
+      <tbody>
+        <tr><td>event_type</td><td>nominal</td><td>0.841</td><td><span class="chip ok">达标</span></td></tr>
+        <tr><td>direction</td><td>nominal</td><td>0.802</td><td><span class="chip ok">达标</span></td></tr>
+        <tr><td>importance</td><td>ordinal <span class="tag new">新增</span></td><td>0.868</td><td><span class="chip ok">达标</span></td></tr>
+      </tbody>
+    </table>
+    <div class="note">importance 用 ordinal α（档位距离加权）；阈值读 <code>/api/schema.quality_gate.min_alpha</code>，前端不硬编码。</div>
+  </div>
+</div>
+
+<h2>T3 仲裁 Tab</h2>
+<div class="box">
+  <div style="font-size:11px;color:var(--dim);margin-bottom:6px">M3.2 A/B 并排（含理由）<span class="tag new">新增</span></div>
+  <div class="cmp">
+    <div class="cmpbox">
+      <h4>A · human_double · 置信 0.80</h4>
+      <div>event_type：<b>monetary_policy</b></div><div class="why">主体为美联储，工具为利率<span class="example">示例</span></div>
+      <div class="diff" style="margin-top:6px">importance：<b>5 ⚠</b></div><div class="why">50bp 超常规幅度<span class="example">示例</span></div>
+    </div>
+    <div class="cmpbox">
+      <h4>B · human_double · 置信 0.65</h4>
+      <div>event_type：<b>monetary_policy</b></div><div class="why">降息公告，属货币政策<span class="example">示例</span></div>
+      <div class="diff" style="margin-top:6px">importance：<b>3 ⚠</b></div><div class="why">单资产类显著<span class="example">示例</span></div>
+    </div>
+  </div>
+  <div class="field" style="margin-top:10px">
+    <label>M3.3 仲裁结论（importance）<span class="tag">ordinal</span></label>
+    <div class="opts"><span class="opt">3</span><span class="opt on">5</span></div>
+    <textarea rows="2" maxlength="120">50bp 为全球定价锚，按 5<span class="example">示例</span></textarea>
+  </div>
+  <div class="field"><label>仲裁理由（必填，写入审计）</label><textarea rows="3">双方分歧在影响范围判定，按 64 手册「先判范围再判强度」取 5<span class="example">示例</span></textarea></div>
+  <div style="display:flex;gap:8px;align-items:center"><button class="primary">提交仲裁</button><span class="chip">可提交</span></div>
+  <div class="note">M3.4 利益冲突声明（本次不改）：仲裁人若为原标注人，需勾选 COI 并写审计。</div>
+</div>
+
+<h2>空态与降级态</h2>
+<div class="wrap">
+  <div class="box"><div class="empty"><b>没有待标任务</b>所有分给你的任务都已完成，可切换标注员</div></div>
+  <div class="box"><div class="deg">当前没有「同一题被标 ≥2 次」的记录，α 无法计算。请用不同标注员标同一批题。</div>
+    <div class="empty"><b>没有待仲裁的分歧</b>双标结果目前完全一致</div></div>
+  <div class="box"><div class="deg">无法连接标注服务：请确认后端已在 127.0.0.1:8098 启动。</div></div>
+</div>
+
+<div class="note">
+免责块（页面底部固定）：本页为内部标注工具，示例值仅用于演示界面结构，不构成任何投资建议。<br />
+单位约定：importance = score_1_5（1 最弱，5 最强）；direction 为事件预期影响方向，非已实现涨跌；理由长度 ≤120 字。
+</div>
+
+</body>
+</html>

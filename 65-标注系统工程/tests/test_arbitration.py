@@ -8,6 +8,12 @@ from __future__ import annotations
 
 import pytest
 
+RATIONALE = {
+    "event_type": "主体为财政部，工具为发债",
+    "direction": "供给增加偏负面",
+    "importance": "单一市场级影响",
+}
+
 
 def _make_task(store, task_id, text, assignments=("A", "B")):
     store.create_task(
@@ -88,6 +94,7 @@ def test_arbitrate_moves_task_to_arbitrated(seeded):
                 "direction": "positive",
                 "importance": "3",
             },
+            "rationale": RATIONALE,
             "reason": "事件主体为财政部发债，按财政政策归口",
             "conflict_of_interest": False,
         },
@@ -107,6 +114,7 @@ def test_arbiter_in_annotators_requires_coi_flag(seeded):
                 "direction": "positive",
                 "importance": "3",
             },
+            "rationale": RATIONALE,
             "reason": "自裁",
             "conflict_of_interest": False,
         },
@@ -125,6 +133,7 @@ def test_arbiter_in_annotators_allowed_with_coi_flag(seeded):
                 "direction": "positive",
                 "importance": "3",
             },
+            "rationale": RATIONALE,
             "reason": "人手不足自裁，已声明利益冲突",
             "conflict_of_interest": True,
         },
@@ -143,6 +152,7 @@ def test_arbitrate_rejects_illegal_label(seeded):
                 "direction": "positive",
                 "importance": "3",
             },
+            "rationale": RATIONALE,
             "reason": "测试非法值",
             "conflict_of_interest": False,
         },

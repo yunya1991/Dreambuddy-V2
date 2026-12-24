@@ -160,3 +160,37 @@ def validate_labels(schema: dict[str, Any], labels: dict[str, Any]) -> list[str]
                 errors.append(f"{name} 不允许取 unknown/abstain")
 
     return errors
+
+
+def validate_rationale(
+    schema: dict[str, Any], labels: dict[str, Any], rationale: dict[str, Any] | None
+) -> list[str]:
+    """校验逐标签理由，返回错误列表（空列表表示通过）。
+
+    规则（I-01）：
+    - 64 契约中 `rationale_required=true` 的标签，且本次提交了该标签值 → 必须给理由；
+    - 理由必须是字符串，去空白后非空，长度 ≤120 字；
+    - 禁止给未在 64 契约中定义的标签写理由（防字段漂移）。
+    """
+    provided = rationale or {}
+    index = _label_index(schema)
+    errors: list[str] = []
+
+    for name in provided:
+        if name not in index:
+            errors.append(f"理由对应未定义的标签: {name}")
+
+    for name, spec in index.items():
+        if not spec.get("rationale_required") or name not in labels:
+            continue
+        text = provided.get(name)
+        if not isinstance(text, str) or not text.strip():
+            errors.append(f"缺少必填理由: {name}")
+
+    for name, text in provided.items():
+        if name not in index or not isinstance(text, str):
+            continue
+        if len(text) > 120:
+            errors.append(f"{name} 理由超过 120 字（当前 {len(text)} 字）")
+
+    return errors

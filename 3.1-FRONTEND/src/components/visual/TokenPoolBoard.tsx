@@ -205,6 +205,41 @@ function ClusterCards({ clusters, emptyHint }: { clusters: PoolCluster[]; emptyH
   );
 }
 
+// M3.1 聚类横切面：把已算好的 corr/beta/down_corr/best_lag 按 cluster 归并展示，
+// 纯读 active.rows/clusters，不新增统计；无稳定分群时诚实留空。
+function ClusterCrossSection({ active }: { active: PoolIntraClass }) {
+  const clusters = active.clusters ?? [];
+  if (!clusters.length) {
+    return (
+      <p className="text-[10px] text-slate-500">M3.1 聚类横切面：暂无稳定分群（不伪造）</p>
+    );
+  }
+  return (
+    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      {clusters.map((cluster) => {
+        const members = cluster.members.filter((name) => name in active.rows);
+        const lead = members[0];
+        const row = lead ? active.rows[lead] : undefined;
+        return (
+          <div key={cluster.id} className={`rounded-lg border px-3 py-2 ${clusterTone(cluster.id)}`}>
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold">{cluster.id}</span>
+              <span className="text-[10px] opacity-80">{cluster.size} 个</span>
+            </div>
+            <p className="mt-1 font-mono text-[10px] opacity-90">
+              代表 {lead ?? '—'} · corr {fmt(row?.corr)} · beta {fmt(row?.beta)}
+            </p>
+            <p className="font-mono text-[10px] opacity-80">
+              下跌相关 {fmt(row?.down_corr)} · 最佳滞后 {fmtLag(row?.best_lag)}
+            </p>
+            <p className="mt-1 break-words text-[10px] opacity-70">{cluster.members.join(' · ')}</p>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function StabilityLine({
   stability,
   eligible,
@@ -381,6 +416,11 @@ function IntraView({
         <p className="text-[10px] text-slate-500">类内聚类</p>
         <ClusterCards clusters={active.clusters} emptyHint="成员不足 3 个，不聚类（诚实留空）" />
         <StabilityLine stability={active.stability} eligible={active.eligible} />
+      </div>
+
+      <div className="space-y-1">
+        <p className="text-[10px] text-slate-500">M3.1 聚类横切面（corr / beta / 下跌相关 / 最佳滞后）</p>
+        <ClusterCrossSection active={active} />
       </div>
     </div>
   );

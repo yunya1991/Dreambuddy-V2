@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS records (
     label_source TEXT NOT NULL,
     arbiter      TEXT,
     reason       TEXT,
+    rationale_json TEXT NOT NULL DEFAULT '{}',
     created_at   TEXT NOT NULL,
     FOREIGN KEY (task_id) REFERENCES tasks(task_id)
 );
@@ -123,7 +124,18 @@ class Store:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._conn.executescript(SCHEMA_SQL)
+        self._migrate()
         self._conn.commit()
+
+    def _migrate(self) -> None:
+        """v0.2 兼容：旧库 records 表没有 rationale_json 列，就地 ALTER 补列。"""
+        columns = {
+            row["name"] for row in self._conn.execute("PRAGMA table_info(records)").fetchall()
+        }
+        if "rationale_json" not in columns:
+            self._conn.execute(
+                "ALTER TABLE records ADD COLUMN rationale_json TEXT NOT NULL DEFAULT '{}'"
+            )
 
     # ------------------------------------------------------------ 元信息
 
@@ -258,8 +270,8 @@ class Store:
         self._conn.execute(
             """INSERT INTO records
                (record_id, task_id, annotator, labels_json, confidence, elapsed_ms,
-                label_source, arbiter, reason, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                label_source, arbiter, reason, rationale_json, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 record["record_id"],
                 record["task_id"],
@@ -270,6 +282,7 @@ class Store:
                 record["label_source"],
                 record.get("arbiter"),
                 record.get("reason"),
+                json.dumps(record.get("rationale") or {}, ensure_ascii=False),
                 record.get("created_at", _now()),
             ),
         )
@@ -281,21 +294,23 @@ class Store:
         rows = self._conn.execute(
             "SELECT * FROM records WHERE task_id = ? ORDER BY created_at ASC", (task_id,)
         ).fetchall()
-        return [
-            {
-                "record_id": row["record_id"],
-                "task_id": row["task_id"],
-                "annotator": row["annotator"],
-                "labels": json.loads(row["labels_json"]),
-                "confidence": row["confidence"],
-                "elapsed_ms": row["elapsed_ms"],
-                "label_source": row["label_source"],
-                "arbiter": row["arbiter"],
-                "reason": row["reason"],
-                "created_at": row["created_at"],
-            }
-            for row in rows
-        ]
+        return [self._row_to_record(row) for row in rows]
+
+    @staticmethod
+    def _row_to_record(row: Any) -> dict[str, Any]:
+        return {
+            "record_id": row["record_id"],
+            "task_id": row["task_id"],
+            "annotator": row["annotator"],
+            "labels": json.loads(row["labels_json"]),
+            "rationale": json.loads(row["rationale_json"] or "{}"),
+            "confidence": row["confidence"],
+            "elapsed_ms": row["elapsed_ms"],
+            "label_source": row["label_source"],
+            "arbiter": row["arbiter"],
+            "reason": row["reason"],
+            "created_at": row["created_at"],
+        }
 
     # ------------------------------------------------------------ 一致性与仲裁
 
@@ -331,21 +346,7 @@ class Store:
         rows = self._conn.execute(
             "SELECT * FROM records ORDER BY task_id ASC, created_at ASC"
         ).fetchall()
-        return [
-            {
-                "record_id": row["record_id"],
-                "task_id": row["task_id"],
-                "annotator": row["annotator"],
-                "labels": json.loads(row["labels_json"]),
-                "confidence": row["confidence"],
-                "elapsed_ms": row["elapsed_ms"],
-                "label_source": row["label_source"],
-                "arbiter": row["arbiter"],
-                "reason": row["reason"],
-                "created_at": row["created_at"],
-            }
-            for row in rows
-        ]
+        return [self._row_to_record(row) for row in rows]
 
     def next_record_id(self, day: str) -> str:
         """按当日累计数生成 R-YYYYMMDD-NNNNNN，保证同日唯一。"""

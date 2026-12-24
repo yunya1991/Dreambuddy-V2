@@ -1,7 +1,7 @@
 {
   "manifest_id": "LM-20261224-01",
   "schema_id": "news_event_v1",
-  "schema_version": "1.0.0",
+  "schema_version": "1.1.0",
   "schema_hash": "sha256:9f2c1b7e4d5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c",
   "dataset": {
     "dataset_id": "gold_news_event_1500",
@@ -15,6 +15,8 @@
   },
   "quality": {
     "alpha": 0.81,
+    "kappa": 0.73,
+    "alpha_metric": "mixed",
     "agreement_vs_auto": 0.87,
     "per_label_counts": {
       "event_type": 1500,
@@ -23,15 +25,10 @@
     },
     "per_value_counts": {
       "event_type": {
-        "monetary_policy": 210,
-        "fiscal_policy": 96,
-        "regulation": 305,
-        "product": 188,
-        "security": 72,
-        "macro_data": 264,
-        "geopolitics": 141,
-        "capital_flow": 58,
-        "unknown": 166
+        "monetary_policy": 1160,
+        "macro_data": 240,
+        "fiscal_policy": 70,
+        "unknown": 30
       },
       "direction": {
         "positive": 611,
@@ -57,5 +54,6 @@
       "measured_agreement": 0.78
     }
   ],
+  "degraded": "long_tail:fiscal_policy(n=70)",
   "created_at": "2026-12-24T18:00:00+08:00"
 }

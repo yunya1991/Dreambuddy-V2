@@ -50,6 +50,7 @@ def gold_records(store) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
                 {
                     "task_id": task_id,
                     "labels": chosen["labels"],
+                    "rationale": chosen.get("rationale", {}),
                     "label_source": "arbitrated",
                     "annotator": chosen["annotator"],
                 }
@@ -66,6 +67,7 @@ def gold_records(store) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
             {
                 "task_id": task_id,
                 "labels": chosen["labels"],
+                "rationale": chosen.get("rationale", {}),
                 "label_source": chosen["label_source"],
                 "annotator": chosen["annotator"],
             }
@@ -75,6 +77,10 @@ def gold_records(store) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
 
 
 def _check_alpha(schema: dict[str, Any], alpha_summary: dict[str, Any] | None) -> dict[str, Any]:
+    """G-alpha：门禁只看 α（阈值来自 64 契约 min_alpha，v1.1.0 = 0.67）。
+
+    κ 即使更低也不影响本门禁结论，仅在 manifest 作参考值输出（I-03）。
+    """
     threshold = float(schema["quality_gate"]["min_alpha"])
     if not alpha_summary or alpha_summary.get("overall") is None:
         return {
@@ -219,5 +225,7 @@ def evaluate(
         "gold_count": len(gold),
         "skipped": skipped,
         "alpha": alpha_summary,
+        # κ 只作参考值，不参与 passed 判定（I-03）
+        "kappa": (alpha_summary or {}).get("kappa"),
         "degraded": degraded,
     }

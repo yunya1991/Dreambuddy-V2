@@ -47,6 +47,15 @@
       "minimum": 0,
       "maximum": 1
     },
+    "rationale": {
+      "description": "逐标签理由：标签名 → 理由文本（≤120 字）。64 label_schema 中 rationale_required=true 的标签必须给出，由服务层校验（缺失返 422）。理由进入 gold 与 SFT 生成式目标。",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120
+      }
+    },
     "elapsed_ms": {
       "description": "单条耗时，单位毫秒，非负整数。",
       "type": "integer",

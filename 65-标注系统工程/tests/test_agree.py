@@ -58,6 +58,112 @@ def test_negative_alpha_possible(agree_mod):
     assert value < 0
 
 
+# ---------------------------------------------------------------- ordinal（I-02）
+
+
+def test_ordinal_perfect_agreement_is_one(agree_mod):
+    """5 个标注者全给 3 → 无分歧，ordinal α = 1.0。"""
+    units = {"t1": ["3", "3", "3", "3", "3"]}
+    assert agree_mod.alpha_nominal(units, metric="ordinal") == pytest.approx(1.0)
+
+
+def test_ordinal_beats_nominal_on_adjacent_disagreements(agree_mod):
+    """手算对照：全部为相邻档分歧（1/2、2/3、3/4、4/5、1/2）。
+
+    nominal：D_o=1.0，D_e=78/90=0.8667 → α=-0.1538
+    ordinal：δ² 按档距加权，D_o=5.0，D_e=1580/90=17.5556 → α=1-5/17.5556=0.7152
+    结论：同样是"分歧"，相邻档分歧在 ordinal 口径下应远高于 nominal。
+    """
+    units = {
+        "t1": ["1", "2"],
+        "t2": ["2", "3"],
+        "t3": ["3", "4"],
+        "t4": ["4", "5"],
+        "t5": ["1", "2"],
+    }
+    nominal = agree_mod.alpha_nominal(units, metric="nominal")
+    ordinal = agree_mod.alpha_nominal(units, metric="ordinal")
+    assert nominal == pytest.approx(-0.1538, abs=1e-4)
+    assert ordinal == pytest.approx(0.7152, abs=1e-3)
+    assert ordinal > nominal
+
+
+def test_unknown_metric_rejected(agree_mod):
+    with pytest.raises(ValueError):
+        agree_mod.alpha_nominal({"t1": ["a", "b"]}, metric="interval")
+
+
+# ---------------------------------------------------------------- Cohen's κ（I-03）
+
+
+def test_cohen_kappa_known_answer(agree_mod):
+    """(a,a)(a,a)(b,b)(a,b)：p_o=0.75，p_e=0.5 → κ=0.5。"""
+    pairs = [("a", "a"), ("a", "a"), ("b", "b"), ("a", "b")]
+    assert agree_mod.cohen_kappa(pairs) == pytest.approx(0.5, abs=1e-9)
+
+
+def test_cohen_kappa_perfect_agreement(agree_mod):
+    pairs = [("a", "a"), ("b", "b"), ("a", "a")]
+    assert agree_mod.cohen_kappa(pairs) == pytest.approx(1.0, abs=1e-9)
+
+
+def test_cohen_kappa_insufficient_pairs_returns_none(agree_mod):
+    """只有一对（或含 missing 后不足两对）时 κ 不可算。"""
+    assert agree_mod.cohen_kappa([("a", "a")]) is None
+    assert agree_mod.cohen_kappa([("a", None), ("b", None)]) is None
+
+
+def test_summarize_uses_ordinal_for_importance(agree_mod, store_mod, tmp_path):
+    """importance 传 ordinal 时 per_label_metric 必须回显，κ 在双标注者场景可算。"""
+    store = store_mod.Store(str(tmp_path / "ord.db"))
+    for idx, (a_imp, b_imp) in enumerate([("3", "4"), ("3", "3"), ("2", "2")], start=1):
+        task_id = f"T-20261224-{idx:06d}"
+        store.create_task(
+            {
+                "task_id": task_id,
+                "schema_id": "news_event_v1",
+                "schema_version": "1.1.0",
+                "item": {
+                    "item_id": f"e{idx}",
+                    "source": "29.event_samples",
+                    "text": "x",
+                    "context": {},
+                },
+                "assignments": ["A", "B"],
+                "blind": True,
+                "status": "pending",
+                "created_at": "2026-12-24T00:00:00+08:00",
+            }
+        )
+        for annotator, imp in (("A", a_imp), ("B", b_imp)):
+            store.add_record(
+                {
+                    "record_id": f"R-20261224-{idx}{'1' if annotator == 'A' else '2'}",
+                    "task_id": task_id,
+                    "annotator": annotator,
+                    "labels": {
+                        "event_type": "monetary_policy",
+                        "direction": "positive",
+                        "importance": imp,
+                    },
+                    "confidence": 0.8,
+                    "elapsed_ms": 1000,
+                    "label_source": "human_double",
+                }
+            )
+
+    summary = agree_mod.summarize(
+        store,
+        ["event_type", "direction", "importance"],
+        {"importance": "ordinal"},
+    )
+    assert summary["per_label_metric"]["importance"] == "ordinal"
+    assert summary["per_label_metric"]["event_type"] == "nominal"
+    assert summary["kappa"]["per_label"]["importance"] is not None
+    assert summary["kappa"]["overall"] is not None
+    store.close()
+
+
 # ---------------------------------------------------------------- 从 records 汇总
 
 

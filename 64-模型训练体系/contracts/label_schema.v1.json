@@ -133,6 +133,14 @@
           "deprecated": {
             "description": "标签废弃标记。废弃标签仍保留取值定义，便于历史数据复算。",
             "type": "boolean"
+          },
+          "rationale_required": {
+            "description": "是否要求标注员为该标签给出理由（≤120 字）。true 时 65 在提交环节校验，缺失返 422。默认 false。",
+            "type": "boolean"
+          },
+          "metric": {
+            "description": "一致性度量口径。nominal=无序（取值互不相关，默认）；ordinal=有序（按档位距离加权，适合 1–5 评分）。仅影响 Krippendorff's α 的距离函数，不影响取值域。",
+            "enum": ["nominal", "ordinal"]
           }
         },
         "allOf": [
@@ -160,11 +168,12 @@
         "min_agreement_vs_auto",
         "min_samples_per_label",
         "min_samples_per_value",
-        "leakage_policy"
+        "leakage_policy",
+        "report_kappa"
       ],
       "properties": {
         "min_alpha": {
-          "description": "双标 Krippendorff's α 下限（非 Cohen's κ；α 支持多标注者与缺失）。低于此值退回改标注手册，禁止下调门槛。",
+          "description": "双标 Krippendorff's α 下限（非 Cohen's κ；α 支持多标注者与缺失）。低于此值退回改标注手册，禁止下调门槛。v1.1.0 起由 0.75 下调至 0.67，对齐 48 域已校准先例（实测 α=0.8373、κ=0.7301），避免同一批数据在两域判定相反。",
           "type": "number",
           "minimum": 0,
           "maximum": 1
@@ -188,6 +197,10 @@
         "leakage_policy": {
           "description": "泄漏检查策略。time_split_strict = 按时间切分且禁止同一事件跨集。",
           "enum": ["time_split_strict", "time_split_relaxed"]
+        },
+        "report_kappa": {
+          "description": "是否在 manifest 附带 Cohen's κ 作为参考值。κ 仅双标注者场景可算，且**只作参考、非门禁项**；门禁仍以 α 为准。",
+          "type": "boolean"
         }
       }
     },

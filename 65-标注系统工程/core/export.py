@@ -33,6 +33,14 @@ def _snapshot_hash(gold: list[dict[str, Any]]) -> str:
     return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _alpha_metric(schema: dict[str, Any]) -> str:
+    """α 距离函数口径：逐标签 metric 唯一时取其值，否则记 mixed。"""
+    metrics = {str(label.get("metric", "nominal")) for label in schema.get("labels", [])}
+    if len(metrics) == 1:
+        return next(iter(metrics))
+    return "mixed"
+
+
 def build_manifest(
     store,
     schema: dict[str, Any],
@@ -46,6 +54,7 @@ def build_manifest(
     checks = {check["name"]: check for check in gate_result["checks"]}
 
     alpha_value = gate_result["alpha"]["overall"] if gate_result.get("alpha") else None
+    kappa_value = (gate_result.get("kappa") or {}).get("overall")
     agreement = checks["G-agree"]["value"] if checks["G-agree"]["applicable"] else 0.0
     quota_value = checks["G-quota"]["value"]
 
@@ -76,6 +85,9 @@ def build_manifest(
         "quality": {
             # 契约要求 number：不可算时用 -1.0 占位，并由 degraded 说明
             "alpha": float(alpha_value) if alpha_value is not None else -1.0,
+            # κ 为参考值非门禁项；双标注者场景可算，否则 null
+            "kappa": float(kappa_value) if kappa_value is not None else None,
+            "alpha_metric": _alpha_metric(schema),
             "agreement_vs_auto": float(agreement or 0.0),
             "per_label_counts": quota_value["per_label"],
             "per_value_counts": quota_value["per_value"],
@@ -131,6 +143,7 @@ def export(
                     "text": payload.get("text"),
                     "context": payload.get("context", {}),
                     "labels": item["labels"],
+                    "rationale": item.get("rationale", {}),
                     "label_source": item["label_source"],
                 },
                 ensure_ascii=False,
