@@ -57,6 +57,7 @@ function buildEnhanceSystem(spec: ResearchSpec, baseText: string): string {
 function composeCoverageNote(coverage: {
   filled: string[];
   missing: string[];
+  notes?: string[];
 }): string[] {
   const lines: string[] = [];
   if (coverage.filled.length > 0) {
@@ -68,6 +69,10 @@ function composeCoverageNote(coverage: {
     lines.push(
       `缺数（未取到不猜）：${describeDatasetKeys(coverage.missing)}`,
     );
+  }
+  // 取数失败原因必须可追溯：否则「缺数」等于黑箱，用户无法判断是数据源没接还是解析没命中
+  if (coverage.notes && coverage.notes.length > 0) {
+    lines.push(`取数说明：${coverage.notes.slice(0, 3).join("；")}`);
   }
   return lines;
 }

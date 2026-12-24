@@ -12,6 +12,21 @@ import type { BaseReport } from "./base-report";
 
 const NUMBER_RE = /-?\d+(?:\.\d+)?/g;
 
+/**
+ * 千分位归一：`48,583.2` → `48583.2`。
+ * 底座与 A 轨必须同一口径，否则模型写「48,583」会被拆成 48 与 583 判成编造，
+ * 明明可回溯的数字被误杀（曾导致「增强段被拦截，只交付底座」）。
+ */
+function normalizeSeparators(text: string): string {
+  let out = text;
+  for (let i = 0; i < 3; i += 1) {
+    const next = out.replace(/(\d),(\d{3})(?!\d)/g, "$1$2");
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
 function variants(value: number): string[] {
   const out = new Set<string>();
   for (const digits of [0, 1, 2]) out.add(value.toFixed(digits));
@@ -20,7 +35,7 @@ function variants(value: number): string[] {
 
 export function collectNumbers(text: string): number[] {
   const found: number[] = [];
-  for (const match of text.matchAll(NUMBER_RE)) {
+  for (const match of normalizeSeparators(text).matchAll(NUMBER_RE)) {
     const value = Number(match[0]);
     if (Number.isFinite(value)) found.push(value);
   }

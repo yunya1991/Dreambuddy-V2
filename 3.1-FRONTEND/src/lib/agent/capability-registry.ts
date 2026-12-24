@@ -120,7 +120,7 @@ function l1BaseUrl(): string {
  * 表现为 market.price 超时、dsh.technical 拿不到指标而只剩默认中性值。
  * 路由脚本自身上限 30s，这里留 5s 余量由路由先返回。
  */
-const L1_QUERY_TIMEOUT_MS = 35_000;
+const L1_QUERY_TIMEOUT_MS = 55_000;
 
 /** 工具输出截断：避免单次结果撑爆上下文。 */
 export function clip(value: unknown, max = 4000): string {
@@ -432,10 +432,14 @@ export function parseTechnicalIndicators(
   const num = (re: RegExp): number | undefined => {
     const m = answer.match(re);
     if (!m) return undefined;
-    const v = Number(m[1]);
+    // L1 行情话术带千分位（48,649.2），先剥逗号再转数
+    const v = Number(m[1].replace(/,/g, ""));
     return Number.isFinite(v) ? v : undefined;
   };
-  if (indicators.price === undefined) put("price", num(/现价\s*(-?[\d.]+)/));
+  if (indicators.price === undefined) put("price", num(/现价\s*(-?[\d.,]+)/));
+  // L1 实时行情话术兜底：「BTC 实时价格（OKX BTC-USDT）：48,649.2 USDT」
+  if (indicators.price === undefined)
+    put("price", num(/(?:实时价格|最新价格|最新价|当前价格|当前价)[^0-9]{0,30}([\d,]+(?:\.\d+)?)/));
   if (indicators.rsi14 === undefined) put("rsi14", num(/RSI14\s*(-?[\d.]+)/));
   if (indicators.macd === undefined) put("macd", num(/DIF\s*(-?[\d.]+)/));
   if (indicators.support === undefined) put("support", num(/支撑\s*(-?[\d.]+)/));
