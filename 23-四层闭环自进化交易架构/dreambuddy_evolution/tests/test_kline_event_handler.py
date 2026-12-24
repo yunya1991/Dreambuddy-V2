@@ -1572,15 +1572,28 @@ def test_resolve_macro_mult_signal_applies_when_live():
     assert out["applied"] is True
 
 
-def test_resolve_macro_mult_entry_converged_skips_signal_layer():
-    """source=entry（收敛）：信号层不乘，交 entry_loop 唯一执行。"""
+def test_resolve_macro_mult_entry_falls_back_to_signal_when_unwired():
+    """source=entry 但执行层未接线 → 信号层兜底折叠，禁止静默丢失（HOOD P1-1）。"""
     from dreambuddy_evolution.engines.kline_event_handler import resolve_macro_mult
 
     out = resolve_macro_mult(0.7, 0.25, source="entry", live=True)
+    assert out["position_mult"] == pytest.approx(0.7 * 0.25)
+    assert out["entry_would_be"] == pytest.approx(0.7)
+    assert out["signal_would_be"] == pytest.approx(0.7 * 0.25)
+    assert out["applied"] is True
+    assert out["applied_at"] == "signal_fallback(entry_unwired)"
+
+
+def test_resolve_macro_mult_entry_wired_skips_signal_layer():
+    """source=entry 且执行层已接线 → 信号层不乘，交 entry_loop 唯一执行。"""
+    from dreambuddy_evolution.engines.kline_event_handler import resolve_macro_mult
+
+    out = resolve_macro_mult(0.7, 0.25, source="entry", live=True, entry_layer_wired=True)
     assert out["position_mult"] == pytest.approx(0.7)
     assert out["entry_would_be"] == pytest.approx(0.7)
     assert out["signal_would_be"] == pytest.approx(0.7 * 0.25)
     assert out["applied"] is False
+    assert out["applied_at"] == ""
 
 
 def test_resolve_macro_mult_shadow_keeps_legacy_for_compare():

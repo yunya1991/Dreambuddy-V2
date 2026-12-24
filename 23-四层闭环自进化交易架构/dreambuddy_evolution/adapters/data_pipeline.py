@@ -192,6 +192,17 @@ class DataPipelineAdapter:
         except Exception as e:
             logger.warning("[FO] OKXMarketAdapter crash: %s", e)
 
+        # 1b. 日线序列（趋势确认三条件专用，P0-2）：1H 主链无法提供 60 日 MA，
+        #     必须单独拉 1D；失败不阻塞（下游 FAIL-CLOSED → trend_pending）。
+        try:
+            _daily = self._okx.get_kline(inst_id, bar="1D", limit=200)
+            if isinstance(_daily, dict) and _daily.get("ok"):
+                _candles = list(reversed(_daily.get("candles") or []))
+                kline_data["daily_high"] = [float(c["h"]) for c in _candles]
+                kline_data["daily_close"] = [float(c["c"]) for c in _candles]
+        except Exception as e:
+            logger.debug("[FO] daily kline for trend-confirm unavailable: %s", e)
+
         # 2. data_center.db 衍生品数据
         if self._data_center is not None:
             try:

@@ -62,6 +62,16 @@ def _action_is_opened(action: str) -> bool:
     return str(action or "").strip().lower() in _OPENED_ACTIONS
 
 
+def _resolved_leverage(tier: str, confidence: float) -> int:
+    """23 定容用的杠杆：统一走 22 域 leverage_tier.resolve_leverage（单一事实源）。
+
+    异常/配置缺失回 3x（FAIL-OPEN，与 entry_loop 配置默认一致）。
+    """
+    from leverage_tier import resolve_leverage
+
+    return int(resolve_leverage(tier, confidence))
+
+
 def _coarse_asset_class(symbol_or_inst: str) -> str:
     """标的 → 40 粗资产类别（crypto_usdt/us_stock/precious_metal）。
 
@@ -356,6 +366,8 @@ class EntryRunner:
         if not isinstance(kline_data, dict):
             kline_data = {}
         kline_data["symbol"] = coin
+        # 趋势确认需要知道主链 K 线周期（1H 序列不得当作日线用）
+        kline_data["bar"] = self._bar
         return kline_data
 
     def _refresh_symbols(self) -> None:
@@ -647,6 +659,7 @@ def build_runtime(dry_run: bool, symbols: List[str], bar: str = "1H"):
         min_sz_fn=lambda inst_id: _min_sz(raw, inst_id),
         price_fn=lambda inst_id: float(market.get_ticker(inst_id).get("last") or 0.0),
         asset_class_fn=_coarse_asset_class,
+        leverage_fn=_resolved_leverage,
         used_notional_fn=lambda: _positions_snapshot(gateway.list_effective_positions()),
         macro_constraint_fn=load_macro_constraint,
         on_opened=None,

@@ -45,15 +45,20 @@ def resolve_macro_mult(
     *,
     source: str = "signal",
     live: bool = False,
+    entry_layer_wired: bool = False,
 ) -> dict:
     """信号层 40 macro_mult 决策（唯一入口，只收紧不放松）。
 
     - 未 live（宏观 shadow）→ 信号层永不应用；
-    - source="entry" → 信号层不乘（40 约束唯一由 entry_loop 执行）；
+    - source="entry" 且执行层未接线（默认）→ **信号层兜底折叠**，避免乘子静默丢失
+      （HOOD 2026-12-24：drop-in 设 entry，但 entry_loop 全链路不消费 macro_mult，
+      0.55 的收紧彻底丢失，按 900U 满额开出）；
+    - source="entry" 且 `entry_layer_wired=True` → 信号层不乘（交执行层唯一执行）；
     - source="signal"/"shadow" → live 时在信号层乘 macro_mult；
     - macro_mult 非法（越界/None/NaN）→ 按 1.0（FAIL-OPEN，不收紧）。
 
-    返回 position_mult（实际采用）、signal_would_be（旧口径值）、entry_would_be（收敛口径值）。
+    返回 position_mult（实际采用）、signal_would_be（旧口径值）、entry_would_be（收敛口径值）、
+    applied（是否真的收紧）、applied_at（signal / entry / ""）。
     """
     src = source if source in _MACRO_MULT_SOURCES else "signal"
     try:
@@ -65,12 +70,22 @@ def resolve_macro_mult(
     base = max(0.0, float(base_position_mult or 0.0))
     signal_would = base * mm
     entry_would = base
-    apply_signal = bool(live and src in ("signal", "shadow"))
+    entry_fallback = bool(live and src == "entry" and not entry_layer_wired)
+    apply_signal = (
+        bool(live and src in ("signal", "shadow") and not entry_fallback) or entry_fallback
+    )
+    if not apply_signal or mm == 1.0:
+        applied_at = ""
+    elif entry_fallback:
+        applied_at = "signal_fallback(entry_unwired)"
+    else:
+        applied_at = "signal"
     return {
         "position_mult": signal_would if apply_signal else base,
         "signal_would_be": signal_would,
         "entry_would_be": entry_would,
         "applied": bool(apply_signal and mm != 1.0),
+        "applied_at": applied_at,
         "source": src,
         "macro_mult": mm,
     }
@@ -790,6 +805,16 @@ class KlineEventHandler:
 
             tier, base_position_mult = ri_tier(ri)
 
+            # HOOD 复盘 P0-2：tier=trend 必须由日线三条件（站上支撑 + 连续 3 日不破 +
+            # 回踩不破 + 价≥MA60）确认，未确认降级 trend_pending 且仓位乘数封顶 0.4。
+            from dreambuddy_evolution.core.trend_confirmation import (
+                downgrade_tier_if_unconfirmed,
+            )
+
+            tier, base_position_mult, _tc_info = downgrade_tier_if_unconfirmed(
+                tier, base_position_mult, kline_data, symbol=symbol
+            )
+
             position_mult = base_position_mult * _regime_position_mult
 
             # ============ T7: 40 宏观仓位带（默认 shadow，只观测不降权） ============
@@ -817,7 +842,7 @@ class KlineEventHandler:
                     elif _mv["source"] in ("shadow", "entry"):
                         logger.info(
                             "[macro-converge] %s source=%s base=%.4f macro_mult=%.4f "
-                            "signal_would=%.4f entry_would=%.4f applied=%s",
+                            "signal_would=%.4f entry_would=%.4f applied=%s applied_at=%s",
                             symbol,
                             _mv["source"],
                             _mv["entry_would_be"],
@@ -825,6 +850,7 @@ class KlineEventHandler:
                             _mv["signal_would_be"],
                             _mv["entry_would_be"],
                             _mv["applied"],
+                            _mv.get("applied_at", ""),
                         )
             except Exception as _e:
                 logger.debug("[FO-T7] macro_mult apply fail: %s", _e)
@@ -1103,6 +1129,10 @@ class KlineEventHandler:
                         elif _macro_tier == "standard":
                             tier = "standard"
                             base_position_mult = 0.7
+                        # P0-2：宏观 remap 后同样要过日线三条件确认，防止绕过降级
+                        tier, base_position_mult, _ = downgrade_tier_if_unconfirmed(
+                            tier, base_position_mult, kline_data, symbol=symbol
+                        )
                         position_mult = base_position_mult * _regime_position_mult
                         # T7: tier 重映射后走统一入口再决策 40 macro_mult（shadow/entry 可对比/收敛）
                         try:

@@ -101,6 +101,31 @@ _SHORT_ONLY = "SHORT_ONLY"
 _LONG_ONLY = "LONG_ONLY"
 _FREEZE = "FREEZE"
 
+# 美股常规开盘（美东时间）；股票代币在开盘缺口前后禁止开仓
+_US_OPEN_HOUR, _US_OPEN_MINUTE = 9, 30
+
+
+def in_us_open_blackout(now=None, window_min: int = 30) -> bool:
+    """是否处于美股开盘 ±window_min 分钟窗口（按美东时间，自动处理夏令时）。
+
+    HOOD 2026-12-24：系统在美股开盘前 10 分钟按日内突破追多，开盘 10 分钟内
+    -3.7% 缺口。股票代币 24/7 报价，但真实定价发生在美股开盘，必须留禁区。
+    """
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+
+    try:
+        if now is None:
+            now = datetime.now(timezone.utc)
+        elif now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        local = now.astimezone(ZoneInfo("America/New_York"))
+        minutes = local.hour * 60 + local.minute
+        center = _US_OPEN_HOUR * 60 + _US_OPEN_MINUTE
+        return center - int(window_min) <= minutes < center + int(window_min)
+    except Exception:  # noqa: BLE001 — FAIL-OPEN：时区库异常不阻断交易
+        return False
+
 
 def _env_on(name: str, default: str = "on") -> bool:
     return str(os.getenv(name, default)).strip().lower() in ("1", "true", "on", "yes")
@@ -147,6 +172,8 @@ class EvolutionEntryLoop:
         min_sz_fn: Optional[Callable[[str], float]] = None,
         price_fn: Optional[Callable[[str], float]] = None,
         sltp_fn: Optional[Callable[..., Any]] = None,
+        # ── 杠杆口径（22 域 resolve_leverage 注入，23 不 import 22） ──
+        leverage_fn: Optional[Callable[[str, float], int]] = None,
         # ── 回调 ──
         on_shadow: Optional[Callable[[dict[str, Any]], None]] = None,
         on_opened: Optional[Callable[[dict[str, Any], dict[str, Any]], None]] = None,
@@ -185,6 +212,7 @@ class EvolutionEntryLoop:
         self.min_sz_fn = min_sz_fn
         self.price_fn = price_fn
         self.sltp_fn = sltp_fn
+        self.leverage_fn = leverage_fn
 
         self.on_shadow = on_shadow
         self.on_opened = on_opened
@@ -406,6 +434,22 @@ class EvolutionEntryLoop:
         if _bl_blocked:
             return self._blocked(ctx, "blacklist", _bl_reason or "dynamic_blacklist")
 
+        # 0.2 股票代币美股开盘缺口禁区（HOOD 2026-12-24 事故直接诱因之一）
+        if _env_on("EVOLUTION_US_STOCK_OPEN_BLACKOUT", "on"):
+            _blk_cls = str(
+                self._call(self.asset_class_fn, "crypto_usdt", "asset_class_fn", (_sym,)) or ""
+            )
+            if _blk_cls == "us_stock":
+                _blk_win = int(_env_positive_float("EVOLUTION_US_OPEN_BLACKOUT_MIN", 30.0))
+                if in_us_open_blackout(window_min=_blk_win):
+                    return self._blocked(
+                        ctx,
+                        "us_stock_open_blackout",
+                        f"美股开盘 ±{_blk_win} 分钟内禁止开仓（cls={_blk_cls}），"
+                        f"股票代币 24/7 报价但定价在开盘缺口",
+                        "INFO",
+                    )
+
         # 0.5 u_open/cbr_sim 耦合拦截：强信号 + 弱历史相似度
         if ctx["u_open"] >= 1.0 and ctx["cbr_sim"] < 0.4:
             return self._blocked(
@@ -539,6 +583,24 @@ class EvolutionEntryLoop:
         ctx["_mc_snapshot"] = _mc
 
         _leverage = int(self._cfg["leverage"])
+        # P1-2 杠杆口径统一：定容必须用执行层（22 resolve_leverage）最终采用的杠杆，
+        # 否则定容按 3x 估算、执行按 7x 落地，单笔保证金风险被放大 2.3 倍
+        # （HOOD 2026-12-24：定容日志按 3x 钳位，实际 7x，SL -5% = -35% 保证金）。
+        _resolved_lev = self._call(
+            self.leverage_fn, None, "leverage_fn", (_tier, float(ctx.get("confidence") or 0.0))
+        )
+        if _resolved_lev is not None:
+            try:
+                _rl = int(_resolved_lev)
+            except (TypeError, ValueError):
+                _rl = 0
+            if _rl > 0 and _rl != _leverage:
+                self._log(
+                    f"[P2-S4b] {_sym} 杠杆口径统一: 配置 {_leverage}x → 执行层 {_rl}x "
+                    f"(tier={_tier} conf={float(ctx.get('confidence') or 0.0):.3f})",
+                    "INFO",
+                )
+                _leverage = _rl
         # 40 leverage_cap：只收紧（min）；shadow 不生效；缺字段 FAIL-OPEN。
         if (
             _env_on("EVOLUTION_CAP_LEVERAGE", "on")
