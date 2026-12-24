@@ -419,3 +419,11 @@
 | [待归位] | [PLAN-29美股子板块细分与事件推演-v0.1.md](../29-事件驱动策略系统/docs/PLAN-29美股子板块细分与事件推演-v0.1.md) |
 | [待归位] | [DIAGNOSIS-29-M1训练效果与特征诊断-v0.1.md](../29-事件驱动策略系统/docs/DIAGNOSIS-29-M1训练效果与特征诊断-v0.1.md) |
 | [待归位] | [CLAUDE.md](../CLAUDE.md) |
+| [待归位] | [POSTMORTEM-20261224-HOOD订单大额亏损复盘.md](../23-四层闭环自进化交易架构/docs/POSTMORTEM-20261224-HOOD订单大额亏损复盘.md) |
+| [待归位] | [DESIGN-29-M1-target-reframe-arch.md](../29-事件驱动策略系统/docs/DESIGN-29-M1-target-reframe-arch.md) |
+| [待归位] | [DESIGN-29-M1-target-reframe-data.md](../29-事件驱动策略系统/docs/DESIGN-29-M1-target-reframe-data.md) |
+| [待归位] | [DESIGN-29-polarity-chain-arch.md](../29-事件驱动策略系统/docs/DESIGN-29-polarity-chain-arch.md) |
+| [待归位] | [DESIGN-29-polarity-chain-data.md](../29-事件驱动策略系统/docs/DESIGN-29-polarity-chain-data.md) |
+| [待归位] | [PLAN-29复用极性链与新闻方向-v0.2.md](../29-事件驱动策略系统/docs/PLAN-29复用极性链与新闻方向-v0.2.md) |
+| [待归位] | [REVIEW-SPEC-29复用极性链与新闻方向-v0.2.md](../29-事件驱动策略系统/docs/REVIEW-SPEC-29复用极性链与新闻方向-v0.2.md) |
+| [待归位] | [SPEC-29复用极性链与新闻方向-v0.2.md](../29-事件驱动策略系统/docs/SPEC-29复用极性链与新闻方向-v0.2.md) |
