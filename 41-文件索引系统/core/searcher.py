@@ -16,13 +16,31 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import subprocess
+import sys
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Dict, List, Optional
 
 from .db import Database
+
+
+def _readable(text: str, n: int = 120) -> str:
+    """JSONL 语料块内容是整行 JSON；直接截断会露出 `{"id": ...`，
+    这里还原成「标题。摘要」，非 JSON 内容原样截断。"""
+    s = text.strip()
+    if s.startswith("{"):
+        try:
+            obj = json.loads(s)
+            title = str(obj.get("title") or "")
+            desc = re.sub(r"<[^>]+>", "", str(obj.get("description") or ""))
+            s = f"{title}。{desc}" if title else desc
+        except Exception:
+            pass
+    return s.replace("\n", " ")[:n]
 
 
 @dataclass
@@ -94,31 +112,44 @@ class Searcher:
         """
         t0 = time.monotonic()
         limit = max(1, min(int(limit), 100))  # 上限 100（SPEC §5.1）
-        hits: Dict[str, Hit] = {}
+        # 去重键 = (path, line)：语料是单个 38MB JSONL（5.6 万条新闻一块一条），
+        # 若只按 path 去重，同一文件里所有命中会被压成 1 条（2026-12-25 实测 total=1）。
+        hits: Dict[tuple, Hit] = {}
+        per_path: Dict[str, int] = {}
+
+        def _key(hit: Hit) -> tuple:
+            return (hit.source["path"], hit.source.get("line"))
+
+        def _keep(hit: Hit) -> bool:
+            """单路径限流：非 JSONL（代码/文档，多块同属一文）每路径最多 3 条，防刷屏。"""
+            path = hit.source["path"]
+            cap = 100 if path.endswith((".jsonl", ".ndjson")) else 3
+            if per_path.get(path, 0) >= cap:
+                return False
+            per_path[path] = per_path.get(path, 0) + 1
+            return True
+
         # L1：文件名/路径匹配（P0 能力）
         for hit in self._search_l1(query, filters, limit):
-            hits.setdefault(hit.source["path"], hit)
+            hits.setdefault(_key(hit), hit)
         # L2：倒排匹配（P1 能力，chunks 表有数据时生效）
         for hit in self._search_l2(query, filters, limit):
-            path = hit.source["path"]
-            if path in hits:
-                # 同文件取高分，分数叠加衰减（避免单文件刷屏）
-                prev = hits[path]
-                hits[path] = hit if hit.score > prev.score else prev
-            else:
-                hits[path] = hit
-        # L3：向量召回（P5 能力，D1——ChromaDB 桥接，FAIL-OPEN 降级纯 BM25）
+            k = _key(hit)
+            prev = hits.get(k)
+            if prev is None or hit.score > prev.score:
+                if prev is not None or _keep(hit):
+                    hits[k] = hit
+        # L3：向量召回（P5 能力，本地 numpy 索引，FAIL-OPEN 降级纯 BM25）
         for hit in self._search_l3(query, filters, limit):
-            path = hit.source["path"]
-            if path in hits:
-                prev = hits[path]
-                hits[path] = hit if hit.score > prev.score else prev
-            else:
-                hits[path] = hit
+            k = _key(hit)
+            prev = hits.get(k)
+            if prev is None or hit.score > prev.score:
+                if prev is not None or _keep(hit):
+                    hits[k] = hit
         ranked = sorted(hits.values(), key=lambda h: -h.score)[:limit]
         took = int((time.monotonic() - t0) * 1000)
         self._search_latencies.append(took)
-        return SearchResult(query=query, hits=ranked, total=len(hits), took_ms=took)
+        return SearchResult(query=query, hits=ranked, total=len(ranked), took_ms=took)
 
     def _search_l1(self, query: str, filters: Optional[Dict], limit: int) -> List[Hit]:
         """L1 元数据检索：文件名/路径子串匹配（大小写不敏感）。"""
@@ -210,7 +241,7 @@ class Searcher:
         top = max(chunk_scores.values()) or 1.0  # 批内归一，避免 IDF 量级变化后分数恒 1.0
         for (path, position), score in sorted(chunk_scores.items(), key=lambda x: -x[1])[:limit]:
             ftype, indexed_at, heading, content, start_line = chunk_meta[(path, position)]
-            snippet = (heading + " — " if heading else "") + content[:120].replace("\n", " ")
+            snippet = (heading + " — " if heading else "") + _readable(content)
             hits.append(
                 Hit(
                     source={"path": path, "line": start_line or position},
@@ -224,18 +255,15 @@ class Searcher:
 
     # ---------- L3 向量召回（P5/D1：ChromaDB 桥接，SPEC §5） ----------
 
+    # 本地桥接：用当前解释器（41 venv）跑同目录脚本，不再硬编码云端 sudo/luke 路径
     _BRIDGE = [
-        "sudo",
-        "-n",
-        "-u",
-        "luke",
-        "/home/luke/venv-trading/bin/python",
-        "/home/ubuntu/fis-p0/scripts/vector_bridge.py",
+        sys.executable,
+        str(Path(__file__).resolve().parent.parent / "scripts" / "vector_bridge.py"),
     ]
-    _BRIDGE_TIMEOUT = 8  # 秒（超时视为向量通道不可用，FAIL-OPEN）
+    _BRIDGE_TIMEOUT = 30  # 秒（首次需加载 embedding 模型，超时视为不可用，FAIL-OPEN）
 
     def _search_l3(self, query: str, filters: Optional[Dict], limit: int) -> List[Hit]:
-        """L3 向量召回：spawn venv-trading 桥接 ChromaDB（FAIL-OPEN，异常返回空）。
+        """L3 向量召回：spawn 本地 vector_bridge（numpy 索引，FAIL-OPEN 异常返回空）。
 
         开关：FIS_L3_VECTOR=1 时启用（默认关闭——保持 P0 search <100ms 验收，
         混合检索入口如 CLI cmd=search 显式开启）。
@@ -285,7 +313,7 @@ class Searcher:
         return hits
 
     _DAEMON_SOCK = "/tmp/fis_vector_bridge.sock"
-    _DAEMON_TIMEOUT = 2  # 秒（常驻桥接查询超时，超时降级 spawn）
+    _DAEMON_TIMEOUT = 5  # 秒（常驻桥接查询超时，超时降级 spawn）
 
     def _vector_query_daemon(self, query: str, limit: int):
         """常驻桥接查询：成功返回 list，不可用/异常返回 None（降级 spawn）。"""
