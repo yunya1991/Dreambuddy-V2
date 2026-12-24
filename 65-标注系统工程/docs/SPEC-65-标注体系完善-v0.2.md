@@ -1,6 +1,6 @@
 # SPEC-65 标注体系完善 v0.2（调研结论驱动）
 
-- 状态：I-01 ~ I-08 已落地（2026-12-24）；I-09 构造器已落地但实测数据不支持训练；三图沿用既有 `docs/DESIGN-65-annotation-{arch,data}.md` + `DESIGN-65-annotation-frontend.html`（v0.2 增量已并入，不另建文件）；I-10 已产出审计
+- 状态：I-01 ~ I-08 已落地（2026-12-24）；I-09 构造器已落地但实测数据不支持训练；三图沿用既有 `docs/DESIGN-65-annotation-{arch,data}.md` + `DESIGN-65-annotation-frontend.html`（v0.2 增量已并入，不另建文件）；I-10 已产出审计与改进清单；I-11 标注员操作手册已落地（开标前置）
 - 基线：v0.1 已落地并提交（`87397448a`，31 文件，测试 65:91 / 64:266）
 - 本版目标：把"分类标注集"升级为"结构化判断 + 理由"数据集，并修正 4 处方法论缺陷
 - 变更来源：业界 SFT 数据工程共识 + 项目内 48 域标注校准先例 + 65 P0 实测数据
@@ -159,6 +159,15 @@
 - 影响：只读审计，不改 29 域代码（修订需另立 SPEC）
 - 风险：若确实存在系统性误判，当前 1,500 条标注任务的 `event_type_hint` 参考值不可靠
 
+### I-11 标注员操作手册（P0，开标前置）
+
+- 缺口：65 此前无手册，而 SPEC / EVAL / DECISION 多处引用「α 不达标先修手册」；1,500 条标注的一致性前提缺失
+- 目标：把 64 契约的 `decision_rule` / `boundary_cases` 转成可执行内容——判定树、五档锚例、rationale 三段式、盲标纪律、反模式、自检清单、门禁与标注员的关系
+- 验收：`test -f 65-*/docs/GUIDE-65-标注员操作手册.md`，且与 `news_event_v1@1.1.0` 逐项对齐：四分类、direction 以 `crypto_l1l2` 为主标的且不看已实现涨跌、importance「先范围后强度」、α ≥ 0.67、κ 仅参考、G-agree ≥ 0.85、rationale 缺失即 422
+- 已落地（2026-12-24）：`docs/GUIDE-65-标注员操作手册.md`（13 节）；吸收 I-10 审计的三类 hint 不可靠样本（补贴营销 / D3M 债务上限 / 预算案附带 GDP·CPI）
+- 影响：纯文档，无代码与契约变更
+- 风险：锚例为示意（非真实样本），首批 50 条后需按实际分歧修订一版
+
 ### I-05 切分接 64 的 purge + embargo（P1）
 
 - 现状：`sampler.filter_split` 按事件最早 ts 切，无 embargo
@@ -300,7 +309,8 @@
 | I-08 | 评测协议 | `test -f 65/docs/EVAL-65-模型评测协议.md && pytest 65/tests/test_eval_model.py` | ✅ 已落地（协议 v1.0 + `scripts/eval_model.py`，16 用例） |
 | I-09 | DPO pair | `pytest 65/tests/test_dpo.py` | ⚠️ 构造器已落地（11 用例）；**数据不支持训练**（方向对称 140:139），待解禁三条件 |
 | I-10 | 29 域 event_type 偏差审计 | `python3 65-*/scripts/audit_event_type_bias.py && pytest 65-*/tests/test_audit_bias.py` | ✅ 文档 + 可复算脚本 + 逐条人工核对（30 条疑似 → 真实 8 条 / 0.23%）+ 改进清单，hint 可信 |
-| 全量 | 无回归 | `pytest 65/tests 64/tests -q` | ⬜ |
+| I-11 | 标注员操作手册 | `test -f 65-*/docs/GUIDE-65-标注员操作手册.md` | ✅ 已落地（对齐 v1.1.0，含三类 hint 不可靠样本处理） |
+| 全量 | 无回归 | `pytest 65/tests 64/tests -q` | ✅ 439 passed（2026-12-24） |
 
 ---
 
