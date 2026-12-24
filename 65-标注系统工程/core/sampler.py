@@ -235,4 +235,65 @@ def split_of(
 def filter_split(
     events: Iterable[Event], split: str, boundary: str = SPLIT_BOUNDARY
 ) -> list[Event]:
+    """按三桶过滤（不含 dev）；需要 dev/test 四桶时用 :func:`split_events`。"""
     return [event for event in events if split_of(event, boundary) == split]
+
+
+def _ts_key(event: Any) -> str:
+    return str(getattr(event, "ts", "") or "")
+
+
+def split_events(
+    events: Iterable[Event],
+    boundary: str = SPLIT_BOUNDARY,
+    embargo_hours: int = EMBARGO_HOURS,
+    dev_ratio: float = 0.10,
+) -> dict[str, list[Event]]:
+    """四桶切分 ``train`` / ``embargo`` / ``dev`` / ``test``（N2）。
+
+    为什么需要 dev：EVAL-65 §10 要求「prompt 调优须用独立 dev 集」，否则调完再报
+    test 结果等同泄漏。这里在 boundary 之后的区间按时间取前 ``dev_ratio`` 作 dev，
+    并在 **dev 与 test 之间再留一个 ``embargo_hours`` 空白**——否则 dev 尾部事件与
+    test 头部事件的 24h 前瞻窗口同样会重叠。
+
+    ts 非法时不做额外搬移（降级为直接按原 test 桶使用），不抛异常。
+    """
+    buckets: dict[str, list[Event]] = {"train": [], "embargo": [], "dev": [], "test": []}
+    for event in events:
+        buckets[split_of(event, boundary, embargo_hours)].append(event)
+
+    if dev_ratio <= 0:
+        return buckets
+
+    buckets["test"].sort(key=_ts_key)
+    cut = int(len(buckets["test"]) * dev_ratio)
+    if cut <= 0:
+        return buckets
+
+    dev = buckets["test"][:cut]
+    rest = buckets["test"][cut:]
+
+    try:
+        gap_end = datetime.fromisoformat(_ts_key(dev[-1])).replace(tzinfo=None) + timedelta(
+            hours=embargo_hours
+        )
+    except ValueError:
+        gap_end = None
+
+    hold: list[Event] = []
+    test: list[Event] = []
+    for event in rest:
+        if gap_end is not None:
+            try:
+                moment = datetime.fromisoformat(_ts_key(event)).replace(tzinfo=None)
+            except ValueError:
+                moment = None
+            if moment is not None and moment < gap_end:
+                hold.append(event)
+                continue
+        test.append(event)
+
+    buckets["dev"] = dev
+    buckets["test"] = test
+    buckets["embargo"].extend(hold)
+    return buckets

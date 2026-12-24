@@ -145,12 +145,42 @@ function toast(msg, kind = "ok") {
   setTimeout(() => (el.className = "toast " + kind), 2400);
 }
 
+/* N4 鉴权：token 存 localStorage，仅服务端声明 auth_required 时提示填写 */
+const AUTH_KEYS = { annotator: "db65-token", arbiter: "db65-arb-token" };
+function authHeaders() {
+  const headers = {};
+  const tok = localStorage.getItem(AUTH_KEYS.annotator) || "";
+  const arb = localStorage.getItem(AUTH_KEYS.arbiter) || "";
+  if (tok) headers["X-Annotator-Token"] = tok;
+  if (arb) headers["X-Arbiter-Token"] = arb;
+  return headers;
+}
+
 async function api(path, options = {}) {
-  const resp = await fetch(path, { headers: { "Content-Type": "application/json" }, ...options });
+  const resp = await fetch(path, { headers: { "Content-Type": "application/json", ...authHeaders() }, ...options });
   const text = await resp.text();
   let body; try { body = text ? JSON.parse(text) : null; } catch (e) { body = { detail: text }; }
   if (!resp.ok) throw new Error(typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail));
   return body;
+}
+
+function showAuthBar() {
+  if ($("#authBar")) return;
+  const bar = document.createElement("div");
+  bar.id = "authBar";
+  bar.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:99;display:flex;gap:8px;" +
+    "background:#1b1e24;border:1px solid #333a44;border-radius:8px;padding:8px 10px;font-size:12px";
+  bar.innerHTML =
+    '<input id="tokIn" placeholder="标注 token" style="width:110px;background:#11141a;' +
+    'border:1px solid #333a44;border-radius:5px;color:#dfe3e8;padding:4px 6px">' +
+    '<input id="arbTokIn" placeholder="仲裁 token" style="width:110px;background:#11141a;' +
+    'border:1px solid #333a44;border-radius:5px;color:#dfe3e8;padding:4px 6px">';
+  document.body.appendChild(bar);
+  const tok = $("#tokIn"); const arb = $("#arbTokIn");
+  tok.value = localStorage.getItem(AUTH_KEYS.annotator) || "";
+  arb.value = localStorage.getItem(AUTH_KEYS.arbiter) || "";
+  tok.oninput = () => { localStorage.setItem(AUTH_KEYS.annotator, tok.value.trim()); };
+  arb.oninput = () => { localStorage.setItem(AUTH_KEYS.arbiter, arb.value.trim()); };
 }
 
 /* ---------------------------------------------------------------- 启动 */
@@ -159,6 +189,7 @@ async function boot() {
   try {
     const health = await api("/api/health");
     $("#schemaBadge").textContent = `${health.schema_id} v${health.schema_version}`;
+    if (health.auth_required) showAuthBar();
     state.schema = await api("/api/schema");
     bindTabs();
     await refresh();

@@ -23,6 +23,8 @@
 3. 归属某个**冻结快照**：`dataset.snapshot_hash`（sha256）写入评测报告，快照变化即视为新评测，不与旧结果直接比较；
 4. 一旦开评，**评测集不再接受任何标注修订**；需要修订时先出新快照并重跑基线。
 
+**dev 集（N2，2026-12-24 起）**：`sampler.split_events()` 另产出 `dev` 桶（boundary 之后区间的前 10%，且与 `test` 之间保留 48h embargo）。prompt 调优**只准**在 dev 上调，`test` 只用于最终报告；调用 del dev 结果冒充 test 结果等同泄漏。
+
 ## 3. 数据格式
 
 gold（`gold-*.jsonl`，由 65 export 产出）：

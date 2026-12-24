@@ -41,6 +41,69 @@ def _alpha_metric(schema: dict[str, Any]) -> str:
     return "mixed"
 
 
+def _label_brief(schema: dict[str, Any]) -> str:
+    """把 schema 标签转成一行式约束说明；只含定义，不含任何 hint 或预测字段。"""
+    lines = []
+    for index, label in enumerate(schema.get("labels", []), start=1):
+        values = " / ".join(str(value) for value in label.get("values", []))
+        hinted = label.get("metric") == "ordinal"
+        suffix = "（有序，先判范围再判强度）" if hinted else ""
+        lines.append(f"{index}. {label['name']} ∈ {values}{suffix}")
+    return "\n".join(lines)
+
+
+def build_sft(store, gold: list[dict[str, Any]], schema: dict[str, Any]) -> list[dict[str, Any]]:
+    """把 gold 转成 ChatML 指令微调样本（SPEC v0.2 §5 的 `sft-*.jsonl`）。
+
+    - user：事件标题 + 标签约束（**禁止**注入 event_type_hint / p_mag_oof / forward_return）；
+    - assistant：`{"labels": {...}, "rationale": {...}}` 规范 JSON（sort_keys，可确定性复算）；
+    - 缺 rationale 或正文缺失直接抛错——宁可导出失败，也不产出无理由样本。
+    """
+    label_names = [label["name"] for label in schema.get("labels", [])]
+    instruction = _label_brief(schema)
+    rows: list[dict[str, Any]] = []
+
+    for item in gold:
+        task = store.get_task(item["task_id"]) or {}
+        text = str(task.get("item", {}).get("text") or "").strip()
+        if not text:
+            raise ValueError(f"gold 项缺少正文：{item['task_id']}")
+
+        labels = {name: item["labels"].get(name) for name in label_names if name in item["labels"]}
+        rationale = {name: str(value) for name, value in (item.get("rationale") or {}).items()}
+        missing = [name for name in labels if not rationale.get(name, "").strip()]
+        if missing:
+            raise ValueError(f"gold 项缺理由：{item['task_id']} -> {missing}")
+
+        rows.append(
+            {
+                "task_id": item["task_id"],
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": (
+                            "你是金融事件分析助手。阅读以下新闻事件，输出结构化判断。\n\n"
+                            f"事件：{text}\n\n"
+                            f"标签约束：\n{instruction}\n\n"
+                            '输出格式：{"labels": {标签名: 取值}, '
+                            '"rationale": {标签名: 一句话理由（每条不超过 120 字）}}'
+                        ),
+                    },
+                    {
+                        "role": "assistant",
+                        "content": json.dumps(
+                            {"labels": labels, "rationale": rationale},
+                            ensure_ascii=False,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        ),
+                    },
+                ],
+            }
+        )
+    return rows
+
+
 def build_manifest(
     store,
     schema: dict[str, Any],
@@ -134,6 +197,7 @@ def export(
         return {
             "exit_code": 3,
             "gold_path": None,
+            "sft_path": None,
             "manifest_path": str(manifest_path),
             "manifest": manifest,
         }
@@ -156,9 +220,19 @@ def export(
             )
         )
     gold_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    # SFT 指令样本（N1）：与 gold 同批产出，保证 rationale 与标签同源
+    sft_rows = build_sft(store, gold, schema)
+    sft_path = out / f"sft-{schema['schema_id']}-{today}.jsonl"
+    sft_path.write_text(
+        "\n".join(json.dumps(row, ensure_ascii=False) for row in sft_rows) + "\n",
+        encoding="utf-8",
+    )
     return {
         "exit_code": 0,
         "gold_path": str(gold_path),
+        "sft_path": str(sft_path),
+        "sft_count": len(sft_rows),
         "manifest_path": str(manifest_path),
         "manifest": manifest,
     }

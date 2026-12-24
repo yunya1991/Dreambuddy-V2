@@ -68,6 +68,11 @@ def _record(store, task_id, annotator, event_type="monetary_policy", source="hum
             "task_id": task_id,
             "annotator": annotator,
             "labels": {"event_type": event_type, "direction": "positive", "importance": "3"},
+            "rationale": {
+                "event_type": "主体与工具的域归属",
+                "direction": "对风险资产的预期方向",
+                "importance": "影响范围与强度",
+            },
             "confidence": 0.8,
             "elapsed_ms": 1000,
             "label_source": source,

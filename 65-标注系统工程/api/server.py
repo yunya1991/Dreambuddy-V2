@@ -9,12 +9,13 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
@@ -48,6 +49,22 @@ _guard = _load("db65_guard_api", "core/schema_guard.py")
 _agree = _load("db65_agree_api", "core/agree.py")
 
 ANNOTATORS = ("A", "B", "C", "D")
+
+
+#: N4 鉴权：可选 token 表。文件形如
+#: ``{"annotators": {"A": "tok-a"}, "arbiters": {"X": "tok-x"}}``。
+#: 未提供 auth_path 时不做校验（本地/测试模式）；生产启动必须传入。
+def load_auth(path: str | Path) -> dict[str, dict[str, str]]:
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    annotators = payload.get("annotators") or {}
+    arbiters = payload.get("arbiters") or {}
+    if not annotators:
+        raise ValueError("auth 文件缺少 annotators")
+    return {
+        "annotators": {str(token): str(name) for name, token in annotators.items()},
+        "arbiters": {str(token): str(name) for name, token in arbiters.items()},
+    }
+
 
 # 盲标允许下发的上下文键（白名单）：未列入的一律剥离，避免模型预测/分层信息泄漏给标注员。
 # 新增上下文键必须先判断它是否会泄漏答案或弱标签，否则不允许加入。
@@ -90,15 +107,45 @@ def create_app(
     db_path: str,
     instance_path: str | None = None,
     contract_path: str | None = None,
+    auth_path: str | None = None,
 ) -> FastAPI:
     app = FastAPI(title="65 标注台", version="0.1.0")
     store = _store.Store(db_path)
     schema, digest = _guard.load_label_schema(instance_path, contract_path)
     index_html = BASE / "web" / "index.html"
 
-    def _require_annotator(annotator: str) -> None:
+    auth = load_auth(auth_path) if auth_path else None
+
+    def _require_annotator(annotator: str, request: Request | None = None) -> None:
+        """名单校验 + （auth 启用且传入 request 时）token 校验。
+
+        写操作必须传 request：否则任何人可把 annotator 声明成他人，
+        使「不同标注者」这一 α/κ 前提失效。
+        """
         if annotator not in ANNOTATORS:
             raise HTTPException(status_code=400, detail=f"未知标注员: {annotator}")
+        if auth is None or request is None:
+            return
+        token = (request.headers.get("X-Annotator-Token") or "").strip()
+        name = auth["annotators"].get(token)
+        if name is None:
+            raise HTTPException(status_code=401, detail="缺少或无效的 X-Annotator-Token")
+        if name != annotator:
+            raise HTTPException(
+                status_code=403, detail=f"token 属于 {name}，不可代提交为 {annotator}"
+            )
+
+    def _require_arbiter(arbiter: str, request: Request) -> None:
+        if arbiter not in ANNOTATORS:
+            raise HTTPException(status_code=400, detail=f"未知仲裁人: {arbiter}")
+        if auth is None:
+            return
+        token = (request.headers.get("X-Arbiter-Token") or "").strip()
+        name = auth["arbiters"].get(token)
+        if name is None:
+            raise HTTPException(status_code=401, detail="缺少或无效的 X-Arbiter-Token")
+        if name != arbiter:
+            raise HTTPException(status_code=403, detail=f"仲裁 token 属于 {name}，不可代仲裁")
 
     def _today() -> str:
         return datetime.now().strftime("%Y%m%d")
@@ -161,6 +208,7 @@ def create_app(
             "schema_version": schema["schema_version"],
             "schema_hash": digest,
             "db": str(db_path),
+            "auth_required": auth is not None,
         }
 
     @app.get("/api/schema")
@@ -201,8 +249,8 @@ def create_app(
     # ------------------------------------------------------------ 标注提交
 
     @app.post("/api/tasks/{task_id}/records")
-    def submit_record(task_id: str, payload: RecordIn) -> dict[str, Any]:
-        _require_annotator(payload.annotator)
+    def submit_record(task_id: str, payload: RecordIn, request: Request) -> dict[str, Any]:
+        _require_annotator(payload.annotator, request)
         task = store.get_task(task_id)
         if task is None:
             raise HTTPException(status_code=404, detail=f"任务不存在: {task_id}")
@@ -244,8 +292,8 @@ def create_app(
         }
 
     @app.post("/api/tasks/{task_id}/skip")
-    def skip_task(task_id: str, payload: SkipIn) -> dict[str, Any]:
-        _require_annotator(payload.annotator)
+    def skip_task(task_id: str, payload: SkipIn, request: Request) -> dict[str, Any]:
+        _require_annotator(payload.annotator, request)
         task = store.get_task(task_id)
         if task is None:
             raise HTTPException(status_code=404, detail=f"任务不存在: {task_id}")
@@ -278,8 +326,8 @@ def create_app(
         return {"items": items, "count": len(items)}
 
     @app.post("/api/tasks/{task_id}/arbitrate")
-    def arbitrate(task_id: str, payload: ArbitrateIn) -> dict[str, Any]:
-        _require_annotator(payload.arbiter)
+    def arbitrate(task_id: str, payload: ArbitrateIn, request: Request) -> dict[str, Any]:
+        _require_arbiter(payload.arbiter, request)
         task = store.get_task(task_id)
         if task is None:
             raise HTTPException(status_code=404, detail=f"任务不存在: {task_id}")

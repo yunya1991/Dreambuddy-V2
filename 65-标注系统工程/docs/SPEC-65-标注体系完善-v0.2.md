@@ -265,7 +265,7 @@
 | 产物 | v0.1 | v0.2 |
 |---|---|---|
 | `gold-*.jsonl` | task_id/text/context/labels/label_source | 增加 `rationale` |
-| `sft-*.jsonl` | 无 | **新增**：ChatML 格式 `{messages:[{role:user},{role:assistant}]}`，assistant 输出含理由的结构化 JSON |
+| `sft-*.jsonl` | 无 | **已实现（N1）**：ChatML 格式 `{messages:[{role:user},{role:assistant}]}`，assistant 输出含理由的结构化 JSON，与 gold 同批产出 |
 | `manifest-*.json` | `quality.alpha` | 增加 `quality.kappa`、`quality.alpha_metric` |
 
 ---
