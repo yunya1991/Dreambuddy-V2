@@ -33,11 +33,13 @@ __all__ = [
     "LLMClient",
     "cached_mlx_model",
     "is_available",
+    "local_mlx_model",
     "resolve_provider",
 ]
 
 DEFAULT_TIMEOUT_S = 45.0
 MLX_MAX_TOKENS = 420
+_MLX_PREFILL = "结论："
 _DISABLE_ENV = "DREAMBUDDY_LLM_DISABLE"
 _MLX_MODEL_ENV = "DREAMBUDDY_LLM_MLX_MODEL"
 _MLX_AUTO_ENV = "DREAMBUDDY_LLM_MLX_AUTO"
@@ -45,6 +47,7 @@ _MLX_CANDIDATES = (
     "mlx-community/Qwen3.5-4B-MLX-4bit",
     "mlx-community/Qwen3.5-2B-MLX-4bit",
 )
+_MLX_LOCAL_ENV = "DREAMBUDDY_MLX_MODELS_DIR"
 _MLX_CACHE: dict[str, tuple[Any, Any]] = {}
 
 #: 环境变量约定：``*_API_KEY`` 存在即视为可用；``*_BASE_URL`` / ``*_MODEL`` 可覆盖默认。
@@ -111,6 +114,39 @@ def cached_mlx_model(model_id: str) -> str | None:
     return None
 
 
+def _safetensors_complete(path: Path) -> bool:
+    """按 safetensors 头部声明校验权重是否完整（防止把 curl 中断的半截文件当可用）。"""
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as handle:
+            header_len = int.from_bytes(handle.read(8), "little")
+            if header_len <= 0 or header_len > 100_000_000:
+                return False
+            header = json.loads(handle.read(header_len))
+        offsets = [
+            int(value["data_offsets"][1])
+            for key, value in header.items()
+            if key != "__metadata__" and isinstance(value, Mapping)
+        ]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return bool(offsets) and size >= 8 + header_len + max(offsets)
+
+
+def local_mlx_model(model_id: str) -> str | None:
+    """本地平铺目录（手动下载）里的完整模型；不完整返回 ``None``。"""
+    name = str(model_id).split("/")[-1]
+    override = _env(_MLX_LOCAL_ENV)
+    roots = [Path(override)] if override else [Path.home() / ".cache" / "dreambuddy" / "models"]
+    for base in roots:
+        candidate = base / name
+        weights = candidate / "model.safetensors"
+        if (candidate / "config.json").is_file() and weights.is_file():
+            if _safetensors_complete(weights):
+                return str(candidate)
+    return None
+
+
 def resolve_provider() -> dict[str, str] | None:
     """返回首个可用 provider 的 ``{name, api_key, base_url, model}``；无则 ``None``。"""
     if _disabled():
@@ -133,8 +169,9 @@ def resolve_provider() -> dict[str, str] | None:
         return {"name": "mlx", "api_key": "", "base_url": "", "model": explicit}
     if _mlx_auto_enabled():
         for candidate in _MLX_CANDIDATES:
-            if cached_mlx_model(candidate):
-                return {"name": "mlx", "api_key": "", "base_url": "", "model": candidate}
+            found = local_mlx_model(candidate) or cached_mlx_model(candidate)
+            if found:
+                return {"name": "mlx", "api_key": "", "base_url": "", "model": found}
     return None
 
 
@@ -176,19 +213,46 @@ def _mlx_generate(
     if model_id not in _MLX_CACHE:
         _MLX_CACHE[model_id] = load(model_id)
     model, tokenizer = _MLX_CACHE[model_id]
-    prompt = tokenizer.apply_chat_template(
-        [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
-        tokenize=False,
-        add_generation_prompt=True,
-    )
-    return str(
-        generate(
-            model, tokenizer, prompt=prompt, max_tokens=max_tokens, verbose=False, temp=temperature
+    messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+    ]
+    try:
+        # Qwen3.5 默认走 thinking，会把 token 预算烧在推理过程上，这里显式关掉
+        prompt = tokenizer.apply_chat_template(
+            messages, tokenize=False, add_generation_prompt=True, enable_thinking=False
         )
-    )
+    except TypeError:  # pragma: no cover - 老模板不认识该变量
+        prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+    # 关 thinking 后 4B 仍会用「Thinking Process:」复述规则；assistant 预填强制它直接给结论
+    prompt += _MLX_PREFILL
+    # mlx_lm ≥0.26 用 sampler 取代旧的 temp= 关键字；旧版本回退 temp=
+    try:
+        from mlx_lm.sample_utils import make_sampler  # noqa: PLC0415
+
+        sampler = make_sampler(temp=temperature)
+        text = str(
+            generate(
+                model,
+                tokenizer,
+                prompt=prompt,
+                max_tokens=max_tokens,
+                sampler=sampler,
+                verbose=False,
+            )
+        )
+    except ImportError:
+        text = str(
+            generate(
+                model,
+                tokenizer,
+                prompt=prompt,
+                max_tokens=max_tokens,
+                verbose=False,
+                temp=temperature,
+            )
+        )
+    return text if text.startswith(_MLX_PREFILL) else f"{_MLX_PREFILL}{text}"
 
 
 class LLMClient:

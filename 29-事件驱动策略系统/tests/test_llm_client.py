@@ -6,7 +6,13 @@ import json
 from pathlib import Path
 
 import pytest
-from event_driven.llm_client import LLMClient, cached_mlx_model, is_available, resolve_provider
+from event_driven.llm_client import (
+    LLMClient,
+    cached_mlx_model,
+    is_available,
+    local_mlx_model,
+    resolve_provider,
+)
 
 _KEYS = (
     "DEEPSEEK_API_KEY",
@@ -14,6 +20,7 @@ _KEYS = (
     "OLLAMA_MODEL",
     "DREAMBUDDY_LLM_MLX_MODEL",
     "DREAMBUDDY_LLM_MLX_AUTO",
+    "DREAMBUDDY_MLX_MODELS_DIR",
     "DEEPSEEK_BASE_URL",
     "DREAMBUDDY_LLM_DISABLE",
 )
@@ -158,3 +165,31 @@ def test_cached_mlx_model_requires_complete_weights(
     monkeypatch.setenv("DREAMBUDDY_LLM_MLX_AUTO", "1")
     provider = resolve_provider()
     assert provider is not None and provider["name"] == "mlx"
+
+
+def _write_safetensors(path: Path, *, truncate: bool) -> None:
+    header = json.dumps({"w": {"dtype": "F32", "shape": [2], "data_offsets": [0, 8]}}).encode(
+        "utf-8"
+    )
+    payload = b"\x00" * 8
+    blob = len(header).to_bytes(8, "little") + header + payload
+    path.write_bytes(blob[:-4] if truncate else blob)
+
+
+def test_local_mlx_model_checks_head_declared_size(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("DREAMBUDDY_MLX_MODELS_DIR", str(tmp_path))
+    model_id = "mlx-community/Qwen3.5-4B-MLX-4bit"
+    target = tmp_path / "Qwen3.5-4B-MLX-4bit"
+    target.mkdir()
+    (target / "config.json").write_text("{}", encoding="utf-8")
+    _write_safetensors(target / "model.safetensors", truncate=True)
+    assert local_mlx_model(model_id) is None  # curl 中断的半截权重不算可用
+
+    _write_safetensors(target / "model.safetensors", truncate=False)
+    assert local_mlx_model(model_id) == str(target)
+
+    monkeypatch.setenv("DREAMBUDDY_LLM_MLX_AUTO", "1")
+    provider = resolve_provider()
+    assert provider is not None and provider["model"] == str(target)

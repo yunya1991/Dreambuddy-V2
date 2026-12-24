@@ -394,8 +394,8 @@ def _digest_text(event: Mapping[str, Any], evidence: Mapping[str, Any], as_of: A
         f"【文本证据】[EV-TEXT] 命中 {text.get('n')} 条，有正文 {text.get('bodies_available')} 条",
         f"【资产横切面】[EV-FRAME] {frames.get('n')} 个标的",
         f"【降级】{', '.join(sorted(set(evidence['retrieval_degraded']) | set(decision.get('degraded') or [])))}",
-        "（本段由确定性证据摘要生成，未调用大模型；配置 DEEPSEEK_API_KEY / OPENAI_API_KEY "
-        "或 OLLAMA_MODEL 后同一链路即走模型推理）",
+        "（本段由确定性证据摘要生成，未调用大模型；配置 DEEPSEEK_API_KEY / OPENAI_API_KEY / "
+        "OLLAMA_MODEL，或让本机 MLX 权重就位后，同一链路即走模型推理）",
     ]
     return "\n".join(lines)
 
@@ -428,7 +428,8 @@ def build_prompt(
         f"事件：{json.dumps(evidence.get('event'), ensure_ascii=False)}\n\n"
         f"证据清单（只能引用这些 id）：\n{listed}\n\n"
         f"关键数值：{json.dumps(numbers, ensure_ascii=False)}\n\n"
-        "请按要求作答。"
+        "请直接作答，不要复述题面：第一行一句话结论；随后至少 2 行证据，"
+        "每行以「- [EV-xxx]」开头（EV id 只能取自上面的清单）。"
     )
 
 
@@ -444,6 +445,29 @@ def _cited_ids(answer: str, allowed: Iterable[str]) -> tuple[list[str], int]:
         else:
             dropped += 1
     return seen, dropped
+
+
+def _strip_thinking(answer: str) -> str:
+    """兜底剥离 ``</think>`` 之前的推理段（prompt 已关 thinking，这里只防模型自说自话）。"""
+    text = str(answer or "")
+    lower = text.lower()
+    marker = "</think>"
+    if marker in lower:
+        cut = lower.rfind(marker) + len(marker)
+        if text[cut:].strip():
+            return text[cut:].strip()
+    return text.strip()
+
+
+def _dedupe_lines(text: str) -> str:
+    """去掉连续重复行（4B 模型常把同一句结论连写两三遍），只删重复，不改写内容。"""
+    kept: list[str] = []
+    for line in str(text or "").splitlines():
+        stripped = line.strip()
+        if stripped and kept and stripped == kept[-1].strip():
+            continue
+        kept.append(line)
+    return "\n".join(kept).strip()
 
 
 def _has_direction_leak(answer: str) -> bool:
@@ -523,7 +547,7 @@ def answer_question(
     client = llm if llm is not None else LLMClient()
     result = client.complete(system_prompt, build_prompt(text_question, evidence, citations))
 
-    answer = str(result.get("text") or "")
+    answer = _dedupe_lines(_strip_thinking(str(result.get("text") or "")))
     cited: list[str] = []
     if result.get("ok") and answer:
         answer_source = "llm"
@@ -531,6 +555,8 @@ def answer_question(
         if dropped:
             degraded.add("citation_dropped")
             logger.warning("LLM 引用了 %s 个白名单外 evidence id", dropped)
+        if not cited:
+            degraded.add("llm_no_citation")
         if decision.get("verdict") != "confirm" and _has_direction_leak(answer):
             degraded.add("llm_direction_leak")
     else:
