@@ -273,3 +273,70 @@ def list_disagreements(store) -> list[dict[str, Any]]:
                 }
             )
     return sorted(results, key=lambda item: item["task_id"])
+
+
+def annotator_profiles(store, label_names: Iterable[str]) -> list[dict[str, Any]]:
+    """按标注员 × 标签统计「与多数票偏离率」（N6）。
+
+    为什么需要：整体 α 只告诉你「数据集分歧有多大」，不告诉你「谁在哪个标签上系统性
+    偏离」。例如某人 importance 永远低一档时 α 只轻微下降，但该标注员的产出应单独复核。
+
+    多数票口径：同一 task 内该标签取值出现次数最多者为多数；并列时属于任一多数取值
+    即算一致（不惩罚平票）。**只在确实存在分歧的题上计分**（全员一致题无区分信息）。
+    """
+    grouped = records_by_task(store)
+    labels = list(label_names)
+    profiles: dict[str, dict[str, Any]] = {}
+
+    def _empty() -> dict[str, Any]:
+        return {
+            "annotator": "",
+            "n_records": 0,
+            "n_multi_records": 0,
+            "n_judged": 0,
+            "n_off": 0,
+            "per_label": {label: {"n": 0, "off": 0} for label in labels},
+        }
+
+    for records in grouped.values():
+        multi = len(records) >= 2
+        for record in records:
+            annotator = str(record["annotator"])
+            profile = profiles.setdefault(annotator, _empty())
+            profile["annotator"] = annotator
+            profile["n_records"] += 1
+            if not multi:
+                continue
+            profile["n_multi_records"] += 1
+
+            for label in labels:
+                value = record["labels"].get(label)
+                if value is None:
+                    continue
+                votes = [
+                    str(other["labels"].get(label))
+                    for other in records
+                    if other["labels"].get(label) is not None
+                ]
+                if len(votes) < 2 or len(set(votes)) == 1:
+                    continue  # 单票或全员一致：不提供区分信息
+                counts = Counter(votes)
+                top = max(counts.values())
+                winners = {name for name, count in counts.items() if count == top}
+                profile["per_label"][label]["n"] += 1
+                profile["n_judged"] += 1
+                if str(value) not in winners:
+                    profile["per_label"][label]["off"] += 1
+                    profile["n_off"] += 1
+
+    results: list[dict[str, Any]] = []
+    for annotator in sorted(profiles):
+        profile = profiles[annotator]
+        for label in labels:
+            cell = profile["per_label"][label]
+            cell["off_rate"] = round(cell["off"] / cell["n"], 4) if cell["n"] else 0.0
+        profile["off_rate"] = (
+            round(profile["n_off"] / profile["n_judged"], 4) if profile["n_judged"] else 0.0
+        )
+        results.append(profile)
+    return results

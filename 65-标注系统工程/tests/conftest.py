@@ -81,3 +81,8 @@ def dpo_mod():
 @pytest.fixture(scope="session")
 def audit_mod():
     return load_module("db65_audit_bias", "scripts/audit_event_type_bias.py")
+
+
+@pytest.fixture(scope="session")
+def sensitive_mod():
+    return load_module("db65_sensitive_test", "core/sensitive.py")

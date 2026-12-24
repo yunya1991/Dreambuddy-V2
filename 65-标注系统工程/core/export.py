@@ -8,10 +8,26 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import sys
 from datetime import date
 from pathlib import Path
 from typing import Any
+
+
+def _load_sibling(module_name: str, filename: str):
+    """同目录模块加载（core 不是包，沿用项目既有的 importlib 方式，不用 sys.path.insert）。"""
+    spec = importlib.util.spec_from_file_location(
+        module_name, Path(__file__).resolve().parent / filename
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_sensitive = _load_sibling("db65_sensitive", "sensitive.py")
 
 
 def _time_range(store, gold: list[dict[str, Any]]) -> dict[str, Any]:
@@ -169,7 +185,91 @@ def build_manifest(
         degraded_parts.append(f"long_tail:{item['value']}(n={item['count']})")
     if degraded_parts:
         manifest["degraded"] = ";".join(degraded_parts)
+
+    # N3：敏感信息只留痕不阻断（命中集中暴露，人工抽检后再决定是否脱敏）
+    sensitive = _sensitive.scan_gold(store, gold)
+    if sensitive["n_hits"]:
+        manifest["warnings"] = [
+            f"sensitive:{kind}(n={count})" for kind, count in sensitive["by_kind"].items()
+        ]
     return manifest
+
+
+def build_dataset_card(
+    schema: dict[str, Any], manifest: dict[str, Any], gate_result: dict[str, Any]
+) -> str:
+    """生成数据集卡（N5）：用途 / 禁止用途 / 已知偏差 / 复算方式，随 gold 同批落盘。"""
+    quality = manifest["quality"]
+    dataset = manifest["dataset"]
+    lines = [
+        f"# 数据集卡 · {dataset['dataset_id']} · {manifest['created_at']}",
+        "",
+        "## 1. 基本信息",
+        "",
+        f"- schema：`{manifest['schema_id']}@{manifest['schema_version']}`"
+        f"（hash `{manifest['schema_hash']}`）",
+        f"- 样本数：{dataset['sample_count']} 条（事件级去重后）",
+        f"- 时间窗：{dataset['time_range']['start']} ~ {dataset['time_range']['end']}"
+        f"（boundary={dataset['time_range']['boundary']}）",
+        f"- 快照：`{dataset['snapshot_hash']}`（快照变化即视为新数据集）",
+        f"- 门禁结论：**{manifest['gate']}**",
+        "",
+        "## 2. 标签定义",
+        "",
+    ]
+    for label in schema.get("labels", []):
+        values = " / ".join(str(value) for value in label.get("values", []))
+        metric = label.get("metric", "nominal")
+        reason = "必填" if label.get("rationale_required") else "可选"
+        lines.append(f"- `{label['name']}`：{values}（metric={metric}，理由{reason}）")
+
+    lines += ["", "## 3. 类别分布", ""]
+    for name, counts in quality["per_value_counts"].items():
+        total = sum(counts.values()) or 1
+        ordered = sorted(counts.items(), key=lambda item: -item[1])
+        dist = "、".join(f"{value}={count}（{count / total:.1%}）" for value, count in ordered)
+        lines.append(f"- `{name}`：{dist}")
+
+    lines += [
+        "",
+        "## 4. 质量",
+        "",
+        f"- Krippendorff α：{float(quality['alpha']):.4f}"
+        f"（metric={quality.get('alpha_metric', 'nominal')}）",
+        f"- Cohen's κ（参考值，非门禁项）：{quality.get('kappa')}",
+        f"- 与弱标签一致率：{float(quality['agreement_vs_auto']):.3f}",
+        f"- 泄漏检查：{quality['leakage_check']}；MinHash 去重移除 {quality['dedup_removed']} 条",
+        "",
+        "## 5. 已知偏差与限制",
+        "",
+        "- 四分类口径：`product` / `crypto_protocol` 不在取值内，相关样本落 `unknown` "
+        "并在理由中注明（见 IMPROVE-29）",
+        "- 29 域 event_type 审计：真实误判 8 条 / 0.23%，hint 仅作参考（见 AUDIT-29）",
+        "- fiscal 为长尾类（样本量最低），其 per-class 指标需单独解读",
+    ]
+    if manifest.get("degraded"):
+        lines.append(f"- 降级标记：`{manifest['degraded']}`")
+    if manifest.get("warnings"):
+        lines.append(f"- 非阻断警告：{'；'.join(manifest['warnings'])}")
+
+    lines += [
+        "",
+        "## 6. 用途与禁止用途",
+        "",
+        "**可用于**：金融事件三标签（event_type / direction / importance）的监督微调与评测；"
+        "结构化判断生成的 SFT 数据源（`sft-*.jsonl` 与本 gold 同源）。",
+        "",
+        "**不可用于**：① 作为投资建议或实盘信号的直接依据；② 推断具体个人/机构的财务或身份信息；"
+        "③ 与非 1.1.0 口径产出的 α 直接横向比较（度量口径不同）。",
+        "",
+        "## 7. 复算",
+        "",
+        "- 导出入口：`core/export.py::export()`（gold / sft / manifest / 本卡同批产出）",
+        "- 评测口径：`docs/EVAL-65-模型评测协议.md`",
+        "",
+        "> 本卡由 `build_dataset_card` 自动生成，请改代码而非手改本文件。",
+    ]
+    return "\n".join(lines) + "\n"
 
 
 def export(
@@ -198,6 +298,7 @@ def export(
             "exit_code": 3,
             "gold_path": None,
             "sft_path": None,
+            "card_path": None,
             "manifest_path": str(manifest_path),
             "manifest": manifest,
         }
@@ -221,6 +322,10 @@ def export(
         )
     gold_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+    # N5：数据集卡（用途/禁止用途/已知偏差），与 gold 同批落盘
+    card_path = out / f"DATASET-{dataset_id}-{today}.md"
+    card_path.write_text(build_dataset_card(schema, manifest, gate_result), encoding="utf-8")
+
     # SFT 指令样本（N1）：与 gold 同批产出，保证 rationale 与标签同源
     sft_rows = build_sft(store, gold, schema)
     sft_path = out / f"sft-{schema['schema_id']}-{today}.jsonl"
@@ -233,6 +338,7 @@ def export(
         "gold_path": str(gold_path),
         "sft_path": str(sft_path),
         "sft_count": len(sft_rows),
+        "card_path": str(card_path),
         "manifest_path": str(manifest_path),
         "manifest": manifest,
     }

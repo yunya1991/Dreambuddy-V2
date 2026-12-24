@@ -313,6 +313,11 @@ def create_app(
             _metric_by_label(),
         )
 
+    @app.get("/api/annotator-profiles")
+    def annotator_profiles() -> dict[str, Any]:
+        items = _agree.annotator_profiles(store, [label["name"] for label in schema["labels"]])
+        return {"items": items, "count": len(items)}
+
     @app.get("/api/disagreements")
     def disagreements() -> dict[str, Any]:
         items = _agree.list_disagreements(store)

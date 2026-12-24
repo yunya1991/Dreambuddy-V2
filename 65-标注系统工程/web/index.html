@@ -405,8 +405,25 @@ async function refreshAlpha() {
   $("#sideTitle").textContent = "标签";
   $("#footNote").style.display = "";
   state.alpha = await api("/api/alpha");
+  state.profiles = (await api("/api/annotator-profiles")).items;
   renderAlphaSide();
   renderAlphaPane();
+  $("#pane").innerHTML += renderProfileBlock();
+}
+
+/* N6 标注员偏离画像：与同题多数票不一致的比例，用于发现系统性偏离 */
+function renderProfileBlock() {
+  const items = state.profiles || [];
+  if (!items.length) return "";
+  const head = `<tr><th>标注员</th><th>记录</th><th>参与判定</th><th>偏离</th><th>偏离率</th></tr>`;
+  const rows = items.map((p) => {
+    const cls = p.off_rate > 0.3 ? "bad" : "ok";
+    return `<tr><td>${esc(p.annotator)}</td><td class="num">${p.n_records}</td>` +
+      `<td class="num">${p.n_judged}</td><td class="num">${p.n_off}</td>` +
+      `<td><span class="pill ${cls}">${(p.off_rate * 100).toFixed(1)}%</span></td></tr>`;
+  }).join("");
+  return `<div class="card"><h3>标注员偏离画像</h3><table>${head}${rows}</table>
+    <div class="note">口径：与同题多数票不一致的比例；全员一致的题不计分。用于发现系统性偏离（如某人对 importance 恒低一档），不作绩效评价。</div></div>`;
 }
 
 function renderAlphaSide() {

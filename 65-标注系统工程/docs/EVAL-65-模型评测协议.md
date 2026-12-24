@@ -106,6 +106,10 @@ runtime/eval/
 
 `degraded` 为单字符串，多个原因以 `;` 拼接，例如 `single_annotator;long_tail:fiscal_policy(n=70)`（长尾标记来自 I-04，只标记不拦截）。
 
+**顶层 `warnings`（N3）**：可选数组，敏感信息扫描命中时写出，形如 `["sensitive:phone(n=2)"]`。命中**不阻断**导出，但评测前须人工抽检——若命中样本落在 held-out，需先确认是否脱敏再冻结快照。
+
+**导出同批产物**：`gold-*.jsonl` / `sft-*.jsonl`（ChatML，N1）/ `manifest-*.json` / `DATASET-*.md`（数据卡，N5，含用途与禁止用途）。
+
 ## 9. 运行方式
 
 ```bash

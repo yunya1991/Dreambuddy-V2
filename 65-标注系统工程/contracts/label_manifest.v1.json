@@ -144,6 +144,12 @@
       "type": "string",
       "minLength": 1
     },
+    "warnings": {
+      "description": "非阻断警告（N3 敏感信息扫描）。形如 sensitive:phone(n=2)。命中不代表数据不可用，但导出后须人工抽检。",
+      "type": "array",
+      "items": { "type": "string", "minLength": 3 },
+      "minItems": 1
+    },
     "created_at": { "type": "string", "minLength": 10 }
   }
 }
