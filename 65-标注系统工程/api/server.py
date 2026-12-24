@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,20 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 BASE = Path(__file__).resolve().parents[1]
+
+#: T4 盲态白名单：只保留展示必需的上下文键；预测类字段默认不下发。
+BLIND_CONTEXT_ALLOW = frozenset(
+    {
+        "event_type_hint",
+        "sub_type",
+        "asset_classes",
+        "as_of",
+        "sample_count",
+        "split",
+        "frame_id",
+        "body_available",
+    }
+)
 
 
 def _load(name: str, rel: str):
@@ -34,10 +49,24 @@ _agree = _load("db65_agree_api", "core/agree.py")
 
 ANNOTATORS = ("A", "B", "C", "D")
 
+# 盲标允许下发的上下文键（白名单）：未列入的一律剥离，避免模型预测/分层信息泄漏给标注员。
+# 新增上下文键必须先判断它是否会泄漏答案或弱标签，否则不允许加入。
+BLIND_CONTEXT_ALLOWLIST = {
+    "event_type_hint",
+    "sub_type",
+    "asset_classes",
+    "as_of",
+    "sample_count",
+    "split",
+    "frame_id",
+    "body_available",
+}
+
 
 class RecordIn(BaseModel):
     annotator: str
     labels: dict[str, Any]
+    rationale: dict[str, str] = Field(default_factory=dict)
     confidence: float = Field(ge=0, le=1)
     elapsed_ms: int = Field(ge=0)
     label_source: str = "human_double"
@@ -51,6 +80,7 @@ class SkipIn(BaseModel):
 class ArbitrateIn(BaseModel):
     arbiter: str
     final_labels: dict[str, Any]
+    rationale: dict[str, str] = Field(default_factory=dict)
     reason: str = Field(min_length=2)
     conflict_of_interest: bool = False
 
@@ -69,8 +99,19 @@ def create_app(
         if annotator not in ANNOTATORS:
             raise HTTPException(status_code=400, detail=f"未知标注员: {annotator}")
 
+    def _today() -> str:
+        return datetime.now().strftime("%Y%m%d")
+
+    def _metric_by_label() -> dict[str, str]:
+        return {label["name"]: label.get("metric", "nominal") for label in schema["labels"]}
+
     def _public_task(task: dict[str, Any], annotator: str) -> dict[str, Any]:
-        """按 blind 决定是否下发客观参考；blind 一律剥离（服务端行为）。"""
+        """按 blind 决定是否下发客观参考；blind 一律剥离（服务端行为）。
+
+        T4：盲态用**允许列表**过滤 ``item.context``（只放展示必需键），不是黑名单——
+        新加的预测字段（``p_mag_oof``/``strata``/``analog_*``/``pm_implied_bps``）
+        默认不下发，避免「新增字段默认泄漏」。
+        """
         view = {
             k: task[k]
             for k in (
@@ -86,6 +127,16 @@ def create_app(
         item = dict(task["item"])
         if task.get("blind"):
             item.pop("objective_hint", None)
+            item["context"] = {
+                key: value
+                for key, value in (item.get("context") or {}).items()
+                if key in BLIND_CONTEXT_ALLOWLIST
+            }
+            context = item.get("context")
+            if isinstance(context, dict):
+                item["context"] = {
+                    key: value for key, value in context.items() if key in BLIND_CONTEXT_ALLOW
+                }
         view["item"] = item
         view["my_labels_done"] = any(
             record["annotator"] == annotator for record in store.list_records(task["task_id"])
@@ -117,6 +168,7 @@ def create_app(
             "schema_version": schema["schema_version"],
             "labels": schema["labels"],
             "units": schema.get("units", {}),
+            "quality_gate": schema["quality_gate"],
         }
 
     # ------------------------------------------------------------ 任务
@@ -156,16 +208,18 @@ def create_app(
             raise HTTPException(status_code=409, detail="该任务已导出，不可再改")
 
         errors = _guard.validate_labels(schema, payload.labels)
+        errors += _guard.validate_rationale(schema, payload.labels, payload.rationale)
         if errors:
             raise HTTPException(status_code=422, detail=errors)
 
-        record_id = store.next_record_id("20261224")
+        record_id = store.next_record_id(_today())
         store.add_record(
             {
                 "record_id": record_id,
                 "task_id": task_id,
                 "annotator": payload.annotator,
                 "labels": payload.labels,
+                "rationale": payload.rationale,
                 "confidence": payload.confidence,
                 "elapsed_ms": payload.elapsed_ms,
                 "label_source": payload.label_source,
@@ -202,7 +256,11 @@ def create_app(
 
     @app.get("/api/alpha")
     def alpha() -> dict[str, Any]:
-        return _agree.summarize(store, [label["name"] for label in schema["labels"]])
+        return _agree.summarize(
+            store,
+            [label["name"] for label in schema["labels"]],
+            _metric_by_label(),
+        )
 
     @app.get("/api/disagreements")
     def disagreements() -> dict[str, Any]:
@@ -226,6 +284,7 @@ def create_app(
             raise HTTPException(status_code=409, detail=f"当前状态 {task['status']} 不可仲裁")
 
         errors = _guard.validate_labels(schema, payload.final_labels)
+        errors += _guard.validate_rationale(schema, payload.final_labels, payload.rationale)
         if errors:
             raise HTTPException(status_code=422, detail=errors)
 

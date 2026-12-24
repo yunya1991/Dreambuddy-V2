@@ -13,6 +13,13 @@ import pytest
 
 BASE = Path(__file__).resolve().parents[1]
 
+# 64 契约 v1.1.0 三个标签 rationale_required=true，提交必须带逐标签理由
+RATIONALE = {
+    "event_type": "主体为美联储，工具为利率",
+    "direction": "降息改善流动性预期",
+    "importance": "50bp 属常规幅度",
+}
+
 
 def _seed_tasks(store_mod, db_path, count=2):
     store = store_mod.Store(str(db_path))
@@ -136,6 +143,56 @@ def test_non_blind_can_see_hint(api_mod, store_mod, tmp_path):
     assert "objective_hint" in resp.json()["item"]
 
 
+def test_blind_context_allowlist_strips_predictions(api_mod, store_mod, tmp_path):
+    """T4：盲态按允许列表剥离，analog_*/pm_implied_bps/p_mag/strata 一律不下发。"""
+    from fastapi.testclient import TestClient
+
+    db_path = tmp_path / "blindctx.db"
+    store = store_mod.Store(str(db_path))
+    store.create_task(
+        {
+            "task_id": "T-20261224-000010",
+            "schema_id": "news_event_v1",
+            "schema_version": "1.0.0",
+            "item": {
+                "item_id": "e10",
+                "source": "29.event_samples",
+                "text": "盲态上下文事件",
+                "context": {
+                    "event_type_hint": "macro_data",
+                    "sub_type": "cpi_up",
+                    "asset_classes": ["crypto_l1l2"],
+                    "as_of": "2026-12-10T13:30:00+00:00",
+                    "sample_count": 4,
+                    "split": "test",
+                    "frame_id": "BTC@2026-12-10",
+                    "body_available": True,
+                    "p_mag_oof": 0.9,
+                    "strata": "hit",
+                    "pm_implied_bps": 120.0,
+                    "analog_direction": "up",
+                    "analog_p50": 0.03,
+                },
+                "objective_hint": {"forward_return_24h": 0.01, "unit": "ratio"},
+            },
+            "assignments": ["A"],
+            "blind": True,
+            "status": "pending",
+            "created_at": "2026-12-24T10:00:00+08:00",
+        }
+    )
+    store.close()
+    client = TestClient(api_mod.create_app(db_path=str(db_path)))
+    item = client.get("/api/tasks/T-20261224-000010", params={"annotator": "A"}).json()["item"]
+    context = item["context"]
+    assert context["event_type_hint"] == "macro_data"
+    assert context["frame_id"] == "BTC@2026-12-10"
+    assert context["body_available"] is True
+    for leaked in ("p_mag_oof", "strata", "pm_implied_bps", "analog_direction", "analog_p50"):
+        assert leaked not in context, f"盲态泄漏预测字段: {leaked}"
+    assert "objective_hint" not in item
+
+
 # ---------------------------------------------------------------- 提交标注
 
 
@@ -145,6 +202,7 @@ def test_submit_record_ok(client, store_mod, tmp_path):
         json={
             "annotator": "A",
             "labels": {"event_type": "monetary_policy", "direction": "positive", "importance": "4"},
+            "rationale": RATIONALE,
             "confidence": 0.9,
             "elapsed_ms": 15000,
             "label_source": "human_double",
@@ -156,12 +214,47 @@ def test_submit_record_ok(client, store_mod, tmp_path):
     assert body["task_status"] in {"assigned", "labeled"}
 
 
+def test_submit_record_rejects_missing_rationale(client):
+    """I-01：rationale_required=true 的标签缺理由 → 422，且错误信息点名标签。"""
+    resp = client.post(
+        "/api/tasks/T-20261224-000001/records",
+        json={
+            "annotator": "A",
+            "labels": {"event_type": "monetary_policy", "direction": "positive", "importance": "4"},
+            "confidence": 0.9,
+            "elapsed_ms": 1000,
+            "label_source": "human_double",
+        },
+    )
+    assert resp.status_code == 422
+    detail = json.dumps(resp.json(), ensure_ascii=False)
+    assert "理由" in detail
+    assert "event_type" in detail
+
+
+def test_submit_record_rejects_overlong_rationale(client):
+    resp = client.post(
+        "/api/tasks/T-20261224-000001/records",
+        json={
+            "annotator": "A",
+            "labels": {"event_type": "monetary_policy", "direction": "positive", "importance": "4"},
+            "rationale": {**RATIONALE, "importance": "长" * 121},
+            "confidence": 0.9,
+            "elapsed_ms": 1000,
+            "label_source": "human_double",
+        },
+    )
+    assert resp.status_code == 422
+    assert "120" in json.dumps(resp.json(), ensure_ascii=False)
+
+
 def test_submit_record_rejects_illegal_value(client):
     resp = client.post(
         "/api/tasks/T-20261224-000001/records",
         json={
             "annotator": "A",
             "labels": {"event_type": "monetary_policy", "direction": "bullish", "importance": "4"},
+            "rationale": RATIONALE,
             "confidence": 0.9,
             "elapsed_ms": 1000,
             "label_source": "human_double",
@@ -177,6 +270,7 @@ def test_submit_record_rejects_missing_mandatory(client):
         json={
             "annotator": "A",
             "labels": {"direction": "neutral"},
+            "rationale": RATIONALE,
             "confidence": 0.5,
             "elapsed_ms": 1000,
             "label_source": "human_double",
@@ -188,6 +282,7 @@ def test_submit_record_rejects_missing_mandatory(client):
 def test_task_becomes_labeled_after_both_annotators(client):
     payload = {
         "labels": {"event_type": "monetary_policy", "direction": "positive", "importance": "3"},
+        "rationale": RATIONALE,
         "confidence": 0.8,
         "elapsed_ms": 9000,
         "label_source": "human_double",
@@ -221,6 +316,7 @@ def test_progress_counts_by_annotator(client):
         json={
             "annotator": "A",
             "labels": {"event_type": "monetary_policy", "direction": "positive", "importance": "4"},
+            "rationale": RATIONALE,
             "confidence": 0.9,
             "elapsed_ms": 12000,
             "label_source": "human_double",

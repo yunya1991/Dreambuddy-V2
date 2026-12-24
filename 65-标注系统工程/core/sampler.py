@@ -21,6 +21,14 @@ DEFAULT_SOURCE = (
     / "event_samples_1400d_ev_micro_1h_labels.jsonl"
 )
 
+#: T4：事件级 p_mag OOF（R1 既有产物，键 ``event_id``），只读 join，缺失即 None。
+DEFAULT_P_MAG = (
+    Path(__file__).resolve().parents[2]
+    / "29-事件驱动策略系统"
+    / "ml_data"
+    / "aux_p_mag_oof_1400d_ev_micro.jsonl"
+)
+
 SPLIT_BOUNDARY = "2025-07-01"
 
 
@@ -34,6 +42,8 @@ class Event:
     sample_count: int = 0
     event_ids: set[str] = field(default_factory=set)
     forward_return_24h: float | None = None
+    p_mag_oof: float | None = None
+    body_available: bool | None = None
 
     @property
     def main_event_id(self) -> str:
@@ -48,8 +58,31 @@ def _iter_rows(path: str | Path) -> Iterator[dict[str, Any]]:
                 yield json.loads(line)
 
 
-def aggregate(path: str | Path = DEFAULT_SOURCE) -> list[Event]:
-    """按 title 聚合为事件列表，保持首次出现顺序。"""
+def _load_p_mag(path: str | Path | None) -> dict[str, float]:
+    """读事件级 ``p_mag_oof``；文件缺失/非法行跳过，**不填 0、不插值**。"""
+    if not path:
+        return {}
+    source = Path(path)
+    if not source.is_file():
+        return {}
+    table: dict[str, float] = {}
+    for row in _iter_rows(source):
+        event_id = str(row.get("event_id") or "")
+        value = row.get("p_mag_oof")
+        if not event_id or isinstance(value, bool) or value is None:
+            continue
+        try:
+            table[event_id] = float(value)
+        except (TypeError, ValueError):
+            continue
+    return table
+
+
+def aggregate(
+    path: str | Path = DEFAULT_SOURCE,
+    p_mag_path: str | Path | None = DEFAULT_P_MAG,
+) -> list[Event]:
+    """按 title 聚合为事件列表，保持首次出现顺序；并按 ``event_id`` join ``p_mag_oof``。"""
     events: dict[str, Event] = {}
     for row in _iter_rows(path):
         title = (row.get("title") or "").strip()
@@ -74,6 +107,13 @@ def aggregate(path: str | Path = DEFAULT_SOURCE) -> list[Event]:
             event.asset_classes.add(row["asset_class"])
         if row.get("event_id"):
             event.event_ids.add(str(row["event_id"]))
+    p_mag = _load_p_mag(p_mag_path)
+    if p_mag:
+        for event in events.values():
+            for event_id in sorted(event.event_ids):
+                if event_id in p_mag:
+                    event.p_mag_oof = p_mag[event_id]
+                    break
     return list(events.values())
 
 

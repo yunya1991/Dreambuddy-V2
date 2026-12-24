@@ -14,12 +14,50 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import sys
 from collections import Counter
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[1]
 DEFAULT_DB = BASE / "runtime" / "annotation.db"
+DEFAULT_FRAMES = BASE.parent / "29-事件驱动策略系统" / "runtime" / "packets"
+
+
+def _parse_strata(text: str) -> dict[str, int]:
+    """解析 ``hit:900,rest:600``；键只允许 hit/rest，值必须是非负整数。"""
+    result: dict[str, int] = {}
+    for part in str(text or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        key, _, value = part.partition(":")
+        key = key.strip()
+        value = value.strip()
+        if key not in {"hit", "rest"} or not value.isdigit():
+            raise ValueError(f"非法分层配额: {part!r}（形如 hit:900,rest:600）")
+        result[key] = int(value)
+    if not result:
+        raise ValueError("分层配额为空")
+    return result
+
+
+def _load_frames(directory: str | None) -> dict[str, str]:
+    """从检索包目录取 ``event_id → frame_id``；缺包/缺帧跳过，不伪造。"""
+    base = Path(directory) if directory else DEFAULT_FRAMES
+    frames: dict[str, str] = {}
+    if not base.is_dir():
+        return frames
+    for path in sorted(base.glob("*.json")):
+        try:
+            packet = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        items = (packet.get("asset_frames") or {}).get("frames") or []
+        frame_id = next((item.get("frame_id") for item in items if item.get("frame_id")), None)
+        if frame_id:
+            frames.setdefault(path.stem, str(frame_id))
+    return frames
 
 
 def _load(name: str, rel: str):
@@ -61,12 +99,31 @@ def cmd_gen(args) -> int:
     print(f"[gen] 事件 {len(events)}  train {len(train)}  test {len(events) - len(train)}")
     print(f"[gen] 口径 {schema['schema_id']} v{schema['schema_version']}  {digest[:20]}…")
 
-    result = taskgen.build_tasks(events, schema, quota_total=args.quota, today=args.today)
+    strata = None
+    if args.strata:
+        try:
+            strata = _parse_strata(args.strata)
+        except ValueError as exc:
+            print(f"[gen] {exc}", file=sys.stderr)
+            return 1
+
+    result = taskgen.build_tasks(
+        events,
+        schema,
+        quota_total=args.quota,
+        today=args.today,
+        strata=strata,
+        body_strata=args.body_strata,
+        tau_hi=args.tau_hi,
+        frames=_load_frames(args.frames_dir),
+    )
     if result["blocked"]:
         print("[gen] 门禁未过，不生成任务：", file=sys.stderr)
         for reason in result["reasons"]:
             print(f"  - {reason}", file=sys.stderr)
         return 3
+    for reason in result["reasons"]:
+        print(f"[gen] 警告: {reason}", file=sys.stderr)
 
     store_mod, store = _open(Path(args.db))
     existing = store.list_tasks(limit=10000)
@@ -219,6 +276,10 @@ def main() -> int:
     gen.add_argument("--quota", type=int, default=1500)
     gen.add_argument("--today", default="20261224")
     gen.add_argument("--force", action="store_true")
+    gen.add_argument("--strata", default=None, help='分层配额，如 "hit:900,rest:600"')
+    gen.add_argument("--body-strata", action="store_true", help="层内优先有正文的事件")
+    gen.add_argument("--tau-hi", type=float, default=None, help="覆盖 R1 门控阈值")
+    gen.add_argument("--frames-dir", default=None, help=f"检索包目录，默认 {DEFAULT_FRAMES}")
     gen.set_defaults(func=cmd_gen)
 
     serve = sub.add_parser("serve", help="启动标注台")

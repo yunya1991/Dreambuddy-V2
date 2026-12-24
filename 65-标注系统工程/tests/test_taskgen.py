@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 
 import pytest
 
@@ -171,3 +172,140 @@ def test_objective_hint_uses_ratio_unit(taskgen_mod, sampler_mod, mini_jsonl, sc
     hint = result["tasks"][0]["item"]["objective_hint"]
     assert hint["unit"] == "ratio"
     assert "forward_return_24h" in hint
+
+
+# ---------------------------------------------------------------- T4：p_mag / 分层 / frame
+
+
+def _p_mag_file(tmp_path, mapping):
+    path = tmp_path / "pmag.jsonl"
+    path.write_text(
+        "\n".join(
+            json.dumps({"event_id": key, "p_mag_oof": value, "label": 1})
+            for key, value in mapping.items()
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_aggregate_joins_p_mag_by_event_id(sampler_mod, mini_jsonl, tmp_path):
+    """T4：p_mag 按 event_id 事件级 join；join 不上必须 None（不填 0）。"""
+    pmag = _p_mag_file(tmp_path, {"e1": 0.9, "e3": 0.1})
+    events = sampler_mod.aggregate(mini_jsonl, p_mag_path=pmag)
+    a = next(e for e in events if e.title == "A事件")
+    b = next(e for e in events if e.title == "B事件")
+    assert a.p_mag_oof == 0.9
+    assert b.p_mag_oof is None
+
+
+def test_strata_allocation_hits_requested_counts(
+    taskgen_mod, sampler_mod, tmp_path, schema_guard_mod
+):
+    """T4：strata={"hit":30,"rest":20} 必须精确产出 30/20，并在 context 留下分层与 p_mag。"""
+    rows = [
+        _rec(
+            f"分层事件{i}",
+            "monetary_policy",
+            f"2024-01-{(i % 28) + 1:02d}T00:00:00",
+            "crypto_l1l2",
+            f"s{i}",
+        )
+        for i in range(120)
+    ]
+    path = tmp_path / "strata.jsonl"
+    path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
+    pmag = _p_mag_file(tmp_path, {f"s{i}": (0.9 if i % 2 == 0 else 0.1) for i in range(120)})
+    schema, _ = schema_guard_mod.load_label_schema()
+    events = sampler_mod.aggregate(path, p_mag_path=pmag)
+    result = taskgen_mod.build_tasks(
+        events,
+        schema,
+        today="20261224",
+        min_per_value=1,
+        strata={"hit": 30, "rest": 20},
+        tau_hi=0.5,
+    )
+    assert result["blocked"] is False
+    assert len(result["tasks"]) == 50
+    strata = Counter(task["item"]["context"]["strata"] for task in result["tasks"])
+    assert strata == {"hit": 30, "rest": 20}
+    assert all("p_mag_oof" in task["item"]["context"] for task in result["tasks"])
+
+
+def test_strata_ratio_out_of_range_is_reported(
+    taskgen_mod, sampler_mod, tmp_path, schema_guard_mod
+):
+    """AC-8：命中子集占比必须 ∈[0.55,0.65]，越界要显式报出（不静默）。"""
+    rows = [
+        _rec(
+            f"比例事件{i}",
+            "monetary_policy",
+            f"2024-01-{(i % 28) + 1:02d}T00:00:00",
+            "crypto_l1l2",
+            f"r{i}",
+        )
+        for i in range(80)
+    ]
+    path = tmp_path / "ratio.jsonl"
+    path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
+    pmag = _p_mag_file(tmp_path, {f"r{i}": (0.9 if i % 2 == 0 else 0.1) for i in range(80)})
+    schema, _ = schema_guard_mod.load_label_schema()
+    events = sampler_mod.aggregate(path, p_mag_path=pmag)
+    result = taskgen_mod.build_tasks(
+        events,
+        schema,
+        today="20261224",
+        min_per_value=1,
+        strata={"hit": 10, "rest": 40},
+        tau_hi=0.5,
+    )
+    assert result["blocked"] is False
+    assert any(reason.startswith("hit_ratio_out_of_range") for reason in result["reasons"])
+
+
+def test_strata_shortfall_does_not_fabricate(taskgen_mod, sampler_mod, tmp_path, schema_guard_mod):
+    """命中池不足时只能短交，不许拿 rest 顶替或补假任务。"""
+    rows = [
+        _rec(
+            f"短交事件{i}",
+            "monetary_policy",
+            f"2024-01-{(i % 28) + 1:02d}T00:00:00",
+            "crypto_l1l2",
+            f"t{i}",
+        )
+        for i in range(40)
+    ]
+    path = tmp_path / "short.jsonl"
+    path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
+    pmag = _p_mag_file(tmp_path, {f"t{i}": 0.1 for i in range(40)})
+    schema, _ = schema_guard_mod.load_label_schema()
+    events = sampler_mod.aggregate(path, p_mag_path=pmag)
+    result = taskgen_mod.build_tasks(
+        events,
+        schema,
+        today="20261224",
+        min_per_value=1,
+        strata={"hit": 20, "rest": 10},
+        tau_hi=0.5,
+    )
+    assert result["blocked"] is False
+    assert len(result["tasks"]) == 10
+    assert any(reason.startswith("stratum_hit_shortfall") for reason in result["reasons"])
+
+
+def test_frame_id_injected_into_context(taskgen_mod, sampler_mod, mini_jsonl, schema_guard_mod):
+    schema, _ = schema_guard_mod.load_label_schema()
+    events = sampler_mod.aggregate(mini_jsonl)
+    result = taskgen_mod.build_tasks(
+        events,
+        schema,
+        quota_total=2,
+        today="20261224",
+        min_per_value=1,
+        frames={"e1": "BTC@2026-12-10", "e2": "SPY@2026-12-10", "e3": "XAU@2026-12-10"},
+    )
+    task = next(t for t in result["tasks"] if t["item"]["item_id"] == "e1")
+    assert task["item"]["context"]["frame_id"] == "BTC@2026-12-10"
+    other = next(t for t in result["tasks"] if t["item"]["item_id"] != "e1")
+    assert "frame_id" in other["item"]["context"]
