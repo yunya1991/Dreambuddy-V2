@@ -363,6 +363,7 @@ def create_app(
                 "label_source": "arbitrated",
                 "arbiter": payload.arbiter,
                 "reason": payload.reason,
+                "rationale": payload.rationale,
             }
         )
         if in_annotators:
