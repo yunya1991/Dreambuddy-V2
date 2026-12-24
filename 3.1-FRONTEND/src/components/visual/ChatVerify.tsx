@@ -143,6 +143,12 @@ function probText(map?: Record<string, number> | null): string {
   return parts.length ? parts.join(' / ') : '—';
 }
 
+// 本机模型给的是绝对路径，徽标只显示末段目录名（如 Qwen3.5-4B-MLX-4bit）
+function shortModel(model?: string | null): string {
+  const text = String(model ?? '');
+  return text.split('/').filter(Boolean).pop() ?? text;
+}
+
 function Chip({ text, tone = 'slate' }: { text: string; tone?: string }) {
   const tones: Record<string, string> = {
     slate: 'border-slate-700 bg-slate-900/60 text-slate-400',
@@ -235,7 +241,7 @@ function AnswerBlock({
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-1.5">
         <Chip text={answerSourceLabel} tone={data.answer_source === 'llm' ? 'ok' : 'warn'} />
-        {data.llm?.model ? <Chip text={`${data.llm.provider ?? ''}/${data.llm.model}`} tone="info" /> : null}
+        {data.llm?.model ? <Chip text={`${data.llm.provider ?? ''} · ${shortModel(data.llm.model)}`} tone="info" /> : null}
         {data.as_of ? <Chip text={`as_of ${data.as_of.slice(0, 16)}Z`} /> : null}
         {evidence?.event ? <Chip text={`${evidence.event.event_type ?? '—'} · ${evidence.event.bucket ?? '—'}`} /> : null}
         {(data.degraded?.length ?? 0) > 0 ? <Chip text={`降级 ${data.degraded?.length} 项`} tone="warn" /> : null}
