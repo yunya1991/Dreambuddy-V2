@@ -155,6 +155,7 @@
 - 目标：抽样 100 条 29 域 `monetary_policy` / `macro_data` 样本，人工核对是否存在财政类误判；若误判率 >15%，修订 29 域分类规则。
 - 验收：产出 `docs/AUDIT-29-event-type-bias.md`，含误判率与修订建议
 - 已落地（2026-12-24）：`docs/AUDIT-29-event-type-bias.md` + 可复算脚本 `scripts/audit_event_type_bias.py`（词表代码内声明）+ 9 条用例。实测：唯一 title 3,492、monetary 疑似漏标 24（0.8%）、fiscal 链上误标 4（4.7%）、monetary 正向 3,042（99.4%）、**综合 0.86% ≪ 15%** → 不改 29 域规则，缺陷 1/2 列入 29 域改进清单（另立 SPEC）
+- 追加（2026-12-24）：30 条疑似样本**逐条人工判类** → 真实误判 **8 条（0.23%）**，三类缺陷的可执行改法见 [IMPROVE-29-event-type-rules.md](./IMPROVE-29-event-type-rules.md)
 - 影响：只读审计，不改 29 域代码（修订需另立 SPEC）
 - 风险：若确实存在系统性误判，当前 1,500 条标注任务的 `event_type_hint` 参考值不可靠
 
@@ -298,7 +299,7 @@
 | I-07 | near-dup | `pytest 65/tests/test_sampler.py -k "minhash or near_duplicate"` | ✅ 已落地（字符 2-gram + MinHash 64 置换 + 阈值 0.9 聚类，簇内保留最早；实测 3,492→3,486 事件/16.8s） |
 | I-08 | 评测协议 | `test -f 65/docs/EVAL-65-模型评测协议.md && pytest 65/tests/test_eval_model.py` | ✅ 已落地（协议 v1.0 + `scripts/eval_model.py`，16 用例） |
 | I-09 | DPO pair | `pytest 65/tests/test_dpo.py` | ⚠️ 构造器已落地（11 用例）；**数据不支持训练**（方向对称 140:139），待解禁三条件 |
-| I-10 | 29 域 event_type 偏差审计 | `python3 65-*/scripts/audit_event_type_bias.py && pytest 65-*/tests/test_audit_bias.py` | ✅ 文档 + 可复算脚本（综合 0.86%，阈值 15%，hint 可信） |
+| I-10 | 29 域 event_type 偏差审计 | `python3 65-*/scripts/audit_event_type_bias.py && pytest 65-*/tests/test_audit_bias.py` | ✅ 文档 + 可复算脚本 + 逐条人工核对（30 条疑似 → 真实 8 条 / 0.23%）+ 改进清单，hint 可信 |
 | 全量 | 无回归 | `pytest 65/tests 64/tests -q` | ⬜ |
 
 ---
