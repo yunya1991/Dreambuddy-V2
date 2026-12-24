@@ -1,0 +1,118 @@
+"""LLM 预标注器验收用例（不加载真实模型，用 FakeClient）。"""
+
+from __future__ import annotations
+
+import json
+
+GOOD = {
+    "event_type": "monetary_policy",
+    "direction": "positive",
+    "importance": 4,
+    "rationale": {
+        "event_type": "主体美联储，工具利率",
+        "direction": "降息改善流动性预期",
+        "importance": "多资产类显著",
+    },
+    "confidence": {"event_type": 0.9, "direction": 0.7, "importance": 0.6},
+}
+
+
+def _make_client(llm_labeler_mod, text=None, exc=None):
+    payload = text if text is not None else json.dumps(GOOD, ensure_ascii=False)
+
+    def _client(system, user):
+        if exc is not None:
+            raise exc
+        return payload
+
+    return _client
+
+
+def test_parse_plain_json(llm_labeler_mod):
+    parsed = llm_labeler_mod.parse_label_json(json.dumps(GOOD, ensure_ascii=False))
+
+    assert parsed["ok"] is True
+    assert parsed["labels"]["importance"] == "4"  # 数字转字符串，对齐契约
+    assert parsed["confidence"]["event_type"] == 0.9
+
+
+def test_parse_with_markdown_fence(llm_labeler_mod):
+    raw = "```json\n" + json.dumps(GOOD, ensure_ascii=False) + "\n```"
+    assert llm_labeler_mod.parse_label_json(raw)["ok"] is True
+
+
+def test_parse_with_leading_prose(llm_labeler_mod):
+    raw = "好的，标注结果如下：\n" + json.dumps(GOOD, ensure_ascii=False) + "\n以上。"
+    assert llm_labeler_mod.parse_label_json(raw)["ok"] is True
+
+
+def test_parse_rejects_illegal_value(llm_labeler_mod):
+    bad = {**GOOD, "event_type": "rate_decision"}
+    parsed = llm_labeler_mod.parse_label_json(json.dumps(bad, ensure_ascii=False))
+
+    assert parsed["ok"] is False
+    assert "非法" in parsed["reason"]
+
+
+def test_parse_rejects_missing_label(llm_labeler_mod):
+    bad = {key: value for key, value in GOOD.items() if key != "direction"}
+    parsed = llm_labeler_mod.parse_label_json(json.dumps(bad, ensure_ascii=False))
+
+    assert parsed["ok"] is False
+    assert "direction" in parsed["reason"]
+
+
+def test_parse_truncates_long_rationale(llm_labeler_mod):
+    long_text = "很" * 300
+    payload = {
+        **GOOD,
+        "rationale": {"event_type": long_text, "direction": long_text, "importance": long_text},
+    }
+    parsed = llm_labeler_mod.parse_label_json(json.dumps(payload, ensure_ascii=False))
+
+    assert all(len(value) <= 120 for value in parsed["rationale"].values())
+
+
+def test_parse_empty_output(llm_labeler_mod):
+    assert llm_labeler_mod.parse_label_json("   ")["ok"] is False
+
+
+def test_prompt_has_no_leak(llm_labeler_mod):
+    prompt = llm_labeler_mod.build_user_prompt(
+        "美联储降息 50 个基点",
+        {"as_of": "2024-05-01T00:00:00", "event_type_hint": "monetary_policy", "p_mag_oof": 0.3},
+    )
+
+    assert "event_type_hint" not in prompt
+    assert "p_mag_oof" not in prompt
+    assert "0.3" not in prompt
+    assert "2024-05-01" in prompt
+
+
+def test_label_one_swallows_client_exception(llm_labeler_mod):
+    client = _make_client(llm_labeler_mod, exc=RuntimeError("model crashed"))
+    parsed = llm_labeler_mod.label_one(client, "美联储降息")
+
+    assert parsed["ok"] is False
+    assert "调用异常" in parsed["reason"]
+
+
+def test_label_many_counts_ok_and_fail(llm_labeler_mod):
+    good = _make_client(llm_labeler_mod)
+    rows = [
+        {"task_id": "CAL-0001", "text": "美联储降息"},
+        {"task_id": "CAL-0002", "text": "财政部发布预算"},
+    ]
+    result = llm_labeler_mod.label_many(good, rows)
+
+    assert result["n_ok"] == 2 and result["n_fail"] == 0
+    assert all(row["label_source"] == "llm_coldstart" for row in result["rows"])
+
+
+def test_label_many_records_failure_without_aborting(llm_labeler_mod):
+    bad = _make_client(llm_labeler_mod, text="无法判断")
+    rows = [{"task_id": "CAL-0001", "text": "x"}, {"task_id": "CAL-0002", "text": "y"}]
+    result = llm_labeler_mod.label_many(bad, rows)
+
+    assert result["n_ok"] == 0 and result["n_fail"] == 2
+    assert len(result["failures"]) == 2

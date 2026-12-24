@@ -1,0 +1,284 @@
+"""65 · LLM 预标注器（校准实验用）：影响裁决 + 推理链 + 三标签。
+
+定位（硬约束）：
+- **不直接进 gold**：产出 `label_source=llm_coldstart`，只能进「待人审队列」（64 C10）；
+- **推理链不含未来收益**：`reasoning` 是学生模型要学的内容，`forward_return_24h` 只作校验元数据，
+  由 `calibrate.py verify` 单独读取，绝不进入 prompt 或 assistant；
+- 后端为本地 MLX（`Qwen3.5-4B-MLX-4bit`），贪婪解码保证可复算。
+
+输出结构（assistant 侧）：
+    impact:    {has_impact, scope, channel, horizon}
+    reasoning: 「主体+工具 → 中间变量 → 受影响资产类 → 时滞」四段推理链（≤300 字）
+    labels:    {event_type, direction, importance}
+    rationale: 每标签一句可复核判据（≤120 字）
+    confidence:{event_type, direction, impact}
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Callable
+
+MODEL_ID = "mlx-community/Qwen3.5-4B-MLX-4bit"
+
+ALLOWED: dict[str, tuple[str, ...]] = {
+    "event_type": ("monetary_policy", "macro_data", "fiscal_policy", "unknown"),
+    "direction": ("positive", "negative", "neutral"),
+    "importance": ("1", "2", "3", "4", "5"),
+}
+
+SCOPES = ("single_asset", "multi_asset", "market_wide", "none")
+CHANNELS = ("liquidity", "risk_appetite", "regulation", "fundamentals", "technicals", "none")
+HORIZONS = ("minutes", "hours", "days", "none")
+
+SYSTEM = (
+    "你是金融事件标注专家。只输出一个 JSON 对象，不要解释、不要 Markdown 围栏、不要多余文字，"
+    "不要输出思考过程。所有文本字段用中文（枚举值除外）。"
+    "你**不知道**事件之后的价格走势，必须只依据事件本身推理，禁止猜测「实际涨跌」。"
+)
+
+RULES = """第一步 裁决影响：这条新闻是否会改变风险资产（crypto）的价格预期？
+   - 常规披露、营销活动、无新增信息的复述 → has_impact=false，direction=neutral，
+     importance 取 1-2，reasoning 写清「为何无影响」。
+第二步 若有影响，给出结构化裁决：
+   - channel ∈ [liquidity, risk_appetite, regulation, fundamentals, technicals]
+   - scope ∈ [single_asset, multi_asset, market_wide]
+   - horizon ∈ [minutes, hours, days]
+第三步 写推理链（≤300 字），必须按四段：
+   「主体+工具 → 中间变量 → 受影响资产类别 → 时滞」
+   例：美联储降息50bp → 无风险利率下行、贴现率下降 → crypto 等高 beta 风险资产估值抬升 → 1-4 小时先反应
+   禁止空话（如「市场情绪良好」「影响较大」），每一段都要能复核。
+第四步 三标签按规则判定：
+1. event_type ∈ [monetary_policy, macro_data, fiscal_policy, unknown]
+   - 按「主体 + 工具」判：央行用利率/准备金 → monetary_policy；财政部/税/预算/赤字 → fiscal_policy；
+     就业/CPI/GDP 等统计 → macro_data；
+   - 说话人不等于主体（财政部长评论降息 → monetary_policy）；
+   - 链上协议（MakerDAO/Spark/D3M/DAI）的「债务上限」→ unknown；
+   - 交易所营销文案（加息补贴/空投活动）→ unknown；
+   - 加密项目上线、企业产品等 → unknown。
+2. direction ∈ [positive, negative, neutral]：该事件对 crypto 的**预期**方向。
+3. importance ∈ [1,2,3,4,5]（有序）：先判范围再判强度。
+   5=全球定价锚；4=多资产类显著；3=单资产类显著；2=局部/单一标的；1=噪音级。拿不准取较低档。"""
+
+
+def build_user_prompt(text: str, context: dict[str, Any] | None = None) -> str:
+    """构造标注指令。**不注入**任何 hint / 收益 / 预测字段。"""
+    context = context or {}
+    meta = []
+    if context.get("as_of"):
+        meta.append(f"时间: {str(context['as_of'])[:10]}")
+    if context.get("asset_classes"):
+        meta.append("涉及资产类: " + ",".join(map(str, context["asset_classes"])))
+    head = "\n".join(meta)
+    return (
+        f"事件标题：{text}\n"
+        + (f"{head}\n" if head else "")
+        + "\n"
+        + RULES
+        + "\n\n只输出如下 JSON（reasoning ≤300 字，rationale 每条 ≤120 字，confidence 为 0-1）：\n"
+        '{"impact":{"has_impact":true,"scope":"","channel":"","horizon":""},'
+        '"reasoning":"","event_type":"","direction":"","importance":0,'
+        '"rationale":{"event_type":"","direction":"","importance":""},'
+        '"confidence":{"event_type":0.0,"direction":0.0,"impact":0.0}}'
+    )
+
+
+_ENUMS = {"scope": SCOPES, "channel": CHANNELS, "horizon": HORIZONS}
+_DECODER = json.JSONDecoder()
+
+
+def _first_json_object(raw: str) -> dict[str, Any] | None:
+    """取输出中**第一个完整**的 JSON 对象。
+
+    不能只靠正则 ``\\{[\\s\\S]*\\}``：模型偶尔会吐两个对象或 JSON 后再续一段话，
+    贪婪匹配会把尾巴一起包进去，``json.loads`` 直接报 ``Extra data``。
+    这里逐个大括号起点试 ``raw_decode``，命中即停，天然忽略前后杂音。
+    """
+    index = raw.find("{")
+    while index != -1:
+        try:
+            payload, _ = _DECODER.raw_decode(raw, index)
+        except json.JSONDecodeError:
+            index = raw.find("{", index + 1)
+            continue
+        if isinstance(payload, dict):
+            return payload
+        index = raw.find("{", index + 1)
+    return None
+
+
+def _normalize_impact(payload: dict[str, Any]) -> dict[str, Any]:
+    """影响裁决归一化；缺失或非法一律降级，不因它判整条失败。"""
+    raw = payload.get("impact")
+    if not isinstance(raw, dict):
+        return {"has_impact": None, "scope": "none", "channel": "none", "horizon": "none"}
+    has_impact = raw.get("has_impact")
+    impact: dict[str, Any] = {
+        "has_impact": bool(has_impact) if isinstance(has_impact, bool) else None
+    }
+    for name, allowed in _ENUMS.items():
+        value = str(raw.get(name) or "none").strip()
+        impact[name] = value if value in allowed else "none"
+    return impact
+
+
+def parse_label_json(raw: str) -> dict[str, Any]:
+    """解析 LLM 输出。成功返回 labels/impact/reasoning/rationale/confidence。"""
+    if not raw or not raw.strip():
+        return {"ok": False, "reason": "空输出"}
+    payload = _first_json_object(raw)
+    if payload is None:
+        reason = "JSON 不完整或被截断" if "{" in raw else "未找到 JSON 对象"
+        return {"ok": False, "reason": reason}
+
+    labels: dict[str, str] = {}
+    for name, allowed in ALLOWED.items():
+        value = payload.get(name)
+        if value is None:
+            return {"ok": False, "reason": f"缺少标签 {name}"}
+        text = str(value).strip()
+        if name == "importance":
+            text = text.replace("档", "").replace("级", "").strip()
+            if text.endswith(".0"):
+                text = text[:-2]
+        if text not in allowed:
+            return {"ok": False, "reason": f"{name} 取值非法: {text}"}
+        labels[name] = text
+
+    rationale: dict[str, str] = {}
+    raw_rationale = payload.get("rationale")
+    if isinstance(raw_rationale, dict):
+        for name in ALLOWED:
+            value = raw_rationale.get(name)
+            if isinstance(value, str) and value.strip():
+                rationale[name] = value.strip()[:120]
+
+    confidence: dict[str, float] = {}
+    raw_conf = payload.get("confidence")
+    if isinstance(raw_conf, dict):
+        for name in ("event_type", "direction", "importance", "impact"):
+            try:
+                confidence[name] = max(0.0, min(1.0, float(raw_conf.get(name))))
+            except (TypeError, ValueError):
+                continue
+
+    reasoning = str(payload.get("reasoning") or "").strip()[:300]
+
+    return {
+        "ok": True,
+        "labels": labels,
+        "impact": _normalize_impact(payload),
+        "reasoning": reasoning,
+        "rationale": rationale,
+        "confidence": confidence,
+    }
+
+
+class LocalMlxClient:
+    """本地 MLX 生成（懒加载；首次调用约 10-20s）。
+
+    注意：**必须关闭 thinking**（``enable_thinking=False``）。Qwen3 系默认先输出一大段
+    英文思维链，640 token 预算会被耗尽在思考里，导致拿不到 JSON；关闭后模板会插入
+    空的 ``<think></think>`` 直接进正文。
+    """
+
+    def __init__(self, model_id: str = MODEL_ID, max_tokens: int = 1024, temperature: float = 0.0):
+        self.model_id = model_id
+        self.max_tokens = max_tokens
+        self.temperature = temperature
+        self._model = None
+        self._tokenizer = None
+
+    def _ensure(self) -> None:
+        if self._model is not None:
+            return
+        from mlx_lm import load
+
+        self._model, self._tokenizer = load(self.model_id)
+
+    def __call__(self, system: str, user: str) -> str:
+        self._ensure()
+        from mlx_lm import generate
+
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        try:
+            prompt = self._tokenizer.apply_chat_template(
+                messages, tokenize=False, add_generation_prompt=True, enable_thinking=False
+            )
+        except TypeError:  # 旧模板不支持该开关
+            prompt = self._tokenizer.apply_chat_template(
+                messages, tokenize=False, add_generation_prompt=True
+            )
+        try:
+            from mlx_lm.sample_utils import make_sampler
+
+            sampler = make_sampler(temp=self.temperature)
+            return generate(
+                self._model,
+                self._tokenizer,
+                prompt=prompt,
+                max_tokens=self.max_tokens,
+                sampler=sampler,
+                verbose=False,
+            )
+        except ImportError:
+            return generate(
+                self._model,
+                self._tokenizer,
+                prompt=prompt,
+                max_tokens=self.max_tokens,
+                verbose=False,
+            )
+
+
+def label_one(client: Callable[[str, str], str], text: str, context: dict[str, Any] | None = None):
+    """标注单条；异常一律转成 ok=False，不中断批量。"""
+    try:
+        raw = client(SYSTEM, build_user_prompt(text, context))
+    except Exception as exc:  # noqa: BLE001 — 单条失败不该终止整批
+        return {"ok": False, "reason": f"调用异常: {type(exc).__name__}: {exc}"}
+    parsed = parse_label_json(raw)
+    if not parsed["ok"]:
+        parsed["raw"] = raw[:400]
+    return parsed
+
+
+def label_many(
+    client: Callable[[str, str], str],
+    rows: list[dict[str, Any]],
+    progress: Callable[[int, int], None] | None = None,
+) -> dict[str, Any]:
+    """批量标注。输入行可含 forward_return_24h 等元数据，但**不会**传给模型。"""
+    results: list[dict[str, Any]] = []
+    failures: list[dict[str, Any]] = []
+    for index, row in enumerate(rows, start=1):
+        parsed = label_one(client, str(row.get("text") or ""), row.get("context"))
+        if parsed["ok"]:
+            results.append(
+                {
+                    "task_id": row.get("task_id"),
+                    "labels": parsed["labels"],
+                    "impact": parsed["impact"],
+                    "reasoning": parsed["reasoning"],
+                    "rationale": parsed["rationale"],
+                    "confidence": parsed["confidence"],
+                    "label_source": "llm_coldstart",
+                }
+            )
+        else:
+            failures.append(
+                {
+                    "task_id": row.get("task_id"),
+                    "reason": parsed["reason"],
+                    "raw": parsed.get("raw"),
+                }
+            )
+        if progress:
+            progress(index, len(rows))
+    return {
+        "rows": results,
+        "n_total": len(rows),
+        "n_ok": len(results),
+        "n_fail": len(failures),
+        "failures": failures,
+    }
