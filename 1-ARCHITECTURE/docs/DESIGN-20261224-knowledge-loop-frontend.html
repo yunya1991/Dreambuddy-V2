@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>前端设计图 — 信息汇聚→检索→推理→标注（挂载点版）</title>
+<style>
+  :root{
+    --bg:#0b1120; --panel:#111a2e; --line:#1f2b45; --ink:#e2e8f0; --sub:#94a3b8;
+    --new:#60a5fa; --newbg:rgba(96,165,250,.08); --ok:#34d399; --warn:#fbbf24; --bad:#f87171;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:24px 28px 60px}
+  h1{font-size:17px;margin:0 0 4px}
+  h2{font-size:14px;margin:26px 0 10px;color:#cbd5e1}
+  .lead{color:var(--sub);font-size:12px;margin-bottom:18px}
+  .note{border-left:2px solid var(--new);padding:8px 12px;background:var(--newbg);
+    color:#bfdbfe;font-size:12px;margin:12px 0}
+  .grid{display:grid;gap:10px}
+  .g4{grid-template-columns:repeat(4,1fr)}
+  .g2{grid-template-columns:repeat(2,1fr)}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+  .tabbar{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+  .tab{border:1px solid var(--line);border-radius:9px;padding:9px 11px;background:#0f1729}
+  .tab.on{border-color:#6366f1;background:linear-gradient(180deg,rgba(99,102,241,.14),rgba(99,102,241,.03))}
+  .tab b{display:block;font-size:12.5px}
+  .tab span{color:var(--sub);font-size:11px}
+  .new{border:1px dashed var(--new);background:var(--newbg)}
+  .tag{display:inline-block;font-size:10.5px;padding:1px 6px;border-radius:99px;border:1px solid var(--line);color:var(--sub)}
+  .tag.new{color:#bfdbfe;border-color:#3b82f6}
+  .tag.ok{color:#a7f3d0;border-color:#059669}
+  .tag.warn{color:#fde68a;border-color:#b45309}
+  .tag.bad{color:#fecaca;border-color:#b91c1c}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th,td{text-align:left;padding:5px 7px;border-bottom:1px solid var(--line)}
+  th{color:var(--sub);font-weight:500}
+  .muted{color:var(--sub)}
+  .num{font-variant-numeric:tabular-nums}
+  .empty{border:1px dashed #334155;border-radius:8px;padding:14px;text-align:center;color:var(--sub);font-size:12px}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .chip{font-size:11px;padding:2px 7px;border-radius:6px;background:#0f1729;border:1px solid var(--line)}
+  .btn{font-size:12px;padding:4px 10px;border-radius:7px;border:1px solid #334155;background:#0f1729;color:var(--ink)}
+  .btn.on{border-color:#6366f1;background:rgba(99,102,241,.16)}
+  .disclaim{margin-top:26px;border-top:1px solid var(--line);padding-top:12px;color:var(--sub);font-size:11.5px}
+  .dim{opacity:.42}
+  .k{color:#cbd5e1}
+</style>
+</head>
+<body>
+
+<h1>前端设计图 — 信息汇聚 → 检索 → 推理 → 标注</h1>
+<p class="lead">
+  挂载点版（v0.1 · 2026-12-24）｜<b>不新开页面</b>：全部挂在既有 <code>/dashboard/visual</code>「数据与图表」四主 Tab
+  与 <code>65 标注台</code> 上｜虚线蓝框 = 本次新增挂载点｜所有数值均标「示例」
+</p>
+
+<div class="note">
+  实测依据：<code>/dashboard/visual</code> 现有四主 Tab = 数据研究（S1–S5）· 技术图表（T1–T8）· 八维状态（C1–C8）· 代币池（G2）；
+  后端 <code>/api/visual/{overview,cards,eight-dim,pool,research,signal-feedback,capabilities}</code>，
+  读 19 DAL + 23 域 feature_layer + 54 L1。代币池的类内层次聚类已由 <code>visual_pool.py</code>（<code>pool_analysis.v2</code>）实现，本 SPEC 只消费。
+</div>
+
+<h2>M0 · 主 Tab 结构（保持不变，仅标注新增挂载点）</h2>
+<div class="tabbar">
+  <div class="tab"><b>数据研究</b><span>S1–S5 · 不改</span></div>
+  <div class="tab"><b>技术图表</b><span>T1–T8 · 不改</span></div>
+  <div class="tab"><b>八维状态</b><span>C1–C8 · +M2.1 横切面抽屉</span></div>
+  <div class="tab on"><b>代币池</b><span>G2 · +M3.1 聚类块</span></div>
+</div>
+
+<h2>M3 · 代币池 Tab（现有 + 新增 M3.1）</h2>
+<div class="grid g2">
+  <div class="card">
+    <div class="row" style="justify-content:space-between">
+      <b>M3.0 现有：类别 · 龙头 · 覆盖</b><span class="tag">已有 · 不改</span>
+    </div>
+    <table>
+      <tr><th>类别</th><th>龙头</th><th>成员</th><th>覆盖状态</th></tr>
+      <tr><td>crypto</td><td>BTC</td><td class="num">23</td><td><span class="tag ok">available</span></td></tr>
+      <tr><td>us_stock</td><td class="muted">（示例）</td><td class="num">28</td><td><span class="tag warn">partial · history_lt_250</span></td></tr>
+      <tr><td>industrial_metal</td><td>XCU</td><td class="num">1</td><td><span class="tag bad">missing</span></td></tr>
+      <tr><td>cn_equity</td><td class="muted">（示例）</td><td class="num">16</td><td><span class="tag">no_source · cash_market</span></td></tr>
+    </table>
+    <p class="muted" style="margin:8px 0 0">状态机沿用 <code>leader_registry.coverage</code>：0 行→missing；0&lt;n&lt;250→partial；n≥250→available。</p>
+  </div>
+
+  <div class="card new">
+    <div class="row" style="justify-content:space-between">
+      <b>M3.1 新增：聚类块（只读 pool_analysis.v2）</b><span class="tag new">新增</span>
+    </div>
+    <table>
+      <tr><th>成员</th><th>vs 龙头 ρ</th><th>Beta</th><th>下跌相关</th><th>最佳滞后</th><th>簇</th></tr>
+      <tr><td>ETH</td><td class="num">0.86</td><td class="num">1.12</td><td class="num">0.81</td><td class="num">0d</td><td><span class="chip">C1</span></td></tr>
+      <tr><td>SOL</td><td class="num">0.79</td><td class="num">1.34</td><td class="num">0.74</td><td class="num">1d</td><td><span class="chip">C1</span></td></tr>
+      <tr><td>DOGE</td><td class="num">0.52</td><td class="num">1.61</td><td class="num">0.48</td><td class="num">2d</td><td><span class="chip">C3</span></td></tr>
+      <tr><td class="muted">（示例值，非真实读图）</td><td colspan="5"></td></tr>
+    </table>
+    <div class="row" style="margin-top:8px">
+      <span class="tag">窗口 60/120/250</span>
+      <span class="tag">样本&lt;60 → null + insufficient</span>
+      <span class="tag">不补 0 / 不插值 / 不跨类代填</span>
+    </div>
+    <p class="muted" style="margin:6px 0 0">字段（已核实 <code>visual_pool.py</code>）：
+      <code>corr</code> / <code>beta</code> / <code>down_corr</code> / <code>best_lag</code> / <code>t_arrive</code> / <code>cluster</code>（C1..C4，<code>n&lt;3</code> 时为 null）；
+      簇级 <code>clusters[]{id,members,centroid}</code> + <code>stability{method,score,k}</code>。</p>
+  </div>
+</div>
+
+<h3 style="font-size:12.5px;margin:14px 0 6px;color:#cbd5e1">M3.1 空态 / 降级态</h3>
+<div class="grid g4">
+  <div class="empty">该类别无成员 → 空态<br><span class="muted">原因：members 为空</span></div>
+  <div class="empty">样本不足 → <code>null</code><br><span class="muted">insufficient（n&lt;60）</span></div>
+  <div class="empty">A 股现金市场 → 灰显<br><span class="muted">no_source · cash_market</span></div>
+  <div class="empty">脚本异常 → <code>{ok:false}</code><br><span class="muted">FAIL-OPEN，不画假图</span></div>
+</div>
+
+<h2>M2 · 八维状态 Tab（现有 + 新增 M2.1 横切面抽屉）</h2>
+<div class="grid g2">
+  <div class="card">
+    <div class="row" style="justify-content:space-between">
+      <b>M2.0 现有：C1–C8 raw / 锚 / 偏离 / 热力</b><span class="tag">已有 · 不改</span>
+    </div>
+    <p class="muted" style="margin:6px 0">只读 23 域 <code>feature_layer</code> 投影；前端零统计重算；缺失维灰显。</p>
+    <div class="row">
+      <span class="chip">C1 资金</span><span class="chip">C2 情绪</span><span class="chip">C3 链上</span>
+      <span class="chip">C4 宏观预期</span><span class="chip dim">C5 已废</span><span class="chip">C6 周期</span>
+      <span class="chip">C7 结构</span><span class="chip">C8 跨资产</span>
+    </div>
+  </div>
+
+  <div class="card new">
+    <div class="row" style="justify-content:space-between">
+      <b>M2.1 新增：单标的横切面抽屉 AssetFrame v1</b><span class="tag new">新增</span>
+    </div>
+    <table>
+      <tr><th>块</th><th>字段</th><th>值（示例）</th><th>单位</th><th>mask</th></tr>
+      <tr><td>price</td><td>ret_1d</td><td class="num">0.0123</td><td>小数</td><td><span class="tag ok">1</span></td></tr>
+      <tr><td>C1</td><td>funding_rate</td><td class="num">0.0100</td><td>%</td><td><span class="tag ok">1</span></td></tr>
+      <tr><td>C1</td><td>long_short_ratio</td><td class="muted">null</td><td>比值</td><td><span class="tag warn">1 · missing_at_as_of</span></td></tr>
+      <tr><td>C3</td><td>active_addresses</td><td class="num">—</td><td>个/日</td><td><span class="tag">0 · no_source</span></td></tr>
+      <tr><td>C6</td><td>mvrv</td><td class="num">1.82</td><td>倍数</td><td><span class="tag ok">1</span></td></tr>
+      <tr><td>C8</td><td>dxy_broad</td><td class="num">121.4</td><td>指数</td><td><span class="tag ok">1</span></td></tr>
+      <tr><td>market_implied</td><td>pm_implied_bps</td><td class="num">+320</td><td><b>基点</b></td><td><span class="tag ok">1</span></td></tr>
+      <tr><td>cycle</td><td>quadrant</td><td>reflation</td><td>枚举</td><td><span class="tag ok">1</span></td></tr>
+    </table>
+    <div class="row" style="margin-top:8px">
+      <span class="tag warn">degraded: regime_missing</span>
+      <span class="tag bad">truncated_future_rows: 3</span>
+      <span class="tag">lineage.analysis_ref = visual_pool.v2#pool_analysis.v2</span>
+    </div>
+  </div>
+</div>
+
+<h3 style="font-size:12.5px;margin:14px 0 6px;color:#cbd5e1">M2.1 降级态（必须显式，禁止静默空白）</h3>
+<div class="grid g4">
+  <div class="empty">整维无源<br><span class="muted">灰显 + no_source</span></div>
+  <div class="empty">当日缺值<br><span class="muted">显示 — 与 missing_at_as_of</span></div>
+  <div class="empty">未来行被截断<br><span class="muted">红色告警条 + 计数</span></div>
+  <div class="empty">40/48 regime 缺失<br><span class="muted">cycle 块标 regime_missing</span></div>
+</div>
+
+<h2>M4 · 65 标注台（现有交互不改，仅加一块只读卡片）</h2>
+<div class="grid g2">
+  <div class="card">
+    <div class="row" style="justify-content:space-between">
+      <b>M4.0 原文卡（既有）</b><span class="tag">不改</span>
+    </div>
+    <p style="margin:8px 0"><b>标题（示例）</b>：美联储官员称通胀回落慢于预期</p>
+    <p class="muted" style="margin:0">正文：<code>unknown</code>（覆盖率缺口，来源 26.2% join）</p>
+    <div class="row" style="margin-top:10px">
+      <span class="chip">source: jin10</span><span class="chip">ts: 2026-12-01T13:30Z</span><span class="chip">event_type: fomc</span>
+    </div>
+  </div>
+
+  <div class="card new">
+    <div class="row" style="justify-content:space-between">
+      <b>M4.1 新增：横切面上下文卡（盲态）</b><span class="tag new">新增</span>
+    </div>
+    <p class="muted" style="margin:6px 0">只展示 AssetFrame 原始值；<b>盲掉</b> analog 分位与 pm 隐含概率（避免把答案写在脸上）。</p>
+    <div class="row">
+      <span class="chip">C1 funding 0.010%</span><span class="chip">C2 F&amp;G 62</span>
+      <span class="chip">C6 MVRV 1.82</span><span class="chip">C8 VIX 15.3</span>
+      <span class="chip dim">pm_implied_bps：盲</span>
+      <span class="chip dim">analog_q50：盲</span>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <b style="font-size:12px">一次标注 → 三标签</b>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <button class="btn on">direction ↑</button>
+      <button class="btn">direction ↓</button>
+      <button class="btn">direction →</button>
+      <button class="btn">magnitude 大</button>
+      <button class="btn">magnitude 中</button>
+      <button class="btn">magnitude 小</button>
+      <button class="btn">role: 货币政策</button>
+    </div>
+  </div>
+</div>
+
+<h2>单位与口径（前端禁止换算）</h2>
+<div class="card">
+  <table>
+    <tr><th>字段</th><th>单位</th><th>展示规则</th></tr>
+    <tr><td>ret_1d/5d/20d、ma200_dev_pct</td><td>小数（0.0123 = 1.23%）</td><td>乘 100 显示为 %，保留 2 位</td></tr>
+    <tr><td>pm_implied_bps</td><td>基点（100 = 1%）</td><td>带正负号，不转 %</td></tr>
+    <tr><td>funding_rate</td><td>百分比</td><td>原值 + %</td></tr>
+    <tr><td>fear_greed</td><td>0–100</td><td>整数</td></tr>
+    <tr><td>mvrv / puell_multiple</td><td>倍数</td><td>2 位小数</td></tr>
+    <tr><td>quadrant_prob</td><td>[0,1]</td><td>乘 100 显示 %，和不为 1 时标 unknown</td></tr>
+    <tr><td>mask</td><td>0/1</td><td>0 → 灰显，不显示 0 值</td></tr>
+  </table>
+</div>
+
+<div class="disclaim">
+  <b>免责与边界</b>：①本图为设计稿，所有数值均为「示例」，不代表真实行情或模型输出；②P0 全部字段为 shadow 用途，不构成任何交易建议，不影响实盘开平仓；
+  ③缺失一律显示为空/灰显并给出原因，禁止补 0、插值、跨类代填；④前端零统计重算，任何数值必须来自后端只读投影；
+  ⑤本版本不新增页面、不新增 Tab，所有内容挂载在既有 <code>/dashboard/visual</code> 与 65 标注台上。
+</div>
+
+</body>
+</html>
