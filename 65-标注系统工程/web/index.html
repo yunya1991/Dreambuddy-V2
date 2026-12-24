@@ -225,14 +225,33 @@ async function refreshProgress() {
 
 /* ---------------------------------------------------------------- 标注 Tab */
 
+const PAGE_SIZE = 100;
+
 async function refreshAnnotate() {
   $("#sideTitle").textContent = "待标任务";
   $("#footNote").style.display = "";
-  const data = await api(`/api/tasks?annotator=${encodeURIComponent(who())}&limit=100`);
+  const data = await api(`/api/tasks?annotator=${encodeURIComponent(who())}&limit=${PAGE_SIZE}&offset=0`);
   state.tasks = data.tasks;
+  state.taskOffset = 0;
+  state.hasMore = !!data.has_more;
   $("#sideCount").textContent = `${data.remaining} 题`;
   renderTaskList();
   await refreshProgress();
+}
+
+/* G7 分页：1,500 条任务不能只给前 100 条，点「加载更多」按 offset 追加 */
+async function loadMoreTasks() {
+  const box = $("#sideList");
+  const more = $("#loadMore");
+  if (more) more.textContent = "加载中…";
+  const next = state.taskOffset + PAGE_SIZE;
+  const data = await api(`/api/tasks?annotator=${encodeURIComponent(who())}&limit=${PAGE_SIZE}&offset=${next}`);
+  state.tasks = state.tasks.concat(data.tasks);
+  state.taskOffset = next;
+  state.hasMore = !!data.has_more;
+  $("#sideCount").textContent = `${data.remaining} 题`;
+  renderTaskList();
+  if (box && state.tasks.length > next) box.scrollTop = 0;
 }
 
 function renderTaskList() {
@@ -247,8 +266,12 @@ function renderTaskList() {
     return `<div class="item${on}" data-id="${esc(t.task_id)}">
       <div class="t">${esc(t.item.text)}</div>
       <div class="m">${esc(t.item.context?.event_type_hint || "unknown")} · ${esc((t.item.context?.as_of || "").slice(0, 10))} · ${n} 类资产</div></div>`;
-  }).join("");
-  box.querySelectorAll(".item").forEach((el) => (el.onclick = () => openTask(el.dataset.id)));
+  }).join("") + (state.hasMore
+    ? `<div class="item more" id="loadMore">加载更多（已显示 ${state.tasks.length} 条）</div>`
+    : "");
+  box.querySelectorAll(".item[data-id]").forEach((el) => (el.onclick = () => openTask(el.dataset.id)));
+  const more = $("#loadMore");
+  if (more) more.onclick = loadMoreTasks;
 }
 
 async function openTask(taskId) {

@@ -228,13 +228,18 @@ def create_app(
         annotator: str = Query(...),
         status: str | None = None,
         limit: int = 50,
+        offset: int = 0,
     ) -> dict[str, Any]:
         _require_annotator(annotator)
-        rows = store.list_tasks(annotator=annotator, status=status, limit=500)
+        rows = store.list_tasks(annotator=annotator, status=status, limit=5000)
         pending = [task for task in rows if task["status"] in {"pending", "assigned"}]
+        page = pending[offset : offset + limit]
         return {
-            "tasks": [_public_task(task, annotator) for task in pending[:limit]],
+            "tasks": [_public_task(task, annotator) for task in page],
+            # remaining 保持「未标总数」语义（前端计数用），翻页进度看 has_more/offset
             "remaining": len(pending),
+            "has_more": offset + len(page) < len(pending),
+            "offset": offset,
             "total": len(rows),
         }
 
