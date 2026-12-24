@@ -22,6 +22,26 @@ from typing import Iterable
 #    = 共 21 张
 # ============================================================
 _CREATE_TABLES_SQL: list[str] = [
+    # ---- dm_* 数据集注册表（1 张；SPEC-20261224 信息汇聚统一闭环 §5.4）----
+    """
+CREATE TABLE IF NOT EXISTS dm_dataset_registry (
+    dataset_id TEXT PRIMARY KEY,
+    domain TEXT NOT NULL,
+    storage TEXT NOT NULL,
+    locator TEXT NOT NULL,
+    schema_ref TEXT,
+    pit_mode TEXT NOT NULL DEFAULT 'none',
+    pit_column TEXT,
+    as_of_support INTEGER NOT NULL DEFAULT 0,
+    coverage_status TEXT NOT NULL DEFAULT 'missing',
+    last_updated TEXT,
+    lag_days INTEGER,
+    owner_domain TEXT NOT NULL,
+    doc_anchor TEXT,
+    extra_json TEXT,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)
+""",
     # ---- ma_* 元数据 3 张 ----
     """
 CREATE TABLE IF NOT EXISTS ma_schema_version (

@@ -1,0 +1,129 @@
+{
+  "schema": "dataset_registry.v1",
+  "updated_at": "2026-12-24",
+  "note": "数据集分类注册表 SSoT（只登记元数据，不搬数据）。SPEC-20261224 §5.4。consumers 只经 19 dataset_query.fetch 取值。",
+  "datasets": [
+    {
+      "dataset_id": "mm.macro.us10y",
+      "domain": "23",
+      "storage": "sqlite_metrics",
+      "locator": "23-四层闭环自进化交易架构/data/factor_panel_v1.db#mm_metrics",
+      "schema_ref": "23-四层闭环自进化交易架构/docs/CONTRACT-20261209-八维因子金融语义-v0.1.md",
+      "pit_mode": "none",
+      "pit_column": "timestamp",
+      "as_of_support": true,
+      "coverage_status": "available",
+      "owner_domain": "18",
+      "doc_anchor": "SPEC-20261224 §5.4",
+      "extra": {
+        "kind": "long_metrics",
+        "time_column": "timestamp",
+        "time_format": "epoch_s",
+        "key_filter": {"sub_category": "macro", "metric_name": "us10y"},
+        "value_column": "metric_value"
+      }
+    },
+    {
+      "dataset_id": "mm.crypto.mvrv",
+      "domain": "23",
+      "storage": "sqlite_metrics",
+      "locator": "23-四层闭环自进化交易架构/data/factor_panel_v1.db#mm_metrics",
+      "schema_ref": "23-四层闭环自进化交易架构/docs/CONTRACT-20261209-八维因子金融语义-v0.1.md",
+      "pit_mode": "none",
+      "pit_column": "timestamp",
+      "as_of_support": true,
+      "coverage_status": "available",
+      "owner_domain": "18",
+      "doc_anchor": "SPEC-20261224 §5.4",
+      "extra": {
+        "kind": "long_metrics",
+        "time_column": "timestamp",
+        "time_format": "epoch_s",
+        "key_filter": {"sub_category": "onchain", "metric_name": "mvrv"},
+        "value_column": "metric_value"
+      }
+    },
+    {
+      "dataset_id": "mm.crypto.funding_rate",
+      "domain": "23",
+      "storage": "sqlite_metrics",
+      "locator": "23-四层闭环自进化交易架构/data/factor_panel_v1.db#mm_metrics",
+      "schema_ref": "23-四层闭环自进化交易架构/docs/CONTRACT-20261209-八维因子金融语义-v0.1.md",
+      "pit_mode": "none",
+      "pit_column": "timestamp",
+      "as_of_support": true,
+      "coverage_status": "available",
+      "owner_domain": "18",
+      "doc_anchor": "SPEC-20261224 §5.4",
+      "extra": {
+        "kind": "long_metrics",
+        "time_column": "timestamp",
+        "time_format": "epoch_s",
+        "key_filter": {"sub_category": "funding", "metric_name": "funding_rate"},
+        "value_column": "metric_value"
+      }
+    },
+    {
+      "dataset_id": "mm.crypto.long_short_ratio",
+      "domain": "23",
+      "storage": "sqlite_metrics",
+      "locator": "23-四层闭环自进化交易架构/data/factor_panel_v1.db#mm_metrics",
+      "schema_ref": "23-四层闭环自进化交易架构/docs/SPEC-20261211-八维数据层夯实-v0.1.md",
+      "pit_mode": "none",
+      "pit_column": "timestamp",
+      "as_of_support": true,
+      "coverage_status": "partial",
+      "owner_domain": "18",
+      "doc_anchor": "SPEC-20261224 §5.4",
+      "extra": {
+        "kind": "long_metrics",
+        "time_column": "timestamp",
+        "time_format": "epoch_s",
+        "key_filter": {"sub_category": "derivatives", "metric_name": "long_short_ratio"},
+        "value_column": "metric_value"
+      }
+    },
+    {
+      "dataset_id": "ev.event_samples",
+      "domain": "29",
+      "storage": "jsonl",
+      "locator": "29-事件驱动策略系统/ml_data/experiments/event_samples_1400d_ev_micro.jsonl",
+      "schema_ref": "29-事件驱动策略系统/docs/SPEC-29-三环训练与四维辅证契约-v0.1.md",
+      "pit_mode": "event_ts",
+      "pit_column": "ts",
+      "as_of_support": true,
+      "coverage_status": "available",
+      "owner_domain": "29",
+      "doc_anchor": "SPEC-20261224 §3.2",
+      "extra": {"kind": "jsonl_rows", "time_field": "ts", "time_format": "iso8601", "key_field": "event_id"}
+    },
+    {
+      "dataset_id": "visual.pool_analysis",
+      "domain": "3.1",
+      "storage": "json",
+      "locator": "3.1-FRONTEND/runtime/pool_analysis.json",
+      "schema_ref": "3.1-FRONTEND/scripts/visual_pool.py (visual_pool.v2)",
+      "pit_mode": "none",
+      "pit_column": "as_of",
+      "as_of_support": false,
+      "coverage_status": "partial",
+      "owner_domain": "3.1",
+      "doc_anchor": "SPEC-20261224 §4.2",
+      "extra": {"kind": "pool_analysis", "path": "analysis.intra_class"}
+    },
+    {
+      "dataset_id": "pm.outcome_quotes",
+      "domain": "19",
+      "storage": "sqlite_table",
+      "locator": "19-数据访问层/data/dreambuddy_core.db#pm_outcome_quotes",
+      "schema_ref": "19-数据访问层/dreambuddy_dal/models/prediction_market.py",
+      "pit_mode": "available_at",
+      "pit_column": "available_at",
+      "as_of_support": true,
+      "coverage_status": "available",
+      "owner_domain": "18",
+      "doc_anchor": "SPEC-20261224 §6.1",
+      "extra": {"kind": "row_table", "time_column": "available_at", "time_format": "iso8601"}
+    }
+  ]
+}
