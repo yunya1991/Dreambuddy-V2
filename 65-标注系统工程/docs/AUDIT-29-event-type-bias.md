@@ -26,14 +26,14 @@
 
 | 组 | 唯一 title | 含财政强特征词 | 比例 |
 |---|---|---|---|
-| monetary_policy | 3,060 | **25** | **0.8%** |
+| monetary_policy | 3,060 | **24** | **0.8%** |
 | macro_data | 346 | 2 | 0.6% |
 
 ### B. 错标：fiscal 中应属其他
 
 | 检查项 | 数量 | 比例 |
 |---|---|---|
-| 含 DeFi/链上词（MakerDAO、Compound 债务上限） | 2 / 86 | 2.3% |
+| 含 DeFi/链上词（MakerDAO、Compound、Spark D3M） | 4 / 86 | 4.7% |
 | 含货币政策词 | 0 / 86 | 0.0% |
 
 ### C. 正向校验：monetary 是否真的含货币特征
@@ -48,7 +48,7 @@
 
 **29 域 event_type 分类规则不存在系统性偏差，可直接用于标注参考。**
 
-- 综合误判率 **0.8%**，远低于预设的 15% 干预阈值
+- 综合误判率 **0.86%**（30/3,492，阈值 15%），远低于预设的 15% 干预阈值
 - 正向准确率 99.4%，说明 monetary_policy 这个主导类别标识可靠
 
 ### 原假设为何不成立（重要纠正）
@@ -82,15 +82,17 @@
 | 标题 | 当前标注 | 应为 |
 |---|---|---|
 | MakerDAO 发布新提议，以提高 Compound D3M 债务上限 | fiscal_policy / debt_ceiling | crypto_protocol |
+| Maker：将执行多项变更，包括将 Spark D3M 最高债务上限提高至 8 亿枚 DAI | fiscal_policy / debt_ceiling | crypto_protocol |
 | MakerDAO 社区投票通过"将 SparkLend D3M 债务上限提高至 12 亿枚 DAI" | fiscal_policy / debt_ceiling | crypto_protocol |
+| SparkLend 创始人：weETH 隔离模式债务上限已增至 2 亿美元 | fiscal_policy / debt_ceiling | crypto_protocol |
 
-成因：`debt_ceiling` 子类未区分链上协议参数与主权债务上限。影响 2 条。
+成因：`debt_ceiling` 子类未区分链上协议参数与主权债务上限。影响 4 条（全部是 D3M/Spark 类协议参数）。
 
 ### 缺陷 3：审计规则本身的假阳性（非数据缺陷）
 
 如「美联储利率掉期显示…5 年期国债实际收益率…」被判为"疑似财政"，但主体是美联储利率预期，**原标注 monetary_policy 是正确的**。
 
-说明 0.8% 的"疑似误判"中还包含这类审计假阳性，真实误判率**进一步低于 0.8%**。
+说明 0.86% 的"疑似误判"中还包含这类审计假阳性，真实误判率**进一步低于 0.86%**。
 
 ---
 
@@ -107,4 +109,15 @@
 
 ## 6. 审计可复现
 
-统计逻辑为纯关键词匹配 + 去重，无随机采样，任何人重跑同一脚本应得到完全相同的数字。
+统计逻辑为纯关键词匹配 + title 去重，无随机采样，任何人重跑同一命令应得到完全相同的数字。
+
+```bash
+python3 65-标注系统工程/scripts/audit_event_type_bias.py \
+  --json 65-标注系统工程/runtime/audit/audit-29-event-type-bias.json
+```
+
+- 脚本：`scripts/audit_event_type_bias.py`（词表 `FISCAL_STRONG` / `MONETARY_STRONG` / `CRYPTO_PROTOCOL` 在代码内显式声明，可审计）
+- 用例：`tests/test_audit_bias.py`（9 条，不依赖真实数据，CI 可跑）
+- 期望输出：唯一 title 3,492 / monetary 24（0.8%）/ macro 2（0.6%）/ fiscal 链上 4（4.7%）/ 正向 3,042（99.4%）/ 综合 0.86%
+- **词表版本**：`v1.0-20261224`（本次固化）。原审计为临时脚本、词表未落盘，故与首版记录存在 2 处微小差异——A 组 25→24、B 组链上 2→4（后者是原记录只举例 2 条，实际 D3M/Spark 类共 4 条）。差异已回填到第 2、4 节，**结论不变**。
+- 证据 JSON 落 `runtime/audit/`（已 gitignore，不入库）。

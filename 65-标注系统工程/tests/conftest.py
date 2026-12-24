@@ -76,3 +76,8 @@ def eval_mod():
 @pytest.fixture(scope="session")
 def dpo_mod():
     return load_module("db65_dpo_core", "core/dpo.py")
+
+
+@pytest.fixture(scope="session")
+def audit_mod():
+    return load_module("db65_audit_bias", "scripts/audit_event_type_bias.py")
