@@ -164,8 +164,9 @@ class Searcher:
         # 避免高频词挤占单一总窗口导致其他查询词的行被截断（如『意图』3460 行
         # 挤掉『注册表』623 行，新写入的意图注册表文档单词得分进不了精排前列）
         sql = (
-            "SELECT path, ftype, indexed_at, heading, position, start_line, content, tf FROM ("
-            "SELECT f.path, f.type AS ftype, f.indexed_at, c.heading, c.position, c.start_line, c.content, t.tf, "
+            "SELECT path, ftype, indexed_at, heading, position, start_line, content, token, tf FROM ("
+            "SELECT f.path, f.type AS ftype, f.indexed_at, c.heading, c.position, c.start_line, "
+            "c.content, t.token, t.tf, "
             "row_number() OVER (PARTITION BY t.token ORDER BY t.tf DESC) AS rn "
             "FROM tokens t JOIN chunks c ON c.id = t.chunk_id "
             "JOIN files f ON f.id = c.file_id WHERE t.token = ANY(%s)"
@@ -176,15 +177,26 @@ class Searcher:
             args.append(list(filters["type"]))
         sql += ") bucketed WHERE rn <= 1000"
         with self.db.connection() as conn:
+            # IDF：高频词（『数据』『市场』『美元』）必须让位于区分度高的词，
+            # 否则「CPI 通胀 美联储」会命中一堆 ETF 净流入新闻（2026-12-24 实测）
+            dfs = dict(
+                conn.execute(
+                    "SELECT token, count(*) FROM tokens WHERE token = ANY(%s) GROUP BY token",
+                    (terms,),
+                ).fetchall()
+            )
+            total_chunks = int(conn.execute("SELECT count(*) FROM chunks").fetchone()[0] or 1)
             rows = conn.execute(sql, args).fetchall()
         if not rows:
             return []
-        # BM25 式打分：tf 饱和 + 多词命中加成
+        idf = {tok: math.log(1.0 + total_chunks / max(1, df)) for tok, df in dfs.items()}
+        # BM25 式打分：tf 饱和 + IDF 加权 + 块长度归一 + 多词命中累计
         chunk_scores: Dict[tuple, float] = {}
         chunk_meta: Dict[tuple, tuple] = {}
-        for path, ftype, indexed_at, heading, position, start_line, content, tf in rows:
+        for path, ftype, indexed_at, heading, position, start_line, content, token, tf in rows:
             key = (path, position)
-            s = (tf / (tf + 1.2)) * (1.0 / len(terms))  # tf 饱和项
+            norm = 1.0 / (1.0 + len(content) / 800.0)  # 长块不因词多而占优
+            s = (tf / (tf + 1.2)) * idf.get(token, 1.0) * norm
             chunk_scores[key] = chunk_scores.get(key, 0.0) + s
             chunk_meta[key] = (ftype, indexed_at, heading, content, start_line)
         # 标题命中加成：heading 包含查询词的块优先（对齐 L1 层『文件名命中优先』原则，
@@ -194,13 +206,14 @@ class Searcher:
             if heading and any(t in heading for t in terms):
                 chunk_scores[key] = chunk_scores.get(key, 0.0) * 1.5
         hits: List[Hit] = []
+        top = max(chunk_scores.values()) or 1.0  # 批内归一，避免 IDF 量级变化后分数恒 1.0
         for (path, position), score in sorted(chunk_scores.items(), key=lambda x: -x[1])[:limit]:
             ftype, indexed_at, heading, content, start_line = chunk_meta[(path, position)]
             snippet = (heading + " — " if heading else "") + content[:120].replace("\n", " ")
             hits.append(
                 Hit(
                     source={"path": path, "line": start_line or position},
-                    score=round(min(score, 1.0), 4),
+                    score=round(min(score / top, 1.0), 4),
                     snippet=snippet,
                     type=ftype,
                     indexed_at=indexed_at.isoformat() if indexed_at else "",

@@ -140,7 +140,7 @@ def test_text_evidence_body_layering(tmp_path):
     hits = packet["text_evidence"]["hits"]
     assert len(hits) == 2
     assert hits[0]["body_available"] is True
-    assert hits[0]["body_status"] == "fis_snippet"
+    assert hits[0]["body_status"] == "fis_line"
     assert "<" not in hits[0]["body"] and "贝莱德 ETF 流入" in hits[0]["body"]
     assert len(hits[0]["body"]) <= 500
     assert hits[1]["body_available"] is False

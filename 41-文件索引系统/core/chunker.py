@@ -36,6 +36,9 @@ _CODE_DEF_RE = re.compile(
 # 代码文件扩展名
 CODE_EXTS = {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".sh", ".java", ".c", ".cpp"}
 
+# 逐行记录型数据（一行一条记录，必须按行分块而非窗口）
+JSONL_EXTS = {".jsonl", ".ndjson"}
+
 # 窗口参数（SPEC §2.2）
 WINDOW_LINES = 256  # 兜底窗口行数
 WINDOW_OVERLAP = 16  # 窗口重叠行数
@@ -65,7 +68,10 @@ class Chunker:
         """对单个文件分块。text 为 None 时从 path 读取。"""
         if text is None:
             text = path.read_text(encoding="utf-8", errors="replace")
-        if path.suffix.lower() in CODE_EXTS:
+        suffix = path.suffix.lower()
+        if suffix in JSONL_EXTS:
+            return self._chunk_jsonl(text)
+        if suffix in CODE_EXTS:
             return self._chunk_code(text)
         lines = text.splitlines()
         if any(_HEADING_RE.match(l) for l in lines):  # noqa: E741
@@ -73,6 +79,32 @@ class Chunker:
         if self._has_paragraphs(text):
             return self._chunk_by_paragraph(text)
         return self._chunk_by_window(lines)
+
+    # ---------- JSONL：一行一条记录 ----------
+
+    @staticmethod
+    def _chunk_jsonl(text: str) -> List[Chunk]:
+        """JSONL 按记录（行）分块。
+
+        JSONL 语义单位是单行记录；若走 256 行窗口，一个块会塞进上百条互不相关的
+        记录，命中后 snippet 只能显示块首那条（实测『CPI 通胀』首位回 ETF 广告），
+        因此这里一条一块，start_line 即该记录的物理行号。
+        """
+        chunks: List[Chunk] = []
+        for line_no, line in enumerate(text.splitlines(), start=1):
+            stripped = line.strip()
+            if not stripped:
+                continue
+            chunks.append(
+                Chunk(
+                    heading="",
+                    position=len(chunks),
+                    boundary_kind="line",
+                    content=stripped,
+                    start_line=line_no,
+                )
+            )
+        return chunks
 
     # ---------- 一级：标题层级 ----------
 

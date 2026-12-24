@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS chunks (
     heading       TEXT,                        -- 所属标题（可空）
     position      INTEGER NOT NULL,            -- 块序号
     start_line    INTEGER NOT NULL DEFAULT 1,  -- 块首行物理行号（1 起，供按行回读原文）
-    boundary_kind TEXT NOT NULL CHECK (boundary_kind IN ('heading','paragraph','window','code')),
+    boundary_kind TEXT NOT NULL CHECK (boundary_kind IN ('heading','paragraph','window','code','line')),
     content       TEXT NOT NULL                -- 块原文（snippet 生成）
 );
 CREATE INDEX IF NOT EXISTS idx_chunks_file ON chunks(file_id);
