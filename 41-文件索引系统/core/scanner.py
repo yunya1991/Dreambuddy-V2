@@ -112,7 +112,7 @@ class FileScanner:
         exclude_dirs: Optional[Set[str]] = None,
         exclude_exts: Optional[Set[str]] = None,
         exclude_names: Optional[Set[str]] = None,
-        max_file_size: int = 10 * 1024 * 1024,  # 10MB，超限跳过（防误索引大文件）
+        max_file_size: int = int(os.environ.get("FIS_MAX_FILE_MB", "10")) * 1024 * 1024,
     ) -> None:
         self.root = os.path.abspath(root)
         self.include_exts = include_exts  # None 表示不按扩展名白名单过滤

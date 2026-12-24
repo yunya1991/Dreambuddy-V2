@@ -18,7 +18,6 @@
 from __future__ import annotations
 
 import html
-import json
 import logging
 import re
 from datetime import datetime, timezone
@@ -183,25 +182,20 @@ def _body_for(
     newsflash_path: Path,
     cache: dict[str, list[str]],
 ) -> tuple[str | None, str]:
+    """命中正文取自 FIS 片段。
+
+    41 的 ``line`` 是 chunk 序号（``chunks.position``），**不是** JSONL 物理行号，
+    拿它回读文件会张冠李戴；因此这里只用检索器返回的 snippet（原文窗口），
+    并显式标注来源，等 41 补齐 ``start_line`` 后再切回按行读全文。
+    """
     path_text = str(hit.get("path") or "")
-    line = hit.get("line")
-    if not path_text or "newsflash" not in Path(path_text).name:
+    name = Path(path_text).name if path_text else ""
+    if not name or "newsflash" not in name:
         return None, "no_body_source"
-    if not isinstance(line, int) or isinstance(line, bool) or line <= 0:
-        return None, "no_body_source"
-    lines = _file_lines(path_text, cache)
-    if not lines:
-        return None, "body_source_missing"
-    if line > len(lines):
-        return None, "body_line_out_of_range"
-    try:
-        record = json.loads(lines[line - 1])
-    except ValueError:
-        return None, "body_not_json"
-    body = _clean_body(record.get("description")) if isinstance(record, dict) else None
+    body = _clean_body(hit.get("snippet"))
     if body is None:
         return None, "body_empty"
-    return body[:BODY_LIMIT], "ok"
+    return body[:BODY_LIMIT], "fis_snippet"
 
 
 def default_text_query(target: Mapping[str, Any]) -> str:

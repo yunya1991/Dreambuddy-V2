@@ -118,7 +118,13 @@ def test_text_evidence_body_layering(tmp_path):
     newsflash.write_text(json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
     payload = {
         "hits": [
-            {"path": str(newsflash), "line": 1, "score": 9.5, "snippet": "s1"},
+            # 41 的 line 是 chunk 序号而非物理行号 → 正文改取 snippet（原文窗口）
+            {
+                "path": str(newsflash),
+                "line": 1,
+                "score": 9.5,
+                "snippet": "<p>贝莱德 <b>ETF</b> 流入</p>",
+            },
             {"path": str(tmp_path / "doc.md"), "line": 12, "score": 1.0, "snippet": "s2"},
         ],
         "degraded": [],
@@ -134,6 +140,7 @@ def test_text_evidence_body_layering(tmp_path):
     hits = packet["text_evidence"]["hits"]
     assert len(hits) == 2
     assert hits[0]["body_available"] is True
+    assert hits[0]["body_status"] == "fis_snippet"
     assert "<" not in hits[0]["body"] and "贝莱德 ETF 流入" in hits[0]["body"]
     assert len(hits[0]["body"]) <= 500
     assert hits[1]["body_available"] is False
