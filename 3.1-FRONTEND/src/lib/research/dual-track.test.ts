@@ -43,7 +43,10 @@ describe("研究双轨编排", () => {
     expect(result.gate).toBeNull();
     expect(result.answer).toContain("【数据底座 · 确定性轨道】");
     expect(result.answer).toContain("未覆盖槽位");
-    expect(result.answer).toContain("零 token");
+    // 简洁模式：底座仍有数据摘要行，但不再追加「零 token」解释段落
+    expect(result.answer).toContain("数据：已用");
+    expect(result.answer).not.toContain("零 token");
+    expect(result.baseDetail).toContain("未覆盖槽位");
     expect(result.coverage.missing).toEqual(["supply_demand"]);
   });
 
@@ -59,8 +62,12 @@ describe("研究双轨编排", () => {
     });
     expect(result.mode).toBe("enhanced");
     expect(result.gate?.ok).toBe(true);
-    expect(result.answer).toContain("【大模型增强 · A 轨】");
-    expect(result.answer).toContain("数字一致性门：通过");
+    // 简洁模式：不再铺【大模型增强 · A 轨】与门禁通过提示，只留正文 + 一行数据摘要
+    expect(result.answer).toContain("中性情景");
+    expect(result.answer).toContain("数据：已用");
+    expect(result.answer).not.toContain("【大模型增强 · A 轨】");
+    expect(result.answer).not.toContain("数字一致性门：通过");
+    expect(result.baseDetail).toContain("【数据底座");
   });
 
   it("首次出现底座外数字时重写一次", async () => {
@@ -94,12 +101,14 @@ describe("研究双轨编排", () => {
     });
     expect(result.mode).toBe("blocked");
     expect(result.gate?.ok).toBe(false);
-    expect(result.answer).toContain("数字一致性门拦截");
-    expect(result.answer).toContain("999");
+    expect(result.answer).toContain("无法回溯到底座");
+    expect(result.answer).toContain("数据：");
+    // 编造的数字不得出现在交付文本里
+    expect(result.answer).not.toContain("999");
     expect(result.answer).not.toContain("【大模型增强 · A 轨】");
   });
 
-  it("A 轨提示只要求写增强槽位，不重写底座", async () => {
+  it("A 轨提示要求极简三行，不重写底座", async () => {
     let system = "";
     await runResearchDualTrack({
       text: TEXT,
@@ -113,7 +122,8 @@ describe("研究双轨编排", () => {
       },
     });
     expect(system).toContain("【数据底座】");
-    expect(system).toContain("核心判断");
+    expect(system).toContain("只写三行");
     expect(system).toContain("禁止重算");
+    expect(system).not.toContain("只撰写这些增强槽位");
   });
 });

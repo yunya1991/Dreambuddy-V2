@@ -30,28 +30,49 @@ export interface DualTrackDeps {
 
 export interface DualTrackResult {
   mode: "base" | "enhanced" | "blocked";
+  /** 简要版：结论 + 3 条证据 + 数据缺口，默认给用户看的形态 */
   answer: string;
+  /** 完整确定性底座（不再默认铺在正文里，供前端折叠/审计） */
+  baseDetail: string;
   spec: ResearchSpec;
   gate: { ok: boolean; unverified: number[] } | null;
   coverage: { filled: string[]; missing: string[] };
 }
 
 function buildEnhanceSystem(spec: ResearchSpec, baseText: string): string {
-  const slots = spec.slots
-    .filter((slot) => slot.track === "A")
-    .map((slot) => `- ${slot.title}`);
   return [
     "你是研究增强轨（A 轨）。下面的数据底座由确定性计算得到，是本次唯一的数字来源。",
-    "规则：",
-    "1. 只撰写这些增强槽位，每个槽位一段，不带标题以外的新章节：",
-    ...slots,
-    "2. 任何数字都必须出现在底座中；禁止重算、禁止补充底座没有的数字或来源；",
-    "3. 底座缺的槽位直接说明数据缺口，不得用估计值填充；",
-    "4. 结论是研究观点，不给下单指令，不承诺收益；",
-    "5. 用中文，克制、具体，不重复底座原文。",
+    "输出必须极简：只写三行，不要标题、不要分节、不要复述底座、不要写「核心判断/证据链/风险排序/结论」这类小标题。",
+    "第 1 行：结论：一句话（有方向写方向；数据不足就写「数据不足，无法判断」，不得编造）",
+    "第 2 行：证据：1) …；2) …；3) …（每条引用底座里的具体数值，最多 3 条）",
+    "第 3 行：缺口：一句话（没有缺口写「无」）",
+    "规则：任何数字都必须出现在底座中，禁止重算或补数；不给下单指令、不承诺收益；中文。",
     "【数据底座】",
     baseText,
   ].join("\n");
+}
+
+/** 模型爱写「缺口：无」，与确定性缺口冲突时以底座为准（模型无权宣布缺口已补齐）。 */
+function alignGapLine(text: string, fetched: ResearchFetchResult): string {
+  if (fetched.missing.length === 0) return text;
+  const labels = describeDatasetKeys(fetched.missing);
+  return text
+    .split("\n")
+    .map((line) => (/^缺口[:：]/.test(line.trim()) ? `缺口：${labels}` : line))
+    .join("\n");
+}
+
+/** 一行数据摘要：已用哪些真实数据、缺哪些（便于用户一眼判断可信度）。 */
+function composeDataLine(fetched: ResearchFetchResult): string {
+  const used =
+    fetched.filled.length > 0
+      ? `已用 ${describeDatasetKeys(fetched.filled)}`
+      : "未取到任何真实数据";
+  const gap =
+    fetched.missing.length > 0
+      ? `；缺口 ${describeDatasetKeys(fetched.missing)}`
+      : "；无缺口";
+  return `${used}${gap}`;
 }
 
 function composeCoverageNote(coverage: {
@@ -97,16 +118,13 @@ export async function runResearchDualTrack({
     .filter(Boolean)
     .join("\n");
   const coverage = { filled: fetched.filled, missing: fetched.missing };
+  const dataLine = composeDataLine(fetched);
 
   if (!deps.generate) {
     return {
       mode: "base",
-      answer: [
-        baseText,
-        "",
-        "——",
-        "当前为数据底座版（确定性轨道 · 零 token）。开启 AI Agent 后，可在底座数值上生成判断、情景与风险层。",
-      ].join("\n"),
+      answer: [baseText, "", `数据：${dataLine}`].join("\n"),
+      baseDetail: baseText,
       spec,
       gate: null,
       coverage,
@@ -135,11 +153,10 @@ export async function runResearchDualTrack({
     return {
       mode: "blocked",
       answer: [
-        baseText,
-        "",
-        "——",
-        `A 轨增强已被数字一致性门拦截：${gate.unverified.join("、")} 无法回溯到底座，本次只交付数据底座版。`,
+        "数据不足以给出增强结论：A 轨输出含无法回溯到底座的数字，本次只交付数据摘要。",
+        `数据：${dataLine}`,
       ].join("\n"),
+      baseDetail: baseText,
       spec,
       gate,
       coverage,
@@ -148,15 +165,8 @@ export async function runResearchDualTrack({
 
   return {
     mode: "enhanced",
-    answer: [
-      baseText,
-      "",
-      "——",
-      "【大模型增强 · A 轨】",
-      enhanced.trim(),
-      "",
-      "> 数字一致性门：通过（增强段所有数值均可回溯到底座）",
-    ].join("\n"),
+    answer: [alignGapLine(enhanced.trim(), fetched), `数据：${dataLine}`].join("\n"),
+    baseDetail: baseText,
     spec,
     gate,
     coverage,

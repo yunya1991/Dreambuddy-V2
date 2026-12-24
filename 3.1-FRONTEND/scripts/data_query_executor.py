@@ -3286,6 +3286,15 @@ def exec_persistence_strength(message):
     )
 
 
+def _symbol_mentioned(message, symbol):
+    """解析出的标的必须真的出现在问题里，防止把别的标的顶上来（曾把 BTC 当黄金报出）。"""
+    text = str(message or "")
+    for alias in ENTITY_ALIASES.get(symbol, ()):
+        if alias and len(alias) >= 2 and alias.lower() in text.lower():
+            return True
+    return bool(re.search(rf"\b{re.escape(symbol)}\b", text.upper()))
+
+
 def exec_price_query(message):
     """价格查询: 经 L0 直连 OKX API 获取实时价格，失败降级回查 18 中心。"""
     # SPEC v1.5: 别名表统一解析，无币种时澄清追问（不再静默默认 BTC）
@@ -3295,6 +3304,27 @@ def exec_price_query(message):
             "success": True,
             "need_clarification": True,
             "answer": "请问您想查询哪个币种的价格？（如：以太坊、BTC、黄金）",
+            "data": None,
+        }
+    # 本通道只覆盖加密现货：黄金/指数/原油等中文标的直接声明未覆盖，不拿 BTC 顶替
+    if not re.fullmatch(r"[A-Z0-9]{2,10}", symbol):
+        return {
+            "success": True,
+            "degraded": True,
+            "answer": (
+                f"{symbol} 的实时价格暂未接入（本通道仅覆盖加密货币现货，"
+                "黄金/指数/原油需走宏观通道），未提供替代数据。"
+            ),
+            "data": None,
+        }
+    if not _symbol_mentioned(message, symbol):
+        return {
+            "success": True,
+            "degraded": True,
+            "answer": (
+                f"未识别到「{symbol}」在问题中的明确标的引用（可能被别名表误映射），"
+                "为避免张冠李戴，本次不返回行情。"
+            ),
             "data": None,
         }
     inst_id = f"{symbol}-USDT"
@@ -3378,6 +3408,22 @@ def exec_price_query(message):
         )
     # 降级: 回查 18 中心数据库
     fallback = exec_data_query(message)
+    # 缓存里若只有别的标的（曾把 ccxt/BTC/USDT 当黄金报出），一律声明未覆盖，不顶替
+    cached_src = str(((fallback.get("data") or {}).get("source") or "")).upper()
+    hit = re.search(
+        r"(?:CCXT|OKX)/([A-Z0-9]{2,10})/USDT|(?:CCXT|OKX)/USDT/([A-Z0-9]{2,10})", cached_src
+    )
+    cached_sym = next((g for g in (hit.groups() if hit else ()) if g), None)
+    if cached_sym and cached_sym != symbol:
+        return {
+            "success": True,
+            "degraded": True,
+            "answer": (
+                f"{symbol} 的实时行情暂未接入（缓存里只有 {cached_sym} 的数据），"
+                "未提供替代数据。"
+            ),
+            "data": None,
+        }
     if fallback.get("data"):
         data = fallback["data"]
         metrics = data.get("metrics") if isinstance(data, dict) else None
