@@ -1,7 +1,7 @@
 {
   "schema": "dataset_registry.v1",
   "updated_at": "2026-12-24",
-  "note": "数据集分类注册表 SSoT（只登记元数据，不搬数据）。SPEC-20261224 §5.4。consumers 只经 19 dataset_query.fetch 取值。",
+  "note": "数据集分类注册表 SSoT（只登记元数据，不搬数据）。SPEC-20261224 §5.4。consumers 只经 19 dataset_query.fetch/series 取值。",
   "datasets": [
     {
       "dataset_id": "mm.macro.us10y",
@@ -19,8 +19,12 @@
         "kind": "long_metrics",
         "time_column": "timestamp",
         "time_format": "epoch_s",
-        "key_filter": {"sub_category": "macro", "metric_name": "us10y"},
-        "value_column": "metric_value"
+        "key_filter": {
+          "sub_category": "DGS10",
+          "metric_name": "value"
+        },
+        "value_column": "metric_value",
+        "note": "key_filter 已按 23 面板实读键名修正（2026-12-24 T1）"
       }
     },
     {
@@ -39,8 +43,12 @@
         "kind": "long_metrics",
         "time_column": "timestamp",
         "time_format": "epoch_s",
-        "key_filter": {"sub_category": "onchain", "metric_name": "mvrv"},
-        "value_column": "metric_value"
+        "key_filter": {
+          "sub_category": "cycle_signals",
+          "metric_name": "bottom_mvrv_value"
+        },
+        "value_column": "metric_value",
+        "note": "key_filter 已按 23 面板实读键名修正（2026-12-24 T1）"
       }
     },
     {
@@ -59,8 +67,12 @@
         "kind": "long_metrics",
         "time_column": "timestamp",
         "time_format": "epoch_s",
-        "key_filter": {"sub_category": "funding", "metric_name": "funding_rate"},
-        "value_column": "metric_value"
+        "key_filter": {
+          "sub_category": "okx_derivatives",
+          "metric_name": "funding_rate_pct"
+        },
+        "value_column": "metric_value",
+        "note": "key_filter 已按 23 面板实读键名修正（2026-12-24 T1）"
       }
     },
     {
@@ -79,8 +91,12 @@
         "kind": "long_metrics",
         "time_column": "timestamp",
         "time_format": "epoch_s",
-        "key_filter": {"sub_category": "derivatives", "metric_name": "long_short_ratio"},
-        "value_column": "metric_value"
+        "key_filter": {
+          "sub_category": "long_short_ratio",
+          "metric_name": "long_short_ratio"
+        },
+        "value_column": "metric_value",
+        "note": "key_filter 已按 23 面板实读键名修正（2026-12-24 T1）"
       }
     },
     {
@@ -95,7 +111,12 @@
       "coverage_status": "available",
       "owner_domain": "29",
       "doc_anchor": "SPEC-20261224 §3.2",
-      "extra": {"kind": "jsonl_rows", "time_field": "ts", "time_format": "iso8601", "key_field": "event_id"}
+      "extra": {
+        "kind": "jsonl_rows",
+        "time_field": "ts",
+        "time_format": "iso8601",
+        "key_field": "event_id"
+      }
     },
     {
       "dataset_id": "visual.pool_analysis",
@@ -109,7 +130,10 @@
       "coverage_status": "partial",
       "owner_domain": "3.1",
       "doc_anchor": "SPEC-20261224 §4.2",
-      "extra": {"kind": "pool_analysis", "path": "analysis.intra_class"}
+      "extra": {
+        "kind": "pool_analysis",
+        "path": "analysis.intra_class"
+      }
     },
     {
       "dataset_id": "pm.outcome_quotes",
@@ -123,7 +147,198 @@
       "coverage_status": "available",
       "owner_domain": "18",
       "doc_anchor": "SPEC-20261224 §6.1",
-      "extra": {"kind": "row_table", "time_column": "available_at", "time_format": "iso8601"}
+      "extra": {
+        "kind": "row_table",
+        "time_column": "available_at",
+        "time_format": "iso8601"
+      }
+    },
+    {
+      "dataset_id": "mm.factor.p0",
+      "domain": "23",
+      "storage": "sqlite_metrics",
+      "locator": "23-四层闭环自进化交易架构/data/factor_panel_v1.db#mm_metrics",
+      "schema_ref": "23-四层闭环自进化交易架构/dreambuddy_evolution/core/exogenous_data_bridge.py#CROSS_ATTENTION_FACTOR_METRICS_P0",
+      "pit_mode": "none",
+      "pit_column": "timestamp",
+      "as_of_support": true,
+      "coverage_status": "partial",
+      "owner_domain": "18",
+      "doc_anchor": "SPEC-20261224 §3.1 / §5.2",
+      "extra": {
+        "kind": "long_metrics_map",
+        "time_column": "timestamp",
+        "time_format": "epoch_s",
+        "value_column": "metric_value",
+        "note": "P0 35 键横切面；键名与 23 域注册名逐字一致（days_to_fomc 为日历派生量，不入 dims）",
+        "metric_map": {
+          "etf_total_flow": {
+            "sub_category": "etf_flow",
+            "metric_name": "total_flow"
+          },
+          "funding_rate": {
+            "sub_category": "okx_derivatives",
+            "metric_name": "funding_rate_pct"
+          },
+          "long_short_ratio": {
+            "sub_category": "long_short_ratio",
+            "metric_name": "long_short_ratio"
+          },
+          "open_interest": {
+            "sub_category": "derivatives_spot",
+            "metric_name": "fut_open_interest_usd"
+          },
+          "exchange_inflow_24h": {
+            "sub_category": "exchanges_whales",
+            "metric_name": "ex_summary_inflowUsd24h"
+          },
+          "liq_long_24h": {
+            "sub_category": "derivatives_spot",
+            "metric_name": "fut_liq_long_24h_usd"
+          },
+          "liq_short_24h": {
+            "sub_category": "derivatives_spot",
+            "metric_name": "fut_liq_short_24h_usd"
+          },
+          "fear_greed": {
+            "sub_category": "crypto_fear_greed",
+            "metric_name": "value"
+          },
+          "fg_momentum": {
+            "sub_category": "fear_greed_enhanced",
+            "metric_name": "momentum"
+          },
+          "fg_volatility": {
+            "sub_category": "fear_greed_enhanced",
+            "metric_name": "volatility"
+          },
+          "fg_capital_flow": {
+            "sub_category": "fear_greed_enhanced",
+            "metric_name": "capital_flow"
+          },
+          "fg_funding": {
+            "sub_category": "fear_greed_enhanced",
+            "metric_name": "funding"
+          },
+          "active_addresses": {
+            "sub_category": "btc_basics",
+            "metric_name": "active_addresses"
+          },
+          "tx_count_24h": {
+            "sub_category": "btc_basics",
+            "metric_name": "tx_count_24h"
+          },
+          "exchange_balance_chg": {
+            "sub_category": "exchanges_whales",
+            "metric_name": "ex_bal_BTC_chg30d_pct"
+          },
+          "profit_supply_pct": {
+            "sub_category": "utxo_age_distribution",
+            "metric_name": "profit_supply_pct"
+          },
+          "hashrate": {
+            "sub_category": "btc_basics",
+            "metric_name": "hashrate"
+          },
+          "sth_supply_pct": {
+            "sub_category": "utxo_age_distribution",
+            "metric_name": "short_term_holder_supply_pct"
+          },
+          "cpi_z_momentum": {
+            "sub_category": "CPIAUCSL",
+            "metric_name": "value"
+          },
+          "ppi_z_momentum": {
+            "sub_category": "PPIACO",
+            "metric_name": "value"
+          },
+          "fed_hike_prob": {
+            "sub_category": "fedwatch",
+            "metric_name": "hike_prob"
+          },
+          "fed_hold_prob": {
+            "sub_category": "fedwatch",
+            "metric_name": "hold_prob"
+          },
+          "fed_funds": {
+            "sub_category": "FEDFUNDS",
+            "metric_name": "value"
+          },
+          "mvrv": {
+            "sub_category": "cycle_signals",
+            "metric_name": "bottom_mvrv_value"
+          },
+          "nupl": {
+            "sub_category": "cycle_signals",
+            "metric_name": "bottom_nupl_value"
+          },
+          "puell_multiple": {
+            "sub_category": "cycle_signals",
+            "metric_name": "bottom_puell-multiple_value"
+          },
+          "reserve_risk": {
+            "sub_category": "cycle_signals",
+            "metric_name": "bottom_reserve-risk_value"
+          },
+          "btc_dominance": {
+            "sub_category": "overview_market",
+            "metric_name": "btc_dominance_pct"
+          },
+          "stablecoin_total": {
+            "sub_category": "stablecoin_supply",
+            "metric_name": "total_circulating_usd_bln"
+          },
+          "global_change_24h": {
+            "sub_category": "overview_market",
+            "metric_name": "global_change24_pct"
+          },
+          "us10y": {
+            "sub_category": "DGS10",
+            "metric_name": "value"
+          },
+          "dxy_broad": {
+            "sub_category": "DTWEXBGS",
+            "metric_name": "value"
+          },
+          "vix": {
+            "sub_category": "VIXCLS",
+            "metric_name": "value"
+          },
+          "news_count_24h": {
+            "sub_category": "social_volume",
+            "metric_name": "news_count_24h"
+          },
+          "total_news_records": {
+            "sub_category": "social_volume",
+            "metric_name": "total_news_records"
+          }
+        }
+      }
+    },
+    {
+      "dataset_id": "px.daily_close",
+      "domain": "23",
+      "storage": "sqlite_metrics",
+      "locator": "23-四层闭环自进化交易架构/data/factor_panel_v1.db#mm_metrics",
+      "schema_ref": "23-四层闭环自进化交易架构/docs/CONTRACT-20261209-八维因子金融语义-v0.1.md",
+      "pit_mode": "none",
+      "pit_column": "timestamp",
+      "as_of_support": true,
+      "coverage_status": "partial",
+      "owner_domain": "18",
+      "doc_anchor": "SPEC-20261224 §3.1 price",
+      "extra": {
+        "kind": "long_metrics_series",
+        "time_column": "timestamp",
+        "time_format": "epoch_s",
+        "value_column": "metric_value",
+        "unit": "usd",
+        "key_filter": {
+          "sub_category": "{symbol}/USDT",
+          "metric_name": "close_1d"
+        },
+        "note": "日线收盘序列；symbol 通过 series(params={'symbol': ...}) 模板替换，非 USDT 计价标的返回空序列"
+      }
     }
   ]
 }

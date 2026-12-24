@@ -104,7 +104,8 @@ def test_future_rows_are_truncated_and_not_causal(tmp_path):
     )
 
     assert before["values"] == after["values"] == {"mm.macro.us10y": 1.5}
-    assert after["lineage"]["truncated_future_rows"] == 1
+    assert after["lineage"]["pit_excluded_rows"] == 1
+    assert after["lineage"]["truncated_future_rows"] == 0
 
 
 def test_unknown_dataset_degrades_without_raising(tmp_path):
@@ -142,7 +143,7 @@ def test_jsonl_fetch_respects_as_of(tmp_path):
         "ev.event_samples", as_of="2026-02-01"
     )
     assert set(got["values"]) == {"e1"}
-    assert got["lineage"]["truncated_future_rows"] == 1
+    assert got["lineage"]["pit_excluded_rows"] == 1
 
 
 def test_text_search_degrades_when_fis_missing(tmp_path):
@@ -206,3 +207,109 @@ def test_repo_registry_file_is_valid():
     for entry in entries.values():
         assert entry.dataset_id and entry.owner_domain
         assert entry.coverage_status in ("available", "partial", "missing", "no_source")
+
+
+def _factor_panel_entry() -> DatasetEntry:
+    return DatasetEntry(
+        dataset_id="mm.factor.p0",
+        domain="23",
+        storage="sqlite_metrics",
+        locator="panel.db#mm_metrics",
+        owner_domain="18",
+        pit_mode="none",
+        pit_column="timestamp",
+        as_of_support=True,
+        coverage_status="partial",
+        extra={
+            "time_column": "timestamp",
+            "time_format": "epoch_s",
+            "value_column": "metric_value",
+            "metric_map": {
+                "vix": {"sub_category": "VIXCLS", "metric_name": "value"},
+                "mvrv": {"sub_category": "cycle_signals", "metric_name": "bottom_mvrv_value"},
+                "liq_long_24h": {
+                    "sub_category": "derivatives_spot",
+                    "metric_name": "fut_liq_long_24h_usd",
+                },
+            },
+        },
+    )
+
+
+def test_metric_map_fetch_marks_missing_vs_no_source(tmp_path):
+    """多键取数：该时点前没值但键存在 → exists=True；键从没出现 → exists=False。"""
+    con = sqlite3.connect(tmp_path / "panel.db")
+    try:
+        con.execute(
+            "CREATE TABLE mm_metrics (sub_category TEXT, metric_name TEXT, "
+            "timestamp INTEGER, metric_value REAL)"
+        )
+        con.executemany(
+            "INSERT INTO mm_metrics VALUES (?, ?, ?, ?)",
+            [
+                ("VIXCLS", "value", 1000, 18.5),
+                ("VIXCLS", "value", 5000, 99.0),
+                ("cycle_signals", "bottom_mvrv_value", 4000, 1.2),
+            ],
+        )
+        con.commit()
+    finally:
+        con.close()
+    service = DatasetQueryService(_StubRepo([_factor_panel_entry()]), root=tmp_path)
+
+    got = service.fetch("mm.factor.p0", as_of=2000, keys=["vix", "mvrv", "liq_long_24h"])
+
+    assert got["values"] == {"vix": 18.5, "mvrv": None, "liq_long_24h": None}
+    assert got["lineage"]["per_key"]["vix"] == {"value_at": 1000, "exists": True}
+    assert got["lineage"]["per_key"]["mvrv"] == {"value_at": None, "exists": True}
+    assert got["lineage"]["per_key"]["liq_long_24h"] == {"value_at": None, "exists": False}
+    assert got["lineage"]["pit_excluded_rows"] == 2
+
+
+def test_series_is_ascending_pit_truncated_and_templated(tmp_path):
+    """series 必须升序、按 as_of 截断，并支持 `{symbol}` 模板替换。"""
+    con = sqlite3.connect(tmp_path / "panel.db")
+    try:
+        con.execute(
+            "CREATE TABLE mm_metrics (sub_category TEXT, metric_name TEXT, "
+            "timestamp INTEGER, metric_value REAL)"
+        )
+        con.executemany(
+            "INSERT INTO mm_metrics VALUES (?, ?, ?, ?)",
+            [
+                ("BTC/USDT", "close_1d", 100, 1.0),
+                ("BTC/USDT", "close_1d", 200, 2.0),
+                ("BTC/USDT", "close_1d", 300, 3.0),
+                ("ETH/USDT", "close_1d", 100, 9.0),
+            ],
+        )
+        con.commit()
+    finally:
+        con.close()
+    entry = DatasetEntry(
+        dataset_id="px.daily_close",
+        domain="23",
+        storage="sqlite_metrics",
+        locator="panel.db#mm_metrics",
+        owner_domain="18",
+        pit_mode="none",
+        pit_column="timestamp",
+        as_of_support=True,
+        coverage_status="partial",
+        extra={
+            "time_column": "timestamp",
+            "value_column": "metric_value",
+            "key_filter": {"sub_category": "{symbol}/USDT", "metric_name": "close_1d"},
+        },
+    )
+    service = DatasetQueryService(_StubRepo([entry]), root=tmp_path)
+
+    got = service.series("px.daily_close", as_of=250, limit=10, params={"symbol": "BTC"})
+
+    assert got["series"] == [[100, 1.0], [200, 2.0]]
+    assert got["lineage"]["pit_excluded_rows"] == 1
+    assert got["degraded"] == []
+
+    empty = service.series("px.daily_close", as_of=250, params={"symbol": "XAU"})
+    assert empty["series"] == []
+    assert empty["degraded"] == ["missing_at_as_of"]

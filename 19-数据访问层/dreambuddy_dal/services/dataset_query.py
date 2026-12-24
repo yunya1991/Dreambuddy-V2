@@ -19,6 +19,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
@@ -40,6 +41,65 @@ def _ident(name: str) -> str:
     if not name or any(char not in _IDENT_OK and char != "." for char in name):
         raise ValueError(f"unsafe_identifier:{name}")
     return name
+
+
+def _filter_clause(
+    filters: dict[str, Any] | None,
+    time_column: str | None = None,
+    cutoff: Any = None,
+    op: str = "<=",
+) -> tuple[str, list[Any]]:
+    """拼 `WHERE key = ? AND time <= ?`；时间算子只由本模块内部传入。"""
+    where: list[str] = []
+    params: list[Any] = []
+    for column, expected in (filters or {}).items():
+        where.append(f"{_ident(column)} = ?")
+        params.append(expected)
+    if time_column is not None and cutoff is not None:
+        where.append(f"{time_column} {op} ?")
+        params.append(cutoff)
+    return (f"WHERE {' AND '.join(where)}" if where else ""), params
+
+
+def _future_alarm_cutoff(cutoff: int) -> int:
+    """未来行告警阈值：只统计「比 as_of 与当前墙钟都更晚」的行。
+
+    历史 `as_of` 落在最新快照上时，as_of 之后的所有行都会被截断——那是正常 PIT，
+    不是告警。真正要登记的是源里存在**晚于今天**的时间戳（SPEC §1.3 / H-2）。
+    """
+    return max(int(cutoff), int(time.time()))
+
+
+def _count_truncated(
+    con: sqlite3.Connection,
+    table_name: str,
+    time_column: str,
+    filters: dict[str, Any] | None,
+    cutoff: int,
+) -> tuple[int, int]:
+    """返回 `(pit_excluded_rows, truncated_future_rows)`。
+
+    * `pit_excluded_rows`：被 PIT 截掉的行数（`> as_of`）；历史 as_of 落在最新快照上时
+      这个数会很大，属正常截断，不是泄漏。
+    * `truncated_future_rows`：其中**同时晚于当前墙钟**的行数，才是真前瞻噪音（SPEC §1.3 / H-2）。
+    """
+    alarm = _future_alarm_cutoff(cutoff)
+    clause, params = _filter_clause(filters, time_column, cutoff, op=">")
+    row = con.execute(
+        f"SELECT COUNT(*), COALESCE(SUM({time_column} > ?), 0) FROM {table_name} {clause}",
+        [alarm, *params],
+    ).fetchone()
+    return int(row[0] or 0), int(row[1] or 0)
+
+
+def _subst(value: Any, params: dict[str, Any]) -> Any:
+    """把 `{symbol}/USDT` 这类模板里的占位符替换掉；缺参数则原样返回。"""
+    if not isinstance(value, str) or "{" not in value:
+        return value
+    try:
+        return value.format(**params)
+    except (KeyError, IndexError, ValueError):
+        return value
 
 
 def to_epoch(value: Any, fmt: str) -> int | None:
@@ -146,6 +206,8 @@ class DatasetQueryService:
     def _fetch_sqlite_metrics(
         self, entry: DatasetEntry, as_of: Any, keys: Iterable[str] | None, limit: int | None
     ) -> dict[str, Any]:
+        if entry.extra.get("metric_map"):
+            return self._fetch_metric_map(entry, as_of, keys)
         extra = entry.extra
         path_text, _, table = entry.locator.partition("#")
         db_path = self._root / path_text
@@ -173,16 +235,11 @@ class DatasetQueryService:
         try:
             row = con.execute(sql, params).fetchone()
             truncated = 0
+            pit_excluded = 0
             if cutoff is not None:
-                future_where: list[str] = []
-                future_params: list[Any] = []
-                for column, expected in (extra.get("key_filter") or {}).items():
-                    future_where.append(f"{_ident(column)} = ?")
-                    future_params.append(expected)
-                future_where.append(f"{time_column} > ?")
-                future_params.append(cutoff)
-                count_sql = f"SELECT COUNT(*) FROM {table_name} WHERE {' AND '.join(future_where)}"
-                truncated = int(con.execute(count_sql, future_params).fetchone()[0])
+                pit_excluded, truncated = _count_truncated(
+                    con, table_name, time_column, extra.get("key_filter") or {}, cutoff
+                )
         finally:
             con.close()
 
@@ -199,9 +256,167 @@ class DatasetQueryService:
                 "locator": entry.locator,
                 "pit_mode": entry.pit_mode,
                 "truncated_future_rows": truncated,
+                "pit_excluded_rows": pit_excluded,
                 "value_at": None if row is None else row[0],
             },
             "degraded": [] if value is not None else ["missing_at_as_of"],
+        }
+
+    def _fetch_metric_map(
+        self, entry: DatasetEntry, as_of: Any, keys: Iterable[str] | None
+    ) -> dict[str, Any]:
+        """一次取多键（横切面用）：`extra.metric_map = {factor: {sub_category, metric_name}}`。
+
+        每个键取 `time <= as_of` 的最后一行；缺失键额外做一次存在性探测，
+        以便下游区分 `no_source`（键从没出现过）与 `missing_at_as_of`（键有数据但该时点前没有）。
+        """
+        extra = entry.extra
+        mapping = {str(k): dict(v) for k, v in (extra.get("metric_map") or {}).items()}
+        wanted = [str(item) for item in (keys or mapping)]
+        path_text, _, table = entry.locator.partition("#")
+        db_path = self._root / path_text
+        if not db_path.is_file():
+            raise FileNotFoundError(str(db_path))
+        table_name = _ident(table or "mm_metrics")
+        time_column = _ident(extra.get("time_column") or entry.pit_column or "timestamp")
+        value_column = _ident(extra.get("value_column") or "metric_value")
+        cutoff = to_epoch(as_of, "iso8601") if as_of is not None else None
+
+        values: dict[str, Any] = {}
+        per_key: dict[str, dict[str, Any]] = {}
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
+        try:
+            for key in wanted:
+                pair = mapping.get(key)
+                if pair is None:
+                    values[key] = None
+                    per_key[key] = {"value_at": None, "exists": False}
+                    continue
+                clause, clause_params = _filter_clause(pair, time_column, cutoff)
+                row = con.execute(
+                    f"SELECT {time_column}, {value_column} FROM {table_name} {clause} "
+                    f"ORDER BY {time_column} DESC LIMIT 1",
+                    clause_params,
+                ).fetchone()
+                exists = row is not None
+                if not exists:
+                    plain = _filter_clause(pair)
+                    exists = (
+                        con.execute(
+                            f"SELECT 1 FROM {table_name} {plain[0]} LIMIT 1", plain[1]
+                        ).fetchone()
+                        is not None
+                    )
+                values[key] = None if row is None else row[1]
+                per_key[key] = {"value_at": None if row is None else row[0], "exists": exists}
+            truncated = 0
+            pit_excluded = 0
+            if cutoff is not None:
+                # 整表计数（单次范围查询）；逐键 count 在 190 万行面板上过慢。
+                pit_excluded, truncated = _count_truncated(
+                    con, table_name, time_column, None, cutoff
+                )
+        finally:
+            con.close()
+
+        present = any(value is not None for value in values.values())
+        return {
+            "dataset_id": entry.dataset_id,
+            "as_of": as_of,
+            "values": values,
+            "mask": 1 if present else 0,
+            "unit": extra.get("unit", ""),
+            "lineage": {
+                "storage": entry.storage,
+                "locator": entry.locator,
+                "pit_mode": entry.pit_mode,
+                "truncated_future_rows": truncated,
+                "pit_excluded_rows": pit_excluded,
+                "per_key": per_key,
+            },
+            "degraded": [] if present else ["all_missing_at_as_of"],
+        }
+
+    def series(
+        self,
+        dataset_id: str,
+        as_of: Any = None,
+        limit: int = 260,
+        params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """取时间序列（升序）：价格派生指标 / 滚动分位这类「需要历史窗口」的消费方用。
+
+        与 ``fetch`` 共用同一注册表与同一 PIT 口径，不另外实现截断。
+        """
+        entry = self.entries().get(dataset_id)
+        if entry is None:
+            return self._empty_series(dataset_id, as_of, ["dataset_not_registered"])
+        if entry.storage != "sqlite_metrics":
+            return self._empty_series(dataset_id, as_of, [f"series_not_supported:{entry.storage}"])
+        try:
+            return self._series_sqlite_metrics(entry, as_of, limit, params or {})
+        except FileNotFoundError:
+            return self._empty_series(dataset_id, as_of, ["locator_not_found"])
+        except (ValueError, sqlite3.Error) as exc:
+            return self._empty_series(dataset_id, as_of, [f"series_error:{type(exc).__name__}"])
+
+    def _series_sqlite_metrics(
+        self,
+        entry: DatasetEntry,
+        as_of: Any,
+        limit: int,
+        params: dict[str, Any],
+    ) -> dict[str, Any]:
+        extra = entry.extra
+        mapping = extra.get("metric_map") or {}
+        if mapping:
+            pair = dict(mapping.get(str(params.get("factor"))) or {})
+            if not pair:
+                return self._empty_series(entry.dataset_id, as_of, ["factor_not_registered"])
+        else:
+            pair = dict(extra.get("key_filter") or {})
+        pair = {key: _subst(value, params) for key, value in pair.items()}
+        path_text, _, table = entry.locator.partition("#")
+        db_path = self._root / path_text
+        if not db_path.is_file():
+            raise FileNotFoundError(str(db_path))
+        table_name = _ident(table or "mm_metrics")
+        time_column = _ident(extra.get("time_column") or entry.pit_column or "timestamp")
+        value_column = _ident(extra.get("value_column") or "metric_value")
+        cutoff = to_epoch(as_of, "iso8601") if as_of is not None else None
+        clause, clause_params = _filter_clause(pair, time_column, cutoff)
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
+        try:
+            rows = con.execute(
+                f"SELECT {time_column}, {value_column} FROM {table_name} {clause} "
+                f"ORDER BY {time_column} DESC LIMIT ?",
+                [*clause_params, int(limit)],
+            ).fetchall()
+            truncated = 0
+            pit_excluded = 0
+            if cutoff is not None:
+                pit_excluded, truncated = _count_truncated(
+                    con, table_name, time_column, pair, cutoff
+                )
+        finally:
+            con.close()
+        points = [[int(row[0]), row[1]] for row in reversed(rows)]
+        return {
+            "dataset_id": entry.dataset_id,
+            "as_of": as_of,
+            "series": points,
+            "mask": 1 if points else 0,
+            "unit": extra.get("unit", ""),
+            "lineage": {
+                "storage": entry.storage,
+                "locator": entry.locator,
+                "pit_mode": entry.pit_mode,
+                "truncated_future_rows": truncated,
+                "pit_excluded_rows": pit_excluded,
+                "n": len(points),
+                "key": pair,
+            },
+            "degraded": [] if points else ["missing_at_as_of"],
         }
 
     def _fetch_sqlite_table(
@@ -267,6 +482,8 @@ class DatasetQueryService:
 
         values: dict[str, Any] = {}
         truncated = 0
+        future = 0
+        alarm = _future_alarm_cutoff(cutoff) if cutoff is not None else None
         with path.open("r", encoding="utf-8") as handle:
             for line in handle:
                 text = line.strip()
@@ -282,6 +499,8 @@ class DatasetQueryService:
                 moment = to_epoch(row.get(time_field), fmt)
                 if cutoff is not None and moment is not None and moment > cutoff:
                     truncated += 1
+                    if alarm is not None and moment > alarm:
+                        future += 1
                     continue
                 values.setdefault(key, row)
                 if limit and len(values) >= limit:
@@ -296,7 +515,8 @@ class DatasetQueryService:
                 "storage": entry.storage,
                 "locator": entry.locator,
                 "pit_mode": entry.pit_mode,
-                "truncated_future_rows": truncated,
+                "truncated_future_rows": future,
+                "pit_excluded_rows": truncated,
             },
             "degraded": [] if values else ["missing_at_as_of"],
         }
@@ -397,6 +617,18 @@ class DatasetQueryService:
             "last_updated": entry.last_updated,
             "lag_days": entry.lag_days,
             "doc_anchor": entry.doc_anchor,
+        }
+
+    @staticmethod
+    def _empty_series(dataset_id: str, as_of: Any, degraded: list[str]) -> dict[str, Any]:
+        return {
+            "dataset_id": dataset_id,
+            "as_of": as_of,
+            "series": [],
+            "mask": 0,
+            "unit": "",
+            "lineage": {"truncated_future_rows": 0, "n": 0},
+            "degraded": degraded,
         }
 
     @staticmethod
