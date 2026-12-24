@@ -71,3 +71,8 @@ def export_mod():
 @pytest.fixture(scope="session")
 def eval_mod():
     return load_module("db65_eval", "scripts/eval_model.py")
+
+
+@pytest.fixture(scope="session")
+def dpo_mod():
+    return load_module("db65_dpo_core", "core/dpo.py")

@@ -1,6 +1,6 @@
 # SPEC-65 标注体系完善 v0.2（调研结论驱动）
 
-- 状态：I-01 ~ I-06 已落地（2026-12-24）；三图沿用既有 `docs/DESIGN-65-annotation-{arch,data}.md` + `DESIGN-65-annotation-frontend.html`（v0.2 增量已并入，不另建文件）；I-07~I-09 待排期
+- 状态：I-01 ~ I-08 已落地（2026-12-24）；I-09 构造器已落地但实测数据不支持训练；三图沿用既有 `docs/DESIGN-65-annotation-{arch,data}.md` + `DESIGN-65-annotation-frontend.html`（v0.2 增量已并入，不另建文件）；I-10 已产出审计
 - 基线：v0.1 已落地并提交（`87397448a`，31 文件，测试 65:91 / 64:266）
 - 本版目标：把"分类标注集"升级为"结构化判断 + 理由"数据集，并修正 4 处方法论缺陷
 - 变更来源：业界 SFT 数据工程共识 + 项目内 48 域标注校准先例 + 65 P0 实测数据
@@ -202,13 +202,35 @@
 - 影响：新增文档 + 脚本；无代码侵入
 - 风险：需要 GPU 才能跑微调侧，先用 API 侧基线 + 人工标注一致性作代理
 
-### I-09 DPO pair 构造（P2）
+### I-09 DPO pair 构造（P2）— 构造器已落地，**实测数据不支持训练**
 
-- 现状：23 域 482,342 条 `shadow_rl_samples.jsonl` 未使用
+- 现状：23 域 482,343 行 `shadow_rl_samples.jsonl` 未使用
 - 目标：从 RL 样本的 reward 差构造 chosen/rejected 对，输出 `dpo-*.jsonl`
+- 影响：新增 `core/dpo.py` + `scripts/build_dpo_pairs.py`（产物写 `runtime/dpo/`，已 gitignore）
 - 验收：抽样 100 对人工核对，reward 差方向正确率 ≥90%
-- 影响：新增 `core/dpo.py` + 脚本
-- 风险：RL 样本是数值型 state/action/reward，需构造自然语言描述，属再加工，不保证质量
+
+**实测证据（2026-12-24 全量跑，`runtime/dpo/stats-20261224.json`）**：
+
+| 指标 | 实测 | 判断 |
+|---|---|---|
+| 原始行数 | 482,343（坏 JSON 1 条） | 可用 |
+| 可解析样本 | 439,752（丢弃 42,590 = state 含非数值/action 空） | 数据质量缺陷 |
+| 分组（symbol + round(state,3)） | 264,131 组 | 状态极度离散 |
+| 含 ≥2 种 action 的组 | 528 | 仅 0.2% 可成对 |
+| `reward` 分布 | **98.1% 为 0**，正 1.6%、负 0.3%，范围 [-1, 1] | 稀疏离散奖励 |
+| action 分布 | `WAIT` 78.4%，`long` 11.2%，`hold` 7.5%，`short` 0.86% | 极度偏斜 |
+| 产出 pair（min_gap=0.05） | **279** | 数量够抽样，但见下 |
+| reward 差中位数 | **1.3757**（几乎全是 +1 vs −1） | 两极化，非连续信号 |
+| 方向相反 pair | `short>long` **140** / `long>short` **139** | **近似 50:50 对称 → 方向是噪声** |
+
+**结论（负向决策）**：同一状态分布下「做多更优」与「做空更优」几乎等量，说明 reward 差方向不可由 state 决定；279 对直接用于 DPO 会注入矛盾偏好，**不进入训练**。构造器保留（可复算、可换数据源重跑），pair 与 100 对抽样文件仅作核对材料：
+
+- `runtime/dpo/dpo-20261224.jsonl`（279 对）
+- `runtime/dpo/review-sample-100-dpo.jsonl`（seed=42 抽样 100 对）
+
+**解禁条件（三条同时满足才可重启 I-09）**：① 数据源补 `decided_at` 时间戳与同状态多动作的**同期**对照（排除时间混杂）；② 方向相反 pair 比例落在 40–60% 之外（即 state 有真实区分力）；③ 人工核对 100 对方向正确率 ≥90%。
+
+- 风险（原）：RL 样本是数值型 state/action/reward，需构造自然语言描述，属再加工，不保证质量 → **已证实**
 
 ---
 
@@ -272,7 +294,7 @@
 | I-06 | suggestion 解耦 | `pytest 65/tests -k suggestion` | ✅ 已落地（tasks.suggestions_json + record.provenance，label_source 不变） |
 | I-07 | near-dup | `pytest 65/tests/test_sampler.py -k "minhash or near_duplicate"` | ✅ 已落地（字符 2-gram + MinHash 64 置换 + 阈值 0.9 聚类，簇内保留最早；实测 3,492→3,486 事件/16.8s） |
 | I-08 | 评测协议 | `test -f 65/docs/EVAL-65-模型评测协议.md && pytest 65/tests/test_eval_model.py` | ✅ 已落地（协议 v1.0 + `scripts/eval_model.py`，16 用例） |
-| I-09 | DPO pair | `pytest 65/tests/test_dpo.py` | ⬜ |
+| I-09 | DPO pair | `pytest 65/tests/test_dpo.py` | ⚠️ 构造器已落地（11 用例）；**数据不支持训练**（方向对称 140:139），待解禁三条件 |
 | I-10 | 29 域 event_type 偏差审计 | `test -f 65/docs/AUDIT-29-event-type-bias.md` | ✅ 已产出（误判率 0.8%，阈值 15%，hint 可信） |
 | 全量 | 无回归 | `pytest 65/tests 64/tests -q` | ⬜ |
 
