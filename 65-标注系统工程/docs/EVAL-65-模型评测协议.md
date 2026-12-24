@@ -93,6 +93,17 @@ runtime/eval/
 
 报告必须含：`gold` 路径、两模型预测路径、`snapshot_hash`、`schema_hash`、`table`（对照行）、`n_missing` / `n_extra`、CI、以及「MAE 越低越好、Δ=候选−基线」的符号说明。
 
+### 8.1 `manifest-*.json` 的 `quality` 字段枚举（导出侧口径）
+
+| 字段 | 取值 | 含义 |
+|---|---|---|
+| `alpha` | float / null | overall α；null = 不可算（单标注或样本不足），此时门禁按 degraded 处理 |
+| `alpha_metric` | `nominal` / `ordinal` / `mixed` | 全体标签统一 nominal → `nominal`；统一 ordinal → `ordinal`；**混合（importance=ordinal、其余 nominal）→ `mixed`**。`mixed` 时 `alpha` 为各可算标签的均值，**跨版本比较 α 必须同时核对本字段**，否则 ordinal 与 nominal 混比会误判 |
+| `kappa` | float / null | Cohen's κ，**参考值非门禁项**；null 情形见 §12.1 |
+| `report_kappa` | bool | 契约开关（`news_event_v1@1.1.0` 为 true）；false 时 `kappa` 恒为 null |
+
+`degraded` 为单字符串，多个原因以 `;` 拼接，例如 `single_annotator;long_tail:fiscal_policy(n=70)`（长尾标记来自 I-04，只标记不拦截）。
+
 ## 9. 运行方式
 
 ```bash
@@ -107,6 +118,17 @@ python3 65-标注系统工程/scripts/eval_model.py eval \
   --candidate runtime/eval/pred-ft.jsonl \
   --out runtime/eval/report-20261224.json
 ```
+
+### 9.1 退出码语义（运维判读用）
+
+| 退出码 | 出处 | 含义 | 产物行为 |
+|---|---|---|---|
+| 0 | `core/export.py` `export()` / `eval_model.py eval` | 成功 | export：gold + manifest 均写出；eval：报告写出 |
+| 1 | `eval_model.py eval` | `coverage < 0.95` | 报告**仍写出**（含 `coverage` 字段），退出码仅提示覆盖率不足，**不得**据此判定模型优劣 |
+| 2 | `eval_model.py predict` / `scripts/audit_event_type_bias.py` | 缺 `DEEPSEEK_API_KEY` / 数据源不存在 | **不产出伪造预测、不产出伪造统计**，直接退出 |
+| 3 | `core/export.py` `export()` | 门禁未通过（`gate_result["pass"] = false`） | **manifest 写出、gold 不写**（`gold_path = None`）——属预期行为，**不要误判为"导出成功但文件为空"** |
+
+> 排查记忆点：看到 manifest 却没有 gold 文件，先看 `gate.evaluate()` 的四条 check（G-alpha / G-agree / G-quota / G-leak），最常见是 **G-quota 样本不足**，而非程序故障。
 
 ## 10. 不做的事
 
@@ -127,3 +149,20 @@ python3 65-标注系统工程/scripts/eval_model.py eval \
 ## 12. 与门禁的关系
 
 `gate.py` 的 G-alpha / G-agree / G-quota / G-leak 决定「数据能否进训练」；本协议决定「模型能否晋升」。二者串行：**gate 不通过 → 不产出 gold → 不进入评测**。
+
+### 12.1 κ 为 null 的三种情形（**不是异常**）
+
+`agree.cohen_kappa` 只在严格双标注者场景可算，下列任一成立即返回 `None`。**门禁只看 α，不要因 κ 为空判定数据有问题**：
+
+1. **不是全部任务双标**：存在单标注任务（`pair_units != multi_annotator_units`）；
+2. **标注者对不唯一**：同时存在 A/B 与 A/C 两组配对（`len(annotator_pairs) > 1`）；
+3. **某标签两方完全一致**：该标签 `p_e = 1`，κ 为 0/0 无定义 → 实现保守地把 `overall` 也置 `None`。
+
+情形 3 已在实际运行中命中：`event_type` / `direction` 双方全一致、`importance` 有分歧 → `kappa.overall = null`，而同批数据的 `alpha = 0.667` 仍正常给出。**结论：以 α 为唯一门禁判据，κ 仅用于双标且各标签均有分歧时的趋势参考。**
+
+## 13. 变更记录
+
+| 日期 | 变更 |
+|---|---|
+| 2026-12-24 | 初版（I-08）：held-out 口径、指标、对照协议、重训触发 |
+| 2026-12-24 | 按 [REVIEW-65 落地核对](./REVIEW-65-平台落地核对-20261224.md) 补齐三处口径：§8.1 `quality` 字段枚举（含 `mixed`）、§9.1 退出码语义、§12.1 κ 为 null 的三种情形 |
