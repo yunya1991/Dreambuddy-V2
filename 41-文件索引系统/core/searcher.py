@@ -274,7 +274,8 @@ class Searcher:
             )[:120].replace("\n", " ")
             hits.append(
                 Hit(
-                    source={"path": path, "line": None},
+                    # bridge 返回块首物理行号：L3 命中同样要能按行回读正文（此前恒 None）
+                    source={"path": path, "line": int(it.get("start_line") or 0) or None},
                     score=round(min(float(it.get("score") or 0.0), 1.0), 4),
                     snippet=snippet,
                     type=ftype,

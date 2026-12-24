@@ -5,8 +5,10 @@
 # 换机器或换云端环境时检索会静默降级成 text_search_unavailable（找不到原因）。
 #
 # 用法:
-#   ./scripts/bootstrap.sh            # 建依赖 + 建库 + 建 schema + 建语料硬链接（不重建索引）
-#   ./scripts/bootstrap.sh --reindex  # 额外重建语料索引（38MB 语料约 100s）
+#   ./scripts/bootstrap.sh                  # 依赖 + 建库 + schema + 语料硬链接（不重建索引）
+#   ./scripts/bootstrap.sh --reindex        # 额外重建语料倒排索引（55,999 chunks 约 150s）
+#   ./scripts/bootstrap.sh --vectors        # 额外建/续建 L3 向量索引（bge-small/CPU 约 20 分钟）
+#   ./scripts/bootstrap.sh --reindex --vectors
 #
 # 连接参数走 FIS_PG_* 环境变量（config/database.yaml 里的 ${FIS_PG_*}）；
 # 本机 PG 为 trust 认证时无需设置密码。
@@ -21,7 +23,13 @@ DB_HOST="${FIS_PG_HOST:-127.0.0.1}"
 DB_PORT="${FIS_PG_PORT:-5432}"
 DB_USER="${FIS_PG_USER:-dreambuddy}"
 REINDEX=0
-[[ "${1:-}" == "--reindex" ]] && REINDEX=1
+VECTORS=0
+for arg in "$@"; do
+  case "$arg" in
+    --reindex) REINDEX=1 ;;
+    --vectors) VECTORS=1 ;;
+  esac
+done
 
 step() { printf '\n[%s] %s\n' "$1" "$2"; }
 fail() { printf '  ✗ %s\n' "$1"; FAILED=1; }
@@ -75,9 +83,14 @@ print(' ', SearchAPI(root='$CORPUS_DIR').rebuild())
 "
 fi
 
-step 6 "冒烟检索"
-printf '{"action":"search","query":"CPI 通胀","top_k":1}' | FIS_ROOT="$CORPUS_DIR" "$VENV_PY" "$ROOT/scripts/search_cli.py" 2>/dev/null \
-  | "$VENV_PY" -c "
+if [[ $VECTORS -eq 1 && $FAILED -eq 0 ]]; then
+  step 6 "L3 向量索引（bge-small / CPU，55,999 条约 20 分钟）"
+  ( cd "$ROOT" && FIS_EMBED_DEVICE=cpu "$VENV_PY" scripts/build_vector_index.py --batch 512 ) \
+    || fail "向量索引失败"
+fi
+
+step 7 "冒烟检索"
+printf '{"action":"search","query":"CPI 通胀","top_k":1}' | FIS_ROOT="$CORPUS_DIR" "$VENV_PY" "$ROOT/scripts/search_cli.py" 2>/dev/null \  | "$VENV_PY" -c "
 import json, sys
 d = json.load(sys.stdin)
 hits = d.get('hits') or []

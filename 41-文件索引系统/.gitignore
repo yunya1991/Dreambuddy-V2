@@ -1,3 +1,5 @@
 
 # 检索语料硬链接（与源文件同 inode，不重复占空间）
 corpus/
+chroma_db/
+vector_index/
