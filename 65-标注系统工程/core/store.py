@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     assignments_json TEXT NOT NULL,
     blind           INTEGER NOT NULL,
     status          TEXT NOT NULL,
+    suggestions_json TEXT NOT NULL DEFAULT '{}',
     created_at      TEXT NOT NULL
 );
 
@@ -46,6 +47,7 @@ CREATE TABLE IF NOT EXISTS records (
     arbiter      TEXT,
     reason       TEXT,
     rationale_json TEXT NOT NULL DEFAULT '{}',
+    provenance_json TEXT NOT NULL DEFAULT '{}',
     created_at   TEXT NOT NULL,
     FOREIGN KEY (task_id) REFERENCES tasks(task_id)
 );
@@ -128,14 +130,27 @@ class Store:
         self._conn.commit()
 
     def _migrate(self) -> None:
-        """v0.2 兼容：旧库 records 表没有 rationale_json 列，就地 ALTER 补列。"""
-        columns = {
-            row["name"] for row in self._conn.execute("PRAGMA table_info(records)").fetchall()
+        """兼容旧库：缺列就地 ALTER 补齐（不重建库、不丢历史记录）。
+
+        v0.2 增 records.rationale_json / records.provenance_json；
+        I-06 增 tasks.suggestions_json。
+        """
+        wanted = {
+            "records": {
+                "rationale_json": "TEXT NOT NULL DEFAULT '{}'",
+                "provenance_json": "TEXT NOT NULL DEFAULT '{}'",
+            },
+            "tasks": {"suggestions_json": "TEXT NOT NULL DEFAULT '{}'"},
         }
-        if "rationale_json" not in columns:
-            self._conn.execute(
-                "ALTER TABLE records ADD COLUMN rationale_json TEXT NOT NULL DEFAULT '{}'"
-            )
+        for table, columns in wanted.items():
+            present = {
+                row["name"] for row in self._conn.execute(f"PRAGMA table_info({table})").fetchall()
+            }
+            if not present:
+                continue
+            for name, ddl in columns.items():
+                if name not in present:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
 
     # ------------------------------------------------------------ 元信息
 
@@ -178,8 +193,9 @@ class Store:
     def create_task(self, task: dict[str, Any]) -> str:
         self._conn.execute(
             """INSERT INTO tasks
-               (task_id, schema_id, schema_version, item_json, assignments_json, blind, status, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+               (task_id, schema_id, schema_version, item_json, assignments_json, blind,
+                status, suggestions_json, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 task["task_id"],
                 task["schema_id"],
@@ -188,6 +204,7 @@ class Store:
                 json.dumps(task["assignments"], ensure_ascii=False),
                 1 if task.get("blind", True) else 0,
                 task.get("status", "pending"),
+                json.dumps(task.get("suggestions") or {}, ensure_ascii=False),
                 task.get("created_at", _now()),
             ),
         )
@@ -212,6 +229,7 @@ class Store:
             "assignments": json.loads(row["assignments_json"]),
             "blind": bool(row["blind"]),
             "status": row["status"],
+            "suggestions": json.loads(row["suggestions_json"] or "{}"),
             "created_at": row["created_at"],
         }
 
@@ -270,8 +288,8 @@ class Store:
         self._conn.execute(
             """INSERT INTO records
                (record_id, task_id, annotator, labels_json, confidence, elapsed_ms,
-                label_source, arbiter, reason, rationale_json, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                label_source, arbiter, reason, rationale_json, provenance_json, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 record["record_id"],
                 record["task_id"],
@@ -283,6 +301,7 @@ class Store:
                 record.get("arbiter"),
                 record.get("reason"),
                 json.dumps(record.get("rationale") or {}, ensure_ascii=False),
+                json.dumps(record.get("provenance") or {}, ensure_ascii=False),
                 record.get("created_at", _now()),
             ),
         )
@@ -304,6 +323,7 @@ class Store:
             "annotator": row["annotator"],
             "labels": json.loads(row["labels_json"]),
             "rationale": json.loads(row["rationale_json"] or "{}"),
+            "provenance": json.loads(row["provenance_json"] or "{}"),
             "confidence": row["confidence"],
             "elapsed_ms": row["elapsed_ms"],
             "label_source": row["label_source"],

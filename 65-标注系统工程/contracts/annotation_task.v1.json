@@ -72,6 +72,29 @@
       "description": "盲标开关。true 时 API 响应不得包含 item.objective_hint（SPEC C4）。",
       "type": "boolean"
     },
+    "suggestions": {
+      "description": "预标注建议（I-06）：只作界面提示，默认折叠。采纳与否不改变 label_source（人工确认后仍记 human_double/human_single/arbitrated），采纳记录写入 record.provenance。禁止用建议替代人工标注进 gold。",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["value", "confidence", "by"],
+        "properties": {
+          "value": { "description": "建议取值，必须在该标签 values 内。", "type": "string", "minLength": 1 },
+          "confidence": {
+            "description": "建议置信度 0–1，仅用于界面排序/弱提示。",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "by": {
+            "description": "建议来源，如 rule:29.event_type_hint。禁止写 llm_coldstart 之外的臆造来源。",
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
     "status": {
       "description": "状态机：pending → assigned → labeled → arbitrated → exported；分歧走 arbitrated，配额不足走 blocked，存疑走 skipped。",
       "enum": [

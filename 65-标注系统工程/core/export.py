@@ -98,8 +98,14 @@ def build_manifest(
         "rejected_sources": rejected,
         "created_at": f"{today[:4]}-{today[4:6]}-{today[6:]}T00:00:00+08:00",
     }
+    # degraded 是单字符串字段：聚合"降级原因 + 长尾标记"，用分号分隔（SPEC I-04）
+    degraded_parts: list[str] = []
     if gate_result.get("degraded"):
-        manifest["degraded"] = str(gate_result["degraded"])
+        degraded_parts.append(str(gate_result["degraded"]))
+    for item in gate_result.get("long_tail") or []:
+        degraded_parts.append(f"long_tail:{item['value']}(n={item['count']})")
+    if degraded_parts:
+        manifest["degraded"] = ";".join(degraded_parts)
     return manifest
 
 

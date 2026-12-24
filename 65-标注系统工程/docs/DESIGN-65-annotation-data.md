@@ -161,3 +161,55 @@ flowchart LR
 | §8 API 白名单 9 条 | `R1–R9`（`/api/tasks/{id}/skip` = R9） |
 | §9 四条门禁 | D2 / D3 / D4 分支 + `agreement_vs_auto` 字段 |
 | §14 C7 零重算 | 「前端零重算」表 |
+
+---
+
+## v0.2 增量数据链路（I-01 ~ I-06）
+
+```mermaid
+flowchart LR
+  subgraph SRC["数据源（只读）"]
+    E1["29.event_samples.jsonl"]
+    E2["39.semantic_events.jsonl（P0 不进 gold）"]
+  end
+
+  subgraph GEN["采集/切分"]
+    G1["sampler.aggregate<br/>事件聚合"]
+    G2["sampler.split_of<br/>train / **embargo(48h)** / test"]
+    G3["taskgen.build_tasks<br/>+ **suggestions**(rule:29.event_type_hint)"]
+  end
+
+  subgraph STORE["存储（ALTER 补列，不重建）"]
+    T1[("tasks: item_json + **suggestions_json**")]
+    T2[("records: labels_json + **rationale_json** + **provenance_json**")]
+  end
+
+  subgraph CALC["计算"]
+    K1["agree.coincidence<br/>δ² nominal / **ordinal**"]
+    K2["α（门禁） / **κ（参考值，双标注者才可算）**"]
+    K3["gate.long_tail_values<br/>count<100 且占比<5%"]
+  end
+
+  subgraph PROD["产物键"]
+    P1["gold-*.jsonl<br/>+ rationale"]
+    P2["manifest-*.json<br/>quality{kappa, alpha_metric} + degraded"]
+  end
+
+  E1 --> G1 --> G2 --> G3 --> T1
+  T1 --> T2 --> K1 --> K2 --> P1
+  K3 --> P2
+  K2 --> P2
+  E2 -. "P0 拒绝（弱标签）" .-> P2
+```
+
+| 字段 | 位置 | 单位/类型 | 说明 |
+|---|---|---|---|
+| `rationale.{label}` | records / gold / 契约 | string ≤120 字 | 逐标签理由，进入 SFT 生成目标 |
+| `provenance.suggestion_used` | records | string[] | 采纳了哪些建议；不改变 label_source |
+| `suggestions.{label}` | tasks / 契约 | {value, confidence, by} | 只作界面提示，默认折叠 |
+| `quality.alpha` | manifest | -1–1 | 不可算时 -1.0 占位 |
+| `quality.kappa` | manifest | -1–1 或 null | **参考值，非门禁** |
+| `quality.alpha_metric` | manifest | nominal/ordinal/mixed | 逐标签口径唯一取该值 |
+| `degraded` | manifest | string | `原因;long_tail:fiscal_policy(n=70)` |
+
+降级分支：embargo 事件 → 不进任何 split 产物（不生成任务）；单标注者 → α 不可算、κ=null；长尾取值 → 只标记 `degraded`，仍可进 gold。

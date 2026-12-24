@@ -75,6 +75,15 @@
     font-size: 13px; background: #fff; cursor: pointer;
   }
   .opt.sel { border-color: var(--accent); color: var(--accent); background: #f0f5ff; }
+  .why-input {
+    display: block; width: 100%; margin-top: 8px; font: 12px/1.6 var(--sans);
+    border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; color: var(--fg);
+  }
+  .why-input::placeholder { color: var(--sub); }
+  .sug { border: 1px solid #e6d8b8; background: #fffdf5; border-radius: 6px; padding: 8px 12px; margin-bottom: 14px; }
+  .sug summary { cursor: pointer; font-size: 12px; color: #8a6d1f; }
+  .sugrow { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--sub); }
+  .why-text { font-size: 12px; color: var(--sub); margin-top: 4px; line-height: 1.6; }
   .key {
     font-family: var(--mono); font-size: 11px; border: 1px solid var(--line);
     border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: #fff;
@@ -116,7 +125,7 @@
 <header>
   <h1>65 标注系统</h1>
   <span class="meta">定位：标注执行层 · 只读 64 标签口径 · 不训练模型 · 127.0.0.1:8098</span>
-  <span class="meta" style="margin-left:auto">设计稿 v0.1 · 评审用</span>
+  <span class="meta" style="margin-left:auto">设计稿 v0.2（I-01~I-06）· 评审用</span>
 </header>
 
 <div class="tabs" id="tabs">
@@ -197,7 +206,7 @@
   <section class="view" id="view-m2">
     <div class="panel">
       <h2><span class="mod">M2</span>标注台 · 单条卡片</h2>
-      <p class="hint">盲标模式：不展示 forward_return（避免锚定）。所有标签取值来自 64 的 label_schema，前端不做任何派生。</p>
+      <p class="hint">盲标模式：不展示 forward_return（避免锚定）。所有标签取值来自 64 的 label_schema，前端不做任何派生。v0.2：三标签均 <span class="mono">rationale_required=true</span>，逐标签理由（≤120 字）随记录提交。</p>
       <div class="card-item">
         <div class="kv" style="margin-bottom:12px">
           <div class="k">任务</div><div class="mono">T-20261224-000001</div>
@@ -205,35 +214,44 @@
           <div class="k">上下文</div><div class="mono">symbol=MACRO · 弱标签 event_type=fiscal_policy</div>
         </div>
 
+        <details class="sug">
+          <summary>预标注建议 1 条（默认折叠，仅供参考；采纳不改变标签来源）</summary>
+          <div class="sugrow">
+            event_type：<span class="opt sel" style="padding:2px 10px">fiscal_policy</span>
+            <span class="mono">rule:29.event_type_hint · 置信 0.50</span><span class="ex">示例</span>
+          </div>
+        </details>
+
         <div class="text">MakerDAO 发布新提议，以提高 Compound D3M 债务上限</div>
 
-        <div style="font-size:12px;color:var(--sub);margin-bottom:6px">event_type（单选 · 13 个取值 · 来自 64 schema）</div>
+        <div style="font-size:12px;color:var(--sub);margin-bottom:6px">event_type（单选 · 4 个取值 · nominal）</div>
         <div class="labels">
           <span class="opt sel">fiscal_policy</span>
           <span class="opt">monetary_policy</span>
-          <span class="opt">regulation</span>
-          <span class="opt">product</span>
-          <span class="opt">security</span>
           <span class="opt">macro_data</span>
           <span class="opt">unknown</span>
         </div>
+        <textarea class="why-input" rows="2" maxlength="120" placeholder="理由（必填，≤120 字）：主体为财政部，工具为预算/税收">主体为财政部，工具为预算与税收<span class="ex">示例</span></textarea>
 
-        <div style="font-size:12px;color:var(--sub);margin-bottom:6px">direction（单选 · 3 个取值）</div>
+        <div style="font-size:12px;color:var(--sub);margin:14px 0 6px">direction（单选 · 3 个取值 · nominal）</div>
         <div class="labels">
           <span class="opt">positive</span>
           <span class="opt sel">neutral</span>
           <span class="opt">negative</span>
         </div>
+        <textarea class="why-input" rows="2" maxlength="120" placeholder="理由（必填，≤120 字）">预算规模符合预期，对风险资产方向影响可忽略<span class="ex">示例</span></textarea>
 
-        <div style="font-size:12px;color:var(--sub);margin-bottom:6px">importance（1–5 分，整数）</div>
+        <div style="font-size:12px;color:var(--sub);margin:14px 0 6px">importance（1–5 分，整数 · <b>ordinal</b>，按档距加权算 α）</div>
         <div class="labels">
           <span class="opt">1</span><span class="opt">2</span><span class="opt sel">3</span><span class="opt">4</span><span class="opt">5</span>
         </div>
+        <textarea class="why-input" rows="2" maxlength="120" placeholder="理由（必填，≤120 字）">单资产类显著，未达多资产级冲击<span class="ex">示例</span></textarea>
 
         <div style="display:flex;gap:10px;align-items:center;margin-top:16px">
-          <span class="btn">提交</span>
+          <span class="btn disabled">提交</span>
           <span class="btn ghost">存疑跳过</span>
           <span class="footnote" style="margin:0">
+            未填理由时提交按钮<b>禁用</b>；服务端二次校验（缺理由返 422）。<br />
             快捷键：<span class="key">1–7</span> 选类型 · <span class="key">←/→</span> 正负中 · <span class="key">Enter</span> 提交 · <span class="key">S</span> 跳过
           </span>
         </div>
@@ -273,6 +291,8 @@
             <div class="k">confidence</div><div class="mono">0.80</div>
             <div class="k">耗时</div><div class="mono">12,400 ms</div>
           </div>
+          <div class="why-text">理由 · direction：储备审计通过改善偿付预期，风险资产偏多<span class="ex">示例</span></div>
+          <div class="why-text">理由 · importance：单一稳定币生态级影响，按 4<span class="ex">示例</span></div>
         </div>
         <div class="card-item">
           <div style="font-size:12px;color:var(--sub);margin-bottom:8px">标注员 B</div>
@@ -283,7 +303,13 @@
             <div class="k">confidence</div><div class="mono">0.60</div>
             <div class="k">耗时</div><div class="mono">18,900 ms</div>
           </div>
+          <div class="why-text">理由 · direction：审计结果符合预期，已充分定价<span class="ex">示例</span></div>
+          <div class="why-text">理由 · importance：影响局限于该发行方，按 3<span class="ex">示例</span></div>
         </div>
+      </div>
+      <div style="margin-top:14px">
+        <div style="font-size:12px;color:var(--sub);margin-bottom:6px">仲裁理由（必填，写入审计）</div>
+        <textarea class="why-input" rows="2" maxlength="120" placeholder="说明取舍依据：如双方分歧在影响范围，按 64 手册「先判范围再判强度」取 4">双方分歧在影响范围，按手册「先判范围再判强度」取 4<span class="ex">示例</span></textarea>
       </div>
       <div style="margin-top:14px;display:flex;gap:10px">
         <span class="btn ghost">采用 A</span>
@@ -298,7 +324,7 @@
       <h2><span class="mod">M3-空态</span>无分歧任务</h2>
       <div class="empty">
         当前没有待仲裁任务。<br />
-        双标完成率不足或一致率已达阈值（α ≥ <span class="mono">0.75</span><span class="ex">示例</span>）时不产生仲裁队列。
+        双标完成率不足或一致率已达阈值（α ≥ <span class="mono">0.67</span><span class="ex">示例</span>）时不产生仲裁队列。
       </div>
     </div>
   </section>
@@ -315,7 +341,10 @@
             <div><span class="mono">312 / 1500</span><span class="ex">示例</span></div>
             <div class="k"></div>
             <div class="bar"><i style="width:21%"></i></div>
-            <div class="k">Krippendorff α</div><div><span class="mono">0.81</span><span class="ex">示例</span> <span class="pill ok">≥ 0.75 通过</span></div>
+            <div class="k">Krippendorff α</div><div><span class="mono">0.81</span><span class="ex">示例</span> <span class="pill ok">≥ 0.67 通过</span>
+              <div class="why-text">importance 按 <b>ordinal</b>（档距加权），其余 nominal；阈值读契约 <span class="mono">quality_gate.min_alpha</span>，前端不硬编码</div></div>
+            <div class="k">Cohen's κ（参考）</div><div><span class="mono">0.73</span><span class="ex">示例</span> <span class="pill ok">非门禁项</span>
+              <div class="why-text">仅双标注者且标注员组合唯一时可算，否则显示「不可算」</div></div>
             <div class="k">自动标签一致率</div><div><span class="mono">0.87</span><span class="ex">示例</span> <span class="pill ok">≥ 0.85 通过</span></div>
             <div class="k">泄漏检查</div><div><span class="pill ok">pass</span><span class="ex">示例</span></div>
           </div>
@@ -348,7 +377,7 @@
       <table>
         <thead><tr><th>门禁</th><th>判据</th><th>当前值</th><th>结果</th></tr></thead>
         <tbody>
-          <tr><td>G-α 双标一致</td><td>Krippendorff α ≥ 0.75</td><td class="mono">0.81</td><td><span class="pill ok">pass</span></td></tr>
+          <tr><td>G-α 双标一致</td><td>Krippendorff α ≥ 0.67（importance=ordinal）</td><td class="mono">0.81</td><td><span class="pill ok">pass</span></td></tr>
           <tr><td>G-agree 自动标签</td><td>一致率 ≥ 0.85</td><td class="mono">0.87</td><td><span class="pill ok">pass</span></td></tr>
           <tr><td>G-quota 每标签样本</td><td>≥ 200 且全覆盖</td><td class="mono">1500 / 1500 / 0</td><td><span class="pill fail">fail</span></td></tr>
           <tr><td>G-leak 时间泄漏</td><td>按时间切分 + 去重</td><td class="mono">pass / removed 37</td><td><span class="pill ok">pass</span></td></tr>

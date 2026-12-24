@@ -329,3 +329,99 @@ def test_progress_counts_by_annotator(client):
     assert body["done"] == 1
     assert body["total"] == 3
     assert isinstance(body["avg_elapsed_ms"], (int, float))
+
+
+# ---------------------------------------------------------------- I-06 预标注建议
+
+
+def test_task_exposes_suggestions(api_mod, store_mod, tmp_path):
+    """建议随任务下发（界面折叠展示），但盲态仍剥离 objective_hint。"""
+    from fastapi.testclient import TestClient
+
+    db_path = tmp_path / "sug.db"
+    store = store_mod.Store(str(db_path))
+    store.create_task(
+        {
+            "task_id": "T-20261224-000020",
+            "schema_id": "news_event_v1",
+            "schema_version": "1.1.0",
+            "item": {
+                "item_id": "e20",
+                "source": "29.event_samples",
+                "text": "建议事件",
+                "context": {"event_type_hint": "fiscal_policy", "as_of": "2026-01-01T00:00:00"},
+                "objective_hint": {"forward_return_24h": 0.01, "unit": "ratio"},
+            },
+            "suggestions": {
+                "event_type": {
+                    "value": "fiscal_policy",
+                    "confidence": 0.5,
+                    "by": "rule:29.event_type_hint",
+                }
+            },
+            "assignments": ["A"],
+            "blind": True,
+            "status": "pending",
+            "created_at": "2026-12-24T10:00:00+08:00",
+        }
+    )
+    store.close()
+    client = TestClient(api_mod.create_app(db_path=str(db_path)))
+
+    body = client.get("/api/tasks/T-20261224-000020", params={"annotator": "A"}).json()
+    assert body["suggestions"]["event_type"]["value"] == "fiscal_policy"
+    assert body["suggestions"]["event_type"]["by"].startswith("rule:")
+    assert "objective_hint" not in body["item"]
+
+
+def test_record_provenance_does_not_change_label_source(api_mod, store_mod, tmp_path):
+    """采纳建议只记 provenance，label_source 仍由人决定（human_double）。"""
+    from fastapi.testclient import TestClient
+
+    db_path = tmp_path / "prov.db"
+    store = store_mod.Store(str(db_path))
+    for idx in (1, 2):
+        store.create_task(
+            {
+                "task_id": f"T-20261224-{idx:06d}",
+                "schema_id": "news_event_v1",
+                "schema_version": "1.1.0",
+                "item": {
+                    "item_id": f"e{idx}",
+                    "source": "29.event_samples",
+                    "text": f"分歧事件{idx}",
+                    "context": {},
+                },
+                "assignments": ["A", "B"],
+                "blind": True,
+                "status": "pending",
+                "created_at": "2026-12-24T10:00:00+08:00",
+            }
+        )
+    store.close()
+    client = TestClient(api_mod.create_app(db_path=str(db_path)))
+
+    labels = {"event_type": "monetary_policy", "direction": "positive", "importance": "4"}
+    payloads = {
+        "A": ("monetary_policy", {"suggestion_used": ["event_type"]}),
+        "B": ("fiscal_policy", {}),
+    }
+    for annotator, (event_type, provenance) in payloads.items():
+        resp = client.post(
+            "/api/tasks/T-20261224-000001/records",
+            json={
+                "annotator": annotator,
+                "labels": {**labels, "event_type": event_type},
+                "rationale": RATIONALE,
+                "provenance": provenance,
+                "confidence": 0.8,
+                "elapsed_ms": 1000,
+                "label_source": "human_double",
+            },
+        )
+        assert resp.status_code == 200
+
+    item = client.get("/api/disagreements").json()["items"][0]
+    record_a = next(record for record in item["records"] if record["annotator"] == "A")
+    assert record_a["label_source"] == "human_double"
+    assert record_a["provenance"]["suggestion_used"] == ["event_type"]

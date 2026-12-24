@@ -113,3 +113,62 @@ flowchart TB
 | §8 CLI 与 API 白名单 | `CLI` 三个子命令 + `API` 九条路由 |
 | §9 门禁 | `CORE_GATE` 单点，导出前唯一闸口 |
 | §14 C2/C8 | 越界虚线 + `127.0.0.1` 监听 |
+
+---
+
+## v0.2 增量（I-01 ~ I-06，2026-12-24）
+
+本节只画本次变更链路，v0.1 主链路不变（上图仍有效）。
+
+```mermaid
+flowchart TD
+  subgraph D64["64 契约 v1.1.0（口径唯一事实源，只读）"]
+    C1["label: rationale_required / metric(nominal|ordinal)"]
+    C2["quality_gate: min_alpha 0.67 / report_kappa true"]
+  end
+
+  subgraph API["65 API（api/server.py）"]
+    A1["GET /api/schema：透出 labels[].metric、quality_gate"]
+    A2["GET /api/tasks/{id}：盲态 context 白名单下发；新增 suggestions 下发"]
+    A3["POST /records：validate_labels + validate_rationale<br/>缺理由/超 120 字 → 422；provenance 落库"]
+    A4["POST /arbitrate：同上 + 仲裁理由"]
+    A5["GET /api/alpha：按 label.metric 分派 nominal/ordinal + kappa 参考值"]
+    A6["GET /api/disagreements：records 附 rationale / provenance"]
+  end
+
+  subgraph CORE["65 核心"]
+    S1["core/sampler.py：split_of 增 embargo 窗口（48h）"]
+    S2["core/taskgen.py：_split_of 同口径；suggestions=rule:29.event_type_hint"]
+    S3["core/store.py：records.rationale_json/provenance_json、tasks.suggestions_json（ALTER 迁移）"]
+    S4["core/agree.py：coincidence 矩阵 δ² nominal/ordinal；cohen_kappa"]
+    S5["core/gate.py：min_alpha 读契约；long_tail 只标记不拦截"]
+    S6["core/export.py：gold 带 rationale；manifest.kappa/alpha_metric/degraded"]
+  end
+
+  subgraph OUT["产物（out/）"]
+    O1["gold-*.jsonl（+rationale）"]
+    O2["manifest-*.json（quality.kappa / alpha_metric / degraded=long_tail:…）"]
+  end
+
+  C1 --> A1 --> S3
+  C2 --> S5
+  S1 --> S2 --> S3
+  S3 --> S4 --> A5
+  S4 --> S5 --> S6 --> O1
+  S6 --> O2
+  A3 --> S3
+  A6 --> S3
+
+  subgraph SKIP["本次仍不改（越界点）"]
+    X1["I-07 MinHash 近重复"]
+    X2["I-08 模型评测协议"]
+    X3["I-09 DPO pair"]
+  end
+```
+
+关键约束：
+
+1. **口径不复制**：`rationale_required` / `metric` / `min_alpha` 只在 64 契约，65 通过 `schema_guard.load_label_schema()` 读取，不硬编码。
+2. **建议不改来源**：`suggestions` 只进界面与 `record.provenance`，`label_source` 仍由人决定；gold 准入只看 `label_source`。
+3. **长尾不拦截**：`gate.long_tail_values()` 只产出标记写 manifest，四分类口径与 G-quota 判定均不变。
+4. **embargo 双处同口径**：`sampler.split_of` 与 `taskgen._split_of` 必须一致（内联实现，test 对拍）。

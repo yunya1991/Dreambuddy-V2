@@ -44,6 +44,13 @@ section{padding:20px 24px;overflow:auto}
 .opt:hover{border-color:var(--acc)}
 .opt.on{background:#1b2c4a;border-color:var(--acc);color:#cfe0ff}
 .opt.conflict{border-color:var(--warn);color:var(--warn)}
+.why{font-size:12px;color:var(--dim);margin-top:5px;line-height:1.5}
+textarea.why{display:block;width:100%;margin-top:8px;font-size:12px}
+details.sug{border:1px solid var(--line);border-radius:6px;padding:8px 12px;margin-bottom:16px;background:#12151b}
+details.sug summary{cursor:pointer;font-size:12px;color:var(--warn)}
+.sugrow{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--dim)}
+.sugbtn{padding:3px 10px;border:1px dashed #4a3a1a;border-radius:5px;background:transparent;color:#e8c877;font-size:12px;cursor:pointer}
+.sugbtn:hover{border-color:var(--warn)}
 .row{display:flex;align-items:center;gap:12px}
 input[type=range]{flex:1;accent-color:var(--acc)}
 .foot{display:flex;gap:10px;align-items:center;padding-top:10px;border-top:1px solid var(--line);margin-top:8px}
@@ -119,6 +126,7 @@ const state = {
   current: null,
   labels: {},
   rationale: {},
+  suggestUsed: [],
   startedAt: 0,
   alpha: null,
   disagreements: [],
@@ -215,7 +223,7 @@ function renderTaskList() {
 async function openTask(taskId) {
   try {
     state.current = await api(`/api/tasks/${taskId}?annotator=${encodeURIComponent(who())}`);
-    state.labels = {}; state.rationale = {}; state.startedAt = Date.now();
+    state.labels = {}; state.rationale = {}; state.suggestUsed = []; state.startedAt = Date.now();
     renderAnnotatePane(); renderTaskList();
   } catch (e) { toast("打开任务失败：" + e.message, "err"); }
 }
@@ -259,9 +267,20 @@ function renderAnnotatePane() {
     t.blind ? `<span class="chip hint">盲标：客观参考已隐藏</span>` : "",
   ].join("");
 
+  const sug = t.suggestions || {};
+  const sugKeys = Object.keys(sug);
+  const sugHtml = sugKeys.length
+    ? `<details class="sug"><summary>预标注建议 ${sugKeys.length} 条（默认折叠，仅供参考；采纳不改变标签来源）</summary>
+        ${sugKeys.map((name) => `<div class="sugrow">${esc(name)}：
+          <button class="sugbtn" data-sug="${esc(name)}" data-value="${esc(sug[name].value)}">${esc(sug[name].value)}</button>
+          <span class="badge">${esc(sug[name].by)} · 置信 ${Number(sug[name].confidence).toFixed(2)}</span></div>`).join("")}
+      </details>`
+    : "";
+
   $("#pane").innerHTML = `<div class="card">
     <div class="quote">${esc(t.item.text)}</div>
     <div class="meta">${chips}</div>
+    ${sugHtml}
     ${state.schema.labels.map((l) => labelField(l)).join("")}
     <div class="field"><label>置信度 <span style="opacity:.6">0.0 – 1.0</span></label>
       <div class="row"><input type="range" id="conf" min="0" max="1" step="0.05" value="0.8" />
@@ -273,6 +292,10 @@ function renderAnnotatePane() {
     </div></div>`;
 
   document.querySelectorAll(".opt").forEach((el) => (el.onclick = () => pick(el.dataset.name, el.dataset.value)));
+  document.querySelectorAll(".sugbtn").forEach((el) => (el.onclick = () => {
+    pick(el.dataset.sug, el.dataset.value);
+    if (!state.suggestUsed.includes(el.dataset.sug)) state.suggestUsed.push(el.dataset.sug);
+  }));
   $("#conf").oninput = (e) => ($("#confVal").textContent = Number(e.target.value).toFixed(2));
   $("#submitBtn").onclick = submitRecord;
   $("#skipBtn").onclick = skipTask;
@@ -314,6 +337,7 @@ async function submitRecord() {
       method: "POST",
       body: JSON.stringify({
         annotator: who(), labels: state.labels, rationale: state.rationale,
+        provenance: state.suggestUsed.length ? { suggestion_used: [...state.suggestUsed] } : {},
         confidence: Number($("#conf").value),
         elapsed_ms: Date.now() - state.startedAt,
         label_source: "human_double",

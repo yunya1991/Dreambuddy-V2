@@ -309,3 +309,76 @@ def test_frame_id_injected_into_context(taskgen_mod, sampler_mod, mini_jsonl, sc
     assert task["item"]["context"]["frame_id"] == "BTC@2026-12-10"
     other = next(t for t in result["tasks"] if t["item"]["item_id"] != "e1")
     assert "frame_id" in other["item"]["context"]
+
+
+def test_one_task_three_labels_single_frame_id(
+    taskgen_mod, sampler_mod, mini_jsonl, schema_guard_mod
+):
+    """AC-5：一事件一任务、一任务一个 frame_id，schema 恰好 3 个标签（一次多标）。"""
+    schema, _ = schema_guard_mod.load_label_schema()
+    assert len(schema["labels"]) == 3
+    mapping = {"e1": "BTC@2026-12-10", "e2": "SPY@2026-12-10", "e3": "XAU@2026-12-10"}
+    events = sampler_mod.aggregate(mini_jsonl)
+    result = taskgen_mod.build_tasks(
+        events, schema, quota_total=3, today="20261224", min_per_value=1, frames=mapping
+    )
+    item_ids = [task["item"]["item_id"] for task in result["tasks"]]
+    assert len(item_ids) == len(set(item_ids)), "同一事件不得拆成多个任务"
+    for task in result["tasks"]:
+        expected = mapping.get(task["item"]["item_id"], "unknown")
+        assert task["item"]["context"]["frame_id"] == expected
+
+
+# ---------------------------------------------------------------- I-05 embargo
+
+
+def test_embargo_events_never_enter_tasks(taskgen_mod, sampler_mod, tmp_path, schema_guard_mod):
+    """boundary 前 48h 内的事件属 embargo：既不进 train 池，也不生成标注任务。"""
+    rows = [
+        _rec("train事件", "monetary_policy", "2025-06-28T00:00:00", "crypto_l1l2", "e1"),
+        _rec("embargo事件", "monetary_policy", "2025-06-30T12:00:00", "crypto_l1l2", "e2"),
+        _rec("test事件", "monetary_policy", "2025-07-02T00:00:00", "crypto_l1l2", "e3"),
+    ]
+    path = tmp_path / "embargo.jsonl"
+    path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
+
+    schema, _ = schema_guard_mod.load_label_schema()
+    events = sampler_mod.aggregate(path, p_mag_path=None)
+    result = taskgen_mod.build_tasks(events, schema, quota_total=5, min_per_value=1)
+
+    assert result["blocked"] is False
+    assert [task["item"]["text"] for task in result["tasks"]] == ["train事件"]
+
+
+# ---------------------------------------------------------------- I-06 suggestion
+
+
+def test_tasks_carry_rule_suggestion(taskgen_mod, sampler_mod, tmp_path, schema_guard_mod):
+    """预标注建议只作界面提示：由 29 的 event_type_hint（rule 来源）生成，带 by 与 confidence。"""
+    rows = [_rec("建议事件", "fiscal_policy", "2024-05-01T00:00:00", "crypto_l1l2", "e1")]
+    path = tmp_path / "sug.jsonl"
+    path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
+
+    schema, _ = schema_guard_mod.load_label_schema()
+    events = sampler_mod.aggregate(path, p_mag_path=None)
+    result = taskgen_mod.build_tasks(events, schema, quota_total=1, min_per_value=1)
+
+    suggestion = result["tasks"][0]["suggestions"]["event_type"]
+    assert suggestion["value"] == "fiscal_policy"
+    assert suggestion["by"].startswith("rule:")
+    assert 0.0 <= float(suggestion["confidence"]) <= 1.0
+
+
+def test_suggestion_does_not_change_label_source(
+    taskgen_mod, sampler_mod, tmp_path, schema_guard_mod
+):
+    """建议写进任务，但任务本身仍是 pending + blind，不产生任何 record。"""
+    rows = [_rec("建议事件2", "monetary_policy", "2024-05-02T00:00:00", "crypto_l1l2", "e1")]
+    path = tmp_path / "sug2.jsonl"
+    path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
+    schema, _ = schema_guard_mod.load_label_schema()
+    events = sampler_mod.aggregate(path, p_mag_path=None)
+    task = taskgen_mod.build_tasks(events, schema, quota_total=1, min_per_value=1)["tasks"][0]
+    assert task["status"] == "pending"
+    assert task["blind"] is True
+    assert "label_source" not in task

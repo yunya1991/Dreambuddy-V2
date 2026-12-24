@@ -19,6 +19,11 @@ GOLD_SOURCES = {"human_double", "human_single", "arbitrated"}
 # 可用于 G-agree 对照的标签：值必须存在于 task.item.context 中的 *_hint 字段
 COMPARABLE_HINTS = {"event_type": "event_type_hint"}
 
+# I-04（C 方案）：长尾判定 = 绝对量 <100 且占该标签总量 <5%。
+# 只做标记（写入 manifest degraded），不拦截——四分类口径维持不变，用样本权重与理由质量补偿。
+LONG_TAIL_ABS = 100
+LONG_TAIL_SHARE = 0.05
+
 
 def _group_records(store) -> dict[str, list[dict[str, Any]]]:
     grouped: dict[str, list[dict[str, Any]]] = {}
@@ -200,6 +205,29 @@ def _check_leak(store, gold: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def long_tail_values(schema: dict[str, Any], gold: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """列出长尾取值（绝对量不足且占比过低），供 manifest 的 degraded 标记使用。
+
+    不参与 passed 判定：长尾样本仍可进 gold，只是需要下游按类别加权或优先补样。
+    """
+    per_label: dict[str, Counter] = {}
+    for item in gold:
+        for label, value in item["labels"].items():
+            per_label.setdefault(label, Counter())[str(value)] += 1
+
+    results: list[dict[str, Any]] = []
+    for label in sorted(per_label):
+        counts = per_label[label]
+        total = sum(counts.values())
+        if total <= 0:
+            continue
+        for value in sorted(counts):
+            count = counts[value]
+            if count < LONG_TAIL_ABS and count / total < LONG_TAIL_SHARE:
+                results.append({"label": label, "value": value, "count": count})
+    return results
+
+
 def evaluate(
     store, schema: dict[str, Any], alpha_summary: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -227,5 +255,7 @@ def evaluate(
         "alpha": alpha_summary,
         # κ 只作参考值，不参与 passed 判定（I-03）
         "kappa": (alpha_summary or {}).get("kappa"),
+        # I-04：长尾标记只写 manifest，不阻塞门禁
+        "long_tail": long_tail_values(schema, gold),
         "degraded": degraded,
     }

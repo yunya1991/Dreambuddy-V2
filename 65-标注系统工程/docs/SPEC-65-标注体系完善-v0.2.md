@@ -1,6 +1,6 @@
 # SPEC-65 标注体系完善 v0.2（调研结论驱动）
 
-- 状态：I-01 / I-02 / I-03 已落地（2026-12-24）；三图见 `docs/DESIGN-65-v02-{arch,data}.md` + `DESIGN-65-v02-frontend.html`；I-04~I-10 待排期
+- 状态：I-01 ~ I-06 已落地（2026-12-24）；三图沿用既有 `docs/DESIGN-65-annotation-{arch,data}.md` + `DESIGN-65-annotation-frontend.html`（v0.2 增量已并入，不另建文件）；I-07~I-09 待排期
 - 基线：v0.1 已落地并提交（`87397448a`，31 文件，测试 65:91 / 64:266）
 - 本版目标：把"分类标注集"升级为"结构化判断 + 理由"数据集，并修正 4 处方法论缺陷
 - 变更来源：业界 SFT 数据工程共识 + 项目内 48 域标注校准先例 + 65 P0 实测数据
@@ -250,9 +250,11 @@
 
 必须先出三图，路径：
 
-- `docs/DESIGN-65-v02-arch.md`（架构链路图）
-- `docs/DESIGN-65-v02-data.md`（数据消费图）
-- `docs/DESIGN-65-v02-frontend.html`（前端设计图，含 rationale 输入与 suggestion 折叠态）
+- `docs/DESIGN-65-annotation-arch.md`（架构链路图，末尾「v0.2 增量」节）
+- `docs/DESIGN-65-annotation-data.md`（数据消费图，末尾「v0.2 增量」节）
+- `docs/DESIGN-65-annotation-frontend.html`（前端设计图，M2 理由输入 + suggestion 折叠态、M3 并排理由、M4 ordinal α/κ）
+
+> 单一事实源：v0.2 不新建设计图文件，增量并入既有三图。
 
 顺序：本 SPEC → 三图 → 评审 → PLAN → 落地。
 
@@ -265,13 +267,13 @@
 | I-01 | rationale 字段全链路 | `pytest 65/tests -k rationale` | ✅ 已落地（契约 v1.1.0 + records.rationale_json + API 422 + 前端 textarea） |
 | I-02 | ordinal α | `pytest 65/tests/test_agree.py -k ordinal` | ✅ 已落地（coincidence 矩阵 + 手算对照 0.7152） |
 | I-03 | 阈值 0.67 + κ | `pytest 65/tests/test_gate.py -k "alpha or kappa"` | ✅ 已落地（min_alpha=0.67、manifest 带 kappa/alpha_metric、κ 非门禁） |
-| I-04 | fiscal 维持四分类 + 长尾标记 | `pytest 65/tests/test_gate.py -k long_tail` | ⬜ |
-| I-05 | embargo 切分 | `pytest 65/tests/test_taskgen.py -k embargo` | ⬜ |
-| I-06 | suggestion 解耦 | `pytest 65/tests -k suggestion` | ⬜ |
+| I-04 | fiscal 维持四分类 + 长尾标记 | `pytest 65/tests/test_gate.py -k long_tail` | ✅ 已落地（gate.long_tail_values + manifest degraded 聚合） |
+| I-05 | embargo 切分 | `pytest 65/tests/test_sampler.py 65/tests/test_taskgen.py -k embargo` | ✅ 已落地（48h 窗口，sampler/taskgen 双处同口径） |
+| I-06 | suggestion 解耦 | `pytest 65/tests -k suggestion` | ✅ 已落地（tasks.suggestions_json + record.provenance，label_source 不变） |
 | I-07 | near-dup | `pytest 65/tests/test_sampler.py -k minhash` | ⬜ |
 | I-08 | 评测协议 | `test -f 65/docs/EVAL-65-模型评测协议.md` | ⬜ |
 | I-09 | DPO pair | `pytest 65/tests/test_dpo.py` | ⬜ |
-| I-10 | 29 域 event_type 偏差审计 | `test -f 65/docs/AUDIT-29-event-type-bias.md` | ⬜ |
+| I-10 | 29 域 event_type 偏差审计 | `test -f 65/docs/AUDIT-29-event-type-bias.md` | ✅ 已产出（误判率 0.8%，阈值 15%，hint 可信） |
 | 全量 | 无回归 | `pytest 65/tests 64/tests -q` | ⬜ |
 
 ---

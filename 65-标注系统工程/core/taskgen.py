@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -48,9 +49,37 @@ def strata_of(event: Any, tau_hi: float | None) -> str:
         return "rest"
 
 
-def _split_of(event: Any, boundary: str) -> str:
-    """与 sampler.split_of 同口径（内联以避免同目录模块互相 import）。"""
-    return "train" if str(event.ts)[:10] < boundary else "test"
+def _split_of(event: Any, boundary: str, embargo_hours: int = 48) -> str:
+    """与 sampler.split_of 同口径（含 embargo 窗口；内联以避免同目录模块互相 import）。"""
+    ts = str(getattr(event, "ts", "") or "")
+    try:
+        moment = datetime.fromisoformat(ts).replace(tzinfo=None)
+        cutoff = datetime.fromisoformat(boundary).replace(tzinfo=None)
+    except ValueError:
+        return "train" if ts[:10] < boundary else "test"
+    if moment < cutoff - timedelta(hours=embargo_hours):
+        return "train"
+    if moment < cutoff:
+        return "embargo"
+    return "test"
+
+
+def _suggestions_of(event: Any) -> dict[str, dict[str, Any]]:
+    """I-06 预标注建议：只作界面提示，不参与 label_source。
+
+    当前唯一可信来源是 29 的 ``event_type``（规则产出，属 ``rule`` 语义），
+    因此不臆造 direction / importance 建议；缺失即空对象。
+    """
+    value = getattr(event, "event_type", None)
+    if not value or str(value) == "unknown":
+        return {}
+    return {
+        "event_type": {
+            "value": str(value),
+            "confidence": 0.5,
+            "by": "rule:29.event_type_hint",
+        }
+    }
 
 
 def _stable_key(title: str) -> str:
@@ -243,6 +272,7 @@ def build_tasks(
                 "assignments": ["A", "B"],
                 "blind": True,
                 "status": "pending",
+                "suggestions": _suggestions_of(event),
                 "created_at": created_at,
             }
         )

@@ -298,3 +298,41 @@ def test_export_gate_fail_writes_manifest_only(gate_mod, export_mod, store_mod, 
     assert manifest["quality"]["leakage_check"] == "fail"
     assert not list(out.glob("gold-*.jsonl"))
     store.close()
+
+
+# ---------------------------------------------------------------- I-04 长尾标记（C 方案）
+
+
+def _long_tail_setup(store_mod, tmp_path):
+    """40 条 monetary + 2 条 fiscal：fiscal 占 4.8%（<5%）且绝对量 <100，属长尾。"""
+    store = store_mod.Store(str(tmp_path / "longtail.db"))
+    for idx in range(1, 41):
+        _record(store, _task(store, idx, hint="monetary_policy"), "A", "monetary_policy")
+    for idx in range(41, 43):
+        _record(store, _task(store, idx, hint="fiscal_policy"), "A", "fiscal_policy")
+    return store
+
+
+def test_gate_reports_long_tail_without_blocking(gate_mod, store_mod, tmp_path):
+    """长尾只标记不拦截：fiscal 仍算合格样本，G-quota 照常按 min_samples_per_value 判定。"""
+    store = _long_tail_setup(store_mod, tmp_path)
+    result = gate_mod.evaluate(store, _schema(min_label=2, min_value=1))
+
+    assert result["pass"] is True
+    entry = next(item for item in result["long_tail"] if item["value"] == "fiscal_policy")
+    assert entry["label"] == "event_type"
+    assert entry["count"] == 2
+    store.close()
+
+
+def test_manifest_degrades_long_tail_label(gate_mod, export_mod, store_mod, tmp_path):
+    """SPEC I-04 C 方案：manifest 必须写 long_tail:fiscal_policy(n=…)，便于下游识别弱类别。"""
+    store = _long_tail_setup(store_mod, tmp_path)
+    schema = _schema(min_label=2, min_value=1)
+    result = gate_mod.evaluate(store, schema)
+    written = export_mod.export(
+        store, schema, "sha256:abcd1234", result, result["gold"], tmp_path / "out", today="20261224"
+    )
+    manifest = json.loads(Path(written["manifest_path"]).read_text(encoding="utf-8"))
+    assert "long_tail:fiscal_policy(n=2)" in manifest["degraded"]
+    store.close()

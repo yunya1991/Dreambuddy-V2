@@ -264,6 +264,7 @@ def list_disagreements(store) -> list[dict[str, Any]]:
                             "annotator": record["annotator"],
                             "labels": record["labels"],
                             "rationale": record.get("rationale", {}),
+                            "provenance": record.get("provenance", {}),
                             "confidence": record["confidence"],
                             "label_source": record["label_source"],
                         }

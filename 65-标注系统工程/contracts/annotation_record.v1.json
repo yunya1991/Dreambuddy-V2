@@ -81,6 +81,10 @@
       "type": "string",
       "minLength": 2
     },
+    "provenance": {
+      "description": "标注过程溯源（I-06）：如 {suggestion_used: [label_name]}。只记录是否采纳预标注建议，不改变 label_source；gold 准入仍只看 label_source。",
+      "type": "object"
+    },
     "created_at": { "type": "string", "minLength": 10 }
   }
 }

@@ -67,6 +67,7 @@ class RecordIn(BaseModel):
     annotator: str
     labels: dict[str, Any]
     rationale: dict[str, str] = Field(default_factory=dict)
+    provenance: dict[str, Any] = Field(default_factory=dict)
     confidence: float = Field(ge=0, le=1)
     elapsed_ms: int = Field(ge=0)
     label_source: str = "human_double"
@@ -121,6 +122,7 @@ def create_app(
                 "assignments",
                 "blind",
                 "status",
+                "suggestions",
                 "created_at",
             )
         }
@@ -220,6 +222,7 @@ def create_app(
                 "annotator": payload.annotator,
                 "labels": payload.labels,
                 "rationale": payload.rationale,
+                "provenance": payload.provenance,
                 "confidence": payload.confidence,
                 "elapsed_ms": payload.elapsed_ms,
                 "label_source": payload.label_source,

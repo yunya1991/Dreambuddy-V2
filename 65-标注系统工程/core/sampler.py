@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
@@ -30,6 +31,9 @@ DEFAULT_P_MAG = (
 )
 
 SPLIT_BOUNDARY = "2025-07-01"
+
+#: I-05：train/test 之间的隔离窗口（小时），覆盖 24h 前瞻收益，防止标签窗口跨边界泄漏。
+EMBARGO_HOURS = 48
 
 
 @dataclass
@@ -117,8 +121,27 @@ def aggregate(
     return list(events.values())
 
 
-def split_of(event: Event, boundary: str = SPLIT_BOUNDARY) -> str:
-    return "train" if event.ts[:10] < boundary else "test"
+def split_of(
+    event: Event, boundary: str = SPLIT_BOUNDARY, embargo_hours: int = EMBARGO_HOURS
+) -> str:
+    """返回 ``train`` / ``embargo`` / ``test``。
+
+    boundary 前 ``embargo_hours`` 小时内的窗口既不进 train 也不进 test——
+    否则 train 尾部事件与 test 头部事件的 24h 前瞻窗口会重叠，构成时序泄漏。
+    ts 非法时降级为日期字符串比较（不抛异常，避免整批任务生成失败）。
+    """
+    ts = str(getattr(event, "ts", "") or "")
+    try:
+        moment = datetime.fromisoformat(ts).replace(tzinfo=None)
+        cutoff = datetime.fromisoformat(boundary).replace(tzinfo=None)
+    except ValueError:
+        return "train" if ts[:10] < boundary else "test"
+
+    if moment < cutoff - timedelta(hours=embargo_hours):
+        return "train"
+    if moment < cutoff:
+        return "embargo"
+    return "test"
 
 
 def filter_split(
