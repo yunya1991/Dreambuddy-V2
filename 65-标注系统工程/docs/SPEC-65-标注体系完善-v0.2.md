@@ -205,6 +205,8 @@
 
 ### I-09 DPO pair 构造（P2）— 构造器已落地，**实测数据不支持训练**
 
+> 完整证据链与解禁条件见 [DECISION-65-I09-DPO数据否决.md](./DECISION-65-I09-DPO数据否决.md)（含阈值/粒度稳健性检验、镜像盈亏证明、替代解释排除）。
+
 - 现状：23 域 482,343 行 `shadow_rl_samples.jsonl` 未使用
 - 目标：从 RL 样本的 reward 差构造 chosen/rejected 对，输出 `dpo-*.jsonl`
 - 影响：新增 `core/dpo.py` + `scripts/build_dpo_pairs.py`（产物写 `runtime/dpo/`，已 gitignore）
