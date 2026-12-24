@@ -66,3 +66,8 @@ def gate_mod():
 @pytest.fixture(scope="session")
 def export_mod():
     return load_module("db65_export", "core/export.py")
+
+
+@pytest.fixture(scope="session")
+def eval_mod():
+    return load_module("db65_eval", "scripts/eval_model.py")
