@@ -581,12 +581,24 @@ class DatasetQueryService:
         cli = Path(self._fis_cli)
         if not cli.is_file():
             return {"hits": [], "degraded": ["text_search_unavailable"]}
-        python_bin = os.environ.get("COGNITIVE_PYTHON") or shutil.which("python3") or "python3"
+        # 优先用 41 自带 venv：41 的依赖（psycopg_pool/jieba）与主进程隔离，
+        # 用系统 python3 会因缺包静默降级成 text_search_unavailable（2026-12-24 实测）
+        venv_python = cli.parent.parent / ".venv" / "bin" / "python"
+        python_bin = (
+            os.environ.get("COGNITIVE_PYTHON")
+            or (str(venv_python) if venv_python.is_file() else None)
+            or shutil.which("python3")
+            or "python3"
+        )
         request = json.dumps(
             {"cmd": "recall", "query": query, "limit": top_k, "filters": filters or {}},
             ensure_ascii=False,
         )
         try:
+            # 显式固定索引根：41 的 CLI 曾硬编码云端路径，root 漂移会触发
+            # lazy 校验把整库清空（检索从有结果变 0 命中），这里不再依赖进程 cwd
+            fis_root = os.environ.get("DREAMBUDDY_FIS_ROOT") or str(cli.parent.parent / "corpus")
+            env = {**os.environ, "FIS_ROOT": fis_root}
             done = subprocess.run(  # noqa: S603 - 固定 CLI 路径，参数以 JSON 经 stdin 传入
                 [python_bin, str(cli)],
                 input=request,
@@ -594,6 +606,7 @@ class DatasetQueryService:
                 text=True,
                 timeout=self._fis_timeout(),
                 cwd=str(cli.parent.parent),
+                env=env,
             )
         except (subprocess.TimeoutExpired, OSError):
             return {"hits": [], "degraded": ["text_search_unavailable"]}

@@ -9,6 +9,7 @@
 """
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -18,7 +19,11 @@ sys.path.insert(0, str(ROOT))
 
 from api.search_api import SearchAPI  # noqa: E402
 
-FIS_ROOT = "/home/luke/dreambuddy"
+# 索引根必须显式且稳定：原先硬编码 "/home/luke/dreambuddy"（云端路径），
+# 本机不存在该目录 → lazy 变更检测判定「文件全删」→ 清空 files（chunks 级联删除），
+# 表现为检索忽然从有结果变成 0 命中。优先级：FIS_ROOT 环境变量 > 本期语料目录 > 仓库根。
+_CORPUS = ROOT / "corpus"
+FIS_ROOT = os.environ.get("FIS_ROOT") or (str(_CORPUS) if _CORPUS.is_dir() else str(ROOT.parent))
 
 
 def main() -> int:

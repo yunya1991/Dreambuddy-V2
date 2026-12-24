@@ -173,7 +173,8 @@ class Searcher:
         )
         args: list = [terms]
         if filters and filters.get("type"):
-            sql += " AND ftype = ANY(%s)"
+            # 子查询里 ftype 只是输出别名，WHERE 必须引用原列 f.type
+            sql += " AND f.type = ANY(%s)"
             args.append(list(filters["type"]))
         sql += ") bucketed WHERE rn <= 1000"
         with self.db.connection() as conn:

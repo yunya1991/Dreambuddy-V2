@@ -15,6 +15,7 @@ SPEC-41-文件索引系统 v0.6 §3/§4.1（P0 阶段）
 from __future__ import annotations
 
 import hashlib
+import logging
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,6 +23,8 @@ from typing import List, Optional
 
 from .db import Database
 from .scanner import FileMeta, FileScanner
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -173,6 +176,12 @@ class L1Indexer:
             except Exception as e:
                 stats.errors.append(f"{meta.path}: {e}")
         # 清理：库中存在但文件系统已删除
+        # 安全阀：扫到 0 个文件而库里原有记录，几乎必然是 root 配错（曾因硬编码云端路径
+        # 导致本机扫不到文件 → 静默清空整库 → 检索从有结果变成 0 命中），此时不动库。
+        if stats.scanned == 0 and existing:
+            logger.warning("scan 到 0 个文件（root=%s 可能配错），跳过清理以免误删索引", self.root)
+            stats.took_ms = int((time.monotonic() - t0) * 1000)
+            return stats
         stale = set(existing) - seen
         if stale:
             with self.db.connection() as conn:
