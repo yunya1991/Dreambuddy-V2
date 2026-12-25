@@ -123,6 +123,7 @@ store_m = _load("cal_store", "store.py")
 llm_labeler = _load("cal_llm", "llm_labeler.py")
 agree = _load("cal_agree", "agree.py")
 cross_asset = _load("cal_cross", "cross_asset.py")
+target_mod = _load("cal_target", "target.py")
 
 
 def _sha256_rows(rows: list[dict[str, Any]]) -> str:
@@ -640,6 +641,20 @@ def cmd_cross(args) -> int:
         f"（risk_on 上涨日占比 {baseline['risk_on']:.3f}）"
     )
 
+    # τ 标定（P0 只输出，不参与门禁）：neutral 占比必须落在 [0.20, 0.40]，否则三分类会塌。
+    target_values = [
+        float(detail[f"risk_on_{detail['primary_window']}"])
+        for detail in details
+        if detail.get(f"risk_on_{detail['primary_window']}") is not None
+    ]
+    tau = target_mod.calibrate_tau(target_values)
+    tau_stats = target_mod.tau_report(target_values, tau)
+    print(
+        f"[cross] tau={tau:.6f}｜neutral 占比 {tau_stats['neutral']:.3f}"
+        f"（约束 [0.20, 0.40]）｜桶 positive {tau_stats['positive']:.3f} / "
+        f"negative {tau_stats['negative']:.3f} / n {tau_stats['n']}"
+    )
+
     print("\n| 资产 | 语义 | 主窗口命中 | 条数 | 命中率 | 无条件基线 | 提升 |")
     print("|---|---|---|---|---|---|---|")
     labels = {"risk_on": "风险复合(含加密)", "macro": "宏观复合(股/债/金/美元,含符号归一)"}
@@ -745,6 +760,8 @@ def cmd_cross(args) -> int:
                     "end": span[1],
                     "unconditional": {key: round(value, 4) for key, value in baseline.items()},
                 },
+                "tau": tau,
+                "tau_report": tau_stats,
                 "primary_window": {
                     "distribution": dict(primary_window_count),
                     "lift_risk_on": round(primary_lift, 4),

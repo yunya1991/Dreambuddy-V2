@@ -214,26 +214,41 @@ def _anchor(dates: list[str], as_of: str) -> int | None:
     return found
 
 
+def _calendar(prices: dict[str, dict[str, float]]) -> list[str]:
+    """全局交易日历（所有标的日期的并集）。
+
+    必须用全局日历：若按每个标的各自找锚点，某标的缺当日数据时会**静默滑到相邻交易日**，
+    把「没有数据」算成「那天没涨没跌」，与 SPEC「缺失不插值」冲突。
+    """
+    return sorted({date for symbol in BASKET for date in (prices.get(symbol) or {})})
+
+
 def forward_returns(
     prices: dict[str, dict[str, float]], as_of: str
 ) -> dict[str, dict[str, float | None]]:
-    """单事件在两个窗口下的各资产收益 ``{window: {symbol: ret|None}}``。"""
+    """单事件在两个窗口下的各资产收益 ``{window: {symbol: ret|None}}``。
+
+    标的缺任一必要日期 → 该窗口该标的为 ``None``（计入缺失，不用相邻日替代）。
+    """
     result: dict[str, dict[str, float | None]] = {window: {} for window in WINDOWS}
+    dates = _calendar(prices)
+    index = _anchor(dates, as_of)
     for symbol in BASKET:
+        result["T0"][symbol] = None
+        result["T1"][symbol] = None
         series = prices.get(symbol) or {}
-        dates = sorted(series)
-        index = _anchor(dates, as_of)
         if index is None or index == 0 or index + 1 >= len(dates):
-            result["T0"][symbol] = None
-            result["T1"][symbol] = None
             continue
-        base = series[dates[index]]
-        if base <= 0:
-            result["T0"][symbol] = None
-            result["T1"][symbol] = None
-            continue
-        result["T0"][symbol] = series[dates[index]] / series[dates[index - 1]] - 1
-        result["T1"][symbol] = series[dates[index + 1]] / base - 1
+        previous, current, following = dates[index - 1], dates[index], dates[index + 1]
+        first, second, third = (
+            series.get(previous),
+            series.get(current),
+            series.get(following),
+        )
+        if first is not None and second is not None and first > 0:
+            result["T0"][symbol] = second / first - 1
+        if second is not None and third is not None and second > 0:
+            result["T1"][symbol] = third / second - 1
     return result
 
 
