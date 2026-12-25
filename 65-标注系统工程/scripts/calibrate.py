@@ -237,7 +237,14 @@ def cmd_sample(args) -> int:
 def cmd_label(args) -> int:
     rows = _read_jsonl(Path(args.input))
     print(f"[label] {len(rows)} 条 → {llm_labeler.MODEL_ID}（temp=0，贪婪解码）")
-    client = llm_labeler.LocalMlxClient()
+    backend = getattr(args, "backend", "mlx")
+    if backend == "web":
+        web_mod = _load("cal_web_qwen", "web_qwen.py")
+        client = web_mod.WebQwenClient(timeout=args.web_timeout)
+        print(f"[label] 后端=网页千问（59 域 qwen-web-channel）timeout={args.web_timeout}s")
+    else:
+        client = llm_labeler.LocalMlxClient()
+        print(f"[label] 后端=本地 MLX {llm_labeler.MODEL_ID}")
 
     def progress(done: int, total: int) -> None:
         if done % 10 == 0 or done == total:
@@ -545,6 +552,8 @@ def cmd_claims(args) -> int:
                 "claim_hit_rate": result["hit_rate"],
                 "claim_detail": result["detail"],
                 "labels": row.get("labels"),
+                # 自行分类标记：True 表示 event_type 不在固定枚举，须人工抽检通过才可进 gold
+                "event_type_novel": bool(row.get("event_type_novel")),
                 "label_source": "llm_coldstart",
                 # 训练用标签：推理链是否被市场兑现（不是方向标签）
                 "rationale_verified": result["verdict"],
@@ -600,6 +609,20 @@ def cmd_claims(args) -> int:
 
     out = Path(args.out)
     _write_jsonl(out, corpus)
+
+    # 自行分类抽检清单：模型自建类别的每条都必须人核（用户确认的准入路径）
+    novel_rows = [item for item in corpus if item.get("event_type_novel")]
+    novel_kinds: Counter = Counter(
+        (item.get("labels") or {}).get("event_type") for item in novel_rows
+    )
+    if novel_rows:
+        review = out.with_name("novel-review.jsonl")
+        _write_jsonl(review, novel_rows)
+        print(f"\n[claims] 自行分类 {len(novel_rows)} 条 → 抽检清单 {review}")
+        for kind, count in novel_kinds.most_common():
+            print(f"  {kind}: {count}")
+    else:
+        print("\n[claims] 无自行分类（全部落在固定枚举内）")
     report = out.with_name("claims.json")
     report.write_text(
         json.dumps(
@@ -612,6 +635,7 @@ def cmd_claims(args) -> int:
                 "permutation_p": round(p_value, 4) if p_value is not None else None,
                 "flat_tau": args.flat_tau,
                 "verdict_dist": dict(verdict_dist),
+                "novel_event_types": dict(novel_kinds),
                 "by_expect": {k: {"hit": v[0], "n": v[1]} for k, v in by_expect.items()},
                 "by_asset": {k: {"hit": v[0], "n": v[1]} for k, v in by_asset.items()},
                 "verdict": verdict,
@@ -1105,9 +1129,16 @@ def main() -> int:
     sample.add_argument("--db", default=str(CALIB / "calib.db"))
     sample.set_defaults(func=cmd_sample)
 
-    label = sub.add_parser("label", help="本地 MLX 标注抽样集")
+    label = sub.add_parser("label", help="标注抽样集（本地 MLX 或网页千问）")
     label.add_argument("--input", default=str(CALIB / "sample-100.jsonl"))
     label.add_argument("--out", default=str(CALIB / "llm-100.jsonl"))
+    label.add_argument(
+        "--backend",
+        choices=("mlx", "web"),
+        default="mlx",
+        help="mlx=本地 4B（快、弱，仅调试）；web=网页千问（慢、强，产出训练语料必须用它）",
+    )
+    label.add_argument("--web-timeout", type=int, default=150, help="网页千问单条超时（秒）")
     label.set_defaults(func=cmd_label)
 
     verify = sub.add_parser("verify", help="用真实 24h 收益校验 LLM 方向判断（无需人工）")

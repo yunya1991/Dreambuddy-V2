@@ -47,11 +47,20 @@ def test_parse_with_leading_prose(llm_labeler_mod):
 
 
 def test_parse_rejects_illegal_value(llm_labeler_mod):
-    bad = {**GOOD, "event_type": "rate_decision"}
+    """direction/importance 仍严格；event_type 允许自行分类（见 test_claims.py）。"""
+    bad = {**GOOD, "direction": "maybe"}
     parsed = llm_labeler_mod.parse_label_json(json.dumps(bad, ensure_ascii=False))
 
     assert parsed["ok"] is False
     assert "非法" in parsed["reason"]
+
+
+def test_parse_accepts_novel_event_type(llm_labeler_mod):
+    raw = {**GOOD, "event_type": "rate_decision"}
+    parsed = llm_labeler_mod.parse_label_json(json.dumps(raw, ensure_ascii=False))
+
+    assert parsed["ok"] is True
+    assert parsed["event_type_novel"] is True
 
 
 def test_parse_rejects_missing_label(llm_labeler_mod):

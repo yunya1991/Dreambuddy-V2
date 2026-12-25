@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Callable
 
 MODEL_ID = "mlx-community/Qwen3.5-4B-MLX-4bit"
@@ -37,6 +38,8 @@ CLAIM_ASSETS = ("SPY", "QQQ", "IWM", "HYG", "TLT", "GLD", "UUP", "USO", "BTC-USD
 EXPECTS = ("up", "down", "flat")
 #: 单条事件最多几条断言：多了模型会凑数，且验证成本上升
 MAX_CLAIMS = 6
+#: 自行分类的命名规范：英文小写蛇形，2-24 字符（不接受中文/空格，便于后续归并与契约扩展）
+_NOVEL_EVENT_TYPE = re.compile(r"^[a-z][a-z0-9_]{1,23}$")
 
 SYSTEM = (
     "你是金融事件标注专家。只输出一个 JSON 对象，不要解释、不要 Markdown 围栏、不要多余文字，"
@@ -68,16 +71,19 @@ RULES = """第一步 裁决影响：这条新闻是否会改变风险资产（cr
      c) 判不准的一律按 b) 处理（宁少不乱）。
    - 只写你有机制依据的资产；无依据的资产不要列（宁缺勿凑）
 第五步 三标签按规则判定：
-1. event_type ∈ [monetary_policy, macro_data, fiscal_policy, unknown]
+1. event_type ∈ [monetary_policy, macro_data, fiscal_policy, unknown] 或**自行分类**：
    - 按「主体 + 工具」判：央行用利率/准备金 → monetary_policy；财政部/税/预算/赤字 → fiscal_policy；
      就业/CPI/GDP 等统计 → macro_data；
    - 说话人不等于主体（财政部长评论降息 → monetary_policy）；
-   - 链上协议（MakerDAO/Spark/D3M/DAI）的「债务上限」→ unknown；
-   - 交易所营销文案（加息补贴/空投活动）→ unknown；
-   - 加密项目上线、企业产品等 → unknown。
+   - 上述三类都不贴切时，**允许你自行分类**，给出蛇形命名的新类别（如 security_incident、
+     tech_risk、exchange_event、regulatory_enforcement、protocol_upgrade），并置 event_type_novel=true；
+     命名用英文小写+下划线，2-24 字符，不要用中文或空格；
+   - unknown 只用于「与市场定价无关」的真噪音（纯营销文案、纯社交话题、纯人事变动），
+     不再作为「我归不了类」的兜底；判不准时必须自行分类而不是丢 unknown。
 2. direction ∈ [positive, negative, neutral]：该事件对 crypto 的**预期**方向。
 3. importance ∈ [1,2,3,4,5]（有序）：先判范围再判强度。
-   5=全球定价锚；4=多资产类显著；3=单资产类显著；2=局部/单一标的；1=噪音级。拿不准取较低档。"""
+   5=全球定价锚；4=多资产类显著；3=单资产类显著；2=局部/单一标的；1=噪音级。拿不准取较低档。
+自行分类的类别会被人工抽检，请按你能解释清楚的标准命名，并在 rationale.event_type 里写明归类依据。"""
 
 
 def build_user_prompt(text: str, context: dict[str, Any] | None = None) -> str:
@@ -180,6 +186,7 @@ def parse_label_json(raw: str) -> dict[str, Any]:
         return {"ok": False, "reason": reason}
 
     labels: dict[str, str] = {}
+    event_type_novel = False
     for name, allowed in ALLOWED.items():
         value = payload.get(name)
         if value is None:
@@ -189,6 +196,14 @@ def parse_label_json(raw: str) -> dict[str, Any]:
             text = text.replace("档", "").replace("级", "").strip()
             if text.endswith(".0"):
                 text = text[:-2]
+        if name == "event_type" and text not in allowed:
+            # 允许模型自行分类（用户 2026-12-25 确认）：合法蛇形命名即接受并标记 novel，
+            # 供后续人工抽检；非法命名（中文/空格/超长）仍判失败。
+            if not _NOVEL_EVENT_TYPE.match(text):
+                return {"ok": False, "reason": f"event_type 命名非法: {text}"}
+            labels[name] = text
+            event_type_novel = True
+            continue
         if text not in allowed:
             return {"ok": False, "reason": f"{name} 取值非法: {text}"}
         labels[name] = text
@@ -215,6 +230,8 @@ def parse_label_json(raw: str) -> dict[str, Any]:
     return {
         "ok": True,
         "labels": labels,
+        # 自行分类标记：True 表示 event_type 不在固定枚举内，需人工抽检后才可进 gold
+        "event_type_novel": event_type_novel,
         "impact": _normalize_impact(payload),
         "reasoning": reasoning,
         "claims": _normalize_claims(payload),
@@ -307,6 +324,7 @@ def label_many(
                 {
                     "task_id": row.get("task_id"),
                     "labels": parsed["labels"],
+                    "event_type_novel": parsed.get("event_type_novel", False),
                     "impact": parsed["impact"],
                     "reasoning": parsed["reasoning"],
                     "claims": parsed.get("claims") or [],

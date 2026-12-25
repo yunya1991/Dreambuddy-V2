@@ -122,4 +122,41 @@ def test_prompt_dispatches_macro_vs_single_asset():
     prompt = labeler.build_user_prompt("量子计算威胁比特币安全", {"as_of": "2026-01-05"})
     assert "宏观型" in prompt and "单类别型" in prompt
     assert "量子计算威胁比特币" in prompt
-    assert "不要**硬套宏观资产" in prompt or "不要硬套宏观资产" in prompt
+    assert "不要硬套宏观资产" in prompt
+
+
+# ---------------------------------------------------------------- 自行分类（unknown 放开）
+
+
+def _payload(event_type: str) -> str:
+    return (
+        f'{{"event_type":"{event_type}","direction":"negative","importance":3,'
+        '"impact":{"has_impact":true,"scope":"single_asset","channel":"technicals","horizon":"days"},'
+        '"reasoning":"量子计算进展 → 加密资产安全性担忧 → BTC 承压 → 数日",'
+        '"claims":[{"asset":"BTC-USD","expect":"down","mechanism":"安全性折价","horizon":"days"}],'
+        '"rationale":{"event_type":"技术风险类"},"confidence":{"event_type":0.8}}'
+    )
+
+
+def test_novel_event_type_is_accepted_and_flagged():
+    parsed = labeler.parse_label_json(_payload("tech_risk"))
+    assert parsed["ok"] is True
+    assert parsed["labels"]["event_type"] == "tech_risk"
+    assert parsed["event_type_novel"] is True
+
+
+def test_known_event_type_is_not_flagged_novel():
+    parsed = labeler.parse_label_json(_payload("monetary_policy"))
+    assert parsed["ok"] is True
+    assert parsed["event_type_novel"] is False
+
+
+def test_illegal_event_type_name_is_rejected():
+    for bad in ("技术风险", "Tech Risk", "TECH_RISK", "a" * 30):
+        assert labeler.parse_label_json(_payload(bad))["ok"] is False, bad
+
+
+def test_unknown_still_allowed_for_true_noise():
+    parsed = labeler.parse_label_json(_payload("unknown"))
+    assert parsed["ok"] is True
+    assert parsed["event_type_novel"] is False
