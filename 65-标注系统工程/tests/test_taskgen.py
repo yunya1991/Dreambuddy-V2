@@ -411,3 +411,63 @@ def test_gen_guard_refuses_mixed_append_without_force(cli_mod):
 def test_gen_guard_force_appends(cli_mod):
     action, _ = cli_mod._write_decision(same_version=1500, other_version=0, force=True)
     assert action == "write"
+
+
+# ---------------------------------------------------------------- 增量生成（持续 loop）
+
+
+def _events_file(tmp_path, count):
+    rows = [
+        _rec(f"事件{i}", "monetary_policy", "2024-01-01T00:00:00", "crypto_l1l2", f"e{i}")
+        for i in range(count)
+    ]
+    path = tmp_path / "events.jsonl"
+    path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
+    return path
+
+
+def test_incremental_skips_existing_items(taskgen_mod, sampler_mod, tmp_path, schema_guard_mod):
+    """事件级去重：库里已有的 item_id 不得再建任务（tasks 无唯一约束，靠调用方传入）。"""
+    schema, _ = schema_guard_mod.load_label_schema()
+    events = sampler_mod.aggregate(_events_file(tmp_path, 3))
+
+    result = taskgen_mod.build_tasks(
+        events,
+        schema,
+        quota_total=10,
+        today="20261226",
+        min_per_value=1,
+        skip_item_ids={"e0", "e1"},
+    )
+    assert result["blocked"] is False
+    assert [task["item"]["item_id"] for task in result["tasks"]] == ["e2"]
+    assert result["skipped_existing"] == 2
+
+
+def test_incremental_empty_is_not_blocked(taskgen_mod, sampler_mod, tmp_path, schema_guard_mod):
+    """全部事件都已建任务属正常空跑：不造任务，但也不能判门禁失败。"""
+    schema, _ = schema_guard_mod.load_label_schema()
+    events = sampler_mod.aggregate(_events_file(tmp_path, 1))
+
+    result = taskgen_mod.build_tasks(
+        events, schema, quota_total=10, today="20261226", min_per_value=1, skip_item_ids={"e0"}
+    )
+    assert result["blocked"] is False
+    assert result["tasks"] == []
+    assert result["skipped_existing"] == 1
+
+
+def test_incremental_task_index_start_continues_numbering(
+    taskgen_mod, sampler_mod, tmp_path, schema_guard_mod
+):
+    """同日二次增量必须续号，否则 task_id 与已有任务撞主键而整批丢失。"""
+    schema, _ = schema_guard_mod.load_label_schema()
+    events = sampler_mod.aggregate(_events_file(tmp_path, 2))
+
+    result = taskgen_mod.build_tasks(
+        events, schema, quota_total=2, today="20261226", min_per_value=1, task_index_start=7
+    )
+    assert [task["task_id"] for task in result["tasks"]] == [
+        "T-20261226-000007",
+        "T-20261226-000008",
+    ]

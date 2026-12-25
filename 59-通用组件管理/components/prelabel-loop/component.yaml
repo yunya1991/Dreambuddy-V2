@@ -1,0 +1,59 @@
+name: prelabel-loop
+display_name: 持续预标注守护
+version: 0.1.0
+family: prelabel-loop
+lifecycle: alpha
+summary: 夜间无人值守把 65 标注任务持续预标完：增量建任务（只标库里没有的事件）→ 导出待标 → 千问网页逐条标注并逐条回填 → 跨轮串写/主体错位质量门 → 当日配额记账；LaunchAgent 每日 01:00 唤醒、单次最长 8 小时、日配额 80 条。
+skill_dir: skill
+entrypoints:
+  - scripts/prelabel_loop.py
+kernel_deps: []
+output_contract: prelabel-loop.v1
+products:
+  - runtime/state.json
+  - runtime/LEDGER.jsonl
+  - runtime/blocked.json
+  - runtime/review_queue.jsonl
+  - runtime/results/labeled-<day>.jsonl
+tests:
+  dir: tests
+  entry: python3 -m unittest discover -s tests -v
+actions:
+  - name: run
+    description: "定时唤醒主循环：增量建任务 → 导出 → 千问标一条回填一条 → 质量门 → 记账"
+    when_to_use: "LaunchAgent 每日 01:00 唤醒；或手动补标一批积压任务"
+    not_for: "不要与人工开标、qwen-train-loop 同时抢同一浏览器页面；不要用来改 65 的口径与库结构"
+    script: scripts/prelabel_loop.py
+    args: ["run"]
+    safety: write
+    output: text
+    mcp: {expose: false}
+    params:
+      - {name: max_runtime_min, flag: "--max-runtime-min", type: integer, default: 480, description: 单次运行最长分钟数}
+      - {name: batch_size, flag: "--batch-size", type: integer, default: 5, description: 每批标注条数}
+      - {name: daily_quota, flag: "--daily-quota", type: integer, default: 80, description: 每日标注条数上限}
+      - {name: idle_sleep, flag: "--idle-sleep", type: integer, default: 1800, description: 无新事件时休眠秒数}
+      - {name: dry_run, flag: "--dry-run", type: boolean, default: false, description: 只走流程不调 65 CLI}
+  - name: once
+    description: "手动跑一轮（调试链路）：建任务 → 导出 → 标注 → 质量门 → 记账"
+    when_to_use: "验证链路是否通、或只补标 1-2 条"
+    not_for: "不要用它替代夜间主循环做大批量积压"
+    script: scripts/prelabel_loop.py
+    args: ["once"]
+    safety: write
+    output: json
+    mcp: {expose: false}
+    params:
+      - {name: limit, flag: "--limit", type: integer, default: 1, description: 本轮标注条数}
+      - {name: force, flag: "--force", type: boolean, default: false, description: 忽略 STOP 哨兵}
+      - {name: dry_run, flag: "--dry-run", type: boolean, default: false, description: 不调 65 CLI}
+  - name: status
+    description: "查看当日配额、最近台账、黑名单、待复核队列、STOP 与锁"
+    when_to_use: "排查昨夜是否在跑、标了多少、被质量门拦了多少"
+    not_for: "只读查询，不要用它改状态"
+    script: scripts/prelabel_loop.py
+    args: ["status"]
+    safety: read
+    output: json
+    mcp: {expose: false}
+    params: []

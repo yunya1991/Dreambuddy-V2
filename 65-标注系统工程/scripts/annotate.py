@@ -119,15 +119,29 @@ def cmd_gen(args) -> int:
 
     # 写入守卫前置：幂等命中时不做聚合与抽样（全量聚合约 14s，白跑没意义）
     store_mod, store = _open(Path(args.db))
-    same_version = store.count_tasks(
-        schema_id=schema["schema_id"], schema_version=schema["schema_version"]
-    )
-    other_version = store.count_tasks(schema_id=schema["schema_id"]) - same_version
-    action, message = _write_decision(same_version, other_version, args.force)
-    print(message, file=sys.stderr if action == "skip" else sys.stdout)
-    if action == "skip":
-        store.close()
-        return 0
+    skip_item_ids: set[str] | None = None
+    index_start = 1
+    floor: int | None = None
+    if args.incremental:
+        # 增量模式（持续预标注 loop 用）：本来就要求同日多次追加，幂等守卫不适用；
+        # 每天新增事件数远低于取值级下限，quota 即上限，不再套 1500 条批次的 floor
+        skip_item_ids = store.existing_item_ids(schema_id=schema["schema_id"])
+        index_start = store.next_task_index(args.today)
+        floor = 0
+        print(
+            f"[gen] 增量模式：已建任务覆盖 {len(skip_item_ids)} 个事件，"
+            f"本次序号从 {index_start:06d} 起，配额 {args.quota}"
+        )
+    else:
+        same_version = store.count_tasks(
+            schema_id=schema["schema_id"], schema_version=schema["schema_version"]
+        )
+        other_version = store.count_tasks(schema_id=schema["schema_id"]) - same_version
+        action, message = _write_decision(same_version, other_version, args.force)
+        print(message, file=sys.stderr if action == "skip" else sys.stdout)
+        if action == "skip":
+            store.close()
+            return 0
 
     events = sampler.aggregate()
     train = sampler.filter_split(events, "train")
@@ -151,6 +165,9 @@ def cmd_gen(args) -> int:
         body_strata=args.body_strata,
         tau_hi=args.tau_hi,
         frames=_load_frames(args.frames_dir),
+        min_per_value=floor,
+        skip_item_ids=skip_item_ids,
+        task_index_start=index_start,
     )
     if result["blocked"]:
         print("[gen] 门禁未过，不生成任务：", file=sys.stderr)
@@ -169,6 +186,8 @@ def cmd_gen(args) -> int:
     print(f"[gen] 写入任务 {len(result['tasks'])} 条  shortfall={result['shortfall']}")
     print(f"[gen] 配额分配: {result['allocation']}")
     print(f"[gen] train 池: {result['pool']}")
+    if skip_item_ids is not None:
+        print(f"[gen] 增量去重: 已跳过 {result.get('skipped_existing', 0)} 条已建任务事件")
     store.close()
     return 0
 
@@ -343,14 +362,23 @@ def cmd_export_llm_input(args) -> int:
     tasks = [
         task for task in store.list_tasks(limit=100000) if task["status"] in {"pending", "assigned"}
     ]
+    skipped_prelabeled = 0
+    if args.skip_prelabeled:
+        done = store.prelabeled_task_ids()
+        before = len(tasks)
+        tasks = [task for task in tasks if task["task_id"] not in done]
+        skipped_prelabeled = before - len(tasks)
     tasks.sort(key=lambda task: task["task_id"])
     if not tasks:
         print("[export-llm-input] 没有待标任务", file=sys.stderr)
         store.close()
         return 2
     want = max(1, min(args.n, len(tasks)))
-    step = len(tasks) / want
-    picked = [tasks[min(int(index * step), len(tasks) - 1)] for index in range(want)]
+    if args.order == "oldest":
+        picked = tasks[:want]
+    else:
+        step = len(tasks) / want
+        picked = [tasks[min(int(index * step), len(tasks) - 1)] for index in range(want)]
     rows = []
     for task in picked:
         item = task.get("item") or {}
@@ -368,7 +396,11 @@ def cmd_export_llm_input(args) -> int:
         "\n".join(json.dumps(row, ensure_ascii=False) for row in rows) + "\n", encoding="utf-8"
     )
     store.close()
-    print(f"[export-llm-input] 从 {len(tasks)} 条待标任务等距抽 {len(rows)} 条 → {out}")
+    note = f"（跳过已预标 {skipped_prelabeled} 条）" if args.skip_prelabeled else ""
+    order_text = "最旧优先" if args.order == "oldest" else "等距"
+    print(
+        f"[export-llm-input] 从 {len(tasks)} 条待标任务{order_text}抽 {len(rows)} 条{note} → {out}"
+    )
     return 0
 
 
@@ -490,6 +522,15 @@ def main() -> int:
     )
     exp_llm.add_argument("--out", required=True, help="输出 jsonl 路径")
     exp_llm.add_argument("--n", type=int, default=20, help="抽多少条（默认 20）")
+    exp_llm.add_argument(
+        "--skip-prelabeled", action="store_true", help="跳过已有机器预标的任务（持续 loop 必开）"
+    )
+    exp_llm.add_argument(
+        "--order",
+        choices=("equidistant", "oldest"),
+        default="equidistant",
+        help="抽样顺序：等距（基准集）或最旧优先（持续 loop 用，按 task_id 递增）",
+    )
     exp_llm.set_defaults(func=cmd_export_llm_input)
 
     ext = sub.add_parser("enum", help="扩展枚举治理：seed / list / approve / reject")
@@ -502,6 +543,11 @@ def main() -> int:
     gen.add_argument("--quota", type=int, default=1500)
     gen.add_argument("--today", default="20261224")
     gen.add_argument("--force", action="store_true")
+    gen.add_argument(
+        "--incremental",
+        action="store_true",
+        help="增量模式：只给库里没有的事件建任务（事件级去重，同日可多次追加）",
+    )
     gen.add_argument("--strata", default=None, help='分层配额，如 "hit:900,rest:600"')
     gen.add_argument("--body-strata", action="store_true", help="层内优先有正文的事件")
     gen.add_argument("--tau-hi", type=float, default=None, help="覆盖 R1 门控阈值")

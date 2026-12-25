@@ -168,22 +168,43 @@ def build_tasks(
     body_strata: bool = False,
     tau_hi: float | None = None,
     frames: dict[str, str] | None = None,
+    skip_item_ids: Iterable[str] | None = None,
+    task_index_start: int = 1,
 ) -> dict[str, Any]:
     """生成事件级标注任务。
 
     返回 {tasks, blocked, reasons, shortfall, allocation, pool[, strata_allocation, hit_ratio]}。
     blocked=True 时 tasks 必须为空——不允许"先造数据再补配额"。
     ``strata`` 非空时按 {"hit": n, "rest": m} 精确分配，事件类型下限门禁仍生效。
+    ``skip_item_ids`` 给出时先做事件级去重（增量模式：库里已有的 item_id 不再建任务），
+    去重后无新增事件属正常空跑，不判 blocked。
     """
     gate = schema["quality_gate"]
     floor = int(gate["min_samples_per_value"] if min_per_value is None else min_per_value)
     threshold = tau_hi if tau_hi is not None else default_tau_hi()
 
     train_events = [e for e in events if _split_of(e, boundary) == "train"]
+    skipped = {str(item) for item in (skip_item_ids or ())}
+    excluded = 0
+    if skipped:
+        kept = [e for e in train_events if str(e.main_event_id) not in skipped]
+        excluded = len(train_events) - len(kept)
+        train_events = kept
     pool = dict(Counter(event.event_type for event in train_events))
 
     reasons: list[str] = []
     if not pool:
+        if skipped:
+            # 增量模式的正常空跑：库里已覆盖全部事件，不造任务也不是门禁失败
+            return {
+                "tasks": [],
+                "blocked": False,
+                "reasons": [f"新增事件为 0（已排除 {excluded} 条已建任务）"],
+                "shortfall": 0,
+                "allocation": {},
+                "pool": {},
+                "skipped_existing": excluded,
+            }
         return _blocked(["train 池为空，无法生成任务"], quota_total, {}, {})
 
     shortage = {et: n for et, n in pool.items() if n < floor}
@@ -240,7 +261,7 @@ def build_tasks(
 
     created_at = f"{today[:4]}-{today[4:6]}-{today[6:8]}T00:00:00+08:00"
     tasks: list[dict[str, Any]] = []
-    for index, event in enumerate(chosen, start=1):
+    for index, event in enumerate(chosen, start=task_index_start):
         body = getattr(event, "body_available", None)
         tasks.append(
             {
@@ -287,6 +308,7 @@ def build_tasks(
         "pool": pool,
         "hit_ratio": hit_ratio,
         "tau_hi": threshold,
+        "skipped_existing": excluded,
     }
     if strata is not None:
         result["strata_allocation"] = strata_allocation

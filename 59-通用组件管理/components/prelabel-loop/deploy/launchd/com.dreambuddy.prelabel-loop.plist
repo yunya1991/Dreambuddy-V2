@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.dreambuddy.prelabel-loop</string>
+
+    <!-- 每日 01:00 唤醒，单次最长 8 小时（480 分钟）后自行退出；
+         日配额 80 条 / 每批 5 条；与 qwen-train-loop、人工开标共用浏览器页面，
+         抢不到网页会话锁就退避重试，绝不并行抢页面。 -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/opt/anaconda3/bin/python3</string>
+        <string>-u</string>
+        <string>/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/59-通用组件管理/components/prelabel-loop/skill/scripts/prelabel_loop.py</string>
+        <string>run</string>
+        <string>--max-runtime-min</string>
+        <string>480</string>
+        <string>--daily-quota</string>
+        <string>80</string>
+        <string>--batch-size</string>
+        <string>5</string>
+    </array>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>1</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <false/>
+
+    <key>KeepAlive</key>
+    <false/>
+
+    <key>StandardOutPath</key>
+    <string>/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/59-通用组件管理/components/prelabel-loop/logs/prelabel-loop.out.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/59-通用组件管理/components/prelabel-loop/logs/prelabel-loop.err.log</string>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2</string>
+
+    <key>ProcessType</key>
+    <string>Background</string>
+
+    <key>Nice</key>
+    <integer>10</integer>
+</dict>
+</plist>

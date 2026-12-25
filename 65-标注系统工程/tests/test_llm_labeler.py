@@ -133,6 +133,41 @@ def test_label_many_records_failure_without_aborting(llm_labeler_mod):
     assert len(result["failures"]) == 2
 
 
+def test_label_many_breaks_on_duplicate_answer(llm_labeler_mod):
+    """串写熔断：两条不同事件拿到字字相同的推理链，说明第二题实际回答了上一题。"""
+    payload = json.dumps(
+        {**GOOD, "reasoning": "美联储降息 → 实际利率下行 → 风险资产估值抬升 → 1-3 日"},
+        ensure_ascii=False,
+    )
+    client = lambda system, user: payload  # noqa: E731 — 模拟网页千问重复吐同一答案
+    rows = [{"task_id": "T-1", "text": "美联储降息"}, {"task_id": "T-2", "text": "财政部发债"}]
+
+    result = llm_labeler_mod.label_many(client, rows)
+
+    assert result["n_ok"] == 1 and result["n_fail"] == 1
+    assert "duplicate_answer" in result["failures"][0]["reason"]
+    assert [row["task_id"] for row in result["rows"]] == ["T-1"], "重复答案不得落盘/回填"
+
+
+def test_label_many_allows_same_labels_with_different_reasoning(llm_labeler_mod):
+    """同标签不同推理是真答案：不能因为标签相同就误杀。"""
+
+    def _client(system, user):
+        subject = "财政部" if "事件标题：财政部发债" in user else "美联储"
+        return json.dumps(
+            {
+                **GOOD,
+                "reasoning": f"{subject}出手 → 流动性预期变化 → 风险资产重定价 → 1-3 日",
+            },
+            ensure_ascii=False,
+        )
+
+    rows = [{"task_id": "T-1", "text": "美联储降息"}, {"task_id": "T-2", "text": "财政部发债"}]
+    result = llm_labeler_mod.label_many(_client, rows)
+
+    assert result["n_ok"] == 2 and result["n_fail"] == 0
+
+
 def test_label_one_retries_with_correction_hint(llm_labeler_mod):
     """首次回自然语言、重试时带纠错提示才回 JSON —— 网页千问的主要失败模式。"""
     calls: list[str] = []

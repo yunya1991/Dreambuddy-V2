@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 
 import pytest
@@ -399,6 +400,59 @@ def test_record_id_stays_unique_after_delete(store_mod, tmp_path):
         reason="清理串写预标后仍要能继续写入",
     )
     assert store_mod.Store._next_record_id(store._conn, "20261225") == "R-20261225-000004"
+    store.close()
+
+
+def test_export_llm_input_uses_this_db_task_ids(store_mod, cli_mod, tmp_path):
+    """预标输入必须来自本库任务：task_id 错了 import-llm 会整批跳过。"""
+    from types import SimpleNamespace
+
+    db = tmp_path / "annotation.db"
+    store = store_mod.Store(str(db))
+    for index in range(1, 5):
+        store.create_task(_sample_task(task_id=f"T-20261224-{index:06d}"))
+    store.close()
+
+    out = tmp_path / "llm-input.jsonl"
+    assert (
+        cli_mod.cmd_export_llm_input(
+            SimpleNamespace(
+                db=str(db), out=str(out), n=2, skip_prelabeled=False, order="equidistant"
+            )
+        )
+        == 0
+    )
+    rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines() if line]
+    assert len(rows) == 2
+    assert {row["task_id"] for row in rows} <= {f"T-20261224-{index:06d}" for index in range(1, 5)}
+    assert all(row["text"] == "MakerDAO发布新提议" for row in rows)
+    assert all("context" in row for row in rows)
+
+
+def test_incremental_helpers_for_daily_loop(store_mod, tmp_path):
+    """持续预标注 loop 的三个事实来源：已建 item_id / 当天续号 / 已预标任务。"""
+    store = _new(store_mod, tmp_path)
+    store.create_task(_sample_task(task_id="T-20261225-000001"))
+    store.create_task(
+        _sample_task(task_id="T-20261225-000007", item={**_sample_task()["item"], "item_id": "e9"})
+    )
+    assert store.existing_item_ids(schema_id="news_event_v1") == {"311248", "e9"}
+    assert store.existing_item_ids(schema_id="other_schema") == set()
+    assert store.next_task_index("20261225") == 8, "同日增量必须续号，否则撞主键"
+    assert store.next_task_index("20261226") == 1, "新的一天从 000001 起"
+
+    store.add_record(
+        {
+            "record_id": "R-20261225-000001",
+            "task_id": "T-20261225-000001",
+            "annotator": "LLM",
+            "labels": {"event_type": "monetary_policy"},
+            "confidence": 0.8,
+            "elapsed_ms": 10,
+            "label_source": "llm_coldstart",
+        }
+    )
+    assert store.prelabeled_task_ids() == {"T-20261225-000001"}
     store.close()
 
 

@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import Any, Callable
@@ -424,6 +425,9 @@ def label_many(
     """
     results: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []
+    # 串写熔断：网页千问偶发把上一题的答案再吐一次（同 labels+impact+reasoning）。
+    # 不同事件的合理答案不会字字相同，命中即判本次作废，绝不入库污染人工裁决队列。
+    seen: dict[str, str] = {}
     for index, row in enumerate(rows, start=1):
         parsed = label_one(client, str(row.get("text") or ""), row.get("context"), compact=compact)
         if parsed["ok"]:
@@ -443,9 +447,31 @@ def label_many(
                 "confidence": parsed["confidence"],
                 "label_source": "llm_coldstart",
             }
-            results.append(item)
-            if on_row:
-                on_row(item)
+            fingerprint = ""
+            if str(item["reasoning"]).strip():
+                # 只在有推理链时判重：不同事件的四段推理链必然含不同主体，
+                # 字字相同即串写；推理链缺失时该形状不具区分度，不判。
+                fingerprint = hashlib.sha1(
+                    json.dumps(
+                        [item["labels"], item["impact"], item["reasoning"]],
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ).encode("utf-8")
+                ).hexdigest()
+            owner = seen.get(fingerprint) if fingerprint else None
+            if owner:
+                failures.append(
+                    {
+                        "task_id": row.get("task_id"),
+                        "reason": f"duplicate_answer：与 {owner} 的标签+推理完全一致（疑似串写）",
+                        "raw": None,
+                    }
+                )
+            else:
+                seen[fingerprint] = str(row.get("task_id"))
+                results.append(item)
+                if on_row:
+                    on_row(item)
         else:
             failures.append(
                 {

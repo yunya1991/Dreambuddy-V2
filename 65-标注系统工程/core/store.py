@@ -311,6 +311,48 @@ class Store:
             sql += " WHERE " + " AND ".join(clauses)
         return int(self._conn.execute(sql, params).fetchone()["c"])
 
+    def existing_item_ids(self, schema_id: str | None = None) -> set[str]:
+        """已建任务覆盖的 item_id 集合，供增量生成做事件级去重。
+
+        tasks 表没有 (schema_id, item_id) 唯一约束，只能回读 item_json 判断；
+        这里解析 JSON 而不依赖 SQLite JSON1 编译选项（不同机器不一定带）。
+        """
+        sql = "SELECT item_json FROM tasks"
+        params: list[Any] = []
+        if schema_id:
+            sql += " WHERE schema_id = ?"
+            params.append(schema_id)
+        ids: set[str] = set()
+        for row in self._conn.execute(sql, params):
+            try:
+                item = json.loads(row["item_json"] or "{}")
+            except ValueError:
+                continue
+            item_id = item.get("item_id")
+            if item_id:
+                ids.add(str(item_id))
+        return ids
+
+    def next_task_index(self, today: str) -> int:
+        """当天下一个可用序号（T-YYYYMMDD-000001 起），避免同日增量撞 task_id 主键。"""
+        row = self._conn.execute(
+            "SELECT task_id FROM tasks WHERE task_id LIKE ? ORDER BY task_id DESC LIMIT 1",
+            (f"T-{today}-%",),
+        ).fetchone()
+        if row is None:
+            return 1
+        try:
+            return int(str(row["task_id"]).rsplit("-", 1)[1]) + 1
+        except (IndexError, ValueError):
+            return 1
+
+    def prelabeled_task_ids(self, label_source: str = "llm_coldstart") -> set[str]:
+        """已有机器预标的 task_id 集合（增量标注要跳过，避免重复烧 4 分钟/条）。"""
+        rows = self._conn.execute(
+            "SELECT DISTINCT task_id FROM records WHERE label_source = ?", (label_source,)
+        ).fetchall()
+        return {str(row["task_id"]) for row in rows}
+
     def update_status(self, task_id: str, new_status: str, actor: str = "system") -> None:
         row = self._conn.execute(
             "SELECT status FROM tasks WHERE task_id = ?", (task_id,)

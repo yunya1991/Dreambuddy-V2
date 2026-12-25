@@ -73,6 +73,7 @@
 <!-- GEN:COMPONENT-REGISTRY:BEGIN -->
 | 组件 | 目录 | 版本 | 生命周期 | 分发变体 | 入口 |
 |---|---|---|---|---|---|
+| 书籍蒸馏管线 `book-distiller` | components/book-distiller/ | v0.1.0 | active | — | 1 个 |
 | 认知管家 CogSteward `cogsteward` | components/cogsteward/ | v0.7.1 | active | — | 3 个 |
 | 19-DAL 数据访问（内部） `dal-data` | components/dal-data/ | v0.1.0 | active | — | 1 个 |
 | 事件上下文（官方源·五层装配） `event-context` | components/event-context/ | v1.0.2 | active | — | 3 个 |
@@ -80,6 +81,9 @@
 | 市场事实日报 `market-facts-daily` | components/market-facts-daily/ | v1.0.4 | active | — | 1 个 |
 | 手机预约助手 Mobile Reservation Assist `mobile-reservation-assist` | components/mobile-reservation-assist/ | v0.20.0 | draft | — | 1 个 |
 | 新闻监控（云端） `news-monitor` | components/news-monitor/ | v0.2.0 | beta | — | 1 个 |
+| 持续预标注守护 `prelabel-loop` | components/prelabel-loop/ | v0.1.0 | alpha | runtime/state.json、runtime/LEDGER.jsonl、runtime/blocked.json、runtime/review_queue.jsonl、runtime/results/labeled-<day>.jsonl | 1 个 |
+| 千问训练闭环 `qwen-train-loop` | components/qwen-train-loop/ | v0.1.0 | alpha | runtime/state.json、runtime/LEDGER.jsonl、runtime/runs/<run_id>/summary.json、runtime/candidates/<variant_id>/ | 1 个 |
+| 千问网页端对话通道 `qwen-web-channel` | components/qwen-web-channel/ | v0.1.0 | alpha | — | 1 个 |
 | 反思进化（候选/评审/缺口） `research-reflect` | components/research-reflect/ | v0.1.0 | active | — | 1 个 |
 | 预约助手 Reservation Assist `reservation-assist` | components/reservation-assist/ | v0.11.2 | draft | — | 1 个 |
 | 研究博客发布 `site-blog` | components/site-blog/ | v1.0.0 | draft | — | 1 个 |
