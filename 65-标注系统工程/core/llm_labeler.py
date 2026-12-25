@@ -55,14 +55,17 @@ RULES = """第一步 裁决影响：这条新闻是否会改变风险资产（cr
    「主体+工具 → 中间变量 → 受影响资产类别 → 时滞」
    例：美联储降息50bp → 无风险利率下行、贴现率下降 → crypto 等高 beta 风险资产估值抬升 → 1-4 小时先反应
    禁止空话（如「市场情绪良好」「影响较大」），每一段都要能复核。
-第四步 给可验证断言 claims（1-6 条，推理链的「谁受益/谁受损」必须落成可检验的条目）：
+第四步 先判「作用对象」，再给可验证断言 claims（1-6 条，推理链的「谁受益/谁受损」必须落成可检验条目）：
    - asset 只能取：SPY/QQQ/IWM/HYG/TLT/GLD/UUP/USO/BTC-USD/ETH-USD
    - expect ∈ [up, down, flat]：该资产在事件窗口内的**方向**（不是幅度）
    - mechanism：一句话说明传导机制（如「实际利率上行压低久期资产」）
    - horizon ∈ [minutes, hours, days]
-   - **宏观事件必须写宏观资产**：若 channel ∈ [liquidity, risk_appetite] 或事件主体为央行/统计/财政，
-     至少 2 条断言要落在 TLT/UUP/SPY/QQQ/GLD 上（不许只写 crypto 了事）；
-     只在单链上协议、单一加密项目这类 single_asset 事件里，才允许只写 BTC-USD/ETH-USD。
+   - 作用对象分派（决定必须写哪类资产）：
+     a) 宏观型：主体是央行/统计口径/财政（加息降息、非农、CPI、FOMC、财政赤字等）→
+        至少 2 条断言必须落在宏观资产 TLT/UUP/SPY/QQQ/GLD 上（这类信息天然跨资产）；
+     b) 单类别型：只作用于某一资产类别（如「量子计算威胁比特币」「加密交易所被黑」
+        「某条链的协议漏洞」）→ 只写该类别的资产（BTC-USD/ETH-USD），不要硬套宏观资产；
+     c) 判不准的一律按 b) 处理（宁少不乱）。
    - 只写你有机制依据的资产；无依据的资产不要列（宁缺勿凑）
 第五步 三标签按规则判定：
 1. event_type ∈ [monetary_policy, macro_data, fiscal_policy, unknown]

@@ -103,7 +103,7 @@ def test_claim_assets_match_basket():
     assert set(labeler.CLAIM_ASSETS) == set(cross.BASKET)
 
 
-def test_claims_capped(tmp_claims=None):
+def test_claims_capped():
     many = ",".join(
         f'{{"asset":"SPY","expect":"up","mechanism":"m{i}","horizon":"hours"}}' for i in range(10)
     )
@@ -115,3 +115,11 @@ def test_claims_capped(tmp_claims=None):
     )
     parsed = labeler.parse_label_json(raw)
     assert len(parsed["claims"]) == labeler.MAX_CLAIMS
+
+
+def test_prompt_dispatches_macro_vs_single_asset():
+    """作用对象分派必须写在 prompt 里：宏观强制跨资产，单类别（量子攻击 BTC）不硬套宏观。"""
+    prompt = labeler.build_user_prompt("量子计算威胁比特币安全", {"as_of": "2026-01-05"})
+    assert "宏观型" in prompt and "单类别型" in prompt
+    assert "量子计算威胁比特币" in prompt
+    assert "不要**硬套宏观资产" in prompt or "不要硬套宏观资产" in prompt
