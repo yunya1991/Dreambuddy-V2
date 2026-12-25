@@ -513,7 +513,7 @@ async function adoptPrelabel(fillOnly) {
     Object.entries(pre.rationale || {}).forEach(([k, v]) => {
       if (state.rationale[k] !== undefined) state.rationale[k] = String(v);
     });
-    renderPane();
+    renderAnnotatePane();
     toast("已填入预标，改完再提交");
     return;
   }
