@@ -114,8 +114,20 @@ def _fetch_fedwatch_from_cme() -> dict:
 
     hike_prob, cut_prob, hold_prob = _classify_probabilities(probabilities, current_lower)
 
-    if hike_prob == 0 and cut_prob == 0 and hold_prob == 0:
+    prob_sum = hike_prob + cut_prob + hold_prob
+    if prob_sum == 0:
         logger.warning("[FedWatch] cme-fedwatch 概率全为 0")
+        return {}
+    # 三概率是一组互斥事件，和必须≈1。半组缺失（只有部分档位）会写成 0 占位，
+    # 污染 hold_prob 历史；宁可本次不写，等下次采集补齐。
+    if abs(prob_sum - 1.0) > 0.02:
+        logger.warning(
+            "[FedWatch] 三概率和偏离 1（hike=%.4f cut=%.4f hold=%.4f sum=%.4f），本次不写",
+            hike_prob,
+            cut_prob,
+            hold_prob,
+            prob_sum,
+        )
         return {}
 
     return {

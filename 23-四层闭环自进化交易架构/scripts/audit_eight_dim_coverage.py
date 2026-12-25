@@ -47,6 +47,12 @@ PRE_1900_EPOCH = -2208988800
 
 MIN_USABLE_SAMPLES = 50
 
+# fedwatch 三概率同属一组：和≈1 时单个概率为 0 是真实极值（如 100% 定价加息时 hold=0），
+# 不能当作零占位；只有“和偏离 1”的零值才是无法解释的占位。
+FEDWATCH_SUB_CATEGORY = "fedwatch"
+FEDWATCH_PROB_KEYS = ("hike_prob", "cut_prob", "hold_prob")
+PROB_SUM_TOL = 0.02
+
 
 def sha256_file(path: Path, limit: Optional[int] = None) -> str:
     h = hashlib.sha256()
@@ -194,6 +200,30 @@ def audit_factor(
     series = select_series(parsed, policy)
     zeros = sum(1 for _, v in series if v == 0.0)
     observed = [(ts, v) for ts, v in series if v != 0.0]
+
+    zero_justified = 0
+    zero_unexplained = 0
+    if sub_category == FEDWATCH_SUB_CATEGORY and metric_name in FEDWATCH_PROB_KEYS:
+        groups: dict[int, dict[str, Optional[float]]] = {}
+        for ts, name, val in con.execute(
+            "SELECT timestamp, metric_name, metric_value FROM mm_metrics "
+            "WHERE sub_category = ? AND metric_name IN (?,?,?)",
+            (FEDWATCH_SUB_CATEGORY, *FEDWATCH_PROB_KEYS),
+        ):
+            groups.setdefault(int(ts), {})[str(name)] = val
+        for ts, v in series:
+            if v != 0.0:
+                continue
+            trio = groups.get(int(ts), {})
+            values = [trio.get(k) for k in FEDWATCH_PROB_KEYS]
+            if (
+                all(x is not None for x in values)
+                and abs(sum(float(x) for x in values if x is not None) - 1.0) <= PROB_SUM_TOL
+            ):
+                zero_justified += 1
+            else:
+                zero_unexplained += 1
+
     observed_days = sorted({int(ts // 86400) for ts, _ in observed})
 
     first_ts = observed[0][0] if observed else None
@@ -206,7 +236,10 @@ def audit_factor(
 
     sources = sorted({src for src, _, _ in parsed})
     nonzero = len(observed)
-    zero_ratio = zeros / (zeros + nonzero) if (zeros + nonzero) else 0.0
+    effective_zeros = max(zeros - zero_justified, 0)
+    zero_ratio = (
+        effective_zeros / (effective_zeros + nonzero) if (effective_zeros + nonzero) else 0.0
+    )
 
     return {
         "dimension": dimension,
@@ -224,6 +257,8 @@ def audit_factor(
         "source_policy": (policy or {}).get("mode", "none"),
         "selected_rows": len(series),
         "zeros": zeros,
+        "zero_justified_rows": zero_justified,
+        "zero_unexplained_rows": zero_unexplained,
         "nonzero_observed": nonzero,
         "zero_ratio": round(zero_ratio, 4),
         "first_observed_utc": _iso(first_ts),
@@ -450,6 +485,7 @@ def main() -> int:
     # 陈旧 ≠ 无观测：把“有历史但 N 天没新点”单列，避免把采集停摆误报成 no_source。
     stale = [f["factor"] for f in factors if f["lag_days"] is not None and f["lag_days"] > 7]
     usable = [f["factor"] for f in factors if f["usable_for_training"]]
+    zero_justified_total = sum(f["zero_justified_rows"] for f in factors)
 
     report = {
         "schema_version": "eight-dim-coverage-audit.v2",
@@ -491,6 +527,7 @@ def main() -> int:
             "factors_usable_for_training": len(usable),
             "factors_unavailable": unavailable,
             "zero_placeholder_risk_factors": zero_risk,
+            "zero_justified_rows_total": zero_justified_total,
             "stale_factors": stale,
             "invalid_timestamp_rows_total": sum(f["invalid_timestamp_rows"] for f in factors),
             "pre1970_history_rows_total": sum(f["pre1970_history_rows"] for f in factors),
@@ -499,7 +536,9 @@ def main() -> int:
         },
         "dimensions": dimensions,
         "factors": factors,
-        "p0_findings": _p0_findings(findings, panel, unavailable, zero_risk, stale),
+        "p0_findings": _p0_findings(
+            findings, panel, unavailable, zero_risk, stale, zero_justified_total
+        ),
     }
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -557,6 +596,7 @@ def _p0_findings(
     unavailable: list[str],
     zero_risk: list[str],
     stale: list[str],
+    zero_justified_total: int = 0,
 ) -> list[dict[str, str]]:
     items: list[dict[str, str]] = []
     # 只有「1900 前的负 epoch」与「非日历未来行」才算时间戳异常。
@@ -629,7 +669,14 @@ def _p0_findings(
             {
                 "id": "ZERO-PLACEHOLDER",
                 "level": "P0",
-                "finding": f"以下因子零值占比≥50%，无法区分真实零与占位零：{', '.join(zero_risk)}",
+                "finding": (
+                    f"以下因子零值占比≥50%，无法区分真实零与占位零：{', '.join(zero_risk)}"
+                    + (
+                        f"（已扣除 {zero_justified_total} 行三概率和≈1 的可自洽零值）"
+                        if zero_justified_total
+                        else ""
+                    )
+                ),
                 "action": "WP1.2 需数据源提供 observed 标记；在此之前不得作为有效覆盖",
             }
         )

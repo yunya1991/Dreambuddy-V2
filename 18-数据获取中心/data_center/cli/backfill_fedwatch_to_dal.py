@@ -31,6 +31,9 @@ DEFAULT_DST = REPO_ROOT / "19-数据访问层" / "data" / "dreambuddy_core.db"
 BACKUP_DIR = REPO_ROOT / "19-数据访问层" / "data" / "backups"
 
 PROB_METRICS = ("hike_prob", "cut_prob", "hold_prob", "effr")
+# 三概率互斥，和必须≈1；用于 --require-sum-1 的半组/异常组过滤。
+PROB_GROUP = ("hike_prob", "cut_prob", "hold_prob")
+PROB_SUM_TOL = 0.02
 
 
 def to_epoch(value) -> int | None:
@@ -52,16 +55,23 @@ def to_epoch(value) -> int | None:
     return int(dt.timestamp())
 
 
-def extract_rows(src: Path, since_days: int | None = None) -> list[tuple]:
-    """records(sub_category='fedwatch') → mm_metrics 行（概率 0–1 原样保留）。"""
+def extract_rows(
+    src: Path, since_days: int | None = None, *, require_sum_1: bool = False
+) -> tuple[list[tuple], int]:
+    """records(sub_category='fedwatch') → mm_metrics 行（概率 0–1 原样保留）。
+
+    ``require_sum_1=True`` 时，按 record 校验三概率和：半组（缺键）或和偏离 1 超过
+    0.02 的整组跳过（计入 skipped_groups），避免把 0 占位回灌进 DAL。
+    """
     if not src.is_file():
-        return []
+        return [], 0
     conn = sqlite3.connect(f"file:{src.as_posix()}?mode=ro", uri=True)
     try:
         cursor = conn.execute(
             "SELECT timestamp, metrics FROM records WHERE sub_category='fedwatch' ORDER BY timestamp"
         )
         rows = []
+        skipped_groups = 0
         since_ts = None
         if since_days:
             since_ts = int(datetime.now(timezone.utc).timestamp()) - int(since_days) * 86400
@@ -76,11 +86,20 @@ def extract_rows(src: Path, since_days: int | None = None) -> list[tuple]:
                     continue
             if not isinstance(metrics, dict):
                 continue
+            if require_sum_1:
+                probs = [metrics.get(name) for name in PROB_GROUP]
+                present = [p for p in probs if isinstance(p, (int, float))]
+                if present and (
+                    len(present) != len(probs)
+                    or abs(sum(float(p) for p in present) - 1.0) > PROB_SUM_TOL
+                ):
+                    skipped_groups += 1
+                    continue
             for name in PROB_METRICS:
                 value = metrics.get(name)
                 if isinstance(value, (int, float)):
                     rows.append(("cme", "fedwatch", name, float(value), ts))
-        return rows
+        return rows, skipped_groups
     finally:
         conn.close()
 
@@ -128,11 +147,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--no-backup", action="store_true", help="跳过 .backup（仅建议 dry-run/测试）"
     )
+    parser.add_argument(
+        "--require-sum-1",
+        action="store_true",
+        help="跳过三概率和偏离 1 的半组/异常组（默认关，保持历史行为）",
+    )
     args = parser.parse_args(argv)
 
     src, dst = Path(args.src), Path(args.dst)
-    rows = extract_rows(src, args.since_days)
-    print(f"[fedwatch_backfill] src={src} rows={len(rows)} apply={args.apply}")
+    rows, skipped_groups = extract_rows(src, args.since_days, require_sum_1=args.require_sum_1)
+    print(
+        f"[fedwatch_backfill] src={src} rows={len(rows)} "
+        f"skipped_groups={skipped_groups} apply={args.apply}"
+    )
     if not rows:
         print("  无可用记录（src 不存在或无 fedwatch 历史）")
         return 0
