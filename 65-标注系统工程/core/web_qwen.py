@@ -17,9 +17,12 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
+import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +35,12 @@ DEFAULT_SCRIPT = (
     / "skill"
     / "scripts"
     / "qwen_web.py"
+)
+
+#: 网页千问只有一个浏览器会话：两批标注同时驱动会互相插入字符，产出「答案与提问不匹配」
+#: 的脏预标（2026-12-25 实测：6 条预标全是同一次回答）。这里用文件锁把同一会话串行化。
+LOCK_PATH = Path(
+    os.environ.get("DB65_QWEN_LOCK") or (Path(tempfile.gettempdir()) / "db65-qwen-web.lock")
 )
 
 
@@ -53,10 +62,32 @@ class WebQwenClient:
         #: 上一条 (prompt, answer)。串写熔断用：常驻会话里组件层若锚错本轮提问，
         #: 会把上一条答案原样返回；这类「同一段答案复用于不同提问」必须丢弃而不是入库。
         self._last: tuple[str, str] | None = None
+        self._lock_fh: Any = None
 
     # ---------------------------------------------------------------- 生命周期
 
+    def _acquire_lock(self) -> None:
+        """独占网页千问会话；抢不到直接失败，绝不与另一批并行键入。"""
+        handle = LOCK_PATH.open("a+")
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            handle.seek(0)
+            owner = handle.read().strip() or "未知进程"
+            handle.close()
+            raise RuntimeError(
+                f"千问网页会话被占用（{LOCK_PATH}，持有者 pid={owner}）："
+                "另一批标注正在驱动同一页面，并行会产出串写答案，本轮放弃"
+            ) from None
+        handle.seek(0)
+        handle.truncate()
+        handle.write(f"{os.getpid()}\n")
+        handle.flush()
+        self._lock_fh = handle
+
     def _start(self) -> subprocess.Popen[str]:
+        if self._lock_fh is None:
+            self._acquire_lock()
         command = [
             sys.executable,
             "-B",
@@ -80,18 +111,23 @@ class WebQwenClient:
 
     def close(self) -> None:
         proc, self._proc = self._proc, None
-        if proc is None:
-            return
-        try:
-            if proc.stdin:
-                proc.stdin.write(":q\n")
-                proc.stdin.flush()
-        except (BrokenPipeError, ValueError):
-            pass
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        lock_fh, self._lock_fh = self._lock_fh, None
+        if proc is not None:
+            try:
+                if proc.stdin:
+                    proc.stdin.write(":q\n")
+                    proc.stdin.flush()
+            except (BrokenPipeError, ValueError):
+                pass
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        if lock_fh is not None:
+            try:
+                fcntl.flock(lock_fh, fcntl.LOCK_UN)
+            finally:
+                lock_fh.close()
 
     def __enter__(self) -> WebQwenClient:
         return self

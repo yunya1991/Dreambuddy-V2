@@ -261,6 +261,7 @@ def cmd_import_llm(args) -> int:
     """
     guard = _load("db65_guard_import", "core/schema_guard.py")
     enum_reg = _load("db65_enum_import", "core/enum_registry.py")
+    importer = _load("db65_prelabel_import", "core/prelabel_import.py")
     try:
         schema, _ = guard.load_label_schema()
     except (guard.SchemaMissing, guard.SchemaInvalid) as exc:
@@ -279,75 +280,21 @@ def cmd_import_llm(args) -> int:
     ok = 0
     skipped: list[str] = []
     for item in rows:
-        task_id = str(item.get("task_id") or "")
-        labels_all = item.get("labels") or {}
-        # 契约 v1.2.0：direction 为派生标签（来源仅 market_outcome/rule），预标不得写入
-        human = guard.human_label_names(schema)
-        labels = {k: v for k, v in labels_all.items() if k in human}
-        # 千问自建分类 → 自动注册进扩展枚举（pending_review），**不降级**为 unknown。
-        # 契约版本不动，避免 bump 版本导致存量任务跨版本不可写。
-        et_values = next(
-            (set(lab["values"]) for lab in schema["labels"] if lab["name"] == "event_type"),
-            set(),
+        record_id, reason = importer.import_item(
+            store,
+            guard,
+            enum_reg,
+            schema,
+            item,
+            annotator=args.annotator,
+            today=args.today,
+            extensions=args.extensions,
+            source_file=str(source),
         )
-        et = labels.get("event_type")
-        if et and et not in et_values:
-            new_types = enum_reg.ensure_types(
-                [et],
-                schema_id=schema["schema_id"],
-                task_id=task_id,
-                path=args.extensions,
-            )
-            if new_types:
-                print(
-                    f"[import-llm] 新增枚举类别: {', '.join(new_types)}（pending_review，需抽检）"
-                )
-        rationale_all = dict(item.get("rationale") or {})
-        rationale = {k: v for k, v in rationale_all.items() if k in human}
-        errors = guard.validate_labels(
-            schema, labels, {"event_type": enum_reg.usable_values(args.extensions)}
-        )
-        errors += guard.validate_rationale(schema, labels, rationale)
-        if errors:
-            skipped.append(f"{task_id}: {errors}")
-            continue
-        raw_conf = item.get("confidence")
-        if isinstance(raw_conf, dict):
-            values = [float(v) for v in raw_conf.values() if isinstance(v, (int, float))]
-            confidence = sum(values) / len(values) if values else 0.6
-        else:
-            try:
-                confidence = float(raw_conf)
-            except (TypeError, ValueError):
-                confidence = 0.6
-        try:
-            store.submit_record(
-                args.today,
-                {
-                    "task_id": task_id,
-                    "annotator": args.annotator,
-                    "labels": labels,
-                    "rationale": rationale,
-                    "confidence": max(0.0, min(1.0, confidence)),
-                    "elapsed_ms": 0,
-                    "label_source": "llm_coldstart",
-                    "provenance": {
-                        "category": item.get("category"),
-                        "impact": item.get("impact"),
-                        "reasoning": item.get("reasoning"),
-                        "claims": item.get("claims"),
-                        "claims_verdict": item.get("claims_verdict"),
-                        "event_type_novel": item.get("event_type_novel"),
-                        "labels_all": labels_all,
-                        "rationale_all": rationale_all,
-                        "source_file": str(source),
-                    },
-                },
-                expected_schema=(schema["schema_id"], schema["schema_version"]),
-            )
+        if record_id:
             ok += 1
-        except Exception as exc:  # noqa: BLE001 — 单条失败继续导入其余
-            skipped.append(f"{task_id}: {type(exc).__name__}: {exc}")
+        else:
+            skipped.append(reason or str(item.get("task_id")))
 
     print(f"[import-llm] 导入 {ok} 条，跳过 {len(skipped)} 条 → {args.db}")
     for line in skipped[:10]:
@@ -382,6 +329,46 @@ def cmd_purge_llm(args) -> int:
         print(f"[purge-llm] 未命中 {len(result['skipped'])} 个 task_id（无该来源记录）")
         for task_id in result["skipped"]:
             print(f"  - {task_id}")
+    return 0
+
+
+def cmd_export_llm_input(args) -> int:
+    """从**本库**导出千问标注输入（task_id/text/context），供 calibrate.py label 使用。
+
+    为什么要从库里导：预标必须与本库任务对齐。拿别的库的样本（如校准库的 CAL-*）去导，
+    import-llm 会因「任务不存在」整批跳过——预标就永远进不了人工裁决队列。
+    抽样用等距（按 task_id 排序后步进取），确定性可复算，不引入随机。
+    """
+    _, store = _open(Path(args.db))
+    tasks = [
+        task for task in store.list_tasks(limit=100000) if task["status"] in {"pending", "assigned"}
+    ]
+    tasks.sort(key=lambda task: task["task_id"])
+    if not tasks:
+        print("[export-llm-input] 没有待标任务", file=sys.stderr)
+        store.close()
+        return 2
+    want = max(1, min(args.n, len(tasks)))
+    step = len(tasks) / want
+    picked = [tasks[min(int(index * step), len(tasks) - 1)] for index in range(want)]
+    rows = []
+    for task in picked:
+        item = task.get("item") or {}
+        context = item.get("context") or {}
+        rows.append(
+            {
+                "task_id": task["task_id"],
+                "text": str(item.get("text") or ""),
+                "context": {"as_of": context.get("as_of")},
+            }
+        )
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(
+        "\n".join(json.dumps(row, ensure_ascii=False) for row in rows) + "\n", encoding="utf-8"
+    )
+    store.close()
+    print(f"[export-llm-input] 从 {len(tasks)} 条待标任务等距抽 {len(rows)} 条 → {out}")
     return 0
 
 
@@ -497,6 +484,13 @@ def main() -> int:
     purge.add_argument("--actor", default="admin", help="审计署名")
     purge.add_argument("--reason", required=True, help="删除原因（写 audit，必填）")
     purge.set_defaults(func=cmd_purge_llm)
+
+    exp_llm = sub.add_parser(
+        "export-llm-input", help="从本库导出千问标注输入（等距抽样，task_id 与本库一致）"
+    )
+    exp_llm.add_argument("--out", required=True, help="输出 jsonl 路径")
+    exp_llm.add_argument("--n", type=int, default=20, help="抽多少条（默认 20）")
+    exp_llm.set_defaults(func=cmd_export_llm_input)
 
     ext = sub.add_parser("enum", help="扩展枚举治理：seed / list / approve / reject")
     ext.add_argument("action", choices=["seed", "list", "approve", "reject"])

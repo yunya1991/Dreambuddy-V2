@@ -272,12 +272,42 @@ def cmd_label(args) -> int:
         if done % 5 == 0 or done == total:
             print(f"[label] {len(done_ids) + done}/{total_all}")
 
+    # 标一条回填一条：网页千问 4 分钟/条，攒着最后统一导入会让人工裁决队列长时间空着，
+    # 中途中断还会丢回填。入库走 core/prelabel_import，与 `annotate.py import-llm` 同一套校验。
+    import_db = getattr(args, "import_db", None)
+    import_store = None
+    import_row = None
+    if import_db:
+        guard = _load("cal_guard_import", "schema_guard.py")
+        enum_reg = _load("cal_enum_import", "enum_registry.py")
+        prelabel_import = _load("cal_prelabel_import", "prelabel_import.py")
+        schema, _ = guard.load_label_schema()
+        import_store = store_m.Store(str(import_db))
+
+        def import_row(item: dict[str, Any]) -> None:
+            record_id, reason = prelabel_import.import_item(
+                import_store,
+                guard,
+                enum_reg,
+                schema,
+                item,
+                today=getattr(args, "today", "20261225"),
+                extensions=getattr(args, "extensions", None),
+                source_file=str(out),
+            )
+            if record_id:
+                print(f"[label] 已回填 {item.get('task_id')} → {record_id}", flush=True)
+            else:
+                print(f"[label] 回填跳过 {reason}", file=sys.stderr, flush=True)
+
     # 逐条追加落盘：中断后已完成的不丢，配合上面的 done_ids 实现续跑
     with out.open("a", encoding="utf-8") as handle:
 
         def on_row(item: dict[str, Any]) -> None:
             handle.write(json.dumps(item, ensure_ascii=False) + "\n")
             handle.flush()
+            if import_row is not None:
+                import_row(item)
 
         try:
             result = llm_labeler.label_many(
@@ -286,6 +316,8 @@ def cmd_label(args) -> int:
         finally:
             if hasattr(client, "close"):
                 client.close()
+            if import_store is not None:
+                import_store.close()
 
     print(f"[label] ok={result['n_ok']} fail={result['n_fail']} → {out}")
     if result["failures"]:
@@ -1201,6 +1233,13 @@ def main() -> int:
         help="mlx=本地 4B（快、弱，仅调试）；web=网页千问（慢、强，产出训练语料必须用它）",
     )
     label.add_argument("--web-timeout", type=int, default=150, help="网页千问单条超时（秒）")
+    label.add_argument(
+        "--import-db",
+        default=None,
+        help="标一条回填一条：给出标注库路径即逐条导入 llm_coldstart（人工裁决队列立即可见）",
+    )
+    label.add_argument("--today", default="20261225", help="record_id 日期前缀")
+    label.add_argument("--extensions", default=None, help="扩展枚举表路径（默认 64 registry）")
     label.set_defaults(func=cmd_label)
 
     verify = sub.add_parser("verify", help="用真实 24h 收益校验 LLM 方向判断（无需人工）")

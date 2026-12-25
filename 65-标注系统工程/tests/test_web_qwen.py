@@ -116,3 +116,19 @@ def test_client_accepts_distinct_answers(web_qwen_mod):
     client._proc = _FakeProc(["答案一", "答案二"])
     assert client("系统", "提问一") == "答案一"
     assert client("系统", "提问二") == "答案二"
+
+
+# ---------------------------------------------------------------- 会话排他锁
+
+
+def test_lock_blocks_second_batch(web_qwen_mod, tmp_path, monkeypatch):
+    """同一浏览器会话只能有一批在跑：第二批必须快速失败，而不是并行键入串写。"""
+    monkeypatch.setattr(web_qwen_mod, "LOCK_PATH", tmp_path / "qwen.lock")
+    first = web_qwen_mod.WebQwenClient(script=CHANNEL)
+    second = web_qwen_mod.WebQwenClient(script=CHANNEL)
+    first._acquire_lock()
+    with pytest.raises(RuntimeError, match="被占用"):
+        second._start()
+    first.close()
+    second._acquire_lock()  # 释放后可被下一批拿走
+    second.close()

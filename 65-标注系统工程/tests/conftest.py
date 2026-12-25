@@ -96,3 +96,13 @@ def llm_labeler_mod():
 @pytest.fixture(scope="session")
 def cli_mod():
     return load_module("db65_annotate_cli", "scripts/annotate.py")
+
+
+@pytest.fixture(scope="session")
+def prelabel_import_mod():
+    return load_module("db65_prelabel_import", "core/prelabel_import.py")
+
+
+@pytest.fixture(scope="session")
+def enum_registry_mod():
+    return load_module("db65_enum_registry", "core/enum_registry.py")
