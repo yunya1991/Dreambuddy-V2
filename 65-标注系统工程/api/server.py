@@ -345,9 +345,14 @@ def create_app(
 
     @app.get("/", response_class=HTMLResponse)
     def root() -> HTMLResponse:
+        # 页面每次请求都从磁盘读，但浏览器会缓存 HTML：不给 no-store 就会出现
+        # 「代码改了、页面还是旧版」的假象（2026-12-25 实测踩到）。
+        headers = {"Cache-Control": "no-store, must-revalidate"}
         if index_html.is_file():
-            return HTMLResponse(index_html.read_text(encoding="utf-8"))
-        return HTMLResponse("<h1>65 标注台</h1><p>web/index.html 尚未生成</p>", status_code=200)
+            return HTMLResponse(index_html.read_text(encoding="utf-8"), headers=headers)
+        return HTMLResponse(
+            "<h1>65 标注台</h1><p>web/index.html 尚未生成</p>", status_code=200, headers=headers
+        )
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:

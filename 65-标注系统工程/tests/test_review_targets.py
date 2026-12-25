@@ -153,6 +153,17 @@ def test_review_targets_empty_cache_gives_repro_command(api_mod, store_mod, tmp_
     assert "calibrate.py cross" in body["hint"]
 
 
+def test_index_html_not_cached_by_browser(api_mod, store_mod, tmp_path):
+    """页面文案/结构改了必须立刻可见：HTML 响应禁止缓存。"""
+    db_path = tmp_path / "annotation.db"
+    _seed_task(store_mod, db_path)
+    detail = _write_detail(tmp_path)
+    with _client(api_mod, db_path, detail.parent) as http:
+        resp = http.get("/")
+    assert resp.status_code == 200
+    assert "no-store" in resp.headers["cache-control"]
+
+
 def test_blind_task_response_has_no_target(api_mod, store_mod, tmp_path):
     db_path = tmp_path / "annotation.db"
     _seed_task(store_mod, db_path)
