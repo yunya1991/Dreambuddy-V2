@@ -240,6 +240,7 @@ class QwenWeb:
     def open(self) -> None:
         text = self._reuse()
         if text is None:
+            print("[session] 新建千问窗口（复用不可用）", file=sys.stderr, flush=True)
             # 同 scope 上一轮可能残留未收口的 task，bsk 会拒绝新动作；先关掉残留会话
             self._bsk("close")
             data = self._bsk("open", self.url, "--timeout-ms", "30000")
@@ -254,6 +255,7 @@ class QwenWeb:
                 text = self._sync()
                 self.box_ref = self._ref(text, "textbox")
         else:
+            print("[session] 复用现有千问窗口（点新对话清上下文）", file=sys.stderr, flush=True)
             self.box_ref = self._ref(text, "textbox")
         if not self.box_ref:
             raise RuntimeError("未找到输入框，open 返回: %s" % str(text)[:400])
