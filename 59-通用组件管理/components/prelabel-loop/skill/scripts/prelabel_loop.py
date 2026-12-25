@@ -16,7 +16,7 @@
 - 日配额与夜间窗口双闸，任一用尽即退出，第二天 launchd 再唤醒（新增事件自然继续被标）。
 
 用法：
-    python3 prelabel_loop.py run                 # LaunchAgent 每日 01:00 唤醒，跑 ≤8 小时
+    python3 prelabel_loop.py run                 # LaunchAgent 每日 23:00 唤醒，跑 ≤8 小时
     python3 prelabel_loop.py run --dry-run --max-runtime-min 1
     python3 prelabel_loop.py once --limit 2      # 手动跑一轮（调试链路）
     python3 prelabel_loop.py status              # 看配额/台账/黑名单/STOP/锁

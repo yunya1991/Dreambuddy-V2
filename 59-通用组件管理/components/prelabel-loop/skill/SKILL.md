@@ -76,5 +76,5 @@ launchctl load  ~/Library/LaunchAgents/com.dreambuddy.prelabel-loop.plist
 launchctl list | grep prelabel-loop
 ```
 
-每日 01:00 唤醒，单次最长 8 小时（480 分钟），日配额 80 条，每批 5 条。
+每日 23:00 唤醒，单次最长 8 小时（480 分钟，约到次日 07:00），日配额 80 条，每批 5 条。
 停用：`launchctl unload …` + `touch runtime/STOP`。
