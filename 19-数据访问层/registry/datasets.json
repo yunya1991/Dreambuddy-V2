@@ -171,6 +171,13 @@
         "time_format": "epoch_s",
         "value_column": "metric_value",
         "note": "P0 35 键横切面；键名与 23 域注册名逐字一致（days_to_fomc 为日历派生量，不入 dims）",
+        "deprecated_keys": [
+          {
+            "sub_category": "stablecoin_supply",
+            "metric_name": "total_circulating_usd",
+            "reason": "与规范键 total_circulating_usd_bln 同值重复（各 1222 行），仅保留历史兼容，禁止新消费方引用"
+          }
+        ],
         "metric_map": {
           "etf_total_flow": {
             "sub_category": "etf_flow",
