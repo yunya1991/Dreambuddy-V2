@@ -315,12 +315,26 @@ def create_app(
 
     @app.get("/api/schema")
     def get_schema() -> dict[str, Any]:
+        # 扩展枚举（预置六大类 + 千问自建分类）随口径一起下发：不改契约版本，
+        # 但人工必须能在页面上选到这些类别，否则「自动扩容」只对机器开放、人工无法抽检。
+        extras: dict[str, list[dict[str, Any]]] = {"event_type": []}
+        for item in _enum.list_items():
+            if str(item.get("status")) not in _enum.USABLE_STATUSES:
+                continue
+            extras["event_type"].append(
+                {
+                    "name": item["name"],
+                    "status": item.get("status"),
+                    "category": item.get("category") or "",
+                }
+            )
         return {
             "schema_id": schema["schema_id"],
             "schema_version": schema["schema_version"],
             "labels": schema["labels"],
             "units": schema.get("units", {}),
             "quality_gate": schema["quality_gate"],
+            "extra_values": extras,
         }
 
     # ------------------------------------------------------------ 任务
@@ -364,7 +378,9 @@ def create_app(
     @app.post("/api/tasks/{task_id}/records")
     def submit_record(task_id: str, payload: RecordIn, request: Request) -> dict[str, Any]:
         _require_annotator(payload.annotator, request)
-        errors = _guard.validate_labels(schema, payload.labels)
+        errors = _guard.validate_labels(
+            schema, payload.labels, {"event_type": _enum.usable_values()}
+        )
         errors += _guard.validate_rationale(schema, payload.labels, payload.rationale)
         if errors:
             raise HTTPException(status_code=422, detail=errors)

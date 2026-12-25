@@ -53,6 +53,8 @@ main.dashboard aside{display:none}
 .opt:hover{border-color:var(--acc)}
 .opt.on{background:#1b2c4a;border-color:var(--acc);color:#cfe0ff}
 .opt.conflict{border-color:var(--warn);color:var(--warn)}
+.opt.ext{border-style:dashed;font-size:12px;padding:6px 11px}
+.opt.ext.pend{color:var(--warn);border-color:#4a3a1a}
 .why{font-size:12px;color:var(--dim);margin-top:5px;line-height:1.5}
 textarea.why{display:block;width:100%;margin-top:8px;font-size:12px}
 details.sug{border:1px solid var(--line);border-radius:6px;padding:8px 12px;margin-bottom:16px;background:#12151b}
@@ -308,6 +310,10 @@ async function refreshAnnotate() {
   $("#sideCount").textContent = `${data.remaining} 题`;
   renderTaskList();
   renderAnnotatePane();
+  // 首次进入自动打开第一题：否则只见空态，容易被误判为「页面没有标签区」
+  if (!state.current && state.tasks.length) {
+    await openTask(state.tasks[0].task_id);
+  }
   await refreshProgress();
 }
 
@@ -367,6 +373,22 @@ async function openTask(taskId) {
   } catch (e) { toast("打开任务失败：" + e.message, "err"); }
 }
 
+function extraOptions(label) {
+  // 扩展枚举（预置六大类细类 + 千问自建分类）与契约取值并列可选；pending_review 用黄色标出待抽检
+  const items = ((state.schema?.extra_values || {})[label.name] || [])
+    .filter((it) => !label.values.includes(it.name));
+  if (!items.length) return "";
+  const groups = {};
+  items.forEach((it) => {
+    const key = it.category || "其他扩展";
+    (groups[key] = groups[key] || []).push(it);
+  });
+  return Object.entries(groups).map(([cat, list]) => `<div class="why" style="margin-top:8px">扩展·${esc(cat)}
+    <div class="opts" style="margin-top:4px">${list.map((it) =>
+      `<button class="opt ext${it.status === "pending_review" ? " pend" : ""}" data-name="${esc(label.name)}"
+        data-value="${esc(it.name)}" title="${esc(it.status || "")}">${esc(it.name)}</button>`).join("")}</div></div>`).join("");
+}
+
 function labelField(label) {
   const why = label.rationale_required
     ? `<textarea class="why" rows="2" maxlength="120" data-why="${esc(label.name)}"
@@ -377,7 +399,7 @@ function labelField(label) {
       <span style="opacity:.6">${esc(label.decision_rule || "")}</span></label>
     <div class="opts">${label.values.map((v) =>
       `<button class="opt" data-name="${esc(label.name)}" data-value="${esc(v)}">${esc(v)}</button>`).join("")}
-    </div>${why}</div>`;
+    </div>${extraOptions(label)}${why}</div>`;
 }
 
 function bindWhyTextareas(bucket) {

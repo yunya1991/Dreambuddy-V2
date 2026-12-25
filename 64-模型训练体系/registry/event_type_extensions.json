@@ -1,6 +1,6 @@
 {
   "schema_id": "news_event_v1",
-  "updated_at": "2026-12-25T21:13:30",
+  "updated_at": "2026-12-25T21:17:28",
   "items": {
     "monetary_policy": {
       "status": "active",
@@ -265,6 +265,13 @@
       "added_at": "2026-12-25T21:13:30",
       "first_task_id": null,
       "n_used": 0
+    },
+    "defi_governance": {
+      "status": "pending_review",
+      "source": "llm_auto",
+      "added_at": "2026-12-25T21:17:28",
+      "first_task_id": "CAL-0001",
+      "n_used": 7
     }
   }
 }
