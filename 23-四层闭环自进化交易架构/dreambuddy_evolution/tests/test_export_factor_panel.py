@@ -117,3 +117,71 @@ def test_export_respects_time_window(tmp_path):
     report = export_factor_panel(str(core), str(out), start_ts=150)
     # 150 <= ts 的只有 bgeometrics@200；etf_flow@100 被排除
     assert report["total"] == 1
+
+
+def _add_vintages(db_path):
+    con = sqlite3.connect(db_path)
+    con.execute(
+        "CREATE TABLE mm_metric_vintages ("
+        " source TEXT NOT NULL, sub_category TEXT NOT NULL, metric_name TEXT NOT NULL,"
+        " period_ts INTEGER NOT NULL, observed_at INTEGER NOT NULL, metric_value REAL,"
+        " PRIMARY KEY (source, sub_category, metric_name, period_ts, observed_at)) WITHOUT ROWID"
+    )
+    con.executemany(
+        "INSERT INTO mm_metric_vintages VALUES (?,?,?,?,?,?)",
+        [
+            ("fred", "CPIAUCSL", "value", 100, 900, 300.0),
+            ("fred", "CPIAUCSL", "value", 100, 950, 300.5),
+            ("fred", "CPIAUCSL", "value", 200, 960, 301.0),
+        ],
+    )
+    con.commit()
+    con.close()
+
+
+def test_export_mirrors_vintages(tmp_path):
+    core = tmp_path / "core.db"
+    out = tmp_path / "panel.db"
+    _make_core_db(core)
+    _add_vintages(core)
+
+    report = export_factor_panel(str(core), str(out))
+    assert report["vintages"] == 3
+
+    panel = sqlite3.connect(out)
+    n = panel.execute("SELECT COUNT(*) FROM mm_metric_vintages").fetchone()[0]
+    panel.close()
+    assert n == 3
+
+    # 幂等：重复导出不重复累积
+    assert export_factor_panel(str(core), str(out))["vintages"] == 3
+    panel = sqlite3.connect(out)
+    assert panel.execute("SELECT COUNT(*) FROM mm_metric_vintages").fetchone()[0] == 3
+    panel.close()
+
+
+def test_export_skips_vintages_when_disabled(tmp_path):
+    core = tmp_path / "core.db"
+    out = tmp_path / "panel.db"
+    _make_core_db(core)
+    _add_vintages(core)
+
+    report = export_factor_panel(str(core), str(out), mirror_vintages=False)
+    assert report["vintages"] == 0
+
+    panel = sqlite3.connect(out)
+    tables = {r[0] for r in panel.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    panel.close()
+    assert "mm_metric_vintages" not in tables
+
+
+def test_export_without_source_vintages_keeps_table_absent(tmp_path):
+    core = tmp_path / "core.db"
+    out = tmp_path / "panel.db"
+    _make_core_db(core)
+
+    assert export_factor_panel(str(core), str(out))["vintages"] == 0
+    panel = sqlite3.connect(out)
+    tables = {r[0] for r in panel.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    panel.close()
+    assert "mm_metric_vintages" not in tables

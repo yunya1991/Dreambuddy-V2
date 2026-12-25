@@ -430,3 +430,16 @@ def test_read_first_observed_at_returns_earliest_vintage_per_period(tmp_path):
         period: 1796000000,
         period + 86400: 1795000000,
     }
+
+
+def test_series_covers_original_and_expanded_macro_keys():
+    """P0-D：日历覆盖从 6 键扩到宏观主序列，原有 6 键不得丢失。"""
+    from dreambuddy_evolution.scripts.backfill_macro_release_calendar import SERIES
+
+    original = {"CPIAUCSL", "PPIACO", "FEDFUNDS", "DGS10", "DTWEXBGS", "VIXCLS"}
+    assert original.issubset(set(SERIES))
+    # 扩键后的宏观主序列
+    for key in ("PAYEMS", "INDPRO", "GDPC1", "ICSA", "HOUST", "M2SL"):
+        assert key in SERIES
+    # 无重复
+    assert len(SERIES) == len(set(SERIES))

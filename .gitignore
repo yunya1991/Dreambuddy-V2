@@ -86,6 +86,9 @@ data/
 # === 放行: Phase B NeuralSDE checkpoint (338KB 模型权重, 非缓存) ===
 !23-四层闭环自进化交易架构/data/
 !23-四层闭环自进化交易架构/data/neural_sde_v1_dim64.pt
+# === 运行时产物: 八维日频面板（由 build_eight_dim_panel_json.py 每日生成，不入库） ===
+23-四层闭环自进化交易架构/data/exogenous_factors_36_daily.json
+23-四层闭环自进化交易架构/data/exogenous_factors_36_daily.meta.json
 7-产物中台/系统研究索引体系/scripts/stress_test_output/
 12-三屏趋势系统/.cache/
 12-三屏趋势系统/ml/backtest_results/
@@ -383,3 +386,6 @@ scheduler_data/
 
 # 2026-12-18 工作区收口：滚动快照不入库（已入库的是 *archive.jsonl.gz 冷备）
 18-数据获取中心/backfill/newsflash_history.jsonl.gz
+
+# 59 qwen-train-loop 运行期产物（runs/candidates/vom 训练轨迹，重建即可，禁止入库与 stash -u 搬运）
+59-通用组件管理/components/qwen-train-loop/runtime/

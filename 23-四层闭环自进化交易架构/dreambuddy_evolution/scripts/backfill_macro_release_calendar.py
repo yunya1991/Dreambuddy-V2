@@ -35,8 +35,31 @@ from pathlib import Path
 
 import requests
 
-# 6 个 pit_unsafe 宏观因子：sub_category 即 FRED series id，metric_name 统一 value。
-SERIES: tuple[str, ...] = ("CPIAUCSL", "PPIACO", "FEDFUNDS", "DGS10", "DTWEXBGS", "VIXCLS")
+# 宏观发布日历年历覆盖的 FRED series id（metric_name 统一 value）。
+# P0 原有 6 键为 8 维 C4/C8 直接消费的宏观因子；
+# P0-D 扩键：加入「有 ALFRED vintage（真实发布日）且被 23/29 宏观轨消费」的月/季度序列，
+# 使 release_calendar 覆盖从 6 键扩到宏观主序列。日频行情序列（DCOIL/DFII10/SP500 等）
+# 当日发布、无修订轨迹，不纳入（补它们只增加请求量、不提升 PIT 价值）。
+SERIES: tuple[str, ...] = (
+    # ── P0 原有（8 维 C4/C8 直接消费）──
+    "CPIAUCSL",
+    "PPIACO",
+    "FEDFUNDS",
+    "DGS10",
+    "DTWEXBGS",
+    "VIXCLS",
+    # ── P0-D 扩键（宏观主序列，有 ALFRED 发布日）──
+    "PAYEMS",  # 非农就业（29 宏观日历轨核心）
+    "INDPRO",  # 工业生产
+    "GDPC1",  # 实际 GDP（季度）
+    "ICSA",  # 初请失业金（周频）
+    "HOUST",  # 新屋开工
+    "RSAFS",  # 零售销售
+    "PCEC",  # 个人消费支出
+    "CIVPART",  # 劳动参与率
+    "JTSJOL",  # 职位空缺
+    "M2SL",  # M2 货币供应
+)
 METRIC_NAME = "value"
 ALFRED_URL = "https://api.stlouisfed.org/fred/series/observations"
 VINTAGEDATES_URL = "https://api.stlouisfed.org/fred/series/vintagedates"

@@ -86,6 +86,7 @@ def export_factor_panel(
     sources: tuple[str, ...] | list[str] | None = None,
     start_ts: int | None = None,
     end_ts: int | None = None,
+    mirror_vintages: bool = True,
 ) -> dict:
     """把白名单 source 的 ``mm_metrics`` 行导出到 ``out_path`` 的 ``mm_metrics`` 表。
 
@@ -94,9 +95,14 @@ def export_factor_panel(
     主键 ``(timestamp, sub_category, metric_name, source)``；重复执行用
     ``INSERT OR REPLACE`` 幂等覆盖。源库以只读 URI 打开。
 
+    ``mirror_vintages``（默认 True）：源库存在 ``mm_metric_vintages`` 时整表镜像到
+    面板库（PIT 修订轨迹），与 ``mm_metric_release_calendar`` 一样整表重建、幂等；
+    源库无该表或无行时面板库不建表（保留缺失语义，消费端据此降级）。
+
     Returns:
         {"inserted": 本次处理行数, "total": 面板总行数, "sources": 白名单源个数,
-         "release_calendar": 镜像的发布日历行数（源库无该表时为 0）}
+         "release_calendar": 镜像的发布日历行数（源库无该表时为 0）,
+         "vintages": 镜像的 vintage 行数（源库无该表或未镜像时为 0）}
     """
     srcs = tuple(sources) if sources else DEFAULT_SOURCE_WHITELIST
     if not srcs:
@@ -204,6 +210,55 @@ def export_factor_panel(
         con.commit()
         calendar_rows = len(calendar)
 
+    # 修订轨迹（PIT vintage）：源库有该表则整表镜像。表不存在/无行时面板库保持缺失，
+    # 消费端据此降级（vintage_missing），禁止伪造。
+    vintage_rows = 0
+    if (
+        mirror_vintages
+        and ro.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mm_metric_vintages'"
+        ).fetchone()
+    ):
+        vintages = ro.execute(
+            "SELECT source, sub_category, metric_name, period_ts, observed_at, metric_value "
+            "FROM mm_metric_vintages"
+        ).fetchall()
+        if vintages:
+            con.execute("DROP TABLE IF EXISTS mm_metric_vintages")
+            con.execute("""
+                CREATE TABLE mm_metric_vintages (
+                    source TEXT NOT NULL,
+                    sub_category TEXT NOT NULL,
+                    metric_name TEXT NOT NULL,
+                    period_ts INTEGER NOT NULL,
+                    observed_at INTEGER NOT NULL,
+                    metric_value REAL,
+                    PRIMARY KEY (source, sub_category, metric_name, period_ts, observed_at)
+                ) WITHOUT ROWID
+                """)
+            con.execute(
+                "CREATE INDEX IF NOT EXISTS idx_vintages_replay "
+                "ON mm_metric_vintages(sub_category, metric_name, period_ts, observed_at)"
+            )
+            con.executemany(
+                "INSERT OR REPLACE INTO mm_metric_vintages "
+                "(source, sub_category, metric_name, period_ts, observed_at, metric_value) "
+                "VALUES (?,?,?,?,?,?)",
+                [
+                    (
+                        r["source"],
+                        r["sub_category"],
+                        r["metric_name"],
+                        r["period_ts"],
+                        r["observed_at"],
+                        r["metric_value"],
+                    )
+                    for r in vintages
+                ],
+            )
+            con.commit()
+            vintage_rows = len(vintages)
+
     total = con.execute("SELECT COUNT(*) FROM mm_metrics").fetchone()[0]
     con.close()
     ro.close()
@@ -212,6 +267,7 @@ def export_factor_panel(
         "total": int(total),
         "sources": len(srcs),
         "release_calendar": calendar_rows,
+        "vintages": vintage_rows,
     }
 
 
@@ -221,8 +277,19 @@ def main() -> None:
     p.add_argument("--out", required=True, help="输出面板 sqlite 路径")
     p.add_argument("--start-ts", type=int, default=None, help="起始 unix 秒（含）")
     p.add_argument("--end-ts", type=int, default=None, help="结束 unix 秒（不含）")
+    p.add_argument(
+        "--skip-vintages",
+        action="store_true",
+        help="不镜像 mm_metric_vintages（面板库只保留主表与发布日历）",
+    )
     args = p.parse_args()
-    report = export_factor_panel(args.db, args.out, start_ts=args.start_ts, end_ts=args.end_ts)
+    report = export_factor_panel(
+        args.db,
+        args.out,
+        start_ts=args.start_ts,
+        end_ts=args.end_ts,
+        mirror_vintages=not args.skip_vintages,
+    )
     print(f"[export_factor_panel] {report}")
 
 

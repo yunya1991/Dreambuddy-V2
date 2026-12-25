@@ -395,19 +395,75 @@ def db_level_findings(con: sqlite3.Connection, as_of_epoch: float) -> dict[str, 
 
 
 def panel_json_finding(path: Path) -> dict[str, Any]:
+    """面板产物时间口径审计。
+
+    优先级（P0-C）：
+      1. **日频面板 + sidecar**（``exogenous_factors_36_daily.json`` +
+         ``.meta.json``）——携带 ``as_of`` 与逐行 ``timestamps``，可诚实绑定时间；
+      2. 退回到旧的纯数值小时矩阵（``exogenous_factors_36.json``）——无时间列。
+
+    ``has_timestamp_column`` 只有在 sidecar 存在、且 ``timestamps`` 行数与矩阵一致时
+    才为 True；否则如实报 False（不把"有个空 sidecar"当成已解决）。
+    """
     if not path.is_file():
         return {"exists": False}
+
+    # ── 优先：日频面板 + sidecar ──
+    daily_path = path.with_name(path.stem + "_daily.json")
+    meta_path = path.with_name(path.stem + "_daily.meta.json")
+    if daily_path.is_file() and meta_path.is_file():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            matrix = json.loads(daily_path.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001 - 审计需容错，坏文件如实报
+            return {
+                "exists": True,
+                "format": "daily",
+                "has_timestamp_column": False,
+                "error": f"日频面板/sidecar 解析失败: {exc}",
+            }
+        ts = meta.get("timestamps") or []
+        n_rows = len(matrix) if isinstance(matrix, list) else 0
+        bound = bool(ts) and len(ts) == n_rows
+        as_of = meta.get("as_of")
+        age_days = None
+        if as_of:
+            try:
+                as_of_dt = datetime.strptime(as_of, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+                age_days = round((time.time() - as_of_dt.timestamp()) / 86400.0, 1)
+            except Exception:
+                age_days = None
+        return {
+            "exists": True,
+            "format": "daily",
+            "rows": n_rows,
+            "columns_per_row": len(matrix[0]) if n_rows and isinstance(matrix[0], list) else None,
+            "has_timestamp_column": bound,
+            "timestamps": len(ts),
+            "as_of": as_of,
+            "grid": meta.get("grid"),
+            "start_utc": meta.get("start_utc"),
+            "end_utc": meta.get("end_utc"),
+            "age_days": age_days,
+            "null_cells": meta.get("null_cells"),
+            "generated_at": meta.get("generated_at"),
+            "matrix_sha256": meta.get("matrix_sha256"),
+            "note": "日频 EOD 面板，携带 as_of/timestamps，可按 as_of 绑定回放",
+        }
+
+    # ── 回退：旧纯数值小时矩阵（无时间列） ──
     data = json.loads(path.read_text(encoding="utf-8"))
     first = data[0] if data else None
     stat = path.stat()
     return {
         "exists": True,
+        "format": "legacy_matrix",
         "rows": len(data) if isinstance(data, list) else None,
         "columns_per_row": len(first) if isinstance(first, list) else None,
-        "has_timestamp_column": False if isinstance(first, list) else None,
+        "has_timestamp_column": False,
         "mtime_utc": _iso(stat.st_mtime),
         "age_days": round((time.time() - stat.st_mtime) / 86400.0, 1),
-        "note": "矩阵无时间列/列名，无法单独绑定 as_of/snapshot；只能与 DB 重建流程联合使用",
+        "note": "无 sidecar 的旧数值矩阵：无时间列/列名，无法绑定 as_of/snapshot",
     }
 
 
@@ -649,10 +705,31 @@ def _p0_findings(
                 "id": "PANEL-NO-TIMESTAMP",
                 "level": "P0",
                 "finding": (
-                    "exogenous_factors_36.json 是无时间列矩阵，无法单独绑定 as_of/snapshot"
-                    f"（文件已 {panel.get('age_days', 0)} 天未更新）"
+                    "exogenous_factors_36.json 是纯数值矩阵，无 as_of/timestamps，"
+                    "无法绑定快照回放"
+                    + (
+                        f"（旧矩阵已 {panel.get('age_days', 0)} 天未更新）"
+                        if panel.get("format") != "daily"
+                        else "（日频 sidecar 缺失或 timestamps 与行数不一致）"
+                    )
                 ),
-                "action": "图表与回放必须经 DB→面板重建并携带 timestamps，禁止直接消费该 JSON 充当历史状态",
+                "action": (
+                    "运行 scripts/build_eight_dim_panel_json.py 生成日频面板 + sidecar"
+                    "（exogenous_factors_36_daily.json / .meta.json），图表与回放改读该产物"
+                ),
+            }
+        )
+    if (
+        panel.get("format") == "daily"
+        and panel.get("has_timestamp_column")
+        and (panel.get("age_days") or 0) > 2
+    ):
+        items.append(
+            {
+                "id": "PANEL-STALE",
+                "level": "P1",
+                "finding": f"日频面板 as_of 已 {panel.get('age_days')} 天未刷新（每日刷新任务停摆）",
+                "action": "查云端日频面板刷新定时任务是否停摆；下游按 as_of 判定新鲜度，禁止当当日快照",
             }
         )
     if unavailable:
