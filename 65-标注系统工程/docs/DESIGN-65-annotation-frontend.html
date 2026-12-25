@@ -125,7 +125,7 @@
 <header>
   <h1>65 标注系统</h1>
   <span class="meta">定位：标注执行层 · 只读 64 标签口径 · 不训练模型 · 127.0.0.1:8098</span>
-  <span class="meta" style="margin-left:auto">设计稿 v0.2（I-01~I-06）· 评审用</span>
+  <span class="meta" style="margin-left:auto">设计稿 v0.2（I-01~I-06）· 评审用 · 2026-12-25 增补实现偏差记录</span>
 </header>
 
 <div class="tabs" id="tabs">
@@ -138,8 +138,24 @@
 
 <main>
   <div style="margin-bottom:14px">
-    <span class="redline">红线：Tab 总数固定 5 个（M1–M5），增删需改 SPEC 并通过评审</span>
+    <span class="redline">红线（实现口径，2026-12-25 对齐）：Tab 总数固定 4 个——标注 / 一致性 / 仲裁 / 进度看板；导出为 CLI 专用（SPEC §8），前端不设 Tab。下方 M1–M5 为 v0.1 原设计稿，偏差见下表。</span>
   </div>
+
+  <section class="panel" style="margin-bottom:14px">
+    <h2>实现偏差记录（2026-12-25，以 <span class="mono">web/index.html</span> 为准）</h2>
+    <table>
+      <thead><tr><th>v0.1 原设计</th><th>实现口径</th><th>依据 / 落点</th></tr></thead>
+      <tbody>
+        <tr><td>M1 任务队列（独立 Tab）</td><td>并入「标注」Tab（队列 + 单条卡片同页）</td><td>web/index.html:99 · SPEC C7 前端零重算</td></tr>
+        <tr><td>M2 标注台（独立 Tab）</td><td>同上，「标注」Tab 内卡片区</td><td>web/index.html:99</td></tr>
+        <tr><td>—（原设计无）</td><td>新增「一致性」Tab：逐标签 α（ordinal/nominal）+ κ 参考行 + 标注员画像</td><td>SPEC v0.2 I-02/I-03 · web/index.html:100</td></tr>
+        <tr><td>M3 仲裁台</td><td>「仲裁」Tab（并排 rationale + 四选一）</td><td>web/index.html:101</td></tr>
+        <tr><td>M4 看板</td><td>「进度看板」Tab（进度/耗时/配额，全部后端计算）</td><td>web/index.html:102</td></tr>
+        <tr><td>M5 导出</td><td>下线为 CLI：<span class="mono">annotate.py export</span>；页面上只读展示上次门禁快照（<span class="mono">/api/quality</span>）</td><td>SPEC §8 · C6 门禁不可由页面绕过</td></tr>
+      </tbody>
+    </table>
+    <p class="hint">结论：原设计 5 Tab 中 M1/M2 合并、M5 移出前端；新增「一致性」Tab。原红线「固定 5 个」作废，实际红线为「固定 4 个」。</p>
+  </section>
 
   <!-- ===================== M1 任务队列 ===================== -->
   <section class="view active" id="view-m1">

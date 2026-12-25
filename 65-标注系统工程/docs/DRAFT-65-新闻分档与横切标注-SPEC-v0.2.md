@@ -2,6 +2,16 @@
 
 状态：待确认范围。本文是 [v0.1 草案](DRAFT-65-新闻分档与横切标注-SPEC-v0.1.md) 的修订评审材料，不变更活动契约、不授权开工。配套：[工作清单与预评审](CHECKLIST-65-新闻分档落地-v0.2.md)。
 
+## 0. 代码现状回写（2026-12-25，先于授权，防止文档与现实脱节）
+
+| 事实 | 证据 | 边界（不得误读为授权） |
+|---|---|---|
+| L1 六档枚举（`macro_policy` / `macro_data` / `geopolitics` / `tech_innovation` / `industry_news` / `single_asset` + `other`）已写进校准实验的 LLM 预标注器 prompt | `core/llm_labeler.py:28-49`（`ALLOWED["category"]` + `CATEGORY_HINTS`），产出在 `runtime/calibration/llm-*.jsonl` | ① 只服务「千问 loop 校准实验」，`label_source=llm_coldstart`，**不进 gold**；② **未写入** 64 契约或 65 三份契约，标注台界面不出现该六档；③ **不等于**本文 T1–T6 授权开工，库存/授权/隔离/试标四道门一道未过 |
+| 六档归档、证据定位、`event_group_id`、来源授权矩阵 | 均无代码 | 本文仍是待确认草案 |
+
+> 结论：代码里出现的「六档」是**实验性预标注枚举**，不是已发布的口径。等 G0 范围冻结与三图评审通过后，才按本文 T2–T3 把六档写进独立 profile 与新契约；在那之前禁止把该枚举当正式标签对外引用。
+
+
 ## 1. 公开做法及取舍
 
 | 一手资料 | 可核查做法 | 65 域采纳与边界 |

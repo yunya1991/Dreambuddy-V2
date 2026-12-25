@@ -240,25 +240,32 @@
 
 | 入口 | 形态 | 说明 |
 |---|---|---|
-| CLI 生成任务 | `python3 65-标注系统工程/scripts/annotate.py task-gen --schema news_event_v1 --quota 1500` | 幂等，同 schema 版本已存在则跳过 |
-| CLI 审计 | `python3 65-标注系统工程/scripts/annotate.py audit --schema news_event_v1` | 输出 α / 一致率 / 分布 / 泄漏报告 |
-| CLI 导出 | `python3 65-标注系统工程/scripts/annotate.py export --schema news_event_v1` | 过门禁才写 gold；退出码 0/3/1 |
-| 标注台服务 | `python3 65-标注系统工程/api/server.py` | `127.0.0.1:8098`，仅本机监听 |
+| CLI 生成任务 | `python3 65-标注系统工程/scripts/annotate.py gen --quota 1500 --today 20261225` | 幂等：按 `(schema_id, schema_version)` 计数，同口径已存在则跳过（exit 0）；仅存在旧口径任务时允许写入并提示隔离；`--force` 才追加 |
+| CLI 审计 | `python3 65-标注系统工程/scripts/annotate.py audit` | 输出 α / 一致率 / 分布 / 泄漏报告；只统计生效口径任务 |
+| CLI 导出 | `python3 65-标注系统工程/scripts/annotate.py export --out <dir>` | 过门禁才写 gold；退出码 0/1/2/3；gold 只收生效口径记录 |
+| 标注台服务 | `python3 65-标注系统工程/scripts/annotate.py serve --port 8098 --auth runtime/annotators.json` | `127.0.0.1:8098`，仅本机监听 |
 | 定时任务 | **P0 不挂** | 标注是人类节奏，不做自动触发；P1 再评估 |
 
-API 路由（白名单，仅本机）：
+API 路由（白名单，仅本机；下表为**实现口径**，2026-12-25 与 `api/server.py` 逐条核对）：
 
 | 方法 | 路由 | 用途 |
 |---|---|---|
-| GET | `/api/tasks?status=&annotator=` | 拉取任务队列 |
-| GET | `/api/tasks/{id}` | 单条任务详情（blind 时剔除 objective_hint） |
-| POST | `/api/tasks/{id}/label` | 提交标注 |
+| GET | `/` | 单页标注台静态页 |
+| GET | `/api/health` | 健康检查（schema_id/version/hash、db、鉴权开关） |
+| GET | `/api/schema` | 透出生效口径（labels / metric / quality_gate） |
+| GET | `/api/tasks?status=&annotator=&limit=` | 拉取任务队列（blind 时剥离 `objective_hint`，context 走白名单） |
+| GET | `/api/tasks/{id}?annotator=` | 单条任务详情（同上剥离规则） |
+| POST | `/api/tasks/{id}/records` | 提交标注（缺 rationale 返回 422） |
 | POST | `/api/tasks/{id}/skip` | 存疑跳过（带原因） |
-| GET | `/api/arbitration/queue` | 仲裁队列 |
-| POST | `/api/tasks/{id}/arbitrate` | 提交仲裁 |
-| GET | `/api/stats` | 进度 / α / 配额 / 耗时 |
-| GET | `/api/audit` | 审计报告（只读） |
-| POST | `/api/export` | 触发导出（返回 gate 结果） |
+| POST | `/api/tasks/{id}/arbitrate` | 提交仲裁（仲裁人 = 双标人之一需 `conflict_of_interest=true` 并留痕） |
+| GET | `/api/disagreements?arbiter=` | 仲裁队列（分歧列表，附双方 rationale/provenance） |
+| GET | `/api/alpha` | 逐标签 α（按 metric 分派 nominal/ordinal）+ κ 参考值 |
+| GET | `/api/annotator-profiles` | 标注员画像（进度/耗时/一致率） |
+| GET | `/api/progress?annotator=` | 单标注员进度 |
+| GET | `/api/dashboard` | 看板：任务/指派/状态/耗时（按生效口径计数） |
+| GET | `/api/quality` | 门禁快照（四条门禁 + gold 数 + has_records） |
+
+> 与 v0.1 草案的偏差（2026-12-25 追认）：提交路由为 `/records`（非 `/label`）；`/api/arbitration/queue` → `/api/disagreements`；`/api/stats` → `/api/progress` + `/api/dashboard` + `/api/quality`；`/api/audit` 与 `/api/export` **前端不提供**，审计与导出只在 CLI（C6 导出门禁不可由页面绕过）。
 
 **前端零重算**：所有统计（α、进度、配额）由后端计算，前端只渲染。
 
