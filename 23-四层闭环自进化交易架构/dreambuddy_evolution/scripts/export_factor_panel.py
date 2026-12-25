@@ -212,6 +212,8 @@ def export_factor_panel(
 
     # 修订轨迹（PIT vintage）：源库有该表则整表镜像。表不存在/无行时面板库保持缺失，
     # 消费端据此降级（vintage_missing），禁止伪造。
+    # 生产云端 vintages 可达数百万行：**分批流式**写入（fetchmany），避免一次性 fetchall
+    # 撑爆内存；空表时不建表（保留缺失语义）。
     vintage_rows = 0
     if (
         mirror_vintages
@@ -219,11 +221,12 @@ def export_factor_panel(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mm_metric_vintages'"
         ).fetchone()
     ):
-        vintages = ro.execute(
+        cur = ro.execute(
             "SELECT source, sub_category, metric_name, period_ts, observed_at, metric_value "
             "FROM mm_metric_vintages"
-        ).fetchall()
-        if vintages:
+        )
+        batch = cur.fetchmany(50000)
+        if batch:
             con.execute("DROP TABLE IF EXISTS mm_metric_vintages")
             con.execute("""
                 CREATE TABLE mm_metric_vintages (
@@ -240,24 +243,16 @@ def export_factor_panel(
                 "CREATE INDEX IF NOT EXISTS idx_vintages_replay "
                 "ON mm_metric_vintages(sub_category, metric_name, period_ts, observed_at)"
             )
-            con.executemany(
+            insert_sql = (
                 "INSERT OR REPLACE INTO mm_metric_vintages "
                 "(source, sub_category, metric_name, period_ts, observed_at, metric_value) "
-                "VALUES (?,?,?,?,?,?)",
-                [
-                    (
-                        r["source"],
-                        r["sub_category"],
-                        r["metric_name"],
-                        r["period_ts"],
-                        r["observed_at"],
-                        r["metric_value"],
-                    )
-                    for r in vintages
-                ],
+                "VALUES (?,?,?,?,?,?)"
             )
+            while batch:
+                con.executemany(insert_sql, [tuple(r) for r in batch])
+                vintage_rows += len(batch)
+                batch = cur.fetchmany(50000)
             con.commit()
-            vintage_rows = len(vintages)
 
     total = con.execute("SELECT COUNT(*) FROM mm_metrics").fetchone()[0]
     con.close()
