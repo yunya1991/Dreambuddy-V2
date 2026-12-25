@@ -266,10 +266,46 @@ def step_export(batch: int, day: str, dry_run: bool) -> dict[str, Any]:
     return {"ok": True, "path": path, "count": len(kept), "detail": output[-300:]}
 
 
+def run_cli_stream(args: list[str], *, timeout: int, log_path: Path) -> tuple[int, str]:
+    """子进程调 65 CLI，并把输出**实时**落日志（长任务必须能看见进度）。
+
+    为什么不能像短任务那样 capture：单条网页千问要约 10 分钟，全 capture 意味着
+    这 10 分钟里日志一片空白，人会以为「没在干活」；逐行透传后
+    `tail -f logs/label-<day>.log` 就能看到「已回填 T-… → R-…」。
+    """
+    cmd = [sys.executable, *args]
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + timeout
+    lines: list[str] = []
+    with log_path.open("a", encoding="utf-8") as handle:
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(DOMAIN65),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+        except OSError as exc:
+            return 127, f"启动失败: {exc}"
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            handle.write(line)
+            handle.flush()
+            lines.append(line)
+            if time.monotonic() > deadline:
+                proc.kill()
+                lines.append(f"[loop] 超时（>{timeout}s），已终止子进程\n")
+                break
+        proc.wait()
+    return proc.returncode, "".join(lines)
+
+
 def step_label(path: Path, day: str, state: dict[str, Any]) -> dict[str, Any]:
     """千问网页逐条标注 + 逐条回填（标一条进一条人工裁决队列）。"""
     results = results_file_of(state, day)
-    code, output = run_cli(
+    code, output = run_cli_stream(
         [
             str(CALIBRATE),
             "label",
@@ -287,6 +323,7 @@ def step_label(path: Path, day: str, state: dict[str, Any]) -> dict[str, Any]:
             day,
         ],
         timeout=3600,
+        log_path=LOG_DIR / f"label-{day}.log",
     )
     ok = fail = 0
     match = re.search(r"ok=(\d+) fail=(\d+)", output)
