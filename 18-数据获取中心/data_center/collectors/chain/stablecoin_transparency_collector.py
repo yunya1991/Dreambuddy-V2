@@ -440,7 +440,26 @@ class StablecoinTransparencyCollector(BaseCollector):
             raw=raw,
         )
         validate_record(rec)
-        return [rec]
+
+        # 双写规范键（2026-12-25）：23 的 C7 stablecoin_total 绑定
+        # stablecoin_supply/total_circulating_usd_bln，该键历史由一次性回填产生、
+        # 无持续写入者（停在 2026-12-07）。这里复用现有 1h/4h 调度双写，
+        # 只写规范键，不复活已标 deprecated 的 total_circulating_usd。
+        supply_rec = DataRecord(
+            source="defillama_stablecoins",
+            category=self.category,
+            sub_category="stablecoin_supply",
+            timestamp=now_iso,
+            metrics={"total_circulating_usd_bln": round(total / 1e9, 4)},
+            events=[],
+            timeseries=[],
+            raw={
+                "derived_from": f"stablecoins_top_{len(top)}",
+                "circ_usd_bln": round(total / 1e9, 4),
+            },
+        )
+        validate_record(supply_rec)
+        return [rec, supply_rec]
 
     # ================================================================
     # 官网 DOM 解析（仅用作 primary source；若抓不到/占位 → 自动回退）
