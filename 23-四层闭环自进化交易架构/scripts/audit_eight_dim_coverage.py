@@ -25,6 +25,7 @@ import hashlib
 import json
 import sqlite3
 import subprocess
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -33,9 +34,16 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parent
 DB_PATH = ROOT / "data" / "factor_panel_v1.db"
 BRIDGE_PATH = ROOT / "dreambuddy_evolution" / "core" / "exogenous_data_bridge.py"
+# FACTOR_SOURCE_POLICY 已迁至 feature_layer/source_policy.py（torch-free）。
+# 继续从 bridge 解析会因常量不在该文件而 RuntimeError（工具漂移）。
+SOURCE_POLICY_PATH = ROOT / "dreambuddy_evolution" / "feature_layer" / "source_policy.py"
 DIM_MAP_PATH = ROOT / "dreambuddy_evolution" / "core" / "dimension_mapping.py"
 PANEL_JSON = ROOT / "data" / "exogenous_factors_36.json"
-OUT_DIR = ROOT / "reports" / "20261205_eight_dim_audit"
+
+RELEASE_CALENDAR_TABLE = "mm_metric_release_calendar"
+VINTAGES_TABLE = "mm_metric_vintages"
+# 1900-01-01T00:00:00Z：早于此的负 epoch 视为不可信（现网最早为 PPIACO 1913）。
+PRE_1900_EPOCH = -2208988800
 
 MIN_USABLE_SAMPLES = 50
 
@@ -154,12 +162,29 @@ def audit_factor(
     ).fetchall()
 
     parsed: list[tuple[str, float, float]] = []
-    invalid_ts = 0
+    invalid_ts = 0  # 真异常：< 1900 或 非日历未来行
+    pre1970_rows = 0  # 1970 前合法历史（与 v1 一致，不计入观测，不改覆盖数值）
+    zero_epoch_rows = 0  # timestamp == 0（1970-01-01），与 v1 一致排除
+    future_calendar_rows = 0
+    future_metric_rows = 0
     null_values = 0
+    is_calendar = "calendar" in sub_category.lower()
     for source, value, raw_ts in rows:
         ts = to_epoch_seconds(raw_ts)
-        if ts is None or ts <= 0 or ts > as_of_epoch:
+        if ts is None or ts < PRE_1900_EPOCH:
             invalid_ts += 1
+            continue
+        if ts < 0:
+            pre1970_rows += 1
+            continue
+        if ts == 0:
+            zero_epoch_rows += 1
+            continue
+        if ts > as_of_epoch:
+            if is_calendar:
+                future_calendar_rows += 1
+            else:
+                future_metric_rows += 1
             continue
         if value is None:
             null_values += 1
@@ -190,6 +215,10 @@ def audit_factor(
         "metric_name": metric_name,
         "db_rows": len(rows),
         "invalid_timestamp_rows": invalid_ts,
+        "pre1970_history_rows": pre1970_rows,
+        "zero_epoch_rows": zero_epoch_rows,
+        "future_calendar_rows": future_calendar_rows,
+        "future_metric_rows": future_metric_rows,
         "null_value_rows": null_values,
         "sources": sources,
         "source_policy": (policy or {}).get("mode", "none"),
@@ -199,6 +228,7 @@ def audit_factor(
         "zero_ratio": round(zero_ratio, 4),
         "first_observed_utc": _iso(first_ts),
         "last_observed_utc": _iso(last_ts),
+        "lag_days": round((as_of_epoch - last_ts) / 86400.0, 1) if last_ts else None,
         "span_days": round(span_days, 2),
         "observed_days": len(observed_days),
         "coverage_ratio": round(coverage, 4),
@@ -258,12 +288,48 @@ def audit_dimensions(factors: list[dict[str, Any]]) -> dict[str, Any]:
     return out
 
 
+def _table_stats(con: sqlite3.Connection, table: str) -> dict[str, Any]:
+    """旁表存在性与规模（表名为常量，无注入面）。"""
+    try:
+        exists = (
+            con.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+            ).fetchone()
+            is not None
+        )
+    except sqlite3.Error:
+        return {"exists": False, "rows": 0, "keys": 0}
+    if not exists:
+        return {"exists": False, "rows": 0, "keys": 0}
+    rows = con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+    keys = con.execute(
+        f"SELECT COUNT(DISTINCT sub_category || '/' || metric_name) FROM {table}"
+    ).fetchone()[0]
+    return {"exists": True, "rows": int(rows), "keys": int(keys)}
+
+
 def db_level_findings(con: sqlite3.Connection, as_of_epoch: float) -> dict[str, Any]:
     total = con.execute("SELECT COUNT(*) FROM mm_metrics").fetchone()[0]
     negative = con.execute("SELECT COUNT(*) FROM mm_metrics WHERE timestamp < 0").fetchone()[0]
+    # 负 epoch 分两类：1970 前为 FRED/股票长序列真实历史；1900 前视为不可信。
+    negative_pre1900 = con.execute(
+        "SELECT COUNT(*) FROM mm_metrics WHERE timestamp < ?", (PRE_1900_EPOCH,)
+    ).fetchone()[0]
     future = con.execute(
         "SELECT COUNT(*) FROM mm_metrics WHERE timestamp > ?", (as_of_epoch,)
     ).fetchone()[0]
+    # 未来行分两类：日历类（fomc_calendar 等）是合法前瞻；非日历未来行才是真前瞻噪音。
+    future_calendar = con.execute(
+        "SELECT COUNT(*) FROM mm_metrics WHERE timestamp > ? AND sub_category LIKE ?",
+        (as_of_epoch, "%calendar%"),
+    ).fetchone()[0]
+    negative_top = [
+        {"sub_category": row[0], "rows": int(row[1])}
+        for row in con.execute(
+            "SELECT sub_category, COUNT(*) FROM mm_metrics WHERE timestamp < 0 "
+            "GROUP BY 1 ORDER BY 2 DESC LIMIT 10"
+        )
+    ]
     columns = [row[1] for row in con.execute("PRAGMA table_info(mm_metrics)")]
     pit_fields = {
         "event_time",
@@ -279,9 +345,17 @@ def db_level_findings(con: sqlite3.Connection, as_of_epoch: float) -> dict[str, 
         "columns": columns,
         "total_rows": total,
         "negative_timestamp_rows": negative,
+        "negative_pre1900_rows": negative_pre1900,
+        "negative_top_subcategories": negative_top,
         "future_timestamp_rows": future,
+        "future_calendar_rows": future_calendar,
+        "future_metric_rows": future - future_calendar,
         "has_pit_fields": sorted(pit_fields & set(columns)),
         "missing_pit_fields": sorted(pit_fields - set(columns)),
+        "pit_side_tables": {
+            "release_calendar": _table_stats(con, RELEASE_CALENDAR_TABLE),
+            "vintages": _table_stats(con, VINTAGES_TABLE),
+        },
     }
 
 
@@ -290,25 +364,42 @@ def panel_json_finding(path: Path) -> dict[str, Any]:
         return {"exists": False}
     data = json.loads(path.read_text(encoding="utf-8"))
     first = data[0] if data else None
+    stat = path.stat()
     return {
         "exists": True,
         "rows": len(data) if isinstance(data, list) else None,
         "columns_per_row": len(first) if isinstance(first, list) else None,
         "has_timestamp_column": False if isinstance(first, list) else None,
-        "note": "矩阵无时间列，无法单独绑定 as_of/snapshot；只能与 DB 重建流程联合使用",
+        "mtime_utc": _iso(stat.st_mtime),
+        "age_days": round((time.time() - stat.st_mtime) / 86400.0, 1),
+        "note": "矩阵无时间列/列名，无法单独绑定 as_of/snapshot；只能与 DB 重建流程联合使用",
     }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="八维真实覆盖只读审计")
-    parser.add_argument("--as-of", default="2026-12-05", help="审计截止日 YYYY-MM-DD (UTC)")
+    parser.add_argument(
+        "--as-of",
+        default=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+        help="审计截止日 YYYY-MM-DD (UTC)，默认今天",
+    )
     parser.add_argument("--db", default=str(DB_PATH), help="只读 SQLite 路径")
-    parser.add_argument("--out", default=str(OUT_DIR), help="输出目录")
+    parser.add_argument(
+        "--out", default=None, help="输出目录，默认 reports/<as_of>_eight_dim_audit"
+    )
     args = parser.parse_args()
 
-    as_of_epoch = datetime.strptime(args.as_of, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()
+    # 日频口径：as_of 取当日 23:59:59 UTC（与 SPEC-20261225 §3.4 T1 一致）。
+    # 若取当日 00:00，当天已采集的行会被整体误判为“未来行”，制造假异常。
+    as_of_epoch = (
+        datetime.strptime(args.as_of, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp() + 86399
+    )
     db_path = Path(args.db).resolve()
-    out_dir = Path(args.out).resolve()
+    out_dir = (
+        Path(args.out).resolve()
+        if args.out
+        else ROOT / "reports" / f"{args.as_of.replace('-', '')}_eight_dim_audit"
+    )
     if not db_path.is_file():
         raise SystemExit(f"数据库不存在: {db_path}")
     if not BRIDGE_PATH.is_file() or not DIM_MAP_PATH.is_file():
@@ -316,8 +407,13 @@ def main() -> int:
 
     bridge_consts = literal_assignments(
         BRIDGE_PATH,
-        {"CROSS_ATTENTION_FACTOR_METRICS_P0", "FACTOR_SOURCE_POLICY", "PRICE_DERIVED_OVERRIDES"},
+        {"CROSS_ATTENTION_FACTOR_METRICS_P0", "PRICE_DERIVED_OVERRIDES"},
     )
+    # FACTOR_SOURCE_POLICY 的 SSoT 已迁至 feature_layer/source_policy.py（torch-free），
+    # bridge 只是再导出（import 形式），AST 字面量解析拿不到，必须读新文件。
+    bridge_consts["FACTOR_SOURCE_POLICY"] = literal_assignments(
+        SOURCE_POLICY_PATH, {"FACTOR_SOURCE_POLICY"}
+    )["FACTOR_SOURCE_POLICY"]
     dim_consts = literal_assignments(DIM_MAP_PATH, {"DIM_SPEC"})
 
     factor_specs: list[tuple[str, str, str, str]] = bridge_consts[
@@ -351,10 +447,12 @@ def main() -> int:
     panel = panel_json_finding(PANEL_JSON)
     unavailable = [f["factor"] for f in factors if f["nonzero_observed"] == 0]
     zero_risk = [f["factor"] for f in factors if f["zero_placeholder_risk"]]
+    # 陈旧 ≠ 无观测：把“有历史但 N 天没新点”单列，避免把采集停摆误报成 no_source。
+    stale = [f["factor"] for f in factors if f["lag_days"] is not None and f["lag_days"] > 7]
     usable = [f["factor"] for f in factors if f["usable_for_training"]]
 
     report = {
-        "schema_version": "eight-dim-coverage-audit.v1",
+        "schema_version": "eight-dim-coverage-audit.v2",
         "scope": "Phase1 WP1.1/WP1.2 (read-only)",
         "as_of": args.as_of,
         "symbol_scope": "market_proxy (mm_metrics 无 symbol 列，逐标的覆盖未验证)",
@@ -366,12 +464,22 @@ def main() -> int:
             "code_git_head": git_head(),
             "bridge_source": str(BRIDGE_PATH),
             "bridge_sha256_16": sha256_file(BRIDGE_PATH)[:16],
+            "source_policy_source": str(SOURCE_POLICY_PATH),
+            "source_policy_sha256_16": sha256_file(SOURCE_POLICY_PATH)[:16],
             "script": str(Path(__file__).resolve()),
         },
         "contract": {
             "observed_definition": "时间戳合法且数值非零",
             "zero_policy": "零值不视为观测，单列 zeros 留证",
             "availability_timing": "先于归一化判定（本审计只读原始值）",
+            "timestamp_policy": (
+                "负 epoch(<0) 为 1970 前真实历史（FRED/股票长序列），单列 pre1970_history_rows；"
+                "日历类未来行（sub_category 含 calendar）为合法前瞻，单列 future_calendar_rows；"
+                "只有 <1900 或 非日历未来行 判为异常（invalid_timestamp_rows）"
+            ),
+            "pre1970_observation_policy": (
+                "excluded_from_observation（与 v1 一致，不改 coverage 数值）"
+            ),
             "read_only": True,
             "forbidden": ["写生产库", "训练", "部署", "替换 ckpt", "自动 promote"],
         },
@@ -383,11 +491,15 @@ def main() -> int:
             "factors_usable_for_training": len(usable),
             "factors_unavailable": unavailable,
             "zero_placeholder_risk_factors": zero_risk,
+            "stale_factors": stale,
             "invalid_timestamp_rows_total": sum(f["invalid_timestamp_rows"] for f in factors),
+            "pre1970_history_rows_total": sum(f["pre1970_history_rows"] for f in factors),
+            "future_calendar_rows_total": sum(f["future_calendar_rows"] for f in factors),
+            "future_metric_rows_total": sum(f["future_metric_rows"] for f in factors),
         },
         "dimensions": dimensions,
         "factors": factors,
-        "p0_findings": _p0_findings(findings, panel, unavailable, zero_risk),
+        "p0_findings": _p0_findings(findings, panel, unavailable, zero_risk, stale),
     }
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -428,9 +540,13 @@ def main() -> int:
     print(f"out_dir={out_dir}")
     print(f"factors={len(factors)} usable={len(usable)} unavailable={len(unavailable)}")
     print(
-        "db_invalid_ts="
-        f"{findings['negative_timestamp_rows'] + findings['future_timestamp_rows']} "
-        f"missing_pit_fields={len(findings['missing_pit_fields'])}"
+        f"db_ts_neg={findings['negative_timestamp_rows']} "
+        f"neg_pre1900={findings['negative_pre1900_rows']} "
+        f"future={findings['future_timestamp_rows']} "
+        f"future_non_calendar={findings['future_metric_rows']} "
+        f"missing_pit_fields={len(findings['missing_pit_fields'])} "
+        f"pit_calendar_keys={findings['pit_side_tables']['release_calendar']['keys']} "
+        f"vintages={'yes' if findings['pit_side_tables']['vintages']['exists'] else 'no'}"
     )
     return 0
 
@@ -440,24 +556,51 @@ def _p0_findings(
     panel: dict[str, Any],
     unavailable: list[str],
     zero_risk: list[str],
+    stale: list[str],
 ) -> list[dict[str, str]]:
     items: list[dict[str, str]] = []
-    if db_findings["negative_timestamp_rows"] or db_findings["future_timestamp_rows"]:
+    # 只有「1900 前的负 epoch」与「非日历未来行」才算时间戳异常。
+    # 负 epoch 的 1970 前部分属 FRED/股票长序列真实历史；日历类未来行属合法前瞻。
+    ts_anomaly_rows = db_findings.get("negative_pre1900_rows", 0) + db_findings.get(
+        "future_metric_rows", 0
+    )
+    if ts_anomaly_rows:
         items.append(
             {
                 "id": "PIT-TS-ANOMALY",
                 "level": "P0",
-                "finding": "mm_metrics 存在负时间戳或晚于 as_of 的时间戳，当前口径会把脏时间当历史样本",
-                "action": "WP1.3 先隔离异常时间戳并按 source 追溯，修复前不得用于回放结论",
+                "finding": (
+                    f"真异常时间戳 {ts_anomaly_rows} 行（1900 前 "
+                    f"{db_findings.get('negative_pre1900_rows', 0)} / 非日历未来 "
+                    f"{db_findings.get('future_metric_rows', 0)}）；"
+                    f"负 epoch 其余 {db_findings.get('negative_timestamp_rows', 0)} 行为 1970 前真实历史，"
+                    f"日历未来 {db_findings.get('future_calendar_rows', 0)} 行为合法前瞻"
+                ),
+                "action": "按 sub_category 追溯真异常行来源并隔离；合法历史/日历不得当脏数据删除",
             }
         )
     if not db_findings["has_pit_fields"]:
+        side = db_findings.get("pit_side_tables", {})
+        cal = side.get("release_calendar", {})
+        vin = side.get("vintages", {})
+        vintages_txt = (
+            f"存在（{vin.get('keys', 0)} 键/{vin.get('rows', 0)} 行）"
+            if vin.get("exists")
+            else "缺失"
+        )
         items.append(
             {
                 "id": "PIT-FIELDS-MISSING",
                 "level": "P0",
-                "finding": "mm_metrics 只有 timestamp，没有事件/观测/发布/入库/可用时间及 vintage/revision",
-                "action": "WP1.3 需扩展或旁路登记 PIT 字段，并做未来扰动不变性测试",
+                "finding": (
+                    "mm_metrics 无 release_ts/vintage 等 PIT 列；旁表 "
+                    f"release_calendar 覆盖 {cal.get('keys', 0)} 键/{cal.get('rows', 0)} 行，"
+                    f"vintages {vintages_txt}"
+                ),
+                "action": (
+                    "PIT 以旁表为唯一来源：扩 release_calendar 键覆盖 + 面板库补 vintages 表；"
+                    "mm_metrics 不回写 PIT 列"
+                ),
             }
         )
     if panel.get("exists") and panel.get("has_timestamp_column") is False:
@@ -465,7 +608,10 @@ def _p0_findings(
             {
                 "id": "PANEL-NO-TIMESTAMP",
                 "level": "P0",
-                "finding": "exogenous_factors_36.json 是无时间列矩阵，无法单独绑定 as_of/snapshot",
+                "finding": (
+                    "exogenous_factors_36.json 是无时间列矩阵，无法单独绑定 as_of/snapshot"
+                    f"（文件已 {panel.get('age_days', 0)} 天未更新）"
+                ),
                 "action": "图表与回放必须经 DB→面板重建并携带 timestamps，禁止直接消费该 JSON 充当历史状态",
             }
         )
@@ -485,6 +631,18 @@ def _p0_findings(
                 "level": "P0",
                 "finding": f"以下因子零值占比≥50%，无法区分真实零与占位零：{', '.join(zero_risk)}",
                 "action": "WP1.2 需数据源提供 observed 标记；在此之前不得作为有效覆盖",
+            }
+        )
+    if stale:
+        items.append(
+            {
+                "id": "STALE-COVERAGE",
+                "level": "P1",
+                "finding": (
+                    "以下因子有历史观测但距 as_of 已超 7 天无新点（陈旧，非无观测）："
+                    f"{', '.join(stale[:8])}" + (f" 等共 {len(stale)} 个" if len(stale) > 8 else "")
+                ),
+                "action": "查 18 域对应采集任务是否停摆并回补；陈旧因子按 partial 处理，不得当作 available",
             }
         )
     items.append(
@@ -516,7 +674,14 @@ def _render_markdown(report: dict[str, Any]) -> str:
         f"- 可用于训练（非零观测 ≥ {MIN_USABLE_SAMPLES}）: {s['factors_usable_for_training']}",
         f"- 无任何观测: {len(s['factors_unavailable'])}",
         f"- 零占位风险因子: {len(s['zero_placeholder_risk_factors'])}",
-        f"- DB 异常时间戳: 负 {db['negative_timestamp_rows']} / 未来 {db['future_timestamp_rows']}",
+        f"- 陈旧因子（lag>7 天，非无观测）: {len(s['stale_factors'])}",
+        f"- 时间戳分类（全库）: 负 {db['negative_timestamp_rows']}"
+        f"（1900 前异常 {db['negative_pre1900_rows']}）/ 未来 {db['future_timestamp_rows']}"
+        f"（日历 {db['future_calendar_rows']} / 非日历 {db['future_metric_rows']}）",
+        f"- 因子级真异常合计: {s['invalid_timestamp_rows_total']}"
+        f"（1970 前历史单列 {s['pre1970_history_rows_total']}，不计入观测）",
+        f"- PIT 旁表: release_calendar {db['pit_side_tables']['release_calendar']['keys']} 键"
+        f" / vintages {'存在' if db['pit_side_tables']['vintages']['exists'] else '缺失'}",
         "",
         "## 维度覆盖",
         "",
