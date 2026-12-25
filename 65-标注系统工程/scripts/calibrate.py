@@ -122,6 +122,7 @@ guard = _load("cal_guard", "schema_guard.py")
 store_m = _load("cal_store", "store.py")
 llm_labeler = _load("cal_llm", "llm_labeler.py")
 agree = _load("cal_agree", "agree.py")
+cross_asset = _load("cal_cross", "cross_asset.py")
 
 
 def _sha256_rows(rows: list[dict[str, Any]]) -> str:
@@ -178,6 +179,9 @@ def cmd_sample(args) -> int:
                 {
                     "task_id": f"CAL-{len(picked) + 1:04d}",
                     "text": str(event.title),
+                    # 事件真实发布时间：只用于跨资产窗口对齐（盘前/盘中→当日，盘后→次日），
+                    # 不进 prompt；冻结 hash 只覆盖 task_id+text，所以加它不影响指纹。
+                    "ts": str(event.ts),
                     # 校验元数据：只给 verify 用，**不会**进入 prompt / assistant
                     "forward_return_24h": getattr(event, "forward_return_24h", None),
                     "p_mag_oof": getattr(event, "p_mag_oof", None),
@@ -486,6 +490,359 @@ def cmd_verify(args) -> int:
     return 0
 
 
+def cmd_cross(args) -> int:
+    """跨资产校验：宏观事件的方向裁决不只看 crypto，而看资产篮子。
+
+    设计要点（为什么不能只看单资产）：
+    - 宏观事件先动利率/美元/股指/黄金，crypto 24h 常被自身叙事淹没；
+    - 单资产裁决会把「推理正确但 crypto 没跟上」误判成「推理无用」；
+    - 所以主指标是风险资产复合（SPY/QQQ/IWM/HYG/BTC/ETH 等权），并要求
+      **T0 与 T1 两个窗口同时成立**才算信号，避免挑窗口。
+    """
+    cache = Path(args.cache)
+    if args.refresh:
+        counts = cross_asset.fetch_basket_csv(cache, args.start, args.end)
+        missing = [symbol for symbol, count in counts.items() if count == 0]
+        print(f"[cross] 拉取 {len(counts) - len(missing)}/{len(counts)} 个标的 → {cache}")
+        if missing:
+            print(f"[cross] 无数据: {missing}", file=sys.stderr)
+    prices = cross_asset.load_prices(cache)
+
+    llm_rows = _read_jsonl(Path(args.llm))
+    meta = {row["task_id"]: row for row in _read_jsonl(Path(args.sample))}
+    threshold = args.neutral_threshold
+
+    basket = list(cross_asset.BASKET)
+    windows = list(cross_asset.WINDOWS)
+    ro_hit: dict[str, list[int]] = {window: [0, 0] for window in windows}
+    ro_base: dict[str, int] = dict.fromkeys(windows, 0)
+    ro_total: dict[str, int] = dict.fromkeys(windows, 0)
+    per_asset: dict[str, dict[str, list[int]]] = {
+        window: {symbol: [0, 0] for symbol in basket} for window in windows
+    }
+    # 主口径：按事件真实发布时间选窗口（盘前/盘中→当日 T0，盘后→次日 T1）
+    primary_hit: dict[str, list[int]] = {symbol: [0, 0] for symbol in basket}
+    primary_hit["risk_on"] = [0, 0]
+    primary_hit["macro"] = [0, 0]
+    primary_window_count: Counter = Counter()
+    both_hit = both_n = 0
+    crypto_hit = crypto_n = 0
+    disagree = agree_n = 0
+    impact_abs: dict[str, list[float]] = {"有影响": [], "无影响": []}
+    details: list[dict[str, Any]] = []
+
+    for row in llm_rows:
+        meta_row = meta.get(row["task_id"])
+        if not meta_row:
+            continue
+        as_of = str((meta_row.get("context") or {}).get("as_of") or "")
+        if not as_of:
+            continue
+        vector = cross_asset.event_vector(prices, as_of)
+        direction = row["labels"]["direction"]
+        primary = cross_asset.session_window(str(meta_row.get("ts") or as_of))
+        primary_window_count[primary] += 1
+        detail: dict[str, Any] = {
+            "task_id": row["task_id"],
+            "as_of": vector["as_of"],
+            "ts": meta_row.get("ts"),
+            "primary_window": primary,
+            "text": meta_row.get("text"),
+            "direction": direction,
+            "event_type": row["labels"]["event_type"],
+            "reasoning": row.get("reasoning"),
+            "crypto_24h": meta_row.get("forward_return_24h"),
+            **{k: v for k, v in vector.items() if k != "as_of"},
+        }
+        details.append(detail)
+
+        if direction in {"positive", "negative"}:
+            for composite_name in ("risk_on", "macro"):
+                value = vector[f"{composite_name}_{primary}"]
+                if value is None:
+                    continue
+                ok = (float(value) > 0) if direction == "positive" else (float(value) < 0)
+                primary_hit[composite_name][0] += int(ok)
+                primary_hit[composite_name][1] += 1
+            for symbol in basket:
+                value = vector[f"{symbol}_{primary}"]
+                sign = cross_asset.SIGN_MAP.get(symbol, 1)
+                if value is None or sign == 0:
+                    continue
+                adjusted = sign * float(value)  # 美元等反向资产先归一，再判同向
+                hit = (adjusted > 0) if direction == "positive" else (adjusted < 0)
+                primary_hit[symbol][0] += int(hit)
+                primary_hit[symbol][1] += 1
+
+        for window in windows:
+            risk_on = vector[f"risk_on_{window}"]
+            if risk_on is None:
+                continue
+            ro_total[window] += 1
+            ro_base[window] += int(risk_on > 0)
+            if direction in {"positive", "negative"}:
+                ok = (risk_on > 0) if direction == "positive" else (risk_on < 0)
+                ro_hit[window][0] += int(ok)
+                ro_hit[window][1] += 1
+                for symbol in basket:
+                    value = vector[f"{symbol}_{window}"]
+                    sign = cross_asset.SIGN_MAP.get(symbol, 1)
+                    if value is None or sign == 0:
+                        continue
+                    adjusted = sign * float(value)
+                    hit = (adjusted > 0) if direction == "positive" else (adjusted < 0)
+                    per_asset[window][symbol][0] += int(hit)
+                    per_asset[window][symbol][1] += 1
+
+        if direction in {"positive", "negative"}:
+            first = vector["risk_on_T0"]
+            second = vector["risk_on_T1"]
+            if first is not None and second is not None:
+                both_n += 1
+                ok0 = (first > 0) if direction == "positive" else (first < 0)
+                ok1 = (second > 0) if direction == "positive" else (second < 0)
+                both_hit += int(ok0 and ok1)
+
+            crypto = meta_row.get("forward_return_24h")
+            if crypto is not None:
+                crypto = float(crypto)
+                crypto_n += 1
+                crypto_hit += int(sign_match(direction, crypto, threshold))
+                if vector["risk_on_T1"] is not None and abs(crypto) > threshold:
+                    agree_n += 1
+                    disagree += int(
+                        (crypto > 0) != (float(vector["risk_on_T1"]) > 0)  # type: ignore[arg-type]
+                    )
+
+        basket_abs = [
+            abs(value)
+            for window in windows
+            for symbol in basket
+            if (value := vector.get(f"{symbol}_{window}")) is not None
+        ]
+        if basket_abs:
+            key = "有影响" if (row.get("impact") or {}).get("has_impact") else "无影响"
+            impact_abs[key].append(max(basket_abs))
+
+    if not details:
+        print("[cross] 无可对齐样本", file=sys.stderr)
+        return 2
+
+    base_rate = {
+        window: ro_base[window] / ro_total[window] if ro_total[window] else 0.0
+        for window in windows
+    }
+    print(f"[cross] 样本 {len(details)} 条｜篮子 {len(basket)} 个标的")
+    span = (min(detail["as_of"] for detail in details), max(detail["as_of"] for detail in details))
+    baseline = cross_asset.unconditional_baseline(prices, span[0], span[1])
+    print(
+        f"[cross] 主窗口分布 {dict(primary_window_count)}｜无条件基线窗口 {span[0]}→{span[1]}"
+        f"（risk_on 上涨日占比 {baseline['risk_on']:.3f}）"
+    )
+
+    print("\n| 资产 | 语义 | 主窗口命中 | 条数 | 命中率 | 无条件基线 | 提升 |")
+    print("|---|---|---|---|---|---|---|")
+    labels = {"risk_on": "风险复合(含加密)", "macro": "宏观复合(股/债/金/美元,含符号归一)"}
+    for symbol in ["risk_on", "macro", *basket]:
+        hit, total = primary_hit[symbol]
+        rate = hit / total if total else 0.0
+        label = labels.get(symbol) or cross_asset.BASKET[symbol]
+        if total == 0:
+            print(f"| {symbol} | {label} | — | 0 | — | — | 不计分（无稳定符号） |")
+            continue
+        print(
+            f"| {symbol} | {label} | {hit} | {total} | {rate:.3f} | "
+            f"{baseline.get(symbol, 0.0):.3f} | {rate - baseline.get(symbol, 0.0):+.3f} |"
+        )
+
+    print("\n| 稳健性：窗口 | 风险复合命中率 | 基线 | 提升 |")
+    print("|---|---|---|---|")
+    for window in windows:
+        hit, total = ro_hit[window]
+        rate = hit / total if total else 0.0
+        print(
+            f"| {window} | {rate:.3f}({total}) | {base_rate[window]:.3f} | "
+            f"{rate - base_rate[window]:+.3f} |"
+        )
+
+    print(f"\n[cross] 双窗口同时命中 {both_hit}/{both_n}（严格口径）")
+    print(f"[cross] crypto 单资产命中 {crypto_hit}/{crypto_n}（对照）")
+    if agree_n:
+        print(
+            f"[cross] crypto 与风险复合方向分歧 {disagree}/{agree_n}"
+            f"（{disagree / agree_n:.1%}，分歧越大越说明单资产裁决不可靠）"
+        )
+
+    print("\n| 影响裁决 | 条数 | 篮子最大波动中位数 |")
+    print("|---|---|---|")
+    for key, values in impact_abs.items():
+        median = f"{_median(values):.4f}" if values else "—"
+        print(f"| {key} | {len(values)} | {median} |")
+
+    lifts = {
+        window: (ro_hit[window][0] / ro_hit[window][1] if ro_hit[window][1] else 0.0)
+        - base_rate[window]
+        for window in windows
+    }
+    primary_lift = (
+        primary_hit["risk_on"][0] / primary_hit["risk_on"][1] - baseline["risk_on"]
+        if primary_hit["risk_on"][1]
+        else 0.0
+    )
+    macro_lift = (
+        primary_hit["macro"][0] / primary_hit["macro"][1] - baseline.get("macro", 0.0)
+        if primary_hit["macro"][1]
+        else 0.0
+    )
+    best_composite, best_lift = (
+        ("macro", macro_lift) if macro_lift >= primary_lift else ("risk_on", primary_lift)
+    )
+    best = max(
+        (
+            (symbol, primary_hit[symbol][0] / primary_hit[symbol][1] - baseline.get(symbol, 0.0))
+            for symbol in basket
+            if primary_hit[symbol][1]
+        ),
+        key=lambda item: item[1],
+        default=("", 0.0),
+    )
+    crypto_rate = crypto_hit / crypto_n if crypto_n else 0.0
+    composite_rate = (
+        primary_hit[best_composite][0] / primary_hit[best_composite][1]
+        if primary_hit[best_composite][1]
+        else 0.0
+    )
+    if best_lift >= 0.05:
+        verdict = (
+            f"跨资产有信号：{best_composite} 复合提升 {best_lift:+.3f}（≥+0.05）；"
+            f"最强单资产 {best[0]} {best[1]:+.3f}"
+        )
+    elif best_lift >= 0.03:
+        verdict = f"跨资产弱信号：{best_composite} 复合提升 {best_lift:+.3f}（≥+0.03），仅作提示"
+    else:
+        verdict = (
+            f"无跨资产信号：{best_composite} 复合提升 {best_lift:+.3f}；"
+            f"最强单资产 {best[0]} {best[1]:+.3f}"
+        )
+    print(f"\n[cross] 结论：{verdict}")
+    print(
+        f"[cross] 对照：crypto 单资产 {crypto_rate:.3f} vs {best_composite} 复合 {composite_rate:.3f}"
+        f"（{composite_rate - crypto_rate:+.3f}）"
+    )
+
+    detail_path = Path(args.out).with_name("cross-detail.jsonl")
+    _write_jsonl(detail_path, details)
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(
+        json.dumps(
+            {
+                "n": len(details),
+                "basket": cross_asset.BASKET,
+                "windows": windows,
+                "baseline_window": {
+                    "start": span[0],
+                    "end": span[1],
+                    "unconditional": {key: round(value, 4) for key, value in baseline.items()},
+                },
+                "primary_window": {
+                    "distribution": dict(primary_window_count),
+                    "lift_risk_on": round(primary_lift, 4),
+                    "per_asset": {
+                        symbol: {
+                            "hit": primary_hit[symbol][0],
+                            "n": primary_hit[symbol][1],
+                            "rate": (
+                                round(primary_hit[symbol][0] / primary_hit[symbol][1], 4)
+                                if primary_hit[symbol][1]
+                                else None
+                            ),
+                            "baseline": round(baseline.get(symbol, 0.0), 4),
+                            "lift": (
+                                round(
+                                    primary_hit[symbol][0] / primary_hit[symbol][1]
+                                    - baseline.get(symbol, 0.0),
+                                    4,
+                                )
+                                if primary_hit[symbol][1]
+                                else None
+                            ),
+                        }
+                        for symbol in ["risk_on", *basket]
+                    },
+                },
+                "risk_on_hit": {
+                    window: {
+                        "hit": ro_hit[window][0],
+                        "n": ro_hit[window][1],
+                        "rate": (
+                            round(ro_hit[window][0] / ro_hit[window][1], 4)
+                            if ro_hit[window][1]
+                            else None
+                        ),
+                        "baseline": round(base_rate[window], 4),
+                        "lift": round(lifts[window], 4),
+                    }
+                    for window in windows
+                },
+                "strict_both_windows": {
+                    "hit": both_hit,
+                    "n": both_n,
+                    "rate": round(both_hit / both_n, 4) if both_n else None,
+                },
+                "crypto_only": {
+                    "hit": crypto_hit,
+                    "n": crypto_n,
+                    "rate": round(crypto_hit / crypto_n, 4) if crypto_n else None,
+                },
+                "crypto_vs_risk_on_disagreement": {
+                    "n": agree_n,
+                    "disagree": disagree,
+                    "rate": round(disagree / agree_n, 4) if agree_n else None,
+                },
+                "per_asset": {
+                    window: {
+                        symbol: {
+                            "hit": per_asset[window][symbol][0],
+                            "n": per_asset[window][symbol][1],
+                            "rate": (
+                                round(
+                                    per_asset[window][symbol][0] / per_asset[window][symbol][1], 4
+                                )
+                                if per_asset[window][symbol][1]
+                                else None
+                            ),
+                        }
+                        for symbol in basket
+                    }
+                    for window in windows
+                },
+                "has_impact_basket_move": {
+                    key: {
+                        "n": len(values),
+                        "median": round(_median(values), 6) if values else None,
+                    }
+                    for key, values in impact_abs.items()
+                },
+                "verdict": verdict,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    print(f"[cross] 明细 → {detail_path}")
+    print(f"[cross] 报告 → {out}")
+    return 0
+
+
+def sign_match(direction: str, forward_return: float, threshold: float) -> bool:
+    """LLM 方向与真实收益是否一致（|收益| ≤ 阈值时只认 neutral）。"""
+    if abs(forward_return) <= threshold:
+        return direction == "neutral"
+    return (forward_return > 0) == (direction == "positive")
+
+
 def cmd_report(args) -> int:
     human = {row["task_id"]: row for row in _read_jsonl(Path(args.human))}
     llm = {row["task_id"]: row for row in _read_jsonl(Path(args.llm))}
@@ -611,6 +968,19 @@ def main() -> int:
     )
     verify.add_argument("--out", default=str(CALIB / "verify.json"))
     verify.set_defaults(func=cmd_verify)
+
+    cross = sub.add_parser("cross", help="跨资产校验：宏观事件的方向裁决看资产篮子")
+    cross.add_argument("--llm", default=str(CALIB / "llm-100.jsonl"))
+    cross.add_argument("--sample", default=str(CALIB / "sample-100.jsonl"))
+    cross.add_argument("--cache", default=str(CALIB / "cross-asset-daily.csv"))
+    cross.add_argument("--refresh", action="store_true", help="重新拉取 yfinance 日线缓存")
+    cross.add_argument("--start", default="2022-12-01")
+    cross.add_argument("--end", default="2027-01-01")
+    cross.add_argument(
+        "--neutral-threshold", type=float, default=0.005, help="|收益| 小于此值视为无明显影响"
+    )
+    cross.add_argument("--out", default=str(CALIB / "cross.json"))
+    cross.set_defaults(func=cmd_cross)
 
     report = sub.add_parser("report", help="比对人工基准与 LLM 标注")
     report.add_argument("--human", required=True, help="人工 gold jsonl 路径")
