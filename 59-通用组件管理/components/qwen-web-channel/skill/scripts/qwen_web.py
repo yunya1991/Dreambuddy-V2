@@ -138,6 +138,17 @@ def _is_echo(text: str, prompt: str) -> bool:
     return bool(head) and head in flat
 
 
+def _is_blank_chat(text: str) -> bool:
+    """页面是否被重置回空对话落地页（回答已不可能再来）。
+
+    判据要组合：落地页的能力入口「AI生视频 / PPT创作 / 千问Go!」同时出现两条以上，
+    且页面没有「已完成」标记。只看单个词会误判——会话页底部也有「内容由AI生成」提示。
+    """
+    marks = ("AI生视频", "PPT创作", "千问Go!")
+    hit = sum(1 for marker in marks if marker in (text or ""))
+    return hit >= 2 and "已完成" not in (text or "")
+
+
 def _bsk_bin() -> str:
     """定位 bsk。launchd/子进程 PATH 常缺 ~/.local/bin，且 bsk 自更新会短暂替换可执行文件。"""
     return (
@@ -161,6 +172,8 @@ class QwenWeb:
         #: 输入方式：fill（整段写入，默认，秒级）/ paste（剪贴板粘贴）/ type（逐字符）
         self.input_mode = input_mode
         self.box_ref: str | None = None
+        #: 最近一次失败原因（页面重置/未拿到回答），调用方可据此落日志
+        self.last_error = ""
         self.last_vom = ""
         self.last_vom_path = ""
 
@@ -422,16 +435,29 @@ class QwenWeb:
         「思考研究」模式下页面会先长时间停在"正在处理中 · 用时N秒"，此时 VOM 长度不变但答案
         还没出现；早前按长度判稳会立刻收口，把状态条当成回答（调研轮候选 0 条就是这么来的）。
         现在改为按**抽取到的答案**判稳，状态文本一律视为"还没好"。
+
+        页面被重置回空对话时要**立刻**收口：2026-12-26 实测一次页面重置后干等满 240s
+        超时，白烧 4 分钟还占着千问会话；连续两次看到空对话落地页即判失败。
         """
         prev: str | None = None
         stable = 0
+        blank = 0
         answer = ""
         best = ""
         text = ""
+        self.last_error = ""
         deadline = time.time() + timeout_s
         while time.time() < deadline:
             time.sleep(poll_s)
             text = self._sync()
+            if _is_blank_chat(text):
+                blank += 1
+                if blank >= 2:
+                    self.last_error = "页面被重置为空对话（未拿到回答）"
+                    print("[warn] %s" % self.last_error, file=sys.stderr, flush=True)
+                    break
+                continue
+            blank = 0
             candidate = self.extract_answer(text, prompt)
             if not candidate or _is_status_text(candidate) or _is_echo(candidate, prompt):
                 prev, stable = None, 0
@@ -634,6 +660,15 @@ class QwenWeb:
         self.send()
         answer = self.wait_reply(prompt, timeout_s=timeout_s)
         self.save_vom(self.last_vom, tag=tag)
+        if not answer:
+            # 页面被重置就重建会话：留着这个坏标签页，下一条只会继续串写同一个答案
+            print(
+                "[warn] 本条未拿到回答（%s），重建千问会话" % (self.last_error or "超时"),
+                file=sys.stderr,
+                flush=True,
+            )
+            self._bsk("close")
+            self.open()
         return answer
 
 
