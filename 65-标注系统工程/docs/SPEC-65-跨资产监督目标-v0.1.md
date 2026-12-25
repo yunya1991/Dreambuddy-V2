@@ -95,6 +95,7 @@ direction          = positive 若 target_risk_on_24h >  τ
    - `decision_rule` 改为「由 `target_risk_on_24h` 与 τ 派生，禁止人工主观判定；人工只做抽检复核」
    - `label_source_allowed: ["market_outcome", "rule"]`（移除 `human_double` / `arbitrated` / `llm_coldstart`）
    - `mandatory` 保持 true（派生必得），`allow_unknown` 保持 true（target 为 null 时）
+   - **配套 UI/门禁改造（必须同步，否则平台自相矛盾）**：① 标注页移除 `direction` 输入，改为只读展示派生值（人工不再能写）；② `G-alpha` 的计算范围收窄到 `event_type` / `importance`，`direction` 继续在 manifest 报 α 但**不作门禁**（它已无人工双标）；③ `calib.db` 中已有的 100 条待标任务里 `direction` 字段保留但标记 `deprecated_in_ui=true`，存量记录不迁移、不删除。
 3. `units` 增加 `target_risk_on_24h/target_macro_24h: ratio`、`neutral_tau: ratio`
 4. `supersedes: news_event_v1@1.1.0`，`notes` 写入口径、实测证据、known_gaps
 5. **血缘**：v1.2.0 与 v1.1.0 **禁止混训**（契约既有条款），gold 产物需带 `schema_version`
@@ -121,8 +122,11 @@ direction          = positive 若 target_risk_on_24h >  τ
 | 门禁 | 判据 | 失败处置 |
 |---|---|---|
 | `G-target-coverage` | 派生覆盖率 ≥ 0.98 | 不发布 gold，exit 3 |
-| `G-target-lift` | holdout 上 `risk_on` 复合 vs 无条件基线提升 ≥ +0.05（train 桶标定 τ） | 不发布，回退单资产目标并开评审 |
+| `G-target-lift` | **分两段**：P1–P2 只输出 `report`（不阻断，参照底线 +0.034 = 跨资产 LLM 实测）；P3 拿到学生模型实测 lift 后回填硬阈值（初始建议 +0.05）并升级为阻断 | 阈值未回填前 `status=report`，不得当成已达标 |
 | `G-target-leak` | ① prompt/SFT 输入段不得出现 `target_*` 字段名或数值；② blind 任务响应不得含 target | 直接 exit 3，禁止人工豁免 |
+
+> **为什么 lift 不立刻设硬阈值**：+0.05 来自"LLM 判定 vs 基线"的跨资产实测（+0.034~+0.051），
+> 而学生模型用 target 训练后的真实 lift 尚未测过。把未测指标写成门禁会制造"已达标"的假象。
 
 既有 G-alpha / G-agree / G-quota / G-leak 不变；`G-target-*` 与它们**并列**，全部通过才产出 gold。
 
@@ -136,10 +140,11 @@ direction          = positive 若 target_risk_on_24h >  τ
 ## 8. 验收标准（可机器判定）
 
 1. `python3 65-标注系统工程/scripts/calibrate.py cross` 输出 `risk_on` 主窗口提升 ≥ +0.034（不劣化基线结论）；
-2. 新增单测：τ 标定（三桶不空、边界值）、缺失处理（<4 成员 → null）、窗口选择（盘前/盘后/非交易日）、UUP 符号归一；
+2. 新增单测：τ 标定（三桶不空、边界值）、缺失处理（<4 成员 → null）、窗口选择（盘前/盘后/非交易日）、UUP 符号归一、**标注页不再接受 direction 写入（422）**；
 3. `annotate.py export` 产出的 `gold.jsonl` 100% 含 `target_*` 或显式 null 且 manifest 记录缺口；
 4. blind 接口回归：`GET /api/tasks` 响应体不含 `target_` 子串（断言级检查）；
-5. 65 全量测试通过，且 `ruff` / `black` / `pre-commit` 零告警。
+5. 契约变更后 `schema_guard` 能加载 v1.2.0（numeric 标签的 `values` 写法以 `schema_guard` 实测为准，若拒绝则改为整数档位集合）；
+6. 65 全量测试通过，且 `ruff` / `black` / `pre-commit` 零告警。
 
 ## 9. 分期
 

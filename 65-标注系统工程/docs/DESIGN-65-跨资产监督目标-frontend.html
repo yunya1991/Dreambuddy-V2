@@ -42,6 +42,7 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
 .pill.bad{background:#2a1618;color:var(--err)}
 .pill.na{background:#24252a;color:var(--dim)}
 .pill.warn{background:#2a2312;color:var(--warn)}
+.pill.rev{background:#1e2633;color:#9db4d0}
 .empty{padding:40px 24px;text-align:center;color:var(--dim);border:1px dashed var(--line);border-radius:8px}
 .empty b{display:block;color:var(--fg);margin-bottom:6px;font-size:15px}
 .empty code{font-size:12px;color:#cfe0ff;background:#12151b;padding:3px 8px;border-radius:5px;display:inline-block;margin-top:8px}
@@ -76,6 +77,19 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
   <section>
     <div class="card">
 
+      <h3><span class="mid">M0</span>标注页改造（Tab1，本次同步改）</h3>
+      <div class="box">
+        <table>
+          <thead><tr><th>字段</th><th>改造前</th><th>改造后</th><th>理由</th></tr></thead>
+          <tbody>
+            <tr><td>direction</td><td>人工三选一 + 填理由（必填）</td><td><span class="pill na">只读</span> 展示派生值，服务端拒写（422）</td><td>实测人工/LLM 主观方向 lift ≈ 0；改由 target_risk_on_24h 与 τ 派生</td></tr>
+            <tr><td>event_type</td><td>人工必标 + 理由</td><td>不变（α 门禁主体）</td><td>仍无自动弱标签可替代</td></tr>
+            <tr><td>importance</td><td>人工 1–5 + 理由</td><td>不变（ordinal α 主体）</td><td>同上</td></tr>
+            <tr><td>target_*</td><td>—</td><td>不在 Tab1 出现（白名单剥离）</td><td>防盲标泄漏，物理分离到 Tab4</td></tr>
+          </tbody>
+        </table>
+      </div>
+
       <h3><span class="mid">M1</span>事件目标卡（target 派生结果）</h3>
       <div class="box">
         <div class="grid4">
@@ -99,8 +113,8 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
             <tr><td>QQQ</td><td>美股成长</td><td>+1</td><td class="num">+0.0081</td><td class="num">−0.0024</td><td><span class="pill ok">同向</span></td></tr>
             <tr><td>IWM</td><td>美股小盘</td><td>+1</td><td class="num">+0.0034</td><td class="num">+0.0008</td><td><span class="pill ok">同向</span></td></tr>
             <tr><td>HYG</td><td>高收益债</td><td>+1</td><td class="num">+0.0011</td><td class="num">+0.0002</td><td><span class="pill ok">同向</span></td></tr>
-            <tr><td>TLT</td><td>长久期美债</td><td>+1</td><td class="num">−0.0073</td><td class="num">+0.0012</td><td><span class="pill bad">反向</span></td></tr>
-            <tr><td>GLD</td><td>黄金</td><td>+1</td><td class="num">−0.0048</td><td class="num">+0.0006</td><td><span class="pill bad">反向</span></td></tr>
+            <tr><td>TLT</td><td>长久期美债</td><td>+1</td><td class="num">−0.0073</td><td class="num">+0.0012</td><td><span class="pill rev">反向</span></td></tr>
+            <tr><td>GLD</td><td>黄金</td><td>+1</td><td class="num">−0.0048</td><td class="num">+0.0006</td><td><span class="pill rev">反向</span></td></tr>
             <tr><td>UUP</td><td>美元指数</td><td><b>−1</b></td><td class="num">+0.0049</td><td class="num">−0.0003</td><td><span class="pill ok">同向（已取反）</span></td></tr>
             <tr><td>USO</td><td>原油</td><td><b>0</b></td><td class="num">−0.0130</td><td class="num">+0.0021</td><td><span class="pill na">不计分</span></td></tr>
             <tr><td>BTC-USD</td><td>比特币</td><td>+1</td><td class="num">+0.0067</td><td class="num">−0.0033</td><td><span class="pill ok">同向</span></td></tr>
