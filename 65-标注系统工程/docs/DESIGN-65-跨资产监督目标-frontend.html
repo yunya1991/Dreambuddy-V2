@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DESIGN-65 · 跨资产监督目标 · 前端设计图</title>
+<style>
+:root{--bg:#0f1115;--panel:#171a21;--line:#252a34;--fg:#e6e8ec;--dim:#8b93a7;--acc:#4f8cff;--ok:#3fb950;--warn:#d29922;--err:#f85149;--new:#a371f7}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:10px 20px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+header h1{font-size:15px;margin:0;font-weight:600}
+.tabs{display:flex;gap:4px}
+.tab{padding:6px 14px;border-radius:6px;font-size:13px;color:var(--dim);border:1px solid transparent}
+.tab.on{background:#1b2c4a;color:#cfe0ff;border-color:#2c4570}
+.tab.new{border-style:dashed;border-color:#4a2f6b;color:var(--new)}
+.badge{font-size:11px;padding:2px 8px;border:1px solid var(--line);border-radius:10px;color:var(--dim)}
+.badge.tag{color:var(--new);border-color:#4a2f6b}
+.spacer{flex:1}
+main{display:grid;grid-template-columns:280px 1fr;height:calc(100vh - 57px)}
+aside{border-right:1px solid var(--line);overflow:auto;background:var(--panel)}
+aside .head{padding:10px 14px;border-bottom:1px solid var(--line);font-size:12px;color:var(--dim)}
+.item{padding:10px 14px;border-bottom:1px solid var(--line);font-size:13px}
+.item.active{background:#1d2534;border-left:3px solid var(--acc);padding-left:11px}
+.item .m{color:var(--dim);font-size:11px;margin-top:4px}
+section{padding:20px 24px;overflow:auto}
+.card{max-width:940px}
+h3{font-size:13px;color:var(--dim);font-weight:500;margin:0 0 10px;display:flex;gap:8px;align-items:center}
+h3 .mid{font-size:11px;padding:1px 7px;border:1px solid var(--line);border-radius:9px;color:var(--acc)}
+.box{border:1px solid var(--line);border-radius:8px;padding:14px 16px;background:#12151b;margin-bottom:18px}
+.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.kv{font-size:12px;color:var(--dim)}
+.kv b{display:block;font-size:20px;color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums;margin-top:2px}
+.kv b.pos{color:var(--ok)}
+.kv b.neg{color:var(--err)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line)}
+th{color:var(--dim);font-weight:500;font-size:12px}
+td.num{font-variant-numeric:tabular-nums;text-align:right}
+.pill{font-size:11px;padding:2px 8px;border-radius:10px}
+.pill.ok{background:#152a1a;color:var(--ok)}
+.pill.bad{background:#2a1618;color:var(--err)}
+.pill.na{background:#24252a;color:var(--dim)}
+.pill.warn{background:#2a2312;color:var(--warn)}
+.empty{padding:40px 24px;text-align:center;color:var(--dim);border:1px dashed var(--line);border-radius:8px}
+.empty b{display:block;color:var(--fg);margin-bottom:6px;font-size:15px}
+.empty code{font-size:12px;color:#cfe0ff;background:#12151b;padding:3px 8px;border-radius:5px;display:inline-block;margin-top:8px}
+.deg{background:#2a1f14;border:1px solid #4a3a1a;color:#e8c877;padding:10px 14px;border-radius:6px;margin-bottom:16px;font-size:13px}
+.err{background:#2a1618;border:1px solid #4a2024;color:#ffb4b4;padding:10px 14px;border-radius:6px;margin-bottom:16px;font-size:13px}
+.note{font-size:11px;color:var(--dim);margin-top:22px;padding-top:12px;border-top:1px solid var(--line);line-height:1.8}
+.legend{font-size:11px;color:var(--dim);margin-top:-8px;margin-bottom:16px}
+.legend i{font-style:normal;color:var(--new)}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+</style>
+</head>
+<body>
+<header>
+  <h1>65 标注台</h1>
+  <div class="tabs">
+    <div class="tab on">标注</div>
+    <div class="tab">一致性</div>
+    <div class="tab">仲裁</div>
+    <div class="tab new">复盘 <span style="font-size:10px">新增</span></div>
+  </div>
+  <span class="badge">Tab 总数 4（原 3 + 新增 1，红线：不得再增）</span>
+  <span class="spacer"></span>
+  <span class="badge tag">只读视图 · 不参与标注</span>
+</header>
+<main>
+  <aside>
+    <div class="head">事件列表（示例 3 / 实 1500）</div>
+    <div class="item active"><div>非农就业人口增加 51.7 万人，为 2022 年 7 月以来最大增幅</div><div class="m">CAL-0003 · macro_data · T0</div></div>
+    <div class="item"><div>美联储将于 2 月 2 日公布利率决议，市场预期加息 25bp</div><div class="m">CAL-0013 · monetary_policy · T0</div></div>
+    <div class="item"><div>Spark 协议 DAI 借款数量 815 万，超过债务上限</div><div class="m">CAL-0002 · unknown（链上）· T1</div></div>
+  </aside>
+  <section>
+    <div class="card">
+
+      <h3><span class="mid">M1</span>事件目标卡（target 派生结果）</h3>
+      <div class="box">
+        <div class="grid4">
+          <div class="kv">target_risk_on_24h<b class="pos">+0.0041</b><span>ratio · 示例值</span></div>
+          <div class="kv">target_macro_24h<b>−0.0012</b><span>ratio · 示例值</span></div>
+          <div class="kv">neutral_tau<b>0.0010</b><span>ratio · 示例值</span></div>
+          <div class="kv">派生 direction<b class="pos">positive</b><span>market_outcome · 示例</span></div>
+        </div>
+        <div class="legend" style="margin:12px 0 0">
+          <i>口径</i>：主窗口 T0 = 事件日收盘 / 前收（美东 &lt;16:00）；盘后跌破 16:00 走 T1。
+          单位统一 ratio：<b>+0.0041 = +0.41%</b>。direction 由 risk_on 与 τ 派生，非人工判定。
+        </div>
+      </div>
+
+      <h3><span class="mid">M2</span>篮子收益（10 标的 · 符号归一后判定）</h3>
+      <div class="box">
+        <table>
+          <thead><tr><th>资产</th><th>语义</th><th>SIGN_MAP</th><th class="num">ret_T0 (ratio)</th><th class="num">ret_T1 (ratio)</th><th>对 positive 是否同向</th></tr></thead>
+          <tbody>
+            <tr><td>SPY</td><td>美股大盘</td><td>+1</td><td class="num">+0.0062</td><td class="num">−0.0011</td><td><span class="pill ok">同向</span></td></tr>
+            <tr><td>QQQ</td><td>美股成长</td><td>+1</td><td class="num">+0.0081</td><td class="num">−0.0024</td><td><span class="pill ok">同向</span></td></tr>
+            <tr><td>IWM</td><td>美股小盘</td><td>+1</td><td class="num">+0.0034</td><td class="num">+0.0008</td><td><span class="pill ok">同向</span></td></tr>
+            <tr><td>HYG</td><td>高收益债</td><td>+1</td><td class="num">+0.0011</td><td class="num">+0.0002</td><td><span class="pill ok">同向</span></td></tr>
+            <tr><td>TLT</td><td>长久期美债</td><td>+1</td><td class="num">−0.0073</td><td class="num">+0.0012</td><td><span class="pill bad">反向</span></td></tr>
+            <tr><td>GLD</td><td>黄金</td><td>+1</td><td class="num">−0.0048</td><td class="num">+0.0006</td><td><span class="pill bad">反向</span></td></tr>
+            <tr><td>UUP</td><td>美元指数</td><td><b>−1</b></td><td class="num">+0.0049</td><td class="num">−0.0003</td><td><span class="pill ok">同向（已取反）</span></td></tr>
+            <tr><td>USO</td><td>原油</td><td><b>0</b></td><td class="num">−0.0130</td><td class="num">+0.0021</td><td><span class="pill na">不计分</span></td></tr>
+            <tr><td>BTC-USD</td><td>比特币</td><td>+1</td><td class="num">+0.0067</td><td class="num">−0.0033</td><td><span class="pill ok">同向</span></td></tr>
+            <tr><td>ETH-USD</td><td>以太坊</td><td>+1</td><td class="num">+0.0094</td><td class="num">−0.0041</td><td><span class="pill ok">同向</span></td></tr>
+          </tbody>
+        </table>
+        <div class="legend" style="margin:10px 0 0">
+          <i>说明</i>：UUP 走利率平价与风险资产反向，必须先按 SIGN_MAP 取反再判同向；USO 无稳定符号，只展示不计分。以上全部为<b>示例值</b>，非实测产物。
+        </div>
+      </div>
+
+      <h3><span class="mid">M3</span>LLM 判定 vs 客观目标（抽检用）</h3>
+      <div class="box">
+        <div class="split">
+          <div>
+            <table>
+              <thead><tr><th>来源</th><th>direction</th><th>依据</th></tr></thead>
+              <tbody>
+                <tr><td>LLM（Qwen3.5-4B）</td><td><span class="pill bad">negative</span></td><td>非农超预期→紧缩预期→风险资产承压</td></tr>
+                <tr><td>客观目标（risk_on 派生）</td><td><span class="pill ok">positive</span></td><td>risk_on +0.0041 &gt; τ 0.0010</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div>
+            <div class="kv" style="margin-bottom:8px">一致性判定<b style="font-size:16px;color:var(--err)">不一致（抽检样本）</b></div>
+            <div class="legend" style="margin:0">
+              <i>用途</i>：本模块只用于人工抽检「LLM 推理是否有用」，<b>不参与</b>标注计分与门禁。
+              LLM 不产出 direction（已实测 lift −0.008）。
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <h3><span class="mid">M4</span>门禁状态（发布判定）</h3>
+      <div class="box">
+        <table>
+          <thead><tr><th>门禁</th><th>判据</th><th>当前值（示例）</th><th>状态</th></tr></thead>
+          <tbody>
+            <tr><td>G-target-coverage</td><td>≥ 0.98</td><td class="num">0.9940</td><td><span class="pill ok">PASS</span></td></tr>
+            <tr><td>G-target-lift</td><td>≥ +0.05（holdout vs 基线）</td><td class="num">+0.0510</td><td><span class="pill ok">PASS</span></td></tr>
+            <tr><td>G-target-leak</td><td>prompt/响应不含 target_</td><td class="num">0 处</td><td><span class="pill ok">PASS</span></td></tr>
+          </tbody>
+        </table>
+        <div class="legend" style="margin:10px 0 0">
+          <i>失败处置</i>：任一门禁 FAIL 时不写 gold、只写 manifest 并 exit 3；前端只读展示，不提供重试按钮。
+        </div>
+      </div>
+
+      <h3><span class="mid">空态 / 降级态</span>三种必须画出的非正常状态</h3>
+      <div class="empty" style="margin-bottom:12px">
+        <b>未拉取日线缓存（not_run）</b>
+        跨资产产物不存在，先执行：
+        <code>python3 65-标注系统工程/scripts/calibrate.py cross --refresh</code>
+      </div>
+      <div class="deg"><b>部分缺失（target = null）</b>：该事件 risk_on 有效成员 3 &lt; 4，target_risk_on_24h 记为 null；样本不进入训练集，计入 manifest.missing_histogram。不插值、不填 0。</div>
+      <div class="err"><b>门禁失败（fail-closed）</b>：G-target-lift = +0.021 &lt; +0.05，本次不发布 gold；draw 回退单资产目标并触发评审。页面保留 manifest 链接，不隐藏失败原因。</div>
+
+      <div class="note">
+        本页为内部标注工具设计图，数值均为<b>示例</b>，不构成任何投资建议。<br />
+        单位约定：所有收益为 ratio（0.0041 = +0.41%）；importance = score_1_5（1 最弱，5 最强）；心理时间窗 = 分钟/小时/天。<br />
+        Tab 红线：共 4 个（标注 / 一致性 / 仲裁 / 复盘），复盘页只读且禁止加入任何写操作。<br />
+        盲态红线：Tab1 标注页的响应体<b>不得</b>包含 target_* 字段（服务端白名单剥离），本复盘页与之物理分离。
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>
