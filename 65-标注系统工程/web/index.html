@@ -148,6 +148,7 @@ const state = {
   arbRationale: {},
   rulings: [],        // 待裁决的千问预标
   ruling: null,       // 当前裁决题
+  localTokens: null,  // 本机凭证（/api/local-session，仅 loopback 可用）
   adjudicate: null,   // 从裁决 Tab 跳来改判的任务（提交成功后补记台账）
 };
 
@@ -205,6 +206,25 @@ function storedToken(key) {
   catch (e) { return ""; }
 }
 
+/* 本机凭证：服务端只对 loopback 下发 /api/local-session，远端标注员拿不到 */
+function localToken(kind, name = who()) {
+  const local = state.localTokens;
+  if (!local || !local.enabled) return "";
+  const table = kind === "arbiter" ? local.arbiters : local.annotators;
+  if (!table) return "";
+  return table[name] || Object.values(table)[0] || "";
+}
+
+function fillLocalToken(kind) {
+  const input = kind === "arbiter" ? $("#arbTokIn") : $("#tokIn");
+  const key = kind === "arbiter" ? AUTH_KEYS.arbiter : AUTH_KEYS.annotator;
+  const token = localToken(kind);
+  if (!input || !token) return;
+  input.value = token;
+  try { localStorage.setItem(key, token); }
+  catch (e) { /* 当前页面仍可使用填入的凭证。 */ }
+}
+
 function authHeaders() {
   const headers = {};
   const tok = $("#tokIn")?.value.trim() ?? storedToken(AUTH_KEYS.annotator);
@@ -246,6 +266,9 @@ function showAuthBar() {
     persist(AUTH_KEYS.arbiter, arb.value);
     if (state.tab === "arb") refresh();
   };
+  // 本机默认填上：已存过的手工凭证优先，其次用服务端下发的本地 token
+  if (!tok.value) fillLocalToken("annotator");
+  if (!arb.value) fillLocalToken("arbiter");
 }
 
 /* ---------------------------------------------------------------- 启动 */
@@ -255,7 +278,11 @@ async function boot() {
     const health = await api("/api/health");
     state.arbiterReadAvailable = !health.auth_required || health.arbiter_read_auth === true;
     $("#schemaBadge").textContent = `${health.schema_id} v${health.schema_version}`;
-    if (health.auth_required) showAuthBar();
+    if (health.auth_required) {
+      // 本机（loopback）自动取本地凭证；远端访问会 403，页面照常提示手工填写
+      state.localTokens = await api("/api/local-session").catch(() => null);
+      showAuthBar();
+    }
     state.schema = await api("/api/schema");
     bindTabs();
     await refresh();
@@ -1168,7 +1195,12 @@ document.addEventListener("keydown", (e) => {
   if (map[k]) pick(map[k][0], map[k][1]);
 });
 
-$("#annotator").onchange = () => { state.current = null; state.arb = null; refresh(); };
+$("#annotator").onchange = () => {
+  // 换标注员要同步换 token（本机凭证一人一枚），否则提交会 403
+  state.current = null; state.arb = null;
+  fillLocalToken("annotator"); fillLocalToken("arbiter");
+  refresh();
+};
 boot();
 </script>
 </body>

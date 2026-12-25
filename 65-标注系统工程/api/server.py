@@ -361,6 +361,24 @@ def create_app(
             "arbiter_read_auth": auth is not None,
         }
 
+    @app.get("/api/local-session")
+    def local_session(request: Request) -> dict[str, Any]:
+        """本机开发便利：回传 annotators.json 的 token，供标注台自动填充。
+
+        只对 loopback 客户端开放（非本机一律 403）：token 是标注身份凭证，
+        发给远端等于允许冒名提交，α/κ 前提直接失效。
+        """
+        host = (request.client.host if request.client else "") or ""
+        if host not in {"127.0.0.1", "::1", "localhost"}:
+            raise HTTPException(status_code=403, detail="仅本机可获取本地凭证")
+        if auth is None:
+            return {"enabled": False, "annotators": {}, "arbiters": {}}
+        return {
+            "enabled": True,
+            "annotators": {name: token for token, name in auth["annotators"].items()},
+            "arbiters": {name: token for token, name in auth["arbiters"].items()},
+        }
+
     @app.get("/api/schema")
     def get_schema() -> dict[str, Any]:
         # 扩展枚举（预置六大类 + 千问自建分类）随口径一起下发：不改契约版本，

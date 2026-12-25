@@ -197,3 +197,27 @@ def test_health_reports_auth_required(api_mod, store_mod, tmp_path):
 
     legacy, _ = _client(api_mod, store_mod, tmp_path, auth=False, idx=8)
     assert legacy.get("/api/health").json()["auth_required"] is False
+
+
+def test_local_session_only_serves_loopback(api_mod, store_mod, tmp_path):
+    """本机自动填 token：只对 loopback 生效，远端请求必须 403（否则可冒名提交）。"""
+    from fastapi.testclient import TestClient
+
+    db = tmp_path / "local.db"
+    store = store_mod.Store(str(db))
+    _task(store, 11)
+    store.close()
+    app = api_mod.create_app(str(db), auth_path=_auth_file(tmp_path))
+
+    remote = TestClient(app)  # 默认 client host = testclient，非 loopback
+    assert remote.get("/api/local-session").status_code == 403
+
+    local = TestClient(app, client=("127.0.0.1", 50123))
+    body = local.get("/api/local-session").json()
+    assert body["enabled"] is True
+    assert body["annotators"] == {"A": "tok-a", "B": "tok-b", "C": "tok-c"}
+    assert body["arbiters"] == {"C": "arb-c"}
+
+    legacy = TestClient(api_mod.create_app(str(db)), client=("127.0.0.1", 50124))
+    assert legacy.get("/api/local-session").json()["enabled"] is False
+    print("observed=local_session_remote_403_loopback_tokens_legacy_disabled")
