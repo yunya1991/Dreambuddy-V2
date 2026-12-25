@@ -247,6 +247,142 @@ def cmd_export(args) -> int:
     return int(written["exit_code"])
 
 
+def cmd_import_llm(args) -> int:
+    """把千问标注结果落库为机器预标（label_source=llm_coldstart）。
+
+    预标不进 gold、不进 α（gate.GOLD_SOURCES / agree.HUMAN_SOURCES 均排除），
+    人工在标注台采纳或改判后才成为人工记录。
+    """
+    guard = _load("db65_guard_import", "core/schema_guard.py")
+    enum_reg = _load("db65_enum_import", "core/enum_registry.py")
+    try:
+        schema, _ = guard.load_label_schema()
+    except (guard.SchemaMissing, guard.SchemaInvalid) as exc:
+        print(f"[import-llm] 口径不可用: {exc}", file=sys.stderr)
+        return 2
+
+    source = Path(args.llm)
+    if not source.is_file():
+        print(f"[import-llm] 文件不存在: {source}", file=sys.stderr)
+        return 1
+    rows = [
+        json.loads(line) for line in source.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
+
+    _, store = _open(Path(args.db))
+    ok = 0
+    skipped: list[str] = []
+    for item in rows:
+        task_id = str(item.get("task_id") or "")
+        labels_all = item.get("labels") or {}
+        # 契约 v1.2.0：direction 为派生标签（来源仅 market_outcome/rule），预标不得写入
+        human = guard.human_label_names(schema)
+        labels = {k: v for k, v in labels_all.items() if k in human}
+        # 千问自建分类 → 自动注册进扩展枚举（pending_review），**不降级**为 unknown。
+        # 契约版本不动，避免 bump 版本导致存量任务跨版本不可写。
+        et_values = next(
+            (set(lab["values"]) for lab in schema["labels"] if lab["name"] == "event_type"),
+            set(),
+        )
+        et = labels.get("event_type")
+        if et and et not in et_values:
+            new_types = enum_reg.ensure_types(
+                [et],
+                schema_id=schema["schema_id"],
+                task_id=task_id,
+                path=args.extensions,
+            )
+            if new_types:
+                print(
+                    f"[import-llm] 新增枚举类别: {', '.join(new_types)}（pending_review，需抽检）"
+                )
+        rationale_all = dict(item.get("rationale") or {})
+        rationale = {k: v for k, v in rationale_all.items() if k in human}
+        errors = guard.validate_labels(
+            schema, labels, {"event_type": enum_reg.usable_values(args.extensions)}
+        )
+        errors += guard.validate_rationale(schema, labels, rationale)
+        if errors:
+            skipped.append(f"{task_id}: {errors}")
+            continue
+        raw_conf = item.get("confidence")
+        if isinstance(raw_conf, dict):
+            values = [float(v) for v in raw_conf.values() if isinstance(v, (int, float))]
+            confidence = sum(values) / len(values) if values else 0.6
+        else:
+            try:
+                confidence = float(raw_conf)
+            except (TypeError, ValueError):
+                confidence = 0.6
+        try:
+            store.submit_record(
+                args.today,
+                {
+                    "task_id": task_id,
+                    "annotator": args.annotator,
+                    "labels": labels,
+                    "rationale": rationale,
+                    "confidence": max(0.0, min(1.0, confidence)),
+                    "elapsed_ms": 0,
+                    "label_source": "llm_coldstart",
+                    "provenance": {
+                        "category": item.get("category"),
+                        "impact": item.get("impact"),
+                        "reasoning": item.get("reasoning"),
+                        "claims": item.get("claims"),
+                        "claims_verdict": item.get("claims_verdict"),
+                        "event_type_novel": item.get("event_type_novel"),
+                        "labels_all": labels_all,
+                        "rationale_all": rationale_all,
+                        "source_file": str(source),
+                    },
+                },
+                expected_schema=(schema["schema_id"], schema["schema_version"]),
+            )
+            ok += 1
+        except Exception as exc:  # noqa: BLE001 — 单条失败继续导入其余
+            skipped.append(f"{task_id}: {type(exc).__name__}: {exc}")
+
+    print(f"[import-llm] 导入 {ok} 条，跳过 {len(skipped)} 条 → {args.db}")
+    for line in skipped[:10]:
+        print(f"  - {line}", file=sys.stderr)
+    store.close()
+    return 0
+
+
+def cmd_enum(args) -> int:
+    """扩展枚举治理：千问自建类别的抽检结论（approve/reject）。
+
+    pending_review 的类别可入库但不进 gold；approve 后成为正式可用类别，
+    reject 后不再接受新数据（存量记录保留，不回滚）。
+    """
+    enum_reg = _load("db65_enum_cli", "core/enum_registry.py")
+    path = args.extensions
+    if args.action == "list":
+        items = enum_reg.list_items(path)
+        if not items:
+            print("[enum] 扩展表为空（尚无千问自建类别）")
+            return 0
+        print(f"[enum] 共 {len(items)} 个扩展类别")
+        for item in items:
+            print(
+                f"  {item['name']:<24}{item.get('status'):<15}"
+                f"used={item.get('n_used')}  first={item.get('first_task_id')}"
+            )
+        return 0
+    if not args.name:
+        print(f"[enum] {args.action} 需要指定类别名", file=sys.stderr)
+        return 1
+    status = "active" if args.action == "approve" else "rejected"
+    try:
+        item = enum_reg.set_status(args.name, status, path)
+    except KeyError as exc:
+        print(f"[enum] {exc}", file=sys.stderr)
+        return 1
+    print(f"[enum] {args.name} → {item['status']}")
+    return 0
+
+
 def cmd_status(args) -> int:
     store_mod, store = _open(Path(args.db))
     tasks = store.list_tasks(limit=100000)
@@ -301,6 +437,19 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("init", help="初始化库").set_defaults(func=cmd_init)
+
+    imp = sub.add_parser("import-llm", help="导入千问预标（llm_coldstart，不进 gold/α）")
+    imp.add_argument("--llm", required=True, help="千问标注结果 jsonl")
+    imp.add_argument("--annotator", default="LLM", help="预标记录署名（默认 LLM）")
+    imp.add_argument("--today", default="20261225", help="record_id 日期前缀")
+    imp.add_argument("--extensions", default=None, help="扩展枚举表路径（默认 64 registry）")
+    imp.set_defaults(func=cmd_import_llm)
+
+    ext = sub.add_parser("enum", help="扩展枚举治理：list / approve / reject")
+    ext.add_argument("action", choices=["list", "approve", "reject"])
+    ext.add_argument("name", nargs="?", default=None, help="approve/reject 时的类别名")
+    ext.add_argument("--extensions", default=None, help="扩展枚举表路径")
+    ext.set_defaults(func=cmd_enum)
 
     gen = sub.add_parser("gen", help="生成标注任务")
     gen.add_argument("--quota", type=int, default=1500)

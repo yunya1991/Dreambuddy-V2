@@ -321,3 +321,56 @@ def test_summarize_lists_disagreements(agree_mod, store_mod, tmp_path):
     assert disagreements[0]["task_id"] == "T-20261224-000002"
     assert set(disagreements[0]["conflict_labels"]) == {"event_type"}
     store.close()
+
+
+# ---------------------------------------------------------------- 来源过滤（机器预标不进 α）
+
+
+class _FakeStore:
+    def __init__(self, records):
+        self._records = records
+
+    def list_all_records(self, schema_version=None):
+        return self._records
+
+
+def test_records_by_task_excludes_machine_sources(agree_mod):
+    """llm_coldstart 必须排除：否则人工采纳预标后 α 虚高（同源偏差伪装成一致性）。"""
+    store = _FakeStore(
+        [
+            {
+                "task_id": "T1",
+                "annotator": "A",
+                "label_source": "human_double",
+                "labels": {"x": "1"},
+            },
+            {
+                "task_id": "T1",
+                "annotator": "LLM",
+                "label_source": "llm_coldstart",
+                "labels": {"x": "1"},
+            },
+            {"task_id": "T1", "annotator": "R", "label_source": "rule", "labels": {"x": "1"}},
+        ]
+    )
+    grouped = agree_mod.records_by_task(store)
+
+    assert len(grouped["T1"]) == 1
+    assert grouped["T1"][0]["annotator"] == "A"
+
+
+def test_records_by_task_keeps_arbitrated(agree_mod):
+    store = _FakeStore(
+        [
+            {
+                "task_id": "T2",
+                "annotator": "A",
+                "label_source": "human_single",
+                "labels": {"x": "1"},
+            },
+            {"task_id": "T2", "annotator": "C", "label_source": "arbitrated", "labels": {"x": "2"}},
+        ]
+    )
+    grouped = agree_mod.records_by_task(store)
+
+    assert len(grouped["T2"]) == 2

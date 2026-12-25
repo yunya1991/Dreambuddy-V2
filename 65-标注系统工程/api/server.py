@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import logging
+import numbers
 import sys
 from collections import Counter
 from datetime import datetime
@@ -51,6 +52,7 @@ def _load(name: str, rel: str):
 _store = _load("db65_store_api", "core/store.py")
 _guard = _load("db65_guard_api", "core/schema_guard.py")
 _agree = _load("db65_agree_api", "core/agree.py")
+_enum = _load("db65_enum_api", "core/enum_registry.py")
 _gate = _load("db65_gate_api", "core/gate.py")
 
 ANNOTATORS = ("A", "B", "C", "D")
@@ -117,6 +119,23 @@ class RecordIn(BaseModel):
 class SkipIn(BaseModel):
     annotator: str
     reason: str = Field(min_length=2)
+
+
+class ImportLlmIn(BaseModel):
+    """机器预标批量导入。labels 只允许契约内标签；category/impact/reasoning/claims 存 provenance。"""
+
+    records: list[dict[str, Any]]
+    annotator: str = "LLM"
+
+
+class AdoptPrelabelIn(BaseModel):
+    """人工采纳/改判千问预标 → 记为人工记录（human_single），才可能进 gold。"""
+
+    annotator: str
+    labels: dict[str, Any] | None = None
+    rationale: dict[str, str] | None = None
+    confidence: float = Field(default=0.8, ge=0, le=1)
+    elapsed_ms: int = Field(default=0, ge=0)
 
 
 class ArbitrateIn(BaseModel):
@@ -239,7 +258,36 @@ def create_app(
                 record["annotator"] == annotator for record in store.list_records(task["task_id"])
             )
         )
+        # 千问预标：随任务下发供人工对照/采纳。机器来源不进 α、不进 gold（gate.GOLD_SOURCES），
+        # 因此展示它不违反盲态——盲态防的是「泄漏真实收益/预测值」，预标本身是要被检验的对象。
+        view["prelabel"] = _prelabel_of(task["task_id"])
         return view
+
+    def _prelabel_of(task_id: str) -> dict[str, Any] | None:
+        """取该任务的机器预标（label_source=llm_coldstart）。多条时取最新一条。"""
+        records = [
+            record
+            for record in store.list_records(task_id)
+            if record.get("label_source") == "llm_coldstart"
+        ]
+        if not records:
+            return None
+        latest = max(records, key=lambda record: record.get("created_at") or "")
+        provenance = latest.get("provenance") or {}
+        return {
+            "record_id": latest["record_id"],
+            "annotator": latest.get("annotator"),
+            # 展示用完整三标签（含 direction），入库 labels 只含契约允许人工的标签
+            "labels": provenance.get("labels_all") or latest.get("labels"),
+            "rationale": provenance.get("rationale_all") or latest.get("rationale"),
+            "confidence": latest.get("confidence"),
+            "category": provenance.get("category"),
+            "impact": provenance.get("impact"),
+            "reasoning": provenance.get("reasoning"),
+            "claims": provenance.get("claims"),
+            "claims_verdict": provenance.get("claims_verdict"),
+            "event_type_novel": provenance.get("event_type_novel"),
+        }
 
     # ------------------------------------------------------------ 页面与元信息
 
@@ -331,6 +379,133 @@ def create_app(
                 task_id,
                 payload.annotator,
             )
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    # ------------------------------------------------------------ 机器预标（千问）
+
+    @app.post("/api/import-llm")
+    def import_llm(payload: ImportLlmIn, request: Request) -> dict[str, Any]:
+        """导入千问预标，落库为 label_source=llm_coldstart。
+
+        为什么不进 gold / 不进 α：契约与 gate.GOLD_SOURCES 都排除该来源，
+        agree.records_by_task 也只取人工来源——预标只是待检验对象，不是标注结论。
+        """
+        if auth is not None:
+            token = (request.headers.get("X-Arbiter-Token") or "").strip()
+            if token not in auth["arbiters"]:
+                raise HTTPException(status_code=401, detail="导入预标需要有效仲裁 token")
+        ok: list[dict[str, Any]] = []
+        failures: list[dict[str, Any]] = []
+        for item in payload.records:
+            task_id = str(item.get("task_id") or "")
+            labels_all = item.get("labels") or {}
+            # 契约 v1.2.0 起 direction 是派生标签（来源仅 market_outcome/rule），
+            # 机器预标不得写入；只把契约允许人工出现的标签入库，其余放 provenance 供展示。
+            human = _guard.human_label_names(schema)
+            labels = {k: v for k, v in labels_all.items() if k in human}
+            # 自行分类的 event_type → 自动注册扩展枚举（pending_review），不降级 unknown
+            et_values = next(
+                (set(lab["values"]) for lab in schema["labels"] if lab["name"] == "event_type"),
+                set(),
+            )
+            et = labels.get("event_type")
+            if et and et not in et_values:
+                _enum.ensure_types([et], schema_id=schema["schema_id"], task_id=task_id)
+            errors = _guard.validate_labels(schema, labels, {"event_type": _enum.usable_values()})
+            rationale_all = dict(item.get("rationale") or {})
+            rationale = {k: v for k, v in rationale_all.items() if k in human}
+            errors = _guard.validate_labels(schema, labels)
+            errors += _guard.validate_rationale(schema, labels, rationale)
+            if errors:
+                failures.append({"task_id": task_id, "reason": errors})
+                continue
+            raw_conf = item.get("confidence")
+            if isinstance(raw_conf, dict):
+                values = [float(v) for v in raw_conf.values() if isinstance(v, numbers.Real)]
+                confidence = sum(values) / len(values) if values else 0.6
+            else:
+                try:
+                    confidence = float(raw_conf)
+                except (TypeError, ValueError):
+                    confidence = 0.6
+            try:
+                result = store.submit_record(
+                    _today(),
+                    {
+                        "task_id": task_id,
+                        "annotator": payload.annotator,
+                        "labels": labels,
+                        "rationale": rationale,
+                        "confidence": max(0.0, min(1.0, confidence)),
+                        "elapsed_ms": int(item.get("elapsed_ms") or 0),
+                        "label_source": "llm_coldstart",
+                        # 契约外字段全部放 provenance，避免与 64 契约标签名冲突
+                        "provenance": {
+                            "category": item.get("category"),
+                            "impact": item.get("impact"),
+                            "reasoning": item.get("reasoning"),
+                            "claims": item.get("claims"),
+                            "claims_verdict": item.get("claims_verdict"),
+                            "event_type_novel": item.get("event_type_novel"),
+                            "model": item.get("model"),
+                            # 完整三标签（含契约禁写的 direction）留作展示与对照
+                            "labels_all": labels_all,
+                            "rationale_all": rationale_all,
+                        },
+                    },
+                    expected_schema=(schema["schema_id"], schema["schema_version"]),
+                )
+                ok.append({"task_id": task_id, **result})
+            except Exception as exc:  # noqa: BLE001 — 单条失败不该中断整批导入
+                failures.append({"task_id": task_id, "reason": f"{type(exc).__name__}: {exc}"})
+        return {
+            "imported": len(ok),
+            "failed": len(failures),
+            "ok": ok,
+            "failures": failures,
+        }
+
+    @app.post("/api/tasks/{task_id}/adopt-prelabel")
+    def adopt_prelabel(task_id: str, payload: AdoptPrelabelIn, request: Request) -> dict[str, Any]:
+        """采纳（或改判）预标，写一条人工记录；未改判时把预标内容记为 provenance。"""
+        _require_annotator(payload.annotator, request)
+        prelabel = _prelabel_of(task_id)
+        if prelabel is None:
+            raise HTTPException(status_code=404, detail="该任务没有千问预标可采纳")
+        labels = payload.labels or (prelabel.get("labels") or {})
+        # 采纳时同样受契约约束：direction 为派生标签，人工也不能写
+        human = _guard.human_label_names(schema)
+        labels = {k: v for k, v in labels.items() if k in human}
+        rationale_all = payload.rationale or (prelabel.get("rationale") or {})
+        rationale = {k: v for k, v in rationale_all.items() if k in human}
+        errors = _guard.validate_labels(schema, labels, {"event_type": _enum.usable_values()})
+        errors += _guard.validate_rationale(schema, labels, rationale)
+        if errors:
+            raise HTTPException(status_code=422, detail=errors)
+        changed = bool(payload.labels) and payload.labels != prelabel.get("labels")
+        try:
+            return store.submit_record(
+                _today(),
+                {
+                    "task_id": task_id,
+                    "annotator": payload.annotator,
+                    "labels": labels,
+                    "rationale": rationale,
+                    "confidence": payload.confidence,
+                    "elapsed_ms": payload.elapsed_ms,
+                    "label_source": "human_single",
+                    "provenance": {
+                        "adopted_from": prelabel["record_id"],
+                        "prelabel_labels": prelabel.get("labels"),
+                        "changed": changed,
+                        "category": prelabel.get("category"),
+                    },
+                },
+                expected_schema=(schema["schema_id"], schema["schema_version"]),
+            )
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"任务不存在: {task_id}") from None
+        except _store.SubmissionConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.post("/api/tasks/{task_id}/skip")

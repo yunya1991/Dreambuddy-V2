@@ -45,6 +45,10 @@ REQUIRED_GATE = {
     "leakage_policy",
 }
 
+#: 人工可产出的来源。标签的 label_source_allowed 与之无交集 ⇒ 该标签是派生标签
+#: （如 v1.2.0 的 direction / target_*），人工不得写入，也不参与必填校验。
+HUMAN_SOURCES = {"human_double", "human_single", "arbitrated"}
+
 
 class SchemaMissing(Exception):
     """64 契约缺失。CLI 必须映射为 exit 2，不得回退到内置默认口径。"""
@@ -127,13 +131,39 @@ def _label_index(schema: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {item["name"]: item for item in schema["labels"]}
 
 
-def validate_labels(schema: dict[str, Any], labels: dict[str, Any]) -> list[str]:
-    """校验一组标注值是否合法，返回错误列表（空列表表示通过）。"""
+def human_label_names(schema: dict[str, Any]) -> set[str]:
+    """允许人工产出的标签集合（label_source_allowed 与 HUMAN_SOURCES 有交集）。
+
+    派生标签（如 v1.2.0 的 direction / target_*）不在集合内：既不参与必填校验，
+    也不接受人工写入。
+    """
+    return {
+        item["name"]
+        for item in schema["labels"]
+        if HUMAN_SOURCES & set(item.get("label_source_allowed") or HUMAN_SOURCES)
+    }
+
+
+def validate_labels(
+    schema: dict[str, Any],
+    labels: dict[str, Any],
+    extra_values: dict[str, set[str]] | None = None,
+) -> list[str]:
+    """校验一组标注值是否合法，返回错误列表（空列表表示通过）。
+
+    派生标签（label_source_allowed 不含任何 HUMAN_SOURCES）不得人工写入，
+    否则返回错误——保证「direction 由 target 派生」在接口层就不可被绕过。
+
+    ``extra_values``：标签名 → 额外合法取值（来自 enum_registry 的自动扩展类别），
+    与契约 values 取并集后校验，使「千问自建分类自动入枚举」不需要改契约版本。
+    """
     index = _label_index(schema)
+    human = human_label_names(schema)
+    extras = dict(extra_values or {})
     errors: list[str] = []
 
     for name, spec in index.items():
-        if spec.get("mandatory") and name not in labels:
+        if spec.get("mandatory") and name in human and name not in labels:
             errors.append(f"缺少必填标签: {name}")
 
     for name, value in labels.items():
@@ -141,8 +171,13 @@ def validate_labels(schema: dict[str, Any], labels: dict[str, Any]) -> list[str]
         if spec is None:
             errors.append(f"未在 64 契约中定义的标签: {name}")
             continue
+        if name not in human:
+            errors.append(
+                f"{name} 为派生标签，禁止人工写入（来源: {spec['label_source_allowed']}）"
+            )
+            continue
 
-        allowed = set(spec["values"])
+        allowed = set(spec["values"]) | set(extras.get(name) or ())
         if spec.get("multi"):
             if not isinstance(value, list):
                 errors.append(f"{name} 多选标签必须是数组")

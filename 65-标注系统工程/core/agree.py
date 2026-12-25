@@ -29,6 +29,11 @@ from typing import Any, Callable, Iterable
 # 一致性与 κ 都只在"同一题被 ≥2 人标过"时才有意义
 
 
+#: 参与 α/κ 的来源白名单：只有人工标注才构成「独立标注者」。
+#: llm_coldstart（机器预标）、rule、market_outcome 一律排除，否则同源偏差会让 α 虚高。
+HUMAN_SOURCES = frozenset({"human_double", "human_single", "arbitrated"})
+
+
 def _ordered_categories(values: Iterable[Any]) -> list[Any]:
     """给出有序标签的档位顺序。
 
@@ -153,8 +158,16 @@ def cohen_kappa(pairs: list[tuple[Any, Any]]) -> float | None:
 
 
 def records_by_task(store, schema_version: str | None = None) -> dict[str, list[dict[str, Any]]]:
+    """按 task 分组记录。**默认排除 llm_coldstart/rule/market_outcome**。
+
+    为什么必须排除：α 衡量的是「独立标注者之间」的一致性。把机器预标和人工记录放进
+    同一个 task，会把同源偏差伪装成一致性（LLM 与采纳它的人工记录必然高度吻合），
+    α 虚高从而放行不该放行的金标。LLM 与人工的一致率另有专门口径（report 子命令）。
+    """
     grouped: dict[str, list[dict[str, Any]]] = {}
     for record in store.list_all_records(schema_version=schema_version):
+        if record.get("label_source") not in HUMAN_SOURCES:
+            continue
         grouped.setdefault(record["task_id"], []).append(record)
     return grouped
 

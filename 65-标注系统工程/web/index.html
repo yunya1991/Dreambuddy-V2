@@ -122,8 +122,8 @@ td.num{font-variant-numeric:tabular-nums}
     <div id="pane"><div class="empty">加载中…</div></div>
     <div class="note" id="footNote">
       本页为内部标注工具，示例值仅用于演示界面结构，不构成任何投资建议。<br />
-      单位约定：importance = score_1_5（1 最弱，5 最强）；direction 为事件预期影响方向，非已实现涨跌。<br />
-      快捷键（标注页）：1–5 选 importance · Q/W/E 选 direction · T/Y/U/I 选 event_type · Enter 提交 · S 跳过 · N 下一题
+      单位约定：importance = score_1_5（1 最弱，5 最强）；direction 由跨资产复合收益派生（只读，不再人工判定），target_* 单位 ratio（+0.0276 = +2.76%）。<br />
+      快捷键（标注页）：1–5 选 importance · T/Y/U/I 选 event_type · Enter 提交 · S 跳过 · N 下一题
     </div>
   </section>
 </main>
@@ -154,6 +154,20 @@ let submitting = false;
 
 const schemaMatches = (task) => task.schema_id === state.schema.schema_id &&
   task.schema_version === state.schema.schema_version;
+
+// 只有"允许人工来源"的标签才渲染输入；direction/target_* 由市场结果派生（v1.2.0），
+// 人工写入会被后端 422 拒绝，故界面直接降级为只读展示。
+const HUMAN_SOURCES = ["human_double", "human_single", "arbitrated"];
+const humanLabels = () => (state.schema?.labels || []).filter((l) =>
+  (l.label_source_allowed || HUMAN_SOURCES).some((s) => HUMAN_SOURCES.includes(s)));
+const derivedLabels = () => (state.schema?.labels || []).filter((l) => !humanLabels().includes(l));
+const derivedNote = () => {
+  const names = derivedLabels().map((l) => l.name);
+  return names.length
+    ? `<div class="note">派生标签（只读，由市场结果派生，人工不写）：${names.map(esc).join(" · ")}</div>`
+    : "";
+};
+
 const draftKey = (task, annotator = who()) =>
   "db65-draft:" + JSON.stringify([task.schema_id, task.schema_version, task.task_id, annotator]);
 
@@ -408,11 +422,25 @@ function renderAnnotatePane() {
       </details>`
     : "";
 
+  const pre = t.prelabel;
+  const preHtml = pre
+    ? `<details class="sug" id="prelabel"><summary>千问预标（${esc(pre.category || "未分类")}）· 点此对照；采纳后记为人工 single，未采纳不进金标</summary>
+        <div class="sugrow">三标签：${Object.entries(pre.labels || {}).map(([k, v]) => `<code>${esc(k)}=${esc(v)}</code>`).join(" ")}
+          <button class="sugbtn" id="adoptBtn">采纳千问预标</button>
+          <button class="sugbtn" id="fillBtn">填入表单再改</button></div>
+        ${pre.reasoning ? `<div class="why">推理：${esc(pre.reasoning)}</div>` : ""}
+        ${Array.isArray(pre.claims) && pre.claims.length ? `<div class="why">断言：${pre.claims.map((c) => `${esc(c.asset)}=${esc(c.expect)}`).join("，")}${
+          pre.claims_verdict ? `（市场裁决：${esc(pre.claims_verdict)}）` : ""}</div>` : ""}
+      </details>`
+    : "";
+
   $("#pane").innerHTML = `<div class="card">
     <div class="quote">${esc(t.item.text)}</div>
     <div class="meta">${chips}</div>
+    ${preHtml}
     ${sugHtml}
-    ${state.schema.labels.map((l) => labelField(l)).join("")}
+    ${humanLabels().map((l) => labelField(l)).join("")}
+    ${derivedNote()}
     <div class="field"><label>置信度 <span style="opacity:.6">0.0 – 1.0</span></label>
       <div class="row"><input type="range" id="conf" min="0" max="1" step="0.05" value="0.8" />
       <span class="badge" id="confVal">0.80</span></div></div>
@@ -439,6 +467,8 @@ function renderAnnotatePane() {
     el.classList.toggle("on", state.labels[el.dataset.name] === el.dataset.value));
   $("#submitBtn").onclick = submitRecord;
   $("#skipBtn").onclick = skipTask;
+  if ($("#adoptBtn")) $("#adoptBtn").onclick = () => adoptPrelabel(false);
+  if ($("#fillBtn")) $("#fillBtn").onclick = () => adoptPrelabel(true);
   bindWhyTextareas(state.rationale);
   updateWarnFor();
 }
@@ -453,7 +483,8 @@ function pick(name, value, bucket = state.labels) {
 }
 
 function updateWarn(bucket, rationale, warnSel, btnSel) {
-  const labels = state.schema.labels;
+  // 派生标签（direction/target_*）不由人工提交，必填与理由校验只覆盖人工标签
+  const labels = humanLabels();
   const missing = labels.filter((l) => l.mandatory && !(l.name in bucket)).map((l) => l.name);
   const needWhy = labels
     .filter((l) => l.rationale_required && (l.name in bucket) && !(rationale[l.name] || "").trim())
@@ -468,6 +499,35 @@ function updateWarn(bucket, rationale, warnSel, btnSel) {
 function updateWarnFor() {
   if (state.tab === "arb") return updateWarn(state.arbLabels, state.arbRationale, "#arbWarn", "#arbSubmit");
   return updateWarn(state.labels, state.rationale, "#warn", "#submitBtn");
+}
+
+async function adoptPrelabel(fillOnly) {
+  const t = state.current;
+  const pre = t && t.prelabel;
+  if (!pre) return;
+  if (fillOnly) {
+    // 只把预标填进表单，人工可改，提交后仍是人工 double（不进 adopt 路径）
+    Object.entries(pre.labels || {}).forEach(([k, v]) => {
+      if (state.labels[k] !== undefined) state.labels[k] = String(v);
+    });
+    Object.entries(pre.rationale || {}).forEach(([k, v]) => {
+      if (state.rationale[k] !== undefined) state.rationale[k] = String(v);
+    });
+    renderPane();
+    toast("已填入预标，改完再提交");
+    return;
+  }
+  try {
+    await api(`/api/tasks/${t.task_id}/adopt-prelabel`, {
+      method: "POST",
+      body: JSON.stringify({ annotator: who(), confidence: Number($("#conf").value || 0.8) }),
+    });
+    toast("已采纳预标（记为 human_single）");
+    await refresh();
+    nextTask();
+  } catch (e) {
+    toast("采纳失败：" + e.message, "err");
+  }
 }
 
 async function submitRecord() {
@@ -760,7 +820,8 @@ function renderArbPane() {
     <div class="quote">${esc(d.text)}</div>
     <div class="meta">${hintChips}<span class="chip">任务 ${esc(d.task_id)}</span></div>
     <div class="cmp">${cmp}</div>
-    ${state.schema.labels.map((l) => labelField(l)).join("")}
+    ${humanLabels().map((l) => labelField(l)).join("")}
+    ${derivedNote()}
     <div class="field"><label>仲裁理由（必填，写入审计）</label>
       <textarea id="arbReason" rows="3" style="width:100%" placeholder="说明依据哪条判定规则"></textarea></div>
     <div class="field"><label class="row" style="gap:8px;cursor:pointer">
@@ -815,8 +876,7 @@ document.addEventListener("keydown", (e) => {
   if (k === "n") return nextTask();
   const num = parseInt(e.key, 10);
   if (num >= 1 && num <= 5) return pick("importance", String(num));
-  const map = { q: ["direction", "positive"], w: ["direction", "neutral"], e: ["direction", "negative"],
-                t: ["event_type", "monetary_policy"], y: ["event_type", "macro_data"],
+  const map = { t: ["event_type", "monetary_policy"], y: ["event_type", "macro_data"],
                 u: ["event_type", "fiscal_policy"], i: ["event_type", "unknown"] };
   if (map[k]) pick(map[k][0], map[k][1]);
 });
