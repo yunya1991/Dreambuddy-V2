@@ -356,29 +356,32 @@ def label_many(
     rows: list[dict[str, Any]],
     progress: Callable[[int, int], None] | None = None,
     compact: bool = False,
+    on_row: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """批量标注。输入行可含 forward_return_24h 等元数据，但**不会**传给模型。
 
     ``compact=True`` 用精简规则（网页千问：prompt 长度＝逐字符键入耗时）。
+    ``on_row`` 每条成功即回调（调用方据此逐条落盘，实现断点续跑）。
     """
     results: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []
     for index, row in enumerate(rows, start=1):
         parsed = label_one(client, str(row.get("text") or ""), row.get("context"), compact=compact)
         if parsed["ok"]:
-            results.append(
-                {
-                    "task_id": row.get("task_id"),
-                    "labels": parsed["labels"],
-                    "event_type_novel": parsed.get("event_type_novel", False),
-                    "impact": parsed["impact"],
-                    "reasoning": parsed["reasoning"],
-                    "claims": parsed.get("claims") or [],
-                    "rationale": parsed["rationale"],
-                    "confidence": parsed["confidence"],
-                    "label_source": "llm_coldstart",
-                }
-            )
+            item = {
+                "task_id": row.get("task_id"),
+                "labels": parsed["labels"],
+                "event_type_novel": parsed.get("event_type_novel", False),
+                "impact": parsed["impact"],
+                "reasoning": parsed["reasoning"],
+                "claims": parsed.get("claims") or [],
+                "rationale": parsed["rationale"],
+                "confidence": parsed["confidence"],
+                "label_source": "llm_coldstart",
+            }
+            results.append(item)
+            if on_row:
+                on_row(item)
         else:
             failures.append(
                 {

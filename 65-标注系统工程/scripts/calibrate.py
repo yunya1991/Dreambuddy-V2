@@ -236,7 +236,23 @@ def cmd_sample(args) -> int:
 
 def cmd_label(args) -> int:
     rows = _read_jsonl(Path(args.input))
-    print(f"[label] {len(rows)} 条 → {llm_labeler.MODEL_ID}（temp=0，贪婪解码）")
+    out = Path(args.out)
+
+    # 断点续跑：网页千问约 4 分钟/条，长任务必然中断；已完成（含逐条落盘）的 task_id 直接跳过
+    done_ids: set[str] = set()
+    if out.exists():
+        for line in out.read_text(encoding="utf-8").splitlines():
+            try:
+                done_ids.add(str(json.loads(line).get("task_id")))
+            except (ValueError, AttributeError):
+                continue
+    pending = [row for row in rows if str(row.get("task_id")) not in done_ids]
+    if done_ids:
+        print(f"[label] 断点续跑：已完成 {len(done_ids)}，本次待跑 {len(pending)}")
+    if not pending:
+        print("[label] 全部已完成，无需重跑")
+        return 0
+
     backend = getattr(args, "backend", "mlx")
     compact = backend == "web"
     if backend == "web":
@@ -250,17 +266,27 @@ def cmd_label(args) -> int:
         client = llm_labeler.LocalMlxClient()
         print(f"[label] 后端=本地 MLX {llm_labeler.MODEL_ID}")
 
-    def progress(done: int, total: int) -> None:
-        if done % 10 == 0 or done == total:
-            print(f"[label] {done}/{total}")
+    total_all = len(rows)
 
-    try:
-        result = llm_labeler.label_many(client, rows, progress=progress, compact=compact)
-    finally:
-        if hasattr(client, "close"):
-            client.close()
-    out = Path(args.out)
-    _write_jsonl(out, result["rows"])
+    def progress(done: int, total: int) -> None:
+        if done % 5 == 0 or done == total:
+            print(f"[label] {len(done_ids) + done}/{total_all}")
+
+    # 逐条追加落盘：中断后已完成的不丢，配合上面的 done_ids 实现续跑
+    with out.open("a", encoding="utf-8") as handle:
+
+        def on_row(item: dict[str, Any]) -> None:
+            handle.write(json.dumps(item, ensure_ascii=False) + "\n")
+            handle.flush()
+
+        try:
+            result = llm_labeler.label_many(
+                client, pending, progress=progress, compact=compact, on_row=on_row
+            )
+        finally:
+            if hasattr(client, "close"):
+                client.close()
+
     print(f"[label] ok={result['n_ok']} fail={result['n_fail']} → {out}")
     if result["failures"]:
         fail_path = out.with_suffix(".failures.json")
