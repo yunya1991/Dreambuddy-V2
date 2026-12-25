@@ -41,6 +41,16 @@ DEFAULT_DST = REPO_ROOT / "19-数据访问层" / "data" / "dreambuddy_core.db"
 DEFAULT_TYPES = ("cpi", "nfp", "fomc")
 
 
+def _unit_mismatch(db_actual: float, shadow_actual: float) -> bool:
+    """存量 actual 与权威值是否判为不同口径。
+
+    绝对差 > 1.0 **且** 相对差 > 20% 才算口径冲突（如 CPI 0.4 MoM vs 3.4 YoY）；
+    只是 BLS 修订导致的小幅差异（如 NFP 165 → 144 千人）不算冲突，允许补 previous。
+    """
+    diff = abs(db_actual - shadow_actual)
+    return diff > 1.0 and diff > 0.2 * max(abs(shadow_actual), 1e-9)
+
+
 def _float_or_none(value) -> float | None:
     if value is None or isinstance(value, bool):
         return None
@@ -120,6 +130,7 @@ def backfill(
         "updated_previous": 0,
         "skipped_no_row": 0,
         "skipped_existing": 0,
+        "skipped_unit_mismatch": 0,
     }
     if dry_run:
         # 干跑同样统计「会改多少」，但不落盘
@@ -132,6 +143,9 @@ def backfill(
                 ).fetchone()
                 if cur is None:
                     stats["skipped_no_row"] += 1
+                    continue
+                if cur[0] is not None and _unit_mismatch(float(cur[0]), row["actual"]):
+                    stats["skipped_unit_mismatch"] += 1  # 存量值口径不同，整行不动
                     continue
                 need_actual = cur[0] is None and row["actual"] is not None
                 need_prev = cur[1] is None and row.get("previous") is not None
@@ -154,6 +168,9 @@ def backfill(
             ).fetchone()
             if cur is None:
                 stats["skipped_no_row"] += 1
+                continue
+            if cur[0] is not None and _unit_mismatch(float(cur[0]), row["actual"]):
+                stats["skipped_unit_mismatch"] += 1  # 存量值口径不同，整行不动
                 continue
             sets: list[str] = []
             params: list[float] = []

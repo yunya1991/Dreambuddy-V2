@@ -78,9 +78,9 @@ def test_backfill_fills_only_null_and_is_idempotent(tmp_path):
         tmp_path / "core.db",
         [("c1", 1760000000, "cpi"), ("c2", 1761000000, "cpi"), ("n1", 1761100000, "nfp")],
     )
-    # c2 已有 actual（下游人工修正），不得被覆盖
+    # c2 已有 actual（与权威值同口径，先前已写入），不得被覆盖，但 previous 允许补
     conn = sqlite3.connect(db)
-    conn.execute("UPDATE mm_events SET actual = 9.9 WHERE event_id = 'c2'")
+    conn.execute("UPDATE mm_events SET actual = 3.2 WHERE event_id = 'c2'")
     conn.commit()
     conn.close()
     jsonl = _write_jsonl(
@@ -103,7 +103,7 @@ def test_backfill_fills_only_null_and_is_idempotent(tmp_path):
     prev_c2 = conn.execute("SELECT previous FROM mm_events WHERE event_id='c2'").fetchone()[0]
     conn.close()
     assert got["c1"] == 3.0
-    assert got["c2"] == 9.9  # 不覆盖
+    assert got["c2"] == 3.2  # 不覆盖
     # c2 的 previous 允许补（上一期 c1 的 3.0），与 actual 是否已存在无关
     assert prev_c2 == 3.0
 
@@ -121,6 +121,33 @@ def test_dry_run_does_not_write(tmp_path):
     assert result["updated_actual"] == 1
     conn = sqlite3.connect(db)
     assert conn.execute("SELECT actual FROM mm_events WHERE event_id='c1'").fetchone()[0] is None
+    conn.close()
+
+
+def test_unit_mismatch_skips_row(tmp_path):
+    """存量 actual 是 legacy MoM（0.4），权威值 YoY（3.4）→ 整行不动，不拼混口径。"""
+    db = _make_db(tmp_path / "core.db", [("c1", 1760000000, "cpi")])
+    conn = sqlite3.connect(db)
+    conn.execute("UPDATE mm_events SET actual = 0.4 WHERE event_id = 'c1'")
+    conn.commit()
+    conn.close()
+    jsonl = _write_jsonl(
+        tmp_path / "r.jsonl",
+        [
+            _row("c0", "cpi", "2025-12-10T13:30:00+00:00", 3.1),
+            _row("c1", "cpi", "2026-01-15T13:30:00+00:00", 3.4),
+        ],
+    )
+    result = backfill.backfill(jsonl, db, {"cpi"})
+    assert result["skipped_unit_mismatch"] == 1
+    assert result["updated_previous"] == 0
+    conn = sqlite3.connect(db)
+    assert conn.execute(
+        "SELECT actual, previous FROM mm_events WHERE event_id='c1'"
+    ).fetchone() == (
+        0.4,
+        None,
+    )
     conn.close()
 
 
