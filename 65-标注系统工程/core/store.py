@@ -75,6 +75,16 @@ CREATE TABLE IF NOT EXISTS arbitrations (
     FOREIGN KEY (task_id) REFERENCES tasks(task_id)
 );
 
+CREATE TABLE IF NOT EXISTS prelabel_verdicts (
+    task_id            TEXT PRIMARY KEY,
+    annotator          TEXT NOT NULL,
+    verdict            TEXT NOT NULL,
+    note               TEXT NOT NULL DEFAULT '',
+    prelabel_record_id TEXT,
+    created_at         TEXT NOT NULL,
+    FOREIGN KEY (task_id) REFERENCES tasks(task_id)
+);
+
 CREATE TABLE IF NOT EXISTS sessions (
     session_id  TEXT PRIMARY KEY,
     annotator   TEXT NOT NULL,
@@ -446,6 +456,56 @@ class Store:
             "reason": row["reason"],
             "created_at": row["created_at"],
         }
+
+    # ------------------------------------------------------------ 预标人工裁决
+
+    #: 人工对千问预标的三种裁决。采纳写人工记录（human_single），改判由标注台提交后补记，
+    #: 驳回只记台账——让「千问预标质量」有可量化口径（采纳率/改判率/驳回率）。
+    PRELABEL_VERDICTS = ("adopted", "edited", "rejected")
+
+    def set_prelabel_verdict(
+        self,
+        task_id: str,
+        annotator: str,
+        verdict: str,
+        note: str = "",
+        prelabel_record_id: str | None = None,
+    ) -> dict[str, Any]:
+        if verdict not in self.PRELABEL_VERDICTS:
+            raise ValueError(f"非法裁决: {verdict}（可选 {self.PRELABEL_VERDICTS}）")
+        if self.get_task(task_id) is None:
+            raise KeyError(f"任务不存在: {task_id}")
+        self._conn.execute(
+            """INSERT INTO prelabel_verdicts
+               (task_id, annotator, verdict, note, prelabel_record_id, created_at)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(task_id) DO UPDATE SET
+                 annotator=excluded.annotator,
+                 verdict=excluded.verdict,
+                 note=excluded.note,
+                 prelabel_record_id=excluded.prelabel_record_id,
+                 created_at=excluded.created_at""",
+            (task_id, annotator, verdict, note, prelabel_record_id, _now()),
+        )
+        self._insert_audit(
+            self._conn,
+            annotator,
+            "prelabel_verdict",
+            {"task_id": task_id, "verdict": verdict, "note": note},
+        )
+        self._conn.commit()
+        return {
+            "task_id": task_id,
+            "annotator": annotator,
+            "verdict": verdict,
+            "note": note,
+            "prelabel_record_id": prelabel_record_id,
+        }
+
+    def prelabel_verdicts(self) -> dict[str, dict[str, Any]]:
+        """task_id → 裁决台账行（供待裁决队列与采纳率统计）。"""
+        rows = self._conn.execute("SELECT * FROM prelabel_verdicts").fetchall()
+        return {row["task_id"]: dict(row) for row in rows}
 
     # ------------------------------------------------------------ 一致性与仲裁
 

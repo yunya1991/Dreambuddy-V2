@@ -142,6 +142,16 @@ class AdoptPrelabelIn(BaseModel):
     elapsed_ms: int = Field(default=0, ge=0)
 
 
+class PrelabelVerdictIn(BaseModel):
+    """人工裁决千问预标：adopted 写人工记录，edited 只记台账（记录由标注台提交），rejected 记原因。"""
+
+    annotator: str
+    verdict: str
+    note: str = ""
+    confidence: float = Field(default=0.8, ge=0, le=1)
+    elapsed_ms: int = Field(default=0, ge=0)
+
+
 class ArbitrateIn(BaseModel):
     arbiter: str
     final_labels: dict[str, Any]
@@ -293,6 +303,40 @@ def create_app(
             "event_type_novel": provenance.get("event_type_novel"),
         }
 
+    _market_cache: dict[str, Any] = {"stamp": None, "rows": {}}
+
+    def _market_rows() -> dict[str, dict[str, Any]]:
+        """读 calibrate claims 产出的 corpus-*.jsonl，按 task_id 索引断言的兑现结果。
+
+        市场裁决=「推理链声称的传导是否被价格兑现」，不是方向标签。没有产出（未跑
+        claims / 该事件无断言）就返回空，前端显示「未结算」，**禁止**伪造命中。
+        """
+        dirs = [Path(db_path).resolve().parent, BASE / "runtime" / "calibration"]
+        paths: list[Path] = []
+        for folder in dict.fromkeys(dirs):
+            paths.extend(sorted(folder.glob("corpus-*.jsonl")))
+        stamp = tuple((str(path), path.stat().st_mtime) for path in paths)
+        if stamp == _market_cache["stamp"]:
+            return _market_cache["rows"]
+        rows: dict[str, dict[str, Any]] = {}
+        for path in paths:
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            for line in text.splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    item = json.loads(line)
+                except ValueError:
+                    continue
+                task_id = str(item.get("task_id") or "")
+                if task_id:
+                    rows[task_id] = item
+        _market_cache.update({"stamp": stamp, "rows": rows})
+        return rows
+
     # ------------------------------------------------------------ 页面与元信息
 
     @app.get("/", response_class=HTMLResponse)
@@ -434,7 +478,6 @@ def create_app(
             errors = _guard.validate_labels(schema, labels, {"event_type": _enum.usable_values()})
             rationale_all = dict(item.get("rationale") or {})
             rationale = {k: v for k, v in rationale_all.items() if k in human}
-            errors = _guard.validate_labels(schema, labels)
             errors += _guard.validate_rationale(schema, labels, rationale)
             if errors:
                 failures.append({"task_id": task_id, "reason": errors})
@@ -490,34 +533,56 @@ def create_app(
         """采纳（或改判）预标，写一条人工记录；未改判时把预标内容记为 provenance。"""
         _require_annotator(payload.annotator, request)
         prelabel = _prelabel_of(task_id)
+        result = _adopt_as_record(
+            task_id,
+            payload.annotator,
+            payload.labels,
+            payload.rationale,
+            payload.confidence,
+            payload.elapsed_ms,
+        )
+        store.set_prelabel_verdict(
+            task_id, payload.annotator, "adopted", "标注台采纳预标", prelabel["record_id"]
+        )
+        return result
+
+    def _adopt_as_record(
+        task_id: str,
+        annotator: str,
+        labels: dict[str, Any] | None,
+        rationale: dict[str, str] | None,
+        confidence: float,
+        elapsed_ms: int,
+    ) -> dict[str, Any]:
+        """把预标（或人工改后的版本）落成人工记录。采纳与「裁决=采纳」共用同一条写入口。"""
+        prelabel = _prelabel_of(task_id)
         if prelabel is None:
             raise HTTPException(status_code=404, detail="该任务没有千问预标可采纳")
-        labels = payload.labels or (prelabel.get("labels") or {})
         # 采纳时同样受契约约束：direction 为派生标签，人工也不能写
         human = _guard.human_label_names(schema)
-        labels = {k: v for k, v in labels.items() if k in human}
-        rationale_all = payload.rationale or (prelabel.get("rationale") or {})
+        labels = {k: v for k, v in (labels or prelabel.get("labels") or {}).items() if k in human}
+        rationale_all = rationale or (prelabel.get("rationale") or {})
         rationale = {k: v for k, v in rationale_all.items() if k in human}
         errors = _guard.validate_labels(schema, labels, {"event_type": _enum.usable_values()})
         errors += _guard.validate_rationale(schema, labels, rationale)
         if errors:
             raise HTTPException(status_code=422, detail=errors)
-        changed = bool(payload.labels) and payload.labels != prelabel.get("labels")
+        original = {k: v for k, v in (prelabel.get("labels") or {}).items() if k in human}
         try:
             return store.submit_record(
                 _today(),
                 {
                     "task_id": task_id,
-                    "annotator": payload.annotator,
+                    "annotator": annotator,
                     "labels": labels,
                     "rationale": rationale,
-                    "confidence": payload.confidence,
-                    "elapsed_ms": payload.elapsed_ms,
+                    "confidence": confidence,
+                    "elapsed_ms": elapsed_ms,
                     "label_source": "human_single",
                     "provenance": {
                         "adopted_from": prelabel["record_id"],
                         "prelabel_labels": prelabel.get("labels"),
-                        "changed": changed,
+                        "changed": labels != original,
                         "category": prelabel.get("category"),
                     },
                 },
@@ -527,6 +592,93 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"任务不存在: {task_id}") from None
         except _store.SubmissionConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    # ------------------------------------------------------------ 人工裁决预标
+
+    @app.get("/api/prelabels")
+    def list_prelabels(annotator: str = Query(...), status: str = "pending") -> dict[str, Any]:
+        """人工裁决队列：有千问预标、按裁决台账过滤出待裁决/已裁决。
+
+        裁决不改变 gold 口径——采纳走 adopt 入口写 human_single；驳回只进台账，
+        任务不会自动进 gold（gold 仍由门禁按来源挑选）。
+        """
+        if annotator not in ANNOTATORS:
+            raise HTTPException(status_code=400, detail=f"未知标注员: {annotator}")
+        verdicts = store.prelabel_verdicts()
+        market = _market_rows()
+        # 已有人工记录 = 已经裁决过（采纳/改判都会写人工记录）：台账可能因历史原因缺失，
+        # 不能因此把已采纳的题重新塞回待裁决队列（否则点击采纳必 409）。
+        ruled: dict[str, dict[str, Any]] = {}
+        for record in store.list_all_records():
+            if record.get("label_source") not in _guard.HUMAN_SOURCES:
+                continue
+            provenance = record.get("provenance") or {}
+            ruled[record["task_id"]] = {
+                "task_id": record["task_id"],
+                "annotator": record.get("annotator"),
+                "verdict": "adopted" if provenance.get("adopted_from") else "edited",
+                "note": "历史人工记录（台账回溯）",
+                "created_at": record.get("created_at"),
+            }
+        items: list[dict[str, Any]] = []
+        for task in store.list_tasks(annotator=annotator, limit=10000):
+            prelabel = _prelabel_of(task["task_id"])
+            if prelabel is None:
+                continue
+            verdict = verdicts.get(task["task_id"]) or ruled.get(task["task_id"])
+            if status == "pending" and verdict is not None:
+                continue
+            if status == "done" and verdict is None:
+                continue
+            view = _public_task(task, annotator)
+            settled = market.get(task["task_id"])
+            view["market"] = (
+                {
+                    "claim_verdict": settled.get("claim_verdict"),
+                    "claim_hit_rate": settled.get("claim_hit_rate"),
+                    "claim_detail": settled.get("claim_detail"),
+                    "target_window": settled.get("target_window"),
+                }
+                if settled
+                else None
+            )
+            view["verdict"] = verdict
+            items.append(view)
+        pending = (
+            sum(1 for view in items if view["verdict"] is None)
+            if status == "all"
+            else (len(items) if status == "pending" else 0)
+        )
+        return {"items": items, "pending": pending, "total": len(items)}
+
+    @app.post("/api/tasks/{task_id}/prelabel-verdict")
+    def prelabel_verdict(
+        task_id: str, payload: PrelabelVerdictIn, request: Request
+    ) -> dict[str, Any]:
+        """三态裁决：adopted（写人工记录）/ edited（记录由标注台提交后补记）/ rejected（记原因）。"""
+        _require_annotator(payload.annotator, request)
+        if payload.verdict not in _store.Store.PRELABEL_VERDICTS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"非法裁决: {payload.verdict}（可选 {_store.Store.PRELABEL_VERDICTS}）",
+            )
+        prelabel = _prelabel_of(task_id)
+        if prelabel is None:
+            raise HTTPException(status_code=404, detail="该任务没有千问预标可裁决")
+        note = payload.note.strip()
+        if payload.verdict == "rejected" and len(note) < 2:
+            raise HTTPException(
+                status_code=422, detail="驳回必须写原因（≥2 字），否则无法复盘教师模型错在哪"
+            )
+        record = None
+        if payload.verdict == "adopted":
+            record = _adopt_as_record(
+                task_id, payload.annotator, None, None, payload.confidence, payload.elapsed_ms
+            )
+        verdict = store.set_prelabel_verdict(
+            task_id, payload.annotator, payload.verdict, note, prelabel["record_id"]
+        )
+        return {"verdict": verdict, "record": record}
 
     @app.post("/api/tasks/{task_id}/skip")
     def skip_task(task_id: str, payload: SkipIn, request: Request) -> dict[str, Any]:

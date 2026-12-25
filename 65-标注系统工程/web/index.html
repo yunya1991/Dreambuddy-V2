@@ -99,6 +99,7 @@ td.num{font-variant-numeric:tabular-nums}
   <h1>65 标注台</h1>
   <div class="tabs">
     <div class="tab on" data-tab="annotate">标注</div>
+    <div class="tab" data-tab="verdict">人工裁决</div>
     <div class="tab" data-tab="alpha">一致性</div>
     <div class="tab" data-tab="arb">仲裁</div>
     <button class="tab" type="button" data-tab="dashboard">进度看板</button>
@@ -145,6 +146,9 @@ const state = {
   arb: null,          // 当前仲裁题
   arbLabels: {},
   arbRationale: {},
+  rulings: [],        // 待裁决的千问预标
+  ruling: null,       // 当前裁决题
+  adjudicate: null,   // 从裁决 Tab 跳来改判的任务（提交成功后补记台账）
 };
 
 const $ = (s) => document.querySelector(s);
@@ -281,6 +285,7 @@ async function refresh() {
   $("#pane").replaceChildren();
   $("main").classList.toggle("dashboard", state.tab === "dashboard");
   if (state.tab === "annotate") return refreshAnnotate();
+  if (state.tab === "verdict") return refreshRulings();
   if (state.tab === "alpha") return refreshAlpha();
   if (state.tab === "dashboard") return refreshDashboard();
   return refreshArb();
@@ -528,14 +533,18 @@ async function adoptPrelabel(fillOnly) {
   const pre = t && t.prelabel;
   if (!pre) return;
   if (fillOnly) {
-    // 只把预标填进表单，人工可改，提交后仍是人工 double（不进 adopt 路径）
+    // 只把预标填进表单，人工可改，提交后仍是人工记录
+    // 注意：state.labels 初值是空对象，必须按「人工可写标签」直接赋值，
+    // 不能用「键已存在才写」——否则新题一条都填不进去。
+    const allowed = new Set(humanLabels().map((l) => l.name));
     Object.entries(pre.labels || {}).forEach(([k, v]) => {
-      if (state.labels[k] !== undefined) state.labels[k] = String(v);
+      if (allowed.has(k)) state.labels[k] = String(v);
     });
     Object.entries(pre.rationale || {}).forEach(([k, v]) => {
-      if (state.rationale[k] !== undefined) state.rationale[k] = String(v);
+      if (allowed.has(k)) state.rationale[k] = String(v);
     });
     renderAnnotatePane();
+    saveDraft();
     toast("已填入预标，改完再提交");
     return;
   }
@@ -572,6 +581,16 @@ async function submitRecord() {
       }),
     });
     editDraft(() => localStorage.removeItem(key));
+    // 从「人工裁决 → 改判」跳来的任务：提交成功后补记改判台账（只记台账，不改记录来源）
+    if (state.adjudicate === t.task_id) {
+      state.adjudicate = null;
+      try {
+        await api(`/api/tasks/${t.task_id}/prelabel-verdict`, {
+          method: "POST",
+          body: JSON.stringify({ annotator: who(), verdict: "edited", note: "改判后提交" }),
+        });
+      } catch (e) { toast("改判台账未记录：" + e.message, "err"); }
+    }
     toast(res.task_status === "labeled" ? "已提交，双标完成" : "已提交，等待另一人标注", "ok");
     if (revision !== taskRevision) return;
     state.current = null;
@@ -599,6 +618,148 @@ async function skipTask() {
 function nextTask() {
   if (state.tab !== "annotate" || !state.tasks.length) return;
   openTask(state.tasks[0].task_id);
+}
+
+/* ---------------------------------------------------------------- 人工裁决 Tab */
+
+async function refreshRulings() {
+  const revision = viewRevision;
+  $("#sideTitle").textContent = "待裁决预标";
+  $("#footNote").style.display = "";
+  let data;
+  try {
+    data = await api(`/api/prelabels?annotator=${encodeURIComponent(who())}&status=pending`);
+  } catch (e) {
+    if (revision === viewRevision) {
+      $("#degraded").innerHTML = `<div class="deg">无法读取待裁决队列：${esc(e.message)}</div>`;
+    }
+    return;
+  }
+  if (revision !== viewRevision || state.tab !== "verdict") return;
+  state.rulings = data.items || [];
+  $("#sideCount").textContent = `${data.pending ?? state.rulings.length} 题`;
+  if (state.ruling && !state.rulings.some((r) => r.task_id === state.ruling.task_id)) state.ruling = null;
+  if (!state.ruling && state.rulings.length) state.ruling = state.rulings[0];
+  renderRulingSide();
+  renderRulingPane();
+}
+
+function renderRulingSide() {
+  const box = $("#sideList");
+  if (!state.rulings.length) {
+    box.innerHTML = `<div class="empty"><b>没有待裁决的预标</b>千问预标导入后会自动出现在这里</div>`;
+    return;
+  }
+  box.innerHTML = state.rulings.map((r) => {
+    const on = state.ruling && state.ruling.task_id === r.task_id ? " active" : "";
+    const p = r.prelabel || {};
+    const labels = p.labels || {};
+    return `<div class="item${on}" data-id="${esc(r.task_id)}">
+      <div class="t">${esc(r.item.text)}</div>
+      <div class="m">${esc(p.category || "未分类")} · ${esc(labels.event_type ?? "unknown")} · 置信 ${
+        (Number(p.confidence) || 0).toFixed(2)}</div></div>`;
+  }).join("");
+  box.querySelectorAll(".item[data-id]").forEach((el) => (el.onclick = () => openRuling(el.dataset.id)));
+}
+
+function openRuling(taskId) {
+  state.ruling = state.rulings.find((r) => r.task_id === taskId) || null;
+  renderRulingSide();
+  renderRulingPane();
+}
+
+function claimRows(pre, market) {
+  // 断言=千问声称的传导；市场裁决=跨资产真实收益有没有兑现它（未结算不伪造）
+  const claims = Array.isArray(pre.claims) ? pre.claims : [];
+  if (!claims.length) {
+    return `<div class="why">千问未给出可验证断言（claims 为空），只能按标签与推理质量裁决。</div>`;
+  }
+  const byAsset = {};
+  ((market && market.claim_detail) || []).forEach((d) => (byAsset[d.asset] = d));
+  const rows = claims.map((c) => {
+    const d = byAsset[c.asset] || null;
+    const ret = d && d.ret != null ? `${(Number(d.ret) * 100).toFixed(2)}%` : "未结算";
+    const hit = d && d.hit != null ? (d.hit ? "兑现" : "未兑现") : "—";
+    return `<tr><td>${esc(c.asset)}</td><td>${esc(c.expect)}</td><td>${esc(c.mechanism || "")}</td>
+      <td>${esc(c.horizon || "")}</td><td class="num">${esc(ret)}</td><td>${esc(hit)}</td></tr>`;
+  }).join("");
+  const head = `<tr><th>资产</th><th>预期</th><th>传导机制</th><th>窗口</th><th>实际收益</th><th>市场裁决</th></tr>`;
+  const summary = market && market.claim_verdict
+    ? `<div class="why">市场裁决：${esc(market.claim_verdict)}｜兑现率 ${
+        market.claim_hit_rate == null ? "—" : `${(Number(market.claim_hit_rate) * 100).toFixed(1)}%`
+      }｜窗口 ${esc(market.target_window || "—")}</div>`
+    : `<div class="why">市场裁决：未结算（跑 calibrate.py claims 后回填，不预填）</div>`;
+  return `<table>${head}${rows}</table>${summary}`;
+}
+
+function renderRulingPane() {
+  const r = state.ruling;
+  if (!r) {
+    $("#pane").innerHTML = `<div class="empty"><b>没有待裁决的预标</b>千问预标导入后会自动出现在这里</div>`;
+    return;
+  }
+  const p = r.prelabel || {};
+  const labels = p.labels || {};
+  const impact = p.impact || {};
+  const chips = [
+    `<span class="chip">${esc(p.category || "未分类")}</span>`,
+    `<span class="chip">event_type ${esc(labels.event_type ?? "—")}</span>`,
+    `<span class="chip">direction ${esc(labels.direction ?? "—")}</span>`,
+    `<span class="chip">importance ${esc(labels.importance ?? "—")}</span>`,
+    `<span class="chip">置信 ${(Number(p.confidence) || 0).toFixed(2)}</span>`,
+    impact.scope ? `<span class="chip">范围 ${esc(impact.scope)}</span>` : "",
+    impact.channel ? `<span class="chip">通道 ${esc(impact.channel)}</span>` : "",
+    impact.horizon ? `<span class="chip">期限 ${esc(impact.horizon)}</span>` : "",
+    p.event_type_novel ? `<span class="chip hint">自行分类（需抽检）</span>` : "",
+    `<span class="chip">${esc((r.item.context?.as_of || "").slice(0, 10))}</span>`,
+  ].join("");
+  const rationale = Object.entries(p.rationale || {})
+    .map(([k, v]) => `<div class="why"><b>${esc(k)}</b>：${esc(v)}</div>`).join("");
+  $("#pane").innerHTML = `<div class="card">
+    <div class="quote">${esc(r.item.text)}</div>
+    <div class="meta">${chips}</div>
+    <div class="field"><label>千问推理逻辑（判影响 → 传导链 → 作用对象）</label>
+      <div class="quote" style="font-size:14px">${esc(p.reasoning || "（千问未写推理）")}</div></div>
+    ${rationale ? `<div class="field"><label>逐标签理由</label>${rationale}</div>` : ""}
+    <div class="field"><label>断言与市场裁决（跨资产真实收益当裁判）</label>${claimRows(p, r.market)}</div>
+    <div class="field"><label>裁决</label>
+      <div class="row" style="flex-wrap:wrap">
+        <button class="primary" id="rAdopt">采纳（记为人工 single）</button>
+        <button id="rEdit">改判 → 去标注台改</button>
+        <input id="rNote" placeholder="驳回原因（≥2 字，必填）" style="flex:1;min-width:220px" />
+        <button id="rReject">驳回</button>
+      </div>
+      <div class="why">采纳/驳回都进裁决台账（算千问采纳率）；驳回的预标不进金标。</div></div>
+  </div>`;
+  $("#rAdopt").onclick = () => rulingAction("adopted");
+  $("#rEdit").onclick = () => gotoAnnotateWithPrelabel(r.task_id);
+  $("#rReject").onclick = () => rulingAction("rejected");
+}
+
+async function rulingAction(verdict) {
+  const r = state.ruling;
+  if (!r) return;
+  const note = verdict === "rejected" ? ($("#rNote").value || "").trim() : "";
+  if (verdict === "rejected" && note.length < 2) { toast("驳回必须写原因（≥2 字）", "err"); return; }
+  try {
+    await api(`/api/tasks/${r.task_id}/prelabel-verdict`, {
+      method: "POST",
+      body: JSON.stringify({ annotator: who(), verdict, note }),
+    });
+    toast(verdict === "rejected" ? "已驳回（记台账）" : "已采纳预标", "ok");
+    state.ruling = null;
+    await refresh();
+  } catch (e) { toast("裁决失败：" + e.message, "err"); }
+}
+
+async function gotoAnnotateWithPrelabel(taskId) {
+  state.adjudicate = taskId;   // 提交成功后补记「改判」台账
+  state.tab = "annotate";
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.dataset.tab === "annotate"));
+  state.current = null;
+  await refresh();
+  await openTask(taskId);
+  adoptPrelabel(true);
 }
 
 /* ---------------------------------------------------------------- 一致性 Tab */

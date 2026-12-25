@@ -350,7 +350,8 @@ def test_browser_draft_restores_after_refresh(client):
 
         page.route("**/*", dispatch)
         page.goto("http://testserver/")
-        row = page.get_by_text("测试事件1：美联储宣布降息1个基点", exact=True)
+        # 进页会自动打开第一题，正文会出现两处同名文本；这里只点左侧列表项，避免歧义匹配
+        row = page.locator("#sideList .item").filter(has_text="测试事件1：美联储宣布降息1个基点")
         reason = page.locator('textarea[data-why="event_type"]')
         row.click()
         page.get_by_role("button", name="monetary_policy", exact=True).click()
