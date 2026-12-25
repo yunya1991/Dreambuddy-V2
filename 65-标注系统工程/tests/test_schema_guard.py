@@ -202,10 +202,12 @@ def test_validate_labels_requires_mandatory(schema_guard_mod):
 
 def test_validate_rationale_requires_all_flagged_labels(schema_guard_mod):
     schema, _ = _load_default(schema_guard_mod)
-    labels = {"event_type": "monetary_policy", "direction": "positive", "importance": "4"}
+    # v1.2.0：direction 为派生标签，不参与人工理由校验
+    labels = {"event_type": "monetary_policy", "importance": "4"}
     errors = schema_guard_mod.validate_rationale(schema, labels, {"event_type": "主体为美联储"})
-    assert any("direction" in e and "理由" in e for e in errors)
     assert any("importance" in e and "理由" in e for e in errors)
+    assert not any("direction" in e for e in errors)
+    assert not any("target_" in e for e in errors)
 
 
 def test_validate_rationale_accepts_complete_map(schema_guard_mod):

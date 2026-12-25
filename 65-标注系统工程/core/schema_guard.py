@@ -209,6 +209,7 @@ def validate_rationale(
     """
     provided = rationale or {}
     index = _label_index(schema)
+    human = human_label_names(schema)
     errors: list[str] = []
 
     for name in provided:
@@ -216,7 +217,8 @@ def validate_rationale(
             errors.append(f"理由对应未定义的标签: {name}")
 
     for name, spec in index.items():
-        if not spec.get("rationale_required") or name not in labels:
+        # 派生标签不由人工提交，也不要求人工理由（其写入已在 validate_labels 拦截）
+        if name not in human or not spec.get("rationale_required") or name not in labels:
             continue
         text = provided.get(name)
         if not isinstance(text, str) or not text.strip():

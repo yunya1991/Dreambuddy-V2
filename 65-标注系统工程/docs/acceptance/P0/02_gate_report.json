@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-12-25T20:51:50+08:00",
+  "generated_at": "2026-12-25T21:23:16+08:00",
   "schema": {
     "schema_id": "news_event_v1",
-    "schema_version": "1.1.0",
-    "schema_hash": "sha256:e1b2f8bf90220165d21b8e5a584011755b78dbe2c203afcaeb5689e1e81a7b4d"
+    "schema_version": "1.2.0",
+    "schema_hash": "sha256:812e49e5b4eec44d40640124336244dce3bff291c616c581bec096df3d2d4e07"
   },
   "quality_gate": {
     "min_alpha": 0.67,
@@ -17,13 +17,12 @@
   "db_state": {
     "tasks_total": 1500,
     "by_schema_version": {
-      "1.1.0": 1500
+      "1.2.0": 1500
     },
     "by_status": {
       "pending": 1500
     },
-    "records": 0,
-    "task_count_scoped": 1500
+    "records": 0
   },
   "gate": {
     "pass": false,
@@ -32,7 +31,7 @@
         "name": "G-alpha",
         "applicable": false,
         "pass": true,
-        "detail": "α 不可算（单标注者或样本不足），已标注为 degraded",
+        "detail": "可门禁标签 α 不可算（['event_type', 'importance']），已标注为 degraded",
         "threshold": 0.67,
         "value": null
       },
@@ -65,21 +64,47 @@
         "detail": "全部来自 train 池",
         "threshold": "context.split == train",
         "value": 0
+      },
+      {
+        "name": "G-target-coverage",
+        "applicable": false,
+        "pass": true,
+        "detail": "无 gold 记录，覆盖率不可判（需先开标；P2 导出 target 后再判）",
+        "threshold": 0.98,
+        "value": null
+      },
+      {
+        "name": "G-target-lift",
+        "applicable": true,
+        "pass": true,
+        "status": "report",
+        "detail": "未启用硬阈值（仅 report；参照底线 lift≥+0.034 来自跨资产 LLM 实测，P3 学生模型实测后回填才升级为阻断）",
+        "threshold": null,
+        "value": null,
+        "baseline_lift": 0.034
+      },
+      {
+        "name": "G-target-leak",
+        "applicable": true,
+        "pass": true,
+        "detail": "任务输入未出现 target_（盲态干净）",
+        "threshold": "任务输入/prompt 不含 target_",
+        "value": 0
       }
     ],
     "gold_count": 0,
-    "skipped": [],
     "skipped_total": 0,
     "degraded": "single_annotator",
     "kappa": {
       "per_label": {
         "event_type": null,
         "direction": null,
-        "importance": null
+        "importance": null,
+        "target_risk_on_24h": null,
+        "target_macro_24h": null
       },
       "overall": null
-    },
-    "long_tail": []
+    }
   },
   "export": {
     "exit_code": 3,
@@ -88,8 +113,8 @@
     "manifest": {
       "manifest_id": "LM-20261225-01",
       "schema_id": "news_event_v1",
-      "schema_version": "1.1.0",
-      "schema_hash": "sha256:e1b2f8bf90220165d21b8e5a584011755b78dbe2c203afcaeb5689e1e81a7b4d",
+      "schema_version": "1.2.0",
+      "schema_hash": "sha256:812e49e5b4eec44d40640124336244dce3bff291c616c581bec096df3d2d4e07",
       "dataset": {
         "dataset_id": "gold_news_event",
         "sample_count": 0,
@@ -121,5 +146,5 @@
       "degraded": "single_annotator"
     }
   },
-  "verdict": "平台能力验收 PASS / 金标开标未完成：0 条记录导致 G-quota FAIL，导出按 C6 只写 manifest、不落 gold（exit 3，行为正确）"
+  "verdict": "平台能力验收 PASS / 金标开标未完成：0 条记录导致 G-quota FAIL；7 条门禁中 3 条 target 门禁已启用（lift 仅 report），导出按 C6 只写 manifest（exit 3）"
 }
