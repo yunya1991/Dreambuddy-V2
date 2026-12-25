@@ -198,23 +198,66 @@ class QwenWeb:
     def _expect(self, ref: str) -> str:
         return json.dumps([{"target": ref, "field": "exists", "equals": True}])
 
+    def _reuse(self) -> str | None:
+        """复用同 scope 的现存会话（同一个窗口/标签页），可用时返回 VOM 文本。
+
+        为什么必须先试复用：每批标注都 ``close`` + ``open``，bsk 会新开一个 Agent Window，
+        跑一晚上就在桌面上堆出一排千问窗口（2026-12-26 用户实测反馈）。
+        判据不只看「有输入框」——别的站点也有——还要求页面出现千问界面文案，
+        避免复用到跑偏的标签页。
+        """
+        data = self._bsk("sync", "--full")
+        if data.get("_exit") != 0:
+            return None
+        text = self._vom(data)
+        if not self._ref(text, "textbox"):
+            return None
+        if not any(mark in text for mark in ("千问", "发送消息")):
+            return None
+        return text
+
+    def new_chat(self) -> bool:
+        """在同一窗口里点「新对话」，别新开窗口。
+
+        连续标注时上一批的问答会留在上下文里，模型容易锚定上一个话题；
+        每批开工先清对话，既省窗口也保数据干净。
+        """
+        text = self._sync()
+        ref = self._ref(text, "新对话")
+        if not ref:
+            return False
+        res = self._bsk("step", "--action", "click", "--params", json.dumps({"ref": ref}))
+        if res.get("_exit") != 0:
+            return False
+        time.sleep(1.0)
+        text = self._sync()
+        box = self._ref(text, "textbox")
+        if box:
+            self.box_ref = box
+        return True
+
     # ---------- 会话操作 ----------
     def open(self) -> None:
-        # 同 scope 上一轮可能残留未收口的 task，bsk 会拒绝新动作；先关掉残留会话
-        self._bsk("close")
-        data = self._bsk("open", self.url, "--timeout-ms", "30000")
-        text = self._vom(data)
-        self.box_ref = self._ref(text, "textbox")
-        # 千问改版后首页常先停在落地页，open 时输入框还没渲染；轮询等它出现（最多 ~24s）。
-        # 早前只 sync 一次就判失败，正式轮次会频繁“未找到输入框”。
-        for _ in range(12):
-            if self.box_ref:
-                break
-            time.sleep(2)
-            text = self._sync()
+        text = self._reuse()
+        if text is None:
+            # 同 scope 上一轮可能残留未收口的 task，bsk 会拒绝新动作；先关掉残留会话
+            self._bsk("close")
+            data = self._bsk("open", self.url, "--timeout-ms", "30000")
+            text = self._vom(data)
+            self.box_ref = self._ref(text, "textbox")
+            # 千问改版后首页常先停在落地页，open 时输入框还没渲染；轮询等它出现（最多 ~24s）。
+            # 早前只 sync 一次就判失败，正式轮次会频繁“未找到输入框”。
+            for _ in range(12):
+                if self.box_ref:
+                    break
+                time.sleep(2)
+                text = self._sync()
+                self.box_ref = self._ref(text, "textbox")
+        else:
             self.box_ref = self._ref(text, "textbox")
         if not self.box_ref:
-            raise RuntimeError("未找到输入框，open 返回: %s" % str(data)[:400])
+            raise RuntimeError("未找到输入框，open 返回: %s" % str(text)[:400])
+        self.new_chat()
 
     def _focus(self) -> None:
         self._bsk(
