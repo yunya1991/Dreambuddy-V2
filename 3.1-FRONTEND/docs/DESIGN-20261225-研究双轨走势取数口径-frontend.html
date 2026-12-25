@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DESIGN · 研究双轨走势回答形态（前端设计图）</title>
+<style>
+  :root {
+    --bg: #0b1120;
+    --panel: #111827;
+    --line: #1e293b;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --dim: #64748b;
+    --accent: #6366f1;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --bad: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 32px 20px 64px;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.7 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .sub { color: var(--dim); font-size: 12px; margin-bottom: 24px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 16px;
+  }
+  .card h2 {
+    font-size: 13px;
+    margin: 0 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .tag {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    color: var(--muted);
+  }
+  .tag.bad { color: var(--bad); border-color: #7f1d1d; }
+  .tag.ok { color: var(--ok); border-color: #065f46; }
+  .msg {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px;
+    background: #0f172a;
+    white-space: pre-wrap;
+    font-size: 12px;
+  }
+  .msg .k { color: var(--accent); }
+  .msg .gap { color: var(--warn); }
+  .block { margin-top: 12px; border-top: 1px dashed var(--line); padding-top: 10px; }
+  .block-title { font-weight: 600; font-size: 12px; margin-bottom: 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  td { padding: 3px 0; vertical-align: top; }
+  td:first-child { color: var(--dim); width: 42%; }
+  .src { color: var(--dim); font-size: 10.5px; margin-top: 6px; }
+  .note { color: var(--warn); font-size: 10.5px; margin-top: 4px; }
+  .states { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 16px; }
+  @media (max-width: 900px) { .states { grid-template-columns: 1fr; } }
+  .state h3 { font-size: 12px; margin: 0 0 6px; }
+  .state p { margin: 0; color: var(--muted); font-size: 11.5px; }
+  .disclaimer {
+    margin-top: 20px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px 14px;
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+  code { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>研究双轨 · 走势类回答形态（前端设计图）</h1>
+  <div class="sub">
+    入口：<code>/dashboard/agent</code> 对话框（M1 消息流）。本次不新增 Tab / 子页 / 按钮，仅改变回答文本结构。
+    所有数值均为<b>示例</b>，不代表真实行情。
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>M1-a 修改前 <span class="tag bad">现状</span></h2>
+      <div class="msg">结论：数据不足，无法判断
+证据：1) 现价 49797.1 USD；2) 报价时间 2026-12-25；3) 缺数：情景区间
+缺口：<span class="gap">情景区间</span>
+数据：已用 行情、<span class="gap">黄金报价</span>；缺口 情景区间</div>
+      <div class="block">
+        <div class="block-title">问题</div>
+        <table>
+          <tr><td>走势数据</td><td style="color:var(--bad)">缺失（未取技术面）</td></tr>
+          <tr><td>缺口标注</td><td style="color:var(--bad)">optional 数据集被当必需</td></tr>
+          <tr><td>无关数据</td><td style="color:var(--bad)">比特币问题带「黄金报价」</td></tr>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>M1-b 修改后 <span class="tag ok">P0+P1</span></h2>
+      <div class="msg">结论：（A 轨三行，本节略）
+证据：1) 现价 49,790.6 USD（实时）；2) 日线收于 47,067.71，MA20 46,382.23 上方 1.48%；3) RSI14 41.3 中性
+缺口：无
+数据：已用 行情、技术指标；无缺口</div>
+
+      <div class="block">
+        <div class="block-title">【数据底座 · 确定性轨道】</div>
+        <table>
+          <tr><td>## 当前价格与关键位</td><td></td></tr>
+          <tr><td>现价</td><td>49,790.6 USD</td></tr>
+          <tr><td>报价时间</td><td>2026-12-25（实时源）</td></tr>
+        </table>
+        <div class="src">来源：L1 market.price（BTC）</div>
+      </div>
+
+      <div class="block">
+        <div class="block-title">## 趋势与技术面 <span class="tag">新增</span></div>
+        <table>
+          <tr><td>样本</td><td>日线 363 根（2025-12-26 ~ 2026-12-23）</td></tr>
+          <tr><td>日线收盘</td><td>47,067.71 USD</td></tr>
+          <tr><td>MA20 / MA60</td><td>46,382.23 / 45,110.02（偏离 +1.48%）</td></tr>
+          <tr><td>RSI14</td><td>41.3（中性）</td></tr>
+          <tr><td>MACD</td><td>DIF -3,184.90 / DEA -4,095.87（无交叉）</td></tr>
+          <tr><td>ATR14</td><td>2,922.08（6.21%）</td></tr>
+          <tr><td>布林 上/中/下</td><td>49,613.61 / 46,382.23 / 43,150.84（%B 0.61）</td></tr>
+          <tr><td>量比</td><td>0.52</td></tr>
+          <tr><td>支撑 / 压力</td><td>45,649.23（+3.01%，触碰 14） / 47,478.00（+0.87%，触碰 14）</td></tr>
+        </table>
+        <div class="src">来源：DAL mm_metrics（日线 OHLCV，19 域）</div>
+        <div class="note">技术指标基于日线收盘（最后观测 2026-12-23），与实时报价不同源、时点不同。</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="states">
+    <div class="card state">
+      <h3>空态</h3>
+      <p>标的非加密或 L0 无 K 线：不产出「趋势与技术面」块，因为该槽位是 optional，所以不进「缺口」，也不编造占位值。</p>
+    </div>
+    <div class="card state">
+      <h3>降级态</h3>
+      <p>技术指标 gate≠ok：块内 note 写明 <code>no_ohlc</code> 或样本不足根数；仅价格块交付，数据行显示「已用 行情；无缺口」。</p>
+    </div>
+    <div class="card state">
+      <h3>口径冲突态</h3>
+      <p>实时价与日线收盘并列出现时，必须同时带时点标注，禁止只留一个数字。</p>
+    </div>
+  </div>
+
+  <div class="disclaimer">
+    免责块（与现有工作台口径一致）：技术指标只陈述历史统计关系，不构成投资建议；不承诺收益、不替代用户决策。
+    单位统一：加密价格 USD（USDT 报价）；比值类字段（%B、量比、偏离）为无量纲。
+  </div>
+</div>
+</body>
+</html>

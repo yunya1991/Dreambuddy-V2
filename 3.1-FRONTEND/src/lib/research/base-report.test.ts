@@ -204,8 +204,8 @@ describe("配置底座报告", () => {
     );
   });
 
-  it("缺数槽位显式标注，不静默补零", () => {
-    expect(report.missing).toEqual(["gsr_sensitivity", "scenario_table"]);
-    expect(formatBaseReport(report)).toContain("未覆盖槽位");
+  it("可选情景和金银比未提供时不记为缺口，也不补零", () => {
+    expect(report.missing).toEqual([]);
+    expect(formatBaseReport(report)).not.toContain("未覆盖槽位");
   });
 });

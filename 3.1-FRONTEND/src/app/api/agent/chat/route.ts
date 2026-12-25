@@ -930,18 +930,22 @@ export async function POST(request: NextRequest) {
       const researchModel = agentEnabled
         ? resolveAgentModel({ provider: body.provider, model: body.model })
         : null;
+      let researchDeadline: AbortSignal | undefined;
       const result = await runResearchDualTrack({
         text: userText,
         taskId: boardTaskId,
         deps: researchModel
           ? {
               generate: async ({ system, prompt }) => {
+                researchDeadline ??= AbortSignal.timeout(35_000);
                 const { text: generated } = await generateText({
                   model: researchModel,
                   system,
                   prompt,
                   temperature: 0.3,
                   maxOutputTokens: 1800,
+                  abortSignal: researchDeadline,
+                  maxRetries: 0,
                 });
                 return generated;
               },

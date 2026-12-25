@@ -51,6 +51,37 @@ export interface AllocationPlan {
   tranches: number[];
 }
 
+/** 技术面快照：全部字段来自 L1 technical 的结构化输出（D-B01–B07），不做重算。 */
+export interface TechnicalSnapshot {
+  symbol: string;
+  /** 周期：1d / 1h */
+  bar: string;
+  sample_n: number;
+  /** 样本区间，如 2025-12-26~2026-12-23 */
+  span: string;
+  /** 最后一根 K 线收盘价（与实时报价不同源） */
+  close: number;
+  ma20?: number;
+  ma60?: number;
+  price_vs_ma20?: number;
+  rsi14?: number;
+  rsi_zone?: string;
+  macd?: { dif?: number; dea?: number; cross?: string };
+  atr14?: number;
+  atr_pct?: number;
+  boll?: { upper?: number; mid?: number; lower?: number; pctb?: number };
+  vol_ratio?: number;
+  support?: number;
+  resistance?: number;
+  support_dist?: number;
+  resistance_dist?: number;
+  support_touches?: number;
+  resistance_touches?: number;
+  source: string;
+  /** 数据侧降级说明（陈旧 / 无 OHLC 等），逐条进块内 note */
+  notes: string[];
+}
+
 export interface ResearchDataset {
   price?: PriceSnapshot;
   gold?: { value: number; as_of: string; source: string };
@@ -59,6 +90,7 @@ export interface ResearchDataset {
   gsr_assumption?: { gold: number; ratios: number[]; source: string };
   scenarios?: { current: number; unit: string; items: ScenarioRange[] };
   allocation?: AllocationPlan;
+  technical?: TechnicalSnapshot;
 }
 
 export interface ReportRow {
@@ -276,7 +308,123 @@ function buildScenarioBlock(
   };
 }
 
+function barLabel(bar: string): string {
+  if (bar === "1d") return "日线";
+  if (bar === "1h") return "小时线";
+  return bar;
+}
+
+/** 样本区间末端 = 最后观测日（技术面与实时报价的时点差必须写明） */
+function spanEnd(span: string): string {
+  const parts = span.split("~");
+  return (parts[1] ?? span).trim();
+}
+
+/** 比例字段转百分比文本（0.0148 → +1.48%） */
+function ratioPct(value: number | undefined): string {
+  if (value === undefined) return "";
+  const pct = round(value * 100, 2);
+  return `${pct >= 0 ? "+" : ""}${fmt(pct)}%`;
+}
+
+function buildTechnicalBlock(data: TechnicalSnapshot, unit: string): ReportBlock {
+  const label = barLabel(data.bar);
+  const rows: ReportRow[] = [
+    { label: "样本", value: `${label} ${data.sample_n} 根（${data.span}）` },
+    { label: label + "收盘", value: `${fmt(data.close)} ${unit}` },
+  ];
+  if (data.ma20 !== undefined) {
+    const dev = ratioPct(data.price_vs_ma20);
+    rows.push({
+      label: "MA20",
+      value: `${fmt(data.ma20)}${dev ? `（偏离 ${dev}）` : ""}`,
+    });
+  }
+  if (data.ma60 !== undefined) {
+    rows.push({ label: "MA60", value: fmt(data.ma60) });
+  }
+  const placement = ([["MA20", data.ma20], ["MA60", data.ma60]] as const)
+    .flatMap(([name, average]) => average === undefined ? [] : [
+      `${data.close > average ? "高于" : data.close < average ? "低于" : "等于"} ${name}`,
+    ]);
+  if (placement.length) rows.push({ label: "收盘位置", value: placement.join("，") });
+  if (data.rsi14 !== undefined) {
+    rows.push({
+      label: "RSI14",
+      value: `${fmt(data.rsi14)}${data.rsi_zone ? `（${data.rsi_zone}）` : ""}`,
+    });
+  }
+  const macd = data.macd ?? {};
+  if (macd.dif !== undefined || macd.dea !== undefined) {
+    const parts: string[] = [];
+    if (macd.dif !== undefined) parts.push(`DIF ${fmt(macd.dif)}`);
+    if (macd.dea !== undefined) parts.push(`DEA ${fmt(macd.dea)}`);
+    const cross = macd.cross ? `（${macd.cross}）` : "";
+    rows.push({ label: "MACD", value: `${parts.join(" / ")}${cross}` });
+  }
+  if (data.atr14 !== undefined) {
+    const pct = data.atr_pct !== undefined ? `（${ratioPct(data.atr_pct)}）` : "";
+    rows.push({ label: "ATR14", value: `${fmt(data.atr14)}${pct}` });
+  }
+  const boll = data.boll ?? {};
+  const bollParts: string[] = [];
+  if (boll.upper !== undefined) bollParts.push(`上 ${fmt(boll.upper)}`);
+  if (boll.mid !== undefined) bollParts.push(`中 ${fmt(boll.mid)}`);
+  if (boll.lower !== undefined) bollParts.push(`下 ${fmt(boll.lower)}`);
+  if (bollParts.length > 0) {
+    const pctb = boll.pctb !== undefined ? `（%B ${fmt(boll.pctb)}）` : "";
+    rows.push({ label: "布林", value: `${bollParts.join(" / ")}${pctb}` });
+  }
+  if (data.vol_ratio !== undefined) {
+    rows.push({ label: "量比", value: fmt(data.vol_ratio) });
+  }
+  if (data.support !== undefined) {
+    const detail: string[] = [];
+    if (data.support_dist !== undefined) {
+      detail.push(`距离 ${ratioPct(data.support_dist)}`);
+    }
+    if (data.support_touches !== undefined) {
+      detail.push(`触碰 ${data.support_touches} 次`);
+    }
+    rows.push({
+      label: "支撑",
+      value: `${fmt(data.support)} ${unit}${
+        detail.length > 0 ? `（${detail.join("，")}）` : ""
+      }`,
+    });
+  }
+  if (data.resistance !== undefined) {
+    const detail: string[] = [];
+    if (data.resistance_dist !== undefined) {
+      detail.push(`距离 ${ratioPct(data.resistance_dist)}`);
+    }
+    if (data.resistance_touches !== undefined) {
+      detail.push(`触碰 ${data.resistance_touches} 次`);
+    }
+    rows.push({
+      label: "压力",
+      value: `${fmt(data.resistance)} ${unit}${
+        detail.length > 0 ? `（${detail.join("，")}）` : ""
+      }`,
+    });
+  }
+  const notes = [
+    `技术指标基于${label}收盘（最后观测 ${spanEnd(data.span)}），与实时报价不同源、时点不同`,
+    ...data.notes,
+    "技术指标只陈述历史统计关系，不构成买卖建议",
+  ];
+  return {
+    slot_id: "trend_structure",
+    title: "趋势与技术面",
+    track: "D",
+    rows,
+    source: data.source,
+    notes,
+  };
+}
+
 function buildAllocationBlock(plan: AllocationPlan): ReportBlock {
+
   const split = allocationSplit(plan);
   const rows: ReportRow[] = [
     { label: "计划资金", value: fmt(plan.total) },
@@ -325,6 +473,8 @@ function buildDBlock(
       return dataset.scenarios ? buildScenarioBlock(dataset.scenarios) : null;
     case "allocation_split":
       return dataset.allocation ? buildAllocationBlock(dataset.allocation) : null;
+    case "trend_structure":
+      return dataset.technical ? buildTechnicalBlock(dataset.technical, "USDT") : null;
     default:
       return null;
   }
@@ -343,7 +493,7 @@ export function buildBaseReport({
     if (slot.track !== "D") continue;
     const block = buildDBlock(slot.id, dataset);
     if (block) blocks.push(block);
-    else missing.push(slot.id);
+    else if (slot.required) missing.push(slot.id);
   }
   return {
     spec_id: spec.spec_id,

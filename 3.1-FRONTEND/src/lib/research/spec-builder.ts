@@ -285,17 +285,35 @@ export function buildResearchSpec({
 }): ResearchSpec {
   const source = text.trim();
   const type = inferResearchType(source);
+  const subjects = extractSubjects(source);
+  const btcTrend = type === "generic" && subjects.includes("bitcoin") &&
+    /趋势|走势|技术面|trend/i.test(source);
+  const slots = SLOT_TEMPLATES[type].map((slot) => ({
+    ...slot,
+    inputs: [...slot.inputs],
+  }));
+  if (btcTrend) {
+    slots.splice(1, 1, {
+      id: "trend_structure",
+      title: "趋势与技术面",
+      track: "D",
+      inputs: ["technical"],
+      required: true,
+    });
+    for (const slot of slots) {
+      if (slot.track === "A") {
+        slot.inputs = slot.inputs.map((id) => id === "derived_metrics" ? "trend_structure" : id);
+      }
+    }
+  }
   return {
     spec_id: `${taskId}:research:v1`,
     version: 1,
     status: "draft",
     type,
-    subjects: extractSubjects(source),
+    subjects,
     horizon: extractHorizon(source),
-    slots: SLOT_TEMPLATES[type].map((slot) => ({
-      ...slot,
-      inputs: [...slot.inputs],
-    })),
+    slots,
     source_text: source.slice(0, 200),
   };
 }

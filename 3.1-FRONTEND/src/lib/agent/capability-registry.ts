@@ -531,6 +531,7 @@ export interface CapabilityRunResult {
   ok: boolean;
   capability: string;
   output?: string;
+  data?: Record<string, unknown>;
   error?: string;
   /** true 表示工具虽返回但数据为默认占位，不可作为结论依据 */
   degraded?: boolean;
@@ -587,6 +588,7 @@ export async function runCapability(
       ok: res.ok,
       capability: id,
       output: res.answer ? clip(res.answer) : undefined,
+      data: res.data,
       error: res.ok
         ? undefined
         : res.error ?? `L1 未直接命中（decision=${res.decision || "unknown"}）`,

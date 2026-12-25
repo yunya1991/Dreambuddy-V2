@@ -119,33 +119,45 @@ export async function runResearchDualTrack({
     .join("\n");
   const coverage = { filled: fetched.filled, missing: fetched.missing };
   const dataLine = composeDataLine(fetched);
+  const baseAnswer = [baseText, "", `数据：${dataLine}`].join("\n");
+  const baseResult: DualTrackResult = {
+    mode: "base", answer: baseAnswer, baseDetail: baseText, spec, gate: null, coverage,
+  };
 
-  if (!deps.generate) {
-    return {
-      mode: "base",
-      answer: [baseText, "", `数据：${dataLine}`].join("\n"),
-      baseDetail: baseText,
-      spec,
-      gate: null,
-      coverage,
-    };
-  }
+  if (!deps.generate) return baseResult;
 
-  const system = buildEnhanceSystem(spec, baseText);
-  const allowed = buildAllowedNumbers({ report, spec });
-  let enhanced = await deps.generate({ system, prompt: text });
+  const isTrend = spec.slots.some((slot) => slot.id === "trend_structure");
+  const modelReport = isTrend
+    ? { ...report, blocks: report.blocks.filter((block) => block.slot_id === "trend_structure") }
+    : report;
+  if (isTrend && !modelReport.blocks.length) return baseResult;
+  const system = buildEnhanceSystem(spec, isTrend ? formatBaseReport(modelReport) : baseText) +
+    (isTrend ? "\n只概括最后观测日及该样本内已给出的关系；不称为实时，不自行比较数值，不作因果归因。" : "");
+  const allowed = buildAllowedNumbers({ report: modelReport, spec });
+  const generate = deps.generate;
+  const attempt = async (prompt: string): Promise<string | null> => {
+    try {
+      return (await generate({ system, prompt })).trim() || null;
+    } catch {
+      return null;
+    }
+  };
+  const unavailable = {
+    ...baseResult,
+    answer: `模型增强暂不可用，以下是已核实的数据底稿。\n\n${baseAnswer}`,
+  };
+  let enhanced = await attempt(text);
+  if (!enhanced) return unavailable;
   let gate = checkNumberConsistency(enhanced, allowed);
 
   if (!gate.ok) {
-    enhanced = await deps.generate({
-      system,
-      prompt: [
+    enhanced = await attempt([
         text,
         "",
         `【上一次输出未通过数字校验】以下数字在底座中找不到来源：${gate.unverified.join("、")}`,
         "请重写增强段落：删除或替换这些数字，其余结构与结论保持不变。",
-      ].join("\n"),
-    });
+      ].join("\n"));
+    if (!enhanced) return unavailable;
     gate = checkNumberConsistency(enhanced, allowed);
   }
 
@@ -153,9 +165,9 @@ export async function runResearchDualTrack({
     return {
       mode: "blocked",
       answer: [
-        "数据不足以给出增强结论：A 轨输出含无法回溯到底座的数字，本次只交付数据摘要。",
-        `数据：${dataLine}`,
-      ].join("\n"),
+        "增强结论未通过校验：A 轨输出含无法回溯到底座的数字，以下保留数据底稿。",
+        baseAnswer,
+      ].join("\n\n"),
       baseDetail: baseText,
       spec,
       gate,
