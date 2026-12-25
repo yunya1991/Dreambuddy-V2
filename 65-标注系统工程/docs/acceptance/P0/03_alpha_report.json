@@ -1,0 +1,106 @@
+{
+  "generated_at": "2026-12-25T20:51:50+08:00",
+  "schema": {
+    "schema_id": "news_event_v1",
+    "schema_version": "1.1.0",
+    "schema_hash": "sha256:e1b2f8bf90220165d21b8e5a584011755b78dbe2c203afcaeb5689e1e81a7b4d"
+  },
+  "alpha": {
+    "metric_by_label": {
+      "event_type": "nominal",
+      "direction": "nominal",
+      "importance": "ordinal"
+    },
+    "per_label": {
+      "event_type": null,
+      "direction": null,
+      "importance": null
+    },
+    "overall": null,
+    "kappa": {
+      "per_label": {
+        "event_type": null,
+        "direction": null,
+        "importance": null
+      },
+      "overall": null
+    },
+    "n_records": 0,
+    "n_units": 0,
+    "n_multi_annotator_units": 0,
+    "insufficient_labels": [
+      "event_type",
+      "direction",
+      "importance"
+    ],
+    "note": "库内 0 条记录，α 全部不可算（返回 null，不伪造 0/1）"
+  },
+  "agreement_vs_auto": {
+    "value": null,
+    "reason": "无可比弱标签样本（gold 为空）"
+  },
+  "gold_distribution": {
+    "per_label_counts": {
+      "event_type": 0,
+      "direction": 0,
+      "importance": 0
+    },
+    "per_value_counts": {
+      "event_type": {
+        "monetary_policy": 0,
+        "macro_data": 0,
+        "fiscal_policy": 0,
+        "unknown": 0
+      },
+      "direction": {
+        "positive": 0,
+        "negative": 0,
+        "neutral": 0
+      },
+      "importance": {
+        "1": 0,
+        "2": 0,
+        "3": 0,
+        "4": 0,
+        "5": 0
+      }
+    }
+  },
+  "sampling": {
+    "source": "29.event_samples（1400d micro 1h labels）",
+    "events_threshold_1_0": 3491,
+    "events_after_near_dup": 3486,
+    "near_dup_merged": 5,
+    "train": 2024,
+    "test": 1455,
+    "embargo_hours": 48,
+    "train_test_gap_hours": 86.84,
+    "time_split": "train ≤ 2025-06-30 / test ≥ 2025-07-01，同一 cluster_id 不跨集"
+  },
+  "leakage_check": {
+    "name": "G-leak",
+    "applicable": true,
+    "pass": true,
+    "detail": "全部来自 train 池",
+    "threshold": "context.split == train",
+    "value": 0
+  },
+  "quota_check": {
+    "name": "G-quota",
+    "applicable": true,
+    "pass": false,
+    "detail": "金标为空：没有任何记录满足 gold 准入条件",
+    "threshold": {
+      "per_label": 200,
+      "per_value": 50
+    },
+    "value": {
+      "per_label": {},
+      "per_value": {}
+    }
+  },
+  "dedup_removed": {
+    "near_dup": 5,
+    "exact_title_sample_variants": 18202
+  }
+}

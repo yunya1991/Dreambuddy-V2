@@ -1,0 +1,125 @@
+{
+  "generated_at": "2026-12-25T20:51:50+08:00",
+  "schema": {
+    "schema_id": "news_event_v1",
+    "schema_version": "1.1.0",
+    "schema_hash": "sha256:e1b2f8bf90220165d21b8e5a584011755b78dbe2c203afcaeb5689e1e81a7b4d"
+  },
+  "quality_gate": {
+    "min_alpha": 0.67,
+    "min_agreement_vs_auto": 0.85,
+    "min_samples_per_label": 200,
+    "min_samples_per_value": 50,
+    "leakage_policy": "time_split_strict",
+    "report_kappa": true
+  },
+  "db": "65-标注系统工程/runtime/annotation.db",
+  "db_state": {
+    "tasks_total": 1500,
+    "by_schema_version": {
+      "1.1.0": 1500
+    },
+    "by_status": {
+      "pending": 1500
+    },
+    "records": 0,
+    "task_count_scoped": 1500
+  },
+  "gate": {
+    "pass": false,
+    "checks": [
+      {
+        "name": "G-alpha",
+        "applicable": false,
+        "pass": true,
+        "detail": "α 不可算（单标注者或样本不足），已标注为 degraded",
+        "threshold": 0.67,
+        "value": null
+      },
+      {
+        "name": "G-agree",
+        "applicable": false,
+        "pass": true,
+        "detail": "无可比弱标签（direction 等无参照源），not_applicable",
+        "threshold": 0.85,
+        "value": null
+      },
+      {
+        "name": "G-quota",
+        "applicable": true,
+        "pass": false,
+        "detail": "金标为空：没有任何记录满足 gold 准入条件",
+        "threshold": {
+          "per_label": 200,
+          "per_value": 50
+        },
+        "value": {
+          "per_label": {},
+          "per_value": {}
+        }
+      },
+      {
+        "name": "G-leak",
+        "applicable": true,
+        "pass": true,
+        "detail": "全部来自 train 池",
+        "threshold": "context.split == train",
+        "value": 0
+      }
+    ],
+    "gold_count": 0,
+    "skipped": [],
+    "skipped_total": 0,
+    "degraded": "single_annotator",
+    "kappa": {
+      "per_label": {
+        "event_type": null,
+        "direction": null,
+        "importance": null
+      },
+      "overall": null
+    },
+    "long_tail": []
+  },
+  "export": {
+    "exit_code": 3,
+    "gold_path": null,
+    "manifest_path": "/tmp/p0-export/manifest-20261225.json",
+    "manifest": {
+      "manifest_id": "LM-20261225-01",
+      "schema_id": "news_event_v1",
+      "schema_version": "1.1.0",
+      "schema_hash": "sha256:e1b2f8bf90220165d21b8e5a584011755b78dbe2c203afcaeb5689e1e81a7b4d",
+      "dataset": {
+        "dataset_id": "gold_news_event",
+        "sample_count": 0,
+        "snapshot_hash": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "time_range": {
+          "start": "1970-01-01",
+          "end": "1970-01-01",
+          "boundary": "exclusive-start"
+        }
+      },
+      "quality": {
+        "alpha": -1.0,
+        "kappa": null,
+        "alpha_metric": "mixed",
+        "agreement_vs_auto": 0.0,
+        "per_label_counts": {},
+        "per_value_counts": {},
+        "leakage_check": "pass",
+        "dedup_removed": 0
+      },
+      "gate": "fail",
+      "rejected_sources": [
+        {
+          "source": "39.semantic_events",
+          "reason": "P0 未纳入：其情感分为 finbert 弱标签，未经人标校准，不得进入训练集"
+        }
+      ],
+      "created_at": "2026-12-25T00:00:00+08:00",
+      "degraded": "single_annotator"
+    }
+  },
+  "verdict": "平台能力验收 PASS / 金标开标未完成：0 条记录导致 G-quota FAIL，导出按 C6 只写 manifest、不落 gold（exit 3，行为正确）"
+}
