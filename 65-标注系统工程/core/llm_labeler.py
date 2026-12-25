@@ -23,9 +23,29 @@ from typing import Any, Callable
 MODEL_ID = "mlx-community/Qwen3.5-4B-MLX-4bit"
 
 ALLOWED: dict[str, tuple[str, ...]] = {
+    "category": (
+        "macro_policy",
+        "macro_data",
+        "geopolitics",
+        "tech_innovation",
+        "industry_news",
+        "single_asset",
+        "other",
+    ),
     "event_type": ("monetary_policy", "macro_data", "fiscal_policy", "unknown"),
     "direction": ("positive", "negative", "neutral"),
     "importance": ("1", "2", "3", "4", "5"),
+}
+
+#: L1 大类 → 中文与典型 L2 细类（写进 prompt 供模型参照；L1 固定枚举，未知归 other）
+CATEGORY_HINTS: dict[str, str] = {
+    "macro_policy": "宏观经济政策（货币/财政/监管：加息降息、QE、赤字、税收、证券法规）",
+    "macro_data": "宏观经济数据（CPI、非农、GDP、PMI、零售、失业率等统计发布）",
+    "geopolitics": "地缘（战争、制裁、选举、贸易战、外交冲突、能源供给中断）",
+    "tech_innovation": "技术创新（AI 突破、协议升级、量子计算、密码学、基础设施技术风险）",
+    "industry_news": "行业内新闻（交易所动态、资金流、并购合作、行业人事、行业丑闻）",
+    "single_asset": "单独代币或个股（上币、解锁、单一标的被黑、财报、项目方动作）",
+    "other": "以上都不属于的真噪音（纯营销文案、纯社交话题）",
 }
 
 SCOPES = ("single_asset", "multi_asset", "market_wide", "none")
@@ -47,7 +67,15 @@ SYSTEM = (
     "你**不知道**事件之后的价格走势，必须只依据事件本身推理，禁止猜测「实际涨跌」。"
 )
 
-RULES = """第一步 裁决影响：这条新闻是否会改变风险资产（crypto）的价格预期？
+RULES = """第零步 先归档分类（不同类别的验证口径不同，必须先分类）：
+   - category 只能取：[macro_policy, macro_data, geopolitics, tech_innovation, industry_news, single_asset, other]
+     macro_policy=货币/财政/监管政策；macro_data=CPI/非农/GDP/PMI 等统计发布；
+     geopolitics=战争/制裁/选举/贸易战/能源中断；tech_innovation=AI/协议升级/量子/密码学等技术事件；
+     industry_news=交易所动态/资金流/并购合作等行业新闻；single_asset=单一代币或个股（上币/解锁/被黑/财报）；
+     other=纯营销文案/纯社交话题等真噪音。
+   - 归类决定后续口径：宏观类（macro_policy/macro_data）必须给跨资产断言；地缘类看避险资产（GLD/UUP/TLT）；
+     单资产类只写该标的本身。
+第一步 裁决影响：这条新闻是否会改变风险资产（crypto）的价格预期？
    - 常规披露、营销活动、无新增信息的复述 → has_impact=false，direction=neutral，
      importance 取 1-2，reasoning 写清「为何无影响」。
 第二步 若有影响，给出结构化裁决：
@@ -83,7 +111,10 @@ RULES = """第一步 裁决影响：这条新闻是否会改变风险资产（cr
 2. direction ∈ [positive, negative, neutral]：该事件对 crypto 的**预期**方向。
 3. importance ∈ [1,2,3,4,5]（有序）：先判范围再判强度。
    5=全球定价锚；4=多资产类显著；3=单资产类显著；2=局部/单一标的；1=噪音级。拿不准取较低档。
-自行分类的类别会被人工抽检，请按你能解释清楚的标准命名，并在 rationale.event_type 里写明归类依据。"""
+自行分类的类别会被人工抽检，请按你能解释清楚的标准命名，并在 rationale.event_type 里写明归类依据。
+event_type 必须与 category 自洽：monetary_policy/fiscal_policy → macro_policy；统计类 → macro_data；
+战争/制裁 → geopolitics；协议升级/AI/量子 → tech_innovation；交易所/资金流 → industry_news；
+单币/单股动作 → single_asset；分类与细类冲突时以 category 为准并说明理由。"""
 
 
 #: 网页千问用的精简规则（单行、≤900 字符）。
@@ -92,18 +123,22 @@ RULES = """第一步 裁决影响：这条新闻是否会改变风险资产（cr
 COMPACT_RULES = (
     "标注一条新闻，只输出一个 JSON 对象（无解释、无 Markdown 围栏、不要思维过程）。"
     "禁止猜测实际涨跌，只依据事件本身推理。模板："
-    '{"impact":{"has_impact":true,"scope":"single_asset|multi_asset|market_wide",'
+    '{"category":"macro_policy|macro_data|geopolitics|tech_innovation|industry_news|single_asset|other",'
+    '"impact":{"has_impact":true,"scope":"single_asset|multi_asset|market_wide",'
     '"channel":"liquidity|risk_appetite|regulation|fundamentals|technicals",'
     '"horizon":"minutes|hours|days"},"reasoning":"≤200字：主体+工具→中间变量→受影响资产类别→时滞",'
     '"claims":[{"asset":"SPY|QQQ|IWM|HYG|TLT|GLD|UUP|USO|BTC-USD|ETH-USD",'
     '"expect":"up|down|flat","mechanism":"≤40字传导机制","horizon":"minutes|hours|days"}],'
     '"event_type":"monetary_policy|macro_data|fiscal_policy|unknown 或自行蛇形命名(英文小写+下划线2-24字符)",'
     '"direction":"positive|negative|neutral","importance":1,'
-    '"rationale":{"event_type":"归类依据≤60字","direction":"","importance":""},'
-    '"confidence":{"event_type":0.8,"direction":0.6,"impact":0.7}}。'
-    "规则：①宏观型（央行/统计/财政、加息降息、非农CPI、FOMC、赤字）至少2条claims落TLT/UUP/SPY/QQQ/GLD；"
-    "②单类别型（量子攻击比特币、交易所被黑、单链漏洞）只写BTC-USD/ETH-USD，别硬套宏观；"
-    "③unknown仅用于纯营销/纯社交/纯人事噪音，判不准就自行分类；④claims只写有机制依据的，宁缺勿凑。"
+    '"rationale":{"category":"归类依据≤40字","event_type":"归类依据≤60字","direction":"","importance":""},'
+    '"confidence":{"category":0.85,"event_type":0.8,"direction":0.6,"impact":0.7}}。'
+    "规则：①category 先归档：macro_policy=货币/财政/监管政策，macro_data=CPI/非农/GDP统计，"
+    "geopolitics=战争/制裁/选举/贸易战，tech_innovation=AI/协议升级/量子技术，"
+    "industry_news=交易所/资金流/并购，single_asset=单一代币或个股，other=纯营销/纯社交噪音；"
+    "②宏观类(macro_policy/macro_data)至少2条claims落TLT/UUP/SPY/QQQ/GLD；地缘类看避险GLD/UUP/TLT；"
+    "③单类别型（量子攻击比特币、上币、单链漏洞）只写BTC-USD/ETH-USD或该标的，别硬套宏观；"
+    "④claims只写有机制依据的，宁缺勿凑。"
     "直接输出 JSON，不要反问、不要提议后续服务、不要附加任何说明。"
 )
 
@@ -339,16 +374,36 @@ def label_one(
     text: str,
     context: dict[str, Any] | None = None,
     compact: bool = False,
+    retries: int = 1,
 ):
-    """标注单条；异常一律转成 ok=False，不中断批量。"""
-    try:
-        raw = client(SYSTEM, build_user_prompt(text, context, compact=compact))
-    except Exception as exc:  # noqa: BLE001 — 单条失败不该终止整批
-        return {"ok": False, "reason": f"调用异常: {type(exc).__name__}: {exc}"}
-    parsed = parse_label_json(raw)
-    if not parsed["ok"]:
+    """标注单条；失败**同会话重试一次并附纠错提示**，异常不中断批量。
+
+    为什么重试带纠错：网页千问实测失败集中在三类——空回复、漏字段、回自然语言而非 JSON。
+    原样重发命中率低，但把上次失败原因写回去（「必须包含 category」）能显著纠正；
+    常驻会话重试不重开窗，无额外窗口开销。
+    """
+    last_reason = "未知失败"
+    last_parsed: dict[str, Any] | None = None
+    for attempt in range(retries + 1):
+        hint = ""
+        if attempt:
+            hint = (
+                f"\n\n注意：上次输出无法使用（{last_reason}）。"
+                "请严格只输出一个 JSON 对象，必须包含 category/event_type/direction/importance/"
+                "impact/reasoning/claims 七个字段，不要任何解释文字。"
+            )
+        try:
+            raw = client(SYSTEM, build_user_prompt(text, context, compact=compact) + hint)
+        except Exception as exc:  # noqa: BLE001 — 单条失败不该终止整批
+            last_reason = f"调用异常: {type(exc).__name__}: {exc}"
+            continue
+        parsed = parse_label_json(raw)
+        if parsed["ok"]:
+            return parsed
+        last_reason = str(parsed.get("reason") or "解析失败")
         parsed["raw"] = raw[:400]
-    return parsed
+        last_parsed = parsed
+    return last_parsed or {"ok": False, "reason": last_reason, "raw": None}
 
 
 def label_many(
@@ -371,6 +426,8 @@ def label_many(
             item = {
                 "task_id": row.get("task_id"),
                 "labels": parsed["labels"],
+                # L1 大类提到顶层：按类归档训练 / 分口径评估都靠它分组
+                "category": parsed["labels"].get("category"),
                 "event_type_novel": parsed.get("event_type_novel", False),
                 "impact": parsed["impact"],
                 "reasoning": parsed["reasoning"],

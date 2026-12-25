@@ -548,6 +548,7 @@ def cmd_claims(args) -> int:
     verdict_dist: Counter = Counter()
     by_asset: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     by_expect: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    by_category: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     hits = verifiable = 0
     pairs: list[tuple[float, str]] = []
 
@@ -565,6 +566,9 @@ def cmd_claims(args) -> int:
         returns = cross_asset.forward_returns(prices, as_of)[window]
         result = claims_mod.verify_claims(claims, returns, args.flat_tau)
         verdict_dist[result["verdict"]] += 1
+        category = str(row.get("category") or (row.get("labels") or {}).get("category") or "other")
+        by_category[category][0] += result["n_hit"]
+        by_category[category][1] += result["n_verifiable"]
         for item in result["detail"]:
             if item["hit"] is None:
                 continue
@@ -581,6 +585,7 @@ def cmd_claims(args) -> int:
                 "text": info.get("text"),
                 "reasoning": row.get("reasoning"),
                 "claims": claims,
+                "category": category,
                 "target_window": window,
                 "claim_verdict": result["verdict"],
                 "claim_hit_rate": result["hit_rate"],
@@ -633,6 +638,14 @@ def cmd_claims(args) -> int:
     for asset, (hit, total) in sorted(by_asset.items(), key=lambda kv: -kv[1][1]):
         print(f"| {asset} | {hit} | {total} | {hit / total:.4f} |")
 
+    # 按 L1 大类分组：不同类别的验证口径本就不同，混池平均会互相抵消
+    if by_category:
+        print("\n| 大类 | 兑现 | 可验证 | 兑现率 |")
+        print("|---|---|---|---|")
+        for kind, (hit, total) in sorted(by_category.items(), key=lambda kv: -kv[1][1]):
+            shown = f"{hit / total:.4f}" if total else "不可算"
+            print(f"| {kind} | {hit} | {total} | {shown} |")
+
     if rate >= 0.6 and (p_value is not None and p_value < 0.05):
         verdict = "推理链可用：兑现率 ≥0.60 且置换检验 p<0.05"
     elif rate >= 0.5:
@@ -643,6 +656,16 @@ def cmd_claims(args) -> int:
 
     out = Path(args.out)
     _write_jsonl(out, corpus)
+
+    # 分门别类归档：按 L1 大类各出一份语料，训练/评测按类分开，不合池平均
+    # （宏观看跨资产、地缘看避险、单资产看自身，混池必然互相抵消）
+    by_cat_files: dict[str, int] = {}
+    for kind in sorted({item.get("category") or "other" for item in corpus}):
+        subset = [item for item in corpus if (item.get("category") or "other") == kind]
+        _write_jsonl(out.with_name(f"corpus-{kind}.jsonl"), subset)
+        by_cat_files[kind] = len(subset)
+    if by_cat_files:
+        print(f"[claims] 分类归档 → {by_cat_files}")
 
     # 自行分类抽检清单：模型自建类别的每条都必须人核（用户确认的准入路径）
     novel_rows = [item for item in corpus if item.get("event_type_novel")]
@@ -672,6 +695,11 @@ def cmd_claims(args) -> int:
                 "novel_event_types": dict(novel_kinds),
                 "by_expect": {k: {"hit": v[0], "n": v[1]} for k, v in by_expect.items()},
                 "by_asset": {k: {"hit": v[0], "n": v[1]} for k, v in by_asset.items()},
+                "by_category": {
+                    k: {"hit": v[0], "n": v[1], "rate": round(v[0] / v[1], 4) if v[1] else None}
+                    for k, v in by_category.items()
+                },
+                "corpus_files": by_cat_files,
                 "verdict": verdict,
             },
             ensure_ascii=False,

@@ -5,15 +5,17 @@ from __future__ import annotations
 import json
 
 GOOD = {
+    "category": "macro_policy",
     "event_type": "monetary_policy",
     "direction": "positive",
     "importance": 4,
     "rationale": {
+        "category": "央行货币政策",
         "event_type": "主体美联储，工具利率",
         "direction": "降息改善流动性预期",
         "importance": "多资产类显著",
     },
-    "confidence": {"event_type": 0.9, "direction": 0.7, "importance": 0.6},
+    "confidence": {"category": 0.9, "event_type": 0.9, "direction": 0.7, "importance": 0.6},
 }
 
 
@@ -125,3 +127,22 @@ def test_label_many_records_failure_without_aborting(llm_labeler_mod):
 
     assert result["n_ok"] == 0 and result["n_fail"] == 2
     assert len(result["failures"]) == 2
+
+
+def test_label_one_retries_with_correction_hint(llm_labeler_mod):
+    """首次回自然语言、重试时带纠错提示才回 JSON —— 网页千问的主要失败模式。"""
+    calls: list[str] = []
+
+    def _client(system, user):
+        calls.append(user)
+        if len(calls) == 1:
+            return "我觉得这条新闻影响不大"
+        return json.dumps(GOOD, ensure_ascii=False)
+
+    parsed = llm_labeler_mod.label_one(_client, "美联储降息")
+
+    assert len(calls) == 2
+    assert "上次输出无法使用" in calls[1]
+    assert "category" in calls[1]
+    assert parsed["ok"] is True
+    assert parsed["labels"]["category"] == "macro_policy"

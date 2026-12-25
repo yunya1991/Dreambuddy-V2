@@ -83,7 +83,7 @@ def test_flat_respects_tolerance():
 
 
 def test_parse_keeps_valid_claims_and_drops_bad_ones():
-    raw = """{"event_type":"monetary_policy","direction":"negative","importance":4,
+    raw = """{"category":"macro_policy","event_type":"monetary_policy","direction":"negative","importance":4,
     "impact":{"has_impact":true,"scope":"multi_asset","channel":"liquidity","horizon":"hours"},
     "reasoning":"加息 → 利率上行 → 久期资产承压 → 数小时",
     "claims":[{"asset":"tlt","expect":"down","mechanism":"实际利率上行","horizon":"hours"},
@@ -108,7 +108,7 @@ def test_claims_capped():
         f'{{"asset":"SPY","expect":"up","mechanism":"m{i}","horizon":"hours"}}' for i in range(10)
     )
     raw = (
-        '{"event_type":"macro_data","direction":"positive","importance":3,'
+        '{"category":"macro_data","event_type":"macro_data","direction":"positive","importance":3,'
         '"impact":{"has_impact":true,"scope":"market_wide","channel":"risk_appetite","horizon":"hours"},'
         '"reasoning":"x","claims":[' + many + "],"
         '"rationale":{},"confidence":{}}'
@@ -130,11 +130,13 @@ def test_prompt_dispatches_macro_vs_single_asset():
 
 def _payload(event_type: str) -> str:
     return (
-        f'{{"event_type":"{event_type}","direction":"negative","importance":3,'
+        f'{{"category":"tech_innovation","event_type":"{event_type}",'
+        '"direction":"negative","importance":3,'
         '"impact":{"has_impact":true,"scope":"single_asset","channel":"technicals","horizon":"days"},'
         '"reasoning":"量子计算进展 → 加密资产安全性担忧 → BTC 承压 → 数日",'
         '"claims":[{"asset":"BTC-USD","expect":"down","mechanism":"安全性折价","horizon":"days"}],'
-        '"rationale":{"event_type":"技术风险类"},"confidence":{"event_type":0.8}}'
+        '"rationale":{"category":"技术风险","event_type":"技术风险类"},'
+        '"confidence":{"category":0.9,"event_type":0.8}}'
     )
 
 
