@@ -164,6 +164,48 @@ def test_summarize_uses_ordinal_for_importance(agree_mod, store_mod, tmp_path):
     store.close()
 
 
+def test_summarize_filters_by_schema_version(agree_mod, store_mod, tmp_path):
+    """G2：α 只统计生效口径的任务，旧版本任务的记录不得参与一致率。"""
+    store = store_mod.Store(str(tmp_path / "ver.db"))
+    for task_id, version in (("T-20261224-000001", "1.0.0"), ("T-20261225-000001", "1.1.0")):
+        store.create_task(
+            {
+                "task_id": task_id,
+                "schema_id": "news_event_v1",
+                "schema_version": version,
+                "item": {
+                    "item_id": task_id,
+                    "source": "29.event_samples",
+                    "text": "x",
+                    "context": {},
+                },
+                "assignments": ["A", "B"],
+                "blind": True,
+                "status": "pending",
+                "created_at": "2026-12-24T00:00:00+08:00",
+            }
+        )
+        for annotator in ("A", "B"):
+            store.add_record(
+                {
+                    "record_id": f"R-{task_id}-{annotator}",
+                    "task_id": task_id,
+                    "annotator": annotator,
+                    "labels": {"event_type": "monetary_policy"},
+                    "confidence": 0.8,
+                    "elapsed_ms": 1000,
+                    "label_source": "human_double",
+                }
+            )
+
+    scoped = agree_mod.summarize(store, ["event_type"], schema_version="1.1.0")
+    assert scoped["n_records"] == 2
+    assert scoped["n_units"] == 1
+    assert scoped["per_label"]["event_type"] == pytest.approx(1.0)
+    assert agree_mod.summarize(store, ["event_type"])["n_records"] == 4
+    store.close()
+
+
 # ---------------------------------------------------------------- 从 records 汇总
 
 

@@ -12,10 +12,10 @@ from pathlib import Path
 CONTRACT = Path(__file__).resolve().parents[1] / "contracts" / "label_manifest.v1.json"
 
 
-def _schema(min_alpha=0.75, min_label=2, min_value=1, min_agree=0.85):
+def _schema(min_alpha=0.75, min_label=2, min_value=1, min_agree=0.85, version="1.0.0"):
     return {
         "schema_id": "news_event_v1",
-        "schema_version": "1.0.0",
+        "schema_version": version,
         "labels": [
             {
                 "name": "event_type",
@@ -35,13 +35,13 @@ def _schema(min_alpha=0.75, min_label=2, min_value=1, min_agree=0.85):
     }
 
 
-def _task(store, idx, hint="monetary_policy", split="train"):
+def _task(store, idx, hint="monetary_policy", split="train", version="1.0.0"):
     task_id = f"T-20261224-{idx:06d}"
     store.create_task(
         {
             "task_id": task_id,
             "schema_id": "news_event_v1",
-            "schema_version": "1.0.0",
+            "schema_version": version,
             "item": {
                 "item_id": f"e{idx}",
                 "source": "29.event_samples",
@@ -119,6 +119,38 @@ def test_arbitrated_overrides_disagreement(gate_mod, store_mod, tmp_path):
     assert len(gold) == 1
     assert gold[0]["label_source"] == "arbitrated"
     assert gold[0]["labels"]["event_type"] == "fiscal_policy"
+    store.close()
+
+
+# ---------------------------------------------------------------- 口径版本隔离（G2）
+
+
+def test_gold_excludes_other_schema_version(gate_mod, store_mod, tmp_path):
+    """G2：旧口径（1.0.0）记录不得混入 1.1.0 的 gold，且要给出可读原因。"""
+    store = store_mod.Store(str(tmp_path / "ver.db"))
+    old_id = _task(store, 1)
+    _record(store, old_id, "A")
+    new_id = _task(store, 2, version="1.1.0")
+    _record(store, new_id, "A")
+
+    gold, skipped = gate_mod.gold_records(store, schema_version="1.1.0")
+    assert [item["task_id"] for item in gold] == [new_id]
+    assert any("口径版本" in item["reason"] for item in skipped)
+    store.close()
+
+
+def test_evaluate_applies_schema_version_scope(gate_mod, store_mod, tmp_path):
+    """G2：门禁判定与 gold 组装必须同口径——旧版本记录既不进 gold 也不计 quota。"""
+    store = store_mod.Store(str(tmp_path / "ver2.db"))
+    for idx in range(1, 4):
+        _record(store, _task(store, idx), "A")
+    _record(store, _task(store, 9, version="1.1.0"), "A")
+
+    result = gate_mod.evaluate(store, _schema(min_label=2, min_value=1, version="1.1.0"))
+    assert result["gold_count"] == 1
+    quota = next(check for check in result["checks"] if check["name"] == "G-quota")
+    assert quota["pass"] is False
+    assert any("口径版本" in item["reason"] for item in result["skipped"])
     store.close()
 
 

@@ -6,7 +6,23 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
+
+# 任务必须与生效口径同版本，否则 /api/alpha 的口径隔离会把它过滤掉（G2）。
+_SCHEMA_ACTIVE = (
+    Path(__file__).resolve().parents[2]
+    / "64-模型训练体系"
+    / "registry"
+    / "label_schema_active.json"
+)
+
+
+def _active_version() -> str:
+    return json.loads(_SCHEMA_ACTIVE.read_text(encoding="utf-8"))["schema_version"]
+
 
 RATIONALE = {
     "event_type": "主体为财政部，工具为发债",
@@ -15,12 +31,12 @@ RATIONALE = {
 }
 
 
-def _make_task(store, task_id, text, assignments=("A", "B")):
+def _make_task(store, task_id, text, assignments=("A", "B"), version=None):
     store.create_task(
         {
             "task_id": task_id,
             "schema_id": "news_event_v1",
-            "schema_version": "1.0.0",
+            "schema_version": version or _active_version(),
             "item": {
                 "item_id": f"e-{task_id}",
                 "source": "29.event_samples",

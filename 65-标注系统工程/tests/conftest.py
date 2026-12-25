@@ -91,3 +91,8 @@ def sensitive_mod():
 @pytest.fixture(scope="session")
 def llm_labeler_mod():
     return load_module("db65_llm_labeler", "core/llm_labeler.py")
+
+
+@pytest.fixture(scope="session")
+def cli_mod():
+    return load_module("db65_annotate_cli", "scripts/annotate.py")

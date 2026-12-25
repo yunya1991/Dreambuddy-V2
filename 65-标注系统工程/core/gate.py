@@ -25,19 +25,38 @@ LONG_TAIL_ABS = 100
 LONG_TAIL_SHARE = 0.05
 
 
-def _group_records(store) -> dict[str, list[dict[str, Any]]]:
+def _group_records(store, schema_version: str | None = None) -> dict[str, list[dict[str, Any]]]:
     grouped: dict[str, list[dict[str, Any]]] = {}
-    for record in store.list_all_records():
+    for record in store.list_all_records(schema_version=schema_version):
         grouped.setdefault(record["task_id"], []).append(record)
     return grouped
 
 
-def gold_records(store) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """返回 (gold, skipped)。gold 每条含 task_id / labels / label_source / annotator。"""
+def gold_records(
+    store, schema_version: str | None = None
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """返回 (gold, skipped)。gold 每条含 task_id / labels / label_source / annotator。
+
+    schema_version 非空时只收该口径版本任务上的记录；旧版本记录记入 skipped，
+    原因写明「口径版本不匹配」，禁止静默混入 gold。
+    """
     gold: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
 
     for task_id, records in sorted(_group_records(store).items()):
+        if schema_version is not None:
+            task = store.get_task(task_id) or {}
+            if task.get("schema_version") != schema_version:
+                skipped.append(
+                    {
+                        "task_id": task_id,
+                        "reason": (
+                            f"口径版本不匹配（任务 {task.get('schema_version')} ≠ 生效 {schema_version}）"
+                        ),
+                    }
+                )
+                continue
+
         usable = [r for r in records if r["label_source"] in GOLD_SOURCES]
         if not usable:
             skipped.append(
@@ -232,7 +251,7 @@ def evaluate(
     store, schema: dict[str, Any], alpha_summary: dict[str, Any] | None = None
 ) -> dict[str, Any]:
     """执行四条门禁，返回 {pass, checks, gold_count, skipped, alpha, degraded}。"""
-    gold, skipped = gold_records(store)
+    gold, skipped = gold_records(store, schema_version=schema.get("schema_version"))
     checks = [
         _check_alpha(schema, alpha_summary),
         _check_agree(store, schema, gold),

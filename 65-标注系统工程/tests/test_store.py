@@ -97,6 +97,49 @@ def test_list_tasks_filters_by_annotator_and_status(store_mod, tmp_path):
     store.close()
 
 
+# ---------------------------------------------------------------- 口径版本隔离
+
+
+def _sample_record(task_id, annotator="A"):
+    return {
+        "record_id": f"R-{task_id}-{annotator}",
+        "task_id": task_id,
+        "annotator": annotator,
+        "labels": {"event_type": "monetary_policy"},
+        "rationale": {"event_type": "主体与工具的域归属"},
+        "confidence": 0.8,
+        "elapsed_ms": 1000,
+        "label_source": "human_single",
+    }
+
+
+def test_count_tasks_filters_by_schema_version(store_mod, tmp_path):
+    """G1：gen 的幂等判据必须按 schema_version 计数，不能"库里有任务就拒写"。"""
+    store = _new(store_mod, tmp_path)
+    store.create_task(_sample_task())
+    store.create_task(_sample_task(task_id="T-20261225-000001", schema_version="1.1.0"))
+
+    assert store.count_tasks(schema_id="news_event_v1") == 2
+    assert store.count_tasks(schema_id="news_event_v1", schema_version="1.0.0") == 1
+    assert store.count_tasks(schema_id="news_event_v1", schema_version="1.1.0") == 1
+    assert store.count_tasks(schema_id="news_event_v1", schema_version="9.9.9") == 0
+    store.close()
+
+
+def test_list_all_records_filters_by_schema_version(store_mod, tmp_path):
+    """G2：导出/α 只认生效口径的记录，旧版本任务上的记录必须隔离。"""
+    store = _new(store_mod, tmp_path)
+    old_id = store.create_task(_sample_task())
+    new_id = store.create_task(_sample_task(task_id="T-20261225-000001", schema_version="1.1.0"))
+    store.add_record(_sample_record(old_id))
+    store.add_record(_sample_record(new_id))
+
+    scoped = store.list_all_records(schema_version="1.1.0")
+    assert [r["task_id"] for r in scoped] == [new_id]
+    assert len(store.list_all_records()) == 2
+    store.close()
+
+
 # ---------------------------------------------------------------- 状态机
 
 

@@ -32,6 +32,15 @@ aside .head{padding:10px 14px;border-bottom:1px solid var(--line);font-size:12px
 .item .m{color:var(--dim);font-size:11px;margin-top:4px}
 section{padding:20px 24px;overflow:auto}
 .card{max-width:880px}
+.report{max-width:960px}
+.report h2{margin:0 0 8px}
+.report h3{margin-top:24px}
+.report-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));border-block:1px solid var(--line);margin:16px 0}
+.report-metrics div{padding:12px;border-inline-start:2px solid var(--line)}
+.report-metrics dt{color:var(--dim)}
+.report-metrics dd{margin:0;font-size:24px;font-variant-numeric:tabular-nums}
+main.dashboard{grid-template-columns:1fr}
+main.dashboard aside{display:none}
 .quote{background:#12151b;border:1px solid var(--line);border-left:3px solid var(--acc);border-radius:8px;padding:16px 18px;font-size:16px;line-height:1.7;margin-bottom:8px}
 .meta{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
 .chip{font-size:11px;padding:3px 9px;border-radius:10px;background:#1c2029;color:var(--dim);border:1px solid var(--line)}
@@ -90,6 +99,7 @@ td.num{font-variant-numeric:tabular-nums}
     <div class="tab on" data-tab="annotate">标注</div>
     <div class="tab" data-tab="alpha">一致性</div>
     <div class="tab" data-tab="arb">仲裁</div>
+    <button class="tab" type="button" data-tab="dashboard">进度看板</button>
   </div>
   <span class="badge" id="schemaBadge">加载中…</span>
   <span class="spacer"></span>
@@ -138,6 +148,29 @@ const state = {
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const who = () => $("#annotator").value;
+let viewRevision = 0;
+let taskRevision = 0;
+let submitting = false;
+
+const schemaMatches = (task) => task.schema_id === state.schema.schema_id &&
+  task.schema_version === state.schema.schema_version;
+const draftKey = (task, annotator = who()) =>
+  "db65-draft:" + JSON.stringify([task.schema_id, task.schema_version, task.task_id, annotator]);
+
+function editDraft(action) {
+  try { return action(); }
+  catch (e) { toast("本机草稿存储不可用，请勿刷新未提交的内容", "err"); }
+}
+
+function saveDraft() {
+  const task = state.current;
+  const confidence = $("#conf");
+  if (state.tab !== "annotate" || !task || !schemaMatches(task) || task.my_labels_done || !confidence) return;
+  editDraft(() => localStorage.setItem(draftKey(task), JSON.stringify({
+    labels: state.labels, rationale: state.rationale,
+    confidence: Number(confidence.value), suggestUsed: state.suggestUsed,
+  })));
+}
 
 function toast(msg, kind = "ok") {
   const el = $("#toast");
@@ -147,10 +180,15 @@ function toast(msg, kind = "ok") {
 
 /* N4 鉴权：token 存 localStorage，仅服务端声明 auth_required 时提示填写 */
 const AUTH_KEYS = { annotator: "db65-token", arbiter: "db65-arb-token" };
+function storedToken(key) {
+  try { return localStorage.getItem(key) || ""; }
+  catch (e) { return ""; }
+}
+
 function authHeaders() {
   const headers = {};
-  const tok = localStorage.getItem(AUTH_KEYS.annotator) || "";
-  const arb = localStorage.getItem(AUTH_KEYS.arbiter) || "";
+  const tok = $("#tokIn")?.value.trim() ?? storedToken(AUTH_KEYS.annotator);
+  const arb = $("#arbTokIn")?.value.trim() ?? storedToken(AUTH_KEYS.arbiter);
   if (tok) headers["X-Annotator-Token"] = tok;
   if (arb) headers["X-Arbiter-Token"] = arb;
   return headers;
@@ -171,16 +209,23 @@ function showAuthBar() {
   bar.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:99;display:flex;gap:8px;" +
     "background:#1b1e24;border:1px solid #333a44;border-radius:8px;padding:8px 10px;font-size:12px";
   bar.innerHTML =
-    '<input id="tokIn" placeholder="标注 token" style="width:110px;background:#11141a;' +
+    '<input id="tokIn" type="password" placeholder="标注 token" style="width:110px;background:#11141a;' +
     'border:1px solid #333a44;border-radius:5px;color:#dfe3e8;padding:4px 6px">' +
-    '<input id="arbTokIn" placeholder="仲裁 token" style="width:110px;background:#11141a;' +
+    '<input id="arbTokIn" type="password" placeholder="仲裁 token" style="width:110px;background:#11141a;' +
     'border:1px solid #333a44;border-radius:5px;color:#dfe3e8;padding:4px 6px">';
   document.body.appendChild(bar);
   const tok = $("#tokIn"); const arb = $("#arbTokIn");
-  tok.value = localStorage.getItem(AUTH_KEYS.annotator) || "";
-  arb.value = localStorage.getItem(AUTH_KEYS.arbiter) || "";
-  tok.oninput = () => { localStorage.setItem(AUTH_KEYS.annotator, tok.value.trim()); };
-  arb.oninput = () => { localStorage.setItem(AUTH_KEYS.arbiter, arb.value.trim()); };
+  tok.value = storedToken(AUTH_KEYS.annotator);
+  arb.value = storedToken(AUTH_KEYS.arbiter);
+  const persist = (key, value) => {
+    try { localStorage.setItem(key, value.trim()); }
+    catch (e) { /* 当前页面仍可使用输入的凭证。 */ }
+  };
+  tok.oninput = () => persist(AUTH_KEYS.annotator, tok.value);
+  arb.oninput = () => {
+    persist(AUTH_KEYS.arbiter, arb.value);
+    if (state.tab === "arb") refresh();
+  };
 }
 
 /* ---------------------------------------------------------------- 启动 */
@@ -188,6 +233,7 @@ function showAuthBar() {
 async function boot() {
   try {
     const health = await api("/api/health");
+    state.arbiterReadAvailable = !health.auth_required || health.arbiter_read_auth === true;
     $("#schemaBadge").textContent = `${health.schema_id} v${health.schema_version}`;
     if (health.auth_required) showAuthBar();
     state.schema = await api("/api/schema");
@@ -210,8 +256,17 @@ function bindTabs() {
 }
 
 async function refresh() {
+  ++viewRevision;
+  ++taskRevision;
+  state.disagreements = [];
+  state.arb = null;
+  $("#sideList").replaceChildren();
+  $("#sideCount").textContent = "";
+  $("#pane").replaceChildren();
+  $("main").classList.toggle("dashboard", state.tab === "dashboard");
   if (state.tab === "annotate") return refreshAnnotate();
   if (state.tab === "alpha") return refreshAlpha();
+  if (state.tab === "dashboard") return refreshDashboard();
   return refreshArb();
 }
 
@@ -228,24 +283,29 @@ async function refreshProgress() {
 const PAGE_SIZE = 100;
 
 async function refreshAnnotate() {
+  const revision = viewRevision;
   $("#sideTitle").textContent = "待标任务";
   $("#footNote").style.display = "";
   const data = await api(`/api/tasks?annotator=${encodeURIComponent(who())}&limit=${PAGE_SIZE}&offset=0`);
+  if (revision !== viewRevision || state.tab !== "annotate") return;
   state.tasks = data.tasks;
   state.taskOffset = 0;
   state.hasMore = !!data.has_more;
   $("#sideCount").textContent = `${data.remaining} 题`;
   renderTaskList();
+  renderAnnotatePane();
   await refreshProgress();
 }
 
 /* G7 分页：1,500 条任务不能只给前 100 条，点「加载更多」按 offset 追加 */
 async function loadMoreTasks() {
+  const revision = viewRevision;
   const box = $("#sideList");
   const more = $("#loadMore");
   if (more) more.textContent = "加载中…";
   const next = state.taskOffset + PAGE_SIZE;
   const data = await api(`/api/tasks?annotator=${encodeURIComponent(who())}&limit=${PAGE_SIZE}&offset=${next}`);
+  if (revision !== viewRevision || state.tab !== "annotate") return;
   state.tasks = state.tasks.concat(data.tasks);
   state.taskOffset = next;
   state.hasMore = !!data.has_more;
@@ -265,7 +325,7 @@ function renderTaskList() {
     const n = (t.item.context?.asset_classes || []).length;
     return `<div class="item${on}" data-id="${esc(t.task_id)}">
       <div class="t">${esc(t.item.text)}</div>
-      <div class="m">${esc(t.item.context?.event_type_hint || "unknown")} · ${esc((t.item.context?.as_of || "").slice(0, 10))} · ${n} 类资产</div></div>`;
+      <div class="m">${esc(t.item.context?.event_type_hint || "unknown")} · ${esc((t.item.context?.as_of || "").slice(0, 10))} · ${n} 类资产${schemaMatches(t) ? "" : ` · 版本待处理 ${esc(t.schema_version)}`}</div></div>`;
   }).join("") + (state.hasMore
     ? `<div class="item more" id="loadMore">加载更多（已显示 ${state.tasks.length} 条）</div>`
     : "");
@@ -275,9 +335,20 @@ function renderTaskList() {
 }
 
 async function openTask(taskId) {
+  const revision = ++taskRevision;
+  const annotator = who();
   try {
-    state.current = await api(`/api/tasks/${taskId}?annotator=${encodeURIComponent(who())}`);
-    state.labels = {}; state.rationale = {}; state.suggestUsed = []; state.startedAt = Date.now();
+    const task = await api(`/api/tasks/${taskId}?annotator=${encodeURIComponent(annotator)}`);
+    if (revision !== taskRevision || state.tab !== "annotate") return;
+    state.current = task;
+    const draft = schemaMatches(task) && !task.my_labels_done
+      ? editDraft(() => JSON.parse(localStorage.getItem(draftKey(task, annotator))))
+      : null;
+    state.labels = draft?.labels || {};
+    state.rationale = draft?.rationale || {};
+    state.suggestUsed = draft?.suggestUsed || [];
+    state.confidence = draft?.confidence ?? 0.8;
+    state.startedAt = Date.now();
     renderAnnotatePane(); renderTaskList();
   } catch (e) { toast("打开任务失败：" + e.message, "err"); }
 }
@@ -300,6 +371,7 @@ function bindWhyTextareas(bucket) {
     el.value = bucket[el.dataset.why] || "";
     el.oninput = () => {
       bucket[el.dataset.why] = el.value.slice(0, 120);
+      if (bucket === state.rationale) saveDraft();
       updateWarnFor();
     };
   });
@@ -312,6 +384,11 @@ function renderAnnotatePane() {
     return;
   }
   const ctx = t.item.context || {};
+  if (!schemaMatches(t)) {
+    $("#pane").innerHTML = `<div class="card"><div class="quote">${esc(t.item.text)}</div>
+      <div class="deg">任务契约 ${esc(t.schema_id)}@${esc(t.schema_version)}，当前契约 ${esc(state.schema.schema_id)}@${esc(state.schema.schema_version)}。版本不一致，暂不可标注。</div></div>`;
+    return;
+  }
   const chips = [
     `<span class="chip">${esc(ctx.event_type_hint || "unknown")}</span>`,
     ctx.sub_type ? `<span class="chip">${esc(ctx.sub_type)}</span>` : "",
@@ -349,8 +426,17 @@ function renderAnnotatePane() {
   document.querySelectorAll(".sugbtn").forEach((el) => (el.onclick = () => {
     pick(el.dataset.sug, el.dataset.value);
     if (!state.suggestUsed.includes(el.dataset.sug)) state.suggestUsed.push(el.dataset.sug);
+    saveDraft();
   }));
-  $("#conf").oninput = (e) => ($("#confVal").textContent = Number(e.target.value).toFixed(2));
+  $("#conf").value = state.confidence ?? 0.8;
+  $("#confVal").textContent = Number($("#conf").value).toFixed(2);
+  $("#conf").oninput = (e) => {
+    state.confidence = Number(e.target.value);
+    $("#confVal").textContent = state.confidence.toFixed(2);
+    saveDraft();
+  };
+  document.querySelectorAll(".opt").forEach((el) =>
+    el.classList.toggle("on", state.labels[el.dataset.name] === el.dataset.value));
   $("#submitBtn").onclick = submitRecord;
   $("#skipBtn").onclick = skipTask;
   bindWhyTextareas(state.rationale);
@@ -363,6 +449,7 @@ function pick(name, value, bucket = state.labels) {
     el.classList.toggle("on", el.dataset.value === value);
   });
   if (bucket === state.labels || bucket === state.arbLabels) updateWarnFor();
+  if (bucket === state.labels) saveDraft();
 }
 
 function updateWarn(bucket, rationale, warnSel, btnSel) {
@@ -384,8 +471,13 @@ function updateWarnFor() {
 }
 
 async function submitRecord() {
-  const t = state.current; if (!t) return;
-  $("#submitBtn").disabled = true;
+  const t = state.current;
+  const button = $("#submitBtn");
+  if (!t || !schemaMatches(t) || submitting || !button || button.disabled) return;
+  const key = draftKey(t);
+  const revision = taskRevision;
+  submitting = true;
+  button.disabled = true;
   try {
     const res = await api(`/api/tasks/${t.task_id}/records`, {
       method: "POST",
@@ -397,15 +489,20 @@ async function submitRecord() {
         label_source: "human_double",
       }),
     });
+    editDraft(() => localStorage.removeItem(key));
     toast(res.task_status === "labeled" ? "已提交，双标完成" : "已提交，等待另一人标注", "ok");
+    if (revision !== taskRevision) return;
     state.current = null;
     await refreshAnnotate();
     nextTask();
-  } catch (e) { toast("提交失败：" + e.message, "err"); $("#submitBtn").disabled = false; }
+  } catch (e) {
+    toast("提交失败：" + e.message, "err");
+    if (revision === taskRevision) updateWarnFor();
+  } finally { submitting = false; }
 }
 
 async function skipTask() {
-  const t = state.current; if (!t) return;
+  const t = state.current; if (!t || !schemaMatches(t)) return;
   const reason = prompt("跳过原因（会写入审计日志）：", "原文信息不足，无法判定");
   if (!reason) return;
   try {
@@ -425,13 +522,76 @@ function nextTask() {
 /* ---------------------------------------------------------------- 一致性 Tab */
 
 async function refreshAlpha() {
+  const revision = viewRevision;
   $("#sideTitle").textContent = "标签";
   $("#footNote").style.display = "";
-  state.alpha = await api("/api/alpha");
-  state.profiles = (await api("/api/annotator-profiles")).items;
-  renderAlphaSide();
-  renderAlphaPane();
-  $("#pane").innerHTML += renderProfileBlock();
+  try {
+    const [alpha, profiles, quality] = await Promise.all([
+      api("/api/alpha"), api("/api/annotator-profiles"), api("/api/quality"),
+    ]);
+    if (revision !== viewRevision) return;
+    state.alpha = alpha;
+    state.profiles = profiles.items;
+    renderAlphaSide();
+    renderAlphaPane();
+    $("#pane").insertAdjacentHTML("beforeend", renderProfileBlock() + renderQuality(quality));
+  } catch (e) {
+    if (revision === viewRevision) $("#pane").textContent = `无法读取一致性：${e.message}`;
+  }
+}
+
+const elapsedText = (ms) => ms == null ? "暂无数据" : `${(ms / 1000).toFixed(1)} 秒`;
+const taskStates = {pending:"待标", assigned:"标注中", labeled:"已标", arbitrated:"已仲裁",
+                    exported:"已导出", skipped:"已跳过", blocked:"已阻塞"};
+
+async function refreshDashboard() {
+  const revision = viewRevision;
+  $("#footNote").style.display = "none";
+  $("#pane").textContent = "正在读取批次进度…";
+  try {
+    const d = await api("/api/dashboard");
+    if (revision !== viewRevision) return;
+    const metrics = [["任务总数", d.tasks], ["已完成标注次数", `${d.completed_assignments} / ${d.assignments}`],
+      ["待办标注次数", d.pending_assignments], ["双标完成", d.double_done], ["待仲裁", d.pending_arbitration],
+      ["单条耗时中位数", elapsedText(d.median_elapsed_ms)]];
+    const versions = Object.entries(d.by_schema_version).map(([key, value]) => `${key}：${value} 题`);
+    const groups = Object.entries(d.by_status).map(([key, value]) =>
+      `<span class="chip">${esc(taskStates[key] || key)} ${esc(value)} 题</span>`).join("");
+    const rows = d.annotators.map((row) => `<tr><td>${esc(row.annotator)}</td><td>${row.total}</td>
+      <td>${row.done}</td><td>${row.pending}</td></tr>`).join("");
+    $("#pane").innerHTML = `<div class="report"><h2>进度看板</h2>
+      <p>当前契约 ${esc(state.schema.schema_version)} · 任务版本 ${esc(versions.join(" / ") || "暂无任务")}</p>
+      <dl class="report-metrics">${metrics.map(([name, value]) =>
+        `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>
+      <h3>任务状态</h3><div class="meta">${groups || "暂无任务"}</div>
+      <h3>标注员进度</h3><table><thead><tr><th>标注员</th><th>应标</th><th>已标</th><th>待办</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="4">暂无指派</td></tr>'}</tbody></table>
+      <p class="note">同一任务可对应多次人工标注。已跳过或阻塞的任务不计入待办标注次数。</p></div>`;
+  } catch (e) {
+    if (revision === viewRevision) $("#pane").textContent = `无法读取进度看板：${e.message}`;
+  }
+}
+
+function renderQuality(quality) {
+  const quota = quality.checks.find((row) => row.name === "G-quota");
+  const status = (row) => !row.applicable ? "不适用" :
+    !quality.has_records && row.name === "G-leak" ? "暂无数据" : row.pass ? "通过" : "未通过";
+  const threshold = (row) => row.name === "G-quota"
+    ? `每标签 ≥ ${row.threshold.per_label}；每取值 ≥ ${row.threshold.per_value}`
+    : row.threshold;
+  const rows = quality.checks.map((row) => `<tr><td>${esc(row.name)}</td><td>${esc(status(row))}</td>
+    <td>${esc(threshold(row))}</td><td>${esc(row.detail)}</td></tr>`).join("");
+  const quotaRows = state.schema.labels.map((label) => {
+    const perValue = quota.value.per_value[label.name] || {};
+    return `<tr><td>${esc(label.name)}</td><td>${quota.value.per_label[label.name] ?? 0}</td>
+      <td>${label.values.map((value) => `${esc(value)}：${perValue[value] ?? 0}`).join(" · ")}</td></tr>`;
+  }).join("");
+  return `<div class="report"><h3>导出质量门禁</h3><p>金标候选 ${quality.gold_count} 条 ·
+    ${quality.pass ? "通过" : "未通过"} · 人工标注耗时中位数 ${elapsedText(quality.median_elapsed_ms)}</p>
+    <table><thead><tr><th>门禁</th><th>结果</th><th>阈值</th><th>当前值与原因</th></tr></thead>
+    <tbody>${rows}</tbody></table>
+    <h3>标签配额</h3><table><thead><tr><th>标签</th><th>候选样本数</th><th>各取值样本数</th></tr></thead>
+    <tbody>${quotaRows}</tbody></table><p class="note">只读预览。正式导出由 CLI 对当时的数据重新判定。</p></div>`;
 }
 
 /* N6 标注员偏离画像：与同题多数票不一致的比例，用于发现系统性偏离 */
@@ -516,9 +676,23 @@ function renderAlphaPane() {
 /* ---------------------------------------------------------------- 仲裁 Tab */
 
 async function refreshArb() {
+  const revision = viewRevision;
   $("#sideTitle").textContent = "分歧题";
   $("#footNote").style.display = "";
-  const data = await api("/api/disagreements");
+  if (!state.arbiterReadAvailable) {
+    $("#pane").textContent = "当前服务未启用仲裁读取保护。请联系管理员更新服务后再使用仲裁。";
+    return;
+  }
+  let data;
+  try {
+    data = await api(`/api/disagreements?arbiter=${encodeURIComponent(who())}`);
+  } catch (e) {
+    if (revision === viewRevision) {
+      $("#pane").innerHTML = `<div class="deg">无法读取仲裁队列：${esc(e.message)}。请检查当前身份和仲裁凭证。</div>`;
+    }
+    return;
+  }
+  if (revision !== viewRevision || state.tab !== "arb") return;
   state.disagreements = data.items;
   $("#sideCount").textContent = `${data.count} 题`;
   renderArbSide();
@@ -531,7 +705,7 @@ async function refreshArb() {
 function renderArbSide() {
   const box = $("#sideList");
   if (!state.disagreements.length) {
-    box.innerHTML = `<div class="empty"><b>没有待仲裁的分歧</b>双标结果目前完全一致</div>`;
+    box.innerHTML = `<div class="empty"><b>没有待仲裁的分歧</b>可能尚无可比较的双标结果</div>`;
     return;
   }
   box.innerHTML = state.disagreements.map((d) => {
@@ -607,6 +781,7 @@ function renderArbPane() {
 
 async function submitArb() {
   const d = state.arb; if (!d) return;
+  const revision = viewRevision;
   const reason = ($("#arbReason")?.value || "").trim();
   if (reason.length < 2) { toast("请填写仲裁理由", "err"); return; }
   $("#arbSubmit").disabled = true;
@@ -622,18 +797,17 @@ async function submitArb() {
       }),
     });
     toast(res.conflict_of_interest ? "已仲裁（记录利益冲突）" : "已仲裁", "ok");
-    state.arb = null;
-    await refreshArb();
+    if (revision === viewRevision) await refresh();
   } catch (e) {
     toast("仲裁失败：" + e.message, "err");
-    $("#arbSubmit").disabled = false;
+    if (revision === viewRevision && $("#arbSubmit")) $("#arbSubmit").disabled = false;
   }
 }
 
 /* ---------------------------------------------------------------- 键盘 */
 
 document.addEventListener("keydown", (e) => {
-  if (state.tab !== "annotate" || !state.current) return;
+  if (state.tab !== "annotate" || !state.current || !schemaMatches(state.current) || !$("#submitBtn")) return;
   if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
   const k = e.key.toLowerCase();
   if (e.key === "Enter") return submitRecord();

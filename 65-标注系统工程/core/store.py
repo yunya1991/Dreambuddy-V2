@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing, nullcontext
 from datetime import datetime, timezone
+from pathlib import Path
+from threading import Lock
 from typing import Any
 
 SCHEMA_SQL = """
@@ -51,6 +54,8 @@ CREATE TABLE IF NOT EXISTS records (
     created_at   TEXT NOT NULL,
     FOREIGN KEY (task_id) REFERENCES tasks(task_id)
 );
+
+CREATE INDEX IF NOT EXISTS records_task_annotator ON records (task_id, annotator);
 
 CREATE TABLE IF NOT EXISTS agreements (
     task_id     TEXT PRIMARY KEY,
@@ -115,12 +120,18 @@ class InvalidTransition(Exception):
     """非法状态跃迁。"""
 
 
+class SubmissionConflict(Exception):
+    """任务或标注员当前不可提交。"""
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
 class Store:
     def __init__(self, db_path: str):
+        self._db_path = db_path
+        self._submission_lock = Lock()
         self._conn = sqlite3.connect(db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
@@ -166,11 +177,17 @@ class Store:
     # ------------------------------------------------------------ 审计
 
     def audit(self, actor: str, action: str, payload: dict[str, Any] | None = None) -> None:
-        self._conn.execute(
+        self._insert_audit(self._conn, actor, action, payload)
+        self._conn.commit()
+
+    @staticmethod
+    def _insert_audit(
+        conn: sqlite3.Connection, actor: str, action: str, payload: dict[str, Any] | None
+    ) -> None:
+        conn.execute(
             "INSERT INTO audit_log (ts, actor, action, payload_json) VALUES (?, ?, ?, ?)",
             (_now(), actor, action, json.dumps(payload or {}, ensure_ascii=False)),
         )
-        self._conn.commit()
 
     def list_audit(self, limit: int = 200) -> list[dict[str, Any]]:
         rows = self._conn.execute(
@@ -219,8 +236,10 @@ class Store:
 
     def get_task(self, task_id: str) -> dict[str, Any] | None:
         row = self._conn.execute("SELECT * FROM tasks WHERE task_id = ?", (task_id,)).fetchone()
-        if row is None:
-            return None
+        return None if row is None else self._row_to_task(row)
+
+    @staticmethod
+    def _row_to_task(row: sqlite3.Row) -> dict[str, Any]:
         return {
             "task_id": row["task_id"],
             "schema_id": row["schema_id"],
@@ -238,10 +257,17 @@ class Store:
         status: str | None = None,
         annotator: str | None = None,
         limit: int = 200,
+        *,
+        include_personal_completion: bool = False,
     ) -> list[dict[str, Any]]:
-        sql = "SELECT t.* FROM tasks t"
         clauses: list[str] = []
         params: list[Any] = []
+        sql = "SELECT t.*"
+        if include_personal_completion:
+            sql += """, EXISTS (SELECT 1 FROM records r
+                                 WHERE r.task_id = t.task_id AND r.annotator = ?) AS my_labels_done"""
+            params.append(annotator)
+        sql += " FROM tasks t"
         if annotator:
             sql += " JOIN assignments a ON a.task_id = t.task_id"
             clauses.append("a.annotator = ?")
@@ -254,7 +280,26 @@ class Store:
         sql += " ORDER BY t.created_at ASC, t.task_id ASC LIMIT ?"
         params.append(limit)
         rows = self._conn.execute(sql, params).fetchall()
-        return [self.get_task(row["task_id"]) for row in rows]
+        tasks = [self._row_to_task(row) for row in rows]
+        if include_personal_completion:
+            for task, row in zip(tasks, rows, strict=True):
+                task["my_labels_done"] = bool(row["my_labels_done"])
+        return tasks
+
+    def count_tasks(self, schema_id: str | None = None, schema_version: str | None = None) -> int:
+        """按口径统计任务数，供 gen 的版本级幂等判据使用（不按 limit 截断）。"""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if schema_id:
+            clauses.append("schema_id = ?")
+            params.append(schema_id)
+        if schema_version:
+            clauses.append("schema_version = ?")
+            params.append(schema_version)
+        sql = "SELECT COUNT(*) AS c FROM tasks"
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        return int(self._conn.execute(sql, params).fetchone()["c"])
 
     def update_status(self, task_id: str, new_status: str, actor: str = "system") -> None:
         row = self._conn.execute(
@@ -262,12 +307,18 @@ class Store:
         ).fetchone()
         if row is None:
             raise KeyError(f"任务不存在: {task_id}")
-        current = row["status"]
+        self._transition(self._conn, task_id, row["status"], new_status, actor)
+        self._conn.commit()
+
+    def _transition(
+        self, conn: sqlite3.Connection, task_id: str, current: str, new_status: str, actor: str
+    ) -> None:
         if new_status not in ALLOWED_TRANSITIONS.get(current, set()):
             raise InvalidTransition(f"{current} → {new_status} 不被允许（task={task_id}）")
-        self._conn.execute("UPDATE tasks SET status = ? WHERE task_id = ?", (new_status, task_id))
-        self._conn.commit()
-        self.audit(actor, "update_status", {"task_id": task_id, "from": current, "to": new_status})
+        conn.execute("UPDATE tasks SET status = ? WHERE task_id = ?", (new_status, task_id))
+        self._insert_audit(
+            conn, actor, "update_status", {"task_id": task_id, "from": current, "to": new_status}
+        )
 
     def assign(self, task_id: str, annotator: str, blind: bool = True) -> None:
         task = self.get_task(task_id)
@@ -284,8 +335,75 @@ class Store:
 
     # ------------------------------------------------------------ 标注结果
 
+    def submit_record(
+        self, day: str, record: dict[str, Any], *, expected_schema: tuple[str, str]
+    ) -> dict[str, Any]:
+        task_id, annotator = record["task_id"], record["annotator"]
+        # A separate connection keeps unrelated requests from committing this transaction.
+        with self._submission_lock:
+            db = (
+                nullcontext(self._conn)
+                if self._db_path == ":memory:"
+                else closing(sqlite3.connect(self._db_path))
+            )
+            with db as conn, conn:
+                conn.execute("PRAGMA foreign_keys=ON")
+                conn.execute("BEGIN IMMEDIATE")
+                task = conn.execute(
+                    "SELECT status, schema_id, schema_version FROM tasks WHERE task_id = ?",
+                    (task_id,),
+                ).fetchone()
+                if task is None:
+                    raise KeyError(task_id)
+                if (task[1], task[2]) != expected_schema:
+                    raise SubmissionConflict(
+                        f"任务契约 {task[1]}@{task[2]} 与当前 "
+                        f"{expected_schema[0]}@{expected_schema[1]} 不一致，请联系管理员"
+                    )
+                done = {
+                    row[0]
+                    for row in conn.execute(
+                        "SELECT annotator FROM records WHERE task_id = ?", (task_id,)
+                    )
+                }
+                if annotator in done:
+                    raise SubmissionConflict("你已提交该任务，请刷新待标列表")
+                current = task[0]
+                if current not in {"pending", "assigned"}:
+                    raise SubmissionConflict(f"当前状态 {current} 不可提交")
+                assigned = {
+                    row[0]
+                    for row in conn.execute(
+                        "SELECT annotator FROM assignments WHERE task_id = ?", (task_id,)
+                    )
+                }
+                record_id = self._next_record_id(conn, day)
+                self._insert_record(conn, {**record, "record_id": record_id})
+                self._insert_audit(conn, annotator, "add_record", {"record_id": record_id})
+                done.add(annotator)
+                transitions = []
+                if current == "pending":
+                    transitions.append("assigned")
+                if assigned <= done:
+                    transitions.append("labeled")
+                for status in transitions:
+                    self._transition(conn, task_id, current, status, annotator)
+                    current = status
+                return {
+                    "record_id": record_id,
+                    "task_status": current,
+                    "done_annotators": sorted(done),
+                }
+
     def add_record(self, record: dict[str, Any]) -> str:
-        self._conn.execute(
+        self._insert_record(self._conn, record)
+        self._conn.commit()
+        self.audit(record["annotator"], "add_record", {"record_id": record["record_id"]})
+        return record["record_id"]
+
+    @staticmethod
+    def _insert_record(conn: sqlite3.Connection, record: dict[str, Any]) -> None:
+        conn.execute(
             """INSERT INTO records
                (record_id, task_id, annotator, labels_json, confidence, elapsed_ms,
                 label_source, arbiter, reason, rationale_json, provenance_json, created_at)
@@ -305,9 +423,6 @@ class Store:
                 record.get("created_at", _now()),
             ),
         )
-        self._conn.commit()
-        self.audit(record["annotator"], "add_record", {"record_id": record["record_id"]})
-        return record["record_id"]
 
     def list_records(self, task_id: str) -> list[dict[str, Any]]:
         rows = self._conn.execute(
@@ -361,19 +476,59 @@ class Store:
 
     # ------------------------------------------------------------ 会话
 
-    def list_all_records(self) -> list[dict[str, Any]]:
-        """全量记录，供 α 计算与分歧扫描使用（按 task 归组在调用侧完成）。"""
-        rows = self._conn.execute(
-            "SELECT * FROM records ORDER BY task_id ASC, created_at ASC"
-        ).fetchall()
+    def reporting_snapshot(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        def read(conn):
+            tasks = [self._row_to_task(row) for row in conn.execute("SELECT * FROM tasks")]
+            by_id = {task["task_id"]: task for task in tasks}
+            for task in tasks:
+                task["assignments"] = []
+            for task_id, annotator in conn.execute("SELECT task_id, annotator FROM assignments"):
+                by_id[task_id]["assignments"].append(annotator)
+            records = [
+                self._row_to_record(row)
+                for row in conn.execute(
+                    "SELECT * FROM records ORDER BY task_id, created_at, record_id"
+                )
+            ]
+            return tasks, records
+
+        if self._db_path == ":memory:":
+            with self._submission_lock:
+                return read(self._conn)
+        uri = Path(self._db_path).resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as conn, conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("BEGIN")
+            return read(conn)
+
+    def list_all_records(self, schema_version: str | None = None) -> list[dict[str, Any]]:
+        """全量记录，供 α 计算与分歧扫描使用（按 task 归组在调用侧完成）。
+
+        schema_version 非空时只返回该口径版本任务上的记录——训练数据按口径隔离，
+        旧版本记录不得参与 α 与导出。
+        """
+        if schema_version is None:
+            rows = self._conn.execute(
+                "SELECT * FROM records ORDER BY task_id, created_at, record_id"
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT r.* FROM records r JOIN tasks t ON t.task_id = r.task_id"
+                " WHERE t.schema_version = ? ORDER BY r.task_id, r.created_at, r.record_id",
+                (schema_version,),
+            ).fetchall()
         return [self._row_to_record(row) for row in rows]
 
     def next_record_id(self, day: str) -> str:
         """按当日累计数生成 R-YYYYMMDD-NNNNNN，保证同日唯一。"""
-        row = self._conn.execute(
+        return self._next_record_id(self._conn, day)
+
+    @staticmethod
+    def _next_record_id(conn: sqlite3.Connection, day: str) -> str:
+        row = conn.execute(
             "SELECT COUNT(*) AS c FROM records WHERE record_id LIKE ?", (f"R-{day}-%",)
         ).fetchone()
-        return f"R-{day}-{int(row['c']) + 1:06d}"
+        return f"R-{day}-{int(row[0]) + 1:06d}"
 
     def stats_for_annotator(self, annotator: str) -> dict[str, Any]:
         total = self._conn.execute(

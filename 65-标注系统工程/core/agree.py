@@ -152,9 +152,9 @@ def cohen_kappa(pairs: list[tuple[Any, Any]]) -> float | None:
     return (p_observed - p_expected) / (1 - p_expected)
 
 
-def records_by_task(store) -> dict[str, list[dict[str, Any]]]:
+def records_by_task(store, schema_version: str | None = None) -> dict[str, list[dict[str, Any]]]:
     grouped: dict[str, list[dict[str, Any]]] = {}
-    for record in store.list_all_records():
+    for record in store.list_all_records(schema_version=schema_version):
         grouped.setdefault(record["task_id"], []).append(record)
     return grouped
 
@@ -163,6 +163,7 @@ def summarize(
     store,
     label_names: Iterable[str],
     metric_by_label: dict[str, str] | None = None,
+    schema_version: str | None = None,
 ) -> dict[str, Any]:
     """按标签分别计算 α，并给出可算标签的整体均值。
 
@@ -172,10 +173,12 @@ def summarize(
     metric_by_label: 标签 → nominal/ordinal，缺省 nominal。由调用方从 64 契约传入，
     本模块不自行猜测口径。
 
+    schema_version: 非空时只用该口径版本任务上的记录（跨版本不混算）。
+
     κ 只在"全部多标注 task 都恰好 2 条记录且标注员组合唯一"时可算，否则整体 None。
     """
     metrics = dict(metric_by_label or {})
-    grouped = records_by_task(store)
+    grouped = records_by_task(store, schema_version=schema_version)
     labels = list(label_names)
 
     units: dict[str, dict[str, list[Any]]] = {label: {} for label in labels}

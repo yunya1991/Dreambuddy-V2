@@ -74,6 +74,29 @@ def _open(db_path: Path):
     return store_mod, store_mod.Store(str(db_path))
 
 
+def _write_decision(same_version: int, other_version: int, force: bool) -> tuple[str, str]:
+    """gen 的写入守卫（SPEC §8「幂等，同 schema 版本已存在则跳过」）。
+
+    返回 (action, message)，action ∈ {"skip", "write"}：
+    - 同口径已存在且未 --force → skip（幂等，不重复追加）；
+    - 只有旧口径任务 → write，并提示旧任务已按 version 隔离；
+    - --force → write（显式追加）。
+    """
+    if force:
+        return "write", f"[gen] --force：同口径已有 {same_version} 条任务，仍然追加"
+    if same_version:
+        message = f"[gen] 同口径已有 {same_version} 条任务，跳过（幂等；加 --force 可强制追加）"
+        if other_version:
+            message += f"；另有 {other_version} 条旧口径任务，已按 schema_version 隔离"
+        return "skip", message
+    if other_version:
+        return (
+            "write",
+            f"[gen] 库中 {other_version} 条任务属其他口径，已按 schema_version 隔离，本次写入新口径",
+        )
+    return "write", "[gen] 库中暂无任务"
+
+
 def cmd_init(args) -> int:
     store_mod, store = _open(Path(args.db))
     print(f"[init] 库就绪: {args.db}")
@@ -93,6 +116,18 @@ def cmd_gen(args) -> int:
     except (guard.SchemaMissing, guard.SchemaInvalid) as exc:
         print(f"[gen] 口径不可用: {exc}", file=sys.stderr)
         return 2
+
+    # 写入守卫前置：幂等命中时不做聚合与抽样（全量聚合约 14s，白跑没意义）
+    store_mod, store = _open(Path(args.db))
+    same_version = store.count_tasks(
+        schema_id=schema["schema_id"], schema_version=schema["schema_version"]
+    )
+    other_version = store.count_tasks(schema_id=schema["schema_id"]) - same_version
+    action, message = _write_decision(same_version, other_version, args.force)
+    print(message, file=sys.stderr if action == "skip" else sys.stdout)
+    if action == "skip":
+        store.close()
+        return 0
 
     events = sampler.aggregate()
     train = sampler.filter_split(events, "train")
@@ -125,16 +160,6 @@ def cmd_gen(args) -> int:
     for reason in result["reasons"]:
         print(f"[gen] 警告: {reason}", file=sys.stderr)
 
-    store_mod, store = _open(Path(args.db))
-    existing = store.list_tasks(limit=10000)
-    if existing and not args.force:
-        print(
-            f"[gen] 库中已有 {len(existing)} 条任务，未重复写入（加 --force 可强制追加）",
-            file=sys.stderr,
-        )
-        store.close()
-        return 1
-
     for task in result["tasks"]:
         try:
             store.create_task(task)
@@ -160,8 +185,8 @@ def cmd_audit(args) -> int:
         return 2
 
     _, store = _open(Path(args.db))
-    label_names = [label["name"] for label in schema["labels"]]
-    summary = agree.summarize(store, label_names)
+    metrics = {label["name"]: label.get("metric", "nominal") for label in schema["labels"]}
+    summary = agree.summarize(store, metrics, metrics, schema_version=schema["schema_version"])
     result = gate.evaluate(store, schema, summary)
 
     print(f"[audit] 口径 {schema['schema_id']} v{schema['schema_version']}  {digest[:20]}…")
@@ -199,7 +224,8 @@ def cmd_export(args) -> int:
         return 2
 
     _, store = _open(Path(args.db))
-    summary = agree.summarize(store, [label["name"] for label in schema["labels"]])
+    metrics = {label["name"]: label.get("metric", "nominal") for label in schema["labels"]}
+    summary = agree.summarize(store, metrics, metrics, schema_version=schema["schema_version"])
     result = gate.evaluate(store, schema, summary)
     written = exporter.export(
         store,

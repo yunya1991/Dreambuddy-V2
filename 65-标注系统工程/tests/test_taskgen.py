@@ -382,3 +382,32 @@ def test_suggestion_does_not_change_label_source(
     assert task["status"] == "pending"
     assert task["blind"] is True
     assert "label_source" not in task
+
+
+# ---------------------------------------------------------------- 写入守卫（G1）
+
+
+def test_gen_guard_skips_when_same_version_exists(cli_mod):
+    """G1：同口径任务已存在时 gen 必须幂等跳过（SPEC §8），不得改写成追加。"""
+    action, message = cli_mod._write_decision(same_version=1500, other_version=0, force=False)
+    assert action == "skip"
+    assert "1500" in message
+
+
+def test_gen_guard_writes_when_only_other_version_exists(cli_mod):
+    """G1：库里只有旧口径任务时必须允许写入新口径，并提示旧任务已隔离。"""
+    action, message = cli_mod._write_decision(same_version=0, other_version=1500, force=False)
+    assert action == "write"
+    assert "隔离" in message
+
+
+def test_gen_guard_refuses_mixed_append_without_force(cli_mod):
+    """G1：同口径已存在 + 另有旧口径时，默认跳过，避免重复追加。"""
+    action, message = cli_mod._write_decision(same_version=1500, other_version=1500, force=False)
+    assert action == "skip"
+    assert "隔离" in message
+
+
+def test_gen_guard_force_appends(cli_mod):
+    action, _ = cli_mod._write_decision(same_version=1500, other_version=0, force=True)
+    assert action == "write"

@@ -7,7 +7,12 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 
@@ -21,14 +26,14 @@ RATIONALE = {
 }
 
 
-def _seed_tasks(store_mod, db_path, count=2):
+def _seed_tasks(store_mod, db_path, count=2, version="1.1.0"):
     store = store_mod.Store(str(db_path))
     for i in range(1, count + 1):
         store.create_task(
             {
                 "task_id": f"T-20261224-{i:06d}",
                 "schema_id": "news_event_v1",
-                "schema_version": "1.0.0",
+                "schema_version": version,
                 "item": {
                     "item_id": f"e{i}",
                     "source": "29.event_samples",
@@ -212,6 +217,305 @@ def test_submit_record_ok(client, store_mod, tmp_path):
     body = resp.json()
     assert body["record_id"].startswith("R-")
     assert body["task_status"] in {"assigned", "labeled"}
+
+
+def _record_payload(annotator="A", importance="4"):
+    return {
+        "annotator": annotator,
+        "labels": {
+            "event_type": "monetary_policy",
+            "direction": "positive",
+            "importance": importance,
+        },
+        "rationale": RATIONALE,
+        "confidence": 0.9,
+        "elapsed_ms": 1000,
+    }
+
+
+def test_arbiter_read_requires_matching_identity(api_mod, store_mod, tmp_path):
+    from fastapi.testclient import TestClient
+
+    db = tmp_path / "annotation.db"
+    auth = tmp_path / "test-auth.json"
+    auth.write_text(json.dumps({"annotators": {"A": "test-a"}, "arbiters": {"C": "test-c"}}))
+    _seed_tasks(store_mod, db)
+    with TestClient(api_mod.create_app(str(db), auth_path=str(auth))) as http:
+        route = "/api/disagreements"
+        assert http.get(route).status_code == 401
+        assert http.get(route, headers={"X-Annotator-Token": "test-a"}).status_code == 401
+        headers = {"X-Arbiter-Token": "test-c"}
+        assert http.get(route, params={"arbiter": "A"}, headers=headers).status_code == 403
+        assert http.get(route, params={"arbiter": "C"}, headers=headers).status_code == 200
+        print("observed=arbiter_read_missing_401_annotator_401_mismatch_403_valid_200")
+
+
+def test_old_schema_task_cannot_be_written(api_mod, store_mod, tmp_path):
+    from fastapi.testclient import TestClient
+
+    db = tmp_path / "annotation.db"
+    _seed_tasks(store_mod, db, version="1.0.0")
+    task = "T-20261224-000001"
+    with TestClient(api_mod.create_app(str(db))) as http:
+        response = http.post(f"/api/tasks/{task}/records", json=_record_payload())
+    with sqlite3.connect(db) as conn:
+        assert (
+            response.status_code,
+            conn.execute("SELECT COUNT(*) FROM records").fetchone()[0],
+        ) == (409, 0)
+    print("observed=old_schema_submit_409_no_record")
+
+
+def test_batch_migration_previews_and_preserves_rows(store_mod, tmp_path):
+    db = tmp_path / "annotation.db"
+    _seed_tasks(store_mod, db, version="1.0.0")
+    command = [sys.executable, str(BASE / "scripts/migrate_annotation_batch.py"), str(db)]
+    with sqlite3.connect(db) as conn:
+        unchanged = "SELECT task_id,item_json,assignments_json,status FROM tasks ORDER BY task_id"
+        before = conn.execute(unchanged).fetchall()
+        preview = subprocess.run(command, capture_output=True, text=True, check=True)
+        assert json.loads(preview.stdout)["eligible"] == 2
+        assert conn.execute("SELECT DISTINCT schema_version FROM tasks").fetchall() == [("1.0.0",)]
+        conn.execute("UPDATE tasks SET status='assigned' WHERE task_id=?", (before[0][0],))
+        conn.commit()
+        apply = command + ["--apply", "--expect-count", "2"]
+        assert subprocess.run(apply, capture_output=True).returncode != 0
+        assert conn.execute("SELECT DISTINCT schema_version FROM tasks").fetchall() == [("1.0.0",)]
+        conn.execute("UPDATE tasks SET status='pending'")
+        conn.commit()
+        subprocess.run(apply, capture_output=True, check=True)
+        assert conn.execute(unchanged).fetchall() == before
+        assert conn.execute("SELECT DISTINCT schema_version FROM tasks").fetchall() == [("1.1.0",)]
+
+
+def test_browser_draft_restores_after_refresh(client):
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as p:
+        if not Path("/Applications/Google Chrome.app").exists():
+            pytest.skip("本机 Chrome 未安装")
+        browser = p.chromium.launch(channel="chrome")
+        page = browser.new_page()
+        failed_once = False
+
+        def dispatch(route):
+            nonlocal failed_once
+            request = route.request
+            if request.method == "POST" and not failed_once:
+                failed_once = True
+                route.fulfill(status=503, json={"detail": "测试失败后保留草稿"})
+                return
+            resp = client.request(
+                request.method, request.url, content=request.post_data, headers=request.headers
+            )
+            route.fulfill(
+                status=resp.status_code,
+                content_type=resp.headers["content-type"],
+                body=resp.content,
+            )
+
+        page.route("**/*", dispatch)
+        page.goto("http://testserver/")
+        row = page.get_by_text("测试事件1：美联储宣布降息1个基点", exact=True)
+        reason = page.locator('textarea[data-why="event_type"]')
+        row.click()
+        page.get_by_role("button", name="monetary_policy", exact=True).click()
+        reason.fill("本地草稿")
+        page.reload()
+        row.click()
+        playwright.expect(reason).to_have_value("本地草稿", timeout=1500)
+        playwright.expect(page.locator('.opt.on[data-name="event_type"]')).to_have_text(
+            "monetary_policy"
+        )
+        page.locator("#annotator").select_option("B")
+        row.click()
+        playwright.expect(reason).to_have_value("")
+        page.locator("#annotator").select_option("A")
+        row.click()
+        playwright.expect(reason).to_have_value("本地草稿")
+        page.get_by_role("button", name="positive", exact=True).click()
+        page.get_by_role("button", name="4", exact=True).click()
+        page.locator('textarea[data-why="direction"]').fill("流动性改善")
+        page.locator('textarea[data-why="importance"]').fill("影响有限")
+        submit = page.get_by_role("button", name="提交 (Enter)")
+        submit.click()
+        playwright.expect(page.locator("#toast")).to_contain_text("提交失败")
+        page.reload()
+        row.click()
+        playwright.expect(reason).to_have_value("本地草稿")
+        page.get_by_role("button", name="提交 (Enter)").click()
+        playwright.expect(row).to_have_count(0)
+        assert (
+            page.evaluate(
+                "Object.keys(localStorage).filter(k => k.startsWith('db65-draft:')).length"
+            )
+            == 0
+        )
+        page.get_by_role("button", name="进度看板", exact=True).click()
+        playwright.expect(page.get_by_role("heading", name="进度看板")).to_be_visible()
+        playwright.expect(page.get_by_text("1 / 6", exact=True)).to_be_visible()
+        page.get_by_text("一致性", exact=True).click()
+        playwright.expect(page.get_by_role("heading", name="导出质量门禁")).to_be_visible()
+        playwright.expect(page.get_by_role("heading", name="标签配额")).to_be_visible()
+        playwright.expect(page.get_by_text("G-quota", exact=True)).to_be_visible()
+        print(
+            "observed=browser_draft_restored_identity_isolated_failure_retained_success_cleared_dashboard_1_of_6_quality_rendered"
+        )
+        browser.close()
+
+
+def test_dashboard_distinguishes_tasks_assignments_and_disputes(client):
+    task = "T-20261224-000001"
+    assert client.get("/api/dashboard").json()["median_elapsed_ms"] is None
+    assert client.post(f"/api/tasks/{task}/records", json=_record_payload()).status_code == 200
+    initial = client.get("/api/dashboard").json()
+    assert initial["completed_assignments"] == 1
+    assert initial["double_done"] == 0
+    assert (
+        client.post(
+            f"/api/tasks/{task}/records", json={**_record_payload("B", "2"), "elapsed_ms": 2000}
+        ).status_code
+        == 200
+    )
+    data = client.get("/api/dashboard").json()
+    assert (data["tasks"], data["assignments"], data["completed_assignments"]) == (3, 6, 2)
+    assert (data["double_done"], data["pending_arbitration"], data["median_elapsed_ms"]) == (
+        1,
+        1,
+        1500,
+    )
+    assert task not in json.dumps(data)
+    assert (
+        client.post(
+            f"/api/tasks/{task}/arbitrate",
+            json={
+                "arbiter": "C",
+                "final_labels": _record_payload()["labels"],
+                "reason": "核对范围",
+                "rationale": RATIONALE,
+            },
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/dashboard").json()["pending_arbitration"] == 0
+    print(
+        "observed=dashboard_tasks_3_assignments_6_done_2_double_done_1_median_ms_1500_arbitration_1_to_0"
+    )
+
+
+def test_quality_is_read_only_projection_of_cli_gate(client, tmp_path):
+    task = "T-20261224-000001"
+    for name in ("A", "B"):
+        assert (
+            client.post(f"/api/tasks/{task}/records", json=_record_payload(name)).status_code == 200
+        )
+    response = client.get("/api/quality")
+    assert response.status_code == 200
+    data = response.json()
+    assert {row["name"] for row in data["checks"]} == {"G-alpha", "G-quota", "G-agree", "G-leak"}
+    assert not data["pass"] and data["gold_count"] == 1
+    assert task not in response.text and "rationale" not in response.text
+    cli = subprocess.run(
+        [
+            sys.executable,
+            str(BASE / "scripts/annotate.py"),
+            "--db",
+            str(tmp_path / "annotation.db"),
+            "audit",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert cli.returncode == 0
+    assert "[audit] 总判定: FAIL" in cli.stdout and "[FAIL] G-leak" in cli.stdout
+    assert next(row for row in data["checks"] if row["name"] == "G-leak")["pass"] is False
+    print("observed=quality_four_checks_gold_1_cli_and_api_leak_fail_without_task_detail")
+
+
+def test_repeat_submission_preserves_first_record(client, store_mod, tmp_path):
+    from fastapi.testclient import TestClient
+
+    task_id = "T-20261224-000001"
+    url = f"/api/tasks/{task_id}/records"
+    with TestClient(client.app, raise_server_exceptions=False) as http:
+        first = http.post(url, json=_record_payload())
+        repeated = http.post(url, json=_record_payload(importance="2"))
+    store = store_mod.Store(str(tmp_path / "annotation.db"))
+    records = store.list_records(task_id)
+    store.close()
+    assert first.status_code == 200
+    assert (repeated.status_code, len(records)) == (409, 1)
+    assert records[0]["record_id"] == first.json()["record_id"]
+    assert records[0]["labels"]["importance"] == "4"
+
+
+def test_concurrent_submission_only_writes_once(api_mod, store_mod, tmp_path):
+    from fastapi.testclient import TestClient
+
+    task_id = "T-20261224-000001"
+    db_path = tmp_path / "annotation.db"
+    _seed_tasks(store_mod, db_path)
+    apps = [api_mod.create_app(db_path=str(db_path)) for _ in range(2)]
+    barrier = Barrier(2)
+
+    def submit(app):
+        with TestClient(app, raise_server_exceptions=False) as http:
+            barrier.wait(timeout=5)
+            return http.post(f"/api/tasks/{task_id}/records", json=_record_payload()).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        statuses = sorted(executor.map(submit, apps))
+
+    store = store_mod.Store(str(db_path))
+    count = len(store.list_records(task_id))
+    store.close()
+    assert (statuses, count) == ([200, 409], 1)
+
+
+def test_failed_state_update_rolls_back_record_and_audit(client, store_mod, tmp_path):
+    from fastapi.testclient import TestClient
+
+    task_id = "T-20261224-000001"
+    db_path = tmp_path / "annotation.db"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("""CREATE TRIGGER fail_status_update BEFORE UPDATE OF status ON tasks
+               BEGIN SELECT RAISE(ABORT, 'test status update failure'); END""")
+    finally:
+        conn.close()
+    with TestClient(client.app, raise_server_exceptions=False) as http:
+        response = http.post(f"/api/tasks/{task_id}/records", json=_record_payload())
+    store = store_mod.Store(str(db_path))
+    try:
+        assert response.status_code == 500
+        assert store.list_records(task_id) == []
+        assert store.get_task(task_id)["status"] == "pending"
+        assert not any(entry["action"] == "add_record" for entry in store.list_audit())
+    finally:
+        store.close()
+
+
+def test_personal_queue_filters_before_pagination(client):
+    task_id = "T-20261224-000001"
+    url = f"/api/tasks/{task_id}/records"
+    assert client.post(url, json=_record_payload()).status_code == 200
+
+    def queue(annotator, offset=0):
+        return client.get(
+            "/api/tasks", params={"annotator": annotator, "limit": 1, "offset": offset}
+        ).json()
+
+    first_page, second_page = queue("A"), queue("A", 1)
+    assert (first_page["remaining"], first_page["total"], first_page["has_more"]) == (2, 3, True)
+    assert first_page["tasks"][0]["task_id"] == "T-20261224-000002"
+    assert second_page["tasks"][0]["task_id"] == "T-20261224-000003"
+    assert second_page["has_more"] is False
+    assert queue("B")["tasks"][0]["task_id"] == task_id
+    detail = client.get(f"/api/tasks/{task_id}", params={"annotator": "A"}).json()
+    assert detail["my_labels_done"] is True
+    response = client.post(url, json=_record_payload("B"))
+    assert response.status_code == 200
+    assert response.json()["task_status"] == "labeled"
+    assert queue("B")["remaining"] == 2
 
 
 def test_submit_record_rejects_missing_rationale(client):
