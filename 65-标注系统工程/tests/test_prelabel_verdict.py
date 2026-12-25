@@ -104,6 +104,23 @@ def test_queue_requires_known_annotator(client):
     assert client.get("/api/prelabels", params={"annotator": "Z"}).status_code == 400
 
 
+def test_queue_reports_empty_reason_counts(client):
+    """空态要能区分「没任务」和「没预标」：两个口径必须随队列一起返回。"""
+    body = client.get("/api/prelabels", params={"annotator": "A", "status": "pending"}).json()
+    assert body["tasks_total"] == 2  # 种了 2 条任务
+    assert body["prelabeled_total"] == 1  # 只有 1 条有千问预标
+
+    # 全部裁决完后队列为空，但计数口径不变（仍是「有任务、有预标」）
+    client.post(
+        "/api/tasks/T-20261224-000001/prelabel-verdict",
+        json={"annotator": "A", "verdict": "adopted"},
+    )
+    empty = client.get("/api/prelabels", params={"annotator": "A", "status": "pending"}).json()
+    assert empty["items"] == []
+    assert empty["tasks_total"] == 2
+    assert empty["prelabeled_total"] == 1
+
+
 # ---------------------------------------------------------------- 三态裁决
 
 

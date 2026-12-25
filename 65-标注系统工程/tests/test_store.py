@@ -260,3 +260,199 @@ def test_rationale_column_migrated_for_old_db(store_mod, tmp_path):
     columns = {row["name"] for row in store._conn.execute("PRAGMA table_info(records)").fetchall()}
     assert "rationale_json" in columns
     store.close()
+
+
+# ---------------------------------------------------------------- 机器预标受控删除
+
+
+def _add_llm_record(store, task_id, record_id="R-20261225-000001"):
+    store.add_record(
+        {
+            "record_id": record_id,
+            "task_id": task_id,
+            "annotator": "LLM",
+            "labels": {"event_type": "defi_governance", "importance": "2"},
+            "confidence": 0.7,
+            "elapsed_ms": 0,
+            "label_source": "llm_coldstart",
+            "provenance": {"reasoning": "MakerDAO 提议提高 Compound D3M 债务上限"},
+        }
+    )
+
+
+def test_delete_records_removes_prelabel_and_audits_snapshot(store_mod, tmp_path):
+    store = _new(store_mod, tmp_path)
+    store.create_task(_sample_task())
+    _add_llm_record(store, "T-20261224-000001")
+
+    result = store.delete_records(
+        ["T-20261224-000001"],
+        label_source="llm_coldstart",
+        actor="admin",
+        reason="串写：reasoning 与任务文本不匹配",
+    )
+
+    assert result["deleted"] == ["R-20261225-000001"]
+    assert result["skipped"] == []
+    assert store.list_records("T-20261224-000001") == []
+    snapshot = [row for row in store.list_audit() if row["action"] == "delete_record"]
+    assert len(snapshot) == 1
+    payload = snapshot[0]["payload"]
+    assert payload["reason"].startswith("串写")
+    assert payload["labels"] == {"event_type": "defi_governance", "importance": "2"}
+    assert payload["provenance"]["reasoning"].startswith("MakerDAO")
+    store.close()
+
+
+def test_delete_records_refuses_human_and_unexplained(store_mod, tmp_path):
+    store = _new(store_mod, tmp_path)
+    store.create_task(_sample_task())
+    store.add_record(
+        {
+            "record_id": "R-20261224-000002",
+            "task_id": "T-20261224-000001",
+            "annotator": "A",
+            "labels": {"event_type": "monetary_policy"},
+            "confidence": 0.9,
+            "elapsed_ms": 1000,
+            "label_source": "human_single",
+        }
+    )
+    with pytest.raises(PermissionError):
+        store.delete_records(
+            ["T-20261224-000001"],
+            label_source="human_single",
+            actor="admin",
+            reason="试图删人工记录",
+        )
+    with pytest.raises(ValueError):
+        store.delete_records(
+            ["T-20261224-000001"], label_source="llm_coldstart", actor="admin", reason="  "
+        )
+    # 拒绝后记录必须原样还在
+    assert [r["record_id"] for r in store.list_records("T-20261224-000001")] == [
+        "R-20261224-000002"
+    ]
+    store.close()
+
+
+def test_delete_records_skips_task_without_that_source(store_mod, tmp_path):
+    store = _new(store_mod, tmp_path)
+    store.create_task(_sample_task())
+    result = store.delete_records(
+        ["T-20261224-000001"],
+        label_source="llm_coldstart",
+        actor="admin",
+        reason="确认无该来源记录时不报错，交给调用方打印",
+    )
+    assert result == {"deleted": [], "skipped": ["T-20261224-000001"]}
+    store.close()
+
+
+def test_purge_llm_cli_removes_only_machine_prelabels(store_mod, cli_mod, tmp_path):
+    from types import SimpleNamespace
+
+    db = tmp_path / "annotation.db"
+    store = store_mod.Store(str(db))
+    store.create_task(_sample_task())
+    _add_llm_record(store, "T-20261224-000001")
+    store.close()
+
+    args = SimpleNamespace(
+        db=str(db),
+        task_id=["T-20261224-000001", "T-20261224-000009"],
+        source="llm_coldstart",
+        actor="admin",
+        reason="串写：reasoning 与任务文本不匹配",
+    )
+    assert cli_mod.cmd_purge_llm(args) == 0
+
+    store = store_mod.Store(str(db))
+    assert store.list_records("T-20261224-000001") == []
+    assert any(row["action"] == "delete_record" for row in store.list_audit())
+    store.close()
+
+
+def test_record_id_stays_unique_after_delete(store_mod, tmp_path):
+    """删除后新记录 id 必须继续递增（按行数推算会与存量更大序号撞 UNIQUE）。"""
+    store = _new(store_mod, tmp_path)
+    store.create_task(_sample_task())
+    store.create_task(_sample_task(task_id="T-20261224-000002"))
+    _add_llm_record(store, "T-20261224-000001", record_id="R-20261225-000001")
+    _add_llm_record(store, "T-20261224-000001", record_id="R-20261225-000002")
+    # 更高序号留在另一个任务上，删除后仍存在 → 新 id 不能回到 000003
+    store.add_record(
+        {
+            "record_id": "R-20261225-000003",
+            "task_id": "T-20261224-000002",
+            "annotator": "A",
+            "labels": {"event_type": "monetary_policy"},
+            "confidence": 0.9,
+            "elapsed_ms": 1000,
+            "label_source": "human_single",
+        }
+    )
+    store.delete_records(
+        ["T-20261224-000001"],
+        label_source="llm_coldstart",
+        actor="admin",
+        reason="清理串写预标后仍要能继续写入",
+    )
+    assert store_mod.Store._next_record_id(store._conn, "20261225") == "R-20261225-000004"
+    store.close()
+
+
+def test_submit_record_after_delete_does_not_collide(store_mod, tmp_path):
+    """走真实提交路径（内部用无 row_factory 的原生连接）也要能续号且不撞号。"""
+    store = _new(store_mod, tmp_path)
+    store.create_task(_sample_task())
+    store.create_task(_sample_task(task_id="T-20261224-000002"))
+    store.assign("T-20261224-000001", "A")
+    store.assign("T-20261224-000001", "B")
+    first = store.submit_record(
+        "20261225",
+        {
+            "task_id": "T-20261224-000001",
+            "annotator": "A",
+            "labels": {"event_type": "monetary_policy"},
+            "confidence": 0.8,
+            "elapsed_ms": 1000,
+            "label_source": "human_single",
+        },
+        expected_schema=("news_event_v1", "1.0.0"),
+    )
+    # 中间插一条机器预标（稍后被删，制造 id 空洞）
+    _add_llm_record(store, "T-20261224-000001", record_id="R-20261225-000002")
+    # 更高序号留在另一个任务上，删除后仍存在 → 新 id 不能回到 000003
+    store.add_record(
+        {
+            "record_id": "R-20261225-000003",
+            "task_id": "T-20261224-000002",
+            "annotator": "A",
+            "labels": {"event_type": "monetary_policy"},
+            "confidence": 0.9,
+            "elapsed_ms": 1000,
+            "label_source": "human_single",
+        }
+    )
+    store.delete_records(
+        ["T-20261224-000001"],
+        label_source="llm_coldstart",
+        actor="admin",
+        reason="删掉机器预标，人工提交要能继续",
+    )
+    second = store.submit_record(
+        "20261225",
+        {
+            "task_id": "T-20261224-000001",
+            "annotator": "B",
+            "labels": {"event_type": "monetary_policy"},
+            "confidence": 0.8,
+            "elapsed_ms": 1000,
+            "label_source": "human_double",
+        },
+        expected_schema=("news_event_v1", "1.0.0"),
+    )
+    assert first["record_id"] == "R-20261225-000001"
+    assert second["record_id"] == "R-20261225-000004"
+    store.close()

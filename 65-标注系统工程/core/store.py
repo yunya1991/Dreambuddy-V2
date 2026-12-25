@@ -459,6 +459,55 @@ class Store:
 
     # ------------------------------------------------------------ 预标人工裁决
 
+    #: 受控删除：只允许清理**机器来源**的坏数据。人工/仲裁记录是审计事实（gold、α 都从
+    #: records 派生），删掉等于改口径，必须走纠正流程而不是 DELETE。
+    PROTECTED_SOURCES = ("human_single", "human_double", "arbitrated")
+
+    def delete_records(
+        self, task_ids: list[str], *, label_source: str, actor: str, reason: str
+    ) -> dict[str, Any]:
+        """按 task_id 精确删除某来源的记录，删除前把整行快照写进 audit_log。
+
+        为什么必须走这里：records 没有 append-only trigger，裸 SQL DELETE 会静默改口径；
+        快照落库后，误删可用 audit 复原，也让「为什么删」可复盘。
+        """
+        if label_source in self.PROTECTED_SOURCES:
+            raise PermissionError(f"人工/仲裁记录不允许删除: {label_source}")
+        if not str(reason).strip():
+            raise ValueError("删除必须给出 reason（写入 audit，供复盘）")
+        deleted: list[str] = []
+        skipped: list[str] = []
+        with self._submission_lock:
+            for task_id in task_ids:
+                rows = self._conn.execute(
+                    "SELECT * FROM records WHERE task_id = ? AND label_source = ?",
+                    (task_id, label_source),
+                ).fetchall()
+                if not rows:
+                    skipped.append(task_id)
+                    continue
+                for row in rows:
+                    self._conn.execute(
+                        "DELETE FROM records WHERE record_id = ?", (row["record_id"],)
+                    )
+                    self._insert_audit(
+                        self._conn,
+                        actor,
+                        "delete_record",
+                        {
+                            "record_id": row["record_id"],
+                            "task_id": task_id,
+                            "label_source": label_source,
+                            "labels": json.loads(row["labels_json"]),
+                            "provenance": json.loads(row["provenance_json"] or "{}"),
+                            "created_at": row["created_at"],
+                            "reason": reason,
+                        },
+                    )
+                    deleted.append(row["record_id"])
+            self._conn.commit()
+        return {"deleted": deleted, "skipped": skipped}
+
     #: 人工对千问预标的三种裁决。采纳写人工记录（human_single），改判由标注台提交后补记，
     #: 驳回只记台账——让「千问预标质量」有可量化口径（采纳率/改判率/驳回率）。
     PRELABEL_VERDICTS = ("adopted", "edited", "rejected")
@@ -585,10 +634,16 @@ class Store:
 
     @staticmethod
     def _next_record_id(conn: sqlite3.Connection, day: str) -> str:
+        # 必须用「当日已用最大序号 + 1」而不是 COUNT(*)+1：records 允许受控删除后会有空洞，
+        # 按行数推算会撞上仍然存在的更大序号（UNIQUE 冲突）。
+        prefix = f"R-{day}-"
         row = conn.execute(
-            "SELECT COUNT(*) AS c FROM records WHERE record_id LIKE ?", (f"R-{day}-%",)
+            "SELECT MAX(CAST(SUBSTR(record_id, ?) AS INTEGER)) AS m FROM records "
+            "WHERE record_id LIKE ?",
+            (len(prefix) + 1, f"{prefix}%"),
         ).fetchone()
-        return f"R-{day}-{int(row[0]) + 1:06d}"
+        # 注意：submit_record 内部用的是原生连接（无 row_factory），这里必须按下标取值。
+        return f"{prefix}{int(row[0] or 0) + 1:06d}"
 
     def stats_for_annotator(self, annotator: str) -> dict[str, Any]:
         total = self._conn.execute(

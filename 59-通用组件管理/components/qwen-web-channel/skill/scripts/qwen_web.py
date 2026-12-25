@@ -353,7 +353,13 @@ class QwenWeb:
         )
         if idx is None:
             key = prompt[:12]
-            idx = next((i for i, ln in enumerate(lines) if key in ln and "textbox" not in ln), 0)
+            idx = next((i for i, ln in enumerate(lines) if key in ln and "textbox" not in ln), None)
+        if idx is None:
+            # 血泪教训（2026-12-25）：本轮提问气泡还没渲染出来时，页面里只有**上一轮**的
+            # 问答；早前这里兜底 idx=0 从会话顶部开始抽，等于把上一条答案当成这一条的答案
+            # 返回（calib.db 里 6 条预标 reasoning 全是同一条 MakerDAO 就是这么来的）。
+            # 抽取结果必须锚定「当前提问」，锚不到就返回空交由调用方继续等，宁缺勿错。
+            return ""
         block, inline, short = [], [], []
         for raw in lines[idx + 1 :]:
             ln = raw.strip()

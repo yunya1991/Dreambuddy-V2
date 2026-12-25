@@ -356,6 +356,35 @@ def cmd_import_llm(args) -> int:
     return 0
 
 
+def cmd_purge_llm(args) -> int:
+    """清理错配的机器预标（只删 llm_coldstart；人工/仲裁来源一律拒绝）。
+
+    为什么需要它：预标是「教师模型的产出」，质量事故（串写、口径跑偏）必须先撤下再重跑，
+    否则人工裁决队列会把错答案当待裁决对象。删除走 store 受控入口，audit_log 留整行快照。
+    """
+    _, store = _open(Path(args.db))
+    try:
+        result = store.delete_records(
+            args.task_id,
+            label_source=args.source,
+            actor=args.actor,
+            reason=args.reason,
+        )
+    except (PermissionError, ValueError) as exc:
+        print(f"[purge-llm] 拒绝执行: {exc}", file=sys.stderr)
+        store.close()
+        return 2
+    store.close()
+    print(f"[purge-llm] 删除 {len(result['deleted'])} 条 → {args.db}")
+    for record_id in result["deleted"]:
+        print(f"  - {record_id}")
+    if result["skipped"]:
+        print(f"[purge-llm] 未命中 {len(result['skipped'])} 个 task_id（无该来源记录）")
+        for task_id in result["skipped"]:
+            print(f"  - {task_id}")
+    return 0
+
+
 def cmd_enum(args) -> int:
     """扩展枚举治理：千问自建类别的抽检结论（approve/reject）。
 
@@ -459,6 +488,15 @@ def main() -> int:
     imp.add_argument("--today", default="20261225", help="record_id 日期前缀")
     imp.add_argument("--extensions", default=None, help="扩展枚举表路径（默认 64 registry）")
     imp.set_defaults(func=cmd_import_llm)
+
+    purge = sub.add_parser(
+        "purge-llm", help="删除错配的机器预标（仅 llm_coldstart，写 audit 快照）"
+    )
+    purge.add_argument("--task-id", action="append", required=True, help="要删的 task_id，可重复")
+    purge.add_argument("--source", default="llm_coldstart", help="要删的来源（人工/仲裁来源拒绝）")
+    purge.add_argument("--actor", default="admin", help="审计署名")
+    purge.add_argument("--reason", required=True, help="删除原因（写 audit，必填）")
+    purge.set_defaults(func=cmd_purge_llm)
 
     ext = sub.add_parser("enum", help="扩展枚举治理：seed / list / approve / reject")
     ext.add_argument("action", choices=["seed", "list", "approve", "reject"])

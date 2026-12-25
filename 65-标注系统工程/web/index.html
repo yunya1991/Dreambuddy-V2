@@ -85,6 +85,9 @@ td.num{font-variant-numeric:tabular-nums}
 .pill.ok{background:#152a1a;color:var(--ok)}
 .pill.na{background:#24252a;color:var(--dim)}
 .pill.bad{background:#2a1618;color:var(--err)}
+.pill.rev{background:#1e2633;color:#9db4d0}
+.failbox{background:#2a1618;border:1px solid #4a2024;color:#ffb4b4;padding:10px 14px;border-radius:6px;margin-bottom:16px;font-size:13px}
+.failbox b{color:#ffd7d7}
 .cmp{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:16px}
 .cmpbox{border:1px solid var(--line);border-radius:8px;padding:12px 14px;background:#12151b}
 .cmpbox h4{margin:0 0 8px;font-size:12px;color:var(--dim);font-weight:500}
@@ -878,12 +881,40 @@ function reviewDetailHtml(review, index) {
   if (!it) return "";
   const t0 = (it.returns && it.returns.T0) || {};
   const t1 = (it.returns && it.returns.T1) || {};
-  const symbols = Array.from(new Set([...Object.keys(t0), ...Object.keys(t1)]));
-  const basketRows = symbols.map((symbol) => `<tr><td>${esc(symbol)}</td>
+  const min = (review && review.min_members) || { risk_on: 4, macro: 3 };
+  const assets = Array.isArray(it.assets) ? it.assets : [];
+  const alignedPill = (value) => value === "same" ? '<span class="pill ok">同向</span>'
+    : value === "reverse" ? '<span class="pill rev">反向</span>'
+    : value === "na" ? '<span class="pill na">不计分</span>' : '<span class="pill na">缺失</span>';
+  const signText = (sign) => sign > 0 ? "+1" : sign < 0 ? "−1" : "0";
+  const basketRows = assets.map((a) => `<tr><td>${esc(a.symbol)}</td><td>${esc(a.semantic)}</td>
+    <td class="num">${signText(a.sign)}</td><td class="num">${fmtRatio(a.ret_T0)}</td>
+    <td class="num">${fmtRatio(a.ret_T1)}</td><td>${alignedPill(a.aligned)}</td></tr>`).join("");
+  // 旧进程（内存里是上一版代码）不返回 assets：退回原始收益三列，并说明缺哪口径，不在前端补算
+  const legacySymbols = Array.from(new Set([...Object.keys(t0), ...Object.keys(t1)]));
+  const legacyRows = legacySymbols.map((symbol) => `<tr><td>${esc(symbol)}</td>
     <td class="num">${fmtRatio(t0[symbol])}</td><td class="num">${fmtRatio(t1[symbol])}</td></tr>`).join("");
+  const missingTarget = it.target_risk_on_24h == null || it.target_macro_24h == null;
+  const missingBlock = missingTarget
+    ? `<div class="deg"><b>目标值部分缺失（target = null）</b>该事件有效篮子成员不足
+       （risk_on 需 ≥${min.risk_on}，macro 需 ≥${min.macro}），对应 target 记 null；
+       样本不进训练集、计入 manifest.missing_histogram，不插值、不填 0。</div>`
+    : "";
   const consistent = it.consistent == null ? '<span class="pill na">不可比</span>'
     : it.consistent ? '<span class="pill ok">一致</span>' : '<span class="pill bad">不一致</span>';
+  const basketBlock = assets.length
+    ? `<table><thead><tr><th>资产</th><th>语义</th><th class="num">SIGN_MAP</th>
+       <th class="num">ret_T0 (ratio)</th><th class="num">ret_T1 (ratio)</th>
+       <th>对 positive 是否同向</th></tr></thead>
+       <tbody>${basketRows}</tbody></table>
+       <p class="note">同向判定取主窗口（${esc(it.window)}）按 SIGN_MAP 归一后与 positive 比方向；
+        UUP 走利率平价须先取反，USO 无稳定符号只展示不计分。复合口径（risk_on/macro）见 M1，不混进资产表。</p>`
+    : `<table><thead><tr><th>资产</th><th class="num">ret_T0 (ratio)</th>
+       <th class="num">ret_T1 (ratio)</th></tr></thead>
+       <tbody>${legacyRows || '<tr><td colspan="3">该事件无篮子收益</td></tr>'}</tbody></table>
+       <p class="note">服务端未返回口径字段（语义/SIGN_MAP/同向），需重启标注服务后显示完整六列。</p>`;
   return `<h3>M1 事件目标卡 · ${esc(it.task_id)}（${esc(it.as_of || "无 as_of")} · 主窗口 ${esc(it.window)}）</h3>
+    ${missingBlock}
     <dl class="report-metrics">
       <div><dt>target_risk_on_24h</dt><dd>${fmtRatio(it.target_risk_on_24h)}</dd></div>
       <div><dt>target_macro_24h</dt><dd>${fmtRatio(it.target_macro_24h)}</dd></div>
@@ -892,10 +923,8 @@ function reviewDetailHtml(review, index) {
     </dl>
     <p class="note">单位 ratio：${fmtRatio(it.target_risk_on_24h)}${fmtRatioPct(it.target_risk_on_24h)}
       = 风险复合收益。窗口按事件美东发布时间选（&lt;16:00 → T0，≥16:00 → T1）；direction 由 target 与 τ 派生，非人工判定。</p>
-    <h3>M2 篮子收益（10 标的原始收益）</h3>
-    <table><thead><tr><th>资产</th><th class="num">ret_T0 (ratio)</th><th class="num">ret_T1 (ratio)</th></tr></thead>
-    <tbody>${basketRows || '<tr><td colspan="3">该事件无篮子收益</td></tr>'}</tbody></table>
-    <p class="note">复合口径已按 SIGN_MAP 归一（UUP 取反、USO 不计分）；本表只展示原始收益，不在前端重算复合值。</p>
+    <h3>M2 篮子收益（10 标的 · 符号归一后判定）</h3>
+    ${basketBlock}
     <h3>M3 LLM 判定 vs 客观目标（抽检用）</h3>
     <div class="cmp">
       <div class="cmpbox"><h4>LLM 判定（Qwen 预标）</h4>
@@ -916,14 +945,23 @@ function reviewPaneHtml(review, quality) {
     <p>只读视图 · 数据源 <code>${esc(source)}</code> · 路由不重算（重算走 calibrate.py cross）</p>`;
   const gates = quality && quality.checks
     ? quality.checks.filter((row) => row.name.startsWith("G-target")) : [];
+  const gateValue = (row) => row.value == null ? "—"
+    : typeof row.value === "number"
+      ? (Math.abs(row.value) < 1 ? row.value.toFixed(4) : String(row.value))
+      : String(row.value);
   const gateRows = gates.map((row) => `<tr><td>${esc(row.name)}</td>
+    <td>${esc(typeof row.threshold === "object" ? JSON.stringify(row.threshold) : row.threshold)}</td>
+    <td class="num">${esc(gateValue(row))}</td>
     <td>${row.applicable ? (row.pass ? '<span class="pill ok">PASS</span>' : '<span class="pill bad">FAIL</span>')
       : '<span class="pill na">不可判</span>'}</td>
-    <td>${esc(typeof row.threshold === "object" ? JSON.stringify(row.threshold) : row.threshold)}</td>
     <td>${esc(row.detail)}</td></tr>`).join("");
-  const gateBlock = `<h3>M4 门禁状态（发布判定）</h3>
-    <table><thead><tr><th>门禁</th><th>状态</th><th>阈值</th><th>说明</th></tr></thead>
-    <tbody>${gateRows || '<tr><td colspan="4">门禁状态不可读（/api/quality 无响应）</td></tr>'}</tbody></table>
+  const failing = gates.filter((row) => row.applicable && !row.pass);
+  const failBlock = failing.length ? `<div class="failbox"><b>门禁失败（fail-closed）</b>
+    ${failing.map((row) => `${esc(row.name)} = ${esc(gateValue(row))} 未达阈值`).join("；")} →
+    本次不发布 gold，只写 manifest 并 exit 3；draw 回退单资产目标并触发评审。失败原因不隐藏。</div>` : "";
+  const gateBlock = `${failBlock}<h3>M4 门禁状态（发布判定）</h3>
+    <table><thead><tr><th>门禁</th><th>判据</th><th class="num">当前值</th><th>状态</th><th>说明</th></tr></thead>
+    <tbody>${gateRows || '<tr><td colspan="5">门禁状态不可读（/api/quality 无响应）</td></tr>'}</tbody></table>
     <p class="note">任一门禁 FAIL 时不写 gold、只写 manifest 并 exit 3；本页只读展示，不提供重试按钮。</p>`;
   if (!items.length) {
     return head + `<div class="empty"><b>未拉取跨资产缓存</b>未找到校准产物，先执行：

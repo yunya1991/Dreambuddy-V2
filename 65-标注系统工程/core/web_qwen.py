@@ -50,6 +50,9 @@ class WebQwenClient:
         if not self.script.is_file():
             raise FileNotFoundError(f"qwen-web-channel 脚本不存在: {self.script}")
         self._proc: subprocess.Popen[str] | None = None
+        #: 上一条 (prompt, answer)。串写熔断用：常驻会话里组件层若锚错本轮提问，
+        #: 会把上一条答案原样返回；这类「同一段答案复用于不同提问」必须丢弃而不是入库。
+        self._last: tuple[str, str] | None = None
 
     # ---------------------------------------------------------------- 生命周期
 
@@ -120,4 +123,7 @@ class WebQwenClient:
         answer = str(payload.get("answer") or "").strip()
         if not answer:
             raise RuntimeError("千问返回空回复")
+        if self._last is not None and answer == self._last[1] and prompt != self._last[0]:
+            raise RuntimeError("千问复用了上一条回答（串写），本条丢弃")
+        self._last = (prompt, answer)
         return answer

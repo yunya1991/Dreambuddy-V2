@@ -116,6 +116,17 @@ def test_review_targets_returns_cached_events(api_mod, store_mod, tmp_path):
     # 篮子收益按窗口展开，前端不再自己拼键
     assert first["returns"]["T0"]["SPY"] == 0.01
     assert first["returns"]["T1"]["risk_on"] == -0.002
+    # M2 六列口径随响应下发：只含 10 标的（复合口径不进资产表），语义/符号/同向由后端算
+    assets = {asset["symbol"]: asset for asset in first["assets"]}
+    assert len(assets) == 10
+    assert "risk_on" not in assets and "macro" not in assets
+    assert assets["SPY"]["semantic"].startswith("美股大盘")
+    assert assets["SPY"]["aligned"] == "same"  # +0.01 × +1 > 0
+    assert assets["UUP"]["sign"] == -1
+    assert assets["UUP"]["aligned"] == "reverse"  # 美元上涨 → 对 positive 反向
+    assert assets["USO"]["sign"] == 0 and assets["USO"]["aligned"] == "na"  # 不计分
+    assert assets["TLT"]["aligned"] == "na"  # 该样本无 T0 收益 → 缺失，不填 0
+    assert body["min_members"] == {"risk_on": 4, "macro": 3}
     print("observed=review_targets_cached_no_recompute")
 
 
@@ -138,6 +149,7 @@ def test_review_targets_empty_cache_gives_repro_command(api_mod, store_mod, tmp_
         body = http.get("/api/review/targets").json()
     assert body["count"] == 0 and body["items"] == []
     assert body["source"] is None
+    assert body["min_members"] == {"risk_on": 4, "macro": 3}  # 空态也要给降级阈值口径
     assert "calibrate.py cross" in body["hint"]
 
 

@@ -643,10 +643,13 @@ def create_app(
                 "created_at": record.get("created_at"),
             }
         items: list[dict[str, Any]] = []
-        for task in store.list_tasks(annotator=annotator, limit=10000):
+        tasks = store.list_tasks(annotator=annotator, limit=10000)
+        prelabeled_total = 0
+        for task in tasks:
             prelabel = _prelabel_of(task["task_id"])
             if prelabel is None:
                 continue
+            prelabeled_total += 1
             verdict = verdicts.get(task["task_id"]) or ruled.get(task["task_id"])
             if status == "pending" and verdict is not None:
                 continue
@@ -671,7 +674,14 @@ def create_app(
             if status == "all"
             else (len(items) if status == "pending" else 0)
         )
-        return {"items": items, "pending": pending, "total": len(items)}
+        return {
+            "items": items,
+            "pending": pending,
+            "total": len(items),
+            # 队列为空时前端要能说清「是没任务还是没预标」——空态不能只显示 0 题
+            "tasks_total": len(tasks),
+            "prelabeled_total": prelabeled_total,
+        }
 
     @app.post("/api/tasks/{task_id}/prelabel-verdict")
     def prelabel_verdict(
@@ -844,6 +854,29 @@ def create_app(
             }
             for window_key in ("T0", "T1")
         }
+        # M2 口径随响应一起下发：语义、SIGN_MAP、主窗口同向判定都由后端给，
+        # 前端只渲染不重算（复合口径与 10 标的必须分开，不能把 risk_on 等复合键混进资产表）。
+        basket = _target.cross_asset.BASKET
+        signs = _target.cross_asset.SIGN_MAP
+        assets = []
+        for symbol, semantic in basket.items():
+            sign = int(signs.get(symbol, 1))
+            primary = row.get(f"{symbol}_{window}")
+            aligned = (
+                "na"
+                if sign == 0 or primary is None
+                else ("same" if primary * sign > 0 else "reverse")
+            )
+            assets.append(
+                {
+                    "symbol": symbol,
+                    "semantic": semantic,
+                    "sign": sign,
+                    "ret_T0": row.get(f"{symbol}_T0"),
+                    "ret_T1": row.get(f"{symbol}_T1"),
+                    "aligned": aligned,
+                }
+            )
         return {
             "task_id": row.get("task_id"),
             "as_of": row.get("as_of"),
@@ -859,6 +892,7 @@ def create_app(
             "consistent": consistent,
             "reasoning": row.get("reasoning"),
             "returns": returns,
+            "assets": assets,
         }
 
     @app.get("/api/review/targets")
@@ -882,6 +916,7 @@ def create_app(
                 "offset": offset,
                 "limit": limit,
                 "tau": _target.DEFAULT_TAU,
+                "min_members": _target.cross_asset.MIN_MEMBERS,
                 "items": [],
                 "hint": hint,
             }
@@ -910,6 +945,7 @@ def create_app(
             "offset": offset,
             "limit": limit,
             "tau": tau,
+            "min_members": _target.cross_asset.MIN_MEMBERS,
             "items": [_review_row(row, tau) for row in page],
         }
 
