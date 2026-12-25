@@ -667,6 +667,7 @@ async function refreshRulings() {
   }
   if (revision !== viewRevision || state.tab !== "verdict") return;
   state.rulings = data.items || [];
+  state.rulingMeta = { tasks: data.tasks_total, prelabeled: data.prelabeled_total };
   $("#sideCount").textContent = `${data.pending ?? state.rulings.length} 题`;
   if (state.ruling && !state.rulings.some((r) => r.task_id === state.ruling.task_id)) state.ruling = null;
   if (!state.ruling && state.rulings.length) state.ruling = state.rulings[0];
@@ -674,10 +675,25 @@ async function refreshRulings() {
   renderRulingPane();
 }
 
+/* 空队列要能说清原因：库里没任务 / 有任务但没预标（预标只能导入，标注台不自己造） */
+function rulingEmptyHtml() {
+  const meta = state.rulingMeta || {};
+  if (!meta.tasks) {
+    return `<div class="empty"><b>库里还没有任务</b>先生成任务：
+      <code>python3 scripts/annotate.py --db &lt;库&gt; gen</code></div>`;
+  }
+  return `<div class="empty"><b>没有待裁决的预标</b>
+    本库 ${meta.tasks} 条任务中 ${meta.prelabeled ?? 0} 条带千问预标。预标只能先跑再导入：
+    <div style="margin-top:8px">
+      <code>python3 scripts/calibrate.py label --backend web --input &lt;样本&gt; --out &lt;jsonl&gt;</code>
+      <code>python3 scripts/annotate.py --db &lt;库&gt; import-llm --llm &lt;jsonl&gt;</code>
+    </div></div>`;
+}
+
 function renderRulingSide() {
   const box = $("#sideList");
   if (!state.rulings.length) {
-    box.innerHTML = `<div class="empty"><b>没有待裁决的预标</b>千问预标导入后会自动出现在这里</div>`;
+    box.innerHTML = rulingEmptyHtml();
     return;
   }
   box.innerHTML = state.rulings.map((r) => {
@@ -725,7 +741,7 @@ function claimRows(pre, market) {
 function renderRulingPane() {
   const r = state.ruling;
   if (!r) {
-    $("#pane").innerHTML = `<div class="empty"><b>没有待裁决的预标</b>千问预标导入后会自动出现在这里</div>`;
+    $("#pane").innerHTML = rulingEmptyHtml();
     return;
   }
   const p = r.prelabel || {};
