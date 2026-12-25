@@ -1,0 +1,270 @@
+{
+  "schema_id": "news_event_v1",
+  "updated_at": "2026-12-25T21:13:30",
+  "items": {
+    "monetary_policy": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "macro_policy",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "fiscal_policy": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "macro_policy",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "regulation": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "macro_policy",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "central_bank_action": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "macro_policy",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "policy_other": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "macro_policy",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "macro_data": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "macro_data",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "cpi": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "macro_data",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "nfp": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "macro_data",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "gdp": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "macro_data",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "pmi": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "macro_data",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "macro_data_other": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "macro_data",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "geopolitics_war": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "geopolitics",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "geopolitics_sanction": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "geopolitics",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "geopolitics_election": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "geopolitics",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "trade_war": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "geopolitics",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "energy_supply": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "geopolitics",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "ai_breakthrough": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "tech_innovation",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "protocol_upgrade": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "tech_innovation",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "quantum_risk": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "tech_innovation",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "security_incident": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "tech_innovation",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "tech_risk": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "tech_innovation",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "exchange_event": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "industry_news",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "fund_flow": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "industry_news",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "partnership": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "industry_news",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "industry_hack": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "industry_news",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "industry_personnel": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "industry_news",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "token_listing": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "single_asset",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "token_unlock": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "single_asset",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "token_hack": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "single_asset",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "earnings": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "single_asset",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "project_action": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "single_asset",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "marketing": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "other",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    },
+    "social_noise": {
+      "status": "active",
+      "source": "user_seed",
+      "category": "other",
+      "added_at": "2026-12-25T21:13:30",
+      "first_task_id": null,
+      "n_used": 0
+    }
+  }
+}

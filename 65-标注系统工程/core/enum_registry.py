@@ -39,6 +39,49 @@ import re  # noqa: E402 — 放在常量后以突出用途
 
 _NAME = re.compile(r"^[a-z][a-z0-9_]{1,23}$")
 
+#: 预设分类体系（用户 2026-12-25 拍定的六大类 + 常见子类）。
+#: 与 llm_labeler.CATEGORY_HINTS 一一对应：这里是「可落库的细类」，那里是「给模型看的语义」。
+#: 预注册为 active（人工拍定，不是模型臆造），避免逐条 pending 抽检的排队成本。
+CATEGORY_SEED: dict[str, tuple[str, ...]] = {
+    "macro_policy": (
+        "monetary_policy",
+        "fiscal_policy",
+        "regulation",
+        "central_bank_action",
+        "policy_other",
+    ),
+    "macro_data": ("macro_data", "cpi", "nfp", "gdp", "pmi", "macro_data_other"),
+    "geopolitics": (
+        "geopolitics_war",
+        "geopolitics_sanction",
+        "geopolitics_election",
+        "trade_war",
+        "energy_supply",
+    ),
+    "tech_innovation": (
+        "ai_breakthrough",
+        "protocol_upgrade",
+        "quantum_risk",
+        "security_incident",
+        "tech_risk",
+    ),
+    "industry_news": (
+        "exchange_event",
+        "fund_flow",
+        "partnership",
+        "industry_hack",
+        "industry_personnel",
+    ),
+    "single_asset": (
+        "token_listing",
+        "token_unlock",
+        "token_hack",
+        "earnings",
+        "project_action",
+    ),
+    "other": ("marketing", "social_noise"),
+}
+
 
 def _empty(schema_id: str) -> dict[str, Any]:
     return {"schema_id": schema_id, "updated_at": None, "items": {}}
@@ -128,6 +171,45 @@ def set_status(name: str, status: str, path: str | Path | None = None) -> dict[s
     item["reviewed_at"] = datetime.now().isoformat(timespec="seconds")
     _save(payload, path)
     return item
+
+
+def seed(
+    path: str | Path | None = None,
+    schema_id: str = "news_event_v1",
+    items: dict[str, tuple[str, ...]] | None = None,
+) -> dict[str, int]:
+    """预注册整套分类体系（幂等）。返回 {"added": n, "kept": n, "skipped": n}。
+
+    预置项直接 active（人工拍定），已存在的类别不覆盖状态——避免把人工 reject 过的
+    类别又自动放回来（否决必须留得住）。
+    """
+    payload = load(path)
+    if schema_id and not payload.get("schema_id"):
+        payload["schema_id"] = schema_id
+    table = items or CATEGORY_SEED
+    stats = {"added": 0, "kept": 0, "skipped": 0}
+    now = datetime.now().isoformat(timespec="seconds")
+    for category, names in table.items():
+        for raw in names:
+            name = str(raw or "").strip().lower()
+            if not _NAME.match(name):
+                stats["skipped"] += 1
+                continue
+            existing = payload["items"].get(name)
+            if existing is not None:
+                stats["kept"] += 1
+                continue
+            payload["items"][name] = {
+                "status": "active",
+                "source": "user_seed",
+                "category": category,
+                "added_at": now,
+                "first_task_id": None,
+                "n_used": 0,
+            }
+            stats["added"] += 1
+    _save(payload, path)
+    return stats
 
 
 def list_items(path: str | Path | None = None) -> list[dict[str, Any]]:

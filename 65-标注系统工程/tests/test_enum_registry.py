@@ -96,3 +96,51 @@ def test_validate_labels_accepts_extra_values(tmp_path):
 
     assert guard.validate_labels(schema, labels) != []  # 不传扩展 → 非法
     assert guard.validate_labels(schema, labels, {"event_type": enum_mod.usable_values(path)}) == []
+
+
+# ---------------------------------------------------------------- 预置六大类体系
+
+
+def test_seed_registers_all_categories_as_active(tmp_path):
+    path = tmp_path / "ext.json"
+    stats = enum_mod.seed(path)
+
+    total = sum(len(names) for names in enum_mod.CATEGORY_SEED.values())
+    assert stats["added"] == total
+    items = {item["name"]: item for item in enum_mod.list_items(path)}
+    assert items["quantum_risk"]["status"] == "active"
+    assert items["quantum_risk"]["category"] == "tech_innovation"
+    assert items["cpi"]["category"] == "macro_data"
+
+
+def test_seed_is_idempotent(tmp_path):
+    path = tmp_path / "ext.json"
+    enum_mod.seed(path)
+    stats = enum_mod.seed(path)
+
+    assert stats["added"] == 0
+    assert stats["kept"] > 0
+
+
+def test_seed_does_not_override_rejected(tmp_path):
+    """人工否决必须留得住：seed 不能把 rejected 又自动放回 active。"""
+    path = tmp_path / "ext.json"
+    enum_mod.ensure_types(["quantum_risk"], path=path)
+    enum_mod.set_status("quantum_risk", "rejected", path=path)
+
+    enum_mod.seed(path)
+
+    items = {item["name"]: item for item in enum_mod.list_items(path)}
+    assert items["quantum_risk"]["status"] == "rejected"
+
+
+def test_seeded_types_pass_validation(tmp_path):
+    path = tmp_path / "ext.json"
+    enum_mod.seed(path)
+    schema, _ = guard.load_label_schema()
+
+    extras = {"event_type": enum_mod.usable_values(path)}
+    assert (
+        guard.validate_labels(schema, {"event_type": "quantum_risk", "importance": "3"}, extras)
+        == []
+    )

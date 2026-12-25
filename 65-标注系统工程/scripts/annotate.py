@@ -358,6 +358,15 @@ def cmd_enum(args) -> int:
     """
     enum_reg = _load("db65_enum_cli", "core/enum_registry.py")
     path = args.extensions
+    if args.action == "seed":
+        stats = enum_reg.seed(path)
+        total = sum(len(names) for names in enum_reg.CATEGORY_SEED.values())
+        print(
+            f"[enum] 预置六大类体系：共 {total} 个细类"
+            f"｜新增 {stats['added']}｜已存在 {stats['kept']}｜非法 {stats['skipped']}"
+        )
+        print("[enum] 明细: python3 scripts/annotate.py enum list")
+        return 0
     if args.action == "list":
         items = enum_reg.list_items(path)
         if not items:
@@ -445,8 +454,8 @@ def main() -> int:
     imp.add_argument("--extensions", default=None, help="扩展枚举表路径（默认 64 registry）")
     imp.set_defaults(func=cmd_import_llm)
 
-    ext = sub.add_parser("enum", help="扩展枚举治理：list / approve / reject")
-    ext.add_argument("action", choices=["list", "approve", "reject"])
+    ext = sub.add_parser("enum", help="扩展枚举治理：seed / list / approve / reject")
+    ext.add_argument("action", choices=["seed", "list", "approve", "reject"])
     ext.add_argument("name", nargs="?", default=None, help="approve/reject 时的类别名")
     ext.add_argument("--extensions", default=None, help="扩展枚举表路径")
     ext.set_defaults(func=cmd_enum)
