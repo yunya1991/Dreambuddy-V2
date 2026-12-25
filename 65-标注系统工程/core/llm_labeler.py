@@ -37,6 +37,10 @@ ALLOWED: dict[str, tuple[str, ...]] = {
     "importance": ("1", "2", "3", "4", "5"),
 }
 
+#: 64 契约标签名。category（L1 大类）是归档维度，只能放顶层 ——
+#: 混进 labels 会被契约判「未定义的标签」，整条预标作废。
+LABEL_KEYS = ("event_type", "direction", "importance")
+
 #: L1 大类 → 中文与典型 L2 细类（写进 prompt 供模型参照；L1 固定枚举，未知归 other）
 CATEGORY_HINTS: dict[str, str] = {
     "macro_policy": "宏观经济政策（货币/财政/监管：加息降息、QE、赤字、税收、证券法规）",
@@ -423,11 +427,14 @@ def label_many(
     for index, row in enumerate(rows, start=1):
         parsed = label_one(client, str(row.get("text") or ""), row.get("context"), compact=compact)
         if parsed["ok"]:
+            labels_all = dict(parsed["labels"])
             item = {
                 "task_id": row.get("task_id"),
-                "labels": parsed["labels"],
+                # labels 只放契约标签：category 是归档维度，必须提到顶层——
+                # 混进 labels 会被契约判「未定义的标签」而整条作废（实测 6/15 条踩此坑）
+                "labels": {k: v for k, v in labels_all.items() if k in LABEL_KEYS},
                 # L1 大类提到顶层：按类归档训练 / 分口径评估都靠它分组
-                "category": parsed["labels"].get("category"),
+                "category": labels_all.get("category"),
                 "event_type_novel": parsed.get("event_type_novel", False),
                 "impact": parsed["impact"],
                 "reasoning": parsed["reasoning"],

@@ -386,10 +386,11 @@ def test_browser_draft_restores_after_refresh(client):
             )
             == 0
         )
-        page.get_by_role("button", name="进度看板", exact=True).click()
+        # 按 data-tab 定位，不用可见文案：Tab 文案会被产品改动（如「进度看板 · 复盘」）
+        page.locator('button.tab[data-tab="dashboard"]').click()
         playwright.expect(page.get_by_role("heading", name="进度看板")).to_be_visible()
         playwright.expect(page.get_by_text("1 / 6", exact=True)).to_be_visible()
-        page.get_by_text("一致性", exact=True).click()
+        page.locator('.tab[data-tab="alpha"]').click()
         playwright.expect(page.get_by_role("heading", name="导出质量门禁")).to_be_visible()
         playwright.expect(page.get_by_role("heading", name="标签配额")).to_be_visible()
         playwright.expect(page.get_by_text("G-quota", exact=True)).to_be_visible()

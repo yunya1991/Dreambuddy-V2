@@ -118,6 +118,10 @@ def test_label_many_counts_ok_and_fail(llm_labeler_mod):
 
     assert result["n_ok"] == 2 and result["n_fail"] == 0
     assert all(row["label_source"] == "llm_coldstart" for row in result["rows"])
+    # category 是归档维度，必须提到顶层；混进 labels 会被契约判「未定义的标签」整条作废
+    first = result["rows"][0]
+    assert "category" not in first["labels"]
+    assert first["category"] == "macro_policy"
 
 
 def test_label_many_records_failure_without_aborting(llm_labeler_mod):
