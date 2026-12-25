@@ -238,10 +238,14 @@ def cmd_label(args) -> int:
     rows = _read_jsonl(Path(args.input))
     print(f"[label] {len(rows)} 条 → {llm_labeler.MODEL_ID}（temp=0，贪婪解码）")
     backend = getattr(args, "backend", "mlx")
+    compact = backend == "web"
     if backend == "web":
         web_mod = _load("cal_web_qwen", "web_qwen.py")
         client = web_mod.WebQwenClient(timeout=args.web_timeout)
-        print(f"[label] 后端=网页千问（59 域 qwen-web-channel）timeout={args.web_timeout}s")
+        print(
+            f"[label] 后端=网页千问（常驻 chat 会话，不重开窗）timeout={args.web_timeout}s"
+            "｜精简 prompt（逐字符键入，长度即耗时）"
+        )
     else:
         client = llm_labeler.LocalMlxClient()
         print(f"[label] 后端=本地 MLX {llm_labeler.MODEL_ID}")
@@ -250,7 +254,11 @@ def cmd_label(args) -> int:
         if done % 10 == 0 or done == total:
             print(f"[label] {done}/{total}")
 
-    result = llm_labeler.label_many(client, rows, progress=progress)
+    try:
+        result = llm_labeler.label_many(client, rows, progress=progress, compact=compact)
+    finally:
+        if hasattr(client, "close"):
+            client.close()
     out = Path(args.out)
     _write_jsonl(out, result["rows"])
     print(f"[label] ok={result['n_ok']} fail={result['n_fail']} → {out}")

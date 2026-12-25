@@ -1,16 +1,18 @@
-"""网页千问通道适配（59 域 qwen-web-channel 的 CLI 调用封装）。
+"""网页千问通道适配（59 域 qwen-web-channel，常驻 chat 会话）。
 
-为什么用网页千问当教师：
-- 蒸馏语料的价值上限 = 教师模型质量；本地 4B 实测把 98/100 事件判成同一语义通道、
-  方向 lift ≈ 0，它的推理链即使「碰巧兑现」也不该进训练集。
-- 网页端千问（带联网与历史会话）语义能力强得多，且复用登录态零额外额度。
+为什么用网页千问当教师：蒸馏语料的价值上限 = 教师模型质量。本地 4B 实测把 98/100 事件
+判成同一语义通道、方向 lift ≈ 0，它的推理链即使碰巧兑现也不该进训练集。
 
-为什么走 subprocess 而不是 import：跨域调用规范（B-001）禁止直接 import 别的域的
-scripts；组件已声明 ``skill/scripts/qwen_web.py`` 为 entrypoint，按 CLI 契约调用。
+为什么必须用 **chat 常驻模式**（血泪教训，2026-12-25）：
+- ``ask`` 模式每次调用都 `open` 一次页面 → 每条一个**新会话窗口**，旧窗口连同已键入内容作废；
+- 脚本是**逐字符键入**（``bsk press`` 每字符一次进程调用），2500 字符 prompt 要 4 分钟；
+- 若再叠加超时重试，等于把 4 分钟的键入白做一遍、再换一个新窗口。
 
-已知坑（来自组件注释，此处做兜底）：
-- 首屏弹窗/轮播会让「取回回复」偶发为空 → 空回复重试一次；
-- 逐字键入，单条 30–90 秒，**不适合大批量**；100 条预计 1.5–2.5 小时。
+所以本适配器：①起一个常驻 chat 子进程，全程同一会话；②**不重试**（失败即记录，由上层
+跳过）；③prompt 必须是**单行**（chat 按行读入，多行会被拆成多条提问）且用精简规则。
+
+已知瓶颈：逐字符键入不可绕过（``fill`` 对千问的 contenteditable 无效，实测回退），
+故 prompt 长度直接等于耗时，标注侧一律用 ``build_user_prompt(..., compact=True)``。
 """
 
 from __future__ import annotations
@@ -19,8 +21,9 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
-#: 组件脚本默认位置（相对本文件：65/core → 仓库根 → 59 域组件）
+#: 组件脚本默认位置（65/core → 仓库根 → 59 域组件）
 DEFAULT_SCRIPT = (
     Path(__file__).resolve().parents[2]
     / "59-通用组件管理"
@@ -33,60 +36,88 @@ DEFAULT_SCRIPT = (
 
 
 class WebQwenClient:
-    """把 ``client(system, user) -> str`` 契约适配到网页千问。"""
+    """把 ``client(system, user) -> str`` 契约适配到网页千问常驻会话。"""
 
     def __init__(
         self,
         script: str | Path = DEFAULT_SCRIPT,
-        timeout: int = 120,
-        retries: int = 1,
+        timeout: int = 240,
         url: str | None = None,
     ):
         self.script = Path(script)
         self.timeout = timeout
-        self.retries = retries
         self.url = url
         if not self.script.is_file():
             raise FileNotFoundError(f"qwen-web-channel 脚本不存在: {self.script}")
+        self._proc: subprocess.Popen[str] | None = None
 
-    def _ask_once(self, prompt: str) -> str:
+    # ---------------------------------------------------------------- 生命周期
+
+    def _start(self) -> subprocess.Popen[str]:
         command = [
             sys.executable,
             "-B",
             str(self.script),
-            "ask",
-            prompt,
+            "chat",
             "--json",
             "--timeout",
             str(self.timeout),
         ]
         if self.url:
             command += ["--url", self.url]
-        completed = subprocess.run(  # noqa: S603 — 入参固定，无 shell
+        # stderr 丢弃：组件会在 stderr 打进度/警告，混进 stdout 会破坏逐行 JSON 解析
+        return subprocess.Popen(  # noqa: S603 — 入参固定，无 shell
             command,
-            capture_output=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             text=True,
-            timeout=self.timeout + 90,
+            bufsize=1,
         )
-        payload = (completed.stdout or "").strip()
-        if not payload:
-            return ""
+
+    def close(self) -> None:
+        proc, self._proc = self._proc, None
+        if proc is None:
+            return
         try:
-            data = json.loads(payload)
-        except json.JSONDecodeError:
-            return ""
-        if isinstance(data, list) and data:
-            return str(data[0].get("answer") or "").strip()
-        if isinstance(data, dict):
-            return str(data.get("answer") or "").strip()
-        return ""
+            if proc.stdin:
+                proc.stdin.write(":q\n")
+                proc.stdin.flush()
+        except (BrokenPipeError, ValueError):
+            pass
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+    def __enter__(self) -> WebQwenClient:
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
+    # ---------------------------------------------------------------- 调用
+
+    @staticmethod
+    def _one_line(text: str) -> str:
+        """chat 模式按行读入：把换行压成空格，否则一条提问会被拆成多条。"""
+        return " ".join(line.strip() for line in str(text).splitlines() if line.strip())
 
     def __call__(self, system: str, user: str) -> str:
-        prompt = f"{system}\n\n{user}"
-        for attempt in range(self.retries + 1):
-            answer = self._ask_once(prompt)
-            if answer:
-                return answer
-            if attempt < self.retries:
-                continue
-        raise RuntimeError("网页千问返回空回复（可能首屏弹窗或登录态失效）")
+        if self._proc is None or self._proc.poll() is not None:
+            self._proc = self._start()
+        prompt = self._one_line(f"{system}\n\n{user}")
+        assert self._proc.stdin and self._proc.stdout
+        self._proc.stdin.write(prompt + "\n")
+        self._proc.stdin.flush()
+        line = self._proc.stdout.readline()
+        if not line:
+            raise RuntimeError("千问会话已断开（常驻进程退出）")
+        try:
+            payload = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"千问返回非 JSON 行: {line[:120]!r}") from exc
+        answer = str(payload.get("answer") or "").strip()
+        if not answer:
+            raise RuntimeError("千问返回空回复")
+        return answer

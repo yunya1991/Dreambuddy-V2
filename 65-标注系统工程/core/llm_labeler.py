@@ -86,15 +86,48 @@ RULES = """第一步 裁决影响：这条新闻是否会改变风险资产（cr
 自行分类的类别会被人工抽检，请按你能解释清楚的标准命名，并在 rationale.event_type 里写明归类依据。"""
 
 
-def build_user_prompt(text: str, context: dict[str, Any] | None = None) -> str:
-    """构造标注指令。**不注入**任何 hint / 收益 / 预测字段。"""
+#: 网页千问用的精简规则（单行、≤900 字符）。
+#: 为什么需要单独一份：网页端是逐字符键入，prompt 长度直接等于耗时（2500 字符约 4 分钟，
+#: 900 字符约 1.5 分钟）；且 chat 常驻模式按行读入，多行 prompt 会被拆成多条提问。
+COMPACT_RULES = (
+    "标注一条新闻，只输出一个 JSON 对象（无解释、无 Markdown 围栏、不要思维过程）。"
+    "禁止猜测实际涨跌，只依据事件本身推理。模板："
+    '{"impact":{"has_impact":true,"scope":"single_asset|multi_asset|market_wide",'
+    '"channel":"liquidity|risk_appetite|regulation|fundamentals|technicals",'
+    '"horizon":"minutes|hours|days"},"reasoning":"≤200字：主体+工具→中间变量→受影响资产类别→时滞",'
+    '"claims":[{"asset":"SPY|QQQ|IWM|HYG|TLT|GLD|UUP|USO|BTC-USD|ETH-USD",'
+    '"expect":"up|down|flat","mechanism":"≤40字传导机制","horizon":"minutes|hours|days"}],'
+    '"event_type":"monetary_policy|macro_data|fiscal_policy|unknown 或自行蛇形命名(英文小写+下划线2-24字符)",'
+    '"direction":"positive|negative|neutral","importance":1,'
+    '"rationale":{"event_type":"归类依据≤60字","direction":"","importance":""},'
+    '"confidence":{"event_type":0.8,"direction":0.6,"impact":0.7}}。'
+    "规则：①宏观型（央行/统计/财政、加息降息、非农CPI、FOMC、赤字）至少2条claims落TLT/UUP/SPY/QQQ/GLD；"
+    "②单类别型（量子攻击比特币、交易所被黑、单链漏洞）只写BTC-USD/ETH-USD，别硬套宏观；"
+    "③unknown仅用于纯营销/纯社交/纯人事噪音，判不准就自行分类；④claims只写有机制依据的，宁缺勿凑。"
+    "直接输出 JSON，不要反问、不要提议后续服务、不要附加任何说明。"
+)
+
+
+def build_user_prompt(
+    text: str, context: dict[str, Any] | None = None, compact: bool = False
+) -> str:
+    """构造标注指令。**不注入**任何 hint / 收益 / 预测字段。
+
+    ``compact=True`` 供网页千问用：规则压成单行（逐字符键入，长度即耗时）。
+    """
     context = context or {}
     meta = []
     if context.get("as_of"):
         meta.append(f"时间: {str(context['as_of'])[:10]}")
     if context.get("asset_classes"):
         meta.append("涉及资产类: " + ",".join(map(str, context["asset_classes"])))
-    head = "\n".join(meta)
+    head = " ".join(meta)
+    if compact:
+        return (
+            f"事件标题：{text}（{head}）\n\n{COMPACT_RULES}"
+            if head
+            else f"事件标题：{text}\n\n{COMPACT_RULES}"
+        )
     return (
         f"事件标题：{text}\n"
         + (f"{head}\n" if head else "")
@@ -182,8 +215,12 @@ def parse_label_json(raw: str) -> dict[str, Any]:
         return {"ok": False, "reason": "空输出"}
     payload = _first_json_object(raw)
     if payload is None:
+        # 网页千问会把 JSON 整体放进字符串再转义（`{\"a\":1}`），首轮配平必然失败；
+        # 只在失败路径做一次反转义重试，避免破坏正常 JSON 文本里的合法引号。
+        payload = _first_json_object(raw.replace('\\"', '"').replace("\\\\", "\\"))
+    if payload is None:
         reason = "JSON 不完整或被截断" if "{" in raw else "未找到 JSON 对象"
-        return {"ok": False, "reason": reason}
+        return {"ok": False, "reason": reason, "raw_head": raw[:600], "raw_len": len(raw)}
 
     labels: dict[str, str] = {}
     event_type_novel = False
@@ -297,10 +334,15 @@ class LocalMlxClient:
             )
 
 
-def label_one(client: Callable[[str, str], str], text: str, context: dict[str, Any] | None = None):
+def label_one(
+    client: Callable[[str, str], str],
+    text: str,
+    context: dict[str, Any] | None = None,
+    compact: bool = False,
+):
     """标注单条；异常一律转成 ok=False，不中断批量。"""
     try:
-        raw = client(SYSTEM, build_user_prompt(text, context))
+        raw = client(SYSTEM, build_user_prompt(text, context, compact=compact))
     except Exception as exc:  # noqa: BLE001 — 单条失败不该终止整批
         return {"ok": False, "reason": f"调用异常: {type(exc).__name__}: {exc}"}
     parsed = parse_label_json(raw)
@@ -313,12 +355,16 @@ def label_many(
     client: Callable[[str, str], str],
     rows: list[dict[str, Any]],
     progress: Callable[[int, int], None] | None = None,
+    compact: bool = False,
 ) -> dict[str, Any]:
-    """批量标注。输入行可含 forward_return_24h 等元数据，但**不会**传给模型。"""
+    """批量标注。输入行可含 forward_return_24h 等元数据，但**不会**传给模型。
+
+    ``compact=True`` 用精简规则（网页千问：prompt 长度＝逐字符键入耗时）。
+    """
     results: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []
     for index, row in enumerate(rows, start=1):
-        parsed = label_one(client, str(row.get("text") or ""), row.get("context"))
+        parsed = label_one(client, str(row.get("text") or ""), row.get("context"), compact=compact)
         if parsed["ok"]:
             results.append(
                 {

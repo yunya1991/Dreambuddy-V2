@@ -160,3 +160,11 @@ def test_unknown_still_allowed_for_true_noise():
     parsed = labeler.parse_label_json(_payload("unknown"))
     assert parsed["ok"] is True
     assert parsed["event_type_novel"] is False
+
+
+def test_escaped_json_from_web_qwen_is_parsed():
+    """网页千问会把整个 JSON 放进字符串再转义（``{\\"a\\":1}``），必须能解析。"""
+    raw = _payload("tech_risk").replace('"', '\\"')
+    parsed = labeler.parse_label_json(raw)
+    assert parsed["ok"] is True
+    assert parsed["labels"]["event_type"] == "tech_risk"
