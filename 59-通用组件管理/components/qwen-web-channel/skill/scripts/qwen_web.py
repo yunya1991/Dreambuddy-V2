@@ -8,8 +8,10 @@ InputEvent）只会改显示、不会激活发送按钮；因此本通道用 `bs
 关键约束（踩坑结论，勿改）：
 1. bsk 的 session 只在**同一进程**内有效，因此 open/输入/发送/读取必须在一个 Python 进程里串起来；
 2. 弹窗/轮播让页面持续变化，`--observation` 会频繁失效，统一改用 `--expect` 做前置校验；
-3. `bsk fill` 对 contenteditable 返回 rc=3，不可用；
-4. `sync` 默认输出增量 diff，读页面必须加 `--full`。
+3. 写 prompt 用「先 press 首字符落位光标 → 整段 `bsk fill`」：直接 fill 报 `fill_focus_lost`
+   （rc=3），先落位后 2226 字/0.57s 一次写入（2026-12-26 实测），比逐字符快 1000 倍；
+4. 合成 ⌘V（粘贴）在 Chromium 被视为不可信事件，rc=0 但输入框不变化，不能当主路径；
+5. `sync` 默认输出增量 diff，读页面必须加 `--full`。
 
 用法：
   python3 qwen_web.py ask "问题1" "问题2"        # 同一标签页内多轮（一次调用）
@@ -146,10 +148,18 @@ def _bsk_bin() -> str:
 
 
 class QwenWeb:
-    def __init__(self, url: str = DEFAULT_URL, scope: str = DEFAULT_SCOPE, verbose: bool = False):
+    def __init__(
+        self,
+        url: str = DEFAULT_URL,
+        scope: str = DEFAULT_SCOPE,
+        verbose: bool = False,
+        input_mode: str = "fill",
+    ):
         self.url = url
         self.scope = scope
         self.verbose = verbose
+        #: 输入方式：fill（整段写入，默认，秒级）/ paste（剪贴板粘贴）/ type（逐字符）
+        self.input_mode = input_mode
         self.box_ref: str | None = None
         self.last_vom = ""
         self.last_vom_path = ""
@@ -280,15 +290,63 @@ class QwenWeb:
             self.box_ref = box
         return self.box_ref
 
-    def fill_text(self, text: str) -> bool:
-        """整段写入输入框（一次 bsk fill），失败返回 False 由调用方回退逐字符。
+    def _clear_box(self) -> None:
+        """清空输入框：fill 失败要回退逐字符键入，不先清会出现重复 prompt。"""
+        if not self._refresh_box():
+            return
+        self._bsk("press", "Meta+A", self.box_ref, timeout=60)
+        self._bsk("press", "Backspace", self.box_ref, timeout=60)
 
-        为什么需要：type_text 逐字符走 ``bsk press``，每字符一次进程调用；标注场景的
-        prompt 约 2500 字符，逐字键入需 4 分钟以上并导致超时。fill 由 bsk 一次完成。
-        校验环节不可省：fill 对 contenteditable 可能静默失效，若不校验会发出空消息。
+    def fill_text(self, text: str) -> bool:
+        """整段写入输入框（一次 bsk fill，实测 2226 字 / 0.57 秒）。
+
+        为什么要先按一个字符：直接 fill 会报 ``fill_focus_lost``（光标没落进 contenteditable），
+        先 press 首字符把 caret 落位，fill 就能整段覆盖写入并顶替掉那个字符（2026-12-26 实测）。
+        校验看 bsk 回传的 ``value_length`` 而不是 VOM 文本：长 prompt 的 VOM 会被截断，
+        用文本比对会误判失败，进而回退逐字符键入（实测白烧 3 分钟）。
         """
+        if not text or not self.box_ref:
+            return False
+        head = KEY_ALIASES.get(text[0], text[0])
+        primed = (
+            self._bsk(
+                "press", head, self.box_ref, "--expect", self._expect(self.box_ref), timeout=60
+            ).get("_exit")
+            == 0
+        )
         res = self._bsk(
             "step", "--action", "fill", "--params", json.dumps({"ref": self.box_ref, "value": text})
+        )
+        result = (res.get("action") or {}).get("result") or {}
+        if res.get("_exit") == 0 and int(result.get("value_length") or 0) == len(text):
+            return True
+        if primed:
+            # 撤掉为落位按下的那个字符，避免回退逐字符键入时出现重复首字
+            self._bsk("press", "Backspace", self.box_ref, timeout=60)
+        return False
+
+    def paste_text(self, text: str) -> bool:
+        """剪贴板粘贴：pbcopy 写入 → 聚焦输入框 → Meta+V，一次灌入整段 prompt。
+
+        为什么默认走粘贴：千问的 contenteditable 不吃 ``bsk fill``（rc=3），逐字符 press
+        实测约 4 字/秒，一条 2500 字 prompt 要 10 分钟；粘贴是秒级（2026-12-26 实测瓶颈）。
+        校验不可省：粘贴可能落在错误焦点，不校验就会发出空消息。
+        代价：会覆盖系统剪贴板文本（用户已确认可接受）。
+        """
+        try:
+            proc = subprocess.run(["pbcopy"], input=text, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if proc.returncode != 0:
+            return False
+        self._focus()
+        res = self._bsk(
+            "press",
+            "Meta+V",
+            self.box_ref,
+            "--expect",
+            self._expect(self.box_ref),
+            timeout=60,
         )
         if res.get("_exit") != 0:
             return False
@@ -296,6 +354,21 @@ class QwenWeb:
             return text[:12] in self._sync()
         except Exception:
             return False
+
+    def input_text(self, text: str) -> list[str]:
+        """按 ``input_mode`` 写入 prompt，失败逐级回退，返回仍未键入的字符（空=成功）。
+
+        默认 fill（一次整段写入，秒级，不碰系统剪贴板）；paste 需要环境允许合成 ⌘V
+        （Chromium 实测丢弃，rc=0 但输入框不变），只作特定环境备用；最后才逐字符键入。
+        """
+        for mode in {"fill": ["fill"], "paste": ["paste", "fill"], "type": []}[self.input_mode]:
+            if mode == "fill" and self.fill_text(text):
+                return []
+            if mode == "paste" and self.paste_text(text):
+                return []
+        # 回退逐字符前先清空：fill 可能已写入半段，直接追加会拼出重复 prompt
+        self._clear_box()
+        return self.type_text(text)
 
     def type_text(self, text: str) -> list[str]:
         """逐字真实键入，返回仍失败的字符列表。
@@ -554,11 +627,10 @@ class QwenWeb:
             raise RuntimeError("刷新后仍未找到输入框")
         self.box_ref = box
         self._focus()
-        # 长 prompt 优先整段 fill（秒级）；不支持时回退逐字符键入（慢但兼容）
-        if not self.fill_text(prompt):
-            failed = self.type_text(prompt)
-            if failed:
-                print("[warn] 以下字符未能键入: %r" % failed, file=sys.stderr)
+        # 默认剪贴板粘贴（秒级）；粘贴不可用时回退 fill，再不行逐字符键入
+        failed = self.input_text(prompt)
+        if failed:
+            print("[warn] 以下字符未能键入: %r" % failed, file=sys.stderr)
         self.send()
         answer = self.wait_reply(prompt, timeout_s=timeout_s)
         self.save_vom(self.last_vom, tag=tag)
@@ -579,12 +651,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     parser.add_argument("--dump-vom", help="把最后一轮 VOM 文本落盘，便于排查抽取问题")
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument(
+        "--input-mode",
+        choices=("fill", "paste", "type"),
+        default="fill",
+        help="prompt 写入方式：fill=整段写入（默认，秒级）/ paste=剪贴板 / type=逐字符",
+    )
     args = parser.parse_args(argv)
 
     if args.action == "ask" and not args.prompts:
         parser.error("ask 模式至少需要一个提问")
 
-    client = QwenWeb(url=args.url, scope=args.scope, verbose=args.verbose)
+    client = QwenWeb(
+        url=args.url, scope=args.scope, verbose=args.verbose, input_mode=args.input_mode
+    )
     client.open()
 
     if args.action == "chat":
