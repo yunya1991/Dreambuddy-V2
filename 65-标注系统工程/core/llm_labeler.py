@@ -31,6 +31,13 @@ SCOPES = ("single_asset", "multi_asset", "market_wide", "none")
 CHANNELS = ("liquidity", "risk_appetite", "regulation", "fundamentals", "technicals", "none")
 HORIZONS = ("minutes", "hours", "days", "none")
 
+#: 可验证断言的资产取值域与期望方向。与 ``core/cross_asset.BASKET`` 必须一致，
+#: 由 ``tests/test_llm_labeler.py`` 的同步断言守住（不一致即测试失败，不靠人记）。
+CLAIM_ASSETS = ("SPY", "QQQ", "IWM", "HYG", "TLT", "GLD", "UUP", "USO", "BTC-USD", "ETH-USD")
+EXPECTS = ("up", "down", "flat")
+#: 单条事件最多几条断言：多了模型会凑数，且验证成本上升
+MAX_CLAIMS = 6
+
 SYSTEM = (
     "你是金融事件标注专家。只输出一个 JSON 对象，不要解释、不要 Markdown 围栏、不要多余文字，"
     "不要输出思考过程。所有文本字段用中文（枚举值除外）。"
@@ -48,7 +55,16 @@ RULES = """第一步 裁决影响：这条新闻是否会改变风险资产（cr
    「主体+工具 → 中间变量 → 受影响资产类别 → 时滞」
    例：美联储降息50bp → 无风险利率下行、贴现率下降 → crypto 等高 beta 风险资产估值抬升 → 1-4 小时先反应
    禁止空话（如「市场情绪良好」「影响较大」），每一段都要能复核。
-第四步 三标签按规则判定：
+第四步 给可验证断言 claims（1-6 条，推理链的「谁受益/谁受损」必须落成可检验的条目）：
+   - asset 只能取：SPY/QQQ/IWM/HYG/TLT/GLD/UUP/USO/BTC-USD/ETH-USD
+   - expect ∈ [up, down, flat]：该资产在事件窗口内的**方向**（不是幅度）
+   - mechanism：一句话说明传导机制（如「实际利率上行压低久期资产」）
+   - horizon ∈ [minutes, hours, days]
+   - **宏观事件必须写宏观资产**：若 channel ∈ [liquidity, risk_appetite] 或事件主体为央行/统计/财政，
+     至少 2 条断言要落在 TLT/UUP/SPY/QQQ/GLD 上（不许只写 crypto 了事）；
+     只在单链上协议、单一加密项目这类 single_asset 事件里，才允许只写 BTC-USD/ETH-USD。
+   - 只写你有机制依据的资产；无依据的资产不要列（宁缺勿凑）
+第五步 三标签按规则判定：
 1. event_type ∈ [monetary_policy, macro_data, fiscal_policy, unknown]
    - 按「主体 + 工具」判：央行用利率/准备金 → monetary_policy；财政部/税/预算/赤字 → fiscal_policy；
      就业/CPI/GDP 等统计 → macro_data；
@@ -77,7 +93,9 @@ def build_user_prompt(text: str, context: dict[str, Any] | None = None) -> str:
         + RULES
         + "\n\n只输出如下 JSON（reasoning ≤300 字，rationale 每条 ≤120 字，confidence 为 0-1）：\n"
         '{"impact":{"has_impact":true,"scope":"","channel":"","horizon":""},'
-        '"reasoning":"","event_type":"","direction":"","importance":0,'
+        '"reasoning":"",'
+        '"claims":[{"asset":"","expect":"","mechanism":"","horizon":""}],'
+        '"event_type":"","direction":"","importance":0,'
         '"rationale":{"event_type":"","direction":"","importance":""},'
         '"confidence":{"event_type":0.0,"direction":0.0,"impact":0.0}}'
     )
@@ -120,6 +138,33 @@ def _normalize_impact(payload: dict[str, Any]) -> dict[str, Any]:
         value = str(raw.get(name) or "none").strip()
         impact[name] = value if value in allowed else "none"
     return impact
+
+
+def _normalize_claims(payload: dict[str, Any]) -> list[dict[str, str]]:
+    """解析可验证断言。非法条目**丢弃而不是整条失败**（一条脏断言不该毁掉全部标注）。"""
+    raw = payload.get("claims")
+    if not isinstance(raw, list):
+        return []
+    claims: list[dict[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        asset = str(item.get("asset") or "").strip().upper()
+        expect = str(item.get("expect") or "").strip().lower()
+        if asset not in CLAIM_ASSETS or expect not in EXPECTS:
+            continue
+        horizon = str(item.get("horizon") or "hours").strip().lower()
+        claims.append(
+            {
+                "asset": asset,
+                "expect": expect,
+                "mechanism": str(item.get("mechanism") or "").strip()[:60],
+                "horizon": horizon if horizon in HORIZONS else "hours",
+            }
+        )
+        if len(claims) >= MAX_CLAIMS:
+            break
+    return claims
 
 
 def parse_label_json(raw: str) -> dict[str, Any]:
@@ -169,6 +214,7 @@ def parse_label_json(raw: str) -> dict[str, Any]:
         "labels": labels,
         "impact": _normalize_impact(payload),
         "reasoning": reasoning,
+        "claims": _normalize_claims(payload),
         "rationale": rationale,
         "confidence": confidence,
     }
@@ -260,6 +306,7 @@ def label_many(
                     "labels": parsed["labels"],
                     "impact": parsed["impact"],
                     "reasoning": parsed["reasoning"],
+                    "claims": parsed.get("claims") or [],
                     "rationale": parsed["rationale"],
                     "confidence": parsed["confidence"],
                     "label_source": "llm_coldstart",

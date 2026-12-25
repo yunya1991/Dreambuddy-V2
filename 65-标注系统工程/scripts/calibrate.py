@@ -21,6 +21,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import random
 import re
 import sys
 from collections import Counter, defaultdict
@@ -124,6 +125,7 @@ llm_labeler = _load("cal_llm", "llm_labeler.py")
 agree = _load("cal_agree", "agree.py")
 cross_asset = _load("cal_cross", "cross_asset.py")
 target_mod = _load("cal_target", "target.py")
+claims_mod = _load("cal_claims", "claims.py")
 
 
 def _sha256_rows(rows: list[dict[str, Any]]) -> str:
@@ -488,6 +490,139 @@ def cmd_verify(args) -> int:
         encoding="utf-8",
     )
     print(f"[verify] 报告 → {out}")
+    return 0
+
+
+def cmd_claims(args) -> int:
+    """推理链裁决：千问 loop 写 claims，跨资产只当裁判（不预测）。
+
+    判的不是「方向准不准」，而是「推理链声称的传导是否被市场兑现」；兑现率不过半的
+    推理链不进蒸馏语料。显著性用「随机重排 expect」的置换检验，防把噪声当结论。
+    """
+    prices = cross_asset.load_prices(Path(args.cache))
+    llm_rows = _read_jsonl(Path(args.llm))
+    meta = {row["task_id"]: row for row in _read_jsonl(Path(args.sample))}
+
+    corpus: list[dict[str, Any]] = []
+    verdict_dist: Counter = Counter()
+    by_asset: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    by_expect: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    hits = verifiable = 0
+    pairs: list[tuple[float, str]] = []
+
+    for row in llm_rows:
+        info = meta.get(row["task_id"]) or {}
+        claims = row.get("claims") or []
+        as_of = str((info.get("context") or {}).get("as_of") or "")
+        if not as_of:
+            verdict_dist["no_as_of"] += 1
+            continue
+        if not claims:
+            verdict_dist["no_claims"] += 1
+            continue
+        window = cross_asset.session_window(str(info.get("ts") or as_of))
+        returns = cross_asset.forward_returns(prices, as_of)[window]
+        result = claims_mod.verify_claims(claims, returns, args.flat_tau)
+        verdict_dist[result["verdict"]] += 1
+        for item in result["detail"]:
+            if item["hit"] is None:
+                continue
+            hits += int(item["hit"])
+            verifiable += 1
+            by_asset[item["asset"]][0] += int(item["hit"])
+            by_asset[item["asset"]][1] += 1
+            by_expect[item["expect"]][0] += int(item["hit"])
+            by_expect[item["expect"]][1] += 1
+            pairs.append((float(item["ret"]), item["expect"]))
+        corpus.append(
+            {
+                "task_id": row["task_id"],
+                "text": info.get("text"),
+                "reasoning": row.get("reasoning"),
+                "claims": claims,
+                "target_window": window,
+                "claim_verdict": result["verdict"],
+                "claim_hit_rate": result["hit_rate"],
+                "claim_detail": result["detail"],
+                "labels": row.get("labels"),
+                "label_source": "llm_coldstart",
+                # 训练用标签：推理链是否被市场兑现（不是方向标签）
+                "rationale_verified": result["verdict"],
+            }
+        )
+
+    rate = hits / verifiable if verifiable else 0.0
+    total_claims = sum(len(item["claims"]) for item in corpus)
+    print(
+        f"[claims] 事件 {len(corpus)}｜断言 {total_claims}"
+        f"｜可验证 {verifiable}｜兑现 {hits}｜兑现率 {rate:.4f}"
+    )
+    print(f"[claims] 裁决分布 {dict(verdict_dist)}")
+
+    if verifiable:
+        rng = random.Random(args.seed)
+        null: list[float] = []
+        options = ("up", "down", "flat")
+        for _ in range(args.permutations):
+            h = 0
+            for ret, _ in pairs:
+                expect = rng.choice(options)
+                if expect == "up":
+                    h += int(ret > args.flat_tau)
+                elif expect == "down":
+                    h += int(ret < -args.flat_tau)
+                else:
+                    h += int(abs(ret) <= args.flat_tau)
+            null.append(h / len(pairs))
+        null.sort()
+        p_value = sum(1 for value in null if value >= rate) / len(null)
+        print(f"[claims] 置换检验 null 均值 {sum(null) / len(null):.4f}｜p={p_value:.4f}")
+    else:
+        p_value = None
+
+    print("\n| 期望 | 兑现 | 可验证 | 兑现率 |")
+    print("|---|---|---|---|")
+    for expect, (hit, total) in sorted(by_expect.items(), key=lambda kv: -kv[1][1]):
+        print(f"| {expect} | {hit} | {total} | {hit / total:.4f} |")
+
+    print("\n| 资产 | 兑现 | 可验证 | 兑现率 |")
+    print("|---|---|---|---|")
+    for asset, (hit, total) in sorted(by_asset.items(), key=lambda kv: -kv[1][1]):
+        print(f"| {asset} | {hit} | {total} | {hit / total:.4f} |")
+
+    if rate >= 0.6 and (p_value is not None and p_value < 0.05):
+        verdict = "推理链可用：兑现率 ≥0.60 且置换检验 p<0.05"
+    elif rate >= 0.5:
+        verdict = "推理链弱可用：兑现率 ≥0.50 但未过显著性，只作候选语料"
+    else:
+        verdict = "推理链不可用：兑现率 <0.50，不得进蒸馏语料"
+    print(f"\n[claims] 结论：{verdict}")
+
+    out = Path(args.out)
+    _write_jsonl(out, corpus)
+    report = out.with_name("claims.json")
+    report.write_text(
+        json.dumps(
+            {
+                "n_events": len(corpus),
+                "n_claims": total_claims,
+                "n_verifiable": verifiable,
+                "n_hit": hits,
+                "hit_rate": round(rate, 4),
+                "permutation_p": round(p_value, 4) if p_value is not None else None,
+                "flat_tau": args.flat_tau,
+                "verdict_dist": dict(verdict_dist),
+                "by_expect": {k: {"hit": v[0], "n": v[1]} for k, v in by_expect.items()},
+                "by_asset": {k: {"hit": v[0], "n": v[1]} for k, v in by_asset.items()},
+                "verdict": verdict,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    print(f"[claims] 语料 → {out}")
+    print(f"[claims] 报告 → {report}")
     return 0
 
 
@@ -985,6 +1120,16 @@ def main() -> int:
     )
     verify.add_argument("--out", default=str(CALIB / "verify.json"))
     verify.set_defaults(func=cmd_verify)
+
+    claims = sub.add_parser("claims", help="推理链裁决：LLM 写 claims，跨资产当裁判")
+    claims.add_argument("--llm", default=str(CALIB / "llm-100.jsonl"))
+    claims.add_argument("--sample", default=str(CALIB / "sample-100.jsonl"))
+    claims.add_argument("--cache", default=str(CALIB / "cross-asset-daily.csv"))
+    claims.add_argument("--flat-tau", type=float, default=0.002, help="|收益| 小于此值算持平")
+    claims.add_argument("--permutations", type=int, default=2000)
+    claims.add_argument("--seed", type=int, default=20261225)
+    claims.add_argument("--out", default=str(CALIB / "reasoning-corpus.jsonl"))
+    claims.set_defaults(func=cmd_claims)
 
     cross = sub.add_parser("cross", help="跨资产校验：宏观事件的方向裁决看资产篮子")
     cross.add_argument("--llm", default=str(CALIB / "llm-100.jsonl"))
