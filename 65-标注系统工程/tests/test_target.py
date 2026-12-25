@@ -73,6 +73,23 @@ def test_non_trading_day_anchors_to_previous_session():
     assert result["target_risk_on_24h"] == pytest.approx(0.02 / len(cross.RISK_ON))
 
 
+def test_composite_checked_rejects_too_few_members():
+    """只剩加密两个成员时不得冒充「风险复合」（曾出现 risk_on=+7.4% 的假信号）。"""
+    returns = {"BTC-USD": 0.07, "ETH-USD": 0.08}
+    assert cross.composite_checked(returns, cross.RISK_ON, cross.MIN_MEMBERS["risk_on"]) is None
+
+
+def test_crypto_weekend_not_used_as_equity_anchor():
+    """加密有周末数据时，股票的「前一交易日」仍必须是上周五，不能滑到周日。"""
+    prices = _flat()
+    for symbol in ("BTC-USD", "ETH-USD"):
+        prices[symbol]["2023-01-28"] = 100.0  # 周六
+        prices[symbol]["2023-01-29"] = 100.0  # 周日
+    _with_return(prices, "SPY", 0.01)  # 周一 vs 周五
+    result = target.composite_targets(prices, ANCHOR, "2023-01-30T14:30:00Z")
+    assert result["target_risk_on_24h"] == pytest.approx(0.01 / len(cross.RISK_ON))
+
+
 # ---------------------------------------------------------------- 缺失不插值
 
 

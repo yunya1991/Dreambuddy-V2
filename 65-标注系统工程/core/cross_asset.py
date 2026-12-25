@@ -66,6 +66,33 @@ SIGN_MAP: dict[str, int] = {
 #: 「宏观事件的信息与推理在宏观资产上是否成立」。
 MACRO: tuple[str, ...] = ("SPY", "TLT", "GLD", "UUP")
 
+#: 日历基准：**排除 24h 加密**。用并集日历会把加密的周末算成「前一交易日」，
+#: 于是股票/债券/黄金全部缺失、复合只剩加密两天的跳动（实测某事件 risk_on=+7.4%），
+#: 既污染命中率也违反「缺失不插值」。
+CALENDAR_SYMBOLS: tuple[str, ...] = tuple(
+    symbol for symbol in BASKET if symbol not in {"BTC-USD", "ETH-USD"}
+)
+
+#: 复合的最少有效成员数：不够宁可不给值（不拿 2 个成员冒充「风险复合」）。
+MIN_MEMBERS: dict[str, int] = {"risk_on": 4, "macro": 3}
+
+
+def composite_checked(
+    returns: dict[str, float | None],
+    members: tuple[str, ...],
+    minimum: int,
+    use_sign: bool = False,
+) -> float | None:
+    """带最少成员约束的复合：成员不足返回 ``None``（禁止降级成少数成员均值）。"""
+    present = [
+        symbol
+        for symbol in members
+        if returns.get(symbol) is not None and SIGN_MAP.get(symbol, 1) != 0
+    ]
+    if len(present) < minimum:
+        return None
+    return signed(returns, members) if use_sign else composite(returns, members)
+
 
 def signed(returns: dict[str, float | None], members: tuple[str, ...]) -> float | None:
     """按 ``SIGN_MAP`` 归一后的等权复合（负向成员先取反），缺失成员不参与。"""
@@ -109,7 +136,12 @@ def unconditional_baseline(
     不给每个资产配自己的基线，就会把「美股本来就在涨」误当成信号。
     """
     dates = sorted(
-        {date for symbol in BASKET for date in (prices.get(symbol) or {}) if start <= date <= end}
+        {
+            date
+            for symbol in CALENDAR_SYMBOLS
+            for date in (prices.get(symbol) or {})
+            if start <= date <= end
+        }
     )
     up_ratio: dict[str, float] = {}
     for symbol in BASKET:
@@ -139,9 +171,14 @@ def unconditional_baseline(
             day_returns[symbol] = value
             if symbol in RISK_ON:
                 members.append(value)
-        if members:
+        if len(members) >= MIN_MEMBERS["risk_on"]:
             composite_ups.append(sum(members) / len(members))
-        macro = signed(day_returns, MACRO)
+        macro_members = [
+            symbol
+            for symbol in MACRO
+            if day_returns.get(symbol) is not None and SIGN_MAP.get(symbol, 1) != 0
+        ]
+        macro = signed(day_returns, MACRO) if len(macro_members) >= MIN_MEMBERS["macro"] else None
         if macro is not None:
             macro_ups.append(macro)
     up_ratio["risk_on"] = (
@@ -215,12 +252,13 @@ def _anchor(dates: list[str], as_of: str) -> int | None:
 
 
 def _calendar(prices: dict[str, dict[str, float]]) -> list[str]:
-    """全局交易日历（所有标的日期的并集）。
+    """全局交易日历：**只用股票/债券/商品**的日期并集（加密 24h 不参与定日）。
 
-    必须用全局日历：若按每个标的各自找锚点，某标的缺当日数据时会**静默滑到相邻交易日**，
-    把「没有数据」算成「那天没涨没跌」，与 SPEC「缺失不插值」冲突。
+    若把加密周末并进来，「前一交易日」会落到周日，股票/债券/黄金全缺失；
+    若按每个标的各自找锚点，某标的缺当日数据时会静默滑到相邻交易日。
+    两种都会把「没有数据」算成「没涨跌」，与 SPEC「缺失不插值」冲突。
     """
-    return sorted({date for symbol in BASKET for date in (prices.get(symbol) or {})})
+    return sorted({date for symbol in CALENDAR_SYMBOLS for date in (prices.get(symbol) or {})})
 
 
 def forward_returns(
@@ -265,8 +303,10 @@ def event_vector(prices: dict[str, dict[str, float]], as_of: str) -> dict[str, A
     payload: dict[str, Any] = {"as_of": as_of[:10]}
     for window in WINDOWS:
         rets = windows[window]
-        payload[f"risk_on_{window}"] = composite(rets, RISK_ON)
-        payload[f"macro_{window}"] = signed(rets, MACRO)
+        payload[f"risk_on_{window}"] = composite_checked(rets, RISK_ON, MIN_MEMBERS["risk_on"])
+        payload[f"macro_{window}"] = composite_checked(
+            rets, MACRO, MIN_MEMBERS["macro"], use_sign=True
+        )
         payload[f"safe_haven_{window}"] = composite(rets, SAFE_HAVEN)
         payload[f"usd_{window}"] = rets.get("UUP")
         for symbol in BASKET:

@@ -19,10 +19,6 @@ from typing import Any
 
 CORE = Path(__file__).resolve().parent
 
-#: 复合所需最少有效成员数（低于此值宁可不给标签，也不给噪声标签）
-MIN_MEMBERS_RISK_ON = 4
-MIN_MEMBERS_MACRO = 3
-
 #: τ 的兜底值：0.1%，标定不可达时使用，写进 manifest 供评测对齐
 DEFAULT_TAU = 0.001
 
@@ -43,6 +39,10 @@ def _load_cross() -> Any:
 
 
 cross_asset = _load_cross()
+
+#: 最少成员数：从 cross_asset 单一来源读取，避免出现第二套阈值（漂移即 bug）
+MIN_MEMBERS_RISK_ON = cross_asset.MIN_MEMBERS["risk_on"]
+MIN_MEMBERS_MACRO = cross_asset.MIN_MEMBERS["macro"]
 
 
 def _present(returns: dict[str, float | None], members: tuple[str, ...]) -> list[str]:
