@@ -162,7 +162,11 @@ direction          = positive 若 target_risk_on_24h >  τ
 
 ## 7. 前端（65 标注台）
 
-- 新增第 4 个 Tab「复盘」，**只读**：展示每条事件的目标值、篮子各资产收益、LLM 判定与真实方向的一致性；
+- **落点（2026-12-25 用户确认，替代原「第 4 Tab」写法）**：并发会话已新增「人工裁决」Tab，
+  当前共 5 个（标注 / 人工裁决 / 一致性 / 仲裁 / 进度看板）。复盘**并入「进度看板」页**，
+  作为其下半部分（M1–M4），**Tab 总数保持 5、不再新增**；
+- **只读**：展示每条事件的目标值、篮子各资产收益、LLM 判定与真实方向的一致性；
+- 数据源：只读 `runtime/calibration/cross-detail.jsonl`（`GET /api/review/targets`），**前端与路由都不重算**；
 - **blind 模式严禁下发 target**：沿用服务端白名单 `BLIND_CONTEXT_ALLOW`，target 键不在白名单内，由服务端剥离而非前端隐藏；
 - 空态：无跨资产缓存时显示「未拉取日期线缓存」+ 复现命令，不显示 0；
 - 单位标注：所有收益标 `ratio`（`+0.0276 = +2.76%`），免责块保留。
@@ -172,6 +176,9 @@ direction          = positive 若 target_risk_on_24h >  τ
 1. `python3 65-标注系统工程/scripts/calibrate.py cross` 输出 `risk_on` 主窗口提升 ≥ +0.034（不劣化基线结论）；
 2. 新增单测：τ 标定（三桶不空、边界值）、缺失处理（<4 成员 → null）、窗口选择（盘前/盘后/非交易日）、UUP 符号归一、**标注页不再接受 direction 写入（422）**；
 3. `annotate.py export` 产出的 `gold.jsonl` 100% 含 `target_*` 或显式 null 且 manifest 记录缺口；
+   - **P2 落地口径（2026-12-25）**：与 §3.3 冲突处按 §3.3 执行——target 为 null 的样本**不进** gold，
+     缺口逐条原因写入 `manifest.missing_reason_histogram`；`G-target-coverage < 0.98` 时门禁 FAIL、不发布 gold，
+     因此实际发布的 gold 是「100% 含 target 值」而非「含 null」。
 4. blind 接口回归：`GET /api/tasks` 响应体不含 `target_` 子串（断言级检查）；
 5. 契约变更后 `schema_guard` 能加载 v1.2.0（numeric 标签的 `values` 写法以 `schema_guard` 实测为准，若拒绝则改为整数档位集合）
    - **实测结论（2026-12-25）**：`values: ["-0.5","0.5"]`（区间端点声明）+ `kind=numeric` + `range{-0.5,0.5}` **被接受**，无需改整数档位集合；`load_label_schema()` 返回 `news_event_v1@1.2.0`，5 个标签、`units.neutral_tau=ratio` 均可用。
@@ -184,7 +191,7 @@ direction          = positive 若 target_risk_on_24h >  τ
 |---|---|---|
 | P0 | 口径固化 + `cross_asset.py` 生产化（已完成）+ τ 标定函数 | 单测通过 |
 | P1 | 契约 v1.2.0 + 三条门禁 | `audit` 命令输出新门禁 |
-| P2 | gold/sft/dataset_card/manifest 扩展 + 前端「复盘」Tab | 验收 3/4 通过 |
+| P2 | gold/sft/dataset_card/manifest 扩展 + 复盘视图（并入「进度看板」页，Tab 不增） | 验收 3/4 通过 |
 | P3 | 学生模型训练验证（29 域 trainer）：单资产 vs 跨资产 holdout 对比 | 跨资产提升 ≥ +0.05 才推广 |
 
 ## 10. 风险与回滚

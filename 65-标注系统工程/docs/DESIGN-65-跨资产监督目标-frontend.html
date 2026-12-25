@@ -59,11 +59,12 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
   <h1>65 标注台</h1>
   <div class="tabs">
     <div class="tab on">标注</div>
+    <div class="tab">人工裁决</div>
     <div class="tab">一致性</div>
     <div class="tab">仲裁</div>
-    <div class="tab new">复盘 <span style="font-size:10px">新增</span></div>
+    <div class="tab new">进度看板 · 复盘 <span style="font-size:10px">并入</span></div>
   </div>
-  <span class="badge">Tab 总数 4（原 3 + 新增 1，红线：不得再增）</span>
+  <span class="badge">Tab 总数 5（红线：不得再增；复盘并入进度看板页）</span>
   <span class="spacer"></span>
   <span class="badge tag">只读视图 · 不参与标注</span>
 </header>
@@ -175,7 +176,7 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
       <div class="note">
         本页为内部标注工具设计图，数值均为<b>示例</b>，不构成任何投资建议。<br />
         单位约定：所有收益为 ratio（0.0041 = +0.41%）；importance = score_1_5（1 最弱，5 最强）；心理时间窗 = 分钟/小时/天。<br />
-        Tab 红线：共 4 个（标注 / 一致性 / 仲裁 / 复盘），复盘页只读且禁止加入任何写操作。<br />
+        Tab 红线：共 5 个（标注 / 人工裁决 / 一致性 / 仲裁 / 进度看板），复盘作为「进度看板」页的下半部分（M1–M4），只读且禁止加入任何写操作。<br />
         盲态红线：Tab1 标注页的响应体<b>不得</b>包含 target_* 字段（服务端白名单剥离），本复盘页与之物理分离。
       </div>
     </div>

@@ -196,16 +196,25 @@ def _check_quota(schema: dict[str, Any], gold: list[dict[str, Any]]) -> dict[str
     min_label = int(schema["quality_gate"]["min_samples_per_label"])
     min_value = int(schema["quality_gate"]["min_samples_per_value"])
 
+    # 配额只考核人工/仲裁可写的标签：direction / target_* 由市场结果派生（无人工双标），
+    # 它们的质量由 G-target-coverage 与 manifest 的 α 记录兜底，不能拿"没有人工记录"判失败。
+    counted = _gate_alpha_labels(schema)
     per_label: Counter = Counter()
     per_value: dict[str, Counter] = {}
     for item in gold:
         for label, value in item["labels"].items():
+            if label not in counted:
+                continue
             per_label[label] += 1
             per_value.setdefault(label, Counter())[str(value)] += 1
 
     # 关键：必须校验 schema 里所有 mandatory 标签，而不是只校验 gold 中出现过的标签。
     # 否则空数据集或漏标某标签时会"假通过"（0 条也能 PASS）。
-    mandatory_labels = [label["name"] for label in schema["labels"] if label.get("mandatory")]
+    mandatory_labels = [
+        label["name"]
+        for label in schema["labels"]
+        if label.get("mandatory") and label["name"] in counted
+    ]
     label_fail = {
         label: per_label.get(label, 0)
         for label in mandatory_labels
@@ -287,12 +296,17 @@ def _targets_of(item: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
 
 
 def _check_target_coverage(
-    store, schema: dict[str, Any], gold: list[dict[str, Any]]
+    store,
+    schema: dict[str, Any],
+    gold: list[dict[str, Any]],
+    targets: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """G-target-coverage：派生覆盖率 ≥ 0.98（SPEC-65-跨资产 §6）。
 
-    未声明 target_* 的口径（v1.1.0 及更早）不设该门禁；
-    gold 为空时不可判（applicable=False），但绝不静默 PASS 真实数据。
+    优先用调用方传入的派生结果（export 会先派生再判门禁，避免「判完再算」两处分叉）；
+    未传时回退 gold 行或 task.item.target（P1 约定存放位）。
+    未声明 target_* 的口径（v1.1.0 及更早）不设该门禁；gold 为空时不可判（applicable=False），
+    但绝不静默 PASS 真实数据。
     """
     declared = [label for label in schema["labels"] if label["name"] in TARGET_LABELS]
     if not declared:
@@ -313,12 +327,18 @@ def _check_target_coverage(
             "threshold": TARGET_COVERAGE_MIN,
             "value": None,
         }
+    derived = (targets or {}).get("items") or {}
     covered = 0
     missing: list[str] = []
     for item in gold:
-        task = store.get_task(item["task_id"]) or {}
-        targets = _targets_of(item, task)
-        if all(targets.get(label) is not None for label in TARGET_LABELS):
+        if derived:
+            values = {
+                label: (derived.get(item["task_id"]) or {}).get(label) for label in TARGET_LABELS
+            }
+        else:
+            task = store.get_task(item["task_id"]) or {}
+            values = _targets_of(item, task)
+        if all(values.get(label) is not None for label in TARGET_LABELS):
             covered += 1
         else:
             missing.append(item["task_id"])
@@ -383,16 +403,23 @@ def _check_target_leak(store) -> dict[str, Any]:
 
 
 def evaluate(
-    store, schema: dict[str, Any], alpha_summary: dict[str, Any] | None = None
+    store,
+    schema: dict[str, Any],
+    alpha_summary: dict[str, Any] | None = None,
+    targets: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """执行全部门禁（7 条），返回 {pass, checks, gold_count, skipped, alpha, degraded}。"""
+    """执行全部门禁（7 条），返回 {pass, checks, gold_count, skipped, alpha, degraded}。
+
+    ``targets``：`core/export.py::derive_targets` 的结果。导出链路先派生再判门禁，
+    保证 gold 里的 target 与 G-target-coverage 用的是同一份数值（不重算两次）。
+    """
     gold, skipped = gold_records(store, schema_version=schema.get("schema_version"))
     checks = [
         _check_alpha(schema, alpha_summary),
         _check_agree(store, schema, gold),
         _check_quota(schema, gold),
         _check_leak(store, gold),
-        _check_target_coverage(store, schema, gold),
+        _check_target_coverage(store, schema, gold, targets),
         _check_target_lift(),
         _check_target_leak(store),
     ]

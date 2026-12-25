@@ -150,6 +150,26 @@
       "items": { "type": "string", "minLength": 3 },
       "minItems": 1
     },
+    "target_coverage": {
+      "description": "跨资产监督目标覆盖率（SPEC-65-跨资产 §6）：gold 中 target_risk_on_24h 与 target_macro_24h 均可算的比例。v1.2.0 起必写；<0.98 时门禁失败、不发布 gold。",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "tau": {
+      "description": "neutral 阈值 τ（ratio），由 train 桶 |target_risk_on_24h| 标定，约束 neutral 占比 20%–40%，不可达回退 0.001。训练与评测必须同 τ。",
+      "type": "number",
+      "minimum": 0
+    },
+    "baseline_lift": {
+      "description": "参照 lift 底线（跨资产 LLM 实测）。P1–P2 只作参照，P3 学生模型实测后回填为硬阈值。",
+      "type": ["number", "null"]
+    },
+    "missing_reason_histogram": {
+      "description": "target 缺失原因直方图：原因 → 条数（如 risk_on_members=3<4、prices_missing）。禁止静默丢弃。",
+      "type": "object",
+      "additionalProperties": { "type": "integer", "minimum": 0 }
+    },
     "created_at": { "type": "string", "minLength": 10 }
   }
 }

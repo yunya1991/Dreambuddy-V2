@@ -54,6 +54,7 @@ _guard = _load("db65_guard_api", "core/schema_guard.py")
 _agree = _load("db65_agree_api", "core/agree.py")
 _enum = _load("db65_enum_api", "core/enum_registry.py")
 _gate = _load("db65_gate_api", "core/gate.py")
+_target = _load("db65_target_api", "core/target.py")
 
 ANNOTATORS = ("A", "B", "C", "D")
 
@@ -165,6 +166,7 @@ def create_app(
     instance_path: str | None = None,
     contract_path: str | None = None,
     auth_path: str | None = None,
+    calibration_dir: str | None = None,
 ) -> FastAPI:
     app = FastAPI(title="65 标注台", version="0.1.0")
     store = _store.Store(db_path)
@@ -254,6 +256,8 @@ def create_app(
         item = dict(task["item"])
         if task.get("blind"):
             item.pop("objective_hint", None)
+            # P2 派生结果存放位：blind 响应必须物理剥离，否则等于把答案发给标注员
+            item.pop("target", None)
             item["context"] = {
                 key: value
                 for key, value in (item.get("context") or {}).items()
@@ -786,6 +790,110 @@ def create_app(
     def progress(annotator: str = Query(...)) -> dict[str, Any]:
         _require_annotator(annotator)
         return store.stats_for_annotator(annotator)
+
+    # ------------------------------------------------------------ 复盘（只读）
+
+    def _calibration_dir() -> Path | None:
+        """定位 calibrate 产物目录：显式传入优先，否则按「库同目录 → 其 calibration 子目录 → 仓内默认」。"""
+        if calibration_dir:
+            folders = [Path(calibration_dir)]
+        else:
+            root = Path(db_path).resolve().parent
+            folders = [root, root / "calibration", BASE / "runtime" / "calibration"]
+        for folder in folders:
+            if folder.is_dir() and any(folder.glob("cross-detail*.jsonl")):
+                return folder
+        return None
+
+    def _review_row(row: dict[str, Any], tau: float) -> dict[str, Any]:
+        """把 cross-detail 的一行转成复盘视图：目标值 + 篮子收益 + LLM/客观一致性。"""
+        window = str(row.get("primary_window") or "T0")
+        risk = row.get(f"risk_on_{window}")
+        macro = row.get(f"macro_{window}")
+        derived = _target.derive_direction(risk, tau)
+        llm = row.get("direction")
+        consistent = (
+            None
+            if derived == "unknown" or llm not in {"positive", "negative", "neutral"}
+            else derived == llm
+        )
+        symbols = ["risk_on", "macro", "safe_haven", "usd", *_target.cross_asset.BASKET]
+        returns = {
+            window_key: {
+                symbol: row[f"{symbol}_{window_key}"]
+                for symbol in symbols
+                if row.get(f"{symbol}_{window_key}") is not None
+            }
+            for window_key in ("T0", "T1")
+        }
+        return {
+            "task_id": row.get("task_id"),
+            "as_of": row.get("as_of"),
+            "ts": row.get("ts"),
+            "text": row.get("text"),
+            "event_type": row.get("event_type"),
+            "window": window,
+            "target_risk_on_24h": risk,
+            "target_macro_24h": macro,
+            "neutral_tau": tau,
+            "derived_direction": derived,
+            "llm_direction": llm,
+            "consistent": consistent,
+            "reasoning": row.get("reasoning"),
+            "returns": returns,
+        }
+
+    @app.get("/api/review/targets")
+    def review_targets(
+        limit: int = Query(default=50, ge=1, le=500),
+        offset: int = Query(default=0, ge=0),
+    ) -> dict[str, Any]:
+        """复盘只读视图：读校准产物 cross-detail.jsonl，路由内**不重算**。
+
+        为什么只读缓存：复盘是「当时判定的证据」，重算会随缓存更新漂移，与 AUDIT 引用
+        的数字对不上；要重算走 `scripts/calibrate.py cross`。缓存缺失时给空态 + 复现命令。
+        """
+        hint = "python3 65-标注系统工程/scripts/calibrate.py cross --refresh"
+        folder = _calibration_dir()
+        if folder is None:
+            return {
+                "ok": True,
+                "source": None,
+                "count": 0,
+                "total": 0,
+                "offset": offset,
+                "limit": limit,
+                "tau": _target.DEFAULT_TAU,
+                "items": [],
+                "hint": hint,
+            }
+        path = sorted(folder.glob("cross-detail*.jsonl"))[0]
+        tau = _target.DEFAULT_TAU
+        summary_path = folder / "cross.json"
+        if summary_path.is_file():
+            try:
+                tau = float(json.loads(summary_path.read_text(encoding="utf-8")).get("tau") or tau)
+            except (ValueError, OSError):
+                tau = _target.DEFAULT_TAU
+        rows: list[dict[str, Any]] = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                continue
+        page = rows[offset : offset + limit]
+        return {
+            "ok": True,
+            "source": str(path),
+            "count": len(page),
+            "total": len(rows),
+            "offset": offset,
+            "limit": limit,
+            "tau": tau,
+            "items": [_review_row(row, tau) for row in page],
+        }
 
     def _dashboard(tasks, records) -> dict[str, Any]:
         task_map = {task["task_id"]: task for task in tasks}

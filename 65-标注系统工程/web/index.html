@@ -792,8 +792,14 @@ async function refreshDashboard() {
   $("#footNote").style.display = "none";
   $("#pane").textContent = "正在读取批次进度…";
   try {
-    const d = await api("/api/dashboard");
+    const [d, review, quality] = await Promise.all([
+      api("/api/dashboard"),
+      api("/api/review/targets?limit=30").catch(() => ({ ok: false, items: [], hint: "" })),
+      api("/api/quality").catch(() => null),
+    ]);
     if (revision !== viewRevision) return;
+    reviewData = review;
+    reviewPick = 0;
     const metrics = [["任务总数", d.tasks], ["已完成标注次数", `${d.completed_assignments} / ${d.assignments}`],
       ["待办标注次数", d.pending_assignments], ["双标完成", d.double_done], ["待仲裁", d.pending_arbitration],
       ["单条耗时中位数", elapsedText(d.median_elapsed_ms)]];
@@ -809,10 +815,108 @@ async function refreshDashboard() {
       <h3>任务状态</h3><div class="meta">${groups || "暂无任务"}</div>
       <h3>标注员进度</h3><table><thead><tr><th>标注员</th><th>应标</th><th>已标</th><th>待办</th></tr></thead>
       <tbody>${rows || '<tr><td colspan="4">暂无指派</td></tr>'}</tbody></table>
-      <p class="note">同一任务可对应多次人工标注。已跳过或阻塞的任务不计入待办标注次数。</p></div>`;
+      <p class="note">同一任务可对应多次人工标注。已跳过或阻塞的任务不计入待办标注次数。</p></div>`
+      + reviewPaneHtml(review, quality);
+    const pick = $("#reviewPick");
+    if (pick) {
+      pick.onchange = () => {
+        reviewPick = Number(pick.value) || 0;
+        const box = $("#reviewTargets");
+        if (box) box.innerHTML = reviewDetailHtml(reviewData, reviewPick);
+      };
+    }
   } catch (e) {
     if (revision === viewRevision) $("#pane").textContent = `无法读取进度看板：${e.message}`;
   }
+}
+
+/* ---------------------------------------------------------------- 复盘（只读） */
+
+let reviewData = null;
+let reviewPick = 0;
+
+const fmtRatio = (v) => v == null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(4)}`;
+const fmtRatioPct = (v) => v == null ? "" : `（${v >= 0 ? "+" : ""}${(v * 100).toFixed(2)}%）`;
+
+function dirPill(value) {
+  if (value == null) return '<span class="pill na">未结算</span>';
+  const cls = value === "positive" ? "ok" : value === "negative" ? "bad" : "na";
+  return `<span class="pill ${cls}">${esc(value)}</span>`;
+}
+
+/* M1–M3 跟随选中事件；M4 是批次级门禁状态，与选中无关 */
+function reviewDetailHtml(review, index) {
+  const items = (review && review.items) || [];
+  const it = items[index];
+  if (!it) return "";
+  const t0 = (it.returns && it.returns.T0) || {};
+  const t1 = (it.returns && it.returns.T1) || {};
+  const symbols = Array.from(new Set([...Object.keys(t0), ...Object.keys(t1)]));
+  const basketRows = symbols.map((symbol) => `<tr><td>${esc(symbol)}</td>
+    <td class="num">${fmtRatio(t0[symbol])}</td><td class="num">${fmtRatio(t1[symbol])}</td></tr>`).join("");
+  const consistent = it.consistent == null ? '<span class="pill na">不可比</span>'
+    : it.consistent ? '<span class="pill ok">一致</span>' : '<span class="pill bad">不一致</span>';
+  return `<h3>M1 事件目标卡 · ${esc(it.task_id)}（${esc(it.as_of || "无 as_of")} · 主窗口 ${esc(it.window)}）</h3>
+    <dl class="report-metrics">
+      <div><dt>target_risk_on_24h</dt><dd>${fmtRatio(it.target_risk_on_24h)}</dd></div>
+      <div><dt>target_macro_24h</dt><dd>${fmtRatio(it.target_macro_24h)}</dd></div>
+      <div><dt>neutral_tau</dt><dd>${fmtRatio(it.neutral_tau)}</dd></div>
+      <div><dt>派生 direction</dt><dd>${dirPill(it.derived_direction)}</dd></div>
+    </dl>
+    <p class="note">单位 ratio：${fmtRatio(it.target_risk_on_24h)}${fmtRatioPct(it.target_risk_on_24h)}
+      = 风险复合收益。窗口按事件美东发布时间选（&lt;16:00 → T0，≥16:00 → T1）；direction 由 target 与 τ 派生，非人工判定。</p>
+    <h3>M2 篮子收益（10 标的原始收益）</h3>
+    <table><thead><tr><th>资产</th><th class="num">ret_T0 (ratio)</th><th class="num">ret_T1 (ratio)</th></tr></thead>
+    <tbody>${basketRows || '<tr><td colspan="3">该事件无篮子收益</td></tr>'}</tbody></table>
+    <p class="note">复合口径已按 SIGN_MAP 归一（UUP 取反、USO 不计分）；本表只展示原始收益，不在前端重算复合值。</p>
+    <h3>M3 LLM 判定 vs 客观目标（抽检用）</h3>
+    <div class="cmp">
+      <div class="cmpbox"><h4>LLM 判定（Qwen 预标）</h4>
+        <div class="v ${it.consistent === false ? "diff" : it.consistent === true ? "same" : ""}">${dirPill(it.llm_direction)}</div>
+        <div class="note" style="margin:0;padding:0;border:0">${esc(it.reasoning || "无理由")}</div></div>
+      <div class="cmpbox"><h4>客观目标（risk_on 派生）</h4>
+        <div class="v">${dirPill(it.derived_direction)}</div>
+        <div class="note" style="margin:0;padding:0;border:0">risk_on ${fmtRatio(it.target_risk_on_24h)} vs τ ${fmtRatio(it.neutral_tau)}</div></div>
+    </div>
+    <p>一致性：${consistent}。本模块只用于人工抽检「LLM 推理是否有用」，不参与标注计分与门禁。</p>`;
+}
+
+function reviewPaneHtml(review, quality) {
+  const items = (review && review.items) || [];
+  const source = (review && review.source) || "runtime/calibration/cross-detail.jsonl";
+  const hint = (review && review.hint) || "python3 65-标注系统工程/scripts/calibrate.py cross --refresh";
+  const head = `<div class="report"><h2>复盘 · 跨资产监督目标</h2>
+    <p>只读视图 · 数据源 <code>${esc(source)}</code> · 路由不重算（重算走 calibrate.py cross）</p>`;
+  const gates = quality && quality.checks
+    ? quality.checks.filter((row) => row.name.startsWith("G-target")) : [];
+  const gateRows = gates.map((row) => `<tr><td>${esc(row.name)}</td>
+    <td>${row.applicable ? (row.pass ? '<span class="pill ok">PASS</span>' : '<span class="pill bad">FAIL</span>')
+      : '<span class="pill na">不可判</span>'}</td>
+    <td>${esc(typeof row.threshold === "object" ? JSON.stringify(row.threshold) : row.threshold)}</td>
+    <td>${esc(row.detail)}</td></tr>`).join("");
+  const gateBlock = `<h3>M4 门禁状态（发布判定）</h3>
+    <table><thead><tr><th>门禁</th><th>状态</th><th>阈值</th><th>说明</th></tr></thead>
+    <tbody>${gateRows || '<tr><td colspan="4">门禁状态不可读（/api/quality 无响应）</td></tr>'}</tbody></table>
+    <p class="note">任一门禁 FAIL 时不写 gold、只写 manifest 并 exit 3；本页只读展示，不提供重试按钮。</p>`;
+  if (!items.length) {
+    return head + `<div class="empty"><b>未拉取跨资产缓存</b>未找到校准产物，先执行：
+      <code>${esc(hint)}</code></div>${gateBlock}
+      <p class="note">本页为内部标注工具视图，数值不构成投资建议；口径见 SPEC-65-跨资产监督目标。</p></div>`;
+  }
+  const options = items.map((it, index) => `<option value="${index}">${esc(it.task_id)} ·
+    ${esc(it.event_type || "unknown")} · ${esc(it.window)}</option>`).join("");
+  const consistentKnown = items.filter((it) => it.consistent != null);
+  const agreeRate = consistentKnown.length
+    ? `${consistentKnown.filter((it) => it.consistent).length} / ${consistentKnown.length}` : "不可算";
+  return head + `<div class="meta">
+      <span class="chip">样本 ${items.length} 条（共 ${esc((review && review.total) || items.length)}）</span>
+      <span class="chip">τ ${esc(fmtRatio((review || {}).tau))}</span>
+      <span class="chip">LLM 与客观一致 ${esc(agreeRate)}</span>
+      <select id="reviewPick" style="margin-left:auto">${options}</select>
+    </div>
+    <div id="reviewTargets">${reviewDetailHtml(review, reviewPick)}</div>
+    ${gateBlock}
+    <p class="note">本页为内部标注工具视图，数值不构成投资建议；口径见 SPEC-65-跨资产监督目标。</p></div>`;
 }
 
 function renderQuality(quality) {

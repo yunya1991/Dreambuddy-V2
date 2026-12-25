@@ -28,6 +28,107 @@ def _load_sibling(module_name: str, filename: str):
 
 
 _sensitive = _load_sibling("db65_sensitive", "sensitive.py")
+_target = _load_sibling("db65_target", "target.py")
+#: 人工/仲裁来源的唯一事实源在 gate.GOLD_SOURCES；此处只读复用，避免出现第二套定义
+GOLD_SOURCES = _load_sibling("db65_gate_shared", "gate.py").GOLD_SOURCES
+
+#: 跨资产日线缓存默认位置；缺失时 target 记 null 并由覆盖率门禁拦下（不插值、不填 0）
+DEFAULT_PRICES = (
+    Path(__file__).resolve().parents[1] / "runtime" / "calibration" / "cross-asset-daily.csv"
+)
+
+
+def declares_targets(schema: dict[str, Any]) -> bool:
+    """口径是否声明了跨资产监督目标（v1.2.0 起）。未声明的旧口径不产 target 键。"""
+    return any(
+        str(label.get("name", "")).startswith("target_") for label in schema.get("labels", [])
+    )
+
+
+def derive_targets(
+    store, gold: list[dict[str, Any]], prices_path: str | Path | None = None
+) -> dict[str, Any]:
+    """逐 gold 任务派生跨资产目标（SPEC-65-跨资产 §3）。
+
+    返回 ``{items, tau, coverage, missing_reason_histogram, window_counts, prices, prices_found}``：
+    - ``tau``：只用 train 桶的 target_risk_on_24h 标定；不可算回退 ``DEFAULT_TAU``；
+    - ``missing_reason_histogram``：每个缺失原因 → 条数，直接进 manifest（禁止静默）；
+    - 缓存缺失时全部记 null 并标 ``prices_missing``，由 G-target-coverage 拦住发布。
+    """
+    path = Path(prices_path) if prices_path else DEFAULT_PRICES
+    prices = None
+    prices_error = None
+    try:
+        prices = _target.cross_asset.load_prices(path)
+    except FileNotFoundError:
+        prices_error = "prices_missing"
+
+    items: dict[str, dict[str, Any]] = {}
+    missing: dict[str, int] = {}
+    windows: dict[str, int] = {}
+    train_values: list[float] = []
+
+    for item in gold:
+        task = store.get_task(item["task_id"]) or {}
+        context = (task.get("item") or {}).get("context") or {}
+        as_of = str(context.get("as_of") or "")
+        if prices is None:
+            bundle: dict[str, Any] = {
+                "target_risk_on_24h": None,
+                "target_macro_24h": None,
+                "window": None,
+                "reason": prices_error,
+            }
+        elif not as_of:
+            bundle = {
+                "target_risk_on_24h": None,
+                "target_macro_24h": None,
+                "window": None,
+                "reason": "as_of_missing",
+            }
+        else:
+            bundle = _target.composite_targets(prices, as_of, context.get("ts") or as_of)
+
+        reason = bundle.get("reason")
+        for part in str(reason).split(";") if reason else []:
+            missing[part] = missing.get(part, 0) + 1
+        window = bundle.get("window")
+        if window:
+            windows[window] = windows.get(window, 0) + 1
+        if context.get("split") == "train" and bundle.get("target_risk_on_24h") is not None:
+            train_values.append(float(bundle["target_risk_on_24h"]))
+
+        items[item["task_id"]] = {
+            "target_risk_on_24h": bundle.get("target_risk_on_24h"),
+            "target_macro_24h": bundle.get("target_macro_24h"),
+            "window": window,
+            "reason": reason,
+            "as_of": as_of[:10],
+        }
+
+    tau = float(_target.calibrate_tau(train_values)) if train_values else _target.DEFAULT_TAU
+    covered = sum(
+        1
+        for row in items.values()
+        if row["target_risk_on_24h"] is not None and row["target_macro_24h"] is not None
+    )
+    return {
+        "items": items,
+        "tau": round(tau, 6),
+        "coverage": (covered / len(items)) if items else 0.0,
+        "missing_reason_histogram": dict(sorted(missing.items())),
+        "window_counts": dict(sorted(windows.items())),
+        "prices": str(path),
+        "prices_found": prices is not None,
+    }
+
+
+def _has_target(targets: dict[str, Any] | None, task_id: str) -> bool:
+    """target 为 null 的样本不进入训练集（SPEC §3.3）。"""
+    if not targets:
+        return True
+    row = (targets.get("items") or {}).get(task_id) or {}
+    return row.get("target_risk_on_24h") is not None and row.get("target_macro_24h") is not None
 
 
 def _time_range(store, gold: list[dict[str, Any]]) -> dict[str, Any]:
@@ -58,9 +159,18 @@ def _alpha_metric(schema: dict[str, Any]) -> str:
 
 
 def _label_brief(schema: dict[str, Any]) -> str:
-    """把 schema 标签转成一行式约束说明；只含定义，不含任何 hint 或预测字段。"""
+    """把 schema 标签转成一行式约束说明；只含定义，不含任何 hint 或预测字段。
+
+    只列人工可写标签：target_* / direction 由市场结果派生，写进 prompt 即构成泄漏
+    （G-target-leak），且模型也不该被要求输出它们。
+    """
     lines = []
-    for index, label in enumerate(schema.get("labels", []), start=1):
+    index = 0
+    for label in schema.get("labels", []):
+        allowed = set(label.get("label_source_allowed") or [])
+        if allowed and not (allowed & GOLD_SOURCES):
+            continue
+        index += 1
         values = " / ".join(str(value) for value in label.get("values", []))
         hinted = label.get("metric") == "ordinal"
         suffix = "（有序，先判范围再判强度）" if hinted else ""
@@ -68,11 +178,16 @@ def _label_brief(schema: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def build_sft(store, gold: list[dict[str, Any]], schema: dict[str, Any]) -> list[dict[str, Any]]:
+def build_sft(
+    store,
+    gold: list[dict[str, Any]],
+    schema: dict[str, Any],
+    targets: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
     """把 gold 转成 ChatML 指令微调样本（SPEC v0.2 §5 的 `sft-*.jsonl`）。
 
-    - user：事件标题 + 标签约束（**禁止**注入 event_type_hint / p_mag_oof / forward_return）；
-    - assistant：`{"labels": {...}, "rationale": {...}}` 规范 JSON（sort_keys，可确定性复算）；
+    - user：事件标题 + 标签约束（**禁止**注入 event_type_hint / p_mag_oof / forward_return / target_）；
+    - assistant：`{"labels": {...}, "rationale": {...}}`（声明 target 的口径再加 `targets`）；
     - 缺 rationale 或正文缺失直接抛错——宁可导出失败，也不产出无理由样本。
     """
     label_names = [label["name"] for label in schema.get("labels", [])]
@@ -91,6 +206,14 @@ def build_sft(store, gold: list[dict[str, Any]], schema: dict[str, Any]) -> list
         if missing:
             raise ValueError(f"gold 项缺理由：{item['task_id']} -> {missing}")
 
+        payload: dict[str, Any] = {"labels": labels, "rationale": rationale}
+        target_row = ((targets or {}).get("items") or {}).get(item["task_id"]) or {}
+        if target_row.get("target_risk_on_24h") is not None:
+            payload["targets"] = {
+                "risk_on_24h": target_row["target_risk_on_24h"],
+                "macro_24h": target_row["target_macro_24h"],
+            }
+
         rows.append(
             {
                 "task_id": item["task_id"],
@@ -108,7 +231,7 @@ def build_sft(store, gold: list[dict[str, Any]], schema: dict[str, Any]) -> list
                     {
                         "role": "assistant",
                         "content": json.dumps(
-                            {"labels": labels, "rationale": rationale},
+                            payload,
                             ensure_ascii=False,
                             sort_keys=True,
                             separators=(",", ":"),
@@ -128,6 +251,7 @@ def build_manifest(
     gold: list[dict[str, Any]],
     dataset_id: str,
     today: str | None = None,
+    targets: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     today = today or date.today().strftime("%Y%m%d")
     checks = {check["name"]: check for check in gate_result["checks"]}
@@ -192,6 +316,17 @@ def build_manifest(
         manifest["warnings"] = [
             f"sensitive:{kind}(n={count})" for kind, count in sensitive["by_kind"].items()
         ]
+
+    # 跨资产监督目标血缘（SPEC-65-跨资产 §5）：覆盖率/τ/参照 lift/缺失原因直方图。
+    # τ 与 baseline_lift 必须落盘，否则训练与评测无法保证同 τ。
+    if targets is not None and declares_targets(schema):
+        lift = checks.get("G-target-lift") or {}
+        manifest["target_coverage"] = round(float(targets.get("coverage") or 0.0), 4)
+        manifest["tau"] = float(targets.get("tau") or _target.DEFAULT_TAU)
+        manifest["baseline_lift"] = (
+            float(lift["baseline_lift"]) if lift.get("baseline_lift") is not None else None
+        )
+        manifest["missing_reason_histogram"] = dict(targets.get("missing_reason_histogram") or {})
     return manifest
 
 
@@ -252,9 +387,29 @@ def build_dataset_card(
     if manifest.get("warnings"):
         lines.append(f"- 非阻断警告：{'；'.join(manifest['warnings'])}")
 
+    target_section: list[str] = []
+    if "target_coverage" in manifest:
+        cross = _target.cross_asset
+        target_section = [
+            "",
+            "## 6. 监督目标（跨资产复合）",
+            "",
+            f"- 主目标：`target_risk_on_24h` = 等权均值("
+            f"{'、'.join(cross.RISK_ON)})；`target_macro_24h` = 等权均值("
+            f"{'、'.join(cross.MACRO)})，其中 UUP 按利率平价取反后参与",
+            "- 窗口：按事件美东发布时间选（<16:00 → T0=事件日收盘/前收；≥16:00 → T1=次日收盘/当日收盘）；"
+            "不固定 T0/T1，事件日非交易日锚到 ≤ 事件日的最后一个交易日",
+            f"- τ（neutral 阈值）：{manifest['tau']}（neutral 占比约束 20%–40%，不可达回退 0.1%）；"
+            "direction 由 target 与 τ 派生，人工不再判定",
+            f"- target 覆盖率：{manifest['target_coverage']:.4f}（缺失 {manifest.get('missing_reason_histogram') or '无'}）",
+            f"- 参照 lift 底线：{manifest.get('baseline_lift')}（跨资产 LLM 实测；P3 学生模型实测后才升为硬门禁）",
+            "- 缺失处理：不插值、不填 0；target 为 null 的样本不进入训练集",
+        ]
+
+    lines += target_section
     lines += [
         "",
-        "## 6. 用途与禁止用途",
+        "## 7. 用途与禁止用途",
         "",
         "**可用于**：金融事件三标签（event_type / direction / importance）的监督微调与评测；"
         "结构化判断生成的 SFT 数据源（`sft-*.jsonl` 与本 gold 同源）。",
@@ -262,7 +417,7 @@ def build_dataset_card(
         "**不可用于**：① 作为投资建议或实盘信号的直接依据；② 推断具体个人/机构的财务或身份信息；"
         "③ 与非 1.1.0 口径产出的 α 直接横向比较（度量口径不同）。",
         "",
-        "## 7. 复算",
+        "## 8. 复算",
         "",
         "- 导出入口：`core/export.py::export()`（gold / sft / manifest / 本卡同批产出）",
         "- 评测口径：`docs/EVAL-65-模型评测协议.md`",
@@ -281,13 +436,30 @@ def export(
     out_dir: str | Path,
     dataset_id: str = "gold_news_event",
     today: str | None = None,
+    targets: dict[str, Any] | None = None,
+    prices_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """落盘 gold 与 manifest，返回 {exit_code, gold_path, manifest_path}。"""
+    """落盘 gold / sft / manifest / 数据集卡，返回 {exit_code, gold_path, manifest_path}。
+
+    声明 target 的口径（v1.2.0 起）会逐任务派生跨资产目标；``targets`` 缺省时在本函数内派生，
+    与调用方先派生再判门禁的用法共用同一份结果，避免两处分叉。
+    """
     today = today or date.today().strftime("%Y%m%d")
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
 
-    manifest = build_manifest(store, schema, schema_hash, gate_result, gold, dataset_id, today)
+    if declares_targets(schema) and targets is None:
+        targets = derive_targets(store, gold, prices_path)
+    # target 为 null 的样本不进入训练集（SPEC §3.3）；旧口径无 target 键，保持原样
+    kept = [
+        item
+        for item in gold
+        if not declares_targets(schema) or _has_target(targets, item["task_id"])
+    ]
+
+    manifest = build_manifest(
+        store, schema, schema_hash, gate_result, kept, dataset_id, today, targets=targets
+    )
 
     manifest_path = out / f"manifest-{today}.json"
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -304,22 +476,27 @@ def export(
         }
 
     lines = []
-    for item in gold:
+    for item in kept:
         task = store.get_task(item["task_id"]) or {}
         payload = task.get("item", {})
-        lines.append(
-            json.dumps(
-                {
-                    "task_id": item["task_id"],
-                    "text": payload.get("text"),
-                    "context": payload.get("context", {}),
-                    "labels": item["labels"],
-                    "rationale": item.get("rationale", {}),
-                    "label_source": item["label_source"],
-                },
-                ensure_ascii=False,
-            )
-        )
+        row: dict[str, Any] = {
+            "task_id": item["task_id"],
+            "text": payload.get("text"),
+            "context": payload.get("context", {}),
+            "labels": item["labels"],
+            "rationale": item.get("rationale", {}),
+            "label_source": item["label_source"],
+        }
+        if targets is not None and declares_targets(schema):
+            info = (targets.get("items") or {}).get(item["task_id"]) or {}
+            row["schema_version"] = schema["schema_version"]
+            row["target_risk_on_24h"] = info.get("target_risk_on_24h")
+            row["target_macro_24h"] = info.get("target_macro_24h")
+            row["neutral_tau"] = targets.get("tau")
+            row["target_window"] = info.get("window")
+            if info.get("reason"):
+                row["target_missing_reason"] = info["reason"]
+        lines.append(json.dumps(row, ensure_ascii=False))
     gold_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     # N5：数据集卡（用途/禁止用途/已知偏差），与 gold 同批落盘
@@ -327,7 +504,7 @@ def export(
     card_path.write_text(build_dataset_card(schema, manifest, gate_result), encoding="utf-8")
 
     # SFT 指令样本（N1）：与 gold 同批产出，保证 rationale 与标签同源
-    sft_rows = build_sft(store, gold, schema)
+    sft_rows = build_sft(store, kept, schema, targets)
     sft_path = out / f"sft-{schema['schema_id']}-{today}.jsonl"
     sft_path.write_text(
         "\n".join(json.dumps(row, ensure_ascii=False) for row in sft_rows) + "\n",

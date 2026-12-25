@@ -226,7 +226,12 @@ def cmd_export(args) -> int:
     _, store = _open(Path(args.db))
     metrics = {label["name"]: label.get("metric", "nominal") for label in schema["labels"]}
     summary = agree.summarize(store, metrics, metrics, schema_version=schema["schema_version"])
-    result = gate.evaluate(store, schema, summary)
+    # 先派生 target 再判门禁：G-target-coverage 与落盘 gold 用同一份数值，不重算两次
+    targets = None
+    if exporter.declares_targets(schema):
+        gold_candidates, _ = gate.gold_records(store, schema_version=schema["schema_version"])
+        targets = exporter.derive_targets(store, gold_candidates)
+    result = gate.evaluate(store, schema, summary, targets)
     written = exporter.export(
         store,
         schema,
@@ -235,6 +240,7 @@ def cmd_export(args) -> int:
         result["gold"],
         args.out,
         dataset_id=args.dataset_id,
+        targets=targets,
     )
 
     print(f"[export] 金标 {result['gold_count']} 条  门禁 {'PASS' if result['pass'] else 'FAIL'}")
