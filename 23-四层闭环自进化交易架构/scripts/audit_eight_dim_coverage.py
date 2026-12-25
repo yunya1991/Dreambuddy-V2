@@ -679,23 +679,31 @@ def _p0_findings(
         side = db_findings.get("pit_side_tables", {})
         cal = side.get("release_calendar", {})
         vin = side.get("vintages", {})
+        # SPEC-20261225 §3.2/§3.4 既定：PIT 以旁表为唯一来源，mm_metrics 不回写 PIT 列。
+        # 因此 mm_metrics 无原生列本身不是 P0；只有旁表也缺失/为空时才报 P0。
+        side_ok = (
+            bool(cal.get("exists"))
+            and cal.get("keys", 0) > 0
+            and bool(vin.get("exists"))
+            and vin.get("rows", 0) > 0
+        )
         vintages_txt = (
-            f"存在（{vin.get('keys', 0)} 键/{vin.get('rows', 0)} 行）"
-            if vin.get("exists")
-            else "缺失"
+            f"{vin.get('rows', 0)} 行/{vin.get('keys', 0)} 键" if vin.get("exists") else "缺失"
         )
         items.append(
             {
                 "id": "PIT-FIELDS-MISSING",
-                "level": "P0",
+                "level": "P1" if side_ok else "P0",
                 "finding": (
-                    "mm_metrics 无 release_ts/vintage 等 PIT 列；旁表 "
-                    f"release_calendar 覆盖 {cal.get('keys', 0)} 键/{cal.get('rows', 0)} 行，"
-                    f"vintages {vintages_txt}"
+                    "mm_metrics 无 release_ts/vintage 原生列（SPEC 既定，不回写）；"
+                    f"PIT 旁表 release_calendar {cal.get('keys', 0)} 键/{cal.get('rows', 0)} 行，"
+                    f"vintages {vintages_txt}" + ("——旁表已承载 PIT" if side_ok else "——旁表亦缺失")
                 ),
                 "action": (
-                    "PIT 以旁表为唯一来源：扩 release_calendar 键覆盖 + 面板库补 vintages 表；"
-                    "mm_metrics 不回写 PIT 列"
+                    "消费端按旁表左连接（release_ts + vintage 双要件）；"
+                    "扩日历覆盖另立项（18 域采集），mm_metrics 不回写 PIT 列"
+                    if side_ok
+                    else "补 release_calendar 键覆盖 + 面板库 vintages 表；mm_metrics 不回写 PIT 列"
                 ),
             }
         )
