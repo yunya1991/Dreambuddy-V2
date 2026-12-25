@@ -105,7 +105,7 @@ td.num{font-variant-numeric:tabular-nums}
     <div class="tab" data-tab="verdict">人工裁决</div>
     <div class="tab" data-tab="alpha">一致性</div>
     <div class="tab" data-tab="arb">仲裁</div>
-    <button class="tab" type="button" data-tab="dashboard">进度看板</button>
+    <button class="tab" type="button" data-tab="dashboard">进度看板 · 复盘</button>
   </div>
   <span class="badge" id="schemaBadge">加载中…</span>
   <span class="spacer"></span>
@@ -855,6 +855,7 @@ async function refreshDashboard() {
     const rows = d.annotators.map((row) => `<tr><td>${esc(row.annotator)}</td><td>${row.total}</td>
       <td>${row.done}</td><td>${row.pending}</td></tr>`).join("");
     $("#pane").innerHTML = `<div class="report"><h2>进度看板</h2>
+      <p><a class="chip" href="#reviewBlock" style="text-decoration:none">↓ 复盘 · 跨资产监督目标（M1–M4）在本页下半部分</a></p>
       <p>当前契约 ${esc(state.schema.schema_version)} · 任务版本 ${esc(versions.join(" / ") || "暂无任务")}</p>
       <dl class="report-metrics">${metrics.map(([name, value]) =>
         `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>
@@ -957,7 +958,7 @@ function reviewPaneHtml(review, quality) {
   const items = (review && review.items) || [];
   const source = (review && review.source) || "runtime/calibration/cross-detail.jsonl";
   const hint = (review && review.hint) || "python3 65-标注系统工程/scripts/calibrate.py cross --refresh";
-  const head = `<div class="report"><h2>复盘 · 跨资产监督目标</h2>
+  const head = `<div class="report" id="reviewBlock"><h2>复盘 · 跨资产监督目标</h2>
     <p>只读视图 · 数据源 <code>${esc(source)}</code> · 路由不重算（重算走 calibrate.py cross）</p>`;
   const gates = quality && quality.checks
     ? quality.checks.filter((row) => row.name.startsWith("G-target")) : [];
