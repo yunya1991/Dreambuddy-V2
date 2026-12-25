@@ -54,7 +54,7 @@ def _good_payload() -> dict:
 def test_loads_default_64_contract(schema_guard_mod):
     schema, digest = _load_default(schema_guard_mod)
     assert schema["schema_id"] == "news_event_v1"
-    assert schema["schema_version"] == "1.1.0"
+    assert schema["schema_version"] == "1.2.0"
     assert digest.startswith("sha256:")
     assert len(digest) > 20
 
@@ -78,10 +78,18 @@ def test_gate_params_exposes_six_keys(schema_guard_mod):
 
 def test_label_names_and_values(schema_guard_mod):
     schema, _ = _load_default(schema_guard_mod)
-    assert schema_guard_mod.label_names(schema) == ["event_type", "direction", "importance"]
+    # v1.2.0：三个定义标签 + 两个派生 target（派生标签仍出现在口径里，只是人工不可写）
+    assert schema_guard_mod.label_names(schema) == [
+        "event_type",
+        "direction",
+        "importance",
+        "target_risk_on_24h",
+        "target_macro_24h",
+    ]
     values = schema_guard_mod.label_values(schema)
     assert "neutral" in values["direction"]
     assert values["importance"] == {"1", "2", "3", "4", "5"}
+    assert values["target_risk_on_24h"] == {"-0.5", "0.5"}
 
 
 # ---------------------------------------------------------------- 缺失即硬失败
@@ -159,21 +167,33 @@ def test_hash_is_content_sensitive(schema_guard_mod, tmp_path):
 
 def test_validate_labels_accepts_legal(schema_guard_mod):
     schema, _ = _load_default(schema_guard_mod)
+    # v1.2.0：人工只提交 allow 来源含人工资格的标签（event_type / importance）
     errors = schema_guard_mod.validate_labels(
-        schema, {"event_type": "fiscal_policy", "direction": "neutral", "importance": "3"}
+        schema, {"event_type": "fiscal_policy", "importance": "3"}
     )
     assert errors == []
 
 
+def test_validate_labels_rejects_derived_direction(schema_guard_mod):
+    """v1.2.0：direction 由 target 派生，人工写入必须在接口层被拒绝。"""
+    schema, _ = _load_default(schema_guard_mod)
+    errors = schema_guard_mod.validate_labels(
+        schema, {"event_type": "fiscal_policy", "importance": "3", "direction": "positive"}
+    )
+    assert any("direction" in e and "派生标签" in e for e in errors)
+
+
 def test_validate_labels_rejects_illegal_value(schema_guard_mod):
     schema, _ = _load_default(schema_guard_mod)
-    errors = schema_guard_mod.validate_labels(schema, {"direction": "bullish"})
-    assert any("direction" in e for e in errors)
+    errors = schema_guard_mod.validate_labels(
+        schema, {"event_type": "fiscal_policy", "importance": "9"}
+    )
+    assert any("importance" in e and "非法" in e for e in errors)
 
 
 def test_validate_labels_requires_mandatory(schema_guard_mod):
     schema, _ = _load_default(schema_guard_mod)
-    errors = schema_guard_mod.validate_labels(schema, {"direction": "neutral"})
+    errors = schema_guard_mod.validate_labels(schema, {"importance": "3"})
     assert any("event_type" in e for e in errors)
 
 

@@ -73,6 +73,10 @@ class ReportingView:
         }
         return [record for record in self.records if record["task_id"] in keep]
 
+    def list_tasks(self, limit=100000, **_kwargs):
+        """门禁（G-target-leak）需要扫任务输入；只读视图直接回内存快照。"""
+        return list(self.tasks.values())[:limit]
+
     def get_task(self, task_id):
         return self.tasks.get(task_id)
 

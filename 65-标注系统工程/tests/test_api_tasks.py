@@ -17,16 +17,43 @@ from threading import Barrier
 import pytest
 
 BASE = Path(__file__).resolve().parents[1]
+# 生效口径实例（只读）：任务版本必须与之一致，否则提交被 409 拒绝
+_SCHEMA_ACTIVE = BASE.parent / "64-模型训练体系" / "registry" / "label_schema_active.json"
 
-# 64 契约 v1.1.0 三个标签 rationale_required=true，提交必须带逐标签理由
+# 64 契约 v1.2.0：人工标签（event_type / importance）rationale_required=true，必须带理由；
+# direction 已降级为派生标签，人工提交会被 422 拒绝，故不再出现在 labels 里。
 RATIONALE = {
     "event_type": "主体为美联储，工具为利率",
     "direction": "降息改善流动性预期",
     "importance": "50bp 属常规幅度",
 }
 
+#: v1.2.0 的 5 个标签：3 个定义标签（direction 为派生）+ 2 个派生 target。
+SCHEMA_LABEL_NAMES = [
+    "event_type",
+    "direction",
+    "importance",
+    "target_risk_on_24h",
+    "target_macro_24h",
+]
+#: 门禁 7 条（四基础 + 三条跨资产）
+GATE_CHECK_NAMES = {
+    "G-alpha",
+    "G-agree",
+    "G-quota",
+    "G-leak",
+    "G-target-coverage",
+    "G-target-lift",
+    "G-target-leak",
+}
 
-def _seed_tasks(store_mod, db_path, count=2, version="1.1.0"):
+
+def _active_version() -> str:
+    return json.loads(_SCHEMA_ACTIVE.read_text(encoding="utf-8"))["schema_version"]
+
+
+def _seed_tasks(store_mod, db_path, count=2, version=None):
+    version = version or _active_version()
     store = store_mod.Store(str(db_path))
     for i in range(1, count + 1):
         store.create_task(
@@ -83,9 +110,18 @@ def test_schema_endpoint_exposes_labels(client):
     assert resp.status_code == 200
     body = resp.json()
     names = [label["name"] for label in body["labels"]]
-    assert names == ["event_type", "direction", "importance"]
+    # v1.2.0：event_type / direction / importance + 两个派生 target
+    assert names == SCHEMA_LABEL_NAMES
     direction = next(label for label in body["labels"] if label["name"] == "direction")
     assert direction["values"] == ["positive", "negative", "neutral"]
+    # direction 已降级为派生标签：来源不含任何人工资格
+    assert "human_double" not in direction["label_source_allowed"]
+    targets = {
+        label["name"]: label for label in body["labels"] if label["name"].startswith("target_")
+    }
+    assert set(targets) == {"target_risk_on_24h", "target_macro_24h"}
+    assert all(label["label_source_allowed"] == ["market_outcome"] for label in targets.values())
+    assert body["units"]["target_risk_on_24h"] == "ratio"
 
 
 def test_static_index_served(client):
@@ -206,7 +242,7 @@ def test_submit_record_ok(client, store_mod, tmp_path):
         "/api/tasks/T-20261224-000001/records",
         json={
             "annotator": "A",
-            "labels": {"event_type": "monetary_policy", "direction": "positive", "importance": "4"},
+            "labels": {"event_type": "monetary_policy", "importance": "4"},
             "rationale": RATIONALE,
             "confidence": 0.9,
             "elapsed_ms": 15000,
@@ -224,7 +260,6 @@ def _record_payload(annotator="A", importance="4"):
         "annotator": annotator,
         "labels": {
             "event_type": "monetary_policy",
-            "direction": "positive",
             "importance": importance,
         },
         "rationale": RATIONALE,
@@ -285,7 +320,7 @@ def test_batch_migration_previews_and_preserves_rows(store_mod, tmp_path):
         conn.commit()
         subprocess.run(apply, capture_output=True, check=True)
         assert conn.execute(unchanged).fetchall() == before
-        assert conn.execute("SELECT DISTINCT schema_version FROM tasks").fetchall() == [("1.1.0",)]
+        assert conn.execute("SELECT DISTINCT schema_version FROM tasks").fetchall() == [("1.2.0",)]
 
 
 def test_browser_draft_restores_after_refresh(client):
@@ -332,9 +367,9 @@ def test_browser_draft_restores_after_refresh(client):
         page.locator("#annotator").select_option("A")
         row.click()
         playwright.expect(reason).to_have_value("本地草稿")
-        page.get_by_role("button", name="positive", exact=True).click()
+        # v1.2.0：direction 为派生标签（只读），界面不再渲染其选项与理由输入框
+        playwright.expect(page.locator('.opt[data-name="direction"]')).to_have_count(0)
         page.get_by_role("button", name="4", exact=True).click()
-        page.locator('textarea[data-why="direction"]').fill("流动性改善")
         page.locator('textarea[data-why="importance"]').fill("影响有限")
         submit = page.get_by_role("button", name="提交 (Enter)")
         submit.click()
@@ -411,7 +446,7 @@ def test_quality_is_read_only_projection_of_cli_gate(client, tmp_path):
     response = client.get("/api/quality")
     assert response.status_code == 200
     data = response.json()
-    assert {row["name"] for row in data["checks"]} == {"G-alpha", "G-quota", "G-agree", "G-leak"}
+    assert {row["name"] for row in data["checks"]} == GATE_CHECK_NAMES
     assert not data["pass"] and data["gold_count"] == 1
     assert task not in response.text and "rationale" not in response.text
     cli = subprocess.run(
@@ -524,7 +559,7 @@ def test_submit_record_rejects_missing_rationale(client):
         "/api/tasks/T-20261224-000001/records",
         json={
             "annotator": "A",
-            "labels": {"event_type": "monetary_policy", "direction": "positive", "importance": "4"},
+            "labels": {"event_type": "monetary_policy", "importance": "4"},
             "confidence": 0.9,
             "elapsed_ms": 1000,
             "label_source": "human_double",
@@ -541,7 +576,7 @@ def test_submit_record_rejects_overlong_rationale(client):
         "/api/tasks/T-20261224-000001/records",
         json={
             "annotator": "A",
-            "labels": {"event_type": "monetary_policy", "direction": "positive", "importance": "4"},
+            "labels": {"event_type": "monetary_policy", "importance": "4"},
             "rationale": {**RATIONALE, "importance": "长" * 121},
             "confidence": 0.9,
             "elapsed_ms": 1000,
@@ -557,7 +592,7 @@ def test_submit_record_rejects_illegal_value(client):
         "/api/tasks/T-20261224-000001/records",
         json={
             "annotator": "A",
-            "labels": {"event_type": "monetary_policy", "direction": "bullish", "importance": "4"},
+            "labels": {"event_type": "monetary_policy", "importance": "9"},
             "rationale": RATIONALE,
             "confidence": 0.9,
             "elapsed_ms": 1000,
@@ -565,7 +600,7 @@ def test_submit_record_rejects_illegal_value(client):
         },
     )
     assert resp.status_code == 422
-    assert "direction" in json.dumps(resp.json(), ensure_ascii=False)
+    assert "importance" in json.dumps(resp.json(), ensure_ascii=False)
 
 
 def test_submit_record_rejects_missing_mandatory(client):
@@ -573,7 +608,7 @@ def test_submit_record_rejects_missing_mandatory(client):
         "/api/tasks/T-20261224-000001/records",
         json={
             "annotator": "A",
-            "labels": {"direction": "neutral"},
+            "labels": {"event_type": "monetary_policy"},
             "rationale": RATIONALE,
             "confidence": 0.5,
             "elapsed_ms": 1000,
@@ -581,11 +616,12 @@ def test_submit_record_rejects_missing_mandatory(client):
         },
     )
     assert resp.status_code == 422
+    assert "importance" in json.dumps(resp.json(), ensure_ascii=False)
 
 
 def test_task_becomes_labeled_after_both_annotators(client):
     payload = {
-        "labels": {"event_type": "monetary_policy", "direction": "positive", "importance": "3"},
+        "labels": {"event_type": "monetary_policy", "importance": "3"},
         "rationale": RATIONALE,
         "confidence": 0.8,
         "elapsed_ms": 9000,
@@ -619,7 +655,7 @@ def test_progress_counts_by_annotator(client):
         "/api/tasks/T-20261224-000001/records",
         json={
             "annotator": "A",
-            "labels": {"event_type": "monetary_policy", "direction": "positive", "importance": "4"},
+            "labels": {"event_type": "monetary_policy", "importance": "4"},
             "rationale": RATIONALE,
             "confidence": 0.9,
             "elapsed_ms": 12000,
@@ -689,7 +725,7 @@ def test_record_provenance_does_not_change_label_source(api_mod, store_mod, tmp_
             {
                 "task_id": f"T-20261224-{idx:06d}",
                 "schema_id": "news_event_v1",
-                "schema_version": "1.1.0",
+                "schema_version": _active_version(),
                 "item": {
                     "item_id": f"e{idx}",
                     "source": "29.event_samples",
@@ -705,7 +741,7 @@ def test_record_provenance_does_not_change_label_source(api_mod, store_mod, tmp_
     store.close()
     client = TestClient(api_mod.create_app(db_path=str(db_path)))
 
-    labels = {"event_type": "monetary_policy", "direction": "positive", "importance": "4"}
+    labels = {"event_type": "monetary_policy", "importance": "4"}
     payloads = {
         "A": ("monetary_policy", {"suggestion_used": ["event_type"]}),
         "B": ("fiscal_policy", {}),

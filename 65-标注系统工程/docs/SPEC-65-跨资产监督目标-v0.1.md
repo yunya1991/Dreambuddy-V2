@@ -173,7 +173,9 @@ direction          = positive 若 target_risk_on_24h >  τ
 2. 新增单测：τ 标定（三桶不空、边界值）、缺失处理（<4 成员 → null）、窗口选择（盘前/盘后/非交易日）、UUP 符号归一、**标注页不再接受 direction 写入（422）**；
 3. `annotate.py export` 产出的 `gold.jsonl` 100% 含 `target_*` 或显式 null 且 manifest 记录缺口；
 4. blind 接口回归：`GET /api/tasks` 响应体不含 `target_` 子串（断言级检查）；
-5. 契约变更后 `schema_guard` 能加载 v1.2.0（numeric 标签的 `values` 写法以 `schema_guard` 实测为准，若拒绝则改为整数档位集合）；
+5. 契约变更后 `schema_guard` 能加载 v1.2.0（numeric 标签的 `values` 写法以 `schema_guard` 实测为准，若拒绝则改为整数档位集合）
+   - **实测结论（2026-12-25）**：`values: ["-0.5","0.5"]`（区间端点声明）+ `kind=numeric` + `range{-0.5,0.5}` **被接受**，无需改整数档位集合；`load_label_schema()` 返回 `news_event_v1@1.2.0`，5 个标签、`units.neutral_tau=ratio` 均可用。
+   - 配套（必须同步）：`validate_labels` 对 `label_source_allowed` 不含人工来源的标签**拒绝人工写入**（direction/target_* 提交即 422），必填校验也只覆盖人工可写标签；前端表单只渲染人工标签，派生标签显示为只读提示。；
 6. 65 全量测试通过，且 `ruff` / `black` / `pre-commit` 零告警。
 
 ## 9. 分期

@@ -195,20 +195,38 @@ def test_manifest_rejected_sources_explains_reason():
         _validate(MANIFEST_SCHEMA, patched)
 
 
-# ---------------------------------------------------------------- 64 生效口径同步（v1.1.0）
+# ---------------------------------------------------------------- 64 生效口径同步（v1.2.0）
 
 
-def test_active_label_schema_is_v11_with_rationale_and_ordinal():
-    """65 依赖的 64 生效口径必须是 v1.1.0：三标签要理由、importance 走 ordinal。"""
+def test_active_label_schema_is_v12_with_targets_and_ordinal():
+    """65 依赖的 64 生效口径必须是 v1.2.0：派生 target 两标签 + importance 走 ordinal。"""
     active = _load(BASE.parent / "64-模型训练体系" / "registry" / "label_schema_active.json")
-    assert active["schema_version"] == "1.1.0"
-    assert active.get("supersedes") == "news_event_v1@1.0.0"
+    assert active["schema_version"] == "1.2.0"
+    assert active.get("supersedes") == "news_event_v1@1.1.0"
 
     labels = {label["name"]: label for label in active["labels"]}
-    assert all(labels[name].get("rationale_required") is True for name in labels)
+    assert set(labels) == {
+        "event_type",
+        "direction",
+        "importance",
+        "target_risk_on_24h",
+        "target_macro_24h",
+    }
+    # 人工可写的三个定义标签要理由；target 由市场结果派生（rationale_required=false）
+    for name in ("event_type", "direction", "importance"):
+        assert labels[name].get("rationale_required") is True
+    for name in ("target_risk_on_24h", "target_macro_24h"):
+        assert labels[name].get("rationale_required") is False
+        assert labels[name]["kind"] == "numeric"
+        assert labels[name]["unit"] == "ratio"
+        assert labels[name]["label_source_allowed"] == ["market_outcome"]
+    # direction 降级为派生标签：人工来源一律不在允许列表内
+    assert labels["direction"]["label_source_allowed"] == ["market_outcome", "rule"]
     assert labels["importance"]["metric"] == "ordinal"
     assert labels["event_type"]["metric"] == "nominal"
 
     gate = active["quality_gate"]
     assert gate["min_alpha"] == pytest.approx(0.67)
     assert gate["report_kappa"] is True
+    assert active["units"]["target_risk_on_24h"] == "ratio"
+    assert active["units"]["neutral_tau"] == "ratio"

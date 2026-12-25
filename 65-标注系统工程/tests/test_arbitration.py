@@ -52,13 +52,14 @@ def _make_task(store, task_id, text, assignments=("A", "B"), version=None):
     )
 
 
-def _add_record(store, task_id, annotator, event_type, direction="positive"):
+def _add_record(store, task_id, annotator, event_type):
     store.add_record(
         {
             "record_id": f"R-{task_id[-6:]}-{annotator}",
             "task_id": task_id,
             "annotator": annotator,
-            "labels": {"event_type": event_type, "direction": direction, "importance": "3"},
+            # v1.2.0：direction 为派生标签，人工记录不再写；importance 才是人工第二标签
+            "labels": {"event_type": event_type, "importance": "3"},
             "confidence": 0.8,
             "elapsed_ms": 1000,
             "label_source": "human_double",
@@ -107,7 +108,6 @@ def test_arbitrate_moves_task_to_arbitrated(seeded):
             "arbiter": "C",
             "final_labels": {
                 "event_type": "fiscal_policy",
-                "direction": "positive",
                 "importance": "3",
             },
             "rationale": RATIONALE,
@@ -127,7 +127,6 @@ def test_arbiter_in_annotators_requires_coi_flag(seeded):
             "arbiter": "A",
             "final_labels": {
                 "event_type": "fiscal_policy",
-                "direction": "positive",
                 "importance": "3",
             },
             "rationale": RATIONALE,
@@ -146,7 +145,6 @@ def test_arbiter_in_annotators_allowed_with_coi_flag(seeded):
             "arbiter": "A",
             "final_labels": {
                 "event_type": "fiscal_policy",
-                "direction": "positive",
                 "importance": "3",
             },
             "rationale": RATIONALE,
@@ -165,7 +163,6 @@ def test_arbitrate_rejects_illegal_label(seeded):
             "arbiter": "C",
             "final_labels": {
                 "event_type": "not_a_type",
-                "direction": "positive",
                 "importance": "3",
             },
             "rationale": RATIONALE,

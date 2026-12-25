@@ -9,14 +9,15 @@ from pathlib import Path
 
 SCHEMA = "news_event_v1"
 OLD = "1.0.0"
-NEW = "1.1.0"
-REVIEWED_SHA256 = "b019993e726211a5881648e62482e5d10f9836539ad8e61ac437fdbf55767d90"
+NEW = "1.2.0"
+# 已审查口径原文哈希（v1.2.0，2026-12-25 跨资产监督目标变更评审通过后更新）
+REVIEWED_SHA256 = "8a67fb13b9581d803084241d2d8da78ed9c4a41321773aeee5f267ef87b4af46"
 REGISTRY = Path(__file__).resolve().parents[2] / "64-模型训练体系/registry/label_schema_active.json"
 
 
 def migrate(db: Path, apply: bool, expected: int | None) -> dict:
     if hashlib.sha256(REGISTRY.read_bytes()).hexdigest() != REVIEWED_SHA256:
-        raise ValueError("当前契约不等于已审查的 v1.1.0，停止迁移")
+        raise ValueError("当前契约不等于已审查的 v1.2.0，停止迁移")
     mode = "rw" if apply else "ro"
     with closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode={mode}", uri=True)) as conn, conn:
         conn.execute("BEGIN IMMEDIATE" if apply else "BEGIN")

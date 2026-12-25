@@ -314,9 +314,9 @@ def test_frame_id_injected_into_context(taskgen_mod, sampler_mod, mini_jsonl, sc
 def test_one_task_three_labels_single_frame_id(
     taskgen_mod, sampler_mod, mini_jsonl, schema_guard_mod
 ):
-    """AC-5：一事件一任务、一任务一个 frame_id，schema 恰好 3 个标签（一次多标）。"""
+    """AC-5：一事件一任务、一任务一个 frame_id；v1.2.0 口径 5 个标签（3 人工 + 2 派生 target）。"""
     schema, _ = schema_guard_mod.load_label_schema()
-    assert len(schema["labels"]) == 3
+    assert len(schema["labels"]) == 5
     mapping = {"e1": "BTC@2026-12-10", "e2": "SPY@2026-12-10", "e3": "XAU@2026-12-10"}
     events = sampler_mod.aggregate(mini_jsonl)
     result = taskgen_mod.build_tasks(

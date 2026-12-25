@@ -12,6 +12,19 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+
+# 任务必须与生效口径同版本，否则提交会先被 409 拒绝（口径隔离），掩盖鉴权断言
+_SCHEMA_ACTIVE = (
+    Path(__file__).resolve().parents[2]
+    / "64-模型训练体系"
+    / "registry"
+    / "label_schema_active.json"
+)
+
+
+def _active_version() -> str:
+    return json.loads(_SCHEMA_ACTIVE.read_text(encoding="utf-8"))["schema_version"]
 
 
 def _auth_file(tmp_path):
@@ -34,7 +47,7 @@ def _task(store, idx=1):
         {
             "task_id": task_id,
             "schema_id": "news_event_v1",
-            "schema_version": "1.1.0",
+            "schema_version": _active_version(),
             "item": {
                 "item_id": f"e{idx}",
                 "source": "29.event_samples",
@@ -53,7 +66,7 @@ def _task(store, idx=1):
 def _payload(annotator="A"):
     return {
         "annotator": annotator,
-        "labels": {"event_type": "monetary_policy", "direction": "positive", "importance": "4"},
+        "labels": {"event_type": "monetary_policy", "importance": "4"},
         "rationale": {
             "event_type": "主体美联储，工具利率",
             "direction": "降息改善流动性",
@@ -142,7 +155,6 @@ def test_arbitration_requires_arbiter_token(api_mod, store_mod, tmp_path):
         "arbiter": "C",
         "final_labels": {
             "event_type": "monetary_policy",
-            "direction": "positive",
             "importance": "3",
         },
         "rationale": {

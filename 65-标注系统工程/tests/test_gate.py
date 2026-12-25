@@ -21,9 +21,21 @@ def _schema(min_alpha=0.75, min_label=2, min_value=1, min_agree=0.85, version="1
                 "name": "event_type",
                 "values": ["monetary_policy", "fiscal_policy"],
                 "mandatory": True,
+                "label_source_allowed": ["human_double", "arbitrated", "rule", "llm_coldstart"],
             },
-            {"name": "direction", "values": ["positive", "negative", "neutral"], "mandatory": True},
-            {"name": "importance", "values": ["1", "2", "3", "4", "5"], "mandatory": True},
+            {
+                # v1.2.0：direction 为派生标签（人工来源不在 allow 列表），α 门禁不覆盖它
+                "name": "direction",
+                "values": ["positive", "negative", "neutral"],
+                "mandatory": True,
+                "label_source_allowed": ["market_outcome", "rule"],
+            },
+            {
+                "name": "importance",
+                "values": ["1", "2", "3", "4", "5"],
+                "mandatory": True,
+                "label_source_allowed": ["human_double", "arbitrated", "rule"],
+            },
         ],
         "quality_gate": {
             "min_alpha": min_alpha,
@@ -189,15 +201,25 @@ def test_leak_fails_when_test_split_present(gate_mod, store_mod, tmp_path):
 
 
 def test_alpha_passes_at_070_under_new_threshold(gate_mod, store_mod, tmp_path):
-    """I-03：阈值对齐 48 域先例后，α=0.70 在 0.67 门槛下 PASS，在旧 0.75 下 FAIL。"""
+    """I-03：阈值对齐 48 域先例后，α=0.70 在 0.67 门槛下 PASS，在旧 0.75 下 FAIL。
+
+    v1.2.0：direction 为派生标签，其 α 即使很低也不参与门禁（只在 manifest 报值）。
+    """
     store = store_mod.Store(str(tmp_path / "g2.db"))
     _record(store, _task(store, 1), "A")
-    alpha_summary = {"overall": 0.70, "per_label": {}, "insufficient": [], "kappa": None}
+    alpha_summary = {
+        "overall": 0.62,
+        "per_label": {"event_type": 0.70, "importance": 0.70, "direction": 0.10},
+        "insufficient": [],
+        "kappa": None,
+    }
 
     new_result = gate_mod.evaluate(store, _schema(min_alpha=0.67), alpha_summary)
     new_check = next(item for item in new_result["checks"] if item["name"] == "G-alpha")
     assert new_check["pass"] is True
     assert new_check["threshold"] == 0.67
+    # 派生标签 direction 的 α 不进门禁均值
+    assert new_check["value"] == 0.70
 
     old_result = gate_mod.evaluate(store, _schema(min_alpha=0.75), alpha_summary)
     old_check = next(item for item in old_result["checks"] if item["name"] == "G-alpha")
@@ -211,7 +233,7 @@ def test_kappa_is_reference_only(gate_mod, store_mod, tmp_path):
     _record(store, _task(store, 1), "A")
     alpha_summary = {
         "overall": 0.70,
-        "per_label": {},
+        "per_label": {"event_type": 0.70, "importance": 0.70},
         "insufficient": [],
         "kappa": {"per_label": {}, "overall": 0.40},
     }
@@ -225,7 +247,11 @@ def test_kappa_is_reference_only(gate_mod, store_mod, tmp_path):
 def test_alpha_fails_below_threshold(gate_mod, store_mod, tmp_path):
     store = store_mod.Store(str(tmp_path / "g.db"))
     _record(store, _task(store, 1), "A")
-    alpha_summary = {"overall": 0.4, "per_label": {}, "insufficient": []}
+    alpha_summary = {
+        "overall": 0.4,
+        "per_label": {"event_type": 0.4, "importance": 0.4},
+        "insufficient": [],
+    }
     result = gate_mod.evaluate(store, _schema(min_alpha=0.75), alpha_summary)
     check = next(item for item in result["checks"] if item["name"] == "G-alpha")
     assert check["pass"] is False

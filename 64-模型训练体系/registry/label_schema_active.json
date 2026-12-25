@@ -1,7 +1,7 @@
 {
   "schema_id": "news_event_v1",
-  "schema_version": "1.1.0",
-  "supersedes": "news_event_v1@1.0.0",
+  "schema_version": "1.2.0",
+  "supersedes": "news_event_v1@1.1.0",
   "domain": "29",
   "task_type": "classification",
   "labels": [
@@ -35,12 +35,12 @@
       "allow_unknown": true,
       "rationale_required": true,
       "metric": "nominal",
-      "decision_rule": "以事件对风险资产的预期影响方向判定，不看已实现涨跌；影响可忽略或方向不明时标 neutral。现有数据中 event_polarity 全为 unknown，本标签只接受人工判定。",
+      "decision_rule": "由 target_risk_on_24h 与 τ 派生：> τ 记 positive，< -τ 记 negative，否则 neutral（τ 由 core/target.py 在 train 桶标定，写入 units.neutral_tau）。禁止人工主观判定；人工只做 5%–10% 数据链路抽检复核。千问 100 条校准实测 direction 无信号（lift −0.008），故不再由人/模型产出。",
       "boundary_cases": [
-        "利空出尽后的反弹预期仍按事件本身标 negative",
-        "同一事件对不同资产方向相反时，以 crypto_l1l2 为主标的判定"
+        "|target_risk_on_24h| == τ 判 neutral（端点归中性）",
+        "target 为 null 时该标签标 unknown，且该事件不进训练集"
       ],
-      "label_source_allowed": ["human_double", "arbitrated", "market_outcome", "llm_coldstart"]
+      "label_source_allowed": ["market_outcome", "rule"]
     },
     {
       "name": "importance",
@@ -59,12 +59,51 @@
         "单一资产类常规数据发布按 2"
       ],
       "label_source_allowed": ["human_double", "arbitrated", "rule"]
+    },
+    {
+      "name": "target_risk_on_24h",
+      "kind": "numeric",
+      "values": ["-0.5", "0.5"],
+      "multi": false,
+      "mandatory": true,
+      "allow_unknown": false,
+      "unit": "ratio",
+      "range": { "min": -0.5, "max": 0.5 },
+      "rationale_required": false,
+      "metric": "nominal",
+      "decision_rule": "跨资产复合 24h 收益：等权均值(SPY, QQQ, IWM, HYG, BTC-USD, ETH-USD)，按事件真实发布时间选窗口（美东 <16:00 → 当日收盘 T0；≥16:00 → 次日收盘 T1；非交易日取最近可用交易日）。禁止插值/填 0；有效成员 <4 记 null，null 样本不进训练集。values 为区间端点声明（range -0.5~0.5，ratio），非档位枚举。",
+      "boundary_cases": [
+        "任一成员缺失时用可得成员等权，不插值",
+        "risk_on 有效成员 < 4 → null 并计入覆盖率缺口"
+      ],
+      "label_source_allowed": ["market_outcome"]
+    },
+    {
+      "name": "target_macro_24h",
+      "kind": "numeric",
+      "values": ["-0.5", "0.5"],
+      "multi": false,
+      "mandatory": true,
+      "allow_unknown": false,
+      "unit": "ratio",
+      "range": { "min": -0.5, "max": 0.5 },
+      "rationale_required": false,
+      "metric": "nominal",
+      "decision_rule": "宏观复合 24h 收益：SPY/TLT/GLD 与 -UUP（利率平价反向）等权，窗口规则与符号归一规则同 target_risk_on_24h。有效成员 <3 记 null，null 样本不进训练集。",
+      "boundary_cases": [
+        "UUP 必须符号归一（SIGN_MAP=-1）后再等权",
+        "USO 供需主导、无稳定符号，不计分"
+      ],
+      "label_source_allowed": ["market_outcome"]
     }
   ],
   "units": {
     "forward_return_4h": "ratio",
     "forward_return_24h": "ratio",
-    "importance": "score_1_5"
+    "importance": "score_1_5",
+    "target_risk_on_24h": "ratio",
+    "target_macro_24h": "ratio",
+    "neutral_tau": "ratio"
   },
   "as_of_policy": "strict",
   "quality_gate": {
@@ -79,5 +118,5 @@
   "owner": "unknown",
   "review_due": "2026-06-30",
   "created_at": "2026-12-24T00:00:00+08:00",
-  "notes": "v1.1.0（2026-12-24）：①三标签 rationale_required=true，把分类标注升级为结构化判断（含理由），供 SFT 生成式训练；②importance 的 metric 由隐式 nominal 改为显式 ordinal（1–5 有序，用秩距离加权）；③min_alpha 0.75→0.67 对齐 48 域已校准先例（α=0.8373/κ=0.7301/阈值 0.67），避免同批数据跨域判定相反；④新增 report_kappa=true，manifest 附带 κ 作参考值，门禁仍以 α 为准。known_gaps：sub_type 长尾严重（easing/tightening 占 87%），P0 不纳入标签集；direction 无自动弱标签可对照；fiscal_policy 仅 70 条，属长尾（在 manifest degraded 记 long_tail:fiscal_policy）。"
+  "notes": "v1.2.0（2026-12-25，监督目标改跨资产复合）：①新增 target_risk_on_24h / target_macro_24h（kind=numeric、unit=ratio、range -0.5~0.5、values 仅作区间端点声明、label_source_allowed=[market_outcome]、mandatory=true）；②direction 降级为派生标签：decision_rule 改为由 target_risk_on_24h 与 τ 派生，label_source_allowed 收窄为 [market_outcome, rule]，人工不再写（G-alpha 只对允许人工来源的标签生效）；③units 增 target_risk_on_24h / target_macro_24h / neutral_tau=ratio。证据：100 条校准实测 crypto 单资产 0.442（基线 0.450，lift −0.008）vs 风险复合 0.558（基线 0.524，lift +0.034），crypto 与复合方向分歧 38.2%（AUDIT-65-千问loop校准-20261225 §8）。known_gaps：①target 需 yfinance/18 域日线可得，云端出口未落 DAL 表前 target 可能全 null；②τ 需在 train 桶标定（neutral 占比约束 [0.20,0.40]），跨期重标定会改变三分类分布；③v1.2.0 与 v1.1.0 禁止混训，gold 需带 schema_version；④G-target-lift 在 P3 学生模型实测前只作 report，不设硬阈值。"
 }
