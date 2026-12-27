@@ -149,6 +149,29 @@ def _is_blank_chat(text: str) -> bool:
     return hit >= 2 and "已完成" not in (text or "")
 
 
+#: 提问气泡在 VOM 里会被截断（约 250 字），长 prompt 无法整段命中；靠「与 prompt 的
+#: 公共前缀」锚定本轮提问。低于此长度视为页面噪声（logo/按钮文案），不作锚点。
+MIN_ANCHOR_PREFIX = 40
+
+
+def _bubble_text(line: str) -> str | None:
+    """取 VOM 行里 ``button "…"`` 的气泡正文（VOM 把正文内的引号转义成 ``\\"``）。"""
+    marker = 'button "'
+    pos = line.find(marker)
+    if pos < 0:
+        return None
+    return line[pos + len(marker) :].replace('\\"', '"')
+
+
+def _common_prefix_len(text: str, prompt: str) -> int:
+    n = 0
+    for left, right in zip(text, prompt, strict=False):
+        if left != right:
+            break
+        n += 1
+    return n
+
+
 def _bsk_bin() -> str:
     """定位 bsk。launchd/子进程 PATH 常缺 ~/.local/bin，且 bsk 自更新会短暂替换可执行文件。"""
     return (
@@ -174,6 +197,8 @@ class QwenWeb:
         self.box_ref: str | None = None
         #: 最近一次失败原因（页面重置/未拿到回答），调用方可据此落日志
         self.last_error = ""
+        #: 每条提问前是否先点「新对话」（默认开：同一对话标第二条会拿不到答案正文）
+        self.reset_each = True
         self.last_vom = ""
         self.last_vom_path = ""
 
@@ -240,24 +265,35 @@ class QwenWeb:
         return text
 
     def new_chat(self) -> bool:
-        """在同一窗口里点「新对话」，别新开窗口。
+        """回到新对话首页：点左上角「千问」logo（同一窗口、同一标签页，不新开窗口）。
 
-        连续标注时上一批的问答会留在上下文里，模型容易锚定上一个话题；
-        每批开工先清对话，既省窗口也保数据干净。
+        为什么不用页面上的「新对话」按钮：`button "新对话" [ctx: 云空间 千问创作 HappyWan]`
+        属于云空间/千问创作功能区（2026-12-26 用户指认），点它会把对话切走。
+        点 logo 实测：tab_id 不变、url 仍是 qianwen.com、页面回到「你好，我是千问」+空输入框。
+        点完要等落地页渲染完成再返回，否则后面的 fill 会落进被替换的旧编辑器。
         """
         text = self._sync()
-        ref = self._ref(text, "新对话")
+        ref = self._ref(text, 'button "千问"')
         if not ref:
             return False
         res = self._bsk("step", "--action", "click", "--params", json.dumps({"ref": ref}))
         if res.get("_exit") != 0:
             return False
-        time.sleep(1.0)
-        text = self._sync()
-        box = self._ref(text, "textbox")
-        if box:
-            self.box_ref = box
-        return True
+        for _ in range(12):
+            time.sleep(0.5)
+            landed = self._sync()
+            box = self._ref(landed, "textbox")
+            if box and _is_blank_chat(landed):
+                self.box_ref = box
+                return True
+        return False
+
+    def _send_state(self, text: str) -> dict:
+        """发送按钮状态：文案有「发送消息/发送任务」两版，disabled 表示输入没被编辑器接收。"""
+        label = "发送消息" if "发送消息" in text else "发送任务"
+        ref = self._ref(text, label)
+        line = self._line(text, label)
+        return {"ref": ref, "label": label, "ok": bool(ref) and "disabled" not in (line or "")}
 
     # ---------- 会话操作 ----------
     def open(self) -> None:
@@ -282,7 +318,6 @@ class QwenWeb:
             self.box_ref = self._ref(text, "textbox")
         if not self.box_ref:
             raise RuntimeError("未找到输入框，open 返回: %s" % str(text)[:400])
-        self.new_chat()
 
     def _focus(self) -> None:
         self._bsk(
@@ -407,27 +442,64 @@ class QwenWeb:
         return failed
 
     def send(self) -> None:
-        text = self._sync()
-        # 千问改版：发送按钮文案由“发送消息”改为“发送任务”，两种都兼容。
-        label = "发送消息" if "发送消息" in text else "发送任务"
-        send_ref = self._ref(text, label)
-        if not send_ref:
+        state = self._send_state(self._sync())
+        if not state["ref"]:
             raise RuntimeError("未找到发送按钮")
-        if "disabled" in self._line(text, label):
+        if not state["ok"]:
             raise RuntimeError("发送按钮仍为 disabled：输入未被编辑器接收")
-        res = self._bsk(
-            "step",
-            "--action",
-            "click",
-            "--params",
-            json.dumps({"ref": send_ref}),
-            "--expect",
-            self._expect(send_ref),
-            "--wait-timeout-ms",
-            "8000",
-        )
-        if res["_exit"] != 0:
-            raise RuntimeError("点击发送失败: %s" % str(res)[:300])
+        res = {}
+        for attempt in (1, 2):
+            res = self._bsk(
+                "step",
+                "--action",
+                "click",
+                "--params",
+                json.dumps({"ref": state["ref"]}),
+                "--expect",
+                self._expect(state["ref"]),
+                "--wait-timeout-ms",
+                "8000",
+            )
+            if res.get("_exit") == 0:
+                return
+            # bsk 偶发 permission_denied（借页瞬间的竞态），重取 ref 再点一次即可
+            print(
+                "[warn] 第%d次点击发送失败：%s" % (attempt, str(res)[:160]),
+                file=sys.stderr,
+                flush=True,
+            )
+            time.sleep(1)
+            state = self._send_state(self._sync())
+            if not state["ref"] or not state["ok"]:
+                break
+        raise RuntimeError("点击发送失败: %s" % str(res)[:300])
+
+    @staticmethod
+    def _box_is_empty(line: str) -> bool:
+        """输入框是否为空：VOM 对空框也会标 ``[filled]``，真值要看 ``="…"`` 里是不是占位符。"""
+        pos = line.find('="')
+        if pos < 0:
+            return True
+        value = line[pos + 2 :]
+        return value.startswith("向千问提问") or value.startswith('"')
+
+    def _wait_sent(self, prompt: str, before: int, timeout_s: float = 30.0) -> bool:
+        """本轮提问是否真的落地：输入框清空 且 提问气泡比发送前多一条。
+
+        千问偶发「发送按钮已启用但点击无效」：此时会话里仍是上一轮问答，直接进
+        wait_reply 会把上一条答案当本轮答案返回（2026-12-27 实测连续串写）。
+        宁可判失败，也不抽旧答案。
+        """
+        deadline = time.time() + timeout_s
+        while time.time() < deadline:
+            text = self._sync()
+            if not self._box_is_empty(self._line(text, "textbox")):
+                time.sleep(1.0)
+                continue
+            if len(self._anchor_indexes(text, prompt)) > before:
+                return True
+            time.sleep(1.0)
+        return False
 
     def wait_reply(self, prompt: str, timeout_s: int = 120, poll_s: int = 3) -> str:
         """等流式输出稳定后，从 VOM 抽取回答案文本。
@@ -466,6 +538,11 @@ class QwenWeb:
             if "已完成" not in text and len(candidate) < 120:
                 prev, stable = None, 0
                 continue
+            # 标注答案是一整段 JSON（实测 900-1100 字）：短于 80 字且不是完整对象，
+            # 说明只抽到被折叠/截断的残片，接受它只会让解析失败白跑一轮（2026-12-26 实测）
+            if len(candidate) < 80 and not candidate.strip().endswith("}"):
+                prev, stable = None, 0
+                continue
             # 长回答在"已完成"后可能被折叠成单个节点（节点名只导出前 ~250 字），
             # 折叠版会把已流式渲染出的全文覆盖掉，因此整轮保留**最长**一次抽取结果
             if len(candidate) > len(best):
@@ -483,27 +560,39 @@ class QwenWeb:
         return best or answer
 
     @staticmethod
+    def _anchor_indexes(vom: str, prompt: str) -> list[int]:
+        """本轮提问气泡所在行号：整段精确命中，或（长 prompt 被 VOM 截断时）公共前缀达标。"""
+        hits: list[int] = []
+        for index, line in enumerate(vom.splitlines()):
+            if "textbox" in line:
+                continue
+            body = _bubble_text(line)
+            if body is None:
+                continue
+            if body.startswith(prompt) or _common_prefix_len(body, prompt) >= MIN_ANCHOR_PREFIX:
+                hits.append(index)
+        return hits
+
+    @staticmethod
     def extract_answer(vom: str, prompt: str) -> str:
         lines = vom.splitlines()
-        # 用户气泡：标签与提问完全一致的第一处。会话尾部还有一份"分支"重影，
-        # 若取最后一次会把答案区切掉，因此必须取第一次精确命中。
-        idx = next(
-            (
-                i
-                for i, ln in enumerate(lines)
-                if ('button "%s"' % prompt) in ln and "textbox" not in ln
-            ),
-            None,
-        )
-        if idx is None:
-            key = prompt[:12]
-            idx = next((i for i, ln in enumerate(lines) if key in ln and "textbox" not in ln), None)
-        if idx is None:
-            # 血泪教训（2026-12-25）：本轮提问气泡还没渲染出来时，页面里只有**上一轮**的
-            # 问答；早前这里兜底 idx=0 从会话顶部开始抽，等于把上一条答案当成这一条的答案
-            # 返回（calib.db 里 6 条预标 reasoning 全是同一条 MakerDAO 就是这么来的）。
-            # 抽取结果必须锚定「当前提问」，锚不到就返回空交由调用方继续等，宁缺勿错。
-            return ""
+        hits = QwenWeb._anchor_indexes(vom, prompt)
+        # 从最后一个锚点往前找「其后确实跟着答案块」的那一处：
+        # ①不能直接取第一个锚点——点 logo 回首页时历史会话可能仍在页面上，
+        #   第一条是上一轮的提问，取它会把上一条旧答案当本轮答案
+        #   （2026-12-27 实测：连续 7 条预标全是同一条 PPI 答案）。
+        # ②也不能直接取最后一个锚点——会话尾部有提问气泡的重复渲染（分支重影），
+        #   其后没有答案区，取它会把答案切掉抽空（2026-12-25 实测）。
+        for idx in reversed(hits):
+            text = QwenWeb._extract_after(lines, idx, prompt)
+            if text:
+                return text
+        # 锚不到（或锚点后都没有答案）就返回空交由调用方继续等，宁缺勿错。
+        return ""
+
+    @staticmethod
+    def _extract_after(lines: list[str], idx: int, prompt: str) -> str:
+        """抽取第 idx 行（提问气泡）之后到输入框之前的答案块。"""
         block, inline, short = [], [], []
         for raw in lines[idx + 1 :]:
             ln = raw.strip()
@@ -646,18 +735,41 @@ class QwenWeb:
             return ""
 
     def ask(self, prompt: str, timeout_s: int = 120, tag: str = "") -> str:
-        # 每轮都要重新取输入框 ref：发送后页面切到会话态，旧 ref 会失效
-        text = self._sync()
-        box = self._ref(text, "textbox")
-        if not box:
-            raise RuntimeError("刷新后仍未找到输入框")
-        self.box_ref = box
-        self._focus()
-        # 默认剪贴板粘贴（秒级）；粘贴不可用时回退 fill，再不行逐字符键入
-        failed = self.input_text(prompt)
-        if failed:
-            print("[warn] 以下字符未能键入: %r" % failed, file=sys.stderr)
+        # 每条先回新对话首页（点左上「千问」logo，同窗口同标签页）：
+        # 既避免页面上的「新对话」按钮（属云空间功能区）把对话切走，也让每条都从干净态开始。
+        if self.reset_each and not self.new_chat():
+            print("[warn] 未能回到新对话首页，继续当前会话", file=sys.stderr, flush=True)
+        # 输入后必须校验「发送按钮已启用」才算填进去了：页面重渲染会静默吞掉 fill，
+        # 灰按钮发出去只会空等超时（生产 16 分钟只标 1 条就是这条路径）。
+        for attempt in (1, 2, 3):
+            # 每轮都要重新取输入框 ref：发送后页面切到会话态，旧 ref 会失效
+            text = self._sync()
+            box = self._ref(text, "textbox")
+            if not box:
+                time.sleep(1)
+                continue
+            self.box_ref = box
+            self._focus()
+            failed = self.input_text(prompt)
+            if failed:
+                print("[warn] 以下字符未能键入: %r" % failed, file=sys.stderr)
+            if self._send_state(self._sync())["ok"]:
+                break
+            print(
+                "[warn] 第%d次输入后发送按钮仍 disabled，重取输入框再试" % attempt,
+                file=sys.stderr,
+                flush=True,
+            )
+        else:
+            raise RuntimeError("输入三次后发送按钮仍为 disabled，放弃本条")
+        before = len(self._anchor_indexes(self._sync(), prompt))
         self.send()
+        if not self._wait_sent(prompt, before):
+            self.last_error = (
+                "发送后未出现本轮提问气泡（提问未真正发出），本条丢弃避免抽取上一条答案"
+            )
+            print("[warn] %s" % self.last_error, file=sys.stderr, flush=True)
+            return ""
         answer = self.wait_reply(prompt, timeout_s=timeout_s)
         self.save_vom(self.last_vom, tag=tag)
         if not answer:
