@@ -1383,11 +1383,14 @@ RESTART_AUDIT_FILE = BASE_DIR / "data" / "audit" / "restart_audit.jsonl"
 
 
 def _code_version_info() -> Dict[str, Any]:
-    """当前运行代码版本（git sha / 分支 / 工作区是否脏）。
+    """当前运行代码版本（git sha / 分支 / 代码是否脏）。
 
     2026-12-28 事故：白天 16:40/17:00/17:06/17:09 四次重启没有任何留痕，
     事后无法判断“是改了代码重启”还是“没改代码重启”。启动时记录版本并追加
     审计行，重启频率与变更与否都变成可查事实。
+
+    dirty 只看 ``*.py``：云端 worktree 长期有回测缓存/行情 CSV 等运行期数据变动，
+    若按全量状态判定会永远 dirty，反而失去“代码有没有改”的判别力。
     """
     info: Dict[str, Any] = {"sha": "unknown", "branch": "unknown", "dirty": None}
 
@@ -1403,7 +1406,7 @@ def _code_version_info() -> Dict[str, Any]:
         r = _git("rev-parse", "--abbrev-ref", "HEAD")
         if r.returncode == 0:
             info["branch"] = r.stdout.strip() or "unknown"
-        r = _git("status", "--porcelain", "--untracked-files=no")
+        r = _git("status", "--porcelain", "--untracked-files=no", "--", "*.py")
         if r.returncode == 0:
             info["dirty"] = bool(r.stdout.strip())
     except Exception:
