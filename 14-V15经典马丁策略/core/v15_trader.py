@@ -448,13 +448,57 @@ _select_ctx = None
 _select_warned = False
 # 本轮已算出的技术决策：供影子日志 tech_* 字段复用，绝不为此额外拉 K 线
 _poll_decisions = {}
+# 信号强度优先级（方案B）：本轮预扫描产出的开仓遍历顺序；None=未启用/未扫描
+_SIGNAL_PRIORITY_ORDER = None
+V15_SIGNAL_PRIORITY_ENABLED = get_config_bool("V15_SIGNAL_PRIORITY_ENABLED", False)
+V15_PRIORITY_COINS = str(get_config("V15_PRIORITY_COINS", "ZEC,ANTHROPIC") or "ZEC,ANTHROPIC")
 
 
 def _reset_select_context():
     """新一轮 poll 开始前清空上游视图与技术决策缓存。"""
-    global _select_ctx
+    global _select_ctx, _SIGNAL_PRIORITY_ORDER
     _select_ctx = None
+    _SIGNAL_PRIORITY_ORDER = None
     _poll_decisions.clear()
+
+
+def _prescan_signal_priority(state):
+    """按信号强度预排序开仓遍历顺序（方案B，不依赖估值数据）。
+
+    排序键：优先币组（V15_PRIORITY_COINS，默认 ZEC/ANTHROPIC）→ 是否有合格信号
+    （OPEN_* 且 conf≥60）→ conf 降序 → 白名单原序。持仓币排最后（只管理不占名额）。
+    决策写入 ``_poll_decisions``，主循环直接复用，不重复拉 K 线。
+    """
+    global _SIGNAL_PRIORITY_ORDER
+    try:
+        prio = {c.strip().upper() for c in str(V15_PRIORITY_COINS).split(",") if c.strip()}
+    except Exception:
+        prio = set()
+    held = state.get("positions", {}) or {}
+    idx = {c: i for i, c in enumerate(COINS)}
+    scored = []
+    for c in COINS:
+        if c in held:
+            continue
+        try:
+            d = get_v15_decision(c)
+        except Exception as e:
+            _log(f"[信号优先][{c}] 决策计算异常(按无信号排): {e}")
+            d = {}
+        _poll_decisions[c] = d
+        conf = int(d.get("confidence", 0) or 0)
+        action = d.get("action", "WAIT")
+        has_sig = 1 if action in ("OPEN_BULL", "OPEN_BEAR") and conf >= 60 else 0
+        scored.append(((0 if c in prio else 1), -has_sig, -conf, idx.get(c, 999), c))
+    scored.sort()
+    order = [row[-1] for row in scored]
+    _SIGNAL_PRIORITY_ORDER = order + [c for c in COINS if c in held]
+    if order:
+        _log(
+            "[信号优先] 开仓顺序: "
+            + " > ".join(f"{c}({_poll_decisions.get(c, {}).get('confidence', 0)}%)" for c in order)
+            + (f" | 持仓仅管理: {','.join(c for c in COINS if c in held)}" if held else "")
+        )
 
 
 def _build_select_context():
@@ -513,7 +557,9 @@ def _get_select_context():
 
 
 def _iterate_coins():
-    """开仓遍历顺序（I4）。off / 排序子开关关闭 / 上游异常 → 原书写序。"""
+    """开仓遍历顺序（I4）。信号优先 > 估值排序 > 原书写序。"""
+    if _SIGNAL_PRIORITY_ORDER:
+        return list(_SIGNAL_PRIORITY_ORDER)
     if V15_SELECT_MODE != "on" or not V15_VALUATION_RANK_ENABLED:
         return list(COINS)
     try:
@@ -4913,6 +4959,13 @@ def run_poll_cycle():
 
     _log(f"=== 开始轮询 ({len(COINS)}币种) ===")
 
+    # 信号强度优先：开仓前预扫描全部未持仓币，按 conf 降序（优先币组置前）排定遍历顺序
+    if V15_SIGNAL_PRIORITY_ENABLED:
+        try:
+            _prescan_signal_priority(state)
+        except Exception as _e:
+            _log(f"[信号优先] 预扫描失败，回退原顺序: {_e}")
+
     # 异常信号监控（影子模式：只输出不决策）
     if BOUNCE_MONITOR_ENABLED:
         _log("--- 反弹潜力监控（影子模式）---")
@@ -4950,7 +5003,8 @@ def run_poll_cycle():
                         if not added:
                             _update_tp_sl_dynamic(client, coin, pos)
             else:
-                decision = get_v15_decision(coin)
+                # 复用预扫描结果（信号优先模式），避免重复拉 K 线
+                decision = _poll_decisions.get(coin) or get_v15_decision(coin)
                 _poll_decisions[coin] = decision
                 action = decision.get("action", "WAIT")
                 conf = decision.get("confidence", 0)

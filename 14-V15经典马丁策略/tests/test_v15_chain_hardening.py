@@ -114,3 +114,46 @@ def test_anthropic_registered_as_tradable_stock():
     assert is_supported("ANTHROPIC", "okx") is True
     assert is_martin_safe("ANTHROPIC", "mid", 365) is True
     assert get_category("ANTHROPIC").value == "stock"
+
+
+def test_signal_priority_prescan_orders_by_conf(monkeypatch):
+    """方案B：优先币组（ZEC/ANTHROPIC）→ conf 降序 → 白名单原序。"""
+    import v15_trader as vt
+
+    dec = {
+        "BTC": {"action": "OPEN_BULL", "confidence": 90},
+        "ETH": {"action": "WAIT", "confidence": 40},
+        "ZEC": {"action": "OPEN_BULL", "confidence": 62},
+        "ANTHROPIC": {"action": "OPEN_BULL", "confidence": 75},
+    }
+    monkeypatch.setattr(vt, "COINS", ["BTC", "ETH", "ZEC", "ANTHROPIC"], raising=False)
+    monkeypatch.setattr(vt, "V15_PRIORITY_COINS", "ZEC,ANTHROPIC", raising=False)
+    monkeypatch.setattr(vt, "_SIGNAL_PRIORITY_ORDER", None, raising=False)
+    monkeypatch.setattr(vt, "_poll_decisions", {}, raising=False)
+    monkeypatch.setattr(vt, "get_v15_decision", lambda c: dec[c])
+    monkeypatch.setattr(vt, "_log", lambda *a, **k: None)
+
+    vt._prescan_signal_priority({"positions": {}})
+    # 优先组内部按 conf 降序（ANTHROPIC 75 > ZEC 62），组外按 conf 降序（BTC 90 > ETH 40）
+    assert vt._SIGNAL_PRIORITY_ORDER == ["ANTHROPIC", "ZEC", "BTC", "ETH"]
+    assert vt._iterate_coins() == ["ANTHROPIC", "ZEC", "BTC", "ETH"]
+
+
+def test_signal_priority_held_coins_go_last(monkeypatch):
+    """已持仓币不参与名额竞争，排最后只做管理。"""
+    import v15_trader as vt
+
+    dec = {
+        "BTC": {"action": "OPEN_BULL", "confidence": 99},
+        "ZEC": {"action": "WAIT", "confidence": 30},
+        "ANTHROPIC": {"action": "OPEN_BEAR", "confidence": 61},
+    }
+    monkeypatch.setattr(vt, "COINS", ["BTC", "ZEC", "ANTHROPIC"], raising=False)
+    monkeypatch.setattr(vt, "V15_PRIORITY_COINS", "ZEC,ANTHROPIC", raising=False)
+    monkeypatch.setattr(vt, "_SIGNAL_PRIORITY_ORDER", None, raising=False)
+    monkeypatch.setattr(vt, "_poll_decisions", {}, raising=False)
+    monkeypatch.setattr(vt, "get_v15_decision", lambda c: dec[c])
+    monkeypatch.setattr(vt, "_log", lambda *a, **k: None)
+
+    vt._prescan_signal_priority({"positions": {"BTC": {"side": "LONG"}}})
+    assert vt._SIGNAL_PRIORITY_ORDER == ["ANTHROPIC", "ZEC", "BTC"]
