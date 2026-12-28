@@ -442,6 +442,10 @@ V15_VALUATION_SNAPSHOT_DIR = (
 )
 # 影子日志落盘目录（SPEC §8：data/shadow/select_<YYYYMMDD>.jsonl，每轮 poll 一行）
 V15_SHADOW_DIR = BASE_DIR / "data" / "shadow"
+# 链路监控落盘目录（常开：data/monitor/chain_<YYYYMMDD>.jsonl，每轮一行）
+V15_MONITOR_DIR = Path(str(get_config("V15_MONITOR_DIR", "") or (BASE_DIR / "data" / "monitor")))
+# 本轮各币结局（wait/blocked_*/opened/open_rejected），供链路日志落盘
+_CYCLE_OUTCOMES: Dict[str, Dict[str, str]] = {}
 
 # 每轮 poll 重建一次上游视图（避免同一轮内按币重复读文件）
 _select_ctx = None
@@ -478,6 +482,7 @@ def _reset_select_context():
     _select_ctx = None
     _SIGNAL_PRIORITY_ORDER = None
     _poll_decisions.clear()
+    _CYCLE_OUTCOMES.clear()
 
 
 def _prescan_signal_priority(state):
@@ -718,6 +723,65 @@ def _emit_select_shadow_log():
         return _write_select_shadow_log(_get_select_context())
     except Exception as e:
         _log(f"[选币-shadow] 影子日志写入失败(降级不影响交易): {e}")
+        return None
+
+
+def _mark_outcome(coin, outcome, reason=""):
+    """记录本轮该币结局（wait/blocked_*/opened/open_rejected），仅供链路日志。"""
+    _CYCLE_OUTCOMES[coin] = {"outcome": outcome, "reason": reason}
+
+
+def _emit_chain_record(state):
+    """每轮落一行结构化链路日志（常开）：信号/技评/排序/拦截结局/保证金利用率。
+
+    异常一律吞掉，绝不影响交易主流程；保证金利用率 >97% 触发飞书告警。
+    """
+    try:
+        cap = {}
+        try:
+            import capital_manager as _cm
+
+            cap = _cm._resolve_capital_budget() or {}
+        except Exception:
+            cap = {}
+        eq = float(cap.get("total_eq") or 0.0)
+        used = float(cap.get("used_margin") or 0.0)
+        avail = float(cap.get("avail_balance") or 0.0)
+        util = round(used / eq, 4) if eq > 0 else None
+        rec = {
+            "ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "equity": round(eq, 2),
+            "used_margin": round(used, 2),
+            "avail": round(avail, 2),
+            "margin_util": util,
+            "positions": list((state.get("positions") or {}).keys()),
+            "order": list(_SIGNAL_PRIORITY_ORDER or []),
+            "coins": [
+                {
+                    "c": c,
+                    "action": d.get("action"),
+                    "conf": d.get("confidence"),
+                    "tech": d.get("tech_rating"),
+                    "outcome": (_CYCLE_OUTCOMES.get(c) or {}).get("outcome", "idle"),
+                    "reason": (_CYCLE_OUTCOMES.get(c) or {}).get("reason", ""),
+                }
+                for c, d in _poll_decisions.items()
+            ],
+        }
+        V15_MONITOR_DIR.mkdir(parents=True, exist_ok=True)
+        path = V15_MONITOR_DIR / f"chain_{datetime.now().strftime('%Y%m%d')}.jsonl"
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        if util is not None and util > 0.97:
+            _feishu_alert_v15(
+                "risk",
+                "warning",
+                f"保证金利用率 {util:.1%} 超过 97%",
+                {"权益": eq, "已用保证金": used, "可用": avail},
+            )
+        return rec
+    except Exception as e:
+        _log(f"[链路日志] 写入失败(忽略): {e}")
         return None
 
 
@@ -5071,6 +5135,7 @@ def run_poll_cycle():
                         if is_short_signal and not allow_short:
                             # 做空信号但做空被禁用，跳过
                             _log(f"[{coin}] 做空信号但V15_ALLOW_SHORT=false，跳过")
+                            _mark_outcome(coin, "blocked_short_disabled")
                             continue
 
                         # 冷却期只在以下场景阻止开仓：
@@ -5084,11 +5149,13 @@ def run_poll_cycle():
                             # 放行，继续后续检查
                         elif dir_ctx.get("regime_in_cooldown"):
                             _log(f"[{coin}] 形态切换冷却期，暂停开新仓")
+                            _mark_outcome(coin, "blocked_regime_cooldown")
                             continue
 
                     # 门禁1: 冷却期禁止开新仓
                     if in_cd:
                         _log(f"[{coin}] 冷却期禁止开仓，" f"剩余 {remain_hours:.1f}h，跳过")
+                        _mark_outcome(coin, "blocked_cooldown", f"剩余{remain_hours:.1f}h")
                     else:
                         # 门禁2: 单次轮询/全局最多3仓（MAX_CONCURRENT_POSITIONS）
                         pos_count = len(state.get("positions", {}))
@@ -5109,9 +5176,11 @@ def run_poll_cycle():
                                 },
                             )
                         else:
-                            execute_open_position(client, coin, decision, state)
+                            _opened = execute_open_position(client, coin, decision, state)
+                            _mark_outcome(coin, "opened" if _opened else "open_rejected")
                 else:
                     _log(f"[{coin}] 等待: {action} conf={conf}%")
+                    _mark_outcome(coin, "wait", action)
 
             save_state(state)
 
@@ -5128,6 +5197,9 @@ def run_poll_cycle():
 
     # 影子日志：本轮技术决策已全部产生，此时落盘一次（SPEC §8 / I13）
     _emit_select_shadow_log()
+
+    # 链路监控：常开一行结构化记录（信号/技评/排序/拦截结局/保证金利用率+超限告警）
+    _emit_chain_record(state)
 
     # ── 增量在线学习：主循环末尾自动检查 ──
     if V15_INCREMENTAL_LEARNING:
