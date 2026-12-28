@@ -22,6 +22,7 @@ import dataclasses
 import json
 import math
 import os
+import shutil
 import signal as sig_module
 import subprocess
 import sys
@@ -1642,27 +1643,12 @@ def _get_okx_client():
         return None
 
 
-def load_state():
-    if STATE_FILE.exists():
-        try:
-            with open(STATE_FILE) as f:
-                state = json.load(f)
-            for _coin, pos in state.get("positions", {}).items():
-                if "open_price" not in pos:
-                    pos["open_price"] = pos.get("entry_price", 0)
-                if "vol_mult" not in pos:
-                    pos["vol_mult"] = 1.0
-            # 兼容旧 state: 补充冷却/风控相关新字段
-            for f in ("cooldown_until", "cooldown_reason", "cooldown_triggered_at"):
-                if f not in state:
-                    state[f] = ""
-            if "consecutive_losses" not in state:
-                state["consecutive_losses"] = 0
-            if "total_equity" not in state:
-                state["total_equity"] = TOTAL_BUDGET
-            return state
-        except Exception:
-            pass
+STATE_BACKUP_FILE = STATE_FILE.with_name(STATE_FILE.name + ".bak")
+STATE_CORRUPT_DIR = BASE_DIR / "data" / "state_corrupt"
+_STATE_ALERT_SENT = False
+
+
+def _default_state() -> Dict[str, Any]:
     return {
         "positions": {},
         "total_trades": 0,
@@ -1675,6 +1661,93 @@ def load_state():
         "cooldown_reason": "",
         "cooldown_triggered_at": "",
     }
+
+
+def _normalize_state(state: dict) -> dict:
+    """兼容旧 state 结构（补 open_price/vol_mult/冷却等字段）。"""
+    for _coin, pos in state.get("positions", {}).items():
+        if "open_price" not in pos:
+            pos["open_price"] = pos.get("entry_price", 0)
+        if "vol_mult" not in pos:
+            pos["vol_mult"] = 1.0
+    for f in ("cooldown_until", "cooldown_reason", "cooldown_triggered_at"):
+        if f not in state:
+            state[f] = ""
+    if "consecutive_losses" not in state:
+        state["consecutive_losses"] = 0
+    if "total_equity" not in state:
+        state["total_equity"] = TOTAL_BUDGET
+    return state
+
+
+def _alert_state_problem(title: str, details: dict):
+    """state 损坏告警（进程内只发一次，避免每小时刷屏）。"""
+    global _STATE_ALERT_SENT
+    if _STATE_ALERT_SENT:
+        return
+    _STATE_ALERT_SENT = True
+    try:
+        _feishu_alert_v15("system", "critical", title, details)
+    except Exception as e:
+        _log(f"[state] 告警发送失败: {e}")
+
+
+def _quarantine_corrupt_state():
+    """把损坏的 state 原样留档，便于事后取证（不删除主文件，由 save_state 覆盖）。"""
+    try:
+        STATE_CORRUPT_DIR.mkdir(parents=True, exist_ok=True)
+        ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        dst = STATE_CORRUPT_DIR / f"v15_state_corrupt_{ts}.json"
+        shutil.copy2(STATE_FILE, dst)
+        _log(f"[state] 损坏文件已留档: {dst}")
+    except Exception as e:
+        _log(f"[state] 损坏文件留档失败: {e}")
+
+
+def load_state():
+    """读取 state；解析失败时回退最近备份并告警，绝不静默重置。
+
+    背景（2026-12-28 云端事故）：解析失败静默返回默认 state → 冷却/连亏计数/持仓
+    全部丢失，交易在 48h 冷却期内被放开；同时旧 save_state 非原子写也让
+    半截文件可被覆盖成"合法"默认值，事故无任何审计痕迹。
+    """
+    if STATE_FILE.exists():
+        try:
+            return _normalize_state(json.loads(STATE_FILE.read_text(encoding="utf-8")))
+        except Exception as e:
+            _log(
+                f"[state] ⚠️ 解析失败({type(e).__name__}: {e}) → 尝试回退备份 {STATE_BACKUP_FILE.name}"
+            )
+            _quarantine_corrupt_state()
+            if STATE_BACKUP_FILE.exists():
+                try:
+                    st = _normalize_state(json.loads(STATE_BACKUP_FILE.read_text(encoding="utf-8")))
+                    _log(
+                        f"[state] ✅ 已回退备份: 持仓{len(st.get('positions', {}))}个 "
+                        f"连亏{st.get('consecutive_losses', 0)} 冷却至{st.get('cooldown_until') or '无'}"
+                    )
+                    _alert_state_problem(
+                        "⚠️ v15_state.json 损坏，已回退最近备份",
+                        {
+                            "错误": f"{type(e).__name__}: {e}",
+                            "回退备份": STATE_BACKUP_FILE.name,
+                            "持仓数": len(st.get("positions", {})),
+                            "冷却至": st.get("cooldown_until") or "无",
+                        },
+                    )
+                    return st
+                except Exception as e2:
+                    _log(f"[state] ❌ 备份同样损坏({type(e2).__name__}: {e2})")
+            _alert_state_problem(
+                "🔴 v15_state.json 损坏且无可用备份，已使用默认空状态",
+                {
+                    "错误": f"{type(e).__name__}: {e}",
+                    "风险": "冷却/连亏/持仓口径已丢失，必须人工核对交易所持仓后确认",
+                    "留档目录": str(STATE_CORRUPT_DIR),
+                },
+            )
+            return _default_state()
+    return _default_state()
 
 
 TRADE_HISTORY_FILE = BASE_DIR / "data" / "trade_history.json"
@@ -1880,11 +1953,43 @@ def _save_trade_to_history(coin: str, pos: dict, exit_price: float, reason: str,
 
 
 def save_state(state):
+    """原子写 state（tmp + fsync + os.replace），并把上一版可解析内容留作 .bak。
+
+    旧实现直接 ``open(w)``：进程在写入中途被杀会留下半截 JSON，下一次
+    ``load_state`` 解析失败 → 静默重置为默认 state（冷却/连亏/持仓全丢）。
+    """
     now_iso = datetime.now(timezone.utc).isoformat()
     state["last_poll"] = now_iso
     state["last_sync"] = now_iso
-    with open(STATE_FILE, "w") as f:
-        json.dump(state, f, indent=2, ensure_ascii=False)
+    payload = json.dumps(state, indent=2, ensure_ascii=False, default=str)
+
+    tmp_path = None
+    try:
+        import tempfile as _tf
+
+        fd, tmp_path = _tf.mkstemp(
+            dir=str(STATE_FILE.parent), prefix=STATE_FILE.name + ".", suffix=".tmp"
+        )
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(payload)
+            f.flush()
+            os.fsync(f.fileno())
+        # 备份轮转：只有当前文件可解析才覆盖 .bak，避免把损坏内容转正成"备份"
+        if STATE_FILE.exists():
+            try:
+                with open(STATE_FILE, encoding="utf-8") as bf:
+                    json.load(bf)
+                shutil.copy2(STATE_FILE, STATE_BACKUP_FILE)
+            except Exception:
+                pass
+        os.replace(tmp_path, str(STATE_FILE))
+        tmp_path = None
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 def _on_win_trade(state, coin: str, reason: str):
