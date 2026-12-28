@@ -5164,6 +5164,11 @@ def run_poll_cycle():
                                 f"[风控-门禁][{coin}] 持仓数上限 ({pos_count}/"
                                 f"{MAX_CONCURRENT_POSITIONS})，禁止开新仓"
                             )
+                            _mark_outcome(
+                                coin,
+                                "blocked_max_positions",
+                                f"{pos_count}/{MAX_CONCURRENT_POSITIONS}",
+                            )
                             _feishu_alert_v15(
                                 "trading",
                                 "warning",
