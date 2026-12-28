@@ -12,6 +12,7 @@ import { tool } from "ai";
 import { z } from "zod";
 import {
   CAPABILITY_PROMPT,
+  buildCapabilityPrompt,
   getCapability,
   listCapabilities,
   runCapability,
@@ -19,7 +20,7 @@ import {
 } from "./capability-registry";
 import type { TraceHandle } from "./run-trace";
 
-export { CAPABILITY_PROMPT };
+export { CAPABILITY_PROMPT, buildCapabilityPrompt };
 
 export interface CapabilityToolHooks {
   /** 能力返回看板同源 VisualSpec 时回调（由对话流下发 data-chart part） */

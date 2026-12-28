@@ -81,11 +81,21 @@ export function getCapability(id: string): CapabilityEntry | undefined {
   return ALL.find((c) => c.id === id);
 }
 
-/** 由注册表自动生成的能力路由摘要（注入 system prompt，避免文档与工具漂移）。 */
-export function buildCapabilityPrompt(): string {
-  const lines = listCapabilities().map(
+/**
+ * 由注册表自动生成的能力路由摘要（注入 system prompt，避免文档与工具漂移）。
+ * 传 ids 时只列这些能力（检索式装载）；不传则列全部（离线评测 / 回退）。
+ */
+export function buildCapabilityPrompt(ids?: string[]): string {
+  const visible = listCapabilities();
+  const scoped = ids && ids.length > 0 ? visible.filter((c) => ids.includes(c.id)) : visible;
+  const lines = scoped.map(
     (c) => `- ${c.id}（${c.layer}，约 ${Math.round(c.latency_ms / 1000)}s）：${c.when}`,
   );
+  if (ids && ids.length > 0 && scoped.length < visible.length) {
+    lines.push(
+      `- （其余 ${visible.length - scoped.length} 条已省略；需要别的能力时先调 system_capabilities 查询）`,
+    );
+  }
   return [
     "【系统能力目录（只读，来自 capability-registry）】",
     ...lines,

@@ -27,6 +27,7 @@ import type { Tool, UIMessage } from "ai";
 import { resolveAgentModel } from "@/lib/agent/providers";
 import { getAgentMcpTools } from "@/lib/agent/mcp-multi-shell";
 import { createCapabilityTools } from "@/lib/agent/capability-tools";
+import { selectCapabilities } from "@/lib/agent/capability-index";
 import {
   AGENT_MAX_OUTPUT_TOKENS,
   AGENT_MAX_STEPS,
@@ -1867,8 +1868,28 @@ export async function POST(request: NextRequest) {
       sacgUiPart = outcome.uiPart;
     }
 
+    // 检索式能力装载（G1）：先按问题挑 3–8 条，再拼目录；命中为空回退核心集。
+    // query 带最近 2 轮用户文本，缓解「那它呢」这类多轮指代漏召。
+    const recentUserTexts = (body.messages ?? [])
+      .filter((message) => message.role === "user")
+      .slice(-2)
+      .flatMap((message) =>
+        (message.parts ?? [])
+          .filter((part) => part.type === "text")
+          .map((part) => (part as { text?: string }).text ?? ""),
+      )
+      .filter(Boolean);
+    const capPick = selectCapabilities([...recentUserTexts, userText]);
+    const endCapPick = trace.start("S1", "能力检索", { role: "orchestrator" });
+    endCapPick(
+      "done",
+      `${capPick.mode}｜装载 ${capPick.ids.length} 条：${capPick.ids.join(",")}`,
+    );
+
     const system = [
-      buildChatSystem(profile, [takeoverContext, brainstormContext]),
+      buildChatSystem(profile, [takeoverContext, brainstormContext], {
+        capabilityIds: capPick.ids,
+      }),
       // 推理语言：模型思考链与正文都跟 locale 走（默认中文）
       systemLanguageDirective(reasoningLang),
       sacgPromptBlock,

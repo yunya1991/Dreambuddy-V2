@@ -364,4 +364,25 @@ describe('POST /api/agent/chat 单链路：研究类提问走 L2', () => {
     expect(text).toContain('以上为确定性底座，未做推理结论');
     expect(events.some((event) => event.type === 'text-delta' && String(event.delta).includes('未配置对话模型'))).toBe(false);
   });
+
+  it('研究类提问先做能力检索，只装载命中项而不是全量目录', async () => {
+    const spanDetails = new Map<string, string>();
+    (createTraceHandle as jest.Mock).mockImplementation(() => ({
+      history: [],
+      start: jest.fn(
+        (_stage: string, label: string) => (status: string, detail?: string) => {
+          spanDetails.set(String(label), `${status}|${detail ?? ''}`);
+        },
+      ),
+      attach: jest.fn(),
+      emit: jest.fn(),
+    }));
+
+    await (await post()).text();
+
+    const detail = spanDetails.get('能力检索') ?? '';
+    expect(detail).toContain('装载');
+    expect(detail).toMatch(/market\.|dsh\.|research\./);
+    expect(detail).not.toContain('装载 32 条');
+  });
 });
