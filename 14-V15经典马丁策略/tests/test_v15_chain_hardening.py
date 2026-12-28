@@ -182,3 +182,38 @@ def test_signal_priority_uses_tech_rating_when_enabled(monkeypatch):
     # 优先组 ZEC(88) > ANTHROPIC(55)，组外 BTC(40)
     assert vt._SIGNAL_PRIORITY_ORDER == ["ZEC", "ANTHROPIC", "BTC"]
     assert vt._poll_decisions["ZEC"]["tech_rating"] == 88.0
+
+
+def test_signal_priority_empty_group_orders_purely_by_rating(monkeypatch):
+    """V15_PRIORITY_COINS 显式置空：8 币无优先组，纯按技评降序。"""
+    import v15_trader as vt
+
+    dec = {
+        "BTC": {"action": "OPEN_BULL", "confidence": 80},
+        "ZEC": {"action": "OPEN_BULL", "confidence": 70},
+        "PUMP": {"action": "OPEN_BULL", "confidence": 62},
+    }
+    ratings = {"BTC": 55.0, "ZEC": 42.1, "PUMP": 60.5}
+    monkeypatch.setattr(vt, "COINS", ["BTC", "ZEC", "PUMP"], raising=False)
+    monkeypatch.setattr(vt, "V15_PRIORITY_COINS", "", raising=False)
+    monkeypatch.setattr(vt, "V15_TECH_RATING_ENABLED", True, raising=False)
+    monkeypatch.setattr(vt, "_SIGNAL_PRIORITY_ORDER", None, raising=False)
+    monkeypatch.setattr(vt, "_poll_decisions", {}, raising=False)
+    monkeypatch.setattr(vt, "get_v15_decision", lambda c: dict(dec[c]))
+    monkeypatch.setattr(vt, "_tech_rating_of", lambda c: {"score": ratings[c]})
+    monkeypatch.setattr(vt, "_log", lambda *a, **k: None)
+
+    vt._prescan_signal_priority({"positions": {}})
+    assert vt._SIGNAL_PRIORITY_ORDER == ["PUMP", "BTC", "ZEC"]
+
+
+def test_priority_coins_explicit_empty_stays_empty(monkeypatch):
+    """配置键存在但为空字符串时不得回退默认 ZEC,ANTHROPIC。"""
+    import importlib
+
+    import v15_trader as vt
+
+    monkeypatch.setattr(vt, "_PRIO_COINS_CFG", None, raising=False)
+    monkeypatch.setenv("V15_PRIORITY_COINS", "")
+    importlib.reload(vt)
+    assert vt.V15_PRIORITY_COINS == ""

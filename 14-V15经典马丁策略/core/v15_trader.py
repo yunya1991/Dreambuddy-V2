@@ -451,7 +451,9 @@ _poll_decisions = {}
 # 信号强度优先级（方案B）：本轮预扫描产出的开仓遍历顺序；None=未启用/未扫描
 _SIGNAL_PRIORITY_ORDER = None
 V15_SIGNAL_PRIORITY_ENABLED = get_config_bool("V15_SIGNAL_PRIORITY_ENABLED", False)
-V15_PRIORITY_COINS = str(get_config("V15_PRIORITY_COINS", "ZEC,ANTHROPIC") or "ZEC,ANTHROPIC")
+_PRIO_COINS_CFG = get_config("V15_PRIORITY_COINS", None)
+# 显式置空（V15_PRIORITY_COINS=）表示不设优先组，纯按技评/conf 排序
+V15_PRIORITY_COINS = "ZEC,ANTHROPIC" if _PRIO_COINS_CFG is None else str(_PRIO_COINS_CFG)
 # 技术指标评级（复用 yijing_bridge 8 维评分）：作为信号优先排序的第二排序键，0=关闭
 V15_TECH_RATING_ENABLED = get_config_bool("V15_TECH_RATING_ENABLED", False)
 

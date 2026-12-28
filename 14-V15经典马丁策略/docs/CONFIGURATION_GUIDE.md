@@ -101,7 +101,7 @@
 | `V15_MARGIN_TARGET_PCT` | `0` | 保证金目标模式：`>0` 时名义预算池 =（权益×PCT − 真实已用保证金）×杠杆 / 网格放大系数，使 5 仓（含加仓挂单）保证金占用逼近目标；`0`=关闭，旧口径不变 | v15 |
 | `V15_GRID_NOTIONAL_FACTOR` | `2.4` | 网格放大系数：实测「总占用保证金 ≈ 基准名义×系数/杠杆」，用于把保证金目标换算回名义预算；越大越保守 | v15 |
 | `V15_SIGNAL_PRIORITY_ENABLED` | `false` | 信号强度优先排序：开仓前预扫描未持仓币，按「优先币组 → 是否有合格信号 → conf 降序 → 白名单原序」决定遍历顺序，持仓币排最后仅管理 | v15 |
-| `V15_PRIORITY_COINS` | `ZEC,ANTHROPIC` | 信号优先模式下的第一优先币组（逗号分隔），组内仍按 conf 降序 | v15 |
+| `V15_PRIORITY_COINS` | `ZEC,ANTHROPIC` | 信号优先模式下的第一优先币组（逗号分隔），组内仍按 conf 降序；**显式置空 `V15_PRIORITY_COINS=` 表示不设优先组，全部标的纯按技评/conf 排序** | v15 |
 | `V15_TECH_RATING_ENABLED` | `false` | 技术指标评级（复用 `yijing_bridge` 8 维评分：technical 0.35/trend 0.25/flow 0.2/supply_demand 0.2 → 0-100 分）作为排序第二键（评级降序优先于 conf）；K线复用 `v15_signal.fetch_candles` 缓存，失败降级为按 conf | v15 |
 | `V15_YIJING_ENABLED` | `false` | Phase C 易经推理开关（默认关闭，v15-final最终形态不启用） | v15 |
 
