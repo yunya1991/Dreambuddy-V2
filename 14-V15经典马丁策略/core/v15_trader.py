@@ -446,6 +446,10 @@ V15_SHADOW_DIR = BASE_DIR / "data" / "shadow"
 V15_MONITOR_DIR = Path(str(get_config("V15_MONITOR_DIR", "") or (BASE_DIR / "data" / "monitor")))
 # 本轮各币结局（wait/blocked_*/opened/open_rejected），供链路日志落盘
 _CYCLE_OUTCOMES: Dict[str, Dict[str, str]] = {}
+# 本轮加仓网格一致性巡检结果（供链路日志 grid 字段；空 dict=本轮未巡检）
+_CYCLE_GRID_AUDIT: Dict[str, Dict[str, Any]] = {}
+# 网格缺口告警去重：{coin: {"sig": 缺口指纹, "ts": 上次告警时间}}，同一缺口 TTL 内只告警一次
+_GRID_ALERT_DEDUP: Dict[str, Dict[str, Any]] = {}
 
 # 每轮 poll 重建一次上游视图（避免同一轮内按币重复读文件）
 _select_ctx = None
@@ -756,6 +760,8 @@ def _emit_chain_record(state):
             "margin_util": util,
             "positions": list((state.get("positions") or {}).keys()),
             "order": list(_SIGNAL_PRIORITY_ORDER or []),
+            "grid": dict(_CYCLE_GRID_AUDIT),
+            "grid_gap": _grid_gap_total(_CYCLE_GRID_AUDIT),
             "coins": [
                 {
                     "c": c,
@@ -1881,9 +1887,18 @@ def _on_win_trade(state, coin: str, reason: str):
     """统一的盈利交易处理：胜场计数+1、连亏清零、记录日盈亏。
     返回：(total_wins, consecutive_losses_reset_to_0)
     """
+    prev_consec = int(state.get("consecutive_losses", 0) or 0)
     state["total_wins"] = state.get("total_wins", 0) + 1
     state["consecutive_losses"] = 0
     _log(f"[{coin}] ✅ 胜场记录: wins={state['total_wins']}, 连亏已清零 ({reason})")
+    if prev_consec > 0:
+        # 连亏计数变化（清零）→ 飞书 info，便于复盘“风险窗口已关闭”
+        _feishu_alert_v15(
+            "trading",
+            "info",
+            f"✅ {coin} 盈利，连亏计数清零（此前 {prev_consec} 次）",
+            {"币种": coin, "清零前连亏": f"{prev_consec}次", "原因": reason},
+        )
     return state["total_wins"], 0
 
 
@@ -1923,6 +1938,19 @@ def _on_loss_trade(state, coin: str, reason: str):
                 f"⚠️ {coin} 连续亏损 {consec}/{threshold} 次，接近阈值",
                 details,
             )
+    else:
+        # 连亏计数变化（1~2 次）→ info 通知，低噪音但保留计数可观测性
+        _feishu_alert_v15(
+            "trading",
+            "info",
+            f"{coin} 亏损，连亏计数 {consec}/{threshold}",
+            {
+                "币种": coin,
+                "连续亏损": f"{consec}/{threshold}次",
+                "原因": reason,
+                "日盈亏": f"{state.get('daily_pnl', 0.0):.2f} USDT",
+            },
+        )
 
     # 达到阈值 → 进入冷却（只在首次触发时进入，避免重复告警）
     triggered_cooldown = False
@@ -3522,6 +3550,137 @@ def _cancel_addon_grid_orders(client, coin, pos):
                         _log(f"[{coin}] 加仓网格#{entry['tier']} 平仓撤单失败: {msg}")
             except Exception as e:
                 _log(f"[{coin}] 加仓网格#{entry['tier']} 平仓撤单异常: {e}")
+
+
+def _grid_gap_total(audit) -> int:
+    """汇总网格缺口总数（缺失+孤儿+重复），供链路日志与监控消费。"""
+    total = 0
+    for v in (audit or {}).values():
+        total += int(v.get("missing") or 0) + int(v.get("orphan") or 0) + int(v.get("dup") or 0)
+    return total
+
+
+def _audit_addon_grid(client, state, *, now=None) -> Dict[str, Dict[str, Any]]:
+    """加仓网格挂单一致性巡检（P1-①）：应挂 vs 实挂、缺失、孤儿、重复。
+
+    口径：
+    - expected（应挂）：``pos["addon_grid"]`` 中 ``status=pending`` 且已有 ord_id 的档数
+    - actual（实挂）：交易所 orders-pending 中该币加仓方向、加仓价位一侧的限价单数
+    - missing（缺失）：应挂但交易所查不到该 ord_id（挂单被外部撤/丢单）
+    - orphan（孤儿）：交易所挂着、本地网格里没有的加仓单（撤单失败/换仓残留）
+    - dup（重复）：本地网格同一 ord_id 出现在多档
+
+    只读巡检：不撤单、不改单、不动持仓；任何异常都吞掉并返回已得结果。
+    """
+    audit: Dict[str, Dict[str, Any]] = {}
+    positions = state.get("positions") or {}
+    if not positions:
+        return audit
+    now_ts = time.time() if now is None else now
+    ttl = get_config_float("V15_GRID_AUDIT_ALERT_HOURS", 6.0) * 3600
+
+    for coin, pos in positions.items():
+        try:
+            grid = pos.get("addon_grid") or []
+            inst_id = pos.get("inst_id")
+            if not inst_id:
+                continue
+            r = client.get_pending_orders(inst_id)
+            if not r.get("ok"):
+                continue
+
+            is_short = str(pos.get("direction") or "LONG").upper() == "SHORT"
+            addon_side = "sell" if is_short else "buy"
+            pos_side = "short" if is_short else "long"
+            open_price = float(pos.get("open_price") or pos.get("entry_price") or 0)
+            addon_pct = float(pos.get("addon_pct") or ADDON_PCT)
+
+            pending_entries = [e for e in grid if e.get("status") == "pending" and e.get("ord_id")]
+            expected_ids = [str(e.get("ord_id")) for e in pending_entries]
+            failed = sum(1 for e in grid if e.get("status") == "failed")
+
+            actual_ids = set()
+            for o in r.get("orders") or []:
+                if str(o.get("ord_type") or "").lower() != "limit":
+                    continue
+                if str(o.get("side") or "").lower() != addon_side:
+                    continue
+                if str(o.get("pos_side") or "net").lower() not in (pos_side, "net"):
+                    continue
+                px = float(o.get("px") or 0)
+                tagged = "addon" in str(o.get("tag") or "").lower()
+                price_in_grid = False
+                if open_price > 0 and px > 0:
+                    if is_short:
+                        price_in_grid = px >= open_price * (1 + addon_pct * 0.5)
+                    else:
+                        price_in_grid = px <= open_price * (1 - addon_pct * 0.5)
+                if not (tagged or price_in_grid):
+                    continue
+                actual_ids.add(str(o.get("ord_id")))
+
+            expected_set = set(expected_ids)
+            missing = [oid for oid in expected_ids if oid not in actual_ids]
+            orphan = [oid for oid in actual_ids if oid not in expected_set]
+            dup = len(expected_ids) - len(expected_set)
+            if not grid and not actual_ids:
+                continue  # 无网格记录且交易所无加仓单（旧持仓/网格全成交）：不记不告警
+
+            audit[coin] = {
+                "planned": len(grid),
+                "expected": len(expected_ids),
+                "actual": len(actual_ids),
+                "failed": failed,
+                "missing": len(missing),
+                "orphan": len(orphan),
+                "dup": dup,
+            }
+
+            gap = len(missing) + len(orphan) + dup
+            if gap <= 0:
+                _GRID_ALERT_DEDUP.pop(coin, None)  # 缺口修复 → 允许下次重新告警
+                continue
+            sig = f"e{len(expected_ids)}a{len(actual_ids)}m{len(missing)}o{len(orphan)}d{dup}"
+            prev = _GRID_ALERT_DEDUP.get(coin) or {}
+            same_sig = prev.get("sig") == sig
+            if same_sig and (now_ts - float(prev.get("ts") or 0)) < ttl:
+                continue  # 同一缺口 TTL 内已告警过
+            _GRID_ALERT_DEDUP[coin] = {"sig": sig, "ts": now_ts}
+            details = {
+                "应挂档数": len(expected_ids),
+                "实挂档数": len(actual_ids),
+                "缺失": len(missing),
+                "孤儿单": len(orphan),
+                "重复": dup,
+                "挂单失败档": failed,
+                "缺失ordId": ",".join(missing) or "-",
+                "孤儿ordId": ",".join(orphan) or "-",
+                "方向": "SHORT" if is_short else "LONG",
+            }
+            level = "critical" if (len(missing) + len(orphan)) >= 2 else "warning"
+            _feishu_alert_v15(
+                "monitor",
+                level,
+                f"⚠️ {coin} 加仓网格不一致：应挂{len(expected_ids)}/实挂{len(actual_ids)}，"
+                f"缺失{len(missing)} 孤儿{len(orphan)} 重复{dup}",
+                details,
+            )
+            _log(f"[网格巡检][{coin}] 不一致 {sig} 详情={details}")
+        except Exception as e:
+            _log(f"[网格巡检][{coin}] 跳过(异常): {e}")
+
+    return audit
+
+
+def _refresh_grid_audit(client, state) -> Dict[str, Dict[str, Any]]:
+    """每轮刷新 ``_CYCLE_GRID_AUDIT``（供 _emit_chain_record 落盘），异常不影响交易。"""
+    global _CYCLE_GRID_AUDIT
+    try:
+        _CYCLE_GRID_AUDIT = _audit_addon_grid(client, state) if AUTO_EXECUTE else {}
+    except Exception as e:
+        _CYCLE_GRID_AUDIT = {}
+        _log(f"[网格巡检] 整体异常(忽略): {e}")
+    return _CYCLE_GRID_AUDIT
 
 
 def _sync_tp_sl_orders(client, coin, pos, entry_price, tp_pct, sl_price, current_price=None):
@@ -5204,6 +5363,8 @@ def run_poll_cycle():
     _emit_select_shadow_log()
 
     # 链路监控：常开一行结构化记录（信号/技评/排序/拦截结局/保证金利用率+超限告警）
+    # P1-①：落盘前先做一次加仓网格一致性巡检（只读），缺口写进 grid/grid_gap 并告警
+    _refresh_grid_audit(client, state)
     _emit_chain_record(state)
 
     # ── 增量在线学习：主循环末尾自动检查 ──
