@@ -15,6 +15,8 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+import pytest
+
 _HERE = Path(__file__).resolve().parent
 _V15_ROOT = _HERE.parent
 _LIB = _V15_ROOT / "lib"
@@ -263,3 +265,49 @@ class TestS4FailOpenConfig:
             cm = _reload_cm({"V15_DEDUCT_V15_USED": val})
             pool = cm._resolve_v15_budget_pool(_baseline_cap(avail=46, eq=654), v15_used_usd=10)
             assert abs(pool["v15_used_deducted"] - 10) < 0.01, f"val={val}应被解析为true"
+
+
+# ==========================================================================
+# 保证金目标模式（V15_MARGIN_TARGET_PCT>0）：按真实已用保证金反推名义预算池
+# ==========================================================================
+class TestMarginTargetMode:
+    def test_target_mode_gross_from_remaining_margin(self):
+        cm = _reload_cm(
+            {
+                "V15_MARGIN_TARGET_PCT": 0.95,
+                "V15_GRID_NOTIONAL_FACTOR": 2.4,
+                "LEVERAGE": 5,
+            }
+        )
+        pool = cm._resolve_v15_budget_pool(_baseline_cap(avail=259.79, eq=669.14, used=409.35))
+        # target=635.68, remain=226.33 → gross=226.33*5/2.4≈471.5
+        assert pool["budget_pool_gross"] == pytest.approx(471.5, abs=1.0)
+        assert pool["v15_used_deducted"] == 0.0
+
+    def test_target_mode_off_keeps_legacy_formula(self):
+        cm = _reload_cm(
+            {
+                "V15_MARGIN_TARGET_PCT": None,
+                "V15_POOL_SIZE_USDT": 300,
+                "V15_MAX_RATIO_CAP": 0.8,
+            }
+        )
+        pool = cm._resolve_v15_budget_pool(_baseline_cap(avail=259.79, eq=669.14, used=409.35))
+        # max(300, 259.79)=300 且 < 669.14*0.8=535.3 → gross=300（旧口径不变）
+        assert pool["budget_pool_gross"] == pytest.approx(300.0)
+
+    def test_target_mode_no_used_margin_uses_full_equity(self):
+        cm = _reload_cm(
+            {
+                "V15_MARGIN_TARGET_PCT": 0.95,
+                "V15_GRID_NOTIONAL_FACTOR": 2.4,
+                "LEVERAGE": 5,
+            }
+        )
+        pool = cm._resolve_v15_budget_pool(_baseline_cap(avail=669.14, eq=669.14, used=0.0))
+        assert pool["budget_pool_gross"] == pytest.approx(669.14 * 0.95 * 5 / 2.4, abs=1.0)
+
+    def test_target_mode_fully_used_returns_zero(self):
+        cm = _reload_cm({"V15_MARGIN_TARGET_PCT": 0.95, "V15_GRID_NOTIONAL_FACTOR": 2.4})
+        pool = cm._resolve_v15_budget_pool(_baseline_cap(avail=0.0, eq=669.14, used=669.14))
+        assert pool["budget_pool_gross"] == 0.0

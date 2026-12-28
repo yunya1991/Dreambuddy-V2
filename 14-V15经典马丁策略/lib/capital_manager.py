@@ -159,6 +159,11 @@ V15_MAX_TOTAL_NOTIONAL_USD = _safe_cfg_float("V15_MAX_TOTAL_NOTIONAL_USD", 0.0)
 V15_DEDUCT_V15_USED = _safe_cfg_bool("V15_DEDUCT_V15_USED", True)
 V15_DYNAMIC_MIN_MARGIN = _safe_cfg_bool("V15_DYNAMIC_MIN_MARGIN", True)
 V15_MIN_MARGIN_FLOOR = _safe_cfg_float("V15_MIN_MARGIN_FLOOR", 5.0)
+# 保证金目标模式（默认 0=关闭，行为与旧口径字节等价）：>0 时按「权益×PCT − 真实已用保证金」
+# 反推名义预算池，使 5 仓（含加仓网格挂单）保证金占用逼近目标，不留可用资金。
+V15_MARGIN_TARGET_PCT = _safe_cfg_float("V15_MARGIN_TARGET_PCT", 0.0)
+# 网格放大系数：实测「总占用保证金 ≈ 基准名义 × 该系数 / 杠杆」，用于把保证金目标换算回名义预算
+V15_GRID_NOTIONAL_FACTOR = _safe_cfg_float("V15_GRID_NOTIONAL_FACTOR", 2.4)
 
 
 # 币种池：公共代币池(token_registry.json) > V15_COINS env(override) > 硬编码默认
@@ -836,34 +841,48 @@ def _resolve_v15_budget_pool(
         max_ratio = 1.0
 
     # §1 预算分子公式
-    raw_pool = max(pool_size, avail_balance)
-    utilized = raw_pool * util_pct
-    cap_by_equity = total_eq * max_ratio
-    # clamp: util_pct如果负→0；超过equity cap→cap
-    budget_pool_gross = float(max(0.0, min(utilized, cap_by_equity)))
+    margin_target_pct = float(V15_MARGIN_TARGET_PCT or 0.0)
+    if margin_target_pct > 0:
+        # ── 保证金目标模式 ──
+        # 目标占用保证金 = 权益×PCT；剩余额度 = 目标 − 真实已用保证金（含持仓+挂单冻结，
+        # 由 cap.used_margin 提供）。真实已用已在此扣除，故不再做 §2 per_coin 扣减。
+        target_margin = total_eq * min(1.0, margin_target_pct)
+        used_margin = float(cap.get("used_margin") or 0)
+        remain_margin = max(0.0, target_margin - used_margin)
+        grid_factor = max(1.0, float(V15_GRID_NOTIONAL_FACTOR or 1.0))
+        # 名义预算池 = 剩余可分配保证金 × 杠杆 / 网格放大系数
+        budget_pool_gross = float(remain_margin * float(LEVERAGE) / grid_factor)
+        budget_pool_net = budget_pool_gross
+        deducted = 0.0
+    else:
+        raw_pool = max(pool_size, avail_balance)
+        utilized = raw_pool * util_pct
+        cap_by_equity = total_eq * max_ratio
+        # clamp: util_pct如果负→0；超过equity cap→cap
+        budget_pool_gross = float(max(0.0, min(utilized, cap_by_equity)))
 
-    # §2 已用扣减
-    deducted = 0.0
-    if V15_DEDUCT_V15_USED:
-        if isinstance(v15_used_usd, (int, float)):
-            deducted = max(0.0, float(v15_used_usd))
-        elif v15_state_positions is not None:
-            deducted = _calc_v15_used_from_state(v15_state_positions)
-        # 安全钳制：
-        #  a) 不允许扣减后净池为负（deducted ≤ gross基础）
-        #  b) H4改进：扣减最多到 gross - (max(gross, POOL_SIZE)×50%)，即保底保留池一半
-        #     防止历史遗留大仓位（如LINK per_coin=$202 > $200池）把整池吃死。
-        #     名义预算不是交易所真实保证金（unified账户用EQ共享），所以扣减过度会
-        #     误伤新开机会但无实际风险缓解。
-        half_pool = max(budget_pool_gross, pool_size) * 0.5
-        max_allowed_deduct = max(0.0, budget_pool_gross - half_pool)
-        # 当used ≤ max_allowed_deduct → 全数扣；反之扣到 net=half_pool 为止
-        if deducted > max_allowed_deduct:
-            deducted = max_allowed_deduct
-        # 理论上a)应已满足，最后防线
-        if deducted > budget_pool_gross:
-            deducted = budget_pool_gross
-    budget_pool_net = max(0.0, budget_pool_gross - deducted)
+        # §2 已用扣减
+        deducted = 0.0
+        if V15_DEDUCT_V15_USED:
+            if isinstance(v15_used_usd, (int, float)):
+                deducted = max(0.0, float(v15_used_usd))
+            elif v15_state_positions is not None:
+                deducted = _calc_v15_used_from_state(v15_state_positions)
+            # 安全钳制：
+            #  a) 不允许扣减后净池为负（deducted ≤ gross基础）
+            #  b) H4改进：扣减最多到 gross - (max(gross, POOL_SIZE)×50%)，即保底保留池一半
+            #     防止历史遗留大仓位（如LINK per_coin=$202 > $200池）把整池吃死。
+            #     名义预算不是交易所真实保证金（unified账户用EQ共享），所以扣减过度会
+            #     误伤新开机会但无实际风险缓解。
+            half_pool = max(budget_pool_gross, pool_size) * 0.5
+            max_allowed_deduct = max(0.0, budget_pool_gross - half_pool)
+            # 当used ≤ max_allowed_deduct → 全数扣；反之扣到 net=half_pool 为止
+            if deducted > max_allowed_deduct:
+                deducted = max_allowed_deduct
+            # 理论上a)应已满足，最后防线
+            if deducted > budget_pool_gross:
+                deducted = budget_pool_gross
+        budget_pool_net = max(0.0, budget_pool_gross - deducted)
 
     # §3 MIN自适应
     effective_min = float(MIN_MARGIN_USD)
