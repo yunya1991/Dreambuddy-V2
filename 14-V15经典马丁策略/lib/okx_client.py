@@ -1273,7 +1273,15 @@ class OKXSimulatedClient:
         self._audit_log("cancel_order", body, r)
         if r.get("code") == "0" and r.get("data"):
             return {"ok": True, "ord_id": ord_id}
-        return {"ok": False, "error": r.get("msg", r.get("data", {}).get("sMsg", "unknown"))}
+        # 失败时 OKX 的 data 可能是 list（逐单结果），历史实现按 dict 取 sMsg 会抛
+        # AttributeError（'list' object has no attribute 'get'），导致调用方只看到异常
+        data = r.get("data")
+        detail = ""
+        if isinstance(data, list) and data and isinstance(data[0], dict):
+            detail = str(data[0].get("sMsg") or "")
+        elif isinstance(data, dict):
+            detail = str(data.get("sMsg") or "")
+        return {"ok": False, "error": detail or r.get("msg", "unknown"), "code": r.get("code")}
 
     # ── 模拟交易训练闭环 ────────────────────────────────────
 

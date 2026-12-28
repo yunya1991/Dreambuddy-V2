@@ -1,0 +1,107 @@
+"""交易链路加固回归：撤单错误解析 / 成交记录 None 兜底 / 门禁日志口径。
+
+背景（2026-12-28 云端实测）：
+- 用户手动撤单后，bot 再撤同一 ordId 返回带 ``data=[{sMsg:...}]`` 的失败响应，
+  旧实现按 dict 取 sMsg → ``'list' object has no attribute 'get'``（32 次噪音异常）
+- 手动干预/对账缺失导致 ``exit_price`` 为 None → ``round(None)`` 抛错，成交记录整条丢失
+"""
+
+from __future__ import annotations
+
+import json
+
+BASE_DIR = None
+
+
+def _client():
+    from okx_client import OKXSimulatedClient
+
+    return OKXSimulatedClient(
+        {
+            "api_key": "k",
+            "secret_key": "s",
+            "passphrase": "p",
+            "simulated": False,
+            "dry_run": False,
+            "base_url": "https://www.okx.com",
+        }
+    )
+
+
+def test_cancel_order_error_list_data_no_crash(monkeypatch):
+    c = _client()
+    monkeypatch.setattr(
+        c,
+        "_post",
+        lambda *a, **k: {
+            "code": "1",
+            "msg": "All operations failed",
+            "data": [{"sMsg": "Order does not exist", "sCode": "51400"}],
+        },
+    )
+    r = c.cancel_order("BTC-USDT-SWAP", "123")
+    assert r["ok"] is False
+    assert "does not exist" in r["error"]
+
+
+def test_cancel_order_error_dict_data_still_works(monkeypatch):
+    c = _client()
+    monkeypatch.setattr(
+        c,
+        "_post",
+        lambda *a, **k: {"code": "1", "msg": "failed", "data": {"sMsg": "dup order id"}},
+    )
+    r = c.cancel_order("BTC-USDT-SWAP", "123")
+    assert r["ok"] is False
+    assert r["error"] == "dup order id"
+
+
+def test_cancel_addon_grid_marks_cancelled_when_order_gone(monkeypatch):
+    import v15_trader as vt
+
+    monkeypatch.setattr(vt, "AUTO_EXECUTE", True)
+
+    class _C:
+        def cancel_order(self, inst, oid):
+            return {"ok": False, "error": "Order does not exist", "code": "51400"}
+
+    pos = {
+        "inst_id": "BTC-USDT-SWAP",
+        "addon_grid": [{"tier": 1, "status": "pending", "ord_id": "88"}],
+    }
+    vt._cancel_addon_grid_orders(_C(), "BTC", pos)
+    assert pos["addon_grid"][0]["status"] == "cancelled"
+
+
+def test_cancel_addon_grid_keeps_pending_on_real_failure(monkeypatch):
+    import v15_trader as vt
+
+    monkeypatch.setattr(vt, "AUTO_EXECUTE", True)
+
+    class _C:
+        def cancel_order(self, inst, oid):
+            return {"ok": False, "error": "50011 Too Many Requests", "code": "50011"}
+
+    pos = {
+        "inst_id": "BTC-USDT-SWAP",
+        "addon_grid": [{"tier": 1, "status": "pending", "ord_id": "88"}],
+    }
+    vt._cancel_addon_grid_orders(_C(), "BTC", pos)
+    assert pos["addon_grid"][0]["status"] == "pending"
+
+
+def test_save_trade_history_handles_none_exit_price(tmp_path, monkeypatch):
+    import v15_trader as vt
+
+    monkeypatch.setattr(vt, "TRADE_HISTORY_FILE", tmp_path / "trade_history.json")
+    vt._save_trade_to_history(
+        "BTC",
+        {"entry_price": 100.0, "sz": 1, "direction": "LONG"},
+        None,
+        "manual_cancel",
+        None,
+    )
+    rows = json.loads((tmp_path / "trade_history.json").read_text(encoding="utf-8"))
+    assert len(rows) == 1
+    assert rows[0]["exit_price"] == 0.0
+    assert rows[0]["pnl_pct"] == 0.0

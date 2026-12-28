@@ -1600,7 +1600,18 @@ def _save_trade_to_history(coin: str, pos: dict, exit_price: float, reason: str,
     hold_hours, exit_reason, confidence, timing_score, ai_p_bust, timestamp。
     """
     try:
-        entry_price = pos.get("entry_price", 0)
+        # None/脏值兜底：exit_price 缺失（手动干预、对账缺失）会让 round(None) 抛
+        # TypeError，整条成交记录丢失
+        def _num(v, default=0.0):
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return default
+
+        profit_pct = _num(profit_pct)
+        exit_price = _num(exit_price)
+
+        entry_price = _num(pos.get("entry_price", 0))
         direction = pos.get("direction", "LONG")
         open_time = pos.get("open_time", "")
         addons = pos.get("addons", 0)
@@ -3350,7 +3361,13 @@ def _cancel_addon_grid_orders(client, coin, pos):
                     entry["status"] = "cancelled"
                     _log(f"[{coin}] 加仓网格#{entry['tier']} 平仓撤单成功")
                 else:
-                    _log(f"[{coin}] 加仓网格#{entry['tier']} 平仓撤单失败: {cr.get('error', cr)}")
+                    msg = str(cr.get("error", cr))
+                    # 手动撤单/已成交/已撤销：订单不存在属终态，标记为已撤销而非持续 pending
+                    if "does not exist" in msg.lower() or "already" in msg.lower():
+                        entry["status"] = "cancelled"
+                        _log(f"[{coin}] 加仓网格#{entry['tier']} 撤单跳过(订单已不存在): {msg}")
+                    else:
+                        _log(f"[{coin}] 加仓网格#{entry['tier']} 平仓撤单失败: {msg}")
             except Exception as e:
                 _log(f"[{coin}] 加仓网格#{entry['tier']} 平仓撤单异常: {e}")
 
@@ -5116,7 +5133,7 @@ def main():
     # ── 实盘风控配置（2026-07-31）──
     consec_threshold = get_config_int("V15_MAX_CONSECUTIVE_LOSSES", 6)
     cooldown_h = get_config_int("V15_COOLDOWN_HOURS", 48)
-    gate_enabled = get_config_bool("V15_RISK_GATE_ENABLED", True)
+    gate_enabled = RISK_GATE_ENABLED
     max_pos = get_config_int("MAX_CONCURRENT_POSITIONS", 3)
     _log(
         f"  实盘风控: 连亏≥{consec_threshold}笔 → {cooldown_h}h冷却 | "
