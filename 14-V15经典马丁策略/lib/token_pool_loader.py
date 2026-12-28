@@ -5,7 +5,11 @@
 子系统启动时读取，8h自动刷新内存中的币种列表。
 .env / 命令行参数仅作 override（测试/特定运行时覆盖公共池）。
 
-加载优先级: data/v15_coin_pool.json（季度动态池） > 环境变量(override) > token_registry.json > 硬编码默认
+加载优先级: V15_COIN_ALLOWLIST（显式白名单，交易上限） > data/v15_coin_pool.json（季度动态池）
+          > 环境变量(override) > token_registry.json > 硬编码默认
+
+白名单语义：非空时**取代**季度池/env/公共池，成为唯一候选来源；调用方仍继续执行
+交易所支持性与马丁风控过滤（白名单只是上限，不能放大风险敞口）。
 """
 
 from __future__ import annotations
@@ -29,6 +33,9 @@ _REGISTRY_PATHS = [
 ]
 
 REGISTRY_TTL = 28800  # 8小时
+
+# 显式代币白名单（交易上限）：逗号分隔，如 ``V15_COIN_ALLOWLIST=BTC,ETH,UNI``
+ALLOWLIST_ENV = "V15_COIN_ALLOWLIST"
 
 _cache: dict = {"symbols": None, "ts": 0.0}
 
@@ -76,23 +83,42 @@ def invalidate_cache() -> None:
     _cache["ts"] = 0.0
 
 
+def load_allowlist(env_key: str = ALLOWLIST_ENV) -> Optional[List[str]]:
+    """读显式代币白名单（默认 ``V15_COIN_ALLOWLIST``，逗号分隔）。
+
+    非空时表示「只允许交易这些代币」，返回大写去重列表；未配置/空值返回 None。
+    """
+    raw = os.environ.get(env_key, "") if env_key else ""
+    syms = [c.strip().upper() for c in raw.split(",") if c.strip()]
+    if not syms:
+        return None
+    return list(dict.fromkeys(syms))
+
+
 def load_coins_with_override(
     env_var: str,
     hardcoded_default: List[str],
     use_pool: bool = True,
     pool_path=None,
+    allowlist_env: Optional[str] = ALLOWLIST_ENV,
 ) -> List[str]:
-    """加载币种: 动态池 > 环境变量(override) > token_registry.json > 硬编码默认。
+    """加载币种: 显式白名单 > 动态池 > 环境变量(override) > token_registry.json > 硬编码默认。
 
     Args:
         env_var: 环境变量名（如 V15_COINS），值为逗号分隔的币种列表
         hardcoded_default: 公共池不存在时的兜底默认列表
         use_pool: 是否优先读 ``data/v15_coin_pool.json``（季度动态池）
         pool_path: 池文件路径（测试注入用）
+        allowlist_env: 显式白名单环境变量名（``None`` 表示不启用白名单）
 
     Returns:
         币种列表（大写）
     """
+    allow = load_allowlist(allowlist_env) if allowlist_env else None
+    if allow:
+        # 白名单是交易上限：取代季度池/env/公共池；安全过滤交由调用方继续执行
+        return allow
+
     if use_pool:
         try:
             try:

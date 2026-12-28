@@ -97,6 +97,7 @@
 | `BASE_TP_PCT` | `0.04` | 基础止盈比例 | common |
 | `MAX_CONCURRENT_POSITIONS` | `3` | 最大并发持仓数 | v15 |
 | `V15_COINS` | - | 监控币种列表 | v15 |
+| `V15_COIN_ALLOWLIST` | - | 显式代币白名单（逗号分隔）。非空时**取代**季度池/env/公共池成为唯一候选集合，仍继续过 OKX 支持性与马丁风控（白名单只是交易上限） | v15 |
 | `V15_YIJING_ENABLED` | `false` | Phase C 易经推理开关（默认关闭，v15-final最终形态不启用） | v15 |
 
 #### 入场条件类

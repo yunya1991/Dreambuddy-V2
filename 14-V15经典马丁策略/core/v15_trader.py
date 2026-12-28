@@ -40,7 +40,7 @@ _DAL_ROOT = str(BASE_DIR.parent / "19-数据访问层")
 if os.path.isdir(_DAL_ROOT) and _DAL_ROOT not in sys.path:
     sys.path.insert(0, _DAL_ROOT)
 
-from token_pool_loader import load_coins_with_override  # noqa: E402
+from token_pool_loader import load_allowlist, load_coins_with_override  # noqa: E402
 
 # L4 TradeEvent 注册（跨系统统一交易记录）
 try:
@@ -399,8 +399,9 @@ def refresh_coin_pool(held_coins=None):
     COINS[:] = new_coins
     _MARTIN_REJECTED[:] = [c for c in _OKX_SUPPORTED if c not in COINS]
     try:
+        _src = "白名单" if load_allowlist() else "季度池/公共池"
         _log(
-            f"[币池刷新] OKX支持={len(_OKX_SUPPORTED)} 风控通过={len(COINS)} "
+            f"[币池刷新] 来源={_src} OKX支持={len(_OKX_SUPPORTED)} 风控通过={len(COINS)} "
             f"| {','.join(COINS)}"
         )
     except Exception:

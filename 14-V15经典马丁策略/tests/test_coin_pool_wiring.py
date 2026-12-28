@@ -190,3 +190,48 @@ def test_watchlist_never_enters_trading_coins(tmp_path, monkeypatch):
     monkeypatch.setenv("V15_ASSET_UNIVERSE_PATH", str(_universe(tmp_path)))
     p = _pool_file_with_watchlist(tmp_path)
     assert load_coins_with_override("V15_COINS", ["X"], pool_path=p) == ["BTC", "ETH", "SOL"]
+
+
+# ── 显式白名单 V15_COIN_ALLOWLIST：交易上限，优先于季度池 ────────────────
+def test_allowlist_overrides_pool(tmp_path, monkeypatch):
+    from lib.token_pool_loader import load_coins_with_override
+
+    monkeypatch.setenv("V15_COIN_ALLOWLIST", "btc, eth ,uni")
+    monkeypatch.setenv("V15_ASSET_UNIVERSE_PATH", str(_universe(tmp_path)))
+    p = _pool_file(tmp_path, ["BTC", "ETH", "SOL"])
+    assert load_coins_with_override("V15_COINS", ["XRP"], pool_path=p) == ["BTC", "ETH", "UNI"]
+
+
+def test_allowlist_dedupes_and_keeps_order(tmp_path, monkeypatch):
+    from lib.token_pool_loader import load_coins_with_override
+
+    monkeypatch.setenv("V15_COIN_ALLOWLIST", "BTC,BTC,ETH")
+    assert load_coins_with_override("V15_COINS", ["SOL"], pool_path=tmp_path / "nope.json") == [
+        "BTC",
+        "ETH",
+    ]
+
+
+def test_blank_allowlist_falls_back_to_pool(tmp_path, monkeypatch):
+    from lib.token_pool_loader import load_coins_with_override
+
+    monkeypatch.setenv("V15_COIN_ALLOWLIST", " , ")
+    monkeypatch.setenv("V15_ASSET_UNIVERSE_PATH", str(_universe(tmp_path)))
+    p = _pool_file(tmp_path, ["BTC", "ETH", "SOL"])
+    assert load_coins_with_override("V15_COINS", ["X"], pool_path=p) == ["BTC", "ETH", "SOL"]
+
+
+def test_allowlist_still_subject_to_martin_risk_filter(monkeypatch):
+    """白名单只是上限：OKX 支持性 + 马丁风控仍生效（PEPE 属小市值被剔除）。"""
+    import v15_trader
+
+    old = list(v15_trader.COINS)
+    monkeypatch.setenv("V15_COIN_ALLOWLIST", "BTC,ETH,PEPE")
+    monkeypatch.setattr(v15_trader, "_last_pool_refresh_ts", 0.0)
+    try:
+        v15_trader.refresh_coin_pool()
+        assert "BTC" in v15_trader.COINS
+        assert "ETH" in v15_trader.COINS
+        assert "PEPE" not in v15_trader.COINS
+    finally:
+        v15_trader.COINS[:] = old
