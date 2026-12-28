@@ -157,3 +157,28 @@ def test_signal_priority_held_coins_go_last(monkeypatch):
 
     vt._prescan_signal_priority({"positions": {"BTC": {"side": "LONG"}}})
     assert vt._SIGNAL_PRIORITY_ORDER == ["ANTHROPIC", "ZEC", "BTC"]
+
+
+def test_signal_priority_uses_tech_rating_when_enabled(monkeypatch):
+    """开启技术评级后，同组内按评级降序（评级优先于 conf）。"""
+    import v15_trader as vt
+
+    dec = {
+        "BTC": {"action": "OPEN_BULL", "confidence": 95},
+        "ZEC": {"action": "OPEN_BULL", "confidence": 70},
+        "ANTHROPIC": {"action": "OPEN_BULL", "confidence": 62},
+    }
+    ratings = {"BTC": 40.0, "ZEC": 88.0, "ANTHROPIC": 55.0}
+    monkeypatch.setattr(vt, "COINS", ["BTC", "ZEC", "ANTHROPIC"], raising=False)
+    monkeypatch.setattr(vt, "V15_PRIORITY_COINS", "ZEC,ANTHROPIC", raising=False)
+    monkeypatch.setattr(vt, "V15_TECH_RATING_ENABLED", True, raising=False)
+    monkeypatch.setattr(vt, "_SIGNAL_PRIORITY_ORDER", None, raising=False)
+    monkeypatch.setattr(vt, "_poll_decisions", {}, raising=False)
+    monkeypatch.setattr(vt, "get_v15_decision", lambda c: dict(dec[c]))
+    monkeypatch.setattr(vt, "_tech_rating_of", lambda c: {"score": ratings[c]})
+    monkeypatch.setattr(vt, "_log", lambda *a, **k: None)
+
+    vt._prescan_signal_priority({"positions": {}})
+    # 优先组 ZEC(88) > ANTHROPIC(55)，组外 BTC(40)
+    assert vt._SIGNAL_PRIORITY_ORDER == ["ZEC", "ANTHROPIC", "BTC"]
+    assert vt._poll_decisions["ZEC"]["tech_rating"] == 88.0

@@ -452,6 +452,22 @@ _poll_decisions = {}
 _SIGNAL_PRIORITY_ORDER = None
 V15_SIGNAL_PRIORITY_ENABLED = get_config_bool("V15_SIGNAL_PRIORITY_ENABLED", False)
 V15_PRIORITY_COINS = str(get_config("V15_PRIORITY_COINS", "ZEC,ANTHROPIC") or "ZEC,ANTHROPIC")
+# 技术指标评级（复用 yijing_bridge 8 维评分）：作为信号优先排序的第二排序键，0=关闭
+V15_TECH_RATING_ENABLED = get_config_bool("V15_TECH_RATING_ENABLED", False)
+
+
+def _tech_rating_of(coin):
+    """取单币技术评级（0-100，K线复用 v15_signal.fetch_candles 缓存）；失败返回 None。"""
+    try:
+        from symbol_mapper import AssetCategory
+        from tech_rating import rate
+        from v15_signal import fetch_candles
+
+        inst = to_swap(coin) if get_category(coin) == AssetCategory.STOCK else to_spot(coin)
+        return rate(fetch_candles(inst, "4H", 200))
+    except Exception as e:
+        _log(f"[技术评级][{coin}] 计算失败(降级按 conf): {e}")
+        return None
 
 
 def _reset_select_context():
@@ -489,14 +505,38 @@ def _prescan_signal_priority(state):
         conf = int(d.get("confidence", 0) or 0)
         action = d.get("action", "WAIT")
         has_sig = 1 if action in ("OPEN_BULL", "OPEN_BEAR") and conf >= 60 else 0
-        scored.append(((0 if c in prio else 1), -has_sig, -conf, idx.get(c, 999), c))
+        rating = None
+        if V15_TECH_RATING_ENABLED:
+            r = _tech_rating_of(c)
+            if r:
+                rating = r["score"]
+                d["tech_rating"] = rating
+                d["tech_rating_detail"] = r
+        scored.append(
+            (
+                (0 if c in prio else 1),
+                -has_sig,
+                -(rating if rating is not None else 0.0),
+                -conf,
+                idx.get(c, 999),
+                c,
+            )
+        )
     scored.sort()
     order = [row[-1] for row in scored]
     _SIGNAL_PRIORITY_ORDER = order + [c for c in COINS if c in held]
     if order:
+
+        def _tag(c):
+            d = _poll_decisions.get(c, {})
+            conf_v = d.get("confidence", 0)
+            if d.get("tech_rating") is None:
+                return f"{c}({conf_v}%)"
+            return f"{c}(conf{conf_v}%|技评{d['tech_rating']})"
+
         _log(
             "[信号优先] 开仓顺序: "
-            + " > ".join(f"{c}({_poll_decisions.get(c, {}).get('confidence', 0)}%)" for c in order)
+            + " > ".join(_tag(c) for c in order)
             + (f" | 持仓仅管理: {','.join(c for c in COINS if c in held)}" if held else "")
         )
 
