@@ -5538,6 +5538,8 @@ def run_poll_cycle():
                         # 门禁2: 单次轮询/全局最多3仓（MAX_CONCURRENT_POSITIONS）
                         pos_count = len(state.get("positions", {}))
                         if pos_count >= MAX_CONCURRENT_POSITIONS:
+                            # 满仓是马丁运行的常态，只记日志/链路 outcome，不再发飞书：
+                            # 每轮每个候选币种各发一条，纯噪音且无处置动作。
                             _log(
                                 f"[风控-门禁][{coin}] 持仓数上限 ({pos_count}/"
                                 f"{MAX_CONCURRENT_POSITIONS})，禁止开新仓"
@@ -5546,17 +5548,6 @@ def run_poll_cycle():
                                 coin,
                                 "blocked_max_positions",
                                 f"{pos_count}/{MAX_CONCURRENT_POSITIONS}",
-                            )
-                            _feishu_alert_v15(
-                                "trading",
-                                "warning",
-                                f"⚠️ 持仓数达到上限 {pos_count}/{MAX_CONCURRENT_POSITIONS}，"
-                                f"拒绝 {coin} 开新仓",
-                                {
-                                    "持仓上限": MAX_CONCURRENT_POSITIONS,
-                                    "当前持仓数": pos_count,
-                                    "币种池": list(state["positions"].keys()),
-                                },
                             )
                         else:
                             _opened = execute_open_position(client, coin, decision, state)
