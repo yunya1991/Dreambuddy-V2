@@ -105,3 +105,12 @@ def test_save_trade_history_handles_none_exit_price(tmp_path, monkeypatch):
     assert len(rows) == 1
     assert rows[0]["exit_price"] == 0.0
     assert rows[0]["pnl_pct"] == 0.0
+
+
+def test_anthropic_registered_as_tradable_stock():
+    """ANTHROPIC（OKX 股权类永续）必须注册并能过 OKX 支持 + 马丁风控，否则白名单会被静默剔除。"""
+    from symbol_mapper import get_category, is_martin_safe, is_supported
+
+    assert is_supported("ANTHROPIC", "okx") is True
+    assert is_martin_safe("ANTHROPIC", "mid", 365) is True
+    assert get_category("ANTHROPIC").value == "stock"

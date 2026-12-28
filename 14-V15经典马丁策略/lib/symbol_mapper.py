@@ -287,6 +287,9 @@ class SymbolMapper:
             ("OXY", "Occidental Petroleum", 0.01, 0.01, 1.0, "1970-01-02"),
             ("GE", "General Electric", 0.01, 0.01, 1.0, "1970-01-02"),
             ("DELL", "Dell Technologies", 0.01, 0.01, 1.0, "2018-12-28"),
+            # Anthropic 私募股权类永续（OKX 2026-05 才上线合约）；按「公司成立日」登记，
+            # 与既有美股口径一致（上市日期用本体而非合约上线日），否则会被 365 天门槛剔除
+            ("ANTHROPIC", "Anthropic", 0.001, 0.01, 1.0, "2021-01-01"),
         ]
         for sym, name, lot, tick, ctval, ld in us_stocks:
             self.register(
