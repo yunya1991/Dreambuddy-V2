@@ -3,7 +3,7 @@
 # 作用：每个监控格(cell)的唯一登记处；新增覆盖只改本文件 + 对应探针，不改告警代码。
 # 状态机：draft → active → paused → retired；成熟度：M0 未接入 / M1 存活 / M2 新鲜度 / M3 契约 / M4 业务SLO / M5 模型与进化
 version: 1
-updated_at: "2026-11-27"
+updated_at: "2026-12-28"
 
 conventions:
   cell_id: "<layer>.<chain>"          # 例：L1.trade
@@ -55,6 +55,11 @@ cells:
       - main_nn_completion     # 链路完整率
       - main_nn_semantics      # 周期/战略/主矛盾快照
       - main_nn_execution      # outbox/执行/join/SLTP
+      # 14-V15 经典马丁（数据源 data/monitor/chain_*.jsonl，exporter v15_* 指标）
+      - v15_chain_freshness    # 每轮链路日志新鲜度（进程存活且有交易轮次）
+      - v15_margin_util        # 保证金利用率（>97% 进程内飞书告警）
+      - v15_signal_gate        # 信号→闸门结局分布（opened/blocked_max_positions/冷却/禁空）
+      - v15_grid_consistency   # 加仓网格 应挂 vs 实挂（缺失/孤儿/重复）
     slo:
       signal_schema_valid: 99%
       signal_to_gateway_p95_ms: 2000

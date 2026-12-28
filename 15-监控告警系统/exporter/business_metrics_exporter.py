@@ -7,6 +7,7 @@
   - 产物新鲜度（monitoring.yaml artifacts）
   - entry23 期望模式 vs 实际模式
   - entry23/exit23 存活、22 账本与 SL/TP 补挂（TD §13.8）
+  - 14-V15 每轮链路快照（保证金利用率 / 信号闸门结局 / 加仓网格缺口）
   - 3+3 单元格成熟度（domains.yaml）
 
 不写任何业务文件，不触发交易动作。
@@ -25,7 +26,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -123,6 +124,21 @@ def _read_event_source_mode(repo: Path) -> str:
     data = _read_json(repo / "29-事件驱动策略系统/runtime/event_source_switch.json")
     mode = str((data or {}).get("mode") or "").strip().lower()
     return mode if mode in ("legacy", "event29") else "legacy"
+
+
+# 14-V15 每轮链路日志（每小时一行，按本地日期分文件）
+V15_CHAIN_DIR = "14-V15经典马丁策略/data/monitor"
+
+
+def _v15_chain_path(repo: Path) -> Path | None:
+    """取最新一天的 V15 链路日志 ``chain_<YYYYMMDD>.jsonl``（今天→昨天）。"""
+    base = repo / V15_CHAIN_DIR
+    for offset in (0, 1):
+        day = (datetime.now() - timedelta(days=offset)).strftime("%Y%m%d")
+        path = base / f"chain_{day}.jsonl"
+        if path.exists():
+            return path
+    return None
 
 
 def _tail_jsonl(path: Path, limit: int = 500) -> list[dict]:
@@ -2140,6 +2156,85 @@ class Collector:
             )
         return out
 
+    # ---------- 14 V15 经典马丁（链路日志 chain_*.jsonl）----------
+    def v15_metrics(self) -> list[str]:
+        """V15 每轮链路快照：保证金利用率、信号闸门结局分布、加仓网格 应挂/实挂缺口。
+
+        数据源 ``14-V15经典马丁策略/data/monitor/chain_<YYYYMMDD>.jsonl``（每小时一行）。
+        V15 进程内已有飞书告警（保证金>97% / 网格缺口 / 连亏 / 冷却），此处只补可观测，
+        不重复告警；进程死亡由 v15-watchdog 定时巡检覆盖。
+        """
+        empty = [
+            _metric("v15_chain_present", 0),
+            _metric("v15_chain_age_seconds", 0),
+            _metric("v15_equity", 0),
+            _metric("v15_used_margin", 0),
+            _metric("v15_avail_balance", 0),
+            _metric("v15_margin_util", 0),
+            _metric("v15_positions", 0),
+            _metric("v15_grid_gap", 0),
+        ]
+        path = _v15_chain_path(self.repo)
+        if path is None:
+            return empty
+        rows = _tail_jsonl(path, limit=200)
+        out = [
+            _metric("v15_chain_present", 1),
+            _metric("v15_chain_age_seconds", round(max(0.0, _now() - path.stat().st_mtime), 1)),
+        ]
+        if not rows:
+            return out
+
+        last = rows[-1]
+        out.extend(
+            [
+                _metric("v15_equity", float(last.get("equity") or 0)),
+                _metric("v15_used_margin", float(last.get("used_margin") or 0)),
+                _metric("v15_avail_balance", float(last.get("avail") or 0)),
+                _metric("v15_margin_util", float(last.get("margin_util") or 0)),
+                _metric("v15_positions", float(len(last.get("positions") or []))),
+            ]
+        )
+
+        # 信号闸门结局分布（当日累计）：idle/wait/opened/blocked_*（最大持仓/冷却/禁空）
+        outcomes: dict[str, int] = {}
+        for rec in rows:
+            for coin in rec.get("coins") or []:
+                key = str(coin.get("outcome") or "idle")
+                outcomes[key] = outcomes.get(key, 0) + 1
+        for key in sorted(outcomes):
+            out.append(_metric("v15_signal_total", float(outcomes[key]), outcome=key))
+
+        # 加仓网格一致性：expected=应挂档，actual=实挂档，gap=缺失+孤儿+重复
+        grid = last.get("grid") or {}
+        out.append(
+            _metric(
+                "v15_grid_tiers_expected_total",
+                float(sum(int(v.get("expected") or 0) for v in grid.values())),
+            )
+        )
+        out.append(
+            _metric(
+                "v15_grid_tiers_actual_total",
+                float(sum(int(v.get("actual") or 0) for v in grid.values())),
+            )
+        )
+        gap = last.get("grid_gap")
+        if gap is None:
+            gap = sum(
+                int(v.get("missing") or 0) + int(v.get("orphan") or 0) + int(v.get("dup") or 0)
+                for v in grid.values()
+            )
+        out.append(_metric("v15_grid_gap", float(gap)))
+        for coin, item in grid.items():
+            coin_gap = (
+                int(item.get("missing") or 0)
+                + int(item.get("orphan") or 0)
+                + int(item.get("dup") or 0)
+            )
+            out.append(_metric("v15_grid_coin_gap", float(coin_gap), coin=str(coin)))
+        return out
+
     def collect(self) -> str:
         lines = [
             "# HELP dreambuddy_monitor_heartbeat_timestamp_seconds exporter heartbeat",
@@ -2163,6 +2258,7 @@ class Collector:
             self.news_metrics(),
             self.unit_metrics(),
             self.training_chain_metrics(),
+            self.v15_metrics(),
             self.cell_metrics(),
             self.workstream_metrics(),
         ):
