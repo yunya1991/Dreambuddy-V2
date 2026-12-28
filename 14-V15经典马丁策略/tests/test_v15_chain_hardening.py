@@ -107,6 +107,86 @@ def test_save_trade_history_handles_none_exit_price(tmp_path, monkeypatch):
     assert rows[0]["pnl_pct"] == 0.0
 
 
+def test_save_trade_history_handles_none_ai_p_bust(tmp_path, monkeypatch):
+    """生产实证（2026-12-28 云端 31 条）：Phase D 未启用 → state 里 ai_p_bust=None，
+    ``round(None)`` 抛 TypeError，整条成交记录丢失、trade_history.json 从未生成。"""
+    import v15_trader as vt
+
+    monkeypatch.setattr(vt, "TRADE_HISTORY_FILE", tmp_path / "trade_history.json")
+    pos = {
+        "entry_price": 100.0,
+        "sz": 1,
+        "direction": "LONG",
+        "open_time": "2026-12-20T00:00:00+00:00",
+        "ai_p_bust": None,
+        "confidence": None,
+        "timing_score": None,
+        "per_coin_budget": None,
+        "addons": None,
+    }
+    vt._save_trade_to_history("BTC", pos, 101.0, "tp", 0.01)
+
+    rows = json.loads((tmp_path / "trade_history.json").read_text(encoding="utf-8"))
+    assert len(rows) == 1
+    assert rows[0]["exit_price"] == 101.0
+    assert rows[0]["pnl_pct"] == 0.01
+    assert rows[0]["ai_p_bust"] == 0.0
+    assert rows[0]["per_coin_budget"] == 0
+    assert rows[0]["addons"] == 0
+
+
+def test_save_trade_history_handles_none_sz_and_entry(tmp_path, monkeypatch):
+    """sz / entry_price 为 None 时不得因乘法或 round 抛错丢记录。"""
+    import v15_trader as vt
+
+    monkeypatch.setattr(vt, "TRADE_HISTORY_FILE", tmp_path / "trade_history.json")
+    pos = {"entry_price": None, "sz": None, "direction": "SHORT"}
+    vt._save_trade_to_history("ETH", pos, None, "external_close", None)
+
+    rows = json.loads((tmp_path / "trade_history.json").read_text(encoding="utf-8"))
+    assert len(rows) == 1
+    assert rows[0]["entry_price"] == 0.0
+    assert rows[0]["pnl_usdt"] == 0.0
+
+
+def test_reconcile_external_close_with_none_current_price(tmp_path, monkeypatch):
+    """对账外部平仓：state.current_price=None 时不得抛 TypeError，且要落账+清仓。"""
+    import v15_trader as vt
+
+    monkeypatch.setattr(vt, "TRADE_HISTORY_FILE", tmp_path / "trade_history.json")
+    monkeypatch.setattr(vt, "_feishu_alert_v15", lambda *a, **k: None)
+    monkeypatch.setattr(vt, "_register_martin_trade_to_l4", lambda **k: None)
+    monkeypatch.setattr(vt, "_cancel_addon_grid_orders", lambda *a, **k: None)
+
+    class _C:
+        def get_all_positions(self):
+            return {"ok": True, "positions": {}}
+
+    state = {
+        "positions": {
+            "BTC": {
+                "inst_id": "BTC-USDT-SWAP",
+                "direction": "LONG",
+                "entry_price": 100.0,
+                "current_price": None,
+                "sz": 1,
+                "ai_p_bust": None,
+            }
+        },
+        "consecutive_losses": 0,
+        "total_wins": 0,
+    }
+    closed, opened, api_ok = vt.reconcile_positions_with_exchange(_C(), state)
+    assert api_ok is True
+    assert closed == {"BTC"}
+    assert opened == set()
+    assert state["positions"] == {}
+
+    rows = json.loads((tmp_path / "trade_history.json").read_text(encoding="utf-8"))
+    assert len(rows) == 1
+    assert rows[0]["exit_reason"] == "external_close"
+
+
 def test_anthropic_registered_as_tradable_stock():
     """ANTHROPIC（OKX 股权类永续）必须注册并能过 OKX 支持 + 马丁风控，否则白名单会被静默剔除。"""
     from symbol_mapper import get_category, is_martin_safe, is_supported

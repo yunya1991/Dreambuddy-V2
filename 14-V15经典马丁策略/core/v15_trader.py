@@ -1772,11 +1772,15 @@ def _save_trade_to_history(coin: str, pos: dict, exit_price: float, reason: str,
         entry_price = _num(pos.get("entry_price", 0))
         direction = pos.get("direction", "LONG")
         open_time = pos.get("open_time", "")
-        addons = pos.get("addons", 0)
-        confidence = pos.get("confidence", 50)
-        timing_score = pos.get("timing_score", 1.0)
-        ai_p_bust = pos.get("ai_p_bust", 0.0)
-        per_coin_budget = pos.get("per_coin_budget", 0)
+        addons = _num(pos.get("addons", 0))
+        # Phase D 未启用时 ai_p_bust=None（v15_trader.py 开仓处显式写 None），
+        # 以及 confidence/timing_score/per_coin_budget 均可能为 None → 逐个兜底，
+        # 否则 round(None) 抛 TypeError 让整条成交记录丢失（云端 31 次实证）
+        confidence = _num(pos.get("confidence", 50))
+        timing_score = _num(pos.get("timing_score", 1.0))
+        ai_p_bust = _num(pos.get("ai_p_bust", 0.0))
+        per_coin_budget = _num(pos.get("per_coin_budget", 0))
+        sz = _num(pos.get("sz", 0))
 
         # 计算持仓时长（小时）
         hold_hours = 0.0
@@ -1791,7 +1795,7 @@ def _save_trade_to_history(coin: str, pos: dict, exit_price: float, reason: str,
                 hold_hours = 0.0
 
         # 计算 PnL (USDT)
-        pnl_usdt = profit_pct * pos.get("sz", 0) * entry_price if entry_price > 0 else 0.0
+        pnl_usdt = profit_pct * sz * entry_price if entry_price > 0 else 0.0
 
         record = {
             "coin": coin,
@@ -1836,7 +1840,7 @@ def _save_trade_to_history(coin: str, pos: dict, exit_price: float, reason: str,
             delete=False,
             encoding="utf-8",
         ) as tmp:
-            json.dump(history, tmp, indent=2, ensure_ascii=False)
+            json.dump(history, tmp, indent=2, ensure_ascii=False, default=str)
             tmp_path = tmp.name
         import os as _os
 
@@ -1872,7 +1876,7 @@ def _save_trade_to_history(coin: str, pos: dict, exit_price: float, reason: str,
             # AB 回填失败绝对不能影响主交易流程（铁律：不允许异常向核心冒泡）
             pass
     except Exception as e:
-        _log(f"[{coin}] 交易记录保存失败: {e}")
+        _log(f"[{coin}] 交易记录保存失败: {type(e).__name__}: {e}")
 
 
 def save_state(state):
@@ -4866,8 +4870,9 @@ def reconcile_positions_with_exchange(client, state, tag="trader"):
         pos = state["positions"][coin]
         direction = pos.get("direction", "LONG")
         is_short = direction == "SHORT"
-        entry_price = pos.get("entry_price", 0)
-        current_price = pos.get("current_price", entry_price)
+        entry_price = float(pos.get("entry_price") or 0)
+        # current_price 可能是 None（对账前未刷新行情）→ 回退开仓价，避免 None > 0 抛错中断对账
+        current_price = float(pos.get("current_price") or entry_price)
 
         if entry_price > 0 and current_price > 0:
             profit_pct = (
@@ -4881,7 +4886,7 @@ def reconcile_positions_with_exchange(client, state, tag="trader"):
         is_profit = profit_pct >= 0
         pnl_label = f"盈利 {profit_pct:+.2%}" if is_profit else f"亏损 {profit_pct:+.2%}"
         _log(
-            f"[{coin}] ⚠️ 检测到外部平仓(对账-{tag}): entry={entry_price:.4f} sz={pos['sz']} | {pnl_label}"
+            f"[{coin}] ⚠️ 检测到外部平仓(对账-{tag}): entry={entry_price:.4f} sz={pos.get('sz')} | {pnl_label}"
         )
 
         if is_profit:
