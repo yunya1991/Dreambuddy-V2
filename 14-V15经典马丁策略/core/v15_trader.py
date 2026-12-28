@@ -1379,6 +1379,57 @@ def _log(msg):
         f.write(line + "\n")
 
 
+RESTART_AUDIT_FILE = BASE_DIR / "data" / "audit" / "restart_audit.jsonl"
+
+
+def _code_version_info() -> Dict[str, Any]:
+    """当前运行代码版本（git sha / 分支 / 工作区是否脏）。
+
+    2026-12-28 事故：白天 16:40/17:00/17:06/17:09 四次重启没有任何留痕，
+    事后无法判断“是改了代码重启”还是“没改代码重启”。启动时记录版本并追加
+    审计行，重启频率与变更与否都变成可查事实。
+    """
+    info: Dict[str, Any] = {"sha": "unknown", "branch": "unknown", "dirty": None}
+
+    def _git(*args):
+        return subprocess.run(
+            ["git", "-C", str(BASE_DIR), *args], capture_output=True, text=True, timeout=3
+        )
+
+    try:
+        r = _git("rev-parse", "--short", "HEAD")
+        if r.returncode == 0:
+            info["sha"] = r.stdout.strip() or "unknown"
+        r = _git("rev-parse", "--abbrev-ref", "HEAD")
+        if r.returncode == 0:
+            info["branch"] = r.stdout.strip() or "unknown"
+        r = _git("status", "--porcelain", "--untracked-files=no")
+        if r.returncode == 0:
+            info["dirty"] = bool(r.stdout.strip())
+    except Exception:
+        pass
+    return info
+
+
+def _append_restart_audit(info: Dict[str, Any], path=None) -> Dict[str, Any]:
+    """把本次启动（pid/版本/是否脏）追加到 data/audit/restart_audit.jsonl。"""
+    rec = {
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "pid": os.getpid(),
+        "sha": info.get("sha"),
+        "branch": info.get("branch"),
+        "dirty": info.get("dirty"),
+    }
+    try:
+        target = Path(path) if path else RESTART_AUDIT_FILE
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with open(target, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except Exception as e:
+        _log(f"[启动审计] 写入失败: {e}")
+    return rec
+
+
 def _dal_write_martin_trade_if_enabled(
     *,
     trade_id: str,
@@ -5623,6 +5674,13 @@ def _check_incremental_retrain():
 
 def main():
     _log("V15 经典马丁策略自动交易器启动")
+    # 重启留痕：每次进程启动记录代码版本 + 追加审计行（判断“有变更/无变更”重启）
+    _ver = _code_version_info()
+    _append_restart_audit(_ver)
+    _log(
+        f"  版本: sha={_ver['sha']} branch={_ver['branch']} "
+        f"工作区脏={_ver['dirty']} pid={os.getpid()}"
+    )
     _log(f"  币种: {COINS}")
     _log(f"  轮询间隔: {POLL_INTERVAL}s")
     _log(f"  自动执行: {AUTO_EXECUTE}")
@@ -5654,6 +5712,7 @@ def main():
         "自动执行": AUTO_EXECUTE,
         "门禁模式": "实盘阻断" if gate_enabled else "影子模式",
         "允许做空": V15_ALLOW_SHORT,
+        "版本": f"{_ver['sha']}@{'dirty' if _ver['dirty'] else 'clean'}",
     }
     alert = _get_feishu_alert()
     if alert is not None:

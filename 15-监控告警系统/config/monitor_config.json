@@ -11,7 +11,7 @@
     "v15": {
       "enabled": true,
       "base_dir": "/Users/zhangjiangtao/WorkBuddy/dreambuddy-v2/14-V15经典马丁策略",
-      "max_idle_minutes": 240,
+      "max_idle_minutes": 130,
       "adapter": "V15Adapter",
       "description": "V15经典马丁策略"
     },

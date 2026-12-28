@@ -242,7 +242,7 @@ class V15Adapter:
         self.system_name = system_name
         self.config = config
         self.base_dir = Path(config["base_dir"])
-        self.max_idle_minutes = config.get("max_idle_minutes", 240)
+        self.max_idle_minutes = config.get("max_idle_minutes", 130)
 
     def check_health(self) -> MonitorResult:
         state_file = self.base_dir / "data" / "v15_state.json"

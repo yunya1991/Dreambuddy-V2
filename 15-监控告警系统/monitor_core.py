@@ -142,7 +142,7 @@ class UnifiedMonitor:
                 "v15": {
                     "enabled": True,
                     "base_dir": str(root / "14-V15经典马丁策略"),
-                    "max_idle_minutes": 240,
+                    "max_idle_minutes": 130,
                     "adapter": "V15Adapter",
                 },
                 "screen": {
