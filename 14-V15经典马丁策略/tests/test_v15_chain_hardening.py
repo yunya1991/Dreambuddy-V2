@@ -187,6 +187,44 @@ def test_reconcile_external_close_with_none_current_price(tmp_path, monkeypatch)
     assert rows[0]["exit_reason"] == "external_close"
 
 
+def test_sl_display_distinguishes_btc_windvane_from_no_sl():
+    """非BTC加密币种 sl_price=None 是设计（BTC风向标控盘），日志不能写成“仅止盈”。"""
+    import v15_trader as vt
+
+    assert vt._sl_display("BTC_WINDVANE", None) == "无(BTC风向标控盘)"
+    assert vt._sl_display("MA200", 46069.32) == "$46069.3200"
+    assert vt._sl_display("MA200", None) == "无"
+
+
+def test_open_fill_summary_carries_evidence_fields():
+    """开仓成功日志必须能复核成交：ord_id/数量/名义/保证金/杠杆/TP/SL。"""
+    import v15_trader as vt
+
+    txt = vt._open_fill_summary(
+        coin="BTC",
+        resp={"ok": True, "ord_id": "3123456"},
+        direction="LONG",
+        sz=0.36,
+        price=48165.3,
+        notional_usd=1733.95,
+        margin_usd=346.79,
+        tp_pct=0.044,
+        sl_type="MA200",
+        sl_price=46069.32,
+        leverage=5,
+    )
+    for token in (
+        "ord_id=3123456",
+        "sz=0.36张",
+        "名义=$1733.95",
+        "保证金=$346.79",
+        "杠杆=5x",
+        "TP=4.40%",
+        "SL=MA200@$46069.3200",
+    ):
+        assert token in txt
+
+
 def test_anthropic_registered_as_tradable_stock():
     """ANTHROPIC（OKX 股权类永续）必须注册并能过 OKX 支持 + 马丁风控，否则白名单会被静默剔除。"""
     from symbol_mapper import get_category, is_martin_safe, is_supported

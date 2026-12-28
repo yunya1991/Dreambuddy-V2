@@ -2581,6 +2581,47 @@ def check_capital():
         return False, {}
 
 
+def _sl_display(sl_type, sl_price) -> str:
+    """止损展示口径：非BTC加密币种 sl_price=None 是设计（由 BTC 风向标状态平仓），
+    日志不能写成“仅止盈”，否则会被误读成完全没有风控。"""
+    if sl_price:
+        try:
+            return f"${float(sl_price):.4f}"
+        except (TypeError, ValueError):
+            return str(sl_price)
+    if str(sl_type or "").startswith("BTC_WINDVANE"):
+        return "无(BTC风向标控盘)"
+    return "无"
+
+
+def _open_fill_summary(
+    *,
+    coin,
+    resp,
+    direction,
+    sz,
+    price,
+    notional_usd,
+    margin_usd,
+    tp_pct,
+    sl_type,
+    sl_price,
+    leverage,
+) -> str:
+    """开仓成交日志：必须带 ord_id/数量/名义/保证金/杠杆/TP/SL 证据字段。
+
+    旧实现打印 ``r.get('data', {})``，而 place_order 从不返回 data 字段 →
+    日志长期是 ``开仓成功: {}``，事后无法核对成交价与仓位规模。
+    """
+    oid = resp.get("ord_id") or "?"
+    sl_txt = _sl_display(sl_type, sl_price)
+    return (
+        f"[{coin}] 开仓成功 ord_id={oid} {direction} sz={sz}张 成交参考价={price:.6g} "
+        f"名义=${notional_usd:.2f} 保证金=${margin_usd:.2f} 杠杆={leverage}x "
+        f"TP={tp_pct * 100:.2f}% SL={sl_type}@{sl_txt}"
+    )
+
+
 def execute_open_position(client, coin, decision, state):
     """执行开仓 - 支持多空方向"""
     inst_id = to_swap(coin)
@@ -2950,7 +2991,7 @@ def execute_open_position(client, coin, decision, state):
         actual_margin = actual_notional / LEVERAGE
 
         adj = alloc.get("adjustments", {})
-        sl_display = f"${sl_price:.4f}" if sl_price else "无(仅止盈)"
+        sl_display = _sl_display(sl_type, sl_price)
         # 展示 timing_mult（真正乘到仓位的幂次后值）+ 原始线性score用于诊断
         if dir_ctx.get("timing_score") is not None:
             _pow_shown = dir_ctx.get("timing_size_power", V15_TIMING_SIZE_POWER)
@@ -2988,7 +3029,21 @@ def execute_open_position(client, coin, decision, state):
                 pos_side=pos_side,
             )
             if r.get("ok"):
-                _log(f"[{coin}] 开仓成功: {r.get('data', {})}")
+                _log(
+                    _open_fill_summary(
+                        coin=coin,
+                        resp=r,
+                        direction=direction,
+                        sz=sz,
+                        price=price,
+                        notional_usd=actual_notional,
+                        margin_usd=actual_margin,
+                        tp_pct=tp_pct,
+                        sl_type=sl_type,
+                        sl_price=sl_price,
+                        leverage=LEVERAGE,
+                    )
+                )
                 state["positions"][coin] = {
                     "inst_id": inst_id,
                     "direction": direction,
