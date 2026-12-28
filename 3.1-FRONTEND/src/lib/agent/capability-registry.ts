@@ -238,6 +238,31 @@ async function apiGet(
   }
 }
 
+/** 同实例只读 API 调用（POST JSON）：入参是对象/数组时用，仍然只读语义。 */
+async function apiPost(
+  path: string,
+  body: Record<string, unknown>,
+  timeoutMs: number,
+): Promise<{ ok: boolean; data?: Record<string, unknown>; error?: string }> {
+  try {
+    const res = await fetch(new URL(path, l1BaseUrl()), {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const json = (await res.json().catch(() => null)) as Record<
+      string,
+      unknown
+    > | null;
+    if (!res.ok || !json) return { ok: false, error: `http_${res.status}` };
+    // 业务级 ok:false 不当作传输失败：交给调用方按 degraded 处理（保留 error 原文）
+    return { ok: true, data: json };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "http_failed" };
+  }
+}
+
 function toNum(v: unknown): number | undefined {
   if (v === null || v === undefined || v === "") return undefined;
   const n = typeof v === "number" ? v : Number(v);
@@ -733,6 +758,40 @@ export async function runCapability(
     const path = cap.entry.path;
     if (!path) {
       return { ok: false, capability: id, error: `能力「${id}」缺少 API 路径` };
+    }
+    // POST：入参是对象/数组（如 message + blocks 白名单）时不能塞 query，
+    // 只透传能力声明的 params 键，避免把 symbol 等无关参数带进 body。
+    const isPost = (cap.entry.method ?? "GET").toUpperCase() === "POST";
+    const body: Record<string, unknown> = isPost
+      ? Object.fromEntries(
+          Object.keys(cap.params ?? {})
+            .filter((key) => params[key] !== undefined)
+            .map((key) => [key, params[key]]),
+        )
+      : {};
+    if (isPost) {
+      const res = await apiPost(path, body, cap.latency_ms);
+      if (!res.ok || !res.data) {
+        return {
+          ok: false,
+          capability: id,
+          error: res.error || `${id}_http_failed`,
+        };
+      }
+      const degraded = res.data.degraded === true || res.data.ok === false;
+      const visuals = extractVisuals(id, res.data, params);
+      return {
+        ok: !degraded,
+        capability: id,
+        output: clip(res.data),
+        degraded: degraded || undefined,
+        note: degraded
+          ? "数据源不可达或为空，请如实说明缺失，勿用训练记忆补数"
+          : visuals.length > 0
+            ? `已附 ${visuals.length} 个看板同源图表`
+            : undefined,
+        visuals: visuals.length > 0 ? visuals : undefined,
+      };
     }
     const query: Record<string, string> = { ...(cap.entry.query ?? {}) };
     for (const [queryKey, paramKey] of Object.entries(

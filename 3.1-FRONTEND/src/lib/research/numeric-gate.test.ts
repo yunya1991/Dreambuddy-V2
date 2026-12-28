@@ -3,7 +3,7 @@
  */
 
 import { buildBaseReport, type ResearchDataset } from "./base-report";
-import { buildAllowedNumbers, checkNumberConsistency } from "./numeric-gate";
+import { buildAllowedFromTexts, buildAllowedNumbers, checkNumberConsistency } from "./numeric-gate";
 import { buildResearchSpec } from "./spec-builder";
 
 const DATASET: ResearchDataset = {
@@ -64,5 +64,20 @@ describe("数字一致性门", () => {
     const gate = checkNumberConsistency("工业需求增长 4.7%", allowed);
     expect(gate.ok).toBe(false);
     expect(gate.unverified).toEqual([4.7]);
+  });
+});
+
+describe("buildAllowedFromTexts（L2 出口 shadow 用）", () => {
+  it("把多来源文本里的数值都列入允许集合，空值不报错", () => {
+    const allowed = buildAllowedFromTexts(["现价 48335.8", "MA20：47055.15", null, undefined]);
+    expect(allowed.has("48335.8")).toBe(true);
+    expect(allowed.has("47055.15")).toBe(true);
+  });
+
+  it("模型自造数字会被判为未回溯（shadow 只记录）", () => {
+    const allowed = buildAllowedFromTexts(["现价 48335.8"]);
+    const verdict = checkNumberConsistency("目标价 52000 美元", allowed);
+    expect(verdict.ok).toBe(false);
+    expect(verdict.unverified.join(",")).toContain("52000");
   });
 });

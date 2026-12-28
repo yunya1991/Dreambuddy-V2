@@ -237,6 +237,8 @@ _EXECUTOR_ATTRS = {
     "event_analysis": "exec_event_analysis",
     "risk_control": "exec_risk_control",
     "price_query": "exec_price_query",
+    # 2026-12-28 单链路口径：L2 不可用时的研究底座回落（只出确定性读数）
+    "research_snapshot": "exec_research_snapshot",
     "metric_series": "exec_metric_series",
     "whale_flow": "exec_whale_flow",
     "calendar_event": "exec_calendar_event",
@@ -298,6 +300,8 @@ DETERMINISTIC_INTENTS = frozenset(
         "persistence_strength",
         "technical_indicator",
         "stat_query",
+        # 研究底座：显式 intent 透传，只出确定性读数，不存在语义猜错风险
+        "research_snapshot",
         # 实时价格是单一数值取数（OKX ticker），不存在语义猜错风险；
         # 放入确定性通道可绕过认知 recall（实测省 4.8s 冷启动延迟）
         "price_query",
@@ -1255,6 +1259,8 @@ def _route_query_impl(
     if (
         intent in EXECUTORS
         and intent not in PREDICTION_MARKET_INTENTS
+        # research_snapshot 是显式回落入口（L2 不可用时由前端透传），本身就是底座直答
+        and intent != "research_snapshot"
         and _is_analysis_query(message)
     ):
         return _unknown_result(trace_id, intent, R_ANALYSIS_REQUIRES_L2, degraded=False)

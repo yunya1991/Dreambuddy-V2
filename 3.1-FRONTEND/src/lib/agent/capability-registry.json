@@ -102,6 +102,19 @@
       "enabled": true
     },
     {
+      "id": "research.base_snapshot",
+      "name": "研究确定性底座（只读快照）",
+      "layer": "L2",
+      "module": "3.1",
+      "entry": { "kind": "http", "method": "POST", "path": "/api/research/base-snapshot" },
+      "when": "需要可复现的确定性底座（行情快照/技术面与关键位/链上结构/宏观背景）时。只回数据与缺口，不给方向判断。",
+      "params": { "message": "研究问题原文", "blocks": "只取指定块 slot_id（可选，数组或逗号分隔）" },
+      "latency_ms": 25000,
+      "readonly": true,
+      "l2_allowed": true,
+      "enabled": true
+    },
+    {
       "id": "analysis.data_insight",
       "name": "L1 数据解读",
       "layer": "L1",

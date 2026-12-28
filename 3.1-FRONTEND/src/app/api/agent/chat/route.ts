@@ -88,6 +88,8 @@ import {
 } from "@/lib/task-board/spec-builder";
 import type { ComplexityLevel, IntentType } from "@/lib/planner/planner-types";
 import type { DecomposeResult } from "@/lib/task-board/decompose";
+import { isResearchQuestion } from "@/lib/research/spec-builder";
+import { buildAllowedFromTexts, checkNumberConsistency } from "@/lib/research/numeric-gate";
 import { randomUUID } from "crypto";
 
 export const runtime = "nodejs";
@@ -816,6 +818,7 @@ async function tryL1Direct(
   traceId: string,
   asked: unknown[] = [],
   sessionId = "",
+  intent = "",
 ): Promise<L1Attempt | null> {
   const base = l1BaseUrl();
   try {
@@ -827,6 +830,7 @@ async function tryL1Direct(
         trace_id: traceId,
         asked,
         session_id: sessionId,
+        ...(intent ? { intent } : {}),
       }),
       signal: AbortSignal.timeout(L1_TIMEOUT_MS),
     });
@@ -880,6 +884,23 @@ async function tryL1Direct(
     );
     return null;
   }
+}
+
+/**
+ * L2 不可用时的研究底座回落（2026-12-28 单链路口径）：
+ * 研究类提问改由 L1 `research_snapshot` 直答，只出确定性读数，不给判断。
+ * 非研究类或 L1 未命中一律返回 null，调用方保持原有降级文案。
+ */
+async function researchBaseAnswer(
+  message: string,
+  traceId: string,
+): Promise<string | null> {
+  if (!isResearchQuestion(message)) return null;
+  const attempt = await tryL1Direct(message, traceId, [], "", "research_snapshot").catch(
+    () => null,
+  );
+  if (!attempt?.handled || !attempt.answer) return null;
+  return `${attempt.answer}\n\n（AI Agent 模型不可用，以上为确定性底座，未做推理结论）`;
 }
 
 /**
@@ -1659,6 +1680,21 @@ export async function POST(request: NextRequest) {
       }
       return rec;
     });
+    // 研究类提问仍要能拿到确定性底座：走 L1 research_snapshot，不依赖模型
+    const baseOnly = await researchBaseAnswer(userText, traceId);
+    if (baseOnly) {
+      trace.start("L1", "L1 底座回落", { role: "l1" })(
+        "done",
+        "AI Agent 未启用 → research_snapshot",
+      );
+      return textUiResponse(
+        baseOnly,
+        undefined,
+        trace.history,
+        preTaskEvents,
+        escalationChips,
+      );
+    }
     return textUiResponse(
       "AI Agent 未启用：当前只回答规则类问题。\n\n打开工作台右上角「AI Agent」开关后可使用完整推理（按 token 扣积分）。",
       undefined,
@@ -1674,6 +1710,15 @@ export async function POST(request: NextRequest) {
       model: body.model,
     });
     if (!model) {
+      // 模型不可用时研究类提问仍要能拿到确定性底座（单链路口径，不偷偷走第三方轨）
+      const baseOnly = await researchBaseAnswer(userText, traceId);
+      if (baseOnly) {
+        trace.start("L1", "L1 底座回落", { role: "l1" })(
+          "done",
+          "模型不可用 → research_snapshot",
+        );
+        return textUiResponse(baseOnly, undefined, trace.history, preTaskEvents);
+      }
       if (takeoverContext) {
         return textUiResponse(
           "L1 回答未通过复核，但当前未配置对话模型（AGENT_API_KEY / AGENT_BASE_URL），无法由 L2 接管重答。",
@@ -1811,6 +1856,11 @@ export async function POST(request: NextRequest) {
         trace,
         reasoningLang,
         tools: tools as unknown as Record<string, unknown>,
+        // 2026-12-28 口径：L2 = SACG + DSH 子 Agent + L1 数据/新闻单链路。
+        // explore=false 只会装 DshCapabilityExecutor（固定单角色单工具），
+        // 四维子 Agent 与多席位面板只在 ExploratoryExecutor 里，必须显式开启；
+        // 代价是分析类问题最坏多 3–5 分钟静默（前端有心跳保护）。
+        explore: true,
       });
       sacgPromptBlock = outcome.promptBlock;
       sacgSpanSummary = outcome.spanSummary;
@@ -2052,6 +2102,36 @@ export async function POST(request: NextRequest) {
           endA1(
             "degraded",
             `三查异常：${e instanceof Error ? e.message : "unknown"}`,
+          );
+        }
+
+        // A1 数值一致性门（shadow）：把「数字必须可回溯」从研究轨下沉到 L2 出口。
+        // 现在只记录不拦截：允许集合来自本轮 SACG 编排块 + 原问题 + 工具结果，
+        // 先积累误判率（复述/单位换算会产生合法新数字），稳定后再切拦截。
+        const endNumGate = trace.start("A1", "数值一致性门（shadow）", { role: "gate" });
+        try {
+          if (!rawText) {
+            endNumGate("skipped", "无正文可校验");
+          } else {
+            const allowed = buildAllowedFromTexts([
+              userText,
+              sacgPromptBlock,
+              JSON.stringify(event.steps ?? []),
+            ]);
+            const verdict = checkNumberConsistency(rawText, allowed);
+            endNumGate(
+              "done",
+              verdict.ok
+                ? `可回溯 ${verdict.checked} 个数值`
+                : `shadow 未回溯 ${verdict.unverified.slice(0, 6).join(",")}（共 ${
+                    verdict.unverified.length
+                  } 个，仅记录不拦截）`,
+            );
+          }
+        } catch (e) {
+          endNumGate(
+            "degraded",
+            `门禁异常：${e instanceof Error ? e.message : "unknown"}`,
           );
         }
 

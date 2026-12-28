@@ -3703,6 +3703,50 @@ def exec_prediction_market_history(message):
         return _prediction_error(exc)
 
 
+def _strip_suggest_tail(text):
+    """去掉子执行器追加的「您还可以继续问」尾巴（底座要的是读数，不是推荐位）。"""
+    idx = text.find("您还可以继续问")
+    return text[:idx].rstrip() if idx > 0 else text
+
+
+def exec_research_snapshot(message):
+    """研究底座直答（模型不可用时的 L1 回落）：只出确定性读数，不给判断。
+
+    2026-12-28 口径：单链路后研究能力不再是独立轨道；L2 不可用时
+    由 L1 以「底座」形式兜底，数据仍走同一条 L1 行情/技术面链路，
+    口径与 3.1 的 base-report 保持一致（现价与日线收盘必须双时点标注）。
+    """
+    price = exec_price_query(message) or {}
+    tech = exec_technical_indicator(message) or {}
+    tech_data = tech.get("data") if isinstance(tech.get("data"), dict) else {}
+    caps = tech_data.get("capabilities") if isinstance(tech_data.get("capabilities"), dict) else {}
+    ma_block = caps.get("D-B01") if isinstance(caps.get("D-B01"), dict) else {}
+    close = ma_block.get("price") or tech_data.get("close")
+    span = tech_data.get("span") or "未提供"
+    bar = tech_data.get("bar") or "1d"
+
+    lines = ["【数据底座 · 确定性轨道】", "", "## 当前价格与关键位"]
+    price_answer = _strip_suggest_tail(str(price.get("answer") or "")).strip()
+    lines.append(price_answer if price_answer else "- 行情未取到（不猜数）")
+    lines.extend(["", "## 趋势与技术面"])
+    tech_answer = _strip_suggest_tail(str(tech.get("answer") or "")).strip()
+    lines.append(tech_answer if tech_answer else "- 技术指标未取到（不猜数）")
+    if close is not None:
+        lines.append(
+            f"> 现价与技术指标属不同时点：技术面基于{'日线' if bar == '1d' else '小时线'}收盘 "
+            f"{close}（区间 {span}）"
+        )
+    lines.append("> 技术指标只陈述历史统计关系，不构成买卖建议")
+    lines.append("来源：L1 market.price + l0.market.candles")
+    degraded = bool(price.get("degraded") or tech.get("degraded"))
+    return {
+        "success": True,
+        "degraded": degraded,
+        "answer": "\n".join(lines),
+        "data": {"price": price.get("data"), "technical": tech_data},
+    }
+
+
 def main():
     # 优先从命令行参数读取（execFile 不支持 stdin input），其次 stdin
     try:
@@ -3752,6 +3796,8 @@ def main():
             result = exec_risk_control(message)
         elif intent == "price_query":
             result = exec_price_query(message)
+        elif intent == "research_snapshot":
+            result = exec_research_snapshot(message)
         elif intent == "leader_compare":
             result = exec_leader_compare(message)
         elif intent == "top_correlation":

@@ -1,4 +1,7 @@
-import { parseTechnicalIndicators } from "./capability-registry";
+/**
+ * @jest-environment node
+ */
+import { parseTechnicalIndicators, runCapability } from "./capability-registry";
 
 describe("parseTechnicalIndicators 文本兜底", () => {
   it("解析 L1 实时行情话术（含千分位与 USDT 单位）", () => {
@@ -25,5 +28,48 @@ describe("parseTechnicalIndicators 文本兜底", () => {
       capabilities: { "D-B01": { gate: "ok", price: 48649.2 } },
     });
     expect(indicators.price).toBe(48649.2);
+  });
+});
+
+describe("runCapability http POST 能力（研究底座）", () => {
+  const originalFetch = (globalThis as { fetch?: unknown }).fetch;
+
+  afterEach(() => {
+    (globalThis as { fetch?: unknown }).fetch = originalFetch;
+  });
+
+  const stubFetch = (payload: Record<string, unknown>) => {
+    const mock = jest.fn().mockResolvedValue(Response.json(payload));
+    (globalThis as { fetch?: unknown }).fetch = mock;
+    return mock;
+  };
+
+  it("按 POST 发送 body，且只透传能力声明的参数", async () => {
+    const fetchMock = stubFetch({ ok: true, data: { text: "【数据底座", blocks: [] } });
+
+    const result = await runCapability("research.base_snapshot", {
+      message: "分析比特币价格趋势",
+      blocks: ["trend_structure"],
+      symbol: "BTC", // 未在 params 声明 → 不应进 body
+    });
+
+    expect(result.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+    expect(String(url)).toContain("/api/research/base-snapshot");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({
+      message: "分析比特币价格趋势",
+      blocks: ["trend_structure"],
+    });
+  });
+
+  it("能力返回 ok:false 时标记降级，不当作可用证据", async () => {
+    stubFetch({ ok: false, degraded: true, error: "L1 未命中" });
+
+    const result = await runCapability("research.base_snapshot", { message: "分析比特币价格趋势" });
+
+    expect(result.ok).toBe(false);
+    expect(result.degraded).toBe(true);
   });
 });

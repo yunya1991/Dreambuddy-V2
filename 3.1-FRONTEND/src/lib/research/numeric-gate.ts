@@ -70,6 +70,23 @@ export function buildAllowedNumbers({
   return allowed;
 }
 
+/**
+ * 从任意文本集合构建允许集合（L2 出口 shadow 用）：
+ * 来源是本轮 SACG 编排块 + 原问题 + 工具结果，不依赖 BaseReport。
+ */
+export function buildAllowedFromTexts(
+  texts: Array<string | null | undefined>,
+): Set<string> {
+  const allowed = new Set<string>();
+  for (const text of texts) {
+    if (!text) continue;
+    for (const value of collectNumbers(text)) {
+      for (const variant of variants(value)) allowed.add(variant);
+    }
+  }
+  return allowed;
+}
+
 function isTolerated(value: number): boolean {
   if (!Number.isInteger(value)) return false;
   return Math.abs(value) <= 12 || (value >= 1900 && value <= 2100);

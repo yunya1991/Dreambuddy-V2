@@ -334,4 +334,34 @@ describe('POST /api/agent/chat 单链路：研究类提问走 L2', () => {
     expect(labels.some((label) => label.includes('SACG·S plan'))).toBe(true);
     expect(labels.some((label) => label.includes('SACG·S 规划'))).toBe(false);
   });
+
+  it('模型不可用时研究类提问回落 L1 底座（research_snapshot）', async () => {
+    (resolveAgentModel as jest.Mock).mockReturnValue(null);
+    // 首次 L1 试探未命中；仅在显式透传 research_snapshot 时返回底座
+    (globalThis as { fetch?: unknown }).fetch = jest.fn(async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { intent?: string };
+      if (body.intent === 'research_snapshot') {
+        return Response.json({
+          ok: true,
+          data: {
+            handled: true,
+            intent: 'research_snapshot',
+            answer: '【数据底座 · 确定性轨道】\n- 现价：48335.8 USDT',
+            route_signal: { decision: 'L1_DIRECT' },
+          },
+        });
+      }
+      return Response.json({ ok: true, data: { handled: false } });
+    });
+
+    const events = parseEvents(await (await post()).text());
+    const text = events
+      .filter((event) => event.type === 'text-delta')
+      .map((event) => String(event.delta))
+      .join('');
+
+    expect(text).toContain('【数据底座');
+    expect(text).toContain('以上为确定性底座，未做推理结论');
+    expect(events.some((event) => event.type === 'text-delta' && String(event.delta).includes('未配置对话模型'))).toBe(false);
+  });
 });
