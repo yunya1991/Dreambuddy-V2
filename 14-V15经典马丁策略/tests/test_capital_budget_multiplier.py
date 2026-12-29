@@ -50,20 +50,29 @@ def test_default_multiplier_byte_equivalent(monkeypatch):
     assert a == b
 
 
-def test_multiplier_halves_budget(monkeypatch):
+def _band(cm):
+    """弹性带上下限：均分份额(available_budget/remaining_slots) × [0.625, 1.25]。"""
+    share = 1000 / cm.MAX_CONCURRENT_POSITIONS
+    return share * cm.V15_COIN_BUDGET_MIN_RATIO, share * cm.V15_COIN_BUDGET_MAX_RATIO
+
+
+def test_multiplier_clamped_at_downside(monkeypatch):
+    """乘数低于区间下限（10%/16%=0.625）时按 0.625 兜底，不再线性缩小。"""
     cm = _cm(monkeypatch)
     base = _call(cm)["per_coin_budget"]
+    lo, hi = _band(cm)
     half = _call(cm, budget_multiplier=0.5)["per_coin_budget"]
-    assert abs(half - base * 0.5) <= 0.02, f"base={base} half={half}"
+    assert abs(half - max(base * 0.5, lo)) <= 0.02, f"base={base} half={half}"
 
 
 @pytest.mark.parametrize("mult", [0.8, 1.2, 0.392, 1.56])
-def test_multiplier_linear_range(monkeypatch, mult):
-    """k_coin∈[0.8,1.2] × k_class∈[0.7,1.3] × k_global∈{0.7,1.0} 的边界组合。"""
+def test_multiplier_linear_within_band(monkeypatch, mult):
+    """区间内线性，越界夹紧到 [0.625, 1.25]（10%~20% 弹性带）。"""
     cm = _cm(monkeypatch)
     base = _call(cm)["per_coin_budget"]
+    lo, hi = _band(cm)
     got = _call(cm, budget_multiplier=mult)["per_coin_budget"]
-    assert abs(got - base * mult) <= 0.02
+    assert abs(got - min(max(base * mult, lo), hi)) <= 0.02
 
 
 def test_multiplier_does_not_touch_control_fields(monkeypatch):

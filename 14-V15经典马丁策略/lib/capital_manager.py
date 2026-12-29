@@ -164,6 +164,9 @@ V15_MIN_MARGIN_FLOOR = _safe_cfg_float("V15_MIN_MARGIN_FLOOR", 5.0)
 V15_MARGIN_TARGET_PCT = _safe_cfg_float("V15_MARGIN_TARGET_PCT", 0.0)
 # 网格放大系数：实测「总占用保证金 ≈ 基准名义 × 该系数 / 杠杆」，用于把保证金目标换算回名义预算
 V15_GRID_NOTIONAL_FACTOR = _safe_cfg_float("V15_GRID_NOTIONAL_FACTOR", 2.4)
+# 单币预算弹性区间（相对均分份额 base_per_coin=16%）：10%~20% → 0.625~1.25
+V15_COIN_BUDGET_MIN_RATIO = _safe_cfg_float("V15_COIN_BUDGET_MIN_RATIO", 0.625)
+V15_COIN_BUDGET_MAX_RATIO = _safe_cfg_float("V15_COIN_BUDGET_MAX_RATIO", 1.25)
 
 
 # 币种池：公共代币池(token_registry.json) > V15_COINS env(override) > 硬编码默认
@@ -525,7 +528,12 @@ def calculate_per_coin_allocation(
     # 周期/估值乘数（SPEC §5.2）：k_class × k_coin × k_global，默认 1.0 时字节等价。
     # 刻意放在 combined_mult 夹紧之外——它有自己的夹紧区间，不应被 0.2~2.0 二次截断。
     _budget_mult = float(budget_multiplier)
+    # 口径（2026-12-29 用户确认）：保证金目标占比 80% 指「首单 + 全部加仓」的合计占用，
+    # 均分到 N 个仓后每币标准 16%（= 80%/N），弹性区间 10%~20%（±25%），
+    # combined_mult 只在该区间内做强弱分配，不得突破 20% 上限。
     per_coin_budget = base_per_coin * combined_mult * _budget_mult
+    per_coin_budget = max(base_per_coin * V15_COIN_BUDGET_MIN_RATIO, per_coin_budget)
+    per_coin_budget = min(per_coin_budget, base_per_coin * V15_COIN_BUDGET_MAX_RATIO)
 
     # 不超过可用资金的 MAX_POSITION_PCT (60%)
     max_per_coin = available_budget * MAX_POSITION_PCT
