@@ -97,6 +97,12 @@ class SourceGuard:
 
     # ── 记录结果 ──────────────────────────────────────────────
     def record(self, success: bool) -> None:
+        # 半开试探成功：清空历史失败窗口并闭合熔断。
+        # 否则「1 次成功 + 19 次旧失败」失败率仍 95% > 30%，会立刻重新打开熔断，
+        # 形成「熔断→冷却→试探成功→立刻再熔断」的死锁，源永远无法恢复（2026-12-30 修）。
+        if success and self._opened_until and self._opened_until <= self._clock():
+            self._outcomes.clear()
+            self._opened_until = 0.0
         self._outcomes.append(bool(success))
         if (
             len(self._outcomes) >= self.min_samples
