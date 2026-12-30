@@ -295,9 +295,12 @@ DreamOS_intermediate.pptx
 48-涌现架构/events/training_events/
 48-涌现架构/events/nn_feedback/
 
-# 48 训练样本/训练事件/nn 反馈产物入库留痕（G1/G3/G4 产物可追溯）
-!48-涌现架构/events/training_samples/
-!48-涌现架构/events/training_samples/**
+# 48 训练样本是 append-only 运行期产物（training_ingest 逐日追加），不入库：
+# 入库留痕会让云端 import_price_artifact.sh 的 git stash/pull 每天回滚样本行数，
+# 训练集永远停在 HEAD 版本（TrainingSamplesNotGrowing，2026-12-30 修）。
+48-涌现架构/events/training_samples/
+
+# 48 训练事件/nn 反馈产物入库留痕（G3/G4 产物可追溯）
 !48-涌现架构/events/training_events/
 !48-涌现架构/events/training_events/**
 !48-涌现架构/events/nn_feedback/
