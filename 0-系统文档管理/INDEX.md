@@ -309,7 +309,7 @@
 | deploy/ | [deploy/INDEX.md](../deploy/INDEX.md) | ✅ INDEX.md | 部署配置体系：一键部署+Hermes预部署包+systemd服务 |
 | experiments/ | [experiments/](../experiments/) | ❌ 无文档 | AB 交易实验 |
 | 9-基本面分析 | [9-基本面分析/docs/](../9-基本面分析/docs/) | 🟡 docs/目录(待补标准文档) | 基本面7引擎数据采集与分析 |
-| 18-数据获取中心 | [18-数据获取中心/docs/](../18-数据获取中心/docs/) | ✅ 5文档齐全 | 多源数据采集中心（行情/新闻/链上） |
+| 18-数据获取中心 | [18-数据获取中心/docs/](../18-数据获取中心/docs/) | ✅ 5文档齐全 | 多源数据采集中心（行情/新闻/链上）；华尔街见闻深度语料接入训练链见 [SPEC-WSCN-DEEP-CORPUS-v0.1](../18-数据获取中心/docs/SPEC-WSCN-DEEP-CORPUS-v0.1.md)（含 arch/data/frontend 三图） |
 | 19-数据访问层 | [19-数据访问层/docs/](../19-数据访问层/docs/) | ✅ 8文档(含SCHEMA_DESIGN/CONNECTION_GOVERNANCE) | DAL数据访问层，Silver/Gold层；**As-Of vintage**：`mm_metric_vintages` 追加表（2026-11-15 云端回填 975,548 行，写路径待接） |
 | 20-数据清洗中心 | [20-数据清洗中心/docs/](../20-数据清洗中心/docs/) | ✅ 6文档齐全 | Silver层数据清洗管道 |
 | 21-特征工程中心 | [21-特征工程中心/docs/](../21-特征工程中心/docs/) | ✅ 6文档齐全 | 特征工程与Gold层构建 |
@@ -427,3 +427,52 @@
 | [待归位] | [PLAN-29复用极性链与新闻方向-v0.2.md](../29-事件驱动策略系统/docs/PLAN-29复用极性链与新闻方向-v0.2.md) |
 | [待归位] | [REVIEW-SPEC-29复用极性链与新闻方向-v0.2.md](../29-事件驱动策略系统/docs/REVIEW-SPEC-29复用极性链与新闻方向-v0.2.md) |
 | [待归位] | [SPEC-29复用极性链与新闻方向-v0.2.md](../29-事件驱动策略系统/docs/SPEC-29复用极性链与新闻方向-v0.2.md) |
+| [待归位] | [AUDIT-20261226-SACG-DSH-L1能力落地核查-v0.1.md](../0-系统文档管理/AUDIT-20261226-SACG-DSH-L1能力落地核查-v0.1.md) |
+| [待归位] | [AUDIT-20261225-agent-sacg-chain-v0.1.md](../1-ARCHITECTURE/docs/AUDIT-20261225-agent-sacg-chain-v0.1.md) |
+| [待归位] | [DESIGN-20261225-knowledge-loop-v0.2-arch.md](../1-ARCHITECTURE/docs/DESIGN-20261225-knowledge-loop-v0.2-arch.md) |
+| [待归位] | [DESIGN-20261225-knowledge-loop-v0.2-data.md](../1-ARCHITECTURE/docs/DESIGN-20261225-knowledge-loop-v0.2-data.md) |
+| [待归位] | [DESIGN-agent-dreamos-arch.md](../1-ARCHITECTURE/docs/DESIGN-agent-dreamos-arch.md) |
+| [待归位] | [DESIGN-agent-dreamos-data.md](../1-ARCHITECTURE/docs/DESIGN-agent-dreamos-data.md) |
+| [待归位] | [DESIGN-agent-sacg-arch.md](../1-ARCHITECTURE/docs/DESIGN-agent-sacg-arch.md) |
+| [待归位] | [DESIGN-agent-sacg-data.md](../1-ARCHITECTURE/docs/DESIGN-agent-sacg-data.md) |
+| [待归位] | [DESIGN-l2-kernel-sacg-arch.md](../1-ARCHITECTURE/docs/DESIGN-l2-kernel-sacg-arch.md) |
+| [待归位] | [DESIGN-l2-kernel-sacg-data.md](../1-ARCHITECTURE/docs/DESIGN-l2-kernel-sacg-data.md) |
+| [待归位] | [PLAN-20261225-agent-dreamos-v0.1.md](../1-ARCHITECTURE/docs/PLAN-20261225-agent-dreamos-v0.1.md) |
+| [待归位] | [PLAN-20261225-agent-sacg-v0.1.md](../1-ARCHITECTURE/docs/PLAN-20261225-agent-sacg-v0.1.md) |
+| [待归位] | [PLAN-20261225-信息汇聚检索推理标注-P0-v0.2.md](../1-ARCHITECTURE/docs/PLAN-20261225-信息汇聚检索推理标注-P0-v0.2.md) |
+| [待归位] | [PLAN-20261226-l2-kernel-sacg-v0.1.md](../1-ARCHITECTURE/docs/PLAN-20261226-l2-kernel-sacg-v0.1.md) |
+| [待归位] | [REVIEW-agent-sacg-v0.1.md](../1-ARCHITECTURE/docs/REVIEW-agent-sacg-v0.1.md) |
+| [待归位] | [REVIEW-l2-kernel-sacg-v0.1.md](../1-ARCHITECTURE/docs/REVIEW-l2-kernel-sacg-v0.1.md) |
+| [待归位] | [SPEC-20261225-AgentSACG骨架与L1常驻Worker-v0.1.md](../1-ARCHITECTURE/docs/SPEC-20261225-AgentSACG骨架与L1常驻Worker-v0.1.md) |
+| [待归位] | [SPEC-20261225-Agent接入DreamOS-v0.1.md](../1-ARCHITECTURE/docs/SPEC-20261225-Agent接入DreamOS-v0.1.md) |
+| [待归位] | [SPEC-20261225-L2内核SACG与DSH总方案-v0.1.md](../1-ARCHITECTURE/docs/SPEC-20261225-L2内核SACG与DSH总方案-v0.1.md) |
+| [待归位] | [SPEC-20261225-信息汇聚检索推理标注统一闭环-v0.2.md](../1-ARCHITECTURE/docs/SPEC-20261225-信息汇聚检索推理标注统一闭环-v0.2.md) |
+| [待归位] | [DESIGN-19-factor-catalog-arch.md](../19-数据访问层/docs/DESIGN-19-factor-catalog-arch.md) |
+| [待归位] | [DESIGN-19-factor-catalog-data.md](../19-数据访问层/docs/DESIGN-19-factor-catalog-data.md) |
+| [待归位] | [PLAN-20261225-八维因子目录与覆盖度下沉19-v0.1.md](../19-数据访问层/docs/PLAN-20261225-八维因子目录与覆盖度下沉19-v0.1.md) |
+| [待归位] | [REVIEW-20261225-SPEC-八维因子目录与覆盖度下沉19.md](../19-数据访问层/docs/REVIEW-20261225-SPEC-八维因子目录与覆盖度下沉19.md) |
+| [待归位] | [SPEC-20261225-八维因子目录与覆盖度下沉19-v0.1.md](../19-数据访问层/docs/SPEC-20261225-八维因子目录与覆盖度下沉19-v0.1.md) |
+| [待归位] | [ASSESS-20261228-L2架构落地梳理-v0.1.md](../3.1-FRONTEND/docs/ASSESS-20261228-L2架构落地梳理-v0.1.md) |
+| [待归位] | [DESIGN-20261226-DSH多角色研讨面板-arch.md](../3.1-FRONTEND/docs/DESIGN-20261226-DSH多角色研讨面板-arch.md) |
+| [待归位] | [DESIGN-20261226-DSH多角色研讨面板-data.md](../3.1-FRONTEND/docs/DESIGN-20261226-DSH多角色研讨面板-data.md) |
+| [待归位] | [DESIGN-20261226-研究分支接入SACG与探索环-arch.md](../3.1-FRONTEND/docs/DESIGN-20261226-研究分支接入SACG与探索环-arch.md) |
+| [待归位] | [DESIGN-20261226-研究分支接入SACG与探索环-data.md](../3.1-FRONTEND/docs/DESIGN-20261226-研究分支接入SACG与探索环-data.md) |
+| [待归位] | [DESIGN-20261228-分级SPEC门禁-v0.1.md](../3.1-FRONTEND/docs/DESIGN-20261228-分级SPEC门禁-v0.1.md) |
+| [待归位] | [PLAN-20261226-DSH多角色研讨面板-v0.1.md](../3.1-FRONTEND/docs/PLAN-20261226-DSH多角色研讨面板-v0.1.md) |
+| [待归位] | [PLAN-20261226-研究分支接入SACG与探索环-v0.1.md](../3.1-FRONTEND/docs/PLAN-20261226-研究分支接入SACG与探索环-v0.1.md) |
+| [待归位] | [SPEC-20261226-DSH多角色研讨面板-v0.1.md](../3.1-FRONTEND/docs/SPEC-20261226-DSH多角色研讨面板-v0.1.md) |
+| [待归位] | [SPEC-20261226-研究分支接入SACG与探索环-v0.1.md](../3.1-FRONTEND/docs/SPEC-20261226-研究分支接入SACG与探索环-v0.1.md) |
+| [待归位] | [SPEC-20261226-研究分支接入SACG与探索环-v0.2.md](../3.1-FRONTEND/docs/SPEC-20261226-研究分支接入SACG与探索环-v0.2.md) |
+| [待归位] | [SPEC-v1.7-SACG-LoopController.md](../34-前端应用训练系统/SPEC-v1.7-SACG-LoopController.md) |
+| [待归位] | [DESIGN-34-AgentPlanner-arch.md](../34-前端应用训练系统/docs/DESIGN-34-AgentPlanner-arch.md) |
+| [待归位] | [DESIGN-34-AgentPlanner-data.md](../34-前端应用训练系统/docs/DESIGN-34-AgentPlanner-data.md) |
+| [待归位] | [DESIGN-34-SACG-LoopController-arch.md](../34-前端应用训练系统/docs/DESIGN-34-SACG-LoopController-arch.md) |
+| [待归位] | [DESIGN-34-SACG-LoopController-data.md](../34-前端应用训练系统/docs/DESIGN-34-SACG-LoopController-data.md) |
+| [待归位] | [EVIDENCE-20261226-G1-对拍.md](../34-前端应用训练系统/docs/EVIDENCE-20261226-G1-对拍.md) |
+| [待归位] | [PLAN-v1.0-AgentPlanner.md](../34-前端应用训练系统/docs/PLAN-v1.0-AgentPlanner.md) |
+| [待归位] | [PLAN-v1.7-SACG-LoopController.md](../34-前端应用训练系统/docs/PLAN-v1.7-SACG-LoopController.md) |
+| [待归位] | [REVIEW-20261226-SACG-LoopController-v0.1.md](../34-前端应用训练系统/docs/REVIEW-20261226-SACG-LoopController-v0.1.md) |
+| [待归位] | [REVIEW-20261228-AgentPlanner-v0.1.md](../34-前端应用训练系统/docs/REVIEW-20261228-AgentPlanner-v0.1.md) |
+| [待归位] | [SPEC-20261228-C层动态编制.md](../34-前端应用训练系统/docs/SPEC-20261228-C层动态编制.md) |
+| [待归位] | [2026-12-25-annotation-workbench-readiness.md](../docs/superpowers/plans/2026-12-25-annotation-workbench-readiness.md) |
+| [待归位] | [2026-12-25-annotation-workbench-readiness-design.md](../docs/superpowers/specs/2026-12-25-annotation-workbench-readiness-design.md) |
