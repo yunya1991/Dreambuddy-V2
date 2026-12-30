@@ -29,6 +29,21 @@ def _cm(monkeypatch):
 
     cm = importlib.reload(capital_manager)
     monkeypatch.setattr(cm, "_resolve_v15_budget_pool", lambda *a, **k: dict(POOL))
+    # 权益给足，让「弹性带」而非「单币权益上限(V15_COIN_MARGIN_CAP_PCT)」成为约束，
+    # 保证本文件只检验 budget_multiplier 的线性/夹紧语义。
+    monkeypatch.setattr(
+        cm,
+        "_resolve_capital_budget",
+        lambda: {
+            "mode": "dynamic",
+            "budget_source": "test",
+            "fallback_used": False,
+            "total_eq": 100000.0,
+            "avail_balance": 100000.0,
+            "used_margin": 0.0,
+            "balance_raw": {"ok": True},
+        },
+    )
     return cm
 
 

@@ -167,6 +167,8 @@ V15_GRID_NOTIONAL_FACTOR = _safe_cfg_float("V15_GRID_NOTIONAL_FACTOR", 2.4)
 # 单币预算弹性区间（相对均分份额 base_per_coin=16%）：10%~20% → 0.625~1.25
 V15_COIN_BUDGET_MIN_RATIO = _safe_cfg_float("V15_COIN_BUDGET_MIN_RATIO", 0.625)
 V15_COIN_BUDGET_MAX_RATIO = _safe_cfg_float("V15_COIN_BUDGET_MAX_RATIO", 1.25)
+# 单币「首单 + 全部加仓」合计保证金占权益的硬上限（用户口径：常规16%，最大20%）
+V15_COIN_MARGIN_CAP_PCT = _safe_cfg_float("V15_COIN_MARGIN_CAP_PCT", 0.20)
 
 
 # 币种池：公共代币池(token_registry.json) > V15_COINS env(override) > 硬编码默认
@@ -524,9 +526,11 @@ def calculate_per_coin_allocation(
     combined_mult = max(0.2, min(2.0, combined_mult))
 
     # ── 每币种预算 ──
-    base_per_coin = available_budget / remaining_slots
+    # 分母固定为总名额 MAX_CONCURRENT_POSITIONS（2026-12-30 修正）：原用 remaining_slots，
+    # 已持 3 仓时只剩 2 个名额 → 均分份额被放大 2.5 倍，ZEC 单币拿到池的 40%（全网格≈权益 30%）。
     # 周期/估值乘数（SPEC §5.2）：k_class × k_coin × k_global，默认 1.0 时字节等价。
     # 刻意放在 combined_mult 夹紧之外——它有自己的夹紧区间，不应被 0.2~2.0 二次截断。
+    base_per_coin = available_budget / max(1, MAX_CONCURRENT_POSITIONS)
     _budget_mult = float(budget_multiplier)
     # 口径（2026-12-29 用户确认）：保证金目标占比 80% 指「首单 + 全部加仓」的合计占用，
     # 均分到 N 个仓后每币标准 16%（= 80%/N），弹性区间 10%~20%（±25%），
@@ -535,12 +539,22 @@ def calculate_per_coin_allocation(
     per_coin_budget = max(base_per_coin * V15_COIN_BUDGET_MIN_RATIO, per_coin_budget)
     per_coin_budget = min(per_coin_budget, base_per_coin * V15_COIN_BUDGET_MAX_RATIO)
 
-    # 不超过可用资金的 MAX_POSITION_PCT (60%)
-    max_per_coin = available_budget * MAX_POSITION_PCT
+    # 单币预算两道闸：
+    #  a) 池口径 MAX_POSITION_PCT（保留旧闸）
+    #  b) 权益口径硬上限：单币「首单 + 全部加仓」合计保证金 ≤ 权益 × V15_COIN_MARGIN_CAP_PCT
+    _eff_base_pct = _get_effective_base_pct()
+    _addon_pcts = [ADDON1_PCT, ADDON2_PCT, ADDON3_PCT, ADDON4_PCT][
+        : max(0, min(4, MAX_ADDONS_PER_POSITION))
+    ]
+    _grid_margin_ratio = _eff_base_pct + sum(_addon_pcts)
+    _total_eq = float(cap.get("total_eq") or 0)
+    _max_by_equity = (
+        _total_eq * V15_COIN_MARGIN_CAP_PCT / _grid_margin_ratio if _grid_margin_ratio > 0 else 0.0
+    )
+    max_per_coin = min(available_budget * MAX_POSITION_PCT, _max_by_equity)
     per_coin_budget = min(per_coin_budget, max_per_coin)
 
     # 不低于 _EFF_MIN / BASE_POSITION_PCT（确保底仓 >= §3自适应的MIN门槛，默认$20或更小）
-    _eff_base_pct = _get_effective_base_pct()
     min_budget = _EFF_MIN / _eff_base_pct if _eff_base_pct > 0 else _EFF_MIN * 5
     per_coin_budget = max(per_coin_budget, min_budget) if per_coin_budget > 0 else 0
 
