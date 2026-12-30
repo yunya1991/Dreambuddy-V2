@@ -26,6 +26,7 @@ from data_center.processing.dominance_agreement import (  # noqa: E402
     summarize,
 )
 from data_center.processing.factor_extractor import extract_dominance_claim  # noqa: E402
+from data_center.processing.wscn_corpus import load_wscn_deep_rows  # noqa: E402
 
 SRC = _REPO / "18-数据获取中心" / "backfill" / "odaily_p0" / "contents.jsonl"
 OUT_DIR = _REPO / "18-数据获取中心" / "backfill" / "p3a"
@@ -34,6 +35,10 @@ KLINE_LAST_DATE = "2026-10-29"
 
 def main() -> int:
     rows = [json.loads(line) for line in SRC.open(encoding="utf-8") if line.strip()]
+    # SPEC-WSCN-DEEP-CORPUS C2：并入华尔街见闻深度正文（P3_CORPUS_WSCN=0 可关闭）
+    seen = {str(r.get("id")) for r in rows}
+    wscn_rows = [r for r in load_wscn_deep_rows() if str(r.get("id")) not in seen]
+    rows.extend(wscn_rows)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
     matrix_cache: dict[str, dict] = {}
@@ -79,6 +84,7 @@ def main() -> int:
     summary.update(
         {
             "n_articles": len(rows),
+            "n_wscn_docs": len(wscn_rows),
             "n_with_dominant": sum(dim_counter.values()),
             "n_no_dominant": len(rows) - sum(dim_counter.values()),
             "dominant_dimension_dist": dict(dim_counter),

@@ -237,6 +237,41 @@ def _metric(name: str, value: float, **labels: str) -> str:
     return f"{METRIC_PREFIX}{name}{suffix} {value}"
 
 
+# 大文件行数统计的 TTL 缓存：bodies.jsonl 已达 94MB，不能每 15s scrape 全量扫。
+_COUNT_CACHE: dict[tuple[str, str], tuple[float, int]] = {}
+
+
+def _count_jsonl_rows(path: Path, *, source: str | None = None, ttl: float = 300.0) -> int:
+    """统计 JSONL 行数（可选按 `source` 字段过滤），带 TTL 缓存；读取失败返回 -1。
+
+    只用于「源侧是否仍在产出」的活性判断（SPEC-WSCN-DEEP-CORPUS C3），
+    不需要实时精度，TTL 与告警 `for: 30m` / `offset 3d` 粒度匹配。
+    """
+    key = (str(path), source or "")
+    now = _now()
+    hit = _COUNT_CACHE.get(key)
+    if hit is not None and now - hit[0] < ttl:
+        return hit[1]
+    if not path.is_file():
+        return -1
+    n = 0
+    try:
+        with path.open(encoding="utf-8", errors="replace") as fh:
+            if source is None:
+                for _ in fh:
+                    n += 1
+            else:
+                needle = f'"source": "{source}"'
+                compact = f'"source":"{source}"'
+                for line in fh:
+                    if needle in line or compact in line:
+                        n += 1
+    except OSError:
+        return -1
+    _COUNT_CACHE[key] = (now, n)
+    return n
+
+
 class Collector:
     def __init__(self, repo: Path, config_path: Path, domains_path: Path) -> None:
         self.repo = repo
@@ -955,6 +990,13 @@ class Collector:
                 out.append(_metric("artifact_ttl_seconds", ttl, **labels))
                 continue
             path = self.repo / item["path"]
+            if item.get("reference_only"):
+                # reference_only=true：事件型留痕（如 event_gate_closes 仅平仓时写），
+                # 空闲间隔无上界 → 新鲜度不可判定，只保留 present 供前端/复盘引用
+                out.append(_metric("artifact_present", 1, **labels))
+                out.append(_metric("artifact_age_seconds", 0, **labels))
+                out.append(_metric("artifact_ttl_seconds", 0, **labels))
+                continue
             if not path.exists():
                 # missing_ok=true：业务允许产物不存在（如 event_gate_closes，仅平仓时写；
                 # 24h 无平仓→present=0 是正常态）→ 强制 present=1 避免 ArtifactMissing 误报
@@ -1157,6 +1199,8 @@ class Collector:
         refl_max = 0.0
         # P1-A 观察期护栏：ripple source 解锁率 / tier 分布 / 方向错配折扣
         ripple_evt = ripple_src = ripple_dm = 0
+        # 去重口径（2026-12-30）：同标的 1h 内多轮评估只算一次，避免单币持续放量顶穿占比
+        ripple_sym_state: dict[str, bool] = {}
         ripple_tiers: dict[str, int] = {"none": 0, "probe": 0, "standard": 0, "trend": 0}
         latest_ri: dict[str, float] = {}
         latest_thr: dict[str, float] = {}
@@ -1250,8 +1294,10 @@ class Collector:
                     refl_ok += 1
                 # P1-A 观察期护栏（只读旁路，FAIL-OPEN）
                 ripple_evt += 1
-                if data.get("ripple_is_source"):
+                _is_src = bool(data.get("ripple_is_source"))
+                if _is_src:
                     ripple_src += 1
+                ripple_sym_state[sym] = ripple_sym_state.get(sym, False) or _is_src
                 if data.get("dir_mismatch_penalty"):
                     ripple_dm += 1
                 _tier = str(data.get("tier") or "")
@@ -1301,6 +1347,16 @@ class Collector:
             ),
             _metric("ripple_dir_mismatch_1h", ripple_dm),
         ]
+        # 去重口径（主告警依据）：按 symbol 统计，剔掉同标的重复评估的行权重
+        _src_syms = sum(1 for _v in ripple_sym_state.values() if _v)
+        out.append(_metric("ripple_symbols_1h", len(ripple_sym_state)))
+        out.append(_metric("ripple_source_symbols_1h", _src_syms))
+        out.append(
+            _metric(
+                "ripple_source_symbol_ratio_1h",
+                round(_src_syms / len(ripple_sym_state), 4) if ripple_sym_state else 0.0,
+            )
+        )
         for _tier, _cnt in ripple_tiers.items():
             out.append(_metric("ripple_tier_1h", _cnt, tier=_tier))
         # F10 auto 模式可观测（2026-12-02 新增）
@@ -1902,6 +1958,25 @@ class Collector:
             except OSError:
                 n = -1
             out.append(_metric("training_samples_total", float(n), source=src))
+
+        # 5b) 训练语料源侧供给量（SPEC-WSCN-DEEP-CORPUS C3）：
+        #     告警用它区分「源还在产出但样本不增长=链路断更」与「源也停=语料枯竭」。
+        odaily_corpus = repo / "18-数据获取中心/backfill/odaily_p0/contents_all.jsonl"
+        out.append(
+            _metric(
+                "training_source_docs_total",
+                float(_count_jsonl_rows(odaily_corpus)),
+                source="odaily",
+            )
+        )
+        bodies = repo / "18-数据获取中心/data_center/events/bodies.jsonl"
+        out.append(
+            _metric(
+                "training_source_docs_total",
+                float(_count_jsonl_rows(bodies, source="wallstreetcn", ttl=300.0)),
+                source="wallstreetcn",
+            )
+        )
 
         # 6) overlay 生效审计：最新一条 live 决策的 payload.factor_priors_overlay
         decisions = repo / "50-NN主矛盾评估器/runtime/decisions.jsonl"

@@ -426,13 +426,13 @@ groups:
   - name: ripple
     rules:
       - alert: RippleSourceRatioHigh
-        expr: dreambuddy_ripple_source_ratio_1h > 0.10 and dreambuddy_ripple_events_1h >= 20
+        expr: dreambuddy_ripple_source_symbol_ratio_1h > 0.10 and dreambuddy_ripple_source_symbols_1h >= 2 and dreambuddy_ripple_symbols_1h >= 5
         for: 60m
         labels:
           severity: P2
           channel: alert
         annotations:
-          summary: "ripple source 占比 >10%（P1-A 门槛可能过松或数据异常）"
+          summary: "ripple source 占比 >10%（按 symbol 去重、≥2 标的命中、≥5 标的样本；P1-A 门槛可能过松或数据异常）"
           runbook_url: "23-四层闭环自进化交易架构/docs/CHANGELOG.md"
 
       - alert: RippleTierElevatedHigh
@@ -833,14 +833,26 @@ groups:
       # 观察期规则（B 类结果导向）：训练→推理链路（48→40→50）静默断链检测。
       # 产物新鲜度（stale/missing）已由 artifacts 组的 ArtifactStale/ArtifactMissing 通用覆盖，
       # 此处补「量不增长 / 开了不生效 / 降级可见」三类产物新鲜度抓不到的断点。
+      # 2026-12-30 增加源侧依赖（SPEC-WSCN-DEEP-CORPUS C4）：训练语料本身停更（新文章枯竭）
+      # 时样本零增长属预期，不应告警；只有「源仍在产出 + 样本零增长」才是链路断更。
       - alert: TrainingSamplesNotGrowing
-        expr: dreambuddy_training_samples_total == (dreambuddy_training_samples_total offset 3d)
+        expr: >-
+          (dreambuddy_training_samples_total == (dreambuddy_training_samples_total offset 3d))
+          and
+          (
+            dreambuddy_training_source_docs_total{source="odaily"}
+              > (dreambuddy_training_source_docs_total{source="odaily"} offset 3d)
+            or
+            dreambuddy_training_source_docs_total{source="wallstreetcn"}
+              > (dreambuddy_training_source_docs_total{source="wallstreetcn"} offset 3d)
+          )
         for: 30m
         labels:
           severity: P2
           channel: alert
         annotations:
-          summary: "48 训练样本（{{ $labels.source }}）3 天无增长，训练→推理链路可能静默断更"
+          summary: "48 训练样本（{{ $labels.source }}）3 天无增长，但训练语料源仍在产出，训练→推理链路可能静默断更"
+          description: "若语料源本身也停更，本规则不报（属语料枯竭，另行人工介入）。排查顺序：p3a/p3b 是否产出 → training_ingest 是否追加 → 样本文件是否被外部回滚。"
           runbook_url: "15-监控告警系统/docs/TECHNICAL_DESIGN.md#14-主神经网络监控模块main-nn"
 
       - alert: OverlayEnabledButNotModulating

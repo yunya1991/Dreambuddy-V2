@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>DESIGN-18-wscn-deep-frontend · 华尔街见闻深度语料接入（前端视图）</title>
+<style>
+  :root{--bg:#0f1115;--panel:#171a21;--line:#262b36;--fg:#e6e8ee;--muted:#8b93a7;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--accent:#58a6ff}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;padding:28px}
+  h1{font-size:19px;margin:0 0 6px}
+  .sub{color:var(--muted);margin:0 0 22px;font-size:13px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-bottom:18px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+  .card h2{font-size:13px;margin:0 0 12px;color:var(--muted);font-weight:600;letter-spacing:.3px}
+  .row{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px dashed var(--line);font-size:13px}
+  .row:last-child{border-bottom:0}
+  .k{color:var(--muted)}
+  .v{font-variant-numeric:tabular-nums;font-weight:600}
+  .tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;border:1px solid var(--line);color:var(--muted)}
+  .ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+  .note{border-left:3px solid var(--accent);background:#121826;padding:10px 14px;border-radius:0 8px 8px 0;font-size:13px;color:#c3cad9;margin-bottom:18px}
+  .empty{border:1px dashed var(--line);border-radius:8px;padding:18px;text-align:center;color:var(--muted);font-size:13px}
+  .sw{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--ok)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
+  th{color:var(--muted);font-weight:600;font-size:12px}
+  code{background:#0b0e13;border:1px solid var(--line);border-radius:4px;padding:1px 5px;font-size:12px}
+  .ex{color:var(--warn);font-size:11px;margin-left:4px}
+</style>
+</head>
+<body>
+
+<h1>华尔街见闻深度语料接入 · 前端视图</h1>
+<p class="sub">SPEC-WSCN-DEEP-CORPUS-v0.1 · 本模块 <b>无前端代码改动</b>，本文只定义这些数据在 Grafana / Alertmanager 上的呈现口径。</p>
+
+<div class="note">
+  <b>变更声明：</b>3.1-FRONTEND 本次 0 文件改动。下方一切数字均为 <span class="ex">示例</span>，不代表真实值；实际看 Grafana。
+</div>
+
+<div class="grid">
+
+  <div class="card">
+    <h2>① 训练样本（趋势 gauge · 示例）</h2>
+    <div class="row"><span class="k">p3b_samples 行数</span><span class="v ok">612<span class="ex">示例</span></span></div>
+    <div class="row"><span class="k">p3a_samples 行数</span><span class="v ok">741<span class="ex">示例</span></span></div>
+    <div class="row"><span class="k">3 天净增</span><span class="v">+12<span class="ex">示例</span></span></div>
+    <div class="row"><span class="k">来源指标</span><span class="v"><code>dreambuddy_training_samples_total</code></span></div>
+    <div class="empty" style="margin-top:12px">指标缺失（exporter 未启动）→ 卡片显示「无数据」，不显示 0</div>
+  </div>
+
+  <div class="card">
+    <h2>② 源侧供给（本条新增 · 示例）</h2>
+    <div class="row"><span class="k">odaily 累积篇数</span><span class="v">703<span class="ex">示例</span></span></div>
+    <div class="row"><span class="k">wallstreetcn 条数</span><span class="v">1,973 → 2,031<span class="ex">示例</span></span></div>
+    <div class="row"><span class="k">指标</span><span class="v"><code>training_source_docs_total{source}</code></span></div>
+    <div class="row"><span class="k">单位</span><span class="v">条 / 行（与样本计数同口径）</span></div>
+    <div class="empty" style="margin-top:12px">wallstreetcn 计数有 300s 缓存，卡片刷新间隔 ≥5min 才可见变化</div>
+  </div>
+
+  <div class="card">
+    <h2>③ 告警状态（Alertmanager）</h2>
+    <table>
+      <tr><th>状态</th><th>含义</th></tr>
+      <tr><td><span class="bad">firing</span></td><td>源 3d 有增长 + 样本 3d 零增长 → 链路断更</td></tr>
+      <tr><td><span class="ok">inactive</span></td><td>源也零增长（语料枯竭）→ 本规则不报</td></tr>
+    </table>
+    <div class="row" style="margin-top:10px"><span class="k">规则</span><span class="v"><code>TrainingSamplesNotGrowing</code></span></div>
+    <div class="row"><span class="k">级别 / 通道</span><span class="v">P2 / alert（推飞书）</span></div>
+  </div>
+
+</div>
+
+<div class="card">
+  <h2>④ 采集活性（wallstreetcn · 降级态）</h2>
+  <table>
+    <tr><th>场景</th><th>界面表现</th><th>处置</th></tr>
+    <tr>
+      <td><span class="sw"><i class="dot"></i>正常</span></td>
+      <td>wallstreetcn 条数单调上升</td>
+      <td>—</td>
+    </tr>
+    <tr>
+      <td><span class="sw"><i class="dot" style="background:var(--warn)"></i>熔断中</span></td>
+      <td>条数 30min 不变，采集日志 <code>circuit=OPEN</code></td>
+      <td>查 <code>WSCN_API_BASE</code> 是否再次换域</td>
+    </tr>
+    <tr>
+      <td><span class="sw"><i class="dot" style="background:var(--bad)"></i>源不可达</span></td>
+      <td>条数不动 + 样本 3d 零增长 → 告警<b>不触发</b>（源侧依赖生效）</td>
+      <td>按「语料枯竭」人工介入，不走自动告警</td>
+    </tr>
+    <tr>
+      <td><span class="sw"><i class="dot" style="background:#555"></i>指标缺失</span></td>
+      <td>Grafana 断线 / <code>No data</code></td>
+      <td>查 exporter <code>:9101/metrics</code></td>
+    </tr>
+  </table>
+</div>
+
+<p class="sub" style="margin-top:20px">生成于 SPEC 评审前 · 仅作评审输入，非线上页面。</p>
+</body>
+</html>

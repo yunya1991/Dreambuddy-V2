@@ -4,6 +4,8 @@
   - 快讯：`/apiv1/content/lives?channel=global-channel`（含 content_text）
   - 深度：`/apiv1/content/articles?channel=global` 列表 + `/articles/{id}?extract=1` 详情正文
 
+host 由 `WSCN_API_BASE` 注入，默认 `api-one-wscn.awtmt.com`（旧 `api-one.wallstcn.com` 已 NXDOMAIN）。
+
 深度文章是本 SPEC 中最有价值的源（§8.2：F3 主导主张质量最高），因此正文必须入库：
   - 列表项先产出事件（title / display_time / uri）
   - 详情正文写入 bodies.jsonl（point-in-time 快照），事件只存 `body_ref`
@@ -16,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from datetime import datetime, timedelta
 
 from data_center.collectors.tradefin._classify import classify
@@ -34,9 +37,12 @@ from data_center.events.body_store import body_ref, make_body_id
 logger = logging.getLogger(__name__)
 
 SOURCE = "wallstreetcn"
-LIVES_URL = "https://api-one.wallstcn.com/apiv1/content/lives"
-ARTICLES_URL = "https://api-one.wallstcn.com/apiv1/content/articles"
-DETAIL_URL = "https://api-one.wallstcn.com/apiv1/content/articles/{id}"
+# 2026-12-30：`api-one.wallstcn.com` 已 NXDOMAIN（域名废弃），采集 2026-11-24 起 100% 失败。
+# 现行 host 为 `api-one-wscn.awtmt.com`（2026-12-30 云端实测 列表/快讯/详情正文均 200）。
+API_BASE = os.getenv("WSCN_API_BASE", "https://api-one-wscn.awtmt.com/apiv1/content").rstrip("/")
+LIVES_URL = f"{API_BASE}/lives"
+ARTICLES_URL = f"{API_BASE}/articles"
+DETAIL_URL = f"{API_BASE}/articles/{{id}}"
 HEADERS = {
     "User-Agent": "dreambuddy-research admin@dreambuddy.local",
     "Referer": "https://wallstreetcn.com/",
@@ -229,7 +235,7 @@ def fetch(
     days: int = 3,
     now: datetime | None = None,
     live_limit: int = 50,
-    article_limit: int = 10,
+    article_limit: int = 30,
     known_body_ids: set[str] | None = None,
 ) -> CollectResult:
     now = now or now_utc()
