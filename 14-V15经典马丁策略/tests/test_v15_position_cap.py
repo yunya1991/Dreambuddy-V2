@@ -235,7 +235,8 @@ class TestT9TraderGuards:
 
         logs, placed = [], []
         state = {"positions": {}, "total_trades": 0}
-        decision = {"confidence": 70, "action": "OPEN_BULL"}
+        # tier=1（结构信号）配合 conf=70 满足 2026-12-30 起的 tier 分级入场门槛（60）
+        decision = {"confidence": 70, "action": "OPEN_BULL", "tier": 1}
         if decision_extra:
             decision.update(decision_extra)
         client = type("C", (), {})()

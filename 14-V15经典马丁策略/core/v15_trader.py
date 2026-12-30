@@ -1022,6 +1022,17 @@ V15_COOLDOWN_HOURS = get_config_int("V15_COOLDOWN_HOURS", 48)
 V15_FEISHU_ALERT_ENABLED = get_config_bool("V15_FEISHU_ALERT_ENABLED", True)
 V15_SYSTEM_NAME = "V15马丁实盘"
 
+# ── 入场闸门参数（2026-12-30 用户确认："不要随便都能入"）──
+# tier 分级门槛：Tier1-4 是 Fib 黄金区/浅区 + 布林的结构信号（多重确认），维持 60；
+# 其余单指标层（Tier5-16）以及 tier=None 的震荡区均值回归，要求 72。
+V15_MIN_CONF_STRUCTURE = get_config_int("V15_MIN_CONF_STRUCTURE", 60)
+V15_MIN_CONF_SINGLE = get_config_int("V15_MIN_CONF_SINGLE", 72)
+# 同一根 4H K 线只允许开一次（信号新鲜度），平仓后 N 小时内禁止重开同币
+V15_REENTRY_COOLDOWN_HOURS = float(get_config_float("V15_REENTRY_COOLDOWN_HOURS", 4.0))
+# 急跌过滤：近 1 根 4H 跌幅 > N×ATR 或 24h 跌幅 > X% 时不开新仓（不接飞刀）
+V15_DROP_FILTER_ATR_MULT = float(get_config_float("V15_DROP_FILTER_ATR_MULT", 1.5))
+V15_DROP_FILTER_24H_PCT = float(get_config_float("V15_DROP_FILTER_24H_PCT", 8.0))
+
 
 # ── 飞书告警接入（复用 15-监控告警系统 模块）──
 def _init_feishu_alert():
@@ -2676,6 +2687,75 @@ def _open_fill_summary(
     )
 
 
+# ── 入场闸门辅助（2026-12-30）────────────────────────────────────────────
+# 结构信号层：Fib 黄金区/浅区 + 布林等「多重确认」的 Tier1-4，允许 60 的较低门槛；
+# 单指标层 Tier5-16 与 tier=None（震荡区均值回归）一律要求 72。
+_STRUCTURE_TIERS = frozenset({1, 2, 3, 4})
+
+
+def _entry_conf_threshold(decision) -> int:
+    """按信号层级返回最低置信度门槛。"""
+    tier = decision.get("tier") if isinstance(decision, dict) else None
+    try:
+        tier = int(tier) if tier is not None else None
+    except (TypeError, ValueError):
+        tier = None
+    return V15_MIN_CONF_STRUCTURE if tier in _STRUCTURE_TIERS else V15_MIN_CONF_SINGLE
+
+
+def _entry_gate(state, coin, decision):
+    """统一入场闸门：置信度分级门槛 → 信号新鲜度 → 重入冷却 → 急跌过滤。
+
+    Returns:
+        (allowed: bool, reason: str)
+    """
+    conf = decision.get("confidence", 0) or 0
+    need = _entry_conf_threshold(decision)
+    if conf < need:
+        return False, f"置信度不足(conf={conf}<{need}, tier={decision.get('tier')})"
+
+    # ① 信号新鲜度：同一根 4H K 线只开一次，避免每小时轮询在同一根未走完的K上重复入场
+    bar_ts = decision.get("bar_ts")
+    mark = (state.get("entry_marks") or {}).get(coin) or {}
+    if bar_ts and mark.get("bar_ts") == bar_ts:
+        return False, f"同一4H K线已开过仓(bar_ts={bar_ts})，等下一根"
+
+    # ② 重入冷却：平仓后 N 小时内不再开同币，避免来回交手续费
+    exit_ts = (state.get("exit_marks") or {}).get(coin)
+    if exit_ts:
+        since_hours = (time.time() - float(exit_ts)) / 3600.0
+        if since_hours < V15_REENTRY_COOLDOWN_HOURS:
+            return False, f"平仓冷却中({since_hours:.2f}h<{V15_REENTRY_COOLDOWN_HOURS:g}h)"
+
+    # ③ 急跌过滤：不接飞刀（单根跌幅超 N×ATR，或 24h 跌幅超阈值）
+    chg_1bar = decision.get("chg_1bar")
+    atr_pct = decision.get("atr_pct")
+    if chg_1bar is not None and atr_pct and chg_1bar <= -V15_DROP_FILTER_ATR_MULT * atr_pct:
+        return False, (
+            f"急跌过滤(单根{chg_1bar:.2f}% ≤ -{V15_DROP_FILTER_ATR_MULT:g}×ATR{atr_pct:.2f}%)"
+        )
+    chg_24h = decision.get("chg_24h")
+    if chg_24h is not None and chg_24h <= -V15_DROP_FILTER_24H_PCT:
+        return False, f"急跌过滤(24h {chg_24h:.2f}% ≤ -{V15_DROP_FILTER_24H_PCT:g}%)"
+
+    return True, "ok"
+
+
+def _mark_entry(state, coin, decision):
+    """记录开仓所在的 K 线时间戳（同K防重复开仓），并清除该币的平仓冷却标记。"""
+    bar_ts = decision.get("bar_ts") if isinstance(decision, dict) else None
+    if bar_ts:
+        state.setdefault("entry_marks", {})[coin] = {"bar_ts": bar_ts, "ts": int(time.time())}
+    marks = state.get("exit_marks")
+    if marks:
+        marks.pop(coin, None)
+
+
+def _mark_exit(state, coin):
+    """记录平仓时刻，供重入冷却判定。"""
+    state.setdefault("exit_marks", {})[coin] = int(time.time())
+
+
 def execute_open_position(client, coin, decision, state):
     """执行开仓 - 支持多空方向"""
     inst_id = to_swap(coin)
@@ -2686,8 +2766,9 @@ def execute_open_position(client, coin, decision, state):
     is_short = action == "OPEN_BEAR"
     direction = "SHORT" if is_short else "LONG"
 
-    if conf < 60:
-        _log(f"[{coin}] 置信度不足({conf}<60), 跳过")
+    _allowed_entry, _entry_reason = _entry_gate(state, coin, decision)
+    if not _allowed_entry:
+        _log(f"[{coin}] 入场闸门拒绝: {_entry_reason}")
         return False
 
     # ── Phase D: G-D1 跳过开仓闸门（铁律：默认关闭时整段跳过） ──
@@ -2987,7 +3068,10 @@ def execute_open_position(client, coin, decision, state):
             _log(f"[{coin}] {' '.join(log_parts)}")
 
         base_margin = alloc["base_usd"]
-        vol_mult = decision.get("vol_mult", 1.0) * risk_mult
+        # size_mult：信号引擎给出的仓位倍数（弱 Tier 0.5~0.8）。历史上该字段只写进
+        # reasons 文本、从未接入下单；2026-12-30 起真正乘进保证金。
+        size_mult = float(decision.get("size_mult", 1.0) or 1.0)
+        vol_mult = decision.get("vol_mult", 1.0) * risk_mult * size_mult
         # ── Phase 4: 波浪+fib 时机评分软调控（与回测 v15_backtest.py L1877-L1884 完全同构）──
         # 优先用上层已计算的 timing_mult（=score^V15_TIMING_SIZE_POWER），缺失时回退自算
         timing_score = float(dir_ctx.get("timing_score", 1.0) or 1.0)
@@ -3060,6 +3144,7 @@ def execute_open_position(client, coin, decision, state):
         _log(
             f"[{coin}] 开仓 {direction} sz={sz}张 price={price} 保证金=${actual_margin:.2f} 名义=${actual_notional:.2f} "
             f"TP={tp_pct*100:.2f}% SL={sl_type}@{sl_display} conf={conf}% "
+            f"tier={decision.get('tier')} size={size_mult:g}x "
             f"资金分配: 趋势={adj.get('strength_mult', 1.0):.2f}x 置信={adj.get('conf_mult', 1.0):.2f}x "
             f"波动={adj.get('vol_adjust', 1.0):.2f}x 综合={adj.get('combined_mult', 1.0):.2f}x "
             f"EMA={adj.get('elder_ray_direction', 'N/A')} "
@@ -3152,6 +3237,7 @@ def execute_open_position(client, coin, decision, state):
                     "use_btc_windvane": dir_ctx.get("use_btc_windvane", False),
                 }
                 state["total_trades"] += 1
+                _mark_entry(state, coin, decision)
                 _sync_tp_sl_orders(
                     client,
                     coin,
@@ -4429,6 +4515,7 @@ def check_take_profit(client, coin, pos, state):
                                     )
                                 except Exception:
                                     pass
+                                _mark_exit(state, coin)
                                 del state["positions"][coin]
                                 return True
                             else:
@@ -4471,6 +4558,7 @@ def check_take_profit(client, coin, pos, state):
                         _save_trade_to_history(coin, pos, current_price, "tp", profit_pct)
                     except Exception:
                         pass
+                    _mark_exit(state, coin)
                     del state["positions"][coin]
                     return True
                 else:
@@ -4532,6 +4620,7 @@ def check_take_profit(client, coin, pos, state):
                     except Exception:
                         pass
                     if coin in state["positions"]:
+                        _mark_exit(state, coin)
                         del state["positions"][coin]
                     return True
                 else:
@@ -4548,6 +4637,7 @@ def check_take_profit(client, coin, pos, state):
                         except Exception:
                             pass
                         if coin in state["positions"]:
+                            _mark_exit(state, coin)
                             del state["positions"][coin]
                         return True
             return False
@@ -4902,6 +4992,7 @@ def _execute_close_position(client, coin, pos, state, reason="", exit_price=None
                         exit_price=final_exit_price,
                         exit_reason=reason,
                     )
+                    _mark_exit(state, coin)
                     del state["positions"][coin]
                 return True
             else:
@@ -5123,6 +5214,7 @@ def reconcile_positions_with_exchange(client, state, tag="trader"):
         except Exception:
             pass
         if coin in state["positions"]:
+            _mark_exit(state, coin)
             del state["positions"][coin]
 
     # 2. 交易所中有但 state 中没有 → 外部开仓（策略不负责，仅记录）
@@ -5494,7 +5586,8 @@ def run_poll_cycle():
                 conf = decision.get("confidence", 0)
 
                 # 支持多空开仓信号：OPEN_BULL（做多）和 OPEN_BEAR（做空）
-                if action in ("OPEN_BULL", "OPEN_BEAR") and conf >= 60:
+                # 门槛按 tier 分级（结构信号 60 / 单指标 72），完整闸门在 execute_open_position
+                if action in ("OPEN_BULL", "OPEN_BEAR") and conf >= _entry_conf_threshold(decision):
                     _log(f"[{coin}] 信号触发: {action} conf={conf}%")
 
                     # 门禁0: 形态切换冷却期禁止开新仓（Phase A+）

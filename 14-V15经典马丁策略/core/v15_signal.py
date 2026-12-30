@@ -705,6 +705,19 @@ def v15_decision(
     golden_cross = calc_golden_cross(prices, fast_period=50, slow_period=200)
     ema_align = calc_ema_align(prices, periods=[20, 50, 200])
 
+    # ── 入场闸门用行情特征（v15_trader._entry_gate 消费）──
+    # bar_ts：最后一根 K 线时间戳（毫秒），用于「同一根 4H 只开一次」的新鲜度判定
+    # atr_pct / chg_1bar / chg_24h：均为百分比数值（2.5 表示 2.5%），用于急跌过滤
+    atr14 = calc_atr(highs, lows, prices, period=14)
+    last_bar_ts = daily_candles[-1].get("ts")
+    chg_1bar = (
+        (prices[-1] - prices[-2]) / prices[-2] * 100 if len(prices) >= 2 and prices[-2] > 0 else 0.0
+    )
+    chg_24h = (
+        (prices[-1] - prices[-7]) / prices[-7] * 100 if len(prices) >= 7 and prices[-7] > 0 else 0.0
+    )
+    atr_pct = (atr14 / current_price * 100) if atr14 and current_price > 0 else 0.0
+
     reasons = []
     action = "WAIT"
     confidence = 30
@@ -1311,6 +1324,13 @@ def v15_decision(
         "reasons": reasons,
         "mode": "v15",
         "vol_mult": vol_mult,
+        # size_mult 此前只写进 reasons 文本、从未被下单链路消费；2026-12-30 起由
+        # v15_trader.execute_open_position 真正乘进保证金。
+        "size_mult": size_mult,
+        "bar_ts": last_bar_ts,
+        "atr_pct": round(atr_pct, 3),
+        "chg_1bar": round(chg_1bar, 3),
+        "chg_24h": round(chg_24h, 3),
         "position": position,
         "fib_zone": fib_zone,
         "trend_signal": trend_signal,
