@@ -28,6 +28,14 @@ EQUITY_ALIGNMENT = "continuous_24h"
 
 TLT_IN_G1 = True
 
+# ── 开仓禁用类别（用户 2026-12-30 硬约束）──────────────────────────
+# 能源类（CL WTI / BZ Brent / NG 天然气 / USO 原油ETF）受地缘局势驱动，
+# 波动不可控，23 自进化与 40→50 主神经网络一律禁止开新仓；平仓/减仓不受限。
+# 该类仍保留在 ASSET_CLASSES / G1 矩阵中用于宏观与传导分析，只是退出开仓场。
+# 可执行副本见 22/config/live_symbols.json 的 forbidden_open_classes（有对齐测试）。
+OPEN_FORBIDDEN_CLASSES: frozenset[str] = frozenset({"energy"})
+OPEN_FORBIDDEN_REASON = "地缘局势影响过大、不易把控（用户 2026-12-30 硬约束）：能源类禁止开新仓"
+
 # ── G0 全球宏观层（不可交易，仅门控）──────────────────────────────
 G0_MACRO: dict[str, dict] = {
     "growth_inflation_clock": {
@@ -188,6 +196,9 @@ ASSET_CLASSES: dict[str, dict] = {
             "OXY",
             "GE",
             "DELL",
+            # 2026-12-30 扩容：+2 网络安全（AI 攻击催生安全类新需求，OKX 代币化股票永续）
+            "PANW",
+            "NET",
         ],
     },
     "cn_equity": {
@@ -301,6 +312,15 @@ def normalize_symbol(symbol: str) -> str:
 def class_of(symbol: str) -> str | None:
     """标的所属大类；未知标的返回 None。"""
     return SYMBOL_CLASS.get(normalize_symbol(symbol))
+
+
+def is_open_forbidden(symbol: str) -> bool:
+    """该标的是否禁止开新仓（按 OPEN_FORBIDDEN_CLASSES 判定）。
+
+    未知标的返回 False（由执行层白名单等其他闸门兜底），
+    平仓/减仓不受此函数约束。
+    """
+    return class_of(symbol) in OPEN_FORBIDDEN_CLASSES
 
 
 def session_of(symbol: str, class_id: str | None = None) -> str | None:

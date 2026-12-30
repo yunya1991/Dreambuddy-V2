@@ -225,7 +225,9 @@
         "CVX",
         "OXY",
         "GE",
-        "DELL"
+        "DELL",
+        "PANW",
+        "NET"
       ],
       "session": "continuous_24h"
     }
@@ -262,7 +264,7 @@
       "session": "continuous_24h"
     }
   },
-  "generated_at": "2026-12-21T17:51:51+08:00",
+  "generated_at": "2026-12-30T17:31:47+08:00",
   "member_counts": {
     "apac_index": 6,
     "cn_equity": 16,
@@ -274,11 +276,11 @@
     "rates_credit": 1,
     "us_etf": 14,
     "us_index": 2,
-    "us_stock": 28
+    "us_stock": 30
   },
   "schema": "asset_universe.v1",
   "source": "40-周期神经网络系统/asset_classes.py",
-  "source_sha256": "053a65e26e287c3ed85e215f5deb1ae82685612758a551edc710c39da69d4ca0",
+  "source_sha256": "d070dea95abf3134c62422c8ea66bb7e8cb14f65d745fde93733cced13976d08",
   "validation_universe": [
     "BTC",
     "ETH",
