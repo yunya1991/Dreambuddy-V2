@@ -144,6 +144,59 @@ def test_ripple_source_and_tier_metrics(tmp_path: Path) -> None:
     assert 'dreambuddy_ripple_tier_1h{tier="none"} 1' in text
 
 
+def test_ripple_source_symbol_ratio_dedup(tmp_path: Path) -> None:
+    """按 symbol 去重口径：同一标的 1h 内多轮评估重复命中只计 1 次。
+
+    背景（2026-12-30 RippleSourceRatioHigh 复盘）：旧口径以 N9 评估行为分母，
+    单标的持续放量（CVX 约 5 行/h）即可独自顶穿 10%，与「普遍解锁」语义不符。
+    """
+    runtime = tmp_path / "23-四层闭环自进化交易架构/runtime"
+    runtime.mkdir(parents=True)
+    ts = _now_iso()
+    rows = [
+        # CVX 三轮评估全部命中 → 去重后只算 1 个 source symbol
+        {"ts": ts, "stage": "N9", "symbol": "CVX-USDT-SWAP", "data": {"ripple_is_source": True}},
+        {"ts": ts, "stage": "N9", "symbol": "CVX-USDT-SWAP", "data": {"ripple_is_source": True}},
+        {"ts": ts, "stage": "N9", "symbol": "CVX-USDT-SWAP", "data": {"ripple_is_source": True}},
+        {"ts": ts, "stage": "N9", "symbol": "ETH-USDT-SWAP", "data": {"ripple_is_source": False}},
+        {"ts": ts, "stage": "N9", "symbol": "ETH-USDT-SWAP", "data": {"ripple_is_source": False}},
+        {"ts": ts, "stage": "N9", "symbol": "SOL-USDT-SWAP", "data": {"ripple_is_source": False}},
+    ]
+    (runtime / "chain_events-20261230.jsonl").write_text(
+        "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8"
+    )
+
+    collector = Collector(tmp_path, BASE / "config/monitoring.yaml", BASE / "config/domains.yaml")
+    text = "\n".join(collector.signal_calibration_metrics())
+
+    # 旧口径保留（仅用于回滚）：3/6 = 0.5
+    assert "dreambuddy_ripple_events_1h 6" in text
+    assert "dreambuddy_ripple_source_1h 3" in text
+    assert "dreambuddy_ripple_source_ratio_1h 0.5" in text
+    # 新去重口径：3 个评估标的 / 1 个 source 标的
+    assert "dreambuddy_ripple_symbols_1h 3" in text
+    assert "dreambuddy_ripple_source_symbols_1h 1" in text
+    assert "dreambuddy_ripple_source_symbol_ratio_1h 0.3333" in text
+
+
+def test_ripple_source_ratio_alert_uses_dedup_metric() -> None:
+    """规则必须换成去重口径，并保留「≥2 个 source 标的」的广度守卫（单币放量不告警）。"""
+    import yaml
+
+    path = BASE / "deploy/prometheus/rules/dreambuddy-monitoring.yml"
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    alerts: dict[str, str] = {}
+    for group in doc.get("groups", []):
+        for rule in group.get("rules", []):
+            if "alert" in rule:
+                alerts[rule["alert"]] = str(rule.get("expr") or "")
+
+    expr = alerts["RippleSourceRatioHigh"]
+    assert "dreambuddy_ripple_source_symbol_ratio_1h > 0.10" in expr
+    assert "dreambuddy_ripple_source_symbols_1h >= 2" in expr
+    assert "dreambuddy_ripple_symbols_1h >=" in expr
+
+
 def test_reflexivity_observability_metrics(tmp_path: Path) -> None:
     """N2 反射性分项 → r_reflexivity / distinct_24h / sentiment / spread / liq_term 指标。"""
     runtime = tmp_path / "23-四层闭环自进化交易架构/runtime"

@@ -1,6 +1,6 @@
 # 变更记录 — 15-监控告警系统
 
-> **版本**: v2.39 | **更新日期**: 2026-12-06
+> **版本**: v2.41 | **更新日期**: 2026-12-30
 
 ---
 
@@ -8,6 +8,7 @@
 
 | 版本 | 日期 | 变更内容 | 影响范围 |
 |------|------|----------|----------|
+| v2.41 | 2026-12-30 | `RippleSourceRatioHigh` 失真收口（12-30 00:16 告警复盘）：旧 `ripple_source_ratio_1h` 以 N9「评估行」为分母，同一标的每 ~14min 重复评估各计 1 次（实测 CVX 5 行/h 全命中），单币持续放量即可稳定顶穿 10%，与「普遍解锁」语义不符；24h 实测 844 行/71 命中（8.4%），命中集中在 Quantum 档 XPT/XPD/HYPE/CVX，Classical 档全 0，`dir_mismatch=0`、tier standard 33% 均正常 → 判定为真实放量 + 口径放大，非参数错配。① 导出器新增去重口径 `ripple_symbols_1h` / `ripple_source_symbols_1h` / `ripple_source_symbol_ratio_1h`（按 symbol 聚合，旧三个行口径指标保留仅供回滚）；② `RippleSourceRatioHigh` 表达式改用去重占比并加广度守卫（`source_symbols>=2`、`symbols>=5`），单币放量不再告警；③ 新增 2 项单测（去重口径 + 规则接线）；TD §13.9.4 同步 | 代码+规则+测试+文档 |
 | v2.39 | 2026-12-06 | 幽灵仓监控补盲：现有 `ledger_ghost_*` 取自 `cooldowns`（仅平仓成功落库时写），无法发现「`reconcile` 计 `closed` 但 `record_fill` 被 `exchange_fill_id` 去重吞掉、仓量不减」的静默故障（50→22 实盘 HYPE/CRCL 复盘，修复 commit `2f7e84e695`）。新增状态式指标 `ledger_ghost_pending`（`verified_at` 超 `close_after_seconds` 且 `qty>0`）与 `ledger_ghost_pending_max_age_seconds`，跨重启有效；新增 P2 告警 `GhostPositionStuck`（>0 for 10m）；`monitoring.yaml` 增加 `execution.ghost_pending_alert_minutes`；TD §13.3/§13.8.3/§13.8.5 同步；新增 2 项单测 | 代码+配置+规则+测试+文档 |
 | v2.38 | 2026-12-02 | 主神经网络新链路核心监控补齐：① `monitoring.yaml` 新增 `strategic_extension_signals`(26h/P2) 与 `macro_constraint`(26h/P1) 产物；② 导出器新增 `main_nn_strategic_per_token_*`（存在/标的数/发布率/default_ratio）、`main_nn_bus_source_signal_count{source}`（43/BCRM2.0/BDSM/40）、`main_nn_macro_constraint_*`、`main_nn_decision_43_coverage_ratio`/`collision_count`/`source_weight`；③ 新增 6 条告警（逐币缺失/发布率低/default_ratio 超限/分源断流/43 决策覆盖低/43 权重塌缩）；④ TD §14 节点表、指标表、锚定索引同步；新增 1 项单测 | 代码+配置+规则+测试+文档 |
 | v2.37 | 2026-11-30 | 新增 29 事件门禁监控：`monitoring.yaml` 增加 `event_veto_state`(300s/P1 心跳缺失)、`event_gate_audit`(1h/P2)、`event_gate_closes`(24h/P2) 三项产物；29 `run.py gate` live 模式接线激活通知（P2），22 平仓执行器接线成交/失败通知（P2/P1） | 配置+代码+文档 |

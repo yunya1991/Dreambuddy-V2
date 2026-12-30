@@ -1421,7 +1421,8 @@ SL/TP 补挂新鲜度不进 watchdog（无持仓时本就不写审计），由 P
 | `ri_neutral_1h` | ri 恰为 0.5 的 N9 条数 | — | 与 `ess_direction_empty_1h`、`reflection_eligible_1h` 联合判读 |
 | `ess_direction_empty_1h` | ESS 方向为空的 N9 条数 | `EssDirectionEmpty`(P2, 1h) | ESS top 组合是否又变成纯离场组合 |
 | `ripple_vol_threshold{symbol}` | 自适应放量门槛 | `RippleVolThresholdOutOfRange`(P3, 30m) | 越界 → 检查 20 日波动率窗口与 K 线缺失 |
-| `ripple_events_1h` / `ripple_source_1h` / `ripple_source_ratio_1h` | 近 1h N9 ripple 样本数 / 成为 source 数 / 占比（P1-A Q=1.2 后设计预期 ≈5%） | `RippleSourceRatioHigh`(P2, 1h)、`RippleSourceSilent`(P2, 48h) | 占比 >10% → 门槛过松或数据异常；48h 有样本但 source=0 → 解锁失效（P1-B 复发） |
+| `ripple_events_1h` / `ripple_source_1h` / `ripple_source_ratio_1h` | 近 1h N9 ripple 评估行数 / 成为 source 行数 / 行占比（**仅保留供回滚**） | — | 行口径会把同一标的每 ~14min 的重复评估各计 1 次，单币持续放量即可顶穿 10%，不代表普遍解锁 |
+| `ripple_symbols_1h` / `ripple_source_symbols_1h` / `ripple_source_symbol_ratio_1h` | 近 1h 有 N9 评估的标的数 / 其中出现过 source 的标的数 / 去重占比（v2.41 起为主告警口径） | `RippleSourceRatioHigh`(P2, 1h)、`RippleSourceSilent`(P2, 48h) | 去重占比 >10% 且 source 标的 ≥2、样本标的 ≥5 → 门槛过松或数据异常；48h 有样本但 source=0 → 解锁失效（P1-B 复发） |
 | `ripple_tier_1h{tier}` | 近 1h N9 档位分布（none/probe/standard/trend） | `RippleTierElevatedHigh`(P2, 1h) | 基线 standard+trend≈38%（2026-12-07 快照 347/919），>60% → 实盘仓位档位异常上移 |
 | `ripple_dir_mismatch_1h` | soft 模式下 `dir_mismatch_penalty=True` 的 N9 条数 | `RippleDirMismatchUnexpected`(P2, 30m) | strict 模式应恒 0；>0 → soft 模式被意外启用或配置漂移 |
 | `reflection_ri_max`、`reflection_eligible_1h` | reflection 最大 ri / 有效样本数 | `ReflectionSampleStarved`(P3, 24h) | 恒 0.5/0 → 查 22 `position_ledger.db` 平仓 `realized_pnl` 是否回写（2026-11-18 已修：`source='22-reconciled'` 的对账平仓不再计入索引，缺失 PnL 标 `pnl_valid=False`） |
