@@ -159,16 +159,24 @@ V15_MAX_TOTAL_NOTIONAL_USD = _safe_cfg_float("V15_MAX_TOTAL_NOTIONAL_USD", 0.0)
 V15_DEDUCT_V15_USED = _safe_cfg_bool("V15_DEDUCT_V15_USED", True)
 V15_DYNAMIC_MIN_MARGIN = _safe_cfg_bool("V15_DYNAMIC_MIN_MARGIN", True)
 V15_MIN_MARGIN_FLOOR = _safe_cfg_float("V15_MIN_MARGIN_FLOOR", 5.0)
-# 保证金目标模式（默认 0=关闭，行为与旧口径字节等价）：>0 时按「权益×PCT − 真实已用保证金」
-# 反推名义预算池，使 5 仓（含加仓网格挂单）保证金占用逼近目标，不留可用资金。
+# 保证金目标模式（默认 0=关闭，行为与旧口径字节等价）：>0 时进入 margin_envelope_v2，
+# 直接按「权益×PCT − 账户真实已用保证金（含外部仓/挂单冻结）」分配保证金 envelope。
 V15_MARGIN_TARGET_PCT = _safe_cfg_float("V15_MARGIN_TARGET_PCT", 0.0)
-# 网格放大系数：实测「总占用保证金 ≈ 基准名义 × 该系数 / 杠杆」，用于把保证金目标换算回名义预算
+# 已废弃：v2 envelope 直接按分层保证金预算分配，不再用经验网格系数反推名义池。
+# 保留配置解析仅为兼容旧 env / 部署文件。
 V15_GRID_NOTIONAL_FACTOR = _safe_cfg_float("V15_GRID_NOTIONAL_FACTOR", 2.4)
+# 可用保证金缓冲：规划满档网格时预留手续费/价格与合约张数取整误差。
+V15_AVAIL_CASH_BUFFER = _safe_cfg_float("V15_AVAIL_CASH_BUFFER", 1.10)
 # 单币预算弹性区间（相对均分份额 base_per_coin=16%）：10%~20% → 0.625~1.25
 V15_COIN_BUDGET_MIN_RATIO = _safe_cfg_float("V15_COIN_BUDGET_MIN_RATIO", 0.625)
 V15_COIN_BUDGET_MAX_RATIO = _safe_cfg_float("V15_COIN_BUDGET_MAX_RATIO", 1.25)
 # 单币「首单 + 全部加仓」合计保证金占权益的硬上限（用户口径：常规16%，最大20%）
 V15_COIN_MARGIN_CAP_PCT = _safe_cfg_float("V15_COIN_MARGIN_CAP_PCT", 0.20)
+
+# v2：per_coin_budget 直接表示「首单 + 全部启用加仓网格」的保证金 envelope。
+MARGIN_ENVELOPE_SCHEMA = "margin_envelope_v2"
+# v1：旧仓位仍使用 base/addon 比例预算 × 信号 vol_mult/size_mult 的历史口径。
+LEGACY_BUDGET_SCHEMA = "ratio_scaled_v1"
 
 
 # 币种池：公共代币池(token_registry.json) > V15_COINS env(override) > 硬编码默认
@@ -225,7 +233,11 @@ def get_account_balance():
         total_eq = float(bal.get("total_eq", TOTAL_BUDGET))
         assets = bal.get("assets", {})
         usdt = assets.get("USDT", {})
-        avail_balance = float(usdt.get("avail", total_eq))
+        # 优先账户级 availEq（全币种保证金口径）；旧 client/异常结构再回退 USDT availBal。
+        # 禁止在 USDT 明细缺失时把 total_eq 当成可用保证金——那会在可用为 0 时严重高估。
+        avail_balance = float(
+            bal.get("avail_eq") if bal.get("avail_eq") is not None else usdt.get("avail", 0.0)
+        )
         frozen = float(usdt.get("frozen", 0))
         used_margin = frozen
 
@@ -360,6 +372,106 @@ def calculate_single_position_cost(budget=None):
                 "label": "黑天鹅第四档（最深）",
             },
         ],
+    }
+
+
+def _active_grid_weights(eff_base_pct: float) -> tuple[list[float], list[float]]:
+    """返回启用层的原始比例与归一化权重（底仓 + 前 MAX_ADDONS 档）。"""
+    raw = [
+        float(eff_base_pct),
+        ADDON1_PCT,
+        ADDON2_PCT,
+        ADDON3_PCT,
+        ADDON4_PCT,
+    ][: max(1, min(5, MAX_ADDONS_PER_POSITION + 1))]
+    total = sum(raw)
+    if total <= 0:
+        weights = [1.0] + [0.0] * (len(raw) - 1)
+    else:
+        weights = [x / total for x in raw]
+    return raw, weights
+
+
+def _compute_margin_envelope(
+    *,
+    cap: dict,
+    pool_info: dict,
+    remaining_slots: int,
+    combined_mult: float,
+    budget_multiplier: float,
+    eff_base_pct: float,
+    effective_min_margin: float,
+) -> dict:
+    """v2：计算单币「首单 + 全部启用网格」真实保证金 envelope 与分层金额。"""
+    equity = max(0.0, float(cap.get("total_eq") or 0.0))
+    avail_cash = max(0.0, float(cap.get("avail_balance") or 0.0))
+    target_pct = max(0.0, float(V15_MARGIN_TARGET_PCT or 0.0))
+    n_slots_total = max(1, int(MAX_CONCURRENT_POSITIONS))
+
+    standard = equity * target_pct / n_slots_total
+    floor_envelope = standard * float(V15_COIN_BUDGET_MIN_RATIO)
+    equity_cap = equity * float(V15_COIN_MARGIN_CAP_PCT)
+    band_ceiling = min(standard * float(V15_COIN_BUDGET_MAX_RATIO), equity_cap)
+
+    strength_scale = max(0.0, float(combined_mult)) * max(0.0, float(budget_multiplier))
+    desired = standard * strength_scale
+    desired = max(floor_envelope, min(desired, band_ceiling)) if band_ceiling > 0 else desired
+
+    # pool_info 在 target 模式下单位已是保证金 USDT（账户级 target - frozen）。
+    target_room = max(0.0, float(pool_info.get("budget_pool_gross") or 0.0))
+    cash_buffer = max(1.0, float(V15_AVAIL_CASH_BUFFER or 1.10))
+
+    # target_room / cash 是账户级硬约束；不在此处按剩余槽数做平均除法——
+    # 那会让强度高的币也无法超过标准 16%。同一轮连续开仓时，下单+网格冻结会
+    # 实时改变 frozenBal/availEq，下一笔分配重新读取账户，自然顺序占用额度。
+    cash_room = avail_cash / cash_buffer
+    funding_cap = max(0.0, min(target_room, cash_room))
+    # 10% 下限是策略口径：若账户级剩余空间连最低 envelope 都不够，就不开「缩水仓」。
+    room_below_floor = funding_cap + 1e-9 < floor_envelope
+    envelope = min(desired, funding_cap) if not room_below_floor else 0.0
+
+    _, weights = _active_grid_weights(eff_base_pct)
+    amounts = [envelope * w for w in weights]
+    while len(amounts) < 5:
+        amounts.append(0.0)
+    base_usd, a1, a2, a3, a4 = amounts[:5]
+
+    min_base_margin = max(0.0, float(effective_min_margin or 0.0))
+    allowed = envelope > 0 and base_usd + 1e-9 >= min_base_margin
+    if room_below_floor:
+        reason = (
+            f"账户级剩余保证金额度 ${funding_cap:.2f} 低于单币下限 "
+            f"${floor_envelope:.2f}（10%权益；含外部仓占用/可用余额约束）"
+        )
+    elif envelope <= 0:
+        reason = "账户级保证金目标空间不足（target margin room=0，含外部仓占用）"
+    elif not allowed:
+        reason = (
+            f"目标空间/可用资金限制后底仓保证金 ${base_usd:.2f} "
+            f"< MIN ${min_base_margin:.2f}（envelope=${envelope:.2f}）"
+        )
+    else:
+        reason = "ok"
+
+    return {
+        "allowed": allowed,
+        "reason": reason,
+        "per_coin_budget": envelope,
+        "planned_margin_total": envelope,
+        "base_usd": base_usd,
+        "addon1_usd": a1,
+        "addon2_usd": a2,
+        "addon3_usd": a3,
+        "addon4_usd": a4,
+        "layer_weights": weights,
+        "standard_envelope": standard,
+        "desired_envelope": desired,
+        "floor_envelope": floor_envelope,
+        "ceiling_envelope": band_ceiling,
+        "target_room": target_room,
+        "cash_room": cash_room,
+        "funding_cap": funding_cap,
+        "cash_buffer": cash_buffer,
     }
 
 
@@ -543,6 +655,86 @@ def calculate_per_coin_allocation(
     #  a) 池口径 MAX_POSITION_PCT（保留旧闸）
     #  b) 权益口径硬上限：单币「首单 + 全部加仓」合计保证金 ≤ 权益 × V15_COIN_MARGIN_CAP_PCT
     _eff_base_pct = _get_effective_base_pct()
+
+    # ── v2 保证金 envelope：target 模式下直接分配真实保证金分层预算 ──
+    if float(V15_MARGIN_TARGET_PCT or 0.0) > 0:
+        env = _compute_margin_envelope(
+            cap=cap,
+            pool_info=pool_info,
+            remaining_slots=remaining_slots,
+            combined_mult=combined_mult,
+            budget_multiplier=_budget_mult,
+            eff_base_pct=_eff_base_pct,
+            effective_min_margin=_EFF_MIN,
+        )
+        _envelope = env["per_coin_budget"]
+        _base = env["base_usd"]
+        _a1 = env["addon1_usd"]
+        _a2 = env["addon2_usd"]
+        _a3 = env["addon3_usd"]
+        _a4 = env["addon4_usd"]
+        return {
+            "allowed": env["allowed"],
+            "reason": env["reason"],
+            "symbol": symbol,
+            "budget_schema": MARGIN_ENVELOPE_SCHEMA,
+            "planned_margin_total": round(env["planned_margin_total"], 2),
+            "capital_mode": cap["mode"],
+            "budget_source": cap["budget_source"],
+            "fallback_used": cap["fallback_used"],
+            "degraded": [],
+            "max_position_usd": V15_MAX_POSITION_USD or None,
+            "max_total_notional_usd": V15_MAX_TOTAL_NOTIONAL_USD or None,
+            "base_usd_before_cap": round(_base, 2),
+            "pool_size_usdt": pool_info["pool_size_usdt"],
+            "budget_unit": pool_info.get("budget_unit", "margin"),
+            "target_margin": pool_info.get("target_margin"),
+            "budget_pool_gross": pool_info["budget_pool_gross"],
+            "v15_used_deducted": pool_info["v15_used_deducted"],
+            "budget_pool_net": pool_info["budget_pool_net"],
+            "effective_min_margin": pool_info["effective_min_margin"],
+            "dynamic_min_applied": pool_info["dynamic_min_applied"],
+            "per_coin_budget": round(_envelope, 2),
+            "base_usd": round(_base, 2),
+            "addon1_usd": round(_a1, 2),
+            "addon2_usd": round(_a2, 2),
+            "addon3_usd": round(_a3, 2),
+            "addon4_usd": round(_a4, 2),
+            "total_usd": round(_base + _a1 + _a2 + _a3 + _a4, 2),
+            "drawdown_margin": 0.0,
+            "remaining_after": round(
+                min(env["target_room"], max(0.0, float(cap.get("avail_balance") or 0.0)))
+                - _envelope,
+                2,
+            ),
+            "layer_weights": [round(x, 6) for x in env["layer_weights"]],
+            "envelope_bounds": {
+                "standard": round(env["standard_envelope"], 2),
+                "desired": round(env["desired_envelope"], 2),
+                "floor": round(env["floor_envelope"], 2),
+                "ceiling": round(env["ceiling_envelope"], 2),
+                "target_room": round(env["target_room"], 2),
+                "cash_room": round(env["cash_room"], 2),
+                "funding_cap": round(env["funding_cap"], 2),
+                "cash_buffer": env["cash_buffer"],
+            },
+            "adjustments": {
+                "strength_mult": round(strength_mult, 3),
+                "conf_mult": round(conf_mult, 3),
+                "vol_adjust": round(vol_adjust, 3),
+                "combined_mult": round(combined_mult, 3),
+                "budget_multiplier": round(_budget_mult, 3),
+                "elder_ray_direction": elder_ray.get("direction") if elder_ray else "N/A",
+                "elder_ray_ema_trend": elder_ray.get("ema_trend") if elder_ray else "N/A",
+                "elder_ray_strength": elder_ray.get("strength") if elder_ray else 0,
+                "confidence": confidence,
+                "vol_ratio": round(vol_ratio, 3),
+            },
+            "current_positions": current_count,
+            "remaining_slots": remaining_slots,
+            "available_budget": round(available_budget, 2),
+        }
+
     _addon_pcts = [ADDON1_PCT, ADDON2_PCT, ADDON3_PCT, ADDON4_PCT][
         : max(0, min(4, MAX_ADDONS_PER_POSITION))
     ]
@@ -864,16 +1056,17 @@ def _resolve_v15_budget_pool(
 
     # §1 预算分子公式
     margin_target_pct = float(V15_MARGIN_TARGET_PCT or 0.0)
+    target_margin = None
     if margin_target_pct > 0:
-        # ── 保证金目标模式 ──
-        # 目标占用保证金 = 权益×PCT；剩余额度 = 目标 − 真实已用保证金（含持仓+挂单冻结，
-        # 由 cap.used_margin 提供）。真实已用已在此扣除，故不再做 §2 per_coin 扣减。
+        # ── 保证金目标模式（v2 envelope 口径）──
+        # 目标占用保证金 = 权益×PCT；剩余额度 = 目标 − 账户真实已用保证金
+        # （含 V15 持仓/网格冻结，也含 SOL 等外部仓，由 cap.used_margin 提供）。
+        # 该池单位就是保证金 USDT，不再乘杠杆/网格系数做名义换算；单币分层 envelope
+        # 在 calculate_per_coin_allocation 中直接分配。
         target_margin = total_eq * min(1.0, margin_target_pct)
         used_margin = float(cap.get("used_margin") or 0)
         remain_margin = max(0.0, target_margin - used_margin)
-        grid_factor = max(1.0, float(V15_GRID_NOTIONAL_FACTOR or 1.0))
-        # 名义预算池 = 剩余可分配保证金 × 杠杆 / 网格放大系数
-        budget_pool_gross = float(remain_margin * float(LEVERAGE) / grid_factor)
+        budget_pool_gross = float(remain_margin)
         budget_pool_net = budget_pool_gross
         deducted = 0.0
     else:
@@ -921,6 +1114,8 @@ def _resolve_v15_budget_pool(
 
     return {
         "pool_size_usdt": round(pool_size, 2),
+        "budget_unit": "margin" if target_margin is not None else "legacy_budget",
+        "target_margin": round(target_margin, 2) if target_margin is not None else None,
         "budget_pool_gross": round(budget_pool_gross, 2),
         "v15_used_deducted": round(deducted, 2),
         "budget_pool_net": round(budget_pool_net, 2),

@@ -1043,6 +1043,9 @@ V15_REENTRY_COOLDOWN_HOURS = float(get_config_float("V15_REENTRY_COOLDOWN_HOURS"
 # 急跌过滤：近 1 根 4H 跌幅 > N×ATR 或 24h 跌幅 > X% 时不开新仓（不接飞刀）
 V15_DROP_FILTER_ATR_MULT = float(get_config_float("V15_DROP_FILTER_ATR_MULT", 1.5))
 V15_DROP_FILTER_24H_PCT = float(get_config_float("V15_DROP_FILTER_24H_PCT", 8.0))
+# 下单前可用保证金缓冲：覆盖手续费、价格/张数取整与网格冻结偏差。
+V15_PRETRADE_MARGIN_BUFFER = float(get_config_float("V15_PRETRADE_MARGIN_BUFFER", 1.10))
+MARGIN_ENVELOPE_SCHEMA = "margin_envelope_v2"
 
 
 # ── 飞书告警接入（复用 15-监控告警系统 模块）──
@@ -2827,6 +2830,68 @@ def _resolve_effective_leverage(
     return desired
 
 
+def _available_margin(client: Any) -> float | None:
+    """读取账户级可用保证金；查询/解析失败返回 None（调用方 FAIL-OPEN）。"""
+    try:
+        bal = client.get_balance()
+    except Exception as e:  # noqa: BLE001
+        _log(f"[资金预检] get_balance 异常，跳过预检: {e}")
+        return None
+    if not isinstance(bal, dict):
+        return None
+    raw = bal.get("avail_eq")
+    if raw is None:
+        raw = bal.get("avail_balance")
+    try:
+        value = float(raw)
+        return value if value >= 0 else 0.0
+    except (TypeError, ValueError):
+        return None
+
+
+def _total_layer_budget(alloc: dict) -> float:
+    """alloc 中首单 + 全部加仓层的保证金预算合计。"""
+    total = 0.0
+    for key in ("base_usd", "addon1_usd", "addon2_usd", "addon3_usd", "addon4_usd"):
+        try:
+            total += max(0.0, float(alloc.get(key) or 0.0))
+        except (TypeError, ValueError):
+            continue
+    return total
+
+
+def _grid_budget_scale(pos: dict) -> float:
+    """网格预算缩放：v2 envelope 已含信号强度，只保留风险降级；v1 沿用 vol_mult。"""
+    if pos.get("budget_schema") == MARGIN_ENVELOPE_SCHEMA:
+        try:
+            return max(0.0, float(pos.get("risk_mult", 1.0) or 1.0))
+        except (TypeError, ValueError):
+            return 1.0
+    try:
+        return max(0.0, float(pos.get("vol_mult", 1.0) or 1.0))
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def _margin_precheck_or_block(
+    client: Any, coin: str, required_margin: float
+) -> tuple[bool, str | None]:
+    """下单前检查账户可用保证金是否覆盖首单+整组网格冻结（含缓冲）。"""
+    available = _available_margin(client)
+    if available is None:
+        return True, None
+    buffer_mult = max(1.0, float(V15_PRETRADE_MARGIN_BUFFER or 1.0))
+    required = max(0.0, float(required_margin)) * buffer_mult
+    if available + 1e-9 < required:
+        msg = (
+            f"blocked_insufficient_margin: 可用 ${available:.2f} < "
+            f"满档所需 ${required:.2f}（含 {buffer_mult:.2f}x 缓冲）"
+        )
+        _log(f"[{coin}] 入场前资金预检拒绝: {msg}")
+        return False, msg
+    return True, None
+
+
 def execute_open_position(client, coin, decision, state):
     """执行开仓 - 支持多空方向"""
     inst_id = to_swap(coin)
@@ -3139,10 +3204,17 @@ def execute_open_position(client, coin, decision, state):
             _log(f"[{coin}] {' '.join(log_parts)}")
 
         base_margin = alloc["base_usd"]
-        # size_mult：信号引擎给出的仓位倍数（弱 Tier 0.5~0.8）。历史上该字段只写进
-        # reasons 文本、从未接入下单；2026-12-30 起真正乘进保证金。
+        budget_schema = alloc.get("budget_schema") or "ratio_scaled_v1"
+        is_envelope_v2 = budget_schema == MARGIN_ENVELOPE_SCHEMA
+        # 信号层 vol_mult/size_mult 仅用于审计：v2 envelope 已在资金分配器的强度带中
+        # 统一决定规模，不能在下单层二次缩放。v1 旧仓保留历史连乘口径。
+        signal_vol_mult = float(decision.get("vol_mult", 1.0) or 1.0)
         size_mult = float(decision.get("size_mult", 1.0) or 1.0)
-        vol_mult = decision.get("vol_mult", 1.0) * risk_mult * size_mult
+        signal_scale = signal_vol_mult * size_mult
+        sizing_mult = risk_mult * (1.0 if is_envelope_v2 else signal_scale)
+        # v2 网格函数通过 budget_schema 分支读取 risk_mult；vol_mult=1.0 明确表示
+        # 预算层已包含信号强度，不能再乘一次。v1 保留实际连乘值。
+        stored_vol_mult = 1.0 if is_envelope_v2 else sizing_mult
         # ── Phase 4: 波浪+fib 时机评分软调控（与回测 v15_backtest.py L1877-L1884 完全同构）──
         # 优先用上层已计算的 timing_mult（=score^V15_TIMING_SIZE_POWER），缺失时回退自算
         timing_score = float(dir_ctx.get("timing_score", 1.0) or 1.0)
@@ -3176,7 +3248,18 @@ def execute_open_position(client, coin, decision, state):
         leverage_side = "short" if is_short else "long"
         effective_leverage = _resolve_effective_leverage(client, inst_id, leverage_side)
 
-        order_margin = base_margin * vol_mult * timing_mult
+        # 资金预检：alloc 分层预算合计是整组网格的满档保证金；执行期 risk/timing 缩放后
+        # 实际冻结会更小，故用 sizing_mult × timing_mult 估算当前计划占用。
+        planned_total_margin = _total_layer_budget(alloc) * sizing_mult * timing_mult
+        funding_ok, funding_reason = _margin_precheck_or_block(client, coin, planned_total_margin)
+        if not funding_ok:
+            state.setdefault("entry_blocks", {})[coin] = {
+                "reason": funding_reason,
+                "ts": int(time.time()),
+            }
+            return False
+
+        order_margin = base_margin * sizing_mult * timing_mult
         order_notional = order_margin * effective_leverage
 
         # ── T9: 单笔名义硬闸（capital_manager 钳制后的第二道保险）──
@@ -3275,7 +3358,12 @@ def execute_open_position(client, coin, decision, state):
                     "addon_pct": addon_pct,
                     "stop_loss_price": sl_price,
                     "stop_loss_type": sl_type,
-                    "vol_mult": vol_mult,
+                    "budget_schema": budget_schema,
+                    "planned_margin_total": alloc.get("planned_margin_total"),
+                    "vol_mult": stored_vol_mult,
+                    "signal_vol_mult": signal_vol_mult,
+                    "signal_size_mult": size_mult,
+                    "risk_mult": risk_mult,
                     "per_coin_budget": alloc.get("per_coin_budget", 0),
                     "base_usd": alloc.get("base_usd", 0),
                     "degraded": alloc.get("degraded", []),
@@ -3389,17 +3477,16 @@ def execute_addon(client, coin, pos, state):
         ]
         addon_usd = addon_budgets[addons] if addons < len(addon_budgets) else 0
         if addon_usd <= 0:
-            # 回退到旧逻辑
+            # 回退到旧比例逻辑（不在此处提前乘 scale，统一在下方乘一次）
             base_margin = alloc["single_position_cost"]["base_usd"]
-            vol_mult = pos.get("vol_mult", 1.0)
-            addon_usd = base_margin * vol_mult * (addon_pct * (addons + 1)) * timing_mult
+            addon_usd = base_margin * (addon_pct * (addons + 1)) * timing_mult
         else:
             # 预算来自 alloc 未乘 timing，这里补乘 timing_mult
             addon_usd = addon_usd * timing_mult
 
-        vol_mult = pos.get("vol_mult", 1.0)
+        budget_scale = _grid_budget_scale(pos)
         addon_leverage = _position_leverage(pos)
-        addon_margin = addon_usd * vol_mult
+        addon_margin = addon_usd * budget_scale
         addon_notional = addon_margin * addon_leverage
 
         open_price = pos.get("open_price", pos["entry_price"])
@@ -3658,7 +3745,7 @@ def _place_addon_grid_orders(client, coin, pos):
         pos.get("addon3_usd", 0),
         pos.get("addon4_usd", 0),
     ]
-    vol_mult = pos.get("vol_mult", 1.0)
+    budget_scale = _grid_budget_scale(pos)
     grid_leverage = _position_leverage(pos)
     # 继承入场时 timing_mult：整组加仓预算同比例缩放（与回测 v15_backtest.py L2214-L2220 同构）
     _saved_mult = pos.get("timing_mult")
@@ -3687,7 +3774,7 @@ def _place_addon_grid_orders(client, coin, pos):
             continue
         # 补乘 timing_mult：capital_manager 给出的 addon*_usd 是基线预算，尚未考虑时机缩放
         addon_usd = addon_usd_raw * timing_mult
-        addon_margin = addon_usd * vol_mult
+        addon_margin = addon_usd * budget_scale
         addon_notional = addon_margin * grid_leverage
         # 第 i 档触发价格：开仓价下跌 (i+1)*addon_pct（做多）/ 上涨（做空）
         trigger_pct = addon_pct * (i + 1)
@@ -3866,11 +3953,12 @@ def _check_addon_grid_status(client, coin, pos):
                             f"[{coin}] 加仓网格#{tier} 价格偏离, 撤单重挂 "
                             f"旧=${grid_px:.4f} 期望=${expected_px:.4f}"
                         )
-                        # 重新计算数量并挂单
+                        # 重新计算数量并挂单（entry.addon_usd 已含 timing 缩放）
                         addon_usd = entry.get("addon_usd", 0)
-                        vol_mult = pos.get("vol_mult", 1.0)
+                        budget_scale = _grid_budget_scale(pos)
+                        grid_leverage = _position_leverage(pos)
                         lot_sz, ct_val = get_contract_info(client, inst_id)
-                        addon_notional = addon_usd * vol_mult * LEVERAGE
+                        addon_notional = addon_usd * budget_scale * grid_leverage
                         new_sz = calc_lot_sz(addon_notional, expected_px, lot_sz, ct_val)
                         if new_sz >= lot_sz:
                             side = "sell" if is_short else "buy"

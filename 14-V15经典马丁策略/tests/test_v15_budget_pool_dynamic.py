@@ -268,7 +268,7 @@ class TestS4FailOpenConfig:
 
 
 # ==========================================================================
-# 保证金目标模式（V15_MARGIN_TARGET_PCT>0）：按真实已用保证金反推名义预算池
+# 保证金目标模式（V15_MARGIN_TARGET_PCT>0）：预算池直接使用剩余保证金额度
 # ==========================================================================
 class TestMarginTargetMode:
     def test_target_mode_gross_from_remaining_margin(self):
@@ -280,8 +280,11 @@ class TestMarginTargetMode:
             }
         )
         pool = cm._resolve_v15_budget_pool(_baseline_cap(avail=259.79, eq=669.14, used=409.35))
-        # target=635.68, remain=226.33 → gross=226.33*5/2.4≈471.5
-        assert pool["budget_pool_gross"] == pytest.approx(471.5, abs=1.0)
+        # target=635.68, used=409.35 → 剩余保证金空间=226.33（不再做名义 gross-up）
+        assert pool["budget_unit"] == "margin"
+        assert pool["target_margin"] == pytest.approx(635.68, abs=0.01)
+        assert pool["budget_pool_gross"] == pytest.approx(226.33, abs=0.1)
+        assert pool["budget_pool_net"] == pytest.approx(226.33, abs=0.1)
         assert pool["v15_used_deducted"] == 0.0
 
     def test_target_mode_off_keeps_legacy_formula(self):
@@ -305,7 +308,7 @@ class TestMarginTargetMode:
             }
         )
         pool = cm._resolve_v15_budget_pool(_baseline_cap(avail=669.14, eq=669.14, used=0.0))
-        assert pool["budget_pool_gross"] == pytest.approx(669.14 * 0.95 * 5 / 2.4, abs=1.0)
+        assert pool["budget_pool_gross"] == pytest.approx(669.14 * 0.95, abs=0.1)
 
     def test_target_mode_fully_used_returns_zero(self):
         cm = _reload_cm({"V15_MARGIN_TARGET_PCT": 0.95, "V15_GRID_NOTIONAL_FACTOR": 2.4})

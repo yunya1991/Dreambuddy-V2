@@ -619,6 +619,7 @@ class OKXSimulatedClient:
         result = {
             "ok": True,
             "total_eq": float(acct.get("totalEq") or 0),
+            "avail_eq": float(acct.get("availEq") or 0),
             "iso_eq": float(acct.get("isoEq") or 0),
             "adj_eq": float(acct.get("adjEq") or 0),
             "assets": {},
