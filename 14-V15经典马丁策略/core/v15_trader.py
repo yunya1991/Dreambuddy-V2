@@ -1609,7 +1609,7 @@ def _register_martin_trade_to_l4(
                 "regime": pos.get("regime", "unknown"),
                 "volatility": pos.get("volatility", 0.02),
             },
-            leverage=LEVERAGE,
+            leverage=_position_leverage(pos),
             margin_usdt=pos.get("margin_usdt", 0),
         )
 
@@ -1627,7 +1627,7 @@ def _register_martin_trade_to_l4(
             pnl_pct=pnl_pct * 100 if abs(pnl_pct) < 10 else pnl_pct,
             exit_reason=exit_reason,
             addons=addons,
-            leverage=LEVERAGE,
+            leverage=_position_leverage(pos),
             pos=pos,
         )
 
@@ -2775,6 +2775,58 @@ def _mark_exit(state, coin):
     state.setdefault("exit_marks", {})[coin] = int(time.time())
 
 
+def _position_leverage(pos: dict | None) -> float:
+    """读取仓位记录中的实际杠杆；历史仓位缺字段时回退全局配置。"""
+    try:
+        lev = float((pos or {}).get("leverage") or LEVERAGE)
+        return lev if lev > 0 else float(LEVERAGE)
+    except (TypeError, ValueError):
+        return float(LEVERAGE)
+
+
+def _resolve_effective_leverage(
+    client: Any, inst_id: str, pos_side: str, desired_leverage: float | None = None
+) -> float:
+    """下单前同步杠杆并以交易所实际杠杆作为名义规模换算口径。
+
+    ``set_leverage`` 在 long_short_mode 下必须带 ``posSide``；某些代币化股票
+    最高仅 3x，配置的 5x 会被拒。此时不能继续按 5x 估算保证金，否则会低估
+    1.67 倍并诱发 51008。查询失败时 FAIL-OPEN 回退配置杠杆。
+    """
+    desired = float(desired_leverage or LEVERAGE)
+    side = pos_side if pos_side in ("long", "short") else None
+    try:
+        if hasattr(client, "set_leverage"):
+            client.set_leverage(
+                inst_id,
+                leverage=desired,
+                mgn_mode="isolated",
+                pos_side=side,
+            )
+    except Exception as e:  # noqa: BLE001 - 杠杆同步失败不应阻断查询/下单
+        _log(f"[{inst_id}] set_leverage({desired:g}x,{side}) 异常: {e}")
+
+    try:
+        if hasattr(client, "get_leverage_info"):
+            info = client.get_leverage_info(inst_id, "isolated")
+            rows = (info or {}).get("rows") or []
+            row = next((r for r in rows if r.get("posSide") == side), None)
+            if row is None and rows:
+                row = rows[0]
+            actual = float((row or {}).get("lever") or 0)
+            if actual > 0:
+                if abs(actual - desired) > 0.01:
+                    _log(
+                        f"[{inst_id}] 交易所实际杠杆={actual:g}x "
+                        f"(策略目标={desired:g}x)，下单名义按 {actual:g}x 换算"
+                    )
+                return actual
+    except Exception as e:  # noqa: BLE001 - 查询失败时回退本地口径
+        _log(f"[{inst_id}] 查询实际杠杆失败，回退 {desired:g}x: {e}")
+
+    return desired
+
+
 def execute_open_position(client, coin, decision, state):
     """执行开仓 - 支持多空方向"""
     inst_id = to_swap(coin)
@@ -3121,8 +3173,11 @@ def execute_open_position(client, coin, decision, state):
             )
             return False
 
+        leverage_side = "short" if is_short else "long"
+        effective_leverage = _resolve_effective_leverage(client, inst_id, leverage_side)
+
         order_margin = base_margin * vol_mult * timing_mult
-        order_notional = order_margin * LEVERAGE
+        order_notional = order_margin * effective_leverage
 
         # ── T9: 单笔名义硬闸（capital_manager 钳制后的第二道保险）──
         # vol_mult/timing_mult > 1 时可能把名义放大回上限之上，故此处按名义再钳一次。
@@ -3135,7 +3190,7 @@ def execute_open_position(client, coin, decision, state):
                     f"(V15_MAX_POSITION_USD, capped_by_max_position)"
                 )
                 order_notional = _max_position_usd
-                order_margin = order_notional / LEVERAGE
+                order_margin = order_notional / effective_leverage
 
         lot_sz, ct_val = get_contract_info(client, inst_id)
         sz = calc_lot_sz(order_notional, price, lot_sz, ct_val)
@@ -3145,7 +3200,7 @@ def execute_open_position(client, coin, decision, state):
             return False
 
         actual_notional = sz * ct_val * price
-        actual_margin = actual_notional / LEVERAGE
+        actual_margin = actual_notional / effective_leverage
 
         adj = alloc.get("adjustments", {})
         sl_display = _sl_display(sl_type, sl_price)
@@ -3199,7 +3254,7 @@ def execute_open_position(client, coin, decision, state):
                         tp_pct=tp_pct,
                         sl_type=sl_type,
                         sl_price=sl_price,
-                        leverage=LEVERAGE,
+                        leverage=effective_leverage,
                     )
                 )
                 state["positions"][coin] = {
@@ -3211,6 +3266,7 @@ def execute_open_position(client, coin, decision, state):
                     "sz": sz,
                     "ct_val": ct_val,
                     "notional_usd": actual_notional,
+                    "leverage": effective_leverage,
                     "addons": 0,
                     "confidence": conf,
                     "open_time": datetime.now(timezone.utc).isoformat(),
@@ -3342,8 +3398,9 @@ def execute_addon(client, coin, pos, state):
             addon_usd = addon_usd * timing_mult
 
         vol_mult = pos.get("vol_mult", 1.0)
+        addon_leverage = _position_leverage(pos)
         addon_margin = addon_usd * vol_mult
-        addon_notional = addon_margin * LEVERAGE
+        addon_notional = addon_margin * addon_leverage
 
         open_price = pos.get("open_price", pos["entry_price"])
         target_pct = addon_pct * (addons + 1)
@@ -3371,7 +3428,7 @@ def execute_addon(client, coin, pos, state):
             return False
 
         actual_notional = sz * ct_val * current_price
-        actual_margin = actual_notional / LEVERAGE
+        actual_margin = actual_notional / addon_leverage
         move_label = "涨幅" if is_short else "跌幅"
         _log(
             f"[{coin}] 加仓#{addons+1} {direction} sz={sz}张 price={current_price} 保证金=${actual_margin:.2f} 名义=${actual_notional:.2f} "
@@ -3602,6 +3659,7 @@ def _place_addon_grid_orders(client, coin, pos):
         pos.get("addon4_usd", 0),
     ]
     vol_mult = pos.get("vol_mult", 1.0)
+    grid_leverage = _position_leverage(pos)
     # 继承入场时 timing_mult：整组加仓预算同比例缩放（与回测 v15_backtest.py L2214-L2220 同构）
     _saved_mult = pos.get("timing_mult")
     if _saved_mult is not None:
@@ -3630,7 +3688,7 @@ def _place_addon_grid_orders(client, coin, pos):
         # 补乘 timing_mult：capital_manager 给出的 addon*_usd 是基线预算，尚未考虑时机缩放
         addon_usd = addon_usd_raw * timing_mult
         addon_margin = addon_usd * vol_mult
-        addon_notional = addon_margin * LEVERAGE
+        addon_notional = addon_margin * grid_leverage
         # 第 i 档触发价格：开仓价下跌 (i+1)*addon_pct（做多）/ 上涨（做空）
         trigger_pct = addon_pct * (i + 1)
         if is_short:

@@ -200,8 +200,12 @@ class OKXSimulatedClient:
 
         self._proxy_setup()
 
-    def set_leverage(self, inst_id, leverage=None, mgn_mode="isolated"):
-        """设置OKX币种杠杆（先显式设杠杆，再下单，防止交易所默认杠杆与本地不一致）"""
+    def set_leverage(self, inst_id, leverage=None, mgn_mode="isolated", pos_side=None):
+        """设置OKX币种杠杆（先显式设杠杆，再下单，防止交易所默认杠杆与本地不一致）。
+
+        双向持仓模式（long_short_mode）下 OKX 要求显式传 ``posSide``；净持仓模式
+        不传，避免触发 51000 Parameter posSide error。
+        """
         if leverage is None:
             leverage = self.default_leverage
         try:
@@ -218,6 +222,9 @@ class OKXSimulatedClient:
             "lever": lever_str,
             "mgnMode": mgn_mode,
         }
+        # 仅在调用方明确给出多/空方向时携带 posSide；net 模式传 long/short 会被拒。
+        if pos_side in ("long", "short"):
+            body["posSide"] = pos_side
 
         if self.dry_run or not self._has_credentials():
             r = {
@@ -233,6 +240,22 @@ class OKXSimulatedClient:
         r = self._post("/api/v5/account/set-leverage", body)
         self._audit_log("set_leverage", body, r)
         return r
+
+    def get_leverage_info(self, inst_id: str, mgn_mode: str = "isolated") -> Dict:
+        """查询币种在指定保证金模式下的多/空杠杆设置。"""
+        r = self._get(
+            "/api/v5/account/leverage-info",
+            {"instId": inst_id, "mgnMode": mgn_mode},
+        )
+        if r.get("code") == "0":
+            return {"ok": True, "rows": r.get("data") or [], "raw": r}
+        return {
+            "ok": False,
+            "rows": [],
+            "code": r.get("code"),
+            "error": r.get("msg") or "get_leverage_info failed",
+            "raw": r,
+        }
 
     def _proxy_setup(self):
         # 1) 优先使用环境变量代理
@@ -744,7 +767,13 @@ class OKXSimulatedClient:
 
         # ── 先同步杠杆（SOL交易所默认可能是10x，代码LEVERAGE=5x）──
         _lev = self.default_leverage if leverage is None else leverage
-        _sl_resp = self.set_leverage(inst_id, _lev, mgn_mode=td_mode)
+        _pos_side_for_lev = pos_side if pos_side in ("long", "short") else None
+        _sl_resp = self.set_leverage(
+            inst_id,
+            _lev,
+            mgn_mode=td_mode,
+            pos_side=_pos_side_for_lev,
+        )
         if _sl_resp is None:
             pass
         elif _sl_resp.get("code") not in ("0", None) and not _sl_resp.get("dry_run"):
