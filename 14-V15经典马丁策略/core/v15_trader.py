@@ -1027,6 +1027,17 @@ V15_SYSTEM_NAME = "V15马丁实盘"
 # 均值回归，用户 2026-12-31 明确维持）用 60；其余单指标层（Tier5-16）要求 72。
 V15_MIN_CONF_STRUCTURE = get_config_int("V15_MIN_CONF_STRUCTURE", 60)
 V15_MIN_CONF_SINGLE = get_config_int("V15_MIN_CONF_SINGLE", 72)
+# 单指标层白名单（2026-12-31 用户确认，回测选定组合 C）：名单内 tier 按 STRUCTURE 档（60）
+# 放行，名单外仍按 72。数据依据（27 币×250 天 = 5850 币·天 + 5 主流币×833 天对照）：
+#   Tier8 Pivot 提供单指标层 64~68% 的独立机会、边际≈0（超额 -0.02%/-0.10%，n=192/90 最稳）；
+#   Tier6 MACD / 9 OBV / 14 TEMA / 15 GoldenCross 两窗口中边际偏正；Tier10 SuperTrend 中性；
+#   拦掉的 Tier7 ADX（胜率 33%）为负边际，Tier5/11/12/13 样本不足。
+# 置空字符串 = 不启用白名单（单指标层全部按 72 拦）。
+V15_SINGLE_TIER_ALLOW = frozenset(
+    int(x)
+    for x in str(get_config("V15_SINGLE_TIER_ALLOW", "6,8,9,10,14,15")).replace(" ", "").split(",")
+    if x
+)
 # 同一根 4H K 线只允许开一次（信号新鲜度），平仓后 N 小时内禁止重开同币
 V15_REENTRY_COOLDOWN_HOURS = float(get_config_float("V15_REENTRY_COOLDOWN_HOURS", 4.0))
 # 急跌过滤：近 1 根 4H 跌幅 > N×ATR 或 24h 跌幅 > X% 时不开新仓（不接飞刀）
@@ -2689,7 +2700,8 @@ def _open_fill_summary(
 
 # ── 入场闸门辅助（2026-12-30）────────────────────────────────────────────
 # 结构信号层：Fib 黄金区/浅区 + 布林等「多重确认」的 Tier1-4，允许 60 的较低门槛；
-# 单指标层 Tier5-16 要求 72；tier=None 来自 IN_ZONE 震荡区均值回归，按用户口径维持 60。
+# 单指标层 Tier5-16 默认 72，但白名单 V15_SINGLE_TIER_ALLOW 内的层回到 60；
+# tier=None 来自 IN_ZONE 震荡区均值回归，按用户口径维持 60。
 _STRUCTURE_TIERS = frozenset({1, 2, 3, 4})
 
 
@@ -2697,14 +2709,15 @@ def _entry_conf_threshold(decision) -> int:
     """按信号层级返回最低置信度门槛。
 
     - Tier1-4（结构信号）与 tier=None（IN_ZONE 震荡区均值回归）：60
-    - Tier5-16（单指标层）：72 —— 实盘 53% 的信号都是这一档，必须收紧
+    - V15_SINGLE_TIER_ALLOW 白名单内的单指标层：60（回测选定的正/中性边际层）
+    - 其余单指标层（Tier5-16）：72 —— 实盘 53% 的信号都是这一档，必须收紧
     """
     tier = decision.get("tier") if isinstance(decision, dict) else None
     try:
         tier = int(tier) if tier is not None else None
     except (TypeError, ValueError):
         tier = None
-    if tier is None or tier in _STRUCTURE_TIERS:
+    if tier is None or tier in _STRUCTURE_TIERS or tier in V15_SINGLE_TIER_ALLOW:
         return V15_MIN_CONF_STRUCTURE
     return V15_MIN_CONF_SINGLE
 

@@ -60,9 +60,17 @@ def test_gate_defaults():
         (4, 60),
         (5, 72),
         (7, 72),
+        (12, 72),
         (16, 72),
         (None, 60),  # IN_ZONE 震荡区均值回归：用户口径维持 60
         ("2", 60),  # 字符串 tier 归一化
+        # 回测白名单（2026-12-31 组合 C）：Tier6/8/9/10/14/15 回到 60
+        (6, 60),
+        (8, 60),
+        (9, 60),
+        (10, 60),
+        (14, 60),
+        (15, 60),
     ],
 )
 def test_threshold_by_tier(tier, expected):
@@ -73,6 +81,32 @@ def test_gate_allows_zone_mean_reversion_at_sixty():
     """IN_ZONE 震荡区均值回归（tier=None，conf=62）不收紧，仍可入场。"""
     ok, reason = vt._entry_gate({}, "BTC", _decision(confidence=62, tier=None))
     assert ok is True, reason
+
+
+def test_single_tier_whitelist_default():
+    """回测选定组合 C：Tier6/8/9/10/14/15 在白名单内。"""
+    assert {6, 8, 9, 10, 14, 15} <= set(vt.V15_SINGLE_TIER_ALLOW)
+
+
+def test_gate_allows_whitelisted_pivot_at_sixty_two():
+    """Tier8 Pivot conf=62 是实盘最常见被拦信号，白名单放行。"""
+    ok, reason = vt._entry_gate({}, "UNI", _decision(confidence=62, tier=8))
+    assert ok is True, reason
+
+
+@pytest.mark.parametrize("tier", [5, 7, 11, 12, 13, 16])
+def test_gate_blocks_tiers_outside_whitelist(tier):
+    """白名单外的单指标层仍必须 72：35%/33% 胜率或样本不足，不放行。"""
+    ok, reason = vt._entry_gate({}, "BTC", _decision(confidence=65, tier=tier))
+    assert ok is False
+    assert "置信度不足" in reason
+
+
+def test_whitelist_can_be_disabled(monkeypatch):
+    """V15_SINGLE_TIER_ALLOW 置空 → 单指标层全部回落到 72。"""
+    monkeypatch.setattr(vt, "V15_SINGLE_TIER_ALLOW", frozenset())
+    assert vt._entry_gate({}, "UNI", _decision(confidence=62, tier=8))[0] is False
+    assert vt._entry_gate({}, "BTC", _decision(confidence=72, tier=8))[0] is True
 
 
 def test_gate_rejects_weak_single_indicator():
