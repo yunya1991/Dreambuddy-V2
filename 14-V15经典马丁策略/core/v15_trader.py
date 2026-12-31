@@ -1023,8 +1023,8 @@ V15_FEISHU_ALERT_ENABLED = get_config_bool("V15_FEISHU_ALERT_ENABLED", True)
 V15_SYSTEM_NAME = "V15马丁实盘"
 
 # ── 入场闸门参数（2026-12-30 用户确认："不要随便都能入"）──
-# tier 分级门槛：Tier1-4 是 Fib 黄金区/浅区 + 布林的结构信号（多重确认），维持 60；
-# 其余单指标层（Tier5-16）以及 tier=None 的震荡区均值回归，要求 72。
+# tier 分级门槛：Tier1-4（Fib 黄金区/浅区 + 布林结构信号）与 tier=None（IN_ZONE 震荡区
+# 均值回归，用户 2026-12-31 明确维持）用 60；其余单指标层（Tier5-16）要求 72。
 V15_MIN_CONF_STRUCTURE = get_config_int("V15_MIN_CONF_STRUCTURE", 60)
 V15_MIN_CONF_SINGLE = get_config_int("V15_MIN_CONF_SINGLE", 72)
 # 同一根 4H K 线只允许开一次（信号新鲜度），平仓后 N 小时内禁止重开同币
@@ -2689,18 +2689,24 @@ def _open_fill_summary(
 
 # ── 入场闸门辅助（2026-12-30）────────────────────────────────────────────
 # 结构信号层：Fib 黄金区/浅区 + 布林等「多重确认」的 Tier1-4，允许 60 的较低门槛；
-# 单指标层 Tier5-16 与 tier=None（震荡区均值回归）一律要求 72。
+# 单指标层 Tier5-16 要求 72；tier=None 来自 IN_ZONE 震荡区均值回归，按用户口径维持 60。
 _STRUCTURE_TIERS = frozenset({1, 2, 3, 4})
 
 
 def _entry_conf_threshold(decision) -> int:
-    """按信号层级返回最低置信度门槛。"""
+    """按信号层级返回最低置信度门槛。
+
+    - Tier1-4（结构信号）与 tier=None（IN_ZONE 震荡区均值回归）：60
+    - Tier5-16（单指标层）：72 —— 实盘 53% 的信号都是这一档，必须收紧
+    """
     tier = decision.get("tier") if isinstance(decision, dict) else None
     try:
         tier = int(tier) if tier is not None else None
     except (TypeError, ValueError):
         tier = None
-    return V15_MIN_CONF_STRUCTURE if tier in _STRUCTURE_TIERS else V15_MIN_CONF_SINGLE
+    if tier is None or tier in _STRUCTURE_TIERS:
+        return V15_MIN_CONF_STRUCTURE
+    return V15_MIN_CONF_SINGLE
 
 
 def _entry_gate(state, coin, decision):

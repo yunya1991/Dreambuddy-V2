@@ -1,7 +1,7 @@
 """V15 入场闸门单测（2026-12-30 用户确认："不要随便都能入"）。
 
 覆盖四项收紧：
-1. tier 分级门槛：结构信号 Tier1-4 = 60，单指标 Tier5-16 与 tier=None = 72
+1. tier 分级门槛：结构信号 Tier1-4 与 IN_ZONE 震荡区（tier=None）= 60，单指标 Tier5-16 = 72
 2. 信号新鲜度：同一根 4H K 线只允许开一次
 3. 重入冷却：平仓后 N 小时内禁止重开同币
 4. 急跌过滤 + size_mult 真正接入下单
@@ -61,12 +61,18 @@ def test_gate_defaults():
         (5, 72),
         (7, 72),
         (16, 72),
-        (None, 72),  # 震荡区均值回归走单指标口径
+        (None, 60),  # IN_ZONE 震荡区均值回归：用户口径维持 60
         ("2", 60),  # 字符串 tier 归一化
     ],
 )
 def test_threshold_by_tier(tier, expected):
     assert vt._entry_conf_threshold({"tier": tier}) == expected
+
+
+def test_gate_allows_zone_mean_reversion_at_sixty():
+    """IN_ZONE 震荡区均值回归（tier=None，conf=62）不收紧，仍可入场。"""
+    ok, reason = vt._entry_gate({}, "BTC", _decision(confidence=62, tier=None))
+    assert ok is True, reason
 
 
 def test_gate_rejects_weak_single_indicator():
