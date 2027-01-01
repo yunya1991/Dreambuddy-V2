@@ -54,6 +54,10 @@ except ImportError:
 
 from config_loader import get_config_int, get_config_float  # noqa: E402, I001
 from asset_tp_profile_provider import build_asset_tp_profile  # noqa: E402
+from risk_replay_policy import (  # noqa: E402
+    ReplayRuleConfig,
+    config_from_optimized_params,
+)
 
 
 def load_backtest_module():
@@ -158,15 +162,28 @@ class V15CapitalOptimizer:
         "cooldown_hours": 24,  # 冷却期：距上次优化24小时内不重复触发
     }
 
-    def __init__(self, coins=None, initial_capital=10000.0):
+    def __init__(
+        self,
+        coins=None,
+        initial_capital=10000.0,
+        *,
+        enable_risk_layer=False,
+        release_modes=None,
+    ):
         self.coins = coins or ["BTC", "ETH", "SOL", "ARB", "OP"]
         self.initial_capital = initial_capital
+        self.enable_risk_layer = bool(enable_risk_layer)
+        # 周度风险评估器下发的 per-coin release mode allocation。
+        self.release_modes = release_modes
         self.bt_module = load_backtest_module()
         self.run_backtest = self.bt_module.run_backtest
         self.fetch_klines = self.bt_module.fetch_klines
         self.calc_30d_volatility = self.bt_module.calc_30d_volatility
         self.results = []
         self.best_params = None
+        self._daily_klines: dict[str, list] = {}
+        self._risk_factory = None
+        self._asset_classes: dict[str, str] = {}
         self.best_score = -float("inf")
 
         # 固定参数（底仓现货思维 + 固定止盈）
@@ -203,12 +220,20 @@ class V15CapitalOptimizer:
             "golden_window_hours": (4, 24),  # 黄金窗口
         }
 
+        if self.enable_risk_layer:
+            from strategy_optimizer_governance import RISK_LAYER_PARAM_SPECS
+
+            for key, spec in RISK_LAYER_PARAM_SPECS.items():
+                self.params_space[key] = (float(spec["min"]), float(spec["max"]))
+
         self._klines_cache = {}
         self._preload_klines()
 
         self._coin_volatility = {}
         self._btc_volatility = 0.02
         self._calc_volatilities()
+        if self.enable_risk_layer:
+            self._init_risk_layer()
 
         self._level_stats = {}
         self._run_base_backtest()
@@ -240,10 +265,65 @@ class V15CapitalOptimizer:
         """计算各币种日线波动率"""
         for coin in self.coins:
             klines_1d = self.fetch_klines(coin, "1d", 400)
+            if klines_1d:
+                self._daily_klines[coin] = klines_1d
             daily_vol = self.calc_30d_volatility(klines_1d) if klines_1d else 0.02
             self._coin_volatility[coin] = daily_vol
             if coin.upper() == "BTC":
                 self._btc_volatility = daily_vol
+
+    def _init_risk_layer(self) -> None:
+        """预计算 PIT 窗口特征和 BTC/SPY 宏观 leader，供 objective 复用。"""
+
+        from asset_budget_policy import DEFAULT_BUDGET_LEADERS, resolve_asset_class
+        from risk_replay_policy import RiskLayerFeatureFactory
+
+        self._asset_classes = {str(coin).upper(): resolve_asset_class(coin) for coin in self.coins}
+        leader_daily: dict[str, list] = {}
+        for klass, leader_coin in DEFAULT_BUDGET_LEADERS.items():
+            rows = self._daily_klines.get(leader_coin)
+            if rows is None:
+                rows = self.fetch_klines(leader_coin, "1d", 900) or []
+            if rows:
+                leader_daily[klass] = rows
+        self._risk_factory = RiskLayerFeatureFactory(
+            self._daily_klines,
+            leader_daily_by_class=leader_daily,
+        )
+
+    def _risk_hook(self, coin: str, params: dict):
+        if not self.enable_risk_layer or self._risk_factory is None:
+            return None
+        base_config = ReplayRuleConfig(
+            enable_quality_gate=False,
+            macro_enabled=True,
+            macro_missing_action="allow",
+            heat_enabled=True,
+        )
+        risk_config = config_from_optimized_params(base_config, params)
+        asset_class = self._asset_classes.get(str(coin).upper(), "crypto")
+        return self._risk_factory.make_hook(
+            coin,
+            asset_class,
+            risk_config,
+            release_modes=self.release_modes,
+        )
+
+    def _risk_param_dict(self, raw_params: dict) -> dict:
+        if not self.enable_risk_layer:
+            return {}
+        from strategy_optimizer_governance import RISK_LAYER_PARAM_SPECS
+
+        normalized: dict = {}
+        for key, spec in RISK_LAYER_PARAM_SPECS.items():
+            if key not in raw_params:
+                continue
+            value = raw_params[key]
+            if spec.get("type") == "int":
+                normalized[key] = int(round(float(value)))
+            else:
+                normalized[key] = round(float(value), 4)
+        return normalized
 
     def _tp_profile_kwargs(self, coin: str) -> dict:
         """所有优化/验证回测共用的资产级 TP 参数。
@@ -485,6 +565,7 @@ class V15CapitalOptimizer:
                     max_base_holding_hours=max_base_holding_hours,
                     max_post_addon_hours=max_post_addon_hours,
                     golden_window_hours=golden_window_hours,
+                    entry_risk_hook=self._risk_hook(coin, params),
                     **self._tp_profile_kwargs(coin),
                 )
 
@@ -518,6 +599,7 @@ class V15CapitalOptimizer:
                 "max_base_holding_hours": round(max_base_holding_hours, 1),
                 "max_post_addon_hours": round(max_post_addon_hours, 1),
                 "golden_window_hours": round(golden_window_hours, 1),
+                **self._risk_param_dict(params),
             }
 
             self.results.append(
@@ -564,6 +646,7 @@ class V15CapitalOptimizer:
             "max_base_holding_hours": round(best_p["max_base_holding_hours"], 1),
             "max_post_addon_hours": round(best_p["max_post_addon_hours"], 1),
             "golden_window_hours": round(best_p["golden_window_hours"], 1),
+            **self._risk_param_dict(best_p),
         }
 
         self.best_params = best_params
@@ -614,6 +697,7 @@ class V15CapitalOptimizer:
                 max_base_holding_hours=p["max_base_holding_hours"],
                 max_post_addon_hours=p["max_post_addon_hours"],
                 golden_window_hours=p["golden_window_hours"],
+                entry_risk_hook=self._risk_hook(coin, p),
                 **self._tp_profile_kwargs(coin),
             )
 

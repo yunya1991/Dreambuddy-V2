@@ -18,7 +18,7 @@ import time
 import warnings
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import requests
 
@@ -1562,6 +1562,8 @@ def run_backtest(
     exit_slippage_rate: float = 0.0,
     addon_size_ratios: Optional[List[float]] = None,
     tp_reference_price: str = "initial",
+    # 研究用 PIT 风险规则钩子；默认 None 时不改变历史回测路径。
+    entry_risk_hook: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
 ) -> Dict:
     """
     运行V15策略回测 v4
@@ -2199,6 +2201,67 @@ def run_backtest(
 
                 direction = "LONG" if "BULL" in action else "SHORT"
 
+                # ── 研究用两层风险钩子：宏观/质量否决、热度降仓与加仓层数上限 ──
+                risk_size_mult = 1.0
+                risk_max_addons: Optional[int] = None
+                risk_spacing_mult = 1.0
+                risk_addon_ratios: Optional[List[float]] = None
+                risk_profile_hint: Optional[str] = None
+                risk_reason_codes: List[str] = []
+                if entry_risk_hook is not None:
+                    risk_decision = (
+                        entry_risk_hook(
+                            {
+                                "coin": coin,
+                                "direction": direction,
+                                "action": action,
+                                "confidence": conf,
+                                "bar_index": i,
+                                "bar": klines[i],
+                                "price": current_price,
+                                "klines": klines,
+                            }
+                        )
+                        or {}
+                    )
+                    if risk_decision.get("allowed") is False:
+                        continue
+                    try:
+                        risk_size_mult = max(
+                            0.0, min(1.0, float(risk_decision.get("size_mult", 1.0)))
+                        )
+                    except (TypeError, ValueError):
+                        risk_size_mult = 1.0
+                    if risk_size_mult <= 0.0:
+                        continue
+                    cap = risk_decision.get("max_addons")
+                    if cap is not None:
+                        try:
+                            risk_max_addons = max(0, min(max_addons, int(cap)))
+                        except (TypeError, ValueError):
+                            risk_max_addons = None
+                    try:
+                        spacing = float(risk_decision.get("addon_spacing_mult", 1.0))
+                        risk_spacing_mult = max(1.0, min(3.0, spacing))
+                    except (TypeError, ValueError):
+                        risk_spacing_mult = 1.0
+                    ratios = risk_decision.get("addon_size_ratios")
+                    if isinstance(ratios, (list, tuple)):
+                        parsed_ratios = []
+                        for ratio in ratios[:max_addons]:
+                            try:
+                                parsed_ratios.append(max(0.0, float(ratio)))
+                            except (TypeError, ValueError):
+                                continue
+                        if parsed_ratios:
+                            risk_addon_ratios = parsed_ratios
+                    profile_hint = risk_decision.get("profile_hint")
+                    if profile_hint:
+                        risk_profile_hint = str(profile_hint)
+                    codes = risk_decision.get("reason_codes") or []
+                    if isinstance(codes, (list, tuple)):
+                        risk_reason_codes = [str(code) for code in codes if code]
+
                 # ── Phase D: G-D1 跳过开仓 + G-D2 缩减档数（默认关闭=整段跳过） ──
                 _pd_eff_max = max_addons
                 _pd_p_bust = None
@@ -2240,6 +2303,13 @@ def run_backtest(
                     except Exception:
                         _pd_eff_max = max_addons
                         _pd_p_bust = None
+
+                if risk_max_addons is not None:
+                    _pd_eff_max = min(int(_pd_eff_max), int(risk_max_addons))
+                if risk_addon_ratios is not None:
+                    risk_addon_ratios = normalize_addon_size_ratios(
+                        risk_addon_ratios, int(_pd_eff_max)
+                    )
 
                 # Phase B: per-regime 参数覆盖（开仓时根据当前 regime 选择参数）
                 cur_max_base_h = max_base_holding_hours
@@ -2348,15 +2418,18 @@ def run_backtest(
                     except Exception:
                         pass
 
+                risk_adjusted_addon_pct = addon_pct * risk_spacing_mult
                 if direction == "LONG":
                     tp_price = current_price * (1 + tp_pct)
                     addon_prices = [
-                        current_price * (1 - addon_pct * j) for j in range(1, _pd_eff_max + 1)
+                        current_price * (1 - risk_adjusted_addon_pct * j)
+                        for j in range(1, _pd_eff_max + 1)
                     ]
                 else:
                     tp_price = current_price * (1 - tp_pct)
                     addon_prices = [
-                        current_price * (1 + addon_pct * j) for j in range(1, _pd_eff_max + 1)
+                        current_price * (1 + risk_adjusted_addon_pct * j)
+                        for j in range(1, _pd_eff_max + 1)
                     ]
 
                 # Elder-ray 资金调度：根据日线趋势强度调整仓位大小
@@ -2370,7 +2443,12 @@ def run_backtest(
                     elder_size_mult = calc_elder_ray_size_mult(elder_ray_list[i], direction)
 
                 position_size = (
-                    capital * effective_base_pct * elder_size_mult * timing_mult / current_price
+                    capital
+                    * effective_base_pct
+                    * elder_size_mult
+                    * timing_mult
+                    * risk_size_mult
+                    / current_price
                 )
 
                 # ── Phase E: PPO-LSTM 动作（默认关闭=基线等价） ──
@@ -2488,6 +2566,14 @@ def run_backtest(
                     # Phase D: 记录 AI 决策（便于后续分析；None=未启用）
                     "ai_p_bust": _pd_p_bust,
                     "ai_effective_max_addons": _pd_eff_max,
+                    # 研究用两层风险钩子的入场尺寸、profile/网格与原因。
+                    "risk_size_mult": risk_size_mult,
+                    "risk_reason_codes": list(risk_reason_codes),
+                    "addon_spacing_mult": risk_spacing_mult,
+                    "addon_size_ratios": (
+                        list(risk_addon_ratios) if risk_addon_ratios is not None else None
+                    ),
+                    "profile_hint": risk_profile_hint,
                 }
         else:
             direction = position["direction"]
@@ -2664,16 +2750,19 @@ def run_backtest(
                             )
                         # 加仓：继承入场时的 timing_mult（整仓时机尺度一致）
                         add_timing_mult = position.get("timing_mult", 1.0)
+                        position_ratios = position.get("addon_size_ratios") or _addon_size_ratios
                         _level_ratio = (
-                            _addon_size_ratios[next_level - 1]
-                            if 0 <= next_level - 1 < len(_addon_size_ratios)
+                            position_ratios[next_level - 1]
+                            if 0 <= next_level - 1 < len(position_ratios)
                             else 1.0
                         )
+                        addon_risk_mult = float(position.get("risk_size_mult", 1.0) or 1.0)
                         addon_size = (
                             capital
                             * effective_base_pct
                             * addon_elder_mult
                             * add_timing_mult
+                            * addon_risk_mult
                             * _level_ratio
                             / addon_exec_price
                         )
@@ -2868,6 +2957,11 @@ def run_backtest(
                     "yiji_risk": position.get("yiji_risk"),
                     "yiji_value": position.get("yiji_value"),
                     "yiji_hexagram": position.get("yiji_hexagram"),
+                    "risk_size_mult": position.get("risk_size_mult", 1.0),
+                    "risk_reason_codes": list(position.get("risk_reason_codes") or []),
+                    "addon_spacing_mult": position.get("addon_spacing_mult", 1.0),
+                    "addon_size_ratios": list(position.get("addon_size_ratios") or []),
+                    "profile_hint": position.get("profile_hint"),
                 }
                 trades.append(trade)
                 position = None

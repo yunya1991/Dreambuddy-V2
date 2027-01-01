@@ -1046,6 +1046,127 @@ def _load_trailing_params():
 _TRAILING = _load_trailing_params()
 
 
+# ── 周度释放器 allocation + risk_* 执行层（可经 V15_RELEASE_LAYER_MODE 回退）──
+_RELEASE_MODE_SHADOW_RESOLVERS: dict[str, Any] = {}
+_RELEASE_PARAMS_CACHE: dict[str, Any] = {"path": None, "mtime_ns": None, "params": {}}
+
+
+def _release_allocation_path() -> Path:
+    raw_path = str(
+        get_config("V15_RELEASE_MODE_ALLOCATION_FILE", "")
+        or (BASE_DIR / "data" / "risk_replay" / "release_mode_allocation.json")
+    ).strip()
+    return Path(raw_path)
+
+
+def _resolve_release_allocation(coin: str) -> dict | None:
+    """读取周度 walk-forward allocation；文件缺失/损坏时 fail-open 返回 None。"""
+
+    try:
+        path = _release_allocation_path()
+        resolver = _RELEASE_MODE_SHADOW_RESOLVERS.get(str(path))
+        if resolver is None:
+            from release_mode_shadow import ReleaseModeShadowResolver
+
+            resolver = ReleaseModeShadowResolver(path)
+            _RELEASE_MODE_SHADOW_RESOLVERS[str(path)] = resolver
+        return resolver.resolve(coin)
+    except Exception as exc:  # 只读 allocation 不能影响交易主循环
+        _log(f"[释放器][{coin}] allocation读取失败(降级默认): {exc}")
+        return None
+
+
+def _resolve_release_mode_shadow(coin: str) -> dict | None:
+    """兼容旧 shadow 审计开关；执行层使用 _build_release_layer。"""
+
+    if not get_config_bool("V15_RELEASE_MODE_SHADOW_ENABLED", True):
+        return None
+    return _resolve_release_allocation(coin)
+
+
+def _load_release_risk_params() -> dict[str, Any]:
+    """从 active_params.json 读取 risk_* 参数，按 mtime 缓存。"""
+
+    try:
+        from bayesian_optimizer import ACTIVE_PARAMS_FILE
+        from release_execution_policy import read_active_risk_params
+
+        path = Path(ACTIVE_PARAMS_FILE)
+        stat = path.stat()
+        cache = _RELEASE_PARAMS_CACHE
+        if cache.get("path") == str(path) and cache.get("mtime_ns") == stat.st_mtime_ns:
+            return dict(cache.get("params") or {})
+        params = read_active_risk_params(path)
+        cache.update({"path": str(path), "mtime_ns": stat.st_mtime_ns, "params": params})
+        return dict(params)
+    except Exception as exc:
+        _log(f"[释放器] risk_* 参数读取失败(降级默认): {exc}")
+        return {}
+
+
+def _build_release_layer(
+    coin: str,
+    direction: str,
+    daily_candles: list | None,
+    asset_class: str | None,
+) -> dict[str, Any]:
+    """构造唯一的 release 层上下文；mode=shadow 只评估不执行，off 关闭评估。"""
+
+    from release_execution_policy import (
+        evaluate_live_release,
+        normalize_execution_mode,
+    )
+
+    execution_mode = normalize_execution_mode(get_config("V15_RELEASE_LAYER_MODE", "enforce"))
+    allocation = _resolve_release_allocation(coin)
+    risk_params = _load_release_risk_params()
+    if execution_mode == "off":
+        return {
+            "execution_mode": execution_mode,
+            "enforce": False,
+            "allocation": allocation,
+            "risk_params": risk_params,
+            "evaluation": None,
+            "execution": None,
+        }
+
+    selected_mode = allocation.get("mode") if isinstance(allocation, dict) else None
+    evaluation = evaluate_live_release(
+        coin=coin,
+        direction=direction,
+        daily_candles=daily_candles or [],
+        selected_mode=selected_mode,
+        risk_params=risk_params,
+        decision_ms=int(time.time() * 1000),
+        asset_class=asset_class,
+    )
+    return {
+        "execution_mode": execution_mode,
+        "enforce": execution_mode == "enforce",
+        "allocation": allocation,
+        "risk_params": risk_params,
+        "evaluation": evaluation,
+        "execution": evaluation.get("execution"),
+    }
+
+
+def _position_effective_max_addons(pos: dict | None, global_max: int | None = None) -> int:
+    """统一 Phase-D/AI 与 release 层的加仓上限口径，供开仓、加仓和网格巡检复用。"""
+
+    from release_execution_policy import effective_max_addons
+
+    if global_max is None:
+        # 调用时读取模块全局，保留测试 monkeypatch MAX_ADDONS 的语义。
+        global_max = MAX_ADDONS
+    pos = pos or {}
+    return effective_max_addons(
+        global_max,
+        pos.get("ai_effective_max_addons"),
+        pos.get("release_max_addons"),
+        global_max=global_max,
+    )
+
+
 # ── 通用风控引擎（13-通用风控模块接入）──
 # 影子模式：只输出风控结果，不阻断交易
 # 正式模式：RISK_GATE_ENABLED=true 时启用门禁
@@ -2987,15 +3108,22 @@ def _total_layer_budget(alloc: dict) -> float:
 
 def _grid_budget_scale(pos: dict) -> float:
     """网格预算缩放：v2 envelope 已含信号强度，只保留风险降级；v1 沿用 vol_mult。"""
+    release_mult = 1.0
+    try:
+        release_mult = max(0.0, min(1.0, float(pos.get("release_size_mult", 1.0) or 1.0)))
+    except (TypeError, ValueError):
+        release_mult = 1.0
     if pos.get("budget_schema") == MARGIN_ENVELOPE_SCHEMA:
         try:
-            return max(0.0, float(pos.get("risk_mult", 1.0) or 1.0))
+            base_scale = max(0.0, float(pos.get("risk_mult", 1.0) or 1.0))
         except (TypeError, ValueError):
-            return 1.0
-    try:
-        return max(0.0, float(pos.get("vol_mult", 1.0) or 1.0))
-    except (TypeError, ValueError):
-        return 1.0
+            base_scale = 1.0
+    else:
+        try:
+            base_scale = max(0.0, float(pos.get("vol_mult", 1.0) or 1.0))
+        except (TypeError, ValueError):
+            base_scale = 1.0
+    return base_scale * release_mult
 
 
 def _margin_precheck_or_block(
@@ -3230,6 +3358,41 @@ def execute_open_position(client, coin, decision, state):
         _risk_decision = _risk_ctx.get("decision") or {}
         _risk_params = _risk_ctx.get("risk_params")
         _asset_class = _risk_ctx.get("asset_class") or "crypto"
+        _release_layer = _risk_ctx.get("release_layer") or {}
+        _release_allocation = _release_layer.get("allocation")
+        _release_eval = _release_layer.get("evaluation") or {}
+        _release_execution = _release_layer.get("execution") or {}
+        _release_mode = str(_release_execution.get("mode") or "joint")
+        _release_enforce = bool(
+            _release_layer.get("enforce")
+            and _release_execution
+            and _release_execution.get("active")
+        )
+        _release_size_mult = (
+            float(_release_execution.get("size_mult") or 1.0) if _release_enforce else 1.0
+        )
+        _release_spacing_mult = (
+            float(_release_execution.get("spacing_mult") or 1.0) if _release_enforce else 1.0
+        )
+        _release_max_addons = _release_execution.get("max_addons") if _release_enforce else None
+        _release_profile_hint = _release_execution.get("profile_hint") if _release_enforce else None
+        _release_audit = {
+            "execution_mode": _release_layer.get("execution_mode"),
+            "enforced": _release_enforce,
+            "allocation": _release_allocation,
+            "execution": _release_execution,
+            "risk_params": _release_layer.get("risk_params") or {},
+            "config": _release_eval.get("config"),
+        }
+        if _release_execution:
+            _log(
+                f"[{coin}][释放器] mode={_release_mode} "
+                f"exec={_release_layer.get('execution_mode')} "
+                f"active={bool(_release_execution.get('active'))} "
+                f"size={_release_size_mult:.3f}x spacing={_release_spacing_mult:.3f}x "
+                f"max_addons={_release_max_addons} profile={_release_profile_hint} "
+                f"codes={','.join(_release_execution.get('reason_codes') or []) or '-'}"
+            )
 
         if not bool(_risk_decision.get("allowed", True)):
             _block_codes = list(_risk_decision.get("reason_codes") or [])
@@ -3255,6 +3418,8 @@ def execute_open_position(client, coin, decision, state):
                 or (_risk_params or {}).get("anchor_candle_source"),
                 "quality_gate_enabled": _risk_decision.get("quality_gate_enabled"),
                 "data_quality_reason_codes": _risk_decision.get("data_quality_reason_codes") or [],
+                "release_layer": _release_audit,
+                "release_mode_shadow": _release_allocation,
                 "ts": int(time.time()),
             }
             _log(
@@ -3269,6 +3434,10 @@ def execute_open_position(client, coin, decision, state):
             )
             notify_risk_entry_blocked(coin, _risk_decision, _risk_params, _asset_class)
             return False
+
+        # 释放器只放宽网格间距（研究口径 clamp 到 [1,3]），在开仓时冻结到持仓。
+        if _release_spacing_mult > 1.0:
+            addon_pct = float(addon_pct) * _release_spacing_mult
 
         # ── 智能资金分配（使用增强置信度）──
         from capital_manager import (
@@ -3294,7 +3463,7 @@ def execute_open_position(client, coin, decision, state):
             v15_state_positions=_v15_positions,
             # I6：周期类别 × 币种估值 × 整体高估收缩；mode=off 恒 1.0（字节等价）
             budget_multiplier=_select_budget_multiplier(coin),
-            layer_profile=_risk_decision.get("actual_profile"),
+            layer_profile=_release_profile_hint or _risk_decision.get("actual_profile"),
             risk_eval=_risk_params,
             risk_eval_applied=bool(_risk_decision.get("applied", False)),
             asset_class=_asset_class,
@@ -3358,12 +3527,22 @@ def execute_open_position(client, coin, decision, state):
                 f"max_total_notional_usd={alloc.get('max_total_notional_usd')}"
             )
 
+        # release 层上限与 Phase-D 上限取 min；None 表示该层不额外限制。
+        _combined_effective_addons = _position_effective_max_addons(
+            {
+                "ai_effective_max_addons": _phase_d_effective_max_addons,
+                "release_max_addons": _release_max_addons,
+            }
+        )
+        if _phase_d_effective_max_addons is None and _release_max_addons is None:
+            _combined_effective_addons = None
+
         # ── Phase D: G-D2 缩减加仓档（裁剪多余 addon*_usd 预算） ──
         # V15_AI_SHADOW=True 时不修改预算值，仅打印日志
         _pd_original_addons = {f"addon{k}_usd": alloc.get(f"addon{k}_usd", 0) for k in [1, 2, 3, 4]}
         alloc = apply_phase_d_addon_trim(
             alloc,
-            effective_max_addons=_phase_d_effective_max_addons,
+            effective_max_addons=_combined_effective_addons,
             baseline_max_addons=MAX_ADDONS,
             shadow=V15_AI_SHADOW,
         )
@@ -3447,10 +3626,13 @@ def execute_open_position(client, coin, decision, state):
         signal_vol_mult = float(decision.get("vol_mult", 1.0) or 1.0)
         size_mult = float(decision.get("size_mult", 1.0) or 1.0)
         signal_scale = signal_vol_mult * size_mult
-        sizing_mult = risk_mult * (1.0 if is_envelope_v2 else signal_scale)
+        base_sizing_mult = risk_mult * (1.0 if is_envelope_v2 else signal_scale)
+        # release 热度收缩同时作用于首单和整组网格；网格缩放器单独读取
+        # release_size_mult，因此 stored_vol_mult 不预乘 release，避免加仓双重缩放。
+        sizing_mult = base_sizing_mult * _release_size_mult
         # v2 网格函数通过 budget_schema 分支读取 risk_mult；vol_mult=1.0 明确表示
-        # 预算层已包含信号强度，不能再乘一次。v1 保留实际连乘值。
-        stored_vol_mult = 1.0 if is_envelope_v2 else sizing_mult
+        # 预算层已包含信号强度，不能再乘一次。v1 保留信号/risk 的实际连乘值。
+        stored_vol_mult = 1.0 if is_envelope_v2 else base_sizing_mult
         # ── Phase 4: 波浪+fib 时机评分软调控（与回测 v15_backtest.py L1877-L1884 完全同构）──
         # 优先用上层已计算的 timing_mult（=score^V15_TIMING_SIZE_POWER），缺失时回退自算
         timing_score = float(dir_ctx.get("timing_score", 1.0) or 1.0)
@@ -3720,6 +3902,14 @@ def execute_open_position(client, coin, decision, state):
                         "data_quality_reason_codes": _risk_decision.get("data_quality_reason_codes")
                         or [],
                     },
+                    "release_layer": _release_audit,
+                    "release_mode_shadow": _release_allocation,
+                    "release_mode": _release_mode,
+                    "release_enforced": _release_enforce,
+                    "release_size_mult": _release_size_mult,
+                    "release_spacing_mult": _release_spacing_mult,
+                    "release_max_addons": _release_max_addons,
+                    "release_profile_hint": _release_profile_hint,
                     "stress_loss_audit": stress_audit,
                     "vol_mult": stored_vol_mult,
                     "signal_vol_mult": signal_vol_mult,
@@ -3797,11 +3987,8 @@ def execute_addon(client, coin, pos, state):
     direction = pos.get("direction", "LONG")
     is_short = direction == "SHORT"
 
-    # Phase D: G-D2 缩减加仓档 → effective_max_addons（未启用时回退 MAX_ADDONS）
-    eff_max = pos.get("ai_effective_max_addons")
-    if eff_max is None:
-        eff_max = MAX_ADDONS
-    eff_max = int(max(0, min(MAX_ADDONS, eff_max)))
+    # Phase-D/AI 与 release 层上限统一取 min（未启用时回退 MAX_ADDONS）。
+    eff_max = _position_effective_max_addons(pos)
     if addons >= eff_max:
         _log(f"[{coin}] 已达最大加仓次数(当前={addons} 上限={eff_max} 基线MAX={MAX_ADDONS})")
         return False
@@ -3815,7 +4002,8 @@ def execute_addon(client, coin, pos, state):
             return False
 
         params = _get_dynamic_params(client, coin, direction)
-        addon_pct = params["addon_pct"]
+        # 开仓时 release spacing 已放大并冻结到 pos["addon_pct"]；旧仓无该字段时回退动态参数。
+        addon_pct = pos.get("addon_pct") or params["addon_pct"]
         current_price = params["current_price"]
         if current_price <= 0:
             return False
@@ -4124,11 +4312,8 @@ def _place_addon_grid_orders(client, coin, pos):
     pos_side = "short" if is_short else "long"
     side = "buy" if not is_short else "sell"  # 做多加仓=买入, 做空加仓=卖出
 
-    # Phase D: G-D2 缩减加仓档（未启用时 → eff_max = MAX_ADDONS → 基线）
-    eff_max = pos.get("ai_effective_max_addons")
-    if eff_max is None:
-        eff_max = MAX_ADDONS
-    eff_max = int(max(0, min(MAX_ADDONS, eff_max)))
+    # Phase-D/AI 与 release 层上限统一取 min（未启用时回退 MAX_ADDONS）。
+    eff_max = _position_effective_max_addons(pos)
 
     grid_orders = []
     for i in range(eff_max):
@@ -4468,10 +4653,8 @@ def _audit_addon_grid(client, state, *, now=None) -> Dict[str, Dict[str, Any]]:
             open_price = float(pos.get("open_price") or pos.get("entry_price") or 0)
             addon_pct = float(pos.get("addon_pct") or ADDON_PCT)
 
-            # 有效档数：AI 缩档(ai_effective_max_addons) 与当前配置(MAX_ADDONS) 取小，
-            # 配置缩档后 state 里的更深档属历史残留，不再计入「应挂」
-            _eff_raw = pos.get("ai_effective_max_addons")
-            eff_max = MAX_ADDONS if _eff_raw is None else int(max(0, min(MAX_ADDONS, _eff_raw)))
+            # 有效档数：AI/Phase-D 与 release 缩档上限取 min；配置缩档后更深档属历史残留。
+            eff_max = _position_effective_max_addons(pos)
             in_scope = [e for e in pending_entries if int(e.get("tier") or 0) <= eff_max]
             stale = len(pending_entries) - len(in_scope)
             expected_ids = [str(e.get("ord_id")) for e in in_scope]
@@ -4907,6 +5090,7 @@ def _build_entry_risk_context(
         "asset_class": fallback_class,
         "risk_params": None,
         "decision": None,
+        "release_layer": None,
         "class_usage": {},
         "class_used_margin": 0.0,
         "class_positions": len(positions or {}),
@@ -4962,6 +5146,21 @@ def _build_entry_risk_context(
 
         usage = summarize_class_usage(positions or {}, asset_overrides=overrides)
         class_usage = usage.get(asset_class, {})
+
+        try:
+            context["release_layer"] = _build_release_layer(
+                coin, direction, swap_daily, asset_class
+            )
+        except Exception as release_exc:
+            _log(f"[释放器][{coin}] 上下文构造失败(降级不执行): {release_exc}")
+            context["release_layer"] = {
+                "execution_mode": "off",
+                "enforce": False,
+                "allocation": None,
+                "risk_params": {},
+                "evaluation": None,
+                "execution": None,
+            }
 
         mode = str(get_config("V15_RISK_EVALUATOR_MODE", "shadow") or "shadow").lower()
         tier_mode = str(get_config("V15_BUDGET_TIER_MODE", "leader") or "leader").lower()

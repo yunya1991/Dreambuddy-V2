@@ -48,7 +48,7 @@ DEFAULT_LAYER_PROFILES = ("normalized", "base22_equal", "base22_pyramid")
 
 # Phase 3a：仅允许优化当前已接线的出场/时长/确认参数。
 # addon_pct/base_position_pct/TP/杠杆/层数/预算/权重等属于 Phase 3b 或禁改。
-PARAM_BOUNDS: dict[str, dict[str, Any]] = {
+CORE_PARAM_BOUNDS: dict[str, dict[str, Any]] = {
     "trailing_atr_mult": {"type": "float", "min": 0.5, "max": 3.0},
     "trailing_start_ratio": {"type": "float", "min": 0.3, "max": 1.0},
     "elder_ray_floor": {"type": "float", "min": 0.5, "max": 1.2},
@@ -58,6 +58,121 @@ PARAM_BOUNDS: dict[str, dict[str, Any]] = {
     "max_post_addon_hours": {"type": "float", "min": 6.0, "max": 96.0},
     "golden_window_hours": {"type": "float", "min": 2.0, "max": 48.0},
     "regime_cooldown_bars": {"type": "int", "min": 0, "max": 60},
+}
+
+# V15 两层风险：只允许优化标的层热度/释放响应参数。宏观与空间释放共用的
+# Fibonacci 0.382/0.5/0.618 刻度不进入此表；杠杆、预算、槽位和全局层数仍禁改。
+# config_field 供 risk_replay_policy 映射到 ReplayRuleConfig；优化器目标函数
+# 必须真实消费这些键后才可加入 BayesianOptimizer.params_space。
+RISK_LAYER_PARAM_SPECS: dict[str, dict[str, Any]] = {
+    "risk_gain20_threshold": {
+        "type": "float",
+        "min": 0.40,
+        "max": 1.20,
+        "config_field": "gain20_threshold",
+    },
+    "risk_gain50_threshold": {
+        "type": "float",
+        "min": 0.50,
+        "max": 1.50,
+        "config_field": "gain50_threshold",
+    },
+    "risk_gain120_threshold": {
+        "type": "float",
+        "min": 0.60,
+        "max": 2.00,
+        "config_field": "gain120_threshold",
+    },
+    "risk_position_threshold": {
+        "type": "float",
+        "min": 0.60,
+        "max": 0.95,
+        "config_field": "position_threshold",
+    },
+    "risk_heat_size_mult": {
+        "type": "float",
+        "min": 0.40,
+        "max": 0.90,
+        "config_field": "heat_size_mult",
+    },
+    "risk_heat_spacing_mult": {
+        "type": "float",
+        "min": 1.00,
+        "max": 1.50,
+        "config_field": "heat_spacing_mult",
+    },
+    "risk_heat_max_addons": {"type": "int", "min": 0, "max": 4, "config_field": "heat_max_addons"},
+    "risk_depth_strength_382": {
+        "type": "float",
+        "min": 0.00,
+        "max": 0.60,
+        "config_field": "depth_strength_382",
+    },
+    "risk_depth_strength_500": {
+        "type": "float",
+        "min": 0.10,
+        "max": 0.80,
+        "config_field": "depth_strength_500",
+    },
+    "risk_depth_strength_618": {
+        "type": "float",
+        "min": 0.50,
+        "max": 1.00,
+        "config_field": "depth_strength_618",
+    },
+    "risk_time_score_floor": {
+        "type": "float",
+        "min": 0.00,
+        "max": 0.60,
+        "config_field": "time_score_floor",
+    },
+    "risk_time_confirm_threshold": {
+        "type": "float",
+        "min": 0.35,
+        "max": 0.80,
+        "config_field": "time_confirm_threshold",
+    },
+    "risk_joint_full_release_threshold": {
+        "type": "float",
+        "min": 0.65,
+        "max": 0.95,
+        "config_field": "joint_full_release_threshold",
+    },
+    "risk_time_age_target_ratio": {
+        "type": "float",
+        "min": 0.25,
+        "max": 0.75,
+        "config_field": "time_age_target_ratio",
+    },
+    "risk_contraction_full_ratio": {
+        "type": "float",
+        "min": 0.50,
+        "max": 0.85,
+        "config_field": "contraction_full_ratio",
+    },
+    "risk_platform_target_bars": {
+        "type": "int",
+        "min": 8,
+        "max": 30,
+        "config_field": "platform_target_bars",
+    },
+    "risk_reclaim_confirm_bars": {
+        "type": "int",
+        "min": 1,
+        "max": 5,
+        "config_field": "reclaim_confirm_bars",
+    },
+    "risk_breakout_tolerance_pct": {
+        "type": "float",
+        "min": 0.00,
+        "max": 0.03,
+        "config_field": "breakout_tolerance_pct",
+    },
+}
+
+PARAM_BOUNDS: dict[str, dict[str, Any]] = {
+    **CORE_PARAM_BOUNDS,
+    **RISK_LAYER_PARAM_SPECS,
 }
 
 FORBIDDEN_PARAMS = frozenset(
