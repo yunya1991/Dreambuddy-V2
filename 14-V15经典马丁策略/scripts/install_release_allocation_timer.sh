@@ -12,7 +12,12 @@ TIMER_CALENDAR="${V15_RELEASE_ALLOCATION_CALENDAR:-Mon *-*-* 00:30:00 UTC}"
 LOG_DIR="${V15_DIR}/logs"
 OUTPUT_DIR="${V15_DIR}/data/risk_replay"
 
+LOG_FILE="${LOG_DIR}/release_allocation.log"
 mkdir -p "${LOG_DIR}" "${OUTPUT_DIR}"
+# installer 以 root 运行；产物/日志必须交还给服务用户 luke，否则 oneshot 无法写缓存和 JSON。
+chown -R "${DEPLOY_USER}:${DEPLOY_USER}" "${OUTPUT_DIR}"
+touch "${LOG_FILE}"
+chown "${DEPLOY_USER}:${DEPLOY_USER}" "${LOG_FILE}"
 
 SERVICE_PATH="/etc/systemd/system/v15-release-allocation.service"
 TIMER_PATH="/etc/systemd/system/v15-release-allocation.timer"
