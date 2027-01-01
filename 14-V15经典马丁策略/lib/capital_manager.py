@@ -33,6 +33,12 @@ from typing import Optional
 
 BASE_DIR = Path(__file__).parent.parent
 sys.path.insert(0, str(BASE_DIR / "lib"))
+from asset_budget_policy import (  # noqa: E402
+    budget_tier_for_risk_band,
+    build_class_budget,
+    normalize_class_quotas,
+    resolve_asset_class,
+)
 from token_pool_loader import load_coins_with_override  # noqa: E402
 
 try:
@@ -145,6 +151,16 @@ def _safe_cfg_bool(key: str, default: bool) -> bool:
         return bool(default)
 
 
+def _safe_cfg_str(key: str, default: str) -> str:
+    try:
+        v = get_config(key, None)
+        if v is None or str(v).strip() == "":
+            return str(default)
+        return str(v).strip().lower()
+    except Exception:
+        return str(default)
+
+
 # §1 预算分子：默认POOL=$200, UTIL=1.0, CAP=50%权益
 # ⚠️ V15_POOL_SIZE_USDT 是预算池的**下限保障（floor）**，不是单笔/总额上限：
 #    gross = max(POOL_SIZE_USDT, avail_balance) × UTIL，账户余额 4065 时预算仍是千级。
@@ -162,6 +178,9 @@ V15_MIN_MARGIN_FLOOR = _safe_cfg_float("V15_MIN_MARGIN_FLOOR", 5.0)
 # 保证金目标模式（默认 0=关闭，行为与旧口径字节等价）：>0 时进入 margin_envelope_v2，
 # 直接按「权益×PCT − 账户真实已用保证金（含外部仓/挂单冻结）」分配保证金 envelope。
 V15_MARGIN_TARGET_PCT = _safe_cfg_float("V15_MARGIN_TARGET_PCT", 0.0)
+# 信号乘数中枢校准：原始 combined_mult 由置信度/趋势/波动连乘，通过门槛的强趋势信号
+# 实测中位数约 1.6。v2 envelope 先除以该系数，使典型信号回到 16% 标准档；1.0=不校准。
+V15_ENVELOPE_CENTER_MULT = _safe_cfg_float("V15_ENVELOPE_CENTER_MULT", 1.60)
 # 已废弃：v2 envelope 直接按分层保证金预算分配，不再用经验网格系数反推名义池。
 # 保留配置解析仅为兼容旧 env / 部署文件。
 V15_GRID_NOTIONAL_FACTOR = _safe_cfg_float("V15_GRID_NOTIONAL_FACTOR", 2.4)
@@ -172,6 +191,84 @@ V15_COIN_BUDGET_MIN_RATIO = _safe_cfg_float("V15_COIN_BUDGET_MIN_RATIO", 0.625)
 V15_COIN_BUDGET_MAX_RATIO = _safe_cfg_float("V15_COIN_BUDGET_MAX_RATIO", 1.25)
 # 单币「首单 + 全部加仓」合计保证金占权益的硬上限（用户口径：常规16%，最大20%）
 V15_COIN_MARGIN_CAP_PCT = _safe_cfg_float("V15_COIN_MARGIN_CAP_PCT", 0.20)
+# v2 envelope 内首单占比（base22_* profile 使用；用户确认 22%）。
+V15_BASE_ENVELOPE_RATIO = _safe_cfg_float("V15_BASE_ENVELOPE_RATIO", 0.22)
+# 分层策略 profile：normalized（当前云端生产形状）/ base22_equal / base22_pyramid。
+LAYER_PROFILE_NORMALIZED = "normalized"
+LAYER_PROFILE_EQUAL = "base22_equal"
+LAYER_PROFILE_PYRAMID = "base22_pyramid"
+LAYER_PROFILES = (
+    LAYER_PROFILE_NORMALIZED,
+    LAYER_PROFILE_EQUAL,
+    LAYER_PROFILE_PYRAMID,
+)
+V15_LAYER_PROFILE = _safe_cfg_str("V15_LAYER_PROFILE", LAYER_PROFILE_NORMALIZED)
+
+# 资产类别槽位/保证金子池（一期默认强制槽位配额；类别 target 随预算档）。
+V15_CLASS_BUDGET_ENABLED = _safe_cfg_bool("V15_CLASS_BUDGET_ENABLED", True)
+V15_CLASS_QUOTA_ENFORCE = _safe_cfg_bool("V15_CLASS_QUOTA_ENFORCE", True)
+V15_CLASS_SLOT_QUOTAS_RAW = _safe_cfg_str("V15_CLASS_SLOT_QUOTAS", "crypto:3,us_stock:2")
+V15_BUDGET_TIER_DEFAULT = _safe_cfg_str("V15_BUDGET_TIER_DEFAULT", "risk_on")
+V15_BUDGET_TIER_MODE = _safe_cfg_str("V15_BUDGET_TIER_MODE", "static")
+
+
+def _resolve_asset_class_for_symbol(symbol: str) -> str:
+    overrides_raw = get_config("V15_ASSET_CLASS_OVERRIDES", "")
+    overrides = {}
+    for chunk in str(overrides_raw or "").split(","):
+        if ":" in chunk:
+            key, value = chunk.split(":", 1)
+            if key.strip() and value.strip():
+                overrides[key.strip().upper()] = value.strip()
+    return resolve_asset_class(symbol, overrides=overrides)
+
+
+def _build_runtime_class_budget(
+    *,
+    asset_class: str,
+    equity: float,
+    class_used_margin: float,
+    class_positions: int,
+    budget_tier: str | None,
+) -> dict:
+    quotas, _quota_warning = normalize_class_quotas(
+        V15_CLASS_SLOT_QUOTAS_RAW, MAX_CONCURRENT_POSITIONS
+    )
+    quota = int(quotas.get(asset_class, 0))
+    return build_class_budget(
+        asset_class=asset_class,
+        equity=equity,
+        total_slots=max(1, int(MAX_CONCURRENT_POSITIONS)),
+        slot_quota=quota,
+        budget_tier=budget_tier or V15_BUDGET_TIER_DEFAULT,
+        class_used_margin=class_used_margin,
+        class_positions=class_positions,
+        quota_enforce=V15_CLASS_QUOTA_ENFORCE,
+        budget_enforce=V15_CLASS_BUDGET_ENABLED,
+    )
+
+
+def _normalize_layer_profile(profile: str | None = None) -> str:
+    """Return a supported layer profile, failing back to config/default."""
+
+    candidate = str(profile or V15_LAYER_PROFILE or "").strip().lower()
+    aliases = {
+        "equal": LAYER_PROFILE_EQUAL,
+        "base_equal": LAYER_PROFILE_EQUAL,
+        "balanced": LAYER_PROFILE_EQUAL,
+        "pyramid": LAYER_PROFILE_PYRAMID,
+        "base22": LAYER_PROFILE_PYRAMID,
+        "defensive": LAYER_PROFILE_PYRAMID,
+        "norm": LAYER_PROFILE_NORMALIZED,
+        "aggressive": LAYER_PROFILE_NORMALIZED,
+    }
+    candidate = aliases.get(candidate, candidate)
+    if candidate in LAYER_PROFILES:
+        return candidate
+    configured = str(V15_LAYER_PROFILE or "").strip().lower()
+    configured = aliases.get(configured, configured)
+    return configured if configured in LAYER_PROFILES else LAYER_PROFILE_NORMALIZED
+
 
 # v2：per_coin_budget 直接表示「首单 + 全部启用加仓网格」的保证金 envelope。
 MARGIN_ENVELOPE_SCHEMA = "margin_envelope_v2"
@@ -375,21 +472,100 @@ def calculate_single_position_cost(budget=None):
     }
 
 
-def _active_grid_weights(eff_base_pct: float) -> tuple[list[float], list[float]]:
-    """返回启用层的原始比例与归一化权重（底仓 + 前 MAX_ADDONS 档）。"""
+def _active_grid_weights(
+    eff_base_pct: float,
+    layer_profile: str | None = None,
+    max_addons: int | None = None,
+) -> tuple[list[float], list[float], str]:
+    """Return raw configured ratios and normalized envelope weights.
+
+    Profiles:
+    - ``normalized``: normalize BASE/ADDON raw values over active layers.
+    - ``base22_equal``: first order fixed at 22%, remaining 78% split equally.
+    - ``base22_pyramid``: first order fixed at 22%, remaining 78% split by
+      ADDON1..N raw weights (default 5:10:20(:35)).
+    """
+    profile = _normalize_layer_profile(layer_profile)
+    layer_limit = MAX_ADDONS_PER_POSITION if max_addons is None else max(0, int(max_addons))
     raw = [
         float(eff_base_pct),
         ADDON1_PCT,
         ADDON2_PCT,
         ADDON3_PCT,
         ADDON4_PCT,
-    ][: max(1, min(5, MAX_ADDONS_PER_POSITION + 1))]
-    total = sum(raw)
-    if total <= 0:
-        weights = [1.0] + [0.0] * (len(raw) - 1)
+    ][: max(1, min(5, layer_limit + 1))]
+
+    n_addons = len(raw) - 1
+    if n_addons <= 0:
+        return raw, [1.0], profile
+
+    if profile == LAYER_PROFILE_NORMALIZED:
+        total = sum(max(0.0, x) for x in raw)
+        if total <= 0:
+            weights = [1.0 / len(raw)] * len(raw)
+        else:
+            weights = [max(0.0, float(x)) / total for x in raw]
+        return raw, weights, profile
+
+    configured_base_share = float(V15_BASE_ENVELOPE_RATIO)
+    if not 0.0 < configured_base_share < 1.0:
+        configured_base_share = 0.22
+    addon_share_total = 1.0 - configured_base_share
+    addon_raw = raw[1:]
+
+    if profile == LAYER_PROFILE_EQUAL:
+        addon_weights = [addon_share_total / n_addons] * n_addons
     else:
-        weights = [x / total for x in raw]
-    return raw, weights
+        addon_total = sum(max(0.0, x) for x in addon_raw)
+        if addon_total <= 0:
+            addon_weights = [addon_share_total / n_addons] * n_addons
+        else:
+            addon_weights = [
+                addon_share_total * max(0.0, float(x)) / addon_total for x in addon_raw
+            ]
+
+    weights = [configured_base_share] + addon_weights
+    return raw, weights, profile
+
+
+def apply_phase_d_addon_trim(
+    allocation: dict,
+    *,
+    effective_max_addons: int | None,
+    baseline_max_addons: int,
+    shadow: bool = False,
+) -> dict:
+    """Zero disabled add-on layers without redistributing their budget.
+
+    Phase D may reduce the number of grid layers after allocation. The removed
+    amounts stay unused; they are not moved into lower layers. ``total_usd`` is
+    refreshed to the sum of currently active layer amounts, while
+    ``per_coin_budget`` / ``planned_margin_total`` retain the original envelope
+    for conservative budget accounting and position audit.
+    """
+
+    if shadow or effective_max_addons is None:
+        return allocation
+
+    baseline = max(0, min(4, int(baseline_max_addons)))
+    effective = max(0, min(baseline, int(effective_max_addons)))
+    disabled = list(range(effective + 1, baseline + 1))
+    if not disabled:
+        return allocation
+
+    for k in disabled:
+        allocation[f"addon{k}_usd"] = 0.0
+
+    allocation["phase_d_disabled_layers"] = disabled
+    allocation["effective_max_addons"] = effective
+    allocation["total_usd"] = round(
+        sum(
+            float(allocation.get(f"{key}_usd", 0.0) or 0.0)
+            for key in ("base", "addon1", "addon2", "addon3", "addon4")
+        ),
+        2,
+    )
+    return allocation
 
 
 def _compute_margin_envelope(
@@ -401,6 +577,9 @@ def _compute_margin_envelope(
     budget_multiplier: float,
     eff_base_pct: float,
     effective_min_margin: float,
+    layer_profile: str | None = None,
+    asset_class: str | None = None,
+    class_budget: dict | None = None,
 ) -> dict:
     """v2：计算单币「首单 + 全部启用网格」真实保证金 envelope 与分层金额。"""
     equity = max(0.0, float(cap.get("total_eq") or 0.0))
@@ -408,12 +587,25 @@ def _compute_margin_envelope(
     target_pct = max(0.0, float(V15_MARGIN_TARGET_PCT or 0.0))
     n_slots_total = max(1, int(MAX_CONCURRENT_POSITIONS))
 
-    standard = equity * target_pct / n_slots_total
+    cb = class_budget if isinstance(class_budget, dict) else None
+    if cb is not None:
+        standard = max(0.0, float(cb.get("per_coin_standard_usd") or 0.0))
+        if standard <= 0.0:
+            standard = equity * target_pct / n_slots_total
+        coin_cap_pct = float(cb.get("coin_margin_cap_pct") or V15_COIN_MARGIN_CAP_PCT)
+    else:
+        standard = equity * target_pct / n_slots_total
+        coin_cap_pct = float(V15_COIN_MARGIN_CAP_PCT)
+
     floor_envelope = standard * float(V15_COIN_BUDGET_MIN_RATIO)
-    equity_cap = equity * float(V15_COIN_MARGIN_CAP_PCT)
+    equity_cap = equity * coin_cap_pct
     band_ceiling = min(standard * float(V15_COIN_BUDGET_MAX_RATIO), equity_cap)
 
-    strength_scale = max(0.0, float(combined_mult)) * max(0.0, float(budget_multiplier))
+    raw_signal_scale = max(0.0, float(combined_mult))
+    center_mult = max(1e-9, float(V15_ENVELOPE_CENTER_MULT or 1.0))
+    signal_scale_centered = raw_signal_scale / center_mult
+    budget_scale = max(0.0, float(budget_multiplier))
+    strength_scale = signal_scale_centered * budget_scale
     desired = standard * strength_scale
     desired = max(floor_envelope, min(desired, band_ceiling)) if band_ceiling > 0 else desired
 
@@ -425,12 +617,26 @@ def _compute_margin_envelope(
     # 那会让强度高的币也无法超过标准 16%。同一轮连续开仓时，下单+网格冻结会
     # 实时改变 frozenBal/availEq，下一笔分配重新读取账户，自然顺序占用额度。
     cash_room = avail_cash / cash_buffer
-    funding_cap = max(0.0, min(target_room, cash_room))
-    # 10% 下限是策略口径：若账户级剩余空间连最低 envelope 都不够，就不开「缩水仓」。
-    room_below_floor = funding_cap + 1e-9 < floor_envelope
-    envelope = min(desired, funding_cap) if not room_below_floor else 0.0
+    account_funding_cap = max(0.0, min(target_room, cash_room))
 
-    _, weights = _active_grid_weights(eff_base_pct)
+    class_room = None
+    class_gate_blocked = False
+    class_reason_codes: list[str] = []
+    if cb is not None:
+        class_room = max(0.0, float(cb.get("class_budget_remaining_usd") or 0.0))
+        class_gate_blocked = not bool(cb.get("allowed_for_new_position", True))
+        class_reason_codes = list(cb.get("reason_codes") or [])
+        funding_cap = min(account_funding_cap, class_room)
+    else:
+        funding_cap = account_funding_cap
+
+    # 10% 下限是策略口径：若账户或类别剩余空间连最低 envelope 都不够，就不开「缩水仓」。
+    account_room_below_floor = account_funding_cap + 1e-9 < floor_envelope
+    class_room_below_floor = class_room is not None and class_room + 1e-9 < floor_envelope
+    room_below_floor = account_room_below_floor or class_room_below_floor
+    envelope = 0.0 if (room_below_floor or class_gate_blocked) else min(desired, funding_cap)
+
+    _, weights, profile = _active_grid_weights(eff_base_pct, layer_profile)
     amounts = [envelope * w for w in weights]
     while len(amounts) < 5:
         amounts.append(0.0)
@@ -438,13 +644,20 @@ def _compute_margin_envelope(
 
     min_base_margin = max(0.0, float(effective_min_margin or 0.0))
     allowed = envelope > 0 and base_usd + 1e-9 >= min_base_margin
-    if room_below_floor:
+    if class_gate_blocked:
+        reason = ",".join(class_reason_codes) or "CLASS_BUDGET_BLOCKED"
+    elif class_room_below_floor:
         reason = (
-            f"账户级剩余保证金额度 ${funding_cap:.2f} 低于单币下限 "
+            f"资产类别剩余保证金额度 ${class_room:.2f} 低于单币下限 "
+            f"${floor_envelope:.2f}（类别配额/子池约束）"
+        )
+    elif account_room_below_floor:
+        reason = (
+            f"账户级剩余保证金额度 ${account_funding_cap:.2f} 低于单币下限 "
             f"${floor_envelope:.2f}（10%权益；含外部仓占用/可用余额约束）"
         )
     elif envelope <= 0:
-        reason = "账户级保证金目标空间不足（target margin room=0，含外部仓占用）"
+        reason = "账户级/类别保证金目标空间不足（target/class room=0）"
     elif not allowed:
         reason = (
             f"目标空间/可用资金限制后底仓保证金 ${base_usd:.2f} "
@@ -464,10 +677,27 @@ def _compute_margin_envelope(
         "addon3_usd": a3,
         "addon4_usd": a4,
         "layer_weights": weights,
+        "layer_profile": profile,
+        "asset_class": (cb or {}).get("asset_class") or asset_class,
+        "account_equity_usd": equity,
+        "budget_tier": (cb or {}).get("budget_tier"),
+        "class_target_pct": (cb or {}).get("class_target_pct"),
+        "class_target_margin_usd": (cb or {}).get("class_target_margin_usd"),
+        "class_budget_remaining_usd": class_room,
+        "class_slot_quota": (cb or {}).get("slot_quota"),
+        "class_positions": (cb or {}).get("class_positions"),
+        "class_gate_reason_codes": class_reason_codes,
+        "coin_margin_cap_pct": coin_cap_pct,
+        "base_envelope_ratio": weights[0] if weights else 0.0,
         "standard_envelope": standard,
         "desired_envelope": desired,
         "floor_envelope": floor_envelope,
         "ceiling_envelope": band_ceiling,
+        "signal_mult_raw": raw_signal_scale,
+        "signal_scale_centered": signal_scale_centered,
+        "budget_scale": budget_scale,
+        "strength_scale": strength_scale,
+        "center_mult": center_mult,
         "target_room": target_room,
         "cash_room": cash_room,
         "funding_cap": funding_cap,
@@ -484,6 +714,14 @@ def calculate_per_coin_allocation(
     v15_used_usd=None,
     v15_state_positions=None,
     budget_multiplier=1.0,
+    layer_profile: str | None = None,
+    risk_eval: dict | None = None,
+    risk_eval_applied: bool | None = None,
+    asset_class: str | None = None,
+    class_budget: dict | None = None,
+    class_used_margin: float | None = None,
+    class_positions: int | None = None,
+    budget_tier: str | None = None,
 ):
     """基于趋势强度+置信度+波动率的智能资金分配
 
@@ -656,6 +894,32 @@ def calculate_per_coin_allocation(
     #  b) 权益口径硬上限：单币「首单 + 全部加仓」合计保证金 ≤ 权益 × V15_COIN_MARGIN_CAP_PCT
     _eff_base_pct = _get_effective_base_pct()
 
+    actual_layer_profile = _normalize_layer_profile(layer_profile)
+    _risk_eval = risk_eval if isinstance(risk_eval, dict) else {}
+    if risk_eval_applied is None:
+        risk_eval_applied = bool(_risk_eval.get("applied", False))
+
+    resolved_asset_class = str(asset_class or "").strip().lower() or (
+        _resolve_asset_class_for_symbol(symbol)
+    )
+
+    # trader 未预构造 class_budget 时，在资金层用真实权益和类别用量构造。
+    runtime_class_budget = class_budget if isinstance(class_budget, dict) else None
+    if runtime_class_budget is None and V15_CLASS_BUDGET_ENABLED:
+        if budget_tier:
+            resolved_tier = budget_tier
+        elif str(V15_BUDGET_TIER_MODE or "static").strip().lower() == "risk" and risk_eval_applied:
+            resolved_tier = budget_tier_for_risk_band(_risk_eval.get("risk_band") or "unknown")
+        else:
+            resolved_tier = V15_BUDGET_TIER_DEFAULT
+        runtime_class_budget = _build_runtime_class_budget(
+            asset_class=resolved_asset_class,
+            equity=max(0.0, float(cap.get("total_eq") or 0.0)),
+            class_used_margin=max(0.0, float(class_used_margin or 0.0)),
+            class_positions=max(0, int(class_positions or 0)),
+            budget_tier=resolved_tier,
+        )
+
     # ── v2 保证金 envelope：target 模式下直接分配真实保证金分层预算 ──
     if float(V15_MARGIN_TARGET_PCT or 0.0) > 0:
         env = _compute_margin_envelope(
@@ -666,6 +930,9 @@ def calculate_per_coin_allocation(
             budget_multiplier=_budget_mult,
             eff_base_pct=_eff_base_pct,
             effective_min_margin=_EFF_MIN,
+            layer_profile=actual_layer_profile,
+            asset_class=resolved_asset_class,
+            class_budget=runtime_class_budget,
         )
         _envelope = env["per_coin_budget"]
         _base = env["base_usd"]
@@ -708,11 +975,29 @@ def calculate_per_coin_allocation(
                 2,
             ),
             "layer_weights": [round(x, 6) for x in env["layer_weights"]],
+            "layer_profile": env["layer_profile"],
+            "asset_class": env.get("asset_class"),
+            "account_equity_usd": env.get("account_equity_usd"),
+            "budget_tier": env.get("budget_tier"),
+            "class_target_pct": env.get("class_target_pct"),
+            "class_target_margin_usd": env.get("class_target_margin_usd"),
+            "class_budget_remaining_usd": env.get("class_budget_remaining_usd"),
+            "class_slot_quota": env.get("class_slot_quota"),
+            "class_positions": env.get("class_positions"),
+            "class_gate_reason_codes": env.get("class_gate_reason_codes"),
+            "coin_margin_cap_pct": env.get("coin_margin_cap_pct"),
+            "risk_band": _risk_eval.get("risk_band"),
+            "risk_ratio": _risk_eval.get("ratio"),
+            "risk_eval_applied": bool(risk_eval_applied),
+            "risk_eval_schema_version": _risk_eval.get("schema_version"),
+            "base_envelope_ratio": round(env["base_envelope_ratio"], 6),
             "envelope_bounds": {
                 "standard": round(env["standard_envelope"], 2),
                 "desired": round(env["desired_envelope"], 2),
                 "floor": round(env["floor_envelope"], 2),
                 "ceiling": round(env["ceiling_envelope"], 2),
+                "signal_scale_centered": round(env["signal_scale_centered"], 4),
+                "center_mult": round(env["center_mult"], 4),
                 "target_room": round(env["target_room"], 2),
                 "cash_room": round(env["cash_room"], 2),
                 "funding_cap": round(env["funding_cap"], 2),
@@ -723,6 +1008,7 @@ def calculate_per_coin_allocation(
                 "conf_mult": round(conf_mult, 3),
                 "vol_adjust": round(vol_adjust, 3),
                 "combined_mult": round(combined_mult, 3),
+                "signal_scale_centered": round(env["signal_scale_centered"], 3),
                 "budget_multiplier": round(_budget_mult, 3),
                 "elder_ray_direction": elder_ray.get("direction") if elder_ray else "N/A",
                 "elder_ray_ema_trend": elder_ray.get("ema_trend") if elder_ray else "N/A",

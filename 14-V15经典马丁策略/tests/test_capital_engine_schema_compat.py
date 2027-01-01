@@ -104,8 +104,11 @@ def test_run_backtest_accepts_legacy_partial_params(engine_env, monkeypatch):
     result = engine.run_backtest(["BTC"])
 
     assert result["total_trades"] == 0
-    expected_tp = engine._get_default_params()["tp_pct_btc"]
-    assert captured["custom_tp_pct"] == pytest.approx(expected_tp)
+    assert "custom_tp_pct" not in captured
+    profile = captured["tp_profile"]
+    assert profile["asset_class"] == "crypto"
+    assert profile["floor_pct"] == pytest.approx(0.04)
+    assert captured["apply_signal_vol_to_levels"] is False
 
 
 def test_run_optimization_persists_and_writes_complete_params(engine_env, monkeypatch):
@@ -144,7 +147,7 @@ def test_run_optimization_persists_and_writes_complete_params(engine_env, monkey
 
     monkeypatch.setattr(bayesian_optimizer, "V15CapitalOptimizer", FakeOptimizer)
 
-    result = engine.run_optimization(["BTC"], init_points=1, iterations=1)
+    result = engine.run_optimization(["BTC"], init_points=1, iterations=1, apply=True)
 
     assert result["best_score"] == pytest.approx(12.34)
 

@@ -54,6 +54,19 @@ try:
 except Exception:
     pass
 
+import okx_market_data  # noqa: E402
+import risk_cell_adapter as cell_adapter  # noqa: E402
+import strategy_optimizer_governance as gov  # noqa: E402
+from asset_tp_profile_provider import (  # noqa: E402
+    build_asset_tp_profile,
+    canonical_asset_class,
+)
+from capital_reporting import (  # noqa: E402
+    format_monthly_report,
+    notify_monthly_report,
+)
+from token_pool_loader import load_allowlist  # noqa: E402
+
 ARTIFACTS_DIR = STRATEGY_DIR / "data" / "capital_manager"
 ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -126,6 +139,432 @@ class CapitalManagerEngine:
     def _current_params(self) -> dict:
         return self._normalize_current_params(self.state.get("current_params"))
 
+    # ── 周度策略参数寻优治理 ───────────────────────────────────────────────
+
+    @staticmethod
+    def _hash_file(path: Path) -> str | None:
+        import hashlib
+
+        try:
+            if not path.is_file():
+                return None
+            digest = hashlib.sha256()
+            with path.open("rb") as handle:
+                for chunk in iter(lambda: handle.read(65536), b""):
+                    digest.update(chunk)
+            return digest.hexdigest()
+        except OSError:
+            return None
+
+    def _optimizer_code_hashes(self) -> dict[str, str]:
+        files = {
+            "governance": BASE_DIR / "strategy_optimizer_governance.py",
+            "bayesian_optimizer": BASE_DIR / "bayesian_optimizer.py",
+            "capital_manager_engine": BASE_DIR / "capital_manager_engine.py",
+            "token_pool_loader": BASE_DIR / "token_pool_loader.py",
+            "v15_backtest": STRATEGY_DIR / "core" / "v15_backtest.py",
+        }
+        hashes: dict[str, str] = {}
+        for name, path in files.items():
+            file_hash = self._hash_file(path)
+            if file_hash:
+                hashes[name] = file_hash
+        return hashes
+
+    def _optimizer_data_hashes(self, symbols: list[str]) -> dict[str, str]:
+        """对本地回测 K 线缓存做内容 hash；无缓存的币返回 missing 标记。"""
+
+        data_dir = STRATEGY_DIR / "data" / "backtest_cache"
+        hashes: dict[str, str] = {}
+        for symbol in symbols:
+            symbol_key = str(symbol).upper()
+            files = sorted(data_dir.glob(f"{symbol_key}_*.json"))
+            if not files:
+                hashes[symbol_key] = "missing"
+                continue
+            combined = []
+            for path in files:
+                file_hash = self._hash_file(path)
+                if file_hash:
+                    combined.append(f"{path.name}:{file_hash}")
+            hashes[symbol_key] = gov._canonical_hash(combined) if combined else "missing"
+        return hashes
+
+    def build_optimizer_universe(
+        self,
+        coins=None,
+        *,
+        allowlist=None,
+        tradable_symbols=None,
+    ) -> dict:
+        """构造白名单 universe manifest；未显式传 allowlist 时读环境配置。"""
+
+        if allowlist is None:
+            allowlist = load_allowlist("V15_COIN_ALLOWLIST")
+
+        if tradable_symbols is None:
+            try:
+                from symbol_mapper import is_supported
+
+                candidate = coins or allowlist or []
+                tradable_symbols = [symbol for symbol in candidate if is_supported(symbol, "okx")]
+            except Exception:
+                # 交易性过滤不可用时不伪造过滤结果；白名单边界仍强制生效。
+                tradable_symbols = None
+
+        requested = coins if coins is not None else allowlist
+        manifest = gov.resolve_optimizer_universe(
+            requested_symbols=requested,
+            allowlist=allowlist or [],
+            tradable_symbols=tradable_symbols,
+            code_hashes=self._optimizer_code_hashes(),
+        )
+        if manifest.get("universe"):
+            manifest["data_hashes"] = self._optimizer_data_hashes(manifest["universe"])
+            # universe hash 需要把 data hash 也纳入，重新归一化一次。
+            manifest["universe_hash"] = gov._canonical_hash(
+                {
+                    "universe": manifest["universe"],
+                    "code_hashes": manifest["code_hashes"],
+                    "data_hashes": manifest["data_hashes"],
+                }
+            )
+        return manifest
+
+    def _optimizer_champion_params(self) -> dict:
+        try:
+            from bayesian_optimizer import load_active_params
+
+            params = load_active_params()
+            if isinstance(params, dict) and params:
+                return self._normalize_current_params(params)
+        except Exception:
+            pass
+        return self._current_params()
+
+    def build_weekly_gate(
+        self,
+        *,
+        universe_manifest: dict,
+        candidate_params: dict | None,
+        cell_reports: dict,
+        report_hash: str | None,
+        champion_params: dict | None = None,
+        risk_types=gov.DEFAULT_RISK_TYPES,
+        strategy_ids=gov.DEFAULT_STRATEGY_IDS,
+        profiles=gov.DEFAULT_LAYER_PROFILES,
+    ) -> dict:
+        champion = champion_params or self._optimizer_champion_params()
+        cells = gov.build_optimization_cells(
+            universe_manifest.get("universe") or [],
+            asset_resolver=canonical_asset_class,
+            risk_types=risk_types,
+            strategy_ids=strategy_ids,
+            profiles=profiles,
+        )
+        return gov.evaluate_promotion_gate(
+            candidate_params=candidate_params or {},
+            champion_params=champion,
+            universe_manifest=universe_manifest,
+            cells=cells,
+            cell_reports=cell_reports or {},
+            report_hash=report_hash,
+        )
+
+    def apply_weekly_search_bounds(
+        self,
+        optimizer,
+        *,
+        champion_params: dict | None = None,
+        max_weekly_relative_change: float = gov.DEFAULT_MAX_WEEKLY_RELATIVE_CHANGE,
+    ) -> dict:
+        """把治理层单周变化包络应用到 Bayesian 优化器现有搜索空间。"""
+
+        champion = champion_params or self._optimizer_champion_params()
+        existing_space = dict(getattr(optimizer, "params_space", {}) or {})
+        governed_space = gov.build_weekly_search_bounds(
+            champion,
+            existing_space=existing_space,
+            max_relative_change=max_weekly_relative_change,
+        )
+        # 不向优化器新增其目标函数尚未消费的参数；同时剔除治理层不认识的键。
+        narrowed = {key: bounds for key, bounds in governed_space.items() if key in existing_space}
+        optimizer.params_space = narrowed
+        return narrowed
+
+    @staticmethod
+    def _build_validation_grid(
+        base_params: dict,
+    ) -> list[dict]:
+        """围绕候选参数构造单维 ±邻域，用于参数高原与 CSCV/PBO。"""
+
+        specs = (
+            ("trailing_atr_mult", 0.15),
+            ("trailing_start_ratio", 0.10),
+            ("max_base_holding_hours", 0.10),
+        )
+        grid: list[dict] = []
+        seen: set[tuple[str, float]] = set()
+        for key, pct in specs:
+            bound = gov.PARAM_BOUNDS.get(key) or {}
+            try:
+                center = float(base_params.get(key))
+            except (TypeError, ValueError):
+                continue
+            for direction in (-1.0, 1.0):
+                value = center * (1.0 + direction * pct)
+                if bound:
+                    value = max(float(bound["min"]), min(float(bound["max"]), value))
+                if bound.get("type") == "int":
+                    value = float(int(round(value)))
+                value = round(value, 6)
+                dedupe_key = (key, value)
+                if abs(value - center) < 1e-9 or dedupe_key in seen:
+                    continue
+                seen.add(dedupe_key)
+                params = dict(base_params)
+                params[key] = int(value) if bound.get("type") == "int" else value
+                label = f"{'down' if direction < 0 else 'up'}_{abs(int(pct * 100))}pct"
+                grid.append({"name": f"{key}:{label}", "params": params})
+        return grid
+
+    def run_segmented_matrix(
+        self,
+        universe: list[str],
+        candidate_params: dict | None,
+        *,
+        champion_params: dict | None = None,
+        profiles=gov.DEFAULT_LAYER_PROFILES,
+        max_addons: int = 3,
+        progress_callback=None,
+    ) -> tuple[list[dict], dict]:
+        """按 profile × champion/candidate 独立回测并生成 risk cell reports。"""
+
+        # 回测核心位于历史中文目录结构下；入口运行期需要定位 core/。
+        core_path = str(STRATEGY_DIR / "core")
+        if core_path not in sys.path:
+            sys.path.insert(0, core_path)  # noqa: guard-sys-path
+        from v15_backtest import fetch_klines
+        from v15_backtest import run_backtest as bt_run
+
+        champion = champion_params or self._optimizer_champion_params()
+        candidate_effective = {**dict(champion or {}), **dict(candidate_params or {})}
+        validation_grid = self._build_validation_grid(candidate_effective)
+        wf_config = {
+            "folds": 4,
+            "warmup_bars": 200,
+            "purge_bars": 24,
+            "embargo_bars": 6,
+        }
+        current = self._current_params()
+        audit_leverage = float(current.get("leverage") or champion.get("leverage") or 5.0)
+
+        def market_data_provider(symbol: str):
+            data, sources = okx_market_data.fetch_market_snapshot(
+                symbol,
+                (("4h", 1500), ("1d", 400), ("1w", 200)),
+                primary_fetch=fetch_klines,
+            )
+            # 适配器只读取周期键；下划线元数据用于在 run 记录中保留数据源。
+            data["_sources"] = sources
+            return data
+
+        def backtest_fn(symbol: str, klines, params: dict, **kwargs):
+            tp_profile = build_asset_tp_profile(symbol)
+            capital_per_coin = float(current.get("total_budget") or 10000.0) / max(1, len(universe))
+            base_usd = capital_per_coin * float(current.get("base_position_pct") or 0.22)
+            addon_total = capital_per_coin * sum(
+                float(current.get(key) or 0.0) for key in ("addon1_pct", "addon2_pct", "addon3_pct")
+            )
+            effective_base_pct = (
+                (base_usd + addon_total) / capital_per_coin
+                if capital_per_coin > 0
+                else float(current.get("base_position_pct") or 0.22)
+            )
+
+            bt_module = sys.modules.get("v15_backtest")
+            old_floor = getattr(bt_module, "_elder_ray_floor", 0.9)
+            old_ceil = getattr(bt_module, "_elder_ray_ceil", 1.5)
+            if bt_module is not None:
+                bt_module._elder_ray_floor = float(params.get("elder_ray_floor", old_floor))
+                bt_module._elder_ray_ceil = float(params.get("elder_ray_ceil", old_ceil))
+            try:
+                return bt_run(
+                    coin=symbol,
+                    klines=klines,
+                    initial_capital=capital_per_coin,
+                    base_position_pct=effective_base_pct,
+                    confidence_threshold=0,
+                    long_only=True,
+                    position_tf="4h",
+                    tp_profile=tp_profile,
+                    apply_signal_vol_to_levels=False,
+                    trend_filter_mode=current.get("trend_filter_mode", "none"),
+                    trend_filter_period=current.get("trend_filter_period", 60),
+                    use_trailing_tp=True,
+                    trailing_atr_mult=float(params.get("trailing_atr_mult", 1.0)),
+                    trailing_start_pct_of_tp=float(params.get("trailing_start_ratio", 0.8)),
+                    btc_windvane_confirm_days=int(params.get("btc_windvane_confirm_days", 3)),
+                    max_base_holding_hours=float(params.get("max_base_holding_hours", 29.9)),
+                    max_post_addon_hours=float(params.get("max_post_addon_hours", 37.7)),
+                    golden_window_hours=float(params.get("golden_window_hours", 11.1)),
+                    regime_cooldown_bars=int(params.get("regime_cooldown_bars", 0)),
+                    **kwargs,
+                )
+            finally:
+                if bt_module is not None:
+                    bt_module._elder_ray_floor = old_floor
+                    bt_module._elder_ray_ceil = old_ceil
+
+        return cell_adapter.execute_profile_matrix(
+            universe,
+            champion_params=champion,
+            candidate_params=candidate_effective,
+            market_data_provider=market_data_provider,
+            backtest_fn=backtest_fn,
+            profiles=profiles,
+            max_addons=max_addons,
+            asset_resolver=canonical_asset_class,
+            parameter_grid=validation_grid,
+            wf_config=wf_config,
+            progress_callback=progress_callback,
+            leverage=audit_leverage,
+        )
+
+    def run_weekly(
+        self,
+        coins=None,
+        *,
+        cell_reports: dict | None = None,
+        candidate_params: dict | None = None,
+        optimization_runner=None,
+        cell_runner=None,
+        matrix_summary: dict | None = None,
+        release_store=None,
+        risk_types=gov.DEFAULT_RISK_TYPES,
+        strategy_ids=gov.DEFAULT_STRATEGY_IDS,
+        profiles=gov.DEFAULT_LAYER_PROFILES,
+        now: datetime | None = None,
+    ) -> dict:
+        """周度寻优入口。
+
+        ``cell_runner`` 通常由 CLI 注入 ``self.run_segmented_matrix``；单元测试可
+        注入 fake 或直接传 ``cell_reports``。未提供分格证据时门禁 fail-closed。
+        """
+
+        now = now or datetime.now(timezone.utc)
+        manifest = self.build_optimizer_universe(coins)
+        optimization_result = None
+        optimization_error = None
+
+        if manifest.get("allowed"):
+            if optimization_runner is None:
+                optimization_runner = lambda coins: self.run_optimization(  # noqa: E731
+                    coins, apply=False
+                )
+            try:
+                optimization_result = optimization_runner(manifest["universe"])
+            except Exception as exc:
+                optimization_error = f"{type(exc).__name__}: {exc}"
+            if candidate_params is None and isinstance(optimization_result, dict):
+                raw_best = optimization_result.get("best_params") or {}
+                candidate_params = {
+                    key: value for key, value in raw_best.items() if key in gov.PARAM_BOUNDS
+                }
+
+        cell_run_error = None
+        if (
+            cell_reports is None
+            and cell_runner is not None
+            and manifest.get("allowed")
+            and candidate_params
+        ):
+            try:
+                matrix_output = cell_runner(
+                    manifest["universe"],
+                    candidate_params,
+                    profiles=profiles,
+                )
+                if isinstance(matrix_output, tuple) and len(matrix_output) == 2:
+                    matrix_runs, cell_reports = matrix_output
+                else:
+                    matrix_runs, cell_reports = [], matrix_output
+                matrix_summary = {
+                    "run_count": len(matrix_runs or []),
+                    "error_runs": sum(
+                        1
+                        for run in (matrix_runs or [])
+                        if isinstance(run, dict)
+                        and (run.get("execution_error") or run.get("data_error"))
+                    ),
+                }
+            except Exception as exc:
+                cell_run_error = f"{type(exc).__name__}: {exc}"
+                cell_reports = {}
+
+        report_core = {
+            "schema": gov.REPORT_SCHEMA,
+            "report_type": "weekly_strategy_optimization",
+            "report_date": now.isoformat(),
+            "universe_manifest": manifest,
+            "cell_reports": cell_reports or {},
+            "matrix_summary": matrix_summary,
+            "cell_run_error": cell_run_error,
+            "optimization_result": optimization_result,
+            "optimization_error": optimization_error,
+            "activation_policy": "gate_then_versioned_atomic_publish_with_rollback",
+            "activation_mode": "restart_required_v1",
+        }
+        report_hash = gov._canonical_hash(report_core)
+        gate = self.build_weekly_gate(
+            universe_manifest=manifest,
+            candidate_params=candidate_params,
+            cell_reports=cell_reports or {},
+            report_hash=report_hash,
+            risk_types=risk_types,
+            strategy_ids=strategy_ids,
+            profiles=profiles,
+        )
+
+        timestamp = now.strftime("%Y%m%d")
+        report_file = ARTIFACTS_DIR / f"weekly_optimizer_report_{timestamp}.json"
+        release_info = None
+        published = False
+        publish_error = None
+
+        if gate.get("approved"):
+            store = release_store or gov.ParameterReleaseStore()
+            try:
+                release_info = store.publish(
+                    candidate_params=candidate_params or {},
+                    gate_decision=gate,
+                    universe_manifest=manifest,
+                    report=report_core,
+                    source_report_path=report_file,
+                    published_at=now.isoformat(),
+                    score=float((optimization_result or {}).get("best_score") or 0.0),
+                )
+                published = True
+            except Exception as exc:  # 发布失败不能让周报落盘失败
+                publish_error = str(exc)
+
+        report = {
+            **report_core,
+            "report_hash": report_hash,
+            "gate_decision": gate,
+            "champion_params": self._optimizer_champion_params(),
+            "candidate_params": candidate_params,
+            "published": published,
+            "publish_error": publish_error,
+            "release": release_info,
+        }
+
+        ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
+        latest_file = ARTIFACTS_DIR / "latest_weekly_optimizer_report.json"
+        report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False))
+        latest_file.write_text(json.dumps(report, indent=2, ensure_ascii=False))
+        return report
+
     # ── 回测引擎 ──────────────────────────────────────────────────────────
 
     def run_backtest(self, coins=None) -> dict:
@@ -136,7 +575,7 @@ class CapitalManagerEngine:
             core_path = str(STRATEGY_DIR / "core")
             if core_path not in sys.path:
                 sys.path.insert(0, core_path)
-            from v15_backtest import calc_30d_volatility, fetch_klines
+            from v15_backtest import fetch_klines
             from v15_backtest import run_backtest as bt_run
         except ImportError as e:
             return {"error": f"无法导入回测模块: {e}"}
@@ -153,21 +592,12 @@ class CapitalManagerEngine:
         coin_results = {}
         total_trades = 0
 
-        btc_vol = 0.02
-        btc_klines_1d = fetch_klines("BTC", "1d", 400)
-        if btc_klines_1d:
-            btc_vol = calc_30d_volatility(btc_klines_1d) or 0.02
-
         for coin in coins:
             klines = fetch_klines(coin, "4h", 1500)
             if not klines or len(klines) < 200:
                 continue
 
-            klines_1d = fetch_klines(coin, "1d", 400)
-            coin_vol = calc_30d_volatility(klines_1d) if klines_1d else btc_vol
-            vol_ratio = max(0.5, min(2.0, coin_vol / btc_vol)) if btc_vol > 0 else 1.0
-            tp_pct = params["tp_pct_btc"] * vol_ratio
-
+            tp_profile = build_asset_tp_profile(coin)
             capital_per_coin = params["total_budget"] / len(coins)
             base_usd = capital_per_coin * params["base_position_pct"]
             addon_total = capital_per_coin * (
@@ -184,7 +614,8 @@ class CapitalManagerEngine:
                 confidence_threshold=0,
                 long_only=True,
                 position_tf="4h",
-                custom_tp_pct=tp_pct,
+                tp_profile=tp_profile,
+                apply_signal_vol_to_levels=False,
                 trend_filter_mode=params["trend_filter_mode"],
                 trend_filter_period=params["trend_filter_period"],
             )
@@ -275,13 +706,22 @@ class CapitalManagerEngine:
 
     # ── 贝叶斯优化 ────────────────────────────────────────────────────────
 
-    def run_optimization(self, coins=None, init_points=5, iterations=20) -> dict:
-        """运行贝叶斯参数优化
+    def run_optimization(
+        self,
+        coins=None,
+        init_points=5,
+        iterations=20,
+        apply: bool = False,
+    ) -> dict:
+        """运行贝叶斯参数优化。
+
+        默认 ``apply=False``：只记录提案与历史，不覆盖当前生效参数，也不写
+        ``.env.v15``。显式 ``apply=True`` 才沿用旧的自动写配置行为。
 
         流程：
         1. 先运行回测，获取各层收益特征
         2. 基于回测数据运行贝叶斯优化
-        3. 更新最优参数到状态和配置文件
+        3. 按 apply 决定是否更新当前参数和配置文件
         """
         coins = coins or ["BTC", "ETH", "SOL", "ARB", "OP"]
 
@@ -297,6 +737,11 @@ class CapitalManagerEngine:
             return {"error": f"无法导入优化器: {e}"}
 
         optimizer = V15CapitalOptimizer(coins=coins, initial_capital=10000.0)
+        champion_params = self._optimizer_champion_params()
+        weekly_search_space = self.apply_weekly_search_bounds(
+            optimizer,
+            champion_params=champion_params,
+        )
         best_params, round_results = optimizer.iterate_optimize(
             rounds=3,
             init_points=init_points,
@@ -304,29 +749,44 @@ class CapitalManagerEngine:
             save=True,
         )
 
-        print("阶段3: 更新配置...")
+        print("阶段3: 保存优化提案" + ("并更新配置..." if apply else "（仅报告，不写配置）..."))
         normalized_best_params = self._normalize_current_params(best_params)
-        self.state["current_params"] = normalized_best_params
+        timestamp = datetime.now(timezone.utc).isoformat()
+
+        # 报告模式下 current_params 仍代表当前/配置基线；优化结果作为提案单独保存。
+        self.state["last_proposed_params"] = normalized_best_params
+        if apply:
+            self.state["current_params"] = normalized_best_params
+
         self.state["last_optimization"] = {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": timestamp,
             "best_score": optimizer.best_score,
             "coins": coins,
             "init_points": init_points,
             "iterations": iterations,
             "mode": "three_round_iterative",
             "rounds": len(round_results),
+            "applied": apply,
+            "weekly_search_space": {
+                key: list(bounds) for key, bounds in weekly_search_space.items()
+            },
         }
         self.state["optimization_count"] = self.state.get("optimization_count", 0) + 1
         self._save_state()
 
-        self._update_config_file(normalized_best_params)
+        if apply:
+            self._update_config_file(normalized_best_params)
 
         self._append_optimization_history(
             {
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": timestamp,
                 "params": normalized_best_params,
+                "applied": apply,
                 "best_score": optimizer.best_score,
                 "mode": "three_round_iterative",
+                "weekly_search_space": {
+                    key: list(bounds) for key, bounds in weekly_search_space.items()
+                },
                 "round_results": round_results,
                 "backtest_summary": {
                     "total_trades": backtest.get("total_trades", 0),
@@ -338,7 +798,13 @@ class CapitalManagerEngine:
         return {
             "best_params": normalized_best_params,
             "best_score": optimizer.best_score,
+            "applied": apply,
+            "config_applied": apply,
+            "apply_mode": "config_write" if apply else "report_only",
             "rounds": len(round_results),
+            "weekly_search_space": {
+                key: list(bounds) for key, bounds in weekly_search_space.items()
+            },
             "round_results": round_results,
             "backtest_summary": {
                 "total_trades": backtest.get("total_trades", 0),
@@ -487,18 +953,21 @@ class CapitalManagerEngine:
 
     # ── 月度运行 ──────────────────────────────────────────────────────────
 
-    def run_monthly(self, coins=None) -> dict:
-        """月度运行入口：完整的三轮反馈优化流程
+    def run_monthly(self, coins=None, apply: bool = False) -> dict:
+        """月度运行入口：完整的三轮反馈优化流程。
+
+        默认只生成报告并通过监控系统通知，不更新配置；显式 apply=True
+        才写回 .env.v15（保留给人工/明确授权的执行入口）。
 
         流程：
         1. 回测（统计各层收益特征 + 基线数据）
         2. 趋势过滤分析（当前各币种趋势状态）
         3. 三轮反馈迭代优化（回测→贝叶斯优化→回测验证，三轮收敛）
-        4. 更新配置文件
-        5. 生成月度报告
+        4. 生成报告并通知；apply 模式才更新配置文件
         """
+        mode_label = "参数写入模式" if apply else "仅报告模式（不写配置）"
         print(f"\n{'='*70}")
-        print("  资金管理引擎 - 月度运行（三轮反馈优化）")
+        print(f"  资金管理引擎 - 月度运行（三轮反馈优化 · {mode_label}）")
         print(f"  时间: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}")
         print(f"{'='*70}\n")
 
@@ -510,7 +979,7 @@ class CapitalManagerEngine:
 
         # 阶段2: 趋势分析
         print("\n[2/4] 趋势过滤分析...")
-        trend_status = self.check_trend_batch(coins[:5])
+        trend_status = self.check_trend_batch(coins)
         for coin, ts in trend_status.items():
             if "error" not in ts:
                 print(
@@ -519,27 +988,61 @@ class CapitalManagerEngine:
 
         # 阶段3: 贝叶斯优化
         print("\n[3/4] 贝叶斯参数优化...")
-        opt_result = self.run_optimization(coins, init_points=5, iterations=20)
+        opt_result = self.run_optimization(coins, init_points=5, iterations=20, apply=apply)
 
         # 阶段4: 生成报告
         print("\n[4/4] 生成月度报告...")
-        report = self._generate_monthly_report(backtest, trend_status, opt_result)
-
-        report_file = (
-            ARTIFACTS_DIR / f"monthly_report_{datetime.now(timezone.utc).strftime('%Y%m%d')}.json"
+        report = self._generate_monthly_report(
+            backtest,
+            trend_status,
+            opt_result,
+            apply=apply,
+            coins=coins,
         )
+
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d")
+        report_file = ARTIFACTS_DIR / f"monthly_report_{timestamp}.json"
+        latest_file = ARTIFACTS_DIR / "latest_monthly_report.json"
+        report_text = format_monthly_report(report, str(report_file))
+        report["summary_text"] = report_text
+
         report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False))
+        latest_file.write_text(json.dumps(report, indent=2, ensure_ascii=False))
+
+        notification_ok = notify_monthly_report(report, str(report_file))
+        report["monitor_notification_sent"] = notification_ok
+        # 通知结果回写一次，便于排查监控接收器是否可用。
+        report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False))
+        latest_file.write_text(json.dumps(report, indent=2, ensure_ascii=False))
 
         print(f"\n  月度报告已保存: {report_file}")
+        print(f"  监控通知: {'已发送' if notification_ok else '发送失败（报告已落盘）'}")
         print(f"{'='*70}\n")
 
         return report
 
-    def _generate_monthly_report(self, backtest, trend_status, opt_result):
+    def _generate_monthly_report(self, backtest, trend_status, opt_result, apply=False, coins=None):
         params = self._current_params()
+        proposed_params = opt_result.get("best_params", params)
 
         return {
             "report_date": datetime.now(timezone.utc).isoformat(),
+            "coins": coins or [],
+            "apply_mode": "config_write" if apply else "report_only",
+            "config_applied": bool(apply and opt_result.get("config_applied", apply)),
+            "risk_evaluator": {
+                "status": "not_connected",
+                "framework_stage": "design",
+                "note": (
+                    "风险评估器/分策略框架尚未接入；本次优化结果仅为单策略参数提案，"
+                    "未自动写回 .env.v15，也不改变持仓或订单。"
+                ),
+                "future_contract": {
+                    "strategy_profiles": "风险评估器输出的策略分层/风险预算/约束",
+                    "optimizer_inputs": "按 strategy_id 注入币池、TP/加仓/杠杆/最大持仓与回撤约束",
+                    "output": "每个策略 profile 一份可审计提案报告，仍需人工或授权后应用",
+                },
+            },
             "strategy": "底仓现货思维 + 黑天鹅加仓 + 三屏趋势过滤",
             "backtest_summary": {
                 "total_trades": backtest.get("total_trades", 0),
@@ -548,10 +1051,13 @@ class CapitalManagerEngine:
             },
             "trend_status": trend_status,
             "optimization_result": {
-                "best_params": opt_result.get("best_params", params),
+                "best_params": proposed_params,
                 "best_score": opt_result.get("best_score", 0),
+                "applied": opt_result.get("applied", apply),
+                "error": opt_result.get("error"),
             },
             "current_params": params,
+            "proposed_params": proposed_params,
             "capital_allocation": {
                 "base_pct": params["base_position_pct"],
                 "leverage": params["leverage"],

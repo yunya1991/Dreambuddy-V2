@@ -393,7 +393,12 @@ def run_bayesian_optimization():
     try:
         with open(log_file, "a") as lf:
             proc = subprocess.Popen(
-                ["python3", str(BAYESIAN_OPT_SCRIPT), "--with-rollback"],
+                [
+                    "python3",
+                    str(BASE_DIR / "run.py"),
+                    "capital_engine",
+                    "weekly",
+                ],
                 cwd=str(BASE_DIR),
                 stdout=lf,
                 stderr=subprocess.STDOUT,

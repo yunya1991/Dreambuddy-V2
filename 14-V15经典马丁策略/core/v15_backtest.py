@@ -11,6 +11,7 @@ V15 经典马丁策略回测引擎
 
 import copy
 import json
+import math
 import os
 import sys
 import time
@@ -46,6 +47,7 @@ except ImportError:
     _ELDER_RAY_AVAILABLE = False
 
 try:
+    from tp_policy import initial_tp_pct as _tp_initial_tp_pct
     from tp_policy import target_price as _tp_target_price
 
     _TP_POLICY_AVAILABLE = True
@@ -232,6 +234,22 @@ def _calc_bollinger_bands(prices, period=20, num_std=2):
         "bandwidth": round(2 * num_std * std / sma * 100, 2),
         "pct_b": round(pct_b, 3),
     }
+
+
+def _boll_near_mid(current_price, boll, threshold: float = 0.02) -> bool:
+    """现价是否接近 BOLL 中轨；价格量级过小时 round 后的 sma 可能为 0。"""
+
+    if not isinstance(boll, dict):
+        return False
+    sma = boll.get("sma")
+    try:
+        sma_value = float(sma)
+        price = float(current_price)
+    except (TypeError, ValueError):
+        return False
+    if sma_value <= 0 or not math.isfinite(sma_value) or not math.isfinite(price):
+        return False
+    return abs(price - sma_value) / sma_value < threshold
 
 
 def _calc_macd(prices, fast=12, slow=26, signal=9):
@@ -1055,8 +1073,14 @@ def get_vol_adjusted_params(
 
 
 def _resolve_position_tp_price(position: Dict, bar_idx: int, tp_policy: Optional[Dict]) -> float:
-    """按持仓时长解析当前 TP 触发价；未启用衰减时保留开仓时的固定 TP。"""
-    if not tp_policy or not _TP_POLICY_AVAILABLE:
+    """按持仓时长解析当前 TP 触发价；未启用衰减时保留开仓时的固定 TP。
+
+    持仓开仓时冻结的 ``tp_profile`` 优先于调用方传入的全局 ``tp_policy``，
+    以支持同一混合资产币池中的每个仓位使用各自 profile。
+    """
+    profile = position.get("tp_profile") if isinstance(position, dict) else None
+    profile = profile if isinstance(profile, dict) and profile else tp_policy
+    if not profile or not _TP_POLICY_AVAILABLE:
         return float(position["tp_price"])
 
     current_level = int(position.get("current_level") or 0)
@@ -1073,8 +1097,23 @@ def _resolve_position_tp_price(position: Dict, bar_idx: int, tp_policy: Optional
         position.get("direction", "LONG"),
         base_tp,
         hold_hours,
-        tp_policy,
+        profile,
     )
+
+
+def _resolve_entry_tp_pct(
+    tp_pct: float,
+    tp_mult: float,
+    tp_profile: Optional[Dict],
+    *,
+    custom_tp_pct_used: bool,
+) -> float:
+    """开仓/加仓基准 TP：有资产 profile 时与实盘共用初始值与 clamp 纯函数。"""
+    if tp_profile and _TP_POLICY_AVAILABLE:
+        return _tp_initial_tp_pct(tp_pct, tp_mult, tp_profile)
+    if tp_mult != 1.0 and not custom_tp_pct_used:
+        return float(tp_pct) * float(tp_mult)
+    return float(tp_pct)
 
 
 def _scale_level_by_signal_vol(level_pct: float, vol_mult: float, *, enabled: bool) -> float:
@@ -1084,6 +1123,30 @@ def _scale_level_by_signal_vol(level_pct: float, vol_mult: float, *, enabled: bo
     以保证候选百分比就是触发门槛。旧回测/贝叶斯优化默认保留历史行为。
     """
     return float(level_pct) * float(vol_mult if enabled else 1.0)
+
+
+def normalize_addon_size_ratios(ratios: Optional[List[float]], max_addons: int) -> List[float]:
+    """把加仓层相对首单数量的倍数归一化到当前最大加仓档数。
+
+    - ``None`` 或不足档数：缺省档为 ``1.0``（回测历史等额定投口径）；
+    - 超出档数：截断；
+    - 负值按 ``0`` 处理，避免生成负仓位。
+    """
+    n = max(0, int(max_addons or 0))
+    if n == 0:
+        return []
+    if ratios is None:
+        return [1.0] * n
+    out: List[float] = []
+    for i in range(n):
+        if i < len(ratios):
+            try:
+                out.append(max(0.0, float(ratios[i])))
+            except (TypeError, ValueError):
+                out.append(1.0)
+        else:
+            out.append(1.0)
+    return out
 
 
 def _exit_transaction_cost_usd(
@@ -1264,8 +1327,8 @@ def v15_decision(
             f"BELOW_ALL, Fib区: {fib['f382']}-{fib['f618']}, 现价: {current_price:.0f}, RSI: {rsi}"
         )
 
-        boll_near_mid = boll and abs(current_price - boll["sma"]) / boll["sma"] < 0.02
-        boll_touch_upper = boll and current_price >= boll["upper"]
+        boll_near_mid = _boll_near_mid(current_price, boll)
+        boll_touch_upper = bool(boll) and current_price >= boll["upper"]
 
         if (
             in_zone
@@ -1320,8 +1383,8 @@ def v15_decision(
             f"ABOVE_ALL, Fib回调区: {f618_long}-{f382_long}, 现价: {current_price:.0f}, RSI: {rsi}"
         )
 
-        boll_near_mid = boll and abs(current_price - boll["sma"]) / boll["sma"] < 0.02
-        boll_touch_lower = boll and current_price <= boll["lower"]
+        boll_near_mid = _boll_near_mid(current_price, boll)
+        boll_touch_lower = bool(boll) and current_price <= boll["lower"]
 
         if (
             in_zone
@@ -1492,10 +1555,13 @@ def run_backtest(
     phase_e_k_bound: float = 0.80,
     # ---- 资产级 TP 时间衰减与交易成本（研究/寻优用，默认关闭以保持旧回测口径）----
     tp_decay_policy: Dict = None,
+    tp_profile: Dict = None,
     trading_fee_rate: float = 0.0,
     funding_rate_per_8h: float = 0.0,
     apply_signal_vol_to_levels: bool = True,
     exit_slippage_rate: float = 0.0,
+    addon_size_ratios: Optional[List[float]] = None,
+    tp_reference_price: str = "initial",
 ) -> Dict:
     """
     运行V15策略回测 v4
@@ -1582,6 +1648,8 @@ def run_backtest(
                 funding_rate_per_8h=funding_rate_per_8h,
                 apply_signal_vol_to_levels=apply_signal_vol_to_levels,
                 exit_slippage_rate=exit_slippage_rate,
+                addon_size_ratios=addon_size_ratios,
+                tp_reference_price=tp_reference_price,
             )
             _pre_trades = _pre_result.get("trades", [])
             kelly_params = calculate_kelly_from_trades(_pre_trades, base_pct=kelly_base_pct)
@@ -1876,6 +1944,7 @@ def run_backtest(
     capital = initial_capital
     position = None
     trades = []
+    _addon_size_ratios = normalize_addon_size_ratios(addon_size_ratios, max_addons)
 
     for i in range(200, len(closes)):
         price_window = closes[: i + 1]
@@ -2223,9 +2292,13 @@ def run_backtest(
                     vol_mult,
                     enabled=apply_signal_vol_to_levels,
                 )
-                # Phase B+: 子形态 TP 微调（自定义止盈时不覆盖）
-                if _cur_tp_mult != 1.0 and custom_tp_pct is None:
-                    tp_pct *= _cur_tp_mult
+                # Phase B+: 子形态 TP 微调；资产 profile 路径与实盘共用 clamp。
+                tp_pct = _resolve_entry_tp_pct(
+                    tp_pct,
+                    _cur_tp_mult,
+                    tp_profile,
+                    custom_tp_pct_used=custom_tp_pct is not None,
+                )
 
                 # Phase C: 易经 risk/value 插值微调（在子形态基础上叠加）
                 # 前向填充：当前bar无推理时用最近的推理结果（限制最多回看3根bar≈12h，避免过时推理）
@@ -2372,13 +2445,25 @@ def run_backtest(
                     "entry_idx": i,
                     "last_addon_idx": i,
                     "entry_price": current_price,
+                    "initial_entry_price": current_price,
                     "current_level": 0,
                     "total_size": position_size,
                     "avg_entry": current_price,
                     "total_cost": position_size * current_price,
+                    "layer_fills": [
+                        {
+                            "level": 0,
+                            "bar_idx": i,
+                            "price": current_price,
+                            "size": position_size,
+                            "notional": position_size * current_price,
+                            "size_ratio_to_base": 1.0,
+                        }
+                    ],
                     "tp_price": tp_price,
                     "tp_pct": tp_pct,
                     "base_tp_pct": tp_pct,
+                    "tp_profile": dict(tp_profile) if isinstance(tp_profile, dict) else None,
                     "funding_cost_usd": 0.0,
                     "addon_prices": addon_prices,
                     "vol_mult": vol_mult,
@@ -2579,18 +2664,45 @@ def run_backtest(
                             )
                         # 加仓：继承入场时的 timing_mult（整仓时机尺度一致）
                         add_timing_mult = position.get("timing_mult", 1.0)
+                        _level_ratio = (
+                            _addon_size_ratios[next_level - 1]
+                            if 0 <= next_level - 1 < len(_addon_size_ratios)
+                            else 1.0
+                        )
                         addon_size = (
                             capital
                             * effective_base_pct
                             * addon_elder_mult
                             * add_timing_mult
+                            * _level_ratio
                             / addon_exec_price
                         )
-                        position["total_cost"] += addon_size * addon_exec_price
+                        addon_notional = addon_size * addon_exec_price
+                        position["total_cost"] += addon_notional
                         position["total_size"] += addon_size
                         position["avg_entry"] = position["total_cost"] / position["total_size"]
                         position["current_level"] = next_level
                         position["last_addon_idx"] = i
+                        position.setdefault("layer_fills", []).append(
+                            {
+                                "level": next_level,
+                                "bar_idx": i,
+                                "price": addon_exec_price,
+                                "size": addon_size,
+                                "notional": addon_notional,
+                                "size_ratio_to_base": _level_ratio,
+                                "elder_mult": addon_elder_mult,
+                                "timing_mult": add_timing_mult,
+                            }
+                        )
+                        if tp_reference_price == "average_entry":
+                            # 与实盘对齐：加仓成交后 pos.entry_price 会同步为持仓均价，
+                            # TP 单按新均价与冻结的 tp_pct 重挂。
+                            position["entry_price"] = position["avg_entry"]
+                            if direction == "LONG":
+                                position["tp_price"] = position["avg_entry"] * (1 + tp_pct)
+                            else:
+                                position["tp_price"] = position["avg_entry"] * (1 - tp_pct)
 
             # ── 超时触发经典离场系统评估 ──────────────────────────────
             if not hit_tp and not hit_sl:
@@ -2719,8 +2831,11 @@ def run_backtest(
                 trade = {
                     "entry_idx": position["entry_idx"],
                     "exit_idx": i,
-                    "entry_price": round(position["entry_price"], 2),
-                    "avg_entry": round(avg_entry, 2),
+                    "entry_price": round(
+                        position.get("initial_entry_price", position["entry_price"]), 6
+                    ),
+                    "tp_reference_entry_price": round(position["entry_price"], 6),
+                    "avg_entry": round(avg_entry, 6),
                     "exit_price": round(exit_price, 2),
                     "side": direction,
                     "pnl_pct": round(pnl_pct * 100, 4),
@@ -2742,6 +2857,9 @@ def run_backtest(
                     "levels_used": position["current_level"] + 1,
                     "confidence": position["confidence"],
                     "vol_mult": position["vol_mult"],
+                    "total_cost": round(float(position.get("total_cost") or 0.0), 4),
+                    "total_size": round(float(position.get("total_size") or 0.0), 8),
+                    "layer_fills": position.get("layer_fills", []),
                     "elder_mult": position.get("elder_mult", 1.0),
                     "entry_reason": position["entry_reason"],
                     "long_only": position.get("long_only", False),
@@ -2900,6 +3018,7 @@ def run_backtest(
         "base_position_pct": base_position_pct,
         "effective_base_pct": round(effective_base_pct, 4),
         "max_addons": max_addons,
+        "addon_size_ratios": _addon_size_ratios,
         "confidence_threshold": confidence_threshold,
         "klines_count": len(closes),
         "long_only": long_only,

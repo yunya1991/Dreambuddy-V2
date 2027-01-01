@@ -67,7 +67,12 @@ def _grid(entries):
 @pytest.fixture(autouse=True)
 def _reset_globals(monkeypatch):
     vt._GRID_ALERT_DEDUP.clear()
+    vt._GRID_POOL_SKIP_LOGGED.clear()
+    vt._GRID_ENV_SKIP_LOGGED.clear()
     vt._CYCLE_GRID_AUDIT = {}
+    # 交易池与配置解耦：默认池含 BTC/SOL，单测不依赖仓库 config/.env 实际取值
+    monkeypatch.setattr(vt, "COINS", ["BTC", "SOL"])
+    monkeypatch.setattr(vt, "MAX_ADDONS", 4)
     alerts = []
     monkeypatch.setattr(
         vt,
@@ -147,6 +152,78 @@ def test_query_failure_degrades_silently(_reset_globals):
     audit = vt._audit_addon_grid(FakeClient(ok=False), _state(grid), now=1000.0)
     assert audit == {}
     assert _reset_globals == []
+
+
+def test_coin_outside_pool_not_audited(_reset_globals, monkeypatch):
+    """白名单/币种池外的遗留仓（如已移出白名单的 SOL）不纳入巡检、不告警。"""
+    monkeypatch.setattr(vt, "COINS", ["BTC"])
+    state = {
+        "positions": {
+            "SOL": {
+                "inst_id": "SOL-USDT-SWAP",
+                "direction": "LONG",
+                "open_price": 72.0,
+                "addon_pct": 0.08,
+                "addon_grid": _grid([(1, "4201301519059824641", "pending")]),
+            }
+        }
+    }
+    audit = vt._audit_addon_grid(FakeClient([]), state, now=1000.0)
+    assert audit == {}
+    assert _reset_globals == []
+    assert "SOL" in vt._GRID_POOL_SKIP_LOGGED
+
+
+def test_stale_tier_beyond_max_addons_not_missing(_reset_globals, monkeypatch):
+    """配置缩档（4→3）后 state 里的第 4 档属历史残留，不计缺口、不告警。"""
+    monkeypatch.setattr(vt, "MAX_ADDONS", 3)
+    grid = _grid(
+        [(1, "o1", "pending"), (2, "o2", "pending"), (3, "o3", "pending"), (4, "o4", "pending")]
+    )
+    client = FakeClient([_order("o1", px=92.0), _order("o2", px=84.0), _order("o3", px=76.0)])
+    audit = vt._audit_addon_grid(client, _state(grid), now=1000.0)
+    rec = audit["BTC"]
+    assert (rec["expected"], rec["actual"], rec["stale"]) == (3, 3, 1)
+    assert (rec["missing"], rec["orphan"], rec["dup"]) == (0, 0, 0)
+    assert _reset_globals == []
+
+
+def test_stale_tier_still_live_reports_orphan(_reset_globals, monkeypatch):
+    """残留档若仍挂在交易所 → 以孤儿形式暴露（需撤单），不能静默。"""
+    monkeypatch.setattr(vt, "MAX_ADDONS", 3)
+    grid = _grid(
+        [(1, "o1", "pending"), (2, "o2", "pending"), (3, "o3", "pending"), (4, "o4", "pending")]
+    )
+    client = FakeClient(
+        [
+            _order("o1", px=92.0),
+            _order("o2", px=84.0),
+            _order("o3", px=76.0),
+            _order("o4", px=68.0),
+        ]
+    )
+    audit = vt._audit_addon_grid(client, _state(grid), now=1000.0)
+    assert audit["BTC"]["orphan"] == 1
+    assert _reset_globals and "孤儿1" in _reset_globals[0]["msg"]
+
+
+def test_env_mismatch_paper_client_vs_real_ord_ids_skips(_reset_globals):
+    """paper 客户端 + state 里实盘 ord_id（state 被另一环境覆盖）→ 跳过巡检不告警。"""
+
+    class PaperFakeClient(FakeClient):
+        pass
+
+    grid = _grid(
+        [
+            (1, "4201301519059824641", "pending"),
+            (2, "4201301527716868097", "pending"),
+        ]
+    )
+    client = PaperFakeClient([_order("paper_lmt_1786888581359"), _order("paper_lmt_1786888581360")])
+    audit = vt._audit_addon_grid(client, _state(grid), now=1000.0)
+    assert audit == {}
+    assert _reset_globals == []
+    assert "BTC" in vt._GRID_ENV_SKIP_LOGGED
 
 
 def test_chain_record_carries_grid_fields(tmp_path, monkeypatch):

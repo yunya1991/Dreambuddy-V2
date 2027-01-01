@@ -101,8 +101,32 @@ except Exception:
 
 try:
     import tp_policy as _tp_policy
+    from asset_tp_profile_provider import (
+        LEGACY_TP_PROFILE_SCHEMA as _PROVIDER_LEGACY_TP_PROFILE_SCHEMA,
+    )
+    from asset_tp_profile_provider import (
+        PROFILE_SCHEMA as _PROVIDER_TP_PROFILE_SCHEMA,
+    )
+    from asset_tp_profile_provider import (
+        build_asset_tp_profile as _provider_build_asset_tp_profile,
+    )
+    from asset_tp_profile_provider import (
+        canonical_asset_class as _provider_canonical_asset_class,
+    )
+    from asset_tp_profile_provider import (
+        legacy_tp_profile as _provider_legacy_tp_profile,
+    )
+    from asset_tp_profile_provider import (
+        resolve_position_tp_profile as _provider_resolve_position_tp_profile,
+    )
 except ImportError:  # pragma: no cover - 同目录 lib 存在，降级仅为极端打包场景
     _tp_policy = None
+    _provider_build_asset_tp_profile = None
+    _provider_canonical_asset_class = None
+    _provider_resolve_position_tp_profile = None
+    _provider_legacy_tp_profile = None
+    _PROVIDER_TP_PROFILE_SCHEMA = "asset_tp_profile_v1"
+    _PROVIDER_LEGACY_TP_PROFILE_SCHEMA = "ratio_scaled_v1_legacy"
 
 try:
     from bounce_potential_evaluator import evaluate_signals, monitor_bounce_signals
@@ -456,6 +480,9 @@ _CYCLE_OUTCOMES: Dict[str, Dict[str, str]] = {}
 _CYCLE_GRID_AUDIT: Dict[str, Dict[str, Any]] = {}
 # 网格缺口告警去重：{coin: {"sig": 缺口指纹, "ts": 上次告警时间}}，同一缺口 TTL 内只告警一次
 _GRID_ALERT_DEDUP: Dict[str, Dict[str, Any]] = {}
+# 巡检跳过原因的一次性日志去重（避免每轮刷屏）：币种池外 / 执行环境不同源
+_GRID_POOL_SKIP_LOGGED: set = set()
+_GRID_ENV_SKIP_LOGGED: set = set()
 
 # 每轮 poll 重建一次上游视图（避免同一轮内按币重复读文件）
 _select_ctx = None
@@ -3085,14 +3112,47 @@ def execute_open_position(client, coin, decision, state):
         sl_price = params["stop_loss_price"]
         sl_type = params["stop_loss_type"]
 
+        # ── 风险执行层：类别用量 + Fib/6T gate + profile 选择 ──
+        # 注意：类别槽位/子池是独立强制策略；Fib/6T 在 shadow 下只记录 would_*。
+        _v15_positions = state.get("positions", {})
+        _risk_ctx = _build_entry_risk_context(
+            coin, direction, params, _v15_positions, client=client
+        )
+        _risk_decision = _risk_ctx.get("decision") or {}
+        _risk_params = _risk_ctx.get("risk_params")
+        _asset_class = _risk_ctx.get("asset_class") or "crypto"
+
+        if not bool(_risk_decision.get("allowed", True)):
+            _block_codes = list(_risk_decision.get("reason_codes") or [])
+            _block_reason = ",".join(_block_codes) or "RISK_GATE_BLOCKED"
+            state.setdefault("entry_blocks", {})[coin] = {
+                "reason": _block_reason,
+                "reason_codes": _block_codes,
+                "source": _risk_decision.get("gate_source", "risk_policy"),
+                "mode": _risk_decision.get("mode"),
+                "risk_band": _risk_decision.get("risk_band"),
+                "risk_ratio": _risk_decision.get("risk_ratio"),
+                "profile": _risk_decision.get("actual_profile"),
+                "asset_class": _asset_class,
+                "ts": int(time.time()),
+            }
+            _log(
+                f"[{coin}] 风险执行层拒绝开仓 "
+                f"source={_risk_decision.get('gate_source')} "
+                f"mode={_risk_decision.get('mode')} reasons={_block_reason}"
+            )
+            return False
+
         # ── 智能资金分配（使用增强置信度）──
-        from capital_manager import calculate_per_coin_allocation
+        from capital_manager import (
+            apply_phase_d_addon_trim,
+            calculate_per_coin_allocation,
+        )
 
         elder_ray = params.get("elder_ray")
         # FIX-C: 传入V15 state中实际持仓数，避免L4/polling_trader管理的BTC/ETH/SOL等外部仓位占满3名额
-        _v15_active_pos = len(state.get("positions", {}))
+        _v15_active_pos = len(_v15_positions)
         # V15动态预算池(§2独立扣减): 从V15 state.positions的per_coin_budget累加已占用
-        _v15_positions = state.get("positions", {})
         _v15_used_usd = sum(
             float(p.get("per_coin_budget", 0) or 0)
             for p in _v15_positions.values()
@@ -3107,6 +3167,13 @@ def execute_open_position(client, coin, decision, state):
             v15_state_positions=_v15_positions,
             # I6：周期类别 × 币种估值 × 整体高估收缩；mode=off 恒 1.0（字节等价）
             budget_multiplier=_select_budget_multiplier(coin),
+            layer_profile=_risk_decision.get("actual_profile"),
+            risk_eval=_risk_params,
+            risk_eval_applied=bool(_risk_decision.get("applied", False)),
+            asset_class=_asset_class,
+            class_used_margin=_risk_ctx.get("class_used_margin", 0.0),
+            class_positions=_risk_ctx.get("class_positions", _v15_active_pos),
+            budget_tier=_risk_ctx.get("budget_tier"),
         )
 
         # 日志：预算池来源gross/net/有效MIN（§1/§2/§3）
@@ -3119,7 +3186,21 @@ def execute_open_position(client, coin, decision, state):
         )
 
         if not alloc.get("allowed"):
-            _log(f"[{coin}] 资金分配不允许: {alloc.get('reason', '资金不足')}")
+            _class_codes = list(alloc.get("class_gate_reason_codes") or [])
+            _block_source = "class_budget" if _class_codes else "capital_manager"
+            _entry_codes = _class_codes or ["FUNDING_ALLOCATION_BLOCKED"]
+            state.setdefault("entry_blocks", {})[coin] = {
+                "reason": alloc.get("reason", "资金不足"),
+                "reason_codes": _entry_codes,
+                "source": _block_source,
+                "asset_class": alloc.get("asset_class") or _asset_class,
+                "budget_tier": alloc.get("budget_tier") or _risk_ctx.get("budget_tier"),
+                "class_slot_quota": alloc.get("class_slot_quota"),
+                "class_positions": alloc.get("class_positions"),
+                "class_budget_remaining_usd": alloc.get("class_budget_remaining_usd"),
+                "ts": int(time.time()),
+            }
+            _log(f"[{coin}] 资金分配不允许({_block_source}): " f"{alloc.get('reason', '资金不足')}")
             return False
 
         # T9: 上限钳制 / 总名义降级可见
@@ -3134,13 +3215,12 @@ def execute_open_position(client, coin, decision, state):
         # ── Phase D: G-D2 缩减加仓档（裁剪多余 addon*_usd 预算） ──
         # V15_AI_SHADOW=True 时不修改预算值，仅打印日志
         _pd_original_addons = {f"addon{k}_usd": alloc.get(f"addon{k}_usd", 0) for k in [1, 2, 3, 4]}
-        if (
-            _phase_d_effective_max_addons is not None
-            and _phase_d_effective_max_addons < MAX_ADDONS
-            and not V15_AI_SHADOW
-        ):
-            for _k in range(_phase_d_effective_max_addons + 1, MAX_ADDONS + 1):
-                alloc[f"addon{_k}_usd"] = 0
+        alloc = apply_phase_d_addon_trim(
+            alloc,
+            effective_max_addons=_phase_d_effective_max_addons,
+            baseline_max_addons=MAX_ADDONS,
+            shadow=V15_AI_SHADOW,
+        )
 
         # ── Phase E: PPO-LSTM 加仓金字塔动作（默认关闭=基线等价） ──
         _phase_e_gw = _get_phase_e_gateway()
@@ -3200,7 +3280,7 @@ def execute_open_position(client, coin, decision, state):
 
         # 资产级 TP profile 在开仓时冻结并随 state 持久化；旧仓缺 profile 时走 legacy。
         asset_tp_profile = _build_asset_tp_profile(coin)
-        asset_class = asset_tp_profile["asset_class"]
+        asset_class = _asset_class or asset_tp_profile["asset_class"]
         tp_pct = _initial_tp_pct_for_coin(coin, tp_pct, tp_mult, asset_tp_profile)
         if tp_mult != 1.0 or asset_class == "us_stock":
             log_parts = [f"PhaseB+ 子形态={subregime}"]
@@ -3257,6 +3337,57 @@ def execute_open_position(client, coin, decision, state):
 
         leverage_side = "short" if is_short else "long"
         effective_leverage = _resolve_effective_leverage(client, inst_id, leverage_side)
+
+        # ── 压力损失审计（只读；不参与 sizing/拦截）──
+        stress_audit = None
+        stress_aggregate = None
+        try:
+            from stress_loss_audit import (
+                aggregate_audits,
+                audit_position_layers,
+                audit_state_position,
+            )
+
+            _stress_drop = float(get_config_float("V15_STRESS_DROP_PCT", 0.0) or 0.0)
+            stress_audit = audit_position_layers(
+                layer_margins=[
+                    alloc.get("base_usd", 0.0),
+                    alloc.get("addon1_usd", 0.0),
+                    alloc.get("addon2_usd", 0.0),
+                    alloc.get("addon3_usd", 0.0),
+                    alloc.get("addon4_usd", 0.0),
+                ],
+                leverage=effective_leverage,
+                grid_step_pct=addon_pct,
+                direction=direction,
+                scenario_drop_pct=(_stress_drop if _stress_drop > 0 else None),
+                max_addons=MAX_ADDONS,
+                asset_class=_asset_class,
+                symbol=coin,
+                as_of_ms=int(time.time() * 1000),
+            )
+            _portfolio_audits = []
+            for _held_coin, _held_pos in _v15_positions.items():
+                if _held_coin == coin or not isinstance(_held_pos, dict):
+                    continue
+                _portfolio_audits.append(audit_state_position(str(_held_coin), _held_pos))
+            _portfolio_audits.append(stress_audit)
+            stress_aggregate = aggregate_audits(
+                _portfolio_audits,
+                equity=alloc.get("account_equity_usd"),
+            )
+            _class_stress = stress_aggregate.get("by_class", {}).get(_asset_class, {})
+            _log(
+                f"[{coin}] 压力审计(只读): 情景"
+                f"{stress_audit.get('scenario_drop_pct', 0) * 100:.1f}% "
+                f"{stress_audit.get('filled_layers')}层 "
+                f"浮亏≈${stress_audit.get('float_loss_usd', 0):.2f} "
+                f"(envelope {stress_audit.get('loss_to_margin_pct') or 0:.1%}); "
+                f"类别[{_asset_class}]合计≈${_class_stress.get('float_loss_usd', 0):.2f} "
+                f"组合合计≈${stress_aggregate.get('total', {}).get('float_loss_usd', 0):.2f}"
+            )
+        except Exception as _stress_exc:
+            _log(f"[{coin}] 压力损失审计异常(不影响交易): {_stress_exc}")
 
         # 资金预检：alloc 分层预算合计是整组网格的满档保证金；执行期 risk/timing 缩放后
         # 实际冻结会更小，故用 sizing_mult × timing_mult 估算当前计划占用。
@@ -3372,6 +3503,48 @@ def execute_open_position(client, coin, decision, state):
                     "stop_loss_type": sl_type,
                     "budget_schema": budget_schema,
                     "planned_margin_total": alloc.get("planned_margin_total"),
+                    "layer_profile": alloc.get("layer_profile"),
+                    "budget_tier": alloc.get("budget_tier") or _risk_ctx.get("budget_tier"),
+                    "class_target_pct": alloc.get("class_target_pct"),
+                    "class_target_margin_usd": alloc.get("class_target_margin_usd"),
+                    "class_slot_quota": alloc.get("class_slot_quota"),
+                    "class_positions_at_entry": alloc.get("class_positions"),
+                    "class_budget_remaining_usd": alloc.get("class_budget_remaining_usd"),
+                    "class_used_source_at_entry": _risk_ctx.get("class_used_source"),
+                    "leader_symbol": _risk_ctx.get("leader_symbol"),
+                    "leader_risk_band": (
+                        (_risk_ctx.get("leader_risk") or {}).get("risk_band")
+                        if isinstance(_risk_ctx.get("leader_risk"), dict)
+                        else None
+                    ),
+                    "budget_tier_source": _risk_ctx.get("budget_tier_source"),
+                    "would_budget_tier": _risk_ctx.get("would_budget_tier"),
+                    "risk_band": alloc.get("risk_band") or (_risk_params or {}).get("risk_band"),
+                    "risk_type": (_risk_params or {}).get("risk_type"),
+                    "depth_band": (_risk_params or {}).get("depth_band"),
+                    "trend_state": (_risk_params or {}).get("trend_state"),
+                    "risk_ratio": alloc.get("risk_ratio") or (_risk_params or {}).get("ratio"),
+                    "risk_eval_applied": alloc.get("risk_eval_applied"),
+                    "risk_eval_schema_version": alloc.get("risk_eval_schema_version"),
+                    "risk_policy_decision": {
+                        "schema": _risk_decision.get("schema"),
+                        "mode": _risk_decision.get("mode"),
+                        "applied": _risk_decision.get("applied"),
+                        "gate_source": _risk_decision.get("gate_source"),
+                        "cycle_gate_status": _risk_decision.get("cycle_gate_status"),
+                        "cycle_gate_reason": _risk_decision.get("cycle_gate_reason"),
+                        "actual_profile": _risk_decision.get("actual_profile"),
+                        "would_profile": _risk_decision.get("would_profile"),
+                        "would_allow_open": _risk_decision.get("would_allow_open"),
+                        "budget_tier": _risk_decision.get("budget_tier"),
+                        "would_budget_tier": _risk_decision.get("would_budget_tier"),
+                        "budget_tier_source": _risk_decision.get("budget_tier_source"),
+                        "reason_codes": _risk_decision.get("reason_codes") or [],
+                        "would_block_reason_codes": (
+                            _risk_decision.get("would_block_reason_codes") or []
+                        ),
+                    },
+                    "stress_loss_audit": stress_audit,
                     "vol_mult": stored_vol_mult,
                     "signal_vol_mult": signal_vol_mult,
                     "signal_size_mult": size_mult,
@@ -3411,6 +3584,8 @@ def execute_open_position(client, coin, decision, state):
                     "btc_regime_at_open": dir_ctx.get("btc_confirmed_regime", "LONG_PREFERRED"),
                     "use_btc_windvane": dir_ctx.get("use_btc_windvane", False),
                 }
+                if isinstance(stress_aggregate, dict):
+                    state["last_stress_loss_aggregate"] = stress_aggregate
                 state["total_trades"] += 1
                 _mark_entry(state, coin, decision)
                 _sync_tp_sl_orders(
@@ -4041,11 +4216,35 @@ def _grid_gap_total(audit) -> int:
     return total
 
 
+def _grid_env_mismatch(client, pending_entries) -> bool:
+    """state 记录的挂单通道与当前客户端通道是否不一致（paper ↔ 实盘）。
+
+    本地 paper 进程与云端实盘进程共用同一份 state 时会互相覆盖：paper 客户端查不到
+    实盘 ord_id，实盘客户端也查不到 ``paper_lmt_*``，此时逐档比对必然得出「全量缺失 +
+    全量孤儿」的假缺口。判定不一致时巡检直接跳过，只记日志，不告警。
+    """
+    is_paper_client = "paper" in type(client).__name__.lower()
+    for e in pending_entries:
+        oid = str(e.get("ord_id") or "")
+        if not oid:
+            continue
+        if is_paper_client != oid.startswith("paper_"):
+            return True
+    return False
+
+
 def _audit_addon_grid(client, state, *, now=None) -> Dict[str, Dict[str, Any]]:
     """加仓网格挂单一致性巡检（P1-①）：应挂 vs 实挂、缺失、孤儿、重复。
 
     口径：
-    - expected（应挂）：``pos["addon_grid"]`` 中 ``status=pending`` 且已有 ord_id 的档数
+    - 范围（范围守卫）：只巡检当前交易池 ``COINS`` 内的币；白名单/币种池外的遗留仓
+      （如已移出白名单的 SOL）不纳入巡检，其挂单/退出一律走正常退出管理
+    - 通道（环境守卫）：state 里的 ord_id 体系与客户端不一致（paper ↔ 实盘）时跳过巡检，
+      该场景无法得到可比对的实挂结果，比对只会产生假缺口
+    - expected（应挂）：``pos["addon_grid"]`` 中 ``status=pending``、已有 ord_id 且
+      ``tier <= 当前有效档数`` 的档数；有效档数 = min(``MAX_ADDONS``, ``ai_effective_max_addons``)
+    - stale（残留）：超出当前有效档数的 pending 档（配置从 4 档改 3 档后的历史残留），
+      不计入缺口；若这些单子仍挂在交易所，会以孤儿形式暴露（需撤单）
     - actual（实挂）：交易所 orders-pending 中该币加仓方向、加仓价位一侧的限价单数
     - missing（缺失）：应挂但交易所查不到该 ord_id（挂单被外部撤/丢单）
     - orphan（孤儿）：交易所挂着、本地网格里没有的加仓单（撤单失败/换仓残留）
@@ -4059,6 +4258,7 @@ def _audit_addon_grid(client, state, *, now=None) -> Dict[str, Dict[str, Any]]:
         return audit
     now_ts = time.time() if now is None else now
     ttl = get_config_float("V15_GRID_AUDIT_ALERT_HOURS", 6.0) * 3600
+    pool = {str(c).upper() for c in COINS}
 
     for coin, pos in positions.items():
         try:
@@ -4066,6 +4266,22 @@ def _audit_addon_grid(client, state, *, now=None) -> Dict[str, Dict[str, Any]]:
             inst_id = pos.get("inst_id")
             if not inst_id:
                 continue
+            if str(coin).upper() not in pool:
+                if coin not in _GRID_POOL_SKIP_LOGGED:
+                    _GRID_POOL_SKIP_LOGGED.add(coin)
+                    _log(f"[网格巡检][{coin}] 非当前交易池币种(白名单外遗留仓)，跳过巡检")
+                continue
+
+            pending_entries = [e for e in grid if e.get("status") == "pending" and e.get("ord_id")]
+            if _grid_env_mismatch(client, pending_entries):
+                if coin not in _GRID_ENV_SKIP_LOGGED:
+                    _GRID_ENV_SKIP_LOGGED.add(coin)
+                    _log(
+                        f"[网格巡检][{coin}] state 挂单通道({type(client).__name__})与网格 ord_id 不同源，"
+                        f"跳过巡检（paper/实盘混跑不做比对）"
+                    )
+                continue
+
             r = client.get_pending_orders(inst_id)
             if not r.get("ok"):
                 continue
@@ -4076,8 +4292,13 @@ def _audit_addon_grid(client, state, *, now=None) -> Dict[str, Dict[str, Any]]:
             open_price = float(pos.get("open_price") or pos.get("entry_price") or 0)
             addon_pct = float(pos.get("addon_pct") or ADDON_PCT)
 
-            pending_entries = [e for e in grid if e.get("status") == "pending" and e.get("ord_id")]
-            expected_ids = [str(e.get("ord_id")) for e in pending_entries]
+            # 有效档数：AI 缩档(ai_effective_max_addons) 与当前配置(MAX_ADDONS) 取小，
+            # 配置缩档后 state 里的更深档属历史残留，不再计入「应挂」
+            _eff_raw = pos.get("ai_effective_max_addons")
+            eff_max = MAX_ADDONS if _eff_raw is None else int(max(0, min(MAX_ADDONS, _eff_raw)))
+            in_scope = [e for e in pending_entries if int(e.get("tier") or 0) <= eff_max]
+            stale = len(pending_entries) - len(in_scope)
+            expected_ids = [str(e.get("ord_id")) for e in in_scope]
             failed = sum(1 for e in grid if e.get("status") == "failed")
 
             actual_ids = set()
@@ -4112,6 +4333,7 @@ def _audit_addon_grid(client, state, *, now=None) -> Dict[str, Dict[str, Any]]:
                 "expected": len(expected_ids),
                 "actual": len(actual_ids),
                 "failed": failed,
+                "stale": stale,
                 "missing": len(missing),
                 "orphan": len(orphan),
                 "dup": dup,
@@ -4134,6 +4356,7 @@ def _audit_addon_grid(client, state, *, now=None) -> Dict[str, Dict[str, Any]]:
                 "孤儿单": len(orphan),
                 "重复": dup,
                 "挂单失败档": failed,
+                "历史残留档": stale,
                 "缺失ordId": ",".join(missing) or "-",
                 "孤儿ordId": ",".join(orphan) or "-",
                 "方向": "SHORT" if is_short else "LONG",
@@ -4359,19 +4582,23 @@ STOCK_TP_FLOOR_PCT = get_config_float("V15_STOCK_TP_FLOOR_PCT", 0.02)
 STOCK_TP_DECAY_START_HOURS = get_config_float("V15_STOCK_TP_DECAY_START_HOURS", 24.0)
 STOCK_TP_DECAY_END_HOURS = get_config_float("V15_STOCK_TP_DECAY_END_HOURS", 72.0)
 
-ASSET_TP_PROFILE_SCHEMA = "asset_tp_profile_v1"
-LEGACY_TP_PROFILE_SCHEMA = "ratio_scaled_v1_legacy"
+ASSET_TP_PROFILE_SCHEMA = _PROVIDER_TP_PROFILE_SCHEMA
+LEGACY_TP_PROFILE_SCHEMA = _PROVIDER_LEGACY_TP_PROFILE_SCHEMA
 # 旧仓缺 profile 时使用不可变的历史口径；即使全局/资产配置后续调整也不追溯。
-_LEGACY_TP_PROFILE = {
-    "profile_schema": LEGACY_TP_PROFILE_SCHEMA,
-    "asset_class": "crypto",
-    "initial_mode": "dynamic",
-    "base_pct": 0.04,
-    "floor_pct": 0.04,
-    "cap_pct": 0.08,
-    "decay_start_hours": 24.0,
-    "decay_end_hours": 72.0,
-}
+_LEGACY_TP_PROFILE = (
+    _provider_legacy_tp_profile()
+    if _provider_legacy_tp_profile is not None
+    else {
+        "profile_schema": LEGACY_TP_PROFILE_SCHEMA,
+        "asset_class": "crypto",
+        "initial_mode": "dynamic",
+        "base_pct": 0.04,
+        "floor_pct": 0.04,
+        "cap_pct": 0.08,
+        "decay_start_hours": 24.0,
+        "decay_end_hours": 72.0,
+    }
+)
 
 _TAKER_FEE_PCT = 0.0005  # 交易所无手续费字段时的估算值（双边各一次）
 _FUNDING_PCT_PER_8H = 0.0001  # 资金费估算值（每 8h）
@@ -4379,62 +4606,244 @@ _NET_PNL_CACHE = {}
 
 
 def _canonical_asset_class(coin_or_class: str | None) -> str:
-    """把 SymbolMapper 的 stock/crypto 分类统一成 profile 使用的资产类别。"""
-    value = str(coin_or_class or "").strip().lower()
-    if value in {"us_stock", "stock", "equity", "us_equity"}:
-        return "us_stock"
-    if value in {"crypto", "cryptocurrency", "digital_asset"}:
-        return "crypto"
+    return _provider_canonical_asset_class(coin_or_class)
+
+
+def _load_cycle_assessment_payload() -> Dict[str, Any] | None:
+    """读取可选的 6-TRADING cycle_assessment.v1 JSON；任何异常均回退内置评估器。"""
+
+    raw_path = str(
+        get_config(
+            "V15_CYCLE_ASSESSMENT_FILE",
+            str(STATE_FILE.parent / "cycle_assessment.json"),
+        )
+        or ""
+    ).strip()
+    if not raw_path:
+        return None
+    path = Path(raw_path).expanduser()
+    if not path.is_absolute():
+        path = BASE_DIR / path
     try:
-        category = get_category(value)
-        category_value = getattr(category, "value", category)
-        category_text = str(category_value or "").strip().lower()
-        if category_text in {"stock", "us_stock", "equity"}:
-            return "us_stock"
+        if not path.exists():
+            return None
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(payload, dict) and "martin_open_allowed" not in payload:
+            nested = payload.get("cycle_assessment")
+            if isinstance(nested, dict):
+                return nested
+        return payload if isinstance(payload, dict) else None
+    except Exception as exc:
+        _log(f"[风险执行层] 6T cycle_assessment 读取失败，回退内置评估器: {exc}")
+        return None
+
+
+_CLASS_LEADER_RISK_CACHE: Dict[str, Dict[str, Any]] = {}
+
+
+def _evaluate_class_leader_risk(
+    client,
+    asset_class: str,
+    leaders_map: Dict[str, str],
+    *,
+    ttl_sec: int | None = None,
+    as_of_ms: int | None = None,
+) -> Dict[str, Any] | None:
+    """评估类别龙头（默认 BTC/SPY）风险带；带进程内 TTL 缓存。"""
+
+    klass = str(asset_class or "").strip().lower()
+    leader = str(leaders_map.get(klass) or "").strip().upper()
+    if not leader:
+        return None
+
+    now_ms = int(as_of_ms or time.time() * 1000)
+    try:
+        ttl = int(
+            ttl_sec if ttl_sec is not None else get_config_int("V15_LEADER_RISK_TTL_SEC", 1800)
+        )
     except Exception:
-        pass
-    return "crypto"
+        ttl = 1800
+
+    cache_key = f"{klass}:{leader}"
+    cached = _CLASS_LEADER_RISK_CACHE.get(cache_key)
+    if cached and ttl > 0 and now_ms - int(cached.get("cached_at_ms") or 0) <= ttl * 1000:
+        return cached.get("risk")
+
+    try:
+        from martin_risk_evaluator import evaluate_risk_params
+        from strategy_params import fetch_daily_klines, fetch_weekly_klines
+
+        if client is None:
+            return None
+        inst_id = to_swap(leader)
+        daily = fetch_daily_klines(client, inst_id, 251)
+        weekly = fetch_weekly_klines(client, inst_id, 201)
+        price = None
+        if daily:
+            try:
+                price = float(daily[-1].get("c"))
+            except (TypeError, ValueError):
+                price = None
+        risk = evaluate_risk_params(
+            leader,
+            daily_candles=daily,
+            weekly_candles=weekly,
+            as_of_price=price,
+            as_of_ms=now_ms,
+        )
+        entry = {"cached_at_ms": now_ms, "risk": risk}
+        _CLASS_LEADER_RISK_CACHE[cache_key] = entry
+        return risk
+    except Exception as exc:
+        _log(f"[风险执行层] 类别龙头 {leader} 评估失败: {exc}")
+        return None
+
+
+def _build_entry_risk_context(
+    coin: str,
+    direction: str,
+    params: Dict[str, Any],
+    positions: Dict[str, Dict[str, Any]] | None,
+    client=None,
+) -> Dict[str, Any]:
+    """组装类别用量、风险参数与执行策略决策（不含下单）。"""
+
+    fallback_class = (
+        "us_stock" if any(x in coin.upper() for x in ("NVDA", "PANW", "SPY")) else "crypto"
+    )
+    context: Dict[str, Any] = {
+        "asset_class": fallback_class,
+        "risk_params": None,
+        "decision": None,
+        "class_usage": {},
+        "class_used_margin": 0.0,
+        "class_positions": len(positions or {}),
+        "budget_tier": get_config("V15_BUDGET_TIER_DEFAULT", "risk_on"),
+        "budget_tier_source": "static_default",
+        "cycle_assessment": None,
+        "cycle_provider_covered": False,
+    }
+
+    try:
+        from asset_budget_policy import (
+            budget_tier_for_risk_band,
+            parse_class_set,
+            parse_class_value_map,
+            resolve_asset_class,
+            summarize_class_usage,
+        )
+        from martin_risk_evaluator import evaluate_risk_params
+        from martin_risk_policy import resolve_entry_policy
+
+        overrides = parse_class_value_map(get_config("V15_ASSET_CLASS_OVERRIDES", ""))
+        asset_class = resolve_asset_class(coin, overrides=overrides)
+        provider_classes = parse_class_set(get_config("V15_CYCLE_PROVIDER_CLASSES", "crypto"))
+        cycle_payload = _load_cycle_assessment_payload()
+        provider_covered = asset_class in provider_classes
+
+        risk_params = evaluate_risk_params(
+            coin,
+            daily_candles=params.get("klines_1d") or [],
+            weekly_candles=params.get("klines_1w") or [],
+            as_of_price=params.get("current_price"),
+            as_of_ms=int(time.time() * 1000),
+        )
+
+        usage = summarize_class_usage(positions or {}, asset_overrides=overrides)
+        class_usage = usage.get(asset_class, {})
+
+        mode = str(get_config("V15_RISK_EVALUATOR_MODE", "shadow") or "shadow").lower()
+        tier_mode = str(get_config("V15_BUDGET_TIER_MODE", "leader") or "leader").lower()
+        static_tier = str(get_config("V15_BUDGET_TIER_DEFAULT", "risk_on") or "risk_on")
+        leaders_map = parse_class_value_map(
+            get_config("V15_BUDGET_LEADERS", "crypto:BTC,us_stock:SPY")
+        )
+        leader_symbol = leaders_map.get(asset_class)
+        leader_risk = None
+        leader_tier = None
+        tier_warning = None
+
+        if mode != "off" and tier_mode in {"leader", "class_leader"}:
+            leader_risk = _evaluate_class_leader_risk(client, asset_class, leaders_map)
+            if isinstance(leader_risk, dict) and leader_risk.get("risk_band"):
+                leader_tier = budget_tier_for_risk_band(leader_risk.get("risk_band") or "unknown")
+            else:
+                tier_warning = "CLASS_LEADER_RISK_UNAVAILABLE_FALLBACK"
+
+        budget_tier = static_tier
+        tier_source = "static_default"
+        if mode == "enforce":
+            if tier_mode in {"leader", "class_leader"} and leader_tier:
+                budget_tier = leader_tier
+                tier_source = "class_leader_risk"
+            elif tier_mode in {"risk", "coin_risk"}:
+                budget_tier = budget_tier_for_risk_band(risk_params.get("risk_band") or "unknown")
+                tier_source = "coin_risk_band_v1"
+            elif tier_mode in {"leader", "class_leader"} and tier_warning:
+                tier_source = "static_after_leader_unavailable"
+
+        would_budget_tier = leader_tier or (
+            budget_tier if tier_mode in {"risk", "coin_risk"} else static_tier
+        )
+
+        decision = resolve_entry_policy(
+            direction=direction,
+            mode=mode,
+            configured_profile=get_config("V15_LAYER_PROFILE", "normalized"),
+            risk_params=risk_params,
+            asset_class=asset_class,
+            cycle_assessment=cycle_payload,
+            cycle_provider_covered=provider_covered,
+            class_budget=None,  # 类别 target/remaining 由 capital_manager 用权益构造后裁决
+            budget_tier=budget_tier,
+            unknown_policy=get_config("V15_RISK_UNKNOWN_POLICY", "defensive"),
+            error_policy=get_config("V15_RISK_ERROR_POLICY", "defensive"),
+            min_drawdown_for_long=float(get_config_float("V15_MIN_DRAWDOWN_FOR_LONG", 0.0) or 0.0),
+            as_of_ms=int(time.time() * 1000),
+        )
+        decision["budget_tier_source"] = tier_source
+        decision["would_budget_tier"] = would_budget_tier
+        if tier_warning and mode == "enforce":
+            decision.setdefault("reason_codes", []).append(tier_warning)
+
+        context.update(
+            {
+                "asset_class": asset_class,
+                "risk_params": risk_params,
+                "decision": decision,
+                "class_usage": class_usage,
+                "class_used_margin": class_usage.get("used_margin", 0.0),
+                "class_used_source": class_usage.get("used_source", "none"),
+                "class_positions": class_usage.get("positions", 0),
+                "budget_tier": budget_tier,
+                "budget_tier_source": tier_source,
+                "leader_symbol": leader_symbol,
+                "leader_risk": leader_risk,
+                "would_budget_tier": would_budget_tier,
+                "cycle_assessment": cycle_payload,
+                "cycle_provider_covered": provider_covered,
+            }
+        )
+    except Exception as exc:
+        _log(f"[{coin}] 风险执行层初始化异常，按基线 profile/类别策略继续: {exc}")
+        context["decision"] = {
+            "allowed": True,
+            "applied": False,
+            "actual_profile": get_config("V15_LAYER_PROFILE", "normalized"),
+            "gate_source": "initialization_error_fallback",
+            "reason_codes": ["RISK_CONTEXT_INIT_ERROR"],
+            "mode": get_config("V15_RISK_EVALUATOR_MODE", "shadow"),
+        }
+
+    return context
 
 
 def _build_asset_tp_profile(coin_or_class: str | None) -> Dict[str, Any]:
-    """构造当前配置下的资产级 TP profile（开仓时冻结进 state）。"""
-    asset_class = _canonical_asset_class(coin_or_class)
-    if asset_class == "us_stock":
-        return {
-            "profile_schema": ASSET_TP_PROFILE_SCHEMA,
-            "asset_class": asset_class,
-            "initial_mode": "anchored",
-            "base_pct": float(STOCK_TP_BASE_PCT),
-            "floor_pct": float(STOCK_TP_FLOOR_PCT),
-            "cap_pct": float(STOCK_TP_CAP_PCT),
-            "decay_start_hours": float(STOCK_TP_DECAY_START_HOURS),
-            "decay_end_hours": float(STOCK_TP_DECAY_END_HOURS),
-        }
-    return {
-        "profile_schema": ASSET_TP_PROFILE_SCHEMA,
-        "asset_class": "crypto",
-        "initial_mode": "dynamic",
-        "base_pct": float(BASE_TP_PCT),
-        "floor_pct": float(TP_FLOOR_PCT),
-        "cap_pct": float(TP_CAP_PCT),
-        "decay_start_hours": float(TP_DECAY_START_HOURS),
-        "decay_end_hours": float(TP_DECAY_END_HOURS),
-    }
+    return _provider_build_asset_tp_profile(coin_or_class)
 
 
 def _resolve_pos_tp_profile(pos: Dict[str, Any] | None, coin: str | None = None) -> Dict[str, Any]:
-    """优先使用开仓冻结的 profile；旧仓缺字段时回退历史 legacy profile。"""
-    if isinstance(pos, dict):
-        stored = pos.get("tp_profile")
-        if isinstance(stored, dict) and stored.get("floor_pct") is not None:
-            profile = dict(stored)
-            profile.setdefault("profile_schema", ASSET_TP_PROFILE_SCHEMA)
-            profile.setdefault(
-                "asset_class",
-                pos.get("asset_class") or _canonical_asset_class(coin),
-            )
-            return profile
-    return dict(_LEGACY_TP_PROFILE)
+    return _provider_resolve_position_tp_profile(pos, coin)
 
 
 def _clamp_tp_pct(tp_pct, profile: Dict[str, Any] | None = None):
@@ -4456,6 +4865,9 @@ def _initial_tp_pct_for_coin(
 ) -> float:
     """开仓时确定初始 TP：美股锚定 profile.base；加密保留动态参数×子形态系数。"""
     p = profile or _build_asset_tp_profile(coin)
+    if _tp_policy is not None:
+        return _tp_policy.initial_tp_pct(raw_tp_pct, tp_mult, p)
+
     try:
         mult = float(tp_mult)
     except (TypeError, ValueError):
@@ -5382,8 +5794,39 @@ MAX_CONSECUTIVE_LOSSES_REBUILD = get_config_int("V15_MAX_CONSECUTIVE_LOSSES", 3)
 _capital_rebuild_running = False
 
 
+def _build_capital_rebuild_cmd(coins=None, mode: str = "weekly"):
+    """构造策略参数寻优子进程命令；显式透传当前交易池以覆盖美股 profile。"""
+    script = BASE_DIR / "run.py"
+    action = "weekly" if str(mode).lower() in {"weekly", "optimize-weekly"} else "monthly"
+    cmd = [sys.executable, str(script), "capital_engine", action]
+    normalized = [str(c).strip() for c in (coins or []) if str(c).strip()]
+    if normalized:
+        cmd += ["--coins", ",".join(normalized)]
+    return cmd
+
+
+def _notify_capital_rebuild_failure(reason: str, detail: str = ""):
+    """月度报告子进程失败时通过监控接收器补一条通知（fail-open）。"""
+    try:
+        from capital_reporting import post_monitor_notification
+
+        text = (
+            "**V15 月度资金优化失败**\n"
+            f"**原因**: {reason}\n"
+            f"**时间**: {datetime.now(timezone.utc).isoformat()}\n"
+            f"**详情**: {str(detail or '')[:800]}"
+        )
+        post_monitor_notification(text, level="P2")
+    except Exception:
+        pass
+
+
 def trigger_capital_rebuild(state, reason=""):
-    """异步触发资金管理引擎月度优化（不阻塞主循环）"""
+    """异步触发资金管理引擎月度优化（不阻塞主循环）。
+
+    当前子进程默认 report-only：只写报告并通过监控系统发飞书，不写 .env，
+    因此也不重置连亏计数；风险评估器/分策略框架接入后再定义应用门禁。
+    """
     global _capital_rebuild_running
     if _capital_rebuild_running:
         _log("[资金管理] 优化已在运行中，跳过")
@@ -5393,9 +5836,8 @@ def trigger_capital_rebuild(state, reason=""):
         global _capital_rebuild_running
         try:
             _capital_rebuild_running = True
-            _log(f"[资金管理] 触发资金优化，原因: {reason}")
-            script = BASE_DIR / "run.py"
-            cmd = [sys.executable, str(script), "capital_engine", "monthly"]
+            _log(f"[策略寻优] 触发周度寻优（门禁通过才发布），原因: {reason}")
+            cmd = _build_capital_rebuild_cmd(COINS)
             result = subprocess.run(
                 cmd,
                 capture_output=True,
@@ -5404,39 +5846,48 @@ def trigger_capital_rebuild(state, reason=""):
                 timeout=7200,
             )
             if result.returncode == 0:
-                _log("[资金管理] 优化完成")
+                _log("[策略寻优] 周度报告/门禁裁决已生成（通过后版本化发布）")
                 state["last_capital_rebuild"] = datetime.now(timezone.utc).isoformat()
-                state["consecutive_losses"] = 0
                 save_state(state)
             else:
-                _log(f"[资金管理] 优化失败: {result.stderr[-500:]}")
+                detail = result.stderr[-800:] or result.stdout[-800:]
+                _log(f"[资金管理] 优化失败: {detail}")
+                _notify_capital_rebuild_failure("子进程返回非零", detail)
         except subprocess.TimeoutExpired:
             _log("[资金管理] 优化超时（>2小时）")
+            _notify_capital_rebuild_failure("超时（>2小时）")
         except Exception as e:
             _log(f"[资金管理] 优化异常: {e}")
+            _notify_capital_rebuild_failure("运行异常", str(e))
         finally:
             _capital_rebuild_running = False
 
     threading.Thread(target=_run, daemon=True).start()
 
 
-def check_monthly_rebuild(state):
-    """检查是否需要运行月度资金优化（每月1号运行一次）"""
-    now = datetime.now(timezone.utc)
-    last_rebuild = state.get("last_capital_rebuild", "")
+def check_weekly_rebuild(state, now=None):
+    """检查是否需要运行周度策略参数寻优（默认 UTC 每周一，同一 ISO 周不重复）。"""
 
-    if now.day != 1:
+    try:
+        from strategy_optimizer_governance import should_trigger_weekly
+
+        current_time = now or datetime.now(timezone.utc)
+        weekday = get_config_int("V15_OPTIMIZER_WEEKDAY", 0)
+        return should_trigger_weekly(
+            current_time,
+            state.get("last_capital_rebuild"),
+            weekday=weekday,
+        )
+    except Exception as exc:
+        # 调度器异常不应影响交易主循环；失败时不主动触发重任务。
+        _log(f"[策略寻优] 周度调度判断异常，跳过本轮: {exc}")
         return False
 
-    if last_rebuild:
-        try:
-            last_dt = datetime.fromisoformat(last_rebuild.replace("Z", "+00:00"))
-            if last_dt.year == now.year and last_dt.month == now.month:
-                return False
-        except Exception:  # noqa: E722 - 允许宽捕获以兼容外部异常
-            pass
 
-    return True
+def check_monthly_rebuild(state):
+    """已弃用：保留旧名称作为周度寻优调度入口的兼容别名。"""
+
+    return check_weekly_rebuild(state)
 
 
 _lot_size_cache = {}
@@ -5742,9 +6193,9 @@ def manage_all_positions(client):
             f"(原因: {cd_reason})，跳过开仓，仅监控现有持仓"
         )
 
-    # ── 月度重建检查 ──
-    if check_monthly_rebuild(state):
-        trigger_capital_rebuild(state, reason="月度定时优化（每月1号）")
+    # ── 周度策略参数寻优检查 ──
+    if check_weekly_rebuild(state):
+        trigger_capital_rebuild(state, reason="周度定时策略参数寻优（UTC 周一）")
 
     # ── 反弹监控（影子模式：只输出不决策）──
     if BOUNCE_MONITOR_ENABLED:
@@ -5862,8 +6313,8 @@ def run_poll_cycle():
             f"(原因: {cd_reason})，跳过开仓，仅监控现有持仓"
         )
 
-    if check_monthly_rebuild(state):
-        trigger_capital_rebuild(state, reason="月度定时优化（每月1号）")
+    if check_weekly_rebuild(state):
+        trigger_capital_rebuild(state, reason="周度定时策略参数寻优（UTC 周一）")
 
     _log(f"=== 开始轮询 ({len(COINS)}币种) ===")
 

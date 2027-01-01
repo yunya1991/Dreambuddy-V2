@@ -55,6 +55,32 @@ def clamp_pct(tp_pct: float, profile: Optional[Dict[str, float]] = None) -> floa
     return max(floor, min(cap, value))
 
 
+def initial_tp_pct(
+    raw_tp_pct: float,
+    tp_mult: float = 1.0,
+    profile: Optional[Dict[str, object]] = None,
+) -> float:
+    """开仓时确定初始 TP：anchored profile 用 profile.base，dynamic 用外部动态值。
+
+    子形态 ``tp_mult`` 在 clamp 前应用；非法系数按 1.0 处理。
+    """
+    p = profile or CRYPTO_TP_PROFILE
+    if p.get("initial_mode") == "anchored":
+        seed = float(p["base_pct"])
+    else:
+        try:
+            seed = float(raw_tp_pct)
+        except (TypeError, ValueError):
+            seed = float(p.get("base_pct", p["floor_pct"]))
+
+    try:
+        mult = float(tp_mult)
+    except (TypeError, ValueError):
+        mult = 1.0
+
+    return clamp_pct(seed * mult, p)
+
+
 def decay_tp_pct(
     base_pct: float,
     hold_hours: float,

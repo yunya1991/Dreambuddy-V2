@@ -40,9 +40,11 @@ def _cap(eq=1000.0, avail=1000.0, used=0.0):
 def _patch_target_env(cm, **overrides):
     defaults = {
         "V15_MARGIN_TARGET_PCT": 0.80,
+        "V15_ENVELOPE_CENTER_MULT": 1.0,
         "V15_COIN_BUDGET_MIN_RATIO": 0.625,
         "V15_COIN_BUDGET_MAX_RATIO": 1.25,
         "V15_COIN_MARGIN_CAP_PCT": 0.20,
+        "V15_BASE_ENVELOPE_RATIO": 0.22,
         "MAX_CONCURRENT_POSITIONS": 5,
         "MAX_ADDONS_PER_POSITION": 3,
         "BASE_POSITION_PCT": 0.22,
@@ -95,10 +97,357 @@ class TestMarginEnvelopeAllocation:
         ]
         assert abs(sum(layers) - 160.0) < 0.05
         assert alloc["addon4_usd"] == 0.0
-        # 相对比例保持 22:5:10:20（归一化到 3 档启用层）
+        # 默认 normalized：22/5/10/20 原始比例在启用层内归一化。
+        assert alloc["layer_profile"] == "normalized"
+        assert alloc["layer_weights"][0] == pytest.approx(22 / 57, abs=1e-6)
+        assert alloc["base_usd"] == pytest.approx(160.0 * 22 / 57, abs=0.05)
         assert alloc["base_usd"] / alloc["addon1_usd"] == pytest.approx(22 / 5, rel=1e-3)
         assert alloc["addon2_usd"] / alloc["addon1_usd"] == pytest.approx(2.0, rel=1e-3)
         assert alloc["addon3_usd"] / alloc["addon1_usd"] == pytest.approx(4.0, rel=1e-3)
+
+    @pytest.mark.parametrize(
+        "profile,expected",
+        [
+            (
+                "base22_equal",
+                [0.22, 0.26, 0.26, 0.26],
+            ),
+            (
+                "base22_pyramid",
+                [0.22, 0.78 * 5 / 35, 0.78 * 10 / 35, 0.78 * 20 / 35],
+            ),
+        ],
+    )
+    def test_layer_profiles_share_same_envelope_total(self, profile, expected):
+        import capital_manager as cm
+
+        with (
+            _patch_target_env(cm),
+            patch.object(cm, "V15_LAYER_PROFILE", "normalized", create=True),
+            patch.object(cm, "_resolve_capital_budget", return_value=_cap()),
+            patch(
+                "strategy_params.get_coin_strategy_params",
+                return_value={"volatility": {"vol_ratio": 1.0}},
+            ),
+        ):
+            alloc = _call(cm, layer_profile=profile)
+
+        assert alloc["layer_profile"] == profile
+        assert alloc["layer_weights"] == pytest.approx(expected, abs=1e-6)
+        layers = [
+            alloc["base_usd"],
+            alloc["addon1_usd"],
+            alloc["addon2_usd"],
+            alloc["addon3_usd"],
+        ]
+        assert sum(layers) == pytest.approx(alloc["per_coin_budget"], abs=0.05)
+        assert alloc["per_coin_budget"] == pytest.approx(160.0, abs=1e-6)
+
+    def test_three_profiles_keep_budget_envelope_invariant(self):
+        import capital_manager as cm
+
+        results = {}
+        for profile in ("normalized", "base22_equal", "base22_pyramid"):
+            with (
+                _patch_target_env(cm),
+                patch.object(cm, "V15_LAYER_PROFILE", "normalized", create=True),
+                patch.object(cm, "_resolve_capital_budget", return_value=_cap()),
+                patch(
+                    "strategy_params.get_coin_strategy_params",
+                    return_value={"volatility": {"vol_ratio": 1.0}},
+                ),
+            ):
+                results[profile] = _call(cm, layer_profile=profile)
+
+        for alloc in results.values():
+            assert alloc["per_coin_budget"] == pytest.approx(160.0)
+            assert alloc["planned_margin_total"] == pytest.approx(160.0)
+        assert (
+            results["normalized"]["envelope_bounds"] == results["base22_equal"]["envelope_bounds"]
+        )
+
+    def test_class_budget_caps_envelope_and_audits_fields(self):
+        import asset_budget_policy as abp
+        import capital_manager as cm
+
+        klass_policy = abp.build_class_budget(
+            asset_class="crypto",
+            equity=1000.0,
+            total_slots=5,
+            slot_quota=3,
+            budget_tier="risk_on",
+            class_used_margin=360.0,
+            class_positions=1,
+        )
+        # target=480, remaining=120, per-coin standard=160。
+        assert klass_policy["class_budget_remaining_usd"] == pytest.approx(120.0)
+
+        with (
+            _patch_target_env(cm),
+            patch.object(cm, "_resolve_capital_budget", return_value=_cap()),
+            patch(
+                "strategy_params.get_coin_strategy_params",
+                return_value={"volatility": {"vol_ratio": 1.0}},
+            ),
+        ):
+            alloc = _call(
+                cm,
+                asset_class="crypto",
+                class_budget=klass_policy,
+                layer_profile="base22_pyramid",
+            )
+
+        assert alloc["allowed"] is True
+        assert alloc["asset_class"] == "crypto"
+        assert alloc["budget_tier"] == "risk_on"
+        assert alloc["class_target_pct"] == pytest.approx(0.48)
+        assert alloc["class_budget_remaining_usd"] == pytest.approx(120.0)
+        assert alloc["per_coin_budget"] == pytest.approx(120.0, abs=0.05)
+        layers = [
+            alloc["base_usd"],
+            alloc["addon1_usd"],
+            alloc["addon2_usd"],
+            alloc["addon3_usd"],
+        ]
+        assert sum(layers) == pytest.approx(120.0, abs=0.05)
+
+    def test_class_quota_block_prevents_allocation(self):
+        import asset_budget_policy as abp
+        import capital_manager as cm
+
+        klass_policy = abp.build_class_budget(
+            asset_class="us_stock",
+            equity=1000.0,
+            total_slots=5,
+            slot_quota=2,
+            budget_tier="neutral",
+            class_used_margin=10.0,
+            class_positions=2,
+        )
+        assert klass_policy["allowed_for_new_position"] is False
+
+        with (
+            _patch_target_env(cm),
+            patch.object(cm, "_resolve_capital_budget", return_value=_cap()),
+            patch(
+                "strategy_params.get_coin_strategy_params",
+                return_value={"volatility": {"vol_ratio": 1.0}},
+            ),
+        ):
+            alloc = _call(cm, asset_class="us_stock", class_budget=klass_policy)
+
+        assert alloc["allowed"] is False
+        assert "CLASS_SLOT_QUOTA_EXCEEDED" in alloc["reason"]
+        assert alloc["asset_class"] == "us_stock"
+        assert alloc["budget_tier"] == "neutral"
+
+    def test_runtime_class_budget_auto_builds_and_blocks_quota(self):
+        import capital_manager as cm
+
+        with (
+            _patch_target_env(
+                cm,
+                V15_CLASS_BUDGET_ENABLED=True,
+                V15_CLASS_QUOTA_ENFORCE=True,
+                V15_CLASS_SLOT_QUOTAS_RAW="crypto:3,us_stock:2",
+                V15_BUDGET_TIER_DEFAULT="risk_on",
+                V15_BUDGET_TIER_MODE="static",
+            ),
+            patch.object(cm, "_resolve_capital_budget", return_value=_cap()),
+            patch(
+                "strategy_params.get_coin_strategy_params",
+                return_value={"volatility": {"vol_ratio": 1.0}},
+            ),
+        ):
+            alloc = _call(
+                cm,
+                asset_class="crypto",
+                class_used_margin=300.0,
+                class_positions=3,
+            )
+
+        assert alloc["allowed"] is False
+        assert "CLASS_SLOT_QUOTA_EXCEEDED" in alloc["reason"]
+        assert alloc["asset_class"] == "crypto"
+        assert alloc["class_slot_quota"] == 3
+        assert alloc["class_positions"] == 3
+        assert alloc["budget_tier"] == "risk_on"
+
+    def test_phase_d_trim_zeroes_disabled_layers_without_reallocating(self):
+        import capital_manager as cm
+
+        alloc = {
+            "base_usd": 22.0,
+            "addon1_usd": 11.14,
+            "addon2_usd": 22.29,
+            "addon3_usd": 44.57,
+            "addon4_usd": 0.0,
+            "total_usd": 100.0,
+            "per_coin_budget": 100.0,
+            "planned_margin_total": 100.0,
+        }
+
+        trimmed = cm.apply_phase_d_addon_trim(alloc, effective_max_addons=1, baseline_max_addons=3)
+
+        assert [
+            trimmed["base_usd"],
+            trimmed["addon1_usd"],
+            trimmed["addon2_usd"],
+            trimmed["addon3_usd"],
+            trimmed["addon4_usd"],
+        ] == [22.0, 11.14, 0.0, 0.0, 0.0]
+        # 关档是缩减实际挂单预算，不把被删层金额重分配给保留层。
+        assert trimmed["total_usd"] == pytest.approx(33.14, abs=0.01)
+        # envelope/planned 字段保留开仓时的满档预算口径，供类别额度保守核算。
+        assert trimmed["per_coin_budget"] == 100.0
+        assert trimmed["planned_margin_total"] == 100.0
+        assert trimmed["phase_d_disabled_layers"] == [2, 3]
+
+    def test_phase_d_shadow_does_not_trim(self):
+        import capital_manager as cm
+
+        alloc = {
+            "base_usd": 22.0,
+            "addon1_usd": 26.0,
+            "addon2_usd": 26.0,
+            "addon3_usd": 26.0,
+            "addon4_usd": 0.0,
+            "total_usd": 100.0,
+        }
+
+        result = cm.apply_phase_d_addon_trim(
+            alloc,
+            effective_max_addons=1,
+            baseline_max_addons=3,
+            shadow=True,
+        )
+
+        assert result is alloc
+        assert result["addon2_usd"] == 26.0
+        assert result["addon3_usd"] == 26.0
+        assert "phase_d_disabled_layers" not in result
+
+    def test_base_envelope_share_remains_22pct_with_four_addons(self):
+        import capital_manager as cm
+
+        with (
+            _patch_target_env(cm, MAX_ADDONS_PER_POSITION=4),
+            patch.object(cm, "V15_BASE_ENVELOPE_RATIO", 0.22, create=True),
+            patch.object(cm, "V15_LAYER_PROFILE", "base22_pyramid", create=True),
+        ):
+            _, weights, profile = cm._active_grid_weights(0.22, "base22_pyramid")
+
+        assert profile == "base22_pyramid"
+
+        assert weights[0] == pytest.approx(0.22, abs=1e-9)
+        assert sum(weights) == pytest.approx(1.0)
+        addon_sum = sum(weights[1:])
+        assert addon_sum == pytest.approx(0.78, abs=1e-9)
+        assert weights[1:] == pytest.approx(
+            [0.78 * x / 0.70 for x in [0.05, 0.10, 0.20, 0.35]], abs=1e-9
+        )
+
+    def test_signal_mult_is_centered_before_envelope_band(self):
+        import capital_manager as cm
+
+        with (
+            _patch_target_env(cm),
+            patch.object(cm, "V15_ENVELOPE_CENTER_MULT", 1.6),
+        ):
+            cap = _cap()
+            pool = cm._resolve_v15_budget_pool(cap)
+            env = cm._compute_margin_envelope(
+                cap=cap,
+                pool_info=pool,
+                remaining_slots=0,
+                combined_mult=1.6,
+                budget_multiplier=1.0,
+                eff_base_pct=0.22,
+                effective_min_margin=12.0,
+            )
+
+        # 原始 1.6x 是近期实盘强趋势信号的典型值；除以 1.6 后应回到 16% 中枢。
+        assert env["signal_scale_centered"] == pytest.approx(1.0)
+        assert env["per_coin_budget"] == pytest.approx(160.0)
+
+    def test_max_signal_can_still_reach_20pct_cap(self):
+        import capital_manager as cm
+
+        with (
+            _patch_target_env(cm),
+            patch.object(cm, "V15_ENVELOPE_CENTER_MULT", 1.6),
+        ):
+            cap = _cap()
+            pool = cm._resolve_v15_budget_pool(cap)
+            env = cm._compute_margin_envelope(
+                cap=cap,
+                pool_info=pool,
+                remaining_slots=0,
+                combined_mult=2.0,
+                budget_multiplier=1.0,
+                eff_base_pct=0.22,
+                effective_min_margin=12.0,
+            )
+
+        assert env["signal_scale_centered"] == pytest.approx(1.25)
+        assert env["per_coin_budget"] == pytest.approx(200.0)
+
+    def test_weak_signal_still_uses_10pct_floor_after_centering(self):
+        import capital_manager as cm
+
+        with (
+            _patch_target_env(cm),
+            patch.object(cm, "V15_ENVELOPE_CENTER_MULT", 1.6),
+        ):
+            cap = _cap()
+            pool = cm._resolve_v15_budget_pool(cap)
+            env = cm._compute_margin_envelope(
+                cap=cap,
+                pool_info=pool,
+                remaining_slots=0,
+                combined_mult=0.33,
+                budget_multiplier=1.0,
+                eff_base_pct=0.22,
+                effective_min_margin=12.0,
+            )
+
+        assert env["signal_scale_centered"] == pytest.approx(0.20625)
+        assert env["per_coin_budget"] == pytest.approx(100.0)
+
+    def test_budget_multiplier_applies_after_signal_centering(self):
+        import capital_manager as cm
+
+        with (
+            _patch_target_env(cm),
+            patch.object(cm, "V15_ENVELOPE_CENTER_MULT", 1.6),
+        ):
+            cap = _cap()
+            pool = cm._resolve_v15_budget_pool(cap)
+            env = cm._compute_margin_envelope(
+                cap=cap,
+                pool_info=pool,
+                remaining_slots=0,
+                combined_mult=1.6,
+                budget_multiplier=1.1,
+                eff_base_pct=0.22,
+                effective_min_margin=12.0,
+            )
+
+        assert env["budget_scale"] == pytest.approx(1.1)
+        assert env["strength_scale"] == pytest.approx(1.1)
+        assert env["per_coin_budget"] == pytest.approx(176.0)
+
+    def test_default_center_constant_matches_endpoint_mapping(self):
+        import capital_manager as cm
+
+        assert cm.V15_ENVELOPE_CENTER_MULT == pytest.approx(1.60)
+
+    def test_backtest_addon_ratio_normalization_defaults_equal(self):
+        import v15_backtest as bt
+
+        assert bt.normalize_addon_size_ratios(None, 3) == [1.0, 1.0, 1.0]
+        assert bt.normalize_addon_size_ratios([0.5, 1.0], 3) == [0.5, 1.0, 1.0]
+        assert bt.normalize_addon_size_ratios([0.5, 1.0, 2.0, 4.0], 3) == [0.5, 1.0, 2.0]
 
     def test_strength_is_clamped_to_20pct_band(self):
         import capital_manager as cm

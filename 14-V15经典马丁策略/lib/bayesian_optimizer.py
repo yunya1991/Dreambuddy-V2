@@ -53,6 +53,7 @@ except ImportError:
     )  # noqa: B904
 
 from config_loader import get_config_int, get_config_float  # noqa: E402, I001
+from asset_tp_profile_provider import build_asset_tp_profile  # noqa: E402
 
 
 def load_backtest_module():
@@ -244,6 +245,20 @@ class V15CapitalOptimizer:
             if coin.upper() == "BTC":
                 self._btc_volatility = daily_vol
 
+    def _tp_profile_kwargs(self, coin: str) -> dict:
+        """所有优化/验证回测共用的资产级 TP 参数。
+
+        信号 vol_mult 在实盘用于仓位而不是价格间距，因此寻优时显式关闭
+        回测旧的价格层级缩放，避免形成第三套 TP 口径。
+        """
+        cache = self.__dict__.setdefault("_tp_profile_cache", {})
+        if coin not in cache:
+            cache[coin] = build_asset_tp_profile(coin)
+        return {
+            "tp_profile": cache[coin],
+            "apply_signal_vol_to_levels": False,
+        }
+
     def _calculate_capital_allocation(
         self, capital_per_coin, base_pct, addon1_pct, addon2_pct, addon3_pct
     ):
@@ -286,6 +301,7 @@ class V15CapitalOptimizer:
                 use_atr=True,
                 use_trailing_tp=True,
                 use_elder_ray=True,
+                **self._tp_profile_kwargs(coin),
             )
 
             if "error" in result:
@@ -469,6 +485,7 @@ class V15CapitalOptimizer:
                     max_base_holding_hours=max_base_holding_hours,
                     max_post_addon_hours=max_post_addon_hours,
                     golden_window_hours=golden_window_hours,
+                    **self._tp_profile_kwargs(coin),
                 )
 
                 if "error" in result:
@@ -597,6 +614,7 @@ class V15CapitalOptimizer:
                 max_base_holding_hours=p["max_base_holding_hours"],
                 max_post_addon_hours=p["max_post_addon_hours"],
                 golden_window_hours=p["golden_window_hours"],
+                **self._tp_profile_kwargs(coin),
             )
 
             if "error" in result:
@@ -631,11 +649,6 @@ class V15CapitalOptimizer:
             if not klines or len(klines) < 200:
                 continue
 
-            coin_vol = self._coin_volatility.get(coin, self._btc_volatility)
-            vol_ratio = coin_vol / self._btc_volatility if self._btc_volatility > 0 else 1.0
-            vol_ratio = max(0.5, min(2.0, vol_ratio))
-            tp_pct_coin = p["tp_pct_btc"] * vol_ratio
-
             # 无过滤
             result_no = self.run_backtest(
                 coin=coin,
@@ -646,11 +659,11 @@ class V15CapitalOptimizer:
                 confidence_threshold=0,
                 long_only=True,
                 position_tf="4h",
-                custom_tp_pct=tp_pct_coin,
                 trend_filter_mode="none",
                 max_base_holding_hours=p.get("max_base_holding_hours", 48.0),
                 max_post_addon_hours=p.get("max_post_addon_hours", 24.0),
                 golden_window_hours=p.get("golden_window_hours", 12.0),
+                **self._tp_profile_kwargs(coin),
             )
 
             # 有过滤
@@ -663,12 +676,12 @@ class V15CapitalOptimizer:
                 confidence_threshold=0,
                 long_only=True,
                 position_tf="4h",
-                custom_tp_pct=tp_pct_coin,
                 trend_filter_mode=p["trend_filter_mode"],
                 trend_filter_period=p["trend_filter_period"],
                 max_base_holding_hours=p.get("max_base_holding_hours", 48.0),
                 max_post_addon_hours=p.get("max_post_addon_hours", 24.0),
                 golden_window_hours=p.get("golden_window_hours", 12.0),
+                **self._tp_profile_kwargs(coin),
             )
 
             if "error" in result_no or "error" in result_yes:
@@ -790,11 +803,6 @@ class V15CapitalOptimizer:
             if not klines or len(klines) < 200:
                 continue
 
-            coin_vol = self._coin_volatility.get(coin, self._btc_volatility)
-            vol_ratio = coin_vol / self._btc_volatility if self._btc_volatility > 0 else 1.0
-            vol_ratio = max(0.5, min(2.0, vol_ratio))
-            tp_pct_coin = params["tp_pct_btc"] * vol_ratio
-
             # 更新全局 elder-ray 范围（由 bayesian_optimizer.objective 同理修改）
             old_floor = getattr(self.bt_module, "_elder_ray_floor", 0.9)
             old_ceil = getattr(self.bt_module, "_elder_ray_ceil", 1.5)
@@ -814,7 +822,6 @@ class V15CapitalOptimizer:
                 confidence_threshold=0,
                 long_only=params.get("long_only", False),
                 position_tf="4h",
-                custom_tp_pct=tp_pct_coin,
                 trend_filter_mode=params["trend_filter_mode"],
                 trend_filter_period=params["trend_filter_period"],
                 max_base_holding_hours=params.get("max_base_holding_hours", 48.0),
@@ -830,6 +837,7 @@ class V15CapitalOptimizer:
                 btc_windvane_confirm_days=params.get("btc_windvane_confirm_days", 3),
                 regime_cooldown_bars=params.get("regime_cooldown_bars", 0),
                 regime_params=params.get("regime_params"),
+                **self._tp_profile_kwargs(coin),
             )
             # 恢复 elder-ray 全局，避免副作用残留
             self.bt_module._elder_ray_floor = old_floor
@@ -1314,7 +1322,24 @@ def run_optimization_with_rollback(
     3. 用最优参数跑回测，记录优化收益
     4. 如果优化收益 - 基线收益 < min_improve_pct（默认2%），回退基线
     5. 否则保存优化参数为活跃参数
+
+    2027-01-01 起默认禁止这条旧的“仅收益改善即写 active params”旁路：
+    周度寻优必须走 strategy_optimizer_governance 的样本/DSR/PBO/边界/版本门禁。
+    仅当显式设置 ``V15_ENABLE_LEGACY_UNGATED_PUBLISH=true`` 时恢复旧行为（仅供
+    离线研究/紧急回滚演练，不应用于生产定时调度）。
     """
+    import os
+
+    if str(os.getenv("V15_ENABLE_LEGACY_UNGATED_PUBLISH", "")).strip().lower() != "true":
+        return {
+            "action": "blocked_use_weekly_governed_entry",
+            "published": False,
+            "params": None,
+            "improvement": None,
+            "reason_codes": ["LEGACY_UNGATED_PUBLISH_DISABLED"],
+            "recommended_command": "python3 run.py capital_engine weekly",
+        }
+
     coins = coins or ["BTC", "ETH", "SOL", "ARB", "OP", "UNI"]
     min_improve = V15CapitalOptimizer.SCHEDULE_CONFIG["min_improve_pct"]
 

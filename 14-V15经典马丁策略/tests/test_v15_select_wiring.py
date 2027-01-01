@@ -178,9 +178,12 @@ def test_multiplier_composition(monkeypatch, tmp_path):
 
 
 def test_multiplier_overall_guard(monkeypatch, tmp_path):
-    """4 个有值币 mean_V=-0.4575 < -0.3 → k_global=0.7 全体打折。"""
+    """4 个有值币 mean_V=-0.4575 < -0.3 → k_global=0.7 全体打折。
+
+    4 个币都必须落在当前交易池内（白名单口径），否则被池过滤后只剩 <4 个值、守卫不触发。
+    """
     t = _trader()
-    alloc, snap = _write_fixtures(tmp_path, {"BTC": 87.5, "ETH": 95.0, "SOL": 99.0, "ZEC": 10.0})
+    alloc, snap = _write_fixtures(tmp_path, {"BTC": 87.5, "ETH": 95.0, "UNI": 99.0, "ZEC": 10.0})
     _mode_on(t, monkeypatch, alloc, snap)
 
     assert t._get_select_context()["k_global"] == pytest.approx(0.7)

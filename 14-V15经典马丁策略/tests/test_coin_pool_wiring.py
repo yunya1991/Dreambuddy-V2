@@ -20,6 +20,16 @@ BASE_DIR = Path(__file__).resolve().parents[1]
 MEMBERS = ["BTC", "ETH", "SOL", "ADA", "LINK"]
 
 
+@pytest.fixture(autouse=True)
+def _no_machine_allowlist(monkeypatch):
+    """池/env 优先级用例不受本机 config/.env 的 V15_COIN_ALLOWLIST 影响。
+
+    白名单一旦非空会短路所有回落链路，机器级配置不应污染这些用例；
+    白名单自身的行为由下方 test_allowlist_* 用例显式设置 env 覆盖。
+    """
+    monkeypatch.delenv("V15_COIN_ALLOWLIST", raising=False)
+
+
 def _pool_file(tmp_path: Path, pool, selected=None) -> Path:
     p = tmp_path / "v15_coin_pool.json"
     p.write_text(

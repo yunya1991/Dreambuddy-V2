@@ -168,13 +168,35 @@ def cmd_capital_engine(args):
 
     engine = CapitalManagerEngine()
 
-    if args.action == "monthly":
+    if args.action in {"weekly", "optimize-weekly"}:
         coins = args.coins.split(",") if args.coins else None
         print("=" * 70)
-        print("V15 经典马丁策略 — 资金管理引擎 · 月度优化")
+        print("V15 经典马丁策略 — 策略参数寻优器 · 周度门禁")
         print("=" * 70)
-        result = engine.run_monthly(coins)
-        print("\n月度优化完成！")
+        result = engine.run_weekly(
+            coins,
+            cell_runner=engine.run_segmented_matrix,
+        )
+        gate = result.get("gate_decision") or {}
+        if gate.get("approved") and result.get("published"):
+            print("\n周度寻优完成：门禁通过，参数已版本化发布！")
+        elif gate.get("approved"):
+            print("\n周度寻优完成：门禁通过，等待版本化发布流程。")
+        else:
+            reasons = ",".join(gate.get("reason_codes") or []) or "未知原因"
+            print(f"\n周度寻优报告已生成：门禁未通过，保留 champion（{reasons}）。")
+
+    elif args.action == "monthly":
+        coins = args.coins.split(",") if args.coins else None
+        print("=" * 70)
+        print("V15 经典马丁策略 — 资金管理引擎 · 月度兼容入口")
+        print("=" * 70)
+        result = engine.run_monthly(coins, apply=bool(getattr(args, "apply", False)))
+        print(
+            "\n月度优化完成（参数已写回配置）！"
+            if result.get("config_applied")
+            else "\n月度报告已生成（仅报告，未写配置）！"
+        )
 
     elif args.action == "status":
         status = engine.get_status()
@@ -361,9 +383,23 @@ def main():
     p_ce = subparsers.add_parser(
         "capital_engine", help="资金管理引擎（月度优化/状态/趋势/检查/API）"
     )
-    p_ce.add_argument("action", choices=["monthly", "status", "trend", "check", "api"], help="操作")
+    p_ce.add_argument(
+        "action",
+        choices=["weekly", "optimize-weekly", "monthly", "status", "trend", "check", "api"],
+        help="操作（weekly=策略参数寻优器周度门禁；monthly=旧入口兼容）",
+    )
     p_ce.add_argument("--coin", type=str, default=None, help="币种（trend/check模式）")
-    p_ce.add_argument("--coins", type=str, default=None, help="币种列表，逗号分隔（monthly模式）")
+    p_ce.add_argument(
+        "--coins",
+        type=str,
+        default=None,
+        help="币种列表，逗号分隔（weekly/monthly模式；weekly 仍受 V15_COIN_ALLOWLIST 限制）",
+    )
+    p_ce.add_argument(
+        "--apply",
+        action="store_true",
+        help="将优化参数写回 config/.env.v15；默认只生成报告和飞书通知",
+    )
     p_ce.add_argument("--port", type=int, default=8770, help="API端口（api模式）")
 
     # test

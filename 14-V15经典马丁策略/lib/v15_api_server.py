@@ -164,33 +164,72 @@ def _save_v15_baseline(baseline):
         pass
 
 
-def _load_v15_local_positions():
-    """从 v15_state.json 读取本地持仓（OKX 不可用时降级用）"""
+RISK_AUDIT_FIELDS = (
+    "asset_class",
+    "layer_profile",
+    "budget_tier",
+    "budget_tier_source",
+    "class_target_pct",
+    "class_target_margin_usd",
+    "class_slot_quota",
+    "class_positions_at_entry",
+    "class_budget_remaining_usd",
+    "class_used_source_at_entry",
+    "leader_symbol",
+    "leader_risk_band",
+    "risk_band",
+    "risk_type",
+    "depth_band",
+    "trend_state",
+    "risk_ratio",
+    "risk_eval_applied",
+    "risk_eval_schema_version",
+    "risk_policy_decision",
+    "stress_loss_audit",
+)
+
+
+def _load_v15_state_snapshot():
     state_file = BASE_DIR / "data" / "v15_state.json"
     if not state_file.exists():
-        return []
+        return {}
     try:
         with open(state_file) as f:
             state = json.load(f)
-        positions = state.get("positions", {}) or {}
-        result = []
-        for coin, p in positions.items():
-            result.append(
-                {
-                    "coin": coin,
-                    "inst_id": p.get("inst_id", f"{coin}-USDT-SWAP"),
-                    "direction": p.get("direction", "LONG"),
-                    "entry_price": float(p.get("entry_price", 0) or 0),
-                    "sz": float(p.get("sz", 0) or 0),
-                    "open_time": p.get("open_time", ""),
-                    "per_coin_budget": float(p.get("per_coin_budget", 0) or 0),
-                    "addons": int(p.get("addons", 0) or 0),
-                    "source": "local",
-                }
-            )
-        return result
+        return state if isinstance(state, dict) else {}
     except Exception:
-        return []
+        return {}
+
+
+def _risk_audit_fields(position):
+    if not isinstance(position, dict):
+        return None
+    snapshot = {key: position.get(key) for key in RISK_AUDIT_FIELDS if key in position}
+    return snapshot or None
+
+
+def _load_v15_local_positions():
+    """从 v15_state.json 读取本地持仓（OKX 不可用时降级用）"""
+    state = _load_v15_state_snapshot()
+    positions = state.get("positions", {}) or {}
+    result = []
+    for coin, p in positions.items():
+        item = {
+            "coin": coin,
+            "inst_id": p.get("inst_id", f"{coin}-USDT-SWAP"),
+            "direction": p.get("direction", "LONG"),
+            "entry_price": float(p.get("entry_price", 0) or 0),
+            "sz": float(p.get("sz", 0) or 0),
+            "open_time": p.get("open_time", ""),
+            "per_coin_budget": float(p.get("per_coin_budget", 0) or 0),
+            "addons": int(p.get("addons", 0) or 0),
+            "source": "local",
+        }
+        risk = _risk_audit_fields(p)
+        if risk:
+            item["risk_audit"] = risk
+        result.append(item)
+    return result
 
 
 class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
@@ -413,6 +452,8 @@ class V15APIHandler(BaseHTTPRequestHandler):
             baseline_eq = baseline.get("okx_total_eq_baseline")
 
             # ── 持仓：优先 OKX 实时，降级用 v15_state.json ──
+            v15_state = _load_v15_state_snapshot()
+            state_positions = v15_state.get("positions", {}) or {}
             okx_positions = get_current_positions() if live_ok else []
             use_local = (not live_ok) or (len(okx_positions) == 0)
             positions = okx_positions if not use_local else _load_v15_local_positions()
@@ -427,36 +468,34 @@ class V15APIHandler(BaseHTTPRequestHandler):
                 if not is_local:
                     has_realtime_upl = True
                     unrealized_pnl_sum += upl
-                positions_detail.append(
-                    {
-                        "coin": p.get("coin", p.get("symbol", "")),
-                        "inst_id": p.get("inst_id", ""),
-                        "direction": p.get("direction", ""),
-                        "upl": upl if not is_local else None,
-                        "upl_ratio": float(p.get("upl_ratio", 0) or 0) if not is_local else None,
-                        "mark_px": float(p.get("mark_price", 0) or 0) if not is_local else None,
-                        "entry_price": float(p.get("entry_price", 0) or 0),
-                        "sz": float(p.get("pos_sz", p.get("sz", 0)) or 0),
-                        "lever": p.get("lever", ""),
-                        "source": p.get("source", "okx_live"),
-                        "open_time": p.get("open_time", ""),
-                    }
-                )
+                coin = str(p.get("coin", p.get("symbol", "")) or "")
+                state_pos = state_positions.get(coin)
+                if state_pos is None and coin:
+                    state_pos = state_positions.get(coin.split("-")[0])
+                risk_audit = _risk_audit_fields(state_pos)
+                detail = {
+                    "coin": coin,
+                    "inst_id": p.get("inst_id", ""),
+                    "direction": p.get("direction", ""),
+                    "upl": upl if not is_local else None,
+                    "upl_ratio": float(p.get("upl_ratio", 0) or 0) if not is_local else None,
+                    "mark_px": float(p.get("mark_price", 0) or 0) if not is_local else None,
+                    "entry_price": float(p.get("entry_price", 0) or 0),
+                    "sz": float(p.get("pos_sz", p.get("sz", 0)) or 0),
+                    "lever": p.get("lever", ""),
+                    "source": p.get("source", "okx_live"),
+                    "open_time": p.get("open_time", ""),
+                }
+                if risk_audit:
+                    detail["risk_audit"] = risk_audit
+                positions_detail.append(detail)
 
             # ── 本地统计（v15_state.json）──
-            total_trades = 0
-            total_wins = 0
-            consecutive_losses = 0
-            state_file = BASE_DIR / "data" / "v15_state.json"
-            if state_file.exists():
-                try:
-                    with open(state_file) as f:
-                        state = json.load(f)
-                    total_trades = int(state.get("total_trades", 0) or 0)
-                    total_wins = int(state.get("total_wins", 0) or 0)
-                    consecutive_losses = int(state.get("consecutive_losses", 0) or 0)
-                except Exception:
-                    pass
+            total_trades = int(v15_state.get("total_trades", 0) or 0)
+            total_wins = int(v15_state.get("total_wins", 0) or 0)
+            consecutive_losses = int(v15_state.get("consecutive_losses", 0) or 0)
+            entry_blocks = v15_state.get("entry_blocks", {}) or {}
+            stress_aggregate = v15_state.get("last_stress_loss_aggregate")
 
             # ── 盈亏计算（基于基准 OKX 权益差值 = 策略自身收益）──
             total_pnl = None
@@ -505,6 +544,8 @@ class V15APIHandler(BaseHTTPRequestHandler):
                 "consecutive_losses": consecutive_losses,
                 "open_positions": open_positions_count,
                 "positions_detail": positions_detail,
+                "entry_blocks": entry_blocks,
+                "stress_loss_aggregate": stress_aggregate,
                 "live_ok": live_ok,
                 "live_error": live_error,
                 "timestamp": datetime.now(timezone.utc).isoformat(),

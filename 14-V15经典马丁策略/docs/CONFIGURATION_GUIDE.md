@@ -98,8 +98,11 @@
 | `MAX_CONCURRENT_POSITIONS` | `3` | 最大并发持仓数 | v15 |
 | `V15_COINS` | - | 监控币种列表 | v15 |
 | `V15_COIN_ALLOWLIST` | - | 显式代币白名单（逗号分隔）。非空时**取代**季度池/env/公共池成为唯一候选集合，仍继续过 OKX 支持性与马丁风控（白名单只是交易上限） | v15 |
-| `V15_MARGIN_TARGET_PCT` | `0` | 保证金目标模式：`>0` 时名义预算池 =（权益×PCT − 真实已用保证金）×杠杆 / 网格放大系数，使 5 仓（含加仓挂单）保证金占用逼近目标；`0`=关闭，旧口径不变 | v15 |
-| `V15_GRID_NOTIONAL_FACTOR` | `2.4` | 网格放大系数：实测「总占用保证金 ≈ 基准名义×系数/杠杆」，用于把保证金目标换算回名义预算；越大越保守 | v15 |
+| `V15_MARGIN_TARGET_PCT` | `0` | 保证金目标模式：`>0` 时进入 `margin_envelope_v2`，单币预算表示「首单 + 全部启用加仓层」的真实保证金 envelope；标准额=`权益×PCT/MAX_CONCURRENT_POSITIONS`，并受 `V15_COIN_BUDGET_MIN/MAX_RATIO` 与 `V15_COIN_MARGIN_CAP_PCT` 约束；`0`=关闭，旧口径不变 | v15 / env |
+| `V15_ENVELOPE_CENTER_MULT` | `1.60` | v2 信号乘数中枢校准：原始 `combined_mult` 先除以该值，再乘周期/估值 `budget_multiplier`；`1.0`=不校准。`2.0 / 1.25 = 1.60` 可使乘数上限对应 20% 单币上限 | v15 / env |
+| `V15_COIN_MARGIN_CAP_PCT` | `0.20` | 单币「首单 + 全部加仓层」保证金 envelope 占总权益硬上限；标准档为 `V15_MARGIN_TARGET_PCT / MAX_CONCURRENT_POSITIONS`（当前线上 80%/5=16%） | v15 / env |
+| `V15_BASE_ENVELOPE_RATIO` | `0.22` | v2 envelope 内首单保证金占比；剩余 `1-该值` 按 `ADDON1..N` 的 `5:10:20(:35)` 比例分配给启用的加仓层 | v15 / env |
+| `V15_GRID_NOTIONAL_FACTOR` | `2.4` | 已废弃：仅保留配置解析兼容旧 env；v2 直接分配分层保证金，不再用该经验系数反推名义池 | v15 |
 | `V15_SIGNAL_PRIORITY_ENABLED` | `false` | 信号强度优先排序：开仓前预扫描未持仓币，按「优先币组 → 是否有合格信号 → conf 降序 → 白名单原序」决定遍历顺序，持仓币排最后仅管理 | v15 |
 | `V15_PRIORITY_COINS` | `ZEC,ANTHROPIC` | 信号优先模式下的第一优先币组（逗号分隔），组内仍按 conf 降序；**显式置空 `V15_PRIORITY_COINS=` 表示不设优先组，全部标的纯按技评/conf 排序** | v15 |
 | `V15_TECH_RATING_ENABLED` | `false` | 技术指标评级（复用 `yijing_bridge` 8 维评分：technical 0.35/trend 0.25/flow 0.2/supply_demand 0.2 → 0-100 分）作为排序第二键（评级降序优先于 conf）；K线复用 `v15_signal.fetch_candles` 缓存，失败降级为按 conf | v15 |
