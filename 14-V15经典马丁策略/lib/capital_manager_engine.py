@@ -72,17 +72,25 @@ class CapitalManagerEngine:
     # ── 状态管理 ──────────────────────────────────────────────────────────
 
     def _load_state(self) -> dict:
-        if STATE_FILE.exists():
-            try:
-                return json.loads(STATE_FILE.read_text())
-            except:  # noqa: E722
-                pass
-        return {
+        default_state = {
             "last_optimization": None,
             "last_backtest": None,
-            "current_params": self._get_default_params(),
+            "current_params": self._normalize_current_params(None),
             "optimization_count": 0,
         }
+
+        if STATE_FILE.exists():
+            try:
+                state = json.loads(STATE_FILE.read_text())
+                if isinstance(state, dict):
+                    state["current_params"] = self._normalize_current_params(
+                        state.get("current_params")
+                    )
+                    return state
+            except:  # noqa: E722
+                pass
+
+        return default_state
 
     def _save_state(self):
         STATE_FILE.write_text(json.dumps(self.state, indent=2, ensure_ascii=False))
@@ -104,6 +112,20 @@ class CapitalManagerEngine:
             "golden_window_hours": get_config_float("V15_GOLDEN_WINDOW_HOURS", 12.0),
         }
 
+    def _normalize_current_params(self, params=None) -> dict:
+        """把历史/优化器返回的局部参数合并到完整 schema。
+
+        优化器可能只返回当前搜索的智能参数子集；旧 state 也可能停留在更早 schema。
+        默认值负责补齐缺失键，显式传入值（含额外键）保持覆盖优先级。
+        """
+        normalized = self._get_default_params()
+        if isinstance(params, dict):
+            normalized.update(params)
+        return normalized
+
+    def _current_params(self) -> dict:
+        return self._normalize_current_params(self.state.get("current_params"))
+
     # ── 回测引擎 ──────────────────────────────────────────────────────────
 
     def run_backtest(self, coins=None) -> dict:
@@ -119,7 +141,7 @@ class CapitalManagerEngine:
         except ImportError as e:
             return {"error": f"无法导入回测模块: {e}"}
 
-        params = self.state.get("current_params", self._get_default_params())
+        params = self._current_params()
 
         level_stats = {
             1: {"count": 0, "total_pnl": 0, "wins": 0, "losses": 0},
@@ -221,7 +243,7 @@ class CapitalManagerEngine:
         except ImportError as e:
             return {"error": f"无法导入回测模块: {e}"}
 
-        params = self.state.get("current_params", self._get_default_params())
+        params = self._current_params()
 
         daily_klines = fetch_klines(coin, "1d", 400)
         weekly_klines = fetch_klines(coin, "1w", 200)
@@ -283,7 +305,8 @@ class CapitalManagerEngine:
         )
 
         print("阶段3: 更新配置...")
-        self.state["current_params"] = best_params
+        normalized_best_params = self._normalize_current_params(best_params)
+        self.state["current_params"] = normalized_best_params
         self.state["last_optimization"] = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "best_score": optimizer.best_score,
@@ -296,12 +319,12 @@ class CapitalManagerEngine:
         self.state["optimization_count"] = self.state.get("optimization_count", 0) + 1
         self._save_state()
 
-        self._update_config_file(best_params)
+        self._update_config_file(normalized_best_params)
 
         self._append_optimization_history(
             {
                 "timestamp": datetime.now(timezone.utc).isoformat(),
-                "params": best_params,
+                "params": normalized_best_params,
                 "best_score": optimizer.best_score,
                 "mode": "three_round_iterative",
                 "round_results": round_results,
@@ -313,7 +336,7 @@ class CapitalManagerEngine:
         )
 
         return {
-            "best_params": best_params,
+            "best_params": normalized_best_params,
             "best_score": optimizer.best_score,
             "rounds": len(round_results),
             "round_results": round_results,
@@ -370,7 +393,7 @@ class CapitalManagerEngine:
 
     def get_status(self) -> dict:
         """获取资金管理整体状态"""
-        params = self.state.get("current_params", self._get_default_params())
+        params = self._current_params()
 
         base_usd = params["total_budget"] * params["base_position_pct"]
         addon1_usd = params["total_budget"] * params["addon1_pct"]
@@ -513,7 +536,7 @@ class CapitalManagerEngine:
         return report
 
     def _generate_monthly_report(self, backtest, trend_status, opt_result):
-        params = self.state.get("current_params", self._get_default_params())
+        params = self._current_params()
 
         return {
             "report_date": datetime.now(timezone.utc).isoformat(),
@@ -581,7 +604,7 @@ class CapitalManagerAPI(BaseHTTPRequestHandler):
             self._send_json(self.engine.get_status())
 
         elif path == "/params":
-            params = self.engine.state.get("current_params", {})
+            params = self.engine._current_params()
             self._send_json(params)
 
         elif path.startswith("/trend/"):
