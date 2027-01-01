@@ -100,6 +100,11 @@ except Exception:
 
 
 try:
+    import tp_policy as _tp_policy
+except ImportError:  # pragma: no cover - 同目录 lib 存在，降级仅为极端打包场景
+    _tp_policy = None
+
+try:
     from bounce_potential_evaluator import evaluate_signals, monitor_bounce_signals
 
     BOUNCE_MONITOR_ENABLED = True
@@ -3193,13 +3198,18 @@ def execute_open_position(client, coin, decision, state):
             except Exception as e:
                 _log(f"[{coin}] Phase C 易经插值失败: {e}，降级为仅子形态")
 
-        if tp_mult != 1.0:
-            tp_pct = _clamp_tp_pct(tp_pct * tp_mult)  # 子形态系数不得突破 [4%,8%] 硬边界
+        # 资产级 TP profile 在开仓时冻结并随 state 持久化；旧仓缺 profile 时走 legacy。
+        asset_tp_profile = _build_asset_tp_profile(coin)
+        asset_class = asset_tp_profile["asset_class"]
+        tp_pct = _initial_tp_pct_for_coin(coin, tp_pct, tp_mult, asset_tp_profile)
+        if tp_mult != 1.0 or asset_class == "us_stock":
             log_parts = [f"PhaseB+ 子形态={subregime}"]
             if yiji_hex:
                 log_parts.append(f"卦={yiji_hex} risk={yiji_risk:.2f} value={yiji_value:.2f}")
             log_parts.append(
-                f"tp_mult={tp_mult:.2f} hold_mult={holding_mult:.2f} → TP={tp_pct*100:.2f}%"
+                f"tp_mult={tp_mult:.2f} hold_mult={holding_mult:.2f} → "
+                f"{asset_class} TP={tp_pct*100:.2f}% "
+                f"(衰减下限 {float(asset_tp_profile['floor_pct'])*100:.1f}%)"
             )
             _log(f"[{coin}] {' '.join(log_parts)}")
 
@@ -3355,6 +3365,8 @@ def execute_open_position(client, coin, decision, state):
                     "open_time": datetime.now(timezone.utc).isoformat(),
                     "take_profit_pct": tp_pct,
                     "original_tp_pct": tp_pct,  # 开仓时原始止盈比例，作为超时放大的绝对上限基准
+                    "asset_class": asset_class,
+                    "tp_profile": asset_tp_profile,
                     "addon_pct": addon_pct,
                     "stop_loss_price": sl_price,
                     "stop_loss_type": sl_type,
@@ -4175,13 +4187,14 @@ def _sync_tp_sl_orders(client, coin, pos, entry_price, tp_pct, sl_price, current
     direction = pos.get("direction", "LONG")
     is_short = direction == "SHORT"
     pos_side = "short" if is_short else "long"
+    tp_profile = _resolve_pos_tp_profile(pos, coin)
+    tp_pos = dict(pos)
+    tp_pos.setdefault("take_profit_pct", tp_pct)
 
     try:
-        # 止盈价
-        if is_short:
-            tp_price = entry_price * (1 - tp_pct)
-        else:
-            tp_price = entry_price * (1 + tp_pct)
+        # 止盈价：按该仓冻结的 profile 与持仓时长做衰减，和软件门控/回测同一函数。
+        tp_price = _tp_target_price_for_pos(tp_pos, entry_price, tp_profile)
+        effective_tp_pct = _effective_tp_pct(tp_pos, tp_profile)
 
         # 先取消旧的条件单，避免多单冲突
         client.cancel_algo_orders(inst_id)
@@ -4220,7 +4233,9 @@ def _sync_tp_sl_orders(client, coin, pos, entry_price, tp_pct, sl_price, current
             )
             if r.get("ok"):
                 _log(
-                    f"[{coin}] {direction} OCO止盈止损挂单成功 TP=${tp_price:.4f} SL=${sl_price:.4f} sz={pos['sz']}"
+                    f"[{coin}] {direction} OCO止盈止损挂单成功 "
+                    f"TP=${tp_price:.4f}({effective_tp_pct:.2%}) "
+                    f"SL=${sl_price:.4f} sz={pos['sz']}"
                 )
             else:
                 _log(f"[{coin}] {direction} OCO止盈止损挂单失败: {r.get('error', r)}")
@@ -4234,7 +4249,10 @@ def _sync_tp_sl_orders(client, coin, pos, entry_price, tp_pct, sl_price, current
                 reason=f"v15_{direction.lower()}_tp_only",
             )
             if r.get("ok"):
-                _log(f"[{coin}] {direction} 仅止盈挂单成功 TP=${tp_price:.4f} sz={pos['sz']}")
+                _log(
+                    f"[{coin}] {direction} 仅止盈挂单成功 "
+                    f"TP=${tp_price:.4f}({effective_tp_pct:.2%}) sz={pos['sz']}"
+                )
             else:
                 _log(f"[{coin}] {direction} 仅止盈挂单失败: {r.get('error', r)}")
     except Exception as e:
@@ -4256,11 +4274,9 @@ def _update_tp_sl_dynamic(client, coin, pos):
     try:
         params = _get_dynamic_params(client, coin, direction)
         current_price = params["current_price"]
-        # 挂单 TP 与判定口径一致：硬边界 [4%,8%] + 时间衰减（只降不升）
-        tp_pct = _tp_decay_pct(
-            _clamp_tp_pct(pos.get("take_profit_pct", params["take_profit_pct"])),
-            _pos_hold_hours(pos),
-        )
+        tp_profile = _resolve_pos_tp_profile(pos, coin)
+        # 挂单 TP 与判定口径一致：该仓 profile 硬边界 + 时间衰减（只降不升）
+        tp_pct = _effective_tp_pct(pos, tp_profile)
         sl_price = params["stop_loss_price"]
         # ── SL回退保护（2026-09-01补丁）：当params算不出SL（如MA200历史不足），
         #    但pos中已有有效非风向标SL（如手动设置的日MA128），则保留现有SL不撤销。─
@@ -4285,11 +4301,7 @@ def _update_tp_sl_dynamic(client, coin, pos):
             # 仅检查止盈价是否需要更新
             entry_price = pos["entry_price"]
             last_tp = pos.get("last_tp_price")
-            is_short = direction == "SHORT"
-            if is_short:
-                current_tp = entry_price * (1 - tp_pct)
-            else:
-                current_tp = entry_price * (1 + tp_pct)
+            current_tp = _tp_target_price_for_pos(pos, entry_price, tp_profile)
             if last_tp is None or (last_tp > 0 and abs(current_tp - last_tp) / last_tp > 0.005):
                 _sync_tp_sl_orders(client, coin, pos, entry_price, tp_pct, None)
                 pos["last_tp_price"] = current_tp
@@ -4299,12 +4311,8 @@ def _update_tp_sl_dynamic(client, coin, pos):
         last_sl = pos.get("last_sl_price")
         last_tp = pos.get("last_tp_price")
 
-        # 计算当前止盈价
-        is_short = direction == "SHORT"
-        if is_short:
-            current_tp = entry_price * (1 - tp_pct)
-        else:
-            current_tp = entry_price * (1 + tp_pct)
+        # 计算当前止盈价（同一 profile 衰减函数）
+        current_tp = _tp_target_price_for_pos(pos, entry_price, tp_profile)
 
         # 判断是否需要更新
         need_update = False
@@ -4333,26 +4341,127 @@ def _update_tp_sl_dynamic(client, coin, pos):
 
 
 # ══════════════════════════════════════════════════════════════════════════
-# 净盈利止盈口径（2026-12-22 用户硬约束）
+# 资产级止盈 profile + 净盈利口径
 #   1) 平仓门槛用净盈亏 USDT = upl + 已实现 + 手续费 + 资金费，不用名义涨幅
-#   2) 止盈上限 8%、地板 4%，24–72h 线性衰减到 4%（只降不升）
-#   3) 必须净盈利 > 0 才允许平仓（止盈/移动止盈/风向标/分层超时/FIX-B/13域钩子）
+#   2) 加密：上限 8%、衰减下限 4%，24–72h 线性衰减
+#      美股代币：初始/上限 5%、衰减下限 2%，24–72h 线性衰减（2026-12-31 用户确认）
+#   3) 必须净盈利 > 0 才允许盈利类平仓（止盈/移动止盈/风向标/分层超时/FIX-B/13域钩子）
+#   4) profile 在开仓时写入 state；缺 profile 的旧仓固定走 legacy 4%–8% 曲线，不批量改单
 # ══════════════════════════════════════════════════════════════════════════
-TP_CAP_PCT = 0.08
-TP_FLOOR_PCT = 0.04
-TP_DECAY_START_HOURS = 24.0
-TP_DECAY_END_HOURS = 72.0
+TP_CAP_PCT = get_config_float("TP_CAP_PCT", 0.08)
+TP_FLOOR_PCT = get_config_float("TP_FLOOR_PCT", 0.04)
+TP_DECAY_START_HOURS = get_config_float("TP_DECAY_START_HOURS", 24.0)
+TP_DECAY_END_HOURS = get_config_float("TP_DECAY_END_HOURS", 72.0)
+
+STOCK_TP_BASE_PCT = get_config_float("V15_STOCK_TP_BASE_PCT", 0.05)
+STOCK_TP_CAP_PCT = get_config_float("V15_STOCK_TP_CAP_PCT", 0.05)
+STOCK_TP_FLOOR_PCT = get_config_float("V15_STOCK_TP_FLOOR_PCT", 0.02)
+STOCK_TP_DECAY_START_HOURS = get_config_float("V15_STOCK_TP_DECAY_START_HOURS", 24.0)
+STOCK_TP_DECAY_END_HOURS = get_config_float("V15_STOCK_TP_DECAY_END_HOURS", 72.0)
+
+ASSET_TP_PROFILE_SCHEMA = "asset_tp_profile_v1"
+LEGACY_TP_PROFILE_SCHEMA = "ratio_scaled_v1_legacy"
+# 旧仓缺 profile 时使用不可变的历史口径；即使全局/资产配置后续调整也不追溯。
+_LEGACY_TP_PROFILE = {
+    "profile_schema": LEGACY_TP_PROFILE_SCHEMA,
+    "asset_class": "crypto",
+    "initial_mode": "dynamic",
+    "base_pct": 0.04,
+    "floor_pct": 0.04,
+    "cap_pct": 0.08,
+    "decay_start_hours": 24.0,
+    "decay_end_hours": 72.0,
+}
+
 _TAKER_FEE_PCT = 0.0005  # 交易所无手续费字段时的估算值（双边各一次）
 _FUNDING_PCT_PER_8H = 0.0001  # 资金费估算值（每 8h）
 _NET_PNL_CACHE = {}
 
 
-def _clamp_tp_pct(tp_pct):
-    """止盈硬边界 [4%, 8%]"""
+def _canonical_asset_class(coin_or_class: str | None) -> str:
+    """把 SymbolMapper 的 stock/crypto 分类统一成 profile 使用的资产类别。"""
+    value = str(coin_or_class or "").strip().lower()
+    if value in {"us_stock", "stock", "equity", "us_equity"}:
+        return "us_stock"
+    if value in {"crypto", "cryptocurrency", "digital_asset"}:
+        return "crypto"
     try:
-        return max(TP_FLOOR_PCT, min(TP_CAP_PCT, float(tp_pct)))
+        category = get_category(value)
+        category_value = getattr(category, "value", category)
+        category_text = str(category_value or "").strip().lower()
+        if category_text in {"stock", "us_stock", "equity"}:
+            return "us_stock"
+    except Exception:
+        pass
+    return "crypto"
+
+
+def _build_asset_tp_profile(coin_or_class: str | None) -> Dict[str, Any]:
+    """构造当前配置下的资产级 TP profile（开仓时冻结进 state）。"""
+    asset_class = _canonical_asset_class(coin_or_class)
+    if asset_class == "us_stock":
+        return {
+            "profile_schema": ASSET_TP_PROFILE_SCHEMA,
+            "asset_class": asset_class,
+            "initial_mode": "anchored",
+            "base_pct": float(STOCK_TP_BASE_PCT),
+            "floor_pct": float(STOCK_TP_FLOOR_PCT),
+            "cap_pct": float(STOCK_TP_CAP_PCT),
+            "decay_start_hours": float(STOCK_TP_DECAY_START_HOURS),
+            "decay_end_hours": float(STOCK_TP_DECAY_END_HOURS),
+        }
+    return {
+        "profile_schema": ASSET_TP_PROFILE_SCHEMA,
+        "asset_class": "crypto",
+        "initial_mode": "dynamic",
+        "base_pct": float(BASE_TP_PCT),
+        "floor_pct": float(TP_FLOOR_PCT),
+        "cap_pct": float(TP_CAP_PCT),
+        "decay_start_hours": float(TP_DECAY_START_HOURS),
+        "decay_end_hours": float(TP_DECAY_END_HOURS),
+    }
+
+
+def _resolve_pos_tp_profile(pos: Dict[str, Any] | None, coin: str | None = None) -> Dict[str, Any]:
+    """优先使用开仓冻结的 profile；旧仓缺字段时回退历史 legacy profile。"""
+    if isinstance(pos, dict):
+        stored = pos.get("tp_profile")
+        if isinstance(stored, dict) and stored.get("floor_pct") is not None:
+            profile = dict(stored)
+            profile.setdefault("profile_schema", ASSET_TP_PROFILE_SCHEMA)
+            profile.setdefault(
+                "asset_class",
+                pos.get("asset_class") or _canonical_asset_class(coin),
+            )
+            return profile
+    return dict(_LEGACY_TP_PROFILE)
+
+
+def _clamp_tp_pct(tp_pct, profile: Dict[str, Any] | None = None):
+    """止盈硬边界；未传 profile 时使用当前加密默认边界（新调用应传仓位 profile）。"""
+    p = profile or _build_asset_tp_profile("crypto")
+    if _tp_policy is not None:
+        return _tp_policy.clamp_pct(tp_pct, p)
+    try:
+        return max(float(p["floor_pct"]), min(float(p["cap_pct"]), float(tp_pct)))
     except (TypeError, ValueError):
-        return TP_FLOOR_PCT
+        return float(p["floor_pct"])
+
+
+def _initial_tp_pct_for_coin(
+    coin: str,
+    raw_tp_pct: float,
+    tp_mult: float = 1.0,
+    profile: Dict[str, Any] | None = None,
+) -> float:
+    """开仓时确定初始 TP：美股锚定 profile.base；加密保留动态参数×子形态系数。"""
+    p = profile or _build_asset_tp_profile(coin)
+    try:
+        mult = float(tp_mult)
+    except (TypeError, ValueError):
+        mult = 1.0
+    seed = float(p["base_pct"]) if p.get("initial_mode") == "anchored" else float(raw_tp_pct)
+    return _clamp_tp_pct(seed * mult, p)
 
 
 def _pos_hold_hours(pos):
@@ -4370,20 +4479,69 @@ def _pos_hold_hours(pos):
         return 0.0
 
 
-def _tp_decay_pct(tp_pct, hold_hours):
-    """8% → 4% 时间衰减：0–24h 保持；24–72h 线性降到 4%；>72h 固定 4%。只降不升。"""
-    base = _clamp_tp_pct(tp_pct)
-    if hold_hours <= TP_DECAY_START_HOURS:
+def _tp_decay_pct(tp_pct, hold_hours, profile: Dict[str, Any] | None = None):
+    """按 profile 时间衰减；缺省 profile 时保留历史 4%–8% 口径。"""
+    p = profile or _LEGACY_TP_PROFILE
+    if _tp_policy is not None:
+        return _tp_policy.decay_tp_pct(tp_pct, hold_hours, p)
+    base = _clamp_tp_pct(tp_pct, p)
+    start = float(p["decay_start_hours"])
+    end = float(p["decay_end_hours"])
+    floor = float(p["floor_pct"])
+    if hold_hours <= start:
         return base
-    if hold_hours >= TP_DECAY_END_HOURS:
-        return TP_FLOOR_PCT
-    ratio = (hold_hours - TP_DECAY_START_HOURS) / (TP_DECAY_END_HOURS - TP_DECAY_START_HOURS)
-    return max(TP_FLOOR_PCT, base - (base - TP_FLOOR_PCT) * ratio)
+    if hold_hours >= end or end <= start:
+        return floor
+    ratio = (hold_hours - start) / (end - start)
+    return max(floor, base - (base - floor) * ratio)
 
 
-def _effective_tp_pct(pos):
-    """持仓当前生效止盈门槛（含时间衰减）"""
-    return _tp_decay_pct(pos.get("take_profit_pct", TP_FLOOR_PCT), _pos_hold_hours(pos))
+def _effective_tp_pct(pos, profile: Dict[str, Any] | None = None):
+    """持仓当前生效止盈门槛（含时间衰减与该仓冻结的资产 profile）。"""
+    p = profile or _resolve_pos_tp_profile(pos)
+    fallback = p.get("base_pct", TP_FLOOR_PCT)
+    return _tp_decay_pct(
+        pos.get("take_profit_pct", fallback),
+        _pos_hold_hours(pos),
+        p,
+    )
+
+
+def _tp_target_price_for_pos(
+    pos: Dict[str, Any],
+    entry_price: float | None = None,
+    profile: Dict[str, Any] | None = None,
+) -> float:
+    """交易所 TP 单与软件判定共用的目标价（同一衰减纯函数）。"""
+    p = profile or _resolve_pos_tp_profile(pos)
+    base_pct = pos.get("take_profit_pct", p.get("base_pct", TP_FLOOR_PCT))
+    price = float(entry_price if entry_price is not None else pos.get("entry_price") or 0.0)
+    direction = pos.get("direction", "LONG")
+    if _tp_policy is not None:
+        return _tp_policy.target_price(
+            price,
+            direction,
+            base_pct,
+            _pos_hold_hours(pos),
+            p,
+        )
+    effective = _tp_decay_pct(base_pct, _pos_hold_hours(pos), p)
+    return price * ((1 - effective) if direction == "SHORT" else (1 + effective))
+
+
+def _net_profit_allows_exit(net_usdt: float) -> bool:
+    if _tp_policy is not None:
+        return _tp_policy.net_profit_allows_exit(net_usdt)
+    try:
+        return float(net_usdt) > 0.0
+    except (TypeError, ValueError):
+        return False
+
+
+def _fixed_tp_gate(net_usdt: float, net_pct: float, effective_tp_pct: float) -> bool:
+    if _tp_policy is not None:
+        return _tp_policy.fixed_take_profit_hit(net_usdt, net_pct, effective_tp_pct)
+    return bool(net_usdt > 0 and net_pct >= effective_tp_pct)
 
 
 def _net_pnl(client, coin, pos, current_price=None, use_cache=True):
@@ -4475,7 +4633,7 @@ def _profit_only_gate(client, coin, pos, path, current_price=None):
     返回 (allowed, snap)。
     """
     snap = _net_pnl(client, coin, pos, current_price)
-    if snap["net_usdt"] > 0:
+    if _net_profit_allows_exit(snap["net_usdt"]):
         return True, snap
     _log(
         f"[{coin}] 盈利闸拦截({path}): 净盈亏={snap['net_usdt']:+.4f}USDT<=0 "
@@ -4520,9 +4678,11 @@ def check_take_profit(client, coin, pos, state):
         if _apply_live_exit(client, coin, pos, state, current_price, _exit_res):
             return True
 
-        # 使用 pos 中保存的 tp_pct（RAISE_TP 提高后的值），回退到动态计算值；硬边界 [4%,8%]
-        tp_pct = _clamp_tp_pct(pos.get("take_profit_pct", params["take_profit_pct"]))
-        tp_eff = _tp_decay_pct(tp_pct, _pos_hold_hours(pos))  # 时间衰减后的生效门槛
+        # 使用 pos 中保存的 tp_pct（RAISE_TP 提高后的值），回退到动态计算值；
+        # 边界与衰减曲线由开仓冻结的资产 profile 决定，旧仓缺 profile 时走 legacy。
+        tp_profile = _resolve_pos_tp_profile(pos, coin)
+        tp_pct = _clamp_tp_pct(pos.get("take_profit_pct", params["take_profit_pct"]), tp_profile)
+        tp_eff = _effective_tp_pct(pos, tp_profile)  # 时间衰减后的生效门槛
         sl_price = params["stop_loss_price"]
         sl_type = params["stop_loss_type"]
         sl_triggered = params["stop_loss_triggered"]
@@ -4587,7 +4747,7 @@ def check_take_profit(client, coin, pos, state):
 
         # ── 移动止盈检查（在固定止盈之前）──
         # 2026-12-22：触发平仓必须净盈利 > 0（名义浮盈但扣费后亏 → 不平）
-        if _TRAILING["enabled"] and profit_pct > 0 and net["net_usdt"] > 0:
+        if _TRAILING["enabled"] and profit_pct > 0 and _net_profit_allows_exit(net["net_usdt"]):
             klines_4h = params.get("klines_4h")
             atr_pct = None
             if klines_4h:
@@ -4687,8 +4847,8 @@ def check_take_profit(client, coin, pos, state):
                                 _log(f"[{coin}] 移动止盈平仓失败: {r.get('error', r)}")
                         return False
 
-        # ── 固定止盈检查（净盈利口径 + 时间衰减门槛 + 硬边界 4%~8%）──
-        if net["net_usdt"] > 0 and net_pct >= tp_eff:
+        # ── 固定止盈检查（净盈利口径 + 该仓 profile 的时间衰减门槛）──
+        if _fixed_tp_gate(net["net_usdt"], net_pct, tp_eff):
             _log(
                 f"[{coin}] {direction} 止盈触发 净利={net_pct:.2%}({net['net_usdt']:+.4f}USDT) "
                 f">= 门槛={tp_eff:.2%} (原始TP={tp_pct:.2%}, 持仓={_pos_hold_hours(pos):.1f}h, "
@@ -5032,12 +5192,15 @@ def check_time_exit(client, coin, pos, state):
                     )
                     return True
             else:
-                # 信号仍强 → 提高止盈价让利润奔跑（上限 = 原始止盈 × 2.0，且不超过 8% 硬顶）
+                # 信号仍强 → 提高止盈价让利润奔跑（上限 = 原始止盈 × 2.0，且不超过该仓 profile 硬顶）
+                tp_profile = _resolve_pos_tp_profile(pos, coin)
+                profile_cap = float(tp_profile["cap_pct"])
                 original_tp = _clamp_tp_pct(
-                    pos.get("original_tp_pct") or pos.get("take_profit_pct", BASE_TP_PCT)
+                    pos.get("original_tp_pct") or pos.get("take_profit_pct", BASE_TP_PCT),
+                    tp_profile,
                 )
-                current_tp = _clamp_tp_pct(pos.get("take_profit_pct", original_tp))
-                tp_hard_cap = min(original_tp * 2.0, TP_CAP_PCT)
+                current_tp = _clamp_tp_pct(pos.get("take_profit_pct", original_tp), tp_profile)
+                tp_hard_cap = min(original_tp * 2.0, profile_cap)
                 new_tp = current_tp * 1.5
                 capped_tp = min(new_tp, tp_hard_cap)
                 if capped_tp > current_tp:
@@ -5414,16 +5577,20 @@ def reconcile_positions_with_exchange(client, state, tag="trader"):
                 ex_sz * float(pos.get("ct_val") or 1.0) * ex_avg
             )
             _NET_PNL_CACHE.pop(coin, None)
-        # 存量持仓的止盈统一收敛到 [4%,8%] 硬边界（历史值可能是 2.9% / 12.6% 等越界值）
+        # 存量持仓按其冻结 profile（或缺省 legacy）收敛到对应硬边界。
+        tp_profile = _resolve_pos_tp_profile(pos, coin)
+        tp_floor = float(tp_profile["floor_pct"])
+        tp_cap = float(tp_profile["cap_pct"])
         raw_tp = pos.get("take_profit_pct")
-        if raw_tp is not None and float(raw_tp) != _clamp_tp_pct(raw_tp):
-            fixed = _clamp_tp_pct(raw_tp)
+        if raw_tp is not None and float(raw_tp) != _clamp_tp_pct(raw_tp, tp_profile):
+            fixed = _clamp_tp_pct(raw_tp, tp_profile)
             _log(
-                f"[{coin}] 止盈修正(对账-{tag}): {float(raw_tp):.4f} → {fixed:.4f} ([4%,8%] 硬边界)"
+                f"[{coin}] 止盈修正(对账-{tag}): {float(raw_tp):.4f} → {fixed:.4f} "
+                f"([{tp_floor:.0%},{tp_cap:.0%}] {tp_profile['profile_schema']})"
             )
             pos["take_profit_pct"] = fixed
         if pos.get("original_tp_pct") is not None:
-            pos["original_tp_pct"] = _clamp_tp_pct(pos["original_tp_pct"])
+            pos["original_tp_pct"] = _clamp_tp_pct(pos["original_tp_pct"], tp_profile)
         pos["current_price"] = p.get("mark_px", 0)
         pos["unrealized_pnl"] = p.get("upl", 0)
         pos["upl_ratio"] = p.get("upl_ratio", 0)

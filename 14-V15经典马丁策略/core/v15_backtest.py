@@ -45,6 +45,13 @@ try:
 except ImportError:
     _ELDER_RAY_AVAILABLE = False
 
+try:
+    from tp_policy import target_price as _tp_target_price
+
+    _TP_POLICY_AVAILABLE = True
+except ImportError:
+    _TP_POLICY_AVAILABLE = False
+
 warnings.filterwarnings("ignore")
 
 BASE_DIR = Path(__file__).parent.parent
@@ -1047,6 +1054,58 @@ def get_vol_adjusted_params(
     return base_tp * ratio * atr_factor, base_addon * ratio * atr_factor, atr_factor
 
 
+def _resolve_position_tp_price(position: Dict, bar_idx: int, tp_policy: Optional[Dict]) -> float:
+    """按持仓时长解析当前 TP 触发价；未启用衰减时保留开仓时的固定 TP。"""
+    if not tp_policy or not _TP_POLICY_AVAILABLE:
+        return float(position["tp_price"])
+
+    current_level = int(position.get("current_level") or 0)
+    time_idx = (
+        position.get("last_addon_idx", position.get("entry_idx", bar_idx))
+        if current_level > 0
+        else position.get("entry_idx", bar_idx)
+    )
+    bars_held = max(0, bar_idx - int(time_idx))
+    hold_hours = bars_held * 4.0  # 回测主周期固定为 4H K线
+    base_tp = float(position.get("base_tp_pct", position.get("tp_pct", BASE_TP_PCT)))
+    return _tp_target_price(
+        position["entry_price"],
+        position.get("direction", "LONG"),
+        base_tp,
+        hold_hours,
+        tp_policy,
+    )
+
+
+def _scale_level_by_signal_vol(level_pct: float, vol_mult: float, *, enabled: bool) -> float:
+    """是否让信号 vol_mult 缩放止盈/加仓间距。
+
+    实盘口径中信号 vol/size 用于仓位而非价格间距；研究资产级 TP 时应关闭，
+    以保证候选百分比就是触发门槛。旧回测/贝叶斯优化默认保留历史行为。
+    """
+    return float(level_pct) * float(vol_mult if enabled else 1.0)
+
+
+def _exit_transaction_cost_usd(
+    position: Dict,
+    exit_price: float,
+    fee_rate: float,
+    *,
+    slippage_rate: float = 0.0,
+    is_take_profit: bool = True,
+) -> float:
+    """开/平仓手续费 + 资金费；非限价止盈离场另计滑点（研究口径）。"""
+    rate = max(0.0, float(fee_rate or 0.0))
+    open_fee = float(position.get("total_cost") or 0.0) * rate
+    exit_notional = float(position.get("total_size") or 0.0) * float(exit_price or 0.0)
+    close_fee = exit_notional * rate
+    funding = float(position.get("funding_cost_usd") or 0.0)
+    slippage = 0.0
+    if not is_take_profit:
+        slippage = exit_notional * max(0.0, float(slippage_rate or 0.0))
+    return open_fee + close_fee + funding + slippage
+
+
 # ── 趋势过滤 ──────────────────────────────────────────────────────────────
 
 
@@ -1431,6 +1490,12 @@ def run_backtest(
     # v3-C: 支持加载真实 PPO 模型 + k_bound
     phase_e_ppo_model_path: str = None,
     phase_e_k_bound: float = 0.80,
+    # ---- 资产级 TP 时间衰减与交易成本（研究/寻优用，默认关闭以保持旧回测口径）----
+    tp_decay_policy: Dict = None,
+    trading_fee_rate: float = 0.0,
+    funding_rate_per_8h: float = 0.0,
+    apply_signal_vol_to_levels: bool = True,
+    exit_slippage_rate: float = 0.0,
 ) -> Dict:
     """
     运行V15策略回测 v4
@@ -1512,6 +1577,11 @@ def run_backtest(
                 use_direction_gate=use_direction_gate,
                 use_atr=use_atr,
                 use_kelly=False,
+                tp_decay_policy=tp_decay_policy,
+                trading_fee_rate=trading_fee_rate,
+                funding_rate_per_8h=funding_rate_per_8h,
+                apply_signal_vol_to_levels=apply_signal_vol_to_levels,
+                exit_slippage_rate=exit_slippage_rate,
             )
             _pre_trades = _pre_result.get("trades", [])
             kelly_params = calculate_kelly_from_trades(_pre_trades, base_pct=kelly_base_pct)
@@ -2143,8 +2213,16 @@ def run_backtest(
                 if custom_addon_pct is not None:
                     addon_pct_dyn = custom_addon_pct
 
-                addon_pct = addon_pct_dyn * vol_mult
-                tp_pct = tp_pct_dyn * vol_mult
+                addon_pct = _scale_level_by_signal_vol(
+                    addon_pct_dyn,
+                    vol_mult,
+                    enabled=apply_signal_vol_to_levels,
+                )
+                tp_pct = _scale_level_by_signal_vol(
+                    tp_pct_dyn,
+                    vol_mult,
+                    enabled=apply_signal_vol_to_levels,
+                )
                 # Phase B+: 子形态 TP 微调（自定义止盈时不覆盖）
                 if _cur_tp_mult != 1.0 and custom_tp_pct is None:
                     tp_pct *= _cur_tp_mult
@@ -2178,7 +2256,14 @@ def run_backtest(
                         # 应用最终倍数（覆盖子形态的 tp_mult）
                         _cur_tp_mult = _yiji_mults["tp_mult"]
                         if custom_tp_pct is None:
-                            tp_pct = tp_pct_dyn * vol_mult * _cur_tp_mult
+                            tp_pct = (
+                                _scale_level_by_signal_vol(
+                                    tp_pct_dyn,
+                                    vol_mult,
+                                    enabled=apply_signal_vol_to_levels,
+                                )
+                                * _cur_tp_mult
+                            )
                         # holding_mult 叠加（yiji 额外部分）
                         _yiji_h_extra = _yiji_mults["holding_mult"] / _sr_mults.get(
                             "holding_mult", 1.0
@@ -2293,6 +2378,8 @@ def run_backtest(
                     "total_cost": position_size * current_price,
                     "tp_price": tp_price,
                     "tp_pct": tp_pct,
+                    "base_tp_pct": tp_pct,
+                    "funding_cost_usd": 0.0,
                     "addon_prices": addon_prices,
                     "vol_mult": vol_mult,
                     "confidence": conf,
@@ -2319,7 +2406,14 @@ def run_backtest(
                 }
         else:
             direction = position["direction"]
-            tp_price = position["tp_price"]
+            tp_price = _resolve_position_tp_price(position, i, tp_decay_policy)
+
+            if funding_rate_per_8h > 0:
+                position["funding_cost_usd"] += (
+                    float(position.get("total_cost") or 0.0)
+                    * float(funding_rate_per_8h)
+                    * (4.0 / 8.0)
+                )
 
             hit_tp = False
             hit_sl = False
@@ -2600,11 +2694,26 @@ def run_backtest(
                 avg_entry = position["avg_entry"]
 
                 if direction == "LONG":
-                    pnl_pct = (exit_price - avg_entry) / avg_entry
+                    gross_pnl_pct = (exit_price - avg_entry) / avg_entry
                 else:
-                    pnl_pct = (avg_entry - exit_price) / avg_entry
+                    gross_pnl_pct = (avg_entry - exit_price) / avg_entry
 
-                pnl_usd = pnl_pct * position["total_cost"]
+                gross_pnl_usd = gross_pnl_pct * position["total_cost"]
+                is_limit_tp = bool(hit_tp) and position.get("sl_type") != "trailing_tp"
+                transaction_cost_usd = _exit_transaction_cost_usd(
+                    position,
+                    exit_price,
+                    trading_fee_rate,
+                    slippage_rate=exit_slippage_rate,
+                    is_take_profit=is_limit_tp,
+                )
+                pnl_usd = gross_pnl_usd - transaction_cost_usd
+                # 成本后收益率按累计投入名义成本折算，供胜率/期望值统计使用。
+                pnl_pct = (
+                    pnl_usd / position["total_cost"]
+                    if position.get("total_cost")
+                    else gross_pnl_pct
+                )
                 capital += pnl_usd
 
                 trade = {
@@ -2614,8 +2723,11 @@ def run_backtest(
                     "avg_entry": round(avg_entry, 2),
                     "exit_price": round(exit_price, 2),
                     "side": direction,
-                    "pnl_pct": round(pnl_pct * 100, 2),
+                    "pnl_pct": round(pnl_pct * 100, 4),
+                    "gross_pnl_pct": round(gross_pnl_pct * 100, 4),
                     "pnl_usd": round(pnl_usd, 2),
+                    "transaction_cost_usd": round(transaction_cost_usd, 4),
+                    "funding_cost_usd": round(position.get("funding_cost_usd") or 0.0, 4),
                     "exit_reason": (
                         "take_profit"
                         if hit_tp

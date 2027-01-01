@@ -284,6 +284,33 @@ class TestTraderEnvelopeV2NoSignalRescale:
         assert pos["signal_size_mult"] == 0.5
         assert pos["vol_mult"] == 1.0
 
+    def test_stock_open_persists_asset_tp_profile(self):
+        import v15_trader as vt
+
+        state = {"positions": {}, "total_trades": 0}
+        decision = {"confidence": 62, "action": "OPEN_BULL", "tier": 8}
+        size_fn = MagicMock(return_value=20.0)
+        client = MagicMock()
+        client.set_leverage.return_value = {"code": "0"}
+        client.get_leverage_info.return_value = {
+            "ok": True,
+            "rows": [{"posSide": "long", "lever": "5"}],
+        }
+        client.get_balance.return_value = {"ok": True, "avail_eq": 10000.0}
+
+        with contextlib.ExitStack() as stack:
+            for ctx in self._patch_common(vt, client, size_fn, self._alloc()):
+                stack.enter_context(ctx)
+            ok = vt.execute_open_position(client, "NET", decision, state)
+
+        assert ok is True
+        pos = state["positions"]["NET"]
+        assert pos["asset_class"] == "us_stock"
+        assert pos["take_profit_pct"] == pytest.approx(0.05)
+        assert pos["tp_profile"]["profile_schema"] == "asset_tp_profile_v1"
+        assert pos["tp_profile"]["floor_pct"] == pytest.approx(0.02)
+        assert pos["tp_profile"]["decay_end_hours"] == 72.0
+
     def test_insufficient_available_margin_blocks_before_order(self):
         import v15_trader as vt
 
