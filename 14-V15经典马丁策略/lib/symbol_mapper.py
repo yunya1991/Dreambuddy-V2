@@ -33,7 +33,9 @@ class AssetCategory(str, Enum):
 
     CRYPTO = "crypto"  # 加密货币
     PRECIOUS_METAL = "precious_metal"  # 贵金属 (XAUT/PAXG 等代币化黄金)
+    INDUSTRIAL_METAL = "industrial_metal"  # 工业金属 (XCU 铜等)
     STOCK = "stock"  # 股票代币
+    ETF = "us_etf"  # 美股 ETF 代币
     INDEX = "index"  # 指数代币
     COMMODITY = "commodity"  # 大宗商品
 
@@ -69,8 +71,10 @@ class AssetInfo:
     # 马丁策略适配提示
     martin_enabled: bool = True  # 是否纳入马丁策略币种池
     # ── 马丁风控字段 ──
-    market_cap_tier: MarketCapTier = MarketCapTier.MID  # 市值等级
-    listing_date: Optional[str] = None  # 上线日期 ISO 格式 "YYYY-MM-DD"，None=未知(按不通过处理)
+    market_cap_tier: MarketCapTier = MarketCapTier.MID  # 市值/资产等级
+    # 风控历史起点（ISO "YYYY-MM-DD"）：股票/ETF 用标的本身上市/成立日，
+    # 商品用长历史代理日；它不是 OKX 合约实际上架日。None=未知(按不通过处理)。
+    listing_date: Optional[str] = None
 
 
 class SymbolMapper:
@@ -219,7 +223,7 @@ class SymbolMapper:
         precious_metals = [
             ("XAUT", "Tether Gold", 0.01, 0.01, 1.0, "2020-01-09"),  # XAUT 现货代币（非SWAP）
             ("PAXG", "Paxos Gold", 0.001, 0.01, 1.0, "2020-09-11"),  # PAXG-USDT-SWAP
-            ("XAG", "Silver", 0.01, 0.01, 1.0, "2020-01-01"),  # XAG-USDT-SWAP, 白银
+            ("XAG", "Silver", 1, 0.01, 0.01, "2020-01-01"),  # XAG-USDT-SWAP, 白银
             ("XAU", "Gold Index", 1, 0.1, 0.001, "2020-01-01"),  # XAU-USDT-SWAP, 黄金指数永续
         ]
         for sym, name, lot, tick, ctval, ld in precious_metals:
@@ -232,13 +236,53 @@ class SymbolMapper:
                     lot_sz_override=lot,
                     tick_sz_override=tick,
                     ct_val_override=ctval,
-                    market_cap_tier=MarketCapTier.LARGE,  # 黄金=大类资产
+                    market_cap_tier=MarketCapTier.LARGE,  # 黄金/白银=大类资产
+                    listing_date=ld,
+                )
+            )
+
+        # ── 工业金属永续（OKX SWAP 支持）──
+        industrial_metals = [
+            # 商品本身有长期交易历史；日期用长历史代理日，非 OKX 合约上线日 2026-03-04。
+            ("XCU", "Copper", 1, 0.0001, 1.0, "1970-01-02"),
+        ]
+        for sym, name, lot, tick, ctval, ld in industrial_metals:
+            self.register(
+                AssetInfo(
+                    symbol=sym,
+                    name=name,
+                    category=AssetCategory.INDUSTRIAL_METAL,
+                    exchanges={"okx": True},
+                    lot_sz_override=lot,
+                    tick_sz_override=tick,
+                    ct_val_override=ctval,
+                    market_cap_tier=MarketCapTier.LARGE,  # 铜=工业金属龙头
+                    listing_date=ld,
+                )
+            )
+
+        # ── 美股 ETF 永续（OKX SWAP 支持）──
+        us_etfs = [
+            ("SPY", "SPDR S&P 500 ETF Trust", 0.01, 0.01, 1.0, "1993-01-22"),
+            ("QQQ", "Invesco QQQ Trust", 0.01, 0.01, 1.0, "1999-03-10"),
+        ]
+        for sym, name, lot, tick, ctval, ld in us_etfs:
+            self.register(
+                AssetInfo(
+                    symbol=sym,
+                    name=name,
+                    category=AssetCategory.ETF,
+                    exchanges={"okx": True},
+                    lot_sz_override=lot,
+                    tick_sz_override=tick,
+                    ct_val_override=ctval,
+                    market_cap_tier=MarketCapTier.LARGE,
                     listing_date=ld,
                 )
             )
 
         # ── 美股个股永续（OKX SWAP 支持）──
-        # 上市日期用股票本体上市日期（远超1年风控门槛），OKX 永续 lot_sz=0.01
+        # 上市日期用股票本体上市日期（非 OKX 永续上线日）；合约规格以 OKX instruments 为准。
         us_stocks = [
             ("MU", "Micron Technology", 0.01, 0.01, 1.0, "1994-06-01"),  # 美光
             ("SKHYNIX", "SK hynix", 0.01, 0.01, 1.0, "2014-01-01"),  # 海力士
@@ -289,6 +333,8 @@ class SymbolMapper:
             ("CVX", "Chevron", 0.01, 0.01, 1.0, "1970-01-02"),
             ("OXY", "Occidental Petroleum", 0.01, 0.01, 1.0, "1970-01-02"),
             ("GE", "General Electric", 0.01, 0.01, 1.0, "1970-01-02"),
+            ("GEV", "GE Vernova", 0.001, 0.01, 1.0, "2024-04-02"),
+            ("WMT", "Walmart", 0.01, 0.01, 1.0, "1970-10-01"),
             ("DELL", "Dell Technologies", 0.01, 0.01, 1.0, "2018-12-28"),
             # Anthropic 私募股权类永续（OKX 2026-05 才上线合约）；按「公司成立日」登记，
             # 与既有美股口径一致（上市日期用本体而非合约上线日），否则会被 365 天门槛剔除

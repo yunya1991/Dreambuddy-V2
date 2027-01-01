@@ -32,7 +32,7 @@ def canonical_asset_class(
 ) -> str:
     """把 SymbolMapper 的 stock/crypto 分类统一成 profile 使用的资产类别。"""
     value = str(coin_or_class or "").strip().lower()
-    if value in {"us_stock", "stock", "equity", "us_equity"}:
+    if value in {"us_stock", "stock", "equity", "us_equity", "etf", "us_etf"}:
         return "us_stock"
     if value in {"crypto", "cryptocurrency", "digital_asset"}:
         return "crypto"
@@ -42,8 +42,12 @@ def canonical_asset_class(
         category = getter(value)
         category_value = getattr(category, "value", category)
         category_text = str(category_value or "").strip().lower()
-        if category_text in {"stock", "us_stock", "equity"}:
+        if category_text in {"stock", "us_stock", "equity", "etf", "us_etf"}:
             return "us_stock"
+        if category_text in {"commodity", "industrial_metal", "precious_metal"}:
+            # 预算层当前仅设 crypto/us_stock 两类配额；商品/贵金属沿用 crypto 桶，
+            # 但仍保留 SymbolMapper 内更细的资产类别元数据。
+            return "crypto"
     except Exception:
         # 未知代币默认按加密高波动 profile 处理；分类器异常不应阻断交易/回测。
         pass

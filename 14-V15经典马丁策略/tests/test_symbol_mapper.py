@@ -125,6 +125,35 @@ class TestAssetMetadata(unittest.TestCase):
         self.assertIsNone(ov["lot_sz"])
         self.assertIsNone(ov["ct_val"])
 
+    def test_2027_01_requested_tradfi_and_metal_symbols(self):
+        """用户 2027-01-01 扩容名单：新增映射须与 OKX 合约规格一致并通过风控。"""
+        expected = {
+            "GEV": (AssetCategory.STOCK, 0.001, 0.01, 1.0, "2024-04-02"),
+            "SPY": (AssetCategory.ETF, 0.01, 0.01, 1.0, "1993-01-22"),
+            "QQQ": (AssetCategory.ETF, 0.01, 0.01, 1.0, "1999-03-10"),
+            "WMT": (AssetCategory.STOCK, 0.01, 0.01, 1.0, "1970-10-01"),
+            "XCU": (AssetCategory.INDUSTRIAL_METAL, 1.0, 0.0001, 1.0, "1970-01-02"),
+            # XAG 已注册；OKX 实际合约规格为 lotSz=1、ctVal=0.01。
+            "XAG": (AssetCategory.PRECIOUS_METAL, 1.0, 0.01, 0.01, "2020-01-01"),
+        }
+        for symbol, (category, lot, tick, ct_val, listing_date) in expected.items():
+            with self.subTest(symbol=symbol):
+                info = self.m.get_asset_info(symbol)
+                self.assertIsNotNone(info)
+                self.assertEqual(info.category, category)
+                self.assertEqual(info.lot_sz_override, lot)
+                self.assertEqual(info.tick_sz_override, tick)
+                self.assertEqual(info.ct_val_override, ct_val)
+                self.assertEqual(info.listing_date, listing_date)
+                self.assertTrue(self.m.is_supported(symbol, "okx"))
+                self.assertTrue(self.m.is_martin_safe(symbol, "mid", 365))
+
+        # MU/JPM 为既有映射，至少必须保持可交易和风控通过。
+        for symbol in ("MU", "JPM"):
+            with self.subTest(symbol=symbol):
+                self.assertTrue(self.m.is_supported(symbol, "okx"))
+                self.assertTrue(self.m.is_martin_safe(symbol, "mid", 365))
+
 
 class TestRegistryManagement(unittest.TestCase):
     """注册表管理"""
