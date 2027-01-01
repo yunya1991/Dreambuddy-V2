@@ -1092,8 +1092,13 @@ def _load_release_risk_params() -> dict[str, Any]:
         from release_execution_policy import read_active_risk_params
 
         path = Path(ACTIVE_PARAMS_FILE)
-        stat = path.stat()
         cache = _RELEASE_PARAMS_CACHE
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            # 尚未发布过治理参数是正常状态；缓存负结果，文件后续出现时 mtime 不匹配会自动重载。
+            cache.update({"path": str(path), "mtime_ns": None, "params": {}})
+            return {}
         if cache.get("path") == str(path) and cache.get("mtime_ns") == stat.st_mtime_ns:
             return dict(cache.get("params") or {})
         params = read_active_risk_params(path)
