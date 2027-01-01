@@ -256,6 +256,53 @@ def _internal_long_decision(
     }
 
 
+def _data_quality_decision(
+    risk: Mapping[str, Any],
+    *,
+    enforcement_enabled: bool,
+) -> dict[str, Any]:
+    """Map evaluator history/anchor quality to stable entry-gate codes.
+
+    Diagnostic codes are returned even when enforcement is disabled; the
+    boolean ``blocked`` reflects whether the caller should deny a new LONG.
+    """
+
+    if not isinstance(risk, Mapping) or not risk:
+        codes = ["RISK_PARAMS_UNAVAILABLE"]
+    else:
+        status = str(risk.get("anchor_status") or "").strip().lower()
+        quality = str(risk.get("data_quality") or "").strip().lower()
+        evaluator_codes = {str(code) for code in (risk.get("reason_codes") or []) if code}
+
+        code: Optional[str] = None
+        if (
+            status == "insufficient_history"
+            or quality == "short_window"
+            or "INSUFFICIENT_DAILY_BARS" in evaluator_codes
+        ):
+            # “样本不足”可能被评估器兼容标记为 data_quality=invalid；它不是
+            # OHLC/价格结构非法，原因码必须优先映射为可操作的历史不足。
+            code = "INSUFFICIENT_HISTORY"
+        elif (
+            "INVALID_PRICE" in evaluator_codes
+            or "INVALID_OHLC" in evaluator_codes
+            or status == "invalid"
+            or quality == "invalid"
+        ):
+            code = "MARKET_DATA_INVALID"
+        elif status == "stale" or quality == "stale" or "STALE_DATA" in evaluator_codes:
+            code = "MARKET_DATA_STALE"
+        elif status == "no_qualified_leg":
+            code = "ANCHOR_LEG_NOT_QUALIFIED"
+        codes = [code] if code else []
+
+    return {
+        "enabled": bool(enforcement_enabled),
+        "blocked": bool(enforcement_enabled and codes),
+        "reason_codes": codes,
+    }
+
+
 def resolve_entry_policy(
     *,
     direction: str,
@@ -270,6 +317,7 @@ def resolve_entry_policy(
     unknown_policy: str = "defensive",
     error_policy: str = "defensive",
     min_drawdown_for_long: float = 0.0,
+    data_quality_block: bool = True,
     as_of_ms: Optional[int] = None,
 ) -> dict[str, Any]:
     """生成开仓执行决策。
@@ -329,6 +377,13 @@ def resolve_entry_policy(
 
     # off：风险评估层不拦截、不路由 profile；类别预算仍由独立开关控制。
     risk_gate_enabled = mode != MODE_OFF
+    quality_enforcement_enabled = bool(is_long and risk_gate_enabled and data_quality_block)
+    quality_gate = _data_quality_decision(
+        risk,
+        enforcement_enabled=quality_enforcement_enabled,
+    )
+    data_quality_codes = list(quality_gate["reason_codes"]) if is_long else []
+    quality_would_block = bool(is_long and quality_gate["blocked"])
 
     final_reasons: list[str] = []
     final_blocked = class_blocked
@@ -351,6 +406,14 @@ def resolve_entry_policy(
         gate_source = "config_default"
         final_reasons.append("RISK_EVALUATOR_OFF")
 
+    if risk_gate_enabled and is_long and data_quality_codes:
+        final_reasons.extend(data_quality_codes)
+        if quality_would_block and not class_blocked:
+            final_blocked = True
+            # shadow/off 不实际执行质量闸；gate_source 保留主评估来源。
+            if mode == MODE_ENFORCE:
+                gate_source = "data_quality"
+
     # shadow：风险 gate/profile 只形成 would_*，不改变实际 profile 或放行；
     # 类别预算属于独立强制子池，仍在所有模式下生效。
     would_profile = recommended_profile if risk_gate_enabled else actual_profile
@@ -368,6 +431,10 @@ def resolve_entry_policy(
             else:
                 would_reasons.append("FIB_RULE_NOT_APPLIED_SHORT")
                 would_blocked = False
+
+        if quality_would_block and data_quality_codes:
+            would_blocked = True
+            would_reasons.extend(data_quality_codes)
 
     if mode == MODE_SHADOW and not class_blocked:
         allowed = True
@@ -396,9 +463,21 @@ def resolve_entry_policy(
         "recommended_profile": recommended_profile if is_long else None,
         "would_profile": would_profile,
         "would_allow_open": not would_blocked,
+        "would_block": bool(would_blocked),
         "would_block_reason_codes": would_reasons if would_blocked else [],
         "risk_band": band,
         "risk_ratio": ratio,
+        "anchor_status": risk.get("anchor_status") if isinstance(risk, Mapping) else None,
+        "data_quality": risk.get("data_quality") if isinstance(risk, Mapping) else None,
+        "range_position_120d": (
+            risk.get("range_position_120d") if isinstance(risk, Mapping) else None
+        ),
+        "range_source": risk.get("range_source") if isinstance(risk, Mapping) else None,
+        "anchor_candle_source": (
+            risk.get("anchor_candle_source") if isinstance(risk, Mapping) else None
+        ),
+        "quality_gate_enabled": bool(quality_enforcement_enabled),
+        "data_quality_reason_codes": data_quality_codes,
         "budget_tier": class_tier,
         "cycle_gate_status": cycle_gate["status"],
         "cycle_gate_source": cycle_gate["source"],

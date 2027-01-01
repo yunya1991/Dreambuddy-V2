@@ -15,6 +15,7 @@ for _p in (_ROOT, _ROOT / "core", _ROOT / "lib"):
         sys.path.insert(0, sp)  # noqa: guard-sys-path
 
 import martin_risk_policy as policy  # noqa: E402
+import okx_market_data as omd  # noqa: E402
 
 
 def _risk(band="low", profile="normalized", allowed=True, ratio=0.2, dd=-0.1):
@@ -69,6 +70,121 @@ def test_enforce_extreme_band_blocks_and_routes_profile():
     assert "RISK_BLOCK_EXTREME" in decision["reason_codes"]
     assert decision["gate_source"] == "internal_evaluator"
     assert "CLASS_NOT_COVERED_BY_CYCLE_PROVIDER" in decision["reason_codes"]
+
+
+@pytest.mark.parametrize(
+    ("risk_patch", "expected_code"),
+    [
+        (
+            {"anchor_status": "no_qualified_leg", "data_quality": "ok", "risk_band": "unknown"},
+            "ANCHOR_LEG_NOT_QUALIFIED",
+        ),
+        (
+            {"anchor_status": "insufficient_history", "data_quality": "short_window"},
+            "INSUFFICIENT_HISTORY",
+        ),
+        (
+            {"anchor_status": "invalid", "data_quality": "invalid"},
+            "MARKET_DATA_INVALID",
+        ),
+        (
+            {"anchor_status": "stale", "data_quality": "stale"},
+            "MARKET_DATA_STALE",
+        ),
+    ],
+)
+def test_enforce_data_quality_gate_blocks_initial_long(risk_patch, expected_code):
+    risk = _risk("unknown", None, False, None)
+    risk.update(risk_patch)
+
+    decision = policy.resolve_entry_policy(
+        direction="LONG",
+        mode="enforce",
+        configured_profile="normalized",
+        risk_params=risk,
+        asset_class="us_stock",
+        cycle_provider_covered=False,
+    )
+
+    assert decision["allowed"] is False
+    assert decision["quality_gate_enabled"] is True
+    assert expected_code in decision["reason_codes"]
+    assert expected_code in decision["data_quality_reason_codes"]
+
+
+def test_shadow_quality_gate_reports_would_block_without_actual_block():
+    risk = _risk("unknown", None, False, None)
+    risk.update({"anchor_status": "no_qualified_leg", "data_quality": "ok"})
+
+    decision = policy.resolve_entry_policy(
+        direction="LONG",
+        mode="shadow",
+        configured_profile="normalized",
+        risk_params=risk,
+        cycle_provider_covered=False,
+    )
+
+    assert decision["allowed"] is True
+    assert decision["applied"] is False
+    assert decision["would_allow_open"] is False
+    assert decision["would_block"] is True
+    assert "ANCHOR_LEG_NOT_QUALIFIED" in decision["would_block_reason_codes"]
+    assert decision["quality_gate_enabled"] is True
+
+
+def test_quality_gate_emergency_switch_and_off_mode():
+    risk = _risk("unknown", None, False, None)
+    risk.update({"anchor_status": "no_qualified_leg", "data_quality": "ok"})
+
+    disabled = policy.resolve_entry_policy(
+        direction="LONG",
+        mode="enforce",
+        configured_profile="normalized",
+        risk_params=risk,
+        cycle_provider_covered=False,
+        data_quality_block=False,
+    )
+    assert disabled["allowed"] is True
+    assert disabled["quality_gate_enabled"] is False
+    assert "ANCHOR_LEG_NOT_QUALIFIED" in disabled["data_quality_reason_codes"]
+
+    off = policy.resolve_entry_policy(
+        direction="LONG",
+        mode="off",
+        configured_profile="normalized",
+        risk_params=risk,
+        cycle_provider_covered=False,
+    )
+    assert off["allowed"] is True
+    assert off["quality_gate_enabled"] is False
+
+
+def test_quality_gate_applies_even_when_cycle_gate_allows():
+    cycle = {
+        "schema_version": "cycle_assessment.v1",
+        "generated_at_ms": 1_700_000_000_000,
+        "valid_until_ms": 1_900_000_000_000,
+        "covered_asset_classes": ["us_stock"],
+        "martin_open_allowed": True,
+        "directions": ["long"],
+    }
+    risk = _risk("unknown", None, False, None)
+    risk.update({"anchor_status": "insufficient_history", "data_quality": "short_window"})
+
+    decision = policy.resolve_entry_policy(
+        direction="LONG",
+        mode="enforce",
+        configured_profile="normalized",
+        risk_params=risk,
+        asset_class="us_stock",
+        cycle_assessment=cycle,
+        cycle_provider_covered=True,
+        as_of_ms=1_700_000_000_000,
+    )
+
+    assert decision["allowed"] is False
+    assert "INSUFFICIENT_HISTORY" in decision["reason_codes"]
+    assert "CYCLE_PROVIDER_ALLOW" in decision["reason_codes"]
 
 
 def test_cycle_gate_allow_and_block_take_precedence_when_valid():
@@ -242,6 +358,15 @@ def test_trader_risk_context_assembles_class_usage_and_shadow_decision(monkeypat
     monkeypatch.setattr(trader, "get_config", lambda key, default=None: config.get(key, default))
     monkeypatch.setattr(trader, "get_config_float", lambda key, default=0.0: default)
     monkeypatch.setattr(trader, "_load_cycle_assessment_payload", lambda: None)
+    monkeypatch.setattr(
+        omd,
+        "fetch_risk_index_candle_bundle",
+        lambda *a, **k: {
+            "index_daily_candles": None,
+            "index_weekly_candles": None,
+            "index_fetch_attempted": False,
+        },
+    )
 
     ctx = trader._build_entry_risk_context(
         "NVDA",
@@ -278,6 +403,15 @@ def test_trader_leader_tier_applies_only_in_enforce(monkeypatch):
     }
     monkeypatch.setattr(trader, "get_config_float", lambda key, default=0.0: default)
     monkeypatch.setattr(trader, "_load_cycle_assessment_payload", lambda: None)
+    monkeypatch.setattr(
+        omd,
+        "fetch_risk_index_candle_bundle",
+        lambda *a, **k: {
+            "index_daily_candles": None,
+            "index_weekly_candles": None,
+            "index_fetch_attempted": False,
+        },
+    )
     monkeypatch.setattr(
         trader,
         "_evaluate_class_leader_risk",

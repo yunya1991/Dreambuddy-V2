@@ -128,6 +128,20 @@
 | `V15_MAX_CONSECUTIVE_LOSSES` | `5` | 最大连续亏损 | v15 |
 | `V15_ALLOW_SHORT` | `true` | 是否允许做空 | v15 |
 
+#### 风险评估器与数据质量门禁
+
+| 配置项 | 默认值 | 说明 | 位置 |
+|--------|--------|------|------|
+| `V15_RISK_EVALUATOR_MODE` | `shadow` | 风险执行模式：`off` / `shadow` / `enforce`。云端实盘以 `/home/luke/.v15-trader.env` 的实际值为准 | env |
+| `V15_RISK_DATA_QUALITY_BLOCK` | `true` | enforce 下是否因样本不足、无合格下跌腿、数据 invalid/stale 阻断新的 LONG 初始仓；`false` 降级为仅记录。shadow 始终只产生 `would_block` | env |
+| `V15_RISK_DAILY_MIN_LEG_DRAWDOWN` | `0.10` | 日线“前高→后低”下跌腿的最小振幅；不满足时 `anchor_status=no_qualified_leg`、Fib ratio 为空。该值为待校准工程默认值 | env |
+| `V15_RISK_RANGE_WINDOW_BARS` | `120` | 独立区间位置指标使用的已收盘日 K 根数；不足 120 根时 `range_position_120d` 等字段为空 | env |
+| `V15_RISK_DAILY_LOOKBACK` | `180` | Fib 日线锚点搜索窗口；指数源拉取判定取 `max(120,180)+1` 根原始 K 线（额外 1 根用于未收盘 K） | env |
+| `V15_RISK_MIN_DAILY_BARS` | `60` | 可计算风险参数所需的最少日 K 数；少于该值映射为 `INSUFFICIENT_HISTORY` | env |
+| `V15_RISK_MIN_WEEKLY_BARS` | `20` | 周线锚点所需的最少周 K 数；不足时回退日线锚点/指数源 | env |
+
+> 数据口径：`120` 指 120 根已收盘日 K。OKX 7×24 日 K 近似自然日，不是传统股票的 120 个交易日。合约历史不足时，系统会读取 `{BASE}-USD` 指数 K 线作为风险锚点/区间基准；指数价格不用于下单、保证金或强平计算。实际阻断会通过 `_feishu_alert_v15("risk", ...)` 按“币种+主原因+UTC 日”去重告警；shadow 的 `would_block` 不发送阻断告警。
+
 #### 性能优化类
 
 | 配置项 | 默认值 | 说明 | 位置 |

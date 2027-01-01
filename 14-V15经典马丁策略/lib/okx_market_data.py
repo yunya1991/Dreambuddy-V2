@@ -23,6 +23,7 @@ except ImportError:  # pragma: no cover
 
 
 OKX_MARKET_CANDLES_URL = "https://www.okx.com/api/v5/market/history-candles"
+OKX_INDEX_CANDLES_URL = "https://www.okx.com/api/v5/market/index-candles"
 
 OKX_BAR_MAP = {
     "1m": "1m",
@@ -61,6 +62,16 @@ def to_okx_swap_inst_id(coin_or_inst_id: str) -> str:
             return f"{parts[0]}-USDT-SWAP"
         return text
     return f"{text}-USDT-SWAP"
+
+
+def to_okx_index_inst_id(coin_or_inst_id: str) -> str:
+    """把 base coin 或 SWAP instId 归一化为 OKX 指数 instId（``BASE-USD``）。"""
+
+    text = str(coin_or_inst_id or "").strip().upper()
+    if not text:
+        return ""
+    base = text.split("-", 1)[0]
+    return f"{base}-USD"
 
 
 def parse_okx_candles(rows: Sequence[Sequence[Any]]) -> list[dict[str, Any]]:
@@ -108,8 +119,9 @@ def request_okx_candle_page(
     limit: int = 300,
     http_get: Optional[OkxHttpGet] = None,
     timeout: float = 12.0,
+    endpoint_url: str = OKX_MARKET_CANDLES_URL,
 ) -> list[dict[str, Any]]:
-    """请求单页 OKX history-candles；失败或业务码非 0 时抛出异常。"""
+    """请求单页 OKX K 线；失败或业务码非 0 时抛出异常。"""
 
     getter = http_get or _default_http_get
     params: dict[str, str] = {
@@ -120,7 +132,7 @@ def request_okx_candle_page(
     if after_ts is not None:
         params["after"] = str(int(after_ts))
 
-    response = getter(OKX_MARKET_CANDLES_URL, params=params, timeout=timeout)
+    response = getter(endpoint_url, params=params, timeout=timeout)
     payload = response.json() if hasattr(response, "json") else response
     if not isinstance(payload, Mapping) or str(payload.get("code")) != "0":
         msg = payload.get("msg") if isinstance(payload, Mapping) else None
@@ -139,6 +151,7 @@ def fetch_okx_candles(
     request_interval: float = 0.08,
     timeout: float = 12.0,
     inst_id_resolver: Optional[Callable[[str], str]] = None,
+    endpoint_url: str = OKX_MARKET_CANDLES_URL,
 ) -> list[dict[str, Any]]:
     """按时间向过去翻页拉取至多 ``limit`` 根 OKX K 线，返回升序去重结果。
 
@@ -169,6 +182,7 @@ def fetch_okx_candles(
                 limit=min(size, target),
                 http_get=http_get,
                 timeout=timeout,
+                endpoint_url=endpoint_url,
             )
             if not page:
                 break
@@ -253,3 +267,103 @@ def fetch_klines_with_okx_fallback(
     if okx_rows:
         return okx_rows, "okx"
     return [], "unavailable"
+
+
+def fetch_okx_index_candles(
+    coin_or_inst_id: str,
+    interval: str = "1d",
+    limit: int = 300,
+    *,
+    http_get: Optional[OkxHttpGet] = None,
+    page_size: int = 300,
+    max_pages: Optional[int] = None,
+    request_interval: float = 0.08,
+    timeout: float = 12.0,
+) -> list[dict[str, Any]]:
+    """Fetch OKX index candles (``BASE-USD``), used as long-history risk basis."""
+
+    return fetch_okx_candles(
+        coin_or_inst_id,
+        interval,
+        limit,
+        http_get=http_get,
+        page_size=page_size,
+        max_pages=max_pages,
+        request_interval=request_interval,
+        timeout=timeout,
+        inst_id_resolver=to_okx_index_inst_id,
+        endpoint_url=OKX_INDEX_CANDLES_URL,
+    )
+
+
+def index_history_required(
+    swap_daily: Sequence[Mapping[str, Any]],
+    swap_weekly: Sequence[Mapping[str, Any]],
+    *,
+    range_window_bars: int = 120,
+    daily_lookback: int = 180,
+    min_weekly_bars: int = 20,
+) -> bool:
+    """Whether swap history is too short for the anchor/range windows."""
+
+    # 实时序列的最后一根日/周 K 通常尚未收盘；评估器会再剔除一根，因此拉取阈值预留 1 根。
+    required_daily = max(int(range_window_bars), int(daily_lookback)) + 1
+    required_weekly = int(min_weekly_bars) + 1
+    return len(swap_daily or []) < required_daily or len(swap_weekly or []) < required_weekly
+
+
+def fetch_risk_index_candle_bundle(
+    coin_or_inst_id: str,
+    *,
+    swap_daily: Sequence[Mapping[str, Any]],
+    swap_weekly: Sequence[Mapping[str, Any]],
+    range_window_bars: int = 120,
+    daily_lookback: int = 180,
+    min_weekly_bars: int = 20,
+    daily_limit: int = 300,
+    weekly_limit: int = 200,
+    daily_fetch: Optional[Callable[..., list[dict[str, Any]]]] = None,
+    weekly_fetch: Optional[Callable[..., list[dict[str, Any]]]] = None,
+) -> dict[str, Any]:
+    """Conditionally fetch index daily/weekly history for risk evaluation.
+
+    ``index_daily_candles=None`` means no fetch was needed/attempted; ``[]``
+    means a fetch was attempted but the source failed or returned no data.
+    """
+
+    if not index_history_required(
+        swap_daily,
+        swap_weekly,
+        range_window_bars=range_window_bars,
+        daily_lookback=daily_lookback,
+        min_weekly_bars=min_weekly_bars,
+    ):
+        return {
+            "index_inst_id": to_okx_index_inst_id(coin_or_inst_id),
+            "index_daily_candles": None,
+            "index_weekly_candles": None,
+            "index_fetch_attempted": False,
+            "index_fetch_errors": {},
+        }
+
+    index_inst_id = to_okx_index_inst_id(coin_or_inst_id)
+    get_daily = daily_fetch or fetch_okx_index_candles
+    get_weekly = weekly_fetch or fetch_okx_index_candles
+    fetch_errors: dict[str, str] = {}
+
+    def _safe_fetch(kind: str, fetcher: Callable[..., list[dict[str, Any]]], bar: str, limit: int):
+        try:
+            return fetcher(index_inst_id, bar, limit)
+        except Exception as exc:  # 外部指数源失败必须降级为“无指数数据”，不能打断交易编排
+            fetch_errors[kind] = f"{type(exc).__name__}: {exc}"
+            return []
+
+    daily = _safe_fetch("daily", get_daily, "1d", daily_limit)
+    weekly = _safe_fetch("weekly", get_weekly, "1w", weekly_limit)
+    return {
+        "index_inst_id": index_inst_id,
+        "index_daily_candles": daily or [],
+        "index_weekly_candles": weekly or [],
+        "index_fetch_attempted": True,
+        "index_fetch_errors": fetch_errors,
+    }

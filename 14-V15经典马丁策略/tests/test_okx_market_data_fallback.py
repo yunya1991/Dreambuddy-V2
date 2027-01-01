@@ -192,3 +192,130 @@ def test_fetch_klines_with_okx_fallback_returns_empty_source_when_both_empty():
     )
     assert rows == []
     assert source == "unavailable"
+
+
+def test_okx_index_inst_id_and_endpoint_fetch():
+    assert omd.to_okx_index_inst_id("PANW-USDT-SWAP") == "PANW-USD"
+    assert omd.to_okx_index_inst_id("btc") == "BTC-USD"
+
+    calls = []
+
+    def fake_http_get(url, params, timeout):
+        calls.append({"url": url, "params": dict(params)})
+        return _FakeResponse(
+            {
+                "code": "0",
+                "data": [["2000", "1", "2", "0.5", "1.5"], ["1000", "1", "2", "0.8", "1"]],
+            }
+        )
+
+    rows = omd.fetch_okx_index_candles(
+        "PANW-USDT-SWAP",
+        "1d",
+        120,
+        http_get=fake_http_get,
+        page_size=100,
+        request_interval=0,
+    )
+
+    assert [r["t"] for r in rows] == [1000, 2000]
+    assert calls[0]["url"] == omd.OKX_INDEX_CANDLES_URL
+    assert calls[0]["params"]["instId"] == "PANW-USD"
+    assert calls[0]["params"]["bar"] == "1D"
+
+
+def test_index_history_required_thresholds():
+    assert omd.index_history_required([{}] * 72, [{}] * 11) is True
+    # 120 仅是区间窗口；锚点 lookback 默认 180，因此 150 根仍需补长历史。
+    assert omd.index_history_required([{}] * 150, [{}] * 30) is True
+    assert omd.index_history_required([{}] * 200, [{}] * 30) is False
+    assert omd.index_history_required([{}] * 200, [{}] * 10) is True
+    # 最后一根未收盘 K 线需预留 1 根：180 根原始日 K 仍会请求指数源。
+    assert omd.index_history_required([{}] * 180, [{}] * 21) is True
+    assert omd.index_history_required([{}] * 181, [{}] * 21) is False
+
+
+def test_fetch_risk_index_bundle_only_when_swap_history_short():
+    daily_calls = []
+    weekly_calls = []
+
+    def daily_fetch(inst, interval, limit):
+        daily_calls.append((inst, interval, limit))
+        return [{"t": 1}] * 130
+
+    def weekly_fetch(inst, interval, limit):
+        weekly_calls.append((inst, interval, limit))
+        return [{"t": 2}] * 30
+
+    bundle = omd.fetch_risk_index_candle_bundle(
+        "PANW",
+        swap_daily=[{}] * 72,
+        swap_weekly=[{}] * 11,
+        daily_fetch=daily_fetch,
+        weekly_fetch=weekly_fetch,
+    )
+
+    assert bundle["index_daily_candles"] == [{"t": 1}] * 130
+    assert bundle["index_weekly_candles"] == [{"t": 2}] * 30
+    assert bundle["index_fetch_attempted"] is True
+    assert daily_calls[0][:2] == ("PANW-USD", "1d")
+    assert weekly_calls[0][:2] == ("PANW-USD", "1w")
+
+    skipped = omd.fetch_risk_index_candle_bundle(
+        "BTC",
+        swap_daily=[{}] * 200,
+        swap_weekly=[{}] * 30,
+        daily_fetch=daily_fetch,
+        weekly_fetch=weekly_fetch,
+    )
+    assert skipped["index_daily_candles"] is None
+    assert skipped["index_weekly_candles"] is None
+    assert skipped["index_fetch_attempted"] is False
+
+
+def test_fetch_risk_index_bundle_keeps_empty_result_on_failure():
+    bundle = omd.fetch_risk_index_candle_bundle(
+        "PANW",
+        swap_daily=[{}] * 72,
+        swap_weekly=[],
+        daily_fetch=lambda *a, **k: [],
+        weekly_fetch=lambda *a, **k: [],
+    )
+    assert bundle["index_daily_candles"] == []
+    assert bundle["index_weekly_candles"] == []
+    assert bundle["index_fetch_attempted"] is True
+
+
+def test_fetch_risk_index_bundle_catches_fetch_exceptions_independently():
+    def raise_daily(*args, **kwargs):
+        raise RuntimeError("51001 index not listed")
+
+    def weekly_ok(*args, **kwargs):
+        return [{"t": 2}] * 30
+
+    bundle = omd.fetch_risk_index_candle_bundle(
+        "BADCOIN",
+        swap_daily=[{}] * 72,
+        swap_weekly=[],
+        daily_fetch=raise_daily,
+        weekly_fetch=weekly_ok,
+    )
+
+    assert bundle["index_daily_candles"] == []
+    assert bundle["index_weekly_candles"] == [{"t": 2}] * 30
+    assert bundle["index_fetch_attempted"] is True
+    assert bundle["index_fetch_errors"]["daily"]
+
+    def raise_weekly(*args, **kwargs):
+        raise TimeoutError("weekly timeout")
+
+    bundle2 = omd.fetch_risk_index_candle_bundle(
+        "PANW",
+        swap_daily=[{}] * 72,
+        swap_weekly=[],
+        daily_fetch=lambda *a, **k: [{"t": 1}] * 130,
+        weekly_fetch=raise_weekly,
+    )
+    assert bundle2["index_daily_candles"] == [{"t": 1}] * 130
+    assert bundle2["index_weekly_candles"] == []
+    assert bundle2["index_fetch_errors"]["weekly"]

@@ -1109,17 +1109,101 @@ def _get_feishu_alert():
     return _FEISHU_ALERT
 
 
-def _feishu_alert_v15(alert_type, level, message, details=None):
-    """V15飞书告警统一入口，失败静默降级"""
+def _feishu_alert_v15(alert_type, level, message, details=None) -> bool:
+    """V15 飞书告警统一入口；发送失败静默降级并返回 ``False``。"""
     alert = _get_feishu_alert()
     if alert is None:
         _log(f"[告警-local][{level}] {message}")
-        return None
+        return False
     try:
-        return alert.send_alert(alert_type, level, message, details or {}, V15_SYSTEM_NAME)
+        result = alert.send_alert(alert_type, level, message, details or {}, V15_SYSTEM_NAME)
+        # 真实 send_alert 成功返回 message_id；凭证缺失/底层失败可能返回 None。
+        return bool(result)
     except Exception as e:
         _log(f"[飞书告警] 发送失败，降级为本地日志: {e} | {alert_type}|{level}|{message}")
-        return None
+        return False
+
+
+_RISK_BLOCK_ALERTED_FINGERPRINTS: set[str] = set()
+
+
+def _risk_block_fingerprint(coin: str, decision: Dict[str, Any]) -> str:
+    quality_codes = list(decision.get("data_quality_reason_codes") or [])
+    reason_codes = list(decision.get("reason_codes") or [])
+    gate_source = str(decision.get("gate_source") or "")
+    if gate_source == "data_quality" and quality_codes:
+        primary = quality_codes[0]
+    elif reason_codes:
+        primary = reason_codes[0]
+    elif quality_codes:
+        primary = quality_codes[0]
+    else:
+        primary = "RISK_GATE_BLOCKED"
+    day = time.strftime("%Y-%m-%d", time.gmtime())
+    return f"{str(coin or '').upper()}|{primary}|{day}"
+
+
+def notify_risk_entry_blocked(
+    coin: str,
+    decision: Dict[str, Any] | None,
+    risk_params: Dict[str, Any] | None = None,
+    asset_class: str | None = None,
+) -> bool:
+    """Send at most one Feishu alert per coin+primary reason+UTC day.
+
+    Only real enforce blocks notify. Shadow ``would_block`` stays in logs and
+    decision fields to avoid alert noise before enforcement.
+    """
+
+    decision = decision if isinstance(decision, dict) else {}
+    if decision.get("allowed", True) is not False:
+        return False
+    if str(decision.get("mode") or "").lower() != "enforce":
+        return False
+
+    fingerprint = _risk_block_fingerprint(coin, decision)
+    if fingerprint in _RISK_BLOCK_ALERTED_FINGERPRINTS:
+        return False
+
+    risk = risk_params if isinstance(risk_params, dict) else {}
+    reasons = list(decision.get("reason_codes") or [])
+    quality_codes = list(decision.get("data_quality_reason_codes") or [])
+    message = (
+        f"V15 初始开仓被风控阻断: {coin} "
+        f"[{asset_class or decision.get('asset_class') or 'unknown'}] "
+        f"reasons={','.join(reasons) or 'RISK_GATE_BLOCKED'}"
+    )
+    details = {
+        "coin": coin,
+        "asset_class": asset_class or decision.get("asset_class"),
+        "mode": decision.get("mode"),
+        "gate_source": decision.get("gate_source"),
+        "reason_codes": reasons,
+        "data_quality_reason_codes": quality_codes,
+        "anchor_status": decision.get("anchor_status") or risk.get("anchor_status"),
+        "data_quality": decision.get("data_quality") or risk.get("data_quality"),
+        "range_position_120d": (
+            decision.get("range_position_120d") or risk.get("range_position_120d")
+        ),
+        "range_source": decision.get("range_source") or risk.get("range_source"),
+        "anchor_candle_source": (
+            decision.get("anchor_candle_source") or risk.get("anchor_candle_source")
+        ),
+        "candle_source_swap_bars": risk.get("candle_source_swap_bars"),
+        "candle_source_index_bars": risk.get("candle_source_index_bars"),
+        "risk_ratio": decision.get("risk_ratio"),
+        "ts": int(time.time()),
+    }
+    try:
+        delivered = bool(_feishu_alert_v15("risk", "warning", message, details))
+    except Exception as exc:  # 告警失败不得影响交易阻断主路径；不写去重指纹，允许下轮重试
+        _log(f"[{coin}] 阻断告警发送异常(已忽略): {exc}")
+        return False
+    if not delivered:
+        # 统一告警入口可能在内部吞掉网络异常并返回 False；同样不能提前写日去重指纹。
+        return False
+    _RISK_BLOCK_ALERTED_FINGERPRINTS.add(fingerprint)
+    return True
 
 
 # ── 冷却状态管理 ──
@@ -3134,13 +3218,31 @@ def execute_open_position(client, coin, decision, state):
                 "risk_ratio": _risk_decision.get("risk_ratio"),
                 "profile": _risk_decision.get("actual_profile"),
                 "asset_class": _asset_class,
+                "anchor_status": _risk_decision.get("anchor_status")
+                or (_risk_params or {}).get("anchor_status"),
+                "data_quality": _risk_decision.get("data_quality")
+                or (_risk_params or {}).get("data_quality"),
+                "range_position_120d": _risk_decision.get("range_position_120d")
+                or (_risk_params or {}).get("range_position_120d"),
+                "range_source": _risk_decision.get("range_source")
+                or (_risk_params or {}).get("range_source"),
+                "anchor_candle_source": _risk_decision.get("anchor_candle_source")
+                or (_risk_params or {}).get("anchor_candle_source"),
+                "quality_gate_enabled": _risk_decision.get("quality_gate_enabled"),
+                "data_quality_reason_codes": _risk_decision.get("data_quality_reason_codes") or [],
                 "ts": int(time.time()),
             }
             _log(
                 f"[{coin}] 风险执行层拒绝开仓 "
                 f"source={_risk_decision.get('gate_source')} "
-                f"mode={_risk_decision.get('mode')} reasons={_block_reason}"
+                f"mode={_risk_decision.get('mode')} "
+                f"anchor={_risk_decision.get('anchor_status')} "
+                f"quality={_risk_decision.get('data_quality')} "
+                f"range120={_risk_decision.get('range_position_120d')} "
+                f"range_source={_risk_decision.get('range_source')} "
+                f"reasons={_block_reason}"
             )
+            notify_risk_entry_blocked(coin, _risk_decision, _risk_params, _asset_class)
             return False
 
         # ── 智能资金分配（使用增强置信度）──
@@ -3536,6 +3638,7 @@ def execute_open_position(client, coin, decision, state):
                         "actual_profile": _risk_decision.get("actual_profile"),
                         "would_profile": _risk_decision.get("would_profile"),
                         "would_allow_open": _risk_decision.get("would_allow_open"),
+                        "would_block": _risk_decision.get("would_block"),
                         "budget_tier": _risk_decision.get("budget_tier"),
                         "would_budget_tier": _risk_decision.get("would_budget_tier"),
                         "budget_tier_source": _risk_decision.get("budget_tier_source"),
@@ -3543,6 +3646,14 @@ def execute_open_position(client, coin, decision, state):
                         "would_block_reason_codes": (
                             _risk_decision.get("would_block_reason_codes") or []
                         ),
+                        "anchor_status": _risk_decision.get("anchor_status"),
+                        "data_quality": _risk_decision.get("data_quality"),
+                        "range_position_120d": _risk_decision.get("range_position_120d"),
+                        "range_source": _risk_decision.get("range_source"),
+                        "anchor_candle_source": _risk_decision.get("anchor_candle_source"),
+                        "quality_gate_enabled": _risk_decision.get("quality_gate_enabled"),
+                        "data_quality_reason_codes": _risk_decision.get("data_quality_reason_codes")
+                        or [],
                     },
                     "stress_loss_audit": stress_audit,
                     "vol_mult": stored_vol_mult,
@@ -4670,7 +4781,11 @@ def _evaluate_class_leader_risk(
         return cached.get("risk")
 
     try:
-        from martin_risk_evaluator import evaluate_risk_params
+        from martin_risk_evaluator import (
+            evaluate_risk_bundle,
+            load_risk_evaluator_config,
+        )
+        from okx_market_data import fetch_risk_index_candle_bundle
         from strategy_params import fetch_daily_klines, fetch_weekly_klines
 
         if client is None:
@@ -4684,12 +4799,24 @@ def _evaluate_class_leader_risk(
                 price = float(daily[-1].get("c"))
             except (TypeError, ValueError):
                 price = None
-        risk = evaluate_risk_params(
+        eval_cfg = load_risk_evaluator_config()
+        index_bundle = fetch_risk_index_candle_bundle(
+            leader,
+            swap_daily=daily or [],
+            swap_weekly=weekly or [],
+            range_window_bars=eval_cfg.range_window_bars,
+            daily_lookback=eval_cfg.daily_lookback,
+            min_weekly_bars=eval_cfg.min_weekly_bars,
+        )
+        risk = evaluate_risk_bundle(
             leader,
             daily_candles=daily,
             weekly_candles=weekly,
+            index_daily_candles=index_bundle.get("index_daily_candles"),
+            index_weekly_candles=index_bundle.get("index_weekly_candles"),
             as_of_price=price,
             as_of_ms=now_ms,
+            config=eval_cfg,
         )
         entry = {"cached_at_ms": now_ms, "risk": risk}
         _CLASS_LEADER_RISK_CACHE[cache_key] = entry
@@ -4732,8 +4859,24 @@ def _build_entry_risk_context(
             resolve_asset_class,
             summarize_class_usage,
         )
-        from martin_risk_evaluator import evaluate_risk_params
+        from martin_risk_evaluator import (
+            evaluate_risk_bundle,
+            load_risk_evaluator_config,
+        )
         from martin_risk_policy import resolve_entry_policy
+        from okx_market_data import fetch_risk_index_candle_bundle
+
+        eval_cfg = load_risk_evaluator_config()
+        swap_daily = params.get("klines_1d") or []
+        swap_weekly = params.get("klines_1w") or []
+        index_bundle = fetch_risk_index_candle_bundle(
+            coin,
+            swap_daily=swap_daily,
+            swap_weekly=swap_weekly,
+            range_window_bars=eval_cfg.range_window_bars,
+            daily_lookback=eval_cfg.daily_lookback,
+            min_weekly_bars=eval_cfg.min_weekly_bars,
+        )
 
         overrides = parse_class_value_map(get_config("V15_ASSET_CLASS_OVERRIDES", ""))
         asset_class = resolve_asset_class(coin, overrides=overrides)
@@ -4741,12 +4884,15 @@ def _build_entry_risk_context(
         cycle_payload = _load_cycle_assessment_payload()
         provider_covered = asset_class in provider_classes
 
-        risk_params = evaluate_risk_params(
+        risk_params = evaluate_risk_bundle(
             coin,
-            daily_candles=params.get("klines_1d") or [],
-            weekly_candles=params.get("klines_1w") or [],
+            daily_candles=swap_daily,
+            weekly_candles=swap_weekly,
+            index_daily_candles=index_bundle.get("index_daily_candles"),
+            index_weekly_candles=index_bundle.get("index_weekly_candles"),
             as_of_price=params.get("current_price"),
             as_of_ms=int(time.time() * 1000),
+            config=eval_cfg,
         )
 
         usage = summarize_class_usage(positions or {}, asset_overrides=overrides)
@@ -4786,6 +4932,11 @@ def _build_entry_risk_context(
             budget_tier if tier_mode in {"risk", "coin_risk"} else static_tier
         )
 
+        quality_block_raw = (
+            str(get_config("V15_RISK_DATA_QUALITY_BLOCK", "true") or "true").strip().lower()
+        )
+        quality_block_enabled = quality_block_raw not in {"0", "false", "no", "off"}
+
         decision = resolve_entry_policy(
             direction=direction,
             mode=mode,
@@ -4799,6 +4950,7 @@ def _build_entry_risk_context(
             unknown_policy=get_config("V15_RISK_UNKNOWN_POLICY", "defensive"),
             error_policy=get_config("V15_RISK_ERROR_POLICY", "defensive"),
             min_drawdown_for_long=float(get_config_float("V15_MIN_DRAWDOWN_FOR_LONG", 0.0) or 0.0),
+            data_quality_block=quality_block_enabled,
             as_of_ms=int(time.time() * 1000),
         )
         decision["budget_tier_source"] = tier_source
@@ -4825,14 +4977,38 @@ def _build_entry_risk_context(
             }
         )
     except Exception as exc:
-        _log(f"[{coin}] 风险执行层初始化异常，按基线 profile/类别策略继续: {exc}")
+        mode = str(get_config("V15_RISK_EVALUATOR_MODE", "shadow") or "shadow").lower()
+        quality_raw = (
+            str(get_config("V15_RISK_DATA_QUALITY_BLOCK", "true") or "true").strip().lower()
+        )
+        quality_switch = quality_raw not in {"0", "false", "no", "off"}
+        is_long_context = str(direction or "LONG").upper() != "SHORT"
+        gate_armed = bool(is_long_context and mode != "off" and quality_switch)
+        block_in_enforce = bool(gate_armed and mode == "enforce")
+        init_code = "RISK_CONTEXT_INIT_ERROR"
+        _log(f"[{coin}] 风险执行层初始化异常 " f"(mode={mode}, block={block_in_enforce}): {exc}")
         context["decision"] = {
-            "allowed": True,
-            "applied": False,
+            "schema": "martin_risk_policy_decision.v1",
+            "allowed": not block_in_enforce,
+            "applied": block_in_enforce,
+            "mode": mode,
+            "direction": str(direction or "LONG").upper(),
             "actual_profile": get_config("V15_LAYER_PROFILE", "normalized"),
-            "gate_source": "initialization_error_fallback",
-            "reason_codes": ["RISK_CONTEXT_INIT_ERROR"],
-            "mode": get_config("V15_RISK_EVALUATOR_MODE", "shadow"),
+            "recommended_profile": None,
+            "gate_source": (
+                "risk_context_error" if block_in_enforce else "initialization_error_fallback"
+            ),
+            "reason_codes": [init_code],
+            "data_quality_reason_codes": [init_code] if is_long_context else [],
+            "quality_gate_enabled": gate_armed,
+            "would_allow_open": not gate_armed,
+            "would_block": bool(gate_armed),
+            "would_block_reason_codes": [init_code] if gate_armed else [],
+            "anchor_status": "error",
+            "data_quality": "error",
+            "range_position_120d": None,
+            "range_source": None,
+            "anchor_candle_source": None,
         }
 
     return context

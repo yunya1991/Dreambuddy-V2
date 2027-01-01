@@ -296,3 +296,120 @@ class TestEvaluateContract:
             config=_config(external_anchor_enabled=True),
         )
         assert any(code.startswith("EXTERNAL_CYCLE_INVALID") for code in invalid["reason_codes"])
+
+
+def _panw_like_bars(n: int = 72) -> list[dict]:
+    """Strong uptrend into a final high, followed by one shallow down bar."""
+    bars: list[dict] = []
+    for i in range(n - 2):
+        close = 300.0 + i * 3.0
+        bars.append(_bar(BASE_TS + i * DAY_MS, close + 2.0, close - 2.0, close))
+    high_ts = BASE_TS + (n - 2) * DAY_MS
+    bars.append(_bar(high_ts, 538.51, 516.0, 520.0))
+    bars.append(_bar(high_ts + DAY_MS, 521.0, 508.40, 510.18))
+    return bars
+
+
+def _window_bars(n: int = 130) -> list[dict]:
+    bars: list[dict] = []
+    # index 10: major high
+    for i in range(10):
+        p = 150.0 + i
+        bars.append(_bar(BASE_TS + i * DAY_MS, p + 1, p - 1, p))
+    high_ts = BASE_TS + 10 * DAY_MS
+    bars.append(_bar(high_ts, 200.0, 168.0, 180.0))
+    # decline to 100 at index 30
+    for j in range(1, 21):
+        price = 180.0 - 80.0 * j / 20.0
+        bars.append(
+            _bar(
+                high_ts + j * DAY_MS,
+                price + 2.0,
+                100.0 if j == 20 else price - 2.0,
+                price,
+            )
+        )
+    low_ts = high_ts + 20 * DAY_MS
+    for k in range(1, n - 31 + 1):
+        ts = low_ts + k * DAY_MS
+        bars.append(_bar(ts, 152.0, 148.0, 150.0))
+    return bars
+
+
+class TestAnchorValidityAndRange120:
+    def test_shallow_pullback_after_latest_high_is_not_qualified_leg(self):
+        bars = _panw_like_bars()
+        out = evaluate_risk_params(
+            "PANW",
+            daily_candles=bars,
+            weekly_candles=[],
+            as_of_price=510.18,
+            as_of_ms=bars[-1]["t"] + DAY_MS,
+            config=_config(daily_min_leg_drawdown=0.10),
+        )
+
+        assert out["anchor_status"] == "no_qualified_leg"
+        assert out["ratio"] is None
+        assert out["ratio_unclamped"] is None
+        assert out["risk_band"] == "unknown"
+        assert out["recommended_profile"] is None
+        assert "NO_QUALIFIED_DAILY_LEG" in out["reason_codes"]
+        rejected = out.get("rejected_leg") or {}
+        assert rejected["anchor_high"] == pytest.approx(538.51)
+        assert rejected["anchor_low"] == pytest.approx(508.40)
+        assert rejected["drawdown_pct"] == pytest.approx(0.05591, abs=1e-4)
+
+    def test_range120_fields_use_independent_window(self):
+        bars = _window_bars(130)
+        out = evaluate_risk_params(
+            "WIN",
+            daily_candles=bars,
+            weekly_candles=[],
+            as_of_price=150.0,
+            as_of_ms=bars[-1]["t"] + DAY_MS,
+            config=_config(),
+        )
+
+        assert out["anchor_status"] == "qualified"
+        assert out["range_window_bars"] == 120
+        assert out["range_window_bars_available"] == 120
+        assert out["range_source"] == "swap"
+        assert out["range_high_120d"] == pytest.approx(200.0)
+        assert out["range_low_120d"] == pytest.approx(100.0)
+        assert out["range_close_120d"] == pytest.approx(150.0)
+        assert out["range_high_120d_ts"] == bars[10]["t"]
+        assert out["range_low_120d_ts"] == bars[30]["t"]
+        assert out["range_position_120d"] == pytest.approx(0.5)
+        assert out["gain_from_low_120d"] == pytest.approx(0.5)
+        assert out["drawdown_from_high_120d"] == pytest.approx(-0.25)
+        assert out["retracement_from_high_120d"] == pytest.approx(0.5)
+        assert (out["range_position_120d"] + out["retracement_from_high_120d"]) == pytest.approx(
+            1.0, abs=1e-9
+        )
+
+    @pytest.mark.parametrize("n", [60, 72, 119])
+    def test_range120_requires_full_window(self, n):
+        bars = _window_bars(130)[-n:]
+        out = evaluate_risk_params(
+            "SHORT",
+            daily_candles=bars,
+            weekly_candles=[],
+            as_of_price=150.0,
+            as_of_ms=bars[-1]["t"] + DAY_MS,
+            config=_config(),
+        )
+
+        assert out["range_window_bars"] == 120
+        assert out["range_window_bars_available"] == n
+        assert out["range_source"] == "unavailable"
+        for key in (
+            "range_high_120d",
+            "range_low_120d",
+            "range_close_120d",
+            "range_position_120d",
+            "gain_from_low_120d",
+            "drawdown_from_high_120d",
+            "retracement_from_high_120d",
+        ):
+            assert out[key] is None
+        assert "RANGE_WINDOW_INSUFFICIENT" in out["reason_codes"]

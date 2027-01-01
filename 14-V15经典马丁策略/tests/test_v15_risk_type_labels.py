@@ -85,7 +85,11 @@ def test_historical_as_of_excludes_unclosed_and_future_bars():
         weekly_candles=[],
         as_of_price=100.0,
         as_of_ms=as_of,
-        config=RiskEvaluatorConfig(min_daily_bars=60, min_weekly_bars=20),
+        config=RiskEvaluatorConfig(
+            min_daily_bars=60,
+            min_weekly_bars=20,
+            daily_min_leg_drawdown=0.0,
+        ),
     )
 
     assert result["risk_type"] in {"shallow", "unknown"}

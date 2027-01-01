@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 MARTIN_RISK_SCHEMA = "martin_risk_params.v1"
-EVALUATOR_VERSION = "1.0.0"
+EVALUATOR_VERSION = "1.1.0-anchor-range"
 CYCLE_ASSESSMENT_SCHEMA = "cycle_assessment.v1"
 
 PROFILE_NORMALIZED = "normalized"
@@ -52,6 +52,8 @@ class RiskEvaluatorConfig:
     min_weekly_bars: int = 20
     daily_lookback: int = 180
     weekly_min_leg_drawdown: float = 0.20
+    daily_min_leg_drawdown: float = 0.10
+    range_window_bars: int = 120
     depth_moderate_threshold: float = 0.20
     depth_deep_threshold: float = 0.35
     depth_extreme_threshold: float = 0.50
@@ -108,6 +110,8 @@ def load_risk_evaluator_config() -> RiskEvaluatorConfig:
         min_weekly_bars=max(2, _env_int("V15_RISK_MIN_WEEKLY_BARS", 20)),
         daily_lookback=max(60, _env_int("V15_RISK_DAILY_LOOKBACK", 180)),
         weekly_min_leg_drawdown=_env_float("V15_RISK_WEEKLY_MIN_LEG_DRAWDOWN", 0.20),
+        daily_min_leg_drawdown=_env_float("V15_RISK_DAILY_MIN_LEG_DRAWDOWN", 0.10),
+        range_window_bars=max(20, _env_int("V15_RISK_RANGE_WINDOW_BARS", 120)),
         depth_moderate_threshold=_env_float("V15_RISK_DEPTH_MODERATE", 0.20),
         depth_deep_threshold=_env_float("V15_RISK_DEPTH_DEEP", 0.35),
         depth_extreme_threshold=_env_float("V15_RISK_DEPTH_EXTREME", 0.50),
@@ -344,8 +348,20 @@ def _empty_result(
     as_of_ms: Optional[int] = None,
     price: Optional[float] = None,
     external_cycle: Optional[dict] = None,
+    anchor_status: Optional[str] = None,
+    range_metrics: Optional[Dict[str, Any]] = None,
+    rejected_leg: Optional[Dict[str, Any]] = None,
+    candle_sources: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     band = BAND_UNKNOWN
+    if anchor_status is None:
+        anchor_status = {
+            "invalid": "invalid",
+            "stale": "stale",
+            "short_window": "insufficient_history",
+        }.get(quality, "insufficient_history")
+    metrics = range_metrics or _range_window_metrics([], config.range_window_bars)[0]
+    sources = candle_sources or {}
     return {
         "schema_version": MARTIN_RISK_SCHEMA,
         "evaluator_version": EVALUATOR_VERSION,
@@ -366,6 +382,10 @@ def _empty_result(
         "anchor_low": None,
         "anchor_low_ts": None,
         "anchor_source": "insufficient",
+        "anchor_status": anchor_status,
+        "rejected_leg": rejected_leg,
+        **metrics,
+        **sources,
         "daily_ma200": None,
         "distance_to_ma200_pct": None,
         "risk_band": band,
@@ -403,32 +423,127 @@ def _iso_utc(ts_ms: Optional[int]) -> Optional[str]:
     return datetime.fromtimestamp(ts_ms / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _extremum_after_high(rows: List[dict], high_idx: int) -> Tuple[float, int]:
-    after = rows[high_idx + 1 :]
-    if not after:
-        before = rows[: high_idx + 1]
-        low_idx_local = min(range(len(before)), key=lambda i: before[i]["l"])
-        low_idx = low_idx_local
-        return rows[low_idx]["l"], low_idx
-    low_idx_local = min(range(len(after)), key=lambda i: after[i]["l"])
-    low_idx = high_idx + 1 + low_idx_local
-    return rows[low_idx]["l"], low_idx
+def _range_window_metrics(
+    rows: Sequence[Mapping[str, Any]],
+    window: int = 120,
+    source: str = "swap",
+) -> Tuple[Dict[str, Any], List[str]]:
+    """Compute the independent last-``window`` closed-bar range position."""
+
+    total_bars = len(rows)
+    available = min(total_bars, int(window))
+    base: Dict[str, Any] = {
+        "range_window_bars": int(window),
+        "range_window_bars_available": available,
+        "range_high_120d": None,
+        "range_high_120d_ts": None,
+        "range_low_120d": None,
+        "range_low_120d_ts": None,
+        "range_close_120d": None,
+        "range_position_120d": None,
+        "gain_from_low_120d": None,
+        "drawdown_from_high_120d": None,
+        "retracement_from_high_120d": None,
+        "range_source": "unavailable",
+    }
+    if total_bars < window:
+        return base, ["RANGE_WINDOW_INSUFFICIENT"]
+
+    seg = list(rows[-window:])
+    high_local = max(range(len(seg)), key=lambda i: seg[i]["h"])
+    low_local = min(range(len(seg)), key=lambda i: seg[i]["l"])
+    high = float(seg[high_local]["h"])
+    low = float(seg[low_local]["l"])
+    close = float(seg[-1]["c"])
+    if high <= low or high <= 0 or low <= 0 or close <= 0:
+        return base, ["RANGE_WINDOW_INVALID"]
+
+    width = high - low
+    base.update(
+        {
+            "range_high_120d": high,
+            "range_high_120d_ts": seg[high_local]["t"],
+            "range_low_120d": low,
+            "range_low_120d_ts": seg[low_local]["t"],
+            "range_close_120d": close,
+            "range_position_120d": (close - low) / width,
+            "gain_from_low_120d": close / low - 1.0,
+            "drawdown_from_high_120d": close / high - 1.0,
+            "retracement_from_high_120d": (high - close) / width,
+            "range_source": source,
+        }
+    )
+    return base, []
 
 
-def _daily_anchor(rows: List[dict], lookback: int) -> Dict[str, Any]:
+def _daily_anchor(
+    rows: List[dict],
+    lookback: int,
+    min_leg_drawdown: float,
+    *,
+    source_label: str = "daily_fallback",
+    qualified_code: str = "DAILY_FALLBACK",
+    rejected_code: str = "NO_QUALIFIED_DAILY_LEG",
+) -> Dict[str, Any]:
+    """Return a qualified high→later-low leg or an explicit rejection.
+
+    Unlike an earlier implementation, this never searches *before* the window
+    maximum when the maximum is the final bar: that produced a fictitious
+    pullback leg inside an impulse/trend segment.
+    """
+
     seg = rows[-lookback:]
     offset = len(rows) - len(seg)
     high_idx_local = max(range(len(seg)), key=lambda i: seg[i]["h"])
     high_idx = offset + high_idx_local
-    high = rows[high_idx]["h"]
-    low, low_idx = _extremum_after_high(rows, high_idx)
-    return {
+    high = float(rows[high_idx]["h"])
+    after = rows[high_idx + 1 :]
+
+    rejected_base = {
         "anchor_high": high,
         "anchor_high_ts": rows[high_idx]["t"],
+    }
+    if not after:
+        return {
+            "qualified": False,
+            "status": "no_qualified_leg",
+            "reason": rejected_code,
+            "rejected_leg": {**rejected_base, "anchor_low": None, "drawdown_pct": None},
+        }
+
+    low_idx_local = min(range(len(after)), key=lambda i: after[i]["l"])
+    low_idx = high_idx + 1 + low_idx_local
+    low = float(rows[low_idx]["l"])
+    drawdown = (high - low) / high if high > 0 else 0.0
+    rejected_leg = {
+        **rejected_base,
         "anchor_low": low,
         "anchor_low_ts": rows[low_idx]["t"],
-        "source": "daily_fallback",
-        "reason": "DAILY_FALLBACK",
+        "drawdown_pct": drawdown,
+        "bars_after_high": len(after),
+        "min_drawdown_pct": min_leg_drawdown,
+    }
+    if high <= 0 or low <= 0 or high <= low or drawdown + _EPS < min_leg_drawdown:
+        return {
+            "qualified": False,
+            "status": "no_qualified_leg",
+            "reason": rejected_code,
+            "rejected_leg": rejected_leg,
+        }
+
+    return {
+        "qualified": True,
+        "status": "qualified",
+        "reason": qualified_code,
+        "rejected_leg": None,
+        "anchor": {
+            "anchor_high": high,
+            "anchor_high_ts": rows[high_idx]["t"],
+            "anchor_low": low,
+            "anchor_low_ts": rows[low_idx]["t"],
+            "source": source_label,
+            "reason": qualified_code,
+        },
     }
 
 
@@ -436,20 +551,56 @@ def _weekly_anchor(
     weekly: List[dict],
     daily: List[dict],
     config: RiskEvaluatorConfig,
-) -> Optional[Dict[str, Any]]:
+    *,
+    source_label: str = "weekly_confirmed",
+    daily_source_label: str = "weekly_high_daily_low",
+    reason_prefix: str = "WEEKLY",
+) -> Dict[str, Any]:
     if len(weekly) < config.min_weekly_bars:
-        return None
+        return {
+            "qualified": False,
+            "status": "insufficient_history",
+            "reason": f"{reason_prefix}_INSUFFICIENT",
+            "rejected_leg": None,
+            "anchor": None,
+        }
 
     high_idx = max(range(len(weekly)), key=lambda i: weekly[i]["h"])
-    high = weekly[high_idx]["h"]
+    high = float(weekly[high_idx]["h"])
     after = weekly[high_idx + 1 :]
+    rejected_base = {
+        "anchor_high": high,
+        "anchor_high_ts": weekly[high_idx]["t"],
+    }
     if not after:
-        return None
+        return {
+            "qualified": False,
+            "status": "no_qualified_leg",
+            "reason": f"NO_QUALIFIED_{reason_prefix}_LEG",
+            "rejected_leg": {**rejected_base, "anchor_low": None, "drawdown_pct": None},
+            "anchor": None,
+        }
+
     low_idx_local = min(range(len(after)), key=lambda i: after[i]["l"])
     low_idx = high_idx + 1 + low_idx_local
-    low = weekly[low_idx]["l"]
-    if high <= 0 or (high - low) / high < config.weekly_min_leg_drawdown:
-        return None
+    low = float(weekly[low_idx]["l"])
+    drawdown = (high - low) / high if high > 0 else 0.0
+    rejected_leg = {
+        **rejected_base,
+        "anchor_low": low,
+        "anchor_low_ts": weekly[low_idx]["t"],
+        "drawdown_pct": drawdown,
+        "bars_after_high": len(after),
+        "min_drawdown_pct": config.weekly_min_leg_drawdown,
+    }
+    if high <= 0 or drawdown + _EPS < config.weekly_min_leg_drawdown:
+        return {
+            "qualified": False,
+            "status": "no_qualified_leg",
+            "reason": f"NO_QUALIFIED_{reason_prefix}_LEG",
+            "rejected_leg": rejected_leg,
+            "anchor": None,
+        }
 
     high_ts = weekly[high_idx]["t"]
     low_ts = weekly[low_idx]["t"]
@@ -458,27 +609,38 @@ def _weekly_anchor(
         "anchor_high_ts": high_ts,
         "anchor_low": low,
         "anchor_low_ts": low_ts,
-        "source": "weekly_confirmed",
-        "reason": "WEEKLY_ANCHOR",
+        "source": source_label,
+        "reason": f"{reason_prefix}_ANCHOR",
     }
 
-    # Use daily bars from the weekly high onward to refine price/timestamp precision.
+    # Refine using same-source daily bars only. The caller is responsible for
+    # passing swap daily with swap weekly or index daily with index weekly.
     daily_after = [i for i, b in enumerate(daily) if b["t"] >= high_ts]
     if daily_after:
         dh_idx = max(daily_after, key=lambda i: daily[i]["h"])
-        refined_high = daily[dh_idx]["h"]
-        refined_low, dl_idx = _extremum_after_high(daily, dh_idx)
-        if refined_low < refined_high and refined_low > 0:
-            anchor.update(
-                {
-                    "anchor_high": refined_high,
-                    "anchor_high_ts": daily[dh_idx]["t"],
-                    "anchor_low": refined_low,
-                    "anchor_low_ts": daily[dl_idx]["t"],
-                    "source": "weekly_high_daily_low",
-                }
-            )
-    return anchor
+        after_daily = daily[dh_idx + 1 :]
+        if after_daily:
+            dl_local = min(range(len(after_daily)), key=lambda i: after_daily[i]["l"])
+            dl_idx = dh_idx + 1 + dl_local
+            refined_high = float(daily[dh_idx]["h"])
+            refined_low = float(daily[dl_idx]["l"])
+            if 0 < refined_low < refined_high:
+                anchor.update(
+                    {
+                        "anchor_high": refined_high,
+                        "anchor_high_ts": daily[dh_idx]["t"],
+                        "anchor_low": refined_low,
+                        "anchor_low_ts": daily[dl_idx]["t"],
+                        "source": daily_source_label,
+                    }
+                )
+    return {
+        "qualified": True,
+        "status": "qualified",
+        "reason": f"{reason_prefix}_ANCHOR",
+        "rejected_leg": None,
+        "anchor": anchor,
+    }
 
 
 def _ma200(rows: List[dict]) -> Tuple[Optional[float], Optional[float]]:
@@ -573,6 +735,7 @@ def evaluate_risk_params(
     as_of_ms: Optional[int] = None,
     config: Optional[RiskEvaluatorConfig] = None,
     external_cycle: Optional[Mapping[str, Any]] = None,
+    candle_source: str = "swap",
 ) -> Dict[str, Any]:
     """Compute ``martin_risk_params.v1`` from closed candles and explicit price.
 
@@ -603,6 +766,18 @@ def evaluate_risk_params(
     cycle, ext_codes = validate_external_cycle(external_cycle, as_of_ms=as_of_ms, config=cfg)
     reasons.extend(ext_codes)
 
+    source_prefix = "index" if candle_source == "index" else "swap"
+    range_source_name = "okx_index" if source_prefix == "index" else "swap"
+    range_metrics, range_codes = _range_window_metrics(
+        daily, cfg.range_window_bars, source=range_source_name
+    )
+    reasons.extend(range_codes)
+    candle_sources = {
+        "candle_source_swap_bars": len(daily) if source_prefix == "swap" else None,
+        "candle_source_index_bars": len(daily) if source_prefix == "index" else None,
+        "anchor_candle_source": None,
+    }
+
     if "INVALID_OHLC" in daily_codes:
         return _empty_result(
             symbol,
@@ -612,6 +787,9 @@ def evaluate_risk_params(
             as_of_ms=as_of_ms,
             price=price,
             external_cycle=external_cycle,
+            anchor_status="invalid",
+            range_metrics=range_metrics,
+            candle_sources=candle_sources,
         )
 
     if len(daily) < cfg.min_daily_bars:
@@ -624,11 +802,32 @@ def evaluate_risk_params(
             as_of_ms=as_of_ms,
             price=price,
             external_cycle=external_cycle,
+            anchor_status="insufficient_history",
+            range_metrics=range_metrics,
+            candle_sources=candle_sources,
         )
         result["calculation_ms"] = round((time.perf_counter() - started) * 1000, 3)
         return result
 
+    last_ts = daily[-1]["t"]
+    stale = False
+    if as_of_ms:
+        age_days = max(0.0, (as_of_ms - last_ts) / _DAY_MS)
+        stale = age_days > cfg.stale_after_days
+        if stale:
+            reasons.append("STALE_DATA")
+
+    quality = "ok"
+    if len(daily) < 120:
+        quality = "short_window"
+    if stale:
+        quality = "stale"
+
     anchor: Optional[Dict[str, Any]] = None
+    anchor_status = "no_qualified_leg"
+    rejected_leg: Optional[Dict[str, Any]] = None
+    anchor_candle_source: Optional[str] = None
+
     if cycle is not None:
         anchor = {
             "anchor_high": cycle["cycle_high"],
@@ -638,15 +837,63 @@ def evaluate_risk_params(
             "source": "external_cycle",
             "reason": "EXTERNAL_CYCLE_ANCHOR",
         }
+        anchor_status = "qualified"
+        anchor_candle_source = "external_cycle"
     else:
-        anchor = _weekly_anchor(weekly, daily, cfg)
-        if anchor is not None:
-            reasons.append(anchor["reason"])
-        else:
-            anchor = _daily_anchor(daily, cfg.daily_lookback)
-            reasons.append(anchor["reason"])
-            if len(weekly) < cfg.min_weekly_bars:
-                reasons.append("WEEKLY_INSUFFICIENT")
+        weekly_result = _weekly_anchor(weekly, daily, cfg)
+        reasons.append(weekly_result["reason"])
+        if weekly_result.get("qualified"):
+            anchor = weekly_result["anchor"]
+            anchor_status = "qualified"
+            anchor_candle_source = f"{source_prefix}_weekly"
+        elif weekly_result.get("rejected_leg"):
+            rejected_leg = weekly_result["rejected_leg"]
+
+        if anchor is None:
+            daily_result = _daily_anchor(
+                daily,
+                cfg.daily_lookback,
+                cfg.daily_min_leg_drawdown,
+                source_label=(
+                    "daily_fallback" if source_prefix == "swap" else "index_daily_fallback"
+                ),
+                qualified_code=(
+                    "DAILY_FALLBACK" if source_prefix == "swap" else "INDEX_DAILY_FALLBACK"
+                ),
+                rejected_code=(
+                    "NO_QUALIFIED_DAILY_LEG"
+                    if source_prefix == "swap"
+                    else "NO_QUALIFIED_INDEX_DAILY_LEG"
+                ),
+            )
+            reasons.append(daily_result["reason"])
+            if daily_result.get("qualified"):
+                anchor = daily_result["anchor"]
+                anchor_status = "qualified"
+                anchor_candle_source = f"{source_prefix}_daily"
+                rejected_leg = None
+            else:
+                rejected_leg = daily_result.get("rejected_leg") or rejected_leg
+
+    candle_sources["anchor_candle_source"] = anchor_candle_source
+
+    if anchor is None:
+        result = _empty_result(
+            symbol,
+            cfg,
+            reasons,
+            quality=quality,
+            as_of_ms=as_of_ms,
+            price=price,
+            external_cycle=external_cycle,
+            anchor_status="stale" if stale else anchor_status,
+            range_metrics=range_metrics,
+            rejected_leg=rejected_leg,
+            candle_sources=candle_sources,
+        )
+        result["stale"] = stale
+        result["calculation_ms"] = round((time.perf_counter() - started) * 1000, 3)
+        return result
 
     high = float(anchor["anchor_high"])
     low = float(anchor["anchor_low"])
@@ -660,6 +907,9 @@ def evaluate_risk_params(
             as_of_ms=as_of_ms,
             price=price,
             external_cycle=external_cycle,
+            anchor_status="invalid",
+            range_metrics=range_metrics,
+            candle_sources=candle_sources,
         )
         result["calculation_ms"] = round((time.perf_counter() - started) * 1000, 3)
         return result
@@ -708,19 +958,6 @@ def evaluate_risk_params(
         config=cfg,
     )
 
-    last_ts = daily[-1]["t"]
-    stale = False
-    if as_of_ms:
-        age_days = max(0.0, (as_of_ms - last_ts) / _DAY_MS)
-        stale = age_days > cfg.stale_after_days
-        if stale:
-            reasons.append("STALE_DATA")
-
-    quality = "ok"
-    if len(daily) < 120:
-        quality = "short_window"
-    if stale:
-        quality = "stale"
     if cycle is not None and len(daily) < 120:
         quality = "external_partial"
 
@@ -748,6 +985,10 @@ def evaluate_risk_params(
         "anchor_low": low,
         "anchor_low_ts": anchor["anchor_low_ts"],
         "anchor_source": anchor["source"],
+        "anchor_status": "stale" if stale else anchor_status,
+        "rejected_leg": rejected_leg,
+        **range_metrics,
+        **candle_sources,
         "daily_ma200": ma200,
         "distance_to_ma200_pct": ma_distance,
         "risk_band": band_result["risk_band"],
@@ -775,3 +1016,189 @@ def evaluate_risk_params(
         "external_cycle": _external_summary(external_cycle),
         "calculation_ms": round((time.perf_counter() - started) * 1000, 3),
     }
+
+
+_RANGE_METRIC_KEYS = (
+    "range_window_bars",
+    "range_window_bars_available",
+    "range_high_120d",
+    "range_high_120d_ts",
+    "range_low_120d",
+    "range_low_120d_ts",
+    "range_close_120d",
+    "range_position_120d",
+    "gain_from_low_120d",
+    "drawdown_from_high_120d",
+    "retracement_from_high_120d",
+    "range_source",
+)
+
+
+def evaluate_risk_bundle(
+    symbol: str,
+    *,
+    daily_candles: Optional[Sequence[Mapping[str, Any]]] = None,
+    weekly_candles: Optional[Sequence[Mapping[str, Any]]] = None,
+    index_daily_candles: Optional[Sequence[Mapping[str, Any]]] = None,
+    index_weekly_candles: Optional[Sequence[Mapping[str, Any]]] = None,
+    as_of_price: Optional[float] = None,
+    as_of_ms: Optional[int] = None,
+    external_cycle: Optional[Mapping[str, Any]] = None,
+    config: Optional[RiskEvaluatorConfig] = None,
+) -> Dict[str, Any]:
+    """Evaluate swap and OKX-index candles as separate, coherent sources.
+
+    The two OHLC series are never concatenated. Anchor selection follows the
+    source priority (qualified swap anchor before index), while the 120-bar
+    range metric independently prefers a full swap window and otherwise uses
+    index. The caller's swap/current price is retained only as
+    ``execution_price`` audit metadata; index ratios use the index close.
+    """
+
+    cfg = config or load_risk_evaluator_config()
+    swap_rows = list(daily_candles or [])
+    index_attempted = index_daily_candles is not None
+    index_rows = list(index_daily_candles or [])
+
+    swap_result = evaluate_risk_params(
+        symbol,
+        daily_candles=swap_rows,
+        weekly_candles=weekly_candles,
+        as_of_price=as_of_price,
+        as_of_ms=as_of_ms,
+        external_cycle=external_cycle,
+        config=cfg,
+        candle_source="swap",
+    )
+    swap_closed_bars = int(swap_result.get("candle_source_swap_bars") or 0)
+
+    source_reason_codes = {
+        "swap": list(swap_result.get("reason_codes") or []),
+        "index": None,
+    }
+    source_anchor_status = {"swap": swap_result.get("anchor_status"), "index": None}
+    source_data_quality = {"swap": swap_result.get("data_quality"), "index": None}
+
+    if not index_attempted:
+        swap_result["candle_source_swap_bars"] = swap_closed_bars
+        swap_result["candle_source_index_bars"] = None
+        swap_result["execution_price"] = as_of_price
+        swap_result["source_reason_codes"] = source_reason_codes
+        swap_result["source_anchor_status"] = source_anchor_status
+        swap_result["source_data_quality"] = source_data_quality
+        return swap_result
+
+    index_result = evaluate_risk_params(
+        symbol,
+        daily_candles=index_rows,
+        weekly_candles=index_weekly_candles,
+        as_of_price=None,
+        as_of_ms=as_of_ms,
+        external_cycle=None,
+        config=cfg,
+        candle_source="index",
+    )
+    index_closed_bars = int(index_result.get("candle_source_index_bars") or 0)
+    index_usable = index_closed_bars >= cfg.min_daily_bars
+
+    source_reason_codes["index"] = list(index_result.get("reason_codes") or [])
+    source_anchor_status["index"] = index_result.get("anchor_status")
+    source_data_quality["index"] = index_result.get("data_quality")
+
+    # 锚点按“swap 优先于 index；同源内周线优先于日线”的顺序选择完整锚点结果。
+    # 不把两个序列的 high/low/OHLC 拼接到同一条腿。
+    if swap_result.get("anchor_status") == "qualified":
+        anchor_choice = "swap"
+    elif index_usable and index_result.get("anchor_status") == "qualified":
+        anchor_choice = "index"
+    elif index_usable and index_closed_bars >= swap_closed_bars:
+        # 两腿都不合格时，用更长/可用源承载诊断状态与 rejected_leg。
+        anchor_choice = "index"
+    else:
+        anchor_choice = "swap"
+
+    anchor_result = index_result if anchor_choice == "index" else swap_result
+
+    # 120 日区间是独立观测指标：优先选择窗口样本充足的 swap，否则使用 index；
+    # 与锚点源可以不同，但每个指标族内部必须同源。
+    swap_range_bars = int(swap_result.get("range_window_bars_available") or 0)
+    index_range_bars = int(index_result.get("range_window_bars_available") or 0)
+    window = int(cfg.range_window_bars)
+    if swap_range_bars >= window:
+        range_choice = "swap"
+    elif index_range_bars >= window:
+        range_choice = "index"
+    elif index_range_bars > swap_range_bars:
+        range_choice = "index"
+    else:
+        range_choice = "swap"
+    range_result = index_result if range_choice == "index" else swap_result
+
+    result = dict(anchor_result)
+    for key in _RANGE_METRIC_KEYS:
+        result[key] = range_result.get(key)
+
+    # 锚点结果自带的区间诊断可能来自另一个源；以最终选中的区间源为准。
+    anchor_codes = [
+        code
+        for code in (anchor_result.get("reason_codes") or [])
+        if code not in {"RANGE_WINDOW_INSUFFICIENT", "RANGE_WINDOW_INVALID"}
+    ]
+    reasons = list(anchor_codes)
+    # 无论区间源是否与锚点源相同，都以最终区间结果重新合并区间诊断码；
+    # 前面已从锚点码中过滤旧区间码，避免同源时误删。
+    for code in range_result.get("reason_codes") or []:
+        if code in {"RANGE_WINDOW_INSUFFICIENT", "RANGE_WINDOW_INVALID", "STALE_DATA"}:
+            reasons.append(code)
+
+    bundle_quality = anchor_result.get("data_quality")
+    range_window_ready = int(range_result.get("range_window_bars_available") or 0) >= window
+    if (
+        anchor_result.get("anchor_status") == "qualified"
+        and bundle_quality == "short_window"
+        and range_window_ready
+    ):
+        # swap 自身不足 120 根，但 index 已补足区间窗口；整体数据质量不再按短样本阻断。
+        bundle_quality = "ok"
+    if range_result.get("stale") or range_result.get("data_quality") == "stale":
+        bundle_quality = "stale"
+    elif range_result.get("data_quality") == "invalid" and range_choice != anchor_choice:
+        bundle_quality = "invalid"
+    result["data_quality"] = bundle_quality
+
+    index_used_for_anchor = anchor_choice == "index"
+    index_used_for_range = range_choice == "index"
+    if index_used_for_anchor or index_used_for_range:
+        reasons.append("INDEX_PRICE_BASIS_DIFFERS_FROM_SWAP")
+        if index_used_for_anchor and index_used_for_range:
+            basis_note = (
+                "anchor and 120d range use OKX index price basis; "
+                "execution, margin and orders use SWAP"
+            )
+        elif index_used_for_anchor:
+            basis_note = (
+                "anchor uses OKX index price basis; 120d range uses SWAP; "
+                "execution, margin and orders use SWAP"
+            )
+        else:
+            basis_note = (
+                "120d range uses OKX index price basis; anchor uses SWAP; "
+                "execution, margin and orders use SWAP"
+            )
+        result["price_basis_note"] = basis_note
+
+    if not index_usable:
+        reasons.append("INDEX_FALLBACK_UNAVAILABLE")
+    elif index_weekly_candles is not None and len(list(index_weekly_candles)) == 0:
+        reasons.append("INDEX_WEEKLY_FALLBACK_UNAVAILABLE")
+
+    result["candle_source_swap_bars"] = swap_closed_bars
+    result["candle_source_index_bars"] = index_closed_bars
+    result["execution_price"] = as_of_price
+    result["source_reason_codes"] = source_reason_codes
+    result["source_anchor_status"] = source_anchor_status
+    result["source_data_quality"] = source_data_quality
+
+    seen = set()
+    result["reason_codes"] = [code for code in reasons if not (code in seen or seen.add(code))]
+    return result
