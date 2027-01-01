@@ -184,6 +184,49 @@ def test_entry_context_fetches_index_bundle_and_blocks_short_history(entry_confi
     assert decision["anchor_status"] in {"insufficient_history", "invalid"}
 
 
+def test_all_initial_entry_hard_block_paths_have_alert_hook():
+    source_path = _ROOT / "core" / "v15_trader.py"
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "notify_risk_entry_blocked"
+    ]
+    # legacy 风控引擎、风险/质量策略、class budget/资金分配、资金预检。
+    assert len(calls) >= 4
+
+
+def test_alert_extra_details_are_forwarded(monkeypatch):
+    sent = []
+    monkeypatch.setattr(
+        trader,
+        "_feishu_alert_v15",
+        lambda *a, **k: (sent.append((a, k)), "msg-id")[1],
+    )
+    trader._RISK_BLOCK_ALERTED_FINGERPRINTS.clear()
+    decision = {
+        "allowed": False,
+        "mode": "enforce",
+        "gate_source": "class_budget",
+        "reason_codes": ["CLASS_BUDGET_EXHAUSTED"],
+    }
+
+    assert trader.notify_risk_entry_blocked(
+        "ETH",
+        decision,
+        {"anchor_status": "qualified"},
+        "crypto",
+        extra_details={"class_budget_remaining_usd": 0.0, "allocation_reason": "exhausted"},
+    )
+
+    details = sent[0][1]["details"] if "details" in sent[0][1] else sent[0][0][3]
+    assert details["gate_source"] == "class_budget"
+    assert details["class_budget_remaining_usd"] == 0.0
+    assert details["allocation_reason"] == "exhausted"
+
+
 def test_entry_blocks_api_contract_passes_state_mapping_through():
     api_source = (_ROOT / "lib" / "v15_api_server.py").read_text(encoding="utf-8")
     assert 'entry_blocks = v15_state.get("entry_blocks", {}) or {}' in api_source

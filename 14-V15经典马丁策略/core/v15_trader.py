@@ -1148,11 +1148,15 @@ def notify_risk_entry_blocked(
     decision: Dict[str, Any] | None,
     risk_params: Dict[str, Any] | None = None,
     asset_class: str | None = None,
+    *,
+    extra_details: Dict[str, Any] | None = None,
 ) -> bool:
     """Send at most one Feishu alert per coin+primary reason+UTC day.
 
-    Only real enforce blocks notify. Shadow ``would_block`` stays in logs and
-    decision fields to avoid alert noise before enforcement.
+    Only real enforced entry blocks notify. Shadow ``would_block`` stays in
+    logs and decision fields to avoid alert noise before enforcement. The
+    helper also serves class-budget/funding gates by passing a synthetic
+    ``allowed=False, mode=enforce`` decision.
     """
 
     decision = decision if isinstance(decision, dict) else {}
@@ -1169,9 +1173,10 @@ def notify_risk_entry_blocked(
     reasons = list(decision.get("reason_codes") or [])
     quality_codes = list(decision.get("data_quality_reason_codes") or [])
     message = (
-        f"V15 初始开仓被风控阻断: {coin} "
+        f"V15 初始开仓被阻断: {coin} "
         f"[{asset_class or decision.get('asset_class') or 'unknown'}] "
-        f"reasons={','.join(reasons) or 'RISK_GATE_BLOCKED'}"
+        f"source={decision.get('gate_source') or 'unknown'} "
+        f"reasons={','.join(reasons) or 'ENTRY_BLOCKED'}"
     )
     details = {
         "coin": coin,
@@ -1194,6 +1199,10 @@ def notify_risk_entry_blocked(
         "risk_ratio": decision.get("risk_ratio"),
         "ts": int(time.time()),
     }
+    if isinstance(extra_details, dict):
+        for key, value in extra_details.items():
+            if key not in details:
+                details[key] = value
     try:
         delivered = bool(_feishu_alert_v15("risk", "warning", message, details))
     except Exception as exc:  # 告警失败不得影响交易阻断主路径；不写去重指纹，允许下轮重试
@@ -3131,7 +3140,23 @@ def execute_open_position(client, coin, decision, state):
             )
 
             if RISK_GATE_ENABLED and not risk_result.passed:
+                _gate_code = str(
+                    getattr(risk_result.reason_code, "value", risk_result.reason_code)
+                    or "LEGACY_RISK_GATE_BLOCKED"
+                )
                 _log(f"[风控-门禁][{coin}] 阻断开仓: {risk_result.message}")
+                notify_risk_entry_blocked(
+                    coin,
+                    {
+                        "allowed": False,
+                        "mode": "enforce",
+                        "gate_source": "legacy_risk_gate",
+                        "reason_codes": [_gate_code],
+                    },
+                    None,
+                    None,
+                    extra_details={"risk_message": str(risk_result.message or "")[:500]},
+                )
                 return False
 
             if risk_result.position_modifier != 1.0:
@@ -3303,6 +3328,25 @@ def execute_open_position(client, coin, decision, state):
                 "ts": int(time.time()),
             }
             _log(f"[{coin}] 资金分配不允许({_block_source}): " f"{alloc.get('reason', '资金不足')}")
+            notify_risk_entry_blocked(
+                coin,
+                {
+                    "allowed": False,
+                    "mode": "enforce",
+                    "gate_source": _block_source,
+                    "reason_codes": _entry_codes,
+                    "asset_class": alloc.get("asset_class") or _asset_class,
+                },
+                _risk_params,
+                alloc.get("asset_class") or _asset_class,
+                extra_details={
+                    "allocation_reason": alloc.get("reason", "资金不足"),
+                    "budget_tier": alloc.get("budget_tier") or _risk_ctx.get("budget_tier"),
+                    "class_slot_quota": alloc.get("class_slot_quota"),
+                    "class_positions": alloc.get("class_positions"),
+                    "class_budget_remaining_usd": alloc.get("class_budget_remaining_usd"),
+                },
+            )
             return False
 
         # T9: 上限钳制 / 总名义降级可见
@@ -3498,8 +3542,29 @@ def execute_open_position(client, coin, decision, state):
         if not funding_ok:
             state.setdefault("entry_blocks", {})[coin] = {
                 "reason": funding_reason,
+                "reason_codes": ["FUNDING_PRECHECK_FAILED"],
+                "source": "funding_precheck",
+                "mode": "enforce",
+                "asset_class": _asset_class,
                 "ts": int(time.time()),
             }
+            _log(f"[{coin}] 资金预检阻断开仓: {funding_reason}")
+            notify_risk_entry_blocked(
+                coin,
+                {
+                    "allowed": False,
+                    "mode": "enforce",
+                    "gate_source": "funding_precheck",
+                    "reason_codes": ["FUNDING_PRECHECK_FAILED"],
+                    "asset_class": _asset_class,
+                },
+                _risk_params,
+                _asset_class,
+                extra_details={
+                    "funding_reason": str(funding_reason or "")[:500],
+                    "planned_total_margin_usd": planned_total_margin,
+                },
+            )
             return False
 
         order_margin = base_margin * sizing_mult * timing_mult
