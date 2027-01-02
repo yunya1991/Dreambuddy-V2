@@ -43,7 +43,9 @@ EnvironmentFile=-${ENV_FILE}
 ExecStart=${PYTHON_BIN} ${V15_DIR}/run.py capital_engine weekly
 StandardOutput=append:${LOG_FILE}
 StandardError=append:${LOG_FILE}
-TimeoutStartSec=2h
+# 2027-01-02 云端实测：21 币完整三轮 BO + 分格矩阵会超过 2h（旧值会在报告落盘前被杀）。
+# 周度任务允许长耗时，外层兜底放到 8h；文件锁负责防止并发重入。
+TimeoutStartSec=8h
 EOF
 
 cat > "${TIMER_PATH}" <<EOF
