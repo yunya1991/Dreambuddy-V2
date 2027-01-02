@@ -6806,6 +6806,15 @@ def _build_capital_rebuild_cmd(coins=None, mode: str = "weekly"):
     return cmd
 
 
+def _weekly_optimizer_timeout_sec() -> int:
+    """周度寻优子进程超时；云端 21 币完整 BO+矩阵可能运行数小时。"""
+
+    try:
+        return max(1800, int(get_config_int("V15_WEEKLY_OPTIMIZER_TIMEOUT_SEC", 28800)))
+    except (TypeError, ValueError):
+        return 28800
+
+
 def _notify_capital_rebuild_failure(reason: str, detail: str = ""):
     """月度报告子进程失败时通过监控接收器补一条通知（fail-open）。"""
     try:
@@ -6839,12 +6848,13 @@ def trigger_capital_rebuild(state, reason=""):
             _capital_rebuild_running = True
             _log(f"[策略寻优] 触发周度寻优（门禁通过才发布），原因: {reason}")
             cmd = _build_capital_rebuild_cmd(COINS)
+            timeout_sec = _weekly_optimizer_timeout_sec()
             result = subprocess.run(
                 cmd,
                 capture_output=True,
                 text=True,
                 cwd=str(BASE_DIR),
-                timeout=7200,
+                timeout=timeout_sec,
             )
             if result.returncode == 0:
                 _log("[策略寻优] 周度报告/门禁裁决已生成（通过后版本化发布）")
@@ -6855,8 +6865,9 @@ def trigger_capital_rebuild(state, reason=""):
                 _log(f"[资金管理] 优化失败: {detail}")
                 _notify_capital_rebuild_failure("子进程返回非零", detail)
         except subprocess.TimeoutExpired:
-            _log("[资金管理] 优化超时（>2小时）")
-            _notify_capital_rebuild_failure("超时（>2小时）")
+            hours = _weekly_optimizer_timeout_sec() / 3600
+            _log(f"[资金管理] 优化超时（>{hours:.1f}小时）")
+            _notify_capital_rebuild_failure(f"超时（>{hours:.1f}小时）")
         except Exception as e:
             _log(f"[资金管理] 优化异常: {e}")
             _notify_capital_rebuild_failure("运行异常", str(e))

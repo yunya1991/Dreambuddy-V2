@@ -341,3 +341,37 @@ def test_trader_weekly_command_and_schedule(tmp_path):
         now=monday,
         report_path=missing_report,
     )
+
+
+def test_trigger_capital_rebuild_allows_long_weekly_timeout(monkeypatch):
+    import v15_trader as trader
+
+    captured = {}
+
+    class FakeResult:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    class ImmediateThread:
+        def __init__(self, target=None, **_kwargs):
+            self._target = target
+
+        def start(self):
+            self._target()
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["timeout"] = kwargs.get("timeout")
+        return FakeResult()
+
+    monkeypatch.setattr(trader.threading, "Thread", ImmediateThread)
+    monkeypatch.setattr(trader.subprocess, "run", fake_run)
+    monkeypatch.setattr(trader, "save_state", lambda _state: None)
+    monkeypatch.setattr(trader, "_capital_rebuild_running", False)
+
+    trader.trigger_capital_rebuild({}, reason="test")
+
+    assert captured["timeout"] >= 28800
+    assert "weekly" in captured["cmd"]
+    assert trader._capital_rebuild_running is False
