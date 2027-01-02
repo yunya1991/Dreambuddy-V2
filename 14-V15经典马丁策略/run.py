@@ -108,6 +108,35 @@ def cmd_poll_once(args):
     run_poll_cycle()
 
 
+def cmd_risk_doctor(args):
+    """运行只读全币风险体检并写入 data/risk_doctor/latest.json。"""
+    from risk_doctor import run_risk_doctor
+
+    coins = args.coins.split(",") if args.coins else None
+    result = run_risk_doctor(
+        coins=coins,
+        output_dir=args.output or "data/risk_doctor",
+        cycle_file=args.cycle_file,
+        include_macro=not args.no_macro,
+        include_release=not args.no_release,
+    )
+    summary = result["snapshot"].get("summary") or {}
+    print("=" * 70)
+    print("V15 risk-doctor 完成（只读）")
+    print(f"  输出: {result['output_path']}")
+    print(
+        "  币数: {total} | 评估成功: {evaluated} | 错误: {errors} | "
+        "实际拦截: {blocked} | shadow将拦截: {would_block}".format(**summary)
+    )
+    if summary.get("risk_bands"):
+        print(f"  风险带: {json.dumps(summary['risk_bands'], ensure_ascii=False)}")
+    if summary.get("cycle_statuses"):
+        print(f"  6T状态: {json.dumps(summary['cycle_statuses'], ensure_ascii=False)}")
+    if summary.get("macro_error"):
+        print(f"  宏观评估错误: {summary['macro_error']}")
+    print("=" * 70)
+
+
 def cmd_capital(args):
     """查看资金管理状态"""
     from capital_manager import (
@@ -164,24 +193,51 @@ def cmd_capital_engine(args):
     """资金管理引擎（月度优化/状态/趋势/检查/API）"""
     import json
 
-    from capital_manager_engine import CapitalManagerEngine
+    from capital_manager_engine import (
+        CapitalManagerEngine,
+        resolve_publish_authorization,
+        weekly_optimizer_lock,
+    )
 
     engine = CapitalManagerEngine()
 
     if args.action in {"weekly", "optimize-weekly"}:
-        coins = args.coins.split(",") if args.coins else None
-        print("=" * 70)
-        print("V15 经典马丁策略 — 策略参数寻优器 · 周度门禁")
-        print("=" * 70)
-        result = engine.run_weekly(
-            coins,
-            cell_runner=engine.run_segmented_matrix,
+        publish_allowed, auth_reason = resolve_publish_authorization(
+            cli_publish=bool(getattr(args, "publish", False))
         )
+        if getattr(args, "publish", False) and not publish_allowed:
+            print(
+                "拒绝发布：需要同时提供 --publish 与 "
+                "V15_OPTIMIZER_PUBLISH_AUTHORIZED=true；"
+                f"当前原因 {auth_reason}"
+            )
+            sys.exit(2)
+
+        with weekly_optimizer_lock() as lock_acquired:
+            if not lock_acquired:
+                print("WEEKLY_OPTIMIZER_ALREADY_RUNNING: 跳过本次并发触发。")
+                return
+
+            coins = args.coins.split(",") if args.coins else None
+            print("=" * 70)
+            print("V15 经典马丁策略 — 策略参数寻优器 · 周度门禁")
+            print(
+                "发布模式: authorized-publish"
+                if publish_allowed
+                else "report-only（门禁通过也不写 active 参数）"
+            )
+            print("=" * 70)
+            result = engine.run_weekly(
+                coins,
+                cell_runner=engine.run_segmented_matrix,
+                publish_enabled=publish_allowed,
+            )
         gate = result.get("gate_decision") or {}
         if gate.get("approved") and result.get("published"):
             print("\n周度寻优完成：门禁通过，参数已版本化发布！")
         elif gate.get("approved"):
-            print("\n周度寻优完成：门禁通过，等待版本化发布流程。")
+            reason = result.get("publish_skipped_reason") or "PUBLISH_DISABLED"
+            print(f"\n周度寻优完成：门禁通过，但未发布（{reason}）；报告待人工授权。")
         else:
             reasons = ",".join(gate.get("reason_codes") or []) or "未知原因"
             print(f"\n周度寻优报告已生成：门禁未通过，保留 champion（{reasons}）。")
@@ -368,6 +424,16 @@ def main():
     # poll_once
     subparsers.add_parser("poll_once", help="单次执行轮询（用于定时调度）")
 
+    # risk-doctor
+    p_doctor = subparsers.add_parser("risk-doctor", help="只读评估全部启用币的风险层并写入快照")
+    p_doctor.add_argument("--coins", type=str, default=None, help="逗号分隔币种；默认启用币+持仓")
+    p_doctor.add_argument("--cycle-file", type=str, default=None, help="cycle_assessment.json 路径")
+    p_doctor.add_argument(
+        "--output", type=str, default=None, help="快照目录（默认 data/risk_doctor）"
+    )
+    p_doctor.add_argument("--no-macro", action="store_true", help="跳过宏观龙头评估")
+    p_doctor.add_argument("--no-release", action="store_true", help="跳过 release 执行层评估")
+
     # poll_light
     subparsers.add_parser(
         "poll_light", help="轻量轮询：同步持仓状态+盈亏（不做交易决策，用于5分钟监控）"
@@ -400,6 +466,11 @@ def main():
         action="store_true",
         help="将优化参数写回 config/.env.v15；默认只生成报告和飞书通知",
     )
+    p_ce.add_argument(
+        "--publish",
+        action="store_true",
+        help="允许治理门禁通过后版本化发布 risk_* 参数；还需 V15_OPTIMIZER_PUBLISH_AUTHORIZED=true",
+    )
     p_ce.add_argument("--port", type=int, default=8770, help="API端口（api模式）")
 
     # test
@@ -422,6 +493,8 @@ def main():
         cmd_trader(args)
     elif args.command == "poll_once":
         cmd_poll_once(args)
+    elif args.command == "risk-doctor":
+        cmd_risk_doctor(args)
     elif args.command == "poll_light":
         cmd_poll_light(args)
     elif args.command == "orchestrator":

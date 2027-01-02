@@ -1,0 +1,50 @@
+name: cycle-assessment-provider
+display_name: 周期结论发布器（6T cycle assessment provider）
+version: 0.1.0
+family: market-data
+lifecycle: beta
+summary: 校验已评审的 6T 周期结论源（schema/时间/高低点/TTL/布尔门禁），原子发布 cycle_assessment.v1；缺源、过期或非法时发布显式 unavailable envelope，不伪造牛熊结论。
+skill_dir: skill
+entrypoints:
+  - scripts/cycle_assessment_publisher.py
+kernel_deps: []
+output_contract: cycle_assessment.v1
+products: []
+docs:
+  - contracts/cycle_assessment.v1.json
+  - contracts/cycle_assessment_source.v1.json
+  - examples/cycle_assessment_source.example.json
+  - examples/cycle_assessment_source.block.example.json
+tests:
+  dir: tests
+  entry: python3 -m pytest tests -q
+actions:
+  - name: publish
+    description: "校验周期结论源并原子发布 cycle_assessment.v1；源缺失/过期/非法时改写为 unavailable envelope。"
+    when_to_use: "systemd timer 每日运行，或评审源更新后手动发布"
+    not_for: "不生成牛熊/顶底判断，不接行情，不修改 V15 策略代码或参数"
+    script: scripts/cycle_assessment_publisher.py
+    args: []
+    safety: write
+    output: json
+    mcp: {expose: false}
+    params:
+      - {name: source, flag: "--source", type: string, description: "评审源 JSON 路径；默认读 CYCLE_SOURCE_FILE，否则当前用户家目录默认路径"}
+      - {name: output, flag: "--output", type: string, description: "产物路径；默认读 CYCLE_OUTPUT_FILE，否则当前用户家目录下 V15 data 路径"}
+      - {name: asset_classes, flag: "--asset-classes", type: string, default: crypto, description: "逗号分隔覆盖类别；源缺 asset_classes 及 unavailable envelope 使用，默认 crypto"}
+      - {name: ttl_hours_override, flag: "--ttl-hours-override", type: number, description: "覆盖源 TTL 小时数（正数）"}
+      - {name: check_only, flag: "--check-only", type: boolean, default: false, description: "只评估并输出 JSON，不创建目录或写文件"}
+  - name: check
+    description: "只校验并打印将要发布的 envelope，不写盘（等价 publish --check-only）。"
+    when_to_use: "评审源落地后、正式发布前做本地/CI 校验"
+    not_for: "不会更新线上 cycle_assessment.json"
+    script: scripts/cycle_assessment_publisher.py
+    args: ["--check-only"]
+    safety: read
+    output: json
+    mcp: {expose: false}
+    params:
+      - {name: source, flag: "--source", type: string, description: "评审源 JSON 路径；默认读 CYCLE_SOURCE_FILE"}
+      - {name: output, flag: "--output", type: string, description: "仅用于路径解析；check-only 不会写该文件"}
+      - {name: asset_classes, flag: "--asset-classes", type: string, default: crypto, description: "逗号分隔覆盖类别，默认 crypto"}
+      - {name: ttl_hours_override, flag: "--ttl-hours-override", type: number, description: "覆盖源 TTL 小时数（正数）"}

@@ -288,6 +288,10 @@ class V15APIHandler(BaseHTTPRequestHandler):
                 coin = params.get("coin", ["BTC"])[0].upper()
                 self._handle_decision(coin)
 
+            elif path == "/api/v15-ct/risk-context":
+                coin = params.get("coin", ["BTC"])[0].upper()
+                self._handle_risk_context(coin)
+
             elif path == "/api/v15-ct/status":
                 self._handle_status()
 
@@ -382,6 +386,7 @@ class V15APIHandler(BaseHTTPRequestHandler):
                         "method": "POST",
                         "supported_endpoints": [
                             "/api/v15-ct/decision",
+                            "/api/v15-ct/risk-context?coin=BTC",
                             "/api/v15-ct/status",
                             "/api/v15-ct/backtest",
                             "/api/v15-ct/decisions",
@@ -412,6 +417,9 @@ class V15APIHandler(BaseHTTPRequestHandler):
                 "confidence": result.get("confidence", 0),
                 "reasons": result.get("reasons", []),
                 "mode": "v15",
+                "decision_scope": "technical_signal_only",
+                "risk_layer_included": False,
+                "risk_layer_endpoint": (f"/api/v15-ct/risk-context?coin={coin}"),
                 "vol_mult": result.get("vol_mult", 1.0),
                 "position": result.get("position", "IN_ZONE"),
                 "rsi": result.get("rsi"),
@@ -427,7 +435,34 @@ class V15APIHandler(BaseHTTPRequestHandler):
             }
             self._send_json(response)
         except Exception as e:
-            self._send_json({"error": str(e), "action": "WAIT", "confidence": 0})
+            self._send_json(
+                {
+                    "error": str(e),
+                    "action": "WAIT",
+                    "confidence": 0,
+                    "decision_scope": "technical_signal_only",
+                    "risk_layer_included": False,
+                    "risk_layer_endpoint": f"/api/v15-ct/risk-context?coin={coin}",
+                }
+            )
+
+    def _handle_risk_context(self, coin):
+        from risk_doctor import get_risk_context
+
+        try:
+            context = get_risk_context(coin)
+            self._send_json({"schema": "v15_risk_context.v1", **context})
+        except ValueError as exc:
+            self._send_json({"error": str(exc), "coin": coin}, 400)
+        except Exception as exc:
+            self._send_json(
+                {
+                    "schema": "v15_risk_context.v1",
+                    "coin": coin,
+                    "error": str(exc),
+                },
+                500,
+            )
 
     def _handle_status(self):
         try:
@@ -789,7 +824,8 @@ def main():
 
     server = ThreadedHTTPServer(("0.0.0.0", args.port), V15APIHandler)
     print(f"V15经典马丁策略 API服务启动: http://localhost:{args.port} (多线程模式)")
-    print("  GET  /api/v15-ct/decision?coin=BTC - 单币种决策信号")
+    print("  GET  /api/v15-ct/decision?coin=BTC - 技术信号试算（不含风险执行层）")
+    print("  GET  /api/v15-ct/risk-context?coin=BTC - 风险层只读上下文")
     print("  GET  /api/v15-ct/status - 策略状态")
     print("  GET  /api/v15-ct/backtest?coin=BTC - 回测结果")
     print("  GET  /api/v15-ct/decisions - 多币种决策")

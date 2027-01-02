@@ -1,0 +1,20 @@
+{
+  "schema": "cycle_assessment.v1",
+  "source": "6t_cycle_component",
+  "gate_status": "unavailable",
+  "martin_open_allowed": null,
+  "reason_codes": ["CYCLE_SOURCE_MISSING", "CYCLE_SOURCE_FILE_NOT_FOUND"],
+  "gate_reason": null,
+  "generated_at_ms": 1798843200000,
+  "assessment_as_of_ms": null,
+  "valid_until_ms": 1798846800000,
+  "ttl_hours": 1,
+  "covered_asset_classes": ["crypto"],
+  "directions": [],
+  "cycle_high": null,
+  "cycle_low": null,
+  "cycle_high_ts": null,
+  "cycle_low_ts": null,
+  "phase": null,
+  "evidence": []
+}

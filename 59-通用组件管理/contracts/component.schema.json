@@ -204,8 +204,8 @@
     },
     "output_contract": {
       "type": "string",
-      "pattern": "^(data|handoff|cogsteward|reservation)\\.v1$",
-      "description": "output.schema.json 中的 profile 名；不得私自定义新 profile"
+      "pattern": "^(data|handoff|cogsteward|reservation|cycle_assessment)\\.v1$",
+      "description": "output.schema.json 中的 profile 名；新增 profile 必须同步注册契约"
     },
     "products": {
       "type": "array",

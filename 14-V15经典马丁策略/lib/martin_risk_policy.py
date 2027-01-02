@@ -104,6 +104,33 @@ def resolve_cycle_gate(
             "gate_reason": None,
         }
 
+    gate_status = str(cycle.get("gate_status") or "").strip().lower()
+    gate_value = cycle.get("martin_open_allowed")
+    if gate_status == "unavailable" or gate_value is None:
+        producer_codes = cycle.get("reason_codes") or cycle.get("reasons") or []
+        if isinstance(producer_codes, str):
+            producer_codes = [producer_codes]
+        elif not isinstance(producer_codes, (list, tuple, set, frozenset)):
+            producer_codes = []
+        reason_codes = list(
+            dict.fromkeys(
+                [str(code) for code in producer_codes if str(code).strip()]
+                + ["CYCLE_PROVIDER_UNAVAILABLE_FALLBACK"]
+            )
+        )
+        generated_ms = _as_ms(cycle.get("generated_at_ms") or cycle.get("as_of_ms"))
+        valid_until_ms = _as_ms(cycle.get("valid_until_ms"))
+        return {
+            "status": "unavailable",
+            "source": "internal_evaluator",
+            "allowed": None,
+            "reason_codes": reason_codes,
+            "gate_reason": cycle.get("gate_reason"),
+            "provider_source": cycle.get("source"),
+            "generated_at_ms": generated_ms,
+            "valid_until_ms": valid_until_ms,
+        }
+
     covered = cycle.get("covered_asset_classes") or cycle.get("asset_classes")
     covered_set = {
         str(x).strip().lower()

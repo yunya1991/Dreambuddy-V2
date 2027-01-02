@@ -1,0 +1,21 @@
+{
+  "schema": "cycle_assessment_source.v1",
+  "source": "example_review_not_a_real_cycle_call",
+  "generated_at_ms": 1798843200000,
+  "asset_classes": ["crypto"],
+  "martin_open_allowed": false,
+  "gate_reason": "CYCLE_EXAMPLE_BLOCK",
+  "directions": ["LONG"],
+  "cycle_high": 100000,
+  "cycle_high_ts": 1797986400000,
+  "cycle_low": 60000,
+  "cycle_low_ts": 1795394400000,
+  "phase": "example_distribution",
+  "evidence": [
+    {
+      "type": "example",
+      "detail": "EXAMPLE ONLY：block 门禁字段格式样例，不是真实周期结论，禁止直接作为生产 gate 源。"
+    }
+  ],
+  "ttl_hours": 72
+}

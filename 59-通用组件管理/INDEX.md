@@ -75,6 +75,7 @@
 |---|---|---|---|---|---|
 | 书籍蒸馏管线 `book-distiller` | components/book-distiller/ | v0.1.0 | active | — | 1 个 |
 | 认知管家 CogSteward `cogsteward` | components/cogsteward/ | v0.7.1 | active | — | 3 个 |
+| 周期结论发布器（6T cycle assessment provider） `cycle-assessment-provider` | components/cycle-assessment-provider/ | v0.1.0 | beta | — | 1 个 |
 | 19-DAL 数据访问（内部） `dal-data` | components/dal-data/ | v0.1.0 | active | — | 1 个 |
 | 事件上下文（官方源·五层装配） `event-context` | components/event-context/ | v1.0.2 | active | — | 3 个 |
 | 数据服务（宏观·披露·链上·上下文） `market-data` | components/market-data/ | v1.0.3 | active | — | 6 个 |

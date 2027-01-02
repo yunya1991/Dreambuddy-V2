@@ -1,0 +1,25 @@
+{
+  "schema": "cycle_assessment.v1",
+  "source": "golden_review_fixture",
+  "gate_status": "allowed",
+  "martin_open_allowed": true,
+  "reason_codes": ["CYCLE_GATE_ALLOWED", "GOLDEN_FIXTURE"],
+  "gate_reason": "GOLDEN_FIXTURE",
+  "generated_at_ms": 1798843200000,
+  "assessment_as_of_ms": 1798843200000,
+  "valid_until_ms": 1799102400000,
+  "ttl_hours": 72,
+  "covered_asset_classes": ["crypto"],
+  "directions": ["LONG"],
+  "cycle_high": 100000,
+  "cycle_low": 60000,
+  "cycle_high_ts": 1797986400000,
+  "cycle_low_ts": 1795394400000,
+  "phase": "golden_phase",
+  "evidence": [
+    {
+      "type": "golden",
+      "detail": "静态 golden 样本，不是真实周期结论"
+    }
+  ]
+}

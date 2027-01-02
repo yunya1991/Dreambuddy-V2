@@ -27,9 +27,12 @@ API接口（默认端口8770）：
 """
 
 import argparse
+import fcntl
 import json
+import os
 import sys
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -72,7 +75,45 @@ ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
 
 STATE_FILE = ARTIFACTS_DIR / "engine_state.json"
 OPTIMIZATION_HISTORY = ARTIFACTS_DIR / "optimization_history.json"
+WEEKLY_LOCK_FILE = ARTIFACTS_DIR / ".weekly_optimizer.lock"
+LATEST_WEEKLY_REPORT = ARTIFACTS_DIR / "latest_weekly_optimizer_report.json"
 CONFIG_FILE = STRATEGY_DIR / "config" / ".env.v15"
+
+
+def resolve_publish_authorization(
+    *, cli_publish: bool, env: dict | None = None
+) -> tuple[bool, str]:
+    """双授权：CLI 显式 ``--publish`` + 环境变量显式授权。"""
+
+    environment = os.environ if env is None else env
+    if not cli_publish:
+        return False, "PUBLISH_FLAG_MISSING"
+    if str(environment.get("V15_OPTIMIZER_PUBLISH_AUTHORIZED", "")).strip().lower() != "true":
+        return False, "PUBLISH_AUTHORIZATION_ENV_MISSING"
+    return True, "AUTHORIZED"
+
+
+@contextmanager
+def weekly_optimizer_lock(lock_path: Path | str = WEEKLY_LOCK_FILE):
+    """非阻塞文件锁；timer 与 trader 子进程并发时只允许一个寻优任务。"""
+
+    path = Path(lock_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = path.open("a+")
+    try:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
+        finally:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+    finally:
+        handle.close()
 
 
 class CapitalManagerEngine:
@@ -445,6 +486,7 @@ class CapitalManagerEngine:
         strategy_ids=gov.DEFAULT_STRATEGY_IDS,
         profiles=gov.DEFAULT_LAYER_PROFILES,
         now: datetime | None = None,
+        publish_enabled: bool = False,
     ) -> dict:
         """周度寻优入口。
 
@@ -512,7 +554,12 @@ class CapitalManagerEngine:
             "cell_run_error": cell_run_error,
             "optimization_result": optimization_result,
             "optimization_error": optimization_error,
-            "activation_policy": "gate_then_versioned_atomic_publish_with_rollback",
+            "publish_enabled": bool(publish_enabled),
+            "activation_policy": (
+                "gate_then_authorized_versioned_atomic_publish_with_rollback"
+                if publish_enabled
+                else "report_only_until_explicit_authorization"
+            ),
             "activation_mode": "restart_required_v1",
         }
         report_hash = gov._canonical_hash(report_core)
@@ -531,8 +578,13 @@ class CapitalManagerEngine:
         release_info = None
         published = False
         publish_error = None
+        publish_skipped_reason = None
 
-        if gate.get("approved"):
+        if not gate.get("approved"):
+            publish_skipped_reason = "GATE_NOT_APPROVED"
+        elif not publish_enabled:
+            publish_skipped_reason = "PUBLISH_DISABLED_REPORT_ONLY"
+        else:
             store = release_store or gov.ParameterReleaseStore()
             try:
                 release_info = store.publish(
@@ -547,6 +599,7 @@ class CapitalManagerEngine:
                 published = True
             except Exception as exc:  # 发布失败不能让周报落盘失败
                 publish_error = str(exc)
+                publish_skipped_reason = "PUBLISH_ERROR"
 
         report = {
             **report_core,
@@ -555,6 +608,8 @@ class CapitalManagerEngine:
             "champion_params": self._optimizer_champion_params(),
             "candidate_params": candidate_params,
             "published": published,
+            "publish_enabled": bool(publish_enabled),
+            "publish_skipped_reason": publish_skipped_reason,
             "publish_error": publish_error,
             "release": release_info,
         }

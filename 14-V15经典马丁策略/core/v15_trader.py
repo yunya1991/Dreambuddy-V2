@@ -5102,13 +5102,15 @@ def _load_cycle_assessment_payload() -> Dict[str, Any] | None:
     if not path.is_absolute():
         path = BASE_DIR / path
     try:
-        if not path.exists():
-            return None
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(payload, dict) and "martin_open_allowed" not in payload:
-            nested = payload.get("cycle_assessment")
-            if isinstance(nested, dict):
-                return nested
+        from cycle_assessment_client import load_cycle_assessment
+
+        loaded = load_cycle_assessment(path)
+        if loaded.get("read_error"):
+            _log(
+                "[风险执行层] 6T cycle_assessment 读取/解析失败，回退内置评估器: "
+                f"{loaded.get('read_error')}"
+            )
+        payload = loaded.get("payload")
         return payload if isinstance(payload, dict) else None
     except Exception as exc:
         _log(f"[风险执行层] 6T cycle_assessment 读取失败，回退内置评估器: {exc}")
@@ -5235,16 +5237,15 @@ def _evaluate_class_leader_risk(
 
     aggregated = aggregate_leader_risks(results)
     tier = aggregated.get("budget_tier")
-    if not tier:
-        return None
 
     # 保持旧调用方读取 risk_band 的兼容字段；多龙头时回填最保守档对应 band。
     tier_to_band = {"risk_on": "low", "neutral": "middle", "defensive": "high"}
     return {
-        "risk_band": tier_to_band.get(tier, "unknown"),
+        "risk_band": tier_to_band.get(tier, "unknown") if tier else None,
         "budget_tier": tier,
         "leader_status": aggregated.get("leader_status"),
         "leader_risk_bands": aggregated.get("leader_risk_bands"),
+        "leader_observations": aggregated.get("leader_observations") or {},
         "failed_leaders": aggregated.get("failed_leaders"),
         "valid_leaders": aggregated.get("valid_leaders"),
         "leader": spec,
@@ -5479,11 +5480,15 @@ def _refresh_class_policy_snapshot(state: Dict[str, Any], client) -> None:
         leader_status = "static_fallback"
         risk_band = None
         failed_leaders: list[str] = []
+        leader_observations: Dict[str, Any] = {}
         if isinstance(leader_risk, dict):
             observed_tier = leader_risk.get("budget_tier")
             risk_band = leader_risk.get("risk_band")
             leader_status = leader_risk.get("leader_status") or "ok"
             failed_leaders = list(leader_risk.get("failed_leaders") or [])
+            obs = leader_risk.get("leader_observations")
+            if isinstance(obs, dict):
+                leader_observations = obs
         elif mode != "off" and tier_mode in {"leader", "class_leader"}:
             leader_status = "unavailable"
 
@@ -5503,6 +5508,7 @@ def _refresh_class_policy_snapshot(state: Dict[str, Any], client) -> None:
             "risk_band": risk_band,
             "leader": leaders_map.get(klass),
             "leader_status": leader_status,
+            "leader_observations": leader_observations,
             "failed_leaders": failed_leaders,
             "positions": int(class_usage.get("positions", 0) or 0),
             "used_margin_usd": float(class_usage.get("used_margin", 0.0) or 0.0),
@@ -6860,19 +6866,55 @@ def trigger_capital_rebuild(state, reason=""):
     threading.Thread(target=_run, daemon=True).start()
 
 
-def check_weekly_rebuild(state, now=None):
-    """检查是否需要运行周度策略参数寻优（默认 UTC 每周一，同一 ISO 周不重复）。"""
+WEEKLY_OPTIMIZER_REPORT_FILE = (
+    Path(__file__).resolve().parents[1]
+    / "data"
+    / "capital_manager"
+    / "latest_weekly_optimizer_report.json"
+)
+
+
+def _weekly_report_iso_key(report_path) -> tuple[int, int] | None:
+    """读取周报 report_date 的 ISO 周年/周号；无法解析时返回 None。"""
+
+    try:
+        path = Path(report_path)
+        if not path.exists():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        raw = str(data.get("report_date") or "").strip()
+        if not raw:
+            return None
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        iso = dt.isocalendar()
+        return int(iso[0]), int(iso[1])
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return None
+
+
+def check_weekly_rebuild(state, now=None, report_path=WEEKLY_OPTIMIZER_REPORT_FILE):
+    """检查是否需要运行周度策略参数寻优（UTC 周一；同 ISO 周已有周报则不重复）。"""
 
     try:
         from strategy_optimizer_governance import should_trigger_weekly
 
         current_time = now or datetime.now(timezone.utc)
         weekday = get_config_int("V15_OPTIMIZER_WEEKDAY", 0)
-        return should_trigger_weekly(
+        should_run = should_trigger_weekly(
             current_time,
             state.get("last_capital_rebuild"),
             weekday=weekday,
         )
+        if not should_run:
+            return False
+
+        report_iso = _weekly_report_iso_key(report_path)
+        current_iso = current_time.isocalendar()
+        if report_iso == (int(current_iso[0]), int(current_iso[1])):
+            return False
+        return True
     except Exception as exc:
         # 调度器异常不应影响交易主循环；失败时不主动触发重任务。
         _log(f"[策略寻优] 周度调度判断异常，跳过本轮: {exc}")

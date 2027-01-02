@@ -147,6 +147,7 @@ def test_run_weekly_publishes_versioned_release_when_gate_passes(tmp_path, monke
         optimization_runner=lambda coins: {"best_params": {}, "best_score": 1.0},
         risk_types=("high",),
         release_store=store,
+        publish_enabled=True,
     )
 
     assert result["gate_decision"]["approved"] is True
@@ -156,6 +157,127 @@ def test_run_weekly_publishes_versioned_release_when_gate_passes(tmp_path, monke
     assert active["params"]["trailing_atr_mult"] == 1.1
     assert (tmp_path / "active_params.json").exists()
     assert (tmp_path / "artifacts" / "latest_weekly_optimizer_report.json").exists()
+
+
+def _approved_cells(gov, symbols=("BTC",), risk_types=("high",)):
+    cells = gov.build_optimization_cells(
+        list(symbols),
+        lambda _symbol: "crypto",
+        risk_types=risk_types,
+        strategy_ids=("martin_grid_v1",),
+        profiles=("normalized", "base22_equal", "base22_pyramid"),
+    )
+    return {
+        cell["cell_key"]: {
+            "completed_cycles": 30,
+            "regime_count": 2,
+            "improvement_pct": 3.0,
+            "walk_forward": {
+                "passed": True,
+                "folds": 4,
+                "purge_bars": 24,
+                "embargo_bars": 6,
+            },
+            "dsr": 0.97,
+            "pbo": 0.2,
+            "plateau": {"passed": True, "neighbor_positive_ratio": 0.8},
+            "stress": {"passed": True},
+            "profile_results": {
+                "normalized": {},
+                "base22_equal": {},
+                "base22_pyramid": {},
+            },
+        }
+        for cell in cells
+    }
+
+
+def test_run_weekly_defaults_to_report_only_even_when_gate_passes(tmp_path, monkeypatch):
+    import capital_manager_engine as cme
+    import strategy_optimizer_governance as gov
+
+    monkeypatch.setattr(cme, "ARTIFACTS_DIR", tmp_path / "artifacts")
+    engine = cme.CapitalManagerEngine()
+    manifest = gov.resolve_optimizer_universe(
+        requested_symbols=["BTC"],
+        allowlist=["BTC"],
+        tradable_symbols=["BTC"],
+        code_hashes={"x": "y"},
+    )
+    monkeypatch.setattr(engine, "build_optimizer_universe", lambda coins=None: manifest)
+    monkeypatch.setattr(engine, "_optimizer_champion_params", lambda: {})
+
+    class ForbiddenStore:
+        def publish(self, **_kwargs):
+            raise AssertionError("report-only 模式不得发布参数")
+
+    result = engine.run_weekly(
+        candidate_params={"trailing_atr_mult": 1.1},
+        cell_reports=_approved_cells(gov),
+        optimization_runner=lambda coins: {"best_params": {}, "best_score": 1.0},
+        risk_types=("high",),
+        release_store=ForbiddenStore(),
+    )
+
+    assert result["gate_decision"]["approved"] is True
+    assert result["publish_enabled"] is False
+    assert result["published"] is False
+    assert result["publish_skipped_reason"] == "PUBLISH_DISABLED_REPORT_ONLY"
+    assert result["activation_policy"] == "report_only_until_explicit_authorization"
+    assert not (tmp_path / "active_params.json").exists()
+
+
+def test_publish_authorization_requires_cli_flag_and_env():
+    import capital_manager_engine as cme
+
+    allowed, reason = cme.resolve_publish_authorization(
+        cli_publish=True,
+        env={"V15_OPTIMIZER_PUBLISH_AUTHORIZED": "true"},
+    )
+    assert allowed is True
+    assert reason == "AUTHORIZED"
+
+    allowed, reason = cme.resolve_publish_authorization(cli_publish=True, env={})
+    assert allowed is False
+    assert reason == "PUBLISH_AUTHORIZATION_ENV_MISSING"
+
+    allowed, reason = cme.resolve_publish_authorization(
+        cli_publish=False,
+        env={"V15_OPTIMIZER_PUBLISH_AUTHORIZED": "true"},
+    )
+    assert allowed is False
+    assert reason == "PUBLISH_FLAG_MISSING"
+
+
+def test_weekly_optimizer_lock_is_mutually_exclusive(tmp_path):
+    import capital_manager_engine as cme
+
+    lock_path = tmp_path / "weekly.lock"
+    with cme.weekly_optimizer_lock(lock_path) as first:
+        assert first is True
+        with cme.weekly_optimizer_lock(lock_path) as second:
+            assert second is False
+
+
+def test_check_weekly_rebuild_skips_when_current_iso_week_report_exists(tmp_path):
+    import v15_trader as trader
+
+    report = tmp_path / "latest_weekly_optimizer_report.json"
+    report.write_text(
+        '{"report_date":"2027-01-04T00:10:00+00:00"}',
+        encoding="utf-8",
+    )
+    monday = datetime(2027, 1, 4, 1, 0, tzinfo=timezone.utc)
+    state = {"last_capital_rebuild": "2026-12-28T00:10:00+00:00"}
+
+    assert not trader.check_weekly_rebuild(state, now=monday, report_path=report)
+
+    old_report = tmp_path / "old.json"
+    old_report.write_text(
+        '{"report_date":"2026-12-28T00:10:00+00:00"}',
+        encoding="utf-8",
+    )
+    assert trader.check_weekly_rebuild(state, now=monday, report_path=old_report)
 
 
 def test_run_weekly_invokes_cell_runner_when_reports_absent(monkeypatch):
@@ -199,14 +321,23 @@ def test_legacy_ungated_optimizer_publish_is_blocked_by_default(monkeypatch):
     assert "weekly" in result["recommended_command"]
 
 
-def test_trader_weekly_command_and_schedule():
+def test_trader_weekly_command_and_schedule(tmp_path):
     import v15_trader as trader
 
     cmd = trader._build_capital_rebuild_cmd(["BTC", "NVDA"], mode="weekly")
     assert "weekly" in cmd
     assert "monthly" not in cmd
 
+    missing_report = tmp_path / "no-weekly-report.json"
     monday = datetime(2027, 1, 4, 0, 30, tzinfo=timezone.utc)
     previous = datetime(2026, 12, 28, 0, 30, tzinfo=timezone.utc)
-    assert trader.check_weekly_rebuild({"last_capital_rebuild": previous.isoformat()}, now=monday)
-    assert not trader.check_weekly_rebuild({"last_capital_rebuild": monday.isoformat()}, now=monday)
+    assert trader.check_weekly_rebuild(
+        {"last_capital_rebuild": previous.isoformat()},
+        now=monday,
+        report_path=missing_report,
+    )
+    assert not trader.check_weekly_rebuild(
+        {"last_capital_rebuild": monday.isoformat()},
+        now=monday,
+        report_path=missing_report,
+    )

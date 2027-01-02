@@ -1,0 +1,113 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "cycle_assessment.v1.json",
+  "title": "CycleAssessment v1 (published envelope)",
+  "description": "cycle-assessment-provider 发布给 V15 policy / risk-doctor / API 的冻结契约。合法评审源 gate_status 为 allowed/blocked；源缺失、过期或非法时发布 unavailable envelope：martin_open_allowed=null、assessment_as_of_ms=null、generated_at_ms 为发布器运行时间、valid_until_ms 为当前+1 小时，reason_codes 首项必须是 CYCLE_SOURCE_MISSING/CYCLE_SOURCE_EXPIRED/CYCLE_SOURCE_INVALID 之一并附带细节码。消费端必须先识别 gate_status=unavailable 或 martin_open_allowed=null 并透传 reason_codes，然后再做类别、方向与 TTL 校验（见 SPEC §7.3）。",
+  "type": "object",
+  "required": [
+    "schema",
+    "source",
+    "gate_status",
+    "martin_open_allowed",
+    "reason_codes",
+    "gate_reason",
+    "generated_at_ms",
+    "assessment_as_of_ms",
+    "valid_until_ms",
+    "ttl_hours",
+    "covered_asset_classes",
+    "directions",
+    "cycle_high",
+    "cycle_low",
+    "cycle_high_ts",
+    "cycle_low_ts",
+    "phase",
+    "evidence"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "cycle_assessment.v1"
+    },
+    "source": {
+      "type": "string",
+      "minLength": 1,
+      "description": "合法源保留源标识；unavailable envelope 固定为 6t_cycle_component。"
+    },
+    "gate_status": {
+      "type": "string",
+      "enum": ["allowed", "blocked", "unavailable"]
+    },
+    "martin_open_allowed": {
+      "type": ["boolean", "null"],
+      "description": "显式总开关；unavailable 时必须为 null，消费端不得把 null 当类型非法处理。"
+    },
+    "reason_codes": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "生产者原因码（含细节码），消费端必须透传到 policy/doctor/API。"
+    },
+    "gate_reason": {
+      "type": ["string", "null"],
+      "description": "评审源给出的单一原因码；unavailable 时为 null，细节在 reason_codes。"
+    },
+    "generated_at_ms": {
+      "type": "integer",
+      "minimum": 946684800000,
+      "description": "合法源为评估结论生成时间（源 generated_at_ms/generated_at）；unavailable envelope 为发布器运行时间（当前有效毫秒时间戳，禁止用 0 伪造 1970）。"
+    },
+    "assessment_as_of_ms": {
+      "type": ["integer", "null"],
+      "minimum": 946684800000,
+      "description": "有效评估结论时间；unavailable 时为 null。"
+    },
+    "valid_until_ms": {
+      "type": "integer",
+      "minimum": 946684800000,
+      "description": "新鲜度窗口截止时间（epoch 毫秒）。合法源=评估时间+ttl_hours；unavailable=发布时间+1 小时。"
+    },
+    "ttl_hours": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "合法源使用源 ttl_hours（缺省 72，可被 CLI 覆盖）；unavailable envelope 固定 1。"
+    },
+    "covered_asset_classes": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "覆盖资产类别；源 asset_classes 优先，缺省使用发布器 --asset-classes（默认 crypto）。unavailable envelope 至少包含 CLI 声明类别（默认 crypto）。"
+    },
+    "directions": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "适用方向；gate-only 缺省为空数组（不限制方向由消费端解释）。"
+    },
+    "cycle_high": {
+      "type": ["number", "null"],
+      "description": "周期高点价格；unavailable 或 gate-only 无点位时为 null。"
+    },
+    "cycle_low": {
+      "type": ["number", "null"],
+      "description": "周期低点价格；unavailable 或 gate-only 无点位时为 null。"
+    },
+    "cycle_high_ts": {
+      "type": ["integer", "null"],
+      "description": "周期高点时间（epoch 毫秒）。"
+    },
+    "cycle_low_ts": {
+      "type": ["integer", "null"],
+      "description": "周期低点时间（epoch 毫秒）。"
+    },
+    "phase": {
+      "type": ["string", "null"],
+      "description": "周期阶段标签。"
+    },
+    "evidence": {
+      "type": "array",
+      "items": {},
+      "description": "评审证据条目；unavailable 时为空数组。"
+    }
+  },
+  "additionalProperties": false
+}

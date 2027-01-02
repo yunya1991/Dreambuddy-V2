@@ -930,14 +930,50 @@ _TIER_RANK = {"risk_on": 0, "neutral": 1, "defensive": 2}
 _RANK_TIER = {value: key for key, value in _TIER_RANK.items()}
 
 
+_LEADER_OBSERVATION_KEYS = (
+    "risk_band",
+    "reason_codes",
+    "as_of_ms",
+    "valid_until_ms",
+    "anchor_status",
+    "anchor_candle_source",
+    "range_position_120d",
+    "range_high_120d_ts",
+    "range_low_120d_ts",
+    "anchor_high_ts",
+    "anchor_low_ts",
+)
+
+
+def _leader_observation(result: Mapping[str, Any], *, budget_tier: str) -> dict[str, Any]:
+    """Extract a compact, replayable leader observation for snapshots/API."""
+
+    data_source = result.get("range_source") or result.get("anchor_candle_source")
+    obs: dict[str, Any] = {
+        "observed_budget_tier": budget_tier,
+        "budget_tier": budget_tier,
+        "data_source": str(data_source) if data_source else "unavailable",
+    }
+    for key in _LEADER_OBSERVATION_KEYS:
+        if key == "risk_band":
+            obs[key] = str(result.get(key) or result.get("band") or "").strip().lower() or None
+        elif key == "reason_codes":
+            codes = result.get(key) or []
+            obs[key] = [str(code) for code in codes] if isinstance(codes, (list, tuple)) else []
+        else:
+            obs[key] = result.get(key)
+    return obs
+
+
 def aggregate_leader_risks(
     leader_results: Mapping[str, Mapping[str, Any] | None],
 ) -> dict[str, Any]:
-    """合并同一类别多个龙头的风险档；取最保守预算档。"""
+    """合并同一类别多个龙头的风险档；取最保守预算档，并保留观测证据。"""
 
     valid: dict[str, dict[str, Any]] = {}
     failed: list[str] = []
     risk_bands: dict[str, str | None] = {}
+    observations: dict[str, dict[str, Any] | None] = {}
 
     for leader, result in (leader_results or {}).items():
         name = str(leader or "").strip()
@@ -946,6 +982,19 @@ def aggregate_leader_risks(
         if not isinstance(result, Mapping) or result.get("available") is False:
             failed.append(name)
             risk_bands[name] = None
+            if isinstance(result, Mapping):
+                observations[name] = {
+                    "available": False,
+                    "observed_budget_tier": None,
+                    "budget_tier": None,
+                    "reason_codes": list(result.get("reason_codes") or []),
+                    "as_of_ms": result.get("as_of_ms"),
+                    "data_source": result.get("range_source")
+                    or result.get("anchor_candle_source")
+                    or "unavailable",
+                }
+            else:
+                observations[name] = None
             continue
 
         raw_band = result.get("risk_band") or result.get("band")
@@ -957,6 +1006,12 @@ def aggregate_leader_risks(
         else:
             failed.append(name)
             risk_bands[name] = None
+            observations[name] = _leader_observation(
+                result, budget_tier=DEFAULT_BUDGET_TIER_FALLBACK
+            )
+            observations[name]["available"] = False
+            observations[name]["budget_tier"] = None
+            observations[name]["observed_budget_tier"] = None
             continue
 
         valid[name] = {
@@ -964,12 +1019,14 @@ def aggregate_leader_risks(
             "budget_tier": normalized_tier,
         }
         risk_bands[name] = valid[name]["risk_band"]
+        observations[name] = _leader_observation(result, budget_tier=normalized_tier)
 
     if not valid:
         return {
             "budget_tier": None,
             "leader_status": "unavailable",
             "leader_risk_bands": risk_bands,
+            "leader_observations": observations,
             "failed_leaders": failed,
             "valid_leaders": [],
         }
@@ -979,6 +1036,7 @@ def aggregate_leader_risks(
         "budget_tier": _RANK_TIER.get(conservative_rank, "defensive"),
         "leader_status": "partial" if failed else "ok",
         "leader_risk_bands": risk_bands,
+        "leader_observations": observations,
         "failed_leaders": failed,
         "valid_leaders": sorted(valid.keys()),
     }
@@ -1363,13 +1421,20 @@ def build_account_policy_view(
         effective_snapshot_classes = snapshot_classes if snapshot_fresh else {}
         snapshot_class = effective_snapshot_classes.get(klass)
         snapshot_class = snapshot_class if isinstance(snapshot_class, Mapping) else {}
+        # 即使 snapshot 已过期，也从原始 classes 中保留上次龙头观测用于审计展示。
+        raw_snapshot_class = snapshot_classes.get(klass)
+        raw_snapshot_class = raw_snapshot_class if isinstance(raw_snapshot_class, Mapping) else {}
+        leader_observations = raw_snapshot_class.get("leader_observations")
+        if not isinstance(leader_observations, Mapping):
+            leader_observations = {}
+        observed_tier = raw_snapshot_class.get("observed_budget_tier")
         tier = normalize_budget_tier(snapshot_class.get("budget_tier") or fallback_budget_tier)
         leader_status = snapshot_class.get("leader_status")
         if snapshot_stale:
             leader_status = "static_fallback"
         elif not leader_status:
             leader_status = "unavailable" if not effective_snapshot_classes else "static_fallback"
-        leader = snapshot_class.get("leader") or DEFAULT_BUDGET_LEADERS.get(klass)
+        leader = raw_snapshot_class.get("leader") or DEFAULT_BUDGET_LEADERS.get(klass)
         global_target_pct = float(BUDGET_TIER_PARAMS[tier]["global_target_pct"])
         used = float(class_usage.get("used_margin", 0.0) or 0.0)
 
@@ -1387,8 +1452,13 @@ def build_account_policy_view(
                 "asset_class": klass,
                 "slot_group": group,
                 "budget_tier": tier,
+                "observed_budget_tier": (
+                    normalize_budget_tier(observed_tier) if observed_tier else None
+                ),
                 "leader": leader,
                 "leader_status": leader_status,
+                "leader_observations": dict(leader_observations),
+                "leader_observations_stale": bool(snapshot_stale),
                 "budget_weight": float(
                     weights.get(klass, DEFAULT_CLASS_BUDGET_WEIGHTS.get(klass, 1.0))
                 ),

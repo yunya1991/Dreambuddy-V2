@@ -1,0 +1,90 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "cycle_assessment_source.v1.json",
+  "title": "CycleAssessmentSource v1",
+  "description": "已评审的 6T 周期结论源（生产者输入）。源文件由研究/人工评审产出，cycle-assessment-provider 只做校验、TTL 判定与发布，不生成牛熊结论。周期高低点可在 gate-only 模式下整体为 null；一旦提供任一点位或时间戳，价格必须 high>low 且两个毫秒时间戳均有效。时间字段 generated_at_ms 与 generated_at 至少提供一个。",
+  "type": "object",
+  "required": [
+    "schema",
+    "source",
+    "martin_open_allowed"
+  ],
+  "anyOf": [
+    { "required": ["generated_at_ms"] },
+    { "required": ["generated_at"] }
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "cycle_assessment_source.v1"
+    },
+    "source": {
+      "type": "string",
+      "minLength": 1,
+      "description": "结论来源标识，如评审批次/研究渠道名；会原样写入产物 source。"
+    },
+    "generated_at_ms": {
+      "type": ["integer", "number", "null"],
+      "minimum": 946684800000,
+      "description": "评估结论生成时间，epoch 毫秒（2000-01-01 之后，避免秒级时间戳误用）。"
+    },
+    "generated_at": {
+      "type": ["string", "null"],
+      "minLength": 10,
+      "description": "ISO 8601 评估生成时间（如 2027-01-01T00:00:00Z）；无 generated_at_ms 时使用。"
+    },
+    "asset_classes": {
+      "type": ["array", "null"],
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "结论覆盖的资产类别，如 crypto / us_stock；缺省时由发布器 --asset-classes（默认 crypto）补齐。"
+    },
+    "martin_open_allowed": {
+      "type": "boolean",
+      "description": "马丁新开仓总开关；必须是 JSON bool，不接受 0/1/字符串。"
+    },
+    "gate_reason": {
+      "type": ["string", "null"],
+      "description": "评审原因码（透传到产物 reason_codes），如 CYCLE_DISTRIBUTION_TOP。"
+    },
+    "directions": {
+      "type": ["array", "null"],
+      "items": { "type": "string", "minLength": 1 },
+      "description": "适用方向，如 LONG / SHORT / ALL；空数组表示不限制方向。"
+    },
+    "cycle_high": {
+      "type": ["number", "string", "null"],
+      "description": "本轮周期高点价格；与 cycle_low 同时提供，且 high>low。gate-only 模式为 null。"
+    },
+    "cycle_high_ts": {
+      "type": ["integer", "number", "string", "null"],
+      "minimum": 946684800000,
+      "description": "周期高点时间，epoch 毫秒。"
+    },
+    "cycle_low": {
+      "type": ["number", "string", "null"],
+      "description": "本轮周期低点价格；与 cycle_high 同时提供，且 low<high。gate-only 模式为 null。"
+    },
+    "cycle_low_ts": {
+      "type": ["integer", "number", "string", "null"],
+      "minimum": 946684800000,
+      "description": "周期低点时间，epoch 毫秒。"
+    },
+    "phase": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "周期阶段标签（评审口径，不做枚举约束），如 accumulation/markup/distribution。"
+    },
+    "evidence": {
+      "type": ["array", "null"],
+      "items": {},
+      "description": "支撑结论的证据条目（字符串或对象），原样透传。"
+    },
+    "ttl_hours": {
+      "type": ["number", "null"],
+      "exclusiveMinimum": 0,
+      "description": "结论有效期（小时）；缺省 72。发布器 --ttl-hours-override 可覆盖。"
+    }
+  },
+  "additionalProperties": true
+}

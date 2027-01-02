@@ -1142,7 +1142,8 @@ state 文件缺失或解析失败时 `slot_accounting=null`、`slot_groups=[]`�
 | 字段 | 说明 |
 |---|---|
 | `asset_class` / `slot_group` | `crypto` / `us_stock` / `commodity` 与所属组 |
-| `budget_tier` / `leader` / `leader_status` | 来自 trader 写入的 `state.class_policy_snapshot`；snapshot 缺失时用 `defensive` 并标 `unavailable/static_fallback`，API 不主动请求 K 线 |
+| `budget_tier` / `observed_budget_tier` / `leader` / `leader_status` | `budget_tier` 是实际用于 envelope 的生效档；`observed_budget_tier` 是龙头评估映射档。来自 trader 写入的 `state.class_policy_snapshot`；snapshot 缺失时用 `defensive` 并标 `unavailable/static_fallback`，API 不主动请求 K 线 |
+| `leader_observations` / `leader_observations_stale` | 按龙头键保存 `reason_codes/as_of_ms/valid_until_ms/data_source/anchor_status/anchor/range 时间戳` 等复盘字段；snapshot 过期时仍保留原始观测，但 `leader_observations_stale=true` |
 | `budget_weight` | 静态权重 × 生效中的 Provider 乘数 |
 | `budget_slots_active` | `min(hard_cap, max(weight, class_positions))`，用于常态展示 |
 | `budget_slots_prospective` | 仅当组槽位门允许本次新增时为 `min(hard_cap, max(weight, positions+1))`；否则 `null` |
@@ -1197,6 +1198,43 @@ API 对每个 block 复制并增加只读 `stale: bool`，不写回 state。判�
 - `capital_manager` / `risk_policy`
 
 成功开仓并写入 `state.positions` 后，trader 删除该币的 `entry_blocks[coin]`；未成交的历史块不物理清理，由 `stale` 表达“最近一次阻断”而非“本轮仍阻断”。
+
+---
+
+## 13. 风险上下文与技术信号口径
+
+### 13.1 `GET /api/v15-ct/risk-context?coin=BTC`
+
+只读风险层端点，schema 为 `v15_risk_context.v1`，返回：
+
+```text
+coin / asset_class / evaluated_at_ms
+risk_params          # martin_risk_params.v1 标量字段、锚点、区间、质量、TTL
+policy_decision      # martin_risk_policy_decision.v1
+release_layer        # allocation/execution/risk_params/execution_mode
+cycle_assessment     # 6T gate 状态、生产者原因码、生成/有效期
+macro_class          # 最近 class_policy_snapshot 中该类别行（可能为 null）
+data_sources
+```
+
+- 币种必须属于当前启用白名单/动态币池或 `v15_state.positions`，否则 HTTP 400 + `COIN_NOT_IN_SCOPE`。
+- API 只调用无写盘副作用的评估函数；不会生成/清理 `data/risk_doctor/*.json`。
+- 单币结果在 API 进程内缓存 60 秒（最多 64 币）；行情或评估异常返回 HTTP 500 和错误对象。
+- `cycle_assessment.status` 为 `available` / `unavailable` / `not_applicable`；显式 `gate_status=unavailable` 与 `martin_open_allowed=null` 不会被当作 schema 类型错误。
+
+### 13.2 `GET /api/v15-ct/decision?coin=BTC`
+
+该端点保持 **16 层技术信号试算** 语义，不等同实盘可开仓裁决。响应固定包含：
+
+```json
+{
+  "decision_scope": "technical_signal_only",
+  "risk_layer_included": false,
+  "risk_layer_endpoint": "/api/v15-ct/risk-context?coin=BTC"
+}
+```
+
+前端必须另行读取 risk-context 或 account-overview 的 `entry_blocks`，不得用 `confidence/action` 单独表示风险层通过。
 
 ---
 

@@ -61,6 +61,7 @@ class RiskEvaluatorConfig:
     stale_after_days: int = 7
     external_anchor_enabled: bool = False
     external_cycle_max_age_hours: float = 72.0
+    observation_ttl_sec: int = 7200
     profile_mapping: Mapping[str, Optional[str]] = field(
         default_factory=lambda: {
             BAND_LOW: PROFILE_NORMALIZED,
@@ -119,6 +120,7 @@ def load_risk_evaluator_config() -> RiskEvaluatorConfig:
         stale_after_days=max(2, _env_int("V15_RISK_STALE_AFTER_DAYS", 7)),
         external_anchor_enabled=_env_bool("V15_RISK_EXTERNAL_ANCHOR_ENABLED", False),
         external_cycle_max_age_hours=_env_float("V15_RISK_EXTERNAL_MAX_AGE_HOURS", 72.0),
+        observation_ttl_sec=max(60, _env_int("V15_RISK_OBSERVATION_TTL_SEC", 7200)),
     )
 
 
@@ -362,12 +364,15 @@ def _empty_result(
         }.get(quality, "insufficient_history")
     metrics = range_metrics or _range_window_metrics([], config.range_window_bars)[0]
     sources = candle_sources or {}
+    observation_ttl_sec, valid_until_ms = _observation_window(as_of_ms, config)
     return {
         "schema_version": MARTIN_RISK_SCHEMA,
         "evaluator_version": EVALUATOR_VERSION,
         "symbol": symbol,
         "as_of_ms": as_of_ms,
         "as_of": _iso_utc(as_of_ms),
+        "observation_ttl_sec": observation_ttl_sec,
+        "valid_until_ms": valid_until_ms,
         "price": price,
         "direction_scope": "long_only_v1",
         "applicable_directions": ["long"],
@@ -421,6 +426,14 @@ def _iso_utc(ts_ms: Optional[int]) -> Optional[str]:
     from datetime import datetime, timezone
 
     return datetime.fromtimestamp(ts_ms / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _observation_window(
+    as_of_ms: Optional[int], config: RiskEvaluatorConfig
+) -> Tuple[int, Optional[int]]:
+    ttl_sec = max(60, int(getattr(config, "observation_ttl_sec", 7200) or 7200))
+    valid_until_ms = int(as_of_ms) + ttl_sec * 1000 if as_of_ms else None
+    return ttl_sec, valid_until_ms
 
 
 def _range_window_metrics(
@@ -964,6 +977,7 @@ def evaluate_risk_params(
     # De-duplicate reason codes while preserving deterministic insertion order.
     seen = set()
     reasons = [r for r in reasons if not (r in seen or seen.add(r))]
+    observation_ttl_sec, valid_until_ms = _observation_window(as_of_ms, cfg)
 
     return {
         "schema_version": MARTIN_RISK_SCHEMA,
@@ -971,6 +985,8 @@ def evaluate_risk_params(
         "symbol": symbol,
         "as_of_ms": as_of_ms,
         "as_of": _iso_utc(as_of_ms),
+        "observation_ttl_sec": observation_ttl_sec,
+        "valid_until_ms": valid_until_ms,
         "price": current_price,
         "direction_scope": "long_only_v1",
         "applicable_directions": ["long"],
