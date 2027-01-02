@@ -55,6 +55,14 @@ def _patch_target_env(cm, **overrides):
         "MIN_MARGIN_USD": 12.0,
         "V15_DYNAMIC_MIN_MARGIN": False,
         "V15_AVAIL_CASH_BUFFER": 1.10,
+        # 本文件原有 envelope 用例固定 risk_on/static；defensive 新默认另由策略测试覆盖。
+        "V15_BUDGET_TIER_DEFAULT": "risk_on",
+        "V15_BUDGET_TIER_MODE": "static",
+        "V15_CLASS_BUDGET_ENABLED": True,
+        "V15_CLASS_QUOTA_ENFORCE": True,
+        "V15_SLOT_GROUP_QUOTAS_RAW": "",
+        "V15_SLOT_GROUP_HARD_CAPS_RAW": "",
+        "V15_CLASS_BUDGET_WEIGHTS_RAW": "",
     }
     defaults.update(overrides)
     return patch.multiple(cm, **defaults)
@@ -250,6 +258,8 @@ class TestMarginEnvelopeAllocation:
                 V15_CLASS_BUDGET_ENABLED=True,
                 V15_CLASS_QUOTA_ENFORCE=True,
                 V15_CLASS_SLOT_QUOTAS_RAW="crypto:3,us_stock:2",
+                # 令组硬顶等于软配额，隔离“溢出借给其他组闲置槽”的新动态行为。
+                V15_SLOT_GROUP_HARD_CAPS_RAW="crypto:3,tradfi:2",
                 V15_BUDGET_TIER_DEFAULT="risk_on",
                 V15_BUDGET_TIER_MODE="static",
             ),
@@ -261,15 +271,16 @@ class TestMarginEnvelopeAllocation:
         ):
             alloc = _call(
                 cm,
+                pos_count_override=3,
                 asset_class="crypto",
                 class_used_margin=300.0,
                 class_positions=3,
             )
 
         assert alloc["allowed"] is False
-        assert "CLASS_SLOT_QUOTA_EXCEEDED" in alloc["reason"]
+        assert "SLOT_GROUP_HARD_CAP_EXCEEDED" in alloc["reason"]
         assert alloc["asset_class"] == "crypto"
-        assert alloc["class_slot_quota"] == 3
+        assert alloc["slot_group"] == "crypto"
         assert alloc["class_positions"] == 3
         assert alloc["budget_tier"] == "risk_on"
 

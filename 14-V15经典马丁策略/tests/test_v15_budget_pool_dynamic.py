@@ -44,13 +44,17 @@ def _reload_cm(env: Optional[dict] = None):
             del sys.modules[mod]
     # 如果外部环境变量强制设置，注入到os.environ
     backup = {}
+    # 本文件多数用例验证旧预算池公式；新代码默认 margin target=0.80，
+    # 因此未显式传 V15_MARGIN_TARGET_PCT 时，测试夹具显式固定为旧模式 0。
+    merged_env = {"V15_MARGIN_TARGET_PCT": "0"}
     if env:
-        for k, v in env.items():
-            backup[k] = os.environ.get(k)
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = str(v)
+        merged_env.update(env)
+    for k, v in merged_env.items():
+        backup[k] = os.environ.get(k)
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = str(v)
     try:
         import capital_manager  # type: ignore
 
@@ -290,7 +294,7 @@ class TestMarginTargetMode:
     def test_target_mode_off_keeps_legacy_formula(self):
         cm = _reload_cm(
             {
-                "V15_MARGIN_TARGET_PCT": None,
+                "V15_MARGIN_TARGET_PCT": "0",
                 "V15_POOL_SIZE_USDT": 300,
                 "V15_MAX_RATIO_CAP": 0.8,
             }

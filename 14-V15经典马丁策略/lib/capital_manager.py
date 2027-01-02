@@ -34,9 +34,22 @@ from typing import Optional
 BASE_DIR = Path(__file__).parent.parent
 sys.path.insert(0, str(BASE_DIR / "lib"))
 from asset_budget_policy import (  # noqa: E402
+    DEFAULT_BUDGET_TIER_FALLBACK,
+    DEFAULT_BUDGET_TIER_MODE,
+    DEFAULT_CLASS_BUDGET_WEIGHTS,
+    DEFAULT_GROUP_HARD_CAPS,
+    DEFAULT_GROUP_QUOTAS,
+    DEFAULT_MARGIN_TARGET_PCT,
+    DEFAULT_TOTAL_SLOTS,
+    budget_slots_for_class,
     budget_tier_for_risk_band,
     build_class_budget,
-    normalize_class_quotas,
+    derive_budget_weights,
+    derive_group_quotas,
+    evaluate_slot_group,
+    parse_class_value_map,
+    parse_group_hard_caps,
+    parse_group_map,
     resolve_asset_class,
 )
 from token_pool_loader import load_coins_with_override  # noqa: E402
@@ -68,7 +81,7 @@ except Exception:
 
 # ── 贝叶斯优化后的参数（底仓现货思维 + 黑天鹅加仓，最大5单：1首单+4加仓）──
 TOTAL_BUDGET = get_config_float("TOTAL_BUDGET", 100)
-MAX_CONCURRENT_POSITIONS = get_config_int("MAX_CONCURRENT_POSITIONS", 6)
+MAX_CONCURRENT_POSITIONS = get_config_int("MAX_CONCURRENT_POSITIONS", DEFAULT_TOTAL_SLOTS)
 MAX_ADDONS_PER_POSITION = get_config_int(
     "MAX_ADDONS_PER_POSITION", 4
 )  # 4档加仓=总5单（实盘测试版本）
@@ -177,7 +190,7 @@ V15_DYNAMIC_MIN_MARGIN = _safe_cfg_bool("V15_DYNAMIC_MIN_MARGIN", True)
 V15_MIN_MARGIN_FLOOR = _safe_cfg_float("V15_MIN_MARGIN_FLOOR", 5.0)
 # 保证金目标模式（默认 0=关闭，行为与旧口径字节等价）：>0 时进入 margin_envelope_v2，
 # 直接按「权益×PCT − 账户真实已用保证金（含外部仓/挂单冻结）」分配保证金 envelope。
-V15_MARGIN_TARGET_PCT = _safe_cfg_float("V15_MARGIN_TARGET_PCT", 0.0)
+V15_MARGIN_TARGET_PCT = _safe_cfg_float("V15_MARGIN_TARGET_PCT", DEFAULT_MARGIN_TARGET_PCT)
 # 信号乘数中枢校准：原始 combined_mult 由置信度/趋势/波动连乘，通过门槛的强趋势信号
 # 实测中位数约 1.6。v2 envelope 先除以该系数，使典型信号回到 16% 标准档；1.0=不校准。
 V15_ENVELOPE_CENTER_MULT = _safe_cfg_float("V15_ENVELOPE_CENTER_MULT", 1.60)
@@ -207,20 +220,56 @@ V15_LAYER_PROFILE = _safe_cfg_str("V15_LAYER_PROFILE", LAYER_PROFILE_NORMALIZED)
 # 资产类别槽位/保证金子池（一期默认强制槽位配额；类别 target 随预算档）。
 V15_CLASS_BUDGET_ENABLED = _safe_cfg_bool("V15_CLASS_BUDGET_ENABLED", True)
 V15_CLASS_QUOTA_ENFORCE = _safe_cfg_bool("V15_CLASS_QUOTA_ENFORCE", True)
-V15_CLASS_SLOT_QUOTAS_RAW = _safe_cfg_str("V15_CLASS_SLOT_QUOTAS", "crypto:3,us_stock:2")
-V15_BUDGET_TIER_DEFAULT = _safe_cfg_str("V15_BUDGET_TIER_DEFAULT", "risk_on")
-V15_BUDGET_TIER_MODE = _safe_cfg_str("V15_BUDGET_TIER_MODE", "static")
+V15_CLASS_SLOT_QUOTAS_RAW = str(get_config("V15_CLASS_SLOT_QUOTAS", "") or "").strip()
+V15_SLOT_GROUP_MAP_RAW = str(get_config("V15_SLOT_GROUP_MAP", "") or "").strip()
+V15_SLOT_GROUP_QUOTAS_RAW = str(get_config("V15_SLOT_GROUP_QUOTAS", "") or "").strip()
+V15_SLOT_GROUP_HARD_CAPS_RAW = str(get_config("V15_SLOT_GROUP_HARD_CAPS", "") or "").strip()
+V15_CLASS_BUDGET_WEIGHTS_RAW = str(get_config("V15_CLASS_BUDGET_WEIGHTS", "") or "").strip()
+V15_ASSET_CLASS_OVERRIDES_RAW = str(get_config("V15_ASSET_CLASS_OVERRIDES", "") or "").strip()
+V15_SLOT_OVERFLOW_MAX = get_config_int("V15_SLOT_OVERFLOW_MAX", 1)
+V15_BUDGET_TIER_DEFAULT = _safe_cfg_str("V15_BUDGET_TIER_DEFAULT", DEFAULT_BUDGET_TIER_FALLBACK)
+V15_BUDGET_TIER_MODE = _safe_cfg_str("V15_BUDGET_TIER_MODE", DEFAULT_BUDGET_TIER_MODE)
 
 
 def _resolve_asset_class_for_symbol(symbol: str) -> str:
-    overrides_raw = get_config("V15_ASSET_CLASS_OVERRIDES", "")
-    overrides = {}
-    for chunk in str(overrides_raw or "").split(","):
-        if ":" in chunk:
-            key, value = chunk.split(":", 1)
-            if key.strip() and value.strip():
-                overrides[key.strip().upper()] = value.strip()
+    overrides = parse_class_value_map(V15_ASSET_CLASS_OVERRIDES_RAW or None)
     return resolve_asset_class(symbol, overrides=overrides)
+
+
+def _resolve_group_policy_config() -> dict:
+    """读取当前模块配置并派生组配额/权重；测试可 patch 模块级 RAW 常量。"""
+
+    total_slots = max(1, int(MAX_CONCURRENT_POSITIONS))
+    group_map = parse_group_map(V15_SLOT_GROUP_MAP_RAW or None)
+    quotas, quota_source, warnings = derive_group_quotas(
+        explicit_group_quotas=V15_SLOT_GROUP_QUOTAS_RAW or None,
+        legacy_class_quotas=V15_CLASS_SLOT_QUOTAS_RAW or None,
+        group_map=group_map,
+        total_slots=total_slots,
+    )
+    hard_caps, cap_warnings = parse_group_hard_caps(
+        V15_SLOT_GROUP_HARD_CAPS_RAW or None,
+        group_quotas=quotas,
+        total_slots=total_slots,
+    )
+    weights, weight_source, weight_warnings = derive_budget_weights(
+        explicit_weights=V15_CLASS_BUDGET_WEIGHTS_RAW or None,
+        legacy_class_quotas=V15_CLASS_SLOT_QUOTAS_RAW or None,
+        defaults=DEFAULT_CLASS_BUDGET_WEIGHTS,
+    )
+    asset_overrides = parse_class_value_map(V15_ASSET_CLASS_OVERRIDES_RAW or None)
+    return {
+        "total_slots": total_slots,
+        "group_map": group_map,
+        "asset_overrides": asset_overrides,
+        "group_quotas": quotas,
+        "quota_source": quota_source,
+        "weight_source": weight_source,
+        "config_warnings": list(warnings) + list(cap_warnings) + list(weight_warnings),
+        "group_hard_caps": hard_caps,
+        "budget_weights": weights,
+        "overflow_max": max(0, int(V15_SLOT_OVERFLOW_MAX)),
+    }
 
 
 def _build_runtime_class_budget(
@@ -230,21 +279,110 @@ def _build_runtime_class_budget(
     class_used_margin: float,
     class_positions: int,
     budget_tier: str | None,
+    slot_decision: dict | None = None,
+    budget_weight: float | None = None,
+    budget_slots_active: float | None = None,
+    budget_slots_prospective: float | None = None,
+    total_positions: int | None = None,
+    group_positions: int | None = None,
+    group_positions_by_group: dict | None = None,
+    group_soft_quota: int | None = None,
+    group_hard_cap: int | None = None,
+    slot_overflow_allowed: bool | None = None,
+    slot_donor_group: str | None = None,
 ) -> dict:
-    quotas, _quota_warning = normalize_class_quotas(
-        V15_CLASS_SLOT_QUOTAS_RAW, MAX_CONCURRENT_POSITIONS
+    policy_config = _resolve_group_policy_config()
+    group_map = policy_config["group_map"]
+    quotas = policy_config["group_quotas"]
+    hard_caps = policy_config["group_hard_caps"]
+    weights = policy_config["budget_weights"]
+    resolved_class = str(asset_class or "").strip().lower()
+
+    decision = slot_decision if isinstance(slot_decision, dict) else None
+    if decision is None:
+        decision = evaluate_slot_group(
+            asset_class=resolved_class,
+            class_positions=class_positions,
+            group_positions=group_positions,
+            group_positions_by_group=group_positions_by_group,
+            total_positions=max(
+                0,
+                int(total_positions if total_positions is not None else class_positions),
+            ),
+            group_map=group_map,
+            group_quotas=quotas,
+            group_hard_caps=hard_caps,
+            overflow_max=policy_config["overflow_max"],
+            quota_enforce=V15_CLASS_QUOTA_ENFORCE,
+            total_slots=policy_config["total_slots"],
+        )
+
+    slot_group = decision.get("slot_group") or resolve_asset_class(resolved_class)
+    if budget_weight is None:
+        budget_weight = weights.get(
+            resolved_class, DEFAULT_CLASS_BUDGET_WEIGHTS.get(resolved_class, 1.0)
+        )
+
+    if budget_slots_active is None or budget_slots_prospective is None:
+        active, prospective = budget_slots_for_class(
+            asset_class=resolved_class,
+            class_positions=class_positions,
+            budget_weights=weights,
+            group_map=group_map,
+            group_hard_caps=hard_caps,
+            slot_allowed=bool(decision.get("allowed", True)),
+        )
+        if budget_slots_active is None:
+            budget_slots_active = active
+        if budget_slots_prospective is None:
+            budget_slots_prospective = prospective
+
+    candidate_slots = (
+        budget_slots_prospective if budget_slots_prospective is not None else budget_slots_active
     )
-    quota = int(quotas.get(asset_class, 0))
+    soft_quota = group_soft_quota
+    if soft_quota is None:
+        soft_quota = int(
+            decision.get("group_soft_quota")
+            or quotas.get(slot_group, DEFAULT_GROUP_QUOTAS.get(slot_group, 0))
+        )
+    hard_cap = group_hard_cap
+    if hard_cap is None:
+        hard_cap = int(
+            decision.get("group_hard_cap")
+            or hard_caps.get(slot_group, DEFAULT_GROUP_HARD_CAPS.get(slot_group, 0))
+        )
+
     return build_class_budget(
-        asset_class=asset_class,
+        asset_class=resolved_class,
         equity=equity,
-        total_slots=max(1, int(MAX_CONCURRENT_POSITIONS)),
-        slot_quota=quota,
+        total_slots=policy_config["total_slots"],
+        slot_quota=candidate_slots,
         budget_tier=budget_tier or V15_BUDGET_TIER_DEFAULT,
         class_used_margin=class_used_margin,
         class_positions=class_positions,
         quota_enforce=V15_CLASS_QUOTA_ENFORCE,
         budget_enforce=V15_CLASS_BUDGET_ENABLED,
+        budget_weight=budget_weight,
+        budget_slots_active=budget_slots_active,
+        budget_slots_prospective=budget_slots_prospective,
+        slot_decision=decision,
+        slot_group=slot_group,
+        group_positions=(
+            group_positions
+            if group_positions is not None
+            else decision.get("group_positions", class_positions)
+        ),
+        group_soft_quota=soft_quota,
+        group_hard_cap=hard_cap,
+        slot_overflow_allowed=(
+            slot_overflow_allowed
+            if slot_overflow_allowed is not None
+            else decision.get("slot_overflow_allowed")
+        ),
+        slot_donor_group=(
+            slot_donor_group if slot_donor_group is not None else decision.get("slot_donor_group")
+        ),
     )
 
 
@@ -687,6 +825,15 @@ def _compute_margin_envelope(
         "class_slot_quota": (cb or {}).get("slot_quota"),
         "class_positions": (cb or {}).get("class_positions"),
         "class_gate_reason_codes": class_reason_codes,
+        "budget_weight": (cb or {}).get("budget_weight"),
+        "budget_slots_active": (cb or {}).get("budget_slots_active"),
+        "budget_slots_prospective": (cb or {}).get("budget_slots_prospective"),
+        "slot_group": (cb or {}).get("slot_group"),
+        "group_positions": (cb or {}).get("group_positions"),
+        "group_soft_quota": (cb or {}).get("group_soft_quota"),
+        "group_hard_cap": (cb or {}).get("group_hard_cap"),
+        "slot_overflow_allowed": (cb or {}).get("slot_overflow_allowed"),
+        "slot_donor_group": (cb or {}).get("slot_donor_group"),
         "coin_margin_cap_pct": coin_cap_pct,
         "base_envelope_ratio": weights[0] if weights else 0.0,
         "standard_envelope": standard,
@@ -722,6 +869,17 @@ def calculate_per_coin_allocation(
     class_used_margin: float | None = None,
     class_positions: int | None = None,
     budget_tier: str | None = None,
+    slot_decision: dict | None = None,
+    budget_weight: float | None = None,
+    budget_slots_active: float | None = None,
+    budget_slots_prospective: float | None = None,
+    slot_group: str | None = None,
+    group_positions: int | None = None,
+    group_positions_by_group: dict | None = None,
+    group_soft_quota: int | None = None,
+    group_hard_cap: int | None = None,
+    slot_overflow_allowed: bool | None = None,
+    slot_donor_group: str | None = None,
 ):
     """基于趋势强度+置信度+波动率的智能资金分配
 
@@ -918,6 +1076,17 @@ def calculate_per_coin_allocation(
             class_used_margin=max(0.0, float(class_used_margin or 0.0)),
             class_positions=max(0, int(class_positions or 0)),
             budget_tier=resolved_tier,
+            slot_decision=slot_decision,
+            budget_weight=budget_weight,
+            budget_slots_active=budget_slots_active,
+            budget_slots_prospective=budget_slots_prospective,
+            total_positions=current_count,
+            group_positions=group_positions,
+            group_positions_by_group=group_positions_by_group,
+            group_soft_quota=group_soft_quota,
+            group_hard_cap=group_hard_cap,
+            slot_overflow_allowed=slot_overflow_allowed,
+            slot_donor_group=slot_donor_group,
         )
 
     # ── v2 保证金 envelope：target 模式下直接分配真实保证金分层预算 ──
@@ -985,6 +1154,15 @@ def calculate_per_coin_allocation(
             "class_slot_quota": env.get("class_slot_quota"),
             "class_positions": env.get("class_positions"),
             "class_gate_reason_codes": env.get("class_gate_reason_codes"),
+            "budget_weight": env.get("budget_weight"),
+            "budget_slots_active": env.get("budget_slots_active"),
+            "budget_slots_prospective": env.get("budget_slots_prospective"),
+            "slot_group": env.get("slot_group"),
+            "group_positions": env.get("group_positions"),
+            "group_soft_quota": env.get("group_soft_quota"),
+            "group_hard_cap": env.get("group_hard_cap"),
+            "slot_overflow_allowed": env.get("slot_overflow_allowed"),
+            "slot_donor_group": env.get("slot_donor_group"),
             "coin_margin_cap_pct": env.get("coin_margin_cap_pct"),
             "risk_band": _risk_eval.get("risk_band"),
             "risk_ratio": _risk_eval.get("ratio"),

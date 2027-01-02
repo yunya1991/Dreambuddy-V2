@@ -841,7 +841,7 @@ V15_MAX_ADDONS = get_config_int("MAX_ADDONS_PER_POSITION", 4)  # 4档加仓=总5
 MAX_ADDONS = V15_MAX_ADDONS
 BASE_TP_PCT = get_config_float("BASE_TP_PCT", 0.04)
 LEVERAGE = get_config_float("LEVERAGE", 5.0)
-MAX_CONCURRENT_POSITIONS = get_config_int("MAX_CONCURRENT_POSITIONS", 3)
+MAX_CONCURRENT_POSITIONS = get_config_int("MAX_CONCURRENT_POSITIONS", 5)
 TOTAL_BUDGET = get_config_float("TOTAL_BUDGET", 260)
 ADDON_PCT = get_config_float("ADDON_PCT", 0.08)
 
@@ -3440,7 +3440,64 @@ def execute_open_position(client, coin, decision, state):
             notify_risk_entry_blocked(coin, _risk_decision, _risk_params, _asset_class)
             return False
 
-        # 释放器只放宽网格间距（研究口径 clamp 到 [1,3]），在开仓时冻结到持仓。
+        # ── 槽位组硬门：全局 5 槽之外的组软/硬配额与溢出裁决 ──
+        _slot_decision = _risk_ctx.get("slot_decision") or {}
+        if (
+            isinstance(_slot_decision, dict)
+            and _slot_decision
+            and not _slot_decision.get("allowed", True)
+        ):
+            _slot_codes = list(_slot_decision.get("reason_codes") or [])
+            _slot_reason = ",".join(_slot_codes) or "SLOT_GROUP_BLOCKED"
+            _slot_block = {
+                "reason": _slot_reason,
+                "reason_codes": _slot_codes,
+                "source": "slot_group",
+                "asset_class": _asset_class,
+                "slot_group": _risk_ctx.get("slot_group"),
+                "group_positions": _risk_ctx.get("group_positions"),
+                "group_soft_quota": _risk_ctx.get("group_soft_quota"),
+                "group_hard_cap": _risk_ctx.get("group_hard_cap"),
+                "slot_overflow_allowed": _risk_ctx.get("slot_overflow_allowed"),
+                "slot_donor_group": _risk_ctx.get("slot_donor_group"),
+                "budget_weight": _risk_ctx.get("budget_weight"),
+                "budget_slots_active": _risk_ctx.get("budget_slots_active"),
+                "budget_slots": _risk_ctx.get("budget_slots_prospective"),
+                "budget_slots_prospective": _risk_ctx.get("budget_slots_prospective"),
+                "class_positions": _risk_ctx.get("class_positions"),
+                "budget_tier": _risk_ctx.get("budget_tier"),
+                "parameter_provider_status": (
+                    (_risk_ctx.get("parameter_provider") or {}).get("status")
+                ),
+                "ts": int(time.time()),
+            }
+            state.setdefault("entry_blocks", {})[coin] = _slot_block
+            _log(
+                f"[{coin}] 槽位组拒绝开仓 group={_risk_ctx.get('slot_group')} "
+                f"positions={_risk_ctx.get('group_positions')}/"
+                f"{_risk_ctx.get('group_soft_quota')}"
+                f"(hard{_risk_ctx.get('group_hard_cap')}) reasons={_slot_reason}"
+            )
+            notify_risk_entry_blocked(
+                coin,
+                {
+                    "allowed": False,
+                    "mode": "enforce",
+                    "gate_source": "slot_group",
+                    "reason_codes": _slot_codes,
+                    "asset_class": _asset_class,
+                },
+                _risk_params,
+                _asset_class,
+                extra_details={
+                    "group_positions": _risk_ctx.get("group_positions"),
+                    "group_soft_quota": _risk_ctx.get("group_soft_quota"),
+                    "group_hard_cap": _risk_ctx.get("group_hard_cap"),
+                },
+            )
+            return False
+
+        # 释放器只放宽/放宽网格间距（研究口径 clamp 到 [1,3]），在开仓时冻结到持仓。
         if _release_spacing_mult > 1.0:
             addon_pct = float(addon_pct) * _release_spacing_mult
 
@@ -3475,6 +3532,16 @@ def execute_open_position(client, coin, decision, state):
             class_used_margin=_risk_ctx.get("class_used_margin", 0.0),
             class_positions=_risk_ctx.get("class_positions", _v15_active_pos),
             budget_tier=_risk_ctx.get("budget_tier"),
+            slot_decision=_risk_ctx.get("slot_decision"),
+            budget_weight=_risk_ctx.get("budget_weight"),
+            budget_slots_active=_risk_ctx.get("budget_slots_active"),
+            budget_slots_prospective=_risk_ctx.get("budget_slots_prospective"),
+            slot_group=_risk_ctx.get("slot_group"),
+            group_positions=_risk_ctx.get("group_positions"),
+            group_soft_quota=_risk_ctx.get("group_soft_quota"),
+            group_hard_cap=_risk_ctx.get("group_hard_cap"),
+            slot_overflow_allowed=_risk_ctx.get("slot_overflow_allowed"),
+            slot_donor_group=_risk_ctx.get("slot_donor_group"),
         )
 
         # 日志：预算池来源gross/net/有效MIN（§1/§2/§3）
@@ -3499,6 +3566,37 @@ def execute_open_position(client, coin, decision, state):
                 "class_slot_quota": alloc.get("class_slot_quota"),
                 "class_positions": alloc.get("class_positions"),
                 "class_budget_remaining_usd": alloc.get("class_budget_remaining_usd"),
+                "slot_group": alloc.get("slot_group") or _risk_ctx.get("slot_group"),
+                "group_positions": alloc.get("group_positions") or _risk_ctx.get("group_positions"),
+                "group_soft_quota": alloc.get("group_soft_quota")
+                or _risk_ctx.get("group_soft_quota"),
+                "group_hard_cap": alloc.get("group_hard_cap") or _risk_ctx.get("group_hard_cap"),
+                "slot_overflow_allowed": (
+                    alloc.get("slot_overflow_allowed")
+                    if alloc.get("slot_overflow_allowed") is not None
+                    else _risk_ctx.get("slot_overflow_allowed")
+                ),
+                "slot_donor_group": alloc.get("slot_donor_group")
+                or _risk_ctx.get("slot_donor_group"),
+                "budget_weight": alloc.get("budget_weight") or _risk_ctx.get("budget_weight"),
+                "budget_slots_active": (
+                    alloc.get("budget_slots_active")
+                    if alloc.get("budget_slots_active") is not None
+                    else _risk_ctx.get("budget_slots_active")
+                ),
+                "budget_slots": (
+                    alloc.get("budget_slots_prospective")
+                    if alloc.get("budget_slots_prospective") is not None
+                    else _risk_ctx.get("budget_slots_prospective")
+                ),
+                "budget_slots_prospective": (
+                    alloc.get("budget_slots_prospective")
+                    if alloc.get("budget_slots_prospective") is not None
+                    else _risk_ctx.get("budget_slots_prospective")
+                ),
+                "parameter_provider_status": (
+                    (_risk_ctx.get("parameter_provider") or {}).get("status")
+                ),
                 "ts": int(time.time()),
             }
             _log(f"[{coin}] 资金分配不允许({_block_source}): " f"{alloc.get('reason', '资金不足')}")
@@ -3532,6 +3630,8 @@ def execute_open_position(client, coin, decision, state):
                 f"max_total_notional_usd={alloc.get('max_total_notional_usd')}"
             )
 
+        # ── Phase D: G-D2 缩减加仓档（裁剪多余 addon*_usd 预算） ──
+        # V15_AI_SHADOW=True 时不修改预算值，仅打印日志。
         # release 层上限与 Phase-D 上限取 min；None 表示该层不额外限制。
         _combined_effective_addons = _position_effective_max_addons(
             {
@@ -3541,9 +3641,6 @@ def execute_open_position(client, coin, decision, state):
         )
         if _phase_d_effective_max_addons is None and _release_max_addons is None:
             _combined_effective_addons = None
-
-        # ── Phase D: G-D2 缩减加仓档（裁剪多余 addon*_usd 预算） ──
-        # V15_AI_SHADOW=True 时不修改预算值，仅打印日志
         _pd_original_addons = {f"addon{k}_usd": alloc.get(f"addon{k}_usd", 0) for k in [1, 2, 3, 4]}
         alloc = apply_phase_d_addon_trim(
             alloc,
@@ -3864,6 +3961,18 @@ def execute_open_position(client, coin, decision, state):
                     "class_slot_quota": alloc.get("class_slot_quota"),
                     "class_positions_at_entry": alloc.get("class_positions"),
                     "class_budget_remaining_usd": alloc.get("class_budget_remaining_usd"),
+                    "slot_group": alloc.get("slot_group") or _risk_ctx.get("slot_group"),
+                    "group_positions_at_entry": alloc.get("group_positions"),
+                    "group_soft_quota": alloc.get("group_soft_quota"),
+                    "group_hard_cap": alloc.get("group_hard_cap"),
+                    "slot_overflow_at_entry": alloc.get("slot_overflow_allowed"),
+                    "slot_donor_group": alloc.get("slot_donor_group"),
+                    "budget_weight_at_entry": alloc.get("budget_weight"),
+                    "budget_slots_active_at_entry": alloc.get("budget_slots_active"),
+                    "budget_slots_prospective_at_entry": alloc.get("budget_slots_prospective"),
+                    "parameter_provider_status_at_entry": (
+                        (_risk_ctx.get("parameter_provider") or {}).get("status")
+                    ),
                     "class_used_source_at_entry": _risk_ctx.get("class_used_source"),
                     "leader_symbol": _risk_ctx.get("leader_symbol"),
                     "leader_risk_band": (
@@ -3957,6 +4066,8 @@ def execute_open_position(client, coin, decision, state):
                 }
                 if isinstance(stress_aggregate, dict):
                     state["last_stress_loss_aggregate"] = stress_aggregate
+                # 已成功写入持仓，清除该币此前的阻断块，避免 API 把旧阻断当本轮状态。
+                state.setdefault("entry_blocks", {}).pop(coin, None)
                 state["total_trades"] += 1
                 _mark_entry(state, coin, decision)
                 _sync_tp_sl_orders(
@@ -3992,8 +4103,9 @@ def execute_addon(client, coin, pos, state):
     direction = pos.get("direction", "LONG")
     is_short = direction == "SHORT"
 
-    # Phase-D/AI 与 release 层上限统一取 min（未启用时回退 MAX_ADDONS）。
-    eff_max = _position_effective_max_addons(pos)
+    # Phase-D/AI 与 release 层上限统一取 min（未启用时回退当前 MAX_ADDONS）。
+    # 显式传全局值，避免函数默认参数在 import 时绑定后，测试 patch 模块常量不生效。
+    eff_max = _position_effective_max_addons(pos, MAX_ADDONS)
     if addons >= eff_max:
         _log(f"[{coin}] 已达最大加仓次数(当前={addons} 上限={eff_max} 基线MAX={MAX_ADDONS})")
         return False
@@ -4317,8 +4429,9 @@ def _place_addon_grid_orders(client, coin, pos):
     pos_side = "short" if is_short else "long"
     side = "buy" if not is_short else "sell"  # 做多加仓=买入, 做空加仓=卖出
 
-    # Phase-D/AI 与 release 层上限统一取 min（未启用时回退 MAX_ADDONS）。
-    eff_max = _position_effective_max_addons(pos)
+    # Phase-D/AI 与 release 层上限统一取 min（未启用时回退当前 MAX_ADDONS）。
+    # 显式传全局值，避免函数默认参数在 import 时绑定后，测试 patch 模块常量不生效。
+    eff_max = _position_effective_max_addons(pos, MAX_ADDONS)
 
     grid_orders = []
     for i in range(eff_max):
@@ -5005,18 +5118,18 @@ def _load_cycle_assessment_payload() -> Dict[str, Any] | None:
 _CLASS_LEADER_RISK_CACHE: Dict[str, Dict[str, Any]] = {}
 
 
-def _evaluate_class_leader_risk(
+def _evaluate_single_leader_risk(
     client,
     asset_class: str,
-    leaders_map: Dict[str, str],
+    leader_symbol: str,
     *,
     ttl_sec: int | None = None,
     as_of_ms: int | None = None,
 ) -> Dict[str, Any] | None:
-    """评估类别龙头（默认 BTC/SPY）风险带；带进程内 TTL 缓存。"""
+    """评估单个类别龙头风险带；带进程内 TTL 缓存。"""
 
     klass = str(asset_class or "").strip().lower()
-    leader = str(leaders_map.get(klass) or "").strip().upper()
+    leader = str(leader_symbol or "").strip().upper()
     if not leader:
         return None
 
@@ -5079,6 +5192,356 @@ def _evaluate_class_leader_risk(
         return None
 
 
+def _budget_leaders_map() -> Dict[str, str]:
+    """内置龙头默认值为底，env 按类覆盖；不能整串替换导致 commodity 丢失。"""
+
+    from asset_budget_policy import (
+        DEFAULT_BUDGET_LEADERS,
+        parse_class_value_map,
+    )
+
+    configured = parse_class_value_map(get_config("V15_BUDGET_LEADERS", ""))
+    leaders = dict(DEFAULT_BUDGET_LEADERS)
+    leaders.update({str(k).lower(): str(v) for k, v in configured.items() if v})
+    return leaders
+
+
+def _evaluate_class_leader_risk(
+    client,
+    asset_class: str,
+    leaders_map: Dict[str, str],
+    *,
+    ttl_sec: int | None = None,
+    as_of_ms: int | None = None,
+) -> Dict[str, Any] | None:
+    """评估类别龙头；支持 ``XAU|XCU`` 多龙头并取最保守预算档。"""
+
+    from asset_budget_policy import aggregate_leader_risks
+
+    spec = str((leaders_map or {}).get(str(asset_class).lower()) or "").strip()
+    leaders = [item.strip().upper() for item in spec.split("|") if item.strip()]
+    if not leaders:
+        return None
+
+    results: Dict[str, Dict[str, Any] | None] = {}
+    for leader in leaders:
+        results[leader] = _evaluate_single_leader_risk(
+            client,
+            asset_class,
+            leader,
+            ttl_sec=ttl_sec,
+            as_of_ms=as_of_ms,
+        )
+
+    aggregated = aggregate_leader_risks(results)
+    tier = aggregated.get("budget_tier")
+    if not tier:
+        return None
+
+    # 保持旧调用方读取 risk_band 的兼容字段；多龙头时回填最保守档对应 band。
+    tier_to_band = {"risk_on": "low", "neutral": "middle", "defensive": "high"}
+    return {
+        "risk_band": tier_to_band.get(tier, "unknown"),
+        "budget_tier": tier,
+        "leader_status": aggregated.get("leader_status"),
+        "leader_risk_bands": aggregated.get("leader_risk_bands"),
+        "failed_leaders": aggregated.get("failed_leaders"),
+        "valid_leaders": aggregated.get("valid_leaders"),
+        "leader": spec,
+    }
+
+
+_PARAM_POLICY_CACHE: Dict[str, Any] = {"key": None, "ts": 0.0, "policy": None}
+_PARAM_POLICY_CACHE_TTL_SEC = 30.0
+_CLASS_POLICY_STARTUP_LOGGED = False
+
+
+def _resolve_effective_class_policy() -> Dict[str, Any]:
+    """静态 env → Provider 提案的唯一组配额/权重解析入口（短 TTL 缓存）。"""
+
+    from asset_budget_policy import (
+        DEFAULT_CLASS_BUDGET_WEIGHTS,
+        DEFAULT_GROUP_HARD_CAPS,
+        DEFAULT_SLOT_GROUP_MAP,
+        DEFAULT_SLOT_OVERFLOW_MAX,
+        DEFAULT_TOTAL_SLOTS,
+        derive_budget_weights,
+        derive_group_quotas,
+        parse_group_hard_caps,
+        parse_group_map,
+    )
+    from class_parameter_provider import (
+        build_configured_provider,
+        configured_mode,
+        load_proposal,
+        resolve_effective_policy,
+        to_audit_dict,
+    )
+
+    total_slots = int(
+        get_config_int("MAX_CONCURRENT_POSITIONS", DEFAULT_TOTAL_SLOTS) or DEFAULT_TOTAL_SLOTS
+    )
+    group_map = parse_group_map(get_config("V15_SLOT_GROUP_MAP", "") or DEFAULT_SLOT_GROUP_MAP)
+    quotas, quota_source, quota_warnings = derive_group_quotas(
+        explicit_group_quotas=get_config("V15_SLOT_GROUP_QUOTAS", "") or None,
+        legacy_class_quotas=get_config("V15_CLASS_SLOT_QUOTAS", "") or None,
+        group_map=group_map,
+        total_slots=total_slots,
+    )
+    hard_caps, cap_warnings = parse_group_hard_caps(
+        get_config("V15_SLOT_GROUP_HARD_CAPS", "") or None,
+        group_quotas=quotas,
+        total_slots=total_slots,
+    )
+    weights, weight_source, weight_warnings = derive_budget_weights(
+        explicit_weights=get_config("V15_CLASS_BUDGET_WEIGHTS", "") or None,
+        legacy_class_quotas=get_config("V15_CLASS_SLOT_QUOTAS", "") or None,
+        defaults=DEFAULT_CLASS_BUDGET_WEIGHTS,
+    )
+    overflow_max = int(
+        get_config_int("V15_SLOT_OVERFLOW_MAX", DEFAULT_SLOT_OVERFLOW_MAX)
+        or DEFAULT_SLOT_OVERFLOW_MAX
+    )
+
+    provider_env = {
+        "V15_CLASS_PARAM_PROVIDER": str(get_config("V15_CLASS_PARAM_PROVIDER", "none") or "none"),
+        "V15_CLASS_PARAM_MODE": str(get_config("V15_CLASS_PARAM_MODE", "shadow") or "shadow"),
+        "V15_CLASS_PARAM_PROPOSAL_PATH": str(get_config("V15_CLASS_PARAM_PROPOSAL_PATH", "") or ""),
+        "V15_CLASS_PARAM_MAX_AGE_DAYS": str(
+            get_config("V15_CLASS_PARAM_MAX_AGE_DAYS", "100") or "100"
+        ),
+    }
+    mode = configured_mode(provider_env)
+    cache_key = (
+        provider_env["V15_CLASS_PARAM_PROVIDER"],
+        mode,
+        provider_env["V15_CLASS_PARAM_PROPOSAL_PATH"],
+        provider_env["V15_CLASS_PARAM_MAX_AGE_DAYS"],
+        str(quotas),
+        str(weights),
+    )
+    now = time.time()
+    if (
+        _PARAM_POLICY_CACHE.get("key") == cache_key
+        and now - float(_PARAM_POLICY_CACHE.get("ts") or 0.0) < _PARAM_POLICY_CACHE_TTL_SEC
+        and isinstance(_PARAM_POLICY_CACHE.get("policy"), dict)
+    ):
+        return dict(_PARAM_POLICY_CACHE["policy"])
+
+    provider, provider_warnings = build_configured_provider(provider_env)
+    loaded = load_proposal(provider, mode=mode, now=now)
+    overlap_active = bool(V15_SELECT_MODE == "on" and V15_CYCLE_ALLOC_ENABLED)
+    allow_overlap = get_config_bool("V15_CLASS_PARAM_ALLOW_K_CLASS_OVERLAP", False)
+    resolution = resolve_effective_policy(
+        result=loaded,
+        mode=mode,
+        base_group_quotas=quotas,
+        base_budget_weights=weights,
+        group_hard_caps=hard_caps,
+        static_quota_source=quota_source,
+        total_slots=total_slots,
+        k_class_overlap_active=overlap_active,
+        allow_k_class_overlap=allow_overlap,
+        now=now,
+    )
+    resolution["config_warnings"] = (
+        list(quota_warnings) + list(cap_warnings) + list(weight_warnings) + list(provider_warnings)
+    )
+    audit = to_audit_dict(resolution)
+    audit["warnings"] = list(dict.fromkeys(list(audit.get("warnings") or []) + provider_warnings))
+
+    policy = {
+        "total_slots": total_slots,
+        "group_map": group_map,
+        "group_quotas": resolution.get("group_quotas") or quotas,
+        "static_group_quotas": quotas,
+        "quota_source": resolution.get("quota_source") or quota_source,
+        "static_quota_source": quota_source,
+        "weight_source": weight_source,
+        "group_hard_caps": hard_caps or DEFAULT_GROUP_HARD_CAPS,
+        "budget_weights": resolution.get("budget_weights") or weights,
+        "static_budget_weights": weights,
+        "overflow_max": overflow_max,
+        "config_warnings": resolution["config_warnings"],
+        "parameter_provider": audit,
+    }
+    _PARAM_POLICY_CACHE.update({"key": cache_key, "ts": now, "policy": policy})
+    return dict(policy)
+
+
+def _build_slot_policy_view(
+    positions: Dict[str, Dict[str, Any]] | None,
+    *,
+    coin: str | None = None,
+    asset_class: str | None = None,
+    overrides: Dict[str, str] | None = None,
+) -> Dict[str, Any]:
+    """汇总 state 用量并给出当前候选的组槽位/双态预算槽裁决。"""
+
+    from asset_budget_policy import (
+        budget_slots_for_class,
+        evaluate_slot_group,
+        resolve_asset_class,
+        summarize_class_usage,
+        summarize_group_usage,
+    )
+
+    policy = _resolve_effective_class_policy()
+    resolved_class = str(asset_class or "").strip().lower()
+    if not resolved_class and coin:
+        resolved_class = resolve_asset_class(coin, overrides=overrides)
+
+    usage = summarize_class_usage(positions or {}, asset_overrides=overrides)
+    group_usage = summarize_group_usage(
+        usage,
+        policy["group_map"],
+        group_quotas=policy["group_quotas"],
+    )
+    positions_by_group = {
+        group: int(info.get("positions", 0) or 0)
+        for group, info in group_usage.items()
+        if isinstance(info, dict)
+    }
+    group_name = str(policy["group_map"].get(resolved_class) or "crypto")
+    group_positions = positions_by_group.get(group_name, 0)
+    total_positions = len(positions or {})
+    quota_enforce = get_config_bool("V15_CLASS_QUOTA_ENFORCE", True)
+
+    decision = evaluate_slot_group(
+        asset_class=resolved_class,
+        class_positions=int(usage.get(resolved_class, {}).get("positions", 0) or 0),
+        group_positions=group_positions,
+        group_positions_by_group=positions_by_group,
+        total_positions=total_positions,
+        group_map=policy["group_map"],
+        group_quotas=policy["group_quotas"],
+        group_hard_caps=policy["group_hard_caps"],
+        overflow_max=policy["overflow_max"],
+        quota_enforce=quota_enforce,
+        total_slots=policy["total_slots"],
+    )
+    active_slots, prospective_slots = budget_slots_for_class(
+        asset_class=resolved_class,
+        class_positions=int(usage.get(resolved_class, {}).get("positions", 0) or 0),
+        budget_weights=policy["budget_weights"],
+        group_map=policy["group_map"],
+        group_hard_caps=policy["group_hard_caps"],
+        slot_allowed=bool(decision.get("allowed", True)),
+    )
+
+    return {
+        "policy": policy,
+        "class_usage_all": usage,
+        "group_usage": group_usage,
+        "positions_by_group": positions_by_group,
+        "slot_decision": decision,
+        "asset_class": resolved_class,
+        "slot_group": decision.get("slot_group") or group_name,
+        "group_positions": group_positions,
+        "group_soft_quota": decision.get("group_soft_quota"),
+        "group_hard_cap": decision.get("group_hard_cap"),
+        "slot_overflow_allowed": decision.get("slot_overflow_allowed"),
+        "slot_donor_group": decision.get("slot_donor_group"),
+        "budget_weight": float(policy["budget_weights"].get(resolved_class, 1.0)),
+        "budget_slots_active": active_slots,
+        "budget_slots_prospective": prospective_slots,
+        "parameter_provider": policy.get("parameter_provider"),
+        "quota_source": policy.get("quota_source"),
+        "config_warnings": policy.get("config_warnings") or [],
+    }
+
+
+def _refresh_class_policy_snapshot(state: Dict[str, Any], client) -> None:
+    """每轮把类别 tier、组用量和 Provider 审计写入 state（API 不主动请求 K 线）。"""
+
+    from asset_budget_policy import (
+        build_policy_snapshot_payload,
+        parse_class_value_map,
+    )
+
+    positions = state.get("positions", {}) if isinstance(state, dict) else {}
+    overrides = parse_class_value_map(get_config("V15_ASSET_CLASS_OVERRIDES", ""))
+    view = _build_slot_policy_view(positions, overrides=overrides)
+    policy = view["policy"]
+    leaders_map = _budget_leaders_map()
+    mode = str(get_config("V15_RISK_EVALUATOR_MODE", "shadow") or "shadow").lower()
+    tier_mode = str(get_config("V15_BUDGET_TIER_MODE", "leader") or "leader").lower()
+    static_tier = str(get_config("V15_BUDGET_TIER_DEFAULT", "defensive") or "defensive").lower()
+
+    class_states: Dict[str, Any] = {}
+    for klass in ("crypto", "us_stock", "commodity"):
+        class_usage = view["class_usage_all"].get(klass, {})
+        leader_risk = None
+        if mode != "off" and tier_mode in {"leader", "class_leader"}:
+            leader_risk = _evaluate_class_leader_risk(client, klass, leaders_map)
+
+        observed_tier = None
+        leader_status = "static_fallback"
+        risk_band = None
+        failed_leaders: list[str] = []
+        if isinstance(leader_risk, dict):
+            observed_tier = leader_risk.get("budget_tier")
+            risk_band = leader_risk.get("risk_band")
+            leader_status = leader_risk.get("leader_status") or "ok"
+            failed_leaders = list(leader_risk.get("failed_leaders") or [])
+        elif mode != "off" and tier_mode in {"leader", "class_leader"}:
+            leader_status = "unavailable"
+
+        effective_tier = static_tier
+        tier_source = "static_default"
+        if mode == "enforce":
+            if observed_tier:
+                effective_tier = observed_tier
+                tier_source = "class_leader_risk"
+            elif tier_mode in {"leader", "class_leader"}:
+                tier_source = "static_after_leader_unavailable"
+
+        class_states[klass] = {
+            "budget_tier": effective_tier,
+            "observed_budget_tier": observed_tier,
+            "budget_tier_source": tier_source,
+            "risk_band": risk_band,
+            "leader": leaders_map.get(klass),
+            "leader_status": leader_status,
+            "failed_leaders": failed_leaders,
+            "positions": int(class_usage.get("positions", 0) or 0),
+            "used_margin_usd": float(class_usage.get("used_margin", 0.0) or 0.0),
+            "used_source": class_usage.get("used_source", "none"),
+            "budget_weight": float(policy["budget_weights"].get(klass, 1.0)),
+        }
+
+    snapshot = build_policy_snapshot_payload(
+        class_states=class_states,
+        group_usage=view["group_usage"],
+        group_quotas=policy["group_quotas"],
+        group_hard_caps=policy["group_hard_caps"],
+        budget_weights=policy["budget_weights"],
+        quota_source=policy["quota_source"],
+        config_warnings=policy["config_warnings"],
+        parameter_provider=policy["parameter_provider"],
+        evaluated_at_ms=int(time.time() * 1000),
+    )
+    state["class_policy_snapshot"] = snapshot
+
+    global _CLASS_POLICY_STARTUP_LOGGED
+    if not _CLASS_POLICY_STARTUP_LOGGED:
+        tier_mode = str(get_config("V15_BUDGET_TIER_MODE", "leader") or "leader")
+        provider_audit = policy.get("parameter_provider") or {}
+        _log(
+            "[类别策略] 生效配置 "
+            f"slots={policy['total_slots']} "
+            f"group_quotas={policy['group_quotas']} "
+            f"hard_caps={policy['group_hard_caps']} "
+            f"weights={policy['budget_weights']} "
+            f"tier_mode={tier_mode} "
+            f"quota_source={policy['quota_source']} "
+            f"weight_source={policy.get('weight_source')} "
+            f"provider={provider_audit.get('name')}/"
+            f"{provider_audit.get('mode')}/{provider_audit.get('status')}"
+        )
+        _CLASS_POLICY_STARTUP_LOGGED = True
+
+
 def _build_entry_risk_context(
     coin: str,
     direction: str,
@@ -5095,15 +5558,52 @@ def _build_entry_risk_context(
         "asset_class": fallback_class,
         "risk_params": None,
         "decision": None,
-        "release_layer": None,
         "class_usage": {},
         "class_used_margin": 0.0,
         "class_positions": len(positions or {}),
-        "budget_tier": get_config("V15_BUDGET_TIER_DEFAULT", "risk_on"),
+        "budget_tier": get_config("V15_BUDGET_TIER_DEFAULT", "defensive"),
         "budget_tier_source": "static_default",
         "cycle_assessment": None,
         "cycle_provider_covered": False,
+        "slot_decision": None,
+        "budget_slots_active": None,
+        "budget_slots_prospective": None,
+        "parameter_provider": None,
+        "release_layer": None,
     }
+
+    # 组槽位/预算口径先于行情评估计算；即使 K 线/风险评估初始化失败，API 与审计仍有槽位事实。
+    try:
+        from asset_budget_policy import parse_class_value_map as _parse_class_map
+
+        _early_overrides = _parse_class_map(get_config("V15_ASSET_CLASS_OVERRIDES", ""))
+        slot_view = _build_slot_policy_view(positions, coin=coin, overrides=_early_overrides)
+        context.update(
+            {
+                "asset_class": slot_view.get("asset_class") or fallback_class,
+                "slot_decision": slot_view.get("slot_decision"),
+                "slot_group": slot_view.get("slot_group"),
+                "group_positions": slot_view.get("group_positions"),
+                "group_soft_quota": slot_view.get("group_soft_quota"),
+                "group_hard_cap": slot_view.get("group_hard_cap"),
+                "slot_overflow_allowed": slot_view.get("slot_overflow_allowed"),
+                "slot_donor_group": slot_view.get("slot_donor_group"),
+                "budget_weight": slot_view.get("budget_weight"),
+                "budget_slots_active": slot_view.get("budget_slots_active"),
+                "budget_slots_prospective": slot_view.get("budget_slots_prospective"),
+                "parameter_provider": slot_view.get("parameter_provider"),
+                "quota_source": slot_view.get("quota_source"),
+                "policy_config_warnings": slot_view.get("config_warnings"),
+                "class_usage_all": slot_view.get("class_usage_all"),
+                "group_usage": slot_view.get("group_usage"),
+            }
+        )
+        initial_usage = (slot_view.get("class_usage_all") or {}).get(context["asset_class"], {})
+        context["class_usage"] = initial_usage
+        context["class_used_margin"] = initial_usage.get("used_margin", 0.0)
+        context["class_positions"] = initial_usage.get("positions", 0)
+    except Exception as slot_exc:
+        _log(f"[{coin}] 槽位组策略初始化异常(继续风险评估): {slot_exc}")
 
     try:
         from asset_budget_policy import (
@@ -5134,6 +5634,33 @@ def _build_entry_risk_context(
 
         overrides = parse_class_value_map(get_config("V15_ASSET_CLASS_OVERRIDES", ""))
         asset_class = resolve_asset_class(coin, overrides=overrides)
+
+        # 应用 V15_ASSET_CLASS_OVERRIDES 后重算一次，覆盖函数开头的无 override 视图。
+        slot_view = _build_slot_policy_view(
+            positions,
+            asset_class=asset_class,
+            overrides=overrides,
+        )
+        context.update(
+            {
+                "slot_decision": slot_view.get("slot_decision"),
+                "slot_group": slot_view.get("slot_group"),
+                "group_positions": slot_view.get("group_positions"),
+                "group_soft_quota": slot_view.get("group_soft_quota"),
+                "group_hard_cap": slot_view.get("group_hard_cap"),
+                "slot_overflow_allowed": slot_view.get("slot_overflow_allowed"),
+                "slot_donor_group": slot_view.get("slot_donor_group"),
+                "budget_weight": slot_view.get("budget_weight"),
+                "budget_slots_active": slot_view.get("budget_slots_active"),
+                "budget_slots_prospective": slot_view.get("budget_slots_prospective"),
+                "parameter_provider": slot_view.get("parameter_provider"),
+                "quota_source": slot_view.get("quota_source"),
+                "policy_config_warnings": slot_view.get("config_warnings"),
+                "class_usage_all": slot_view.get("class_usage_all"),
+                "group_usage": slot_view.get("group_usage"),
+            }
+        )
+
         provider_classes = parse_class_set(get_config("V15_CYCLE_PROVIDER_CLASSES", "crypto"))
         cycle_payload = _load_cycle_assessment_payload()
         provider_covered = asset_class in provider_classes
@@ -5149,12 +5676,27 @@ def _build_entry_risk_context(
             config=eval_cfg,
         )
 
-        usage = summarize_class_usage(positions or {}, asset_overrides=overrides)
+        usage = slot_view.get("class_usage_all") or summarize_class_usage(
+            positions or {}, asset_overrides=overrides
+        )
         class_usage = usage.get(asset_class, {})
+        context.update(
+            {
+                "class_usage": class_usage,
+                "class_used_margin": class_usage.get("used_margin", 0.0),
+                "class_used_source": class_usage.get("used_source", "none"),
+                "class_positions": class_usage.get("positions", 0),
+            }
+        )
 
+        # 标的层热度/深度/时间释放器：与研究回测共用纯规则模块；只影响预算内收缩，
+        # 不负责宏观类别开关、数据质量门或槽位裁决。
         try:
             context["release_layer"] = _build_release_layer(
-                coin, direction, swap_daily, asset_class
+                coin,
+                direction,
+                swap_daily,
+                asset_class,
             )
         except Exception as release_exc:
             _log(f"[释放器][{coin}] 上下文构造失败(降级不执行): {release_exc}")
@@ -5169,20 +5711,27 @@ def _build_entry_risk_context(
 
         mode = str(get_config("V15_RISK_EVALUATOR_MODE", "shadow") or "shadow").lower()
         tier_mode = str(get_config("V15_BUDGET_TIER_MODE", "leader") or "leader").lower()
-        static_tier = str(get_config("V15_BUDGET_TIER_DEFAULT", "risk_on") or "risk_on")
-        leaders_map = parse_class_value_map(
-            get_config("V15_BUDGET_LEADERS", "crypto:BTC,us_stock:SPY")
-        )
+        static_tier = str(get_config("V15_BUDGET_TIER_DEFAULT", "defensive") or "defensive")
+        leaders_map = _budget_leaders_map()
         leader_symbol = leaders_map.get(asset_class)
         leader_risk = None
         leader_tier = None
+        leader_status = None
         tier_warning = None
 
         if mode != "off" and tier_mode in {"leader", "class_leader"}:
             leader_risk = _evaluate_class_leader_risk(client, asset_class, leaders_map)
-            if isinstance(leader_risk, dict) and leader_risk.get("risk_band"):
-                leader_tier = budget_tier_for_risk_band(leader_risk.get("risk_band") or "unknown")
+            if isinstance(leader_risk, dict):
+                leader_status = leader_risk.get("leader_status")
+                leader_tier = leader_risk.get("budget_tier")
+                if not leader_tier and leader_risk.get("risk_band"):
+                    leader_tier = budget_tier_for_risk_band(
+                        leader_risk.get("risk_band") or "unknown"
+                    )
+                if leader_status == "partial":
+                    tier_warning = "CLASS_LEADER_PARTIAL_UNAVAILABLE"
             else:
+                leader_status = "unavailable"
                 tier_warning = "CLASS_LEADER_RISK_UNAVAILABLE_FALLBACK"
 
         budget_tier = static_tier
@@ -5239,6 +5788,7 @@ def _build_entry_risk_context(
                 "budget_tier": budget_tier,
                 "budget_tier_source": tier_source,
                 "leader_symbol": leader_symbol,
+                "leader_status": leader_status or (leader_risk or {}).get("leader_status"),
                 "leader_risk": leader_risk,
                 "would_budget_tier": would_budget_tier,
                 "cycle_assessment": cycle_payload,
@@ -6749,6 +7299,12 @@ def run_poll_cycle():
     # 8h 刷新公共代币池（对账后再刷新，幽灵仓不再占用币池保留名额）
     refresh_coin_pool(held_coins=list(state.get("positions", {}).keys()))
 
+    # 类别风险档、槽位组用量与周期参数 Provider 审计：每轮写 snapshot 供只读 API 使用。
+    try:
+        _refresh_class_policy_snapshot(state, client)
+    except Exception as _policy_exc:
+        _log(f"[类别策略快照] 刷新失败(保留上一轮 snapshot，不阻断交易): {_policy_exc}")
+
     # ── 冷却状态检查（每轮必检）──
     exit_cooldown_if_expired(state)
     in_cd, remain_hours, cd_reason = is_in_cooldown(state)
@@ -6859,8 +7415,16 @@ def run_poll_cycle():
                         # 门禁2: 单次轮询/全局最多3仓（MAX_CONCURRENT_POSITIONS）
                         pos_count = len(state.get("positions", {}))
                         if pos_count >= MAX_CONCURRENT_POSITIONS:
-                            # 满仓是马丁运行的常态，只记日志/链路 outcome，不再发飞书：
-                            # 每轮每个候选币种各发一条，纯噪音且无处置动作。
+                            # 满仓是马丁运行的常态；写 entry_blocks 供 API 区分全局槽满，
+                            # 但不发飞书，避免每轮每个候选重复噪音。
+                            state.setdefault("entry_blocks", {})[coin] = {
+                                "reason": "GLOBAL_SLOT_CAP_EXCEEDED",
+                                "reason_codes": ["GLOBAL_SLOT_CAP_EXCEEDED"],
+                                "source": "global_slots",
+                                "global_positions": pos_count,
+                                "global_cap": MAX_CONCURRENT_POSITIONS,
+                                "ts": int(time.time()),
+                            }
                             _log(
                                 f"[风控-门禁][{coin}] 持仓数上限 ({pos_count}/"
                                 f"{MAX_CONCURRENT_POSITIONS})，禁止开新仓"

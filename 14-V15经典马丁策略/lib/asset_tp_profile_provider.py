@@ -36,6 +36,8 @@ def canonical_asset_class(
         return "us_stock"
     if value in {"crypto", "cryptocurrency", "digital_asset"}:
         return "crypto"
+    if value in {"commodity", "precious_metal", "industrial_metal", "energy", "agriculture"}:
+        return "commodity"
 
     getter = category_getter or get_category
     try:
@@ -45,9 +47,8 @@ def canonical_asset_class(
         if category_text in {"stock", "us_stock", "equity", "etf", "us_etf"}:
             return "us_stock"
         if category_text in {"commodity", "industrial_metal", "precious_metal"}:
-            # 预算层当前仅设 crypto/us_stock 两类配额；商品/贵金属沿用 crypto 桶，
-            # 但仍保留 SymbolMapper 内更细的资产类别元数据。
-            return "crypto"
+            # 预算层使用独立 commodity 桶；TP 参数仍沿用动态 profile 口径。
+            return "commodity"
     except Exception:
         # 未知代币默认按加密高波动 profile 处理；分类器异常不应阻断交易/回测。
         pass
@@ -68,6 +69,19 @@ def build_asset_tp_profile(coin_or_class: Optional[str]) -> Dict[str, Any]:
             "cap_pct": get_config_float("V15_STOCK_TP_CAP_PCT", 0.05),
             "decay_start_hours": get_config_float("V15_STOCK_TP_DECAY_START_HOURS", 24.0),
             "decay_end_hours": get_config_float("V15_STOCK_TP_DECAY_END_HOURS", 72.0),
+        }
+
+    if asset_class == "commodity":
+        # 第一版仅冻结类别标签；TP/floor/cap 与原 crypto 动态参数完全一致。
+        return {
+            "profile_schema": PROFILE_SCHEMA,
+            "asset_class": "commodity",
+            "initial_mode": "dynamic",
+            "base_pct": get_config_float("BASE_TP_PCT", 0.04),
+            "floor_pct": get_config_float("TP_FLOOR_PCT", 0.04),
+            "cap_pct": get_config_float("TP_CAP_PCT", 0.08),
+            "decay_start_hours": get_config_float("TP_DECAY_START_HOURS", 24.0),
+            "decay_end_hours": get_config_float("TP_DECAY_END_HOURS", 72.0),
         }
 
     return {

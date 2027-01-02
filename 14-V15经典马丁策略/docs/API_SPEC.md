@@ -1102,6 +1102,104 @@ def _trigger_capital_rebuild(state: dict) -> None
 
 ---
 
+## 12. 账户总览只读接口 `GET /api/v15-ct/account-overview`
+
+服务：`lib/v15_api_server.py`（云端 `127.0.0.1:8771`）。该接口在原有持仓、盈亏与 `entry_blocks` 上增量返回槽位组、类别预算线和周期参数 Provider 审计；**前端只渲染，不重算配额或金额**。
+
+### 12.1 `slot_accounting`
+
+槽位计数以 `v15_state.json` 的 `state.positions` 为门控口径；既有顶层 `open_positions` 仍保留 OKX 实时/本地回退的展示语义。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `source` | `"v15_state"` | 固定来源标识 |
+| `global_positions` | int | `len(state.positions)`，全局 5 槽门口径 |
+| `global_cap` | int | `MAX_CONCURRENT_POSITIONS`，当前统一默认/云端显式值为 5 |
+| `global_slots_remaining` | int | `max(0, cap-positions)` |
+| `exchange_positions` | int\|null | OKX 实时仓位数；`live_ok=false` 时为 `null`，不得用它替代 state 槽位 |
+| `state_last_poll` | string\|null | `state.last_poll`（轮末写入，必然晚于轮内 block 时间） |
+| `state_updated_at` | string\|null | `v15_state.json` 文件 mtime（ISO8601），不新增 state 键 |
+
+state 文件缺失或解析失败时 `slot_accounting=null`、`slot_groups=[]`、`class_budget_lines=[]`，并返回非空 `budget_error`；不得用硬编码权益或槽位数伪造实时状态。
+
+### 12.2 `slot_groups[]`
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `group` | string | `crypto` / `tradfi`（`us_stock` + `commodity`） |
+| `positions` | int | 按 state 与 `asset_class` 汇总的组持仓 |
+| `soft_quota` | int | 软配额（和为 5） |
+| `hard_cap` | int | 组硬顶（默认 crypto=4、tradfi=3） |
+| `overflow_used` | int | `max(0, positions-soft_quota)` |
+| `new_slot_available` | bool | 综合基础槽、溢出上限、闲置 donor 组、`V15_CLASS_QUOTA_ENFORCE` 与全局槽后的组容量判断；全局 5 槽满时必为 `false` |
+| `global_slot_available` | bool | `global_positions < global_cap`；即使组内有闲置软配额，全局满时也不能新增 |
+| `donor_groups` | string[] | 组裁决给出的可借用闲置软配额组；全局满时 `new_slot_available=false`，该列表只表示配额缺口，不代表仍有全局槽 |
+
+### 12.3 `class_budget_lines[]`
+
+金额单位均为 **USDT 保证金 envelope 口径**，不是名义价值。`budget_weight` 与 `budget_slots_*` 可为小数（周期乘数），持仓数为整数。
+
+| 字段 | 说明 |
+|---|---|
+| `asset_class` / `slot_group` | `crypto` / `us_stock` / `commodity` 与所属组 |
+| `budget_tier` / `leader` / `leader_status` | 来自 trader 写入的 `state.class_policy_snapshot`；snapshot 缺失时用 `defensive` 并标 `unavailable/static_fallback`，API 不主动请求 K 线 |
+| `budget_weight` | 静态权重 × 生效中的 Provider 乘数 |
+| `budget_slots_active` | `min(hard_cap, max(weight, class_positions))`，用于常态展示 |
+| `budget_slots_prospective` | 仅当组槽位门允许本次新增时为 `min(hard_cap, max(weight, positions+1))`；否则 `null` |
+| `prospective_slot_allowed` | 本次候选是否通过组槽位裁决 |
+| `used_margin_usd` / `used_source` | state 保守 envelope 汇总，`used_source=state_budget` |
+| `active_target_margin_usd` / `active_remaining_margin_usd` | API 常态预算线（active） |
+| `prospective_target_margin_usd` / `prospective_remaining_margin_usd` | 候选路径预算线；组门拒绝或权益不可用时为 `null` |
+
+顶层另返回：
+
+```text
+budget_policy_schema = "class_budget_pool.v2"
+quota_source / static_quota_source
+config_warnings[]
+account_margin_target_pct
+budget_weights_are_class_lines_not_additive_account_cap = true
+budget_error
+parameter_provider
+snapshot_fresh
+snapshot_stale
+snapshot_age_sec
+```
+
+`snapshot_fresh` 以 `class_policy_snapshot.evaluated_at_ms` 与 API 当前时间比较，默认 TTL 1800 秒（允许 300 秒时钟偏移）。snapshot 缺失、无时间戳或过期时：类别 tier 回退 `defensive`、`leader_status=unavailable/static_fallback`，且不采用 Provider 的 `effective_*` 配额/权重，改为 API 静态配置兜底；顶层 `quota_source/static_quota_source` 也回到静态来源，并写 `CLASS_POLICY_SNAPSHOT_STALE`。
+
+三类权重和为 6，类别 target 算术和**不是账户总保证金上限**；账户级 `V15_MARGIN_TARGET_PCT=0.80`、可用资金、挂单冻结、单币 envelope 硬顶和 OKX `51008` 仍是共享资金门。OKX 权益不可用时所有金额字段为 `null`，但槽位计数仍可由 state 计算。
+
+### 12.4 `parameter_provider`
+
+原样透传 `state.class_policy_snapshot.parameter_provider`；旧 state 缺失时返回 `name="none"`, `mode="off"`, `status="disabled"` 和空但结构完整的 `segments`。关键字段：
+
+```text
+name / mode / status / schema / as_of / generated_at
+source_hash / source_idempotency_key
+segments.slot_group_quotas.{present,valid,applied,value,errors}
+segments.budget_weights.{present,valid,applied,value,errors}
+static_quota_source
+proposed_slot_group_quotas / proposed_budget_weight_multipliers
+effective_slot_group_quotas / effective_budget_weights
+warnings[] / evaluated_at
+```
+
+`shadow` 与 `segments.*.applied=false` 的提案值不得展示为已生效。snapshot 过期时该对象额外带 `stale=true`，其中历史 `effective_*` 不再用于本响应的槽位/预算计算。状态码、段级隔离、hard cap 与 `blocked_double_count` 语义见 [周期参数 Provider 契约](./CONTRACT-V15-类别参数周期提供方-v1.md)。
+
+### 12.5 `entry_blocks` 与 `stale`
+
+API 对每个 block 复制并增加只读 `stale: bool`，不写回 state。判断窗口默认 1800 秒，并以 `state.last_poll`（轮末时间）为锚点减去窗口；缺少有效 `last_poll` 时退化为当前时间。常见 `source`：
+
+- `global_slots` + `GLOBAL_SLOT_CAP_EXCEEDED`
+- `slot_group` + `SLOT_GROUP_HARD_CAP_EXCEEDED` / `SLOT_OVERFLOW_UNAVAILABLE`（兼容别名 `CLASS_SLOT_QUOTA_EXCEEDED`）
+- `class_budget` + `CLASS_BUDGET_EXHAUSTED`
+- `capital_manager` / `risk_policy`
+
+成功开仓并写入 `state.positions` 后，trader 删除该币的 `entry_blocks[coin]`；未成交的历史块不物理清理，由 `stale` 表达“最近一次阻断”而非“本轮仍阻断”。
+
+---
+
 ## 调用关系速查
 
 ```

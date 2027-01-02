@@ -27,17 +27,24 @@ sys.path.insert(0, str(BASE_DIR / "core"))
 sys.path.insert(0, str(BASE_DIR / "lib"))
 
 import symbol_mapper  # noqa: E402
+from asset_budget_policy import (  # noqa: E402
+    annotate_entry_blocks,
+    build_account_policy_view,
+)
+from capital_manager import (  # noqa: E402
+    V15_CLASS_QUOTA_ENFORCE,
+    V15_MARGIN_TARGET_PCT,
+    _resolve_group_policy_config,
+    calculate_capital_allocation,
+    calculate_single_position_cost,
+    get_account_balance,
+    get_current_positions,
+)
 from capital_manager import (  # noqa: E402
     V15_MAX_POSITION_USD as _V15_MAX_POSITION_USD,
 )
 from capital_manager import (  # noqa: E402
     V15_MAX_TOTAL_NOTIONAL_USD as _V15_MAX_TOTAL_NOTIONAL_USD,
-)
-from capital_manager import (  # noqa: E402
-    calculate_capital_allocation,
-    calculate_single_position_cost,
-    get_account_balance,
-    get_current_positions,
 )
 from capital_manager_engine import CapitalManagerEngine  # noqa: E402
 from coin_pool_loader import load_coin_pool  # noqa: E402
@@ -189,16 +196,35 @@ RISK_AUDIT_FIELDS = (
 )
 
 
-def _load_v15_state_snapshot():
-    state_file = BASE_DIR / "data" / "v15_state.json"
+V15_STATE_FILE = BASE_DIR / "data" / "v15_state.json"
+
+
+def _read_v15_state_file():
+    """返回 ``(state, updated_at_iso, readable)``；不吞掉文件 mtime。"""
+
+    state_file = V15_STATE_FILE
     if not state_file.exists():
-        return {}
+        return {}, None, False
     try:
+        updated_at = datetime.fromtimestamp(state_file.stat().st_mtime, tz=timezone.utc).isoformat()
         with open(state_file) as f:
             state = json.load(f)
-        return state if isinstance(state, dict) else {}
+        if not isinstance(state, dict):
+            return {}, updated_at, False
+        return state, updated_at, True
     except Exception:
-        return {}
+        try:
+            updated_at = datetime.fromtimestamp(
+                state_file.stat().st_mtime, tz=timezone.utc
+            ).isoformat()
+        except OSError:
+            updated_at = None
+        return {}, updated_at, False
+
+
+def _load_v15_state_snapshot():
+    state, _updated_at, readable = _read_v15_state_file()
+    return state if readable else {}
 
 
 def _risk_audit_fields(position):
@@ -452,7 +478,7 @@ class V15APIHandler(BaseHTTPRequestHandler):
             baseline_eq = baseline.get("okx_total_eq_baseline")
 
             # ── 持仓：优先 OKX 实时，降级用 v15_state.json ──
-            v15_state = _load_v15_state_snapshot()
+            v15_state, state_updated_at, state_readable = _read_v15_state_file()
             state_positions = v15_state.get("positions", {}) or {}
             okx_positions = get_current_positions() if live_ok else []
             use_local = (not live_ok) or (len(okx_positions) == 0)
@@ -494,8 +520,59 @@ class V15APIHandler(BaseHTTPRequestHandler):
             total_trades = int(v15_state.get("total_trades", 0) or 0)
             total_wins = int(v15_state.get("total_wins", 0) or 0)
             consecutive_losses = int(v15_state.get("consecutive_losses", 0) or 0)
-            entry_blocks = v15_state.get("entry_blocks", {}) or {}
+            raw_entry_blocks = v15_state.get("entry_blocks", {}) or {}
+            entry_blocks = annotate_entry_blocks(
+                raw_entry_blocks,
+                last_poll_iso=v15_state.get("last_poll"),
+            )
             stress_aggregate = v15_state.get("last_stress_loss_aggregate")
+
+            # ── 槽位组 / 类别预算线 / Provider 审计（state 口径，前端不重算）──
+            try:
+                group_policy = _resolve_group_policy_config()
+                policy_view = build_account_policy_view(
+                    state=v15_state,
+                    state_available=bool(state_readable),
+                    equity_usd=current_okx_eq if live_ok else None,
+                    exchange_positions_count=(len(okx_positions) if live_ok else None),
+                    live_ok=live_ok,
+                    state_updated_at=state_updated_at,
+                    total_slots=group_policy["total_slots"],
+                    group_map=group_policy["group_map"],
+                    group_quotas=group_policy["group_quotas"],
+                    group_hard_caps=group_policy["group_hard_caps"],
+                    budget_weights=group_policy["budget_weights"],
+                    quota_source=group_policy["quota_source"],
+                    static_quota_source=group_policy["quota_source"],
+                    config_warnings=group_policy["config_warnings"],
+                    account_margin_target_pct=float(V15_MARGIN_TARGET_PCT),
+                    overflow_max=group_policy["overflow_max"],
+                    quota_enforce=bool(V15_CLASS_QUOTA_ENFORCE),
+                    asset_overrides=group_policy.get("asset_overrides") or {},
+                )
+            except Exception as policy_exc:
+                policy_view = {
+                    "slot_accounting": None,
+                    "slot_groups": [],
+                    "class_budget_lines": [],
+                    "budget_policy_schema": "class_budget_pool.v2",
+                    "quota_source": "error",
+                    "static_quota_source": None,
+                    "config_warnings": [f"policy_view_error:{type(policy_exc).__name__}"],
+                    "account_margin_target_pct": float(V15_MARGIN_TARGET_PCT),
+                    "budget_weights_are_class_lines_not_additive_account_cap": True,
+                    "budget_error": str(policy_exc),
+                    "parameter_provider": {
+                        "name": "none",
+                        "mode": "off",
+                        "status": "error",
+                        "segments": {},
+                        "warnings": [str(policy_exc)],
+                    },
+                    "snapshot_fresh": False,
+                    "snapshot_stale": False,
+                    "snapshot_age_sec": None,
+                }
 
             # ── 盈亏计算（基于基准 OKX 权益差值 = 策略自身收益）──
             total_pnl = None
@@ -549,6 +626,25 @@ class V15APIHandler(BaseHTTPRequestHandler):
                 "live_ok": live_ok,
                 "live_error": live_error,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
+                **{
+                    key: policy_view.get(key)
+                    for key in (
+                        "slot_accounting",
+                        "slot_groups",
+                        "class_budget_lines",
+                        "budget_policy_schema",
+                        "quota_source",
+                        "static_quota_source",
+                        "config_warnings",
+                        "account_margin_target_pct",
+                        "budget_weights_are_class_lines_not_additive_account_cap",
+                        "budget_error",
+                        "parameter_provider",
+                        "snapshot_fresh",
+                        "snapshot_stale",
+                        "snapshot_age_sec",
+                    )
+                },
             }
             self._send_json(response)
         except Exception as e:

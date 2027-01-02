@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -194,3 +195,359 @@ def test_negative_or_invalid_inputs_are_clamped():
     assert policy["class_used_margin_usd"] == 0.0
     assert policy["class_positions"] == 0
     assert policy["budget_tier"] == "defensive"
+
+
+# ---------------------------------------------------------------------------
+# V15 商品类别 + tradfi 组 + 动态溢出槽
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("symbol", ["XAG", "XCU", "XAU"])
+def test_commodity_assets_canonicalize_to_commodity(symbol):
+    assert abp.resolve_asset_class(symbol) == "commodity"
+
+
+def test_default_group_mapping_and_quota_derivation():
+    group_map = abp.parse_group_map(abp.DEFAULT_SLOT_GROUP_MAP_RAW)
+    assert group_map == {
+        "crypto": "crypto",
+        "us_stock": "tradfi",
+        "commodity": "tradfi",
+    }
+    assert abp.resolve_slot_group("XAG", group_map) == "tradfi"
+    assert abp.resolve_slot_group("NVDA", group_map) == "tradfi"
+    assert abp.resolve_slot_group("BTC", group_map) == "crypto"
+
+    quotas, source, warnings = abp.derive_group_quotas(
+        explicit_group_quotas="crypto:4,tradfi:1",
+        legacy_class_quotas=None,
+        group_map=group_map,
+    )
+    assert quotas == {"crypto": 4, "tradfi": 1}
+    assert source == "env_group_quotas"
+    assert isinstance(warnings, list)
+
+    legacy_quotas, legacy_source, legacy_warnings = abp.derive_group_quotas(
+        explicit_group_quotas=None,
+        legacy_class_quotas="crypto:3,us_stock:2",
+        group_map=group_map,
+    )
+    assert legacy_quotas == {"crypto": 3, "tradfi": 2}
+    assert legacy_source == "legacy_class_quotas_derived"
+    assert legacy_warnings
+
+    # 旧配置缺 commodity 时，不得把商品预算权重 1 当成显式类配额参与 max。
+    only_crypto, only_source, _ = abp.derive_group_quotas(
+        explicit_group_quotas=None,
+        legacy_class_quotas="crypto:3",
+        group_map=group_map,
+    )
+    assert only_crypto == {"crypto": 3, "tradfi": 2}
+    assert only_source == "legacy_class_quotas_derived"
+
+
+def test_budget_weights_inherit_legacy_class_quotas_only_for_crypto_and_stock():
+    weights, source, warnings = abp.derive_budget_weights(
+        explicit_weights=None,
+        legacy_class_quotas="crypto:4,us_stock:1",
+    )
+    assert weights == {"crypto": 4.0, "us_stock": 1.0, "commodity": 1.0}
+    assert source == "legacy_class_quotas_derived"
+    assert warnings
+
+    explicit, explicit_source, _ = abp.derive_budget_weights(
+        explicit_weights="crypto:3.5,us_stock:2,commodity:1.1",
+        legacy_class_quotas="crypto:4,us_stock:1",
+    )
+    assert explicit["crypto"] == 3.5
+    assert explicit["commodity"] == pytest.approx(1.1)
+    assert explicit_source == "env_class_budget_weights"
+
+
+def test_group_usage_sums_us_stock_and_commodity_into_tradfi():
+    group_map = abp.DEFAULT_SLOT_GROUP_MAP
+    class_usage = {
+        "us_stock": {"positions": 1, "used_margin": 600.72},
+        "commodity": {"positions": 1, "used_margin": 0.0},
+        "crypto": {"positions": 3, "used_margin": 2277.8},
+    }
+
+    groups = abp.summarize_group_usage(
+        class_usage,
+        group_map,
+        group_quotas={"crypto": 3, "tradfi": 2},
+    )
+
+    assert groups["tradfi"]["positions"] == 2
+    assert groups["tradfi"]["classes"] == {"us_stock": 1, "commodity": 1}
+    assert groups["tradfi"]["overflow_used"] == 0
+    assert groups["crypto"]["positions"] == 3
+
+
+def test_tradfi_has_base_slot_and_crypto_can_borrow_idle_tradfi_slot():
+    group_map = abp.DEFAULT_SLOT_GROUP_MAP
+    caps = {"crypto": 4, "tradfi": 3}
+    quotas = {"crypto": 3, "tradfi": 2}
+
+    base = abp.evaluate_slot_group(
+        asset_class="commodity",
+        class_positions=0,
+        group_positions=1,
+        group_positions_by_group={"crypto": 3, "tradfi": 1},
+        total_positions=4,
+        group_map=group_map,
+        group_quotas=quotas,
+        group_hard_caps=caps,
+    )
+    assert base["allowed"] is True
+    assert base["slot_overflow_allowed"] is False
+    assert base["slot_donor_group"] is None
+
+    overflow = abp.evaluate_slot_group(
+        asset_class="crypto",
+        class_positions=3,
+        group_positions=3,
+        group_positions_by_group={"crypto": 3, "tradfi": 1},
+        total_positions=4,
+        group_map=group_map,
+        group_quotas=quotas,
+        group_hard_caps=caps,
+    )
+    assert overflow["allowed"] is True
+    assert overflow["slot_overflow_allowed"] is True
+    assert overflow["slot_donor_group"] == "tradfi"
+    assert overflow["group_soft_quota"] == 3
+
+
+def test_group_hard_cap_and_no_donor_block():
+    group_map = abp.DEFAULT_SLOT_GROUP_MAP
+    caps = {"crypto": 4, "tradfi": 3}
+    quotas = {"crypto": 3, "tradfi": 2}
+
+    hard_capped = abp.evaluate_slot_group(
+        asset_class="crypto",
+        class_positions=4,
+        group_positions=4,
+        group_positions_by_group={"crypto": 4, "tradfi": 1},
+        total_positions=5,
+        group_map=group_map,
+        group_quotas=quotas,
+        group_hard_caps=caps,
+    )
+    assert hard_capped["allowed"] is False
+    assert "SLOT_GROUP_HARD_CAP_EXCEEDED" in hard_capped["reason_codes"]
+
+    no_donor = abp.evaluate_slot_group(
+        asset_class="commodity",
+        class_positions=0,
+        group_positions=2,
+        group_positions_by_group={"crypto": 3, "tradfi": 2},
+        total_positions=5,
+        group_map=group_map,
+        group_quotas=quotas,
+        group_hard_caps=caps,
+    )
+    assert no_donor["allowed"] is False
+    assert "SLOT_OVERFLOW_UNAVAILABLE" in no_donor["reason_codes"]
+
+
+def test_total_overflow_cap_blocks_even_when_group_below_hard_cap():
+    decision = abp.evaluate_slot_group(
+        asset_class="commodity",
+        class_positions=1,
+        group_positions=2,
+        group_positions_by_group={"crypto": 4, "tradfi": 2},
+        total_positions=6,
+        group_map=abp.DEFAULT_SLOT_GROUP_MAP,
+        group_quotas={"crypto": 3, "tradfi": 2},
+        group_hard_caps={"crypto": 5, "tradfi": 4},
+        overflow_max=1,
+        total_slots=6,
+    )
+    assert decision["allowed"] is False
+    assert "SLOT_OVERFLOW_UNAVAILABLE" in decision["reason_codes"]
+
+
+def test_quota_enforce_false_downgrades_group_code_but_not_global_gate():
+    decision = abp.evaluate_slot_group(
+        asset_class="crypto",
+        class_positions=4,
+        group_positions=4,
+        group_positions_by_group={"crypto": 4, "tradfi": 1},
+        total_positions=5,
+        group_map=abp.DEFAULT_SLOT_GROUP_MAP,
+        group_quotas={"crypto": 3, "tradfi": 2},
+        group_hard_caps={"crypto": 4, "tradfi": 3},
+        quota_enforce=False,
+    )
+    assert decision["allowed"] is True
+    assert decision["reason_codes"] == []
+    assert "SLOT_GROUP_HARD_CAP_EXCEEDED" in decision["warning_codes"]
+
+
+def test_active_and_prospective_budget_slots():
+    weights = {"crypto": 3, "us_stock": 2, "commodity": 1}
+    caps = {"crypto": 4, "tradfi": 3}
+    group_map = abp.DEFAULT_SLOT_GROUP_MAP
+
+    active, prospective = abp.budget_slots_for_class(
+        asset_class="commodity",
+        class_positions=0,
+        budget_weights=weights,
+        group_map=group_map,
+        group_hard_caps=caps,
+        slot_allowed=True,
+    )
+    assert active == pytest.approx(1.0)
+    assert prospective == pytest.approx(1.0)
+
+    _, second = abp.budget_slots_for_class(
+        asset_class="commodity",
+        class_positions=1,
+        budget_weights=weights,
+        group_map=group_map,
+        group_hard_caps=caps,
+        slot_allowed=True,
+    )
+    assert second == pytest.approx(2.0)
+
+    _, blocked = abp.budget_slots_for_class(
+        asset_class="commodity",
+        class_positions=2,
+        budget_weights=weights,
+        group_map=group_map,
+        group_hard_caps=caps,
+        slot_allowed=False,
+    )
+    assert blocked is None
+
+    _, crypto_overflow = abp.budget_slots_for_class(
+        asset_class="crypto",
+        class_positions=3,
+        budget_weights=weights,
+        group_map=group_map,
+        group_hard_caps=caps,
+        slot_allowed=True,
+    )
+    assert crypto_overflow == pytest.approx(4.0)
+
+
+def test_budget_weight_multiplier_is_allowed_to_be_fractional():
+    parsed = abp.parse_weight_map(
+        "crypto:3.9,us_stock:2,commodity:1.2",
+        defaults=abp.DEFAULT_CLASS_BUDGET_WEIGHTS,
+    )
+    assert parsed["crypto"] == pytest.approx(3.9)
+    active, prospective = abp.budget_slots_for_class(
+        asset_class="crypto",
+        class_positions=3,
+        budget_weights=parsed,
+        group_map=abp.DEFAULT_SLOT_GROUP_MAP,
+        group_hard_caps={"crypto": 4, "tradfi": 3},
+        slot_allowed=True,
+    )
+    assert active == pytest.approx(3.9)
+    assert prospective == pytest.approx(4.0)
+
+
+def test_aggregate_leader_risks_most_conservative_and_partial():
+    ok = abp.aggregate_leader_risks(
+        {
+            "XAU": {"risk_band": "low"},
+            "XCU": {"risk_band": "middle"},
+        }
+    )
+    assert ok["budget_tier"] == "neutral"
+    assert ok["leader_status"] == "ok"
+    assert ok["failed_leaders"] == []
+
+    partial = abp.aggregate_leader_risks(
+        {
+            "XAU": {"risk_band": "low"},
+            "XCU": None,
+        }
+    )
+    assert partial["budget_tier"] == "risk_on"
+    assert partial["leader_status"] == "partial"
+    assert partial["failed_leaders"] == ["XCU"]
+
+    unavailable = abp.aggregate_leader_risks(
+        {
+            "XAU": None,
+            "XCU": {"available": False},
+        }
+    )
+    assert unavailable["budget_tier"] is None
+    assert unavailable["leader_status"] == "unavailable"
+
+
+def test_policy_snapshot_payload_contains_group_and_provider_audit():
+    snapshot = abp.build_policy_snapshot_payload(
+        class_states={
+            "commodity": {
+                "budget_tier": "neutral",
+                "leader": "XAU|XCU",
+                "leader_status": "ok",
+            }
+        },
+        group_usage={
+            "tradfi": {"positions": 1, "overflow_used": 0},
+        },
+        group_quotas={"crypto": 3, "tradfi": 2},
+        group_hard_caps={"crypto": 4, "tradfi": 3},
+        budget_weights={"crypto": 3, "us_stock": 2, "commodity": 1},
+        quota_source="env_group_quotas",
+        config_warnings=[],
+        parameter_provider={"name": "none", "status": "disabled"},
+        evaluated_at_ms=1_700_000_000_000,
+    )
+
+    assert snapshot["schema"] == abp.CLASS_POLICY_SNAPSHOT_SCHEMA
+    assert snapshot["quota_source"] == "env_group_quotas"
+    assert snapshot["groups"]["tradfi"]["positions"] == 1
+    assert snapshot["classes"]["commodity"]["budget_tier"] == "neutral"
+    assert snapshot["parameter_provider"]["status"] == "disabled"
+    assert snapshot["evaluated_at_ms"] == 1_700_000_000_000
+
+
+def test_entry_block_stale_uses_poll_window_not_simple_timestamp_order():
+    last_poll = "2023-11-15T00:10:00+00:00"
+    last_poll_ts = int(datetime.fromisoformat(last_poll).timestamp())
+
+    # 约 2.3 小时前的阻断块，超过 30 分钟扫描窗口。
+    assert (
+        abp.is_entry_block_stale(
+            block_ts=1_700_000_000,
+            last_poll_iso=last_poll,
+        )
+        is True
+    )
+
+    # 虽然早于 last_poll（轮末写入），但仍在最近一轮扫描窗口内，不算 stale。
+    assert (
+        abp.is_entry_block_stale(
+            block_ts=last_poll_ts - 120,
+            last_poll_iso=last_poll,
+        )
+        is False
+    )
+
+    # 缺少 last_poll 时退化为当前时间窗口判断。
+    assert (
+        abp.is_entry_block_stale(
+            block_ts=1_700_000_000,
+            last_poll_iso=None,
+            current_ts=1_700_011_800,
+            window_sec=1800,
+        )
+        is True
+    )
+    assert (
+        abp.is_entry_block_stale(
+            block_ts=1_700_011_700,
+            last_poll_iso=None,
+            current_ts=1_700_011_800,
+            window_sec=1800,
+        )
+        is False
+    )

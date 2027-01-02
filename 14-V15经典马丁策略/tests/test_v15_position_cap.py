@@ -50,13 +50,16 @@ def _reload_cm(env: Optional[dict] = None):
         ):
             del sys.modules[mod]
     backup = {}
+    # T9 用例验证旧名义预算公式下的仓位上限；显式关闭新 margin envelope 默认值。
+    merged_env = {"V15_MARGIN_TARGET_PCT": "0"}
     if env:
-        for k, v in env.items():
-            backup[k] = os.environ.get(k)
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = str(v)
+        merged_env.update(env)
+    for k, v in merged_env.items():
+        backup[k] = os.environ.get(k)
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = str(v)
     try:
         import capital_manager  # type: ignore
 

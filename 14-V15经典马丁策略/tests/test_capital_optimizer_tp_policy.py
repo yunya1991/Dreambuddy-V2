@@ -21,14 +21,14 @@ def test_canonical_asset_class_accepts_stock_aliases_and_unknown_defaults_crypto
     assert canonical_asset_class("UNKNOWN_TOKEN_XYZ") == "crypto"
 
 
-def test_canonical_asset_class_maps_etfs_to_us_stock_and_commodities_to_crypto_bucket():
+def test_canonical_asset_class_maps_etfs_to_us_stock_and_commodities_to_commodity_bucket():
     # ETF 与美股个股共用交易时段/TP profile 和 us_stock 类别配额。
     assert canonical_asset_class("SPY") == "us_stock"
     assert canonical_asset_class("QQQ") == "us_stock"
-    # 当前预算层只有 crypto/us_stock 两档；商品/贵金属沿用 crypto 风险桶，
-    # 不在本次白名单扩容中引入第三套配额。
-    assert canonical_asset_class("XCU") == "crypto"
-    assert canonical_asset_class("XAG") == "crypto"
+    # 商品在预算层独立成类；TP 参数仍沿用动态 crypto profile 口径。
+    assert canonical_asset_class("XCU") == "commodity"
+    assert canonical_asset_class("XAG") == "commodity"
+    assert canonical_asset_class("XAU") == "commodity"
 
 
 def test_build_stock_and_crypto_profiles_from_env(monkeypatch):

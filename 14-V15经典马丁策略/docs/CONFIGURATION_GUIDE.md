@@ -95,10 +95,10 @@
 | `MAX_ADDONS_PER_POSITION` | `3` | 最大加仓次数 | common |
 | `ADDON_PCT` | `0.08` | 加仓间距 | common |
 | `BASE_TP_PCT` | `0.04` | 基础止盈比例 | common |
-| `MAX_CONCURRENT_POSITIONS` | `3` | 最大并发持仓数 | v15 |
+| `MAX_CONCURRENT_POSITIONS` | `5` | V15 state 口径的全局并发持仓硬上限；trader 与 capital manager 默认值已统一为 5，云端以 `/home/luke/.v15-trader.env` 显式值为准 | v15 / env |
 | `V15_COINS` | - | 监控币种列表 | v15 |
 | `V15_COIN_ALLOWLIST` | - | 显式代币白名单（逗号分隔）。非空时**取代**季度池/env/公共池成为唯一候选集合，仍继续过 OKX 支持性与马丁风控（白名单只是交易上限） | v15 |
-| `V15_MARGIN_TARGET_PCT` | `0` | 保证金目标模式：`>0` 时进入 `margin_envelope_v2`，单币预算表示「首单 + 全部启用加仓层」的真实保证金 envelope；标准额=`权益×PCT/MAX_CONCURRENT_POSITIONS`，并受 `V15_COIN_BUDGET_MIN/MAX_RATIO` 与 `V15_COIN_MARGIN_CAP_PCT` 约束；`0`=关闭，旧口径不变 | v15 / env |
+| `V15_MARGIN_TARGET_PCT` | `0.80` | 账户保证金总目标；`>0` 时进入 `margin_envelope_v2`，单币预算表示「首单 + 全部启用加仓层」的真实保证金 envelope；标准额=`权益×PCT/MAX_CONCURRENT_POSITIONS`，并受 `V15_COIN_BUDGET_MIN/MAX_RATIO` 与 `V15_COIN_MARGIN_CAP_PCT` 约束；测试旧公式时可显式设 `0` | v15 / env |
 | `V15_ENVELOPE_CENTER_MULT` | `1.60` | v2 信号乘数中枢校准：原始 `combined_mult` 先除以该值，再乘周期/估值 `budget_multiplier`；`1.0`=不校准。`2.0 / 1.25 = 1.60` 可使乘数上限对应 20% 单币上限 | v15 / env |
 | `V15_COIN_MARGIN_CAP_PCT` | `0.20` | 单币「首单 + 全部加仓层」保证金 envelope 占总权益硬上限；标准档为 `V15_MARGIN_TARGET_PCT / MAX_CONCURRENT_POSITIONS`（当前线上 80%/5=16%） | v15 / env |
 | `V15_BASE_ENVELOPE_RATIO` | `0.22` | v2 envelope 内首单保证金占比；剩余 `1-该值` 按 `ADDON1..N` 的 `5:10:20(:35)` 比例分配给启用的加仓层 | v15 / env |
@@ -107,6 +107,29 @@
 | `V15_PRIORITY_COINS` | `ZEC,ANTHROPIC` | 信号优先模式下的第一优先币组（逗号分隔），组内仍按 conf 降序；**显式置空 `V15_PRIORITY_COINS=` 表示不设优先组，全部标的纯按技评/conf 排序** | v15 |
 | `V15_TECH_RATING_ENABLED` | `false` | 技术指标评级（复用 `yijing_bridge` 8 维评分：technical 0.35/trend 0.25/flow 0.2/supply_demand 0.2 → 0-100 分）作为排序第二键（评级降序优先于 conf）；K线复用 `v15_signal.fetch_candles` 缓存，失败降级为按 conf | v15 |
 | `V15_YIJING_ENABLED` | `false` | Phase C 易经推理开关（默认关闭，v15-final最终形态不启用） | v15 |
+
+#### 类别槽位组、预算线与周期参数 Provider
+
+| 配置项 | 默认值 | 说明 |
+|--------|--------|------|
+| `V15_SLOT_GROUP_MAP` | `crypto:crypto,us_stock:tradfi,commodity:tradfi` | 一级资产类 → 槽位组；`us_stock` 与 `commodity` 共享 `tradfi` 组 |
+| `V15_SLOT_GROUP_QUOTAS` | `crypto:3,tradfi:2` | 组软配额，合计应等于全局槽位 5；非法和会确定性归一并写 `config_warnings` |
+| `V15_SLOT_GROUP_HARD_CAPS` | `crypto:4,tradfi:3` | 组硬顶；不得小于软配额、不得超过全局 5。周期 Provider 不能修改硬顶 |
+| `V15_SLOT_OVERFLOW_MAX` | `1` | 全账户最多借用闲置软配额的溢出槽数 |
+| `V15_CLASS_BUDGET_WEIGHTS` | `crypto:3,us_stock:2,commodity:1` | 类别预算线的槽等价权重；和为 6，**不是可加总的账户保证金上限** |
+| `V15_BUDGET_LEADERS` | `crypto:BTC,us_stock:SPY,commodity:XAU\|XCU` | 类别龙头；多龙头用 `\|` 分隔并取最保守档。env 按类覆盖内置默认，不会整串替换掉商品龙头 |
+| `V15_BUDGET_TIER_MODE` | `leader` | `leader` / `static` / `risk`；资金层与风险上下文默认已统一 |
+| `V15_BUDGET_TIER_DEFAULT` | `defensive` | 龙头全失败或静态模式的保守兜底档 |
+| `V15_CLASS_QUOTA_ENFORCE` | `true` | `false` 时组槽位码降级为 warning 且放行候选；全局 5 槽硬门不受影响 |
+| `V15_CLASS_BUDGET_ENABLED` | `true` | 类别预算线强制开关；与组槽位开关独立 |
+| `V15_CLASS_SLOT_QUOTAS` | 空 | 旧版类别配额；仅当未配置 `V15_SLOT_GROUP_QUOTAS` 时派生：`tradfi=max(us_stock, commodity 实际显式配额)`。缺 `commodity` 时不会拿预算权重 1 参与 max。若未显式配置 `V15_CLASS_BUDGET_WEIGHTS`，`crypto/us_stock` 预算权重也继承旧值，`commodity` 固定从 1 起步 |
+| `V15_CLASS_PARAM_PROVIDER` | `none` | 周期参数提供方：`none`（零文件 IO）/ `file`（读取 `v15_class_parameters.v1` JSON） |
+| `V15_CLASS_PARAM_MODE` | `shadow` | `off` 不读取；`shadow` 只校验和审计差异；`enforce` 且对应参数段有效才覆盖软配额/权重乘数 |
+| `V15_CLASS_PARAM_PROPOSAL_PATH` | 空 | file Provider 的提案路径；缺失时状态为 `source_missing` 并回退静态配置 |
+| `V15_CLASS_PARAM_MAX_AGE_DAYS` | `100` | 提案 TTL 兜底；提案自带 `ttl_seconds` 时优先 |
+| `V15_CLASS_PARAM_ALLOW_K_CLASS_OVERLAP` | `false` | 当 `V15_SELECT_MODE=on` 且 `V15_CYCLE_ALLOC_ENABLED=true` 时，Provider enforce 默认被 `blocked_double_count` 阻断；显式 `true` 才允许与旧 `k_class` 叠加并保留高风险告警 |
+
+> 类别 target 公式为 `equity × p_tier × budget_slots / 5`；`active` 用于 API 常态展示，`prospective` 仅在组槽位门允许本次新增时用于资金分配。账户级 `V15_MARGIN_TARGET_PCT=0.80`、可用保证金、挂单冻结、单币 envelope 20% 硬顶和 OKX `51008` 仍是所有类别共享的资金门。完整契约见 [`CONTRACT-V15-类别参数周期提供方-v1.md`](./CONTRACT-V15-类别参数周期提供方-v1.md)。
 
 #### 入场条件类
 

@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>V15 · 商品类别与动态槽位 · 前端设计图</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --line:#30363d; --txt:#e6edf3;
+    --dim:#8b949e; --accent:#3fb950; --warn:#d29922; --danger:#f85149; --info:#58a6ff;
+    --purple:#bc8cff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+  header{padding:18px 24px 12px;border-bottom:1px solid var(--line)}
+  header h1{margin:0;font-size:17px;font-weight:650}
+  header .sub{color:var(--dim);font-size:12px;margin-top:5px}
+  .tabs{display:flex;gap:7px;flex-wrap:wrap;padding:10px 24px 0;border-bottom:1px solid var(--line);background:#0f141b}
+  .tab{padding:5px 11px;border:1px solid var(--line);border-bottom:none;border-radius:7px 7px 0 0;font-size:12px;color:var(--dim);white-space:nowrap}
+  .tab.on{color:var(--txt);border-color:var(--info);background:var(--panel)}
+  main{padding:20px 24px 28px;max-width:1180px;margin:0 auto;display:grid;gap:16px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:16px 17px}
+  .card h2{margin:0 0 4px;font-size:13px;letter-spacing:.03em;color:var(--dim);font-weight:650}
+  .hint{color:var(--dim);font-size:12px;margin:0 0 12px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+  .kpi{background:#0d1117;border:1px solid var(--line);border-radius:7px;padding:11px 12px}
+  .kpi .label{font-size:11px;color:var(--dim);display:flex;justify-content:space-between;gap:8px}
+  .kpi .val{font-size:21px;font-weight:650;margin-top:3px;font-variant-numeric:tabular-nums}
+  .unit{font-size:11px;color:var(--dim);font-weight:400;margin-left:3px}
+  .chip{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:2px 9px;font-size:11px;border:1px solid var(--line);white-space:nowrap}
+  .ok{color:var(--accent);border-color:#1f6f3a;background:#0f2a1a}
+  .warn{color:var(--warn);border-color:#5c4409;background:#2a2110}
+  .bad{color:var(--danger);border-color:#6d1f1b;background:#2a1110}
+  .info{color:var(--info);border-color:#1f4b7a;background:#0d2136}
+  .purple{color:var(--purple);border-color:#5b3f86;background:#211633}
+  .neutral{color:var(--dim)}
+  table{width:100%;border-collapse:collapse;margin-top:10px;font-size:12px}
+  th,td{text-align:left;padding:8px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:550;font-size:11px}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+  .group-title{display:flex;align-items:center;gap:9px;margin:14px 0 2px;font-size:13px;font-weight:600}
+  .bar{height:7px;background:#0d1117;border:1px solid var(--line);border-radius:99px;overflow:hidden;margin-top:8px}
+  .bar > i{display:block;height:100%;background:var(--info);border-radius:99px}
+  .bar > i.warn{background:var(--warn)}
+  .bar > i.bad{background:var(--danger)}
+  .bar > i.ok{background:var(--accent)}
+  .meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:11px}
+  .empty{border:1px dashed var(--line);border-radius:7px;padding:19px;color:var(--dim);text-align:center;font-size:12px;margin-top:11px;background:#0e131a}
+  .state-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:11px}
+  .state{border:1px solid var(--line);border-radius:7px;padding:12px;background:#0d1117}
+  .state h3{margin:0 0 6px;font-size:12px;color:var(--txt)}
+  .state p{margin:0;color:var(--dim);font-size:11.5px}
+  .disclaimer{border-top:1px solid var(--line);padding-top:13px;color:var(--dim);font-size:11px;line-height:1.7}
+  code{color:#a5d6ff;background:#0d1117;border:1px solid var(--line);border-radius:4px;padding:0 4px;font-size:11px}
+  .tag-measured{color:#7ee787;border-color:#1f6f3a;background:#0f2a1a}
+  .tag-example{color:#d29922;border-color:#5c4409;background:#2a2110}
+  .footnote{font-size:11px;color:var(--dim);margin-top:9px}
+  .arrow{color:var(--dim);padding:0 3px}
+</style>
+</head>
+<body>
+<header>
+  <h1>V15 马丁策略 · 商品类别与动态槽位 — 前端观测设计图</h1>
+  <div class="sub">不新增一级 Tab：沿用现有监控页「⚡ 马丁策略 / V15-CT」。当前可见顶层 Tab 共 <b>13</b> 个，本期红线为 0 新增、0 删除、0 改名；仅在既有账户总览内增加观测模块。槽位口径来自 <code>slot_accounting</code>（V15 state），数据来自 <code>GET /api/v15-ct/account-overview</code> 的计划新增只读字段。</div>
+</header>
+
+<nav class="tabs" aria-label="现有顶层 Tab 清单（13 个，本期不变）">
+  <span class="tab">📊 事件驱动策略</span>
+  <span class="tab">🧬 自进化架构</span>
+  <span class="tab">📈 三屏趋势（模拟）</span>
+  <span class="tab">⚡ 趋势策略（V4+波浪）</span>
+  <span class="tab on">⚡ 马丁策略</span>
+  <span class="tab">🗼 易经推理</span>
+  <span class="tab">🔮 市场形态预测</span>
+  <span class="tab">⚙️ Dream OS</span>
+  <span class="tab">📡 代币信号</span>
+  <span class="tab">🌐 全局统计</span>
+  <span class="tab">📊 数据中心</span>
+  <span class="tab">🏛️ 五计庙算</span>
+  <span class="tab">🅱️ BDSM 快照</span>
+</nav>
+
+<main>
+  <!-- M1 -->
+  <section class="card">
+    <h2>M1 · 全局槽位与槽位组</h2>
+    <p class="hint">展示总槽位硬上限 5，以及 crypto / tradfi（美股 + 商品）两组的软配额、硬顶与溢出状态。前端只渲染 API 结果，不自行计算槽位。</p>
+    <div class="grid">
+      <div class="kpi">
+        <div class="label"><span>全局持仓槽位</span><span class="chip tag-measured">实测 2027-01-01</span></div>
+        <div class="val">4<span class="unit">/ 5 槽</span></div>
+        <div class="bar"><i class="warn" style="width:80%"></i></div>
+        <div class="footnote">BTC、UNI、AAVE、NVDA；V15 state 口径全局还剩 1 槽（非 OKX 仓位数）。接口另显示 <code>exchange_positions=4</code>、<code>state_last_poll</code> 与文件 mtime；两口径不一致时提示待对账。</div>
+      </div>
+      <div class="kpi">
+        <div class="label"><span>crypto 组</span><span class="chip neutral">软 3 · 硬 4</span></div>
+        <div class="val">3<span class="unit">个持仓</span></div>
+        <div class="bar"><i class="bad" style="width:75%"></i></div>
+        <div class="meta">
+          <span class="chip bad">已达软配额</span>
+          <span class="chip neutral">溢出 0/1</span>
+        </div>
+      </div>
+      <div class="kpi">
+        <div class="label"><span>tradfi 组（美股+商品）</span><span class="chip neutral">软 2 · 硬 3</span></div>
+        <div class="val">1<span class="unit">/ 2 软槽</span></div>
+        <div class="bar"><i class="ok" style="width:50%"></i></div>
+        <div class="meta">
+          <span class="chip info">组内空闲 1 槽</span>
+          <span class="chip neutral">溢出 0/1</span>
+        </div>
+      </div>
+      <div class="kpi">
+        <div class="label"><span>本次溢出</span><span class="chip tag-example">设计稿示例</span></div>
+        <div class="val">0<span class="unit">槽</span></div>
+        <div class="meta"><span class="chip neutral">借出组：—</span></div>
+        <div class="footnote">若 crypto 借用 tradfi 闲置槽，显示 <code>crypto ← tradfi</code>；不触发强平或撤单。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- M2 -->
+  <section class="card">
+    <h2>M2 · 类别预算线（分桶展示，不可加总为账户目标）</h2>
+    <p class="hint">金额为计划保证金 envelope，单位 USDT；<code>used</code> 来自 V15 state 的 <code>per_coin_budget</code> 保守口径，不是 OKX 实时持仓保证金。</p>
+
+    <div class="group-title">🇺🇸 us_stock <span class="chip warn">neutral · SPY=middle</span><span class="chip tag-measured">实测基线</span></div>
+    <table>
+      <thead><tr><th>持仓</th><th class="num">槽位 active/候选</th><th class="num">已用 envelope</th><th class="num">目标 active/候选</th><th class="num">剩余 active/候选</th><th>状态</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>NVDA × 1</td>
+          <td class="num">2 / 2</td>
+          <td class="num">600.72</td>
+          <td class="num">≈491.41 / 491.41</td>
+          <td class="num">0 / 0</td>
+          <td><span class="chip bad">CLASS_BUDGET_EXHAUSTED</span></td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="bar"><i class="bad" style="width:100%"></i></div>
+
+    <div class="group-title">🪙 commodity <span class="chip warn">neutral · XAU/XCU 取最保守档</span><span class="chip tag-example">数值为口径测算示例</span></div>
+    <table>
+      <thead><tr><th>持仓</th><th class="num">槽位 active/候选</th><th class="num">已用 envelope</th><th class="num">目标 active/候选</th><th class="num">剩余 active/候选</th><th>状态</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>无（XAG / XCU 观察中）</td>
+          <td class="num">1 / 1</td>
+          <td class="num">0.00</td>
+          <td class="num">≈245.7 / 245.7</td>
+          <td class="num">≈245.7 / 245.7</td>
+          <td><span class="chip ok">预算线可用</span><span class="chip neutral">仍需通过信号门与账户资金门</span></td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="bar"><i class="ok" style="width:0%"></i></div>
+    <p class="footnote">NVDA 的 600.72U 只计入 <code>us_stock</code>，不会把 commodity 的剩余压成 0。商品预算权重为 1；三类权重和为 6，类别 target 仅作预算线，不可相加解释为账户总仓位。账户保证金总目标在云端当前配置下为权益 × 80%；正式页面以 <code>account_margin_target_pct</code> 返回值为准，字段为 <code>null</code> 时不展示该比例。</p>
+
+    <div class="group-title">₿ crypto <span class="chip ok">risk_on · BTC=low</span><span class="chip tag-measured">实测基线</span></div>
+    <table>
+      <thead><tr><th>持仓</th><th class="num">槽位 active/候选</th><th class="num">已用 envelope</th><th class="num">目标 active/候选</th><th class="num">剩余 active/候选</th><th>状态</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>BTC / UNI / AAVE × 3</td>
+          <td class="num">3 / 4*</td>
+          <td class="num">≈2277.81</td>
+          <td class="num">≈1474.24 / 1965.65*</td>
+          <td class="num">0 / 0</td>
+          <td><span class="chip bad">预算耗尽</span><span class="chip warn">*候选溢出仍不过预算门</span></td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="bar"><i class="bad" style="width:100%"></i></div>
+  </section>
+
+  <!-- M3 -->
+  <section class="card">
+    <h2>M3 · 动态溢出与组借用审计</h2>
+    <p class="hint">槽位组裁决先于预算与资金门：这里表示“槽位层面可借用”，不代表最终可下单；候选仍须通过类别预算、账户保证金和 OKX 规则。溢出不会预占未来槽位，也不召回已开仓位。</p>
+    <div class="state-grid">
+      <div class="state">
+        <h3>允许溢出时</h3>
+        <p>显示 <span class="chip info">OVERFLOW</span> 候选类别、借入组、借出组、当前组计数和硬顶。示例：crypto 3/3 且 tradfi 1/2 时，crypto 候选可借 1 个闲置槽，记录 <code>slot_donor_group=tradfi</code>。</p>
+      </div>
+      <div class="state">
+        <h3>不可溢出时</h3>
+        <p>显示 <span class="chip bad">SLOT_OVERFLOW_UNAVAILABLE</span>：没有其他组的闲置软配额，或已达最多 1 槽溢出。若达到组硬顶，显示 <span class="chip bad">SLOT_GROUP_HARD_CAP_EXCEEDED</span>。</p>
+      </div>
+      <div class="state">
+        <h3>预算线分 active / 候选态</h3>
+        <p><code>active=min(hard, max(weight, positions))</code>；候选通过组门后才计算 <code>prospective=min(hard, max(weight, positions+1))</code>。扩展后的预算槽仍受类别 used envelope、单币 20%/10%/5% 硬顶与账户 80% 保证金目标约束。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- M4 -->
+  <section class="card">
+    <h2>M4 · 阻断原因、空态与降级态</h2>
+    <div class="state-grid">
+      <div class="state">
+        <h3>无阻断 / 无候选</h3>
+        <div class="empty">当前轮次暂无合格开仓信号。预算可用不代表立即开仓；XAG/XCU 仍需达到 V15 的 confidence/tier、数据质量与保证金要求。</div>
+      </div>
+      <div class="state">
+        <h3>类别预算耗尽</h3>
+        <div class="empty">显示 <code>CLASS_BUDGET_EXHAUSTED</code>、tier、used/target/remaining；不得提示“账户余额不足”，因为这是类别预算线拦截。</div>
+      </div>
+      <div class="state">
+        <h3>全局/槽位组上限</h3>
+        <div class="empty">全局 5 槽满显示 <code>GLOBAL_SLOT_CAP_EXCEEDED</code>（source=<code>global_slots</code>）；组级显示 <code>SLOT_GROUP_HARD_CAP_EXCEEDED</code> 或 <code>SLOT_OVERFLOW_UNAVAILABLE</code>，并展示组持仓 <code>x/软配额(硬顶)</code>。</div>
+      </div>
+      <div class="state">
+        <h3>龙头数据降级</h3>
+        <div class="empty">XAU/XCU 部分失败：显示 <code>CLASS_LEADER_PARTIAL_UNAVAILABLE</code> 与有效龙头中最保守档；全部失败：显示 static fallback，不得伪装为实时 risk band。</div>
+      </div>
+      <div class="state">
+        <h3>API / OKX 不可用</h3>
+        <div class="empty">保留 state 中的 <code>entry_blocks</code> 与持仓；权益、target、remaining 可为空并显示“实时账户数据不可用”，不得用 260U 旧默认权益冒充最新值。</div>
+      </div>
+      <div class="state">
+        <h3>旧字段 / 过期阻断块</h3>
+        <div class="empty">组字段缺失显示“旧版本未记录”，类别按 SymbolMapper 实时归一；不得回填伪造 <code>budget_slots</code>。<code>entry_blocks</code> 时间早于最近一轮时标记“最近一次阻断（非本轮）”，成功开仓后该币阻断块应清除。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- M5 -->
+  <section class="card">
+    <h2>M5 · 周期参数提供方（预留接口，当前不接自动调参）</h2>
+    <p class="hint">展示 <code>parameter_provider</code> 的来源、模式、校验状态和提案差异；前端不得把 shadow 提案渲染成已生效配额。</p>
+    <div class="grid">
+      <div class="kpi">
+        <div class="label"><span>Provider</span><span class="chip neutral">name=none</span></div>
+        <div class="val" style="font-size:17px;padding-top:5px">未接入</div>
+        <div class="footnote">默认 <code>V15_CLASS_PARAM_PROVIDER=none</code>，零提案文件 IO；有效配额来自代码默认/静态 env。</div>
+      </div>
+      <div class="kpi">
+        <div class="label"><span>模式</span><span class="chip tag-example">设计稿示例</span></div>
+        <div class="val" style="font-size:17px;padding-top:5px">shadow</div>
+        <div class="footnote">shadow 只校验和记录“若生效”的配额/权重差异；只有 <code>mode=enforce</code> 且提案有效才改变运行参数。</div>
+      </div>
+      <div class="kpi">
+        <div class="label"><span>提案版本 / 数据时间</span><span class="chip info">v15_class_parameters.v1</span></div>
+        <div class="val" style="font-size:15px;padding-top:7px">—</div>
+        <div class="footnote">展示 <code>as_of</code>、<code>generated_at</code>、<code>source_hash</code> 短哈希；缺失时显示“无提案”。</div>
+      </div>
+      <div class="kpi">
+        <div class="label"><span>校验状态</span><span class="chip ok">validated_shadow</span></div>
+        <div class="val" style="font-size:15px;padding-top:7px">通过 / 告警</div>
+        <div class="footnote">异常/部分态：<code>expired</code>、<code>schema_mismatch</code>、<code>invalid_quota</code>、<code>partial_applied</code>、<code>blocked_double_count</code>、<code>source_missing</code>；每段是否生效以 <code>segments.*.applied</code> 为准。</div>
+      </div>
+    </div>
+    <table>
+      <thead><tr><th>参数</th><th class="num">当前生效值</th><th class="num">提案值（shadow）</th><th>边界</th></tr></thead>
+      <tbody>
+        <tr><td>crypto 组软配额</td><td class="num">3</td><td class="num">3 <span class="chip neutral">示例</span></td><td>整数 0–5；两组和=5且≤运行时硬顶（默认 4/3）；不能改全局硬上限</td></tr>
+        <tr><td>tradfi 组软配额</td><td class="num">2</td><td class="num">2 <span class="chip neutral">示例</span></td><td>同上；美股与商品共享槽位组</td></tr>
+        <tr><td>crypto 权重乘数</td><td class="num">1.00</td><td class="num">1.00 <span class="chip neutral">示例</span></td><td rowspan="3">夹紧区间 0.70–1.30；不能覆盖风险档、账户 80% 或单币 20% 硬顶</td></tr>
+        <tr><td>us_stock 权重乘数</td><td class="num">1.00</td><td class="num">1.00 <span class="chip neutral">示例</span></td></tr>
+        <tr><td>commodity 权重乘数</td><td class="num">1.00</td><td class="num">1.00 <span class="chip neutral">示例</span></td></tr>
+      </tbody>
+    </table>
+    <p class="footnote">未来 40/62 周期模块可发布版本化 <code>v15_class_parameters.v1.json</code>；本期不实现 <code>allocation_plan.v1 → 槽位数</code> 的正式映射，也不与旧 <code>k_class</code> 同时计权。契约见 <code>CONTRACT-V15-类别参数周期提供方-v1.md</code>。</p>
+  </section>
+
+  <section class="card">
+    <h2>接口字段到模块映射（前端零重算）</h2>
+    <table>
+      <thead><tr><th>API 字段</th><th>模块</th><th>展示格式</th><th>空/降级处理</th></tr></thead>
+      <tbody>
+        <tr><td><code>slot_accounting</code></td><td>M1 全局槽位</td><td><code>global_positions/global_cap</code> 整数</td><td><code>null</code> 时显示“state 槽位口径不可用”，不得用 OKX 仓数替代</td></tr>
+        <tr><td><code>slot_groups[]</code></td><td>M1、M3</td><td>整数槽位 + chip 状态</td><td><code>null</code> 时显示“槽位组数据不可用”</td></tr>
+        <tr><td><code>class_budget_lines[]</code></td><td>M2</td><td>USDT 金额保留 2 位；active/候选槽位分列</td><td>缺字段显示 “—”，不本地推导</td></tr>
+        <tr><td><code>entry_blocks[coin]</code> + <code>stale</code></td><td>M3、M4</td><td>原因码字典 + 原始码 + 本轮/最近一次标签</td><td>无记录显示空态文案</td></tr>
+        <tr><td><code>account_margin_target_pct</code></td><td>M2 脚注</td><td>百分比</td><td><code>null</code> 时不显示 80% 文案，避免硬编码误报</td></tr>
+        <tr><td><code>quota_source/config_warnings</code></td><td>M1 配置来源</td><td>chip + tooltip/文案</td><td>旧键派生时显示“由 class quotas 兼容派生”</td></tr>
+        <tr><td><code>parameter_provider</code> + <code>segments</code></td><td>M5</td><td>name/mode/status + 段级生效标记 + 生效值/提案值对照</td><td><code>name=none</code> 或对象缺失时显示“未接入自动调参”；shadow 与 <code>applied=false</code> 段不得标为生效；<code>blocked_double_count</code> 需显示阻断原因</td></tr>
+        <tr><td><code>live_ok / live_error</code></td><td>M4 降级条</td><td>警告 chip + 错误摘要</td><td>false 时明确“非实时权益”</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <div class="disclaimer">
+    免责声明：本设计图仅用于 V15 策略运行观测与审计，不构成投资建议；历史和示例数值不代表未来收益或真实下单结果。<br/>
+    单位约定：所有类别预算、已用 envelope、target、remaining 均为 <b>USDT 保证金口径</b>；槽位为持仓数量；预算权重是“槽等价权重”。<br/>
+    数据口径：<code>used_margin</code> 当前为 V15 state 中“首单 + 全部启用加仓网格”的计划保证金 envelope，包含尚未成交的网格预算，不等同于 OKX 当前占用保证金。<br/>
+    标识约定：<span class="chip tag-measured">实测</span> 表示 2027-01-01 云端只读核查值；<span class="chip tag-example">示例</span> 表示设计稿演示或按当时权益测算的口径值；正式页面必须展示 API 返回值与数据时间。
+  </div>
+</main>
+</body>
+</html>

@@ -28,6 +28,9 @@ def _cm(monkeypatch):
     import capital_manager
 
     cm = importlib.reload(capital_manager)
+    # 本文件验证旧预算池线性公式；显式关闭 margin envelope v2 与类别槽位干扰。
+    monkeypatch.setattr(cm, "V15_MARGIN_TARGET_PCT", 0.0)
+    monkeypatch.setattr(cm, "V15_CLASS_BUDGET_ENABLED", False)
     monkeypatch.setattr(cm, "_resolve_v15_budget_pool", lambda *a, **k: dict(POOL))
     # 权益给足，让「弹性带」而非「单币权益上限(V15_COIN_MARGIN_CAP_PCT)」成为约束，
     # 保证本文件只检验 budget_multiplier 的线性/夹紧语义。
