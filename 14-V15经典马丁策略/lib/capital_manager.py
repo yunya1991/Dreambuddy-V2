@@ -40,6 +40,7 @@ from asset_budget_policy import (  # noqa: E402
     DEFAULT_GROUP_HARD_CAPS,
     DEFAULT_GROUP_QUOTAS,
     DEFAULT_MARGIN_TARGET_PCT,
+    DEFAULT_POLICY_SNAPSHOT_MAX_AGE_SEC,
     DEFAULT_TOTAL_SLOTS,
     budget_slots_for_class,
     budget_tier_for_risk_band,
@@ -227,6 +228,16 @@ V15_SLOT_GROUP_HARD_CAPS_RAW = str(get_config("V15_SLOT_GROUP_HARD_CAPS", "") or
 V15_CLASS_BUDGET_WEIGHTS_RAW = str(get_config("V15_CLASS_BUDGET_WEIGHTS", "") or "").strip()
 V15_ASSET_CLASS_OVERRIDES_RAW = str(get_config("V15_ASSET_CLASS_OVERRIDES", "") or "").strip()
 V15_SLOT_OVERFLOW_MAX = get_config_int("V15_SLOT_OVERFLOW_MAX", 1)
+V15_CLASS_POLICY_SNAPSHOT_MAX_AGE_SEC = max(
+    60,
+    int(
+        get_config_int(
+            "V15_CLASS_POLICY_SNAPSHOT_MAX_AGE_SEC",
+            DEFAULT_POLICY_SNAPSHOT_MAX_AGE_SEC,
+        )
+        or DEFAULT_POLICY_SNAPSHOT_MAX_AGE_SEC
+    ),
+)
 V15_BUDGET_TIER_DEFAULT = _safe_cfg_str("V15_BUDGET_TIER_DEFAULT", DEFAULT_BUDGET_TIER_FALLBACK)
 V15_BUDGET_TIER_MODE = _safe_cfg_str("V15_BUDGET_TIER_MODE", DEFAULT_BUDGET_TIER_MODE)
 

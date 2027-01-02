@@ -121,6 +121,7 @@
 | `V15_BUDGET_TIER_MODE` | `leader` | `leader` / `static` / `risk`；资金层与风险上下文默认已统一 |
 | `V15_BUDGET_TIER_DEFAULT` | `defensive` | 龙头全失败或静态模式的保守兜底档 |
 | `V15_CLASS_QUOTA_ENFORCE` | `true` | `false` 时组槽位码降级为 warning 且放行候选；全局 5 槽硬门不受影响 |
+| `V15_CLASS_POLICY_SNAPSHOT_MAX_AGE_SEC` | `7200` | API 判定 `class_policy_snapshot` 过期的 TTL；默认匹配 3600s 主轮询并容忍一轮延迟。不同于 entry block 的 1800s 展示窗口 |
 | `V15_CLASS_BUDGET_ENABLED` | `true` | 类别预算线强制开关；与组槽位开关独立 |
 | `V15_CLASS_SLOT_QUOTAS` | 空 | 旧版类别配额；仅当未配置 `V15_SLOT_GROUP_QUOTAS` 时派生：`tradfi=max(us_stock, commodity 实际显式配额)`。缺 `commodity` 时不会拿预算权重 1 参与 max。若未显式配置 `V15_CLASS_BUDGET_WEIGHTS`，`crypto/us_stock` 预算权重也继承旧值，`commodity` 固定从 1 起步 |
 | `V15_CLASS_PARAM_PROVIDER` | `none` | 周期参数提供方：`none`（零文件 IO）/ `file`（读取 `v15_class_parameters.v1` JSON） |

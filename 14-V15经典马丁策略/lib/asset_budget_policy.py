@@ -25,6 +25,9 @@ DEFAULT_SLOT_GROUP_MAP = {
 }
 DEFAULT_GROUP_QUOTAS = {"crypto": 3, "tradfi": 2}
 DEFAULT_SLOT_OVERFLOW_MAX = 1
+# Trader 主轮询默认 3600s 且 snapshot 在每轮写入；TTL 需覆盖一个完整轮询周期并
+# 容忍一轮延迟，不能使用 entry_block 的 1800s 新鲜度窗口。
+DEFAULT_POLICY_SNAPSHOT_MAX_AGE_SEC = 7200
 DEFAULT_GROUP_HARD_CAPS = {"crypto": 4, "tradfi": 3}
 DEFAULT_CLASS_BUDGET_WEIGHTS = {"crypto": 3.0, "us_stock": 2.0, "commodity": 1.0}
 DEFAULT_BUDGET_LEADERS = {
@@ -1166,7 +1169,7 @@ def build_account_policy_view(
     overflow_max: int = DEFAULT_SLOT_OVERFLOW_MAX,
     quota_enforce: bool = True,
     asset_overrides: Mapping[str, str] | None = None,
-    snapshot_max_age_sec: int = 1800,
+    snapshot_max_age_sec: int = DEFAULT_POLICY_SNAPSHOT_MAX_AGE_SEC,
     current_time: float | None = None,
 ) -> dict[str, Any]:
     """为 account-overview API 聚合槽位、类别预算线与 Provider 审计。

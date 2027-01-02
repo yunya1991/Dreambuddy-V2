@@ -1166,7 +1166,7 @@ snapshot_stale
 snapshot_age_sec
 ```
 
-`snapshot_fresh` 以 `class_policy_snapshot.evaluated_at_ms` 与 API 当前时间比较，默认 TTL 1800 秒（允许 300 秒时钟偏移）。snapshot 缺失、无时间戳或过期时：类别 tier 回退 `defensive`、`leader_status=unavailable/static_fallback`，且不采用 Provider 的 `effective_*` 配额/权重，改为 API 静态配置兜底；顶层 `quota_source/static_quota_source` 也回到静态来源，并写 `CLASS_POLICY_SNAPSHOT_STALE`。
+`snapshot_fresh` 以 `class_policy_snapshot.evaluated_at_ms` 与 API 当前时间比较，默认 TTL 7200 秒（与默认 3600 秒交易主轮询及一轮延迟相匹配；可用 `V15_CLASS_POLICY_SNAPSHOT_MAX_AGE_SEC` 调整，允许 300 秒时钟偏移）。注意该 TTL 与 `entry_blocks` 的 1800 秒展示新鲜度窗口不同。snapshot 缺失、无时间戳或过期时：类别 tier 回退 `defensive`、`leader_status=unavailable/static_fallback`，且不采用 Provider 的 `effective_*` 配额/权重，改为 API 静态配置兜底；顶层 `quota_source/static_quota_source` 也回到静态来源，并写 `CLASS_POLICY_SNAPSHOT_STALE`。
 
 三类权重和为 6，类别 target 算术和**不是账户总保证金上限**；账户级 `V15_MARGIN_TARGET_PCT=0.80`、可用资金、挂单冻结、单币 envelope 硬顶和 OKX `51008` 仍是共享资金门。OKX 权益不可用时所有金额字段为 `null`，但槽位计数仍可由 state 计算。
 

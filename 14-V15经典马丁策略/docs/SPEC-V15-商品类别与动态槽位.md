@@ -448,7 +448,7 @@ parameter_provider:
   evaluated_at: str|null
 ```
 
-`budget_tier/leader_status` 由 trader 周期评估并写入 `state.class_policy_snapshot`；API 不主动请求 OKX K 线。snapshot 缺失、缺少 `evaluated_at_ms` 或超过 1800 秒（允许 300 秒时钟偏移）时，API 使用保守配置档、把 `leader_status` 标为 `unavailable/static_fallback`、输出 `snapshot_stale=true`，且不采用 snapshot 中 Provider 的 `effective_*` 参数。
+`budget_tier/leader_status` 由 trader 周期评估并写入 `state.class_policy_snapshot`；API 不主动请求 OKX K 线。snapshot 缺失、缺少 `evaluated_at_ms` 或超过 `V15_CLASS_POLICY_SNAPSHOT_MAX_AGE_SEC`（默认 7200 秒，匹配默认 3600 秒主轮询；允许 300 秒时钟偏移）时，API 使用保守配置档、把 `leader_status` 标为 `unavailable/static_fallback`、输出 `snapshot_stale=true`，且不采用 snapshot 中 Provider 的 `effective_*` 参数。该 TTL 独立于 `entry_blocks` 的 1800 秒窗口。
 
 `global_positions` 与组持仓必须以 **V15 state** 为门控口径；既有顶层 `open_positions` 保持“OKX 实时持仓，失败回退本地仓”的展示兼容语义，前端 M1 的 `x/5` 必须使用 `slot_accounting.global_positions/global_cap`，不能用可能包含外部仓或对账延迟的 `open_positions`。
 

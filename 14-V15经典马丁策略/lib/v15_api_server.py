@@ -32,6 +32,7 @@ from asset_budget_policy import (  # noqa: E402
     build_account_policy_view,
 )
 from capital_manager import (  # noqa: E402
+    V15_CLASS_POLICY_SNAPSHOT_MAX_AGE_SEC,
     V15_CLASS_QUOTA_ENFORCE,
     V15_MARGIN_TARGET_PCT,
     _resolve_group_policy_config,
@@ -549,6 +550,7 @@ class V15APIHandler(BaseHTTPRequestHandler):
                     overflow_max=group_policy["overflow_max"],
                     quota_enforce=bool(V15_CLASS_QUOTA_ENFORCE),
                     asset_overrides=group_policy.get("asset_overrides") or {},
+                    snapshot_max_age_sec=int(V15_CLASS_POLICY_SNAPSHOT_MAX_AGE_SEC),
                 )
             except Exception as policy_exc:
                 policy_view = {

@@ -154,6 +154,8 @@ def test_account_overview_handler_source_wires_policy_objects():
     assert "parameter_provider" in source
     assert "asset_overrides=group_policy" in source
     assert "quota_enforce=bool(V15_CLASS_QUOTA_ENFORCE)" in source
+    assert "snapshot_max_age_sec=int(" in source
+    assert "V15_CLASS_POLICY_SNAPSHOT_MAX_AGE_SEC" in source
     assert "_read_v15_state_file" in source
 
 
@@ -208,7 +210,11 @@ def test_stale_snapshot_falls_back_to_static_tier_and_policy_but_keeps_audit():
             "commodity": 1.2,
         },
     }
-    view = _view(state=state, current_time=NOW_TS + 3600)
+    view = _view(
+        state=state,
+        current_time=NOW_TS + 3600,
+        snapshot_max_age_sec=1800,
+    )
 
     assert view["snapshot_fresh"] is False
     assert view["snapshot_stale"] is True
@@ -225,6 +231,15 @@ def test_stale_snapshot_falls_back_to_static_tier_and_policy_but_keeps_audit():
     assert provider.get("stale") is True
     assert provider.get("source_hash") == "sha256:historical"
     assert provider.get("status") == "applied"
+
+
+def test_default_snapshot_ttl_covers_hourly_poll_cycle():
+    # 主轮询 V15_POLL_INTERVAL 默认 3600s；TTL 必须覆盖轮询+执行窗口并容忍延迟。
+    assert abp.DEFAULT_POLICY_SNAPSHOT_MAX_AGE_SEC >= 7200
+    state = _state()
+    view = _view(state=state, current_time=NOW_TS + 3900)
+    assert view["snapshot_fresh"] is True
+    assert view["snapshot_stale"] is False
 
 
 def test_asset_class_override_reclassifies_stored_position_in_api_usage():
