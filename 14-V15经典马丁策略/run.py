@@ -366,18 +366,22 @@ def cmd_orchestrator(args):
     orchestrator_main()
 
 
+def create_v15_api_server(port: int, host: str = "127.0.0.1"):
+    """创建多线程 V15 API server，避免慢风险请求阻塞健康检查。"""
+    from v15_api_server import ThreadedHTTPServer, V15APIHandler
+
+    return ThreadedHTTPServer((host, port), V15APIHandler)
+
+
 def cmd_api(args):
     """启动V15策略HTTP API服务（支持monitor.html调用）"""
     port = args.port or 8771
-    from http.server import HTTPServer
-
-    from v15_api_server import V15APIHandler
-
-    server = HTTPServer(("127.0.0.1", port), V15APIHandler)
+    server = create_v15_api_server(port)
     print("=" * 70)
     print(f"V15经典马丁策略 HTTP API服务启动: http://localhost:{port}")
     print("=" * 70)
-    print("  GET  /api/v15-ct/decision?coin=BTC - 单币种决策信号")
+    print("  GET  /api/v15-ct/decision?coin=BTC - 技术信号试算（不含风险层）")
+    print("  GET  /api/v15-ct/risk-context?coin=BTC - 只读风险上下文")
     print("  GET  /api/v15-ct/status - 策略状态")
     print("  GET  /api/v15-ct/backtest?coin=BTC - 回测结果")
     print("  GET  /api/v15-ct/decisions - 多币种决策")

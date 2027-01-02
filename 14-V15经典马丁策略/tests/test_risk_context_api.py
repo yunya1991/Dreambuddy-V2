@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import sys
 import threading
@@ -92,3 +93,17 @@ def test_decision_endpoint_marked_signal_only(server, monkeypatch):
     assert payload["risk_layer_included"] is False
     assert payload["decision_scope"] == "technical_signal_only"
     assert payload["risk_layer_endpoint"].startswith("/api/v15-ct/risk-context")
+
+
+def test_v15_api_server_uses_threaded_http_server():
+    spec = importlib.util.spec_from_file_location("v15_run_entry_for_test", _ROOT / "run.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+
+    httpd = module.create_v15_api_server(0)
+    try:
+        assert isinstance(httpd, api.ThreadedHTTPServer)
+    finally:
+        httpd.server_close()
